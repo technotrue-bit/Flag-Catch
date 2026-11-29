@@ -12,6 +12,7 @@ import { Fx } from "./fx";
 import { type DailyResult, type FeedLine, type MatchStats, type TitleDaily, createHud } from "./hud";
 import { shortName, streakTitle } from "./streaks";
 import { leaveGame } from "./leave";
+import { reportReady } from "./ready";
 import { createControls } from "./input";
 import { type AnimalRig, buildAnimal } from "./critters";
 import { Crowd, TOKEN_RANGE } from "./crowd";
@@ -2270,6 +2271,8 @@ function resumeSession(): boolean {
 }
 
 if (!resumeSession()) showTitle();
+// The first screen is up and drawn: tell the play page how long the start took (a number only; see ready.ts).
+requestAnimationFrame(() => requestAnimationFrame(() => void reportReady("flag-catch")));
 
 function tryLandscape(): void {
   const el = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => void };
