@@ -718,3 +718,21 @@ export const WORLD_IDS = WORLDS.map((w) => w.id);
 export function worldById(id: string): WorldDef {
   return WORLDS.find((w) => w.id === id) ?? WORLDS[0];
 }
+
+/**
+ * Returns the maps playable for a given game mode:
+ * - Conquest Control: its 3 huge dedicated battlegrounds (Autumn Timberlands, Snow Peak Village, Coastal Harbor City)
+ * - Horde: all land-capable worlds (classic islands + Conquest towns, excluding open-sea Deep Lagoon), starter worlds first
+ * - Classic modes (Capture, Hoard, Playful, Deathmatch): the 8 classic islands
+ */
+export function worldsForMode(mode: string): WorldDef[] {
+  if (mode === "conquest") return WORLDS.filter((w) => !!w.conquest);
+  if (mode === "horde") {
+    const land = WORLDS.filter((w) => w.ground !== "sea");
+    const starters = land.filter((w) => w.id === "home" || !!w.conquest);
+    const rest = land.filter((w) => w.id !== "home" && !w.conquest);
+    return [...starters, ...rest];
+  }
+  return WORLDS.filter((w) => !w.conquest);
+}
+

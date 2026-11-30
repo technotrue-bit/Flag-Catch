@@ -16,7 +16,7 @@ import { type Award, type Progress, UNLOCKS, costOf, nextUnlock } from "./progre
 import { DAILY_BONUS } from "./daily";
 import { allowedAnimals, allowedOn, allowedPick, whoPlays } from "./lineup";
 import { BASE_Z, MAPS, type MapDef, WORLD_HALF_X, WORLD_HALF_Z, currentMap, currentWorld, groundHeight, landOf, onBridge, outposts, setMap, setWorld } from "./terrain";
-import { WORLDS, type WorldDef, worldById } from "./worlds";
+import { WORLDS, type WorldDef, worldById, worldsForMode } from "./worlds";
 import { type DsLayout, boardReserve, mapRect } from "./ds";
 import { PORTAL, UPRIGHT_NAME } from "./portal";
 import { type BoardEntry, boardColumns, boardKey, formatKos } from "./board";
@@ -170,17 +170,37 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-logo small{flex-basis:100%}
 @keyframes fclogo{50%{transform:translateY(-3px) rotate(-1deg)}}
 .fc-sel h2 small{display:block;margin-top:2px;font-size:13px;letter-spacing:0;-webkit-text-stroke:0;color:#fff;text-shadow:0 1px 4px rgba(24,20,38,.7)}
-.fc-mapgrid{pointer-events:auto;width:min(940px,100%);flex:1 1 auto;min-height:0;overflow-y:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px;padding:4px 4px 10px;-webkit-overflow-scrolling:touch;touch-action:pan-y}
-.fc-mcard{position:relative;display:flex;flex-direction:column;gap:4px;padding:10px 12px 11px;border-radius:16px;background:rgba(255,250,240,.94);border:3px solid rgba(43,35,64,.14);box-shadow:0 4px 0 rgba(43,35,64,.22);cursor:pointer;text-align:left;transition:transform .14s,border-color .14s}
-.fc-mcard:hover{transform:translateY(-2px);border-color:${PALETTE.ink}}
+.fc-modegrid{pointer-events:auto;width:min(920px,100%);flex:1 1 auto;min-height:0;overflow-y:auto;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;padding:4px 4px 10px;align-content:start;-webkit-overflow-scrolling:touch;touch-action:pan-y}
+@media (max-width:740px){.fc-modegrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:460px){.fc-modegrid{grid-template-columns:1fr}}
+.fc-modecard{position:relative;display:flex;flex-direction:column;gap:5px;padding:12px 14px 13px;border-radius:18px;background:rgba(255,250,240,.95);border:3px solid rgba(43,35,64,.14);box-shadow:0 4px 0 rgba(43,35,64,.22);cursor:pointer;text-align:left;transition:transform .14s,border-color .14s,box-shadow .14s}
+.fc-modecard:hover{transform:translateY(-2px);border-color:${PALETTE.ink};box-shadow:0 6px 0 rgba(43,35,64,.24)}
+.fc-modecard:active{transform:translateY(1px);box-shadow:0 2px 0 rgba(43,35,64,.22)}
+.fc-modecard.on{border-color:${PALETTE.ink};box-shadow:0 4px 0 ${PALETTE.ink}}
+.fc-modecard.locked{background:rgba(232,228,238,.9);opacity:.78}
+.fc-modecard .bar{height:8px;border-radius:5px;margin-bottom:3px}
+.fc-modecard .head{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.fc-modecard b{font-family:"Bricolage Grotesque","Plus Jakarta Sans",system-ui,sans-serif;font-size:17px;font-weight:900;line-height:1.1;color:${PALETTE.ink};letter-spacing:.2px}
+.fc-modecard .tag{font-size:10px;font-weight:900;letter-spacing:.5px;color:#e8455b;white-space:nowrap}
+.fc-modecard .blurb{font-size:12px;font-weight:600;color:rgba(43,35,64,.78);line-height:1.3}
+.fc-modecard .meta{margin-top:auto;padding-top:6px;border-top:1px solid rgba(43,35,64,.1);font-size:11px;font-weight:800;color:rgba(43,35,64,.66);display:flex;justify-content:space-between;gap:8px;white-space:nowrap}
+.fc-modecard .meta strong{font-weight:900;color:${PALETTE.ink}}
+.fc-modechip{pointer-events:auto;flex:none;display:inline-flex;align-items:center;gap:8px;padding:5px 12px;border-radius:999px;background:rgba(255,250,240,.94);border:2.5px solid ${PALETTE.ink};box-shadow:0 3px 0 rgba(43,35,64,.2);font-size:12px;font-weight:900;color:${PALETTE.ink};cursor:pointer;white-space:nowrap}
+.fc-modechip i{display:inline-block;width:10px;height:10px;border-radius:3px;flex:none}
+.fc-modechip small{font-size:10px;font-weight:800;color:rgba(43,35,64,.6);margin-left:2px}
+.fc-mapgrid{pointer-events:auto;width:min(940px,100%);flex:1 1 auto;min-height:0;overflow-y:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px;padding:4px 4px 10px;align-content:start;-webkit-overflow-scrolling:touch;touch-action:pan-y}
+.fc-mcard{position:relative;display:flex;flex-direction:column;gap:4px;padding:10px 12px 11px;border-radius:16px;background:rgba(255,250,240,.94);border:3px solid rgba(43,35,64,.14);box-shadow:0 4px 0 rgba(43,35,64,.22);cursor:pointer;text-align:left;transition:transform .14s,border-color .14s,box-shadow .14s}
+.fc-mcard:hover{transform:translateY(-2px);border-color:${PALETTE.ink};box-shadow:0 6px 0 rgba(43,35,64,.24)}
+.fc-mcard:active{transform:translateY(1px);box-shadow:0 2px 0 rgba(43,35,64,.22)}
 .fc-mcard.on{border-color:${PALETTE.ink};box-shadow:0 4px 0 ${PALETTE.ink}}
 .fc-mcard.locked{background:rgba(232,228,238,.9);opacity:.78}
 .fc-mcard .bar{height:8px;border-radius:5px;margin-bottom:4px}
 .fc-mcard .head{display:flex;align-items:baseline;justify-content:space-between;gap:6px}
-.fc-mcard b{font-size:15px;font-weight:900;line-height:1.15;color:${PALETTE.ink}}
+.fc-mcard b{font-family:"Bricolage Grotesque","Plus Jakarta Sans",system-ui,sans-serif;font-size:15px;font-weight:900;line-height:1.15;color:${PALETTE.ink}}
 .fc-mcard .tag{font-size:10px;font-weight:900;letter-spacing:.5px;color:#e8455b;white-space:nowrap}
+.fc-mcard .tag.rec{color:#2b8a57}
 .fc-mcard .blurb{font-size:12px;font-weight:600;color:rgba(43,35,64,.76);line-height:1.25}
-.fc-mcard .meta{margin-top:auto;padding-top:4px;border-top:1px solid rgba(43,35,64,.1);font-size:11px;font-weight:700;color:rgba(43,35,64,.68);line-height:1.3}
+.fc-mcard .meta{margin-top:auto;padding-top:5px;border-top:1px solid rgba(43,35,64,.1);font-size:11px;font-weight:700;color:rgba(43,35,64,.68);line-height:1.32}
 .fc-mcard .meta strong{font-weight:800;color:${PALETTE.ink}}
 .fc-mk-wrap{flex:none;margin-top:auto;width:min(980px,100%);display:flex;flex-direction:column;gap:8px;pointer-events:none}
 .fc-mk-grid{pointer-events:auto;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;padding:6px;border-radius:18px;background:rgba(24,20,40,.46);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}
@@ -199,7 +219,7 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-size.big small{color:#e8455b}
 .fc-mode.on,.fc-size.on{background:#fffaf0;border-color:${PALETTE.ink};box-shadow:0 2px 0 rgba(43,35,64,.2)}
 .fc-setup{max-width:min(760px,100%)}
-@media (max-height:460px){.fc-sel{gap:5px}.fc-sel h2{font-size:20px}.fc-sel h2 small{display:none}.fc-mode,.fc-size{min-height:30px;padding:2px 8px;font-size:11px}.fc-mk-dock{padding:6px 10px}}
+@media (max-height:460px){.fc-sel{gap:5px}.fc-sel h2{font-size:20px}.fc-sel h2 small{display:none}.fc-mode,.fc-size{min-height:30px;padding:2px 8px;font-size:11px}.fc-mk-dock{padding:6px 10px}.fc-modecard{padding:8px 10px}.fc-modecard b{font-size:15px}.fc-mcard{padding:8px 10px}}
 @media (max-height:350px){.fc-sel h2{display:none}}
 @media (max-height:520px){.fc-tile .perk{display:none}}
 .fc-timer.goal{min-width:0;font-size:15px;line-height:1;padding:4px 10px 5px;white-space:nowrap}
@@ -416,8 +436,15 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-title .item{padding:10px 16px;font-size:18px}
 .fc-ds .fc-title .item.play{padding:12px 16px;font-size:24px}
 .fc-ds .fc-title .foot{bottom:calc(var(--dsbb) + 12px)}
-.fc-ds .fc-sel{padding:calc(var(--dst) + 52px) calc(var(--dsx) - 4px) calc(var(--dsbb) + 4px)}
+.fc-ds .fc-sel{padding:calc(var(--dsb) + 6px) calc(var(--dsx) + 6px) calc(var(--dsbb) + 6px)}
 .fc-ds .fc-sel h2.fc-logo{display:none}
+.fc-ds .fc-modegrid,.fc-ds .fc-mapgrid{grid-template-columns:1fr;gap:6px;padding:2px}
+.fc-ds .fc-modecard,.fc-ds .fc-mcard{padding:8px 10px}
+.fc-ds .fc-mk-wrap{gap:5px}
+.fc-ds .fc-mk-grid{display:flex;overflow-x:auto;touch-action:pan-x;scrollbar-width:none}
+.fc-ds .fc-mk-grid::-webkit-scrollbar{display:none}
+.fc-ds .fc-mk-grid .fc-tile{flex:0 0 112px}
+.fc-ds .fc-mk-dock{padding:6px 8px;gap:6px}
 .fc-ds .fc-setup{margin-top:auto;gap:4px 10px;padding:5px 8px 7px;border-radius:16px}
 .fc-ds .fc-mode,.fc-ds .fc-size{min-width:0;min-height:34px;padding:3px 9px;font-size:13px}
 .fc-ds .fc-mode{padding:3px 7px}
@@ -426,7 +453,7 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-world .arw{width:30px;height:34px}
 .fc-ds .fc-row{margin-top:2px;width:100%}
 .fc-ds .fc-tile{width:112px}
-.fc-ds .fc-play{margin-left:2px;padding:14px 16px;font-size:19px}
+.fc-ds .fc-play{margin-left:2px;padding:12px 16px;font-size:18px}
 @media (max-height:760px){.fc-ds .fc-tile .perk{display:none}}
 .fc-rotate .ds{pointer-events:auto;margin-top:8px;padding:12px 22px;border-radius:999px;background:#fffaf0;color:${PALETTE.ink};font-size:16px;font-weight:900;box-shadow:0 4px 0 rgba(43,35,64,.25);cursor:pointer}
 .fc-rotate small{display:block;font-size:13px;font-weight:700;opacity:.9}
@@ -447,8 +474,10 @@ export interface Hud {
   /** A line in the knockout feed: `a` knocked out `b`. */
   feed(line: FeedLine): void;
   /**
-   * After Play: Stage 1 is the Map Picker (with info, best animals & best modes),
-   * Stage 2 is the Mario Kart-style Character Select with Mode, options & Settings below, then PLAY.
+   * After Play:
+   * - Stage 1: Game Mode Selection (Capture, Conquest Control, Horde, Deathmatch, Hoard, Playful)
+   * - Stage 2: Map Picker filtered to the maps playable for the selected game type
+   * - Stage 3: Mario Kart-style Character Select with mode options & Settings dock, then PLAY
    */
   showSelect(
     current: string,
@@ -456,7 +485,7 @@ export interface Hud {
     progress: SelectInfo,
     onPick: (id: string) => void,
     onPlay: (setup: MatchSetup) => void,
-    onWorld: (id: string) => void,
+    onWorld: (id: string, mode?: Mode) => void,
     onBack: () => void,
     daily?: TitleDaily,
   ): void;
@@ -1700,106 +1729,150 @@ export function createHud(controls: Controls): Hud {
     },
     showSelect(current, chosen, info, onPick, onPlay, onWorld, onBack, daily) {
       let { mode, size, medic, difficulty, world } = chosen;
+      let hordeWaves = chosen.hordeWaves ?? 15;
+      let hordeTeamSize = chosen.hordeTeamSize ?? 8;
+      let hordeMaxEnemies = chosen.hordeMaxEnemies ?? 80;
       const { progress, open } = info;
       root.classList.add("fc-menu");
       const sel = el("div", "fc-sel", root);
-      // Two steps: first the map and your animal, then the match settings, then play.
+
+      interface ModeCardDef {
+        id: Mode;
+        name: string;
+        short: string;
+        accent: string;
+        blurb: string;
+        scale: string;
+        matchTag: string;
+      }
+      const MODE_CARDS: readonly ModeCardDef[] = [
+        {
+          id: "capture",
+          name: "CAPTURE",
+          short: "Capture",
+          accent: "#46b4e8",
+          blurb: "Raid rival land, grab their flags, and race them back to your base before time runs out.",
+          scale: "8v8 – 128v128",
+          matchTag: "Capture",
+        },
+        {
+          id: "conquest",
+          name: "CONQUEST CONTROL",
+          short: "Conquest",
+          accent: "#e8455b",
+          blurb: `Massive 128v128 war over 3 control flags. First to ${CONQUEST_TARGET} pts or 60s dominance wins — with revives, rocket towers & destructible towns.`,
+          scale: "128v128 · 3 Flags",
+          matchTag: "Conquest",
+        },
+        {
+          id: "horde",
+          name: "HORDE",
+          short: "Horde",
+          accent: "#ff9f1c",
+          blurb: "Co-op wave defense! Protect your flag with 10 hearts and 2× damage against up to 50 waves and 500 foes.",
+          scale: "4–32 Co-op",
+          matchTag: "Horde",
+        },
+        {
+          id: "deathmatch",
+          name: "DEATHMATCH",
+          short: "Deathmatch",
+          accent: "#9b7be8",
+          blurb: "Pure knockout brawl — pop rivals across the islands. Highest team KO score in 10 minutes takes the crown.",
+          scale: "8v8 – 128v128",
+          matchTag: "Deathmatch",
+        },
+        {
+          id: "hoard",
+          name: "HOARD",
+          short: "Hoard",
+          accent: "#3cbf7a",
+          blurb: `Steal and stack enemy flags at home to build points fast — first team to ${HOARD_TARGET} points wins.`,
+          scale: "8v8 – 128v128",
+          matchTag: "Hoard",
+        },
+        {
+          id: "playful",
+          name: "PLAYFUL",
+          short: "Playful",
+          accent: "#ff6b9a",
+          blurb: "High-speed one-flag chase with instant action and nonstop steals across the islands.",
+          scale: "8v8 – 128v128",
+          matchTag: "Playful",
+        },
+      ];
+      const modeMeta = (id: Mode): ModeCardDef => MODE_CARDS.find((m) => m.id === id) ?? MODE_CARDS[0];
+
+      // Ensure the initial mode is unlocked.
+      if (!open.has(mode)) mode = "capture";
+
+      const ensureValidWorld = (notify: boolean): void => {
+        const list = worldsForMode(mode);
+        if (!list.some((w) => w.id === world)) {
+          const fallback = list.find((w) => open.has(w.id)) ?? list[0];
+          if (fallback) {
+            world = fallback.id;
+          }
+        }
+        if (notify) onWorld(world, mode);
+      };
+
       const title = el("h2", "fc-logo", sel);
       const titleText = el("span", "", title);
       const titleSub = el("small", "", title);
-      const stepA = el("div", "fc-step", sel);
-      const stepB = el("div", "fc-step", sel);
-      let step: 1 | 2 = 1;
-      const showStep = (n: 1 | 2) => {
-        step = n;
-        stepA.hidden = n !== 1;
-        stepB.hidden = n !== 2;
-        titleText.textContent = n === 1 ? "MAP & ANIMAL" : "MATCH SETTINGS";
-        titleSub.textContent = n === 1 ? "Step 1 of 2: pick where to play and who you ride" : "Step 2 of 2: set up the match, then play!";
-        if (n === 2) refreshSummary();
-        else {
-          tiles.get(current)?.scrollIntoView({ inline: "center", block: "nearest" });
-          // The team size may have changed in step 2, and the snapshot shows that island.
-          drawView();
-        }
-      };
-      // Your points, and what they open next.
-      const pts = el("div", "fc-pts", stepA);
-      const next = nextUnlock(progress);
-      const nextIds = next ? [...(next.animals ?? []), ...(next.worlds ?? []), ...(next.modes ?? [])].filter((id) => !open.has(id)) : [];
-      pts.innerHTML = `<b>★ ${fmt(progress.points)}</b> POINTS` + (next && nextIds.length ? ` · NEXT: ${nextIds.map(unlockName).join(", ").toUpperCase()} AT ${fmt(next.at)}` : "");
-      // Back a step (or to the main menu from the first), and Settings from here too.
+
+      const step1 = el("div", "fc-step", sel); // Game Mode Select
+      const step2 = el("div", "fc-step", sel); // Filtered Map Select
+      const step3 = el("div", "fc-step", sel); // Mario Kart Character Select & Match Dock
+      let step: 1 | 2 | 3 = 1;
+
+      // Top-left navigation: Back steps 3 -> 2 -> 1 -> Main Menu, plus Settings.
       const corner = el("div", "fc-top-left", sel);
       corner.style.pointerEvents = "auto";
-      // Steering grabs any press it hears and would swallow these buttons' clicks.
       corner.addEventListener("pointerdown", (e) => e.stopPropagation());
       button(corner, "‹ BACK", "fc-chip fc-back", () => {
+        if (step === 3) return showStep(2);
         if (step === 2) return showStep(1);
         sel.remove();
         onBack();
       });
       button(corner, "SETTINGS", "fc-chip fc-back", openSettings);
-      // Step 1: the map, today's challenge, and the animals. In DS mode the top screen also shows a snapshot of the
-      // map from above, under your animal.
-      const view = el("div", "fc-mapview", stepA);
+
+      // DS mode top-screen map snapshot (visible on Steps 2 & 3).
+      const view = el("div", "fc-mapview", sel);
       const drawView = () => {
-        const def = MAPS.find((m) => m.size === size) ?? MAPS[0];
+        const effSize = mode === "conquest" ? 128 : mode === "horde" ? Math.max(8, Math.min(32, hordeTeamSize)) : size;
+        const def = MAPS.find((m) => m.size === effSize) ?? MAPS[0];
         view.style.setProperty("--fc-ar", String(((def.scale * 114) / (def.scale * def.wide * 50)).toFixed(3)));
-        if (!split || !view.isConnected) return;
+        view.style.display = step === 1 ? "none" : "";
+        if (!split || !view.isConnected || step === 1) return;
         const r = view.getBoundingClientRect();
         if (r.width < 10 || r.height < 10) return;
         const dpr = Math.min(2, window.devicePixelRatio || 1);
         view.replaceChildren(drawMapPreview(world, def.size, Math.round(r.width * dpr), Math.round(r.height * dpr)));
         view.classList.toggle("locked", !open.has(world));
-        el("i", "", view).textContent = `${worldById(world).name.toUpperCase()} · ${def.size}v${def.size}${open.has(world) ? "" : " · LOCKED"}`;
+        el("i", "", view).textContent = `${worldById(world).name.toUpperCase()} · ${modeMeta(mode).short.toUpperCase()}${open.has(world) ? "" : " · LOCKED"}`;
         const you = el("b", "", view);
         you.textContent = "YOUR BASE";
         you.style.left = "6px";
         you.style.background = TEAMS[0].color;
         const them = el("b", "", view);
-        them.textContent = "RIVALS";
+        them.textContent = mode === "horde" ? "WAVES" : "RIVALS";
         them.style.right = "6px";
         them.style.background = TEAMS[1].color;
       };
       refreshView = drawView;
-      const mapPanel = el("div", "fc-setup", stepA);
-      mapPanel.addEventListener("pointerdown", (e) => e.stopPropagation());
-      // The world: step through all eight; locked ones show what opens them.
-      const worldGroup = el("div", "fc-group", mapPanel);
-      el("label", "", worldGroup).textContent = "MAP";
-      const worldBox = el("div", "fc-world", worldGroup);
-      const prevW = el("div", "arw", worldBox);
-      prevW.textContent = "‹";
-      const worldName = el("div", "name", worldBox);
-      const nextW = el("div", "arw", worldBox);
-      nextW.textContent = "›";
-      const showWorld = () => {
-        const w = worldById(world);
-        const locked = !open.has(world);
-        worldName.textContent = w.name.toUpperCase();
-        worldName.classList.toggle("locked", locked);
-        const best = progress.best[world];
-        el("small", "", worldName).textContent = locked ? `LOCKED · ${fmt(costOf(world))} PTS` : best ? `${w.blurb.toUpperCase()} · BEST ${best}` : w.blurb.toUpperCase();
-        plays.textContent = `WHO PLAYS: ${whoPlays(world)}`;
-        refreshTiles();
-        refreshNext();
-        drawView();
-      };
-      const stepWorld = (d: number) => {
-        const i = WORLDS.findIndex((w) => w.id === world);
-        world = WORLDS[(i + d + WORLDS.length) % WORLDS.length].id;
-        showWorld();
-        sfx.pick();
-        onWorld(world);
-      };
-      prevW.addEventListener("click", () => stepWorld(-1));
-      nextW.addEventListener("click", () => stepWorld(1));
-      // Each map has its own animals: the ones that can get about on it.
-      const plays = el("div", "fc-plays", worldGroup);
-      // Today's Flag: one plain line, today's goal and what clearing it pays (or that it's done). It plays its own
-      // map and animal, so it skips the steps.
+
+      // ── STEP 1: GAME MODE SELECTION ───────────────────────────────────────
+      const pts = el("div", "fc-pts", step1);
+      const next = nextUnlock(progress);
+      const nextIds = next ? [...(next.animals ?? []), ...(next.worlds ?? []), ...(next.modes ?? [])].filter((id) => !open.has(id)) : [];
+      pts.innerHTML =
+        `<b>★ ${fmt(progress.points)}</b> POINTS` +
+        (next && nextIds.length ? ` · NEXT: ${nextIds.map(unlockName).join(", ").toUpperCase()} AT ${fmt(next.at)}` : "");
+
       if (daily) {
-        const line = el("div", `fc-today${daily.done ? " done" : ""}${daily.hot && !daily.done ? " hot" : ""}`, stepA);
+        const line = el("div", `fc-today${daily.done ? " done" : ""}${daily.hot && !daily.done ? " hot" : ""}`, step1);
         el("b", "", line).textContent = `DAILY: ${daily.goal}`;
         el("em", "", line).textContent = daily.done
           ? `DONE${daily.streak > 1 ? ` · ${daily.streak} DAYS IN A ROW` : ""}`
@@ -1812,38 +1885,155 @@ export function createHud(controls: Controls): Hud {
           daily.onPlay();
         });
       }
-      // Step 2: mode, team size, role and rivals share one panel.
-      const setup = el("div", "fc-setup", stepB);
-      setup.addEventListener("pointerdown", (e) => e.stopPropagation());
-      const modeGroup = el("div", "fc-group", setup);
-      el("label", "", modeGroup).textContent = "MODE";
-      const modes = el("div", "fc-seg", modeGroup);
-      const modeBtns = new Map<Mode, HTMLElement>();
-      const modeInfo: Array<[Mode, string, string]> = [
-        ["capture", "CAPTURE", "Most steals wins"],
-        ["hoard", "HOARD", `First to ${HOARD_TARGET} points`],
-        ["playful", "PLAYFUL", "One flag each"],
-        ["deathmatch", "DEATHMATCH", "Most KOs in 10 min"],
-      ];
-      for (const [id, name, info] of modeInfo) {
-        const locked = !open.has(id);
-        const b = el("div", locked ? "fc-mode locked" : "fc-mode", modes);
-        b.textContent = name;
-        el("small", "", b).textContent = locked ? `${fmt(costOf(id))} PTS` : info;
-        b.addEventListener("click", () => {
+
+      const modeGrid = el("div", "fc-modegrid", step1);
+      modeGrid.addEventListener("pointerdown", (e) => e.stopPropagation());
+      const modeCards = new Map<Mode, HTMLElement>();
+      for (const def of MODE_CARDS) {
+        const locked = !open.has(def.id);
+        const mapList = worldsForMode(def.id);
+        const unlockedCount = mapList.filter((w) => open.has(w.id)).length;
+        const card = el("div", `fc-modecard${locked ? " locked" : ""}`, modeGrid);
+        const bar = el("div", "bar", card);
+        bar.style.background = def.accent;
+        const head = el("div", "head", card);
+        el("b", "", head).textContent = def.name;
+        if (locked) el("span", "tag", head).textContent = `LOCKED · ${fmt(costOf(def.id))} PTS`;
+        else if (def.id === "conquest") el("span", "tag", head).textContent = "3 HUGE MAPS";
+        else if (def.id === "horde") el("span", "tag", head).textContent = "CO-OP WAVES";
+        el("div", "blurb", card).textContent = def.blurb;
+        const meta = el("div", "meta", card);
+        el("span", "", meta).innerHTML = `<strong>${mapList.length} ${mapList.length === 1 ? "Map" : "Maps"}</strong> (${unlockedCount} open)`;
+        el("span", "", meta).textContent = def.scale;
+        card.addEventListener("click", () => {
           if (locked) {
-            nope(b);
+            nope(card);
             return;
           }
-          mode = id;
-          modeBtns.forEach((n, k) => n.classList.toggle("on", k === mode));
+          mode = def.id;
+          ensureValidWorld(true);
           sfx.pick();
+          showStep(2);
         });
-        modeBtns.set(id, b);
+        modeCards.set(def.id, card);
       }
-      modeBtns.forEach((n, k) => n.classList.toggle("on", k === mode));
-      // Team size; the two biggest play on gigantic maps with outposts.
-      const sizeGroup = el("div", "fc-group", setup);
+
+      // ── STEP 2: FILTERED MAP SELECTION ────────────────────────────────────
+      const modeChip = el("div", "fc-modechip", step2);
+      modeChip.addEventListener("pointerdown", (e) => e.stopPropagation());
+      modeChip.addEventListener("click", () => {
+        sfx.pick();
+        showStep(1);
+      });
+
+      const mapGrid = el("div", "fc-mapgrid", step2);
+      mapGrid.addEventListener("pointerdown", (e) => e.stopPropagation());
+
+      function renderMapGrid(): void {
+        const mInfo = modeMeta(mode);
+        const maps = worldsForMode(mode);
+        modeChip.replaceChildren();
+        const dot = el("i", "", modeChip);
+        dot.style.background = mInfo.accent;
+        el("span", "", modeChip).textContent = `${mInfo.name} · ${maps.length} MAPS`;
+        el("small", "", modeChip).textContent = "CHANGE MODE ›";
+
+        mapGrid.replaceChildren();
+        for (const w of maps) {
+          const locked = !open.has(w.id);
+          const rec = !locked && w.bestModes.includes(mInfo.matchTag);
+          const best = progress.best[w.id];
+          const card = el("div", `fc-mcard${locked ? " locked" : ""}${w.id === world ? " on" : ""}`, mapGrid);
+          const bar = el("div", "bar", card);
+          bar.style.background = `linear-gradient(90deg, ${w.palette.grassLow} 0%, ${w.palette.sand} 52%, ${w.palette.waterShallow} 100%)`;
+          const head = el("div", "head", card);
+          el("b", "", head).textContent = w.name;
+          if (locked) {
+            el("span", "tag", head).textContent = `LOCKED · ${fmt(costOf(w.id))} PTS`;
+          } else if (w.conquest && mode === "conquest") {
+            el("span", "tag", head).textContent = "CONQUEST";
+          } else if (rec) {
+            el("span", "tag rec", head).textContent = "BEST FIT";
+          } else if (best) {
+            el("span", "tag rec", head).textContent = `BEST ${fmt(best)}`;
+          }
+          el("div", "blurb", card).textContent = w.blurb;
+          const meta = el("div", "meta", card);
+          const extra = best && !locked && (rec || (w.conquest && mode === "conquest")) ? ` · Best: ${fmt(best)}` : "";
+          meta.innerHTML = `<strong>Best:</strong> ${w.bestAnimals.join(", ")}<br><strong>Plays:</strong> ${whoPlays(w.id)}${extra}`;
+
+          card.addEventListener("click", () => {
+            if (locked) {
+              nope(card);
+              return;
+            }
+            const changed = world !== w.id;
+            world = w.id;
+            if (changed) onWorld(world, mode);
+            refreshTiles();
+            sfx.pick();
+            showStep(3);
+          });
+        }
+      }
+
+      // ── STEP 3: MARIO KART CHARACTER SELECT & MATCH DOCK ──────────────────
+      const mkWrap = el("div", "fc-mk-wrap", step3);
+      const mkGrid = el("div", "fc-mk-grid", mkWrap);
+      mkGrid.addEventListener("pointerdown", (e) => e.stopPropagation());
+
+      const tiles = new Map<string, HTMLElement>();
+      const pick = (id: string) => {
+        if (!open.has(id) || !allowedOn(id, world)) {
+          const tile = tiles.get(id);
+          if (tile) nope(tile);
+          return;
+        }
+        current = id;
+        tiles.forEach((t, key) => t.classList.toggle("on", key === id));
+        onPick(id);
+        refreshPlayBtn();
+      };
+
+      for (const id of ANIMAL_IDS) {
+        const tile = animalTile(ANIMALS[id], mkGrid);
+        if (!open.has(id)) {
+          tile.classList.add("locked");
+          el("div", "lock", tile).textContent = `LOCKED · ${fmt(costOf(id))} PTS`;
+        }
+        tile.addEventListener("click", () => pick(id));
+        tiles.set(id, tile);
+      }
+
+      function refreshTiles(): void {
+        if (!tiles.size) return;
+        tiles.forEach((tile, id) => {
+          const banned = open.has(id) && !allowedOn(id, world);
+          tile.classList.toggle("banned", banned);
+          tile.querySelector(".ban")?.remove();
+          if (banned) el("div", "lock ban", tile).textContent = "NOT ON THIS MAP";
+        });
+        if (!open.has(current) || !allowedOn(current, world)) {
+          const swap = allowedPick(current, world);
+          const choice =
+            open.has(swap) && allowedOn(swap, world) ? swap : allowedAnimals(world).find((id) => open.has(id));
+          if (choice) {
+            pick(choice);
+          } else {
+            tiles.forEach((t, key) => t.classList.toggle("on", key === current));
+          }
+        } else {
+          tiles.forEach((t, key) => t.classList.toggle("on", key === current));
+        }
+        refreshPlayBtn();
+      }
+
+      const dock = el("div", "fc-mk-dock", mkWrap);
+      dock.addEventListener("pointerdown", (e) => e.stopPropagation());
+      const dockOpts = el("div", "fc-mk-opts", dock);
+
+      // Classic Team Size selector (shown for Capture, Hoard, Playful, Deathmatch).
+      const sizeGroup = el("div", "fc-group", dockOpts);
       el("label", "", sizeGroup).textContent = "TEAM SIZE";
       const sizes = el("div", "fc-seg", sizeGroup);
       const sizeBtns = new Map<number, HTMLElement>();
@@ -1855,22 +2045,61 @@ export function createHud(controls: Controls): Hud {
           size = def.size;
           sizeBtns.forEach((n, k) => n.classList.toggle("on", k === size));
           sfx.pick();
+          drawView();
         });
         sizeBtns.set(def.size, b);
       }
       sizeBtns.forEach((n, k) => n.classList.toggle("on", k === size));
-      // Runner, or a medic who plants respawn flags for the team.
-      const roleGroup = el("div", "fc-group", setup);
+
+      // Conquest fixed scale readout (shown for Conquest Control).
+      const conquestGroup = el("div", "fc-group", dockOpts);
+      el("label", "", conquestGroup).textContent = "BATTLE SCALE";
+      const conquestReadout = el("div", "fc-horde-ctrl", conquestGroup);
+      conquestReadout.textContent = `128v128 · 3 FLAGS · ${CONQUEST_TARGET} PTS`;
+
+      // Horde sliders (shown for Horde).
+      const hordeGroup = el("div", "fc-group", dockOpts);
+      el("label", "", hordeGroup).textContent = "HORDE SETUP";
+      const hordeRow = el("div", "fc-seg", hordeGroup);
+      const makeSlider = (label: string, min: number, max: number, value: number, onChange: (v: number) => void) => {
+        const box = el("label", "fc-horde-ctrl", hordeRow);
+        const txt = el("span", "", box);
+        const inp = document.createElement("input");
+        inp.type = "range";
+        inp.min = String(min);
+        inp.max = String(max);
+        inp.value = String(value);
+        const sync = () => (txt.textContent = `${label} ${inp.value}`);
+        inp.addEventListener("input", () => {
+          onChange(Number(inp.value));
+          sync();
+        });
+        sync();
+        box.appendChild(inp);
+      };
+      makeSlider("WAVES", 1, 50, hordeWaves, (v) => {
+        hordeWaves = v;
+      });
+      makeSlider("TEAM", 4, 32, hordeTeamSize, (v) => {
+        hordeTeamSize = v;
+        drawView();
+      });
+      makeSlider("FOES", 1, 500, hordeMaxEnemies, (v) => {
+        hordeMaxEnemies = v;
+      });
+
+      // Role selector (Runner vs Medic).
+      const roleGroup = el("div", "fc-group", dockOpts);
       el("label", "", roleGroup).textContent = "ROLE";
       const roles = el("div", "fc-seg", roleGroup);
       const roleBtns: Array<[boolean, HTMLElement]> = [];
-      for (const [isMedic, name, info] of [
-        [false, "RUNNER", "STEAL FLAGS"],
-        [true, "MEDIC", "RESPAWN FLAGS"],
+      for (const [isMedic, name, desc] of [
+        [false, "RUNNER", "STEAL & FIGHT"],
+        [true, "MEDIC", "REVIVE & FLAG"],
       ] as const) {
         const b = el("div", "fc-size", roles);
         b.textContent = name;
-        el("small", "", b).textContent = info;
+        el("small", "", b).textContent = desc;
         b.addEventListener("click", () => {
           medic = isMedic;
           roleBtns.forEach(([k, n]) => n.classList.toggle("on", k === medic));
@@ -1879,19 +2108,20 @@ export function createHud(controls: Controls): Hud {
         roleBtns.push([isMedic, b]);
       }
       roleBtns.forEach(([k, n]) => n.classList.toggle("on", k === medic));
-      // How good the rival CPUs are; your teammates always play Medium.
-      const diffGroup = el("div", "fc-group", setup);
+
+      // Rival AI skill selector.
+      const diffGroup = el("div", "fc-group", dockOpts);
       el("label", "", diffGroup).textContent = "RIVALS";
       const diffs = el("div", "fc-seg", diffGroup);
       const diffBtns = new Map<Difficulty, HTMLElement>();
-      for (const [id, name, info] of [
+      for (const [id, name, desc] of [
         ["easy", "EASY", "RELAXED"],
-        ["medium", "MEDIUM", "FAIR FIGHT"],
+        ["medium", "MEDIUM", "FAIR"],
         ["hard", "HARD", "SHARP"],
       ] as const) {
         const b = el("div", "fc-size", diffs);
         b.textContent = name;
-        el("small", "", b).textContent = info;
+        el("small", "", b).textContent = desc;
         b.addEventListener("click", () => {
           difficulty = id;
           diffBtns.forEach((n, k) => n.classList.toggle("on", k === difficulty));
@@ -1900,98 +2130,86 @@ export function createHud(controls: Controls): Hud {
         diffBtns.set(id, b);
       }
       diffBtns.forEach((n, k) => n.classList.toggle("on", k === difficulty));
-      const row = el("div", "fc-row", stepA);
-      const tiles = new Map<string, HTMLElement>();
-      const pick = (id: string) => {
-        if (!open.has(id) || !allowedOn(id, world)) {
-          nope(tiles.get(id)!);
-          return;
-        }
-        current = id;
-        tiles.forEach((t, key) => t.classList.toggle("on", key === id));
-        onPick(id);
-      };
-      // The tiles don't fit a phone, so they scroll sideways; a tap (not a swipe) picks.
-      const strip = el("div", "fc-tiles", row);
-      strip.addEventListener("pointerdown", (e) => e.stopPropagation());
-      for (const id of ANIMAL_IDS) {
-        const tile = animalTile(ANIMALS[id], strip);
-        if (!open.has(id)) {
-          tile.classList.add("locked");
-          el("div", "lock", tile).textContent = `LOCKED · ${fmt(costOf(id))} PTS`;
-        }
-        tile.addEventListener("click", () => pick(id));
-        tiles.set(id, tile);
-      }
-      /**
-       * Grey out the animals that can't play this map, and if yours is one, switch to the open one that suits it best,
-       * so step 2 always has an animal allowed here.
-       */
-      function refreshTiles() {
-        if (!tiles.size) return;
-        tiles.forEach((tile, id) => {
-          const banned = open.has(id) && !allowedOn(id, world);
-          tile.classList.toggle("banned", banned);
-          tile.querySelector(".ban")?.remove();
-          if (banned) el("div", "lock ban", tile).textContent = "NOT ON THIS MAP";
-        });
-        if (allowedOn(current, world)) return;
-        const swap = allowedPick(current, world);
-        const choice = open.has(swap) && allowedOn(swap, world) ? swap : allowedAnimals(world).find((id) => open.has(id));
-        if (choice) {
-          pick(choice);
-          tiles.get(choice)?.scrollIntoView({ inline: "center", block: "nearest" });
-        } else tiles.forEach((t, key) => t.classList.toggle("on", key === current));
-      }
-      const nextBtn = el("div", "fc-play", row);
-      nextBtn.textContent = "NEXT ›";
-      function refreshNext() {
-        nextBtn.classList.toggle("locked", !open.has(world) || !allowedOn(current, world));
-      }
-      nextBtn.addEventListener("pointerdown", (e) => e.stopPropagation());
-      nextBtn.addEventListener("click", () => {
-        if (!open.has(world)) {
-          nope(worldName);
-          nope(nextBtn);
-          return;
-        }
-        // None of your open animals can play this map yet.
-        if (!allowedOn(current, world)) {
-          nope(plays);
-          nope(nextBtn);
-          return;
-        }
+
+      const dockActions = el("div", "fc-mk-actions", dock);
+      const summary = el("div", "fc-sum", dockActions);
+      summary.addEventListener("click", () => {
         sfx.pick();
         showStep(2);
       });
-      // Step 2's foot: what you picked in step 1, and PLAY.
-      const playRow = el("div", "fc-row", stepB);
-      const summary = el("div", "fc-sum", playRow);
-      summary.addEventListener("pointerdown", (e) => e.stopPropagation());
-      summary.addEventListener("click", () => {
-        sfx.pick();
-        showStep(1);
-      });
-      function refreshSummary() {
-        summary.replaceChildren();
-        el("small", "", summary).textContent = "MAP · ANIMAL";
-        el("span", "", summary).textContent = `${worldById(world).name} · ${ANIMALS[current]?.name ?? ""}`;
-      }
-      const play = el("div", "fc-play", playRow);
+
+      const play = el("div", "fc-play", dockActions);
       play.textContent = "PLAY";
+
+      function refreshPlayBtn(): void {
+        play.classList.toggle("locked", !open.has(world) || !open.has(mode) || !allowedOn(current, world));
+      }
+
+      function refreshDock(): void {
+        sizeGroup.style.display = mode === "conquest" || mode === "horde" ? "none" : "";
+        conquestGroup.style.display = mode === "conquest" ? "" : "none";
+        hordeGroup.style.display = mode === "horde" ? "" : "none";
+        summary.replaceChildren();
+        el("small", "", summary).textContent = `${modeMeta(mode).name} · CHANGE MAP`;
+        el("span", "", summary).textContent = worldById(world).name;
+        refreshPlayBtn();
+      }
+
       play.addEventListener("pointerdown", (e) => {
         e.stopPropagation();
-        if (!open.has(world)) {
+        if (!open.has(mode)) {
           showStep(1);
-          nope(worldName);
+          return;
+        }
+        if (!open.has(world)) {
+          showStep(2);
+          return;
+        }
+        if (!allowedOn(current, world)) {
+          nope(play);
           return;
         }
         sel.remove();
         root.classList.remove("fc-menu");
-        onPlay({ mode, size, medic, difficulty, world });
+        onPlay({
+          mode,
+          size: mode === "conquest" ? 128 : size,
+          medic,
+          difficulty,
+          world,
+          hordeWaves,
+          hordeTeamSize,
+          hordeMaxEnemies,
+        });
       });
+
+      const showStep = (n: 1 | 2 | 3) => {
+        step = n;
+        step1.hidden = n !== 1;
+        step2.hidden = n !== 2;
+        step3.hidden = n !== 3;
+        if (n === 1) {
+          titleText.textContent = "GAME MODE";
+          titleSub.textContent = "Step 1 of 3 · Choose your game type";
+          modeCards.forEach((card, id) => card.classList.toggle("on", id === mode));
+        } else if (n === 2) {
+          ensureValidWorld(true);
+          const mInfo = modeMeta(mode);
+          titleText.textContent = `${mInfo.name} MAPS`;
+          titleSub.textContent = `Step 2 of 3 · Pick a map for ${mInfo.short}`;
+          renderMapGrid();
+        } else {
+          ensureValidWorld(false);
+          titleText.textContent = "CHOOSE RIDER";
+          titleSub.textContent = `Step 3 of 3 · ${modeMeta(mode).short} on ${worldById(world).name}`;
+          refreshTiles();
+          refreshDock();
+          tiles.get(current)?.scrollIntoView({ inline: "center", block: "nearest" });
+        }
+        drawView();
+      };
+
       pick(open.has(current) && allowedOn(current, world) ? current : allowedAnimals(world).find((id) => open.has(id)) ?? "lion");
-      showWorld();
       showStep(1);
     },
     countdown(onDone) {

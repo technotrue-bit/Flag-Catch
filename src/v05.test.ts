@@ -14,7 +14,8 @@ import {
 } from "./sim";
 import { isWater, surfaceHeight } from "./terrain";
 import { RAIN_CHANCE, getWeatherForMatch, setWeatherProvider } from "./weather";
-import { worldById } from "./worlds";
+import { costOf } from "./progress";
+import { worldById, worldsForMode } from "./worlds";
 
 const BASE_OPTS = {
   seed: 12,
@@ -525,4 +526,26 @@ describe("Flag Pop v0.5 weather & holiday decor", () => {
     expect(detectHoliday("christmas", new Date(2026, 5, 15))).toBe("christmas");
     expect(detectHoliday("halloween", new Date(2026, 5, 15))).toBe("halloween");
   });
+
+  it("filters maps by selected game mode and ensures every mode has a starter map", () => {
+    const conquestIds = worldsForMode("conquest").map((w) => w.id);
+    expect(conquestIds).toEqual(["timberlands", "snowpeak", "harbor"]);
+
+    const hordeWorlds = worldsForMode("horde");
+    expect(hordeWorlds.length).toBe(10);
+    expect(hordeWorlds.some((w) => w.id === "lagoon")).toBe(false);
+    expect(hordeWorlds.slice(0, 4).map((w) => w.id)).toEqual(["home", "timberlands", "snowpeak", "harbor"]);
+
+    for (const classic of ["capture", "hoard", "playful", "deathmatch"] as const) {
+      const ids = worldsForMode(classic).map((w) => w.id);
+      expect(ids).toEqual(["home", "reef", "bluffs", "frost", "lagoon", "storm", "dunes", "lava"]);
+    }
+
+    for (const m of ["capture", "conquest", "horde", "deathmatch", "hoard", "playful"] as const) {
+      const maps = worldsForMode(m);
+      expect(maps.length).toBeGreaterThan(0);
+      expect(maps.some((w) => costOf(w.id) === 0)).toBe(true);
+    }
+  });
 });
+

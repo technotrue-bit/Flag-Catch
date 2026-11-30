@@ -1993,10 +1993,13 @@ function showSelect(): void {
       freshMatch(false);
       startCountdown(false);
     },
-    (id) => {
+    (id, nextMode) => {
       clearTimeout(worldPreview);
       worldPreview = window.setTimeout(() => {
-        if (phase !== "select" || id === match.world.id) return;
+        if (phase !== "select") return;
+        const modeChanged = nextMode !== undefined && nextMode !== mode;
+        if (!modeChanged && id === match.world.id) return;
+        if (nextMode !== undefined) mode = nextMode;
         worldId = id;
         freshMatch(false);
       }, 200);
