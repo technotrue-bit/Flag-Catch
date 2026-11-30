@@ -7,9 +7,9 @@
  */
 import * as THREE from "three";
 import { ANIMALS } from "./animals";
-import { type Mood, buzz, moodTone, music, sfx, unlockAudio } from "./audio";
+import { type Mood, buzz, distanceGain, moodTone, music, setWeatherAmbience, sfx, unlockAudio } from "./audio";
 import { Fx } from "./fx";
-import { type DailyResult, type FeedLine, type MatchStats, type TitleDaily, createHud } from "./hud";
+import { type DailyResult, type DeathMark, type FeedLine, type MatchStats, type TitleDaily, createHud } from "./hud";
 import { shortName, streakTitle } from "./streaks";
 import { leaveGame } from "./leave";
 import { reportReady } from "./ready";
@@ -18,9 +18,25 @@ import { type AnimalRig, buildAnimal } from "./critters";
 import { Crowd, TOKEN_RANGE } from "./crowd";
 import { curveTheWorld, dip, overHorizon, pinDip } from "./globe";
 import { Sharpness } from "./quality";
-import { type FlagRig, buildFlag, buildMedicBadge, buildRespawnFlag, toon, waveFlag } from "./models";
+import {
+  type ConquestFlagRig,
+  type CraterRig,
+  type FlagRig,
+  type RocketTowerRig,
+  buildConquestFlag,
+  buildCrater,
+  buildCrown,
+  buildFlag,
+  buildMedicBadge,
+  buildRespawnFlag,
+  buildRocketTower,
+  toon,
+  waveFlag,
+} from "./models";
 import { FLAG_ENEMY, FLAG_FREE, ME_GLOW, TEAMS } from "./palette";
 import {
+  CONQUEST_TARGET,
+  DEATHMATCH_TIME,
   type Difficulty,
   HOARD_TARGET,
   ITEMS,
@@ -31,7 +47,6 @@ import {
   NO_INPUT,
   STEP,
   type SimEvent,
-  DEATHMATCH_TIME,
   createMatch,
   isMode,
   liveMatchState,
@@ -54,13 +69,14 @@ import { InputSender } from "./net/inputs";
 import { type View } from "./net/view";
 import { type Who, checkTicket } from "./net/ticket";
 import { type RoomScreen, showBusy, showMessage, showOnlineMenu, showRoom } from "./onlineui";
-import { MAPS, WATER_Y, groundHeight, landOf, mapFor, surfaceHeight } from "./terrain";
+import { CONQUEST_MAP, MAPS, WATER_Y, groundHeight, landOf, mapFor, surfaceHeight } from "./terrain";
 import { WORLDS, worldById } from "./worlds";
 import { type World, buildWorld } from "./world";
 import { camTurnRate, onSettings, settings } from "./settings";
 import { createLook, sceneryFor } from "./look";
 import { cue } from "./cues";
 import { applyDs, ds } from "./ds";
+import { detectHoliday } from "./holiday";
 
 const params = new URLSearchParams(location.search);
 const store = (() => {
@@ -92,6 +108,17 @@ if (!isOpen(worldId)) worldId = "home";
 let humanMedic = loadMedic();
 let difficulty: Difficulty = loadDifficulty();
 let perTeam = params.has("per") ? clampInt(Number(params.get("per")), 1, 64) : loadSize();
+let hordeWaves = 15;
+let hordeTeamSize = 8;
+let hordeMaxEnemies = 40;
+/** Kill leader crown carried across consecutive rounds of the same mode. */
+let sessionCrownLeader = -1;
+let sessionCrownMode: Mode | null = null;
+/** Recent death spots of player 0 shown as X's on the minimap for 5s after respawn. */
+let deathMarks: DeathMark[] = [];
+let lastDeathPos: { x: number; z: number } | null = null;
+let lastKoByMePos: { x: number; y: number; z: number } | null = null;
+let missileBeepCd = 0;
 const timeParam = params.has("time") ? clampInt(Number(params.get("time")), 20, 900) : 0;
 let mode: Mode = isMode(params.get("mode")) ? (params.get("mode") as Mode) : loadMode();
 if (!isOpen(mode)) mode = "capture";
@@ -142,10 +169,10 @@ let dailyRun: Daily | null = null;
 let match: Match = newMatch(Number(params.get("seed") ?? 1));
 let world: World = makeWorld();
 const crowd = new Crowd(scene);
-/** The island's scenery for this match, at the Graphics setting's detail. */
+/** The island's scenery for this match, at the Graphics setting's detail and holiday theme. */
 function makeWorld(): World {
-  look.setBright(match.world.id === "frost");
-  return buildWorld(scene, match, sceneryFor(settings.graphics), renderer);
+  look.setBright(match.world.id === "frost" || match.world.id === "snowpeak");
+  return buildWorld(scene, match, sceneryFor(settings.graphics), renderer, detectHoliday(settings.holiday));
 }
 const fx = new Fx(scene);
 const controls = createControls(document.body);
@@ -228,6 +255,12 @@ function pin(p: Match["players"][number]): void {
   if (prev.length >= (p.id + 1) * 4) prev.set([p.x, p.y, p.z, p.heading], p.id * 4);
 }
 const flagViews: FlagRig[] = [];
+const controlFlagViews: ConquestFlagRig[] = [];
+const towerViews = new Map<number, RocketTowerRig>();
+const craterViews = new Map<number, CraterRig>();
+const crownMesh = buildCrown();
+crownMesh.visible = false;
+scene.add(crownMesh);
 const fireGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.7, 10);
 fireGeo.rotateX(Math.PI / 2);
 const fireMat = toon("#e8455b");
@@ -251,13 +284,13 @@ const haloGeo = new THREE.RingGeometry(1.45, 1.75, 32);
 haloGeo.rotateX(-Math.PI / 2);
 const arrowGeo = new THREE.ConeGeometry(0.42, 0.75, 4);
 arrowGeo.rotateX(Math.PI);
-// Shared so a crowd of rings costs four materials, not 256.
+// Shared so a crowd of rings costs four materials, not hundreds.
 const ringMats = TEAMS.map((t) => new THREE.MeshBasicMaterial({ color: t.color, transparent: true, opacity: 0.32, depthWrite: false }));
 const bandMats = TEAMS.map((t) => new THREE.MeshBasicMaterial({ color: t.color, transparent: true, opacity: 0.95, depthWrite: false }));
-// One batch per team for the fills and one for the bands: four draws for
-// every ring on the island, where two meshes each cost up to 256.
+// Up to 520 slots per team so 128v128 Conquest and 500-enemy Horde fit cleanly.
+const MAX_RING_SLOTS = 520;
 const ringBatches = TEAMS.map((_, team) =>
-  [new THREE.InstancedMesh(ringGeo, ringMats[team], 64), new THREE.InstancedMesh(bandGeo, bandMats[team], 64)].map((batch) => {
+  [new THREE.InstancedMesh(ringGeo, ringMats[team], MAX_RING_SLOTS), new THREE.InstancedMesh(bandGeo, bandMats[team], MAX_RING_SLOTS)].map((batch) => {
     batch.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     batch.count = 0;
     batch.frustumCulled = false;
@@ -299,13 +332,31 @@ const SHADOW_RANGE = 24;
 const SHADOW_CASTERS = 10;
 
 /** A match from the current picks. A daily passes no plans to avoid, so every phone plays the same match. */
-function newMatch(seed: number, avoidPlans: readonly string[] = lastPlans): Match {
-  const map = mapFor(perTeam);
-  // Hoard ends at the points target; the 15 minute cap only stops a stalemate. Team Deathmatch plays 10 minutes.
-  const duration = mode === "hoard" ? 900 : timeParam || (mode === "deathmatch" ? DEATHMATCH_TIME : map.duration);
-  // Capture plays for one big flag a side; Hoard needs a pile to fight over.
+function newMatch(seed: number, avoidPlans: readonly string[] = lastPlans, carryCrown = false): Match {
+  const isConquest = mode === "conquest";
+  const isHorde = mode === "horde";
+  const map = isConquest ? CONQUEST_MAP : mapFor(isHorde ? hordeTeamSize : perTeam);
+  // Hoard & Conquest end on points; Horde ends on wave clear or flag loss; Deathmatch is 10 min.
+  const duration = mode === "hoard" || isConquest ? 1200 : isHorde ? 1800 : timeParam || (mode === "deathmatch" ? DEATHMATCH_TIME : map.duration);
   const flagsPerTeam = mode === "hoard" ? map.flagsPerTeam : 1;
-  return createMatch({ seed, humanAnimal, perTeam, duration, flagsPerTeam, mode, map, humanMedic, difficulty, world: worldId, avoidPlans });
+  const effectivePerTeam = isConquest ? 128 : isHorde ? hordeTeamSize : perTeam;
+  const effectiveWorld = isConquest && !worldById(worldId).conquest ? "timberlands" : worldId;
+  const initialCrownHolder = carryCrown && sessionCrownMode === mode ? sessionCrownLeader : -1;
+  return createMatch({
+    seed,
+    humanAnimal,
+    perTeam: effectivePerTeam,
+    duration,
+    flagsPerTeam,
+    mode,
+    map,
+    humanMedic,
+    difficulty,
+    world: effectiveWorld,
+    avoidPlans,
+    horde: mode === "horde" ? { maxWaves: hordeWaves, teamSize: hordeTeamSize, enemyCap: hordeMaxEnemies } : undefined,
+    initialCrownHolder,
+  });
 }
 
 function rebuildViews(): void {
@@ -340,6 +391,18 @@ function rebuildViews(): void {
     scene.add(f.root);
     flagViews.push(f);
   }
+  for (const cf of controlFlagViews) scene.remove(cf.root);
+  controlFlagViews.length = 0;
+  for (const cf of match.controlFlags) {
+    const rig = buildConquestFlag();
+    rig.root.position.set(cf.x, Math.max(groundHeight(cf.x, cf.z), WATER_Y), cf.z);
+    scene.add(rig.root);
+    controlFlagViews.push(rig);
+  }
+  for (const tw of towerViews.values()) scene.remove(tw.root);
+  towerViews.clear();
+  for (const cr of craterViews.values()) scene.remove(cr.root);
+  craterViews.clear();
   for (const mesh of fireMeshes.values()) scene.remove(mesh);
   fireMeshes.clear();
   for (const g of respawnViews.values()) scene.remove(g);
@@ -523,10 +586,14 @@ function humanInput(): Input {
     useItem: controls.itemQueued,
     plant: controls.plantQueued,
     fire: controls.fire,
+    special: controls.specialQueued,
+    tower: controls.towerQueued,
   };
   controls.throwQueued = false;
   controls.itemQueued = false;
   controls.plantQueued = false;
+  controls.specialQueued = false;
+  controls.towerQueued = false;
   return input;
 }
 
@@ -560,16 +627,16 @@ let myStreak = 0;
 const feedLines = new Map<number, FeedLine>();
 const nameOf = (id: number) => (id === 0 ? "YOU" : shortName(match.players[id].def.name));
 
-/** Text that pops up from a spot in the world, like KO! over the rival you knocked out. */
+/** Text that pops up from a spot in the world, like hit / KNOCKOUT / streak / SHUTDOWN over the rival. */
 const popAt = new THREE.Vector3();
-function floatAt(x: number, y: number, z: number, text: string, color: string): void {
+function floatAt(x: number, y: number, z: number, text: string, color: string, variant?: "hit" | "ko" | "streak" | "shutdown" | "points"): void {
   popAt.set(x, y - dip(x - camera.position.x, z - camera.position.z), z).project(camera);
   if (popAt.z > 1) return;
   const view = renderer.domElement.getBoundingClientRect();
-  hud.floatText(view.left + (popAt.x * 0.5 + 0.5) * view.width, view.top + (-popAt.y * 0.5 + 0.5) * view.height, text, color);
+  hud.floatText(view.left + (popAt.x * 0.5 + 0.5) * view.width, view.top + (-popAt.y * 0.5 + 0.5) * view.height, text, color, variant);
 }
 
-/** Your knockout, made to land: a beat of freeze then slow motion, a shockwave, a punch of sound and a KO! pop. */
+/** Your knockout, made to land: a beat of freeze then slow motion, a shockwave, a punch of sound and attacker-only KNOCKOUT popup. */
 function knockoutPunch(e: { x: number; y: number; z: number; player: number }, pan: number): void {
   const calm = settings.calm;
   const victim = match.players[e.player];
@@ -580,30 +647,60 @@ function knockoutPunch(e: { x: number; y: number; z: number; player: number }, p
   sfx.ko(pan, 1);
   flash(e.x, e.y - 0.4, e.z, "blast");
   fx.burst(e.x, e.y + 0.4, e.z, ["#ffd166", "#ffffff", "#ff9f1c", TEAMS[victim.team].color], calm ? 24 : 48, 13, 14, 0.3);
-  views[e.player].squash = 0.4;
-  floatAt(e.x, e.y + 1.6, e.z, "KO!", "#ffd166");
+  if (views[e.player]) views[e.player].squash = 0.4;
+  lastKoByMePos = { x: e.x, y: e.y, z: e.z };
+  floatAt(e.x, e.y + 1.9, e.z, "KNOCKOUT", "#ffd166", "ko");
   hud.flash("rgba(255,209,102,.6)", 0.55);
   hud.ko("KNOCKOUT!", `${nameOf(e.player)} · +8`, "#ffd166", 1);
   cue("knockout");
   buzz([30, 30, 60]);
 }
 
-function handleEvents(): void {
-  countStats();
-  if (dailyRun && phase === "play" && !match.over) showGoal(dailyRun);
+function handleEvents(silent = false): void {
+  if (!silent) {
+    countStats();
+    if (dailyRun && phase === "play" && !match.over) showGoal(dailyRun);
+  }
   const right = new THREE.Vector3(-Math.cos(camYaw), 0, Math.sin(camYaw));
   for (const e of match.events) {
     if (e.kind === "end") {
-      sfx.end();
+      if (!silent) sfx.end();
       continue;
     }
     if (e.kind === "overtime") {
-      cue("overtime");
-      hud.call("OVERTIME!", "#ffd166");
+      if (!silent) {
+        cue("overtime");
+        hud.call("OVERTIME!", "#ffd166");
+      }
       continue;
     }
     if (e.kind === "jump") {
-      if (e.player === 0) sfx.jump(0, 1);
+      if (!silent && e.player === 0) sfx.jump(0, 1);
+      continue;
+    }
+    if (e.kind === "wave") {
+      if (!silent) {
+        sfx.whistle();
+        hud.call(`WAVE ${e.wave} / ${e.maxWaves}`, "#ffd166");
+      }
+      continue;
+    }
+    if (e.kind === "dominance") {
+      if (!silent) {
+        if (e.active && (e.team === 0 || e.team === 1)) {
+          sfx.streak(4);
+          hud.call(`${TEAMS[e.team].name.toUpperCase()} DOMINANCE! 60s`, TEAMS[e.team].color);
+        } else {
+          hud.call("DOMINANCE HALTED!", "#7fd8ff");
+        }
+      }
+      continue;
+    }
+    if (e.kind === "assist") {
+      if (!silent && e.player === 0) {
+        const me = match.players[0];
+        floatAt(me.x, me.y + 2.6, me.z, "ASSIST +4", "#7fd8ff", "points");
+      }
       continue;
     }
     const ex = "x" in e ? e.x : 0;
@@ -612,41 +709,122 @@ function handleEvents(): void {
     const dz = ez - camera.position.z;
     const dist = Math.hypot(dx, dz) || 1;
     const pan = (dx * right.x + dz * right.z) / dist;
-    const near = Math.max(0.12, Math.min(1, 1 - dist / 80));
-    const mine = "player" in e && e.player === 0;
-    // Animals nearby react with a soft tone on their own note. Yours stays
-    // quiet when a cue chime already covers the moment.
+    const near = silent ? 0 : distanceGain(dist);
+    const mine = !silent && "player" in e && e.player === 0;
     const talk = (id: number, mood: Mood) => {
-      if (id > 0 && near > 0.45) moodTone(match.players[id].def.id, mood, pan, near);
+      if (!silent && id > 0 && near > 0.35 && match.players[id]) moodTone(match.players[id].def.id, mood, pan, near);
     };
     switch (e.kind) {
       case "throw":
-        sfx.throw(pan, near);
+        if (near > 0.01) sfx.throw(pan, near);
+        break;
+      case "shotgun":
+        if (near > 0.01) sfx.shotgun(pan, mine ? 1 : near);
+        fx.burst(e.x, e.y + 0.6, e.z, CONFETTI, 14, 9, 8, 0.22);
+        break;
+      case "roar":
+        if (near > 0.01) sfx.roar(pan, mine ? 1 : near);
+        flash(e.x, e.y + 0.3, e.z, "blast");
+        fx.burst(e.x, e.y + 1.0, e.z, ["#ffd166", "#ff9f1c", "#ffffff"], 28, 10, 10, 0.28);
+        if (mine) {
+          shake = Math.max(shake, 0.25);
+          hud.call("ROAR! TEAM +50% DMG", "#ffd166");
+        }
+        break;
+      case "smg":
+        if (near > 0.01) sfx.smg(pan, mine ? 0.95 : near);
+        fx.burst(e.x, e.y + 0.4, e.z, CONFETTI, 3, 5, 5, 0.16);
+        break;
+      case "bash":
+        if (near > 0.01) sfx.bash(pan, mine ? 1 : near);
+        fx.burst(e.x, e.y + 0.5, e.z, ["#e6d4b3", "#ffd166", "#ffffff"], 22, 9, 10, 0.26);
+        if (mine) shake = Math.max(shake, 0.22);
+        break;
+      case "trunk":
+        if (near > 0.01) sfx.trunk(pan, mine ? 1 : near);
+        fx.burst(e.x, e.y + 0.9, e.z, ["#7fd8ff", "#ffffff", "#ffd166"], 16, 8, 8, 0.22);
+        break;
+      case "hopBoost":
+        if (near > 0.01) sfx.hopBoost(pan, mine ? 1 : near, e.chain);
+        fx.burst(e.x, e.y + 0.2, e.z, e.chain === 2 ? ["#ffd166", "#7ee36b", "#ffffff"] : ["#7fd8ff", "#ffffff"], e.chain === 2 ? 14 : 8, 5, 8, 0.2);
+        if (mine && e.chain === 2) floatAt(e.x, e.y + 2.2, e.z, "HOP BOOST x2!", "#7ee36b", "points");
+        break;
+      case "towerPlant":
+        if (near > 0.01) sfx.item(pan, mine ? 1 : near);
+        fx.burst(e.x, e.y + 1, e.z, ["#ffd166", "#ffffff", TEAMS[e.team].color], 18, 6, 9, 0.22);
+        if (mine) hud.call("ROCKET TOWER DEPLOYED!", "#ffd166");
+        break;
+      case "towerFire":
+        if (near > 0.01) sfx.towerFire(pan, near);
+        fx.burst(e.x, e.y, e.z, ["#ffd166", "#ff6b5b", "#ffffff"], 8, 4, 6, 0.18);
+        break;
+      case "towerDestroy":
+        if (near > 0.01) sfx.pop(pan, near);
+        fx.burst(e.x, e.y + 1, e.z, ["#ffd166", "#ff6b5b", "#4c5468"], 22, 8, 11, 0.26);
+        break;
+      case "buildingHit":
+        if (near > 0.01) sfx.block(pan, near);
+        fx.burst(e.x, e.y + 1.5, e.z, ["#c8a67c", "#7c6552", "#ffffff"], 12, 6, 9, 0.22);
+        break;
+      case "buildingDestroy":
+        if (near > 0.01) sfx.boom(pan, near);
+        fx.burst(e.x, e.y + 2, e.z, ["#c8a67c", "#7c6552", "#ffd166", "#4b4a56"], 44, 12, 14, 0.34);
+        if (near > 0.4) shake = Math.max(shake, 0.28);
+        break;
+      case "revive":
+        if (near > 0.01) sfx.revive(pan, mine || e.by === 0 ? 1 : near);
+        fx.burst(e.x, e.y + 1, e.z, ["#5ef27b", "#ffffff", "#ffd166"], 24, 7, 10, 0.24);
+        if (mine) {
+          if (lastDeathPos) {
+            deathMarks.push({ x: lastDeathPos.x, z: lastDeathPos.z, expiresAt: match.time + 5 });
+            lastDeathPos = null;
+          }
+          hud.call("REVIVED BY MEDIC!", "#5ef27b");
+        } else if (!silent && e.by === 0) {
+          hud.call("TEAMMATE REVIVED!", "#5ef27b");
+        }
+        break;
+      case "flagCap":
+        if (near > 0.01) sfx.bank(pan, near);
+        fx.burst(e.x, e.y + 2.5, e.z, [TEAMS[e.team].color, "#ffffff", "#ffd166"], 36, 10, 12, 0.28);
+        if (!silent) {
+          hud.call(`${e.name.toUpperCase()} CAPTURED!`, TEAMS[e.team].color);
+        }
+        break;
+      case "crater":
+        if (near > 0.01) sfx.zap(pan, near);
+        fx.burst(e.x, e.y + 0.5, e.z, ["#4b3f39", "#fff27a", "#ffffff"], 20, 7, 10, 0.25);
         break;
       case "pop": {
-        sfx.pop(pan, near);
+        if (near > 0.01) sfx.pop(pan, near);
         const p = match.players[e.player];
-        fx.burst(e.x, e.y, e.z, ["#ffd166", "#ff6b5b", "#ffffff", TEAMS[p.team].color], 26, 9);
+        if (p) fx.burst(e.x, e.y, e.z, ["#ffd166", "#ff6b5b", "#ffffff", TEAMS[p.team].color], 26, 9);
         talk(e.player, mine ? "sad" : "ouch");
         if (mine) {
+          lastDeathPos = { x: e.x, z: e.z };
           shake = 0.6;
           hitStop = 0.08;
           hud.call(myStreak >= 2 ? `POPPED! ${myStreak} STREAK LOST` : "POPPED!", "#ff6b5b");
           hud.flash("rgba(255,79,94,.75)", 1);
           cue("popped");
           buzz(140);
-        } else if (e.by === 0) knockoutPunch(e, pan);
+        } else if (!silent && e.by === 0) {
+          knockoutPunch(e, pan);
+        }
         break;
       }
       case "ko": {
+        if (silent) break;
         const by = e.by >= 0 ? match.players[e.by] : undefined;
+        const victim = match.players[e.player];
         const big = match.players.length <= 16;
-        if (by && (big || e.player === 0 || e.by === 0)) {
-          feedLines.set(e.by, { a: nameOf(e.by), aTeam: by.team, b: nameOf(e.player), bTeam: match.players[e.player].team, mine: e.player === 0 || e.by === 0 });
+        if (by && victim && (big || e.player === 0 || e.by === 0)) {
+          feedLines.set(e.by, { a: nameOf(e.by), aTeam: by.team, b: nameOf(e.player), bTeam: victim.team, mine: e.player === 0 || e.by === 0 });
         }
         break;
       }
       case "streak": {
+        if (silent) break;
         const line = feedLines.get(e.player);
         if (e.n >= 3 || e.multi >= 2) {
           const tag = e.multi >= 2 ? `x${e.multi}` : `${e.n} STREAK`;
@@ -656,6 +834,8 @@ function handleEvents(): void {
         if (mine) {
           const t = streakTitle(e.n, e.multi);
           const sub = [e.n >= 2 && e.multi >= 2 ? `${e.n} STREAK` : "", `+${e.bonus + 8}`].filter(Boolean).join(" · ");
+          const anchor = lastKoByMePos ?? { x: e.x, y: e.y, z: e.z };
+          floatAt(anchor.x, anchor.y + 2.55, anchor.z, t.title, t.color, "streak");
           hud.ko(t.title, sub, t.color, t.level);
           cue(t.level >= 3 ? "rampage" : "streak");
           sfx.streak(e.n + e.multi);
@@ -666,14 +846,16 @@ function handleEvents(): void {
           buzz(t.level >= 3 ? [40, 30, 40, 30, 90] : [30, 30, 70]);
         } else if (e.n === 5 || e.n === 8) {
           const p = match.players[e.player];
-          hud.call(`${nameOf(e.player)} IS ${e.n === 5 ? "UNSTOPPABLE" : "LEGENDARY"}!`, p.team === 0 ? TEAMS[0].light : TEAMS[1].light);
+          if (p) hud.call(`${nameOf(e.player)} IS ${e.n === 5 ? "UNSTOPPABLE" : "LEGENDARY"}!`, p.team === 0 ? TEAMS[0].light : TEAMS[1].light);
         }
         break;
       }
       case "shutdown": {
+        if (silent) break;
         const line = feedLines.get(e.by);
         if (line) line.tag = "SHUTDOWN";
         if (e.by === 0) {
+          floatAt(e.x, e.y + 2.75, e.z, "SHUTDOWN", "#7fd8ff", "shutdown");
           hud.ko("SHUTDOWN!", `ENDED ${nameOf(e.player)}'S ${e.n} STREAK · +${tune.shutdownBonus}`, "#7fd8ff", 3);
           cue("shutdown");
           sfx.streak(6);
@@ -681,7 +863,7 @@ function handleEvents(): void {
         break;
       }
       case "missiles":
-        sfx.missiles(pan, mine ? 1 : near);
+        if (near > 0.01) sfx.missiles(pan, mine ? 1 : near);
         fx.burst(e.x, e.y, e.z, ["#ffffff", "#e8455b", "#ffd166"], mine ? 18 : 8, 5, 10, 0.2);
         if (mine) {
           hud.call("MISSILES AWAY!", "#e8455b");
@@ -689,43 +871,41 @@ function handleEvents(): void {
         }
         break;
       case "fizzle":
-        sfx.fizzle(pan, near);
+        if (near > 0.01) sfx.fizzle(pan, near);
         fx.burst(e.x, e.y, e.z, ["#ffd166", "#ffffff"], 6, 3, 6, 0.18);
         break;
       case "grab": {
-        sfx.grab(pan, near);
+        if (near > 0.01) sfx.grab(pan, near);
         const thief = match.players[e.player];
-        fx.burst(e.x, e.y + 2, e.z, [TEAMS[thief.team === 0 ? 1 : 0].color, "#ffffff"], 10, 4, 10, 0.2);
+        if (thief) fx.burst(e.x, e.y + 2, e.z, [TEAMS[thief.team === 0 ? 1 : 0].color, "#ffffff"], 10, 4, 10, 0.2);
         talk(e.player, "happy");
         if (mine) {
           hud.call("GOT ONE! RUN HOME!", FLAG_FREE);
           hud.flash("rgba(126,227,107,.7)", 0.7);
           cue("grab");
           buzz(30);
-        } else if (thief.team === 1) {
+        } else if (!silent && thief && thief.team === 1) {
           hud.call("THEY TOOK A FLAG!", FLAG_ENEMY);
           cue("theyGrab");
         }
         break;
       }
       case "return":
-        sfx.grab(pan, near);
+        if (near > 0.01) sfx.grab(pan, near);
         fx.burst(e.x, e.y + 1, e.z, [TEAMS[e.team].color, "#ffffff"], 16, 6, 12, 0.22);
         if (mine) {
           hud.call("SAVED!", TEAMS[0].color);
           cue("save");
           talk(0, "happy");
-        }
-        else if (e.team === 0 && e.player >= 0) hud.call("FLAG SAVED", TEAMS[0].light);
+        } else if (!silent && e.team === 0 && e.player >= 0) hud.call("FLAG SAVED", TEAMS[0].light);
         break;
       case "drop":
-        sfx.drop(pan, near);
+        if (near > 0.01) sfx.drop(pan, near);
         break;
-      case "bank":
-        views[e.player].cheer = 1.1;
-        sfx.bank(pan, near);
+      case "bank": {
+        if (views[e.player]) views[e.player].cheer = 1.1;
+        if (near > 0.01) sfx.bank(pan, near);
         fx.burst(e.x, e.y + 1, e.z, ["#ffd166", "#ff6b5b", "#46b4e8", "#7ee36b", "#b3a9ff"], 60, 12, 14, 0.3);
-        // In Hoard a bank adds a flag that earns points, not a point itself.
         const hoard = match.mode === "hoard";
         talk(e.player, "cheer");
         if (mine) {
@@ -735,41 +915,40 @@ function handleEvents(): void {
           buzz([40, 60, 40]);
           fovKick = 7;
           shake = Math.max(shake, 0.2);
-        } else if (e.team === 0) {
+        } else if (!silent && e.team === 0) {
           hud.call(hoard ? "TEAM BANKED A FLAG!" : "TEAM SCORED!", TEAMS[0].color);
           cue("teamScore");
-        } else {
+        } else if (!silent) {
           hud.call(hoard ? "THEY BANKED ONE" : "THEY SCORED", TEAMS[1].light);
           cue("theyScore");
         }
         break;
+      }
       case "splash":
-        sfx.splash(pan, near);
+        if (near > 0.01) sfx.splash(pan, near);
         fx.burst(e.x, 0.2, e.z, ["#ffffff", "#bff0f5"], 14, 5, 16, 0.2);
         break;
       case "dive":
       case "surface":
-        sfx.splash(pan, near * 0.6);
+        if (near > 0.01) sfx.splash(pan, near * 0.6);
         fx.burst(e.x, 0.2, e.z, ["#ffffff", "#bff0f5"], 10, 3.5, 14, 0.18);
         break;
       case "boom":
-        // A flyer's big bomb: a wide ring shows how far it reaches.
-        sfx.boom(pan, near);
+        if (near > 0.01) sfx.boom(pan, near);
         fx.burst(e.x, e.y + 0.5, e.z, ["#ffd166", "#ff9f1c", "#3b3550", "#ffffff"], 70, 14, 16, 0.4);
         flash(e.x, e.y + 0.3, e.z, "blast");
-        if (near > 0.5) shake = Math.max(shake, e.player === 0 ? 0.35 : 0.2);
+        if (!silent && near > 0.45) shake = Math.max(shake, e.player === 0 ? 0.35 : 0.2);
         break;
       case "spray":
-        // Seven puffs a second per flyer: only yours and close ones are heard.
-        if (mine || near > 0.45) sfx.spray(pan, mine ? 1 : near);
+        if (near > 0.03) sfx.spray(pan, mine ? 1 : near);
         fx.burst(e.x, e.y, e.z, CONFETTI, 2, 3, 6, 0.2);
         break;
       case "sting": {
-        // Each confetti hit: a pop of paper, a flinch and, for your shots, a tick.
         fx.burst(e.x, e.y, e.z, CONFETTI, 12, 5, 8, 0.18);
-        views[e.player].squash = Math.max(views[e.player].squash, 0.85);
-        if (e.by === 0) sfx.sting(pan, 1);
+        if (views[e.player]) views[e.player].squash = Math.max(views[e.player].squash, 0.85);
+        if (!silent && e.by === 0) sfx.sting(pan, 1);
         else if (mine) sfx.sting(pan, 0.6);
+        else if (near > 0.04) sfx.sting(pan, near * 0.5);
         break;
       }
       case "bombReady":
@@ -794,9 +973,9 @@ function handleEvents(): void {
         fx.burst(e.x, 2, e.z, ["#ff6b9a", "#ffd166", "#ffffff"], mine ? 24 : 10, 5, 10, 0.2);
         break;
       case "use":
-        sfx.use(pan, near);
+        if (near > 0.01) sfx.use(pan, near);
         if (e.item === "blast") {
-          sfx.pop(pan, near);
+          if (near > 0.01) sfx.pop(pan, near);
           flash(e.x, e.y + 0.4, e.z, "blast");
           if (mine) shake = Math.max(shake, 0.35);
         } else if (e.item === "superjump") {
@@ -807,20 +986,20 @@ function handleEvents(): void {
         if (mine && e.item === "lightning") shake = Math.max(shake, 0.3);
         break;
       case "zap":
-        sfx.zap(pan, near);
+        if (near > 0.01) sfx.zap(pan, near);
         flash(e.x, e.y, e.z, "bolt");
         break;
       case "strike_warn":
         warnRing(e.x, e.z, e.t);
         break;
       case "strike":
-        sfx.zap(pan, near);
+        if (near > 0.01) sfx.zap(pan, near);
         flash(e.x, e.y, e.z, "bolt");
-        if (!settings.calm) world.flash();
-        if (near > 0.6) shake = Math.max(shake, 0.35);
+        if (!silent && !settings.calm) world.flash();
+        if (!silent && near > 0.5) shake = Math.max(shake, 0.35);
         break;
       case "burn":
-        sfx.fizzle(pan, near);
+        if (near > 0.01) sfx.fizzle(pan, near);
         fx.burst(e.x, e.y + 0.4, e.z, ["#ff7a2f", "#ffd166", "#3a2f36"], 18, 6, 10, 0.24);
         talk(e.player, "ouch");
         if (mine) {
@@ -830,49 +1009,61 @@ function handleEvents(): void {
         }
         break;
       case "hit": {
-        sfx.block(pan, near);
+        if (near > 0.01) sfx.block(pan, near);
         const p = match.players[e.player];
-        fx.burst(e.x, e.y, e.z, ["#ffd166", "#ffffff", TEAMS[p.team].color], 10, 5, 8, 0.18);
-        views[e.player].squash = Math.max(views[e.player].squash, 0.7);
+        if (p) fx.burst(e.x, e.y, e.z, ["#ffd166", "#ffffff", TEAMS[p.team].color], 10, 5, 8, 0.18);
+        if (views[e.player]) views[e.player].squash = Math.max(views[e.player].squash, 0.7);
         talk(e.player, "ouch");
         if (mine) {
           shake = Math.max(shake, 0.3);
-          hud.call(e.hp === 1 ? "ONE HIT LEFT!" : "HIT!", "#ff6b5b");
-          hud.flash("rgba(255,79,94,.6)", e.hp === 1 ? 0.9 : 0.5);
+          hud.call(e.hp <= 1 ? "LOW HEALTH!" : "HIT!", "#ff6b5b");
+          hud.flash("rgba(255,79,94,.6)", e.hp <= 1 ? 0.9 : 0.5);
           buzz(50);
-        } else if (e.by === 0) {
-          hud.call("HIT!", "#ffd166");
+        } else if (!silent && e.by === 0) {
+          // Attacker-only small "hit" popup over the struck rival.
+          floatAt(e.x, e.y + 1.45, e.z, "hit", "#fff6d6", "hit");
         }
         break;
       }
-      case "respawn":
-        fx.burst(e.x, e.y + 0.8, e.z, ["#ffffff", "#7ee36b", TEAMS[match.players[e.player].team].light], 18, 5, 9, 0.2);
-        if (mine) hud.call("BACK IN!", "#7ee36b");
+      case "respawn": {
+        const p = match.players[e.player];
+        if (p) fx.burst(e.x, e.y + 0.8, e.z, ["#ffffff", "#7ee36b", TEAMS[p.team].light], 18, 5, 9, 0.2);
+        if (mine) {
+          if (lastDeathPos) {
+            deathMarks.push({ x: lastDeathPos.x, z: lastDeathPos.z, expiresAt: match.time + 5 });
+            lastDeathPos = null;
+          }
+          hud.call("BACK IN!", "#7ee36b");
+        }
         break;
+      }
       case "plant": {
-        const team = match.players[e.player].team;
-        sfx.item(pan, near);
+        const team = match.players[e.player]?.team ?? 0;
+        if (near > 0.01) sfx.item(pan, near);
         fx.burst(e.x, 1.5, e.z, ["#ffffff", "#3cbf7a", TEAMS[team].color], 20, 5, 9, 0.2);
         if (mine) hud.call("RESPAWN FLAG UP!", "#3cbf7a");
         break;
       }
       case "unplant":
-        sfx.pop(pan, near);
+        if (near > 0.01) sfx.pop(pan, near);
         fx.burst(e.x, 1.5, e.z, ["#ffffff", "#e8455b", "#ffd166"], 20, 6, 10, 0.2);
-        if (e.by === 0) hud.call("KNOCKED DOWN THEIR FLAG!", "#ffd166");
-        // An enemy knocking one down means it was ours.
-        else if (match.players[e.by].team === 1) hud.call("OUR RESPAWN FLAG FELL", TEAMS[1].light);
+        if (!silent && e.by === 0) hud.call("KNOCKED DOWN THEIR FLAG!", "#ffd166");
+        else if (!silent && match.players[e.by]?.team === 1) hud.call("OUR RESPAWN FLAG FELL", TEAMS[1].light);
         break;
       case "block":
-        sfx.block(pan, near);
+        if (near > 0.01) sfx.block(pan, near);
         fx.burst(e.x, e.y, e.z, ["#7fd8ff", "#ffffff", "#ffd166"], 12, 5, 8, 0.18);
         if (mine) hud.call("BLOCKED!", "#7fd8ff");
         break;
     }
   }
-  for (const line of feedLines.values()) hud.feed(line);
-  feedLines.clear();
-  myStreak = match.players[0].streak ?? 0;
+  if (!silent) {
+    for (const line of feedLines.values()) hud.feed(line);
+    feedLines.clear();
+    myStreak = match.players[0].streak ?? 0;
+  } else {
+    feedLines.clear();
+  }
 }
 
 /** A feed line for a streak whose knockout wasn't in the feed (a big match): who's on it. */
@@ -941,13 +1132,11 @@ function syncViews(t: number, dt: number): void {
     // Another animal right at the lens is just a blur of fur: leave it out
     // (and on the pick screen, those near you, so your animal has the stage).
     const atLens = p.id !== 0 && dist < (phase === "select" ? 9 : 1.7);
-    // Knocked out animals are off the field until they respawn, and anything
-    // past the globe's horizon can't be seen, so isn't drawn.
-    const far = dist > DRAW_RANGE || p.out > 0 || atLens || overHorizon(eyeY, dist, p.y + r.size.y + 0.5);
-    // Your animal, the nearest few and any flag carrier close by move in
-    // full; the rest are drawn in batches, and far off as stand-ins.
-    // Real players online are always drawn in full, with their name over them.
-    const full = p.id === 0 || dist <= nearReach || (p.carrying >= 0 && dist < LOD_RANGE) || tags.has(p.id);
+    // Knocked out animals are off the field until they respawn, EXCEPT downed Conquest rides waiting for a medic!
+    const brokenDown = p.out > 0 && p.downed;
+    const hiddenOut = p.out > 0 && !brokenDown;
+    const far = dist > DRAW_RANGE || hiddenOut || atLens || overHorizon(eyeY, dist, p.y + r.size.y + 0.5);
+    const full = p.id === 0 || dist <= nearReach || (p.carrying >= 0 && dist < LOD_RANGE) || (brokenDown && dist < 42) || tags.has(p.id);
     const token = !full && dist > TOKEN_RANGE && p.carrying < 0;
     v.shown = !far;
     r.root.visible = !far && full;
@@ -984,9 +1173,20 @@ function syncViews(t: number, dt: number): void {
     }
     if (p.starT > 0 && Math.random() < 0.5) fx.burst(p.x, p.y + 1, p.z, ["#ffd166", "#ff6b9a", "#7fd8ff", "#7ee36b"], 1, 3, 4, 0.16);
     if (p.turboT > 0 && p.speed > 4 && Math.random() < 0.6) fx.burst(p.x, p.y + 0.4, p.z, ["#ff6b5b", "#ffd166"], 1, 1.5, 3, 0.14);
+    if (p.buffT > 0 && Math.random() < 0.25) fx.burst(p.x, p.y + 1.2, p.z, ["#ffd166", "#ff9f1c"], 1, 2, 3, 0.14);
     r.root.position.set(at.x, at.y, at.z);
     r.root.rotation.y = at.h;
-    animate(v, p, t, dt);
+    if (brokenDown) {
+      // Broken-down Conquest ride tilted on the field smoking while waiting for a medic.
+      r.body.position.y = -0.15;
+      r.body.rotation.set(0.18, 0, 0.48 + Math.sin(t * 22 + p.id) * 0.03);
+      r.body.scale.set(1, 0.92, 1);
+      if (dist < 50 && Math.random() < dt * 8) {
+        fx.burst(at.x, at.y + 0.9, at.z, p.reviveT > 0 ? ["#5ef27b", "#ffffff"] : ["#666d7c", "#9da5b5", "#ffd166"], 1, 2, 4, 0.22);
+      }
+    } else {
+      animate(v, p, t, dt);
+    }
     if (full) dizzy(v, p, t);
     else crowd.body(v.key, r);
     const surf = surfaceHeight(p.x, p.z);
@@ -996,7 +1196,7 @@ function syncViews(t: number, dt: number): void {
     v.ring.position.set(at.x, surfaceHeight(at.x, at.z) + 0.1, at.z);
     // Dust behind wheels on land and a white wake on the water.
     const near = dist < 45;
-    if (near && p.onSurface && p.speed > 6 && p.y > WATER_Y - 0.3 && Math.random() < dt * p.speed * 1.4) {
+    if (near && !brokenDown && p.onSurface && p.speed > 6 && p.y > WATER_Y - 0.3 && Math.random() < dt * p.speed * 1.4) {
       const bx = p.x - Math.sin(p.heading) * 1.1 + (Math.random() - 0.5) * 0.8;
       const bz = p.z - Math.cos(p.heading) * 1.1 + (Math.random() - 0.5) * 0.8;
       const ground = groundHeight(bx, bz);
@@ -1017,12 +1217,23 @@ function syncViews(t: number, dt: number): void {
     }
   }
 
+  // Floating golden crown above the kill leader (carries into the next round).
+  const leader = match.crownHolder >= 0 ? match.players[match.crownHolder] : undefined;
+  if (leader && leader.out <= 0 && views[leader.id]?.shown) {
+    const at = drawn(leader);
+    crownMesh.visible = true;
+    crownMesh.position.set(at.x, at.y + (leader.id === 0 ? 4.1 : 3.2) + Math.sin(t * 3.5) * 0.18, at.z);
+    crownMesh.rotation.y = t * 1.8;
+  } else {
+    crownMesh.visible = false;
+  }
+
   crowd.end();
 
   const rings = [0, 0];
   for (const p of match.players) {
     const ring = views[p.id].ring;
-    if (!ring.visible) continue;
+    if (!ring.visible || rings[p.team] >= MAX_RING_SLOTS) continue;
     ring.updateMatrix();
     for (const batch of ringBatches[p.team]) batch.setMatrixAt(rings[p.team], ring.matrix);
     rings[p.team]++;
@@ -1106,6 +1317,56 @@ function syncViews(t: number, dt: number): void {
     respawnViews.delete(id);
   }
 
+  // Conquest Control flags (3 capturable zones).
+  match.controlFlags.forEach((cf, i) => {
+    const rig = controlFlagViews[i];
+    if (!rig) return;
+    rig.setOwner(cf.owner, cf.progress, [TEAMS[0].color, TEAMS[1].color]);
+    rig.cloth.rotation.y = Math.sin(t * 3 + i) * 0.25;
+  });
+
+  // Mini Rocket Towers in Conquest Control.
+  const activeTowers = new Set<number>();
+  for (const tw of match.towers) {
+    activeTowers.add(tw.id);
+    let rig = towerViews.get(tw.id);
+    if (!rig) {
+      rig = buildRocketTower(TEAMS[tw.team].color, TEAMS[tw.team].light);
+      rig.root.position.set(tw.x, Math.max(groundHeight(tw.x, tw.z), WATER_Y), tw.z);
+      scene.add(rig.root);
+      towerViews.set(tw.id, rig);
+    }
+    rig.turret.rotation.y = tw.yaw;
+  }
+  for (const [id, rig] of towerViews) {
+    if (activeTowers.has(id)) continue;
+    scene.remove(rig.root);
+    towerViews.delete(id);
+  }
+
+  // Lightning craters & unearthed power-up crystals.
+  const activeCraters = new Set<number>();
+  for (const cr of match.craters) {
+    activeCraters.add(cr.id);
+    let rig = craterViews.get(cr.id);
+    if (!rig) {
+      rig = buildCrater(cr.r);
+      rig.root.position.set(cr.x, Math.max(groundHeight(cr.x, cr.z), WATER_Y) + 0.03, cr.z);
+      scene.add(rig.root);
+      craterViews.set(cr.id, rig);
+    }
+    if (rig.crystal) {
+      rig.crystal.visible = cr.item !== null;
+      rig.crystal.rotation.y = t * 2.6 + cr.id;
+      rig.crystal.position.y = 1.0 + Math.sin(t * 3.4 + cr.id) * 0.18;
+    }
+  }
+  for (const [id, rig] of craterViews) {
+    if (activeCraters.has(id)) continue;
+    scene.remove(rig.root);
+    craterViews.delete(id);
+  }
+
   const alive = new Set<number>();
   for (const f of match.fires) {
     alive.add(f.id);
@@ -1123,7 +1384,6 @@ function syncViews(t: number, dt: number): void {
       // Confetti tumbles as it flies.
       mesh.rotation.x += dt * 17;
       mesh.rotation.z += dt * 11;
-      // A drift of paper bits behind each shot, so the stream reads from behind.
       if (Math.random() < 0.5) fx.burst(f.x, f.y, f.z, CONFETTI, 1, 1.2, 3, 0.2);
       continue;
     }
@@ -1142,9 +1402,8 @@ function syncViews(t: number, dt: number): void {
 
 /**
  * Bring an animal to life: lean into turns and against speeding up, bounce
- * over bumps (the frog on its pogo stick), squash on landing and stretch on
- * the way up, breathe and look about when still, flap, spin when stunned
- * and twirl for joy after banking a flag.
+ * over bumps, squash on landing, breathe when still, flap, spin when stunned,
+ * and perform unique Mario Kart 8-style kill celebrations on ground or in the air.
  */
 function animate(v: PlayerView, p: Match["players"][number], t: number, dt: number): void {
   const r = v.rig;
@@ -1160,7 +1419,6 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
 
   if (p.onSurface && !v.grounded && v.fallVy < -3) {
     v.squash = Math.min(1, -v.fallVy / 14);
-    // A puff of dust where a big fall lands.
     if (v.fallVy < -7 && p.medium !== "water" && Math.hypot(p.x - camera.position.x, p.z - camera.position.z) < 40) {
       fx.burst(p.x, surfaceHeight(p.x, p.z) + 0.1, p.z, DUST, Math.round(6 + v.squash * 8), 3.5, 5, 0.26);
     }
@@ -1178,7 +1436,6 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   let y = 0;
   let roll = 0;
   if (r.style === "hop") {
-    // Boing: the frog springs along, its pogo spring squeezing on each touch.
     const h = Math.abs(Math.sin(t * 9 + id));
     if (p.onSurface) y = h * 0.45 * moving;
     if (r.pogo) r.pogo.scale.y = p.onSurface ? 1 - (1 - h) * 0.4 * moving - 0.3 * v.squash : 1.1;
@@ -1190,25 +1447,106 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   } else if (p.onSurface) {
     y = Math.abs(Math.sin(t * 14 + id)) * 0.07 * moving;
   }
-  // A happy hop and twirl after banking a flag.
+  // Happy hop and twirl after banking a flag.
   const joy = v.cheer > 0 ? 1 - v.cheer / 1.1 : 0;
   if (v.cheer > 0) y += Math.sin(joy * Math.PI) * 1.1;
-  r.body.position.y = y;
-  r.body.rotation.z = v.bank + roll;
+
+  // Unique Mario Kart 8-style kill celebration per animal (ground or mid-air).
+  let celY = 0;
+  let celRx = 0;
+  let celRy = 0;
+  let celRz = 0;
+  let celHeadRx = 0;
+  if (p.celebrateT > 0) {
+    const c = Math.max(0, Math.min(1, 1 - p.celebrateT / 0.85));
+    const arc = Math.sin(c * Math.PI);
+    switch (p.def.id) {
+      case "lion":
+        celY = arc * 0.65;
+        celRx = -arc * 0.48;
+        celHeadRx = -arc * 0.55;
+        break;
+      case "mammoth":
+        celY = Math.abs(Math.sin(c * Math.PI * 2)) * 0.55;
+        celRx = -arc * 0.28;
+        celHeadRx = -arc * 0.5;
+        break;
+      case "wolf":
+        celY = arc * 0.5;
+        celRy = c * Math.PI * 2;
+        celRz = arc * 0.28;
+        break;
+      case "panther":
+        celY = arc * 0.85;
+        celRz = c * Math.PI * 2;
+        break;
+      case "bunny":
+        celY = arc * 1.35;
+        celRy = c * Math.PI * 2;
+        break;
+      case "bear":
+        celY = Math.abs(Math.sin(c * Math.PI * 2)) * 0.7;
+        celRz = Math.sin(c * Math.PI * 4) * 0.35;
+        break;
+      case "frog":
+        celY = arc * 1.15;
+        celRx = -c * Math.PI * 2;
+        break;
+      case "penguin":
+        celY = arc * 0.35;
+        celRx = arc * 0.45;
+        celRy = c * Math.PI * 2;
+        break;
+      case "croc":
+        celY = arc * 0.4;
+        celRy = -c * Math.PI * 2;
+        celRz = Math.sin(c * Math.PI * 3) * 0.26;
+        break;
+      case "shark":
+        celY = arc * 0.9;
+        celRx = -arc * 0.55;
+        celRz = c * Math.PI * 2;
+        break;
+      case "goldfish":
+        celY = arc * 0.85;
+        celRz = Math.sin(c * Math.PI * 6) * 0.45;
+        break;
+      case "eagle":
+        celY = arc * 0.4;
+        celRz = c * Math.PI * 2;
+        break;
+      case "falcon":
+        celY = arc * 0.5;
+        celRx = -c * Math.PI * 2;
+        break;
+      case "glidefish":
+        celY = arc * 0.6;
+        celRy = c * Math.PI * 2;
+        celRz = Math.sin(c * Math.PI * 2) * 0.48;
+        break;
+      default:
+        celY = arc * 0.7;
+        celRy = c * Math.PI * 2;
+        break;
+    }
+  }
+
+  r.body.position.y = y + celY;
+  r.body.rotation.z = v.bank + roll + celRz;
   const pitch = p.onSurface ? v.lean : Math.max(-0.4, Math.min(0.4, -p.vy * 0.04));
-  r.body.rotation.x = r.style === "fly" && !p.onSurface ? pitch + 0.15 * moving : pitch;
+  r.body.rotation.x = (r.style === "fly" && !p.onSurface ? pitch + 0.15 * moving : pitch) + celRx;
   if (p.stun > 0) v.spin += dt * 18;
   else v.spin *= 0.8;
-  r.body.rotation.y = v.spin + (v.cheer > 0 ? joy * Math.PI * 2 : 0);
+  r.body.rotation.y = v.spin + (v.cheer > 0 ? joy * Math.PI * 2 : 0) + celRy;
 
   // The head turns into corners, glances about when still and nods along.
   r.head.rotation.y = -v.bank * 0.8 + Math.sin(t * 0.6 + id * 1.7) * 0.45 * still;
-  r.head.rotation.x = Math.sin(t * 14 + id) * 0.05 * moving + Math.sin(t * 1.3 + id) * 0.04 * still + (p.stun > 0 ? Math.sin(t * 20) * 0.2 : 0);
+  r.head.rotation.x = Math.sin(t * 14 + id) * 0.05 * moving + Math.sin(t * 1.3 + id) * 0.04 * still + (p.stun > 0 ? Math.sin(t * 20) * 0.2 : 0) + celHeadRx;
   r.head.rotation.z = p.stun > 0 ? Math.sin(t * 17) * 0.25 : 0;
 
   for (const w of r.wheels) w.rotation.x += p.speed * dt * 2.5;
   let flap: number;
-  if (v.cheer > 0) flap = -0.8 + Math.sin(t * 22) * 0.4;
+  if (v.cheer > 0 || p.celebrateT > 0) flap = -0.8 + Math.sin(t * 22) * 0.4;
   else if (r.style === "fly") flap = p.onSurface ? 0.35 + Math.sin(t * 3 + id) * 0.08 : Math.sin(t * 13 + id) * 0.7;
   else if (!p.onSurface) flap = -0.6 + Math.sin(t * 18 + id) * 0.3;
   else flap = Math.sin(t * 10 + id) * 0.3 * moving + Math.sin(t * 2.5 + id) * 0.08;
@@ -1241,15 +1579,28 @@ function dizzy(v: PlayerView, p: Match["players"][number], t: number): void {
   });
 }
 
-/** Pick screen camera: a slow turn around your animal, waiting at its base. */
+/** Pick screen turntable camera, or sweeping cinematic orbit over the live match on the title screen. */
 function placeSelectCamera(t: number): void {
+  if (phase === "title") {
+    // Follow active flag carriers or sweep across mid-island action during the live background game.
+    const carrier = match.players.find((p) => p.carrying >= 0 && p.out <= 0);
+    const tx = carrier ? carrier.x * 0.65 : Math.sin(t * 0.14) * 20;
+    const tz = carrier ? carrier.z * 0.65 : Math.cos(t * 0.11) * 32;
+    const ty = Math.max(surfaceHeight(tx, tz), WATER_Y);
+    const a = t * 0.14;
+    const r = 34;
+    const want = new THREE.Vector3(tx + Math.sin(a) * r, ty + 16, tz + Math.cos(a) * r);
+    camPos.lerp(want, 0.03);
+    camLook.lerp(new THREE.Vector3(tx, ty + 2, tz), 0.05);
+    camera.position.copy(camPos);
+    camera.lookAt(camLook);
+    return;
+  }
   const p = match.players[0];
-  // The title screen circles wider and higher, showing off the island.
-  const wide = phase === "title";
-  const a = p.heading + Math.PI * 0.75 + t * (wide ? 0.12 : 0.35);
-  const r = wide ? 15 : 6.2;
-  camPos.set(p.x + Math.sin(a) * r, p.y + (wide ? 7.5 : 2.6), p.z + Math.cos(a) * r);
-  camLook.set(p.x, p.y + (wide ? 1.5 : 0.5), p.z);
+  const a = p.heading + Math.PI * 0.75 + t * 0.38;
+  const r = 6.2;
+  camPos.set(p.x + Math.sin(a) * r, p.y + 2.6, p.z + Math.cos(a) * r);
+  camLook.set(p.x, p.y + 0.5, p.z);
   camera.position.copy(camPos);
   camera.lookAt(camLook);
 }
@@ -1346,6 +1697,21 @@ function frame(now: number): void {
   // Online, nobody's game stops for one player: no pausing and no hit stop.
   if (hitStop > 0 && !net) {
     hitStop -= dt;
+  } else if (phase === "title") {
+    // Live autonomous game plays in the background on the Main Menu!
+    if (match.over) {
+      startTitleDemo();
+    } else {
+      acc += dt;
+      while (acc >= STEP) {
+        snapshot();
+        match.players[0].cpu = true;
+        step(match, NO_INPUT);
+        handleEvents(true);
+        acc -= STEP;
+      }
+      alpha = acc / STEP;
+    }
   } else if (phase === "play" && (!hud.paused || net)) {
     // Just after your knockout the match eases through a beat of slow motion, so it lands.
     const slow = slowMo > 0 && !net;
@@ -1357,7 +1723,7 @@ function frame(now: number): void {
         snapshot();
         if (net?.role === "host") hostStep(net);
         else step(match, humanInput());
-        handleEvents();
+        handleEvents(false);
       }
       acc -= STEP;
     }
@@ -1384,12 +1750,23 @@ function frame(now: number): void {
     camera.fov += (wantFov - camera.fov) * Math.min(1, dt * 4);
     camera.updateProjectionMatrix();
   }
+  // Rain/storm ambient weather audio during live play.
+  const weatherGain = phase === "play" && !hud.paused ? Math.max(match.weather.rain, match.world.visualStorm ? 0.55 : 0) : 0;
+  setWeatherAmbience(weatherGain);
+  // Homing missile lock alert beep.
+  missileBeepCd = Math.max(0, missileBeepCd - dt);
+  if (phase === "play" && !hud.paused && match.missileLock && missileBeepCd <= 0) {
+    sfx.missileAlert();
+    missileBeepCd = 0.42;
+  }
   if (phase === "play") {
     watchLands();
     watchClock();
     watchScore();
   }
-  hud.update(match, controls, camYaw);
+  // Expire recent death X marks 5 seconds after respawn.
+  if (deathMarks.length) deathMarks = deathMarks.filter((d) => d.expiresAt > match.time);
+  hud.update(match, controls, camYaw, deathMarks);
   look.render(scene, camera);
   if (phase === "play" && !hud.paused && !match.over) {
     const ratio = sharpness.frame(gap);
@@ -1399,11 +1776,19 @@ function frame(now: number): void {
 
   if (phase === "play" && !match.over) {
     // The music turns frantic for the finish.
-    const close = match.mode === "hoard" ? Math.max(...match.scores) >= HOARD_TARGET * 0.85 : match.timeLeft <= 30;
+    const close =
+      match.mode === "hoard"
+        ? Math.max(...match.scores) >= HOARD_TARGET * 0.85
+        : match.mode === "conquest"
+          ? Math.max(...match.scores) >= CONQUEST_TARGET * 0.85 || match.dominance.team >= 0
+          : match.timeLeft <= 30;
     if (close && music.level !== 2) music.play(2);
   }
   if (phase === "play" && match.over) {
     phase = "results";
+    // Carry kill-leader crown into the next round of the same mode!
+    sessionCrownLeader = match.crownHolder;
+    sessionCrownMode = match.mode;
     clearSession();
     if (net?.role === "host") hostOver(net);
     music.stop();
@@ -1425,8 +1810,6 @@ function frame(now: number): void {
     const [a, b] = match.scores;
     const award =
       timeParam || params.has("per") ? null : progressStore.award(progress, match.world.id, match.players[0].score, a > b ? "win" : a === b ? "draw" : "loss", device);
-    // Today's Flag: a cleared goal pays its bonus once a day and grows the streak. The bonus joins this match's
-    // payout, so the results card counts it and shows what it opened.
     let daily: DailyResult | undefined;
     if (award && dailyRun && !net) {
       const goal = goalProgress(dailyRun.goal, stats, a > b);
@@ -1452,34 +1835,34 @@ function frame(now: number): void {
       else if (award.record) window.setTimeout(() => phase === "results" && cue("best"), 2200);
     }
     if (net) {
-      // Online: back to the room for the next one, or out.
       const players = [...names.entries()].map(([id, name]) => ({ name, score: match.players[id].score, mine: match.players[id].team === 0, you: false }));
       players.push({ name: myName(), score: match.players[0].score, mine: true, you: true });
       net = null;
       hud.showResults(match, stats, award, backToRoom, leaveOnline, award ? progress : undefined, { again: "BACK TO ROOM", change: "LEAVE", players });
     } else
-    hud.showResults(
-      match,
-      stats,
-      award,
-      () => {
-        if (dailyRun) return startDaily(dailyRun, true);
-        freshMatch();
-        startCountdown(true);
-      },
-      () => {
-        if (dailyRun) {
-          endDaily();
-          freshMatch();
-          return showTitle();
-        }
-        freshMatch();
-        showSelect();
-      },
-      award ? progress : undefined,
-      undefined,
-      daily,
-    );
+      hud.showResults(
+        match,
+        stats,
+        award,
+        () => {
+          if (dailyRun) return startDaily(dailyRun, true);
+          freshMatch(true);
+          startCountdown(true);
+        },
+        () => {
+          sessionCrownLeader = -1;
+          if (dailyRun) {
+            endDaily();
+            freshMatch(false);
+            return showTitle();
+          }
+          freshMatch(false);
+          showSelect();
+        },
+        award ? progress : undefined,
+        undefined,
+        daily,
+      );
   }
   requestAnimationFrame(frame);
 }
@@ -1507,33 +1890,54 @@ function applyGraphics(): void {
   warmShaders();
 }
 
-function freshMatch(): void {
+function freshMatch(carryCrown = false): void {
   clearSession();
   const lastMap = match.map;
   const lastWorld = match.world;
-  // A match that was played: its opening plans are the ones to steer clear of next.
   if (match.time > 0) {
     lastPlans = match.brains.map((b) => b.history[0]);
     try {
       localStorage.setItem("flagcatch.lastPlans", JSON.stringify(lastPlans));
     } catch {
-      // Private browsing: just this visit, then.
+      // Private browsing
     }
   }
-  // A fresh seed every match, so no two start alike; ?seed= pins the run for testing.
-  installMatch(newMatch(params.has("seed") ? match.rng() * 1e9 : Math.floor(Math.random() * 2 ** 31)), lastMap, lastWorld);
+  installMatch(newMatch(params.has("seed") ? match.rng() * 1e9 : Math.floor(Math.random() * 2 ** 31), lastPlans, carryCrown), lastMap, lastWorld);
+}
+
+/** Starts a brisk autonomous 8v8 background match for the Main Menu. */
+function startTitleDemo(): void {
+  const lastMap = match.map;
+  const lastWorld = match.world;
+  const demo = createMatch({
+    seed: Math.floor(Math.random() * 2 ** 31),
+    humanAnimal,
+    perTeam: 8,
+    duration: 180,
+    flagsPerTeam: 1,
+    mode: "capture",
+    map: mapFor(8),
+    difficulty: "medium",
+    world: "home",
+  });
+  demo.players[0].cpu = true;
+  installMatch(demo, lastMap, lastWorld);
+  acc = 0;
 }
 
 /** Makes `next` the match on screen: a new island if its map or world differs, fresh views and counters. */
 function installMatch(next: Match, lastMap = match.map, lastWorld = match.world): void {
   match = next;
-  // A new team size or world means a new island.
-  if (match.map !== lastMap || match.world !== lastWorld) {
+  // A new team size, world, or weather rain state rebuilds the island visuals.
+  if (match.map !== lastMap || match.world !== lastWorld || match.mode === "conquest") {
     world.dispose();
     world = makeWorld();
   }
   rebuildViews();
   stats = freshStats();
+  deathMarks = [];
+  lastDeathPos = null;
+  lastKoByMePos = null;
   said.thirty = said.ten = said.almost = false;
   shownMine = 0;
   camYaw = match.players[0].heading;
@@ -1544,9 +1948,21 @@ let worldPreview = 0;
 function showSelect(): void {
   phase = "select";
   music.play(0);
+  // Restore clean showcase match for the character turntable on the chosen world.
+  freshMatch(false);
+  match.players[0].cpu = false;
   hud.showSelect(
     humanAnimal,
-    { mode, size: mapFor(perTeam).size, medic: humanMedic, difficulty, world: worldId },
+    {
+      mode,
+      size: mapFor(perTeam).size,
+      medic: humanMedic,
+      difficulty,
+      world: worldId,
+      hordeWaves,
+      hordeTeamSize,
+      hordeMaxEnemies,
+    },
     { progress, open: progressStore.unlocked(progress, unlockAll) },
     (id) => {
       unlockAudio();
@@ -1557,11 +1973,15 @@ function showSelect(): void {
     (setup) => {
       const { mode: picked, size, medic } = setup;
       unlockAudio();
+      if (picked !== sessionCrownMode) sessionCrownLeader = -1;
       humanMedic = medic;
       saveMedic(medic);
       match.players[0].medic = medic;
       difficulty = setup.difficulty;
       saveDifficulty(difficulty);
+      if (typeof setup.hordeWaves === "number") hordeWaves = clampInt(setup.hordeWaves, 1, 50);
+      if (typeof setup.hordeTeamSize === "number") hordeTeamSize = clampInt(setup.hordeTeamSize, 4, 32);
+      if (typeof setup.hordeMaxEnemies === "number") hordeMaxEnemies = clampInt(setup.hordeMaxEnemies, 1, 500);
       tryLandscape();
       const newSize = params.has("per") && size === mapFor(perTeam).size ? perTeam : size;
       worldId = setup.world;
@@ -1570,19 +1990,16 @@ function showSelect(): void {
       perTeam = newSize;
       saveMode(mode);
       saveSize(perTeam);
-      // Always a fresh match, so the rival who mirrors you rides your animal.
-      freshMatch();
-      // Swoop from the turntable view to behind your animal.
+      freshMatch(false);
       startCountdown(false);
     },
     (id) => {
-      // Show the world behind the pick screen as you flick through them.
       clearTimeout(worldPreview);
       worldPreview = window.setTimeout(() => {
         if (phase !== "select" || id === match.world.id) return;
         worldId = id;
-        freshMatch();
-      }, 250);
+        freshMatch(false);
+      }, 200);
     },
     showTitle,
     todayLine(),
@@ -1610,14 +2027,15 @@ function todayLine(): TitleDaily {
   };
 }
 
-/** The main menu: Play, Settings, Multiplayer and Leave game. */
+/** The main menu: live game playing in the background behind Flag Pop. */
 function showTitle(): void {
-  // Sent here from trueaigaming.com's "Today" card: straight on to the pick screen, where the daily line pulses.
+  sessionCrownLeader = -1;
   if (dailyAsked && !dailyShown) {
     dailyShown = true;
     return showSelect();
   }
   phase = "title";
+  startTitleDemo();
   if (music.level !== 0) music.play(0);
   hud.showTitle(progress.points, {
     onPlay: () => {
@@ -1628,7 +2046,7 @@ function showTitle(): void {
       unlockAudio();
       openOnline();
     },
-    onLeave: () => leaveGame("flag-catch"),
+    onLeave: () => leaveGame("flag-pop"),
   });
 }
 
@@ -2125,10 +2543,18 @@ for (const kind of ["pointerup", "touchend", "keydown"]) {
 }
 
 let dsWas = settings.dsMode;
+let holidayWas = detectHoliday(settings.holiday);
 const applySettings = () => {
   // Calm effects and Low graphics both thin out the sparks.
   fx.amount = (settings.calm ? 0.4 : 1) * (settings.graphics === "low" ? 0.6 : 1);
   applyGraphics();
+  const nextHoliday = detectHoliday(settings.holiday);
+  if (nextHoliday !== holidayWas) {
+    holidayWas = nextHoliday;
+    world.dispose();
+    world = makeWorld();
+    warmShaders();
+  }
   if (settings.dsMode !== dsWas) {
     dsWas = settings.dsMode;
     resize();

@@ -7,15 +7,21 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="Flag Catch" />
+    <meta name="apple-mobile-web-app-title" content="Flag Pop" />
+    <meta name="description" content="Fast, colorful 3D capture-the-flag, Horde defense, and 128v128 Conquest Control action with distinct animal kits, dynamic weather, and seasonal worlds." />
+    <meta property="og:title" content="Flag Pop" />
+    <meta property="og:description" content="Fast, colorful 3D capture-the-flag, Horde defense, and 128v128 Conquest Control action with distinct animal kits, dynamic weather, and seasonal worlds." />
     <meta name="robots" content="noindex" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
     <link
       rel="icon"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%237cc4f2'/%3E%3Crect x='9' y='5' width='3' height='23' rx='1.5' fill='%23fff'/%3E%3Cpath d='M12 6l13 5-13 5z' fill='%237ee36b'/%3E%3C/svg%3E"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%237cc4f2'/%3E%3Crect x='9' y='5' width='3' height='23' rx='1.5' fill='%23fff'/%3E%3Cpath d='M12 6l13 5-13 5z' fill='%23ff5a5f'/%3E%3C/svg%3E"
     />
-    <title>Flag Catch</title>
+    <title>Flag Pop</title>
     <style>
       html,
       body {
@@ -56,7 +62,7 @@
           if (!el || el.dataset.shown) return;
           el.dataset.shown = "1";
           el.style.display = "flex";
-          el.textContent = "Flag Catch could not start: " + msg;
+          el.textContent = "Flag Pop could not start: " + msg;
         }
         window.addEventListener("error", function (e) { show(e.message || "unknown error"); });
         window.addEventListener("unhandledrejection", function (e) { show(String(e.reason)); });

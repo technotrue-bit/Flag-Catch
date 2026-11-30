@@ -9,9 +9,9 @@ import { ANIMALS, ANIMAL_IDS, type AnimalDef, STYLE_NAMES } from "./animals";
 import type { Controls } from "./input";
 import { FLAG_FREE, ME_GLOW, PALETTE, TEAMS } from "./palette";
 import { music, sfx } from "./audio";
-import { type Settings, onSettings, setSetting, settings } from "./settings";
+import { MAP_ZOOMS, type Settings, onSettings, setSetting, settings } from "./settings";
 import { cue } from "./cues";
-import { type Difficulty, HOARD_TARGET, ITEMS, type ItemKind, type Match, type Mode, nearestBase, tune } from "./sim";
+import { CONQUEST_TARGET, type Difficulty, HOARD_TARGET, ITEMS, type ItemKind, type Match, type Mode, nearestBase, tune } from "./sim";
 import { type Award, type Progress, UNLOCKS, costOf, nextUnlock } from "./progress";
 import { DAILY_BONUS } from "./daily";
 import { allowedAnimals, allowedOn, allowedPick, whoPlays } from "./lineup";
@@ -19,11 +19,12 @@ import { BASE_Z, MAPS, type MapDef, WORLD_HALF_X, WORLD_HALF_Z, currentMap, curr
 import { WORLDS, type WorldDef, worldById } from "./worlds";
 import { type DsLayout, boardReserve, mapRect } from "./ds";
 import { PORTAL, UPRIGHT_NAME } from "./portal";
-import { type BoardEntry, boardColumns, boardKey } from "./board";
+import { type BoardEntry, boardColumns, boardKey, formatKos } from "./board";
 import { TickerQueue, type TickerNews, inkOn } from "./ticker";
 import { shortName } from "./streaks";
+import { HOLIDAY_OPTIONS } from "./holiday";
 
-const MAP_W = 156;
+const MAP_W = 164;
 const MAP_H = Math.round((MAP_W * WORLD_HALF_X) / WORLD_HALF_Z);
 
 const CSS = `
@@ -31,21 +32,38 @@ const CSS = `
    and iPhones can hand a frame stale margins after a turn, so a framed game uses none. */
 :root{--fc-sa-top:env(safe-area-inset-top,0px);--fc-sa-right:env(safe-area-inset-right,0px);--fc-sa-bottom:env(safe-area-inset-bottom,0px);--fc-sa-left:env(safe-area-inset-left,0px)}
 html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left:0px}
-.fc-hud{position:fixed;inset:0;pointer-events:none;font-family:ui-rounded,"SF Pro Rounded","Nunito","Trebuchet MS",system-ui,sans-serif;color:${PALETTE.ink};-webkit-font-smoothing:antialiased}
+.fc-hud{position:fixed;inset:0;pointer-events:none;font-family:"Plus Jakarta Sans",ui-rounded,"SF Pro Rounded",system-ui,sans-serif;color:${PALETTE.ink};-webkit-font-smoothing:antialiased}
+.fc-hud h1,.fc-hud h2,.fc-logo,.fc-play,.fc-title .item,.fc-btn,.fc-call,.fc-count,.fc-koban b,.fc-team,.fc-timer{font-family:"Bricolage Grotesque","Plus Jakarta Sans",system-ui,sans-serif}
 .fc-hud *{box-sizing:border-box}
 .fc-top{position:absolute;top:max(10px,var(--fc-sa-top));left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:8px}
-.fc-team{display:flex;align-items:center;gap:8px;padding:6px 14px;border-radius:999px;font-weight:800;font-size:20px;color:#fff;box-shadow:0 3px 0 rgba(43,35,64,.25)}
+.fc-team{display:flex;align-items:center;gap:8px;padding:6px 14px;border-radius:999px;font-weight:800;font-size:20px;color:#fff;font-variant-numeric:tabular-nums;white-space:nowrap;box-shadow:0 3px 0 rgba(43,35,64,.25)}
 .fc-team .ic{width:18px;height:18px;border-radius:50%;background:#fff}
 .fc-team.moon .ic{background:transparent;box-shadow:inset -6px -2px 0 0 #fff}
-.fc-timer{min-width:74px;text-align:center;padding:6px 12px;border-radius:14px;background:rgba(255,255,255,.88);font-weight:800;font-size:20px;box-shadow:0 3px 0 rgba(43,35,64,.18)}
+.fc-timer{min-width:74px;text-align:center;padding:6px 12px;border-radius:14px;background:rgba(255,255,255,.9);font-weight:800;font-size:20px;font-variant-numeric:tabular-nums;white-space:nowrap;box-shadow:0 3px 0 rgba(43,35,64,.18)}
 .fc-timer.low{color:#e8455b}
+.fc-cflags{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 44px);left:50%;transform:translateX(-50%);display:none;align-items:center;gap:8px;padding:3px 10px;border-radius:10px;background:rgba(24,20,38,.72);color:#fff;font-size:11px;font-weight:800;letter-spacing:.4px}
+.fc-cflags.on{display:flex}
+.fc-cflag{display:flex;align-items:center;gap:5px;white-space:nowrap}
+.fc-cflag i{width:16px;height:16px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;font-style:normal;font-size:10px;font-weight:900;background:rgba(255,255,255,.22);border:2px solid rgba(255,255,255,.65);color:#fff}
+.fc-cflag.c0 i{background:${TEAMS[0].color};border-color:#fff}
+.fc-cflag.c1 i{background:${TEAMS[1].color};border-color:#fff}
+.fc-cflag.hot i{animation:fcbreath .6s ease-in-out infinite}
+.fc-dom{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 74px);left:50%;transform:translateX(-50%);display:none;align-items:center;gap:8px;padding:5px 14px;border-radius:10px;background:#e8455b;color:#fff;font-weight:900;font-size:13px;letter-spacing:.8px;font-variant-numeric:tabular-nums;white-space:nowrap;box-shadow:0 3px 0 rgba(43,35,64,.3)}
+.fc-dom.on{display:flex}
+.fc-alert{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 106px);left:50%;transform:translateX(-50%);display:none;align-items:center;gap:7px;padding:5px 12px;border-radius:8px;background:rgba(218,38,56,.94);color:#fff;font-weight:900;font-size:12px;letter-spacing:.9px;white-space:nowrap;border:2px solid #ffd166;box-shadow:0 0 16px rgba(232,69,91,.7),0 3px 0 rgba(43,35,64,.3);animation:fcalert .45s ease-in-out infinite}
+.fc-alert.on{display:flex}
+.fc-alert .dir{display:inline-block;width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;border-bottom:12px solid #ffd166}
+@keyframes fcalert{50%{transform:translateX(-50%) scale(1.06);background:rgba(245,62,74,.98)}}
 .fc-goal{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 46px);left:50%;transform:translateX(-50%);padding:4px 12px;border-radius:999px;background:rgba(255,209,102,.95);font-weight:900;font-size:13px;white-space:nowrap;box-shadow:0 3px 0 rgba(43,35,64,.18)}
 .fc-goal.done{background:#7ee36b;color:#fff}
 .fc-team,.fc-timer{transition:transform .2s}
 .bump{animation:fcbump .45s cubic-bezier(.3,1.8,.5,1)}
 @keyframes fcbump{0%{transform:scale(1)}35%{transform:scale(1.28)}100%{transform:scale(1)}}
 .fc-map{position:absolute;top:max(10px,var(--fc-sa-top));right:max(10px,var(--fc-sa-right));width:${MAP_W}px;height:${MAP_H}px;border-radius:14px;background:rgba(255,255,255,.55);box-shadow:0 3px 0 rgba(43,35,64,.18)}
+.fc-mzoom{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + ${MAP_H}px - 22px);right:calc(max(10px,var(--fc-sa-right)) + ${MAP_W}px - 44px);pointer-events:auto;padding:2px 7px;border-radius:8px;background:rgba(43,35,64,.82);color:#fff;font-weight:800;font-size:10px;font-variant-numeric:tabular-nums;white-space:nowrap;cursor:pointer;border:1.5px solid rgba(255,255,255,.65);z-index:2}
+.fc-mzoom:active{transform:scale(.94)}
 .fc-tick{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 44px);left:50%;transform:translateX(-50%);width:120px;height:24px;perspective:260px;transition:width .25s ease;pointer-events:none}
+.fc-tick.conq{top:calc(max(10px,var(--fc-sa-top)) + 72px)}
 .fc-tick .cube{position:absolute;inset:0;transform-style:preserve-3d;transform:translateZ(-12px)}
 .fc-tick .cube.roll{transition:transform .42s cubic-bezier(.34,1.35,.55,1);transform:translateZ(-12px) rotateX(-90deg)}
 .fc-tick .face{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:6px;padding:0 12px;border-radius:7px;font-weight:900;font-size:12px;letter-spacing:1px;white-space:nowrap;color:#fff;-webkit-backface-visibility:hidden;backface-visibility:hidden;box-shadow:inset 0 -3px 0 rgba(43,35,64,.2),0 2px 0 rgba(43,35,64,.18)}
@@ -55,31 +73,34 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-tick .face.news::before{content:"";flex:none;width:6px;height:6px;border-radius:2px;background:currentColor;opacity:.75}
 .fc-tick-m{position:absolute;left:-999px;top:0;visibility:hidden;padding:0 12px;font-weight:900;font-size:12px;letter-spacing:1px;white-space:nowrap}
 @media (prefers-reduced-motion:reduce){.fc-tick,.fc-tick .cube.roll{transition:none}}
-.fc-sb{position:absolute;display:none;gap:5px;pointer-events:none;font-weight:900;font-size:10px;line-height:1;color:${PALETTE.ink};opacity:.85}
+.fc-sb{position:absolute;display:none;gap:5px;pointer-events:none;font-weight:900;font-size:10px;line-height:1;color:${PALETTE.ink};opacity:.88}
 .fc-sb.on{display:flex}
-.fc-sb .col{flex:1 1 0;min-width:0;display:flex;flex-direction:column;padding:3px 5px 4px;border-radius:9px;background:rgba(255,255,255,.4);box-shadow:inset 0 0 0 1.5px rgba(43,35,64,.07)}
-.fc-sb .hd,.fc-sb .r{display:grid;grid-template-columns:minmax(0,1fr) 14px 19px 14px;align-items:center;column-gap:1px;height:12px;padding:0 3px}
+.fc-sb .col{flex:1 1 0;min-width:0;display:flex;flex-direction:column;padding:3px 5px 4px;border-radius:9px;background:rgba(255,255,255,.45);box-shadow:inset 0 0 0 1.5px rgba(43,35,64,.07)}
+.fc-sb .hd,.fc-sb .r{display:grid;grid-template-columns:minmax(0,1fr) 20px 14px 18px 14px;align-items:center;column-gap:1px;height:12px;padding:0 3px}
 .fc-sb .hd{height:11px;font-size:8px;letter-spacing:.5px;color:rgba(43,35,64,.5)}
 .fc-sb .hd b{display:flex;align-items:center;gap:3px;min-width:0;padding-right:3px;overflow:hidden;white-space:nowrap;color:var(--tc)}
 .fc-sb .hd b::before{content:"";flex:none;width:7px;height:7px;border-radius:2px;background:var(--tc)}
 .fc-sb .hd b small{font-size:8px;color:rgba(43,35,64,.45)}
 .fc-sb span{text-align:center;font-variant-numeric:tabular-nums}
 .fc-sb .r .n{text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.fc-sb .r.me{border-radius:4px;background:rgba(255,209,102,.6)}
+.fc-sb .r .cr{color:#f5a623;margin-right:2px}
+.fc-sb .r.me{border-radius:4px;background:rgba(255,209,102,.65)}
 .fc-sb .r.down{opacity:.45}
 .fc-sb .r .f{color:#f0820f}
 .fc-sb .r .z{opacity:.35}
-.fc-sb.wide{opacity:.9;color:#fff}
-.fc-sb.wide .col{background:rgba(43,35,64,.34);box-shadow:none}
+.fc-sb.wide{opacity:.92;color:#fff}
+.fc-sb.wide .col{background:rgba(30,24,48,.46);box-shadow:none}
 .fc-sb.wide .hd,.fc-sb.wide .hd b small{color:rgba(255,255,255,.7)}
 .fc-sb.wide .hd b{color:var(--tl)}
-.fc-sb.wide .r.me{background:rgba(255,209,102,.85);color:${PALETTE.ink}}
+.fc-sb.wide .r.me{background:rgba(255,209,102,.88);color:${PALETTE.ink}}
 .fc-sb.wide .r .f{color:#ffd166}
 .fc-sb.wide .r.me .f{color:#d9640a}
-.fc-btn{position:absolute;pointer-events:auto;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:800;color:#fff;letter-spacing:.5px;user-select:none;-webkit-user-select:none;touch-action:none;box-shadow:0 5px 0 rgba(43,35,64,.28);border:3px solid rgba(255,255,255,.75);opacity:.88}
+.fc-btn{position:absolute;pointer-events:auto;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:800;color:#fff;letter-spacing:.4px;white-space:nowrap;user-select:none;-webkit-user-select:none;touch-action:none;box-shadow:0 5px 0 rgba(43,35,64,.28);border:3px solid rgba(255,255,255,.75);opacity:.9}
 .fc-btn.down{transform:translateY(3px);box-shadow:0 2px 0 rgba(43,35,64,.28);opacity:1}
 .fc-jump{width:96px;height:96px;right:max(22px,calc(var(--fc-sa-right) + 12px));bottom:max(22px,var(--fc-sa-bottom));background:#46b4e8;font-size:17px}
-.fc-throw{width:78px;height:78px;right:max(132px,calc(var(--fc-sa-right) + 122px));bottom:max(30px,var(--fc-sa-bottom));background:#ff6b5b;font-size:15px}
+.fc-throw{width:78px;height:78px;right:max(132px,calc(var(--fc-sa-right) + 122px));bottom:max(30px,var(--fc-sa-bottom));background:#ff6b5b;font-size:14px}
+.fc-special{width:66px;height:66px;right:max(222px,calc(var(--fc-sa-right) + 212px));bottom:max(114px,calc(var(--fc-sa-bottom) + 104px));background:#f0820f;font-size:11px;flex-direction:column;line-height:1.05;display:none}
+.fc-tower{width:64px;height:64px;right:max(222px,calc(var(--fc-sa-right) + 212px));bottom:max(188px,calc(var(--fc-sa-bottom) + 178px));background:#5b6ee1;font-size:10px;flex-direction:column;line-height:1.05;display:none}
 .fc-dive{width:66px;height:66px;right:max(140px,calc(var(--fc-sa-right) + 130px));bottom:max(128px,calc(var(--fc-sa-bottom) + 118px));background:#2fb5b0;font-size:13px;display:none}
 .fc-item{width:64px;height:64px;right:max(46px,calc(var(--fc-sa-right) + 36px));bottom:max(130px,calc(var(--fc-sa-bottom) + 120px));background:rgba(150,150,170,.55);font-size:10px;text-align:center;line-height:1.05;padding:4px;box-sizing:border-box}
 .fc-item.has{background:linear-gradient(135deg,#ff6b9a,#ffb347);opacity:1;animation:fcglow 1.2s ease-in-out infinite}
@@ -88,14 +109,21 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-medic b{font-size:20px;line-height:1}
 .fc-btn.fly{flex-direction:column;line-height:1;text-align:center}
 .fc-btn.fly small{font-size:.62em;letter-spacing:.5px;opacity:.9}
-.fc-btn.fly b{font-size:1.45em}
-.fc-hearts{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 42px);left:max(10px,var(--fc-sa-left));display:flex;gap:3px;font-size:20px;line-height:1;filter:drop-shadow(0 2px 0 rgba(43,35,64,.25))}
-.fc-hearts i{font-style:normal;color:#e8455b;transition:transform .15s}
-.fc-hearts i.gone{color:rgba(43,35,64,.25);transform:scale(.8)}
-.fc-streak{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 68px);left:max(10px,var(--fc-sa-left));padding:3px 10px 3px 8px;border-radius:999px;background:linear-gradient(90deg,#ff6b5b,#ff9f1c 60%,#ffd166);color:#fff;font-weight:900;font-size:13px;letter-spacing:.5px;-webkit-text-stroke:0;box-shadow:0 2px 0 rgba(43,35,64,.25);pointer-events:none;animation:fcflame .9s ease-in-out infinite}
+.fc-btn.fly b{font-size:1.35em}
+.fc-hearts{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 48px);left:max(10px,var(--fc-sa-left));display:flex;flex-wrap:wrap;max-width:170px;gap:2px;font-size:19px;line-height:1;filter:drop-shadow(0 2px 0 rgba(43,35,64,.25))}
+.fc-hearts.many{font-size:14px;gap:2px;max-width:190px}
+.fc-hearts i{position:relative;font-style:normal;color:#e8455b;transition:transform .15s}
+.fc-hearts i.half{color:rgba(43,35,64,.25)}
+.fc-hearts i.half::after{content:"\\2665";position:absolute;left:0;top:0;width:52%;overflow:hidden;color:#e8455b}
+.fc-hearts i.gone{color:rgba(43,35,64,.25);transform:scale(.82)}
+.fc-revbar{position:absolute;left:50%;bottom:max(24px,var(--fc-sa-bottom));transform:translateX(-50%);display:none;flex-direction:column;align-items:center;gap:4px;padding:7px 14px;border-radius:12px;background:rgba(28,22,42,.82);color:#fff;font-size:12px;font-weight:800;letter-spacing:.4px}
+.fc-revbar.on{display:flex}
+.fc-revbar i{width:150px;height:8px;border-radius:4px;background:rgba(255,255,255,.22);overflow:hidden}
+.fc-revbar u{display:block;height:100%;background:#3cbf7a;width:0%}
+.fc-streak{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 74px);left:max(10px,var(--fc-sa-left));padding:3px 10px 3px 8px;border-radius:999px;background:linear-gradient(90deg,#ff6b5b,#ff9f1c 60%,#ffd166);color:#fff;font-weight:900;font-size:13px;letter-spacing:.5px;-webkit-text-stroke:0;box-shadow:0 2px 0 rgba(43,35,64,.25);pointer-events:none;animation:fcflame .9s ease-in-out infinite}
 .fc-streak.hot{font-size:15px;box-shadow:0 0 14px 2px rgba(255,159,28,.8),0 2px 0 rgba(43,35,64,.25)}
 @keyframes fcflame{50%{transform:scale(1.07) rotate(-2deg)}}
-.fc-feed{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 96px);left:max(10px,var(--fc-sa-left));display:flex;flex-direction:column;align-items:flex-start;gap:3px;pointer-events:none}
+.fc-feed{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 102px);left:max(10px,var(--fc-sa-left));display:flex;flex-direction:column;align-items:flex-start;gap:3px;pointer-events:none}
 .fc-feed div{padding:3px 10px;border-radius:999px;background:rgba(43,35,64,.58);color:#fff;font-size:11px;font-weight:900;letter-spacing:.3px;white-space:nowrap;animation:fcfeed 4.5s ease-out forwards}
 .fc-feed div.mine{background:rgba(255,250,240,.95);color:${PALETTE.ink};box-shadow:0 0 0 2px #ffd166}
 .fc-feed i{font-style:normal;margin:0 5px;color:#ffd166}
@@ -132,47 +160,66 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 @keyframes fcrot{0%,20%{transform:rotate(0)}50%,80%{transform:rotate(-90deg)}100%{transform:rotate(0)}}
 @media (orientation:portrait){.fc-rotate{display:flex}}
 .fc-menu .fc-stick,.fc-menu .fc-knob{display:none!important}
-.fc-menu .fc-streak,.fc-menu .fc-feed,.fc-menu .fc-koban,.fc-menu .fc-goal,.fc-menu .fc-top,.fc-menu .fc-map,.fc-menu .fc-tick,.fc-menu .fc-sb,.fc-menu .fc-btn,.fc-menu .fc-arrow,.fc-menu .fc-hint,.fc-menu .fc-power,.fc-menu .fc-hearts,.fc-menu .fc-out{display:none!important}
+.fc-menu .fc-streak,.fc-menu .fc-feed,.fc-menu .fc-koban,.fc-menu .fc-goal,.fc-menu .fc-top,.fc-menu .fc-cflags,.fc-menu .fc-dom,.fc-menu .fc-alert,.fc-menu .fc-map,.fc-menu .fc-mzoom,.fc-menu .fc-tick,.fc-menu .fc-sb,.fc-menu .fc-btn,.fc-menu .fc-arrow,.fc-menu .fc-hint,.fc-menu .fc-power,.fc-menu .fc-hearts,.fc-menu .fc-out,.fc-menu .fc-revbar{display:none!important}
 .fc-sel{position:absolute;inset:0;pointer-events:none;display:flex;flex-direction:column;align-items:center;gap:8px;padding:max(10px,var(--fc-sa-top)) max(12px,var(--fc-sa-right)) max(10px,var(--fc-sa-bottom)) max(12px,var(--fc-sa-left))}
-.fc-sel h2{flex:none;margin:0;text-align:center;font-size:30px;line-height:1.05;font-weight:900;letter-spacing:1px;color:#fff;-webkit-text-stroke:2px ${PALETTE.ink};paint-order:stroke fill}
-.fc-logo{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:0 10px;font-size:38px!important;letter-spacing:2px!important;animation:fclogo 3s ease-in-out infinite}
+.fc-sel h2{flex:none;margin:0;text-align:center;font-size:28px;line-height:1.05;font-weight:900;letter-spacing:.6px;color:#fff;-webkit-text-stroke:2px ${PALETTE.ink};paint-order:stroke fill}
+.fc-logo{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:0 10px;font-size:38px!important;letter-spacing:1.5px!important;animation:fclogo 3s ease-in-out infinite}
 .fc-logo .a{color:${TEAMS[0].color}}
 .fc-logo .b{color:${TEAMS[1].color}}
-.fc-logo .flag{position:relative;width:26px;height:34px}
-.fc-logo .flag::before{content:"";position:absolute;left:3px;top:2px;width:5px;height:32px;border-radius:3px;background:#fff;box-shadow:0 0 0 2px ${PALETTE.ink}}
-.fc-logo .flag::after{content:"";position:absolute;left:8px;top:3px;border-top:9px solid transparent;border-bottom:9px solid transparent;border-left:18px solid ${FLAG_FREE};filter:drop-shadow(1px 1px 0 ${PALETTE.ink})}
+.fc-logo .flag{position:relative;width:30px;height:36px;display:inline-flex;align-items:center;justify-content:center}
 .fc-logo small{flex-basis:100%}
 @keyframes fclogo{50%{transform:translateY(-3px) rotate(-1deg)}}
-.fc-sel h2 small{display:block;margin-top:2px;font-size:13px;letter-spacing:0;-webkit-text-stroke:0;color:rgba(43,35,64,.75)}
-.fc-setup{flex:none;pointer-events:auto;display:flex;flex-wrap:wrap;justify-content:center;align-items:flex-end;gap:8px 14px;padding:6px 12px 8px;border-radius:20px;background:rgba(255,250,240,.82);box-shadow:0 4px 0 rgba(43,35,64,.18)}
-.fc-group{display:flex;flex-direction:column;align-items:center;gap:3px}
-.fc-group>label{font-size:10px;font-weight:900;letter-spacing:1px;color:rgba(43,35,64,.55)}
-.fc-seg{display:flex;gap:4px;padding:3px;border-radius:999px;background:rgba(43,35,64,.1)}
-.fc-mode,.fc-size{pointer-events:auto;min-height:40px;min-width:64px;padding:4px 14px;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:999px;background:transparent;border:3px solid transparent;font-weight:900;font-size:15px;line-height:1.05;text-align:center;color:${PALETTE.ink};cursor:pointer;-webkit-tap-highlight-color:transparent}
-.fc-mode small,.fc-size small{display:block;margin-top:1px;font-size:9px;font-weight:800;letter-spacing:.4px;color:rgba(43,35,64,.6)}
+.fc-sel h2 small{display:block;margin-top:2px;font-size:13px;letter-spacing:0;-webkit-text-stroke:0;color:#fff;text-shadow:0 1px 4px rgba(24,20,38,.7)}
+.fc-mapgrid{pointer-events:auto;width:min(940px,100%);flex:1 1 auto;min-height:0;overflow-y:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px;padding:4px 4px 10px;-webkit-overflow-scrolling:touch;touch-action:pan-y}
+.fc-mcard{position:relative;display:flex;flex-direction:column;gap:4px;padding:10px 12px 11px;border-radius:16px;background:rgba(255,250,240,.94);border:3px solid rgba(43,35,64,.14);box-shadow:0 4px 0 rgba(43,35,64,.22);cursor:pointer;text-align:left;transition:transform .14s,border-color .14s}
+.fc-mcard:hover{transform:translateY(-2px);border-color:${PALETTE.ink}}
+.fc-mcard.on{border-color:${PALETTE.ink};box-shadow:0 4px 0 ${PALETTE.ink}}
+.fc-mcard.locked{background:rgba(232,228,238,.9);opacity:.78}
+.fc-mcard .bar{height:8px;border-radius:5px;margin-bottom:4px}
+.fc-mcard .head{display:flex;align-items:baseline;justify-content:space-between;gap:6px}
+.fc-mcard b{font-size:15px;font-weight:900;line-height:1.15;color:${PALETTE.ink}}
+.fc-mcard .tag{font-size:10px;font-weight:900;letter-spacing:.5px;color:#e8455b;white-space:nowrap}
+.fc-mcard .blurb{font-size:12px;font-weight:600;color:rgba(43,35,64,.76);line-height:1.25}
+.fc-mcard .meta{margin-top:auto;padding-top:4px;border-top:1px solid rgba(43,35,64,.1);font-size:11px;font-weight:700;color:rgba(43,35,64,.68);line-height:1.3}
+.fc-mcard .meta strong{font-weight:800;color:${PALETTE.ink}}
+.fc-mk-wrap{flex:none;margin-top:auto;width:min(980px,100%);display:flex;flex-direction:column;gap:8px;pointer-events:none}
+.fc-mk-grid{pointer-events:auto;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;padding:6px;border-radius:18px;background:rgba(24,20,40,.46);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}
+@media (max-width:760px){.fc-mk-grid{display:flex;overflow-x:auto;touch-action:pan-x;scrollbar-width:none}.fc-mk-grid::-webkit-scrollbar{display:none}.fc-mk-grid .fc-tile{flex:0 0 112px}}
+.fc-mk-dock{pointer-events:auto;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;padding:8px 12px;border-radius:20px;background:rgba(255,250,240,.94);box-shadow:0 5px 0 rgba(43,35,64,.24)}
+.fc-mk-opts{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px 12px;flex:1 1 auto;min-width:0}
+.fc-mk-actions{display:flex;align-items:center;gap:8px;flex:none}
+.fc-horde-ctrl{display:flex;align-items:center;gap:6px;padding:4px 10px;border-radius:12px;background:rgba(43,35,64,.08);font-size:12px;font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap}
+.fc-horde-ctrl input[type=range]{width:76px;accent-color:#e8455b}
+.fc-setup{flex:none;pointer-events:auto;display:flex;flex-wrap:wrap;justify-content:center;align-items:flex-end;gap:8px 14px;padding:6px 12px 8px;border-radius:20px;background:rgba(255,250,240,.88);box-shadow:0 4px 0 rgba(43,35,64,.18)}
+.fc-group{display:flex;flex-direction:column;align-items:flex-start;gap:3px}
+.fc-group>label{font-size:10px;font-weight:900;letter-spacing:.9px;color:rgba(43,35,64,.55)}
+.fc-seg{display:flex;flex-wrap:wrap;gap:3px;padding:3px;border-radius:12px;background:rgba(43,35,64,.09)}
+.fc-mode,.fc-size{pointer-events:auto;min-height:34px;min-width:52px;padding:4px 10px;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:9px;background:transparent;border:2px solid transparent;font-weight:800;font-size:12px;line-height:1.05;text-align:center;color:${PALETTE.ink};white-space:nowrap;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.fc-mode small,.fc-size small{display:block;margin-top:1px;font-size:8px;font-weight:800;letter-spacing:.4px;color:rgba(43,35,64,.6)}
 .fc-size.big small{color:#e8455b}
 .fc-mode.on,.fc-size.on{background:#fffaf0;border-color:${PALETTE.ink};box-shadow:0 2px 0 rgba(43,35,64,.2)}
 .fc-setup{max-width:min(760px,100%)}
-@media (max-height:420px){.fc-sel{gap:6px}.fc-sel h2{font-size:22px}.fc-logo{font-size:28px!important}.fc-logo .flag{transform:scale(.8)}.fc-sel h2 small{display:none}.fc-mode,.fc-size{min-height:36px;padding:3px 11px;font-size:14px}.fc-setup{padding:4px 10px 6px;gap:4px 12px}}
+@media (max-height:460px){.fc-sel{gap:5px}.fc-sel h2{font-size:20px}.fc-sel h2 small{display:none}.fc-mode,.fc-size{min-height:30px;padding:2px 8px;font-size:11px}.fc-mk-dock{padding:6px 10px}}
 @media (max-height:350px){.fc-sel h2{display:none}}
-/* Short landscape phones: the animal cards drop their one line blurb so they fit above the bottom edge. */
-@media (max-height:440px){.fc-tile .perk{display:none}}
-.fc-timer.goal{min-width:0;font-size:16px;line-height:1;padding:4px 10px 5px;white-space:nowrap}
+@media (max-height:520px){.fc-tile .perk{display:none}}
+.fc-timer.goal{min-width:0;font-size:15px;line-height:1;padding:4px 10px 5px;white-space:nowrap}
 .fc-timer.goal small{display:block;font-size:8px;letter-spacing:.8px;opacity:.6}
 .fc-row{flex:none;margin-top:auto;max-width:100%;display:flex;justify-content:center;align-items:flex-end;gap:8px}
 .fc-tiles{pointer-events:auto;display:flex;gap:8px;overflow-x:auto;overflow-y:hidden;touch-action:pan-x;padding:10px 4px 6px;min-width:0;flex:0 1 auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
 .fc-tiles::-webkit-scrollbar{display:none}
-.fc-tile{pointer-events:auto;flex:0 0 auto;width:min(118px,17vw);padding:8px 9px 9px;border-radius:16px;background:rgba(255,250,240,.94);border:3px solid transparent;box-shadow:0 4px 0 rgba(43,35,64,.22);text-align:left;transition:transform .15s}
-.fc-tile.on{border-color:${PALETTE.ink};transform:translateY(-6px)}
-.fc-tile b{display:block;font-size:14px;font-weight:900;line-height:1.1}
-.fc-tile .cls{display:inline-block;margin:3px 0 4px;padding:1px 7px;border-radius:999px;font-size:10px;font-weight:900;color:#fff;letter-spacing:.5px}
-.fc-tile .bar{display:flex;align-items:center;gap:5px;font-size:9px;font-weight:800;color:rgba(43,35,64,.6);margin-top:2px}
-.fc-tile .bar span{width:30px}
-.fc-tile .bar i{flex:1;height:6px;border-radius:3px;background:rgba(43,35,64,.12);overflow:hidden}
+.fc-tile{pointer-events:auto;position:relative;padding:6px 7px 7px;border-radius:12px;background:rgba(255,250,240,.94);border:2.5px solid transparent;box-shadow:0 3px 0 rgba(43,35,64,.24);text-align:left;cursor:pointer;transition:transform .12s,border-color .12s}
+.fc-tile.on{border-color:#ffd166;box-shadow:0 0 0 2px ${PALETTE.ink},0 4px 0 ${PALETTE.ink};transform:translateY(-3px)}
+.fc-tile .toprow{display:flex;align-items:center;justify-content:space-between;gap:4px}
+.fc-tile b{display:block;font-size:12px;font-weight:900;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fc-tile .cls{display:inline-block;width:8px;height:8px;border-radius:3px;flex:none}
+.fc-tile .bar{display:flex;align-items:center;gap:4px;font-size:8px;font-weight:800;color:rgba(43,35,64,.62);margin-top:2px}
+.fc-tile .bar span{width:24px}
+.fc-tile .bar i{flex:1;height:5px;border-radius:3px;background:rgba(43,35,64,.12);overflow:hidden}
 .fc-tile .bar i u{display:block;height:100%;border-radius:3px}
-.fc-tile .perk{margin-top:5px;font-size:10px;font-weight:700;line-height:1.2;color:rgba(43,35,64,.75)}
+.fc-tile .perk{margin-top:3px;font-size:9px;font-weight:700;line-height:1.15;color:rgba(43,35,64,.75);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .fc-tile .perk strong{font-weight:900;color:${PALETTE.ink}}
-.fc-play{pointer-events:auto;flex:0 0 auto;align-self:center;margin-left:6px;padding:16px 24px;border-radius:999px;background:#46b4e8;color:#fff;font-weight:900;font-size:22px;box-shadow:0 5px 0 rgba(43,35,64,.28);border:3px solid rgba(255,255,255,.8)}
+.fc-play{pointer-events:auto;flex:0 0 auto;align-self:center;padding:13px 26px;border-radius:999px;background:linear-gradient(180deg,#4bc0f4,#2c95d6);color:#fff;font-weight:900;font-size:22px;letter-spacing:.8px;white-space:nowrap;cursor:pointer;box-shadow:0 5px 0 rgba(43,35,64,.28);border:3px solid rgba(255,255,255,.85)}
+.fc-play:active{transform:translateY(2px);box-shadow:0 3px 0 rgba(43,35,64,.28)}
 .fc-count{position:absolute;left:50%;top:42%;transform:translate(-50%,-50%) scale(.4);font-weight:900;font-size:120px;color:#fff;-webkit-text-stroke:4px ${PALETTE.ink};paint-order:stroke fill;opacity:0;pointer-events:none}
 .fc-count.show{animation:fcpop .8s cubic-bezier(.3,1.6,.5,1) forwards}
 @keyframes fcpop{0%{transform:translate(-50%,-50%) scale(.4);opacity:0}25%{transform:translate(-50%,-50%) scale(1.08);opacity:1}70%{transform:translate(-50%,-50%) scale(1);opacity:1}100%{transform:translate(-50%,-50%) scale(1.25);opacity:0}}
@@ -302,6 +349,11 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-vig{position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity .5s ease-out}
 .fc-pops{position:absolute;inset:0;pointer-events:none;overflow:hidden}
 .fc-pop{position:absolute;font-weight:900;font-size:22px;-webkit-text-stroke:2px ${PALETTE.ink};paint-order:stroke fill;white-space:nowrap;animation:fcfloat 1s ease-out forwards}
+.fc-pop.hit{font-size:15px;-webkit-text-stroke:1.4px ${PALETTE.ink};letter-spacing:.6px;text-transform:lowercase;animation:fchit .65s ease-out forwards}
+.fc-pop.ko{font-size:26px;-webkit-text-stroke:2.4px ${PALETTE.ink};letter-spacing:1px;animation:fcfloat 1.15s cubic-bezier(.2,1.35,.4,1) forwards}
+.fc-pop.streak{font-size:23px;-webkit-text-stroke:2px ${PALETTE.ink};text-shadow:0 0 14px rgba(255,159,28,.85);animation:fcfloat 1.25s ease-out forwards}
+.fc-pop.shutdown{font-size:25px;-webkit-text-stroke:2.2px ${PALETTE.ink};text-shadow:0 0 16px rgba(70,180,232,.9);animation:fcfloat 1.25s ease-out forwards}
+@keyframes fchit{0%{transform:translate(-50%,-10%) scale(.7);opacity:0}22%{transform:translate(-50%,-65%) scale(1.12);opacity:1}100%{transform:translate(-50%,-150%) scale(.95);opacity:0}}
 @keyframes fcfloat{0%{transform:translate(-50%,-30%) scale(.5);opacity:0}20%{transform:translate(-50%,-80%) scale(1.15);opacity:1}100%{transform:translate(-50%,-220%) scale(1);opacity:0}}
 .fc-results .fc-stats b,.fc-results .fc-pill b{font-variant-numeric:tabular-nums}
 .fc-results h1{animation:fcwiggle 1.2s ease-in-out .4s 2}
@@ -381,16 +433,22 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-rotate .or{font-size:13px;font-weight:800;opacity:.85}
 `;
 
+export interface DeathMark {
+  x: number;
+  z: number;
+  expiresAt: number;
+}
+
 export interface Hud {
-  update(m: Match, controls: Controls, camYaw: number): void;
+  update(m: Match, controls: Controls, camYaw: number, deathMarks?: readonly DeathMark[]): void;
   call(text: string, color?: string): void;
   /** The big knockout banner: a title that punches in, a line under it, bigger for a higher `level` (1 to 3). */
   ko(title: string, sub: string, color: string, level: number): void;
   /** A line in the knockout feed: `a` knocked out `b`. */
   feed(line: FeedLine): void;
   /**
-   * After Play: step 1 picks the map and your animal (with Today's Flag), step 2 the mode, team size, role and
-   * rivals, then PLAY. onPick fires on every tap so the 3D preview can swap.
+   * After Play: Stage 1 is the Map Picker (with info, best animals & best modes),
+   * Stage 2 is the Mario Kart-style Character Select with Mode, options & Settings below, then PLAY.
    */
   showSelect(
     current: string,
@@ -402,7 +460,7 @@ export interface Hud {
     onBack: () => void,
     daily?: TitleDaily,
   ): void;
-  /** The main menu: Play, Settings, Multiplayer and Leave game. */
+  /** The main menu over the live autonomous 3D game. */
   showTitle(points: number, actions: TitleActions): void;
   /** Today's Flag goal under the score while a daily match plays, or null to hide it. */
   setGoal(text: string | null, done?: boolean): void;
@@ -416,8 +474,8 @@ export interface Hud {
   setPauseActions(actions: PauseActions): void;
   /** A soft colored glow round the screen edges. */
   flash(color: string, strength?: number): void;
-  /** Text that floats up from a point on the screen, like +10 over your head. */
-  floatText(x: number, y: number, text: string, color?: string): void;
+  /** Text that floats up from a point on the screen (attacker-only hit/ko/streak/shutdown popups, or +points). */
+  floatText(x: number, y: number, text: string, color?: string, variant?: "hit" | "ko" | "streak" | "shutdown" | "points"): void;
   /** 3, 2, 1, GO! then onDone. */
   countdown(onDone: () => void): void;
   showResults(
@@ -518,6 +576,9 @@ export interface MatchSetup {
   medic: boolean;
   difficulty: Difficulty;
   world: string;
+  hordeWaves?: number;
+  hordeTeamSize?: number;
+  hordeMaxEnemies?: number;
 }
 
 /** Your points and what they have opened, for the start screen. */
@@ -526,13 +587,16 @@ export interface SelectInfo {
   open: Set<string>;
 }
 
-const titleTag = (points: number): string => (points > 0 ? `★ ${fmt(points)} POINTS` : "Steal their flags and bring them home!");
+const titleTag = (points: number): string => (points > 0 ? `★ ${fmt(points)} POINTS` : "Pop rivals, grab flags, rule the arena!");
 
 /** A display name for anything on the unlock track. */
 export function unlockName(id: string): string {
   if (ANIMALS[id]) return ANIMALS[id].name;
   if (WORLDS.some((w) => w.id === id)) return worldById(id).name;
-  return id === "playful" ? "Playful mode" : id;
+  if (id === "playful") return "Playful mode";
+  if (id === "horde") return "Horde mode";
+  if (id === "conquest") return "Conquest Control";
+  return id;
 }
 
 const fmt = (n: number) => n.toLocaleString("en-US");
@@ -563,7 +627,36 @@ export function createHud(controls: Controls): Hud {
   const scoreB = el("span", "", teamB);
   el("span", "ic", teamB);
 
+  // Conquest Control 3-flag strip & Dominance timer banner.
+  const cflagsBar = el("div", "fc-cflags", root);
+  const cflagEls = [0, 1, 2].map((idx) => {
+    const item = el("div", "fc-cflag", cflagsBar);
+    const badge = el("i", "", item);
+    badge.textContent = String(idx + 1);
+    const lbl = el("span", "", item);
+    lbl.textContent = idx === 0 ? "F1" : idx === 1 ? "MID" : "F3";
+    return { item, badge, lbl };
+  });
+  const domBanner = el("div", "fc-dom", root);
+  // Homing missile lock alert with directional chevron.
+  const missileAlert = el("div", "fc-alert", root);
+  const missileDir = el("span", "dir", missileAlert);
+  el("span", "", missileAlert).textContent = "MISSILE LOCK";
+
   const map = el("canvas", "fc-map", root) as HTMLCanvasElement;
+  const mapZoomBtn = el("div", "fc-mzoom", root);
+  const syncMapZoomBtn = () => {
+    mapZoomBtn.textContent = settings.mapZoom <= 1 ? "1× MAP" : `${settings.mapZoom}×`;
+  };
+  syncMapZoomBtn();
+  mapZoomBtn.addEventListener("pointerdown", (e) => {
+    e.stopPropagation();
+    const idx = MAP_ZOOMS.indexOf(settings.mapZoom);
+    const next = MAP_ZOOMS[(idx + 1) % MAP_ZOOMS.length];
+    setSetting("mapZoom", next);
+    syncMapZoomBtn();
+    sfx.pick();
+  });
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   map.width = MAP_W * dpr;
   map.height = MAP_H * dpr;
@@ -710,13 +803,15 @@ export function createHud(controls: Controls): Hud {
       team: p.team,
       name: p.id === 0 ? "YOU" : shortName(p.def.name),
       kos: p.kos,
+      assists: p.assists,
       outs: p.outs,
       streak: p.streak,
       me: p.id === 0,
+      crown: p.id === m.crownHolder,
     }));
     const cols = boardColumns(entries, boardRows);
     const down = m.players.filter((p) => p.out > 0).map((p) => p.id);
-    const key = `${boardRows}/${boardKey(cols)}/${down.join(",")}`;
+    const key = `${boardRows}/${boardKey(cols)}/${down.join(",")}/${m.crownHolder}`;
     if (key === boardShown) return;
     boardShown = key;
     cols.forEach((c, i) => {
@@ -724,15 +819,22 @@ export function createHud(controls: Controls): Hud {
       col.replaceChildren();
       const hd = el("div", "hd", col);
       const team = el("b", "", hd);
-      team.textContent = TEAMS[c.team].name.split(" ")[0].toUpperCase();
+      team.textContent = m.mode === "horde" && c.team === 1 ? "HORDE" : TEAMS[c.team].name.split(" ")[0].toUpperCase();
       if (c.more > 0) el("small", "", team).textContent = `+${c.more}`;
       el("span", "", hd).textContent = "KO";
+      el("span", "", hd).textContent = "A";
       el("span", "", hd).textContent = "OUT";
       el("span", "", hd).textContent = "\u{1F525}";
       for (const r of c.rows) {
         const row = el("div", `r${r.me ? " me" : ""}${down.includes(r.id) ? " down" : ""}`, col);
-        el("span", "n", row).textContent = r.name;
-        el("span", r.kos ? "" : "z", row).textContent = String(r.kos);
+        const nameEl = el("span", "n", row);
+        if (r.crown) {
+          const cr = el("b", "cr", nameEl);
+          cr.textContent = "\u265B";
+        }
+        nameEl.append(r.name);
+        el("span", r.kos ? "" : "z", row).textContent = formatKos(r.kos);
+        el("span", r.assists ? "" : "z", row).textContent = String(r.assists ?? 0);
         el("span", r.outs ? "" : "z", row).textContent = String(r.outs);
         el("span", r.streak >= 2 ? "f" : r.streak ? "" : "z", row).textContent = r.streak ? String(r.streak) : "\u00b7";
       }
@@ -753,6 +855,10 @@ export function createHud(controls: Controls): Hud {
   jump.textContent = "JUMP";
   const thr = el("div", "fc-btn fc-throw", pad);
   thr.textContent = "THROW";
+  const specialBtn = el("div", "fc-btn fc-special", pad);
+  specialBtn.textContent = "SPECIAL";
+  const towerBtn = el("div", "fc-btn fc-tower", pad);
+  towerBtn.textContent = "TOWER";
   const item = el("div", "fc-btn fc-item", pad);
   item.textContent = "ITEM";
   let shownItem: ItemKind | null | undefined;
@@ -767,16 +873,27 @@ export function createHud(controls: Controls): Hud {
   // Shows only for swimmers in water; the ring drains with their breath.
   const dive = el("div", "fc-btn fc-dive", pad);
   dive.textContent = "DIVE";
-  // Medics only: plant a respawn flag; the ring fills back up over 30 seconds.
+  // Medics only: plant a respawn flag; 45s cooldown in Conquest Control, 30s elsewhere.
   const medicBtn = el("div", "fc-btn fc-medic", pad);
   el("b", "", medicBtn).textContent = "+";
   const medicLabel = el("span", "", medicBtn);
   const hearts = el("div", "fc-hearts", root);
-  const heartIcons = Array.from({ length: tune.maxHits }, () => {
-    const h = el("i", "", hearts);
-    h.textContent = "\u2665";
-    return h;
-  });
+  let heartIcons: HTMLElement[] = [];
+  const syncHeartCount = (maxHp: number) => {
+    const countNeeded = Math.max(1, Math.ceil(maxHp));
+    if (heartIcons.length === countNeeded) return;
+    hearts.replaceChildren();
+    hearts.classList.toggle("many", countNeeded > 5);
+    heartIcons = Array.from({ length: countNeeded }, () => {
+      const h = el("i", "", hearts);
+      h.textContent = "\u2665";
+      return h;
+    });
+  };
+  syncHeartCount(tune.maxHits);
+  const revBar = el("div", "fc-revbar", root);
+  const revLabel = el("span", "", revBar);
+  const revFill = el("u", "", el("i", "", revBar));
   const outCard = el("div", "fc-out", root);
   // Kill streaks: your run of knockouts, the big knockout banner, and a feed of who knocked out whom.
   const streakBadge = el("div", "fc-streak", root);
@@ -814,6 +931,8 @@ export function createHud(controls: Controls): Hud {
     },
     () => controls.setButtonFire(false),
   );
+  press(specialBtn, () => (controls.specialQueued = true), () => {});
+  press(towerBtn, () => (controls.towerQueued = true), () => {});
   press(dive, () => controls.setButtonDive(true), () => controls.setButtonDive(false));
   press(item, () => (controls.itemQueued = true), () => {});
   press(medicBtn, () => (controls.plantQueued = true), () => {});
@@ -887,7 +1006,7 @@ export function createHud(controls: Controls): Hud {
     });
   }
 
-  /** Every setting on one card: sound, view and controls. */
+  /** Every setting on one card: full sound controls, holiday decor, view and controls. */
   function openSettings(): void {
     const wasPaused = paused;
     paused = true;
@@ -901,7 +1020,7 @@ export function createHud(controls: Controls): Hud {
       el("span", "", r).textContent = label;
       return r;
     };
-    const slider = <K extends "zoom" | "music" | "sound" | "shake">(label: string, key: K) => {
+    const slider = <K extends "zoom" | "master" | "music" | "sound" | "pops" | "ambience" | "shake">(label: string, key: K) => {
       const input = document.createElement("input");
       input.type = "range";
       input.min = "0";
@@ -912,7 +1031,7 @@ export function createHud(controls: Controls): Hud {
       input.addEventListener("change", () => sfx.pick());
       row(label).appendChild(input);
     };
-    const choice = <K extends "camTurn" | "graphics">(label: string, key: K, options: Array<[Settings[K], string]>) => {
+    const choice = <K extends "camTurn" | "graphics" | "holiday">(label: string, key: K, options: Array<[Settings[K], string]>) => {
       const seg = el("div", "fc-seg", row(label));
       const btns = options.map(([v, text]) => {
         const b = el("div", "seg", seg);
@@ -926,7 +1045,7 @@ export function createHud(controls: Controls): Hud {
         return b;
       });
     };
-    const toggle = <K extends "chimes" | "calm" | "leftHanded" | "bigButtons" | "vibrate" | "dsMode" | "scoreboard">(label: string, key: K) => {
+    const toggle = <K extends "muted" | "chimes" | "calm" | "leftHanded" | "bigButtons" | "vibrate" | "dsMode" | "scoreboard">(label: string, key: K) => {
       const t = el("div", "fc-tog", row(label));
       t.classList.toggle("on", settings[key]);
       t.addEventListener("click", () => {
@@ -938,18 +1057,23 @@ export function createHud(controls: Controls): Hud {
       });
     };
     head("SOUND");
+    toggle("Mute all audio", "muted");
+    slider("Master volume", "master");
     slider("Music", "music");
-    slider("Sounds", "sound");
+    slider("Sound effects", "sound");
+    slider("Pops & weapons", "pops");
+    slider("Weather & ambience", "ambience");
     toggle("Chimes", "chimes");
-    head("VIEW");
+    head("VIEW & SEASON");
     choice("Graphics", "graphics", [
       ["low", "LOW"],
       ["normal", "NORMAL"],
       ["high", "HIGH"],
     ]);
-    // Its own row, with a line on what High brings.
     (grid.lastElementChild as HTMLElement).style.gridColumn = "1 / -1";
-    el("div", "fc-note", grid).textContent = "High adds sun shadows, glow, shiny water, swaying grass and a sharper picture.";
+    el("div", "fc-note", grid).textContent = "High adds sun shadows, swaying & falling leaves, grass that bends as you pass, and rich rain weather.";
+    choice("Holiday decor", "holiday", HOLIDAY_OPTIONS.map((h) => [h, h === "auto" ? "AUTO" : h === "off" ? "OFF" : h === "christmas" ? "XMAS" : "SPOOKY"]));
+    (grid.lastElementChild as HTMLElement).style.gridColumn = "1 / -1";
     slider("Zoom", "zoom");
     choice("Camera turn", "camTurn", [
       ["slow", "SLOW"],
@@ -973,10 +1097,8 @@ export function createHud(controls: Controls): Hud {
       });
       el("div", "", box);
     }
-    // How to play and Full screen live here, so the main menu stays four items.
     const more = el("div", "row2", box);
     button(more, "HOW TO PLAY", "small", openHow);
-    // Portals add their own fullscreen button and don't allow one in the game.
     if (!isFullscreen() && !PORTAL) {
       const fs = button(more, "FULL SCREEN", "small", () => {
         openFullscreen();
@@ -999,15 +1121,12 @@ export function createHud(controls: Controls): Hud {
     const how = el("div", "fc-how", box);
     const left = settings.leftHanded ? "right" : "left";
     const tiles: Array<[string, string, string]> = [
-      ["STEER", "#9b7be8", `Drag anywhere on the ${left} side and your animal heads that way.`],
-      ["FLAGS", FLAG_FREE, "Grab a flag from the enemy base and bring it home to score."],
-      ["DEATHMATCH", "#e8455b", "No flags: every rival your team knocks out is a point. Most when the 10 minutes are up wins."],
-      ["THROW", "#ff6b5b", "Throw firecrackers. Three hits knock a rival out for a moment."],
-      ["JUMP", "#46b4e8", "Hop over trouble."],
-      ["FLYERS", "#7a5cc4", "Fly on their own: steer and speed up with the stick. BOMB hits wide and reloads in 30 s (the Glide Fish fires 3 homing MISSILES instead). Hold FIRE for confetti; it cools down after 7 s."],
-      ["STREAKS", "#ff9f1c", "Knock out rivals in a row without being knocked out for streak bonus points. End a rival's streak for a shutdown bonus."],
-      ["ITEM", "#ff6b9a", "Drive through a gift box for a power up, then tap ITEM."],
-      ["DIVE", "#2fb5b0", "Swimmers can dive under the water to slip past."],
+      ["STEER", "#9b7be8", `Drag on the ${left} or use WASD/Arrows. Land animals stop crisp when you let go.`],
+      ["WATER HOP", "#46b4e8", "Water animals move slowly on land — tap JUMP right as you land for a boost, twice for a big burst!"],
+      ["CONQUEST", "#e8455b", "128v128 over 3 flags to 1,000 points. Lead by 400+ to start a 60s dominance win! Deploy Rocket Towers (T) and revive broken-down rides as Medic."],
+      ["HORDE", "#f0820f", "Defend your flag through up to 50 waves (1–500 enemies). You get 10 hearts, 2× damage, and slower healing."],
+      ["HERO KITS", "#ff6b5b", "Mammoth: 2-heart Bash + Trunk Stun (Q). Lion: Confetti Shotgun + Team Roar (Q). Wolf: Fast 4-round Confetti SMG."],
+      ["KILLS & CROWN", "#ff9f1c", "Knockouts heal ½ heart, assists count, and the kill leader wears a floating crown into the next round."],
     ];
     for (const [name, color, text] of tiles) {
       const d = el("div", "", how);
@@ -1016,8 +1135,7 @@ export function createHud(controls: Controls): Hud {
       b.style.background = color;
       el("div", "", d).textContent = text;
     }
-    el("p", "", box).textContent = "Carrying a flag? A hit drops it. Touch your own dropped flag to send it home.";
-    el("p", "", box).textContent = "Tied when the clock runs out? Overtime: the next catch wins.";
+    el("p", "", box).textContent = "Watch for the MISSILE LOCK warning, zoom the minimap (1× to 5×), and check red X marks for recent knockouts.";
     button(box, "GOT IT", "go", () => {
       c.remove();
       paused = wasPaused;
@@ -1044,7 +1162,7 @@ export function createHud(controls: Controls): Hud {
     el("h1", "sm", box).textContent = "PLAY FULL SCREEN";
     el("p", "", box).textContent = "Safari keeps its bars on web pages, but a Home Screen game has none:";
     const steps = el("ol", "fc-steps", box);
-    for (const step of ["Tap the Share button in Safari", "Choose Add to Home Screen", "Open Flag Catch from your Home Screen"]) el("li", "", steps).textContent = step;
+    for (const step of ["Tap the Share button in Safari", "Choose Add to Home Screen", "Open Flag Pop. from your Home Screen"]) el("li", "", steps).textContent = step;
     el("p", "", box).textContent = "Your points and unlocks come along.";
     button(box, "OK", "go", () => c.remove());
   }
@@ -1124,24 +1242,24 @@ export function createHud(controls: Controls): Hud {
       vig.style.opacity = String(0.55 + 0.4 * k);
       vigTimer = 0.12;
     },
-    floatText(x, y, text, color = "#ffd166") {
-      if (pops.childElementCount > 12) pops.firstElementChild?.remove();
-      const n = el("div", "fc-pop", pops);
+    floatText(x, y, text, color = "#ffd166", variant = "points") {
+      if (pops.childElementCount > 16) pops.firstElementChild?.remove();
+      const n = el("div", `fc-pop${variant && variant !== "points" ? ` ${variant}` : ""}`, pops);
       n.textContent = text;
       n.style.left = `${x}px`;
       n.style.top = `${y}px`;
       n.style.color = color;
-      window.setTimeout(() => n.remove(), 1000);
+      window.setTimeout(() => n.remove(), variant === "hit" ? 680 : 1200);
     },
     showTitle(points, actions) {
       root.classList.add("fc-menu");
       const t = el("div", "fc-title", root);
       const logo = el("h2", "fc-logo", t);
       el("span", "a", logo).textContent = "FLAG";
-      el("span", "flag", logo);
-      el("span", "b", logo).textContent = "CATCH";
+      const flagWrap = el("span", "flag", logo);
+      flagWrap.innerHTML = `<svg width="32" height="36" viewBox="0 0 32 36" fill="none" aria-hidden="true"><rect x="5" y="4" width="4.5" height="29" rx="2.2" fill="#fff" stroke="${PALETTE.ink}" stroke-width="2"/><path d="M10 6L28 12.5L10 19.5Z" fill="${FLAG_FREE}" stroke="${PALETTE.ink}" stroke-width="2" stroke-linejoin="round"/><path d="M25 3L27.5 6.5L31 5L28.5 8.5L31 11L27 10L25.5 13L24.5 9.2L21 9.5L24.2 7.2Z" fill="#ff6b5b"/></svg>`;
+      el("span", "b", logo).textContent = "POP.";
       el("div", "tag", t).textContent = titleTag(points);
-      // The main menu: one list, nothing else. Play leads on to the map, the animal and the match settings.
       const menu = el("div", "menu", t);
       menu.setAttribute("role", "menu");
       const items: HTMLElement[] = [];
@@ -1167,13 +1285,12 @@ export function createHud(controls: Controls): Hud {
         sfx.go();
         document.removeEventListener("keydown", keys);
         t.classList.add("out");
-        window.setTimeout(() => leave(actions.onPlay), 220);
+        window.setTimeout(() => leave(actions.onPlay), 200);
       });
       item("SETTINGS", "", () => {
         sfx.pick();
         openSettings();
       });
-      // Online play needs a TrueAIGaming.com sign in, so portal copies leave it out.
       const onOnline = actions.onOnline;
       if (onOnline && !PORTAL) {
         item("MULTIPLAYER", "", () => {
@@ -1181,7 +1298,6 @@ export function createHud(controls: Controls): Hud {
           leave(onOnline);
         });
       }
-      // Portals have their own way out of a game.
       const onLeave = actions.onLeave;
       if (onLeave && !PORTAL) {
         item("LEAVE GAME", "leave", () => {
@@ -1189,7 +1305,6 @@ export function createHud(controls: Controls): Hud {
           confirmLeave(onLeave);
         });
       }
-      // Arrow keys and Enter work the list too, for a keyboard or a pad.
       let at = -1;
       function choose(i: number) {
         at = i;
@@ -1205,7 +1320,7 @@ export function createHud(controls: Controls): Hud {
         e.preventDefault();
       }
       document.addEventListener("keydown", keys);
-      el("div", "foot", t).textContent = PORTAL ? "A TrueAIGaming game" : "A TrueAIGaming.com game";
+      el("div", "foot", t).textContent = "FLAG POP · v0.5";
       t.addEventListener("pointerdown", (e) => e.stopPropagation());
     },
     setPlayerName(name) {
@@ -1220,35 +1335,75 @@ export function createHud(controls: Controls): Hud {
       const tag = root.querySelector<HTMLElement>(".fc-title .tag");
       if (tag) tag.textContent = titleTag(points);
     },
-    update(m, c, camYaw) {
-      setText(scoreA, String(m.scores[0]));
-      setText(scoreB, String(m.scores[1]));
-      // A score pill pops when it goes up (in Capture; Hoard ticks every second).
-      if (m.mode !== "hoard") {
-        if (m.scores[0] > shownScores[0]) bump(teamA);
-        if (m.scores[1] > shownScores[1]) bump(teamB);
-      }
-      shownScores = [m.scores[0], m.scores[1]];
-      if (m.mode === "hoard") {
-        // Stacked small over big, so it stays as narrow and short as the clock it stands in for.
-        if (timer.dataset.goal !== String(HOARD_TARGET)) {
-          timer.dataset.goal = String(HOARD_TARGET);
-          timer.innerHTML = `<small>FIRST TO</small>${HOARD_TARGET}`;
-        }
+    update(m, c, camYaw, deathMarks = []) {
+      if (m.mode === "horde" && m.horde) {
+        setText(scoreA, `WAVE ${m.horde.wave}/${m.horde.maxWaves}`);
+        setText(scoreB, `${m.horde.active + m.horde.toSpawn} LEFT`);
         timer.classList.add("goal");
-        timer.classList.toggle("low", Math.max(...m.scores) >= HOARD_TARGET * 0.9);
-      } else {
-        const t = Math.ceil(m.timeLeft);
-        delete timer.dataset.goal;
-        setText(timer, `${m.overtime ? "OT " : ""}${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`);
-        timer.classList.remove("goal");
-        timer.classList.toggle("low", t <= 15);
-        // The last ten seconds tick out loud.
-        if (t !== shownSecond && t <= 10 && t > 0 && t < shownSecond && !m.over) {
-          sfx.tick(t <= 3);
-          bump(timer);
+        timer.classList.toggle("low", m.flags.some((f) => f.team === 0 && f.state !== "home"));
+        const goalText = m.horde.breakT > 0 ? `<small>NEXT WAVE</small>${Math.ceil(m.horde.breakT)}s` : `<small>HORDE</small>DEFEND`;
+        if (timer.dataset.goal !== goalText) {
+          timer.dataset.goal = goalText;
+          timer.innerHTML = goalText;
         }
-        shownSecond = t;
+      } else {
+        setText(scoreA, String(m.scores[0]));
+        setText(scoreB, String(m.scores[1]));
+        if (m.mode !== "hoard" && m.mode !== "conquest") {
+          if (m.scores[0] > shownScores[0]) bump(teamA);
+          if (m.scores[1] > shownScores[1]) bump(teamB);
+        }
+        shownScores = [m.scores[0], m.scores[1]];
+        if (m.mode === "hoard" || m.mode === "conquest") {
+          const target = m.mode === "conquest" ? CONQUEST_TARGET : HOARD_TARGET;
+          if (timer.dataset.goal !== String(target)) {
+            timer.dataset.goal = String(target);
+            timer.innerHTML = `<small>FIRST TO</small>${target}`;
+          }
+          timer.classList.add("goal");
+          timer.classList.toggle("low", Math.max(...m.scores) >= target * 0.9);
+        } else {
+          const t = Math.ceil(m.timeLeft);
+          delete timer.dataset.goal;
+          setText(timer, `${m.overtime ? "OT " : ""}${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`);
+          timer.classList.remove("goal");
+          timer.classList.toggle("low", t <= 15);
+          if (t !== shownSecond && t <= 10 && t > 0 && t < shownSecond && !m.over) {
+            sfx.tick(t <= 3);
+            bump(timer);
+          }
+          shownSecond = t;
+        }
+      }
+
+      // Conquest Control 3-flag strip + Dominance countdown.
+      const isConquest = m.mode === "conquest";
+      cflagsBar.classList.toggle("on", isConquest);
+      tick.classList.toggle("conq", isConquest);
+      if (isConquest) {
+        m.controlFlags.forEach((cf, idx) => {
+          const ui = cflagEls[idx];
+          if (!ui) return;
+          ui.item.className = `fc-cflag${cf.owner === 0 ? " c0" : cf.owner === 1 ? " c1" : ""}${cf.contested ? " hot" : ""}`;
+          setText(ui.lbl, cf.name.toUpperCase().replace("FLAG ", "F"));
+        });
+        const domOn = m.dominance.team >= 0;
+        domBanner.classList.toggle("on", domOn);
+        if (domOn) {
+          const dt = Math.max(0, Math.ceil(m.dominance.timer));
+          const who = m.dominance.team === 0 ? "YOUR DOMINANCE" : "RIVAL DOMINANCE";
+          domBanner.style.background = TEAMS[m.dominance.team as 0 | 1].color;
+          setText(domBanner, `${who} · 0:${String(dt).padStart(2, "0")}`);
+        }
+      } else {
+        domBanner.classList.remove("on");
+      }
+
+      // Homing missile lock alert.
+      missileAlert.classList.toggle("on", m.missileLock);
+      if (m.missileLock) {
+        const ang = m.missileLockAngle - camYaw;
+        missileDir.style.transform = `rotate(${-ang}rad)`;
       }
 
       stick.style.display = knob.style.display = c.stick.active ? "block" : "none";
@@ -1276,11 +1431,11 @@ export function createHud(controls: Controls): Hud {
         item.textContent = me.item ? ITEMS[me.item].name : "ITEM";
         item.classList.toggle("has", !!me.item);
       }
-      // A pill for whatever power is running, with its seconds left.
       const running: Array<[string, number, string]> = [
         ["STAR", me.starT, "#ffb347"],
         ["SHIELD", me.shieldT, "#46b4e8"],
         ["TURBO", me.turboT, "#ff6b5b"],
+        ["ROAR 1.5×", me.buffT, "#f0820f"],
       ];
       const on = running.find(([, t]) => t > 0);
       power.style.display = on ? "block" : "none";
@@ -1288,7 +1443,12 @@ export function createHud(controls: Controls): Hud {
         setText(power, `${on[0]} ${Math.ceil(on[1])}`);
         power.style.background = on[2];
       }
-      heartIcons.forEach((h, i) => h.classList.toggle("gone", i >= me.hp));
+      syncHeartCount(me.maxHp);
+      heartIcons.forEach((h, i) => {
+        const rem = me.hp - i;
+        h.classList.toggle("gone", rem <= 0);
+        h.classList.toggle("half", rem > 0 && rem < 1);
+      });
       if (me.streak !== shownStreak) {
         shownStreak = me.streak;
         streakBadge.hidden = me.streak < 2;
@@ -1297,26 +1457,73 @@ export function createHud(controls: Controls): Hud {
       }
       outCard.style.display = me.out > 0 ? "block" : "none";
       if (me.out <= 0) shownOut = -1;
-      else if (Math.ceil(me.out) !== shownOut) {
+      else if (me.downed) {
+        const secs = Math.ceil(me.out);
+        const pct = Math.round((me.reviveT / tune.conquestReviveTime) * 100);
+        if (me.reviver >= 0) {
+          outCard.innerHTML = `MEDIC FIXING RIDE · ${pct}%<small>Hold tight — getting you back in!</small>`;
+        } else if (secs !== shownOut) {
+          shownOut = secs;
+          outCard.innerHTML = `RIDE BROKEN DOWN<small>Medic can revive · Respawn in ${secs}s</small>`;
+        }
+      } else if (Math.ceil(me.out) !== shownOut) {
         shownOut = Math.ceil(me.out);
         outCard.innerHTML = `KNOCKED OUT<small>Back in ${shownOut}</small>`;
       }
+
+      // Show revive progress bar when player 0 is fixing a downed teammate in Conquest.
+      let fixing: Match["players"][number] | undefined;
+      if (isConquest && me.out <= 0 && me.medic) {
+        fixing = m.players.find((p) => p.downed && p.out > 0 && p.reviver === me.id);
+      }
+      revBar.classList.toggle("on", !!fixing);
+      if (fixing) {
+        const pct = Math.min(100, Math.round((fixing.reviveT / tune.conquestReviveTime) * 100));
+        setText(revLabel, `REVIVING ${fixing.def.name.toUpperCase()} · ${pct}%`);
+        revFill.style.width = `${pct}%`;
+      }
+
+      const medicCdTotal = isConquest ? tune.conquestMedicCooldown : tune.medicCooldown;
       medicBtn.style.display = me.medic ? "flex" : "none";
       if (me.medic) {
         const ready = me.medicCd <= 0;
-        const fill = Math.round((1 - me.medicCd / tune.medicCooldown) * 360);
+        const fill = Math.round((1 - Math.min(1, me.medicCd / medicCdTotal)) * 360);
         medicBtn.style.background = ready ? "#3cbf7a" : `conic-gradient(#3cbf7a ${fill}deg, #8fa3b8 ${fill}deg)`;
         setText(medicLabel, ready ? "FLAG" : String(Math.ceil(me.medicCd)));
         medicBtn.style.opacity = ready ? "1" : "0.75";
       }
-      // Flyers: Jump is the bomb, with its reload ring, and Throw the confetti gun, with its heat.
+
+      // Special ability button (Mammoth Trunk Cannon / Lion Roar).
+      const hasSpecial = me.def.id === "mammoth" || me.def.id === "lion";
+      specialBtn.style.display = hasSpecial ? "flex" : "none";
+      if (hasSpecial) {
+        const isMam = me.def.id === "mammoth";
+        const cdMax = isMam ? tune.trunkCooldown : tune.roarCooldown;
+        const left = Math.max(0, me.specialCd);
+        const ready = left <= 0;
+        const col = isMam ? "#8c6244" : "#f0820f";
+        const fill = Math.round((1 - Math.min(1, left / cdMax)) * 360);
+        specialBtn.style.background = ready ? col : `conic-gradient(${col} ${fill}deg, #8fa3b8 ${fill}deg)`;
+        setText(specialBtn, ready ? (isMam ? "TRUNK" : "ROAR") : `${Math.ceil(left)}s`);
+      }
+
+      // Mini Rocket Tower deploy button in Conquest Control.
+      towerBtn.style.display = isConquest ? "flex" : "none";
+      if (isConquest) {
+        const left = Math.max(0, me.towerCd);
+        const ready = left <= 0;
+        const fill = Math.round((1 - Math.min(1, left / tune.towerCooldown)) * 360);
+        towerBtn.style.background = ready ? "#5b6ee1" : `conic-gradient(#5b6ee1 ${fill}deg, #8fa3b8 ${fill}deg)`;
+        setText(towerBtn, ready ? "TOWER" : `${Math.ceil(left)}s`);
+      }
+
+      // Primary action button labels & reload rings.
       const flyer = me.def.cls === "air";
       let jumpLook = "JUMP";
       let thrLook = "THROW";
       let jumpBg = "";
       let thrBg = "";
       if (flyer) {
-        // The Glide Fish fires homing missiles instead of dropping a bomb.
         const fish = me.def.special === "missiles";
         const name = fish ? "MISSILE" : "BOMB";
         const color = fish ? "#e8455b" : "#7a5cc4";
@@ -1327,6 +1534,17 @@ export function createHud(controls: Controls): Hud {
         const heat = Math.round(me.heat * 36) * 10;
         thrLook = me.overheat > 0 ? `<small>COOL</small><b>${Math.ceil(me.overheat)}</b>` : "<small>CONFETTI</small>FIRE";
         thrBg = me.overheat > 0 ? `conic-gradient(#e8455b ${heat}deg, #8fa3b8 ${heat}deg)` : heat > 0 ? `conic-gradient(#ffb347 ${heat}deg, #ff6b9a ${heat}deg)` : "#ff6b9a";
+      } else if (me.def.id === "mammoth") {
+        const left = Math.max(0, me.throwCd);
+        const loaded = Math.round((1 - Math.min(1, left / tune.bashCooldown)) * 36) * 10;
+        thrLook = left > 0 ? `<small>BASH</small><b>${Math.ceil(left)}</b>` : "BASH";
+        thrBg = left > 0 ? `conic-gradient(#c96838 ${loaded}deg, #8fa3b8 ${loaded}deg)` : "#c96838";
+      } else if (me.def.id === "lion") {
+        thrLook = "SHOTGUN";
+        thrBg = "#ff7847";
+      } else if (me.def.id === "wolf") {
+        thrLook = "SMG";
+        thrBg = "#ff5b7b";
       }
       if (jumpLook !== shownJump) {
         shownJump = jumpLook;
@@ -1336,10 +1554,11 @@ export function createHud(controls: Controls): Hud {
       if (thrLook !== shownThrow) {
         shownThrow = thrLook;
         thr.innerHTML = thrLook;
-        thr.classList.toggle("fly", flyer);
+        thr.classList.toggle("fly", flyer || me.def.id === "mammoth");
       }
       if (jumpBg !== shownJumpBg) jump.style.background = shownJumpBg = jumpBg;
       if (thrBg !== shownThrowBg) thr.style.background = shownThrowBg = thrBg;
+
       const canDive = me.def.dive && (me.medium === "water" || me.diving);
       dive.style.display = canDive ? "flex" : "none";
       if (canDive) {
@@ -1357,7 +1576,6 @@ export function createHud(controls: Controls): Hud {
           bg: land === -1 ? "rgba(43,35,64,.55)" : TEAMS[land].color,
           news: false,
         };
-        // Resting: the land rolls in. Showing news: the land waits its turn.
         if (!news.showing) roll(restFace);
         lastLand = land;
       }
@@ -1367,13 +1585,12 @@ export function createHud(controls: Controls): Hud {
       pad.classList.toggle("medic", me.medic);
       boardTick = (boardTick + 1) % 10;
       if (boardTick === 0) drawBoard(m);
-      // Point home while carrying; else at the nearest flag to steal from
-      // the enemy, or one of ours lying dropped that needs saving.
+
+      // Objective compass arrow.
       let tx = NaN;
       let tz = NaN;
       let color: string = TEAMS[1].color;
       if (m.mode === "deathmatch") {
-        // No flags to point at: point at the nearest rival instead.
         let best = Infinity;
         for (const o of m.players) {
           if (o.team === me.team || o.out > 0) continue;
@@ -1385,6 +1602,18 @@ export function createHud(controls: Controls): Hud {
           }
         }
         color = TEAMS[1].color;
+      } else if (isConquest) {
+        let best = Infinity;
+        for (const cf of m.controlFlags) {
+          if (cf.owner === me.team && !cf.contested) continue;
+          const d = Math.hypot(cf.x - me.x, cf.z - me.z);
+          if (d < best) {
+            best = d;
+            tx = cf.x;
+            tz = cf.z;
+            color = cf.owner === 1 ? TEAMS[1].color : FLAG_FREE;
+          }
+        }
       } else if (me.carrying >= 0) {
         const home = nearestBase(m, me.team, me.x, me.z);
         tx = home.x;
@@ -1414,9 +1643,8 @@ export function createHud(controls: Controls): Hud {
         arrow.style.display = "none";
       }
 
-      // The map redraws at 30 a second: dots that small look just as smooth.
       mapTick = (mapTick + 1) % 2;
-      if (mapTick === 0) drawMap(mctx, mapBg, m, map.width, map.height, !!split, myName);
+      if (mapTick === 0) drawMap(mctx, mapBg, m, map.width, map.height, !!split, myName, settings.mapZoom, deathMarks);
 
       if (vigTimer > 0) {
         vigTimer -= 1 / 60;
@@ -1798,30 +2026,45 @@ export function createHud(controls: Controls): Hud {
       const box = el("div", "box", card);
       const [a, b] = m.scores;
       const head = el("h1", "", box);
-      head.textContent = a === b ? "DRAW!" : a > b ? "YOU WIN!" : "SO CLOSE!";
-      head.style.color = a === b ? "#ffd166" : a > b ? TEAMS[0].color : TEAMS[1].color;
+      if (m.mode === "horde") {
+        const won = a > b;
+        head.textContent = won ? "WAVES CLEARED!" : "FLAG LOST!";
+        head.style.color = won ? TEAMS[0].color : TEAMS[1].color;
+      } else {
+        head.textContent = a === b ? "DRAW!" : a > b ? "YOU WIN!" : "SO CLOSE!";
+        head.style.color = a === b ? "#ffd166" : a > b ? TEAMS[0].color : TEAMS[1].color;
+      }
       const board = el("div", "fc-board", box);
-      const pill = (team: 0 | 1, score: number) => {
+      const pill = (team: 0 | 1, score: number, label?: string) => {
         const p = el("div", "fc-pill", board);
         p.style.background = TEAMS[team].color;
-        el("small", "", p).textContent = TEAMS[team].name.toUpperCase();
+        el("small", "", p).textContent = label ?? TEAMS[team].name.toUpperCase();
         countUp(el("b", "", p), score);
       };
-      pill(0, a);
-      el("div", "fc-vs", board).textContent = m.mode === "hoard" ? "POINTS" : m.mode === "deathmatch" ? "KOS" : "FLAGS";
-      pill(1, b);
-      // Your match in five numbers, then the best player on the island.
+      if (m.mode === "horde" && m.horde) {
+        pill(0, m.horde.wave, "WAVE");
+        el("div", "fc-vs", board).textContent = `OF ${m.horde.maxWaves}`;
+        pill(1, m.players[0].kos, "YOUR KOS");
+      } else {
+        pill(0, a);
+        el("div", "fc-vs", board).textContent =
+          m.mode === "hoard" || m.mode === "conquest" ? "POINTS" : m.mode === "deathmatch" ? "KOS" : "FLAGS";
+        pill(1, b);
+      }
+      if (m.mode === "conquest" && m.dominance.team >= 0 && m.dominance.timer <= 0) {
+        el("p", "", box).textContent = m.dominance.team === 0 ? "Won by 60-second Dominance!" : "Rivals won by Dominance!";
+      }
       const row = el("div", "fc-stats", box);
       const stat = (n: number, label: string) => {
         const c = el("div", "", row);
         countUp(el("b", "", c), n);
         el("small", "", c).textContent = label;
       };
-      stat(stats.banks, m.mode === "hoard" ? "BANKED" : "SCORED");
+      if (m.mode !== "horde" && m.mode !== "conquest") stat(stats.banks, m.mode === "hoard" ? "BANKED" : "SCORED");
       stat(stats.steals, "GRABS");
-      stat(stats.knockouts, "KOS");
-      if (stats.bestStreak >= 2) stat(stats.bestStreak, "BEST STREAK");
-      stat(stats.saves, "SAVES");
+      stat(Math.round(m.players[0].kos), "KOS");
+      stat(m.players[0].assists, "ASSISTS");
+      if (stats.bestStreak >= 2) stat(stats.bestStreak, "STREAK");
       stat(m.players[0].score, "POINTS");
       const mvp = m.players.reduce((best, p) => (p.score > best.score ? p : best), m.players[0]);
       el("p", "", box).textContent =
@@ -1944,10 +2187,11 @@ function el(tag: string, cls: string, parent?: HTMLElement): HTMLElement {
 
 function animalTile(a: AnimalDef, parent: HTMLElement): HTMLElement {
   const tile = el("div", "fc-tile", parent);
-  el("b", "", tile).textContent = a.name;
-  const cls = el("span", "cls", tile);
-  cls.textContent = a.cls.toUpperCase();
+  const topRow = el("div", "toprow", tile);
+  el("b", "", topRow).textContent = a.name;
+  const cls = el("span", "cls", topRow);
   cls.style.background = CLASS_COLORS[a.cls];
+  cls.title = a.cls.toUpperCase();
   const bars: Array<[string, number, string]> = [
     ["Land", a.landSpeed / 17, CLASS_COLORS.land],
     ["Swim", a.waterSpeed / 16, CLASS_COLORS.water],
@@ -1960,7 +2204,6 @@ function animalTile(a: AnimalDef, parent: HTMLElement): HTMLElement {
     fill.style.width = `${Math.round(Math.max(0.08, Math.min(1, v)) * 100)}%`;
     fill.style.background = color;
   }
-  // How its CPU plays, then its perk.
   const perk = el("div", "perk", tile);
   el("strong", "", perk).textContent = `${STYLE_NAMES[a.style]}. `;
   perk.append(a.perk);
@@ -2104,16 +2347,40 @@ function mapPin(ctx: CanvasRenderingContext2D, x: number, y: number, color: stri
   ctx.fill();
 }
 
-function drawMap(ctx: CanvasRenderingContext2D, bg: HTMLCanvasElement, m: Match, w: number, h: number, upright: boolean, name: string): void {
+function drawMap(
+  ctx: CanvasRenderingContext2D,
+  bg: HTMLCanvasElement,
+  m: Match,
+  w: number,
+  h: number,
+  upright: boolean,
+  name: string,
+  zoom = 1,
+  deathMarks: readonly DeathMark[] = [],
+): void {
   ctx.clearRect(0, 0, w, h);
   ctx.save();
-  // Marks grow with the map, a little less on the big upright one.
   const s = (Math.max(w, h) / MAP_W) * (upright ? 0.75 : 1);
   ctx.beginPath();
-  ctx.roundRect(0, 0, w, h, (upright ? 12 : 14) * (Math.max(w, h) / MAP_W) * (upright ? 0.75 : 1));
+  ctx.roundRect(0, 0, w, h, (upright ? 12 : 14) * s);
   ctx.clip();
-  ctx.drawImage(bg, 0, 0);
-  const at = (x: number, z: number) => mapAt(x, z, w, h, upright);
+
+  // Tactical map zoom (1x full map, 1.5x to 5x magnified around player 0, clamped inside map bounds).
+  const me = m.players[0];
+  const zScale = Math.max(1, zoom);
+  let ox = 0;
+  let oy = 0;
+  if (zScale > 1 && me) {
+    const [mx, my] = mapAt(me.x, me.z, w, h, upright);
+    ox = Math.max(w - w * zScale, Math.min(0, w * 0.5 - mx * zScale));
+    oy = Math.max(h - h * zScale, Math.min(0, h * 0.5 - my * zScale));
+  }
+  ctx.drawImage(bg, ox, oy, w * zScale, h * zScale);
+  const at = (x: number, z: number): [number, number] => {
+    const [px, py] = mapAt(x, z, w, h, upright);
+    return [px * zScale + ox, py * zScale + oy];
+  };
+
   for (const st of m.stations) {
     if (st.cd > 0) continue;
     const [x, y] = at(st.x, st.z);
@@ -2127,23 +2394,60 @@ function drawMap(ctx: CanvasRenderingContext2D, bg: HTMLCanvasElement, m: Match,
     ctx.fillRect(x - 3 * s, y - 1 * s, 6 * s, 2 * s);
     ctx.fillRect(x - 1 * s, y - 3 * s, 2 * s, 6 * s);
   }
+  // Mini rocket towers as small triangles.
+  for (const tw of m.towers) {
+    const [tx, ty] = at(tw.x, tw.z);
+    ctx.beginPath();
+    ctx.moveTo(tx, ty - 3.6 * s);
+    ctx.lineTo(tx - 3.2 * s, ty + 2.6 * s);
+    ctx.lineTo(tx + 3.2 * s, ty + 2.6 * s);
+    ctx.closePath();
+    ctx.fillStyle = TEAMS[tw.team].color;
+    ctx.fill();
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 1 * s;
+    ctx.stroke();
+  }
   for (const b of m.bases) {
     const r = b.main ? 5 : 3.5;
     const [bx, by] = at(b.x, b.z);
     ctx.fillStyle = TEAMS[b.team].color;
     ctx.fillRect(bx - r * s, by - r * s, 2 * r * s, 2 * r * s);
-    // Pips for how many flags this base holds right now (big flags get a pin instead).
     const held = m.flagsPerTeam === 1 ? 0 : m.flags.filter((f) => f.base === b.id && f.state === "home").length;
     ctx.fillStyle = "#ffffff";
     for (let i = 0; i < held; i++) ctx.fillRect(bx - 6 * s + (i % 5) * 2.6 * s, by + (b.team === 0 ? 7 : -9) * s - Math.floor(i / 5) * 2.6 * s, 2 * s, 2 * s);
   }
+  // Conquest Control 3 capture flags (numbered 1, 2, 3).
+  for (let i = 0; i < m.controlFlags.length; i++) {
+    const cf = m.controlFlags[i];
+    const [cx, cy] = at(cf.x, cf.z);
+    ctx.beginPath();
+    ctx.arc(cx, cy, 5.4 * s, 0, Math.PI * 2);
+    ctx.fillStyle = cf.owner === -1 ? "#ffd166" : TEAMS[cf.owner].color;
+    ctx.fill();
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 1.6 * s;
+    ctx.stroke();
+    ctx.fillStyle = cf.owner === -1 ? "#2b2340" : "#ffffff";
+    ctx.font = `900 ${7.5 * s}px system-ui, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(String(i + 1), cx, cy + 0.5 * s);
+  }
 
-  // Smaller dots when the teams are big, so a crowd still reads.
-  const dot = m.players.length > 40 ? 1.6 : m.players.length > 20 ? 2.2 : 3;
+  const dot = m.players.length > 80 ? 1.35 : m.players.length > 40 ? 1.6 : m.players.length > 20 ? 2.2 : 3;
   for (const p of m.players) {
-    // You are drawn last, on top of everything (see drawMe).
-    if (p.out > 0 || p.id === 0) continue;
-    // A thief carrying one of our flags gets a bigger dot with a white edge.
+    if (p.id === 0) continue;
+    // Downed teammates in Conquest show as green revive crosses.
+    if (p.out > 0) {
+      if (p.downed && p.team === 0) {
+        const [dx, dy] = at(p.x, p.z);
+        ctx.fillStyle = "#3cbf7a";
+        ctx.fillRect(dx - 3.2 * s, dy - 1.1 * s, 6.4 * s, 2.2 * s);
+        ctx.fillRect(dx - 1.1 * s, dy - 3.2 * s, 2.2 * s, 6.4 * s);
+      }
+      continue;
+    }
     const thief = p.carrying >= 0 && p.team === 1;
     const [px, py] = at(p.x, p.z);
     ctx.fillStyle = TEAMS[p.team].color;
@@ -2156,15 +2460,30 @@ function drawMap(ctx: CanvasRenderingContext2D, bg: HTMLCanvasElement, m: Match,
       ctx.stroke();
     }
   }
-  // Flag pins on top: every flag on the move, and big flags at home too, in
-  // their own team's color. A carried one rides its carrier's dot.
+  // Red X markers for player 0's recent death spots (visible for 5 seconds after respawn).
+  for (const dm of deathMarks) {
+    if (m.time > dm.expiresAt) continue;
+    const [dx, dy] = at(dm.x, dm.z);
+    const arm = 4.4 * s;
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 3.4 * s;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(dx - arm, dy - arm);
+    ctx.lineTo(dx + arm, dy + arm);
+    ctx.moveTo(dx + arm, dy - arm);
+    ctx.lineTo(dx - arm, dy + arm);
+    ctx.stroke();
+    ctx.strokeStyle = "#e82c42";
+    ctx.lineWidth = 1.9 * s;
+    ctx.stroke();
+  }
   for (const f of m.flags) {
     if (f.state === "home" && m.flagsPerTeam !== 1) continue;
     const c = f.state === "carried" ? m.players[f.carrier] : f;
     const [fx, fy] = at(c.x, c.z);
     mapPin(ctx, fx, fy, TEAMS[f.owner].color, s * (f.state === "home" ? 0.9 : 1.1));
   }
-  const me = m.players[0];
   if (me && me.out <= 0) drawMe(ctx, at, me, w, h, s, name);
   ctx.restore();
 }

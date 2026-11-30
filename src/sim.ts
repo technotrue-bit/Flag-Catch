@@ -7,10 +7,12 @@ import { mulberry32, type RNG } from "./rng";
 import {
   BASE_Z,
   BRIDGES,
+  CONQUEST_MAP,
   type MapDef,
   WORLD_HALF_X,
   WORLD_HALF_Z,
   ZONE_EDGE,
+  conquestFlagSpots,
   fromLayout,
   groundHeight,
   inWorld,
@@ -23,10 +25,12 @@ import {
   setMap,
   setWorld,
   surfaceHeight,
+  worldBuildingSpots,
 } from "./terrain";
 import { type WorldDef, worldById } from "./worlds";
 import { PLANS, type TeamBrain, newBrain, pickPlan, switchPlan } from "./plans";
 import { allowedPick, pickLineup } from "./lineup";
+import { type WeatherState, getWeatherForMatch } from "./weather";
 
 export const STEP = 1 / 60;
 
@@ -127,6 +131,57 @@ export const tune = {
   strikeRadius: 3.5,
   /** Capture and Playful: a tie at the buzzer plays on this long for a winning capture. */
   overtime: 120,
+  /** Water animal timed hop-tap window & speed boosts on land. */
+  hopWindow: 0.28,
+  hopBoost1: 1.45,
+  hopBoost2: 1.9,
+  /** Assists count if you damaged the target within this many seconds of KO. */
+  assistWindow: 5,
+  /** Kill restores half a heart. */
+  killHeal: 0.5,
+  /** Mammoth Forward Bash (2 hearts, 3s cd) & Trunk Cannon (stun). */
+  bashCooldown: 3.0,
+  bashDamage: 2,
+  bashRange: 4.5,
+  trunkCooldown: 4.5,
+  trunkRange: 14,
+  trunkStun: 1.6,
+  /** Lion Confetti Shotgun & Roar. */
+  shotgunCooldown: 0.92,
+  shotgunClose: 6,
+  shotgunMid: 12,
+  shotgunFar: 18,
+  roarCooldown: 7.0,
+  roarStunRange: 10,
+  roarStunTime: 1.0,
+  roarBuffRange: 14,
+  roarBuffTime: 2.0,
+  roarBuffMult: 1.5,
+  /** Wolf Confetti SMG burst. */
+  smgCooldown: 0.58,
+  smgBurstCount: 4,
+  smgBurstInterval: 0.06,
+  smgSpeed: 32,
+  smgDamage: 0.5,
+  /** Horde mode player stats. */
+  hordePlayerHp: 10,
+  hordeDamageMult: 2,
+  hordeHealSlow: 2,
+  /** Conquest Control constants. */
+  conquestTarget: 1000,
+  conquestDominanceLead: 400,
+  conquestDominanceTime: 60,
+  conquestDominanceClose: 50,
+  conquestDownedTime: 7.0,
+  conquestReviveTime: 2.5,
+  conquestReviveRadius: 4.5,
+  conquestMedicCooldown: 45,
+  towerCooldown: 20,
+  towerRange: 36,
+  towerFireCooldown: 2.4,
+  towerHp: 2,
+  craterRadius: 2.6,
+  craterItemChance: 0.48,
 };
 
 /**
@@ -259,11 +314,26 @@ export interface Input {
   useItem?: boolean;
   /** Pressed: a medic plants a respawn flag. */
   plant?: boolean;
-  /** Held: a flyer fires its confetti gun. */
+  /** Held: a flyer or SMG user fires. */
   fire?: boolean;
+  /** Pressed: trigger kit special (Mammoth Trunk Cannon, Lion Roar). */
+  special?: boolean;
+  /** Pressed: deploy a Mini Rocket Tower in Conquest Control. */
+  tower?: boolean;
 }
 
-export const NO_INPUT: Input = { dirX: 0, dirZ: 0, jump: false, throwPressed: false, dive: false, useItem: false, plant: false, fire: false };
+export const NO_INPUT: Input = {
+  dirX: 0,
+  dirZ: 0,
+  jump: false,
+  throwPressed: false,
+  dive: false,
+  useItem: false,
+  plant: false,
+  fire: false,
+  special: false,
+  tower: false,
+};
 
 export interface Player {
   id: number;
@@ -381,6 +451,35 @@ export interface Player {
   /** A nudge away from teammates bunched up close, worked out each think so a team spreads out instead of piling up. */
   sepX: number;
   sepZ: number;
+  /** Maximum hearts (3 normally, 10 in Horde mode for defenders). */
+  maxHp: number;
+  /** Assist count this match. */
+  assists: number;
+  /** Recent enemy damage records for credit on assists (last 5s). */
+  damageLog: Array<{ by: number; at: number }>;
+  /** Water animal timed hop-tap window, chain (0 | 1 | 2), and active boost duration. */
+  hopWindowT: number;
+  hopChain: number;
+  hopBoostT: number;
+  /** Kit special ability cooldown (Mammoth Trunk Cannon / Lion Roar). */
+  specialCd: number;
+  /** Active Lion Roar damage buff remaining (1.5x damage). */
+  buffT: number;
+  /** Active Mammoth forward bash animation timer. */
+  bashT: number;
+  /** Wolf SMG remaining rounds in current burst & interval timer. */
+  smgBurst: number;
+  smgTick: number;
+  /** Active kill celebration timer (Mario Kart 8 style trick on ground or air). */
+  celebrateT: number;
+  /** Conquest Control: mini rocket tower cooldown (20s). */
+  towerCd: number;
+  /** Conquest Control: broken-down ride state waiting for medic revive or respawn. */
+  downed: boolean;
+  reviveT: number;
+  reviver: number;
+  /** Killer id of the current KO, used to adjust KO to 0.5 if revived in Conquest. */
+  killedBy: number;
 }
 
 /**
@@ -432,6 +531,14 @@ export interface Firecracker {
   seek?: number;
   /** A paper missile chasing this player id; -1 for an ordinary shot. */
   homing?: number;
+  /** Direct damage dealt by special confetti slugs (Wolf SMG / Shotgun pellets). */
+  damage?: number;
+  /** Optional origin & max steering range for Conquest mini rocket tower missiles. */
+  originX?: number;
+  originZ?: number;
+  maxRange?: number;
+  /** Visual style hint for special projectiles. */
+  style?: "smg" | "pellet" | "shotgun" | "trunk" | "tower";
 }
 
 /** A forward spawn point a medic planted; knocked out teammates can come back here. */
@@ -441,6 +548,85 @@ export interface RespawnFlag {
   owner: number;
   x: number;
   z: number;
+}
+
+/** Conquest Control capture point (3 per map). */
+export interface ControlFlag {
+  id: number;
+  name: string;
+  x: number;
+  z: number;
+  owner: Team | -1;
+  /** -1 = Team 1 owned, 0 = neutral, +1 = Team 0 owned. */
+  progress: number;
+  contested: boolean;
+  /** Team whose start base is closest to this flag ("Flag One" = 0, North Flag = 1, Center = -1). */
+  homeOf: Team | -1;
+}
+
+/** Conquest Control deployable Mini Rocket Tower (20s cd, max 1 per player, 36u homing range). */
+export interface RocketTower {
+  id: number;
+  owner: number;
+  team: Team;
+  x: number;
+  y: number;
+  z: number;
+  hp: number;
+  fireCd: number;
+  yaw: number;
+}
+
+/** Destructible building on Conquest maps (persists until match ends/resets). */
+export interface Building {
+  id: number;
+  x: number;
+  y: number;
+  z: number;
+  rot: number;
+  w: number;
+  d: number;
+  h: number;
+  hp: number;
+  maxHp: number;
+  state: "intact" | "damaged" | "destroyed";
+}
+
+/** Charred lightning crater that may reveal a collectible power-up. */
+export interface Crater {
+  id: number;
+  x: number;
+  y: number;
+  z: number;
+  r: number;
+  item: ItemKind | null;
+}
+
+/** Horde mode runtime state. */
+export interface HordeState {
+  wave: number;
+  maxWaves: number;
+  teamSize: number;
+  enemyCap: number;
+  /** Enemies left to spawn in the current wave. */
+  toSpawn: number;
+  /** Active enemies currently on the field. */
+  active: number;
+  /** Spawn cadence cooldown. */
+  spawnCd: number;
+  /** Pause timer before the next wave begins. */
+  breakT: number;
+  /** Total enemies in current wave & defeated count. */
+  waveTotal: number;
+  waveDefeated: number;
+}
+
+/** Conquest Dominance 60s countdown state. */
+export interface DominanceState {
+  team: Team | -1;
+  timer: number;
+  /** Lead at the moment dominance triggered (or highest since); closing by 50+ cancels the timer. */
+  peakLead: number;
 }
 
 export type SimEvent =
@@ -456,6 +642,7 @@ export type SimEvent =
   | { kind: "bank"; x: number; y: number; z: number; player: number; team: Team }
   | { kind: "return"; x: number; y: number; z: number; player: number; team: Team }
   | { kind: "jump"; player: number }
+  | { kind: "hopBoost"; x: number; y: number; z: number; player: number; chain: number }
   | { kind: "boom"; x: number; y: number; z: number; player: number }
   | { kind: "dive"; x: number; z: number; player: number }
   | { kind: "surface"; x: number; z: number; player: number }
@@ -464,19 +651,35 @@ export type SimEvent =
   | { kind: "use"; x: number; y: number; z: number; player: number; item: ItemKind }
   | { kind: "block"; x: number; y: number; z: number; player: number }
   | { kind: "zap"; x: number; y: number; z: number; player: number; by: number }
-  | { kind: "hit"; x: number; y: number; z: number; player: number; by: number; hp: number }
+  | { kind: "hit"; x: number; y: number; z: number; player: number; by: number; hp: number; dmg?: number }
   | { kind: "ko"; x: number; y: number; z: number; player: number; by: number }
+  | { kind: "assist"; x: number; y: number; z: number; player: number; victim: number }
   /** `player` knocked out `n` rivals in a row (and `multi` in quick succession), worth `bonus` extra points. */
   | { kind: "streak"; x: number; y: number; z: number; player: number; n: number; multi: number; bonus: number }
   /** `by` ended `player`'s streak of `n`. */
   | { kind: "shutdown"; x: number; y: number; z: number; player: number; by: number; n: number }
   /** The Glide Fish fired its missiles. */
   | { kind: "missiles"; x: number; y: number; z: number; player: number; n: number }
+  | { kind: "bash"; x: number; y: number; z: number; player: number }
+  | { kind: "trunk"; x: number; y: number; z: number; player: number; heading: number }
+  | { kind: "shotgun"; x: number; y: number; z: number; player: number; heading: number }
+  | { kind: "roar"; x: number; y: number; z: number; player: number }
+  | { kind: "smg"; x: number; y: number; z: number; player: number }
   | { kind: "respawn"; x: number; y: number; z: number; player: number }
+  | { kind: "revive"; x: number; y: number; z: number; player: number; by: number }
   | { kind: "plant"; x: number; z: number; player: number; flag: number }
   | { kind: "unplant"; x: number; z: number; flag: number; by: number }
+  | { kind: "towerPlant"; x: number; y: number; z: number; player: number; team: Team; tower: number }
+  | { kind: "towerFire"; x: number; y: number; z: number; tower: number; team: Team }
+  | { kind: "towerDestroy"; x: number; y: number; z: number; tower: number }
+  | { kind: "buildingHit"; x: number; y: number; z: number; building: number; state: "intact" | "damaged" | "destroyed" }
+  | { kind: "buildingDestroy"; x: number; y: number; z: number; building: number }
+  | { kind: "flagCap"; flag: number; name: string; team: Team; x: number; y: number; z: number }
+  | { kind: "wave"; wave: number; maxWaves: number }
+  | { kind: "dominance"; team: Team | -1; active: boolean; timer: number }
+  | { kind: "crater"; x: number; y: number; z: number; id: number; item: ItemKind | null }
   | { kind: "strike_warn"; x: number; z: number; t: number }
-  | { kind: "strike"; x: number; y: number; z: number }
+  | { kind: "strike"; x: number; y: number; z: number; craterItem?: ItemKind | null }
   | { kind: "burn"; x: number; y: number; z: number; player: number }
   | { kind: "overtime" }
   | { kind: "end"; winner: Team | -1 };
@@ -495,11 +698,12 @@ export interface Base {
  * Hoard: every flag sitting in your base earns points over time, and the
  * first team to HOARD_TARGET wins; stealing shifts who earns faster.
  */
-export type Mode = "capture" | "hoard" | "playful" | "deathmatch";
+export type Mode = "capture" | "hoard" | "playful" | "deathmatch" | "horde" | "conquest";
 /** Every mode, in the order the match settings list them. */
-export const MODES: readonly Mode[] = ["capture", "hoard", "playful", "deathmatch"];
+export const MODES: readonly Mode[] = ["capture", "hoard", "playful", "deathmatch", "horde", "conquest"];
 export const isMode = (v: unknown): v is Mode => MODES.includes(v as Mode);
 export const HOARD_TARGET = 1000;
+export const CONQUEST_TARGET = 1000;
 /**
  * Team Deathmatch: no flags. Each rival your team knocks out is a point, and the team with more when the 10 minute
  * clock runs out wins (a tie goes to overtime, where the next knockout wins).
@@ -512,7 +716,7 @@ export const DEATHMATCH_TIME = 600;
  */
 export const HOARD_RATE = 1;
 
-/** Lightning about to land on Storm Spire. */
+/** Lightning about to land. */
 export interface Strike {
   x: number;
   z: number;
@@ -520,15 +724,29 @@ export interface Strike {
   t: number;
 }
 
+export interface HordeOptions {
+  /** Total waves to survive (1–50). */
+  maxWaves?: number;
+  /** Defenders on Team 0 (4–32). */
+  teamSize?: number;
+  /** Max active enemies on the map (1–500). */
+  enemyCap?: number;
+}
+
 export interface Match {
   mode: Mode;
   map: MapDef;
   world: WorldDef;
+  /** Active match weather (30% rain roll, storm, snow, etc.). */
+  weather: WeatherState;
   /** Storm Spire's wind, in meters per second. */
   wind: [number, number];
   strikes: Strike[];
   nextStrike: number;
   strikeTeam: Team;
+  /** Persistent lightning craters that can reveal power-ups. */
+  craters: Crater[];
+  nextCraterId: number;
   /** Carry a flag within this of your base center to bank it. */
   baseRadius: number;
   hoardRate: number;
@@ -538,7 +756,7 @@ export interface Match {
   skill: [Skill, Skill];
   difficulty: Difficulty;
   stations: Station[];
-  /** Hoard points with fractions; `scores` shows them rounded down. */
+  /** Hoard & Conquest points with fractions; `scores` shows them rounded down. */
   points: [number, number];
   rng: RNG;
   time: number;
@@ -553,6 +771,23 @@ export interface Match {
   bases: Base[];
   respawns: RespawnFlag[];
   nextRespawnId: number;
+  /** Conquest Control 3 capture flags. */
+  controlFlags: ControlFlag[];
+  /** Conquest Control Mini Rocket Towers. */
+  towers: RocketTower[];
+  nextTowerId: number;
+  /** Destructible buildings (persists destroyed state until match ends). */
+  buildings: Building[];
+  /** Conquest Dominance timer state. */
+  dominance: DominanceState;
+  /** Horde wave state (only in Horde mode). */
+  horde: HordeState | null;
+  /** Current kill leader wearing the floating 3D crown (-1 for none). */
+  crownHolder: number;
+  /** True while an enemy homing missile is locked onto player 0. */
+  missileLock: boolean;
+  /** World-space angle toward the closest locked missile chasing player 0. */
+  missileLockAngle: number;
   /** Players in this step's order, and the reversed list it alternates with. */
   turn: Player[];
   turnBack: Player[];
@@ -591,57 +826,135 @@ export interface MatchOptions {
   seats?: ReadonlyArray<{ team: Team; slot: number; animal: string; medic?: boolean }>;
   /** Online: both teams' CPUs play at the chosen difficulty, since real players are on both sides. */
   evenBots?: boolean;
+  /** Kill-leader crown carried over from the previous round. */
+  initialCrownHolder?: number;
+  /** Horde mode configuration (1–50 waves, 4–32 defenders, 1–500 enemy cap). */
+  horde?: HordeOptions;
+}
+
+function waveTargetSize(wave: number, teamSize: number, cap: number): number {
+  const raw = Math.round(teamSize * 1.4 + wave * (1.8 + teamSize * 0.22));
+  return clamp(raw, Math.max(4, Math.min(cap, teamSize)), Math.min(cap * 2, 500));
+}
+
+function updateCrownHolder(m: Match): void {
+  let bestId = -1;
+  let bestKos = 0;
+  for (const p of m.players) {
+    if (p.kos > bestKos) {
+      bestKos = p.kos;
+      bestId = p.id;
+    }
+  }
+  if (bestId >= 0) m.crownHolder = bestId;
 }
 
 export function createMatch(opts: MatchOptions): Match {
   const rng = mulberry32(opts.seed);
-  const map = opts.map ?? mapFor(opts.perTeam);
-  const world = worldById(opts.world ?? "home");
+  const mode: Mode = opts.mode ?? "capture";
+  const world = worldById(opts.world ?? (mode === "conquest" ? "timberlands" : "home"));
+  const hordeTeamSize = mode === "horde" ? clamp(Math.round(opts.horde?.teamSize ?? opts.perTeam), 4, 32) : opts.perTeam;
+  const hordeEnemyCap = mode === "horde" ? clamp(Math.round(opts.horde?.enemyCap ?? 40), 1, 500) : 0;
+  const hordeMaxWaves = mode === "horde" ? clamp(Math.round(opts.horde?.maxWaves ?? 10), 1, 50) : 0;
+  const map = opts.map ?? (mode === "conquest" ? CONQUEST_MAP : mapFor(mode === "horde" ? Math.max(hordeTeamSize, Math.min(32, hordeEnemyCap)) : opts.perTeam));
   setWorld(world);
   setMap(map);
-  // Playful mode plays for one flag a side; Team Deathmatch for none.
-  const flagsPerTeam = opts.mode === "deathmatch" ? 0 : opts.mode === "playful" ? 1 : opts.flagsPerTeam;
+  const weather = getWeatherForMatch(world, mulberry32((opts.seed ^ 0x9e3779b9) >>> 0));
+  // Playful mode plays for one flag a side; Team Deathmatch and Conquest use none (Conquest uses 3 control flags).
+  // Horde mode uses 1 defended flag for Team 0 only.
+  const flagsPerTeam =
+    mode === "deathmatch" || mode === "conquest"
+      ? 0
+      : mode === "playful" || mode === "horde"
+        ? 1
+        : opts.flagsPerTeam;
   const bases: Base[] = [
     { id: 0, team: 0, x: 0, z: BASE_Z, main: true },
     { id: 1, team: 1, x: 0, z: -BASE_Z, main: true },
     ...outposts().map(([x, z, team], i) => ({ id: 2 + i, team, x, z, main: false })),
   ];
+  const controlFlags: ControlFlag[] =
+    mode === "conquest"
+      ? conquestFlagSpots().map((sp, i) => ({
+          id: i,
+          name: sp.name,
+          x: sp.x,
+          z: sp.z,
+          owner: i === 0 ? 0 : i === 2 ? 1 : -1,
+          progress: i === 0 ? 1 : i === 2 ? -1 : 0,
+          contested: false,
+          homeOf: i === 0 ? 0 : i === 2 ? 1 : -1,
+        }))
+      : [];
+  const buildings: Building[] = worldBuildingSpots().map((b, id) => ({
+    id,
+    x: b.x,
+    y: surfaceHeight(b.x, b.z),
+    z: b.z,
+    w: b.w,
+    d: b.d,
+    h: b.h,
+    rot: b.rot,
+    hp: b.maxHp,
+    maxHp: b.maxHp,
+    state: "intact",
+  }));
+
   const players: Player[] = [];
-  // Each CPU slot gets the same animal on both teams, so the sides stay even, picked to suit this world with a fair
-  // mix of jobs (see lineup.ts). Slot 0 is yours, and your rival's.
-  // Only animals allowed on this world play it: an online pick that doesn't suit the host's world swaps for one that
-  // does (the pick screen never offers one offline).
   const humanAnimal = allowedPick(opts.humanAnimal, world.id);
-  const picks = [humanAnimal, ...pickLineup(rng, world.id, Math.max(0, opts.perTeam - 1), humanAnimal)];
+  const count0 = mode === "horde" ? hordeTeamSize : opts.perTeam;
+  const count1 = mode === "horde" ? hordeEnemyCap : opts.perTeam;
+  const picks0 = [humanAnimal, ...pickLineup(rng, world.id, Math.max(0, count0 - 1), humanAnimal)];
+  const picks1 = mode === "horde" ? pickLineup(rng, world.id, count1, humanAnimal) : picks0;
+
   for (let team = 0 as Team; team <= 1; team = (team + 1) as Team) {
-    for (let i = 0; i < opts.perTeam; i++) {
+    const count = team === 0 ? count0 : count1;
+    const picks = team === 0 ? picks0 : picks1;
+    for (let i = 0; i < count; i++) {
       const seat = opts.seats?.find((s) => s.team === team && s.slot === i && !(team === 0 && i === 0));
       const human = (team === 0 && i === 0) || !!seat;
-      // Your rival in slot 0 gets your animal, so neither side has the edge.
       const def = seat
         ? ANIMALS[allowedPick(seat.animal, world.id)] ?? ANIMALS.lion
-        : (team === 0 && i === 0) || (team === 1 && i === 0)
+        : (team === 0 && i === 0) || (mode !== "horde" && team === 1 && i === 0)
           ? ANIMALS[humanAnimal] ?? ANIMALS.lion
-          : ANIMALS[picks[i]];
+          : ANIMALS[picks[i % picks.length]] ?? ANIMALS.lion;
+      // In Conquest, spawn at your base near Flag One (south) / North Flag (north).
       const b = bases[team];
-      // A sunflower spiral around the base, so a big team starts spread out.
       const a = i * 2.39996;
-      const r = 3 + 1.7 * Math.sqrt(i);
-      // Mirrored through the island's center for the north team, like the map.
+      const r = 3 + 1.7 * Math.sqrt(Math.min(i, 64));
       const flip = team === 0 ? 1 : -1;
-      const x = b.x + Math.cos(a) * r * flip;
-      const z = b.z + Math.sin(a) * r * 0.8 * flip;
+      let x = b.x + Math.cos(a) * r * flip;
+      let z = b.z + Math.sin(a) * r * 0.8 * flip;
+      if (mode === "conquest" && controlFlags.length >= 3) {
+        // Nudge base spawns right near Flag One (team 0) or North Flag (team 1)
+        const nearFlag = team === 0 ? controlFlags[0] : controlFlags[2];
+        x = b.x * 0.55 + nearFlag.x * 0.45 + Math.cos(a) * Math.min(r, 12) * flip;
+        z = b.z * 0.55 + nearFlag.z * 0.45 + Math.sin(a) * Math.min(r, 10) * flip;
+      }
+      x = clamp(x, 4 - WORLD_HALF_X, WORLD_HALF_X - 4);
+      z = clamp(z, 4 - WORLD_HALF_Z, WORLD_HALF_Z - 4);
       const p = makePlayer(players.length, team, def, !human, x, z, Math.atan2(-b.x, -b.z));
-      // One in eight is a medic (the human only if picked); guardians lean to defending.
       p.role = i % 8 === 3 ? "medic" : def.style === "guardian" ? "defend" : "attack";
       p.medic = seat ? !!seat.medic : human ? !!opts.humanMedic : p.role === "medic";
+      if (mode === "horde") {
+        if (team === 0) {
+          p.maxHp = tune.hordePlayerHp;
+          p.hp = tune.hordePlayerHp;
+        } else {
+          // Horde enemies start parked until spawned by the wave director.
+          p.out = 99999;
+          p.stun = 99999;
+          p.medic = false;
+        }
+      }
       players.push(p);
     }
     if (team === 1) break;
   }
+
   const flags: Flag[] = [];
-  for (const team of [0, 1] as const) {
-    // Half the flags at the main base, the rest shared among the outposts.
+  const flagTeams: Team[] = mode === "horde" ? [0] : [0, 1];
+  for (const team of flagTeams) {
     const own = bases.filter((b) => b.team === team);
     const atMain = own.length > 1 ? Math.ceil(flagsPerTeam / 2) : flagsPerTeam;
     const used = new Map<number, number>();
@@ -653,7 +966,6 @@ export function createMatch(opts: MatchOptions): Match {
       flags.push({ id: flags.length, owner: team, team, state: "home", x, y: surfaceHeight(x, z), z, carrier: -1, slot, base: b.id, timer: 0 });
     }
   }
-  // Each CPU its own sway, and each team its own opening plan, never the other team's or last match's.
   for (const p of players) p.weave = rng() * Math.PI * 2;
   const avoid = opts.avoidPlans ?? [];
   const level = { behind: 0, late: 0, tactics: 0 };
@@ -665,30 +977,67 @@ export function createMatch(opts: MatchOptions): Match {
     const [x, z] = fromLayout(u, v);
     return { id, x, z, cd: 0 };
   });
+
+  const horde: HordeState | null =
+    mode === "horde"
+      ? (() => {
+          const wt = waveTargetSize(1, hordeTeamSize, hordeEnemyCap);
+          return {
+            wave: 1,
+            maxWaves: hordeMaxWaves,
+            teamSize: hordeTeamSize,
+            enemyCap: hordeEnemyCap,
+            waveTotal: wt,
+            toSpawn: wt,
+            waveDefeated: 0,
+            active: 0,
+            spawnCd: 0.4,
+            breakT: 0,
+          };
+        })()
+      : null;
+
+  const initialCrown =
+    opts.initialCrownHolder !== undefined && opts.initialCrownHolder >= 0 && opts.initialCrownHolder < players.length
+      ? opts.initialCrownHolder
+      : -1;
+
   return {
     rng,
     map,
     world,
+    weather,
     wind: [0, 0],
     strikes: [],
     nextStrike: 7,
     strikeTeam: 0,
+    craters: [],
+    nextCraterId: 0,
     baseRadius: map.baseRadius,
     hoardRate: (HOARD_RATE * 5) / Math.max(1, flagsPerTeam),
-    aggro: Math.min(1, Math.sqrt(8 / opts.perTeam)),
+    aggro: Math.min(1, Math.sqrt(8 / Math.max(1, opts.perTeam))),
     skill: opts.evenBots
       ? [rivalSkill(opts.difficulty ?? "medium", opts.perTeam), rivalSkill(opts.difficulty ?? "medium", opts.perTeam)]
       : [TEAMMATE, rivalSkill(opts.difficulty ?? "medium", opts.perTeam)],
     difficulty: opts.difficulty ?? "medium",
     stations,
     time: 0,
-    mode: opts.mode ?? "capture",
+    mode,
     points: [0, 0],
-    timeLeft: opts.duration,
+    timeLeft: mode === "horde" ? Math.max(opts.duration, 1800) : mode === "conquest" ? Math.max(opts.duration, 900) : opts.duration,
     over: false,
     players,
     flags,
     flagsPerTeam,
+    controlFlags,
+    towers: [],
+    nextTowerId: 0,
+    buildings,
+    dominance: { team: -1, timer: 0, peakLead: 0 },
+    horde,
+    crownHolder: initialCrown,
+    missileLock: false,
+    missileLockAngle: 0,
     fires: [],
     bases,
     respawns: [],
@@ -736,6 +1085,7 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     turboT: 0,
     itemHeld: 0,
     hp: tune.maxHits,
+    maxHp: tune.maxHits,
     healCd: 0,
     out: 0,
     medic: false,
@@ -767,6 +1117,7 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     bestStreak: 0,
     multi: 0,
     kos: 0,
+    assists: 0,
     outs: 0,
     multiT: -99,
     heat: 0,
@@ -789,6 +1140,21 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     foe: -1,
     sepX: 0,
     sepZ: 0,
+    damageLog: [],
+    hopWindowT: 0,
+    hopChain: 0,
+    hopBoostT: 0,
+    specialCd: 0,
+    buffT: 0,
+    bashT: 0,
+    smgBurst: 0,
+    smgTick: 0,
+    celebrateT: 0,
+    towerCd: 0,
+    downed: false,
+    reviveT: 0,
+    reviver: -1,
+    killedBy: -1,
   };
 }
 
@@ -826,34 +1192,93 @@ export interface MatchState {
     | "planCd"
     | "overtime"
     | "brains"
-  >;
+  > & {
+    weather?: WeatherState;
+    craters?: Crater[];
+    nextCraterId?: number;
+    controlFlags?: ControlFlag[];
+    towers?: RocketTower[];
+    nextTowerId?: number;
+    buildings?: Building[];
+    dominance?: DominanceState;
+    horde?: HordeState | null;
+    crownHolder?: number;
+  };
 }
 
 export function matchState(m: Match): MatchState {
-  // A copy, so the live match goes on without changing what was saved.
   return JSON.parse(JSON.stringify(liveMatchState(m))) as MatchState;
 }
 
-/**
- * The same state, still sharing the live match's objects: only for turning
- * straight into text, which saves copying it first (it runs every few
- * seconds mid match).
- */
 export function liveMatchState(m: Match): MatchState {
-  const { wind, strikes, nextStrike, strikeTeam, stations, points, time, timeLeft, over, flags, fires, respawns, nextRespawnId, scores, nextFireId, planCd, overtime, brains } = m;
+  const {
+    wind,
+    strikes,
+    nextStrike,
+    strikeTeam,
+    stations,
+    points,
+    time,
+    timeLeft,
+    over,
+    flags,
+    fires,
+    respawns,
+    nextRespawnId,
+    scores,
+    nextFireId,
+    planCd,
+    overtime,
+    brains,
+    weather,
+    craters,
+    nextCraterId,
+    controlFlags,
+    towers,
+    nextTowerId,
+    buildings,
+    dominance,
+    horde,
+    crownHolder,
+  } = m;
   const state: MatchState = {
     v: 1,
     rng: m.rng.state?.a ?? 1,
     players: m.players.map((p) => ({ ...p, def: p.def.id })),
-    match: { wind, strikes, nextStrike, strikeTeam, stations, points, time, timeLeft, over, flags, fires, respawns, nextRespawnId, scores, nextFireId, planCd, overtime, brains },
+    match: {
+      wind,
+      strikes,
+      nextStrike,
+      strikeTeam,
+      stations,
+      points,
+      time,
+      timeLeft,
+      over,
+      flags,
+      fires,
+      respawns,
+      nextRespawnId,
+      scores,
+      nextFireId,
+      planCd,
+      overtime,
+      brains,
+      weather,
+      craters,
+      nextCraterId,
+      controlFlags,
+      towers,
+      nextTowerId,
+      buildings,
+      dominance,
+      horde,
+      crownHolder,
+    },
   };
   return state;
 }
 
-/**
- * Puts a saved state back into `m`, a fresh match made with the options the saved one had. Returns false and leaves
- * `m` as it was when the state doesn't fit it (another team size, or a save from an older game).
- */
 export function restoreMatch(m: Match, raw: unknown): boolean {
   const s = raw as Partial<MatchState> | null;
   if (!s || s.v !== 1 || typeof s.rng !== "number" || !Array.isArray(s.players) || typeof s.match !== "object" || s.match === null) return false;
@@ -869,21 +1294,74 @@ export function restoreMatch(m: Match, raw: unknown): boolean {
     const fresh = { ...p };
     const saved = s.players![i];
     Object.assign(p, saved, { def: ANIMALS[saved.def] });
-    // A number that didn't survive the trip (Infinity comes back as null) takes a fresh player's value.
     for (const k of Object.keys(fresh) as Array<keyof Player>) {
       if (typeof fresh[k] === "number" && !Number.isFinite(p[k] as number)) (p as unknown as Record<string, unknown>)[k] = fresh[k];
+      if (typeof fresh[k] === "boolean" && typeof p[k] !== "boolean") (p as unknown as Record<string, unknown>)[k] = fresh[k];
+      if (Array.isArray(fresh[k]) && !Array.isArray(p[k])) (p as unknown as Record<string, unknown>)[k] = fresh[k];
     }
   });
-  const { brains, ...rest } = ms;
+  const { brains, weather, craters, nextCraterId, controlFlags, towers, nextTowerId, buildings, dominance, horde, crownHolder, ...rest } = ms;
   Object.assign(m, rest);
-  // A save from before team plans keeps the fresh match's plans.
   const known = (b: TeamBrain | undefined) => !!b && b.plan in PLANS && Array.isArray(b.history) && Number.isFinite(b.until);
   if (Array.isArray(brains) && brains.length === 2 && known(brains[0]) && known(brains[1])) m.brains = brains;
+  if (weather) m.weather = weather;
+  if (Array.isArray(craters)) m.craters = craters;
+  if (typeof nextCraterId === "number") m.nextCraterId = nextCraterId;
+  if (Array.isArray(controlFlags) && controlFlags.length === m.controlFlags.length) m.controlFlags = controlFlags;
+  if (Array.isArray(towers)) m.towers = towers;
+  if (typeof nextTowerId === "number") m.nextTowerId = nextTowerId;
+  if (Array.isArray(buildings) && buildings.length === m.buildings.length) m.buildings = buildings;
+  if (dominance) m.dominance = dominance;
+  if (horde !== undefined) m.horde = horde;
+  if (typeof crownHolder === "number") m.crownHolder = crownHolder;
   if (m.rng.state) m.rng.state.a = s.rng | 0;
   m.turn = [];
   m.turnBack = [...m.players].reverse();
   m.events = [];
   return true;
+}
+
+// Fast spatial hash for large matches (128v128 Conquest, up to 500-enemy Horde).
+const GRID_CELL = 18;
+let spatialMap: Map<number, Player[]> | null = null;
+
+function gridKey(cx: number, cz: number): number {
+  return ((cx + 512) << 11) | (cz + 512);
+}
+
+function buildSpatialGrid(m: Match): void {
+  if (m.players.length <= 40) {
+    spatialMap = null;
+    return;
+  }
+  const map = new Map<number, Player[]>();
+  for (const p of m.players) {
+    if (p.out > 9000) continue;
+    const key = gridKey(Math.floor(p.x / GRID_CELL), Math.floor(p.z / GRID_CELL));
+    let bucket = map.get(key);
+    if (!bucket) {
+      bucket = [];
+      map.set(key, bucket);
+    }
+    bucket.push(p);
+  }
+  spatialMap = map;
+}
+
+function queryPlayers(m: Match, x: number, z: number, radius: number): Player[] {
+  if (!spatialMap) return m.players;
+  const cx0 = Math.floor((x - radius) / GRID_CELL);
+  const cx1 = Math.floor((x + radius) / GRID_CELL);
+  const cz0 = Math.floor((z - radius) / GRID_CELL);
+  const cz1 = Math.floor((z + radius) / GRID_CELL);
+  const out: Player[] = [];
+  for (let cz = cz0; cz <= cz1; cz++) {
+    for (let cx = cx0; cx <= cx1; cx++) {
+      const bucket = spatialMap.get(gridKey(cx, cz));
+      if (bucket) for (let i = 0; i < bucket.length; i++) out.push(bucket[i]);
+    }
+  }
+  return out;
 }
 
 /**
@@ -896,27 +1374,38 @@ export function step(m: Match, human: Input, others?: (p: Player) => Input): voi
   m.time += STEP;
   m.timeLeft -= STEP;
 
-  // Alternate who goes first each step (moving, hits, grabs, stations) so
-  // neither team wins every tie.
   if (m.turn.length !== m.players.length) m.turnBack = [...m.players].reverse();
   m.turn = Math.round(m.time / STEP) % 2 === 1 ? m.turnBack : m.players;
+  buildSpatialGrid(m);
+
   for (const team of [0, 1] as const) {
     m.planCd[team] -= STEP;
     if (m.planCd[team] <= 0) {
-      m.planCd[team] = planEvery(m.skill[team]);
+      m.planCd[team] = m.players.length > 64 ? Math.max(1.2, planEvery(m.skill[team])) : planEvery(m.skill[team]);
       planTeam(m, team);
     }
   }
   for (const p of m.turn) {
+    if (p.out > 9000) continue; // Parked Horde wave enemy
     const input = p.cpu ? cpuInput(m, p) : p.id === 0 || !others ? human : others(p);
     movePlayer(m, p, input);
   }
   stepFires(m);
-  if (m.world.storm) stepStorm(m);
+  if (m.world.storm || m.weather.lightning) stepStorm(m);
+  stepCraters(m);
   stepStars(m);
   stepStations(m);
   stepRespawns(m);
   stepFlags(m);
+  if (m.mode === "conquest") {
+    stepConquest(m);
+    stepRevives(m);
+    stepTowers(m);
+  }
+  if (m.mode === "horde") {
+    stepHorde(m);
+  }
+  updateMissileLock(m);
 
   if (m.mode === "hoard") {
     for (const team of [0, 1] as const) {
@@ -927,39 +1416,65 @@ export function step(m: Match, human: Input, others?: (p: Player) => Input): voi
     if (m.scores[0] >= HOARD_TARGET || m.scores[1] >= HOARD_TARGET) m.timeLeft = 0;
   }
 
-  // Overtime: the first capture wins it.
+  // Overtime: the first capture wins it (Capture / Playful / Deathmatch).
   if (m.overtime && m.scores[0] !== m.scores[1]) m.timeLeft = 0;
-  if (m.timeLeft <= 0 && !m.overtime && m.mode !== "hoard" && m.scores[0] === m.scores[1] && tune.overtime > 0) {
+  if (
+    m.timeLeft <= 0 &&
+    !m.overtime &&
+    m.mode !== "hoard" &&
+    m.mode !== "horde" &&
+    m.mode !== "conquest" &&
+    m.scores[0] === m.scores[1] &&
+    tune.overtime > 0
+  ) {
     m.overtime = true;
     m.timeLeft = tune.overtime;
     m.events.push({ kind: "overtime" });
   }
-  if (m.timeLeft <= 0) {
+  if (m.timeLeft <= 0 && !m.over) {
     m.timeLeft = 0;
     m.over = true;
     const [a, b] = m.scores;
-    m.events.push({ kind: "end", winner: a === b ? -1 : a > b ? 0 : 1 });
+    const winner: Team | -1 = m.mode === "horde" ? (m.scores[1] > 0 ? 1 : 0) : a === b ? -1 : a > b ? 0 : 1;
+    m.events.push({ kind: "end", winner });
   }
 }
 
+function updateMissileLock(m: Match): void {
+  const me = m.players[0];
+  if (!me || me.out > 0) {
+    m.missileLock = false;
+    return;
+  }
+  let closestD = Infinity;
+  let lockAngle = 0;
+  for (const f of m.fires) {
+    if (f.team === me.team || f.homing !== 0) continue;
+    const dx = f.x - me.x;
+    const dz = f.z - me.z;
+    const d = Math.hypot(dx, dz);
+    if (d < closestD && d < 55) {
+      closestD = d;
+      lockAngle = Math.atan2(dx, dz);
+    }
+  }
+  m.missileLock = closestD < Infinity;
+  if (m.missileLock) m.missileLockAngle = lockAngle;
+}
+
 function speedFor(p: Player): number {
-  const boost = (p.turboT > 0 ? tune.turboBoost : 1) * (p.starT > 0 ? tune.starBoost : 1);
+  const hop = p.medium === "land" && p.hopBoostT > 0 ? (p.hopChain >= 2 ? tune.hopBoost2 : tune.hopBoost1) : 1;
+  const boost = (p.turboT > 0 ? tune.turboBoost : 1) * (p.starT > 0 ? tune.starBoost : 1) * hop;
   if (p.medium === "air" || flies(p.def)) return p.def.airSpeed * boost;
   if (p.medium === "water") return p.def.waterSpeed * (p.diving ? tune.diveSpeed : 1) * boost;
   return p.def.landSpeed * boost;
 }
 
-/**
- * Online: moves your own animal ahead of the host's word, so steering answers at once. Only the moving part of a
- * step (steer, speed, jump, fly, dive): nothing is thrown, used, grabbed or scored, and no events are kept. The host's
- * next word puts the animal where it really is.
- */
 export function predict(m: Match, p: Player, input: Input): boolean {
   if (p.out > 0) return false;
   const kept = m.events.length;
   const fires = m.fires.length;
-  movePlayer(m, p, { ...input, throwPressed: false, useItem: false, plant: false, fire: false }, false);
-  // Says whether it jumped, so the hop is heard at once.
+  movePlayer(m, p, { ...input, throwPressed: false, useItem: false, plant: false, fire: false, special: false, tower: false }, false);
   let jumped = false;
   for (let i = kept; i < m.events.length; i++) if (m.events[i].kind === "jump") jumped = true;
   m.events.length = kept;
@@ -969,16 +1484,18 @@ export function predict(m: Match, p: Player, input: Input): boolean {
 
 function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   if (p.out > 0) {
-    p.out -= STEP;
+    if (p.out > 9000) return; // Parked Horde wave enemy
+    // In Conquest, pause bleed-out while a friendly medic is actively repairing the broken-down ride.
+    if (!(p.downed && p.reviver >= 0)) p.out -= STEP;
     if (p.out <= 0) respawn(m, p);
     return;
   }
   p.medicCd = Math.max(0, p.medicCd - STEP);
-  if (p.hp < tune.maxHits) {
+  if (p.hp < p.maxHp) {
     p.healCd -= STEP;
     if (p.healCd <= 0) {
-      p.hp++;
-      p.healCd = tune.healTime;
+      p.hp = Math.min(p.maxHp, p.hp + 1);
+      p.healCd = m.mode === "horde" && p.team === 0 ? tune.healTime * tune.hordeHealSlow : tune.healTime;
     }
   }
   p.throwCd = Math.max(0, p.throwCd - STEP);
@@ -987,6 +1504,18 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   p.shieldT = Math.max(0, p.shieldT - STEP);
   p.starT = Math.max(0, p.starT - STEP);
   p.turboT = Math.max(0, p.turboT - STEP);
+  p.specialCd = Math.max(0, p.specialCd - STEP);
+  p.buffT = Math.max(0, p.buffT - STEP);
+  p.bashT = Math.max(0, p.bashT - STEP);
+  p.celebrateT = Math.max(0, p.celebrateT - STEP);
+  p.towerCd = Math.max(0, p.towerCd - STEP);
+  p.hopBoostT = Math.max(0, p.hopBoostT - STEP);
+  if (p.hopWindowT > 0) {
+    p.hopWindowT = Math.max(0, p.hopWindowT - STEP);
+    if (p.hopWindowT <= 0 && p.onSurface) p.hopChain = 0;
+  } else if (p.hopBoostT <= 0 && p.onSurface) {
+    p.hopChain = 0;
+  }
   if (p.item) p.itemHeld += STEP;
   if (p.stings > 0) {
     p.stingT -= STEP;
@@ -1001,29 +1530,29 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     const want = Math.atan2(input.dirX, input.dirZ);
     const diff = wrapAngle(want - p.heading);
     const control = p.onSurface || p.def.cls === "air" ? 1 : 0.6;
-    // Flyers bank round hard whatever the push, so even cruising slowly they can turn onto a flag.
     const maxTurn = p.def.turnRate * control * STEP * (flies(p.def) ? 1 : 0.5 + 0.5 * mag);
     p.heading = wrapAngle(p.heading + clamp(diff, -maxTurn, maxTurn));
   }
-  // Pointing behind you slows you down while you swing round, like a stylus pull.
   const facing = mag > 0.05 ? Math.cos(wrapAngle(Math.atan2(input.dirX, input.dirZ) - p.heading)) : 0;
   const push = mag * Math.max(0.35, facing);
-  // Flyers never stop: with the stick let go they cruise on at their slowest.
-  // A pace over 1 (Hard rivals) runs past full speed; the stick itself tops out at 1.
   const boost = p.cpu ? Math.max(1, (p.skill ?? m.skill[p.team]).pace) : 1;
   const target = speedFor(p) * boost * (flies(p.def) ? tune.flyMinSpeed + (1 - tune.flyMinSpeed) * push : push);
-  const rate = target > p.speed ? tune.accel : tune.accel * 1.4;
+
+  // v0.5 Full stop: crisp quick stop on land, preserving Frost Floe ice slide, flyers' air cruise, and smooth water glide.
+  const onIce = m.world.ice && p.medium === "land" && p.onSurface;
+  const fullStopping = !flies(p.def) && p.medium === "land" && mag <= 0.05 && !onIce;
+  const rate = fullStopping ? tune.accel * 6 : target > p.speed ? tune.accel : tune.accel * 1.4;
   p.speed += clamp(target - p.speed, -rate * STEP, rate * STEP);
+  if (fullStopping && p.speed < 0.6) p.speed = 0;
 
   // Knockback decays fast so a pop reads as a burst, not a slide.
   const kDecay = Math.exp(-3.2 * STEP);
   p.kx *= kDecay;
   p.kz *= kDecay;
 
-  // Where you are heading. On ice the body only drifts round to it slowly.
   const wantX = Math.sin(p.heading) * p.speed;
   const wantZ = Math.cos(p.heading) * p.speed;
-  if (m.world.ice && p.medium === "land" && p.onSurface) {
+  if (onIce) {
     const grip = 1 - Math.exp(-(p.def.iceGrip ?? tune.iceGrip) * STEP);
     p.sx += (wantX - p.sx) * grip;
     p.sz += (wantZ - p.sz) * grip;
@@ -1034,7 +1563,6 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   let vx = p.sx + p.kx;
   let vz = p.sz + p.kz;
   if (m.world.storm) {
-    // The wind shoves flyers about, and walkers a little.
     const w = p.medium === "air" ? 1 : 0.3;
     vx += m.wind[0] * w;
     vz += m.wind[1] * w;
@@ -1046,10 +1574,24 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     nz = clamp(nz, -WORLD_HALF_Z, WORLD_HALF_Z);
     p.speed *= 0.5;
   }
+  // Collide ground animals with intact/damaged Conquest buildings.
+  if (!flies(p.def) && m.buildings.length > 0) {
+    for (const b of m.buildings) {
+      if (b.state === "destroyed") continue;
+      const rad = Math.max(b.w, b.d) * 0.5 + 1.0;
+      const bx = nx - b.x;
+      const bz = nz - b.z;
+      const d2 = bx * bx + bz * bz;
+      if (d2 < rad * rad && d2 > 1e-4) {
+        const d = Math.sqrt(d2);
+        nx = b.x + (bx / d) * rad;
+        nz = b.z + (bz / d) * rad;
+      }
+    }
+  }
   p.x = nx;
   p.z = nz;
 
-  // Jump, hold to float. Flyers fly on their own instead, and Jump drops their bomb.
   const jumpDown = !stunned && input.jump;
   const flyer = flies(p.def);
   if (flyer) {
@@ -1071,18 +1613,40 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   if (lava && p.burnCd <= 0) burn(m, p);
   stepDive(m, p, !stunned && !!input.dive && water && !lava && p.onSurface);
 
-  if (!flyer && !stunned && !p.diving && input.throwPressed && p.throwCd <= 0) throwFire(m, p);
+  // Wolf Confetti SMG follow-up burst rounds
+  if (p.smgBurst > 0) stepSmgBurst(m, p);
+
+  // Primary weapon routing
+  if (!flyer && !stunned && !p.diving && (input.throwPressed || (p.def.weapon === "smg" && input.fire)) && p.throwCd <= 0) {
+    if (p.def.weapon === "bash") doMammothBash(m, p);
+    else if (p.def.weapon === "shotgun") doLionShotgun(m, p);
+    else if (p.def.weapon === "smg") startSmgBurst(m, p);
+    else throwFire(m, p);
+  }
+  // Character special ability (Mammoth Trunk Cannon / Lion Roar)
+  if (!stunned && !p.diving && input.special && p.specialCd <= 0) {
+    if (p.def.ability === "trunk") doMammothTrunk(m, p);
+    else if (p.def.ability === "roar") doLionRoar(m, p);
+  }
   if (!stunned && input.useItem && p.item) useItem(m, p);
   if (!stunned && input.plant && p.medic) plantRespawn(m, p);
+  if (!stunned && input.tower && m.mode === "conquest") deployTower(m, p);
 }
 
-/** Jump, and hold it to float a moment longer. */
+/** Jump, hold to float, and chain timed hop-taps for water animals on land. */
 function landJump(m: Match, p: Player, jumpDown: boolean): void {
   if (jumpDown && !p.jumpWasHeld && p.onSurface) {
     if (p.diving) {
-      // Leap straight out of a dive.
       p.diving = false;
       p.y = surfaceHeight(p.x, p.z);
+    }
+    if (p.def.cls === "water" && !isWater(p.x, p.z) && p.hopWindowT > 0) {
+      p.hopChain = Math.min(2, p.hopChain + 1);
+      p.hopBoostT = p.hopChain >= 2 ? 1.25 : 0.9;
+      p.hopWindowT = 0;
+      const boostSpeed = p.def.landSpeed * (p.hopChain >= 2 ? tune.hopBoost2 : tune.hopBoost1);
+      p.speed = Math.max(p.speed, boostSpeed);
+      m.events.push({ kind: "hopBoost", x: p.x, y: p.y, z: p.z, player: p.id, chain: p.hopChain });
     }
     p.vy = p.def.jumpSpeed;
     p.onSurface = false;
@@ -1098,31 +1662,27 @@ function landJump(m: Match, p: Player, jumpDown: boolean): void {
   p.y += p.vy * STEP;
 }
 
-/** Land on the ground or the water, and stick to it over small bumps. */
+/** Land on the ground or the water, opening a timed hop-tap window for water animals on land. */
 function settle(m: Match, p: Player, surf: number, water: boolean): void {
   if (p.y <= surf) {
-    if (!p.onSurface && water && p.vy < -4) m.events.push({ kind: "splash", x: p.x, z: p.z, player: p.id });
+    if (!p.onSurface) {
+      if (water && p.vy < -4) m.events.push({ kind: "splash", x: p.x, z: p.z, player: p.id });
+      if (!water && p.def.cls === "water") p.hopWindowT = tune.hopWindow;
+    }
     p.y = surf;
     p.vy = 0;
     p.onSurface = true;
     p.floatLeft = p.def.floatTime;
   } else if (p.onSurface && p.y - surf < 0.6 && p.vy <= 0) {
-    // Stay glued over small bumps instead of flickering into the air.
     p.y = surf;
   } else if (p.y - surf > 0.6) {
     p.onSurface = false;
   }
 }
 
-/**
- * Flyers hold their cruising height over land and sea, rising and dipping
- * with the ground; a pop or a Super Jump knocks them about, and they settle
- * back down to it.
- */
 function fly(m: Match, p: Player): void {
   const surf = surfaceHeight(p.x, p.z);
   const gap = surf + tune.flyHeight - p.y;
-  // Above the line from a leap: fall back gently. Otherwise ease onto it.
   if (gap < -0.5 && p.vy > -6) p.vy = Math.max(-6, p.vy - tune.gravity * 0.5 * STEP);
   else p.vy += (clamp(gap * 6, -6, 9) - p.vy) * Math.min(1, 12 * STEP);
   p.y += p.vy * STEP;
@@ -1130,16 +1690,19 @@ function fly(m: Match, p: Player): void {
     p.y = surf + 0.2;
     p.vy = Math.max(0, p.vy);
   }
-  // Taking off, after a respawn.
   if (p.onSurface) m.events.push({ kind: "jump", player: p.id });
   p.onSurface = false;
   p.floatLeft = 0;
 }
 
+function conquestKillPoints(m: Match, team: Team): number {
+  let held = 0;
+  for (const cf of m.controlFlags) if (cf.owner === team) held++;
+  return held >= 3 ? 3 : held === 2 ? 2 : 1;
+}
+
 /**
- * Kill streaks: a knockout adds to the owner's run of knockouts without being knocked out, and to its multi KO if it
- * came quickly after the last. Past the first, each one in a run pays a bonus; ending a rival's run of 3 or more pays
- * a shutdown bonus. The knocked out animal's own run ends.
+ * Kill streaks, assists, +0.5 kill heal, kill celebrations, Conquest kill multiplier, and floating crown leadership.
  */
 function countStreak(m: Match, p: Player, owner: Player | undefined): void {
   const ended = p.streak;
@@ -1147,9 +1710,30 @@ function countStreak(m: Match, p: Player, owner: Player | undefined): void {
   p.multi = 0;
   p.outs++;
   if (!owner || owner.team === p.team) return;
-  owner.kos++;
-  // Team Deathmatch: every knockout of a rival scores for the team.
+  owner.kos += 1;
+  // Kill restores half a heart and triggers a celebratory trick.
+  owner.hp = Math.min(owner.maxHp, owner.hp + tune.killHeal);
+  owner.celebrateT = 0.85;
+  // Credit assists to teammates who damaged victim within assistWindow.
+  const credited = new Set<number>();
+  for (const entry of p.damageLog) {
+    if (entry.by === owner.id || credited.has(entry.by) || m.time - entry.at > tune.assistWindow) continue;
+    const ally = m.players[entry.by];
+    if (!ally || ally.team !== owner.team) continue;
+    credited.add(entry.by);
+    ally.assists++;
+    ally.score += 4;
+    m.events.push({ kind: "assist", x: p.x, y: p.y + 0.8, z: p.z, player: ally.id, victim: p.id });
+  }
+  p.damageLog.length = 0;
+
   if (m.mode === "deathmatch") m.scores[owner.team] += 1;
+  else if (m.mode === "conquest") {
+    const pts = conquestKillPoints(m, owner.team);
+    m.points[owner.team] = Math.min(CONQUEST_TARGET, m.points[owner.team] + pts);
+    m.scores[owner.team] = Math.min(CONQUEST_TARGET, Math.floor(m.points[owner.team]));
+  }
+
   owner.streak++;
   owner.bestStreak = Math.max(owner.bestStreak, owner.streak);
   owner.multi = m.time - owner.multiT <= tune.multiWindow ? owner.multi + 1 : 1;
@@ -1158,9 +1742,10 @@ function countStreak(m: Match, p: Player, owner: Player | undefined): void {
   const bonus = Math.min(tune.streakBonusMax, tune.streakBonus * (owner.streak - 1)) + shutdown;
   owner.score += bonus;
   if (owner.streak >= 2 || owner.multi >= 2) {
-    m.events.push({ kind: "streak", x: owner.x, y: owner.y + 1, z: owner.z, player: owner.id, n: owner.streak, multi: owner.multi, bonus });
+    m.events.push({ kind: "streak", x: p.x, y: p.y + 1.2, z: p.z, player: owner.id, n: owner.streak, multi: owner.multi, bonus });
   }
-  if (shutdown) m.events.push({ kind: "shutdown", x: p.x, y: p.y + 0.8, z: p.z, player: p.id, by: owner.id, n: ended });
+  if (shutdown) m.events.push({ kind: "shutdown", x: p.x, y: p.y + 0.9, z: p.z, player: p.id, by: owner.id, n: ended });
+  updateCrownHolder(m);
 }
 
 /**
@@ -1335,8 +1920,9 @@ function burn(m: Match, p: Player): void {
 }
 
 /**
- * Storm Spire: the wind swings once round the compass every 40 seconds,
- * and lightning lands near each team in turn after a warning glow.
+ * Storm Spire & rainy lightning rounds: wind swings around the compass and
+ * lightning lands near teams after a warning glow, creating small charred
+ * craters that can reveal power-ups and costing 1 heart on hit.
  */
 function stepStorm(m: Match): void {
   const a = (m.time / 40) * Math.PI * 2;
@@ -1345,7 +1931,7 @@ function stepStorm(m: Match): void {
   m.wind[1] = Math.cos(a) * gust;
   m.nextStrike -= STEP;
   if (m.nextStrike <= 0) {
-    m.nextStrike = 6 + m.rng() * 3;
+    m.nextStrike = m.world.storm ? 6 + m.rng() * 3 : 9 + m.rng() * 5;
     const team = m.strikeTeam;
     m.strikeTeam = team === 0 ? 1 : 0;
     const pool = m.players.filter((p) => p.team === team && p.out <= 0);
@@ -1353,7 +1939,9 @@ function stepStorm(m: Match): void {
       const o = pool[Math.floor(m.rng() * pool.length)];
       const ang = m.rng() * Math.PI * 2;
       const off = 1 + m.rng() * 4;
-      const s: Strike = { x: o.x + Math.cos(ang) * off, z: o.z + Math.sin(ang) * off, t: tune.strikeWarn };
+      const sx = clamp(o.x + Math.cos(ang) * off, 4 - WORLD_HALF_X, WORLD_HALF_X - 4);
+      const sz = clamp(o.z + Math.sin(ang) * off, 4 - WORLD_HALF_Z, WORLD_HALF_Z - 4);
+      const s: Strike = { x: sx, z: sz, t: tune.strikeWarn };
       m.strikes.push(s);
       m.events.push({ kind: "strike_warn", x: s.x, z: s.z, t: s.t });
     }
@@ -1363,11 +1951,43 @@ function stepStorm(m: Match): void {
     s.t -= STEP;
     if (s.t > 0) continue;
     m.strikes.splice(i, 1);
-    m.events.push({ kind: "strike", x: s.x, y: surfaceHeight(s.x, s.z), z: s.z });
-    for (const p of m.turn) {
+    const sy = surfaceHeight(s.x, s.z);
+    m.events.push({ kind: "strike", x: s.x, y: sy, z: s.z });
+    const nearby = queryPlayers(m, s.x, s.z, tune.strikeRadius + 2);
+    for (const p of nearby) {
       const dx = p.x - s.x;
       const dz = p.z - s.z;
-      if (p.out <= 0 && dx * dx + dz * dz < tune.strikeRadius ** 2) pop(m, p, -1, dx || 1, dz);
+      if (p.out <= 0 && dx * dx + dz * dz < tune.strikeRadius ** 2) pop(m, p, -1, dx || 1, dz, 1, 1);
+    }
+    damageBuildingsAt(m, s.x, s.z, tune.strikeRadius + 2, 2);
+    damageTowersAt(m, s.x, s.z, tune.strikeRadius + 1, -1, 1);
+    // Lightning leaves small charred craters on dry ground that sometimes reveal power-ups.
+    if (!isWater(s.x, s.z)) {
+      const item: ItemKind | null = m.rng() < tune.craterItemChance ? rollItem(m) : null;
+      const crater: Crater = { id: m.nextCraterId++, x: s.x, y: sy, z: s.z, r: tune.craterRadius, item };
+      m.craters.push(crater);
+      if (m.craters.length > 24) m.craters.shift();
+      m.events.push({ kind: "crater", x: crater.x, y: crater.y, z: crater.z, id: crater.id, item });
+    }
+  }
+}
+
+/** Players driving over a lightning crater pick up any revealed power-up. */
+function stepCraters(m: Match): void {
+  if (m.craters.length === 0) return;
+  for (const c of m.craters) {
+    if (!c.item) continue;
+    const nearby = queryPlayers(m, c.x, c.z, c.r + 1.5);
+    for (const p of nearby) {
+      if (p.out > 0 || p.stun > 0 || p.item) continue;
+      const dx = p.x - c.x;
+      const dz = p.z - c.z;
+      if (dx * dx + dz * dz > (c.r + 0.6) ** 2 || Math.abs(p.y - c.y) > 3) continue;
+      p.item = c.item;
+      p.itemHeld = 0;
+      m.events.push({ kind: "item", x: c.x, z: c.z, player: p.id, item: c.item, station: -1 });
+      c.item = null;
+      break;
     }
   }
 }
@@ -1395,12 +2015,174 @@ function throwFire(m: Match, p: Player): void {
   launch(m, p, 0);
 }
 
+/** Mammoth Forward Bash: full tank melee lunge dealing 2 hearts (3-second recharge, no dynamite). */
+function doMammothBash(m: Match, p: Player): void {
+  p.throwCd = tune.bashCooldown;
+  p.bashT = 0.35;
+  const fx = Math.sin(p.heading);
+  const fz = Math.cos(p.heading);
+  // Lunge forward with heavy momentum
+  p.kx += fx * 11;
+  p.kz += fz * 11;
+  const bx = p.x + fx * 2.2;
+  const bz = p.z + fz * 2.2;
+  m.events.push({ kind: "bash", x: bx, y: p.y + 0.9, z: bz, player: p.id });
+  const nearby = queryPlayers(m, bx, bz, tune.bashRange + 2);
+  for (const o of nearby) {
+    if (o.team === p.team || o.out > 0 || o.diving) continue;
+    const dx = o.x - p.x;
+    const dz = o.z - p.z;
+    const d = Math.hypot(dx, dz);
+    if (d > tune.bashRange || Math.abs(o.y - p.y) > 2.6) continue;
+    const dot = d > 0.01 ? (dx * fx + dz * fz) / d : 1;
+    if (dot < 0.15) continue;
+    pop(m, o, p.id, fx, fz, 2, tune.bashDamage);
+  }
+  damageBuildingsAt(m, bx, bz, tune.bashRange + 1, 2);
+  damageTowersAt(m, bx, bz, tune.bashRange, p.team, 2);
+}
+
+/** Mammoth Trunk Cannon: pressurized blast wave that stuns enemies in front. */
+function doMammothTrunk(m: Match, p: Player): void {
+  p.specialCd = tune.trunkCooldown;
+  const fx = Math.sin(p.heading);
+  const fz = Math.cos(p.heading);
+  m.events.push({ kind: "trunk", x: p.x + fx * 2, y: p.y + 1.1, z: p.z + fz * 2, player: p.id, heading: p.heading });
+  const nearby = queryPlayers(m, p.x + fx * 6, p.z + fz * 6, tune.trunkRange + 2);
+  for (const o of nearby) {
+    if (o.team === p.team || o.out > 0 || o.diving || protectedFrom(o)) continue;
+    const dx = o.x - p.x;
+    const dz = o.z - p.z;
+    const d = Math.hypot(dx, dz);
+    if (d > tune.trunkRange || d < 0.2 || Math.abs(o.y - p.y) > 3.5) continue;
+    const dot = (dx * fx + dz * fz) / d;
+    if (dot < 0.65) continue;
+    o.stun = Math.max(o.stun, tune.trunkStun);
+    o.speed *= 0.25;
+    o.kx += (dx / d) * 8;
+    o.kz += (dz / d) * 8;
+    p.score += 2;
+  }
+}
+
+/**
+ * Lion Confetti Shotgun: 5-pellet confetti cone doing 1.5 hearts up close (<=6m),
+ * 1 heart mid (6-13m), and 0.5 heart far (13-21m).
+ */
+function doLionShotgun(m: Match, p: Player): void {
+  p.throwCd = tune.shotgunCooldown;
+  const fx = Math.sin(p.heading);
+  const fz = Math.cos(p.heading);
+  m.events.push({ kind: "shotgun", x: p.x + fx * 1.4, y: p.y + 1.0, z: p.z + fz * 1.4, player: p.id, heading: p.heading });
+  // Spawn visual confetti burst pellets (style "shotgun", damage 0 since cone resolves cleanly per target below)
+  for (const off of [-0.24, -0.12, 0, 0.12, 0.24]) {
+    const a = p.heading + off;
+    const sp = 30;
+    m.fires.push({
+      id: m.nextFireId++,
+      owner: p.id,
+      team: p.team,
+      x: p.x + Math.sin(a) * 1.2,
+      y: p.y + 1.0,
+      z: p.z + Math.cos(a) * 1.2,
+      vx: Math.sin(a) * sp,
+      vy: 0,
+      vz: Math.cos(a) * sp,
+      skidding: false,
+      life: 0.36,
+      bomb: false,
+      confetti: true,
+      damage: 0,
+      style: "shotgun",
+    });
+  }
+  const nearby = queryPlayers(m, p.x + fx * 10, p.z + fz * 10, tune.shotgunFar + 2);
+  for (const o of nearby) {
+    if (o.team === p.team || o.out > 0 || o.diving) continue;
+    const dx = o.x - p.x;
+    const dz = o.z - p.z;
+    const d = Math.hypot(dx, dz);
+    if (d > tune.shotgunFar || Math.abs(o.y - p.y) > 3.2) continue;
+    const dot = d > 0.01 ? (dx * fx + dz * fz) / d : 1;
+    if (dot < 0.78) continue;
+    const dmg = d <= tune.shotgunClose ? 1.5 : d <= tune.shotgunMid ? 1.0 : 0.5;
+    const kb = dmg >= 1.5 ? 1.15 : dmg >= 1.0 ? 0.75 : 0.35;
+    pop(m, o, p.id, dx || fx, dz || fz, kb, dmg);
+  }
+  damageBuildingsAt(m, p.x + fx * 8, p.z + fz * 8, 9, 1);
+  damageTowersAt(m, p.x + fx * 8, p.z + fz * 8, 9, p.team, 1);
+}
+
+/** Lion Roar: stuns nearby enemies for 1 second and buffs teammates (and Lion) with 1.5x damage for 2 seconds. */
+function doLionRoar(m: Match, p: Player): void {
+  p.specialCd = tune.roarCooldown;
+  p.buffT = Math.max(p.buffT, tune.roarBuffTime);
+  m.events.push({ kind: "roar", x: p.x, y: p.y + 1.1, z: p.z, player: p.id });
+  const nearby = queryPlayers(m, p.x, p.z, Math.max(tune.roarStunRange, tune.roarBuffRange) + 2);
+  for (const o of nearby) {
+    if (o.out > 0) continue;
+    const d = Math.hypot(o.x - p.x, o.z - p.z);
+    if (o.team === p.team) {
+      if (d <= tune.roarBuffRange) o.buffT = Math.max(o.buffT, tune.roarBuffTime);
+    } else if (!o.diving && !protectedFrom(o) && d <= tune.roarStunRange) {
+      o.stun = Math.max(o.stun, tune.roarStunTime);
+      o.speed *= 0.3;
+    }
+  }
+}
+
+/** Wolf Confetti SMG: fires rapid 4-round confetti bursts. */
+function startSmgBurst(m: Match, p: Player): void {
+  p.throwCd = tune.smgCooldown;
+  p.smgBurst = tune.smgBurstCount - 1;
+  p.smgTick = tune.smgBurstInterval;
+  fireSmgRound(m, p, 0);
+}
+
+function stepSmgBurst(m: Match, p: Player): void {
+  if (p.stun > 0 || p.diving || p.out > 0) {
+    p.smgBurst = 0;
+    return;
+  }
+  p.smgTick -= STEP;
+  if (p.smgTick <= 0 && p.smgBurst > 0) {
+    p.smgBurst--;
+    p.smgTick = tune.smgBurstInterval;
+    fireSmgRound(m, p, (m.rng() - 0.5) * 0.12);
+  }
+}
+
+function fireSmgRound(m: Match, p: Player, spread: number): void {
+  const a = p.heading + spread;
+  const fx = Math.sin(a);
+  const fz = Math.cos(a);
+  const speed = tune.smgSpeed + Math.max(0, p.speed) * 0.35;
+  const shot: Firecracker = {
+    id: m.nextFireId++,
+    owner: p.id,
+    team: p.team,
+    x: p.x + fx * 1.4,
+    y: p.y + 1.0,
+    z: p.z + fz * 1.4,
+    vx: fx * speed,
+    vy: 0,
+    vz: fz * speed,
+    skidding: false,
+    life: 0.56,
+    bomb: false,
+    confetti: true,
+    damage: tune.smgDamage,
+    style: "smg",
+  };
+  m.fires.push(shot);
+  m.events.push({ kind: "smg", x: shot.x, y: shot.y, z: shot.z, player: p.id });
+}
+
 /** One firecracker off the front, turned `offset` radians from the heading. */
 function launch(m: Match, p: Player, offset: number, homing = -1): void {
   const d = p.def;
   const fx = Math.sin(p.heading + offset);
   const fz = Math.cos(p.heading + offset);
-  // -1 is an ordinary shot; a missile carries its target id, or -2 for none.
   const missile = homing !== -1;
   const speed = missile ? tune.missileSpeed : tune.throwSpeed * d.shotSpeed + Math.max(0, p.speed) * 0.6;
   const fire: Firecracker = {
@@ -1427,7 +2209,6 @@ function stepFires(m: Match): void {
   for (const f of m.fires) {
     f.life -= STEP;
     if (!f.skidding) {
-      // Confetti is light and fast: it flies straight rather than arcing down.
       if (!f.confetti) f.vy -= tune.gravity * STEP;
       f.y += f.vy * STEP;
     }
@@ -1441,17 +2222,20 @@ function stepFires(m: Match): void {
     }
     if (f.confetti) {
       if (f.seek !== undefined) seekConfetti(m, f);
-      if (f.y > surf && f.life > 0 && inWorld(f.x, f.z) && !stingAny(m, f)) keep.push(f);
+      // Shotgun visual pellets (damage === 0) simply fly and expire
+      if (f.damage === 0) {
+        if (f.y > surf - 0.5 && f.life > 0 && inWorld(f.x, f.z)) keep.push(f);
+        continue;
+      }
+      if (f.y > surf - 0.3 && f.life > 0 && inWorld(f.x, f.z) && !stingAny(m, f)) keep.push(f);
       continue;
     }
     const missile = f.homing !== undefined && f.homing !== -1;
     if (missile) {
       steerMissile(m, f);
-      // Paper missiles glide at chest height over ground and water alike.
       f.vy = 0;
       f.y = surf + 1;
     } else if (!f.skidding && f.y <= surf + 0.3) {
-      // Landed: skid along the ground and the water like a shell.
       f.skidding = true;
       f.vy = 0;
     }
@@ -1461,14 +2245,20 @@ function stepFires(m: Match): void {
       f.vx *= k;
       f.vz *= k;
     }
+    // Check building & rocket tower impact first
+    if (hitBuilding(m, f.x, f.z, f.y, missile ? 2 : 1) || hitTower(m, f.x, f.z, f.team, 1)) {
+      m.events.push({ kind: "fizzle", x: f.x, y: f.y, z: f.z });
+      continue;
+    }
     let hit = false;
-    for (const p of m.turn) {
-      if (p.team === f.team || p.stun > 0 || p.diving) continue;
+    const nearby = queryPlayers(m, f.x, f.z, tune.hitRadius + 1.5);
+    for (const p of nearby) {
+      if (p.team === f.team || p.out > 0 || p.stun > 0 || p.diving) continue;
       const dx = p.x - f.x;
       const dz = p.z - f.z;
       const dy = p.y + 0.7 - f.y;
       if (dx * dx + dz * dz + dy * dy < tune.hitRadius * tune.hitRadius) {
-        pop(m, p, f.owner, f.vx, f.vz);
+        pop(m, p, f.owner, f.vx, f.vz, 1, f.damage);
         hit = true;
         break;
       }
@@ -1483,11 +2273,17 @@ function stepFires(m: Match): void {
   m.fires = keep;
 }
 
-/** Turn a missile toward its target, picking a new one if the old is down. */
+/** Turn a missile toward its target, picking a new one if the old is down. Mini rocket tower missiles steer only within maxRange. */
 function steerMissile(m: Match, f: Firecracker): void {
+  if (f.maxRange !== undefined && f.originX !== undefined && f.originZ !== undefined) {
+    if (Math.hypot(f.x - f.originX, f.z - f.originZ) > f.maxRange) {
+      f.homing = -2;
+      return;
+    }
+  }
   let t = f.homing !== undefined && f.homing >= 0 ? m.players[f.homing] : undefined;
-  if (!t || t.stun > 0 || t.diving) {
-    t = missileTarget(m, f.team, f.x, f.z, Math.atan2(f.vx, f.vz));
+  if (!t || t.out > 0 || t.stun > 0 || t.diving) {
+    t = missileTarget(m, f.team, f.x, f.z, Math.atan2(f.vx, f.vz), [], f.maxRange ?? 45);
     f.homing = t ? t.id : -2;
   }
   if (!t) return;
@@ -1500,13 +2296,14 @@ function steerMissile(m: Match, f: Firecracker): void {
 }
 
 /** The enemy a missile should chase: a flag carrier first, else the nearest ahead. */
-function missileTarget(m: Match, team: Team, x: number, z: number, heading: number, skip: readonly number[] = []): Player | undefined {
+function missileTarget(m: Match, team: Team, x: number, z: number, heading: number, skip: readonly number[] = [], range = 45): Player | undefined {
   let best: Player | undefined;
   let bestScore = Infinity;
-  for (const o of m.players) {
-    if (o.team === team || o.stun > 0 || o.diving || skip.includes(o.id)) continue;
+  const pool = queryPlayers(m, x, z, range + 4);
+  for (const o of pool) {
+    if (o.team === team || o.out > 0 || o.stun > 0 || o.diving || skip.includes(o.id)) continue;
     const d = Math.hypot(o.x - x, o.z - z);
-    if (d > 45) continue;
+    if (d > range) continue;
     const ahead = Math.cos(wrapAngle(Math.atan2(o.x - x, o.z - z) - heading));
     const score = d * (1.6 - ahead * 0.6) * (o.carrying >= 0 ? 0.4 : 1);
     if (score < bestScore) {
@@ -1519,25 +2316,27 @@ function missileTarget(m: Match, team: Team, x: number, z: number, heading: numb
 
 function explode(m: Match, f: Firecracker, surf: number): void {
   m.events.push({ kind: "boom", x: f.x, y: surf, z: f.z, player: f.owner });
-  for (const p of m.players) {
-    if (p.team === f.team || p.stun > 0 || p.diving) continue;
+  const nearby = queryPlayers(m, f.x, f.z, tune.bombRadius + 2);
+  for (const p of nearby) {
+    if (p.team === f.team || p.out > 0 || p.stun > 0 || p.diving) continue;
     const dx = p.x - f.x;
     const dz = p.z - f.z;
     const d2 = dx * dx + dz * dz;
     if (d2 < tune.bombRadius * tune.bombRadius && Math.abs(p.y - surf) < 3) pop(m, p, f.owner, dx, dz, d2 < tune.bombCore * tune.bombCore ? 2 : 1);
   }
+  damageBuildingsAt(m, f.x, f.z, tune.bombRadius + 2, 3);
+  damageTowersAt(m, f.x, f.z, tune.bombRadius + 1, f.team, 2);
 }
 
 /** Locked-on confetti bends toward its target's chest, enough to follow a dodge or a slope but not to turn round. */
 function seekConfetti(m: Match, f: Firecracker): void {
   const o = m.players[f.seek!];
-  if (o.out > 0 || o.diving) return;
+  if (!o || o.out > 0 || o.diving) return;
   const dx = o.x - f.x;
   const dy = o.y + 0.9 - f.y;
   const dz = o.z - f.z;
   const d = Math.hypot(dx, dy, dz) || 1;
   const speed = Math.hypot(f.vx, f.vy, f.vz);
-  // Gone past them: fly on straight.
   if ((dx * f.vx + dy * f.vy + dz * f.vz) / (d * speed) < 0.3) return;
   const k = Math.min(1, tune.confettiSeek * STEP);
   const vx = f.vx + (dx / d * speed - f.vx) * k;
@@ -1549,15 +2348,21 @@ function seekConfetti(m: Match, f: Firecracker): void {
   f.vz = vz * n;
 }
 
-/** A confetti shot stings the first enemy it reaches; enough stings make a hit. Returns whether it hit anyone. */
+/** Confetti projectile hit check: SMG rounds deal direct fractional damage; flyer confetti stings until 5 hits. */
 function stingAny(m: Match, f: Firecracker): boolean {
-  for (const p of m.turn) {
+  if (hitBuilding(m, f.x, f.z, f.y, 0.5) || hitTower(m, f.x, f.z, f.team, 0.5)) return true;
+  const nearby = queryPlayers(m, f.x, f.z, tune.confettiReach + 1.5);
+  for (const p of nearby) {
     if (p.team === f.team || p.out > 0 || p.diving) continue;
     const dx = p.x - f.x;
     const dz = p.z - f.z;
     if (dx * dx + dz * dz > tune.confettiReach * tune.confettiReach || f.y < p.y - 1 || f.y > p.y + 2.4) continue;
-    // Flinching or shielded: the confetti bounces off.
     if (p.stun > 0 || protectedFrom(p)) return true;
+    if (f.damage !== undefined && f.damage > 0) {
+      // Wolf SMG burst round: deals direct damage per hit.
+      pop(m, p, f.owner, f.vx, f.vz, 0.7, f.damage);
+      return true;
+    }
     p.stings++;
     p.stingT = 2;
     m.events.push({ kind: "sting", x: f.x, y: f.y, z: f.z, player: p.id, by: f.owner });
@@ -1575,48 +2380,76 @@ function protectedFrom(p: Player): boolean {
 }
 
 /**
- * Hit `p` from along (dirX, dirZ). Every animal takes tune.maxHits hits:
- * the earlier ones make it flinch and stagger back, the last one pops it
- * out of the match for tune.outTime seconds, dropping any flag, before it
- * comes back at a respawn point. Shield and Star block hits. A power 2 hit
- * (Blast) counts twice. Returns whether the hit landed.
+ * Hit `p` from along (dirX, dirZ). Supports fractional damage (0.5, 1.0, 1.5, 2.0),
+ * Horde 2x defender multiplier, Lion Roar 1.5x damage buff, assist logging,
+ * Conquest broken-down ride state, and Horde enemy wave tracking.
  */
-function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number, power = 1): boolean {
+function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number, power = 1, rawDamage?: number): boolean {
   if (p.out > 0) return false;
   if (protectedFrom(p)) {
     m.events.push({ kind: "block", x: p.x, y: p.y + 0.8, z: p.z, player: p.id });
     return false;
   }
-  p.hp = Math.max(0, p.hp - (power >= 2 ? 2 : 1));
-  p.healCd = tune.healTime;
-  const owner = m.players[by];
+  const owner = by >= 0 ? m.players[by] : undefined;
+  let dmg = rawDamage ?? (power >= 2 ? 2 : 1);
+  if (owner) {
+    if (m.mode === "horde" && owner.team === 0) dmg *= tune.hordeDamageMult;
+    if (owner.buffT > 0) dmg *= tune.roarBuffMult;
+  }
+  // Round to nearest 0.5 heart for crisp fractional heart display.
+  dmg = Math.max(0.5, Math.round(dmg * 2) / 2);
+
+  if (owner && owner.team !== p.team) {
+    p.damageLog.push({ by: owner.id, at: m.time });
+    if (p.damageLog.length > 10) p.damageLog.shift();
+  }
+
+  p.hp = Math.max(0, Math.round((p.hp - dmg) * 2) / 2);
+  p.healCd = m.mode === "horde" && p.team === 0 ? tune.healTime * tune.hordeHealSlow : tune.healTime;
   const len = Math.hypot(dirX, dirZ) || 1;
   const t = p.def.toughness;
   if (p.hp > 0) {
-    // A flinch: a short stagger and a shove, but the animal keeps going.
-    p.stun = tune.flinchTime * t;
-    p.vy = tune.popLift * 0.3;
+    p.stun = tune.flinchTime * t * (dmg < 1 ? 0.55 : 1);
+    p.vy = tune.popLift * (dmg < 1 ? 0.18 : 0.3);
     p.onSurface = false;
-    const push = tune.popPush * 0.5 * (0.5 + 0.5 * t) * power;
+    const push = tune.popPush * 0.5 * (0.5 + 0.5 * t) * Math.min(2, power);
     p.kx = (dirX / len) * push;
     p.kz = (dirZ / len) * push;
     p.speed *= 0.5;
     if (owner) owner.score += 2;
-    m.events.push({ kind: "hit", x: p.x, y: p.y + 0.8, z: p.z, player: p.id, by, hp: p.hp });
+    m.events.push({ kind: "hit", x: p.x, y: p.y + 0.8, z: p.z, player: p.id, by, hp: p.hp, dmg });
     return true;
   }
-  // Knocked out: drop the flag and leave the field for a moment.
+  // Knocked out
   if (owner) owner.score += 8;
+  p.killedBy = owner ? owner.id : -1;
   m.events.push({ kind: "pop", x: p.x, y: p.y + 0.8, z: p.z, player: p.id, by });
   m.events.push({ kind: "ko", x: p.x, y: p.y + 0.8, z: p.z, player: p.id, by });
   countStreak(m, p, owner);
   dropFlag(m, p);
-  p.out = tune.outTime;
-  p.stun = tune.outTime;
   p.speed = 0;
   p.kx = p.kz = p.vy = 0;
   p.diving = false;
   p.shieldT = p.starT = p.turboT = 0;
+  if (m.mode === "conquest") {
+    // Enter broken-down ride state for 7s (friendly medics can revive in 2.5s).
+    p.downed = true;
+    p.reviveT = 0;
+    p.reviver = -1;
+    p.out = tune.conquestDownedTime;
+    p.stun = tune.conquestDownedTime;
+  } else if (m.mode === "horde" && p.team === 1) {
+    // Wave enemy defeated: park until next wave spawn.
+    p.out = 99999;
+    p.stun = 99999;
+    if (m.horde) {
+      m.horde.active = Math.max(0, m.horde.active - 1);
+      m.horde.waveDefeated++;
+    }
+  } else {
+    p.out = tune.outTime;
+    p.stun = tune.outTime;
+  }
   return true;
 }
 
@@ -1638,7 +2471,11 @@ function respawn(m: Match, p: Player): void {
       best = sp;
     }
   }
-  // Land in a dry spot around it, facing the middle of the island.
+  // In Conquest, default base respawn is near Flag One (team 0) / North Flag (team 1) unless closer to a medic respawn flag.
+  if (m.mode === "conquest" && m.controlFlags.length >= 3 && best === spots[0]) {
+    const cf = p.team === 0 ? m.controlFlags[0] : m.controlFlags[2];
+    best = { x: best.x * 0.55 + cf.x * 0.45, z: best.z * 0.55 + cf.z * 0.45, r: 8 };
+  }
   let x = best.x;
   let z = best.z;
   for (let i = 0; i < 8; i++) {
@@ -1660,14 +2497,18 @@ function respawn(m: Match, p: Player): void {
   p.onSurface = true;
   p.medium = isWater(x, z) ? "water" : "land";
   p.heading = Math.atan2(-x, -z);
-  p.hp = tune.maxHits;
+  p.hp = p.maxHp;
   p.healCd = 0;
   p.out = 0;
   p.stun = 0;
+  p.downed = false;
+  p.reviveT = 0;
+  p.reviver = -1;
+  p.killedBy = -1;
+  p.damageLog.length = 0;
   p.breath = tune.diveBreath;
   p.shieldT = tune.spawnShield;
   p.grabCd = 0.5;
-  // Back in the game on a fresh run.
   p.runFor = "";
   m.events.push({ kind: "respawn", x, y: p.y, z, player: p.id });
 }
@@ -1681,12 +2522,12 @@ export function canPlant(m: Match, p: Player): boolean {
 
 function plantRespawn(m: Match, p: Player): void {
   if (!canPlant(m, p)) return;
-  // Each medic keeps a couple up; a new one replaces their oldest.
   const mine = m.respawns.filter((f) => f.owner === p.id);
   if (mine.length >= tune.medicFlags) m.respawns.splice(m.respawns.indexOf(mine[0]), 1);
   const flag: RespawnFlag = { id: m.nextRespawnId++, team: p.team, owner: p.id, x: p.x, z: p.z };
   m.respawns.push(flag);
-  p.medicCd = tune.medicCooldown;
+  // Medic respawn flags have a 45-second cooldown in Conquest Control.
+  p.medicCd = m.mode === "conquest" ? tune.conquestMedicCooldown : tune.medicCooldown;
   p.score += 3;
   m.events.push({ kind: "plant", x: p.x, z: p.z, player: p.id, flag: flag.id });
 }
@@ -1696,7 +2537,8 @@ function stepRespawns(m: Match): void {
   for (let i = m.respawns.length - 1; i >= 0; i--) {
     const f = m.respawns[i];
     const surf = surfaceHeight(f.x, f.z);
-    const by = m.players.find(
+    const nearby = queryPlayers(m, f.x, f.z, tune.respawnRadius + 2);
+    const by = nearby.find(
       (o) => o.team !== f.team && o.out <= 0 && o.stun <= 0 && Math.hypot(o.x - f.x, o.z - f.z) < tune.respawnRadius && o.y - surf < 2.5,
     );
     if (!by) continue;
@@ -1706,12 +2548,360 @@ function stepRespawns(m: Match): void {
   }
 }
 
+/** True when a player can deploy a mini rocket tower in Conquest Control. */
+export function canDeployTower(m: Match, p: Player): boolean {
+  if (m.mode !== "conquest" || p.towerCd > 0 || p.out > 0 || p.stun > 0) return false;
+  if (isWater(p.x, p.z) || (!p.onSurface && !flies(p.def))) return false;
+  return true;
+}
+
+/** Deploy a mini rocket tower (20s cooldown, max 1 active per player). */
+export function deployTower(m: Match, p: Player): boolean {
+  if (!canDeployTower(m, p)) return false;
+  // Max 1 active per player: replace existing tower owned by p.
+  for (let i = m.towers.length - 1; i >= 0; i--) {
+    if (m.towers[i].owner === p.id) m.towers.splice(i, 1);
+  }
+  const tx = p.x + Math.sin(p.heading) * 2.2;
+  const tz = p.z + Math.cos(p.heading) * 2.2;
+  const ty = surfaceHeight(tx, tz);
+  const tower: RocketTower = {
+    id: m.nextTowerId++,
+    team: p.team,
+    owner: p.id,
+    x: tx,
+    y: ty,
+    z: tz,
+    hp: tune.towerHp,
+    fireCd: 0.7,
+    yaw: p.heading,
+  };
+  m.towers.push(tower);
+  p.towerCd = tune.towerCooldown;
+  m.events.push({ kind: "towerPlant", x: tx, y: ty, z: tz, player: p.id, team: p.team, tower: tower.id });
+  return true;
+}
+
+/** Mini rocket towers track and fire steering homing rockets within ~36 units. */
+function stepTowers(m: Match): void {
+  for (let i = m.towers.length - 1; i >= 0; i--) {
+    const tw = m.towers[i];
+    if (tw.hp <= 0) {
+      m.towers.splice(i, 1);
+      continue;
+    }
+    tw.fireCd = Math.max(0, tw.fireCd - STEP);
+    const target = missileTarget(m, tw.team, tw.x, tw.z, tw.yaw, [], tune.towerRange);
+    if (!target) continue;
+    tw.yaw = Math.atan2(target.x - tw.x, target.z - tw.z);
+    if (tw.fireCd > 0) continue;
+    tw.fireCd = tune.towerFireCooldown;
+    const fx = Math.sin(tw.yaw);
+    const fz = Math.cos(tw.yaw);
+    const rocket: Firecracker = {
+      id: m.nextFireId++,
+      owner: tw.owner,
+      team: tw.team,
+      x: tw.x + fx * 1.1,
+      y: tw.y + 2.0,
+      z: tw.z + fz * 1.1,
+      vx: fx * tune.missileSpeed,
+      vy: 0,
+      vz: fz * tune.missileSpeed,
+      skidding: false,
+      life: 2.2,
+      bomb: false,
+      homing: target.id,
+      originX: tw.x,
+      originZ: tw.z,
+      maxRange: tune.towerRange,
+      style: "tower",
+    };
+    m.fires.push(rocket);
+    m.events.push({ kind: "towerFire", x: tw.x, y: tw.y + 2, z: tw.z, tower: tw.id, team: tw.team });
+  }
+}
+
+function hitTower(m: Match, x: number, z: number, byTeam: Team, dmg: number): boolean {
+  for (let i = m.towers.length - 1; i >= 0; i--) {
+    const tw = m.towers[i];
+    if (tw.team === byTeam) continue;
+    if ((tw.x - x) ** 2 + (tw.z - z) ** 2 < 2.2 * 2.2) {
+      tw.hp -= dmg;
+      if (tw.hp <= 0) {
+        m.events.push({ kind: "towerDestroy", x: tw.x, y: tw.y, z: tw.z, tower: tw.id });
+        m.towers.splice(i, 1);
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
+function damageTowersAt(m: Match, x: number, z: number, r: number, byTeam: Team | -1, dmg: number): void {
+  const r2 = r * r;
+  for (let i = m.towers.length - 1; i >= 0; i--) {
+    const tw = m.towers[i];
+    if (byTeam !== -1 && tw.team === byTeam) continue;
+    if ((tw.x - x) ** 2 + (tw.z - z) ** 2 <= r2) {
+      tw.hp -= dmg;
+      if (tw.hp <= 0) {
+        m.events.push({ kind: "towerDestroy", x: tw.x, y: tw.y, z: tw.z, tower: tw.id });
+        m.towers.splice(i, 1);
+      }
+    }
+  }
+}
+
+/** Damage a destructible Conquest building; once destroyed, it stays rubble until match end. */
+export function damageBuilding(m: Match, b: Building, dmg: number): void {
+  if (b.state === "destroyed") return;
+  b.hp = Math.max(0, b.hp - dmg);
+  if (b.hp <= 0) {
+    b.state = "destroyed";
+    m.events.push({ kind: "buildingDestroy", building: b.id, x: b.x, y: surfaceHeight(b.x, b.z), z: b.z });
+  } else {
+    if (b.hp <= b.maxHp * 0.5) b.state = "damaged";
+    m.events.push({ kind: "buildingHit", building: b.id, state: b.state, x: b.x, y: surfaceHeight(b.x, b.z) + b.h * 0.5, z: b.z });
+  }
+}
+
+function hitBuilding(m: Match, x: number, z: number, y: number, dmg: number): boolean {
+  if (m.buildings.length === 0) return false;
+  for (const b of m.buildings) {
+    if (b.state === "destroyed") continue;
+    const rad = Math.max(b.w, b.d) * 0.52;
+    if ((b.x - x) ** 2 + (b.z - z) ** 2 < rad * rad && y < surfaceHeight(b.x, b.z) + b.h + 1) {
+      damageBuilding(m, b, dmg);
+      return true;
+    }
+  }
+  return false;
+}
+
+function damageBuildingsAt(m: Match, x: number, z: number, r: number, dmg: number): void {
+  if (m.buildings.length === 0) return;
+  for (const b of m.buildings) {
+    if (b.state === "destroyed") continue;
+    const rad = Math.max(b.w, b.d) * 0.5 + r;
+    if ((b.x - x) ** 2 + (b.z - z) ** 2 <= rad * rad) damageBuilding(m, b, dmg);
+  }
+}
+
+/**
+ * Conquest Control:
+ * - 3 capture flags (11m radius).
+ * - Points/sec: 0.75 for 1 flag, 1.0 for 2 flags, 1.5 for 3 flags.
+ * - First to 1,000 points wins, OR Dominance: a 400+ lead starts a 60s timer,
+ *   which stops if the trailing team closes the gap by 50+ points.
+ */
+function stepConquest(m: Match): void {
+  const capRadius = 11;
+  const capR2 = capRadius * capRadius;
+  let held0 = 0;
+  let held1 = 0;
+
+  for (const cf of m.controlFlags) {
+    let c0 = 0;
+    let c1 = 0;
+    const nearby = queryPlayers(m, cf.x, cf.z, capRadius + 2);
+    for (const p of nearby) {
+      if (p.out > 0 || p.stun > 0 || p.diving) continue;
+      const dx = p.x - cf.x;
+      const dz = p.z - cf.z;
+      if (dx * dx + dz * dz <= capR2) {
+        if (p.team === 0) c0++;
+        else c1++;
+      }
+    }
+    cf.contested = c0 > 0 && c1 > 0;
+    const diff = c0 - c1;
+    if (diff !== 0) {
+      const rate = clamp(Math.abs(diff) * 0.14, 0.14, 0.55) * Math.sign(diff);
+      cf.progress = clamp(cf.progress + rate * STEP, -1, 1);
+      const prev = cf.owner;
+      if (cf.progress >= 1) cf.owner = 0;
+      else if (cf.progress <= -1) cf.owner = 1;
+      else if ((prev === 0 && cf.progress <= 0) || (prev === 1 && cf.progress >= 0)) cf.owner = -1;
+      if (cf.owner !== prev && cf.owner !== -1) {
+        m.events.push({ kind: "flagCap", flag: cf.id, name: cf.name, team: cf.owner, x: cf.x, y: surfaceHeight(cf.x, cf.z), z: cf.z });
+      }
+    }
+    if (cf.owner === 0) held0++;
+    else if (cf.owner === 1) held1++;
+  }
+
+  const rateFor = (n: number) => (n >= 3 ? 1.5 : n === 2 ? 1.0 : n === 1 ? 0.75 : 0);
+  m.points[0] = Math.min(CONQUEST_TARGET, m.points[0] + rateFor(held0) * STEP);
+  m.points[1] = Math.min(CONQUEST_TARGET, m.points[1] + rateFor(held1) * STEP);
+  m.scores[0] = Math.min(CONQUEST_TARGET, Math.floor(m.points[0]));
+  m.scores[1] = Math.min(CONQUEST_TARGET, Math.floor(m.points[1]));
+
+  if (m.scores[0] >= CONQUEST_TARGET || m.scores[1] >= CONQUEST_TARGET) {
+    m.timeLeft = 0;
+    return;
+  }
+
+  // Dominance rule: lead >= 400 starts a 60s countdown; stops if trailing team closes gap by 50+.
+  const lead = m.points[0] - m.points[1];
+  const absLead = Math.abs(lead);
+  const leader: Team | -1 = lead > 0 ? 0 : lead < 0 ? 1 : -1;
+  const dom = m.dominance;
+  if (dom.team === -1) {
+    if (leader !== -1 && absLead >= tune.conquestDominanceLead) {
+      dom.team = leader;
+      dom.timer = tune.conquestDominanceTime;
+      dom.peakLead = absLead;
+      m.events.push({ kind: "dominance", team: leader, active: true, timer: dom.timer });
+    }
+  } else {
+    const curLead = dom.team === 0 ? lead : -lead;
+    if (curLead > dom.peakLead) dom.peakLead = curLead;
+    if (curLead <= dom.peakLead - tune.conquestDominanceClose || curLead <= 0) {
+      const prevTeam = dom.team;
+      dom.team = -1;
+      dom.timer = 0;
+      dom.peakLead = 0;
+      m.events.push({ kind: "dominance", team: prevTeam, active: false, timer: 0 });
+    } else {
+      dom.timer -= STEP;
+      if (dom.timer <= 0) {
+        // Dominance victory!
+        m.over = true;
+        m.timeLeft = 0;
+        m.events.push({ kind: "end", winner: dom.team });
+      }
+    }
+  }
+}
+
+/**
+ * Conquest Control Medics: revive popped teammates in their broken-down rides
+ * with a 2.5s fix channel. A revived knockout counts as 0.5 of a kill.
+ */
+function stepRevives(m: Match): void {
+  const r2 = tune.conquestReviveRadius * tune.conquestReviveRadius;
+  for (const p of m.players) {
+    if (!p.downed || p.out <= 0) continue;
+    const nearby = queryPlayers(m, p.x, p.z, tune.conquestReviveRadius + 2);
+    let medic: Player | undefined;
+    for (const o of nearby) {
+      if (o.team !== p.team || !o.medic || o.out > 0 || o.stun > 0 || o.diving || o.id === p.id) continue;
+      const dx = o.x - p.x;
+      const dz = o.z - p.z;
+      if (dx * dx + dz * dz <= r2) {
+        medic = o;
+        break;
+      }
+    }
+    if (medic) {
+      p.reviver = medic.id;
+      p.reviveT += STEP;
+      if (p.reviveT >= tune.conquestReviveTime) {
+        // Revive in place!
+        const killer = p.killedBy >= 0 ? m.players[p.killedBy] : undefined;
+        if (killer && killer.kos >= 0.5) {
+          killer.kos = Math.max(0, Math.round((killer.kos - 0.5) * 2) / 2);
+          updateCrownHolder(m);
+        }
+        p.downed = false;
+        p.out = 0;
+        p.stun = 0;
+        p.reviveT = 0;
+        p.reviver = -1;
+        p.killedBy = -1;
+        p.hp = Math.max(1.5, Math.round(p.maxHp * 0.5 * 2) / 2);
+        p.shieldT = 1.5;
+        medic.score += 10;
+        m.events.push({ kind: "revive", x: p.x, y: p.y + 0.8, z: p.z, player: p.id, by: medic.id });
+      }
+    } else {
+      p.reviver = -1;
+      p.reviveT = Math.max(0, p.reviveT - STEP * 0.5);
+    }
+  }
+}
+
+/**
+ * Horde Mode wave director: spawns escalating enemy waves (1..maxWaves)
+ * respecting the active enemy cap (1..500). Defenders win by clearing all waves;
+ * enemies win if they steal and bank Team 0's flag.
+ */
+function stepHorde(m: Match): void {
+  const h = m.horde;
+  if (!h || m.over) return;
+  if (h.breakT > 0) {
+    h.breakT -= STEP;
+    if (h.breakT <= 0) {
+      h.wave++;
+      const teamSize = m.players.filter((p) => p.team === 0).length;
+      h.waveTotal = waveTargetSize(h.wave, teamSize, h.enemyCap);
+      h.toSpawn = h.waveTotal;
+      h.waveDefeated = 0;
+      h.spawnCd = 0.25;
+      m.events.push({ kind: "wave", wave: h.wave, maxWaves: h.maxWaves });
+    }
+    return;
+  }
+  // Spawn enemies from north perimeter up to active cap
+  if (h.toSpawn > 0 && h.active < h.enemyCap) {
+    h.spawnCd -= STEP;
+    if (h.spawnCd <= 0) {
+      // Spawn small bursts on higher waves for snappy pacing
+      const batch = Math.min(h.toSpawn, h.enemyCap - h.active, Math.max(1, Math.ceil(h.wave / 6)));
+      const northBase = m.bases[1];
+      let spawned = 0;
+      for (const e of m.players) {
+        if (spawned >= batch) break;
+        if (e.team !== 1 || e.out <= 9000) continue;
+        const spread = (m.rng() - 0.5) * WORLD_HALF_X * 1.4;
+        const sx = clamp(northBase.x + spread, 6 - WORLD_HALF_X, WORLD_HALF_X - 6);
+        const sz = clamp(northBase.z + (m.rng() - 0.5) * 14, 6 - WORLD_HALF_Z, WORLD_HALF_Z - 6);
+        e.x = sx;
+        e.z = sz;
+        e.y = surfaceHeight(sx, sz);
+        e.heading = Math.atan2(-sx, BASE_Z - sz);
+        e.speed = 0;
+        e.vy = 0;
+        e.kx = e.kz = 0;
+        e.out = 0;
+        e.stun = 0;
+        e.onSurface = true;
+        e.medium = isWater(sx, sz) ? "water" : "land";
+        // Waves get tougher gradually (higher HP on later waves)
+        e.maxHp = tune.maxHits + Math.floor((h.wave - 1) / 10);
+        e.hp = e.maxHp;
+        e.healCd = 0;
+        e.damageLog.length = 0;
+        e.shieldT = 0.5;
+        e.runFor = "";
+        h.toSpawn--;
+        h.active++;
+        spawned++;
+      }
+      h.spawnCd = Math.max(0.18, 0.7 - h.wave * 0.012);
+    }
+  }
+  // Check wave clear
+  if (h.toSpawn <= 0 && h.active <= 0) {
+    m.scores[0] = h.wave;
+    if (h.wave >= h.maxWaves) {
+      m.over = true;
+      m.timeLeft = 0;
+      m.events.push({ kind: "end", winner: 0 });
+    } else {
+      h.breakT = 3.0;
+    }
+  }
+}
+
 /** A Star pops any enemy it bumps into. */
 function stepStars(m: Match): void {
   for (const p of m.players) {
-    if (p.starT <= 0 || p.stun > 0) continue;
-    for (const o of m.players) {
-      if (o.team === p.team || o.stun > 0 || o.diving) continue;
+    if (p.starT <= 0 || p.stun > 0 || p.out > 0) continue;
+    const nearby = queryPlayers(m, p.x, p.z, 4);
+    for (const o of nearby) {
+      if (o.team === p.team || o.out > 0 || o.stun > 0 || o.diving) continue;
       const dx = o.x - p.x;
       const dz = o.z - p.z;
       if (dx * dx + dz * dz < 3.2 && Math.abs(o.y - p.y) < 2) pop(m, o, p.id, dx, dz, 1.3);
@@ -1727,8 +2917,9 @@ function stepStations(m: Match): void {
       continue;
     }
     const surf = surfaceHeight(st.x, st.z);
-    for (const p of m.turn) {
-      if (p.item || p.stun > 0) continue;
+    const nearby = queryPlayers(m, st.x, st.z, tune.stationRadius + 1.5);
+    for (const p of nearby) {
+      if (p.out > 0 || p.item || p.stun > 0) continue;
       const dx = p.x - st.x;
       const dz = p.z - st.z;
       if (dx * dx + dz * dz > tune.stationRadius * tune.stationRadius || p.y - surf > 3) continue;
@@ -1752,7 +2943,6 @@ function rollItem(m: Match): ItemKind {
   return "turbo";
 }
 
-/** Give `p` a power up directly (tests and the CPU sandbox). */
 export function giveItem(p: Player, item: ItemKind): void {
   p.item = item;
   p.itemHeld = 0;
@@ -1792,21 +2982,27 @@ function useItem(m: Match, p: Player): void {
       p.floatLeft = p.def.floatTime + 0.6;
       m.events.push({ kind: "jump", player: p.id });
       break;
-    case "lightning":
-      for (const o of m.players) {
-        if (o.team === p.team || o.stun > 0 || o.diving) continue;
+    case "lightning": {
+      const nearby = queryPlayers(m, p.x, p.z, tune.lightningRadius + 2);
+      for (const o of nearby) {
+        if (o.team === p.team || o.out > 0 || o.stun > 0 || o.diving) continue;
         if (Math.hypot(o.x - p.x, o.z - p.z) > tune.lightningRadius) continue;
         if (!protectedFrom(o)) m.events.push({ kind: "zap", x: o.x, y: o.y, z: o.z, player: o.id, by: p.id });
         pop(m, o, p.id, o.x - p.x, o.z - p.z);
       }
       break;
-    case "blast":
-      for (const o of m.players) {
-        if (o.team === p.team || o.stun > 0 || o.diving) continue;
+    }
+    case "blast": {
+      const nearby = queryPlayers(m, p.x, p.z, tune.blastRadius + 2);
+      for (const o of nearby) {
+        if (o.team === p.team || o.out > 0 || o.stun > 0 || o.diving) continue;
         if (Math.hypot(o.x - p.x, o.z - p.z) > tune.blastRadius) continue;
         pop(m, o, p.id, o.x - p.x, o.z - p.z, 2);
       }
+      damageBuildingsAt(m, p.x, p.z, tune.blastRadius + 1, 2);
+      damageTowersAt(m, p.x, p.z, tune.blastRadius + 1, p.team, 2);
       break;
+    }
   }
 }
 
@@ -1824,7 +3020,6 @@ function dropFlag(m: Match, p: Player): void {
   m.events.push({ kind: "drop", x: flag.x, y: flag.y, z: flag.z, player: p.id });
 }
 
-/** Rings of flag slots in a base: 8 around, 4 inside, then wider rings outward. */
 const SLOT_RINGS: Array<[radius: number, count: number]> = [
   [2.7, 8],
   [1.3, 4],
@@ -1834,13 +3029,11 @@ const SLOT_RINGS: Array<[radius: number, count: number]> = [
   [7.7, 24],
 ];
 
-/** Where flag number `slot` stands in a base, kept inside the pad. */
 export function baseSlot(b: Base, slot: number, padRadius = 4.2): [number, number] {
   let k = slot;
   for (const [r0, count] of SLOT_RINGS) {
     if (k < count) {
       const r = Math.min(r0, padRadius - 0.5);
-      // The north team's slots turn half a circle, so both bases mirror.
       const a = (k / count) * Math.PI * 2 + Math.PI / count + (b.team === 1 ? Math.PI : 0);
       return [b.x + Math.cos(a) * r, b.z + Math.sin(a) * r];
     }
@@ -1849,7 +3042,6 @@ export function baseSlot(b: Base, slot: number, padRadius = 4.2): [number, numbe
   return [b.x, b.z];
 }
 
-/** Where a home flag stands: one big flag a side takes the middle of the base, then the rings. */
 function homeSpot(b: Base, slot: number, padRadius: number, flagsPerTeam: number): [number, number] {
   if (flagsPerTeam !== 1) return baseSlot(b, slot, padRadius);
   return slot === 0 ? [b.x, b.z] : baseSlot(b, slot - 1, padRadius);
@@ -1881,13 +3073,17 @@ function stepFlags(m: Match): void {
       if (Math.hypot(c.x - base.x, c.z - base.z) < m.baseRadius) {
         c.carrying = -1;
         c.score += 25;
-        // In Hoard the flag pays out by sitting in the base instead.
         if (m.mode !== "hoard") m.scores[c.team] += 1;
-        // With one flag a side (Playful, and Capture now) it goes straight
-        // back to its owners' base, so both teams always have one to steal.
         const back = m.mode !== "hoard" && m.flagsPerTeam === 1;
         placeHome(m, flag, back ? m.bases[flag.owner] : base);
         m.events.push({ kind: "bank", x: base.x, y: surfaceHeight(base.x, base.z), z: base.z, player: c.id, team: c.team });
+        // Horde loss condition: if enemies steal and bank Team 0's flag, the Horde wins.
+        if (m.mode === "horde" && c.team === 1) {
+          m.over = true;
+          m.timeLeft = 0;
+          m.events.push({ kind: "end", winner: 1 });
+          return;
+        }
       }
       continue;
     }
@@ -1898,13 +3094,13 @@ function stepFlags(m: Match): void {
         continue;
       }
     }
-    for (const p of m.turn) {
-      if (p.stun > 0) continue;
+    const nearby = queryPlayers(m, flag.x, flag.z, tune.grabRadius + 1.5);
+    for (const p of nearby) {
+      if (p.out > 0 || p.stun > 0) continue;
       const dx = p.x - flag.x;
       const dz = p.z - flag.z;
       if (dx * dx + dz * dz >= tune.grabRadius * tune.grabRadius || Math.abs(p.y - flag.y) >= 2.5) continue;
       if (p.team === flag.team) {
-        // Owners can't pick up their own flag, but touching a dropped one saves it.
         if (flag.state !== "dropped") continue;
         p.score += 5;
         sendHome(m, flag, p.id);
@@ -2019,6 +3215,8 @@ function cpuInput(m: Match, p: Player): Input {
     if (fd < 4.5) {
       [dx, dz] = [-fx / fd, -fz / fd];
       throttle = 0.7 * sk.pace;
+      const ahead = wet(m, p.x + dx * 3, p.z + dz * 3);
+      if (wetBias(m, p) > 0 && wet(m, p.x, p.z) && !ahead) throttle = 0;
     } else if (fd < (wetBias(m, p) > 0 ? 15 : 11)) {
       const [ax, az] = lead(foe);
       const al = Math.hypot(ax - p.x, az - p.z) || 1;
@@ -2035,8 +3233,11 @@ function cpuInput(m: Match, p: Player): Input {
         throttle = Math.max(throttle, 0.45 * sk.pace);
       }
       const ahead = wet(m, p.x + dx * 3, p.z + dz * 3);
-      if (wetBias(m, p) > 0 ? wet(m, p.x, p.z) && !ahead : p.def.cls === "land" && !wet(m, p.x, p.z) && ahead) throttle = 0;
+      const fwdWet = m.world.liquid === "water" && (isWater(p.x + fwdX * 2.5, p.z + fwdZ * 2.5) || isWater(p.x + dx * 2.5, p.z + dz * 2.5));
+      if (wetBias(m, p) > 0 ? wet(m, p.x, p.z) && !ahead : p.def.cls === "land" && !isWater(p.x, p.z) && (ahead || fwdWet)) throttle = 0;
     }
+  } else if (m.mode === "deathmatch" && p.def.cls === "land" && m.world.liquid === "water" && !isWater(p.x, p.z) && (wet(m, p.x + dx * 3, p.z + dz * 3) || isWater(p.x + fwdX * 2.5, p.z + fwdZ * 2.5))) {
+    throttle = 0;
   }
 
   // Dodge: notice a shot coming (or not), then hop it or sidestep.
@@ -2048,9 +3249,17 @@ function cpuInput(m: Match, p: Player): Input {
       const low = shot.skidding || shot.y - surfaceHeight(shot.x, shot.z) < 1.4;
       if (low && p.onSurface && p.def.cls === "land") p.dodgeJump = 0.15;
       else {
-        // Step off the shot's line, to whichever side is already closer.
+        // Step off the shot's line, staying on own ground (swimmers in water, land animals dry).
         const v = Math.hypot(shot.vx, shot.vz) || 1;
-        const side = Math.sign((p.x - shot.x) * shot.vz - (p.z - shot.z) * shot.vx) || 1;
+        let side = Math.sign((p.x - shot.x) * shot.vz - (p.z - shot.z) * shot.vx) || 1;
+        const stepX = (shot.vz / v) * side * 3;
+        const stepZ = (-shot.vx / v) * side * 3;
+        if (
+          (wetBias(m, p) > 0 && wet(m, p.x, p.z) && !wet(m, p.x + stepX, p.z + stepZ)) ||
+          (p.def.cls === "land" && !wet(m, p.x, p.z) && wet(m, p.x + stepX, p.z + stepZ))
+        ) {
+          side = -side;
+        }
         p.dodgeX = (shot.vz / v) * side;
         p.dodgeZ = (-shot.vx / v) * side;
         p.dodgeT = 0.35;
@@ -2064,20 +3273,25 @@ function cpuInput(m: Match, p: Player): Input {
     const l = Math.hypot(dx, dz) || 1;
     dx /= l;
     dz /= l;
-    throttle = sk.pace;
+    const aheadWet = wet(m, p.x + dx * 3, p.z + dz * 3);
+    const badStep =
+      (wetBias(m, p) > 0 && wet(m, p.x, p.z) && !aheadWet) ||
+      (p.def.cls === "land" && !wet(m, p.x, p.z) && aheadWet);
+    throttle = badStep ? 0 : sk.pace;
   }
   if (p.dodgeJump > 0) {
     p.dodgeJump -= STEP;
     jump = true;
   }
-  // Stuck on a slope, a shore or a crowd: back out at an angle and hop.
+  // Stuck on a slope, a shore or a crowd: back out at an angle and hop (unless deliberately holding shoreline to shoot).
+  const holdingGround = p.foe >= 0 && throttle <= 0.05;
   if (p.unstickT > 0) {
     p.unstickT -= STEP;
     dx = p.unstickX;
     dz = p.unstickZ;
     throttle = sk.pace;
     jump = jump || (p.onSurface && p.unstickT > 0.6);
-  } else if (p.stun <= 0 && p.out <= 0 && Math.hypot(p.x - p.lastX, p.z - p.lastZ) < STEP) {
+  } else if (!holdingGround && p.stun <= 0 && p.out <= 0 && Math.hypot(p.x - p.lastX, p.z - p.lastZ) < STEP) {
     // Pushing and getting nowhere, or just standing about: either way, get moving.
     p.stuckT += STEP;
     if (p.stuckT > (throttle > 0.4 ? 1.2 : 2.5)) {
@@ -2085,7 +3299,10 @@ function cpuInput(m: Match, p: Player): Input {
       p.stuckT = 0;
       p.unstickT = 0.8;
       const turn = (m.rng() < 0.5 ? -1 : 1) * (1.6 + m.rng());
-      const a = Math.atan2(dx, dz) + turn;
+      let a = Math.atan2(dx, dz) + turn;
+      if (wetBias(m, p) > 0 && wet(m, p.x, p.z) && !wet(m, p.x + Math.sin(a) * 3, p.z + Math.cos(a) * 3)) {
+        a = Math.atan2(dx, dz) - turn;
+      }
       p.unstickX = Math.sin(a);
       p.unstickZ = Math.cos(a);
     }
@@ -2095,46 +3312,78 @@ function cpuInput(m: Match, p: Player): Input {
   // Lava Loop: steer round the lava rather than into it.
   if (m.world.liquid === "lava" && p.medium !== "air") [dx, dz] = avoidLava(p, dx, dz);
 
-  // Throw when a target lines up; better CPUs aim where it's going. Flyers spray confetti instead.
+  // Throw / primary attack & kit specials when targets line up. Flyers spray confetti instead.
   const flyer = flies(p.def);
   let throwPressed = false;
+  let special = false;
   const fire = flyer && cpuGun(m, p, sk);
-  if (!flyer && p.throwCd <= 0 && !p.diving) {
-    for (const o of m.players) {
-      if (o.team === p.team || o.stun > 0 || o.diving) continue;
-      const ox = o.x - p.x;
-      const oz = o.z - p.z;
-      const od = Math.hypot(ox, oz);
-      if (od > 16 || od < 1) continue;
-      let ax = o.x;
-      let az = o.z;
-      if (sk.leads) {
-        const t = od / tune.throwSpeed;
-        ax += (Math.sin(o.heading) * o.speed + o.kx) * t;
-        az += (Math.cos(o.heading) * o.speed + o.kz) * t;
+  if (!flyer && !p.diving) {
+    const attackRange = p.def.weapon === "bash" ? tune.bashRange + 0.5 : p.def.weapon === "shotgun" ? tune.shotgunFar - 2 : 16;
+    const nearby = queryPlayers(m, p.x, p.z, Math.max(attackRange, 16) + 2);
+    if (p.throwCd <= 0) {
+      for (const o of nearby) {
+        if (o.team === p.team || o.out > 0 || o.stun > 0 || o.diving) continue;
+        const ox = o.x - p.x;
+        const oz = o.z - p.z;
+        const od = Math.hypot(ox, oz);
+        if (od > attackRange || od < 0.6) continue;
+        let ax = o.x;
+        let az = o.z;
+        if (sk.leads && p.def.weapon !== "bash") {
+          const t = od / tune.throwSpeed;
+          ax += (Math.sin(o.heading) * o.speed + o.kx) * t;
+          az += (Math.cos(o.heading) * o.speed + o.kz) * t;
+        }
+        const off = Math.abs(wrapAngle(Math.atan2(ax - p.x, az - p.z) - p.heading));
+        if (off > (p.def.weapon === "bash" ? 0.65 : sk.aimTol)) continue;
+        const keen = (o.carrying >= 0 ? 2.4 : o.hp <= 1 ? 1.4 : 1) * (o.id === p.foe ? 1.5 : 1);
+        throwPressed = m.rng() < sk.throwRate * keen * Math.max(0.28, m.aggro);
+        break;
       }
-      const off = Math.abs(wrapAngle(Math.atan2(ax - p.x, az - p.z) - p.heading));
-      if (off > sk.aimTol) continue;
-      // Big crowds would turn into a wall of firecrackers, so each CPU throws less. The rival it has squared up to,
-      // it's keen on.
-      const keen = (o.carrying >= 0 ? 2 : o.hp === 1 ? 1.4 : 1) * (o.id === p.foe ? 1.5 : 1);
-      throwPressed = m.rng() < sk.throwRate * keen * m.aggro;
-      break;
+    }
+    // Kit specials: Mammoth Trunk Cannon & Lion Roar
+    if (p.specialCd <= 0 && p.def.ability) {
+      for (const o of nearby) {
+        if (o.team === p.team || o.out > 0 || o.stun > 0 || o.diving) continue;
+        const od = Math.hypot(o.x - p.x, o.z - p.z);
+        if (p.def.ability === "trunk" && od <= tune.trunkRange - 1) {
+          const off = Math.abs(wrapAngle(Math.atan2(o.x - p.x, o.z - p.z) - p.heading));
+          if (off < 0.5 && m.rng() < 0.25) {
+            special = true;
+            break;
+          }
+        } else if (p.def.ability === "roar" && od <= tune.roarStunRange - 1 && m.rng() < 0.22) {
+          special = true;
+          break;
+        }
+      }
     }
   }
   // Flyers fly themselves; for them Jump drops the bomb.
   if (flyer) jump = cpuBomb(m, p, sk);
   else if (!jump) {
-    // Hop small rises and channels now and then.
-    jump = p.onSurface ? groundHeight(p.x + fwdX * 3, p.z + fwdZ * 3) - p.y > 1.2 || m.rng() < 0.004 : p.vy > 0;
+    // Water animals chain timed hop-taps on land; others hop small rises.
+    if (p.def.cls === "water" && p.medium === "land" && p.onSurface && p.hopWindowT > 0 && throttle > 0.4) {
+      jump = m.rng() < 0.45 + sk.tactics * 0.35;
+    } else {
+      jump = p.onSurface ? groundHeight(p.x + fwdX * 3, p.z + fwdZ * 3) - p.y > 1.2 || m.rng() < 0.004 : p.vy > 0;
+    }
   }
-  // Swimmers duck under incoming firecrackers, or to sneak a flag home.
-  // Squared up to a rival from the water, a swimmer only ducks a shot actually coming at it, so it gets its own throws off.
-  const ducks = p.foe >= 0 && wet(m, p.x, p.z) ? !!incoming(m, p) : threatened(m, p);
-  const dive = !flyer && p.def.dive && ((ducks && m.rng() < sk.dodge + 0.2) || (p.carrying >= 0 && p.breath > 2.5));
-  const useItem = p.item !== null && (sk.itemSmart ? cpuWantsItem(m, p, d) : p.itemHeld > 2 + ((p.id % (m.players.length / 2)) % 5));
+  const ducks =
+    p.foe >= 0 && wet(m, p.x, p.z)
+      ? !!incoming(m, p) || threatened(m, p) || (p.hp < p.maxHp && p.breath > 2)
+      : threatened(m, p);
+  const dive = !flyer && p.def.dive && ((ducks && m.rng() < sk.dodge + 0.3) || (p.carrying >= 0 && p.breath > 2.5));
+  const useItem = p.item !== null && (sk.itemSmart ? cpuWantsItem(m, p, d) : p.itemHeld > 2 + ((p.id % Math.max(1, m.players.length / 2)) % 5));
   const plant = p.medic && cpuWantsPlant(m, p);
-  return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, useItem, plant, fire };
+  // Conquest bots occasionally deploy mini rocket towers near friendly flags.
+  const tower =
+    m.mode === "conquest" &&
+    canDeployTower(m, p) &&
+    m.towers.length < 24 &&
+    m.controlFlags.some((cf) => cf.owner === p.team && Math.hypot(cf.x - p.x, cf.z - p.z) < 22) &&
+    m.rng() < 0.006;
+  return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, useItem, plant, fire, special, tower };
 }
 
 /**
@@ -2228,7 +3477,7 @@ function avoidLava(p: Player, dx: number, dz: number): [number, number] {
 /** An enemy shot about to pass close by, if there is one. */
 function incoming(m: Match, p: Player): Firecracker | undefined {
   for (const f of m.fires) {
-    if (f.team === p.team) continue;
+    if (f.team === p.team || f.damage === 0) continue;
     const rx = p.x - f.x;
     const rz = p.z - f.z;
     if (rx * rx + rz * rz > 100) continue;
@@ -2286,7 +3535,7 @@ function countEnemies(m: Match, p: Player, r: number): number {
 }
 
 function threatened(m: Match, p: Player): boolean {
-  return m.fires.some((f) => f.team !== p.team && Math.hypot(f.x - p.x, f.z - p.z) < 7);
+  return m.fires.some((f) => f.team !== p.team && f.damage !== 0 && Math.hypot(f.x - p.x, f.z - p.z) < 7);
 }
 
 
@@ -2415,26 +3664,40 @@ function planTeam(m: Match, team: Team): void {
   const push = pushFor(m, team, sk);
   const slots: Slot[] = [];
 
-  // Thieves with our flags, closest to scoring first: cut them off.
-  const thieves = m.players.filter((o) => o.team === enemy && o.carrying >= 0 && m.flags[o.carrying].team === team);
+  // Conquest & large Horde teams use fast O(N) role distribution so 128v128 and 500-enemy Horde stay instant.
+  if (m.mode === "conquest" || m.mode === "horde") {
+    for (let i = 0; i < free.length; i++) {
+      const p = free[i];
+      if (m.mode === "horde") {
+        p.job = team === 0 ? (i % 3 === 0 ? "guard" : "support") : "raid";
+        p.jobTarget = team === 0 ? m.bases[0].id : -1;
+      } else {
+        p.job = i % 5 === 0 ? "guard" : "raid";
+        p.jobTarget = m.controlFlags.length ? i % m.controlFlags.length : -1;
+      }
+    }
+    return;
+  }
+
+  // Thieves with our flags, closest to scoring first: bots drop everything to chase them down!
+  const thieves = m.players.filter((o) => o.team === enemy && o.out <= 0 && o.carrying >= 0 && m.flags[o.carrying]?.team === team);
   const toHome = (o: Player) => {
     const b = nearestBase(m, enemy, o.x, o.z);
     return Math.hypot(b.x - o.x, b.z - o.z);
   };
   thieves.sort((a, b) => toHome(a) - toHome(b));
   for (const o of thieves) {
-    const urgent = toHome(o) < 45 * s && sk.tactics > 0.5;
-    const k = (n <= 3 ? 1 : n <= 5 ? 2 : urgent ? 3 + (sk.coord >= 2 ? 1 : 0) : 2) + (n > 4 ? plan.hunters : 0);
+    const urgent = toHome(o) < 50 * s;
+    const k = Math.max(1, (n <= 3 ? 1 : urgent ? 2 + (sk.coord >= 2 ? 1 : 0) : 2) + (n > 4 ? plan.hunters : 0));
     for (let i = 0; i < k; i++) slots.push({ job: "hunt", target: o.id, x: o.x, z: o.z });
-    // Guards lean towards the side thieves keep coming from.
     const home = m.bases[team];
     brain.threatX = brain.threatX * 0.97 + clamp(o.x - home.x, -20 * s, 20 * s) * 0.03;
   }
   // Our dropped flags: someone runs over and touches them home.
   for (const f of m.flags) if (f.state === "dropped" && f.team === team) slots.push({ job: "save", target: f.id, x: f.x, z: f.z });
-  // Our carriers get bodyguards.
-  const carriers = side.filter((p) => p.carrying >= 0);
-  const escorts = n <= 3 ? 0 : (n <= 6 ? 1 : 2) + plan.escorts;
+  // Our flag carriers get dedicated defenders/escorts.
+  const carriers = side.filter((p) => p.out <= 0 && p.carrying >= 0);
+  const escorts = (n <= 4 ? 1 : 2) + plan.escorts;
   for (const c of carriers) for (let i = 0; i < escorts; i++) slots.push({ job: "escort", target: c.id, x: c.x, z: c.z });
   // Guards, only for bases with a flag at home to guard.
   const held = m.bases.filter((b) => b.team === team && m.flags.some((f) => f.state === "home" && f.base === b.id));
@@ -2445,18 +3708,16 @@ function planTeam(m: Match, team: Team): void {
       slots.push({ job: "guard", target: b.id, x: b.x, z: b.z });
     }
   }
-  // Everyone else raids while there's a flag to take; past the plan's cap the rest hold the middle.
   const prize = m.flags.find((f) => f.team === enemy && f.state !== "carried");
   const rest = free.length - slots.length;
   if (prize) {
     const cap = Math.max(2, Math.ceil(n * plan.raid)) - (human ? 1 : 0);
     for (let i = 0; i < Math.min(rest, cap); i++) slots.push({ job: "raid", target: -1, x: prize.x, z: prize.z });
   } else if (carriers.length) {
-    for (let i = 0; i < Math.min(rest, 1 + plan.escorts); i++) slots.push({ job: "escort", target: carriers[0].id, x: carriers[0].x, z: carriers[0].z });
+    for (let i = 0; i < Math.min(rest, 2 + plan.escorts); i++) slots.push({ job: "escort", target: carriers[0].id, x: carriers[0].x, z: carriers[0].z });
   }
   while (slots.length < free.length) slots.push({ job: "support", target: -1, x: 0, z: 0 });
 
-  // Whether each slot's spot has water close by, for the swimmers (worked out once per slot, not per animal).
   const swimmers = free.some((p) => wetBias(m, p) > 0);
   const wetSlot = slots.map((slot) => swimmers && slot.job !== "support" && !!waterNear(m, slot.x, slot.z, 14 * s));
   const taken = new Set<Player>();
@@ -2734,7 +3995,8 @@ function elbowRoom(m: Match, p: Player): void {
   let az = 0;
   const air = flies(p.def);
   const r = air ? ELBOW_AIR : ELBOW;
-  for (const t of m.players) {
+  const pool = queryPlayers(m, p.x, p.z, r + 2);
+  for (const t of pool) {
     if (t === p || t.team !== p.team || t.out > 0 || flies(t.def) !== air) continue;
     const rx = p.x - t.x;
     const rz = p.z - t.z;
@@ -2885,7 +4147,48 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
   const plan = PLANS[brain.plan];
   // A new raid starts a new run.
   if (job !== "raid") p.runFor = "";
-  const enemies = m.players.filter((o) => o.team !== p.team && o.stun <= 0 && o.out <= 0);
+  const enemyPool = spatialMap ? queryPlayers(m, p.x, p.z, 55 * s) : m.players;
+  const enemies = enemyPool.filter((o) => o.team !== p.team && (m.mode === "deathmatch" ? o.stun < 2 : o.stun <= 0) && o.out <= 0);
+
+  // Conquest Control AI: capture/defend 3 control flags & bot medics revive downed teammates.
+  if (m.mode === "conquest") {
+    if (p.medic) {
+      let bestDown: Player | undefined;
+      let bestDownD = 42;
+      const allies = queryPlayers(m, p.x, p.z, 44);
+      for (const a of allies) {
+        if (a.team !== p.team || !a.downed || a.out <= 0 || a.id === p.id) continue;
+        const d = near(a);
+        if (d < bestDownD) {
+          bestDownD = d;
+          bestDown = a;
+        }
+      }
+      if (bestDown) add("revive", 99 - bestDownD * 0.4, bestDown.x, bestDown.z);
+    }
+    for (const cf of m.controlFlags) {
+      const owned = cf.owner === p.team;
+      const d = near(cf);
+      const baseScore = owned ? (p.job === "guard" && p.jobTarget === cf.id ? 72 : 42) : 84;
+      add(`cf_${cf.id}`, baseScore - d / (14 * s), cf.x + Math.sin(p.weave) * 4, cf.z + Math.cos(p.weave) * 4);
+    }
+    const prey = nearest(p, enemies, 26);
+    if (prey) add("fight", 78 - near(prey) * 0.7, ...fightAt(prey), prey.id);
+  }
+
+  // Horde Mode AI: Team 0 defends the flag & intercepts waves; Team 1 assaults Team 0's flag.
+  if (m.mode === "horde") {
+    const flag = m.flags[0];
+    if (p.team === 0) {
+      const prey = nearest(p, enemies, 48 * s);
+      if (prey) add("fight", 82 - far(prey) * 2, ...fightAt(prey), prey.id);
+      if (flag) add("guard", 70, flag.x + Math.sin(m.time + p.weave) * 7, flag.z + Math.cos(m.time + p.weave) * 7);
+    } else if (flag) {
+      if (flag.state !== "carried") add("steal", 90 - far(flag), flag.x, flag.z);
+      const prey = nearest(p, enemies, 22);
+      if (prey) add("fight", 76 - near(prey) * 0.5, ...fightAt(prey), prey.id);
+    }
+  }
 
   // The steal target: the nearest prize, or with tactics the one fewest guard.
   let stealBest: Flag | undefined;
@@ -2893,7 +4196,6 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
   for (const f of m.flags) {
     if (f.team === p.team || f.state !== "home") continue;
     const guards = sk.tactics > 0.5 ? countNear(m, enemyTeam, f.x, f.z, 15 * s) * 12 * s : 0;
-    // Hoard: hit the base holding the most, it pays them the most.
     const pile = m.mode === "hoard" ? m.flags.filter((g) => g.base === f.base && g.state === "home").length * 3 * s : 0;
     const cost = near(f) + guards - pile;
     if (cost < stealCost) {
@@ -2905,18 +4207,18 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
   // The job first.
   if (job === "hunt") {
     const o = m.players[p.jobTarget];
-    if (o && o.team !== p.team && o.carrying >= 0) {
+    if (o && o.team !== p.team && o.out <= 0 && o.carrying >= 0) {
       const [x, z] = intercept(m, p, o, sk);
-      add("hunt", 84, x, z);
+      add("hunt", 96, x, z, o.id);
     }
   } else if (job === "save") {
     const f = m.flags[p.jobTarget];
-    if (f && f.team === p.team && f.state === "dropped") add("save", 86, f.x, f.z);
+    if (f && f.team === p.team && f.state === "dropped") add("save", 88, f.x, f.z);
   } else if (job === "escort") {
     const c = m.players[p.jobTarget];
-    if (c && c.team === p.team && c.carrying >= 0) {
+    if (c && c.team === p.team && c.out <= 0 && c.carrying >= 0) {
       const [x, z] = escortSpot(m, p, c);
-      add("escort", 74, x, z);
+      add("escort", 90, x, z);
     }
   } else if (job === "guard") {
     const b = m.bases[p.jobTarget] ?? m.bases[p.team];
@@ -2926,7 +4228,6 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
     if (stealBest) {
       const waiting = brain.wave === "gather" && !p.decoy && (plan.wave > 0 || plan.decoy > 0) && sk.coord >= 1 && near(stealBest) > 35 * s;
       if (waiting) {
-        // Hold in the middle for the wave (or the decoys), milling about rather than standing.
         const a = m.time * 0.9 + p.weave;
         add("stage", 76, brain.stageX + Math.sin(a) * 4 * s, brain.stageZ + Math.cos(a) * 4 * s);
         p.runFor = "";
@@ -2934,7 +4235,6 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
         const [x, z] = along(m, p, "raid", ...raidSpot(p, stealBest), sk);
         add("steal", 76 * (1 + 0.2 * push(m, p, sk)), x, z);
       }
-      // Flyers with a bomb loaded clear the guards off a flag from above before anyone grabs it; bombers most keenly.
       if (flies(p.def) && p.bombCd <= 0) {
         const guard = nearest(p, enemies.filter((o) => Math.hypot(o.x - stealBest!.x, o.z - stealBest!.z) < 10 * s), Infinity);
         if (guard && near(stealBest) < 40 * s) add("bomb", p.def.style === "bomber" ? 80 : 74, guard.x, guard.z);
@@ -2942,15 +4242,11 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
     }
   }
   if (job === "support" || opts.length === 0) {
-    // A swimmer holds the water: by the crossings, or in Team Deathmatch (no crossings to hold) the water nearest the fighting.
     const brawl = m.mode === "deathmatch" ? nearest(p, enemies, Infinity) : undefined;
     const swim = wetBias(m, p) > 0 && ((brawl && waterNear(m, brawl.x, brawl.z, 35 * s)) || channelSpot(m, p));
     const [x, z] = swim || sweepSpot(m, p);
     add("support", 56, x, z);
   }
-  // Team Deathmatch has no flags: go and find a rival, shared out so the whole team doesn't chase the same animal. Each
-  // CPU fights over its own stretch of the front (round its spot in the middle) or whoever comes at it, so the teams
-  // meet in several fights across the island instead of one big pile. Nobody near: push up on the nearest anyway.
   if (m.mode === "deathmatch") {
     const [hx, hz] = sweepSpot(m, p);
     const patch = 30 * s;
@@ -2960,7 +4256,7 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
     if (sk.tactics > 0.3) {
       const weak = nearest(
         p,
-        enemies.filter((o) => o.hp === 1),
+        enemies.filter((o) => o.hp <= 1),
         35 * s,
       );
       if (weak && weak !== prey && shared(weak, 2)) add("finish", 74 - 2 * far(weak), ...fightAt(weak), weak.id);
@@ -2971,16 +4267,25 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
   for (const f of m.flags) {
     if (f.state !== "dropped") continue;
     if (f.team === p.team) {
-      if (near(f) < 18 * s && shared(f, 2)) add("save", 88 - 6 * far(f), f.x, f.z);
+      if (near(f) < 22 * s && shared(f, 2)) add("save", 90 - 5 * far(f), f.x, f.z);
     } else if (job === "raid" || near(f) < 25 * s) add("prize", 95 - 5 * far(f), f.x, f.z);
   }
-  // A thief running past: anyone close gives chase.
-  for (const o of enemies) {
-    if (o.carrying < 0 || m.flags[o.carrying].team !== p.team || near(o) > 16 * s || !shared(o, 2)) continue;
+  // v0.5 AI Priority: Nearby bots drop everything to chase down an enemy flag carrier.
+  for (const o of m.players) {
+    if (o.team === p.team || o.out > 0 || o.carrying < 0 || m.flags[o.carrying]?.team !== p.team) continue;
+    const chaseR = (20 + sk.coord * 5) * s;
+    if (near(o) > chaseR || !shared(o, Math.max(2, sk.coord + 1))) continue;
     const [lx, lz] = lead(o);
-    add("chase", (job === "guard" ? 94 : 86) - 5 * far(o), lx, lz);
+    add("chase", 95 - 3.5 * far(o), lx, lz, o.id);
   }
-  // Anyone else close by: guards see off raiders, bodyguards stop chasers, the middle fights for ground.
+  // v0.5 AI Priority: Nearby teammate carrying a flag gets defended.
+  for (const ally of m.players) {
+    if (ally.team !== p.team || ally === p || ally.out > 0 || ally.carrying < 0) continue;
+    if (near(ally) < (16 + sk.coord * 3) * s && shared(ally, Math.max(1, sk.coord))) {
+      const [ex, ez] = escortSpot(m, p, ally);
+      add("escort", 85 - 2.5 * far(ally), ex, ez);
+    }
+  }
   const carrier = job === "escort" ? m.players[p.jobTarget] : undefined;
   const post = job === "guard" ? (m.bases[p.jobTarget] ?? m.bases[p.team]) : undefined;
   for (const o of enemies) {
@@ -2988,20 +4293,16 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
     const d = near(o);
     let score = -Infinity;
     if (post && Math.hypot(o.x - post.x, o.z - post.z) < 30 * s) score = 76 - 2 * far(o);
-    else if (carrier && carrier.carrying >= 0 && Math.hypot(o.x - carrier.x, o.z - carrier.z) < 14) score = 80 - d;
+    else if (carrier && carrier.carrying >= 0 && Math.hypot(o.x - carrier.x, o.z - carrier.z) < 18) score = 92 - d;
     else if (d < 22) {
-      // Pushy plans pick more fights in the middle; decoys pick them at the enemy's door. Good CPUs take on
-      // anyone in reach, not just whoever is nearest, so the middle is a real fight.
       const loud = p.decoy && stealBest && near(stealBest) < 30 * s ? 34 : 0;
       const reach = sk.tactics > 0.3 ? 0.3 : 1.2;
-      score = (job === "support" ? 62 + 12 * (plan.press - 0.5) : job === "raid" ? 40 + loud : 34) + (o.hp === 1 ? 10 : 0) - d * reach;
+      score = (job === "support" ? 62 + 12 * (plan.press - 0.5) : job === "raid" ? 40 + loud : 34) + (o.hp <= 1 ? 10 : 0) - d * reach;
     }
     if (score === -Infinity || !shared(o, 2)) continue;
-    // Flyers leave a rival the ground is already on and pick their own.
     if (flyer && countNear(m, p.team, o.x, o.z, 6) >= 2) score -= 8;
     add("fight", score, ...fightAt(o), o.id);
   }
-  // Anyone close to the enemy flag may as well take it.
   if (stealBest && job !== "raid" && job !== "hunt" && near(stealBest) < 15 * s) add("steal", 70 - 2 * far(stealBest), stealBest.x, stealBest.z);
 
   // Back off at one hit left and let it heal, near friends or a station.
@@ -3151,10 +4452,10 @@ function preferOwnGround(m: Match, p: Player, opts: Option[]): void {
       if (w && (!foe || Math.hypot(w[0] - foe.x, w[1] - foe.z) < 15)) {
         o.x = w[0];
         o.z = w[1];
-        o.score += 3 * wb;
-      } else o.score -= 14 * wb;
-    } else if (wb > 0) o.score += 3 * wb;
-    else if (inWater) o.score -= 10;
+        o.score += 5 * wb;
+      } else o.score -= 16 * wb;
+    } else if (wb > 0) o.score += 5 * wb;
+    else if (inWater) o.score -= 12;
   }
 }
 

@@ -1,9 +1,8 @@
 /**
- * Animal stats, in the original's unlock order plus our Turbo Wolf. Each
- * class rules its own ground: land animals are fast on land, water animals
- * fast in water (and can dive), flyers fly on their own, low over land
- * and sea alike, and carry a bomb and a confetti gun instead of firecrackers.
- * Speeds are meters per second.
+ * Animal stats and kits for Flag Pop v0.5. Each class rules its own ground:
+ * land animals are fast on land, water animals are fast in water (and at least
+ * 2x slower on land, where timed jump-taps chain into hop-boosts), and flyers
+ * cruise low over land and sea alike. Speeds are meters per second.
  */
 export type AnimalClass = "land" | "water" | "air";
 
@@ -23,6 +22,12 @@ export const STYLE_NAMES: Record<Style, string> = {
   allrounder: "All rounder",
 };
 
+/** Signature primary weapon kit (defaults to classic firecracker if omitted). */
+export type PrimaryWeapon = "firecracker" | "bash" | "shotgun" | "smg";
+
+/** Signature secondary ability on Special button (Q / F / HUD button). */
+export type KitAbility = "trunk" | "roar";
+
 export interface AnimalDef {
   id: string;
   name: string;
@@ -35,7 +40,7 @@ export interface AnimalDef {
   jumpSpeed: number;
   /** Seconds of hold-to-float after a jump. */
   floatTime: number;
-  /** Firecracker multipliers: launch speed, arc lift and cooldown. */
+  /** Firecracker / weapon multipliers: launch speed, arc lift and cooldown. */
   shotSpeed: number;
   shotLift: number;
   shotCooldown: number;
@@ -51,6 +56,10 @@ export interface AnimalDef {
   iceGrip?: number;
   /** A flyer's special on Jump: the bomb, or the Glide Fish's homing missiles. */
   special?: "missiles";
+  /** Signature primary weapon kit (v0.5). */
+  weapon?: PrimaryWeapon;
+  /** Signature active ability (v0.5). */
+  ability?: KitAbility;
 }
 
 const BASE = {
@@ -70,41 +79,51 @@ function animal(def: Pick<AnimalDef, "id" | "name" | "cls" | "landSpeed" | "wate
 }
 
 export const ANIMALS: Record<string, AnimalDef> = {
-  lion: animal({ id: "lion", style: "allrounder", name: "Rally Lion", cls: "land", landSpeed: 15, waterSpeed: 5, perk: "All rounder, quick on land" }),
+  lion: animal({
+    id: "lion",
+    style: "allrounder",
+    name: "Rally Lion",
+    cls: "land",
+    landSpeed: 15,
+    waterSpeed: 5,
+    weapon: "shotgun",
+    ability: "roar",
+    perk: "Confetti shotgun (1.5 close) & team-buffing stun roar",
+  }),
   penguin: animal({
     id: "penguin",
     style: "raider",
     name: "Surf Penguin",
     cls: "water",
-    landSpeed: 6.5,
-    waterSpeed: 16,
+    landSpeed: 6.2,
+    waterSpeed: 16.5,
     airSpeed: 9,
     turnRate: 3.8,
     jumpSpeed: 9.5,
     dive: true,
     iceGrip: 7,
-    perk: "Swift swimmer, dives, grips on ice",
+    perk: "Swift swimmer, ice grip, chains timed land hops",
   }),
   croc: animal({
     id: "croc",
     style: "guardian",
     name: "Ski Croc",
     cls: "water",
-    landSpeed: 8,
-    waterSpeed: 14.5,
+    landSpeed: 6.5,
+    waterSpeed: 15,
     airSpeed: 8.5,
     turnRate: 3.2,
     jumpSpeed: 8.5,
     dive: true,
     toughness: 0.75,
-    perk: "Dives, tough hide, better on land",
+    perk: "Tough swimmer, dives, timed hop bursts on land",
   }),
   bird: animal({
     id: "bird",
     style: "hunter",
     name: "Moto Bird",
     cls: "land",
-    landSpeed: 14,
+    landSpeed: 14.5,
     waterSpeed: 5.5,
     airSpeed: 11,
     turnRate: 4.2,
@@ -130,14 +149,16 @@ export const ANIMALS: Record<string, AnimalDef> = {
     style: "guardian",
     name: "Skate Mammoth",
     cls: "land",
-    landSpeed: 13,
+    landSpeed: 13.5,
     waterSpeed: 5,
     airSpeed: 9,
     turnRate: 2.9,
     jumpSpeed: 8,
-    toughness: 0.5,
+    toughness: 0.45,
     iceGrip: 4,
-    perk: "Heavy, shrugs off pops fast",
+    weapon: "bash",
+    ability: "trunk",
+    perk: "Full tank: 2-heart forward bash & stunning trunk cannon",
   }),
   wolf: animal({
     id: "wolf",
@@ -149,11 +170,11 @@ export const ANIMALS: Record<string, AnimalDef> = {
     turnRate: 3.0,
     jumpSpeed: 8.5,
     floatTime: 0.45,
-    // A launcher on the hood: flatter, faster shots, fired more often.
     shotSpeed: 1.35,
     shotLift: 0.35,
     shotCooldown: 0.55,
-    perk: "Fastest car, rapid long shots",
+    weapon: "smg",
+    perk: "Fastest car with rapid-burst confetti SMG",
   }),
   shark: animal({
     id: "shark",
@@ -167,20 +188,20 @@ export const ANIMALS: Record<string, AnimalDef> = {
     jumpSpeed: 9,
     dive: true,
     toughness: 0.85,
-    perk: "Fastest in the water, slow on land",
+    perk: "Fastest in water; hop-chain to cross land",
   }),
   goldfish: animal({
     id: "goldfish",
     style: "allrounder",
     name: "Bowl Goldfish",
     cls: "water",
-    landSpeed: 12,
-    waterSpeed: 12.5,
+    landSpeed: 6.8,
+    waterSpeed: 14,
     airSpeed: 9,
     turnRate: 4.6,
-    jumpSpeed: 9.5,
+    jumpSpeed: 9.8,
     floatTime: 0.7,
-    perk: "Rolls in a bowl: as good on land as in water",
+    perk: "Agile bowl swimmer; timed double-hops boost on land",
   }),
   panther: animal({
     id: "panther",
@@ -226,14 +247,14 @@ export const ANIMALS: Record<string, AnimalDef> = {
     style: "hunter",
     name: "Pogo Frog",
     cls: "water",
-    landSpeed: 11.5,
-    waterSpeed: 13,
+    landSpeed: 7.0,
+    waterSpeed: 14.5,
     airSpeed: 10,
     turnRate: 3.6,
     jumpSpeed: 14,
     floatTime: 0.9,
     dive: true,
-    perk: "Giant pogo jumps, dives in water",
+    perk: "Giant pogo jumps, dives, huge timed hop boosts",
   }),
 };
 

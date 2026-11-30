@@ -25,6 +25,10 @@ const GROUND: Record<WorldId, { land: number; water: number; air: number }> = {
   reef: { land: 0.7, water: 1.3, air: 0.85 },
   // Open sea: nothing to stand on but the sand bars.
   lagoon: { land: 0, water: 1.3, air: 1.1 },
+  // Conquest Control battlegrounds: everyone can play!
+  timberlands: { land: 1.1, water: 0.7, air: 0.85 },
+  snowpeak: { land: 1.05, water: 0.75, air: 0.85 },
+  harbor: { land: 0.95, water: 1.15, air: 0.95 },
 };
 
 /** Fastest land speed among the land animals; a swimmer on land is measured against it. */

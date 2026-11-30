@@ -1,8 +1,8 @@
 import { defineConfig } from "vite";
 
-// FLAG CATCH dev server. Port 5181 so it never collides with Super Star Party (5177).
+// FLAG POP dev server.
 export default defineConfig({
   base: "./",
-  server: { host: true, port: 5181, strictPort: true },
-  preview: { host: true, port: 5181, strictPort: true },
+  server: { host: true, port: 3000 },
+  preview: { host: true, port: 3000 },
 });

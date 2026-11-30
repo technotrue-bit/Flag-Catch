@@ -4,14 +4,28 @@
  */
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { RAMP, buildBase, buildBorderPost, buildStation, sharedShape, treeParts } from "./models";
+import {
+  type DestructibleBuildingRig,
+  RAMP,
+  buildBase,
+  buildBorderPost,
+  buildBuilding,
+  buildCaveArch,
+  buildFairgrounds,
+  buildHolidayProp,
+  buildStation,
+  sharedShape,
+  treeParts,
+} from "./models";
 import { TEAMS } from "./palette";
 import { mulberry32 } from "./rng";
 import type { Match } from "./sim";
 import type { WorldDef, WorldPalette } from "./worlds";
-import { BRIDGES, WATER_Y, WORLD_HALF_X, WORLD_HALF_Z, ZONE_EDGE, groundHeight, landOf, mapScale, onBridge } from "./terrain";
+import { BRIDGES, WATER_Y, WORLD_HALF_X, WORLD_HALF_Z, ZONE_EDGE, groundHeight, landOf, mapScale, onBridge, roadStrength, worldCaveSpots } from "./terrain";
 import { type Scenery, sceneryFor } from "./look";
 import { overHorizon } from "./globe";
+import type { HolidayTheme } from "./holiday";
+import type { WeatherState } from "./weather";
 
 export interface World {
   /**
@@ -29,9 +43,23 @@ export interface World {
 /** Where the sun shines from. */
 const SUN_DIR = new THREE.Vector3(-40, 80, 30).normalize();
 
-export function buildWorld(scene: THREE.Scene, match: Match, look: Scenery = sceneryFor("normal"), renderer?: THREE.WebGLRenderer): World {
+export function buildWorld(
+  scene: THREE.Scene,
+  match: Match,
+  look: Scenery = sceneryFor("normal"),
+  renderer?: THREE.WebGLRenderer,
+  holiday: HolidayTheme = "none",
+): World {
   const def = match.world;
-  const P = def.palette;
+  const rainy = match.weather.rain > 0 && def.liquid !== "lava";
+  const P: WorldPalette = rainy && !def.storm && !def.visualStorm
+    ? {
+        ...def.palette,
+        skyTop: mixHex(def.palette.skyTop, "#4c5c78", 0.42),
+        skyHorizon: mixHex(def.palette.skyHorizon, "#8d9bb3", 0.45),
+        fog: mixHex(def.palette.fog, "#7d8ca6", 0.42),
+      }
+    : def.palette;
   const group = new THREE.Group();
   scene.add(group);
   scene.background = skyTexture(P);
@@ -42,7 +70,7 @@ export function buildWorld(scene: THREE.Scene, match: Match, look: Scenery = sce
   // With shadows on, the sun takes a bigger share so the shade reads.
   const hemi = new THREE.HemisphereLight(P.hemiSky, P.hemiGround, look.shadows ? 1.45 : 1.85);
   group.add(hemi);
-  const sun = new THREE.DirectionalLight(P.sun, look.shadows ? 2.5 : 1.9);
+  const sun = new THREE.DirectionalLight(P.sun, (look.shadows ? 2.5 : 1.9) * (rainy ? 0.82 : 1));
   sun.position.copy(SUN_DIR).multiplyScalar(100);
   group.add(sun);
   group.add(sun.target);
@@ -62,7 +90,7 @@ export function buildWorld(scene: THREE.Scene, match: Match, look: Scenery = sce
   back.position.set(40, 30, -60);
   group.add(back);
 
-  const ground = buildGround(P, look);
+  const ground = buildGround(P, def, look);
   ground.receiveShadow = look.shadows;
   group.add(ground);
 
@@ -92,23 +120,67 @@ export function buildWorld(scene: THREE.Scene, match: Match, look: Scenery = sce
   water.receiveShadow = look.shadows && !lava;
   group.add(water);
 
+  // Conquest caves & destructible buildings (placed before trees so trees clear them).
+  const caveSpots = def.caves ? worldCaveSpots() : [];
+  for (const cv of caveSpots) {
+    const arch = buildCaveArch(cv.span, cv.height, P.rock);
+    arch.position.set(cv.x, Math.max(groundHeight(cv.x, cv.z), WATER_Y) - 0.35, cv.z);
+    arch.rotation.y = cv.rot;
+    shade(arch, look);
+    group.add(arch);
+  }
+
+  const buildingRigs: DestructibleBuildingRig[] = [];
+  const keepList: THREE.Object3D[] = [];
+  for (const b of match.buildings) {
+    const rig = buildBuilding(def.buildingTheme ?? "cabin", b.w, b.d, b.h);
+    rig.root.position.set(b.x, Math.max(groundHeight(b.x, b.z), WATER_Y) - 0.15, b.z);
+    rig.root.rotation.y = b.rot;
+    rig.setState(b.state);
+    shade(rig.root, look);
+    group.add(rig.root);
+    buildingRigs.push(rig);
+    keepList.push(rig.root);
+  }
+
+  // Distant fairgrounds on the far horizon of Autumn Timberlands.
+  let fairWheel: THREE.Group | null = null;
+  if (def.fairgrounds) {
+    const fair = buildFairgrounds();
+    const fx = WORLD_HALF_X * 0.45;
+    const fz = -(WORLD_HALF_Z + 44);
+    fair.root.position.set(fx, Math.max(groundHeight(fx * 0.7, -WORLD_HALF_Z * 0.85), 5) + 4, fz);
+    fair.root.rotation.y = -0.35;
+    group.add(fair.root);
+    keepList.push(fair.root);
+    fairWheel = fair.wheel;
+  }
+
   // Trees grow with the island, drawn as one instanced batch per part.
   const rng = mulberry32(7);
   const s = mapScale();
-  const want = Math.min(Math.round(700 * look.density), Math.round(90 * def.trees * look.density * ((WORLD_HALF_X * WORLD_HALF_Z) / (60 * 137))));
+  const want = Math.min(Math.round(760 * look.density), Math.round(90 * def.trees * look.density * ((WORLD_HALF_X * WORLD_HALF_Z) / (60 * 137))));
   const spots: THREE.Matrix4[] = [];
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
+  const clearOfStructures = (x: number, z: number, pad = 0) => {
+    if (match.bases.some((b) => Math.hypot(b.x - x, b.z - z) < match.baseRadius + 6 + pad)) return false;
+    if (match.stations.some((st) => Math.hypot(st.x - x, st.z - z) < 6 + pad)) return false;
+    if (match.controlFlags.some((cf) => Math.hypot(cf.x - x, cf.z - z) < 10 + pad)) return false;
+    if (match.buildings.some((b) => Math.hypot(b.x - x, b.z - z) < Math.max(b.w, b.d) * 0.72 + 4 + pad)) return false;
+    if (caveSpots.some((cv) => Math.hypot(cv.x - x, cv.z - z) < cv.span * 0.75 + 4 + pad)) return false;
+    if (def.road && roadStrength(x, z) > 0.35) return false;
+    return true;
+  };
   for (let i = 0; i < want * 14 && spots.length < want; i++) {
     const x = (rng() - 0.5) * 2 * WORLD_HALF_X;
     const z = (rng() - 0.5) * 2 * WORLD_HALF_Z;
     const h = groundHeight(x, z);
     if (h < 1.2 || onBridge(x, z)) continue;
-    if (match.bases.some((b) => Math.hypot(b.x - x, b.z - z) < match.baseRadius + 6)) continue;
-    if (match.stations.some((st) => Math.hypot(st.x - x, st.z - z) < 6)) continue;
+    if (!clearOfStructures(x, z)) continue;
     // Keep the bridge mouths open.
     if (Math.abs(Math.abs(z) - ZONE_EDGE) < 16 * s && BRIDGES.some((bx) => Math.abs(x - bx) < 7)) continue;
-    const scale = 0.7 + rng() * 0.6;
+    const scale = (def.tree === "autumn" ? 0.85 : 0.7) + rng() * 0.65;
     q.setFromAxisAngle(up, rng() * Math.PI * 2);
     spots.push(new THREE.Matrix4().compose(new THREE.Vector3(x, h - 0.2, z), q, new THREE.Vector3(scale, scale, scale)));
   }
@@ -117,12 +189,73 @@ export function buildWorld(scene: THREE.Scene, match: Match, look: Scenery = sce
   const faders: Array<{ at: THREE.Vector3; mat: THREE.MeshToonMaterial; mesh: THREE.Mesh }> = [];
   group.add(buildFlowersAndRocks(match, rng, def, look));
   group.add(buildProps(match, rng, def, look));
-  const clouds = buildClouds(rng, def);
+  const clouds = buildClouds(rng, def, match.weather);
   group.add(clouds.mesh);
-  const weather = buildWeather(def, look);
+  const weather = buildWeather(def, match.weather, look);
   if (weather) group.add(weather.points);
-  const grass = look.grass && GRASSY.has(def.id) ? buildGrass(match, rng, P) : null;
+  const leaves = look.grass ? buildFallingLeaves(def, match.weather, look) : null;
+  if (leaves) {
+    group.add(leaves.mesh);
+    owned.push(leaves);
+  }
+  const grass = look.grass && GRASSY.has(def.id) ? buildGrass(match, rng, P, def) : null;
   if (grass) group.add(grass.group);
+
+  // Holiday decorations: festive tree ornaments/lights and tasteful land props.
+  if (holiday !== "none") {
+    const ornamentGeo = new THREE.SphereGeometry(0.18, 6, 5);
+    const ornamentMat = new THREE.MeshBasicMaterial({ color: "#ffffff" });
+    const palette = holiday === "christmas" ? ["#ff4d6d", "#ffd166", "#38bdf8", "#5ef27b", "#ffffff"] : ["#ff8c24", "#b35cff", "#ffd166"];
+    const ornamentMats: THREE.Matrix4[] = [];
+    const ornamentColors: string[] = [];
+    const hRng = mulberry32(99);
+    const maxOrnaments = Math.min(480, spots.length * 3);
+    for (let i = 0; i < spots.length && ornamentMats.length < maxOrnaments; i++) {
+      const mtx = spots[i];
+      const tx = mtx.elements[12];
+      const ty = mtx.elements[13];
+      const tz = mtx.elements[14];
+      const sc = Math.hypot(mtx.elements[0], mtx.elements[1], mtx.elements[2]) || 1;
+      const count = def.tree === "autumn" || def.tree === "pine" ? 3 : 2;
+      for (let k = 0; k < count && ornamentMats.length < maxOrnaments; k++) {
+        const a = hRng() * Math.PI * 2;
+        const r = (0.75 + hRng() * 0.6) * sc;
+        const oy = ty + (2.2 + hRng() * 1.9) * sc;
+        ornamentMats.push(new THREE.Matrix4().makeTranslation(tx + Math.cos(a) * r, oy, tz + Math.sin(a) * r));
+        ornamentColors.push(palette[Math.floor(hRng() * palette.length)]);
+      }
+    }
+    if (ornamentMats.length > 0) {
+      const inst = new THREE.InstancedMesh(ornamentGeo, ornamentMat, ornamentMats.length);
+      const col = new THREE.Color();
+      ornamentMats.forEach((m, i) => {
+        inst.setMatrixAt(i, m);
+        inst.setColorAt(i, col.set(ornamentColors[i]));
+      });
+      inst.computeBoundingSphere();
+      group.add(inst);
+      owned.push(ornamentGeo, ornamentMat);
+    } else {
+      ornamentGeo.dispose();
+      ornamentMat.dispose();
+    }
+    // A handful of tasteful ground props near bases and paths.
+    const propCount = Math.min(18, Math.max(8, Math.round(10 * mapScale())));
+    let placed = 0;
+    for (let i = 0; i < propCount * 16 && placed < propCount; i++) {
+      const x = (hRng() - 0.5) * 2 * (WORLD_HALF_X * 0.88);
+      const z = (hRng() - 0.5) * 2 * (WORLD_HALF_Z * 0.88);
+      const h = groundHeight(x, z);
+      if (h < 1.1 || onBridge(x, z) || !clearOfStructures(x, z, -2)) continue;
+      const prop = buildHolidayProp(holiday, placed);
+      prop.position.set(x, h - 0.05, z);
+      prop.rotation.y = hRng() * Math.PI * 2;
+      shade(prop, look);
+      group.add(prop);
+      placed++;
+    }
+  }
+
   // The forest is cut into square patches, so the camera (and the sun's
   // shadow box) only draws the patches it can see. Each tree part is drawn
   // twice from the same placements: solid, and as a see-through ghost for
@@ -139,13 +272,17 @@ export function buildWorld(scene: THREE.Scene, match: Match, look: Scenery = sce
   /** Each patch's solid trees, with where it is and how high its tallest tree reaches. */
   const solids: Array<{ meshes: THREE.InstancedMesh[]; x: number; z: number; top: number }> = [];
   const parts = treeParts(def.tree, P.trunk, P.leaf, P.leafLight);
-  const mats = parts.map((part) => [seeThrough(part.mat, false), seeThrough(part.mat, true)]);
+  const mats = parts.map((part, idx) => {
+    const isCanopy = idx > 0 && look.grass;
+    return [seeThrough(part.mat, false, isCanopy), seeThrough(part.mat, true, isCanopy)];
+  });
   owned.push(...mats.flat());
   for (const [key, list] of patches) {
     const [px, pz] = key.split(",").map(Number);
     const solid = { meshes: [] as THREE.InstancedMesh[], x: (px + 0.5) * TREE_PATCH, z: (pz + 0.5) * TREE_PATCH, top: 0 };
-    // A tree is about 4.5 m tall at its own size (elements 13 and 5: its height and its scale).
-    for (const mtx of list) solid.top = Math.max(solid.top, mtx.elements[13] + 5 * mtx.elements[5]);
+    // A tree is about 4.5-7 m tall at its own size (elements 13 and 5: its height and its scale).
+    const hMult = def.tree === "autumn" ? 8 : 5;
+    for (const mtx of list) solid.top = Math.max(solid.top, mtx.elements[13] + hMult * mtx.elements[5]);
     solids.push(solid);
     parts.forEach((part, k) => {
       for (const ghost of [false, true]) {
@@ -216,7 +353,7 @@ export function buildWorld(scene: THREE.Scene, match: Match, look: Scenery = sce
   // Border posts, base pads and station pads never move: they're merged into
   // one shape per material, a handful of draws for the whole island in
   // place of one for every little piece (well over a hundred on the big maps).
-  batchStill(group, new Set<THREE.Object3D>([...faders.map((f) => f.mesh), ...stations.map((v) => v.box)]), look);
+  batchStill(group, new Set<THREE.Object3D>([...faders.map((f) => f.mesh), ...stations.map((v) => v.box), ...keepList]), look);
 
   const waterMat = water.material as THREE.MeshToonMaterial | THREE.MeshStandardMaterial;
   const shallow = new THREE.Color(P.waterShallow);
@@ -231,10 +368,18 @@ export function buildWorld(scene: THREE.Scene, match: Match, look: Scenery = sce
     update(t: number, m: Match, cam?: THREE.Vector3, focus?: THREE.Vector3) {
       const dt = Math.min(0.1, Math.max(0, t - lastT));
       lastT = t;
+      FOLIAGE.uTime.value = t;
+      FOLIAGE.uWind.value = 0.7 + m.weather.windVisual * 1.1;
       water.position.y = WATER_Y + Math.sin(t * 0.9) * 0.05;
       clouds.update(t);
       if (weather && cam) weather.update(dt, cam);
-      if (grass) grass.update(t, cam);
+      if (leaves && cam) leaves.update(dt, t, cam);
+      if (grass) grass.update(t, m, cam);
+      if (fairWheel) fairWheel.rotation.z += dt * 0.28;
+      for (let i = 0; i < buildingRigs.length; i++) {
+        const b = m.buildings[i];
+        if (b) buildingRigs[i].setState(b.state);
+      }
       rich?.update(t);
       if (sky && cam) sky.position.copy(cam);
       if (cam && focus) {
@@ -298,7 +443,11 @@ export function buildWorld(scene: THREE.Scene, match: Match, look: Scenery = sce
   };
 }
 
-function buildGround(P: WorldPalette, look: Scenery): THREE.Mesh {
+function mixHex(a: string, b: string, t: number): string {
+  return "#" + new THREE.Color(a).lerp(new THREE.Color(b), t).getHexString();
+}
+
+function buildGround(P: WorldPalette, def: WorldDef, look: Scenery): THREE.Mesh {
   const w = WORLD_HALF_X * 2 + 30;
   const l = WORLD_HALF_Z * 2 + 30;
   // About a meter per square on Home Isle; coarser on the giants so the
@@ -315,6 +464,7 @@ function buildGround(P: WorldPalette, look: Scenery): THREE.Mesh {
   const plank = new THREE.Color("#c99a68");
   const seabed = new THREE.Color(P.seabed);
   const foam = new THREE.Color(P.foam);
+  const roadColor = new THREE.Color(def.id === "snowpeak" ? "#d0e1f0" : def.id === "harbor" ? "#8c96a4" : "#9c7a54");
   const tints = TEAMS.map((t) => new THREE.Color(t.light));
   const c = new THREE.Color();
   for (let i = 0; i < pos.count; i++) {
@@ -339,6 +489,11 @@ function buildGround(P: WorldPalette, look: Scenery): THREE.Mesh {
     else if (h < 0.9) c.copy(sand);
     else if (slope > 0.75) c.copy(rock);
     else c.copy(grassLow).lerp(grassHigh, Math.min(1, (h - 0.9) / 5));
+    // Dirt paths, alpine lanes or harbor quays on Conquest worlds.
+    if (def.road && h >= 0.75 && slope <= 0.75) {
+      const rs = roadStrength(x, z);
+      if (rs > 0.02) c.lerp(roadColor, rs * 0.82);
+    }
     // A soft checker on the grass gives a sense of speed, like a lawn.
     if (h >= 0.9 && slope <= 0.75 && (Math.floor(x / 4) + Math.floor(z / 4)) % 2 === 0) c.multiplyScalar(0.94);
     // Each homeland's ground leans a little toward its team's color.
@@ -377,14 +532,15 @@ interface Clouds {
   update(t: number): void;
 }
 
-function buildClouds(rng: () => number, def: WorldDef): Clouds {
+function buildClouds(rng: () => number, def: WorldDef, weather: WeatherState): Clouds {
   const puffs: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number; speed: number }> = [];
-  const count = Math.min(40, Math.round(10 + (WORLD_HALF_X * WORLD_HALF_Z) / 2500));
+  const stormy = def.storm || def.visualStorm || weather.rain > 0;
+  const count = Math.min(44, Math.round((stormy ? 14 : 10) + (WORLD_HALF_X * WORLD_HALF_Z) / 2500));
   for (let i = 0; i < count; i++) {
     const cx = (rng() - 0.5) * 2 * (WORLD_HALF_X + 120);
     const cy = 38 + rng() * 22;
     const cz = (rng() - 0.5) * 2 * (WORLD_HALF_Z + 60);
-    const speed = (0.6 + rng() * 0.9) * (def.storm ? 4 : 1);
+    const speed = (0.6 + rng() * 0.9) * (def.storm || def.visualStorm ? 3.8 : 1 + weather.windVisual * 1.4);
     const n = 3 + Math.floor(rng() * 3);
     for (let k = 0; k < n; k++) {
       const r = 3 + rng() * 3;
@@ -393,7 +549,7 @@ function buildClouds(rng: () => number, def: WorldDef): Clouds {
   }
   const mesh = new THREE.InstancedMesh(
     new THREE.IcosahedronGeometry(1, 1),
-    new THREE.MeshToonMaterial({ color: def.storm ? "#9aa3bd" : def.liquid === "lava" ? "#6f5560" : "#ffffff", gradientMap: RAMP, fog: false }),
+    new THREE.MeshToonMaterial({ color: stormy ? "#8f9ab5" : def.liquid === "lava" ? "#6f5560" : "#ffffff", gradientMap: RAMP, fog: false }),
     puffs.length,
   );
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -586,15 +742,35 @@ interface Weather {
   update(dt: number, cam: THREE.Vector3): void;
 }
 
-/** Snow on Frost Floe, rain on Storm Spire, embers over the lava, dust on the dunes. */
-function buildWeather(def: WorldDef, look: Scenery): Weather | null {
-  const kinds: Record<string, { color: string; size: number; fall: number; drift: number; count: number; opacity: number }> = {
+/**
+ * Dynamic weather particles: snow on Frost Floe & Snow Peak, rain on ~30% of
+ * rounds + Storm Spire + Autumn Timberlands visual storm, embers over lava, dust on dunes.
+ */
+function buildWeather(def: WorldDef, weather: WeatherState, look: Scenery): Weather | null {
+  const kinds: Record<string, { color: string; size: number; fall: number; drift: number; count: number; opacity: number; slant?: number }> = {
     frost: { color: "#ffffff", size: 0.32, fall: -2.2, drift: 0.8, count: 900, opacity: 0.9 },
-    storm: { color: "#cfd8ef", size: 0.18, fall: -22, drift: 3, count: 1100, opacity: 0.55 },
+    snowpeak: { color: "#ffffff", size: 0.32, fall: -2.6, drift: 1.4, count: 950, opacity: 0.88, slant: 1.8 },
+    storm: { color: "#cfd8ef", size: 0.18, fall: -22, drift: 3, count: 1100, opacity: 0.58, slant: 5.5 },
     lava: { color: "#ffb347", size: 0.22, fall: 1.6, drift: 0.6, count: 500, opacity: 0.9 },
     dunes: { color: "#ffe1b8", size: 0.16, fall: -0.2, drift: 4, count: 400, opacity: 0.55 },
   };
-  const base = kinds[def.id];
+  let base = kinds[def.id];
+  if (def.liquid !== "lava" && (weather.rain > 0 || def.visualStorm)) {
+    if (def.id === "frost" || def.id === "snowpeak") {
+      base = { color: "#ffffff", size: 0.35, fall: -3.4, drift: 2.6, count: 1150, opacity: 0.92, slant: 3.4 };
+    } else {
+      const heavy = Math.max(0.55, weather.rain, def.visualStorm ? 0.72 : 0);
+      base = {
+        color: "#cfd8ef",
+        size: 0.17,
+        fall: -21 - heavy * 5,
+        drift: 2.5 + weather.windVisual * 3.5,
+        count: Math.round(900 + heavy * 350),
+        opacity: 0.45 + heavy * 0.2,
+        slant: 3.5 + weather.windVisual * 4.5,
+      };
+    }
+  }
   if (!base) return null;
   const k = { ...base, count: Math.round(base.count * Math.min(1.3, look.density)) };
   const R = 40;
@@ -620,16 +796,82 @@ function buildWeather(def: WorldDef, look: Scenery): Weather | null {
       // The field rides along with the camera and wraps round it.
       points.position.set(cam.x, cam.y - H * 0.45, cam.z);
       const a = pos;
+      const slant = k.slant ?? 0;
       for (let i = 0; i < k.count; i++) {
         let y = a[i * 3 + 1] + k.fall * dt;
         if (y < 0) y += H;
         else if (y > H) y -= H;
         a[i * 3 + 1] = y;
-        a[i * 3] += Math.sin(t * 0.7 + i) * k.drift * dt;
+        a[i * 3] += (slant + Math.sin(t * 0.7 + i) * k.drift) * dt;
         if (a[i * 3] > R) a[i * 3] -= 2 * R;
         else if (a[i * 3] < -R) a[i * 3] += 2 * R;
       }
       geo.attributes.position.needsUpdate = true;
+    },
+  };
+}
+
+interface FallingLeaves {
+  mesh: THREE.InstancedMesh;
+  update(dt: number, t: number, cam: THREE.Vector3): void;
+  dispose(): void;
+}
+
+/** High graphics: drifting autumn & woodland leaves gently falling in the breeze. */
+function buildFallingLeaves(def: WorldDef, weather: WeatherState, look: Scenery): FallingLeaves | null {
+  if (def.tree === "cactus" || def.tree === "dead" || def.trees < 0.25) return null;
+  const lush = def.tree === "autumn" || def.id === "bluffs" || def.id === "timberlands";
+  const count = Math.round((lush ? 220 : 90) * Math.min(1.2, look.density));
+  const geo = new THREE.PlaneGeometry(0.28, 0.16);
+  const mat = new THREE.MeshToonMaterial({ color: "#ffffff", gradientMap: RAMP, side: THREE.DoubleSide });
+  const mesh = new THREE.InstancedMesh(geo, mat, count);
+  mesh.frustumCulled = false;
+  const palette = lush
+    ? ["#e06a2b", "#f0a22e", "#c94228", "#f7c84d", "#b84b26"]
+    : [def.palette.leaf, def.palette.leafLight];
+  const R = 34;
+  const H = 18;
+  const items: Array<{ x: number; y: number; z: number; phase: number; speed: number; spin: number }> = [];
+  const col = new THREE.Color();
+  for (let i = 0; i < count; i++) {
+    items.push({
+      x: (Math.random() - 0.5) * 2 * R,
+      y: Math.random() * H,
+      z: (Math.random() - 0.5) * 2 * R,
+      phase: Math.random() * Math.PI * 2,
+      speed: 0.9 + Math.random() * 0.9,
+      spin: 1.5 + Math.random() * 2.5,
+    });
+    mesh.setColorAt(i, col.set(palette[i % palette.length]));
+  }
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const e = new THREE.Euler();
+  const p = new THREE.Vector3();
+  const sc = new THREE.Vector3(1, 1, 1);
+  const wind = 1.4 + weather.windVisual * 3.2;
+  return {
+    mesh,
+    update(dt, t, cam) {
+      mesh.position.set(cam.x, Math.max(WATER_Y + 0.5, cam.y - 6), cam.z);
+      for (let i = 0; i < count; i++) {
+        const l = items[i];
+        l.y -= l.speed * dt;
+        l.x += (wind + Math.sin(t * 1.4 + l.phase) * 1.1) * dt;
+        l.z += Math.cos(t * 1.1 + l.phase) * 0.75 * dt;
+        if (l.y < 0) l.y += H;
+        if (l.x > R) l.x -= 2 * R;
+        else if (l.x < -R) l.x += 2 * R;
+        if (l.z > R) l.z -= 2 * R;
+        else if (l.z < -R) l.z += 2 * R;
+        q.setFromEuler(e.set(t * l.spin + l.phase, t * l.spin * 0.7, Math.sin(t * 2.2 + l.phase) * 0.9));
+        mesh.setMatrixAt(i, m.compose(p.set(l.x, l.y, l.z), q, sc));
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+    },
+    dispose() {
+      geo.dispose();
+      mat.dispose();
     },
   };
 }
@@ -726,7 +968,9 @@ function seeAmount(at: THREE.Vector3, eye: THREE.Vector3, focus: THREE.Vector3):
   return (1 - THREE.MathUtils.smoothstep(d, SEE_IN, SEE_OUT)) * THREE.MathUtils.smoothstep(k, -0.08, 0.1) * (1 - THREE.MathUtils.smoothstep(k, 0.92, 1.04));
 }
 
-function seeThrough(base: THREE.Material, ghost: boolean): THREE.Material {
+const FOLIAGE = { uTime: { value: 0 }, uWind: { value: 1 } };
+
+function seeThrough(base: THREE.Material, ghost: boolean, sway = false): THREE.Material {
   const mat = base.clone();
   if (ghost) {
     mat.transparent = true;
@@ -735,8 +979,26 @@ function seeThrough(base: THREE.Material, ghost: boolean): THREE.Material {
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uEye = SEE.uEye;
     shader.uniforms.uFocus = SEE.uFocus;
+    shader.uniforms.uFoliageTime = FOLIAGE.uTime;
+    shader.uniforms.uFoliageWind = FOLIAGE.uWind;
     shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", "#include <common>\nuniform vec3 uEye;\nuniform vec3 uFocus;\nvarying float vSee;")
+      .replace(
+        "#include <common>",
+        "#include <common>\nuniform vec3 uEye;\nuniform vec3 uFocus;\nuniform float uFoliageTime;\nuniform float uFoliageWind;\nvarying float vSee;",
+      )
+      .replace(
+        "#include <begin_vertex>",
+        sway
+          ? `#include <begin_vertex>
+          {
+            vec3 at = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+            float lift = max(0.0, position.y + 0.6);
+            float gust = sin(uFoliageTime * 2.1 + at.x * 0.24 + at.z * 0.19) + 0.45 * sin(uFoliageTime * 3.7 + at.z * 0.45);
+            transformed.x += gust * 0.11 * uFoliageWind * lift;
+            transformed.z += cos(uFoliageTime * 1.7 + at.x * 0.3) * 0.07 * uFoliageWind * lift;
+          }`
+          : "#include <begin_vertex>",
+      )
       .replace(
         "#include <project_vertex>",
         `#include <project_vertex>
@@ -755,27 +1017,28 @@ function seeThrough(base: THREE.Material, ghost: boolean): THREE.Material {
       .replace("#include <common>", "#include <common>\nvarying float vSee;")
       .replace("#include <color_fragment>", ghost ? "#include <color_fragment>\ndiffuseColor.a *= 1.0 - 0.74 * vSee;" : "#include <color_fragment>");
   };
-  mat.customProgramCacheKey = () => (ghost ? "see-ghost" : "see-solid");
+  mat.customProgramCacheKey = () => `${ghost ? "see-ghost" : "see-solid"}${sway ? "-sway" : ""}`;
   return mat;
 }
 
-/** Worlds green enough for grass tufts on High. */
-const GRASSY = new Set(["home", "reef", "bluffs", "lagoon", "storm"]);
+/** Worlds green/lush enough for dynamic bending grass tufts on High. */
+const GRASSY = new Set(["home", "reef", "bluffs", "lagoon", "storm", "timberlands", "harbor"]);
 /** Grass beyond this far from the camera isn't drawn (the fog has it by then). */
 const GRASS_RANGE = 60;
 const GRASS_CHUNK = 24;
+const GRASS_ACTORS = 8;
 
 interface Grass {
   group: THREE.Group;
-  update(t: number, cam?: THREE.Vector3): void;
+  update(t: number, m: Match, cam?: THREE.Vector3): void;
   dispose(): void;
 }
 
 /**
- * High graphics: tufts of grass that sway in the breeze, in chunks so the
- * far ones can be skipped.
+ * High graphics: tufts of grass that sway in the breeze AND bend away as
+ * animals run through them, in chunks so far ones can be skipped.
  */
-function buildGrass(match: Match, rng: () => number, P: WorldPalette): Grass {
+function buildGrass(match: Match, rng: () => number, P: WorldPalette, def: WorldDef): Grass {
   const group = new THREE.Group();
   // A tuft: three tapered blades fanned round, dark at the root and light at the tip.
   const positions: number[] = [];
@@ -797,21 +1060,39 @@ function buildGrass(match: Match, rng: () => number, P: WorldPalette): Grass {
   // Normals straight up, so the blades shade like the lawn they grow from.
   geo.setAttribute("normal", new THREE.Float32BufferAttribute(new Array(positions.length / 3).fill([0, 1, 0]).flat(), 3));
   const time = { value: 0 };
+  const wind = { value: 1 };
+  const actors = { value: Array.from({ length: GRASS_ACTORS }, () => new THREE.Vector3(1e5, 0, 1e5)) };
   const mat = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP, side: THREE.DoubleSide });
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = time;
-    shader.vertexShader = shader.vertexShader.replace("#include <common>", "#include <common>\nuniform float uTime;").replace(
-      "#include <begin_vertex>",
-      `#include <begin_vertex>
-      {
-        vec4 at = modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
-        float gust = sin(uTime * 1.9 + at.x * 0.35 + at.z * 0.22) + 0.5 * sin(uTime * 3.1 + at.z * 0.6);
-        transformed.x += gust * 0.16 * position.y;
-        transformed.z += cos(uTime * 1.5 + at.x * 0.3) * 0.07 * position.y;
-      }`,
-    );
+    shader.uniforms.uWind = wind;
+    shader.uniforms.uActors = actors;
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", `#include <common>\nuniform float uTime;\nuniform float uWind;\nuniform vec3 uActors[${GRASS_ACTORS}];`)
+      .replace(
+        "#include <begin_vertex>",
+        `#include <begin_vertex>
+        {
+          vec4 at = modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+          float gust = sin(uTime * 1.9 + at.x * 0.35 + at.z * 0.22) + 0.5 * sin(uTime * 3.1 + at.z * 0.6);
+          transformed.x += gust * 0.16 * uWind * position.y;
+          transformed.z += cos(uTime * 1.5 + at.x * 0.3) * 0.07 * uWind * position.y;
+          for (int i = 0; i < ${GRASS_ACTORS}; i++) {
+            vec2 delta = at.xz - uActors[i].xz;
+            float dist = length(delta);
+            if (dist < 2.6 && dist > 0.001) {
+              float push = (1.0 - dist / 2.6);
+              push = push * push * 0.95 * position.y;
+              vec2 dir = delta / dist;
+              transformed.x += dir.x * push;
+              transformed.z += dir.y * push;
+              transformed.y -= push * 0.38;
+            }
+          }
+        }`,
+      );
   };
-  mat.customProgramCacheKey = () => "grass";
+  mat.customProgramCacheKey = () => "grass-bend";
 
   const area = WORLD_HALF_X * WORLD_HALF_Z * 4;
   // About one tuft every 0.7 square meters on Home Isle, thinner on the giant maps.
@@ -821,6 +1102,7 @@ function buildGrass(match: Match, rng: () => number, P: WorldPalette): Grass {
   const up = new THREE.Vector3(0, 1, 0);
   const clear = (x: number, z: number) =>
     !onBridge(x, z) &&
+    !(def.road && roadStrength(x, z) > 0.35) &&
     !match.bases.some((b) => Math.hypot(b.x - x, b.z - z) < match.baseRadius + 1.5) &&
     !match.stations.some((st) => Math.hypot(st.x - x, st.z - z) < 3.2);
   for (let x = -WORLD_HALF_X; x < WORLD_HALF_X; x += spacing) {
@@ -849,13 +1131,28 @@ function buildGrass(match: Match, rng: () => number, P: WorldPalette): Grass {
     group.add(mesh);
     batches.push({ mesh, x: (cx + 0.5) * GRASS_CHUNK, z: (cz + 0.5) * GRASS_CHUNK });
   }
+  const near: Array<{ x: number; y: number; z: number; d: number }> = [];
   return {
     group,
-    update(t, cam) {
+    update(t, m, cam) {
       time.value = t;
-      if (!cam) return;
-      const reach = GRASS_RANGE + GRASS_CHUNK * 0.71;
-      for (const b of batches) b.mesh.visible = Math.hypot(b.x - cam.x, b.z - cam.z) < reach;
+      wind.value = 0.8 + m.weather.windVisual * 1.2;
+      if (cam) {
+        near.length = 0;
+        for (const p of m.players) {
+          if (p.out > 0) continue;
+          const d = Math.hypot(p.x - cam.x, p.z - cam.z);
+          if (d < GRASS_RANGE + 4) near.push({ x: p.x, y: p.y, z: p.z, d: p.id === 0 ? -1 : d });
+        }
+        near.sort((a, b) => a.d - b.d);
+        for (let i = 0; i < GRASS_ACTORS; i++) {
+          const a = near[i];
+          if (a) actors.value[i].set(a.x, a.y, a.z);
+          else actors.value[i].set(1e5, 0, 1e5);
+        }
+        const reach = GRASS_RANGE + GRASS_CHUNK * 0.71;
+        for (const b of batches) b.mesh.visible = Math.hypot(b.x - cam.x, b.z - cam.z) < reach;
+      }
     },
     dispose() {
       geo.dispose();

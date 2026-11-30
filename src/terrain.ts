@@ -8,11 +8,10 @@
  * and (-x, -z) are always the same ground and neither team is favored.
  *
  * Every map is the same layout drawn at a different size: bigger team sizes
- * get a bigger island, and the gigantic ones are also wider, with more
- * bridges, so a crowd of 128 animals has room to spread out. Call setMap
- * before building a match or the world; the exported sizes follow it.
+ * get a bigger island, and Conquest Control uses a huge 128-per-side scale
+ * with 3 capture flags, destructible buildings, caves, and dirt paths.
  */
-import { type WorldDef, WORLDS } from "./worlds";
+import { type BuildingSpot, type CaveSpot, type WorldDef, WORLDS } from "./worlds";
 
 export const WATER_Y = 0;
 
@@ -41,8 +40,22 @@ export const MAPS: readonly MapDef[] = [
   { size: 64, name: "Colossal Isle", gigantic: true, scale: 2.3, wide: 2.1, bridges: [-12, -6, 0, 6, 12], duration: 360, flagsPerTeam: 14, baseRadius: 7 },
 ];
 
+/** Dedicated huge 128v128 Conquest Control scale. */
+export const CONQUEST_MAP: MapDef = {
+  size: 128,
+  name: "Conquest Frontier",
+  gigantic: true,
+  scale: 2.8,
+  wide: 2.2,
+  bridges: [-12, -6, 0, 6, 12],
+  duration: 900,
+  flagsPerTeam: 3,
+  baseRadius: 9,
+};
+
 /** The smallest map made for at least `perTeam` animals a side. */
 export function mapFor(perTeam: number): MapDef {
+  if (perTeam > 64) return CONQUEST_MAP;
   return MAPS.find((m) => m.size >= perTeam) ?? MAPS[MAPS.length - 1];
 }
 
@@ -52,10 +65,6 @@ const LAYOUT_HALF_Z = 114;
 const LAYOUT_EDGE = 35;
 const LAYOUT_BASE_Z = 84;
 const DOME = 6.2;
-/**
- * Gigantic maps give each team two outpost bases on the flanks of its
- * homeland, in layout units: (u, v) for the south team, mirrored for the north.
- */
 const OUTPOSTS: ReadonlyArray<readonly [number, number]> = [
   [-18, 56],
   [18, 56],
@@ -90,11 +99,9 @@ export function setMap(def: MapDef): void {
   WORLD_HALF_Z = LAYOUT_HALF_Z * sz;
   ZONE_EDGE = LAYOUT_EDGE * sz;
   BASE_Z = LAYOUT_BASE_Z * sz;
-  // All land has no channels to cross and open sea no land to cross to, so only the island worlds get bridges.
   bridgeXs = world.ground === "isles" ? def.bridges.map((u) => u * sx) : [];
   BRIDGES = bridgeXs;
   BRIDGE_X = bridgeXs.length ? Math.max(...bridgeXs) : 0;
-  // Decks get a little wider on the big maps so crowds can pass.
   bridgeWidth = 20 * (1 + (def.scale - 1) * 0.35) ** 2 * world.bridgeWidth;
 }
 setMap(MAPS[0]);
@@ -127,38 +134,33 @@ export function groundHeight(x: number, z: number): number {
   const u = x / sx;
   const v = z / sz;
   let f = Math.max(lobe(u, v, 0, 0, 40, 32), lobe(u, v, 0, HOME_V, 34, 32), lobe(u, v, 0, -HOME_V, 34, 32));
-  // All land: the channels and sea inside the play area fill in as low ground, with a beach round the edge.
   const allLand = world.ground === "land";
   const inside = allLand ? smooth(clamp01((LAYOUT_HALF_X - 1 - Math.abs(u)) / 4)) * smooth(clamp01((LAYOUT_HALF_Z - 1 - Math.abs(v)) / 4)) : 0;
   if (allLand) f = Math.max(f, 0.45 * inside - 0.4 * (1 - inside));
-  // Rolls only on land, so the channels stay clean water.
   const land = clamp01((f - 0.08) * 3);
   const rolls = 1.3 * Math.cos(u * 0.13) * Math.cos(v * 0.1) + 0.8 * Math.cos((u - v) * 0.07);
-  // Two lagoons in the middle land give swimmers a fast lane.
   const lagoons = 5.5 * world.lagoons * (bump(u - 13, v + 6, 55) + bump(u + 13, v - 6, 55));
-  // A lookout hill on each homeland's flank, for defenders.
   const hills = 3.2 * (bump(u + 20, v - 66, 90) + bump(u - 20, v + 66, 90));
   let h = DOME * f + (rolls + hills) * land - lagoons - 1.2;
-  // Each world's own shape, kept off the bases and the bridge landings.
   if (world.id !== "home") h += world.shape(u, v, land) * calm(x, u, v);
   if (map.gigantic) {
-    // Gigantic maps add side lakes in the middle land, a pond in each
-    // homeland and two more lookout hills, so the open ground has shape.
     const lakes = world.liquid === "lava" || allLand ? 0 : 1;
     h -= 6 * lakes * (bump(u + 26, v + 14, 70) + bump(u - 26, v - 14, 70));
     h -= 5 * lakes * (bump(u - 22, v - 82, 40) + bump(u + 22, v + 82, 40));
     h += 3 * land * (bump(u + 24, v - 46, 60) + bump(u - 24, v + 46, 60));
-    // A raised pad under each outpost base.
     let pad = 0;
     for (const [ou, ov] of OUTPOSTS) pad = Math.max(pad, bump(u - ou, v - ov, 40));
     h = Math.max(h, h * (1 - pad) + 2.6 * pad);
   }
-  // Land necks and frozen sheets: blend toward flat ground at least 1.6 high.
   if (world.fill) {
     const k = world.fill(u, v) * calm(x, u, v);
     if (k > 0) h += (Math.max(h, 1.6) - h) * Math.min(1, k);
   }
-  // All land never dips under the water, however deep a dune trough runs.
+  // Keep Conquest control flag pads dry and level.
+  if (world.conquest) {
+    const cPad = Math.max(bump(u, v - 58, 46), bump(u, v, 52), bump(u, v + 58, 46));
+    if (cPad > 0.01) h = Math.max(h, h * (1 - cPad) + 2.4 * cPad);
+  }
   if (allLand) h = Math.max(h, 0.5 * inside - 4 * (1 - inside));
   const b = bridge(x, v);
   return Math.max(h, b > 0.01 ? DOME * b - 1.2 : -Infinity, -6);
@@ -177,6 +179,45 @@ export function isWater(x: number, z: number): boolean {
 export function onBridge(x: number, z: number): boolean {
   const v = z / sz;
   return bridge(x, v) > 0.19 && Math.abs(Math.abs(v) - LAYOUT_EDGE) < 9;
+}
+
+/** 0..1 mask for dirt paths / snowy roads / harbor quays on maps that define them. */
+export function roadStrength(x: number, z: number): number {
+  if (!world.road || groundHeight(x, z) <= WATER_Y + 0.2) return 0;
+  return world.road(x / sx, z / sz);
+}
+
+/** Three Conquest Control flag locations: Flag One (south, near Team 0 base), Center, Flag Three (north, near Team 1 base). */
+export function conquestFlagSpots(): Array<{ name: string; x: number; z: number; homeOf: 0 | 1 | -1 }> {
+  return [
+    { name: "Flag One", x: 0, z: 58 * sz, homeOf: 0 },
+    { name: "Center Flag", x: 0, z: 0, homeOf: -1 },
+    { name: "North Flag", x: 0, z: -58 * sz, homeOf: 1 },
+  ];
+}
+
+/** Destructible buildings scaled into world meters for the current map/world. */
+export function worldBuildingSpots(): Array<BuildingSpot & { x: number; z: number; y: number }> {
+  if (!world.buildings) return [];
+  return world.buildings
+    .map((b) => {
+      const x = b.u * sx;
+      const z = b.v * sz;
+      return { ...b, x, z, y: groundHeight(x, z) };
+    })
+    .filter((b) => b.y > WATER_Y + 0.3);
+}
+
+/** Enterable rock caves / tunnels scaled into world meters. */
+export function worldCaveSpots(): Array<CaveSpot & { x: number; z: number; y: number }> {
+  if (!world.caves) return [];
+  return world.caves
+    .map((c) => {
+      const x = c.u * sx;
+      const z = c.v * sz;
+      return { ...c, x, z, y: groundHeight(x, z) };
+    })
+    .filter((c) => c.y > WATER_Y + 0.2);
 }
 
 /** Whose homeland a spot is in: team 0 (south), team 1 (north), or -1 for the middle. */

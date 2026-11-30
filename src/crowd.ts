@@ -27,7 +27,7 @@ export class Crowd {
   private up = new THREE.Vector3(0, 1, 0);
 
   constructor(private scene: THREE.Scene) {
-    this.tokens = new THREE.InstancedMesh(tokenGeo, tokenMat, 256);
+    this.tokens = new THREE.InstancedMesh(tokenGeo, tokenMat, 640);
     this.tokens.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     // Made now: adding colors later would change the shader mid match.
     this.tokens.setColorAt(0, new THREE.Color());

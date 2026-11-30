@@ -1,6 +1,6 @@
 /**
- * The scoreboard: every animal's knockouts, times knocked out and current streak, one column a team. Pure, so the
- * tests can check who makes the cut when a big match has more animals than the board has rows.
+ * The scoreboard: every animal's knockouts (including 0.5 revived KOs),
+ * assists, times knocked out, and current streak, one column per team.
  */
 
 export interface BoardEntry {
@@ -8,8 +8,11 @@ export interface BoardEntry {
   team: 0 | 1;
   name: string;
   kos: number;
+  assists?: number;
   outs: number;
   streak: number;
+  /** Kill leader wearing the crown. */
+  crown?: boolean;
   /** You: always on the board, picked out. */
   me: boolean;
 }
@@ -21,9 +24,15 @@ export interface BoardColumn {
   more: number;
 }
 
-/** Most knockouts first, then fewest times knocked out, then the longer streak. */
+/** Most knockouts first, then assists, then fewest times knocked out, then longer streak. */
 export function byStanding(a: BoardEntry, b: BoardEntry): number {
-  return b.kos - a.kos || a.outs - b.outs || b.streak - a.streak || a.id - b.id;
+  return b.kos - a.kos || (b.assists ?? 0) - (a.assists ?? 0) || a.outs - b.outs || b.streak - a.streak || a.id - b.id;
+}
+
+/** Format KO count cleanly (integers normally, ".5" for revived half-kills). */
+export function formatKos(kos: number): string {
+  const rounded = Math.round(kos * 2) / 2;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
 }
 
 /**
@@ -44,5 +53,5 @@ export function boardColumns(entries: readonly BoardEntry[], maxRows: number): [
 
 /** A short key that changes whenever the board would draw differently, so it only redraws then. */
 export function boardKey(cols: readonly BoardColumn[]): string {
-  return cols.map((c) => `${c.more}:${c.rows.map((r) => `${r.id},${r.kos},${r.outs},${r.streak}`).join(";")}`).join("|");
+  return cols.map((c) => `${c.more}:${c.rows.map((r) => `${r.id},${r.kos},${r.assists ?? 0},${r.outs},${r.streak},${r.crown ? 1 : 0}`).join(";")}`).join("|");
 }

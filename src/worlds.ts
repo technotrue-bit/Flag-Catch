@@ -1,23 +1,28 @@
 /**
- * The eight worlds. Each one starts from the same three land layout (yours,
- * the middle, theirs), reshaped and repainted, with one twist of its own, and
- * they run from all land to all sea:
+ * Worlds of Flag Pop v0.5: the eight classic islands plus three huge
+ * Conquest Control battlegrounds:
+ *   - Autumn Timberlands (fall forest, distant fairgrounds, stormy windy look, caves, dirt paths, water, destructible buildings)
+ *   - Snow Peak Village  (alpine snow resort, frozen streams, stone tunnels, destructible lodges)
+ *   - Coastal Harbor City (seaside port town, piers, canals, sea caves, destructible warehouses)
  *
- *   Rust Dunes    all land: red sand dunes and flat topped mesas, no water
- *   Frost Floe    the channels froze over, but for a few holes; ice: land animals slide
- *   Bumpy Bluffs  big rolling bumps, lookout bluffs and land necks across the channels
- *   Home Isle     the classic island
- *   Storm Spire   a rock spire in the middle, swirling wind and lightning
- *   Lava Loop     the channels are lava that burns, and the bridges are narrow
- *   Ring Reef     broken rings of reef water cut the lands, swimmers rule
- *   Deep Lagoon   open sea: only a sand bar under each base and gift box
- *
- * Every shape is point symmetric (the same at (u, v) and (-u, -v)) so
- * neither team gets the better ground. Pure data and math: safe in node.
+ * Every terrain shape is point symmetric at (u, v) and (-u, -v) so neither
+ * team gets the better ground. Pure data and math: safe in node.
  */
-export type WorldId = "home" | "reef" | "bluffs" | "frost" | "lagoon" | "storm" | "dunes" | "lava";
+export type WorldId =
+  | "home"
+  | "reef"
+  | "bluffs"
+  | "frost"
+  | "lagoon"
+  | "storm"
+  | "dunes"
+  | "lava"
+  | "timberlands"
+  | "snowpeak"
+  | "harbor";
 
-export type TreeStyle = "round" | "palm" | "pine" | "cactus" | "crystal" | "dead";
+export type TreeStyle = "round" | "palm" | "pine" | "cactus" | "crystal" | "dead" | "autumn";
+export type BuildingTheme = "cabin" | "lodge" | "warehouse";
 
 export interface WorldPalette {
   skyTop: string;
@@ -40,11 +45,52 @@ export interface WorldPalette {
   sun: string;
 }
 
+export interface BuildingSpot {
+  /** Layout units (u, v). */
+  u: number;
+  v: number;
+  /** Yaw in radians. */
+  rot: number;
+  /** Width & depth in world meters. */
+  w: number;
+  d: number;
+  h: number;
+  maxHp: number;
+}
+
+export interface CaveSpot {
+  /** Layout units (u, v). */
+  u: number;
+  v: number;
+  /** Arch orientation in radians. */
+  rot: number;
+  /** Span width and arch height in meters. */
+  span: number;
+  height: number;
+}
+
 export interface WorldDef {
   id: WorldId;
   name: string;
   /** One line for the world pick. */
   blurb: string;
+  /** Best animals & best modes displayed on the Map Picker. */
+  bestAnimals: readonly string[];
+  bestModes: readonly string[];
+  /** Dedicated Conquest Control map (playable in Conquest and also inspectable/selectable). */
+  conquest?: boolean;
+  /** Dramatic stormy & windy visuals without physical wind push (e.g. Autumn Timberlands). */
+  visualStorm?: boolean;
+  /** Distant fairgrounds horizon landmark (Autumn Timberlands). */
+  fairgrounds?: boolean;
+  /** Theme for destructible buildings on this map. */
+  buildingTheme?: BuildingTheme;
+  /** Destructible buildings in layout units. */
+  buildings?: readonly BuildingSpot[];
+  /** Enterable caves / rock tunnels in layout units. */
+  caves?: readonly CaveSpot[];
+  /** Optional dirt-path / road mask (0..1) in layout units. */
+  road?: (u: number, v: number) => number;
   palette: WorldPalette;
   tree: TreeStyle;
   /** Tree count compared with Home Isle. */
@@ -62,7 +108,7 @@ export interface WorldDef {
   liquid: "water" | "lava";
   /** Land slides like ice. */
   ice: boolean;
-  /** Swirling wind and lightning strikes. */
+  /** Swirling wind and lightning strikes (with wind physics). */
   storm: boolean;
   /**
    * The ground's overall shape: three islands split by channels (with bridges), all land with no water to cross, or
@@ -103,11 +149,32 @@ const bump = (du: number, dv: number, spread: number) => Math.exp(-(du * du + dv
 const pair = (u: number, v: number, cu: number, cv: number, spread: number) => bump(u - cu, v - cv, spread) + bump(u + cu, v + cv, spread);
 const smooth = (t: number) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
 
+/** Symmetric building pairs for Conquest maps. */
+function symBuildings(list: Array<[number, number, number, number, number, number, number]>): BuildingSpot[] {
+  const out: BuildingSpot[] = [];
+  for (const [u, v, rot, w, d, h, maxHp] of list) {
+    out.push({ u, v, rot, w, d, h, maxHp });
+    if (u !== 0 || v !== 0) out.push({ u: -u, v: -v, rot: rot + Math.PI, w, d, h, maxHp });
+  }
+  return out;
+}
+
+function symCaves(list: Array<[number, number, number, number, number]>): CaveSpot[] {
+  const out: CaveSpot[] = [];
+  for (const [u, v, rot, span, height] of list) {
+    out.push({ u, v, rot, span, height });
+    if (u !== 0 || v !== 0) out.push({ u: -u, v: -v, rot: rot + Math.PI, span, height });
+  }
+  return out;
+}
+
 export const WORLDS: readonly WorldDef[] = [
   {
     id: "home",
     name: "Home Isle",
-    blurb: "Gentle grass and beaches",
+    blurb: "Gentle grass, sandy coves, and balanced twin bridges",
+    bestAnimals: ["Rally Lion", "Turbo Wolf", "Skate Mammoth"],
+    bestModes: ["Capture", "Hoard", "Horde"],
     palette: HOME_PALETTE,
     tree: "round",
     trees: 1,
@@ -126,7 +193,9 @@ export const WORLDS: readonly WorldDef[] = [
   {
     id: "reef",
     name: "Ring Reef",
-    blurb: "Reef rings cut the land. Swimmers rule",
+    blurb: "Coral water rings carve fast lanes through the islands",
+    bestAnimals: ["Jet Shark", "Surf Penguin", "Pogo Frog"],
+    bestModes: ["Capture", "Hoard"],
     palette: {
       ...HOME_PALETTE,
       skyTop: "#6fb8f0",
@@ -154,8 +223,6 @@ export const WORLDS: readonly WorldDef[] = [
     storm: false,
     ground: "isles",
     shape(u, v, land) {
-      // Broken rings of reef water round the middle and each homeland, with
-      // four gaps each so land animals can still get through, plus coral rocks.
       const ring = (cu: number, cv: number, r: number) => {
         const du = u - cu;
         const dv = (v - cv) * 0.8;
@@ -164,7 +231,6 @@ export const WORLDS: readonly WorldDef[] = [
         const gaps = smooth((Math.abs(Math.cos(2 * a)) - 0.25) / 0.2);
         return Math.exp(-((d - r) ** 2) / 8) * gaps;
       };
-      // Kept dry round the power up stations.
       const dry = 1 - Math.min(1, pair(u, v, 16, 20, 24) + pair(u, v, -18, 16, 24));
       const rings = (ring(0, 0, 21) + ring(0, 70, 17) + ring(0, -70, 17)) * dry;
       const coral = 2.2 * (pair(u, v, 28, 10, 8) + pair(u, v, -30, 52, 10) + pair(u, v, 8, 30, 6));
@@ -174,7 +240,9 @@ export const WORLDS: readonly WorldDef[] = [
   {
     id: "bluffs",
     name: "Bumpy Bluffs",
-    blurb: "Big bumps, bluffs and land necks. More land",
+    blurb: "Rolling golden hills, lookout bluffs, and flank land necks",
+    bestAnimals: ["Dash Panther", "Moto Bird", "Turbo Wolf"],
+    bestModes: ["Deathmatch", "Horde", "Capture"],
     palette: {
       ...HOME_PALETTE,
       skyTop: "#f5b38a",
@@ -204,8 +272,6 @@ export const WORLDS: readonly WorldDef[] = [
     ice: false,
     storm: false,
     ground: "isles",
-    // Two wide land necks across each channel on the flanks, so land animals can drive round as well as over the
-    // bridges.
     fill: (u, v) => {
       const neck = (cu: number, cv: number) => Math.exp(-((u - cu) ** 2) / 45 - ((v - cv) ** 2) / 260);
       return Math.min(1, 1.6 * (neck(26, 36) + neck(-26, 36) + neck(26, -36) + neck(-26, -36)));
@@ -219,7 +285,9 @@ export const WORLDS: readonly WorldDef[] = [
   {
     id: "frost",
     name: "Frost Floe",
-    blurb: "Frozen channels, icy ground. Land slides",
+    blurb: "Frozen channels and slippery ice sheets; drift every corner",
+    bestAnimals: ["Surf Penguin", "Skate Mammoth", "Sky Eagle"],
+    bestModes: ["Capture", "Deathmatch"],
     palette: {
       ...HOME_PALETTE,
       skyTop: "#9cc9ec",
@@ -252,9 +320,7 @@ export const WORLDS: readonly WorldDef[] = [
     ice: true,
     storm: false,
     ground: "isles",
-    // The channels have frozen over, all but a few holes of open water (and the water under each bridge).
     fill: (u, v) => {
-      // An oval sheet over each channel, so the ice meets the shore in curves rather than straight edges.
       const dv = (Math.abs(v) - 35) / 17;
       const du = u / 42;
       const band = smooth((1 - dv * dv - du * du) / 0.35);
@@ -262,7 +328,6 @@ export const WORLDS: readonly WorldDef[] = [
       return band * (1 - holes);
     },
     shape(u, v, land) {
-      // Smoother and lower than Home Isle, with ice ridges near the shores.
       const ridges = 1.6 * (pair(u, v, 34, 20, 60) + pair(u, v, 20, 100, 70));
       return land * (ridges - 0.6 * Math.cos(u * 0.13) * Math.cos(v * 0.1));
     },
@@ -270,7 +335,9 @@ export const WORLDS: readonly WorldDef[] = [
   {
     id: "lagoon",
     name: "Deep Lagoon",
-    blurb: "Open sea. Only swimmers and flyers",
+    blurb: "Wide open turquoise sea with sandbars; swimmers & flyers shine",
+    bestAnimals: ["Jet Shark", "Glide Fish", "Sky Eagle"],
+    bestModes: ["Capture", "Hoard"],
     palette: {
       ...HOME_PALETTE,
       skyTop: "#5aa9ea",
@@ -294,7 +361,6 @@ export const WORLDS: readonly WorldDef[] = [
     storm: false,
     ground: "sea",
     shape(u, v, land) {
-      // Sink all the land: only open sea is left, with a sand bar under each power up station (the bases keep theirs).
       const keep = bump(u, v, 26) + pair(u, v, 16, 20, 26) + pair(u, v, -18, 16, 26) + pair(u, v, -12, 52, 26) + pair(u, v, 0, 22, 26) + pair(u, v, -24, 60, 26);
       return land * (-6 + 6.4 * Math.min(1, keep));
     },
@@ -302,7 +368,9 @@ export const WORLDS: readonly WorldDef[] = [
   {
     id: "storm",
     name: "Storm Spire",
-    blurb: "Wind swirls and lightning strikes",
+    blurb: "Swirling gale gusts and lightning craters that uncover power-ups",
+    bestAnimals: ["Skate Mammoth", "Rally Lion", "Ski Croc"],
+    bestModes: ["Deathmatch", "Capture", "Horde"],
     palette: {
       ...HOME_PALETTE,
       skyTop: "#6f7fa6",
@@ -334,7 +402,6 @@ export const WORLDS: readonly WorldDef[] = [
     storm: true,
     ground: "isles",
     shape(u, v, land) {
-      // Flatter open ground and a tall rock spire in the middle.
       const d = Math.hypot(u, v);
       const spire = 11 * smooth(1 - (d - 2) / 5);
       return land * (spire - 0.7 * Math.cos(u * 0.13) * Math.cos(v * 0.1));
@@ -343,7 +410,9 @@ export const WORLDS: readonly WorldDef[] = [
   {
     id: "dunes",
     name: "Rust Dunes",
-    blurb: "All land: red dunes and mesas, no water",
+    blurb: "All-land red sandstone dunes and flat mesas with zero water",
+    bestAnimals: ["Turbo Wolf", "Dash Panther", "Rally Lion"],
+    bestModes: ["Horde", "Deathmatch", "Capture"],
     palette: {
       ...HOME_PALETTE,
       skyTop: "#f0a36f",
@@ -378,7 +447,6 @@ export const WORLDS: readonly WorldDef[] = [
     ground: "land",
     shape(u, v, land) {
       const dunes = 1.1 * Math.cos(u * 0.42 + v * 0.18) * Math.cos(u * 0.42 - v * 0.18);
-      // Mesas: steep sided, flat on top.
       const mesa = (cu: number, cv: number, r: number) => {
         const a = smooth((r - Math.hypot(u - cu, v - cv)) / 3);
         const b = smooth((r - Math.hypot(u + cu, v + cv)) / 3);
@@ -391,7 +459,9 @@ export const WORLDS: readonly WorldDef[] = [
   {
     id: "lava",
     name: "Lava Loop",
-    blurb: "Lava burns, bridges are narrow. The hardest",
+    blurb: "Molten channels and narrow bridges; high-stakes traversal",
+    bestAnimals: ["Night Bat", "Sky Eagle", "Moto Bird"],
+    bestModes: ["Capture", "Deathmatch"],
     palette: {
       ...HOME_PALETTE,
       skyTop: "#4a3550",
@@ -425,9 +495,220 @@ export const WORLDS: readonly WorldDef[] = [
     storm: false,
     ground: "isles",
     shape(u, v, land) {
-      // Craggy rock with a few vents.
       const crags = 1.2 * Math.cos(u * 0.3) * Math.cos(v * 0.22) + 2.6 * (pair(u, v, 26, 16, 20) + pair(u, v, -28, 54, 24));
       return land * crags;
+    },
+  },
+
+  // ── CONQUEST CONTROL MAPS (3 Huge Dedicated Worlds) ─────────────────────
+
+  {
+    id: "timberlands",
+    name: "Autumn Timberlands",
+    blurb: "Dense stormy fall forest with distant fairgrounds, dirt trails, caves, creeks & destructible cabins",
+    bestAnimals: ["Rally Lion", "Skate Mammoth", "Turbo Wolf"],
+    bestModes: ["Conquest", "Horde"],
+    conquest: true,
+    visualStorm: true,
+    fairgrounds: true,
+    buildingTheme: "cabin",
+    buildings: symBuildings([
+      [14, 52, 0.25, 7, 5.5, 4.6, 5],
+      [-16, 46, -0.4, 8, 6, 5.2, 6],
+      [18, 12, 0.12, 7.5, 5.5, 4.8, 5],
+      [-14, 6, 1.3, 6.5, 5, 4.4, 5],
+      [0, 26, 0, 8.5, 6, 5.4, 6],
+    ]),
+    caves: symCaves([
+      [-28, 18, 0.35, 11, 7.2],
+      [26, 62, -0.5, 10, 6.8],
+    ]),
+    road(u, v) {
+      // Winding symmetric dirt trails connecting bases, Flag One, and Center.
+      const centerTrail = Math.exp(-((u - 9 * Math.sin(v * 0.045)) ** 2) / 14);
+      const flankTrail = Math.exp(-((Math.abs(u) - 21 - 4 * Math.cos(v * 0.05)) ** 2) / 10);
+      return Math.min(1, centerTrail + 0.7 * flankTrail);
+    },
+    palette: {
+      skyTop: "#495870",
+      skyHorizon: "#a89f96",
+      fog: "#8b8992",
+      sand: "#a67c52",
+      grassLow: "#7b8a3f",
+      grassHigh: "#5e7032",
+      rock: "#6c6460",
+      waterShallow: "#4d8a8c",
+      waterDeep: "#2c5a68",
+      seabed: "#30484c",
+      foam: "#dce5e8",
+      trunk: "#5c3d28",
+      leaf: "#c85a24",
+      leafLight: "#e89a2c",
+      hemiSky: "#cbd3e0",
+      hemiGround: "#6c593c",
+      sun: "#f4d0a4",
+    },
+    tree: "autumn",
+    trees: 1.75,
+    flowers: 0.7,
+    petals: ["#e8832a", "#f2c14e", "#c84b31", "#f4e3c1"],
+    fogNear: 120,
+    fogFar: 420,
+    lagoons: 0.9,
+    bridgeWidth: 1.25,
+    liquid: "water",
+    ice: false,
+    storm: false,
+    ground: "isles",
+    fill: (u, v) => {
+      // Wide lush forested landmass spanning most channels with winding river creeks.
+      const dv = (Math.abs(v) - 35) / 18;
+      const du = u / 44;
+      const span = smooth((1 - dv * dv - du * du * 0.85) / 0.3);
+      const creek = Math.exp(-((u - 15 * Math.sin(v * 0.07)) ** 2) / 38) + Math.exp(-((u + 15 * Math.sin(v * 0.07)) ** 2) / 38);
+      return span * Math.max(0, 1 - 0.75 * creek);
+    },
+    shape(u, v, land) {
+      const hills = 2.1 * Math.cos(u * 0.16) * Math.cos(v * 0.11) + 1.4 * Math.sin((u + v) * 0.09) * Math.sin((u - v) * 0.09);
+      const ridges = 3.8 * (pair(u, v, -28, 18, 42) + pair(u, v, 26, 62, 46));
+      return land * (hills + ridges);
+    },
+  },
+  {
+    id: "snowpeak",
+    name: "Snow Peak Village",
+    blurb: "Alpine summit town with pine ridges, frozen creeks, stone tunnels & destructible lodges",
+    bestAnimals: ["Skate Mammoth", "Surf Penguin", "Sky Eagle"],
+    bestModes: ["Conquest", "Horde"],
+    conquest: true,
+    buildingTheme: "lodge",
+    buildings: symBuildings([
+      [15, 56, 0.15, 8.2, 6, 5.4, 6],
+      [-14, 48, -0.2, 7.2, 5.6, 5.0, 5],
+      [16, 10, 0.3, 8.5, 6.2, 5.6, 6],
+      [-17, 14, -0.35, 7, 5.4, 4.8, 5],
+      [0, 28, 0, 9, 6.5, 5.8, 7],
+    ]),
+    caves: symCaves([
+      [28, 22, -0.25, 11, 7.0],
+      [-24, 64, 0.4, 10.5, 6.8],
+    ]),
+    road(u, v) {
+      const mainRoad = Math.exp(-(u * u) / 18);
+      const villageLoop = Math.exp(-((Math.hypot(u, v * 0.45) - 20) ** 2) / 14);
+      return Math.min(1, mainRoad + 0.75 * villageLoop);
+    },
+    palette: {
+      skyTop: "#7bb3e0",
+      skyHorizon: "#e7f3ff",
+      fog: "#d8eaf7",
+      sand: "#c7d6e6",
+      grassLow: "#ebf3fa",
+      grassHigh: "#d7e6f5",
+      rock: "#7d8fa3",
+      waterShallow: "#6ec4e2",
+      waterDeep: "#2c6d9c",
+      seabed: "#265173",
+      foam: "#ffffff",
+      trunk: "#694a36",
+      leaf: "#2b634f",
+      leafLight: "#dfeef7",
+      hemiSky: "#eef6ff",
+      hemiGround: "#a8bfd4",
+      sun: "#fff7ea",
+    },
+    tree: "pine",
+    trees: 1.45,
+    flowers: 0,
+    petals: [],
+    fogNear: 110,
+    fogFar: 400,
+    lagoons: 0.75,
+    bridgeWidth: 1.3,
+    liquid: "water",
+    ice: false,
+    storm: false,
+    ground: "isles",
+    fill: (u, v) => {
+      const dv = (Math.abs(v) - 35) / 18;
+      const du = u / 44;
+      const bridgePlate = smooth((1 - dv * dv - du * du * 0.9) / 0.35);
+      const frozenStream =
+        Math.exp(-((u - 12 * Math.sin(v * 0.08)) ** 2) / 28) +
+        Math.exp(-((u + 12 * Math.sin(v * 0.08)) ** 2) / 28);
+      return bridgePlate * Math.max(0, 1 - 0.55 * frozenStream);
+    },
+    shape(u, v, land) {
+      const alpine = 2.6 * Math.cos(u * 0.14) * Math.cos(v * 0.09) + 4.4 * (pair(u, v, 28, 22, 48) + pair(u, v, -24, 64, 52));
+      return land * alpine;
+    },
+  },
+  {
+    id: "harbor",
+    name: "Coastal Harbor City",
+    blurb: "Bustling port piers, wide ship canals, sea caves & destructible harbor warehouses",
+    bestAnimals: ["Jet Shark", "Turbo Wolf", "Glide Fish"],
+    bestModes: ["Conquest", "Capture"],
+    conquest: true,
+    buildingTheme: "warehouse",
+    buildings: symBuildings([
+      [16, 54, 0, 9.5, 6.2, 5.4, 6],
+      [-16, 52, 0, 8.8, 6.0, 5.0, 6],
+      [20, 12, Math.PI * 0.5, 9.0, 6.0, 5.2, 6],
+      [-20, 12, Math.PI * 0.5, 9.0, 6.0, 5.2, 6],
+      [0, 26, 0, 8.0, 5.8, 4.8, 5],
+    ]),
+    caves: symCaves([
+      [-30, 16, 0.2, 11.5, 7.2],
+      [30, 56, -0.3, 10.5, 6.8],
+    ]),
+    road(u, v) {
+      const pier = Math.exp(-(u * u) / 22);
+      const quay = Math.exp(-((Math.abs(v) - 52) ** 2) / 14) + Math.exp(-(v * v) / 18);
+      return Math.min(1, pier + 0.8 * quay);
+    },
+    palette: {
+      skyTop: "#5ea6df",
+      skyHorizon: "#d6eeff",
+      fog: "#c5e2f7",
+      sand: "#e6cfa0",
+      grassLow: "#7db86a",
+      grassHigh: "#629c57",
+      rock: "#8b929a",
+      waterShallow: "#3bbcd0",
+      waterDeep: "#1b78a8",
+      seabed: "#1d5f82",
+      foam: "#f5fcff",
+      trunk: "#876144",
+      leaf: "#42995f",
+      leafLight: "#76c97a",
+      hemiSky: "#f4f9ff",
+      hemiGround: "#89a89a",
+      sun: "#fff3da",
+    },
+    tree: "palm",
+    trees: 0.95,
+    flowers: 0.4,
+    petals: ["#ff8fb1", "#ffd166", "#ffffff"],
+    fogNear: 120,
+    fogFar: 420,
+    lagoons: 1.5,
+    bridgeWidth: 1.45,
+    liquid: "water",
+    ice: false,
+    storm: false,
+    ground: "isles",
+    fill: (u, v) => {
+      // Pier causeways spanning the port canals on center & outer docks.
+      const pier = Math.exp(-(u * u) / 36) + Math.exp(-((Math.abs(u) - 24) ** 2) / 24);
+      const band = smooth(1 - Math.abs(Math.abs(v) - 35) / 20);
+      return Math.min(1, 0.9 * pier * band);
+    },
+    shape(u, v, land) {
+      // Terraced seawalls and central harbor plaza.
+      const canals = -4.2 * (pair(u, v, 13, 10, 26) + pair(u, v, -14, 58, 22));
+      const docks = 1.6 * (pair(u, v, 24, 16, 40) + pair(u, v, -24, 54, 44));
+      return land * (docks + canals);
     },
   },
 ];

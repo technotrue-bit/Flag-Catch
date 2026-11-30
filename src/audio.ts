@@ -1,16 +1,41 @@
 /**
- * Tiny synth for every sound. Each effect is a few oscillators and a noise
- * burst, panned by where it happens relative to the camera. Music and
- * effects (cue chimes included) run on their own buses so Settings can set
- * each level.
+ * Procedural Web Audio synth for Flag Pop v0.5.
+ * Dedicated mixer buses (Master, Music, SFX, Pops/Weapons, Ambience/Weather)
+ * with smooth inverse-distance rolloff so distant pops and confetti naturally
+ * get quieter as they get farther away.
  */
 import { onSettings, settings } from "./settings";
 
 let ctx: AudioContext | null = null;
 let master: GainNode | null = null;
+let musicBus: GainNode | null = null;
 let sfxBus: GainNode | null = null;
+let popBus: GainNode | null = null;
+let ambienceBus: GainNode | null = null;
 let noise: AudioBuffer | null = null;
 let ducked = false;
+
+// Looping weather ambience nodes (filtered pink-ish rain/wind noise).
+let rainSource: AudioBufferSourceNode | null = null;
+let rainGain: GainNode | null = null;
+let rainTarget = 0;
+
+function masterLevel(): number {
+  return settings.muted ? 0 : settings.master * 0.52;
+}
+
+function musicLevel(): number {
+  return settings.music * MUSIC_VOLUME * (ducked ? 0.35 : 1);
+}
+
+/** Smooth inverse-distance attenuation: 1.0 up close, naturally fading out with distance. */
+export function distanceGain(dist: number, refDist = 14, maxDist = 125): number {
+  if (!Number.isFinite(dist) || dist <= 0) return 1;
+  if (dist >= maxDist) return 0;
+  const roll = refDist / (refDist + dist * 0.85);
+  const fade = Math.max(0, 1 - dist / maxDist);
+  return Math.max(0, Math.min(1, roll * Math.pow(fade, 0.65)));
+}
 
 export function unlockAudio(): void {
   if (ctx) {
@@ -20,38 +45,71 @@ export function unlockAudio(): void {
   try {
     ctx = new AudioContext();
     master = ctx.createGain();
-    master.gain.value = 0.5;
+    master.gain.value = masterLevel();
     master.connect(ctx.destination);
-    noise = ctx.createBuffer(1, ctx.sampleRate * 0.5, ctx.sampleRate);
+
+    noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
     const d = noise.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+
     musicBus = ctx.createGain();
     musicBus.gain.value = musicLevel();
     musicBus.connect(master);
+
     sfxBus = ctx.createGain();
     sfxBus.gain.value = settings.sound;
     sfxBus.connect(master);
+
+    popBus = ctx.createGain();
+    popBus.gain.value = settings.pops;
+    popBus.connect(master);
+
+    ambienceBus = ctx.createGain();
+    ambienceBus.gain.value = settings.ambience;
+    ambienceBus.connect(master);
+
     if (wantLevel >= 0) startClock();
+    if (rainTarget > 0) startAmbienceLoop();
   } catch {
     ctx = null;
   }
 }
 
+function startAmbienceLoop(): void {
+  if (!ctx || !ambienceBus || !noise || rainSource) return;
+  const src = ctx.createBufferSource();
+  src.buffer = noise;
+  src.loop = true;
+  const filt = ctx.createBiquadFilter();
+  filt.type = "bandpass";
+  filt.frequency.value = 1150;
+  filt.Q.value = 0.45;
+  const g = ctx.createGain();
+  g.gain.value = rainTarget * 0.14;
+  src.connect(filt).connect(g).connect(ambienceBus);
+  src.start();
+  rainSource = src;
+  rainGain = g;
+}
+
+/** Smoothly adjust continuous rain / storm ambience (0 = silent, 1 = heavy storm). */
+export function setWeatherAmbience(intensity: number): void {
+  rainTarget = Math.max(0, Math.min(1, intensity));
+  if (!ctx) return;
+  if (rainTarget > 0.02 && !rainSource) startAmbienceLoop();
+  if (rainGain) rainGain.gain.setTargetAtTime(rainTarget * 0.14, ctx.currentTime, 0.35);
+}
+
 /*
- * Music: a sunny island loop in F major, written for this game. Bass,
- * a marimba style arpeggio and a little whistled tune over I V vi IV.
- * Level 0 is the calm menu loop, 1 adds drums and the tune, 2 is the
- * frantic finish: faster, busier hats, the tune an octave up.
+ * Music: a sunny island loop in F major, written for this game.
  */
 const MUSIC_VOLUME = 0.34;
-let musicBus: GainNode | null = null;
 let wantLevel = -1;
 let level: 0 | 1 | 2 = 0;
 let clock: number | undefined;
 let nextTime = 0;
 let stepIndex = 0;
 
-// Chord roots as MIDI notes, one bar each: F, C, Dm, Bb.
 const ROOTS = [53, 48, 50, 46];
 const CHORDS = [
   [0, 4, 7],
@@ -59,20 +117,18 @@ const CHORDS = [
   [0, 3, 7],
   [0, 4, 7],
 ];
-// Two bars of tune per pair of chords, 16 steps a bar, as MIDI notes (0 = rest).
 const TUNE = [
   [77, 0, 0, 79, 81, 0, 79, 0, 77, 0, 74, 0, 72, 0, 0, 0, 72, 0, 74, 0, 76, 0, 79, 0, 79, 0, 0, 0, 76, 0, 74, 0],
   [74, 0, 0, 72, 74, 0, 77, 0, 81, 0, 79, 0, 77, 0, 0, 0, 74, 0, 72, 0, 70, 0, 72, 0, 74, 0, 0, 0, 77, 0, 0, 0],
 ];
 
-function musicLevel(): number {
-  return settings.music * MUSIC_VOLUME * (ducked ? 0.35 : 1);
-}
-
 onSettings(() => {
   if (!ctx) return;
+  master?.gain.setTargetAtTime(masterLevel(), ctx.currentTime, 0.05);
   musicBus?.gain.setTargetAtTime(musicLevel(), ctx.currentTime, 0.08);
   sfxBus?.gain.setTargetAtTime(settings.sound, ctx.currentTime, 0.05);
+  popBus?.gain.setTargetAtTime(settings.pops, ctx.currentTime, 0.05);
+  ambienceBus?.gain.setTargetAtTime(settings.ambience, ctx.currentTime, 0.08);
 });
 
 function hz(midi: number): number {
@@ -127,13 +183,11 @@ function scheduleStep(i: number, when: number): void {
   const root = ROOTS[bar];
   const chord = CHORDS[bar];
   const sixteenth = 60 / [104, 124, 134][level] / 4;
-  // Bass: root and fifth on a skipping beat.
   if (s === 0 || s === 6 || s === 8 || s === 14) note("triangle", root - 12 + (s === 6 || s === 14 ? 7 : 0), when, sixteenth * 2.2, 0.32);
-  // Marimba arpeggio on the eighths.
   if (s % 2 === 0) {
-    const tone = chord[(s / 2) % 3] + 12 * (1 + Math.floor(s / 6) % 2);
-    note("triangle", root + tone, when, 0.22, level === 0 ? 0.1 : 0.13);
-    note("sine", root + tone + 12, when, 0.12, 0.04);
+    const tonePitch = chord[(s / 2) % 3] + 12 * (1 + (Math.floor(s / 6) % 2));
+    note("triangle", root + tonePitch, when, 0.22, level === 0 ? 0.1 : 0.13);
+    note("sine", root + tonePitch + 12, when, 0.12, 0.04);
   }
   if (level >= 1) {
     if (s === 0 || s === 8 || (level === 2 && (s === 4 || s === 12)) || (level === 1 && s === 10)) drum("kick", when);
@@ -151,7 +205,6 @@ function startClock(): void {
   stepIndex = 0;
   clock = window.setInterval(() => {
     if (!ctx) return;
-    // After the tab sleeps, pick up from now instead of rushing to catch up.
     if (nextTime < ctx.currentTime - 0.2) nextTime = ctx.currentTime + 0.05;
     while (nextTime < ctx.currentTime + 0.2) {
       if (stepIndex % 16 === 0 && wantLevel >= 0) level = wantLevel as 0 | 1 | 2;
@@ -163,9 +216,7 @@ function startClock(): void {
 }
 
 export const music = {
-  /** Start or change the loop: 0 menu, 1 match, 2 the frantic finish. */
   play(l: 0 | 1 | 2) {
-    // A change of level waits for the next bar so the groove holds.
     if (clock === undefined) level = l;
     wantLevel = l;
     startClock();
@@ -178,25 +229,25 @@ export const music = {
   get level(): number {
     return wantLevel;
   },
-  /** Quieter under the pause menu. */
   duck(on: boolean) {
     ducked = on;
     if (ctx && musicBus) musicBus.gain.setTargetAtTime(musicLevel(), ctx.currentTime, 0.1);
   },
 };
 
-function out(pan: number, gain: number): AudioNode | null {
-  if (!ctx || !sfxBus) return null;
+function out(pan: number, gain: number, bus: "sfx" | "pop" = "sfx"): AudioNode | null {
+  const target = bus === "pop" ? popBus : sfxBus;
+  if (!ctx || !target || gain <= 0.008) return null;
   const g = ctx.createGain();
   g.gain.value = gain;
   const p = ctx.createStereoPanner();
   p.pan.value = Math.max(-1, Math.min(1, pan));
-  g.connect(p).connect(sfxBus);
+  g.connect(p).connect(target);
   return g;
 }
 
-function tone(type: OscillatorType, from: number, to: number, dur: number, pan: number, gain: number, delay = 0): void {
-  const dest = out(pan, gain);
+function tone(type: OscillatorType, from: number, to: number, dur: number, pan: number, gain: number, delay = 0, bus: "sfx" | "pop" = "sfx"): void {
+  const dest = out(pan, gain, bus);
   if (!ctx || !dest) return;
   const t = ctx.currentTime + delay;
   const o = ctx.createOscillator();
@@ -212,8 +263,8 @@ function tone(type: OscillatorType, from: number, to: number, dur: number, pan: 
   o.stop(t + dur + 0.02);
 }
 
-function hiss(dur: number, freq: number, pan: number, gain: number): void {
-  const dest = out(pan, gain);
+function hiss(dur: number, freq: number, pan: number, gain: number, bus: "sfx" | "pop" = "sfx"): void {
+  const dest = out(pan, gain, bus);
   if (!ctx || !dest || !noise) return;
   const t = ctx.currentTime;
   const s = ctx.createBufferSource();
@@ -230,53 +281,100 @@ function hiss(dur: number, freq: number, pan: number, gain: number): void {
   s.stop(t + dur);
 }
 
+let alertAt = 0;
+
 export const sfx = {
   throw(pan: number, near: number) {
-    hiss(0.18, 2400, pan, 0.25 * near);
-    tone("triangle", 700, 1400, 0.12, pan, 0.12 * near);
+    hiss(0.18, 2400, pan, 0.25 * near, "pop");
+    tone("triangle", 700, 1400, 0.12, pan, 0.12 * near, 0, "pop");
   },
   pop(pan: number, near: number) {
-    hiss(0.35, 900, pan, 0.6 * near);
-    tone("square", 320, 60, 0.25, pan, 0.18 * near);
-    tone("sine", 1200, 2400, 0.08, pan, 0.12 * near, 0.03);
+    hiss(0.35, 900, pan, 0.6 * near, "pop");
+    tone("square", 320, 60, 0.25, pan, 0.18 * near, 0, "pop");
+    tone("sine", 1200, 2400, 0.08, pan, 0.12 * near, 0.03, "pop");
   },
-  /** One puff of the confetti gun: short and soft, as it fires seven a second. */
   spray(pan: number, near: number) {
-    hiss(0.05, 4200, pan, 0.07 * near);
-    tone("triangle", 1500, 1900, 0.04, pan, 0.03 * near);
+    hiss(0.05, 4200, pan, 0.08 * near, "pop");
+    tone("triangle", 1500, 1900, 0.04, pan, 0.035 * near, 0, "pop");
   },
-  /** A confetti shot landing on someone: a short bright tick. */
   sting(pan: number, near: number) {
-    tone("square", 1900, 2400, 0.03, pan, 0.06 * near);
+    tone("square", 1900, 2400, 0.03, pan, 0.06 * near, 0, "pop");
   },
-  /** A flyer's big bomb: a deeper thump than a pop. */
+  /** Lion confetti shotgun: punchy wide crack + confetti burst. */
+  shotgun(pan: number, near: number) {
+    hiss(0.24, 1600, pan, 0.58 * near, "pop");
+    tone("sawtooth", 240, 58, 0.18, pan, 0.24 * near, 0, "pop");
+    tone("triangle", 1200, 2600, 0.07, pan, 0.1 * near, 0.015, "pop");
+  },
+  /** Lion Roar: deep resonant brassy growl + rallying overtone. */
+  roar(pan: number, near: number) {
+    tone("sawtooth", 190, 95, 0.45, pan, 0.28 * near);
+    tone("triangle", 285, 142, 0.4, pan, 0.18 * near, 0.02);
+    hiss(0.38, 650, pan, 0.25 * near);
+  },
+  /** Wolf Confetti SMG: crisp rapid staccato pop. */
+  smg(pan: number, near: number) {
+    hiss(0.045, 3400, pan, 0.14 * near, "pop");
+    tone("square", 950, 520, 0.045, pan, 0.08 * near, 0, "pop");
+  },
+  /** Mammoth Forward Bash: heavy stampede thud. */
+  bash(pan: number, near: number) {
+    tone("sine", 145, 42, 0.26, pan, 0.42 * near, 0, "pop");
+    hiss(0.22, 520, pan, 0.36 * near, "pop");
+  },
+  /** Mammoth Trunk Cannon: trumpet blast + sonic shock. */
+  trunk(pan: number, near: number) {
+    tone("sawtooth", 310, 620, 0.18, pan, 0.22 * near, 0, "pop");
+    tone("triangle", 620, 440, 0.24, pan, 0.18 * near, 0.12, "pop");
+    hiss(0.22, 1800, pan, 0.28 * near, "pop");
+  },
+  /** Water animal timed hop boost (higher pitch on 2nd chain). */
+  hopBoost(chain: number, pan: number, near: number) {
+    const base = chain >= 2 ? 520 : 380;
+    tone("triangle", base, base * 1.9, 0.16, pan, 0.22 * near);
+    if (chain >= 2) tone("sine", 980, 1560, 0.14, pan, 0.14 * near, 0.04);
+  },
+  /** Conquest mini rocket tower launch. */
+  towerFire(pan: number, near: number) {
+    tone("sawtooth", 440, 1420, 0.19, pan, 0.11 * near, 0, "pop");
+    hiss(0.14, 2800, pan, 0.16 * near, "pop");
+  },
+  /** Incoming missile lock-on warning ping (throttled). */
+  missileAlert() {
+    if (!ctx) return;
+    if (ctx.currentTime - alertAt < 0.32) return;
+    alertAt = ctx.currentTime;
+    tone("square", 1320, 1320, 0.06, 0, 0.11);
+    tone("square", 1760, 1760, 0.07, 0, 0.11, 0.08);
+  },
+  /** Medic 2.5s revive completed. */
+  revive(pan: number, near: number) {
+    [523, 659, 784, 1046].forEach((f, i) => tone("triangle", f, f * 1.01, 0.14, pan, 0.16 * near, i * 0.055));
+  },
   boom(pan: number, near: number) {
-    hiss(0.55, 600, pan, 0.75 * near);
-    tone("square", 220, 40, 0.4, pan, 0.22 * near);
-    tone("sine", 900, 1800, 0.1, pan, 0.1 * near, 0.04);
+    hiss(0.55, 600, pan, 0.75 * near, "pop");
+    tone("square", 220, 40, 0.4, pan, 0.22 * near, 0, "pop");
+    tone("sine", 900, 1800, 0.1, pan, 0.1 * near, 0.04, "pop");
   },
-  /** Your knockout: a deep thump, a crunch and a sparkle on top. */
   ko(pan: number, near: number) {
-    tone("sine", 170, 42, 0.34, pan, 0.42 * near);
-    hiss(0.32, 1300, pan, 0.55 * near);
-    tone("square", 480, 960, 0.08, pan, 0.12 * near, 0.02);
-    [1568, 2093, 2637].forEach((f, i) => tone("triangle", f, f * 1.01, 0.12, pan, 0.11 * near, 0.06 + i * 0.045));
+    tone("sine", 170, 42, 0.34, pan, 0.42 * near, 0, "pop");
+    hiss(0.32, 1300, pan, 0.55 * near, "pop");
+    tone("square", 480, 960, 0.08, pan, 0.12 * near, 0.02, "pop");
+    [1568, 2093, 2637].forEach((f, i) => tone("triangle", f, f * 1.01, 0.12, pan, 0.11 * near, 0.06 + i * 0.045, "pop"));
   },
-  /** A streak: a whoosh up that climbs higher with each knockout in the run. */
-  streak(level: number) {
-    const lift = 2 ** (Math.min(level, 8) / 12);
+  streak(streakLevel: number) {
+    const lift = 2 ** (Math.min(streakLevel, 8) / 12);
     tone("sawtooth", 260 * lift, 1040 * lift, 0.3, 0, 0.07);
     [523, 659, 784, 1046].forEach((f, i) => tone("square", f * lift, f * lift, 0.1, 0, 0.09, 0.05 + i * 0.06));
   },
-  /** The Glide Fish's missiles away: three quick rising whooshes. */
   missiles(pan: number, near: number) {
     [0, 0.07, 0.14].forEach((d) => {
-      tone("sawtooth", 380, 1500, 0.22, pan, 0.07 * near, d);
-      tone("triangle", 900, 1800, 0.12, pan, 0.08 * near, d);
+      tone("sawtooth", 380, 1500, 0.22, pan, 0.07 * near, d, "pop");
+      tone("triangle", 900, 1800, 0.12, pan, 0.08 * near, d, "pop");
     });
   },
   fizzle(pan: number, near: number) {
-    hiss(0.2, 3200, pan, 0.08 * near);
+    hiss(0.2, 3200, pan, 0.08 * near, "pop");
   },
   grab(pan: number, near: number) {
     tone("triangle", 520, 1040, 0.12, pan, 0.25 * near);
@@ -295,7 +393,6 @@ export const sfx = {
   splash(pan: number, near: number) {
     hiss(0.4, 700, pan, 0.3 * near);
   },
-  /** The last seconds of the clock; the final three ring higher. */
   tick(urgent: boolean) {
     tone("square", urgent ? 1175 : 880, urgent ? 1175 : 880, 0.07, 0, 0.09);
   },
@@ -313,7 +410,6 @@ export const sfx = {
     tone("sine", 1800, 1800, 0.12, 0, 0.18);
     tone("sine", 1800, 2200, 0.3, 0, 0.18, 0.16);
   },
-  /** Picked up a power up: a quick rising sparkle. */
   item(pan: number, near: number) {
     [880, 1175, 1568].forEach((f, i) => tone("triangle", f, f * 1.02, 0.1, pan, 0.18 * near, i * 0.05));
   },
@@ -326,8 +422,8 @@ export const sfx = {
     tone("sine", 2400, 2200, 0.12, pan, 0.1 * near, 0.03);
   },
   zap(pan: number, near: number) {
-    hiss(0.5, 4500, pan, 0.5 * near);
-    tone("square", 90, 40, 0.4, pan, 0.2 * near);
+    hiss(0.5, 4500, pan, 0.5 * near, "pop");
+    tone("square", 90, 40, 0.4, pan, 0.2 * near, 0, "pop");
   },
   end() {
     [784, 659, 523, 784, 1046].forEach((f, i) => tone("triangle", f, f, 0.22, 0, 0.2, i * 0.12));
@@ -335,17 +431,12 @@ export const sfx = {
 };
 
 export interface ChimeNote {
-  /** MIDI pitch. */
   m: number;
-  /** Start, in seconds from now. */
   at: number;
-  /** How long it rings, in seconds. */
   dur: number;
-  /** A bell rings out with a soft overtone; a pluck is short and bright. */
   kind: "bell" | "pluck";
 }
 
-/** Play a little tune of bell and pluck notes on the sounds bus. */
 export function chime(notes: readonly ChimeNote[], gain: number, pan = 0): void {
   const dest = out(pan, gain);
   if (!ctx || !dest) return;
@@ -364,7 +455,6 @@ export function chime(notes: readonly ChimeNote[], gain: number, pan = 0): void 
     body.connect(env);
     body.start(t);
     body.stop(t + x.dur + 0.02);
-    // The bell's shimmer: a quiet overtone that fades faster than the note.
     const over = ctx.createOscillator();
     const og = ctx.createGain();
     over.type = "sine";
@@ -377,14 +467,7 @@ export function chime(notes: readonly ChimeNote[], gain: number, pan = 0): void 
   }
 }
 
-/*
- * Animal moods: where the animals used to chatter, a soft tone on each
- * animal's own note says how it feels. Happy steps up, cheer runs up
- * three notes, sad steps down, ouch is one quick drop. Notes snap to the
- * F major pentatonic so they never clash with the music.
- */
 export type Mood = "happy" | "cheer" | "sad" | "ouch";
-// Each animal's note: small and quick animals high, big ones lower.
 const ANIMAL_NOTE: Record<string, number> = {
   lion: 77,
   wolf: 74,
@@ -400,10 +483,8 @@ const ANIMAL_NOTE: Record<string, number> = {
   bat: 93,
   frog: 81,
 };
-// F major pentatonic steps above F: F G A C D.
 const PENTA = [0, 2, 4, 7, 9];
 
-/** The pentatonic note `steps` away from `midi` (which should already be on the scale). */
 export function scaleStep(midi: number, steps: number): number {
   const rel = midi - 53;
   const oct = Math.floor(rel / 12);
@@ -413,7 +494,6 @@ export function scaleStep(midi: number, steps: number): number {
   return 53 + Math.floor(k / 5) * 12 + PENTA[((k % 5) + 5) % 5];
 }
 
-/** The notes an animal plays for a mood. */
 export function moodNotes(animal: string, mood: Mood): ChimeNote[] {
   const base = ANIMAL_NOTE[animal] ?? 77;
   const p = (steps: number, at: number, dur: number): ChimeNote => ({ m: scaleStep(base, steps), at, dur, kind: "pluck" });
@@ -425,16 +505,13 @@ export function moodNotes(animal: string, mood: Mood): ChimeNote[] {
 
 let moodAt = 0;
 
-/** An animal nearby reacts to what just happened to it. */
 export function moodTone(animal: string, mood: Mood, pan = 0, near = 1): void {
   if (!ctx || !settings.chimes || near < 0.15) return;
-  // A crowd of reactions at once would turn to mush; let one through at a time.
   if (ctx.currentTime - moodAt < 0.18) return;
   moodAt = ctx.currentTime;
   chime(moodNotes(animal, mood), 0.1 * near, pan);
 }
 
-/** A short buzz on phones that allow it (not iPhone Safari). */
 export function buzz(ms: number | number[]): void {
   if (!settings.vibrate) return;
   try {

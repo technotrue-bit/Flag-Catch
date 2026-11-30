@@ -19,9 +19,9 @@ describe("CPU line ups fit the world", () => {
     for (const ids of lineups("lagoon")) for (const id of ids) expect(ANIMALS[id].cls).not.toBe("land");
   });
 
-  it("the bowl and the pogo still get about on land, so they stay picks on lava", () => {
-    expect(worldFit(ANIMALS.goldfish, "lava")).toBeGreaterThan(POOR_FIT);
-    expect(worldFit(ANIMALS.frog, "lava")).toBeGreaterThan(POOR_FIT);
+  it("all swimmers including goldfish and frog are slow on land (v0.5), so they sit out lava", () => {
+    expect(worldFit(ANIMALS.goldfish, "lava")).toBeLessThan(POOR_FIT);
+    expect(worldFit(ANIMALS.frog, "lava")).toBeLessThan(POOR_FIT);
   });
 
   it("favors swimmers on the reef, grippy animals on ice and leaves flyers out of the storm more often", () => {
@@ -59,7 +59,7 @@ describe("CPU line ups fit the world", () => {
   it("each map has its own animals", () => {
     expect(whoPlays("home")).toBe("EVERYONE");
     expect(whoPlays("lagoon")).toBe("SWIMMERS & FLYERS");
-    expect(whoPlays("dunes")).toBe("LAND & FLYERS + GOLDFISH, FROG");
+    expect(whoPlays("dunes")).toBe("LAND & FLYERS");
     expect(allowedAnimals("lava")).not.toContain("shark");
     for (const world of WORLD_IDS) {
       // Every map has animals of every job, so a team is never short.

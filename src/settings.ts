@@ -1,21 +1,33 @@
 /**
- * Player settings, kept on the phone: sound levels, chimes, view comfort
- * and control layout. Pure logic over a tiny store so the tests can run it;
- * the game reads `settings` and listens for changes.
+ * Player settings, kept locally: full audio controls (master, music, sfx,
+ * pops/weapons, ambience/weather, mute, chimes), map zoom, holiday decor,
+ * view comfort and control layout.
  */
+import { HOLIDAY_OPTIONS, type HolidaySetting } from "./holiday";
 import type { Store } from "./progress";
 
 export type CamTurn = "slow" | "normal" | "fast";
-/** How much the game draws: Low for older phones, High for shadows, glow, reflections and grass. */
+/** How much the game draws: Low for older phones, High for shadows, glow, reflections, bending grass and swaying foliage. */
 export type Graphics = "low" | "normal" | "high";
 export const GRAPHICS: readonly Graphics[] = ["low", "normal", "high"];
+export const MAP_ZOOMS = [1, 1.5, 2.5, 3.5, 5] as const;
+export type MapZoom = (typeof MAP_ZOOMS)[number];
 
 export interface Settings {
   /** Camera zoom, 0 out to 1 in. */
   zoom: number;
-  /** 0 to 1. */
+  /** Master volume, 0 to 1. */
+  master: number;
+  /** Music volume, 0 to 1. */
   music: number;
+  /** General SFX volume, 0 to 1. */
   sound: number;
+  /** Pops, firecrackers, confetti & weapons volume, 0 to 1. */
+  pops: number;
+  /** Weather, rain & wind ambience volume, 0 to 1. */
+  ambience: number;
+  /** Quick master mute switch. */
+  muted: boolean;
   /** Cue chimes for the big moments and the animals' mood tones. */
   chimes: boolean;
   /** Screen shake strength, 0 to 1. */
@@ -33,14 +45,22 @@ export interface Settings {
   dsMode: boolean;
   /** Graphics quality. */
   graphics: Graphics;
-  /** The see-through scoreboard of knockouts, times knocked out and streaks. */
+  /** The see-through scoreboard of knockouts, assists, times knocked out and streaks. */
   scoreboard: boolean;
+  /** Seasonal holiday decor override ("auto" | "off" | "christmas" | "halloween"). */
+  holiday: HolidaySetting;
+  /** Minimap tactical zoom scale (1 close-up, 1.5x to 5x zoomed out). */
+  mapZoom: MapZoom;
 }
 
 export const DEFAULTS: Readonly<Settings> = {
   zoom: 0.5,
+  master: 1,
   music: 0.8,
   sound: 0.9,
+  pops: 0.95,
+  ambience: 0.75,
+  muted: false,
   chimes: true,
   shake: 1,
   calm: false,
@@ -49,14 +69,17 @@ export const DEFAULTS: Readonly<Settings> = {
   bigButtons: false,
   vibrate: true,
   dsMode: false,
-  graphics: "normal",
+  graphics: "high",
   scoreboard: true,
+  holiday: "auto",
+  mapZoom: 1.5,
 };
 
 const KEY = "flagcatch.settings";
 
 const unit = (v: unknown, d: number) => (typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : d);
 const pick = <T extends string>(v: unknown, options: readonly T[], d: T): T => (options.includes(v as T) ? (v as T) : d);
+const pickZoom = (v: unknown, d: MapZoom): MapZoom => (MAP_ZOOMS.includes(v as MapZoom) ? (v as MapZoom) : d);
 const bool = (v: unknown, d: boolean) => (typeof v === "boolean" ? v : d);
 
 /** Settings from the store, falling back to the defaults and to the older Zoom and Music keys. */
@@ -69,9 +92,12 @@ export function loadSettings(store: Store | null): Settings {
       const p = JSON.parse(raw) as Partial<Record<keyof Settings | "voice", unknown>>;
       return {
         zoom: unit(p.zoom, s.zoom),
+        master: unit(p.master, s.master),
         music: unit(p.music, s.music),
         sound: unit(p.sound, s.sound),
-        // Chimes took the place of the old Voices switch; Voices off keeps them off.
+        pops: unit(p.pops, s.pops),
+        ambience: unit(p.ambience, s.ambience),
+        muted: bool(p.muted, s.muted),
         chimes: bool(p.chimes, p.voice === "off" ? false : s.chimes),
         shake: unit(p.shake, s.shake),
         calm: bool(p.calm, s.calm),
@@ -82,9 +108,10 @@ export function loadSettings(store: Store | null): Settings {
         dsMode: bool(p.dsMode, s.dsMode),
         graphics: pick(p.graphics, GRAPHICS, s.graphics),
         scoreboard: bool(p.scoreboard, s.scoreboard),
+        holiday: pick(p.holiday, HOLIDAY_OPTIONS, s.holiday),
+        mapZoom: pickZoom(p.mapZoom, s.mapZoom),
       };
     }
-    // Before this settings card, Zoom and Music had keys of their own.
     const zoom = Number(store.getItem("flagcatch.zoom"));
     if (store.getItem("flagcatch.zoom") !== null && Number.isFinite(zoom)) s.zoom = unit(zoom, s.zoom);
     if (store.getItem("flagcatch.music") === "0") s.music = 0;

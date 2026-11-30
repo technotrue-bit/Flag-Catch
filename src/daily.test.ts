@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ANIMALS, ANIMAL_IDS } from "./animals";
 import { DAILY_BONUS, dailyFor, dayBefore, dayKey, goalProgress, goalText } from "./daily";
 import { clearDaily, fresh, merge, parse, streakOn } from "./progress";
-import { WORLD_IDS } from "./worlds";
+import { WORLD_IDS, WORLDS } from "./worlds";
 
 const days = (from: string, n: number): string[] => {
   const [y, m, d] = from.split("-").map(Number);
@@ -48,8 +48,8 @@ describe("Daily Flag", () => {
       if (d.world === "lagoon") expect(cls).not.toBe("land");
       seen.add(d.world);
     }
-    // Over a year every world comes up.
-    expect(seen.size).toBe(WORLD_IDS.length);
+    // Over a year every standard (non-Conquest) world comes up.
+    expect(seen.size).toBe(WORLDS.filter((w) => !w.conquest).length);
   });
 
   it("names the goal and checks it against the match", () => {

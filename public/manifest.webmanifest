@@ -1,7 +1,7 @@
 {
-  "name": "Flag Catch",
-  "short_name": "Flag Catch",
-  "description": "Steal their flags and bring them home. A colorful 3D capture the flag game.",
+  "name": "Flag Pop",
+  "short_name": "Flag Pop",
+  "description": "Fast, colorful 3D capture-the-flag, Horde defense, and 128v128 Conquest Control action.",
   "start_url": "/",
   "display": "fullscreen",
   "orientation": "any",

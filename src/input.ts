@@ -20,6 +20,10 @@ export interface Controls {
   itemQueued: boolean;
   /** Set by a tap on the medic's FLAG button (or R); cleared once used. */
   plantQueued: boolean;
+  /** Set by a tap on Special ability (Trunk Cannon / Lion Roar) or Q/F; cleared once used. */
+  specialQueued: boolean;
+  /** Set by a tap on Conquest Mini Rocket Tower deploy (or T); cleared once used. */
+  towerQueued: boolean;
   /** Held to stay under water (swimmers only). */
   dive: boolean;
   /** The on-screen Jump button calls this; keys and button combine. */
@@ -50,6 +54,8 @@ export function createControls(surface: HTMLElement): Controls {
     },
     itemQueued: false,
     plantQueued: false,
+    specialQueued: false,
+    towerQueued: false,
     setButtonJump(down: boolean) {
       buttonJump = down;
       c.jump = keyJump || buttonJump;
@@ -122,7 +128,9 @@ export function createControls(surface: HTMLElement): Controls {
     keys.add(e.code);
     if (e.code === "KeyJ" || e.code === "KeyK" || e.code === "Enter") c.throwQueued = true;
     if (e.code === "KeyE" || e.code === "KeyI") c.itemQueued = true;
-    if (e.code === "KeyR" || e.code === "KeyQ") c.plantQueued = true;
+    if (e.code === "KeyR") c.plantQueued = true;
+    if (e.code === "KeyQ" || e.code === "KeyF") c.specialQueued = true;
+    if (e.code === "KeyT" || e.code === "KeyG") c.towerQueued = true;
     syncKeys();
   });
   window.addEventListener("keyup", (e) => {

@@ -1,16 +1,17 @@
 {
-  "name": "flag-catch",
+  "name": "flag-pop",
   "private": true,
-  "version": "0.0.1",
+  "version": "0.5.0",
   "type": "module",
-  "description": "FLAG CATCH: a fast, colorful 3D capture the flag game for TrueAIGaming.com. Phone first, landscape.",
+  "description": "FLAG POP: fast, colorful 3D capture the flag, Horde defense, and 128v128 Conquest Control.",
   "scripts": {
-    "dev": "vite --port 5181 --strictPort",
+    "dev": "vite --port 3000",
     "build": "tsc --noEmit && vite build",
     "build:portal": "tsc --noEmit && VITE_PORTAL=1 vite build --outDir dist-portal",
     "typecheck": "tsc --noEmit",
-    "preview": "vite preview --port 5181 --strictPort",
-    "test": "vitest run"
+    "preview": "vite preview --port 3000",
+    "test": "vitest run",
+    "lint": "tsc --noEmit"
   },
   "dependencies": {
     "@supabase/realtime-js": "2.118.0",

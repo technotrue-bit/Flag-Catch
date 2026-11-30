@@ -35,7 +35,7 @@ describe("settings", () => {
     expect(s.leftHanded).toBe(false);
     expect(loadSettings(memory({ "flagcatch.settings": JSON.stringify({ dsMode: "on" }) })).dsMode).toBe(false);
     expect(loadSettings(memory({ "flagcatch.settings": "{oops" }))).toEqual(DEFAULTS);
-    expect(loadSettings(memory({ "flagcatch.settings": JSON.stringify({ graphics: "ultra" }) })).graphics).toBe("normal");
+    expect(loadSettings(memory({ "flagcatch.settings": JSON.stringify({ graphics: "ultra" }) })).graphics).toBe(DEFAULTS.graphics);
   });
 
   it("turn the camera slower or faster", () => {
