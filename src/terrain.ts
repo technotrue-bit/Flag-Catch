@@ -80,6 +80,22 @@ let sz = 1;
 let bridgeXs: number[] = [];
 let bridgeWidth = 20;
 
+/**
+ * The ground is asked for the same few spots over and over in a step (an
+ * animal's move, its water check, its ring, its shadow): the last answers are
+ * kept in a small table, exactly as worked out, and the table is cleared
+ * whenever the island changes.
+ */
+const MEMO = 4096;
+const memoX = new Float64Array(MEMO).fill(NaN);
+const memoZ = new Float64Array(MEMO);
+const memoH = new Float64Array(MEMO);
+const bits = new Float64Array(2);
+const words = new Int32Array(bits.buffer);
+function clearMemo(): void {
+  memoX.fill(NaN);
+}
+
 export let WORLD_HALF_X = 0;
 export let WORLD_HALF_Z = 0;
 /** Channel centers between the lands; past these lines you are in a homeland. */
@@ -103,6 +119,7 @@ export function setMap(def: MapDef): void {
   BRIDGES = bridgeXs;
   BRIDGE_X = bridgeXs.length ? Math.max(...bridgeXs) : 0;
   bridgeWidth = 20 * (1 + (def.scale - 1) * 0.35) ** 2 * world.bridgeWidth;
+  clearMemo();
 }
 setMap(MAPS[0]);
 
@@ -131,6 +148,18 @@ export function mapScale(): number {
 }
 
 export function groundHeight(x: number, z: number): number {
+  bits[0] = x;
+  bits[1] = z;
+  const slot = (Math.imul(words[0] ^ Math.imul(words[1], 0x27d4eb2d), 0x165667b1) ^ Math.imul(words[2] ^ Math.imul(words[3], 0x9e3779b1), 0x85ebca77)) >>> 20;
+  if (memoX[slot] === x && memoZ[slot] === z) return memoH[slot];
+  const h = heightAt(x, z);
+  memoX[slot] = x;
+  memoZ[slot] = z;
+  memoH[slot] = h;
+  return h;
+}
+
+function heightAt(x: number, z: number): number {
   const u = x / sx;
   const v = z / sz;
   let f = Math.max(lobe(u, v, 0, 0, 40, 32), lobe(u, v, 0, HOME_V, 34, 32), lobe(u, v, 0, -HOME_V, 34, 32));
@@ -148,7 +177,8 @@ export function groundHeight(x: number, z: number): number {
   const lagoons = 5.5 * world.lagoons * (bump(u - 13, v + 6, 55) + bump(u + 13, v - 6, 55));
   const hills = 3.2 * (bump(u + 20, v - 66, 90) + bump(u - 20, v + 66, 90));
   let h = DOME * f + (rolls + hills) * land - lagoons - 1.2;
-  if (world.id !== "home") h += world.shape(u, v, land) * calm(x, u, v);
+  let still = NaN;
+  if (world.id !== "home") h += world.shape(u, v, land) * (still = calm(x, u, v));
   if (map.gigantic) {
     const lakes = world.liquid === "lava" || allLand || openConquest ? 0 : 1;
     h -= 6 * lakes * (bump(u + 26, v + 14, 70) + bump(u - 26, v - 14, 70));
@@ -159,7 +189,7 @@ export function groundHeight(x: number, z: number): number {
     h = Math.max(h, h * (1 - pad) + 2.6 * pad);
   }
   if (world.fill) {
-    const k = world.fill(u, v) * calm(x, u, v);
+    const k = world.fill(u, v) * (still === still ? still : calm(x, u, v));
     if (k > 0) h += (Math.max(h, 1.6) - h) * Math.min(1, k);
   }
   // Keep diagonal Conquest control flag pads dry and level.

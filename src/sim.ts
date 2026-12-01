@@ -3566,11 +3566,12 @@ function cpuInput(m: Match, p: Player): Input {
       jump = p.onSurface ? groundHeight(p.x + fwdX * 3, p.z + fwdZ * 3) - p.y > 1.2 || m.rng() < 0.004 : p.vy > 0;
     }
   }
-  const ducks =
+  // Only divers duck, so only they look for danger (the checks draw no random numbers).
+  const ducks = () =>
     p.foe >= 0 && wet(m, p.x, p.z)
       ? !!incoming(m, p) || threatened(m, p) || (p.hp < p.maxHp && p.breath > 2)
       : threatened(m, p);
-  const dive = !flyer && p.def.dive && ((ducks && m.rng() < sk.dodge + 0.3) || (p.carrying >= 0 && p.breath > 2.5));
+  const dive = !flyer && p.def.dive && ((ducks() && m.rng() < sk.dodge + 0.3) || (p.carrying >= 0 && p.breath > 2.5));
   const useItem = p.item !== null && (sk.itemSmart ? cpuWantsItem(m, p, d) : p.itemHeld > 2 + ((p.id % Math.max(1, m.players.length / 2)) % 5));
   const plant = p.medic && cpuWantsPlant(m, p);
   // Conquest defenders, tacticians, and pushers deploy mini rocket towers around owned or contested flags.
@@ -3597,6 +3598,8 @@ function cpuGun(m: Match, p: Player, sk: Skill): boolean {
   let keen = 0;
   for (const o of m.players) {
     if (o.team === p.team || o.stun > 0 || o.diving || o.out > 0) continue;
+    // Far off along either axis means far off: skip the distance (same answer, a fraction of the work).
+    if (Math.abs(o.x - p.x) > 15 || Math.abs(o.z - p.z) > 15) continue;
     const od = Math.hypot(o.x - p.x, o.z - p.z);
     if (od > 15 || od < 0.8 || o.y > p.y + 1.5 || o.y < p.y - 3) continue;
     let ax = o.x;
@@ -3633,7 +3636,7 @@ function cpuBomb(m: Match, p: Player, sk: Skill): boolean {
   let thief = false;
   for (const o of m.players) {
     if (o.team === p.team || o.stun > 0 || o.diving || o.out > 0 || Math.abs(o.y - surf) > 3) continue;
-    if (Math.hypot(o.x - lx, o.z - lz) > r) continue;
+    if (Math.abs(o.x - lx) > r || Math.abs(o.z - lz) > r || Math.hypot(o.x - lx, o.z - lz) > r) continue;
     n++;
     if (o.carrying >= 0) thief = true;
   }
@@ -3651,6 +3654,7 @@ function cpuMissiles(m: Match, p: Player, sk: Skill): boolean {
   let prize = false;
   for (const o of m.players) {
     if (o.team === p.team || o.stun > 0 || o.diving || o.out > 0) continue;
+    if (Math.abs(o.x - p.x) > 32 || Math.abs(o.z - p.z) > 32) continue;
     const d = Math.hypot(o.x - p.x, o.z - p.z);
     if (d > 32) continue;
     if (Math.cos(wrapAngle(Math.atan2(o.x - p.x, o.z - p.z) - p.heading)) < 0.2) continue;
@@ -3729,12 +3733,15 @@ function cpuWantsItem(m: Match, p: Player, goalDist: number): boolean {
 
 function countEnemies(m: Match, p: Player, r: number): number {
   let n = 0;
-  for (const o of m.players) if (o.team !== p.team && o.stun <= 0 && !o.diving && Math.hypot(o.x - p.x, o.z - p.z) < r) n++;
+  for (const o of m.players) {
+    if (o.team === p.team || o.stun > 0 || o.diving || Math.abs(o.x - p.x) >= r || Math.abs(o.z - p.z) >= r) continue;
+    if (Math.hypot(o.x - p.x, o.z - p.z) < r) n++;
+  }
   return n;
 }
 
 function threatened(m: Match, p: Player): boolean {
-  return m.fires.some((f) => f.team !== p.team && f.damage !== 0 && Math.hypot(f.x - p.x, f.z - p.z) < 7);
+  return m.fires.some((f) => f.team !== p.team && f.damage !== 0 && Math.abs(f.x - p.x) < 7 && Math.abs(f.z - p.z) < 7 && Math.hypot(f.x - p.x, f.z - p.z) < 7);
 }
 
 
@@ -4331,7 +4338,7 @@ function planRun(m: Match, p: Player, gx: number, gz: number, sk: Skill): void {
     let left = 0;
     let right = 0;
     for (const o of m.players) {
-      if (o.team === p.team || o.out > 0 || Math.hypot(o.x - p.x, o.z - p.z) > 40 * s) continue;
+      if (o.team === p.team || o.out > 0 || Math.abs(o.x - p.x) > 40 * s || Math.abs(o.z - p.z) > 40 * s || Math.hypot(o.x - p.x, o.z - p.z) > 40 * s) continue;
       if ((o.x - p.x) * flip > 0) right++;
       else left++;
     }
@@ -4905,7 +4912,7 @@ function push(m: Match, p: Player, sk: Skill): number {
 
 function countNear(m: Match, team: Team, x: number, z: number, r: number): number {
   let n = 0;
-  for (const o of m.players) if (o.team === team && o.stun <= 0 && Math.hypot(o.x - x, o.z - z) < r) n++;
+  for (const o of m.players) if (o.team === team && o.stun <= 0 && Math.abs(o.x - x) < r && Math.abs(o.z - z) < r && Math.hypot(o.x - x, o.z - z) < r) n++;
   return n;
 }
 

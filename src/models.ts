@@ -26,13 +26,25 @@ RAMP.generateMipmaps = false;
 RAMP.colorSpace = THREE.NoColorSpace;
 
 const matCache = new Map<string, THREE.MeshToonMaterial>();
+const paletteMats = new WeakSet<THREE.Material>();
 export function toon(color: string): THREE.MeshToonMaterial {
   let m = matCache.get(color);
   if (!m) {
     m = new THREE.MeshToonMaterial({ color, gradientMap: RAMP });
     matCache.set(color, m);
+    paletteMats.add(m);
   }
   return m;
+}
+
+/** The plain palette color of a shared toon() material (they never change), or null for any other material. */
+export function paletteColor(mat: THREE.Material): THREE.Color | null {
+  return paletteMats.has(mat) ? (mat as THREE.MeshToonMaterial).color : null;
+}
+let baked: THREE.MeshToonMaterial | null = null;
+/** toon() with its color carried by each vertex, so pieces of many palette colors draw as one. */
+export function bakedToon(): THREE.MeshToonMaterial {
+  return (baked ??= new THREE.MeshToonMaterial({ color: "#ffffff", gradientMap: RAMP, vertexColors: true }));
 }
 
 const boxGeo = new THREE.BoxGeometry(1, 1, 1);

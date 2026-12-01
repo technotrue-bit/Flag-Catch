@@ -62,6 +62,8 @@ export function maxPixelRatio(level: Graphics, device: number): number {
 const GradeShader = {
   uniforms: {
     tDiffuse: { value: null as THREE.Texture | null },
+    tBloom: { value: null as THREE.Texture | null },
+    uBloom: { value: 0 },
     uVignette: { value: 0.2 },
     uSaturation: { value: 1.1 },
     uContrast: { value: 1.05 },
@@ -75,6 +77,8 @@ const GradeShader = {
     }`,
   fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse;
+    uniform sampler2D tBloom;
+    uniform float uBloom;
     uniform float uVignette;
     uniform float uSaturation;
     uniform float uContrast;
@@ -82,6 +86,8 @@ const GradeShader = {
     varying vec2 vUv;
     void main() {
       vec4 c = texture2D(tDiffuse, vUv);
+      // The glow, added here rather than in a pass of its own over the whole screen.
+      if (uBloom > 0.5) c += texture2D(tBloom, vUv);
       vec3 lin = max(c.rgb, 0.0);
       c.rgb = mix(lin * 12.92, 1.055 * pow(lin, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, lin));
       float l = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
@@ -113,6 +119,38 @@ export interface Look {
   render(scene: THREE.Scene, camera: THREE.Camera): void;
 }
 
+/**
+ * UnrealBloomPass ends by adding its glow over the whole full size scene, a
+ * full screen pass of its own (on a phone's tiled GPU, a reload and resolve of
+ * the scene). The grade pass reads the scene anyway, so the glow is added
+ * there instead: the same sum, one full screen pass fewer.
+ */
+function foldBloom(bloom: UnrealBloomPass, grade: ShaderPass): void {
+  const pass = bloom as unknown as { blendMaterial: THREE.ShaderMaterial; renderTargetsHorizontal: THREE.WebGLRenderTarget[] };
+  const u = grade.uniforms as typeof GradeShader.uniforms;
+  u.tBloom.value = pass.renderTargetsHorizontal[0].texture;
+  const run = bloom.render.bind(bloom);
+  const quad = (bloom as unknown as { _fsQuad: { material: THREE.Material; render: (r: THREE.WebGLRenderer) => void } })._fsQuad;
+  const realRender = quad.render.bind(quad);
+  bloom.render = (renderer, writeBuffer, readBuffer, delta, mask) => {
+    // Everything up to the last step (the blend over the scene), which is skipped.
+    quad.render = (r) => {
+      if (quad.material !== pass.blendMaterial) realRender(r);
+    };
+    try {
+      run(renderer, writeBuffer, readBuffer, delta, mask);
+    } finally {
+      quad.render = realRender;
+    }
+  };
+  // The grade adds the glow only while the bloom pass runs (the frame rate net can turn it off).
+  const gradeRender = grade.render.bind(grade);
+  grade.render = (renderer, writeBuffer, readBuffer, delta, mask) => {
+    u.uBloom.value = bloom.enabled ? 1 : 0;
+    gradeRender(renderer, writeBuffer, readBuffer, delta, mask);
+  };
+}
+
 export function createLook(renderer: THREE.WebGLRenderer): Look {
   let level: Graphics = "normal";
   let composer: EffectComposer | null = null;
@@ -140,7 +178,9 @@ export function createLook(renderer: THREE.WebGLRenderer): Look {
     const bloomSize = bloom.setSize.bind(bloom);
     bloom.setSize = (w, h) => bloomSize(Math.max(1, Math.round(w / 2)), Math.max(1, Math.round(h / 2)));
     composer.addPass(bloom);
-    composer.addPass(new ShaderPass(GradeShader));
+    const grade = new ShaderPass(GradeShader);
+    composer.addPass(grade);
+    foldBloom(bloom, grade);
     composer.setPixelRatio(renderer.getPixelRatio());
     composer.setSize(size.x, size.y);
   };

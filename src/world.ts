@@ -4,6 +4,7 @@
  */
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { mergeStatic } from "./merge";
 import {
   type DestructibleBuildingRig,
   RAMP,
@@ -182,6 +183,8 @@ export function buildWorld(
     rig.root.rotation.y = b.rot;
     rig.setState(b.state);
     shade(rig.root, look);
+    // Each state is still within itself: a few draws a building in place of a hundred.
+    for (const part of [rig.intact, rig.damaged, rig.rubble]) mergeStatic(part);
     group.add(rig.root);
     buildingRigs.push(rig);
     keepList.push(rig.root);
@@ -195,6 +198,8 @@ export function buildWorld(
     const fz = -(WORLD_HALF_Z + 44);
     fair.root.position.set(fx, Math.max(groundHeight(fx * 0.7, -WORLD_HALF_Z * 0.85), 5) + 4, fz);
     fair.root.rotation.y = -0.35;
+    mergeStatic(fair.wheel);
+    mergeStatic(fair.root, new Set([fair.wheel]));
     group.add(fair.root);
     keepList.push(fair.root);
     fairWheel = fair.wheel;
@@ -515,6 +520,7 @@ export function buildWorld(
     }
     const festUpper = g.getObjectByName("festUpper");
     if (festUpper) {
+      mergeStatic(festUpper);
       keepList.push(festUpper);
       festFaders.push({ at: bannerAt ?? g.getWorldPosition(new THREE.Vector3()), group: festUpper });
     }
@@ -532,6 +538,14 @@ export function buildWorld(
   // one shape per material, a handful of draws for the whole island in
   // place of one for every little piece (well over a hundred on the big maps).
   batchStill(group, new Set<THREE.Object3D>([...faders.map((f) => f.mesh), ...stations.map((v) => v.box), ...keepList]), look);
+
+  // Almost nothing on the island moves: its thousands of pieces have their
+  // place worked out once, here, and only these are placed again each frame.
+  const moving = new Set<THREE.Object3D>([sun, sun.target, water, ...stations.map((v) => v.box), ...weathers.map((w) => w.points)]);
+  if (sky) moving.add(sky);
+  if (leaves) moving.add(leaves.mesh);
+  if (fairWheel) moving.add(fairWheel);
+  freezeStill(group, moving);
 
   const waterMat = water.material as THREE.MeshToonMaterial | THREE.MeshStandardMaterial;
   const shallow = new THREE.Color(P.waterShallow);
@@ -1145,28 +1159,71 @@ function batchStill(group: THREE.Group, keep: Set<THREE.Object3D>, look: Scenery
     for (let q: THREE.Object3D | null = o; q && q !== group; q = q.parent) if (keep.has(q)) return true;
     return false;
   };
-  const byMat = new Map<THREE.Material, { meshes: THREE.Mesh[]; geos: THREE.BufferGeometry[] }>();
+  const byMat = new Map<string, { mat: THREE.Material; basic: boolean; cast: boolean; receive: boolean; meshes: THREE.Mesh[]; geos: THREE.BufferGeometry[] }>();
   group.traverse((o) => {
     const mesh = o as THREE.Mesh;
     // Only the toon props: the ground, sea, sky and batches stay as they are.
-    if (!mesh.isMesh || (mesh as THREE.InstancedMesh).isInstancedMesh || !(mesh.material instanceof THREE.MeshToonMaterial)) return;
+    // The opaque, untextured basic ones too: the holiday bulbs, whose shared materials twinkle as one.
+    const plainBasic = mesh.material instanceof THREE.MeshBasicMaterial && !mesh.material.transparent && !mesh.material.map;
+    if (!mesh.isMesh || (mesh as THREE.InstancedMesh).isInstancedMesh || !(mesh.material instanceof THREE.MeshToonMaterial || plainBasic)) return;
     if (mesh.parent === group || kept(mesh)) return;
+    // A bulb joins only as it is: shown, not mirrored, and keeping its own shadow settings.
+    if (plainBasic && (!visibleIn(mesh, group) || mesh.matrixWorld.determinant() < 0)) return;
     let g = mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
     if (g.index) g = g.toNonIndexed();
     for (const name of Object.keys(g.attributes)) if (name !== "position" && name !== "normal") g.deleteAttribute(name);
-    let entry = byMat.get(mesh.material);
-    if (!entry) byMat.set(mesh.material, (entry = { meshes: [], geos: [] }));
+    const mat = mesh.material as THREE.Material;
+    const key = plainBasic ? `${mat.uuid}|${+mesh.castShadow}${+mesh.receiveShadow}` : mat.uuid;
+    let entry = byMat.get(key);
+    if (!entry) byMat.set(key, (entry = { mat, basic: plainBasic, cast: mesh.castShadow, receive: mesh.receiveShadow, meshes: [], geos: [] }));
     entry.meshes.push(mesh);
     entry.geos.push(g);
   });
-  for (const [mat, { meshes, geos }] of byMat) {
+  for (const { mat, basic, cast, receive, meshes, geos } of byMat.values()) {
     const merged = mergeGeometries(geos);
+    for (const g of geos) g.dispose();
     if (!merged) continue;
     for (const m of meshes) m.parent?.remove(m);
     const one = new THREE.Mesh(merged, mat);
-    one.castShadow = one.receiveShadow = look.shadows;
+    if (basic) {
+      one.castShadow = cast;
+      one.receiveShadow = receive;
+    } else one.castShadow = one.receiveShadow = look.shadows;
     group.add(one);
   }
+}
+
+function visibleIn(o: THREE.Object3D, root: THREE.Object3D): boolean {
+  for (let q: THREE.Object3D | null = o; q && q !== root; q = q.parent) if (!q.visible) return false;
+  return true;
+}
+
+/**
+ * Works out the place of everything under `root` once and stops three.js
+ * redoing it every frame, except for `moving` things (and what they carry),
+ * which go on being placed as usual. Showing and hiding still works as before.
+ */
+function freezeStill(root: THREE.Object3D, moving: ReadonlySet<THREE.Object3D>): void {
+  root.updateMatrixWorld(true);
+  const visit = (o: THREE.Object3D) => {
+    if (moving.has(o)) return;
+    o.matrixAutoUpdate = false;
+    for (const c of o.children) visit(c);
+  };
+  visit(root);
+  // And three.js needn't even walk the still ones: each frame only the moving
+  // things (under still parents, so their parents' places hold) are placed.
+  const movers: THREE.Object3D[] = [];
+  root.traverse((o) => {
+    if (o === root || !moving.has(o)) return;
+    for (let q = o.parent; q && q !== root; q = q.parent) if (moving.has(q)) return;
+    movers.push(o);
+  });
+  const walkAll = root.updateMatrixWorld.bind(root);
+  root.updateMatrixWorld = (force?: boolean) => {
+    if (force || root.matrixWorldNeedsUpdate) return walkAll(force);
+    for (const o of movers) if (o.parent) o.updateMatrixWorld(false);
+  };
 }
 
 /** Things that cast and catch the sun's shadows when High graphics has them. */

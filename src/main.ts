@@ -151,6 +151,18 @@ renderer.setPixelRatio(sharpness.ratio);
 app.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
+// The scene itself never moves, and hidden things (most of the 256 animals'
+// full rigs in Conquest, spare effects) aren't drawn, so three.js needn't
+// place them every frame: each is placed again the moment it shows.
+scene.matrixAutoUpdate = false;
+scene.updateMatrixWorld = function (force?: boolean): void {
+  if (this.matrixWorldNeedsUpdate || force) {
+    this.matrixWorld.copy(this.matrix);
+    this.matrixWorldNeedsUpdate = false;
+    force = true;
+  }
+  for (const c of this.children) if (c.visible || force) c.updateMatrixWorld(force);
+};
 const camera = new THREE.PerspectiveCamera(60, 1, 0.3, 400);
 
 /** The plans the CPU teams opened with last match, kept across visits, so the next match opens differently. Read before the first newMatch below. */
@@ -450,7 +462,8 @@ function makeView(animal: string, team: number, me: boolean): PlayerView {
   rig.root.traverse((o) => (o as THREE.Mesh).isMesh && casters.push(o));
   scene.add(rig.root);
   const ring = new THREE.Group();
-  scene.add(ring);
+  // Only your ring carries anything (its halo); the others just hold a place for ringBatches.
+  if (me) scene.add(ring);
   const badge = buildMedicBadge();
   badge.position.y = 2.95;
   rig.root.add(badge);
@@ -1717,7 +1730,9 @@ function frame(now: number): void {
     const slow = slowMo > 0 && !net;
     slowMo = Math.max(0, slowMo - dt);
     acc += slow ? dt * 0.35 : dt;
+    let stepped = false;
     while (acc >= STEP) {
+      stepped = true;
       if (net?.role === "guest") guestStep(net);
       else {
         snapshot();
@@ -1729,7 +1744,9 @@ function frame(now: number): void {
     }
     alpha = acc / STEP;
     if (net?.role === "guest") guestDraw(net, now / 1000, dt);
-    if (!net && now - sessionAt > SESSION_EVERY_MS) saveSession();
+    // Keeping the match is a big write: done on a frame without a game step
+    // (every other frame at 120 Hz), so it never lands on top of one.
+    if (!net && now - sessionAt > SESSION_EVERY_MS && (!stepped || now - sessionAt > SESSION_EVERY_MS + 250)) saveSession();
   } else alpha = 1;
   const me = match.players[0];
   if (me.stun <= 0) camYaw += wrapAngle(me.heading - camYaw) * Math.min(1, dt * camTurnRate(settings));
