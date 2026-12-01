@@ -480,56 +480,134 @@ export interface ConquestFlagRig {
   root: THREE.Group;
   cloth: THREE.Mesh;
   ring: THREE.Mesh;
+  fill: THREE.Mesh;
+  beacon: THREE.Mesh;
   orb: THREE.Mesh;
-  setOwner(owner: -1 | 0 | 1, progress: number, teamColors: [string, string]): void;
+  setOwner(owner: -1 | 0 | 1, progress: number, teamColors: [string, string], contested?: boolean, time?: number): void;
 }
 
-/** Conquest Control capture point: tall flag pole, glowing 11m capture ring, and beacon orb. */
-export function buildConquestFlag(): ConquestFlagRig {
+/** Conquest Control capture sector: stone plinth, tall hoisting flagpole, sky beacon, 16m perimeter ring, and dynamic fill zone. */
+export function buildConquestFlag(radius = 16): ConquestFlagRig {
   const root = new THREE.Group();
-  const pad = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 3.0, 0.35, 20), toon("#ebe6da"));
-  pad.position.y = 0.15;
-  root.add(pad);
-  const pole = new THREE.Mesh(cylGeo, toon("#f7f4ec"));
-  pole.scale.set(0.22, 9.5, 0.22);
-  pole.position.y = 4.75;
+
+  // Stepped stone plinth with accent collar
+  const plinthBase = new THREE.Mesh(new THREE.CylinderGeometry(3.1, 3.6, 0.36, 20), toon("#cfc8bc"));
+  plinthBase.position.y = 0.16;
+  root.add(plinthBase);
+  const plinthTop = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.5, 0.32, 20), toon("#ece6d9"));
+  plinthTop.position.y = 0.48;
+  root.add(plinthTop);
+  const collarMat = new THREE.MeshToonMaterial({ color: "#cbd5e1", gradientMap: RAMP });
+  const collar = new THREE.Mesh(new THREE.TorusGeometry(2.25, 0.14, 8, 24), collarMat);
+  collar.rotation.x = Math.PI / 2;
+  collar.position.y = 0.64;
+  root.add(collar);
+
+  // Tall flagpole + waving pennant
+  const pole = new THREE.Mesh(cylGeo, toon("#f8f5ee"));
+  pole.scale.set(0.24, 11.4, 0.24);
+  pole.position.y = 5.9;
   root.add(pole);
 
   const clothMat = new THREE.MeshToonMaterial({ color: "#cbd5e1", gradientMap: RAMP, side: THREE.DoubleSide });
-  const cloth = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 2.0), clothMat);
-  cloth.position.set(1.75, 8.2, 0);
+  const cloth = new THREE.Mesh(new THREE.PlaneGeometry(4.0, 2.2), clothMat);
+  cloth.position.set(2.05, 9.4, 0);
   root.add(cloth);
 
-  const orbMat = new THREE.MeshToonMaterial({ color: "#e2e8f0", emissive: "#94a3b8", emissiveIntensity: 0.4, gradientMap: RAMP });
-  const orb = new THREE.Mesh(new THREE.SphereGeometry(0.55, 14, 10), orbMat);
-  orb.position.y = 9.8;
+  const orbMat = new THREE.MeshToonMaterial({ color: "#e2e8f0", emissive: "#94a3b8", emissiveIntensity: 0.45, gradientMap: RAMP });
+  const orb = new THREE.Mesh(new THREE.SphereGeometry(0.62, 14, 10), orbMat);
+  orb.position.y = 11.8;
   root.add(orb);
 
-  const ringMat = new THREE.MeshBasicMaterial({ color: "#ffffff", transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false });
-  const ring = new THREE.Mesh(new THREE.RingGeometry(10.4, 11.2, 48), ringMat);
+  // Tall translucent sky beacon visible across the valley
+  const beaconMat = new THREE.MeshBasicMaterial({
+    color: "#e2e8f0",
+    transparent: true,
+    opacity: 0.16,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.95, 34, 12, 1, true), beaconMat);
+  beacon.position.y = 18.5;
+  root.add(beacon);
+
+  // Wide outer capture perimeter ring (polygonOffset prevents Z-fighting on sloped terrain)
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: "#ffffff",
+    transparent: true,
+    opacity: 0.62,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  const ring = new THREE.Mesh(new THREE.RingGeometry(Math.max(2, radius - 0.85), radius, 64), ringMat);
   ring.rotation.x = -Math.PI / 2;
-  ring.position.y = 0.14;
+  ring.position.y = 0.22;
   root.add(ring);
 
-  const cNeutral = new THREE.Color("#d6dce6");
+  // Dynamic inner capture progress fill disc (scales 0.18..1.0 with |progress|)
+  const fillMat = new THREE.MeshBasicMaterial({
+    color: "#e2e8f0",
+    transparent: true,
+    opacity: 0.18,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  const fill = new THREE.Mesh(new THREE.CircleGeometry(Math.max(2, radius - 0.9), 48), fillMat);
+  fill.rotation.x = -Math.PI / 2;
+  fill.position.y = 0.18;
+  root.add(fill);
+
+  const cNeutral = new THREE.Color("#dbe2ec");
+  const cWarn = new THREE.Color("#ffd166");
+  const cTeam0 = new THREE.Color();
+  const cTeam1 = new THREE.Color();
   const cTmp = new THREE.Color();
+  const cRing = new THREE.Color();
+
   return {
     root,
     cloth,
     ring,
+    fill,
+    beacon,
     orb,
-    setOwner(owner, progress, teamColors) {
-      if (owner === 0) cTmp.set(teamColors[0]);
-      else if (owner === 1) cTmp.set(teamColors[1]);
-      else if (progress > 0.05) cTmp.copy(cNeutral).lerp(new THREE.Color(teamColors[0]), progress);
-      else if (progress < -0.05) cTmp.copy(cNeutral).lerp(new THREE.Color(teamColors[1]), -progress);
+    setOwner(owner, progress, teamColors, contested = false, time = 0) {
+      cTeam0.set(teamColors[0]);
+      cTeam1.set(teamColors[1]);
+      const mag = Math.min(1, Math.abs(progress));
+      if (owner === 0) cTmp.copy(cTeam0);
+      else if (owner === 1) cTmp.copy(cTeam1);
+      else if (progress > 0.03) cTmp.copy(cNeutral).lerp(cTeam0, mag);
+      else if (progress < -0.03) cTmp.copy(cNeutral).lerp(cTeam1, mag);
       else cTmp.copy(cNeutral);
+
+      const pulse = contested ? 0.5 + 0.5 * Math.sin(time * 8) : 0;
+      cRing.copy(cTmp);
+      if (contested) cRing.lerp(cWarn, 0.45 * pulse);
+
       clothMat.color.copy(cTmp);
+      collarMat.color.copy(cTmp);
       orbMat.color.copy(cTmp);
-      orbMat.emissive.copy(cTmp);
-      ringMat.color.copy(cTmp);
-      // Slide pennant vertically based on capture magnitude
-      cloth.position.y = 4.6 + Math.abs(progress) * 3.8;
+      orbMat.emissive.copy(cRing);
+      orbMat.emissiveIntensity = contested ? 0.55 + 0.45 * pulse : 0.42;
+      ringMat.color.copy(cRing);
+      ringMat.opacity = contested ? 0.6 + 0.32 * pulse : 0.58;
+      fillMat.color.copy(cTmp);
+      fillMat.opacity = contested ? 0.18 + 0.12 * pulse : 0.1 + 0.12 * mag;
+      const fillScale = Math.max(0.18, mag);
+      fill.scale.set(fillScale, fillScale, 1);
+
+      beaconMat.color.copy(cRing);
+      beaconMat.opacity = contested ? 0.16 + 0.12 * pulse : owner === -1 ? 0.1 : 0.16;
+
+      // Hoist pennant smoothly up the pole based on capture magnitude
+      cloth.position.y = 4.2 + mag * 5.2;
     },
   };
 }

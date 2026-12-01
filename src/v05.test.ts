@@ -9,6 +9,7 @@ import {
   STEP,
   createMatch,
   setAnimal,
+  setSpawnTarget,
   step,
   tune,
 } from "./sim";
@@ -470,6 +471,69 @@ describe("Flag Pop v0.5 Conquest Control Mode", () => {
     expect(b.state).toBe("destroyed");
     expect(b.hp).toBe(0);
   });
+
+  it("spreads Conquest flags diagonally, fans squads across both flanks, and supports owned-flag tactical respawning", () => {
+    const m = createMatch({
+      seed: 19,
+      humanAnimal: "lion",
+      perTeam: 32,
+      duration: 900,
+      flagsPerTeam: 0,
+      mode: "conquest",
+      world: "timberlands",
+    });
+
+    // 1. Wide diagonal point-symmetric flag layout with 16m capture zones
+    const [f1, f2, f3] = m.controlFlags;
+    expect(f1.x).toBeCloseTo(-f3.x, 4);
+    expect(f1.z).toBeCloseTo(-f3.z, 4);
+    expect(Math.abs(f1.x)).toBeGreaterThan(80);
+    expect(f2.x).toBe(0);
+    expect(f2.z).toBe(0);
+    expect(f1.capRadius).toBe(16);
+
+    // 2. Squads split into defenders, pushers, flankers, and medics & spread wide across the map (no single center line)
+    for (let i = 0; i < Math.round(14 / STEP); i++) step(m, NO_INPUT);
+    const activeBots = m.players.filter((p) => p.cpu && p.out <= 0);
+    const roles = new Set(activeBots.map((p) => p.conquestRole));
+    expect(roles.has("defender")).toBe(true);
+    expect(roles.has("pusher")).toBe(true);
+    expect(roles.has("flanker")).toBe(true);
+    expect(roles.has("medic")).toBe(true);
+
+    const westCount = activeBots.filter((p) => p.x < -45).length;
+    const eastCount = activeBots.filter((p) => p.x > 45).length;
+    expect(westCount).toBeGreaterThanOrEqual(8);
+    expect(eastCount).toBeGreaterThanOrEqual(8);
+    const meanX = activeBots.reduce((s, p) => s + p.x, 0) / activeBots.length;
+    const stdX = Math.sqrt(activeBots.reduce((s, p) => s + (p.x - meanX) ** 2, 0) / activeBots.length);
+    expect(stdX).toBeGreaterThan(50);
+
+    // 3. Tactical owned-flag respawning: picking Center Flag when owned spawns Player 0 near Center
+    const me = m.players[0];
+    f2.owner = 0;
+    f2.progress = 1;
+    setSpawnTarget(m, 0, 1);
+    me.out = STEP;
+    me.downed = true;
+    step(m, NO_INPUT);
+    expect(me.out).toBe(0);
+    expect(Math.hypot(me.x - f2.x, me.z - f2.z)).toBeLessThan(32);
+
+    // Losing the selected flag falls back cleanly to an owned flag (Flag One)
+    f1.owner = 0;
+    f1.progress = 1;
+    f2.owner = 1;
+    f2.progress = -1;
+    f3.owner = 1;
+    f3.progress = -1;
+    setSpawnTarget(m, 0, 1);
+    me.out = STEP;
+    me.downed = true;
+    step(m, NO_INPUT);
+    expect(me.out).toBe(0);
+    expect(Math.hypot(me.x - f1.x, me.z - f1.z)).toBeLessThan(32);
+  });
 });
 
 describe("Flag Pop v0.5 weather & holiday decor", () => {
@@ -548,4 +612,69 @@ describe("Flag Pop v0.5 weather & holiday decor", () => {
     }
   });
 });
+
+describe("Autonomous individual AI bot decisions", () => {
+  it("gives every bot a unique personality and makes teammates diverge into distinct live decisions in Capture and Conquest", () => {
+    // Capture mode: 12v12
+    const cap = createMatch({ ...BASE_OPTS, mode: "capture", perTeam: 12, seed: 77, evenBots: true });
+    for (let i = 0; i < 60 * 10; i++) step(cap, NO_INPUT);
+    const capBots = cap.players.filter((p) => p.cpu && p.team === 0);
+    const capArchetypes = new Set(capBots.map((p) => p.mind.archetype));
+    const capIntents = new Set(capBots.map((p) => p.mind.intent));
+    const capGoals = new Set(capBots.map((p) => p.goalTag).filter(Boolean));
+    expect(capArchetypes.size).toBeGreaterThanOrEqual(3);
+    expect(capIntents.size).toBeGreaterThanOrEqual(3);
+    expect(capGoals.size).toBeGreaterThanOrEqual(2);
+
+    // Conquest mode: 24v24
+    const cqA = createMatch({ ...BASE_OPTS, mode: "conquest", world: "timberlands", perTeam: 24, seed: 314, evenBots: true });
+    const cqB = createMatch({ ...BASE_OPTS, mode: "conquest", world: "timberlands", perTeam: 24, seed: 314, evenBots: true });
+    const cqC = createMatch({ ...BASE_OPTS, mode: "conquest", world: "timberlands", perTeam: 24, seed: 999, evenBots: true });
+    for (let i = 0; i < 60 * 8; i++) {
+      step(cqA, NO_INPUT);
+      step(cqB, NO_INPUT);
+      step(cqC, NO_INPUT);
+    }
+    const cqBotsA = cqA.players.filter((p) => p.cpu && p.team === 0);
+    const cqIntents = new Set(cqBotsA.map((p) => p.mind.intent));
+    const cqGoals = new Set(cqBotsA.map((p) => p.goalTag).filter(Boolean));
+    expect(cqIntents.size).toBeGreaterThanOrEqual(4);
+    expect(cqGoals.size).toBeGreaterThanOrEqual(4);
+
+    // Same seed replays identically; different seed produces different minds & positions
+    for (let i = 0; i < cqA.players.length; i++) {
+      expect(cqA.players[i].x).toBeCloseTo(cqB.players[i].x, 5);
+      expect(cqA.players[i].z).toBeCloseTo(cqB.players[i].z, 5);
+      expect(cqA.players[i].mind.intent).toBe(cqB.players[i].mind.intent);
+    }
+    const diffIntents = cqA.players.filter((p, i) => p.mind.archetype !== cqC.players[i].mind.archetype).length;
+    expect(diffIntents).toBeGreaterThan(10);
+  });
+
+  it("records a personal grudge and shifts momentum when a CPU bot is knocked out by a rival", () => {
+    const m = createMatch({ ...BASE_OPTS, humanAnimal: "lion", perTeam: 2, seed: 15 });
+    const attacker = m.players[0];
+    const victim = m.players[2];
+    freezeAllExcept(m, [0, 2]);
+    attacker.cpu = false;
+    victim.cpu = true;
+    placeDry(attacker, 0, 45);
+    placeDry(victim, 0, 49);
+    attacker.heading = Math.atan2(victim.x - attacker.x, victim.z - attacker.z);
+    victim.hp = 1;
+    victim.healCd = 10;
+    victim.throwCd = 5;
+    victim.specialCd = 5;
+    victim.mind.aggression = 0.85;
+    victim.mind.boldness = 0.65;
+
+    step(m, { ...NO_INPUT, throwPressed: true });
+    expect(victim.out).toBeGreaterThan(0);
+    expect(victim.mind.grudgeId).toBe(attacker.id);
+    expect(victim.mind.grudgeT).toBeGreaterThan(10);
+    expect(victim.mind.momentum).toBeLessThan(0);
+    expect(victim.mind.mood).toBe("vengeful");
+  });
+});
+
 

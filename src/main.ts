@@ -394,7 +394,7 @@ function rebuildViews(): void {
   for (const cf of controlFlagViews) scene.remove(cf.root);
   controlFlagViews.length = 0;
   for (const cf of match.controlFlags) {
-    const rig = buildConquestFlag();
+    const rig = buildConquestFlag(cf.capRadius);
     rig.root.position.set(cf.x, Math.max(groundHeight(cf.x, cf.z), WATER_Y), cf.z);
     scene.add(rig.root);
     controlFlagViews.push(rig);
@@ -1321,7 +1321,7 @@ function syncViews(t: number, dt: number): void {
   match.controlFlags.forEach((cf, i) => {
     const rig = controlFlagViews[i];
     if (!rig) return;
-    rig.setOwner(cf.owner, cf.progress, [TEAMS[0].color, TEAMS[1].color]);
+    rig.setOwner(cf.owner, cf.progress, [TEAMS[0].color, TEAMS[1].color], cf.contested, t);
     rig.cloth.rotation.y = Math.sin(t * 3 + i) * 0.25;
   });
 

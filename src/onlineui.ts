@@ -47,6 +47,28 @@ const CSS = `
 .fc-on .slow{display:inline-block;margin-top:4px;padding:2px 10px;border-radius:999px;background:#ffe3b3;font-size:11px;font-weight:900}
 .fc-on .row2 .go{min-width:130px}
 @media (max-height:420px){.fc-on h1{font-size:22px}.fc-on .code{font-size:30px}.fc-on .boxes i{width:38px;height:44px;font-size:24px}.fc-on .pad div{padding:5px 0;font-size:15px}.fc-on .who{font-size:13px;padding:1px 0}}
+.fc-ds .fc-on .box{width:min(calc(var(--dsw) - 6px),94vw)}
+.fc-ds .fc-on h1{font-size:20px}
+.fc-ds .fc-on .sub{font-size:11px;margin:2px 0 6px}
+.fc-ds .fc-on .opts{min-width:0;gap:6px}
+.fc-ds .fc-on .opts .go small{font-size:9.5px}
+.fc-ds .fc-on .code{font-size:26px;letter-spacing:6px}
+.fc-ds .fc-on .boxes{gap:5px;margin:4px 0 8px}
+.fc-ds .fc-on .boxes i{width:34px;height:42px;border-width:2px;font-size:20px}
+.fc-ds .fc-on .pad{gap:4px}
+.fc-ds .fc-on .pad div{padding:6px 0;font-size:13px}
+.fc-ds .fc-on .teams{gap:6px}
+.fc-ds .fc-on .team{padding:5px 7px 6px}
+.fc-ds .fc-on .team h3{font-size:11px}
+.fc-ds .fc-on .who{font-size:11.5px;gap:4px}
+.fc-ds .fc-on .who small{font-size:9.5px}
+.fc-ds .fc-on .cpus{font-size:9.5px}
+.fc-ds .fc-on .wpick{font-size:12px}
+.fc-ds .fc-on .wpick .name{min-width:86px}
+.fc-ds .fc-on .strip div{padding:4px 8px;font-size:11px;border-width:2px}
+.fc-ds .fc-on .note{font-size:10px}
+.fc-ds .fc-on .wait{font-size:13px}
+.fc-ds .fc-on .row2 .go{min-width:96px}
 `;
 
 let styled = false;

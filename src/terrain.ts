@@ -99,7 +99,7 @@ export function setMap(def: MapDef): void {
   WORLD_HALF_Z = LAYOUT_HALF_Z * sz;
   ZONE_EDGE = LAYOUT_EDGE * sz;
   BASE_Z = LAYOUT_BASE_Z * sz;
-  bridgeXs = world.ground === "isles" ? def.bridges.map((u) => u * sx) : [];
+  bridgeXs = world.ground === "isles" && !world.conquest ? def.bridges.map((u) => u * sx) : [];
   BRIDGES = bridgeXs;
   BRIDGE_X = bridgeXs.length ? Math.max(...bridgeXs) : 0;
   bridgeWidth = 20 * (1 + (def.scale - 1) * 0.35) ** 2 * world.bridgeWidth;
@@ -135,8 +135,14 @@ export function groundHeight(x: number, z: number): number {
   const v = z / sz;
   let f = Math.max(lobe(u, v, 0, 0, 40, 32), lobe(u, v, 0, HOME_V, 34, 32), lobe(u, v, 0, -HOME_V, 34, 32));
   const allLand = world.ground === "land";
-  const inside = allLand ? smooth(clamp01((LAYOUT_HALF_X - 1 - Math.abs(u)) / 4)) * smooth(clamp01((LAYOUT_HALF_Z - 1 - Math.abs(v)) / 4)) : 0;
+  const openConquest = !!world.conquest;
+  const inside = allLand
+    ? smooth(clamp01((LAYOUT_HALF_X - 1 - Math.abs(u)) / 4)) * smooth(clamp01((LAYOUT_HALF_Z - 1 - Math.abs(v)) / 4))
+    : openConquest
+      ? smooth(clamp01((LAYOUT_HALF_X - 4 - Math.abs(u)) / 7)) * smooth(clamp01((LAYOUT_HALF_Z - 6 - Math.abs(v)) / 10))
+      : 0;
   if (allLand) f = Math.max(f, 0.45 * inside - 0.4 * (1 - inside));
+  else if (openConquest) f = Math.max(f, 0.64 * inside - 0.35 * (1 - inside));
   const land = clamp01((f - 0.08) * 3);
   const rolls = 1.3 * Math.cos(u * 0.13) * Math.cos(v * 0.1) + 0.8 * Math.cos((u - v) * 0.07);
   const lagoons = 5.5 * world.lagoons * (bump(u - 13, v + 6, 55) + bump(u + 13, v - 6, 55));
@@ -144,7 +150,7 @@ export function groundHeight(x: number, z: number): number {
   let h = DOME * f + (rolls + hills) * land - lagoons - 1.2;
   if (world.id !== "home") h += world.shape(u, v, land) * calm(x, u, v);
   if (map.gigantic) {
-    const lakes = world.liquid === "lava" || allLand ? 0 : 1;
+    const lakes = world.liquid === "lava" || allLand || openConquest ? 0 : 1;
     h -= 6 * lakes * (bump(u + 26, v + 14, 70) + bump(u - 26, v - 14, 70));
     h -= 5 * lakes * (bump(u - 22, v - 82, 40) + bump(u + 22, v + 82, 40));
     h += 3 * land * (bump(u + 24, v - 46, 60) + bump(u - 24, v + 46, 60));
@@ -156,9 +162,9 @@ export function groundHeight(x: number, z: number): number {
     const k = world.fill(u, v) * calm(x, u, v);
     if (k > 0) h += (Math.max(h, 1.6) - h) * Math.min(1, k);
   }
-  // Keep Conquest control flag pads dry and level.
-  if (world.conquest) {
-    const cPad = Math.max(bump(u, v - 58, 46), bump(u, v, 52), bump(u, v + 58, 46));
+  // Keep diagonal Conquest control flag pads dry and level.
+  if (openConquest) {
+    const cPad = Math.max(bump(u + 24, v - 52, 72), bump(u, v, 76), bump(u - 24, v + 52, 72));
     if (cPad > 0.01) h = Math.max(h, h * (1 - cPad) + 2.4 * cPad);
   }
   if (allLand) h = Math.max(h, 0.5 * inside - 4 * (1 - inside));
@@ -187,12 +193,15 @@ export function roadStrength(x: number, z: number): number {
   return world.road(x / sx, z / sz);
 }
 
-/** Three Conquest Control flag locations: Flag One (south, near Team 0 base), Center, Flag Three (north, near Team 1 base). */
+/** Capture zone radius (in meters) around each Conquest Control flag. */
+export const CONQUEST_CAP_RADIUS = 16;
+
+/** Three Conquest Control flag locations spread diagonally across the battlefield (point-symmetric). */
 export function conquestFlagSpots(): Array<{ name: string; x: number; z: number; homeOf: 0 | 1 | -1 }> {
   return [
-    { name: "Flag One", x: 0, z: 58 * sz, homeOf: 0 },
+    { name: "Flag One", x: -24 * sx, z: 52 * sz, homeOf: 0 },
     { name: "Center Flag", x: 0, z: 0, homeOf: -1 },
-    { name: "North Flag", x: 0, z: -58 * sz, homeOf: 1 },
+    { name: "North Flag", x: 24 * sx, z: -52 * sz, homeOf: 1 },
   ];
 }
 
@@ -244,6 +253,9 @@ export function fromLayout(u: number, v: number): [number, number] {
 function calm(x: number, u: number, v: number): number {
   let c = (1 - bump(u, v - LAYOUT_BASE_Z, 110)) * (1 - bump(u, v + LAYOUT_BASE_Z, 110));
   if (map.gigantic) for (const [ou, ov] of OUTPOSTS) c *= 1 - bump(u - ou, v - ov, 60);
+  if (world.conquest) {
+    c *= (1 - bump(u + 24, v - 52, 85)) * (1 - bump(u, v, 85)) * (1 - bump(u - 24, v + 52, 85));
+  }
   const landing = 1 - smooth(clamp01((Math.abs(Math.abs(v) - LAYOUT_EDGE) - 6) / 8));
   if (landing > 0) {
     let near = 0;

@@ -168,6 +168,22 @@ function symCaves(list: Array<[number, number, number, number, number]>): CaveSp
   return out;
 }
 
+/** Smooth 0..1 ribbon along segment (u1, v1) -> (u2, v2) in layout units. */
+function roadSeg(u: number, v: number, u1: number, v1: number, u2: number, v2: number, spread: number): number {
+  const du = u2 - u1;
+  const dv = v2 - v1;
+  const len2 = du * du + dv * dv || 1;
+  const t = Math.max(0, Math.min(1, ((u - u1) * du + (v - v1) * dv) / len2));
+  const px = u1 + du * t;
+  const py = v1 + dv * t;
+  return Math.exp(-((u - px) ** 2 + (v - py) ** 2) / spread);
+}
+
+/** Point-symmetric road segment pair so road(u, v) === road(-u, -v). */
+function symRoad(u: number, v: number, u1: number, v1: number, u2: number, v2: number, spread = 12): number {
+  return Math.max(roadSeg(u, v, u1, v1, u2, v2, spread), roadSeg(-u, -v, u1, v1, u2, v2, spread));
+}
+
 export const WORLDS: readonly WorldDef[] = [
   {
     id: "home",
@@ -505,7 +521,7 @@ export const WORLDS: readonly WorldDef[] = [
   {
     id: "timberlands",
     name: "Autumn Timberlands",
-    blurb: "Dense stormy fall forest with distant fairgrounds, dirt trails, caves, creeks & destructible cabins",
+    blurb: "Wide stormy fall forest with diagonal roads, flank caves, creeks & destructible cabin towns",
     bestAnimals: ["Rally Lion", "Skate Mammoth", "Turbo Wolf"],
     bestModes: ["Conquest", "Horde"],
     conquest: true,
@@ -513,21 +529,31 @@ export const WORLDS: readonly WorldDef[] = [
     fairgrounds: true,
     buildingTheme: "cabin",
     buildings: symBuildings([
-      [14, 52, 0.25, 7, 5.5, 4.6, 5],
-      [-16, 46, -0.4, 8, 6, 5.2, 6],
-      [18, 12, 0.12, 7.5, 5.5, 4.8, 5],
-      [-14, 6, 1.3, 6.5, 5, 4.4, 5],
-      [0, 26, 0, 8.5, 6, 5.4, 6],
+      // Flag One / North Flag cabin towns
+      [-31, 44, 0.3, 8, 5.8, 4.8, 6],
+      [-15, 60, -0.35, 7.5, 5.5, 4.6, 5],
+      [-17, 38, 0.15, 7, 5.2, 4.5, 5],
+      // Center crossroads outpost
+      [11, 10, -0.25, 8.2, 5.8, 5.0, 6],
+      [-12, 8, 1.2, 7.2, 5.2, 4.6, 5],
+      // Opposite flank hamlet for wide squad fights
+      [22, 34, 0.4, 8.5, 6.0, 5.2, 6],
+      [28, 18, -0.2, 7.2, 5.2, 4.6, 5],
     ]),
     caves: symCaves([
-      [-28, 18, 0.35, 11, 7.2],
-      [26, 62, -0.5, 10, 6.8],
+      [-34, 14, 0.25, 11.5, 7.2],
+      [32, 40, -0.45, 10.5, 6.8],
     ]),
     road(u, v) {
-      // Winding symmetric dirt trails connecting bases, Flag One, and Center.
-      const centerTrail = Math.exp(-((u - 9 * Math.sin(v * 0.045)) ** 2) / 14);
-      const flankTrail = Math.exp(-((Math.abs(u) - 21 - 4 * Math.cos(v * 0.05)) ** 2) / 10);
-      return Math.min(1, centerTrail + 0.7 * flankTrail);
+      // Main diagonal highway: Home Base -> Flag One (-24, 52) -> Center (0, 0) -> North Flag (24, -52) -> Enemy Base
+      const homeToF1 = symRoad(u, v, 0, 84, -24, 52, 13);
+      const diag = symRoad(u, v, -24, 52, 0, 0, 14);
+      // Wide outer flank trails looping through caves and opposite hamlets
+      const eastFlank = symRoad(u, v, 0, 84, 24, 38, 11);
+      const eastMid = symRoad(u, v, 24, 38, 32, -8, 11);
+      const westFlank = symRoad(u, v, -24, 52, -34, 10, 10);
+      const cross = symRoad(u, v, -34, 10, 0, 0, 10);
+      return Math.min(1, Math.max(homeToF1, diag, eastFlank * 0.85, eastMid * 0.8, westFlank * 0.8, cross * 0.75));
     },
     palette: {
       skyTop: "#495870",
@@ -554,49 +580,48 @@ export const WORLDS: readonly WorldDef[] = [
     petals: ["#e8832a", "#f2c14e", "#c84b31", "#f4e3c1"],
     fogNear: 120,
     fogFar: 420,
-    lagoons: 0.9,
+    lagoons: 0.45,
     bridgeWidth: 1.25,
     liquid: "water",
     ice: false,
     storm: false,
     ground: "isles",
-    fill: (u, v) => {
-      // Wide lush forested landmass spanning most channels with winding river creeks.
-      const dv = (Math.abs(v) - 35) / 18;
-      const du = u / 44;
-      const span = smooth((1 - dv * dv - du * du * 0.85) / 0.3);
-      const creek = Math.exp(-((u - 15 * Math.sin(v * 0.07)) ** 2) / 38) + Math.exp(-((u + 15 * Math.sin(v * 0.07)) ** 2) / 38);
-      return span * Math.max(0, 1 - 0.75 * creek);
-    },
     shape(u, v, land) {
-      const hills = 2.1 * Math.cos(u * 0.16) * Math.cos(v * 0.11) + 1.4 * Math.sin((u + v) * 0.09) * Math.sin((u - v) * 0.09);
-      const ridges = 3.8 * (pair(u, v, -28, 18, 42) + pair(u, v, 26, 62, 46));
-      return land * (hills + ridges);
+      const hills = 1.7 * Math.cos(u * 0.14) * Math.cos(v * 0.1) + 1.0 * Math.sin((u + v) * 0.08) * Math.sin((u - v) * 0.08);
+      const ridges = 3.4 * (pair(u, v, -34, 14, 48) + pair(u, v, 32, 40, 52));
+      const ponds = -4.2 * pair(u, v, 20, -40, 26);
+      return land * (hills + ridges + ponds);
     },
   },
   {
     id: "snowpeak",
     name: "Snow Peak Village",
-    blurb: "Alpine summit town with pine ridges, frozen creeks, stone tunnels & destructible lodges",
+    blurb: "Open alpine valley with pine ridges, mountain tunnels, frozen ponds & destructible lodges",
     bestAnimals: ["Skate Mammoth", "Surf Penguin", "Sky Eagle"],
     bestModes: ["Conquest", "Horde"],
     conquest: true,
     buildingTheme: "lodge",
     buildings: symBuildings([
-      [15, 56, 0.15, 8.2, 6, 5.4, 6],
-      [-14, 48, -0.2, 7.2, 5.6, 5.0, 5],
-      [16, 10, 0.3, 8.5, 6.2, 5.6, 6],
-      [-17, 14, -0.35, 7, 5.4, 4.8, 5],
-      [0, 28, 0, 9, 6.5, 5.8, 7],
+      [-30, 48, 0.2, 8.4, 6.0, 5.4, 6],
+      [-16, 62, -0.25, 7.6, 5.6, 5.0, 5],
+      [-14, 36, 0.1, 7.8, 5.8, 5.2, 6],
+      [12, 12, 0.3, 8.6, 6.2, 5.6, 6],
+      [-14, 6, -0.35, 7.4, 5.4, 4.8, 5],
+      [24, 32, -0.2, 8.8, 6.2, 5.6, 7],
+      [28, 12, 0.25, 7.4, 5.4, 5.0, 5],
     ]),
     caves: symCaves([
-      [28, 22, -0.25, 11, 7.0],
-      [-24, 64, 0.4, 10.5, 6.8],
+      [34, 18, -0.25, 11.5, 7.2],
+      [-32, 34, 0.35, 10.5, 6.8],
     ]),
     road(u, v) {
-      const mainRoad = Math.exp(-(u * u) / 18);
-      const villageLoop = Math.exp(-((Math.hypot(u, v * 0.45) - 20) ** 2) / 14);
-      return Math.min(1, mainRoad + 0.75 * villageLoop);
+      const homeToF1 = symRoad(u, v, 0, 84, -24, 52, 14);
+      const diag = symRoad(u, v, -24, 52, 0, 0, 15);
+      const ridgeEast = symRoad(u, v, 0, 84, 24, 32, 11);
+      const ridgeRun = symRoad(u, v, 24, 32, 34, -14, 11);
+      const westPass = symRoad(u, v, -24, 52, -32, 16, 10);
+      const villageCross = symRoad(u, v, 24, 32, 0, 0, 10);
+      return Math.min(1, Math.max(homeToF1, diag, ridgeEast * 0.85, ridgeRun * 0.8, westPass * 0.8, villageCross * 0.75));
     },
     palette: {
       skyTop: "#7bb3e0",
@@ -623,49 +648,47 @@ export const WORLDS: readonly WorldDef[] = [
     petals: [],
     fogNear: 110,
     fogFar: 400,
-    lagoons: 0.75,
+    lagoons: 0.35,
     bridgeWidth: 1.3,
     liquid: "water",
     ice: false,
     storm: false,
     ground: "isles",
-    fill: (u, v) => {
-      const dv = (Math.abs(v) - 35) / 18;
-      const du = u / 44;
-      const bridgePlate = smooth((1 - dv * dv - du * du * 0.9) / 0.35);
-      const frozenStream =
-        Math.exp(-((u - 12 * Math.sin(v * 0.08)) ** 2) / 28) +
-        Math.exp(-((u + 12 * Math.sin(v * 0.08)) ** 2) / 28);
-      return bridgePlate * Math.max(0, 1 - 0.55 * frozenStream);
-    },
     shape(u, v, land) {
-      const alpine = 2.6 * Math.cos(u * 0.14) * Math.cos(v * 0.09) + 4.4 * (pair(u, v, 28, 22, 48) + pair(u, v, -24, 64, 52));
-      return land * alpine;
+      const alpine = 2.0 * Math.cos(u * 0.13) * Math.cos(v * 0.09) + 4.0 * (pair(u, v, 34, 18, 52) + pair(u, v, -32, 34, 50));
+      const tarn = -4.2 * pair(u, v, 20, -42, 24);
+      return land * (alpine + tarn);
     },
   },
   {
     id: "harbor",
     name: "Coastal Harbor City",
-    blurb: "Bustling port piers, wide ship canals, sea caves & destructible harbor warehouses",
+    blurb: "Wide seaside port districts, waterfront avenues, sea caves & destructible warehouses",
     bestAnimals: ["Jet Shark", "Turbo Wolf", "Glide Fish"],
     bestModes: ["Conquest", "Capture"],
     conquest: true,
     buildingTheme: "warehouse",
     buildings: symBuildings([
-      [16, 54, 0, 9.5, 6.2, 5.4, 6],
-      [-16, 52, 0, 8.8, 6.0, 5.0, 6],
-      [20, 12, Math.PI * 0.5, 9.0, 6.0, 5.2, 6],
-      [-20, 12, Math.PI * 0.5, 9.0, 6.0, 5.2, 6],
-      [0, 26, 0, 8.0, 5.8, 4.8, 5],
+      [-32, 46, 0, 9.2, 6.0, 5.2, 6],
+      [-15, 58, 0, 8.6, 5.8, 5.0, 6],
+      [-16, 36, Math.PI * 0.5, 8.4, 5.8, 5.0, 5],
+      [13, 10, Math.PI * 0.5, 9.0, 6.0, 5.2, 6],
+      [-13, 10, Math.PI * 0.5, 9.0, 6.0, 5.2, 6],
+      [22, 34, 0, 9.4, 6.2, 5.4, 6],
+      [28, 16, 0, 8.4, 5.6, 4.8, 5],
     ]),
     caves: symCaves([
-      [-30, 16, 0.2, 11.5, 7.2],
-      [30, 56, -0.3, 10.5, 6.8],
+      [-35, 14, 0.2, 11.5, 7.2],
+      [34, 38, -0.3, 10.5, 6.8],
     ]),
     road(u, v) {
-      const pier = Math.exp(-(u * u) / 22);
-      const quay = Math.exp(-((Math.abs(v) - 52) ** 2) / 14) + Math.exp(-(v * v) / 18);
-      return Math.min(1, pier + 0.8 * quay);
+      const homeToF1 = symRoad(u, v, 0, 84, -24, 52, 14);
+      const diag = symRoad(u, v, -24, 52, 0, 0, 15);
+      const eastDock = symRoad(u, v, 0, 84, 24, 36, 12);
+      const eastQuay = symRoad(u, v, 24, 36, 30, -10, 12);
+      const westQuay = symRoad(u, v, -24, 52, -32, 12, 12);
+      const plaza = symRoad(u, v, -24, 52, 22, 34, 10);
+      return Math.min(1, Math.max(homeToF1, diag, eastDock * 0.9, eastQuay * 0.85, westQuay * 0.85, plaza * 0.75));
     },
     palette: {
       skyTop: "#5ea6df",
@@ -692,23 +715,17 @@ export const WORLDS: readonly WorldDef[] = [
     petals: ["#ff8fb1", "#ffd166", "#ffffff"],
     fogNear: 120,
     fogFar: 420,
-    lagoons: 1.5,
+    lagoons: 0.6,
     bridgeWidth: 1.45,
     liquid: "water",
     ice: false,
     storm: false,
     ground: "isles",
-    fill: (u, v) => {
-      // Pier causeways spanning the port canals on center & outer docks.
-      const pier = Math.exp(-(u * u) / 36) + Math.exp(-((Math.abs(u) - 24) ** 2) / 24);
-      const band = smooth(1 - Math.abs(Math.abs(v) - 35) / 20);
-      return Math.min(1, 0.9 * pier * band);
-    },
     shape(u, v, land) {
-      // Terraced seawalls and central harbor plaza.
-      const canals = -4.2 * (pair(u, v, 13, 10, 26) + pair(u, v, -14, 58, 22));
-      const docks = 1.6 * (pair(u, v, 24, 16, 40) + pair(u, v, -24, 54, 44));
-      return land * (docks + canals);
+      // Open port terraces with symmetric harbor coves well off roads and stations.
+      const coves = -5.2 * (pair(u, v, 20, -40, 28) + pair(u, v, 14, 68, 22));
+      const docks = 1.5 * (pair(u, v, 26, 22, 44) + pair(u, v, -28, 46, 44));
+      return land * (docks + coves);
     },
   },
 ];

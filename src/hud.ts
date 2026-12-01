@@ -11,11 +11,11 @@ import { FLAG_FREE, ME_GLOW, PALETTE, TEAMS } from "./palette";
 import { music, sfx } from "./audio";
 import { MAP_ZOOMS, type Settings, onSettings, setSetting, settings } from "./settings";
 import { cue } from "./cues";
-import { CONQUEST_TARGET, type Difficulty, HOARD_TARGET, ITEMS, type ItemKind, type Match, type Mode, nearestBase, tune } from "./sim";
+import { CONQUEST_TARGET, type Difficulty, HOARD_TARGET, ITEMS, type ItemKind, type Match, type Mode, nearestBase, setSpawnTarget, tune } from "./sim";
 import { type Award, type Progress, UNLOCKS, costOf, nextUnlock } from "./progress";
 import { DAILY_BONUS } from "./daily";
 import { allowedAnimals, allowedOn, allowedPick, whoPlays } from "./lineup";
-import { BASE_Z, MAPS, type MapDef, WORLD_HALF_X, WORLD_HALF_Z, currentMap, currentWorld, groundHeight, landOf, onBridge, outposts, setMap, setWorld } from "./terrain";
+import { BASE_Z, MAPS, type MapDef, WORLD_HALF_X, WORLD_HALF_Z, currentMap, currentWorld, groundHeight, landOf, onBridge, outposts, roadStrength, setMap, setWorld } from "./terrain";
 import { WORLDS, type WorldDef, worldById, worldsForMode } from "./worlds";
 import { type DsLayout, boardReserve, mapRect } from "./ds";
 import { PORTAL, UPRIGHT_NAME } from "./portal";
@@ -41,13 +41,16 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-team.moon .ic{background:transparent;box-shadow:inset -6px -2px 0 0 #fff}
 .fc-timer{min-width:74px;text-align:center;padding:6px 12px;border-radius:14px;background:rgba(255,255,255,.9);font-weight:800;font-size:20px;font-variant-numeric:tabular-nums;white-space:nowrap;box-shadow:0 3px 0 rgba(43,35,64,.18)}
 .fc-timer.low{color:#e8455b}
-.fc-cflags{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 44px);left:50%;transform:translateX(-50%);display:none;align-items:center;gap:8px;padding:3px 10px;border-radius:10px;background:rgba(24,20,38,.72);color:#fff;font-size:11px;font-weight:800;letter-spacing:.4px}
+.fc-cflags{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 44px);left:50%;transform:translateX(-50%);display:none;align-items:center;gap:10px;padding:4px 11px;border-radius:10px;background:rgba(24,20,38,.76);color:#fff;font-size:11px;font-weight:800;letter-spacing:.4px}
 .fc-cflags.on{display:flex}
-.fc-cflag{display:flex;align-items:center;gap:5px;white-space:nowrap}
+.fc-cflag{display:flex;flex-direction:column;align-items:center;gap:2px;white-space:nowrap}
+.fc-cflag .row{display:flex;align-items:center;gap:5px}
 .fc-cflag i{width:16px;height:16px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;font-style:normal;font-size:10px;font-weight:900;background:rgba(255,255,255,.22);border:2px solid rgba(255,255,255,.65);color:#fff}
 .fc-cflag.c0 i{background:${TEAMS[0].color};border-color:#fff}
 .fc-cflag.c1 i{background:${TEAMS[1].color};border-color:#fff}
 .fc-cflag.hot i{animation:fcbreath .6s ease-in-out infinite}
+.fc-cflag .bar{width:100%;min-width:44px;height:3px;border-radius:2px;background:rgba(255,255,255,.22);overflow:hidden}
+.fc-cflag .bar u{display:block;height:100%;width:0%;border-radius:2px;transition:width .12s linear}
 .fc-dom{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 74px);left:50%;transform:translateX(-50%);display:none;align-items:center;gap:8px;padding:5px 14px;border-radius:10px;background:#e8455b;color:#fff;font-weight:900;font-size:13px;letter-spacing:.8px;font-variant-numeric:tabular-nums;white-space:nowrap;box-shadow:0 3px 0 rgba(43,35,64,.3)}
 .fc-dom.on{display:flex}
 .fc-alert{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 106px);left:50%;transform:translateX(-50%);display:none;align-items:center;gap:7px;padding:5px 12px;border-radius:8px;background:rgba(218,38,56,.94);color:#fff;font-weight:900;font-size:12px;letter-spacing:.9px;white-space:nowrap;border:2px solid #ffd166;box-shadow:0 0 16px rgba(232,69,91,.7),0 3px 0 rgba(43,35,64,.3);animation:fcalert .45s ease-in-out infinite}
@@ -120,6 +123,24 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-revbar.on{display:flex}
 .fc-revbar i{width:150px;height:8px;border-radius:4px;background:rgba(255,255,255,.22);overflow:hidden}
 .fc-revbar u{display:block;height:100%;background:#3cbf7a;width:0%}
+.fc-capbar{position:absolute;left:50%;bottom:max(22px,var(--fc-sa-bottom));transform:translateX(-50%);display:none;flex-direction:column;align-items:center;gap:4px;min-width:210px;padding:7px 14px;border-radius:12px;background:rgba(22,18,36,.84);color:#fff;font-size:11px;font-weight:800;letter-spacing:.45px;box-shadow:0 3px 0 rgba(18,14,30,.35);border:1.5px solid rgba(255,255,255,.22)}
+.fc-capbar.on{display:flex}
+.fc-capbar .hd{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%}
+.fc-capbar .hd b{font-size:12px;letter-spacing:.6px}
+.fc-capbar .hd em{font-style:normal;font-size:10px;padding:1px 6px;border-radius:4px;background:rgba(255,255,255,.18)}
+.fc-capbar.hot .hd em{background:#ffd166;color:${PALETTE.ink}}
+.fc-capbar .trk{position:relative;width:100%;height:9px;border-radius:5px;background:rgba(255,255,255,.2);overflow:hidden}
+.fc-capbar .trk u{display:block;height:100%;width:0%;border-radius:5px;transition:width .1s linear}
+.fc-capbar .cnt{display:flex;justify-content:space-between;width:100%;font-size:10px;font-variant-numeric:tabular-nums;opacity:.92}
+.fc-capbar .cnt .c0{color:#7cc8ff}
+.fc-capbar .cnt .c1{color:#ff8a98}
+.fc-spawnbar{position:absolute;left:50%;top:calc(44% + 56px);transform:translateX(-50%);display:none;flex-direction:column;align-items:center;gap:5px;padding:7px 10px;border-radius:14px;background:rgba(24,20,38,.86);color:#fff;pointer-events:auto;box-shadow:0 4px 0 rgba(18,14,30,.32);border:1.5px solid rgba(255,255,255,.22);z-index:3}
+.fc-spawnbar.on{display:flex}
+.fc-spawnbar small{font-size:10px;font-weight:800;letter-spacing:.7px;opacity:.8}
+.fc-spawnbar .row{display:flex;flex-wrap:wrap;justify-content:center;gap:5px}
+.fc-spawnbar button{appearance:none;border:2px solid rgba(255,255,255,.35);border-radius:8px;padding:5px 10px;background:rgba(255,255,255,.12);color:#fff;font:inherit;font-size:11px;font-weight:900;letter-spacing:.4px;cursor:pointer;white-space:nowrap}
+.fc-spawnbar button.on{background:${TEAMS[0].color};border-color:#ffd166;box-shadow:0 0 0 1px #ffd166}
+.fc-spawnbar button:disabled{opacity:.32;cursor:not-allowed}
 .fc-streak{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 74px);left:max(10px,var(--fc-sa-left));padding:3px 10px 3px 8px;border-radius:999px;background:linear-gradient(90deg,#ff6b5b,#ff9f1c 60%,#ffd166);color:#fff;font-weight:900;font-size:13px;letter-spacing:.5px;-webkit-text-stroke:0;box-shadow:0 2px 0 rgba(43,35,64,.25);pointer-events:none;animation:fcflame .9s ease-in-out infinite}
 .fc-streak.hot{font-size:15px;box-shadow:0 0 14px 2px rgba(255,159,28,.8),0 2px 0 rgba(43,35,64,.25)}
 @keyframes fcflame{50%{transform:scale(1.07) rotate(-2deg)}}
@@ -160,7 +181,7 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 @keyframes fcrot{0%,20%{transform:rotate(0)}50%,80%{transform:rotate(-90deg)}100%{transform:rotate(0)}}
 @media (orientation:portrait){.fc-rotate{display:flex}}
 .fc-menu .fc-stick,.fc-menu .fc-knob{display:none!important}
-.fc-menu .fc-streak,.fc-menu .fc-feed,.fc-menu .fc-koban,.fc-menu .fc-goal,.fc-menu .fc-top,.fc-menu .fc-cflags,.fc-menu .fc-dom,.fc-menu .fc-alert,.fc-menu .fc-map,.fc-menu .fc-mzoom,.fc-menu .fc-tick,.fc-menu .fc-sb,.fc-menu .fc-btn,.fc-menu .fc-arrow,.fc-menu .fc-hint,.fc-menu .fc-power,.fc-menu .fc-hearts,.fc-menu .fc-out,.fc-menu .fc-revbar{display:none!important}
+.fc-menu .fc-streak,.fc-menu .fc-feed,.fc-menu .fc-koban,.fc-menu .fc-goal,.fc-menu .fc-top,.fc-menu .fc-cflags,.fc-menu .fc-dom,.fc-menu .fc-alert,.fc-menu .fc-map,.fc-menu .fc-mzoom,.fc-menu .fc-tick,.fc-menu .fc-sb,.fc-menu .fc-btn,.fc-menu .fc-arrow,.fc-menu .fc-hint,.fc-menu .fc-power,.fc-menu .fc-hearts,.fc-menu .fc-out,.fc-menu .fc-revbar,.fc-menu .fc-capbar,.fc-menu .fc-spawnbar{display:none!important}
 .fc-sel{position:absolute;inset:0;pointer-events:none;display:flex;flex-direction:column;align-items:center;gap:8px;padding:max(10px,var(--fc-sa-top)) max(12px,var(--fc-sa-right)) max(10px,var(--fc-sa-bottom)) max(12px,var(--fc-sa-left))}
 .fc-sel h2{flex:none;margin:0;text-align:center;font-size:28px;line-height:1.05;font-weight:900;letter-spacing:.6px;color:#fff;-webkit-text-stroke:2px ${PALETTE.ink};paint-order:stroke fill}
 .fc-logo{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:0 10px;font-size:38px!important;letter-spacing:1.5px!important;animation:fclogo 3s ease-in-out infinite}
@@ -395,65 +416,189 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-hinge i{position:absolute;top:50%;width:6px;height:6px;margin-top:-3px;border-radius:50%}
 .fc-hinge .on{left:10px;background:#7ee36b;box-shadow:0 0 6px 1px #7ee36b}
 .fc-hinge .chg{right:10px;background:#ffb347;opacity:.75}
-.fc-ds .fc-top{top:calc(var(--dst) + 8px)}
-.fc-ds .fc-team{font-size:17px;padding:5px 11px}
-.fc-ds .fc-timer{font-size:17px;min-width:62px;padding:5px 9px}
-.fc-ds .fc-top-left{top:calc(var(--dst) + 8px);left:calc(var(--dsx) + 8px)}
-.fc-ds .fc-hearts{top:calc(var(--dst) + 54px);left:calc(var(--dsx) + 10px)}
-.fc-ds .fc-streak{top:calc(var(--dst) + 80px);left:calc(var(--dsx) + 10px)}
-.fc-ds .fc-feed{top:calc(var(--dst) + 84px);left:auto;right:calc(var(--dsx) + 10px);align-items:flex-end}
-.fc-ds .fc-koban{top:calc(var(--dst) + var(--dsh) * .55)}
-.fc-ds .fc-koban b{font-size:36px}.fc-ds .fc-koban.lv2 b{font-size:40px}.fc-ds .fc-koban.lv3 b{font-size:44px}
-.fc-ds .fc-tick{top:calc(var(--dst) + 48px)}
-.fc-ds .fc-arrow{top:calc(var(--dst) + 78px)}
-.fc-ds .fc-power{top:calc(var(--dst) + 110px)}
-.fc-ds .fc-call{top:calc(var(--dst) + var(--dsh) * .36);width:calc(var(--dsw) - 24px);font-size:30px;line-height:1.05;text-align:center;white-space:normal}
-.fc-ds .fc-count{top:calc(var(--dst) + var(--dsh) * .5);font-size:96px}
-.fc-ds .fc-out{top:calc(var(--dst) + var(--dsh) * .6);font-size:19px}
+.fc-ds .fc-top{top:calc(var(--dst) + 6px);gap:4px;max-width:calc(var(--dsw) - 16px)}
+.fc-ds .fc-team{font-size:13px;gap:5px;padding:3px 8px}
+.fc-ds .fc-team .ic{width:12px;height:12px}
+.fc-ds .fc-timer{font-size:13px;min-width:48px;padding:3px 7px;border-radius:10px}
+.fc-ds .fc-timer.goal{font-size:11px;padding:2px 7px}
+.fc-ds .fc-top-left{top:calc(var(--dst) + 6px);left:calc(var(--dsx) + 6px);gap:4px}
+.fc-ds .fc-chip{padding:4px 8px;border-radius:9px;font-size:10px}
+.fc-ds .fc-pause{width:32px;height:28px;gap:4px}
+.fc-ds .fc-pause i{width:4px;height:12px}
+.fc-ds .fc-cflags{top:calc(var(--dst) + 33px);gap:6px;padding:3px 8px;font-size:8.5px;max-width:calc(var(--dsw) - 16px)}
+.fc-ds .fc-cflag{gap:1.5px}
+.fc-ds .fc-cflag .row{gap:3px}
+.fc-ds .fc-cflag i{width:12px;height:12px;font-size:8px;border-width:1.5px}
+.fc-ds .fc-cflag .bar{min-width:34px;height:2.5px}
+.fc-ds .fc-mzoom{padding:2px 6px;font-size:9px;border-radius:6px}
+.fc-ds .fc-dom{top:calc(var(--dst) + 60px);padding:3px 9px;font-size:10px;letter-spacing:.4px;max-width:calc(var(--dsw) - 16px)}
+.fc-ds .fc-alert{top:calc(var(--dst) + 82px);padding:3px 8px;font-size:9.5px;letter-spacing:.5px;gap:4px;max-width:calc(var(--dsw) - 16px)}
+.fc-ds .fc-alert .dir{border-left-width:4px;border-right-width:4px;border-bottom-width:9px}
+.fc-ds .fc-goal{top:calc(var(--dst) + 34px);padding:2px 8px;font-size:10px;max-width:calc(var(--dsw) - 16px);overflow:hidden;text-overflow:ellipsis}
+.fc-ds .fc-hearts{top:calc(var(--dst) + 38px);left:calc(var(--dsx) + 8px);font-size:14px;max-width:120px}
+.fc-ds .fc-hearts.many{font-size:11px;max-width:135px}
+.fc-ds .fc-streak{top:calc(var(--dst) + 58px);left:calc(var(--dsx) + 8px);font-size:10px;padding:2px 7px}
+.fc-ds .fc-streak.hot{font-size:11px}
+.fc-ds .fc-feed{top:calc(var(--dst) + 60px);left:auto;right:calc(var(--dsx) + 8px);align-items:flex-end;gap:2px;max-width:calc(var(--dsw) * .58)}
+.fc-ds .fc-feed div{padding:2px 7px;font-size:9px;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.fc-ds .fc-koban{top:calc(var(--dst) + var(--dsh) * .52);max-width:calc(var(--dsw) - 16px)}
+.fc-ds .fc-koban b{font-size:24px;-webkit-text-stroke:2px ${PALETTE.ink};white-space:normal}
+.fc-ds .fc-koban.lv2 b{font-size:28px}
+.fc-ds .fc-koban.lv3 b{font-size:32px}
+.fc-ds .fc-koban small{font-size:10px;margin-top:3px;padding:2px 8px;white-space:normal}
+.fc-ds .fc-tick{top:calc(var(--dst) + 36px);height:19px;max-width:calc(var(--dsw) - 16px)}
+.fc-ds .fc-tick.conq{top:calc(var(--dst) + 58px)}
+.fc-ds .fc-tick .cube{transform:translateZ(-9.5px)}
+.fc-ds .fc-tick .cube.roll{transform:translateZ(-9.5px) rotateX(-90deg)}
+.fc-ds .fc-tick .front{transform:translateZ(9.5px)}
+.fc-ds .fc-tick .top{transform:rotateX(90deg) translateZ(9.5px)}
+.fc-ds .fc-tick .face{font-size:9.5px;letter-spacing:.5px;padding:0 8px;overflow:hidden;text-overflow:ellipsis}
+.fc-ds .fc-tick-m{font-size:9.5px;letter-spacing:.5px;padding:0 8px}
+.fc-ds .fc-arrow{top:calc(var(--dst) + 58px);width:24px;height:24px;margin-left:-12px}
+.fc-ds .fc-arrow i{border-left-width:8px;border-right-width:8px;border-bottom-width:16px}
+.fc-ds .fc-power{top:calc(var(--dst) + 84px);font-size:10px;padding:2px 8px;letter-spacing:.6px}
+.fc-ds .fc-call{top:calc(var(--dst) + var(--dsh) * .36);width:calc(var(--dsw) - 20px);font-size:22px;-webkit-text-stroke:1.5px ${PALETTE.ink};line-height:1.05;text-align:center;white-space:normal}
+.fc-ds .fc-count{top:calc(var(--dst) + var(--dsh) * .5);font-size:68px;-webkit-text-stroke:3px ${PALETTE.ink}}
+.fc-ds .fc-out{top:calc(var(--dst) + var(--dsh) * .48);font-size:13px;padding:6px 12px;max-width:calc(var(--dsw) - 24px);white-space:normal}
+.fc-ds .fc-out small{font-size:9.5px}
+.fc-ds .fc-spawnbar{top:calc(var(--dst) + var(--dsh) * .68);padding:5px 7px;gap:3px;max-width:calc(var(--dsw) - 16px)}
+.fc-ds .fc-spawnbar small{font-size:8.5px}
+.fc-ds .fc-spawnbar .row{gap:3px}
+.fc-ds .fc-spawnbar button{padding:3px 6px;font-size:9px;border-width:1.5px;border-radius:6px}
+.fc-ds .fc-revbar{top:calc(var(--dst) + var(--dsh) - 10px);bottom:auto;transform:translate(-50%,-100%);padding:4px 10px;font-size:10px;gap:3px}
+.fc-ds .fc-revbar i{width:110px;height:6px}
+.fc-ds .fc-capbar{top:calc(var(--dst) + var(--dsh) - 8px);bottom:auto;transform:translate(-50%,-100%);min-width:168px;max-width:calc(var(--dsw) - 20px);padding:4px 10px;gap:3px;font-size:9.5px}
+.fc-ds .fc-capbar .hd b{font-size:10px}
+.fc-ds .fc-capbar .hd em{font-size:8.5px}
+.fc-ds .fc-capbar .trk{height:6px}
+.fc-ds .fc-capbar .cnt{font-size:8.5px}
+.fc-ds .fc-pop{font-size:15px;-webkit-text-stroke:1.4px ${PALETTE.ink}}
+.fc-ds .fc-pop.hit{font-size:11px;-webkit-text-stroke:1px ${PALETTE.ink}}
+.fc-ds .fc-pop.ko{font-size:18px;-webkit-text-stroke:1.6px ${PALETTE.ink}}
+.fc-ds .fc-pop.streak{font-size:16px;-webkit-text-stroke:1.5px ${PALETTE.ink}}
+.fc-ds .fc-pop.shutdown{font-size:17px;-webkit-text-stroke:1.5px ${PALETTE.ink}}
 .fc-ds .fc-vig{left:var(--dsx);top:var(--dst);width:var(--dsw);height:var(--dsh);right:auto;bottom:auto;border-radius:10px}
+.fc-ds .fc-sb{font-size:8.5px;gap:4px}
+.fc-ds .fc-sb .col{padding:2px 4px 3px;border-radius:7px}
+.fc-ds .fc-sb .hd,.fc-ds .fc-sb .r{grid-template-columns:minmax(0,1fr) 16px 12px 14px 12px;height:10.5px;padding:0 2px}
+.fc-ds .fc-sb .hd{height:10px;font-size:7px}
+.fc-ds .fc-sb .hd b small{font-size:7px}
 .fc-ds .fc-map{right:auto;border-radius:12px;background:rgba(255,255,255,.8);box-shadow:0 0 0 3px rgba(43,35,64,.14),0 3px 0 3px rgba(43,35,64,.1)}
+.fc-ds .fc-mzoom{font-size:9px;padding:2px 5px;border-radius:6px}
 .fc-ds .fc-pad{left:var(--dsx);top:var(--dsb);width:var(--dsw);height:var(--dsbh);right:auto;bottom:auto}
-.fc-ds .fc-jump{width:84px;height:84px;right:8px;bottom:10px;font-size:15px}
-.fc-ds .fc-throw{width:68px;height:68px;right:16px;bottom:104px;font-size:13px}
-.fc-ds .fc-item{width:56px;height:56px;right:22px;top:10px;bottom:auto;font-size:9px}
-.fc-ds .fc-dive{width:56px;height:56px;right:22px;top:74px;bottom:auto;font-size:12px}
+.fc-ds .fc-jump{width:80px;height:80px;right:8px;bottom:10px;font-size:13px}
+.fc-ds .fc-throw{width:64px;height:64px;right:16px;bottom:98px;font-size:11px}
+.fc-ds .fc-special{width:52px;height:52px;right:88px;bottom:14px;font-size:9px}
+.fc-ds .fc-tower{width:52px;height:52px;right:88px;bottom:74px;font-size:8.5px}
+.fc-ds .fc-item{width:54px;height:54px;right:20px;top:10px;bottom:auto;font-size:8.5px}
+.fc-ds .fc-dive{width:54px;height:54px;right:20px;top:70px;bottom:auto;font-size:10px}
 /* The medic's FLAG button sits in the right hand column, under Item; a medic who can dive gets Dive in the top corner instead. */
-.fc-ds .fc-medic{width:56px;height:56px;right:22px;top:74px;left:auto;bottom:auto}
+.fc-ds .fc-medic{width:54px;height:54px;right:20px;top:70px;left:auto;bottom:auto;font-size:9px}
+.fc-ds .fc-medic b{font-size:15px}
 .fc-ds .fc-pad.medic .fc-dive{left:10px;top:10px;right:auto}
-.fc-ds .fc-big .fc-jump{width:94px;height:94px;right:4px;bottom:8px;font-size:17px}
-.fc-ds .fc-big .fc-throw{width:74px;height:74px;right:12px;bottom:110px;font-size:14px}
-.fc-ds .fc-big .fc-item{width:60px;height:60px;right:18px;top:8px}
-.fc-ds .fc-big .fc-dive{width:60px;height:60px;right:18px;top:74px;font-size:13px}
-.fc-ds .fc-big .fc-medic{width:60px;height:60px;right:18px;top:74px}
+.fc-ds .fc-big .fc-jump{width:88px;height:88px;right:4px;bottom:8px;font-size:14px}
+.fc-ds .fc-big .fc-throw{width:70px;height:70px;right:12px;bottom:104px;font-size:12px}
+.fc-ds .fc-big .fc-special{width:56px;height:56px;right:94px;bottom:12px;font-size:9.5px}
+.fc-ds .fc-big .fc-tower{width:56px;height:56px;right:94px;bottom:74px;font-size:9px}
+.fc-ds .fc-big .fc-item{width:58px;height:58px;right:16px;top:8px;font-size:9px}
+.fc-ds .fc-big .fc-dive{width:58px;height:58px;right:16px;top:72px;font-size:11px}
+.fc-ds .fc-big .fc-medic{width:58px;height:58px;right:16px;top:72px;font-size:9.5px}
 .fc-ds .fc-big .fc-pad.medic .fc-dive{left:8px;top:8px}
-.fc-ds .fc-hint{left:calc(var(--dsx) + 8px);bottom:calc(var(--dsbb) + 14px);width:calc(var(--dsw) * .25);text-align:center;font-size:12px;line-height:1.2}
+.fc-ds .fc-hint{left:calc(var(--dsx) + 8px);bottom:calc(var(--dsbb) + 12px);width:calc(var(--dsw) * .28);text-align:center;font-size:10px;line-height:1.15}
 .fc-ds .fc-left .fc-hint{left:auto;right:calc(var(--dsx) + 8px)}
 .fc-ds .fc-rotate{display:none!important}
-.fc-ds .fc-title{justify-content:flex-start;gap:8px;padding-top:calc(var(--dst) + var(--dsh) * .3);padding-bottom:calc(var(--dsbb) + 36px)}
-.fc-ds .fc-title .fc-logo{font-size:46px!important}
-.fc-ds .fc-title .fc-logo .flag{transform:scale(1.15);margin:0 6px}
-.fc-ds .fc-title .tag{margin-top:auto}
-.fc-ds .fc-title .item{padding:10px 16px;font-size:18px}
-.fc-ds .fc-title .item.play{padding:12px 16px;font-size:24px}
-.fc-ds .fc-title .foot{bottom:calc(var(--dsbb) + 12px)}
-.fc-ds .fc-sel{padding:calc(var(--dsb) + 6px) calc(var(--dsx) + 6px) calc(var(--dsbb) + 6px)}
+.fc-ds .fc-title{justify-content:flex-start;gap:6px;padding-top:calc(var(--dst) + var(--dsh) * .26);padding-bottom:calc(var(--dsbb) + 28px)}
+.fc-ds .fc-title .fc-logo{font-size:34px!important;-webkit-text-stroke:2px ${PALETTE.ink}}
+.fc-ds .fc-title .fc-logo .flag{transform:scale(.95);margin:0 4px}
+.fc-ds .fc-title .tag{margin-top:auto;font-size:11px;padding:3px 10px;max-width:calc(var(--dsw) - 20px);text-align:center}
+.fc-ds .fc-title .menu{width:min(240px,calc(var(--dsw) - 32px));gap:6px}
+.fc-ds .fc-title .item{padding:7px 12px;font-size:14px;letter-spacing:.6px}
+.fc-ds .fc-title .item.play{padding:9px 12px;font-size:19px}
+.fc-ds .fc-title .foot{bottom:calc(var(--dsbb) + 8px);font-size:9.5px}
+.fc-ds .fc-sel{padding:calc(var(--dsb) + 5px) calc(var(--dsx) + 5px) calc(var(--dsbb) + 5px);gap:4px}
 .fc-ds .fc-sel h2.fc-logo{display:none}
-.fc-ds .fc-modegrid,.fc-ds .fc-mapgrid{grid-template-columns:1fr;gap:6px;padding:2px}
-.fc-ds .fc-modecard,.fc-ds .fc-mcard{padding:8px 10px}
-.fc-ds .fc-mk-wrap{gap:5px}
-.fc-ds .fc-mk-grid{display:flex;overflow-x:auto;touch-action:pan-x;scrollbar-width:none}
+.fc-ds .fc-pts{font-size:9.5px;padding:2px 8px;max-width:100%;white-space:normal;text-align:center;line-height:1.25}
+.fc-ds .fc-today{padding:4px 6px 4px 10px;gap:5px;max-width:100%;border-width:2px}
+.fc-ds .fc-today b{font-size:11px}
+.fc-ds .fc-today em{font-size:9.5px;padding:2px 6px}
+.fc-ds .fc-modechip{font-size:10px;padding:3px 9px;gap:5px;max-width:100%;border-width:2px}
+.fc-ds .fc-modechip i{width:8px;height:8px}
+.fc-ds .fc-modechip small{font-size:8.5px}
+.fc-ds .fc-modegrid,.fc-ds .fc-mapgrid{grid-template-columns:1fr;gap:5px;padding:2px}
+.fc-ds .fc-modecard,.fc-ds .fc-mcard{padding:6px 8px 7px;gap:2px;border-radius:12px;border-width:2px;box-shadow:0 2px 0 rgba(43,35,64,.2)}
+.fc-ds .fc-modecard .bar,.fc-ds .fc-mcard .bar{height:5px;margin-bottom:2px}
+.fc-ds .fc-modecard b,.fc-ds .fc-mcard b{font-size:12.5px}
+.fc-ds .fc-modecard .tag,.fc-ds .fc-mcard .tag{font-size:8.5px}
+.fc-ds .fc-modecard .blurb,.fc-ds .fc-mcard .blurb{font-size:10px;line-height:1.2}
+.fc-ds .fc-modecard .meta,.fc-ds .fc-mcard .meta{font-size:9.5px;padding-top:3px;line-height:1.2;flex-wrap:wrap;white-space:normal}
+.fc-ds .fc-mapview i{font-size:8.5px;padding:2px 7px}
+.fc-ds .fc-mapview b{font-size:8.5px;padding:2px 6px}
+.fc-ds .fc-mk-wrap{gap:4px}
+.fc-ds .fc-mk-grid{display:flex;gap:4px;padding:4px;border-radius:12px;overflow-x:auto;touch-action:pan-x;scrollbar-width:none}
 .fc-ds .fc-mk-grid::-webkit-scrollbar{display:none}
-.fc-ds .fc-mk-grid .fc-tile{flex:0 0 112px}
-.fc-ds .fc-mk-dock{padding:6px 8px;gap:6px}
-.fc-ds .fc-setup{margin-top:auto;gap:4px 10px;padding:5px 8px 7px;border-radius:16px}
-.fc-ds .fc-mode,.fc-ds .fc-size{min-width:0;min-height:34px;padding:3px 9px;font-size:13px}
-.fc-ds .fc-mode{padding:3px 7px}
+.fc-ds .fc-mk-grid .fc-tile{flex:0 0 92px;width:92px;padding:4px 5px 5px;border-radius:10px}
+.fc-ds .fc-tile{width:92px}
+.fc-ds .fc-tile b{font-size:10.5px}
+.fc-ds .fc-tile .cls{width:6px;height:6px}
+.fc-ds .fc-tile .bar{font-size:7px;gap:3px;margin-top:1.5px}
+.fc-ds .fc-tile .bar span{width:20px}
+.fc-ds .fc-tile .bar i{height:4px}
+.fc-ds .fc-tile .perk{font-size:8px;line-height:1.1;margin-top:2px}
+.fc-ds .fc-tile .lock{font-size:8.5px;padding:3px 6px}
+.fc-ds .fc-mk-dock{padding:5px 7px;gap:5px;border-radius:14px;box-shadow:0 3px 0 rgba(43,35,64,.22)}
+.fc-ds .fc-mk-opts{gap:4px 6px}
+.fc-ds .fc-group{gap:2px}
+.fc-ds .fc-group>label{font-size:8px;letter-spacing:.6px}
+.fc-ds .fc-seg{gap:2px;padding:2px;border-radius:9px}
+.fc-ds .fc-setup{margin-top:auto;gap:4px 8px;padding:4px 6px 6px;border-radius:14px}
+.fc-ds .fc-mode,.fc-ds .fc-size{min-width:0;min-height:24px;padding:2px 6px;font-size:10.5px;border-radius:7px}
 .fc-ds .fc-mode small,.fc-ds .fc-size small{display:none}
-.fc-ds .fc-world .name{min-width:120px;min-height:34px;font-size:14px}
-.fc-ds .fc-world .arw{width:30px;height:34px}
+.fc-ds .fc-horde-ctrl{font-size:9.5px;padding:2px 6px;gap:4px;border-radius:8px}
+.fc-ds .fc-horde-ctrl input[type=range]{width:48px}
+.fc-ds .fc-mk-actions{width:100%;justify-content:space-between;gap:6px}
+.fc-ds .fc-sum{padding:4px 9px;border-radius:11px;font-size:11px;min-width:0;flex:1 1 auto;max-width:100%}
+.fc-ds .fc-sum small{font-size:8px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fc-ds .fc-sum span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fc-ds .fc-world .name{min-width:100px;min-height:28px;font-size:12px}
+.fc-ds .fc-world .arw{width:26px;height:28px;font-size:16px}
 .fc-ds .fc-row{margin-top:2px;width:100%}
-.fc-ds .fc-tile{width:112px}
-.fc-ds .fc-play{margin-left:2px;padding:12px 16px;font-size:18px}
+.fc-ds .fc-play{margin-left:2px;padding:8px 14px;font-size:14px;border-width:2px;box-shadow:0 3px 0 rgba(43,35,64,.26)}
+.fc-ds .fc-card .box{padding:12px 14px;border-radius:16px;max-width:min(calc(var(--dsw) - 6px),94vw);width:min(calc(var(--dsw) - 6px),94vw)}
+.fc-ds .fc-card h1{font-size:24px;-webkit-text-stroke:1.5px ${PALETTE.ink}}
+.fc-ds .fc-card h1.sm{font-size:19px}
+.fc-ds .fc-card p{font-size:12px;margin:4px 0}
+.fc-ds .fc-card .go{margin-top:8px;padding:8px 16px;font-size:14px;box-shadow:0 3px 0 rgba(43,35,64,.25)}
+.fc-ds .fc-card .small{font-size:11px;padding:4px 10px}
+.fc-ds .fc-menu-list{gap:6px;min-width:0}
+.fc-ds .fc-board{gap:6px;margin:5px 0 4px}
+.fc-ds .fc-pill{min-width:70px;padding:4px 10px 5px;border-radius:12px}
+.fc-ds .fc-pill small{font-size:8px}
+.fc-ds .fc-pill b{font-size:22px}
+.fc-ds .fc-vs{font-size:9px}
+.fc-ds .fc-stats{flex-wrap:wrap;gap:4px}
+.fc-ds .fc-stats div{min-width:44px;padding:3px 5px;border-radius:9px}
+.fc-ds .fc-stats b{font-size:14px}
+.fc-ds .fc-stats small{font-size:7.5px}
+.fc-ds .fc-earn{font-size:12px}
+.fc-ds .fc-new{font-size:10px;padding:2px 7px}
+.fc-ds .fc-next small{font-size:8.5px}
+.fc-ds .fc-daily{font-size:11px;padding:4px 8px}
+.fc-ds .fc-players span{font-size:10px;padding:2px 7px}
+.fc-ds .fc-grid{grid-template-columns:1fr;gap:2px}
+.fc-ds .fc-grid h3{font-size:9.5px;margin-top:6px}
+.fc-ds .fc-opt{min-height:30px;font-size:11.5px;gap:6px}
+.fc-ds .fc-opt .seg{padding:4px 7px;font-size:9.5px}
+.fc-ds .fc-opt input[type=range]{max-width:115px;height:22px}
+.fc-ds .fc-note{font-size:9.5px}
+.fc-ds .fc-tog{width:40px;height:24px}
+.fc-ds .fc-tog::after{width:18px;height:18px}
+.fc-ds .fc-tog.on::after{transform:translateX(16px)}
+.fc-ds .fc-set{font-size:12px}
+.fc-ds .fc-set input{min-width:110px;height:22px}
+.fc-ds .fc-how{gap:5px}
+.fc-ds .fc-how div{padding:6px;font-size:10px}
+.fc-ds .fc-how b{min-width:36px;height:20px;font-size:9.5px}
+.fc-ds .fc-steps{font-size:12px;line-height:1.45}
 @media (max-height:760px){.fc-ds .fc-tile .perk{display:none}}
 .fc-rotate .ds{pointer-events:auto;margin-top:8px;padding:12px 22px;border-radius:999px;background:#fffaf0;color:${PALETTE.ink};font-size:16px;font-weight:900;box-shadow:0 4px 0 rgba(43,35,64,.25);cursor:pointer}
 .fc-rotate small{display:block;font-size:13px;font-weight:700;opacity:.9}
@@ -660,11 +805,14 @@ export function createHud(controls: Controls): Hud {
   const cflagsBar = el("div", "fc-cflags", root);
   const cflagEls = [0, 1, 2].map((idx) => {
     const item = el("div", "fc-cflag", cflagsBar);
-    const badge = el("i", "", item);
+    const row = el("div", "row", item);
+    const badge = el("i", "", row);
     badge.textContent = String(idx + 1);
-    const lbl = el("span", "", item);
-    lbl.textContent = idx === 0 ? "F1" : idx === 1 ? "MID" : "F3";
-    return { item, badge, lbl };
+    const lbl = el("span", "", row);
+    lbl.textContent = idx === 0 ? "FLAG 1" : idx === 1 ? "CENTER" : "FLAG 3";
+    const bar = el("span", "bar", item);
+    const fill = el("u", "", bar);
+    return { item, badge, lbl, fill };
   });
   const domBanner = el("div", "fc-dom", root);
   // Homing missile lock alert with directional chevron.
@@ -673,6 +821,7 @@ export function createHud(controls: Controls): Hud {
   el("span", "", missileAlert).textContent = "MISSILE LOCK";
 
   const map = el("canvas", "fc-map", root) as HTMLCanvasElement;
+  let liveMatch: Match | null = null;
   const mapZoomBtn = el("div", "fc-mzoom", root);
   const syncMapZoomBtn = () => {
     mapZoomBtn.textContent = settings.mapZoom <= 1 ? "1× MAP" : `${settings.mapZoom}×`;
@@ -690,6 +839,41 @@ export function createHud(controls: Controls): Hud {
   map.width = MAP_W * dpr;
   map.height = MAP_H * dpr;
   const mctx = map.getContext("2d")!;
+  // Tap an owned flag on the minimap while downed in Conquest to pick your spawn point.
+  map.addEventListener("pointerdown", (e) => {
+    const m = liveMatch;
+    if (!m || m.mode !== "conquest") return;
+    const me = m.players[0];
+    if (!me || me.out <= 0) return;
+    const rect = map.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const cx = ((e.clientX - rect.left) / rect.width) * map.width;
+    const cy = ((e.clientY - rect.top) / rect.height) * map.height;
+    const zScale = Math.max(1, settings.mapZoom);
+    let ox = 0;
+    let oy = 0;
+    if (zScale > 1) {
+      const [mx, my] = mapAt(me.x, me.z, map.width, map.height, !!split);
+      ox = Math.max(map.width - map.width * zScale, Math.min(0, map.width * 0.5 - mx * zScale));
+      oy = Math.max(map.height - map.height * zScale, Math.min(0, map.height * 0.5 - my * zScale));
+    }
+    let hit = -99;
+    let bestD = 26 * dpr;
+    for (const cf of m.controlFlags) {
+      if (cf.owner !== me.team) continue;
+      const [px, py] = mapAt(cf.x, cf.z, map.width, map.height, !!split);
+      const d = Math.hypot(px * zScale + ox - cx, py * zScale + oy - cy);
+      if (d < bestD) {
+        bestD = d;
+        hit = cf.id;
+      }
+    }
+    if (hit >= 0) {
+      e.stopPropagation();
+      setSpawnTarget(m, 0, hit);
+      sfx.pick();
+    }
+  });
   // Redrawn whenever a match on another map starts.
   let mapBg = drawMapBackground(MAP_W * dpr, MAP_H * dpr, false);
   let mapFor: MapDef | null = null;
@@ -714,10 +898,17 @@ export function createHud(controls: Controls): Hud {
       map.width = Math.round(r.w * dpr);
       map.height = Math.round(r.h * dpr);
       Object.assign(map.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` });
+      Object.assign(mapZoomBtn.style, {
+        left: `${r.x + r.w - 4}px`,
+        top: `${r.y + r.h - 4}px`,
+        right: "auto",
+        transform: "translate(-100%, -100%)",
+      });
     } else {
       map.width = MAP_W * dpr;
       map.height = MAP_H * dpr;
       map.removeAttribute("style");
+      mapZoomBtn.removeAttribute("style");
     }
     mapBg = drawMapBackground(map.width, map.height, !!split);
   };
@@ -923,7 +1114,39 @@ export function createHud(controls: Controls): Hud {
   const revBar = el("div", "fc-revbar", root);
   const revLabel = el("span", "", revBar);
   const revFill = el("u", "", el("i", "", revBar));
+  // Conquest in-zone Sector Capture Gauge
+  const capBar = el("div", "fc-capbar", root);
+  const capHd = el("div", "hd", capBar);
+  const capTitle = el("b", "", capHd);
+  const capState = el("em", "", capHd);
+  const capFill = el("u", "", el("div", "trk", capBar));
+  const capCnt = el("div", "cnt", capBar);
+  const capCnt0 = el("span", "c0", capCnt);
+  const capCnt1 = el("span", "c1", capCnt);
   const outCard = el("div", "fc-out", root);
+  // Conquest tactical spawn selector (visible while downed)
+  const spawnBar = el("div", "fc-spawnbar", root);
+  el("small", "", spawnBar).textContent = "RESPAWN AT (OR TAP MAP)";
+  const spawnRow = el("div", "row", spawnBar);
+  const spawnChoices: Array<{ target: number; label: string; btn: HTMLButtonElement }> = [
+    { target: -1, label: "AUTO" },
+    { target: -2, label: "BASE" },
+    { target: 0, label: "FLAG 1" },
+    { target: 1, label: "CENTER" },
+    { target: 2, label: "FLAG 3" },
+  ].map((opt) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = opt.label;
+    btn.addEventListener("pointerdown", (e) => {
+      e.stopPropagation();
+      if (btn.disabled || !liveMatch) return;
+      setSpawnTarget(liveMatch, 0, opt.target);
+      sfx.pick();
+    });
+    spawnRow.appendChild(btn);
+    return { ...opt, btn };
+  });
   // Kill streaks: your run of knockouts, the big knockout banner, and a feed of who knocked out whom.
   const streakBadge = el("div", "fc-streak", root);
   streakBadge.hidden = true;
@@ -1405,6 +1628,7 @@ export function createHud(controls: Controls): Hud {
         }
       }
 
+      liveMatch = m;
       // Conquest Control 3-flag strip + Dominance countdown.
       const isConquest = m.mode === "conquest";
       cflagsBar.classList.toggle("on", isConquest);
@@ -1414,7 +1638,10 @@ export function createHud(controls: Controls): Hud {
           const ui = cflagEls[idx];
           if (!ui) return;
           ui.item.className = `fc-cflag${cf.owner === 0 ? " c0" : cf.owner === 1 ? " c1" : ""}${cf.contested ? " hot" : ""}`;
-          setText(ui.lbl, cf.name.toUpperCase().replace("FLAG ", "F"));
+          setText(ui.lbl, idx === 0 ? "FLAG 1" : idx === 1 ? "CENTER" : "FLAG 3");
+          const mag = Math.round(Math.min(1, Math.abs(cf.progress)) * 100);
+          ui.fill.style.width = `${mag}%`;
+          ui.fill.style.background = cf.progress >= 0 ? TEAMS[0].color : TEAMS[1].color;
         });
         const domOn = m.dominance.team >= 0;
         domBanner.classList.toggle("on", domOn);
@@ -1510,6 +1737,47 @@ export function createHud(controls: Controls): Hud {
         const pct = Math.min(100, Math.round((fixing.reviveT / tune.conquestReviveTime) * 100));
         setText(revLabel, `REVIVING ${fixing.def.name.toUpperCase()} · ${pct}%`);
         revFill.style.width = `${pct}%`;
+      }
+
+      // Conquest in-zone Sector Capture Gauge (when standing inside a flag ring and not reviving).
+      const activeZone =
+        isConquest && me.out <= 0 && !fixing
+          ? m.controlFlags.find((cf) => Math.hypot(me.x - cf.x, me.z - cf.z) <= (cf.capRadius || 16) + 2)
+          : undefined;
+      capBar.classList.toggle("on", !!activeZone);
+      if (activeZone) {
+        capBar.classList.toggle("hot", activeZone.contested);
+        setText(capTitle, activeZone.name.toUpperCase());
+        const statusTxt = activeZone.contested
+          ? "CONTESTED"
+          : activeZone.owner === 0
+            ? "SECURED"
+            : activeZone.capCount[0] > activeZone.capCount[1]
+              ? "CAPTURING"
+              : activeZone.owner === 1
+                ? "ENEMY HELD"
+                : "NEUTRAL";
+        setText(capState, statusTxt);
+        const pct = Math.round(Math.min(1, Math.abs(activeZone.progress)) * 100);
+        capFill.style.width = `${pct}%`;
+        capFill.style.background = activeZone.progress >= 0 ? TEAMS[0].color : TEAMS[1].color;
+        setText(capCnt0, `BLUE ${activeZone.capCount[0]}`);
+        setText(capCnt1, `RED ${activeZone.capCount[1]}`);
+      }
+
+      // Conquest tactical spawn selector while downed (and enable minimap tap-to-spawn).
+      const showSpawn = isConquest && me.out > 0;
+      spawnBar.classList.toggle("on", showSpawn);
+      map.style.pointerEvents = showSpawn ? "auto" : "none";
+      if (showSpawn) {
+        for (const sc of spawnChoices) {
+          const disabled = sc.target >= 0 && m.controlFlags[sc.target]?.owner !== me.team;
+          sc.btn.disabled = disabled;
+          const active =
+            me.spawnTarget === sc.target ||
+            (sc.target === -1 && me.spawnTarget >= 0 && m.controlFlags[me.spawnTarget]?.owner !== me.team);
+          sc.btn.classList.toggle("on", active && !disabled);
+        }
       }
 
       const medicCdTotal = isConquest ? tune.conquestMedicCooldown : tune.medicCooldown;
@@ -2457,6 +2725,13 @@ function drawMapBackground(w: number, h: number, upright: boolean): HTMLCanvasEl
       const i = (py * w + px) * 4;
       const g = groundHeight(x, z);
       let [r, gr, b] = onBridge(x, z) ? [201, 154, 104] : g > 0.9 ? grass : g > 0 ? sand : sea;
+      const rd = roadStrength(x, z);
+      if (rd > 0.15 && g > 0.2) {
+        const k = Math.min(0.65, rd * 0.65);
+        r = Math.round(r * (1 - k) + 188 * k);
+        gr = Math.round(gr * (1 - k) + 156 * k);
+        b = Math.round(b * (1 - k) + 114 * k);
+      }
       const land = landOf(z);
       if (land >= 0 && g > 0) {
         // Tint each homeland toward its team, like the ground does.
@@ -2635,10 +2910,41 @@ function drawMap(
     ctx.fillStyle = "#ffffff";
     for (let i = 0; i < held; i++) ctx.fillRect(bx - 6 * s + (i % 5) * 2.6 * s, by + (b.team === 0 ? 7 : -9) * s - Math.floor(i / 5) * 2.6 * s, 2 * s, 2 * s);
   }
-  // Conquest Control 3 capture flags (numbered 1, 2, 3).
+  // Conquest Control 3 capture flags (capture zone ring, live progress arc, and spawn selection halo).
+  const pxPerMeter = ((upright ? w : h) / (2 * WORLD_HALF_X)) * zScale;
   for (let i = 0; i < m.controlFlags.length; i++) {
     const cf = m.controlFlags[i];
     const [cx, cy] = at(cf.x, cf.z);
+    const zoneR = Math.max(8 * s, (cf.capRadius || 16) * pxPerMeter);
+    // Subtle capture zone footprint ring
+    ctx.beginPath();
+    ctx.arc(cx, cy, zoneR, 0, Math.PI * 2);
+    ctx.fillStyle = cf.owner === 0 ? "rgba(70,180,232,.14)" : cf.owner === 1 ? "rgba(232,69,91,.14)" : "rgba(255,209,102,.14)";
+    ctx.fill();
+    ctx.strokeStyle = cf.contested ? "#ffd166" : "rgba(255,255,255,.55)";
+    ctx.lineWidth = (cf.contested ? 1.8 : 1.0) * s;
+    ctx.stroke();
+
+    // Live capture progress arc
+    const mag = Math.min(1, Math.abs(cf.progress));
+    if (mag > 0.02) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, 7.2 * s, -Math.PI / 2, -Math.PI / 2 + mag * Math.PI * 2);
+      ctx.strokeStyle = cf.progress >= 0 ? TEAMS[0].color : TEAMS[1].color;
+      ctx.lineWidth = 2.0 * s;
+      ctx.stroke();
+    }
+
+    // Highlight owned flags & selected spawn flag when player 0 is downed
+    if (me && me.out > 0 && cf.owner === me.team) {
+      const selected = me.spawnTarget === cf.id;
+      ctx.beginPath();
+      ctx.arc(cx, cy, (selected ? 10.5 : 9.0) * s, 0, Math.PI * 2);
+      ctx.strokeStyle = selected ? "#ffd166" : "rgba(255,255,255,.85)";
+      ctx.lineWidth = (selected ? 2.4 : 1.4) * s;
+      ctx.stroke();
+    }
+
     ctx.beginPath();
     ctx.arc(cx, cy, 5.4 * s, 0, Math.PI * 2);
     ctx.fillStyle = cf.owner === -1 ? "#ffd166" : TEAMS[cf.owner].color;

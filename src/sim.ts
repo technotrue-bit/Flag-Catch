@@ -7,6 +7,7 @@ import { mulberry32, type RNG } from "./rng";
 import {
   BASE_Z,
   BRIDGES,
+  CONQUEST_CAP_RADIUS,
   CONQUEST_MAP,
   type MapDef,
   WORLD_HALF_X,
@@ -31,6 +32,20 @@ import { type WorldDef, worldById } from "./worlds";
 import { PLANS, type TeamBrain, newBrain, pickPlan, switchPlan } from "./plans";
 import { allowedPick, pickLineup } from "./lineup";
 import { type WeatherState, getWeatherForMatch } from "./weather";
+import {
+  type BotMind,
+  botConquestRole,
+  botStandoffRange,
+  botStrafeOffset,
+  choosePersonalIntent,
+  cloneBotMind,
+  createBotMind,
+  mindRand,
+  onBotDowned,
+  onBotKo,
+  scoreBiasForOption,
+  stepBotMind,
+} from "./botbrain";
 
 export const STEP = 1 / 60;
 
@@ -480,6 +495,12 @@ export interface Player {
   reviver: number;
   /** Killer id of the current KO, used to adjust KO to 0.5 if revived in Conquest. */
   killedBy: number;
+  /** Conquest squad role for distributed battlefield tactics. */
+  conquestRole: "defender" | "pusher" | "flanker" | "medic";
+  /** Conquest respawn target: -1 = Auto Frontline, -2 = Home Base, 0..2 = specific owned control flag index. */
+  spawnTarget: number;
+  /** Individual autonomous AI personality, memory, mood, and tactical intent. */
+  mind: BotMind;
 }
 
 /**
@@ -562,6 +583,10 @@ export interface ControlFlag {
   contested: boolean;
   /** Team whose start base is closest to this flag ("Flag One" = 0, North Flag = 1, Center = -1). */
   homeOf: Team | -1;
+  /** Capture zone radius in meters (16m). */
+  capRadius: number;
+  /** Live [team0, team1] player counts currently inside this capture zone. */
+  capCount: [number, number];
 }
 
 /** Conquest Control deployable Mini Rocket Tower (20s cd, max 1 per player, 36u homing range). */
@@ -884,6 +909,8 @@ export function createMatch(opts: MatchOptions): Match {
           progress: i === 0 ? 1 : i === 2 ? -1 : 0,
           contested: false,
           homeOf: i === 0 ? 0 : i === 2 ? 1 : -1,
+          capRadius: CONQUEST_CAP_RADIUS,
+          capCount: [0, 0],
         }))
       : [];
   const buildings: Building[] = worldBuildingSpots().map((b, id) => ({
@@ -918,24 +945,64 @@ export function createMatch(opts: MatchOptions): Match {
         : (team === 0 && i === 0) || (mode !== "horde" && team === 1 && i === 0)
           ? ANIMALS[humanAnimal] ?? ANIMALS.lion
           : ANIMALS[picks[i % picks.length]] ?? ANIMALS.lion;
-      // In Conquest, spawn at your base near Flag One (south) / North Flag (north).
+      // In Conquest, spread starting squads across home flag, center base, and opposite flank.
       const b = bases[team];
       const a = i * 2.39996;
       const r = 3 + 1.7 * Math.sqrt(Math.min(i, 64));
       const flip = team === 0 ? 1 : -1;
       let x = b.x + Math.cos(a) * r * flip;
       let z = b.z + Math.sin(a) * r * 0.8 * flip;
+      const isMedicBot = i % 9 === 3;
+      const mod10 = i % 10;
+      const cRole: Player["conquestRole"] = isMedicBot
+        ? "medic"
+        : mod10 < 3
+          ? "defender"
+          : mod10 < 8
+            ? "pusher"
+            : "flanker";
       if (mode === "conquest" && controlFlags.length >= 3) {
-        // Nudge base spawns right near Flag One (team 0) or North Flag (team 1)
         const nearFlag = team === 0 ? controlFlags[0] : controlFlags[2];
-        x = b.x * 0.55 + nearFlag.x * 0.45 + Math.cos(a) * Math.min(r, 12) * flip;
-        z = b.z * 0.55 + nearFlag.z * 0.45 + Math.sin(a) * Math.min(r, 10) * flip;
+        if (i === 0) {
+          // Player 0 starts right beside Flag One (and mirrored rival beside North Flag)
+          x = nearFlag.x + 10 * flip;
+          z = nearFlag.z + 18 * flip;
+        } else if (cRole === "defender") {
+          const ang = (i * 1.618) % (Math.PI * 2);
+          const rad = 11 + (i % 4) * 4;
+          x = nearFlag.x + Math.cos(ang) * rad;
+          z = nearFlag.z + Math.sin(ang) * rad;
+        } else if (cRole === "flanker") {
+          // Flankers stage on the opposite wing so battles open wide immediately
+          const flankX = -nearFlag.x * (0.65 + (i % 3) * 0.14);
+          const flankZ = b.z * 0.45 + nearFlag.z * 0.55 + Math.sin(a) * 16;
+          x = flankX + Math.cos(a) * 14;
+          z = flankZ;
+        } else {
+          // Pushers & medics fan out from Flag One across Home Base toward the center & east roads
+          const t = ((i % 9) / 8) * 1.15 - 0.15;
+          const bx = nearFlag.x * (1 - t) + (-nearFlag.x * 0.45) * t;
+          const bz = nearFlag.z * 0.55 + b.z * 0.45;
+          x = bx + Math.cos(a) * Math.min(r, 18) * flip;
+          z = bz + Math.sin(a) * Math.min(r, 14) * flip;
+        }
+        // Keep dry if an outer flank jitter landed on a pond
+        if (isWater(x, z)) {
+          x = nearFlag.x + Math.cos(a) * 12;
+          z = nearFlag.z + Math.sin(a) * 12;
+        }
       }
       x = clamp(x, 4 - WORLD_HALF_X, WORLD_HALF_X - 4);
       z = clamp(z, 4 - WORLD_HALF_Z, WORLD_HALF_Z - 4);
-      const p = makePlayer(players.length, team, def, !human, x, z, Math.atan2(-b.x, -b.z));
+      const heading = mode === "conquest" ? Math.atan2(-x, -z) : Math.atan2(-b.x, -b.z);
+      const p = makePlayer(players.length, team, def, !human, x, z, heading);
+      p.mind = createBotMind(opts.seed, p.id, def.style);
       p.role = i % 8 === 3 ? "medic" : def.style === "guardian" ? "defend" : "attack";
-      p.medic = seat ? !!seat.medic : human ? !!opts.humanMedic : p.role === "medic";
+      p.medic = seat ? !!seat.medic : human ? !!opts.humanMedic : mode === "conquest" ? isMedicBot : p.role === "medic";
+      if (mode === "conquest") {
+        p.conquestRole = p.medic ? "medic" : cRole;
+        p.lane = (Math.floor(i / 3) % 3) - 1;
+      }
       if (mode === "horde") {
         if (team === 0) {
           p.maxHp = tune.hordePlayerHp;
@@ -1155,7 +1222,17 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     reviveT: 0,
     reviver: -1,
     killedBy: -1,
+    conquestRole: "pusher",
+    spawnTarget: -1,
+    mind: createBotMind(1, id, def.style),
   };
+}
+
+/** Set a player's preferred Conquest respawn target (-1 = Auto Frontline, -2 = Home Base, 0..2 = flag index). */
+export function setSpawnTarget(m: Match, playerId: number, target: number): void {
+  const p = m.players[playerId];
+  if (!p) return;
+  p.spawnTarget = target;
 }
 
 /** Swap a player's animal in place (prototype animal picker). */
@@ -1244,7 +1321,7 @@ export function liveMatchState(m: Match): MatchState {
   const state: MatchState = {
     v: 1,
     rng: m.rng.state?.a ?? 1,
-    players: m.players.map((p) => ({ ...p, def: p.def.id })),
+    players: m.players.map((p) => ({ ...p, def: p.def.id, mind: cloneBotMind(p.mind) })),
     match: {
       wind,
       strikes,
@@ -1294,6 +1371,11 @@ export function restoreMatch(m: Match, raw: unknown): boolean {
     const fresh = { ...p };
     const saved = s.players![i];
     Object.assign(p, saved, { def: ANIMALS[saved.def] });
+    if (saved.mind && typeof saved.mind === "object" && typeof saved.mind.seed === "number") {
+      p.mind = cloneBotMind(saved.mind);
+    } else {
+      p.mind = createBotMind(1, p.id, p.def.style);
+    }
     for (const k of Object.keys(fresh) as Array<keyof Player>) {
       if (typeof fresh[k] === "number" && !Number.isFinite(p[k] as number)) (p as unknown as Record<string, unknown>)[k] = fresh[k];
       if (typeof fresh[k] === "boolean" && typeof p[k] !== "boolean") (p as unknown as Record<string, unknown>)[k] = fresh[k];
@@ -1387,6 +1469,7 @@ export function step(m: Match, human: Input, others?: (p: Player) => Input): voi
   }
   for (const p of m.turn) {
     if (p.out > 9000) continue; // Parked Horde wave enemy
+    if (p.cpu) stepBotMind(p.mind, STEP);
     const input = p.cpu ? cpuInput(m, p) : p.id === 0 || !others ? human : others(p);
     movePlayer(m, p, input);
   }
@@ -2423,6 +2506,8 @@ function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number, power 
   // Knocked out
   if (owner) owner.score += 8;
   p.killedBy = owner ? owner.id : -1;
+  if (p.cpu) onBotDowned(p.mind, owner ? owner.id : -1);
+  if (owner && owner.cpu && owner.id !== p.id) onBotKo(owner.mind, p.id);
   m.events.push({ kind: "pop", x: p.x, y: p.y + 0.8, z: p.z, player: p.id, by });
   m.events.push({ kind: "ko", x: p.x, y: p.y + 0.8, z: p.z, player: p.id, by });
   countStreak(m, p, owner);
@@ -2453,39 +2538,130 @@ function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number, power 
   return true;
 }
 
+/** Choose a Conquest respawn anchor (owned flag, auto-frontline, medic flag, or home base). */
+function chooseConquestSpawn(m: Match, p: Player): { x: number; z: number; r: number; biasZ: number } {
+  const homeBase = m.bases[p.team];
+  const homeFlag = p.team === 0 ? m.controlFlags[0] : m.controlFlags[2];
+  const flip = p.team === 0 ? 1 : -1;
+  const homeSpot = homeFlag
+    ? { x: homeBase.x * 0.45 + homeFlag.x * 0.55, z: homeBase.z * 0.45 + homeFlag.z * 0.55, r: 16, biasZ: flip }
+    : { x: homeBase.x, z: homeBase.z, r: 14, biasZ: flip };
+  const owned = m.controlFlags.filter((cf) => cf.owner === p.team);
+  const enemyTeam: Team = p.team === 0 ? 1 : 0;
+
+  // Score how "forward" a flag is for this team (smaller z for team 0, larger z for team 1).
+  const forwardOrder = [...owned].sort((a, b) => (p.team === 0 ? a.z - b.z : b.z - a.z));
+  const bestFrontline =
+    forwardOrder.find((cf) => cf.capCount[enemyTeam] <= cf.capCount[p.team] + 2) ?? forwardOrder[0] ?? null;
+
+  if (!p.cpu) {
+    if (p.spawnTarget === -2) return homeSpot;
+    if (p.spawnTarget >= 0 && p.spawnTarget < m.controlFlags.length) {
+      const chosen = m.controlFlags[p.spawnTarget];
+      if (chosen.owner === p.team) return { x: chosen.x, z: chosen.z, r: 15, biasZ: flip };
+    }
+    // Auto-frontline (-1) or fallback if chosen flag was captured by the enemy
+    if (bestFrontline) return { x: bestFrontline.x, z: bestFrontline.z, r: 15, biasZ: flip };
+    const medFlag = m.respawns.find((f) => f.team === p.team);
+    if (medFlag) return { x: medFlag.x, z: medFlag.z, r: 5, biasZ: flip };
+    return homeSpot;
+  }
+
+  // Bot distribution: defenders spawn at their assigned owned flag, pushers/medics at forward owned flags or medic flags, flankers split across flanks & home.
+  const teamRespawns = m.respawns.filter((f) => f.team === p.team);
+  if (p.conquestRole === "defender") {
+    const assigned = m.controlFlags[p.jobTarget];
+    if (assigned && assigned.owner === p.team) return { x: assigned.x, z: assigned.z, r: 16, biasZ: flip };
+    if (owned.length) {
+      const pick = owned[p.id % owned.length];
+      return { x: pick.x, z: pick.z, r: 16, biasZ: flip };
+    }
+    return homeSpot;
+  }
+  if (p.conquestRole === "flanker") {
+    if (teamRespawns.length && m.rng() < 0.45) {
+      const rf = teamRespawns[p.id % teamRespawns.length];
+      return { x: rf.x, z: rf.z, r: 6, biasZ: flip };
+    }
+    if (owned.length && m.rng() < 0.5) {
+      const pick = owned[p.id % owned.length];
+      return { x: pick.x, z: pick.z, r: 20, biasZ: flip };
+    }
+    // Launch fresh wide wing flank from opposite side of home territory
+    return { x: (p.lane || (p.id % 2 === 0 ? 1 : -1)) * WORLD_HALF_X * 0.48, z: homeBase.z * 0.72, r: 18, biasZ: flip };
+  }
+  // Pushers & medics: spawn across forward owned flags or forward medic respawn flags
+  if (teamRespawns.length && m.rng() < 0.35) {
+    const rf = teamRespawns[Math.floor(m.rng() * teamRespawns.length)];
+    return { x: rf.x, z: rf.z, r: 6, biasZ: flip };
+  }
+  if (forwardOrder.length) {
+    const pick = m.rng() < 0.7 && bestFrontline ? bestFrontline : forwardOrder[p.id % forwardOrder.length];
+    return { x: pick.x, z: pick.z, r: 18, biasZ: flip };
+  }
+  return homeSpot;
+}
+
 /**
  * Bring a knocked out animal back at the closest of its team's bases and
- * respawn flags to where it fell, with full health and a moment of shield.
+ * respawn flags to where it fell (or owned Conquest control flags), with
+ * full health and a moment of shield.
  */
 function respawn(m: Match, p: Player): void {
-  const spots: Array<{ x: number; z: number; r: number }> = [
-    ...m.bases.filter((b) => b.team === p.team).map((b) => ({ x: b.x, z: b.z, r: m.baseRadius + 2 })),
-    ...m.respawns.filter((f) => f.team === p.team).map((f) => ({ x: f.x, z: f.z, r: 2 })),
-  ];
-  let best = spots[0];
-  let bestD = Infinity;
-  for (const sp of spots) {
-    const d = (sp.x - p.x) ** 2 + (sp.z - p.z) ** 2;
-    if (d < bestD) {
-      bestD = d;
-      best = sp;
+  let best: { x: number; z: number; r: number };
+  let biasZ = 0;
+  if (m.mode === "conquest" && m.controlFlags.length >= 3) {
+    const c = chooseConquestSpawn(m, p);
+    best = c;
+    biasZ = c.biasZ;
+  } else {
+    const spots: Array<{ x: number; z: number; r: number }> = [
+      ...m.bases.filter((b) => b.team === p.team).map((b) => ({ x: b.x, z: b.z, r: m.baseRadius + 2 })),
+      ...m.respawns.filter((f) => f.team === p.team).map((f) => ({ x: f.x, z: f.z, r: 2 })),
+    ];
+    best = spots[0];
+    let bestD = Infinity;
+    for (const sp of spots) {
+      const d = (sp.x - p.x) ** 2 + (sp.z - p.z) ** 2;
+      if (d < bestD) {
+        bestD = d;
+        best = sp;
+      }
     }
-  }
-  // In Conquest, default base respawn is near Flag One (team 0) / North Flag (team 1) unless closer to a medic respawn flag.
-  if (m.mode === "conquest" && m.controlFlags.length >= 3 && best === spots[0]) {
-    const cf = p.team === 0 ? m.controlFlags[0] : m.controlFlags[2];
-    best = { x: best.x * 0.55 + cf.x * 0.45, z: best.z * 0.55 + cf.z * 0.45, r: 8 };
   }
   let x = best.x;
   let z = best.z;
-  for (let i = 0; i < 8; i++) {
-    const a = m.rng() * Math.PI * 2;
-    const tx = best.x + Math.cos(a) * best.r;
-    const tz = best.z + Math.sin(a) * best.r;
-    if (!isWater(tx, tz) && inWorld(tx, tz)) {
-      x = tx;
-      z = tz;
-      break;
+  if (m.mode === "conquest") {
+    let foundSafe = false;
+    for (let i = 0; i < 12; i++) {
+      const a = m.rng() * Math.PI * 2;
+      const rad = best.r * (0.65 + 0.55 * m.rng());
+      const tx = best.x + Math.cos(a) * rad;
+      const tz = best.z + Math.sin(a) * rad + biasZ * 5;
+      if (isWater(tx, tz) || !inWorld(tx, tz)) continue;
+      if (!foundSafe) {
+        x = tx;
+        z = tz;
+        foundSafe = true;
+      }
+      // Prefer a spot with no enemies right on top of it
+      const foeNear = queryPlayers(m, tx, tz, 13).some((o) => o.team !== p.team && o.out <= 0);
+      if (!foeNear) {
+        x = tx;
+        z = tz;
+        break;
+      }
+    }
+  } else {
+    for (let i = 0; i < 8; i++) {
+      const a = m.rng() * Math.PI * 2;
+      const tx = best.x + Math.cos(a) * best.r;
+      const tz = best.z + Math.sin(a) * best.r;
+      if (!isWater(tx, tz) && inWorld(tx, tz)) {
+        x = tx;
+        z = tz;
+        break;
+      }
     }
   }
   p.x = x;
@@ -2690,18 +2866,18 @@ function damageBuildingsAt(m: Match, x: number, z: number, r: number, dmg: numbe
 
 /**
  * Conquest Control:
- * - 3 capture flags (11m radius).
+ * - 3 capture flags (16m radius, spread diagonally across the battlefield).
  * - Points/sec: 0.75 for 1 flag, 1.0 for 2 flags, 1.5 for 3 flags.
  * - First to 1,000 points wins, OR Dominance: a 400+ lead starts a 60s timer,
  *   which stops if the trailing team closes the gap by 50+ points.
  */
 function stepConquest(m: Match): void {
-  const capRadius = 11;
-  const capR2 = capRadius * capRadius;
   let held0 = 0;
   let held1 = 0;
 
   for (const cf of m.controlFlags) {
+    const capRadius = cf.capRadius || CONQUEST_CAP_RADIUS;
+    const capR2 = capRadius * capRadius;
     let c0 = 0;
     let c1 = 0;
     const nearby = queryPlayers(m, cf.x, cf.z, capRadius + 2);
@@ -2714,6 +2890,7 @@ function stepConquest(m: Match): void {
         else c1++;
       }
     }
+    cf.capCount = [c0, c1];
     cf.contested = c0 > 0 && c1 > 0;
     const diff = c0 - c1;
     if (diff !== 0) {
@@ -3193,7 +3370,7 @@ function cpuInput(m: Match, p: Player): Input {
   }
   // Shots flying about on a long run: jink side to side, each CPU to its own beat, so it's harder to hit and no two run alike.
   if (d > 8 && p.pressed && p.carrying < 0 && p.dodgeT <= 0) {
-    const sway = Math.sin(m.time * (2.2 + (p.weave % 1.3)) + p.weave) * 0.3 * sk.dodge;
+    const sway = Math.sin(m.time * (2.0 + p.mind.dodgeReflex * 1.1) + p.weave + p.mind.wanderAngle) * 0.32 * sk.dodge * p.mind.dodgeReflex;
     [dx, dz] = [dx + dz * sway, dz - dx * sway];
     const l = Math.hypot(dx, dz) || 1;
     dx /= l;
@@ -3212,17 +3389,36 @@ function cpuInput(m: Match, p: Player): Input {
     const fx = foe.x - p.x;
     const fz = foe.z - p.z;
     const fd = Math.hypot(fx, fz) || 1;
-    if (fd < 4.5) {
+    const prefRange = botStandoffRange(p.mind, 7);
+    const backDist = clamp(prefRange * 0.62, 4.4, 5.8);
+    const holdDist = wetBias(m, p) > 0 ? 15 : clamp(prefRange * 1.22, 8.5, 11.8);
+    if (fd < backDist) {
       [dx, dz] = [-fx / fd, -fz / fd];
       throttle = 0.7 * sk.pace;
       const ahead = wet(m, p.x + dx * 3, p.z + dz * 3);
       if (wetBias(m, p) > 0 && wet(m, p.x, p.z) && !ahead) throttle = 0;
-    } else if (fd < (wetBias(m, p) > 0 ? 15 : 11)) {
+    } else if (fd < holdDist) {
       const [ax, az] = lead(foe);
       const al = Math.hypot(ax - p.x, az - p.z) || 1;
-      [dx, dz] = [(ax - p.x) / al, (az - p.z) / al];
-      // Close in to throwing range, then hold there and aim; a teammate right alongside, and it shuffles over first.
-      throttle = Math.min(throttle, (fd < 5.5 ? 0.12 : 0.4) * sk.pace);
+      let aimX = (ax - p.x) / al;
+      let aimZ = (az - p.z) / al;
+      // Individualized duel circle-strafing when holding mid-range so bots don't stand stiffly
+      if (fd > backDist + 0.8 && sk.dodge > 0.15) {
+        const st = botStrafeOffset(p.mind, m.time);
+        const cs = Math.cos(st);
+        const sn = Math.sin(st);
+        const sx = aimX * cs - aimZ * sn;
+        const sz = aimX * sn + aimZ * cs;
+        const strafeWet = wet(m, p.x + sx * 3, p.z + sz * 3);
+        const safeStrafe = wetBias(m, p) > 0 ? strafeWet : !(p.def.cls === "land" && !isWater(p.x, p.z) && strafeWet);
+        if (safeStrafe) {
+          aimX = sx;
+          aimZ = sz;
+        }
+      }
+      [dx, dz] = [aimX, aimZ];
+      // Close in to personal throwing range, then hold/strafe and aim; a teammate right alongside, and it shuffles over first.
+      throttle = Math.min(throttle, (fd < prefRange * 0.82 ? 0.18 + Math.abs(p.mind.strafeBias) * 0.2 : 0.42) * sk.pace);
       const crowd = Math.hypot(p.sepX, p.sepZ);
       if (crowd > 0.25) {
         dx += p.sepX * 1.5;
@@ -3245,7 +3441,7 @@ function cpuInput(m: Match, p: Player): Input {
   const shot = p.dodgeCd <= 0 && !p.diving ? incoming(m, p) : undefined;
   if (shot) {
     p.dodgeCd = 0.7;
-    if (m.rng() < sk.dodge) {
+    if (m.rng() < clamp(sk.dodge * p.mind.dodgeReflex, 0.05, 0.96)) {
       const low = shot.skidding || shot.y - surfaceHeight(shot.x, shot.z) < 1.4;
       if (low && p.onSurface && p.def.cls === "land") p.dodgeJump = 0.15;
       else {
@@ -3283,8 +3479,8 @@ function cpuInput(m: Match, p: Player): Input {
     p.dodgeJump -= STEP;
     jump = true;
   }
-  // Stuck on a slope, a shore or a crowd: back out at an angle and hop (unless deliberately holding shoreline to shoot).
-  const holdingGround = p.foe >= 0 && throttle <= 0.05;
+  // Stuck on a slope, a shore or a crowd: back out at an angle and hop (even shoreline holders reposition after ~2.4s).
+  const holdingGround = m.mode === "deathmatch" && p.foe >= 0 && throttle <= 0.05;
   if (p.unstickT > 0) {
     p.unstickT -= STEP;
     dx = p.unstickX;
@@ -3294,7 +3490,7 @@ function cpuInput(m: Match, p: Player): Input {
   } else if (!holdingGround && p.stun <= 0 && p.out <= 0 && Math.hypot(p.x - p.lastX, p.z - p.lastZ) < STEP) {
     // Pushing and getting nowhere, or just standing about: either way, get moving.
     p.stuckT += STEP;
-    if (p.stuckT > (throttle > 0.4 ? 1.2 : 2.5)) {
+    if (p.stuckT > (throttle > 0.4 ? 1.2 : 2.3)) {
       p.thinkCd = 0;
       p.stuckT = 0;
       p.unstickT = 0.8;
@@ -3336,8 +3532,9 @@ function cpuInput(m: Match, p: Player): Input {
         }
         const off = Math.abs(wrapAngle(Math.atan2(ax - p.x, az - p.z) - p.heading));
         if (off > (p.def.weapon === "bash" ? 0.65 : sk.aimTol)) continue;
-        const keen = (o.carrying >= 0 ? 2.4 : o.hp <= 1 ? 1.4 : 1) * (o.id === p.foe ? 1.5 : 1);
-        throwPressed = m.rng() < sk.throwRate * keen * Math.max(0.28, m.aggro);
+        const grudgeKeen = o.id === p.mind.grudgeId && p.mind.grudgeT > 0 ? 1.35 : 1;
+        const keen = (o.carrying >= 0 ? 2.4 : o.hp <= 1 ? 1.4 : 1) * (o.id === p.foe ? 1.5 : 1) * grudgeKeen;
+        throwPressed = m.rng() < sk.throwRate * keen * Math.max(0.28, m.aggro) * p.mind.triggerHappy;
         break;
       }
     }
@@ -3376,13 +3573,15 @@ function cpuInput(m: Match, p: Player): Input {
   const dive = !flyer && p.def.dive && ((ducks && m.rng() < sk.dodge + 0.3) || (p.carrying >= 0 && p.breath > 2.5));
   const useItem = p.item !== null && (sk.itemSmart ? cpuWantsItem(m, p, d) : p.itemHeld > 2 + ((p.id % Math.max(1, m.players.length / 2)) % 5));
   const plant = p.medic && cpuWantsPlant(m, p);
-  // Conquest bots occasionally deploy mini rocket towers near friendly flags.
+  // Conquest defenders, tacticians, and pushers deploy mini rocket towers around owned or contested flags.
+  const towerBias = p.mind.archetype === "tactician" ? 1.75 : p.mind.intent === "defend" ? 1.45 : 1;
+  const towerChance = (p.conquestRole === "defender" ? 0.015 : 0.005) * towerBias;
   const tower =
     m.mode === "conquest" &&
     canDeployTower(m, p) &&
     m.towers.length < 24 &&
-    m.controlFlags.some((cf) => cf.owner === p.team && Math.hypot(cf.x - p.x, cf.z - p.z) < 22) &&
-    m.rng() < 0.006;
+    m.controlFlags.some((cf) => (cf.owner === p.team || cf.contested) && Math.hypot(cf.x - p.x, cf.z - p.z) < 28) &&
+    m.rng() < towerChance;
   return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, useItem, plant, fire, special, tower };
 }
 
@@ -3665,15 +3864,93 @@ function planTeam(m: Match, team: Team): void {
   const slots: Slot[] = [];
 
   // Conquest & large Horde teams use fast O(N) role distribution so 128v128 and 500-enemy Horde stay instant.
-  if (m.mode === "conquest" || m.mode === "horde") {
+  if (m.mode === "horde") {
     for (let i = 0; i < free.length; i++) {
       const p = free[i];
-      if (m.mode === "horde") {
-        p.job = team === 0 ? (i % 3 === 0 ? "guard" : "support") : "raid";
-        p.jobTarget = team === 0 ? m.bases[0].id : -1;
+      p.job = team === 0 ? (i % 3 === 0 ? "guard" : "support") : "raid";
+      p.jobTarget = team === 0 ? m.bases[0].id : -1;
+    }
+    return;
+  }
+  if (m.mode === "conquest") {
+    const flags = m.controlFlags;
+    const owned = flags.filter((cf) => cf.owner === team);
+    const threatenedOwned = owned.filter(
+      (cf) => cf.contested || (team === 0 ? cf.progress < 0.88 : cf.progress > -0.88) || cf.capCount[enemy] > 0,
+    );
+    const needCap = flags.filter((cf) => cf.owner !== team);
+    const rearEnemy =
+      (team === 0 ? flags[2] : flags[0]) ?? needCap[needCap.length - 1] ?? flags[1] ?? flags[0];
+    const homeFlag = (team === 0 ? flags[0] : flags[2]) ?? flags[0];
+    const frontlineFlag =
+      threatenedOwned[0] ??
+      needCap.find((cf) => cf.id === 1) ??
+      needCap[0] ??
+      flags[1] ??
+      flags[0];
+
+    let defIdx = 0;
+    let pushIdx = 0;
+    let flankIdx = 0;
+
+    for (let i = 0; i < free.length; i++) {
+      const p = free[i];
+      // Assign cohesive squad role (30% defenders, 40% pushers, 20% flankers, 10% medics)
+      const mod10 = p.id % 10;
+      const role: Player["conquestRole"] = p.medic
+        ? "medic"
+        : mod10 < 3 || (mod10 === 9 && owned.length >= 2)
+          ? "defender"
+          : mod10 < 7 || mod10 === 9
+            ? "pusher"
+            : "flanker";
+      p.conquestRole = role;
+
+      if (role === "defender") {
+        p.job = "guard";
+        if (threatenedOwned.length && defIdx % 2 === 0) {
+          p.jobTarget = threatenedOwned[(defIdx >> 1) % threatenedOwned.length].id;
+        } else if (owned.length) {
+          p.jobTarget = owned[defIdx % owned.length].id;
+        } else {
+          p.jobTarget = homeFlag ? homeFlag.id : -1;
+        }
+        p.lane = (defIdx % 3) - 1;
+        defIdx++;
+      } else if (role === "flanker") {
+        p.job = "raid";
+        // Flankers swing around the outer lanes to back-cap the enemy's rear or least-contested flag
+        const backTarget =
+          rearEnemy && rearEnemy.owner !== team
+            ? rearEnemy
+            : needCap.length
+              ? needCap[flankIdx % needCap.length]
+              : rearEnemy;
+        p.jobTarget = backTarget ? backTarget.id : -1;
+        p.lane = flankIdx % 2 === 0 ? 1 : -1;
+        flankIdx++;
+      } else if (role === "medic") {
+        p.job = "support";
+        const medTarget = threatenedOwned[0] ?? frontlineFlag ?? owned[0];
+        p.jobTarget = medTarget ? medTarget.id : -1;
+        p.lane = (i % 3) - 1;
       } else {
-        p.job = i % 5 === 0 ? "guard" : "raid";
-        p.jobTarget = m.controlFlags.length ? i % m.controlFlags.length : -1;
+        // Frontline Pushers: split across all enemy/neutral flags along West, Center, and East lanes
+        p.job = "raid";
+        if (needCap.length) {
+          // Bias ~60% to the frontline/center objective and ~40% across other unowned flags
+          const pick =
+            pushIdx % 5 < 3 && frontlineFlag && frontlineFlag.owner !== team
+              ? frontlineFlag
+              : needCap[pushIdx % needCap.length];
+          p.jobTarget = pick.id;
+        } else {
+          // All 3 flags held: push forward and patrol between Center and the enemy's home sector
+          p.jobTarget = flags[(pushIdx % 2) === 0 ? 1 : team === 0 ? 2 : 0]?.id ?? 1;
+        }
+        // Keep groups of 3 pushers together in the same West/Center/East lane
+        p.lane = (Math.floor(pushIdx / 3) % 3) - 1;
+        pushIdx++;
       }
     }
     return;
@@ -3980,11 +4257,12 @@ function wetBias(m: Match, p: Player): number {
  * rival instead of piling onto it. Close enough already, it just faces them (cpuInput slows it to aim).
  */
 function standoff(p: Player, o: Player, range: number): [number, number] {
+  const pref = botStandoffRange(p.mind, range);
   const d = Math.hypot(o.x - p.x, o.z - p.z);
-  if (d < range + 4) return lead(o);
-  const flank = ((p.id % 3) - 1) * 0.55 + Math.sin(p.weave) * 0.2;
+  if (d < pref + 4) return lead(o);
+  const flank = p.mind.strafeBias * 0.68 + Math.sin(p.weave + p.mind.wanderAngle) * 0.25;
   const a = Math.atan2(p.x - o.x, p.z - o.z) + flank;
-  return [o.x + Math.sin(a) * range, o.z + Math.cos(a) * range];
+  return [o.x + Math.sin(a) * pref, o.z + Math.cos(a) * pref];
 }
 
 /** Teammates within this many meters (flyers: other flyers within more) push a CPU gently away, so a side spreads out. */
@@ -4150,12 +4428,60 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
   const enemyPool = spatialMap ? queryPlayers(m, p.x, p.z, 55 * s) : m.players;
   const enemies = enemyPool.filter((o) => o.team !== p.team && (m.mode === "deathmatch" ? o.stun < 2 : o.stun <= 0) && o.out <= 0);
 
-  // Conquest Control AI: capture/defend 3 control flags & bot medics revive downed teammates.
+  // Independent per-bot tactical re-evaluation on its own staggered timer
+  if (p.mind.intentTimer <= 0) {
+    let nearEnemyDist = Infinity;
+    let nearEnemies = 0;
+    for (const o of enemies) {
+      const d = near(o);
+      if (d < nearEnemyDist) nearEnemyDist = d;
+      if (d < 28 * s) nearEnemies++;
+    }
+    const allyPool = spatialMap ? queryPlayers(m, p.x, p.z, 28 * s) : m.players;
+    let nearAllies = 0;
+    for (const a of allyPool) {
+      if (a.team === p.team && a !== p && a.out <= 0 && near(a) < 28 * s) nearAllies++;
+    }
+    const grudge = p.mind.grudgeId >= 0 && p.mind.grudgeT > 0 ? m.players[p.mind.grudgeId] : undefined;
+    const grudgeAlive = !!grudge && grudge.team !== p.team && grudge.out <= 0 && grudge.stun <= 0;
+    const ownedFlags: number[] = [];
+    const enemyFlags: number[] = [];
+    const contestedFlags: number[] = [];
+    for (const cf of m.controlFlags) {
+      if (cf.owner === p.team) ownedFlags.push(cf.id);
+      else enemyFlags.push(cf.id);
+      if (cf.contested) contestedFlags.push(cf.id);
+    }
+    const hasCoverNearby = m.buildings.some((b) => b.state !== "destroyed" && near(b) < 48 * s);
+    const stationAvailable = !p.item && m.stations.some((st) => st.cd <= 0 && near(st) < 40 * s);
+    choosePersonalIntent(p.mind, {
+      mode: m.mode,
+      hpRatio: p.hp / Math.max(1, p.maxHp),
+      hasItem: p.item !== null,
+      nearEnemyDist,
+      nearEnemies,
+      nearAllies,
+      grudgeAlive,
+      grudgeDist: grudgeAlive && grudge ? near(grudge) : Infinity,
+      hasCoverNearby,
+      flagCount: m.controlFlags.length,
+      ownedFlags,
+      enemyFlags,
+      contestedFlags,
+      stationAvailable,
+      isMedic: p.medic,
+    });
+  }
+
+  // Conquest Control Squad AI: individual bots combine squad structure with autonomous personal intent.
   if (m.mode === "conquest") {
+    const flip = p.team === 0 ? 1 : -1;
+    const effRole = botConquestRole(p.mind, p.conquestRole, p.medic);
+    // 1. Medics prioritize reviving nearby downed teammates across active skirmishes
     if (p.medic) {
       let bestDown: Player | undefined;
-      let bestDownD = 42;
-      const allies = queryPlayers(m, p.x, p.z, 44);
+      let bestDownD = 56;
+      const allies = queryPlayers(m, p.x, p.z, 58);
       for (const a of allies) {
         if (a.team !== p.team || !a.downed || a.out <= 0 || a.id === p.id) continue;
         const d = near(a);
@@ -4164,16 +4490,104 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
           bestDown = a;
         }
       }
-      if (bestDown) add("revive", 99 - bestDownD * 0.4, bestDown.x, bestDown.z);
+      if (bestDown) add("revive", 104 - bestDownD * 0.35, bestDown.x, bestDown.z);
     }
+
+    // 2. Role & personal-intent sector navigation (each bot picks its own line, perimeter, or ambush)
+    const personalCf =
+      p.mind.independence >= 0.45 &&
+      p.mind.intentTarget >= 0 &&
+      p.mind.intentTarget < m.controlFlags.length &&
+      (p.mind.intent === "push" || p.mind.intent === "flank" || p.mind.intent === "defend")
+        ? m.controlFlags[p.mind.intentTarget]
+        : undefined;
+    const targetCf = personalCf ?? m.controlFlags[p.jobTarget] ?? m.controlFlags[1] ?? m.controlFlags[0];
+    if (targetCf) {
+      const distToTarget = near(targetCf);
+      const ringAng = p.mind.wanderAngle + ((p.id * 1.6180339) % (Math.PI * 2)) + Math.sin(m.time * 0.14 + p.weave) * 0.4;
+
+      if (effRole === "defender") {
+        // Hold an individualized perimeter (11-26m) or anchor near an intact building by the flag; collapse in when contested
+        const guardR = targetCf.contested ? 8 + p.mind.boldness * 3 : 13 + p.mind.preferredRange * 1.25;
+        let gx = targetCf.x + Math.cos(ringAng) * guardR;
+        let gz = targetCf.z + Math.sin(ringAng) * guardR;
+        if (!targetCf.contested && m.buildings.length && p.mind.ambushBias > 0.3) {
+          const cover = m.buildings.find(
+            (b) => b.state !== "destroyed" && Math.hypot(b.x - targetCf.x, b.z - targetCf.z) < 46 && (b.id + p.id) % 3 === 0,
+          );
+          if (cover) {
+            gx = cover.x + Math.cos(ringAng) * (Math.max(cover.w, cover.d) * 0.75 + 3);
+            gz = cover.z + Math.sin(ringAng) * (Math.max(cover.w, cover.d) * 0.75 + 3);
+          }
+        }
+        add(`defend_${targetCf.id}`, targetCf.contested ? 94 : 84, gx, gz);
+      } else if (effRole === "flanker") {
+        // Swing wide along the bot's own flank side & corridor width through caves & outer hamlets before cutting in
+        const flankSide = p.mind.independence >= 0.4 ? p.mind.flankSide : p.lane !== 0 ? p.lane : p.mind.flankSide;
+        const flankX = flankSide * WORLD_HALF_X * p.mind.laneWidth;
+        const dzRem = Math.abs(targetCf.z - p.z);
+        if (dzRem > 55 && Math.abs(p.x - flankX) > 26) {
+          const midZ = p.z * 0.55 + targetCf.z * 0.45;
+          add(`flank_out_${targetCf.id}`, 88, clamp(flankX, 16 - WORLD_HALF_X, WORLD_HALF_X - 16), midZ);
+        } else if (dzRem > 42) {
+          add(`flank_run_${targetCf.id}`, 89, clamp(flankX, 16 - WORLD_HALF_X, WORLD_HALF_X - 16), targetCf.z + flip * 24);
+        } else {
+          const capR = 6.5 + (p.id % 3) * 2.5;
+          add(`flank_cap_${targetCf.id}`, 93, targetCf.x + Math.cos(ringAng) * capR, targetCf.z + Math.sin(ringAng) * capR);
+        }
+      } else {
+        // Pushers & Medics: advance along personalized curve toward chosen flag, then fan around the 16m ring
+        if (distToTarget > 66) {
+          const laneDir = p.mind.independence > 0.6 ? p.mind.flankSide * 0.75 : p.lane;
+          const laneShift = laneDir * WORLD_HALF_X * (0.28 + p.mind.flankDrive * 0.2);
+          const wpX = clamp(p.x * 0.45 + targetCf.x * 0.55 + laneShift * 0.65, 18 - WORLD_HALF_X, WORLD_HALF_X - 18);
+          const wpZ = p.z * 0.52 + targetCf.z * 0.48;
+          add(`cap_${targetCf.id}`, 85, wpX, wpZ);
+        } else {
+          const capR = targetCf.owner === p.team ? 11 + p.mind.preferredRange * 0.6 : 6 + (p.id % 4) * 2.2;
+          add(`cap_${targetCf.id}`, targetCf.owner === p.team ? 76 : 91, targetCf.x + Math.cos(ringAng) * capR, targetCf.z + Math.sin(ringAng) * capR);
+        }
+      }
+    }
+
+    // 2b. Opportunistic cover ambush around town buildings for sneaky / ambush-minded bots
+    if ((p.mind.intent === "ambush" || p.mind.ambushBias > 0.62) && m.buildings.length > 0) {
+      let bestB: Building | undefined;
+      let bestBD = 46;
+      for (const b of m.buildings) {
+        if (b.state === "destroyed") continue;
+        const d = near(b);
+        if (d < bestBD && d > 4) {
+          bestBD = d;
+          bestB = b;
+        }
+      }
+      if (bestB) {
+        const ang = p.mind.wanderAngle + (p.team === 0 ? Math.PI : 0);
+        const rad = Math.max(bestB.w, bestB.d) * 0.65 + 3.2;
+        add("ambush", 81 - bestBD * 0.22, bestB.x + Math.cos(ang) * rad, bestB.z + Math.sin(ang) * rad);
+      }
+    }
+
+    // 3. Opportunistic nearby unowned flag capture (within 55m)
     for (const cf of m.controlFlags) {
-      const owned = cf.owner === p.team;
+      if (cf.owner === p.team) continue;
       const d = near(cf);
-      const baseScore = owned ? (p.job === "guard" && p.jobTarget === cf.id ? 72 : 42) : 84;
-      add(`cf_${cf.id}`, baseScore - d / (14 * s), cf.x + Math.sin(p.weave) * 4, cf.z + Math.cos(p.weave) * 4);
+      if (d < 55) {
+        const capR = 8 + (p.id % 3) * 2;
+        const ang = (p.id * 1.1 + p.mind.wanderAngle) % (Math.PI * 2);
+        add(`cap_${cf.id}`, 90 - d * 0.35, cf.x + Math.cos(ang) * capR, cf.z + Math.sin(ang) * capR);
+      }
     }
-    const prey = nearest(p, enemies, 26);
-    if (prey) add("fight", 78 - near(prey) * 0.7, ...fightAt(prey), prey.id);
+
+    // 4. Lively squad firefights around buildings, roads, caves, and perimeters
+    const baseEngage = effRole === "defender" ? 36 : effRole === "flanker" ? 25 : 32;
+    const engageRange = baseEngage * (0.85 + p.mind.aggression * 0.45);
+    const prey = nearest(p, enemies, engageRange);
+    if (prey) {
+      const fightPriority = effRole === "defender" ? 90 : p.mind.intent === "hunt" ? 91 : 84;
+      add("fight", fightPriority - near(prey) * 0.55, ...fightAt(prey), prey.id);
+    }
   }
 
   // Horde Mode AI: Team 0 defends the flag & intercepts waves; Team 1 assaults Team 0's flag.
@@ -4305,6 +4719,16 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
   }
   if (stealBest && job !== "raid" && job !== "hunt" && near(stealBest) < 15 * s) add("steal", 70 - 2 * far(stealBest), stealBest.x, stealBest.z);
 
+  // Personal vendetta: bots remember who knocked them out and may hunt them back for payback
+  if (p.mind.grudgeId >= 0 && p.mind.grudgeT > 0 && p.carrying < 0) {
+    const rival = m.players[p.mind.grudgeId];
+    const vendettaRange = (m.mode === "conquest" ? 58 : 34) * s;
+    if (rival && rival.team !== p.team && rival.out <= 0 && rival.stun <= 0 && near(rival) < vendettaRange && shared(rival, 2)) {
+      const vScore = (m.mode === "conquest" ? 78 : 66) + p.mind.aggression * 10 - far(rival) * 1.6;
+      add("vendetta", vScore, ...fightAt(rival), rival.id);
+    }
+  }
+
   // Back off at one hit left and let it heal, near friends or a station.
   if (sk.cautious && p.hp === 1 && countNear(m, enemyTeam, p.x, p.z, 12) > 0) {
     let spot = { x: m.bases[p.team].x, z: m.bases[p.team].z };
@@ -4312,10 +4736,22 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
     for (const b of m.bases) if (b.team === p.team && near(b) < bestD) [spot, bestD] = [b, near(b)];
     for (const f of m.respawns) if (f.team === p.team && near(f) < bestD) [spot, bestD] = [f, near(f)];
     add("retreat", job === "hunt" || job === "save" ? 76 : 90, spot.x, spot.z);
+  } else if (sk.cautious && p.hp <= 1.5 && p.mind.boldness < 0.42 && countNear(m, enemyTeam, p.x, p.z, 15) >= 2) {
+    // Extra cautious personalities disengage earlier when outnumbered
+    let spot = { x: m.bases[p.team].x, z: m.bases[p.team].z };
+    let bestD = Infinity;
+    for (const b of m.bases) if (b.team === p.team && near(b) < bestD) [spot, bestD] = [b, near(b)];
+    for (const f of m.respawns) if (f.team === p.team && near(f) < bestD) [spot, bestD] = [f, near(f)];
+    add("retreat", 76, spot.x, spot.z);
   }
 
   if (!p.item) {
-    for (const st of m.stations) if (st.cd <= 0 && near(st) < 25 * s) add("station", (job === "support" ? 58 : 46) - 1.5 * (near(st) / s), st.x, st.z);
+    const stationReach = (25 + (p.mind.intent === "scavenge" ? 15 : p.mind.itemGreed * 12)) * s;
+    for (const st of m.stations) {
+      if (st.cd <= 0 && near(st) < stationReach) {
+        add("station", (job === "support" ? 58 : 46) - 1.35 * (near(st) / s), st.x, st.z);
+      }
+    }
   }
   for (const f of m.respawns) {
     if (f.team !== p.team && near(f) < 20 * s) add("unplant", (job === "support" || job === "guard" ? 64 : 56) - 1.5 * (near(f) / s), f.x, f.z);
@@ -4350,8 +4786,12 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
 
   let best: Option | undefined;
   let bestScore = -Infinity;
+  const hpRatio = p.hp / Math.max(1, p.maxHp);
   for (const o of opts) {
-    const score = o.score + m.rng() * sk.noise + (o.tag === p.goalTag ? 8 : 0);
+    const isGrudge = o.foe !== undefined && o.foe === p.mind.grudgeId && p.mind.grudgeT > 0;
+    const bias = scoreBiasForOption(p.mind, o.tag, isGrudge, hpRatio);
+    const personalJitter = (mindRand(p.mind) - 0.5) * (2.4 + p.mind.independence * 5.2);
+    const score = o.score + bias + personalJitter + m.rng() * sk.noise + (o.tag === p.goalTag ? 8 : 0);
     if (score > bestScore) {
       bestScore = score;
       best = o;
