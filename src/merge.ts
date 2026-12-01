@@ -15,17 +15,27 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import { bakedToon, paletteColor } from "./models";
 
 const plainHook = THREE.Object3D.prototype.onBeforeRender;
+const plainAfter = THREE.Object3D.prototype.onAfterRender;
 
 function needsUv(mat: THREE.Material): boolean {
   const m = mat as THREE.Material & Record<string, unknown>;
   return ["map", "alphaMap", "aoMap", "lightMap", "emissiveMap", "bumpMap", "normalMap", "specularMap", "displacementMap"].some((k) => !!m[k]);
 }
 
+/** A palette toon still as toon() made it, so the baked one draws it the same. */
+function asMade(m: THREE.MeshToonMaterial): boolean {
+  return (
+    m.side === THREE.FrontSide && m.opacity === 1 && !m.map && !m.alphaMap && m.alphaTest === 0 && m.depthWrite && m.depthTest &&
+    m.fog && !m.wireframe && m.emissive.getHex() === 0 && !m.vertexColors && m.onBeforeCompile === THREE.Material.prototype.onBeforeCompile
+  );
+}
+
 function mergeable(o: THREE.Object3D): o is THREE.Mesh {
   const m = o as THREE.Mesh;
   if (!m.isMesh || (m as THREE.InstancedMesh).isInstancedMesh || (m as THREE.SkinnedMesh).isSkinnedMesh) return false;
-  if (Array.isArray(m.material) || m.material.transparent || m.children.length || m.name) return false;
-  if (m.onBeforeRender !== plainHook || Object.keys(m.geometry.morphAttributes).length) return false;
+  if (Array.isArray(m.material) || m.material.transparent || !m.material.visible || m.children.length || m.name) return false;
+  if (m.onBeforeRender !== plainHook || m.onAfterRender !== plainAfter || Object.keys(m.geometry.morphAttributes).length) return false;
+  if (m.customDepthMaterial || m.customDistanceMaterial) return false;
   const r = m.geometry.drawRange;
   return r.start === 0 && r.count === Infinity && !!m.geometry.attributes.position;
 }
@@ -42,10 +52,12 @@ export function mergeStatic(root: THREE.Object3D, skip: ReadonlySet<THREE.Object
   const visit = (o: THREE.Object3D) => {
     for (const c of o.children) {
       if (skip.has(c) || !c.visible) continue;
+      // A named piece is one the game looks up to move or hide: leave it, and all it carries, alone.
+      if (c.name) continue;
       if (mergeable(c)) {
         // The shared palette toons all draw alike but for their color: one
         // draw for all of them, each piece's color carried by its vertices.
-        const bake = !!paletteColor(c.material as THREE.Material);
+        const bake = !!paletteColor(c.material as THREE.Material) && asMade(c.material as THREE.MeshToonMaterial);
         const mat = bake ? bakedToon() : (c.material as THREE.Material);
         const key = `${mat.uuid}|${+c.castShadow}${+c.receiveShadow}|${c.renderOrder}|${+c.frustumCulled}|${c.layers.mask}`;
         let s = sets.get(key);
@@ -64,13 +76,14 @@ export function mergeStatic(root: THREE.Object3D, skip: ReadonlySet<THREE.Object
     if (mat.vertexColors && !bake) keep.push("color");
     const usable = list.filter((x) => keep.every((k) => !!x.geometry.attributes[k]));
     if (usable.length < 2) continue;
-    const indexed = usable.every((x) => !!x.geometry.index);
+    // Mixed lists keep their indices: an unindexed piece gets a plain 0, 1, 2... one.
+    const indexed = usable.some((x) => !!x.geometry.index);
     const geos = usable.map((x) => {
       let g = x.geometry.clone();
       for (const name of Object.keys(g.attributes)) if (!keep.includes(name)) g.deleteAttribute(name);
       g.morphAttributes = {};
       g.clearGroups();
-      if (!indexed && g.index) g = g.toNonIndexed();
+      if (indexed && !g.index) g.setIndex([...Array(g.attributes.position.count).keys()]);
       if (bake) {
         const c = paletteColor(x.material as THREE.Material)!;
         const n = g.attributes.position.count;
@@ -89,7 +102,9 @@ export function mergeStatic(root: THREE.Object3D, skip: ReadonlySet<THREE.Object
       return g;
     });
     const merged = mergeGeometries(geos, false);
+    for (const g of geos) g.dispose();
     if (!merged) continue;
+    merged.computeBoundingSphere();
     for (const x of usable) x.parent?.remove(x);
     const one = new THREE.Mesh(merged, mat);
     one.castShadow = mesh.castShadow;

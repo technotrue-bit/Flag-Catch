@@ -1159,7 +1159,7 @@ function batchStill(group: THREE.Group, keep: Set<THREE.Object3D>, look: Scenery
     for (let q: THREE.Object3D | null = o; q && q !== group; q = q.parent) if (keep.has(q)) return true;
     return false;
   };
-  const byMat = new Map<THREE.Material, { meshes: THREE.Mesh[]; geos: THREE.BufferGeometry[] }>();
+  const byMat = new Map<string, { mat: THREE.Material; basic: boolean; cast: boolean; receive: boolean; meshes: THREE.Mesh[]; geos: THREE.BufferGeometry[] }>();
   group.traverse((o) => {
     const mesh = o as THREE.Mesh;
     // Only the toon props: the ground, sea, sky and batches stay as they are.
@@ -1167,23 +1167,35 @@ function batchStill(group: THREE.Group, keep: Set<THREE.Object3D>, look: Scenery
     const plainBasic = mesh.material instanceof THREE.MeshBasicMaterial && !mesh.material.transparent && !mesh.material.map;
     if (!mesh.isMesh || (mesh as THREE.InstancedMesh).isInstancedMesh || !(mesh.material instanceof THREE.MeshToonMaterial || plainBasic)) return;
     if (mesh.parent === group || kept(mesh)) return;
+    // A bulb joins only as it is: shown, not mirrored, and keeping its own shadow settings.
+    if (plainBasic && (!visibleIn(mesh, group) || mesh.matrixWorld.determinant() < 0)) return;
     let g = mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
     if (g.index) g = g.toNonIndexed();
     for (const name of Object.keys(g.attributes)) if (name !== "position" && name !== "normal") g.deleteAttribute(name);
     const mat = mesh.material as THREE.Material;
-    let entry = byMat.get(mat);
-    if (!entry) byMat.set(mat, (entry = { meshes: [], geos: [] }));
+    const key = plainBasic ? `${mat.uuid}|${+mesh.castShadow}${+mesh.receiveShadow}` : mat.uuid;
+    let entry = byMat.get(key);
+    if (!entry) byMat.set(key, (entry = { mat, basic: plainBasic, cast: mesh.castShadow, receive: mesh.receiveShadow, meshes: [], geos: [] }));
     entry.meshes.push(mesh);
     entry.geos.push(g);
   });
-  for (const [mat, { meshes, geos }] of byMat) {
+  for (const { mat, basic, cast, receive, meshes, geos } of byMat.values()) {
     const merged = mergeGeometries(geos);
+    for (const g of geos) g.dispose();
     if (!merged) continue;
     for (const m of meshes) m.parent?.remove(m);
     const one = new THREE.Mesh(merged, mat);
-    one.castShadow = one.receiveShadow = look.shadows;
+    if (basic) {
+      one.castShadow = cast;
+      one.receiveShadow = receive;
+    } else one.castShadow = one.receiveShadow = look.shadows;
     group.add(one);
   }
+}
+
+function visibleIn(o: THREE.Object3D, root: THREE.Object3D): boolean {
+  for (let q: THREE.Object3D | null = o; q && q !== root; q = q.parent) if (!q.visible) return false;
+  return true;
 }
 
 /**
