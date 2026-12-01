@@ -1199,6 +1199,19 @@ function freezeStill(root: THREE.Object3D, moving: ReadonlySet<THREE.Object3D>):
     for (const c of o.children) visit(c);
   };
   visit(root);
+  // And three.js needn't even walk the still ones: each frame only the moving
+  // things (under still parents, so their parents' places hold) are placed.
+  const movers: THREE.Object3D[] = [];
+  root.traverse((o) => {
+    if (o === root || !moving.has(o)) return;
+    for (let q = o.parent; q && q !== root; q = q.parent) if (moving.has(q)) return;
+    movers.push(o);
+  });
+  const walkAll = root.updateMatrixWorld.bind(root);
+  root.updateMatrixWorld = (force?: boolean) => {
+    if (force || root.matrixWorldNeedsUpdate) return walkAll(force);
+    for (const o of movers) if (o.parent) o.updateMatrixWorld(false);
+  };
 }
 
 /** Things that cast and catch the sun's shadows when High graphics has them. */

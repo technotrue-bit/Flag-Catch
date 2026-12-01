@@ -462,7 +462,8 @@ function makeView(animal: string, team: number, me: boolean): PlayerView {
   rig.root.traverse((o) => (o as THREE.Mesh).isMesh && casters.push(o));
   scene.add(rig.root);
   const ring = new THREE.Group();
-  scene.add(ring);
+  // Only your ring carries anything (its halo); the others just hold a place for ringBatches.
+  if (me) scene.add(ring);
   const badge = buildMedicBadge();
   badge.position.y = 2.95;
   rig.root.add(badge);
