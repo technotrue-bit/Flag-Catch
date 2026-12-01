@@ -3597,6 +3597,8 @@ function cpuGun(m: Match, p: Player, sk: Skill): boolean {
   let keen = 0;
   for (const o of m.players) {
     if (o.team === p.team || o.stun > 0 || o.diving || o.out > 0) continue;
+    // Far off along either axis means far off: skip the distance (same answer, a fraction of the work).
+    if (Math.abs(o.x - p.x) > 15 || Math.abs(o.z - p.z) > 15) continue;
     const od = Math.hypot(o.x - p.x, o.z - p.z);
     if (od > 15 || od < 0.8 || o.y > p.y + 1.5 || o.y < p.y - 3) continue;
     let ax = o.x;
@@ -3633,7 +3635,7 @@ function cpuBomb(m: Match, p: Player, sk: Skill): boolean {
   let thief = false;
   for (const o of m.players) {
     if (o.team === p.team || o.stun > 0 || o.diving || o.out > 0 || Math.abs(o.y - surf) > 3) continue;
-    if (Math.hypot(o.x - lx, o.z - lz) > r) continue;
+    if (Math.abs(o.x - lx) > r || Math.abs(o.z - lz) > r || Math.hypot(o.x - lx, o.z - lz) > r) continue;
     n++;
     if (o.carrying >= 0) thief = true;
   }
@@ -3651,6 +3653,7 @@ function cpuMissiles(m: Match, p: Player, sk: Skill): boolean {
   let prize = false;
   for (const o of m.players) {
     if (o.team === p.team || o.stun > 0 || o.diving || o.out > 0) continue;
+    if (Math.abs(o.x - p.x) > 32 || Math.abs(o.z - p.z) > 32) continue;
     const d = Math.hypot(o.x - p.x, o.z - p.z);
     if (d > 32) continue;
     if (Math.cos(wrapAngle(Math.atan2(o.x - p.x, o.z - p.z) - p.heading)) < 0.2) continue;
@@ -3729,7 +3732,10 @@ function cpuWantsItem(m: Match, p: Player, goalDist: number): boolean {
 
 function countEnemies(m: Match, p: Player, r: number): number {
   let n = 0;
-  for (const o of m.players) if (o.team !== p.team && o.stun <= 0 && !o.diving && Math.hypot(o.x - p.x, o.z - p.z) < r) n++;
+  for (const o of m.players) {
+    if (o.team === p.team || o.stun > 0 || o.diving || Math.abs(o.x - p.x) >= r || Math.abs(o.z - p.z) >= r) continue;
+    if (Math.hypot(o.x - p.x, o.z - p.z) < r) n++;
+  }
   return n;
 }
 
@@ -4331,7 +4337,7 @@ function planRun(m: Match, p: Player, gx: number, gz: number, sk: Skill): void {
     let left = 0;
     let right = 0;
     for (const o of m.players) {
-      if (o.team === p.team || o.out > 0 || Math.hypot(o.x - p.x, o.z - p.z) > 40 * s) continue;
+      if (o.team === p.team || o.out > 0 || Math.abs(o.x - p.x) > 40 * s || Math.abs(o.z - p.z) > 40 * s || Math.hypot(o.x - p.x, o.z - p.z) > 40 * s) continue;
       if ((o.x - p.x) * flip > 0) right++;
       else left++;
     }
