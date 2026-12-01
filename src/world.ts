@@ -10,10 +10,15 @@ import {
   buildBase,
   buildBorderPost,
   buildBuilding,
+  buildCandyCane,
   buildCaveArch,
+  buildChristmasTree,
   buildFairgrounds,
   buildHolidayProp,
   buildStation,
+  buildStringLights,
+  buildWreath,
+  createHolidayBulbMats,
   sharedShape,
   treeParts,
 } from "./models";
@@ -24,7 +29,7 @@ import type { WorldDef, WorldPalette } from "./worlds";
 import { BRIDGES, WATER_Y, WORLD_HALF_X, WORLD_HALF_Z, ZONE_EDGE, groundHeight, landOf, mapScale, onBridge, roadStrength, worldCaveSpots } from "./terrain";
 import { type Scenery, sceneryFor } from "./look";
 import { overHorizon } from "./globe";
-import type { HolidayTheme } from "./holiday";
+import { type BiomeChristmasProfile, type HolidayTheme, christmasProfileFor } from "./holiday";
 import type { WeatherState } from "./weather";
 
 export interface World {
@@ -51,8 +56,9 @@ export function buildWorld(
   holiday: HolidayTheme = "none",
 ): World {
   const def = match.world;
+  const xmas: BiomeChristmasProfile | null = holiday === "christmas" ? christmasProfileFor(def.id) : null;
   const rainy = match.weather.rain > 0 && def.liquid !== "lava";
-  const P: WorldPalette = rainy && !def.storm && !def.visualStorm
+  let P: WorldPalette = rainy && !def.storm && !def.visualStorm
     ? {
         ...def.palette,
         skyTop: mixHex(def.palette.skyTop, "#4c5c78", 0.42),
@@ -60,11 +66,22 @@ export function buildWorld(
         fog: mixHex(def.palette.fog, "#7d8ca6", 0.42),
       }
     : def.palette;
+  if (xmas) {
+    P = {
+      ...P,
+      skyTop: mixHex(P.skyTop, xmas.skyTopTint, xmas.skyBlend),
+      skyHorizon: mixHex(P.skyHorizon, xmas.skyHorizonTint, xmas.skyBlend),
+      fog: mixHex(P.fog, xmas.fogTint, xmas.skyBlend),
+    };
+  }
   const group = new THREE.Group();
   scene.add(group);
   scene.background = skyTexture(P);
   scene.fog = new THREE.Fog(P.fog, def.fogNear, def.fogFar);
   const owned: Array<{ dispose(): void }> = [];
+  const bulbMats = xmas ? createHolidayBulbMats(xmas.lightPalette) : [];
+  const bulbBase = xmas ? xmas.lightPalette.map((hex) => new THREE.Color(hex)) : [];
+  if (bulbMats.length) owned.push(...bulbMats);
 
   // A strong sky fill and a gentler sun keep the shading soft and friendly.
   // With shadows on, the sun takes a bigger share so the shade reads.
@@ -90,7 +107,7 @@ export function buildWorld(
   back.position.set(40, 30, -60);
   group.add(back);
 
-  const ground = buildGround(P, def, look);
+  const ground = buildGround(P, def, look, xmas);
   ground.receiveShadow = look.shadows;
   group.add(ground);
 
@@ -124,6 +141,33 @@ export function buildWorld(
   const caveSpots = def.caves ? worldCaveSpots() : [];
   for (const cv of caveSpots) {
     const arch = buildCaveArch(cv.span, cv.height, P.rock);
+    if (xmas) {
+      const mountGeo = new THREE.BoxGeometry(1.15, 1.15, 1.0);
+      const mountMat = new THREE.MeshToonMaterial({ color: "#4f3524", gradientMap: RAMP });
+      owned.push(mountGeo, mountMat);
+      for (const zSide of [-1, 1]) {
+        // Endpoints buried solidly into the front left & right arch boulders so bulbs drape cleanly across the mouth
+        const gz = zSide * 4.5;
+        arch.add(
+          buildStringLights(
+            new THREE.Vector3(-cv.span * 0.44, cv.height * 0.56, gz),
+            new THREE.Vector3(cv.span * 0.44, cv.height * 0.56, gz),
+            cv.height * 0.18,
+            11,
+            0.18,
+            bulbMats,
+          ),
+        );
+        // Timber keystone plaque joining the holly wreath seamlessly into the faceted rock arch
+        const plaque = new THREE.Mesh(mountGeo, mountMat);
+        plaque.position.set(0, cv.height * 0.96, zSide * 5.15);
+        arch.add(plaque);
+        const wreath = buildWreath(0.72);
+        wreath.position.set(0, cv.height * 0.96, zSide * 5.65);
+        if (zSide < 0) wreath.rotation.y = Math.PI;
+        arch.add(wreath);
+      }
+    }
     arch.position.set(cv.x, Math.max(groundHeight(cv.x, cv.z), WATER_Y) - 0.35, cv.z);
     arch.rotation.y = cv.rot;
     shade(arch, look);
@@ -133,7 +177,7 @@ export function buildWorld(
   const buildingRigs: DestructibleBuildingRig[] = [];
   const keepList: THREE.Object3D[] = [];
   for (const b of match.buildings) {
-    const rig = buildBuilding(def.buildingTheme ?? "cabin", b.w, b.d, b.h);
+    const rig = buildBuilding(def.buildingTheme ?? "cabin", b.w, b.d, b.h, holiday, bulbMats);
     rig.root.position.set(b.x, Math.max(groundHeight(b.x, b.z), WATER_Y) - 0.15, b.z);
     rig.root.rotation.y = b.rot;
     rig.setState(b.state);
@@ -146,7 +190,7 @@ export function buildWorld(
   // Distant fairgrounds on the far horizon of Autumn Timberlands.
   let fairWheel: THREE.Group | null = null;
   if (def.fairgrounds) {
-    const fair = buildFairgrounds();
+    const fair = buildFairgrounds(holiday);
     const fx = WORLD_HALF_X * 0.45;
     const fz = -(WORLD_HALF_Z + 44);
     fair.root.position.set(fx, Math.max(groundHeight(fx * 0.7, -WORLD_HALF_Z * 0.85), 5) + 4, fz);
@@ -191,8 +235,11 @@ export function buildWorld(
   group.add(buildProps(match, rng, def, look));
   const clouds = buildClouds(rng, def, match.weather);
   group.add(clouds.mesh);
-  const weather = buildWeather(def, match.weather, look);
-  if (weather) group.add(weather.points);
+  const weathers = buildWeather(def, match.weather, look, holiday);
+  for (const w of weathers) {
+    group.add(w.points);
+    owned.push(w.points.material as THREE.Material);
+  }
   const leaves = look.grass ? buildFallingLeaves(def, match.weather, look) : null;
   if (leaves) {
     group.add(leaves.mesh);
@@ -201,54 +248,162 @@ export function buildWorld(
   const grass = look.grass && GRASSY.has(def.id) ? buildGrass(match, rng, P, def) : null;
   if (grass) group.add(grass.group);
 
-  // Holiday decorations: festive tree ornaments/lights and tasteful land props.
+  // Holiday decorations: hero Christmas trees, grounded bridge light arches, flag garlands & footprint-checked ground props.
+  const slopeAt = (x: number, z: number, h: number) =>
+    Math.abs(groundHeight(x + 0.8, z) - h) + Math.abs(groundHeight(x, z + 0.8) - h);
+  const footprintFlat = (x: number, z: number, h: number, r: number, maxDrop: number) =>
+    Math.min(
+      groundHeight(x + r, z),
+      groundHeight(x - r, z),
+      groundHeight(x, z + r),
+      groundHeight(x, z - r),
+    ) >= h - maxDrop;
   if (holiday !== "none") {
-    const ornamentGeo = new THREE.SphereGeometry(0.18, 6, 5);
-    const ornamentMat = new THREE.MeshBasicMaterial({ color: "#ffffff" });
-    const palette = holiday === "christmas" ? ["#ff4d6d", "#ffd166", "#38bdf8", "#5ef27b", "#ffffff"] : ["#ff8c24", "#b35cff", "#ffd166"];
-    const ornamentMats: THREE.Matrix4[] = [];
-    const ornamentColors: string[] = [];
     const hRng = mulberry32(99);
-    const maxOrnaments = Math.min(480, spots.length * 3);
-    for (let i = 0; i < spots.length && ornamentMats.length < maxOrnaments; i++) {
-      const mtx = spots[i];
-      const tx = mtx.elements[12];
-      const ty = mtx.elements[13];
-      const tz = mtx.elements[14];
-      const sc = Math.hypot(mtx.elements[0], mtx.elements[1], mtx.elements[2]) || 1;
-      const count = def.tree === "autumn" || def.tree === "pine" ? 3 : 2;
-      for (let k = 0; k < count && ornamentMats.length < maxOrnaments; k++) {
-        const a = hRng() * Math.PI * 2;
-        const r = (0.75 + hRng() * 0.6) * sc;
-        const oy = ty + (2.2 + hRng() * 1.9) * sc;
-        ornamentMats.push(new THREE.Matrix4().makeTranslation(tx + Math.cos(a) * r, oy, tz + Math.sin(a) * r));
-        ornamentColors.push(palette[Math.floor(hRng() * palette.length)]);
+    if (xmas) {
+      // 1. Hero glowing Christmas tree landmarks near bases and in gentle battlefield clearings
+      const heroPlaced: Array<[number, number]> = [];
+      for (let bi = 0; bi < match.bases.length; bi++) {
+        const b = match.bases[bi];
+        const ang = Math.atan2(-b.x, -b.z) + Math.PI;
+        const sideSign = bi % 2 === 0 ? 1 : -1;
+        const dist = match.baseRadius + 5.6;
+        const tx = b.x + Math.cos(ang) * dist * sideSign;
+        const tz = b.z - Math.sin(ang) * dist * sideSign;
+        const th = groundHeight(tx, tz);
+        if (th >= 1.1 && !onBridge(tx, tz) && slopeAt(tx, tz, th) < 0.45 && footprintFlat(tx, tz, th, 1.4, 0.55)) {
+          const hero = buildChristmasTree(b.main ? 1.2 : 0.95, bi, bulbMats);
+          hero.position.set(tx, th - 0.1, tz);
+          hero.rotation.y = hRng() * Math.PI * 2;
+          shade(hero, look);
+          group.add(hero);
+          heroPlaced.push([tx, tz]);
+        }
+      }
+      const wantHero = Math.min(20, Math.max(6, Math.round(9 * s * xmas.treeScale * look.density)));
+      let extraHero = 0;
+      for (let i = 0; i < wantHero * 36 && extraHero < wantHero; i++) {
+        const x = (hRng() - 0.5) * 2 * (WORLD_HALF_X * 0.86);
+        const z = (hRng() - 0.5) * 2 * (WORLD_HALF_Z * 0.86);
+        const h = groundHeight(x, z);
+        if (h < 1.35 || onBridge(x, z) || slopeAt(x, z, h) > 0.36 || !footprintFlat(x, z, h, 1.45, 0.42) || !clearOfStructures(x, z, 2)) continue;
+        if (Math.abs(Math.abs(z) - ZONE_EDGE) < 16 * s && BRIDGES.some((bx) => Math.abs(x - bx) < 8)) continue;
+        if (heroPlaced.some(([hx, hz]) => Math.hypot(hx - x, hz - z) < 16)) continue;
+        const hero = buildChristmasTree(0.95 + hRng() * 0.42, extraHero + 3, bulbMats);
+        hero.position.set(x, h - 0.1, z);
+        hero.rotation.y = hRng() * Math.PI * 2;
+        shade(hero, look);
+        group.add(hero);
+        heroPlaced.push([x, z]);
+        extraHero++;
+      }
+
+      // 2. Draped catenary bridge string lights anchored to deck-edge posts & tall gateway arch poles
+      if (BRIDGES.length > 0) {
+        const railPostGeo = new THREE.CylinderGeometry(0.11, 0.14, 3.55, 8);
+        const archPostGeo = new THREE.CylinderGeometry(0.13, 0.17, 5.05, 8);
+        const postCapGeo = new THREE.SphereGeometry(0.19, 8, 6);
+        const railPostMat = new THREE.MeshToonMaterial({ color: "#2d4c3b", gradientMap: RAMP });
+        owned.push(railPostGeo, archPostGeo, postCapGeo, railPostMat);
+        for (const zs of [-1, 1] as const) {
+          const zInner = zs * (ZONE_EDGE - 8.0 * s);
+          const zMid = zs * ZONE_EDGE;
+          const zOuter = zs * (ZONE_EDGE + 8.0 * s);
+          for (const bx of BRIDGES) {
+            // Measure exact bridge half-width so rails always sit solidly on the wooden deck (never floating in water)
+            let halfW = 0;
+            while (halfW < 8 && onBridge(bx + halfW + 0.25, zMid)) halfW += 0.25;
+            const railX = Math.max(1.8, Math.min(4.35, halfW - 0.35));
+            const festBridge = new THREE.Group();
+            for (const side of [-1, 1]) {
+              const rx = bx + side * railX;
+              const y0 = Math.max(groundHeight(rx, zInner), WATER_Y + 0.1);
+              const y1 = Math.max(groundHeight(rx, zMid), WATER_Y + 0.1);
+              const y2 = Math.max(groundHeight(rx, zOuter), WATER_Y + 0.1);
+              // Inner & mid rail posts (sunk -0.45m into bridge deck, tops at y + 3.10)
+              for (const [pz, py] of [
+                [zInner, y0],
+                [zMid, y1],
+              ] as const) {
+                const post = new THREE.Mesh(railPostGeo, railPostMat);
+                post.position.set(rx, py + 1.325, pz);
+                festBridge.add(post);
+              }
+              // Tall gateway arch pole at zOuter (sunk -0.50m into deck, top at y + 4.55) supporting the overhead garland
+              const archPost = new THREE.Mesh(archPostGeo, railPostMat);
+              archPost.position.set(rx, y2 + 2.025, zOuter);
+              festBridge.add(archPost);
+              const capBulb = new THREE.Mesh(postCapGeo, bulbMats[1 % bulbMats.length]);
+              capBulb.position.set(rx, y2 + 4.62, zOuter);
+              festBridge.add(capBulb);
+
+              festBridge.add(
+                buildStringLights(new THREE.Vector3(rx, y0 + 2.95, zInner), new THREE.Vector3(rx, y1 + 2.95, zMid), 0.7, 7, 0.145, bulbMats),
+              );
+              festBridge.add(
+                buildStringLights(new THREE.Vector3(rx, y1 + 2.95, zMid), new THREE.Vector3(rx, y2 + 2.95, zOuter), 0.7, 7, 0.145, bulbMats),
+              );
+              // Grounded peppermint candy cane on dry ground / deck framing each bridge mouth
+              let cx = bx + side * (railX + 0.55);
+              let ch = groundHeight(cx, zOuter);
+              if (ch < 0.35) {
+                cx = bx + side * Math.max(1.5, railX - 0.15);
+                ch = Math.max(groundHeight(cx, zOuter), y2);
+              }
+              const cane = buildCandyCane(2.65, 0.55);
+              cane.position.set(cx, ch - 0.04, zOuter);
+              cane.rotation.y = side > 0 ? Math.PI * 0.85 : Math.PI * 0.15;
+              festBridge.add(cane);
+            }
+            // Overhead festive archway garland anchored directly between the two tall gateway arch poles
+            const yL = Math.max(groundHeight(bx - railX, zOuter), WATER_Y + 0.1) + 4.4;
+            const yR = Math.max(groundHeight(bx + railX, zOuter), WATER_Y + 0.1) + 4.4;
+            festBridge.add(
+              buildStringLights(new THREE.Vector3(bx - railX, yL, zOuter), new THREE.Vector3(bx + railX, yR, zOuter), 0.52, 9, 0.155, bulbMats),
+            );
+            shade(festBridge, look);
+            group.add(festBridge);
+          }
+        }
+      }
+
+      // 3. Festive wreaths clamped flush onto Conquest flagpoles (pole radius 0.12) & individually grounded flanking candy canes
+      for (const cf of match.controlFlags) {
+        const cfY = Math.max(groundHeight(cf.x, cf.z), WATER_Y);
+        const festFlag = new THREE.Group();
+        for (const sz of [-1, 1]) {
+          const wreath = buildWreath(0.46);
+          wreath.position.set(cf.x, cfY + 2.55, cf.z + sz * 0.14);
+          if (sz < 0) wreath.rotation.y = Math.PI;
+          festFlag.add(wreath);
+        }
+        for (const sx of [-1, 1]) {
+          const cx = cf.x + sx * 3.45;
+          const cz = cf.z + 1.45;
+          const cy = Math.max(groundHeight(cx, cz), WATER_Y);
+          const cane = buildCandyCane(2.15, 0.65);
+          cane.position.set(cx, cy - 0.04, cz);
+          cane.rotation.y = sx > 0 ? Math.PI * 0.8 : Math.PI * 0.2;
+          festFlag.add(cane);
+        }
+        shade(festFlag, look);
+        group.add(festFlag);
       }
     }
-    if (ornamentMats.length > 0) {
-      const inst = new THREE.InstancedMesh(ornamentGeo, ornamentMat, ornamentMats.length);
-      const col = new THREE.Color();
-      ornamentMats.forEach((m, i) => {
-        inst.setMatrixAt(i, m);
-        inst.setColorAt(i, col.set(ornamentColors[i]));
-      });
-      inst.computeBoundingSphere();
-      group.add(inst);
-      owned.push(ornamentGeo, ornamentMat);
-    } else {
-      ornamentGeo.dispose();
-      ornamentMat.dispose();
-    }
-    // A handful of tasteful ground props near bases and paths.
-    const propCount = Math.min(18, Math.max(8, Math.round(10 * mapScale())));
+
+    // Varied ground holiday props on gentle terrain (gift stacks, snowmen, candy cane pairs, North Pole lanterns / Halloween pumpkins)
+    const propCount = xmas
+      ? Math.min(26, Math.max(12, Math.round(14 * s * xmas.caneScale * look.density)))
+      : Math.min(18, Math.max(8, Math.round(10 * s)));
     let placed = 0;
-    for (let i = 0; i < propCount * 16 && placed < propCount; i++) {
+    for (let i = 0; i < propCount * 28 && placed < propCount; i++) {
       const x = (hRng() - 0.5) * 2 * (WORLD_HALF_X * 0.88);
       const z = (hRng() - 0.5) * 2 * (WORLD_HALF_Z * 0.88);
       const h = groundHeight(x, z);
-      if (h < 1.1 || onBridge(x, z) || !clearOfStructures(x, z, -2)) continue;
-      const prop = buildHolidayProp(holiday, placed);
-      prop.position.set(x, h - 0.05, z);
+      if (h < 1.3 || onBridge(x, z) || slopeAt(x, z, h) > 0.38 || !footprintFlat(x, z, h, 1.15, 0.38) || !clearOfStructures(x, z, 0)) continue;
+      if (Math.abs(Math.abs(z) - ZONE_EDGE) < 14 * s && BRIDGES.some((bx) => Math.abs(x - bx) < 7)) continue;
+      const prop = buildHolidayProp(holiday, placed, bulbMats);
+      prop.position.set(x, h - 0.06, z);
       prop.rotation.y = hRng() * Math.PI * 2;
       shade(prop, look);
       group.add(prop);
@@ -271,10 +426,24 @@ export function buildWorld(
   const ghosts: Array<{ mesh: THREE.InstancedMesh; x: number; z: number }> = [];
   /** Each patch's solid trees, with where it is and how high its tallest tree reaches. */
   const solids: Array<{ meshes: THREE.InstancedMesh[]; x: number; z: number; top: number }> = [];
-  const parts = treeParts(def.tree, P.trunk, P.leaf, P.leafLight);
+  const treeLeaf = xmas ? mixHex(P.leaf, xmas.frostTint, xmas.foliageFrost * 0.28) : P.leaf;
+  const treeLeafLight = xmas ? mixHex(P.leafLight, xmas.frostTint, xmas.foliageFrost) : P.leafLight;
+  const parts = treeParts(def.tree, P.trunk, treeLeaf, treeLeafLight, holiday, xmas?.lightPalette);
+  const treeTwinkles: Array<{ mat: THREE.MeshBasicMaterial; base: THREE.Color; phase: number }> = [];
   const mats = parts.map((part, idx) => {
     const isCanopy = idx > 0 && look.grass;
-    return [seeThrough(part.mat, false, isCanopy), seeThrough(part.mat, true, isCanopy)];
+    if (part.mat instanceof THREE.MeshBasicMaterial) owned.push(part.mat);
+    const solidMat = seeThrough(part.mat, false, isCanopy);
+    const ghostMat = seeThrough(part.mat, true, isCanopy);
+    if (xmas && part.mat instanceof THREE.MeshBasicMaterial) {
+      const base = part.mat.color.clone();
+      const phase = idx * 1.45;
+      treeTwinkles.push(
+        { mat: solidMat as THREE.MeshBasicMaterial, base, phase },
+        { mat: ghostMat as THREE.MeshBasicMaterial, base, phase },
+      );
+    }
+    return [solidMat, ghostMat];
   });
   owned.push(...mats.flat());
   for (const [key, list] of patches) {
@@ -290,7 +459,7 @@ export function buildWorld(
         list.forEach((mtx, i) => inst.setMatrixAt(i, tmp.multiplyMatrices(mtx, part.offset)));
         inst.instanceMatrix.needsUpdate = true;
         inst.computeBoundingSphere();
-        inst.castShadow = !ghost;
+        inst.castShadow = !ghost && !(part.mat instanceof THREE.MeshBasicMaterial);
         if (ghost) {
           // The ghosts draw after the solid scene, so what's behind shows through.
           inst.renderOrder = 2;
@@ -309,7 +478,7 @@ export function buildWorld(
       for (const side of [-1, 1]) {
         const x = bx + side * 4.6;
         const z = zs * (ZONE_EDGE + 10 * s);
-        const post = buildBorderPost(t.color, t.light);
+        const post = buildBorderPost(t.color, t.light, holiday, bulbMats);
         post.position.set(x, Math.max(groundHeight(x, z), WATER_Y) - 0.1, z);
         post.rotation.y = side > 0 ? Math.PI : 0;
         shade(post, look);
@@ -318,9 +487,10 @@ export function buildWorld(
     }
   }
 
+  const festFaders: Array<{ at: THREE.Vector3; group: THREE.Object3D }> = [];
   for (const b of match.bases) {
     const team = TEAMS[b.team];
-    const g = buildBase(team.color, team.light, team.shape, match.baseRadius);
+    const g = buildBase(team.color, team.light, team.shape, match.baseRadius, holiday, bulbMats);
     // Outposts wear a shorter banner so the main base stands out.
     if (!b.main) g.scale.set(1, 0.7, 1);
     g.position.set(b.x, Math.max(groundHeight(b.x, b.z), WATER_Y), b.z);
@@ -331,14 +501,22 @@ export function buildWorld(
     // The posts and banner stand tall over the base; they fade like trees
     // when the camera looks past them at you.
     g.updateMatrixWorld(true);
+    let bannerAt: THREE.Vector3 | null = null;
     for (const part of g.children) {
       const mesh = part as THREE.Mesh;
-      if (mesh.position.y < 1.5) continue;
-      const mat = (mesh.material as THREE.MeshToonMaterial).clone();
+      if (!mesh.isMesh || !(mesh.material instanceof THREE.MeshToonMaterial) || mesh.position.y < 1.5) continue;
+      const mat = mesh.material.clone();
       mat.transparent = true;
       owned.push(mat);
       mesh.material = mat;
-      faders.push({ at: mesh.getWorldPosition(new THREE.Vector3()), mat, mesh });
+      const at = mesh.getWorldPosition(new THREE.Vector3());
+      if (!bannerAt) bannerAt = at;
+      faders.push({ at, mat, mesh });
+    }
+    const festUpper = g.getObjectByName("festUpper");
+    if (festUpper) {
+      keepList.push(festUpper);
+      festFaders.push({ at: bannerAt ?? g.getWorldPosition(new THREE.Vector3()), group: festUpper });
     }
   }
 
@@ -372,10 +550,20 @@ export function buildWorld(
       FOLIAGE.uWind.value = 0.7 + m.weather.windVisual * 1.1;
       water.position.y = WATER_Y + Math.sin(t * 0.9) * 0.05;
       clouds.update(t);
-      if (weather && cam) weather.update(dt, cam);
+      if (cam) for (const w of weathers) w.update(dt, cam);
       if (leaves && cam) leaves.update(dt, t, cam);
       if (grass) grass.update(t, m, cam);
       if (fairWheel) fairWheel.rotation.z += dt * 0.28;
+      if (bulbMats.length) {
+        for (let i = 0; i < bulbMats.length; i++) {
+          const glow = 0.8 + 0.24 * Math.sin(t * 2.8 + i * 1.35);
+          bulbMats[i].color.copy(bulbBase[i]).multiplyScalar(glow);
+        }
+        for (let i = 0; i < treeTwinkles.length; i++) {
+          const tw = treeTwinkles[i];
+          tw.mat.color.copy(tw.base).multiplyScalar(0.84 + 0.2 * Math.sin(t * 2.5 + tw.phase));
+        }
+      }
       for (let i = 0; i < buildingRigs.length; i++) {
         const b = m.buildings[i];
         if (b) buildingRigs[i].setState(b.state);
@@ -398,6 +586,9 @@ export function buildWorld(
           const see = seeAmount(f.at, cam, focus);
           f.mat.opacity = 1 - 0.8 * see;
           f.mat.depthWrite = see < 0.01;
+        }
+        for (const ff of festFaders) {
+          ff.group.visible = seeAmount(ff.at, cam, focus) < 0.35;
         }
       }
       if (look.shadows && focus) {
@@ -447,7 +638,7 @@ function mixHex(a: string, b: string, t: number): string {
   return "#" + new THREE.Color(a).lerp(new THREE.Color(b), t).getHexString();
 }
 
-function buildGround(P: WorldPalette, def: WorldDef, look: Scenery): THREE.Mesh {
+function buildGround(P: WorldPalette, def: WorldDef, look: Scenery, xmas: BiomeChristmasProfile | null): THREE.Mesh {
   const w = WORLD_HALF_X * 2 + 30;
   const l = WORLD_HALF_Z * 2 + 30;
   // About a meter per square on Home Isle; coarser on the giants so the
@@ -464,6 +655,7 @@ function buildGround(P: WorldPalette, def: WorldDef, look: Scenery): THREE.Mesh 
   const plank = new THREE.Color("#c99a68");
   const seabed = new THREE.Color(P.seabed);
   const foam = new THREE.Color(P.foam);
+  const frostCol = xmas ? new THREE.Color(xmas.frostTint) : null;
   const roadColor = new THREE.Color(def.id === "snowpeak" ? "#d0e1f0" : def.id === "harbor" ? "#8c96a4" : "#9c7a54");
   const tints = TEAMS.map((t) => new THREE.Color(t.light));
   const c = new THREE.Color();
@@ -474,9 +666,20 @@ function buildGround(P: WorldPalette, def: WorldDef, look: Scenery): THREE.Mesh 
     pos.setY(i, h);
     const slope = Math.abs(groundHeight(x + 0.6, z) - h) + Math.abs(groundHeight(x, z + 0.6) - h);
     if (onBridge(x, z)) {
-      // Planks across the channel, with a dark gap every meter.
+      // Planks across the channel, with a dark gap every meter and gentle snow dusting on edges in Christmas mode.
       c.copy(plank);
       if (Math.abs(z) % 1.2 < 0.25) c.multiplyScalar(0.82);
+      if (xmas && frostCol && BRIDGES.length) {
+        let minDist = Infinity;
+        for (let bi = 0; bi < BRIDGES.length; bi++) {
+          const d = Math.abs(x - BRIDGES[bi]);
+          if (d < minDist) minDist = d;
+        }
+        if (minDist > 2.0) {
+          const edge = Math.min(1, (minDist - 2.0) / 2.2);
+          c.lerp(frostCol, edge * xmas.snowStrength * 0.65);
+        }
+      }
       colors[i * 3] = c.r;
       colors[i * 3 + 1] = c.g;
       colors[i * 3 + 2] = c.b;
@@ -490,9 +693,19 @@ function buildGround(P: WorldPalette, def: WorldDef, look: Scenery): THREE.Mesh 
     else if (slope > 0.75) c.copy(rock);
     else c.copy(grassLow).lerp(grassHigh, Math.min(1, (h - 0.9) / 5));
     // Dirt paths, alpine lanes or harbor quays on Conquest worlds.
+    let rs = 0;
     if (def.road && h >= 0.75 && slope <= 0.75) {
-      const rs = roadStrength(x, z);
+      rs = roadStrength(x, z);
       if (rs > 0.02) c.lerp(roadColor, rs * 0.82);
+    }
+    // Biome-tailored holiday snow dusting on flat & elevated terrain (keeps steep cliffs & lava channels dramatic)
+    if (xmas && frostCol && h >= xmas.snowStartH) {
+      const elev = Math.min(1, (h - xmas.snowStartH) / 2.1);
+      const flat = Math.max(0, Math.min(1, 1 - Math.max(0, slope - 0.35) / 0.55));
+      const patch = 0.52 + 0.48 * mottle(x * 0.85, z * 0.85);
+      const roadMask = 1 - rs * 0.55;
+      const snowAmt = Math.min(0.88, elev * flat * patch * roadMask * xmas.snowStrength);
+      if (snowAmt > 0.01) c.lerp(frostCol, snowAmt);
     }
     // A soft checker on the grass gives a sense of speed, like a lawn.
     if (h >= 0.9 && slope <= 0.75 && (Math.floor(x / 4) + Math.floor(z / 4)) % 2 === 0) c.multiplyScalar(0.94);
@@ -742,36 +955,17 @@ interface Weather {
   update(dt: number, cam: THREE.Vector3): void;
 }
 
-/**
- * Dynamic weather particles: snow on Frost Floe & Snow Peak, rain on ~30% of
- * rounds + Storm Spire + Autumn Timberlands visual storm, embers over lava, dust on dunes.
- */
-function buildWeather(def: WorldDef, weather: WeatherState, look: Scenery): Weather | null {
-  const kinds: Record<string, { color: string; size: number; fall: number; drift: number; count: number; opacity: number; slant?: number }> = {
-    frost: { color: "#ffffff", size: 0.32, fall: -2.2, drift: 0.8, count: 900, opacity: 0.9 },
-    snowpeak: { color: "#ffffff", size: 0.32, fall: -2.6, drift: 1.4, count: 950, opacity: 0.88, slant: 1.8 },
-    storm: { color: "#cfd8ef", size: 0.18, fall: -22, drift: 3, count: 1100, opacity: 0.58, slant: 5.5 },
-    lava: { color: "#ffb347", size: 0.22, fall: 1.6, drift: 0.6, count: 500, opacity: 0.9 },
-    dunes: { color: "#ffe1b8", size: 0.16, fall: -0.2, drift: 4, count: 400, opacity: 0.55 },
-  };
-  let base = kinds[def.id];
-  if (def.liquid !== "lava" && (weather.rain > 0 || def.visualStorm)) {
-    if (def.id === "frost" || def.id === "snowpeak") {
-      base = { color: "#ffffff", size: 0.35, fall: -3.4, drift: 2.6, count: 1150, opacity: 0.92, slant: 3.4 };
-    } else {
-      const heavy = Math.max(0.55, weather.rain, def.visualStorm ? 0.72 : 0);
-      base = {
-        color: "#cfd8ef",
-        size: 0.17,
-        fall: -21 - heavy * 5,
-        drift: 2.5 + weather.windVisual * 3.5,
-        count: Math.round(900 + heavy * 350),
-        opacity: 0.45 + heavy * 0.2,
-        slant: 3.5 + weather.windVisual * 4.5,
-      };
-    }
-  }
-  if (!base) return null;
+interface ParticleSpec {
+  color: string;
+  size: number;
+  fall: number;
+  drift: number;
+  count: number;
+  opacity: number;
+  slant?: number;
+}
+
+function makeParticleField(base: ParticleSpec, look: Scenery, fog: boolean): Weather {
   const k = { ...base, count: Math.round(base.count * Math.min(1.3, look.density)) };
   const R = 40;
   const H = 26;
@@ -785,7 +979,7 @@ function buildWeather(def: WorldDef, weather: WeatherState, look: Scenery): Weat
   geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
   const points = new THREE.Points(
     geo,
-    new THREE.PointsMaterial({ color: k.color, size: k.size, map: softDot(), transparent: true, opacity: k.opacity, depthWrite: false, fog: def.id !== "lava" }),
+    new THREE.PointsMaterial({ color: k.color, size: k.size, map: softDot(), transparent: true, opacity: k.opacity, depthWrite: false, fog }),
   );
   points.frustumCulled = false;
   let t = 0;
@@ -809,6 +1003,63 @@ function buildWeather(def: WorldDef, weather: WeatherState, look: Scenery): Weat
       geo.attributes.position.needsUpdate = true;
     },
   };
+}
+
+/**
+ * Dynamic weather particles: snow on Frost Floe & Snow Peak (and gentle falling snow on ALL
+ * maps when Christmas mode is active), rain on ~30% of rounds + Storm Spire + Autumn Timberlands,
+ * embers over lava, and dust on dunes.
+ */
+function buildWeather(def: WorldDef, weather: WeatherState, look: Scenery, holiday: HolidayTheme = "none"): Weather[] {
+  const kinds: Record<string, ParticleSpec> = {
+    frost: { color: "#ffffff", size: 0.32, fall: -2.2, drift: 0.8, count: 900, opacity: 0.9 },
+    snowpeak: { color: "#ffffff", size: 0.32, fall: -2.6, drift: 1.4, count: 950, opacity: 0.88, slant: 1.8 },
+    storm: { color: "#cfd8ef", size: 0.18, fall: -22, drift: 3, count: 1100, opacity: 0.58, slant: 5.5 },
+    lava: { color: "#ffb347", size: 0.22, fall: 1.6, drift: 0.6, count: 500, opacity: 0.9 },
+    dunes: { color: "#ffe1b8", size: 0.16, fall: -0.2, drift: 4, count: 400, opacity: 0.55 },
+  };
+  if (holiday === "christmas") {
+    const xmas = christmasProfileFor(def.id);
+    const out: Weather[] = [];
+    if (def.id === "lava") {
+      // Keep signature rising molten embers AND add gentle winter snowfall flurries
+      out.push(makeParticleField(kinds.lava, look, false));
+      out.push(makeParticleField(xmas.snowfall, look, true));
+      return out;
+    }
+    const blustery = weather.rain > 0 || def.visualStorm || def.storm;
+    const spec: ParticleSpec = blustery
+      ? {
+          ...xmas.snowfall,
+          count: Math.round(xmas.snowfall.count * 1.18),
+          fall: xmas.snowfall.fall * 1.2,
+          drift: xmas.snowfall.drift * 1.25,
+          slant: xmas.snowfall.slant * 1.35 + weather.windVisual * 1.8,
+        }
+      : xmas.snowfall;
+    out.push(makeParticleField(spec, look, true));
+    return out;
+  }
+
+  let base = kinds[def.id];
+  if (def.liquid !== "lava" && (weather.rain > 0 || def.visualStorm)) {
+    if (def.id === "frost" || def.id === "snowpeak") {
+      base = { color: "#ffffff", size: 0.35, fall: -3.4, drift: 2.6, count: 1150, opacity: 0.92, slant: 3.4 };
+    } else {
+      const heavy = Math.max(0.55, weather.rain, def.visualStorm ? 0.72 : 0);
+      base = {
+        color: "#cfd8ef",
+        size: 0.17,
+        fall: -21 - heavy * 5,
+        drift: 2.5 + weather.windVisual * 3.5,
+        count: Math.round(900 + heavy * 350),
+        opacity: 0.45 + heavy * 0.2,
+        slant: 3.5 + weather.windVisual * 4.5,
+      };
+    }
+  }
+  if (!base) return [];
+  return [makeParticleField(base, look, def.id !== "lava")];
 }
 
 interface FallingLeaves {

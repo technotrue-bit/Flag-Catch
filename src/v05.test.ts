@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ANIMALS } from "./animals";
-import { detectHoliday } from "./holiday";
+import { christmasProfileFor, detectHoliday } from "./holiday";
 import { mulberry32 } from "./rng";
 import {
   CONQUEST_TARGET,
@@ -16,7 +16,7 @@ import {
 import { isWater, surfaceHeight } from "./terrain";
 import { RAIN_CHANCE, getWeatherForMatch, setWeatherProvider } from "./weather";
 import { costOf } from "./progress";
-import { worldById, worldsForMode } from "./worlds";
+import { WORLDS, worldById, worldsForMode } from "./worlds";
 
 const BASE_OPTS = {
   seed: 12,
@@ -582,13 +582,34 @@ describe("Flag Pop v0.5 weather & holiday decor", () => {
     expect(m.events.some((e) => e.kind === "crater")).toBe(true);
   });
 
-  it("detects seasonal holidays from date and respects Settings override", () => {
+  it("detects seasonal holidays from date, respects Settings override, and provides tailored Christmas profiles for all 11 maps", () => {
+    expect(detectHoliday("auto", new Date(2026, 11, 1))).toBe("christmas");
     expect(detectHoliday("auto", new Date(2026, 11, 20))).toBe("christmas");
+    expect(detectHoliday("auto", new Date(2027, 0, 2))).toBe("christmas");
     expect(detectHoliday("auto", new Date(2026, 9, 28))).toBe("halloween");
     expect(detectHoliday("auto", new Date(2026, 5, 15))).toBe("none");
     expect(detectHoliday("off", new Date(2026, 11, 25))).toBe("none");
     expect(detectHoliday("christmas", new Date(2026, 5, 15))).toBe("christmas");
     expect(detectHoliday("halloween", new Date(2026, 5, 15))).toBe("halloween");
+
+    const hexRe = /^#[0-9a-f]{6}$/i;
+    expect(WORLDS.length).toBe(11);
+    for (const w of WORLDS) {
+      const p = christmasProfileFor(w.id);
+      expect(p.snowStrength, w.id).toBeGreaterThan(0);
+      expect(p.snowStrength, w.id).toBeLessThanOrEqual(1);
+      expect(p.frostTint, w.id).toMatch(hexRe);
+      expect(p.skyTopTint, w.id).toMatch(hexRe);
+      expect(p.skyHorizonTint, w.id).toMatch(hexRe);
+      expect(p.fogTint, w.id).toMatch(hexRe);
+      expect(p.snowfall.count, w.id).toBeGreaterThan(0);
+      expect(p.snowfall.fall, w.id).toBeLessThan(0);
+      expect(p.lightPalette.length, w.id).toBe(5);
+      for (const c of p.lightPalette) expect(c, w.id).toMatch(hexRe);
+    }
+    // Biome-tailored differentiation: alpine snow maps get deeper snow than tropical/volcanic maps
+    expect(christmasProfileFor("snowpeak").snowStrength).toBeGreaterThan(christmasProfileFor("lagoon").snowStrength);
+    expect(christmasProfileFor("frost").snowStrength).toBeGreaterThan(christmasProfileFor("lava").snowStrength);
   });
 
   it("filters maps by selected game mode and ensures every mode has a starter map", () => {

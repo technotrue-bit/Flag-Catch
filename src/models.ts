@@ -5,6 +5,7 @@
  */
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import type { HolidayTheme } from "./holiday";
 
 const rampCanvas = document.createElement("canvas");
 rampCanvas.width = 4;
@@ -249,14 +250,85 @@ const M = (x: number, y: number, z: number, sx = 1, sy = 1, sz = 1, rx = 0, ry =
   new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(sx, sy, sz));
 const ID = new THREE.Matrix4();
 
+/** Surface-hugging ornament coordinates in tree-local space so bulbs sway & fade in lock-step with foliage. */
+function treeOrnamentSpots(style: string): Array<[number, number, number]> {
+  switch (style) {
+    case "palm":
+      return [0, 1, 2, 3, 4, 5].map((k) => {
+        const a = (k / 6) * Math.PI * 2;
+        return [0.62 + Math.sin(a) * 1.25, 4.42, Math.cos(a) * 1.25];
+      });
+    case "pine": {
+      const out: Array<[number, number, number]> = [];
+      const rings = [
+        { y: 1.16, r: 1.21, n: 4, off: 0.25 },
+        { y: 2.25, r: 0.86, n: 3, off: 0.95 },
+        { y: 3.34, r: 0.53, n: 2, off: 1.55 },
+      ];
+      for (const ring of rings) {
+        for (let i = 0; i < ring.n; i++) {
+          const a = (i / ring.n) * Math.PI * 2 + ring.off;
+          out.push([Math.cos(a) * ring.r, ring.y, Math.sin(a) * ring.r]);
+        }
+      }
+      return out;
+    }
+    case "cactus":
+      return [
+        [0.82, 2.48, 0],
+        [-0.78, 2.12, 0],
+        [0, 1.9, 0.39],
+        [0, 1.35, -0.39],
+        [0.37, 1.65, 0.14],
+        [-0.37, 2.1, -0.14],
+      ];
+    case "dead":
+      return [
+        [0.52, 2.34, 0],
+        [-0.46, 2.05, 0.1],
+        [0.1, 2.76, -0.34],
+        [0.18, 1.65, 0.12],
+        [-0.18, 1.38, -0.1],
+      ];
+    case "autumn":
+      return [
+        [0, 4.2, 1.95],
+        [1.64, 4.5, -1.04],
+        [-1.64, 4.45, 1.04],
+        [2.34, 3.9, 0.9],
+        [-2.28, 4.0, -0.98],
+        [0.4, 4.1, -2.22],
+        [1.34, 5.45, 1.06],
+        [-1.24, 5.2, 1.2],
+      ];
+    default:
+      return [
+        [0, 2.85, 1.45],
+        [0.85, 2.95, -1.18],
+        [-1.34, 2.85, 0.54],
+        [1.7, 2.6, 0.6],
+        [-1.56, 2.7, -0.8],
+        [0.94, 3.85, 0.78],
+      ];
+  }
+}
+
 /**
  * Tree parts for instanced forests in each world's style: each part is one
  * shape (several fused together) drawn as one batch for the whole island.
  */
-export function treeParts(style: string, trunk: string, leaf: string, leafLight: string): TreePart[] {
+export function treeParts(
+  style: string,
+  trunk: string,
+  leaf: string,
+  leafLight: string,
+  holiday: HolidayTheme = "none",
+  lightPalette?: readonly string[],
+): TreePart[] {
   const ball = new THREE.SphereGeometry(1, 10, 7);
   const tube = new THREE.CylinderGeometry(0.5, 0.5, 1, 8);
   const cone = new THREE.ConeGeometry(1, 1, 9);
+  let baseParts: TreePart[];
   switch (style) {
     case "palm": {
       // A leaning, ringed trunk under a crown of drooping fronds and coconuts.
@@ -268,20 +340,22 @@ export function treeParts(style: string, trunk: string, leaf: string, leafLight:
         }),
       );
       const nuts = fuse([0, 1, 2].map((k) => [ball, M(0.62 + Math.sin(k * 2.1) * 0.3, 4.25, Math.cos(k * 2.1) * 0.3, 0.2, 0.2, 0.2)]));
-      return [
+      baseParts = [
         { geo: trunkGeo, mat: toon(trunk), offset: ID },
         { geo: fronds, mat: toon(leaf), offset: ID },
         { geo: nuts, mat: toon("#7a5a3b"), offset: ID },
       ];
+      break;
     }
     case "pine": {
       const tiers = fuse([0, 1, 2].map((k) => [cone, M(0, 1.6 + k * 1.05, 0, 1.6 - k * 0.42, 1.6, 1.6 - k * 0.42)]));
       const caps = fuse([0, 1, 2].map((k) => [cone, M(0, 2.05 + k * 1.05, 0, 0.75 - k * 0.2, 0.7, 0.75 - k * 0.2)]));
-      return [
+      baseParts = [
         { geo: tube, mat: toon(trunk), offset: M(0, 0.6, 0, 0.45, 1.2, 0.45) },
         { geo: tiers, mat: toon(leaf), offset: ID },
         { geo: caps, mat: toon(leafLight), offset: ID },
       ];
+      break;
     }
     case "cactus": {
       const cap = new THREE.CapsuleGeometry(0.4, 1, 3, 8);
@@ -292,10 +366,11 @@ export function treeParts(style: string, trunk: string, leaf: string, leafLight:
         [cap, M(-0.6, 1.25, 0, 0.55, 0.45, 0.55)],
         [cap, M(-0.78, 1.7, 0, 0.55, 0.55, 0.55)],
       ]);
-      return [
+      baseParts = [
         { geo: body, mat: toon(leaf), offset: ID },
         { geo: ball, mat: toon("#ff6b9a"), offset: M(0, 2.6, 0, 0.22, 0.16, 0.22) },
       ];
+      break;
     }
     case "dead": {
       // Bare black branches with glowing tips, for the lava world.
@@ -310,10 +385,11 @@ export function treeParts(style: string, trunk: string, leaf: string, leafLight:
         [ball, M(-0.78, 2.3, 0.1, 0.12, 0.12, 0.12)],
         [ball, M(0.1, 3.05, -0.55, 0.12, 0.12, 0.12)],
       ]);
-      return [
+      baseParts = [
         { geo: branches, mat: toon(trunk), offset: ID },
         { geo: tips, mat: new THREE.MeshBasicMaterial({ color: "#ffb347" }), offset: ID },
       ];
+      break;
     }
     case "autumn": {
       // Tall rich fall maple/oak trees with thick layered foliage.
@@ -332,11 +408,12 @@ export function treeParts(style: string, trunk: string, leaf: string, leafLight:
         [ball, M(0.45, 5.45, 0.3, 1.25, 1.0, 1.25)],
         [ball, M(-0.55, 5.15, 0.55, 1.0, 0.85, 1.0)],
       ]);
-      return [
+      baseParts = [
         { geo: tallTrunk, mat: toon(trunk), offset: ID },
         { geo: foliage, mat: toon(leaf), offset: ID },
         { geo: crownGold, mat: toon(leafLight), offset: ID },
       ];
+      break;
     }
     default: {
       // Round, soft trees: a trunk and a cluster of leaf balls.
@@ -346,16 +423,269 @@ export function treeParts(style: string, trunk: string, leaf: string, leafLight:
         [ball, M(-0.7, 2.7, -0.4, 1.0, 0.9, 1.0)],
       ]);
       const top = fuse([[ball, M(0.35, 3.75, 0.25, 0.85, 0.75, 0.85)]]);
-      return [
+      baseParts = [
         { geo: tube, mat: toon(trunk), offset: M(0, 1.1, 0, 0.5, 2.2, 0.5) },
         { geo: crown, mat: toon(leaf), offset: ID },
         { geo: top, mat: toon(leafLight), offset: ID },
       ];
+      break;
     }
   }
+
+  if (holiday !== "none") {
+    const spots = treeOrnamentSpots(style);
+    const bulbSphere = new THREE.SphereGeometry(style === "cactus" || style === "dead" ? 0.13 : 0.165, 6, 5);
+    const colors =
+      holiday === "christmas"
+        ? lightPalette && lightPalette.length >= 3
+          ? [lightPalette[0], lightPalette[1], lightPalette[3] ?? lightPalette[2]]
+          : ["#ff4757", "#ffd166", "#54d2ff"]
+        : ["#ff8c24", "#b35cff", "#ffd166"];
+    const buckets: Array<Array<[THREE.BufferGeometry, THREE.Matrix4]>> = colors.map(() => []);
+    spots.forEach(([ox, oy, oz], idx) => {
+      buckets[idx % buckets.length].push([bulbSphere, M(ox, oy, oz, 1, 1, 1)]);
+    });
+    buckets.forEach((pieces, idx) => {
+      if (pieces.length === 0) return;
+      baseParts.push({
+        geo: fuse(pieces),
+        mat: new THREE.MeshBasicMaterial({ color: colors[idx] }),
+        offset: ID,
+      });
+    });
+  }
+  return baseParts;
 }
 
-export function buildBase(teamColor: string, teamLight: string, shape: string, radius = 4.2): THREE.Group {
+const HOLIDAY_STAR_MAT = new THREE.MeshBasicMaterial({ color: "#ffe66d" });
+const HORIZON_FESTIVE_MATS = ["#ff4757", "#ffd166", "#2ed573", "#54d2ff", "#fff8eb"].map(
+  (color) => new THREE.MeshBasicMaterial({ color, fog: false }),
+);
+
+/** Create one shared glowing basic material per holiday palette color for zero-GC twinkling & clean disposal. */
+export function createHolidayBulbMats(palette: readonly string[]): THREE.MeshBasicMaterial[] {
+  return palette.map((color) => new THREE.MeshBasicMaterial({ color }));
+}
+
+/** Layered evergreen holly wreath with berries and crimson ribbon bow, centered at origin facing +Z. */
+export function buildWreath(radius = 0.65): THREE.Group {
+  const g = new THREE.Group();
+  const baseRing = new THREE.Mesh(new THREE.TorusGeometry(radius, radius * 0.25, 7, 16), toon("#1d6b42"));
+  g.add(baseRing);
+  const tuftRing = new THREE.Mesh(new THREE.TorusGeometry(radius * 0.94, radius * 0.14, 6, 14), toon("#2e8f59"));
+  tuftRing.position.z = radius * 0.08;
+  g.add(tuftRing);
+
+  const berryGeo = new THREE.SphereGeometry(radius * 0.11, 6, 5);
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2 + 0.2;
+    const isGold = i % 3 === 1;
+    const berry = new THREE.Mesh(berryGeo, toon(isGold ? "#ffd166" : "#e63946"));
+    berry.position.set(Math.cos(a) * radius * 0.96, Math.sin(a) * radius * 0.96, radius * 0.23);
+    g.add(berry);
+  }
+
+  // Crimson ribbon bow at the bottom of the wreath
+  const by = -radius * 0.94;
+  const bz = radius * 0.24;
+  g.add(box("#d92638", radius * 0.3, radius * 0.26, radius * 0.22, 0, by, bz));
+  const loopGeo = new THREE.TorusGeometry(radius * 0.22, radius * 0.08, 5, 10);
+  for (const sx of [-1, 1]) {
+    const loop = new THREE.Mesh(loopGeo, toon("#e63946"));
+    loop.position.set(sx * radius * 0.26, by + radius * 0.04, bz);
+    loop.rotation.z = sx * 0.35;
+    loop.scale.set(1.2, 0.78, 0.7);
+    g.add(loop);
+    const tail = box("#d92638", radius * 0.16, radius * 0.56, radius * 0.08, sx * radius * 0.16, by - radius * 0.34, bz - 0.02);
+    tail.rotation.z = sx * 0.28;
+    g.add(tail);
+  }
+  return g;
+}
+
+/**
+ * Smooth striped peppermint candy cane grounded at y = 0 with a deep tapered snow-drift skirt
+ * extending to -sink so it never floats on sloped terrain. Built from continuous curved TubeGeometry
+ * bands in crimson & ivory toon materials so it batches cleanly into 2 draw calls with zero kinks.
+ */
+export function buildCandyCane(height = 2.6, sink = 0.4): THREE.Group {
+  const g = new THREE.Group();
+  const radius = Math.max(0.08, height * 0.055);
+  const hookR = height * 0.14;
+  const straightTop = height - hookR;
+  const pts: THREE.Vector3[] = [
+    new THREE.Vector3(0, -sink, 0),
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(0, straightTop * 0.55, 0),
+    new THREE.Vector3(0, straightTop - hookR * 0.25, 0),
+    new THREE.Vector3(0, straightTop, 0),
+    new THREE.Vector3(hookR * 0.29, straightTop + hookR * 0.71, 0),
+    new THREE.Vector3(hookR, height, 0),
+    new THREE.Vector3(hookR * 1.71, straightTop + hookR * 0.71, 0),
+    new THREE.Vector3(hookR * 2.0, straightTop, 0),
+    new THREE.Vector3(hookR * 2.0, straightTop - hookR * 0.55, 0),
+  ];
+  const curve = new THREE.CatmullRomCurve3(pts, false, "centripetal");
+  const stripes = 16;
+  const red = toon("#e63946");
+  const white = toon("#fff9f0");
+
+  for (let i = 0; i < stripes; i++) {
+    const u0 = i / stripes;
+    const u1 = Math.min(1, (i + 1) / stripes + 0.008);
+    const subPts: THREE.Vector3[] = [];
+    for (let s = 0; s <= 4; s++) subPts.push(curve.getPoint(u0 + ((u1 - u0) * s) / 4));
+    const subCurve = new THREE.CatmullRomCurve3(subPts);
+    const band = new THREE.Mesh(new THREE.TubeGeometry(subCurve, 5, radius, 10, false), i % 2 === 0 ? white : red);
+    g.add(band);
+  }
+  const tipCap = new THREE.Mesh(new THREE.SphereGeometry(radius, 10, 7), red);
+  tipCap.position.copy(pts[pts.length - 1]);
+  g.add(tipCap);
+
+  // Tapered snow drift collar extending below y = 0 so slopes never expose an air gap
+  const moundH = sink + radius * 1.25;
+  const mound = new THREE.Mesh(new THREE.CylinderGeometry(radius * 1.85, radius * 3.1, moundH, 10), toon("#f2f8ff"));
+  mound.position.y = -sink + moundH * 0.5;
+  g.add(mound);
+  return g;
+}
+
+/** Draped catenary evergreen cord with evenly spaced glowing holiday light bulbs. */
+export function buildStringLights(
+  start: THREE.Vector3,
+  end: THREE.Vector3,
+  sag: number,
+  bulbCount: number,
+  bulbRadius: number,
+  lightMats?: THREE.MeshBasicMaterial[],
+): THREE.Group {
+  const g = new THREE.Group();
+  const mid = new THREE.Vector3().addVectors(start, end).multiplyScalar(0.5);
+  mid.y -= sag;
+  const curve = new THREE.QuadraticBezierCurve3(start.clone(), mid, end.clone());
+  const cord = new THREE.Mesh(
+    new THREE.TubeGeometry(curve, Math.max(8, bulbCount * 2), Math.max(0.032, bulbRadius * 0.25), 5, false),
+    toon("#1b4332"),
+  );
+  g.add(cord);
+
+  const count = Math.max(2, bulbCount);
+  const bulbGeo = new THREE.SphereGeometry(bulbRadius, 7, 5);
+  const socketGeo = new THREE.CylinderGeometry(bulbRadius * 0.45, bulbRadius * 0.55, bulbRadius * 0.7, 6);
+  const socketMat = toon("#244d38");
+  const mats = lightMats && lightMats.length > 0 ? lightMats : [HOLIDAY_STAR_MAT];
+
+  for (let i = 0; i < count; i++) {
+    const u = (i + 0.5) / count;
+    const pt = curve.getPoint(u);
+    const sock = new THREE.Mesh(socketGeo, socketMat);
+    sock.position.set(pt.x, pt.y - bulbRadius * 0.32, pt.z);
+    g.add(sock);
+
+    const bulb = new THREE.Mesh(bulbGeo, mats[i % mats.length]);
+    bulb.position.set(pt.x, pt.y - bulbRadius * 1.15, pt.z);
+    bulb.scale.set(0.92, 1.24, 0.92);
+    g.add(bulb);
+  }
+  return g;
+}
+
+/** Composite snow-frosted glowing Christmas tree landmark with exact cone-hugging bulbs, star topper, and grounded snow-mound base. */
+export function buildChristmasTree(scale = 1, variant = 0, lightMats?: THREE.MeshBasicMaterial[]): THREE.Group {
+  const g = new THREE.Group();
+
+  // Low-profile deep-skirted snow drift (top +0.08, skirt down to -1.12) so trees melt smoothly into hillsides
+  const snowBase = new THREE.Mesh(new THREE.CylinderGeometry(1.18, 1.85, 1.2, 12), toon("#f2f8ff"));
+  snowBase.position.y = -0.52;
+  g.add(snowBase);
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.46, 2.05, 8), toon("#6f4528"));
+  trunk.position.y = 0.37;
+  g.add(trunk);
+
+  // 4 lush pine tiers with slope-matched snow-frosted upper caps (zero overhanging lip)
+  const tiers = [
+    { y: 1.85, r: 1.95, h: 1.85, col: "#1b5e3c", bulbs: 7 },
+    { y: 3.05, r: 1.56, h: 1.65, col: "#216e47", bulbs: 6 },
+    { y: 4.15, r: 1.18, h: 1.45, col: "#1b5e3c", bulbs: 4 },
+    { y: 5.15, r: 0.78, h: 1.25, col: "#24784d", bulbs: 3 },
+  ];
+  const mats = lightMats && lightMats.length > 0 ? lightMats : [HOLIDAY_STAR_MAT];
+  const bulbGeo = new THREE.SphereGeometry(0.14, 7, 5);
+  let bulbIdx = 0;
+  for (let ti = 0; ti < tiers.length; ti++) {
+    const t = tiers[ti];
+    const bough = new THREE.Mesh(new THREE.ConeGeometry(t.r, t.h, 10), toon(t.col));
+    bough.position.y = t.y;
+    g.add(bough);
+    // Exact matching slope (0.55x radius & 0.55x height) so snow mantle hugs the bough seamlessly
+    const frost = new THREE.Mesh(new THREE.ConeGeometry(t.r * 0.55, t.h * 0.55, 10), toon("#f4f9ff"));
+    frost.position.y = t.y + t.h * 0.225 + 0.025;
+    g.add(frost);
+
+    // Place glowing bulbs directly on this tier's exact cone surface
+    const yBottom = t.y - t.h * 0.5;
+    for (let bi = 0; bi < t.bulbs; bi++) {
+      const frac = bi / t.bulbs;
+      const v = 0.16 + ((bi % 2) * 0.18 + frac * 0.12); // stays cleanly on the green bough rim
+      const by = yBottom + v * t.h;
+      const br = t.r * (1 - v) + 0.03;
+      const ang = frac * Math.PI * 2 + ti * 0.85 + variant * 1.1;
+      const bulb = new THREE.Mesh(bulbGeo, mats[(bulbIdx + variant) % mats.length]);
+      bulb.position.set(Math.cos(ang) * br, by, Math.sin(ang) * br);
+      g.add(bulb);
+      bulbIdx++;
+    }
+  }
+
+  // Golden collar socket + glowing 3D star topper seamlessly joined to the treetop apex (y = 5.775)
+  const starCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, 0.26, 8), toon("#e9b949"));
+  starCollar.position.y = 5.82;
+  g.add(starCollar);
+  const starY = 6.08;
+  const starGeo = new THREE.OctahedronGeometry(0.42, 0);
+  const starA = new THREE.Mesh(starGeo, HOLIDAY_STAR_MAT);
+  starA.position.y = starY;
+  starA.scale.set(1.0, 1.35, 0.45);
+  g.add(starA);
+  const starB = new THREE.Mesh(starGeo, HOLIDAY_STAR_MAT);
+  starB.position.y = starY;
+  starB.rotation.z = Math.PI / 4;
+  starB.scale.set(1.2, 0.75, 0.45);
+  g.add(starB);
+
+  // Wrapped gift boxes firmly nestled into the top of the snow drift (radius <= 0.88 < 1.18)
+  const giftSpecs = [
+    { a: 0.4 + variant * 0.7, r: 0.82, w: 0.56, h: 0.5, d: 0.56, col: "#d93848", rib: "#ffd166" },
+    { a: 2.5 + variant * 0.7, r: 0.86, w: 0.52, h: 0.44, d: 0.52, col: "#2d936c", rib: "#fff8eb" },
+    { a: 4.6 + variant * 0.7, r: 0.8, w: 0.48, h: 0.56, d: 0.48, col: "#3898ff", rib: "#ffd166" },
+  ];
+  const giftCount = 2 + (variant % 2);
+  for (let i = 0; i < giftCount; i++) {
+    const gf = giftSpecs[i];
+    const gx = Math.cos(gf.a) * gf.r;
+    const gz = Math.sin(gf.a) * gf.r;
+    const gift = new THREE.Group();
+    gift.position.set(gx, 0.04 + gf.h * 0.5, gz);
+    gift.rotation.y = gf.a * 0.8;
+    gift.add(box(gf.col, gf.w, gf.h, gf.d));
+    gift.add(box(gf.rib, gf.w + 0.04, gf.h + 0.03, 0.11));
+    gift.add(box(gf.rib, 0.11, gf.h + 0.03, gf.d + 0.04));
+    g.add(gift);
+  }
+
+  if (scale !== 1) g.scale.setScalar(scale);
+  return g;
+}
+
+export function buildBase(
+  teamColor: string,
+  teamLight: string,
+  shape: string,
+  radius = 4.2,
+  holiday: HolidayTheme = "none",
+  lightMats?: THREE.MeshBasicMaterial[],
+): THREE.Group {
   const g = new THREE.Group();
   const pad = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius + 0.4, 0.5, 32), toon(teamLight));
   pad.position.y = 0.2;
@@ -373,15 +703,60 @@ export function buildBase(teamColor: string, teamLight: string, shape: string, r
   if (shape === "sun") emblem.rotation.x = Math.PI / 2;
   emblem.position.set(0, 4.0, -2.4);
   g.add(emblem);
+
+  if (holiday === "christmas") {
+    // Upper banner lights & wreaths anchored flush to posts & beam (hidden cleanly when banner fades behind camera)
+    const festUpper = new THREE.Group();
+    festUpper.name = "festUpper";
+    festUpper.add(buildStringLights(new THREE.Vector3(-2.58, 3.46, -2.41), new THREE.Vector3(2.58, 3.46, -2.41), 0.38, 9, 0.13, lightMats));
+    festUpper.add(buildStringLights(new THREE.Vector3(-2.58, 3.46, -2.79), new THREE.Vector3(2.58, 3.46, -2.79), 0.38, 9, 0.13, lightMats));
+    festUpper.add(buildStringLights(new THREE.Vector3(-2.58, 4.54, -2.6), new THREE.Vector3(2.58, 4.54, -2.6), 0.04, 7, 0.115, lightMats));
+    for (const sx of [-1, 1]) {
+      const wreath = buildWreath(0.44);
+      wreath.position.set(sx * 2.6, 2.55, -2.38);
+      festUpper.add(wreath);
+    }
+    g.add(festUpper);
+
+    // Grounded peppermint candy canes seated directly on top of the stone base pad (top at y = 0.45)
+    const festBase = new THREE.Group();
+    for (const sx of [-1, 1]) {
+      const cane = buildCandyCane(2.4, 0.42);
+      cane.position.set(sx * 3.15, 0.44, -2.15);
+      cane.rotation.y = sx > 0 ? Math.PI * 0.85 : Math.PI * 0.15;
+      festBase.add(cane);
+    }
+    g.add(festBase);
+  }
   return g;
 }
 
 /** A short post with a team pennant, set where a bridge lands in a homeland. */
-export function buildBorderPost(teamColor: string, teamLight: string): THREE.Group {
+export function buildBorderPost(
+  teamColor: string,
+  teamLight: string,
+  holiday: HolidayTheme = "none",
+  lightMats?: THREE.MeshBasicMaterial[],
+): THREE.Group {
   const g = new THREE.Group();
   g.add(box("#f4f1e8", 0.3, 3, 0.3, 0, 1.5, 0));
   g.add(box(teamColor, 0.08, 0.7, 1.1, 0, 2.55, 0.55));
   g.add(box(teamLight, 0.5, 0.3, 0.5, 0, 3.1, 0));
+  if (holiday === "christmas") {
+    const wreath = buildWreath(0.32);
+    wreath.position.set(0, 1.72, -0.17);
+    wreath.rotation.y = Math.PI;
+    g.add(wreath);
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 0.1, 8), toon("#2d4c3b"));
+    collar.position.set(0, 3.27, 0);
+    g.add(collar);
+    const finial = new THREE.Mesh(
+      new THREE.SphereGeometry(0.21, 8, 6),
+      lightMats && lightMats.length > 1 ? lightMats[1] : HOLIDAY_STAR_MAT,
+    );
+    finial.position.set(0, 3.41, 0);
+    g.add(finial);
+  }
   return g;
 }
 
@@ -621,7 +996,14 @@ export interface DestructibleBuildingRig {
 }
 
 /** Destructible Conquest building with intact, damaged, and permanent rubble visual states. */
-export function buildBuilding(theme: "cabin" | "lodge" | "warehouse", w: number, d: number, h: number): DestructibleBuildingRig {
+export function buildBuilding(
+  theme: "cabin" | "lodge" | "warehouse",
+  w: number,
+  d: number,
+  h: number,
+  holiday: HolidayTheme = "none",
+  lightMats?: THREE.MeshBasicMaterial[],
+): DestructibleBuildingRig {
   const root = new THREE.Group();
   const intact = new THREE.Group();
   const damaged = new THREE.Group();
@@ -654,6 +1036,46 @@ export function buildBuilding(theme: "cabin" | "lodge" | "warehouse", w: number,
   intact.add(box(trimCol, w * 0.22, h * 0.48, 0.2, 0, h * 0.24, d * 0.5 + 0.04));
   intact.add(box(winCol, w * 0.18, h * 0.22, 0.18, -w * 0.28, h * 0.55, d * 0.5 + 0.05));
   intact.add(box(winCol, w * 0.18, h * 0.22, 0.18, w * 0.28, h * 0.55, d * 0.5 + 0.05));
+
+  // Holiday decorations parented to `intact` so they disappear cleanly if the building is damaged or destroyed
+  if (holiday === "christmas") {
+    if (theme === "warehouse") {
+      intact.add(box("#f4f9ff", w + 0.54, 0.24, d + 0.54, 0, h + 0.78, 0));
+      intact.add(box("#f4f9ff", w * 0.42, 0.2, d * 0.32, 0, h + 1.5, 0));
+    } else {
+      // Exact matching slope (0.58x radius & 0.58x height of roof cone) so snow mantle hugs the 4 roof planes cleanly
+      const roofR = Math.max(w, d) * 0.78;
+      const roofH = h * 0.65;
+      const capScale = 0.58;
+      const capH = roofH * capScale;
+      const snowCap = new THREE.Mesh(new THREE.ConeGeometry(roofR * capScale, capH, 4), toon("#f4f9ff"));
+      snowCap.rotation.y = Math.PI / 4;
+      snowCap.position.y = h + h * 0.3 + (roofH - capH) * 0.5 + 0.03;
+      intact.add(snowCap);
+    }
+
+    // String lights anchored cleanly into all 4 corner timber/steel posts
+    const eaveY = h - 0.02;
+    const hw = w * 0.5 + 0.16;
+    const hd = d * 0.5 + 0.16;
+    const frontBulbs = Math.max(6, Math.round(w * 0.9));
+    const sideBulbs = Math.max(5, Math.round(d * 0.85));
+    intact.add(buildStringLights(new THREE.Vector3(-hw, eaveY, hd), new THREE.Vector3(hw, eaveY, hd), 0.38, frontBulbs, 0.14, lightMats));
+    intact.add(buildStringLights(new THREE.Vector3(-hw, eaveY, -hd), new THREE.Vector3(hw, eaveY, -hd), 0.38, frontBulbs, 0.14, lightMats));
+    intact.add(buildStringLights(new THREE.Vector3(-hw, eaveY, -hd), new THREE.Vector3(-hw, eaveY, hd), 0.35, sideBulbs, 0.14, lightMats));
+    intact.add(buildStringLights(new THREE.Vector3(hw, eaveY, -hd), new THREE.Vector3(hw, eaveY, hd), 0.35, sideBulbs, 0.14, lightMats));
+
+    // Holly wreath flush above the front doorway + deeply grounded flanking mini candy canes
+    const wreath = buildWreath(Math.min(0.56, Math.max(0.36, w * 0.075)));
+    wreath.position.set(0, h * 0.62, d * 0.5 + 0.11);
+    intact.add(wreath);
+    for (const sx of [-1, 1]) {
+      const cane = buildCandyCane(Math.min(1.8, h * 0.35), 0.72);
+      cane.position.set(sx * (w * 0.18), 0.0, d * 0.5 + 0.22);
+      cane.rotation.y = sx > 0 ? Math.PI : 0;
+      intact.add(cane);
+    }
+  }
 
   // Damaged state: charred, cracked walls & tilted roof
   damaged.add(box("#5c4438", w * 0.95, h * 0.72, d * 0.95, 0, h * 0.36, 0));
@@ -713,10 +1135,11 @@ export function buildCaveArch(span: number, height: number, rockColor: string): 
 }
 
 /** Distant horizon fairgrounds for Autumn Timberlands: rotating Ferris wheel, striped tents, and warm lights. */
-export function buildFairgrounds(): { root: THREE.Group; wheel: THREE.Group } {
+export function buildFairgrounds(holiday: HolidayTheme = "none"): { root: THREE.Group; wheel: THREE.Group } {
   const root = new THREE.Group();
   const wheel = new THREE.Group();
   wheel.position.set(0, 32, 0);
+  const xmas = holiday === "christmas";
 
   // Ferris wheel A-frame legs
   const legGeo = new THREE.CylinderGeometry(0.9, 1.3, 35, 8);
@@ -732,12 +1155,14 @@ export function buildFairgrounds(): { root: THREE.Group; wheel: THREE.Group } {
   }
 
   // Rim & spokes
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(24, 0.85, 8, 36), toon("#ffcf56"));
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(24, 0.85, 8, 36), toon(xmas ? "#e63946" : "#ffcf56"));
   wheel.add(rim);
-  const innerRim = new THREE.Mesh(new THREE.TorusGeometry(15, 0.55, 6, 28), toon("#ff6b6b"));
+  const innerRim = new THREE.Mesh(new THREE.TorusGeometry(15, 0.55, 6, 28), toon(xmas ? "#2ed573" : "#ff6b6b"));
   wheel.add(innerRim);
   const spokeGeo = new THREE.CylinderGeometry(0.32, 0.32, 48, 6);
-  const gondolaColors = ["#ff5964", "#38bdf8", "#ffd166", "#5ef27b", "#c084fc", "#ff9f43"];
+  const gondolaColors = xmas
+    ? ["#e63946", "#2ed573", "#ffd166", "#f4f9ff", "#e63946", "#54d2ff"]
+    : ["#ff5964", "#38bdf8", "#ffd166", "#5ef27b", "#c084fc", "#ff9f43"];
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI;
     const spoke = new THREE.Mesh(spokeGeo, toon("#f8f5ec"));
@@ -749,15 +1174,24 @@ export function buildFairgrounds(): { root: THREE.Group; wheel: THREE.Group } {
     const pod = box(gondolaColors[i % gondolaColors.length], 2.6, 2.4, 2.2, Math.cos(a) * 24, Math.sin(a) * 24, 0);
     wheel.add(pod);
   }
-  const hub = new THREE.Mesh(new THREE.SphereGeometry(2.4, 12, 10), new THREE.MeshBasicMaterial({ color: "#fff3b0", fog: false }));
+  if (xmas) {
+    const rimBulbGeo = new THREE.SphereGeometry(0.85, 7, 5);
+    for (let i = 0; i < 24; i++) {
+      const a = (i / 24) * Math.PI * 2;
+      const b = new THREE.Mesh(rimBulbGeo, HORIZON_FESTIVE_MATS[i % HORIZON_FESTIVE_MATS.length]);
+      b.position.set(Math.cos(a) * 24.4, Math.sin(a) * 24.4, 1.0);
+      wheel.add(b);
+    }
+  }
+  const hub = new THREE.Mesh(new THREE.SphereGeometry(2.4, 12, 10), new THREE.MeshBasicMaterial({ color: xmas ? "#ffe66d" : "#fff3b0", fog: false }));
   wheel.add(hub);
   root.add(wheel);
 
   // Striped circus tents flanking the wheel
   const tentSpecs = [
-    { x: -38, z: 6, r: 12, h: 14, col: "#e63946" },
-    { x: 36, z: 8, r: 10, h: 12, col: "#f4a261" },
-    { x: -20, z: 18, r: 7, h: 9, col: "#2a9d8f" },
+    { x: -38, z: 6, r: 12, h: 14, col: xmas ? "#d92638" : "#e63946" },
+    { x: 36, z: 8, r: 10, h: 12, col: xmas ? "#1f7a4c" : "#f4a261" },
+    { x: -20, z: 18, r: 7, h: 9, col: xmas ? "#e63946" : "#2a9d8f" },
   ];
   for (const t of tentSpecs) {
     const base = new THREE.Mesh(new THREE.CylinderGeometry(t.r * 0.92, t.r, t.h * 0.45, 14), toon("#fff8eb"));
@@ -766,15 +1200,42 @@ export function buildFairgrounds(): { root: THREE.Group; wheel: THREE.Group } {
     const roof = new THREE.Mesh(new THREE.ConeGeometry(t.r * 1.05, t.h * 0.72, 14), toon(t.col));
     roof.position.set(t.x, t.h * 0.78, t.z);
     root.add(roof);
+    if (xmas) {
+      const capScale = 0.54;
+      const capH = t.h * 0.72 * capScale;
+      const snowCap = new THREE.Mesh(new THREE.ConeGeometry(t.r * 1.05 * capScale, capH, 14), toon("#f4f9ff"));
+      snowCap.position.set(t.x, t.h * 0.78 + (t.h * 0.72 - capH) * 0.5 + 0.05, t.z);
+      root.add(snowCap);
+    }
   }
 
-  // Horizon warm string light bulbs (emissive basic so they glow softly across the storm mist)
+  // Horizon festoon string lights strung cleanly between grounded festival poles (no floating bulbs)
+  const poleXs = [-44, -22, 0, 22, 44];
+  const poleGeo = new THREE.CylinderGeometry(0.45, 0.6, 18, 6);
+  const poleMat = toon("#5c4438");
+  for (const px of poleXs) {
+    const pole = new THREE.Mesh(poleGeo, poleMat);
+    pole.position.set(px, 8.5, 20);
+    root.add(pole);
+  }
   const bulbGeo = new THREE.SphereGeometry(0.95, 8, 6);
-  const bulbMat = new THREE.MeshBasicMaterial({ color: "#ffe28a", fog: false });
-  for (let i = -4; i <= 4; i++) {
-    const b = new THREE.Mesh(bulbGeo, bulbMat);
-    b.position.set(i * 11, 13 + Math.abs(i % 2) * 3, 20);
-    root.add(b);
+  const bulbMat = xmas ? null : new THREE.MeshBasicMaterial({ color: "#ffe28a", fog: false });
+  const cordMat = toon("#26332c");
+  let bulbCounter = 0;
+  for (let pi = 0; pi < poleXs.length - 1; pi++) {
+    const p0 = new THREE.Vector3(poleXs[pi], 16.5, 20);
+    const p1 = new THREE.Vector3(poleXs[pi + 1], 16.5, 20);
+    const mid = new THREE.Vector3((p0.x + p1.x) * 0.5, 13.0, 20);
+    const curve = new THREE.QuadraticBezierCurve3(p0, mid, p1);
+    root.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 10, 0.22, 5, false), cordMat));
+    for (let bi = 1; bi <= 2; bi++) {
+      const pt = curve.getPoint(bi / 3);
+      const mat = xmas ? HORIZON_FESTIVE_MATS[bulbCounter % HORIZON_FESTIVE_MATS.length] : bulbMat!;
+      const b = new THREE.Mesh(bulbGeo, mat);
+      b.position.set(pt.x, pt.y - 0.65, pt.z);
+      root.add(b);
+      bulbCounter++;
+    }
   }
 
   return { root, wheel };
@@ -810,44 +1271,147 @@ export function buildCrater(r: number): CraterRig {
   return { root, crystal };
 }
 
-/** Subtle tasteful holiday ground decorations (Christmas gift stacks/snowmen, Halloween pumpkins). */
-export function buildHolidayProp(theme: "christmas" | "halloween", variant: number): THREE.Group {
+/** Festive holiday ground decorations with deep tapered snow-drift foundations so they never float on hills. */
+export function buildHolidayProp(
+  theme: "christmas" | "halloween",
+  variant: number,
+  lightMats?: THREE.MeshBasicMaterial[],
+): THREE.Group {
   const g = new THREE.Group();
   if (theme === "christmas") {
-    if (variant % 2 === 0) {
-      // Gift box stack
-      const c1 = variant % 4 === 0 ? "#d93848" : "#2d936c";
-      g.add(box(c1, 0.9, 0.8, 0.9, 0, 0.4, 0));
-      g.add(box("#ffd166", 0.94, 0.16, 0.2, 0, 0.42, 0));
-      g.add(box("#ffd166", 0.2, 0.84, 0.94, 0, 0.42, 0));
-      g.add(box("#f7f4ec", 0.55, 0.48, 0.55, 0.12, 1.04, 0.05));
-      g.add(box("#e63946", 0.58, 0.12, 0.14, 0.12, 1.05, 0.05));
-    } else {
-      // Friendly mini snowman with scarf
-      const s1 = new THREE.Mesh(new THREE.SphereGeometry(0.55, 10, 8), toon("#f4fbff"));
+    const kind = ((variant % 4) + 4) % 4;
+    if (kind === 0) {
+      // Deluxe multi-gift stack nestled into a low-profile deep-skirted snow drift
+      const mound = new THREE.Mesh(new THREE.CylinderGeometry(1.12, 1.62, 1.0, 12), toon("#f2f8ff"));
+      mound.position.set(-0.22, -0.44, 0.08);
+      g.add(mound);
+      const c1 = variant % 8 < 4 ? "#d93848" : "#248256";
+      const c2 = variant % 8 < 4 ? "#248256" : "#3a86ff";
+      g.add(box(c1, 1.0, 0.86, 1.0, 0, 0.44, 0));
+      g.add(box("#ffd166", 1.04, 0.16, 0.2, 0, 0.45, 0));
+      g.add(box("#ffd166", 0.2, 0.9, 1.04, 0, 0.45, 0));
+      g.add(box("#f7f4ec", 0.62, 0.54, 0.62, 0.1, 1.14, 0.04));
+      g.add(box("#e63946", 0.65, 0.12, 0.15, 0.1, 1.15, 0.04));
+      g.add(box("#e63946", 0.15, 0.57, 0.65, 0.1, 1.15, 0.04));
+      g.add(box("#ffd166", 0.26, 0.16, 0.26, 0.1, 1.47, 0.04));
+      g.add(box(c2, 0.56, 0.48, 0.56, -0.76, 0.26, 0.34));
+      g.add(box("#fff8eb", 0.13, 0.51, 0.6, -0.76, 0.26, 0.34));
+    } else if (kind === 1) {
+      // Jolly snowman anchored in a low-profile deep-skirted snow drift with top hat, scarf, carrot nose & buttons
+      const drift = new THREE.Mesh(new THREE.CylinderGeometry(0.74, 1.24, 0.96, 12), toon("#f2f8ff"));
+      drift.position.y = -0.42;
+      g.add(drift);
+      const s1 = new THREE.Mesh(new THREE.SphereGeometry(0.62, 10, 8), toon("#f4fbff"));
       s1.position.y = 0.48;
       g.add(s1);
-      const s2 = new THREE.Mesh(new THREE.SphereGeometry(0.36, 10, 8), toon("#f4fbff"));
-      s2.position.y = 1.15;
+      const s2 = new THREE.Mesh(new THREE.SphereGeometry(0.46, 10, 8), toon("#f4fbff"));
+      s2.position.y = 1.24;
       g.add(s2);
-      const nose = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.26, 6), toon("#ff7f2a"));
-      nose.rotation.x = Math.PI / 2;
-      nose.position.set(0, 1.16, 0.4);
-      g.add(nose);
-      const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.08, 6, 12), toon("#e63946"));
+      const s3 = new THREE.Mesh(new THREE.SphereGeometry(0.33, 10, 8), toon("#f4fbff"));
+      s3.position.y = 1.82;
+      g.add(s3);
+      // Scarf + hanging tail
+      const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.085, 6, 12), toon("#e63946"));
       scarf.rotation.x = Math.PI / 2;
-      scarf.position.y = 0.88;
+      scarf.position.y = 1.56;
       g.add(scarf);
+      const tail = box("#e63946", 0.14, 0.46, 0.08, 0.22, 1.32, 0.32);
+      tail.rotation.z = -0.22;
+      g.add(tail);
+      // Carrot nose, coal eyes & snugly tucked buttons
+      const nose = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.28, 6), toon("#ff7f2a"));
+      nose.rotation.x = Math.PI / 2;
+      nose.position.set(0, 1.83, 0.4);
+      g.add(nose);
+      const coalGeo = new THREE.SphereGeometry(0.055, 6, 5);
+      const coalMat = toon("#262833");
+      for (const sx of [-0.11, 0.11]) {
+        const eye = new THREE.Mesh(coalGeo, coalMat);
+        eye.position.set(sx, 1.92, 0.28);
+        g.add(eye);
+      }
+      const btnZ = [0.39, 0.44, 0.39];
+      for (let bi = 0; bi < 3; bi++) {
+        const btn = new THREE.Mesh(coalGeo, coalMat);
+        btn.position.set(0, 1.06 + bi * 0.18, btnZ[bi]);
+        g.add(btn);
+      }
+      // Top hat + red ribbon band
+      const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.07, 12), toon("#262833"));
+      brim.position.y = 2.09;
+      g.add(brim);
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.27, 0.12, 12), toon("#e63946"));
+      band.position.y = 2.18;
+      g.add(band);
+      const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.27, 0.36, 12), toon("#262833"));
+      crown.position.y = 2.4;
+      g.add(crown);
+      // Twig arms
+      for (const sx of [-1, 1]) {
+        const arm = box("#6f4528", 0.62, 0.07, 0.07, sx * 0.62, 1.32, 0);
+        arm.rotation.z = sx * 0.38;
+        g.add(arm);
+      }
+    } else if (kind === 2) {
+      // Paired peppermint candy canes on a shared low-profile deep-skirted snow drift with a mini wrapped gift
+      const drift = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 1.24, 0.96, 12), toon("#f2f8ff"));
+      drift.position.set(0.02, -0.42, 0.1);
+      g.add(drift);
+      const tall = buildCandyCane(2.15, 0.72);
+      tall.position.set(-0.28, 0.02, 0);
+      tall.rotation.set(0.05, 0.3, 0.08);
+      g.add(tall);
+      const short = buildCandyCane(1.6, 0.72);
+      short.position.set(0.32, 0.02, 0.12);
+      short.rotation.set(-0.04, Math.PI - 0.35, -0.1);
+      g.add(short);
+      g.add(box("#d93848", 0.52, 0.46, 0.52, 0.04, 0.25, 0.26));
+      g.add(box("#ffd166", 0.55, 0.1, 0.12, 0.04, 0.26, 0.26));
+      g.add(box("#ffd166", 0.12, 0.49, 0.55, 0.04, 0.26, 0.26));
+    } else {
+      // Glowing North Pole candy-striped lantern post with low-profile deep snow drift & seamless hanging lantern bracket
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.92, 0.96, 12), toon("#f2f8ff"));
+      base.position.y = -0.42;
+      g.add(base);
+      const segGeo = new THREE.CylinderGeometry(0.11, 0.11, 0.38, 8);
+      for (let i = 0; i < 8; i++) {
+        const seg = new THREE.Mesh(segGeo, toon(i % 2 === 0 ? "#e63946" : "#fff9f0"));
+        seg.position.y = 0.02 + i * 0.37;
+        g.add(seg);
+      }
+      // Crossbar + angled bracket + hanging rod seamlessly connecting the lantern
+      g.add(box("#262833", 0.88, 0.12, 0.12, 0.26, 2.74, 0));
+      const brace = box("#262833", 0.42, 0.07, 0.07, 0.22, 2.52, 0);
+      brace.rotation.z = 0.72;
+      g.add(brace);
+      g.add(box("#262833", 0.05, 0.22, 0.05, 0.58, 2.63, 0));
+      const wreath = buildWreath(0.28);
+      wreath.position.set(0, 1.82, 0.13);
+      g.add(wreath);
+      // Hanging warm glowing lantern with top hood & bottom finial cap
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.18, 6), toon("#262833"));
+      cap.position.set(0.58, 2.56, 0);
+      g.add(cap);
+      const globe = new THREE.Mesh(
+        new THREE.SphereGeometry(0.19, 8, 6),
+        lightMats && lightMats.length > 1 ? lightMats[1] : HOLIDAY_STAR_MAT,
+      );
+      globe.position.set(0.58, 2.34, 0);
+      g.add(globe);
+      const bottomCap = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.14, 6), toon("#262833"));
+      bottomCap.rotation.x = Math.PI;
+      bottomCap.position.set(0.58, 2.13, 0);
+      g.add(bottomCap);
     }
   } else {
     // Tasteful autumn pumpkin + warm glowing stem
     const body = new THREE.Mesh(new THREE.SphereGeometry(0.52, 10, 8), toon("#f27d24"));
     body.scale.set(1.15, 0.82, 1.15);
-    body.position.y = 0.42;
+    body.position.y = 0.38;
     g.add(body);
-    g.add(box("#3d6b35", 0.14, 0.26, 0.14, 0, 0.88, 0));
+    g.add(box("#3d6b35", 0.14, 0.26, 0.14, 0, 0.84, 0));
     const glow = new THREE.Mesh(new THREE.SphereGeometry(0.14, 6, 6), new THREE.MeshBasicMaterial({ color: "#ffe066" }));
-    glow.position.set(0, 0.45, 0.46);
+    glow.position.set(0, 0.41, 0.46);
     g.add(glow);
   }
   return g;
