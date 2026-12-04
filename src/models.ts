@@ -1429,3 +1429,333 @@ export function buildHolidayProp(
   return g;
 }
 
+export interface HealFlagRig {
+  root: THREE.Group;
+  update(t: number, invuln: number, hp: number, ttl: number): void;
+  dispose(): void;
+}
+
+/**
+ * Axolotl Special Healing Flag: grounded med-plinth, white flagpole, waving team+cross pennant,
+ * 16-unit polygon-offset healing circle, and a 2-second invulnerability shield dome.
+ */
+export function buildHealFlag(teamColor: string, radius = 16): HealFlagRig {
+  const root = new THREE.Group();
+  const ownedGeos: THREE.BufferGeometry[] = [];
+  const ownedMats: THREE.Material[] = [];
+
+  const padGeo = new THREE.CylinderGeometry(1.2, 1.5, 0.28, 18);
+  ownedGeos.push(padGeo);
+  const pad = new THREE.Mesh(padGeo, toon("#f7f5ee"));
+  pad.position.y = 0.12;
+  root.add(pad);
+
+  const collarGeo = new THREE.TorusGeometry(1.25, 0.11, 6, 24);
+  ownedGeos.push(collarGeo);
+  const collar = new THREE.Mesh(collarGeo, toon("#3ee09c"));
+  collar.rotation.x = Math.PI / 2;
+  collar.position.y = 0.26;
+  root.add(collar);
+
+  const pole = new THREE.Mesh(cylGeo, toon("#f8f6f0"));
+  pole.scale.set(0.15, 4.6, 0.15);
+  pole.position.y = 2.3;
+  root.add(pole);
+
+  const orbGeo = new THREE.SphereGeometry(0.32, 12, 9);
+  const orbMat = new THREE.MeshToonMaterial({ color: "#5ef2b0", emissive: "#1fb878", emissiveIntensity: 0.55, gradientMap: RAMP });
+  ownedGeos.push(orbGeo);
+  ownedMats.push(orbMat);
+  const orb = new THREE.Mesh(orbGeo, orbMat);
+  orb.position.y = 4.78;
+  root.add(orb);
+
+  // Pennant with bright healing cross
+  const pennant = new THREE.Group();
+  pennant.position.set(0.08, 3.85, 0);
+  pennant.add(box(teamColor, 1.7, 1.05, 0.08, 0.85, 0, 0));
+  pennant.add(box("#ffffff", 0.62, 0.2, 0.11, 0.85, 0, 0));
+  pennant.add(box("#ffffff", 0.2, 0.62, 0.11, 0.85, 0, 0));
+  root.add(pennant);
+
+  // 16-unit healing radius ring + soft fill disc (polygonOffset prevents Z-fighting on terrain)
+  const ringGeo = new THREE.RingGeometry(Math.max(1, radius - 0.65), radius, 64);
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: "#4bf2a7",
+    transparent: true,
+    opacity: 0.68,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  ownedGeos.push(ringGeo);
+  ownedMats.push(ringMat);
+  const ring = new THREE.Mesh(ringGeo, ringMat);
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.24;
+  root.add(ring);
+
+  const fillGeo = new THREE.CircleGeometry(Math.max(1, radius - 0.68), 48);
+  const fillMat = new THREE.MeshBasicMaterial({
+    color: "#3ee09c",
+    transparent: true,
+    opacity: 0.14,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  ownedGeos.push(fillGeo);
+  ownedMats.push(fillMat);
+  const fill = new THREE.Mesh(fillGeo, fillMat);
+  fill.rotation.x = -Math.PI / 2;
+  fill.position.y = 0.18;
+  root.add(fill);
+
+  // 2-second invulnerability shield bubble around the flag
+  const shieldGeo = new THREE.SphereGeometry(1.85, 18, 12);
+  const shieldMat = new THREE.MeshBasicMaterial({
+    color: "#9ef6ff",
+    transparent: true,
+    opacity: 0.34,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  ownedGeos.push(shieldGeo);
+  ownedMats.push(shieldMat);
+  const shield = new THREE.Mesh(shieldGeo, shieldMat);
+  shield.position.y = 2.0;
+  root.add(shield);
+
+  return {
+    root,
+    update(t, invuln, hp, ttl) {
+      const pulse = 0.5 + 0.5 * Math.sin(t * 5.2);
+      pennant.rotation.y = Math.sin(t * 6.5) * 0.16;
+      orb.position.y = 4.78 + Math.sin(t * 4) * 0.12;
+      orbMat.emissiveIntensity = 0.45 + 0.35 * pulse;
+      const expiring = ttl < 2.2 ? 0.4 + 0.6 * Math.abs(Math.sin(t * 14)) : 1;
+      ringMat.opacity = (0.55 + 0.22 * pulse) * expiring;
+      fillMat.opacity = (0.1 + 0.08 * pulse) * expiring;
+      shield.visible = invuln > 0;
+      if (shield.visible) {
+        shieldMat.opacity = Math.min(0.42, 0.18 + invuln * 0.12 + 0.08 * Math.sin(t * 16));
+        shield.scale.setScalar(0.98 + 0.04 * Math.sin(t * 10));
+      }
+      // Subtle tilt when damaged (hp < 3)
+      root.rotation.z = hp <= 1 ? 0.14 : hp === 2 ? 0.06 : 0;
+    },
+    dispose() {
+      for (const g of ownedGeos) g.dispose();
+      for (const m of ownedMats) m.dispose();
+    },
+  };
+}
+
+/**
+ * Axolotl Heal Cluster Bomb pickup: a bright mint gift box with white ribbon and a
+ * metallic 3D wrench resting prominently on top, grounded at y = 0.
+ */
+export function buildHealPickup(): { root: THREE.Group; spin: THREE.Group; dispose(): void } {
+  const root = new THREE.Group();
+  const ownedGeos: THREE.BufferGeometry[] = [];
+  const ownedMats: THREE.Material[] = [];
+
+  // Subtle ground glow halo
+  const haloGeo = new THREE.RingGeometry(0.65, 1.02, 24);
+  const haloMat = new THREE.MeshBasicMaterial({
+    color: "#5ef2b0",
+    transparent: true,
+    opacity: 0.52,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  ownedGeos.push(haloGeo);
+  ownedMats.push(haloMat);
+  const halo = new THREE.Mesh(haloGeo, haloMat);
+  halo.rotation.x = -Math.PI / 2;
+  halo.position.y = 0.08;
+  root.add(halo);
+
+  const spin = new THREE.Group();
+  spin.position.y = 0.45;
+  root.add(spin);
+
+  // Gift box body + crisp white ribbon wrap + lid trim
+  spin.add(box("#2fd48c", 0.92, 0.78, 0.92, 0, 0, 0));
+  spin.add(box("#23b876", 0.98, 0.18, 0.98, 0, 0.34, 0));
+  spin.add(box("#fffdf6", 0.96, 0.84, 0.18, 0, 0.02, 0));
+  spin.add(box("#fffdf6", 0.18, 0.84, 0.96, 0, 0.02, 0));
+  // Cute bow loops flanking the base of the wrench
+  const bowGeo = new THREE.TorusGeometry(0.14, 0.045, 6, 12);
+  ownedGeos.push(bowGeo);
+  for (const sx of [-1, 1]) {
+    const loop = new THREE.Mesh(bowGeo, toon("#ffd166"));
+    loop.position.set(sx * 0.16, 0.5, 0);
+    loop.rotation.set(0.3, 0, sx * 0.45);
+    spin.add(loop);
+  }
+
+  // Metallic 3D wrench seated cleanly on top of the gift box
+  const wrench = new THREE.Group();
+  wrench.position.set(0, 0.62, 0);
+  wrench.rotation.set(0.24, 0.45, -0.18);
+  const steel = toon("#dbe4f0");
+  const darkTrim = toon("#4b5568");
+  // Handle shaft
+  wrench.add(box("#dbe4f0", 0.72, 0.1, 0.16, 0, 0, 0));
+  wrench.add(box("#4b5568", 0.44, 0.11, 0.06, 0, 0, 0));
+  // Open-end C-jaw on +X side
+  wrench.add(box("#dbe4f0", 0.2, 0.11, 0.34, 0.34, 0, 0));
+  wrench.add(box("#dbe4f0", 0.24, 0.11, 0.09, 0.48, 0, 0.125));
+  wrench.add(box("#dbe4f0", 0.24, 0.11, 0.09, 0.48, 0, -0.125));
+  // Ring-end head on -X side
+  const ringEndGeo = new THREE.TorusGeometry(0.13, 0.055, 6, 14);
+  ownedGeos.push(ringEndGeo);
+  const ringEnd = new THREE.Mesh(ringEndGeo, steel);
+  ringEnd.rotation.x = Math.PI / 2;
+  ringEnd.position.set(-0.42, 0, 0);
+  wrench.add(ringEnd);
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.12, 8), darkTrim);
+  ownedGeos.push(collar.geometry);
+  collar.position.set(0.26, 0, 0);
+  wrench.add(collar);
+  spin.add(wrench);
+
+  return {
+    root,
+    spin,
+    dispose() {
+      for (const g of ownedGeos) g.dispose();
+      for (const m of ownedMats) m.dispose();
+    },
+  };
+}
+
+export interface HealBeamRig {
+  group: THREE.Group;
+  update(from: THREE.Vector3, to: THREE.Vector3, t: number, optimal: boolean): void;
+  dispose(): void;
+}
+
+/**
+ * Mercy-style curved lock-on heal beam: smooth arching golden-mint energy tether
+ * with traveling glowing heal beads (zero per-frame geometry allocation).
+ */
+export function buildHealBeam(): HealBeamRig {
+  const group = new THREE.Group();
+  const SEGMENTS = 12;
+  const BEADS = 6;
+  const segGeo = new THREE.CylinderGeometry(0.11, 0.11, 1, 8, 1, true);
+  const coreGeo = new THREE.CylinderGeometry(0.055, 0.055, 1, 6, 1, true);
+  const beadGeo = new THREE.SphereGeometry(0.18, 8, 6);
+
+  const outerMat = new THREE.MeshBasicMaterial({
+    color: "#5ef2b0",
+    transparent: true,
+    opacity: 0.52,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const coreMat = new THREE.MeshBasicMaterial({
+    color: "#fff8c4",
+    transparent: true,
+    opacity: 0.92,
+    depthWrite: false,
+  });
+  const beadMat = new THREE.MeshBasicMaterial({
+    color: "#9fffe0",
+    transparent: true,
+    opacity: 0.9,
+    depthWrite: false,
+  });
+
+  const outerSegs: THREE.Mesh[] = [];
+  const coreSegs: THREE.Mesh[] = [];
+  for (let i = 0; i < SEGMENTS; i++) {
+    const o = new THREE.Mesh(segGeo, outerMat);
+    const c = new THREE.Mesh(coreGeo, coreMat);
+    group.add(o, c);
+    outerSegs.push(o);
+    coreSegs.push(c);
+  }
+  const beads: THREE.Mesh[] = [];
+  for (let i = 0; i < BEADS; i++) {
+    const b = new THREE.Mesh(beadGeo, beadMat);
+    group.add(b);
+    beads.push(b);
+  }
+
+  const mid = new THREE.Vector3();
+  const p0 = new THREE.Vector3();
+  const p1 = new THREE.Vector3();
+  const diff = new THREE.Vector3();
+  const up = new THREE.Vector3(0, 1, 0);
+  const q = new THREE.Quaternion();
+
+  const evalQuad = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, u: number, out: THREE.Vector3) => {
+    const inv = 1 - u;
+    out.set(
+      inv * inv * a.x + 2 * inv * u * b.x + u * u * c.x,
+      inv * inv * a.y + 2 * inv * u * b.y + u * u * c.y,
+      inv * inv * a.z + 2 * inv * u * b.z + u * u * c.z,
+    );
+  };
+
+  return {
+    group,
+    update(from, to, t, optimal) {
+      const dist = from.distanceTo(to);
+      mid.addVectors(from, to).multiplyScalar(0.5);
+      mid.y += Math.min(2.2, 0.55 + dist * 0.14) + Math.sin(t * 5) * 0.12;
+      outerMat.color.set(optimal ? "#4bf2a7" : "#7ce8ff");
+      outerMat.opacity = optimal ? 0.55 + 0.15 * Math.sin(t * 10) : 0.36;
+      beadMat.color.set(optimal ? "#fff3a6" : "#a8f4ff");
+      const widthScale = optimal ? 1.2 : 0.85;
+
+      for (let i = 0; i < SEGMENTS; i++) {
+        evalQuad(from, mid, to, i / SEGMENTS, p0);
+        evalQuad(from, mid, to, (i + 1) / SEGMENTS, p1);
+        diff.subVectors(p1, p0);
+        const len = Math.max(0.01, diff.length());
+        diff.divideScalar(len);
+        q.setFromUnitVectors(up, diff);
+        const pulse = 1 + 0.18 * Math.sin(t * 14 - i * 0.7);
+
+        const o = outerSegs[i];
+        o.position.addVectors(p0, p1).multiplyScalar(0.5);
+        o.quaternion.copy(q);
+        o.scale.set(widthScale * pulse, len * 1.04, widthScale * pulse);
+
+        const c = coreSegs[i];
+        c.position.copy(o.position);
+        c.quaternion.copy(q);
+        c.scale.set(widthScale * 0.9, len * 1.04, widthScale * 0.9);
+      }
+
+      for (let i = 0; i < BEADS; i++) {
+        const u = (t * 1.45 + i / BEADS) % 1;
+        evalQuad(from, mid, to, u, p0);
+        beads[i].position.copy(p0);
+        const s = (0.7 + 0.45 * Math.sin(u * Math.PI)) * (optimal ? 1.15 : 0.85);
+        beads[i].scale.setScalar(s);
+      }
+    },
+    dispose() {
+      segGeo.dispose();
+      coreGeo.dispose();
+      beadGeo.dispose();
+      outerMat.dispose();
+      coreMat.dispose();
+      beadMat.dispose();
+    },
+  };
+}
+
+

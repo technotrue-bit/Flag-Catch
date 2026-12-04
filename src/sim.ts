@@ -2,7 +2,7 @@
  * The match simulation. No Three.js here: plain numbers stepped at a fixed
  * 60 Hz, so a seed replays the same match and the tests can run it headless.
  */
-import { ANIMALS, type AnimalDef, type Style, flies } from "./animals";
+import { ANIMALS, type AnimalDef, type Style, flies, isMedicAnimal } from "./animals";
 import { mulberry32, type RNG } from "./rng";
 import {
   BASE_Z,
@@ -29,6 +29,8 @@ import {
   worldBuildingSpots,
 } from "./terrain";
 import { type WorldDef, worldById } from "./worlds";
+import { type TerrainField, getTerrainField } from "./field";
+import { SpatialGrid } from "./spatial";
 import { PLANS, type TeamBrain, newBrain, pickPlan, switchPlan } from "./plans";
 import { allowedPick, pickLineup } from "./lineup";
 import { type WeatherState, getWeatherForMatch } from "./weather";
@@ -161,17 +163,46 @@ export const tune = {
   trunkCooldown: 4.5,
   trunkRange: 14,
   trunkStun: 1.6,
-  /** Lion Confetti Shotgun & Roar. */
+  /** Lion Confetti Shotgun & Roar (v1.0: 30s cd, 3s enemy stun, 1.5x 2s team+self buff). */
   shotgunCooldown: 0.92,
   shotgunClose: 6,
   shotgunMid: 12,
   shotgunFar: 18,
-  roarCooldown: 7.0,
+  roarCooldown: 30.0,
   roarStunRange: 10,
-  roarStunTime: 1.0,
+  roarStunTime: 3.0,
   roarBuffRange: 14,
   roarBuffTime: 2.0,
   roarBuffMult: 1.5,
+  /** Glide Fish over-water dive boost (2x -> 1x over 7s) & 3 mini-fish escort. */
+  glideDiveDuration: 7.0,
+  escortCount: 3,
+  escortHp: 1,
+  escortDuration: 30.0,
+  escortCooldown: 90.0,
+  escortFireInterval: 5.0,
+  escortRocketDamage: 0.5,
+  escortRange: 34,
+  escortOrbitRadius: 2.6,
+  /** Axolotl exclusive medic kit: Mercy heal beam, 16m healing flag, cluster heal bomb. */
+  healBeamInterval: 1.6,
+  healBeamSweetMin: 4.0,
+  healBeamSweetMax: 8.0,
+  healBeamMax: 10.0,
+  healFlagRadius: 16,
+  healFlagDuration: 10.0,
+  healFlagCooldown: 90.0,
+  healFlagShield: 2.0,
+  healFlagHits: 3,
+  healBombCooldown: 11.0,
+  healBombBlastDamage: 0.5,
+  healPickupCount: 3,
+  healPickupAmount: 1,
+  healPickupLife: 25.0,
+  /** Kill-leader crown KO payoff: 4s speed & faster firing boost (stacks with killHeal). */
+  crownBuffTime: 4.0,
+  crownSpeedBoost: 1.3,
+  crownFireMult: 0.65,
   /** Wolf Confetti SMG burst. */
   smgCooldown: 0.58,
   smgBurstCount: 4,
@@ -325,16 +356,20 @@ export interface Input {
   throwPressed: boolean;
   /** Held: water animals stay under while in water. */
   dive?: boolean;
+  /** Pressed: Axolotl drops a Heal Cluster Bomb (mapped to unused Dive slot Shift/L). */
+  bomb?: boolean;
   /** Pressed: use the held power up. */
   useItem?: boolean;
   /** Pressed: a medic plants a respawn flag. */
   plant?: boolean;
   /** Held: a flyer or SMG user fires. */
   fire?: boolean;
-  /** Pressed: trigger kit special (Mammoth Trunk Cannon, Lion Roar). */
+  /** Pressed: trigger kit special (Trunk Cannon, Lion Roar, Glide Fish Escort, Axolotl Heal Flag). */
   special?: boolean;
   /** Pressed: deploy a Mini Rocket Tower in Conquest Control. */
   tower?: boolean;
+  /** Optional coyote-time grace window (seconds) supplied by the player's responsiveness preset. */
+  coyoteTime?: number;
 }
 
 export const NO_INPUT: Input = {
@@ -343,6 +378,7 @@ export const NO_INPUT: Input = {
   jump: false,
   throwPressed: false,
   dive: false,
+  bomb: false,
   useItem: false,
   plant: false,
   fire: false,
@@ -499,6 +535,17 @@ export interface Player {
   conquestRole: "defender" | "pusher" | "flanker" | "medic";
   /** Conquest respawn target: -1 = Auto Frontline, -2 = Home Base, 0..2 = specific owned control flag index. */
   spawnTarget: number;
+  /** Ledge coyote-time grace remaining (seconds). */
+  coyoteT: number;
+  /** Glide Fish over-water dive boost timer (7s winding down from 2x to 1x). */
+  glideDiveT: number;
+  /** Kill-leader crown KO payoff timer (4s speed + faster firing). */
+  crownBuffT: number;
+  /** Axolotl Mercy-style lock-on heal beam target player id (-1 if none) & heal tick accumulator. */
+  healTarget: number;
+  healTick: number;
+  /** Previous Dive button state for rising-edge Axolotl bomb trigger when held. */
+  diveWasHeld: boolean;
   /** Individual autonomous AI personality, memory, mood, and tactical intent. */
   mind: BotMind;
 }
@@ -558,8 +605,51 @@ export interface Firecracker {
   originX?: number;
   originZ?: number;
   maxRange?: number;
+  /** Axolotl heal cluster bomb (0.5 blast dmg + splits into 3 heal pickups). */
+  healCluster?: boolean;
   /** Visual style hint for special projectiles. */
-  style?: "smg" | "pellet" | "shotgun" | "trunk" | "tower";
+  style?: "smg" | "pellet" | "shotgun" | "trunk" | "tower" | "minirocket" | "healbomb";
+}
+
+/** Orbiting mini fish companion summoned by Glide Fish (1 HP, fires homing 0.5-dmg mini rocket every 5s). */
+export interface MiniFish {
+  id: number;
+  owner: number;
+  team: Team;
+  slot: number;
+  hp: number;
+  life: number;
+  fireCd: number;
+  angle: number;
+  x: number;
+  y: number;
+  z: number;
+}
+
+/** Axolotl special Healing Flag: 16u radius, 1 heart/s to teammates inside, 2s shield then 3 hits to break, lasts 10s. */
+export interface HealFlag {
+  id: number;
+  owner: number;
+  team: Team;
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  life: number;
+  shieldT: number;
+  hitsLeft: number;
+  healTick: number;
+}
+
+/** Gift-box-with-wrench heal pickup dropped by Axolotl's Heal Cluster Bomb (1 heart to teammates or Axolotl). */
+export interface HealPickup {
+  id: number;
+  owner: number;
+  team: Team;
+  x: number;
+  y: number;
+  z: number;
+  life: number;
 }
 
 /** A forward spawn point a medic planted; knocked out teammates can come back here. */
@@ -705,6 +795,15 @@ export type SimEvent =
   | { kind: "crater"; x: number; y: number; z: number; id: number; item: ItemKind | null }
   | { kind: "strike_warn"; x: number; z: number; t: number }
   | { kind: "strike"; x: number; y: number; z: number; craterItem?: ItemKind | null }
+  | { kind: "escortSpawn"; x: number; y: number; z: number; player: number }
+  | { kind: "escortFire"; x: number; y: number; z: number; player: number }
+  | { kind: "escortDown"; x: number; y: number; z: number; owner: number; id: number }
+  | { kind: "healBeam"; x: number; y: number; z: number; player: number; target: number }
+  | { kind: "healFlagPlant"; x: number; y: number; z: number; player: number; team: Team; id: number }
+  | { kind: "healFlagBreak"; x: number; y: number; z: number; id: number }
+  | { kind: "healBombBoom"; x: number; y: number; z: number; player: number }
+  | { kind: "healPickup"; x: number; y: number; z: number; player: number }
+  | { kind: "crownSlay"; x: number; y: number; z: number; player: number; victim: number }
   | { kind: "burn"; x: number; y: number; z: number; player: number }
   | { kind: "overtime" }
   | { kind: "end"; winner: Team | -1 };
@@ -762,6 +861,12 @@ export interface Match {
   mode: Mode;
   map: MapDef;
   world: WorldDef;
+  /** Immutable baked heightfield + bridge overlay + unified swimmable-water grid. */
+  field: TerrainField;
+  /** Zero-allocation flat linked-list spatial grid for fast radius queries. */
+  spatial: SpatialGrid;
+  /** Canonical player id of the local human controlling this client (0 for solo/host). */
+  localPlayerId: number;
   /** Active match weather (30% rain roll, storm, snow, etc.). */
   weather: WeatherState;
   /** Storm Spire's wind, in meters per second. */
@@ -784,6 +889,8 @@ export interface Match {
   /** Hoard & Conquest points with fractions; `scores` shows them rounded down. */
   points: [number, number];
   rng: RNG;
+  /** Original seed used to create this match (for compact deterministic BotMind checkpointing). */
+  seed: number;
   time: number;
   timeLeft: number;
   over: boolean;
@@ -801,6 +908,15 @@ export interface Match {
   /** Conquest Control Mini Rocket Towers. */
   towers: RocketTower[];
   nextTowerId: number;
+  /** Glide Fish orbiting mini-fish escorts. */
+  miniFish: MiniFish[];
+  nextMiniFishId: number;
+  /** Axolotl special 16-unit Healing Flags. */
+  healFlags: HealFlag[];
+  nextHealFlagId: number;
+  /** Axolotl Heal Cluster Bomb gift-box-with-wrench pickups. */
+  healPickups: HealPickup[];
+  nextHealPickupId: number;
   /** Destructible buildings (persists destroyed state until match ends). */
   buildings: Building[];
   /** Conquest Dominance timer state. */
@@ -855,6 +971,8 @@ export interface MatchOptions {
   initialCrownHolder?: number;
   /** Horde mode configuration (1–50 waves, 4–32 defenders, 1–500 enemy cap). */
   horde?: HordeOptions;
+  /** Canonical player id controlled locally (defaults to 0). */
+  localPlayerId?: number;
 }
 
 function waveTargetSize(wave: number, teamSize: number, cap: number): number {
@@ -884,6 +1002,7 @@ export function createMatch(opts: MatchOptions): Match {
   const map = opts.map ?? (mode === "conquest" ? CONQUEST_MAP : mapFor(mode === "horde" ? Math.max(hordeTeamSize, Math.min(32, hordeEnemyCap)) : opts.perTeam));
   setWorld(world);
   setMap(map);
+  const field = getTerrainField(world, map);
   const weather = getWeatherForMatch(world, mulberry32((opts.seed ^ 0x9e3779b9) >>> 0));
   // Playful mode plays for one flag a side; Team Deathmatch and Conquest use none (Conquest uses 3 control flags).
   // Horde mode uses 1 defended flag for Team 0 only.
@@ -940,11 +1059,14 @@ export function createMatch(opts: MatchOptions): Match {
     for (let i = 0; i < count; i++) {
       const seat = opts.seats?.find((s) => s.team === team && s.slot === i && !(team === 0 && i === 0));
       const human = (team === 0 && i === 0) || !!seat;
+      const isMedicSlot = !human && !(mode === "horde" && team === 1) && (mode === "conquest" ? i % 9 === 3 : i % 8 === 3);
       const def = seat
         ? ANIMALS[allowedPick(seat.animal, world.id)] ?? ANIMALS.lion
         : (team === 0 && i === 0) || (mode !== "horde" && team === 1 && i === 0)
           ? ANIMALS[humanAnimal] ?? ANIMALS.lion
-          : ANIMALS[picks[i % picks.length]] ?? ANIMALS.lion;
+          : isMedicSlot && ANIMALS.axolotl
+            ? ANIMALS.axolotl
+            : ANIMALS[picks[i % picks.length]] ?? ANIMALS.lion;
       // In Conquest, spread starting squads across home flag, center base, and opposite flank.
       const b = bases[team];
       const a = i * 2.39996;
@@ -952,7 +1074,7 @@ export function createMatch(opts: MatchOptions): Match {
       const flip = team === 0 ? 1 : -1;
       let x = b.x + Math.cos(a) * r * flip;
       let z = b.z + Math.sin(a) * r * 0.8 * flip;
-      const isMedicBot = i % 9 === 3;
+      const isMedicBot = isMedicAnimal(def.id) && !(mode === "horde" && team === 1);
       const mod10 = i % 10;
       const cRole: Player["conquestRole"] = isMedicBot
         ? "medic"
@@ -997,8 +1119,9 @@ export function createMatch(opts: MatchOptions): Match {
       const heading = mode === "conquest" ? Math.atan2(-x, -z) : Math.atan2(-b.x, -b.z);
       const p = makePlayer(players.length, team, def, !human, x, z, heading);
       p.mind = createBotMind(opts.seed, p.id, def.style);
-      p.role = i % 8 === 3 ? "medic" : def.style === "guardian" ? "defend" : "attack";
-      p.medic = seat ? !!seat.medic : human ? !!opts.humanMedic : mode === "conquest" ? isMedicBot : p.role === "medic";
+      // v1.0 rule: Axolotl is the ONLY medic in the game.
+      p.medic = isMedicAnimal(def.id) && !(mode === "horde" && team === 1);
+      p.role = p.medic ? "medic" : def.style === "guardian" ? "defend" : "attack";
       if (mode === "conquest") {
         p.conquestRole = p.medic ? "medic" : cRole;
         p.lane = (Math.floor(i / 3) % 3) - 1;
@@ -1069,10 +1192,16 @@ export function createMatch(opts: MatchOptions): Match {
       ? opts.initialCrownHolder
       : -1;
 
+  const spatial = new SpatialGrid(field.halfX, field.halfZ, Math.max(64, players.length));
+
   return {
     rng,
+    seed: opts.seed,
     map,
     world,
+    field,
+    spatial,
+    localPlayerId: opts.localPlayerId ?? 0,
     weather,
     wind: [0, 0],
     strikes: [],
@@ -1099,6 +1228,12 @@ export function createMatch(opts: MatchOptions): Match {
     controlFlags,
     towers: [],
     nextTowerId: 0,
+    miniFish: [],
+    nextMiniFishId: 0,
+    healFlags: [],
+    nextHealFlagId: 0,
+    healPickups: [],
+    nextHealPickupId: 0,
     buildings,
     dominance: { team: -1, timer: 0, peakLead: 0 },
     horde,
@@ -1224,6 +1359,12 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     killedBy: -1,
     conquestRole: "pusher",
     spawnTarget: -1,
+    coyoteT: 0,
+    glideDiveT: 0,
+    crownBuffT: 0,
+    healTarget: -1,
+    healTick: 0,
+    diveWasHeld: false,
     mind: createBotMind(1, id, def.style),
   };
 }
@@ -1241,6 +1382,9 @@ export function setAnimal(p: Player, animalId: string): void {
   if (def) {
     p.def = def;
     p.floatLeft = def.floatTime;
+    p.medic = isMedicAnimal(def.id);
+    p.healTarget = -1;
+    p.healTick = 0;
   }
 }
 
@@ -1276,6 +1420,12 @@ export interface MatchState {
     controlFlags?: ControlFlag[];
     towers?: RocketTower[];
     nextTowerId?: number;
+    miniFish?: MiniFish[];
+    nextMiniFishId?: number;
+    healFlags?: HealFlag[];
+    nextHealFlagId?: number;
+    healPickups?: HealPickup[];
+    nextHealPickupId?: number;
     buildings?: Building[];
     dominance?: DominanceState;
     horde?: HordeState | null;
@@ -1313,6 +1463,12 @@ export function liveMatchState(m: Match): MatchState {
     controlFlags,
     towers,
     nextTowerId,
+    miniFish,
+    nextMiniFishId,
+    healFlags,
+    nextHealFlagId,
+    healPickups,
+    nextHealPickupId,
     buildings,
     dominance,
     horde,
@@ -1347,6 +1503,12 @@ export function liveMatchState(m: Match): MatchState {
       controlFlags,
       towers,
       nextTowerId,
+      miniFish,
+      nextMiniFishId,
+      healFlags,
+      nextHealFlagId,
+      healPickups,
+      nextHealPickupId,
       buildings,
       dominance,
       horde,
@@ -1371,6 +1533,8 @@ export function restoreMatch(m: Match, raw: unknown): boolean {
     const fresh = { ...p };
     const saved = s.players![i];
     Object.assign(p, saved, { def: ANIMALS[saved.def] });
+    // v1.0 rule: enforce Axolotl-only medic even when restoring older checkpoints.
+    p.medic = isMedicAnimal(p.def.id);
     if (saved.mind && typeof saved.mind === "object" && typeof saved.mind.seed === "number") {
       p.mind = cloneBotMind(saved.mind);
     } else {
@@ -1382,7 +1546,26 @@ export function restoreMatch(m: Match, raw: unknown): boolean {
       if (Array.isArray(fresh[k]) && !Array.isArray(p[k])) (p as unknown as Record<string, unknown>)[k] = fresh[k];
     }
   });
-  const { brains, weather, craters, nextCraterId, controlFlags, towers, nextTowerId, buildings, dominance, horde, crownHolder, ...rest } = ms;
+  const {
+    brains,
+    weather,
+    craters,
+    nextCraterId,
+    controlFlags,
+    towers,
+    nextTowerId,
+    miniFish,
+    nextMiniFishId,
+    healFlags,
+    nextHealFlagId,
+    healPickups,
+    nextHealPickupId,
+    buildings,
+    dominance,
+    horde,
+    crownHolder,
+    ...rest
+  } = ms;
   Object.assign(m, rest);
   const known = (b: TeamBrain | undefined) => !!b && b.plan in PLANS && Array.isArray(b.history) && Number.isFinite(b.until);
   if (Array.isArray(brains) && brains.length === 2 && known(brains[0]) && known(brains[1])) m.brains = brains;
@@ -1392,6 +1575,12 @@ export function restoreMatch(m: Match, raw: unknown): boolean {
   if (Array.isArray(controlFlags) && controlFlags.length === m.controlFlags.length) m.controlFlags = controlFlags;
   if (Array.isArray(towers)) m.towers = towers;
   if (typeof nextTowerId === "number") m.nextTowerId = nextTowerId;
+  m.miniFish = Array.isArray(miniFish) ? miniFish : [];
+  if (typeof nextMiniFishId === "number") m.nextMiniFishId = nextMiniFishId;
+  m.healFlags = Array.isArray(healFlags) ? healFlags : [];
+  if (typeof nextHealFlagId === "number") m.nextHealFlagId = nextHealFlagId;
+  m.healPickups = Array.isArray(healPickups) ? healPickups : [];
+  if (typeof nextHealPickupId === "number") m.nextHealPickupId = nextHealPickupId;
   if (Array.isArray(buildings) && buildings.length === m.buildings.length) m.buildings = buildings;
   if (dominance) m.dominance = dominance;
   if (horde !== undefined) m.horde = horde;
@@ -1403,47 +1592,14 @@ export function restoreMatch(m: Match, raw: unknown): boolean {
   return true;
 }
 
-// Fast spatial hash for large matches (128v128 Conquest, up to 500-enemy Horde).
-const GRID_CELL = 18;
-let spatialMap: Map<number, Player[]> | null = null;
-
-function gridKey(cx: number, cz: number): number {
-  return ((cx + 512) << 11) | (cz + 512);
-}
-
+// Flat zero-allocation linked-list spatial grid (replaces allocating Map<number, Player[]>).
 function buildSpatialGrid(m: Match): void {
-  if (m.players.length <= 40) {
-    spatialMap = null;
-    return;
-  }
-  const map = new Map<number, Player[]>();
-  for (const p of m.players) {
-    if (p.out > 9000) continue;
-    const key = gridKey(Math.floor(p.x / GRID_CELL), Math.floor(p.z / GRID_CELL));
-    let bucket = map.get(key);
-    if (!bucket) {
-      bucket = [];
-      map.set(key, bucket);
-    }
-    bucket.push(p);
-  }
-  spatialMap = map;
+  m.spatial.rebuild(m.players);
 }
 
 function queryPlayers(m: Match, x: number, z: number, radius: number): Player[] {
-  if (!spatialMap) return m.players;
-  const cx0 = Math.floor((x - radius) / GRID_CELL);
-  const cx1 = Math.floor((x + radius) / GRID_CELL);
-  const cz0 = Math.floor((z - radius) / GRID_CELL);
-  const cz1 = Math.floor((z + radius) / GRID_CELL);
-  const out: Player[] = [];
-  for (let cz = cz0; cz <= cz1; cz++) {
-    for (let cx = cx0; cx <= cx1; cx++) {
-      const bucket = spatialMap.get(gridKey(cx, cz));
-      if (bucket) for (let i = 0; i < bucket.length; i++) out.push(bucket[i]);
-    }
-  }
-  return out;
+  if (!m.spatial.active) return m.players;
+  return m.spatial.query(m.players, x, z, radius);
 }
 
 /**
@@ -1474,6 +1630,9 @@ export function step(m: Match, human: Input, others?: (p: Player) => Input): voi
     movePlayer(m, p, input);
   }
   stepFires(m);
+  stepMiniFish(m);
+  stepHealFlags(m);
+  stepHealPickups(m);
   if (m.world.storm || m.weather.lightning) stepStorm(m);
   stepCraters(m);
   stepStars(m);
@@ -1523,8 +1682,9 @@ export function step(m: Match, human: Input, others?: (p: Player) => Input): voi
   }
 }
 
-function updateMissileLock(m: Match): void {
-  const me = m.players[0];
+export function updateMissileLock(m: Match): void {
+  const lid = m.localPlayerId;
+  const me = m.players[lid];
   if (!me || me.out > 0) {
     m.missileLock = false;
     return;
@@ -1532,7 +1692,7 @@ function updateMissileLock(m: Match): void {
   let closestD = Infinity;
   let lockAngle = 0;
   for (const f of m.fires) {
-    if (f.team === me.team || f.homing !== 0) continue;
+    if (f.team === me.team || f.homing !== lid) continue;
     const dx = f.x - me.x;
     const dz = f.z - me.z;
     const d = Math.hypot(dx, dz);
@@ -1545,9 +1705,15 @@ function updateMissileLock(m: Match): void {
   if (m.missileLock) m.missileLockAngle = lockAngle;
 }
 
-function speedFor(p: Player): number {
+function speedFor(m: Match, p: Player): number {
   const hop = p.medium === "land" && p.hopBoostT > 0 ? (p.hopChain >= 2 ? tune.hopBoost2 : tune.hopBoost1) : 1;
-  const boost = (p.turboT > 0 ? tune.turboBoost : 1) * (p.starT > 0 ? tune.starBoost : 1) * hop;
+  // Glide Fish over-water Dive boost: starts at 2.0x and winds down smoothly (2.0x, 1.9x, 1.8x...) to 1.0x over 7s.
+  const glideDive =
+    p.def.special === "glidedive" && p.glideDiveT > 0 && m.field.isWater(p.x, p.z) && !m.field.lava
+      ? 1 + p.glideDiveT / tune.glideDiveDuration
+      : 1;
+  const crown = p.crownBuffT > 0 ? tune.crownSpeedBoost : 1;
+  const boost = (p.turboT > 0 ? tune.turboBoost : 1) * (p.starT > 0 ? tune.starBoost : 1) * hop * glideDive * crown;
   if (p.medium === "air" || flies(p.def)) return p.def.airSpeed * boost;
   if (p.medium === "water") return p.def.waterSpeed * (p.diving ? tune.diveSpeed : 1) * boost;
   return p.def.landSpeed * boost;
@@ -1557,7 +1723,7 @@ export function predict(m: Match, p: Player, input: Input): boolean {
   if (p.out > 0) return false;
   const kept = m.events.length;
   const fires = m.fires.length;
-  movePlayer(m, p, { ...input, throwPressed: false, useItem: false, plant: false, fire: false, special: false, tower: false }, false);
+  movePlayer(m, p, { ...input, throwPressed: false, useItem: false, plant: false, fire: false, special: false, tower: false, bomb: false }, false);
   let jumped = false;
   for (let i = kept; i < m.events.length; i++) if (m.events[i].kind === "jump") jumped = true;
   m.events.length = kept;
@@ -1567,6 +1733,8 @@ export function predict(m: Match, p: Player, input: Input): boolean {
 
 function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   if (p.out > 0) {
+    p.healTarget = -1;
+    p.healTick = 0;
     if (p.out > 9000) return; // Parked Horde wave enemy
     // In Conquest, pause bleed-out while a friendly medic is actively repairing the broken-down ride.
     if (!(p.downed && p.reviver >= 0)) p.out -= STEP;
@@ -1593,6 +1761,8 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   p.celebrateT = Math.max(0, p.celebrateT - STEP);
   p.towerCd = Math.max(0, p.towerCd - STEP);
   p.hopBoostT = Math.max(0, p.hopBoostT - STEP);
+  p.glideDiveT = Math.max(0, p.glideDiveT - STEP);
+  p.crownBuffT = Math.max(0, p.crownBuffT - STEP);
   if (p.hopWindowT > 0) {
     p.hopWindowT = Math.max(0, p.hopWindowT - STEP);
     if (p.hopWindowT <= 0 && p.onSurface) p.hopChain = 0;
@@ -1619,7 +1789,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   const facing = mag > 0.05 ? Math.cos(wrapAngle(Math.atan2(input.dirX, input.dirZ) - p.heading)) : 0;
   const push = mag * Math.max(0.35, facing);
   const boost = p.cpu ? Math.max(1, (p.skill ?? m.skill[p.team]).pace) : 1;
-  const target = speedFor(p) * boost * (flies(p.def) ? tune.flyMinSpeed + (1 - tune.flyMinSpeed) * push : push);
+  const target = speedFor(m, p) * boost * (flies(p.def) ? tune.flyMinSpeed + (1 - tune.flyMinSpeed) * push : push);
 
   // v0.5 Full stop: crisp quick stop on land, preserving Frost Floe ice slide, flyers' air cruise, and smooth water glide.
   const onIce = m.world.ice && p.medium === "land" && p.onSurface;
@@ -1676,18 +1846,41 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   p.z = nz;
 
   const jumpDown = !stunned && input.jump;
+  const jumpEdge = jumpDown && !p.jumpWasHeld;
+  const diveDown = !stunned && !!input.dive;
+  const bombEdge = !stunned && (!!input.bomb || (diveDown && !p.diveWasHeld));
   const flyer = flies(p.def);
   if (flyer) {
     fly(m, p);
-    if (act && jumpDown && !p.jumpWasHeld) dropBomb(m, p);
+    if (act) {
+      if (p.def.special === "glidedive") {
+        // Glide Fish: over water only, Jump becomes Dive (2x speed boost winding down over 7s).
+        if (jumpEdge && m.field.isWater(p.x, p.z) && !m.field.lava) {
+          p.glideDiveT = tune.glideDiveDuration;
+          m.events.push({ kind: "dive", x: p.x, z: p.z, player: p.id });
+        }
+      } else if (p.def.special === "healbeam") {
+        // Axolotl: Jump triggers/switches Mercy-style lock-on heal beam; Dive slot drops Heal Cluster Bomb.
+        stepHealBeam(m, p, jumpDown, jumpEdge);
+        if (bombEdge) dropHealClusterBomb(m, p);
+      } else if (jumpEdge) {
+        // Other flyers (Eagle, Bat) keep their bombs unchanged.
+        dropBomb(m, p);
+      }
+    }
     p.jumpWasHeld = jumpDown;
+    p.diveWasHeld = diveDown;
     if (act) stepGun(m, p, !stunned && (!!input.fire || input.throwPressed));
-  } else landJump(m, p, jumpDown);
-  const surf = surfaceHeight(p.x, p.z);
-  const water = isWater(p.x, p.z);
+  } else {
+    landJump(m, p, jumpDown, input.coyoteTime ?? 0);
+    p.diveWasHeld = diveDown;
+  }
+  const gh = m.field.heightAt(p.x, p.z);
+  const surf = gh > 0 ? gh : 0;
+  const water = gh <= 0;
   if (!flyer) settle(m, p, surf, water);
   p.medium = !p.onSurface && p.y - surf > 1.2 ? "air" : water ? "water" : "land";
-  const lava = p.medium === "water" && p.onSurface && isLava(p.x, p.z);
+  const lava = p.medium === "water" && p.onSurface && m.field.lava && water;
   if (!act) {
     stepDive(m, p, !stunned && !!input.dive && water && !lava && p.onSurface);
     return;
@@ -1706,24 +1899,29 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     else if (p.def.weapon === "smg") startSmgBurst(m, p);
     else throwFire(m, p);
   }
-  // Character special ability (Mammoth Trunk Cannon / Lion Roar)
+  // Character special ability (Trunk Cannon / Lion Roar / Glide Fish Escort / Axolotl Healing Flag)
   if (!stunned && !p.diving && input.special && p.specialCd <= 0) {
     if (p.def.ability === "trunk") doMammothTrunk(m, p);
     else if (p.def.ability === "roar") doLionRoar(m, p);
+    else if (p.def.ability === "escort") doGlideEscort(m, p);
+    else if (p.def.ability === "healflag") doHealFlag(m, p);
   }
   if (!stunned && input.useItem && p.item) useItem(m, p);
   if (!stunned && input.plant && p.medic) plantRespawn(m, p);
   if (!stunned && input.tower && m.mode === "conquest") deployTower(m, p);
 }
 
-/** Jump, hold to float, and chain timed hop-taps for water animals on land. */
-function landJump(m: Match, p: Player, jumpDown: boolean): void {
-  if (jumpDown && !p.jumpWasHeld && p.onSurface) {
+/** Jump, hold to float, ledge coyote grace, and chain timed hop-taps for water animals on land. */
+function landJump(m: Match, p: Player, jumpDown: boolean, coyoteMax = 0): void {
+  if (p.onSurface) p.coyoteT = coyoteMax;
+  else p.coyoteT = Math.max(0, p.coyoteT - STEP);
+  if (jumpDown && !p.jumpWasHeld && (p.onSurface || p.coyoteT > 0)) {
+    p.coyoteT = 0;
     if (p.diving) {
       p.diving = false;
-      p.y = surfaceHeight(p.x, p.z);
+      p.y = m.field.surfaceAt(p.x, p.z);
     }
-    if (p.def.cls === "water" && !isWater(p.x, p.z) && p.hopWindowT > 0) {
+    if (p.def.cls === "water" && !m.field.isWater(p.x, p.z) && p.hopWindowT > 0) {
       p.hopChain = Math.min(2, p.hopChain + 1);
       p.hopBoostT = p.hopChain >= 2 ? 1.25 : 0.9;
       p.hopWindowT = 0;
@@ -1764,8 +1962,10 @@ function settle(m: Match, p: Player, surf: number, water: boolean): void {
 }
 
 function fly(m: Match, p: Player): void {
-  const surf = surfaceHeight(p.x, p.z);
-  const gap = surf + tune.flyHeight - p.y;
+  const surf = m.field.surfaceAt(p.x, p.z);
+  const skimming = p.def.special === "glidedive" && p.glideDiveT > 0 && m.field.isWater(p.x, p.z) && !m.field.lava;
+  const cruise = skimming ? 0.85 : tune.flyHeight;
+  const gap = surf + cruise - p.y;
   if (gap < -0.5 && p.vy > -6) p.vy = Math.max(-6, p.vy - tune.gravity * 0.5 * STEP);
   else p.vy += (clamp(gap * 6, -6, 9) - p.vy) * Math.min(1, 12 * STEP);
   p.y += p.vy * STEP;
@@ -1828,6 +2028,11 @@ function countStreak(m: Match, p: Player, owner: Player | undefined): void {
     m.events.push({ kind: "streak", x: p.x, y: p.y + 1.2, z: p.z, player: owner.id, n: owner.streak, multi: owner.multi, bonus });
   }
   if (shutdown) m.events.push({ kind: "shutdown", x: p.x, y: p.y + 0.9, z: p.z, player: p.id, by: owner.id, n: ended });
+  // Kill-leader crown payoff: knocking out the crown wearer grants 4s speed + faster firing (stacks with killHeal).
+  if (m.crownHolder === p.id) {
+    owner.crownBuffT = tune.crownBuffTime;
+    m.events.push({ kind: "crownSlay", x: p.x, y: p.y + 1.2, z: p.z, player: owner.id, victim: p.id });
+  }
   updateCrownHolder(m);
 }
 
@@ -1871,6 +2076,294 @@ function dropBomb(m: Match, p: Player): void {
   m.events.push({ kind: "throw", x: bomb.x, y: bomb.y, z: bomb.z, player: p.id });
 }
 
+/** Axolotl Heal Cluster Bomb: 11s cooldown, falls and deals 0.5 heart blast to enemies + splits into 3 heal pickups. */
+function dropHealClusterBomb(m: Match, p: Player): void {
+  if (p.bombCd > 0) return;
+  p.bombCd = tune.healBombCooldown;
+  const bomb: Firecracker = {
+    id: m.nextFireId++,
+    owner: p.id,
+    team: p.team,
+    x: p.x,
+    y: p.y - 0.4,
+    z: p.z,
+    vx: Math.sin(p.heading) * p.speed * 0.65,
+    vy: -3,
+    vz: Math.cos(p.heading) * p.speed * 0.65,
+    skidding: false,
+    life: 5,
+    bomb: true,
+    healCluster: true,
+    style: "healbomb",
+  };
+  m.fires.push(bomb);
+  m.events.push({ kind: "throw", x: bomb.x, y: bomb.y, z: bomb.z, player: p.id });
+}
+
+/** Axolotl Mercy-style lock-on heal beam: 1 heart / 1.6s, best at 4-8u, hard cutoff 10u, teammates only. */
+function stepHealBeam(m: Match, p: Player, held: boolean, pressed: boolean): void {
+  const validTarget = (t: Player | undefined): t is Player =>
+    !!t && t.team === p.team && t.id !== p.id && t.out <= 0 && Math.hypot(t.x - p.x, t.z - p.z) <= tune.healBeamMax;
+
+  let cur = p.healTarget >= 0 ? m.players[p.healTarget] : undefined;
+  if (!validTarget(cur)) {
+    p.healTarget = -1;
+    p.healTick = 0;
+    cur = undefined;
+  }
+
+  // Gather eligible teammates within hard cutoff (10u), sorted by need (injured first) and proximity to 4-8u sweet spot.
+  const pickNext = (excludeId: number): Player | undefined => {
+    const cands: Array<{ t: Player; score: number }> = [];
+    m.spatial.forEachNear(m.players, p.x, p.z, tune.healBeamMax + 1, (o) => {
+      if (o.team !== p.team || o.id === p.id || o.id === excludeId || o.out > 0) return;
+      const d = Math.hypot(o.x - p.x, o.z - p.z);
+      if (d > tune.healBeamMax) return;
+      const inSweet = d >= tune.healBeamSweetMin && d <= tune.healBeamSweetMax;
+      const hurt = Math.max(0, o.maxHp - o.hp);
+      const score = hurt * 25 + (inSweet ? 8 : 0) - d * 0.5;
+      cands.push({ t: o, score });
+    });
+    cands.sort((a, b) => b.score - a.score);
+    return cands[0]?.t;
+  };
+
+  if (pressed) {
+    // Pressing Jump locks onto the best teammate, or switches to another teammate if already locked.
+    const next = pickNext(cur ? cur.id : -1) ?? (cur ?? pickNext(-1));
+    if (next) {
+      if (next.id !== p.healTarget) p.healTick = 0;
+      p.healTarget = next.id;
+      cur = next;
+    } else {
+      p.healTarget = -1;
+      p.healTick = 0;
+      cur = undefined;
+    }
+  } else if (held && !cur) {
+    const next = pickNext(-1);
+    if (next) {
+      p.healTarget = next.id;
+      p.healTick = 0;
+      cur = next;
+    }
+  }
+
+  if (!cur) return;
+  const dist = Math.hypot(cur.x - p.x, cur.z - p.z);
+  if (dist > tune.healBeamMax) {
+    p.healTarget = -1;
+    p.healTick = 0;
+    return;
+  }
+  if (cur.hp < cur.maxHp) {
+    // Full 1 heart / 1.6s rate inside the 4-8u optimal band; slightly gentler (0.85x) outside 4-8u up to 10u.
+    const rate = dist >= tune.healBeamSweetMin && dist <= tune.healBeamSweetMax ? 1 : 0.85;
+    p.healTick += STEP * rate;
+    if (p.healTick >= tune.healBeamInterval) {
+      p.healTick -= tune.healBeamInterval;
+      cur.hp = Math.min(cur.maxHp, Math.round((cur.hp + 1) * 2) / 2);
+      p.score += 2;
+      m.events.push({ kind: "healBeam", x: cur.x, y: cur.y + 1.0, z: cur.z, player: p.id, target: cur.id });
+    }
+  } else {
+    p.healTick = 0;
+  }
+}
+
+/** Axolotl Special: plant a Healing Flag (16u radius, 1 heart/s to teammates, 2s invuln then 3 hits, lasts 10s, 90s cd). */
+function doHealFlag(m: Match, p: Player): void {
+  p.specialCd = tune.healFlagCooldown;
+  // Replace any existing healing flag from this same Axolotl.
+  for (let i = m.healFlags.length - 1; i >= 0; i--) {
+    if (m.healFlags[i].owner === p.id) m.healFlags.splice(i, 1);
+  }
+  const fy = m.field.surfaceAt(p.x, p.z);
+  const hf: HealFlag = {
+    id: m.nextHealFlagId++,
+    owner: p.id,
+    team: p.team,
+    x: p.x,
+    y: fy,
+    z: p.z,
+    radius: tune.healFlagRadius,
+    life: tune.healFlagDuration,
+    shieldT: tune.healFlagShield,
+    hitsLeft: tune.healFlagHits,
+    healTick: 0,
+  };
+  m.healFlags.push(hf);
+  p.score += 3;
+  m.events.push({ kind: "healFlagPlant", x: hf.x, y: hf.y, z: hf.z, player: p.id, team: p.team, id: hf.id });
+}
+
+/** Glide Fish Special: summon 3 orbiting 1-HP mini fish (30s duration, 90s cd, 0.5-dmg homing mini rocket every 5s). */
+function doGlideEscort(m: Match, p: Player): void {
+  p.specialCd = tune.escortCooldown;
+  // Replace any existing escort owned by this Glide Fish.
+  for (let i = m.miniFish.length - 1; i >= 0; i--) {
+    if (m.miniFish[i].owner === p.id) m.miniFish.splice(i, 1);
+  }
+  for (let slot = 0; slot < tune.escortCount; slot++) {
+    const angle = (slot / tune.escortCount) * Math.PI * 2;
+    const x = p.x + Math.cos(angle) * tune.escortOrbitRadius;
+    const z = p.z + Math.sin(angle) * tune.escortOrbitRadius;
+    m.miniFish.push({
+      id: m.nextMiniFishId++,
+      owner: p.id,
+      team: p.team,
+      slot,
+      hp: tune.escortHp,
+      life: tune.escortDuration,
+      // Prompt opening volley staggered cleanly, then strictly every 5s.
+      fireCd: 1.0 + slot * 0.4,
+      angle,
+      x,
+      y: p.y + 0.15,
+      z,
+    });
+  }
+  m.events.push({ kind: "escortSpawn", x: p.x, y: p.y + 0.5, z: p.z, player: p.id });
+}
+
+/** Update orbiting Glide Fish escorts: circle tightly around owner, fire 1 homing 0.5-dmg mini rocket every 5s. */
+function stepMiniFish(m: Match): void {
+  for (let i = m.miniFish.length - 1; i >= 0; i--) {
+    const mf = m.miniFish[i];
+    const owner = m.players[mf.owner];
+    mf.life -= STEP;
+    if (!owner || owner.out > 0 || mf.life <= 0 || mf.hp <= 0) {
+      m.miniFish.splice(i, 1);
+      continue;
+    }
+    mf.angle = (mf.angle + 2.4 * STEP) % (Math.PI * 2);
+    const r = tune.escortOrbitRadius;
+    mf.x = owner.x + Math.cos(mf.angle) * r;
+    mf.z = owner.z + Math.sin(mf.angle) * r;
+    mf.y = owner.y + 0.15 + Math.sin(m.time * 4.5 + mf.slot * 2.1) * 0.22;
+    mf.fireCd -= STEP;
+    if (mf.fireCd <= 0) {
+      const target = missileTarget(m, mf.team, mf.x, mf.z, owner.heading, [], tune.escortRange);
+      if (target) {
+        mf.fireCd = tune.escortFireInterval;
+        const a = Math.atan2(target.x - mf.x, target.z - mf.z);
+        const sp = tune.missileSpeed * 0.95;
+        m.fires.push({
+          id: m.nextFireId++,
+          owner: mf.owner,
+          team: mf.team,
+          x: mf.x,
+          y: mf.y,
+          z: mf.z,
+          vx: Math.sin(a) * sp,
+          vy: 0,
+          vz: Math.cos(a) * sp,
+          skidding: false,
+          life: 3.2,
+          bomb: false,
+          homing: target.id,
+          damage: tune.escortRocketDamage,
+          originX: mf.x,
+          originZ: mf.z,
+          maxRange: tune.escortRange,
+          style: "minirocket",
+        });
+        m.events.push({ kind: "escortFire", x: mf.x, y: mf.y, z: mf.z, player: mf.owner });
+      } else {
+        mf.fireCd = 0.25;
+      }
+    }
+  }
+}
+
+/** Enemy attack hits an orbiting mini fish: 1 HP each, falling away one by one. */
+function hitMiniFish(m: Match, x: number, y: number, z: number, attackerTeam: Team, radius: number, dmg = 1): boolean {
+  for (let i = m.miniFish.length - 1; i >= 0; i--) {
+    const mf = m.miniFish[i];
+    if (mf.team === attackerTeam) continue;
+    const dx = mf.x - x;
+    const dz = mf.z - z;
+    const dy = mf.y - y;
+    if (dx * dx + dz * dz + dy * dy <= radius * radius) {
+      mf.hp -= dmg;
+      if (mf.hp <= 0) {
+        m.miniFish.splice(i, 1);
+        m.events.push({ kind: "escortDown", x: mf.x, y: mf.y, z: mf.z, owner: mf.owner, id: mf.id });
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Step Axolotl Healing Flags: 16u radius, 1 heart/s to teammates inside, 2s invulnerability, 10s duration. */
+function stepHealFlags(m: Match): void {
+  for (let i = m.healFlags.length - 1; i >= 0; i--) {
+    const hf = m.healFlags[i];
+    hf.life -= STEP;
+    hf.shieldT = Math.max(0, hf.shieldT - STEP);
+    if (hf.life <= 0 || hf.hitsLeft <= 0) {
+      m.healFlags.splice(i, 1);
+      m.events.push({ kind: "healFlagBreak", x: hf.x, y: hf.y, z: hf.z, id: hf.id });
+      continue;
+    }
+    hf.healTick += STEP;
+    if (hf.healTick >= 1.0) {
+      hf.healTick -= 1.0;
+      const nearby = queryPlayers(m, hf.x, hf.z, hf.radius + 1);
+      for (const o of nearby) {
+        if (o.team !== hf.team || o.out > 0 || o.hp >= o.maxHp) continue;
+        if (Math.hypot(o.x - hf.x, o.z - hf.z) <= hf.radius) {
+          o.hp = Math.min(o.maxHp, Math.round((o.hp + 1) * 2) / 2);
+        }
+      }
+    }
+  }
+}
+
+/** Enemy hit on a Healing Flag: ignored during 2s invulnerability, then breaks after 3 hits. */
+function hitHealFlag(m: Match, x: number, z: number, attackerTeam: Team, radius: number): boolean {
+  for (let i = m.healFlags.length - 1; i >= 0; i--) {
+    const hf = m.healFlags[i];
+    if (hf.team === attackerTeam) continue;
+    const dx = hf.x - x;
+    const dz = hf.z - z;
+    if (dx * dx + dz * dz <= (radius + 1.4) ** 2) {
+      if (hf.shieldT <= 0) {
+        hf.hitsLeft -= 1;
+        if (hf.hitsLeft <= 0) {
+          m.healFlags.splice(i, 1);
+          m.events.push({ kind: "healFlagBreak", x: hf.x, y: hf.y, z: hf.z, id: hf.id });
+        }
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Gift-box-with-wrench heal pickups: heal 1 heart for any damaged teammate OR the Axolotl itself. */
+function stepHealPickups(m: Match): void {
+  for (let i = m.healPickups.length - 1; i >= 0; i--) {
+    const pk = m.healPickups[i];
+    pk.life -= STEP;
+    if (pk.life <= 0) {
+      m.healPickups.splice(i, 1);
+      continue;
+    }
+    const nearby = queryPlayers(m, pk.x, pk.z, 3.2);
+    for (const o of nearby) {
+      if (o.team !== pk.team || o.out > 0 || o.hp >= o.maxHp) continue;
+      if (Math.hypot(o.x - pk.x, o.z - pk.z) <= 2.4 && Math.abs(o.y - pk.y) <= 4.5) {
+        o.hp = Math.min(o.maxHp, Math.round((o.hp + tune.healPickupAmount) * 2) / 2);
+        m.healPickups.splice(i, 1);
+        m.events.push({ kind: "healPickup", x: pk.x, y: pk.y + 0.5, z: pk.z, player: o.id });
+        break;
+      }
+    }
+  }
+}
+
 /**
  * The confetti gun fires while the trigger is held, tune.confettiRate shots
  * a second with a little spread. Holding it heats the gun; after
@@ -1892,7 +2385,8 @@ function stepGun(m: Match, p: Player, trigger: boolean): void {
     p.heat = Math.max(0, p.heat - STEP / tune.gunCool);
     return;
   }
-  p.heat += STEP / tune.gunHeat;
+  const fireMult = p.crownBuffT > 0 ? tune.crownFireMult : 1;
+  p.heat += (STEP / tune.gunHeat) * fireMult;
   if (p.heat >= 1) {
     p.heat = 1;
     p.overheat = tune.gunCool;
@@ -1900,7 +2394,7 @@ function stepGun(m: Match, p: Player, trigger: boolean): void {
     return;
   }
   if (p.gunCd > 0) return;
-  p.gunCd = 1 / tune.confettiRate;
+  p.gunCd = (1 / tune.confettiRate) * fireMult;
   const speed = tune.confettiSpeed + Math.max(0, p.speed);
   const x0 = p.x + Math.sin(p.heading) * 1.2;
   const y0 = p.y + 0.3;
@@ -1950,25 +2444,25 @@ function gunTarget(m: Match, p: Player, speed: number): [number, number, number,
   const reach = speed * tune.confettiLife;
   let best: [number, number, number, number] | null = null;
   let bestScore = Infinity;
-  for (const o of m.players) {
+  m.spatial.forEachNear(m.players, p.x, p.z, reach + 2, (o) => {
     // Skip anyone the confetti would only bounce off.
-    if (o.team === p.team || o.out > 0 || o.diving || o.stun > 0 || protectedFrom(o)) continue;
+    if (o.team === p.team || o.out > 0 || o.diving || o.stun > 0 || protectedFrom(o)) return;
     const ox = o.x - p.x;
     const oz = o.z - p.z;
     const od = Math.hypot(ox, oz);
-    if (od > reach || od < 0.5 || o.y > p.y + 2 || o.y < p.y - 4) continue;
+    if (od > reach || od < 0.5 || o.y > p.y + 2 || o.y < p.y - 4) return;
     const off = Math.abs(wrapAngle(Math.atan2(ox, oz) - p.heading));
-    if (off > tune.gunLockCone) continue;
+    if (off > tune.gunLockCone) return;
     const score = off + od / reach;
-    if (score >= bestScore) continue;
+    if (score >= bestScore) return;
     bestScore = score;
     const t = od / speed;
     const px = o.x + (o.sx + o.kx) * t;
     const pz = o.z + (o.sz + o.kz) * t;
     // A flyer rides the ground's ups and downs, so aim between where it is and where it's heading.
-    const py = flies(o.def) ? (o.y + surfaceHeight(px, pz) + tune.flyHeight) / 2 : o.y;
+    const py = flies(o.def) ? (o.y + m.field.surfaceAt(px, pz) + tune.flyHeight) / 2 : o.y;
     best = [px, py + 0.9, pz, o.id];
-  }
+  });
   return best;
 }
 
@@ -1982,7 +2476,7 @@ function burn(m: Match, p: Player): void {
       const a = (k / 16) * Math.PI * 2;
       const dx = Math.cos(a) * r;
       const dz = Math.sin(a) * r;
-      if (!isWater(p.x + dx, p.z + dz) && r < bestD) {
+      if (!m.field.isWater(p.x + dx, p.z + dz) && r < bestD) {
         bestD = r;
         best = [dx, dz];
       }
@@ -2015,15 +2509,40 @@ function stepStorm(m: Match): void {
   m.nextStrike -= STEP;
   if (m.nextStrike <= 0) {
     m.nextStrike = m.world.storm ? 6 + m.rng() * 3 : 9 + m.rng() * 5;
-    const team = m.strikeTeam;
-    m.strikeTeam = team === 0 ? 1 : 0;
-    const pool = m.players.filter((p) => p.team === team && p.out <= 0);
-    if (pool.length > 0) {
-      const o = pool[Math.floor(m.rng() * pool.length)];
-      const ang = m.rng() * Math.PI * 2;
-      const off = 1 + m.rng() * 4;
-      const sx = clamp(o.x + Math.cos(ang) * off, 4 - WORLD_HALF_X, WORLD_HALF_X - 4);
-      const sz = clamp(o.z + Math.sin(ang) * off, 4 - WORLD_HALF_Z, WORLD_HALF_Z - 4);
+    if (m.world.storm) {
+      // Storm Spire keeps its signature alternating team-nearby strikes untouched.
+      const team = m.strikeTeam;
+      m.strikeTeam = team === 0 ? 1 : 0;
+      const pool = m.players.filter((p) => p.team === team && p.out <= 0);
+      if (pool.length > 0) {
+        const o = pool[Math.floor(m.rng() * pool.length)];
+        const ang = m.rng() * Math.PI * 2;
+        const off = 1 + m.rng() * 4;
+        const sx = clamp(o.x + Math.cos(ang) * off, 4 - WORLD_HALF_X, WORLD_HALF_X - 4);
+        const sz = clamp(o.z + Math.sin(ang) * off, 4 - WORLD_HALF_Z, WORLD_HALF_Z - 4);
+        const s: Strike = { x: sx, z: sz, t: tune.strikeWarn };
+        m.strikes.push(s);
+        m.events.push({ kind: "strike_warn", x: s.x, z: s.z, t: s.t });
+      }
+    } else {
+      // Rainy-round lightning (non-Storm-Spire): hits chosen dry ground and does NOT lock onto players.
+      let sx = 0;
+      let sz = 0;
+      let found = false;
+      for (let tries = 0; tries < 20; tries++) {
+        const tx = (m.rng() * 2 - 1) * (WORLD_HALF_X - 8);
+        const tz = (m.rng() * 2 - 1) * (WORLD_HALF_Z - 8);
+        if (!m.field.isWater(tx, tz)) {
+          sx = tx;
+          sz = tz;
+          found = true;
+          break;
+        }
+      }
+      if (!found) {
+        sx = (m.rng() * 2 - 1) * (WORLD_HALF_X - 10);
+        sz = (m.rng() * 2 - 1) * (WORLD_HALF_Z - 10);
+      }
       const s: Strike = { x: sx, z: sz, t: tune.strikeWarn };
       m.strikes.push(s);
       m.events.push({ kind: "strike_warn", x: s.x, z: s.z, t: s.t });
@@ -2094,13 +2613,14 @@ function stepDive(m: Match, p: Player, want: boolean): void {
 }
 
 function throwFire(m: Match, p: Player): void {
-  p.throwCd = tune.throwCooldown * p.def.shotCooldown;
+  const mult = p.crownBuffT > 0 ? tune.crownFireMult : 1;
+  p.throwCd = tune.throwCooldown * p.def.shotCooldown * mult;
   launch(m, p, 0);
 }
 
 /** Mammoth Forward Bash: full tank melee lunge dealing 2 hearts (3-second recharge, no dynamite). */
 function doMammothBash(m: Match, p: Player): void {
-  p.throwCd = tune.bashCooldown;
+  p.throwCd = tune.bashCooldown * (p.crownBuffT > 0 ? tune.crownFireMult : 1);
   p.bashT = 0.35;
   const fx = Math.sin(p.heading);
   const fz = Math.cos(p.heading);
@@ -2121,6 +2641,8 @@ function doMammothBash(m: Match, p: Player): void {
     if (dot < 0.15) continue;
     pop(m, o, p.id, fx, fz, 2, tune.bashDamage);
   }
+  hitMiniFish(m, bx, p.y + 1.2, bz, p.team, tune.bashRange, tune.bashDamage);
+  hitHealFlag(m, bx, bz, p.team, tune.bashRange);
   damageBuildingsAt(m, bx, bz, tune.bashRange + 1, 2);
   damageTowersAt(m, bx, bz, tune.bashRange, p.team, 2);
 }
@@ -2153,7 +2675,7 @@ function doMammothTrunk(m: Match, p: Player): void {
  * 1 heart mid (6-13m), and 0.5 heart far (13-21m).
  */
 function doLionShotgun(m: Match, p: Player): void {
-  p.throwCd = tune.shotgunCooldown;
+  p.throwCd = tune.shotgunCooldown * (p.crownBuffT > 0 ? tune.crownFireMult : 1);
   const fx = Math.sin(p.heading);
   const fz = Math.cos(p.heading);
   m.events.push({ kind: "shotgun", x: p.x + fx * 1.4, y: p.y + 1.0, z: p.z + fz * 1.4, player: p.id, heading: p.heading });
@@ -2192,11 +2714,13 @@ function doLionShotgun(m: Match, p: Player): void {
     const kb = dmg >= 1.5 ? 1.15 : dmg >= 1.0 ? 0.75 : 0.35;
     pop(m, o, p.id, dx || fx, dz || fz, kb, dmg);
   }
+  hitMiniFish(m, p.x + fx * 6, p.y + 1.5, p.z + fz * 6, p.team, 7, 1);
+  hitHealFlag(m, p.x + fx * 8, p.z + fz * 8, p.team, 9);
   damageBuildingsAt(m, p.x + fx * 8, p.z + fz * 8, 9, 1);
   damageTowersAt(m, p.x + fx * 8, p.z + fz * 8, 9, p.team, 1);
 }
 
-/** Lion Roar: stuns nearby enemies for 1 second and buffs teammates (and Lion) with 1.5x damage for 2 seconds. */
+/** Lion Roar (v1.0): 30s cd, stuns nearby enemies for 3s, buffs teammates + Lion with 1.5x attack for 2s; never stuns teammates. */
 function doLionRoar(m: Match, p: Player): void {
   p.specialCd = tune.roarCooldown;
   p.buffT = Math.max(p.buffT, tune.roarBuffTime);
@@ -2216,9 +2740,10 @@ function doLionRoar(m: Match, p: Player): void {
 
 /** Wolf Confetti SMG: fires rapid 4-round confetti bursts. */
 function startSmgBurst(m: Match, p: Player): void {
-  p.throwCd = tune.smgCooldown;
+  const mult = p.crownBuffT > 0 ? tune.crownFireMult : 1;
+  p.throwCd = tune.smgCooldown * mult;
   p.smgBurst = tune.smgBurstCount - 1;
-  p.smgTick = tune.smgBurstInterval;
+  p.smgTick = tune.smgBurstInterval * mult;
   fireSmgRound(m, p, 0);
 }
 
@@ -2230,7 +2755,7 @@ function stepSmgBurst(m: Match, p: Player): void {
   p.smgTick -= STEP;
   if (p.smgTick <= 0 && p.smgBurst > 0) {
     p.smgBurst--;
-    p.smgTick = tune.smgBurstInterval;
+    p.smgTick = tune.smgBurstInterval * (p.crownBuffT > 0 ? tune.crownFireMult : 1);
     fireSmgRound(m, p, (m.rng() - 0.5) * 0.12);
   }
 }
@@ -2317,7 +2842,13 @@ function stepFires(m: Match): void {
     if (missile) {
       steerMissile(m, f);
       f.vy = 0;
-      f.y = surf + 1;
+      if (f.style === "minirocket") {
+        const mt = f.homing !== undefined && f.homing >= 0 ? m.players[f.homing] : undefined;
+        const targetY = mt && mt.out <= 0 ? Math.max(surf + 0.7, mt.y + 0.7) : surf + 1;
+        f.y += (targetY - f.y) * Math.min(1, 10 * STEP);
+      } else {
+        f.y = surf + 1;
+      }
     } else if (!f.skidding && f.y <= surf + 0.3) {
       f.skidding = true;
       f.vy = 0;
@@ -2328,8 +2859,13 @@ function stepFires(m: Match): void {
       f.vx *= k;
       f.vz *= k;
     }
-    // Check building & rocket tower impact first
-    if (hitBuilding(m, f.x, f.z, f.y, missile ? 2 : 1) || hitTower(m, f.x, f.z, f.team, 1)) {
+    // Check building, rocket tower, healing flag, & orbiting mini-fish impact first
+    if (
+      hitBuilding(m, f.x, f.z, f.y, missile ? 2 : 1) ||
+      hitTower(m, f.x, f.z, f.team, 1) ||
+      hitHealFlag(m, f.x, f.z, f.team, tune.hitRadius) ||
+      hitMiniFish(m, f.x, f.y, f.z, f.team, tune.hitRadius + 0.6, f.damage ?? 1)
+    ) {
       m.events.push({ kind: "fizzle", x: f.x, y: f.y, z: f.z });
       continue;
     }
@@ -2398,6 +2934,39 @@ function missileTarget(m: Match, team: Team, x: number, z: number, heading: numb
 }
 
 function explode(m: Match, f: Firecracker, surf: number): void {
+  if (f.healCluster) {
+    // Axolotl Heal Cluster Bomb: 0.5-heart enemy blast + splits into 3 gift-box-with-wrench 1-heart heal pickups.
+    m.events.push({ kind: "healBombBoom", x: f.x, y: surf, z: f.z, player: f.owner });
+    const nearby = queryPlayers(m, f.x, f.z, tune.bombRadius + 2);
+    for (const p of nearby) {
+      if (p.team === f.team || p.out > 0 || p.stun > 0 || p.diving) continue;
+      const dx = p.x - f.x;
+      const dz = p.z - f.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < tune.bombRadius * tune.bombRadius && Math.abs(p.y - surf) < 3.5) {
+        pop(m, p, f.owner, dx || 1, dz, 0.7, tune.healBombBlastDamage);
+      }
+    }
+    hitMiniFish(m, f.x, surf + 1.5, f.z, f.team, tune.bombRadius, tune.healBombBlastDamage);
+    hitHealFlag(m, f.x, f.z, f.team, tune.bombRadius);
+    const count = tune.healPickupCount;
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2 + 0.4;
+      const px = clamp(f.x + Math.cos(a) * 2.8, 4 - WORLD_HALF_X, WORLD_HALF_X - 4);
+      const pz = clamp(f.z + Math.sin(a) * 2.8, 4 - WORLD_HALF_Z, WORLD_HALF_Z - 4);
+      m.healPickups.push({
+        id: m.nextHealPickupId++,
+        owner: f.owner,
+        team: f.team,
+        x: px,
+        y: m.field.surfaceAt(px, pz),
+        z: pz,
+        life: tune.healPickupLife,
+      });
+    }
+    if (m.healPickups.length > 36) m.healPickups.splice(0, m.healPickups.length - 36);
+    return;
+  }
   m.events.push({ kind: "boom", x: f.x, y: surf, z: f.z, player: f.owner });
   const nearby = queryPlayers(m, f.x, f.z, tune.bombRadius + 2);
   for (const p of nearby) {
@@ -2407,6 +2976,8 @@ function explode(m: Match, f: Firecracker, surf: number): void {
     const d2 = dx * dx + dz * dz;
     if (d2 < tune.bombRadius * tune.bombRadius && Math.abs(p.y - surf) < 3) pop(m, p, f.owner, dx, dz, d2 < tune.bombCore * tune.bombCore ? 2 : 1);
   }
+  hitMiniFish(m, f.x, surf + 1.5, f.z, f.team, tune.bombRadius, 1);
+  hitHealFlag(m, f.x, f.z, f.team, tune.bombRadius);
   damageBuildingsAt(m, f.x, f.z, tune.bombRadius + 2, 3);
   damageTowersAt(m, f.x, f.z, tune.bombRadius + 1, f.team, 2);
 }
@@ -2433,7 +3004,14 @@ function seekConfetti(m: Match, f: Firecracker): void {
 
 /** Confetti projectile hit check: SMG rounds deal direct fractional damage; flyer confetti stings until 5 hits. */
 function stingAny(m: Match, f: Firecracker): boolean {
-  if (hitBuilding(m, f.x, f.z, f.y, 0.5) || hitTower(m, f.x, f.z, f.team, 0.5)) return true;
+  if (
+    hitBuilding(m, f.x, f.z, f.y, 0.5) ||
+    hitTower(m, f.x, f.z, f.team, 0.5) ||
+    hitHealFlag(m, f.x, f.z, f.team, tune.confettiReach) ||
+    hitMiniFish(m, f.x, f.y, f.z, f.team, tune.confettiReach + 0.5, f.damage ?? 0.5)
+  ) {
+    return true;
+  }
   const nearby = queryPlayers(m, f.x, f.z, tune.confettiReach + 1.5);
   for (const p of nearby) {
     if (p.team === f.team || p.out > 0 || p.diving) continue;
@@ -3353,15 +3931,15 @@ function cpuInput(m: Match, p: Player): Input {
   if (sk.tactics > 0 && (p.carrying >= 0 || p.goalTag === "retreat")) {
     let ax = 0;
     let az = 0;
-    for (const o of m.players) {
-      if (o.team === p.team || o.stun > 0) continue;
+    m.spatial.forEachNear(m.players, p.x, p.z, 11, (o) => {
+      if (o.team === p.team || o.out > 0 || o.stun > 0) return;
       const rx = p.x - o.x;
       const rz = p.z - o.z;
       const r2 = rx * rx + rz * rz;
-      if (r2 > 100 || r2 < 0.01) continue;
+      if (r2 > 100 || r2 < 0.01) return;
       ax += (rx / r2) * 4;
       az += (rz / r2) * 4;
-    }
+    });
     dx += ax * sk.tactics;
     dz += az * sk.tactics;
     const l = Math.hypot(dx, dz) || 1;
@@ -3380,10 +3958,29 @@ function cpuInput(m: Match, p: Player): Input {
   let jump = false;
   const fwdX = Math.sin(p.heading);
   const fwdZ = Math.cos(p.heading);
+  // Sea-creature shore-exit awareness: swimmers leave water cleanly whenever their objective is on dry land,
+  // while still holding the water's edge to fight shore rivals from the water.
+  const landJob =
+    p.carrying >= 0 ||
+    p.goalTag === "steal" ||
+    p.goalTag === "bank" ||
+    p.goalTag === "save" ||
+    p.goalTag === "prize" ||
+    p.goalTag === "cap" ||
+    p.goalTag === "defend" ||
+    p.goalTag === "attack" ||
+    p.goalTag === "station" ||
+    p.goalTag === "unplant";
+  const goalDry = !m.field.isWater(p.goalX, p.goalZ);
+  const wantsLand =
+    p.def.cls === "water" &&
+    p.goalTag !== "shore" &&
+    (landJob || (goalDry && m.mode !== "deathmatch"));
+  const holdWaterEdge = wetBias(m, p) > 0 && !wantsLand;
+
   // Squaring up to a rival in range: ease off to turn and throw rather than ram in, back off when they're on top of
-  // you, and don't step off your own ground (a swimmer stays in the water, a land animal stays out of it).
-  // A swimmer still on its way to the water keeps going first.
-  const squares = p.foe >= 0 && p.carrying < 0 && !flies(p.def) && (wetBias(m, p) <= 0 || wet(m, p.x, p.z));
+  // you, and don't step off your own ground unless heading onto land for an objective.
+  const squares = p.foe >= 0 && p.carrying < 0 && !flies(p.def) && (!holdWaterEdge || wet(m, p.x, p.z));
   const foe = squares ? m.players[p.foe] : undefined;
   if (foe && foe.team !== p.team && foe.out <= 0) {
     const fx = foe.x - p.x;
@@ -3391,12 +3988,12 @@ function cpuInput(m: Match, p: Player): Input {
     const fd = Math.hypot(fx, fz) || 1;
     const prefRange = botStandoffRange(p.mind, 7);
     const backDist = clamp(prefRange * 0.62, 4.4, 5.8);
-    const holdDist = wetBias(m, p) > 0 ? 15 : clamp(prefRange * 1.22, 8.5, 11.8);
+    const holdDist = holdWaterEdge ? 15 : clamp(prefRange * 1.22, 8.5, 11.8);
     if (fd < backDist) {
       [dx, dz] = [-fx / fd, -fz / fd];
       throttle = 0.7 * sk.pace;
       const ahead = wet(m, p.x + dx * 3, p.z + dz * 3);
-      if (wetBias(m, p) > 0 && wet(m, p.x, p.z) && !ahead) throttle = 0;
+      if (holdWaterEdge && wet(m, p.x, p.z) && !ahead) throttle = 0;
     } else if (fd < holdDist) {
       const [ax, az] = lead(foe);
       const al = Math.hypot(ax - p.x, az - p.z) || 1;
@@ -3410,7 +4007,7 @@ function cpuInput(m: Match, p: Player): Input {
         const sx = aimX * cs - aimZ * sn;
         const sz = aimX * sn + aimZ * cs;
         const strafeWet = wet(m, p.x + sx * 3, p.z + sz * 3);
-        const safeStrafe = wetBias(m, p) > 0 ? strafeWet : !(p.def.cls === "land" && !isWater(p.x, p.z) && strafeWet);
+        const safeStrafe = holdWaterEdge ? strafeWet : !(p.def.cls === "land" && !m.field.isWater(p.x, p.z) && strafeWet);
         if (safeStrafe) {
           aimX = sx;
           aimZ = sz;
@@ -3429,10 +4026,24 @@ function cpuInput(m: Match, p: Player): Input {
         throttle = Math.max(throttle, 0.45 * sk.pace);
       }
       const ahead = wet(m, p.x + dx * 3, p.z + dz * 3);
-      const fwdWet = m.world.liquid === "water" && (isWater(p.x + fwdX * 2.5, p.z + fwdZ * 2.5) || isWater(p.x + dx * 2.5, p.z + dz * 2.5));
-      if (wetBias(m, p) > 0 ? wet(m, p.x, p.z) && !ahead : p.def.cls === "land" && !isWater(p.x, p.z) && (ahead || fwdWet)) throttle = 0;
+      const fwdWet = m.world.liquid === "water" && (m.field.isWater(p.x + fwdX * 2.5, p.z + fwdZ * 2.5) || m.field.isWater(p.x + dx * 2.5, p.z + dz * 2.5));
+      if (holdWaterEdge ? wet(m, p.x, p.z) && !ahead : p.def.cls === "land" && !m.field.isWater(p.x, p.z) && (ahead || fwdWet)) throttle = 0;
     }
-  } else if (m.mode === "deathmatch" && p.def.cls === "land" && m.world.liquid === "water" && !isWater(p.x, p.z) && (wet(m, p.x + dx * 3, p.z + dz * 3) || isWater(p.x + fwdX * 2.5, p.z + fwdZ * 2.5))) {
+  }
+  // Keep edge-holding swimmers in water when fighting shore rivals, and land animals dry in Deathmatch (bridges stay dry).
+  if (
+    holdWaterEdge &&
+    m.field.isWater(p.x, p.z) &&
+    (!wet(m, p.x + dx * 2.5, p.z + dz * 2.5) || !m.field.isWater(p.x + fwdX * 2.5, p.z + fwdZ * 2.5))
+  ) {
+    throttle = 0;
+  } else if (
+    m.mode === "deathmatch" &&
+    p.def.cls === "land" &&
+    m.world.liquid === "water" &&
+    !m.field.isWater(p.x, p.z) &&
+    (wet(m, p.x + dx * 3, p.z + dz * 3) || m.field.isWater(p.x + dx * 2.5, p.z + dz * 2.5) || m.field.isWater(p.x + fwdX * 2.5, p.z + fwdZ * 2.5))
+  ) {
     throttle = 0;
   }
 
@@ -3442,17 +4053,17 @@ function cpuInput(m: Match, p: Player): Input {
   if (shot) {
     p.dodgeCd = 0.7;
     if (m.rng() < clamp(sk.dodge * p.mind.dodgeReflex, 0.05, 0.96)) {
-      const low = shot.skidding || shot.y - surfaceHeight(shot.x, shot.z) < 1.4;
+      const low = shot.skidding || shot.y - m.field.surfaceAt(shot.x, shot.z) < 1.4;
       if (low && p.onSurface && p.def.cls === "land") p.dodgeJump = 0.15;
       else {
-        // Step off the shot's line, staying on own ground (swimmers in water, land animals dry).
+        // Step off the shot's line, staying on own ground when holding edge.
         const v = Math.hypot(shot.vx, shot.vz) || 1;
         let side = Math.sign((p.x - shot.x) * shot.vz - (p.z - shot.z) * shot.vx) || 1;
         const stepX = (shot.vz / v) * side * 3;
         const stepZ = (-shot.vx / v) * side * 3;
         if (
-          (wetBias(m, p) > 0 && wet(m, p.x, p.z) && !wet(m, p.x + stepX, p.z + stepZ)) ||
-          (p.def.cls === "land" && !wet(m, p.x, p.z) && wet(m, p.x + stepX, p.z + stepZ))
+          (holdWaterEdge && wet(m, p.x, p.z) && !wet(m, p.x + stepX, p.z + stepZ)) ||
+          (p.def.cls === "land" && !m.field.isWater(p.x, p.z) && m.field.isWater(p.x + stepX, p.z + stepZ))
         ) {
           side = -side;
         }
@@ -3471,15 +4082,15 @@ function cpuInput(m: Match, p: Player): Input {
     dz /= l;
     const aheadWet = wet(m, p.x + dx * 3, p.z + dz * 3);
     const badStep =
-      (wetBias(m, p) > 0 && wet(m, p.x, p.z) && !aheadWet) ||
-      (p.def.cls === "land" && !wet(m, p.x, p.z) && aheadWet);
+      (holdWaterEdge && wet(m, p.x, p.z) && !aheadWet) ||
+      (p.def.cls === "land" && !m.field.isWater(p.x, p.z) && (aheadWet || m.field.isWater(p.x + dx * 2.5, p.z + dz * 2.5)));
     throttle = badStep ? 0 : sk.pace;
   }
   if (p.dodgeJump > 0) {
     p.dodgeJump -= STEP;
     jump = true;
   }
-  // Stuck on a slope, a shore or a crowd: back out at an angle and hop (even shoreline holders reposition after ~2.4s).
+  // Stuck on a slope, a shore or a crowd: back out at an angle and hop (swimmers exit water cleanly instead of turning back).
   const holdingGround = m.mode === "deathmatch" && p.foe >= 0 && throttle <= 0.05;
   if (p.unstickT > 0) {
     p.unstickT -= STEP;
@@ -3494,35 +4105,46 @@ function cpuInput(m: Match, p: Player): Input {
       p.thinkCd = 0;
       p.stuckT = 0;
       p.unstickT = 0.8;
-      const turn = (m.rng() < 0.5 ? -1 : 1) * (1.6 + m.rng());
-      let a = Math.atan2(dx, dz) + turn;
-      if (wetBias(m, p) > 0 && wet(m, p.x, p.z) && !wet(m, p.x + Math.sin(a) * 3, p.z + Math.cos(a) * 3)) {
-        a = Math.atan2(dx, dz) - turn;
+      if (wantsLand && wet(m, p.x, p.z)) {
+        // Sea creature trying to leave water: climb straight toward the land goal with a crisp hop.
+        const gl = Math.hypot(p.goalX - p.x, p.goalZ - p.z) || 1;
+        p.unstickX = (p.goalX - p.x) / gl;
+        p.unstickZ = (p.goalZ - p.z) / gl;
+      } else {
+        const turn = (m.rng() < 0.5 ? -1 : 1) * (1.6 + m.rng());
+        let a = Math.atan2(dx, dz) + turn;
+        if (
+          (holdWaterEdge && wet(m, p.x, p.z) && !wet(m, p.x + Math.sin(a) * 3, p.z + Math.cos(a) * 3)) ||
+          (p.def.cls === "land" && !m.field.isWater(p.x, p.z) && m.field.isWater(p.x + Math.sin(a) * 3, p.z + Math.cos(a) * 3))
+        ) {
+          a = Math.atan2(dx, dz) - turn;
+        }
+        p.unstickX = Math.sin(a);
+        p.unstickZ = Math.cos(a);
       }
-      p.unstickX = Math.sin(a);
-      p.unstickZ = Math.cos(a);
     }
   } else p.stuckT = 0;
   p.lastX = p.x;
   p.lastZ = p.z;
   // Lava Loop: steer round the lava rather than into it.
-  if (m.world.liquid === "lava" && p.medium !== "air") [dx, dz] = avoidLava(p, dx, dz);
+  if (m.world.liquid === "lava" && p.medium !== "air") [dx, dz] = avoidLava(m, p, dx, dz);
 
   // Throw / primary attack & kit specials when targets line up. Flyers spray confetti instead.
   const flyer = flies(p.def);
   let throwPressed = false;
   let special = false;
+  let bomb = false;
   const fire = flyer && cpuGun(m, p, sk);
   if (!flyer && !p.diving) {
     const attackRange = p.def.weapon === "bash" ? tune.bashRange + 0.5 : p.def.weapon === "shotgun" ? tune.shotgunFar - 2 : 16;
-    const nearby = queryPlayers(m, p.x, p.z, Math.max(attackRange, 16) + 2);
+    const scanR = Math.max(attackRange, 16) + 2;
     if (p.throwCd <= 0) {
-      for (const o of nearby) {
-        if (o.team === p.team || o.out > 0 || o.stun > 0 || o.diving) continue;
+      m.spatial.forEachNear(m.players, p.x, p.z, scanR, (o) => {
+        if (o.team === p.team || o.out > 0 || o.stun > 0 || o.diving) return;
         const ox = o.x - p.x;
         const oz = o.z - p.z;
         const od = Math.hypot(ox, oz);
-        if (od > attackRange || od < 0.6) continue;
+        if (od > attackRange || od < 0.6) return;
         let ax = o.x;
         let az = o.z;
         if (sk.leads && p.def.weapon !== "bash") {
@@ -3531,47 +4153,80 @@ function cpuInput(m: Match, p: Player): Input {
           az += (Math.cos(o.heading) * o.speed + o.kz) * t;
         }
         const off = Math.abs(wrapAngle(Math.atan2(ax - p.x, az - p.z) - p.heading));
-        if (off > (p.def.weapon === "bash" ? 0.65 : sk.aimTol)) continue;
+        if (off > (p.def.weapon === "bash" ? 0.65 : sk.aimTol)) return;
         const grudgeKeen = o.id === p.mind.grudgeId && p.mind.grudgeT > 0 ? 1.35 : 1;
         const keen = (o.carrying >= 0 ? 2.4 : o.hp <= 1 ? 1.4 : 1) * (o.id === p.foe ? 1.5 : 1) * grudgeKeen;
         throwPressed = m.rng() < sk.throwRate * keen * Math.max(0.28, m.aggro) * p.mind.triggerHappy;
-        break;
-      }
+        return false;
+      });
     }
     // Kit specials: Mammoth Trunk Cannon & Lion Roar
     if (p.specialCd <= 0 && p.def.ability) {
-      for (const o of nearby) {
-        if (o.team === p.team || o.out > 0 || o.stun > 0 || o.diving) continue;
+      m.spatial.forEachNear(m.players, p.x, p.z, scanR, (o) => {
+        if (o.team === p.team || o.out > 0 || o.stun > 0 || o.diving) return;
         const od = Math.hypot(o.x - p.x, o.z - p.z);
         if (p.def.ability === "trunk" && od <= tune.trunkRange - 1) {
           const off = Math.abs(wrapAngle(Math.atan2(o.x - p.x, o.z - p.z) - p.heading));
           if (off < 0.5 && m.rng() < 0.25) {
             special = true;
-            break;
+            return false;
           }
         } else if (p.def.ability === "roar" && od <= tune.roarStunRange - 1 && m.rng() < 0.22) {
           special = true;
-          break;
+          return false;
         }
-      }
+      });
     }
   }
-  // Flyers fly themselves; for them Jump drops the bomb.
-  if (flyer) jump = cpuBomb(m, p, sk);
-  else if (!jump) {
-    // Water animals chain timed hop-taps on land; others hop small rises.
+  // Flyer kit specials & actions: Glide Fish dive/escort, Axolotl heal beam/flag/cluster bomb, Eagle/Bat bombs.
+  if (flyer) {
+    if (p.def.special === "glidedive") {
+      if (p.glideDiveT <= 0.4 && m.field.isWater(p.x, p.z) && !m.field.lava && throttle > 0.5 && m.rng() < 0.08) {
+        jump = true;
+      }
+      if (p.specialCd <= 0 && m.rng() < 0.03) {
+        const foeNear = queryPlayers(m, p.x, p.z, 26).some((o) => o.team !== p.team && o.out <= 0);
+        if (foeNear) special = true;
+      }
+    } else if (p.def.special === "healbeam") {
+      const hurtAlly = queryPlayers(m, p.x, p.z, tune.healBeamMax).find(
+        (o) => o.team === p.team && o.id !== p.id && o.out <= 0 && o.hp < o.maxHp,
+      );
+      if (hurtAlly && (p.healTarget < 0 || (m.players[p.healTarget]?.hp ?? 99) >= (m.players[p.healTarget]?.maxHp ?? 0))) {
+        jump = !p.jumpWasHeld;
+      }
+      if (p.bombCd <= 0 && (p.hp < p.maxHp || hurtAlly) && m.rng() < 0.06) {
+        bomb = true;
+      }
+      if (p.specialCd <= 0 && m.rng() < 0.04) {
+        const hurtCount = queryPlayers(m, p.x, p.z, tune.healFlagRadius).filter(
+          (o) => o.team === p.team && o.out <= 0 && o.hp < o.maxHp,
+        ).length;
+        if (hurtCount >= 1) special = true;
+      }
+    } else {
+      jump = cpuBomb(m, p, sk);
+    }
+  } else if (!jump) {
+    // Water animals chain timed hop-taps on land; others hop rises ONLY when actively moving forward (prevents stationary shore bobbing).
     if (p.def.cls === "water" && p.medium === "land" && p.onSurface && p.hopWindowT > 0 && throttle > 0.4) {
       jump = m.rng() < 0.45 + sk.tactics * 0.35;
-    } else {
-      jump = p.onSurface ? groundHeight(p.x + fwdX * 3, p.z + fwdZ * 3) - p.y > 1.2 || m.rng() < 0.004 : p.vy > 0;
+    } else if (throttle > 0.25) {
+      const stepAhead = m.field.heightAt(p.x + fwdX * 3, p.z + fwdZ * 3);
+      const climbJump = stepAhead - p.y > 1.2 && !(p.def.cls === "water" && wet(m, p.x, p.z) && stepAhead < 2.2);
+      jump = p.onSurface ? climbJump || m.rng() < 0.004 : p.vy > 0;
     }
   }
-  // Only divers duck, so only they look for danger (the checks draw no random numbers).
+  // Only divers duck, and never stay underwater while actively exiting water onto dry land.
   const ducks = () =>
     p.foe >= 0 && wet(m, p.x, p.z)
       ? !!incoming(m, p) || threatened(m, p) || (p.hp < p.maxHp && p.breath > 2)
       : threatened(m, p);
-  const dive = !flyer && p.def.dive && ((ducks() && m.rng() < sk.dodge + 0.3) || (p.carrying >= 0 && p.breath > 2.5));
+  const dive =
+    !flyer &&
+    p.def.dive &&
+    (!wantsLand || wet(m, p.x + dx * 3, p.z + dz * 3)) &&
+    ((ducks() && m.rng() < sk.dodge + 0.3) || (p.carrying >= 0 && p.breath > 2.5));
   const useItem = p.item !== null && (sk.itemSmart ? cpuWantsItem(m, p, d) : p.itemHeld > 2 + ((p.id % Math.max(1, m.players.length / 2)) % 5));
   const plant = p.medic && cpuWantsPlant(m, p);
   // Conquest defenders, tacticians, and pushers deploy mini rocket towers around owned or contested flags.
@@ -3583,7 +4238,7 @@ function cpuInput(m: Match, p: Player): Input {
     m.towers.length < 24 &&
     m.controlFlags.some((cf) => (cf.owner === p.team || cf.contested) && Math.hypot(cf.x - p.x, cf.z - p.z) < 28) &&
     m.rng() < towerChance;
-  return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, useItem, plant, fire, special, tower };
+  return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, bomb, useItem, plant, fire, special, tower };
 }
 
 /**
@@ -3596,12 +4251,11 @@ function cpuGun(m: Match, p: Player, sk: Skill): boolean {
   if (p.overheat > 0 || (sk.itemSmart && p.heat > 0.8)) return (p.firing = false);
   if (sk.itemSmart && !p.firing && p.heat > 0.35) return false;
   let keen = 0;
-  for (const o of m.players) {
-    if (o.team === p.team || o.stun > 0 || o.diving || o.out > 0) continue;
-    // Far off along either axis means far off: skip the distance (same answer, a fraction of the work).
-    if (Math.abs(o.x - p.x) > 15 || Math.abs(o.z - p.z) > 15) continue;
+  m.spatial.forEachNear(m.players, p.x, p.z, 16, (o) => {
+    if (o.team === p.team || o.stun > 0 || o.diving || o.out > 0) return;
+    if (Math.abs(o.x - p.x) > 15 || Math.abs(o.z - p.z) > 15) return;
     const od = Math.hypot(o.x - p.x, o.z - p.z);
-    if (od > 15 || od < 0.8 || o.y > p.y + 1.5 || o.y < p.y - 3) continue;
+    if (od > 15 || od < 0.8 || o.y > p.y + 1.5 || o.y < p.y - 3) return;
     let ax = o.x;
     let az = o.z;
     if (sk.leads) {
@@ -3610,10 +4264,10 @@ function cpuGun(m: Match, p: Player, sk: Skill): boolean {
       az += (Math.cos(o.heading) * o.speed + o.kz) * t;
     }
     const off = Math.abs(wrapAngle(Math.atan2(ax - p.x, az - p.z) - p.heading));
-    if (off > sk.aimTol * (p.firing ? 3 : 1.6)) continue;
+    if (off > sk.aimTol * (p.firing ? 3 : 1.6)) return;
     keen = o.carrying >= 0 ? 2 : o.hp === 1 ? 1.4 : 1;
-    break;
-  }
+    return false;
+  });
   if (keen === 0) return (p.firing = false);
   if (!p.firing) p.firing = m.rng() < sk.throwRate * keen * m.aggro * 2;
   return p.firing;
@@ -3630,16 +4284,16 @@ function cpuBomb(m: Match, p: Player, sk: Skill): boolean {
   if (p.def.special === "missiles") return cpuMissiles(m, p, sk);
   const lx = p.x + Math.sin(p.heading) * p.speed * 0.18;
   const lz = p.z + Math.cos(p.heading) * p.speed * 0.18;
-  const surf = surfaceHeight(lx, lz);
+  const surf = m.field.surfaceAt(lx, lz);
   const r = tune.bombRadius * 0.8;
   let n = 0;
   let thief = false;
-  for (const o of m.players) {
-    if (o.team === p.team || o.stun > 0 || o.diving || o.out > 0 || Math.abs(o.y - surf) > 3) continue;
-    if (Math.abs(o.x - lx) > r || Math.abs(o.z - lz) > r || Math.hypot(o.x - lx, o.z - lz) > r) continue;
+  m.spatial.forEachNear(m.players, lx, lz, r + 1, (o) => {
+    if (o.team === p.team || o.stun > 0 || o.diving || o.out > 0 || Math.abs(o.y - surf) > 3) return;
+    if (Math.abs(o.x - lx) > r || Math.abs(o.z - lz) > r || Math.hypot(o.x - lx, o.z - lz) > r) return;
     n++;
     if (o.carrying >= 0) thief = true;
-  }
+  });
   if (n === 0) return false;
   if (!sk.itemSmart) return true;
   return n >= 2 || thief || p.goalTag === "bomb" || p.goalTag === "steal" || p.bombCd < -12;
@@ -3652,27 +4306,27 @@ function cpuBomb(m: Match, p: Player, sk: Skill): boolean {
 function cpuMissiles(m: Match, p: Player, sk: Skill): boolean {
   let n = 0;
   let prize = false;
-  for (const o of m.players) {
-    if (o.team === p.team || o.stun > 0 || o.diving || o.out > 0) continue;
-    if (Math.abs(o.x - p.x) > 32 || Math.abs(o.z - p.z) > 32) continue;
+  m.spatial.forEachNear(m.players, p.x, p.z, 33, (o) => {
+    if (o.team === p.team || o.stun > 0 || o.diving || o.out > 0) return;
+    if (Math.abs(o.x - p.x) > 32 || Math.abs(o.z - p.z) > 32) return;
     const d = Math.hypot(o.x - p.x, o.z - p.z);
-    if (d > 32) continue;
-    if (Math.cos(wrapAngle(Math.atan2(o.x - p.x, o.z - p.z) - p.heading)) < 0.2) continue;
+    if (d > 32) return;
+    if (Math.cos(wrapAngle(Math.atan2(o.x - p.x, o.z - p.z) - p.heading)) < 0.2) return;
     n++;
     if (o.carrying >= 0 || o.hp === 1) prize = true;
-  }
+  });
   if (n === 0) return false;
   if (!sk.itemSmart) return true;
   return prize || n >= 2 || p.bombCd < -10;
 }
 
 /** The closest heading to (dx, dz) that keeps lava out of the next few meters. */
-function avoidLava(p: Player, dx: number, dz: number): [number, number] {
+function avoidLava(m: Match, p: Player, dx: number, dz: number): [number, number] {
   const a = Math.atan2(dx, dz);
   for (const off of [0, 0.45, -0.45, 0.9, -0.9, 1.5, -1.5, 2.2, -2.2]) {
     const sx = Math.sin(a + off);
     const sz = Math.cos(a + off);
-    if (!isLava(p.x + sx * 2.5, p.z + sz * 2.5) && !isLava(p.x + sx * 5, p.z + sz * 5)) return [sx, sz];
+    if (!m.field.isLava(p.x + sx * 2.5, p.z + sz * 2.5) && !m.field.isLava(p.x + sx * 5, p.z + sz * 5)) return [sx, sz];
   }
   return [dx, dz];
 }
@@ -3719,11 +4373,20 @@ function cpuWantsItem(m: Match, p: Player, goalDist: number): boolean {
     }
     case "superjump": {
       // Leap channels and lakes on the way to the goal.
-      const ahead = isWater(p.x + Math.sin(p.heading) * 6, p.z + Math.cos(p.heading) * 6);
+      const ahead = m.field.isWater(p.x + Math.sin(p.heading) * 6, p.z + Math.cos(p.heading) * 6);
       return p.onSurface && p.medium === "land" && ahead && p.def.cls !== "water";
     }
-    case "lightning":
-      return near(tune.lightningRadius) > 1 || m.players.some((o) => o.team !== p.team && o.carrying >= 0 && o.stun <= 0 && Math.hypot(o.x - p.x, o.z - p.z) < tune.lightningRadius);
+    case "lightning": {
+      if (near(tune.lightningRadius) > 1) return true;
+      let carrierNear = false;
+      m.spatial.forEachNear(m.players, p.x, p.z, tune.lightningRadius + 1, (o) => {
+        if (o.team !== p.team && o.out <= 0 && o.carrying >= 0 && o.stun <= 0 && Math.hypot(o.x - p.x, o.z - p.z) < tune.lightningRadius) {
+          carrierNear = true;
+          return false;
+        }
+      });
+      return carrierNear;
+    }
     case "blast":
       return near(tune.blastRadius - 1) > 0;
     default:
@@ -3733,10 +4396,10 @@ function cpuWantsItem(m: Match, p: Player, goalDist: number): boolean {
 
 function countEnemies(m: Match, p: Player, r: number): number {
   let n = 0;
-  for (const o of m.players) {
-    if (o.team === p.team || o.stun > 0 || o.diving || Math.abs(o.x - p.x) >= r || Math.abs(o.z - p.z) >= r) continue;
+  m.spatial.forEachNear(m.players, p.x, p.z, r + 1, (o) => {
+    if (o.team === p.team || o.out > 0 || o.stun > 0 || o.diving || Math.abs(o.x - p.x) >= r || Math.abs(o.z - p.z) >= r) return;
     if (Math.hypot(o.x - p.x, o.z - p.z) < r) n++;
-  }
+  });
   return n;
 }
 
@@ -4068,8 +4731,8 @@ function intercept(m: Match, p: Player, o: Player, sk: Skill): [number, number] 
   const hx = home.x - o.x;
   const hz = home.z - o.z;
   const len = Math.hypot(hx, hz) || 1;
-  const ov = Math.max(4, speedFor(o));
-  const pv = Math.max(4, speedFor(p) * sk.pace);
+  const ov = Math.max(4, speedFor(m, o));
+  const pv = Math.max(4, speedFor(m, p) * sk.pace);
   for (let t = 0.1; t <= 1.001; t += 0.1) {
     const x = o.x + hx * t;
     const z = o.z + hz * t;
@@ -4155,99 +4818,14 @@ function raidSpot(p: Player, f: Flag): [number, number] {
   return [x, z];
 }
 
-/**
- * Where the swimmable water is, on a coarse grid worked out once a map: 0 dry, 1 water by the shore, 2 open water.
- * Lava never counts. Lets a swimmer find the nearest water to a fight in a few lookups instead of probing the ground.
- */
-const WET_CELL = 3;
-/** How far the precomputed "nearest open water" lookup reaches, in meters at this map's size; searches further out walk the grid. */
-const NEAR_REACH = 36;
-let wetGrid: { key: string; nx: number; nz: number; cells: Uint8Array; near: Int32Array; reach: number } | null = null;
-function wetCells(m: Match): typeof wetGrid {
-  const key = `${m.world.id}:${WORLD_HALF_X}:${WORLD_HALF_Z}`;
-  if (wetGrid?.key === key) return wetGrid;
-  const nx = Math.ceil((WORLD_HALF_X * 2) / WET_CELL);
-  const nz = Math.ceil((WORLD_HALF_Z * 2) / WET_CELL);
-  const raw = new Uint8Array(nx * nz);
-  if (m.world.liquid === "water") {
-    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) raw[j * nx + i] = isWater((i + 0.5) * WET_CELL - WORLD_HALF_X, (j + 0.5) * WET_CELL - WORLD_HALF_Z) ? 1 : 0;
-  }
-  const cells = new Uint8Array(nx * nz);
-  for (let j = 0; j < nz; j++) {
-    for (let i = 0; i < nx; i++) {
-      if (!raw[j * nx + i]) continue;
-      const open = i > 0 && i < nx - 1 && j > 0 && j < nz - 1 && raw[j * nx + i - 1] && raw[j * nx + i + 1] && raw[(j - 1) * nx + i] && raw[(j + 1) * nx + i];
-      cells[j * nx + i] = open ? 2 : 1;
-    }
-  }
-  // Each cell's nearest open water cell within reach (or -1), spread outward from the water a ring at a time.
-  const near = new Int32Array(nx * nz).fill(-1);
-  let edge: number[] = [];
-  for (let c = 0; c < cells.length; c++) if (cells[c] === 2) [near[c], edge[edge.length]] = [c, c];
-  const reach = NEAR_REACH * mapScale();
-  for (let step = 0; step < Math.ceil(reach / WET_CELL) && edge.length; step++) {
-    const next: number[] = [];
-    for (const c of edge) {
-      const i = c % nx;
-      const j = (c - i) / nx;
-      for (let dj = -1; dj <= 1; dj++) {
-        for (let di = -1; di <= 1; di++) {
-          const ii = i + di;
-          const jj = j + dj;
-          if (ii < 0 || jj < 0 || ii >= nx || jj >= nz) continue;
-          const n = jj * nx + ii;
-          if (near[n] >= 0) continue;
-          near[n] = near[c];
-          next.push(n);
-        }
-      }
-    }
-    edge = next;
-  }
-  return (wetGrid = { key, nx, nz, cells, near, reach });
-}
-
-/** The nearest open water to (x, z) within r meters, or null. */
+/** The nearest open water to (x, z) within r meters, or null (delegates to immutable TerrainField). */
 function waterNear(m: Match, x: number, z: number, r: number): [number, number] | null {
-  const g = wetCells(m)!;
-  const ci = Math.floor((x + WORLD_HALF_X) / WET_CELL);
-  const cj = Math.floor((z + WORLD_HALF_Z) / WET_CELL);
-  // Close by: one lookup in the precomputed table (near enough the nearest, to a cell or so).
-  if (r <= g.reach) {
-    if (ci < 0 || cj < 0 || ci >= g.nx || cj >= g.nz) return null;
-    const c = g.near[cj * g.nx + ci];
-    if (c < 0) return null;
-    const wx = ((c % g.nx) + 0.5) * WET_CELL - WORLD_HALF_X;
-    const wz = (Math.floor(c / g.nx) + 0.5) * WET_CELL - WORLD_HALF_Z;
-    return (wx - x) ** 2 + (wz - z) ** 2 <= r * r ? [wx, wz] : null;
-  }
-  const rings = Math.ceil(r / WET_CELL);
-  let best: [number, number] | null = null;
-  let bestD = r * r;
-  for (let k = 0; k <= rings; k++) {
-    // Rings outward; once one has water, the next can only be a little closer, so stop after it.
-    for (let j = cj - k; j <= cj + k; j++) {
-      for (let i = ci - k; i <= ci + k; i++) {
-        if (Math.max(Math.abs(i - ci), Math.abs(j - cj)) !== k || i < 0 || j < 0 || i >= g.nx || j >= g.nz) continue;
-        if (g.cells[j * g.nx + i] !== 2) continue;
-        const wx = (i + 0.5) * WET_CELL - WORLD_HALF_X;
-        const wz = (j + 0.5) * WET_CELL - WORLD_HALF_Z;
-        const d = (wx - x) ** 2 + (wz - z) ** 2;
-        if (d < bestD) [best, bestD] = [[wx, wz], d];
-      }
-    }
-    if (best && k * WET_CELL > Math.sqrt(bestD) + WET_CELL) break;
-  }
-  return best;
+  return m.field.waterNear(x, z, r);
 }
 
-/** Swimmable water here (not lava), to the nearest grid cell: plenty for deciding where to go, and quick enough to ask every frame. */
+/** Swimmable water here (not lava), to the nearest grid cell (delegates to immutable TerrainField). */
 function wet(m: Match, x: number, z: number): boolean {
-  if (m.world.liquid !== "water") return false;
-  const g = wetCells(m)!;
-  const i = Math.floor((x + WORLD_HALF_X) / WET_CELL);
-  const j = Math.floor((z + WORLD_HALF_Z) / WET_CELL);
-  return i >= 0 && j >= 0 && i < g.nx && j < g.nz && g.cells[j * g.nx + i] > 0;
+  return m.field.wet(x, z);
 }
 
 /**
@@ -4337,11 +4915,11 @@ function planRun(m: Match, p: Player, gx: number, gz: number, sk: Skill): void {
     // Bend round the side with fewer enemies, when it can tell; otherwise either way.
     let left = 0;
     let right = 0;
-    for (const o of m.players) {
-      if (o.team === p.team || o.out > 0 || Math.abs(o.x - p.x) > 40 * s || Math.abs(o.z - p.z) > 40 * s || Math.hypot(o.x - p.x, o.z - p.z) > 40 * s) continue;
+    m.spatial.forEachNear(m.players, p.x, p.z, 40 * s + 1, (o) => {
+      if (o.team === p.team || o.out > 0 || Math.abs(o.x - p.x) > 40 * s || Math.abs(o.z - p.z) > 40 * s || Math.hypot(o.x - p.x, o.z - p.z) > 40 * s) return;
       if ((o.x - p.x) * flip > 0) right++;
       else left++;
-    }
+    });
     let lean = sk.tactics > 0.3 && left !== right ? (left > right ? 1 : -1) : m.rng() < 0.5 ? -1 : 1;
     lean *= 0.5 + m.rng() * 0.8;
     const t = 0.35 + m.rng() * 0.35;
@@ -4432,7 +5010,7 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
   const plan = PLANS[brain.plan];
   // A new raid starts a new run.
   if (job !== "raid") p.runFor = "";
-  const enemyPool = spatialMap ? queryPlayers(m, p.x, p.z, 55 * s) : m.players;
+  const enemyPool = m.spatial.active ? queryPlayers(m, p.x, p.z, 55 * s) : m.players;
   const enemies = enemyPool.filter((o) => o.team !== p.team && (m.mode === "deathmatch" ? o.stun < 2 : o.stun <= 0) && o.out <= 0);
 
   // Independent per-bot tactical re-evaluation on its own staggered timer
@@ -4444,11 +5022,10 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
       if (d < nearEnemyDist) nearEnemyDist = d;
       if (d < 28 * s) nearEnemies++;
     }
-    const allyPool = spatialMap ? queryPlayers(m, p.x, p.z, 28 * s) : m.players;
     let nearAllies = 0;
-    for (const a of allyPool) {
+    m.spatial.forEachNear(m.players, p.x, p.z, 28 * s + 1, (a) => {
       if (a.team === p.team && a !== p && a.out <= 0 && near(a) < 28 * s) nearAllies++;
-    }
+    });
     const grudge = p.mind.grudgeId >= 0 && p.mind.grudgeT > 0 ? m.players[p.mind.grudgeId] : undefined;
     const grudgeAlive = !!grudge && grudge.team !== p.team && grudge.out <= 0 && grudge.stun <= 0;
     const ownedFlags: number[] = [];
@@ -4692,21 +5269,22 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
     } else if (job === "raid" || near(f) < 25 * s) add("prize", 95 - 5 * far(f), f.x, f.z);
   }
   // v0.5 AI Priority: Nearby bots drop everything to chase down an enemy flag carrier.
-  for (const o of m.players) {
-    if (o.team === p.team || o.out > 0 || o.carrying < 0 || m.flags[o.carrying]?.team !== p.team) continue;
-    const chaseR = (20 + sk.coord * 5) * s;
-    if (near(o) > chaseR || !shared(o, Math.max(2, sk.coord + 1))) continue;
+  const chaseR = (20 + sk.coord * 5) * s;
+  m.spatial.forEachNear(m.players, p.x, p.z, chaseR + 1, (o) => {
+    if (o.team === p.team || o.out > 0 || o.carrying < 0 || m.flags[o.carrying]?.team !== p.team) return;
+    if (near(o) > chaseR || !shared(o, Math.max(2, sk.coord + 1))) return;
     const [lx, lz] = lead(o);
     add("chase", 95 - 3.5 * far(o), lx, lz, o.id);
-  }
+  });
   // v0.5 AI Priority: Nearby teammate carrying a flag gets defended.
-  for (const ally of m.players) {
-    if (ally.team !== p.team || ally === p || ally.out > 0 || ally.carrying < 0) continue;
-    if (near(ally) < (16 + sk.coord * 3) * s && shared(ally, Math.max(1, sk.coord))) {
+  const escortR = (16 + sk.coord * 3) * s;
+  m.spatial.forEachNear(m.players, p.x, p.z, escortR + 1, (ally) => {
+    if (ally.team !== p.team || ally === p || ally.out > 0 || ally.carrying < 0) return;
+    if (near(ally) < escortR && shared(ally, Math.max(1, sk.coord))) {
       const [ex, ez] = escortSpot(m, p, ally);
       add("escort", 85 - 2.5 * far(ally), ex, ez);
     }
-  }
+  });
   const carrier = job === "escort" ? m.players[p.jobTarget] : undefined;
   const post = job === "guard" ? (m.bases[p.jobTarget] ?? m.bases[p.team]) : undefined;
   for (const o of enemies) {
@@ -4843,7 +5421,16 @@ function flyerRoles(
       if (n > bestN || (n === bestN && best && e.carrying >= 0)) [best, bestN] = [e, n];
     }
     // Only another flyer closer to the bunch takes the run instead; the ground fighting there is what makes it worth bombing.
-    const taken = best && m.players.some((t) => t !== p && t.team === p.team && flies(t.def) && t.out <= 0 && Math.hypot(t.x - best!.x, t.z - best!.z) < Math.hypot(p.x - best!.x, p.z - best!.z));
+    let taken = false;
+    if (best) {
+      const pd = Math.hypot(p.x - best.x, p.z - best.z);
+      m.spatial.forEachNear(m.players, best.x, best.z, pd + 1, (t) => {
+        if (t !== p && t.team === p.team && flies(t.def) && t.out <= 0 && Math.hypot(t.x - best!.x, t.z - best!.z) < pd) {
+          taken = true;
+          return false;
+        }
+      });
+    }
     if (best && !taken) add("bombrun", 70 + 5 * Math.min(bestN, 4) - 1.5 * far(best), best.x, best.z);
   }
   if (p.bombCd <= 0 && p.def.special === "missiles") {
@@ -4859,8 +5446,8 @@ function flyerRoles(
   let ward: Player | undefined;
   let threat: Player | undefined;
   let worst = 0;
-  for (const t of m.players) {
-    if (t.team !== p.team || t === p || t.out > 0 || flies(t.def) || d2(t, p) > reach * reach) continue;
+  m.spatial.forEachNear(m.players, p.x, p.z, reach + 1, (t) => {
+    if (t.team !== p.team || t === p || t.out > 0 || flies(t.def) || d2(t, p) > reach * reach) return;
     let n = 0;
     let close: Player | undefined;
     let closeD = 144;
@@ -4872,7 +5459,7 @@ function flyerRoles(
     }
     const weight = n * (t.carrying >= 0 ? 2.5 : 1) + (t.hp === 1 ? 0.5 : 0);
     if (close && weight > worst) [ward, threat, worst] = [t, close, weight];
-  }
+  });
   if (ward && threat && shared(threat, 2)) add("cover", 66 + 4 * Math.min(worst, 4) - 1.5 * far(threat), ...lead(threat));
 }
 
@@ -4895,13 +5482,13 @@ function preferOwnGround(m: Match, p: Player, opts: Option[]): void {
     const inWater = wet(m, o.x, o.z);
     if (wb > 0 && !inWater) {
       const foe = o.foe !== undefined ? m.players[o.foe] : undefined;
-      const w = waterNear(m, o.x, o.z, (foe ? 13 : 24) * s);
-      if (w && (!foe || Math.hypot(w[0] - foe.x, w[1] - foe.z) < 15)) {
+      const w = waterNear(m, o.x, o.z, (foe ? 11 : 18) * s);
+      if (w && (!foe || Math.hypot(w[0] - foe.x, w[1] - foe.z) < 13)) {
         o.x = w[0];
         o.z = w[1];
-        o.score += 5 * wb;
-      } else o.score -= 16 * wb;
-    } else if (wb > 0) o.score += 5 * wb;
+        o.score += 4 * wb;
+      } else o.score -= 5 * wb;
+    } else if (wb > 0) o.score += 4 * wb;
     else if (inWater) o.score -= 12;
   }
 }
@@ -4912,7 +5499,9 @@ function push(m: Match, p: Player, sk: Skill): number {
 
 function countNear(m: Match, team: Team, x: number, z: number, r: number): number {
   let n = 0;
-  for (const o of m.players) if (o.team === team && o.stun <= 0 && Math.abs(o.x - x) < r && Math.abs(o.z - z) < r && Math.hypot(o.x - x, o.z - z) < r) n++;
+  m.spatial.forEachNear(m.players, x, z, r + 1, (o) => {
+    if (o.team === team && o.out <= 0 && o.stun <= 0 && Math.abs(o.x - x) < r && Math.abs(o.z - z) < r && Math.hypot(o.x - x, o.z - z) < r) n++;
+  });
   return n;
 }
 
@@ -4920,11 +5509,16 @@ function countNear(m: Match, team: Team, x: number, z: number, r: number): numbe
 function fewCloser(m: Match, p: Player, o: { x: number; z: number }, max: number): boolean {
   const d = (o.x - p.x) ** 2 + (o.z - p.z) ** 2;
   let n = 0;
-  for (const t of m.players) {
-    if (t === p || t.team !== p.team || t.stun > 0 || t === o) continue;
-    if ((o.x - t.x) ** 2 + (o.z - t.z) ** 2 < d && ++n >= max) return false;
-  }
-  return true;
+  const r = Math.sqrt(d);
+  let ok = true;
+  m.spatial.forEachNear(m.players, o.x, o.z, r + 1, (t) => {
+    if (t === p || t.team !== p.team || t.out > 0 || t.stun > 0 || t === o) return;
+    if ((o.x - t.x) ** 2 + (o.z - t.z) ** 2 < d && ++n >= max) {
+      ok = false;
+      return false;
+    }
+  });
+  return ok;
 }
 
 function lead(o: Player): [number, number] {

@@ -1,12 +1,12 @@
 /**
- * Your stick and buttons, sent to the host 30 times a second. Each message carries the last few steps' inputs, so
- * one lost on the way costs nothing. Throw, Item and Flag are counted presses rather than "pressed now", so a press
- * is never lost or used twice, however the messages arrive.
+ * Your stick and buttons, sent to the host 30 times a second in canonical world coordinates. Each message carries
+ * the last few steps' inputs, so one lost on the way costs nothing. Edge-triggered buttons (Throw, Item, Flag,
+ * Special, Tower) are counted presses rather than "pressed now", so a press is never lost or used twice.
  */
 import { type Input, NO_INPUT } from "../sim";
 
-/** [step number, dirX, dirZ, held buttons (1 jump, 2 dive, 4 fire), throws, items, flags planted]. */
-export type InputFrame = [number, number, number, number, number, number, number];
+/** [step number, dirX, dirZ, held buttons (1 jump, 2 dive, 4 fire), throws, items, flags planted, specials?, towers?, bombs?]. */
+export type InputFrame = [number, number, number, number, number, number, number, number?, number?, number?];
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 
@@ -16,6 +16,9 @@ export class InputSender {
   private throws = 0;
   private items = 0;
   private plants = 0;
+  private specials = 0;
+  private towers = 0;
+  private bombs = 0;
   private recent: InputFrame[] = [];
 
   /** Counts this step's input and returns its step number. */
@@ -24,8 +27,22 @@ export class InputSender {
     if (input.throwPressed) this.throws++;
     if (input.useItem) this.items++;
     if (input.plant) this.plants++;
+    if (input.special) this.specials++;
+    if (input.tower) this.towers++;
+    if (input.bomb) this.bombs++;
     const held = (input.jump ? 1 : 0) | (input.dive ? 2 : 0) | (input.fire ? 4 : 0);
-    this.recent.push([this.seq, r3(input.dirX), r3(input.dirZ), held, this.throws, this.items, this.plants]);
+    this.recent.push([
+      this.seq,
+      r3(input.dirX),
+      r3(input.dirZ),
+      held,
+      this.throws,
+      this.items,
+      this.plants,
+      this.specials,
+      this.towers,
+      this.bombs,
+    ]);
     if (this.recent.length > 12) this.recent.shift();
     return this.seq;
   }
@@ -37,9 +54,9 @@ export class InputSender {
 }
 
 /**
- * Hands the host one input a step for a player on another phone. Steps arrive in bunches, so a few wait in line;
- * if the line runs dry the last stick and held buttons carry on, and if it grows long the oldest are skipped so
- * that player never lags far behind.
+ * Hands the host one canonical input a step for a player on another phone. Steps arrive in bunches, so a few wait
+ * in line; if the line runs dry the last stick and held buttons carry on, and if it grows long the oldest are
+ * skipped so that player never lags far behind.
  */
 export class InputQueue {
   /** The last step used, which goes back to that phone so it knows what the host has seen. */
@@ -47,9 +64,7 @@ export class InputQueue {
   private line: InputFrame[] = [];
   private newest = 0;
   private last: InputFrame | null = null;
-  private used: [number, number, number] = [0, 0, 0];
-
-  constructor(private readonly flip: boolean) {}
+  private used: [number, number, number, number, number, number] = [0, 0, 0, 0, 0, 0];
 
   push(frames: readonly unknown[]): void {
     for (const raw of frames) {
@@ -69,32 +84,49 @@ export class InputQueue {
     }
     const cur = this.last;
     if (!cur) return NO_INPUT;
+    const counts = [cur[4], cur[5], cur[6], cur[7] ?? 0, cur[8] ?? 0, cur[9] ?? 0];
     // A pile of presses at once (a long gap) counts as one more, not a burst.
-    for (let k = 0; k < 3; k++) if (cur[4 + k] - this.used[k] > 2) this.used[k] = cur[4 + k] - 1;
-    const s = this.flip ? -1 : 1;
+    for (let k = 0; k < 6; k++) if (counts[k] - this.used[k] > 2) this.used[k] = counts[k] - 1;
     const input: Input = {
-      dirX: cur[1] * s,
-      dirZ: cur[2] * s,
+      dirX: cur[1],
+      dirZ: cur[2],
       jump: (cur[3] & 1) !== 0,
       dive: (cur[3] & 2) !== 0,
       fire: (cur[3] & 4) !== 0,
-      throwPressed: cur[4] > this.used[0],
-      useItem: cur[5] > this.used[1],
-      plant: cur[6] > this.used[2],
+      throwPressed: counts[0] > this.used[0],
+      useItem: counts[1] > this.used[1],
+      plant: counts[2] > this.used[2],
+      special: counts[3] > this.used[3],
+      tower: counts[4] > this.used[4],
+      bomb: counts[5] > this.used[5],
     };
     // One press used per step; more waiting go on the next steps.
     if (input.throwPressed) this.used[0]++;
     if (input.useItem) this.used[1]++;
     if (input.plant) this.used[2]++;
+    if (input.special) this.used[3]++;
+    if (input.tower) this.used[4]++;
+    if (input.bomb) this.used[5]++;
     return input;
   }
 }
 
 function toFrame(raw: unknown): InputFrame | null {
-  if (!Array.isArray(raw) || raw.length !== 7) return null;
+  if (!Array.isArray(raw) || (raw.length !== 7 && raw.length !== 9 && raw.length !== 10)) return null;
   if (!raw.every((v) => typeof v === "number" && Number.isFinite(v))) return null;
-  const [seq, dx, dz, held, t, i, p] = raw as number[];
+  const [seq, dx, dz, held, t, i, p, sp = 0, tw = 0, bm = 0] = raw as number[];
   const len = Math.hypot(dx, dz);
   const k = len > 1 ? 1 / len : 1;
-  return [Math.floor(seq), dx * k, dz * k, held & 7, Math.max(0, Math.floor(t)), Math.max(0, Math.floor(i)), Math.max(0, Math.floor(p))];
+  return [
+    Math.floor(seq),
+    dx * k,
+    dz * k,
+    held & 7,
+    Math.max(0, Math.floor(t)),
+    Math.max(0, Math.floor(i)),
+    Math.max(0, Math.floor(p)),
+    Math.max(0, Math.floor(sp)),
+    Math.max(0, Math.floor(tw)),
+    Math.max(0, Math.floor(bm)),
+  ];
 }

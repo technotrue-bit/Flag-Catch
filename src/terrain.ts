@@ -159,12 +159,22 @@ export function groundHeight(x: number, z: number): number {
   return h;
 }
 
-function heightAt(x: number, z: number): number {
-  const u = x / sx;
-  const v = z / sz;
+/** Pure base island height (without bridge decks), safe for off-singleton baking. */
+export function evalBaseHeight(
+  w: WorldDef,
+  m: MapDef,
+  scaleX: number,
+  scaleZ: number,
+  bXs: readonly number[],
+  bWidth: number,
+  x: number,
+  z: number,
+): number {
+  const u = x / scaleX;
+  const v = z / scaleZ;
   let f = Math.max(lobe(u, v, 0, 0, 40, 32), lobe(u, v, 0, HOME_V, 34, 32), lobe(u, v, 0, -HOME_V, 34, 32));
-  const allLand = world.ground === "land";
-  const openConquest = !!world.conquest;
+  const allLand = w.ground === "land";
+  const openConquest = !!w.conquest;
   const inside = allLand
     ? smooth(clamp01((LAYOUT_HALF_X - 1 - Math.abs(u)) / 4)) * smooth(clamp01((LAYOUT_HALF_Z - 1 - Math.abs(v)) / 4))
     : openConquest
@@ -174,13 +184,13 @@ function heightAt(x: number, z: number): number {
   else if (openConquest) f = Math.max(f, 0.64 * inside - 0.35 * (1 - inside));
   const land = clamp01((f - 0.08) * 3);
   const rolls = 1.3 * Math.cos(u * 0.13) * Math.cos(v * 0.1) + 0.8 * Math.cos((u - v) * 0.07);
-  const lagoons = 5.5 * world.lagoons * (bump(u - 13, v + 6, 55) + bump(u + 13, v - 6, 55));
+  const lagoons = 5.5 * w.lagoons * (bump(u - 13, v + 6, 55) + bump(u + 13, v - 6, 55));
   const hills = 3.2 * (bump(u + 20, v - 66, 90) + bump(u - 20, v + 66, 90));
   let h = DOME * f + (rolls + hills) * land - lagoons - 1.2;
   let still = NaN;
-  if (world.id !== "home") h += world.shape(u, v, land) * (still = calm(x, u, v));
-  if (map.gigantic) {
-    const lakes = world.liquid === "lava" || allLand || openConquest ? 0 : 1;
+  if (w.id !== "home") h += w.shape(u, v, land) * (still = calmAt(w, m, bXs, bWidth, x, u, v));
+  if (m.gigantic) {
+    const lakes = w.liquid === "lava" || allLand || openConquest ? 0 : 1;
     h -= 6 * lakes * (bump(u + 26, v + 14, 70) + bump(u - 26, v - 14, 70));
     h -= 5 * lakes * (bump(u - 22, v - 82, 40) + bump(u + 22, v + 82, 40));
     h += 3 * land * (bump(u + 24, v - 46, 60) + bump(u - 24, v + 46, 60));
@@ -188,8 +198,8 @@ function heightAt(x: number, z: number): number {
     for (const [ou, ov] of OUTPOSTS) pad = Math.max(pad, bump(u - ou, v - ov, 40));
     h = Math.max(h, h * (1 - pad) + 2.6 * pad);
   }
-  if (world.fill) {
-    const k = world.fill(u, v) * (still === still ? still : calm(x, u, v));
+  if (w.fill) {
+    const k = w.fill(u, v) * (still === still ? still : calmAt(w, m, bXs, bWidth, x, u, v));
     if (k > 0) h += (Math.max(h, 1.6) - h) * Math.min(1, k);
   }
   // Keep diagonal Conquest control flag pads dry and level.
@@ -198,8 +208,21 @@ function heightAt(x: number, z: number): number {
     if (cPad > 0.01) h = Math.max(h, h * (1 - cPad) + 2.4 * cPad);
   }
   if (allLand) h = Math.max(h, 0.5 * inside - 4 * (1 - inside));
-  const b = bridge(x, v);
-  return Math.max(h, b > 0.01 ? DOME * b - 1.2 : -Infinity, -6);
+  return Math.max(h, -6);
+}
+
+/** Pure analytic bridge deck height at (x, z), or -Infinity when clear of bridge channels. */
+export function evalBridgeHeight(scaleZ: number, bXs: readonly number[], bWidth: number, x: number, z: number): number {
+  if (!bXs.length) return -Infinity;
+  const v = z / scaleZ;
+  const b = bridgeAt(bXs, bWidth, x, v);
+  return b > 0.01 ? DOME * b - 1.2 : -Infinity;
+}
+
+function heightAt(x: number, z: number): number {
+  const h = evalBaseHeight(world, map, sx, sz, bridgeXs, bridgeWidth, x, z);
+  const bh = evalBridgeHeight(sz, bridgeXs, bridgeWidth, x, z);
+  return bh > h ? bh : h;
 }
 
 /** Where an animal rests: the ground, or the water surface over water. */
@@ -280,16 +303,16 @@ export function fromLayout(u: number, v: number): [number, number] {
 }
 
 /** 1 on open ground, falling to 0 on each base pad and where a bridge lands, so worlds never tilt them. */
-function calm(x: number, u: number, v: number): number {
+function calmAt(w: WorldDef, m: MapDef, bXs: readonly number[], bWidth: number, x: number, u: number, v: number): number {
   let c = (1 - bump(u, v - LAYOUT_BASE_Z, 110)) * (1 - bump(u, v + LAYOUT_BASE_Z, 110));
-  if (map.gigantic) for (const [ou, ov] of OUTPOSTS) c *= 1 - bump(u - ou, v - ov, 60);
-  if (world.conquest) {
+  if (m.gigantic) for (const [ou, ov] of OUTPOSTS) c *= 1 - bump(u - ou, v - ov, 60);
+  if (w.conquest) {
     c *= (1 - bump(u + 24, v - 52, 85)) * (1 - bump(u, v, 85)) * (1 - bump(u - 24, v + 52, 85));
   }
   const landing = 1 - smooth(clamp01((Math.abs(Math.abs(v) - LAYOUT_EDGE) - 6) / 8));
   if (landing > 0) {
     let near = 0;
-    for (const bx of bridgeXs) near = Math.max(near, Math.exp(-((x - bx) ** 2) / (bridgeWidth * 3)));
+    for (const bx of bXs) near = Math.max(near, Math.exp(-((x - bx) ** 2) / (bWidth * 3)));
     c *= 1 - landing * near;
   }
   return c;
@@ -302,12 +325,16 @@ function lobe(u: number, v: number, cu: number, cv: number, ru: number, rv: numb
 }
 
 /** Bridge decks: laid out along the channel in layout units, but a fixed width in meters. */
-function bridge(x: number, v: number): number {
+function bridgeAt(bXs: readonly number[], bWidth: number, x: number, v: number): number {
   const along = 1 - smooth(clamp01((Math.abs(Math.abs(v) - LAYOUT_EDGE) - 8) / 5));
   if (along <= 0) return 0;
   let across = 0;
-  for (const bx of bridgeXs) across = Math.max(across, Math.exp(-((x - bx) ** 2) / bridgeWidth));
+  for (const bx of bXs) across = Math.max(across, Math.exp(-((x - bx) ** 2) / bWidth));
   return 0.45 * across * along;
+}
+
+function bridge(x: number, v: number): number {
+  return bridgeAt(bridgeXs, bridgeWidth, x, v);
 }
 
 function bump(du: number, dv: number, spread: number): number {

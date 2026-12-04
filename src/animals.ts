@@ -26,7 +26,7 @@ export const STYLE_NAMES: Record<Style, string> = {
 export type PrimaryWeapon = "firecracker" | "bash" | "shotgun" | "smg";
 
 /** Signature secondary ability on Special button (Q / F / HUD button). */
-export type KitAbility = "trunk" | "roar";
+export type KitAbility = "trunk" | "roar" | "escort" | "healflag";
 
 export interface AnimalDef {
   id: string;
@@ -54,12 +54,14 @@ export interface AnimalDef {
   style: Style;
   /** How well it holds the road on ice; the default slides. */
   iceGrip?: number;
-  /** A flyer's special on Jump: the bomb, or the Glide Fish's homing missiles. */
-  special?: "missiles";
+  /** A flyer's special on Jump: standard bomb if omitted, or Glide Fish water-dive / Axolotl heal beam. */
+  special?: "missiles" | "glidedive" | "healbeam";
   /** Signature primary weapon kit (v0.5). */
   weapon?: PrimaryWeapon;
-  /** Signature active ability (v0.5). */
+  /** Signature active ability (v0.5/v1.0). */
   ability?: KitAbility;
+  /** True only for the Axolotl: the exclusive medic able to plant respawn flags and revive rides. */
+  medic?: boolean;
 }
 
 const BASE = {
@@ -225,8 +227,9 @@ export const ANIMALS: Record<string, AnimalDef> = {
     turnRate: 3.9,
     jumpSpeed: 10,
     floatTime: 2.6,
-    special: "missiles",
-    perk: "Fires 3 homing missiles, turns well",
+    special: "glidedive",
+    ability: "escort",
+    perk: "Over-water 2x dive boost & 3 mini-fish rocket escorts",
   }),
   bat: animal({
     id: "bat",
@@ -256,9 +259,30 @@ export const ANIMALS: Record<string, AnimalDef> = {
     dive: true,
     perk: "Giant pogo jumps, dives, huge timed hop boosts",
   }),
+  axolotl: animal({
+    id: "axolotl",
+    style: "allrounder",
+    name: "Heli Axolotl",
+    cls: "air",
+    landSpeed: 9.5,
+    waterSpeed: 10,
+    airSpeed: 11.8,
+    turnRate: 3.6,
+    jumpSpeed: 8.5,
+    floatTime: 3.0,
+    special: "healbeam",
+    ability: "healflag",
+    medic: true,
+    perk: "Only medic! Lock-on heal beam, 16m heal flag & cluster heal bomb",
+  }),
 };
 
 export const ANIMAL_IDS = Object.keys(ANIMALS);
+
+/** True only for the Axolotl — the exclusive medic in Flag Pop v1.0. */
+export function isMedicAnimal(id: string): boolean {
+  return id === "axolotl";
+}
 
 /** Flyers are always in the air: the stick steers and sets the speed, Jump drops a bomb and Throw fires the confetti gun. */
 export function flies(def: AnimalDef): boolean {

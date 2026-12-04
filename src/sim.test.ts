@@ -505,7 +505,7 @@ describe("health, knockouts and medics", () => {
   });
 
   it("a medic plants a respawn flag at most every 30 seconds, and teammates come back there", () => {
-    const m = quiet({ humanMedic: true });
+    const m = quiet({ humanAnimal: "axolotl", humanMedic: true });
     const me = m.players[0];
     const [x, z] = [0, 0];
     me.x = x;
@@ -535,7 +535,7 @@ describe("health, knockouts and medics", () => {
   });
 
   it("an enemy knocks a respawn flag down by driving into it", () => {
-    const m = quiet({ humanMedic: true });
+    const m = quiet({ humanAnimal: "axolotl", humanMedic: true });
     const me = m.players[0];
     me.x = 0;
     me.z = 0;

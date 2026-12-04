@@ -50,7 +50,7 @@ export interface Unlock {
 export const UNLOCKS: readonly Unlock[] = [
   {
     at: 0,
-    animals: ["lion", "wolf", "mammoth"],
+    animals: ["lion", "wolf", "mammoth", "axolotl"],
     worlds: ["home", "timberlands", "snowpeak", "harbor"],
     modes: ["capture", "hoard", "deathmatch", "horde", "conquest"],
   },

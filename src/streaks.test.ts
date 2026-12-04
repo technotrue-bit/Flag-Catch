@@ -113,34 +113,21 @@ describe("kill streaks", () => {
   });
 });
 
-describe("the Glide Fish's missiles", () => {
-  it("fires three homing missiles, each after its own enemy, then reloads for 30 seconds", () => {
-    expect(ANIMALS.flyfish.special).toBe("missiles");
-    expect(tune.fishReload).toBe(30);
+describe("the Glide Fish's v1.0 kit", () => {
+  it("summons 3 orbiting mini fish on Special that fire homing mini rockets every 5s, with a 90s cooldown", () => {
+    expect(ANIMALS.flyfish.special).toBe("glidedive");
+    expect(ANIMALS.flyfish.ability).toBe("escort");
+    expect(tune.escortCooldown).toBe(90);
     const { m, me, foes } = setup(3, "flyfish");
     place(me, 0, 20);
     me.heading = Math.PI;
-    foes.forEach((f, i) => place(f, -10 + i * 10, 4));
-    step(m, { ...NO_INPUT, jump: true });
-    const missiles = m.fires.filter((f) => f.owner === 0 && f.homing !== undefined && f.homing !== -1);
-    expect(missiles.length).toBe(3);
-    expect(new Set(missiles.map((f) => f.homing)).size).toBe(3);
-    expect(m.fires.some((f) => f.owner === 0 && f.bomb)).toBe(false);
-    expect(me.bombCd).toBeCloseTo(tune.fishReload, 0);
-    // Pressing again while it reloads does nothing.
-    step(m, NO_INPUT);
-    step(m, { ...NO_INPUT, jump: true });
-    expect(m.fires.filter((f) => f.owner === 0 && f.homing !== undefined && f.homing !== -1).length).toBe(3);
-    // They find their targets.
-    for (let i = 0; i < 4 / STEP; i++) step(m, NO_INPUT);
-    expect(foes.filter((f) => f.hp < tune.maxHits || f.stun > 0).length).toBeGreaterThanOrEqual(2);
-    // Ready again after 30 seconds, and says so.
-    let ready = false;
-    for (let i = 0; i < 27 / STEP && !ready; i++) {
-      step(m, NO_INPUT);
-      ready = m.events.some((e) => e.kind === "bombReady" && e.player === 0);
-    }
-    expect(ready).toBe(true);
+    foes.forEach((f, i) => place(f, -6 + i * 6, 12));
+    step(m, { ...NO_INPUT, special: true });
+    expect(m.miniFish.filter((f) => f.owner === 0).length).toBe(3);
+    expect(me.specialCd).toBeCloseTo(90, 0);
+    // Mini fish fire homing 0.5-damage mini rockets at enemies in range.
+    for (let i = 0; i < 6 / STEP; i++) step(m, NO_INPUT);
+    expect(foes.some((f) => f.hp < tune.maxHits)).toBe(true);
   });
 
   it("other flyers still drop bombs", () => {
@@ -151,15 +138,16 @@ describe("the Glide Fish's missiles", () => {
     expect(m.events.some((e) => e.kind === "missiles")).toBe(false);
   });
 
-  it("CPU Glide Fish fire their missiles in a real match", () => {
-    let volleys = 0;
+  it("CPU Glide Fish deploy their mini-fish escort in a real match", () => {
+    let summons = 0;
     for (const seed of [1, 2]) {
       const m = createMatch({ ...opts, seed, humanAnimal: "flyfish" });
-      for (let i = 0; i < 60 / STEP; i++) {
+      for (let i = 0; i < 60 / STEP && summons === 0; i++) {
         step(m, NO_INPUT);
-        volleys += m.events.filter((e) => e.kind === "missiles" && e.player !== 0).length;
+        summons += m.events.filter((e) => e.kind === "escortSpawn" && e.player !== 0).length;
       }
+      if (summons > 0) break;
     }
-    expect(volleys).toBeGreaterThan(0);
-  });
+    expect(summons).toBeGreaterThan(0);
+  }, 20000);
 });

@@ -1,20 +1,36 @@
 /**
- * What the host sends about a running match, about 20 times a second, and how a phone puts it into its own copy of
- * the match. The host's copy is the real one; every other phone only draws, so a snapshot carries what is drawn and
- * shown (positions, flags, shots, scores, the clock) and not what the CPUs are thinking. Numbers are rounded and
- * packed in flat arrays to keep each one small (well under 2 KB for 8 a side).
+ * Snapshot state sent from host to guests (~20 Hz) and applied directly in
+ * canonical world coordinates (no View flipping). Presentation layers (world,
+ * main, hud) render each player's own team as Blue and own homeland at the
+ * bottom of the minimap purely in UI/camera space.
  */
-import { ITEMS, type ItemKind, type Match, type Player, type SimEvent, type Team } from "../sim";
-import type { View } from "./view";
+import { isMedicAnimal } from "../animals";
+import { ITEMS, type ItemKind, type Match, type Player, type Team } from "../sim";
 
-const ITEM_IDS = Object.keys(ITEMS) as ItemKind[];
+export const ITEM_IDS = Object.keys(ITEMS) as ItemKind[];
 
 /** Numbers per player in Snap.P. */
 export const PN = 16;
 /** Numbers per flag in Snap.F. */
-const FN = 9;
+export const FN = 9;
 /** Numbers per shot in Snap.X. */
-const XN = 13;
+export const XN = 13;
+/** Numbers per control flag in Snap.cf. */
+export const CFN = 5;
+/** Numbers per building in Snap.bl. */
+export const BLN = 2;
+/** Numbers per rocket tower in Snap.tw. */
+export const TWN = 8;
+/** Numbers per crater in Snap.cr. */
+export const CRN = 6;
+/** Numbers per mini fish escort in Snap.mf. */
+export const MFN = 9;
+/** Numbers per Axolotl healing flag in Snap.hf. */
+export const HFN = 10;
+/** Numbers per Axolotl heal pickup in Snap.hp. */
+export const HPN = 7;
+/** Numbers per active heal beam pair in Snap.hb. */
+export const HBN = 2;
 
 export interface Snap {
   /** Host match time, seconds. */
@@ -31,10 +47,35 @@ export interface Snap {
   R: number[];
   S: number[];
   K: number[];
-  /** The scoreboard: knockouts, times knocked out and streak, three numbers per player. Older hosts leave it out. */
+  /** Scoreboard: [kos, outs, streak, assists] (4 per player) or legacy 3 per player. */
   B?: number[];
-  /** For the phone it goes to: the last of its inputs the host has used, and its own player in full (see ME_KEYS). */
+  /** Conquest control flags: [owner, progress, contested, cap0, cap1] per flag. */
+  cf?: number[];
+  /** Destructible buildings: [hp, stateCode] per building. */
+  bl?: number[];
+  /** Conquest mini rocket towers: [id, owner, team, x, y, z, hp, yaw] per tower. */
+  tw?: number[];
+  /** Lightning craters: [id, x, y, z, r, itemIdx] per crater. */
+  cr?: number[];
+  /** Conquest dominance countdown: [team, timer, peakLead]. */
+  dom?: [number, number, number];
+  /** Horde wave state: [wave, maxWaves, teamSize, enemyCap, toSpawn, active, breakT, waveTotal, waveDefeated]. */
+  ho?: number[];
+  /** Kill-leader crown holder player id, or -1. */
+  crown?: number;
+  /** Glide Fish orbiting mini-fish escorts: [id, owner, team, slot, x, y, z, hp, life]. */
+  mf?: number[];
+  /** Axolotl healing flags: [id, owner, team, x, y, z, radius, life, shieldT, hitsLeft]. */
+  hf?: number[];
+  /** Axolotl heal pickups: [id, owner, team, x, y, z, life]. */
+  hp?: number[];
+  /** Active Axolotl heal beams: [healerId, targetId] pairs. */
+  hb?: number[];
+  /** Binary delta sequence id (set by binary codec). */
+  seq?: number;
+  /** Last input sequence acknowledged by the host for this recipient. */
   a?: number;
+  /** Recipient's own player state in full for client-side prediction reconciliation. */
   me?: Partial<Record<MeKey, unknown>>;
 }
 
@@ -42,13 +83,28 @@ const r2 = (v: number) => Math.round(v * 100) / 100;
 const r1 = (v: number) => Math.round(v * 10) / 10;
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 
+export function playerBits(p: Player): number {
+  return (
+    (p.onSurface ? 1 : 0) |
+    (p.diving ? 2 : 0) |
+    (p.medium === "water" ? 4 : 0) |
+    (p.medium === "air" ? 8 : 0) |
+    (p.medic ? 16 : 0) |
+    (p.cpu ? 32 : 0) |
+    (p.downed ? 64 : 0) |
+    (p.celebrateT > 0 ? 128 : 0) |
+    (p.buffT > 0 ? 256 : 0) |
+    (p.reviveT > 0 ? 512 : 0) |
+    (p.crownBuffT > 0 ? 1024 : 0) |
+    (p.glideDiveT > 0 ? 2048 : 0)
+  );
+}
+
 export function encodeSnap(m: Match): Snap {
   const P: number[] = [];
   const B: number[] = [];
   for (const p of m.players) {
-    B.push(p.kos, p.outs, p.streak);
-    const bits =
-      (p.onSurface ? 1 : 0) | (p.diving ? 2 : 0) | (p.medium === "water" ? 4 : 0) | (p.medium === "air" ? 8 : 0) | (p.medic ? 16 : 0) | (p.cpu ? 32 : 0);
+    B.push(p.kos, p.outs, p.streak, p.assists);
     P.push(
       r2(p.x),
       r2(p.y),
@@ -56,11 +112,11 @@ export function encodeSnap(m: Match): Snap {
       r3(p.heading),
       r2(p.speed),
       r2(p.vy),
-      bits,
+      playerBits(p),
       p.carrying,
       r1(p.stun),
       r1(p.out),
-      p.hp,
+      r1(p.hp),
       p.item ? ITEM_IDS.indexOf(p.item) : -1,
       r1(p.shieldT),
       r1(p.starT),
@@ -69,16 +125,33 @@ export function encodeSnap(m: Match): Snap {
     );
   }
   const F: number[] = [];
-  for (const f of m.flags) F.push(f.state === "home" ? 0 : f.state === "carried" ? 1 : 2, r2(f.x), r2(f.y), r2(f.z), f.carrier, f.team, f.base, f.slot, r1(f.timer));
+  for (const f of m.flags) {
+    F.push(f.state === "home" ? 0 : f.state === "carried" ? 1 : 2, r2(f.x), r2(f.y), r2(f.z), f.carrier, f.team, f.base, f.slot, r1(f.timer));
+  }
   const X: number[] = [];
   for (const f of m.fires) {
-    X.push(f.id, f.owner, f.team, r2(f.x), r2(f.y), r2(f.z), r2(f.vx), r2(f.vy), r2(f.vz), (f.bomb ? 1 : 0) | (f.confetti ? 2 : 0) | (f.skidding ? 4 : 0), f.homing ?? -1, f.seek ?? -1, r2(f.life));
+    X.push(
+      f.id,
+      f.owner,
+      f.team,
+      r2(f.x),
+      r2(f.y),
+      r2(f.z),
+      r2(f.vx),
+      r2(f.vy),
+      r2(f.vz),
+      (f.bomb ? 1 : 0) | (f.confetti ? 2 : 0) | (f.skidding ? 4 : 0) | (f.healCluster ? 8 : 0) | (f.style === "minirocket" ? 16 : 0),
+      f.homing ?? -1,
+      f.seek ?? -1,
+      r2(f.life),
+    );
   }
   const R: number[] = [];
   for (const r of m.respawns) R.push(r.id, r.team, r.owner, r2(r.x), r2(r.z));
   const K: number[] = [];
   for (const s of m.strikes) K.push(r2(s.x), r2(s.z), r2(s.t));
-  return {
+
+  const snap: Snap = {
     t: r3(m.time),
     tl: r2(m.timeLeft),
     sc: [m.scores[0], m.scores[1]],
@@ -93,10 +166,58 @@ export function encodeSnap(m: Match): Snap {
     S: m.stations.map((s) => r1(s.cd)),
     K,
     B,
+    crown: m.crownHolder,
   };
+
+  if (m.controlFlags.length) {
+    const cf: number[] = [];
+    for (const c of m.controlFlags) cf.push(c.owner, r3(c.progress), c.contested ? 1 : 0, c.capCount[0], c.capCount[1]);
+    snap.cf = cf;
+    snap.dom = [m.dominance.team, r2(m.dominance.timer), r2(m.dominance.peakLead)];
+  }
+  if (m.buildings.length) {
+    const bl: number[] = [];
+    for (const b of m.buildings) bl.push(r1(b.hp), b.state === "intact" ? 0 : b.state === "damaged" ? 1 : 2);
+    snap.bl = bl;
+  }
+  if (m.towers.length) {
+    const tw: number[] = [];
+    for (const t of m.towers) tw.push(t.id, t.owner, t.team, r2(t.x), r2(t.y), r2(t.z), r1(t.hp), r3(t.yaw));
+    snap.tw = tw;
+  }
+  if (m.craters.length) {
+    const cr: number[] = [];
+    for (const c of m.craters) cr.push(c.id, r2(c.x), r2(c.y), r2(c.z), r2(c.r), c.item ? ITEM_IDS.indexOf(c.item) : -1);
+    snap.cr = cr;
+  }
+  if (m.horde) {
+    const h = m.horde;
+    snap.ho = [h.wave, h.maxWaves, h.teamSize, h.enemyCap, h.toSpawn, h.active, r2(h.breakT), h.waveTotal, h.waveDefeated];
+  }
+  if (m.miniFish.length) {
+    const mf: number[] = [];
+    for (const f of m.miniFish) mf.push(f.id, f.owner, f.team, f.slot, r2(f.x), r2(f.y), r2(f.z), r1(f.hp), r1(f.life));
+    snap.mf = mf;
+  }
+  if (m.healFlags.length) {
+    const hf: number[] = [];
+    for (const f of m.healFlags) hf.push(f.id, f.owner, f.team, r2(f.x), r2(f.y), r2(f.z), r1(f.radius), r1(f.life), r2(f.shieldT), f.hitsLeft);
+    snap.hf = hf;
+  }
+  if (m.healPickups.length) {
+    const hp: number[] = [];
+    for (const pk of m.healPickups) hp.push(pk.id, pk.owner, pk.team, r2(pk.x), r2(pk.y), r2(pk.z), r1(pk.life));
+    snap.hp = hp;
+  }
+  const hb: number[] = [];
+  for (const p of m.players) {
+    if (p.healTarget >= 0 && p.out <= 0) hb.push(p.id, p.healTarget);
+  }
+  if (hb.length) snap.hb = hb;
+  return snap;
 }
 
-/** Your own player, sent whole to your phone so it can keep moving you ahead of the host (see sim predict). */
+/** Your own player, sent whole so your client can predict ahead of the host cleanly. */
 export const ME_KEYS = [
   "x",
   "y",
@@ -121,6 +242,7 @@ export const ME_KEYS = [
   "turboT",
   "out",
   "hp",
+  "maxHp",
   "healCd",
   "item",
   "itemHeld",
@@ -130,6 +252,9 @@ export const ME_KEYS = [
   "bombCd",
   "streak",
   "bestStreak",
+  "kos",
+  "outs",
+  "assists",
   "heat",
   "overheat",
   "gunCd",
@@ -139,6 +264,25 @@ export const ME_KEYS = [
   "carrying",
   "score",
   "medic",
+  "hopWindowT",
+  "hopChain",
+  "hopBoostT",
+  "specialCd",
+  "buffT",
+  "bashT",
+  "smgBurst",
+  "smgTick",
+  "celebrateT",
+  "towerCd",
+  "downed",
+  "reviveT",
+  "reviver",
+  "spawnTarget",
+  "glideDiveT",
+  "crownBuffT",
+  "healTarget",
+  "healTick",
+  "diveWasHeld",
 ] as const satisfies ReadonlyArray<keyof Player>;
 export type MeKey = (typeof ME_KEYS)[number];
 
@@ -148,23 +292,17 @@ export function encodeMe(p: Player): Partial<Record<MeKey, unknown>> {
   return out;
 }
 
-/** Puts your own player from the host (in the host's frame) into your copy, turned into your frame. */
-export function applyMe(local: Match, view: View, me: Partial<Record<MeKey, unknown>>): void {
-  const p = local.players[0];
+/** Puts your authoritative player state directly into `local.players[local.localPlayerId]`. */
+export function applyMe(local: Match, me: Partial<Record<MeKey, unknown>>): void {
+  const p = local.players[local.localPlayerId];
+  if (!p) return;
   for (const k of ME_KEYS) {
     const v = me[k];
     if (v === undefined) continue;
     if (typeof v === "number" && !Number.isFinite(v)) continue;
     (p as unknown as Record<string, unknown>)[k] = v;
   }
-  p.x = view.x(p.x);
-  p.z = view.z(p.z);
-  p.kx = view.x(p.kx);
-  p.kz = view.z(p.kz);
-  p.sx = view.x(p.sx);
-  p.sz = view.z(p.sz);
-  p.heading = view.heading(p.heading);
-  p.carrying = view.flag(p.carrying);
+  p.medic = isMedicAnimal(p.def.id);
 }
 
 const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
@@ -176,41 +314,50 @@ function lerpAngle(a: number, b: number, k: number): number {
 }
 
 /**
- * Puts the match as it was part way (k, 0 to 1) from snapshot `a` to `b` into `local`, this phone's copy, turned into
- * its frame by `view`. `skip` leaves a player's position alone (yours, which this phone moves itself).
+ * Applies interpolated canonical snapshot state between `a` and `b` at factor `k` (0..1)
+ * directly into `local`. `skip` leaves one player's predicted kinematics untouched.
  */
-export function applySnap(local: Match, view: View, a: Snap, b: Snap, k: number, skip = -1): void {
+export function applySnap(local: Match, a: Snap, b: Snap, k: number, skip = -1): void {
   const n = local.players.length;
   if (b.P.length !== n * PN || a.P.length !== b.P.length) return;
+  const bStride = b.B ? (b.B.length === n * 4 ? 4 : b.B.length === n * 3 ? 3 : 0) : 0;
   for (let h = 0; h < n; h++) {
-    const p = local.players[view.player(h)];
+    const p = local.players[h];
     const o = h * PN;
     const B = b.P;
     const A = a.P;
     const bits = B[o + 6];
     p.cpu = (bits & 32) !== 0;
-    p.medic = (bits & 16) !== 0;
+    p.medic = isMedicAnimal(p.def.id);
     p.score = B[o + 15];
     p.item = B[o + 11] >= 0 ? (ITEM_IDS[B[o + 11]] ?? null) : null;
-    if (b.B && b.B.length === n * 3) {
-      p.kos = b.B[h * 3];
-      p.outs = b.B[h * 3 + 1];
-      p.streak = b.B[h * 3 + 2];
+    if (bStride > 0 && b.B) {
+      p.kos = b.B[h * bStride];
+      p.outs = b.B[h * bStride + 1];
+      p.streak = b.B[h * bStride + 2];
+      if (bStride === 4) p.assists = b.B[h * 4 + 3];
     }
     if (p.id === skip) continue;
     // A jump across the island (a respawn) snaps instead of sliding.
     const far = Math.abs(A[o] - B[o]) + Math.abs(A[o + 2] - B[o + 2]) > 6;
     const kk = far ? 1 : k;
-    p.x = view.x(lerp(A[o], B[o], kk));
+    p.x = lerp(A[o], B[o], kk);
     p.y = lerp(A[o + 1], B[o + 1], kk);
-    p.z = view.z(lerp(A[o + 2], B[o + 2], kk));
-    p.heading = view.heading(lerpAngle(A[o + 3], B[o + 3], kk));
+    p.z = lerp(A[o + 2], B[o + 2], kk);
+    p.heading = lerpAngle(A[o + 3], B[o + 3], kk);
     p.speed = lerp(A[o + 4], B[o + 4], kk);
     p.vy = B[o + 5];
     p.onSurface = (bits & 1) !== 0;
     p.diving = (bits & 2) !== 0;
     p.medium = bits & 8 ? "air" : bits & 4 ? "water" : "land";
-    p.carrying = view.flag(B[o + 7]);
+    p.downed = (bits & 64) !== 0;
+    p.celebrateT = (bits & 128) !== 0 ? Math.max(p.celebrateT, 0.35) : 0;
+    p.buffT = (bits & 256) !== 0 ? Math.max(p.buffT, 0.3) : 0;
+    p.reviveT = (bits & 512) !== 0 ? Math.max(p.reviveT, 0.25) : 0;
+    p.crownBuffT = (bits & 1024) !== 0 ? Math.max(p.crownBuffT, 0.3) : 0;
+    p.glideDiveT = (bits & 2048) !== 0 ? Math.max(p.glideDiveT, 0.3) : 0;
+    p.healTarget = -1;
+    p.carrying = B[o + 7];
     p.stun = B[o + 8];
     p.out = B[o + 9];
     p.hp = B[o + 10];
@@ -218,23 +365,24 @@ export function applySnap(local: Match, view: View, a: Snap, b: Snap, k: number,
     p.starT = B[o + 13];
     p.turboT = B[o + 14];
   }
+
   for (let h = 0; h < local.flags.length && (h + 1) * FN <= b.F.length; h++) {
-    const f = local.flags[view.flag(h)];
+    const f = local.flags[h];
     const o = h * FN;
     const B = b.F;
-    const A = a.F;
+    const A = a.F.length === b.F.length ? a.F : b.F;
     const state = B[o];
     f.state = state === 0 ? "home" : state === 1 ? "carried" : "dropped";
     const kk = A[o] === state ? k : 1;
-    f.x = view.x(lerp(A[o + 1], B[o + 1], kk));
+    f.x = lerp(A[o + 1], B[o + 1], kk);
     f.y = lerp(A[o + 2], B[o + 2], kk);
-    f.z = view.z(lerp(A[o + 3], B[o + 3], kk));
-    f.carrier = view.player(B[o + 4]);
-    f.team = view.team(B[o + 5] as Team);
-    f.base = view.base(B[o + 6]);
+    f.z = lerp(A[o + 3], B[o + 3], kk);
+    f.carrier = B[o + 4];
+    f.team = B[o + 5] as Team;
+    f.base = B[o + 6];
     f.slot = B[o + 7];
     f.timer = B[o + 8];
-    // A carried flag rides its carrier, wherever this phone draws them.
+    // A carried flag rides its carrier wherever this client draws them.
     if (f.state === "carried" && f.carrier >= 0 && f.carrier < n) {
       const c = local.players[f.carrier];
       f.x = c.x;
@@ -242,7 +390,8 @@ export function applySnap(local: Match, view: View, a: Snap, b: Snap, k: number,
       f.z = c.z;
     }
   }
-  // Shots: each one where it was part way between the two, new ones where they start.
+
+  // Shots: interpolate matched ids between snapshots; new ones start at B.
   const before = new Map<number, number>();
   for (let o = 0; o + XN <= a.X.length; o += XN) before.set(a.X[o], o);
   local.fires.length = 0;
@@ -254,54 +403,180 @@ export function applySnap(local: Match, view: View, a: Snap, b: Snap, k: number,
     const bits = B[o + 9];
     local.fires.push({
       id: B[o],
-      owner: view.player(B[o + 1]),
-      team: view.team(B[o + 2] as Team),
-      x: view.x(lerp(A[at + 3], B[o + 3], k)),
+      owner: B[o + 1],
+      team: B[o + 2] as Team,
+      x: lerp(A[at + 3], B[o + 3], k),
       y: lerp(A[at + 4], B[o + 4], k),
-      z: view.z(lerp(A[at + 5], B[o + 5], k)),
-      vx: view.x(B[o + 6]),
+      z: lerp(A[at + 5], B[o + 5], k),
+      vx: B[o + 6],
       vy: B[o + 7],
-      vz: view.z(B[o + 8]),
+      vz: B[o + 8],
       bomb: (bits & 1) !== 0,
       confetti: (bits & 2) !== 0,
       skidding: (bits & 4) !== 0,
-      homing: B[o + 10] >= 0 ? view.player(B[o + 10]) : -1,
-      seek: B[o + 11] >= 0 ? view.player(B[o + 11]) : undefined,
+      healCluster: (bits & 8) !== 0,
+      style: (bits & 8) !== 0 ? "healbomb" : (bits & 16) !== 0 ? "minirocket" : undefined,
+      homing: B[o + 10] >= 0 ? B[o + 10] : -1,
+      seek: B[o + 11] >= 0 ? B[o + 11] : undefined,
       life: B[o + 12],
     });
   }
+
   local.respawns.length = 0;
   for (let o = 0; o + 5 <= b.R.length; o += 5) {
-    local.respawns.push({ id: b.R[o], team: view.team(b.R[o + 1] as Team), owner: view.player(b.R[o + 2]), x: view.x(b.R[o + 3]), z: view.z(b.R[o + 4]) });
+    local.respawns.push({ id: b.R[o], team: b.R[o + 1] as Team, owner: b.R[o + 2], x: b.R[o + 3], z: b.R[o + 4] });
   }
   b.S.forEach((cd, h) => {
-    const s = local.stations[view.station(h)];
+    const s = local.stations[h];
     if (s) s.cd = cd;
   });
   local.strikes.length = 0;
-  for (let o = 0; o + 3 <= b.K.length; o += 3) local.strikes.push({ x: view.x(b.K[o]), z: view.z(b.K[o + 1]), t: b.K[o + 2] });
+  for (let o = 0; o + 3 <= b.K.length; o += 3) local.strikes.push({ x: b.K[o], z: b.K[o + 1], t: b.K[o + 2] });
+
+  if (b.cf && local.controlFlags.length) {
+    const acf = a.cf && a.cf.length === b.cf.length ? a.cf : b.cf;
+    for (let i = 0; i < local.controlFlags.length && (i + 1) * CFN <= b.cf.length; i++) {
+      const cf = local.controlFlags[i];
+      const o = i * CFN;
+      cf.owner = b.cf[o] as Team | -1;
+      cf.progress = lerp(acf[o + 1], b.cf[o + 1], k);
+      cf.contested = b.cf[o + 2] !== 0;
+      cf.capCount[0] = b.cf[o + 3];
+      cf.capCount[1] = b.cf[o + 4];
+    }
+  }
+  if (b.bl && local.buildings.length) {
+    for (let i = 0; i < local.buildings.length && (i + 1) * BLN <= b.bl.length; i++) {
+      const bl = local.buildings[i];
+      const o = i * BLN;
+      bl.hp = b.bl[o] >= 0 ? b.bl[o] : bl.maxHp;
+      bl.state = b.bl[o + 1] === 0 ? "intact" : b.bl[o + 1] === 1 ? "damaged" : "destroyed";
+    }
+  }
+  if (b.tw !== undefined) {
+    local.towers.length = 0;
+    for (let o = 0; o + TWN <= b.tw.length; o += TWN) {
+      local.towers.push({
+        id: b.tw[o],
+        owner: b.tw[o + 1],
+        team: b.tw[o + 2] as Team,
+        x: b.tw[o + 3],
+        y: b.tw[o + 4],
+        z: b.tw[o + 5],
+        hp: b.tw[o + 6],
+        fireCd: 0,
+        yaw: b.tw[o + 7],
+      });
+    }
+  }
+  if (b.cr !== undefined) {
+    local.craters.length = 0;
+    for (let o = 0; o + CRN <= b.cr.length; o += CRN) {
+      const itemIdx = b.cr[o + 5];
+      local.craters.push({
+        id: b.cr[o],
+        x: b.cr[o + 1],
+        y: b.cr[o + 2],
+        z: b.cr[o + 3],
+        r: b.cr[o + 4],
+        item: itemIdx >= 0 ? (ITEM_IDS[itemIdx] ?? null) : null,
+      });
+    }
+  }
+  if (b.dom) {
+    local.dominance.team = b.dom[0] as Team | -1;
+    local.dominance.timer = b.dom[1];
+    local.dominance.peakLead = b.dom[2];
+  }
+  if (b.ho && b.ho.length >= 9 && local.horde) {
+    local.horde.wave = b.ho[0];
+    local.horde.maxWaves = b.ho[1];
+    local.horde.teamSize = b.ho[2];
+    local.horde.enemyCap = b.ho[3];
+    local.horde.toSpawn = b.ho[4];
+    local.horde.active = b.ho[5];
+    local.horde.breakT = b.ho[6];
+    local.horde.waveTotal = b.ho[7];
+    local.horde.waveDefeated = b.ho[8];
+  }
+  if (typeof b.crown === "number") local.crownHolder = b.crown;
+
+  // Mini fish escorts (interpolate matched ids between snapshots).
+  local.miniFish.length = 0;
+  if (b.mf && b.mf.length >= MFN) {
+    const prevMf = new Map<number, number>();
+    if (a.mf) for (let o = 0; o + MFN <= a.mf.length; o += MFN) prevMf.set(a.mf[o], o);
+    for (let o = 0; o + MFN <= b.mf.length; o += MFN) {
+      const id = b.mf[o];
+      const ao = prevMf.get(id);
+      const A = ao !== undefined && a.mf ? a.mf : b.mf;
+      const at = ao !== undefined ? ao : o;
+      local.miniFish.push({
+        id,
+        owner: b.mf[o + 1],
+        team: b.mf[o + 2] as Team,
+        slot: b.mf[o + 3],
+        x: lerp(A[at + 4], b.mf[o + 4], k),
+        y: lerp(A[at + 5], b.mf[o + 5], k),
+        z: lerp(A[at + 6], b.mf[o + 6], k),
+        hp: b.mf[o + 7],
+        life: b.mf[o + 8],
+        fireCd: 0,
+        angle: 0,
+      });
+    }
+  }
+  // Axolotl healing flags.
+  local.healFlags.length = 0;
+  if (b.hf && b.hf.length >= HFN) {
+    for (let o = 0; o + HFN <= b.hf.length; o += HFN) {
+      local.healFlags.push({
+        id: b.hf[o],
+        owner: b.hf[o + 1],
+        team: b.hf[o + 2] as Team,
+        x: b.hf[o + 3],
+        y: b.hf[o + 4],
+        z: b.hf[o + 5],
+        radius: b.hf[o + 6],
+        life: b.hf[o + 7],
+        shieldT: b.hf[o + 8],
+        hitsLeft: b.hf[o + 9],
+        healTick: 0,
+      });
+    }
+  }
+  // Axolotl heal pickups.
+  local.healPickups.length = 0;
+  if (b.hp && b.hp.length >= HPN) {
+    for (let o = 0; o + HPN <= b.hp.length; o += HPN) {
+      local.healPickups.push({
+        id: b.hp[o],
+        owner: b.hp[o + 1],
+        team: b.hp[o + 2] as Team,
+        x: b.hp[o + 3],
+        y: b.hp[o + 4],
+        z: b.hp[o + 5],
+        life: b.hp[o + 6],
+      });
+    }
+  }
+  // Active Axolotl heal beams (for remote Axolotls; local player keeps authoritative me.healTarget).
+  if (b.hb && b.hb.length >= HBN) {
+    for (let o = 0; o + HBN <= b.hb.length; o += HBN) {
+      const hid = b.hb[o];
+      const tid = b.hb[o + 1];
+      if (hid >= 0 && hid < n && hid !== skip) local.players[hid].healTarget = tid;
+    }
+  }
+
   local.time = lerp(a.t, b.t, k);
   local.timeLeft = Math.max(0, lerp(a.tl, b.tl, k));
-  const t0 = view.team(0);
-  local.scores[t0] = b.sc[0];
-  local.scores[1 - t0] = b.sc[1];
-  local.points[t0] = b.pt[0];
-  local.points[1 - t0] = b.pt[1];
+  local.scores[0] = b.sc[0];
+  local.scores[1] = b.sc[1];
+  local.points[0] = b.pt[0];
+  local.points[1] = b.pt[1];
   local.overtime = b.ot === 1;
   local.over = b.ov === 1;
-  local.wind[0] = view.x(b.w[0]);
-  local.wind[1] = view.z(b.w[1]);
-}
-
-/** A host event turned into this phone's frame. */
-export function mapEvent(e: SimEvent, view: View): SimEvent {
-  const out = { ...e } as Record<string, unknown>;
-  if (typeof out.x === "number") out.x = view.x(out.x);
-  if (typeof out.z === "number") out.z = view.z(out.z);
-  if (typeof out.player === "number" && out.player >= 0) out.player = view.player(out.player);
-  if (typeof out.by === "number" && out.by >= 0) out.by = view.player(out.by);
-  if (out.team === 0 || out.team === 1) out.team = view.team(out.team);
-  if (typeof out.station === "number") out.station = view.station(out.station);
-  if (e.kind === "end" && e.winner !== -1) out.winner = view.team(e.winner);
-  return out as unknown as SimEvent;
+  local.wind[0] = b.w[0];
+  local.wind[1] = b.w[1];
 }

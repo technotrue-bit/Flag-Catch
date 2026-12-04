@@ -3,13 +3,13 @@
  * match. Built from the same cards and buttons as the rest of the menus. Players appear only by their site
  * username; nothing here lets anyone type to anyone.
  */
-import { ANIMALS, ANIMAL_IDS } from "./animals";
+import { ANIMALS, ANIMAL_IDS, isMedicAnimal } from "./animals";
 import { sfx } from "./audio";
 import { CODE_LENGTH, type Member, type Picks, type RoomState, type Rules, cleanCode } from "./net/room";
-import { ONLINE_PER_TEAM } from "./net/match";
+import { ONLINE_PER_TEAM, ONLINE_SIZES } from "./net/match";
 import { PALETTE, TEAMS } from "./palette";
 import type { Mode, Difficulty } from "./sim";
-import { WORLDS, worldById } from "./worlds";
+import { WORLDS, worldById, worldsForMode } from "./worlds";
 
 const CSS = `
 .fc-on .box{width:min(640px,94vw)}
@@ -206,6 +206,8 @@ export interface RoomScreen {
 
 const MODES: Array<[Mode, string]> = [
   ["capture", "CAPTURE"],
+  ["conquest", "CONQUEST"],
+  ["horde", "HORDE"],
   ["hoard", "HOARD"],
   ["playful", "PLAYFUL"],
   ["deathmatch", "DEATHMATCH"],
@@ -215,6 +217,7 @@ const SKILLS: Array<[Difficulty, string]> = [
   ["medium", "MEDIUM"],
   ["hard", "HARD"],
 ];
+const SIZES: Array<[string, string]> = ONLINE_SIZES.map((n) => [String(n), `${n}v${n}`]);
 
 /**
  * The room you wait in: who's on each team, your animal and role, and (for the host) the world, mode and CPU skill
@@ -228,7 +231,6 @@ export function showRoom(root: HTMLElement, picks: Picks, open: ReadonlySet<stri
   const teams = el("div", "teams", box);
   const rulesRow = el("div", "rules", box);
   const strip = el("div", "strip", box);
-  const roleRow = el("div", "rules", box);
   const wait = el("div", "wait", box);
   const slow = el("div", "slow", box);
   const row = el("div", "row2", box);
@@ -236,16 +238,16 @@ export function showRoom(root: HTMLElement, picks: Picks, open: ReadonlySet<stri
   const startBtn = button(row, "START", "go", () => act.start());
   el("div", "note", box).textContent = "Only usernames are shown. There's no chat.";
 
-  let mine = { ...picks };
+  let mine = { ...picks, medic: isMedicAnimal(picks.animal) };
   const tiles = new Map<string, HTMLElement>();
   for (const id of ANIMAL_IDS) {
     if (!open.has(id)) continue;
     const t = el("div", "", strip);
-    t.textContent = ANIMALS[id].name;
+    t.textContent = isMedicAnimal(id) ? `${ANIMALS[id].name} (Medic)` : ANIMALS[id].name;
     t.addEventListener("click", (e) => {
       e.stopPropagation();
       sfx.pick();
-      mine = { ...mine, animal: id };
+      mine = { animal: id, medic: isMedicAnimal(id) };
       tiles.forEach((n, k) => n.classList.toggle("on", k === id));
       act.pick(mine);
     });
@@ -253,43 +255,28 @@ export function showRoom(root: HTMLElement, picks: Picks, open: ReadonlySet<stri
   }
   tiles.forEach((n, k) => n.classList.toggle("on", k === mine.animal));
   tiles.get(mine.animal)?.scrollIntoView({ inline: "center", block: "nearest" });
-  const roles = el("div", "fc-seg", roleRow);
-  const roleBtns: Array<[boolean, HTMLElement]> = [];
-  for (const [medic, name] of [
-    [false, "RUNNER"],
-    [true, "MEDIC"],
-  ] as const) {
-    const b = el("div", "fc-size", roles);
-    b.textContent = name;
-    b.addEventListener("click", (e) => {
-      e.stopPropagation();
-      sfx.pick();
-      mine = { ...mine, medic };
-      roleBtns.forEach(([k, n]) => n.classList.toggle("on", k === medic));
-      act.pick(mine);
-    });
-    roleBtns.push([medic, b]);
-  }
-  roleBtns.forEach(([k, n]) => n.classList.toggle("on", k === mine.medic));
 
   let rules: Rules | null = null;
   let builtFor = "";
   const buildRules = (state: RoomState) => {
-    const key = `${state.host}:${state.rules.world}:${state.rules.mode}:${state.rules.difficulty}`;
+    const perTeam = state.rules.mode === "conquest" ? 128 : state.rules.perTeam ?? ONLINE_PER_TEAM;
+    const key = `${state.host}:${state.rules.world}:${state.rules.mode}:${state.rules.difficulty}:${perTeam}`;
     if (key === builtFor) return;
     builtFor = key;
-    rules = { ...state.rules };
+    rules = { ...state.rules, perTeam };
     rulesRow.textContent = "";
     if (!state.host) {
       const w = worldById(state.rules.world);
       const mode = MODES.find(([m]) => m === state.rules.mode)?.[1] ?? "CAPTURE";
-      el("div", "wait", rulesRow).textContent = `${w.name.toUpperCase()} · ${mode} · CPUS ${state.rules.difficulty.toUpperCase()}`;
+      const sizeLbl = state.rules.mode === "horde" ? `${perTeam} CO-OP` : `${perTeam}v${perTeam}`;
+      el("div", "wait", rulesRow).textContent = `${w.name.toUpperCase()} · ${mode} · ${sizeLbl} · CPUS ${state.rules.difficulty.toUpperCase()}`;
       return;
     }
     const wg = el("div", "fc-group", rulesRow);
     el("label", "", wg).textContent = "WORLD";
     const wp = el("div", "wpick", wg);
-    const worlds = WORLDS.filter((w) => open.has(w.id));
+    const modeWorlds = worldsForMode(state.rules.mode).filter((w) => open.has(w.id));
+    const worlds = modeWorlds.length ? modeWorlds : WORLDS.filter((w) => open.has(w.id));
     const stepWorld = (d: number) => {
       const i = Math.max(0, worlds.findIndex((w) => w.id === rules!.world));
       act.rules({ ...rules!, world: worlds[(i + d + worlds.length) % worlds.length].id });
@@ -313,7 +300,16 @@ export function showRoom(root: HTMLElement, picks: Picks, open: ReadonlySet<stri
         });
       }
     };
-    seg("MODE", MODES, state.rules.mode, (v) => act.rules({ ...rules!, mode: v as Mode }));
+    seg("MODE", MODES, state.rules.mode, (v) => {
+      const nextMode = v as Mode;
+      const validWorlds = worldsForMode(nextMode).filter((w) => open.has(w.id));
+      const nextWorld = validWorlds.some((w) => w.id === rules!.world) ? rules!.world : validWorlds[0]?.id ?? rules!.world;
+      const nextPer = nextMode === "conquest" ? 128 : nextMode === "horde" ? 8 : rules!.perTeam ?? ONLINE_PER_TEAM;
+      act.rules({ ...rules!, mode: nextMode, world: nextWorld, perTeam: nextPer });
+    });
+    if (state.rules.mode !== "conquest" && state.rules.mode !== "horde") {
+      seg("TEAMS", SIZES, String(perTeam), (v) => act.rules({ ...rules!, perTeam: Number(v) }));
+    }
     seg("CPUS", SKILLS, state.rules.difficulty, (v) => act.rules({ ...rules!, difficulty: v as Difficulty }));
   };
 
@@ -321,7 +317,7 @@ export function showRoom(root: HTMLElement, picks: Picks, open: ReadonlySet<stri
     const r = el("div", "who", parent);
     if (m.host) el("small", "", r).textContent = "★";
     el("b", "", r).textContent = m.name;
-    el("small", "", r).textContent = `${ANIMALS[m.animal]?.name ?? ""}${m.medic ? " · MEDIC" : ""}`;
+    el("small", "", r).textContent = `${ANIMALS[m.animal]?.name ?? ""}${isMedicAnimal(m.animal) ? " · MEDIC" : ""}`;
     if (m.you) el("span", "you", r).textContent = "YOU";
   };
 
@@ -334,6 +330,7 @@ export function showRoom(root: HTMLElement, picks: Picks, open: ReadonlySet<stri
       teams.textContent = "";
       // Your own team is always Blue on your screen.
       const myTeam = state.members.find((m) => m.you)?.team ?? 0;
+      const perTeam = state.rules.mode === "conquest" ? 128 : state.rules.perTeam ?? ONLINE_PER_TEAM;
       for (const side of [myTeam, myTeam === 0 ? 1 : 0] as const) {
         const col = el("div", "team", teams);
         const shown = side === myTeam ? TEAMS[0] : TEAMS[1];
@@ -342,7 +339,7 @@ export function showRoom(root: HTMLElement, picks: Picks, open: ReadonlySet<stri
         h.style.color = shown.color;
         const on = state.members.filter((m) => m.team === side).sort((a, b) => a.slot - b.slot);
         on.forEach((m) => who(col, m));
-        el("div", "cpus", col).textContent = `+ ${ONLINE_PER_TEAM - on.length} CPUs`;
+        el("div", "cpus", col).textContent = `+ ${Math.max(0, perTeam - on.length)} CPUs`;
       }
       buildRules(state);
       if (state.playing) wait.textContent = "Match in progress…";

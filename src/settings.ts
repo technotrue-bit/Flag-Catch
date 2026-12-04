@@ -4,6 +4,7 @@
  * view comfort and control layout.
  */
 import { HOLIDAY_OPTIONS, type HolidaySetting } from "./holiday";
+import { latencyProfile, RESPONSIVENESS_OPTIONS, type Responsiveness } from "./latency";
 import type { Store } from "./progress";
 
 export type CamTurn = "slow" | "normal" | "fast";
@@ -51,6 +52,8 @@ export interface Settings {
   holiday: HolidaySetting;
   /** Minimap tactical zoom scale (1 close-up, 1.5x to 5x zoomed out). */
   mapZoom: MapZoom;
+  /** Perceived latency reduction preset ("off" | "snappy" | "max"). */
+  responsiveness: Responsiveness;
 }
 
 export const DEFAULTS: Readonly<Settings> = {
@@ -73,6 +76,7 @@ export const DEFAULTS: Readonly<Settings> = {
   scoreboard: true,
   holiday: "auto",
   mapZoom: 1.5,
+  responsiveness: "snappy",
 };
 
 const KEY = "flagcatch.settings";
@@ -110,6 +114,7 @@ export function loadSettings(store: Store | null): Settings {
         scoreboard: bool(p.scoreboard, s.scoreboard),
         holiday: pick(p.holiday, HOLIDAY_OPTIONS, s.holiday),
         mapZoom: pickZoom(p.mapZoom, s.mapZoom),
+        responsiveness: pick(p.responsiveness, RESPONSIVENESS_OPTIONS, s.responsiveness),
       };
     }
     const zoom = Number(store.getItem("flagcatch.zoom"));
@@ -131,7 +136,8 @@ export function saveSettings(store: Store | null, s: Settings): void {
 
 /** How fast the camera catches up with your heading, per second. */
 export function camTurnRate(s: Settings): number {
-  return s.camTurn === "slow" ? 1.5 : s.camTurn === "fast" ? 4 : 2.6;
+  const base = s.camTurn === "slow" ? 1.5 : s.camTurn === "fast" ? 4 : 2.6;
+  return base * latencyProfile(s.responsiveness).camTurnScale;
 }
 
 const storage = (() => {

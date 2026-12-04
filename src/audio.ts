@@ -351,6 +351,30 @@ export const sfx = {
   revive(pan: number, near: number) {
     [523, 659, 784, 1046].forEach((f, i) => tone("triangle", f, f * 1.01, 0.14, pan, 0.16 * near, i * 0.055));
   },
+  /** Axolotl heal beam / healing flag heart tick. */
+  healTick(pan: number, near: number) {
+    tone("sine", 660, 880, 0.11, pan, 0.13 * near);
+    tone("triangle", 990, 1320, 0.09, pan, 0.09 * near, 0.03);
+  },
+  /** Gift-box wrench heal pickup chime. */
+  healPickup(pan: number, near: number) {
+    [784, 1046, 1318].forEach((f, i) => tone("triangle", f, f * 1.02, 0.12, pan, 0.18 * near, i * 0.045));
+  },
+  /** Axolotl special healing flag plant. */
+  healFlag(pan: number, near: number) {
+    tone("triangle", 440, 880, 0.16, pan, 0.18 * near);
+    [659, 987, 1318].forEach((f, i) => tone("sine", f, f, 0.18, pan, 0.13 * near, 0.05 + i * 0.05));
+  },
+  /** Glide Fish summons 3 mini fish escort. */
+  escort(pan: number, near: number) {
+    hiss(0.24, 1500, pan, 0.22 * near);
+    [523, 659, 784].forEach((f, i) => tone("sine", f, f * 1.25, 0.14, pan, 0.16 * near, i * 0.055));
+  },
+  /** Knocking out the kill-leader crown wearer grants speed + fire-rate surge. */
+  crownSlay() {
+    [587, 740, 880, 1175].forEach((f, i) => tone("triangle", f, f * 1.02, 0.16, 0, 0.18, i * 0.05));
+    tone("sawtooth", 440, 880, 0.22, 0, 0.08, 0.08);
+  },
   boom(pan: number, near: number) {
     hiss(0.55, 600, pan, 0.75 * near, "pop");
     tone("square", 220, 40, 0.4, pan, 0.22 * near, 0, "pop");
@@ -482,6 +506,7 @@ const ANIMAL_NOTE: Record<string, number> = {
   flyfish: 86,
   bat: 93,
   frog: 81,
+  axolotl: 88,
 };
 const PENTA = [0, 2, 4, 7, 9];
 

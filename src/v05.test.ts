@@ -266,7 +266,7 @@ describe("Flag Pop v0.5 character kits", () => {
     expect(testShotgunAt(9)).toBe(1.0);
     expect(testShotgunAt(15)).toBe(0.5);
 
-    // Lion Roar: stuns enemies for 1s and gives teammates 1.5x damage for 2s
+    // Lion Roar: stuns enemies for 3s (30s cd) and gives teammates 1.5x damage for 2s
     const m = createMatch({ ...BASE_OPTS, humanAnimal: "lion", perTeam: 2 });
     const lion = m.players[0];
     const ally = m.players[1];
@@ -278,7 +278,9 @@ describe("Flag Pop v0.5 character kits", () => {
     placeDry(foe, 0, 51);
 
     step(m, { ...NO_INPUT, special: true }, () => NO_INPUT);
-    expect(foe.stun).toBeCloseTo(1.0, 1);
+    expect(foe.stun).toBeCloseTo(3.0, 1);
+    expect(lion.specialCd).toBeCloseTo(30.0, 1);
+    expect(ally.stun).toBe(0);
     expect(ally.buffT).toBeCloseTo(2.0, 1);
     expect(lion.buffT).toBeCloseTo(2.0, 1);
     expect(m.events.some((e) => e.kind === "roar")).toBe(true);

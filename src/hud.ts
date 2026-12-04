@@ -5,7 +5,7 @@
  * Settings, How to play and the results card.
  * Big, soft and tucked into the corners so the middle stays clear.
  */
-import { ANIMALS, ANIMAL_IDS, type AnimalDef, STYLE_NAMES } from "./animals";
+import { ANIMALS, ANIMAL_IDS, type AnimalDef, STYLE_NAMES, isMedicAnimal } from "./animals";
 import type { Controls } from "./input";
 import { FLAG_FREE, ME_GLOW, PALETTE, TEAMS } from "./palette";
 import { music, sfx } from "./audio";
@@ -15,7 +15,7 @@ import { CONQUEST_TARGET, type Difficulty, HOARD_TARGET, ITEMS, type ItemKind, t
 import { type Award, type Progress, UNLOCKS, costOf, nextUnlock } from "./progress";
 import { DAILY_BONUS } from "./daily";
 import { allowedAnimals, allowedOn, allowedPick, whoPlays } from "./lineup";
-import { BASE_Z, MAPS, type MapDef, WORLD_HALF_X, WORLD_HALF_Z, currentMap, currentWorld, groundHeight, landOf, onBridge, outposts, roadStrength, setMap, setWorld } from "./terrain";
+import { BASE_Z, MAPS, type MapDef, WORLD_HALF_X, WORLD_HALF_Z, currentMap, currentWorld, groundHeight, isWater, landOf, onBridge, outposts, roadStrength, setMap, setWorld } from "./terrain";
 import { WORLDS, type WorldDef, worldById, worldsForMode } from "./worlds";
 import { type DsLayout, boardReserve, mapRect } from "./ds";
 import { PORTAL, UPRIGHT_NAME } from "./portal";
@@ -23,6 +23,7 @@ import { type BoardEntry, boardColumns, boardKey, formatKos } from "./board";
 import { TickerQueue, type TickerNews, inkOn } from "./ticker";
 import { shortName } from "./streaks";
 import { HOLIDAY_OPTIONS } from "./holiday";
+import { RESPONSIVENESS_OPTIONS, latencyProfile } from "./latency";
 
 const MAP_W = 164;
 const MAP_H = Math.round((MAP_W * WORLD_HALF_X) / WORLD_HALF_Z);
@@ -63,8 +64,11 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .bump{animation:fcbump .45s cubic-bezier(.3,1.8,.5,1)}
 @keyframes fcbump{0%{transform:scale(1)}35%{transform:scale(1.28)}100%{transform:scale(1)}}
 .fc-map{position:absolute;top:max(10px,var(--fc-sa-top));right:max(10px,var(--fc-sa-right));width:${MAP_W}px;height:${MAP_H}px;border-radius:14px;background:rgba(255,255,255,.55);box-shadow:0 3px 0 rgba(43,35,64,.18)}
-.fc-mzoom{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + ${MAP_H}px - 22px);right:calc(max(10px,var(--fc-sa-right)) + ${MAP_W}px - 44px);pointer-events:auto;padding:2px 7px;border-radius:8px;background:rgba(43,35,64,.82);color:#fff;font-weight:800;font-size:10px;font-variant-numeric:tabular-nums;white-space:nowrap;cursor:pointer;border:1.5px solid rgba(255,255,255,.65);z-index:2}
-.fc-mzoom:active{transform:scale(.94)}
+.fc-map-mag{position:absolute;top:max(12px,var(--fc-sa-top));right:calc(max(10px,var(--fc-sa-right)) + ${MAP_W}px + 8px);pointer-events:auto;display:inline-flex;align-items:center;gap:4px;height:34px;padding:0 10px 0 8px;border-radius:999px;background:rgba(43,35,64,.86);color:#fff;font-family:inherit;font-weight:900;font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap;cursor:pointer;border:2px solid rgba(255,255,255,.78);box-shadow:0 3px 0 rgba(43,35,64,.28);z-index:3;transition:transform .1s ease,background .15s ease}
+.fc-map-mag:hover{background:rgba(58,48,86,.95)}
+.fc-map-mag:active{transform:scale(.93)}
+.fc-map-mag svg{width:14px;height:14px;flex:none;stroke:currentColor;fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+@media (max-width:560px){.fc-map-mag{top:calc(max(10px,var(--fc-sa-top)) + 44px);right:calc(max(10px,var(--fc-sa-right)) + ${MAP_W}px + 6px);height:30px;padding:0 8px 0 7px;font-size:10px}}
 .fc-tick{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 44px);left:50%;transform:translateX(-50%);width:120px;height:24px;perspective:260px;transition:width .25s ease;pointer-events:none}
 .fc-tick.conq{top:calc(max(10px,var(--fc-sa-top)) + 72px)}
 .fc-tick .cube{position:absolute;inset:0;transform-style:preserve-3d;transform:translateZ(-12px)}
@@ -150,14 +154,7 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-feed i{font-style:normal;margin:0 5px;color:#ffd166}
 .fc-feed em{font-style:normal;margin-left:6px;padding:0 6px;border-radius:999px;background:#ff9f1c;color:#fff}
 @keyframes fcfeed{0%{opacity:0;transform:translateX(-14px)}6%{opacity:1;transform:none}85%{opacity:1}100%{opacity:0}}
-.fc-koban{position:absolute;left:50%;top:40%;transform:translate(-50%,-50%);text-align:center;pointer-events:none;opacity:0;z-index:2}
-.fc-koban b{display:block;font-size:50px;line-height:1;font-weight:900;letter-spacing:1px;-webkit-text-stroke:3px ${PALETTE.ink};paint-order:stroke fill;white-space:nowrap;text-shadow:0 0 22px rgba(255,209,102,.75)}
-.fc-koban small{display:inline-block;margin-top:6px;padding:3px 12px;border-radius:999px;background:rgba(43,35,64,.72);color:#fff;font-size:14px;font-weight:900;letter-spacing:.5px;white-space:nowrap}
-.fc-koban.lv2 b{font-size:58px;text-shadow:0 0 26px rgba(255,159,28,.9)}
-.fc-koban.lv3 b{font-size:66px;text-shadow:0 0 30px rgba(255,107,91,.95),0 0 60px rgba(255,209,102,.6)}
-.fc-koban.show{animation:fckoin 1.35s cubic-bezier(.2,1.4,.4,1) forwards}
-@keyframes fckoin{0%{opacity:0;transform:translate(-50%,-50%) scale(2.6) rotate(-8deg)}14%{opacity:1;transform:translate(-50%,-50%) scale(.92) rotate(3deg)}24%{transform:translate(-50%,-50%) scale(1.06) rotate(-1deg)}34%{transform:translate(-50%,-50%) scale(1) rotate(0)}80%{opacity:1}100%{opacity:0;transform:translate(-50%,-64%) scale(1)}}
-@media (max-height:420px){.fc-koban b{font-size:40px}.fc-koban.lv2 b{font-size:46px}.fc-koban.lv3 b{font-size:52px}.fc-koban small{font-size:12px}}
+.fc-koban{display:none!important}
 .fc-out{position:absolute;left:50%;top:44%;transform:translate(-50%,-50%);padding:10px 22px;border-radius:18px;background:rgba(43,35,64,.72);color:#fff;font-weight:900;font-size:22px;text-align:center;display:none;white-space:nowrap}
 .fc-out small{display:block;font-size:13px;font-weight:700;opacity:.8}
 .fc-power{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 108px);left:50%;transform:translateX(-50%);padding:3px 12px;border-radius:999px;font-weight:900;font-size:13px;letter-spacing:1px;color:#fff;background:#ff6b9a;display:none;white-space:nowrap}
@@ -171,7 +168,7 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-top-left{position:absolute;top:max(10px,var(--fc-sa-top));left:max(10px,var(--fc-sa-left));display:flex;gap:6px;pointer-events:auto}
 .fc-chip{padding:8px 12px;border-radius:12px;background:rgba(255,255,255,.82);font-weight:800;font-size:12px;border:2px solid transparent;box-shadow:0 2px 0 rgba(43,35,64,.15)}
 .fc-chip.on{border-color:${PALETTE.ink}}
-.fc-card{position:absolute;inset:0;z-index:3;display:flex;align-items:center;justify-content:center;background:rgba(124,196,242,.55);pointer-events:auto;backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px)}
+.fc-card{position:absolute;inset:0;z-index:3;display:flex;align-items:center;justify-content:center;background:rgba(104,176,226,.72);pointer-events:auto}
 .fc-card .box{background:#fffaf0;border-radius:24px;padding:20px 28px;text-align:center;box-shadow:0 6px 0 rgba(43,35,64,.25);max-width:min(560px,90vw)}
 .fc-card h1{margin:0 0 4px;font-size:40px;font-weight:900;letter-spacing:1px;color:#ffd166;-webkit-text-stroke:2px ${PALETTE.ink};paint-order:stroke fill}
 .fc-card p{margin:6px 0;font-size:15px;font-weight:700;color:rgba(43,35,64,.75)}
@@ -181,7 +178,7 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 @keyframes fcrot{0%,20%{transform:rotate(0)}50%,80%{transform:rotate(-90deg)}100%{transform:rotate(0)}}
 @media (orientation:portrait){.fc-rotate{display:flex}}
 .fc-menu .fc-stick,.fc-menu .fc-knob{display:none!important}
-.fc-menu .fc-streak,.fc-menu .fc-feed,.fc-menu .fc-koban,.fc-menu .fc-goal,.fc-menu .fc-top,.fc-menu .fc-cflags,.fc-menu .fc-dom,.fc-menu .fc-alert,.fc-menu .fc-map,.fc-menu .fc-mzoom,.fc-menu .fc-tick,.fc-menu .fc-sb,.fc-menu .fc-btn,.fc-menu .fc-arrow,.fc-menu .fc-hint,.fc-menu .fc-power,.fc-menu .fc-hearts,.fc-menu .fc-out,.fc-menu .fc-revbar,.fc-menu .fc-capbar,.fc-menu .fc-spawnbar{display:none!important}
+.fc-menu .fc-streak,.fc-menu .fc-feed,.fc-menu .fc-koban,.fc-menu .fc-goal,.fc-menu .fc-top,.fc-menu .fc-cflags,.fc-menu .fc-dom,.fc-menu .fc-alert,.fc-menu .fc-map,.fc-menu .fc-map-mag,.fc-menu .fc-tick,.fc-menu .fc-sb,.fc-menu .fc-btn,.fc-menu .fc-arrow,.fc-menu .fc-hint,.fc-menu .fc-power,.fc-menu .fc-hearts,.fc-menu .fc-out,.fc-menu .fc-revbar,.fc-menu .fc-capbar,.fc-menu .fc-spawnbar{display:none!important}
 .fc-sel{position:absolute;inset:0;pointer-events:none;display:flex;flex-direction:column;align-items:center;gap:8px;padding:max(10px,var(--fc-sa-top)) max(12px,var(--fc-sa-right)) max(10px,var(--fc-sa-bottom)) max(12px,var(--fc-sa-left))}
 .fc-sel h2{flex:none;margin:0;text-align:center;font-size:28px;line-height:1.05;font-weight:900;letter-spacing:.6px;color:#fff;-webkit-text-stroke:2px ${PALETTE.ink};paint-order:stroke fill}
 .fc-logo{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:0 10px;font-size:38px!important;letter-spacing:1.5px!important;animation:fclogo 3s ease-in-out infinite}
@@ -224,7 +221,7 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-mcard .meta{margin-top:auto;padding-top:5px;border-top:1px solid rgba(43,35,64,.1);font-size:11px;font-weight:700;color:rgba(43,35,64,.68);line-height:1.32}
 .fc-mcard .meta strong{font-weight:800;color:${PALETTE.ink}}
 .fc-mk-wrap{flex:none;margin-top:auto;width:min(980px,100%);display:flex;flex-direction:column;gap:8px;pointer-events:none}
-.fc-mk-grid{pointer-events:auto;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;padding:6px;border-radius:18px;background:rgba(24,20,40,.46);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}
+.fc-mk-grid{pointer-events:auto;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;padding:6px;border-radius:18px;background:rgba(24,20,40,.62)}
 @media (max-width:760px){.fc-mk-grid{display:flex;overflow-x:auto;touch-action:pan-x;scrollbar-width:none}.fc-mk-grid::-webkit-scrollbar{display:none}.fc-mk-grid .fc-tile{flex:0 0 112px}}
 .fc-mk-dock{pointer-events:auto;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;padding:8px 12px;border-radius:20px;background:rgba(255,250,240,.94);box-shadow:0 5px 0 rgba(43,35,64,.24)}
 .fc-mk-opts{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px 12px;flex:1 1 auto;min-width:0}
@@ -430,7 +427,8 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-cflag .row{gap:3px}
 .fc-ds .fc-cflag i{width:12px;height:12px;font-size:8px;border-width:1.5px}
 .fc-ds .fc-cflag .bar{min-width:34px;height:2.5px}
-.fc-ds .fc-mzoom{padding:2px 6px;font-size:9px;border-radius:6px}
+.fc-ds .fc-map-mag{height:26px;padding:0 7px 0 6px;font-size:9.5px;border-width:1.5px}
+.fc-ds .fc-map-mag svg{width:12px;height:12px}
 .fc-ds .fc-dom{top:calc(var(--dst) + 60px);padding:3px 9px;font-size:10px;letter-spacing:.4px;max-width:calc(var(--dsw) - 16px)}
 .fc-ds .fc-alert{top:calc(var(--dst) + 82px);padding:3px 8px;font-size:9.5px;letter-spacing:.5px;gap:4px;max-width:calc(var(--dsw) - 16px)}
 .fc-ds .fc-alert .dir{border-left-width:4px;border-right-width:4px;border-bottom-width:9px}
@@ -441,11 +439,6 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-streak.hot{font-size:11px}
 .fc-ds .fc-feed{top:calc(var(--dst) + 60px);left:auto;right:calc(var(--dsx) + 8px);align-items:flex-end;gap:2px;max-width:calc(var(--dsw) * .58)}
 .fc-ds .fc-feed div{padding:2px 7px;font-size:9px;max-width:100%;overflow:hidden;text-overflow:ellipsis}
-.fc-ds .fc-koban{top:calc(var(--dst) + var(--dsh) * .52);max-width:calc(var(--dsw) - 16px)}
-.fc-ds .fc-koban b{font-size:24px;-webkit-text-stroke:2px ${PALETTE.ink};white-space:normal}
-.fc-ds .fc-koban.lv2 b{font-size:28px}
-.fc-ds .fc-koban.lv3 b{font-size:32px}
-.fc-ds .fc-koban small{font-size:10px;margin-top:3px;padding:2px 8px;white-space:normal}
 .fc-ds .fc-tick{top:calc(var(--dst) + 36px);height:19px;max-width:calc(var(--dsw) - 16px)}
 .fc-ds .fc-tick.conq{top:calc(var(--dst) + 58px)}
 .fc-ds .fc-tick .cube{transform:translateZ(-9.5px)}
@@ -484,7 +477,6 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-sb .hd{height:10px;font-size:7px}
 .fc-ds .fc-sb .hd b small{font-size:7px}
 .fc-ds .fc-map{right:auto;border-radius:12px;background:rgba(255,255,255,.8);box-shadow:0 0 0 3px rgba(43,35,64,.14),0 3px 0 3px rgba(43,35,64,.1)}
-.fc-ds .fc-mzoom{font-size:9px;padding:2px 5px;border-radius:6px}
 .fc-ds .fc-pad{left:var(--dsx);top:var(--dsb);width:var(--dsw);height:var(--dsbh);right:auto;bottom:auto}
 .fc-ds .fc-jump{width:80px;height:80px;right:8px;bottom:10px;font-size:13px}
 .fc-ds .fc-throw{width:64px;height:64px;right:16px;bottom:98px;font-size:11px}
@@ -822,12 +814,24 @@ export function createHud(controls: Controls): Hud {
 
   const map = el("canvas", "fc-map", root) as HTMLCanvasElement;
   let liveMatch: Match | null = null;
-  const mapZoomBtn = el("div", "fc-mzoom", root);
+  const mapZoomBtn = document.createElement("button");
+  mapZoomBtn.type = "button";
+  mapZoomBtn.className = "fc-map-mag";
+  mapZoomBtn.innerHTML =
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.8-3.8"></path><path d="M11 8v6M8 11h6"></path></svg><span class="lbl"></span>';
+  root.appendChild(mapZoomBtn);
+  const mapZoomLbl = mapZoomBtn.querySelector(".lbl") as HTMLSpanElement;
   const syncMapZoomBtn = () => {
-    mapZoomBtn.textContent = settings.mapZoom <= 1 ? "1× MAP" : `${settings.mapZoom}×`;
+    const z = settings.mapZoom;
+    mapZoomLbl.textContent = `${z}×`;
+    mapZoomBtn.setAttribute("aria-label", `Zoom map (${z}×)`);
+    mapZoomBtn.title = `Zoom map (${z}×)`;
   };
   syncMapZoomBtn();
   mapZoomBtn.addEventListener("pointerdown", (e) => {
+    e.stopPropagation();
+  });
+  mapZoomBtn.addEventListener("click", (e) => {
     e.stopPropagation();
     const idx = MAP_ZOOMS.indexOf(settings.mapZoom);
     const next = MAP_ZOOMS[(idx + 1) % MAP_ZOOMS.length];
@@ -843,8 +847,10 @@ export function createHud(controls: Controls): Hud {
   map.addEventListener("pointerdown", (e) => {
     const m = liveMatch;
     if (!m || m.mode !== "conquest") return;
-    const me = m.players[0];
+    const myId = m.localPlayerId;
+    const me = m.players[myId];
     if (!me || me.out <= 0) return;
+    const flip = me.team === 1;
     const rect = map.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     const cx = ((e.clientX - rect.left) / rect.width) * map.width;
@@ -853,7 +859,7 @@ export function createHud(controls: Controls): Hud {
     let ox = 0;
     let oy = 0;
     if (zScale > 1) {
-      const [mx, my] = mapAt(me.x, me.z, map.width, map.height, !!split);
+      const [mx, my] = mapAt(me.x, me.z, map.width, map.height, !!split, flip);
       ox = Math.max(map.width - map.width * zScale, Math.min(0, map.width * 0.5 - mx * zScale));
       oy = Math.max(map.height - map.height * zScale, Math.min(0, map.height * 0.5 - my * zScale));
     }
@@ -861,7 +867,7 @@ export function createHud(controls: Controls): Hud {
     let bestD = 26 * dpr;
     for (const cf of m.controlFlags) {
       if (cf.owner !== me.team) continue;
-      const [px, py] = mapAt(cf.x, cf.z, map.width, map.height, !!split);
+      const [px, py] = mapAt(cf.x, cf.z, map.width, map.height, !!split, flip);
       const d = Math.hypot(px * zScale + ox - cx, py * zScale + oy - cy);
       if (d < bestD) {
         bestD = d;
@@ -870,12 +876,13 @@ export function createHud(controls: Controls): Hud {
     }
     if (hit >= 0) {
       e.stopPropagation();
-      setSpawnTarget(m, 0, hit);
+      setSpawnTarget(m, myId, hit);
       sfx.pick();
     }
   });
-  // Redrawn whenever a match on another map starts.
-  let mapBg = drawMapBackground(MAP_W * dpr, MAP_H * dpr, false);
+  // Redrawn whenever a match on another map or perspective starts.
+  let mapFlip = false;
+  let mapBg = drawMapBackground(MAP_W * dpr, MAP_H * dpr, false, false);
   let mapFor: MapDef | null = null;
   let mapWorld: WorldDef | null = null;
   /** DS mode's two screens, or null for the normal layout. */
@@ -899,10 +906,10 @@ export function createHud(controls: Controls): Hud {
       map.height = Math.round(r.h * dpr);
       Object.assign(map.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` });
       Object.assign(mapZoomBtn.style, {
-        left: `${r.x + r.w - 4}px`,
-        top: `${r.y + r.h - 4}px`,
+        left: `${r.x + 6}px`,
+        top: `${r.y + r.h - 6}px`,
         right: "auto",
-        transform: "translate(-100%, -100%)",
+        transform: "translate(0, -100%)",
       });
     } else {
       map.width = MAP_W * dpr;
@@ -910,7 +917,7 @@ export function createHud(controls: Controls): Hud {
       map.removeAttribute("style");
       mapZoomBtn.removeAttribute("style");
     }
-    mapBg = drawMapBackground(map.width, map.height, !!split);
+    mapBg = drawMapBackground(map.width, map.height, !!split, mapFlip);
   };
 
   // The ticker under the score: it rests on which land you're in, and news rolls in over it like a block turning.
@@ -1018,20 +1025,23 @@ export function createHud(controls: Controls): Hud {
     const on = settings.scoreboard && boardRows >= 1;
     board.classList.toggle("on", on);
     if (!on) return;
+    const myId = m.localPlayerId;
+    const myTeam: 0 | 1 = m.players[myId]?.team ?? 0;
+    const visTeam = (t: 0 | 1): 0 | 1 => (t === myTeam ? 0 : 1);
     const entries: BoardEntry[] = m.players.map((p) => ({
       id: p.id,
-      team: p.team,
-      name: p.id === 0 ? "YOU" : shortName(p.def.name),
+      team: visTeam(p.team),
+      name: p.id === myId ? "YOU" : shortName(p.def.name),
       kos: p.kos,
       assists: p.assists,
       outs: p.outs,
       streak: p.streak,
-      me: p.id === 0,
+      me: p.id === myId,
       crown: p.id === m.crownHolder,
     }));
     const cols = boardColumns(entries, boardRows);
     const down = m.players.filter((p) => p.out > 0).map((p) => p.id);
-    const key = `${boardRows}/${boardKey(cols)}/${down.join(",")}/${m.crownHolder}`;
+    const key = `${boardRows}/${boardKey(cols)}/${down.join(",")}/${m.crownHolder}/${myTeam}`;
     if (key === boardShown) return;
     boardShown = key;
     cols.forEach((c, i) => {
@@ -1141,19 +1151,16 @@ export function createHud(controls: Controls): Hud {
     btn.addEventListener("pointerdown", (e) => {
       e.stopPropagation();
       if (btn.disabled || !liveMatch) return;
-      setSpawnTarget(liveMatch, 0, opt.target);
+      setSpawnTarget(liveMatch, liveMatch.localPlayerId, opt.target);
       sfx.pick();
     });
     spawnRow.appendChild(btn);
     return { ...opt, btn };
   });
-  // Kill streaks: your run of knockouts, the big knockout banner, and a feed of who knocked out whom.
+  // Kill streaks: your run of knockouts and a feed of who knocked out whom (no full-screen KO banner).
   const streakBadge = el("div", "fc-streak", root);
   streakBadge.hidden = true;
   let shownStreak = -1;
-  const koBanner = el("div", "fc-koban", root);
-  const koTitle = el("b", "", koBanner);
-  const koSub = el("small", "", koBanner);
   const feedBox = el("div", "fc-feed", root);
 
   const press = (node: HTMLElement, down: () => void, up: () => void) => {
@@ -1283,7 +1290,12 @@ export function createHud(controls: Controls): Hud {
       input.addEventListener("change", () => sfx.pick());
       row(label).appendChild(input);
     };
-    const choice = <K extends "camTurn" | "graphics" | "holiday">(label: string, key: K, options: Array<[Settings[K], string]>) => {
+    const choice = <K extends "camTurn" | "graphics" | "holiday" | "responsiveness">(
+      label: string,
+      key: K,
+      options: Array<[Settings[K], string]>,
+      onChange?: (v: Settings[K]) => void,
+    ) => {
       const seg = el("div", "fc-seg", row(label));
       const btns = options.map(([v, text]) => {
         const b = el("div", "seg", seg);
@@ -1291,6 +1303,7 @@ export function createHud(controls: Controls): Hud {
         b.addEventListener("click", () => {
           setSetting(key, v);
           btns.forEach((n, i) => n.classList.toggle("on", options[i][0] === v));
+          onChange?.(v);
           sfx.pick();
         });
         b.classList.toggle("on", settings[key] === v);
@@ -1337,6 +1350,20 @@ export function createHud(controls: Controls): Hud {
     toggle("Scoreboard", "scoreboard");
     toggle(PORTAL ? "Upright mode (two screens)" : "DS mode (phone upright)", "dsMode");
     head("CONTROLS");
+    const respNote = document.createElement("div");
+    respNote.className = "fc-note";
+    const syncRespNote = (preset: Settings["responsiveness"]) => {
+      respNote.textContent = latencyProfile(preset).note;
+    };
+    choice(
+      "Responsiveness",
+      "responsiveness",
+      RESPONSIVENESS_OPTIONS.map((id) => [id, id.toUpperCase()]),
+      syncRespNote,
+    );
+    (grid.lastElementChild as HTMLElement).style.gridColumn = "1 / -1";
+    syncRespNote(settings.responsiveness);
+    grid.appendChild(respNote);
     toggle("Left handed", "leftHanded");
     toggle("Big buttons", "bigButtons");
     if (typeof navigator.vibrate === "function") toggle("Vibration", "vibrate");
@@ -1375,10 +1402,10 @@ export function createHud(controls: Controls): Hud {
     const tiles: Array<[string, string, string]> = [
       ["STEER", "#9b7be8", `Drag on the ${left} or use WASD/Arrows. Land animals stop crisp when you let go.`],
       ["WATER HOP", "#46b4e8", "Water animals move slowly on land — tap JUMP right as you land for a boost, twice for a big burst!"],
-      ["CONQUEST", "#e8455b", "128v128 over 3 flags to 1,000 points. Lead by 400+ to start a 60s dominance win! Deploy Rocket Towers (T) and revive broken-down rides as Medic."],
+      ["CONQUEST", "#e8455b", "128v128 over 3 flags to 1,000 points. Lead by 400+ to start a 60s dominance win! Deploy Rocket Towers (T) and revive rides as Heli Axolotl."],
       ["HORDE", "#f0820f", "Defend your flag through up to 50 waves (1–500 enemies). You get 10 hearts, 2× damage, and slower healing."],
-      ["HERO KITS", "#ff6b5b", "Mammoth: 2-heart Bash + Trunk Stun (Q). Lion: Confetti Shotgun + Team Roar (Q). Wolf: Fast 4-round Confetti SMG."],
-      ["KILLS & CROWN", "#ff9f1c", "Knockouts heal ½ heart, assists count, and the kill leader wears a floating crown into the next round."],
+      ["HERO KITS", "#ff6b5b", "Axolotl is the only Medic (heal beam, heal flag & heal cluster bomb). Glide Fish dives on water & summons mini fish. Mammoth, Lion & Wolf bring signature weapons."],
+      ["KILLS & CROWN", "#ff9f1c", "Knockouts heal ½ heart, assists count, and knocking out the crown leader grants 4s of speed & faster fire."],
     ];
     for (const [name, color, text] of tiles) {
       const d = el("div", "", how);
@@ -1572,7 +1599,7 @@ export function createHud(controls: Controls): Hud {
         e.preventDefault();
       }
       document.addEventListener("keydown", keys);
-      el("div", "foot", t).textContent = "FLAG POP · v0.5";
+      el("div", "foot", t).textContent = "FLAG POP · v1.0";
       t.addEventListener("pointerdown", (e) => e.stopPropagation());
     },
     setPlayerName(name) {
@@ -1588,24 +1615,31 @@ export function createHud(controls: Controls): Hud {
       if (tag) tag.textContent = titleTag(points);
     },
     update(m, c, camYaw, deathMarks = []) {
+      const myId = m.localPlayerId;
+      const me = m.players[myId] ?? m.players[0];
+      const myTeam: 0 | 1 = me?.team ?? 0;
+      const visTeam = (t: 0 | 1): 0 | 1 => (t === myTeam ? 0 : 1);
+      const flip = myTeam === 1;
       if (m.mode === "horde" && m.horde) {
         setText(scoreA, `WAVE ${m.horde.wave}/${m.horde.maxWaves}`);
         setText(scoreB, `${m.horde.active + m.horde.toSpawn} LEFT`);
         timer.classList.add("goal");
-        timer.classList.toggle("low", m.flags.some((f) => f.team === 0 && f.state !== "home"));
+        timer.classList.toggle("low", m.flags.some((f) => f.team === myTeam && f.state !== "home"));
         const goalText = m.horde.breakT > 0 ? `<small>NEXT WAVE</small>${Math.ceil(m.horde.breakT)}s` : `<small>HORDE</small>DEFEND`;
         if (timer.dataset.goal !== goalText) {
           timer.dataset.goal = goalText;
           timer.innerHTML = goalText;
         }
       } else {
-        setText(scoreA, String(m.scores[0]));
-        setText(scoreB, String(m.scores[1]));
+        const myScore = m.scores[myTeam];
+        const foeScore = m.scores[1 - myTeam];
+        setText(scoreA, String(myScore));
+        setText(scoreB, String(foeScore));
         if (m.mode !== "hoard" && m.mode !== "conquest") {
-          if (m.scores[0] > shownScores[0]) bump(teamA);
-          if (m.scores[1] > shownScores[1]) bump(teamB);
+          if (myScore > shownScores[0]) bump(teamA);
+          if (foeScore > shownScores[1]) bump(teamB);
         }
-        shownScores = [m.scores[0], m.scores[1]];
+        shownScores = [myScore, foeScore];
         if (m.mode === "hoard" || m.mode === "conquest") {
           const target = m.mode === "conquest" ? CONQUEST_TARGET : HOARD_TARGET;
           if (timer.dataset.goal !== String(target)) {
@@ -1637,18 +1671,20 @@ export function createHud(controls: Controls): Hud {
         m.controlFlags.forEach((cf, idx) => {
           const ui = cflagEls[idx];
           if (!ui) return;
-          ui.item.className = `fc-cflag${cf.owner === 0 ? " c0" : cf.owner === 1 ? " c1" : ""}${cf.contested ? " hot" : ""}`;
+          const vOwner = cf.owner === -1 ? -1 : visTeam(cf.owner);
+          const relProg = flip ? -cf.progress : cf.progress;
+          ui.item.className = `fc-cflag${vOwner === 0 ? " c0" : vOwner === 1 ? " c1" : ""}${cf.contested ? " hot" : ""}`;
           setText(ui.lbl, idx === 0 ? "FLAG 1" : idx === 1 ? "CENTER" : "FLAG 3");
-          const mag = Math.round(Math.min(1, Math.abs(cf.progress)) * 100);
+          const mag = Math.round(Math.min(1, Math.abs(relProg)) * 100);
           ui.fill.style.width = `${mag}%`;
-          ui.fill.style.background = cf.progress >= 0 ? TEAMS[0].color : TEAMS[1].color;
+          ui.fill.style.background = relProg >= 0 ? TEAMS[0].color : TEAMS[1].color;
         });
         const domOn = m.dominance.team >= 0;
         domBanner.classList.toggle("on", domOn);
         if (domOn) {
           const dt = Math.max(0, Math.ceil(m.dominance.timer));
-          const who = m.dominance.team === 0 ? "YOUR DOMINANCE" : "RIVAL DOMINANCE";
-          domBanner.style.background = TEAMS[m.dominance.team as 0 | 1].color;
+          const who = m.dominance.team === myTeam ? "YOUR DOMINANCE" : "RIVAL DOMINANCE";
+          domBanner.style.background = TEAMS[visTeam(m.dominance.team as 0 | 1)].color;
           setText(domBanner, `${who} · 0:${String(dt).padStart(2, "0")}`);
         }
       } else {
@@ -1664,10 +1700,11 @@ export function createHud(controls: Controls): Hud {
 
       stick.style.display = knob.style.display = c.stick.active ? "block" : "none";
       const size = Math.max(1, Math.ceil(m.players.length / 2));
-      if (m.map !== mapFor || currentWorld() !== mapWorld || size !== teamSize) {
+      if (m.map !== mapFor || currentWorld() !== mapWorld || size !== teamSize || flip !== mapFlip) {
         mapFor = m.map;
         mapWorld = currentWorld();
         teamSize = size;
+        mapFlip = flip;
         placeMap();
         placeBoard();
       }
@@ -1681,7 +1718,6 @@ export function createHud(controls: Controls): Hud {
       hintTimer -= 1 / 60;
       hint.style.display = hintTimer > 0 ? "block" : "none";
 
-      const me = m.players[0];
       if (me.item !== shownItem) {
         shownItem = me.item;
         item.textContent = me.item ? ITEMS[me.item].name : "ITEM";
@@ -1691,6 +1727,8 @@ export function createHud(controls: Controls): Hud {
         ["STAR", me.starT, "#ffb347"],
         ["SHIELD", me.shieldT, "#46b4e8"],
         ["TURBO", me.turboT, "#ff6b5b"],
+        ["CROWN SURGE", me.crownBuffT, "#f5a623"],
+        ["WATER BOOST", me.glideDiveT, "#2fb5b0"],
         ["ROAR 1.5×", me.buffT, "#f0820f"],
       ];
       const on = running.find(([, t]) => t > 0);
@@ -1727,7 +1765,7 @@ export function createHud(controls: Controls): Hud {
         outCard.innerHTML = `KNOCKED OUT<small>Back in ${shownOut}</small>`;
       }
 
-      // Show revive progress bar when player 0 is fixing a downed teammate in Conquest.
+      // Show revive progress bar when local player is fixing a downed teammate in Conquest.
       let fixing: Match["players"][number] | undefined;
       if (isConquest && me.out <= 0 && me.medic) {
         fixing = m.players.find((p) => p.downed && p.out > 0 && p.reviver === me.id);
@@ -1748,21 +1786,24 @@ export function createHud(controls: Controls): Hud {
       if (activeZone) {
         capBar.classList.toggle("hot", activeZone.contested);
         setText(capTitle, activeZone.name.toUpperCase());
+        const myCap = activeZone.capCount[myTeam];
+        const foeCap = activeZone.capCount[1 - myTeam];
+        const relProg = flip ? -activeZone.progress : activeZone.progress;
         const statusTxt = activeZone.contested
           ? "CONTESTED"
-          : activeZone.owner === 0
+          : activeZone.owner === myTeam
             ? "SECURED"
-            : activeZone.capCount[0] > activeZone.capCount[1]
+            : myCap > foeCap
               ? "CAPTURING"
-              : activeZone.owner === 1
+              : activeZone.owner === 1 - myTeam
                 ? "ENEMY HELD"
                 : "NEUTRAL";
         setText(capState, statusTxt);
-        const pct = Math.round(Math.min(1, Math.abs(activeZone.progress)) * 100);
+        const pct = Math.round(Math.min(1, Math.abs(relProg)) * 100);
         capFill.style.width = `${pct}%`;
-        capFill.style.background = activeZone.progress >= 0 ? TEAMS[0].color : TEAMS[1].color;
-        setText(capCnt0, `BLUE ${activeZone.capCount[0]}`);
-        setText(capCnt1, `RED ${activeZone.capCount[1]}`);
+        capFill.style.background = relProg >= 0 ? TEAMS[0].color : TEAMS[1].color;
+        setText(capCnt0, `BLUE ${myCap}`);
+        setText(capCnt1, `RED ${foeCap}`);
       }
 
       // Conquest tactical spawn selector while downed (and enable minimap tap-to-spawn).
@@ -1790,18 +1831,44 @@ export function createHud(controls: Controls): Hud {
         medicBtn.style.opacity = ready ? "1" : "0.75";
       }
 
-      // Special ability button (Mammoth Trunk Cannon / Lion Roar).
-      const hasSpecial = me.def.id === "mammoth" || me.def.id === "lion";
+      // Special ability button (Mammoth Trunk / Lion Roar / Glide Fish Escort / Axolotl Healing Flag).
+      const ability = me.def.ability;
+      const hasSpecial = Boolean(ability);
       specialBtn.style.display = hasSpecial ? "flex" : "none";
       if (hasSpecial) {
-        const isMam = me.def.id === "mammoth";
-        const cdMax = isMam ? tune.trunkCooldown : tune.roarCooldown;
+        const cdMax =
+          ability === "trunk"
+            ? tune.trunkCooldown
+            : ability === "roar"
+              ? tune.roarCooldown
+              : ability === "escort"
+                ? tune.escortCooldown
+                : tune.healFlagCooldown;
         const left = Math.max(0, me.specialCd);
         const ready = left <= 0;
-        const col = isMam ? "#8c6244" : "#f0820f";
+        const col =
+          ability === "trunk"
+            ? "#8c6244"
+            : ability === "roar"
+              ? "#f0820f"
+              : ability === "escort"
+                ? "#2fa4e7"
+                : "#2fd48c";
+        const label =
+          ability === "trunk"
+            ? "TRUNK"
+            : ability === "roar"
+              ? "ROAR"
+              : ability === "escort"
+                ? "ESCORT"
+                : "<small>HEAL</small>FLAG";
         const fill = Math.round((1 - Math.min(1, left / cdMax)) * 360);
         specialBtn.style.background = ready ? col : `conic-gradient(${col} ${fill}deg, #8fa3b8 ${fill}deg)`;
-        setText(specialBtn, ready ? (isMam ? "TRUNK" : "ROAR") : `${Math.ceil(left)}s`);
+        const html = ready ? label : `${Math.ceil(left)}s`;
+        if (specialBtn.dataset.lbl !== html) {
+          specialBtn.dataset.lbl = html;
+          specialBtn.innerHTML = html;
+        }
       }
 
       // Mini Rocket Tower deploy button in Conquest Control.
@@ -1821,13 +1888,29 @@ export function createHud(controls: Controls): Hud {
       let jumpBg = "";
       let thrBg = "";
       if (flyer) {
-        const fish = me.def.special === "missiles";
-        const name = fish ? "MISSILE" : "BOMB";
-        const color = fish ? "#e8455b" : "#7a5cc4";
-        const left = Math.max(0, me.bombCd);
-        const loaded = Math.round((1 - left / (fish ? tune.fishReload : tune.bombReload)) * 36) * 10;
-        jumpLook = left > 0 ? `<small>${name}</small><b>${Math.ceil(left)}</b>` : fish ? "<small>MISSILES</small>FIRE" : name;
-        jumpBg = left > 0 ? `conic-gradient(${color} ${loaded}deg, #8fa3b8 ${loaded}deg)` : color;
+        if (me.def.special === "healbeam") {
+          const locked = me.healTarget >= 0;
+          jumpLook = locked ? "<small>HEAL</small>SWITCH" : "<small>HEAL</small>BEAM";
+          jumpBg = locked ? "#2fd48c" : "#3cbf7a";
+        } else if (me.def.special === "glidedive") {
+          const overWater = isWater(me.x, me.z);
+          if (me.glideDiveT > 0) {
+            const pct = Math.round((me.glideDiveT / tune.glideDiveDuration) * 36) * 10;
+            jumpLook = `<small>BOOST</small><b>${Math.ceil(me.glideDiveT)}</b>`;
+            jumpBg = `conic-gradient(#2fb5b0 ${pct}deg, #2fa4e7 ${pct}deg)`;
+          } else {
+            jumpLook = "<small>WATER</small>DIVE";
+            jumpBg = overWater ? "#2fb5b0" : "#8fa3b8";
+          }
+        } else {
+          const fish = me.def.special === "missiles";
+          const name = fish ? "MISSILE" : "BOMB";
+          const color = fish ? "#e8455b" : "#7a5cc4";
+          const left = Math.max(0, me.bombCd);
+          const loaded = Math.round((1 - left / (fish ? tune.fishReload : tune.bombReload)) * 36) * 10;
+          jumpLook = left > 0 ? `<small>${name}</small><b>${Math.ceil(left)}</b>` : fish ? "<small>MISSILES</small>FIRE" : name;
+          jumpBg = left > 0 ? `conic-gradient(${color} ${loaded}deg, #8fa3b8 ${loaded}deg)` : color;
+        }
         const heat = Math.round(me.heat * 36) * 10;
         thrLook = me.overheat > 0 ? `<small>COOL</small><b>${Math.ceil(me.overheat)}</b>` : "<small>CONFETTI</small>FIRE";
         thrBg = me.overheat > 0 ? `conic-gradient(#e8455b ${heat}deg, #8fa3b8 ${heat}deg)` : heat > 0 ? `conic-gradient(#ffb347 ${heat}deg, #ff6b9a ${heat}deg)` : "#ff6b9a";
@@ -1856,12 +1939,21 @@ export function createHud(controls: Controls): Hud {
       if (jumpBg !== shownJumpBg) jump.style.background = shownJumpBg = jumpBg;
       if (thrBg !== shownThrowBg) thr.style.background = shownThrowBg = thrBg;
 
-      const canDive = me.def.dive && (me.medium === "water" || me.diving);
+      const isAxo = me.def.id === "axolotl";
+      const canDive = isAxo || (me.def.dive && (me.medium === "water" || me.diving));
       dive.style.display = canDive ? "flex" : "none";
-      if (canDive) {
+      if (isAxo) {
+        const left = Math.max(0, me.bombCd);
+        const ready = left <= 0;
+        const fill = Math.round((1 - Math.min(1, left / tune.healBombCooldown)) * 360);
+        dive.style.background = ready ? "#2fd48c" : `conic-gradient(#2fd48c ${fill}deg, #8fa3b8 ${fill}deg)`;
+        dive.style.opacity = ready ? "1" : "0.78";
+        setText(dive, ready ? "BOMB" : `${Math.ceil(left)}s`);
+      } else if (canDive) {
         const left = Math.round((me.breath / tune.diveBreath) * 360);
         dive.style.background = `conic-gradient(#2fb5b0 ${left}deg, #8fa3b8 ${left}deg)`;
         dive.style.opacity = me.diveCd > 0 ? "0.5" : "";
+        setText(dive, "DIVE");
       } else if (controls.dive) {
         controls.setButtonDive(false);
         dive.classList.remove("down");
@@ -1870,7 +1962,7 @@ export function createHud(controls: Controls): Hud {
       if (land !== lastLand) {
         restFace = {
           text: land === -1 ? "MIDDLE LAND" : land === me.team ? "YOUR LAND" : "ENEMY LAND",
-          bg: land === -1 ? "rgba(43,35,64,.55)" : TEAMS[land].color,
+          bg: land === -1 ? "rgba(43,35,64,.55)" : TEAMS[visTeam(land as 0 | 1)].color,
           news: false,
         };
         if (!news.showing) roll(restFace);
@@ -1908,7 +2000,7 @@ export function createHud(controls: Controls): Hud {
             best = d;
             tx = cf.x;
             tz = cf.z;
-            color = cf.owner === 1 ? TEAMS[1].color : FLAG_FREE;
+            color = cf.owner === 1 - myTeam ? TEAMS[1].color : FLAG_FREE;
           }
         }
       } else if (me.carrying >= 0) {
@@ -1927,7 +2019,7 @@ export function createHud(controls: Controls): Hud {
             best = d;
             tx = f.x;
             tz = f.z;
-            color = TEAMS[f.owner].color;
+            color = TEAMS[visTeam(f.owner)].color;
           }
         }
       }
@@ -1956,16 +2048,8 @@ export function createHud(controls: Controls): Hud {
         if (callTimer <= 0) call.classList.remove("show");
       }
     },
-    ko(title, sub, color, level) {
-      koTitle.textContent = title;
-      koTitle.style.color = color;
-      koSub.textContent = sub;
-      koSub.hidden = !sub;
-      koBanner.className = `fc-koban lv${Math.max(1, Math.min(3, level))}`;
-      void koBanner.offsetWidth;
-      koBanner.classList.add("show");
-      // The banner says it; the smaller call line steps aside.
-      call.classList.remove("show");
+    ko(_title, _sub, _color, _level) {
+      // v1.0: full-screen knockout/streak/shutdown banner removed; keep character popups, feed, scoreboard, ticker, and KO punch.
     },
     feed(line) {
       while (feedBox.childElementCount >= 4) feedBox.firstElementChild?.remove();
@@ -1996,7 +2080,7 @@ export function createHud(controls: Controls): Hud {
       callTimer = 0.9;
     },
     showSelect(current, chosen, info, onPick, onPlay, onWorld, onBack, daily) {
-      let { mode, size, medic, difficulty, world } = chosen;
+      let { mode, size, difficulty, world } = chosen;
       let hordeWaves = chosen.hordeWaves ?? 15;
       let hordeTeamSize = chosen.hordeTeamSize ?? 8;
       let hordeMaxEnemies = chosen.hordeMaxEnemies ?? 80;
@@ -2356,26 +2440,7 @@ export function createHud(controls: Controls): Hud {
         hordeMaxEnemies = v;
       });
 
-      // Role selector (Runner vs Medic).
-      const roleGroup = el("div", "fc-group", dockOpts);
-      el("label", "", roleGroup).textContent = "ROLE";
-      const roles = el("div", "fc-seg", roleGroup);
-      const roleBtns: Array<[boolean, HTMLElement]> = [];
-      for (const [isMedic, name, desc] of [
-        [false, "RUNNER", "STEAL & FIGHT"],
-        [true, "MEDIC", "REVIVE & FLAG"],
-      ] as const) {
-        const b = el("div", "fc-size", roles);
-        b.textContent = name;
-        el("small", "", b).textContent = desc;
-        b.addEventListener("click", () => {
-          medic = isMedic;
-          roleBtns.forEach(([k, n]) => n.classList.toggle("on", k === medic));
-          sfx.pick();
-        });
-        roleBtns.push([isMedic, b]);
-      }
-      roleBtns.forEach(([k, n]) => n.classList.toggle("on", k === medic));
+      // v1.0: Only Axolotl is Medic — picking Axolotl makes you medic (no separate role toggle).
 
       // Rival AI skill selector.
       const diffGroup = el("div", "fc-group", dockOpts);
@@ -2442,7 +2507,7 @@ export function createHud(controls: Controls): Hud {
         onPlay({
           mode,
           size: mode === "conquest" ? 128 : size,
-          medic,
+          medic: isMedicAnimal(current),
           difficulty,
           world,
           hordeWaves,
@@ -2510,7 +2575,12 @@ export function createHud(controls: Controls): Hud {
     showResults(m, stats, award, onAgain, onChange, progress, onl, daily) {
       const card = el("div", "fc-card fc-results", root);
       const box = el("div", "box", card);
-      const [a, b] = m.scores;
+      const myId = m.localPlayerId;
+      const me = m.players[myId] ?? m.players[0];
+      const myTeam: 0 | 1 = me.team;
+      const visTeam = (t: 0 | 1): 0 | 1 => (t === myTeam ? 0 : 1);
+      const a = m.scores[myTeam];
+      const b = m.scores[1 - myTeam];
       const head = el("h1", "", box);
       if (m.mode === "horde") {
         const won = a > b;
@@ -2530,7 +2600,7 @@ export function createHud(controls: Controls): Hud {
       if (m.mode === "horde" && m.horde) {
         pill(0, m.horde.wave, "WAVE");
         el("div", "fc-vs", board).textContent = `OF ${m.horde.maxWaves}`;
-        pill(1, m.players[0].kos, "YOUR KOS");
+        pill(1, me.kos, "YOUR KOS");
       } else {
         pill(0, a);
         el("div", "fc-vs", board).textContent =
@@ -2538,7 +2608,7 @@ export function createHud(controls: Controls): Hud {
         pill(1, b);
       }
       if (m.mode === "conquest" && m.dominance.team >= 0 && m.dominance.timer <= 0) {
-        el("p", "", box).textContent = m.dominance.team === 0 ? "Won by 60-second Dominance!" : "Rivals won by Dominance!";
+        el("p", "", box).textContent = m.dominance.team === myTeam ? "Won by 60-second Dominance!" : "Rivals won by Dominance!";
       }
       const row = el("div", "fc-stats", box);
       const stat = (n: number, label: string) => {
@@ -2548,13 +2618,13 @@ export function createHud(controls: Controls): Hud {
       };
       if (m.mode !== "horde" && m.mode !== "conquest") stat(stats.banks, m.mode === "hoard" ? "BANKED" : "SCORED");
       stat(stats.steals, "GRABS");
-      stat(Math.round(m.players[0].kos), "KOS");
-      stat(m.players[0].assists, "ASSISTS");
+      stat(Math.round(me.kos), "KOS");
+      stat(me.assists, "ASSISTS");
       if (stats.bestStreak >= 2) stat(stats.bestStreak, "STREAK");
-      stat(m.players[0].score, "POINTS");
-      const mvp = m.players.reduce((best, p) => (p.score > best.score ? p : best), m.players[0]);
+      stat(me.score, "POINTS");
+      const mvp = m.players.reduce((best, p) => (p.score > best.score ? p : best), me);
       el("p", "", box).textContent =
-        mvp.id === 0 ? "You were the MVP!" : `MVP: ${mvp.def.name} on ${TEAMS[mvp.team].name}, ${mvp.score} points`;
+        mvp.id === myId ? "You were the MVP!" : `MVP: ${mvp.def.name} on ${TEAMS[visTeam(mvp.team)].name}, ${mvp.score} points`;
       // Online: every real player's points, best first, in their team's color.
       if (onl && onl.players.length > 1) {
         const list = el("div", "fc-players", box);
@@ -2674,10 +2744,10 @@ function el(tag: string, cls: string, parent?: HTMLElement): HTMLElement {
 function animalTile(a: AnimalDef, parent: HTMLElement): HTMLElement {
   const tile = el("div", "fc-tile", parent);
   const topRow = el("div", "toprow", tile);
-  el("b", "", topRow).textContent = a.name;
+  el("b", "", topRow).textContent = a.medic ? `${a.name} · MEDIC` : a.name;
   const cls = el("span", "cls", topRow);
-  cls.style.background = CLASS_COLORS[a.cls];
-  cls.title = a.cls.toUpperCase();
+  cls.style.background = a.medic ? "#2fd48c" : CLASS_COLORS[a.cls];
+  cls.title = a.medic ? "MEDIC · AIR" : a.cls.toUpperCase();
   const bars: Array<[string, number, string]> = [
     ["Land", a.landSpeed / 17, CLASS_COLORS.land],
     ["Swim", a.waterSpeed / 16, CLASS_COLORS.water],
@@ -2700,14 +2770,18 @@ function animalTile(a: AnimalDef, parent: HTMLElement): HTMLElement {
  * The minimap lies on its side: your homeland on the left, the enemy's on
  * the right, so "forward" on the map matches heading out to raid. On DS
  * mode's bottom screen it stands upright instead, the enemy's land at the top.
+ * When `flip` is true (local player is canonical Team 1), the map rotates 180°
+ * purely in presentation so your homeland still sits on the left/bottom.
  */
-function mapAt(x: number, z: number, w: number, h: number, upright: boolean): [number, number] {
-  const u = x / (2 * WORLD_HALF_X);
-  const v = z / (2 * WORLD_HALF_Z);
+function mapAt(x: number, z: number, w: number, h: number, upright: boolean, flip = false): [number, number] {
+  const sx = flip ? -x : x;
+  const sz = flip ? -z : z;
+  const u = sx / (2 * WORLD_HALF_X);
+  const v = sz / (2 * WORLD_HALF_Z);
   return upright ? [(0.5 + u) * w, (0.5 + v) * h] : [(0.5 - v) * w, (0.5 + u) * h];
 }
 
-function drawMapBackground(w: number, h: number, upright: boolean): HTMLCanvasElement {
+function drawMapBackground(w: number, h: number, upright: boolean, flip = false): HTMLCanvasElement {
   const c = document.createElement("canvas");
   c.width = w;
   c.height = h;
@@ -2718,10 +2792,11 @@ function drawMapBackground(w: number, h: number, upright: boolean): HTMLCanvasEl
   const grass = rgb(P.grassLow);
   const sand = rgb(P.sand);
   const sea = rgb(P.waterShallow);
+  const sign = flip ? -1 : 1;
   for (let py = 0; py < h; py++) {
     for (let px = 0; px < w; px++) {
-      const z = (upright ? py / h - 0.5 : 0.5 - px / w) * 2 * WORLD_HALF_Z;
-      const x = (upright ? px / w - 0.5 : py / h - 0.5) * 2 * WORLD_HALF_X;
+      const z = (upright ? py / h - 0.5 : 0.5 - px / w) * 2 * WORLD_HALF_Z * sign;
+      const x = (upright ? px / w - 0.5 : py / h - 0.5) * 2 * WORLD_HALF_X * sign;
       const i = (py * w + px) * 4;
       const g = groundHeight(x, z);
       let [r, gr, b] = onBridge(x, z) ? [201, 154, 104] : g > 0.9 ? grass : g > 0 ? sand : sea;
@@ -2734,8 +2809,9 @@ function drawMapBackground(w: number, h: number, upright: boolean): HTMLCanvasEl
       }
       const land = landOf(z);
       if (land >= 0 && g > 0) {
-        // Tint each homeland toward its team, like the ground does.
-        const tint = TEAMS[land as 0 | 1].light;
+        // Tint each homeland toward its perspective team color (your homeland always Blue).
+        const vis = flip ? ((1 - land) as 0 | 1) : (land as 0 | 1);
+        const tint = TEAMS[vis].light;
         r = Math.round(r * 0.75 + parseInt(tint.slice(1, 3), 16) * 0.25);
         gr = Math.round(gr * 0.75 + parseInt(tint.slice(3, 5), 16) * 0.25);
         b = Math.round(b * 0.75 + parseInt(tint.slice(5, 7), 16) * 0.25);
@@ -2858,19 +2934,23 @@ function drawMap(
   ctx.roundRect(0, 0, w, h, (upright ? 12 : 14) * s);
   ctx.clip();
 
-  // Tactical map zoom (1x full map, 1.5x to 5x magnified around player 0, clamped inside map bounds).
-  const me = m.players[0];
+  // Tactical map zoom (1x full map, 1.5x to 5x magnified around local player, clamped inside map bounds).
+  const myId = m.localPlayerId;
+  const me = m.players[myId] ?? m.players[0];
+  const myTeam: 0 | 1 = me?.team ?? 0;
+  const visTeam = (t: 0 | 1): 0 | 1 => (t === myTeam ? 0 : 1);
+  const flip = myTeam === 1;
   const zScale = Math.max(1, zoom);
   let ox = 0;
   let oy = 0;
   if (zScale > 1 && me) {
-    const [mx, my] = mapAt(me.x, me.z, w, h, upright);
+    const [mx, my] = mapAt(me.x, me.z, w, h, upright, flip);
     ox = Math.max(w - w * zScale, Math.min(0, w * 0.5 - mx * zScale));
     oy = Math.max(h - h * zScale, Math.min(0, h * 0.5 - my * zScale));
   }
   ctx.drawImage(bg, ox, oy, w * zScale, h * zScale);
   const at = (x: number, z: number): [number, number] => {
-    const [px, py] = mapAt(x, z, w, h, upright);
+    const [px, py] = mapAt(x, z, w, h, upright, flip);
     return [px * zScale + ox, py * zScale + oy];
   };
 
@@ -2880,12 +2960,27 @@ function drawMap(
     ctx.fillStyle = "#ff6b9a";
     ctx.fillRect(x - 2 * s, y - 2 * s, 4 * s, 4 * s);
   }
-  // Respawn flags as small crosses in their team's color.
+  // Respawn flags as small crosses in their perspective team color.
   for (const f of m.respawns) {
     const [x, y] = at(f.x, f.z);
-    ctx.fillStyle = TEAMS[f.team].color;
+    ctx.fillStyle = TEAMS[visTeam(f.team)].color;
     ctx.fillRect(x - 3 * s, y - 1 * s, 6 * s, 2 * s);
     ctx.fillRect(x - 1 * s, y - 3 * s, 2 * s, 6 * s);
+  }
+  // Axolotl Healing Flags as mint green circles + white cross.
+  for (const hf of m.healFlags) {
+    const [x, y] = at(hf.x, hf.z);
+    const rad = Math.max(4 * s, (hf.radius / (2 * WORLD_HALF_Z)) * Math.max(w, h) * zScale);
+    ctx.beginPath();
+    ctx.arc(x, y, rad, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(62, 224, 156, 0.22)";
+    ctx.fill();
+    ctx.strokeStyle = "#3ee09c";
+    ctx.lineWidth = 1.2 * s;
+    ctx.stroke();
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(x - 2.6 * s, y - 0.9 * s, 5.2 * s, 1.8 * s);
+    ctx.fillRect(x - 0.9 * s, y - 2.6 * s, 1.8 * s, 5.2 * s);
   }
   // Mini rocket towers as small triangles.
   for (const tw of m.towers) {
@@ -2895,7 +2990,7 @@ function drawMap(
     ctx.lineTo(tx - 3.2 * s, ty + 2.6 * s);
     ctx.lineTo(tx + 3.2 * s, ty + 2.6 * s);
     ctx.closePath();
-    ctx.fillStyle = TEAMS[tw.team].color;
+    ctx.fillStyle = TEAMS[visTeam(tw.team)].color;
     ctx.fill();
     ctx.strokeStyle = "#ffffff";
     ctx.lineWidth = 1 * s;
@@ -2904,11 +2999,12 @@ function drawMap(
   for (const b of m.bases) {
     const r = b.main ? 5 : 3.5;
     const [bx, by] = at(b.x, b.z);
-    ctx.fillStyle = TEAMS[b.team].color;
+    const vt = visTeam(b.team);
+    ctx.fillStyle = TEAMS[vt].color;
     ctx.fillRect(bx - r * s, by - r * s, 2 * r * s, 2 * r * s);
     const held = m.flagsPerTeam === 1 ? 0 : m.flags.filter((f) => f.base === b.id && f.state === "home").length;
     ctx.fillStyle = "#ffffff";
-    for (let i = 0; i < held; i++) ctx.fillRect(bx - 6 * s + (i % 5) * 2.6 * s, by + (b.team === 0 ? 7 : -9) * s - Math.floor(i / 5) * 2.6 * s, 2 * s, 2 * s);
+    for (let i = 0; i < held; i++) ctx.fillRect(bx - 6 * s + (i % 5) * 2.6 * s, by + (vt === 0 ? 7 : -9) * s - Math.floor(i / 5) * 2.6 * s, 2 * s, 2 * s);
   }
   // Conquest Control 3 capture flags (capture zone ring, live progress arc, and spawn selection halo).
   const pxPerMeter = ((upright ? w : h) / (2 * WORLD_HALF_X)) * zScale;
@@ -2916,26 +3012,28 @@ function drawMap(
     const cf = m.controlFlags[i];
     const [cx, cy] = at(cf.x, cf.z);
     const zoneR = Math.max(8 * s, (cf.capRadius || 16) * pxPerMeter);
+    const vOwner = cf.owner === -1 ? -1 : visTeam(cf.owner);
+    const relProg = flip ? -cf.progress : cf.progress;
     // Subtle capture zone footprint ring
     ctx.beginPath();
     ctx.arc(cx, cy, zoneR, 0, Math.PI * 2);
-    ctx.fillStyle = cf.owner === 0 ? "rgba(70,180,232,.14)" : cf.owner === 1 ? "rgba(232,69,91,.14)" : "rgba(255,209,102,.14)";
+    ctx.fillStyle = vOwner === 0 ? "rgba(70,180,232,.14)" : vOwner === 1 ? "rgba(232,69,91,.14)" : "rgba(255,209,102,.14)";
     ctx.fill();
     ctx.strokeStyle = cf.contested ? "#ffd166" : "rgba(255,255,255,.55)";
     ctx.lineWidth = (cf.contested ? 1.8 : 1.0) * s;
     ctx.stroke();
 
     // Live capture progress arc
-    const mag = Math.min(1, Math.abs(cf.progress));
+    const mag = Math.min(1, Math.abs(relProg));
     if (mag > 0.02) {
       ctx.beginPath();
       ctx.arc(cx, cy, 7.2 * s, -Math.PI / 2, -Math.PI / 2 + mag * Math.PI * 2);
-      ctx.strokeStyle = cf.progress >= 0 ? TEAMS[0].color : TEAMS[1].color;
+      ctx.strokeStyle = relProg >= 0 ? TEAMS[0].color : TEAMS[1].color;
       ctx.lineWidth = 2.0 * s;
       ctx.stroke();
     }
 
-    // Highlight owned flags & selected spawn flag when player 0 is downed
+    // Highlight owned flags & selected spawn flag when local player is downed
     if (me && me.out > 0 && cf.owner === me.team) {
       const selected = me.spawnTarget === cf.id;
       ctx.beginPath();
@@ -2947,12 +3045,12 @@ function drawMap(
 
     ctx.beginPath();
     ctx.arc(cx, cy, 5.4 * s, 0, Math.PI * 2);
-    ctx.fillStyle = cf.owner === -1 ? "#ffd166" : TEAMS[cf.owner].color;
+    ctx.fillStyle = vOwner === -1 ? "#ffd166" : TEAMS[vOwner].color;
     ctx.fill();
     ctx.strokeStyle = "#ffffff";
     ctx.lineWidth = 1.6 * s;
     ctx.stroke();
-    ctx.fillStyle = cf.owner === -1 ? "#2b2340" : "#ffffff";
+    ctx.fillStyle = vOwner === -1 ? "#2b2340" : "#ffffff";
     ctx.font = `900 ${7.5 * s}px system-ui, sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
@@ -2961,10 +3059,10 @@ function drawMap(
 
   const dot = m.players.length > 80 ? 1.35 : m.players.length > 40 ? 1.6 : m.players.length > 20 ? 2.2 : 3;
   for (const p of m.players) {
-    if (p.id === 0) continue;
+    if (p.id === myId) continue;
     // Downed teammates in Conquest show as green revive crosses.
     if (p.out > 0) {
-      if (p.downed && p.team === 0) {
+      if (p.downed && p.team === myTeam) {
         const [dx, dy] = at(p.x, p.z);
         ctx.fillStyle = "#3cbf7a";
         ctx.fillRect(dx - 3.2 * s, dy - 1.1 * s, 6.4 * s, 2.2 * s);
@@ -2972,9 +3070,9 @@ function drawMap(
       }
       continue;
     }
-    const thief = p.carrying >= 0 && p.team === 1;
+    const thief = p.carrying >= 0 && p.team !== myTeam;
     const [px, py] = at(p.x, p.z);
-    ctx.fillStyle = TEAMS[p.team].color;
+    ctx.fillStyle = TEAMS[visTeam(p.team)].color;
     ctx.beginPath();
     ctx.arc(px, py, (thief ? Math.max(dot, 3.4) : dot) * s, 0, Math.PI * 2);
     ctx.fill();
@@ -2984,7 +3082,7 @@ function drawMap(
       ctx.stroke();
     }
   }
-  // Red X markers for player 0's recent death spots (visible for 5 seconds after respawn).
+  // Red X markers for local player's recent death spots (visible for 5 seconds after respawn).
   for (const dm of deathMarks) {
     if (m.time > dm.expiresAt) continue;
     const [dx, dy] = at(dm.x, dm.z);
@@ -3006,7 +3104,7 @@ function drawMap(
     if (f.state === "home" && m.flagsPerTeam !== 1) continue;
     const c = f.state === "carried" ? m.players[f.carrier] : f;
     const [fx, fy] = at(c.x, c.z);
-    mapPin(ctx, fx, fy, TEAMS[f.owner].color, s * (f.state === "home" ? 0.9 : 1.1));
+    mapPin(ctx, fx, fy, TEAMS[visTeam(f.owner)].color, s * (f.state === "home" ? 0.9 : 1.1));
   }
   if (me && me.out <= 0) drawMe(ctx, at, me, w, h, s, name);
   ctx.restore();
@@ -3055,10 +3153,10 @@ function drawMe(
   ctx.strokeStyle = "#2b2340";
   ctx.lineWidth = 1 * s;
   ctx.stroke();
-  // The dot.
+  // The dot (own team is always Blue on your screen).
   ctx.beginPath();
   ctx.arc(x, y, r, 0, Math.PI * 2);
-  ctx.fillStyle = TEAMS[me.team].color;
+  ctx.fillStyle = TEAMS[0].color;
   ctx.fill();
   ctx.strokeStyle = "#ffffff";
   ctx.lineWidth = 1.8 * s;

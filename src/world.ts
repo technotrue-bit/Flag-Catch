@@ -108,7 +108,9 @@ export function buildWorld(
   back.position.set(40, 30, -60);
   group.add(back);
 
-  const ground = buildGround(P, def, look, xmas);
+  const myTeam: 0 | 1 = match.players[match.localPlayerId]?.team ?? 0;
+  const visTeam = (t: 0 | 1): 0 | 1 => (t === myTeam ? 0 : 1);
+  const ground = buildGround(P, def, look, xmas, myTeam);
   ground.receiveShadow = look.shadows;
   group.add(ground);
 
@@ -245,9 +247,9 @@ export function buildWorld(
     group.add(w.points);
     owned.push(w.points.material as THREE.Material);
   }
-  const leaves = look.grass ? buildFallingLeaves(def, match.weather, look) : null;
+  const leaves = look.grass ? buildFallingLeaves(def, match.weather, look, spots) : null;
   if (leaves) {
-    group.add(leaves.mesh);
+    group.add(leaves.group);
     owned.push(leaves);
   }
   const grass = look.grass && GRASSY.has(def.id) ? buildGrass(match, rng, P, def) : null;
@@ -477,7 +479,7 @@ export function buildWorld(
 
   // Border posts where each bridge lands in a homeland, in that team's colors.
   for (const team of [0, 1] as const) {
-    const t = TEAMS[team];
+    const t = TEAMS[visTeam(team)];
     const zs = team === 0 ? 1 : -1;
     for (const bx of BRIDGES) {
       for (const side of [-1, 1]) {
@@ -494,7 +496,7 @@ export function buildWorld(
 
   const festFaders: Array<{ at: THREE.Vector3; group: THREE.Object3D }> = [];
   for (const b of match.bases) {
-    const team = TEAMS[b.team];
+    const team = TEAMS[visTeam(b.team)];
     const g = buildBase(team.color, team.light, team.shape, match.baseRadius, holiday, bulbMats);
     // Outposts wear a shorter banner so the main base stands out.
     if (!b.main) g.scale.set(1, 0.7, 1);
@@ -543,7 +545,7 @@ export function buildWorld(
   // place worked out once, here, and only these are placed again each frame.
   const moving = new Set<THREE.Object3D>([sun, sun.target, water, ...stations.map((v) => v.box), ...weathers.map((w) => w.points)]);
   if (sky) moving.add(sky);
-  if (leaves) moving.add(leaves.mesh);
+  if (leaves) moving.add(leaves.group);
   if (fairWheel) moving.add(fairWheel);
   freezeStill(group, moving);
 
@@ -565,7 +567,7 @@ export function buildWorld(
       water.position.y = WATER_Y + Math.sin(t * 0.9) * 0.05;
       clouds.update(t);
       if (cam) for (const w of weathers) w.update(dt, cam);
-      if (leaves && cam) leaves.update(dt, t, cam);
+      if (leaves && cam) leaves.update(dt, t, cam, focus, m);
       if (grass) grass.update(t, m, cam);
       if (fairWheel) fairWheel.rotation.z += dt * 0.28;
       if (bulbMats.length) {
@@ -652,7 +654,7 @@ function mixHex(a: string, b: string, t: number): string {
   return "#" + new THREE.Color(a).lerp(new THREE.Color(b), t).getHexString();
 }
 
-function buildGround(P: WorldPalette, def: WorldDef, look: Scenery, xmas: BiomeChristmasProfile | null): THREE.Mesh {
+function buildGround(P: WorldPalette, def: WorldDef, look: Scenery, xmas: BiomeChristmasProfile | null, myTeam: 0 | 1 = 0): THREE.Mesh {
   const w = WORLD_HALF_X * 2 + 30;
   const l = WORLD_HALF_Z * 2 + 30;
   // About a meter per square on Home Isle; coarser on the giants so the
@@ -723,9 +725,9 @@ function buildGround(P: WorldPalette, def: WorldDef, look: Scenery, xmas: BiomeC
     }
     // A soft checker on the grass gives a sense of speed, like a lawn.
     if (h >= 0.9 && slope <= 0.75 && (Math.floor(x / 4) + Math.floor(z / 4)) % 2 === 0) c.multiplyScalar(0.94);
-    // Each homeland's ground leans a little toward its team's color.
+    // Each homeland's ground leans a little toward its team's color (own homeland always Blue).
     const land = landOf(z);
-    if (land >= 0 && h > 0) c.lerp(tints[land], 0.14);
+    if (land >= 0 && h > 0) c.lerp(tints[land === myTeam ? 0 : 1], 0.14);
     // High graphics: soft patches of lighter and darker ground, like a real lawn or beach.
     if (look.mottle && h > -0.2) c.multiplyScalar(0.95 + 0.1 * mottle(x, z));
     colors[i * 3] = c.r;
@@ -1077,20 +1079,28 @@ function buildWeather(def: WorldDef, weather: WeatherState, look: Scenery, holid
 }
 
 interface FallingLeaves {
-  mesh: THREE.InstancedMesh;
-  update(dt: number, t: number, cam: THREE.Vector3): void;
+  group: THREE.Group;
+  update(dt: number, t: number, cam: THREE.Vector3, focus?: THREE.Vector3, match?: Match): void;
   dispose(): void;
 }
 
-/** High graphics: drifting autumn & woodland leaves gently falling in the breeze. */
-function buildFallingLeaves(def: WorldDef, weather: WeatherState, look: Scenery): FallingLeaves | null {
+/**
+ * High graphics: drifting autumn & woodland leaves gently falling in the breeze,
+ * PLUS direct canopy shedding whenever players pass close to trees.
+ */
+function buildFallingLeaves(
+  def: WorldDef,
+  weather: WeatherState,
+  look: Scenery,
+  treeSpots: readonly THREE.Matrix4[],
+): FallingLeaves | null {
   if (def.tree === "cactus" || def.tree === "dead" || def.trees < 0.25) return null;
   const lush = def.tree === "autumn" || def.id === "bluffs" || def.id === "timberlands";
-  const count = Math.round((lush ? 220 : 90) * Math.min(1.2, look.density));
+  const count = Math.round((lush ? 200 : 85) * Math.min(1.2, look.density));
   const geo = new THREE.PlaneGeometry(0.28, 0.16);
   const mat = new THREE.MeshToonMaterial({ color: "#ffffff", gradientMap: RAMP, side: THREE.DoubleSide });
-  const mesh = new THREE.InstancedMesh(geo, mat, count);
-  mesh.frustumCulled = false;
+  const ambient = new THREE.InstancedMesh(geo, mat, count);
+  ambient.frustumCulled = false;
   const palette = lush
     ? ["#e06a2b", "#f0a22e", "#c94228", "#f7c84d", "#b84b26"]
     : [def.palette.leaf, def.palette.leafLight];
@@ -1107,18 +1117,79 @@ function buildFallingLeaves(def: WorldDef, weather: WeatherState, look: Scenery)
       speed: 0.9 + Math.random() * 0.9,
       spin: 1.5 + Math.random() * 2.5,
     });
-    mesh.setColorAt(i, col.set(palette[i % palette.length]));
+    ambient.setColorAt(i, col.set(palette[i % palette.length]));
   }
+
+  // World-space pool for leaves shaken loose directly from tree canopies as you pass them.
+  const SHED_MAX = 180;
+  const shedMesh = new THREE.InstancedMesh(geo, mat, SHED_MAX);
+  shedMesh.frustumCulled = false;
+  shedMesh.count = 0;
+  for (let i = 0; i < SHED_MAX; i++) shedMesh.setColorAt(i, col.set(palette[i % palette.length]));
+  const canopyH = def.tree === "autumn" ? 4.4 : def.tree === "palm" ? 4.3 : 3.0;
+  const canopies = treeSpots.map((mtx) => {
+    const scale = mtx.elements[5] || 1;
+    return {
+      x: mtx.elements[12],
+      y: mtx.elements[13] + canopyH * scale,
+      z: mtx.elements[14],
+      r: (def.tree === "autumn" ? 2.3 : 1.7) * scale,
+      cd: 0,
+    };
+  });
+  interface ShedLeaf {
+    x: number;
+    y: number;
+    z: number;
+    vx: number;
+    vy: number;
+    vz: number;
+    phase: number;
+    spin: number;
+    life: number;
+    groundY: number;
+  }
+  const shed: ShedLeaf[] = [];
+
+  const group = new THREE.Group();
+  group.add(ambient, shedMesh);
+
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const e = new THREE.Euler();
   const p = new THREE.Vector3();
   const sc = new THREE.Vector3(1, 1, 1);
   const wind = 1.4 + weather.windVisual * 3.2;
+  let lastFocusX = NaN;
+  let lastFocusZ = NaN;
+
+  const spawnFromTree = (c: { x: number; y: number; z: number; r: number }, burst: number) => {
+    for (let k = 0; k < burst && shed.length < SHED_MAX; k++) {
+      const a = Math.random() * Math.PI * 2;
+      const rad = Math.random() * c.r;
+      const lx = c.x + Math.cos(a) * rad;
+      const lz = c.z + Math.sin(a) * rad;
+      const ly = c.y + (Math.random() - 0.5) * 1.3;
+      shed.push({
+        x: lx,
+        y: ly,
+        z: lz,
+        vx: Math.cos(a) * (0.4 + Math.random() * 0.9),
+        vy: -(0.7 + Math.random() * 0.9),
+        vz: Math.sin(a) * (0.4 + Math.random() * 0.9),
+        phase: Math.random() * Math.PI * 2,
+        spin: 2.2 + Math.random() * 3.4,
+        life: 3.4 + Math.random() * 1.8,
+        groundY: Math.max(WATER_Y + 0.08, groundHeight(lx, lz) + 0.08),
+      });
+    }
+  };
+
   return {
-    mesh,
-    update(dt, t, cam) {
-      mesh.position.set(cam.x, Math.max(WATER_Y + 0.5, cam.y - 6), cam.z);
+    group,
+    update(dt, t, cam, focus, match) {
+      // 1. Ambient drifting leaves around the camera
+      ambient.position.set(cam.x, Math.max(WATER_Y + 0.5, cam.y - 6), cam.z);
       for (let i = 0; i < count; i++) {
         const l = items[i];
         l.y -= l.speed * dt;
@@ -1130,13 +1201,74 @@ function buildFallingLeaves(def: WorldDef, weather: WeatherState, look: Scenery)
         if (l.z > R) l.z -= 2 * R;
         else if (l.z < -R) l.z += 2 * R;
         q.setFromEuler(e.set(t * l.spin + l.phase, t * l.spin * 0.7, Math.sin(t * 2.2 + l.phase) * 0.9));
-        mesh.setMatrixAt(i, m.compose(p.set(l.x, l.y, l.z), q, sc));
+        ambient.setMatrixAt(i, m.compose(p.set(l.x, l.y, l.z), q, sc));
       }
-      mesh.instanceMatrix.needsUpdate = true;
+      ambient.instanceMatrix.needsUpdate = true;
+
+      // 2. Tree-triggered shedding when the player (or nearby runners) pass by trees
+      let moved = false;
+      if (focus) {
+        if (!Number.isNaN(lastFocusX)) moved = Math.hypot(focus.x - lastFocusX, focus.z - lastFocusZ) > 0.08;
+        lastFocusX = focus.x;
+        lastFocusZ = focus.z;
+      }
+      for (let i = 0; i < canopies.length; i++) {
+        const c = canopies[i];
+        if (c.cd > 0) c.cd = Math.max(0, c.cd - dt);
+        if (c.cd > 0 || shed.length >= SHED_MAX) continue;
+        // Skip trees far from the camera
+        if (Math.abs(c.x - cam.x) > 42 || Math.abs(c.z - cam.z) > 42) continue;
+        let trigger = false;
+        if (focus && moved && Math.hypot(c.x - focus.x, c.z - focus.z) < 11.5 + c.r) {
+          trigger = true;
+        } else if (match) {
+          for (let pi = 0; pi < match.players.length; pi++) {
+            const pl = match.players[pi];
+            if (pl.out > 0 || pl.speed < 2.5) continue;
+            if (Math.hypot(c.x - pl.x, c.z - pl.z) < 8.5 + c.r) {
+              trigger = true;
+              break;
+            }
+          }
+        }
+        if (trigger) {
+          spawnFromTree(c, lush ? 7 : 5);
+          c.cd = 1.5 + Math.random() * 0.9;
+        }
+      }
+
+      let alive = 0;
+      for (let i = 0; i < shed.length; i++) {
+        const l = shed[i];
+        l.life -= dt;
+        if (l.life <= 0) continue;
+        if (l.y > l.groundY) {
+          l.y = Math.max(l.groundY, l.y + l.vy * dt);
+          l.x += (l.vx + wind * 0.55 + Math.sin(t * 2.4 + l.phase) * 1.25) * dt;
+          l.z += (l.vz + Math.cos(t * 1.9 + l.phase) * 0.9) * dt;
+          l.vx *= Math.max(0, 1 - dt * 1.8);
+          l.vz *= Math.max(0, 1 - dt * 1.8);
+          q.setFromEuler(e.set(t * l.spin + l.phase, t * l.spin * 0.75, Math.sin(t * 3.1 + l.phase) * 1.1));
+        } else {
+          // Rest flat briefly on the ground before fading out
+          q.setFromEuler(e.set(Math.PI / 2, l.phase, 0));
+        }
+        const fade = l.life < 0.7 ? Math.max(0.05, l.life / 0.7) : 1;
+        sc.set(fade * 1.15, fade * 1.15, fade * 1.15);
+        shedMesh.setMatrixAt(alive, m.compose(p.set(l.x, l.y, l.z), q, sc));
+        if (alive !== i) shed[alive] = l;
+        alive++;
+      }
+      shed.length = alive;
+      shedMesh.count = alive;
+      shedMesh.instanceMatrix.needsUpdate = true;
+      sc.set(1, 1, 1);
     },
     dispose() {
       geo.dispose();
       mat.dispose();
+      ambient.dispose();
+      shedMesh.dispose();
     },
   };
 }

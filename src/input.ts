@@ -5,6 +5,7 @@
  * those are Bomb and Fire (held for the confetti gun). Left handed players can
  * swap the sides in Settings.
  */
+import { applyStickDeadzone, latencyProfile } from "./latency";
 import { settings } from "./settings";
 
 export interface Controls {
@@ -12,6 +13,8 @@ export interface Controls {
   steerX: number;
   steerY: number;
   jump: boolean;
+  /** Set on a fresh Jump press (keyboard Space or HUD Jump); cleared by input buffer. */
+  jumpQueued: boolean;
   throwQueued: boolean;
   /** Throw held down (Fire for flyers' confetti gun); keys and button combine. */
   fire: boolean;
@@ -20,12 +23,14 @@ export interface Controls {
   itemQueued: boolean;
   /** Set by a tap on the medic's FLAG button (or R); cleared once used. */
   plantQueued: boolean;
-  /** Set by a tap on Special ability (Trunk Cannon / Lion Roar) or Q/F; cleared once used. */
+  /** Set by a tap on Special ability (Trunk Cannon / Lion Roar / Escort / Heal Flag) or Q/F; cleared once used. */
   specialQueued: boolean;
   /** Set by a tap on Conquest Mini Rocket Tower deploy (or T); cleared once used. */
   towerQueued: boolean;
-  /** Held to stay under water (swimmers only). */
+  /** Held to stay under water (swimmers only), or tapped as Axolotl's Heal Cluster Bomb (Shift / L). */
   dive: boolean;
+  /** Set on a fresh Dive/Bomb press (Shift / L / HUD button); cleared once consumed. */
+  diveQueued: boolean;
   /** The on-screen Jump button calls this; keys and button combine. */
   setButtonJump(down: boolean): void;
   setButtonDive(down: boolean): void;
@@ -46,6 +51,7 @@ export function createControls(surface: HTMLElement): Controls {
     steerX: 0,
     steerY: 0,
     jump: false,
+    jumpQueued: false,
     throwQueued: false,
     fire: false,
     setButtonFire(down: boolean) {
@@ -57,11 +63,14 @@ export function createControls(surface: HTMLElement): Controls {
     specialQueued: false,
     towerQueued: false,
     setButtonJump(down: boolean) {
+      if (down && !buttonJump && !keyJump) c.jumpQueued = true;
       buttonJump = down;
       c.jump = keyJump || buttonJump;
     },
     dive: false,
+    diveQueued: false,
     setButtonDive(down: boolean) {
+      if (down && !buttonDive && !keyDive) c.diveQueued = true;
       buttonDive = down;
       c.dive = keyDive || buttonDive;
     },
@@ -116,30 +125,38 @@ export function createControls(surface: HTMLElement): Controls {
       c.stick.x = c.stick.ox + dx;
       c.stick.y = c.stick.oy + dy;
     }
-    const m = Math.min(1, Math.hypot(dx, dy) / STICK_RANGE);
-    const dead = m < 0.12 ? 0 : (m - 0.12) / 0.88;
-    const l = Math.hypot(dx, dy) || 1;
-    c.steerX = (dx / l) * dead;
-    c.steerY = (-dy / l) * dead;
+    const deadzone = latencyProfile(settings.responsiveness).stickDeadzone;
+    const [sx, sy] = applyStickDeadzone(dx, dy, STICK_RANGE, deadzone);
+    c.steerX = sx;
+    c.steerY = sy;
   }
 
   window.addEventListener("keydown", (e) => {
     if (e.repeat) return;
     keys.add(e.code);
+    if (e.code === "Space") c.jumpQueued = true;
     if (e.code === "KeyJ" || e.code === "KeyK" || e.code === "Enter") c.throwQueued = true;
     if (e.code === "KeyE" || e.code === "KeyI") c.itemQueued = true;
     if (e.code === "KeyR") c.plantQueued = true;
     if (e.code === "KeyQ" || e.code === "KeyF") c.specialQueued = true;
     if (e.code === "KeyT" || e.code === "KeyG") c.towerQueued = true;
+    if (e.code === "ShiftLeft" || e.code === "ShiftRight" || e.code === "KeyL") c.diveQueued = true;
     syncKeys();
   });
   window.addEventListener("keyup", (e) => {
     keys.delete(e.code);
     syncKeys();
   });
-  window.addEventListener("blur", () => {
+  const clearAll = () => {
     keys.clear();
+    buttonJump = false;
+    buttonFire = false;
+    buttonDive = false;
     syncKeys();
+  };
+  window.addEventListener("blur", clearAll);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) clearAll();
   });
 
   let keysSteering = false;

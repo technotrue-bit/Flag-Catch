@@ -1,7 +1,7 @@
 {
   "name": "flag-pop",
   "private": true,
-  "version": "0.5.0",
+  "version": "1.0.0",
   "type": "module",
   "description": "FLAG POP: fast, colorful 3D capture the flag, Horde defense, and 128v128 Conquest Control.",
   "scripts": {

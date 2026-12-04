@@ -4,6 +4,7 @@
  * that moment; and it plays each match event (a grab, a pop, a score) when the drawing reaches the time it happened.
  */
 import type { SimEvent } from "../sim";
+import { type LatencyProfile, type Responsiveness, latencyProfile } from "../latency";
 import type { Snap } from "./snap";
 
 /** How far behind the newest snapshot others are drawn, in seconds: direct links, and the slower fallback. */
@@ -14,12 +15,45 @@ export class SnapBuffer {
   private list: Snap[] = [];
   /** Host match time minus this phone's clock, as best seen so far. */
   private offset: number | null = null;
+  private profile: LatencyProfile = latencyProfile("off", false);
+  /** Smoothed inter-arrival jitter estimate (seconds). */
+  jitter = 0;
+  private prevNow: number | null = null;
+  private prevHostT: number | null = null;
   delay = DELAY;
   /** This phone's clock when the last snapshot came. */
   heardAt = 0;
 
+  /** Configures static or jitter-adaptive interpolation bounds from the chosen Responsiveness preset. */
+  setProfile(preset: Responsiveness, relayed: boolean): void {
+    this.profile = latencyProfile(preset, relayed);
+    if (!this.profile.adaptiveInterp) {
+      this.delay = this.profile.interpFloor;
+    } else {
+      this.delay = Math.max(this.profile.interpFloor, Math.min(this.profile.interpCeil, this.delay));
+    }
+  }
+
   push(s: Snap, now: number): void {
     if (typeof s?.t !== "number" || !Number.isFinite(s.t) || !Array.isArray(s.P)) return;
+    if (this.prevNow !== null && this.prevHostT !== null && s.t > this.prevHostT) {
+      const hostGap = s.t - this.prevHostT;
+      const wallGap = Math.max(0, now - this.prevNow);
+      const sample = Math.min(0.25, Math.abs(wallGap - hostGap));
+      // Expand fast on jitter spikes, settle gently when the link is steady.
+      const k = sample > this.jitter ? 0.35 : 0.08;
+      this.jitter += (sample - this.jitter) * k;
+      if (this.profile.adaptiveInterp) {
+        const target = Math.max(
+          this.profile.interpFloor,
+          Math.min(this.profile.interpCeil, this.profile.interpFloor + this.jitter * this.profile.jitterScale),
+        );
+        const rate = target > this.delay ? 0.35 : 0.05;
+        this.delay += (target - this.delay) * rate;
+      }
+    }
+    this.prevNow = now;
+    this.prevHostT = s.t;
     this.heardAt = now;
     const o = s.t - now;
     // The fastest arrivals say where the host's clock really is; slower ones only nudge it.
@@ -62,6 +96,9 @@ export class SnapBuffer {
   clear(): void {
     this.list.length = 0;
     this.offset = null;
+    this.jitter = 0;
+    this.prevNow = null;
+    this.prevHostT = null;
   }
 }
 

@@ -1,15 +1,17 @@
 /**
- * The match an online room plays: the host's copy, which runs the game, and each other phone's copy, which only
- * draws it from that phone's side (see view.ts).
+ * The match an online room plays: both host and guests share the exact same canonical world coordinates and player
+ * indices, with each client's local player stored in `match.localPlayerId`. Visual team coloring and minimap
+ * orientation are purely presentation concerns (no coordinate mirroring).
  */
-import { ANIMALS } from "../animals";
+import { ANIMALS, isMedicAnimal } from "../animals";
 import { DEATHMATCH_TIME, type Difficulty, type Match, type Mode, type Team, createMatch, isMode, setAnimal } from "../sim";
-import { mapFor } from "../terrain";
-import { WORLDS } from "../worlds";
-import { type View, makeView } from "./view";
+import { CONQUEST_MAP, mapFor } from "../terrain";
+import { WORLDS, worldById } from "../worlds";
 
-/** Online rooms play on the classic island: 8 a side, real players first and CPUs in every other slot. */
+/** Default team size for online rooms. */
 export const ONLINE_PER_TEAM = 8;
+/** Supported online team sizes (Conquest uses 128v128). */
+export const ONLINE_SIZES = [8, 16, 32, 64, 128] as const;
 /** Real players in one room at most (the host's phone sends the match to each of the others). */
 export const ONLINE_MAX = 8;
 
@@ -32,68 +34,84 @@ export interface OnlineSetup {
   flagsPerTeam: number;
   /** Every real player, the host first (team 0, slot 0). */
   seats: Seat[];
-  /** Every animal in the host's match, by host player id, CPUs included. */
+  /** Every animal in the host's match, by canonical player id, CPUs included. */
   animals: string[];
+  /** Optional Horde parameters when `mode === "horde"`. */
+  horde?: { maxWaves: number; teamSize: number; enemyCap: number };
 }
 
 /** The setup the host plays, from its picks and the seats in its room. */
-export function newSetup(seed: number, mode: Mode, world: string, difficulty: Difficulty, seats: Seat[]): OnlineSetup {
-  const perTeam = ONLINE_PER_TEAM;
-  const map = mapFor(perTeam);
+export function newSetup(
+  seed: number,
+  mode: Mode,
+  world: string,
+  difficulty: Difficulty,
+  seats: Seat[],
+  requestedPerTeam = ONLINE_PER_TEAM,
+): OnlineSetup {
+  const isConquest = mode === "conquest";
+  const isHorde = mode === "horde";
+  const perTeam = isConquest
+    ? 128
+    : isHorde
+      ? Math.max(8, Math.min(32, requestedPerTeam))
+      : (ONLINE_SIZES as readonly number[]).includes(requestedPerTeam)
+        ? requestedPerTeam
+        : ONLINE_PER_TEAM;
+  const effectiveWorld = isConquest && !worldById(world).conquest ? "timberlands" : world;
+  const map = isConquest ? CONQUEST_MAP : mapFor(perTeam);
+  const horde = isHorde ? { maxWaves: 15, teamSize: perTeam, enemyCap: 40 } : undefined;
   return {
     v: 1,
     seed,
     mode,
-    world,
+    world: effectiveWorld,
     difficulty,
     perTeam,
-    duration: mode === "hoard" ? 900 : mode === "deathmatch" ? DEATHMATCH_TIME : map.duration,
+    duration: mode === "hoard" || isConquest ? 1200 : isHorde ? 1800 : mode === "deathmatch" ? DEATHMATCH_TIME : map.duration,
     flagsPerTeam: mode === "hoard" ? map.flagsPerTeam : 1,
-    seats,
+    seats: seats.map((s) => ({ ...s, medic: isMedicAnimal(s.animal) })),
     animals: [],
+    ...(horde ? { horde } : {}),
   };
 }
 
-function build(s: OnlineSetup, seats: Seat[]): Match {
-  const me = seats.find((x) => x.team === 0 && x.slot === 0);
+function build(s: OnlineSetup, localPlayerId: number): Match {
+  const hostSeat = s.seats.find((x) => x.team === 0 && x.slot === 0);
+  const hostAnimal = hostSeat?.animal ?? "lion";
+  const map = s.mode === "conquest" ? CONQUEST_MAP : mapFor(s.perTeam);
   return createMatch({
     seed: s.seed,
-    humanAnimal: me?.animal ?? "lion",
-    humanMedic: !!me?.medic,
+    humanAnimal: hostAnimal,
+    humanMedic: isMedicAnimal(hostAnimal),
     perTeam: s.perTeam,
     duration: s.duration,
     flagsPerTeam: s.flagsPerTeam,
     mode: s.mode,
-    map: mapFor(s.perTeam),
+    map,
     difficulty: s.difficulty,
     world: s.world,
-    seats,
+    seats: s.seats,
     evenBots: true,
+    localPlayerId,
+    horde: s.horde,
   });
 }
 
 /** The host's own match. Fills in `setup.animals` for the others. */
 export function hostMatch(setup: OnlineSetup): Match {
-  const m = build(setup, setup.seats);
+  const m = build(setup, 0);
   setup.animals = m.players.map((p) => p.def.id);
   return m;
 }
 
-/** A phone's copy of the host's match, seen from the seat with host id `me`. */
-export function guestMatch(setup: OnlineSetup, me: number): { match: Match; view: View } {
-  const n = setup.perTeam;
-  // Seats as they sit from this phone's side: you in slot 0 of team 0.
-  const probe = makeView(me, n, setup.flagsPerTeam, [], []);
-  const seats = setup.seats.map((s) => {
-    const l = probe.player(s.team * n + s.slot);
-    return { ...s, team: Math.floor(l / n) as Team, slot: l % n };
-  });
-  const match = build(setup, seats);
-  const view = makeView(me, n, setup.flagsPerTeam, match.bases, match.stations);
+/** A phone's canonical copy of the host's match, controlled from seat `me`. */
+export function guestMatch(setup: OnlineSetup, me: number): Match {
+  const match = build(setup, me);
   setup.animals.forEach((id, h) => {
-    if (ANIMALS[id]) setAnimal(match.players[view.player(h)], id);
+    if (ANIMALS[id] && match.players[h]) setAnimal(match.players[h], id);
   });
-  return { match, view };
+  return match;
 }
 
 /** A setup from another phone, checked before anything is built from it. */
@@ -104,8 +122,15 @@ export function checkSetup(raw: unknown): OnlineSetup | null {
   if (!isMode(s.mode)) return null;
   if (!WORLDS.some((w) => w.id === s.world)) return null;
   if (s.difficulty !== "easy" && s.difficulty !== "medium" && s.difficulty !== "hard") return null;
-  if (s.perTeam !== ONLINE_PER_TEAM) return null;
-  if (typeof s.duration !== "number" || s.duration < 20 || s.duration > 900) return null;
+  if (typeof s.perTeam !== "number" || !Number.isInteger(s.perTeam)) return null;
+  if (s.mode === "conquest") {
+    if (s.perTeam !== 128) return null;
+  } else if (s.mode === "horde") {
+    if (s.perTeam < 4 || s.perTeam > 32) return null;
+  } else if (!(ONLINE_SIZES as readonly number[]).includes(s.perTeam)) {
+    return null;
+  }
+  if (typeof s.duration !== "number" || s.duration < 20 || s.duration > 1800) return null;
   if (typeof s.flagsPerTeam !== "number" || s.flagsPerTeam < 1 || s.flagsPerTeam > 20) return null;
   if (!Array.isArray(s.seats) || s.seats.length < 1 || s.seats.length > ONLINE_MAX) return null;
   const used = new Set<number>();
@@ -117,6 +142,7 @@ export function checkSetup(raw: unknown): OnlineSetup | null {
     used.add(id);
   }
   if (s.seats[0].team !== 0 || s.seats[0].slot !== 0) return null;
-  if (!Array.isArray(s.animals) || s.animals.length !== s.perTeam * 2 || !s.animals.every((a) => typeof a === "string" && !!ANIMALS[a])) return null;
+  const expectedPlayers = s.mode === "horde" ? s.perTeam + (s.horde?.enemyCap ?? 40) : s.perTeam * 2;
+  if (!Array.isArray(s.animals) || s.animals.length !== expectedPlayers || !s.animals.every((a) => typeof a === "string" && !!ANIMALS[a])) return null;
   return s as OnlineSetup;
 }

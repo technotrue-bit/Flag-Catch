@@ -21,6 +21,10 @@ export interface AnimalRig {
   head: THREE.Group;
   wings: THREE.Object3D[];
   wheels: THREE.Object3D[];
+  /** Spinning top helicopter rotor(s), rotated around Y. */
+  rotors?: THREE.Object3D[];
+  /** Spinning tail helicopter rotor, rotated around X. */
+  tailRotor?: THREE.Object3D;
   /** The frog's spring: squashes as it lands. */
   pogo?: THREE.Object3D;
   /** How it moves, for the animator. */
@@ -184,6 +188,8 @@ export function buildAnimal(id: string, team: string): AnimalRig {
     head: find("head") as THREE.Group,
     wings: count("wing", master.wings.length),
     wheels: count("wheel", master.wheels.length),
+    rotors: master.rotors?.length ? count("rotor", master.rotors.length) : undefined,
+    tailRotor: master.tailRotor ? find("tailRotor") : undefined,
     pogo: master.pogo ? find("pogo") : undefined,
     style: master.style,
     flagMount: find("flagMount"),
@@ -198,6 +204,8 @@ function makeAnimal(id: string, team: string): AnimalRig {
   body.add(head);
   const wings: THREE.Object3D[] = [];
   const wheels: THREE.Object3D[] = [];
+  const rotors: THREE.Object3D[] = [];
+  let tailRotor: THREE.Group | undefined;
   const flagMount = new THREE.Object3D();
   let pogo: THREE.Group | undefined;
   let style: AnimalRig["style"] = "ride";
@@ -582,6 +590,88 @@ function makeAnimal(id: string, team: string): AnimalRig {
       style = "hop";
       break;
     }
+    case "axolotl": {
+      // Rescue helicopter with landing skids, tinted canopy, tail boom, red-cross emblem, and spinning rotors.
+      for (const s of [-1, 1]) {
+        // Curved metal landing skids + twin struts
+        add(limb(METAL, 0.055, [s * 0.62, 0.1, -0.78], [s * 0.62, 0.1, 0.82]));
+        add(limb(METAL, 0.05, [s * 0.62, 0.1, 0.82], [s * 0.62, 0.24, 0.98]));
+        add(limb(TIRE, 0.045, [s * 0.62, 0.12, 0.42], [s * 0.44, 0.62, 0.36]));
+        add(limb(TIRE, 0.045, [s * 0.62, 0.12, -0.42], [s * 0.44, 0.62, -0.36]));
+      }
+      // Compact white & team-striped helicopter cabin
+      add(ball("#f7f5ee", 1.28, 0.92, 1.82, 0, 0.92, 0.05));
+      add(rbox(team, 1.32, 0.22, 1.35, 0, 0.78, -0.02, 0.08));
+      add(rbox("#f7f5ee", 0.9, 0.32, 0.96, 0, 1.48, -0.22, 0.12));
+      // Medic red cross on both sides of the fuselage
+      for (const s of [-1, 1]) {
+        add(ball("#ffffff", 0.08, 0.42, 0.42, s * 0.62, 0.96, -0.08, false));
+        add(rbox("#e8455b", 0.09, 0.28, 0.09, s * 0.64, 0.96, -0.08, 0.01));
+        add(rbox("#e8455b", 0.09, 0.09, 0.28, s * 0.64, 0.96, -0.08, 0.01));
+      }
+      // Translucent cockpit canopy dome framing the Axolotl pilot
+      const canopy = new THREE.Mesh(
+        new THREE.SphereGeometry(0.64, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.65),
+        new THREE.MeshToonMaterial({ color: "#9ee6ff", gradientMap: RAMP, transparent: true, opacity: 0.34, depthWrite: false }),
+      );
+      canopy.position.set(0, 1.06, 0.44);
+      canopy.scale.set(0.96, 0.9, 1.05);
+      canopy.userData.keep = true;
+      add(canopy);
+      // Tail boom + vertical stabilizer + horizontal tailfin
+      add(limb("#f7f5ee", 0.16, [0, 1.04, -0.78], [0, 1.18, -1.78]));
+      add(rbox(team, 0.1, 0.72, 0.42, 0, 1.38, -1.72, 0.04));
+      add(rbox(team, 0.72, 0.07, 0.24, 0, 1.14, -1.45, 0.02));
+      // Spinning tail rotor
+      tailRotor = new THREE.Group();
+      tailRotor.position.set(0.14, 1.38, -1.76);
+      tailRotor.add(cyl(METAL, 0.07, 0.08, 0, 0, 0, 0, 0, Math.PI / 2));
+      tailRotor.add(rbox(TIRE, 0.04, 0.62, 0.08, 0.02, 0, 0, 0.01));
+      tailRotor.add(rbox(TIRE, 0.04, 0.08, 0.62, 0.02, 0, 0, 0.01));
+      body.add(tailRotor);
+      // Main rotor mast + spinning twin-blade rotor assembly
+      add(cyl(METAL, 0.09, 0.56, 0, 1.9, -0.15));
+      const mainRotor = new THREE.Group();
+      mainRotor.position.set(0, 2.2, -0.15);
+      mainRotor.add(cyl(team, 0.17, 0.14, 0, 0, 0));
+      mainRotor.add(rbox(TIRE, 3.05, 0.05, 0.2, 0, 0.04, 0, 0.015));
+      mainRotor.add(rbox(TIRE, 0.2, 0.05, 3.05, 0, 0.04, 0, 0.015));
+      for (const s of [-1, 1]) {
+        mainRotor.add(rbox("#ffd166", 0.32, 0.055, 0.21, s * 1.4, 0.04, 0, 0.015));
+        mainRotor.add(rbox("#ffd166", 0.21, 0.055, 0.32, 0, 0.04, s * 1.4, 0.015));
+      }
+      body.add(mainRotor);
+      rotors.push(mainRotor);
+      // Pastel-pink Axolotl pilot perched in the cockpit with feathery external gills & medic cap
+      add(ball("#ffb6cf", 0.66, 0.6, 0.62, 0, 1.15, 0.25));
+      add(ball("#ffdce8", 0.44, 0.4, 0.24, 0, 1.12, 0.48, false));
+      head.position.set(0, 1.46, 0.34);
+      head.add(ball("#ffc4da", 0.78, 0.64, 0.7));
+      // 3 feathery coral-pink gill stalks on each side of the Axolotl's head
+      for (const s of [-1, 1]) {
+        const angles = [0.42, 0.05, -0.32];
+        for (let k = 0; k < 3; k++) {
+          const a = angles[k];
+          const gx = s * 0.34;
+          const gy = 0.04 + (1 - k) * 0.16;
+          const tipX = s * (0.76 - Math.abs(k - 1) * 0.06);
+          const tipY = gy + Math.sin(a) * 0.22;
+          head.add(limb("#ff5c93", 0.055, [gx, gy, -0.02], [tipX, tipY, -0.08]));
+          head.add(ball("#ff82ad", 0.16, 0.14, 0.14, tipX, tipY, -0.08, false));
+        }
+      }
+      // Big friendly eyes, rosy cheeks, wide happy smile
+      eyes(head, 0.19, 0.06, 0.3, 0.12);
+      blush(head, 0.3, -0.08, 0.28);
+      head.add(ball("#a84068", 0.24, 0.055, 0.06, 0, -0.1, 0.34, false));
+      // Tiny white medic cap with red cross
+      head.add(rbox("#ffffff", 0.46, 0.16, 0.34, 0, 0.36, 0.02, 0.05));
+      head.add(rbox("#e8455b", 0.16, 0.05, 0.06, 0, 0.38, 0.19, 0.01));
+      head.add(rbox("#e8455b", 0.05, 0.13, 0.06, 0, 0.38, 0.19, 0.01));
+      flagMount.position.set(0, 1.55, -0.95);
+      style = "fly";
+      break;
+    }
     default:
       return makeAnimal("lion", team);
   }
@@ -590,17 +680,43 @@ function makeAnimal(id: string, team: string): AnimalRig {
   head.name = "head";
   flagMount.name = "flagMount";
   if (pogo) pogo.name = "pogo";
+  if (tailRotor) tailRotor.name = "tailRotor";
   wings.forEach((w, i) => (w.name = `wing${i}`));
   wheels.forEach((w, i) => (w.name = `wheel${i}`));
+  rotors.forEach((r, i) => (r.name = `rotor${i}`));
   // Bake: each group of still parts becomes one outlined mesh.
-  bake(body, new Set<THREE.Object3D>([head, flagMount, ...wings, ...wheels, ...(pogo ? [pogo] : [])]));
+  const keepSet = new Set<THREE.Object3D>([
+    head,
+    flagMount,
+    ...wings,
+    ...wheels,
+    ...rotors,
+    ...(pogo ? [pogo] : []),
+    ...(tailRotor ? [tailRotor] : []),
+  ]);
+  bake(body, keepSet);
   bake(head, new Set(wings));
-  for (const w of [...wings, ...wheels]) bake(w as THREE.Group, new Set());
+  for (const w of [...wings, ...wheels, ...rotors]) bake(w as THREE.Group, new Set());
   if (pogo) bake(pogo, new Set());
+  if (tailRotor) bake(tailRotor, new Set());
   const far = bakeWhole(root, body);
   far.computeBoundingBox();
   const size = far.boundingBox!.getSize(new THREE.Vector3());
-  return { root, body, head, wings, wheels, pogo, style, flagMount, far, size, tint: mainColor(far) };
+  return {
+    root,
+    body,
+    head,
+    wings,
+    wheels,
+    rotors: rotors.length ? rotors : undefined,
+    tailRotor,
+    pogo,
+    style,
+    flagMount,
+    far,
+    size,
+    tint: mainColor(far),
+  };
 }
 
 /** The color that covers the most of a shape. */

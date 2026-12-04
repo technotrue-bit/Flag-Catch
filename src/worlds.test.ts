@@ -223,10 +223,10 @@ describe("progress", () => {
     return { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => void data.set(k, v) };
   };
 
-  it("a new player starts with the lion, wolf, mammoth, Home Isle, Conquest maps and starter modes", () => {
+  it("a new player starts with the axolotl, lion, wolf, mammoth, Home Isle, Conquest maps and starter modes", () => {
     const open = progress.unlocked(progress.load(memory()));
     expect([...open].sort()).toEqual(
-      ["capture", "conquest", "deathmatch", "harbor", "hoard", "home", "horde", "lion", "mammoth", "snowpeak", "timberlands", "wolf"].sort(),
+      ["axolotl", "capture", "conquest", "deathmatch", "harbor", "hoard", "home", "horde", "lion", "mammoth", "snowpeak", "timberlands", "wolf"].sort(),
     );
   });
 

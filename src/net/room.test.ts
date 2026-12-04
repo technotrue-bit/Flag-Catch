@@ -1,8 +1,8 @@
 /**
  * Phones in a room, end to end, in one process: rooms meet over the BroadcastChannel stand-in for the site's
- * Realtime, and (Node having no WebRTC) every link takes the fallback path through it, as it does on networks
- * that block direct links. A real match then runs between them: the host steps it with everyone's input, the
- * others draw it from their side and move themselves ahead of it.
+ * Realtime, and (Node having no WebRTC) every link takes the fallback path through it using binary delta frames.
+ * A real match then runs between them: the host steps it with everyone's canonical input, and guests draw in
+ * canonical coordinates while predicting their own animal ahead of the host.
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { NO_INPUT, STEP, type Input, type SimEvent, predict, step } from "../sim";
@@ -11,7 +11,7 @@ import { InputSender } from "./inputs";
 import { type OnlineSetup, guestMatch, hostMatch, newSetup } from "./match";
 import { GuestRoom, HostRoom, type RoomEnv, type RoomEvents, type RoomState, cleanCode, newCode } from "./room";
 import { localSignal } from "./signal";
-import { type Snap, applyMe, applySnap, encodeMe, encodeSnap } from "./snap";
+import { type Snap, applyMe, applySnap } from "./snap";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const until = async (ok: () => boolean, ms = 8000) => {
@@ -69,7 +69,7 @@ describe("online rooms", () => {
     expect(cleanCode("BK7")).toBeNull();
   });
 
-  it("friends join with the code, land on both teams, and play a whole match from their own side", async () => {
+  it("friends join with the code, land on both teams, and play a whole match over binary delta snapshots", async () => {
     const h = phone();
     const host = new HostRoom(env("Ana"), { animal: "lion", medic: false }, rules, false, h.on);
     closers.push(() => host.leave());
@@ -80,7 +80,7 @@ describe("online rooms", () => {
     closers.push(() => bea.leave());
     await bea.begin();
     const c = phone();
-    const cal = new GuestRoom(env("Cal"), { animal: "wolf", medic: true }, host.code, c.on);
+    const cal = new GuestRoom(env("Cal"), { animal: "axolotl", medic: true }, host.code, c.on);
     closers.push(() => cal.leave());
     await cal.begin();
     expect(bea.relayed).toBe(true);
@@ -93,7 +93,6 @@ describe("online rooms", () => {
       ["Bea", 1],
       ["Cal", 0],
     ]);
-    // Each phone sees the names (from checked tickets) and which one is them.
     expect(b.states.at(-1)!.members.find((m) => m.you)?.name).toBe("Bea");
     expect(c.states.at(-1)!.members.find((m) => m.host)?.name).toBe("Ana");
 
@@ -109,26 +108,26 @@ describe("online rooms", () => {
     const m = hostMatch(setup);
     host.start(setup);
     await until(() => b.starts.length === 1 && c.starts.length === 1);
-    const bs = guestMatch(b.starts[0].setup, b.starts[0].me);
-    const cs = guestMatch(c.starts[0].setup, c.starts[0].me);
-    expect(bs.view.flip).toBe(true);
-    expect(bs.match.players[0].def.id).toBe("shark");
-    expect(cs.match.players[0].medic).toBe(true);
+    const beaSeat = b.starts[0].me;
+    const calSeat = c.starts[0].me;
+    const bm = guestMatch(b.starts[0].setup, beaSeat);
+    const cm = guestMatch(c.starts[0].setup, calSeat);
+    expect(bm.localPlayerId).toBe(beaSeat);
+    expect(bm.players[beaSeat].team).toBe(1);
+    expect(bm.players[beaSeat].def.id).toBe("shark");
+    expect(cm.players[calSeat].medic).toBe(true);
 
-    // Bea's phone: her stick goes to the host; she moves ahead of its word and corrects to it.
     const sender = new InputSender();
     const pending: Array<{ seq: number; input: Input }> = [];
     const buf = new SnapBuffer();
     const queue = new EventQueue();
     let acked = 0;
     let used = 0;
-    const beaSeat = b.starts[0].me;
     let steps = 0;
     const start = Date.now();
     while (Date.now() - start < 4000) {
-      // Host: everyone's input, one step, a snapshot every third.
       const inputs = new Map<number, Input>();
-      for (const s of [beaSeat, c.starts[0].me]) {
+      for (const s of [beaSeat, calSeat]) {
         const input = host.input(s);
         m.players[s].cpu = !input;
         if (input) inputs.set(s, input);
@@ -137,31 +136,29 @@ describe("online rooms", () => {
       const ev = [...m.events];
       steps++;
       if (steps % 3 === 0) {
-        host.send(encodeSnap(m), (seat) => encodeMe(m.players[seat]), steps / 3);
+        host.send(m, steps / 3);
         host.sendEvents(m.time, ev);
       }
-      // Bea: steer in a circle, stopping for the last second.
-      const me = bs.match.players[0];
+      const me = bm.players[beaSeat];
       const input: Input = Date.now() - start < 3000 ? { ...NO_INPUT, dirX: Math.sin(steps / 40), dirZ: Math.cos(steps / 40) } : NO_INPUT;
       pending.push({ seq: sender.add(input), input });
-      predict(bs.match, me, input);
+      predict(bm, me, input);
       if (steps % 6 === 0) bea.sendInput(sender.frames());
       for (; used < b.snaps.length; used++) {
         const s = b.snaps[used];
         buf.push(s, Date.now() / 1000);
         if (s.me && typeof s.a === "number" && s.a >= acked) {
           acked = s.a;
-          applyMe(bs.match, bs.view, s.me);
+          applyMe(bm, s.me);
           const left = pending.filter((q) => q.seq > acked);
           pending.length = 0;
           pending.push(...left);
-          for (const q of pending) predict(bs.match, me, q.input);
+          for (const q of pending) predict(bm, me, q.input);
         }
       }
       for (const e of b.events.splice(0)) queue.push(e.t, e.list);
       await wait(STEP * 1000);
     }
-    // Everyone stopped: let the last inputs and snapshots arrive.
     await wait(800);
     for (; used < b.snaps.length; used++) {
       const s = b.snaps[used];
@@ -177,23 +174,22 @@ describe("online rooms", () => {
     }
     expect(b.snaps.length).toBeGreaterThan(20);
     expect(c.snaps.length).toBeGreaterThan(20);
-    // The host moved Bea the way her phone did.
     const hb = m.players[beaSeat];
     const travelled = Math.hypot(hb.x - setupStart(setup, beaSeat).x, hb.z - setupStart(setup, beaSeat).z);
     expect(travelled).toBeGreaterThan(5);
-    expect(Math.abs(-hb.x - bs.match.players[0].x)).toBeLessThan(1.5);
-    expect(Math.abs(-hb.z - bs.match.players[0].z)).toBeLessThan(1.5);
-    // Cal's phone draws the host where the host is (a moment ago).
+    expect(Math.abs(hb.x - bm.players[beaSeat].x)).toBeLessThan(1.5);
+    expect(Math.abs(hb.z - bm.players[beaSeat].z)).toBeLessThan(1.5);
+    // Cal's phone draws the host where the host is in canonical coordinates.
     const last = c.snaps.at(-1)!;
-    applySnap(cs.match, cs.view, last, last, 1, 0);
-    expect(cs.match.players[cs.view.player(0)].x).toBeCloseTo(m.players[0].x, 0);
+    applySnap(cm, last, last, 1, calSeat);
+    expect(cm.players[0].x).toBeCloseTo(m.players[0].x, 0);
     expect(buf.newest()?.t ?? 0).toBeGreaterThan(1);
 
     // Cal leaves mid match: the host hears which seat a CPU takes over.
     cal.leave();
     await until(() => h.left.length === 1);
-    expect(h.left[0]).toBe(c.starts[0].me);
-    await until(() => host.input(c.starts[0].me) === null);
+    expect(h.left[0]).toBe(calSeat);
+    await until(() => host.input(calSeat) === null);
 
     // The host leaves: Bea's room closes.
     host.leave();
@@ -207,7 +203,6 @@ describe("online rooms", () => {
     const host = new HostRoom(env("Eve"), { animal: "lion", medic: false }, rules, true, h.on);
     closers.push(() => host.leave());
     await host.begin();
-    // A room made with a code isn't listed.
     const secret = new HostRoom(env("Gus"), { animal: "lion", medic: false }, rules, false, phone().on);
     closers.push(() => secret.leave());
     await secret.begin();

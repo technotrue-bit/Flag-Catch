@@ -3,16 +3,19 @@
  * Match finds an open room. Everyone in a room is a signed-in TrueAIGaming.com player, shown only by the username
  * on their ticket (ticket.ts). There is no chat: the only things a player sends are their animal, their role and,
  * in a match, their stick and buttons.
+ *
+ * Snapshots are sent per-peer as binary delta frames with 105 m globe-horizon AoI filtering (codec.ts).
  */
 import { ANIMALS } from "../animals";
+import { PeerDeltaState, decodeBinarySnap, encodeBinarySnap } from "../codec";
 import type { Snap } from "./snap";
 import type { InputFrame } from "./inputs";
 import { InputQueue } from "./inputs";
-import { type OnlineSetup, ONLINE_MAX, ONLINE_PER_TEAM, type Seat, checkSetup } from "./match";
+import { type OnlineSetup, ONLINE_MAX, ONLINE_SIZES, type Seat, checkSetup } from "./match";
 import { type Link, openLink } from "./peer";
 import type { Signal, Topic } from "./signal";
 import type { Who } from "./ticket";
-import { type Difficulty, type Mode, type SimEvent, type Team, isMode } from "../sim";
+import { type Difficulty, type Match, type Mode, type SimEvent, type Team, isMode } from "../sim";
 import { WORLDS } from "../worlds";
 
 /** Room codes: no vowels (so no words), no look-alikes (0 O 1 I L 5 S). */
@@ -53,6 +56,7 @@ export interface Rules {
   world: string;
   mode: Mode;
   difficulty: Difficulty;
+  perTeam?: number;
 }
 
 export interface RoomState {
@@ -90,11 +94,11 @@ export interface Picks {
 
 export interface RoomEvents {
   change(state: RoomState): void;
-  /** The match starts: its setup, your seat (host player id) and the seat of every member by id. */
+  /** The match starts: its setup and your canonical seat (host player id). */
   start(setup: OnlineSetup, me: number): void;
   snap(s: Snap): void;
   events(t: number, list: SimEvent[]): void;
-  /** A player left mid match (host player id); a CPU takes over. */
+  /** A player left mid match (canonical player id); a CPU takes over. */
   left(seat: number): void;
   /** The room is gone: the host left, or you couldn't get in. */
   closed(why: string): void;
@@ -110,6 +114,7 @@ interface Guest {
   slot: number;
   link: Link;
   queue: InputQueue | null;
+  delta: PeerDeltaState | null;
   seat: number;
   /** When its last input arrived (ms), to let a CPU drive while it's away. */
   heard: number;
@@ -195,7 +200,7 @@ export class HostRoom {
       return;
     }
     const team = this.teamForNext();
-    const g: Guest = { id, who, ticket, animal: picks.animal, medic: picks.medic, team, slot: this.freeSlot(team), link, queue: null, seat: -1, heard: 0 };
+    const g: Guest = { id, who, ticket, animal: picks.animal, medic: picks.medic, team, slot: this.freeSlot(team), link, queue: null, delta: null, seat: -1, heard: 0 };
     this.guests.set(id, g);
     link.onMessage((msg, fast) => this.fromGuest(g, msg, fast));
     link.onClose(() => this.drop(g));
@@ -224,10 +229,14 @@ export class HostRoom {
       if (msg.t === "in" && Array.isArray(msg.f) && g.queue) {
         g.queue.push(msg.f.slice(0, 16) as InputFrame[]);
         g.heard = Date.now();
+      } else if (msg.t === "kf" && g.delta) {
+        g.delta.requestKeyframe();
       }
       return;
     }
-    if (msg.t === "pick" && !this.playing) {
+    if (msg.t === "kf" && g.delta) {
+      g.delta.requestKeyframe();
+    } else if (msg.t === "pick" && !this.playing) {
       const p = pickOk(msg);
       if (p) {
         g.animal = p.animal;
@@ -251,7 +260,7 @@ export class HostRoom {
     this.changed();
   }
 
-  /** Change the world, mode or CPU skill for the next match. */
+  /** Change the world, mode, team size or CPU skill for the next match. */
   setRules(r: Rules): void {
     this.rules = r;
     this.changed();
@@ -305,8 +314,9 @@ export class HostRoom {
     this.playing = true;
     this.autoAt = null;
     for (const g of this.guests.values()) {
-      g.seat = g.team * ONLINE_PER_TEAM + g.slot;
-      g.queue = new InputQueue(g.team === 1);
+      g.seat = g.team * setup.perTeam + g.slot;
+      g.queue = new InputQueue();
+      g.delta = new PeerDeltaState();
       g.heard = Date.now();
       g.link.safe({ t: "start", setup, you: g.seat });
     }
@@ -318,6 +328,7 @@ export class HostRoom {
     this.playing = false;
     for (const g of this.guests.values()) {
       g.queue = null;
+      g.delta = null;
       g.seat = -1;
     }
     if (this.open && this.count() >= 2) this.autoAt = Date.now() + AUTO_START_S * 1000;
@@ -337,15 +348,16 @@ export class HostRoom {
     return null;
   }
 
-  /** Sends each phone the snapshot, with its own last used input and its own player. */
-  send(s: Snap, me: (seat: number) => Snap["me"], every: number, last = false): void {
+  /** Sends each peer a binary AoI-filtered delta snapshot with its own ack & full prediction state. */
+  send(m: Match, every: number, last = false): void {
     for (const g of this.guests.values()) {
       if (!g.queue) continue;
       // The fallback goes slower. The last one of a match always arrives.
       if (g.link.relayed && every % 2 === 1 && !last) continue;
-      const msg = { t: "s", s: { ...s, a: g.queue.ack, me: me(g.seat) } };
-      if (last) g.link.safe(msg);
-      else g.link.fast(msg);
+      if (!g.delta) g.delta = new PeerDeltaState();
+      const buf = encodeBinarySnap(m, m.players[g.seat], g.delta, g.queue.ack, last);
+      if (last) g.link.safeBin(buf);
+      else g.link.fastBin(buf);
     }
   }
 
@@ -371,6 +383,8 @@ export class GuestRoom {
   private topic: Topic | null = null;
   private gone = false;
   private last: RoomState | null = null;
+  /** Most recent decoded snapshot for binary delta reconstruction. */
+  private lastSnap: Snap | null = null;
   /** When a quick match room will start, by this phone's clock. */
   private autoAt: number | null = null;
 
@@ -421,19 +435,37 @@ export class GuestRoom {
       throw err;
     }
     this.link.onMessage((msg, fast) => void this.fromHost(msg, fast));
+    this.link.onBinary((buf) => this.fromHostBin(buf));
     this.link.onClose(() => this.end("host"));
     // The topic is only needed while setting up (unless the link goes through it).
     if (!this.link.relayed) setTimeout(() => !this.gone && t.leave(), 4000);
   }
 
+  private fromHostBin(buf: Uint8Array): void {
+    if (this.gone) return;
+    const s = decodeBinarySnap(buf, this.lastSnap);
+    if (!s) {
+      // Dropped or out-of-order delta: request an immediate keyframe from host.
+      this.link?.fast({ t: "kf" });
+      return;
+    }
+    this.lastSnap = s;
+    this.on.snap(s);
+  }
+
   private async fromHost(msg: Record<string, unknown>, fast: boolean): Promise<void> {
     if (this.gone) return;
     if (fast) {
-      if (msg.t === "s" && msg.s && typeof msg.s === "object") this.on.snap(msg.s as Snap);
+      if (msg.t === "s" && msg.s && typeof msg.s === "object") {
+        this.lastSnap = msg.s as Snap;
+        this.on.snap(this.lastSnap);
+      }
       return;
     }
-    if (msg.t === "s" && msg.s && typeof msg.s === "object") this.on.snap(msg.s as Snap);
-    else if (msg.t === "room" && Array.isArray(msg.members)) {
+    if (msg.t === "s" && msg.s && typeof msg.s === "object") {
+      this.lastSnap = msg.s as Snap;
+      this.on.snap(this.lastSnap);
+    } else if (msg.t === "room" && Array.isArray(msg.members)) {
       const members: Member[] = [];
       for (const raw of msg.members.slice(0, ONLINE_MAX) as Array<Record<string, unknown>>) {
         const who = await this.env.check(raw.ticket);
@@ -450,10 +482,12 @@ export class GuestRoom {
         });
       }
       const r = (msg.rules ?? {}) as Partial<Rules>;
+      const validSize = typeof r.perTeam === "number" && (ONLINE_SIZES as readonly number[]).includes(r.perTeam) ? r.perTeam : undefined;
       const rules: Rules = {
         world: WORLDS.some((w) => w.id === r.world) ? String(r.world) : "home",
         mode: isMode(r.mode) ? r.mode : "capture",
         difficulty: r.difficulty === "easy" || r.difficulty === "hard" ? r.difficulty : "medium",
+        perTeam: validSize,
       };
       this.last = {
         code: this.code,
@@ -470,7 +504,10 @@ export class GuestRoom {
     } else if (msg.t === "start") {
       const setup = checkSetup(msg.setup);
       const you = Number(msg.you);
-      if (setup && Number.isInteger(you) && you >= 0 && you < setup.perTeam * 2) this.on.start(setup, you);
+      if (setup && Number.isInteger(you) && you >= 0 && you < setup.animals.length) {
+        this.lastSnap = null;
+        this.on.start(setup, you);
+      }
     } else if (msg.t === "e" && Array.isArray(msg.e) && typeof msg.at === "number") {
       this.on.events(msg.at, (msg.e as SimEvent[]).filter((e) => e && typeof e === "object" && typeof e.kind === "string"));
     } else if (msg.t === "bye") this.end("host");

@@ -6,7 +6,7 @@
  * then 3, 2, 1, GO!, then the match (with a pause menu), then results.
  */
 import * as THREE from "three";
-import { ANIMALS } from "./animals";
+import { ANIMALS, isMedicAnimal } from "./animals";
 import { type Mood, buzz, distanceGain, moodTone, music, setWeatherAmbience, sfx, unlockAudio } from "./audio";
 import { Fx } from "./fx";
 import { type DailyResult, type DeathMark, type FeedLine, type MatchStats, type TitleDaily, createHud } from "./hud";
@@ -14,6 +14,7 @@ import { shortName, streakTitle } from "./streaks";
 import { leaveGame } from "./leave";
 import { reportReady } from "./ready";
 import { createControls } from "./input";
+import { ActionBuffer, SpeculativeDedup, latencyProfile } from "./latency";
 import { type AnimalRig, buildAnimal } from "./critters";
 import { Crowd, TOKEN_RANGE } from "./crowd";
 import { curveTheWorld, dip, overHorizon, pinDip } from "./globe";
@@ -22,11 +23,16 @@ import {
   type ConquestFlagRig,
   type CraterRig,
   type FlagRig,
+  type HealBeamRig,
+  type HealFlagRig,
   type RocketTowerRig,
   buildConquestFlag,
   buildCrater,
   buildCrown,
   buildFlag,
+  buildHealBeam,
+  buildHealFlag,
+  buildHealPickup,
   buildMedicBadge,
   buildRespawnFlag,
   buildRocketTower,
@@ -42,31 +48,29 @@ import {
   ITEMS,
   type Input,
   type Match,
-  type MatchState,
   type Mode,
   NO_INPUT,
   STEP,
   type SimEvent,
   createMatch,
   isMode,
-  liveMatchState,
   predict,
-  restoreMatch,
   setAnimal,
   step,
   tune,
+  updateMissileLock,
   wrapAngle,
 } from "./sim";
+import { base64ToBytes, bytesToBase64, decodeCheckpoint, encodeCheckpoint } from "./codec";
 import * as progressStore from "./progress";
 import { type Daily, dailyFor, goalProgress, goalText } from "./daily";
 import { type OnlineInfo, startCloud } from "./cloud";
 import { type OnlineSetup, guestMatch, hostMatch, newSetup } from "./net/match";
 import { GuestRoom, HostRoom, type Identity, type Picks, type RoomEnv, type RoomEvents, type RoomState, type Rules, findRooms, newId } from "./net/room";
 import { type Signal, localSignal, realtimeSignal } from "./net/signal";
-import { type Snap, applyMe, applySnap, encodeMe, encodeSnap, mapEvent } from "./net/snap";
+import { type Snap, applyMe, applySnap } from "./net/snap";
 import { DELAY, DELAY_RELAYED, EventQueue, SnapBuffer } from "./net/client";
 import { InputSender } from "./net/inputs";
-import { type View } from "./net/view";
 import { type Who, checkTicket } from "./net/ticket";
 import { type RoomScreen, showBusy, showMessage, showOnlineMenu, showRoom } from "./onlineui";
 import { CONQUEST_MAP, MAPS, WATER_Y, groundHeight, landOf, mapFor, surfaceHeight } from "./terrain";
@@ -89,7 +93,6 @@ const store = (() => {
 // Where your last picks are kept. Set before the loads below read them.
 const MODE_KEY = "flagcatch.mode";
 const DIFFICULTY_KEY = "flagcatch.difficulty";
-const MEDIC_KEY = "flagcatch.medic";
 const SIZE_KEY = "flagcatch.size";
 const ANIMAL_KEY = "flagcatch.animal";
 const WORLD_KEY = "flagcatch.world";
@@ -105,7 +108,8 @@ if (!isOpen(humanAnimal)) humanAnimal = "lion";
 let worldId = WORLDS.some((w) => w.id === params.get("world")) ? params.get("world")! : loadWorld();
 if (!isOpen(worldId)) worldId = "home";
 // Team size: 8 a side at least, up to 64; ?per= still allows small test games.
-let humanMedic = loadMedic();
+// Only the Axolotl can be medic in Flag Pop v1.0.
+let humanMedic = isMedicAnimal(humanAnimal);
 let difficulty: Difficulty = loadDifficulty();
 let perTeam = params.has("per") ? clampInt(Number(params.get("per")), 1, 64) : loadSize();
 let hordeWaves = 15;
@@ -128,6 +132,16 @@ const app = document.getElementById("app")!;
 curveTheWorld();
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
 renderer.outputColorSpace = THREE.SRGBColorSpace;
+const isSoftwareGl = (() => {
+  try {
+    const gl = renderer.getContext();
+    const dbg = gl.getExtension("WEBGL_debug_renderer_info");
+    const name = String(dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER) ?? "");
+    return /swiftshader|llvmpipe|software|mesa offscreen|basic render/i.test(name);
+  } catch {
+    return false;
+  }
+})();
 // Shadows, glow and the color grade at High graphics (see look.ts).
 const look = createLook(renderer);
 // Sharp as the Graphics setting and screen allow, easing off if the phone can't keep 60.
@@ -138,6 +152,10 @@ let sharpness = newSharpness();
  * half its shadow work (see holdSixty), and only then goes all the way to 1x.
  */
 function newSharpness(): Sharpness {
+  if (isSoftwareGl) {
+    look.set("low");
+    return new Sharpness(1, 1);
+  }
   const top = look.set(settings.graphics);
   return new Sharpness(top, settings.graphics === "high" ? Math.min(top, 1.5) : 1);
 }
@@ -179,6 +197,10 @@ let lastPlans: string[] = (() => {
 let dailyRun: Daily | null = null;
 
 let match: Match = newMatch(Number(params.get("seed") ?? 1));
+const myId = () => match.localPlayerId;
+const myPlayer = () => match.players[match.localPlayerId] ?? match.players[0];
+const myTeam = (): 0 | 1 => myPlayer().team;
+const visTeam = (t: 0 | 1): 0 | 1 => (t === myTeam() ? 0 : 1);
 let world: World = makeWorld();
 const crowd = new Crowd(scene);
 /** The island's scenery for this match, at the Graphics setting's detail and holiday theme. */
@@ -250,7 +272,7 @@ function drawn(p: Match["players"][number]): typeof ip {
   ip.y = prev[k + 1] + (p.y - prev[k + 1]) * alpha;
   ip.z = prev[k + 2] + (p.z - prev[k + 2]) * alpha;
   ip.h = prev[k + 3] + wrapAngle(p.heading - prev[k + 3]) * alpha;
-  if (p.id === 0 && fix.lengthSq() > 0) {
+  if (p.id === myId() && fix.lengthSq() > 0) {
     ip.x += fix.x;
     ip.y += fix.y;
     ip.z += fix.z;
@@ -270,6 +292,12 @@ const flagViews: FlagRig[] = [];
 const controlFlagViews: ConquestFlagRig[] = [];
 const towerViews = new Map<number, RocketTowerRig>();
 const craterViews = new Map<number, CraterRig>();
+const miniFishViews = new Map<number, AnimalRig>();
+const healFlagViews = new Map<number, HealFlagRig>();
+const healPickupViews = new Map<number, ReturnType<typeof buildHealPickup>>();
+const healBeams: HealBeamRig[] = [];
+const beamFrom = new THREE.Vector3();
+const beamTo = new THREE.Vector3();
 const crownMesh = buildCrown();
 crownMesh.visible = false;
 scene.add(crownMesh);
@@ -278,15 +306,21 @@ fireGeo.rotateX(Math.PI / 2);
 const fireMat = toon("#e8455b");
 const bombGeo = new THREE.SphereGeometry(0.38, 12, 8);
 const bombMat = toon("#3b3550");
+const healBombMat = toon("#3ee09c");
 const missileGeo = new THREE.ConeGeometry(0.3, 1.1, 4);
 missileGeo.rotateX(Math.PI / 2);
 const missileMat = toon("#f4f1e8");
+const miniRocketMat = toon("#68e1fd");
 // A flyer's confetti: little paper squares in party colors.
 const confettiGeo = new THREE.BoxGeometry(0.5, 0.08, 0.38);
 const CONFETTI = ["#ff6b9a", "#ffd166", "#46b4e8", "#7ee36b", "#b3a9ff", "#ffffff"];
 const confettiMats = CONFETTI.map((c) => toon(c));
 const fireMeshes = new Map<number, THREE.Mesh>();
 const respawnViews = new Map<number, THREE.Group>();
+const actionBuf = new ActionBuffer();
+const specDedup = new SpeculativeDedup();
+let lastFlushAt = 0;
+let prevJumpSent = false;
 const ringGeo = new THREE.CircleGeometry(1.2, 24);
 ringGeo.rotateX(-Math.PI / 2);
 // A solid team colored band round a soft fill, so red and blue read at a glance.
@@ -377,7 +411,8 @@ function rebuildViews(): void {
     scene.remove(v.ring);
     if (v.aura) scene.remove(v.aura);
   }
-  views = match.players.map((p) => makeView(p.def.id, p.team, p.id === 0));
+  const mineId = myId();
+  views = match.players.map((p) => makeView(p.def.id, visTeam(p.team), p.id === mineId));
   for (const t of tags.values()) {
     t.material.map?.dispose();
     t.material.dispose();
@@ -386,7 +421,9 @@ function rebuildViews(): void {
   for (const [id, name] of names) addTag(id, name);
   // A batch for each kind and team among the others; you are always drawn in full.
   const kinds = new Map<string, { rig: AnimalRig; count: number }>();
-  for (const v of views.slice(1)) {
+  for (let i = 0; i < views.length; i++) {
+    if (i === mineId) continue;
+    const v = views[i];
     const k = kinds.get(v.key);
     if (k) k.count++;
     else kinds.set(v.key, { rig: v.rig, count: 1 });
@@ -395,7 +432,7 @@ function rebuildViews(): void {
   for (const f of flagViews) scene.remove(f.root);
   flagViews.length = 0;
   for (const flag of match.flags) {
-    const team = TEAMS[flag.owner];
+    const team = TEAMS[visTeam(flag.owner)];
     const f = buildFlag(team.color, team.light, team.shape);
     f.root.traverse((o) => (o.castShadow = !(o as THREE.Sprite).isSprite));
     f.glow.castShadow = false;
@@ -419,6 +456,21 @@ function rebuildViews(): void {
   fireMeshes.clear();
   for (const g of respawnViews.values()) scene.remove(g);
   respawnViews.clear();
+  for (const mf of miniFishViews.values()) scene.remove(mf.root);
+  miniFishViews.clear();
+  for (const hf of healFlagViews.values()) {
+    scene.remove(hf.root);
+    hf.dispose();
+  }
+  healFlagViews.clear();
+  for (const pk of healPickupViews.values()) {
+    scene.remove(pk.root);
+    pk.dispose();
+  }
+  healPickupViews.clear();
+  for (const b of healBeams) b.group.visible = false;
+  actionBuf.clear();
+  specDedup.clear();
   warmShaders();
 }
 
@@ -500,8 +552,8 @@ const names = new Map<number, string>();
 const tags = new Map<number, THREE.Sprite>();
 function addTag(id: number, name: string): void {
   const v = views[id];
-  if (!v || id === 0) return;
-  const team = match.players[id].team;
+  if (!v || id === myId()) return;
+  const team = visTeam(match.players[id].team);
   const c = document.createElement("canvas");
   const ctx = c.getContext("2d");
   if (!ctx) return;
@@ -535,17 +587,19 @@ function addTag(id: number, name: string): void {
 }
 
 function swapAnimal(id: string): void {
-  if (id === views[0]?.animal) return;
+  const mineId = myId();
   humanAnimal = id;
-  setAnimal(match.players[0], id);
-  scene.remove(views[0].rig.root);
-  scene.remove(views[0].ring);
-  views[0] = makeView(id, 0, true);
+  humanMedic = isMedicAnimal(id);
+  if (id === views[mineId]?.animal) return;
+  setAnimal(match.players[mineId], id);
+  scene.remove(views[mineId].rig.root);
+  scene.remove(views[mineId].ring);
+  views[mineId] = makeView(id, 0, true);
 }
 rebuildViews();
 
 // Camera follows behind the heading with a little lag, lifts when airborne.
-let camYaw = match.players[0].heading;
+let camYaw = myPlayer().heading;
 const camPos = new THREE.Vector3();
 const camLook = new THREE.Vector3();
 let shake = 0;
@@ -556,11 +610,11 @@ type Phase = "title" | "select" | "countdown" | "play" | "results";
 let phase: Phase = "title";
 /** A quick widening of the view when you score. */
 let fovKick = 0;
-let lastLand = landOf(match.players[0].z);
+let lastLand = landOf(myPlayer().z);
 placeCamera(1);
 
 function placeCamera(blend: number): void {
-  const me = match.players[0];
+  const me = myPlayer();
   const p = { ...drawn(me), speed: me.speed };
   const air = Math.max(0, p.y - surfaceHeight(p.x, p.z));
   const z = hud.camScale;
@@ -585,29 +639,92 @@ function placeCamera(blend: number): void {
 
 function humanInput(): Input {
   if (phase !== "play" || match.over) return NO_INPUT;
-  const fx = Math.sin(camYaw);
-  const fz = Math.cos(camYaw);
-  // Screen right is forward x up: (-fz, fx).
-  const dirX = fx * controls.steerY - fz * controls.steerX;
-  const dirZ = fz * controls.steerY + fx * controls.steerX;
-  const input: Input = {
-    dirX,
-    dirZ,
-    jump: controls.jump,
-    throwPressed: controls.throwQueued,
-    dive: controls.dive,
-    useItem: controls.itemQueued,
-    plant: controls.plantQueued,
-    fire: controls.fire,
-    special: controls.specialQueued,
-    tower: controls.towerQueued,
-  };
+  const me = myPlayer();
+  const relayed = net?.role === "guest" ? net.room.relayed : false;
+  const prof = latencyProfile(settings.responsiveness, relayed);
+  actionBuf.tick(STEP);
+
+  const rawJump = controls.jumpQueued;
+  const rawThrow = controls.throwQueued;
+  const rawItem = controls.itemQueued;
+  const rawPlant = controls.plantQueued;
+  const rawSpecial = controls.specialQueued;
+  const rawTower = controls.towerQueued;
+  const rawDiveEdge = controls.diveQueued;
+  controls.jumpQueued = false;
   controls.throwQueued = false;
   controls.itemQueued = false;
   controls.plantQueued = false;
   controls.specialQueued = false;
   controls.towerQueued = false;
-  return input;
+  controls.diveQueued = false;
+
+  const isAxolotl = me.def.id === "axolotl";
+  if (me.out > 0) {
+    actionBuf.clear();
+  } else {
+    if (rawJump) actionBuf.record("jump", prof.jumpBuffer);
+    if (rawThrow) actionBuf.record("throwPressed", prof.actionBuffer);
+    if (rawItem) actionBuf.record("useItem", prof.actionBuffer);
+    if (rawPlant) actionBuf.record("plant", prof.actionBuffer);
+    if (rawSpecial) actionBuf.record("special", prof.actionBuffer);
+    if (rawTower) actionBuf.record("tower", prof.actionBuffer);
+    if (isAxolotl && rawDiveEdge) actionBuf.record("bomb", prof.actionBuffer);
+  }
+
+  const canAct = me.out <= 0 && me.stun <= 0;
+  const canJump =
+    canAct &&
+    (me.onSurface ||
+      me.def.cls === "air" ||
+      me.medium === "water" ||
+      (prof.coyoteTime > 0 && me.def.cls === "land" && me.vy <= 0 && me.y - surfaceHeight(me.x, me.z) <= 0.65));
+  const jumpPressed = rawJump || (canJump && actionBuf.consume("jump"));
+  const throwPressed =
+    prof.actionBuffer > 0
+      ? canAct && me.throwCd <= 0 && (actionBuf.consume("throwPressed") || rawThrow)
+      : rawThrow;
+  const useItem =
+    prof.actionBuffer > 0
+      ? canAct && me.item !== null && (actionBuf.consume("useItem") || rawItem)
+      : rawItem;
+  const plant =
+    prof.actionBuffer > 0
+      ? canAct && me.medic && me.medicCd <= 0 && (actionBuf.consume("plant") || rawPlant)
+      : rawPlant;
+  const special =
+    prof.actionBuffer > 0
+      ? canAct && !!me.def.ability && me.specialCd <= 0 && (actionBuf.consume("special") || rawSpecial)
+      : rawSpecial;
+  const tower =
+    prof.actionBuffer > 0
+      ? canAct && match.mode === "conquest" && me.towerCd <= 0 && (actionBuf.consume("tower") || rawTower)
+      : rawTower;
+  const bomb =
+    isAxolotl &&
+    (prof.actionBuffer > 0
+      ? canAct && me.bombCd <= 0 && (actionBuf.consume("bomb") || rawDiveEdge)
+      : rawDiveEdge);
+
+  const fx = Math.sin(camYaw);
+  const fz = Math.cos(camYaw);
+  // Screen right is forward x up: (-fz, fx).
+  const dirX = fx * controls.steerY - fz * controls.steerX;
+  const dirZ = fz * controls.steerY + fx * controls.steerX;
+  return {
+    dirX,
+    dirZ,
+    jump: controls.jump || jumpPressed,
+    throwPressed,
+    dive: !isAxolotl && controls.dive,
+    bomb,
+    useItem,
+    plant,
+    fire: controls.fire,
+    special,
+    tower,
+    coyoteTime: prof.coyoteTime,
+  };
 }
 
 let stats: MatchStats = freshStats();
@@ -617,28 +734,30 @@ function freshStats(): MatchStats {
 
 /** Today's Flag goal under the score, counting up as you go ("GRAB 2 FLAGS 1/2"). */
 function showGoal(d: Daily): void {
-  const { have, done } = goalProgress(d.goal, stats, match.over && match.scores[0] > match.scores[1]);
+  const mt = myTeam();
+  const { have, done } = goalProgress(d.goal, stats, match.over && match.scores[mt] > match.scores[1 - mt]);
   hud.setGoal(d.goal.kind === "win" ? `DAILY: ${goalText(d)}` : `DAILY: ${goalText(d)} ${have}/${d.goal.n}`, done);
 }
 
 /** Counts what you did, for the results card. */
 function countStats(): void {
+  const id = myId();
   for (const e of match.events) {
-    if (e.kind === "grab" && e.player === 0) stats.steals++;
-    else if (e.kind === "bank" && e.player === 0) stats.banks++;
-    else if (e.kind === "hit" && e.by === 0) stats.hits++;
-    else if (e.kind === "pop" && e.by === 0) stats.knockouts++;
-    else if (e.kind === "return" && e.player === 0) stats.saves++;
-    else if (e.kind === "item" && e.player === 0) stats.items++;
+    if (e.kind === "grab" && e.player === id) stats.steals++;
+    else if (e.kind === "bank" && e.player === id) stats.banks++;
+    else if (e.kind === "hit" && e.by === id) stats.hits++;
+    else if (e.kind === "pop" && e.by === id) stats.knockouts++;
+    else if (e.kind === "return" && e.player === id) stats.saves++;
+    else if (e.kind === "item" && e.player === id) stats.items++;
   }
-  stats.bestStreak = Math.max(stats.bestStreak, match.players[0].bestStreak ?? 0);
+  stats.bestStreak = Math.max(stats.bestStreak, myPlayer().bestStreak ?? 0);
 }
 
 /** Your run of knockouts as of the last batch of events, so a knockout of you can say what it cost. */
 let myStreak = 0;
 /** Knockouts this batch, shown in the feed once any streak or shutdown that came with them has tagged them. */
 const feedLines = new Map<number, FeedLine>();
-const nameOf = (id: number) => (id === 0 ? "YOU" : shortName(match.players[id].def.name));
+const nameOf = (id: number) => (id === myId() ? "YOU" : shortName(match.players[id].def.name));
 
 /** Text that pops up from a spot in the world, like hit / KNOCKOUT / streak / SHUTDOWN over the rival. */
 const popAt = new THREE.Vector3();
@@ -659,12 +778,11 @@ function knockoutPunch(e: { x: number; y: number; z: number; player: number }, p
   fovKick = Math.max(fovKick, 4);
   sfx.ko(pan, 1);
   flash(e.x, e.y - 0.4, e.z, "blast");
-  fx.burst(e.x, e.y + 0.4, e.z, ["#ffd166", "#ffffff", "#ff9f1c", TEAMS[victim.team].color], calm ? 24 : 48, 13, 14, 0.3);
+  fx.burst(e.x, e.y + 0.4, e.z, ["#ffd166", "#ffffff", "#ff9f1c", TEAMS[visTeam(victim.team)].color], calm ? 24 : 48, 13, 14, 0.3);
   if (views[e.player]) views[e.player].squash = 0.4;
   lastKoByMePos = { x: e.x, y: e.y, z: e.z };
   floatAt(e.x, e.y + 1.9, e.z, "KNOCKOUT", "#ffd166", "ko");
   hud.flash("rgba(255,209,102,.6)", 0.55);
-  hud.ko("KNOCKOUT!", `${nameOf(e.player)} · +8`, "#ffd166", 1);
   cue("knockout");
   buzz([30, 30, 60]);
 }
@@ -674,6 +792,8 @@ function handleEvents(silent = false): void {
     countStats();
     if (dailyRun && phase === "play" && !match.over) showGoal(dailyRun);
   }
+  const mineId = myId();
+  const mt = myTeam();
   const right = new THREE.Vector3(-Math.cos(camYaw), 0, Math.sin(camYaw));
   for (const e of match.events) {
     if (e.kind === "end") {
@@ -688,7 +808,7 @@ function handleEvents(silent = false): void {
       continue;
     }
     if (e.kind === "jump") {
-      if (!silent && e.player === 0) sfx.jump(0, 1);
+      if (!silent && e.player === mineId) sfx.jump(0, 1);
       continue;
     }
     if (e.kind === "wave") {
@@ -701,8 +821,9 @@ function handleEvents(silent = false): void {
     if (e.kind === "dominance") {
       if (!silent) {
         if (e.active && (e.team === 0 || e.team === 1)) {
+          const vt = visTeam(e.team);
           sfx.streak(4);
-          hud.call(`${TEAMS[e.team].name.toUpperCase()} DOMINANCE! 60s`, TEAMS[e.team].color);
+          hud.call(`${TEAMS[vt].name.toUpperCase()} DOMINANCE! 60s`, TEAMS[vt].color);
         } else {
           hud.call("DOMINANCE HALTED!", "#7fd8ff");
         }
@@ -710,8 +831,8 @@ function handleEvents(silent = false): void {
       continue;
     }
     if (e.kind === "assist") {
-      if (!silent && e.player === 0) {
-        const me = match.players[0];
+      if (!silent && e.player === mineId) {
+        const me = myPlayer();
         floatAt(me.x, me.y + 2.6, me.z, "ASSIST +4", "#7fd8ff", "points");
       }
       continue;
@@ -723,9 +844,9 @@ function handleEvents(silent = false): void {
     const dist = Math.hypot(dx, dz) || 1;
     const pan = (dx * right.x + dz * right.z) / dist;
     const near = silent ? 0 : distanceGain(dist);
-    const mine = !silent && "player" in e && e.player === 0;
+    const mine = !silent && "player" in e && e.player === mineId;
     const talk = (id: number, mood: Mood) => {
-      if (!silent && id > 0 && near > 0.35 && match.players[id]) moodTone(match.players[id].def.id, mood, pan, near);
+      if (!silent && id !== mineId && near > 0.35 && match.players[id]) moodTone(match.players[id].def.id, mood, pan, near);
     };
     switch (e.kind) {
       case "throw":
@@ -764,7 +885,7 @@ function handleEvents(silent = false): void {
         break;
       case "towerPlant":
         if (near > 0.01) sfx.item(pan, mine ? 1 : near);
-        fx.burst(e.x, e.y + 1, e.z, ["#ffd166", "#ffffff", TEAMS[e.team].color], 18, 6, 9, 0.22);
+        fx.burst(e.x, e.y + 1, e.z, ["#ffd166", "#ffffff", TEAMS[visTeam(e.team)].color], 18, 6, 9, 0.22);
         if (mine) hud.call("ROCKET TOWER DEPLOYED!", "#ffd166");
         break;
       case "towerFire":
@@ -785,7 +906,7 @@ function handleEvents(silent = false): void {
         if (near > 0.4) shake = Math.max(shake, 0.28);
         break;
       case "revive":
-        if (near > 0.01) sfx.revive(pan, mine || e.by === 0 ? 1 : near);
+        if (near > 0.01) sfx.revive(pan, mine || e.by === mineId ? 1 : near);
         fx.burst(e.x, e.y + 1, e.z, ["#5ef27b", "#ffffff", "#ffd166"], 24, 7, 10, 0.24);
         if (mine) {
           if (lastDeathPos) {
@@ -793,17 +914,19 @@ function handleEvents(silent = false): void {
             lastDeathPos = null;
           }
           hud.call("REVIVED BY MEDIC!", "#5ef27b");
-        } else if (!silent && e.by === 0) {
+        } else if (!silent && e.by === mineId) {
           hud.call("TEAMMATE REVIVED!", "#5ef27b");
         }
         break;
-      case "flagCap":
+      case "flagCap": {
+        const vt = visTeam(e.team);
         if (near > 0.01) sfx.bank(pan, near);
-        fx.burst(e.x, e.y + 2.5, e.z, [TEAMS[e.team].color, "#ffffff", "#ffd166"], 36, 10, 12, 0.28);
+        fx.burst(e.x, e.y + 2.5, e.z, [TEAMS[vt].color, "#ffffff", "#ffd166"], 36, 10, 12, 0.28);
         if (!silent) {
-          hud.call(`${e.name.toUpperCase()} CAPTURED!`, TEAMS[e.team].color);
+          hud.call(`${e.name.toUpperCase()} CAPTURED!`, TEAMS[vt].color);
         }
         break;
+      }
       case "crater":
         if (near > 0.01) sfx.zap(pan, near);
         fx.burst(e.x, e.y + 0.5, e.z, ["#4b3f39", "#fff27a", "#ffffff"], 20, 7, 10, 0.25);
@@ -811,7 +934,7 @@ function handleEvents(silent = false): void {
       case "pop": {
         if (near > 0.01) sfx.pop(pan, near);
         const p = match.players[e.player];
-        if (p) fx.burst(e.x, e.y, e.z, ["#ffd166", "#ff6b5b", "#ffffff", TEAMS[p.team].color], 26, 9);
+        if (p) fx.burst(e.x, e.y, e.z, ["#ffd166", "#ff6b5b", "#ffffff", TEAMS[visTeam(p.team)].color], 26, 9);
         talk(e.player, mine ? "sad" : "ouch");
         if (mine) {
           lastDeathPos = { x: e.x, z: e.z };
@@ -821,7 +944,7 @@ function handleEvents(silent = false): void {
           hud.flash("rgba(255,79,94,.75)", 1);
           cue("popped");
           buzz(140);
-        } else if (!silent && e.by === 0) {
+        } else if (!silent && e.by === mineId) {
           knockoutPunch(e, pan);
         }
         break;
@@ -831,8 +954,8 @@ function handleEvents(silent = false): void {
         const by = e.by >= 0 ? match.players[e.by] : undefined;
         const victim = match.players[e.player];
         const big = match.players.length <= 16;
-        if (by && victim && (big || e.player === 0 || e.by === 0)) {
-          feedLines.set(e.by, { a: nameOf(e.by), aTeam: by.team, b: nameOf(e.player), bTeam: victim.team, mine: e.player === 0 || e.by === 0 });
+        if (by && victim && (big || e.player === mineId || e.by === mineId)) {
+          feedLines.set(e.by, { a: nameOf(e.by), aTeam: visTeam(by.team), b: nameOf(e.player), bTeam: visTeam(victim.team), mine: e.player === mineId || e.by === mineId });
         }
         break;
       }
@@ -846,10 +969,8 @@ function handleEvents(silent = false): void {
         }
         if (mine) {
           const t = streakTitle(e.n, e.multi);
-          const sub = [e.n >= 2 && e.multi >= 2 ? `${e.n} STREAK` : "", `+${e.bonus + 8}`].filter(Boolean).join(" · ");
           const anchor = lastKoByMePos ?? { x: e.x, y: e.y, z: e.z };
           floatAt(anchor.x, anchor.y + 2.55, anchor.z, t.title, t.color, "streak");
-          hud.ko(t.title, sub, t.color, t.level);
           cue(t.level >= 3 ? "rampage" : "streak");
           sfx.streak(e.n + e.multi);
           fx.burst(e.x, e.y + 1, e.z, ["#ffd166", "#ff9f1c", "#ff6b5b", "#ffffff"], settings.calm ? 16 : 30 + t.level * 12, 10, 14, 0.26);
@@ -859,7 +980,7 @@ function handleEvents(silent = false): void {
           buzz(t.level >= 3 ? [40, 30, 40, 30, 90] : [30, 30, 70]);
         } else if (e.n === 5 || e.n === 8) {
           const p = match.players[e.player];
-          if (p) hud.call(`${nameOf(e.player)} IS ${e.n === 5 ? "UNSTOPPABLE" : "LEGENDARY"}!`, p.team === 0 ? TEAMS[0].light : TEAMS[1].light);
+          if (p) hud.call(`${nameOf(e.player)} IS ${e.n === 5 ? "UNSTOPPABLE" : "LEGENDARY"}!`, TEAMS[visTeam(p.team)].light);
         }
         break;
       }
@@ -867,9 +988,8 @@ function handleEvents(silent = false): void {
         if (silent) break;
         const line = feedLines.get(e.by);
         if (line) line.tag = "SHUTDOWN";
-        if (e.by === 0) {
+        if (e.by === mineId) {
           floatAt(e.x, e.y + 2.75, e.z, "SHUTDOWN", "#7fd8ff", "shutdown");
-          hud.ko("SHUTDOWN!", `ENDED ${nameOf(e.player)}'S ${e.n} STREAK · +${tune.shutdownBonus}`, "#7fd8ff", 3);
           cue("shutdown");
           sfx.streak(6);
         }
@@ -890,14 +1010,14 @@ function handleEvents(silent = false): void {
       case "grab": {
         if (near > 0.01) sfx.grab(pan, near);
         const thief = match.players[e.player];
-        if (thief) fx.burst(e.x, e.y + 2, e.z, [TEAMS[thief.team === 0 ? 1 : 0].color, "#ffffff"], 10, 4, 10, 0.2);
+        if (thief) fx.burst(e.x, e.y + 2, e.z, [TEAMS[visTeam(thief.team === 0 ? 1 : 0)].color, "#ffffff"], 10, 4, 10, 0.2);
         talk(e.player, "happy");
         if (mine) {
           hud.call("GOT ONE! RUN HOME!", FLAG_FREE);
           hud.flash("rgba(126,227,107,.7)", 0.7);
           cue("grab");
           buzz(30);
-        } else if (!silent && thief && thief.team === 1) {
+        } else if (!silent && thief && thief.team !== mt) {
           hud.call("THEY TOOK A FLAG!", FLAG_ENEMY);
           cue("theyGrab");
         }
@@ -905,12 +1025,11 @@ function handleEvents(silent = false): void {
       }
       case "return":
         if (near > 0.01) sfx.grab(pan, near);
-        fx.burst(e.x, e.y + 1, e.z, [TEAMS[e.team].color, "#ffffff"], 16, 6, 12, 0.22);
+        fx.burst(e.x, e.y + 1, e.z, [TEAMS[visTeam(e.team)].color, "#ffffff"], 16, 6, 12, 0.22);
         if (mine) {
           hud.call("SAVED!", TEAMS[0].color);
           cue("save");
-          talk(0, "happy");
-        } else if (!silent && e.team === 0 && e.player >= 0) hud.call("FLAG SAVED", TEAMS[0].light);
+        } else if (!silent && e.team === mt && e.player >= 0) hud.call("FLAG SAVED", TEAMS[0].light);
         break;
       case "drop":
         if (near > 0.01) sfx.drop(pan, near);
@@ -928,7 +1047,7 @@ function handleEvents(silent = false): void {
           buzz([40, 60, 40]);
           fovKick = 7;
           shake = Math.max(shake, 0.2);
-        } else if (!silent && e.team === 0) {
+        } else if (!silent && e.team === mt) {
           hud.call(hoard ? "TEAM BANKED A FLAG!" : "TEAM SCORED!", TEAMS[0].color);
           cue("teamScore");
         } else if (!silent) {
@@ -950,7 +1069,7 @@ function handleEvents(silent = false): void {
         if (near > 0.01) sfx.boom(pan, near);
         fx.burst(e.x, e.y + 0.5, e.z, ["#ffd166", "#ff9f1c", "#3b3550", "#ffffff"], 70, 14, 16, 0.4);
         flash(e.x, e.y + 0.3, e.z, "blast");
-        if (!silent && near > 0.45) shake = Math.max(shake, e.player === 0 ? 0.35 : 0.2);
+        if (!silent && near > 0.45) shake = Math.max(shake, e.player === mineId ? 0.35 : 0.2);
         break;
       case "spray":
         if (near > 0.03) sfx.spray(pan, mine ? 1 : near);
@@ -959,7 +1078,7 @@ function handleEvents(silent = false): void {
       case "sting": {
         fx.burst(e.x, e.y, e.z, CONFETTI, 12, 5, 8, 0.18);
         if (views[e.player]) views[e.player].squash = Math.max(views[e.player].squash, 0.85);
-        if (!silent && e.by === 0) sfx.sting(pan, 1);
+        if (!silent && e.by === mineId) sfx.sting(pan, 1);
         else if (mine) sfx.sting(pan, 0.6);
         else if (near > 0.04) sfx.sting(pan, near * 0.5);
         break;
@@ -967,7 +1086,7 @@ function handleEvents(silent = false): void {
       case "bombReady":
         if (mine) {
           sfx.item(0, 0.7);
-          hud.call(match.players[0].def.special === "missiles" ? "MISSILES READY!" : "BOMB READY!", "#ffd166");
+          hud.call(myPlayer().def.special === "missiles" ? "MISSILES READY!" : "BOMB READY!", "#ffd166");
         }
         break;
       case "overheat":
@@ -1024,7 +1143,7 @@ function handleEvents(silent = false): void {
       case "hit": {
         if (near > 0.01) sfx.block(pan, near);
         const p = match.players[e.player];
-        if (p) fx.burst(e.x, e.y, e.z, ["#ffd166", "#ffffff", TEAMS[p.team].color], 10, 5, 8, 0.18);
+        if (p) fx.burst(e.x, e.y, e.z, ["#ffd166", "#ffffff", TEAMS[visTeam(p.team)].color], 10, 5, 8, 0.18);
         if (views[e.player]) views[e.player].squash = Math.max(views[e.player].squash, 0.7);
         talk(e.player, "ouch");
         if (mine) {
@@ -1032,7 +1151,7 @@ function handleEvents(silent = false): void {
           hud.call(e.hp <= 1 ? "LOW HEALTH!" : "HIT!", "#ff6b5b");
           hud.flash("rgba(255,79,94,.6)", e.hp <= 1 ? 0.9 : 0.5);
           buzz(50);
-        } else if (!silent && e.by === 0) {
+        } else if (!silent && e.by === mineId) {
           // Attacker-only small "hit" popup over the struck rival.
           floatAt(e.x, e.y + 1.45, e.z, "hit", "#fff6d6", "hit");
         }
@@ -1040,7 +1159,7 @@ function handleEvents(silent = false): void {
       }
       case "respawn": {
         const p = match.players[e.player];
-        if (p) fx.burst(e.x, e.y + 0.8, e.z, ["#ffffff", "#7ee36b", TEAMS[p.team].light], 18, 5, 9, 0.2);
+        if (p) fx.burst(e.x, e.y + 0.8, e.z, ["#ffffff", "#7ee36b", TEAMS[visTeam(p.team)].light], 18, 5, 9, 0.2);
         if (mine) {
           if (lastDeathPos) {
             deathMarks.push({ x: lastDeathPos.x, z: lastDeathPos.z, expiresAt: match.time + 5 });
@@ -1051,7 +1170,7 @@ function handleEvents(silent = false): void {
         break;
       }
       case "plant": {
-        const team = match.players[e.player]?.team ?? 0;
+        const team = visTeam(match.players[e.player]?.team ?? 0);
         if (near > 0.01) sfx.item(pan, near);
         fx.burst(e.x, 1.5, e.z, ["#ffffff", "#3cbf7a", TEAMS[team].color], 20, 5, 9, 0.2);
         if (mine) hud.call("RESPAWN FLAG UP!", "#3cbf7a");
@@ -1060,20 +1179,69 @@ function handleEvents(silent = false): void {
       case "unplant":
         if (near > 0.01) sfx.pop(pan, near);
         fx.burst(e.x, 1.5, e.z, ["#ffffff", "#e8455b", "#ffd166"], 20, 6, 10, 0.2);
-        if (!silent && e.by === 0) hud.call("KNOCKED DOWN THEIR FLAG!", "#ffd166");
-        else if (!silent && match.players[e.by]?.team === 1) hud.call("OUR RESPAWN FLAG FELL", TEAMS[1].light);
+        if (!silent && e.by === mineId) hud.call("KNOCKED DOWN THEIR FLAG!", "#ffd166");
+        else if (!silent && match.players[e.by]?.team !== mt) hud.call("OUR RESPAWN FLAG FELL", TEAMS[1].light);
         break;
       case "block":
         if (near > 0.01) sfx.block(pan, near);
         fx.burst(e.x, e.y, e.z, ["#7fd8ff", "#ffffff", "#ffd166"], 12, 5, 8, 0.18);
         if (mine) hud.call("BLOCKED!", "#7fd8ff");
         break;
+      case "escortSpawn":
+        if (near > 0.01) sfx.escort(pan, mine ? 1 : near);
+        fx.burst(e.x, e.y + 0.8, e.z, ["#68e1fd", "#ffd166", "#ffffff"], 22, 6, 9, 0.22);
+        if (mine) hud.call("MINI-FISH ESCORT!", "#68e1fd");
+        break;
+      case "escortFire":
+        if (near > 0.01) sfx.missiles(pan, near * 0.55);
+        fx.burst(e.x, e.y, e.z, ["#68e1fd", "#ffffff", "#ffd166"], 6, 3.5, 6, 0.15);
+        break;
+      case "escortDown":
+        if (near > 0.01) sfx.pop(pan, near * 0.65);
+        fx.burst(e.x, e.y, e.z, ["#68e1fd", "#ffffff", "#ffb4d0"], 12, 5, 8, 0.18);
+        break;
+      case "healBeam": {
+        const involved = mine || (!silent && e.target === mineId);
+        if (near > 0.01 || involved) sfx.healTick(pan, involved ? 0.9 : near * 0.65);
+        fx.burst(e.x, e.y + 1.1, e.z, ["#5ef2b0", "#fff8c4", "#ffffff"], 12, 4, 7, 0.18);
+        if (involved) floatAt(e.x, e.y + 2.0, e.z, "+1 ♥", "#5ef2b0", "points");
+        break;
+      }
+      case "healFlagPlant":
+        if (near > 0.01) sfx.healFlag(pan, mine ? 1 : near);
+        fx.burst(e.x, e.y + 1.2, e.z, ["#4bf2a7", "#ffffff", TEAMS[visTeam(e.team)].color], 26, 8, 10, 0.24);
+        if (mine) hud.call("HEALING FLAG PLANTED!", "#4bf2a7");
+        break;
+      case "healFlagBreak":
+        if (near > 0.01) sfx.pop(pan, near);
+        fx.burst(e.x, e.y + 1.2, e.z, ["#4bf2a7", "#ffffff", "#ffd166"], 22, 7, 10, 0.24);
+        break;
+      case "healBombBoom":
+        if (near > 0.01) sfx.boom(pan, near * 0.85);
+        fx.burst(e.x, e.y + 0.5, e.z, ["#4bf2a7", "#fff8c4", "#ffffff", "#ffd166"], 44, 11, 13, 0.32);
+        flash(e.x, e.y + 0.3, e.z, "blast");
+        if (!silent && near > 0.45) shake = Math.max(shake, e.player === mineId ? 0.22 : 0.14);
+        break;
+      case "healPickup":
+        if (near > 0.01 || mine) sfx.healPickup(pan, mine ? 1 : near * 0.7);
+        fx.burst(e.x, e.y + 0.8, e.z, ["#5ef2b0", "#ffd166", "#ffffff"], 16, 5, 8, 0.2);
+        if (mine) floatAt(e.x, e.y + 2.2, e.z, "+1 ♥", "#5ef2b0", "points");
+        break;
+      case "crownSlay":
+        if (near > 0.01 || mine) sfx.crownSlay();
+        fx.burst(e.x, e.y + 1.2, e.z, ["#ffd166", "#fff8c4", "#ff9f1c", "#ffffff"], 32, 9, 12, 0.28);
+        if (mine) {
+          hud.call("CROWN SURGE! SPEED + RAPID FIRE", "#ffd166");
+          floatAt(e.x, e.y + 2.4, e.z, "CROWN SURGE!", "#ffd166", "streak");
+          fovKick = Math.max(fovKick, 5);
+        }
+        break;
     }
   }
   if (!silent) {
     for (const line of feedLines.values()) hud.feed(line);
     feedLines.clear();
-    myStreak = match.players[0].streak ?? 0;
+    myStreak = myPlayer().streak ?? 0;
   } else {
     feedLines.clear();
   }
@@ -1082,7 +1250,8 @@ function handleEvents(silent = false): void {
 /** A feed line for a streak whose knockout wasn't in the feed (a big match): who's on it. */
 function feedOf(id: number): FeedLine {
   const p = match.players[id];
-  return { a: nameOf(id), aTeam: p.team, b: "", bTeam: p.team === 0 ? 1 : 0, mine: id === 0 };
+  const vt = visTeam(p.team);
+  return { a: nameOf(id), aTeam: vt, b: "", bTeam: (1 - vt) as 0 | 1, mine: id === myId() };
 }
 
 /** Storm Spire: a glowing ring where lightning is about to land. */
@@ -1137,6 +1306,8 @@ function syncViews(t: number, dt: number): void {
   const castReach = Math.min(SHADOW_RANGE, nth(SHADOW_CASTERS));
   const nearReach = Math.min(LOD_RANGE, nth(NEAR_MAX));
   const eyeY = camera.position.y;
+  const mineId = myId();
+  const mt = myTeam();
   crowd.begin();
   for (const p of match.players) {
     const v = views[p.id];
@@ -1144,12 +1315,12 @@ function syncViews(t: number, dt: number): void {
     const dist = Math.hypot(p.x - cx, p.z - cz);
     // Another animal right at the lens is just a blur of fur: leave it out
     // (and on the pick screen, those near you, so your animal has the stage).
-    const atLens = p.id !== 0 && dist < (phase === "select" ? 9 : 1.7);
+    const atLens = p.id !== mineId && dist < (phase === "select" ? 9 : 1.7);
     // Knocked out animals are off the field until they respawn, EXCEPT downed Conquest rides waiting for a medic!
     const brokenDown = p.out > 0 && p.downed;
     const hiddenOut = p.out > 0 && !brokenDown;
     const far = dist > DRAW_RANGE || hiddenOut || atLens || overHorizon(eyeY, dist, p.y + r.size.y + 0.5);
-    const full = p.id === 0 || dist <= nearReach || (p.carrying >= 0 && dist < LOD_RANGE) || (brokenDown && dist < 42) || tags.has(p.id);
+    const full = p.id === mineId || dist <= nearReach || (p.carrying >= 0 && dist < LOD_RANGE) || (brokenDown && dist < 42) || tags.has(p.id);
     const token = !full && dist > TOKEN_RANGE && p.carrying < 0;
     v.shown = !far;
     r.root.visible = !far && full;
@@ -1187,6 +1358,8 @@ function syncViews(t: number, dt: number): void {
     if (p.starT > 0 && Math.random() < 0.5) fx.burst(p.x, p.y + 1, p.z, ["#ffd166", "#ff6b9a", "#7fd8ff", "#7ee36b"], 1, 3, 4, 0.16);
     if (p.turboT > 0 && p.speed > 4 && Math.random() < 0.6) fx.burst(p.x, p.y + 0.4, p.z, ["#ff6b5b", "#ffd166"], 1, 1.5, 3, 0.14);
     if (p.buffT > 0 && Math.random() < 0.25) fx.burst(p.x, p.y + 1.2, p.z, ["#ffd166", "#ff9f1c"], 1, 2, 3, 0.14);
+    if (p.crownBuffT > 0 && Math.random() < 0.45) fx.burst(p.x, p.y + 1.0, p.z, ["#ffd166", "#fff8c4", "#ff9f1c"], 1, 2.5, 4, 0.16);
+    if (p.glideDiveT > 0 && Math.random() < 0.55) fx.burst(p.x, WATER_Y + 0.25, p.z, ["#68e1fd", "#ffffff", "#bff0f5"], 1, 2.2, 4, 0.18);
     r.root.position.set(at.x, at.y, at.z);
     r.root.rotation.y = at.h;
     if (brokenDown) {
@@ -1235,7 +1408,7 @@ function syncViews(t: number, dt: number): void {
   if (leader && leader.out <= 0 && views[leader.id]?.shown) {
     const at = drawn(leader);
     crownMesh.visible = true;
-    crownMesh.position.set(at.x, at.y + (leader.id === 0 ? 4.1 : 3.2) + Math.sin(t * 3.5) * 0.18, at.z);
+    crownMesh.position.set(at.x, at.y + (leader.id === mineId ? 4.1 : 3.2) + Math.sin(t * 3.5) * 0.18, at.z);
     crownMesh.rotation.y = t * 1.8;
   } else {
     crownMesh.visible = false;
@@ -1246,10 +1419,11 @@ function syncViews(t: number, dt: number): void {
   const rings = [0, 0];
   for (const p of match.players) {
     const ring = views[p.id].ring;
-    if (!ring.visible || rings[p.team] >= MAX_RING_SLOTS) continue;
+    const vt = visTeam(p.team);
+    if (!ring.visible || rings[vt] >= MAX_RING_SLOTS) continue;
     ring.updateMatrix();
-    for (const batch of ringBatches[p.team]) batch.setMatrixAt(rings[p.team], ring.matrix);
-    rings[p.team]++;
+    for (const batch of ringBatches[vt]) batch.setMatrixAt(rings[vt], ring.matrix);
+    rings[vt]++;
   }
   ringBatches.forEach((batches, team) => {
     for (const batch of batches) {
@@ -1264,7 +1438,7 @@ function syncViews(t: number, dt: number): void {
   match.flags.forEach((f, i) => {
     const v = flagViews[i];
     const glow = v.glow.material as THREE.MeshBasicMaterial;
-    const team = TEAMS[f.owner];
+    const team = TEAMS[visTeam(f.owner)];
     let size = big ? 1 : 0.62;
     let flutter = 0.45;
     if (f.state === "carried") {
@@ -1317,7 +1491,7 @@ function syncViews(t: number, dt: number): void {
     planted.add(f.id);
     let g = respawnViews.get(f.id);
     if (!g) {
-      g = buildRespawnFlag(TEAMS[f.team].color);
+      g = buildRespawnFlag(TEAMS[visTeam(f.team)].color);
       g.position.set(f.x, surfaceHeight(f.x, f.z), f.z);
       scene.add(g);
       respawnViews.set(f.id, g);
@@ -1334,7 +1508,9 @@ function syncViews(t: number, dt: number): void {
   match.controlFlags.forEach((cf, i) => {
     const rig = controlFlagViews[i];
     if (!rig) return;
-    rig.setOwner(cf.owner, cf.progress, [TEAMS[0].color, TEAMS[1].color], cf.contested, t);
+    const vo = cf.owner === -1 ? -1 : visTeam(cf.owner);
+    const vp = mt === 1 ? -cf.progress : cf.progress;
+    rig.setOwner(vo, vp, [TEAMS[0].color, TEAMS[1].color], cf.contested, t);
     rig.cloth.rotation.y = Math.sin(t * 3 + i) * 0.25;
   });
 
@@ -1344,7 +1520,8 @@ function syncViews(t: number, dt: number): void {
     activeTowers.add(tw.id);
     let rig = towerViews.get(tw.id);
     if (!rig) {
-      rig = buildRocketTower(TEAMS[tw.team].color, TEAMS[tw.team].light);
+      const vt = visTeam(tw.team);
+      rig = buildRocketTower(TEAMS[vt].color, TEAMS[vt].light);
       rig.root.position.set(tw.x, Math.max(groundHeight(tw.x, tw.z), WATER_Y), tw.z);
       scene.add(rig.root);
       towerViews.set(tw.id, rig);
@@ -1380,15 +1557,109 @@ function syncViews(t: number, dt: number): void {
     craterViews.delete(id);
   }
 
+  // Glide Fish orbiting mini-fish escorts.
+  const activeMiniFish = new Set<number>();
+  for (const mf of match.miniFish) {
+    activeMiniFish.add(mf.id);
+    let rig = miniFishViews.get(mf.id);
+    if (!rig) {
+      rig = buildAnimal("flyfish", TEAMS[visTeam(mf.team)].color);
+      rig.root.scale.setScalar(0.42);
+      scene.add(rig.root);
+      miniFishViews.set(mf.id, rig);
+    }
+    rig.root.position.set(mf.x, mf.y, mf.z);
+    const owner = match.players[mf.owner];
+    rig.root.rotation.y = owner ? Math.atan2(mf.x - owner.x, mf.z - owner.z) + Math.PI / 2 : t * 2;
+    rig.body.position.y = Math.sin(t * 7 + mf.id) * 0.08;
+    const mFlap = Math.sin(t * 16 + mf.id) * 0.55;
+    rig.wings.forEach((w, idx) => (w.rotation.z = (idx % 2 === 0 ? 1 : -1) * mFlap));
+  }
+  for (const [id, rig] of miniFishViews) {
+    if (activeMiniFish.has(id)) continue;
+    scene.remove(rig.root);
+    miniFishViews.delete(id);
+  }
+
+  // Axolotl special 16-unit Healing Flags.
+  const activeHealFlags = new Set<number>();
+  for (const hf of match.healFlags) {
+    activeHealFlags.add(hf.id);
+    let rig = healFlagViews.get(hf.id);
+    if (!rig) {
+      rig = buildHealFlag(TEAMS[visTeam(hf.team)].color, hf.radius);
+      rig.root.position.set(hf.x, Math.max(groundHeight(hf.x, hf.z), WATER_Y), hf.z);
+      scene.add(rig.root);
+      healFlagViews.set(hf.id, rig);
+    }
+    rig.update(t, hf.shieldT, hf.hitsLeft, hf.life);
+  }
+  for (const [id, rig] of healFlagViews) {
+    if (activeHealFlags.has(id)) continue;
+    scene.remove(rig.root);
+    rig.dispose();
+    healFlagViews.delete(id);
+  }
+
+  // Axolotl Heal Cluster Bomb gift-box-with-wrench pickups.
+  const activeHealPickups = new Set<number>();
+  for (const pk of match.healPickups) {
+    activeHealPickups.add(pk.id);
+    let rig = healPickupViews.get(pk.id);
+    if (!rig) {
+      rig = buildHealPickup();
+      scene.add(rig.root);
+      healPickupViews.set(pk.id, rig);
+    }
+    rig.root.position.set(pk.x, Math.max(groundHeight(pk.x, pk.z), WATER_Y), pk.z);
+    rig.spin.rotation.y = t * 2.2 + pk.id;
+    rig.spin.position.y = 0.45 + Math.sin(t * 4.2 + pk.id) * 0.1;
+  }
+  for (const [id, rig] of healPickupViews) {
+    if (activeHealPickups.has(id)) continue;
+    scene.remove(rig.root);
+    rig.dispose();
+    healPickupViews.delete(id);
+  }
+
+  // Axolotl Mercy-style lock-on heal beams.
+  let beamCount = 0;
+  for (const p of match.players) {
+    if (p.out > 0 || p.healTarget < 0) continue;
+    const tgt = match.players[p.healTarget];
+    if (!tgt || tgt.out > 0) continue;
+    const fromP = drawn(p);
+    const toP = drawn(tgt);
+    const dist = Math.hypot(toP.x - fromP.x, toP.z - fromP.z);
+    if (dist > tune.healBeamMax + 0.5) continue;
+    let rig = healBeams[beamCount];
+    if (!rig) {
+      rig = buildHealBeam();
+      scene.add(rig.group);
+      healBeams.push(rig);
+    }
+    beamFrom.set(fromP.x, fromP.y + 1.15, fromP.z);
+    beamTo.set(toP.x, toP.y + 1.05, toP.z);
+    rig.group.visible = true;
+    rig.update(beamFrom, beamTo, t, dist >= tune.healBeamSweetMin && dist <= tune.healBeamSweetMax);
+    beamCount++;
+  }
+  for (let i = beamCount; i < healBeams.length; i++) healBeams[i].group.visible = false;
+
   const alive = new Set<number>();
   for (const f of match.fires) {
     alive.add(f.id);
     let mesh = fireMeshes.get(f.id);
     const missile = f.homing !== undefined && f.homing !== -1;
+    const isMiniRocket = f.style === "minirocket";
     if (!mesh) {
       mesh = f.confetti
         ? new THREE.Mesh(confettiGeo, confettiMats[f.id % confettiMats.length])
-        : new THREE.Mesh(f.bomb ? bombGeo : missile ? missileGeo : fireGeo, f.bomb ? bombMat : missile ? missileMat : fireMat);
+        : new THREE.Mesh(
+            f.bomb ? bombGeo : missile ? missileGeo : fireGeo,
+            f.healCluster ? healBombMat : f.bomb ? bombMat : isMiniRocket ? miniRocketMat : missile ? missileMat : fireMat,
+          );
+      if (isMiniRocket) mesh.scale.setScalar(0.58);
       scene.add(mesh);
       fireMeshes.set(f.id, mesh);
     }
@@ -1403,7 +1674,9 @@ function syncViews(t: number, dt: number): void {
     mesh.rotation.y = Math.atan2(f.vx, f.vz);
     if (missile) mesh.rotation.z += dt * 6;
     else mesh.rotation.x += dt * 12;
-    if (Math.random() < 0.5) fx.burst(f.x, f.y + 0.2, f.z, ["#ffd166", "#ff9f1c"], 1, 1.5, 2, 0.14);
+    if (Math.random() < 0.5) {
+      fx.burst(f.x, f.y + 0.2, f.z, f.healCluster ? ["#4bf2a7", "#fff8c4"] : isMiniRocket ? ["#68e1fd", "#ffffff"] : ["#ffd166", "#ff9f1c"], 1, 1.5, 2, 0.14);
+    }
   }
   for (const [id, mesh] of fireMeshes) {
     if (!alive.has(id)) {
@@ -1533,9 +1806,15 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
         celRx = -c * Math.PI * 2;
         break;
       case "glidefish":
+      case "flyfish":
         celY = arc * 0.6;
         celRy = c * Math.PI * 2;
         celRz = Math.sin(c * Math.PI * 2) * 0.48;
+        break;
+      case "axolotl":
+        celY = arc * 0.55;
+        celRy = c * Math.PI * 2;
+        celRx = -arc * 0.2;
         break;
       default:
         celY = arc * 0.7;
@@ -1558,6 +1837,11 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   r.head.rotation.z = p.stun > 0 ? Math.sin(t * 17) * 0.25 : 0;
 
   for (const w of r.wheels) w.rotation.x += p.speed * dt * 2.5;
+  if (r.rotors) {
+    const spin = p.onSurface ? 14 : 34;
+    for (const rot of r.rotors) rot.rotation.y += dt * spin;
+  }
+  if (r.tailRotor) r.tailRotor.rotation.x += dt * 38;
   let flap: number;
   if (v.cheer > 0 || p.celebrateT > 0) flap = -0.8 + Math.sin(t * 22) * 0.4;
   else if (r.style === "fly") flap = p.onSurface ? 0.35 + Math.sin(t * 3 + id) * 0.08 : Math.sin(t * 13 + id) * 0.7;
@@ -1609,7 +1893,7 @@ function placeSelectCamera(t: number): void {
     camera.lookAt(camLook);
     return;
   }
-  const p = match.players[0];
+  const p = myPlayer();
   const a = p.heading + Math.PI * 0.75 + t * 0.38;
   const r = 6.2;
   camPos.set(p.x + Math.sin(a) * r, p.y + 2.6, p.z + Math.cos(a) * r);
@@ -1620,10 +1904,10 @@ function placeSelectCamera(t: number): void {
 
 /** A call out for heading home with a flag. Crossing into enemy land needs none: the ticker turns red and says so. */
 function watchLands(): void {
-  const me = match.players[0];
+  const me = myPlayer();
   const land = landOf(me.z);
   if (land !== lastLand) {
-    if (land === 0 && me.carrying >= 0) hud.call("HOME STRETCH!", TEAMS[0].color);
+    if (land === myTeam() && me.carrying >= 0) hud.call("HOME STRETCH!", TEAMS[0].color);
     lastLand = land;
   }
 }
@@ -1633,7 +1917,7 @@ const said = { thirty: false, ten: false, almost: false };
 function watchClock(): void {
   if (match.over) return;
   if (match.mode === "hoard") {
-    if (!said.almost && match.scores[0] >= HOARD_TARGET * 0.85) {
+    if (!said.almost && match.scores[myTeam()] >= HOARD_TARGET * 0.85) {
       said.almost = true;
       cue("almost");
     }
@@ -1653,7 +1937,7 @@ function watchClock(): void {
 let shownMine = 0;
 const headAt = new THREE.Vector3();
 function watchScore(): void {
-  const me = match.players[0];
+  const me = myPlayer();
   const gain = me.score - shownMine;
   shownMine = me.score;
   if (gain <= 0) return;
@@ -1730,9 +2014,7 @@ function frame(now: number): void {
     const slow = slowMo > 0 && !net;
     slowMo = Math.max(0, slowMo - dt);
     acc += slow ? dt * 0.35 : dt;
-    let stepped = false;
     while (acc >= STEP) {
-      stepped = true;
       if (net?.role === "guest") guestStep(net);
       else {
         snapshot();
@@ -1744,11 +2026,8 @@ function frame(now: number): void {
     }
     alpha = acc / STEP;
     if (net?.role === "guest") guestDraw(net, now / 1000, dt);
-    // Keeping the match is a big write: done on a frame without a game step
-    // (every other frame at 120 Hz), so it never lands on top of one.
-    if (!net && now - sessionAt > SESSION_EVERY_MS && (!stepped || now - sessionAt > SESSION_EVERY_MS + 250)) saveSession();
   } else alpha = 1;
-  const me = match.players[0];
+  const me = myPlayer();
   if (me.stun <= 0) camYaw += wrapAngle(me.heading - camYaw) * Math.min(1, dt * camTurnRate(settings));
   shake = Math.max(0, shake - dt * 2.5);
   const t = now / 1000;
@@ -1759,7 +2038,7 @@ function frame(now: number): void {
   syncViews(t, Math.max(dt, 1 / 240));
   fx.update(dt);
   if (phase === "select" || phase === "title") placeSelectCamera(t);
-  else placeCamera(Math.min(1, dt * 7));
+  else placeCamera(Math.min(1, dt * latencyProfile(settings.responsiveness).camFollowRate));
   // The view widens a little with speed and more on Turbo, for a rush.
   fovKick = Math.max(0, fovKick - dt * 14);
   const wantFov = phase === "play" ? baseFov + Math.min(6, me.speed * 0.3) + (me.turboT > 0 ? 5 : 0) + fovKick * (settings.calm ? 0.4 : 1) : baseFov;
@@ -1813,20 +2092,22 @@ function frame(now: number): void {
       if (phase === "results") music.play(0);
     }, 2600);
     // A win throws confetti over the island.
-    const won = match.scores[0] > match.scores[1];
+    const mt = myTeam();
+    const a = match.scores[mt];
+    const b = match.scores[1 - mt];
+    const won = a > b;
     if (won) {
-      const me = match.players[0];
+      const me = myPlayer();
       for (let k = 0; k < 4; k++) fx.burst(me.x + (k - 1.5) * 2, me.y + 3, me.z, ["#ffd166", "#ff6b9a", TEAMS[0].color, "#7ee36b", "#ffffff"], 40, 10, 9, 0.3);
-      views[0].cheer = 1.1;
+      views[myId()].cheer = 1.1;
     }
-    const draw = match.scores[0] === match.scores[1];
+    const draw = a === b;
     window.setTimeout(() => {
       cue(won ? "win" : draw ? "draw" : "lose");
     }, 500);
     // Pay out points (not for test games with a forced clock or team size).
-    const [a, b] = match.scores;
     const award =
-      timeParam || params.has("per") ? null : progressStore.award(progress, match.world.id, match.players[0].score, a > b ? "win" : a === b ? "draw" : "loss", device);
+      timeParam || params.has("per") ? null : progressStore.award(progress, match.world.id, myPlayer().score, a > b ? "win" : a === b ? "draw" : "loss", device);
     let daily: DailyResult | undefined;
     if (award && dailyRun && !net) {
       const goal = goalProgress(dailyRun.goal, stats, a > b);
@@ -1852,8 +2133,8 @@ function frame(now: number): void {
       else if (award.record) window.setTimeout(() => phase === "results" && cue("best"), 2200);
     }
     if (net) {
-      const players = [...names.entries()].map(([id, name]) => ({ name, score: match.players[id].score, mine: match.players[id].team === 0, you: false }));
-      players.push({ name: myName(), score: match.players[0].score, mine: true, you: true });
+      const players = [...names.entries()].map(([id, name]) => ({ name, score: match.players[id].score, mine: match.players[id].team === mt, you: false }));
+      players.push({ name: myName(), score: myPlayer().score, mine: true, you: true });
       net = null;
       hud.showResults(match, stats, award, backToRoom, leaveOnline, award ? progress : undefined, { again: "BACK TO ROOM", change: "LEAVE", players });
     } else
@@ -1881,7 +2162,8 @@ function frame(now: number): void {
         daily,
       );
   }
-  requestAnimationFrame(frame);
+  if (isSoftwareGl) window.setTimeout(() => requestAnimationFrame(frame), 180);
+  else requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 
@@ -1942,11 +2224,13 @@ function startTitleDemo(): void {
   acc = 0;
 }
 
-/** Makes `next` the match on screen: a new island if its map or world differs, fresh views and counters. */
+/** Makes `next` the match on screen: a new island if its map, world or perspective differs, fresh views and counters. */
 function installMatch(next: Match, lastMap = match.map, lastWorld = match.world): void {
+  const prevTeam = match.players[match.localPlayerId]?.team ?? 0;
+  const nextTeam = next.players[next.localPlayerId]?.team ?? 0;
   match = next;
-  // A new team size, world, or weather rain state rebuilds the island visuals.
-  if (match.map !== lastMap || match.world !== lastWorld || match.mode === "conquest") {
+  // A new team size, world, team perspective, or Conquest map rebuilds the island visuals.
+  if (match.map !== lastMap || match.world !== lastWorld || match.mode === "conquest" || prevTeam !== nextTeam) {
     world.dispose();
     world = makeWorld();
   }
@@ -1957,8 +2241,8 @@ function installMatch(next: Match, lastMap = match.map, lastWorld = match.world)
   lastKoByMePos = null;
   said.thirty = said.ten = said.almost = false;
   shownMine = 0;
-  camYaw = match.players[0].heading;
-  lastLand = landOf(match.players[0].z);
+  camYaw = myPlayer().heading;
+  lastLand = landOf(myPlayer().z);
 }
 
 let worldPreview = 0;
@@ -1988,12 +2272,11 @@ function showSelect(): void {
       saveAnimal(id);
     },
     (setup) => {
-      const { mode: picked, size, medic } = setup;
+      const { mode: picked, size } = setup;
       unlockAudio();
       if (picked !== sessionCrownMode) sessionCrownLeader = -1;
-      humanMedic = medic;
-      saveMedic(medic);
-      match.players[0].medic = medic;
+      humanMedic = isMedicAnimal(humanAnimal);
+      match.players[0].medic = humanMedic;
       difficulty = setup.difficulty;
       saveDifficulty(difficulty);
       if (typeof setup.hordeWaves === "number") hordeWaves = clampInt(setup.hordeWaves, 1, 50);
@@ -2085,7 +2368,7 @@ function startDaily(d: Daily, again: boolean): void {
   mode = d.mode;
   perTeam = d.per;
   difficulty = d.difficulty;
-  humanMedic = false;
+  humanMedic = isMedicAnimal(d.animal);
   clearSession();
   const lastMap = match.map;
   const lastWorld = match.world;
@@ -2107,7 +2390,7 @@ function endDaily(): void {
   if (!isOpen(mode)) mode = "capture";
   perTeam = loadSize();
   difficulty = loadDifficulty();
-  humanMedic = loadMedic();
+  humanMedic = isMedicAnimal(humanAnimal);
 }
 
 // Signed in on TrueAIGaming: the account's save joins this one, and each payout goes back to it.
@@ -2144,7 +2427,6 @@ interface GuestNet {
   role: "guest";
   room: GuestRoom;
   setup: OnlineSetup;
-  view: View;
   buf: SnapBuffer;
   queue: EventQueue;
   sender: InputSender;
@@ -2163,7 +2445,7 @@ let roomScreen: RoomScreen | null = null;
 let onlineInfo: OnlineInfo | null = null;
 let signal: Signal | null = null;
 let me: Identity | null = null;
-let rules: Rules = { world: worldId, mode, difficulty };
+let rules: Rules = { world: worldId, mode, difficulty, perTeam: 8 };
 const localNet = params.get("net") === "local";
 let closeBusy: (() => void) | null = null;
 
@@ -2333,11 +2615,10 @@ function openRoomScreen(state: RoomState | null): void {
   roomScreen = showRoom(hud.root, picks(), progressStore.unlocked(progress, unlockAll), {
     pick(p) {
       humanAnimal = p.animal;
-      humanMedic = p.medic;
+      humanMedic = isMedicAnimal(p.animal);
       saveAnimal(p.animal);
-      saveMedic(p.medic);
       swapAnimal(p.animal);
-      room?.pick(p);
+      room?.pick({ animal: p.animal, medic: humanMedic });
     },
     rules(next) {
       rules = next;
@@ -2364,7 +2645,7 @@ window.setInterval(() => {
 
 function hostStart(r: HostRoom): void {
   if (net) return;
-  const setup = newSetup(Math.floor(Math.random() * 2 ** 31), rules.mode, rules.world, rules.difficulty, r.seats());
+  const setup = newSetup(Math.floor(Math.random() * 2 ** 31), rules.mode, rules.world, rules.difficulty, r.seats(), rules.perTeam);
   const next = hostMatch(setup);
   names.clear();
   for (const m of r.members()) if (!m.host) names.set(m.team * setup.perTeam + m.slot, m.name);
@@ -2374,16 +2655,17 @@ function hostStart(r: HostRoom): void {
 }
 
 function guestStart(r: GuestRoom, setup: OnlineSetup, seat: number): void {
-  const { match: next, view } = guestMatch(setup, seat);
+  const next = guestMatch(setup, seat);
   names.clear();
   const st = r.state();
   for (const m of st?.members ?? []) {
     if (m.you) continue;
-    names.set(view.player(m.team * setup.perTeam + m.slot), m.name);
+    names.set(m.team * setup.perTeam + m.slot, m.name);
   }
   const buf = new SnapBuffer();
   buf.delay = r.relayed ? DELAY_RELAYED : DELAY;
-  net = { role: "guest", room: r, setup, view, buf, queue: new EventQueue(), sender: new InputSender(), pending: [], acked: 0, steps: 0, waitCall: 0 };
+  buf.setProfile(settings.responsiveness, r.relayed);
+  net = { role: "guest", room: r, setup, buf, queue: new EventQueue(), sender: new InputSender(), pending: [], acked: 0, steps: 0, waitCall: 0 };
   beginOnlineMatch(next);
 }
 
@@ -2400,7 +2682,7 @@ function beginOnlineMatch(next: Match): void {
   startCountdown(true);
 }
 
-/** The host's step: everyone's input, the match, and every third step a snapshot out to the others. */
+/** The host's step: everyone's input, the match, and every third step a binary AoI delta snapshot out to the others. */
 function hostStep(n: HostNet): void {
   const inputs = new Map<number, Input>();
   for (const id of n.humans) {
@@ -2416,7 +2698,7 @@ function hostStep(n: HostNet): void {
 }
 
 function sendSnap(n: HostNet, last: boolean): void {
-  n.room.send(encodeSnap(match), (seat) => encodeMe(match.players[seat]), n.steps / 3, last);
+  n.room.send(match, n.steps / 3, last);
   n.room.sendEvents(match.time, n.events);
   n.events = [];
 }
@@ -2428,15 +2710,71 @@ function hostOver(n: HostNet): void {
 
 /** A joining phone's step: your input goes to the host, and your animal moves on ahead of its word. */
 function guestStep(n: GuestNet): void {
-  const p = match.players[0];
-  if (prev.length >= 4) prev.set([p.x, p.y, p.z, p.heading], 0);
+  const id = myId();
+  const p = match.players[id];
+  if (prev.length >= (id + 1) * 4) prev.set([p.x, p.y, p.z, p.heading], id * 4);
   const input = humanInput();
+  const now = performance.now() / 1000;
+  const prof = latencyProfile(settings.responsiveness, n.room.relayed);
   const seq = n.sender.add(input);
   n.pending.push({ seq, input });
   if (n.pending.length > 180) n.pending.shift();
-  if (predict(match, p, input)) sfx.jump(0, 1);
+  const jumped = predict(match, p, input);
+  if (jumped) sfx.jump(0, 1);
+
+  // Local speculative audio/VFX for instant online action feel (deduped when host echoes).
+  if (prof.speculativeFx && p.out <= 0 && p.stun <= 0) {
+    if (input.throwPressed && p.throwCd <= 0) {
+      if (p.def.weapon === "shotgun") {
+        sfx.shotgun(0, 1);
+        fx.burst(p.x, p.y + 0.6, p.z, CONFETTI, 10, 8, 7, 0.2);
+        specDedup.record("shotgun", now);
+      } else {
+        sfx.throw(0, 1);
+        specDedup.record("throw", now);
+      }
+    }
+    if (input.special && p.specialCd <= 0 && p.def.ability) {
+      if (p.def.ability === "roar") {
+        sfx.roar(0, 1);
+        specDedup.record("roar", now);
+      } else if (p.def.ability === "trunk") {
+        sfx.trunk(0, 1);
+        specDedup.record("trunk", now);
+      } else if (p.def.ability === "escort") {
+        sfx.escort(0, 1);
+        specDedup.record("escortSpawn", now);
+      } else if (p.def.ability === "healflag") {
+        sfx.healFlag(0, 1);
+        specDedup.record("healFlagPlant", now);
+      }
+    }
+    if (input.useItem && p.item) {
+      sfx.use(0, 1);
+      specDedup.record("use", now);
+    }
+    if (input.plant && p.medic && p.medicCd <= 0) {
+      sfx.item(0, 0.9);
+      specDedup.record("plant", now);
+    }
+  }
+
+  const edge =
+    input.throwPressed ||
+    input.useItem ||
+    input.plant ||
+    input.special ||
+    input.tower ||
+    input.bomb ||
+    (!prevJumpSent && input.jump);
+  prevJumpSent = input.jump;
   n.steps++;
-  if (n.steps % (n.room.relayed ? 6 : 2) === 0) n.room.sendInput(n.sender.frames());
+  const cadence = n.steps % (n.room.relayed ? 6 : 2) === 0;
+  const flushNow = prof.instantFlush && edge && now - lastFlushAt >= prof.flushMinGap;
+  if (cadence || flushNow) {
+    lastFlushAt = now;
+    n.room.sendInput(n.sender.frames());
+  }
 }
 
 /** A word from the host: kept for drawing, and your own animal put where the host has it plus what it hasn't seen yet. */
@@ -2444,29 +2782,31 @@ function guestHeard(n: GuestNet, s: Snap): void {
   n.buf.push(s, performance.now() / 1000);
   if (!s.me || typeof s.a !== "number" || s.a < n.acked) return;
   n.acked = s.a;
-  const p = match.players[0];
+  const id = myId();
+  const p = match.players[id];
   const bx = p.x;
   const by = p.y;
   const bz = p.z;
   const bh = p.heading;
-  applyMe(match, n.view, s.me);
+  applyMe(match, s.me);
   n.pending = n.pending.filter((q) => q.seq > s.a!);
   for (const q of n.pending) predict(match, p, q.input);
   const dx = p.x - bx;
   const dy = p.y - by;
   const dz = p.z - bz;
+  const o = id * 4;
   if (Math.hypot(dx, dz) > 4) {
     // Far off (a respawn, a big knock): just go there.
     fix.set(0, 0, 0);
-    if (prev.length >= 4) prev.set([p.x, p.y, p.z, p.heading], 0);
+    if (prev.length >= o + 4) prev.set([p.x, p.y, p.z, p.heading], o);
     return;
   }
   // Same place on screen for now; the difference fades out in guestDraw.
-  if (prev.length >= 4) {
-    prev[0] += dx;
-    prev[1] += dy;
-    prev[2] += dz;
-    prev[3] += wrapAngle(p.heading - bh);
+  if (prev.length >= o + 4) {
+    prev[o] += dx;
+    prev[o + 1] += dy;
+    prev[o + 2] += dz;
+    prev[o + 3] += wrapAngle(p.heading - bh);
   }
   fix.x -= dx;
   fix.y -= dy;
@@ -2475,17 +2815,24 @@ function guestHeard(n: GuestNet, s: Snap): void {
 
 /** Everyone else where the host had them a moment ago, and the match's events as the drawing reaches them. */
 function guestDraw(n: GuestNet, now: number, dt: number): void {
+  const id = myId();
+  const prof = latencyProfile(settings.responsiveness, n.room.relayed);
   const t = n.buf.time(now);
   const at = n.buf.at(t);
-  if (at) applySnap(match, n.view, at.a, at.b, at.k, 0);
-  for (const p of match.players) if (p.id !== 0) pin(p);
+  if (at) applySnap(match, at.a, at.b, at.k, id);
+  for (const p of match.players) if (p.id !== id) pin(p);
+  updateMissileLock(match);
   const due = n.queue.due(t);
   if (due.length) {
-    match.events = due.map((e) => mapEvent(e, n.view)).filter((e) => !(e.kind === "jump" && e.player === 0));
+    match.events = due.filter((e) => {
+      if (e.kind === "jump" && e.player === id) return false;
+      if ("player" in e && e.player === id && specDedup.consume(e.kind, now)) return false;
+      return true;
+    });
     handleEvents();
     match.events = [];
   }
-  fix.multiplyScalar(Math.exp(-dt * 9));
+  fix.multiplyScalar(Math.exp(-dt * prof.fixDecay));
   if (fix.lengthSq() < 1e-6) fix.set(0, 0, 0);
   if (n.buf.heardAt > 0 && now - n.buf.heardAt > 2.5 && now - n.waitCall > 2) {
     n.waitCall = now;
@@ -2580,13 +2927,16 @@ const applySettings = () => {
     resize();
     lockOrientation();
   }
+  if (net?.role === "guest") {
+    net.buf.setProfile(settings.responsiveness, net.room.relayed);
+  }
 };
 onSettings(applySettings);
 applySettings();
 
 function startCountdown(snap: boolean): void {
   phase = "countdown";
-  camYaw = match.players[0].heading;
+  camYaw = myPlayer().heading;
   if (snap) placeCamera(1);
   hud.countdown(() => {
     phase = "play";
@@ -2598,39 +2948,35 @@ function startCountdown(snap: boolean): void {
 }
 
 /**
- * The match you're in, kept every few seconds and whenever the page is hidden, so a reload (or iPhone Safari
- * dropping the tab) puts you back in it, paused. Cleared when the match ends or a new one starts.
+ * Compact binary crash-recovery checkpoint saved ONLY when the tab is hidden or the page exits
+ * (no periodic main-thread JSON serialization hitch during live play). Cleared on match end/restart.
  */
 const SESSION_KEY = "flagcatch.match";
-const SESSION_EVERY_MS = 4000;
+const SESSION_PREFIX = "FC2:";
 /** Older than this, a match left behind is let go and the game opens on the title. */
 const SESSION_MAX_MS = 24 * 3600 * 1000;
-interface Session {
-  v: 1;
-  at: number;
-  setup: { animal: string; per: number; mode: Mode; world: string; medic: boolean; difficulty: Difficulty };
-  /** The day's key when the match is Today's Flag. */
-  daily?: string;
-  state: MatchState;
-  stats: MatchStats;
-  said: typeof said;
-}
-let sessionAt = 0;
 
 function saveSession(): void {
   if ((phase !== "play" && phase !== "countdown") || match.over || net) return;
-  sessionAt = performance.now();
-  const s: Session = {
-    v: 1,
-    at: Date.now(),
-    setup: { animal: humanAnimal, per: perTeam, mode, world: worldId, medic: humanMedic, difficulty },
-    daily: dailyRun?.key,
-    state: liveMatchState(match),
-    stats,
-    said,
-  };
   try {
-    localStorage.setItem(SESSION_KEY, JSON.stringify(s));
+    const bytes = encodeCheckpoint(match, {
+      at: Date.now(),
+      setup: {
+        animal: humanAnimal,
+        per: mode === "conquest" ? 128 : perTeam,
+        mode,
+        world: worldId,
+        medic: humanMedic,
+        difficulty,
+        hordeWaves,
+        hordeTeamSize,
+        hordeMaxEnemies,
+      },
+      daily: dailyRun?.key,
+      stats,
+      said,
+    });
+    localStorage.setItem(SESSION_KEY, SESSION_PREFIX + bytesToBase64(bytes));
   } catch {
     // Storage full or refused: the match just isn't kept.
   }
@@ -2644,48 +2990,56 @@ function clearSession(): void {
   }
 }
 
-/** Puts back a kept match and opens it paused. False when there is none (or it no longer fits this game). */
+/** Restores a binary crash-recovery checkpoint and opens it paused. False when absent or invalid. */
 function resumeSession(): boolean {
-  let s: Partial<Session> | null = null;
+  let raw: string | null = null;
   try {
-    s = JSON.parse(localStorage.getItem(SESSION_KEY) ?? "null") as Partial<Session> | null;
+    raw = localStorage.getItem(SESSION_KEY);
   } catch {
-    s = null;
+    raw = null;
   }
-  const u = s?.setup;
+  if (!raw || !raw.startsWith(SESSION_PREFIX)) {
+    if (raw) clearSession();
+    return false;
+  }
+  const bytes = base64ToBytes(raw.slice(SESSION_PREFIX.length));
+  const ck = bytes ? decodeCheckpoint(bytes) : null;
+  const u = ck?.setup;
   const fits =
-    !!s &&
-    s.v === 1 &&
-    typeof s.at === "number" &&
-    Date.now() - s.at < SESSION_MAX_MS &&
+    !!ck &&
     !!u &&
+    typeof ck.at === "number" &&
+    Date.now() - ck.at < SESSION_MAX_MS &&
     !!ANIMALS[u.animal] &&
     WORLDS.some((w) => w.id === u.world) &&
     isMode(u.mode) &&
     (u.difficulty === "easy" || u.difficulty === "medium" || u.difficulty === "hard") &&
     Number.isInteger(u.per) &&
     u.per >= 1 &&
-    u.per <= 64;
-  if (!s || !u || !fits) {
+    u.per <= 128;
+  if (!ck || !u || !fits) {
     clearSession();
     return false;
   }
-  const was = { humanAnimal, perTeam, mode, worldId, humanMedic, difficulty };
+  const was = { humanAnimal, perTeam, mode, worldId, humanMedic, difficulty, hordeWaves, hordeTeamSize, hordeMaxEnemies };
   humanAnimal = u.animal;
   perTeam = u.per;
   mode = u.mode;
   worldId = u.world;
-  humanMedic = !!u.medic;
+  humanMedic = isMedicAnimal(u.animal);
   difficulty = u.difficulty;
-  const next = newMatch(1);
-  if (!restoreMatch(next, s.state)) {
-    ({ humanAnimal, perTeam, mode, worldId, humanMedic, difficulty } = was);
+  if (typeof u.hordeWaves === "number") hordeWaves = clampInt(u.hordeWaves, 1, 50);
+  if (typeof u.hordeTeamSize === "number") hordeTeamSize = clampInt(u.hordeTeamSize, 4, 32);
+  if (typeof u.hordeMaxEnemies === "number") hordeMaxEnemies = clampInt(u.hordeMaxEnemies, 1, 500);
+  const next = newMatch(ck.seed);
+  if (!ck.apply(next)) {
+    ({ humanAnimal, perTeam, mode, worldId, humanMedic, difficulty, hordeWaves, hordeTeamSize, hordeMaxEnemies } = was);
     // newMatch moved the terrain to the kept match's map; put the title's back.
     newMatch(1);
     clearSession();
     return false;
   }
-  if (next.map !== match.map || next.world !== match.world) {
+  if (next.map !== match.map || next.world !== match.world || next.mode === "conquest") {
     world.dispose();
     match = next;
     world = makeWorld();
@@ -2693,20 +3047,20 @@ function resumeSession(): boolean {
   rebuildViews();
   stats = freshStats();
   for (const k of Object.keys(stats) as Array<keyof MatchStats>) {
-    const n = s.stats?.[k];
+    const n = ck.stats[k];
     if (typeof n === "number" && Number.isFinite(n)) stats[k] = n;
   }
-  said.thirty = !!s.said?.thirty;
-  said.ten = !!s.said?.ten;
-  said.almost = !!s.said?.almost;
-  shownMine = match.players[0].score;
-  camYaw = match.players[0].heading;
-  lastLand = landOf(match.players[0].z);
+  said.thirty = !!ck.said.thirty;
+  said.ten = !!ck.said.ten;
+  said.almost = !!ck.said.almost;
+  shownMine = myPlayer().score;
+  camYaw = myPlayer().heading;
+  lastLand = landOf(myPlayer().z);
   snapshot();
   placeCamera(1);
   // A kept daily carries on as one, goal and all.
-  if (typeof s.daily === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s.daily)) {
-    dailyRun = dailyFor(s.daily);
+  if (typeof ck.daily === "string" && /^\d{4}-\d{2}-\d{2}$/.test(ck.daily)) {
+    dailyRun = dailyFor(ck.daily);
     showGoal(dailyRun);
   }
   phase = "play";
@@ -2716,7 +3070,18 @@ function resumeSession(): boolean {
   return true;
 }
 
-if (!resumeSession()) showTitle();
+if (!resumeSession()) {
+  if (params.get("autostart") === "1") {
+    hud.root.classList.remove("fc-menu");
+    freshMatch(false);
+    phase = "play";
+    camYaw = myPlayer().heading;
+    placeCamera(1);
+    acc = 0;
+  } else {
+    showTitle();
+  }
+}
 // The first screen is up and drawn: tell the play page how long the start took (a number only; see ready.ts).
 requestAnimationFrame(() => requestAnimationFrame(() => void reportReady("flag-catch")));
 
@@ -2777,22 +3142,6 @@ function loadDifficulty(): Difficulty {
 function saveDifficulty(d: Difficulty): void {
   try {
     localStorage.setItem(DIFFICULTY_KEY, d);
-  } catch {
-    // Private mode: the pick lasts until the page closes.
-  }
-}
-
-function loadMedic(): boolean {
-  try {
-    return localStorage.getItem(MEDIC_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
-function saveMedic(on: boolean): void {
-  try {
-    localStorage.setItem(MEDIC_KEY, on ? "1" : "0");
   } catch {
     // Private mode: the pick lasts until the page closes.
   }
