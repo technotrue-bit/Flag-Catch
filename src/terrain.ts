@@ -283,10 +283,13 @@ export function roadStrength(x: number, z: number): number {
 }
 
 /**
- * Capture zone radius (in meters) around each Conquest Control flag. v1.1 widened it from 16 m to 26 m:
- * at the measured mid-match crowd density of 128v128 (about 3.2 players within 10 m of each player) a
- * 16 m circle held about 8 animals, a 26 m circle holds about 22, roughly a sixth of a team per point
- * once the team splits across 5 points. See map-size-audit.md / the PR for the sweep.
+ * Capture zone radius (in meters) around each Conquest Control flag. v1.1 widened it from 16 m to 26 m.
+ * Headless 128v128 sweep on the 5-point layout (3 worlds x 2 seeds, 240 s each; 16 / 20 / 26 / 30 m):
+ * at 16 m the Center circle averaged 16.6 animals, about 0.021 per m², twice the open-field fight density
+ * (about 0.010 per m²), so the middle fight was a pile on one spot. At 26 m it holds 26.6 (about 0.0125 per m²),
+ * the home flags are occupied 83% of the time instead of 66%, and first capture comes at 15 s instead of 18 s.
+ * Knockouts per player-minute (0.46 to 0.50) and flips per minute (14 to 15) don't move across the sweep,
+ * and 30 m adds little over 26 m. The Axolotl healing flag keeps its own 16 m (tune.healFlagRadius).
  */
 export const CONQUEST_CAP_RADIUS = 26;
 /** The two v1.1 flank points sit this far from the center, across the map (layout units, +-209 m on the Conquest map). */

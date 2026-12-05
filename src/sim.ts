@@ -220,6 +220,12 @@ export const tune = {
   hordePlayerHp: 10,
   hordeDamageMult: 2,
   hordeHealSlow: 2,
+  /**
+   * Horde ring (v1.1): enemies appear all around the defended flag on a ring this many meters out (just past the
+   * 105 m view horizon, clipped to the island), and never closer than `hordeRingMin` when farther dry ground exists.
+   */
+  hordeRingRadius: 110,
+  hordeRingMin: 60,
   /** Conquest Control constants. */
   conquestTarget: 1000,
   conquestDominanceLead: 400,
@@ -3840,27 +3846,31 @@ function stepRevives(m: Match): void {
   }
 }
 
-/** Horde ring radius in meters: just past the 105 m view horizon, about 7 s of running for a 15 m/s animal. */
+/** Default Horde ring radius in meters (tune.hordeRingRadius): about 7 s of running for a 15 m/s animal. */
 export const HORDE_RING_RADIUS = 110;
 
 /**
- * A Horde spawn point on the ring around the defended flag at (cx, cz). The ring is squashed into an
- * ellipse where the island is narrower than the ring, and steps inward off water, lava and the edge.
+ * A Horde spawn spot on the ring around the defended flag (an ellipse clipped to the island). It tries the
+ * full ring at many angles before stepping inward, so the horde arrives from every bit of dry land around the
+ * flag instead of piling up on the shore right next to it; the first try uses `angle` when given.
  */
 export function hordeRingSpot(m: Match, cx: number, cz: number, angle?: number): [number, number] {
-  const rx = Math.max(24, Math.min(HORDE_RING_RADIUS, WORLD_HALF_X - 8 - Math.abs(cx)));
-  const rz = Math.max(24, Math.min(HORDE_RING_RADIUS, WORLD_HALF_Z - 8 - Math.abs(cz)));
+  const rx = Math.max(24, Math.min(tune.hordeRingRadius, WORLD_HALF_X - 8 - Math.abs(cx)));
+  const rz = Math.max(24, Math.min(tune.hordeRingRadius, WORLD_HALF_Z - 8 - Math.abs(cz)));
   let fallback: [number, number] | null = null;
-  for (let tries = 0; tries < 10; tries++) {
-    const a = tries === 0 && angle !== undefined ? angle : m.rng() * Math.PI * 2;
-    for (let k = 1; k >= 0.55; k -= 0.075) {
+  let near: [number, number] | null = null;
+  for (let k = 1; k >= 0.55; k -= 0.075) {
+    for (let tries = 0; tries < 14; tries++) {
+      const a = tries === 0 && angle !== undefined ? angle : m.rng() * Math.PI * 2;
       const x = clamp(cx + Math.cos(a) * rx * k, 6 - WORLD_HALF_X, WORLD_HALF_X - 6);
       const z = clamp(cz + Math.sin(a) * rz * k, 6 - WORLD_HALF_Z, WORLD_HALF_Z - 6);
-      if (!isWater(x, z)) return [x, z];
-      if (!fallback && !m.field.lava) fallback = [x, z];
+      if (!isWater(x, z)) {
+        if (Math.hypot(x - cx, z - cz) >= tune.hordeRingMin) return [x, z];
+        if (!near) near = [x, z];
+      } else if (!fallback && !m.field.lava) fallback = [x, z];
     }
   }
-  return fallback ?? [clamp(cx, 6 - WORLD_HALF_X, WORLD_HALF_X - 6), clamp(cz - rz, 6 - WORLD_HALF_Z, WORLD_HALF_Z - 6)];
+  return near ?? fallback ?? [clamp(cx, 6 - WORLD_HALF_X, WORLD_HALF_X - 6), clamp(cz - rz, 6 - WORLD_HALF_Z, WORLD_HALF_Z - 6)];
 }
 
 /**

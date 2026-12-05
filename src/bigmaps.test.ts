@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PeerDeltaState, decodeBinarySnap, decodeCheckpoint, encodeBinarySnap, encodeCheckpoint } from "./codec";
-import { HORDE_RING_RADIUS, NO_INPUT, createMatch, hordeRingSpot, step } from "./sim";
+import { HORDE_RING_RADIUS, NO_INPUT, createMatch, hordeRingSpot, step, tune } from "./sim";
 import { CONQUEST_CAP_RADIUS, CONQUEST_MAP, DEATHMATCH_MAPS, MAPS, WORLD_HALF_X, WORLD_HALF_Z, isWater, mapFor, presetFor } from "./terrain";
 import { applySnap } from "./net/snap";
 import { SETUP_VERSION, checkSetup, guestMatch, hostMatch, newSetup } from "./net/match";
@@ -87,6 +87,7 @@ describe("v1.1 Horde ring spawn", () => {
         const m = hordeMatch(team, world);
         const f = m.flags[0];
         const quadrants = new Set<number>();
+        const dists: number[] = [];
         for (let i = 0; i < 48; i++) {
           const a = (i / 48) * Math.PI * 2;
           const [x, z] = hordeRingSpot(m, f.x, f.z, a);
@@ -95,10 +96,14 @@ describe("v1.1 Horde ring spawn", () => {
           expect(isWater(x, z), `${world} ${team} @${i}`).toBe(false);
           const d = Math.hypot(x - f.x, z - f.z);
           expect(d).toBeGreaterThan(24 * 0.5);
-          expect(d).toBeLessThanOrEqual(HORDE_RING_RADIUS + 0.01);
+          expect(d).toBeLessThanOrEqual(Math.max(HORDE_RING_RADIUS, tune.hordeRingRadius) + 0.01);
           quadrants.add((x > f.x ? 1 : 0) + (z > f.z ? 2 : 0));
+          dists.push(d);
         }
         expect(quadrants.size, `${world} ${team}`).toBe(4);
+        // Spawns stay out on the ring, not on the shore next to the flag
+        dists.sort((p, q) => p - q);
+        expect(dists[Math.floor(dists.length / 2)], `${world} ${team}`).toBeGreaterThanOrEqual(tune.hordeRingMin);
       }
     }
   });
