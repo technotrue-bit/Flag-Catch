@@ -11,7 +11,7 @@ import { FLAG_FREE, ME_GLOW, PALETTE, TEAMS } from "./palette";
 import { music, sfx } from "./audio";
 import { MAP_ZOOMS, type Settings, onSettings, setSetting, settings } from "./settings";
 import { cue } from "./cues";
-import { CONQUEST_TARGET, type Difficulty, HOARD_TARGET, ITEMS, type ItemKind, type Match, type Mode, nearestBase, setSpawnTarget, tune } from "./sim";
+import { CONQUEST_TARGET, type Difficulty, HOARD_TARGET, ITEMS, type ItemKind, type Match, type Mode, type QuickChatKind, nearestBase, setSpawnTarget, tune } from "./sim";
 import { type Award, type Progress, UNLOCKS, costOf, nextUnlock } from "./progress";
 import { DAILY_BONUS } from "./daily";
 import { allowedAnimals, allowedOn, allowedPick, whoPlays } from "./lineup";
@@ -154,6 +154,24 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-feed i{font-style:normal;margin:0 5px;color:#ffd166}
 .fc-feed em{font-style:normal;margin-left:6px;padding:0 6px;border-radius:999px;background:#ff9f1c;color:#fff}
 @keyframes fcfeed{0%{opacity:0;transform:translateX(-14px)}6%{opacity:1;transform:none}85%{opacity:1}100%{opacity:0}}
+.fc-comms{position:absolute;left:max(10px,var(--fc-sa-left));bottom:max(62px,calc(var(--fc-sa-bottom) + 54px));display:flex;flex-direction:column;align-items:flex-start;gap:4px;pointer-events:none;max-width:min(310px,46vw);z-index:2}
+.fc-comms .line{padding:4px 9px;border-radius:8px;background:rgba(22,24,38,.74);border:1px solid rgba(255,255,255,.14);color:rgba(255,255,255,.94);font-size:11px;font-weight:700;letter-spacing:.15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;animation:fccomms 4.8s cubic-bezier(.16,1,.3,1) forwards}
+.fc-comms .line.mine{background:rgba(255,250,240,.94);border-color:rgba(43,35,64,.18);color:${PALETTE.ink}}
+.fc-comms .line b{font-weight:800}
+.fc-comms .line .sep{opacity:.5;margin:0 5px}
+@keyframes fccomms{0%{opacity:0;transform:translateY(6px)}6%{opacity:1;transform:none}86%{opacity:1}100%{opacity:0}}
+@media (prefers-reduced-motion:reduce){.fc-comms .line{animation-duration:4.8s;transform:none!important}}
+.fc-qwrap{position:relative;display:flex;align-items:center;gap:6px}
+.fc-qbtn{appearance:none;height:40px;min-width:44px;padding:0 12px;border-radius:12px;background:rgba(255,255,255,.86);border:2px solid transparent;color:${PALETTE.ink};font:inherit;font-size:11.5px;font-weight:800;letter-spacing:.4px;box-shadow:0 2px 0 rgba(43,35,64,.16);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:5px;white-space:nowrap;flex-shrink:0;transition:transform .14s,background .14s}
+.fc-qbtn:hover{background:#fff}
+.fc-qbtn.on{border-color:${PALETTE.ink};background:#fffaf0}
+.fc-qbtn:focus-visible,.fc-qbar button:focus-visible{outline:2px solid #ffd166;outline-offset:2px}
+.fc-qbar{display:none;align-items:center;gap:4px;padding:4px;border-radius:12px;background:rgba(22,24,38,.86);border:1px solid rgba(255,255,255,.16);box-shadow:0 4px 12px rgba(16,14,28,.28)}
+.fc-qbar.on{display:flex}
+.fc-qbar button{appearance:none;min-height:32px;padding:5px 10px;border:1px solid rgba(255,255,255,.16);border-radius:8px;background:rgba(255,255,255,.1);color:#fff;font:inherit;font-size:11px;font-weight:800;letter-spacing:.25px;cursor:pointer;white-space:nowrap;flex-shrink:0;transition:background .12s,transform .12s}
+.fc-qbar button:hover{background:rgba(255,255,255,.22)}
+.fc-qbar button:active{transform:translateY(1px)}
+.fc-qbar button small{opacity:.65;margin-right:4px;font-variant-numeric:tabular-nums}
 .fc-koban{display:none!important}
 .fc-out{position:absolute;left:50%;top:44%;transform:translate(-50%,-50%);padding:10px 22px;border-radius:18px;background:rgba(43,35,64,.72);color:#fff;font-weight:900;font-size:22px;text-align:center;display:none;white-space:nowrap}
 .fc-out small{display:block;font-size:13px;font-weight:700;opacity:.8}
@@ -165,7 +183,7 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-arrow i{width:0;height:0;border-left:11px solid transparent;border-right:11px solid transparent;border-bottom:22px solid ${FLAG_FREE};filter:drop-shadow(0 2px 0 rgba(43,35,64,.3))}
 .fc-call{position:absolute;left:50%;top:30%;transform:translate(-50%,-50%) scale(.6);font-weight:900;font-size:44px;color:#fff;-webkit-text-stroke:2px ${PALETTE.ink};paint-order:stroke fill;opacity:0;transition:transform .18s cubic-bezier(.3,1.6,.5,1),opacity .18s;white-space:nowrap}
 .fc-call.show{transform:translate(-50%,-50%) scale(1);opacity:1}
-.fc-top-left{position:absolute;top:max(10px,var(--fc-sa-top));left:max(10px,var(--fc-sa-left));display:flex;gap:6px;pointer-events:auto}
+.fc-top-left{position:absolute;top:max(10px,var(--fc-sa-top));left:max(10px,var(--fc-sa-left));display:flex;align-items:center;gap:6px;pointer-events:auto;z-index:2}
 .fc-chip{padding:8px 12px;border-radius:12px;background:rgba(255,255,255,.82);font-weight:800;font-size:12px;border:2px solid transparent;box-shadow:0 2px 0 rgba(43,35,64,.15)}
 .fc-chip.on{border-color:${PALETTE.ink}}
 .fc-card{position:absolute;inset:0;z-index:3;display:flex;align-items:center;justify-content:center;background:rgba(104,176,226,.72);pointer-events:auto}
@@ -178,7 +196,7 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 @keyframes fcrot{0%,20%{transform:rotate(0)}50%,80%{transform:rotate(-90deg)}100%{transform:rotate(0)}}
 @media (orientation:portrait){.fc-rotate{display:flex}}
 .fc-menu .fc-stick,.fc-menu .fc-knob{display:none!important}
-.fc-menu .fc-streak,.fc-menu .fc-feed,.fc-menu .fc-koban,.fc-menu .fc-goal,.fc-menu .fc-top,.fc-menu .fc-cflags,.fc-menu .fc-dom,.fc-menu .fc-alert,.fc-menu .fc-map,.fc-menu .fc-map-mag,.fc-menu .fc-tick,.fc-menu .fc-sb,.fc-menu .fc-btn,.fc-menu .fc-arrow,.fc-menu .fc-hint,.fc-menu .fc-power,.fc-menu .fc-hearts,.fc-menu .fc-out,.fc-menu .fc-revbar,.fc-menu .fc-capbar,.fc-menu .fc-spawnbar{display:none!important}
+.fc-menu .fc-streak,.fc-menu .fc-feed,.fc-menu .fc-comms,.fc-menu .fc-qwrap,.fc-menu .fc-koban,.fc-menu .fc-goal,.fc-menu .fc-top,.fc-menu .fc-cflags,.fc-menu .fc-dom,.fc-menu .fc-alert,.fc-menu .fc-map,.fc-menu .fc-map-mag,.fc-menu .fc-tick,.fc-menu .fc-sb,.fc-menu .fc-btn,.fc-menu .fc-arrow,.fc-menu .fc-hint,.fc-menu .fc-power,.fc-menu .fc-hearts,.fc-menu .fc-out,.fc-menu .fc-revbar,.fc-menu .fc-capbar,.fc-menu .fc-spawnbar{display:none!important}
 .fc-sel{position:absolute;inset:0;pointer-events:none;display:flex;flex-direction:column;align-items:center;gap:8px;padding:max(10px,var(--fc-sa-top)) max(12px,var(--fc-sa-right)) max(10px,var(--fc-sa-bottom)) max(12px,var(--fc-sa-left))}
 .fc-sel h2{flex:none;margin:0;text-align:center;font-size:28px;line-height:1.05;font-weight:900;letter-spacing:.6px;color:#fff;-webkit-text-stroke:2px ${PALETTE.ink};paint-order:stroke fill}
 .fc-logo{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:0 10px;font-size:38px!important;letter-spacing:1.5px!important;animation:fclogo 3s ease-in-out infinite}
@@ -439,6 +457,10 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-streak.hot{font-size:11px}
 .fc-ds .fc-feed{top:calc(var(--dst) + 60px);left:auto;right:calc(var(--dsx) + 8px);align-items:flex-end;gap:2px;max-width:calc(var(--dsw) * .58)}
 .fc-ds .fc-feed div{padding:2px 7px;font-size:9px;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.fc-ds .fc-comms{top:auto;bottom:auto;top:calc(var(--dst) + var(--dsh) - 52px);left:calc(var(--dsx) + 8px);max-width:calc(var(--dsw) * .62)}
+.fc-ds .fc-comms .line{padding:2px 7px;font-size:9.5px}
+.fc-ds .fc-qbtn{height:30px;min-width:34px;padding:0 8px;font-size:9.5px;border-radius:9px}
+.fc-ds .fc-qbar button{min-height:26px;padding:3px 7px;font-size:9.5px}
 .fc-ds .fc-tick{top:calc(var(--dst) + 36px);height:19px;max-width:calc(var(--dsw) - 16px)}
 .fc-ds .fc-tick.conq{top:calc(var(--dst) + 58px)}
 .fc-ds .fc-tick .cube{transform:translateZ(-9.5px)}
@@ -603,6 +625,20 @@ export interface DeathMark {
   expiresAt: number;
 }
 
+export interface CommsLine {
+  who: string;
+  team: 0 | 1;
+  text: string;
+  mine?: boolean;
+}
+
+export interface MapPing {
+  x: number;
+  z: number;
+  color: string;
+  at: number;
+}
+
 export interface Hud {
   update(m: Match, controls: Controls, camYaw: number, deathMarks?: readonly DeathMark[]): void;
   call(text: string, color?: string): void;
@@ -610,6 +646,14 @@ export interface Hud {
   ko(title: string, sub: string, color: string, level: number): void;
   /** A line in the knockout feed: `a` knocked out `b`. */
   feed(line: FeedLine): void;
+  /** A subtle quick-chat callout line in the battlefield comms strip. */
+  comms(line: CommsLine): void;
+  /** Drop a temporary expanding tactical ping ring on the minimap. */
+  pingMap(x: number, z: number, color: string): void;
+  /** Custom display-name resolver (maps online player seats & offline bot handles for the scoreboard). */
+  setNameResolver(fn: (id: number) => string): void;
+  /** Handler invoked when the human triggers a quick-chat ping (`1`–`4` or comms button). */
+  setQuickChat(fn: (kind: QuickChatKind) => void): void;
   /**
    * After Play:
    * - Stage 1: Game Mode Selection (Capture, Conquest Control, Horde, Deathmatch, Hoard, Playful)
@@ -1031,7 +1075,7 @@ export function createHud(controls: Controls): Hud {
     const entries: BoardEntry[] = m.players.map((p) => ({
       id: p.id,
       team: visTeam(p.team),
-      name: p.id === myId ? "YOU" : shortName(p.def.name),
+      name: p.id === myId ? "YOU" : resolvePlayerName ? resolvePlayerName(p.id) : p.mind.handle || shortName(p.def.name),
       kos: p.kos,
       assists: p.assists,
       outs: p.outs,
@@ -1162,6 +1206,10 @@ export function createHud(controls: Controls): Hud {
   streakBadge.hidden = true;
   let shownStreak = -1;
   const feedBox = el("div", "fc-feed", root);
+  const commsBox = el("div", "fc-comms", root);
+  const mapPings: MapPing[] = [];
+  let resolvePlayerName: ((id: number) => string) | null = null;
+  let onQuickChat: ((kind: QuickChatKind) => void) | null = null;
 
   const press = (node: HTMLElement, down: () => void, up: () => void) => {
     node.addEventListener("pointerdown", (e) => {
@@ -1201,7 +1249,7 @@ export function createHud(controls: Controls): Hud {
   goalPill.hidden = true;
   let callTimer = 0;
 
-  // The pause button (and Settings inside it) waits in the top left corner.
+  // The pause button (and Settings inside it) waits in the top left corner, beside the compact quick-chat ping toggle.
   let paused = false;
   let online = false;
   let pauseActions: PauseActions = { restart() {}, quit() {} };
@@ -1212,6 +1260,61 @@ export function createHud(controls: Controls): Hud {
   pauseChip.addEventListener("pointerdown", (e) => {
     e.stopPropagation();
     openPause();
+  });
+
+  // Compact Quick-Chat trigger + 4-button strip (`1 Push`, `2 Medic`, `3 Defend`, `4 Nice`).
+  const qWrap = el("div", "fc-qwrap", tl);
+  const qBtn = document.createElement("button");
+  qBtn.type = "button";
+  qBtn.className = "fc-qbtn";
+  qBtn.setAttribute("aria-label", "Quick chat ping");
+  qBtn.textContent = "PING";
+  qWrap.appendChild(qBtn);
+  const qBar = el("div", "fc-qbar", qWrap);
+  let qCloseTimer = 0;
+  const setQOpen = (open: boolean) => {
+    qBar.classList.toggle("on", open);
+    qBtn.classList.toggle("on", open);
+    if (qCloseTimer) window.clearTimeout(qCloseTimer);
+    qCloseTimer = open ? window.setTimeout(() => setQOpen(false), 5000) : 0;
+  };
+  const fireQuickChat = (kind: QuickChatKind) => {
+    if (!onQuickChat || paused || root.classList.contains("fc-menu")) return;
+    setQOpen(false);
+    onQuickChat(kind);
+  };
+  qBtn.addEventListener("pointerdown", (e) => e.stopPropagation());
+  qBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    setQOpen(!qBar.classList.contains("on"));
+  });
+  const qChoices: Array<{ kind: QuickChatKind; key: string; label: string }> = [
+    { kind: "push", key: "1", label: "Push" },
+    { kind: "medic", key: "2", label: "Medic" },
+    { kind: "defend", key: "3", label: "Defend" },
+    { kind: "nice", key: "4", label: "Nice" },
+  ];
+  for (const qc of qChoices) {
+    const b = document.createElement("button");
+    b.type = "button";
+    const sm = document.createElement("small");
+    sm.textContent = qc.key;
+    b.append(sm, qc.label);
+    b.addEventListener("pointerdown", (e) => e.stopPropagation());
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      fireQuickChat(qc.kind);
+    });
+    qBar.appendChild(b);
+  }
+  document.addEventListener("keydown", (e) => {
+    if (paused || root.classList.contains("fc-menu") || e.ctrlKey || e.metaKey || e.altKey) return;
+    const tag = (e.target as HTMLElement | null)?.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA") return;
+    if (e.key === "1") fireQuickChat("push");
+    else if (e.key === "2") fireQuickChat("medic");
+    else if (e.key === "3") fireQuickChat("defend");
+    else if (e.key === "4") fireQuickChat("nice");
   });
 
   /** A card over everything that swallows taps meant for the game. */
@@ -1310,7 +1413,7 @@ export function createHud(controls: Controls): Hud {
         return b;
       });
     };
-    const toggle = <K extends "muted" | "chimes" | "calm" | "leftHanded" | "bigButtons" | "vibrate" | "dsMode" | "scoreboard">(label: string, key: K) => {
+    const toggle = <K extends "muted" | "chimes" | "calm" | "leftHanded" | "bigButtons" | "vibrate" | "dsMode" | "scoreboard" | "comms" | "overheadNames">(label: string, key: K) => {
       const t = el("div", "fc-tog", row(label));
       t.classList.toggle("on", settings[key]);
       t.addEventListener("click", () => {
@@ -1348,6 +1451,8 @@ export function createHud(controls: Controls): Hud {
     slider("Screen shake", "shake");
     toggle("Calm effects", "calm");
     toggle("Scoreboard", "scoreboard");
+    toggle("Overhead names", "overheadNames");
+    toggle("Battlefield comms", "comms");
     toggle(PORTAL ? "Upright mode (two screens)" : "DS mode (phone upright)", "dsMode");
     head("CONTROLS");
     const respNote = document.createElement("div");
@@ -1456,6 +1561,8 @@ export function createHud(controls: Controls): Hud {
       boardSetting = settings.scoreboard;
       if (split) placeMap();
     }
+    if (!settings.comms) commsBox.replaceChildren();
+    qWrap.style.display = settings.comms ? "flex" : "none";
     placeBoard();
   };
   let boardSetting = settings.scoreboard;
@@ -2033,7 +2140,13 @@ export function createHud(controls: Controls): Hud {
       }
 
       mapTick = (mapTick + 1) % 2;
-      if (mapTick === 0) drawMap(mctx, mapBg, m, map.width, map.height, !!split, myName, settings.mapZoom, deathMarks);
+      if (mapTick === 0) {
+        const now = performance.now();
+        for (let i = mapPings.length - 1; i >= 0; i--) {
+          if (now - mapPings[i].at > 2600) mapPings.splice(i, 1);
+        }
+        drawMap(mctx, mapBg, m, map.width, map.height, !!split, myName, settings.mapZoom, deathMarks, mapPings);
+      }
 
       if (vigTimer > 0) {
         vigTimer -= 1 / 60;
@@ -2043,6 +2156,7 @@ export function createHud(controls: Controls): Hud {
         }
       }
       pauseChip.classList.toggle("hide", m.over);
+      qWrap.style.visibility = m.over ? "hidden" : "";
       if (callTimer > 0) {
         callTimer -= 1 / 60;
         if (callTimer <= 0) call.classList.remove("show");
@@ -2066,6 +2180,30 @@ export function createHud(controls: Controls): Hud {
       }
       if (line.tag) el("em", "", row).textContent = line.tag;
       window.setTimeout(() => row.remove(), 4600);
+    },
+    comms(line) {
+      if (!settings.comms || root.classList.contains("fc-menu")) return;
+      while (commsBox.childElementCount >= 3) commsBox.firstElementChild?.remove();
+      const row = el("div", `line${line.mine ? " mine" : ""}`, commsBox);
+      const who = el("b", "", row);
+      who.textContent = line.who;
+      if (!line.mine) who.style.color = TEAMS[line.team].light;
+      const sep = el("span", "sep", row);
+      sep.textContent = "\u00b7";
+      row.append(line.text);
+      window.setTimeout(() => row.remove(), 4900);
+    },
+    pingMap(x, z, color) {
+      if (!settings.comms) return;
+      mapPings.push({ x, z, color, at: performance.now() });
+      while (mapPings.length > 8) mapPings.shift();
+    },
+    setNameResolver(fn) {
+      resolvePlayerName = fn;
+      boardShown = "";
+    },
+    setQuickChat(fn) {
+      onQuickChat = fn;
     },
     call(text, color = "#ffffff") {
       if (!root.classList.contains("fc-menu")) {
@@ -2926,6 +3064,7 @@ function drawMap(
   name: string,
   zoom = 1,
   deathMarks: readonly DeathMark[] = [],
+  pings: readonly MapPing[] = [],
 ): void {
   ctx.clearRect(0, 0, w, h);
   ctx.save();
@@ -3105,6 +3244,25 @@ function drawMap(
     const c = f.state === "carried" ? m.players[f.carrier] : f;
     const [fx, fy] = at(c.x, c.z);
     mapPin(ctx, fx, fy, TEAMS[visTeam(f.owner)].color, s * (f.state === "home" ? 0.9 : 1.1));
+  }
+  // Expanding tactical ping rings from battlefield comms callouts.
+  if (pings.length) {
+    const now = performance.now();
+    for (const pg of pings) {
+      const age = (now - pg.at) / 2500;
+      if (age < 0 || age > 1) continue;
+      const [px, py] = at(pg.x, pg.z);
+      const pulse = (age * 2) % 1;
+      const rad = (4 + pulse * 14) * s;
+      ctx.save();
+      ctx.globalAlpha = (1 - pulse) * (1 - age * 0.45) * 0.9;
+      ctx.strokeStyle = pg.color;
+      ctx.lineWidth = 2.1 * s;
+      ctx.beginPath();
+      ctx.arc(px, py, rad, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
   }
   if (me && me.out <= 0) drawMe(ctx, at, me, w, h, s, name);
   ctx.restore();

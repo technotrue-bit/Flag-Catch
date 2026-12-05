@@ -452,6 +452,15 @@ export const sfx = {
   end() {
     [784, 659, 523, 784, 1046].forEach((f, i) => tone("triangle", f, f, 0.22, 0, 0.2, i * 0.12));
   },
+  ping(medic = false) {
+    if (medic) {
+      tone("sine", 1046, 1318, 0.07, 0, 0.065);
+      tone("sine", 1318, 1568, 0.09, 0, 0.055, 0.06);
+    } else {
+      tone("triangle", 880, 1175, 0.06, 0, 0.06);
+      tone("sine", 1175, 1397, 0.07, 0, 0.045, 0.05);
+    }
+  },
 };
 
 export interface ChimeNote {

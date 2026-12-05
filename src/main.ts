@@ -6,7 +6,7 @@
  * then 3, 2, 1, GO!, then the match (with a pause menu), then results.
  */
 import * as THREE from "three";
-import { ANIMALS, isMedicAnimal } from "./animals";
+import { ANIMALS, flies, isMedicAnimal } from "./animals";
 import { type Mood, buzz, distanceGain, moodTone, music, setWeatherAmbience, sfx, unlockAudio } from "./audio";
 import { Fx } from "./fx";
 import { type DailyResult, type DeathMark, type FeedLine, type MatchStats, type TitleDaily, createHud } from "./hud";
@@ -55,6 +55,7 @@ import {
   createMatch,
   isMode,
   predict,
+  sendHumanQuickChat,
   setAnimal,
   step,
   tune,
@@ -406,6 +407,38 @@ function newMatch(seed: number, avoidPlans: readonly string[] = lastPlans, carry
   });
 }
 
+function rebuildCrowdKinds(): void {
+  const mineId = myId();
+  // A batch for each kind and team among the others; you are always drawn in full.
+  const kinds = new Map<string, { rig: AnimalRig; count: number }>();
+  for (let i = 0; i < views.length; i++) {
+    if (i === mineId) continue;
+    const v = views[i];
+    if (!v) continue;
+    const k = kinds.get(v.key);
+    if (k) k.count++;
+    else kinds.set(v.key, { rig: v.rig, count: 1 });
+  }
+  crowd.rebuild(kinds);
+}
+
+/** Swap an individual player's 3D rig in place (e.g. when a bot changes animals between respawns). */
+function swapPlayerView(id: number): void {
+  const p = match.players[id];
+  const old = views[id];
+  if (!p || !old || old.animal === p.def.id) return;
+  const mineId = myId();
+  const existingTag = tags.get(id);
+  if (existingTag) old.rig.root.remove(existingTag);
+  scene.remove(old.rig.root);
+  scene.remove(old.ring);
+  if (old.aura) scene.remove(old.aura);
+  const next = makeView(p.def.id, visTeam(p.team), id === mineId);
+  if (existingTag) next.rig.root.add(existingTag);
+  views[id] = next;
+  rebuildCrowdKinds();
+}
+
 function rebuildViews(): void {
   for (const v of views) {
     scene.remove(v.rig.root);
@@ -420,16 +453,7 @@ function rebuildViews(): void {
   }
   tags.clear();
   for (const [id, name] of names) addTag(id, name);
-  // A batch for each kind and team among the others; you are always drawn in full.
-  const kinds = new Map<string, { rig: AnimalRig; count: number }>();
-  for (let i = 0; i < views.length; i++) {
-    if (i === mineId) continue;
-    const v = views[i];
-    const k = kinds.get(v.key);
-    if (k) k.count++;
-    else kinds.set(v.key, { rig: v.rig, count: 1 });
-  }
-  crowd.rebuild(kinds);
+  rebuildCrowdKinds();
   for (const f of flagViews) scene.remove(f.root);
   flagViews.length = 0;
   for (const flag of match.flags) {
@@ -470,6 +494,7 @@ function rebuildViews(): void {
   }
   healPickupViews.clear();
   for (const b of healBeams) b.group.visible = false;
+  hideOverheadTags();
   actionBuf.clear();
   specDedup.clear();
   warmShaders();
@@ -585,6 +610,219 @@ function addTag(id: number, name: string): void {
   tag.position.y = 3.3;
   v.rig.root.add(tag);
   tags.set(id, tag);
+}
+
+/**
+ * Subtle pooled overhead character nametags for bots & teammates:
+ * - Unboxed softly shadowed typography (no solid pills)
+ * - Depth-tested so terrain, walls, and buildings naturally occlude them
+ * - Smooth distance + camera-cone fade, hard-capped to the 10 clearest nearby characters
+ * - Zero impact on full-rig LOD or instanced crowd batching
+ */
+const OVERHEAD_MAX = 10;
+const overheadPool: THREE.Sprite[] = [];
+const overheadTexCache = new Map<string, { tex: THREE.CanvasTexture; aspect: number }>();
+const OVERHEAD_CACHE_MAX = 72;
+const camFwd = new THREE.Vector3();
+
+function ensureOverheadPool(): void {
+  if (overheadPool.length) return;
+  for (let i = 0; i < OVERHEAD_MAX; i++) {
+    const mat = new THREE.SpriteMaterial({
+      transparent: true,
+      opacity: 0,
+      depthTest: true,
+      depthWrite: false,
+      sizeAttenuation: true,
+    });
+    const sp = new THREE.Sprite(mat);
+    sp.center.set(0.5, 0);
+    sp.renderOrder = 11;
+    sp.visible = false;
+    scene.add(sp);
+    overheadPool.push(sp);
+  }
+}
+
+function hideOverheadTags(): void {
+  for (const sp of overheadPool) {
+    sp.visible = false;
+    sp.material.opacity = 0;
+  }
+}
+
+function getOverheadTex(label: string, team: 0 | 1, crowned: boolean): { tex: THREE.CanvasTexture; aspect: number } | null {
+  const key = `${label}:${team}:${crowned ? 1 : 0}`;
+  const hit = overheadTexCache.get(key);
+  if (hit) {
+    // Refresh LRU order.
+    overheadTexCache.delete(key);
+    overheadTexCache.set(key, hit);
+    return hit;
+  }
+  const c = document.createElement("canvas");
+  const ctx = c.getContext("2d");
+  if (!ctx) return null;
+  const font = "600 28px 'Plus Jakarta Sans', 'Nunito', ui-rounded, system-ui, sans-serif";
+  ctx.font = font;
+  const prefix = crowned ? "♛ " : "";
+  const fullText = prefix + label;
+  const textW = Math.ceil(ctx.measureText(fullText).width);
+  const w = Math.min(440, Math.max(72, textW + 28));
+  const h = 52;
+  c.width = w;
+  c.height = h;
+  ctx.font = font;
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "left";
+  const prefixW = crowned ? ctx.measureText(prefix).width : 0;
+  const drawnW = Math.min(textW, w - 24);
+  const startX = (w - drawnW) * 0.5;
+  const midY = h * 0.52;
+
+  // Soft dark halo so unboxed light text reads cleanly over bright sky, snow, or water.
+  ctx.save();
+  ctx.lineJoin = "round";
+  ctx.lineWidth = 3.2;
+  ctx.strokeStyle = "rgba(12, 16, 28, 0.58)";
+  ctx.shadowColor = "rgba(10, 14, 26, 0.9)";
+  ctx.shadowBlur = 7;
+  ctx.shadowOffsetY = 1;
+  ctx.strokeText(fullText, startX, midY, w - 24);
+  ctx.restore();
+
+  if (crowned) {
+    ctx.fillStyle = "#ffd166";
+    ctx.fillText(prefix, startX, midY);
+  }
+  ctx.fillStyle = team === 0 ? "#dcebff" : "#ffd9da";
+  ctx.fillText(label, startX + prefixW, midY, Math.max(32, w - 24 - prefixW));
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  const entry = { tex, aspect: w / h };
+  overheadTexCache.set(key, entry);
+  if (overheadTexCache.size > OVERHEAD_CACHE_MAX) {
+    const oldestKey = overheadTexCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      overheadTexCache.get(oldestKey)?.tex.dispose();
+      overheadTexCache.delete(oldestKey);
+    }
+  }
+  return entry;
+}
+
+interface OverheadCandidate {
+  id: number;
+  x: number;
+  y: number;
+  z: number;
+  dist: number;
+  opacity: number;
+  score: number;
+  team: 0 | 1;
+  crowned: boolean;
+  label: string;
+}
+const overheadCandidates: OverheadCandidate[] = [];
+
+function smooth01(t: number): number {
+  const c = Math.max(0, Math.min(1, t));
+  return c * c * (3 - 2 * c);
+}
+
+function updateOverheadTags(cx: number, cz: number): void {
+  ensureOverheadPool();
+  if (!settings.overheadNames || phase !== "play") {
+    hideOverheadTags();
+    return;
+  }
+  const mineId = myId();
+  const cy = camera.position.y;
+  camera.getWorldDirection(camFwd);
+  overheadCandidates.length = 0;
+
+  for (const p of match.players) {
+    if (p.id === mineId || tags.has(p.id)) continue;
+    const v = views[p.id];
+    if (!v || !v.shown) continue;
+    if (p.out > 0 && !p.downed) continue;
+    const at = drawn(p);
+    const dx = at.x - cx;
+    const dz = at.z - cz;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 4.2 || dist > 28) continue;
+
+    const headY =
+      (flies(p.def) ? 3.25 : 2.55) +
+      (p.carrying >= 0 ? 0.45 : 0) +
+      (p.medic ? 0.35 : 0) +
+      (p.id === match.crownHolder ? 0.48 : 0);
+    const wy = at.y + headY - dip(dx, dz);
+    const vx = at.x - cx;
+    const vy = wy - cy;
+    const vz = at.z - cz;
+    const vLen = Math.hypot(vx, vy, vz) || 1;
+    const dot = (vx * camFwd.x + vy * camFwd.y + vz * camFwd.z) / vLen;
+    if (dot < 0.42) continue;
+
+    const nearFade = smooth01((dist - 4.2) / 3.0);
+    const farFade = 1 - smooth01((dist - 19) / 9.0);
+    const edgeFade = 0.5 + 0.5 * smooth01((dot - 0.42) / 0.28);
+    const vt = visTeam(p.team);
+    const crowned = p.id === match.crownHolder;
+    const priorityBoost = p.carrying >= 0 || (p.downed && vt === 0);
+    const peak = priorityBoost ? 0.84 : vt === 0 ? 0.74 : 0.68;
+    const opacity = peak * nearFade * farFade * edgeFade;
+    if (opacity < 0.05) continue;
+
+    const score =
+      dist -
+      (p.carrying >= 0 ? 7 : 0) -
+      (crowned ? 5 : 0) -
+      (p.downed && vt === 0 ? 6 : 0) -
+      dot * 4.5;
+    overheadCandidates.push({
+      id: p.id,
+      x: at.x,
+      y: wy,
+      z: at.z,
+      dist,
+      opacity,
+      score,
+      team: vt,
+      crowned,
+      label: nameOf(p.id),
+    });
+  }
+
+  overheadCandidates.sort((a, b) => a.score - b.score);
+  const count = Math.min(OVERHEAD_MAX, overheadCandidates.length);
+  for (let i = 0; i < OVERHEAD_MAX; i++) {
+    const sp = overheadPool[i];
+    if (i >= count) {
+      sp.visible = false;
+      continue;
+    }
+    const c = overheadCandidates[i];
+    const texEntry = getOverheadTex(c.label, c.team, c.crowned);
+    if (!texEntry) {
+      sp.visible = false;
+      continue;
+    }
+    if (sp.material.map !== texEntry.tex) {
+      sp.material.map = texEntry.tex;
+      sp.material.needsUpdate = true;
+    }
+    sp.material.opacity = c.opacity;
+    // Perspective-calibrated world scale: gentle at close range, subtle at distance.
+    const worldH = 0.42 + Math.min(c.dist, 26) * 0.015;
+    sp.scale.set(worldH * texEntry.aspect, worldH, 1);
+    sp.position.set(c.x, c.y, c.z);
+    sp.visible = true;
+  }
 }
 
 function swapAnimal(id: string): void {
@@ -758,7 +996,35 @@ function countStats(): void {
 let myStreak = 0;
 /** Knockouts this batch, shown in the feed once any streak or shutdown that came with them has tagged them. */
 const feedLines = new Map<number, FeedLine>();
-const nameOf = (id: number) => (id === myId() ? "YOU" : shortName(match.players[id].def.name));
+const nameOf = (id: number) => {
+  if (id === myId()) return "YOU";
+  const onlineName = names.get(id);
+  if (onlineName) return onlineName;
+  const p = match.players[id];
+  return p?.mind?.handle || (p ? shortName(p.def.name) : "PLAYER");
+};
+hud.setNameResolver(nameOf);
+const QUICK_LABELS: Record<"push" | "medic" | "defend" | "nice", string> = {
+  push: "Push up with me!",
+  medic: "Need a medic here!",
+  defend: "Watch our flags!",
+  nice: "Nice play!",
+};
+hud.setQuickChat((kind) => {
+  if (phase !== "play" || match.over) return;
+  if (!net) {
+    sendHumanQuickChat(match, kind);
+    handleEvents(false);
+    match.events.length = 0;
+  } else {
+    const me = myPlayer();
+    if (settings.comms) {
+      hud.comms({ who: "YOU", team: 0, text: QUICK_LABELS[kind], mine: true });
+      hud.pingMap(me.x, me.z, kind === "medic" ? "#4bf2a7" : TEAMS[0].light);
+      sfx.ping(kind === "medic");
+    }
+  }
+});
 
 /** Text that pops up from a spot in the world, like hit / KNOCKOUT / streak / SHUTDOWN over the rival. */
 const popAt = new THREE.Vector3();
@@ -1237,6 +1503,26 @@ function handleEvents(silent = false): void {
           fovKick = Math.max(fovKick, 5);
         }
         break;
+      case "swap":
+        swapPlayerView(e.player);
+        if (near > 0.05 && match.players[e.player]) {
+          fx.burst(e.x, e.y + 0.9, e.z, [TEAMS[visTeam(match.players[e.player].team)].light, "#ffffff"], 12, 5, 7, 0.18);
+        }
+        break;
+      case "callout":
+        if (!silent && settings.comms) {
+          const vt = visTeam(e.team);
+          const isMedicCall = e.kindTag === "medic_need" || e.kindTag === "medic_omw" || e.kindTag === "medic_flag";
+          hud.comms({ who: nameOf(e.player), team: vt, text: e.text, mine: e.player === mineId });
+          if (e.ping) {
+            const pingColor = isMedicCall ? "#4bf2a7" : TEAMS[vt].light;
+            hud.pingMap(e.x, e.z, pingColor);
+          }
+          if (e.player === mineId || (e.ping && e.team === mt)) {
+            sfx.ping(isMedicCall);
+          }
+        }
+        break;
     }
   }
   if (!silent) {
@@ -1311,6 +1597,7 @@ function syncViews(t: number, dt: number): void {
   const mt = myTeam();
   crowd.begin();
   for (const p of match.players) {
+    if (views[p.id] && views[p.id].animal !== p.def.id) swapPlayerView(p.id);
     const v = views[p.id];
     const r = v.rig;
     const dist = Math.hypot(p.x - cx, p.z - cz);
@@ -1416,6 +1703,7 @@ function syncViews(t: number, dt: number): void {
   }
 
   crowd.end();
+  updateOverheadTags(cx, cz);
 
   const rings = [0, 0];
   for (const p of match.players) {
@@ -2931,6 +3219,7 @@ const applySettings = () => {
   if (net?.role === "guest") {
     net.buf.setProfile(settings.responsiveness, net.room.relayed);
   }
+  if (!settings.overheadNames) hideOverheadTags();
 };
 onSettings(applySettings);
 applySettings();

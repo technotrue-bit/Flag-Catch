@@ -6,7 +6,7 @@
  *    replaces periodic 400+ KB JSON.stringify hitches with <25 KB binary buffers.
  */
 import { ANIMALS, isMedicAnimal } from "./animals";
-import { type BotIntent, type BotMood, createBotMind } from "./botbrain";
+import { type BotIntent, type BotMood, assignUniqueHandles, createBotMind } from "./botbrain";
 import type { MatchStats } from "./hud";
 import { PLAN_IDS, type PlanId, type TeamBrain } from "./plans";
 import {
@@ -55,7 +55,7 @@ const WORLD_IDS: readonly string[] = WORLDS.map((w) => w.id);
 const DIFFS: readonly Difficulty[] = ["easy", "medium", "hard"];
 const WEATHER_KINDS: readonly WeatherKind[] = ["clear", "rain", "storm", "snow"];
 const MOODS: readonly BotMood[] = ["steady", "bold", "cautious", "vengeful", "sneaky"];
-const INTENTS: readonly BotIntent[] = ["auto", "push", "flank", "defend", "hunt", "scavenge", "ambush"];
+const INTENTS: readonly BotIntent[] = ["auto", "push", "flank", "defend", "hunt", "scavenge", "ambush", "roam"];
 const JOBS = ["raid", "guard", "hunt", "escort", "save", "support"] as const;
 const ROLES = ["attack", "defend", "medic"] as const;
 const CONQUEST_ROLES = ["defender", "pusher", "flanker", "medic"] as const;
@@ -620,8 +620,9 @@ export function encodeBinarySnap(
             mask |= 1;
           }
         }
-        // Bit 1: vertical (y, vy)
-        if (Math.abs(cur[1] - lastP[off + 1]) >= 4 || Math.abs(cur[5] - lastP[off + 5]) >= 16) mask |= 2;
+        // Bit 1: vertical (y, vy) — exact 4cm when airborne/jumping, 12cm on gentle ground slopes to cut redundant hillside delta bytes
+        const yThresh = cur[5] !== 0 || lastP[off + 5] !== 0 ? 4 : 12;
+        if (Math.abs(cur[1] - lastP[off + 1]) >= yThresh || Math.abs(cur[5] - lastP[off + 5]) >= 16) mask |= 2;
         // Bit 2: state bits
         if (cur[6] !== lastP[off + 6]) mask |= 4;
         // Bit 3: carrying / item / hp
@@ -632,6 +633,10 @@ export function encodeBinarySnap(
         if ((cur[9] >>> 8) !== (lastP[off + 9] >>> 8)) mask |= 32;
       }
       if (mask !== 0) {
+        // Outer horizon (65-105 m): purely kinematic motion updates at 10 Hz (alternating ticks) unless carrying or state changed.
+        const dist2 = dx * dx + dz * dz;
+        const outerKinOnly = !keyframe && viewer && p.carrying < 0 && dist2 > 65 * 65 && (mask & (4 | 8 | 16 | 32)) === 0;
+        if (outerKinOnly && ((i + seq) & 1) !== 0) continue;
         nearIds.push(i);
         nearMasks.push(mask);
         nearRel.push(rdx, rdz);
@@ -2789,7 +2794,8 @@ export function decodeCheckpoint(buf: Uint8Array): DecodedCheckpoint | null {
         p.healTick = s.healTick;
         p.diveWasHeld = s.diveWasHeld;
         // Reconstruct stable personality traits deterministically from match seed, then overlay live state.
-        const mind = createBotMind(seed, p.id, def.style);
+        const teamSlot = p.team === 0 ? p.id : Math.max(0, p.id - Math.floor(m.players.length / 2));
+        const mind = createBotMind(seed, p.id, def.style, teamSlot, p.team);
         mind.mood = s.mindMood;
         mind.intent = s.mindIntent;
         mind.intentTarget = s.mindTarget;
@@ -2802,6 +2808,7 @@ export function decodeCheckpoint(buf: Uint8Array): DecodedCheckpoint | null {
         mind.seed = s.mindSeed;
         p.mind = mind;
       }
+      assignUniqueHandles(seed, m.players);
 
       for (let i = 0; i < flags.length; i++) Object.assign(m.flags[i], flags[i]);
       for (let i = 0; i < stationCds.length; i++) m.stations[i].cd = stationCds[i];

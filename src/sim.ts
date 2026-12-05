@@ -32,19 +32,26 @@ import { type WorldDef, worldById } from "./worlds";
 import { type TerrainField, getTerrainField } from "./field";
 import { SpatialGrid } from "./spatial";
 import { PLANS, type TeamBrain, newBrain, pickPlan, switchPlan } from "./plans";
-import { allowedPick, pickLineup } from "./lineup";
+import { allowedAnimals, allowedPick, pickLineup } from "./lineup";
 import { type WeatherState, getWeatherForMatch } from "./weather";
 import {
   type BotMind,
+  type BotSkillTier,
+  type CalloutKind,
+  applyTierToSkill,
+  assignUniqueHandles,
   botConquestRole,
   botStandoffRange,
   botStrafeOffset,
   choosePersonalIntent,
+  chooseRespawnSwap,
   cloneBotMind,
   createBotMind,
+  maybeStartQuirk,
   mindRand,
   onBotDowned,
   onBotKo,
+  pickBotCallout,
   scoreBiasForOption,
   stepBotMind,
 } from "./botbrain";
@@ -805,8 +812,28 @@ export type SimEvent =
   | { kind: "healPickup"; x: number; y: number; z: number; player: number }
   | { kind: "crownSlay"; x: number; y: number; z: number; player: number; victim: number }
   | { kind: "burn"; x: number; y: number; z: number; player: number }
+  | { kind: "swap"; x: number; y: number; z: number; player: number; from: string; to: string }
+  | { kind: "callout"; player: number; team: Team; kindTag: CalloutKind; text: string; x: number; z: number; ping?: boolean }
   | { kind: "overtime" }
   | { kind: "end"; winner: Team | -1 };
+
+export type QuickChatKind = "push" | "medic" | "defend" | "nice";
+
+export interface SkirmishPocket {
+  id: number;
+  x: number;
+  z: number;
+  r: number;
+}
+
+export interface HumanPing {
+  kind: QuickChatKind;
+  x: number;
+  z: number;
+  t: number;
+  team: Team;
+  by: number;
+}
 
 export interface Base {
   id: number;
@@ -937,6 +964,14 @@ export interface Match {
   nextFireId: number;
   /** Seconds until each team's CPUs share out jobs again. */
   planCd: [number, number];
+  /** Pre-baked tiered bot skill profiles per team (zero per-step allocations). */
+  tierSkills: [Record<BotSkillTier, Skill>, Record<BotSkillTier, Skill>];
+  /** Dynamically generated map skirmish pockets so squads roam & clash sporadically across sectors. */
+  pockets: SkirmishPocket[];
+  /** Global cooldown between bot quick-chat callouts so comms feel lively, never spammy. */
+  calloutCd: number;
+  /** Active quick-chat tactical ping sent by the human player that nearby AI teammates react to. */
+  humanPing: HumanPing | null;
   /** Tied at the buzzer: play on until the next capture, or until overtime runs out. */
   overtime: boolean;
   /** Each team's game plan and way of moving this match. */
@@ -1118,7 +1153,7 @@ export function createMatch(opts: MatchOptions): Match {
       z = clamp(z, 4 - WORLD_HALF_Z, WORLD_HALF_Z - 4);
       const heading = mode === "conquest" ? Math.atan2(-x, -z) : Math.atan2(-b.x, -b.z);
       const p = makePlayer(players.length, team, def, !human, x, z, heading);
-      p.mind = createBotMind(opts.seed, p.id, def.style);
+      p.mind = createBotMind(opts.seed, p.id, def.style, i, team);
       // v1.0 rule: Axolotl is the ONLY medic in the game.
       p.medic = isMedicAnimal(def.id) && !(mode === "horde" && team === 1);
       p.role = p.medic ? "medic" : def.style === "guardian" ? "defend" : "attack";
@@ -1192,7 +1227,22 @@ export function createMatch(opts: MatchOptions): Match {
       ? opts.initialCrownHolder
       : -1;
 
+  assignUniqueHandles(opts.seed, players);
   const spatial = new SpatialGrid(field.halfX, field.halfZ, Math.max(64, players.length));
+  const teamSkill: [Skill, Skill] = opts.evenBots
+    ? [rivalSkill(opts.difficulty ?? "medium", opts.perTeam), rivalSkill(opts.difficulty ?? "medium", opts.perTeam)]
+    : [TEAMMATE, rivalSkill(opts.difficulty ?? "medium", opts.perTeam)];
+  const makeTierMap = (base: Skill): Record<BotSkillTier, Skill> => ({
+    ace: applyTierToSkill(base, "ace"),
+    veteran: applyTierToSkill(base, "veteran"),
+    casual: applyTierToSkill(base, "casual"),
+    rookie: applyTierToSkill(base, "rookie"),
+  });
+  const tierSkills: [Record<BotSkillTier, Skill>, Record<BotSkillTier, Skill>] = [
+    makeTierMap(teamSkill[0]),
+    makeTierMap(teamSkill[1]),
+  ];
+  const pockets = buildSkirmishPockets(field, stations, buildings, mode);
 
   return {
     rng,
@@ -1212,9 +1262,11 @@ export function createMatch(opts: MatchOptions): Match {
     baseRadius: map.baseRadius,
     hoardRate: (HOARD_RATE * 5) / Math.max(1, flagsPerTeam),
     aggro: Math.min(1, Math.sqrt(8 / Math.max(1, opts.perTeam))),
-    skill: opts.evenBots
-      ? [rivalSkill(opts.difficulty ?? "medium", opts.perTeam), rivalSkill(opts.difficulty ?? "medium", opts.perTeam)]
-      : [TEAMMATE, rivalSkill(opts.difficulty ?? "medium", opts.perTeam)],
+    skill: teamSkill,
+    tierSkills,
+    pockets,
+    calloutCd: 3.5,
+    humanPing: null,
     difficulty: opts.difficulty ?? "medium",
     stations,
     time: 0,
@@ -1253,6 +1305,140 @@ export function createMatch(opts: MatchOptions): Match {
     overtime: false,
     brains,
   };
+}
+
+/** Build spread-out battlefield skirmish pockets across flanks, ridges, bridges, stations, and buildings. */
+function buildSkirmishPockets(
+  field: TerrainField,
+  stations: readonly Station[],
+  buildings: readonly Building[],
+  mode: Mode,
+): SkirmishPocket[] {
+  const out: SkirmishPocket[] = [];
+  const hx = field.halfX;
+  const hz = field.halfZ;
+  const addPocket = (x: number, z: number, r: number) => {
+    const cx = clamp(x, 12 - hx, hx - 12);
+    const cz = clamp(z, 12 - hz, hz - 12);
+    // Keep roaming skirmish pockets out in the battlefield & outer flanks, not back inside home spawn zones
+    if (Math.abs(cz) > hz * 0.56) return;
+    if (field.lava && field.isWater(cx, cz)) return;
+    if (out.some((p) => Math.hypot(p.x - cx, p.z - cz) < Math.min(hx, hz) * 0.24)) return;
+    out.push({ id: out.length, x: cx, z: cz, r });
+  };
+  // Outer wings, mid-flanks, and back-sector corners so fights erupt across the whole island
+  const rx = hx * 0.66;
+  const rz = hz * 0.44;
+  const ring: Array<[number, number]> = [
+    [-rx, 0],
+    [rx, 0],
+    [-rx * 0.92, -rz],
+    [rx * 0.92, -rz],
+    [-rx * 0.92, rz],
+    [rx * 0.92, rz],
+    [-hx * 0.34, -hz * 0.22],
+    [hx * 0.34, hz * 0.22],
+    [hx * 0.34, -hz * 0.22],
+    [-hx * 0.34, hz * 0.22],
+  ];
+  for (const [x, z] of ring) addPocket(x, z, mode === "conquest" ? 18 : 11);
+  // Add distinct station & hamlet outskirts as additional roaming pockets
+  for (let i = 0; i < stations.length && out.length < 14; i += 2) {
+    addPocket(stations[i].x, stations[i].z, 10);
+  }
+  for (let i = 0; i < buildings.length && out.length < 16; i += 3) {
+    addPocket(buildings[i].x, buildings[i].z, 14);
+  }
+  if (!out.length) out.push({ id: 0, x: 0, z: 0, r: 12 });
+  return out;
+}
+
+/** Rate-limited contextual bot callout emitter (uses private bot PRNG so match RNG stays untouched). */
+function tryBotCallout(
+  m: Match,
+  p: Player,
+  kind: CalloutKind,
+  detail?: string,
+  ping = false,
+  priority = 1,
+): boolean {
+  if (!p.cpu || m.calloutCd > 0 || p.mind.calloutCd > 0) return false;
+  if (m.mode === "horde" && p.team === 1) return false;
+  const me = m.players[m.localPlayerId];
+  const sameTeam = !me || p.team === me.team;
+  // Prioritize teammates and nearby fighters so comms feel relevant to the player's match
+  const dist = me ? Math.hypot(p.x - me.x, p.z - me.z) : 0;
+  const relevance = (sameTeam ? 1 : 0.32) * (dist < 60 ? 1.2 : 0.65) * priority;
+  const chance = clamp(0.18 * p.mind.chattiness * relevance, 0.04, 0.92);
+  if (mindRand(p.mind) > chance) return false;
+  const text = pickBotCallout(p.mind, kind, detail);
+  m.events.push({ kind: "callout", player: p.id, team: p.team, kindTag: kind, text, x: p.x, z: p.z, ping: ping && sameTeam });
+  p.mind.calloutCd = 18 + mindRand(p.mind) * 16;
+  m.calloutCd = 5.2 + mindRand(p.mind) * 4.2;
+  return true;
+}
+
+/**
+ * Send a quick-chat ping from the local human player (`Push!`, `Need Medic!`, `Defend!`, `Nice!`).
+ * Emits the player's callout and triggers nearby AI teammates to react and confirm.
+ */
+export function sendHumanQuickChat(m: Match, kind: QuickChatKind): void {
+  const me = m.players[m.localPlayerId];
+  if (!me || m.over) return;
+  const labels: Record<QuickChatKind, string> = {
+    push: "Push up!",
+    medic: "Need a medic!",
+    defend: "Defend here!",
+    nice: "Nice play!",
+  };
+  const tagMap: Record<QuickChatKind, CalloutKind> = {
+    push: "push",
+    medic: "medic_need",
+    defend: "defend",
+    nice: "nice",
+  };
+  m.events.push({
+    kind: "callout",
+    player: me.id,
+    team: me.team,
+    kindTag: tagMap[kind],
+    text: labels[kind],
+    x: me.x,
+    z: me.z,
+    ping: kind !== "nice",
+  });
+  if (kind !== "nice") {
+    m.humanPing = { kind, x: me.x, z: me.z, t: 9.0, team: me.team, by: me.id };
+  }
+  // Pick 1 nearby living teammate to acknowledge and respond cleanly
+  let responder: Player | undefined;
+  let bestD = kind === "medic" ? 90 : 62;
+  for (const ally of m.players) {
+    if (!ally.cpu || ally.team !== me.team || ally.id === me.id || ally.out > 0) continue;
+    if (kind === "medic" && !ally.medic) continue;
+    const d = Math.hypot(ally.x - me.x, ally.z - me.z);
+    if (d < bestD) {
+      bestD = d;
+      responder = ally;
+    }
+  }
+  if (responder) {
+    const replyKind: CalloutKind = kind === "medic" ? "medic_omw" : kind === "nice" ? "nice" : "ack";
+    const text = pickBotCallout(responder.mind, replyKind);
+    m.events.push({
+      kind: "callout",
+      player: responder.id,
+      team: responder.team,
+      kindTag: replyKind,
+      text,
+      x: responder.x,
+      z: responder.z,
+      ping: kind === "medic",
+    });
+    responder.mind.calloutCd = 12;
+    m.calloutCd = Math.max(m.calloutCd, 4.5);
+    responder.thinkCd = 0;
+  }
 }
 
 function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: number, z: number, heading: number): Player {
@@ -1430,6 +1616,9 @@ export interface MatchState {
     dominance?: DominanceState;
     horde?: HordeState | null;
     crownHolder?: number;
+    pockets?: SkirmishPocket[];
+    calloutCd?: number;
+    humanPing?: HumanPing | null;
   };
 }
 
@@ -1473,6 +1662,9 @@ export function liveMatchState(m: Match): MatchState {
     dominance,
     horde,
     crownHolder,
+    pockets,
+    calloutCd,
+    humanPing,
   } = m;
   const state: MatchState = {
     v: 1,
@@ -1513,6 +1705,9 @@ export function liveMatchState(m: Match): MatchState {
       dominance,
       horde,
       crownHolder,
+      pockets,
+      calloutCd,
+      humanPing,
     },
   };
   return state;
@@ -1564,6 +1759,9 @@ export function restoreMatch(m: Match, raw: unknown): boolean {
     dominance,
     horde,
     crownHolder,
+    pockets,
+    calloutCd,
+    humanPing,
     ...rest
   } = ms;
   Object.assign(m, rest);
@@ -1585,6 +1783,9 @@ export function restoreMatch(m: Match, raw: unknown): boolean {
   if (dominance) m.dominance = dominance;
   if (horde !== undefined) m.horde = horde;
   if (typeof crownHolder === "number") m.crownHolder = crownHolder;
+  if (Array.isArray(pockets)) m.pockets = pockets;
+  if (typeof calloutCd === "number") m.calloutCd = calloutCd;
+  if (humanPing !== undefined) m.humanPing = humanPing;
   if (m.rng.state) m.rng.state.a = s.rng | 0;
   m.turn = [];
   m.turnBack = [...m.players].reverse();
@@ -1611,6 +1812,11 @@ export function step(m: Match, human: Input, others?: (p: Player) => Input): voi
   if (m.over) return;
   m.time += STEP;
   m.timeLeft -= STEP;
+  if (m.calloutCd > 0) m.calloutCd = Math.max(0, m.calloutCd - STEP);
+  if (m.humanPing) {
+    m.humanPing.t -= STEP;
+    if (m.humanPing.t <= 0) m.humanPing = null;
+  }
 
   if (m.turn.length !== m.players.length) m.turnBack = [...m.players].reverse();
   m.turn = Math.round(m.time / STEP) % 2 === 1 ? m.turnBack : m.players;
@@ -1788,7 +1994,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   }
   const facing = mag > 0.05 ? Math.cos(wrapAngle(Math.atan2(input.dirX, input.dirZ) - p.heading)) : 0;
   const push = mag * Math.max(0.35, facing);
-  const boost = p.cpu ? Math.max(1, (p.skill ?? m.skill[p.team]).pace) : 1;
+  const boost = p.cpu ? Math.max(1, (p.skill ?? m.tierSkills[p.team][p.mind.tier]).pace) : 1;
   const target = speedFor(m, p) * boost * (flies(p.def) ? tune.flyMinSpeed + (1 - tune.flyMinSpeed) * push : push);
 
   // v0.5 Full stop: crisp quick stop on land, preserving Frost Floe ice slide, flyers' air cruise, and smooth water glide.
@@ -2195,6 +2401,7 @@ function doHealFlag(m: Match, p: Player): void {
   m.healFlags.push(hf);
   p.score += 3;
   m.events.push({ kind: "healFlagPlant", x: hf.x, y: hf.y, z: hf.z, player: p.id, team: p.team, id: hf.id });
+  if (p.cpu) tryBotCallout(m, p, "medic_flag", undefined, true, 1.8);
 }
 
 /** Glide Fish Special: summon 3 orbiting 1-HP mini fish (30s duration, 90s cd, 0.5-dmg homing mini rocket every 5s). */
@@ -3086,9 +3293,15 @@ function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number, power 
   p.killedBy = owner ? owner.id : -1;
   if (p.cpu) onBotDowned(p.mind, owner ? owner.id : -1);
   if (owner && owner.cpu && owner.id !== p.id) onBotKo(owner.mind, p.id);
+  const wasCrown = p.id === m.crownHolder;
   m.events.push({ kind: "pop", x: p.x, y: p.y + 0.8, z: p.z, player: p.id, by });
   m.events.push({ kind: "ko", x: p.x, y: p.y + 0.8, z: p.z, player: p.id, by });
   countStreak(m, p, owner);
+  if (wasCrown && owner && owner.cpu && owner.id !== p.id) {
+    tryBotCallout(m, owner, "crown", undefined, false, 2.2);
+  } else if (owner && owner.cpu && owner.streak >= 3) {
+    tryBotCallout(m, owner, "nice", undefined, false, 1.4);
+  }
   dropFlag(m, p);
   p.speed = 0;
   p.kx = p.kz = p.vy = 0;
@@ -3101,6 +3314,7 @@ function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number, power 
     p.reviver = -1;
     p.out = tune.conquestDownedTime;
     p.stun = tune.conquestDownedTime;
+    if (p.cpu) tryBotCallout(m, p, "medic_need", undefined, true, 1.6);
   } else if (m.mode === "horde" && p.team === 1) {
     // Wave enemy defeated: park until next wave spawn.
     p.out = 99999;
@@ -3264,6 +3478,43 @@ function respawn(m: Match, p: Player): void {
   p.shieldT = tune.spawnShield;
   p.grabCd = 0.5;
   p.runFor = "";
+  // Between-respawn animal & role swap for offline/fill bots (enforcing world-allowed picks & v1.0 Axolotl-only medic rule)
+  if (p.cpu && !(m.mode === "horde" && p.team === 1)) {
+    let teamMedics = 0;
+    let teamSize = 0;
+    for (const mate of m.players) {
+      if (mate.team !== p.team) continue;
+      teamSize++;
+      if (mate.medic) teamMedics++;
+    }
+    const nextAnimal = chooseRespawnSwap(p.mind, {
+      currentAnimal: p.def.id,
+      allowedAnimals: allowedAnimals(m.world.id),
+      teamMedics,
+      teamSize,
+      isMedic: p.medic,
+      allowMedic: !(m.mode === "horde" && p.team === 1),
+      waterHeavy: m.world.id === "lagoon" || m.world.id === "reef",
+    });
+    if (nextAnimal && nextAnimal !== p.def.id && ANIMALS[nextAnimal]) {
+      const fromId = p.def.id;
+      setAnimal(p, nextAnimal);
+      // Clean up class-specific transient state on swap
+      p.diving = false;
+      p.glideDiveT = 0;
+      p.overheat = 0;
+      p.heat = 0;
+      for (let i = m.miniFish.length - 1; i >= 0; i--) {
+        if (m.miniFish[i].owner === p.id) m.miniFish.splice(i, 1);
+      }
+      p.role = p.medic ? "medic" : p.def.style === "guardian" ? "defend" : "attack";
+      if (m.mode === "conquest") {
+        p.conquestRole = p.medic ? "medic" : p.conquestRole === "medic" ? "pusher" : p.conquestRole;
+      }
+      m.events.push({ kind: "swap", x, y: p.y, z, player: p.id, from: fromId, to: nextAnimal });
+      tryBotCallout(m, p, "swap", p.def.name.split(" ").pop(), false, 1.35);
+    }
+  }
   m.events.push({ kind: "respawn", x, y: p.y, z, player: p.id });
 }
 
@@ -3866,6 +4117,7 @@ function stepFlags(m: Match): void {
       flag.carrier = p.id;
       p.carrying = flag.id;
       m.events.push({ kind: "grab", x: flag.x, y: flag.y, z: flag.z, player: p.id });
+      if (p.cpu) tryBotCallout(m, p, "escort", undefined, true, 1.4);
       break;
     }
   }
@@ -3902,27 +4154,57 @@ export function nearestBase(m: Match, team: Team, x: number, z: number): Base {
  * its team's Skill, so Easy CPUs react late, choose loosely and miss more.
  */
 function cpuInput(m: Match, p: Player): Input {
-  const sk = p.skill ?? m.skill[p.team];
+  const sk = p.skill ?? m.tierSkills[p.team][p.mind.tier];
   p.thinkCd -= STEP;
   if (p.thinkCd <= 0) {
     p.thinkCd = sk.react * (0.8 + m.rng() * 0.4);
     const [gx, gz] = cpuGoal(m, p, sk);
     elbowRoom(m, p);
     p.pressed = sk.dodge > 0.2 && threatened(m, p);
+    // Safe human-like micro-quirks when not carrying, patrolling, retreating, or under immediate fire
+    const safeForQuirk =
+      p.carrying < 0 &&
+      !p.pressed &&
+      p.goalTag !== "guard" &&
+      p.goalTag !== "retreat" &&
+      p.goalTag !== "revive" &&
+      p.goalTag !== "humanPing" &&
+      p.goalTag !== "stage" &&
+      p.foe < 0 &&
+      !(wetBias(m, p) > 0 && !wet(m, p.x, p.z)) &&
+      !(m.mode === "horde" && p.team === 1);
+    if (safeForQuirk) {
+      maybeStartQuirk(p.mind, p.x, p.z, WORLD_HALF_X, WORLD_HALF_Z, true);
+    } else if (p.mind.quirk === "scan" || p.mind.quirk === "sightsee" || (p.mind.quirk === "celebrate" && p.pressed)) {
+      p.mind.quirk = "none";
+      p.mind.quirkT = 0;
+    }
     const bridges = p.def.cls === "land" || (m.world.liquid === "lava" && p.def.cls !== "air");
     // Never aim past the edge of the world.
     const [cx, cz] = [clamp(gx, 3 - WORLD_HALF_X, WORLD_HALF_X - 3), clamp(gz, 3 - WORLD_HALF_Z, WORLD_HALF_Z - 3)];
     [p.goalX, p.goalZ] = bridges ? viaBridge(p, cx, cz) : [cx, cz];
   }
-  let dx = p.goalX - p.x;
-  let dz = p.goalZ - p.z;
+  let targetX = p.goalX;
+  let targetZ = p.goalZ;
+  if (
+    p.mind.quirk === "sightsee" &&
+    p.carrying < 0 &&
+    p.foe < 0 &&
+    !(wetBias(m, p) > 0 && !wet(m, p.mind.sightX, p.mind.sightZ))
+  ) {
+    targetX = p.mind.sightX;
+    targetZ = p.mind.sightZ;
+  }
+  let dx = targetX - p.x;
+  let dz = targetZ - p.z;
   const d = Math.hypot(dx, dz) || 1;
   dx /= d;
   dz /= d;
-  // Elbow room: lean away from teammates crowding in, so a team fans out rather than piling up (carriers keep their line).
+  // Multi-band anti-crowding: lean away and fan into skirmish arcs so allies never pile into a blob (carriers keep their line).
   if (p.carrying < 0 && (p.sepX || p.sepZ)) {
-    dx += p.sepX * 0.9;
-    dz += p.sepZ * 0.9;
+    const sepW = m.mode === "conquest" && m.time < 8 ? 0.25 : 0.85;
+    dx += p.sepX * sepW;
+    dz += p.sepZ * sepW;
     const l = Math.hypot(dx, dz) || 1;
     dx /= l;
     dz /= l;
@@ -3956,6 +4238,23 @@ function cpuInput(m: Match, p: Player): Input {
   }
   let throttle = Math.min(1, d / 4) * sk.pace;
   let jump = false;
+  // Apply active human micro-quirks (brief tactical horizon scan, scenic pace, or celebratory victory hops)
+  if (p.mind.quirk === "scan" && p.mind.quirkT > 0 && p.carrying < 0) {
+    const pan = Math.sin(m.time * 4.2 + p.mind.wanderAngle) * p.mind.quirkAngle;
+    const cs = Math.cos(pan);
+    const sn = Math.sin(pan);
+    [dx, dz] = [dx * cs - dz * sn, dx * sn + dz * cs];
+    throttle *= 0.42;
+  } else if (p.mind.quirk === "sightsee" && p.mind.quirkT > 0 && p.carrying < 0) {
+    throttle *= 0.86;
+  } else if (p.mind.quirk === "celebrate" && p.mind.quirkT > 0 && p.carrying < 0 && !flies(p.def)) {
+    if (p.onSurface && (Math.floor(m.time * 5.2) + p.id) % 2 === 0) jump = true;
+    const wig = Math.sin(m.time * 10 + p.id) * 0.45;
+    const cs = Math.cos(wig);
+    const sn = Math.sin(wig);
+    [dx, dz] = [dx * cs - dz * sn, dx * sn + dz * cs];
+    throttle *= 0.55;
+  }
   const fwdX = Math.sin(p.heading);
   const fwdZ = Math.cos(p.heading);
   // Sea-creature shore-exit awareness: swimmers leave water cleanly whenever their objective is on dry land,
@@ -3967,7 +4266,12 @@ function cpuInput(m: Match, p: Player): Input {
     p.goalTag === "save" ||
     p.goalTag === "prize" ||
     p.goalTag === "cap" ||
+    p.goalTag.startsWith("cap_") ||
     p.goalTag === "defend" ||
+    p.goalTag.startsWith("defend_") ||
+    p.goalTag.startsWith("flank_") ||
+    p.goalTag === "revive" ||
+    p.goalTag === "humanPing" ||
     p.goalTag === "attack" ||
     p.goalTag === "station" ||
     p.goalTag === "unplant";
@@ -3977,11 +4281,17 @@ function cpuInput(m: Match, p: Player): Input {
     p.goalTag !== "shore" &&
     (landJob || (goalDry && m.mode !== "deathmatch"));
   const holdWaterEdge = wetBias(m, p) > 0 && !wantsLand;
+  const keepLandDry =
+    m.mode === "deathmatch" &&
+    p.def.cls === "land" &&
+    m.world.liquid === "water" &&
+    !m.field.isWater(p.x, p.z);
 
   // Squaring up to a rival in range: ease off to turn and throw rather than ram in, back off when they're on top of
-  // you, and don't step off your own ground unless heading onto land for an objective.
+  // you, and curve along your own ground instead of freezing at the shoreline.
   const squares = p.foe >= 0 && p.carrying < 0 && !flies(p.def) && (!holdWaterEdge || wet(m, p.x, p.z));
   const foe = squares ? m.players[p.foe] : undefined;
+  let aimingAcrossEdge = false;
   if (foe && foe.team !== p.team && foe.out <= 0) {
     const fx = foe.x - p.x;
     const fz = foe.z - p.z;
@@ -3992,15 +4302,19 @@ function cpuInput(m: Match, p: Player): Input {
     if (fd < backDist) {
       [dx, dz] = [-fx / fd, -fz / fd];
       throttle = 0.7 * sk.pace;
-      const ahead = wet(m, p.x + dx * 3, p.z + dz * 3);
-      if (holdWaterEdge && wet(m, p.x, p.z) && !ahead) throttle = 0;
+      if (holdWaterEdge && wet(m, p.x, p.z) && !wet(m, p.x + dx * 3, p.z + dz * 3)) {
+        [dx, dz] = steerAlongGround(m, p, dx, dz, true);
+      } else if (keepLandDry && m.field.isWater(p.x + dx * 3, p.z + dz * 3)) {
+        [dx, dz] = steerAlongGround(m, p, dx, dz, false);
+      }
     } else if (fd < holdDist) {
       const [ax, az] = lead(foe);
       const al = Math.hypot(ax - p.x, az - p.z) || 1;
       let aimX = (ax - p.x) / al;
       let aimZ = (az - p.z) / al;
+      const readyToThrow = holdWaterEdge && m.mode === "deathmatch" ? fd < 15.5 : p.throwCd <= 0.42 && fd < 15.5;
       // Individualized duel circle-strafing when holding mid-range so bots don't stand stiffly
-      if (fd > backDist + 0.8 && sk.dodge > 0.15) {
+      if (!readyToThrow && fd > backDist + 0.8 && sk.dodge > 0.15) {
         const st = botStrafeOffset(p.mind, m.time);
         const cs = Math.cos(st);
         const sn = Math.sin(st);
@@ -4015,7 +4329,7 @@ function cpuInput(m: Match, p: Player): Input {
       }
       [dx, dz] = [aimX, aimZ];
       // Close in to personal throwing range, then hold/strafe and aim; a teammate right alongside, and it shuffles over first.
-      throttle = Math.min(throttle, (fd < prefRange * 0.82 ? 0.18 + Math.abs(p.mind.strafeBias) * 0.2 : 0.42) * sk.pace);
+      throttle = Math.min(throttle, (fd < prefRange * 0.82 ? 0.24 + Math.abs(p.mind.strafeBias) * 0.2 : 0.45) * sk.pace);
       const crowd = Math.hypot(p.sepX, p.sepZ);
       if (crowd > 0.25) {
         dx += p.sepX * 1.5;
@@ -4025,26 +4339,59 @@ function cpuInput(m: Match, p: Player): Input {
         dz /= l;
         throttle = Math.max(throttle, 0.45 * sk.pace);
       }
-      const ahead = wet(m, p.x + dx * 3, p.z + dz * 3);
-      const fwdWet = m.world.liquid === "water" && (m.field.isWater(p.x + fwdX * 2.5, p.z + fwdZ * 2.5) || m.field.isWater(p.x + dx * 2.5, p.z + dz * 2.5));
-      if (holdWaterEdge ? wet(m, p.x, p.z) && !ahead : p.def.cls === "land" && !m.field.isWater(p.x, p.z) && (ahead || fwdWet)) throttle = 0;
+      const stepCrossesEdge = holdWaterEdge
+        ? wet(m, p.x, p.z) && !wet(m, p.x + dx * 2.5, p.z + dz * 2.5)
+        : p.def.cls === "land" && !m.field.isWater(p.x, p.z) && (wet(m, p.x + dx * 2.5, p.z + dz * 2.5) || m.field.isWater(p.x + dx * 2.5, p.z + dz * 2.5));
+      if (stepCrossesEdge) {
+        if (readyToThrow) {
+          // Turn cleanly toward the rival to fire without crossing the shoreline; once lined up, hold steady to shoot.
+          const aimOff = Math.abs(wrapAngle(Math.atan2(dx, dz) - p.heading));
+          throttle = aimOff > 0.14 ? 0.08 : 0;
+          aimingAcrossEdge = true;
+        } else {
+          // Between throws, weave along the shoreline instead of sitting frozen.
+          const [sx, sz, ok] = steerAlongGround(m, p, dx, dz, holdWaterEdge);
+          if (ok) {
+            dx = sx;
+            dz = sz;
+            throttle = Math.max(throttle, 0.4 * sk.pace);
+          } else {
+            throttle = 0.08;
+          }
+        }
+      }
     }
   }
-  // Keep edge-holding swimmers in water when fighting shore rivals, and land animals dry in Deathmatch (bridges stay dry).
-  if (
-    holdWaterEdge &&
-    m.field.isWater(p.x, p.z) &&
-    (!wet(m, p.x + dx * 2.5, p.z + dz * 2.5) || !m.field.isWater(p.x + fwdX * 2.5, p.z + fwdZ * 2.5))
-  ) {
-    throttle = 0;
-  } else if (
-    m.mode === "deathmatch" &&
-    p.def.cls === "land" &&
-    m.world.liquid === "water" &&
-    !m.field.isWater(p.x, p.z) &&
-    (wet(m, p.x + dx * 3, p.z + dz * 3) || m.field.isWater(p.x + dx * 2.5, p.z + dz * 2.5) || m.field.isWater(p.x + fwdX * 2.5, p.z + fwdZ * 2.5))
-  ) {
-    throttle = 0;
+  // Keep edge-holding swimmers in water and Deathmatch land animals dry by curving smoothly along the shore
+  // rather than zeroing throttle (zero throttle sets mag=0 and deadlocks steering when heading faces the edge).
+  if (!aimingAcrossEdge && holdWaterEdge && m.field.isWater(p.x, p.z)) {
+    const dirDry = !wet(m, p.x + dx * 2.5, p.z + dz * 2.5);
+    if (dirDry) {
+      const [sx, sz, ok] = steerAlongGround(m, p, dx, dz, true);
+      if (ok) {
+        dx = sx;
+        dz = sz;
+        throttle = Math.max(throttle, 0.35 * sk.pace);
+      }
+    }
+    if (!m.field.isWater(p.x + fwdX * 2.4, p.z + fwdZ * 2.4)) {
+      // Pivot back toward open water without beaching (mag 0.12 rotates heading smoothly at <0.5 m/s crawl).
+      throttle = Math.min(Math.max(throttle, 0.12), 0.14);
+    }
+  } else if (!aimingAcrossEdge && keepLandDry) {
+    const dirWet = wet(m, p.x + dx * 2.8, p.z + dz * 2.8) || m.field.isWater(p.x + dx * 2.5, p.z + dz * 2.5);
+    if (dirWet) {
+      const [sx, sz, ok] = steerAlongGround(m, p, dx, dz, false);
+      if (ok) {
+        dx = sx;
+        dz = sz;
+        throttle = Math.max(throttle, 0.38 * sk.pace);
+      }
+    }
+    if (m.field.isWater(p.x + fwdX * 2.4, p.z + fwdZ * 2.4)) {
+      // Pivot away from water without stepping in (mag 0.12 rotates heading smoothly at <0.5 m/s crawl).
+      throttle = Math.min(Math.max(throttle, 0.12), 0.14);
+    }
   }
 
   // Dodge: notice a shot coming (or not), then hop it or sidestep.
@@ -4084,14 +4431,32 @@ function cpuInput(m: Match, p: Player): Input {
     const badStep =
       (holdWaterEdge && wet(m, p.x, p.z) && !aheadWet) ||
       (p.def.cls === "land" && !m.field.isWater(p.x, p.z) && (aheadWet || m.field.isWater(p.x + dx * 2.5, p.z + dz * 2.5)));
-    throttle = badStep ? 0 : sk.pace;
+    if (badStep) {
+      const [sx, sz, ok] = steerAlongGround(m, p, dx, dz, holdWaterEdge && wet(m, p.x, p.z));
+      if (ok) {
+        dx = sx;
+        dz = sz;
+        throttle = sk.pace * 0.7;
+      } else {
+        throttle = 0.12;
+      }
+    } else {
+      throttle = sk.pace;
+    }
   }
   if (p.dodgeJump > 0) {
     p.dodgeJump -= STEP;
     jump = true;
   }
   // Stuck on a slope, a shore or a crowd: back out at an angle and hop (swimmers exit water cleanly instead of turning back).
-  const holdingGround = m.mode === "deathmatch" && p.foe >= 0 && throttle <= 0.05;
+  const activeFoe = p.foe >= 0 ? m.players[p.foe] : undefined;
+  const holdingGround =
+    m.mode === "deathmatch" &&
+    holdWaterEdge &&
+    aimingAcrossEdge &&
+    !!activeFoe &&
+    activeFoe.out <= 0 &&
+    Math.hypot(activeFoe.x - p.x, activeFoe.z - p.z) < 14;
   if (p.unstickT > 0) {
     p.unstickT -= STEP;
     dx = p.unstickX;
@@ -4099,9 +4464,9 @@ function cpuInput(m: Match, p: Player): Input {
     throttle = sk.pace;
     jump = jump || (p.onSurface && p.unstickT > 0.6);
   } else if (!holdingGround && p.stun <= 0 && p.out <= 0 && Math.hypot(p.x - p.lastX, p.z - p.lastZ) < STEP) {
-    // Pushing and getting nowhere, or just standing about: either way, get moving.
+    // Pushing and getting nowhere, or standing still too long: reposition cleanly along valid ground.
     p.stuckT += STEP;
-    if (p.stuckT > (throttle > 0.4 ? 1.2 : 2.3)) {
+    if (p.stuckT > (throttle > 0.4 ? 1.1 : 1.8)) {
       p.thinkCd = 0;
       p.stuckT = 0;
       p.unstickT = 0.8;
@@ -4111,16 +4476,22 @@ function cpuInput(m: Match, p: Player): Input {
         p.unstickX = (p.goalX - p.x) / gl;
         p.unstickZ = (p.goalZ - p.z) / gl;
       } else {
-        const turn = (m.rng() < 0.5 ? -1 : 1) * (1.6 + m.rng());
-        let a = Math.atan2(dx, dz) + turn;
-        if (
-          (holdWaterEdge && wet(m, p.x, p.z) && !wet(m, p.x + Math.sin(a) * 3, p.z + Math.cos(a) * 3)) ||
-          (p.def.cls === "land" && !m.field.isWater(p.x, p.z) && m.field.isWater(p.x + Math.sin(a) * 3, p.z + Math.cos(a) * 3))
-        ) {
-          a = Math.atan2(dx, dz) - turn;
+        const baseA = Math.atan2(dx, dz);
+        const turn = (m.rng() < 0.5 ? -1 : 1) * (1.4 + m.rng() * 0.9);
+        const stayWetNow = holdWaterEdge && wet(m, p.x, p.z);
+        const stayDryNow = p.def.cls === "land" && !m.field.isWater(p.x, p.z);
+        let chosen = baseA + turn;
+        for (const cand of [baseA + turn, baseA - turn, baseA + Math.PI, baseA + 0.9, baseA - 0.9]) {
+          const cx = p.x + Math.sin(cand) * 3;
+          const cz = p.z + Math.cos(cand) * 3;
+          const ok = stayWetNow ? wet(m, cx, cz) : stayDryNow ? !m.field.isWater(cx, cz) : true;
+          if (ok) {
+            chosen = cand;
+            break;
+          }
         }
-        p.unstickX = Math.sin(a);
-        p.unstickZ = Math.cos(a);
+        p.unstickX = Math.sin(chosen);
+        p.unstickZ = Math.cos(chosen);
       }
     }
   } else p.stuckT = 0;
@@ -4329,6 +4700,31 @@ function avoidLava(m: Match, p: Player, dx: number, dz: number): [number, number
     if (!m.field.isLava(p.x + sx * 2.5, p.z + sz * 2.5) && !m.field.isLava(p.x + sx * 5, p.z + sz * 5)) return [sx, sz];
   }
   return [dx, dz];
+}
+
+/**
+ * Smoothly bend a desired movement vector along a shoreline so land animals stay dry
+ * and edge-holding swimmers stay in water without freezing with zero throttle.
+ */
+function steerAlongGround(
+  m: Match,
+  p: Player,
+  dx: number,
+  dz: number,
+  stayWet: boolean,
+): [number, number, boolean] {
+  const stepDist = stayWet ? 2.6 : 2.8;
+  const ok = (x: number, z: number) => (stayWet ? wet(m, x, z) : !m.field.isWater(x, z));
+  if (ok(p.x + dx * stepDist, p.z + dz * stepDist)) return [dx, dz, true];
+  const a = Math.atan2(dx, dz);
+  const s = p.mind.flankSide >= 0 ? 1 : -1;
+  const offsets = [0.55 * s, -0.55 * s, 1.15 * s, -1.15 * s, 1.85 * s, -1.85 * s, Math.PI];
+  for (const off of offsets) {
+    const sx = Math.sin(a + off);
+    const sz = Math.cos(a + off);
+    if (ok(p.x + sx * stepDist, p.z + sz * stepDist)) return [sx, sz, true];
+  }
+  return [dx, dz, false];
 }
 
 /** An enemy shot about to pass close by, if there is one. */
@@ -4850,28 +5246,56 @@ function standoff(p: Player, o: Player, range: number): [number, number] {
   return [o.x + Math.sin(a) * pref, o.z + Math.cos(a) * pref];
 }
 
-/** Teammates within this many meters (flyers: other flyers within more) push a CPU gently away, so a side spreads out. */
-const ELBOW = 5.5;
-const ELBOW_AIR = 8;
+/**
+ * Multi-band anti-crowding steering:
+ * - Band 1 (close personal space): crisp radial push away from shoulder-to-shoulder allies.
+ * - Band 2 (tactical spread): gentle radial + flank-tangent fan-out so approaching groups
+ *   naturally form wide Battlefield skirmish arcs instead of stacking down one narrow line.
+ */
+const ELBOW = 4.8;
+const ELBOW_AIR = 7.4;
+const SPREAD_R = 10.5;
+const SPREAD_AIR = 13.5;
 function elbowRoom(m: Match, p: Player): void {
   let ax = 0;
   let az = 0;
   const air = flies(p.def);
-  const r = air ? ELBOW_AIR : ELBOW;
-  const pool = queryPlayers(m, p.x, p.z, r + 2);
-  for (const t of pool) {
-    if (t === p || t.team !== p.team || t.out > 0 || flies(t.def) !== air) continue;
+  const rInner = air ? ELBOW_AIR : ELBOW;
+  const rOuter = air ? SPREAD_AIR : SPREAD_R;
+  const rOuter2 = rOuter * rOuter;
+  const side = p.mind.flankSide;
+  const fwdX = Math.sin(p.heading);
+  const fwdZ = Math.cos(p.heading);
+  let closeAllies = 0;
+  m.spatial.forEachNear(m.players, p.x, p.z, rOuter + 1, (t) => {
+    if (t === p || t.team !== p.team || t.out > 0 || flies(t.def) !== air) return;
     const rx = p.x - t.x;
     const rz = p.z - t.z;
     const d2 = rx * rx + rz * rz;
-    if (d2 > r * r || d2 < 1e-4) continue;
+    if (d2 > rOuter2 || d2 < 1e-4) return;
     const d = Math.sqrt(d2);
-    const k = (r - d) / r / d;
-    ax += rx * k;
-    az += rz * k;
-  }
-  p.sepX = clamp(ax, -1, 1);
-  p.sepZ = clamp(az, -1, 1);
+    closeAllies++;
+    if (d < rInner) {
+      const k = ((rInner - d) / rInner) * 1.05 / d;
+      ax += rx * k;
+      az += rz * k;
+    } else if (!(m.mode === "conquest" && m.time < 8)) {
+      const w = ((rOuter - d) / (rOuter - rInner)) * 0.3 / d;
+      // Fan out laterally into a wide skirmish line without shoving trailing allies backward at spawn
+      let ox = rx * w - rz * w * 0.38 * side;
+      let oz = rz * w + rx * w * 0.38 * side;
+      const back = ox * fwdX + oz * fwdZ;
+      if (back < 0) {
+        ox -= fwdX * back;
+        oz -= fwdZ * back;
+      }
+      ax += ox;
+      az += oz;
+    }
+  });
+  const scale = closeAllies >= 3 ? 1.12 : 1;
+  p.sepX = clamp(ax * scale, -1, 1);
+  p.sepZ = clamp(az * scale, -1, 1);
 }
 
 /** Can this animal pass here (on foot, swimming or flying)? */
@@ -5055,6 +5479,79 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
       stationAvailable,
       isMedic: p.medic,
     });
+    // Occasional organic tactical callout when a bot commits to a fresh plan
+    if (p.mind.intent === "push" || p.mind.intent === "flank" || p.mind.intent === "defend") {
+      const cfName =
+        m.mode === "conquest" && p.mind.intentTarget >= 0 && p.mind.intentTarget < m.controlFlags.length
+          ? m.controlFlags[p.mind.intentTarget].name
+          : undefined;
+      tryBotCallout(m, p, p.mind.intent, cfName, p.mind.intent !== "flank", 0.75);
+    }
+  }
+
+  // React to active human player quick-chat ping (`Need Medic!`, `Push!`, `Defend!`)
+  if (m.humanPing && m.humanPing.team === p.team && m.humanPing.t > 0 && p.id !== m.humanPing.by) {
+    const ping = m.humanPing;
+    const pd = Math.hypot(ping.x - p.x, ping.z - p.z);
+    if (ping.kind === "medic" && p.medic && pd < 75 * s) {
+      add("humanPing", 98 - far(ping) * 1.4, ping.x, ping.z);
+    } else if ((ping.kind === "push" || ping.kind === "defend") && pd < 52 * s && shared(ping, 4)) {
+      const ang = p.mind.wanderAngle + (p.id % 6) * 1.05;
+      const rad = 6 + (p.id % 3) * 3;
+      add("humanPing", 87 - far(ping) * 1.3, ping.x + Math.cos(ang) * rad, ping.z + Math.sin(ang) * rad);
+    }
+  }
+
+  // Roaming skirmish pockets: rotate micro-squads & lone-wolf rovers across quiet map sectors for sporadic Battlefield fights
+  if (m.pockets.length > 0 && !(m.mode === "horde" && p.team === 1)) {
+    const teamHalf = Math.max(1, Math.floor(m.players.length / 2));
+    const pocketCap = m.mode === "conquest" ? Math.max(3, Math.min(7, Math.round(teamHalf / 14))) : Math.max(2, Math.min(4, Math.round(teamHalf / 6)));
+    if (p.mind.pocketTimer <= 0 || p.mind.pocketId < 0 || p.mind.pocketId >= m.pockets.length) {
+      let chosen = -1;
+      // Micro-squad cohesion (~45% chance to adopt a nearby squadmate's under-crowded pocket)
+      if (p.mind.squadId >= 0 && mindRand(p.mind) < 0.45) {
+        for (const mate of m.players) {
+          if (mate === p || mate.team !== p.team || mate.out > 0 || mate.mind.squadId !== p.mind.squadId) continue;
+          const pk = m.pockets[mate.mind.pocketId];
+          if (pk && countNear(m, p.team, pk.x, pk.z, pk.r + 6) < pocketCap) {
+            chosen = pk.id;
+            break;
+          }
+        }
+      }
+      if (chosen < 0) {
+        // Pick among the least-crowded pockets with deterministic personal randomness
+        let bestId = Math.floor(mindRand(p.mind) * m.pockets.length);
+        let bestScore = -Infinity;
+        for (let k = 0; k < Math.min(3, m.pockets.length); k++) {
+          const idx = Math.floor(mindRand(p.mind) * m.pockets.length);
+          const pk = m.pockets[idx]!;
+          const alliesHere = countNear(m, p.team, pk.x, pk.z, pk.r + 4);
+          const sc = -alliesHere * 4.5 + mindRand(p.mind) * 7;
+          if (sc > bestScore) {
+            bestScore = sc;
+            bestId = idx;
+          }
+        }
+        chosen = bestId;
+      }
+      p.mind.pocketId = chosen;
+      p.mind.pocketTimer = 10 + mindRand(p.mind) * 14;
+    }
+    const pk = m.pockets[p.mind.pocketId];
+    const swimmer = wetBias(m, p) > 0;
+    if (pk && (!swimmer || wet(m, pk.x, pk.z))) {
+      const ang = p.mind.wanderAngle + m.time * 0.18 + (p.id % 5) * 1.25;
+      const px = clamp(pk.x + Math.cos(ang) * (pk.r * 0.55), 8 - WORLD_HALF_X, WORLD_HALF_X - 8);
+      const pz = clamp(pk.z + Math.sin(ang) * (pk.r * 0.55), 8 - WORLD_HALF_Z, WORLD_HALF_Z - 8);
+      if (!swimmer || wet(m, px, pz)) {
+        // Use elbowRoom crowding signal instead of an extra spatial query every cpuGoal
+        const crowdedHere = p.sepX * p.sepX + p.sepZ * p.sepZ > 0.32;
+        const crowdBonus = crowdedHere ? 9 : 0;
+        const basePocket = m.mode === "conquest" ? 62 : m.mode === "deathmatch" ? 48 : 52;
+        add("pocket", basePocket + crowdBonus - far(pk) * 0.9, px, pz);
+      }
+    }
   }
 
   // Conquest Control Squad AI: individual bots combine squad structure with autonomous personal intent.
@@ -5078,14 +5575,21 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
     }
 
     // 2. Role & personal-intent sector navigation (each bot picks its own line, perimeter, or ambush)
+    const homeCfId = p.team === 0 ? 0 : m.controlFlags.length - 1;
     const personalCf =
       p.mind.independence >= 0.45 &&
       p.mind.intentTarget >= 0 &&
       p.mind.intentTarget < m.controlFlags.length &&
-      (p.mind.intent === "push" || p.mind.intent === "flank" || p.mind.intent === "defend")
+      (p.mind.intent === "push" || p.mind.intent === "flank" || p.mind.intent === "defend") &&
+      !(m.time < 22 && p.mind.intentTarget === homeCfId && p.conquestRole !== "defender")
         ? m.controlFlags[p.mind.intentTarget]
         : undefined;
-    const targetCf = personalCf ?? m.controlFlags[p.jobTarget] ?? m.controlFlags[1] ?? m.controlFlags[0];
+    const targetCf =
+      personalCf ??
+      (m.time < 22 && p.jobTarget === homeCfId && p.id % 3 !== 0 ? m.controlFlags[1] : undefined) ??
+      m.controlFlags[p.jobTarget] ??
+      m.controlFlags[1] ??
+      m.controlFlags[0];
     if (targetCf) {
       const distToTarget = near(targetCf);
       const ringAng = p.mind.wanderAngle + ((p.id * 1.6180339) % (Math.PI * 2)) + Math.sin(m.time * 0.14 + p.weave) * 0.4;
@@ -5111,7 +5615,7 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
         const flankX = flankSide * WORLD_HALF_X * p.mind.laneWidth;
         const dzRem = Math.abs(targetCf.z - p.z);
         if (dzRem > 55 && Math.abs(p.x - flankX) > 26) {
-          const midZ = p.z * 0.55 + targetCf.z * 0.45;
+          const midZ = p.z * 0.32 + targetCf.z * 0.68;
           add(`flank_out_${targetCf.id}`, 88, clamp(flankX, 16 - WORLD_HALF_X, WORLD_HALF_X - 16), midZ);
         } else if (dzRem > 42) {
           add(`flank_run_${targetCf.id}`, 89, clamp(flankX, 16 - WORLD_HALF_X, WORLD_HALF_X - 16), targetCf.z + flip * 24);
@@ -5134,12 +5638,12 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
       }
     }
 
-    // 2b. Opportunistic cover ambush around town buildings for sneaky / ambush-minded bots
+    // 2b. Opportunistic cover ambush around midfield town buildings for sneaky / ambush-minded bots
     if ((p.mind.intent === "ambush" || p.mind.ambushBias > 0.62) && m.buildings.length > 0) {
       let bestB: Building | undefined;
       let bestBD = 46;
       for (const b of m.buildings) {
-        if (b.state === "destroyed") continue;
+        if (b.state === "destroyed" || Math.abs(b.z) > WORLD_HALF_Z * 0.56) continue;
         const d = near(b);
         if (d < bestBD && d > 4) {
           bestBD = d;
@@ -5149,13 +5653,14 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
       if (bestB) {
         const ang = p.mind.wanderAngle + (p.team === 0 ? Math.PI : 0);
         const rad = Math.max(bestB.w, bestB.d) * 0.65 + 3.2;
-        add("ambush", 81 - bestBD * 0.22, bestB.x + Math.cos(ang) * rad, bestB.z + Math.sin(ang) * rad);
+        add("ambush", 79 - bestBD * 0.22, bestB.x + Math.cos(ang) * rad, bestB.z + Math.sin(ang) * rad);
       }
     }
 
-    // 3. Opportunistic nearby unowned flag capture (within 55m)
+    // 3. Opportunistic nearby unowned flag capture (within 55m, capped on opening home flag so teams deploy forward)
     for (const cf of m.controlFlags) {
       if (cf.owner === p.team) continue;
+      if (m.time < 18 && cf.id === homeCfId && p.conquestRole !== "defender" && p.id % 4 !== 0) continue;
       const d = near(cf);
       if (d < 55) {
         const capR = 8 + (p.id % 3) * 2;
@@ -5308,7 +5813,13 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
   if (p.mind.grudgeId >= 0 && p.mind.grudgeT > 0 && p.carrying < 0) {
     const rival = m.players[p.mind.grudgeId];
     const vendettaRange = (m.mode === "conquest" ? 58 : 34) * s;
-    if (rival && rival.team !== p.team && rival.out <= 0 && rival.stun <= 0 && near(rival) < vendettaRange && shared(rival, 2)) {
+    const drySwimmerSkip =
+      wetBias(m, p) > 0 &&
+      m.mode === "deathmatch" &&
+      rival &&
+      !wet(m, rival.x, rival.z) &&
+      !waterNear(m, rival.x, rival.z, 14);
+    if (rival && !drySwimmerSkip && rival.team !== p.team && rival.out <= 0 && rival.stun <= 0 && near(rival) < vendettaRange && shared(rival, 2)) {
       const vScore = (m.mode === "conquest" ? 78 : 66) + p.mind.aggression * 10 - far(rival) * 1.6;
       add("vendetta", vScore, ...fightAt(rival), rival.id);
     }
@@ -5365,18 +5876,45 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
       const w = wet(m, o.x, o.z) ? ([o.x, o.z] as [number, number]) : waterNear(m, o.x, o.z, 14);
       if (w) [prey, preyD, spot] = [o, d, w];
     }
-    if (prey && spot && shared(prey, 2)) add("shore", (m.mode === "deathmatch" ? 72 : 67) + (prey.hp === 1 ? 6 : 0) - 1.5 * far(prey), spot[0], spot[1], prey.id);
+    if (prey && spot && shared(prey, 2)) {
+      const finishBonus = prey.hp <= 1 ? 14 : prey.hp <= 2 ? 6 : 0;
+      const stickyBonus = prey.id === p.foe ? 5 : 0;
+      add("shore", (m.mode === "deathmatch" ? 78 : 68) + finishBonus + stickyBonus - 1.5 * far(prey), spot[0], spot[1], prey.id);
+    }
   }
   preferOwnGround(m, p, opts);
 
   let best: Option | undefined;
   let bestScore = -Infinity;
   const hpRatio = p.hp / Math.max(1, p.maxHp);
+  const teamHalf = Math.max(1, Math.floor(m.players.length / 2));
+  const softCrowdCap =
+    m.mode === "conquest"
+      ? Math.max(3, Math.min(7, Math.round(teamHalf / 14)))
+      : Math.max(2, Math.min(5, Math.round(teamHalf / 6)));
+  const crowdRadius = m.mode === "conquest" ? 20 : 15;
+  const needsCrowdCheck = (tag: string) =>
+    tag === "pocket" ||
+    tag === "ambush" ||
+    tag === "steal" ||
+    tag.startsWith("cap_") ||
+    tag.startsWith("defend_") ||
+    tag.startsWith("flank_");
   for (const o of opts) {
     const isGrudge = o.foe !== undefined && o.foe === p.mind.grudgeId && p.mind.grudgeT > 0;
     const bias = scoreBiasForOption(p.mind, o.tag, isGrudge, hpRatio);
-    const personalJitter = (mindRand(p.mind) - 0.5) * (2.4 + p.mind.independence * 5.2);
-    const score = o.score + bias + personalJitter + m.rng() * sk.noise + (o.tag === p.goalTag ? 8 : 0);
+    // Anti-crowding sector penalty on strategic/roam goals so excess allies peel off to quieter sectors without slowing combat loops
+    let crowdPenalty = 0;
+    if (m.players.length >= 16 && needsCrowdCheck(o.tag) && !(m.mode === "horde" && p.team === 1)) {
+      const selfInside = Math.hypot(p.x - o.x, p.z - o.z) < crowdRadius ? 1 : 0;
+      const alliesAtGoal = Math.max(0, countNear(m, p.team, o.x, o.z, crowdRadius) - selfInside);
+      if (alliesAtGoal >= softCrowdCap) {
+        crowdPenalty = Math.min(26, (alliesAtGoal - softCrowdCap + 1) * 6.5);
+      }
+    }
+    const jitterScale = o.tag === "bombrun" || o.tag === "volley" ? 0 : 2.4 + p.mind.independence * 5.2;
+    const personalJitter = jitterScale > 0 ? (mindRand(p.mind) - 0.5) * jitterScale : 0;
+    const score = o.score + bias - crowdPenalty + personalJitter + m.rng() * sk.noise + (o.tag === p.goalTag ? 8 : 0);
     if (score > bestScore) {
       bestScore = score;
       best = o;
@@ -5463,8 +6001,8 @@ function flyerRoles(
   if (ward && threat && shared(threat, 2)) add("cover", 66 + 4 * Math.min(worst, 4) - 1.5 * far(threat), ...lead(threat));
 }
 
-/** What sends a CPU somewhere loose (a fight, the middle, a station): the options that can bend to suit its ground. */
-const LOOSE = new Set(["fight", "brawl", "finish", "support", "follow", "station", "unplant", "cover"]);
+/** What sends a CPU somewhere loose (a fight, the middle, a pocket): the options whose coordinates can bend to suit its ground. */
+const LOOSE = new Set(["fight", "brawl", "shore", "vendetta", "pocket", "finish", "support", "follow", "cover"]);
 
 /**
  * Each animal fights where it's strong. A swimmer takes its fights to the water: it lines up on a rival from the
@@ -5478,6 +6016,11 @@ function preferOwnGround(m: Match, p: Player, opts: Option[]): void {
   if (wb <= 0 && !landBound) return;
   const s = mapScale();
   for (const o of opts) {
+    if (o.tag === "station" || o.tag === "unplant") {
+      // Score-bias without warping coordinates into water, so swimmers never park in water waiting for a dry station.
+      if (wb > 0 && !wet(m, o.x, o.z)) o.score -= 10 * wb;
+      continue;
+    }
     if (!LOOSE.has(o.tag)) continue;
     const inWater = wet(m, o.x, o.z);
     if (wb > 0 && !inWater) {
@@ -5487,7 +6030,7 @@ function preferOwnGround(m: Match, p: Player, opts: Option[]): void {
         o.x = w[0];
         o.z = w[1];
         o.score += 4 * wb;
-      } else o.score -= 5 * wb;
+      } else o.score -= (m.mode === "deathmatch" ? 11 : 5) * wb;
     } else if (wb > 0) o.score += 4 * wb;
     else if (inWater) o.score -= 12;
   }

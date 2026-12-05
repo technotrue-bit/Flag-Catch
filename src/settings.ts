@@ -54,6 +54,10 @@ export interface Settings {
   mapZoom: MapZoom;
   /** Perceived latency reduction preset ("off" | "snappy" | "max"). */
   responsiveness: Responsiveness;
+  /** Contextual quick-chat callouts and battlefield pings in offline/online matches. */
+  comms: boolean;
+  /** Subtle distance-faded gamertags floating above nearby characters' heads. */
+  overheadNames: boolean;
 }
 
 export const DEFAULTS: Readonly<Settings> = {
@@ -77,6 +81,8 @@ export const DEFAULTS: Readonly<Settings> = {
   holiday: "auto",
   mapZoom: 1.5,
   responsiveness: "snappy",
+  comms: true,
+  overheadNames: true,
 };
 
 const KEY = "flagcatch.settings";
@@ -115,6 +121,8 @@ export function loadSettings(store: Store | null): Settings {
         holiday: pick(p.holiday, HOLIDAY_OPTIONS, s.holiday),
         mapZoom: pickZoom(p.mapZoom, s.mapZoom),
         responsiveness: pick(p.responsiveness, RESPONSIVENESS_OPTIONS, s.responsiveness),
+        comms: bool(p.comms, s.comms),
+        overheadNames: bool(p.overheadNames, s.overheadNames),
       };
     }
     const zoom = Number(store.getItem("flagcatch.zoom"));

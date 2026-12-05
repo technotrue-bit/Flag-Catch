@@ -1,4 +1,5 @@
-// Individual AI bot personality, memory, mood, and autonomous tactical decision-making.
+// Individual AI bot personality, persona, skill tier, human quirks, memory, mood,
+// and autonomous tactical decision-making.
 // Pure, zero-dependency module with a private deterministic PRNG per bot so same-seed
 // matches replay identically without perturbing the shared match RNG stream.
 
@@ -19,12 +20,48 @@ export type BotIntent =
   | "defend"
   | "hunt"
   | "scavenge"
-  | "ambush";
+  | "ambush"
+  | "roam";
 
 export type ConquestRole = "defender" | "pusher" | "flanker" | "medic";
 
+export type BotSkillTier = "ace" | "veteran" | "casual" | "rookie";
+
+export type BotQuirk = "none" | "scan" | "celebrate" | "sightsee" | "burstRest";
+
+export type CalloutKind =
+  | "push"
+  | "flank"
+  | "defend"
+  | "medic_need"
+  | "medic_omw"
+  | "medic_flag"
+  | "escort"
+  | "chase"
+  | "nice"
+  | "crown"
+  | "swap"
+  | "ack"
+  | "gg";
+
+export interface BotSkillShape {
+  react: number;
+  noise: number;
+  dodge: number;
+  aimTol: number;
+  leads: boolean;
+  throwRate: number;
+  pace: number;
+  coord: number;
+  tactics: number;
+  cautious: boolean;
+  itemSmart: boolean;
+}
+
 export interface BotMind {
-  // Stable per-match individual personality traits
+  // Stable per-match individual persona & personality traits
+  handle: string;
+  tier: BotSkillTier;
   archetype: BotArchetype;
   aggression: number; // 0.2..1.0 — preference for combat & chasing KOs
   boldness: number; // 0.2..1.0 — willingness to press forward / fight at lower HP
@@ -39,17 +76,34 @@ export interface BotMind {
   dodgeReflex: number; // 0.78..1.30 — dodge/juke frequency multiplier
   wanderAngle: number; // 0..2pi — unique movement weave phase
   laneWidth: number; // 0.52..0.84 — individualized flank corridor width factor
+  chattiness: number; // 0.2..1.0 — likelihood to send contextual callouts
+  quirkiness: number; // 0.2..1.0 — likelihood of human-like scan/hop/scenic quirks
 
-  // Dynamic per-bot tactical state & memory
+  // Dynamic per-bot tactical state, micro-squad & roaming pocket
   mood: BotMood;
   intent: BotIntent;
   intentTarget: number; // flag index, building index, or player id (-1 if none)
   intentTimer: number; // seconds until next independent plan re-evaluation
+  squadId: number; // loose 2-4 bot micro-squad id (-1 for lone wolf)
+  pocketId: number; // current roaming skirmish pocket index (-1 if none)
+  pocketTimer: number; // seconds until rotating to a fresh skirmish pocket
   flankSide: -1 | 1; // preferred flank side (adapts after being KO'd)
   grudgeId: number; // player id of rival who recently KO'd this bot (-1 if none)
   grudgeT: number; // seconds remaining on personal vendetta
   momentum: number; // -1..+1 confidence shift from recent KOs / downs
   streak: number; // consecutive KOs without being downed
+  deathsSinceSwap: number; // consecutive downs since last KO or animal swap
+  swapCd: number; // minimum seconds between respawn animal swaps
+  calloutCd: number; // per-bot cooldown between comms callouts
+
+  // Transient human micro-quirks (safely cancelled on combat threat / carry / revive)
+  quirk: BotQuirk;
+  quirkT: number; // seconds left in current quirk
+  quirkCd: number; // seconds before another spontaneous quirk can start
+  quirkAngle: number; // scan head-pan phase or sightsee offset angle
+  sightX: number; // scenic detour world x
+  sightZ: number; // scenic detour world z
+
   seed: number; // uint32 private PRNG state
 }
 
@@ -80,6 +134,40 @@ const ARCHETYPES: readonly BotArchetype[] = [
   "maverick",
 ];
 
+// Curated family-friendly online-style gamertag vocabulary (~140 x 140+ base combos + numeric/tag variants).
+const TAG_PREFIXES: readonly string[] = [
+  "Kite", "Salty", "Mossy", "Cobalt", "Pixel", "Drift", "Breezy", "Hex",
+  "Turbo", "Glitch", "Zesty", "Frost", "Nova", "Velo", "Chill", "Aero",
+  "Echo", "Minty", "Spark", "Solar", "Pebble", "Cloud", "Ripple", "Swift",
+  "Sunny", "Comet", "Coral", "Pine", "Amber", "Tide", "Lucky", "Wavy",
+  "Snappy", "Fizz", "Cinder", "Jolly", "Quirk", "Dash", "Bramble", "Vibe",
+  "Noodle", "Orbit", "Luma", "Crumb", "Boba", "Breeze", "Mochi", "Zig",
+  "Dusk", "Star", "Prism", "Fable", "Sprout", "Misty", "Nectar", "Tango",
+  "Zephyr", "Gale", "Riptide", "Maple", "Clover", "Puffin", "Flint", "Vortex",
+  "Tonic", "Mellow", "Zippy", "Quartz", "Saffron", "Koi", "Mango", "Chroma",
+  "Blaze", "Skylark", "Haze", "Pippin", "Cosmo", "Puddle", "Rumble", "Kestrel",
+];
+
+const TAG_SUFFIXES: readonly string[] = [
+  "Runner", "Fin", "Fox", "Wave", "Reef", "King", "Owl", "Dash",
+  "Snail", "Paw", "Byte", "Hop", "Cat", "Otter", "Pug", "Wolf",
+  "Crab", "Duck", "Toad", "Ace", "Scout", "Wing", "Flip", "Skip",
+  "Drift", "Pop", "Snap", "Splash", "Spark", "Bolt", "Jumper", "Rider",
+  "Pilot", "Glider", "Dancer", "Prowler", "Ranger", "Striker", "Seeker", "Chaser",
+  "Bouncer", "Surfer", "Swimmer", "Flyer", "Bandit", "Captain", "Nomad", "Rover",
+  "Sprite", "Badger", "Gecko", "Panda", "Lynx", "Heron", "Wren", "Manta",
+  "Squid", "Seal", "Viper", "Hawk", "Raven", "Robin", "Bison", "Moose",
+  "Ferret", "Shiba", "Corgi", "Alpaca", "Gator", "Shark", "Whale", "Orca",
+];
+
+const TAG_SOLO: readonly string[] = [
+  "kestrel", "rizzfin", "wobblez", "puddle", "boopster", "flintx", "mochi",
+  "zestypop", "skyskip", "crispix", "tidelux", "breezey", "noodlez", "vortexa",
+  "glint", "pebbles", "cinderx", "splashy", "bobacat", "quokkaz", "tango",
+  "luma", "zipzap", "pippin", "velox", "kaito", "milo", "juno",
+  "riley", "tessa", "enzo", "soren", "wren", "nova", "finn", "cleo",
+];
+
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
@@ -108,6 +196,125 @@ export function mindRand(mind: BotMind): number {
 
 function randRange(mind: BotMind, lo: number, hi: number): number {
   return lo + mindRand(mind) * (hi - lo);
+}
+
+/** Pure stateless hash helper so handle + tier never shift the bot's tactical PRNG stream. */
+function pureHash(seed: number, salt: number): number {
+  let h = (Math.imul(seed | 0, 0x9e3779b1) ^ Math.imul(salt | 0, 0x85ebca6b)) >>> 0;
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x7feb352d) >>> 0;
+  h ^= h >>> 15;
+  h = Math.imul(h, 0x846ca68b) >>> 0;
+  h ^= h >>> 16;
+  return h >>> 0;
+}
+
+/** Generate an authentic player-style gamertag deterministically from matchSeed + playerId. */
+export function makeBotHandle(matchSeed: number, playerId: number, attempt = 0): string {
+  const h1 = pureHash(matchSeed + attempt * 7919, playerId * 31 + 17);
+  const h2 = pureHash(h1, playerId * 97 + 53 + attempt * 13);
+  const style = h1 % 10;
+  let base: string;
+  if (style < 6) {
+    // Classic PascalCase two-part gamer handle, e.g. "KiteRunner", "MossyFox", "CobaltWave"
+    const p = TAG_PREFIXES[h1 % TAG_PREFIXES.length]!;
+    const s = TAG_SUFFIXES[h2 % TAG_SUFFIXES.length]!;
+    base = p === s ? `${p}X` : `${p}${s}`;
+    if (style === 4 || style === 5) {
+      const num = (h2 >>> 10) % 97 + 2;
+      base = `${base}${num}`;
+    }
+  } else if (style < 8) {
+    // Lowercase underscore or short tag, e.g. "salty_fin", "drift_owl"
+    const p = TAG_PREFIXES[h1 % TAG_PREFIXES.length]!.toLowerCase();
+    const s = TAG_SUFFIXES[h2 % TAG_SUFFIXES.length]!.toLowerCase();
+    base = `${p}_${s}`;
+  } else {
+    // Punchy short handle + digits, e.g. "kestrel42", "mochi_7", "juno88"
+    const solo = TAG_SOLO[h1 % TAG_SOLO.length]!;
+    const num = (h2 >>> 8) % 98 + 1;
+    base = style === 8 ? `${solo}${num}` : `${solo}_${num}`;
+  }
+  if (base.length > 14) base = base.slice(0, 14);
+  return base;
+}
+
+/** Ensure every bot in a match receives a unique gamertag (even in 128v128 Conquest). */
+export function assignUniqueHandles(matchSeed: number, players: ReadonlyArray<{ id: number; mind: BotMind }>): void {
+  const used = new Set<string>();
+  for (const p of players) {
+    let h = p.mind.handle || makeBotHandle(matchSeed, p.id, 0);
+    let attempt = 1;
+    while (used.has(h.toLowerCase()) && attempt < 24) {
+      h = makeBotHandle(matchSeed, p.id, attempt++);
+    }
+    if (used.has(h.toLowerCase())) {
+      h = `${h.slice(0, 11)}${(p.id % 99) + 1}`;
+    }
+    used.add(h.toLowerCase());
+    p.mind.handle = h;
+  }
+}
+
+/**
+ * Stratified, team-balanced lobby skill tier distribution (~15% Ace, ~25% Veteran, ~45% Casual, ~15% Rookie).
+ * Using team-local slot index `teamSlot` ensures both teams in a mirrored match receive the exact same
+ * skill-tier budget so difficulty balance and team win-rate parity remain rock solid.
+ */
+export function pickLobbyTier(matchSeed: number, teamSlot: number, team: number): BotSkillTier {
+  // Deterministic stratified permutation of a 20-slot bucket: 3 aces, 5 veterans, 9 casuals, 3 rookies.
+  const bucket = Math.floor(teamSlot / 20);
+  const pos = teamSlot % 20;
+  // Team-independent shuffle per bucket so mirrored teams have identical tier counts.
+  const stride = 7 + (pureHash(matchSeed, bucket * 17 + team * 3) % 2) * 4; // coprime to 20 (7 or 11)
+  const offset = pureHash(matchSeed, bucket * 31 + 11) % 20;
+  const rank = (pos * stride + offset) % 20;
+  if (rank < 3) return "ace";
+  if (rank < 8) return "veteran";
+  if (rank < 17) return "casual";
+  return "rookie";
+}
+
+/** Modulate a team's base Skill profile by an individual bot's lobby tier while respecting difficulty bounds. */
+export function applyTierToSkill<T extends BotSkillShape>(base: T, tier: BotSkillTier): T {
+  if (tier === "casual") return { ...base };
+  if (tier === "ace") {
+    return {
+      ...base,
+      react: clamp(base.react * 0.86, 0.14, 0.65),
+      noise: base.noise * 0.78,
+      dodge: clamp(base.dodge * 1.16 + (base.dodge > 0.15 ? 0.04 : 0), 0.05, 0.92),
+      aimTol: clamp(base.aimTol * 0.88, 0.09, 0.32),
+      leads: base.leads || base.tactics >= 0.4,
+      throwRate: clamp(base.throwRate * 1.15, 0.02, 0.22),
+      pace: clamp(base.pace * 1.02, 0.78, 1.07),
+      tactics: base.tactics > 0 ? clamp(base.tactics + 0.12, 0, 1) : 0,
+      itemSmart: base.itemSmart || base.tactics >= 0.35,
+    };
+  }
+  if (tier === "veteran") {
+    return {
+      ...base,
+      react: clamp(base.react * 0.93, 0.16, 0.68),
+      noise: base.noise * 0.9,
+      dodge: clamp(base.dodge * 1.07, 0.05, 0.88),
+      aimTol: clamp(base.aimTol * 0.94, 0.1, 0.34),
+      throwRate: clamp(base.throwRate * 1.07, 0.02, 0.2),
+      pace: clamp(base.pace * 1.01, 0.78, 1.05),
+      tactics: base.tactics > 0 ? clamp(base.tactics + 0.06, 0, 1) : 0,
+    };
+  }
+  // Rookie: slightly slower reactions, looser aim, playful/exploratory pacing
+  return {
+    ...base,
+    react: clamp(base.react * 1.16, 0.18, 0.75),
+    noise: base.noise * 1.2 + 2,
+    dodge: clamp(base.dodge * 0.78, 0.04, 0.78),
+    aimTol: clamp(base.aimTol * 1.15, 0.12, 0.38),
+    throwRate: clamp(base.throwRate * 0.86, 0.02, 0.16),
+    pace: clamp(base.pace * 0.96, 0.75, 1.02),
+    tactics: clamp(base.tactics * 0.82, 0, 1),
+  };
 }
 
 /** Roll a personality archetype with mild style flavor while keeping full individual variety. */
@@ -148,8 +355,14 @@ export function createBotMind(
   matchSeed: number,
   playerId: number,
   animalStyle: string = "allround",
+  teamSlot = playerId,
+  team = 0,
 ): BotMind {
+  const tier = pickLobbyTier(matchSeed, teamSlot, team);
+  const handle = makeBotHandle(matchSeed, playerId, 0);
   const mind: BotMind = {
+    handle,
+    tier,
     archetype: "maverick",
     aggression: 0.5,
     boldness: 0.5,
@@ -164,15 +377,29 @@ export function createBotMind(
     dodgeReflex: 1,
     wanderAngle: 0,
     laneWidth: 0.68,
+    chattiness: 0.55,
+    quirkiness: 0.55,
     mood: "steady",
     intent: "auto",
     intentTarget: -1,
     intentTimer: 1,
+    squadId: -1,
+    pocketId: -1,
+    pocketTimer: 1,
     flankSide: 1,
     grudgeId: -1,
     grudgeT: 0,
     momentum: 0,
     streak: 0,
+    deathsSinceSwap: 0,
+    swapCd: 0,
+    calloutCd: 0,
+    quirk: "none",
+    quirkT: 0,
+    quirkCd: 4,
+    quirkAngle: 0,
+    sightX: 0,
+    sightZ: 0,
     seed: hashSeed(matchSeed, playerId),
   };
 
@@ -220,6 +447,15 @@ export function createBotMind(
     flankDrive += randRange(mind, -0.1, 0.25);
   }
 
+  // Tier personality nuance: Aces play a bit sharper & bolder; Rookies wander & explore more
+  if (tier === "ace") {
+    boldness += 0.1;
+    objectiveFocus += 0.06;
+  } else if (tier === "rookie") {
+    independence += 0.1;
+    itemGreed += 0.08;
+  }
+
   mind.aggression = clamp(aggression, 0.2, 1.0);
   mind.boldness = clamp(boldness, 0.2, 1.0);
   mind.flankDrive = clamp(flankDrive, 0.05, 1.0);
@@ -237,6 +473,18 @@ export function createBotMind(
   mind.wanderAngle = randRange(mind, 0, Math.PI * 2);
   mind.laneWidth = randRange(mind, 0.52, 0.84);
   mind.flankSide = mindRand(mind) < 0.5 ? -1 : 1;
+  mind.chattiness = randRange(mind, 0.25, 1.0);
+  mind.quirkiness = clamp(randRange(mind, 0.25, 0.95) + (tier === "rookie" ? 0.18 : tier === "ace" ? -0.12 : 0), 0.15, 1.0);
+  mind.quirkCd = randRange(mind, 12, 24);
+
+  // Loose 2-4 bot micro-squad grouping (lone-wolf mavericks/flankers get squadId = -1)
+  const loneWolf = (arch === "maverick" || arch === "flanker") && mindRand(mind) < 0.45;
+  mind.squadId = loneWolf ? -1 : Math.floor(teamSlot / 3);
+  mind.pocketId = (pureHash(matchSeed, (mind.squadId >= 0 ? mind.squadId : playerId) * 29 + team * 7) % 12);
+  mind.pocketTimer = randRange(mind, 8, 22);
+  mind.quirkCd = randRange(mind, 4.5, 13);
+  mind.swapCd = randRange(mind, 18, 32);
+  mind.calloutCd = randRange(mind, 2, 10);
 
   // Stagger initial decision timer so bots make independent choices asynchronously
   mind.intentTimer = randRange(mind, 0.4, 5.2);
@@ -270,6 +518,21 @@ export function stepBotMind(mind: BotMind, dt: number): void {
   if (mind.intentTimer > 0) {
     mind.intentTimer = Math.max(0, mind.intentTimer - dt);
   }
+  if (mind.pocketTimer > 0) {
+    mind.pocketTimer = Math.max(0, mind.pocketTimer - dt);
+  }
+  if (mind.swapCd > 0) {
+    mind.swapCd = Math.max(0, mind.swapCd - dt);
+  }
+  if (mind.calloutCd > 0) {
+    mind.calloutCd = Math.max(0, mind.calloutCd - dt);
+  }
+  if (mind.quirkT > 0) {
+    mind.quirkT = Math.max(0, mind.quirkT - dt);
+    if (mind.quirkT <= 0) mind.quirk = "none";
+  } else if (mind.quirkCd > 0) {
+    mind.quirkCd = Math.max(0, mind.quirkCd - dt);
+  }
   if (mind.grudgeT > 0) {
     mind.grudgeT = Math.max(0, mind.grudgeT - dt);
     if (mind.grudgeT <= 0) {
@@ -284,9 +547,10 @@ export function stepBotMind(mind: BotMind, dt: number): void {
   mind.mood = computeMood(mind);
 }
 
-/** Record that this bot scored a KO; boosts confidence and clears avenged grudge. */
+/** Record that this bot scored a KO; boosts confidence, clears grudge, and may spark a brief celebration hop. */
 export function onBotKo(mind: BotMind, victimId: number): void {
   mind.streak += 1;
+  mind.deathsSinceSwap = 0;
   let boost = 0.34;
   if (mind.grudgeId >= 0 && victimId === mind.grudgeId) {
     mind.grudgeId = -1;
@@ -294,6 +558,12 @@ export function onBotKo(mind: BotMind, victimId: number): void {
     boost += 0.22;
   }
   mind.momentum = clamp(mind.momentum + boost, -1, 1);
+  // Expressive bots occasionally celebrate a clean knockout with 1-2 quick victory hops (cancelled if threatened)
+  if (mind.quirk === "none" && mindRand(mind) < 0.28 + mind.quirkiness * 0.28) {
+    mind.quirk = "celebrate";
+    mind.quirkT = randRange(mind, 0.45, 0.85);
+    mind.quirkAngle = randRange(mind, -1.2, 1.2);
+  }
   // On a hot streak, shorten timer slightly to press advantage
   if (mind.streak >= 2 && mind.intentTimer > 2.5) {
     mind.intentTimer *= 0.7;
@@ -301,21 +571,140 @@ export function onBotKo(mind: BotMind, victimId: number): void {
   mind.mood = computeMood(mind);
 }
 
-/** Record that this bot was KO'd/downed; sets a vendetta, shifts side, and prompts a fresh tactic. */
+/** Record that this bot was KO'd/downed; sets a vendetta, shifts side, tracks death streak, and prompts a fresh tactic. */
 export function onBotDowned(mind: BotMind, killerId: number): void {
   mind.streak = 0;
+  mind.deathsSinceSwap += 1;
+  mind.quirk = "none";
+  mind.quirkT = 0;
   mind.momentum = clamp(mind.momentum - 0.38, -1, 1);
   if (killerId >= 0) {
     mind.grudgeId = killerId;
     mind.grudgeT = randRange(mind, 15, 25);
   }
-  // Adapt after getting beaten: usually switch flank side
+  // Adapt after getting beaten: usually switch flank side & rotate roaming pocket
   if (mindRand(mind) < 0.65) {
     mind.flankSide = mind.flankSide === 1 ? -1 : 1;
+  }
+  if (mindRand(mind) < 0.55) {
+    mind.pocketTimer = 0;
   }
   // Re-evaluate personal plan quickly after respawning
   mind.intentTimer = randRange(mind, 0.25, 1.1);
   mind.mood = computeMood(mind);
+}
+
+/**
+ * Roll a safe, human-like micro-quirk when the bot is not under immediate fire or carrying a flag:
+ * - "scan": 0.45–0.95s tactical pause while glancing left/right (checking the horizon / map)
+ * - "sightsee": 2.4–4.2s scenic arc toward a nearby vista or off-lane point
+ * - "burstRest": brief 0.35–0.6s rhythm pause
+ */
+export function maybeStartQuirk(
+  mind: BotMind,
+  x: number,
+  z: number,
+  halfX: number,
+  halfZ: number,
+  safeToPause: boolean,
+): void {
+  if (!safeToPause || mind.quirk !== "none" || mind.quirkCd > 0) return;
+  const chance = 0.08 + mind.quirkiness * 0.14;
+  if (mindRand(mind) > chance) {
+    mind.quirkCd = randRange(mind, 4.5, 10.5);
+    return;
+  }
+  const roll = mindRand(mind);
+  if (roll < 0.55) {
+    mind.quirk = "scan";
+    mind.quirkT = randRange(mind, 0.42, 0.92);
+    mind.quirkAngle = (mindRand(mind) < 0.5 ? -1 : 1) * randRange(mind, 0.45, 1.15);
+    mind.quirkCd = randRange(mind, 8, 17);
+  } else {
+    mind.quirk = "sightsee";
+    mind.quirkT = randRange(mind, 2.2, 4.0);
+    const ang = mindRand(mind) * Math.PI * 2;
+    const dist = randRange(mind, 10, 22);
+    mind.sightX = clamp(x + Math.cos(ang) * dist, 10 - halfX, halfX - 10);
+    mind.sightZ = clamp(z + Math.sin(ang) * dist, 10 - halfZ, halfZ - 10);
+    mind.quirkCd = randRange(mind, 12, 24);
+  }
+}
+
+export interface SwapDecisionContext {
+  currentAnimal: string;
+  allowedAnimals: readonly string[];
+  teamMedics: number;
+  teamSize: number;
+  isMedic: boolean;
+  allowMedic: boolean;
+  waterHeavy: boolean;
+}
+
+/**
+ * Decide whether a bot swaps animals between respawns to adapt like a real online player.
+ * Enforces the v1.0 Axolotl-only medic rule: never drops the team's last medic, and may
+ * counter-swap into Axolotl when the team needs heals.
+ */
+export function chooseRespawnSwap(mind: BotMind, ctx: SwapDecisionContext): string | null {
+  if (mind.swapCd > 0 || ctx.allowedAnimals.length < 2) return null;
+  // Never leave a team with 0 medics if this bot is the last Axolotl.
+  if (ctx.isMedic && ctx.teamMedics <= 1) return null;
+
+  // Higher desire to swap after consecutive deaths, or when team lacks a medic.
+  const needMedic = ctx.allowMedic && ctx.teamSize >= 6 && ctx.teamMedics === 0 && ctx.allowedAnimals.includes("axolotl");
+  let chance = 0;
+  if (needMedic) chance = 0.55;
+  else if (mind.deathsSinceSwap >= 3) chance = 0.42;
+  else if (mind.deathsSinceSwap === 2) chance = 0.24;
+  else if (mind.deathsSinceSwap === 1 && mind.archetype === "maverick") chance = 0.1;
+
+  if (chance <= 0 || mindRand(mind) > chance) return null;
+
+  let pick: string;
+  if (needMedic && ctx.currentAnimal !== "axolotl") {
+    pick = "axolotl";
+  } else {
+    const pool = ctx.allowedAnimals.filter((id) => {
+      if (id === ctx.currentAnimal) return false;
+      // Don't flood the team with too many medics
+      if (id === "axolotl" && (!ctx.allowMedic || ctx.teamMedics >= Math.max(1, Math.floor(ctx.teamSize / 6)))) return false;
+      return true;
+    });
+    if (!pool.length) return null;
+    pick = pool[Math.floor(mindRand(mind) * pool.length)]!;
+  }
+
+  mind.deathsSinceSwap = 0;
+  mind.swapCd = randRange(mind, 24, 46);
+  return pick;
+}
+
+const CALLOUT_LINES: Record<CalloutKind, readonly string[]> = {
+  push: ["Pushing up!", "Moving in!", "Pressing the objective!", "Let's push!"],
+  flank: ["Flanking wide!", "Taking the side route", "Going around back!", "Cutting off the flank"],
+  defend: ["Holding this zone", "Watching the flag!", "Defending here!", "Got the backline"],
+  medic_need: ["Need a medic!", "Low HP here!", "Anyone got heals?", "Patch me up!"],
+  medic_omw: ["On my way!", "Hold on, coming!", "Got your heals!", "Incoming medic!"],
+  medic_flag: ["Heal flag down!", "Group up for heals!", "Healing zone up!"],
+  escort: ["Cover me!", "Got the flag!", "Escort me back!", "Bringing it home!"],
+  chase: ["Stop the carrier!", "They got our flag!", "Chasing the thief!"],
+  nice: ["Nice shot!", "Clean play!", "Let's go!", "Clutch!"],
+  crown: ["Crown down!", "Took out the leader!", "New leader incoming!"],
+  swap: ["Switching to", "Swapping to", "Trying out"],
+  ack: ["On it!", "Roger!", "Copy that!", "Right behind you!"],
+  gg: ["GG!", "Great match!", "Close one!"],
+};
+
+/** Pick a natural, short multiplayer callout line for a bot. */
+export function pickBotCallout(mind: BotMind, kind: CalloutKind, detail?: string): string {
+  const bank = CALLOUT_LINES[kind];
+  const base = bank[Math.floor(mindRand(mind) * bank.length)]!;
+  if (kind === "swap" && detail) return `${base} ${detail}`;
+  if ((kind === "push" || kind === "defend") && detail && mindRand(mind) < 0.65) {
+    return kind === "push" ? `Pushing ${detail}!` : `Defending ${detail}!`;
+  }
+  return base;
 }
 
 function pickFromArray(mind: BotMind, arr: number[]): number {
@@ -331,23 +720,38 @@ export function choosePersonalIntent(mind: BotMind, ctx: BotDecisionContext): Bo
   const isConquest = ctx.mode === "conquest";
   const isDeathmatch = ctx.mode === "deathmatch" || ctx.mode === "horde";
 
+  // When crowded by allies, strongly prefer peeling off to roam/flank/ambush another sector!
+  const crowded = ctx.nearAllies >= 4;
+  const crowdPushScale = crowded ? 0.52 : 1;
+  const crowdSpreadBoost = crowded ? 1.75 : 1;
+
   const wPush =
     (0.55 + mind.objectiveFocus * 1.1 + mind.boldness * 0.55) *
     (mind.archetype === "rusher" ? 1.35 : 1) *
     (mind.mood === "bold" ? 1.3 : mind.mood === "cautious" ? 0.68 : 1) *
-    (isDeathmatch ? 0.35 : 1);
+    (isDeathmatch ? 0.35 : 1) *
+    crowdPushScale;
 
   const wFlank =
-    (0.35 + mind.flankDrive * 1.35 + mind.independence * 0.45) *
+    (0.38 + mind.flankDrive * 1.35 + mind.independence * 0.45) *
     (mind.archetype === "flanker" ? 1.45 : 1) *
     (mind.mood === "sneaky" ? 1.35 : 1) *
-    (ctx.flagCount > 0 || !isDeathmatch ? 1.1 : 0.75);
+    (ctx.flagCount > 0 || !isDeathmatch ? 1.1 : 0.85) *
+    crowdSpreadBoost;
 
+  const wRoam =
+    (0.32 + mind.independence * 1.15 + mind.flankDrive * 0.55) *
+    (mind.archetype === "maverick" || mind.archetype === "flanker" ? 1.4 : 1) *
+    (mind.tier === "rookie" ? 1.35 : 1) *
+    (isDeathmatch ? 1.25 : 0.95) *
+    crowdSpreadBoost;
+
+  const quietHomeOnly = isConquest && ctx.ownedFlags.length <= 1 && ctx.contestedFlags.length === 0 && ctx.nearEnemies === 0;
   const wDefend =
     (0.3 + mind.objectiveFocus * 0.85 + (1 - mind.aggression) * 0.55 + (1 - mind.boldness) * 0.4) *
     (mind.archetype === "tactician" ? 1.4 : 1) *
     (mind.mood === "cautious" ? 1.45 : 1) *
-    (ctx.ownedFlags.length > 0 ? 1.25 : isConquest ? 0.4 : 0.7) *
+    (quietHomeOnly ? 0.25 : ctx.ownedFlags.length > 0 ? 1.25 : isConquest ? 0.4 : 0.7) *
     (ctx.contestedFlags.length > 0 ? 1.25 : 1) *
     (isDeathmatch ? 0.25 : 1);
 
@@ -371,12 +775,13 @@ export function choosePersonalIntent(mind: BotMind, ctx: BotDecisionContext): Bo
 
   const wAmbush =
     (ctx.hasCoverNearby || isConquest)
-      ? (0.2 + mind.ambushBias * 1.25 + mind.flankDrive * 0.35) *
+      ? (0.22 + mind.ambushBias * 1.25 + mind.flankDrive * 0.35) *
         (mind.mood === "sneaky" || mind.mood === "cautious" ? 1.35 : 1) *
-        (ctx.nearEnemies > ctx.nearAllies ? 1.25 : 1)
+        (ctx.nearEnemies > ctx.nearAllies ? 1.25 : 1) *
+        (crowded ? 1.25 : 1)
       : 0.08;
 
-  const wAuto = 0.25 + (1 - mind.independence) * 0.75;
+  const wAuto = 0.22 + (1 - mind.independence) * 0.65;
 
   const candidates: Array<{ intent: BotIntent; w: number }> = [
     { intent: "push", w: Math.max(0.02, wPush) },
@@ -385,6 +790,7 @@ export function choosePersonalIntent(mind: BotMind, ctx: BotDecisionContext): Bo
     { intent: "hunt", w: Math.max(0.02, wHunt) },
     { intent: "scavenge", w: Math.max(0.02, wScavenge) },
     { intent: "ambush", w: Math.max(0.02, wAmbush) },
+    { intent: "roam", w: Math.max(0.02, wRoam) },
     { intent: "auto", w: Math.max(0.02, wAuto) },
   ];
 
@@ -435,7 +841,7 @@ export function choosePersonalIntent(mind: BotMind, ctx: BotDecisionContext): Bo
   }
 
   // Occasionally switch flank corridor on re-plan for unpredictability
-  if (mindRand(mind) < (chosen === "flank" ? 0.35 : 0.22)) {
+  if (mindRand(mind) < (chosen === "flank" || chosen === "roam" ? 0.42 : 0.22)) {
     mind.flankSide = mind.flankSide === 1 ? -1 : 1;
   }
 
@@ -450,7 +856,7 @@ export function choosePersonalIntent(mind: BotMind, ctx: BotDecisionContext): Bo
 /**
  * Per-bot utility score bias for any candidate goal option in cpuGoal.
  * Bounded so critical plays (last-hit retreat, carrier scoring, reviving downed allies)
- * stay reliable while fights, steals, flanks, stations, ambushes, and vendettas diverge.
+ * stay reliable while fights, steals, flanks, skirmish pockets, stations, ambushes, and vendettas diverge.
  */
 export function scoreBiasForOption(
   mind: BotMind,
@@ -459,8 +865,18 @@ export function scoreBiasForOption(
   hpRatio: number,
 ): number {
   // Never undermine critical safety or flag-scoring / carrier-chase invariants
-  if (tag === "score" || tag === "return" || tag === "revive" || tag === "save" || tag === "stage") {
+  if (
+    tag === "score" ||
+    tag === "return" ||
+    tag === "revive" ||
+    tag === "save" ||
+    tag === "stage" ||
+    tag === "humanPing"
+  ) {
     return 0;
+  }
+  if (tag === "bombrun" || tag === "volley") {
+    return 7;
   }
   if (tag === "retreat") {
     // Preserve last-hit cautious retreat behavior reliably
@@ -473,7 +889,7 @@ export function scoreBiasForOption(
 
   let bias = 0;
 
-  if (tag === "fight" || tag === "hunt" || tag === "vendetta") {
+  if (tag === "fight" || tag === "brawl" || tag === "shore" || tag === "hunt" || tag === "vendetta") {
     bias += (mind.aggression - 0.5) * 16 + (mind.boldness - 0.5) * 6;
     if (mind.intent === "hunt") bias += 8;
     if (mind.mood === "bold") bias += 4;
@@ -494,6 +910,11 @@ export function scoreBiasForOption(
     bias += (mind.objectiveFocus - 0.5) * 14 + (mind.boldness - 0.5) * 7;
     if (mind.intent === "push") bias += 7;
     if (mind.archetype === "rusher") bias += 5;
+  } else if (tag === "pocket" || tag === "roam" || tag === "sightsee") {
+    bias += (mind.independence - 0.5) * 8 + (mind.flankDrive - 0.5) * 5;
+    if (mind.intent === "roam") bias += 7;
+    if (mind.archetype === "maverick" || mind.archetype === "flanker") bias += 3;
+    if (mind.tier === "rookie") bias += 2;
   } else if (tag.startsWith("cap_")) {
     bias += (mind.objectiveFocus - 0.5) * 13 + (mind.boldness - 0.5) * 6;
     if (mind.intent === "push") bias += 8;
