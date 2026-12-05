@@ -1,5 +1,5 @@
 /**
- * FLAG CATCH. Three lands in a row (yours, the middle, the enemy's), two
+ * Flag Pop. Three lands in a row (yours, the middle, the enemy's), two
  * teams of 8 to 64 animals, flags, bases, firecrackers and power ups.
  *
  * Flow: the title screen, then pick your animal, world, mode and team size,
@@ -7,6 +7,7 @@
  */
 import * as THREE from "three";
 import { ANIMALS, flies, isMedicAnimal } from "./animals";
+import { GAME_NAME } from "./brand";
 import { type Mood, buzz, distanceGain, moodTone, music, setWeatherAmbience, sfx, unlockAudio } from "./audio";
 import { Fx } from "./fx";
 import { type DailyResult, type DeathMark, type FeedLine, type MatchStats, type TitleDaily, createHud } from "./hud";
@@ -2780,7 +2781,7 @@ async function onlineReady(): Promise<{ env: RoomEnv } | { why: string }> {
 }
 
 const NOT_ONLINE: Record<string, [string, string]> = {
-  offsite: ["PLAY ONLINE", "Online matches are played on TrueAIGaming.com. Open Flag Catch there to play with friends."],
+  offsite: ["PLAY ONLINE", `Online matches are played on TrueAIGaming.com. Open ${GAME_NAME} there to play with friends.`],
   signin: ["SIGN IN TO PLAY ONLINE", "Sign in to your TrueAIGaming.com account to play online. Only your username is shown to other players."],
   down: ["CAN'T GO ONLINE", "Online play isn't reachable right now. Try again in a little while."],
 };

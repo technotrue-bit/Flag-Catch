@@ -1,5 +1,5 @@
 /**
- * FLAG CATCH: team game plans. Each CPU team picks an overall plan at the
+ * Flag Pop: team game plans. Each CPU team picks an overall plan at the
  * start of a match (never the same one as the other team, and never one it
  * just used) and rethinks it every so often, sooner when the score changes.
  * A plan sets how the team splits up (how many raid, guard and hunt), how its
