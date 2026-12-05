@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { PeerDeltaState, decodeBinarySnap, decodeCheckpoint, encodeBinarySnap, encodeCheckpoint } from "./codec";
 import { HORDE_RING_RADIUS, NO_INPUT, createMatch, hordeRingSpot, step, tune } from "./sim";
-import { CONQUEST_CAP_RADIUS, CONQUEST_MAP, DEATHMATCH_MAPS, MAPS, WORLD_HALF_X, WORLD_HALF_Z, isWater, mapFor, presetFor } from "./terrain";
+import { CONQUEST_CAP_RADIUS, CONQUEST_MAP, DEATHMATCH_MAPS, MAPS, WORLD_HALF_X, WORLD_HALF_Z, isWater, mapFor, presetFor, surfaceHeight } from "./terrain";
 import { applySnap } from "./net/snap";
+import { ANIMALS } from "./animals";
 import { SETUP_VERSION, checkSetup, guestMatch, hostMatch, newSetup } from "./net/match";
 
 /** The v1.0 presets, written out so a later edit to DEATHMATCH_MAPS can't silently move the target. */
@@ -127,6 +128,48 @@ describe("v1.1 Horde ring spawn", () => {
     const southOfFlag = spawns.filter(([, z]) => z > f.z).length;
     expect(southOfFlag).toBeGreaterThan(0);
     for (const [x, z] of spawns) expect(Math.hypot(x - f.x, z - f.z)).toBeGreaterThan(12);
+  });
+});
+
+describe("v1.1 Horde pacing (ring spawn weakened to about today's difficulty)", () => {
+  const hm = () => createMatch({ seed: 5, humanAnimal: "lion", perTeam: 8, duration: 600, flagsPerTeam: 1, mode: "horde", world: "home", horde: { maxWaves: 15, teamSize: 8, enemyCap: 40 } });
+
+  it("holds the first wave back, so the first enemy reaches the flag in about the 27 s main takes", () => {
+    expect(tune.hordeFirstDelay).toBe(15);
+    const m = hm();
+    for (const p of m.players) if (p.team === 0) p.stun = 999;
+    let firstSpawn = -1;
+    for (let i = 0; i < 60 * 20 && firstSpawn < 0; i++) {
+      step(m, NO_INPUT);
+      if (m.players.some((p) => p.team === 1 && p.out === 0)) firstSpawn = m.time;
+    }
+    expect(firstSpawn).toBeGreaterThan(tune.hordeFirstDelay);
+    expect(firstSpawn).toBeLessThan(tune.hordeFirstDelay + 2);
+  });
+
+  it("wave enemies run at hordeEnemySpeed of the pace the same animal runs on a defending team", () => {
+    expect(tune.hordeEnemySpeed).toBeGreaterThan(0.5);
+    expect(tune.hordeEnemySpeed).toBeLessThan(0.8);
+    const run = (team: 0 | 1) => {
+      const m = hm();
+      const p = m.players.find((q) => q.team === team && q.def.cls === "land" && q.id !== 0)!;
+      for (const o of m.players) if (o.id !== p.id) o.stun = 999;
+      p.cpu = false;
+      p.def = ANIMALS.lion; // same animal either side
+      p.out = 0;
+      p.stun = 0;
+      p.x = 0;
+      p.z = 12;
+      p.y = surfaceHeight(0, 12);
+      p.onSurface = true;
+      const drive = { ...NO_INPUT, dirX: 0, dirZ: -1 };
+      for (let i = 0; i < 90; i++) step(m, NO_INPUT, (q) => (q.id === p.id ? drive : NO_INPUT));
+      return p.speed;
+    };
+    const defender = run(0);
+    const enemy = run(1);
+    expect(defender).toBeGreaterThan(5);
+    expect(enemy / defender).toBeCloseTo(tune.hordeEnemySpeed, 1);
   });
 });
 

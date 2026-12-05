@@ -226,6 +226,14 @@ export const tune = {
    */
   hordeRingRadius: 110,
   hordeRingMin: 60,
+  /**
+   * Horde pacing (v1.1). The ring puts enemies about 7 s from the flag instead of the 25+ s of running they had
+   * from the north base, so they run at 65% speed (about 11 s to close 110 m) and the first wave
+   * holds back 15 s, which puts the first enemy at the flag at about 28 s, as before. Together these bring bot
+   * defenders' loss rate back to today's level (see the PR sweep). Set to 1 and 0 for the plain ring.
+   */
+  hordeEnemySpeed: 0.65,
+  hordeFirstDelay: 15,
   /** Conquest Control constants. */
   conquestTarget: 1000,
   conquestDominanceLead: 400,
@@ -1233,7 +1241,7 @@ export function createMatch(opts: MatchOptions): Match {
             toSpawn: wt,
             waveDefeated: 0,
             active: 0,
-            spawnCd: 0.4,
+            spawnCd: 0.4 + tune.hordeFirstDelay,
             breakT: 0,
           };
         })()
@@ -1936,7 +1944,8 @@ function speedFor(m: Match, p: Player): number {
       ? 1 + p.glideDiveT / tune.glideDiveDuration
       : 1;
   const crown = p.crownBuffT > 0 ? tune.crownSpeedBoost : 1;
-  const boost = (p.turboT > 0 ? tune.turboBoost : 1) * (p.starT > 0 ? tune.starBoost : 1) * hop * glideDive * crown;
+  const horde = m.mode === "horde" && p.team === 1 ? tune.hordeEnemySpeed : 1;
+  const boost = (p.turboT > 0 ? tune.turboBoost : 1) * (p.starT > 0 ? tune.starBoost : 1) * hop * glideDive * crown * horde;
   if (p.medium === "air" || flies(p.def)) return p.def.airSpeed * boost;
   if (p.medium === "water") return p.def.waterSpeed * (p.diving ? tune.diveSpeed : 1) * boost;
   return p.def.landSpeed * boost;
