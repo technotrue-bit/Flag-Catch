@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { BEND, dip, overHorizon, pinDip } from "./globe";
+import * as THREE from "three";
+import { BEND, bentBounds, dip, overHorizon, pinDip } from "./globe";
 
 describe("the globe", () => {
   it("dips with the square of the distance", () => {
@@ -45,5 +46,44 @@ describe("the globe", () => {
     for (let d = 5; d < 400; d += 7) {
       for (const top of [0, 3, 8]) if (overHorizon(eye, d, top)) expect(angle(d, top)).toBeLessThan(horizon);
     }
+  });
+});
+
+describe("culling with the bend", () => {
+  it("keeps every bent point of a box inside its bent bounds", () => {
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
+    const out = new THREE.Box3();
+    for (let n = 0; n < 500; n++) {
+      const cx = rnd() * 200;
+      const cz = rnd() * 200;
+      const box = new THREE.Box3(new THREE.Vector3(rnd() * 300, rnd() * 10, rnd() * 300), new THREE.Vector3());
+      box.max.set(box.min.x + Math.abs(rnd()) * 80, box.min.y + Math.abs(rnd()) * 20, box.min.z + Math.abs(rnd()) * 80);
+      bentBounds(box, cx, cz, out);
+      for (let k = 0; k < 20; k++) {
+        const x = box.min.x + ((rnd() + 1) / 2) * (box.max.x - box.min.x);
+        const y = box.min.y + ((rnd() + 1) / 2) * (box.max.y - box.min.y);
+        const z = box.min.z + ((rnd() + 1) / 2) * (box.max.z - box.min.z);
+        const bentY = y - dip(x - cx, z - cz);
+        expect(bentY).toBeGreaterThanOrEqual(out.min.y - 1e-9);
+        expect(bentY).toBeLessThanOrEqual(out.max.y + 1e-9);
+      }
+    }
+  });
+
+  it("drops a far prop the bend pulls under the view, and never one in plain sight", () => {
+    const cam = new THREE.PerspectiveCamera(60, 812 / 375, 0.5, 1000);
+    cam.position.set(0, 6, 0);
+    cam.lookAt(0, 4, -100);
+    cam.updateMatrixWorld();
+    const frustum = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+    const out = new THREE.Box3();
+    // 500 m out a 3 m post is drawn 375 m lower: flat it's in view, bent it's below the bottom of the screen.
+    const far = new THREE.Box3(new THREE.Vector3(-1, 0, -501), new THREE.Vector3(1, 3, -499));
+    expect(frustum.intersectsBox(far)).toBe(true);
+    expect(frustum.intersectsBox(bentBounds(far, 0, 0, out))).toBe(false);
+    // 30 m out it's still on screen.
+    const near = new THREE.Box3(new THREE.Vector3(-1, 0, -31), new THREE.Vector3(1, 3, -29));
+    expect(frustum.intersectsBox(bentBounds(near, 0, 0, out))).toBe(true);
   });
 });
