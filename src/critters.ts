@@ -295,7 +295,19 @@ function makeAnimal(id: string, team: string): AnimalRig {
       add(limb("#4f9d5a", 0.2, [0, 0.62, -0.65], [0, 0.32, -1.45]));
       add(ball("#4f9d5a", 0.22, 0.22, 0.3, 0, 0.3, -1.55));
       for (const s of [-1, 1]) add(ball("#4f9d5a", 0.3, 0.3, 0.42, s * 0.3, 0.32, 0.1));
-      for (const s of [-1, 1]) flap(s * 0.44, 1.05, 0.25, limb("#4f9d5a", 0.11, [0, 0, 0], [s * 0.12, -0.4, 0.15]));
+      // Arms with a ski pole in each hand, planted back and out to push off.
+      for (const s of [-1, 1]) {
+        flap(
+          s * 0.44,
+          1.05,
+          0.25,
+          limb("#4f9d5a", 0.11, [0, 0, 0], [s * 0.12, -0.4, 0.15]),
+          ball("#4f9d5a", 0.22, 0.2, 0.22, s * 0.13, -0.42, 0.17),
+          limb(TIRE, 0.05, [s * 0.15, -0.26, 0.2], [s * 0.18, -0.5, 0.15]),
+          limb(METAL, 0.035, [s * 0.16, -0.4, 0.17], [s * 0.72, -0.98, -0.32]),
+          ball(TIRE, 0.16, 0.05, 0.16, s * 0.67, -0.9, -0.28),
+        );
+      }
       head.position.set(0, 1.45, 0.32);
       head.add(ball("#4f9d5a", 0.82, 0.62, 0.78));
       head.add(ball("#4f9d5a", 0.62, 0.3, 1.0, 0, -0.12, 0.55));
@@ -306,6 +318,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
         head.add(ball("#4f9d5a", 0.3, 0.3, 0.3, s * 0.2, 0.24, 0.12));
       }
       eyes(head, 0.2, 0.3, 0.24, 0.11);
+      for (const s of [-1, 1]) head.add(ball(BLUSH, 0.15, 0.09, 0.06, s * 0.28, 0.04, 0.33, false));
       head.add(ball(team, 0.84, 0.15, 0.8, 0, 0.1, -0.02));
       flagMount.position.set(0, 1.6, -0.6);
       style = "swim";
@@ -326,7 +339,10 @@ function makeAnimal(id: string, team: string): AnimalRig {
       add(ball("#fff0b3", 0.6, 0.56, 0.42, 0, 1.38, 0.1));
       for (const s of [-1, 1]) {
         add(limb("#ff9f1c", 0.06, [s * 0.2, 1.1, -0.2], [s * 0.25, 0.85, 0.05]));
-        flap(s * 0.43, 1.52, -0.2, ball("#f2b33d", 0.16, 0.5, 0.62, s * 0.06, -0.12, 0));
+        // Wings reach forward and wrap the grips, so they hold still.
+        add(ball("#f2b33d", 0.2, 0.46, 0.5, s * 0.44, 1.46, -0.12));
+        add(limb("#f2b33d", 0.1, [s * 0.44, 1.42, -0.02], [s * 0.4, 1.3, 0.52]));
+        add(ball("#f2b33d", 0.24, 0.22, 0.26, s * 0.4, 1.28, 0.62));
       }
       for (let k = -1; k <= 1; k++) add(ball("#f2b33d", 0.14, 0.12, 0.5, k * 0.12, 1.45, -0.72));
       head.position.set(0, 1.98, -0.05);
@@ -335,7 +351,12 @@ function makeAnimal(id: string, team: string): AnimalRig {
       eyes(head, 0.17, 0.06, 0.3, 0.12);
       blush(head, 0.28, -0.1, 0.28);
       head.add(ball(team, 0.82, 0.5, 0.82, 0, 0.17, -0.04));
-      head.add(rbox("#2b3a55", 0.6, 0.12, 0.12, 0, 0.2, 0.36, 0.05));
+      // Goggles pushed up on the beanie: a navy frame and two blue lenses.
+      head.add(rbox("#2b3a55", 0.66, 0.08, 0.08, 0, 0.22, 0.32, 0.03));
+      for (const s of [-1, 1]) {
+        head.add(rbox("#2b3a55", 0.28, 0.2, 0.1, s * 0.15, 0.24, 0.38, 0.06));
+        head.add(ball("#7cc8ff", 0.22, 0.14, 0.04, s * 0.15, 0.24, 0.43, false));
+      }
       for (let k = 0; k < 3; k++) head.add(ball("#ff7a3d", 0.1, 0.24, 0.1, 0, 0.45 + k * 0.02, -0.08 - k * 0.11));
       flagMount.position.set(0, 1.75, -0.85);
       break;
@@ -376,8 +397,12 @@ function makeAnimal(id: string, team: string): AnimalRig {
       for (const [x, z] of [[-0.45, 0.95], [0.45, 0.95], [-0.45, -0.95], [0.45, -0.95]] as const) wheelAt(wheel(x, 0.17, z, 0.16, 0.16, "#ffd166"));
       add(ball("#8a5a3b", 1.5, 1.35, 1.9, 0, 1.25, -0.1));
       for (let k = 0; k < 4; k++) add(ball("#9d6b48", 0.55, 0.4, 0.55, Math.sin(k * 2.1) * 0.35, 1.85, -0.6 + k * 0.3));
-      for (const [x, z] of [[-0.45, 0.55], [0.45, 0.55], [-0.45, -0.7], [0.45, -0.7]] as const) add(limb("#7a4d33", 0.2, [x, 0.9, z], [x, 0.48, z]));
+      for (const [x, z] of [[-0.45, 0.55], [0.45, 0.55], [-0.45, -0.7], [0.45, -0.7]] as const) {
+        add(limb("#7a4d33", 0.2, [x, 0.9, z], [x, 0.48, z]));
+        add(ball("#f4e6cf", 0.2, 0.1, 0.12, x, 0.42, z + 0.17, false));
+      }
       add(limb("#7a4d33", 0.06, [0, 1.2, -1.0], [0, 0.9, -1.25]));
+      add(ball("#9d6b48", 0.22, 0.26, 0.22, 0, 0.86, -1.3));
       head.position.set(0, 1.75, 0.85);
       head.add(ball("#7a4d33", 1.15, 1.05, 0.95));
       head.add(limb("#7a4d33", 0.14, [0, -0.15, 0.4], [0, -0.55, 0.55]));
@@ -389,11 +414,13 @@ function makeAnimal(id: string, team: string): AnimalRig {
       eyes(head, 0.24, 0.1, 0.44, 0.12);
       blush(head, 0.36, -0.12, 0.4);
       head.add(ball(team, 1.0, 0.42, 0.86, 0, 0.42, -0.05));
-      head.add(ball(WHITE, 0.24, 0.24, 0.24, 0, 0.66, -0.05));
+      head.add(ball(team, 1.04, 0.14, 0.9, 0, 0.3, -0.05));
+      head.add(ball(WHITE, 0.36, 0.34, 0.36, 0, 0.7, -0.05));
       for (const s of [-1, 1]) {
         const ear = new THREE.Group();
         ear.position.set(s * 0.55, 0.05, -0.05);
         ear.add(ball("#6b4430", 0.16, 0.78, 0.66, s * 0.06, 0, 0));
+        ear.add(ball("#e8a0a0", 0.06, 0.5, 0.42, s * 0.0, -0.02, 0.06, false));
         head.add(ear);
         wings.push(ear);
       }
@@ -406,8 +433,11 @@ function makeAnimal(id: string, team: string): AnimalRig {
       add(rbox("#23917b", 1.3, 0.28, 0.9, 0, 0.96, 0.62, 0.1));
       add(rbox(team, 0.32, 0.06, 2.32, 0, 0.9, 0, 0.02));
       for (const [x, z] of [[-0.86, 0.8], [0.86, 0.8], [-0.86, -0.8], [0.86, -0.8]] as const) wheelAt(wheel(x, 0.44, z, 0.44, 0.38));
-      add(cyl(TIRE, 0.15, 0.95, 0, 1.2, 0.85, Math.PI / 2));
-      add(ring("#ff6b5b", 0.13, 0, 1.2, 1.33, 0));
+      // A long barrel on the hood, poking out past the front, with a red muzzle.
+      add(rbox(TIRE, 0.34, 0.2, 0.46, 0, 1.12, 0.5, 0.06));
+      add(cyl("#2b2a3a", 0.15, 1.75, 0, 1.24, 1.05, Math.PI / 2));
+      add(cyl("#ff6b5b", 0.19, 0.16, 0, 1.24, 1.95, Math.PI / 2));
+      add(ball("#1a1524", 0.2, 0.2, 0.04, 0, 1.24, 2.03, false));
       for (const s of [-1, 1]) {
         add(limb(METAL, 0.05, [s * 0.65, 0.9, -0.85], [s * 0.6, 2.2, -0.65]));
         add(limb(METAL, 0.05, [s * 0.6, 2.2, -0.65], [s * 0.6, 1.0, 0.1]));
@@ -423,6 +453,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
       head.add(ball("#2b2340", 0.14, 0.1, 0.1, 0, -0.05, 0.62, false));
       for (const s of [-1, 1]) head.add(cone("#6e7086", 0.14, 0.34, s * 0.22, 0.4, -0.02, 0, 0, -s * 0.25));
       eyes(head, 0.16, 0.08, 0.33, 0.11);
+      blush(head, 0.3, -0.02, 0.27);
       scarf(body, team, 1.58, -0.33, 0.78, 0.7);
       flagMount.position.set(0, 1.6, -0.95);
       break;
@@ -449,7 +480,12 @@ function makeAnimal(id: string, team: string): AnimalRig {
       for (let k = -2; k <= 2; k++) head.add(cone(WHITE, 0.035, 0.08, k * 0.08, -0.14, 0.47, Math.PI, 0, 0, false));
       for (const s of [-1, 1]) for (let k = 0; k < 2; k++) head.add(rbox("#5a6a82", 0.02, 0.18, 0.04, s * 0.41, -0.05, -0.05 - k * 0.1, 0.01));
       eyes(head, 0.2, 0.1, 0.33, 0.12);
+      blush(head, 0.32, -0.06, 0.3);
       head.add(ball(team, 0.84, 0.16, 0.84, 0, 0.18, -0.04));
+      // Headset: ear cups on the band, and a mic reaching round to the mouth.
+      for (const s of [-1, 1]) head.add(cyl("#2b2a3a", 0.12, 0.1, s * 0.42, 0.08, -0.02, 0, 0, Math.PI / 2));
+      head.add(limb("#2b2a3a", 0.025, [0.44, 0.02, 0.04], [0.3, -0.18, 0.36], false));
+      head.add(ball("#2b2a3a", 0.08, 0.08, 0.08, 0.28, -0.19, 0.38, false));
       flagMount.position.set(0, 1.55, -0.85);
       style = "swim";
       break;
@@ -473,10 +509,12 @@ function makeAnimal(id: string, team: string): AnimalRig {
       head.position.set(0, 1.3, 0.05);
       head.add(ball("#ff8a2a", 0.62, 0.58, 0.78));
       head.add(ball("#ffb366", 0.4, 0.3, 0.4, 0, -0.14, 0.12, false));
-      for (const s of [-1, 1]) head.add(ball("#ff5f3a", 0.08, 0.42, 0.42, s * 0.12, 0.05, -0.55));
+      // A big flowing fan tail.
+      for (const s of [-1, 1]) head.add(ball("#ff5f3a", 0.08, 0.56, 0.5, s * 0.13, 0.08 + s * 0.06, -0.6));
       head.add(ball("#ff5f3a", 0.08, 0.3, 0.38, 0, 0.32, -0.05));
       head.add(ball("#ff6b9a", 0.14, 0.1, 0.08, 0, -0.08, 0.4, false));
       eyes(head, 0.17, 0.08, 0.3, 0.12);
+      blush(head, 0.24, -0.08, 0.3);
       for (const s of [-1, 1]) {
         const fin = new THREE.Group();
         fin.position.set(s * 0.28, -0.08, 0.05);
@@ -503,13 +541,22 @@ function makeAnimal(id: string, team: string): AnimalRig {
       for (const s of [-1, 1]) add(limb("#2b2a3a", 0.11, [s * 0.32, 1.5, 0.2], [s * 0.36, 1.45, 0.6]));
       add(limb("#2b2a3a", 0.07, [0, 1.15, -0.45], [0, 1.25, -0.95]));
       add(limb("#2b2a3a", 0.07, [0, 1.25, -0.95], [0, 1.6, -1.15]));
-      add(ball(team, 0.18, 0.18, 0.18, 0, 1.65, -1.16));
+      add(limb("#2b2a3a", 0.07, [0, 1.6, -1.15], [0, 1.88, -1.08]));
+      // The tail's tip in the team color.
+      add(limb(team, 0.1, [0, 1.9, -1.07], [0, 2.08, -0.98]));
       head.position.set(0, 1.98, 0.28);
       head.add(ball("#2b2a3a", 0.76, 0.68, 0.72));
       head.add(ball("#4a4860", 0.38, 0.26, 0.3, 0, -0.14, 0.3));
       head.add(ball("#ff8fb1", 0.12, 0.08, 0.08, 0, -0.06, 0.44, false));
       for (const s of [-1, 1]) head.add(cone("#2b2a3a", 0.13, 0.28, s * 0.25, 0.36, -0.02, 0, 0, -s * 0.3));
       eyes(head, 0.17, 0.08, 0.31, 0.12, "#c9f25c");
+      blush(head, 0.28, -0.1, 0.3);
+      // Sly brows, low at the middle.
+      for (const s of [-1, 1]) {
+        const brow = rbox("#4a4860", 0.2, 0.05, 0.06, s * 0.17, 0.22, 0.36, 0.02);
+        brow.rotation.z = s * 0.3;
+        head.add(brow);
+      }
       head.add(ball(team, 0.78, 0.13, 0.75, 0, 0.17, -0.02));
       flagMount.position.set(0, 1.75, -0.6);
       break;
@@ -533,6 +580,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
       head.add(ball("#5fb8ff", 0.64, 0.6, 0.6));
       head.add(ball("#2b2340", 0.14, 0.06, 0.06, 0, -0.1, 0.3, false));
       eyes(head, 0.22, 0.06, 0.18, 0.13);
+      blush(head, 0.24, -0.1, 0.24);
       head.add(ball(team, 0.66, 0.12, 0.64, 0, 0.15, -0.05));
       flagMount.position.set(0, 1.45, -0.55);
       style = "fly";
@@ -558,34 +606,46 @@ function makeAnimal(id: string, team: string): AnimalRig {
       }
       head.add(ball("#ff9fc0", 0.12, 0.08, 0.08, 0, -0.06, 0.36, false));
       eyes(head, 0.16, 0.08, 0.3, 0.12, "#ffd166");
+      blush(head, 0.26, -0.08, 0.29);
       scarf(body, team, 1.58, 0.0, 0.7, 0.66);
       flagMount.position.set(0, 1.55, -0.5);
       style = "fly";
       break;
     }
     case "frog": {
-      // Pogo stick: the spring part squashes on each bounce.
+      // Pogo stick standing up in front of the frog: its feet on the pegs,
+      // its hands on the bar, and the spring (which squashes on each bounce)
+      // below the pegs.
+      const POLE_Z = 0.5;
       pogo = new THREE.Group();
-      pogo.add(limb(METAL, 0.05, [0, 0.05, 0.1], [0, 0.55, 0.1]));
-      for (let k = 0; k < 4; k++) pogo.add(ring("#ff6b5b", 0.12, 0, 0.12 + k * 0.11, 0.1, Math.PI / 2, true));
+      pogo.add(limb(METAL, 0.045, [0, 0.04, POLE_Z], [0, 0.58, POLE_Z]));
+      for (let k = 0; k < 4; k++) pogo.add(ring("#e8455b", 0.11, 0, 0.12 + k * 0.11, POLE_Z, Math.PI / 2, true));
+      pogo.add(ball(TIRE, 0.14, 0.1, 0.14, 0, 0.04, POLE_Z));
       body.add(pogo);
-      add(limb(METAL, 0.05, [0, 0.6, 0.1], [0, 1.55, 0.25]));
-      add(limb(TIRE, 0.06, [-0.35, 1.55, 0.25], [0.35, 1.55, 0.25]));
-      add(rbox(team, 0.9, 0.08, 0.26, 0, 0.62, 0.1, 0.03));
-      add(ball("#5fcf5a", 0.95, 0.88, 0.85, 0, 1.05, -0.08));
-      add(ball("#d8f5a0", 0.62, 0.6, 0.36, 0, 1.0, 0.22));
+      add(limb("#e8455b", 0.06, [0, 0.6, POLE_Z], [0, 1.42, POLE_Z]));
+      add(limb(METAL, 0.04, [-0.34, 1.45, POLE_Z], [0.34, 1.45, POLE_Z]));
+      for (const s of [-1, 1]) add(limb(TIRE, 0.06, [s * 0.22, 1.45, POLE_Z], [s * 0.4, 1.45, POLE_Z]));
+      add(rbox(TIRE, 0.78, 0.07, 0.22, 0, 0.62, POLE_Z, 0.03));
+      add(ball("#5fcf5a", 0.92, 0.86, 0.8, 0, 1.12, -0.05));
+      add(ball("#d8f5a0", 0.6, 0.6, 0.34, 0, 1.06, 0.24));
       for (const s of [-1, 1]) {
-        add(ball("#4fb84f", 0.42, 0.55, 0.55, s * 0.4, 0.8, -0.1));
-        add(ball("#4fb84f", 0.3, 0.12, 0.42, s * 0.32, 0.7, 0.15));
-        add(limb("#5fcf5a", 0.1, [s * 0.38, 1.25, 0.1], [s * 0.3, 1.52, 0.25]));
+        // Bent legs: a round thigh, a shin down to a big flat foot on the peg.
+        add(ball("#4fb84f", 0.42, 0.5, 0.56, s * 0.38, 0.86, 0.02));
+        add(limb("#4fb84f", 0.1, [s * 0.4, 0.92, 0.26], [s * 0.28, 0.7, POLE_Z]));
+        add(ball("#4fb84f", 0.3, 0.1, 0.36, s * 0.27, 0.68, POLE_Z + 0.04));
+        // Arms reach forward to the bar.
+        add(limb("#5fcf5a", 0.1, [s * 0.38, 1.3, 0.12], [s * 0.3, 1.45, POLE_Z - 0.02]));
+        add(ball("#5fcf5a", 0.2, 0.17, 0.2, s * 0.3, 1.46, POLE_Z));
       }
-      head.position.set(0, 1.68, 0.05);
+      head.position.set(0, 1.8, 0.0);
       head.add(ball("#5fcf5a", 0.98, 0.62, 0.82));
       head.add(ball("#2b2340", 0.56, 0.05, 0.1, 0, -0.12, 0.38, false));
+      head.add(rbox(WHITE, 0.1, 0.09, 0.04, 0, -0.17, 0.39, 0.02));
       for (const s of [-1, 1]) head.add(ball("#5fcf5a", 0.36, 0.36, 0.34, s * 0.26, 0.26, 0.1));
       eyes(head, 0.26, 0.3, 0.22, 0.13);
       blush(head, 0.33, -0.05, 0.34);
-      head.add(ball(team, 0.86, 0.13, 0.76, 0, 0.05, -0.08));
+      // Headband across the brow, under the eyes' bumps.
+      head.add(ball(team, 1.02, 0.12, 0.88, 0, 0.12, -0.02));
       flagMount.position.set(0, 1.55, -0.55);
       style = "hop";
       break;
