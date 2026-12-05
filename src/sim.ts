@@ -20,7 +20,7 @@ import {
   isLava,
   isWater,
   landOf,
-  mapFor,
+  presetFor,
   mapScale,
   outposts,
   setMap,
@@ -930,7 +930,7 @@ export interface Match {
   bases: Base[];
   respawns: RespawnFlag[];
   nextRespawnId: number;
-  /** Conquest Control 3 capture flags. */
+  /** Conquest Control capture points (5 since v1.1). */
   controlFlags: ControlFlag[];
   /** Conquest Control Mini Rocket Towers. */
   towers: RocketTower[];
@@ -1034,12 +1034,13 @@ export function createMatch(opts: MatchOptions): Match {
   const hordeTeamSize = mode === "horde" ? clamp(Math.round(opts.horde?.teamSize ?? opts.perTeam), 4, 32) : opts.perTeam;
   const hordeEnemyCap = mode === "horde" ? clamp(Math.round(opts.horde?.enemyCap ?? 40), 1, 500) : 0;
   const hordeMaxWaves = mode === "horde" ? clamp(Math.round(opts.horde?.maxWaves ?? 10), 1, 50) : 0;
-  const map = opts.map ?? (mode === "conquest" ? CONQUEST_MAP : mapFor(mode === "horde" ? Math.max(hordeTeamSize, Math.min(32, hordeEnemyCap)) : opts.perTeam));
+  // Horde is sized by its defenders only (v1.1); the enemy cap no longer picks a bigger island.
+  const map = opts.map ?? presetFor(mode, mode === "horde" ? hordeTeamSize : opts.perTeam);
   setWorld(world);
   setMap(map);
   const field = getTerrainField(world, map);
   const weather = getWeatherForMatch(world, mulberry32((opts.seed ^ 0x9e3779b9) >>> 0));
-  // Playful mode plays for one flag a side; Team Deathmatch and Conquest use none (Conquest uses 3 control flags).
+  // Playful mode plays for one flag a side; Team Deathmatch and Conquest use none (Conquest uses 5 control points).
   // Horde mode uses 1 defended flag for Team 0 only.
   const flagsPerTeam =
     mode === "deathmatch" || mode === "conquest"
@@ -1047,11 +1048,19 @@ export function createMatch(opts: MatchOptions): Match {
       : mode === "playful" || mode === "horde"
         ? 1
         : opts.flagsPerTeam;
-  const bases: Base[] = [
-    { id: 0, team: 0, x: 0, z: BASE_Z, main: true },
-    { id: 1, team: 1, x: 0, z: -BASE_Z, main: true },
-    ...outposts().map(([x, z, team], i) => ({ id: 2 + i, team, x, z, main: false })),
-  ];
+  // Horde (v1.1): the defenders' base and flag stand in the middle of the island so the waves can
+  // close in from a ring all around it; the horde banks a stolen flag at the north base. No outposts.
+  const bases: Base[] =
+    mode === "horde"
+      ? [
+          { id: 0, team: 0, x: 0, z: 0, main: true },
+          { id: 1, team: 1, x: 0, z: -BASE_Z, main: true },
+        ]
+      : [
+          { id: 0, team: 0, x: 0, z: BASE_Z, main: true },
+          { id: 1, team: 1, x: 0, z: -BASE_Z, main: true },
+          ...outposts().map(([x, z, team], i) => ({ id: 2 + i, team, x, z, main: false })),
+        ];
   const controlFlags: ControlFlag[] =
     mode === "conquest"
       ? conquestFlagSpots().map((sp, i) => ({
@@ -1197,7 +1206,9 @@ export function createMatch(opts: MatchOptions): Match {
   const plan0 = pickPlan(rng, level, avoid);
   const plan1 = pickPlan(rng, level, [...avoid, plan0]);
   const brains: [TeamBrain, TeamBrain] = [newBrain(rng, plan0, 0), newBrain(rng, plan1, 0)];
-  const spots = map.gigantic ? [...STATION_SPOTS, ...GIGANTIC_STATION_SPOTS] : STATION_SPOTS;
+  const allSpots = map.gigantic ? [...STATION_SPOTS, ...GIGANTIC_STATION_SPOTS] : STATION_SPOTS;
+  // Horde's defended base sits on the center station spot, so that one station moves out of the way.
+  const spots = mode === "horde" ? allSpots.filter(([u, v]) => u !== 0 || v !== 0) : allSpots;
   const stations: Station[] = spots.map(([u, v], id) => {
     const [x, z] = fromLayout(u, v);
     return { id, x, z, cd: 0 };
@@ -3695,8 +3706,9 @@ function damageBuildingsAt(m: Match, x: number, z: number, r: number, dmg: numbe
 
 /**
  * Conquest Control:
- * - 3 capture flags (16m radius, spread diagonally across the battlefield).
- * - Points/sec: 0.75 for 1 flag, 1.0 for 2 flags, 1.5 for 3 flags.
+ * - 5 capture points (26 m radius): the v1.0 diagonal (Flag One, Center, North Flag) plus two flank
+ *   points across the center line (v1.1).
+ * - Points/sec: 0.75 for 1 point, 1.0 for 2, 1.5 for 3 or more (a majority of the 5).
  * - First to 1,000 points wins, OR Dominance: a 400+ lead starts a 60s timer,
  *   which stops if the trailing team closes the gap by 50+ points.
  */
@@ -3828,6 +3840,29 @@ function stepRevives(m: Match): void {
   }
 }
 
+/** Horde ring radius in meters: just past the 105 m view horizon, about 7 s of running for a 15 m/s animal. */
+export const HORDE_RING_RADIUS = 110;
+
+/**
+ * A Horde spawn point on the ring around the defended flag at (cx, cz). The ring is squashed into an
+ * ellipse where the island is narrower than the ring, and steps inward off water, lava and the edge.
+ */
+export function hordeRingSpot(m: Match, cx: number, cz: number, angle?: number): [number, number] {
+  const rx = Math.max(24, Math.min(HORDE_RING_RADIUS, WORLD_HALF_X - 8 - Math.abs(cx)));
+  const rz = Math.max(24, Math.min(HORDE_RING_RADIUS, WORLD_HALF_Z - 8 - Math.abs(cz)));
+  let fallback: [number, number] | null = null;
+  for (let tries = 0; tries < 10; tries++) {
+    const a = tries === 0 && angle !== undefined ? angle : m.rng() * Math.PI * 2;
+    for (let k = 1; k >= 0.55; k -= 0.075) {
+      const x = clamp(cx + Math.cos(a) * rx * k, 6 - WORLD_HALF_X, WORLD_HALF_X - 6);
+      const z = clamp(cz + Math.sin(a) * rz * k, 6 - WORLD_HALF_Z, WORLD_HALF_Z - 6);
+      if (!isWater(x, z)) return [x, z];
+      if (!fallback && !m.field.lava) fallback = [x, z];
+    }
+  }
+  return fallback ?? [clamp(cx, 6 - WORLD_HALF_X, WORLD_HALF_X - 6), clamp(cz - rz, 6 - WORLD_HALF_Z, WORLD_HALF_Z - 6)];
+}
+
 /**
  * Horde Mode wave director: spawns escalating enemy waves (1..maxWaves)
  * respecting the active enemy cap (1..500). Defenders win by clearing all waves;
@@ -3849,24 +3884,24 @@ function stepHorde(m: Match): void {
     }
     return;
   }
-  // Spawn enemies from north perimeter up to active cap
+  // Spawn enemies on a ring all around the defended flag, up to the active cap
   if (h.toSpawn > 0 && h.active < h.enemyCap) {
     h.spawnCd -= STEP;
     if (h.spawnCd <= 0) {
       // Spawn small bursts on higher waves for snappy pacing
       const batch = Math.min(h.toSpawn, h.enemyCap - h.active, Math.max(1, Math.ceil(h.wave / 6)));
-      const northBase = m.bases[1];
+      const flag = m.flags[0];
+      const cx = flag && flag.state === "home" ? flag.x : m.bases[0].x;
+      const cz = flag && flag.state === "home" ? flag.z : m.bases[0].z;
       let spawned = 0;
       for (const e of m.players) {
         if (spawned >= batch) break;
         if (e.team !== 1 || e.out <= 9000) continue;
-        const spread = (m.rng() - 0.5) * WORLD_HALF_X * 1.4;
-        const sx = clamp(northBase.x + spread, 6 - WORLD_HALF_X, WORLD_HALF_X - 6);
-        const sz = clamp(northBase.z + (m.rng() - 0.5) * 14, 6 - WORLD_HALF_Z, WORLD_HALF_Z - 6);
+        const [sx, sz] = hordeRingSpot(m, cx, cz);
         e.x = sx;
         e.z = sz;
         e.y = surfaceHeight(sx, sz);
-        e.heading = Math.atan2(-sx, BASE_Z - sz);
+        e.heading = Math.atan2(cx - sx, cz - sz);
         e.speed = 0;
         e.vy = 0;
         e.kx = e.kz = 0;
@@ -4985,9 +5020,12 @@ function planTeam(m: Match, team: Team): void {
         defIdx++;
       } else if (role === "flanker") {
         p.job = "raid";
-        // Flankers swing around the outer lanes to back-cap the enemy's rear or least-contested flag
-        const backTarget =
-          rearEnemy && rearEnemy.owner !== team
+        // Flankers take the v1.1 flank points first (alternating sides), then swing around the outer
+        // lanes to back-cap the enemy's rear or least-contested flag.
+        const flankPts = flags.filter((cf) => cf.id >= 3 && cf.owner !== team);
+        const backTarget = flankPts.length && flankIdx % 3 !== 2
+          ? flankPts[flankIdx % flankPts.length]
+          : rearEnemy && rearEnemy.owner !== team
             ? rearEnemy
             : needCap.length
               ? needCap[flankIdx % needCap.length]
@@ -5011,7 +5049,7 @@ function planTeam(m: Match, team: Team): void {
               : needCap[pushIdx % needCap.length];
           p.jobTarget = pick.id;
         } else {
-          // All 3 flags held: push forward and patrol between Center and the enemy's home sector
+          // Every point held: push forward and patrol between Center and the enemy's home sector
           p.jobTarget = flags[(pushIdx % 2) === 0 ? 1 : team === 0 ? 2 : 0]?.id ?? 1;
         }
         // Keep groups of 3 pushers together in the same West/Center/East lane

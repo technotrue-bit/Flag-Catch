@@ -5,7 +5,7 @@
  */
 import { ANIMALS, isMedicAnimal } from "../animals";
 import { DEATHMATCH_TIME, type Difficulty, type Match, type Mode, type Team, createMatch, isMode, setAnimal } from "../sim";
-import { CONQUEST_MAP, mapFor } from "../terrain";
+import { presetFor } from "../terrain";
 import { WORLDS, worldById } from "../worlds";
 
 /** Default team size for online rooms. */
@@ -14,6 +14,11 @@ export const ONLINE_PER_TEAM = 8;
 export const ONLINE_SIZES = [8, 16, 32, 64, 128] as const;
 /** Real players in one room at most (the host's phone sends the match to each of the others). */
 export const ONLINE_MAX = 8;
+/**
+ * Bumped to 2 for the v1.1 bigger maps: host and guests must build the same island, so a phone on an
+ * older build ignores a newer host's setup (and vice versa) instead of playing on mismatched ground.
+ */
+export const SETUP_VERSION = 2;
 
 export interface Seat {
   team: Team;
@@ -24,7 +29,7 @@ export interface Seat {
 
 /** Everything a phone needs to build the same match as the host; sent when the match starts. */
 export interface OnlineSetup {
-  v: 1;
+  v: typeof SETUP_VERSION;
   seed: number;
   mode: Mode;
   world: string;
@@ -59,10 +64,10 @@ export function newSetup(
         ? requestedPerTeam
         : ONLINE_PER_TEAM;
   const effectiveWorld = isConquest && !worldById(world).conquest ? "timberlands" : world;
-  const map = isConquest ? CONQUEST_MAP : mapFor(perTeam);
+  const map = presetFor(mode, perTeam);
   const horde = isHorde ? { maxWaves: 15, teamSize: perTeam, enemyCap: 40 } : undefined;
   return {
-    v: 1,
+    v: SETUP_VERSION,
     seed,
     mode,
     world: effectiveWorld,
@@ -79,7 +84,7 @@ export function newSetup(
 function build(s: OnlineSetup, localPlayerId: number): Match {
   const hostSeat = s.seats.find((x) => x.team === 0 && x.slot === 0);
   const hostAnimal = hostSeat?.animal ?? "lion";
-  const map = s.mode === "conquest" ? CONQUEST_MAP : mapFor(s.perTeam);
+  const map = presetFor(s.mode, s.perTeam);
   return createMatch({
     seed: s.seed,
     humanAnimal: hostAnimal,
@@ -117,7 +122,7 @@ export function guestMatch(setup: OnlineSetup, me: number): Match {
 /** A setup from another phone, checked before anything is built from it. */
 export function checkSetup(raw: unknown): OnlineSetup | null {
   const s = raw as Partial<OnlineSetup> | null;
-  if (!s || s.v !== 1) return null;
+  if (!s || s.v !== SETUP_VERSION) return null;
   if (typeof s.seed !== "number" || !Number.isFinite(s.seed)) return null;
   if (!isMode(s.mode)) return null;
   if (!WORLDS.some((w) => w.id === s.world)) return null;

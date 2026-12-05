@@ -15,7 +15,7 @@ import { CONQUEST_TARGET, type Difficulty, HOARD_TARGET, ITEMS, type ItemKind, t
 import { type Award, type Progress, UNLOCKS, costOf, nextUnlock } from "./progress";
 import { DAILY_BONUS } from "./daily";
 import { allowedAnimals, allowedOn, allowedPick, whoPlays } from "./lineup";
-import { BASE_Z, MAPS, type MapDef, WORLD_HALF_X, WORLD_HALF_Z, currentMap, currentWorld, groundHeight, isWater, landOf, onBridge, outposts, roadStrength, setMap, setWorld } from "./terrain";
+import { BASE_Z, MAPS, type MapDef, presetFor, WORLD_HALF_X, WORLD_HALF_Z, currentMap, currentWorld, groundHeight, isWater, landOf, onBridge, outposts, roadStrength, setMap, setWorld } from "./terrain";
 import { WORLDS, type WorldDef, worldById, worldsForMode } from "./worlds";
 import { type DsLayout, boardReserve, mapRect } from "./ds";
 import { PORTAL, UPRIGHT_NAME } from "./portal";
@@ -24,6 +24,12 @@ import { TickerQueue, type TickerNews, inkOn } from "./ticker";
 import { shortName } from "./streaks";
 import { HOLIDAY_OPTIONS } from "./holiday";
 import { RESPONSIVENESS_OPTIONS, latencyProfile } from "./latency";
+
+/** Conquest point labels by control-flag index (0-2 are the v1.0 diagonal, 3-4 the v1.1 flanks). */
+const CFLAG_LABELS = ["FLAG 1", "CENTER", "FLAG 3", "W FLANK", "E FLANK"];
+const CFLAG_BADGES = ["1", "C", "3", "W", "E"];
+/** Left-to-right order of the points in the Conquest strip and the respawn picker. */
+const CFLAG_STRIP_ORDER = [3, 0, 1, 2, 4];
 
 const MAP_W = 164;
 const MAP_H = Math.round((MAP_W * WORLD_HALF_X) / WORLD_HALF_Z);
@@ -42,7 +48,7 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-team.moon .ic{background:transparent;box-shadow:inset -6px -2px 0 0 #fff}
 .fc-timer{min-width:74px;text-align:center;padding:6px 12px;border-radius:14px;background:rgba(255,255,255,.9);font-weight:800;font-size:20px;font-variant-numeric:tabular-nums;white-space:nowrap;box-shadow:0 3px 0 rgba(43,35,64,.18)}
 .fc-timer.low{color:#e8455b}
-.fc-cflags{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 44px);left:50%;transform:translateX(-50%);display:none;align-items:center;gap:10px;padding:4px 11px;border-radius:10px;background:rgba(24,20,38,.76);color:#fff;font-size:11px;font-weight:800;letter-spacing:.4px}
+.fc-cflags{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 44px);left:50%;transform:translateX(-50%);display:none;align-items:center;gap:8px;padding:4px 11px;border-radius:10px;background:rgba(24,20,38,.76);color:#fff;font-size:11px;font-weight:800;letter-spacing:.4px}
 .fc-cflags.on{display:flex}
 .fc-cflag{display:flex;flex-direction:column;align-items:center;gap:2px;white-space:nowrap}
 .fc-cflag .row{display:flex;align-items:center;gap:5px}
@@ -50,7 +56,7 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-cflag.c0 i{background:${TEAMS[0].color};border-color:#fff}
 .fc-cflag.c1 i{background:${TEAMS[1].color};border-color:#fff}
 .fc-cflag.hot i{animation:fcbreath .6s ease-in-out infinite}
-.fc-cflag .bar{width:100%;min-width:44px;height:3px;border-radius:2px;background:rgba(255,255,255,.22);overflow:hidden}
+.fc-cflag .bar{width:100%;min-width:36px;height:3px;border-radius:2px;background:rgba(255,255,255,.22);overflow:hidden}
 .fc-cflag .bar u{display:block;height:100%;width:0%;border-radius:2px;transition:width .12s linear}
 .fc-dom{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 74px);left:50%;transform:translateX(-50%);display:none;align-items:center;gap:8px;padding:5px 14px;border-radius:10px;background:#e8455b;color:#fff;font-weight:900;font-size:13px;letter-spacing:.8px;font-variant-numeric:tabular-nums;white-space:nowrap;box-shadow:0 3px 0 rgba(43,35,64,.3)}
 .fc-dom.on{display:flex}
@@ -837,19 +843,20 @@ export function createHud(controls: Controls): Hud {
   const scoreB = el("span", "", teamB);
   el("span", "ic", teamB);
 
-  // Conquest Control 3-flag strip & Dominance timer banner.
+  // Conquest Control 5-point strip (v1.1: West flank, Flag 1, Center, Flag 3, East flank, left to right) & Dominance timer banner.
   const cflagsBar = el("div", "fc-cflags", root);
-  const cflagEls = [0, 1, 2].map((idx) => {
+  const cflagEls: Array<{ item: HTMLElement; badge: HTMLElement; lbl: HTMLElement; fill: HTMLElement }> = [];
+  for (const idx of CFLAG_STRIP_ORDER) {
     const item = el("div", "fc-cflag", cflagsBar);
     const row = el("div", "row", item);
     const badge = el("i", "", row);
-    badge.textContent = String(idx + 1);
+    badge.textContent = CFLAG_BADGES[idx] ?? String(idx + 1);
     const lbl = el("span", "", row);
-    lbl.textContent = idx === 0 ? "FLAG 1" : idx === 1 ? "CENTER" : "FLAG 3";
+    lbl.textContent = CFLAG_LABELS[idx] ?? `FLAG ${idx + 1}`;
     const bar = el("span", "bar", item);
     const fill = el("u", "", bar);
-    return { item, badge, lbl, fill };
-  });
+    cflagEls[idx] = { item, badge, lbl, fill };
+  }
   const domBanner = el("div", "fc-dom", root);
   // Homing missile lock alert with directional chevron.
   const missileAlert = el("div", "fc-alert", root);
@@ -1185,9 +1192,7 @@ export function createHud(controls: Controls): Hud {
   const spawnChoices: Array<{ target: number; label: string; btn: HTMLButtonElement }> = [
     { target: -1, label: "AUTO" },
     { target: -2, label: "BASE" },
-    { target: 0, label: "FLAG 1" },
-    { target: 1, label: "CENTER" },
-    { target: 2, label: "FLAG 3" },
+    ...CFLAG_STRIP_ORDER.map((idx) => ({ target: idx, label: CFLAG_LABELS[idx] })),
   ].map((opt) => {
     const btn = document.createElement("button");
     btn.type = "button";
@@ -1507,7 +1512,7 @@ export function createHud(controls: Controls): Hud {
     const tiles: Array<[string, string, string]> = [
       ["STEER", "#9b7be8", `Drag on the ${left} or use WASD/Arrows. Land animals stop crisp when you let go.`],
       ["WATER HOP", "#46b4e8", "Water animals move slowly on land — tap JUMP right as you land for a boost, twice for a big burst!"],
-      ["CONQUEST", "#e8455b", "128v128 over 3 flags to 1,000 points. Lead by 400+ to start a 60s dominance win! Deploy Rocket Towers (T) and revive rides as Heli Axolotl."],
+      ["CONQUEST", "#e8455b", "128v128 over 5 points to 1,000 points. Lead by 400+ to start a 60s dominance win! Deploy Rocket Towers (T) and revive rides as Heli Axolotl."],
       ["HORDE", "#f0820f", "Defend your flag through up to 50 waves (1–500 enemies). You get 10 hearts, 2× damage, and slower healing."],
       ["HERO KITS", "#ff6b5b", "Axolotl is the only Medic (heal beam, heal flag & heal cluster bomb). Glide Fish dives on water & summons mini fish. Mammoth, Lion & Wolf bring signature weapons."],
       ["KILLS & CROWN", "#ff9f1c", "Knockouts heal ½ heart, assists count, and knocking out the crown leader grants 4s of speed & faster fire."],
@@ -1770,7 +1775,7 @@ export function createHud(controls: Controls): Hud {
       }
 
       liveMatch = m;
-      // Conquest Control 3-flag strip + Dominance countdown.
+      // Conquest Control 5-point strip + Dominance countdown.
       const isConquest = m.mode === "conquest";
       cflagsBar.classList.toggle("on", isConquest);
       tick.classList.toggle("conq", isConquest);
@@ -1781,7 +1786,7 @@ export function createHud(controls: Controls): Hud {
           const vOwner = cf.owner === -1 ? -1 : visTeam(cf.owner);
           const relProg = flip ? -cf.progress : cf.progress;
           ui.item.className = `fc-cflag${vOwner === 0 ? " c0" : vOwner === 1 ? " c1" : ""}${cf.contested ? " hot" : ""}`;
-          setText(ui.lbl, idx === 0 ? "FLAG 1" : idx === 1 ? "CENTER" : "FLAG 3");
+          setText(ui.lbl, CFLAG_LABELS[idx] ?? `FLAG ${idx + 1}`);
           const mag = Math.round(Math.min(1, Math.abs(relProg)) * 100);
           ui.fill.style.width = `${mag}%`;
           ui.fill.style.background = relProg >= 0 ? TEAMS[0].color : TEAMS[1].color;
@@ -2250,7 +2255,7 @@ export function createHud(controls: Controls): Hud {
           name: "CONQUEST CONTROL",
           short: "Conquest",
           accent: "#e8455b",
-          blurb: `Massive 128v128 war over 3 control flags. First to ${CONQUEST_TARGET} pts or 60s dominance wins — with revives, rocket towers & destructible towns.`,
+          blurb: `Massive 128v128 war over 5 control points. First to ${CONQUEST_TARGET} pts or 60s dominance wins — with revives, rocket towers & destructible towns.`,
           scale: "128v128 · 3 Flags",
           matchTag: "Conquest",
         },
@@ -2331,15 +2336,15 @@ export function createHud(controls: Controls): Hud {
       // DS mode top-screen map snapshot (visible on Steps 2 & 3).
       const view = el("div", "fc-mapview", sel);
       const drawView = () => {
-        const effSize = mode === "conquest" ? 128 : mode === "horde" ? Math.max(8, Math.min(32, hordeTeamSize)) : size;
-        const def = MAPS.find((m) => m.size === effSize) ?? MAPS[0];
+        const effSize = mode === "conquest" ? 128 : mode === "horde" ? Math.max(4, Math.min(32, hordeTeamSize)) : size;
+        const def = presetFor(mode, effSize);
         view.style.setProperty("--fc-ar", String(((def.scale * 114) / (def.scale * def.wide * 50)).toFixed(3)));
         view.style.display = step === 1 ? "none" : "";
         if (!split || !view.isConnected || step === 1) return;
         const r = view.getBoundingClientRect();
         if (r.width < 10 || r.height < 10) return;
         const dpr = Math.min(2, window.devicePixelRatio || 1);
-        view.replaceChildren(drawMapPreview(world, def.size, Math.round(r.width * dpr), Math.round(r.height * dpr)));
+        view.replaceChildren(drawMapPreview(world, effSize, Math.round(r.width * dpr), Math.round(r.height * dpr), mode));
         view.classList.toggle("locked", !open.has(world));
         el("i", "", view).textContent = `${worldById(world).name.toUpperCase()} · ${modeMeta(mode).short.toUpperCase()}${open.has(world) ? "" : " · LOCKED"}`;
         const you = el("b", "", view);
@@ -2970,14 +2975,14 @@ function drawMapBackground(w: number, h: number, upright: boolean, flip = false)
  * is switched to that world just long enough to draw it, then put back, so the match behind the menu is untouched.
  */
 const previews = new Map<string, HTMLCanvasElement>();
-function drawMapPreview(worldId: string, size: number, w: number, h: number): HTMLCanvasElement {
-  const key = `${worldId}:${size}:${w}x${h}`;
+function drawMapPreview(worldId: string, size: number, w: number, h: number, mode = "capture"): HTMLCanvasElement {
+  const key = `${worldId}:${mode}:${size}:${w}x${h}`;
   const kept = previews.get(key);
   if (kept) return kept;
   const was = { world: currentWorld(), map: currentMap() };
   const def = worldById(worldId);
   setWorld(def);
-  setMap(MAPS.find((m) => m.size === size) ?? MAPS[0]);
+  setMap(presetFor(mode, size));
   try {
     const c = document.createElement("canvas");
     c.width = w;
@@ -3016,7 +3021,9 @@ function drawMapPreview(worldId: string, size: number, w: number, h: number): HT
     // Each team's bases, in its color: yours on the left.
     const s = Math.max(1, h / 70);
     const at = (bx: number, bz: number): [number, number] => [(0.5 - bz / (2 * WORLD_HALF_Z)) * w, (0.5 + bx / (2 * WORLD_HALF_X)) * h];
-    for (const [bx, bz, team] of [[0, BASE_Z, 0], [0, -BASE_Z, 1], ...outposts()] as Array<[number, number, 0 | 1]>) {
+    // Horde (v1.1) defends a base in the middle of the island and has no outposts.
+    const pins = (mode === "horde" ? [[0, 0, 0], [0, -BASE_Z, 1]] : [[0, BASE_Z, 0], [0, -BASE_Z, 1], ...outposts()]) as Array<[number, number, 0 | 1]>;
+    for (const [bx, bz, team] of pins) {
       const [qx, qy] = at(bx, bz);
       ctx.beginPath();
       ctx.arc(qx, qy, 3.2 * s, 0, Math.PI * 2);
@@ -3145,7 +3152,7 @@ function drawMap(
     ctx.fillStyle = "#ffffff";
     for (let i = 0; i < held; i++) ctx.fillRect(bx - 6 * s + (i % 5) * 2.6 * s, by + (vt === 0 ? 7 : -9) * s - Math.floor(i / 5) * 2.6 * s, 2 * s, 2 * s);
   }
-  // Conquest Control 3 capture flags (capture zone ring, live progress arc, and spawn selection halo).
+  // Conquest Control capture points (capture zone ring, live progress arc, and spawn selection halo).
   const pxPerMeter = ((upright ? w : h) / (2 * WORLD_HALF_X)) * zScale;
   for (let i = 0; i < m.controlFlags.length; i++) {
     const cf = m.controlFlags[i];

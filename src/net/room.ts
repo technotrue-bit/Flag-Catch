@@ -11,7 +11,7 @@ import { PeerDeltaState, decodeBinarySnap, encodeBinarySnap } from "../codec";
 import type { Snap } from "./snap";
 import type { InputFrame } from "./inputs";
 import { InputQueue } from "./inputs";
-import { type OnlineSetup, ONLINE_MAX, ONLINE_SIZES, type Seat, checkSetup } from "./match";
+import { type OnlineSetup, ONLINE_MAX, ONLINE_SIZES, SETUP_VERSION, type Seat, checkSetup } from "./match";
 import { type Link, openLink } from "./peer";
 import type { Signal, Topic } from "./signal";
 import type { Who } from "./ticket";
@@ -162,7 +162,7 @@ export class HostRoom {
 
   private announce(): void {
     if (!this.lobby || this.playing || this.count() >= ONLINE_MAX) return;
-    this.lobby.send("room", { code: this.code, n: this.count(), max: ONLINE_MAX, v: 1 });
+    this.lobby.send("room", { code: this.code, n: this.count(), max: ONLINE_MAX, v: SETUP_VERSION });
   }
 
   private count(): number {
@@ -551,7 +551,7 @@ export async function findRooms(signal: Signal, ms = 2500): Promise<string[]> {
   const t = await signal.join(LOBBY);
   const seen = new Map<string, number>();
   t.on((event, p) => {
-    if (event !== "room" || p.v !== 1 || typeof p.code !== "string" || !cleanCode(p.code)) return;
+    if (event !== "room" || p.v !== SETUP_VERSION || typeof p.code !== "string" || !cleanCode(p.code)) return;
     const n = Number(p.n);
     if (Number.isFinite(n) && n < ONLINE_MAX) seen.set(p.code, n);
   });
