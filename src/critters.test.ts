@@ -1,0 +1,74 @@
+import * as THREE from "three";
+import { describe, expect, it, vi } from "vitest";
+
+// models.ts paints its toon ramp on a canvas when it loads; a stand-in is enough here.
+vi.hoisted(() => {
+  const ctx = new Proxy({}, { get: () => () => undefined, set: () => true });
+  (globalThis as Record<string, unknown>).document ??= { createElement: () => ({ width: 0, height: 0, getContext: () => ctx }) };
+});
+import { ANIMAL_IDS } from "./animals";
+import { buildAnimal } from "./critters";
+import { TEAMS } from "./palette";
+
+const BLUE = TEAMS[0].color;
+const RED = TEAMS[1].color;
+
+const meshes = (o: THREE.Object3D) => {
+  let n = 0;
+  o.traverse((c) => {
+    if ((c as THREE.Mesh).isMesh) n++;
+  });
+  return n;
+};
+
+/** The box around an object, in its parent's space. */
+const box = (o: THREE.Object3D) => {
+  o.updateMatrixWorld(true);
+  const b = new THREE.Box3().setFromObject(o);
+  const inv = new THREE.Matrix4().copy(o.parent!.matrixWorld).invert();
+  return b.applyMatrix4(inv);
+};
+
+// Mesh counts on main before the new art. Each mesh is a draw, so none may grow.
+const BEFORE: Record<string, number> = {
+  lion: 6, penguin: 4, croc: 4, bird: 6, eagle: 4, mammoth: 8, wolf: 6,
+  shark: 4, goldfish: 9, panther: 4, flyfish: 4, bat: 4, frog: 3, axolotl: 5,
+};
+
+describe("the cast", () => {
+  it("adds no draws to any animal", () => {
+    for (const id of ANIMAL_IDS) expect(meshes(buildAnimal(id, BLUE).root), id).toBeLessThanOrEqual(BEFORE[id]);
+  });
+
+  it("the frog stands on its pogo stick with the stick in front", () => {
+    const frog = buildAnimal("frog", BLUE);
+    expect(frog.pogo).toBeDefined();
+    expect(box(frog.pogo!).getCenter(new THREE.Vector3()).z).toBeGreaterThan(0.3);
+  });
+
+  it("the bird grips the bars instead of flapping", () => {
+    expect(buildAnimal("bird", BLUE).wings).toHaveLength(0);
+  });
+
+  it("the croc's arms each hold a pole down to the snow", () => {
+    const croc = buildAnimal("croc", BLUE);
+    expect(croc.wings).toHaveLength(2);
+    for (const arm of croc.wings) expect(box(arm).min.y).toBeLessThan(0.3);
+  });
+
+  it("red team animals are painted red where blue ones are blue", () => {
+    const has = (g: THREE.BufferGeometry, hex: string) => {
+      const c = new THREE.Color(hex);
+      const col = g.attributes.color;
+      for (let i = 0; i < col.count; i++) {
+        if (Math.abs(col.getX(i) - c.r) < 1e-3 && Math.abs(col.getY(i) - c.g) < 1e-3 && Math.abs(col.getZ(i) - c.b) < 1e-3) return true;
+      }
+      return false;
+    };
+    for (const id of ANIMAL_IDS) {
+      const red = buildAnimal(id, RED).far;
+      expect(has(red, RED), id).toBe(true);
+      expect(has(red, BLUE), id).toBe(false);
+    }
+  });
+});
