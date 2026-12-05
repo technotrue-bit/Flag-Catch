@@ -4,7 +4,7 @@
  */
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { mergeStatic } from "./merge";
+import { addBulbs, bulbMaterial, bulbsAlike, fuseParts, mergeStatic } from "./merge";
 import {
   type DestructibleBuildingRig,
   RAMP,
@@ -21,6 +21,7 @@ import {
   buildWreath,
   createHolidayBulbMats,
   sharedShape,
+  bakedToon,
   treeParts,
 } from "./models";
 import { TEAMS } from "./palette";
@@ -83,6 +84,8 @@ export function buildWorld(
   const bulbMats = xmas ? createHolidayBulbMats(xmas.lightPalette) : [];
   const bulbBase = xmas ? xmas.lightPalette.map((hex) => new THREE.Color(hex)) : [];
   if (bulbMats.length) owned.push(...bulbMats);
+  // The one material all the merged bulbs share (see mergeStatic).
+  if (bulbsAlike(bulbMats)) owned.push(bulbMaterial(bulbMats));
 
   // A strong sky fill and a gentler sun keep the shading soft and friendly.
   // With shadows on, the sun takes a bigger share so the shade reads.
@@ -186,7 +189,7 @@ export function buildWorld(
     rig.setState(b.state);
     shade(rig.root, look);
     // Each state is still within itself: a few draws a building in place of a hundred.
-    for (const part of [rig.intact, rig.damaged, rig.rubble]) mergeStatic(part);
+    for (const part of [rig.intact, rig.damaged, rig.rubble]) mergeStatic(part, undefined, bulbMats);
     group.add(rig.root);
     buildingRigs.push(rig);
     keepList.push(rig.root);
@@ -200,8 +203,8 @@ export function buildWorld(
     const fz = -(WORLD_HALF_Z + 44);
     fair.root.position.set(fx, Math.max(groundHeight(fx * 0.7, -WORLD_HALF_Z * 0.85), 5) + 4, fz);
     fair.root.rotation.y = -0.35;
-    mergeStatic(fair.wheel);
-    mergeStatic(fair.root, new Set([fair.wheel]));
+    mergeStatic(fair.wheel, undefined, bulbMats);
+    mergeStatic(fair.root, new Set([fair.wheel]), bulbMats);
     group.add(fair.root);
     keepList.push(fair.root);
     fairWheel = fair.wheel;
@@ -453,6 +456,26 @@ export function buildWorld(
     return [solidMat, ghostMat];
   });
   owned.push(...mats.flat());
+  // The solid copies of parts that differ only in palette color (the leaves
+  // and the lighter top, or on Low the trunk too) are fused into one shape
+  // colored per vertex: one draw per patch for them, and one fewer in the
+  // sun's shadow pass. The see-through ghosts stay one per part, so they
+  // still blend in the same order.
+  const solidSets: Array<{ geo: THREE.BufferGeometry; mat: THREE.Material } | null | undefined> = parts.map(() => undefined);
+  const lookOf = (i: number) => (i > 0 && look.grass ? "sway" : "still");
+  const kindOf = (i: number) =>
+    parts[i].mat instanceof THREE.MeshToonMaterial ? lookOf(i) : parts[i].mat instanceof THREE.MeshBasicMaterial ? `bulb-${lookOf(i)}` : null;
+  for (const f of fuseParts(parts, kindOf)) {
+    if (!f.geo) continue;
+    const sway = f.members[0] > 0 && look.grass;
+    // Bulbs keep twinkling: each takes its color from its own part's solid material.
+    const mat = f.bulbs
+      ? addBulbs(seeThrough(parts[f.members[0]].mat, false, sway) as THREE.MeshBasicMaterial, f.members.map((i) => mats[i][0] as THREE.MeshBasicMaterial))
+      : seeThrough(bakedToon(), false, sway);
+    owned.push(mat);
+    solidSets[f.members[0]] = { geo: f.geo, mat };
+    for (const i of f.members.slice(1)) solidSets[i] = null;
+  }
   for (const [key, list] of patches) {
     const [px, pz] = key.split(",").map(Number);
     const solid = { meshes: [] as THREE.InstancedMesh[], x: (px + 0.5) * TREE_PATCH, z: (pz + 0.5) * TREE_PATCH, top: 0 };
@@ -462,7 +485,10 @@ export function buildWorld(
     solids.push(solid);
     parts.forEach((part, k) => {
       for (const ghost of [false, true]) {
-        const inst = new THREE.InstancedMesh(part.geo, mats[k][ghost ? 1 : 0], list.length);
+        // Solid parts that share a shader are drawn fused (see solidSets below).
+        if (!ghost && solidSets[k] === null) continue;
+        const fused = ghost ? null : solidSets[k];
+        const inst = new THREE.InstancedMesh(fused?.geo ?? part.geo, fused?.mat ?? mats[k][ghost ? 1 : 0], list.length);
         list.forEach((mtx, i) => inst.setMatrixAt(i, tmp.multiplyMatrices(mtx, part.offset)));
         inst.instanceMatrix.needsUpdate = true;
         inst.computeBoundingSphere();
@@ -522,7 +548,7 @@ export function buildWorld(
     }
     const festUpper = g.getObjectByName("festUpper");
     if (festUpper) {
-      mergeStatic(festUpper);
+      mergeStatic(festUpper, undefined, bulbMats);
       keepList.push(festUpper);
       festFaders.push({ at: bannerAt ?? g.getWorldPosition(new THREE.Vector3()), group: festUpper });
     }
@@ -532,6 +558,8 @@ export function buildWorld(
     const v = buildStation();
     v.root.position.set(st.x, Math.max(groundHeight(st.x, st.z), WATER_Y), st.z);
     shade(v.root, look);
+    // The gift box spins as one piece: one draw for it, not four.
+    mergeStatic(v.box);
     group.add(v.root);
     return v;
   });
