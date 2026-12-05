@@ -17,6 +17,7 @@ import { createControls } from "./input";
 import { ActionBuffer, SpeculativeDedup, latencyProfile } from "./latency";
 import { type AnimalRig, buildAnimal } from "./critters";
 import { Crowd, TOKEN_RANGE } from "./crowd";
+import { mergeStatic } from "./merge";
 import { bentCull, cullTheBend, curveTheWorld, dip, overHorizon, pinDip } from "./globe";
 import { Sharpness } from "./quality";
 import {
@@ -445,6 +446,8 @@ function rebuildViews(): void {
   controlFlagViews.length = 0;
   for (const cf of match.controlFlags) {
     const rig = buildConquestFlag(cf.capRadius);
+    // The plinth and pole never change: one draw for them, not three.
+    mergeStatic(rig.root);
     rig.root.position.set(cf.x, Math.max(groundHeight(cf.x, cf.z), WATER_Y), cf.z);
     scene.add(rig.root);
     controlFlagViews.push(rig);
@@ -1523,6 +1526,9 @@ function syncViews(t: number, dt: number): void {
     if (!rig) {
       const vt = visTeam(tw.team);
       rig = buildRocketTower(TEAMS[vt].color, TEAMS[vt].light);
+      // Nine pieces, two draws: the launcher swivels as one, the stand never moves.
+      mergeStatic(rig.turret);
+      mergeStatic(rig.root, new Set([rig.turret]));
       rig.root.position.set(tw.x, Math.max(groundHeight(tw.x, tw.z), WATER_Y), tw.z);
       scene.add(rig.root);
       towerViews.set(tw.id, rig);

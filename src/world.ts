@@ -532,6 +532,8 @@ export function buildWorld(
     const v = buildStation();
     v.root.position.set(st.x, Math.max(groundHeight(st.x, st.z), WATER_Y), st.z);
     shade(v.root, look);
+    // The gift box spins as one piece: one draw for it, not four.
+    mergeStatic(v.box);
     group.add(v.root);
     return v;
   });
