@@ -9,7 +9,7 @@
  *
  * Every map is the same layout drawn at a different size: bigger team sizes
  * get a bigger island, and Conquest Control uses a huge 128-per-side scale
- * with 3 capture flags, destructible buildings, caves, and dirt paths.
+ * with 5 capture points, destructible buildings, caves, and dirt paths.
  */
 import { type BuildingSpot, type CaveSpot, type WorldDef, WORLDS } from "./worlds";
 
@@ -33,7 +33,23 @@ export interface MapDef {
   baseRadius: number;
 }
 
+/**
+ * Capture, Hoard, Playful and Horde presets (v1.1 "bigger maps"): each team size gets about 1,100 m2 of
+ * land per player on Home-type islands, so the runway between bases grows with the team. 32 and 64 a
+ * side also get wider base pads so the starting crowd fits on them.
+ */
 export const MAPS: readonly MapDef[] = [
+  { size: 8, name: "Home Isle", gigantic: false, scale: 1.5, wide: 1, bridges: [-12, 12], duration: 216, flagsPerTeam: 5, baseRadius: 4.2 },
+  { size: 16, name: "Wide Isle", gigantic: false, scale: 1.8, wide: 1.4, bridges: [-12, 0, 12], duration: 288, flagsPerTeam: 7, baseRadius: 5 },
+  { size: 32, name: "Gigantic Isle", gigantic: true, scale: 2.35, wide: 1.6, bridges: [-12, -4, 4, 12], duration: 300, flagsPerTeam: 10, baseRadius: 8 },
+  { size: 64, name: "Colossal Isle", gigantic: true, scale: 2.9, wide: 2.1, bridges: [-12, -6, 0, 6, 12], duration: 360, flagsPerTeam: 14, baseRadius: 10 },
+];
+
+/**
+ * Team Deathmatch keeps the tighter v1.0 presets, unchanged, so knockouts stay frequent: there is no
+ * flag to run to, so it does not need the runway the flag modes get.
+ */
+export const DEATHMATCH_MAPS: readonly MapDef[] = [
   { size: 8, name: "Home Isle", gigantic: false, scale: 1.2, wide: 1, bridges: [-12, 12], duration: 180, flagsPerTeam: 5, baseRadius: 4.2 },
   { size: 16, name: "Wide Isle", gigantic: false, scale: 1.25, wide: 1.4, bridges: [-12, 0, 12], duration: 240, flagsPerTeam: 7, baseRadius: 5 },
   { size: 32, name: "Gigantic Isle", gigantic: true, scale: 1.9, wide: 1.6, bridges: [-12, -4, 4, 12], duration: 300, flagsPerTeam: 10, baseRadius: 6 },
@@ -53,10 +69,24 @@ export const CONQUEST_MAP: MapDef = {
   baseRadius: 9,
 };
 
-/** The smallest map made for at least `perTeam` animals a side. */
+/** The smallest map made for at least `perTeam` animals a side (flag-mode presets). */
 export function mapFor(perTeam: number): MapDef {
   if (perTeam > 64) return CONQUEST_MAP;
   return MAPS.find((m) => m.size >= perTeam) ?? MAPS[MAPS.length - 1];
+}
+
+/**
+ * The map preset a mode plays on. Conquest always uses its own preset; Deathmatch keeps the v1.0 sizes;
+ * Horde is sized by its defenders (team 0), never by the enemy cap; the flag modes use `mapFor`.
+ */
+export function presetFor(mode: string, perTeam: number): MapDef {
+  if (mode === "conquest") return CONQUEST_MAP;
+  if (mode === "deathmatch") {
+    if (perTeam > 64) return CONQUEST_MAP;
+    return DEATHMATCH_MAPS.find((m) => m.size >= perTeam) ?? DEATHMATCH_MAPS[DEATHMATCH_MAPS.length - 1];
+  }
+  if (mode === "horde") return mapFor(Math.max(4, Math.min(32, perTeam)));
+  return mapFor(perTeam);
 }
 
 // The layout in its own units: 100 wide, 228 long, channels at v = +-35.
@@ -204,7 +234,13 @@ export function evalBaseHeight(
   }
   // Keep diagonal Conquest control flag pads dry and level.
   if (openConquest) {
-    const cPad = Math.max(bump(u + 24, v - 52, 72), bump(u, v, 76), bump(u - 24, v + 52, 72));
+    const cPad = Math.max(
+      bump(u + 24, v - 52, 72),
+      bump(u, v, 76),
+      bump(u - 24, v + 52, 72),
+      bump(u + CONQUEST_FLANK_U, v, 72),
+      bump(u - CONQUEST_FLANK_U, v, 72),
+    );
     if (cPad > 0.01) h = Math.max(h, h * (1 - cPad) + 2.4 * cPad);
   }
   if (allLand) h = Math.max(h, 0.5 * inside - 4 * (1 - inside));
@@ -246,15 +282,31 @@ export function roadStrength(x: number, z: number): number {
   return world.road(x / sx, z / sz);
 }
 
-/** Capture zone radius (in meters) around each Conquest Control flag. */
-export const CONQUEST_CAP_RADIUS = 16;
+/**
+ * Capture zone radius (in meters) around each Conquest Control flag. v1.1 widened it from 16 m to 26 m.
+ * Headless 128v128 sweep on the 5-point layout (3 worlds x 2 seeds, 240 s each; 16 / 20 / 26 / 30 m):
+ * at 16 m the Center circle averaged 16.6 animals, about 0.021 per m², twice the open-field fight density
+ * (about 0.010 per m²), so the middle fight was a pile on one spot. At 26 m it holds 26.6 (about 0.0125 per m²),
+ * the home flags are occupied 83% of the time instead of 66%, and first capture comes at 15 s instead of 18 s.
+ * Knockouts per player-minute (0.46 to 0.50) and flips per minute (14 to 15) don't move across the sweep,
+ * and 30 m adds little over 26 m. The Axolotl healing flag keeps its own 16 m (tune.healFlagRadius).
+ */
+export const CONQUEST_CAP_RADIUS = 26;
+/** The two v1.1 flank points sit this far from the center, across the map (layout units, +-209 m on the Conquest map). */
+export const CONQUEST_FLANK_U = 34;
 
-/** Three Conquest Control flag locations spread diagonally across the battlefield (point-symmetric). */
+/**
+ * Five Conquest Control points (point-symmetric). Indices 0-2 keep their v1.0 meaning (home flag of
+ * team 0, center, home flag of team 1) so old logic that picks them by index still works; 3 and 4 are
+ * the v1.1 flank points on the center line, west (team 0's side) and east (team 1's side).
+ */
 export function conquestFlagSpots(): Array<{ name: string; x: number; z: number; homeOf: 0 | 1 | -1 }> {
   return [
     { name: "Flag One", x: -24 * sx, z: 52 * sz, homeOf: 0 },
     { name: "Center Flag", x: 0, z: 0, homeOf: -1 },
     { name: "North Flag", x: 24 * sx, z: -52 * sz, homeOf: 1 },
+    { name: "West Flank", x: -CONQUEST_FLANK_U * sx, z: 0, homeOf: -1 },
+    { name: "East Flank", x: CONQUEST_FLANK_U * sx, z: 0, homeOf: -1 },
   ];
 }
 
@@ -308,6 +360,7 @@ function calmAt(w: WorldDef, m: MapDef, bXs: readonly number[], bWidth: number, 
   if (m.gigantic) for (const [ou, ov] of OUTPOSTS) c *= 1 - bump(u - ou, v - ov, 60);
   if (w.conquest) {
     c *= (1 - bump(u + 24, v - 52, 85)) * (1 - bump(u, v, 85)) * (1 - bump(u - 24, v + 52, 85));
+    c *= (1 - bump(u + CONQUEST_FLANK_U, v, 85)) * (1 - bump(u - CONQUEST_FLANK_U, v, 85));
   }
   const landing = 1 - smooth(clamp01((Math.abs(Math.abs(v) - LAYOUT_EDGE) - 6) / 8));
   if (landing > 0) {

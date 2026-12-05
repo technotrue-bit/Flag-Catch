@@ -46,9 +46,11 @@ const FIRE_AOI_R2 = (AOI_RADIUS + 20) * (AOI_RADIUS + 20);
 const KEYFRAME_EVERY = 40;
 
 const SNAP_MAGIC = 0x4650; // "FP"
-const SNAP_VER = 1;
+/** v2: v1.1 bigger maps (5 Conquest points, Horde center base); older peers reject cleanly. */
+const SNAP_VER = 2;
 const CKPT_MAGIC = 0x4643; // "FC"
-const CKPT_VER = 2;
+/** v3: v1.1 bigger maps. A v2 save holds positions on the old islands, so it is refused (fresh match) rather than loaded. */
+const CKPT_VER = 3;
 
 const ANIMAL_IDS = Object.keys(ANIMALS);
 const WORLD_IDS: readonly string[] = WORLDS.map((w) => w.id);

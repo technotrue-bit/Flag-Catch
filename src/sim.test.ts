@@ -187,9 +187,11 @@ describe("match sim", () => {
     let b = 0;
     for (const seed of [1, 2, 4, 9]) {
       // Rivals play a notch above the human's teammates, so even the teams up to see both sides score.
-      const m = createMatch({ ...opts, seed, duration: 180, evenBots: true });
+      // A full match is the map's own length (216s on the v1.1 small island, up from 180s with the bigger ground).
+      const full = MAPS[0].duration;
+      const m = createMatch({ ...opts, seed, duration: full, evenBots: true });
       m.players[0].cpu = true;
-      for (let i = 0; i < 181 / STEP; i++) step(m, NO_INPUT);
+      for (let i = 0; i < (full + 1) / STEP; i++) step(m, NO_INPUT);
       a += m.scores[0];
       b += m.scores[1];
     }

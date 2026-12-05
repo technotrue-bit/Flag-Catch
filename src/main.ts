@@ -75,7 +75,7 @@ import { DELAY, DELAY_RELAYED, EventQueue, SnapBuffer } from "./net/client";
 import { InputSender } from "./net/inputs";
 import { type Who, checkTicket } from "./net/ticket";
 import { type RoomScreen, showBusy, showMessage, showOnlineMenu, showRoom } from "./onlineui";
-import { CONQUEST_MAP, MAPS, WATER_Y, groundHeight, landOf, mapFor, surfaceHeight } from "./terrain";
+import { MAPS, WATER_Y, groundHeight, landOf, mapFor, presetFor, surfaceHeight } from "./terrain";
 import { WORLDS, worldById } from "./worlds";
 import { type World, buildWorld } from "./world";
 import { camTurnRate, onSettings, settings } from "./settings";
@@ -384,7 +384,7 @@ const SHADOW_CASTERS = 10;
 function newMatch(seed: number, avoidPlans: readonly string[] = lastPlans, carryCrown = false): Match {
   const isConquest = mode === "conquest";
   const isHorde = mode === "horde";
-  const map = isConquest ? CONQUEST_MAP : mapFor(isHorde ? hordeTeamSize : perTeam);
+  const map = presetFor(mode, isConquest ? 128 : isHorde ? hordeTeamSize : perTeam);
   // Hoard & Conquest end on points; Horde ends on wave clear or flag loss; Deathmatch is 10 min.
   const duration = mode === "hoard" || isConquest ? 1200 : isHorde ? 1800 : timeParam || (mode === "deathmatch" ? DEATHMATCH_TIME : map.duration);
   const flagsPerTeam = mode === "hoard" ? map.flagsPerTeam : 1;

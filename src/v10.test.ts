@@ -269,7 +269,13 @@ describe("Part B: Flag Pop v1.0 Update Note", () => {
     me.y = surfaceHeight(wx, wz) + tune.flyHeight;
     step(m, { ...NO_INPUT, jump: true, dirX: 0, dirZ: 1 });
     expect(me.glideDiveT).toBeCloseTo(7, 1);
-    for (let i = 0; i < 45; i++) step(m, { ...NO_INPUT, dirX: 0, dirZ: 1 });
+    // Hold the fish over the same water while it speeds up (the bigger v1.1 maps would otherwise carry it off the
+    // small pond the finder picks before the 0.75s check).
+    for (let i = 0; i < 45; i++) {
+      me.x = wx;
+      me.z = wz;
+      step(m, { ...NO_INPUT, dirX: 0, dirZ: 1 });
+    }
     const earlySpeed = me.speed;
     expect(earlySpeed).toBeGreaterThan(me.def.airSpeed * 1.45);
     // Keep positioned over water and verify speed winds down over 7s back to normal
@@ -413,8 +419,10 @@ describe("Part B: Flag Pop v1.0 Update Note", () => {
   });
 
   it("3c. Axolotl Special Healing Flag has 16u radius, heals 1 HP/s, invuln 2s then breaks in 3 hits, 10s life, 90s cd", () => {
-    expect(tune.healFlagRadius).toBe(CONQUEST_CAP_RADIUS);
+    // v1.0 spec: 16u, the size the Conquest circles were then. v1.1 widened the Conquest circles for 5 points and
+    // 256 animals; the healing flag keeps its own 16u.
     expect(tune.healFlagRadius).toBe(16);
+    expect(CONQUEST_CAP_RADIUS).toBeGreaterThan(tune.healFlagRadius);
     expect(tune.healFlagShield).toBe(2);
     expect(tune.healFlagHits).toBe(3);
     expect(tune.healFlagDuration).toBe(10);

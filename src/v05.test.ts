@@ -13,7 +13,7 @@ import {
   step,
   tune,
 } from "./sim";
-import { isWater, surfaceHeight } from "./terrain";
+import { CONQUEST_CAP_RADIUS, currentMap, isWater, surfaceHeight } from "./terrain";
 import { RAIN_CHANCE, getWeatherForMatch, setWeatherProvider } from "./weather";
 import { costOf } from "./progress";
 import { WORLDS, worldById, worldsForMode } from "./worlds";
@@ -41,6 +41,16 @@ function placeDry(p: ReturnType<typeof createMatch>["players"][number], x: numbe
   p.onSurface = true;
   p.shieldT = 0;
   p.stun = 0;
+}
+
+/**
+ * A spot picked on the v1.0 small map (scale 1.2, wide 1.0), moved to the same place on the current map. The v1.1
+ * maps are bigger, so a hard-coded world coordinate near the home base can land in a lagoon; this keeps the
+ * test on the same patch of island it was written for.
+ */
+function onSmallMapLayout(x: number, z: number): [number, number] {
+  const def = currentMap();
+  return [(x * def.scale * def.wide) / 1.2, (z * def.scale) / 1.2];
 }
 
 function freezeAllExcept(m: ReturnType<typeof createMatch>, keepIds: number[]) {
@@ -80,7 +90,7 @@ describe("Flag Pop v0.5 mechanics", () => {
     freezeAllExcept(m, [0]);
     const p = m.players[0];
     p.cpu = false;
-    placeDry(p, -10, 62);
+    placeDry(p, ...onSmallMapLayout(-10, 62));
     const drive: Input = { ...NO_INPUT, dirX: 1, dirZ: 0 };
     const jump: Input = { ...drive, jump: true };
 
@@ -117,7 +127,7 @@ describe("Flag Pop v0.5 mechanics", () => {
     freezeAllExcept(landM, [0]);
     const lion = landM.players[0];
     lion.cpu = false;
-    placeDry(lion, -15, 62);
+    placeDry(lion, ...onSmallMapLayout(-15, 62));
     for (let i = 0; i < 40; i++) step(landM, { ...NO_INPUT, dirX: 1, dirZ: 0 });
     expect(lion.speed).toBeGreaterThan(10);
     // Release stick: full stop within 0.2s (12 frames)
@@ -129,7 +139,7 @@ describe("Flag Pop v0.5 mechanics", () => {
     freezeAllExcept(iceM, [0]);
     const slider = iceM.players[0];
     slider.cpu = false;
-    placeDry(slider, 0, 58);
+    placeDry(slider, ...onSmallMapLayout(0, 58));
     for (let i = 0; i < 50; i++) step(iceM, { ...NO_INPUT, dirZ: -1 });
     for (let i = 0; i < 12; i++) step(iceM, NO_INPUT);
     expect(Math.hypot(slider.sx, slider.sz)).toBeGreaterThan(3);
@@ -355,7 +365,7 @@ describe("Flag Pop v0.5 Horde Mode", () => {
 });
 
 describe("Flag Pop v0.5 Conquest Control Mode", () => {
-  it("loads 3 huge dedicated maps with 3 capture flags, destructible buildings, scoring rates, dominance, revives, and rocket towers", () => {
+  it("loads 3 huge dedicated maps with 5 capture points, destructible buildings, scoring rates, dominance, revives, and rocket towers", () => {
     for (const wid of ["timberlands", "snowpeak", "harbor"]) {
       const w = worldById(wid);
       expect(w.conquest).toBe(true);
@@ -372,8 +382,9 @@ describe("Flag Pop v0.5 Conquest Control Mode", () => {
       world: "timberlands",
       humanMedic: true,
     });
-    expect(m.controlFlags.length).toBe(3);
-    expect(m.controlFlags[0].name).toBe("Flag One");
+    // v1.1: the 3 diagonal flags keep indices 0-2; West and East flank points are 3 and 4.
+    expect(m.controlFlags.length).toBe(5);
+    expect(m.controlFlags.map((f) => f.name)).toEqual(["Flag One", "Center Flag", "North Flag", "West Flank", "East Flank"]);
     expect(m.buildings.length).toBeGreaterThan(0);
     // Player 0 spawns near Flag One (closer to Flag One than to Center Flag)
     const dFlagOne = Math.hypot(m.players[0].x - m.controlFlags[0].x, m.players[0].z - m.controlFlags[0].z);
@@ -383,25 +394,44 @@ describe("Flag Pop v0.5 Conquest Control Mode", () => {
     expect(m.weather.kind).toBe("storm");
     expect(m.weather.windPhysics).toBe(false);
 
-    // Scoring rates: 0.75/s for 1 flag, 1.0/s for 2, 1.5/s for 3
+    // Scoring rates: 0.75/s for 1 point, 1.0/s for 2, 1.5/s for 3+ (a majority of the 5)
     freezeAllExcept(m, [0, 1, 16]);
     m.players[0].cpu = m.players[1].cpu = m.players[16].cpu = false;
+    // Owned points start fully captured so a frozen enemy standing on its home circle can't tip them in 1s.
+    for (const cf of m.controlFlags) {
+      cf.owner = -1;
+      cf.progress = 0;
+    }
     m.controlFlags[0].owner = 0;
-    m.controlFlags[1].owner = -1;
-    m.controlFlags[2].owner = -1;
+    m.controlFlags[0].progress = 1;
     m.points = [0, 0];
     for (let i = 0; i < 60; i++) step(m, NO_INPUT);
     expect(m.points[0]).toBeCloseTo(0.75, 1);
 
     m.controlFlags[1].owner = 0;
+    m.controlFlags[1].progress = 1;
     m.points = [0, 0];
     for (let i = 0; i < 60; i++) step(m, NO_INPUT);
     expect(m.points[0]).toBeCloseTo(1.0, 1);
 
     m.controlFlags[2].owner = 0;
+    m.controlFlags[2].progress = 1;
     m.points = [0, 0];
     for (let i = 0; i < 60; i++) step(m, NO_INPUT);
     expect(m.points[0]).toBeCloseTo(1.5, 1);
+
+    // Holding every point still pays the 3+ rate (no runaway for a sweep of the flanks)
+    m.controlFlags[3].owner = 0;
+    m.controlFlags[3].progress = 1;
+    m.controlFlags[4].owner = 0;
+    m.controlFlags[4].progress = 1;
+    m.points = [0, 0];
+    for (let i = 0; i < 60; i++) step(m, NO_INPUT);
+    expect(m.points[0]).toBeCloseTo(1.5, 1);
+    m.controlFlags[3].owner = -1;
+    m.controlFlags[3].progress = 0;
+    m.controlFlags[4].owner = -1;
+    m.controlFlags[4].progress = 0;
 
     // Dominance: 400+ lead starts 60s timer; closing gap by 50+ stops it
     m.points = [450, 0];
@@ -485,14 +515,19 @@ describe("Flag Pop v0.5 Conquest Control Mode", () => {
       world: "timberlands",
     });
 
-    // 1. Wide diagonal point-symmetric flag layout with 16m capture zones
-    const [f1, f2, f3] = m.controlFlags;
+    // 1. Wide diagonal point-symmetric flag layout plus two flank points, all with the widened v1.1 capture circle
+    const [f1, f2, f3, fw, fe] = m.controlFlags;
     expect(f1.x).toBeCloseTo(-f3.x, 4);
     expect(f1.z).toBeCloseTo(-f3.z, 4);
     expect(Math.abs(f1.x)).toBeGreaterThan(80);
     expect(f2.x).toBe(0);
     expect(f2.z).toBe(0);
-    expect(f1.capRadius).toBe(16);
+    expect(fw.x).toBeCloseTo(-fe.x, 4);
+    expect(fw.z).toBe(0);
+    expect(fe.z).toBe(0);
+    expect(fe.x).toBeCloseTo(209, 0);
+    for (const cf of m.controlFlags) expect(cf.capRadius).toBe(CONQUEST_CAP_RADIUS);
+    expect(CONQUEST_CAP_RADIUS).toBeGreaterThan(16);
 
     // 2. Squads split into defenders, pushers, flankers, and medics & spread wide across the map (no single center line)
     for (let i = 0; i < Math.round(14 / STEP); i++) step(m, NO_INPUT);
@@ -574,7 +609,7 @@ describe("Flag Pop v0.5 weather & holiday decor", () => {
     freezeAllExcept(m, [0]);
     const me = m.players[0];
     me.cpu = false;
-    placeDry(me, 0, 58);
+    placeDry(me, ...onSmallMapLayout(0, 58));
     expect(isWater(me.x, me.z)).toBe(false);
     // Drop a lightning bolt right on me
     m.strikes.push({ x: me.x, z: me.z, t: STEP });
