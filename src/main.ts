@@ -17,7 +17,7 @@ import { createControls } from "./input";
 import { ActionBuffer, SpeculativeDedup, latencyProfile } from "./latency";
 import { type AnimalRig, buildAnimal } from "./critters";
 import { Crowd, TOKEN_RANGE } from "./crowd";
-import { curveTheWorld, dip, overHorizon, pinDip } from "./globe";
+import { bentCull, cullTheBend, curveTheWorld, dip, overHorizon, pinDip } from "./globe";
 import { Sharpness } from "./quality";
 import {
   type ConquestFlagRig,
@@ -169,6 +169,7 @@ renderer.setPixelRatio(sharpness.ratio);
 app.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
+cullTheBend(scene);
 // The scene itself never moves, and hidden things (most of the 256 animals'
 // full rigs in Conquest, spare effects) aren't drawn, so three.js needn't
 // place them every frame: each is placed again the moment it shows.
@@ -3178,6 +3179,7 @@ function clampInt(v: number, lo: number, hi: number): number {
   camera,
   renderer,
   look,
+  bentCull,
 };
 
 function loadAnimal(): string {

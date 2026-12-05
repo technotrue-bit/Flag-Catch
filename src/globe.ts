@@ -82,3 +82,105 @@ vec4 mvPosition = vec4( transformed, 1.0 );
 gl_Position = projectionMatrix * mvPosition;
 `;
 }
+
+/**
+ * Culling that knows about the bend.
+ *
+ * three.js decides what to draw from each mesh's flat bounding sphere, but the
+ * shader above draws every point lower by `dip`. Far props whose flat sphere
+ * still touches the view are often drawn entirely below the bottom of the
+ * screen, and three.js submits them anyway. This adds a second check, run only
+ * for the main pass and only after three.js has already said "draw": the
+ * mesh's bounding box (from the same sphere three.js uses), lowered the way the shader lowers it (from the least to the most
+ * dip across the box), must still touch the camera's view. If it doesn't, none
+ * of its triangles can reach the screen, so it is skipped.
+ *
+ * It only ever removes draws that three.js would make and that would land
+ * nowhere, so what is drawn on screen is unchanged. Shadows are untouched: the
+ * sun's pass uses its own frustum and never sees this check.
+ */
+const bentBox = new THREE.Box3();
+const worldBox = new THREE.Box3();
+const sphere = new THREE.Sphere();
+const eye = new THREE.Vector3();
+/** Extra room around each box, in meters, so float rounding on the GPU can never matter. */
+const SLACK = 0.5;
+let mainFrustum: THREE.Frustum | null = null;
+let armed = false;
+/** Per main pass: meshes checked and meshes skipped by the bent test. */
+export const bentCull = { checked: 0, skipped: 0 };
+
+/**
+ * The box `box` (in world space) is drawn within, once the globe has lowered
+ * it as seen from a camera at `camX, camZ`. Writes into and returns `out`.
+ */
+export function bentBounds(box: THREE.Box3, camX: number, camZ: number, out: THREE.Box3): THREE.Box3 {
+  const x0 = box.min.x - camX;
+  const x1 = box.max.x - camX;
+  const z0 = box.min.z - camZ;
+  const z1 = box.max.z - camZ;
+  const nx = x0 > 0 ? x0 : x1 < 0 ? -x1 : 0;
+  const nz = z0 > 0 ? z0 : z1 < 0 ? -z1 : 0;
+  const fx = Math.max(-x0, x1);
+  const fz = Math.max(-z0, z1);
+  out.min.set(box.min.x, box.min.y - BEND * (fx * fx + fz * fz), box.min.z);
+  out.max.set(box.max.x, box.max.y - BEND * (nx * nx + nz * nz), box.max.z);
+  return out;
+}
+
+/** Meshes drawn with three.js's own vertex path and nothing else, so the bend is the only thing that moves them. */
+function plainBend(object: THREE.Object3D): object is THREE.Mesh {
+  const mesh = object as THREE.Mesh;
+  if (!mesh.isMesh || (mesh as THREE.InstancedMesh).isInstancedMesh || (mesh as THREE.SkinnedMesh).isSkinnedMesh || (mesh as unknown as { isBatchedMesh?: boolean }).isBatchedMesh) return false;
+  const geo = mesh.geometry;
+  if (!geo || Object.keys(geo.morphAttributes).length) return false;
+  const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+  for (const m of mats) {
+    if (!m || (m as THREE.ShaderMaterial).isShaderMaterial || m.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile) return false;
+    if ((m as THREE.MeshStandardMaterial).displacementMap) return false;
+  }
+  return true;
+}
+
+let installed = false;
+/** Turn on bent culling for draws of `scene`. Called once, after curveTheWorld. */
+export function cullTheBend(scene: THREE.Scene): void {
+  if (installed) return;
+  installed = true;
+  const before = scene.onBeforeRender;
+  scene.onBeforeRender = function (this: THREE.Scene, ...args: Parameters<THREE.Scene["onBeforeRender"]>) {
+    before.apply(this, args);
+    const camera = args[2];
+    eye.setFromMatrixPosition(camera.matrixWorld);
+    bentCull.checked = 0;
+    bentCull.skipped = 0;
+    // The next frustum three.js fills in is this pass's own view.
+    mainFrustum = null;
+    armed = (camera as THREE.PerspectiveCamera).isPerspectiveCamera === true;
+  };
+  const setFrom = THREE.Frustum.prototype.setFromProjectionMatrix;
+  THREE.Frustum.prototype.setFromProjectionMatrix = function (this: THREE.Frustum, ...args: Parameters<typeof setFrom>) {
+    const out = setFrom.apply(this, args);
+    if (armed) {
+      armed = false;
+      mainFrustum = this;
+    }
+    return out;
+  };
+  const intersects = THREE.Frustum.prototype.intersectsObject;
+  THREE.Frustum.prototype.intersectsObject = function (this: THREE.Frustum, object: THREE.Object3D) {
+    const hit = intersects.call(this, object);
+    if (!hit || this !== mainFrustum || !plainBend(object)) return hit;
+    // The same sphere three.js just tested (its own check computed it if missing), so
+    // anything that keeps three.js's culling right keeps this right too.
+    sphere.copy(object.geometry.boundingSphere!).applyMatrix4(object.matrixWorld);
+    worldBox.min.set(sphere.center.x - sphere.radius, sphere.center.y - sphere.radius, sphere.center.z - sphere.radius);
+    worldBox.max.set(sphere.center.x + sphere.radius, sphere.center.y + sphere.radius, sphere.center.z + sphere.radius);
+    worldBox.expandByScalar(SLACK);
+    bentCull.checked++;
+    if (this.intersectsBox(bentBounds(worldBox, eye.x, eye.z, bentBox))) return true;
+    bentCull.skipped++;
+    return false;
+  };
+}
+
