@@ -1,5 +1,5 @@
 /**
- * FLAG CATCH: deterministic RNG. All gameplay randomness goes through a
+ * Flag Pop: deterministic RNG. All gameplay randomness goes through a
  * seeded generator so a seed replays the same match.
  */
 export type RNG = (() => number) & {

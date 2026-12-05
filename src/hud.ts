@@ -6,6 +6,7 @@
  * Big, soft and tucked into the corners so the middle stays clear.
  */
 import { ANIMALS, ANIMAL_IDS, type AnimalDef, STYLE_NAMES, isMedicAnimal } from "./animals";
+import { GAME_NAME } from "./brand";
 import type { Controls } from "./input";
 import { FLAG_FREE, ME_GLOW, PALETTE, TEAMS } from "./palette";
 import { music, sfx } from "./audio";
@@ -1551,7 +1552,7 @@ export function createHud(controls: Controls): Hud {
     el("h1", "sm", box).textContent = "PLAY FULL SCREEN";
     el("p", "", box).textContent = "Safari keeps its bars on web pages, but a Home Screen game has none:";
     const steps = el("ol", "fc-steps", box);
-    for (const step of ["Tap the Share button in Safari", "Choose Add to Home Screen", "Open Flag Pop. from your Home Screen"]) el("li", "", steps).textContent = step;
+    for (const step of ["Tap the Share button in Safari", "Choose Add to Home Screen", `Open ${GAME_NAME}. from your Home Screen`]) el("li", "", steps).textContent = step;
     el("p", "", box).textContent = "Your points and unlocks come along.";
     button(box, "OK", "go", () => c.remove());
   }
@@ -1646,10 +1647,11 @@ export function createHud(controls: Controls): Hud {
       root.classList.add("fc-menu");
       const t = el("div", "fc-title", root);
       const logo = el("h2", "fc-logo", t);
-      el("span", "a", logo).textContent = "FLAG";
+      const words = GAME_NAME.toUpperCase().split(/\s+/);
+      el("span", "a", logo).textContent = words[0] ?? GAME_NAME;
       const flagWrap = el("span", "flag", logo);
       flagWrap.innerHTML = `<svg width="32" height="36" viewBox="0 0 32 36" fill="none" aria-hidden="true"><rect x="5" y="4" width="4.5" height="29" rx="2.2" fill="#fff" stroke="${PALETTE.ink}" stroke-width="2"/><path d="M10 6L28 12.5L10 19.5Z" fill="${FLAG_FREE}" stroke="${PALETTE.ink}" stroke-width="2" stroke-linejoin="round"/><path d="M25 3L27.5 6.5L31 5L28.5 8.5L31 11L27 10L25.5 13L24.5 9.2L21 9.5L24.2 7.2Z" fill="#ff6b5b"/></svg>`;
-      el("span", "b", logo).textContent = "POP.";
+      el("span", "b", logo).textContent = `${words.slice(1).join(" ") || words[0] || GAME_NAME}.`;
       el("div", "tag", t).textContent = titleTag(points);
       const menu = el("div", "menu", t);
       menu.setAttribute("role", "menu");
@@ -1711,7 +1713,7 @@ export function createHud(controls: Controls): Hud {
         e.preventDefault();
       }
       document.addEventListener("keydown", keys);
-      el("div", "foot", t).textContent = "FLAG POP · v1.0";
+      el("div", "foot", t).textContent = `${GAME_NAME.toUpperCase()} · v1.0`;
       t.addEventListener("pointerdown", (e) => e.stopPropagation());
     },
     setPlayerName(name) {
