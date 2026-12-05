@@ -77,6 +77,14 @@ function ball(color: string, sx: number, sy: number, sz: number, x = 0, y = 0, z
   return m;
 }
 
+/** A low-poly ball with no outline: thin trim and stripes that stay cheap. */
+function flat(color: string, sx: number, sy: number, sz: number, x = 0, y = 0, z = 0): THREE.Mesh {
+  const m = part(sphereLo, color, false);
+  m.scale.set(sx, sy, sz);
+  m.position.set(x, y, z);
+  return m;
+}
+
 function rbox(color: string, sx: number, sy: number, sz: number, x = 0, y = 0, z = 0, r = 0.1): THREE.Mesh {
   const rr = Math.min(r, sx / 2 - 0.001, sy / 2 - 0.001, sz / 2 - 0.001);
   const key = `${sx}|${sy}|${sz}|${rr}`;
@@ -295,7 +303,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
       add(limb("#4f9d5a", 0.2, [0, 0.62, -0.65], [0, 0.32, -1.45]));
       add(ball("#4f9d5a", 0.22, 0.22, 0.3, 0, 0.3, -1.55));
       for (const s of [-1, 1]) add(ball("#4f9d5a", 0.3, 0.3, 0.42, s * 0.3, 0.32, 0.1));
-      // Arms with a ski pole in each hand, planted back and out to push off.
+      // Arms with a ski pole in each hand, planted out to the sides so both show from the front.
       for (const s of [-1, 1]) {
         flap(
           s * 0.44,
@@ -304,8 +312,8 @@ function makeAnimal(id: string, team: string): AnimalRig {
           limb("#4f9d5a", 0.11, [0, 0, 0], [s * 0.12, -0.4, 0.15]),
           ball("#4f9d5a", 0.22, 0.2, 0.22, s * 0.13, -0.42, 0.17),
           limb(TIRE, 0.05, [s * 0.15, -0.26, 0.2], [s * 0.18, -0.5, 0.15]),
-          limb(METAL, 0.035, [s * 0.16, -0.4, 0.17], [s * 0.72, -0.98, -0.32]),
-          ball(TIRE, 0.16, 0.05, 0.16, s * 0.67, -0.9, -0.28),
+          limb(METAL, 0.035, [s * 0.16, -0.4, 0.17], [s * 0.74, -0.98, 0.0]),
+          ball(TIRE, 0.16, 0.05, 0.16, s * 0.7, -0.9, 0.0),
         );
       }
       head.position.set(0, 1.45, 0.32);
@@ -369,15 +377,26 @@ function makeAnimal(id: string, team: string): AnimalRig {
         add(limb("#ffc43d", 0.07, [s * 0.22, 0.65, 0.05], [s * 0.25, 0.32, 0.1]));
         add(ball("#ffc43d", 0.2, 0.1, 0.26, s * 0.25, 0.28, 0.16));
       }
+      // Broad wings raised up and swept back in a V, so their faces show from
+      // the front: two wide brown coverts, then a fan of long feathers, the
+      // outer ones in the team color. Every piece is part of the wing's one
+      // baked shape, so each wing stays a single draw.
       for (const s of [-1, 1]) {
-        flap(
-          s * 0.42,
-          1.2,
-          0,
-          ball("#8a5a3b", 1.5, 0.15, 0.75, s * 0.75, 0, 0),
-          ball("#6b4430", 0.9, 0.13, 0.6, s * 0.95, -0.02, -0.18),
-          ball(team, 0.6, 0.14, 0.62, s * 1.48, 0, -0.06),
-        );
+        const up = 0.62; // how far the wing is raised
+        const wing = (c: string, len: number, thick: number, chord: number, from: number, sweep: number, geo = sphereLo) => {
+          const d = new THREE.Vector3(s * Math.cos(up) * Math.cos(sweep), Math.sin(up) * Math.cos(sweep), -Math.sin(sweep));
+          // The wing's flat face looks forward and up.
+          const face = new THREE.Vector3(0, 0.55, 0.85);
+          const n = face.addScaledVector(d, -face.dot(d)).normalize();
+          const m = part(geo, c);
+          m.scale.set(len, thick, chord);
+          m.position.copy(d).multiplyScalar(from + len / 2);
+          m.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(d, n, new THREE.Vector3().crossVectors(d, n)));
+          return m;
+        };
+        const feathers: THREE.Mesh[] = [];
+        for (let k = 0; k < 5; k++) feathers.push(wing(k >= 3 ? team : k === 0 ? "#6b4430" : "#7a4e35", 1.05 - k * 0.04, 0.1, 0.3, 0.85, 0.1 + k * 0.22));
+        flap(s * 0.42, 1.2, 0, wing("#8a5a3b", 1.0, 0.18, 0.8, 0, 0.0, sphereHi), wing("#7a4e35", 0.85, 0.15, 0.72, 0.65, 0.18), ...feathers);
       }
       head.position.set(0, 1.65, 0.55);
       head.add(ball("#f4f1e8", 0.76, 0.7, 0.74));
@@ -459,21 +478,29 @@ function makeAnimal(id: string, team: string): AnimalRig {
       break;
     }
     case "shark": {
-      // Jet ski.
-      add(rbox("#ffd166", 1.0, 0.42, 2.2, 0, 0.3, -0.1, 0.16));
-      add(ball("#ffd166", 1.0, 0.42, 1.0, 0, 0.3, 0.95));
-      add(rbox(team, 1.02, 0.08, 1.6, 0, 0.42, -0.2, 0.03));
-      add(cyl(TIRE, 0.22, 0.3, 0, 0.32, -1.25, Math.PI / 2));
-      add(ball("#ff9f1c", 0.3, 0.3, 0.1, 0, 0.32, -1.38, false));
-      add(limb(TIRE, 0.05, [0, 0.5, 0.65], [0, 1.15, 0.55]));
-      add(limb(TIRE, 0.05, [-0.4, 1.15, 0.55], [0.4, 1.15, 0.55]));
-      add(ball("#7a8ca6", 0.92, 0.95, 1.4, 0, 1.08, -0.15));
-      add(ball("#eef2f7", 0.66, 0.72, 0.9, 0, 0.98, 0.12));
-      add(cone("#6a7c96", 0.22, 0.6, 0, 1.68, -0.4, -0.45));
-      add(cone("#6a7c96", 0.18, 0.55, 0, 1.0, -0.95, -1.9));
-      add(cone("#6a7c96", 0.14, 0.45, 0, 0.8, -0.9, -1.1));
-      for (const s of [-1, 1]) flap(s * 0.42, 1.0, 0.15, ball("#7a8ca6", 0.14, 0.62, 0.38, s * 0.1, -0.24, 0.1));
-      head.position.set(0, 1.58, 0.42);
+      // Jet ski: dark keel, tall yellow hull with a chrome bumper, a console
+      // up front with a chunky steering post, a dark seat and an orange nozzle.
+      add(flat("#34304a", 0.8, 0.16, 2.3, 0, 0.1, -0.1));
+      add(rbox("#ffd166", 1.0, 0.46, 2.2, 0, 0.36, -0.1, 0.18));
+      add(ball("#ffd166", 0.96, 0.5, 1.15, 0, 0.4, 0.95));
+      add(flat(METAL, 1.0, 0.1, 1.15, 0, 0.18, 0.95));
+      const hood = part(sphereLo, "#ffd166");
+      hood.scale.set(0.74, 0.34, 0.78);
+      hood.position.set(0, 0.7, 0.62);
+      add(hood);
+      for (const s of [-1, 1]) add(flat(team, 0.07, 0.1, 1.7, s * 0.5, 0.42, -0.2));
+      add(rbox("#2b2a3a", 0.62, 0.22, 0.95, 0, 0.64, -0.55, 0.1));
+      add(cyl("#ff9f1c", 0.2, 0.34, 0, 0.42, -1.3, Math.PI / 2));
+      add(limb(TIRE, 0.08, [0, 0.74, 0.66], [0, 1.1, 0.5]));
+      add(limb(TIRE, 0.05, [-0.42, 1.12, 0.5], [0.42, 1.12, 0.5]));
+      add(ball("#7a8ca6", 0.92, 0.95, 1.4, 0, 1.12, -0.2));
+      add(ball("#eef2f7", 0.66, 0.72, 0.9, 0, 1.02, 0.07));
+      add(cone("#6a7c96", 0.22, 0.6, 0, 1.72, -0.45, -0.45));
+      add(cone("#6a7c96", 0.18, 0.55, 0, 1.05, -1.0, -1.9));
+      add(cone("#6a7c96", 0.14, 0.45, 0, 0.85, -0.95, -1.1));
+      // Flipper arms reach out to grip the bars.
+      for (const s of [-1, 1]) flap(s * 0.44, 1.1, 0.12, limb("#7a8ca6", 0.12, [0, 0, 0], [-s * 0.02, 0.02, 0.38]), ball("#7a8ca6", 0.24, 0.22, 0.26, -s * 0.02, 0.02, 0.4));
+      head.position.set(0, 1.64, 0.4);
       head.add(ball("#7a8ca6", 0.82, 0.72, 0.82));
       head.add(ball("#eef2f7", 0.58, 0.32, 0.55, 0, -0.2, 0.22));
       head.add(ball("#2b2340", 0.46, 0.1, 0.12, 0, -0.18, 0.43, false));
@@ -506,21 +533,39 @@ function makeAnimal(id: string, team: string): AnimalRig {
       add(glass);
       add(ball("#3fa86a", 0.12, 0.4, 0.12, -0.35, 1.0, -0.3, false));
       add(ball("#3fa86a", 0.12, 0.3, 0.12, -0.25, 0.95, -0.38, false));
-      head.position.set(0, 1.3, 0.05);
-      head.add(ball("#ff8a2a", 0.62, 0.58, 0.78));
-      head.add(ball("#ffb366", 0.4, 0.3, 0.4, 0, -0.14, 0.12, false));
-      // A big flowing fan tail.
-      for (const s of [-1, 1]) head.add(ball("#ff5f3a", 0.08, 0.56, 0.5, s * 0.13, 0.08 + s * 0.06, -0.6));
-      head.add(ball("#ff5f3a", 0.08, 0.3, 0.38, 0, 0.32, -0.05));
-      head.add(ball("#ff6b9a", 0.14, 0.1, 0.08, 0, -0.08, 0.4, false));
-      eyes(head, 0.17, 0.08, 0.3, 0.12);
-      blush(head, 0.24, -0.08, 0.3);
+      // Side-on fish swimming forward: long body, big eye on each side, a tall
+      // back fin and a wide flowing tail that fans out behind.
+      head.position.set(0, 1.08, 0.1);
+      const fish0 = head.children.length;
+      head.add(ball("#ff8a2a", 0.56, 0.6, 0.98, 0, 0, -0.08));
+      head.add(ball("#ffb366", 0.4, 0.3, 0.6, 0, -0.17, 0.08, false));
+      head.add(ball("#ff6b9a", 0.12, 0.1, 0.1, 0, -0.06, 0.43, false));
+      const fan = (c: string, sx: number, sy: number, sz: number, y: number, z: number, rx: number, ink = false) => {
+        const m = ball(c, sx, sy, sz, 0, y, z, ink);
+        m.rotation.x = rx;
+        head.add(m);
+      };
+      fan("#ff7a45", 0.06, 0.34, 0.55, 0.36, -0.28, 0.25); // back fin
+      fan("#ff5f3a", 0.05, 0.5, 0.42, 0.2, -0.5, 0.6); // tail, upper lobe
+      fan("#ff5f3a", 0.05, 0.48, 0.4, -0.2, -0.5, -0.6); // tail, lower lobe
+      fan("#ff8a5a", 0.04, 0.3, 0.3, 0.0, -0.46, 0); // tail root
       for (const s of [-1, 1]) {
+        // An eye on each side of the head, looking out and a little forward.
+        head.add(ball(WHITE, 0.14, 0.27, 0.27, s * 0.22, 0.1, 0.25));
+        head.add(ball(PUPIL, 0.1, 0.19, 0.19, s * 0.28, 0.09, 0.27, false));
+        head.add(ball(WHITE, 0.05, 0.08, 0.08, s * 0.32, 0.15, 0.31, false));
+        head.add(ball(BLUSH, 0.06, 0.12, 0.14, s * 0.27, -0.1, 0.18, false));
         const fin = new THREE.Group();
-        fin.position.set(s * 0.28, -0.08, 0.05);
-        fin.add(ball("#ff5f3a", 0.06, 0.26, 0.3, s * 0.03, -0.08, 0, false));
+        fin.position.set(s * 0.26, -0.1, 0.0);
+        fin.add(ball("#ff5f3a", 0.05, 0.26, 0.32, s * 0.03, -0.08, -0.04, false));
         head.add(fin);
         wings.push(fin);
+      }
+      // Turn the whole fish a little, so the camera sees it more from the side.
+      const turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -0.8);
+      for (const o of head.children.slice(fish0)) {
+        o.position.applyQuaternion(turn);
+        o.quaternion.premultiply(turn);
       }
       add(ball(team, 0.32, 0.32, 0.32, 0, 1.9, -0.45));
       add(limb(METAL, 0.03, [0, 1.6, -0.45], [0, 1.9, -0.45], false));
