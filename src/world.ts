@@ -4,7 +4,7 @@
  */
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { fuseParts, mergeStatic } from "./merge";
+import { addBulbs, bulbMaterial, bulbsAlike, fuseParts, mergeStatic } from "./merge";
 import {
   type DestructibleBuildingRig,
   RAMP,
@@ -84,6 +84,8 @@ export function buildWorld(
   const bulbMats = xmas ? createHolidayBulbMats(xmas.lightPalette) : [];
   const bulbBase = xmas ? xmas.lightPalette.map((hex) => new THREE.Color(hex)) : [];
   if (bulbMats.length) owned.push(...bulbMats);
+  // The one material all the merged bulbs share (see mergeStatic).
+  if (bulbsAlike(bulbMats)) owned.push(bulbMaterial(bulbMats));
 
   // A strong sky fill and a gentler sun keep the shading soft and friendly.
   // With shadows on, the sun takes a bigger share so the shade reads.
@@ -187,7 +189,7 @@ export function buildWorld(
     rig.setState(b.state);
     shade(rig.root, look);
     // Each state is still within itself: a few draws a building in place of a hundred.
-    for (const part of [rig.intact, rig.damaged, rig.rubble]) mergeStatic(part);
+    for (const part of [rig.intact, rig.damaged, rig.rubble]) mergeStatic(part, undefined, bulbMats);
     group.add(rig.root);
     buildingRigs.push(rig);
     keepList.push(rig.root);
@@ -201,8 +203,8 @@ export function buildWorld(
     const fz = -(WORLD_HALF_Z + 44);
     fair.root.position.set(fx, Math.max(groundHeight(fx * 0.7, -WORLD_HALF_Z * 0.85), 5) + 4, fz);
     fair.root.rotation.y = -0.35;
-    mergeStatic(fair.wheel);
-    mergeStatic(fair.root, new Set([fair.wheel]));
+    mergeStatic(fair.wheel, undefined, bulbMats);
+    mergeStatic(fair.root, new Set([fair.wheel]), bulbMats);
     group.add(fair.root);
     keepList.push(fair.root);
     fairWheel = fair.wheel;
@@ -460,9 +462,16 @@ export function buildWorld(
   // sun's shadow pass. The see-through ghosts stay one per part, so they
   // still blend in the same order.
   const solidSets: Array<{ geo: THREE.BufferGeometry; mat: THREE.Material } | null | undefined> = parts.map(() => undefined);
-  for (const f of fuseParts(parts, (i) => (parts[i].mat instanceof THREE.MeshToonMaterial ? (i > 0 && look.grass ? "sway" : "still") : null))) {
+  const lookOf = (i: number) => (i > 0 && look.grass ? "sway" : "still");
+  const kindOf = (i: number) =>
+    parts[i].mat instanceof THREE.MeshToonMaterial ? lookOf(i) : parts[i].mat instanceof THREE.MeshBasicMaterial ? `bulb-${lookOf(i)}` : null;
+  for (const f of fuseParts(parts, kindOf)) {
     if (!f.geo) continue;
-    const mat = seeThrough(bakedToon(), false, f.members[0] > 0 && look.grass);
+    const sway = f.members[0] > 0 && look.grass;
+    // Bulbs keep twinkling: each takes its color from its own part's solid material.
+    const mat = f.bulbs
+      ? addBulbs(seeThrough(parts[f.members[0]].mat, false, sway) as THREE.MeshBasicMaterial, f.members.map((i) => mats[i][0] as THREE.MeshBasicMaterial))
+      : seeThrough(bakedToon(), false, sway);
     owned.push(mat);
     solidSets[f.members[0]] = { geo: f.geo, mat };
     for (const i of f.members.slice(1)) solidSets[i] = null;
@@ -539,7 +548,7 @@ export function buildWorld(
     }
     const festUpper = g.getObjectByName("festUpper");
     if (festUpper) {
-      mergeStatic(festUpper);
+      mergeStatic(festUpper, undefined, bulbMats);
       keepList.push(festUpper);
       festFaders.push({ at: bannerAt ?? g.getWorldPosition(new THREE.Vector3()), group: festUpper });
     }
