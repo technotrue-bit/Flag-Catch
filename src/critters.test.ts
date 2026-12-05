@@ -56,6 +56,38 @@ describe("the cast", () => {
     for (const arm of croc.wings) expect(box(arm).min.y).toBeLessThan(0.3);
   });
 
+  it("the goldfish swims side-on inside its bowl, tail and all", () => {
+    const fish = buildAnimal("goldfish", BLUE);
+    const b = box(fish.head);
+    // No corner of the fish's box strays far from the bowl (a ball of radius 0.78 at (0, 1.28, 0)).
+    for (const v of [b.min, b.max]) expect(Math.hypot(v.x, v.y - 1.28, v.z)).toBeLessThan(1.6);
+    expect(b.getSize(new THREE.Vector3()).z).toBeGreaterThan(0.9);
+    expect(fish.wings).toHaveLength(2);
+  });
+
+  it("the shark's arms reach forward to the jet ski's bars", () => {
+    const shark = buildAnimal("shark", BLUE);
+    expect(shark.wings).toHaveLength(2);
+    for (const arm of shark.wings) expect(box(arm).max.z).toBeGreaterThan(0.45);
+  });
+
+  it("the eagle's wings are broad and spread wide", () => {
+    const eagle = buildAnimal("eagle", BLUE);
+    expect(eagle.wings).toHaveLength(2);
+    for (const wing of eagle.wings) {
+      const size = box(wing).getSize(new THREE.Vector3());
+      expect(size.z).toBeGreaterThan(0.8);
+      expect(Math.max(size.x, size.y)).toBeGreaterThan(1.4);
+    }
+  });
+
+  it("the croc's poles splay out to each side so both show from the front", () => {
+    const croc = buildAnimal("croc", BLUE);
+    const [left, right] = croc.wings.map((a) => box(a));
+    expect(left.min.x).toBeLessThan(-0.9);
+    expect(right.max.x).toBeGreaterThan(0.9);
+  });
+
   it("red team animals are painted red where blue ones are blue", () => {
     const has = (g: THREE.BufferGeometry, hex: string) => {
       const c = new THREE.Color(hex);
