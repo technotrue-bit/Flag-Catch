@@ -1,5 +1,5 @@
 /**
- * Portal build: the copy of Flag Catch uploaded to game portals (CrazyGames, itch.io). Built with
+ * Portal build: the copy of Flag Pop uploaded to game portals (CrazyGames, itch.io). Built with
  * `npm run build:portal`, or try it with `?portal` on any build.
  *
  * Portals ask for a game with no fullscreen button of its own (they add one), no cross promotion

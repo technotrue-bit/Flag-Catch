@@ -1,4 +1,4 @@
-# Flag Catch
+# Flag Pop
 
 A fast, colorful 3D capture the flag game for TrueAIGaming.com. Phone first, landscape.
 
