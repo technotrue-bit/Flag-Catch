@@ -138,3 +138,65 @@ function flip(g: THREE.BufferGeometry): void {
     }
   }
 }
+
+/**
+ * Forest parts (trunk, leaves, top) that would draw alike but for their
+ * palette color: fused into one shape that carries each part's color per
+ * vertex, so a patch of trees costs one draw for them, not one per part.
+ * `look` names the shader a part needs (null: keep it on its own); only
+ * parts with the same look and no offset of their own are fused, so every
+ * tree stands and sways exactly where it did. Returns the fused groups (a
+ * group of one keeps its part as it was: `geo` is null).
+ */
+export function fuseParts(
+  parts: ReadonlyArray<{ geo: THREE.BufferGeometry; mat: THREE.Material; offset: THREE.Matrix4 }>,
+  look: (i: number) => string | null,
+): Array<{ members: number[]; geo: THREE.BufferGeometry | null }> {
+  const id = new THREE.Matrix4();
+  const groups = new Map<string, number[]>();
+  const out: Array<{ members: number[]; geo: THREE.BufferGeometry | null }> = [];
+  parts.forEach((p, i) => {
+    const k = look(i);
+    const fusable = k !== null && !!paletteColor(p.mat) && asMade(p.mat as THREE.MeshToonMaterial) && p.offset.equals(id);
+    if (!fusable || !p.geo.attributes.position || !p.geo.attributes.normal) {
+      out.push({ members: [i], geo: null });
+      return;
+    }
+    let g = groups.get(k);
+    if (!g) {
+      groups.set(k, (g = []));
+      out.push({ members: g, geo: null });
+    }
+    g.push(i);
+  });
+  for (const o of out) {
+    if (o.members.length < 2) continue;
+    const indexed = o.members.some((i) => !!parts[i].geo.index);
+    const geos = o.members.map((i) => {
+      const g = new THREE.BufferGeometry();
+      const src = parts[i].geo;
+      g.setAttribute("position", src.attributes.position.clone());
+      g.setAttribute("normal", src.attributes.normal.clone());
+      if (src.index) g.setIndex(src.index.clone());
+      else if (indexed) g.setIndex([...Array(src.attributes.position.count).keys()]);
+      const c = paletteColor(parts[i].mat)!;
+      const n = src.attributes.position.count;
+      const col = new Float32Array(n * 3);
+      for (let v = 0; v < n; v++) {
+        col[v * 3] = c.r;
+        col[v * 3 + 1] = c.g;
+        col[v * 3 + 2] = c.b;
+      }
+      g.setAttribute("color", new THREE.BufferAttribute(col, 3));
+      return g;
+    });
+    o.geo = mergeGeometries(geos, false);
+    for (const g of geos) g.dispose();
+    if (!o.geo) {
+      // Couldn't fuse: every part keeps its own draw.
+      const members = o.members.splice(1);
+      for (const i of members) out.push({ members: [i], geo: null });
+    }
+  }
+  return out;
+}

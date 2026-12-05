@@ -4,7 +4,7 @@
  */
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { mergeStatic } from "./merge";
+import { fuseParts, mergeStatic } from "./merge";
 import {
   type DestructibleBuildingRig,
   RAMP,
@@ -21,6 +21,7 @@ import {
   buildWreath,
   createHolidayBulbMats,
   sharedShape,
+  bakedToon,
   treeParts,
 } from "./models";
 import { TEAMS } from "./palette";
@@ -453,6 +454,19 @@ export function buildWorld(
     return [solidMat, ghostMat];
   });
   owned.push(...mats.flat());
+  // The solid copies of parts that differ only in palette color (the leaves
+  // and the lighter top, or on Low the trunk too) are fused into one shape
+  // colored per vertex: one draw per patch for them, and one fewer in the
+  // sun's shadow pass. The see-through ghosts stay one per part, so they
+  // still blend in the same order.
+  const solidSets: Array<{ geo: THREE.BufferGeometry; mat: THREE.Material } | null | undefined> = parts.map(() => undefined);
+  for (const f of fuseParts(parts, (i) => (parts[i].mat instanceof THREE.MeshToonMaterial ? (i > 0 && look.grass ? "sway" : "still") : null))) {
+    if (!f.geo) continue;
+    const mat = seeThrough(bakedToon(), false, f.members[0] > 0 && look.grass);
+    owned.push(mat);
+    solidSets[f.members[0]] = { geo: f.geo, mat };
+    for (const i of f.members.slice(1)) solidSets[i] = null;
+  }
   for (const [key, list] of patches) {
     const [px, pz] = key.split(",").map(Number);
     const solid = { meshes: [] as THREE.InstancedMesh[], x: (px + 0.5) * TREE_PATCH, z: (pz + 0.5) * TREE_PATCH, top: 0 };
@@ -462,7 +476,10 @@ export function buildWorld(
     solids.push(solid);
     parts.forEach((part, k) => {
       for (const ghost of [false, true]) {
-        const inst = new THREE.InstancedMesh(part.geo, mats[k][ghost ? 1 : 0], list.length);
+        // Solid parts that share a shader are drawn fused (see solidSets below).
+        if (!ghost && solidSets[k] === null) continue;
+        const fused = ghost ? null : solidSets[k];
+        const inst = new THREE.InstancedMesh(fused?.geo ?? part.geo, fused?.mat ?? mats[k][ghost ? 1 : 0], list.length);
         list.forEach((mtx, i) => inst.setMatrixAt(i, tmp.multiplyMatrices(mtx, part.offset)));
         inst.instanceMatrix.needsUpdate = true;
         inst.computeBoundingSphere();
