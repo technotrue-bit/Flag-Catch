@@ -44,7 +44,12 @@ export const CAMERA_RELATIVE_STICK = true;
 export const READABILITY_SOUNDS = {
   grab: { sfx: "grab" as const, cue: "grab" as const },
   drop: { sfx: "drop" as const, cue: null },
-  flip: { sfx: "conquestFlip" as const, cue: null },
+  flip: {
+    sfx: "conquestFlip" as const,
+    gain: 0.5,
+    cueTeam: "teamScore" as const,
+    cueEnemy: "theyScore" as const,
+  },
   score: {
     sfx: "bank" as const,
     cueSelf: "score" as const,
@@ -63,6 +68,8 @@ export const READABILITY_FLASHES = {
 /**
  * Convert screen-space stick/key steer (steerX right, steerY forward) into
  * world-space (dirX, dirZ). Defaults to camera-relative mapping.
+ * When `cameraRelative` is false, maps directly to world axes (+steerY -> -z,
+ * north-up regardless of team).
  */
 export function mapStickToWorld(
   steerX: number,
@@ -131,8 +138,79 @@ export function conquestIslandPositions(
     const nz = (s.z * sign) / maxZ; // -1 (top/north) .. +1 (bottom/south)
     return {
       id,
-      leftPct: 50 + nx * 38,
-      topPct: 50 + nz * 32,
+      leftPct: 50 + nx * 34,
+      topPct: 50 + nz * 24,
     };
   });
+}
+
+/** PLACEHOLDER: carrier-chip hidecone, distance, and overlap-nudge thresholds. */
+export const CARRIER_CHIP_CONFIG = {
+  /** Hide chip when carrier is within this angle (rad) of camera forward... */
+  hideAngleRad: (35 * Math.PI) / 180,
+  /** ...and closer than this distance (meters). */
+  hideDist: 60,
+  /** Minimum pixel separation before nudging the enemy chip along its edge. */
+  minSepPx: 70,
+  /** Horizontal nudge step when both chips sit on the top/bottom edge. */
+  nudgeX: 76,
+  /** Vertical nudge step when both chips sit on the left/right edge. */
+  nudgeY: 34,
+} as const;
+
+export interface SafeRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+export interface CarrierChipPos {
+  x: number;
+  y: number;
+  /** Rotation in radians for the chip's directional triangle. */
+  rot: number;
+  /** True when clamped to the top/bottom edge, false for left/right edge. */
+  horizontalEdge: boolean;
+}
+
+/**
+ * Project a relative bearing (`rel`, rad, matching `.fc-arrow`) onto the border
+ * of `rect`. Returns null if the carrier is already right in front of the
+ * camera within `CARRIER_CHIP_CONFIG.hideAngleRad` and `hideDist`.
+ * If `avoid` is given and within `minSepPx`, nudges along the clamped edge.
+ */
+export function clampCarrierChip(
+  rel: number,
+  dist: number,
+  rect: SafeRect,
+  avoid?: CarrierChipPos | null,
+): CarrierChipPos | null {
+  const wrapped = Math.atan2(Math.sin(rel), Math.cos(rel));
+  if (Math.abs(wrapped) < CARRIER_CHIP_CONFIG.hideAngleRad && dist < CARRIER_CHIP_CONFIG.hideDist) {
+    return null;
+  }
+  const cx = (rect.left + rect.right) * 0.5;
+  const cy = (rect.top + rect.bottom) * 0.5;
+  const rx = Math.max(20, (rect.right - rect.left) * 0.5);
+  const ry = Math.max(20, (rect.bottom - rect.top) * 0.5);
+  // Screen coords: +sin(rel) is left, -cos(rel) is up (matching .fc-arrow).
+  const sx = -Math.sin(wrapped);
+  const sy = -Math.cos(wrapped);
+  const tx = Math.abs(sx) / rx;
+  const ty = Math.abs(sy) / ry;
+  const scale = 1 / Math.max(tx, ty, 1e-4);
+  let x = cx + sx * scale;
+  let y = cy + sy * scale;
+  const horizontalEdge = ty >= tx;
+  if (avoid && Math.hypot(x - avoid.x, y - avoid.y) < CARRIER_CHIP_CONFIG.minSepPx) {
+    if (horizontalEdge) {
+      const dir = x >= avoid.x ? 1 : -1;
+      x = Math.max(rect.left, Math.min(rect.right, avoid.x + dir * CARRIER_CHIP_CONFIG.nudgeX));
+    } else {
+      const dir = y >= avoid.y ? 1 : -1;
+      y = Math.max(rect.top, Math.min(rect.bottom, avoid.y + dir * CARRIER_CHIP_CONFIG.nudgeY));
+    }
+  }
+  return { x, y, rot: -wrapped, horizontalEdge };
 }

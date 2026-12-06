@@ -1,31 +1,38 @@
 import { describe, expect, it } from "vitest";
 import {
   CAMERA_RELATIVE_STICK,
+  CARRIER_CHIP_CONFIG,
   GOAL_CARD_DURATION,
   MODE_GOAL_COPY,
   MODE_HUD_THEME,
   READABILITY_FLASHES,
   READABILITY_SOUNDS,
   SHOW_ENEMY_CARRIER_ARROWS,
+  clampCarrierChip,
   conquestIslandPositions,
   formatScoreCallout,
   isCapturePromptAllowed,
   mapStickToWorld,
 } from "./readability";
+import { sfx } from "./audio";
+import { TUNES } from "./cues";
 import { MODES } from "./sim";
 import { CONQUEST_MAP, conquestFlagSpots, setMap } from "./terrain";
 
 describe("readability config and helpers", () => {
-  it("defines goal-card copy and HUD theme for every mode with sensible defaults", () => {
+  it("defines valid goal-card copy, HUD themes, and sound/flash hook shapes for every mode", () => {
     expect(GOAL_CARD_DURATION).toBeGreaterThan(0);
     expect(typeof SHOW_ENEMY_CARRIER_ARROWS).toBe("boolean");
-    expect(CAMERA_RELATIVE_STICK).toBe(true);
+    expect(typeof CAMERA_RELATIVE_STICK).toBe("boolean");
     for (const mode of MODES) {
       expect(MODE_GOAL_COPY[mode].length).toBeGreaterThan(5);
       expect(MODE_HUD_THEME[mode].color).toMatch(/^#/);
       expect(MODE_HUD_THEME[mode].frame.length).toBeGreaterThan(0);
     }
-    expect(READABILITY_SOUNDS.flip.sfx).toBe("conquestFlip");
+    expect(READABILITY_SOUNDS.flip.sfx in sfx).toBe(true);
+    expect(READABILITY_SOUNDS.flip.gain).toBeGreaterThan(0);
+    expect(READABILITY_SOUNDS.flip.cueTeam in TUNES).toBe(true);
+    expect(READABILITY_SOUNDS.flip.cueEnemy in TUNES).toBe(true);
     expect(READABILITY_FLASHES.dropSelf.strength).toBeGreaterThan(0);
   });
 
@@ -81,5 +88,30 @@ describe("readability config and helpers", () => {
     expect(team1[2].leftPct).toBeLessThan(50);
     expect(team1[0].topPct).toBeLessThan(50);
     expect(team1[0].leftPct).toBeGreaterThan(50);
+  });
+
+  it("clamps carrier chips to the safe rect, hides close forward carriers, and nudges overlapping chips", () => {
+    const rect = { left: 64, top: 130, right: 748, bottom: 279 };
+    // Directly ahead and close -> hidden.
+    expect(clampCarrierChip(0.1, 30, rect)).toBeNull();
+    // Directly ahead but far (>= 60m) -> shown on top edge of safe rect.
+    const farAhead = clampCarrierChip(0, 80, rect);
+    expect(farAhead).not.toBeNull();
+    expect(farAhead!.y).toBeCloseTo(rect.top, 4);
+    expect(farAhead!.horizontalEdge).toBe(true);
+
+    // Directly behind -> bottom edge of safe rect.
+    const behind = clampCarrierChip(Math.PI, 20, rect);
+    expect(behind).not.toBeNull();
+    expect(behind!.y).toBeCloseTo(rect.bottom, 4);
+
+    // Overlapping enemy chip on top edge gets nudged away from ally chip.
+    const ally = clampCarrierChip(0.05, 90, rect)!;
+    const enemy = clampCarrierChip(0.06, 95, rect, ally)!;
+    expect(Math.hypot(enemy.x - ally.x, enemy.y - ally.y)).toBeGreaterThanOrEqual(
+      CARRIER_CHIP_CONFIG.minSepPx,
+    );
+    expect(enemy.x).toBeGreaterThanOrEqual(rect.left);
+    expect(enemy.x).toBeLessThanOrEqual(rect.right);
   });
 });

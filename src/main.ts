@@ -1201,9 +1201,11 @@ function handleEvents(silent = false): void {
         break;
       case "flagCap": {
         const vt = visTeam(e.team);
-        if (near > 0.01) sfx[READABILITY_SOUNDS.flip.sfx](pan, near);
+        const ownTeam = e.team === mt;
         fx.burst(e.x, e.y + 2.5, e.z, [TEAMS[vt].color, "#ffffff", "#ffd166"], 36, 10, 12, 0.28);
         if (!silent) {
+          sfx[READABILITY_SOUNDS.flip.sfx](0, READABILITY_SOUNDS.flip.gain, ownTeam);
+          cue(ownTeam ? READABILITY_SOUNDS.flip.cueTeam : READABILITY_SOUNDS.flip.cueEnemy);
           hud.call(`${e.name.toUpperCase()} CAPTURED!`, TEAMS[vt].color);
         }
         break;

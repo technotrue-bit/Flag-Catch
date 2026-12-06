@@ -433,9 +433,10 @@ export const sfx = {
     hiss(0.5, 5000, pan, 0.12 * near);
   },
   /** PLACEHOLDER: dedicated Conquest control-point flip sound. */
-  conquestFlip(pan: number, near: number) {
-    [440, 554, 659, 880].forEach((f, i) => tone("triangle", f, f * 1.02, 0.18, pan, 0.15 * near, i * 0.065));
-    hiss(0.28, 3600, pan, 0.09 * near);
+  conquestFlip(pan: number, near: number, ownTeam = true) {
+    const notes = ownTeam ? [440, 554, 659, 880] : [659, 554, 440, 330];
+    notes.forEach((f, i) => tone("triangle", f, f * (ownTeam ? 1.02 : 0.98), 0.18, pan, 0.15 * near, i * 0.065));
+    hiss(0.28, ownTeam ? 3600 : 1800, pan, 0.09 * near);
   },
   jump(pan: number, near: number) {
     tone("sine", 260, 620, 0.18, pan, 0.22 * near);
