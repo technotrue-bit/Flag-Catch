@@ -6,10 +6,10 @@ const USE: Input = { ...NO_INPUT, useItem: true };
 const dm = (seed = 3, perTeam = 8): Match => createMatch({ seed, humanAnimal: "lion", perTeam, duration: DEATHMATCH_TIME, flagsPerTeam: 5, mode: "deathmatch" });
 
 describe("team deathmatch", () => {
-  it("plays with no flags, on a 10 minute clock", () => {
+  it("plays with no flags, on the Deathmatch clock", () => {
     const m = dm();
     expect(m.flags).toHaveLength(0);
-    expect(m.timeLeft).toBe(600);
+    expect(m.timeLeft).toBe(DEATHMATCH_TIME);
     expect(isMode("deathmatch")).toBe(true);
     expect(isMode("tag")).toBe(false);
   });
