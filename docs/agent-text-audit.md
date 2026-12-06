@@ -2,8 +2,8 @@
 
 Unstructured text that coding agents read in this repo. There is no `AGENTS.md`, `CLAUDE.md`, `.cursor/rules`, or skills directory. The only root instruction file is `README.md` (29 800 bytes). Source files also start with short module banners; those are listed separately.
 
-**Before:** 29 800 bytes of root markdown + ~16 900 bytes of file-header JSDoc in `src/` (approx.).
-**After:** filled in at the end of this audit (see totals).
+**Before:** 29 800 bytes of root markdown (`README.md`) + ~16 900 bytes of file-header JSDoc in `src/` (approx.).
+**After:** 240 bytes of root `README.md` (−29 560, −99.2%). Audit trail under `docs/` is 9 835 bytes (`agent-text-audit.md` + prune rule + scorecard) and is not an instruction pack. File-header JSDoc in `src/` was left in place.
 
 ## Inventory
 

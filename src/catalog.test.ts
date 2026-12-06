@@ -1,7 +1,5 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import readme from "../README.md?raw";
 import { ANIMALS, ANIMAL_IDS, isMedicAnimal } from "./animals";
 import { GAME_NAME } from "./brand";
 import { DAILY_BONUS } from "./daily";
@@ -12,7 +10,19 @@ import { MAPS } from "./terrain";
 import { WORLD_IDS, WORLDS } from "./worlds";
 import { allowedOn, whoPlays } from "./lineup";
 
-const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
+const extraAgentText = import.meta.glob(
+  [
+    "../AGENTS.md",
+    "../CLAUDE.md",
+    "../GEMINI.md",
+    "../.cursorrules",
+    "../.cursor/rules/**",
+    "../skills/**",
+    "../.cursor/skills/**",
+    "../.agents/skills/**",
+  ],
+  { query: "?raw" },
+);
 
 describe("catalog pinned in code (replaces README rules)", () => {
   it("names the six modes in menu order", () => {
@@ -111,22 +121,16 @@ describe("catalog pinned in code (replaces README rules)", () => {
 
 describe("agent-facing markdown budget", () => {
   it("keeps GAME_NAME in the README title", () => {
-    const readme = readFileSync(join(repoRoot, "README.md"), "utf8");
     expect(readme.split("\n", 1)[0]).toBe(`# ${GAME_NAME}`);
   });
 
-  it("does not grow a second instruction pack", () => {
-    const extra = ["AGENTS.md", "CLAUDE.md", "GEMINI.md", ".cursorrules"];
-    for (const name of extra) {
-      expect(() => statSync(join(repoRoot, name))).toThrow();
-    }
-    expect(() => statSync(join(repoRoot, ".cursor", "rules"))).toThrow();
+  it("keeps the root README a run sheet, not a design dump", () => {
+    expect(new TextEncoder().encode(readme).length).toBeLessThan(800);
+    expect(readme).not.toMatch(/Four modes/);
+    expect(readme).not.toMatch(/first team to 1000/);
   });
 
-  it("does not add a skills tree", () => {
-    const skills = ["skills", ".cursor/skills", ".agents/skills"];
-    for (const rel of skills) {
-      expect(() => readdirSync(join(repoRoot, rel))).toThrow();
-    }
+  it("does not grow a second instruction pack or skills tree", () => {
+    expect(Object.keys(extraAgentText)).toEqual([]);
   });
 });
