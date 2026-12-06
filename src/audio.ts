@@ -432,6 +432,11 @@ export const sfx = {
     [523, 659, 784, 1046].forEach((f, i) => tone("square", f, f, 0.16, pan, 0.12 * near, i * 0.08));
     hiss(0.5, 5000, pan, 0.12 * near);
   },
+  /** PLACEHOLDER: dedicated Conquest control-point flip sound. */
+  conquestFlip(pan: number, near: number) {
+    [440, 554, 659, 880].forEach((f, i) => tone("triangle", f, f * 1.02, 0.18, pan, 0.15 * near, i * 0.065));
+    hiss(0.28, 3600, pan, 0.09 * near);
+  },
   jump(pan: number, near: number) {
     tone("sine", 260, 620, 0.18, pan, 0.22 * near);
   },

@@ -64,6 +64,14 @@ import {
   updateMissileLock,
   wrapAngle,
 } from "./sim";
+import {
+  CAMERA_RELATIVE_STICK,
+  READABILITY_FLASHES,
+  READABILITY_SOUNDS,
+  formatScoreCallout,
+  isCapturePromptAllowed,
+  mapStickToWorld,
+} from "./readability";
 import { base64ToBytes, bytesToBase64, decodeCheckpoint, encodeCheckpoint } from "./codec";
 import * as progressStore from "./progress";
 import { type Daily, dailyFor, goalProgress, goalText } from "./daily";
@@ -956,11 +964,7 @@ function humanInput(): Input {
       ? canAct && me.bombCd <= 0 && (actionBuf.consume("bomb") || rawDiveEdge)
       : rawDiveEdge);
 
-  const fx = Math.sin(camYaw);
-  const fz = Math.cos(camYaw);
-  // Screen right is forward x up: (-fz, fx).
-  const dirX = fx * controls.steerY - fz * controls.steerX;
-  const dirZ = fz * controls.steerY + fx * controls.steerX;
+  const [dirX, dirZ] = mapStickToWorld(controls.steerX, controls.steerY, camYaw, CAMERA_RELATIVE_STICK);
   return {
     dirX,
     dirZ,
@@ -1197,7 +1201,7 @@ function handleEvents(silent = false): void {
         break;
       case "flagCap": {
         const vt = visTeam(e.team);
-        if (near > 0.01) sfx.bank(pan, near);
+        if (near > 0.01) sfx[READABILITY_SOUNDS.flip.sfx](pan, near);
         fx.burst(e.x, e.y + 2.5, e.z, [TEAMS[vt].color, "#ffffff", "#ffd166"], 36, 10, 12, 0.28);
         if (!silent) {
           hud.call(`${e.name.toUpperCase()} CAPTURED!`, TEAMS[vt].color);
@@ -1285,16 +1289,16 @@ function handleEvents(silent = false): void {
         fx.burst(e.x, e.y, e.z, ["#ffd166", "#ffffff"], 6, 3, 6, 0.18);
         break;
       case "grab": {
-        if (near > 0.01) sfx.grab(pan, near);
+        if (near > 0.01) sfx[READABILITY_SOUNDS.grab.sfx](pan, near);
         const thief = match.players[e.player];
         if (thief) fx.burst(e.x, e.y + 2, e.z, [TEAMS[visTeam(thief.team === 0 ? 1 : 0)].color, "#ffffff"], 10, 4, 10, 0.2);
         talk(e.player, "happy");
-        if (mine) {
+        if (mine && isCapturePromptAllowed(match.mode)) {
           hud.call("GOT ONE! RUN HOME!", FLAG_FREE);
-          hud.flash("rgba(126,227,107,.7)", 0.7);
-          cue("grab");
+          hud.flash(READABILITY_FLASHES.grabSelf.color, READABILITY_FLASHES.grabSelf.strength);
+          cue(READABILITY_SOUNDS.grab.cue);
           buzz(30);
-        } else if (!silent && thief && thief.team !== mt) {
+        } else if (!silent && isCapturePromptAllowed(match.mode) && thief && thief.team !== mt) {
           hud.call("THEY TOOK A FLAG!", FLAG_ENEMY);
           cue("theyGrab");
         }
@@ -1309,27 +1313,33 @@ function handleEvents(silent = false): void {
         } else if (!silent && e.team === mt && e.player >= 0) hud.call("FLAG SAVED", TEAMS[0].light);
         break;
       case "drop":
-        if (near > 0.01) sfx.drop(pan, near);
+        if (near > 0.01) sfx[READABILITY_SOUNDS.drop.sfx](pan, near);
+        if (mine && isCapturePromptAllowed(match.mode)) {
+          hud.call("FLAG DROPPED!", "#ff9f1c");
+          hud.flash(READABILITY_FLASHES.dropSelf.color, READABILITY_FLASHES.dropSelf.strength);
+        } else if (!silent && isCapturePromptAllowed(match.mode) && match.players[e.player]?.team === mt) {
+          hud.flash(READABILITY_FLASHES.dropTeam.color, READABILITY_FLASHES.dropTeam.strength);
+        }
         break;
       case "bank": {
         if (views[e.player]) views[e.player].cheer = 1.1;
-        if (near > 0.01) sfx.bank(pan, near);
+        if (near > 0.01) sfx[READABILITY_SOUNDS.score.sfx](pan, near);
         fx.burst(e.x, e.y + 1, e.z, ["#ffd166", "#ff6b5b", "#46b4e8", "#7ee36b", "#b3a9ff"], 60, 12, 14, 0.3);
-        const hoard = match.mode === "hoard";
         talk(e.player, "cheer");
+        const scoreText = formatScoreCallout(nameOf(e.player), mine, e.team === mt, match.mode);
         if (mine) {
-          hud.call(hoard ? "FLAG BANKED!" : "YOU SCORED!", TEAMS[0].color);
+          hud.call(scoreText, TEAMS[0].color);
           hud.flash("rgba(255,209,102,.85)", 1);
-          cue("score");
+          cue(READABILITY_SOUNDS.score.cueSelf);
           buzz([40, 60, 40]);
           fovKick = 7;
           shake = Math.max(shake, 0.2);
         } else if (!silent && e.team === mt) {
-          hud.call(hoard ? "TEAM BANKED A FLAG!" : "TEAM SCORED!", TEAMS[0].color);
-          cue("teamScore");
+          hud.call(scoreText, TEAMS[0].color);
+          cue(READABILITY_SOUNDS.score.cueTeam);
         } else if (!silent) {
-          hud.call(hoard ? "THEY BANKED ONE" : "THEY SCORED", TEAMS[1].light);
-          cue("theyScore");
+          hud.call(scoreText, TEAMS[1].light);
+          cue(READABILITY_SOUNDS.score.cueEnemy);
         }
         break;
       }
@@ -2214,7 +2224,7 @@ function watchLands(): void {
   const me = myPlayer();
   const land = landOf(me.z);
   if (land !== lastLand) {
-    if (land === myTeam() && me.carrying >= 0) hud.call("HOME STRETCH!", TEAMS[0].color);
+    if (isCapturePromptAllowed(match.mode) && land === myTeam() && me.carrying >= 0) hud.call("HOME STRETCH!", TEAMS[0].color);
     lastLand = land;
   }
 }
@@ -3247,6 +3257,7 @@ function startCountdown(snap: boolean): void {
   phase = "countdown";
   camYaw = myPlayer().heading;
   if (snap) placeCamera(1);
+  hud.showGoalCard(match.mode);
   hud.countdown(() => {
     phase = "play";
     music.play(1);
