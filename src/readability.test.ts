@@ -3,6 +3,7 @@ import {
   CAMERA_RELATIVE_STICK,
   CARRIER_CHIP_CONFIG,
   GOAL_CARD_DURATION,
+  GOAL_CARD_MAX_WIDTH_PX,
   MODE_GOAL_COPY,
   MODE_HUD_THEME,
   READABILITY_FLASHES,
@@ -25,6 +26,7 @@ import { CONQUEST_MAP, conquestFlagSpots, setMap } from "./terrain";
 describe("readability config and helpers", () => {
   it("defines valid goal-card copy, HUD themes, and sound/flash hook shapes for every mode", () => {
     expect(GOAL_CARD_DURATION).toBeGreaterThan(0);
+    expect(GOAL_CARD_MAX_WIDTH_PX).toBeGreaterThan(0);
     expect(typeof SHOW_ENEMY_CARRIER_ARROWS).toBe("boolean");
     expect(typeof CAMERA_RELATIVE_STICK).toBe("boolean");
     for (const mode of MODES) {
@@ -117,26 +119,36 @@ describe("readability config and helpers", () => {
     expect(enemy.x).toBeLessThanOrEqual(rect.right);
   });
 
-  it("keeps ally and enemy carrier chips clear of each other and thumb buttons across 24 bearings", () => {
+  it("keeps ally and enemy carrier chips clear of each other and thumb buttons across 24 bearings and all layouts", () => {
     const viewports: Array<[number, number]> = [
       [812, 375],
       [1100, 620],
     ];
+    const layouts = [
+      { special: true, tower: false },
+      { special: true, tower: true },
+      { big: true, special: true, tower: true },
+      { left: true, special: true, tower: true },
+      { big: true, left: true, special: true, tower: true },
+      { medic: true, dive: true, special: true, tower: false },
+    ];
     for (const [w, h] of viewports) {
       const rect = { left: 64, top: 130, right: w - 64, bottom: h - 96 };
-      const buttons = buttonExclusionRects(w, h);
-      for (let k = 0; k < 24; k++) {
-        const bearing = (k / 24) * Math.PI * 2;
-        const ally = clampCarrierChip(bearing, 120, rect, null, buttons);
-        const enemy = clampCarrierChip(bearing + 0.5, 120, rect, ally, buttons);
-        expect(ally).not.toBeNull();
-        expect(enemy).not.toBeNull();
-        const allyBox = chipBounds(ally!);
-        const enemyBox = chipBounds(enemy!);
-        expect(rectsOverlap(allyBox, enemyBox)).toBe(false);
-        for (const btn of buttons) {
-          expect(rectsOverlap(allyBox, btn)).toBe(false);
-          expect(rectsOverlap(enemyBox, btn)).toBe(false);
+      for (const layout of layouts) {
+        const buttons = buttonExclusionRects(w, h, layout);
+        for (let k = 0; k < 24; k++) {
+          const bearing = (k / 24) * Math.PI * 2;
+          const ally = clampCarrierChip(bearing, 120, rect, null, buttons);
+          const enemy = clampCarrierChip(bearing + 0.5, 120, rect, ally, buttons);
+          expect(ally).not.toBeNull();
+          expect(enemy).not.toBeNull();
+          const allyBox = chipBounds(ally!);
+          const enemyBox = chipBounds(enemy!);
+          expect(rectsOverlap(allyBox, enemyBox)).toBe(false);
+          for (const btn of buttons) {
+            expect(rectsOverlap(allyBox, btn)).toBe(false);
+            expect(rectsOverlap(enemyBox, btn)).toBe(false);
+          }
         }
       }
     }

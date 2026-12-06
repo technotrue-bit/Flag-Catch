@@ -10,6 +10,9 @@ import type { Mode } from "./sim";
 /** PLACEHOLDER: seconds the one-line mode goal card stays on screen at spawn. */
 export const GOAL_CARD_DURATION = 4.0;
 
+/** PLACEHOLDER: maximum width (px) of the centered spawn goal card so it clears HUD buttons. */
+export const GOAL_CARD_MAX_WIDTH_PX = 240;
+
 /** PLACEHOLDER: one-line spawn goal copy for each mode. */
 export const MODE_GOAL_COPY: Readonly<Record<Mode, string>> = {
   capture: "CAPTURE: steal an enemy flag and bring it home.",
@@ -190,23 +193,50 @@ export function rectsOverlap(a: SafeRect, b: SafeRect): boolean {
   return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
 }
 
+export interface ButtonLayoutOptions {
+  big?: boolean;
+  left?: boolean;
+  medic?: boolean;
+  dive?: boolean;
+  special?: boolean;
+  tower?: boolean;
+}
+
 /**
- * Default-layout thumb-button bounding boxes (JUMP, THROW/SHOTGUN, ITEM, TOWER,
- * SPECIAL/ROAR) for a full-screen viewport of `width` x `height`.
+ * Pure border-box thumb-button bounding boxes (sa insets 0) for a full-screen
+ * viewport of `width` x `height`, used as a headless/test fallback.
  */
-export function buttonExclusionRects(width: number, height: number): SafeRect[] {
-  return [
-    // JUMP (.fc-jump: 96+6 x 96+6, right 22, bottom 22)
-    { left: width - 124, top: height - 124, right: width - 22, bottom: height - 22 },
-    // THROW / SHOTGUN (.fc-throw: 78+6 x 78+6, right 132, bottom 30)
-    { left: width - 216, top: height - 114, right: width - 132, bottom: height - 30 },
-    // ITEM (.fc-item: 64x64 border-box, right 46, bottom 130)
-    { left: width - 110, top: height - 194, right: width - 46, bottom: height - 130 },
-    // TOWER (.fc-tower: 64+6 x 64+6, right 222, bottom 188)
-    { left: width - 292, top: height - 258, right: width - 222, bottom: height - 188 },
-    // SPECIAL / ROAR (.fc-special: 66+6 x 66+6, right 222, bottom 114)
-    { left: width - 294, top: height - 186, right: width - 222, bottom: height - 114 },
+export function buttonExclusionRects(
+  width: number,
+  height: number,
+  opts: ButtonLayoutOptions = {},
+): SafeRect[] {
+  const { big = false, left = false, medic = false, dive = false, special = true, tower = false } = opts;
+  const box = (size: number, right: number, bottom: number): SafeRect => ({
+    left: width - right - size,
+    top: height - bottom - size,
+    right: width - right,
+    bottom: height - bottom,
+  });
+  const rects: SafeRect[] = [
+    // JUMP (.fc-jump)
+    big ? box(114, 16, 16) : box(96, 22, 22),
+    // THROW / SHOTGUN (.fc-throw)
+    big ? box(92, 142, 26) : box(78, 132, 30),
+    // ITEM (.fc-item)
+    big ? box(76, 36, 142) : box(64, 46, 130),
   ];
+  // SPECIAL / ROAR (.fc-special — no .fc-big override)
+  if (special) rects.push(box(66, 222, 114));
+  // TOWER (.fc-tower — no .fc-big override)
+  if (tower) rects.push(box(64, 222, 188));
+  // DIVE (.fc-dive)
+  if (dive) rects.push(big ? box(78, 150, 136) : box(66, 140, 128));
+  // MEDIC (.fc-medic)
+  if (medic) rects.push(big ? box(74, 248, 30) : box(64, 222, 36));
+
+  if (!left) return rects;
+  return rects.map((r) => ({ left: width - r.right, top: r.top, right: width - r.left, bottom: r.bottom }));
 }
 
 /** Convert a clockwise perimeter coordinate `s` on `rect` to `(x, y, horizontalEdge)`. */

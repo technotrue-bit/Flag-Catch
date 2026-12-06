@@ -28,11 +28,12 @@ import { RESPONSIVENESS_OPTIONS, latencyProfile } from "./latency";
 import {
   type CarrierChipPos,
   GOAL_CARD_DURATION,
+  GOAL_CARD_MAX_WIDTH_PX,
   type IslandPointLayout,
   MODE_GOAL_COPY,
   MODE_HUD_THEME,
   SHOW_ENEMY_CARRIER_ARROWS,
-  buttonExclusionRects,
+  type SafeRect,
   clampCarrierChip,
   conquestIslandPositions,
   isCapturePromptAllowed,
@@ -58,7 +59,7 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-hud *{box-sizing:border-box}
 .fc-top{position:absolute;top:max(10px,var(--fc-sa-top));left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:8px}
 .fc-top{padding:2px 6px;border-radius:999px;box-shadow:0 0 0 2px var(--fc-mode-frame,transparent)}
-.fc-goalcard{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 98px);left:50%;transform:translateX(-50%) translateY(-6px);max-width:min(520px,88vw);padding:7px 16px;border-radius:12px;background:rgba(24,20,38,.86);border:2px solid var(--fc-mode-color,#46b4e8);color:#fff;font-weight:800;font-size:13px;letter-spacing:.3px;text-align:center;opacity:0;transition:opacity .25s ease,transform .25s ease;pointer-events:none;z-index:2;box-shadow:0 4px 0 rgba(18,14,30,.28)}
+.fc-goalcard{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 98px);left:50%;transform:translateX(-50%) translateY(-6px);max-width:min(${GOAL_CARD_MAX_WIDTH_PX}px,88vw);padding:7px 16px;border-radius:12px;background:rgba(24,20,38,.86);border:2px solid var(--fc-mode-color,#46b4e8);color:#fff;font-weight:800;font-size:13px;letter-spacing:.3px;text-align:center;opacity:0;transition:opacity .25s ease,transform .25s ease;pointer-events:none;z-index:2;box-shadow:0 4px 0 rgba(18,14,30,.28)}
 .fc-goalcard.on{opacity:1;transform:translateX(-50%) translateY(0)}
 .fc-conq .fc-goalcard{top:calc(max(10px,var(--fc-sa-top)) + 144px)}
 .fc-carrow{position:fixed;left:0;top:0;display:none;align-items:center;gap:5px;padding:4px 9px 4px 7px;border-radius:999px;color:#fff;font-weight:900;font-size:10px;letter-spacing:.5px;white-space:nowrap;box-shadow:0 3px 0 rgba(43,35,64,.28);border:2px solid rgba(255,255,255,.85);will-change:transform;pointer-events:none;z-index:2}
@@ -476,7 +477,7 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-cflag .bar{min-width:34px;height:2.5px}
 .fc-ds .fc-map-mag{height:26px;padding:0 7px 0 6px;font-size:9.5px;border-width:1.5px}
 .fc-ds .fc-map-mag svg{width:12px;height:12px}
-.fc-ds .fc-dom{top:calc(var(--dst) + 90px);padding:3px 9px;font-size:10px;letter-spacing:.4px;max-width:calc(var(--dsw) - 16px)}
+.fc-ds .fc-dom{top:calc(var(--dst) + 110px);padding:3px 9px;font-size:10px;letter-spacing:.4px;max-width:calc(var(--dsw) - 16px)}
 .fc-ds .fc-alert{top:calc(var(--dst) + 112px);padding:3px 8px;font-size:9.5px;letter-spacing:.5px;gap:4px;max-width:calc(var(--dsw) - 16px)}
 .fc-ds .fc-alert .dir{border-left-width:4px;border-right-width:4px;border-bottom-width:9px}
 .fc-ds .fc-goalcard{top:calc(var(--dst) + 96px);font-size:10px;padding:5px 10px;max-width:calc(var(--dsw) - 16px)}
@@ -506,12 +507,14 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-power{top:calc(var(--dst) + 84px);font-size:10px;padding:2px 8px;letter-spacing:.6px}
 .fc-ds .fc-call{top:calc(var(--dst) + var(--dsh) * .36);width:calc(var(--dsw) - 20px);font-size:22px;-webkit-text-stroke:1.5px ${PALETTE.ink};line-height:1.05;text-align:center;white-space:normal}
 .fc-ds .fc-count{top:calc(var(--dst) + var(--dsh) * .5);font-size:68px;-webkit-text-stroke:3px ${PALETTE.ink}}
-.fc-ds .fc-out{top:calc(var(--dst) + var(--dsh) * .48);font-size:13px;padding:6px 12px;max-width:calc(var(--dsw) - 24px);white-space:normal}
+.fc-ds .fc-out{top:calc(var(--dst) + var(--dsh) * .42);font-size:13px;padding:6px 12px;max-width:calc(var(--dsw) - 24px);white-space:normal}
 .fc-ds .fc-out small{font-size:9.5px}
-.fc-ds .fc-spawnbar{top:calc(var(--dst) + var(--dsh) * .68);padding:5px 7px;gap:3px;max-width:calc(var(--dsw) - 16px)}
+.fc-ds .fc-spawnbar{top:calc(var(--dst) + var(--dsh) * .54);padding:5px 7px;gap:3px;max-width:calc(var(--dsw) - 16px)}
 .fc-ds .fc-spawnbar small{font-size:8.5px}
 .fc-ds .fc-spawnbar .row{gap:3px}
+.fc-ds .fc-spawnbar .island{width:184px;height:64px}
 .fc-ds .fc-spawnbar button{padding:3px 6px;font-size:9px;border-width:1.5px;border-radius:6px}
+.fc-ds .fc-spawnbar .island button{padding:2px 5px;font-size:8.5px}
 .fc-ds .fc-revbar{top:calc(var(--dst) + var(--dsh) - 10px);bottom:auto;transform:translate(-50%,-100%);padding:4px 10px;font-size:10px;gap:3px}
 .fc-ds .fc-revbar i{width:110px;height:6px}
 .fc-ds .fc-capbar{top:calc(var(--dst) + var(--dsh) - 8px);bottom:auto;transform:translate(-50%,-100%);min-width:168px;max-width:calc(var(--dsw) - 20px);padding:4px 10px;gap:3px;font-size:9.5px}
@@ -1612,6 +1615,24 @@ export function createHud(controls: Controls): Hud {
     button(box, "OK", "go", () => c.remove());
   }
 
+  // Measured thumb-button rects for carrier-chip obstacle avoidance, refreshed on layout/visibility/resize changes.
+  let cachedButtonRects: SafeRect[] = [];
+  let buttonCacheKey = "";
+  const invalidateButtonRects = () => {
+    buttonCacheKey = "";
+  };
+  const measureButtonRects = (margin = 4): SafeRect[] => {
+    const rects: SafeRect[] = [];
+    for (const node of pad.querySelectorAll<HTMLElement>(".fc-btn")) {
+      if (getComputedStyle(node).display === "none") continue;
+      const r = node.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) continue;
+      rects.push({ left: r.left - margin, top: r.top - margin, right: r.right + margin, bottom: r.bottom + margin });
+    }
+    return rects;
+  };
+  window.addEventListener("resize", invalidateButtonRects);
+
   // Settings that change the layout take effect at once.
   const applyLayout = () => {
     root.classList.toggle("fc-left", settings.leftHanded);
@@ -1625,6 +1646,7 @@ export function createHud(controls: Controls): Hud {
     if (!settings.comms) commsBox.replaceChildren();
     qWrap.style.display = settings.comms ? "flex" : "none";
     placeBoard();
+    invalidateButtonRects();
   };
   let boardSetting = settings.scoreboard;
   onSettings(applyLayout);
@@ -1671,6 +1693,7 @@ export function createHud(controls: Controls): Hud {
       split = next;
       placeMap();
       applyLayout();
+      invalidateButtonRects();
       // Turned upright on the pick screen: draw its map snapshot once the new layout is in place.
       if (refreshView) requestAnimationFrame(() => refreshView?.());
     },
@@ -2257,7 +2280,12 @@ export function createHud(controls: Controls): Hud {
       const safeRect = split
         ? { left: split.top.x + 52, top: split.top.y + 84, right: split.top.x + split.top.w - 52, bottom: split.top.y + split.top.h - 28 }
         : { left: 64, top: 130, right: window.innerWidth - 64, bottom: window.innerHeight - 96 };
-      const chipObstacles = split ? undefined : buttonExclusionRects(window.innerWidth, window.innerHeight);
+      const nextBtnKey = `${window.innerWidth}x${window.innerHeight}:${settings.bigButtons ? 1 : 0}:${settings.leftHanded ? 1 : 0}:${split ? 1 : 0}:${medicBtn.style.display}:${specialBtn.style.display}:${towerBtn.style.display}:${dive.style.display}`;
+      if (!split && nextBtnKey !== buttonCacheKey) {
+        buttonCacheKey = nextBtnKey;
+        cachedButtonRects = measureButtonRects();
+      }
+      const chipObstacles = split ? undefined : cachedButtonRects;
       const applyChip = (node: HTMLElement, icon: HTMLElement, pos: CarrierChipPos | null) => {
         let st = chipState.get(node);
         if (!st) {
