@@ -246,9 +246,21 @@ function out(pan: number, gain: number, bus: "sfx" | "pop" = "sfx"): AudioNode |
   return g;
 }
 
+const MAX_VOICES = 16;
+let activeVoices = 0;
+const sfxLastAt: Record<string, number> = {};
+function allowSfx(name: string, near: number, cdSec: number): boolean {
+  if (!ctx || near >= 0.99) return true;
+  const now = ctx.currentTime;
+  if (now - (sfxLastAt[name] ?? -1) < cdSec) return false;
+  sfxLastAt[name] = now;
+  return true;
+}
+
 function tone(type: OscillatorType, from: number, to: number, dur: number, pan: number, gain: number, delay = 0, bus: "sfx" | "pop" = "sfx"): void {
   const dest = out(pan, gain, bus);
-  if (!ctx || !dest) return;
+  if (!ctx || !dest || activeVoices >= MAX_VOICES) return;
+  activeVoices++;
   const t = ctx.currentTime + delay;
   const o = ctx.createOscillator();
   const env = ctx.createGain();
@@ -259,13 +271,15 @@ function tone(type: OscillatorType, from: number, to: number, dur: number, pan: 
   env.gain.exponentialRampToValueAtTime(1, t + 0.01);
   env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
   o.connect(env).connect(dest);
+  o.onended = () => { activeVoices = Math.max(0, activeVoices - 1); };
   o.start(t);
   o.stop(t + dur + 0.02);
 }
 
 function hiss(dur: number, freq: number, pan: number, gain: number, bus: "sfx" | "pop" = "sfx"): void {
   const dest = out(pan, gain, bus);
-  if (!ctx || !dest || !noise) return;
+  if (!ctx || !dest || !noise || activeVoices >= MAX_VOICES) return;
+  activeVoices++;
   const t = ctx.currentTime;
   const s = ctx.createBufferSource();
   s.buffer = noise;
@@ -277,6 +291,7 @@ function hiss(dur: number, freq: number, pan: number, gain: number, bus: "sfx" |
   env.gain.setValueAtTime(1, t);
   env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
   s.connect(f).connect(env).connect(dest);
+  s.onended = () => { activeVoices = Math.max(0, activeVoices - 1); };
   s.start(t);
   s.stop(t + dur);
 }
@@ -285,19 +300,23 @@ let alertAt = 0;
 
 export const sfx = {
   throw(pan: number, near: number) {
+    if (!allowSfx("throw", near, 0.06)) return;
     hiss(0.18, 2400, pan, 0.25 * near, "pop");
     tone("triangle", 700, 1400, 0.12, pan, 0.12 * near, 0, "pop");
   },
   pop(pan: number, near: number) {
+    if (!allowSfx("pop", near, 0.06)) return;
     hiss(0.35, 900, pan, 0.6 * near, "pop");
     tone("square", 320, 60, 0.25, pan, 0.18 * near, 0, "pop");
     tone("sine", 1200, 2400, 0.08, pan, 0.12 * near, 0.03, "pop");
   },
   spray(pan: number, near: number) {
+    if (!allowSfx("spray", near, 0.045)) return;
     hiss(0.05, 4200, pan, 0.08 * near, "pop");
     tone("triangle", 1500, 1900, 0.04, pan, 0.035 * near, 0, "pop");
   },
   sting(pan: number, near: number) {
+    if (!allowSfx("sting", near, 0.045)) return;
     tone("square", 1900, 2400, 0.03, pan, 0.06 * near, 0, "pop");
   },
   /** Lion confetti shotgun: punchy wide crack + confetti burst. */
@@ -314,6 +333,7 @@ export const sfx = {
   },
   /** Wolf Confetti SMG: crisp rapid staccato pop. */
   smg(pan: number, near: number) {
+    if (!allowSfx("smg", near, 0.045)) return;
     hiss(0.045, 3400, pan, 0.14 * near, "pop");
     tone("square", 950, 520, 0.045, pan, 0.08 * near, 0, "pop");
   },
@@ -336,6 +356,7 @@ export const sfx = {
   },
   /** Conquest mini rocket tower launch. */
   towerFire(pan: number, near: number) {
+    if (!allowSfx("towerFire", near, 0.06)) return;
     tone("sawtooth", 440, 1420, 0.19, pan, 0.11 * near, 0, "pop");
     hiss(0.14, 2800, pan, 0.16 * near, "pop");
   },
@@ -442,6 +463,7 @@ export const sfx = {
     hiss(0.25, 3000, pan, 0.12 * near);
   },
   block(pan: number, near: number) {
+    if (!allowSfx("block", near, 0.06)) return;
     tone("sine", 1600, 1400, 0.15, pan, 0.2 * near);
     tone("sine", 2400, 2200, 0.12, pan, 0.1 * near, 0.03);
   },

@@ -647,7 +647,7 @@ export interface MapPing {
 }
 
 export interface Hud {
-  update(m: Match, controls: Controls, camYaw: number, deathMarks?: readonly DeathMark[]): void;
+  update(m: Match, controls: Controls, camYaw: number, deathMarks?: readonly DeathMark[], dt?: number): void;
   call(text: string, color?: string): void;
   /** The big knockout banner: a title that punches in, a line under it, bigger for a higher `level` (1 to 3). */
   ko(title: string, sub: string, color: string, level: number): void;
@@ -1728,7 +1728,7 @@ export function createHud(controls: Controls): Hud {
       const tag = root.querySelector<HTMLElement>(".fc-title .tag");
       if (tag) tag.textContent = titleTag(points);
     },
-    update(m, c, camYaw, deathMarks = []) {
+    update(m, c, camYaw, deathMarks = [], dt = 1 / 60) {
       const myId = m.localPlayerId;
       const me = m.players[myId] ?? m.players[0];
       const myTeam: 0 | 1 = me?.team ?? 0;
@@ -1829,7 +1829,7 @@ export function createHud(controls: Controls): Hud {
         knob.style.top = `${c.stick.y}px`;
         hintTimer = 0;
       }
-      hintTimer -= 1 / 60;
+      hintTimer -= dt;
       hint.style.display = hintTimer > 0 ? "block" : "none";
 
       if (me.item !== shownItem) {
@@ -2082,7 +2082,7 @@ export function createHud(controls: Controls): Hud {
         if (!news.showing) roll(restFace);
         lastLand = land;
       }
-      const told = news.step(1 / 60);
+      const told = news.step(dt);
       if (told === "rest") roll(restFace);
       else if (told) roll(newsFace(told));
       pad.classList.toggle("medic", me.medic);
@@ -2156,7 +2156,7 @@ export function createHud(controls: Controls): Hud {
       }
 
       if (vigTimer > 0) {
-        vigTimer -= 1 / 60;
+        vigTimer -= dt;
         if (vigTimer <= 0) {
           vig.style.transition = "";
           vig.style.opacity = "0";
@@ -2165,7 +2165,7 @@ export function createHud(controls: Controls): Hud {
       pauseChip.classList.toggle("hide", m.over);
       qWrap.style.visibility = m.over ? "hidden" : "";
       if (callTimer > 0) {
-        callTimer -= 1 / 60;
+        callTimer -= dt;
         if (callTimer <= 0) call.classList.remove("show");
       }
     },

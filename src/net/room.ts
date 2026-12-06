@@ -118,7 +118,12 @@ interface Guest {
   seat: number;
   /** When its last input arrived (ms), to let a CPU drive while it's away. */
   heard: number;
+  lastX: number;
+  lastZ: number;
 }
+
+const COSMETIC_AOI = new Set<SimEvent["kind"]>(["spray", "sting", "smg", "throw", "fizzle", "splash", "hopBoost", "hit"]);
+const EVENT_AOI_R2 = 120 * 120;
 
 const pickOk = (p: unknown): Picks | null => {
   const o = p as Partial<Picks> | null;
@@ -200,7 +205,7 @@ export class HostRoom {
       return;
     }
     const team = this.teamForNext();
-    const g: Guest = { id, who, ticket, animal: picks.animal, medic: picks.medic, team, slot: this.freeSlot(team), link, queue: null, delta: null, seat: -1, heard: 0 };
+    const g: Guest = { id, who, ticket, animal: picks.animal, medic: picks.medic, team, slot: this.freeSlot(team), link, queue: null, delta: null, seat: -1, heard: 0, lastX: 0, lastZ: 0 };
     this.guests.set(id, g);
     link.onMessage((msg, fast) => this.fromGuest(g, msg, fast));
     link.onClose(() => this.drop(g));
@@ -355,7 +360,12 @@ export class HostRoom {
       // The fallback goes slower. The last one of a match always arrives.
       if (g.link.relayed && every % 2 === 1 && !last) continue;
       if (!g.delta) g.delta = new PeerDeltaState();
-      const buf = encodeBinarySnap(m, m.players[g.seat], g.delta, g.queue.ack, last);
+      const vp = m.players[g.seat];
+      if (vp) {
+        g.lastX = vp.x;
+        g.lastZ = vp.z;
+      }
+      const buf = encodeBinarySnap(m, vp, g.delta, g.queue.ack, last);
       if (last) g.link.safeBin(buf);
       else g.link.fastBin(buf);
     }
@@ -363,7 +373,18 @@ export class HostRoom {
 
   sendEvents(t: number, list: SimEvent[]): void {
     if (!list.length) return;
-    for (const g of this.guests.values()) if (g.queue) g.link.safe({ t: "e", at: t, e: list });
+    for (const g of this.guests.values()) {
+      if (!g.queue) continue;
+      const filtered = list.filter((e) => {
+        if (!COSMETIC_AOI.has(e.kind)) return true;
+        if (("player" in e && e.player === g.seat) || ("by" in e && e.by === g.seat)) return true;
+        if (!("x" in e && "z" in e)) return true;
+        const dx = e.x - g.lastX;
+        const dz = e.z - g.lastZ;
+        return dx * dx + dz * dz <= EVENT_AOI_R2;
+      });
+      if (filtered.length) g.link.safe({ t: "e", at: t, e: filtered });
+    }
   }
 
   leave(): void {
