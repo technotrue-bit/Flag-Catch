@@ -32,6 +32,7 @@ import {
   MODE_GOAL_COPY,
   MODE_HUD_THEME,
   SHOW_ENEMY_CARRIER_ARROWS,
+  buttonExclusionRects,
   clampCarrierChip,
   conquestIslandPositions,
   isCapturePromptAllowed,
@@ -2256,6 +2257,7 @@ export function createHud(controls: Controls): Hud {
       const safeRect = split
         ? { left: split.top.x + 52, top: split.top.y + 84, right: split.top.x + split.top.w - 52, bottom: split.top.y + split.top.h - 28 }
         : { left: 64, top: 130, right: window.innerWidth - 64, bottom: window.innerHeight - 96 };
+      const chipObstacles = split ? undefined : buttonExclusionRects(window.innerWidth, window.innerHeight);
       const applyChip = (node: HTMLElement, icon: HTMLElement, pos: CarrierChipPos | null) => {
         let st = chipState.get(node);
         if (!st) {
@@ -2287,10 +2289,10 @@ export function createHud(controls: Controls): Hud {
         }
       };
       const allyPos = allyCarrier
-        ? clampCarrierChip(Math.atan2(allyCarrier.x - me.x, allyCarrier.z - me.z) - camYaw, Math.hypot(allyCarrier.x - me.x, allyCarrier.z - me.z), safeRect)
+        ? clampCarrierChip(Math.atan2(allyCarrier.x - me.x, allyCarrier.z - me.z) - camYaw, Math.hypot(allyCarrier.x - me.x, allyCarrier.z - me.z), safeRect, null, chipObstacles)
         : null;
       const enemyPos = enemyCarrier
-        ? clampCarrierChip(Math.atan2(enemyCarrier.x - me.x, enemyCarrier.z - me.z) - camYaw, Math.hypot(enemyCarrier.x - me.x, enemyCarrier.z - me.z), safeRect, allyPos)
+        ? clampCarrierChip(Math.atan2(enemyCarrier.x - me.x, enemyCarrier.z - me.z) - camYaw, Math.hypot(enemyCarrier.x - me.x, enemyCarrier.z - me.z), safeRect, allyPos, chipObstacles)
         : null;
       applyChip(allyCarrierArrow, allyCarrierIcon, allyPos);
       applyChip(enemyCarrierArrow, enemyCarrierIcon, enemyPos);

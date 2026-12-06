@@ -144,18 +144,19 @@ export function conquestIslandPositions(
   });
 }
 
-/** PLACEHOLDER: carrier-chip hidecone, distance, and overlap-nudge thresholds. */
+/** PLACEHOLDER: carrier-chip hide cone, rendered size, and clearance thresholds. */
 export const CARRIER_CHIP_CONFIG = {
   /** Hide chip when carrier is within this angle (rad) of camera forward... */
   hideAngleRad: (35 * Math.PI) / 180,
   /** ...and closer than this distance (meters). */
   hideDist: 60,
-  /** Minimum pixel separation before nudging the enemy chip along its edge. */
-  minSepPx: 70,
-  /** Horizontal nudge step when both chips sit on the top/bottom edge. */
-  nudgeX: 76,
-  /** Vertical nudge step when both chips sit on the left/right edge. */
-  nudgeY: 34,
+  /** Rendered chip bounding box (px) covering the wider carrier label + icon + padding. */
+  chipWidth: 96,
+  chipHeight: 28,
+  /** Minimum clear gap (px) between two carrier chips or between a chip and HUD buttons. */
+  chipGap: 8,
+  /** Perimeter search step (px) when sliding a chip clear of another chip or button. */
+  slideStepPx: 8,
 } as const;
 
 export interface SafeRect {
@@ -175,16 +176,64 @@ export interface CarrierChipPos {
 }
 
 /**
+ * Axis-aligned bounding box of a carrier chip centered at `pos`, optionally
+ * expanded on all sides by `pad` pixels.
+ */
+export function chipBounds(pos: { x: number; y: number }, pad = 0): SafeRect {
+  const hw = CARRIER_CHIP_CONFIG.chipWidth * 0.5 + pad;
+  const hh = CARRIER_CHIP_CONFIG.chipHeight * 0.5 + pad;
+  return { left: pos.x - hw, top: pos.y - hh, right: pos.x + hw, bottom: pos.y + hh };
+}
+
+/** True when two axis-aligned rects strictly intersect. */
+export function rectsOverlap(a: SafeRect, b: SafeRect): boolean {
+  return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+}
+
+/**
+ * Default-layout thumb-button bounding boxes (JUMP, THROW/SHOTGUN, ITEM, TOWER,
+ * SPECIAL/ROAR) for a full-screen viewport of `width` x `height`.
+ */
+export function buttonExclusionRects(width: number, height: number): SafeRect[] {
+  return [
+    // JUMP (.fc-jump: 96+6 x 96+6, right 22, bottom 22)
+    { left: width - 124, top: height - 124, right: width - 22, bottom: height - 22 },
+    // THROW / SHOTGUN (.fc-throw: 78+6 x 78+6, right 132, bottom 30)
+    { left: width - 216, top: height - 114, right: width - 132, bottom: height - 30 },
+    // ITEM (.fc-item: 64x64 border-box, right 46, bottom 130)
+    { left: width - 110, top: height - 194, right: width - 46, bottom: height - 130 },
+    // TOWER (.fc-tower: 64+6 x 64+6, right 222, bottom 188)
+    { left: width - 292, top: height - 258, right: width - 222, bottom: height - 188 },
+    // SPECIAL / ROAR (.fc-special: 66+6 x 66+6, right 222, bottom 114)
+    { left: width - 294, top: height - 186, right: width - 222, bottom: height - 114 },
+  ];
+}
+
+/** Convert a clockwise perimeter coordinate `s` on `rect` to `(x, y, horizontalEdge)`. */
+function perimeterPoint(rect: SafeRect, s: number): { x: number; y: number; horizontalEdge: boolean } {
+  const w = Math.max(1, rect.right - rect.left);
+  const h = Math.max(1, rect.bottom - rect.top);
+  const p = 2 * (w + h);
+  const t = ((s % p) + p) % p;
+  if (t <= w) return { x: rect.left + t, y: rect.top, horizontalEdge: true };
+  if (t <= w + h) return { x: rect.right, y: rect.top + (t - w), horizontalEdge: false };
+  if (t <= 2 * w + h) return { x: rect.right - (t - w - h), y: rect.bottom, horizontalEdge: true };
+  return { x: rect.left, y: rect.bottom - (t - 2 * w - h), horizontalEdge: false };
+}
+
+/**
  * Project a relative bearing (`rel`, rad, matching `.fc-arrow`) onto the border
  * of `rect`. Returns null if the carrier is already right in front of the
  * camera within `CARRIER_CHIP_CONFIG.hideAngleRad` and `hideDist`.
- * If `avoid` is given and within `minSepPx`, nudges along the clamped edge.
+ * Slides along the perimeter in both directions when needed so the chip's AABB
+ * stays clear of `avoid` (by at least `chipGap`) and all `obstacles`.
  */
 export function clampCarrierChip(
   rel: number,
   dist: number,
   rect: SafeRect,
   avoid?: CarrierChipPos | null,
+  obstacles?: ReadonlyArray<SafeRect>,
 ): CarrierChipPos | null {
   const wrapped = Math.atan2(Math.sin(rel), Math.cos(rel));
   if (Math.abs(wrapped) < CARRIER_CHIP_CONFIG.hideAngleRad && dist < CARRIER_CHIP_CONFIG.hideDist) {
@@ -200,17 +249,44 @@ export function clampCarrierChip(
   const tx = Math.abs(sx) / rx;
   const ty = Math.abs(sy) / ry;
   const scale = 1 / Math.max(tx, ty, 1e-4);
-  let x = cx + sx * scale;
-  let y = cy + sy * scale;
-  const horizontalEdge = ty >= tx;
-  if (avoid && Math.hypot(x - avoid.x, y - avoid.y) < CARRIER_CHIP_CONFIG.minSepPx) {
-    if (horizontalEdge) {
-      const dir = x >= avoid.x ? 1 : -1;
-      x = Math.max(rect.left, Math.min(rect.right, avoid.x + dir * CARRIER_CHIP_CONFIG.nudgeX));
-    } else {
-      const dir = y >= avoid.y ? 1 : -1;
-      y = Math.max(rect.top, Math.min(rect.bottom, avoid.y + dir * CARRIER_CHIP_CONFIG.nudgeY));
+  const x0 = cx + sx * scale;
+  const y0 = cy + sy * scale;
+  const horizontalEdge0 = ty >= tx;
+
+  const avoidBox = avoid ? chipBounds(avoid, CARRIER_CHIP_CONFIG.chipGap) : null;
+  const isClear = (px: number, py: number): boolean => {
+    const box = chipBounds({ x: px, y: py });
+    if (avoidBox && rectsOverlap(box, avoidBox)) return false;
+    if (obstacles) {
+      for (const ob of obstacles) {
+        if (rectsOverlap(box, ob)) return false;
+      }
+    }
+    return true;
+  };
+
+  if (isClear(x0, y0)) {
+    return { x: x0, y: y0, rot: -wrapped, horizontalEdge: horizontalEdge0 };
+  }
+
+  const w = Math.max(1, rect.right - rect.left);
+  const h = Math.max(1, rect.bottom - rect.top);
+  const p = 2 * (w + h);
+  let s0: number;
+  if (horizontalEdge0) {
+    s0 = sy <= 0 ? x0 - rect.left : w + h + (rect.right - x0);
+  } else {
+    s0 = sx >= 0 ? w + (y0 - rect.top) : 2 * w + h + (rect.bottom - y0);
+  }
+
+  const step = CARRIER_CHIP_CONFIG.slideStepPx;
+  for (let d = step; d <= p * 0.5 + step; d += step) {
+    for (const dir of [1, -1]) {
+      const pt = perimeterPoint(rect, s0 + dir * d);
+      if (isClear(pt.x, pt.y)) {
+        return { x: pt.x, y: pt.y, rot: -wrapped, horizontalEdge: pt.horizontalEdge };
+      }
     }
   }
-  return { x, y, rot: -wrapped, horizontalEdge };
+  return { x: x0, y: y0, rot: -wrapped, horizontalEdge: horizontalEdge0 };
 }

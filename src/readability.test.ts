@@ -8,11 +8,14 @@ import {
   READABILITY_FLASHES,
   READABILITY_SOUNDS,
   SHOW_ENEMY_CARRIER_ARROWS,
+  buttonExclusionRects,
+  chipBounds,
   clampCarrierChip,
   conquestIslandPositions,
   formatScoreCallout,
   isCapturePromptAllowed,
   mapStickToWorld,
+  rectsOverlap,
 } from "./readability";
 import { sfx } from "./audio";
 import { TUNES } from "./cues";
@@ -108,10 +111,34 @@ describe("readability config and helpers", () => {
     // Overlapping enemy chip on top edge gets nudged away from ally chip.
     const ally = clampCarrierChip(0.05, 90, rect)!;
     const enemy = clampCarrierChip(0.06, 95, rect, ally)!;
-    expect(Math.hypot(enemy.x - ally.x, enemy.y - ally.y)).toBeGreaterThanOrEqual(
-      CARRIER_CHIP_CONFIG.minSepPx,
-    );
+    expect(rectsOverlap(chipBounds(ally), chipBounds(enemy))).toBe(false);
+    expect(rectsOverlap(chipBounds(ally, CARRIER_CHIP_CONFIG.chipGap), chipBounds(enemy))).toBe(false);
     expect(enemy.x).toBeGreaterThanOrEqual(rect.left);
     expect(enemy.x).toBeLessThanOrEqual(rect.right);
+  });
+
+  it("keeps ally and enemy carrier chips clear of each other and thumb buttons across 24 bearings", () => {
+    const viewports: Array<[number, number]> = [
+      [812, 375],
+      [1100, 620],
+    ];
+    for (const [w, h] of viewports) {
+      const rect = { left: 64, top: 130, right: w - 64, bottom: h - 96 };
+      const buttons = buttonExclusionRects(w, h);
+      for (let k = 0; k < 24; k++) {
+        const bearing = (k / 24) * Math.PI * 2;
+        const ally = clampCarrierChip(bearing, 120, rect, null, buttons);
+        const enemy = clampCarrierChip(bearing + 0.5, 120, rect, ally, buttons);
+        expect(ally).not.toBeNull();
+        expect(enemy).not.toBeNull();
+        const allyBox = chipBounds(ally!);
+        const enemyBox = chipBounds(enemy!);
+        expect(rectsOverlap(allyBox, enemyBox)).toBe(false);
+        for (const btn of buttons) {
+          expect(rectsOverlap(allyBox, btn)).toBe(false);
+          expect(rectsOverlap(enemyBox, btn)).toBe(false);
+        }
+      }
+    }
   });
 });
