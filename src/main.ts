@@ -854,6 +854,8 @@ let phase: Phase = "title";
 /** A quick widening of the view when you score. */
 let fovKick = 0;
 let lastLand = landOf(myPlayer().z);
+const camWant = new THREE.Vector3();
+const camTarget = new THREE.Vector3();
 placeCamera(1);
 
 function placeCamera(blend: number): void {
@@ -865,12 +867,12 @@ function placeCamera(blend: number): void {
   const height = (4.2 + Math.min(5, air * 0.5)) * z;
   const fx = Math.sin(camYaw);
   const fz = Math.cos(camYaw);
-  const want = new THREE.Vector3(p.x - fx * dist, p.y + height, p.z - fz * dist);
+  camWant.set(p.x - fx * dist, p.y + height, p.z - fz * dist);
   // Never dip under the ground or the sea.
-  want.y = Math.max(want.y, surfaceHeight(want.x, want.z) + 1.5);
-  camPos.lerp(want, blend);
-  const look = new THREE.Vector3(p.x + fx * 4, p.y + 1.6, p.z + fz * 4);
-  camLook.lerp(look, Math.min(1, blend * 1.6));
+  camWant.y = Math.max(camWant.y, surfaceHeight(camWant.x, camWant.z) + 1.5);
+  camPos.lerp(camWant, blend);
+  camTarget.set(p.x + fx * 4, p.y + 1.6, p.z + fz * 4);
+  camLook.lerp(camTarget, Math.min(1, blend * 1.6));
   camera.position.copy(camPos);
   const s = shake * settings.shake;
   if (s > 0) {
@@ -2182,9 +2184,10 @@ function placeSelectCamera(t: number): void {
     const ty = Math.max(surfaceHeight(tx, tz), WATER_Y);
     const a = t * 0.14;
     const r = 34;
-    const want = new THREE.Vector3(tx + Math.sin(a) * r, ty + 16, tz + Math.cos(a) * r);
-    camPos.lerp(want, 0.03);
-    camLook.lerp(new THREE.Vector3(tx, ty + 2, tz), 0.05);
+    camWant.set(tx + Math.sin(a) * r, ty + 16, tz + Math.cos(a) * r);
+    camPos.lerp(camWant, 0.03);
+    camTarget.set(tx, ty + 2, tz);
+    camLook.lerp(camTarget, 0.05);
     camera.position.copy(camPos);
     camera.lookAt(camLook);
     return;

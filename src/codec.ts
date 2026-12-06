@@ -247,6 +247,10 @@ export function base64ToBytes(b64: string): Uint8Array | null {
 
 const P_STATE_STRIDE = 10;
 
+function fnvMix(h: number, v: number): number {
+  return Math.imul(h ^ (v | 0), 0x01000193) >>> 0;
+}
+
 export class PeerDeltaState {
   seq = 0;
   lastFullSeq = 0;
@@ -262,11 +266,13 @@ export class PeerDeltaState {
   lastS: Int16Array | null = null;
   /** Last-sent building [hp10, state] per building. */
   lastBL: Int16Array | null = null;
+  /** Reusable per-player quantization scratch buffer. */
+  readonly curP = new Int32Array(P_STATE_STRIDE);
   /** Lightweight hash of last-sent towers, craters, heal flags, & pickups to skip unchanged lists on deltas. */
-  lastTwSig = "";
-  lastCrSig = "";
-  lastHfSig = "";
-  lastHpSig = "";
+  lastTwHash = 0;
+  lastCrHash = 0;
+  lastHfHash = 0;
+  lastHpHash = 0;
 
   requestKeyframe(): void {
     this.needKeyframe = true;
@@ -282,10 +288,10 @@ export class PeerDeltaState {
     this.lastF = null;
     this.lastS = null;
     this.lastBL = null;
-    this.lastTwSig = "";
-    this.lastCrSig = "";
-    this.lastHfSig = "";
-    this.lastHpSig = "";
+    this.lastTwHash = 0;
+    this.lastCrHash = 0;
+    this.lastHfHash = 0;
+    this.lastHpHash = 0;
   }
 }
 
@@ -575,7 +581,7 @@ export function encodeBinarySnap(
   if (viewer) writeMeRecord(w, viewer);
 
   // Classify players into near (bitmask-compressed delta update) and far (minimap slice update).
-  const cur = new Int32Array(P_STATE_STRIDE);
+  const cur = state.curP;
   const lastP = state.lastP!;
   const nearIds: number[] = [];
   const nearMasks: number[] = [];
@@ -903,9 +909,14 @@ export function encodeBinarySnap(
   }
 
   // Craters (delta-skipped if unchanged).
-  const crSig = m.craters.map((c) => `${c.id}:${c.item ?? ""}`).join(",");
-  const crChanged = keyframe || crSig !== state.lastCrSig;
-  state.lastCrSig = crSig;
+  let crHash = 0x811c9dc5;
+  for (let i = 0; i < m.craters.length; i++) {
+    const c = m.craters[i];
+    crHash = fnvMix(crHash, c.id);
+    crHash = fnvMix(crHash, c.item ? ITEM_IDS.indexOf(c.item) + 1 : 0);
+  }
+  const crChanged = keyframe || crHash !== state.lastCrHash;
+  state.lastCrHash = crHash;
   w.u8(crChanged ? 1 : 0);
   if (crChanged) {
     w.u16(m.craters.length);
@@ -933,9 +944,15 @@ export function encodeBinarySnap(
     w.u16(Math.round(m.dominance.timer * 100));
     w.u16(Math.round(m.dominance.peakLead * 10));
     // Towers (delta-skipped if unchanged).
-    const twSig = m.towers.map((t) => `${t.id}:${Math.round(t.hp * 10)}:${Math.round(t.yaw * 10)}`).join(",");
-    const twChanged = keyframe || twSig !== state.lastTwSig;
-    state.lastTwSig = twSig;
+    let twHash = 0x811c9dc5;
+    for (let i = 0; i < m.towers.length; i++) {
+      const t = m.towers[i];
+      twHash = fnvMix(twHash, t.id);
+      twHash = fnvMix(twHash, Math.round(t.hp * 10));
+      twHash = fnvMix(twHash, Math.round(t.yaw * 10));
+    }
+    const twChanged = keyframe || twHash !== state.lastTwHash;
+    state.lastTwHash = twHash;
     w.u8(twChanged ? 1 : 0);
     if (twChanged) {
       w.u16(m.towers.length);
@@ -987,9 +1004,16 @@ export function encodeBinarySnap(
     w.u16(Math.round(f.life * 10));
   }
 
-  const hfSig = m.healFlags.map((f) => `${f.id}:${f.hitsLeft}:${f.shieldT > 0 ? Math.ceil(f.shieldT * 4) : 0}:${Math.ceil(f.life)}`).join(",");
-  const hfChanged = keyframe || hfSig !== state.lastHfSig;
-  state.lastHfSig = hfSig;
+  let hfHash = 0x811c9dc5;
+  for (let i = 0; i < m.healFlags.length; i++) {
+    const f = m.healFlags[i];
+    hfHash = fnvMix(hfHash, f.id);
+    hfHash = fnvMix(hfHash, f.hitsLeft);
+    hfHash = fnvMix(hfHash, f.shieldT > 0 ? Math.ceil(f.shieldT * 4) : 0);
+    hfHash = fnvMix(hfHash, Math.ceil(f.life));
+  }
+  const hfChanged = keyframe || hfHash !== state.lastHfHash;
+  state.lastHfHash = hfHash;
   w.u8(hfChanged ? 1 : 0);
   if (hfChanged) {
     w.u8(Math.min(255, m.healFlags.length));
@@ -1008,9 +1032,10 @@ export function encodeBinarySnap(
     }
   }
 
-  const hpSig = m.healPickups.map((pk) => `${pk.id}`).join(",");
-  const hpChanged = keyframe || hpSig !== state.lastHpSig;
-  state.lastHpSig = hpSig;
+  let hpHash = 0x811c9dc5;
+  for (let i = 0; i < m.healPickups.length; i++) hpHash = fnvMix(hpHash, m.healPickups[i].id);
+  const hpChanged = keyframe || hpHash !== state.lastHpHash;
+  state.lastHpHash = hpHash;
   w.u8(hpChanged ? 1 : 0);
   if (hpChanged) {
     w.u8(Math.min(255, m.healPickups.length));

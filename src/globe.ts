@@ -128,12 +128,17 @@ export function bentBounds(box: THREE.Box3, camX: number, camZ: number, out: THR
   return out;
 }
 
+function hasKeys(obj: Record<string, unknown>): boolean {
+  for (const _ in obj) return true;
+  return false;
+}
+
 /** Meshes drawn with three.js's own vertex path and nothing else, so the bend is the only thing that moves them. */
 function plainBend(object: THREE.Object3D): object is THREE.Mesh {
   const mesh = object as THREE.Mesh;
   if (!mesh.isMesh || (mesh as THREE.InstancedMesh).isInstancedMesh || (mesh as THREE.SkinnedMesh).isSkinnedMesh || (mesh as unknown as { isBatchedMesh?: boolean }).isBatchedMesh) return false;
   const geo = mesh.geometry;
-  if (!geo || Object.keys(geo.morphAttributes).length) return false;
+  if (!geo || hasKeys(geo.morphAttributes)) return false;
   const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
   for (const m of mats) {
     if (!m || (m as THREE.ShaderMaterial).isShaderMaterial || m.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile) return false;
