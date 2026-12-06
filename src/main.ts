@@ -359,9 +359,14 @@ const starMat = new THREE.MeshBasicMaterial({ color: "#ffd166", transparent: tru
 const boltGeo = new THREE.CylinderGeometry(0.18, 0.05, 1, 5);
 boltGeo.translate(0, 0.5, 0);
 const boltMat = new THREE.MeshBasicMaterial({ color: "#fff27a", transparent: true, opacity: 0.95 });
-/** Lightning bolts and blast rings that fade out on their own. */
-const flashes: Array<{ mesh: THREE.Mesh; life: number; max: number; grow: number; rise?: boolean }> = [];
 const warnMat = new THREE.MeshBasicMaterial({ color: "#fff27a", transparent: true, opacity: 0.2, depthWrite: false });
+const flashPool = {
+  bolt: [] as THREE.Mesh[],
+  blast: [] as THREE.Mesh[],
+  warn: [] as THREE.Mesh[],
+};
+/** Lightning bolts and blast rings that fade out on their own. */
+const flashes: Array<{ mesh: THREE.Mesh; pool: THREE.Mesh[]; life: number; max: number; grow: number; rise?: boolean }> = [];
 const UP = new THREE.Vector3(0, 1, 0);
 const starGeo = new THREE.OctahedronGeometry(0.16, 0);
 const dizzyMat = new THREE.MeshBasicMaterial({ color: "#ffe066" });
@@ -626,7 +631,7 @@ function addTag(id: number, name: string): void {
 const OVERHEAD_MAX = 10;
 const overheadPool: THREE.Sprite[] = [];
 const overheadTexCache = new Map<string, { tex: THREE.CanvasTexture; aspect: number }>();
-const OVERHEAD_CACHE_MAX = 72;
+const OVERHEAD_CACHE_MAX = 280;
 const camFwd = new THREE.Vector3();
 
 function ensureOverheadPool(): void {
@@ -1037,8 +1042,7 @@ const popAt = new THREE.Vector3();
 function floatAt(x: number, y: number, z: number, text: string, color: string, variant?: "hit" | "ko" | "streak" | "shutdown" | "points"): void {
   popAt.set(x, y - dip(x - camera.position.x, z - camera.position.z), z).project(camera);
   if (popAt.z > 1) return;
-  const view = renderer.domElement.getBoundingClientRect();
-  hud.floatText(view.left + (popAt.x * 0.5 + 0.5) * view.width, view.top + (-popAt.y * 0.5 + 0.5) * view.height, text, color, variant);
+  hud.floatText(viewRect.left + (popAt.x * 0.5 + 0.5) * viewRect.width, viewRect.top + (-popAt.y * 0.5 + 0.5) * viewRect.height, text, color, variant);
 }
 
 /** Your knockout, made to land: a beat of freeze then slow motion, a shockwave, a punch of sound and attacker-only KNOCKOUT popup. */
@@ -1549,25 +1553,29 @@ function feedOf(id: number): FeedLine {
 
 /** Storm Spire: a glowing ring where lightning is about to land. */
 function warnRing(x: number, z: number, life: number): void {
-  const mesh = new THREE.Mesh(ringGeo, warnMat.clone());
+  const mesh = flashPool.warn.pop() ?? new THREE.Mesh(ringGeo, warnMat.clone());
+  (mesh.material as THREE.MeshBasicMaterial).opacity = 0.2;
   mesh.position.set(x, surfaceHeight(x, z) + 0.15, z);
   mesh.scale.setScalar(2.9);
   scene.add(mesh);
-  flashes.push({ mesh, life, max: life, grow: 0, rise: true });
+  flashes.push({ mesh, pool: flashPool.warn, life, max: life, grow: 0, rise: true });
 }
 
 /** A lightning bolt down onto a spot, or a blast ring spreading from one. */
 function flash(x: number, y: number, z: number, kind: "bolt" | "blast"): void {
-  const mesh = kind === "bolt" ? new THREE.Mesh(boltGeo, boltMat.clone()) : new THREE.Mesh(ringGeo, starMat.clone());
+  const pool = kind === "bolt" ? flashPool.bolt : flashPool.blast;
+  const mesh = pool.pop() ?? (kind === "bolt" ? new THREE.Mesh(boltGeo, boltMat.clone()) : new THREE.Mesh(ringGeo, starMat.clone()));
+  (mesh.material as THREE.MeshBasicMaterial).opacity = kind === "bolt" ? 0.95 : 0.4;
   if (kind === "bolt") {
     mesh.position.set(x, y, z);
     mesh.scale.set(1, 40, 1);
     fx.burst(x, y + 0.6, z, ["#fff27a", "#ffffff", "#7fd8ff"], 18, 6, 10, 0.2);
   } else {
     mesh.position.set(x, y, z);
+    mesh.scale.setScalar(1);
   }
   scene.add(mesh);
-  flashes.push({ mesh, life: kind === "bolt" ? 0.3 : 0.45, max: kind === "bolt" ? 0.3 : 0.45, grow: kind === "bolt" ? 0 : 5.5 });
+  flashes.push({ mesh, pool, life: kind === "bolt" ? 0.3 : 0.45, max: kind === "bolt" ? 0.3 : 0.45, grow: kind === "bolt" ? 0 : 5.5 });
 }
 
 function stepFlashes(dt: number): void {
@@ -1579,7 +1587,7 @@ function stepFlashes(dt: number): void {
     if (f.grow) f.mesh.scale.setScalar(1 + (1 - k) * f.grow);
     if (f.life <= 0) {
       scene.remove(f.mesh);
-      (f.mesh.material as THREE.Material).dispose();
+      f.pool.push(f.mesh);
       flashes.splice(i, 1);
     }
   }
@@ -2244,14 +2252,14 @@ function watchScore(): void {
   headAt.set(at.x, at.y + 3.2 - dip(at.x - camera.position.x, at.z - camera.position.z), at.z).project(camera);
   if (headAt.z > 1) return;
   // The view may be the DS top screen rather than the whole window.
-  const view = renderer.domElement.getBoundingClientRect();
-  hud.floatText(view.left + (headAt.x * 0.5 + 0.5) * view.width, view.top + (-headAt.y * 0.5 + 0.5) * view.height, `+${gain}`);
+  hud.floatText(viewRect.left + (headAt.x * 0.5 + 0.5) * viewRect.width, viewRect.top + (-headAt.y * 0.5 + 0.5) * viewRect.height, `+${gain}`);
 }
 
 let baseFov = 60;
 /** The window size the view was last laid out for. */
 let laidW = 0;
 let laidH = 0;
+let viewRect = { left: 0, top: 0, width: 1, height: 1 };
 function resize(): void {
   laidW = window.innerWidth;
   laidH = window.innerHeight;
@@ -2268,6 +2276,7 @@ function resize(): void {
   camera.fov = baseFov;
   camera.updateProjectionMatrix();
   hud.layout(split);
+  viewRect = renderer.domElement.getBoundingClientRect();
 }
 window.addEventListener("resize", resize);
 window.visualViewport?.addEventListener("resize", resize);
