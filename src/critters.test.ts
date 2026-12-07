@@ -13,10 +13,11 @@ import { TEAMS } from "./palette";
 const BLUE = TEAMS[0].color;
 const RED = TEAMS[1].color;
 
+/** Draws an animal always costs: High's shell fur is counted on its own below. */
 const meshes = (o: THREE.Object3D) => {
   let n = 0;
   o.traverse((c) => {
-    if ((c as THREE.Mesh).isMesh) n++;
+    if ((c as THREE.Mesh).isMesh && !c.userData.fur) n++;
   });
   return n;
 };
@@ -38,6 +39,32 @@ const BEFORE: Record<string, number> = {
 describe("the cast", () => {
   it("adds no draws to any animal", () => {
     for (const id of ANIMAL_IDS) expect(meshes(buildAnimal(id, BLUE).root), id).toBeLessThanOrEqual(BEFORE[id]);
+  });
+
+  it("fur is one extra draw, on furry animals only, and hidden until High shows it", () => {
+    for (const id of ANIMAL_IDS) {
+      const rig = buildAnimal(id, BLUE);
+      const coats: THREE.Object3D[] = [];
+      rig.root.traverse((c) => c.userData.fur && coats.push(c));
+      expect(coats.length, id).toBe(rig.fur ? 1 : 0);
+      if (rig.fur) expect(rig.fur.visible, id).toBe(false);
+    }
+    expect(buildAnimal("lion", BLUE).fur).toBeDefined();
+    expect(buildAnimal("penguin", BLUE).fur).toBeUndefined();
+  });
+
+  it("every animal with eyes can blink and smile", () => {
+    for (const id of ANIMAL_IDS) {
+      const face = buildAnimal(id, BLUE).face;
+      if (id === "goldfish") continue;
+      expect(face?.morphTargetInfluences, id).toHaveLength(2);
+    }
+  });
+
+  it("the crowd shape carries no fur, outlines or expressions", () => {
+    const far = buildAnimal("wolf", BLUE).far;
+    expect(Object.keys(far.attributes).sort()).toEqual(["color", "normal", "position"]);
+    expect(Object.keys(far.morphAttributes)).toHaveLength(0);
   });
 
   it("the frog stands on its pogo stick with the stick in front", () => {

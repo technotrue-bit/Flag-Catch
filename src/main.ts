@@ -16,7 +16,7 @@ import { leaveGame } from "./leave";
 import { reportReady } from "./ready";
 import { createControls } from "./input";
 import { ActionBuffer, SpeculativeDedup, latencyProfile } from "./latency";
-import { type AnimalRig, buildAnimal } from "./critters";
+import { type AnimalRig, buildAnimal, FACE_BLINK, FACE_HAPPY, keepAnimalLook, setInkScale } from "./critters";
 import { Crowd, TOKEN_RANGE } from "./crowd";
 import { mergeStatic } from "./merge";
 import { bentCull, cullTheBend, curveTheWorld, dip, overHorizon, pinDip } from "./globe";
@@ -40,6 +40,8 @@ import {
   buildRocketTower,
   toon,
   waveFlag,
+  restFlag,
+  flyCloth,
 } from "./models";
 import { FLAG_ENEMY, FLAG_FREE, ME_GLOW, TEAMS } from "./palette";
 import {
@@ -358,7 +360,8 @@ const shieldMat = new THREE.MeshBasicMaterial({ color: "#7fd8ff", transparent: t
 const starMat = new THREE.MeshBasicMaterial({ color: "#ffd166", transparent: true, opacity: 0.4, depthWrite: false });
 const boltGeo = new THREE.CylinderGeometry(0.18, 0.05, 1, 5);
 boltGeo.translate(0, 0.5, 0);
-const boltMat = new THREE.MeshBasicMaterial({ color: "#fff27a", transparent: true, opacity: 0.95 });
+// Opaque: at 0.95 the blend was invisible but still cost sorting and a blend per pixel.
+const boltMat = new THREE.MeshBasicMaterial({ color: "#fff27a" });
 const warnMat = new THREE.MeshBasicMaterial({ color: "#fff27a", transparent: true, opacity: 0.2, depthWrite: false });
 const flashPool = {
   bolt: [] as THREE.Mesh[],
@@ -546,7 +549,7 @@ function warmShaders(): void {
 function makeView(animal: string, team: number, me: boolean): PlayerView {
   const rig = buildAnimal(animal, TEAMS[team].color);
   const casters: THREE.Object3D[] = [];
-  rig.root.traverse((o) => (o as THREE.Mesh).isMesh && casters.push(o));
+  rig.root.traverse((o) => (o as THREE.Mesh).isMesh && !o.userData.fur && casters.push(o));
   scene.add(rig.root);
   const ring = new THREE.Group();
   // Only your ring carries anything (its halo); the others just hold a place for ringBatches.
@@ -571,6 +574,7 @@ function makeView(animal: string, team: number, me: boolean): PlayerView {
       let copy = copies.get(mesh.material);
       if (!copy) {
         copy = mesh.material.clone();
+        keepAnimalLook(copy, mesh.material);
         copy.emissive.set(ME_GLOW);
         copies.set(mesh.material, copy);
         mats.push(copy);
@@ -1774,7 +1778,8 @@ function syncViews(t: number, dt: number): void {
       glow.opacity = 0.3 + (big ? 0.12 * Math.sin(t * 3) : 0);
     }
     v.root.scale.setScalar(size);
-    waveFlag(v, t + i * 0.7, flutter);
+    if (v.root.visible) waveFlag(v, dt, flutter);
+    else restFlag(v);
     // The pin over a big flag always shows; in Hoard only over one on the move.
     v.marker.visible = big || f.state !== "home";
     if (v.marker.visible) {
@@ -1814,7 +1819,7 @@ function syncViews(t: number, dt: number): void {
     const vo = cf.owner === -1 ? -1 : visTeam(cf.owner);
     const vp = mt === 1 ? -cf.progress : cf.progress;
     rig.setOwner(vo, vp, [TEAMS[0].color, TEAMS[1].color], cf.contested, t);
-    rig.cloth.rotation.y = Math.sin(t * 3 + i) * 0.25;
+    flyCloth(rig.cloth, rig.sim, dt, cf.contested ? 1 : 0.5);
   });
 
   // Mini Rocket Towers in Conquest Control.
@@ -2141,6 +2146,19 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   r.head.rotation.y = -v.bank * 0.8 + Math.sin(t * 0.6 + id * 1.7) * 0.45 * still;
   r.head.rotation.x = Math.sin(t * 14 + id) * 0.05 * moving + Math.sin(t * 1.3 + id) * 0.04 * still + (p.stun > 0 ? Math.sin(t * 20) * 0.2 : 0) + celHeadRx;
   r.head.rotation.z = p.stun > 0 ? Math.sin(t * 17) * 0.25 : 0;
+  // Expressions: a blink every few seconds (each animal on its own beat), and
+  // happy squinting arcs while it cheers or celebrates.
+  // Shell fur only on High: it's the costliest part of a near animal.
+  if (r.fur) r.fur.visible = look.level === "high";
+  const face = r.face?.morphTargetInfluences;
+  if (face) {
+    const beat = 2.6 + (id % 5) * 0.45;
+    const at = (t + id * 1.37) % beat;
+    face[FACE_BLINK] = at < 0.14 ? Math.sin((at / 0.14) * Math.PI) : 0;
+    const glad = v.cheer > 0 || p.celebrateT > 0 ? 1 : 0;
+    face[FACE_HAPPY] += (glad - face[FACE_HAPPY]) * Math.min(1, dt * 12);
+    if (face[FACE_HAPPY] > 0.5) face[FACE_BLINK] = 0;
+  }
 
   for (const w of r.wheels) w.rotation.x += p.speed * dt * 2.5;
   if (r.rotors) {
@@ -2275,6 +2293,7 @@ function resize(): void {
   baseFov = w / h > 1.9 ? 58 : w / h < 1.5 ? 66 : 62;
   camera.fov = baseFov;
   camera.updateProjectionMatrix();
+  setInkScale(camera.fov, h);
   hud.layout(split);
   viewRect = renderer.domElement.getBoundingClientRect();
 }
@@ -2353,6 +2372,7 @@ function frame(now: number): void {
   if (Math.abs(wantFov - camera.fov) > 0.05) {
     camera.fov += (wantFov - camera.fov) * Math.min(1, dt * 4);
     camera.updateProjectionMatrix();
+    setInkScale(camera.fov, viewRect.height);
   }
   // Rain/storm ambient weather audio during live play.
   const weatherGain = phase === "play" && !hud.paused ? Math.max(match.weather.rain, match.world.visualStorm ? 0.55 : 0) : 0;

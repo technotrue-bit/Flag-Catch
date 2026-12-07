@@ -3,6 +3,7 @@
  * power up stations. Built for one map; rebuilt when the team size changes.
  */
 import * as THREE from "three";
+import { DITHER_GLSL, ditherByOpacity } from "./dither";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { addBulbs, bulbMaterial, bulbsAlike, fuseParts, mergeStatic } from "./merge";
 import {
@@ -494,8 +495,6 @@ export function buildWorld(
         inst.computeBoundingSphere();
         inst.castShadow = !ghost && !(part.mat instanceof THREE.MeshBasicMaterial);
         if (ghost) {
-          // The ghosts draw after the solid scene, so what's behind shows through.
-          inst.renderOrder = 2;
           ghosts.push({ mesh: inst, x: (px + 0.5) * TREE_PATCH, z: (pz + 0.5) * TREE_PATCH });
         } else solid.meshes.push(inst);
         group.add(inst);
@@ -538,8 +537,8 @@ export function buildWorld(
     for (const part of g.children) {
       const mesh = part as THREE.Mesh;
       if (!mesh.isMesh || !(mesh.material instanceof THREE.MeshToonMaterial) || mesh.position.y < 1.5) continue;
-      const mat = mesh.material.clone();
-      mat.transparent = true;
+      // Faded through the dither pattern, not blended: see dither.ts.
+      const mat = ditherByOpacity(mesh.material.clone());
       owned.push(mat);
       mesh.material = mat;
       const at = mesh.getWorldPosition(new THREE.Vector3());
@@ -629,7 +628,6 @@ export function buildWorld(
         for (const f of faders) {
           const see = seeAmount(f.at, cam, focus);
           f.mat.opacity = 1 - 0.8 * see;
-          f.mat.depthWrite = see < 0.01;
         }
         for (const ff of festFaders) {
           ff.group.visible = seeAmount(ff.at, cam, focus) < 0.35;
@@ -1440,10 +1438,8 @@ const FOLIAGE = { uTime: { value: 0 }, uWind: { value: 1 } };
 
 function seeThrough(base: THREE.Material, ghost: boolean, sway = false): THREE.Material {
   const mat = base.clone();
-  if (ghost) {
-    mat.transparent = true;
-    mat.depthWrite = false;
-  }
+  // The ghost fades by leaving pixels out (see dither.ts), so it is drawn
+  // with the solid scene and writes depth: no blending, no sorting.
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uEye = SEE.uEye;
     shader.uniforms.uFocus = SEE.uFocus;
@@ -1482,8 +1478,11 @@ function seeThrough(base: THREE.Material, ghost: boolean, sway = false): THREE.M
         }`,
       );
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", "#include <common>\nvarying float vSee;")
-      .replace("#include <color_fragment>", ghost ? "#include <color_fragment>\ndiffuseColor.a *= 1.0 - 0.74 * vSee;" : "#include <color_fragment>");
+      .replace("#include <common>", `#include <common>\nvarying float vSee;\n${ghost ? DITHER_GLSL : ""}`)
+      .replace(
+        "#include <color_fragment>",
+        ghost ? "#include <color_fragment>\nif (ditherOut(gl_FragCoord.xy, 1.0 - 0.74 * vSee)) discard;" : "#include <color_fragment>",
+      );
   };
   mat.customProgramCacheKey = () => `${ghost ? "see-ghost" : "see-solid"}${sway ? "-sway" : ""}`;
   return mat;
