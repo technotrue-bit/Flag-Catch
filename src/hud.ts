@@ -192,6 +192,10 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-coach.pop{animation:fcin .35s cubic-bezier(.3,1.5,.5,1)}
 .fc-coach.praise{border-color:#7ee36b;color:#2f8a3a}
 .fc-menu .fc-coach{display:none!important}
+.fc-threat{position:absolute;left:0;top:0;width:34px;height:34px;margin:-17px 0 0 -17px;pointer-events:none;z-index:2;display:none}
+.fc-threat i{position:absolute;inset:0;background:#ff4f5e;clip-path:polygon(100% 50%,15% 8%,32% 50%,15% 92%);filter:drop-shadow(0 0 3px rgba(0,0,0,.5));animation:fc-threat .35s ease-in-out infinite alternate}
+@keyframes fc-threat{from{transform:scale(.85)}to{transform:scale(1.1)}}
+.fc-menu .fc-threat,.fc-hold .fc-threat{display:none!important}
 .fc-hold>*:not(.fc-keep){display:none!important}
 .fc-mastery{margin:6px auto 0;font-weight:900;font-size:13px;letter-spacing:.4px;color:${PALETTE.ink};opacity:.8}
 .fc-mastery.up{color:#e0a000;opacity:1}
@@ -734,6 +738,8 @@ export interface Hud {
   hold(on: boolean, keep?: HTMLElement): void;
   /** The coach's tip (see coach.ts), or null for none. `praise` shows it as a quick "Nice!". */
   coach(text: string | null, praise?: boolean): void;
+  /** Arrows at the screen's edge toward shots coming at you from off screen: each a point in page pixels and the arrow's angle. */
+  threats(list: ReadonlyArray<{ x: number; y: number; angle: number }>): void;
 }
 
 /** What the main menu's items do. Multiplayer and Leave game only show when given (and never on a portal). */
@@ -1447,7 +1453,7 @@ export function createHud(controls: Controls): Hud {
         return b;
       });
     };
-    const toggle = <K extends "muted" | "chimes" | "calm" | "leftHanded" | "bigButtons" | "vibrate" | "dsMode" | "scoreboard" | "comms" | "overheadNames">(label: string, key: K) => {
+    const toggle = <K extends "muted" | "chimes" | "calm" | "leftHanded" | "bigButtons" | "vibrate" | "aimAssist" | "dsMode" | "scoreboard" | "comms" | "overheadNames">(label: string, key: K) => {
       const t = el("div", "fc-tog", row(label));
       t.classList.toggle("on", settings[key]);
       t.addEventListener("click", () => {
@@ -1506,6 +1512,7 @@ export function createHud(controls: Controls): Hud {
     grid.appendChild(respNote);
     toggle("Left handed", "leftHanded");
     toggle("Big buttons", "bigButtons");
+    toggle("Aim assist", "aimAssist");
     if (typeof navigator.vibrate === "function") toggle("Vibration", "vibrate");
     if (new URLSearchParams(location.search).has("dev")) {
       const feelBtn = el("div", "small", box);
@@ -1631,6 +1638,7 @@ export function createHud(controls: Controls): Hud {
   let hintTimer = 8;
 
   const coachTip = el("div", "fc-coach", root);
+  const threatEls: HTMLElement[] = [];
   let holding = false;
   return {
     get paused() {
@@ -1642,6 +1650,18 @@ export function createHud(controls: Controls): Hud {
       for (const c of root.children) (c as HTMLElement).classList.toggle("fc-keep", on && c === keep);
       if (on) music.duck(true);
       else music.duck(false);
+    },
+    threats(list) {
+      while (threatEls.length < list.length) {
+        const a = el("div", "fc-threat", root);
+        el("i", "", a);
+        threatEls.push(a);
+      }
+      threatEls.forEach((a, i) => {
+        const t = list[i];
+        a.style.display = t ? "block" : "none";
+        if (t) a.style.transform = `translate(${t.x.toFixed(1)}px,${t.y.toFixed(1)}px) rotate(${t.angle.toFixed(3)}rad)`;
+      });
     },
     coach(text, praise = false) {
       coachTip.classList.toggle("on", !!text);

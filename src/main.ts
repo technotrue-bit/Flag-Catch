@@ -56,6 +56,7 @@ import {
   NO_INPUT,
   STEP,
   type SimEvent,
+  aimTarget,
   createMatch,
   isMode,
   predict,
@@ -67,6 +68,7 @@ import {
   wrapAngle,
 } from "./sim";
 import { base64ToBytes, bytesToBase64, decodeCheckpoint, encodeCheckpoint } from "./codec";
+import { HIT_FREEZE, HIT_STOP, HIT_STOP_BIG, Kick, type ShakeOffset, type Spring, TRAUMA_DECAY, shakeAt, springTo } from "./feel";
 import * as progressStore from "./progress";
 import { type Daily, dailyFor, goalProgress, goalText } from "./daily";
 import { type OnlineInfo, startCloud } from "./cloud";
@@ -251,6 +253,16 @@ interface PlayerView {
   fallVy: number;
   lastSpeed: number;
   lean: number;
+  /** Spring speeds for the bank, lean and squash, so they overshoot and settle. */
+  bankV?: number;
+  leanV?: number;
+  squashV?: number;
+  /** A throw's kick back (radians of pitch), sprung. */
+  recoil?: Spring;
+  /** Seconds a landed hit holds this animal's pose, shaking in place. */
+  freeze?: number;
+  /** A knocked-out animal's tumble off the field before it bursts. */
+  tumble?: { t: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; spin: number; bounced: boolean };
   /** Little stars that circle the head of a stunned animal. */
   stars?: THREE.Group;
   /** Its meshes, which cast the sun's shadows only while near the camera. */
@@ -889,6 +901,11 @@ type Phase = "title" | "select" | "countdown" | "play" | "results";
 let phase: Phase = "title";
 /** A quick widening of the view when you score. */
 let fovKick = 0;
+/** The camera's springy push from hits and landings (see feel.ts). */
+const kick = new Kick();
+const shakeOut: ShakeOffset = { x: 0, y: 0, roll: 0 };
+/** Where the camera looks, relative to you: it leads into turns. */
+const lead = new THREE.Vector2();
 let lastLand = landOf(myPlayer().z);
 const camWant = new THREE.Vector3();
 const camTarget = new THREE.Vector3();
@@ -907,15 +924,29 @@ function placeCamera(blend: number): void {
   // Never dip under the ground or the sea.
   camWant.y = Math.max(camWant.y, surfaceHeight(camWant.x, camWant.z) + 1.5);
   camPos.lerp(camWant, blend);
-  camTarget.set(p.x + fx * 4, p.y + 1.6, p.z + fz * 4);
+  // Look ahead: lead toward where you're heading, further the faster you go,
+  // so a turn shows what's round it before the camera swings after you.
+  const reach = 4 + Math.min(3, Math.max(0, p.speed) * 0.2);
+  const lx = Math.sin(p.h) * reach;
+  const lz = Math.cos(p.h) * reach;
+  if (blend >= 1) {
+    lead.set(lx, lz);
+    kick.reset();
+  } else if (me.stun <= 0) {
+    const k = Math.min(1, blend * 0.45);
+    lead.x += (lx - lead.x) * k;
+    lead.y += (lz - lead.y) * k;
+  }
+  camTarget.set(p.x + lead.x, p.y + 1.6, p.z + lead.y);
   camLook.lerp(camTarget, Math.min(1, blend * 1.6));
   camera.position.copy(camPos);
-  const s = shake * settings.shake;
-  if (s > 0) {
-    camera.position.x += (Math.random() - 0.5) * s;
-    camera.position.y += (Math.random() - 0.5) * s;
-  }
+  // Trauma shake (smooth, squared, with a little roll) and the springy kick from hits and landings.
+  shakeAt(Math.min(1, shake * 1.25) * settings.shake, performance.now() / 1000, shakeOut);
+  camera.position.x += -fz * shakeOut.x + kick.x.x;
+  camera.position.y += shakeOut.y + kick.y.x;
+  camera.position.z += fx * shakeOut.x + kick.z.x;
   camera.lookAt(camLook);
+  if (shakeOut.roll) camera.rotateZ(shakeOut.roll);
 }
 
 function humanInput(): Input {
@@ -996,6 +1027,9 @@ function humanInput(): Input {
     dirX,
     dirZ,
     jump: controls.jump || jumpPressed,
+    // A buffered press counts as held for the first step, so it's never cut to a hop at once.
+    jumpHeld: controls.jump || rawJump,
+    aim: settings.aimAssist,
     throwPressed,
     dive: !isAxolotl && controls.dive,
     bomb,
@@ -1076,6 +1110,138 @@ function floatAt(x: number, y: number, z: number, text: string, color: string, v
   hud.floatText(viewRect.left + (popAt.x * 0.5 + 0.5) * viewRect.width, viewRect.top + (-popAt.y * 0.5 + 0.5) * viewRect.height, text, color, variant);
 }
 
+/** A throw's kick back on the thrower's body, springing forward again. */
+function recoil(id: number, power: number): void {
+  const v = views[id];
+  if (!v) return;
+  v.recoil ??= { x: 0, v: 0 };
+  v.recoil.v -= power;
+}
+
+/**
+ * A hit landing, layered: the struck animal holds its pose and shakes in place
+ * for a beat, a white star flashes on the spot, and if it's your hit you get a
+ * thwack, a tick of vibration, a nudge of the camera and (offline) a hair of
+ * hit stop; if it's you that's hit, the camera is knocked away from the attacker.
+ */
+function hitLanded(e: { x: number; y: number; z: number; player: number; by: number }, pan: number, big: boolean): void {
+  const mineId = myId();
+  const near = Math.hypot(e.x - camera.position.x, e.z - camera.position.z) < 45;
+  if (!near && e.by !== mineId && e.player !== mineId) return;
+  const v = views[e.player];
+  if (v) v.freeze = HIT_FREEZE * (big ? 1.5 : 1);
+  impact(e.x, e.y + 0.9, e.z, big);
+  const calm = settings.calm ? 0.5 : 1;
+  if (e.by === mineId && e.player !== mineId) {
+    sfx.confirm(pan, big);
+    buzz(big ? 24 : 12);
+    if (!net) hitStop = Math.max(hitStop, big ? HIT_STOP_BIG : HIT_STOP);
+    const me = match.players[mineId];
+    if (me) kick.push(e.x - me.x, 0, e.z - me.z, (big ? 1.4 : 0.8) * calm * settings.shake);
+  } else if (e.player === mineId) {
+    const by = e.by >= 0 ? match.players[e.by] : undefined;
+    if (by) kick.push(e.x - by.x, 0.35, e.z - by.z, (big ? 3 : 2.2) * calm * settings.shake);
+  }
+}
+
+/** The impact frame: a white star that flashes for a few frames where a hit lands. */
+let impactTex: THREE.CanvasTexture | null = null;
+const impacts: Array<{ s: THREE.Sprite; life: number; max: number; size: number }> = [];
+const impactPool: THREE.Sprite[] = [];
+function impact(x: number, y: number, z: number, big: boolean): void {
+  if (!impactTex) {
+    const c = document.createElement("canvas");
+    c.width = c.height = 64;
+    const g = c.getContext("2d");
+    if (g) {
+      g.translate(32, 32);
+      g.fillStyle = "#ffffff";
+      g.beginPath();
+      for (let i = 0; i < 16; i++) {
+        const r = i % 2 ? 9 : 30;
+        const a = (i / 16) * Math.PI * 2;
+        g.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+      }
+      g.closePath();
+      g.fill();
+    }
+    impactTex = new THREE.CanvasTexture(c);
+    impactTex.colorSpace = THREE.SRGBColorSpace;
+  }
+  const s = impactPool.pop() ?? new THREE.Sprite(new THREE.SpriteMaterial({ map: impactTex, transparent: true, depthTest: false, depthWrite: false, fog: false }));
+  s.position.set(x, y, z);
+  s.material.rotation = Math.random() * Math.PI;
+  s.material.opacity = 1;
+  s.renderOrder = 10;
+  scene.add(s);
+  impacts.push({ s, life: 0.1, max: 0.1, size: big ? 2.6 : 1.7 });
+}
+
+function stepImpacts(dt: number): void {
+  for (let i = impacts.length - 1; i >= 0; i--) {
+    const f = impacts[i];
+    f.life -= dt;
+    const k = Math.max(0, f.life / f.max);
+    f.s.scale.setScalar(f.size * (1.3 - 0.5 * k));
+    f.s.material.opacity = k;
+    if (f.life <= 0) {
+      scene.remove(f.s);
+      impactPool.push(f.s);
+      impacts.splice(i, 1);
+    }
+  }
+}
+
+/** A knocked-out animal tumbles away from the hit, bounces once, then bursts: a fake ragdoll, for looks only. */
+function startTumble(e: { x: number; y: number; z: number; player: number; by: number }): void {
+  const v = views[e.player];
+  const p = match.players[e.player];
+  if (!v || !p || Math.hypot(e.x - camera.position.x, e.z - camera.position.z) > 45) return;
+  const by = e.by >= 0 ? match.players[e.by] : undefined;
+  let dx = by ? e.x - by.x : -Math.sin(p.heading);
+  let dz = by ? e.z - by.z : -Math.cos(p.heading);
+  const l = Math.hypot(dx, dz) || 1;
+  dx /= l;
+  dz /= l;
+  v.tumble = { t: 0, x: e.x, y: e.y, z: e.z, vx: dx * 6, vy: 8, vz: dz * 6, spin: (Math.random() < 0.5 ? -1 : 1) * (9 + Math.random() * 4), bounced: false };
+}
+
+function stepTumble(v: PlayerView, dt: number): void {
+  const k = v.tumble;
+  if (!k) return;
+  const r = v.rig;
+  k.t += dt;
+  k.vy -= 26 * dt;
+  k.x += k.vx * dt;
+  k.y += k.vy * dt;
+  k.z += k.vz * dt;
+  const ground = surfaceHeight(k.x, k.z);
+  if (k.y < ground) {
+    k.y = ground;
+    if (!k.bounced) {
+      k.bounced = true;
+      k.vy = Math.abs(k.vy) * 0.4;
+      k.vx *= 0.6;
+      k.vz *= 0.6;
+      fx.burst(k.x, ground + 0.1, k.z, DUST, 8, 3, 5, 0.24);
+    } else {
+      k.vy = 0;
+      k.vx *= 0.8;
+      k.vz *= 0.8;
+    }
+  }
+  r.root.position.set(k.x, k.y, k.z);
+  r.body.position.y = 0.4;
+  r.body.rotation.x += k.spin * dt;
+  r.body.rotation.z += k.spin * 0.6 * dt;
+  r.body.scale.setScalar(1);
+  if (k.t > 0.9) {
+    fx.burst(k.x, k.y + 0.6, k.z, ["#ffffff", "#ffd166", "#ff6b5b"], 18, 6, 9, 0.24);
+    v.tumble = undefined;
+    r.root.visible = false;
+  }
+}
+
 /** Your knockout, made to land: a beat of freeze then slow motion, a shockwave, a punch of sound and attacker-only KNOCKOUT popup. */
 function knockoutPunch(e: { x: number; y: number; z: number; player: number }, pan: number): void {
   const calm = settings.calm;
@@ -1118,6 +1284,12 @@ function handleEvents(silent = false): void {
     }
     if (e.kind === "jump") {
       if (!silent && e.player === mineId) sfx.jump(0, 1);
+      // Anticipation: a quick crouch that springs into the stretch of the leap.
+      const jv = views[e.player];
+      if (jv && !silent) {
+        jv.squash = Math.max(jv.squash, 0.38);
+        jv.squashV = 0;
+      }
       continue;
     }
     if (e.kind === "wave") {
@@ -1160,9 +1332,11 @@ function handleEvents(silent = false): void {
     switch (e.kind) {
       case "throw":
         if (near > 0.01) sfx.throw(pan, near);
+        recoil(e.player, 3.2);
         break;
       case "shotgun":
         if (near > 0.01) sfx.shotgun(pan, mine ? 1 : near);
+        recoil(e.player, 4.5);
         fx.burst(e.x, e.y + 0.6, e.z, CONFETTI, 14, 9, 8, 0.22);
         break;
       case "roar":
@@ -1176,6 +1350,7 @@ function handleEvents(silent = false): void {
         break;
       case "smg":
         if (near > 0.01) sfx.smg(pan, mine ? 0.95 : near);
+        recoil(e.player, 1.2);
         fx.burst(e.x, e.y + 0.4, e.z, CONFETTI, 3, 5, 5, 0.16);
         break;
       case "bash":
@@ -1242,6 +1417,10 @@ function handleEvents(silent = false): void {
         break;
       case "pop": {
         if (near > 0.01) sfx.pop(pan, near);
+        if (!silent) {
+          hitLanded(e, pan, true);
+          startTumble(e);
+        }
         const p = match.players[e.player];
         if (p) fx.burst(e.x, e.y, e.z, ["#ffd166", "#ff6b5b", "#ffffff", TEAMS[visTeam(p.team)].color], 26, 9);
         talk(e.player, mine ? "sad" : "ouch");
@@ -1451,6 +1630,7 @@ function handleEvents(silent = false): void {
         break;
       case "hit": {
         if (near > 0.01) sfx.block(pan, near);
+        if (!silent) hitLanded(e, pan, (e.dmg ?? 1) >= 2);
         const p = match.players[e.player];
         if (p) fx.burst(e.x, e.y, e.z, ["#ffd166", "#ffffff", TEAMS[visTeam(p.team)].color], 10, 5, 8, 0.18);
         if (views[e.player]) views[e.player].squash = Math.max(views[e.player].squash, 0.7);
@@ -1653,12 +1833,15 @@ function syncViews(t: number, dt: number): void {
     // Knocked out animals are off the field until they respawn, EXCEPT downed Conquest rides waiting for a medic!
     const brokenDown = p.out > 0 && p.downed;
     const hiddenOut = p.out > 0 && !brokenDown;
-    const far = dist > DRAW_RANGE || hiddenOut || atLens || overHorizon(eyeY, dist, p.y + r.size.y + 0.5);
-    const full = p.id === mineId || dist <= nearReach || (p.carrying >= 0 && dist < LOD_RANGE) || (brokenDown && dist < 42) || tags.has(p.id);
+    // Just knocked out: it tumbles away before it's gone.
+    if (v.tumble && !hiddenOut) v.tumble = undefined;
+    const tumbling = !!v.tumble;
+    const far = !tumbling && (dist > DRAW_RANGE || hiddenOut || atLens || overHorizon(eyeY, dist, p.y + r.size.y + 0.5));
+    const full = tumbling || p.id === mineId || dist <= nearReach || (p.carrying >= 0 && dist < LOD_RANGE) || (brokenDown && dist < 42) || tags.has(p.id);
     const token = !full && dist > TOKEN_RANGE && p.carrying < 0;
     v.shown = !far;
     r.root.visible = !far && full;
-    v.ring.visible = !far;
+    v.ring.visible = !far && !tumbling;
     if (v.badge) v.badge.visible = p.medic;
     // Shield bubble or Star glow while one runs.
     const powered = p.shieldT > 0 || p.starT > 0;
@@ -1676,6 +1859,11 @@ function syncViews(t: number, dt: number): void {
       }
     }
     if (far) continue;
+    if (tumbling) {
+      if (v.aura) v.aura.visible = false;
+      stepTumble(v, dt);
+      continue;
+    }
     const at = drawn(p);
     if (token) {
       crowd.token(r, at.x, at.y, at.z, at.h);
@@ -1696,6 +1884,15 @@ function syncViews(t: number, dt: number): void {
     if (p.glideDiveT > 0 && Math.random() < 0.55) fx.burst(p.x, WATER_Y + 0.25, p.z, ["#68e1fd", "#ffffff", "#bff0f5"], 1, 2.2, 4, 0.18);
     r.root.position.set(at.x, at.y, at.z);
     r.root.rotation.y = at.h;
+    // A landed hit holds the pose a beat, shaking in place (hit stop you see, online too).
+    const frozen = (v.freeze ?? 0) > 0;
+    if (frozen) {
+      v.freeze = (v.freeze ?? 0) - dt;
+      r.root.position.x += (Math.random() - 0.5) * 0.2;
+      r.root.position.z += (Math.random() - 0.5) * 0.2;
+      r.root.userData.lastHeading = p.heading;
+      v.lastSpeed = p.speed;
+    }
     if (brokenDown) {
       // Broken-down Conquest ride tilted on the field smoking while waiting for a medic.
       r.body.position.y = -0.15;
@@ -1704,7 +1901,7 @@ function syncViews(t: number, dt: number): void {
       if (dist < 50 && Math.random() < dt * 8) {
         fx.burst(at.x, at.y + 0.9, at.z, p.reviveT > 0 ? ["#5ef27b", "#ffffff"] : ["#666d7c", "#9da5b5", "#ffd166"], 1, 2, 4, 0.22);
       }
-    } else {
+    } else if (!frozen) {
       animate(v, p, t, dt);
     }
     if (full) dizzy(v, p, t);
@@ -2025,6 +2222,9 @@ function syncViews(t: number, dt: number): void {
   }
 }
 
+/** Scratch spring for animate(). */
+const spr: Spring = { x: 0, v: 0 };
+
 /**
  * Bring an animal to life: lean into turns and against speeding up, bounce
  * over bumps, squash on landing, breathe when still, flap, spin when stunned,
@@ -2035,22 +2235,39 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   const id = p.id;
   const turn = wrapAngle(p.heading - (r.root.userData.lastHeading ?? p.heading)) / dt;
   r.root.userData.lastHeading = p.heading;
-  v.bank += (Math.max(-0.45, Math.min(0.45, -turn * 0.12)) - v.bank) * Math.min(1, dt * 8);
+  // Bank and lean ride springs: they swing a touch past and settle (overshoot).
+  spr.x = v.bank;
+  spr.v = v.bankV ?? 0;
+  springTo(spr, Math.max(-0.45, Math.min(0.45, -turn * 0.12)), dt, 70, 0.55);
+  v.bank = spr.x;
+  v.bankV = spr.v;
   const accel = (p.speed - v.lastSpeed) / dt;
   v.lastSpeed = p.speed;
-  v.lean += (Math.max(-0.16, Math.min(0.16, -accel * 0.008)) - v.lean) * Math.min(1, dt * 6);
+  spr.x = v.lean;
+  spr.v = v.leanV ?? 0;
+  springTo(spr, Math.max(-0.16, Math.min(0.16, -accel * 0.008)), dt, 55, 0.5);
+  v.lean = spr.x;
+  v.leanV = spr.v;
   const moving = Math.min(1, p.speed / 10);
   const still = 1 - moving;
 
   if (p.onSurface && !v.grounded && v.fallVy < -3) {
     v.squash = Math.min(1, -v.fallVy / 14);
+    v.squashV = 0;
+    // Your own hard landings dip the camera a little.
+    if (v.me && v.fallVy < -6) kick.push(0, -1, 0, v.squash * 2 * settings.shake);
     if (v.fallVy < -7 && p.medium !== "water" && Math.hypot(p.x - camera.position.x, p.z - camera.position.z) < 40) {
       fx.burst(p.x, surfaceHeight(p.x, p.z) + 0.1, p.z, DUST, Math.round(6 + v.squash * 8), 3.5, 5, 0.26);
     }
   }
   v.grounded = p.onSurface;
   v.fallVy = p.vy;
-  v.squash = Math.max(0, v.squash - dt * 5);
+  // The squash springs back past round into a little stretch, then settles (follow-through).
+  spr.x = v.squash;
+  spr.v = v.squashV ?? 0;
+  springTo(spr, 0, dt, 240, 0.32);
+  v.squash = Math.max(-0.5, spr.x);
+  v.squashV = spr.v;
   v.cheer = Math.max(0, v.cheer - dt);
   const stretch = p.onSurface ? 0 : Math.max(-0.08, Math.min(0.12, p.vy * 0.012));
   const breathe = Math.sin(t * 2.4 + id) * 0.025 * still;
@@ -2167,7 +2384,12 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   r.body.position.y = y + celY;
   r.body.rotation.z = v.bank + roll + celRz;
   const pitch = p.onSurface ? v.lean : Math.max(-0.4, Math.min(0.4, -p.vy * 0.04));
-  r.body.rotation.x = (r.style === "fly" && !p.onSurface ? pitch + 0.15 * moving : pitch) + celRx;
+  let kickBack = 0;
+  if (v.recoil) {
+    springTo(v.recoil, 0, dt, 200, 0.4);
+    kickBack = Math.max(-0.35, Math.min(0.35, v.recoil.x));
+  }
+  r.body.rotation.x = (r.style === "fly" && !p.onSurface ? pitch + 0.15 * moving : pitch) + celRx + kickBack;
   if (p.stun > 0) v.spin += dt * 18;
   else v.spin *= 0.8;
   r.body.rotation.y = v.spin + (v.cheer > 0 ? dance.ry : 0) + celRy;
@@ -2397,12 +2619,14 @@ function frame(now: number): void {
   } else alpha = 1;
   const me = myPlayer();
   if (me.stun <= 0) camYaw += wrapAngle(me.heading - camYaw) * Math.min(1, dt * camTurnRate(settings));
-  shake = Math.max(0, shake - dt * 2.5);
+  shake = Math.max(0, shake - dt * TRAUMA_DECAY);
+  kick.update(dt);
   const t = now / 1000;
   const seen = drawn(me);
   focus.set(seen.x, seen.y + 1, seen.z);
   world.update(t, match, camera.position, focus);
   stepFlashes(dt);
+  stepImpacts(dt);
   syncViews(t, Math.max(dt, 1 / 240));
   fx.update(dt);
   if (photo) photo.place(camera, focus);
@@ -2436,6 +2660,8 @@ function frame(now: number): void {
     updateCoach();
     updateAcorn(t, dt);
   }
+  updateAim(t);
+  updateThreats(t);
   hud.update(match, controls, camYaw, deathMarks);
   look.render(scene, camera);
   photo?.afterRender(renderer.domElement);
@@ -2740,6 +2966,121 @@ function coachSaw(e: Match["events"][number], mineId: number, mt: 0 | 1): void {
 }
 
 const coachView: CoachView = { time: 0, carrying: false, theirFlagNear: false, rivalNear: false, hasItem: false, ourFlagTaken: false, flagMode: true };
+/**
+ * Aim assist's mark: four red brackets under the rival your next throw would
+ * bend toward (see aimTarget in sim.ts), so you can see who you'll hit.
+ */
+const aimMark = new THREE.Group();
+{
+  const mat = new THREE.MeshBasicMaterial({ color: "#ff4f5e", transparent: true, opacity: 0.9, depthWrite: false, fog: false });
+  for (let i = 0; i < 4; i++) {
+    const g = new THREE.RingGeometry(1.05, 1.3, 8, 1, (i * Math.PI) / 2 + 0.35, Math.PI / 2 - 0.7);
+    g.rotateX(-Math.PI / 2);
+    aimMark.add(new THREE.Mesh(g, mat));
+  }
+  aimMark.visible = false;
+  aimMark.renderOrder = 3;
+  scene.add(aimMark);
+}
+
+function updateAim(t: number): void {
+  const me = myPlayer();
+  const w = me.def.weapon;
+  const can = phase === "play" && !hud.paused && settings.aimAssist && me.out <= 0 && me.def.cls !== "air" && w !== "bash" && w !== "shotgun";
+  const a = can ? aimTarget(match, me) : null;
+  aimMark.visible = !!a;
+  if (!a) return;
+  const at = drawn(a.target);
+  const x = at.x;
+  const z = at.z;
+  aimMark.position.set(x, surfaceHeight(x, z) + 0.15, z);
+  aimMark.rotation.y = t * 1.5;
+  aimMark.scale.setScalar((1 + Math.sin(t * 8) * 0.06) * (me.throwCd > 0 ? 0.85 : 1));
+}
+
+/**
+ * Warnings of what's coming at you: an arrow at the screen's edge toward a
+ * shot that will pass close by in the next second from off screen (with a
+ * rising whistle the first time), and a red ring where a bomb will land near you.
+ */
+const warnedFires = new Set<number>();
+const threatList: Array<{ x: number; y: number; angle: number }> = [];
+const landRings: THREE.Mesh[] = [];
+const landRingMat = new THREE.MeshBasicMaterial({ color: "#ff4f5e", transparent: true, opacity: 0.6, depthWrite: false, fog: false });
+const projected = new THREE.Vector3();
+
+function updateThreats(t: number): void {
+  threatList.length = 0;
+  let rings = 0;
+  const me = myPlayer();
+  if (phase === "play" && !hud.paused && me.out <= 0) {
+    for (const f of match.fires) {
+      if (f.team === me.team) continue;
+      if (f.bomb || f.healCluster) {
+        // Where it will come down.
+        let x = f.x;
+        let y = f.y;
+        let z = f.z;
+        let vy = f.vy;
+        const h = STEP * 2;
+        for (let i = 0; i < 120; i++) {
+          x += f.vx * h;
+          z += f.vz * h;
+          vy -= tune.gravity * h;
+          y += vy * h;
+          if (y <= surfaceHeight(x, z)) break;
+        }
+        if (rings < 4 && Math.hypot(x - me.x, z - me.z) < 14) {
+          let ring = landRings[rings];
+          if (!ring) {
+            ring = new THREE.Mesh(bandGeo, landRingMat);
+            ring.renderOrder = 3;
+            scene.add(ring);
+            landRings.push(ring);
+          }
+          ring.position.set(x, surfaceHeight(x, z) + 0.12, z);
+          ring.scale.setScalar(tune.bombRadius / 1.32 * (0.92 + Math.sin(t * 14) * 0.08));
+          rings++;
+        }
+        continue;
+      }
+      const homing = f.homing !== undefined && f.homing >= 0;
+      if (homing && f.homing !== me.id) continue;
+      if (!homing) {
+        // Will it pass close by soon?
+        const rx = me.x - f.x;
+        const rz = me.z - f.z;
+        const vv = f.vx * f.vx + f.vz * f.vz;
+        if (vv < 1) continue;
+        const tc = (rx * f.vx + rz * f.vz) / vv;
+        if (tc < 0 || tc > 1.2) continue;
+        const cx = f.x + f.vx * tc - me.x;
+        const cz = f.z + f.vz * tc - me.z;
+        if (cx * cx + cz * cz > 9) continue;
+      }
+      // One on screen is plain to see: only warn of what's off it.
+      projected.set(f.x, f.y, f.z).project(camera);
+      const behind = projected.z > 1;
+      if (!behind && Math.abs(projected.x) < 0.92 && Math.abs(projected.y) < 0.92) continue;
+      const sx = behind ? -projected.x : projected.x;
+      const sy = behind ? -projected.y : projected.y;
+      const angle = Math.atan2(-sy, sx);
+      const cxp = viewRect.left + viewRect.width / 2;
+      const cyp = viewRect.top + viewRect.height / 2;
+      threatList.push({ x: cxp + Math.cos(angle) * (viewRect.width / 2 - 34), y: cyp + Math.sin(angle) * (viewRect.height / 2 - 34), angle });
+      if (!warnedFires.has(f.id)) {
+        warnedFires.add(f.id);
+        sfx.incoming(Math.cos(angle));
+      }
+      if (threatList.length >= 4) break;
+    }
+  }
+  hud.threats(threatList);
+  landRingMat.opacity = 0.45 + Math.sin(t * 14) * 0.15;
+  for (let i = 0; i < landRings.length; i++) landRings[i].visible = i < rings;
+  if (warnedFires.size > 300) warnedFires.clear();
+}
+
 function updateCoach(): void {
   if (net || coach.finished || match.over || hud.paused) {
     hud.coach(null);

@@ -44,6 +44,8 @@ export interface Settings {
   bigButtons: boolean;
   /** A short buzz on hits and scores, where the phone allows it. */
   vibrate: boolean;
+  /** Throws bend a little toward a rival in front of you. */
+  aimAssist: boolean;
   /** Phone held upright: the game on a top screen, the map and controls on a bottom one. */
   dsMode: boolean;
   /** Graphics quality. */
@@ -83,6 +85,7 @@ export const DEFAULTS: Readonly<Settings> = {
   leftHanded: false,
   bigButtons: false,
   vibrate: true,
+  aimAssist: true,
   dsMode: false,
   graphics: "high",
   scoreboard: true,
@@ -128,6 +131,7 @@ export function loadSettings(store: Store | null): Settings {
         leftHanded: bool(p.leftHanded, s.leftHanded),
         bigButtons: bool(p.bigButtons, s.bigButtons),
         vibrate: bool(p.vibrate, s.vibrate),
+        aimAssist: bool(p.aimAssist, s.aimAssist),
         dsMode: bool(p.dsMode, s.dsMode),
         graphics: pick(p.graphics, GRAPHICS, s.graphics),
         scoreboard: bool(p.scoreboard, s.scoreboard),

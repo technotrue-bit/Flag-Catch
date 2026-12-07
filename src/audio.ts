@@ -462,6 +462,17 @@ export const sfx = {
     tone("sawtooth", 300, 900, 0.22, pan, 0.12 * near);
     hiss(0.25, 3000, pan, 0.12 * near);
   },
+  /** Your hit landing on a rival: a short, dry thwack under the spark. */
+  confirm(pan: number, big = false) {
+    if (!allowSfx("confirm", 0.5, 0.05)) return;
+    tone("square", big ? 220 : 300, big ? 70 : 110, big ? 0.12 : 0.08, pan, big ? 0.3 : 0.22, 0, "pop");
+    hiss(big ? 0.1 : 0.06, 2000, pan, big ? 0.45 : 0.32, "pop");
+  },
+  /** A shot coming at you from off screen: a quick rising whistle. */
+  incoming(pan: number) {
+    if (!allowSfx("incoming", 0.5, 0.25)) return;
+    tone("sine", 900, 1900, 0.22, pan, 0.07);
+  },
   block(pan: number, near: number) {
     if (!allowSfx("block", near, 0.06)) return;
     tone("sine", 1600, 1400, 0.15, pan, 0.2 * near);

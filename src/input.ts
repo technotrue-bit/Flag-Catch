@@ -5,6 +5,7 @@
  * those are Bomb and Fire (held for the confetti gun). Left handed players can
  * swap the sides in Settings.
  */
+import { stickResponse } from "./feel";
 import { applyStickDeadzone, latencyProfile } from "./latency";
 import { settings } from "./settings";
 
@@ -127,8 +128,11 @@ export function createControls(surface: HTMLElement): Controls {
     }
     const deadzone = latencyProfile(settings.responsiveness).stickDeadzone;
     const [sx, sy] = applyStickDeadzone(dx, dy, STICK_RANGE, deadzone);
-    c.steerX = sx;
-    c.steerY = sy;
+    // A gentle curve: a small push is a fine, slow touch; a full push is full speed.
+    const mag = Math.hypot(sx, sy);
+    const k = mag > 1e-6 ? stickResponse(mag) / mag : 0;
+    c.steerX = sx * k;
+    c.steerY = sy * k;
   }
 
   window.addEventListener("keydown", (e) => {

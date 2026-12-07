@@ -5,7 +5,10 @@
  */
 import { type Input, NO_INPUT } from "../sim";
 
-/** [step number, dirX, dirZ, held buttons (1 jump, 2 dive, 4 fire), throws, items, flags planted, specials?, towers?, bombs?]. */
+/**
+ * [step number, dirX, dirZ, held buttons (1 jump, 2 dive, 4 fire, 8 Jump physically held, 16 aim assist,
+ * 32 "8 and 16 are sent"), throws, items, flags planted, specials?, towers?, bombs?].
+ */
 export type InputFrame = [number, number, number, number, number, number, number, number?, number?, number?];
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
@@ -30,7 +33,13 @@ export class InputSender {
     if (input.special) this.specials++;
     if (input.tower) this.towers++;
     if (input.bomb) this.bombs++;
-    const held = (input.jump ? 1 : 0) | (input.dive ? 2 : 0) | (input.fire ? 4 : 0);
+    const held =
+      (input.jump ? 1 : 0) |
+      (input.dive ? 2 : 0) |
+      (input.fire ? 4 : 0) |
+      (input.jumpHeld ? 8 : 0) |
+      (input.aim ? 16 : 0) |
+      (input.jumpHeld !== undefined ? 32 : 0);
     this.recent.push([
       this.seq,
       r3(input.dirX),
@@ -93,6 +102,9 @@ export class InputQueue {
       jump: (cur[3] & 1) !== 0,
       dive: (cur[3] & 2) !== 0,
       fire: (cur[3] & 4) !== 0,
+      // An older phone doesn't send these: its jumps are never cut and it gets no aim assist.
+      jumpHeld: cur[3] & 32 ? (cur[3] & 8) !== 0 : undefined,
+      aim: (cur[3] & 32) !== 0 && (cur[3] & 16) !== 0,
       throwPressed: counts[0] > this.used[0],
       useItem: counts[1] > this.used[1],
       plant: counts[2] > this.used[2],
@@ -121,7 +133,7 @@ function toFrame(raw: unknown): InputFrame | null {
     Math.floor(seq),
     dx * k,
     dz * k,
-    held & 7,
+    held & 63,
     Math.max(0, Math.floor(t)),
     Math.max(0, Math.floor(i)),
     Math.max(0, Math.floor(p)),

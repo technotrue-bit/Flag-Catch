@@ -124,6 +124,19 @@ export const tune = {
   /** Points for knocking out a rival who was on a streak of at least 3. */
   shutdownBonus: 10,
   superJump: 22,
+  /**
+   * The jump's arc: falling pulls harder than rising (fallGravity), it eases
+   * off near the top (apexGravity, while falling slower than apexBand), and a
+   * player who lets go of Jump while rising has the rise cut to jumpCut of a
+   * full jump's speed, for a short hop. A full, held jump goes as high as ever.
+   */
+  fallGravity: 1.3,
+  apexGravity: 0.6,
+  apexBand: 2.5,
+  jumpCut: 0.55,
+  /** Aim assist: a throw bends up to aimCone radians toward a rival up to aimRange away, aimed where they'll be. */
+  aimCone: 0.21,
+  aimRange: 22,
   /** Flyers cruise this high over the ground or water: low enough to grab flags and items, and to be hit. */
   flyHeight: 2.2,
   /** Flyers never slow below this share of their top speed. */
@@ -391,6 +404,13 @@ export interface Input {
   tower?: boolean;
   /** Optional coyote-time grace window (seconds) supplied by the player's responsiveness preset. */
   coyoteTime?: number;
+  /**
+   * Whether the Jump button is physically held, for a person playing (CPUs
+   * leave it out). Letting go while rising cuts the jump short.
+   */
+  jumpHeld?: boolean;
+  /** Aim assist on: this player's throws bend toward a rival in front. */
+  aim?: boolean;
 }
 
 export const NO_INPUT: Input = {
@@ -558,6 +578,12 @@ export interface Player {
   spawnTarget: number;
   /** Ledge coyote-time grace remaining (seconds). */
   coyoteT: number;
+  /** In a jump of its own (not a pop or a super jump): the jump's arc applies. */
+  jumpArc?: boolean;
+  /** The jump can still be cut short by letting go of Jump. */
+  jumpCut?: boolean;
+  /** Aim assist is on for this player (from their input). */
+  aimAssist?: boolean;
   /** Glide Fish over-water dive boost timer (7s winding down from 2x to 1x). */
   glideDiveT: number;
   /** Kill-leader crown KO payoff timer (4s speed + faster firing). */
@@ -2008,6 +2034,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   }
   const stunned = p.stun > 0;
   if (stunned) p.stun = Math.max(0, p.stun - STEP);
+  p.aimAssist = !!input.aim;
 
   // Steering: turn toward the pointed direction, throttle by how far you point.
   const mag = stunned ? 0 : Math.min(1, Math.hypot(input.dirX, input.dirZ));
@@ -2104,7 +2131,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     p.diveWasHeld = diveDown;
     if (act) stepGun(m, p, !stunned && (!!input.fire || input.throwPressed));
   } else {
-    landJump(m, p, jumpDown, input.coyoteTime ?? 0);
+    landJump(m, p, jumpDown, input.coyoteTime ?? 0, stunned ? false : input.jumpHeld);
     p.diveWasHeld = diveDown;
   }
   const gh = m.field.heightAt(p.x, p.z);
@@ -2143,8 +2170,11 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   if (!stunned && input.tower && m.mode === "conquest") deployTower(m, p);
 }
 
-/** Jump, hold to float, ledge coyote grace, and chain timed hop-taps for water animals on land. */
-function landJump(m: Match, p: Player, jumpDown: boolean, coyoteMax = 0): void {
+/**
+ * Jump, hold to float, ledge coyote grace, and chain timed hop-taps for water animals on land.
+ * `held` is whether a person is holding Jump (undefined for CPUs): letting go while rising cuts the jump short.
+ */
+function landJump(m: Match, p: Player, jumpDown: boolean, coyoteMax = 0, held?: boolean): void {
   if (p.onSurface) p.coyoteT = coyoteMax;
   else p.coyoteT = Math.max(0, p.coyoteT - STEP);
   if (jumpDown && !p.jumpWasHeld && (p.onSurface || p.coyoteT > 0)) {
@@ -2163,12 +2193,26 @@ function landJump(m: Match, p: Player, jumpDown: boolean, coyoteMax = 0): void {
     }
     p.vy = p.def.jumpSpeed;
     p.onSurface = false;
+    // People get the shaped arc; CPUs keep the plain one their jumping is tuned for.
+    p.jumpArc = held !== undefined;
+    p.jumpCut = held === true;
     m.events.push({ kind: "jump", player: p.id });
+  }
+  if (p.jumpCut) {
+    if (p.vy <= 0 || !p.jumpArc) p.jumpCut = false;
+    else if (held === false) {
+      p.vy = Math.min(p.vy, p.def.jumpSpeed * tune.jumpCut);
+      p.jumpCut = false;
+    }
   }
   let g = tune.gravity;
   if (!p.onSurface && jumpDown && p.floatLeft > 0) {
     p.floatLeft -= STEP;
     if (p.vy < 2) g *= 0.3;
+    else if (p.jumpArc && p.vy <= 0) g *= tune.apexGravity;
+  } else if (p.jumpArc && !p.onSurface && p.vy <= 0) {
+    // Hang a moment at the top, then come down with weight.
+    g *= p.vy > -tune.apexBand ? tune.apexGravity : tune.fallGravity;
   }
   p.jumpWasHeld = jumpDown;
   p.vy -= g * STEP;
@@ -2185,6 +2229,8 @@ function settle(m: Match, p: Player, surf: number, water: boolean): void {
     p.y = surf;
     p.vy = 0;
     p.onSurface = true;
+    p.jumpArc = false;
+    p.jumpCut = false;
     p.floatLeft = p.def.floatTime;
   } else if (p.onSurface && p.y - surf < 0.6 && p.vy <= 0) {
     p.y = surf;
@@ -2723,6 +2769,7 @@ function burn(m: Match, p: Player): void {
   if (!protectedFrom(p)) pop(m, p, -1, dx, dz);
   if (p.out > 0) return;
   p.vy = tune.burnLift;
+  p.jumpArc = false;
   p.onSurface = false;
   p.kx = (dx / len) * tune.burnPush;
   p.kz = (dz / len) * tune.burnPush;
@@ -2994,7 +3041,7 @@ function stepSmgBurst(m: Match, p: Player): void {
 }
 
 function fireSmgRound(m: Match, p: Player, spread: number): void {
-  const a = p.heading + spread;
+  const a = aimHeading(m, p) + spread;
   const fx = Math.sin(a);
   const fz = Math.cos(a);
   const speed = tune.smgSpeed + Math.max(0, p.speed) * 0.35;
@@ -3020,11 +3067,50 @@ function fireSmgRound(m: Match, p: Player, spread: number): void {
 }
 
 /** One firecracker off the front, turned `offset` radians from the heading. */
+/**
+ * Aim assist: the rival a throw from `p` would bend toward, and the heading to
+ * throw on to meet them, or null for none. A rival counts if they are within
+ * aimRange and where they'll be when the throw gets there is within aimCone of
+ * straight ahead; the one nearest straight ahead (then nearest) wins.
+ */
+export function aimTarget(m: Match, p: Player): { target: Player; heading: number } | null {
+  const speed = tune.throwSpeed * p.def.shotSpeed + Math.max(0, p.speed) * 0.6;
+  let best: { target: Player; heading: number } | null = null;
+  let bestScore = Infinity;
+  for (const o of queryPlayers(m, p.x, p.z, tune.aimRange)) {
+    if (o.team === p.team || o.out > 0 || o.diving || o.id === p.id) continue;
+    const d = Math.hypot(o.x - p.x, o.z - p.z);
+    if (d > tune.aimRange || d < 0.5 || Math.abs(o.y - p.y) > 5) continue;
+    // Lead: where they'll be when the throw arrives.
+    const lead = d / Math.max(1, speed);
+    const vx = Math.sin(o.heading) * o.speed + o.kx;
+    const vz = Math.cos(o.heading) * o.speed + o.kz;
+    const ax = o.x + vx * lead - p.x;
+    const az = o.z + vz * lead - p.z;
+    const want = Math.atan2(ax, az);
+    const off = Math.abs(wrapAngle(want - p.heading));
+    if (off > tune.aimCone) continue;
+    const score = off + d * 0.004;
+    if (score < bestScore) {
+      bestScore = score;
+      best = { target: o, heading: want };
+    }
+  }
+  return best;
+}
+
+/** The heading a throw from `p` goes on: bent toward a rival by aim assist when it's on. */
+function aimHeading(m: Match, p: Player): number {
+  if (!p.aimAssist) return p.heading;
+  return aimTarget(m, p)?.heading ?? p.heading;
+}
+
 function launch(m: Match, p: Player, offset: number, homing = -1): void {
   const d = p.def;
-  const fx = Math.sin(p.heading + offset);
-  const fz = Math.cos(p.heading + offset);
   const missile = homing !== -1;
+  const base = missile ? p.heading : aimHeading(m, p);
+  const fx = Math.sin(base + offset);
+  const fz = Math.cos(base + offset);
   const speed = missile ? tune.missileSpeed : tune.throwSpeed * d.shotSpeed + Math.max(0, p.speed) * 0.6;
   const fire: Firecracker = {
     id: m.nextFireId++,
@@ -3305,6 +3391,7 @@ function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number, power 
   if (p.hp > 0) {
     p.stun = tune.flinchTime * t * (dmg < 1 ? 0.55 : 1);
     p.vy = tune.popLift * (dmg < 1 ? 0.18 : 0.3);
+    p.jumpArc = false;
     p.onSurface = false;
     const push = tune.popPush * 0.5 * (0.5 + 0.5 * t) * Math.min(2, power);
     p.kx = (dirX / len) * push;
@@ -4038,6 +4125,7 @@ function useItem(m: Match, p: Player): void {
     }
     case "superjump":
       p.vy = tune.superJump;
+      p.jumpArc = false;
       p.onSurface = false;
       p.floatLeft = p.def.floatTime + 0.6;
       m.events.push({ kind: "jump", player: p.id });
