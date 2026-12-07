@@ -2,10 +2,8 @@
  * Ambient life, on High: the island is lived in.
  * - Birds: two loose flocks wheel slowly over the island by day, wings beating.
  * - Fish: now and then one leaps out of the sea near you and splashes back.
- * - Fireflies: at sunset and night, soft glowing specks drift over the grass
- *   round you.
  *
- * Each kind is one draw, moved on the CPU (a few dozen points a frame), and
+ * Each kind is one draw, moved on the CPU (a few dozen a frame), and
  * purely for looks: nothing here touches the match.
  */
 import * as THREE from "three";
@@ -21,10 +19,6 @@ export interface Wildlife {
 const FLOCKS = 2;
 const PER_FLOCK = 7;
 const FISH = 5;
-const FIREFLIES = 90;
-/** Fireflies fill a box this wide round the camera. */
-const FIREFLY_BOX = 60;
-const wrap = (d: number) => ((((d + FIREFLY_BOX / 2) % FIREFLY_BOX) + FIREFLY_BOX) % FIREFLY_BOX) - FIREFLY_BOX / 2;
 
 /** A bird: two swept wings in a shallow V, pointing along +z. */
 function birdGeometry(): THREE.BufferGeometry {
@@ -38,24 +32,6 @@ function birdGeometry(): THREE.BufferGeometry {
   g.setAttribute("position", new THREE.Float32BufferAttribute(p, 3));
   g.computeVertexNormals();
   return g;
-}
-
-/** A soft round glow, so a firefly is a speck of light and not a little square. */
-function glowDot(): THREE.CanvasTexture {
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = 32;
-  const ctx = canvas.getContext("2d");
-  if (ctx) {
-    const g = ctx.createRadialGradient(16, 16, 0, 16, 16, 16);
-    g.addColorStop(0, "rgba(255,255,255,1)");
-    g.addColorStop(0.35, "rgba(255,255,255,.65)");
-    g.addColorStop(1, "rgba(255,255,255,0)");
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, 32, 32);
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
 }
 
 function fishGeometry(): THREE.BufferGeometry {
@@ -111,17 +87,6 @@ export function buildWildlife(
   group.add(fish);
   const leaps = Array.from({ length: FISH }, () => ({ x: 0, z: 0, yaw: 0, start: -1, wait: 2 + rng() * 8, len: 0.9 + rng() * 0.4 }));
 
-  // Fireflies: a cloud that follows the camera, each speck wandering on its own.
-  const fireflyGeo = new THREE.BufferGeometry();
-  const fp = new Float32Array(FIREFLIES * 3);
-  fireflyGeo.setAttribute("position", new THREE.BufferAttribute(fp, 3));
-  const fireflyMat = new THREE.PointsMaterial({ color: "#e9ff8a", size: 0.35, map: glowDot(), transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
-  const fireflies = new THREE.Points(fireflyGeo, fireflyMat);
-  fireflies.frustumCulled = false;
-  fireflies.visible = time === "night" || time === "sunset";
-  owned.push(fireflyGeo, fireflyMat, fireflyMat.map!);
-  group.add(fireflies);
-  const flies = Array.from({ length: FIREFLIES }, () => ({ ox: (rng() * 2 - 1) * 30, oz: (rng() * 2 - 1) * 30, ph: rng() * 10, sp: 0.4 + rng() * 0.6 }));
 
   return {
     group,
@@ -186,20 +151,6 @@ export function buildWildlife(
           fish.setMatrixAt(i, m.compose(pos, q, scl.set(1, 1, 1)));
         });
         fish.instanceMatrix.needsUpdate = true;
-      }
-      if (fireflies.visible) {
-        flies.forEach((f, i) => {
-          // Each speck has its own place in the world, wrapped into a box round
-          // the camera: they stay put as you move, and new ones come into view.
-          const x = cam.x + wrap(f.ox + Math.sin(t * f.sp + f.ph) * 2.5 - cam.x);
-          const z = cam.z + wrap(f.oz + Math.cos(t * f.sp * 0.8 + f.ph) * 2.5 - cam.z);
-          const h = ground(x, z);
-          fp[i * 3] = x;
-          fp[i * 3 + 1] = h < water ? -50 : h + 0.7 + Math.sin(t * 1.3 + f.ph) * 0.5;
-          fp[i * 3 + 2] = z;
-        });
-        fireflyGeo.attributes.position.needsUpdate = true;
-        fireflyMat.opacity = 0.55 + 0.35 * Math.sin(t * 2.3);
       }
     },
     dispose() {

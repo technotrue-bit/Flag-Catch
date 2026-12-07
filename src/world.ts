@@ -301,7 +301,7 @@ export function buildWorld(
   group.add(buildProps(match, rng, def, look, smalls));
   const clouds = buildClouds(rng, def, match.weather);
   group.add(clouds.mesh);
-  const weathers = buildWeather(def, match.weather, look, holiday);
+  const weathers = buildWeather(def, match.weather, look, holiday, time);
   for (const w of weathers) {
     group.add(w.points);
     owned.push(w.points.material as THREE.Material);
@@ -313,7 +313,7 @@ export function buildWorld(
   }
   const grass = look.grass && GRASSY.has(def.id) ? buildGrass(match, rng, P, def) : null;
   if (grass) group.add(grass.group);
-  // Birds, leaping fish and fireflies, on High.
+  // Birds and leaping fish, on High.
   const life = look.grass ? buildWildlife(def.id, time, groundHeight, WATER_Y, WORLD_HALF_X, WORLD_HALF_Z, def.liquid !== "lava") : null;
   if (life) {
     group.add(life.group);
@@ -1120,7 +1120,10 @@ function buildProps(match: Match, rng: () => number, def: WorldDef, look: Scener
   return g;
 }
 
-/** A round, soft edged dot, so snow, rain and embers aren't little squares. */
+/**
+ * A round dot with a crisp edge, so snow, embers and dust are little flakes:
+ * not squares, and not soft blurs that read as glowing orbs.
+ */
 let dot: THREE.CanvasTexture | null = null;
 function softDot(): THREE.CanvasTexture {
   if (dot) return dot;
@@ -1129,7 +1132,7 @@ function softDot(): THREE.CanvasTexture {
   const ctx = canvas.getContext("2d")!;
   const g = ctx.createRadialGradient(16, 16, 0, 16, 16, 16);
   g.addColorStop(0, "rgba(255,255,255,1)");
-  g.addColorStop(0.55, "rgba(255,255,255,.9)");
+  g.addColorStop(0.72, "rgba(255,255,255,1)");
   g.addColorStop(1, "rgba(255,255,255,0)");
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, 32, 32);
@@ -1155,8 +1158,20 @@ interface ParticleSpec {
   slant?: number;
 }
 
-function makeParticleField(base: ParticleSpec, look: Scenery, fog: boolean): Weather {
+/** How much of the day's light falls on snow and rain: dimmer at dusk and at night, so they don't shine. */
+const PARTICLE_LIGHT: Record<Daytime, number> = { morning: 0.95, day: 1, sunset: 0.82, night: 0.55 };
+
+/**
+ * A flake is never drawn bigger than this share of half the screen's height
+ * (about as big as one 12 m away): the field rides along with the camera, and
+ * a flake that drifts right up to it would otherwise fill the view as a big
+ * pale disc.
+ */
+const MAX_FLAKE = 0.025;
+
+function makeParticleField(base: ParticleSpec, look: Scenery, fog: boolean, light = 1): Weather {
   const k = { ...base, count: Math.round(base.count * Math.min(1.3, look.density)) };
+  if (light !== 1) k.color = "#" + new THREE.Color(k.color).multiplyScalar(light).getHexString();
   // Fast falling drops are rain: drawn as streaks along the way they fall.
   if (k.fall <= -12) {
     const field = rainStreaks({ color: k.color, fall: k.fall, drift: k.drift, slant: k.slant ?? 0, count: Math.round(k.count * 0.8), opacity: Math.min(0.85, k.opacity + 0.15) });
@@ -1172,10 +1187,15 @@ function makeParticleField(base: ParticleSpec, look: Scenery, fog: boolean): Wea
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-  const points = new THREE.Points(
-    geo,
-    new THREE.PointsMaterial({ color: k.color, size: k.size, map: softDot(), transparent: true, opacity: k.opacity, depthWrite: false, fog }),
-  );
+  const mat = new THREE.PointsMaterial({ color: k.color, size: k.size, map: softDot(), transparent: true, opacity: k.opacity, depthWrite: false, fog });
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader.replace(
+      "#include <logdepthbuf_vertex>",
+      `gl_PointSize = min( gl_PointSize, scale * ${MAX_FLAKE.toFixed(3)} );\n#include <logdepthbuf_vertex>`,
+    );
+  };
+  mat.customProgramCacheKey = () => "flake";
+  const points = new THREE.Points(geo, mat);
   points.frustumCulled = false;
   let t = 0;
   return {
@@ -1206,7 +1226,9 @@ function makeParticleField(base: ParticleSpec, look: Scenery, fog: boolean): Wea
  * maps when Christmas mode is active), rain on ~30% of rounds + Storm Spire + Autumn Timberlands,
  * embers over lava, and dust on dunes.
  */
-function buildWeather(def: WorldDef, weather: WeatherState, look: Scenery, holiday: HolidayTheme = "none"): Weather[] {
+function buildWeather(def: WorldDef, weather: WeatherState, look: Scenery, holiday: HolidayTheme = "none", time: Daytime = "day"): Weather[] {
+  // Snow, rain and dust take the time of day's light; lava's embers are their own light.
+  const lit = PARTICLE_LIGHT[time];
   const kinds: Record<string, ParticleSpec> = {
     frost: { color: "#ffffff", size: 0.32, fall: -2.2, drift: 0.8, count: 900, opacity: 0.9 },
     snowpeak: { color: "#ffffff", size: 0.32, fall: -2.6, drift: 1.4, count: 950, opacity: 0.88, slant: 1.8 },
@@ -1220,7 +1242,7 @@ function buildWeather(def: WorldDef, weather: WeatherState, look: Scenery, holid
     if (def.id === "lava") {
       // Keep signature rising molten embers AND add gentle winter snowfall flurries
       out.push(makeParticleField(kinds.lava, look, false));
-      out.push(makeParticleField(xmas.snowfall, look, true));
+      out.push(makeParticleField(xmas.snowfall, look, true, lit));
       return out;
     }
     const blustery = weather.rain > 0 || def.visualStorm || def.storm;
@@ -1233,7 +1255,7 @@ function buildWeather(def: WorldDef, weather: WeatherState, look: Scenery, holid
           slant: xmas.snowfall.slant * 1.35 + weather.windVisual * 1.8,
         }
       : xmas.snowfall;
-    out.push(makeParticleField(spec, look, true));
+    out.push(makeParticleField(spec, look, true, lit));
     return out;
   }
 
@@ -1255,7 +1277,7 @@ function buildWeather(def: WorldDef, weather: WeatherState, look: Scenery, holid
     }
   }
   if (!base) return [];
-  return [makeParticleField(base, look, def.id !== "lava")];
+  return [makeParticleField(base, look, def.id !== "lava", def.id === "lava" ? 1 : lit)];
 }
 
 interface FallingLeaves {
