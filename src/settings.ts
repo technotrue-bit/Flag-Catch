@@ -50,6 +50,8 @@ export interface Settings {
   dsMode: boolean;
   /** Graphics quality. */
   graphics: Graphics;
+  /** Draw 30 frames a second instead of 60: a cooler phone and a longer battery. */
+  batterySaver: boolean;
   /** The see-through scoreboard of knockouts, assists, times knocked out and streaks. */
   scoreboard: boolean;
   /** Seasonal holiday decor override ("auto" | "off" | "christmas" | "halloween"). */
@@ -88,6 +90,7 @@ export const DEFAULTS: Readonly<Settings> = {
   aimAssist: true,
   dsMode: false,
   graphics: "high",
+  batterySaver: false,
   scoreboard: true,
   holiday: "auto",
   mapZoom: 1.5,
@@ -134,6 +137,7 @@ export function loadSettings(store: Store | null): Settings {
         aimAssist: bool(p.aimAssist, s.aimAssist),
         dsMode: bool(p.dsMode, s.dsMode),
         graphics: pick(p.graphics, GRAPHICS, s.graphics),
+        batterySaver: bool(p.batterySaver, s.batterySaver),
         scoreboard: bool(p.scoreboard, s.scoreboard),
         holiday: pick(p.holiday, HOLIDAY_OPTIONS, s.holiday),
         mapZoom: pickZoom(p.mapZoom, s.mapZoom),

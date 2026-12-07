@@ -45,6 +45,9 @@ describe("sharpness", () => {
     const s = new Sharpness(2);
     run(s, 90, 33);
     expect(s.ratio).toBe(1.75);
+    // One small step sharper, then (calm again) the last one.
+    expect(run(s, 90 * 8, 16.7)).toEqual([1.875]);
+    expect(run(s, 90 * 3, 16.7)).toEqual([]);
     expect(run(s, 90 * 8, 16.7)).toEqual([2]);
     expect(run(s, 90 * 20, 16.7)).toEqual([]);
   });
@@ -53,15 +56,31 @@ describe("sharpness", () => {
     const s = new Sharpness(2);
     run(s, 90, 33);
     run(s, 90 * 8, 16.7);
-    expect(s.ratio).toBe(2);
-    expect(run(s, 90, 33)).toEqual([1.75]);
-    expect(run(s, 90 * 40, 16.7)).toEqual([]);
+    expect(s.ratio).toBe(1.875);
+    // The step up didn't hold: back down, and it stays below 1.875 for good.
+    expect(run(s, 90, 33)).toEqual([1.625]);
+    run(s, 90 * 40, 16.7);
     expect(s.ratio).toBe(1.75);
+    expect(run(s, 90 * 40, 16.7)).toEqual([]);
   });
 
   it("does nothing on a screen that already draws at 1x", () => {
     const s = new Sharpness(1);
     expect(run(s, 900, 40)).toEqual([]);
+  });
+
+  it("takes small steps when only some frames are slow", () => {
+    const s = new Sharpness(2);
+    // A third of frames slow: one small step at a time.
+    expect(run(s, 90 * 2, (i) => (i % 3 === 0 ? 30 : 16.7))).toEqual([1.875, 1.75]);
+  });
+
+  it("judges slow against the frame rate aimed for", () => {
+    const s = new Sharpness(2);
+    s.slowMs = 42;
+    // 30 frames a second is on time with battery saver.
+    expect(run(s, 900, 33.3)).toEqual([]);
+    expect(run(s, 90, 50)).toEqual([1.75]);
   });
 
   it("doesn't count long gaps like a hidden tab", () => {

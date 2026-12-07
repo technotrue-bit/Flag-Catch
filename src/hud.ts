@@ -1453,7 +1453,7 @@ export function createHud(controls: Controls): Hud {
         return b;
       });
     };
-    const toggle = <K extends "muted" | "chimes" | "calm" | "leftHanded" | "bigButtons" | "vibrate" | "aimAssist" | "dsMode" | "scoreboard" | "comms" | "overheadNames">(label: string, key: K) => {
+    const toggle = <K extends "muted" | "chimes" | "calm" | "leftHanded" | "bigButtons" | "vibrate" | "aimAssist" | "batterySaver" | "dsMode" | "scoreboard" | "comms" | "overheadNames">(label: string, key: K) => {
       const t = el("div", "fc-tog", row(label));
       t.classList.toggle("on", settings[key]);
       t.addEventListener("click", () => {
@@ -1480,6 +1480,7 @@ export function createHud(controls: Controls): Hud {
     ]);
     (grid.lastElementChild as HTMLElement).style.gridColumn = "1 / -1";
     el("div", "fc-note", grid).textContent = "High adds sun shadows, swaying & falling leaves, grass that bends as you pass, and rich rain weather.";
+    toggle("Battery saver (30 fps)", "batterySaver");
     choice("Holiday decor", "holiday", HOLIDAY_OPTIONS.map((h) => [h, h === "auto" ? "AUTO" : h === "off" ? "OFF" : h === "christmas" ? "XMAS" : "SPOOKY"]));
     choice("Time of day", "daytime", DAYTIME_OPTIONS.map((d) => [d, d === "random" ? "MIXED" : d === "day" ? "MIDDAY" : "MY CLOCK"]));
     (grid.lastElementChild as HTMLElement).style.gridColumn = "1 / -1";

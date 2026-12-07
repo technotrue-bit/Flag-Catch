@@ -83,8 +83,11 @@ export interface SeaUniforms {
   time: THREE.IUniform<number>;
 }
 
-/** Make `mat` (the sea's toon or standard material) into the shoreline sea. */
-export function seaMaterial(mat: THREE.MeshToonMaterial | THREE.MeshStandardMaterial, depth: SeaDepth, look: SeaLook, halfX: number, halfZ: number): SeaUniforms {
+/**
+ * Make `mat` (the sea's toon or standard material) into the shoreline sea.
+ * `also` are copies of it (the solid one for open deep water) that share its settings.
+ */
+export function seaMaterial(mat: THREE.MeshToonMaterial | THREE.MeshStandardMaterial, depth: SeaDepth, look: SeaLook, halfX: number, halfZ: number, also: Array<THREE.MeshToonMaterial | THREE.MeshStandardMaterial> = []): SeaUniforms {
   const u = {
     uSeaTime: { value: 0 },
     uSeaDepth: { value: depth.texture },
@@ -96,7 +99,7 @@ export function seaMaterial(mat: THREE.MeshToonMaterial | THREE.MeshStandardMate
     uSeaCaps: { value: look.caps },
   };
   mat.transparent = true;
-  mat.onBeforeCompile = (shader) => {
+  const patch = (shader: THREE.WebGLProgramParametersWithUniforms): void => {
     Object.assign(shader.uniforms, u);
     const pars = /* glsl */ `
 uniform float uSeaTime;
@@ -167,8 +170,11 @@ varying float vSeaCrest;`,
 	}`,
       );
   };
-  mat.customProgramCacheKey = () => "sea";
-  mat.needsUpdate = true;
+  for (const m of [mat, ...also]) {
+    m.onBeforeCompile = patch;
+    m.customProgramCacheKey = () => "sea";
+    m.needsUpdate = true;
+  }
   return { time: u.uSeaTime };
 }
 

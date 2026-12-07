@@ -22,6 +22,8 @@ import { mergeStatic } from "./merge";
 import { bentCull, cullTheBend, curveTheWorld, dip, overHorizon, pinDip } from "./globe";
 import { installAtmosphere } from "./atmos";
 import { Sharpness } from "./quality";
+import { Pacer } from "./perf";
+import { type PerfHud, createPerfHud } from "./perfhud";
 import {
   type ConquestFlagRig,
   type CraterRig,
@@ -162,6 +164,9 @@ const isSoftwareGl = (() => {
 })();
 // Shadows, glow and the color grade at High graphics (see look.ts).
 const look = createLook(renderer);
+/** An even 60 on fast screens, or 30 with battery saver (see perf.ts). */
+const pacer = new Pacer();
+pacer.target = settings.batterySaver ? 30 : 60;
 // Sharp as the Graphics setting and screen allow, easing off if the phone can't keep 60.
 let sharpness = newSharpness();
 /**
@@ -175,7 +180,14 @@ function newSharpness(): Sharpness {
     return new Sharpness(1, 1);
   }
   const top = look.set(settings.graphics);
-  return new Sharpness(top, settings.graphics === "high" ? Math.min(top, 1.5) : 1);
+  const s = new Sharpness(top, settings.graphics === "high" ? Math.min(top, 1.5) : 1);
+  s.slowMs = slowFrame();
+  return s;
+}
+
+/** A frame this long missed its beat: 21 ms at 60 frames a second, 42 at 30. */
+function slowFrame(): number {
+  return (1000 / pacer.target) * 1.26;
 }
 
 /** Still dropping frames at the lowest sharpness allowed: give up something else. */
@@ -185,6 +197,8 @@ function holdSixty(): void {
 }
 renderer.setPixelRatio(sharpness.ratio);
 app.appendChild(renderer.domElement);
+/** The performance overlay, with ?perf on the link (see perfhud.ts). */
+const perfHud: PerfHud | null = params.has("perf") ? createPerfHud(renderer) : null;
 
 const scene = new THREE.Scene();
 cullTheBend(scene);
@@ -289,7 +303,15 @@ let alpha = 1;
 const ip = { x: 0, y: 0, z: 0, h: 0 };
 function snapshot(): void {
   if (prev.length !== match.players.length * 4) prev = new Float32Array(match.players.length * 4);
-  for (const p of match.players) prev.set([p.x, p.y, p.z, p.heading], p.id * 4);
+  for (const p of match.players) keep(p);
+}
+/** Remember where `p` is now, as the start of the next step's in-between drawing. */
+function keep(p: Match["players"][number]): void {
+  const k = p.id * 4;
+  prev[k] = p.x;
+  prev[k + 1] = p.y;
+  prev[k + 2] = p.z;
+  prev[k + 3] = p.heading;
 }
 /** The drawn position of `p` this frame. */
 function drawn(p: Match["players"][number]): typeof ip {
@@ -319,7 +341,7 @@ function drawn(p: Match["players"][number]): typeof ip {
 const fix = new THREE.Vector3();
 /** Leaves an animal's drawn position where it is now: online, everyone else is placed straight from the host. */
 function pin(p: Match["players"][number]): void {
-  if (prev.length >= (p.id + 1) * 4) prev.set([p.x, p.y, p.z, p.heading], p.id * 4);
+  if (prev.length >= (p.id + 1) * 4) keep(p);
 }
 const flagViews: FlagRig[] = [];
 const controlFlagViews: ConquestFlagRig[] = [];
@@ -545,12 +567,19 @@ function rebuildViews(): void {
  * moment the first time it draws something new, which read as frame drops.
  */
 let warmers: THREE.Group | undefined;
+/** The impact star's picture (see impact), made on first use. */
+let impactTex: THREE.CanvasTexture | null = null;
+/** A see-through 1x1 picture: a sprite's stand-in before it has its own. */
+let blankTex: THREE.DataTexture | null = null;
 function warmShaders(): void {
   if (!warmers) {
     warmers = new THREE.Group();
     const mats = [fireMat, bombMat, missileMat, ...confettiMats, shieldMat, starMat, boltMat, warnMat, dizzyMat, haloMat, arrowMat];
     for (const m of mats) warmers.add(new THREE.Mesh(starGeo, m));
     warmers.add(buildRespawnFlag(TEAMS[0].color));
+    // The name tags over animals and the impact star are sprites that first show mid match.
+    warmers.add(new THREE.Sprite(new THREE.SpriteMaterial({ map: blankTexture(), transparent: true, depthWrite: false })));
+    warmers.add(new THREE.Sprite(new THREE.SpriteMaterial({ map: impactTexture(), transparent: true, depthTest: false, depthWrite: false, fog: false })));
     warmers.traverse((o) => (o.frustumCulled = false));
   }
   // Drawn once, not just compiled: the first draw is when the browser waits
@@ -684,6 +713,8 @@ function ensureOverheadPool(): void {
   if (overheadPool.length) return;
   for (let i = 0; i < OVERHEAD_MAX; i++) {
     const mat = new THREE.SpriteMaterial({
+      // Always with a picture, so swapping names never needs a new shader.
+      map: blankTexture(),
       transparent: true,
       opacity: 0,
       depthTest: true,
@@ -867,10 +898,8 @@ function updateOverheadTags(cx: number, cz: number): void {
       sp.visible = false;
       continue;
     }
-    if (sp.material.map !== texEntry.tex) {
-      sp.material.map = texEntry.tex;
-      sp.material.needsUpdate = true;
-    }
+    // Same kind of picture every time: no shader rebuild, just a new texture.
+    if (sp.material.map !== texEntry.tex) sp.material.map = texEntry.tex;
     sp.material.opacity = c.opacity;
     // Perspective-calibrated world scale: gentle at close range, subtle at distance.
     const worldH = 0.42 + Math.min(c.dist, 26) * 0.015;
@@ -1148,10 +1177,17 @@ function hitLanded(e: { x: number; y: number; z: number; player: number; by: num
 }
 
 /** The impact frame: a white star that flashes for a few frames where a hit lands. */
-let impactTex: THREE.CanvasTexture | null = null;
 const impacts: Array<{ s: THREE.Sprite; life: number; max: number; size: number }> = [];
 const impactPool: THREE.Sprite[] = [];
-function impact(x: number, y: number, z: number, big: boolean): void {
+function blankTexture(): THREE.DataTexture {
+  if (!blankTex) {
+    blankTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 0]), 1, 1);
+    blankTex.colorSpace = THREE.SRGBColorSpace;
+    blankTex.needsUpdate = true;
+  }
+  return blankTex;
+}
+function impactTexture(): THREE.CanvasTexture {
   if (!impactTex) {
     const c = document.createElement("canvas");
     c.width = c.height = 64;
@@ -1171,6 +1207,10 @@ function impact(x: number, y: number, z: number, big: boolean): void {
     impactTex = new THREE.CanvasTexture(c);
     impactTex.colorSpace = THREE.SRGBColorSpace;
   }
+  return impactTex;
+}
+function impact(x: number, y: number, z: number, big: boolean): void {
+  const impactTex = impactTexture();
   const s = impactPool.pop() ?? new THREE.Sprite(new THREE.SpriteMaterial({ map: impactTex, transparent: true, depthTest: false, depthWrite: false, fog: false }));
   s.position.set(x, y, z);
   s.material.rotation = Math.random() * Math.PI;
@@ -2578,6 +2618,12 @@ const drawSize = new THREE.Vector2();
 /** Your animal's drawn position, for see-through trees and the shadows round you. */
 const focus = new THREE.Vector3();
 function frame(now: number): void {
+  // On a 120 Hz screen every other refresh is skipped, for an even 60 (see perf.ts).
+  if (!isSoftwareGl && !pacer.tick(now)) {
+    requestAnimationFrame(frame);
+    return;
+  }
+  const work0 = performance.now();
   const gap = now - last;
   const dt = Math.min(0.1, gap / 1000);
   last = now;
@@ -2666,7 +2712,10 @@ function frame(now: number): void {
   updateAim(t);
   updateThreats(t);
   hud.update(match, controls, camYaw, deathMarks);
-  look.render(scene, camera);
+  perfHud?.beforeRender();
+  if (perfHud?.overdraw) perfHud.drawOverdraw(scene, camera);
+  else look.render(scene, camera);
+  perfHud?.afterRender({ gap, cpu: performance.now() - work0, playing: phase === "play", sharpness: sharpness.ratio, refresh: pacer.refresh, target: pacer.target });
   photo?.afterRender(renderer.domElement);
   if (phase === "play" && !hud.paused && !match.over) {
     const ratio = sharpness.frame(gap);
@@ -3772,6 +3821,8 @@ let holidayWas = detectHoliday(settings.holiday);
 const applySettings = () => {
   // Calm effects and Low graphics both thin out the sparks.
   fx.amount = (settings.calm ? 0.4 : 1) * (settings.graphics === "low" ? 0.6 : 1);
+  pacer.target = settings.batterySaver ? 30 : 60;
+  sharpness.slowMs = slowFrame();
   applyGraphics();
   const nextHoliday = detectHoliday(settings.holiday);
   if (nextHoliday !== holidayWas) {
