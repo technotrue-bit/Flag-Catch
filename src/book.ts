@@ -6,6 +6,7 @@
  * - Wardrobe: every hat, trail and dance, what it takes to open the locked
  *   ones, and a tap to wear the ones you have.
  */
+import { navigable } from "./nav";
 import { PALETTE } from "./palette";
 import {
   COSMETICS,
@@ -89,8 +90,9 @@ export function openBook(root: HTMLElement, s: BookSetup): void {
     ["WARDROBE", wardrobe],
   ];
   const tabEls = pages.map(([name, draw], i) => {
-    const t = el("div", "", tabs);
+    const t = navigable(el("div", "", tabs));
     t.textContent = name;
+    t.setAttribute("role", "tab");
     t.addEventListener("click", () => {
       s.tap();
       show(i);
@@ -143,6 +145,7 @@ export function openBook(root: HTMLElement, s: BookSetup): void {
         el("b", "", t).textContent = c.name;
         el("div", "", t).textContent = on ? "Wearing" : have ? "Tap to wear" : needText(c);
         if (have) {
+          navigable(t);
           t.addEventListener("click", () => {
             s.tap();
             s.look = { ...s.look, [kind]: c.id };
@@ -155,7 +158,7 @@ export function openBook(root: HTMLElement, s: BookSetup): void {
   }
 
   show(0);
-  const back = el("div", "go", box);
+  const back = navigable(el("div", "go", box), { back: true });
   back.textContent = "BACK";
   back.addEventListener("click", () => {
     s.tap();

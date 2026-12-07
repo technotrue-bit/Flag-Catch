@@ -8,12 +8,17 @@ import { latencyProfile, RESPONSIVENESS_OPTIONS, type Responsiveness } from "./l
 import type { Store } from "./progress";
 import { DAYTIME_OPTIONS, type DaytimeSetting } from "./daytime";
 import { DEFAULT_LOOK } from "./mastery";
+import { type KeyBinds, type PadBinds, cleanKeys, cleanPad } from "./binds";
 
 export type CamTurn = "slow" | "normal" | "fast";
 /** How much the game draws: Low for older phones, High for shadows, glow, reflections, bending grass and swaying foliage. */
 export type Graphics = "low" | "normal" | "high";
 export const GRAPHICS: readonly Graphics[] = ["low", "normal", "high"];
 export const MAP_ZOOMS = [1, 1.5, 2.5, 3.5, 5] as const;
+/** How big the words in the match and on the cards are. */
+export type TextSize = "normal" | "large" | "largest";
+export const TEXT_SIZES: readonly TextSize[] = ["normal", "large", "largest"];
+export const TEXT_SCALE: Readonly<Record<TextSize, number>> = { normal: 1, large: 1.15, largest: 1.3 };
 export type MapZoom = (typeof MAP_ZOOMS)[number];
 
 export interface Settings {
@@ -70,6 +75,16 @@ export interface Settings {
   hat: string;
   trail: string;
   dance: string;
+  /** Bigger words in the match and on the cards. */
+  textSize: TextSize;
+  /**
+   * Less movement: no zooming out with speed, no camera sway, still HUD.
+   * Starts on when the phone or computer is set to reduce motion.
+   */
+  reduceMotion: boolean;
+  /** Keys and pad buttons the player moved (see binds.ts); the rest keep their defaults. */
+  keys: KeyBinds;
+  pad: PadBinds;
 }
 
 export const DEFAULTS: Readonly<Settings> = {
@@ -101,6 +116,10 @@ export const DEFAULTS: Readonly<Settings> = {
   hat: DEFAULT_LOOK.hat,
   trail: DEFAULT_LOOK.trail,
   dance: DEFAULT_LOOK.dance,
+  textSize: "normal",
+  reduceMotion: false,
+  keys: {},
+  pad: {},
 };
 
 const KEY = "flagcatch.settings";
@@ -111,9 +130,13 @@ const pickZoom = (v: unknown, d: MapZoom): MapZoom => (MAP_ZOOMS.includes(v as M
 const bool = (v: unknown, d: boolean) => (typeof v === "boolean" ? v : d);
 const word = (v: unknown, d: string) => (typeof v === "string" && /^[a-z0-9]{1,24}$/.test(v) ? v : d);
 
-/** Settings from the store, falling back to the defaults and to the older Zoom and Music keys. */
-export function loadSettings(store: Store | null): Settings {
-  const s: Settings = { ...DEFAULTS };
+/**
+ * Settings from the store, falling back to the defaults and to the older Zoom
+ * and Music keys. `calmer` is the system asking for less motion: it's where
+ * Reduce motion starts until the player sets it.
+ */
+export function loadSettings(store: Store | null, calmer = false): Settings {
+  const s: Settings = { ...DEFAULTS, keys: {}, pad: {}, reduceMotion: calmer };
   if (!store) return s;
   try {
     const raw = store.getItem(KEY);
@@ -148,6 +171,10 @@ export function loadSettings(store: Store | null): Settings {
         hat: word(p.hat, s.hat),
         trail: word(p.trail, s.trail),
         dance: word(p.dance, s.dance),
+        textSize: pick(p.textSize, TEXT_SIZES, s.textSize),
+        reduceMotion: bool(p.reduceMotion, s.reduceMotion),
+        keys: cleanKeys(p.keys),
+        pad: cleanPad(p.pad),
       };
     }
     const zoom = Number(store.getItem("flagcatch.zoom"));
@@ -181,8 +208,16 @@ const storage = (() => {
   }
 })();
 
+const systemCalm = (() => {
+  try {
+    return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  } catch {
+    return false;
+  }
+})();
+
 /** The live settings everyone reads. */
-export const settings: Settings = loadSettings(storage);
+export const settings: Settings = loadSettings(storage, systemCalm);
 const listeners: Array<(s: Settings) => void> = [];
 
 /** Change one setting, save it and tell whoever listens. */

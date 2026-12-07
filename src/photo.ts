@@ -6,6 +6,7 @@
  */
 import * as THREE from "three";
 import { GAME_NAME } from "./brand";
+import { navigable } from "./nav";
 
 export const FILTERS = [
   { name: "NONE", css: "none" },
@@ -64,7 +65,7 @@ export function openPhoto(root: HTMLElement, canvas: HTMLCanvasElement, from: TH
   bar.className = "bar";
   ui.appendChild(bar);
   const btn = (text: string, cls: string, fn: () => void) => {
-    const b = document.createElement("div");
+    const b = navigable(document.createElement("div"), { back: text === "DONE" || text === "CLOSE" || text === "✕" });
     b.textContent = text;
     b.className = cls;
     b.addEventListener("pointerdown", (e) => e.stopPropagation());

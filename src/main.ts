@@ -14,12 +14,14 @@ import { type DailyResult, type DeathMark, type FeedLine, type MatchStats, type 
 import { shortName, streakTitle } from "./streaks";
 import { leaveGame } from "./leave";
 import { reportReady } from "./ready";
-import { createControls } from "./input";
+import { createControls, keyBinds, padBinds } from "./input";
+import { type Action, keyLabel, padLabel } from "./binds";
 import { ActionBuffer, SpeculativeDedup, latencyProfile } from "./latency";
 import { type AnimalRig, buildAnimal, FACE_BLINK, FACE_HAPPY, keepAnimalLook, setInkScale } from "./critters";
 import { Crowd, TOKEN_RANGE } from "./crowd";
 import { mergeStatic } from "./merge";
 import { bentCull, cullTheBend, curveTheWorld, dip, overHorizon, pinDip } from "./globe";
+import { pickGoal } from "./wayfind";
 import { installAtmosphere } from "./atmos";
 import { Sharpness } from "./quality";
 import { Pacer } from "./perf";
@@ -55,6 +57,7 @@ import {
   ITEMS,
   type Input,
   type Match,
+  type Player,
   type Mode,
   NO_INPUT,
   STEP,
@@ -84,7 +87,7 @@ import { InputSender } from "./net/inputs";
 import { type Who, checkTicket } from "./net/ticket";
 import { type RoomScreen, showBusy, showMessage, showOnlineMenu, showRoom } from "./onlineui";
 import { MAPS, WATER_Y, WORLD_HALF_X, WORLD_HALF_Z, groundHeight, landOf, mapFor, onBridge, presetFor, surfaceHeight } from "./terrain";
-import { COACH_KEY, type Coach, type CoachView, loadCoach, saveCoach, type Tip, TIPS } from "./coach";
+import { type ButtonNames, COACH_KEY, type Coach, type CoachView, loadCoach, saveCoach, type Tip, TIPS } from "./coach";
 import { pickDaytime } from "./daytime";
 import { acornSpot, reaches, type Spot } from "./secret";
 import { STAR, wornLook } from "./mastery";
@@ -248,6 +251,10 @@ const controls = createControls(document.body);
 // In DS mode only the bottom screen steers; the top one is for watching.
 controls.canSteer = (x, y) => (!ds || y >= ds.bottom.y) && (x > window.innerWidth * 0.5) === settings.leftHanded;
 const hud = createHud(controls);
+// Keys and the pad move round the menus whenever no match is being played,
+// and round the respawn choices while you're down in Conquest.
+controls.menu = () =>
+  phase === "title" || phase === "select" || phase === "results" || hud.paused || match.over || !!photo || (phase === "play" && match.mode === "conquest" && myPlayer().out > 0);
 
 interface PlayerView {
   rig: AnimalRig;
@@ -976,11 +983,13 @@ function placeCamera(blend: number): void {
   camera.position.copy(camPos);
   // Trauma shake (smooth, squared, with a little roll) and the springy kick from hits and landings.
   shakeAt(Math.min(1, shake * 1.25) * settings.shake, performance.now() / 1000, shakeOut);
-  camera.position.x += -fz * shakeOut.x + kick.x.x;
-  camera.position.y += shakeOut.y + kick.y.x;
-  camera.position.z += fx * shakeOut.x + kick.z.x;
+  // Reduce motion keeps the shake you chose but drops the springy kick and the roll.
+  const sway = settings.reduceMotion ? 0 : 1;
+  camera.position.x += -fz * shakeOut.x + kick.x.x * sway;
+  camera.position.y += shakeOut.y + kick.y.x * sway;
+  camera.position.z += fx * shakeOut.x + kick.z.x * sway;
   camera.lookAt(camLook);
-  if (shakeOut.roll) camera.rotateZ(shakeOut.roll);
+  if (shakeOut.roll && sway) camera.rotateZ(shakeOut.roll);
 }
 
 function humanInput(): Input {
@@ -2634,6 +2643,12 @@ function frame(now: number): void {
   // On TrueAIGaming.com the game's frame can take its new size after the
   // phone's turn events have fired, so check the size every frame too.
   if (window.innerWidth !== laidW || window.innerHeight !== laidH) resize();
+  // The pad is read once a frame; Escape, P or its Menu button pause a match.
+  controls.poll(dt);
+  if (controls.pauseQueued) {
+    controls.pauseQueued = false;
+    if ((phase === "play" || phase === "countdown") && !hud.paused && !match.over && !photo) hud.pause();
+  }
   // Online, nobody's game stops for one player: no pausing and no hit stop.
   if (hitStop > 0 && !net) {
     hitStop -= dt;
@@ -2687,7 +2702,8 @@ function frame(now: number): void {
   else placeCamera(Math.min(1, dt * latencyProfile(settings.responsiveness).camFollowRate));
   // The view widens a little with speed and more on Turbo, for a rush.
   fovKick = Math.max(0, fovKick - dt * 14);
-  const wantFov = phase === "play" ? baseFov + Math.min(6, me.speed * 0.3) + (me.turboT > 0 ? 5 : 0) + fovKick * (settings.calm ? 0.4 : 1) : baseFov;
+  // The view widens with speed and kicks on big moments, unless Reduce motion holds it steady.
+  const wantFov = phase === "play" && !settings.reduceMotion ? baseFov + Math.min(6, me.speed * 0.3) + (me.turboT > 0 ? 5 : 0) + fovKick * (settings.calm ? 0.4 : 1) : baseFov;
   if (Math.abs(wantFov - camera.fov) > 0.05) {
     camera.fov += (wantFov - camera.fov) * Math.min(1, dt * 4);
     camera.updateProjectionMatrix();
@@ -2715,7 +2731,9 @@ function frame(now: number): void {
   }
   updateAim(t);
   updateThreats(t);
+  updateWaypoint();
   hud.update(match, controls, camYaw, deathMarks);
+  controls.nav?.frame();
   perfHud?.beforeRender();
   if (perfHud?.overdraw) perfHud.drawOverdraw(scene, camera);
   else look.render(scene, camera);
@@ -3008,20 +3026,48 @@ try {
 /** Attacks of every kind, so the "fire" tip knows you've found your button. */
 const ATTACKS = new Set(["throw", "spray", "shotgun", "smg", "bash", "missiles", "trunk", "roar", "boom", "healBeam"]);
 
+/** Specials of every kind, so the "special" tip knows you've used yours. */
+const SPECIALS = new Set(["trunk", "roar", "escortSpawn", "healFlagPlant"]);
+
 /** Something happened in the match: did it do what a tip asks? */
 function coachSaw(e: Match["events"][number], mineId: number, mt: 0 | 1): void {
   if (net || coach.finished) return;
   const p = (e as { player?: number }).player;
-  let tip: Tip | null = null;
-  if (e.kind === "grab" && p === mineId) tip = "grab";
-  else if (e.kind === "bank" && p === mineId) tip = "home";
-  else if (e.kind === "use" && p === mineId) tip = "item";
-  else if (ATTACKS.has(e.kind) && p === mineId) tip = "fire";
-  else if (e.kind === "return" && e.team === mt) tip = "save";
-  if (tip && coach.did(tip, match.time)) saveCoach(store, coach);
+  const tips: Tip[] = [];
+  if (e.kind === "grab" && p === mineId) tips.push("grab");
+  else if (e.kind === "bank" && p === mineId) tips.push("home");
+  else if (e.kind === "use" && p === mineId) tips.push("item");
+  else if (e.kind === "return" && e.team === mt) tips.push("save");
+  else if (e.kind === "hopBoost" && p === mineId) tips.push("hop");
+  else if (e.kind === "dive" && p === mineId) tips.push("dive");
+  if (SPECIALS.has(e.kind) && p === mineId) tips.push("special");
+  if (ATTACKS.has(e.kind) && p === mineId) tips.push("fire");
+  let learned = false;
+  for (const tip of tips) learned = coach.did(tip, match.time) || learned;
+  if (learned) saveCoach(store, coach);
 }
 
-const coachView: CoachView = { time: 0, carrying: false, theirFlagNear: false, rivalNear: false, hasItem: false, ourFlagTaken: false, flagMode: true };
+const coachView: CoachView = {
+  time: 0,
+  mode: "capture",
+  carrying: false,
+  theirFlagNear: false,
+  rivalNear: false,
+  hasItem: false,
+  ourFlagTaken: false,
+  specialReady: false,
+  deepWater: false,
+  slowOnLand: false,
+  canDive: false,
+  lowHealth: false,
+  pickSpawn: false,
+  zoneNear: false,
+  waveBreak: false,
+};
+/** When you went into deep water (a land rider) or onto land (a water rider), or -1. */
+let wetSince = -1;
+let drySince = -1;
+let swimSince = -1;
 /**
  * Aim assist's mark: four red brackets under the rival your next throw would
  * bend toward (see aimTarget in sim.ts), so you can see who you'll hit.
@@ -3137,6 +3183,58 @@ function updateThreats(t: number): void {
   if (warnedFires.size > 300) warnedFires.clear();
 }
 
+/**
+ * The goal marker: what to head for (see wayfind.ts), seen through the
+ * camera. Its point is the pin over a flag where there is one (pins already
+ * ride the horizon), else a little over the goal, sunk with the globe like
+ * the pins so a far goal sits on the horizon in the right direction.
+ */
+const goalAt = new THREE.Vector3();
+const goalScale = new THREE.Vector3();
+const meAt = new THREE.Vector3();
+function updateWaypoint(): void {
+  const me = myPlayer();
+  const goal = phase === "play" && !hud.paused && !match.over && me.out <= 0 ? pickGoal(match, me) : null;
+  if (!goal) {
+    hud.waypoint(null);
+    return;
+  }
+  const pin = goal.flag >= 0 ? flagViews[goal.flag]?.marker : undefined;
+  let lift = 0;
+  if (pin?.visible) {
+    pin.getWorldPosition(goalAt);
+    // Pins keep their size on screen: stand the marker on the pin's top.
+    pin.getWorldScale(goalScale);
+    lift = goalScale.y * 0.5 * camera.projectionMatrix.elements[5];
+  } else {
+    let { x, z } = goal;
+    let y: number;
+    const who = goal.ref >= 0 && (goal.kind === "rival" || goal.kind === "chase") ? match.players[goal.ref] : undefined;
+    if (who) {
+      const at = drawn(who);
+      x = at.x;
+      z = at.z;
+      y = at.y + 3.4;
+    } else {
+      y = surfaceHeight(x, z) + (goal.kind === "point" ? 7 : 3.5);
+    }
+    goalAt.set(x, y - pinDip(camera.position.y, Math.hypot(x - camera.position.x, z - camera.position.z), y), z);
+  }
+  goalAt.project(camera);
+  const at = drawn(me);
+  meAt.set(at.x, at.y + 1.4, at.z).project(camera);
+  hud.waypoint({
+    goal,
+    ndcX: goalAt.x,
+    ndcY: goalAt.y + lift,
+    behind: goalAt.z > 1,
+    turn: -(Math.atan2(goal.x - me.x, goal.z - me.z) - camYaw),
+    meX: viewRect.left + (meAt.x * 0.5 + 0.5) * viewRect.width,
+    meY: viewRect.top + (-meAt.y * 0.5 + 0.5) * viewRect.height,
+    view: viewRect,
+  });
+}
+
 function updateCoach(): void {
   if (net || coach.finished || match.over || hud.paused) {
     hud.coach(null);
@@ -3144,15 +3242,59 @@ function updateCoach(): void {
   }
   const me = myPlayer();
   const mt = me.team;
-  coachView.time = match.time;
-  coachView.flagMode = match.mode === "capture" || match.mode === "hoard" || match.mode === "playful";
+  const t = match.time;
+  const up = me.out <= 0;
+  const rivalWithin = (r: number) => match.players.some((o) => o.team !== mt && o.out <= 0 && Math.hypot(o.x - me.x, o.z - me.z) < r);
+  coachView.time = t;
+  coachView.mode = match.mode;
   coachView.carrying = me.carrying >= 0;
   coachView.theirFlagNear = match.flags.some((f) => f.owner !== mt && f.state !== "carried" && Math.hypot(f.x - me.x, f.z - me.z) < 35);
-  coachView.rivalNear = me.out <= 0 && match.players.some((o) => o.team !== mt && o.out <= 0 && Math.hypot(o.x - me.x, o.z - me.z) < 16);
+  coachView.rivalNear = up && rivalWithin(16);
   coachView.hasItem = me.item !== null;
   coachView.ourFlagTaken = match.flags.some((f) => f.owner === mt && f.state === "carried");
-  const shown = coach.update(coachView, fireName(me.def.id));
+  coachView.specialReady = up && !!me.def.ability && me.specialCd <= 0 && t > 6 && rivalWithin(22);
+  // A land rider wading, or a water rider crawling on land: a moment after it starts.
+  wetSince = up && me.def.cls === "land" && me.medium === "water" && !match.field.lava ? (wetSince < 0 ? t : wetSince) : -1;
+  coachView.deepWater = wetSince >= 0 && t - wetSince > 1.2;
+  drySince = up && me.def.cls === "water" && me.medium === "land" && me.speed > 1 ? (drySince < 0 ? t : drySince) : -1;
+  coachView.slowOnLand = drySince >= 0 && t - drySince > 1.5;
+  swimSince = up && !!me.def.dive && me.def.id !== "axolotl" && me.medium === "water" && !me.diving ? (swimSince < 0 ? t : swimSince) : -1;
+  coachView.canDive = swimSince >= 0 && t - swimSince > 2;
+  coachView.lowHealth = up && me.maxHp >= 3 && me.hp <= 1 && rivalWithin(26);
+  const conquest = match.mode === "conquest";
+  coachView.pickSpawn = conquest && me.out > 0;
+  // Choosing a spawn point, or standing in a zone, is doing what those tips ask.
+  if (coachView.pickSpawn && me.spawnTarget !== -1 && coach.did("respawn", t)) saveCoach(store, coach);
+  let zoneNear = false;
+  if (conquest && up) {
+    for (const f of match.controlFlags) {
+      if (f.owner === mt) continue;
+      const d = Math.hypot(f.x - me.x, f.z - me.z);
+      if (d < f.capRadius && coach.did("zone", t)) saveCoach(store, coach);
+      if (d >= f.capRadius && d < f.capRadius + 14) zoneNear = true;
+    }
+  }
+  coachView.zoneNear = zoneNear;
+  coachView.waveBreak = match.mode === "horde" && !!match.horde && match.horde.breakT > 0 && match.horde.wave >= 1;
+  const shown = coach.update(coachView, coachNames(me));
   hud.coach(shown.text, shown.praise);
+}
+/** Your buttons' names for the tips, with the key or pad button when you're using one. */
+function coachNames(me: Player): ButtonNames {
+  const ability = me.def.ability;
+  const special = ability === "trunk" ? "TRUNK" : ability === "roar" ? "ROAR" : ability === "escort" ? "ESCORT" : ability === "healflag" ? "HEAL FLAG" : "Your special";
+  const tag = (a: Action, name: string) => {
+    const d = controls.device;
+    const code = d === "pad" ? padBinds()[a][0] : d === "keys" ? keyBinds()[a][0] : undefined;
+    return code === undefined ? name : `${name} (${typeof code === "number" ? padLabel(code) : keyLabel(code)})`;
+  };
+  return {
+    fire: tag("fire", fireName(me.def.id)),
+    item: tag("item", "ITEM"),
+    special: tag("special", special),
+    jump: tag("jump", me.def.cls === "air" ? "BOMB" : "JUMP"),
+    dive: tag("dive", "DIVE"),
+  };
 }
 /** What your attack button says, for the "fire" tip. */
 function fireName(animal: string): string {

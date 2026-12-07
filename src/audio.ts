@@ -451,6 +451,10 @@ export const sfx = {
   pick() {
     tone("triangle", 880, 1320, 0.08, 0, 0.15);
   },
+  /** Moving the focus ring round a menu: a quiet tick. */
+  hover() {
+    tone("sine", 1480, 1480, 0.035, 0, 0.05);
+  },
   whistle() {
     tone("sine", 1800, 1800, 0.12, 0, 0.18);
     tone("sine", 1800, 2200, 0.3, 0, 0.18, 0.16);
@@ -585,5 +589,15 @@ export function buzz(ms: number | number[]): void {
     navigator.vibrate?.(ms);
   } catch {
     // No vibration here.
+  }
+  // A pad with rumble motors shakes too, for the buzz's total length.
+  const length = Array.isArray(ms) ? ms.reduce((sum, v, i) => (i % 2 === 0 ? sum + v : sum), 0) : ms;
+  try {
+    for (const p of navigator.getGamepads?.() ?? []) {
+      const motor = p?.vibrationActuator as { playEffect?: (kind: string, o: object) => Promise<unknown> } | null | undefined;
+      if (p?.connected && motor?.playEffect) void motor.playEffect("dual-rumble", { duration: Math.min(400, length), strongMagnitude: 0.45, weakMagnitude: 0.3 }).catch(() => {});
+    }
+  } catch {
+    // No pads here.
   }
 }

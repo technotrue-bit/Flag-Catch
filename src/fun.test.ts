@@ -26,12 +26,20 @@ import { WORLDS } from "./worlds";
 
 const view = (over: Partial<CoachView> = {}): CoachView => ({
   time: 10,
+  mode: "capture",
   carrying: false,
   theirFlagNear: false,
   rivalNear: false,
   hasItem: false,
   ourFlagTaken: false,
-  flagMode: true,
+  specialReady: false,
+  deepWater: false,
+  slowOnLand: false,
+  canDive: false,
+  lowHealth: false,
+  pickSpawn: false,
+  zoneNear: false,
+  waveBreak: false,
   ...over,
 });
 
@@ -44,8 +52,15 @@ describe("coach", () => {
     expect(c.update(view({ time: 1 })).tip).toBe(null);
   });
 
-  it("only talks about the goal when the match is about flags", () => {
-    expect(new Coach([]).update(view({ time: 0.5, flagMode: false })).tip).toBe(null);
+  it("opens every mode with its own goal, once", () => {
+    expect(new Coach([]).update(view({ time: 0.5, mode: "deathmatch" })).tip).toBe("goalKo");
+    expect(new Coach([]).update(view({ time: 0.5, mode: "conquest" })).tip).toBe("goalZone");
+    expect(new Coach([]).update(view({ time: 0.5, mode: "horde" })).tip).toBe("goalHorde");
+    expect(new Coach([]).update(view({ time: 0.5, mode: "hoard" })).tip).toBe("goalHoard");
+    // A player who knows Capture still hears what Conquest is about.
+    const c = new Coach(["goal"]);
+    expect(c.update(view({ time: 0.5 })).tip).toBe(null);
+    expect(c.update(view({ time: 0.5, mode: "conquest" })).text).toContain("zone");
   });
 
   it("teaches each step when its moment comes, and never again once done", () => {
@@ -66,7 +81,8 @@ describe("coach", () => {
   });
 
   it("names your attack button", () => {
-    expect(new Coach(["goal"]).update(view({ rivalNear: true }), "SHOTGUN").text).toContain("SHOTGUN");
+    expect(new Coach(["goal"]).update(view({ rivalNear: true }), { fire: "SHOTGUN" }).text).toContain("SHOTGUN");
+    expect(new Coach(["goal"]).update(view({ specialReady: true }), { special: "ROAR (Q)" }).text).toBe("ROAR (Q) is ready! Use it while rivals are close");
   });
 
   it("rests a tip you ignore instead of nagging", () => {
@@ -75,6 +91,29 @@ describe("coach", () => {
     expect(c.update(view({ time: 20, hasItem: true })).tip).toBe(null);
     expect(c.update(view({ time: 30, hasItem: true })).tip).toBe(null);
     expect(c.update(view({ time: 50, hasItem: true })).tip).toBe("item");
+  });
+
+  it("teaches each rider its own moves", () => {
+    const c = new Coach(["goal"]);
+    expect(c.update(view({ slowOnLand: true }), { jump: "JUMP" }).text).toContain("Tap JUMP just as you land");
+    c.did("hop", 11);
+    expect(c.update(view({ time: 13, canDive: true }), { dive: "DIVE (LB)" }).text).toContain("Hold DIVE (LB)");
+    c.did("dive", 14);
+    expect(c.update(view({ time: 30, slowOnLand: true, canDive: true })).tip).toBe(null);
+  });
+
+  it("lets a moment's tip go for good once it has been seen", () => {
+    const c = new Coach(["goal"]);
+    expect(c.update(view({ time: 10, mode: "horde", waveBreak: true })).tip).toBe("wave");
+    expect(c.update(view({ time: 13, mode: "horde" })).tip).toBe(null);
+    expect(c.update(view({ time: 60, mode: "horde", waveBreak: true })).tip).toBe(null);
+    expect(c.learned).toContain("wave");
+  });
+
+  it("puts staying alive and coming back ahead of attacking", () => {
+    const c = new Coach(["goal"]);
+    expect(c.update(view({ rivalNear: true, lowHealth: true })).tip).toBe("health");
+    expect(new Coach(["goal"]).update(view({ rivalNear: true, pickSpawn: true })).tip).toBe("respawn");
   });
 
   it("is finished once every tip is learned, and ignores unknown names in the save", () => {
