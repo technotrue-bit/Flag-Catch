@@ -4,6 +4,8 @@
  */
 import * as THREE from "three";
 import { DITHER_GLSL, ditherByOpacity } from "./dither";
+import { type Daytime, lightFor } from "./daytime";
+import { buildWildlife } from "./wildlife";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { addBulbs, bulbMaterial, bulbsAlike, fuseParts, mergeStatic } from "./merge";
 import {
@@ -57,6 +59,8 @@ export function buildWorld(
   look: Scenery = sceneryFor("normal"),
   renderer?: THREE.WebGLRenderer,
   holiday: HolidayTheme = "none",
+  /** The light of day this match is played in (see daytime.ts). */
+  time: Daytime = "day",
 ): World {
   const def = match.world;
   const xmas: BiomeChristmasProfile | null = holiday === "christmas" ? christmasProfileFor(def.id) : null;
@@ -77,6 +81,8 @@ export function buildWorld(
       fog: mixHex(P.fog, xmas.fogTint, xmas.skyBlend),
     };
   }
+  const day = lightFor(P, time);
+  P = day.palette;
   const group = new THREE.Group();
   scene.add(group);
   scene.background = skyTexture(P);
@@ -90,9 +96,9 @@ export function buildWorld(
 
   // A strong sky fill and a gentler sun keep the shading soft and friendly.
   // With shadows on, the sun takes a bigger share so the shade reads.
-  const hemi = new THREE.HemisphereLight(P.hemiSky, P.hemiGround, look.shadows ? 1.45 : 1.85);
+  const hemi = new THREE.HemisphereLight(P.hemiSky, P.hemiGround, (look.shadows ? 1.45 : 1.85) * day.fillPower);
   group.add(hemi);
-  const sun = new THREE.DirectionalLight(P.sun, (look.shadows ? 2.5 : 1.9) * (rainy ? 0.82 : 1));
+  const sun = new THREE.DirectionalLight(P.sun, (look.shadows ? 2.5 : 1.9) * (rainy ? 0.82 : 1) * day.sunPower);
   sun.position.copy(SUN_DIR).multiplyScalar(100);
   group.add(sun);
   group.add(sun.target);
@@ -258,6 +264,12 @@ export function buildWorld(
   }
   const grass = look.grass && GRASSY.has(def.id) ? buildGrass(match, rng, P, def) : null;
   if (grass) group.add(grass.group);
+  // Birds, leaping fish and fireflies, on High.
+  const life = look.grass ? buildWildlife(def.id, time, groundHeight, WATER_Y, WORLD_HALF_X, WORLD_HALF_Z, def.liquid !== "lava") : null;
+  if (life) {
+    group.add(life.group);
+    owned.push(life);
+  }
 
   // Holiday decorations: hero Christmas trees, grounded bridge light arches, flag garlands & footprint-checked ground props.
   const slopeAt = (x: number, z: number, h: number) =>
@@ -596,6 +608,7 @@ export function buildWorld(
       if (cam) for (const w of weathers) w.update(dt, cam);
       if (leaves && cam) leaves.update(dt, t, cam, focus, m);
       if (grass) grass.update(t, m, cam);
+      if (life && cam) life.update(t, dt, cam);
       if (fairWheel) fairWheel.rotation.z += dt * 0.28;
       if (bulbMats.length) {
         for (let i = 0; i < bulbMats.length; i++) {

@@ -24,6 +24,8 @@ import { type BoardEntry, boardColumns, boardKey, formatKos } from "./board";
 import { TickerQueue, type TickerNews, inkOn } from "./ticker";
 import { shortName } from "./streaks";
 import { HOLIDAY_OPTIONS } from "./holiday";
+import { DAYTIME_OPTIONS } from "./daytime";
+import { cosmetic, MAX_LEVEL } from "./mastery";
 import { RESPONSIVENESS_OPTIONS, latencyProfile } from "./latency";
 
 /** Conquest point labels by control-flag index (0-2 are the v1.0 diagonal, 3-4 the v1.1 flanks). */
@@ -185,6 +187,14 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-power{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 108px);left:50%;transform:translateX(-50%);padding:3px 12px;border-radius:999px;font-weight:900;font-size:13px;letter-spacing:1px;color:#fff;background:#ff6b9a;display:none;white-space:nowrap}
 .fc-stick{position:absolute;width:128px;height:128px;margin:-64px 0 0 -64px;border-radius:50%;border:3px solid rgba(255,255,255,.7);background:rgba(255,255,255,.14);display:none}
 .fc-knob{position:absolute;width:56px;height:56px;margin:-28px 0 0 -28px;border-radius:50%;background:rgba(255,255,255,.85);box-shadow:0 3px 0 rgba(43,35,64,.2);display:none}
+.fc-coach{position:absolute;left:50%;top:max(118px,calc(var(--fc-sa-top,0px) + 112px));transform:translateX(-50%);max-width:min(86vw,520px);padding:10px 16px;border-radius:14px;background:rgba(255,250,240,.96);color:${PALETTE.ink};font-weight:900;font-size:15px;text-align:center;box-shadow:0 4px 0 rgba(43,35,64,.22);border:3px solid #ffd166;display:none;pointer-events:none;z-index:3}
+.fc-coach.on{display:block}
+.fc-coach.pop{animation:fcin .35s cubic-bezier(.3,1.5,.5,1)}
+.fc-coach.praise{border-color:#7ee36b;color:#2f8a3a}
+.fc-menu .fc-coach{display:none!important}
+.fc-hold>*:not(.fc-keep){display:none!important}
+.fc-mastery{margin:6px auto 0;font-weight:900;font-size:13px;letter-spacing:.4px;color:${PALETTE.ink};opacity:.8}
+.fc-mastery.up{color:#e0a000;opacity:1}
 .fc-hint{position:absolute;left:max(18px,var(--fc-sa-left));bottom:max(18px,var(--fc-sa-bottom));font-weight:700;font-size:13px;color:rgba(43,35,64,.55)}
 .fc-arrow{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 74px);left:50%;width:34px;height:34px;margin-left:-17px;display:flex;align-items:center;justify-content:center}
 .fc-arrow i{width:0;height:0;border-left:11px solid transparent;border-right:11px solid transparent;border-bottom:22px solid ${FLAG_FREE};filter:drop-shadow(0 2px 0 rgba(43,35,64,.3))}
@@ -717,6 +727,13 @@ export interface Hud {
   readonly paused: boolean;
   /** Camera distance multiplier from the Zoom setting (smaller is closer). */
   readonly camScale: number;
+  /**
+   * Hold the match (as paused) with the whole HUD hidden but for `keep`, for
+   * photo mode; hold(false) gives everything back.
+   */
+  hold(on: boolean, keep?: HTMLElement): void;
+  /** The coach's tip (see coach.ts), or null for none. `praise` shows it as a quick "Nice!". */
+  coach(text: string | null, praise?: boolean): void;
 }
 
 /** What the main menu's items do. Multiplayer and Leave game only show when given (and never on a portal). */
@@ -724,6 +741,8 @@ export interface TitleActions {
   onPlay(): void;
   onOnline?(): void;
   onLeave?(): void;
+  /** The collection book: stars, mastery, acorns and the wardrobe. */
+  onBook?(): void;
 }
 
 /** Today's Flag, a line on the first pick screen. */
@@ -760,6 +779,8 @@ export interface OnlineResults {
 export interface PauseActions {
   restart(): void;
   quit(): void;
+  /** Photo mode: the match holds still while you frame a shot. */
+  photo?(): void;
 }
 
 const CLASS_COLORS = { land: "#5cb85c", water: "#46b4e8", air: "#9b7be8" } as const;
@@ -1363,6 +1384,13 @@ export function createHud(controls: Controls): Hud {
       });
       return;
     }
+    const photo = pauseActions.photo;
+    if (photo) {
+      button(list, "PHOTO MODE", "go alt", () => {
+        close();
+        photo();
+      });
+    }
     const row = el("div", "row2", list);
     button(row, "RESTART", "small", () => {
       close();
@@ -1399,7 +1427,7 @@ export function createHud(controls: Controls): Hud {
       input.addEventListener("change", () => sfx.pick());
       row(label).appendChild(input);
     };
-    const choice = <K extends "camTurn" | "graphics" | "holiday" | "responsiveness">(
+    const choice = <K extends "camTurn" | "graphics" | "holiday" | "responsiveness" | "daytime">(
       label: string,
       key: K,
       options: Array<[Settings[K], string]>,
@@ -1447,6 +1475,7 @@ export function createHud(controls: Controls): Hud {
     (grid.lastElementChild as HTMLElement).style.gridColumn = "1 / -1";
     el("div", "fc-note", grid).textContent = "High adds sun shadows, swaying & falling leaves, grass that bends as you pass, and rich rain weather.";
     choice("Holiday decor", "holiday", HOLIDAY_OPTIONS.map((h) => [h, h === "auto" ? "AUTO" : h === "off" ? "OFF" : h === "christmas" ? "XMAS" : "SPOOKY"]));
+    choice("Time of day", "daytime", DAYTIME_OPTIONS.map((d) => [d, d === "random" ? "MIXED" : d === "day" ? "MIDDAY" : "MY CLOCK"]));
     (grid.lastElementChild as HTMLElement).style.gridColumn = "1 / -1";
     slider("Zoom", "zoom");
     choice("Camera turn", "camTurn", [
@@ -1601,9 +1630,29 @@ export function createHud(controls: Controls): Hud {
   };
   let hintTimer = 8;
 
+  const coachTip = el("div", "fc-coach", root);
+  let holding = false;
   return {
     get paused() {
-      return paused;
+      return paused || holding;
+    },
+    hold(on, keep) {
+      holding = on;
+      root.classList.toggle("fc-hold", on);
+      for (const c of root.children) (c as HTMLElement).classList.toggle("fc-keep", on && c === keep);
+      if (on) music.duck(true);
+      else music.duck(false);
+    },
+    coach(text, praise = false) {
+      coachTip.classList.toggle("on", !!text);
+      coachTip.classList.toggle("praise", praise);
+      if (text && coachTip.textContent !== text) {
+        coachTip.textContent = text;
+        // Replay the pop-in for each new tip.
+        coachTip.classList.remove("pop");
+        void coachTip.offsetWidth;
+        coachTip.classList.add("pop");
+      }
     },
     root,
     setOnline(on) {
@@ -1684,6 +1733,13 @@ export function createHud(controls: Controls): Hud {
         sfx.pick();
         openSettings();
       });
+      const onBook = actions.onBook;
+      if (onBook) {
+        item("COLLECTION", "", () => {
+          sfx.pick();
+          onBook();
+        });
+      }
       const onOnline = actions.onOnline;
       if (onOnline && !PORTAL) {
         item("MULTIPLAYER", "", () => {
@@ -2801,6 +2857,24 @@ export function createHud(controls: Controls): Hud {
           fill.style.width = `${Math.round((Math.max(0, progress.points - award.gained - prevAt) / span) * 100)}%`;
           window.setTimeout(() => (fill.style.width = `${Math.round(((progress.points - prevAt) / span) * 100)}%`), 500);
         }
+      }
+      // The long game: the animal's mastery, stars won here, and anything new to wear.
+      if (award?.mastery) {
+        const mx = award.mastery;
+        const up = mx.to > mx.from;
+        const line = el("div", `fc-mastery${up ? " up" : ""}`, box);
+        line.textContent = up
+          ? `${me.def.name.toUpperCase()} MASTERY LEVEL ${mx.to}${mx.to >= MAX_LEVEL ? " · MAX!" : "!"}`
+          : `+${fmt(mx.gained)} ${me.def.name.toUpperCase()} MASTERY · LEVEL ${mx.to}`;
+      }
+      if (award?.stars) {
+        const st = award.stars;
+        const what = [st & 1 ? "WIN" : "", st & 2 ? "WIN ON HARD" : ""].filter(Boolean).join(" + ");
+        el("div", "fc-mastery up", box).textContent = `★ NEW STAR${st & 1 && st & 2 ? "S" : ""} ON ${worldById(m.world.id).name.toUpperCase()}: ${what}`;
+      }
+      if (award?.gifts?.length) {
+        const opened = el("div", "", box);
+        for (const id of award.gifts) el("span", "fc-new", opened).textContent = `NEW LOOK: ${(cosmetic(id)?.name ?? id).toUpperCase()}`;
       }
       // Today's Flag: the goal, and the bonus and streak when it's cleared.
       if (daily) {

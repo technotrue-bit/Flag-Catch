@@ -6,6 +6,8 @@
 import { HOLIDAY_OPTIONS, type HolidaySetting } from "./holiday";
 import { latencyProfile, RESPONSIVENESS_OPTIONS, type Responsiveness } from "./latency";
 import type { Store } from "./progress";
+import { DAYTIME_OPTIONS, type DaytimeSetting } from "./daytime";
+import { DEFAULT_LOOK } from "./mastery";
 
 export type CamTurn = "slow" | "normal" | "fast";
 /** How much the game draws: Low for older phones, High for shadows, glow, reflections, bending grass and swaying foliage. */
@@ -58,6 +60,12 @@ export interface Settings {
   comms: boolean;
   /** Subtle distance-faded gamertags floating above nearby characters' heads. */
   overheadNames: boolean;
+  /** Time of day: a different light most matches, always midday, or following the phone's clock. */
+  daytime: DaytimeSetting;
+  /** The hat, trail and dance you wear (see mastery.ts); one you no longer have falls back to the default. */
+  hat: string;
+  trail: string;
+  dance: string;
 }
 
 export const DEFAULTS: Readonly<Settings> = {
@@ -83,6 +91,10 @@ export const DEFAULTS: Readonly<Settings> = {
   responsiveness: "snappy",
   comms: true,
   overheadNames: true,
+  daytime: "random",
+  hat: DEFAULT_LOOK.hat,
+  trail: DEFAULT_LOOK.trail,
+  dance: DEFAULT_LOOK.dance,
 };
 
 const KEY = "flagcatch.settings";
@@ -91,6 +103,7 @@ const unit = (v: unknown, d: number) => (typeof v === "number" && Number.isFinit
 const pick = <T extends string>(v: unknown, options: readonly T[], d: T): T => (options.includes(v as T) ? (v as T) : d);
 const pickZoom = (v: unknown, d: MapZoom): MapZoom => (MAP_ZOOMS.includes(v as MapZoom) ? (v as MapZoom) : d);
 const bool = (v: unknown, d: boolean) => (typeof v === "boolean" ? v : d);
+const word = (v: unknown, d: string) => (typeof v === "string" && /^[a-z0-9]{1,24}$/.test(v) ? v : d);
 
 /** Settings from the store, falling back to the defaults and to the older Zoom and Music keys. */
 export function loadSettings(store: Store | null): Settings {
@@ -123,6 +136,10 @@ export function loadSettings(store: Store | null): Settings {
         responsiveness: pick(p.responsiveness, RESPONSIVENESS_OPTIONS, s.responsiveness),
         comms: bool(p.comms, s.comms),
         overheadNames: bool(p.overheadNames, s.overheadNames),
+        daytime: pick(p.daytime, DAYTIME_OPTIONS, s.daytime),
+        hat: word(p.hat, s.hat),
+        trail: word(p.trail, s.trail),
+        dance: word(p.dance, s.dance),
       };
     }
     const zoom = Number(store.getItem("flagcatch.zoom"));

@@ -6,7 +6,7 @@
  * then 3, 2, 1, GO!, then the match (with a pause menu), then results.
  */
 import * as THREE from "three";
-import { ANIMALS, flies, isMedicAnimal } from "./animals";
+import { ANIMALS, ANIMAL_IDS, flies, isMedicAnimal } from "./animals";
 import { GAME_NAME } from "./brand";
 import { type Mood, buzz, distanceGain, moodTone, music, setWeatherAmbience, sfx, unlockAudio } from "./audio";
 import { Fx } from "./fx";
@@ -78,7 +78,15 @@ import { DELAY, DELAY_RELAYED, EventQueue, SnapBuffer } from "./net/client";
 import { InputSender } from "./net/inputs";
 import { type Who, checkTicket } from "./net/ticket";
 import { type RoomScreen, showBusy, showMessage, showOnlineMenu, showRoom } from "./onlineui";
-import { MAPS, WATER_Y, groundHeight, landOf, mapFor, presetFor, surfaceHeight } from "./terrain";
+import { MAPS, WATER_Y, WORLD_HALF_X, WORLD_HALF_Z, groundHeight, landOf, mapFor, onBridge, presetFor, surfaceHeight } from "./terrain";
+import { COACH_KEY, type Coach, type CoachView, loadCoach, saveCoach, type Tip, TIPS } from "./coach";
+import { pickDaytime } from "./daytime";
+import { acornSpot, reaches, type Spot } from "./secret";
+import { STAR, wornLook } from "./mastery";
+import { buildHat, danceAt, spinHat, TRAILS } from "./cosmetics";
+import { openBook } from "./book";
+import { openPhoto, type PhotoMode } from "./photo";
+import { setSetting } from "./settings";
 import { WORLDS, worldById } from "./worlds";
 import { type World, buildWorld } from "./world";
 import { camTurnRate, onSettings, settings } from "./settings";
@@ -212,7 +220,9 @@ const crowd = new Crowd(scene);
 /** The island's scenery for this match, at the Graphics setting's detail and holiday theme. */
 function makeWorld(): World {
   look.setBright(match.world.id === "frost" || match.world.id === "snowpeak");
-  return buildWorld(scene, match, sceneryFor(settings.graphics), renderer, detectHoliday(settings.holiday));
+  // The light is picked each time the island is built, so a rematch on the same island keeps it.
+  const time = pickDaytime(settings.daytime, Math.random(), new Date().getHours());
+  return buildWorld(scene, match, sceneryFor(settings.graphics), renderer, detectHoliday(settings.holiday), time);
 }
 const fx = new Fx(scene);
 const controls = createControls(document.body);
@@ -250,6 +260,8 @@ interface PlayerView {
   key: string;
   /** Drawn this frame in any form (its rig, a crowd batch or a stand-in). */
   shown: boolean;
+  /** Your hat (your own animal only). */
+  hat?: THREE.Object3D;
 }
 let views: PlayerView[] = [];
 /**
@@ -582,8 +594,23 @@ function makeView(animal: string, team: number, me: boolean): PlayerView {
       mesh.material = copy;
     });
     view.me = { halo, arrow, mats };
+    // Your hat, from the wardrobe (see mastery.ts), on top of your head.
+    const hat = buildHat(myLook().hat);
+    if (hat) {
+      rig.root.updateMatrixWorld(true);
+      const top = new THREE.Box3().setFromObject(rig.head).max.y;
+      rig.head.updateMatrixWorld(true);
+      hat.position.y += rig.head.worldToLocal(new THREE.Vector3(0, top, 0)).y - 0.06;
+      rig.head.add(hat);
+      view.hat = hat;
+    }
   }
   return view;
+}
+
+/** The look you wear: your picks, each falling back to the default if it isn't open on this save. */
+function myLook(): { hat: string; trail: string; dance: string } {
+  return wornLook(progress, { hat: settings.hat, trail: settings.trail, dance: settings.dance });
 }
 
 /** Online: the other real players' usernames by player id, and the name tags over their heads. */
@@ -1077,6 +1104,7 @@ function handleEvents(silent = false): void {
   const mt = myTeam();
   const right = new THREE.Vector3(-Math.cos(camYaw), 0, Math.sin(camYaw));
   for (const e of match.events) {
+    if (!silent && phase === "play") coachSaw(e, mineId, mt);
     if (e.kind === "end") {
       if (!silent) sfx.end();
       continue;
@@ -2046,7 +2074,9 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   }
   // Happy hop and twirl after banking a flag.
   const joy = v.cheer > 0 ? 1 - v.cheer / 1.1 : 0;
-  if (v.cheer > 0) y += Math.sin(joy * Math.PI) * 1.1;
+  // Your own animal dances the victory dance you picked; the rest do the happy spin.
+  const dance = danceAt(v.me ? myLook().dance : "spin", joy);
+  if (v.cheer > 0) y += dance.y;
 
   // Unique Mario Kart 8-style kill celebration per animal (ground or mid-air).
   let celY = 0;
@@ -2140,7 +2170,18 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   r.body.rotation.x = (r.style === "fly" && !p.onSurface ? pitch + 0.15 * moving : pitch) + celRx;
   if (p.stun > 0) v.spin += dt * 18;
   else v.spin *= 0.8;
-  r.body.rotation.y = v.spin + (v.cheer > 0 ? joy * Math.PI * 2 : 0) + celRy;
+  r.body.rotation.y = v.spin + (v.cheer > 0 ? dance.ry : 0) + celRy;
+  if (v.cheer > 0) {
+    r.body.rotation.x += dance.rx;
+    r.body.rotation.z += dance.rz;
+  }
+  if (v.hat) spinHat(v.hat, dt, p.speed);
+  // Your trail: sparks shed behind you as you go.
+  const trail = v.me ? TRAILS[myLook().trail] : undefined;
+  if (trail && p.speed > 3 && Math.random() < trail.rate * dt * Math.min(1, p.speed / 12)) {
+    const at = drawn(p);
+    fx.burst(at.x, at.y + 0.6, at.z, trail.colors, 1, trail.rise, 1.5, trail.size);
+  }
 
   // The head turns into corners, glances about when still and nods along.
   r.head.rotation.y = -v.bank * 0.8 + Math.sin(t * 0.6 + id * 1.7) * 0.45 * still;
@@ -2364,7 +2405,8 @@ function frame(now: number): void {
   stepFlashes(dt);
   syncViews(t, Math.max(dt, 1 / 240));
   fx.update(dt);
-  if (phase === "select" || phase === "title") placeSelectCamera(t);
+  if (photo) photo.place(camera, focus);
+  else if (phase === "select" || phase === "title") placeSelectCamera(t);
   else placeCamera(Math.min(1, dt * latencyProfile(settings.responsiveness).camFollowRate));
   // The view widens a little with speed and more on Turbo, for a rush.
   fovKick = Math.max(0, fovKick - dt * 14);
@@ -2390,8 +2432,13 @@ function frame(now: number): void {
   }
   // Expire recent death X marks 5 seconds after respawn.
   if (deathMarks.length) deathMarks = deathMarks.filter((d) => d.expiresAt > match.time);
+  if (phase === "play") {
+    updateCoach();
+    updateAcorn(t, dt);
+  }
   hud.update(match, controls, camYaw, deathMarks);
   look.render(scene, camera);
+  photo?.afterRender(renderer.domElement);
   if (phase === "play" && !hud.paused && !match.over) {
     const ratio = sharpness.frame(gap);
     if (ratio !== null) setSharpness(ratio);
@@ -2435,7 +2482,12 @@ function frame(now: number): void {
     }, 500);
     // Pay out points (not for test games with a forced clock or team size).
     const award =
-      timeParam || params.has("per") ? null : progressStore.award(progress, match.world.id, myPlayer().score, a > b ? "win" : a === b ? "draw" : "loss", device);
+      timeParam || params.has("per")
+        ? null
+        : progressStore.award(progress, match.world.id, myPlayer().score, a > b ? "win" : a === b ? "draw" : "loss", device, {
+            animal: myPlayer().def.id,
+            hard: !net && difficulty === "hard",
+          });
     let daily: DailyResult | undefined;
     if (award && dailyRun && !net) {
       const goal = goalProgress(dailyRun.goal, stats, a > b);
@@ -2563,6 +2615,8 @@ function installMatch(next: Match, lastMap = match.map, lastWorld = match.world)
     world = makeWorld();
   }
   rebuildViews();
+  placeAcorn();
+  coach.restart();
   stats = freshStats();
   deathMarks = [];
   lastDeathPos = null;
@@ -2658,6 +2712,122 @@ function todayLine(): TitleDaily {
   };
 }
 
+// ---- The coach: tips for the first matches, taught by doing (see coach.ts). ----
+const coach: Coach = loadCoach(store);
+// Players from before the coach already know the game.
+try {
+  if (progress.played >= 3 && store?.getItem(COACH_KEY) === null) {
+    for (const tip of TIPS) coach.did(tip, 0);
+    saveCoach(store, coach);
+  }
+} catch {
+  // No store: the coach just runs.
+}
+/** Attacks of every kind, so the "fire" tip knows you've found your button. */
+const ATTACKS = new Set(["throw", "spray", "shotgun", "smg", "bash", "missiles", "trunk", "roar", "boom", "healBeam"]);
+
+/** Something happened in the match: did it do what a tip asks? */
+function coachSaw(e: Match["events"][number], mineId: number, mt: 0 | 1): void {
+  if (net || coach.finished) return;
+  const p = (e as { player?: number }).player;
+  let tip: Tip | null = null;
+  if (e.kind === "grab" && p === mineId) tip = "grab";
+  else if (e.kind === "bank" && p === mineId) tip = "home";
+  else if (e.kind === "use" && p === mineId) tip = "item";
+  else if (ATTACKS.has(e.kind) && p === mineId) tip = "fire";
+  else if (e.kind === "return" && e.team === mt) tip = "save";
+  if (tip && coach.did(tip, match.time)) saveCoach(store, coach);
+}
+
+const coachView: CoachView = { time: 0, carrying: false, theirFlagNear: false, rivalNear: false, hasItem: false, ourFlagTaken: false, flagMode: true };
+function updateCoach(): void {
+  if (net || coach.finished || match.over || hud.paused) {
+    hud.coach(null);
+    return;
+  }
+  const me = myPlayer();
+  const mt = me.team;
+  coachView.time = match.time;
+  coachView.flagMode = match.mode === "capture" || match.mode === "hoard" || match.mode === "playful";
+  coachView.carrying = me.carrying >= 0;
+  coachView.theirFlagNear = match.flags.some((f) => f.owner !== mt && f.state !== "carried" && Math.hypot(f.x - me.x, f.z - me.z) < 35);
+  coachView.rivalNear = me.out <= 0 && match.players.some((o) => o.team !== mt && o.out <= 0 && Math.hypot(o.x - me.x, o.z - me.z) < 16);
+  coachView.hasItem = me.item !== null;
+  coachView.ourFlagTaken = match.flags.some((f) => f.owner === mt && f.state === "carried");
+  const shown = coach.update(coachView, fireName(me.def.id));
+  hud.coach(shown.text, shown.praise);
+}
+/** What your attack button says, for the "fire" tip. */
+function fireName(animal: string): string {
+  return animal === "lion" ? "SHOTGUN" : animal === "wolf" ? "SMG" : animal === "mammoth" ? "BASH" : "FIRE";
+}
+
+// ---- The golden acorn: each world's secret (see secret.ts). ----
+let acorn: { spot: Spot; root: THREE.Group; y: number } | null = null;
+const acornMat = new THREE.MeshToonMaterial({ color: "#f5b82e", emissive: "#6b4300", emissiveIntensity: 0.6 });
+const acornCapMat = new THREE.MeshToonMaterial({ color: "#8a5a1e" });
+const acornNut = new THREE.SphereGeometry(0.42, 14, 10);
+const acornCap = new THREE.SphereGeometry(0.46, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2);
+const acornStem = new THREE.CylinderGeometry(0.05, 0.06, 0.22, 6);
+function placeAcorn(): void {
+  if (acorn) scene.remove(acorn.root);
+  acorn = null;
+  // Not in the title screen's demo game, online, or once this world's acorn is found.
+  if (match.players[match.localPlayerId]?.cpu || net || (progress.stars[match.world.id] ?? 0) & STAR.secret) return;
+  const avoid = [...match.bases, ...match.flags].map((o) => ({ x: o.x, z: o.z }));
+  const spot = acornSpot(match.world.id, WORLD_HALF_X, WORLD_HALF_Z, groundHeight, WATER_Y, avoid, (x, z) => onBridge(x, z));
+  if (!spot) return;
+  const root = new THREE.Group();
+  const nut = new THREE.Mesh(acornNut, acornMat);
+  nut.scale.set(1, 1.2, 1);
+  root.add(nut);
+  const cap = new THREE.Mesh(acornCap, acornCapMat);
+  cap.position.y = 0.2;
+  root.add(cap);
+  const stem = new THREE.Mesh(acornStem, acornCapMat);
+  stem.position.y = 0.62;
+  root.add(stem);
+  const y = groundHeight(spot.x, spot.z) + 0.9;
+  root.position.set(spot.x, y, spot.z);
+  scene.add(root);
+  acorn = { spot, root, y };
+}
+let glint = 0;
+function updateAcorn(t: number, dt: number): void {
+  if (!acorn || hud.paused) return;
+  acorn.root.rotation.y = t * 1.6;
+  acorn.root.position.y = acorn.y + Math.sin(t * 2.4) * 0.15;
+  // A glint now and then: what catches the eye of a player passing by.
+  glint -= dt;
+  if (glint <= 0) {
+    glint = 1.6;
+    fx.burst(acorn.spot.x, acorn.y + 0.4, acorn.spot.z, ["#fff3a6", "#ffffff"], 3, 2.2, 2, 0.16);
+  }
+  const me = myPlayer();
+  if (me.out > 0 || !reaches(acorn.spot, me.x, me.z) || Math.abs(me.y - acorn.y) > 4) return;
+  const gifts = progressStore.findSecret(progress, match.world.id);
+  fx.burst(acorn.spot.x, acorn.y, acorn.spot.z, ["#ffd166", "#f5b82e", "#ffffff"], 40, 8, 9, 0.24);
+  scene.remove(acorn.root);
+  acorn = null;
+  if (!gifts) return;
+  progressStore.save(store, progress);
+  cloud.push();
+  cue("unlock");
+  hud.flash("#ffd166", 0.5);
+  hud.call(gifts.length ? "GOLDEN ACORN! ★ + NEW LOOK" : "GOLDEN ACORN! ★ SECRET STAR", "#f5b82e");
+}
+
+// ---- Photo mode (see photo.ts). ----
+let photo: PhotoMode | null = null;
+function startPhoto(): void {
+  if (photo || net) return;
+  photo = openPhoto(hud.root, renderer.domElement, camera, focus, () => {
+    photo = null;
+    hud.hold(false);
+  });
+  hud.hold(true, photo.el);
+}
+
 /** The main menu: live game playing in the background behind Flag Pop. */
 function showTitle(): void {
   sessionCrownLeader = -1;
@@ -2678,6 +2848,19 @@ function showTitle(): void {
       openOnline();
     },
     onLeave: () => leaveGame("flag-pop"),
+    onBook: () => {
+      unlockAudio();
+      const open = progressStore.unlocked(progress, unlockAll);
+      openBook(hud.root, {
+        progress,
+        worlds: WORLDS.map((w) => ({ id: w.id, name: w.name, open: open.has(w.id) })),
+        animals: ANIMAL_IDS.map((id) => ({ id, name: ANIMALS[id].name, open: open.has(id) })),
+        look: myLook(),
+        wear: (kind, id) => setSetting(kind, id),
+        tap: () => sfx.pick(),
+        close: () => undefined,
+      });
+    },
   });
 }
 
@@ -3203,6 +3386,9 @@ function endOnline(): void {
 
 // Restart and Quit from the pause menu; online, Quit leaves the match.
 hud.setPauseActions({
+  photo() {
+    startPhoto();
+  },
   restart() {
     if (dailyRun) return startDaily(dailyRun, true);
     freshMatch();
@@ -3374,6 +3560,8 @@ function resumeSession(): boolean {
     world = makeWorld();
   } else match = next;
   rebuildViews();
+  placeAcorn();
+  coach.restart();
   stats = freshStats();
   for (const k of Object.keys(stats) as Array<keyof MatchStats>) {
     const n = ck.stats[k];
