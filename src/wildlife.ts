@@ -40,6 +40,24 @@ function birdGeometry(): THREE.BufferGeometry {
   return g;
 }
 
+/** A soft round glow, so a firefly is a speck of light and not a little square. */
+function glowDot(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 32;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    const g = ctx.createRadialGradient(16, 16, 0, 16, 16, 16);
+    g.addColorStop(0, "rgba(255,255,255,1)");
+    g.addColorStop(0.35, "rgba(255,255,255,.65)");
+    g.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 32, 32);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 function fishGeometry(): THREE.BufferGeometry {
   const g = new THREE.SphereGeometry(0.5, 8, 6);
   g.scale(0.32, 0.38, 1);
@@ -97,11 +115,11 @@ export function buildWildlife(
   const fireflyGeo = new THREE.BufferGeometry();
   const fp = new Float32Array(FIREFLIES * 3);
   fireflyGeo.setAttribute("position", new THREE.BufferAttribute(fp, 3));
-  const fireflyMat = new THREE.PointsMaterial({ color: "#e9ff8a", size: 0.35, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
+  const fireflyMat = new THREE.PointsMaterial({ color: "#e9ff8a", size: 0.35, map: glowDot(), transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
   const fireflies = new THREE.Points(fireflyGeo, fireflyMat);
   fireflies.frustumCulled = false;
   fireflies.visible = time === "night" || time === "sunset";
-  owned.push(fireflyGeo, fireflyMat);
+  owned.push(fireflyGeo, fireflyMat, fireflyMat.map!);
   group.add(fireflies);
   const flies = Array.from({ length: FIREFLIES }, () => ({ ox: (rng() * 2 - 1) * 30, oz: (rng() * 2 - 1) * 30, ph: rng() * 10, sp: 0.4 + rng() * 0.6 }));
 

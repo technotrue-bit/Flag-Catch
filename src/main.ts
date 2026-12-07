@@ -20,6 +20,7 @@ import { type AnimalRig, buildAnimal, FACE_BLINK, FACE_HAPPY, keepAnimalLook, se
 import { Crowd, TOKEN_RANGE } from "./crowd";
 import { mergeStatic } from "./merge";
 import { bentCull, cullTheBend, curveTheWorld, dip, overHorizon, pinDip } from "./globe";
+import { installAtmosphere } from "./atmos";
 import { Sharpness } from "./quality";
 import {
   type ConquestFlagRig,
@@ -145,6 +146,8 @@ if (!isOpen(mode)) mode = "capture";
 const app = document.getElementById("app")!;
 // The island is drawn on a small round world (globe.ts); set before any shader is built.
 curveTheWorld();
+// The air for every material: aerial perspective, low mist and cloud shadows (see atmos.ts).
+installAtmosphere();
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 const isSoftwareGl = (() => {

@@ -30,6 +30,8 @@ export interface Scenery {
   skyDome: boolean;
   /** Swaying grass tufts on green worlds. */
   grass: boolean;
+  /** The shoreline sea (depth, foam, swell), wet sand, cloud shadows and sunbeams. */
+  atmosphere: boolean;
   /** Sun shadows: things cast and receive them. */
   shadows: boolean;
 }
@@ -41,8 +43,10 @@ export function sceneryFor(level: Graphics): Scenery {
     density: level === "low" ? 0.55 : high ? 1.15 : 1,
     mottle: high,
     richWater: high,
-    skyDome: high,
+    // The dome is one sphere: cheap enough for Normal too.
+    skyDome: level !== "low",
     grass: high,
+    atmosphere: level !== "low",
     shadows: high,
   };
 }

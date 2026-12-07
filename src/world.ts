@@ -6,6 +6,10 @@ import * as THREE from "three";
 import { DITHER_GLSL, ditherByOpacity } from "./dither";
 import { type Daytime, lightFor } from "./daytime";
 import { buildWildlife } from "./wildlife";
+import { ATMO, SUN_DIR, atmosphereFor, setAtmosphere } from "./atmos";
+import { type Splashes, rainSplashes, rainStreaks } from "./rain";
+import { bakeDepth, seaMaterial, wetGround } from "./sea";
+import { type SkyLook, type Sunbeams, buildSunbeams, skyLookFor } from "./sky";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { addBulbs, bulbMaterial, bulbsAlike, fuseParts, mergeStatic } from "./merge";
 import {
@@ -31,7 +35,7 @@ import { TEAMS } from "./palette";
 import { mulberry32 } from "./rng";
 import type { Match } from "./sim";
 import type { WorldDef, WorldPalette } from "./worlds";
-import { BRIDGES, WATER_Y, WORLD_HALF_X, WORLD_HALF_Z, ZONE_EDGE, groundHeight, landOf, mapScale, onBridge, roadStrength, worldCaveSpots } from "./terrain";
+import { BRIDGES, WATER_Y, WORLD_HALF_X, WORLD_HALF_Z, ZONE_EDGE, groundHeight, isWater, landOf, mapScale, onBridge, roadStrength, worldCaveSpots } from "./terrain";
 import { type Scenery, sceneryFor } from "./look";
 import { overHorizon } from "./globe";
 import { type BiomeChristmasProfile, type HolidayTheme, christmasProfileFor } from "./holiday";
@@ -50,8 +54,6 @@ export interface World {
   dispose(): void;
 }
 
-/** Where the sun shines from. */
-const SUN_DIR = new THREE.Vector3(-40, 80, 30).normalize();
 
 export function buildWorld(
   scene: THREE.Scene,
@@ -83,6 +85,12 @@ export function buildWorld(
   }
   const day = lightFor(P, time);
   P = day.palette;
+  const stormy = !!(def.storm || def.visualStorm);
+  const isLava = def.liquid === "lava";
+  // The air (see atmos.ts): mist, warmth toward the sun and cloud shadows drifting with the wind.
+  const drift = (stormy ? 3.8 : 1 + match.weather.windVisual * 1.4) * 1.1;
+  setAtmosphere(atmosphereFor(time, match.weather.rain, stormy, isLava, !look.atmosphere), drift, drift * 0.2);
+  const skyLook = skyLookFor(time, match.weather.rain + (stormy ? 0.7 : 0), isLava);
   const group = new THREE.Group();
   scene.add(group);
   scene.background = skyTexture(P);
@@ -124,7 +132,7 @@ export function buildWorld(
   ground.receiveShadow = look.shadows;
   group.add(ground);
 
-  const sky = look.skyDome ? buildSkyDome(P) : null;
+  const sky = look.skyDome ? buildSkyDome(P, skyLook) : null;
   if (sky) {
     group.add(sky);
     owned.push(sky.geometry, sky.material as THREE.Material);
@@ -149,6 +157,17 @@ export function buildWorld(
   water.position.y = WATER_Y;
   water.receiveShadow = look.shadows && !lava;
   group.add(water);
+  // The shoreline (see sea.ts): clear shallows, deep water, lapping foam, swell and whitecaps out past the island.
+  let sea: { time: THREE.IUniform<number> } | null = null;
+  if (look.atmosphere && !lava) {
+    const depth = bakeDepth(groundHeight, WATER_Y, WORLD_HALF_X, WORLD_HALF_Z);
+    owned.push(depth.texture);
+    const rough = stormy ? 1 : match.weather.rain > 0 ? 0.6 : 0.3;
+    sea = seaMaterial(water.material as THREE.MeshToonMaterial | THREE.MeshStandardMaterial, depth, { deep: P.waterDeep, foam: P.foam, swell: 0.25 + 0.4 * rough, caps: rough }, WORLD_HALF_X, WORLD_HALF_Z);
+  }
+  // Wet sand along the waterline, and a wet sheen in rain.
+  const snowy = def.id === "frost" || def.id === "snowpeak" || !!xmas;
+  const groundWet = look.atmosphere && !lava ? wetGround(ground.material as THREE.MeshToonMaterial, rainy && !snowy ? Math.min(1, match.weather.rain + 0.25) : stormy && !snowy ? 0.6 : 0) : null;
 
   // Conquest caves & destructible buildings (placed before trees so trees clear them).
   const caveSpots = def.caves ? worldCaveSpots() : [];
@@ -588,6 +607,18 @@ export function buildWorld(
   if (fairWheel) moving.add(fairWheel);
   freezeStill(group, moving);
 
+  // Rain splashes and ripples round the camera, and soft sunbeams: placed each frame, so added after the freeze.
+  const splashes: Splashes | null = weathers.some((w) => w.rain) && !snowy && !lava ? rainSplashes(groundHeight, isWater, WATER_Y, look.level === "low" ? 40 : look.level === "high" ? 110 : 75) : null;
+  if (splashes) {
+    group.add(splashes.mesh);
+    owned.push(splashes);
+  }
+  const beams: Sunbeams | null = look.atmosphere && skyLook.beams > 0 ? buildSunbeams(rng, WORLD_HALF_X, WORLD_HALF_Z, groundHeight, skyLook.beams, P.sun) : null;
+  if (beams) {
+    group.add(beams.group);
+    owned.push(beams);
+  }
+
   const waterMat = water.material as THREE.MeshToonMaterial | THREE.MeshStandardMaterial;
   const shallow = new THREE.Color(P.waterShallow);
   const deep = new THREE.Color(P.waterDeep);
@@ -604,6 +635,12 @@ export function buildWorld(
       FOLIAGE.uTime.value = t;
       FOLIAGE.uWind.value = 0.7 + m.weather.windVisual * 1.1;
       water.position.y = WATER_Y + Math.sin(t * 0.9) * 0.05;
+      ATMO.w = t;
+      if (sea) sea.time.value = t;
+      if (groundWet) groundWet.time.value = t;
+      if (sky) (sky.material as THREE.ShaderMaterial).uniforms.uTime.value = t;
+      if (splashes && cam) splashes.update(dt, cam);
+      beams?.update(t);
       clouds.update(t);
       if (cam) for (const w of weathers) w.update(dt, cam);
       if (leaves && cam) leaves.update(dt, t, cam, focus, m);
@@ -658,7 +695,7 @@ export function buildWorld(
       flashT = Math.max(0, flashT - dt);
       hemi.intensity = hemiBase + flashT * 6;
       if (lava) waterMat.emissiveIntensity = (rich ? 0.95 : 0.6) + 0.25 * Math.sin(t * 1.7) + 0.1 * Math.sin(t * 4.3);
-      waterMat.color.copy(shallow).lerp(deep, 0.25 + 0.1 * Math.sin(t * 0.5));
+      if (!sea) waterMat.color.copy(shallow).lerp(deep, 0.25 + 0.1 * Math.sin(t * 0.5));
       m.stations.forEach((st, i) => {
         const v = stations[i];
         if (!v) return;
@@ -1006,7 +1043,9 @@ function softDot(): THREE.CanvasTexture {
 }
 
 interface Weather {
-  points: THREE.Points;
+  points: THREE.Points | THREE.LineSegments;
+  /** It's rain (falling streaks), not snow, embers or dust. */
+  rain: boolean;
   update(dt: number, cam: THREE.Vector3): void;
 }
 
@@ -1022,6 +1061,11 @@ interface ParticleSpec {
 
 function makeParticleField(base: ParticleSpec, look: Scenery, fog: boolean): Weather {
   const k = { ...base, count: Math.round(base.count * Math.min(1.3, look.density)) };
+  // Fast falling drops are rain: drawn as streaks along the way they fall.
+  if (k.fall <= -12) {
+    const field = rainStreaks({ color: k.color, fall: k.fall, drift: k.drift, slant: k.slant ?? 0, count: Math.round(k.count * 0.8), opacity: Math.min(0.85, k.opacity + 0.15) });
+    return { points: field.lines, rain: true, update: field.update };
+  }
   const R = 40;
   const H = 26;
   const pos = new Float32Array(k.count * 3);
@@ -1040,6 +1084,7 @@ function makeParticleField(base: ParticleSpec, look: Scenery, fog: boolean): Wea
   let t = 0;
   return {
     points,
+    rain: false,
     update(dt, cam) {
       t += dt;
       // The field rides along with the camera and wraps round it.
@@ -1642,7 +1687,7 @@ function buildGrass(match: Match, rng: () => number, P: WorldPalette, def: World
 }
 
 /** High graphics: a sky dome with a sun, fading into the fog at the horizon. */
-function buildSkyDome(P: WorldPalette): THREE.Mesh {
+function buildSkyDome(P: WorldPalette, look: SkyLook = { glow: "#ffffff", glowAmount: 0, night: 0, beams: 0 }): THREE.Mesh {
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
@@ -1653,6 +1698,10 @@ function buildSkyDome(P: WorldPalette): THREE.Mesh {
       uFog: { value: new THREE.Color(P.fog) },
       uSun: { value: new THREE.Color(P.sun) },
       uSunDir: { value: SUN_DIR.clone() },
+      uGlow: { value: new THREE.Color(look.glow) },
+      uGlowAmt: { value: look.glowAmount },
+      uNight: { value: look.night },
+      uTime: { value: 0 },
     },
     vertexShader: /* glsl */ `
       varying vec3 vDir;
@@ -1667,14 +1716,42 @@ function buildSkyDome(P: WorldPalette): THREE.Mesh {
       uniform vec3 uFog;
       uniform vec3 uSun;
       uniform vec3 uSunDir;
+      uniform vec3 uGlow;
+      uniform float uGlowAmt;
+      uniform float uNight;
+      uniform float uTime;
       varying vec3 vDir;
       void main() {
         vec3 d = normalize(vDir);
         float y = d.y;
         vec3 col = mix(uHorizon, uTop, pow(smoothstep(0.0, 0.5, y), 0.7));
-        col = mix(uFog, col, smoothstep(-0.02, 0.06, y));
         float s = max(dot(d, uSunDir), 0.0);
-        col += uSun * (pow(s, 900.0) * 3.5 + pow(s, 60.0) * 0.35 + pow(s, 6.0) * 0.08);
+        // A warm band low on the horizon, strongest under the sun (morning and sunset most).
+        vec2 hz = normalize(d.xz + 1e-4);
+        float az = max(dot(hz, normalize(uSunDir.xz)), 0.0);
+        float band = exp(-max(y, 0.0) * 7.0) * (0.3 + 0.7 * az * az);
+        col = mix(col, uGlow, clamp(band * uGlowAmt, 0.0, 1.0));
+        // The haze round the sun, brighter low in the sky.
+        col += uSun * pow(s, 8.0) * 0.16 * (1.0 - smoothstep(0.0, 0.7, y)) * (1.0 - uNight);
+        col = mix(uFog, col, smoothstep(-0.02, 0.06, y));
+        if (uNight > 0.5) {
+          // Stars: a few bright points that twinkle, fading toward the horizon.
+          vec3 cell = floor(d * 170.0);
+          float h = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+          if (h > 0.9935) {
+            vec3 c = normalize(cell + 0.5);
+            float r = length(d - c) * 170.0;
+            float tw = 0.6 + 0.4 * sin(uTime * (2.0 + h * 3.0) + h * 400.0);
+            col += vec3(0.92, 0.95, 1.0) * smoothstep(0.55, 0.0, r) * tw * smoothstep(0.02, 0.3, y);
+          }
+          // The moon: a crisp pale disc with a soft halo.
+          float disc = smoothstep(0.99935, 0.9996, s);
+          float mottle = 0.88 + 0.12 * sin(d.x * 900.0) * sin(d.z * 700.0);
+          col = mix(col, vec3(0.93, 0.95, 1.0) * mottle, disc);
+          col += vec3(0.55, 0.62, 0.85) * pow(s, 60.0) * 0.25;
+        } else {
+          col += uSun * (pow(s, 900.0) * 3.5 + pow(s, 60.0) * 0.35 + pow(s, 6.0) * 0.08);
+        }
         gl_FragColor = vec4(col, 1.0);
       }`,
   });
