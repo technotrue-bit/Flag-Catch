@@ -402,6 +402,8 @@ const ringBatches = TEAMS.map((_, team) =>
   }),
 );
 const haloMat = new THREE.MeshBasicMaterial({ color: ME_GLOW, transparent: true, opacity: 0.9, depthWrite: false });
+/** How much your own animal glows gold at the low point of its pulse (twice this at the top). */
+const ME_WARMTH = 0.045;
 // Drawn over trees and hills, so you can always find yourself.
 const arrowMat = new THREE.MeshBasicMaterial({ color: ME_GLOW, depthTest: false, transparent: true });
 const shieldGeo = new THREE.SphereGeometry(1.7, 16, 12);
@@ -1967,13 +1969,15 @@ function syncViews(t: number, dt: number): void {
     const air = p.y - surf;
     v.ring.scale.setScalar(Math.max(0.4, 1 - air * 0.06));
     if (v.me) {
-      // A gentle pulse: the halo breathes, the arrow bobs, the animal glows.
+      // A gentle pulse: the halo breathes, the arrow bobs, the animal warms a
+      // touch. Only a touch: the halo and arrow already find you, and a strong
+      // glow washed your animal gold, worst at night when all else is dim.
       const pulse = 0.5 + 0.5 * Math.sin(t * 4);
       v.me.halo.scale.setScalar(1 + pulse * 0.12);
       haloMat.opacity = 0.55 + pulse * 0.4;
       v.me.arrow.position.y = 3.4 + pulse * 0.35;
       v.me.arrow.rotation.y = t * 2;
-      for (const mat of v.me.mats) mat.emissiveIntensity = 0.18 + pulse * 0.17;
+      for (const mat of v.me.mats) mat.emissiveIntensity = ME_WARMTH + pulse * ME_WARMTH;
     }
   }
 
