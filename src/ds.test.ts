@@ -51,7 +51,7 @@ describe("DS mode layout", () => {
       expect(r.w / r.h).toBeCloseTo(ratio, 5);
     }
     // Four rows fit on a phone; a squat screen never gives up more than about a third to it.
-    expect(boardReserve(bottom, 4)).toBe(10 + 18 + 48 + 6);
+    expect(boardReserve(bottom, 4)).toBe(10 + 14 + 12 + 14 * 4 + 6);
     expect(boardReserve({ ...bottom, h: 200 }, 8)).toBe(64);
   });
 });

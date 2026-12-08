@@ -1,0 +1,287 @@
+/**
+ * Game feel: the trauma shake, springs and stick curve (feel.ts), the jump's
+ * arc and aim assist in the match (sim.ts), and the new input bits online.
+ */
+import { describe, expect, it } from "vitest";
+import { Kick, SHAKE_MOVE, noise1, shakeAt, springTo, stickResponse } from "./feel";
+import { InputQueue, InputSender } from "./net/inputs";
+import { type Input, type Match, NO_INPUT, STEP, aimTarget, createMatch, step, tune } from "./sim";
+import { isWater, surfaceHeight } from "./terrain";
+
+type P = Match["players"][number];
+
+function place(p: P, x: number, z: number): void {
+  p.x = x;
+  p.z = z;
+  p.y = surfaceHeight(x, z);
+  p.vy = 0;
+  p.speed = 0;
+  p.sx = 0;
+  p.sz = 0;
+  p.kx = 0;
+  p.kz = 0;
+  p.onSurface = p.def.cls !== "air";
+  p.shieldT = 0;
+}
+
+/** A match where only you move: everyone else is parked far off and stunned. */
+function quiet(animal = "panther"): Match {
+  const m = createMatch({ seed: 5, humanAnimal: animal, perTeam: 3, duration: 300, flagsPerTeam: 1, mode: "capture", world: "home" });
+  for (const p of m.players) {
+    if (p.id === 0) continue;
+    p.cpu = false;
+    p.stun = 999;
+    place(p, p.team === 0 ? -40 : 40, p.team === 0 ? 55 : -55);
+  }
+  return m;
+}
+
+function flatSpot(): [number, number] {
+  for (let z = -50; z <= 50; z += 2) {
+    for (let x = -25; x <= 25; x += 2) {
+      if (isWater(x, z)) continue;
+      const h = surfaceHeight(x, z);
+      let flat = true;
+      for (const [dx, dz] of [[3, 0], [-3, 0], [0, 3], [0, -3]]) {
+        if (isWater(x + dx, z + dz) || Math.abs(surfaceHeight(x + dx, z + dz) - h) > 0.3) flat = false;
+      }
+      if (flat) return [x, z];
+    }
+  }
+  throw new Error("expected a flat dry spot");
+}
+
+/** Jump from standing, feeding `input(i)` each step; returns the peak height, the speed on landing and steps in the air. */
+function jumpWith(input: (i: number) => Input): { peak: number; landVy: number; air: number } {
+  const m = quiet();
+  const me = m.players[0];
+  const [x, z] = flatSpot();
+  place(me, x, z);
+  const ground = me.y;
+  let peak = 0;
+  let landVy = 0;
+  let air = 0;
+  for (let i = 0; i < 180; i++) {
+    const vyBefore = me.vy;
+    step(m, input(i), () => NO_INPUT);
+    if (i > 0 && !me.onSurface) air++;
+    peak = Math.max(peak, me.y - ground);
+    if (i > 2 && me.onSurface) {
+      landVy = vyBefore;
+      break;
+    }
+  }
+  return { peak, landVy, air };
+}
+
+describe("trauma shake", () => {
+  it("is still at no trauma and grows with trauma squared", () => {
+    const zero = shakeAt(0, 1.234);
+    expect(Math.abs(zero.x)).toBe(0);
+    expect(Math.abs(zero.y)).toBe(0);
+    expect(Math.abs(zero.roll)).toBe(0);
+    let half = 0;
+    let full = 0;
+    for (let i = 0; i < 200; i++) {
+      half = Math.max(half, Math.abs(shakeAt(0.5, i * 0.013).x));
+      full = Math.max(full, Math.abs(shakeAt(1, i * 0.013).x));
+    }
+    expect(full).toBeLessThanOrEqual(SHAKE_MOVE + 1e-9);
+    expect(half / full).toBeCloseTo(0.25, 5);
+  });
+
+  it("moves smoothly from frame to frame instead of jumping about", () => {
+    let worst = 0;
+    for (let i = 0; i < 600; i++) {
+      const a = shakeAt(1, i / 120).x;
+      const b = shakeAt(1, (i + 1) / 120).x;
+      worst = Math.max(worst, Math.abs(a - b));
+    }
+    // At 120 frames a second, a frame's step is a small part of the full swing.
+    expect(worst).toBeLessThan(SHAKE_MOVE * 0.4);
+    expect(noise1(3, 1)).toBeCloseTo(noise1(3.0000001, 1), 5);
+  });
+});
+
+describe("springs", () => {
+  it("overshoot a little when underdamped, then settle on the target", () => {
+    const s = { x: 0, v: 0 };
+    let over = 0;
+    for (let i = 0; i < 120; i++) {
+      springTo(s, 1, 1 / 60, 70, 0.5);
+      over = Math.max(over, s.x);
+    }
+    expect(over).toBeGreaterThan(1.05);
+    expect(over).toBeLessThan(1.4);
+    expect(s.x).toBeCloseTo(1, 2);
+  });
+
+  it("stay steady through a long frame", () => {
+    const s = { x: 1, v: 0 };
+    springTo(s, 0, 0.5, 240, 0.32);
+    expect(Number.isFinite(s.x)).toBe(true);
+    expect(Math.abs(s.x)).toBeLessThan(1);
+  });
+
+  it("a camera kick pushes away and comes back to rest", () => {
+    const k = new Kick();
+    k.push(1, 0, 0, 3);
+    let far = 0;
+    for (let i = 0; i < 90; i++) {
+      k.update(1 / 60);
+      far = Math.max(far, k.x.x);
+    }
+    expect(far).toBeGreaterThan(0.05);
+    expect(Math.abs(k.x.x)).toBeLessThan(0.01);
+    expect(k.y.x).toBe(0);
+  });
+});
+
+describe("stick response", () => {
+  it("keeps no push and a full push, and makes a small push finer", () => {
+    expect(stickResponse(0)).toBe(0);
+    expect(stickResponse(1)).toBe(1);
+    expect(stickResponse(0.4)).toBeLessThan(0.4);
+    expect(stickResponse(0.4)).toBeGreaterThan(0.25);
+    expect(stickResponse(0.6)).toBeGreaterThan(stickResponse(0.5));
+  });
+});
+
+describe("the jump's arc", () => {
+  const cpu = (i: number): Input => ({ ...NO_INPUT, jump: i === 1 });
+  const tap = (i: number): Input => ({ ...NO_INPUT, jump: i === 1, jumpHeld: i === 1 });
+  const hold = (i: number): Input => ({ ...NO_INPUT, jump: i >= 1, jumpHeld: i >= 1 });
+
+  it("a full jump still reaches its full height", () => {
+    const full = jumpWith(cpu);
+    const v = 9.5;
+    // At least as high as a plain jump under ordinary gravity (the arc only changes the way down).
+    expect(full.peak).toBeGreaterThan(Math.min(v, 9) ** 2 / (2 * tune.gravity) - 0.05);
+    expect(jumpWith(hold).peak).toBeGreaterThanOrEqual(full.peak - 0.01);
+  });
+
+  it("letting go of Jump early cuts it to a short hop", () => {
+    const full = jumpWith(cpu);
+    const hop = jumpWith(tap);
+    expect(hop.peak).toBeLessThan(full.peak * 0.5);
+    expect(hop.peak).toBeGreaterThan(0.3);
+  });
+
+  it("hangs at the top, then comes down with weight", () => {
+    const m = quiet();
+    const me = m.players[0];
+    place(me, ...flatSpot());
+    let up = 0;
+    let down = 0;
+    let fastest = 0;
+    for (let i = 0; i < 120; i++) {
+      step(m, { ...NO_INPUT, jump: i === 0, jumpHeld: false }, () => NO_INPUT);
+      if (i > 2 && me.onSurface) break;
+      if (Math.abs(me.vy) < tune.apexBand) {
+        if (me.vy > 0) up++;
+        else down++;
+      }
+      fastest = Math.min(fastest, me.vy);
+    }
+    // Longer near the top on the way down than on the way up...
+    expect(down).toBeGreaterThan(up + 2);
+    // ...and still falling about as fast as it rose by the time it lands, from the heavier fall.
+    expect(-fastest).toBeGreaterThan(me.def.jumpSpeed * 0.95);
+  });
+
+  it("CPUs, who send no held state, keep the plain arc and are never cut short", () => {
+    const once = jumpWith(cpu);
+    const twice = jumpWith((i) => ({ ...NO_INPUT, jump: i === 1 || i === 2 }));
+    expect(Math.abs(once.peak - twice.peak)).toBeLessThan(0.01);
+    const m = quiet();
+    const me = m.players[0];
+    place(me, ...flatSpot());
+    step(m, { ...NO_INPUT, jump: true }, () => NO_INPUT);
+    expect(me.jumpArc).toBe(false);
+  });
+
+  it("a super jump or a pop keeps plain gravity", () => {
+    const m = quiet();
+    const me = m.players[0];
+    place(me, ...flatSpot());
+    step(m, { ...NO_INPUT, jump: true, jumpHeld: true }, () => NO_INPUT);
+    expect(me.jumpArc).toBe(true);
+    for (let i = 0; i < 120 && !me.onSurface; i++) step(m, NO_INPUT, () => NO_INPUT);
+    expect(me.onSurface).toBe(true);
+    expect(me.jumpArc).toBe(false);
+  });
+});
+
+describe("aim assist", () => {
+  function setup(angle: number, dist = 10): { m: Match; me: P; foe: P } {
+    const m = quiet();
+    const me = m.players[0];
+    const [x, z] = flatSpot();
+    place(me, x, z);
+    me.heading = 0;
+    const foe = m.players.find((p) => p.team !== me.team)!;
+    place(foe, x + Math.sin(angle) * dist, z + Math.cos(angle) * dist);
+    foe.heading = 0;
+    foe.stun = 999;
+    return { m, me, foe };
+  }
+
+  function throwDir(m: Match, aim: boolean): number {
+    const before = new Set(m.fires.map((f) => f.id));
+    step(m, { ...NO_INPUT, throwPressed: true, aim }, () => NO_INPUT);
+    const f = m.fires.find((x) => !before.has(x.id));
+    expect(f).toBeDefined();
+    return Math.atan2(f!.vx, f!.vz);
+  }
+
+  it("bends a throw toward a rival a little off straight ahead", () => {
+    const { m, foe, me } = setup(0.15);
+    expect(aimTarget(m, me)?.target.id).toBe(foe.id);
+    expect(throwDir(m, true)).toBeCloseTo(0.15, 1);
+  });
+
+  it("leaves the throw alone when it's off, or the rival is outside the cone", () => {
+    const a = setup(0.15);
+    expect(throwDir(a.m, false)).toBeCloseTo(0, 5);
+    const b = setup(0.6);
+    expect(aimTarget(b.m, b.me)).toBeNull();
+    expect(throwDir(b.m, true)).toBeCloseTo(0, 5);
+  });
+
+  it("never bends toward a teammate or a rival out of range", () => {
+    const { m, me, foe } = setup(0.1, tune.aimRange + 3);
+    expect(aimTarget(m, me)).toBeNull();
+    foe.team = me.team;
+    place(foe, me.x + 1, me.z + 8);
+    expect(aimTarget(m, me)).toBeNull();
+  });
+});
+
+describe("online input bits", () => {
+  it("send whether Jump is held and aim assist, and treat an older phone as neither", () => {
+    const sender = new InputSender();
+    const queue = new InputQueue();
+    sender.add({ ...NO_INPUT, jump: true, jumpHeld: true, aim: true });
+    sender.add({ ...NO_INPUT, jump: false, jumpHeld: false, aim: true });
+    queue.push(sender.frames());
+    const a = queue.next();
+    const b = queue.next();
+    expect(a.jumpHeld).toBe(true);
+    expect(a.aim).toBe(true);
+    expect(b.jumpHeld).toBe(false);
+    expect(b.aim).toBe(true);
+
+    const old = new InputQueue();
+    old.push([[1, 0, 0, 1, 0, 0, 0, 0, 0, 0]]);
+    const c = old.next();
+    expect(c.jump).toBe(true);
+    expect(c.jumpHeld).toBeUndefined();
+    expect(c.aim).toBe(false);
+  });
+});
+
+describe("timing", () => {
+  it("runs at the match's fixed step", () => {
+    expect(STEP).toBeCloseTo(1 / 60, 9);
+  });
+});

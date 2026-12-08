@@ -6,7 +6,7 @@
  * then 3, 2, 1, GO!, then the match (with a pause menu), then results.
  */
 import * as THREE from "three";
-import { ANIMALS, flies, isMedicAnimal } from "./animals";
+import { ANIMALS, ANIMAL_IDS, flies, isMedicAnimal } from "./animals";
 import { GAME_NAME } from "./brand";
 import { type Mood, buzz, distanceGain, moodTone, music, setWeatherAmbience, sfx, unlockAudio } from "./audio";
 import { Fx } from "./fx";
@@ -14,13 +14,21 @@ import { type DailyResult, type DeathMark, type FeedLine, type MatchStats, type 
 import { shortName, streakTitle } from "./streaks";
 import { leaveGame } from "./leave";
 import { reportReady } from "./ready";
-import { createControls } from "./input";
+import { createControls, keyBinds, padBinds } from "./input";
+import { type Action, keyLabel, padLabel } from "./binds";
 import { ActionBuffer, SpeculativeDedup, latencyProfile } from "./latency";
-import { type AnimalRig, buildAnimal } from "./critters";
+import { type AnimalRig, buildAnimal, FACE_BLINK, FACE_HAPPY, keepAnimalLook, setInkScale } from "./critters";
 import { Crowd, TOKEN_RANGE } from "./crowd";
+import { CapsuleShadows, SHADOW_RUN, SHADOW_X, SHADOW_Z } from "./capsule";
+import type { Shade } from "./bake";
 import { mergeStatic } from "./merge";
 import { bentCull, cullTheBend, curveTheWorld, dip, overHorizon, pinDip } from "./globe";
+import { pickGoal } from "./wayfind";
+import { installAtmosphere } from "./atmos";
+import { installShade, type ShadeUniform, shadeFor, shadeToon } from "./shade";
 import { Sharpness } from "./quality";
+import { Pacer } from "./perf";
+import { type PerfHud, createPerfHud } from "./perfhud";
 import {
   type ConquestFlagRig,
   type CraterRig,
@@ -40,6 +48,8 @@ import {
   buildRocketTower,
   toon,
   waveFlag,
+  restFlag,
+  flyCloth,
 } from "./models";
 import { FLAG_ENEMY, FLAG_FREE, ME_GLOW, TEAMS } from "./palette";
 import {
@@ -50,10 +60,12 @@ import {
   ITEMS,
   type Input,
   type Match,
+  type Player,
   type Mode,
   NO_INPUT,
   STEP,
   type SimEvent,
+  aimTarget,
   createMatch,
   isMode,
   predict,
@@ -65,6 +77,7 @@ import {
   wrapAngle,
 } from "./sim";
 import { base64ToBytes, bytesToBase64, decodeCheckpoint, encodeCheckpoint } from "./codec";
+import { HIT_FREEZE, HIT_STOP, HIT_STOP_BIG, Kick, type ShakeOffset, type Spring, TRAUMA_DECAY, shakeAt, springTo } from "./feel";
 import * as progressStore from "./progress";
 import { type Daily, dailyFor, goalProgress, goalText } from "./daily";
 import { type OnlineInfo, startCloud } from "./cloud";
@@ -76,7 +89,15 @@ import { DELAY, DELAY_RELAYED, EventQueue, SnapBuffer } from "./net/client";
 import { InputSender } from "./net/inputs";
 import { type Who, checkTicket } from "./net/ticket";
 import { type RoomScreen, showBusy, showMessage, showOnlineMenu, showRoom } from "./onlineui";
-import { MAPS, WATER_Y, groundHeight, landOf, mapFor, presetFor, surfaceHeight } from "./terrain";
+import { MAPS, WATER_Y, WORLD_HALF_X, WORLD_HALF_Z, groundHeight, landOf, mapFor, onBridge, presetFor, surfaceHeight } from "./terrain";
+import { type ButtonNames, COACH_KEY, type Coach, type CoachView, loadCoach, saveCoach, type Tip, TIPS } from "./coach";
+import { pickDaytime } from "./daytime";
+import { acornSpot, reaches, type Spot } from "./secret";
+import { STAR, wornLook } from "./mastery";
+import { buildHat, danceAt, spinHat, TRAILS } from "./cosmetics";
+import { openBook } from "./book";
+import { openPhoto, type PhotoMode } from "./photo";
+import { setSetting } from "./settings";
 import { WORLDS, worldById } from "./worlds";
 import { type World, buildWorld } from "./world";
 import { camTurnRate, onSettings, settings } from "./settings";
@@ -133,6 +154,9 @@ if (!isOpen(mode)) mode = "capture";
 const app = document.getElementById("app")!;
 // The island is drawn on a small round world (globe.ts); set before any shader is built.
 curveTheWorld();
+// The air for every material: aerial perspective, low mist and cloud shadows (see atmos.ts).
+installAtmosphere();
+installShade();
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 const isSoftwareGl = (() => {
@@ -147,6 +171,9 @@ const isSoftwareGl = (() => {
 })();
 // Shadows, glow and the color grade at High graphics (see look.ts).
 const look = createLook(renderer);
+/** An even 60 on fast screens, or 30 with battery saver (see perf.ts). */
+const pacer = new Pacer();
+pacer.target = settings.batterySaver ? 30 : 60;
 // Sharp as the Graphics setting and screen allow, easing off if the phone can't keep 60.
 let sharpness = newSharpness();
 /**
@@ -160,7 +187,14 @@ function newSharpness(): Sharpness {
     return new Sharpness(1, 1);
   }
   const top = look.set(settings.graphics);
-  return new Sharpness(top, settings.graphics === "high" ? Math.min(top, 1.5) : 1);
+  const s = new Sharpness(top, settings.graphics === "high" ? Math.min(top, 1.5) : 1);
+  s.slowMs = slowFrame();
+  return s;
+}
+
+/** A frame this long missed its beat: 21 ms at 60 frames a second, 42 at 30. */
+function slowFrame(): number {
+  return (1000 / pacer.target) * 1.26;
 }
 
 /** Still dropping frames at the lowest sharpness allowed: give up something else. */
@@ -170,6 +204,8 @@ function holdSixty(): void {
 }
 renderer.setPixelRatio(sharpness.ratio);
 app.appendChild(renderer.domElement);
+/** The performance overlay, with ?perf on the link (see perfhud.ts). */
+const perfHud: PerfHud | null = params.has("perf") ? createPerfHud(renderer) : null;
 
 const scene = new THREE.Scene();
 cullTheBend(scene);
@@ -210,13 +246,19 @@ const crowd = new Crowd(scene);
 /** The island's scenery for this match, at the Graphics setting's detail and holiday theme. */
 function makeWorld(): World {
   look.setBright(match.world.id === "frost" || match.world.id === "snowpeak");
-  return buildWorld(scene, match, sceneryFor(settings.graphics), renderer, detectHoliday(settings.holiday));
+  // The light is picked each time the island is built, so a rematch on the same island keeps it.
+  const time = pickDaytime(settings.daytime, Math.random(), new Date().getHours());
+  return buildWorld(scene, match, sceneryFor(settings.graphics), renderer, detectHoliday(settings.holiday), time);
 }
 const fx = new Fx(scene);
 const controls = createControls(document.body);
 // In DS mode only the bottom screen steers; the top one is for watching.
 controls.canSteer = (x, y) => (!ds || y >= ds.bottom.y) && (x > window.innerWidth * 0.5) === settings.leftHanded;
 const hud = createHud(controls);
+// Keys and the pad move round the menus whenever no match is being played,
+// and round the respawn choices while you're down in Conquest.
+controls.menu = () =>
+  phase === "title" || phase === "select" || phase === "results" || hud.paused || match.over || !!photo || (phase === "play" && match.mode === "conquest" && myPlayer().out > 0);
 
 interface PlayerView {
   rig: AnimalRig;
@@ -224,6 +266,10 @@ interface PlayerView {
   ring: THREE.Group;
   /** Your own animal's halo, arrow and lit up materials. */
   me?: { halo: THREE.Mesh; arrow: THREE.Mesh; mats: THREE.MeshToonMaterial[] };
+  /** How much sun (x) and sky (y) reach it, set each frame (see shadeFor), which all its materials share. */
+  shade: ShadeUniform;
+  /** Its own copies of its toon materials, carrying that shade. */
+  mats: THREE.Material[];
   /** Shield bubble or Star glow, made on first use. */
   aura?: THREE.Mesh;
   /** The red cross a medic wears. */
@@ -239,6 +285,16 @@ interface PlayerView {
   fallVy: number;
   lastSpeed: number;
   lean: number;
+  /** Spring speeds for the bank, lean and squash, so they overshoot and settle. */
+  bankV?: number;
+  leanV?: number;
+  squashV?: number;
+  /** A throw's kick back (radians of pitch), sprung. */
+  recoil?: Spring;
+  /** Seconds a landed hit holds this animal's pose, shaking in place. */
+  freeze?: number;
+  /** A knocked-out animal's tumble off the field before it bursts. */
+  tumble?: { t: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; spin: number; bounced: boolean };
   /** Little stars that circle the head of a stunned animal. */
   stars?: THREE.Group;
   /** Its meshes, which cast the sun's shadows only while near the camera. */
@@ -248,6 +304,8 @@ interface PlayerView {
   key: string;
   /** Drawn this frame in any form (its rig, a crowd batch or a stand-in). */
   shown: boolean;
+  /** Your hat (your own animal only). */
+  hat?: THREE.Object3D;
 }
 let views: PlayerView[] = [];
 /**
@@ -260,7 +318,15 @@ let alpha = 1;
 const ip = { x: 0, y: 0, z: 0, h: 0 };
 function snapshot(): void {
   if (prev.length !== match.players.length * 4) prev = new Float32Array(match.players.length * 4);
-  for (const p of match.players) prev.set([p.x, p.y, p.z, p.heading], p.id * 4);
+  for (const p of match.players) keep(p);
+}
+/** Remember where `p` is now, as the start of the next step's in-between drawing. */
+function keep(p: Match["players"][number]): void {
+  const k = p.id * 4;
+  prev[k] = p.x;
+  prev[k + 1] = p.y;
+  prev[k + 2] = p.z;
+  prev[k + 3] = p.heading;
 }
 /** The drawn position of `p` this frame. */
 function drawn(p: Match["players"][number]): typeof ip {
@@ -290,9 +356,12 @@ function drawn(p: Match["players"][number]): typeof ip {
 const fix = new THREE.Vector3();
 /** Leaves an animal's drawn position where it is now: online, everyone else is placed straight from the host. */
 function pin(p: Match["players"][number]): void {
-  if (prev.length >= (p.id + 1) * 4) prev.set([p.x, p.y, p.z, p.heading], p.id * 4);
+  if (prev.length >= (p.id + 1) * 4) keep(p);
 }
 const flagViews: FlagRig[] = [];
+/** Each flag's shade (see shadeToon) and its own copies of its materials, which carry it. */
+const flagShades: ShadeUniform[] = [];
+const flagMats: THREE.Material[] = [];
 const controlFlagViews: ConquestFlagRig[] = [];
 const towerViews = new Map<number, RocketTowerRig>();
 const craterViews = new Map<number, CraterRig>();
@@ -350,7 +419,57 @@ const ringBatches = TEAMS.map((_, team) =>
     return batch;
   }),
 );
+// A soft shadow under every animal and every flag on the ground, at every level, in one draw (see capsule.ts).
+const capsules = new CapsuleShadows(MAX_RING_SLOTS * 2 + 64);
+scene.add(capsules.mesh);
+const shadeHere: Shade = { sun: 1, sky: 1 };
+/**
+ * What a shadow lies on at (x, z): the ground, or the top of a base's pad
+ * (half a meter up; outposts' are shorter), which an animal walks over.
+ */
+function floorAt(x: number, z: number): number {
+  let floor = surfaceHeight(x, z);
+  for (const b of match.bases) {
+    if (Math.hypot(b.x - x, b.z - z) < match.baseRadius) floor = Math.max(floor, surfaceHeight(b.x, b.z) + (b.main ? 0.45 : 0.315));
+  }
+  return floor;
+}
+/** How much of the sun reaches the ground at (x, z), from the island's baked shade. */
+function sunAt(x: number, z: number): number {
+  return world.shade ? world.shade.at(x, z, shadeHere).sun : 1;
+}
+const bakedAt = (x: number, z: number): Shade => world.shade!.at(x, z, shadeHere);
+/** How much sun (x) and sky (y) reach something `height` tall standing at (x, z), into `out`. */
+function shadeOf(x: number, z: number, height: number, out: THREE.Vector2): THREE.Vector2 {
+  return world.shade ? shadeFor(bakedAt, x, z, height, out) : out.set(1, 1);
+}
+const tokenLight = new THREE.Vector2();
+
+/**
+ * Give the toon materials under `root` copies of their own, all sharing
+ * `shade` (see shadeToon), so the thing steps into the shade on its own;
+ * `glow` lights them up (your own animal). Returns the copies.
+ */
+function ownShade(root: THREE.Object3D, shade: ShadeUniform, glow?: THREE.ColorRepresentation): THREE.MeshToonMaterial[] {
+  const copies = new Map<THREE.Material, THREE.MeshToonMaterial>();
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh || !(mesh.material instanceof THREE.MeshToonMaterial)) return;
+    let copy = copies.get(mesh.material);
+    if (!copy) {
+      copy = mesh.material.clone();
+      keepAnimalLook(copy, mesh.material);
+      if (glow !== undefined) copy.emissive.set(glow);
+      shadeToon(copy, shade);
+      copies.set(mesh.material, copy);
+    }
+    mesh.material = copy;
+  });
+  return [...copies.values()];
+}
 const haloMat = new THREE.MeshBasicMaterial({ color: ME_GLOW, transparent: true, opacity: 0.9, depthWrite: false });
+/** How much your own animal glows gold at the low point of its pulse (twice this at the top). */
+const ME_WARMTH = 0.045;
 // Drawn over trees and hills, so you can always find yourself.
 const arrowMat = new THREE.MeshBasicMaterial({ color: ME_GLOW, depthTest: false, transparent: true });
 const shieldGeo = new THREE.SphereGeometry(1.7, 16, 12);
@@ -358,7 +477,8 @@ const shieldMat = new THREE.MeshBasicMaterial({ color: "#7fd8ff", transparent: t
 const starMat = new THREE.MeshBasicMaterial({ color: "#ffd166", transparent: true, opacity: 0.4, depthWrite: false });
 const boltGeo = new THREE.CylinderGeometry(0.18, 0.05, 1, 5);
 boltGeo.translate(0, 0.5, 0);
-const boltMat = new THREE.MeshBasicMaterial({ color: "#fff27a", transparent: true, opacity: 0.95 });
+// Opaque: at 0.95 the blend was invisible but still cost sorting and a blend per pixel.
+const boltMat = new THREE.MeshBasicMaterial({ color: "#fff27a" });
 const warnMat = new THREE.MeshBasicMaterial({ color: "#fff27a", transparent: true, opacity: 0.2, depthWrite: false });
 const flashPool = {
   bolt: [] as THREE.Mesh[],
@@ -440,6 +560,7 @@ function swapPlayerView(id: number): void {
   scene.remove(old.rig.root);
   scene.remove(old.ring);
   if (old.aura) scene.remove(old.aura);
+  for (const m of old.mats) m.dispose();
   const next = makeView(p.def.id, visTeam(p.team), id === mineId);
   if (existingTag) next.rig.root.add(existingTag);
   views[id] = next;
@@ -451,6 +572,7 @@ function rebuildViews(): void {
     scene.remove(v.rig.root);
     scene.remove(v.ring);
     if (v.aura) scene.remove(v.aura);
+    for (const m of v.mats) m.dispose();
   }
   const mineId = myId();
   views = match.players.map((p) => makeView(p.def.id, visTeam(p.team), p.id === mineId));
@@ -463,9 +585,15 @@ function rebuildViews(): void {
   rebuildCrowdKinds();
   for (const f of flagViews) scene.remove(f.root);
   flagViews.length = 0;
+  for (const m of flagMats) m.dispose();
+  flagMats.length = 0;
+  flagShades.length = 0;
   for (const flag of match.flags) {
     const team = TEAMS[visTeam(flag.owner)];
     const f = buildFlag(team.color, team.light, team.shape);
+    const shade: ShadeUniform = { value: new THREE.Vector2(1, 1) };
+    flagMats.push(...ownShade(f.root, shade));
+    flagShades.push(shade);
     f.root.traverse((o) => (o.castShadow = !(o as THREE.Sprite).isSprite));
     f.glow.castShadow = false;
     (f.marker.material as THREE.SpriteMaterial).sizeAttenuation = false;
@@ -515,12 +643,19 @@ function rebuildViews(): void {
  * moment the first time it draws something new, which read as frame drops.
  */
 let warmers: THREE.Group | undefined;
+/** The impact star's picture (see impact), made on first use. */
+let impactTex: THREE.CanvasTexture | null = null;
+/** A see-through 1x1 picture: a sprite's stand-in before it has its own. */
+let blankTex: THREE.DataTexture | null = null;
 function warmShaders(): void {
   if (!warmers) {
     warmers = new THREE.Group();
     const mats = [fireMat, bombMat, missileMat, ...confettiMats, shieldMat, starMat, boltMat, warnMat, dizzyMat, haloMat, arrowMat];
     for (const m of mats) warmers.add(new THREE.Mesh(starGeo, m));
     warmers.add(buildRespawnFlag(TEAMS[0].color));
+    // The name tags over animals and the impact star are sprites that first show mid match.
+    warmers.add(new THREE.Sprite(new THREE.SpriteMaterial({ map: blankTexture(), transparent: true, depthWrite: false })));
+    warmers.add(new THREE.Sprite(new THREE.SpriteMaterial({ map: impactTexture(), transparent: true, depthTest: false, depthWrite: false, fog: false })));
     warmers.traverse((o) => (o.frustumCulled = false));
   }
   // Drawn once, not just compiled: the first draw is when the browser waits
@@ -546,7 +681,7 @@ function warmShaders(): void {
 function makeView(animal: string, team: number, me: boolean): PlayerView {
   const rig = buildAnimal(animal, TEAMS[team].color);
   const casters: THREE.Object3D[] = [];
-  rig.root.traverse((o) => (o as THREE.Mesh).isMesh && casters.push(o));
+  rig.root.traverse((o) => (o as THREE.Mesh).isMesh && !o.userData.fur && casters.push(o));
   scene.add(rig.root);
   const ring = new THREE.Group();
   // Only your ring carries anything (its halo); the others just hold a place for ringBatches.
@@ -554,7 +689,11 @@ function makeView(animal: string, team: number, me: boolean): PlayerView {
   const badge = buildMedicBadge();
   badge.position.y = 2.95;
   rig.root.add(badge);
-  const view: PlayerView = { rig, ring, animal, bank: 0, spin: 0, badge, squash: 0, cheer: 0, grounded: true, fallVy: 0, lastSpeed: 0, lean: 0, casters, casting: false, key: `${animal}:${team}`, shown: true };
+  // Its own copies of the toon materials, so it steps into the shade on its
+  // own, and so only your animal lights up.
+  const shade: ShadeUniform = { value: new THREE.Vector2(1, 1) };
+  const mats = ownShade(rig.root, shade, me ? ME_GLOW : undefined);
+  const view: PlayerView = { rig, ring, animal, bank: 0, spin: 0, badge, squash: 0, cheer: 0, grounded: true, fallVy: 0, lastSpeed: 0, lean: 0, casters, casting: false, key: `${animal}:${team}`, shown: true, shade, mats: [...mats] };
   if (me) {
     const halo = new THREE.Mesh(haloGeo, haloMat);
     ring.add(halo);
@@ -562,24 +701,25 @@ function makeView(animal: string, team: number, me: boolean): PlayerView {
     arrow.renderOrder = 10;
     arrow.position.y = 3.4;
     rig.root.add(arrow);
-    // Your own copies of the toon materials, so only your animal lights up.
-    const mats: THREE.MeshToonMaterial[] = [];
-    const copies = new Map<THREE.Material, THREE.MeshToonMaterial>();
-    rig.root.traverse((o) => {
-      const mesh = o as THREE.Mesh;
-      if (!mesh.isMesh || !(mesh.material instanceof THREE.MeshToonMaterial)) return;
-      let copy = copies.get(mesh.material);
-      if (!copy) {
-        copy = mesh.material.clone();
-        copy.emissive.set(ME_GLOW);
-        copies.set(mesh.material, copy);
-        mats.push(copy);
-      }
-      mesh.material = copy;
-    });
     view.me = { halo, arrow, mats };
+    // Your hat, from the wardrobe (see mastery.ts), on top of your head.
+    const hat = buildHat(myLook().hat);
+    if (hat) {
+      rig.root.updateMatrixWorld(true);
+      const top = new THREE.Box3().setFromObject(rig.head).max.y;
+      rig.head.updateMatrixWorld(true);
+      hat.position.y += rig.head.worldToLocal(new THREE.Vector3(0, top, 0)).y - 0.06;
+      rig.head.add(hat);
+      view.hat = hat;
+      view.mats.push(...ownShade(hat, shade));
+    }
   }
   return view;
+}
+
+/** The look you wear: your picks, each falling back to the default if it isn't open on this save. */
+function myLook(): { hat: string; trail: string; dance: string } {
+  return wornLook(progress, { hat: settings.hat, trail: settings.trail, dance: settings.dance });
 }
 
 /** Online: the other real players' usernames by player id, and the name tags over their heads. */
@@ -638,6 +778,8 @@ function ensureOverheadPool(): void {
   if (overheadPool.length) return;
   for (let i = 0; i < OVERHEAD_MAX; i++) {
     const mat = new THREE.SpriteMaterial({
+      // Always with a picture, so swapping names never needs a new shader.
+      map: blankTexture(),
       transparent: true,
       opacity: 0,
       depthTest: true,
@@ -821,10 +963,8 @@ function updateOverheadTags(cx: number, cz: number): void {
       sp.visible = false;
       continue;
     }
-    if (sp.material.map !== texEntry.tex) {
-      sp.material.map = texEntry.tex;
-      sp.material.needsUpdate = true;
-    }
+    // Same kind of picture every time: no shader rebuild, just a new texture.
+    if (sp.material.map !== texEntry.tex) sp.material.map = texEntry.tex;
     sp.material.opacity = c.opacity;
     // Perspective-calibrated world scale: gentle at close range, subtle at distance.
     const worldH = 0.42 + Math.min(c.dist, 26) * 0.015;
@@ -858,6 +998,11 @@ type Phase = "title" | "select" | "countdown" | "play" | "results";
 let phase: Phase = "title";
 /** A quick widening of the view when you score. */
 let fovKick = 0;
+/** The camera's springy push from hits and landings (see feel.ts). */
+const kick = new Kick();
+const shakeOut: ShakeOffset = { x: 0, y: 0, roll: 0 };
+/** Where the camera looks, relative to you: it leads into turns. */
+const lead = new THREE.Vector2();
 let lastLand = landOf(myPlayer().z);
 const camWant = new THREE.Vector3();
 const camTarget = new THREE.Vector3();
@@ -876,15 +1021,31 @@ function placeCamera(blend: number): void {
   // Never dip under the ground or the sea.
   camWant.y = Math.max(camWant.y, surfaceHeight(camWant.x, camWant.z) + 1.5);
   camPos.lerp(camWant, blend);
-  camTarget.set(p.x + fx * 4, p.y + 1.6, p.z + fz * 4);
+  // Look ahead: lead toward where you're heading, further the faster you go,
+  // so a turn shows what's round it before the camera swings after you.
+  const reach = 4 + Math.min(3, Math.max(0, p.speed) * 0.2);
+  const lx = Math.sin(p.h) * reach;
+  const lz = Math.cos(p.h) * reach;
+  if (blend >= 1) {
+    lead.set(lx, lz);
+    kick.reset();
+  } else if (me.stun <= 0) {
+    const k = Math.min(1, blend * 0.45);
+    lead.x += (lx - lead.x) * k;
+    lead.y += (lz - lead.y) * k;
+  }
+  camTarget.set(p.x + lead.x, p.y + 1.6, p.z + lead.y);
   camLook.lerp(camTarget, Math.min(1, blend * 1.6));
   camera.position.copy(camPos);
-  const s = shake * settings.shake;
-  if (s > 0) {
-    camera.position.x += (Math.random() - 0.5) * s;
-    camera.position.y += (Math.random() - 0.5) * s;
-  }
+  // Trauma shake (smooth, squared, with a little roll) and the springy kick from hits and landings.
+  shakeAt(Math.min(1, shake * 1.25) * settings.shake, performance.now() / 1000, shakeOut);
+  // Reduce motion keeps the shake you chose but drops the springy kick and the roll.
+  const sway = settings.reduceMotion ? 0 : 1;
+  camera.position.x += -fz * shakeOut.x + kick.x.x * sway;
+  camera.position.y += shakeOut.y + kick.y.x * sway;
+  camera.position.z += fx * shakeOut.x + kick.z.x * sway;
   camera.lookAt(camLook);
+  if (shakeOut.roll && sway) camera.rotateZ(shakeOut.roll);
 }
 
 function humanInput(): Input {
@@ -965,6 +1126,9 @@ function humanInput(): Input {
     dirX,
     dirZ,
     jump: controls.jump || jumpPressed,
+    // A buffered press counts as held for the first step, so it's never cut to a hop at once.
+    jumpHeld: controls.jump || rawJump,
+    aim: settings.aimAssist,
     throwPressed,
     dive: !isAxolotl && controls.dive,
     bomb,
@@ -1045,6 +1209,149 @@ function floatAt(x: number, y: number, z: number, text: string, color: string, v
   hud.floatText(viewRect.left + (popAt.x * 0.5 + 0.5) * viewRect.width, viewRect.top + (-popAt.y * 0.5 + 0.5) * viewRect.height, text, color, variant);
 }
 
+/** A throw's kick back on the thrower's body, springing forward again. */
+function recoil(id: number, power: number): void {
+  const v = views[id];
+  if (!v) return;
+  v.recoil ??= { x: 0, v: 0 };
+  v.recoil.v -= power;
+}
+
+/**
+ * A hit landing, layered: the struck animal holds its pose and shakes in place
+ * for a beat, a white star flashes on the spot, and if it's your hit you get a
+ * thwack, a tick of vibration, a nudge of the camera and (offline) a hair of
+ * hit stop; if it's you that's hit, the camera is knocked away from the attacker.
+ */
+function hitLanded(e: { x: number; y: number; z: number; player: number; by: number }, pan: number, big: boolean): void {
+  const mineId = myId();
+  const near = Math.hypot(e.x - camera.position.x, e.z - camera.position.z) < 45;
+  if (!near && e.by !== mineId && e.player !== mineId) return;
+  const v = views[e.player];
+  if (v) v.freeze = HIT_FREEZE * (big ? 1.5 : 1);
+  impact(e.x, e.y + 0.9, e.z, big);
+  const calm = settings.calm ? 0.5 : 1;
+  if (e.by === mineId && e.player !== mineId) {
+    sfx.confirm(pan, big);
+    buzz(big ? 24 : 12);
+    if (!net) hitStop = Math.max(hitStop, big ? HIT_STOP_BIG : HIT_STOP);
+    const me = match.players[mineId];
+    if (me) kick.push(e.x - me.x, 0, e.z - me.z, (big ? 1.4 : 0.8) * calm * settings.shake);
+  } else if (e.player === mineId) {
+    const by = e.by >= 0 ? match.players[e.by] : undefined;
+    if (by) kick.push(e.x - by.x, 0.35, e.z - by.z, (big ? 3 : 2.2) * calm * settings.shake);
+  }
+}
+
+/** The impact frame: a white star that flashes for a few frames where a hit lands. */
+const impacts: Array<{ s: THREE.Sprite; life: number; max: number; size: number }> = [];
+const impactPool: THREE.Sprite[] = [];
+function blankTexture(): THREE.DataTexture {
+  if (!blankTex) {
+    blankTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 0]), 1, 1);
+    blankTex.colorSpace = THREE.SRGBColorSpace;
+    blankTex.needsUpdate = true;
+  }
+  return blankTex;
+}
+function impactTexture(): THREE.CanvasTexture {
+  if (!impactTex) {
+    const c = document.createElement("canvas");
+    c.width = c.height = 64;
+    const g = c.getContext("2d");
+    if (g) {
+      g.translate(32, 32);
+      g.fillStyle = "#ffffff";
+      g.beginPath();
+      for (let i = 0; i < 16; i++) {
+        const r = i % 2 ? 9 : 30;
+        const a = (i / 16) * Math.PI * 2;
+        g.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+      }
+      g.closePath();
+      g.fill();
+    }
+    impactTex = new THREE.CanvasTexture(c);
+    impactTex.colorSpace = THREE.SRGBColorSpace;
+  }
+  return impactTex;
+}
+function impact(x: number, y: number, z: number, big: boolean): void {
+  const impactTex = impactTexture();
+  const s = impactPool.pop() ?? new THREE.Sprite(new THREE.SpriteMaterial({ map: impactTex, transparent: true, depthTest: false, depthWrite: false, fog: false }));
+  s.position.set(x, y, z);
+  s.material.rotation = Math.random() * Math.PI;
+  s.material.opacity = 1;
+  s.renderOrder = 10;
+  scene.add(s);
+  impacts.push({ s, life: 0.1, max: 0.1, size: big ? 2.6 : 1.7 });
+}
+
+function stepImpacts(dt: number): void {
+  for (let i = impacts.length - 1; i >= 0; i--) {
+    const f = impacts[i];
+    f.life -= dt;
+    const k = Math.max(0, f.life / f.max);
+    f.s.scale.setScalar(f.size * (1.3 - 0.5 * k));
+    f.s.material.opacity = k;
+    if (f.life <= 0) {
+      scene.remove(f.s);
+      impactPool.push(f.s);
+      impacts.splice(i, 1);
+    }
+  }
+}
+
+/** A knocked-out animal tumbles away from the hit, bounces once, then bursts: a fake ragdoll, for looks only. */
+function startTumble(e: { x: number; y: number; z: number; player: number; by: number }): void {
+  const v = views[e.player];
+  const p = match.players[e.player];
+  if (!v || !p || Math.hypot(e.x - camera.position.x, e.z - camera.position.z) > 45) return;
+  const by = e.by >= 0 ? match.players[e.by] : undefined;
+  let dx = by ? e.x - by.x : -Math.sin(p.heading);
+  let dz = by ? e.z - by.z : -Math.cos(p.heading);
+  const l = Math.hypot(dx, dz) || 1;
+  dx /= l;
+  dz /= l;
+  v.tumble = { t: 0, x: e.x, y: e.y, z: e.z, vx: dx * 6, vy: 8, vz: dz * 6, spin: (Math.random() < 0.5 ? -1 : 1) * (9 + Math.random() * 4), bounced: false };
+}
+
+function stepTumble(v: PlayerView, dt: number): void {
+  const k = v.tumble;
+  if (!k) return;
+  const r = v.rig;
+  k.t += dt;
+  k.vy -= 26 * dt;
+  k.x += k.vx * dt;
+  k.y += k.vy * dt;
+  k.z += k.vz * dt;
+  const ground = surfaceHeight(k.x, k.z);
+  if (k.y < ground) {
+    k.y = ground;
+    if (!k.bounced) {
+      k.bounced = true;
+      k.vy = Math.abs(k.vy) * 0.4;
+      k.vx *= 0.6;
+      k.vz *= 0.6;
+      fx.burst(k.x, ground + 0.1, k.z, DUST, 8, 3, 5, 0.24);
+    } else {
+      k.vy = 0;
+      k.vx *= 0.8;
+      k.vz *= 0.8;
+    }
+  }
+  r.root.position.set(k.x, k.y, k.z);
+  r.body.position.y = 0.4;
+  r.body.rotation.x += k.spin * dt;
+  r.body.rotation.z += k.spin * 0.6 * dt;
+  r.body.scale.setScalar(1);
+  if (k.t > 0.9) {
+    fx.burst(k.x, k.y + 0.6, k.z, ["#ffffff", "#ffd166", "#ff6b5b"], 18, 6, 9, 0.24);
+    v.tumble = undefined;
+    r.root.visible = false;
+  }
+}
+
 /** Your knockout, made to land: a beat of freeze then slow motion, a shockwave, a punch of sound and attacker-only KNOCKOUT popup. */
 function knockoutPunch(e: { x: number; y: number; z: number; player: number }, pan: number): void {
   const calm = settings.calm;
@@ -1073,6 +1380,7 @@ function handleEvents(silent = false): void {
   const mt = myTeam();
   const right = new THREE.Vector3(-Math.cos(camYaw), 0, Math.sin(camYaw));
   for (const e of match.events) {
+    if (!silent && phase === "play") coachSaw(e, mineId, mt);
     if (e.kind === "end") {
       if (!silent) sfx.end();
       continue;
@@ -1086,6 +1394,12 @@ function handleEvents(silent = false): void {
     }
     if (e.kind === "jump") {
       if (!silent && e.player === mineId) sfx.jump(0, 1);
+      // Anticipation: a quick crouch that springs into the stretch of the leap.
+      const jv = views[e.player];
+      if (jv && !silent) {
+        jv.squash = Math.max(jv.squash, 0.38);
+        jv.squashV = 0;
+      }
       continue;
     }
     if (e.kind === "wave") {
@@ -1128,9 +1442,11 @@ function handleEvents(silent = false): void {
     switch (e.kind) {
       case "throw":
         if (near > 0.01) sfx.throw(pan, near);
+        recoil(e.player, 3.2);
         break;
       case "shotgun":
         if (near > 0.01) sfx.shotgun(pan, mine ? 1 : near);
+        recoil(e.player, 4.5);
         fx.burst(e.x, e.y + 0.6, e.z, CONFETTI, 14, 9, 8, 0.22);
         break;
       case "roar":
@@ -1144,6 +1460,7 @@ function handleEvents(silent = false): void {
         break;
       case "smg":
         if (near > 0.01) sfx.smg(pan, mine ? 0.95 : near);
+        recoil(e.player, 1.2);
         fx.burst(e.x, e.y + 0.4, e.z, CONFETTI, 3, 5, 5, 0.16);
         break;
       case "bash":
@@ -1210,6 +1527,10 @@ function handleEvents(silent = false): void {
         break;
       case "pop": {
         if (near > 0.01) sfx.pop(pan, near);
+        if (!silent) {
+          hitLanded(e, pan, true);
+          startTumble(e);
+        }
         const p = match.players[e.player];
         if (p) fx.burst(e.x, e.y, e.z, ["#ffd166", "#ff6b5b", "#ffffff", TEAMS[visTeam(p.team)].color], 26, 9);
         talk(e.player, mine ? "sad" : "ouch");
@@ -1419,6 +1740,7 @@ function handleEvents(silent = false): void {
         break;
       case "hit": {
         if (near > 0.01) sfx.block(pan, near);
+        if (!silent) hitLanded(e, pan, (e.dmg ?? 1) >= 2);
         const p = match.players[e.player];
         if (p) fx.burst(e.x, e.y, e.z, ["#ffd166", "#ffffff", TEAMS[visTeam(p.team)].color], 10, 5, 8, 0.18);
         if (views[e.player]) views[e.player].squash = Math.max(views[e.player].squash, 0.7);
@@ -1609,6 +1931,8 @@ function syncViews(t: number, dt: number): void {
   const eyeY = camera.position.y;
   const mineId = myId();
   const mt = myTeam();
+  capsules.strength = 0.55 + 0.45 * world.sunPower;
+  capsules.begin();
   crowd.begin();
   for (const p of match.players) {
     if (views[p.id] && views[p.id].animal !== p.def.id) swapPlayerView(p.id);
@@ -1621,12 +1945,15 @@ function syncViews(t: number, dt: number): void {
     // Knocked out animals are off the field until they respawn, EXCEPT downed Conquest rides waiting for a medic!
     const brokenDown = p.out > 0 && p.downed;
     const hiddenOut = p.out > 0 && !brokenDown;
-    const far = dist > DRAW_RANGE || hiddenOut || atLens || overHorizon(eyeY, dist, p.y + r.size.y + 0.5);
-    const full = p.id === mineId || dist <= nearReach || (p.carrying >= 0 && dist < LOD_RANGE) || (brokenDown && dist < 42) || tags.has(p.id);
+    // Just knocked out: it tumbles away before it's gone.
+    if (v.tumble && !hiddenOut) v.tumble = undefined;
+    const tumbling = !!v.tumble;
+    const far = !tumbling && (dist > DRAW_RANGE || hiddenOut || atLens || overHorizon(eyeY, dist, p.y + r.size.y + 0.5));
+    const full = tumbling || p.id === mineId || dist <= nearReach || (p.carrying >= 0 && dist < LOD_RANGE) || (brokenDown && dist < 42) || tags.has(p.id);
     const token = !full && dist > TOKEN_RANGE && p.carrying < 0;
     v.shown = !far;
     r.root.visible = !far && full;
-    v.ring.visible = !far;
+    v.ring.visible = !far && !tumbling;
     if (v.badge) v.badge.visible = p.medic;
     // Shield bubble or Star glow while one runs.
     const powered = p.shieldT > 0 || p.starT > 0;
@@ -1644,11 +1971,19 @@ function syncViews(t: number, dt: number): void {
       }
     }
     if (far) continue;
+    if (tumbling) {
+      if (v.aura) v.aura.visible = false;
+      stepTumble(v, dt);
+      continue;
+    }
     const at = drawn(p);
     if (token) {
-      crowd.token(r, at.x, at.y, at.z, at.h);
-      v.ring.position.set(at.x, surfaceHeight(at.x, at.z) + 0.1, at.z);
+      const lit = shadeOf(at.x, at.z, r.size.y, tokenLight);
+      crowd.token(r, at.x, at.y, at.z, at.h, lit.x, lit.y);
+      const ground = surfaceHeight(at.x, at.z);
+      v.ring.position.set(at.x, ground + 0.1, at.z);
       v.ring.quaternion.identity();
+      capsules.add(at.x, floorAt(at.x, at.z), at.z, UP, at.h, r.size.y, r.size.x, r.size.z, at.y - ground, sunAt(at.x + SHADOW_X * r.size.y * 0.3, at.z + SHADOW_Z * r.size.y * 0.3), 0);
       continue;
     }
     // Shadows from the animals round you; farther ones are too small to miss.
@@ -1664,6 +1999,15 @@ function syncViews(t: number, dt: number): void {
     if (p.glideDiveT > 0 && Math.random() < 0.55) fx.burst(p.x, WATER_Y + 0.25, p.z, ["#68e1fd", "#ffffff", "#bff0f5"], 1, 2.2, 4, 0.18);
     r.root.position.set(at.x, at.y, at.z);
     r.root.rotation.y = at.h;
+    // A landed hit holds the pose a beat, shaking in place (hit stop you see, online too).
+    const frozen = (v.freeze ?? 0) > 0;
+    if (frozen) {
+      v.freeze = (v.freeze ?? 0) - dt;
+      r.root.position.x += (Math.random() - 0.5) * 0.2;
+      r.root.position.z += (Math.random() - 0.5) * 0.2;
+      r.root.userData.lastHeading = p.heading;
+      v.lastSpeed = p.speed;
+    }
     if (brokenDown) {
       // Broken-down Conquest ride tilted on the field smoking while waiting for a medic.
       r.body.position.y = -0.15;
@@ -1672,11 +2016,14 @@ function syncViews(t: number, dt: number): void {
       if (dist < 50 && Math.random() < dt * 8) {
         fx.burst(at.x, at.y + 0.9, at.z, p.reviveT > 0 ? ["#5ef27b", "#ffffff"] : ["#666d7c", "#9da5b5", "#ffd166"], 1, 2, 4, 0.22);
       }
-    } else {
+    } else if (!frozen) {
       animate(v, p, t, dt);
     }
+    // Into the shade under a tree or a cliff, and out into the sun again,
+    // over a tenth of a second or so, as a body passes through a shadow's soft edge.
+    const lit = v.shade.value.lerp(shadeOf(at.x, at.z, r.size.y, tokenLight), 1 - Math.exp(-dt * 14));
     if (full) dizzy(v, p, t);
-    else crowd.body(v.key, r);
+    else crowd.body(v.key, r, lit.x, lit.y);
     const surf = surfaceHeight(p.x, p.z);
     // Tilt the ring to the slope so it never sinks into a hillside.
     slope.set(surfaceHeight(p.x - 0.8, p.z) - surfaceHeight(p.x + 0.8, p.z), 1.6, surfaceHeight(p.x, p.z - 0.8) - surfaceHeight(p.x, p.z + 0.8)).normalize();
@@ -1694,14 +2041,20 @@ function syncViews(t: number, dt: number): void {
     }
     const air = p.y - surf;
     v.ring.scale.setScalar(Math.max(0.4, 1 - air * 0.06));
+    // Its soft shadow: just the contact patch if it casts a real one (High, close by).
+    const reach = (r.size.y * 0.55 + Math.max(0, air)) * SHADOW_RUN * 0.5;
+    const ground = floorAt(at.x, at.z);
+    capsules.add(at.x, ground, at.z, slope, at.h, r.size.y, r.size.x, r.size.z, at.y - ground, sunAt(at.x + SHADOW_X * reach, at.z + SHADOW_Z * reach), v.casting ? world.realShadow(at.x, at.y, at.z) : 0);
     if (v.me) {
-      // A gentle pulse: the halo breathes, the arrow bobs, the animal glows.
+      // A gentle pulse: the halo breathes, the arrow bobs, the animal warms a
+      // touch. Only a touch: the halo and arrow already find you, and a strong
+      // glow washed your animal gold, worst at night when all else is dim.
       const pulse = 0.5 + 0.5 * Math.sin(t * 4);
       v.me.halo.scale.setScalar(1 + pulse * 0.12);
       haloMat.opacity = 0.55 + pulse * 0.4;
       v.me.arrow.position.y = 3.4 + pulse * 0.35;
       v.me.arrow.rotation.y = t * 2;
-      for (const mat of v.me.mats) mat.emissiveIntensity = 0.18 + pulse * 0.17;
+      for (const mat of v.me.mats) mat.emissiveIntensity = ME_WARMTH + pulse * ME_WARMTH;
     }
   }
 
@@ -1774,7 +2127,16 @@ function syncViews(t: number, dt: number): void {
       glow.opacity = 0.3 + (big ? 0.12 * Math.sin(t * 3) : 0);
     }
     v.root.scale.setScalar(size);
-    waveFlag(v, t + i * 0.7, flutter);
+    if (v.root.visible) shadeOf(v.root.position.x, v.root.position.z, 3.4 * size, flagShades[i].value);
+    // A flag on the ground (not on someone's back) gets a soft shadow too: on the pad, or under it as it bobs.
+    if (v.root.visible && f.state !== "carried") {
+      const ground = floorAt(f.x, f.z);
+      const tall = 3.4 * size;
+      const reach = tall * 0.55 * SHADOW_RUN * 0.5;
+      capsules.add(f.x, ground, f.z, UP, v.root.rotation.y, tall, 0.8 * size, 0.8 * size, v.root.position.y - ground, sunAt(f.x + SHADOW_X * reach, f.z + SHADOW_Z * reach), world.realShadow(f.x, ground + 1, f.z));
+    }
+    if (v.root.visible) waveFlag(v, dt, flutter);
+    else restFlag(v);
     // The pin over a big flag always shows; in Hoard only over one on the move.
     v.marker.visible = big || f.state !== "home";
     if (v.marker.visible) {
@@ -1787,6 +2149,8 @@ function syncViews(t: number, dt: number): void {
       v.marker.position.y = 4.5 + (Math.sin(t * 3 + i) * 0.25 - sink) / size;
     }
   });
+
+  capsules.end();
 
   // Respawn flags come and go as medics plant them and enemies knock them down.
   const planted = new Set<number>();
@@ -1814,7 +2178,7 @@ function syncViews(t: number, dt: number): void {
     const vo = cf.owner === -1 ? -1 : visTeam(cf.owner);
     const vp = mt === 1 ? -cf.progress : cf.progress;
     rig.setOwner(vo, vp, [TEAMS[0].color, TEAMS[1].color], cf.contested, t);
-    rig.cloth.rotation.y = Math.sin(t * 3 + i) * 0.25;
+    flyCloth(rig.cloth, rig.sim, dt, cf.contested ? 1 : 0.5);
   });
 
   // Mini Rocket Towers in Conquest Control.
@@ -1992,6 +2356,9 @@ function syncViews(t: number, dt: number): void {
   }
 }
 
+/** Scratch spring for animate(). */
+const spr: Spring = { x: 0, v: 0 };
+
 /**
  * Bring an animal to life: lean into turns and against speeding up, bounce
  * over bumps, squash on landing, breathe when still, flap, spin when stunned,
@@ -2002,22 +2369,39 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   const id = p.id;
   const turn = wrapAngle(p.heading - (r.root.userData.lastHeading ?? p.heading)) / dt;
   r.root.userData.lastHeading = p.heading;
-  v.bank += (Math.max(-0.45, Math.min(0.45, -turn * 0.12)) - v.bank) * Math.min(1, dt * 8);
+  // Bank and lean ride springs: they swing a touch past and settle (overshoot).
+  spr.x = v.bank;
+  spr.v = v.bankV ?? 0;
+  springTo(spr, Math.max(-0.45, Math.min(0.45, -turn * 0.12)), dt, 70, 0.55);
+  v.bank = spr.x;
+  v.bankV = spr.v;
   const accel = (p.speed - v.lastSpeed) / dt;
   v.lastSpeed = p.speed;
-  v.lean += (Math.max(-0.16, Math.min(0.16, -accel * 0.008)) - v.lean) * Math.min(1, dt * 6);
+  spr.x = v.lean;
+  spr.v = v.leanV ?? 0;
+  springTo(spr, Math.max(-0.16, Math.min(0.16, -accel * 0.008)), dt, 55, 0.5);
+  v.lean = spr.x;
+  v.leanV = spr.v;
   const moving = Math.min(1, p.speed / 10);
   const still = 1 - moving;
 
   if (p.onSurface && !v.grounded && v.fallVy < -3) {
     v.squash = Math.min(1, -v.fallVy / 14);
+    v.squashV = 0;
+    // Your own hard landings dip the camera a little.
+    if (v.me && v.fallVy < -6) kick.push(0, -1, 0, v.squash * 2 * settings.shake);
     if (v.fallVy < -7 && p.medium !== "water" && Math.hypot(p.x - camera.position.x, p.z - camera.position.z) < 40) {
       fx.burst(p.x, surfaceHeight(p.x, p.z) + 0.1, p.z, DUST, Math.round(6 + v.squash * 8), 3.5, 5, 0.26);
     }
   }
   v.grounded = p.onSurface;
   v.fallVy = p.vy;
-  v.squash = Math.max(0, v.squash - dt * 5);
+  // The squash springs back past round into a little stretch, then settles (follow-through).
+  spr.x = v.squash;
+  spr.v = v.squashV ?? 0;
+  springTo(spr, 0, dt, 240, 0.32);
+  v.squash = Math.max(-0.5, spr.x);
+  v.squashV = spr.v;
   v.cheer = Math.max(0, v.cheer - dt);
   const stretch = p.onSurface ? 0 : Math.max(-0.08, Math.min(0.12, p.vy * 0.012));
   const breathe = Math.sin(t * 2.4 + id) * 0.025 * still;
@@ -2041,7 +2425,9 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   }
   // Happy hop and twirl after banking a flag.
   const joy = v.cheer > 0 ? 1 - v.cheer / 1.1 : 0;
-  if (v.cheer > 0) y += Math.sin(joy * Math.PI) * 1.1;
+  // Your own animal dances the victory dance you picked; the rest do the happy spin.
+  const dance = danceAt(v.me ? myLook().dance : "spin", joy);
+  if (v.cheer > 0) y += dance.y;
 
   // Unique Mario Kart 8-style kill celebration per animal (ground or mid-air).
   let celY = 0;
@@ -2132,15 +2518,44 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   r.body.position.y = y + celY;
   r.body.rotation.z = v.bank + roll + celRz;
   const pitch = p.onSurface ? v.lean : Math.max(-0.4, Math.min(0.4, -p.vy * 0.04));
-  r.body.rotation.x = (r.style === "fly" && !p.onSurface ? pitch + 0.15 * moving : pitch) + celRx;
+  let kickBack = 0;
+  if (v.recoil) {
+    springTo(v.recoil, 0, dt, 200, 0.4);
+    kickBack = Math.max(-0.35, Math.min(0.35, v.recoil.x));
+  }
+  r.body.rotation.x = (r.style === "fly" && !p.onSurface ? pitch + 0.15 * moving : pitch) + celRx + kickBack;
   if (p.stun > 0) v.spin += dt * 18;
   else v.spin *= 0.8;
-  r.body.rotation.y = v.spin + (v.cheer > 0 ? joy * Math.PI * 2 : 0) + celRy;
+  r.body.rotation.y = v.spin + (v.cheer > 0 ? dance.ry : 0) + celRy;
+  if (v.cheer > 0) {
+    r.body.rotation.x += dance.rx;
+    r.body.rotation.z += dance.rz;
+  }
+  if (v.hat) spinHat(v.hat, dt, p.speed);
+  // Your trail: sparks shed behind you as you go.
+  const trail = v.me ? TRAILS[myLook().trail] : undefined;
+  if (trail && p.speed > 3 && Math.random() < trail.rate * dt * Math.min(1, p.speed / 12)) {
+    const at = drawn(p);
+    fx.burst(at.x, at.y + 0.6, at.z, trail.colors, 1, trail.rise, 1.5, trail.size);
+  }
 
   // The head turns into corners, glances about when still and nods along.
   r.head.rotation.y = -v.bank * 0.8 + Math.sin(t * 0.6 + id * 1.7) * 0.45 * still;
   r.head.rotation.x = Math.sin(t * 14 + id) * 0.05 * moving + Math.sin(t * 1.3 + id) * 0.04 * still + (p.stun > 0 ? Math.sin(t * 20) * 0.2 : 0) + celHeadRx;
   r.head.rotation.z = p.stun > 0 ? Math.sin(t * 17) * 0.25 : 0;
+  // Expressions: a blink every few seconds (each animal on its own beat), and
+  // happy squinting arcs while it cheers or celebrates.
+  // Shell fur only on High: it's the costliest part of a near animal.
+  if (r.fur) r.fur.visible = look.level === "high";
+  const face = r.face?.morphTargetInfluences;
+  if (face) {
+    const beat = 2.6 + (id % 5) * 0.45;
+    const at = (t + id * 1.37) % beat;
+    face[FACE_BLINK] = at < 0.14 ? Math.sin((at / 0.14) * Math.PI) : 0;
+    const glad = v.cheer > 0 || p.celebrateT > 0 ? 1 : 0;
+    face[FACE_HAPPY] += (glad - face[FACE_HAPPY]) * Math.min(1, dt * 12);
+    if (face[FACE_HAPPY] > 0.5) face[FACE_BLINK] = 0;
+  }
 
   for (const w of r.wheels) w.rotation.x += p.speed * dt * 2.5;
   if (r.rotors) {
@@ -2275,6 +2690,7 @@ function resize(): void {
   baseFov = w / h > 1.9 ? 58 : w / h < 1.5 ? 66 : 62;
   camera.fov = baseFov;
   camera.updateProjectionMatrix();
+  setInkScale(camera.fov, h);
   hud.layout(split);
   viewRect = renderer.domElement.getBoundingClientRect();
 }
@@ -2293,12 +2709,24 @@ const drawSize = new THREE.Vector2();
 /** Your animal's drawn position, for see-through trees and the shadows round you. */
 const focus = new THREE.Vector3();
 function frame(now: number): void {
+  // On a 120 Hz screen every other refresh is skipped, for an even 60 (see perf.ts).
+  if (!isSoftwareGl && !pacer.tick(now)) {
+    requestAnimationFrame(frame);
+    return;
+  }
+  const work0 = performance.now();
   const gap = now - last;
   const dt = Math.min(0.1, gap / 1000);
   last = now;
   // On TrueAIGaming.com the game's frame can take its new size after the
   // phone's turn events have fired, so check the size every frame too.
   if (window.innerWidth !== laidW || window.innerHeight !== laidH) resize();
+  // The pad is read once a frame; Escape, P or its Menu button pause a match.
+  controls.poll(dt);
+  if (controls.pauseQueued) {
+    controls.pauseQueued = false;
+    if ((phase === "play" || phase === "countdown") && !hud.paused && !match.over && !photo) hud.pause();
+  }
   // Online, nobody's game stops for one player: no pausing and no hit stop.
   if (hitStop > 0 && !net) {
     hitStop -= dt;
@@ -2337,22 +2765,27 @@ function frame(now: number): void {
   } else alpha = 1;
   const me = myPlayer();
   if (me.stun <= 0) camYaw += wrapAngle(me.heading - camYaw) * Math.min(1, dt * camTurnRate(settings));
-  shake = Math.max(0, shake - dt * 2.5);
+  shake = Math.max(0, shake - dt * TRAUMA_DECAY);
+  kick.update(dt);
   const t = now / 1000;
   const seen = drawn(me);
   focus.set(seen.x, seen.y + 1, seen.z);
   world.update(t, match, camera.position, focus);
   stepFlashes(dt);
+  stepImpacts(dt);
   syncViews(t, Math.max(dt, 1 / 240));
   fx.update(dt);
-  if (phase === "select" || phase === "title") placeSelectCamera(t);
+  if (photo) photo.place(camera, focus);
+  else if (phase === "select" || phase === "title") placeSelectCamera(t);
   else placeCamera(Math.min(1, dt * latencyProfile(settings.responsiveness).camFollowRate));
   // The view widens a little with speed and more on Turbo, for a rush.
   fovKick = Math.max(0, fovKick - dt * 14);
-  const wantFov = phase === "play" ? baseFov + Math.min(6, me.speed * 0.3) + (me.turboT > 0 ? 5 : 0) + fovKick * (settings.calm ? 0.4 : 1) : baseFov;
+  // The view widens with speed and kicks on big moments, unless Reduce motion holds it steady.
+  const wantFov = phase === "play" && !settings.reduceMotion ? baseFov + Math.min(6, me.speed * 0.3) + (me.turboT > 0 ? 5 : 0) + fovKick * (settings.calm ? 0.4 : 1) : baseFov;
   if (Math.abs(wantFov - camera.fov) > 0.05) {
     camera.fov += (wantFov - camera.fov) * Math.min(1, dt * 4);
     camera.updateProjectionMatrix();
+    setInkScale(camera.fov, viewRect.height);
   }
   // Rain/storm ambient weather audio during live play.
   const weatherGain = phase === "play" && !hud.paused ? Math.max(match.weather.rain, match.world.visualStorm ? 0.55 : 0) : 0;
@@ -2370,8 +2803,20 @@ function frame(now: number): void {
   }
   // Expire recent death X marks 5 seconds after respawn.
   if (deathMarks.length) deathMarks = deathMarks.filter((d) => d.expiresAt > match.time);
+  if (phase === "play") {
+    updateCoach();
+    updateAcorn(t, dt);
+  }
+  updateAim(t);
+  updateThreats(t);
+  updateWaypoint();
   hud.update(match, controls, camYaw, deathMarks);
-  look.render(scene, camera);
+  controls.nav?.frame();
+  perfHud?.beforeRender();
+  if (perfHud?.overdraw) perfHud.drawOverdraw(scene, camera);
+  else look.render(scene, camera);
+  perfHud?.afterRender({ gap, cpu: performance.now() - work0, playing: phase === "play", sharpness: sharpness.ratio, refresh: pacer.refresh, target: pacer.target });
+  photo?.afterRender(renderer.domElement);
   if (phase === "play" && !hud.paused && !match.over) {
     const ratio = sharpness.frame(gap);
     if (ratio !== null) setSharpness(ratio);
@@ -2415,7 +2860,12 @@ function frame(now: number): void {
     }, 500);
     // Pay out points (not for test games with a forced clock or team size).
     const award =
-      timeParam || params.has("per") ? null : progressStore.award(progress, match.world.id, myPlayer().score, a > b ? "win" : a === b ? "draw" : "loss", device);
+      timeParam || params.has("per")
+        ? null
+        : progressStore.award(progress, match.world.id, myPlayer().score, a > b ? "win" : a === b ? "draw" : "loss", device, {
+            animal: myPlayer().def.id,
+            hard: !net && difficulty === "hard",
+          });
     let daily: DailyResult | undefined;
     if (award && dailyRun && !net) {
       const goal = goalProgress(dailyRun.goal, stats, a > b);
@@ -2543,6 +2993,8 @@ function installMatch(next: Match, lastMap = match.map, lastWorld = match.world)
     world = makeWorld();
   }
   rebuildViews();
+  placeAcorn();
+  coach.restart();
   stats = freshStats();
   deathMarks = [];
   lastDeathPos = null;
@@ -2638,6 +3090,361 @@ function todayLine(): TitleDaily {
   };
 }
 
+// ---- The coach: tips for the first matches, taught by doing (see coach.ts). ----
+const coach: Coach = loadCoach(store);
+// Players from before the coach already know the game.
+try {
+  if (progress.played >= 3 && store?.getItem(COACH_KEY) === null) {
+    for (const tip of TIPS) coach.did(tip, 0);
+    saveCoach(store, coach);
+  }
+} catch {
+  // No store: the coach just runs.
+}
+/** Attacks of every kind, so the "fire" tip knows you've found your button. */
+const ATTACKS = new Set(["throw", "spray", "shotgun", "smg", "bash", "missiles", "trunk", "roar", "boom", "healBeam"]);
+
+/** Specials of every kind, so the "special" tip knows you've used yours. */
+const SPECIALS = new Set(["trunk", "roar", "escortSpawn", "healFlagPlant"]);
+
+/** Something happened in the match: did it do what a tip asks? */
+function coachSaw(e: Match["events"][number], mineId: number, mt: 0 | 1): void {
+  if (net || coach.finished) return;
+  const p = (e as { player?: number }).player;
+  const tips: Tip[] = [];
+  if (e.kind === "grab" && p === mineId) tips.push("grab");
+  else if (e.kind === "bank" && p === mineId) tips.push("home");
+  else if (e.kind === "use" && p === mineId) tips.push("item");
+  else if (e.kind === "return" && e.team === mt) tips.push("save");
+  else if (e.kind === "hopBoost" && p === mineId) tips.push("hop");
+  else if (e.kind === "dive" && p === mineId) tips.push("dive");
+  if (SPECIALS.has(e.kind) && p === mineId) tips.push("special");
+  if (ATTACKS.has(e.kind) && p === mineId) tips.push("fire");
+  let learned = false;
+  for (const tip of tips) learned = coach.did(tip, match.time) || learned;
+  if (learned) saveCoach(store, coach);
+}
+
+const coachView: CoachView = {
+  time: 0,
+  mode: "capture",
+  carrying: false,
+  theirFlagNear: false,
+  rivalNear: false,
+  hasItem: false,
+  ourFlagTaken: false,
+  specialReady: false,
+  deepWater: false,
+  slowOnLand: false,
+  canDive: false,
+  lowHealth: false,
+  pickSpawn: false,
+  zoneNear: false,
+  waveBreak: false,
+};
+/** When you went into deep water (a land rider) or onto land (a water rider), or -1. */
+let wetSince = -1;
+let drySince = -1;
+let swimSince = -1;
+/**
+ * Aim assist's mark: four red brackets under the rival your next throw would
+ * bend toward (see aimTarget in sim.ts), so you can see who you'll hit.
+ */
+const aimMark = new THREE.Group();
+{
+  const mat = new THREE.MeshBasicMaterial({ color: "#ff4f5e", transparent: true, opacity: 0.9, depthWrite: false, fog: false });
+  for (let i = 0; i < 4; i++) {
+    const g = new THREE.RingGeometry(1.05, 1.3, 8, 1, (i * Math.PI) / 2 + 0.35, Math.PI / 2 - 0.7);
+    g.rotateX(-Math.PI / 2);
+    aimMark.add(new THREE.Mesh(g, mat));
+  }
+  aimMark.visible = false;
+  aimMark.renderOrder = 3;
+  scene.add(aimMark);
+}
+
+function updateAim(t: number): void {
+  const me = myPlayer();
+  const w = me.def.weapon;
+  const can = phase === "play" && !hud.paused && settings.aimAssist && me.out <= 0 && me.def.cls !== "air" && w !== "bash" && w !== "shotgun";
+  const a = can ? aimTarget(match, me) : null;
+  aimMark.visible = !!a;
+  if (!a) return;
+  const at = drawn(a.target);
+  const x = at.x;
+  const z = at.z;
+  aimMark.position.set(x, surfaceHeight(x, z) + 0.15, z);
+  aimMark.rotation.y = t * 1.5;
+  aimMark.scale.setScalar((1 + Math.sin(t * 8) * 0.06) * (me.throwCd > 0 ? 0.85 : 1));
+}
+
+/**
+ * Warnings of what's coming at you: an arrow at the screen's edge toward a
+ * shot that will pass close by in the next second from off screen (with a
+ * rising whistle the first time), and a red ring where a bomb will land near you.
+ */
+const warnedFires = new Set<number>();
+const threatList: Array<{ x: number; y: number; angle: number }> = [];
+const landRings: THREE.Mesh[] = [];
+const landRingMat = new THREE.MeshBasicMaterial({ color: "#ff4f5e", transparent: true, opacity: 0.6, depthWrite: false, fog: false });
+const projected = new THREE.Vector3();
+
+function updateThreats(t: number): void {
+  threatList.length = 0;
+  let rings = 0;
+  const me = myPlayer();
+  if (phase === "play" && !hud.paused && me.out <= 0) {
+    for (const f of match.fires) {
+      if (f.team === me.team) continue;
+      if (f.bomb || f.healCluster) {
+        // Where it will come down.
+        let x = f.x;
+        let y = f.y;
+        let z = f.z;
+        let vy = f.vy;
+        const h = STEP * 2;
+        for (let i = 0; i < 120; i++) {
+          x += f.vx * h;
+          z += f.vz * h;
+          vy -= tune.gravity * h;
+          y += vy * h;
+          if (y <= surfaceHeight(x, z)) break;
+        }
+        if (rings < 4 && Math.hypot(x - me.x, z - me.z) < 14) {
+          let ring = landRings[rings];
+          if (!ring) {
+            ring = new THREE.Mesh(bandGeo, landRingMat);
+            ring.renderOrder = 3;
+            scene.add(ring);
+            landRings.push(ring);
+          }
+          ring.position.set(x, surfaceHeight(x, z) + 0.12, z);
+          ring.scale.setScalar(tune.bombRadius / 1.32 * (0.92 + Math.sin(t * 14) * 0.08));
+          rings++;
+        }
+        continue;
+      }
+      const homing = f.homing !== undefined && f.homing >= 0;
+      if (homing && f.homing !== me.id) continue;
+      if (!homing) {
+        // Will it pass close by soon?
+        const rx = me.x - f.x;
+        const rz = me.z - f.z;
+        const vv = f.vx * f.vx + f.vz * f.vz;
+        if (vv < 1) continue;
+        const tc = (rx * f.vx + rz * f.vz) / vv;
+        if (tc < 0 || tc > 1.2) continue;
+        const cx = f.x + f.vx * tc - me.x;
+        const cz = f.z + f.vz * tc - me.z;
+        if (cx * cx + cz * cz > 9) continue;
+      }
+      // One on screen is plain to see: only warn of what's off it.
+      projected.set(f.x, f.y, f.z).project(camera);
+      const behind = projected.z > 1;
+      if (!behind && Math.abs(projected.x) < 0.92 && Math.abs(projected.y) < 0.92) continue;
+      const sx = behind ? -projected.x : projected.x;
+      const sy = behind ? -projected.y : projected.y;
+      const angle = Math.atan2(-sy, sx);
+      const cxp = viewRect.left + viewRect.width / 2;
+      const cyp = viewRect.top + viewRect.height / 2;
+      threatList.push({ x: cxp + Math.cos(angle) * (viewRect.width / 2 - 34), y: cyp + Math.sin(angle) * (viewRect.height / 2 - 34), angle });
+      if (!warnedFires.has(f.id)) {
+        warnedFires.add(f.id);
+        sfx.incoming(Math.cos(angle));
+      }
+      if (threatList.length >= 4) break;
+    }
+  }
+  hud.threats(threatList);
+  landRingMat.opacity = 0.45 + Math.sin(t * 14) * 0.15;
+  for (let i = 0; i < landRings.length; i++) landRings[i].visible = i < rings;
+  if (warnedFires.size > 300) warnedFires.clear();
+}
+
+/**
+ * The goal marker: what to head for (see wayfind.ts), seen through the
+ * camera. Its point is the pin over a flag where there is one (pins already
+ * ride the horizon), else a little over the goal, sunk with the globe like
+ * the pins so a far goal sits on the horizon in the right direction.
+ */
+const goalAt = new THREE.Vector3();
+const goalScale = new THREE.Vector3();
+const meAt = new THREE.Vector3();
+function updateWaypoint(): void {
+  const me = myPlayer();
+  const goal = phase === "play" && !hud.paused && !match.over && me.out <= 0 ? pickGoal(match, me) : null;
+  if (!goal) {
+    hud.waypoint(null);
+    return;
+  }
+  const pin = goal.flag >= 0 ? flagViews[goal.flag]?.marker : undefined;
+  let lift = 0;
+  if (pin?.visible) {
+    pin.getWorldPosition(goalAt);
+    // Pins keep their size on screen: stand the marker on the pin's top.
+    pin.getWorldScale(goalScale);
+    lift = goalScale.y * 0.5 * camera.projectionMatrix.elements[5];
+  } else {
+    let { x, z } = goal;
+    let y: number;
+    const who = goal.ref >= 0 && (goal.kind === "rival" || goal.kind === "chase") ? match.players[goal.ref] : undefined;
+    if (who) {
+      const at = drawn(who);
+      x = at.x;
+      z = at.z;
+      y = at.y + 3.4;
+    } else {
+      y = surfaceHeight(x, z) + (goal.kind === "point" ? 7 : 3.5);
+    }
+    goalAt.set(x, y - pinDip(camera.position.y, Math.hypot(x - camera.position.x, z - camera.position.z), y), z);
+  }
+  goalAt.project(camera);
+  const at = drawn(me);
+  meAt.set(at.x, at.y + 1.4, at.z).project(camera);
+  hud.waypoint({
+    goal,
+    ndcX: goalAt.x,
+    ndcY: goalAt.y + lift,
+    behind: goalAt.z > 1,
+    turn: -(Math.atan2(goal.x - me.x, goal.z - me.z) - camYaw),
+    meX: viewRect.left + (meAt.x * 0.5 + 0.5) * viewRect.width,
+    meY: viewRect.top + (-meAt.y * 0.5 + 0.5) * viewRect.height,
+    view: viewRect,
+  });
+}
+
+function updateCoach(): void {
+  if (net || coach.finished || match.over || hud.paused) {
+    hud.coach(null);
+    return;
+  }
+  const me = myPlayer();
+  const mt = me.team;
+  const t = match.time;
+  const up = me.out <= 0;
+  const rivalWithin = (r: number) => match.players.some((o) => o.team !== mt && o.out <= 0 && Math.hypot(o.x - me.x, o.z - me.z) < r);
+  coachView.time = t;
+  coachView.mode = match.mode;
+  coachView.carrying = me.carrying >= 0;
+  coachView.theirFlagNear = match.flags.some((f) => f.owner !== mt && f.state !== "carried" && Math.hypot(f.x - me.x, f.z - me.z) < 35);
+  coachView.rivalNear = up && rivalWithin(16);
+  coachView.hasItem = me.item !== null;
+  coachView.ourFlagTaken = match.flags.some((f) => f.owner === mt && f.state === "carried");
+  coachView.specialReady = up && !!me.def.ability && me.specialCd <= 0 && t > 6 && rivalWithin(22);
+  // A land rider wading, or a water rider crawling on land: a moment after it starts.
+  wetSince = up && me.def.cls === "land" && me.medium === "water" && !match.field.lava ? (wetSince < 0 ? t : wetSince) : -1;
+  coachView.deepWater = wetSince >= 0 && t - wetSince > 1.2;
+  drySince = up && me.def.cls === "water" && me.medium === "land" && me.speed > 1 ? (drySince < 0 ? t : drySince) : -1;
+  coachView.slowOnLand = drySince >= 0 && t - drySince > 1.5;
+  swimSince = up && !!me.def.dive && me.def.id !== "axolotl" && me.medium === "water" && !me.diving ? (swimSince < 0 ? t : swimSince) : -1;
+  coachView.canDive = swimSince >= 0 && t - swimSince > 2;
+  coachView.lowHealth = up && me.maxHp >= 3 && me.hp <= 1 && rivalWithin(26);
+  const conquest = match.mode === "conquest";
+  coachView.pickSpawn = conquest && me.out > 0;
+  // Choosing a spawn point, or standing in a zone, is doing what those tips ask.
+  if (coachView.pickSpawn && me.spawnTarget !== -1 && coach.did("respawn", t)) saveCoach(store, coach);
+  let zoneNear = false;
+  if (conquest && up) {
+    for (const f of match.controlFlags) {
+      if (f.owner === mt) continue;
+      const d = Math.hypot(f.x - me.x, f.z - me.z);
+      if (d < f.capRadius && coach.did("zone", t)) saveCoach(store, coach);
+      if (d >= f.capRadius && d < f.capRadius + 14) zoneNear = true;
+    }
+  }
+  coachView.zoneNear = zoneNear;
+  coachView.waveBreak = match.mode === "horde" && !!match.horde && match.horde.breakT > 0 && match.horde.wave >= 1;
+  const shown = coach.update(coachView, coachNames(me));
+  hud.coach(shown.text, shown.praise);
+}
+/** Your buttons' names for the tips, with the key or pad button when you're using one. */
+function coachNames(me: Player): ButtonNames {
+  const ability = me.def.ability;
+  const special = ability === "trunk" ? "TRUNK" : ability === "roar" ? "ROAR" : ability === "escort" ? "ESCORT" : ability === "healflag" ? "HEAL FLAG" : "Your special";
+  const tag = (a: Action, name: string) => {
+    const d = controls.device;
+    const code = d === "pad" ? padBinds()[a][0] : d === "keys" ? keyBinds()[a][0] : undefined;
+    return code === undefined ? name : `${name} (${typeof code === "number" ? padLabel(code) : keyLabel(code)})`;
+  };
+  return {
+    fire: tag("fire", fireName(me.def.id)),
+    item: tag("item", "ITEM"),
+    special: tag("special", special),
+    jump: tag("jump", me.def.cls === "air" ? "BOMB" : "JUMP"),
+    dive: tag("dive", "DIVE"),
+  };
+}
+/** What your attack button says, for the "fire" tip. */
+function fireName(animal: string): string {
+  return animal === "lion" ? "SHOTGUN" : animal === "wolf" ? "SMG" : animal === "mammoth" ? "BASH" : "FIRE";
+}
+
+// ---- The golden acorn: each world's secret (see secret.ts). ----
+let acorn: { spot: Spot; root: THREE.Group; y: number } | null = null;
+const acornMat = new THREE.MeshToonMaterial({ color: "#f5b82e", emissive: "#6b4300", emissiveIntensity: 0.6 });
+const acornCapMat = new THREE.MeshToonMaterial({ color: "#8a5a1e" });
+const acornNut = new THREE.SphereGeometry(0.42, 14, 10);
+const acornCap = new THREE.SphereGeometry(0.46, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2);
+const acornStem = new THREE.CylinderGeometry(0.05, 0.06, 0.22, 6);
+function placeAcorn(): void {
+  if (acorn) scene.remove(acorn.root);
+  acorn = null;
+  // Not in the title screen's demo game, online, or once this world's acorn is found.
+  if (match.players[match.localPlayerId]?.cpu || net || (progress.stars[match.world.id] ?? 0) & STAR.secret) return;
+  const avoid = [...match.bases, ...match.flags].map((o) => ({ x: o.x, z: o.z }));
+  const spot = acornSpot(match.world.id, WORLD_HALF_X, WORLD_HALF_Z, groundHeight, WATER_Y, avoid, (x, z) => onBridge(x, z));
+  if (!spot) return;
+  const root = new THREE.Group();
+  const nut = new THREE.Mesh(acornNut, acornMat);
+  nut.scale.set(1, 1.2, 1);
+  root.add(nut);
+  const cap = new THREE.Mesh(acornCap, acornCapMat);
+  cap.position.y = 0.2;
+  root.add(cap);
+  const stem = new THREE.Mesh(acornStem, acornCapMat);
+  stem.position.y = 0.62;
+  root.add(stem);
+  const y = groundHeight(spot.x, spot.z) + 0.9;
+  root.position.set(spot.x, y, spot.z);
+  scene.add(root);
+  acorn = { spot, root, y };
+}
+let glint = 0;
+function updateAcorn(t: number, dt: number): void {
+  if (!acorn || hud.paused) return;
+  acorn.root.rotation.y = t * 1.6;
+  acorn.root.position.y = acorn.y + Math.sin(t * 2.4) * 0.15;
+  // A glint now and then: what catches the eye of a player passing by.
+  glint -= dt;
+  if (glint <= 0) {
+    glint = 1.6;
+    fx.burst(acorn.spot.x, acorn.y + 0.4, acorn.spot.z, ["#fff3a6", "#ffffff"], 3, 2.2, 2, 0.16);
+  }
+  const me = myPlayer();
+  if (me.out > 0 || !reaches(acorn.spot, me.x, me.z) || Math.abs(me.y - acorn.y) > 4) return;
+  const gifts = progressStore.findSecret(progress, match.world.id);
+  fx.burst(acorn.spot.x, acorn.y, acorn.spot.z, ["#ffd166", "#f5b82e", "#ffffff"], 40, 8, 9, 0.24);
+  scene.remove(acorn.root);
+  acorn = null;
+  if (!gifts) return;
+  progressStore.save(store, progress);
+  cloud.push();
+  cue("unlock");
+  hud.flash("#ffd166", 0.5);
+  hud.call(gifts.length ? "GOLDEN ACORN! ★ + NEW LOOK" : "GOLDEN ACORN! ★ SECRET STAR", "#f5b82e");
+}
+
+// ---- Photo mode (see photo.ts). ----
+let photo: PhotoMode | null = null;
+function startPhoto(): void {
+  if (photo || net) return;
+  photo = openPhoto(hud.root, renderer.domElement, camera, focus, () => {
+    photo = null;
+    hud.hold(false);
+  });
+  hud.hold(true, photo.el);
+}
+
 /** The main menu: live game playing in the background behind Flag Pop. */
 function showTitle(): void {
   sessionCrownLeader = -1;
@@ -2658,6 +3465,19 @@ function showTitle(): void {
       openOnline();
     },
     onLeave: () => leaveGame("flag-pop"),
+    onBook: () => {
+      unlockAudio();
+      const open = progressStore.unlocked(progress, unlockAll);
+      openBook(hud.root, {
+        progress,
+        worlds: WORLDS.map((w) => ({ id: w.id, name: w.name, open: open.has(w.id) })),
+        animals: ANIMAL_IDS.map((id) => ({ id, name: ANIMALS[id].name, open: open.has(id) })),
+        look: myLook(),
+        wear: (kind, id) => setSetting(kind, id),
+        tap: () => sfx.pick(),
+        close: () => undefined,
+      });
+    },
   });
 }
 
@@ -3183,6 +4003,9 @@ function endOnline(): void {
 
 // Restart and Quit from the pause menu; online, Quit leaves the match.
 hud.setPauseActions({
+  photo() {
+    startPhoto();
+  },
   restart() {
     if (dailyRun) return startDaily(dailyRun, true);
     freshMatch();
@@ -3222,6 +4045,8 @@ let holidayWas = detectHoliday(settings.holiday);
 const applySettings = () => {
   // Calm effects and Low graphics both thin out the sparks.
   fx.amount = (settings.calm ? 0.4 : 1) * (settings.graphics === "low" ? 0.6 : 1);
+  pacer.target = settings.batterySaver ? 30 : 60;
+  sharpness.slowMs = slowFrame();
   applyGraphics();
   const nextHoliday = detectHoliday(settings.holiday);
   if (nextHoliday !== holidayWas) {
@@ -3354,6 +4179,8 @@ function resumeSession(): boolean {
     world = makeWorld();
   } else match = next;
   rebuildViews();
+  placeAcorn();
+  coach.restart();
   stats = freshStats();
   for (const k of Object.keys(stats) as Array<keyof MatchStats>) {
     const n = ck.stats[k];
@@ -3481,6 +4308,9 @@ function clampInt(v: number, lo: number, hi: number): number {
 (window as unknown as { __FC__: unknown }).__FC__ = {
   get match() {
     return match;
+  },
+  get world() {
+    return world;
   },
   controls,
   scene,

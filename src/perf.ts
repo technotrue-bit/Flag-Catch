@@ -1,0 +1,227 @@
+/**
+ * Measuring and pacing frames.
+ * - FrameStats: the last few seconds of frames, for the performance overlay:
+ *   frames a second, the typical and the slowest frames (p99 and the 1% lows),
+ *   hitches, and how long the processor's share of each frame took.
+ * - Pacer: on 120 Hz (and faster) screens the game is drawn at an even 60,
+ *   not 120: the match only moves 60 times a second anyway, so the extra
+ *   frames cost the phone heat for nothing. Battery saver holds 30.
+ * - HeatWatch: notices when the same work starts taking much longer after a
+ *   few minutes, the sign of a phone slowing itself down as it warms.
+ *
+ * Pure, so the tests can feed them frame times.
+ */
+
+/** Frames kept for the numbers: about ten seconds at 60. */
+const KEEP = 600;
+
+/** The value `q` of the way up the sorted list (0 is the smallest, 1 the largest). */
+export function percentile(sorted: ArrayLike<number>, q: number): number {
+  const n = sorted.length;
+  if (!n) return 0;
+  const i = Math.min(n - 1, Math.max(0, Math.ceil(q * n) - 1));
+  return sorted[i];
+}
+
+/** A frame this many times the typical one, and at least HITCH_MS long, is a hitch. */
+export const HITCH_TIMES = 2.5;
+export const HITCH_MS = 50;
+
+export interface FrameSummary {
+  /** Frames a second, over the frames kept. */
+  fps: number;
+  /** The typical frame, and the slowest 1 in 100, in ms. */
+  p50: number;
+  p99: number;
+  /** The frame rate of the slowest 1% of frames. */
+  low1: number;
+  /** Hitches in the frames kept. */
+  hitches: number;
+  /** The processor's share of a typical frame (game, animation and handing the frame to the GPU), in ms. */
+  cpu: number;
+  /** The graphics chip's share of a typical frame in ms, where the browser can time it (else -1). */
+  gpu: number;
+}
+
+export class FrameStats {
+  private gaps = new Float64Array(KEEP);
+  private cpus = new Float64Array(KEEP);
+  private gpus = new Float64Array(KEEP);
+  private n = 0;
+  private at = 0;
+  private gpuN = 0;
+  private gpuAt = 0;
+  private sorted = new Float64Array(KEEP);
+  /** Hitches since the overlay opened. */
+  totalHitches = 0;
+  /** The typical frame, worked out every so often rather than every frame. */
+  private typical = 0;
+
+  /** One frame: the time since the last one, and the processor's share of it. */
+  push(gapMs: number, cpuMs: number): void {
+    if (!(gapMs > 0) || gapMs > 1000) return;
+    // A hitch against the frames before it.
+    if (this.n >= 30 && (this.at % 30 === 0 || !this.typical)) this.typical = this.median();
+    if (this.n >= 30 && gapMs >= HITCH_MS && gapMs >= HITCH_TIMES * this.typical) this.totalHitches++;
+    this.gaps[this.at] = gapMs;
+    this.cpus[this.at] = cpuMs;
+    this.at = (this.at + 1) % KEEP;
+    this.n = Math.min(KEEP, this.n + 1);
+  }
+
+  /** A GPU time for some recent frame (they come back a few frames late). */
+  pushGpu(ms: number): void {
+    if (!(ms >= 0)) return;
+    this.gpus[this.gpuAt] = ms;
+    this.gpuAt = (this.gpuAt + 1) % KEEP;
+    this.gpuN = Math.min(KEEP, this.gpuN + 1);
+  }
+
+  get frames(): number {
+    return this.n;
+  }
+
+  private median(): number {
+    return this.sortedCopy(this.gaps, this.n)[Math.floor(this.n / 2)];
+  }
+
+  private sortedCopy(src: Float64Array, n: number): Float64Array {
+    const out = this.sorted.subarray(0, n);
+    out.set(src.subarray(0, n));
+    out.sort();
+    return out;
+  }
+
+  summary(): FrameSummary {
+    const n = this.n;
+    if (!n) return { fps: 0, p50: 0, p99: 0, low1: 0, hitches: 0, cpu: 0, gpu: -1 };
+    let sum = 0;
+    for (let i = 0; i < n; i++) sum += this.gaps[i];
+    const s = this.sortedCopy(this.gaps, n);
+    const p50 = percentile(s, 0.5);
+    const p99 = percentile(s, 0.99);
+    // The 1% lows: the average of the slowest 1% of frames, as a frame rate.
+    const worst = Math.max(1, Math.floor(n / 100));
+    let slow = 0;
+    for (let i = n - worst; i < n; i++) slow += s[i];
+    const low1 = 1000 / (slow / worst);
+    let hitches = 0;
+    for (let i = 0; i < n; i++) if (this.gaps[i] >= HITCH_MS && this.gaps[i] >= HITCH_TIMES * p50) hitches++;
+    const cpu = percentile(this.sortedCopy(this.cpus, n), 0.5);
+    const gpu = this.gpuN ? percentile(this.sortedCopy(this.gpus, this.gpuN), 0.5) : -1;
+    return { fps: 1000 / (sum / n), p50, p99, low1, hitches, cpu, gpu };
+  }
+}
+
+export type Bound = "cpu" | "gpu" | "ok";
+
+/**
+ * What's holding the frame rate back. `budget` is the time a frame has (16.7
+ * ms at 60). Without a GPU timer, a slow frame whose processor share was small
+ * must have been waiting on the graphics chip.
+ */
+export function boundBy(s: Pick<FrameSummary, "p50" | "cpu" | "gpu">, budget: number): Bound {
+  const late = s.p50 > budget * 1.15;
+  if (s.gpu >= 0) {
+    if (s.gpu > budget * 0.85 && s.gpu >= s.cpu) return "gpu";
+    if (s.cpu > budget * 0.85) return "cpu";
+    return late ? (s.gpu >= s.cpu ? "gpu" : "cpu") : "ok";
+  }
+  if (s.cpu > budget * 0.85) return "cpu";
+  return late ? "gpu" : "ok";
+}
+
+/**
+ * Draws every Nth screen refresh, so a fast screen shows an even 60 (or 30
+ * with battery saver) instead of uneven frames. The screen's refresh is
+ * measured from the browser's own frame callbacks.
+ */
+export class Pacer {
+  /** Frames a second wanted: 60, or 30 for battery saver. */
+  target = 60;
+  private gaps = new Float64Array(31);
+  private gapN = 0;
+  private gapAt = 0;
+  private last = -1;
+  private count = 0;
+  private sorted = new Float64Array(31);
+  /** The screen's measured refresh interval, in ms (0 until measured). */
+  refresh = 0;
+
+  /** Every how many refreshes a frame is drawn. */
+  every(): number {
+    if (!this.refresh) return 1;
+    const ratio = 1000 / this.target / this.refresh;
+    // A 90 Hz screen stays at 90 for a 60 target (every other frame would be 45),
+    // 120 and 144 Hz draw every other frame, and 30 is every other at 60 Hz.
+    return Math.max(1, Math.floor(ratio + 0.15));
+  }
+
+  /** Called on every screen refresh; true when this one should be drawn. */
+  tick(now: number): boolean {
+    if (this.last >= 0) {
+      const gap = now - this.last;
+      // Ignore long gaps (a hidden tab, a stall): they aren't the screen's beat.
+      if (gap > 2 && gap < 50) {
+        this.gaps[this.gapAt] = gap;
+        this.gapAt = (this.gapAt + 1) % this.gaps.length;
+        this.gapN = Math.min(this.gaps.length, this.gapN + 1);
+        if (this.gapN >= 15 && this.gapAt % 15 === 0) {
+          const s = this.sorted.subarray(0, this.gapN);
+          s.set(this.gaps.subarray(0, this.gapN));
+          s.sort();
+          this.refresh = s[this.gapN >> 1];
+        }
+      }
+    }
+    this.last = now;
+    const n = this.every();
+    if (n <= 1) {
+      this.count = 0;
+      return true;
+    }
+    this.count = (this.count + 1) % n;
+    return this.count === 0;
+  }
+}
+
+/**
+ * The processor time a frame's work takes, early on against now. A phone that
+ * warms up slows its chips down, and the same work takes longer.
+ */
+export class HeatWatch {
+  private early: number[] = [];
+  private recent = new Float64Array(600);
+  private recentN = 0;
+  private recentAt = 0;
+  private start = -1;
+  private baseline = 0;
+
+  /** One frame's processor time, at `t` seconds. */
+  push(t: number, cpuMs: number): void {
+    if (this.start < 0) this.start = t;
+    const age = t - this.start;
+    // The first 10 s settle (shaders, caches); the next 50 s set the baseline.
+    if (age >= 10 && age < 60) this.early.push(cpuMs);
+    else if (age >= 60 && !this.baseline && this.early.length >= 120) {
+      this.early.sort((a, b) => a - b);
+      this.baseline = this.early[this.early.length >> 1];
+      this.early = [];
+    }
+    this.recent[this.recentAt] = cpuMs;
+    this.recentAt = (this.recentAt + 1) % this.recent.length;
+    this.recentN = Math.min(this.recent.length, this.recentN + 1);
+  }
+
+  /** How much slower the same work is now than in the first minute (1 is the same), or 0 before it's known. */
+  slowdown(): number {
+    if (!this.baseline || this.recentN < 300) return 0;
+    const s = Array.from(this.recent.subarray(0, this.recentN)).sort((a, b) => a - b);
+    return s[s.length >> 1] / Math.max(0.5, this.baseline);
+  }
+
+  /** True when the phone looks to be slowing itself down to cool off. */
+  warm(): boolean {
+    return this.slowdown() >= 1.4;
+  }
+}

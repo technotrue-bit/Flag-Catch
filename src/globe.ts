@@ -10,9 +10,9 @@
  * The dip is done in one place for every material, three.js's shared
  * `project_vertex` step, so nothing needs its own shader. It only moves where
  * things are drawn, never where they are: lighting, shadows and the game all
- * still work on the flat island. The sun's shadow pass (the depth material)
- * is left flat on purpose, so shadows still line up: each point looks up its
- * shadow from its flat position.
+ * still work on the flat island. The sun's shadow pass (the depth shaders,
+ * marked with FLAT_PASS) is left flat on purpose, so shadows still line up:
+ * each point looks up its shadow from its flat position.
  *
  * Pure apart from the shader patch, so the tests can run the sums.
  */
@@ -55,11 +55,22 @@ export function pinDip(eyeY: number, d: number, y: number, sea = 0): number {
   return Math.max(0, Math.min(BEND * d * d, atHorizon));
 }
 
+/**
+ * Defined at the top of the depth shaders the sun's shadow pass draws with,
+ * so that pass skips the bend. three.js's own DEPTH_PACKING can't be used for
+ * this: it is defined for the fragment shader only, so keyed to it the
+ * vertex shader bent the shadow pass too, sinking every shadow caster one to
+ * ten meters into the ground, out of its own shadow's way.
+ */
+export const FLAT_PASS = "FC_FLAT_PASS";
+
 let patched = false;
 /** Bend every material. Called once, before anything is drawn. */
 export function curveTheWorld(): void {
   if (patched) return;
   patched = true;
+  // The depth shaders: the sun's shadow pass, and the baked shade's views of the island (see bake.ts).
+  for (const lib of [THREE.ShaderLib.depth, THREE.ShaderLib.distance]) lib.vertexShader = `#define ${FLAT_PASS}\n${lib.vertexShader}`;
   THREE.ShaderChunk.project_vertex = /* glsl */ `
 vec4 mvPosition = vec4( transformed, 1.0 );
 #ifdef USE_BATCHING
@@ -68,7 +79,7 @@ vec4 mvPosition = vec4( transformed, 1.0 );
 #ifdef USE_INSTANCING
 	mvPosition = instanceMatrix * mvPosition;
 #endif
-#ifdef DEPTH_PACKING
+#ifdef ${FLAT_PASS}
 	// The sun's shadow pass stays flat, so shadows line up with the flat lookup.
 	mvPosition = modelViewMatrix * mvPosition;
 #else

@@ -1,0 +1,214 @@
+/**
+ * Shade: where the sun doesn't reach, for every material at once (like the
+ * globe's bend in globe.ts and the air in atmos.ts).
+ *
+ * Two kinds of shade meet here:
+ * - The baked shade (see bake.ts), at every graphics level: worked out once
+ *   when the island is built, for every square of ground. It holds how much
+ *   of the sun reaches the ground there, and how open to the sky it is.
+ * - High's real-time shadows: a 60 m box of shadow map that rides ahead of
+ *   you, the way the camera looks. Its edge fades into the baked shade, so
+ *   nowhere does a shadow stop at a line.
+ *
+ * The shader side is three.js's own lighting chunks, patched once:
+ * - The real-time lookup fades to `fcShadowFar` (1, full sun, unless the
+ *   material sets it, as the ground does with its baked shade) over the last
+ *   few meters of the box.
+ * - A material that defines FC_SHADE can set `fcSun` (how much sun) and
+ *   `fcAO` (how much sky) before its lights are added up: the sun's light is
+ *   scaled by the first and the sky's fill by the second.
+ *
+ * Pure apart from the patch, so the tests can run the sums.
+ */
+import * as THREE from "three";
+import { SUN_DIR } from "./atmos";
+
+/** Half the side of the real-time shadow box, in meters (High only). */
+export const SHADOW_REACH = 30;
+/** How far ahead of you, the way the camera looks, the shadow box is centered. */
+export const SHADOW_AHEAD = 14;
+/** How much of the box, from each edge in, the real shadows fade into the baked ones over (a fraction of its side). */
+export const SHADOW_FADE = 0.12;
+/** How far back along the sun's direction the shadow camera stands from the middle of its box. */
+export const SUN_BACK = 100;
+
+/** The sun's view, as three.js's shadow camera builds it (looking down the sun's direction, up as up). */
+export const SUN_RIGHT = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), SUN_DIR).normalize();
+export const SUN_UP = new THREE.Vector3().crossVectors(SUN_DIR, SUN_RIGHT);
+
+/**
+ * The middle of the real-time shadow box: `SHADOW_AHEAD` meters past the
+ * focus, the way the camera looks, at the focus's height (so a hilltop is as
+ * well covered as the shore). Stepped a whole shadow pixel at a time across
+ * the sun's view, so the shadows' edges don't crawl as you move or turn.
+ * Writes into and returns `out`.
+ */
+export function shadowBoxCenter(focus: THREE.Vector3, cam: THREE.Vector3, texel: number, out: THREE.Vector3): THREE.Vector3 {
+  let ax = focus.x - cam.x;
+  let az = focus.z - cam.z;
+  const len = Math.hypot(ax, az);
+  if (len > 1e-3) {
+    ax /= len;
+    az /= len;
+  } else ax = az = 0;
+  const cx = focus.x + ax * SHADOW_AHEAD;
+  const cy = focus.y;
+  const cz = focus.z + az * SHADOW_AHEAD;
+  const r = Math.round((cx * SUN_RIGHT.x + cy * SUN_RIGHT.y + cz * SUN_RIGHT.z) / texel) * texel;
+  const u = Math.round((cx * SUN_UP.x + cy * SUN_UP.y + cz * SUN_UP.z) / texel) * texel;
+  const d = cx * SUN_DIR.x + cy * SUN_DIR.y + cz * SUN_DIR.z;
+  return out
+    .copy(SUN_RIGHT)
+    .multiplyScalar(r)
+    .addScaledVector(SUN_UP, u)
+    .addScaledVector(SUN_DIR, d);
+}
+
+/**
+ * How much the real-time shadow counts at a point of the box (0 to 1, from
+ * where it lands in the shadow map, 0 to 1 across): all of it inside, fading
+ * to none at the edge. The same sum as the shader's.
+ */
+export function shadowWeight(u: number, v: number): number {
+  const edge = Math.min(u, 1 - u, v, 1 - v);
+  if (edge <= 0) return 0;
+  const t = Math.min(1, edge / SHADOW_FADE);
+  return t * t * (3 - 2 * t);
+}
+
+const glslVec = (v: THREE.Vector3) => `vec3( ${v.x.toFixed(6)}, ${v.y.toFixed(6)}, ${v.z.toFixed(6)} )`;
+
+let patched = false;
+/** Patch three.js's lighting chunks. Called once, before anything is drawn. */
+export function installShade(): void {
+  if (patched) return;
+  patched = true;
+  const C = THREE.ShaderChunk as Record<string, string>;
+
+  // The real-time lookup: fade into fcShadowFar over the box's last meters.
+  let s = C.shadowmap_pars_fragment;
+  const open = "#ifdef USE_SHADOWMAP";
+  const at = s.indexOf(open);
+  if (at < 0) throw new Error("shade: shadowmap_pars_fragment has changed");
+  s = `${s.slice(0, at + open.length)}
+	// What the real shadows fade into at the box's edge: full sun, unless the material knows better.
+	float fcShadowFar = 1.0;
+${s.slice(at + open.length)}`;
+  const pcf = s.indexOf("float getShadow( sampler2DShadow");
+  const ret = "return mix( 1.0, shadow, shadowIntensity );";
+  const retAt = s.indexOf(ret, pcf);
+  if (pcf < 0 || retAt < 0) throw new Error("shade: the PCF shadow lookup has changed");
+  s = `${s.slice(0, retAt)}vec2 fcIn = min( shadowCoord.xy, 1.0 - shadowCoord.xy );
+			float fcEdge = frustumTest ? clamp( min( fcIn.x, fcIn.y ) / ${SHADOW_FADE.toFixed(4)}, 0.0, 1.0 ) : 0.0;
+			shadow = mix( fcShadowFar, shadow, fcEdge * fcEdge * ( 3.0 - 2.0 * fcEdge ) );
+			${s.slice(retAt)}`;
+  C.shadowmap_pars_fragment = s;
+
+  // The hooks a shaded material sets: how much sun and how much sky reach this point.
+  C.lights_pars_begin = `${C.lights_pars_begin}
+#ifdef FC_SHADE
+	float fcSun = 1.0;
+	float fcAO = 1.0;
+	// The sun is the one light along the sun's direction (the rim light comes from elsewhere).
+	float fcSunPart( const in vec3 dir ) {
+		return dot( dir, normalize( ( viewMatrix * vec4( ${glslVec(SUN_DIR)}, 0.0 ) ).xyz ) ) > 0.999 ? fcSun : 1.0;
+	}
+#endif
+`;
+  let b = C.lights_fragment_begin;
+  const dirAt = b.indexOf("getDirectionalLightInfo( directionalLight, directLight );");
+  const reAt = b.indexOf("RE_Direct(", dirAt);
+  if (dirAt < 0 || reAt < 0) throw new Error("shade: lights_fragment_begin has changed");
+  b = `${b.slice(0, reAt)}#ifdef FC_SHADE
+		directLight.color *= fcSunPart( directLight.direction );
+		#endif
+
+		${b.slice(reAt)}`;
+  C.lights_fragment_begin = b;
+  C.lights_fragment_end = `${C.lights_fragment_end}
+#ifdef FC_SHADE
+	reflectedLight.indirectDiffuse *= fcAO;
+#endif
+`;
+}
+
+/** How much sun (x) and sky (y) reach something that moves about: set each frame from the baked shade. */
+export type ShadeUniform = { value: THREE.Vector2 };
+
+/**
+ * Let a toon material step into the shade: its sun is scaled by `shade.x`
+ * and its sky by `shade.y` (one uniform, which every material of an animal
+ * shares, set each frame where it stands), and the animals' rim of light
+ * dims with the sun (a rim is a highlight, and shade takes highlights away).
+ *
+ * `instanced`: a batch of many, each with its own shade in its instance
+ * color (x: sun, y: sky) in place of a tint; `shade` is then unused.
+ *
+ * Chains onto what the material already does, and keeps it apart in
+ * three.js's program cache.
+ */
+export function shadeToon(mat: THREE.Material, shade: ShadeUniform | null, instanced = false): void {
+  const before = mat.onBeforeCompile;
+  const beforeKey = mat.customProgramCacheKey;
+  const ownKey = beforeKey !== THREE.Material.prototype.customProgramCacheKey;
+  mat.defines = { ...(mat.defines ?? {}), FC_SHADE: "" };
+  mat.onBeforeCompile = function (this: THREE.Material, shader, r) {
+    before.call(this, shader, r);
+    if (instanced) {
+      shader.vertexShader = shader.vertexShader.replace("#include <common>", "#include <common>\nvarying vec2 vFcShade;").replace(
+        "#include <color_vertex>",
+        `#if defined( USE_COLOR_ALPHA )
+	vColor = vec4( 1.0 );
+#elif defined( USE_COLOR ) || defined( USE_INSTANCING_COLOR )
+	vColor = vec3( 1.0 );
+#endif
+#ifdef USE_COLOR
+	vColor *= color;
+#endif
+#ifdef USE_INSTANCING_COLOR
+	// Not a tint: how much sun and sky reach this one.
+	vFcShade = instanceColor.xy;
+#else
+	vFcShade = vec2( 1.0 );
+#endif`,
+      );
+      shader.fragmentShader = shader.fragmentShader
+        .replace("#include <common>", "#include <common>\nvarying vec2 vFcShade;")
+        .replace("#include <lights_fragment_begin>", "fcSun = vFcShade.x;\nfcAO = vFcShade.y;\n#include <lights_fragment_begin>");
+    } else {
+      shader.uniforms.uFcShade = shade ?? { value: new THREE.Vector2(1, 1) };
+      shader.fragmentShader = shader.fragmentShader
+        .replace("#include <common>", "#include <common>\nuniform vec2 uFcShade;")
+        .replace("#include <lights_fragment_begin>", "fcSun = uFcShade.x;\nfcAO = uFcShade.y;\n#include <lights_fragment_begin>");
+    }
+    // The animals' rim of light (see critters.ts) dims in the shade.
+    shader.fragmentShader = shader.fragmentShader.replace("* 0.2 * (1.0 - vInk)", "* 0.2 * (1.0 - vInk) * mix( 0.2, 1.0, fcSun )");
+  };
+  mat.customProgramCacheKey = function (this: THREE.Material) {
+    return `${ownKey ? beforeKey.call(this) : before.toString()}|shade${instanced ? "-i" : ""}`;
+  };
+  mat.needsUpdate = true;
+}
+
+/**
+ * How much sun and sky reach something `height` tall standing at (x, z),
+ * from the baked shade's numbers at two spots: the sun where its body's
+ * middle would cast its shadow on the ground (the sun's ray through it
+ * meets the ground there), the sky at its feet, softened, since only its
+ * lower half is down among what hides the sky.
+ */
+export function shadeFor(sample: (x: number, z: number) => { sun: number; sky: number }, x: number, z: number, height: number, out: THREE.Vector2): THREE.Vector2 {
+  const flat = Math.hypot(SUN_DIR.x, SUN_DIR.z);
+  const run = ((height * 0.55) / SUN_DIR.y) * flat;
+  const sun = sample(x - (SUN_DIR.x / flat) * run, z - (SUN_DIR.z / flat) * run).sun;
+  const sky = sample(x, z).sky;
+  return out.set(sun, 1 - 0.55 * (1 - sky));
+}
+
+/**
+ * How much a stand-in's color (see crowd.ts) dims in the shade: about what
+ * the sun and the sky add to a toon body, which is lit mostly by the sun.
+ */
+export function tokenShade(sun: number, sky: number): number {
+  return (0.62 + 0.38 * sun) * (0.8 + 0.2 * sky);
+}

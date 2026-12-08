@@ -451,6 +451,10 @@ export const sfx = {
   pick() {
     tone("triangle", 880, 1320, 0.08, 0, 0.15);
   },
+  /** Moving the focus ring round a menu: a quiet tick. */
+  hover() {
+    tone("sine", 1480, 1480, 0.035, 0, 0.05);
+  },
   whistle() {
     tone("sine", 1800, 1800, 0.12, 0, 0.18);
     tone("sine", 1800, 2200, 0.3, 0, 0.18, 0.16);
@@ -461,6 +465,17 @@ export const sfx = {
   use(pan: number, near: number) {
     tone("sawtooth", 300, 900, 0.22, pan, 0.12 * near);
     hiss(0.25, 3000, pan, 0.12 * near);
+  },
+  /** Your hit landing on a rival: a short, dry thwack under the spark. */
+  confirm(pan: number, big = false) {
+    if (!allowSfx("confirm", 0.5, 0.05)) return;
+    tone("square", big ? 220 : 300, big ? 70 : 110, big ? 0.12 : 0.08, pan, big ? 0.3 : 0.22, 0, "pop");
+    hiss(big ? 0.1 : 0.06, 2000, pan, big ? 0.45 : 0.32, "pop");
+  },
+  /** A shot coming at you from off screen: a quick rising whistle. */
+  incoming(pan: number) {
+    if (!allowSfx("incoming", 0.5, 0.25)) return;
+    tone("sine", 900, 1900, 0.22, pan, 0.07);
   },
   block(pan: number, near: number) {
     if (!allowSfx("block", near, 0.06)) return;
@@ -574,5 +589,15 @@ export function buzz(ms: number | number[]): void {
     navigator.vibrate?.(ms);
   } catch {
     // No vibration here.
+  }
+  // A pad with rumble motors shakes too, for the buzz's total length.
+  const length = Array.isArray(ms) ? ms.reduce((sum, v, i) => (i % 2 === 0 ? sum + v : sum), 0) : ms;
+  try {
+    for (const p of navigator.getGamepads?.() ?? []) {
+      const motor = p?.vibrationActuator as { playEffect?: (kind: string, o: object) => Promise<unknown> } | null | undefined;
+      if (p?.connected && motor?.playEffect) void motor.playEffect("dual-rumble", { duration: Math.min(400, length), strongMagnitude: 0.45, weakMagnitude: 0.3 }).catch(() => {});
+    }
+  } catch {
+    // No pads here.
   }
 }

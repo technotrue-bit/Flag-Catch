@@ -72,14 +72,17 @@ export function mapRect(bottom: Rect, ratio: number, reserveTop = 0): Rect {
   return { x: bottom.x + (bottom.w - w) / 2, y: bottom.y + reserveTop + (room - h) / 2, w, h };
 }
 
+/** The scoreboard's row height on the bottom screen. */
+export const BOARD_ROW_DS = 14;
+
 /** Room the scoreboard wants above the map for `rows` rows a team (a header, the rows, and a margin round it). */
 export function boardReserve(bottom: Rect, rows: number): number {
-  return Math.min(Math.round(bottom.h * 0.32), 10 + 18 + 12 * rows + 6);
+  return Math.min(Math.round(bottom.h * 0.32), 10 + BOARD_ROW_DS + 12 + BOARD_ROW_DS * rows + 6);
 }
 
 /** The safe area insets, read off a hidden element padded by env(). */
 let probe: HTMLElement | null = null;
-function readInsets(): Insets {
+export function readInsets(): Insets {
   if (!probe) {
     probe = document.createElement("div");
     probe.style.cssText =

@@ -6,6 +6,7 @@
  */
 import { DAILY_BONUS, dayBefore } from "./daily";
 import type { Mode } from "./sim";
+import { cosmeticsOpen, giftFor, masteryGain, masteryLevel, masteryOf, STAR, STAR_MASK } from "./mastery";
 
 export interface Progress {
   /** Points earned over every match. */
@@ -23,6 +24,13 @@ export interface Progress {
   dev: Record<string, Tally>;
   /** Daily Flag: the last day cleared, the run of days in a row up to it, and the longest run. */
   daily: DailyRun;
+  /**
+   * Mastery points each device earned with each animal (see mastery.ts). Kept per device, like `dev`, so two
+   * phones' play adds up: an animal's mastery is the sum over devices.
+   */
+  mx: Record<string, Record<string, number>>;
+  /** Stars won on each world, as bits (see STAR in mastery.ts). Merging two saves keeps every star either had. */
+  stars: Record<string, number>;
 }
 
 export interface DailyRun {
@@ -86,7 +94,7 @@ const ID = /^[a-z0-9]{1,24}$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 export function fresh(): Progress {
-  return { points: 0, best: {}, played: 0, wins: 0, extra: [], dev: {}, daily: { last: "", streak: 0, best: 0 } };
+  return { points: 0, best: {}, played: 0, wins: 0, extra: [], dev: {}, daily: { last: "", streak: 0, best: 0 }, mx: {}, stars: {} };
 }
 
 const count = (n: unknown): number => (typeof n === "number" && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0);
@@ -134,6 +142,17 @@ export function parse(raw: unknown, device: string): Progress {
   if (typeof r.daily === "object" && r.daily !== null && !Array.isArray(r.daily)) {
     const d = r.daily as Record<string, unknown>;
     if (typeof d.last === "string" && DAY.test(d.last) && count(d.streak) > 0) p.daily = { last: d.last, streak: count(d.streak), best: Math.max(count(d.best), count(d.streak)) };
+  }
+  if (typeof r.stars === "object" && r.stars !== null && !Array.isArray(r.stars)) {
+    for (const [world, bits] of Object.entries(r.stars)) if (ID.test(world) && count(bits) > 0) p.stars[world] = count(bits) & STAR_MASK;
+  }
+  if (typeof r.mx === "object" && r.mx !== null && !Array.isArray(r.mx)) {
+    for (const [id, per] of Object.entries(r.mx)) {
+      if (!ID.test(id) || typeof per !== "object" || per === null || Array.isArray(per) || Object.keys(p.mx).length >= MAX_DEVICES) continue;
+      const row: Record<string, number> = {};
+      for (const [animal, n] of Object.entries(per)) if (ID.test(animal) && count(n) > 0) row[animal] = count(n);
+      p.mx[id] = row;
+    }
   }
   if (Array.isArray(r.extra)) p.extra = [...new Set(r.extra.filter((x): x is string => typeof x === "string" && ID.test(x)))];
   const dev = typeof r.dev === "object" && r.dev !== null && !Array.isArray(r.dev) ? (r.dev as Record<string, unknown>) : null;
@@ -190,6 +209,12 @@ export function merge(into: Progress, other: Progress): boolean {
   }
   for (const [world, score] of Object.entries(other.best)) into.best[world] = Math.max(into.best[world] ?? 0, score);
   for (const id of other.extra) if (!into.extra.includes(id)) into.extra.push(id);
+  for (const [world, bits] of Object.entries(other.stars)) into.stars[world] = (into.stars[world] ?? 0) | bits;
+  for (const [id, per] of Object.entries(other.mx)) {
+    const mine = into.mx[id] ?? (Object.keys(into.mx).length < MAX_DEVICES ? (into.mx[id] = {}) : null);
+    if (!mine) continue;
+    for (const [animal, n] of Object.entries(per)) mine[animal] = Math.max(mine[animal] ?? 0, n);
+  }
   // The run that reached the later day wins; on the same day, the longer one.
   const a = into.daily;
   const b = other.daily;
@@ -226,11 +251,33 @@ export interface Award {
   record: boolean;
   /** Ids opened by this match. */
   opened: string[];
+  /** The animal played, its mastery level before and after, and its mastery points gained. */
+  mastery?: { animal: string; from: number; to: number; gained: number };
+  /** Stars this match won on its world (bits, see STAR). */
+  stars?: number;
+  /** Cosmetics this match opened (see cosmeticsOpen in mastery.ts). */
+  gifts?: string[];
+}
+
+/** What else a match counts for, past its points. */
+export interface MatchFacts {
+  /** The animal you rode, for its mastery. */
+  animal?: string;
+  /** The rivals played Hard. */
+  hard?: boolean;
 }
 
 /** Pay out a finished match: your points plus a win or draw bonus. */
-export function award(p: Progress, world: string, myScore: number, result: "win" | "draw" | "loss", device = "local"): Award {
+export function award(
+  p: Progress,
+  world: string,
+  myScore: number,
+  result: "win" | "draw" | "loss",
+  device = "local",
+  facts: MatchFacts = {},
+): Award {
   const before = unlocked(p);
+  const giftsBefore = cosmeticsOpen(p);
   const gained = Math.max(0, Math.round(myScore)) + (result === "win" ? WIN_BONUS : result === "draw" ? DRAW_BONUS : 0);
   const mine = (p.dev[device] ??= { points: 0, played: 0, wins: 0 });
   mine.points += gained;
@@ -240,7 +287,39 @@ export function award(p: Progress, world: string, myScore: number, result: "win"
   const record = myScore > (p.best[world] ?? 0);
   if (record) p.best[world] = Math.round(myScore);
   const opened = [...unlocked(p)].filter((id) => !before.has(id));
-  return { gained, record, opened };
+  const out: Award = { gained, record, opened };
+  if (facts.animal && ID.test(facts.animal)) {
+    const from = masteryLevel(masteryOf(p, facts.animal));
+    const add = masteryGain(myScore, result);
+    const row = (p.mx[device] ??= {});
+    row[facts.animal] = (row[facts.animal] ?? 0) + add;
+    const to = masteryLevel(masteryOf(p, facts.animal));
+    out.mastery = { animal: facts.animal, from, to, gained: add };
+    // Each new level rolls once for a surprise gift (fixed by device, animal and level).
+    for (let level = from + 1; level <= to; level++) {
+      const gift = giftFor(p, device, facts.animal, level);
+      if (gift) p.extra.push(gift);
+    }
+  }
+  if (result === "win" && ID.test(world)) {
+    const had = p.stars[world] ?? 0;
+    const now = had | STAR.win | (facts.hard ? STAR.hard : 0);
+    p.stars[world] = now;
+    if (now !== had) out.stars = now & ~had;
+  }
+  out.gifts = [...cosmeticsOpen(p)].filter((id) => !giftsBefore.has(id));
+  return out;
+}
+
+/**
+ * The world's hidden golden acorn picked up: its secret star. Returns the cosmetics it opened, or null when this
+ * world's acorn was already found.
+ */
+export function findSecret(p: Progress, world: string): string[] | null {
+  if (!ID.test(world) || (p.stars[world] ?? 0) & STAR.secret) return null;
+  const before = cosmeticsOpen(p);
+  p.stars[world] = (p.stars[world] ?? 0) | STAR.secret;
+  return [...cosmeticsOpen(p)].filter((id) => !before.has(id));
 }
 
 export interface DailyAward {

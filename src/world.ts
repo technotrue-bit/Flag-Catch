@@ -3,6 +3,14 @@
  * power up stations. Built for one map; rebuilt when the team size changes.
  */
 import * as THREE from "three";
+import { DITHER_GLSL, ditherByOpacity } from "./dither";
+import { type Daytime, lightFor } from "./daytime";
+import { buildWildlife } from "./wildlife";
+import { ATMO, SUN_DIR, atmosphereFor, setAtmosphere } from "./atmos";
+import { type Splashes, rainSplashes, rainStreaks } from "./rain";
+import { bakeDepth, depthNorm, seaMaterial, wetGround } from "./sea";
+import { buildTiles } from "./tiles";
+import { type SkyLook, type Sunbeams, buildSunbeams, skyLookFor } from "./sky";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { addBulbs, bulbMaterial, bulbsAlike, fuseParts, mergeStatic } from "./merge";
 import {
@@ -28,9 +36,12 @@ import { TEAMS } from "./palette";
 import { mulberry32 } from "./rng";
 import type { Match } from "./sim";
 import type { WorldDef, WorldPalette } from "./worlds";
-import { BRIDGES, WATER_Y, WORLD_HALF_X, WORLD_HALF_Z, ZONE_EDGE, groundHeight, landOf, mapScale, onBridge, roadStrength, worldCaveSpots } from "./terrain";
+import { BRIDGES, WATER_Y, WORLD_HALF_X, WORLD_HALF_Z, ZONE_EDGE, groundHeight, isWater, landOf, mapScale, onBridge, roadStrength, worldCaveSpots } from "./terrain";
 import { type Scenery, sceneryFor } from "./look";
 import { overHorizon } from "./globe";
+import { SHADOW_REACH, SUN_BACK, shadowBoxCenter, shadowWeight } from "./shade";
+import { type Bake, BAKE_LAYER, bakeShade, bakedGround, heightGridOf, markCasters } from "./bake";
+import { footOpen, readsOpenness, setOpenness, standingShade } from "./occlusion";
 import { type BiomeChristmasProfile, type HolidayTheme, christmasProfileFor } from "./holiday";
 import type { WeatherState } from "./weather";
 
@@ -45,10 +56,14 @@ export interface World {
   flash(): void;
   /** Take everything back out of the scene. */
   dispose(): void;
+  /** The ground's baked shade (see bake.ts): how much sun and sky reach each square. Null with no renderer to bake it. */
+  readonly shade: Bake | null;
+  /** The sun's strength against a clear midday's (less in rain, dusk and at night), for the soft shadows. */
+  readonly sunPower: number;
+  /** How much of a real-time shadow something at (x, y, z) casts: 1 in High's shadow box, fading to 0 at its edge; 0 below High. */
+  realShadow(x: number, y: number, z: number): number;
 }
 
-/** Where the sun shines from. */
-const SUN_DIR = new THREE.Vector3(-40, 80, 30).normalize();
 
 export function buildWorld(
   scene: THREE.Scene,
@@ -56,6 +71,8 @@ export function buildWorld(
   look: Scenery = sceneryFor("normal"),
   renderer?: THREE.WebGLRenderer,
   holiday: HolidayTheme = "none",
+  /** The light of day this match is played in (see daytime.ts). */
+  time: Daytime = "day",
 ): World {
   const def = match.world;
   const xmas: BiomeChristmasProfile | null = holiday === "christmas" ? christmasProfileFor(def.id) : null;
@@ -76,6 +93,14 @@ export function buildWorld(
       fog: mixHex(P.fog, xmas.fogTint, xmas.skyBlend),
     };
   }
+  const day = lightFor(P, time);
+  P = day.palette;
+  const stormy = !!(def.storm || def.visualStorm);
+  const isLava = def.liquid === "lava";
+  // The air (see atmos.ts): mist, warmth toward the sun and cloud shadows drifting with the wind.
+  const drift = (stormy ? 3.8 : 1 + match.weather.windVisual * 1.4) * 1.1;
+  setAtmosphere(atmosphereFor(time, match.weather.rain, stormy, isLava, !look.atmosphere), drift, drift * 0.2);
+  const skyLook = skyLookFor(time, match.weather.rain + (stormy ? 0.7 : 0), isLava);
   const group = new THREE.Group();
   scene.add(group);
   scene.background = skyTexture(P);
@@ -88,10 +113,13 @@ export function buildWorld(
   if (bulbsAlike(bulbMats)) owned.push(bulbMaterial(bulbMats));
 
   // A strong sky fill and a gentler sun keep the shading soft and friendly.
-  // With shadows on, the sun takes a bigger share so the shade reads.
-  const hemi = new THREE.HemisphereLight(P.hemiSky, P.hemiGround, look.shadows ? 1.45 : 1.85);
+  // With shade (High's shadows, or the baked shade every level has when
+  // there's a renderer to bake it), the sun takes a bigger share so the
+  // shade reads.
+  const shaded = look.shadows || renderer !== undefined;
+  const hemi = new THREE.HemisphereLight(P.hemiSky, P.hemiGround, (shaded ? 1.45 : 1.85) * day.fillPower);
   group.add(hemi);
-  const sun = new THREE.DirectionalLight(P.sun, (look.shadows ? 2.5 : 1.9) * (rainy ? 0.82 : 1));
+  const sun = new THREE.DirectionalLight(P.sun, (shaded ? 2.5 : 1.9) * (rainy ? 0.82 : 1) * day.sunPower);
   sun.position.copy(SUN_DIR).multiplyScalar(100);
   group.add(sun);
   group.add(sun.target);
@@ -101,10 +129,14 @@ export function buildWorld(
     const box = sun.shadow.camera;
     box.left = box.bottom = -SHADOW_REACH;
     box.right = box.top = SHADOW_REACH;
-    box.near = 1;
-    box.far = 240;
-    sun.shadow.bias = -0.0012;
-    sun.shadow.normalBias = 0.07;
+    // The box is centered at your height (see shadowBoxCenter), so 150 m of
+    // depth holds anything from 60 m above you to 50 m below; kept that
+    // tight so a few centimeters of bias is plenty. Little bias means
+    // shadows meet the feet and trunks that cast them.
+    box.near = SUN_BACK - 80;
+    box.far = SUN_BACK + 70;
+    sun.shadow.bias = -0.0003;
+    sun.shadow.normalBias = 0.05;
     sun.shadow.radius = 2.5;
   }
   const back = new THREE.DirectionalLight(P.skyHorizon, 0.45);
@@ -113,11 +145,30 @@ export function buildWorld(
 
   const myTeam: 0 | 1 = match.players[match.localPlayerId]?.team ?? 0;
   const visTeam = (t: 0 | 1): 0 | 1 => (t === myTeam ? 0 : 1);
-  const ground = buildGround(P, def, look, xmas, myTeam);
-  ground.receiveShadow = look.shadows;
-  group.add(ground);
+  // The ground in tiles (see tiles.ts): only the tiles in view are drawn, and far ones with fewer triangles.
+  const groundGrid = buildGround(P, def, look, xmas, myTeam);
+  const groundMat = groundGrid.material;
+  const groundTiles = buildTiles(groundGrid.geo, groundGrid.cols, groundGrid.rows, {
+    size: GROUND_TILE,
+    strides: [1, 2, 4],
+    reaches: look.level === "low" ? [32, 64] : [48, 96],
+    skirt: 1.5,
+    sea: WATER_Y,
+    lift: 0,
+    material: () => groundMat,
+    receiveShadow: look.shadows,
+    // Hills and cliffs shade the ground beyond them. Only the slopes facing
+    // away from the sun are drawn into the shadow map (three.js draws a
+    // shape's back for its shadow), so the ground never shades itself where
+    // the sun shines on it.
+    castShadow: look.shadows,
+  });
+  // The ground's heights, kept for the baked shade (see bake.ts), worked out once the island is built.
+  const groundHeights = heightGridOf(groundGrid.geo, groundGrid.cols, groundGrid.rows);
+  groundGrid.geo.dispose();
+  group.add(groundTiles.group);
 
-  const sky = look.skyDome ? buildSkyDome(P) : null;
+  const sky = look.skyDome ? buildSkyDome(P, skyLook) : null;
   if (sky) {
     group.add(sky);
     owned.push(sky.geometry, sky.material as THREE.Material);
@@ -126,22 +177,48 @@ export function buildWorld(
   // Cut into squares of about 8 m so the sea can curve with the globe.
   const seaW = WORLD_HALF_X * 2 + 600;
   const seaL = WORLD_HALF_Z * 2 + 600;
-  const waterGeo = new THREE.PlaneGeometry(seaW, seaL, Math.ceil(seaW / 8), Math.ceil(seaL / 8));
+  const seaCols = Math.ceil(seaW / 8);
+  const seaRows = Math.ceil(seaL / 8);
+  const waterGeo = new THREE.PlaneGeometry(seaW, seaL, seaCols, seaRows);
   waterGeo.rotateX(-Math.PI / 2);
   const lava = def.liquid === "lava";
   const rich = look.richWater ? richLiquid(P, lava, waterGeo, renderer) : null;
   if (rich) owned.push(rich);
-  const water = new THREE.Mesh(
-    waterGeo,
-    rich
-      ? rich.material
-      : lava
-        ? new THREE.MeshToonMaterial({ color: P.waterShallow, gradientMap: RAMP, emissive: P.waterDeep, emissiveIntensity: 0.7 })
-        : new THREE.MeshToonMaterial({ color: P.waterShallow, gradientMap: RAMP, transparent: true, opacity: 0.74 }),
-  );
+  const waterMat: THREE.MeshToonMaterial | THREE.MeshStandardMaterial = rich
+    ? rich.material
+    : lava
+      ? new THREE.MeshToonMaterial({ color: P.waterShallow, gradientMap: RAMP, emissive: P.waterDeep, emissiveIntensity: 0.7 })
+      : new THREE.MeshToonMaterial({ color: P.waterShallow, gradientMap: RAMP, transparent: true, opacity: 0.74 });
+  // The shoreline (see sea.ts): clear shallows, deep water, lapping foam, swell and whitecaps out past the island.
+  let sea: { time: THREE.IUniform<number> } | null = null;
+  /** Open deep water, drawn solid: nothing shows through it, so it needn't be blended over what's behind. */
+  let deepMat: THREE.MeshToonMaterial | THREE.MeshStandardMaterial | null = null;
+  if (look.atmosphere && !lava) {
+    const depth = bakeDepth(groundHeight, WATER_Y, WORLD_HALF_X, WORLD_HALF_Z);
+    owned.push(depth.texture);
+    const rough = stormy ? 1 : match.weather.rain > 0 ? 0.6 : 0.3;
+    deepMat = waterMat.clone();
+    deepMat.transparent = false;
+    sea = seaMaterial(waterMat, depth, { deep: P.waterDeep, foam: P.foam, swell: 0.25 + 0.4 * rough, caps: rough }, WORLD_HALF_X, WORLD_HALF_Z, [deepMat]);
+  }
+  // The sea in tiles too, all of one detail (it's flat; the swell is worked out on the GPU).
+  const waterTiles = buildTiles(waterGeo, seaCols + 1, seaRows + 1, {
+    size: SEA_TILE,
+    strides: [1],
+    reaches: [],
+    skirt: 0,
+    sea: WATER_Y,
+    // The swell lifts far water a little over its resting height.
+    lift: 1.5,
+    material: (x0, z0, x1, z1) => (deepMat && allDeep(x0, z0, x1, z1) ? deepMat : waterMat),
+    receiveShadow: look.shadows && !lava,
+  });
+  const water = waterTiles.group;
   water.position.y = WATER_Y;
-  water.receiveShadow = look.shadows && !lava;
   group.add(water);
+  // Wet sand along the waterline, and a wet sheen in rain.
+  const snowy = def.id === "frost" || def.id === "snowpeak" || !!xmas;
+  const groundWet = look.atmosphere && !lava ? wetGround(groundMat, rainy && !snowy ? Math.min(1, match.weather.rain + 0.25) : stormy && !snowy ? 0.6 : 0) : null;
 
   // Conquest caves & destructible buildings (placed before trees so trees clear them).
   const caveSpots = def.caves ? worldCaveSpots() : [];
@@ -241,11 +318,13 @@ export function buildWorld(
   const tmp = new THREE.Matrix4();
   /** Tall single pieces (base banners) that fade like the trees, worked out here rather than on the GPU. */
   const faders: Array<{ at: THREE.Vector3; mat: THREE.MeshToonMaterial; mesh: THREE.Mesh }> = [];
-  group.add(buildFlowersAndRocks(match, rng, def, look));
-  group.add(buildProps(match, rng, def, look));
+  /** Patches of flowers, pebbles and props, each drawn only while near enough to see. */
+  const smalls: SmallPatch[] = [];
+  group.add(buildFlowersAndRocks(match, rng, def, look, smalls));
+  group.add(buildProps(match, rng, def, look, smalls));
   const clouds = buildClouds(rng, def, match.weather);
   group.add(clouds.mesh);
-  const weathers = buildWeather(def, match.weather, look, holiday);
+  const weathers = buildWeather(def, match.weather, look, holiday, time);
   for (const w of weathers) {
     group.add(w.points);
     owned.push(w.points.material as THREE.Material);
@@ -257,6 +336,12 @@ export function buildWorld(
   }
   const grass = look.grass && GRASSY.has(def.id) ? buildGrass(match, rng, P, def) : null;
   if (grass) group.add(grass.group);
+  // Birds and leaping fish, on High.
+  const life = look.grass ? buildWildlife(def.id, time, groundHeight, WATER_Y, WORLD_HALF_X, WORLD_HALF_Z, def.liquid !== "lava") : null;
+  if (life) {
+    group.add(life.group);
+    owned.push(life);
+  }
 
   // Holiday decorations: hero Christmas trees, grounded bridge light arches, flag garlands & footprint-checked ground props.
   const slopeAt = (x: number, z: number, h: number) =>
@@ -494,8 +579,6 @@ export function buildWorld(
         inst.computeBoundingSphere();
         inst.castShadow = !ghost && !(part.mat instanceof THREE.MeshBasicMaterial);
         if (ghost) {
-          // The ghosts draw after the solid scene, so what's behind shows through.
-          inst.renderOrder = 2;
           ghosts.push({ mesh: inst, x: (px + 0.5) * TREE_PATCH, z: (pz + 0.5) * TREE_PATCH });
         } else solid.meshes.push(inst);
         group.add(inst);
@@ -530,6 +613,12 @@ export function buildWorld(
     // Face the banner toward the island's middle.
     g.rotation.y = Math.atan2(-b.x, -b.z) + Math.PI;
     shade(g, look);
+    // The pad is a floor the animals ride on, a step up from the ground. In
+    // the bake it would shade the ground under it, and the animals on it,
+    // which read their light from the ground (see shadeFor), would look as if
+    // they stood in its shadow. Its own shadow is only a few centimeters wide.
+    const pad = g.getObjectByName("pad");
+    if (pad) pad.castShadow = false;
     group.add(g);
     // The posts and banner stand tall over the base; they fade like trees
     // when the camera looks past them at you.
@@ -538,8 +627,8 @@ export function buildWorld(
     for (const part of g.children) {
       const mesh = part as THREE.Mesh;
       if (!mesh.isMesh || !(mesh.material instanceof THREE.MeshToonMaterial) || mesh.position.y < 1.5) continue;
-      const mat = mesh.material.clone();
-      mat.transparent = true;
+      // Faded through the dither pattern, not blended: see dither.ts.
+      const mat = ditherByOpacity(mesh.material.clone());
       owned.push(mat);
       mesh.material = mat;
       const at = mesh.getWorldPosition(new THREE.Vector3());
@@ -567,7 +656,15 @@ export function buildWorld(
   // Border posts, base pads and station pads never move: they're merged into
   // one shape per material, a handful of draws for the whole island in
   // place of one for every little piece (well over a hundred on the big maps).
-  batchStill(group, new Set<THREE.Object3D>([...faders.map((f) => f.mesh), ...stations.map((v) => v.box), ...keepList]), look);
+  const batches = batchStill(group, new Set<THREE.Object3D>([...faders.map((f) => f.mesh), ...stations.map((v) => v.box), ...keepList, groundTiles.group, water]), look);
+  // Darker at their feet, where they meet the ground; the houses too, in every state.
+  const footCopies = new Map<THREE.Material, THREE.Material>();
+  footShade(batches, footCopies, owned);
+  for (const rig of buildingRigs) {
+    const pieces: THREE.Object3D[] = [];
+    rig.root.traverse((o) => pieces.push(o));
+    footShade(pieces, footCopies, owned);
+  }
 
   // Almost nothing on the island moves: its thousands of pieces have their
   // place worked out once, here, and only these are placed again each frame.
@@ -577,13 +674,50 @@ export function buildWorld(
   if (fairWheel) moving.add(fairWheel);
   freezeStill(group, moving);
 
-  const waterMat = water.material as THREE.MeshToonMaterial | THREE.MeshStandardMaterial;
+  // The baked shade, at every level: the shadows of everything that stands
+  // still, and the darker ground round their feet and in the hollows (see
+  // bake.ts). Buildings are seen as they stand; when one falls, the ground
+  // round it is baked again.
+  let bake: Bake | null = null;
+  if (renderer) {
+    const casters = markCasters(group, new Set<THREE.Object3D>([...moving, groundTiles.group, ...buildingRigs.map((r) => r.root)]));
+    for (const rig of buildingRigs)
+      rig.root.traverse((o) => {
+        if ((o as THREE.Mesh).isMesh && o.castShadow) o.layers.enable(BAKE_LAYER);
+      });
+    bake = bakeShade(renderer, scene, groundHeights, casters);
+    owned.push(bake);
+    bakedGround(groundMat, bake);
+  }
+  const buildingState = match.buildings.map((b) => b.state);
+
+  // Rain splashes and ripples round the camera, and soft sunbeams: placed each frame, so added after the freeze.
+  const splashes: Splashes | null = weathers.some((w) => w.rain) && !snowy && !lava ? rainSplashes(groundHeight, isWater, WATER_Y, look.level === "low" ? 40 : look.level === "high" ? 110 : 75) : null;
+  if (splashes) {
+    group.add(splashes.mesh);
+    owned.push(splashes);
+  }
+  const beams: Sunbeams | null = look.atmosphere && skyLook.beams > 0 ? buildSunbeams(rng, WORLD_HALF_X, WORLD_HALF_Z, groundHeight, skyLook.beams, P.sun) : null;
+  if (beams) {
+    group.add(beams.group);
+    owned.push(beams);
+  }
+
   const shallow = new THREE.Color(P.waterShallow);
   const deep = new THREE.Color(P.waterDeep);
   const hemiBase = hemi.intensity;
   let flashT = 0;
   let lastT = 0;
+  const inBox = new THREE.Vector3();
   return {
+    shade: bake,
+    sunPower: Math.min(1, sun.intensity / 2.5),
+    realShadow(x, y, z) {
+      if (!look.shadows) return 0;
+      // Where it lands in the sun's shadow map, as last drawn.
+      inBox.set(x, y, z).applyMatrix4(sun.shadow.matrix);
+      return shadowWeight(inBox.x, inBox.y);
+    },
     flash() {
       flashT = 0.35;
     },
@@ -593,10 +727,17 @@ export function buildWorld(
       FOLIAGE.uTime.value = t;
       FOLIAGE.uWind.value = 0.7 + m.weather.windVisual * 1.1;
       water.position.y = WATER_Y + Math.sin(t * 0.9) * 0.05;
+      ATMO.w = t;
+      if (sea) sea.time.value = t;
+      if (groundWet) groundWet.time.value = t;
+      if (sky) (sky.material as THREE.ShaderMaterial).uniforms.uTime.value = t;
+      if (splashes && cam) splashes.update(dt, cam);
+      beams?.update(t);
       clouds.update(t);
       if (cam) for (const w of weathers) w.update(dt, cam);
       if (leaves && cam) leaves.update(dt, t, cam, focus, m);
       if (grass) grass.update(t, m, cam);
+      if (life && cam) life.update(t, dt, cam);
       if (fairWheel) fairWheel.rotation.z += dt * 0.28;
       if (bulbMats.length) {
         for (let i = 0; i < bulbMats.length; i++) {
@@ -610,15 +751,31 @@ export function buildWorld(
       }
       for (let i = 0; i < buildingRigs.length; i++) {
         const b = m.buildings[i];
-        if (b) buildingRigs[i].setState(b.state);
+        if (!b) continue;
+        buildingRigs[i].setState(b.state);
+        if (bake && b.state !== buildingState[i]) {
+          // It fell (or was raised): bake the ground round it again, its shadow and all.
+          buildingState[i] = b.state;
+          const reach = Math.max(b.w, b.d) / 2 + b.h + 4;
+          bake.again(b.x - reach, b.z - reach, b.x + reach, b.z + reach);
+        }
       }
       rich?.update(t);
       if (sky && cam) sky.position.copy(cam);
+      if (cam) {
+        groundTiles.update(cam);
+        waterTiles.update(cam);
+      }
       if (cam && focus) {
         SEE.uEye.value.copy(cam);
         // A tree can only stand between the camera and you within a few meters of the camera's reach.
         const reach = GHOST_REACH + TREE_PATCH * 0.71;
         for (const g of ghosts) g.mesh.visible = Math.hypot(g.x - cam.x, g.z - cam.z) < reach;
+        // Small things in patches: not past their reach, nor past the horizon.
+        for (const p of smalls) {
+          const near = Math.max(0, Math.hypot(p.x - cam.x, p.z - cam.z) - TREE_PATCH * 0.71);
+          p.mesh.visible = near < p.reach && !overHorizon(cam.y, near, p.top);
+        }
         // Whole patches of forest past the globe's horizon aren't drawn.
         for (const p of solids) {
           const near = Math.max(0, Math.hypot(p.x - cam.x, p.z - cam.z) - TREE_PATCH * 0.71);
@@ -629,25 +786,20 @@ export function buildWorld(
         for (const f of faders) {
           const see = seeAmount(f.at, cam, focus);
           f.mat.opacity = 1 - 0.8 * see;
-          f.mat.depthWrite = see < 0.01;
         }
         for (const ff of festFaders) {
           ff.group.visible = seeAmount(ff.at, cam, focus) < 0.35;
         }
       }
       if (look.shadows && focus) {
-        // The shadow box rides along with you, stepped a whole shadow pixel
-        // at a time so the edges don't crawl as you move.
-        const texel = (SHADOW_REACH * 2) / sun.shadow.mapSize.x;
-        const fx = Math.round(focus.x / texel) * texel;
-        const fz = Math.round(focus.z / texel) * texel;
-        sun.target.position.set(fx, 0, fz);
-        sun.position.set(fx + SUN_DIR.x * 100, SUN_DIR.y * 100, fz + SUN_DIR.z * 100);
+        // The shadow box rides ahead of you, the way you look (see shade.ts).
+        shadowBoxCenter(focus, cam ?? focus, (SHADOW_REACH * 2) / sun.shadow.mapSize.x, sun.target.position);
+        sun.position.copy(sun.target.position).addScaledVector(SUN_DIR, SUN_BACK);
       }
       flashT = Math.max(0, flashT - dt);
       hemi.intensity = hemiBase + flashT * 6;
       if (lava) waterMat.emissiveIntensity = (rich ? 0.95 : 0.6) + 0.25 * Math.sin(t * 1.7) + 0.1 * Math.sin(t * 4.3);
-      waterMat.color.copy(shallow).lerp(deep, 0.25 + 0.1 * Math.sin(t * 0.5));
+      if (!sea) waterMat.color.copy(shallow).lerp(deep, 0.25 + 0.1 * Math.sin(t * 0.5));
       m.stations.forEach((st, i) => {
         const v = stations[i];
         if (!v) return;
@@ -668,9 +820,11 @@ export function buildWorld(
       });
       for (const g of shapes) g.dispose();
       if (scene.background instanceof THREE.Texture) scene.background.dispose();
-      (ground.material as THREE.Material).dispose();
-      (water.material as THREE.Material).dispose();
-      ground.geometry.dispose();
+      groundMat.dispose();
+      waterMat.dispose();
+      deepMat?.dispose();
+      groundTiles.dispose();
+      waterTiles.dispose();
       waterGeo.dispose();
       grass?.dispose();
       for (const o of owned) o.dispose();
@@ -682,13 +836,23 @@ function mixHex(a: string, b: string, t: number): string {
   return "#" + new THREE.Color(a).lerp(new THREE.Color(b), t).getHexString();
 }
 
-function buildGround(P: WorldPalette, def: WorldDef, look: Scenery, xmas: BiomeChristmasProfile | null, myTeam: 0 | 1 = 0): THREE.Mesh {
+/** The ground's full grid, before it's cut into tiles: the geometry, its points along each side, and its material. */
+interface GroundGrid {
+  geo: THREE.PlaneGeometry;
+  cols: number;
+  rows: number;
+  material: THREE.MeshToonMaterial;
+}
+
+function buildGround(P: WorldPalette, def: WorldDef, look: Scenery, xmas: BiomeChristmasProfile | null, myTeam: 0 | 1 = 0): GroundGrid {
   const w = WORLD_HALF_X * 2 + 30;
   const l = WORLD_HALF_Z * 2 + 30;
   // About a meter per square on Home Isle; coarser on the giants so the
-  // ground stays one cheap mesh (the toon look hides the difference).
+  // ground stays cheap (the toon look hides the difference).
   const cell = Math.max(1, Math.sqrt((w * l) / 90000));
-  const geo = new THREE.PlaneGeometry(w, l, Math.round(w / cell), Math.round(l / cell));
+  const segX = Math.round(w / cell);
+  const segZ = Math.round(l / cell);
+  const geo = new THREE.PlaneGeometry(w, l, segX, segZ);
   geo.rotateX(-Math.PI / 2);
   const pos = geo.attributes.position as THREE.BufferAttribute;
   const colors = new Float32Array(pos.count * 3);
@@ -764,7 +928,15 @@ function buildGround(P: WorldPalette, def: WorldDef, look: Scenery, xmas: BiomeC
   }
   geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
   geo.computeVertexNormals();
-  return new THREE.Mesh(geo, new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP }));
+  // Tiles need no texture coordinates.
+  geo.deleteAttribute("uv");
+  return { geo, cols: segX + 1, rows: segZ + 1, material: new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP }) };
+}
+
+/** True when the sea over this box is all deep (DEEP meters or more), checked every 4 m. */
+function allDeep(x0: number, z0: number, x1: number, z1: number): boolean {
+  for (let x = x0 - 2; x <= x1 + 2; x += 4) for (let z = z0 - 2; z <= z1 + 2; z += 4) if (depthNorm(groundHeight(x, z), WATER_Y) < 1) return false;
+  return true;
 }
 
 function skyTexture(P: WorldPalette): THREE.Texture {
@@ -830,7 +1002,52 @@ function buildClouds(rng: () => number, def: WorldDef, weather: WeatherState): C
 }
 
 /** Flower patches on the grass and small rocks on the beaches, as two instanced batches. */
-function buildFlowersAndRocks(match: Match, rng: () => number, def: WorldDef, look: Scenery): THREE.Group {
+/** A patch of small scattered things, drawn only while near enough to see. */
+interface SmallPatch {
+  mesh: THREE.InstancedMesh;
+  x: number;
+  z: number;
+  /** The patch's highest point, for the horizon check. */
+  top: number;
+  /** How far away it's still drawn, in meters. */
+  reach: number;
+}
+
+/**
+ * Small things scattered over the island, in square patches (one instanced
+ * batch each), so the camera only draws the patches it can see and that are
+ * near enough to matter. Tiny things vanish into the distance anyway.
+ */
+function scatterPatches(g: THREE.Group, smalls: SmallPatch[], geo: THREE.BufferGeometry, mat: THREE.Material, spots: THREE.Matrix4[], colors: THREE.Color[] | null, reach: number, cast: boolean, receive: boolean): void {
+  const lists = new Map<string, number[]>();
+  spots.forEach((m, i) => {
+    const key = `${Math.floor(m.elements[12] / TREE_PATCH)},${Math.floor(m.elements[14] / TREE_PATCH)}`;
+    let list = lists.get(key);
+    if (!list) lists.set(key, (list = []));
+    list.push(i);
+  });
+  for (const [key, list] of lists) {
+    const [px, pz] = key.split(",").map(Number);
+    const inst = new THREE.InstancedMesh(geo, mat, list.length);
+    let top = -Infinity;
+    list.forEach((at, k) => {
+      inst.setMatrixAt(k, spots[at]);
+      if (colors) inst.setColorAt(k, colors[at]);
+      top = Math.max(top, spots[at].elements[13]);
+    });
+    inst.computeBoundingSphere();
+    inst.castShadow = cast;
+    inst.receiveShadow = receive;
+    g.add(inst);
+    smalls.push({ mesh: inst, x: (px + 0.5) * TREE_PATCH, z: (pz + 0.5) * TREE_PATCH, top: top + 2, reach });
+  }
+}
+
+/** Flowers go first into the distance; small rocks and props a little later. */
+const FLOWER_REACH = 60;
+const PROP_REACH = 95;
+
+function buildFlowersAndRocks(match: Match, rng: () => number, def: WorldDef, look: Scenery, smalls: SmallPatch[]): THREE.Group {
   const g = new THREE.Group();
   const clear = (x: number, z: number) =>
     !onBridge(x, z) &&
@@ -855,17 +1072,18 @@ function buildFlowersAndRocks(match: Match, rng: () => number, def: WorldDef, lo
       flowerSpots.push([x, h + 0.12, z, color]);
     }
   }
-  const flowers = new THREE.InstancedMesh(flowerGeo, new THREE.MeshToonMaterial({ color: "#ffffff", gradientMap: RAMP }), Math.max(1, flowerSpots.length));
-  const m = new THREE.Matrix4();
-  const col = new THREE.Color();
-  flowerSpots.forEach(([x, y, z, ci], i) => {
-    m.makeTranslation(x, y, z);
-    flowers.setMatrixAt(i, m);
-    flowers.setColorAt(i, col.set(petals[ci]));
-  });
-  flowers.count = flowerSpots.length;
-  flowers.computeBoundingSphere();
-  g.add(flowers);
+  const petalColors = petals.map((c) => new THREE.Color(c));
+  scatterPatches(
+    g,
+    smalls,
+    flowerGeo,
+    new THREE.MeshToonMaterial({ color: "#ffffff", gradientMap: RAMP }),
+    flowerSpots.map(([x, y, z]) => new THREE.Matrix4().makeTranslation(x, y, z)),
+    flowerSpots.map(([, , , ci]) => petalColors[ci]),
+    FLOWER_REACH,
+    false,
+    false,
+  );
 
   const rockGeo = new THREE.DodecahedronGeometry(0.5, 0);
   const rockSpots: THREE.Matrix4[] = [];
@@ -882,12 +1100,9 @@ function buildFlowersAndRocks(match: Match, rng: () => number, def: WorldDef, lo
     q.setFromEuler(e.set(rng() * 0.6, rng() * Math.PI * 2, rng() * 0.6));
     rockSpots.push(new THREE.Matrix4().compose(new THREE.Vector3(x, h - 0.08, z), q, new THREE.Vector3(sc * 1.2, sc * 0.6, sc)));
   }
-  const rocks = new THREE.InstancedMesh(rockGeo, new THREE.MeshToonMaterial({ color: def.palette.rock, gradientMap: RAMP }), Math.max(1, rockSpots.length));
-  rockSpots.forEach((mtx, i) => rocks.setMatrixAt(i, mtx));
-  rocks.count = rockSpots.length;
-  rocks.computeBoundingSphere();
-  rocks.castShadow = rocks.receiveShadow = look.shadows;
-  g.add(rocks);
+  // Darker at the foot, where they sit in the ground (see occlusion.ts).
+  standingShade(rockGeo, 0.4);
+  scatterPatches(g, smalls, rockGeo, readsOpenness(new THREE.MeshToonMaterial({ color: def.palette.rock, gradientMap: RAMP })), rockSpots, null, PROP_REACH, true, look.shadows);
   return g;
 }
 
@@ -896,7 +1111,7 @@ function buildFlowersAndRocks(match: Match, rng: () => number, def: WorldDef, lo
  * floes on the cold sea, crystals round the storm spire, bleached bones on
  * the dunes and glowing rocks along the lava.
  */
-function buildProps(match: Match, rng: () => number, def: WorldDef, look: Scenery): THREE.Group {
+function buildProps(match: Match, rng: () => number, def: WorldDef, look: Scenery, smalls: SmallPatch[]): THREE.Group {
   const g = new THREE.Group();
   const area = (WORLD_HALF_X * WORLD_HALF_Z) / (60 * 137);
   const clear = (x: number, z: number) =>
@@ -929,15 +1144,14 @@ function buildProps(match: Match, rng: () => number, def: WorldDef, look: Scener
       tints.push(colors ? Math.floor(rng() * colors.length) : 0);
     }
     if (!mats.length) return;
-    const inst = new THREE.InstancedMesh(geo, mat, mats.length);
-    const c = new THREE.Color();
-    mats.forEach((m, i) => {
-      inst.setMatrixAt(i, m);
-      if (colors) inst.setColorAt(i, c.set(colors[tints[i]]));
-    });
-    inst.computeBoundingSphere();
-    inst.castShadow = inst.receiveShadow = look.shadows;
-    g.add(inst);
+    const palette = colors?.map((c) => new THREE.Color(c));
+    // Only props that stand up a meter or so cast a shadow worth its cost.
+    geo.computeBoundingBox();
+    const height = (geo.boundingBox!.max.y - geo.boundingBox!.min.y) * ((size[0] + size[1]) / 2) * flat;
+    const tall = (geo.boundingBox!.max.y - geo.boundingBox!.min.y) * size[1] * flat >= 0.9;
+    // Darker at the foot (see occlusion.ts).
+    standingShade(geo, height);
+    scatterPatches(g, smalls, geo, readsOpenness(mat), mats, palette ? tints.map((t) => palette[t]) : null, PROP_REACH, tall, look.shadows);
   };
   const white = () => new THREE.MeshToonMaterial({ color: "#ffffff", gradientMap: RAMP });
   const n = (k: number) => Math.min(900, Math.round(k * area * look.density));
@@ -976,7 +1190,10 @@ function buildProps(match: Match, rng: () => number, def: WorldDef, look: Scener
   return g;
 }
 
-/** A round, soft edged dot, so snow, rain and embers aren't little squares. */
+/**
+ * A round dot with a crisp edge, so snow, embers and dust are little flakes:
+ * not squares, and not soft blurs that read as glowing orbs.
+ */
 let dot: THREE.CanvasTexture | null = null;
 function softDot(): THREE.CanvasTexture {
   if (dot) return dot;
@@ -985,7 +1202,7 @@ function softDot(): THREE.CanvasTexture {
   const ctx = canvas.getContext("2d")!;
   const g = ctx.createRadialGradient(16, 16, 0, 16, 16, 16);
   g.addColorStop(0, "rgba(255,255,255,1)");
-  g.addColorStop(0.55, "rgba(255,255,255,.9)");
+  g.addColorStop(0.72, "rgba(255,255,255,1)");
   g.addColorStop(1, "rgba(255,255,255,0)");
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, 32, 32);
@@ -995,7 +1212,9 @@ function softDot(): THREE.CanvasTexture {
 }
 
 interface Weather {
-  points: THREE.Points;
+  points: THREE.Points | THREE.LineSegments;
+  /** It's rain (falling streaks), not snow, embers or dust. */
+  rain: boolean;
   update(dt: number, cam: THREE.Vector3): void;
 }
 
@@ -1009,8 +1228,25 @@ interface ParticleSpec {
   slant?: number;
 }
 
-function makeParticleField(base: ParticleSpec, look: Scenery, fog: boolean): Weather {
+/** How much of the day's light falls on snow and rain: dimmer at dusk and at night, so they don't shine. */
+const PARTICLE_LIGHT: Record<Daytime, number> = { morning: 0.95, day: 1, sunset: 0.82, night: 0.55 };
+
+/**
+ * A flake is never drawn bigger than this share of half the screen's height
+ * (about as big as one 12 m away): the field rides along with the camera, and
+ * a flake that drifts right up to it would otherwise fill the view as a big
+ * pale disc.
+ */
+const MAX_FLAKE = 0.025;
+
+function makeParticleField(base: ParticleSpec, look: Scenery, fog: boolean, light = 1): Weather {
   const k = { ...base, count: Math.round(base.count * Math.min(1.3, look.density)) };
+  if (light !== 1) k.color = "#" + new THREE.Color(k.color).multiplyScalar(light).getHexString();
+  // Fast falling drops are rain: drawn as streaks along the way they fall.
+  if (k.fall <= -12) {
+    const field = rainStreaks({ color: k.color, fall: k.fall, drift: k.drift, slant: k.slant ?? 0, count: Math.round(k.count * 0.8), opacity: Math.min(0.85, k.opacity + 0.15) });
+    return { points: field.lines, rain: true, update: field.update };
+  }
   const R = 40;
   const H = 26;
   const pos = new Float32Array(k.count * 3);
@@ -1021,14 +1257,20 @@ function makeParticleField(base: ParticleSpec, look: Scenery, fog: boolean): Wea
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-  const points = new THREE.Points(
-    geo,
-    new THREE.PointsMaterial({ color: k.color, size: k.size, map: softDot(), transparent: true, opacity: k.opacity, depthWrite: false, fog }),
-  );
+  const mat = new THREE.PointsMaterial({ color: k.color, size: k.size, map: softDot(), transparent: true, opacity: k.opacity, depthWrite: false, fog });
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader.replace(
+      "#include <logdepthbuf_vertex>",
+      `gl_PointSize = min( gl_PointSize, scale * ${MAX_FLAKE.toFixed(3)} );\n#include <logdepthbuf_vertex>`,
+    );
+  };
+  mat.customProgramCacheKey = () => "flake";
+  const points = new THREE.Points(geo, mat);
   points.frustumCulled = false;
   let t = 0;
   return {
     points,
+    rain: false,
     update(dt, cam) {
       t += dt;
       // The field rides along with the camera and wraps round it.
@@ -1054,7 +1296,9 @@ function makeParticleField(base: ParticleSpec, look: Scenery, fog: boolean): Wea
  * maps when Christmas mode is active), rain on ~30% of rounds + Storm Spire + Autumn Timberlands,
  * embers over lava, and dust on dunes.
  */
-function buildWeather(def: WorldDef, weather: WeatherState, look: Scenery, holiday: HolidayTheme = "none"): Weather[] {
+function buildWeather(def: WorldDef, weather: WeatherState, look: Scenery, holiday: HolidayTheme = "none", time: Daytime = "day"): Weather[] {
+  // Snow, rain and dust take the time of day's light; lava's embers are their own light.
+  const lit = PARTICLE_LIGHT[time];
   const kinds: Record<string, ParticleSpec> = {
     frost: { color: "#ffffff", size: 0.32, fall: -2.2, drift: 0.8, count: 900, opacity: 0.9 },
     snowpeak: { color: "#ffffff", size: 0.32, fall: -2.6, drift: 1.4, count: 950, opacity: 0.88, slant: 1.8 },
@@ -1068,7 +1312,7 @@ function buildWeather(def: WorldDef, weather: WeatherState, look: Scenery, holid
     if (def.id === "lava") {
       // Keep signature rising molten embers AND add gentle winter snowfall flurries
       out.push(makeParticleField(kinds.lava, look, false));
-      out.push(makeParticleField(xmas.snowfall, look, true));
+      out.push(makeParticleField(xmas.snowfall, look, true, lit));
       return out;
     }
     const blustery = weather.rain > 0 || def.visualStorm || def.storm;
@@ -1081,7 +1325,7 @@ function buildWeather(def: WorldDef, weather: WeatherState, look: Scenery, holid
           slant: xmas.snowfall.slant * 1.35 + weather.windVisual * 1.8,
         }
       : xmas.snowfall;
-    out.push(makeParticleField(spec, look, true));
+    out.push(makeParticleField(spec, look, true, lit));
     return out;
   }
 
@@ -1103,7 +1347,7 @@ function buildWeather(def: WorldDef, weather: WeatherState, look: Scenery, holid
     }
   }
   if (!base) return [];
-  return [makeParticleField(base, look, def.id !== "lava")];
+  return [makeParticleField(base, look, def.id !== "lava", def.id === "lava" ? 1 : lit)];
 }
 
 interface FallingLeaves {
@@ -1303,17 +1547,19 @@ function buildFallingLeaves(
 
 /** Side of a square patch of forest, in meters. */
 const TREE_PATCH = 56;
+/** Grid squares along a side of a ground tile (about a meter each on Home Isle). */
+const GROUND_TILE = 48;
+/** Grid squares along a side of a sea tile (8 m each): big, since only a few near the island are ever in view. */
+const SEA_TILE = 20;
 /** Ghost trees are only drawn this close to the camera (it sits about 10 m behind you). */
 const GHOST_REACH = 26;
-
-/** Half the width of the ground the sun's shadows cover around you, in meters. */
-const SHADOW_REACH = 30;
 
 /**
  * Merge every plain, single mesh in `group` (not instanced, not in `keep` or
  * under it) into one mesh per material, in place.
  */
-function batchStill(group: THREE.Group, keep: Set<THREE.Object3D>, look: Scenery): void {
+function batchStill(group: THREE.Group, keep: Set<THREE.Object3D>, look: Scenery): THREE.Mesh[] {
+  const made: THREE.Mesh[] = [];
   group.updateMatrixWorld(true);
   const kept = (o: THREE.Object3D) => {
     for (let q: THREE.Object3D | null = o; q && q !== group; q = q.parent) if (keep.has(q)) return true;
@@ -1333,7 +1579,8 @@ function batchStill(group: THREE.Group, keep: Set<THREE.Object3D>, look: Scenery
     if (g.index) g = g.toNonIndexed();
     for (const name of Object.keys(g.attributes)) if (name !== "position" && name !== "normal") g.deleteAttribute(name);
     const mat = mesh.material as THREE.Material;
-    const key = plainBasic ? `${mat.uuid}|${+mesh.castShadow}${+mesh.receiveShadow}` : mat.uuid;
+    // Keeping their own shadow settings: what casts is what the shade is baked from (see bake.ts).
+    const key = plainBasic ? `${mat.uuid}|${+mesh.castShadow}${+mesh.receiveShadow}` : `${mat.uuid}|${+mesh.castShadow}`;
     let entry = byMat.get(key);
     if (!entry) byMat.set(key, (entry = { mat, basic: plainBasic, cast: mesh.castShadow, receive: mesh.receiveShadow, meshes: [], geos: [] }));
     entry.meshes.push(mesh);
@@ -1345,11 +1592,51 @@ function batchStill(group: THREE.Group, keep: Set<THREE.Object3D>, look: Scenery
     if (!merged) continue;
     for (const m of meshes) m.parent?.remove(m);
     const one = new THREE.Mesh(merged, mat);
-    if (basic) {
-      one.castShadow = cast;
-      one.receiveShadow = receive;
-    } else one.castShadow = one.receiveShadow = look.shadows;
+    one.castShadow = cast;
+    one.receiveShadow = basic ? receive : look.shadows;
     group.add(one);
+    made.push(one);
+  }
+  return made;
+}
+
+/**
+ * Foot shade (see occlusion.ts) for still toon pieces: each point is as open
+ * to the sky as its height over the ground (or the sea) there lets it be.
+ * Worked out once. A piece's shape is copied first if it's shared, and its
+ * material swapped for a copy that reads the shade (one copy a material,
+ * kept in `copies`). Pieces whose material has shader hooks of its own are
+ * left as they are.
+ */
+function footShade(meshes: Iterable<THREE.Object3D>, copies: Map<THREE.Material, THREE.Material>, owned: Array<{ dispose(): void }>): void {
+  const at = new THREE.Vector3();
+  const up = new THREE.Vector3();
+  const nm = new THREE.Matrix3();
+  const seen = new Set<THREE.BufferGeometry>();
+  for (const o of meshes) {
+    const mesh = o as THREE.Mesh;
+    const src = mesh.material;
+    if (!mesh.isMesh || (mesh as THREE.InstancedMesh).isInstancedMesh || !(src instanceof THREE.MeshToonMaterial)) continue;
+    if (src.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile || !mesh.geometry.attributes.normal || mesh.geometry.morphAttributes.position) continue;
+    if (sharedShape(mesh.geometry) || seen.has(mesh.geometry)) {
+      mesh.geometry = mesh.geometry.clone();
+      owned.push(mesh.geometry);
+    }
+    seen.add(mesh.geometry);
+    mesh.updateWorldMatrix(true, false);
+    nm.getNormalMatrix(mesh.matrixWorld);
+    setOpenness(mesh.geometry, (p, n) => {
+      at.copy(p).applyMatrix4(mesh.matrixWorld);
+      up.copy(n).applyMatrix3(nm).normalize();
+      return footOpen(at.y - Math.max(groundHeight(at.x, at.z), WATER_Y), up.y);
+    });
+    let mat = copies.get(src);
+    if (!mat) {
+      mat = readsOpenness(src.clone());
+      copies.set(src, mat);
+      owned.push(mat);
+    }
+    mesh.material = mat;
   }
 }
 
@@ -1386,11 +1673,15 @@ function freezeStill(root: THREE.Object3D, moving: ReadonlySet<THREE.Object3D>):
   };
 }
 
-/** Things that cast and catch the sun's shadows when High graphics has them. */
+/**
+ * Things that cast the sun's shadows (into the baked shade at every level,
+ * and the real-time ones on High), and catch them when High has them.
+ */
 function shade(root: THREE.Object3D, look: Scenery): void {
-  if (!look.shadows) return;
   root.traverse((o) => {
-    if ((o as THREE.Mesh).isMesh) o.castShadow = o.receiveShadow = true;
+    if (!(o as THREE.Mesh).isMesh) return;
+    o.castShadow = true;
+    o.receiveShadow = look.shadows;
   });
 }
 
@@ -1440,10 +1731,8 @@ const FOLIAGE = { uTime: { value: 0 }, uWind: { value: 1 } };
 
 function seeThrough(base: THREE.Material, ghost: boolean, sway = false): THREE.Material {
   const mat = base.clone();
-  if (ghost) {
-    mat.transparent = true;
-    mat.depthWrite = false;
-  }
+  // The ghost fades by leaving pixels out (see dither.ts), so it is drawn
+  // with the solid scene and writes depth: no blending, no sorting.
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uEye = SEE.uEye;
     shader.uniforms.uFocus = SEE.uFocus;
@@ -1482,11 +1771,15 @@ function seeThrough(base: THREE.Material, ghost: boolean, sway = false): THREE.M
         }`,
       );
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", "#include <common>\nvarying float vSee;")
-      .replace("#include <color_fragment>", ghost ? "#include <color_fragment>\ndiffuseColor.a *= 1.0 - 0.74 * vSee;" : "#include <color_fragment>");
+      .replace("#include <common>", `#include <common>\nvarying float vSee;\n${ghost ? DITHER_GLSL : ""}`)
+      .replace(
+        "#include <color_fragment>",
+        ghost ? "#include <color_fragment>\nif (ditherOut(gl_FragCoord.xy, 1.0 - 0.74 * vSee)) discard;" : "#include <color_fragment>",
+      );
   };
   mat.customProgramCacheKey = () => `${ghost ? "see-ghost" : "see-solid"}${sway ? "-sway" : ""}`;
-  return mat;
+  // Every toon tree part carries its own shade (see treeParts).
+  return base instanceof THREE.MeshToonMaterial ? readsOpenness(mat) : mat;
 }
 
 /** Worlds green/lush enough for dynamic bending grass tufts on High. */
@@ -1630,7 +1923,7 @@ function buildGrass(match: Match, rng: () => number, P: WorldPalette, def: World
 }
 
 /** High graphics: a sky dome with a sun, fading into the fog at the horizon. */
-function buildSkyDome(P: WorldPalette): THREE.Mesh {
+function buildSkyDome(P: WorldPalette, look: SkyLook = { glow: "#ffffff", glowAmount: 0, night: 0, beams: 0 }): THREE.Mesh {
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
@@ -1641,6 +1934,10 @@ function buildSkyDome(P: WorldPalette): THREE.Mesh {
       uFog: { value: new THREE.Color(P.fog) },
       uSun: { value: new THREE.Color(P.sun) },
       uSunDir: { value: SUN_DIR.clone() },
+      uGlow: { value: new THREE.Color(look.glow) },
+      uGlowAmt: { value: look.glowAmount },
+      uNight: { value: look.night },
+      uTime: { value: 0 },
     },
     vertexShader: /* glsl */ `
       varying vec3 vDir;
@@ -1655,20 +1952,52 @@ function buildSkyDome(P: WorldPalette): THREE.Mesh {
       uniform vec3 uFog;
       uniform vec3 uSun;
       uniform vec3 uSunDir;
+      uniform vec3 uGlow;
+      uniform float uGlowAmt;
+      uniform float uNight;
+      uniform float uTime;
       varying vec3 vDir;
       void main() {
         vec3 d = normalize(vDir);
         float y = d.y;
         vec3 col = mix(uHorizon, uTop, pow(smoothstep(0.0, 0.5, y), 0.7));
-        col = mix(uFog, col, smoothstep(-0.02, 0.06, y));
         float s = max(dot(d, uSunDir), 0.0);
-        col += uSun * (pow(s, 900.0) * 3.5 + pow(s, 60.0) * 0.35 + pow(s, 6.0) * 0.08);
+        // A warm band low on the horizon, strongest under the sun (morning and sunset most).
+        vec2 hz = normalize(d.xz + 1e-4);
+        float az = max(dot(hz, normalize(uSunDir.xz)), 0.0);
+        float band = exp(-max(y, 0.0) * 7.0) * (0.3 + 0.7 * az * az);
+        col = mix(col, uGlow, clamp(band * uGlowAmt, 0.0, 1.0));
+        // The haze round the sun, brighter low in the sky.
+        col += uSun * pow(s, 8.0) * 0.16 * (1.0 - smoothstep(0.0, 0.7, y)) * (1.0 - uNight);
+        col = mix(uFog, col, smoothstep(-0.02, 0.06, y));
+        if (uNight > 0.5) {
+          // Stars: a few bright points that twinkle, fading toward the horizon.
+          vec3 cell = floor(d * 170.0);
+          float h = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+          if (h > 0.9935) {
+            vec3 c = normalize(cell + 0.5);
+            float r = length(d - c) * 170.0;
+            float tw = 0.6 + 0.4 * sin(uTime * (2.0 + h * 3.0) + h * 400.0);
+            col += vec3(0.92, 0.95, 1.0) * smoothstep(0.55, 0.0, r) * tw * smoothstep(0.02, 0.3, y);
+          }
+          // The moon: a crisp pale disc with a soft halo.
+          float disc = smoothstep(0.99935, 0.9996, s);
+          float mottle = 0.88 + 0.12 * sin(d.x * 900.0) * sin(d.z * 700.0);
+          col = mix(col, vec3(0.93, 0.95, 1.0) * mottle, disc);
+          col += vec3(0.55, 0.62, 0.85) * pow(s, 60.0) * 0.25;
+        } else {
+          col += uSun * (pow(s, 900.0) * 3.5 + pow(s, 60.0) * 0.35 + pow(s, 6.0) * 0.08);
+        }
         gl_FragColor = vec4(col, 1.0);
       }`,
   });
   const dome = new THREE.Mesh(new THREE.SphereGeometry(300, 40, 20), mat);
   dome.frustumCulled = false;
-  dome.renderOrder = -10;
+  // Drawn after the solid scenery, not before: the GPU then skips the sky
+  // wherever land, trees or animals already cover it, instead of shading the
+  // whole screen as sky and painting over most of it. (See-through things
+  // still come after, and blend over it as before.)
+  dome.renderOrder = 5;
   return dome;
 }
 

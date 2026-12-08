@@ -1,0 +1,102 @@
+/**
+ * Sky, air and water: the settings and sums behind the atmosphere, the
+ * shoreline sea, the rain and the sky (atmos.ts, sea.ts, rain.ts, sky.ts).
+ */
+import * as THREE from "three";
+import { describe, expect, it } from "vitest";
+import { ATMO, ATMO2, atmosphereFor, cloudShade, installAtmosphere, setAtmosphere } from "./atmos";
+import { streakLength } from "./rain";
+import { DEEP, SWELL_FADE, bakeDepth, depthNorm, swellReach } from "./sea";
+import { skyLookFor } from "./sky";
+
+describe("the air", () => {
+  it("is mistier in the morning and in rain, and has no cloud shadows at night or on Low", () => {
+    const day = atmosphereFor("day", 0, false, false, false);
+    expect(atmosphereFor("morning", 0, false, false, false).mist).toBeGreaterThan(day.mist);
+    expect(atmosphereFor("day", 0.8, false, false, false).mist).toBeGreaterThan(day.mist);
+    expect(atmosphereFor("night", 0, false, false, false).cloudShadow).toBe(0);
+    expect(atmosphereFor("day", 0, false, false, true).cloudShadow).toBe(0);
+    expect(day.cloudShadow).toBeGreaterThan(0);
+    // Overcast: the sun's warmth and its crisp shadows fade.
+    const wet = atmosphereFor("sunset", 0.9, false, false, false);
+    const dry = atmosphereFor("sunset", 0, false, false, false);
+    expect(wet.warm).toBeLessThan(dry.warm);
+    expect(wet.cloudShadow).toBeLessThan(dry.cloudShadow);
+  });
+
+  it("writes its settings where every material reads them", () => {
+    setAtmosphere({ mist: 0.3, mistTop: 2, warm: 0.1, cloudShadow: 0.2 }, 2, 0.5);
+    expect([ATMO.x, ATMO.y, ATMO.z, ATMO2.y, ATMO2.z, ATMO2.w]).toEqual([0.3, 2, 0.1, 0.2, 2, 0.5]);
+  });
+
+  it("shares one settings object with every fogged built-in material", () => {
+    installAtmosphere();
+    const toon = THREE.ShaderLib.toon.uniforms as Record<string, THREE.IUniform>;
+    expect(toon.fogAtmo.value).toBe(ATMO);
+    expect(THREE.UniformsUtils.clone(toon).fogAtmo.value).toBe(ATMO);
+    expect(THREE.ShaderChunk.fog_fragment).toContain("fogAtmo2");
+    expect(THREE.ShaderChunk.fog_vertex).toContain("vFogWorld");
+  });
+
+  it("moves its cloud shadows with the wind, in soft patches", () => {
+    let shaded = 0;
+    let lit = 0;
+    for (let i = 0; i < 400; i++) {
+      const v = cloudShade((i % 20) * 13, Math.floor(i / 20) * 13, 0, 1, 0);
+      expect(v).toBeGreaterThanOrEqual(0);
+      expect(v).toBeLessThanOrEqual(1);
+      if (v > 0.5) shaded++;
+      if (v === 0) lit++;
+    }
+    expect(shaded).toBeGreaterThan(20);
+    expect(lit).toBeGreaterThan(100);
+    // After t seconds the pattern has moved driftX * t meters along x.
+    expect(cloudShade(50, 20, 10, 2, 0)).toBeCloseTo(cloudShade(30, 20, 0, 2, 0), 9);
+  });
+});
+
+describe("the shoreline sea", () => {
+  it("reads depth from the ground: dry is 0, DEEP or more is 1", () => {
+    expect(depthNorm(1, 0)).toBe(0);
+    expect(depthNorm(0, 0)).toBe(0);
+    expect(depthNorm(-DEEP / 2, 0)).toBeCloseTo(0.5, 9);
+    expect(depthNorm(-10, 0)).toBe(1);
+  });
+
+  it("keeps the swell out of the play area, so swimmers stay level with the match", () => {
+    expect(swellReach(0, 0, 100, 80)).toBe(0);
+    expect(swellReach(99, -79, 100, 80)).toBe(0);
+    expect(swellReach(100 + SWELL_FADE, 0, 100, 80)).toBe(1);
+    expect(swellReach(100 + SWELL_FADE / 2, 0, 100, 80)).toBeCloseTo(0.5, 9);
+  });
+
+  it("bakes a depth image covering the island with deep water at its edge", () => {
+    const ground = (x: number, z: number) => 3 - Math.hypot(x, z) * 0.1;
+    const d = bakeDepth(ground, 0, 50, 50, 32);
+    const px = d.texture.image.data as Uint8Array;
+    const at = (i: number, j: number) => px[(j * 32 + i) * 4];
+    expect(at(16, 16)).toBe(0);
+    expect(at(0, 0)).toBe(255);
+    expect(d.box.x).toBeLessThan(-50);
+    expect(d.box.z).toBeGreaterThan(100);
+  });
+});
+
+describe("rain", () => {
+  it("draws streaks about as long as a twentieth of a second's fall", () => {
+    expect(streakLength(-22)).toBeCloseTo(1.1, 9);
+    expect(streakLength(-2)).toBe(0.4);
+    expect(streakLength(-100)).toBe(1.6);
+  });
+});
+
+describe("the sky", () => {
+  it("glows at sunset and in the morning, has stars at night, and no beams in rain or at night", () => {
+    expect(skyLookFor("sunset", 0, false).glowAmount).toBeGreaterThan(skyLookFor("day", 0, false).glowAmount);
+    expect(skyLookFor("morning", 0, false).beams).toBeGreaterThan(skyLookFor("day", 0, false).beams);
+    expect(skyLookFor("night", 0, false).night).toBe(1);
+    expect(skyLookFor("night", 0, false).beams).toBe(0);
+    expect(skyLookFor("morning", 0.7, false).beams).toBe(0);
+    expect(skyLookFor("day", 0, true).beams).toBe(0);
+  });
+});
