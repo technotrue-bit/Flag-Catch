@@ -44,15 +44,16 @@ import { type Bake, BAKE_LAYER, bakeShade, bakedGround, heightGridOf, markCaster
 import { footOpen, readsOpenness, setOpenness, standingShade } from "./occlusion";
 import { type BiomeChristmasProfile, type HolidayTheme, christmasProfileFor } from "./holiday";
 import type { WeatherState } from "./weather";
-import { TreeLife } from "./treelife";
+import { TreeLife, type TreeMover } from "./treelife";
 
 export interface World {
   /**
    * `cam` is where the camera is, so snow, rain and embers fall around you.
    * `focus` is your animal: trees between it and the camera turn see-through,
-   * and the sun's shadows are drawn around it.
+   * and the sun's shadows are drawn around it. `clear` widens that lane to
+   * at least so many meters each side (for the end-of-match lineup).
    */
-  update(t: number, m: Match, cam?: THREE.Vector3, focus?: THREE.Vector3): void;
+  update(t: number, m: Match, cam?: THREE.Vector3, focus?: THREE.Vector3, clear?: number): void;
   /** Light up the sky for a moment, as lightning lands. */
   flash(): void;
   /** A stick of dynamite (a thrown firecracker, `id`) came to rest at (x, z): a tree by it may catch fire. */
@@ -747,7 +748,7 @@ export function buildWorld(
     trees() {
       return forest.drain();
     },
-    update(t: number, m: Match, cam?: THREE.Vector3, focus?: THREE.Vector3) {
+    update(t: number, m: Match, cam?: THREE.Vector3, focus?: THREE.Vector3, clear = 0) {
       const dt = Math.min(0.1, Math.max(0, t - lastT));
       lastT = t;
       FOLIAGE.uTime.value = t;
@@ -810,12 +811,13 @@ export function buildWorld(
           for (const m of p.meshes) m.visible = seen;
         }
         SEE.uFocus.value.copy(focus);
+        SEE.uWide.value = Math.max(0, clear - SEE_IN);
         for (const f of faders) {
-          const see = seeAmount(f.at, cam, focus);
+          const see = seeAmount(f.at, cam, focus, SEE.uWide.value);
           f.mat.opacity = 1 - 0.8 * see;
         }
         for (const ff of festFaders) {
-          ff.group.visible = seeAmount(ff.at, cam, focus) < 0.35;
+          ff.group.visible = seeAmount(ff.at, cam, focus, SEE.uWide.value) < 0.35;
         }
       }
       if (look.shadows && focus) {
@@ -1661,12 +1663,18 @@ function buildForest(def: WorldDef, look: Scenery, spots: readonly THREE.Matrix4
   let wind = 1.4;
   /** Trees that fell or burnt out this frame: the ground round them is baked again. */
   const bakeAgain: number[] = [];
+  // Animals only brush trees while the match runs: a paused or finished
+  // match keeps their last speeds, and would shake the same trees forever.
+  let lastTime = Number.NaN;
+  const still: TreeMover[] = [];
 
   return {
     group,
     update(dt, t, cam, m, bake) {
       wind = 1.4 + m.weather.windVisual * 3.2;
-      const changed = life.step(dt, m.players);
+      const running = m.time !== lastTime;
+      lastTime = m.time;
+      const changed = life.step(dt, running ? m.players : still);
       for (const n of life.drain()) {
         const i = n.tree;
         const s = spots[i].elements[5] || 1;
@@ -1955,19 +1963,19 @@ function mottle(x: number, z: number): number {
  * always see yourself and what's ahead. Worked out per tree on the GPU from
  * where the camera and your animal are, so it costs nothing on the CPU.
  */
-const SEE = { uEye: { value: new THREE.Vector3(0, 1e4, 0) }, uFocus: { value: new THREE.Vector3(0, 1e4, 0) } };
+const SEE = { uEye: { value: new THREE.Vector3(0, 1e4, 0) }, uFocus: { value: new THREE.Vector3(0, 1e4, 0) }, uWide: { value: 0 } };
 /** Trees closer than this to the line of sight fade all the way; they're solid again past SEE_OUT. */
 const SEE_IN = 2.3;
 const SEE_OUT = 3.8;
 
-/** The same sum as the tree shader: 1 on the line from the camera to you, 0 well clear of it. */
-function seeAmount(at: THREE.Vector3, eye: THREE.Vector3, focus: THREE.Vector3): number {
+/** The same sum as the tree shader: 1 on the line from the camera to you, 0 well clear of it; `wide` widens the lane. */
+function seeAmount(at: THREE.Vector3, eye: THREE.Vector3, focus: THREE.Vector3, wide = 0): number {
   const abx = focus.x - eye.x;
   const abz = focus.z - eye.z;
   const k = ((at.x - eye.x) * abx + (at.z - eye.z) * abz) / Math.max(abx * abx + abz * abz, 0.0001);
   const c = Math.max(0, Math.min(1, k));
   const d = Math.hypot(at.x - (eye.x + abx * c), at.z - (eye.z + abz * c));
-  return (1 - THREE.MathUtils.smoothstep(d, SEE_IN, SEE_OUT)) * THREE.MathUtils.smoothstep(k, -0.08, 0.1) * (1 - THREE.MathUtils.smoothstep(k, 0.92, 1.04));
+  return (1 - THREE.MathUtils.smoothstep(d, SEE_IN + wide, SEE_OUT + wide)) * THREE.MathUtils.smoothstep(k, -0.08, 0.1) * (1 - THREE.MathUtils.smoothstep(k, 0.92, 1.04));
 }
 
 const FOLIAGE = { uTime: { value: 0 }, uWind: { value: 1 } };
@@ -1979,12 +1987,13 @@ function seeThrough(base: THREE.Material, ghost: boolean, sway = false): THREE.M
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uEye = SEE.uEye;
     shader.uniforms.uFocus = SEE.uFocus;
+    shader.uniforms.uSeeWide = SEE.uWide;
     shader.uniforms.uFoliageTime = FOLIAGE.uTime;
     shader.uniforms.uFoliageWind = FOLIAGE.uWind;
     shader.vertexShader = shader.vertexShader
       .replace(
         "#include <common>",
-        "#include <common>\nuniform vec3 uEye;\nuniform vec3 uFocus;\nuniform float uFoliageTime;\nuniform float uFoliageWind;\nvarying float vSee;",
+        "#include <common>\nuniform vec3 uEye;\nuniform vec3 uFocus;\nuniform float uSeeWide;\nuniform float uFoliageTime;\nuniform float uFoliageWind;\nvarying float vSee;",
       )
       .replace(
         "#include <begin_vertex>",
@@ -2008,7 +2017,7 @@ function seeThrough(base: THREE.Material, ghost: boolean, sway = false): THREE.M
           vec2 ab = uFocus.xz - uEye.xz;
           float k = dot(at.xz - uEye.xz, ab) / max(dot(ab, ab), 0.0001);
           float d = distance(at.xz, uEye.xz + ab * clamp(k, 0.0, 1.0));
-          vSee = (1.0 - smoothstep(${SEE_IN.toFixed(2)}, ${SEE_OUT.toFixed(2)}, d)) * smoothstep(-0.08, 0.1, k) * (1.0 - smoothstep(0.92, 1.04, k));
+          vSee = (1.0 - smoothstep(${SEE_IN.toFixed(2)} + uSeeWide, ${SEE_OUT.toFixed(2)} + uSeeWide, d)) * smoothstep(-0.08, 0.1, k) * (1.0 - smoothstep(0.92, 1.04, k));
           // Each copy skips the trees the other one draws.
           if (${ghost ? "vSee < 0.01" : "vSee >= 0.01"}) gl_Position = vec4(0.0, 0.0, -2.0, 1.0);
         }`,

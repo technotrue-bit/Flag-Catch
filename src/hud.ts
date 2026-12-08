@@ -814,9 +814,10 @@ export interface Hud {
   readonly camScale: number;
   /**
    * Hold the match (as paused) with the whole HUD hidden but for `keep`, for
-   * photo mode; hold(false) gives everything back.
+   * photo mode and the end-of-match lineup; hold(false) gives everything
+   * back. The music dips while held, unless `duck` is false.
    */
-  hold(on: boolean, keep?: HTMLElement): void;
+  hold(on: boolean, keep?: HTMLElement, duck?: boolean): void;
   /** The coach's tip (see coach.ts), or null for none. `praise` shows it as a quick "Nice!". */
   coach(text: string | null, praise?: boolean): void;
   /** Arrows at the screen's edge toward shots coming at you from off screen: each a point in page pixels and the arrow's angle. */
@@ -2172,12 +2173,11 @@ export function createHud(controls: Controls): Hud {
     get paused() {
       return paused || holding;
     },
-    hold(on, keep) {
+    hold(on, keep, duck = true) {
       holding = on;
       root.classList.toggle("fc-hold", on);
       for (const c of root.children) (c as HTMLElement).classList.toggle("fc-keep", on && c === keep);
-      if (on) music.duck(true);
-      else music.duck(false);
+      music.duck(on && duck);
     },
     scoreboard(open) {
       boardHeld = open;
@@ -3933,7 +3933,7 @@ function drawMap(
   }
   // Enemies, and which of them are close enough to you to be a threat.
   const threatR = 34;
-  const near: Array<{ x: number; y: number; d: number }> = [];
+  const near: Array<{ x: number; y: number; d: number; r: number }> = [];
   const off: Array<{ x: number; y: number; d: number }> = [];
   ctx.beginPath();
   for (const p of m.players) {
@@ -3952,7 +3952,7 @@ function drawMap(
     ctx.lineTo(px, py + r);
     ctx.lineTo(px - r, py);
     ctx.closePath();
-    if (me && me.out <= 0 && d < threatR) near.push({ x: px, y: py, d });
+    if (me && me.out <= 0 && d < threatR) near.push({ x: px, y: py, d, r });
   }
   ctx.fillStyle = TEAMS[1].color;
   ctx.fill();
@@ -4065,7 +4065,26 @@ function drawMap(
       ctx.restore();
     }
   }
-  if (me && me.out <= 0) drawMe(ctx, at, me, w, h, s, name);
+  if (me && me.out <= 0) {
+    drawMe(ctx, at, me, w, h, s, name);
+    // The enemies closest to you again, over your marker and name, so none hides under them.
+    if (near.length) {
+      ctx.beginPath();
+      for (let i = 0; i < Math.min(near.length, 8); i++) {
+        const { x, y, r } = near[i];
+        ctx.moveTo(x, y - r);
+        ctx.lineTo(x + r, y);
+        ctx.lineTo(x, y + r);
+        ctx.lineTo(x - r, y);
+        ctx.closePath();
+      }
+      ctx.fillStyle = TEAMS[1].color;
+      ctx.fill();
+      ctx.strokeStyle = "#2b2340";
+      ctx.lineWidth = Math.max(0.7, dot * 0.4) * s;
+      ctx.stroke();
+    }
+  }
   ctx.restore();
 }
 
