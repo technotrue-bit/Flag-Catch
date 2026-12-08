@@ -43,7 +43,8 @@ describe("combat feel", () => {
     let closest = Infinity;
     for (let i = 0; i < 3 / STEP; i++) {
       step(m, NO_INPUT);
-      if (me.out <= 0 && foe.out <= 0) closest = Math.min(closest, Math.hypot(me.x - foe.x, me.z - foe.z));
+      // While both are up for the fight: walking past a rival left dizzy by a hit isn't ramming into it.
+      if (me.out <= 0 && foe.out <= 0 && me.stun <= 0 && foe.stun <= 0) closest = Math.min(closest, Math.hypot(me.x - foe.x, me.z - foe.z));
     }
     expect(closest).toBeGreaterThan(3);
   });
@@ -77,7 +78,8 @@ describe("combat feel", () => {
     let n = 0;
     let kos = 0;
     let wetKos = 0;
-    for (const seed of [21, 22]) {
+    // A match makes only a handful of swimmer knockouts, so take enough matches for the share to mean something.
+    for (let seed = 21; seed <= 36; seed++) {
       const m = match("deathmatch", "home", 8, seed);
       for (const p of m.players) p.cpu = true;
       const before = new Map(m.players.map((p) => [p.id, 0]));
@@ -100,7 +102,63 @@ describe("combat feel", () => {
     }
     expect(wet / n).toBeGreaterThan(0.35);
     expect(wetKos / kos).toBeGreaterThan(0.5);
+  }, 60_000);
+
+  it("a swimmer that dives stays under for a real beat instead of bobbing up and down", () => {
+    let dives = 0;
+    let underTime = 0;
+    let swimmerTime = 0;
+    for (const seed of [21, 22]) {
+      const m = match("deathmatch", "reef", 8, seed);
+      for (const p of m.players) p.cpu = true;
+      for (let i = 0; i < 90 / STEP; i++) {
+        step(m, NO_INPUT);
+        for (const e of m.events) if (e.kind === "dive" && m.players[e.player].def.dive) dives++;
+        for (const p of m.players) {
+          if (!p.def.dive || p.out > 0) continue;
+          swimmerTime += STEP;
+          if (p.diving) underTime += STEP;
+        }
+      }
+    }
+    // A person dives a few times a minute and stays down a while; before this fix it was about 120 dives a minute,
+    // each a frame or two long.
+    expect(dives / (swimmerTime / 60)).toBeLessThan(25);
+    expect(underTime / Math.max(1, dives)).toBeGreaterThan(0.6);
   });
+
+  it("a swimmer fighting a rival on the shore throws from new spots along the water, not from one spot", () => {
+    let throws = 0;
+    let pairs = 0;
+    let moved = 0;
+    // A one-on-one at the shore goes many ways (a Roar stuns the shark, the lion wanders off), so take several.
+    for (let seed = 5; seed <= 12; seed++) {
+      const m = match("deathmatch", "home", 8, seed);
+      const { water, land } = shore(8);
+      const shark = m.players.find((p) => p.team === 0 && p.id !== 0)!;
+      setAnimal(shark, "shark");
+      const lion = m.players.find((p) => p.team === 1)!;
+      setAnimal(lion, "lion");
+      only(m, shark, lion);
+      place(shark, ...water);
+      place(lion, ...land);
+      const spots: Array<[number, number]> = [];
+      for (let i = 0; i < 15 / STEP; i++) {
+        // Nobody gets knocked out here: this is about where it throws from.
+        shark.hp = lion.hp = 3;
+        step(m, NO_INPUT);
+        for (const e of m.events) if (e.kind === "throw" && e.player === shark.id) spots.push([shark.x, shark.z]);
+      }
+      throws += spots.length;
+      for (let k = 1; k < spots.length; k++) {
+        pairs++;
+        if (Math.hypot(spots[k][0] - spots[k - 1][0], spots[k][1] - spots[k - 1][1]) > 3) moved++;
+      }
+    }
+    expect(throws).toBeGreaterThanOrEqual(10);
+    // Before this fix three throws in four came from the same spot as the one before.
+    expect(moved / pairs).toBeGreaterThan(0.45);
+  }, 30_000);
 
   it("Team Deathmatch spreads into several fights instead of one pile in the middle", () => {
     let crowd = 0;
@@ -171,5 +229,92 @@ describe("combat feel", () => {
     }
     expect(tags.has("bombrun")).toBe(true);
     expect(Math.hypot(eagle.x - foes[1].x, eagle.z - foes[1].z)).toBeLessThan(start - 8);
+  });
+});
+
+describe("medics", () => {
+  /** Eight 16 a side Capture matches, sampled ten times a second: how medics sit relative to each other and the hurt. */
+  let life: { samples: number; bunched: number; inReach: number; beamOn: number } | undefined;
+  function medicLife() {
+    if (life) return life;
+    let samples = 0;
+    let bunched = 0;
+    let hurtNear = 0;
+    let hurtInReach = 0;
+    let beamOn = 0;
+    for (let seed = 1; seed <= 8; seed++) {
+      const m = match("capture", "home", 16, seed);
+      for (const p of m.players) p.cpu = true;
+      for (let i = 0; i < 90 / STEP; i++) {
+        step(m, NO_INPUT);
+        if (i % 6) continue;
+        for (const p of m.players) {
+          if (!p.medic || p.out > 0) continue;
+          samples++;
+          if (p.healTarget >= 0) beamOn++;
+          if (m.players.some((o) => o !== p && o.medic && o.team === p.team && o.out <= 0 && Math.hypot(o.x - p.x, o.z - p.z) < 12)) bunched++;
+          const hurt = m.players.filter((o) => o.team === p.team && o !== p && o.out <= 0 && o.hp < o.maxHp && Math.hypot(o.x - p.x, o.z - p.z) < 30);
+          if (hurt.length) {
+            hurtNear++;
+            if (hurt.some((o) => Math.hypot(o.x - p.x, o.z - p.z) < 10)) hurtInReach++;
+          }
+        }
+      }
+    }
+    life = { samples, bunched: bunched / samples, inReach: hurtInReach / Math.max(1, hurtNear), beamOn: beamOn / samples };
+    return life;
+  }
+
+  it("medics spread out to look after different teammates instead of bunching together", () => {
+    const l = medicLife();
+    expect(l.samples).toBeGreaterThan(4000);
+    // Before this fix every medic on a team followed the same teammate, the one furthest forward: another medic was
+    // within 12 m a third of the time.
+    expect(l.bunched).toBeLessThan(0.2);
+  }, 60_000);
+
+  it("a medic keeps a hurt teammate nearby within reach of its heal beam, and spends more time healing", () => {
+    const l = medicLife();
+    // Before this fix, of the times a hurt teammate was within 30 m, one was within the beam's 10 m 46% of the time,
+    // and a medic had its beam on someone 13% of the time.
+    expect(l.inReach).toBeGreaterThan(0.5);
+    expect(l.beamOn).toBeGreaterThan(0.155);
+  }, 60_000);
+
+  it("a medic tending a hurt teammate stays in beam range on smooth loops, not darting back and forth", () => {
+    const m = match("capture");
+    const medic = m.players.find((p) => p.team === 0 && p.id !== 0)!;
+    setAnimal(medic, "axolotl");
+    medic.medic = true;
+    const mate = m.players.find((p) => p.team === 0 && p !== medic && p.id !== 0)!;
+    setAnimal(mate, "wolf");
+    only(m, medic, mate);
+    place(mate, 0, 20);
+    place(medic, 6, 30);
+    // The teammate stands still (no CPU at the wheel), hurt.
+    mate.cpu = false;
+    let inReach = 0;
+    let samples = 0;
+    let uTurns = 0;
+    const headings: number[] = [];
+    for (let i = 0; i < 8 / STEP; i++) {
+      mate.hp = 1;
+      step(m, NO_INPUT, () => NO_INPUT);
+      if (i * STEP < 2) continue;
+      samples++;
+      if (Math.hypot(medic.x - mate.x, medic.z - mate.z) < 10) inReach++;
+      // A U-turn: the way it's flying swings more than 150 degrees within a second (a wide, smooth loop turns about
+      // half that).
+      if (i % 15 === 0) {
+        headings.push(medic.heading);
+        if (headings.length > 4) {
+          let d = Math.abs(headings[headings.length - 1] - headings[headings.length - 5]) % (Math.PI * 2);
+          if (d > Math.PI) d = Math.PI * 2 - d;
+          if (d > (150 * Math.PI) / 180) uTurns++;
+        }
+      }
+    }
+    expect(inReach / samples).toBeGreaterThan(0.85);
+    expect(uTurns).toBe(0);
   });
 });

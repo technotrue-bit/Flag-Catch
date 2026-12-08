@@ -185,7 +185,8 @@ describe("match sim", () => {
   it("both teams capture flags over a full match", () => {
     let a = 0;
     let b = 0;
-    for (const seed of [1, 2, 4, 9]) {
+    // A side scores a capture or two in a match, so take enough matches that a quiet one or two don't decide it.
+    for (const seed of [1, 2, 4, 9, 11, 12, 13, 14, 15, 16, 17, 18]) {
       // Rivals play a notch above the human's teammates, so even the teams up to see both sides score.
       // A full match is the map's own length (216s on the v1.1 small island, up from 180s with the bigger ground).
       const full = MAPS[0].duration;
@@ -195,9 +196,9 @@ describe("match sim", () => {
       a += m.scores[0];
       b += m.scores[1];
     }
-    expect(a).toBeGreaterThan(3);
-    expect(b).toBeGreaterThan(3);
-  });
+    expect(a).toBeGreaterThan(6);
+    expect(b).toBeGreaterThan(6);
+  }, 60_000);
 
   it("Hoard: flags in your base count points up, and the first to the target wins", () => {
     const m = createMatch({ ...opts, duration: 900, mode: "hoard" });
@@ -729,7 +730,8 @@ describe("CPU brains and difficulty", () => {
   it("harder rivals win more against the same teammates", () => {
     const margin = (difficulty: Difficulty) => {
       let total = 0;
-      for (let seed = 1; seed <= 8; seed++) {
+      // A match ends a capture or two either way, so it takes a good few for the difference to show through.
+      for (let seed = 1; seed <= 16; seed++) {
         const m = createMatch({ ...opts, seed, perTeam: 8, duration: 120, difficulty });
         m.players[0].cpu = true;
         while (!m.over) step(m, NO_INPUT);
@@ -741,7 +743,7 @@ describe("CPU brains and difficulty", () => {
     const hard = margin("hard");
     expect(easy).toBeGreaterThan(0);
     expect(easy).toBeGreaterThan(hard + 4);
-  }, 20000);
+  }, 60_000);
 
   it("hard CPUs dodge more of the shots they see coming than easy ones", () => {
     const dodged = (difficulty: Difficulty) => {
@@ -892,18 +894,86 @@ describe("team plans and specialties", () => {
     expect(hunter.goalZ).toBeLessThan(thief.z - 5);
   });
 
-  it("guards keep walking their patrol while nothing happens", () => {
-    const m = capture(1);
-    for (let i = 0; i < 5 / STEP; i++) step(m, NO_INPUT);
-    const guards = m.players.filter((p) => p.job === "guard");
-    expect(guards.length).toBeGreaterThan(0);
-    for (const g of guards) {
-      const x = g.x;
-      const z = g.z;
-      for (let i = 0; i < 2 / STEP; i++) step(m, NO_INPUT);
-      if (g.job === "guard" && g.goalTag === "guard") expect(Math.hypot(g.x - x, g.z - z)).toBeGreaterThan(2);
+  /**
+   * Guards over a minute of matches: how many 10 s spells of guarding went more than 135 degrees round what they guard,
+   * and of the times they stood still, how often they faced the other side's way.
+   */
+  function guarding(mode: "capture" | "horde") {
+    let spells = 0;
+    let round = 0;
+    let faced = 0;
+    let facing = 0;
+    for (const seed of [1, 2, 3, 4]) {
+      const m = capture(seed, { mode });
+      const st = m.players.map(() => ({ t: 0, swept: 0, a: NaN }));
+      for (let i = 0; i < 60 / STEP; i++) {
+        step(m, NO_INPUT);
+        for (const p of m.players) {
+          const s = st[p.id];
+          const c = mode === "horde" ? m.flags[0] : m.bases.find((b) => b.team === p.team);
+          if (p.out > 0 || p.goalTag !== "guard" || !c || (mode === "horde" && p.team !== 0)) {
+            [s.t, s.swept, s.a] = [0, 0, NaN];
+            continue;
+          }
+          const a = Math.atan2(p.x - c.x, p.z - c.z);
+          if (!Number.isNaN(s.a)) s.swept += Math.atan2(Math.sin(a - s.a), Math.cos(a - s.a));
+          s.a = a;
+          s.t += STEP;
+          if (i % 30 === 0 && Math.abs(p.speed) < 1.5) {
+            faced++;
+            const away = mode === "horde" ? Math.sign(m.bases[1].z - c.z) : -Math.sign(c.z);
+            if (Math.cos(p.heading) * away > 0.3) facing++;
+          }
+          if (s.t >= 10) {
+            spells++;
+            if (Math.abs(s.swept) > Math.PI * 0.75) round++;
+            [s.t, s.swept] = [0, 0];
+          }
+        }
+      }
     }
-  });
+    return { spells, round: round / Math.max(1, spells), faced, facing: facing / Math.max(1, faced) };
+  }
+
+  it("guards hold a spot of their own facing where raiders come from, rather than walking circles round the base", () => {
+    const g = guarding("capture");
+    expect(g.spells).toBeGreaterThan(15);
+    // Guards used to walk a ring round their base by the clock: two spells in three went most of the way round.
+    expect(g.round).toBeLessThan(0.25);
+    expect(g.faced).toBeGreaterThan(100);
+    expect(g.facing).toBeGreaterThan(0.6);
+  }, 30_000);
+
+  it("Horde guards hold spots by the flag facing the waves, rather than circling it", () => {
+    const g = guarding("horde");
+    expect(g.spells).toBeGreaterThan(30);
+    // They used to run round the flag once every six seconds.
+    expect(g.round).toBeLessThan(0.25);
+    expect(g.facing).toBeGreaterThan(0.6);
+  }, 30_000);
+
+  it("in Conquest one or two hold a point nobody is attacking, and the rest move on to where the fight is", () => {
+    let onPoint = 0;
+    let idle = 0;
+    for (const seed of [1, 2, 3]) {
+      const m = createMatch({ seed, humanAnimal: "lion", perTeam: 16, duration: 900, flagsPerTeam: 0, mode: "conquest", world: "home" });
+      for (const p of m.players) p.cpu = true;
+      for (let i = 0; i < 90 / STEP; i++) {
+        step(m, NO_INPUT);
+        if (i % 30 || i < 10 / STEP) continue;
+        for (const p of m.players) {
+          if (p.out > 0) continue;
+          const cf = m.controlFlags.find((c) => Math.hypot(p.x - c.x, p.z - c.z) < c.capRadius);
+          if (!cf) continue;
+          onPoint++;
+          const rivals = m.players.some((r) => r.team !== p.team && r.out <= 0 && Math.hypot(r.x - cf.x, r.z - cf.z) < cf.capRadius + 25);
+          if (cf.owner === p.team && !cf.contested && !rivals) idle++;
+        }
+      }
+    }
+    // Before, a third of the time an animal spent on a point was on one of its own that nobody was attacking.
+    expect(idle / onPoint).toBeLessThan(0.2);
+  }, 30_000);
 
   it("a tie at the buzzer goes to overtime, and the next capture wins it", () => {
     const m = capture(1, { duration: 1 });

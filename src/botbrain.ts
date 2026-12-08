@@ -104,6 +104,32 @@ export interface BotMind {
   sightX: number; // scenic detour world x
   sightZ: number; // scenic detour world z
 
+  // Swimmers commit to a dive and to coming up, and slide along the water between throws, rather than deciding afresh
+  // every frame (which bobbed them up and down) or throwing from one spot at the shore all fight long.
+  diveT: number; // seconds left of a dive it has committed to
+  upT: number; // seconds it stays up (to look and throw) before choosing to go under again
+  shiftT: number; // seconds left sliding along the water to a new spot
+  shiftSide: -1 | 1; // which way along the shore it slides
+  shiftCd: number; // seconds before it moves spot again even without having thrown
+  volley: number; // throws since it last moved spot
+
+  // Medics each look after a teammate of their own rather than all following the same one.
+  patient: number; // player id of the teammate this medic is tending (-1 if none)
+  patientT: number; // seconds before it looks round again for who needs it most
+
+  // Where it holds at an objective (see holdPost in sim.ts): a spot picked for a reason and kept a while, with a step
+  // or two about it now and then, rather than walking a ring round the flag by the clock.
+  postKey: string; // what the spot is for ("" for none)
+  postX: number;
+  postZ: number;
+  postT: number; // seconds before it picks its spot afresh
+  postFX: number; // which way it faces while it holds there (a unit vector; 0, 0 for no way in particular)
+  postFZ: number;
+  posted: boolean; // whether its current goal is that spot
+  stepT: number; // seconds before its next small step about the spot
+  stepX: number; // that step, from the spot
+  stepZ: number;
+
   seed: number; // uint32 private PRNG state
 }
 
@@ -400,6 +426,24 @@ export function createBotMind(
     quirkAngle: 0,
     sightX: 0,
     sightZ: 0,
+    diveT: 0,
+    upT: 0,
+    shiftT: 0,
+    shiftSide: 1,
+    shiftCd: 0,
+    volley: 0,
+    patient: -1,
+    patientT: 0,
+    postKey: "",
+    postX: 0,
+    postZ: 0,
+    postT: 0,
+    postFX: 0,
+    postFZ: 0,
+    posted: false,
+    stepT: 0,
+    stepX: 0,
+    stepZ: 0,
     seed: hashSeed(matchSeed, playerId),
   };
 
@@ -527,6 +571,13 @@ export function stepBotMind(mind: BotMind, dt: number): void {
   if (mind.calloutCd > 0) {
     mind.calloutCd = Math.max(0, mind.calloutCd - dt);
   }
+  if (mind.diveT > 0) mind.diveT = Math.max(0, mind.diveT - dt);
+  if (mind.upT > 0) mind.upT = Math.max(0, mind.upT - dt);
+  if (mind.shiftT > 0) mind.shiftT = Math.max(0, mind.shiftT - dt);
+  if (mind.shiftCd > 0) mind.shiftCd = Math.max(0, mind.shiftCd - dt);
+  if (mind.patientT > 0) mind.patientT = Math.max(0, mind.patientT - dt);
+  if (mind.postT > 0) mind.postT = Math.max(0, mind.postT - dt);
+  if (mind.stepT > 0) mind.stepT = Math.max(0, mind.stepT - dt);
   if (mind.quirkT > 0) {
     mind.quirkT = Math.max(0, mind.quirkT - dt);
     if (mind.quirkT <= 0) mind.quirk = "none";
