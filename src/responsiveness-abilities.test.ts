@@ -375,47 +375,69 @@ describe("Part B: Flag Pop v1.0 Update Note", () => {
     }
   });
 
-  it("3b. Axolotl Jump heal beam heals teammates at 1 HP / 1.6s, best at 4-8u, cuts off past 10u, switches targets, teammates-only", () => {
+  it("3b. Axolotl heal beam: hold to tether the nearest teammate, 1 HP / 1.6s, breaks on release or past 10u, teammates-only", () => {
     const m = quietMatch({ humanAnimal: "axolotl" });
     const axo = m.players[0];
     const allies = m.players.filter((p) => p.team === 0 && p.id !== 0);
-    const allyA = allies[0];
-    const allyB = allies[1];
-    allyA.stun = 0;
-    allyB.stun = 0;
+    const foe = m.players.find((p) => p.team === 1)!;
+    const near = allies[0];
+    const far = allies[1];
+    near.stun = 0;
+    far.stun = 0;
+    foe.stun = 0;
     const [x, z] = findDryPoint();
+    const hold = (n: number, jump: boolean) => {
+      for (let i = 0; i < n; i++) {
+        axo.x = x;
+        axo.z = z;
+        step(m, { ...NO_INPUT, jump });
+      }
+    };
     place(axo, x, z);
     axo.y = surfaceHeight(x, z) + tune.flyHeight;
     axo.hp = 1;
     axo.healCd = 99;
-    place(allyA, x + 6, z); // optimal 4-8u
-    allyA.hp = 1;
-    allyA.healCd = 99;
-    place(allyB, x - 6, z);
-    allyB.hp = 1;
-    allyB.healCd = 99;
-    // Tap Jump to lock beam onto a hurt teammate
-    step(m, { ...NO_INPUT, jump: true });
-    expect([allyA.id, allyB.id]).toContain(axo.healTarget);
-    const firstTarget = axo.healTarget;
-    // Release and tap Jump again to switch to the other teammate
-    step(m, { ...NO_INPUT, jump: false });
-    step(m, { ...NO_INPUT, jump: true });
-    expect(axo.healTarget).toBe(firstTarget === allyA.id ? allyB.id : allyA.id);
-    const locked = m.players[axo.healTarget];
-    const startHp = locked.hp;
-    // Hold steady for 1.7s -> teammate heals +1 heart, Axolotl does NOT self-heal from beam
-    for (let i = 0; i < Math.ceil(1.7 / STEP); i++) {
-      axo.x = x;
-      axo.z = z;
-      step(m, { ...NO_INPUT, jump: false });
-    }
-    expect(locked.hp).toBeCloseTo(startHp + 1, 1);
+    place(foe, x + 2, z); // an enemy is closest, but the beam only takes teammates
+    place(near, x + 6, z); // optimal 4-8u
+    near.hp = 1;
+    near.healCd = 99;
+    place(far, x - 7.5, z);
+    far.hp = 1;
+    far.healCd = 99;
+    // Holding the button reaches for the nearest teammate, not the enemy.
+    hold(1, true);
+    expect(axo.healTarget).toBe(near.id);
+    // It stays on them while held, even when the other teammate comes closer.
+    far.x = x - 3;
+    const startHp = near.hp;
+    hold(Math.ceil(1.7 / STEP), true);
+    expect(axo.healTarget).toBe(near.id);
+    expect(near.hp).toBeCloseTo(startHp + 1, 1);
     expect(axo.hp).toBe(1);
-    // Move teammate beyond 10u hard cutoff -> beam breaks immediately
-    locked.x = x + 13;
-    step(m, NO_INPUT);
+    // Letting go breaks the beam, and nobody heals.
+    hold(1, false);
     expect(axo.healTarget).toBe(-1);
+    const farHp = far.hp;
+    hold(Math.ceil(2 / STEP), false);
+    expect(far.hp).toBe(farHp);
+    // Holding again grabs whoever is nearest now.
+    hold(1, true);
+    expect(axo.healTarget).toBe(far.id);
+    // Past the 10u cutoff it breaks, even while held, and reaches for the nearest teammate in range.
+    far.x = x - 13;
+    near.x = x + 30;
+    hold(1, true);
+    expect(axo.healTarget).toBe(-1);
+    // A teammate just inside the cutoff, but outside grab range, isn't grabbed: no flicker at the edge.
+    far.x = x - (tune.healBeamGrab + tune.healBeamMax) / 2;
+    hold(1, true);
+    expect(axo.healTarget).toBe(-1);
+    far.x = x - 5;
+    hold(1, true);
+    expect(axo.healTarget).toBe(far.id);
+    far.x = x - (tune.healBeamGrab + tune.healBeamMax) / 2;
+    hold(1, true);
+    expect(axo.healTarget).toBe(far.id);
   });
 
   it("3c. Axolotl Special Healing Flag has 16u radius, heals 1 HP/s, invuln 2s then breaks in 3 hits, 10s life, 90s cd", () => {

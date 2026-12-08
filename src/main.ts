@@ -371,6 +371,14 @@ const healPickupViews = new Map<number, ReturnType<typeof buildHealPickup>>();
 const healBeams: HealBeamRig[] = [];
 const beamFrom = new THREE.Vector3();
 const beamTo = new THREE.Vector3();
+/** Seconds a broken heal beam takes to snap back into the helicopter, and a fresh one to reach its teammate. */
+const BEAM_SNAP = 0.32;
+const BEAM_REACH = 0.14;
+/**
+ * Each medic's beam as last drawn: who it's on and for how long, or, once it
+ * breaks, where its end was as it snaps back into the helicopter.
+ */
+const beamLinks = new Map<number, { target: number; age: number; snapT: number; end: THREE.Vector3 }>();
 const crownMesh = buildCrown();
 crownMesh.visible = false;
 scene.add(crownMesh);
@@ -631,6 +639,7 @@ function rebuildViews(): void {
   }
   healPickupViews.clear();
   for (const b of healBeams) b.group.visible = false;
+  beamLinks.clear();
   hideOverheadTags();
   actionBuf.clear();
   specDedup.clear();
@@ -2292,27 +2301,63 @@ function syncViews(t: number, dt: number): void {
     healPickupViews.delete(id);
   }
 
-  // Axolotl Mercy-style lock-on heal beams.
+  // Axolotl hold-to-heal beams: they shoot out to the teammate they grab, and
+  // when they break (let go, or too far apart) snap back into the helicopter.
   let beamCount = 0;
-  for (const p of match.players) {
-    if (p.out > 0 || p.healTarget < 0) continue;
-    const tgt = match.players[p.healTarget];
-    if (!tgt || tgt.out > 0) continue;
-    const fromP = drawn(p);
-    const toP = drawn(tgt);
-    const dist = Math.hypot(toP.x - fromP.x, toP.z - fromP.z);
-    if (dist > tune.healBeamMax + 0.5) continue;
+  const drawBeam = (from: THREE.Vector3, to: THREE.Vector3, optimal: boolean, strength: number) => {
     let rig = healBeams[beamCount];
     if (!rig) {
       rig = buildHealBeam();
       scene.add(rig.group);
       healBeams.push(rig);
     }
-    beamFrom.set(fromP.x, fromP.y + 1.15, fromP.z);
-    beamTo.set(toP.x, toP.y + 1.05, toP.z);
     rig.group.visible = true;
-    rig.update(beamFrom, beamTo, t, dist >= tune.healBeamSweetMin && dist <= tune.healBeamSweetMax);
+    rig.update(from, to, t, optimal, strength);
     beamCount++;
+  };
+  for (const p of match.players) {
+    if (p.def.special !== "healbeam") continue;
+    let link = beamLinks.get(p.id);
+    if (p.out > 0) {
+      if (link) beamLinks.delete(p.id);
+      continue;
+    }
+    const fromP = drawn(p);
+    beamFrom.set(fromP.x, fromP.y + 1.15, fromP.z);
+    const tgt = p.healTarget >= 0 ? match.players[p.healTarget] : undefined;
+    if (tgt && tgt.out <= 0) {
+      if (!link || link.target !== tgt.id) {
+        link = { target: tgt.id, age: 0, snapT: 0, end: new THREE.Vector3() };
+        beamLinks.set(p.id, link);
+      }
+      link.age += dt;
+      link.snapT = 0;
+      const toP = drawn(tgt);
+      link.end.set(toP.x, toP.y + 1.05, toP.z);
+      const dist = Math.hypot(toP.x - fromP.x, toP.z - fromP.z);
+      // It reaches out over its first moments, easing in.
+      const reach = Math.min(1, link.age / BEAM_REACH);
+      beamTo.copy(beamFrom).lerp(link.end, 1 - (1 - reach) * (1 - reach));
+      drawBeam(beamFrom, beamTo, dist >= tune.healBeamSweetMin && dist <= tune.healBeamSweetMax, 1);
+      continue;
+    }
+    if (!link) continue;
+    if (link.target >= 0) {
+      // Just broke: a spark where it let go, then it whips back to the helicopter.
+      link.target = -1;
+      link.snapT = BEAM_SNAP;
+      if (Math.hypot(link.end.x - camera.position.x, link.end.z - camera.position.z) < 70) {
+        fx.burst(link.end.x, link.end.y, link.end.z, ["#4bf2a7", "#fff8c4", "#7ce8ff"], 10, 4, 6, 0.14);
+      }
+    }
+    link.snapT -= dt;
+    if (link.snapT <= 0) {
+      beamLinks.delete(p.id);
+      continue;
+    }
+    const k = link.snapT / BEAM_SNAP;
+    beamTo.copy(beamFrom).lerp(link.end, k * k);
+    drawBeam(beamFrom, beamTo, false, k);
   }
   for (let i = beamCount; i < healBeams.length; i++) healBeams[i].group.visible = false;
 
