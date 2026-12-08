@@ -403,3 +403,64 @@ describe("what CPUs know about", () => {
     expect(knew).toBe(true);
   });
 });
+
+describe("how CPUs aim", () => {
+  /**
+   * Through some Team Deathmatch, how far to one side of its rival each CPU throw's line passed, by where its aim was:
+   * on someone new (fresh), on them a while (settled), or just after being hit (shaken).
+   */
+  function misses(): { fresh: number[]; settled: number[]; shaken: number[] } {
+    const out = { fresh: [] as number[], settled: [] as number[], shaken: [] as number[] };
+    for (let seed = 1; seed <= 10; seed++) {
+      const m = match("deathmatch", "home", 8, seed);
+      m.players[0].cpu = true;
+      for (let i = 0; i < 60 / STEP; i++) {
+        step(m, NO_INPUT);
+        for (const e of m.events) {
+          if (e.kind !== "throw") continue;
+          const p = m.players[e.player];
+          if (p.foe < 0 || p.def.weapon) continue;
+          const o = m.players[p.foe];
+          const f = m.fires.filter((f) => f.owner === p.id).at(-1);
+          if (!f || Math.hypot(o.x - f.x, o.z - f.z) > 14 || (o.x - f.x) * f.vx + (o.z - f.z) * f.vz < 0) continue;
+          const miss = Math.abs((o.x - f.x) * f.vz - (o.z - f.z) * f.vx) / Math.hypot(f.vx, f.vz);
+          if (p.mind.shakeT > 0.3) out.shaken.push(miss);
+          else if (p.mind.aimT < 0.4) out.fresh.push(miss);
+          else if (p.mind.aimT > 0.8) out.settled.push(miss);
+        }
+      }
+    }
+    return out;
+  }
+  const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / Math.max(1, xs.length);
+
+  it("a CPU's first throw at someone is rushed, its aim settles the longer it stays on them, and a hit knocks it off", () => {
+    const { fresh, settled, shaken } = misses();
+    expect(fresh.length).toBeGreaterThanOrEqual(60);
+    expect(settled.length).toBeGreaterThanOrEqual(150);
+    expect(shaken.length).toBeGreaterThanOrEqual(25);
+    expect(mean(fresh)).toBeGreaterThan(mean(settled) * 1.3);
+    expect(mean(shaken)).toBeGreaterThan(mean(settled) * 1.15);
+  }, 30_000);
+
+  it("getting hit rattles a CPU", () => {
+    const m = match("deathmatch");
+    const me = m.players.find((p) => p.team === 0 && p.id !== 0)!;
+    const foe = m.players.find((p) => p.team === 1)!;
+    only(m, me, foe);
+    place(me, 0, 0);
+    place(foe, 0, 6);
+    foe.heading = Math.PI;
+    expect(me.mind.shakeT).toBe(0);
+    foe.cpu = false;
+    let hit = false;
+    for (let i = 0; i < 3 / STEP && !hit; i++) {
+      me.hp = 3;
+      step(m, NO_INPUT, (p) => (p === foe ? { ...NO_INPUT, throwPressed: i % 40 === 0 } : NO_INPUT));
+      hit = m.events.some((e) => e.kind === "hit" && e.player === me.id);
+    }
+    expect(hit).toBe(true);
+    expect(me.mind.shakeT).toBeGreaterThan(1);
+    expect(me.mind.aimT).toBeLessThan(0.1);
+  });
+});

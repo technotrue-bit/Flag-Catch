@@ -3397,8 +3397,11 @@ function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number, power 
   if (owner && owner.team !== p.team) {
     p.damageLog.push({ by: owner.id, at: m.time });
     if (p.damageLog.length > 10) p.damageLog.shift();
-    // Whatever it was looking at, it knows who just hit it.
+    // Whatever it was looking at, it knows who just hit it; and the hit knocks its aim off, so it has to settle again.
     noteRival(p.mind, owner.id, m.time);
+    p.mind.shakeT = 1.2;
+    p.mind.aimT = 0;
+    p.mind.aimErr = (mindRand(p.mind) < 0.5 ? -1 : 1) * (0.9 + mindRand(p.mind) * 1.2);
   }
 
   p.hp = Math.max(0, Math.round((p.hp - dmg) * 2) / 2);
@@ -4509,12 +4512,19 @@ function cpuInput(m: Match, p: Player): Input {
         [dx, dz] = steerAlongGround(m, p, dx, dz, false);
       }
     } else if (fd < holdDist) {
-      const [ax, az] = lead(foe);
-      const al = Math.hypot(ax - p.x, az - p.z) || 1;
-      let aimX = (ax - p.x) / al;
-      let aimZ = (az - p.z) / al;
       // Nothing to line up on while the rival is under water: keep moving until it comes up.
       const readyToThrow = !shifting && !foe.diving && (holdWaterEdge && m.mode === "deathmatch" ? fd < 15.5 : p.throwCd <= 0.42 && fd < 15.5);
+      // Ready to throw, it turns to where it means to throw; otherwise it heads for where the rival is going.
+      let aimX: number;
+      let aimZ: number;
+      if (readyToThrow) {
+        const [aim] = botAim(p, foe, sk);
+        [aimX, aimZ] = [Math.sin(aim), Math.cos(aim)];
+      } else {
+        const [ax, az] = lead(foe);
+        const al = Math.hypot(ax - p.x, az - p.z) || 1;
+        [aimX, aimZ] = [(ax - p.x) / al, (az - p.z) / al];
+      }
       // Individualized duel circle-strafing when holding mid-range so bots don't stand stiffly
       if (!readyToThrow && fd > backDist + 0.8 && sk.dodge > 0.15) {
         const st = botStrafeOffset(p.mind, m.time);
@@ -4545,10 +4555,9 @@ function cpuInput(m: Match, p: Player): Input {
       else if (holdWaterEdge && wet(m, p.x, p.z) && readyToThrow && fd < 12.5) {
         // In range from the water: hold this spot and turn to throw, rather than creeping back in to the one bit of
         // water nearest the rival after every move.
-        const [tx, tz] = aimPoint(p, foe, sk);
-        const tl = Math.hypot(tx - p.x, tz - p.z) || 1;
-        [dx, dz] = [(tx - p.x) / tl, (tz - p.z) / tl];
-        throttle = Math.abs(wrapAngle(Math.atan2(dx, dz) - p.heading)) > Math.min(0.14, sk.aimTol * 0.8) ? 0.08 : 0;
+        const [aim, tol] = botAim(p, foe, sk);
+        [dx, dz] = [Math.sin(aim), Math.cos(aim)];
+        throttle = Math.abs(wrapAngle(aim - p.heading)) > Math.min(0.14, tol * 0.8) ? 0.08 : 0;
         aimingAcrossEdge = true;
       }
       const stepCrossesEdge = holdWaterEdge
@@ -4559,11 +4568,9 @@ function cpuInput(m: Match, p: Player): Input {
           // Turn cleanly toward the rival to fire without crossing the shoreline; once lined up, hold steady to shoot.
           // Lined up means on the point the trigger checks: lead() sits 3 m along a rival's heading even when they
           // stand still, and holding steady on that left a swimmer frozen beside a rival, never throwing.
-          const [tx, tz] = aimPoint(p, foe, sk);
-          const tl = Math.hypot(tx - p.x, tz - p.z) || 1;
-          [dx, dz] = [(tx - p.x) / tl, (tz - p.z) / tl];
-          const aimOff = Math.abs(wrapAngle(Math.atan2(dx, dz) - p.heading));
-          throttle = aimOff > Math.min(0.14, sk.aimTol * 0.8) ? 0.08 : 0;
+          const [aim, tol] = botAim(p, foe, sk);
+          [dx, dz] = [Math.sin(aim), Math.cos(aim)];
+          throttle = Math.abs(wrapAngle(aim - p.heading)) > Math.min(0.14, tol * 0.8) ? 0.08 : 0;
           aimingAcrossEdge = true;
         } else {
           // Between throws, weave along the shoreline instead of sitting frozen.
@@ -4717,6 +4724,13 @@ function cpuInput(m: Match, p: Player): Input {
   // Lava Loop: steer round the lava rather than into it.
   if (m.world.liquid === "lava" && p.medium !== "air") [dx, dz] = avoidLava(m, p, dx, dz);
 
+  // Drawing a bead: a new rival starts the aim afresh, a little off one way or the other, and it settles from there.
+  if (p.foe !== p.mind.aimId) {
+    p.mind.aimId = p.foe;
+    p.mind.aimT = 0;
+    p.mind.aimErr = (mindRand(p.mind) < 0.5 ? -1 : 1) * (0.9 + mindRand(p.mind) * 1.2);
+  } else if (p.foe >= 0 && p.stun <= 0) p.mind.aimT += STEP;
+
   // Throw / primary attack & kit specials when targets line up. Flyers spray confetti instead.
   const flyer = flies(p.def);
   let throwPressed = false;
@@ -4733,12 +4747,20 @@ function cpuInput(m: Match, p: Player): Input {
         const oz = o.z - p.z;
         const od = Math.hypot(ox, oz);
         if (od > attackRange || od < 0.6) return;
-        const [ax, az] = aimPoint(p, o, sk);
-        const off = Math.abs(wrapAngle(Math.atan2(ax - p.x, az - p.z) - p.heading));
-        if (off > (p.def.weapon === "bash" ? 0.65 : sk.aimTol)) return;
+        if (p.def.weapon === "bash") {
+          const [ax, az] = aimPoint(p, o, sk);
+          if (Math.abs(wrapAngle(Math.atan2(ax - p.x, az - p.z) - p.heading)) > 0.65) return;
+        } else {
+          // Nowhere near facing them: no throw at them however its aim is off.
+          if (Math.abs(wrapAngle(Math.atan2(ox, oz) - p.heading)) > 1.5) return;
+          const [aim, tol] = botAim(p, o, sk);
+          if (Math.abs(wrapAngle(aim - p.heading)) > tol) return;
+        }
         const grudgeKeen = o.id === p.mind.grudgeId && p.mind.grudgeT > 0 ? 1.35 : 1;
         const keen = (o.carrying >= 0 ? 2.4 : o.hp <= 1 ? 1.4 : 1) * (o.id === p.foe ? 1.5 : 1) * grudgeKeen;
-        throwPressed = m.rng() < sk.throwRate * keen * Math.max(0.28, m.aggro) * p.mind.triggerHappy;
+        // Rattled, it lets fly quicker as well as looser.
+        const rattled = p.mind.shakeT > 0 ? 1.4 : 1;
+        throwPressed = m.rng() < sk.throwRate * keen * Math.max(0.28, m.aggro) * p.mind.triggerHappy * rattled;
         return false;
       });
     }
@@ -6727,8 +6749,28 @@ function fewCloser(m: Match, p: Player, o: { x: number; z: number }, max: number
  */
 function aimPoint(p: Player, o: Player, sk: Skill): [number, number] {
   if (!sk.leads || p.def.weapon === "bash") return [o.x, o.z];
-  const t = Math.hypot(o.x - p.x, o.z - p.z) / tune.throwSpeed;
+  // Each has its own habit of leading a moving rival a bit too little or too much.
+  const t = (Math.hypot(o.x - p.x, o.z - p.z) / tune.throwSpeed) * p.mind.leadBias;
   return [o.x + (Math.sin(o.heading) * o.speed + o.kx) * t, o.z + (Math.cos(o.heading) * o.speed + o.kz) * t];
+}
+
+/**
+ * Which way a CPU means to throw at `o` (an angle), and how near its heading must come to that before it lets go.
+ * The first throw at someone new is rushed and often off to one side; the longer it stays on them the more that
+ * settles (quicker for better players) and the pickier it gets about letting go. Just after being hit its aim shakes
+ * and it throws looser.
+ */
+function botAim(p: Player, o: Player, sk: Skill): [number, number] {
+  const [ax, az] = aimPoint(p, o, sk);
+  const mind = p.mind;
+  const on = o.id === mind.aimId;
+  const shake = Math.min(1, mind.shakeT / 1.2);
+  const raw = on ? Math.exp(-mind.aimT / ((0.35 + sk.aimTol * 3) * (1 + 1.5 * shake))) : 1;
+  // How far to one side of the rival it would land, in meters: a body-width or two on a rushed throw.
+  const sloppy = 0.5 + (0.5 * sk.aimTol) / 0.14;
+  const err = (on ? mind.aimErr : ((o.id + p.id) % 2 ? 1 : -1) * 1.5) * sloppy;
+  const d = Math.max(2, Math.hypot(ax - p.x, az - p.z));
+  return [Math.atan2(ax - p.x, az - p.z) + Math.atan2(err * raw, d), sk.aimTol * (0.7 + 0.6 * raw) * (1 + 0.5 * shake)];
 }
 
 function lead(o: Player): [number, number] {

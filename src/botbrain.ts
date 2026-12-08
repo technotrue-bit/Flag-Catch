@@ -136,6 +136,14 @@ export interface BotMind {
   aware: number[]; // rival player ids, most recently noticed last (a handful at most)
   awareT: number[]; // match time it last noticed each
 
+  // How it aims, the way a person does: the first throw at someone new is rushed and often off, the aim settles the
+  // longer it stays on them, and it shakes for a moment after it's hit. Some lead a moving rival too little, some too much.
+  aimId: number; // the rival it is drawing a bead on (-1 if none)
+  aimT: number; // seconds it has stayed on them
+  aimErr: number; // which way and how far (radians) its first look at them was off
+  shakeT: number; // seconds left rattled from being hit
+  leadBias: number; // how far ahead of a moving rival it throws, against where they'll really be (1 is spot on)
+
   seed: number; // uint32 private PRNG state
 }
 
@@ -452,6 +460,11 @@ export function createBotMind(
     stepZ: 0,
     aware: [],
     awareT: [],
+    aimId: -1,
+    aimT: 0,
+    aimErr: 0,
+    shakeT: 0,
+    leadBias: 1,
     seed: hashSeed(matchSeed, playerId),
   };
 
@@ -540,6 +553,8 @@ export function createBotMind(
 
   // Stagger initial decision timer so bots make independent choices asynchronously
   mind.intentTimer = randRange(mind, 0.4, 5.2);
+  // Aces judge a moving rival about right; rookies are all over the place.
+  mind.leadBias = tier === "ace" ? randRange(mind, 0.88, 1.08) : tier === "rookie" ? randRange(mind, 0.55, 1.3) : randRange(mind, 0.72, 1.18);
   mind.mood = computeMood(mind);
   return mind;
 }
@@ -586,6 +601,7 @@ export function stepBotMind(mind: BotMind, dt: number): void {
   if (mind.patientT > 0) mind.patientT = Math.max(0, mind.patientT - dt);
   if (mind.postT > 0) mind.postT = Math.max(0, mind.postT - dt);
   if (mind.stepT > 0) mind.stepT = Math.max(0, mind.stepT - dt);
+  if (mind.shakeT > 0) mind.shakeT = Math.max(0, mind.shakeT - dt);
   if (mind.quirkT > 0) {
     mind.quirkT = Math.max(0, mind.quirkT - dt);
     if (mind.quirkT <= 0) mind.quirk = "none";
