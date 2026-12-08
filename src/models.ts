@@ -1724,7 +1724,8 @@ export function buildHealPickup(): { root: THREE.Group; spin: THREE.Group; dispo
 
 export interface HealBeamRig {
   group: THREE.Group;
-  update(from: THREE.Vector3, to: THREE.Vector3, t: number, optimal: boolean): void;
+  /** `strength` (0-1) thins the beam as it snaps back into the helicopter. */
+  update(from: THREE.Vector3, to: THREE.Vector3, t: number, optimal: boolean, strength?: number): void;
   dispose(): void;
 }
 
@@ -1786,14 +1787,14 @@ export function buildHealBeam(): HealBeamRig {
 
   return {
     group,
-    update(from, to, t, optimal) {
+    update(from, to, t, optimal, strength = 1) {
       const dist = from.distanceTo(to);
       mid.addVectors(from, to).multiplyScalar(0.5);
       mid.y += Math.min(2.2, 0.55 + dist * 0.14) + Math.sin(t * 5) * 0.12;
       outerMat.color.set(optimal ? "#4bf2a7" : "#7ce8ff");
-      outerMat.opacity = optimal ? 0.55 + 0.15 * Math.sin(t * 10) : 0.36;
+      outerMat.opacity = (optimal ? 0.55 + 0.15 * Math.sin(t * 10) : 0.36) * (0.4 + 0.6 * strength);
       beadMat.color.set(optimal ? "#fff3a6" : "#a8f4ff");
-      const widthScale = optimal ? 1.2 : 0.85;
+      const widthScale = (optimal ? 1.2 : 0.85) * (0.35 + 0.65 * strength);
 
       for (let i = 0; i < SEGMENTS; i++) {
         evalQuad(from, mid, to, i / SEGMENTS, p0);
@@ -1819,7 +1820,7 @@ export function buildHealBeam(): HealBeamRig {
         const u = (t * 1.45 + i / BEADS) % 1;
         evalQuad(from, mid, to, u, p0);
         beads[i].position.copy(p0);
-        const s = (0.7 + 0.45 * Math.sin(u * Math.PI)) * (optimal ? 1.15 : 0.85);
+        const s = (0.7 + 0.45 * Math.sin(u * Math.PI)) * (optimal ? 1.15 : 0.85) * strength;
         beads[i].scale.setScalar(s);
       }
     },

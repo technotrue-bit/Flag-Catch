@@ -814,9 +814,10 @@ export interface Hud {
   readonly camScale: number;
   /**
    * Hold the match (as paused) with the whole HUD hidden but for `keep`, for
-   * photo mode; hold(false) gives everything back.
+   * photo mode and the end-of-match lineup; hold(false) gives everything
+   * back. The music dips while held, unless `duck` is false.
    */
-  hold(on: boolean, keep?: HTMLElement): void;
+  hold(on: boolean, keep?: HTMLElement, duck?: boolean): void;
   /** The coach's tip (see coach.ts), or null for none. `praise` shows it as a quick "Nice!". */
   coach(text: string | null, praise?: boolean): void;
   /** Arrows at the screen's edge toward shots coming at you from off screen: each a point in page pixels and the arrow's angle. */
@@ -2172,12 +2173,11 @@ export function createHud(controls: Controls): Hud {
     get paused() {
       return paused || holding;
     },
-    hold(on, keep) {
+    hold(on, keep, duck = true) {
       holding = on;
       root.classList.toggle("fc-hold", on);
       for (const c of root.children) (c as HTMLElement).classList.toggle("fc-keep", on && c === keep);
-      if (on) music.duck(true);
-      else music.duck(false);
+      music.duck(on && duck);
     },
     scoreboard(open) {
       boardHeld = open;
@@ -2687,7 +2687,7 @@ export function createHud(controls: Controls): Hud {
       if (flyer) {
         if (me.def.special === "healbeam") {
           const locked = me.healTarget >= 0;
-          jumpLook = locked ? "<small>HEAL</small>SWITCH" : "<small>HEAL</small>BEAM";
+          jumpLook = locked ? "<small>HEALING</small>HOLD" : "<small>HOLD TO</small>HEAL";
           jumpBg = locked ? "#2fd48c" : "#3cbf7a";
         } else if (me.def.special === "glidedive") {
           const overWater = isWater(me.x, me.z);
@@ -3903,28 +3903,105 @@ function drawMap(
     ctx.fillText(String(i + 1), cx, cy + 0.5 * s);
   }
 
+  // Teammates are round blue dots with a white rim; enemies are bigger red
+  // diamonds with a dark rim, drawn over them so a crowd never hides one. The
+  // shape tells them apart as much as the color does.
   const dot = m.players.length > 80 ? 1.35 : m.players.length > 40 ? 1.6 : m.players.length > 20 ? 2.2 : 3;
+  const foeDot = dot * 1.45;
+  const now = performance.now();
+  const threatPulse = (now % 900) / 900;
+  ctx.beginPath();
   for (const p of m.players) {
-    if (p.id === myId) continue;
-    // Downed teammates in Conquest show as green revive crosses.
-    if (p.out > 0) {
-      if (p.downed && p.team === myTeam) {
-        const [dx, dy] = at(p.x, p.z);
-        ctx.fillStyle = "#3cbf7a";
-        ctx.fillRect(dx - 3.2 * s, dy - 1.1 * s, 6.4 * s, 2.2 * s);
-        ctx.fillRect(dx - 1.1 * s, dy - 3.2 * s, 2.2 * s, 6.4 * s);
-      }
+    if (p.id === myId || p.team !== myTeam || p.out > 0) continue;
+    const [px, py] = at(p.x, p.z);
+    const r = dot * s;
+    ctx.moveTo(px + r, py);
+    ctx.arc(px, py, r, 0, Math.PI * 2);
+  }
+  ctx.fillStyle = TEAMS[0].color;
+  ctx.fill();
+  ctx.strokeStyle = "rgba(255,255,255,.9)";
+  ctx.lineWidth = Math.max(0.6, dot * 0.35) * s;
+  ctx.stroke();
+  // Downed teammates in Conquest show as green revive crosses.
+  ctx.fillStyle = "#3cbf7a";
+  for (const p of m.players) {
+    if (p.out <= 0 || !p.downed || p.team !== myTeam || p.id === myId) continue;
+    const [dx, dy] = at(p.x, p.z);
+    ctx.fillRect(dx - 3.2 * s, dy - 1.1 * s, 6.4 * s, 2.2 * s);
+    ctx.fillRect(dx - 1.1 * s, dy - 3.2 * s, 2.2 * s, 6.4 * s);
+  }
+  // Enemies, and which of them are close enough to you to be a threat.
+  const threatR = 34;
+  const near: Array<{ x: number; y: number; d: number; r: number }> = [];
+  const off: Array<{ x: number; y: number; d: number }> = [];
+  ctx.beginPath();
+  for (const p of m.players) {
+    if (p.team === myTeam || p.out > 0) continue;
+    const [px, py] = at(p.x, p.z);
+    const d = me ? Math.hypot(p.x - me.x, p.z - me.z) : Infinity;
+    if (px < -2 || py < -2 || px > w + 2 || py > h + 2) {
+      // Off the zoomed map: a pip at the edge for the nearest few.
+      if (d < threatR * 2.2) off.push({ x: px, y: py, d });
       continue;
     }
-    const thief = p.carrying >= 0 && p.team !== myTeam;
+    const thief = p.carrying >= 0;
+    const r = (thief ? Math.max(foeDot, 4.2) : foeDot) * s;
+    ctx.moveTo(px, py - r);
+    ctx.lineTo(px + r, py);
+    ctx.lineTo(px, py + r);
+    ctx.lineTo(px - r, py);
+    ctx.closePath();
+    if (me && me.out <= 0 && d < threatR) near.push({ x: px, y: py, d, r });
+  }
+  ctx.fillStyle = TEAMS[1].color;
+  ctx.fill();
+  ctx.strokeStyle = "#2b2340";
+  ctx.lineWidth = Math.max(0.7, dot * 0.4) * s;
+  ctx.stroke();
+  // Enemy flag carriers wear a white ring.
+  for (const p of m.players) {
+    if (p.team === myTeam || p.out > 0 || p.carrying < 0) continue;
     const [px, py] = at(p.x, p.z);
-    ctx.fillStyle = TEAMS[visTeam(p.team)].color;
     ctx.beginPath();
-    ctx.arc(px, py, (thief ? Math.max(dot, 3.4) : dot) * s, 0, Math.PI * 2);
-    ctx.fill();
-    if (thief) {
-      ctx.strokeStyle = "#ffffff";
-      ctx.lineWidth = 2 * s;
+    ctx.arc(px, py, (Math.max(foeDot, 4.2) + 1.6) * s, 0, Math.PI * 2);
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 1.6 * s;
+    ctx.stroke();
+  }
+  // Enemies near you pulse a red ring, nearest first, so you see what's on you.
+  near.sort((a, b) => a.d - b.d);
+  ctx.strokeStyle = "#ff2a3d";
+  ctx.lineWidth = 1.4 * s;
+  ctx.globalAlpha = 0.95 * (1 - threatPulse);
+  ctx.beginPath();
+  for (let i = 0; i < Math.min(near.length, 8); i++) {
+    const n = near[i];
+    const r = (foeDot + 2 + threatPulse * 5) * s;
+    ctx.moveTo(n.x + r, n.y);
+    ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
+  }
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+  if (off.length && me && me.out <= 0) {
+    off.sort((a, b) => a.d - b.d);
+    const [mx, my] = at(me.x, me.z);
+    const pad = 5 * s;
+    for (let i = 0; i < Math.min(off.length, 6); i++) {
+      const o = off[i];
+      const ang = Math.atan2(o.y - my, o.x - mx);
+      const ex = Math.min(w - pad, Math.max(pad, o.x));
+      const ey = Math.min(h - pad, Math.max(pad, o.y));
+      const len = 4.2 * s;
+      ctx.beginPath();
+      ctx.moveTo(ex + Math.cos(ang) * len, ey + Math.sin(ang) * len);
+      ctx.lineTo(ex + Math.cos(ang + 2.4) * len, ey + Math.sin(ang + 2.4) * len);
+      ctx.lineTo(ex + Math.cos(ang - 2.4) * len, ey + Math.sin(ang - 2.4) * len);
+      ctx.closePath();
+      ctx.fillStyle = TEAMS[1].color;
+      ctx.fill();
+      ctx.strokeStyle = "#2b2340";
+      ctx.lineWidth = 1 * s;
       ctx.stroke();
     }
   }
@@ -3972,7 +4049,6 @@ function drawMap(
   }
   // Expanding tactical ping rings from battlefield comms callouts.
   if (pings.length) {
-    const now = performance.now();
     for (const pg of pings) {
       const age = (now - pg.at) / 2500;
       if (age < 0 || age > 1) continue;
@@ -3989,14 +4065,33 @@ function drawMap(
       ctx.restore();
     }
   }
-  if (me && me.out <= 0) drawMe(ctx, at, me, w, h, s, name);
+  if (me && me.out <= 0) {
+    drawMe(ctx, at, me, w, h, s, name);
+    // The enemies closest to you again, over your marker and name, so none hides under them.
+    if (near.length) {
+      ctx.beginPath();
+      for (let i = 0; i < Math.min(near.length, 8); i++) {
+        const { x, y, r } = near[i];
+        ctx.moveTo(x, y - r);
+        ctx.lineTo(x + r, y);
+        ctx.lineTo(x, y + r);
+        ctx.lineTo(x - r, y);
+        ctx.closePath();
+      }
+      ctx.fillStyle = TEAMS[1].color;
+      ctx.fill();
+      ctx.strokeStyle = "#2b2340";
+      ctx.lineWidth = Math.max(0.7, dot * 0.4) * s;
+      ctx.stroke();
+    }
+  }
   ctx.restore();
 }
 
 /**
- * Your marker, so you find yourself in a crowd of team dots: a gold ring that pulses out, a bigger dot in your team's
- * color with a white edge, a gold arrow the way you face, and your name in a pill under it (over it near the bottom
- * edge, and kept inside the map).
+ * Your marker, so you find yourself in a crowd of team dots: a gold view cone the way you face, a dark halo, a gold
+ * ring that pulses out, a bigger gold dot (blue at its heart) with a white edge, a gold arrow the way you face, and your
+ * name in a pill under it (over it near the bottom edge, and kept inside the map).
  */
 function drawMe(
   ctx: CanvasRenderingContext2D,
@@ -4008,7 +4103,25 @@ function drawMe(
   name: string,
 ): void {
   const [x, y] = at(me.x, me.z);
-  const r = 4.2 * s;
+  const r = 5 * s;
+  // A soft gold cone the way you face, like a flashlight, under everything else.
+  const [cx, cy] = at(me.x + Math.sin(me.heading), me.z + Math.cos(me.heading));
+  const facing = Math.atan2(cy - y, cx - x);
+  const reach = 26 * s;
+  const cone = ctx.createRadialGradient(x, y, r, x, y, reach);
+  cone.addColorStop(0, "rgba(255,209,102,.55)");
+  cone.addColorStop(1, "rgba(255,209,102,0)");
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.arc(x, y, reach, facing - 0.55, facing + 0.55);
+  ctx.closePath();
+  ctx.fillStyle = cone;
+  ctx.fill();
+  // A dark halo behind the marker so it stands out on any ground.
+  ctx.beginPath();
+  ctx.arc(x, y, r + 3.2 * s, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(43,35,64,.55)";
+  ctx.fill();
   // Pulse: a ring grows and fades every 1.2 s.
   const t = (performance.now() % 1200) / 1200;
   ctx.beginPath();
@@ -4036,14 +4149,18 @@ function drawMe(
   ctx.strokeStyle = "#2b2340";
   ctx.lineWidth = 1 * s;
   ctx.stroke();
-  // The dot (own team is always Blue on your screen).
+  // The dot: gold, unlike any teammate's or enemy's, with your team's blue at its heart.
   ctx.beginPath();
   ctx.arc(x, y, r, 0, Math.PI * 2);
-  ctx.fillStyle = TEAMS[0].color;
+  ctx.fillStyle = ME_GLOW;
   ctx.fill();
   ctx.strokeStyle = "#ffffff";
   ctx.lineWidth = 1.8 * s;
   ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(x, y, r * 0.48, 0, Math.PI * 2);
+  ctx.fillStyle = TEAMS[0].color;
+  ctx.fill();
   ctx.beginPath();
   ctx.arc(x, y, r + 1.6 * s, 0, Math.PI * 2);
   ctx.strokeStyle = ME_GLOW;

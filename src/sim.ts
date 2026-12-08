@@ -145,6 +145,9 @@ export const tune = {
   maxHits: 3,
   /** A hit that doesn't knock you out only makes you flinch. */
   flinchTime: 0.35,
+  /** Teams start on a spiral round their base: this far off the pad, then this much wider each turn (about 6 m between neighbors). */
+  startRing: 3,
+  startGap: 3.4,
   /** One hit heals back after this long without being hit. */
   healTime: 6,
   /** Seconds out after a knockout, then you're back at a respawn point. */
@@ -209,6 +212,8 @@ export const tune = {
   healBeamSweetMin: 4.0,
   healBeamSweetMax: 8.0,
   healBeamMax: 10.0,
+  /** The beam reaches for the nearest teammate this close; it holds on out to healBeamMax. */
+  healBeamGrab: 9.0,
   healFlagRadius: 16,
   healFlagDuration: 10.0,
   healFlagCooldown: 90.0,
@@ -1140,6 +1145,8 @@ export function createMatch(opts: MatchOptions): Match {
   for (let team = 0 as Team; team <= 1; team = (team + 1) as Team) {
     const count = team === 0 ? count0 : count1;
     const picks = team === 0 ? picks0 : picks1;
+    /** The next turn of this team's starting spiral (skipping turns that land in water). */
+    let turn = 0;
     for (let i = 0; i < count; i++) {
       const seat = opts.seats?.find((s) => s.team === team && s.slot === i && !(team === 0 && i === 0));
       const human = (team === 0 && i === 0) || !!seat;
@@ -1151,13 +1158,25 @@ export function createMatch(opts: MatchOptions): Match {
           : isMedicSlot && ANIMALS.axolotl
             ? ANIMALS.axolotl
             : ANIMALS[picks[i % picks.length]] ?? ANIMALS.lion;
+      // Teams start spread out round their base (see startSpot), not bunched on the pad.
       // In Conquest, spread starting squads across home flag, center base, and opposite flank.
       const b = bases[team];
       const a = i * 2.39996;
-      const r = 3 + 1.7 * Math.sqrt(Math.min(i, 64));
+      const r = tune.startRing + tune.startGap * Math.sqrt(Math.min(i, 64));
       const flip = team === 0 ? 1 : -1;
-      let x = b.x + Math.cos(a) * r * flip;
-      let z = b.z + Math.sin(a) * r * 0.8 * flip;
+      let [x, z] = startSpot(b, i, map.baseRadius, flip);
+      if (mode !== "conquest") {
+        for (let tries = 0; tries < 48; tries++, turn++) {
+          const [tx, tz] = startSpot(b, turn, map.baseRadius, flip);
+          if (isWater(tx, tz) || Math.abs(tx) > WORLD_HALF_X - 6 || Math.abs(tz) > WORLD_HALF_Z - 6) continue;
+          // Stay in your own homeland (Horde's base stands in the middle, on no homeland).
+          if (mode !== "horde" && landOf(tz) !== team) continue;
+          x = tx;
+          z = tz;
+          turn++;
+          break;
+        }
+      }
       const isMedicBot = isMedicAnimal(def.id) && !(mode === "horde" && team === 1);
       const mod10 = i % 10;
       const cRole: Player["conquestRole"] = isMedicBot
@@ -1174,23 +1193,23 @@ export function createMatch(opts: MatchOptions): Match {
           x = nearFlag.x + 10 * flip;
           z = nearFlag.z + 18 * flip;
         } else if (cRole === "defender") {
-          const ang = (i * 1.618) % (Math.PI * 2);
-          const rad = 11 + (i % 4) * 4;
+          const ang = (i * 2.39996) % (Math.PI * 2);
+          const rad = 12 + (i % 5) * 5.5;
           x = nearFlag.x + Math.cos(ang) * rad;
           z = nearFlag.z + Math.sin(ang) * rad;
         } else if (cRole === "flanker") {
           // Flankers stage on the opposite wing so battles open wide immediately
           const flankX = -nearFlag.x * (0.65 + (i % 3) * 0.14);
           const flankZ = b.z * 0.45 + nearFlag.z * 0.55 + Math.sin(a) * 16;
-          x = flankX + Math.cos(a) * 14;
-          z = flankZ;
+          x = flankX + Math.cos(a) * 22;
+          z = flankZ + Math.sin(a * 0.5) * 8;
         } else {
           // Pushers & medics fan out from Flag One across Home Base toward the center & east roads
           const t = ((i % 9) / 8) * 1.15 - 0.15;
           const bx = nearFlag.x * (1 - t) + (-nearFlag.x * 0.45) * t;
           const bz = nearFlag.z * 0.55 + b.z * 0.45;
-          x = bx + Math.cos(a) * Math.min(r, 18) * flip;
-          z = bz + Math.sin(a) * Math.min(r, 14) * flip;
+          x = bx + Math.cos(a) * Math.min(r, 30) * flip;
+          z = bz + Math.sin(a) * Math.min(r, 22) * flip;
         }
         // Keep dry if an outer flank jitter landed on a pond
         if (isWater(x, z)) {
@@ -2119,8 +2138,8 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
           m.events.push({ kind: "dive", x: p.x, z: p.z, player: p.id });
         }
       } else if (p.def.special === "healbeam") {
-        // Axolotl: Jump triggers/switches Mercy-style lock-on heal beam; Dive slot drops Heal Cluster Bomb.
-        stepHealBeam(m, p, jumpDown, jumpEdge);
+        // Axolotl: hold Jump to keep the heal beam on the nearest teammate; Dive slot drops Heal Cluster Bomb.
+        stepHealBeam(m, p, jumpDown);
         if (bombEdge) dropHealClusterBomb(m, p);
       } else if (jumpEdge) {
         // Other flyers (Eagle, Bat) keep their bombs unchanged.
@@ -2378,62 +2397,47 @@ function dropHealClusterBomb(m: Match, p: Player): void {
   m.events.push({ kind: "throw", x: bomb.x, y: bomb.y, z: bomb.z, player: p.id });
 }
 
-/** Axolotl Mercy-style lock-on heal beam: 1 heart / 1.6s, best at 4-8u, hard cutoff 10u, teammates only. */
-function stepHealBeam(m: Match, p: Player, held: boolean, pressed: boolean): void {
-  const validTarget = (t: Player | undefined): t is Player =>
-    !!t && t.team === p.team && t.id !== p.id && t.out <= 0 && Math.hypot(t.x - p.x, t.z - p.z) <= tune.healBeamMax;
+/**
+ * The teammate a medic's heal beam grabs when it reaches out: the nearest one
+ * up and within grab range (a little inside the break range, so a teammate at
+ * the edge doesn't flicker on and off the beam).
+ */
+export function healBeamPick(m: Match, p: Player): Player | undefined {
+  let best: Player | undefined;
+  let bestD = tune.healBeamGrab;
+  m.spatial.forEachNear(m.players, p.x, p.z, tune.healBeamGrab + 1, (o) => {
+    if (o.team !== p.team || o.id === p.id || o.out > 0) return;
+    const d = Math.hypot(o.x - p.x, o.z - p.z);
+    if (d <= bestD) {
+      bestD = d;
+      best = o;
+    }
+  });
+  return best;
+}
 
+/**
+ * Axolotl hold-to-heal beam: while the button is held the beam grabs the
+ * nearest teammate and stays on them, healing 1 heart / 1.6s (best at 4-8u).
+ * Letting go, or either of you getting past 10u, breaks it and it snaps back
+ * into the helicopter; still holding, it reaches for whoever is nearest then.
+ */
+function stepHealBeam(m: Match, p: Player, held: boolean): void {
   let cur = p.healTarget >= 0 ? m.players[p.healTarget] : undefined;
-  if (!validTarget(cur)) {
-    p.healTarget = -1;
-    p.healTick = 0;
+  if (cur && (!held || cur.team !== p.team || cur.id === p.id || cur.out > 0 || Math.hypot(cur.x - p.x, cur.z - p.z) > tune.healBeamMax)) {
     cur = undefined;
   }
-
-  // Gather eligible teammates within hard cutoff (10u), sorted by need (injured first) and proximity to 4-8u sweet spot.
-  const pickNext = (excludeId: number): Player | undefined => {
-    const cands: Array<{ t: Player; score: number }> = [];
-    m.spatial.forEachNear(m.players, p.x, p.z, tune.healBeamMax + 1, (o) => {
-      if (o.team !== p.team || o.id === p.id || o.id === excludeId || o.out > 0) return;
-      const d = Math.hypot(o.x - p.x, o.z - p.z);
-      if (d > tune.healBeamMax) return;
-      const inSweet = d >= tune.healBeamSweetMin && d <= tune.healBeamSweetMax;
-      const hurt = Math.max(0, o.maxHp - o.hp);
-      const score = hurt * 25 + (inSweet ? 8 : 0) - d * 0.5;
-      cands.push({ t: o, score });
-    });
-    cands.sort((a, b) => b.score - a.score);
-    return cands[0]?.t;
-  };
-
-  if (pressed) {
-    // Pressing Jump locks onto the best teammate, or switches to another teammate if already locked.
-    const next = pickNext(cur ? cur.id : -1) ?? (cur ?? pickNext(-1));
-    if (next) {
-      if (next.id !== p.healTarget) p.healTick = 0;
-      p.healTarget = next.id;
-      cur = next;
-    } else {
-      p.healTarget = -1;
-      p.healTick = 0;
-      cur = undefined;
-    }
-  } else if (held && !cur) {
-    const next = pickNext(-1);
-    if (next) {
-      p.healTarget = next.id;
-      p.healTick = 0;
-      cur = next;
-    }
+  if (!cur && held) {
+    cur = healBeamPick(m, p);
+    if (cur && cur.id !== p.healTarget) p.healTick = 0;
   }
-
-  if (!cur) return;
-  const dist = Math.hypot(cur.x - p.x, cur.z - p.z);
-  if (dist > tune.healBeamMax) {
+  if (!cur) {
     p.healTarget = -1;
     p.healTick = 0;
     return;
   }
+  p.healTarget = cur.id;
+  const dist = Math.hypot(cur.x - p.x, cur.z - p.z);
   if (cur.hp < cur.maxHp) {
     // Full 1 heart / 1.6s rate inside the 4-8u optimal band; slightly gentler (0.85x) outside 4-8u up to 10u.
     const rate = dist >= tune.healBeamSweetMin && dist <= tune.healBeamSweetMax ? 1 : 0.85;
@@ -4190,6 +4194,17 @@ export function baseSlot(b: Base, slot: number, padRadius = 4.2): [number, numbe
   return [b.x, b.z];
 }
 
+/**
+ * Where turn `k` of a team's starting spiral stands: a sunflower spiral round
+ * the base, starting just off the pad, about 6 m between neighbors, wider
+ * across the island than along it.
+ */
+export function startSpot(b: { x: number; z: number }, k: number, padRadius: number, flip: number): [number, number] {
+  const a = k * 2.39996;
+  const r = padRadius + tune.startRing + tune.startGap * Math.sqrt(k);
+  return [b.x + Math.cos(a) * r * 1.2 * flip, b.z + Math.sin(a) * r * 0.8 * flip];
+}
+
 function homeSpot(b: Base, slot: number, padRadius: number, flagsPerTeam: number): [number, number] {
   if (flagsPerTeam !== 1) return baseSlot(b, slot, padRadius);
   return slot === 0 ? [b.x, b.z] : baseSlot(b, slot - 1, padRadius);
@@ -4705,9 +4720,10 @@ function cpuInput(m: Match, p: Player): Input {
       const hurtAlly = queryPlayers(m, p.x, p.z, tune.healBeamMax).find(
         (o) => o.team === p.team && o.id !== p.id && o.out <= 0 && o.hp < o.maxHp,
       );
-      if (hurtAlly && (p.healTarget < 0 || (m.players[p.healTarget]?.hp ?? 99) >= (m.players[p.healTarget]?.maxHp ?? 0))) {
-        jump = !p.jumpWasHeld;
-      }
+      // Hold the beam while it's on a hurt teammate, or while the nearest one (whom it would grab) is hurt.
+      const on = p.healTarget >= 0 ? m.players[p.healTarget] : undefined;
+      const grab = on && on.out <= 0 ? on : healBeamPick(m, p);
+      if (grab && grab.hp < grab.maxHp) jump = true;
       if (p.bombCd <= 0 && (p.hp < p.maxHp || hurtAlly) && m.rng() < 0.06) {
         bomb = true;
       }
@@ -5923,6 +5939,8 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
   m.spatial.forEachNear(m.players, p.x, p.z, chaseR + 1, (o) => {
     if (o.team === p.team || o.out > 0 || o.carrying < 0 || m.flags[o.carrying]?.team !== p.team) return;
     if (near(o) > chaseR || !shared(o, Math.max(2, sk.coord + 1))) return;
+    // A hunter already after this thief cuts it off (see intercept) rather than trailing it.
+    if (job === "hunt" && p.jobTarget === o.id) return;
     const [lx, lz] = lead(o);
     add("chase", 95 - 3.5 * far(o), lx, lz, o.id);
   });

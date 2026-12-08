@@ -273,7 +273,7 @@ export const ANIMALS: Record<string, AnimalDef> = {
     special: "healbeam",
     ability: "healflag",
     medic: true,
-    perk: "Only medic! Lock-on heal beam, 16m heal flag & cluster heal bomb",
+    perk: "Only medic! Hold-to-heal beam, 16m heal flag & cluster heal bomb",
   }),
 };
 

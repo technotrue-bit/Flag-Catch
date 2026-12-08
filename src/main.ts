@@ -89,7 +89,7 @@ import { DELAY, DELAY_RELAYED, EventQueue, SnapBuffer } from "./net/client";
 import { InputSender } from "./net/inputs";
 import { type Who, checkTicket } from "./net/ticket";
 import { type RoomScreen, showBusy, showMessage, showOnlineMenu, showRoom } from "./onlineui";
-import { MAPS, WATER_Y, WORLD_HALF_X, WORLD_HALF_Z, groundHeight, landOf, mapFor, onBridge, presetFor, surfaceHeight } from "./terrain";
+import { MAPS, WATER_Y, WORLD_HALF_X, WORLD_HALF_Z, groundHeight, isWater, landOf, mapFor, onBridge, presetFor, surfaceHeight } from "./terrain";
 import { type ButtonNames, COACH_KEY, type Coach, type CoachView, loadCoach, saveCoach, type Tip, TIPS } from "./coach";
 import { pickDaytime } from "./daytime";
 import { acornSpot, reaches, type Spot } from "./secret";
@@ -97,6 +97,7 @@ import { STAR, wornLook } from "./mastery";
 import { buildHat, danceAt, spinHat, TRAILS } from "./cosmetics";
 import { openBook } from "./book";
 import { openPhoto, type PhotoMode } from "./photo";
+import { PODIUM_SLOTS, buildPodiumOverlay, podiumDistance, podiumGround, podiumSpot, podiumStage, topPlayers, type PodiumOverlay, type PodiumStage } from "./podium";
 import { setSetting } from "./settings";
 import { WORLDS, worldById } from "./worlds";
 import { type World, buildWorld } from "./world";
@@ -371,6 +372,32 @@ const healPickupViews = new Map<number, ReturnType<typeof buildHealPickup>>();
 const healBeams: HealBeamRig[] = [];
 const beamFrom = new THREE.Vector3();
 const beamTo = new THREE.Vector3();
+/** Seconds a broken heal beam takes to snap back into the helicopter, and a fresh one to reach its teammate. */
+const BEAM_SNAP = 0.32;
+const BEAM_REACH = 0.14;
+/**
+ * Each medic's beam as last drawn: who it's on and for how long, or, once it
+ * breaks, where its end was as it snaps back into the helicopter.
+ */
+const beamLinks = new Map<number, { target: number; age: number; snapT: number; end: THREE.Vector3 }>();
+/**
+ * The lineup at the end of a match (see podium.ts and startPodium): the five
+ * best players on the island they played, facing you. While it's up the
+ * match's own animals, the flags on their backs, shots and beams are hidden
+ * (`staged`), so only the five stand on the field.
+ */
+interface PodiumRun {
+  stage: PodiumStage;
+  /** Each place's player, its animal and a stand-in for it that animate() poses, best first. */
+  cast: Array<{ p: Match["players"][number]; v: PlayerView; pose: Match["players"][number]; landed: boolean; winner: boolean }>;
+  overlay: PodiumOverlay;
+  /** Seconds it's been up. */
+  age: number;
+  /** What comes after it: the results card. */
+  next: () => void;
+}
+let podium: PodiumRun | null = null;
+let staged = false;
 const crownMesh = buildCrown();
 crownMesh.visible = false;
 scene.add(crownMesh);
@@ -389,6 +416,8 @@ const confettiGeo = new THREE.BoxGeometry(0.5, 0.08, 0.38);
 const CONFETTI = ["#ff6b9a", "#ffd166", "#46b4e8", "#7ee36b", "#b3a9ff", "#ffffff"];
 const confettiMats = CONFETTI.map((c) => toon(c));
 const fireMeshes = new Map<number, THREE.Mesh>();
+/** Thrown dynamite (plain firecrackers) in flight: where one comes to rest, a tree by it may catch fire. */
+const dynamiteIds = new Set<number>();
 const respawnViews = new Map<number, THREE.Group>();
 const actionBuf = new ActionBuffer();
 const specDedup = new SpeculativeDedup();
@@ -616,6 +645,7 @@ function rebuildViews(): void {
   craterViews.clear();
   for (const mesh of fireMeshes.values()) scene.remove(mesh);
   fireMeshes.clear();
+  dynamiteIds.clear();
   for (const g of respawnViews.values()) scene.remove(g);
   respawnViews.clear();
   for (const mf of miniFishViews.values()) scene.remove(mf.root);
@@ -631,6 +661,7 @@ function rebuildViews(): void {
   }
   healPickupViews.clear();
   for (const b of healBeams) b.group.visible = false;
+  beamLinks.clear();
   hideOverheadTags();
   actionBuf.clear();
   specDedup.clear();
@@ -1917,6 +1948,30 @@ function stepFlashes(dt: number): void {
 
 /** How far from the camera each animal is this frame, sorted, to find the nearest casters. */
 let castDists = new Float32Array(0);
+/** Trees falling and catching fire: a crack, a thud that shakes the camera when close, a whoosh of flame. */
+function treeNews(focus: THREE.Vector3): void {
+  for (const e of world.trees()) {
+    const dx = e.x - camera.position.x;
+    const dz = e.z - camera.position.z;
+    const dist = Math.hypot(dx, dz) || 1;
+    const right = { x: -Math.cos(camYaw), z: Math.sin(camYaw) };
+    const pan = (dx * right.x + dz * right.z) / dist;
+    const near = distanceGain(dist);
+    if (e.kind === "fall") {
+      if (near > 0.01) sfx.treeCrack(pan, near);
+    } else if (e.kind === "land") {
+      if (near > 0.01) sfx.treeThud(pan, near);
+      const ground = Math.max(WATER_Y, surfaceHeight(e.x, e.z));
+      if (dist < 70) fx.burst(e.x, ground + 0.3, e.z, ["#c9a77a", "#a98b63", "#e6d3b1"], settings.calm ? 8 : 16, 4, 6, 0.3);
+      const fromYou = Math.hypot(e.x - focus.x, e.z - focus.z);
+      if (fromYou < 16 && !settings.reduceMotion) shake = Math.max(shake, (settings.calm ? 0.12 : 0.28) * (1 - fromYou / 16));
+    } else if (e.kind === "ignite") {
+      if (near > 0.01) sfx.treeFire(pan, near);
+      if (dist < 80) fx.burst(e.x, e.y, e.z, ["#ffd166", "#ff9f1c", "#ff6b2b", "#ffffff"], settings.calm ? 10 : 22, 6, 4, 0.22);
+    }
+  }
+}
+
 function syncViews(t: number, dt: number): void {
   const cx = camera.position.x;
   const cz = camera.position.z;
@@ -1948,7 +2003,7 @@ function syncViews(t: number, dt: number): void {
     // Just knocked out: it tumbles away before it's gone.
     if (v.tumble && !hiddenOut) v.tumble = undefined;
     const tumbling = !!v.tumble;
-    const far = !tumbling && (dist > DRAW_RANGE || hiddenOut || atLens || overHorizon(eyeY, dist, p.y + r.size.y + 0.5));
+    const far = staged || (!tumbling && (dist > DRAW_RANGE || hiddenOut || atLens || overHorizon(eyeY, dist, p.y + r.size.y + 0.5)));
     const full = tumbling || p.id === mineId || dist <= nearReach || (p.carrying >= 0 && dist < LOD_RANGE) || (brokenDown && dist < 42) || tags.has(p.id);
     const token = !full && dist > TOKEN_RANGE && p.carrying < 0;
     v.shown = !far;
@@ -2057,6 +2112,8 @@ function syncViews(t: number, dt: number): void {
       for (const mat of v.me.mats) mat.emissiveIntensity = ME_WARMTH + pulse * ME_WARMTH;
     }
   }
+
+  if (podium) posePodium(podium, t, dt);
 
   // Floating golden crown above the kill leader (carries into the next round).
   const leader = match.crownHolder >= 0 ? match.players[match.crownHolder] : undefined;
@@ -2292,27 +2349,63 @@ function syncViews(t: number, dt: number): void {
     healPickupViews.delete(id);
   }
 
-  // Axolotl Mercy-style lock-on heal beams.
+  // Axolotl hold-to-heal beams: they shoot out to the teammate they grab, and
+  // when they break (let go, or too far apart) snap back into the helicopter.
   let beamCount = 0;
-  for (const p of match.players) {
-    if (p.out > 0 || p.healTarget < 0) continue;
-    const tgt = match.players[p.healTarget];
-    if (!tgt || tgt.out > 0) continue;
-    const fromP = drawn(p);
-    const toP = drawn(tgt);
-    const dist = Math.hypot(toP.x - fromP.x, toP.z - fromP.z);
-    if (dist > tune.healBeamMax + 0.5) continue;
+  const drawBeam = (from: THREE.Vector3, to: THREE.Vector3, optimal: boolean, strength: number) => {
     let rig = healBeams[beamCount];
     if (!rig) {
       rig = buildHealBeam();
       scene.add(rig.group);
       healBeams.push(rig);
     }
-    beamFrom.set(fromP.x, fromP.y + 1.15, fromP.z);
-    beamTo.set(toP.x, toP.y + 1.05, toP.z);
     rig.group.visible = true;
-    rig.update(beamFrom, beamTo, t, dist >= tune.healBeamSweetMin && dist <= tune.healBeamSweetMax);
+    rig.update(from, to, t, optimal, strength);
     beamCount++;
+  };
+  for (const p of match.players) {
+    if (staged || p.def.special !== "healbeam") continue;
+    let link = beamLinks.get(p.id);
+    if (p.out > 0) {
+      if (link) beamLinks.delete(p.id);
+      continue;
+    }
+    const fromP = drawn(p);
+    beamFrom.set(fromP.x, fromP.y + 1.15, fromP.z);
+    const tgt = p.healTarget >= 0 ? match.players[p.healTarget] : undefined;
+    if (tgt && tgt.out <= 0) {
+      if (!link || link.target !== tgt.id) {
+        link = { target: tgt.id, age: 0, snapT: 0, end: new THREE.Vector3() };
+        beamLinks.set(p.id, link);
+      }
+      link.age += dt;
+      link.snapT = 0;
+      const toP = drawn(tgt);
+      link.end.set(toP.x, toP.y + 1.05, toP.z);
+      const dist = Math.hypot(toP.x - fromP.x, toP.z - fromP.z);
+      // It reaches out over its first moments, easing in.
+      const reach = Math.min(1, link.age / BEAM_REACH);
+      beamTo.copy(beamFrom).lerp(link.end, 1 - (1 - reach) * (1 - reach));
+      drawBeam(beamFrom, beamTo, dist >= tune.healBeamSweetMin && dist <= tune.healBeamSweetMax, 1);
+      continue;
+    }
+    if (!link) continue;
+    if (link.target >= 0) {
+      // Just broke: a spark where it let go, then it whips back to the helicopter.
+      link.target = -1;
+      link.snapT = BEAM_SNAP;
+      if (Math.hypot(link.end.x - camera.position.x, link.end.z - camera.position.z) < 70) {
+        fx.burst(link.end.x, link.end.y, link.end.z, ["#4bf2a7", "#fff8c4", "#7ce8ff"], 10, 4, 6, 0.14);
+      }
+    }
+    link.snapT -= dt;
+    if (link.snapT <= 0) {
+      beamLinks.delete(p.id);
+      continue;
+    }
+    const k = link.snapT / BEAM_SNAP;
+    beamTo.copy(beamFrom).lerp(link.end, k * k);
+    drawBeam(beamFrom, beamTo, false, k);
   }
   for (let i = beamCount; i < healBeams.length; i++) healBeams[i].group.visible = false;
 
@@ -2332,8 +2425,11 @@ function syncViews(t: number, dt: number): void {
       if (isMiniRocket) mesh.scale.setScalar(0.58);
       scene.add(mesh);
       fireMeshes.set(f.id, mesh);
+      if (!f.confetti && !f.bomb && !missile && !f.style && !f.healCluster) dynamiteIds.add(f.id);
     }
     mesh.position.set(f.x, f.y, f.z);
+    mesh.visible = !staged;
+    if (staged) continue;
     if (f.confetti) {
       // Confetti tumbles as it flies.
       mesh.rotation.x += dt * 17;
@@ -2352,6 +2448,7 @@ function syncViews(t: number, dt: number): void {
     if (!alive.has(id)) {
       scene.remove(mesh);
       fireMeshes.delete(id);
+      if (dynamiteIds.delete(id)) world.dynamite(mesh.position.x, mesh.position.z, id);
     }
   }
 }
@@ -2768,14 +2865,27 @@ function frame(now: number): void {
   shake = Math.max(0, shake - dt * TRAUMA_DECAY);
   kick.update(dt);
   const t = now / 1000;
-  const seen = drawn(me);
-  focus.set(seen.x, seen.y + 1, seen.z);
-  world.update(t, match, camera.position, focus);
+  let clear = 0;
+  if (podium) {
+    // Trees between the camera and the whole lineup, back row and ends too, make way.
+    podium.age += dt;
+    const { stage } = podium;
+    const back = PODIUM_SLOTS[PODIUM_SLOTS.length - 1].back;
+    focus.set(stage.x - stage.dx * back, podiumGround(stage.x, stage.z) + 1, stage.z - stage.dz * back);
+    const [ex, ez] = podiumSpot(stage, PODIUM_SLOTS.length - 1, podiumDist(), camera.fov, camera.aspect);
+    clear = Math.hypot(ex - focus.x, ez - focus.z) + 1.5;
+  } else {
+    const seen = drawn(me);
+    focus.set(seen.x, seen.y + 1, seen.z);
+  }
+  world.update(t, match, camera.position, focus, clear);
+  treeNews(focus);
   stepFlashes(dt);
   stepImpacts(dt);
   syncViews(t, Math.max(dt, 1 / 240));
   fx.update(dt);
   if (photo) photo.place(camera, focus);
+  else if (podium) placePodiumCamera(podium);
   else if (phase === "select" || phase === "title") placeSelectCamera(t);
   else placeCamera(Math.min(1, dt * latencyProfile(settings.responsiveness).camFollowRate));
   // The view widens a little with speed and more on Turbo, for a rush.
@@ -2890,35 +3000,49 @@ function frame(now: number): void {
       if (award.opened.length) window.setTimeout(() => phase === "results" && cue("unlock"), 2600);
       else if (award.record) window.setTimeout(() => phase === "results" && cue("best"), 2200);
     }
+    // First the five best line up on the island (see startPodium), then the results card.
+    let results: () => void;
     if (net) {
       const players = [...names.entries()].map(([id, name]) => ({ name, score: match.players[id].score, mine: match.players[id].team === mt, you: false }));
       players.push({ name: myName(), score: myPlayer().score, mine: true, you: true });
       net = null;
-      hud.showResults(match, stats, award, backToRoom, leaveOnline, award ? progress : undefined, { again: "BACK TO ROOM", change: "LEAVE", players });
+      results = () => hud.showResults(match, stats, award, backToRoom, leaveOnline, award ? progress : undefined, { again: "BACK TO ROOM", change: "LEAVE", players });
     } else
-      hud.showResults(
-        match,
-        stats,
-        award,
-        () => {
-          if (dailyRun) return startDaily(dailyRun, true);
-          freshMatch(true);
-          startCountdown(true);
-        },
-        () => {
-          sessionCrownLeader = -1;
-          if (dailyRun) {
-            endDaily();
+      results = () =>
+        hud.showResults(
+          match,
+          stats,
+          award,
+          () => {
+            if (dailyRun) return startDaily(dailyRun, true);
+            freshMatch(true);
+            startCountdown(true);
+          },
+          () => {
+            sessionCrownLeader = -1;
+            if (dailyRun) {
+              endDaily();
+              freshMatch(false);
+              return showTitle();
+            }
             freshMatch(false);
-            return showTitle();
-          }
-          freshMatch(false);
-          showSelect();
-        },
-        award ? progress : undefined,
-        undefined,
-        daily,
-      );
+            showSelect();
+          },
+          award ? progress : undefined,
+          undefined,
+          daily,
+        );
+    const horde = match.mode === "horde";
+    startPodium(
+      // In front of the winners' base; yours on a draw.
+      b > a ? ((1 - mt) as 0 | 1) : mt,
+      {
+        title: horde ? (won ? "WAVES CLEARED" : "FLAG LOST") : won ? "VICTORY" : draw ? "DRAW" : "DEFEAT",
+        color: won ? TEAMS[0].light : draw ? "#ffd166" : TEAMS[1].light,
+        line: horde && match.horde ? `WAVE ${match.horde.wave} OF ${match.horde.maxWaves}` : `YOUR TEAM ${a}  –  ${b} RIVALS`,
+      },
+      results,
+    );
   }
   if (isSoftwareGl) window.setTimeout(() => requestAnimationFrame(frame), 180);
   else requestAnimationFrame(frame);
@@ -2948,6 +3072,7 @@ function applyGraphics(): void {
 }
 
 function freshMatch(carryCrown = false): void {
+  endPodium();
   clearSession();
   const lastMap = match.map;
   const lastWorld = match.world;
@@ -2984,6 +3109,7 @@ function startTitleDemo(): void {
 
 /** Makes `next` the match on screen: a new island if its map, world or perspective differs, fresh views and counters. */
 function installMatch(next: Match, lastMap = match.map, lastWorld = match.world): void {
+  endPodium();
   const prevTeam = match.players[match.localPlayerId]?.team ?? 0;
   const nextTeam = next.players[next.localPlayerId]?.team ?? 0;
   match = next;
@@ -3443,6 +3569,164 @@ function startPhoto(): void {
     hud.hold(false);
   });
   hud.hold(true, photo.el);
+}
+
+// ---- The lineup at the end of a match (see podium.ts). ----
+/** When each place drops onto its spot, seconds after the lineup goes up: 5th first, the winner last. */
+const PODIUM_REVEAL = [2.25, 1.65, 1.3, 0.95, 0.6];
+/** How long a drop takes. */
+const PODIUM_DROP = 0.4;
+/** It moves on to the results card by itself after this long. */
+const PODIUM_WAIT = 12;
+const podiumAt = new THREE.Vector3();
+
+/**
+ * The match is over: line up its five best players in front of the winners'
+ * base, facing the camera, each with a card of their stats, then `next`
+ * (the results card) when the player moves on or after a while.
+ */
+function startPodium(winner: 0 | 1, head: { title: string; color: string; line: string }, next: () => void): void {
+  endPodium();
+  const top = topPlayers(match);
+  if (!top.length) return next();
+  const mineId = myId();
+  const mine = myName();
+  const cast = top.map((p) => {
+    const v = makeView(p.def.id, visTeam(p.team), p.id === mineId);
+    if (v.me) {
+      // Your hat and your glow, but not the arrow and halo that find you in a crowd.
+      v.me.arrow.visible = false;
+      scene.remove(v.ring);
+      for (const mat of v.me.mats) mat.emissiveIntensity = ME_WARMTH * 1.5;
+    }
+    if (v.badge) v.badge.visible = p.medic;
+    for (const o of v.casters) o.castShadow = true;
+    v.casting = true;
+    v.rig.root.visible = false;
+    return { p, v, pose: { ...p }, landed: false, winner: p.team === winner };
+  });
+  const cards = top.map((p) => ({
+    name: p.id === mineId ? (mine === "You" ? "YOU" : mine) : nameOf(p.id),
+    animal: p.def.name,
+    team: visTeam(p.team),
+    score: p.score,
+    kos: p.kos,
+    outs: p.outs,
+    assists: p.assists,
+    you: p.id === mineId,
+    medic: p.medic,
+  }));
+  const overlay = buildPodiumOverlay(hud.root, cards, head, () => endPodium(true));
+  podium = { stage: podiumStage(match, winner), cast, overlay, age: 0, next };
+  staged = true;
+  // Everything else on the HUD steps aside; the music plays on.
+  hud.hold(true, overlay.el, false);
+}
+
+/** Take the lineup down, and with `go`, move on to what comes after it. */
+function endPodium(go = false): void {
+  const run = podium;
+  if (!run) return;
+  podium = null;
+  staged = false;
+  for (const { v } of run.cast) {
+    scene.remove(v.rig.root);
+    scene.remove(v.ring);
+    for (const mat of v.mats) mat.dispose();
+  }
+  run.overlay.remove();
+  hud.hold(false);
+  if (go) run.next();
+}
+
+/** Where the camera stands for the lineup, as podium.ts lays it out for this screen. */
+function podiumDist(): number {
+  return podiumDistance(camera.fov, camera.aspect);
+}
+
+/** Each place drops onto its spot in turn, lands with a bump, and stands facing you; the winners cheer. */
+function posePodium(run: PodiumRun, t: number, dt: number): void {
+  const { stage } = run;
+  const dist = podiumDist();
+  const camX = stage.x + stage.dx * dist;
+  const camZ = stage.z + stage.dz * dist;
+  run.cast.forEach((c, rank) => {
+    const { v, pose } = c;
+    const r = v.rig;
+    const since = run.age - PODIUM_REVEAL[rank];
+    r.root.visible = since >= 0;
+    if (since < 0) return;
+    const [x, z] = podiumSpot(stage, rank, dist, camera.fov, camera.aspect);
+    const ground = podiumGround(x, z);
+    const fly = flies(c.p.def);
+    const k = Math.min(1, since / PODIUM_DROP);
+    pose.x = x;
+    pose.z = z;
+    // Flyers hover just off the ground, level with the rest.
+    pose.y = ground + (fly ? 0.6 : 0) + (1 - k) * (1 - k) * 7;
+    pose.heading = Math.atan2(camX - x, camZ - z);
+    pose.speed = 0;
+    // Falling until it lands, so animate() squashes it as it does.
+    pose.vy = k < 1 ? -14 : 0;
+    pose.onSurface = k >= 1 && !fly;
+    pose.medium = isWater(x, z) ? "water" : "land";
+    pose.stun = 0;
+    pose.out = 0;
+    pose.carrying = -1;
+    if (k >= 1 && !c.landed) {
+      c.landed = true;
+      sfx.pop(0, rank === 0 ? 0.8 : 0.45);
+      fx.burst(x, ground + 0.2, z, DUST, 12, 3.5, 5, 0.26);
+      if (rank === 0) {
+        sfx.bank(0, 0.7);
+        fx.burst(x, ground + 3.2, z, ["#ffd166", "#ff6b9a", TEAMS[visTeam(c.p.team)].color, "#7ee36b", "#ffffff"], 60, 9, 9, 0.3);
+      }
+    }
+    // The best player celebrates over and over; the rest of the winning side cheer now and then.
+    const on = since - PODIUM_DROP - 0.25;
+    if (rank === 0 && on > 0) {
+      const cycle = on % 3.2;
+      pose.celebrateT = cycle < 0.85 ? 0.85 - cycle : 0;
+      if (cycle >= 1.1 && cycle < 1.1 + dt && v.cheer <= 0) v.cheer = 1.1;
+    } else pose.celebrateT = 0;
+    if (rank > 0 && c.winner && on > 0 && v.cheer <= 0 && (on + rank * 0.9) % 3.6 < dt) v.cheer = 1.1;
+    r.root.position.set(x, pose.y, z);
+    r.root.rotation.y = pose.heading;
+    animate(v, pose, t, dt);
+    v.shade.value.lerp(shadeOf(x, z, r.size.y, tokenLight), 1 - Math.exp(-dt * 14));
+    if (v.badge) v.badge.visible = c.p.medic;
+    const air = pose.y - ground;
+    const reach = (r.size.y * 0.55 + Math.max(0, air)) * SHADOW_RUN * 0.5;
+    const floor = floorAt(x, z);
+    capsules.add(x, floor, z, UP, pose.heading, r.size.y, r.size.x, r.size.z, pose.y - floor, sunAt(x + SHADOW_X * reach, z + SHADOW_Z * reach), world.realShadow(x, pose.y, z));
+  });
+}
+
+/**
+ * The camera stands out in front of the lineup at head height, looking back
+ * at it with the winners' base behind, and pushes in a touch as it fills.
+ * Then each card goes under its player's feet.
+ */
+function placePodiumCamera(run: PodiumRun): void {
+  const { stage } = run;
+  const dist = podiumDist();
+  const k = Math.min(1, run.age / 2.8);
+  const d = dist * (1.2 - 0.2 * (1 - (1 - k) ** 3));
+  const g = podiumGround(stage.x, stage.z);
+  const cx = stage.x + stage.dx * d;
+  const cz = stage.z + stage.dz * d;
+  camera.position.set(cx, Math.max(g + 1.7, podiumGround(cx, cz) + 1.3), cz);
+  podiumAt.set(stage.x - stage.dx * 1.1, g + 1.2, stage.z - stage.dz * 1.1);
+  camera.lookAt(podiumAt);
+  camera.updateMatrixWorld();
+  run.cast.forEach((c, rank) => {
+    const [x, z] = podiumSpot(stage, rank, dist, camera.fov, camera.aspect);
+    podiumAt.set(x, podiumGround(x, z), z).project(camera);
+    run.overlay.place(rank, viewRect.left + (podiumAt.x * 0.5 + 0.5) * viewRect.width, viewRect.top + (-podiumAt.y * 0.5 + 0.5) * viewRect.height);
+    if (run.age >= PODIUM_REVEAL[rank] + PODIUM_DROP * 0.7) run.overlay.reveal(rank);
+  });
+  run.overlay.wait(run.age / PODIUM_WAIT);
+  if (run.age >= PODIUM_WAIT) endPodium(true);
 }
 
 /** The main menu: live game playing in the background behind Flag Pop. */
@@ -4311,6 +4595,10 @@ function clampInt(v: number, lo: number, hi: number): number {
   },
   get world() {
     return world;
+  },
+  /** The end-of-match lineup while it's up. */
+  get podium() {
+    return podium;
   },
   controls,
   scene,

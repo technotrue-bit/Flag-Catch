@@ -36,7 +36,7 @@ const ROLE_NAMES: Record<Style, string> = {
 export function riderFacts(a: AnimalDef): RiderFacts {
   const cls = a.cls === "land" ? "Land" : a.cls === "water" ? "Water" : "Air";
   let attack: string;
-  if (a.special === "healbeam") attack = "Lock-on heal beam for teammates";
+  if (a.special === "healbeam") attack = "Hold-to-heal beam for teammates";
   else if (a.cls === "air") attack = a.special === "glidedive" ? "Confetti spray, and a dive boost over water" : "Confetti spray, and bombs on JUMP";
   else if (a.weapon === "shotgun") attack = "Confetti shotgun, best up close";
   else if (a.weapon === "smg") attack = "Confetti SMG in rapid bursts";
