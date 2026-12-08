@@ -19,11 +19,13 @@ import { type Action, keyLabel, padLabel } from "./binds";
 import { ActionBuffer, SpeculativeDedup, latencyProfile } from "./latency";
 import { type AnimalRig, buildAnimal, FACE_BLINK, FACE_HAPPY, keepAnimalLook, setInkScale } from "./critters";
 import { Crowd, TOKEN_RANGE } from "./crowd";
+import { CapsuleShadows, SHADOW_RUN, SHADOW_X, SHADOW_Z } from "./capsule";
+import type { Shade } from "./bake";
 import { mergeStatic } from "./merge";
 import { bentCull, cullTheBend, curveTheWorld, dip, overHorizon, pinDip } from "./globe";
 import { pickGoal } from "./wayfind";
 import { installAtmosphere } from "./atmos";
-import { installShade } from "./shade";
+import { installShade, type ShadeUniform, shadeFor, shadeToon } from "./shade";
 import { Sharpness } from "./quality";
 import { Pacer } from "./perf";
 import { type PerfHud, createPerfHud } from "./perfhud";
@@ -264,6 +266,10 @@ interface PlayerView {
   ring: THREE.Group;
   /** Your own animal's halo, arrow and lit up materials. */
   me?: { halo: THREE.Mesh; arrow: THREE.Mesh; mats: THREE.MeshToonMaterial[] };
+  /** How much sun (x) and sky (y) reach it, set each frame (see shadeFor), which all its materials share. */
+  shade: ShadeUniform;
+  /** Its own copies of its toon materials, carrying that shade. */
+  mats: THREE.Material[];
   /** Shield bubble or Star glow, made on first use. */
   aura?: THREE.Mesh;
   /** The red cross a medic wears. */
@@ -353,6 +359,9 @@ function pin(p: Match["players"][number]): void {
   if (prev.length >= (p.id + 1) * 4) keep(p);
 }
 const flagViews: FlagRig[] = [];
+/** Each flag's shade (see shadeToon) and its own copies of its materials, which carry it. */
+const flagShades: ShadeUniform[] = [];
+const flagMats: THREE.Material[] = [];
 const controlFlagViews: ConquestFlagRig[] = [];
 const towerViews = new Map<number, RocketTowerRig>();
 const craterViews = new Map<number, CraterRig>();
@@ -410,6 +419,54 @@ const ringBatches = TEAMS.map((_, team) =>
     return batch;
   }),
 );
+// A soft shadow under every animal and every flag on the ground, at every level, in one draw (see capsule.ts).
+const capsules = new CapsuleShadows(MAX_RING_SLOTS * 2 + 64);
+scene.add(capsules.mesh);
+const shadeHere: Shade = { sun: 1, sky: 1 };
+/**
+ * What a shadow lies on at (x, z): the ground, or the top of a base's pad
+ * (half a meter up; outposts' are shorter), which an animal walks over.
+ */
+function floorAt(x: number, z: number): number {
+  let floor = surfaceHeight(x, z);
+  for (const b of match.bases) {
+    if (Math.hypot(b.x - x, b.z - z) < match.baseRadius) floor = Math.max(floor, surfaceHeight(b.x, b.z) + (b.main ? 0.45 : 0.315));
+  }
+  return floor;
+}
+/** How much of the sun reaches the ground at (x, z), from the island's baked shade. */
+function sunAt(x: number, z: number): number {
+  return world.shade ? world.shade.at(x, z, shadeHere).sun : 1;
+}
+const bakedAt = (x: number, z: number): Shade => world.shade!.at(x, z, shadeHere);
+/** How much sun (x) and sky (y) reach something `height` tall standing at (x, z), into `out`. */
+function shadeOf(x: number, z: number, height: number, out: THREE.Vector2): THREE.Vector2 {
+  return world.shade ? shadeFor(bakedAt, x, z, height, out) : out.set(1, 1);
+}
+const tokenLight = new THREE.Vector2();
+
+/**
+ * Give the toon materials under `root` copies of their own, all sharing
+ * `shade` (see shadeToon), so the thing steps into the shade on its own;
+ * `glow` lights them up (your own animal). Returns the copies.
+ */
+function ownShade(root: THREE.Object3D, shade: ShadeUniform, glow?: THREE.ColorRepresentation): THREE.MeshToonMaterial[] {
+  const copies = new Map<THREE.Material, THREE.MeshToonMaterial>();
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh || !(mesh.material instanceof THREE.MeshToonMaterial)) return;
+    let copy = copies.get(mesh.material);
+    if (!copy) {
+      copy = mesh.material.clone();
+      keepAnimalLook(copy, mesh.material);
+      if (glow !== undefined) copy.emissive.set(glow);
+      shadeToon(copy, shade);
+      copies.set(mesh.material, copy);
+    }
+    mesh.material = copy;
+  });
+  return [...copies.values()];
+}
 const haloMat = new THREE.MeshBasicMaterial({ color: ME_GLOW, transparent: true, opacity: 0.9, depthWrite: false });
 /** How much your own animal glows gold at the low point of its pulse (twice this at the top). */
 const ME_WARMTH = 0.045;
@@ -503,6 +560,7 @@ function swapPlayerView(id: number): void {
   scene.remove(old.rig.root);
   scene.remove(old.ring);
   if (old.aura) scene.remove(old.aura);
+  for (const m of old.mats) m.dispose();
   const next = makeView(p.def.id, visTeam(p.team), id === mineId);
   if (existingTag) next.rig.root.add(existingTag);
   views[id] = next;
@@ -514,6 +572,7 @@ function rebuildViews(): void {
     scene.remove(v.rig.root);
     scene.remove(v.ring);
     if (v.aura) scene.remove(v.aura);
+    for (const m of v.mats) m.dispose();
   }
   const mineId = myId();
   views = match.players.map((p) => makeView(p.def.id, visTeam(p.team), p.id === mineId));
@@ -526,9 +585,15 @@ function rebuildViews(): void {
   rebuildCrowdKinds();
   for (const f of flagViews) scene.remove(f.root);
   flagViews.length = 0;
+  for (const m of flagMats) m.dispose();
+  flagMats.length = 0;
+  flagShades.length = 0;
   for (const flag of match.flags) {
     const team = TEAMS[visTeam(flag.owner)];
     const f = buildFlag(team.color, team.light, team.shape);
+    const shade: ShadeUniform = { value: new THREE.Vector2(1, 1) };
+    flagMats.push(...ownShade(f.root, shade));
+    flagShades.push(shade);
     f.root.traverse((o) => (o.castShadow = !(o as THREE.Sprite).isSprite));
     f.glow.castShadow = false;
     (f.marker.material as THREE.SpriteMaterial).sizeAttenuation = false;
@@ -624,7 +689,11 @@ function makeView(animal: string, team: number, me: boolean): PlayerView {
   const badge = buildMedicBadge();
   badge.position.y = 2.95;
   rig.root.add(badge);
-  const view: PlayerView = { rig, ring, animal, bank: 0, spin: 0, badge, squash: 0, cheer: 0, grounded: true, fallVy: 0, lastSpeed: 0, lean: 0, casters, casting: false, key: `${animal}:${team}`, shown: true };
+  // Its own copies of the toon materials, so it steps into the shade on its
+  // own, and so only your animal lights up.
+  const shade: ShadeUniform = { value: new THREE.Vector2(1, 1) };
+  const mats = ownShade(rig.root, shade, me ? ME_GLOW : undefined);
+  const view: PlayerView = { rig, ring, animal, bank: 0, spin: 0, badge, squash: 0, cheer: 0, grounded: true, fallVy: 0, lastSpeed: 0, lean: 0, casters, casting: false, key: `${animal}:${team}`, shown: true, shade, mats: [...mats] };
   if (me) {
     const halo = new THREE.Mesh(haloGeo, haloMat);
     ring.add(halo);
@@ -632,22 +701,6 @@ function makeView(animal: string, team: number, me: boolean): PlayerView {
     arrow.renderOrder = 10;
     arrow.position.y = 3.4;
     rig.root.add(arrow);
-    // Your own copies of the toon materials, so only your animal lights up.
-    const mats: THREE.MeshToonMaterial[] = [];
-    const copies = new Map<THREE.Material, THREE.MeshToonMaterial>();
-    rig.root.traverse((o) => {
-      const mesh = o as THREE.Mesh;
-      if (!mesh.isMesh || !(mesh.material instanceof THREE.MeshToonMaterial)) return;
-      let copy = copies.get(mesh.material);
-      if (!copy) {
-        copy = mesh.material.clone();
-        keepAnimalLook(copy, mesh.material);
-        copy.emissive.set(ME_GLOW);
-        copies.set(mesh.material, copy);
-        mats.push(copy);
-      }
-      mesh.material = copy;
-    });
     view.me = { halo, arrow, mats };
     // Your hat, from the wardrobe (see mastery.ts), on top of your head.
     const hat = buildHat(myLook().hat);
@@ -658,6 +711,7 @@ function makeView(animal: string, team: number, me: boolean): PlayerView {
       hat.position.y += rig.head.worldToLocal(new THREE.Vector3(0, top, 0)).y - 0.06;
       rig.head.add(hat);
       view.hat = hat;
+      view.mats.push(...ownShade(hat, shade));
     }
   }
   return view;
@@ -1877,6 +1931,8 @@ function syncViews(t: number, dt: number): void {
   const eyeY = camera.position.y;
   const mineId = myId();
   const mt = myTeam();
+  capsules.strength = 0.55 + 0.45 * world.sunPower;
+  capsules.begin();
   crowd.begin();
   for (const p of match.players) {
     if (views[p.id] && views[p.id].animal !== p.def.id) swapPlayerView(p.id);
@@ -1922,9 +1978,12 @@ function syncViews(t: number, dt: number): void {
     }
     const at = drawn(p);
     if (token) {
-      crowd.token(r, at.x, at.y, at.z, at.h);
-      v.ring.position.set(at.x, surfaceHeight(at.x, at.z) + 0.1, at.z);
+      const lit = shadeOf(at.x, at.z, r.size.y, tokenLight);
+      crowd.token(r, at.x, at.y, at.z, at.h, lit.x, lit.y);
+      const ground = surfaceHeight(at.x, at.z);
+      v.ring.position.set(at.x, ground + 0.1, at.z);
       v.ring.quaternion.identity();
+      capsules.add(at.x, floorAt(at.x, at.z), at.z, UP, at.h, r.size.y, r.size.x, r.size.z, at.y - ground, sunAt(at.x + SHADOW_X * r.size.y * 0.3, at.z + SHADOW_Z * r.size.y * 0.3), 0);
       continue;
     }
     // Shadows from the animals round you; farther ones are too small to miss.
@@ -1960,8 +2019,11 @@ function syncViews(t: number, dt: number): void {
     } else if (!frozen) {
       animate(v, p, t, dt);
     }
+    // Into the shade under a tree or a cliff, and out into the sun again,
+    // over a tenth of a second or so, as a body passes through a shadow's soft edge.
+    const lit = v.shade.value.lerp(shadeOf(at.x, at.z, r.size.y, tokenLight), 1 - Math.exp(-dt * 14));
     if (full) dizzy(v, p, t);
-    else crowd.body(v.key, r);
+    else crowd.body(v.key, r, lit.x, lit.y);
     const surf = surfaceHeight(p.x, p.z);
     // Tilt the ring to the slope so it never sinks into a hillside.
     slope.set(surfaceHeight(p.x - 0.8, p.z) - surfaceHeight(p.x + 0.8, p.z), 1.6, surfaceHeight(p.x, p.z - 0.8) - surfaceHeight(p.x, p.z + 0.8)).normalize();
@@ -1979,6 +2041,10 @@ function syncViews(t: number, dt: number): void {
     }
     const air = p.y - surf;
     v.ring.scale.setScalar(Math.max(0.4, 1 - air * 0.06));
+    // Its soft shadow: just the contact patch if it casts a real one (High, close by).
+    const reach = (r.size.y * 0.55 + Math.max(0, air)) * SHADOW_RUN * 0.5;
+    const ground = floorAt(at.x, at.z);
+    capsules.add(at.x, ground, at.z, slope, at.h, r.size.y, r.size.x, r.size.z, at.y - ground, sunAt(at.x + SHADOW_X * reach, at.z + SHADOW_Z * reach), v.casting ? world.realShadow(at.x, at.y, at.z) : 0);
     if (v.me) {
       // A gentle pulse: the halo breathes, the arrow bobs, the animal warms a
       // touch. Only a touch: the halo and arrow already find you, and a strong
@@ -2061,6 +2127,14 @@ function syncViews(t: number, dt: number): void {
       glow.opacity = 0.3 + (big ? 0.12 * Math.sin(t * 3) : 0);
     }
     v.root.scale.setScalar(size);
+    if (v.root.visible) shadeOf(v.root.position.x, v.root.position.z, 3.4 * size, flagShades[i].value);
+    // A flag on the ground (not on someone's back) gets a soft shadow too: on the pad, or under it as it bobs.
+    if (v.root.visible && f.state !== "carried") {
+      const ground = floorAt(f.x, f.z);
+      const tall = 3.4 * size;
+      const reach = tall * 0.55 * SHADOW_RUN * 0.5;
+      capsules.add(f.x, ground, f.z, UP, v.root.rotation.y, tall, 0.8 * size, 0.8 * size, v.root.position.y - ground, sunAt(f.x + SHADOW_X * reach, f.z + SHADOW_Z * reach), world.realShadow(f.x, ground + 1, f.z));
+    }
     if (v.root.visible) waveFlag(v, dt, flutter);
     else restFlag(v);
     // The pin over a big flag always shows; in Hoard only over one on the move.
@@ -2075,6 +2149,8 @@ function syncViews(t: number, dt: number): void {
       v.marker.position.y = 4.5 + (Math.sin(t * 3 + i) * 0.25 - sink) / size;
     }
   });
+
+  capsules.end();
 
   // Respawn flags come and go as medics plant them and enemies knock them down.
   const planted = new Set<number>();

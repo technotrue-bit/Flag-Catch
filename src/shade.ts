@@ -131,3 +131,84 @@ ${s.slice(at + open.length)}`;
 #endif
 `;
 }
+
+/** How much sun (x) and sky (y) reach something that moves about: set each frame from the baked shade. */
+export type ShadeUniform = { value: THREE.Vector2 };
+
+/**
+ * Let a toon material step into the shade: its sun is scaled by `shade.x`
+ * and its sky by `shade.y` (one uniform, which every material of an animal
+ * shares, set each frame where it stands), and the animals' rim of light
+ * dims with the sun (a rim is a highlight, and shade takes highlights away).
+ *
+ * `instanced`: a batch of many, each with its own shade in its instance
+ * color (x: sun, y: sky) in place of a tint; `shade` is then unused.
+ *
+ * Chains onto what the material already does, and keeps it apart in
+ * three.js's program cache.
+ */
+export function shadeToon(mat: THREE.Material, shade: ShadeUniform | null, instanced = false): void {
+  const before = mat.onBeforeCompile;
+  const beforeKey = mat.customProgramCacheKey;
+  const ownKey = beforeKey !== THREE.Material.prototype.customProgramCacheKey;
+  mat.defines = { ...(mat.defines ?? {}), FC_SHADE: "" };
+  mat.onBeforeCompile = function (this: THREE.Material, shader, r) {
+    before.call(this, shader, r);
+    if (instanced) {
+      shader.vertexShader = shader.vertexShader.replace("#include <common>", "#include <common>\nvarying vec2 vFcShade;").replace(
+        "#include <color_vertex>",
+        `#if defined( USE_COLOR_ALPHA )
+	vColor = vec4( 1.0 );
+#elif defined( USE_COLOR ) || defined( USE_INSTANCING_COLOR )
+	vColor = vec3( 1.0 );
+#endif
+#ifdef USE_COLOR
+	vColor *= color;
+#endif
+#ifdef USE_INSTANCING_COLOR
+	// Not a tint: how much sun and sky reach this one.
+	vFcShade = instanceColor.xy;
+#else
+	vFcShade = vec2( 1.0 );
+#endif`,
+      );
+      shader.fragmentShader = shader.fragmentShader
+        .replace("#include <common>", "#include <common>\nvarying vec2 vFcShade;")
+        .replace("#include <lights_fragment_begin>", "fcSun = vFcShade.x;\nfcAO = vFcShade.y;\n#include <lights_fragment_begin>");
+    } else {
+      shader.uniforms.uFcShade = shade ?? { value: new THREE.Vector2(1, 1) };
+      shader.fragmentShader = shader.fragmentShader
+        .replace("#include <common>", "#include <common>\nuniform vec2 uFcShade;")
+        .replace("#include <lights_fragment_begin>", "fcSun = uFcShade.x;\nfcAO = uFcShade.y;\n#include <lights_fragment_begin>");
+    }
+    // The animals' rim of light (see critters.ts) dims in the shade.
+    shader.fragmentShader = shader.fragmentShader.replace("* 0.2 * (1.0 - vInk)", "* 0.2 * (1.0 - vInk) * mix( 0.2, 1.0, fcSun )");
+  };
+  mat.customProgramCacheKey = function (this: THREE.Material) {
+    return `${ownKey ? beforeKey.call(this) : before.toString()}|shade${instanced ? "-i" : ""}`;
+  };
+  mat.needsUpdate = true;
+}
+
+/**
+ * How much sun and sky reach something `height` tall standing at (x, z),
+ * from the baked shade's numbers at two spots: the sun where its body's
+ * middle would cast its shadow on the ground (the sun's ray through it
+ * meets the ground there), the sky at its feet, softened, since only its
+ * lower half is down among what hides the sky.
+ */
+export function shadeFor(sample: (x: number, z: number) => { sun: number; sky: number }, x: number, z: number, height: number, out: THREE.Vector2): THREE.Vector2 {
+  const flat = Math.hypot(SUN_DIR.x, SUN_DIR.z);
+  const run = ((height * 0.55) / SUN_DIR.y) * flat;
+  const sun = sample(x - (SUN_DIR.x / flat) * run, z - (SUN_DIR.z / flat) * run).sun;
+  const sky = sample(x, z).sky;
+  return out.set(sun, 1 - 0.55 * (1 - sky));
+}
+
+/**
+ * How much a stand-in's color (see crowd.ts) dims in the shade: about what
+ * the sun and the sky add to a toon body, which is lit mostly by the sun.
+ */
+export function tokenShade(sun: number, sky: number): number {
+  return (0.62 + 0.38 * sun) * (0.8 + 0.2 * sky);
+}

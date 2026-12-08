@@ -769,6 +769,7 @@ export function buildBase(
 ): THREE.Group {
   const g = new THREE.Group();
   const pad = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius + 0.4, 0.5, 32), toon(teamLight));
+  pad.name = "pad";
   pad.position.y = 0.2;
   g.add(pad);
   const ring = new THREE.Mesh(new THREE.TorusGeometry(radius, 0.22, 8, 40), toon(teamColor));

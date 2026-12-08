@@ -39,7 +39,7 @@ import type { WorldDef, WorldPalette } from "./worlds";
 import { BRIDGES, WATER_Y, WORLD_HALF_X, WORLD_HALF_Z, ZONE_EDGE, groundHeight, isWater, landOf, mapScale, onBridge, roadStrength, worldCaveSpots } from "./terrain";
 import { type Scenery, sceneryFor } from "./look";
 import { overHorizon } from "./globe";
-import { SHADOW_REACH, SUN_BACK, shadowBoxCenter } from "./shade";
+import { SHADOW_REACH, SUN_BACK, shadowBoxCenter, shadowWeight } from "./shade";
 import { type Bake, BAKE_LAYER, bakeShade, bakedGround, heightGridOf, markCasters } from "./bake";
 import { type BiomeChristmasProfile, type HolidayTheme, christmasProfileFor } from "./holiday";
 import type { WeatherState } from "./weather";
@@ -57,6 +57,10 @@ export interface World {
   dispose(): void;
   /** The ground's baked shade (see bake.ts): how much sun and sky reach each square. Null with no renderer to bake it. */
   readonly shade: Bake | null;
+  /** The sun's strength against a clear midday's (less in rain, dusk and at night), for the soft shadows. */
+  readonly sunPower: number;
+  /** How much of a real-time shadow something at (x, y, z) casts: 1 in High's shadow box, fading to 0 at its edge; 0 below High. */
+  realShadow(x: number, y: number, z: number): number;
 }
 
 
@@ -608,6 +612,12 @@ export function buildWorld(
     // Face the banner toward the island's middle.
     g.rotation.y = Math.atan2(-b.x, -b.z) + Math.PI;
     shade(g, look);
+    // The pad is a floor the animals ride on, a step up from the ground. In
+    // the bake it would shade the ground under it, and the animals on it,
+    // which read their light from the ground (see shadeFor), would look as if
+    // they stood in its shadow. Its own shadow is only a few centimeters wide.
+    const pad = g.getObjectByName("pad");
+    if (pad) pad.castShadow = false;
     group.add(g);
     // The posts and banner stand tall over the base; they fade like trees
     // when the camera looks past them at you.
@@ -689,8 +699,16 @@ export function buildWorld(
   const hemiBase = hemi.intensity;
   let flashT = 0;
   let lastT = 0;
+  const inBox = new THREE.Vector3();
   return {
     shade: bake,
+    sunPower: Math.min(1, sun.intensity / 2.5),
+    realShadow(x, y, z) {
+      if (!look.shadows) return 0;
+      // Where it lands in the sun's shadow map, as last drawn.
+      inBox.set(x, y, z).applyMatrix4(sun.shadow.matrix);
+      return shadowWeight(inBox.x, inBox.y);
+    },
     flash() {
       flashT = 0.35;
     },
@@ -1547,7 +1565,8 @@ function batchStill(group: THREE.Group, keep: Set<THREE.Object3D>, look: Scenery
     if (g.index) g = g.toNonIndexed();
     for (const name of Object.keys(g.attributes)) if (name !== "position" && name !== "normal") g.deleteAttribute(name);
     const mat = mesh.material as THREE.Material;
-    const key = plainBasic ? `${mat.uuid}|${+mesh.castShadow}${+mesh.receiveShadow}` : mat.uuid;
+    // Keeping their own shadow settings: what casts is what the shade is baked from (see bake.ts).
+    const key = plainBasic ? `${mat.uuid}|${+mesh.castShadow}${+mesh.receiveShadow}` : `${mat.uuid}|${+mesh.castShadow}`;
     let entry = byMat.get(key);
     if (!entry) byMat.set(key, (entry = { mat, basic: plainBasic, cast: mesh.castShadow, receive: mesh.receiveShadow, meshes: [], geos: [] }));
     entry.meshes.push(mesh);
@@ -1559,13 +1578,8 @@ function batchStill(group: THREE.Group, keep: Set<THREE.Object3D>, look: Scenery
     if (!merged) continue;
     for (const m of meshes) m.parent?.remove(m);
     const one = new THREE.Mesh(merged, mat);
-    if (basic) {
-      one.castShadow = cast;
-      one.receiveShadow = receive;
-    } else {
-      one.castShadow = true;
-      one.receiveShadow = look.shadows;
-    }
+    one.castShadow = cast;
+    one.receiveShadow = basic ? receive : look.shadows;
     group.add(one);
   }
 }
