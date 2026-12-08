@@ -102,7 +102,8 @@ import { setSetting } from "./settings";
 import { WORLDS, worldById } from "./worlds";
 import { type World, buildWorld } from "./world";
 import { camTurnRate, onSettings, settings } from "./settings";
-import { createLook, sceneryFor } from "./look";
+import { createLook, sceneryFor, wantsCanvasAA } from "./look";
+import { isPhone } from "./device";
 import { cue } from "./cues";
 import { applyDs, ds } from "./ds";
 import { detectHoliday } from "./holiday";
@@ -158,7 +159,7 @@ curveTheWorld();
 // The air for every material: aerial perspective, low mist and cloud shadows (see atmos.ts).
 installAtmosphere();
 installShade();
-const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+const renderer = new THREE.WebGLRenderer({ antialias: wantsCanvasAA(settings.graphics, isPhone(), window.devicePixelRatio || 1), powerPreference: "high-performance" });
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 const isSoftwareGl = (() => {
   try {

@@ -8,6 +8,7 @@ import { latencyProfile, RESPONSIVENESS_OPTIONS, type Responsiveness } from "./l
 import type { Store } from "./progress";
 import { DAYTIME_OPTIONS, type DaytimeSetting } from "./daytime";
 import { DEFAULT_LOOK } from "./mastery";
+import { isPhone } from "./device";
 import { type KeyBinds, type PadBinds, cleanKeys, cleanPad } from "./binds";
 
 export type CamTurn = "slow" | "normal" | "fast";
@@ -135,8 +136,9 @@ const word = (v: unknown, d: string) => (typeof v === "string" && /^[a-z0-9]{1,2
  * and Music keys. `calmer` is the system asking for less motion: it's where
  * Reduce motion starts until the player sets it.
  */
-export function loadSettings(store: Store | null, calmer = false): Settings {
-  const s: Settings = { ...DEFAULTS, keys: {}, pad: {}, reduceMotion: calmer };
+export function loadSettings(store: Store | null, calmer = false, phone = false): Settings {
+  // A phone that has never chosen starts on Normal: cooler than High, and one tap to change.
+  const s: Settings = { ...DEFAULTS, keys: {}, pad: {}, reduceMotion: calmer, graphics: phone ? "normal" : DEFAULTS.graphics };
   if (!store) return s;
   try {
     const raw = store.getItem(KEY);
@@ -217,7 +219,7 @@ const systemCalm = (() => {
 })();
 
 /** The live settings everyone reads. */
-export const settings: Settings = loadSettings(storage, systemCalm);
+export const settings: Settings = loadSettings(storage, systemCalm, isPhone());
 const listeners: Array<(s: Settings) => void> = [];
 
 /** Change one setting, save it and tell whoever listens. */
