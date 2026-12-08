@@ -39,6 +39,8 @@ import type { WorldDef, WorldPalette } from "./worlds";
 import { BRIDGES, WATER_Y, WORLD_HALF_X, WORLD_HALF_Z, ZONE_EDGE, groundHeight, isWater, landOf, mapScale, onBridge, roadStrength, worldCaveSpots } from "./terrain";
 import { type Scenery, sceneryFor } from "./look";
 import { overHorizon } from "./globe";
+import { SHADOW_REACH, SUN_BACK, shadowBoxCenter } from "./shade";
+import { type Bake, BAKE_LAYER, bakeShade, bakedGround, heightGridOf, markCasters } from "./bake";
 import { type BiomeChristmasProfile, type HolidayTheme, christmasProfileFor } from "./holiday";
 import type { WeatherState } from "./weather";
 
@@ -53,6 +55,8 @@ export interface World {
   flash(): void;
   /** Take everything back out of the scene. */
   dispose(): void;
+  /** The ground's baked shade (see bake.ts): how much sun and sky reach each square. Null with no renderer to bake it. */
+  readonly shade: Bake | null;
 }
 
 
@@ -104,10 +108,13 @@ export function buildWorld(
   if (bulbsAlike(bulbMats)) owned.push(bulbMaterial(bulbMats));
 
   // A strong sky fill and a gentler sun keep the shading soft and friendly.
-  // With shadows on, the sun takes a bigger share so the shade reads.
-  const hemi = new THREE.HemisphereLight(P.hemiSky, P.hemiGround, (look.shadows ? 1.45 : 1.85) * day.fillPower);
+  // With shade (High's shadows, or the baked shade every level has when
+  // there's a renderer to bake it), the sun takes a bigger share so the
+  // shade reads.
+  const shaded = look.shadows || renderer !== undefined;
+  const hemi = new THREE.HemisphereLight(P.hemiSky, P.hemiGround, (shaded ? 1.45 : 1.85) * day.fillPower);
   group.add(hemi);
-  const sun = new THREE.DirectionalLight(P.sun, (look.shadows ? 2.5 : 1.9) * (rainy ? 0.82 : 1) * day.sunPower);
+  const sun = new THREE.DirectionalLight(P.sun, (shaded ? 2.5 : 1.9) * (rainy ? 0.82 : 1) * day.sunPower);
   sun.position.copy(SUN_DIR).multiplyScalar(100);
   group.add(sun);
   group.add(sun.target);
@@ -117,10 +124,14 @@ export function buildWorld(
     const box = sun.shadow.camera;
     box.left = box.bottom = -SHADOW_REACH;
     box.right = box.top = SHADOW_REACH;
-    box.near = 1;
-    box.far = 240;
-    sun.shadow.bias = -0.0012;
-    sun.shadow.normalBias = 0.07;
+    // The box is centered at your height (see shadowBoxCenter), so 150 m of
+    // depth holds anything from 60 m above you to 50 m below; kept that
+    // tight so a few centimeters of bias is plenty. Little bias means
+    // shadows meet the feet and trunks that cast them.
+    box.near = SUN_BACK - 80;
+    box.far = SUN_BACK + 70;
+    sun.shadow.bias = -0.0003;
+    sun.shadow.normalBias = 0.05;
     sun.shadow.radius = 2.5;
   }
   const back = new THREE.DirectionalLight(P.skyHorizon, 0.45);
@@ -141,7 +152,14 @@ export function buildWorld(
     lift: 0,
     material: () => groundMat,
     receiveShadow: look.shadows,
+    // Hills and cliffs shade the ground beyond them. Only the slopes facing
+    // away from the sun are drawn into the shadow map (three.js draws a
+    // shape's back for its shadow), so the ground never shades itself where
+    // the sun shines on it.
+    castShadow: look.shadows,
   });
+  // The ground's heights, kept for the baked shade (see bake.ts), worked out once the island is built.
+  const groundHeights = heightGridOf(groundGrid.geo, groundGrid.cols, groundGrid.rows);
   groundGrid.geo.dispose();
   group.add(groundTiles.group);
 
@@ -637,6 +655,23 @@ export function buildWorld(
   if (fairWheel) moving.add(fairWheel);
   freezeStill(group, moving);
 
+  // The baked shade, at every level: the shadows of everything that stands
+  // still, and the darker ground round their feet and in the hollows (see
+  // bake.ts). Buildings are seen as they stand; when one falls, the ground
+  // round it is baked again.
+  let bake: Bake | null = null;
+  if (renderer) {
+    const casters = markCasters(group, new Set<THREE.Object3D>([...moving, groundTiles.group, ...buildingRigs.map((r) => r.root)]));
+    for (const rig of buildingRigs)
+      rig.root.traverse((o) => {
+        if ((o as THREE.Mesh).isMesh && o.castShadow) o.layers.enable(BAKE_LAYER);
+      });
+    bake = bakeShade(renderer, scene, groundHeights, casters);
+    owned.push(bake);
+    bakedGround(groundMat, bake);
+  }
+  const buildingState = match.buildings.map((b) => b.state);
+
   // Rain splashes and ripples round the camera, and soft sunbeams: placed each frame, so added after the freeze.
   const splashes: Splashes | null = weathers.some((w) => w.rain) && !snowy && !lava ? rainSplashes(groundHeight, isWater, WATER_Y, look.level === "low" ? 40 : look.level === "high" ? 110 : 75) : null;
   if (splashes) {
@@ -655,6 +690,7 @@ export function buildWorld(
   let flashT = 0;
   let lastT = 0;
   return {
+    shade: bake,
     flash() {
       flashT = 0.35;
     },
@@ -688,7 +724,14 @@ export function buildWorld(
       }
       for (let i = 0; i < buildingRigs.length; i++) {
         const b = m.buildings[i];
-        if (b) buildingRigs[i].setState(b.state);
+        if (!b) continue;
+        buildingRigs[i].setState(b.state);
+        if (bake && b.state !== buildingState[i]) {
+          // It fell (or was raised): bake the ground round it again, its shadow and all.
+          buildingState[i] = b.state;
+          const reach = Math.max(b.w, b.d) / 2 + b.h + 4;
+          bake.again(b.x - reach, b.z - reach, b.x + reach, b.z + reach);
+        }
       }
       rich?.update(t);
       if (sky && cam) sky.position.copy(cam);
@@ -722,13 +765,9 @@ export function buildWorld(
         }
       }
       if (look.shadows && focus) {
-        // The shadow box rides along with you, stepped a whole shadow pixel
-        // at a time so the edges don't crawl as you move.
-        const texel = (SHADOW_REACH * 2) / sun.shadow.mapSize.x;
-        const fx = Math.round(focus.x / texel) * texel;
-        const fz = Math.round(focus.z / texel) * texel;
-        sun.target.position.set(fx, 0, fz);
-        sun.position.set(fx + SUN_DIR.x * 100, SUN_DIR.y * 100, fz + SUN_DIR.z * 100);
+        // The shadow box rides ahead of you, the way you look (see shade.ts).
+        shadowBoxCenter(focus, cam ?? focus, (SHADOW_REACH * 2) / sun.shadow.mapSize.x, sun.target.position);
+        sun.position.copy(sun.target.position).addScaledVector(SUN_DIR, SUN_BACK);
       }
       flashT = Math.max(0, flashT - dt);
       hemi.intensity = hemiBase + flashT * 6;
@@ -1035,7 +1074,7 @@ function buildFlowersAndRocks(match: Match, rng: () => number, def: WorldDef, lo
     rockSpots.push(new THREE.Matrix4().compose(new THREE.Vector3(x, h - 0.08, z), q, new THREE.Vector3(sc * 1.2, sc * 0.6, sc)));
   }
   // Pebbles too small for a shadow of their own worth drawing; they still take others' shadows.
-  scatterPatches(g, smalls, rockGeo, new THREE.MeshToonMaterial({ color: def.palette.rock, gradientMap: RAMP }), rockSpots, null, PROP_REACH, false, look.shadows);
+  scatterPatches(g, smalls, rockGeo, new THREE.MeshToonMaterial({ color: def.palette.rock, gradientMap: RAMP }), rockSpots, null, PROP_REACH, true, look.shadows);
   return g;
 }
 
@@ -1081,7 +1120,7 @@ function buildProps(match: Match, rng: () => number, def: WorldDef, look: Scener
     // Only props that stand up a meter or so cast a shadow worth its cost.
     geo.computeBoundingBox();
     const tall = (geo.boundingBox!.max.y - geo.boundingBox!.min.y) * size[1] * flat >= 0.9;
-    scatterPatches(g, smalls, geo, mat, mats, palette ? tints.map((t) => palette[t]) : null, PROP_REACH, look.shadows && tall, look.shadows);
+    scatterPatches(g, smalls, geo, mat, mats, palette ? tints.map((t) => palette[t]) : null, PROP_REACH, tall, look.shadows);
   };
   const white = () => new THREE.MeshToonMaterial({ color: "#ffffff", gradientMap: RAMP });
   const n = (k: number) => Math.min(900, Math.round(k * area * look.density));
@@ -1484,9 +1523,6 @@ const SEA_TILE = 20;
 /** Ghost trees are only drawn this close to the camera (it sits about 10 m behind you). */
 const GHOST_REACH = 26;
 
-/** Half the width of the ground the sun's shadows cover around you, in meters. */
-const SHADOW_REACH = 30;
-
 /**
  * Merge every plain, single mesh in `group` (not instanced, not in `keep` or
  * under it) into one mesh per material, in place.
@@ -1526,7 +1562,10 @@ function batchStill(group: THREE.Group, keep: Set<THREE.Object3D>, look: Scenery
     if (basic) {
       one.castShadow = cast;
       one.receiveShadow = receive;
-    } else one.castShadow = one.receiveShadow = look.shadows;
+    } else {
+      one.castShadow = true;
+      one.receiveShadow = look.shadows;
+    }
     group.add(one);
   }
 }
@@ -1564,11 +1603,15 @@ function freezeStill(root: THREE.Object3D, moving: ReadonlySet<THREE.Object3D>):
   };
 }
 
-/** Things that cast and catch the sun's shadows when High graphics has them. */
+/**
+ * Things that cast the sun's shadows (into the baked shade at every level,
+ * and the real-time ones on High), and catch them when High has them.
+ */
 function shade(root: THREE.Object3D, look: Scenery): void {
-  if (!look.shadows) return;
   root.traverse((o) => {
-    if ((o as THREE.Mesh).isMesh) o.castShadow = o.receiveShadow = true;
+    if (!(o as THREE.Mesh).isMesh) return;
+    o.castShadow = true;
+    o.receiveShadow = look.shadows;
   });
 }
 

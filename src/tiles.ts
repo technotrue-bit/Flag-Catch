@@ -149,6 +149,8 @@ export interface TileOptions {
   /** The material for a tile (all tiles share one unless this picks another). */
   material: (x0: number, z0: number, x1: number, z1: number) => THREE.Material;
   receiveShadow: boolean;
+  /** Whether the tiles cast the sun's real-time shadows too (the ground's hills and cliffs on High). */
+  castShadow?: boolean;
 }
 
 /**
@@ -178,6 +180,7 @@ export function buildTiles(src: THREE.BufferGeometry, cols: number, rows: number
       const levels = o.strides.map((stride, k) => {
         const mesh = new THREE.Mesh(tileGeometry(src, cols, i0, i1, j0, j1, stride, o.skirt), mat);
         mesh.receiveShadow = o.receiveShadow;
+        mesh.castShadow = o.castShadow ?? false;
         mesh.visible = k === 0;
         group.add(mesh);
         return mesh;

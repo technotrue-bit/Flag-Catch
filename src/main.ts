@@ -23,6 +23,7 @@ import { mergeStatic } from "./merge";
 import { bentCull, cullTheBend, curveTheWorld, dip, overHorizon, pinDip } from "./globe";
 import { pickGoal } from "./wayfind";
 import { installAtmosphere } from "./atmos";
+import { installShade } from "./shade";
 import { Sharpness } from "./quality";
 import { Pacer } from "./perf";
 import { type PerfHud, createPerfHud } from "./perfhud";
@@ -153,6 +154,7 @@ const app = document.getElementById("app")!;
 curveTheWorld();
 // The air for every material: aerial perspective, low mist and cloud shadows (see atmos.ts).
 installAtmosphere();
+installShade();
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 const isSoftwareGl = (() => {
@@ -4230,6 +4232,9 @@ function clampInt(v: number, lo: number, hi: number): number {
 (window as unknown as { __FC__: unknown }).__FC__ = {
   get match() {
     return match;
+  },
+  get world() {
+    return world;
   },
   controls,
   scene,
