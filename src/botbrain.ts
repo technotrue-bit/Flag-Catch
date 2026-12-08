@@ -42,7 +42,8 @@ export type CalloutKind =
   | "crown"
   | "swap"
   | "ack"
-  | "gg";
+  | "gg"
+  | "spotted";
 
 export interface BotSkillShape {
   react: number;
@@ -129,6 +130,11 @@ export interface BotMind {
   stepT: number; // seconds before its next small step about the spot
   stepX: number; // that step, from the spot
   stepZ: number;
+
+  // What it knows of its rivals, the way a person keeps track: who it has seen, heard, been hit by or been told about,
+  // and when. A rival it hasn't caught sight of for a few seconds it no longer knows is there.
+  aware: number[]; // rival player ids, most recently noticed last (a handful at most)
+  awareT: number[]; // match time it last noticed each
 
   seed: number; // uint32 private PRNG state
 }
@@ -444,6 +450,8 @@ export function createBotMind(
     stepT: 0,
     stepX: 0,
     stepZ: 0,
+    aware: [],
+    awareT: [],
     seed: hashSeed(matchSeed, playerId),
   };
 
@@ -537,7 +545,7 @@ export function createBotMind(
 }
 
 export function cloneBotMind(mind: BotMind): BotMind {
-  return { ...mind };
+  return { ...mind, aware: [...(mind.aware ?? [])], awareT: [...(mind.awareT ?? [])] };
 }
 
 /** Derive the bot's live emotional/tactical mood from memory, momentum, and personality. */
@@ -745,7 +753,34 @@ const CALLOUT_LINES: Record<CalloutKind, readonly string[]> = {
   swap: ["Switching to", "Swapping to", "Trying out"],
   ack: ["On it!", "Roger!", "Copy that!", "Right behind you!"],
   gg: ["GG!", "Great match!", "Close one!"],
+  spotted: ["Rival here!", "Eyes on one!", "Heads up, incoming!", "One coming your way!"],
 };
+
+/** The most rivals a bot keeps track of at once; the longest unseen is forgotten first. */
+const AWARE_MAX = 10;
+
+/** Note that the bot has just seen, heard or been told of rival `id` at match time `t`. */
+export function noteRival(mind: BotMind, id: number, t: number): void {
+  const i = mind.aware.indexOf(id);
+  if (i >= 0) {
+    mind.awareT[i] = Math.max(mind.awareT[i], t);
+    return;
+  }
+  if (mind.aware.length >= AWARE_MAX) {
+    let old = 0;
+    for (let k = 1; k < mind.awareT.length; k++) if (mind.awareT[k] < mind.awareT[old]) old = k;
+    mind.aware.splice(old, 1);
+    mind.awareT.splice(old, 1);
+  }
+  mind.aware.push(id);
+  mind.awareT.push(t);
+}
+
+/** Whether the bot knows rival `id` is about: noticed within the last `memory` seconds. */
+export function knowsRival(mind: BotMind, id: number, t: number, memory: number): boolean {
+  const i = mind.aware.indexOf(id);
+  return i >= 0 && t - mind.awareT[i] <= memory;
+}
 
 /** Pick a natural, short multiplayer callout line for a bot. */
 export function pickBotCallout(mind: BotMind, kind: CalloutKind, detail?: string): string {

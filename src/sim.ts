@@ -47,8 +47,10 @@ import {
   chooseRespawnSwap,
   cloneBotMind,
   createBotMind,
+  knowsRival,
   maybeStartQuirk,
   mindRand,
+  noteRival,
   onBotDowned,
   onBotKo,
   pickBotCallout,
@@ -598,6 +600,10 @@ export interface Player {
   healTick: number;
   /** Previous Dive button state for rising-edge Axolotl bomb trigger when held. */
   diveWasHeld: boolean;
+  /** When the other team's CPUs last had eyes on this animal, and where the one who saw it stood: teammates within earshot of that spot hear the callout. */
+  spotT?: number;
+  spotX?: number;
+  spotZ?: number;
   /** Individual autonomous AI personality, memory, mood, and tactical intent. */
   mind: BotMind;
 }
@@ -1621,6 +1627,9 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     healTarget: -1,
     healTick: 0,
     diveWasHeld: false,
+    spotT: -1e9,
+    spotX: 0,
+    spotZ: 0,
     mind: createBotMind(1, id, def.style),
   };
 }
@@ -1801,7 +1810,8 @@ export function restoreMatch(m: Match, raw: unknown): boolean {
     // v1.0 rule: enforce Axolotl-only medic even when restoring older checkpoints.
     p.medic = isMedicAnimal(p.def.id);
     if (saved.mind && typeof saved.mind === "object" && typeof saved.mind.seed === "number") {
-      p.mind = cloneBotMind(saved.mind);
+      // Anything a save from an older version lacks starts out as it does in a new match.
+      p.mind = cloneBotMind({ ...fresh.mind, ...saved.mind });
     } else {
       p.mind = createBotMind(1, p.id, p.def.style);
     }
@@ -3387,6 +3397,8 @@ function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number, power 
   if (owner && owner.team !== p.team) {
     p.damageLog.push({ by: owner.id, at: m.time });
     if (p.damageLog.length > 10) p.damageLog.shift();
+    // Whatever it was looking at, it knows who just hit it.
+    noteRival(p.mind, owner.id, m.time);
   }
 
   p.hp = Math.max(0, Math.round((p.hp - dmg) * 2) / 2);
@@ -4501,7 +4513,8 @@ function cpuInput(m: Match, p: Player): Input {
       const al = Math.hypot(ax - p.x, az - p.z) || 1;
       let aimX = (ax - p.x) / al;
       let aimZ = (az - p.z) / al;
-      const readyToThrow = !shifting && (holdWaterEdge && m.mode === "deathmatch" ? fd < 15.5 : p.throwCd <= 0.42 && fd < 15.5);
+      // Nothing to line up on while the rival is under water: keep moving until it comes up.
+      const readyToThrow = !shifting && !foe.diving && (holdWaterEdge && m.mode === "deathmatch" ? fd < 15.5 : p.throwCd <= 0.42 && fd < 15.5);
       // Individualized duel circle-strafing when holding mid-range so bots don't stand stiffly
       if (!readyToThrow && fd > backDist + 0.8 && sk.dodge > 0.15) {
         const st = botStrafeOffset(p.mind, m.time);
@@ -5788,7 +5801,9 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
   // A new raid starts a new run.
   if (job !== "raid") p.runFor = "";
   const enemyPool = m.spatial.active ? queryPlayers(m, p.x, p.z, 55 * s) : m.players;
-  const enemies = enemyPool.filter((o) => o.team !== p.team && (m.mode === "deathmatch" ? o.stun < 2 : o.stun <= 0) && o.out <= 0);
+  const around = enemyPool.filter((o) => o.team !== p.team && (m.mode === "deathmatch" ? o.stun < 2 : o.stun <= 0) && o.out <= 0);
+  // Only the rivals it knows are there: seen, heard, been hit by or told about. (Horde waves just come on.)
+  const enemies = m.mode === "horde" && p.team === 1 ? around : noticeRivals(m, p, sk, around);
 
   // Independent per-bot tactical re-evaluation on its own staggered timer
   if (p.mind.intentTimer <= 0) {
@@ -6394,6 +6409,80 @@ function holdPost(m: Match, p: Player, spec: PostSpec, sk: Skill): [number, numb
     }
   }
   return [mind.postX + mind.stepX, mind.postZ + mind.stepZ];
+}
+
+/**
+ * The rivals a bot knows are about, out of those near it, the way a person playing would: the ones in front of it it
+ * can see (a flyer, up high, sees all round), any close enough to hear, a diver only when right by it, and the few
+ * nearest it has noticed in the last few seconds and is keeping track of. It also knows of any a teammate within
+ * earshot has just called out. Flag carriers everyone knows about.
+ */
+function noticeRivals(m: Match, p: Player, sk: Skill, rivals: Player[]): Player[] {
+  const s = mapScale();
+  const mind = p.mind;
+  const fx = Math.sin(p.heading);
+  const fz = Math.cos(p.heading);
+  const sight = (38 + 17 * sk.tactics) * s;
+  const earshot = 35 * s;
+  const memory = 2 + 1.5 * sk.tactics;
+  const allRound = flies(p.def) || mind.quirk === "scan";
+  const seen: Player[] = [];
+  const seenD: number[] = [];
+  const known: Player[] = [];
+  for (const o of rivals) {
+    const dx = o.x - p.x;
+    const dz = o.z - p.z;
+    const d = Math.hypot(dx, dz) || 0.01;
+    let sees: boolean;
+    if (o.diving) sees = d < 5;
+    else if (d < 10) sees = true;
+    else sees = d < sight && (allRound || (dx * fx + dz * fz) / d > 0.26) && !wallBetween(m, p.x, p.z, o.x, o.z);
+    const heard = m.time - (o.spotT ?? -1e9);
+    if (sees) {
+      seen.push(o);
+      seenD.push(d);
+      // Calling it out: teammates within earshot of here know about it for a few seconds.
+      if (heard > 1) {
+        if (d > 14 && heard > 8) tryBotCallout(m, p, "spotted", undefined, false, 0.5);
+        o.spotT = m.time;
+        o.spotX = p.x;
+        o.spotZ = p.z;
+      }
+      known.push(o);
+    } else if (o.carrying >= 0 || knowsRival(mind, o.id, m.time, memory) || (heard <= memory && Math.hypot((o.spotX ?? 0) - p.x, (o.spotZ ?? 0) - p.z) < earshot)) {
+      known.push(o);
+    }
+  }
+  // It keeps track of the few nearest it can see, not every one in a crowd.
+  if (seen.length > 6) {
+    const order = seen.map((_, i) => i).sort((a, b) => seenD[a] - seenD[b]);
+    for (let i = 0; i < 6; i++) noteRival(mind, seen[order[i]].id, m.time);
+  } else for (const o of seen) noteRival(mind, o.id, m.time);
+  return known;
+}
+
+/**
+ * What each team has called out about rivals: when a teammate last saw each one, and where that teammate was (so only
+ * those within earshot heard). Kept for the match outside its saved state; it is only ever a few seconds deep.
+ */
+/** Whether a standing building blocks the view from (ax, az) to (bx, bz). */
+function wallBetween(m: Match, ax: number, az: number, bx: number, bz: number): boolean {
+  if (!m.buildings.length) return false;
+  const vx = bx - ax;
+  const vz = bz - az;
+  const vv = vx * vx + vz * vz || 1;
+  const lox = Math.min(ax, bx);
+  const hix = Math.max(ax, bx);
+  const loz = Math.min(az, bz);
+  const hiz = Math.max(az, bz);
+  for (const b of m.buildings) {
+    if (b.state === "destroyed") continue;
+    const r = Math.min(b.w, b.d) * 0.5;
+    if (b.x < lox - r || b.x > hix + r || b.z < loz - r || b.z > hiz + r) continue;
+    const t = clamp(((b.x - ax) * vx + (b.z - az) * vz) / vv, 0, 1);
+    if (Math.hypot(ax + vx * t - b.x, az + vz * t - b.z) < r) return true;
+  }
+  return false;
 }
 
 /**

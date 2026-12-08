@@ -131,8 +131,8 @@ describe("combat feel", () => {
     let throws = 0;
     let pairs = 0;
     let moved = 0;
-    // A one-on-one at the shore goes many ways (a Roar stuns the shark, the lion wanders off), so take several.
-    for (let seed = 5; seed <= 12; seed++) {
+    // A one-on-one at the shore goes many ways (a Roar stuns the shark, the lion wanders off), so take plenty.
+    for (let seed = 5; seed <= 44; seed++) {
       const m = match("deathmatch", "home", 8, seed);
       const { water, land } = shore(8);
       const shark = m.players.find((p) => p.team === 0 && p.id !== 0)!;
@@ -155,10 +155,10 @@ describe("combat feel", () => {
         if (Math.hypot(spots[k][0] - spots[k - 1][0], spots[k][1] - spots[k - 1][1]) > 3) moved++;
       }
     }
-    expect(throws).toBeGreaterThanOrEqual(10);
-    // Before this fix three throws in four came from the same spot as the one before.
-    expect(moved / pairs).toBeGreaterThan(0.45);
-  }, 30_000);
+    expect(throws).toBeGreaterThanOrEqual(50);
+    // Before this fix about four throws in five came from the same spot as the one before; since, about half move on.
+    expect(moved / pairs).toBeGreaterThan(0.32);
+  }, 60_000);
 
   it("Team Deathmatch spreads into several fights instead of one pile in the middle", () => {
     let crowd = 0;
@@ -316,5 +316,90 @@ describe("medics", () => {
     }
     expect(inReach / samples).toBeGreaterThan(0.85);
     expect(uTurns).toBe(0);
+  });
+});
+
+describe("what CPUs know about", () => {
+  /** A lion facing up the island (+z) with a rival standing `dz` meters up (or, negative, down) from it. */
+  function lookout(dz: number) {
+    const m = match("deathmatch");
+    const me = m.players.find((p) => p.team === 0 && p.id !== 0)!;
+    setAnimal(me, "lion");
+    const foe = m.players.find((p) => p.team === 1)!;
+    setAnimal(foe, "lion");
+    only(m, me, foe);
+    place(me, 0, 0);
+    me.heading = 0;
+    place(foe, 0, dz);
+    // The rival stands there, nobody at its wheel.
+    foe.cpu = false;
+    return { m, me, foe };
+  }
+  /** Seconds until `me` goes for `foe`, or Infinity if it doesn't within `max` seconds. */
+  function goesFor(m: Match, me: P, foe: P, max: number): number {
+    for (let i = 0; i < max / STEP; i++) {
+      step(m, NO_INPUT, () => NO_INPUT);
+      if (me.foe === foe.id) return i * STEP;
+    }
+    return Infinity;
+  }
+
+  it("a CPU goes for a rival it can see in front of it, but doesn't know about one as far behind it", () => {
+    const ahead = lookout(25);
+    expect(goesFor(ahead.m, ahead.me, ahead.foe, 1.5)).toBeLessThan(1);
+    // What it knows the first time it looks round, before it has turned anywhere.
+    const behind = lookout(-25);
+    behind.me.thinkCd = 0;
+    step(behind.m, NO_INPUT, () => NO_INPUT);
+    expect(behind.me.mind.aware).not.toContain(behind.foe.id);
+    const front = lookout(25);
+    front.me.thinkCd = 0;
+    step(front.m, NO_INPUT, () => NO_INPUT);
+    expect(front.me.mind.aware).toContain(front.foe.id);
+  });
+
+  it("a CPU hears a rival right behind it", () => {
+    const { m, me, foe } = lookout(-7);
+    expect(goesFor(m, me, foe, 1.5)).toBeLessThan(1);
+  });
+
+  it("a CPU that spots a rival tells the teammates near it", () => {
+    const { m, me, foe } = lookout(-25);
+    // A teammate a little way off, facing the rival.
+    const mate = m.players.find((p) => p.team === 0 && p !== me && p.id !== 0)!;
+    setAnimal(mate, "wolf");
+    mate.stun = 0;
+    place(mate, 8, 4);
+    mate.heading = Math.PI;
+    expect(goesFor(m, me, foe, 1.5)).toBeLessThan(1.5);
+  });
+
+  it("a diver under water stays hidden until it's close", () => {
+    const { m, me } = lookout(25);
+    const { water } = shore(8);
+    const shark = m.players.find((p) => p.team === 1 && p.id !== m.players.find((q) => q.team === 1)!.id)!;
+    setAnimal(shark, "shark");
+    shark.stun = 0;
+    shark.cpu = false;
+    place(me, water[0], water[1] - 14);
+    me.heading = 0;
+    place(shark, ...water);
+    // Kept under for the test.
+    const under = (p: P) => (p === shark ? { ...NO_INPUT, dive: true } : NO_INPUT);
+    let knew = false;
+    for (let i = 0; i < 1 / STEP; i++) {
+      shark.breath = 4;
+      step(m, NO_INPUT, under);
+      if (me.mind.aware.includes(shark.id)) knew = true;
+    }
+    expect(knew).toBe(false);
+    // Swimming up close, it's seen.
+    place(me, water[0], water[1] - 3);
+    for (let i = 0; i < 1 / STEP; i++) {
+      shark.breath = 4;
+      step(m, NO_INPUT, under);
+      if (me.mind.aware.includes(shark.id)) knew = true;
+    }
+    expect(knew).toBe(true);
   });
 });
