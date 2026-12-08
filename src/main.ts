@@ -397,6 +397,8 @@ const confettiGeo = new THREE.BoxGeometry(0.5, 0.08, 0.38);
 const CONFETTI = ["#ff6b9a", "#ffd166", "#46b4e8", "#7ee36b", "#b3a9ff", "#ffffff"];
 const confettiMats = CONFETTI.map((c) => toon(c));
 const fireMeshes = new Map<number, THREE.Mesh>();
+/** Thrown dynamite (plain firecrackers) in flight: where one comes to rest, a tree by it may catch fire. */
+const dynamiteIds = new Set<number>();
 const respawnViews = new Map<number, THREE.Group>();
 const actionBuf = new ActionBuffer();
 const specDedup = new SpeculativeDedup();
@@ -624,6 +626,7 @@ function rebuildViews(): void {
   craterViews.clear();
   for (const mesh of fireMeshes.values()) scene.remove(mesh);
   fireMeshes.clear();
+  dynamiteIds.clear();
   for (const g of respawnViews.values()) scene.remove(g);
   respawnViews.clear();
   for (const mf of miniFishViews.values()) scene.remove(mf.root);
@@ -1926,6 +1929,30 @@ function stepFlashes(dt: number): void {
 
 /** How far from the camera each animal is this frame, sorted, to find the nearest casters. */
 let castDists = new Float32Array(0);
+/** Trees falling and catching fire: a crack, a thud that shakes the camera when close, a whoosh of flame. */
+function treeNews(focus: THREE.Vector3): void {
+  for (const e of world.trees()) {
+    const dx = e.x - camera.position.x;
+    const dz = e.z - camera.position.z;
+    const dist = Math.hypot(dx, dz) || 1;
+    const right = { x: -Math.cos(camYaw), z: Math.sin(camYaw) };
+    const pan = (dx * right.x + dz * right.z) / dist;
+    const near = distanceGain(dist);
+    if (e.kind === "fall") {
+      if (near > 0.01) sfx.treeCrack(pan, near);
+    } else if (e.kind === "land") {
+      if (near > 0.01) sfx.treeThud(pan, near);
+      const ground = Math.max(WATER_Y, surfaceHeight(e.x, e.z));
+      if (dist < 70) fx.burst(e.x, ground + 0.3, e.z, ["#c9a77a", "#a98b63", "#e6d3b1"], settings.calm ? 8 : 16, 4, 6, 0.3);
+      const fromYou = Math.hypot(e.x - focus.x, e.z - focus.z);
+      if (fromYou < 16 && !settings.reduceMotion) shake = Math.max(shake, (settings.calm ? 0.12 : 0.28) * (1 - fromYou / 16));
+    } else if (e.kind === "ignite") {
+      if (near > 0.01) sfx.treeFire(pan, near);
+      if (dist < 80) fx.burst(e.x, e.y, e.z, ["#ffd166", "#ff9f1c", "#ff6b2b", "#ffffff"], settings.calm ? 10 : 22, 6, 4, 0.22);
+    }
+  }
+}
+
 function syncViews(t: number, dt: number): void {
   const cx = camera.position.x;
   const cz = camera.position.z;
@@ -2377,6 +2404,7 @@ function syncViews(t: number, dt: number): void {
       if (isMiniRocket) mesh.scale.setScalar(0.58);
       scene.add(mesh);
       fireMeshes.set(f.id, mesh);
+      if (!f.confetti && !f.bomb && !missile && !f.style && !f.healCluster) dynamiteIds.add(f.id);
     }
     mesh.position.set(f.x, f.y, f.z);
     if (f.confetti) {
@@ -2397,6 +2425,7 @@ function syncViews(t: number, dt: number): void {
     if (!alive.has(id)) {
       scene.remove(mesh);
       fireMeshes.delete(id);
+      if (dynamiteIds.delete(id)) world.dynamite(mesh.position.x, mesh.position.z, id);
     }
   }
 }
@@ -2816,6 +2845,7 @@ function frame(now: number): void {
   const seen = drawn(me);
   focus.set(seen.x, seen.y + 1, seen.z);
   world.update(t, match, camera.position, focus);
+  treeNews(focus);
   stepFlashes(dt);
   stepImpacts(dt);
   syncViews(t, Math.max(dt, 1 / 240));

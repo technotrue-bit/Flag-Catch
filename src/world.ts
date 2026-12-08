@@ -44,6 +44,7 @@ import { type Bake, BAKE_LAYER, bakeShade, bakedGround, heightGridOf, markCaster
 import { footOpen, readsOpenness, setOpenness, standingShade } from "./occlusion";
 import { type BiomeChristmasProfile, type HolidayTheme, christmasProfileFor } from "./holiday";
 import type { WeatherState } from "./weather";
+import { TreeLife } from "./treelife";
 
 export interface World {
   /**
@@ -54,6 +55,10 @@ export interface World {
   update(t: number, m: Match, cam?: THREE.Vector3, focus?: THREE.Vector3): void;
   /** Light up the sky for a moment, as lightning lands. */
   flash(): void;
+  /** A stick of dynamite (a thrown firecracker, `id`) came to rest at (x, z): a tree by it may catch fire. */
+  dynamite(x: number, z: number, id: number): void;
+  /** Trees that fell, landed, caught fire or burnt out since last asked, for sounds and sparks. */
+  trees(): TreeEvent[];
   /** Take everything back out of the scene. */
   dispose(): void;
   /** The ground's baked shade (see bake.ts): how much sun and sky reach each square. Null with no renderer to bake it. */
@@ -329,7 +334,7 @@ export function buildWorld(
     group.add(w.points);
     owned.push(w.points.material as THREE.Material);
   }
-  const leaves = look.grass ? buildFallingLeaves(def, match.weather, look, spots) : null;
+  const leaves = look.grass ? buildFallingLeaves(def, match.weather, look) : null;
   if (leaves) {
     group.add(leaves.group);
     owned.push(leaves);
@@ -511,13 +516,17 @@ export function buildWorld(
   // twice from the same placements: solid, and as a see-through ghost for
   // the trees standing between the camera and you; ghosts are only drawn in
   // the patches round the camera.
-  const patches = new Map<string, THREE.Matrix4[]>();
-  for (const mtx of spots) {
+  const patches = new Map<string, number[]>();
+  spots.forEach((mtx, idx) => {
     const key = `${Math.floor(mtx.elements[12] / TREE_PATCH)},${Math.floor(mtx.elements[14] / TREE_PATCH)}`;
     let list = patches.get(key);
     if (!list) patches.set(key, (list = []));
-    list.push(mtx);
-  }
+    list.push(idx);
+  });
+  /** Each tree's copies in the patch batches, so one tree can shake, fall or burn on its own (see buildForest). */
+  const treeCopies: TreeCopy[][] = spots.map(() => []);
+  /** Trees that can burn carry a color per copy (white: as made), made now so no shader is built mid match. */
+  const burnable = def.tree !== "crystal";
   const ghosts: Array<{ mesh: THREE.InstancedMesh; x: number; z: number }> = [];
   /** Each patch's solid trees, with where it is and how high its tallest tree reaches. */
   const solids: Array<{ meshes: THREE.InstancedMesh[]; x: number; z: number; top: number }> = [];
@@ -546,7 +555,7 @@ export function buildWorld(
   // colored per vertex: one draw per patch for them, and one fewer in the
   // sun's shadow pass. The see-through ghosts stay one per part, so they
   // still blend in the same order.
-  const solidSets: Array<{ geo: THREE.BufferGeometry; mat: THREE.Material } | null | undefined> = parts.map(() => undefined);
+  const solidSets: Array<{ geo: THREE.BufferGeometry; mat: THREE.Material; members: number[] } | null | undefined> = parts.map(() => undefined);
   const lookOf = (i: number) => (i > 0 && look.grass ? "sway" : "still");
   const kindOf = (i: number) =>
     parts[i].mat instanceof THREE.MeshToonMaterial ? lookOf(i) : parts[i].mat instanceof THREE.MeshBasicMaterial ? `bulb-${lookOf(i)}` : null;
@@ -558,7 +567,7 @@ export function buildWorld(
       ? addBulbs(seeThrough(parts[f.members[0]].mat, false, sway) as THREE.MeshBasicMaterial, f.members.map((i) => mats[i][0] as THREE.MeshBasicMaterial))
       : seeThrough(bakedToon(), false, sway);
     owned.push(mat);
-    solidSets[f.members[0]] = { geo: f.geo, mat };
+    solidSets[f.members[0]] = { geo: f.geo, mat, members: f.members.slice() };
     for (const i of f.members.slice(1)) solidSets[i] = null;
   }
   for (const [key, list] of patches) {
@@ -566,7 +575,7 @@ export function buildWorld(
     const solid = { meshes: [] as THREE.InstancedMesh[], x: (px + 0.5) * TREE_PATCH, z: (pz + 0.5) * TREE_PATCH, top: 0 };
     // A tree is about 4.5-7 m tall at its own size (elements 13 and 5: its height and its scale).
     const hMult = def.tree === "autumn" ? 8 : 5;
-    for (const mtx of list) solid.top = Math.max(solid.top, mtx.elements[13] + hMult * mtx.elements[5]);
+    for (const idx of list) solid.top = Math.max(solid.top, spots[idx].elements[13] + hMult * spots[idx].elements[5]);
     solids.push(solid);
     parts.forEach((part, k) => {
       for (const ghost of [false, true]) {
@@ -574,7 +583,13 @@ export function buildWorld(
         if (!ghost && solidSets[k] === null) continue;
         const fused = ghost ? null : solidSets[k];
         const inst = new THREE.InstancedMesh(fused?.geo ?? part.geo, fused?.mat ?? mats[k][ghost ? 1 : 0], list.length);
-        list.forEach((mtx, i) => inst.setMatrixAt(i, tmp.multiplyMatrices(mtx, part.offset)));
+        // The crown is every part but the trunk (part 0); on Low the trunk can be fused in with it.
+        const crown = (fused?.members ?? [k]).every((i) => i > 0);
+        list.forEach((idx, i) => {
+          inst.setMatrixAt(i, tmp.multiplyMatrices(spots[idx], part.offset));
+          if (burnable) inst.setColorAt(i, WHITE);
+          treeCopies[idx].push({ mesh: inst, slot: i, offset: part.offset, crown });
+        });
         inst.instanceMatrix.needsUpdate = true;
         inst.computeBoundingSphere();
         inst.castShadow = !ghost && !(part.mat instanceof THREE.MeshBasicMaterial);
@@ -585,6 +600,10 @@ export function buildWorld(
       }
     });
   }
+
+  const forest = buildForest(def, look, spots, treeCopies, match.seed);
+  group.add(forest.group);
+  owned.push(forest);
 
   // Border posts where each bridge lands in a homeland, in that team's colors.
   for (const team of [0, 1] as const) {
@@ -671,6 +690,7 @@ export function buildWorld(
   const moving = new Set<THREE.Object3D>([sun, sun.target, water, ...stations.map((v) => v.box), ...weathers.map((w) => w.points)]);
   if (sky) moving.add(sky);
   if (leaves) moving.add(leaves.group);
+  moving.add(forest.group);
   if (fairWheel) moving.add(fairWheel);
   freezeStill(group, moving);
 
@@ -721,6 +741,12 @@ export function buildWorld(
     flash() {
       flashT = 0.35;
     },
+    dynamite(x, z, id) {
+      forest.dynamite(x, z, id);
+    },
+    trees() {
+      return forest.drain();
+    },
     update(t: number, m: Match, cam?: THREE.Vector3, focus?: THREE.Vector3) {
       const dt = Math.min(0.1, Math.max(0, t - lastT));
       lastT = t;
@@ -735,7 +761,8 @@ export function buildWorld(
       beams?.update(t);
       clouds.update(t);
       if (cam) for (const w of weathers) w.update(dt, cam);
-      if (leaves && cam) leaves.update(dt, t, cam, focus, m);
+      if (leaves && cam) leaves.update(dt, t, cam);
+      if (cam) forest.update(dt, t, cam, m, bake);
       if (grass) grass.update(t, m, cam);
       if (life && cam) life.update(t, dt, cam);
       if (fairWheel) fairWheel.rotation.z += dt * 0.28;
@@ -1357,15 +1384,10 @@ interface FallingLeaves {
 }
 
 /**
- * High graphics: drifting autumn & woodland leaves gently falling in the breeze,
- * PLUS direct canopy shedding whenever players pass close to trees.
+ * High graphics: drifting autumn & woodland leaves gently falling in the
+ * breeze. (Leaves shaken loose from trees as animals pass are buildForest's.)
  */
-function buildFallingLeaves(
-  def: WorldDef,
-  weather: WeatherState,
-  look: Scenery,
-  treeSpots: readonly THREE.Matrix4[],
-): FallingLeaves | null {
+function buildFallingLeaves(def: WorldDef, weather: WeatherState, look: Scenery): FallingLeaves | null {
   if (def.tree === "cactus" || def.tree === "dead" || def.trees < 0.25) return null;
   const lush = def.tree === "autumn" || def.id === "bluffs" || def.id === "timberlands";
   const count = Math.round((lush ? 200 : 85) * Math.min(1.2, look.density));
@@ -1373,9 +1395,7 @@ function buildFallingLeaves(
   const mat = new THREE.MeshToonMaterial({ color: "#ffffff", gradientMap: RAMP, side: THREE.DoubleSide });
   const ambient = new THREE.InstancedMesh(geo, mat, count);
   ambient.frustumCulled = false;
-  const palette = lush
-    ? ["#e06a2b", "#f0a22e", "#c94228", "#f7c84d", "#b84b26"]
-    : [def.palette.leaf, def.palette.leafLight];
+  const palette = leafPalette(def);
   const R = 34;
   const H = 18;
   const items: Array<{ x: number; y: number; z: number; phase: number; speed: number; spin: number }> = [];
@@ -1392,39 +1412,8 @@ function buildFallingLeaves(
     ambient.setColorAt(i, col.set(palette[i % palette.length]));
   }
 
-  // World-space pool for leaves shaken loose directly from tree canopies as you pass them.
-  const SHED_MAX = 180;
-  const shedMesh = new THREE.InstancedMesh(geo, mat, SHED_MAX);
-  shedMesh.frustumCulled = false;
-  shedMesh.count = 0;
-  for (let i = 0; i < SHED_MAX; i++) shedMesh.setColorAt(i, col.set(palette[i % palette.length]));
-  const canopyH = def.tree === "autumn" ? 4.4 : def.tree === "palm" ? 4.3 : 3.0;
-  const canopies = treeSpots.map((mtx) => {
-    const scale = mtx.elements[5] || 1;
-    return {
-      x: mtx.elements[12],
-      y: mtx.elements[13] + canopyH * scale,
-      z: mtx.elements[14],
-      r: (def.tree === "autumn" ? 2.3 : 1.7) * scale,
-      cd: 0,
-    };
-  });
-  interface ShedLeaf {
-    x: number;
-    y: number;
-    z: number;
-    vx: number;
-    vy: number;
-    vz: number;
-    phase: number;
-    spin: number;
-    life: number;
-    groundY: number;
-  }
-  const shed: ShedLeaf[] = [];
-
   const group = new THREE.Group();
-  group.add(ambient, shedMesh);
+  group.add(ambient);
 
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
@@ -1432,35 +1421,10 @@ function buildFallingLeaves(
   const p = new THREE.Vector3();
   const sc = new THREE.Vector3(1, 1, 1);
   const wind = 1.4 + weather.windVisual * 3.2;
-  let lastFocusX = NaN;
-  let lastFocusZ = NaN;
-
-  const spawnFromTree = (c: { x: number; y: number; z: number; r: number }, burst: number) => {
-    for (let k = 0; k < burst && shed.length < SHED_MAX; k++) {
-      const a = Math.random() * Math.PI * 2;
-      const rad = Math.random() * c.r;
-      const lx = c.x + Math.cos(a) * rad;
-      const lz = c.z + Math.sin(a) * rad;
-      const ly = c.y + (Math.random() - 0.5) * 1.3;
-      shed.push({
-        x: lx,
-        y: ly,
-        z: lz,
-        vx: Math.cos(a) * (0.4 + Math.random() * 0.9),
-        vy: -(0.7 + Math.random() * 0.9),
-        vz: Math.sin(a) * (0.4 + Math.random() * 0.9),
-        phase: Math.random() * Math.PI * 2,
-        spin: 2.2 + Math.random() * 3.4,
-        life: 3.4 + Math.random() * 1.8,
-        groundY: Math.max(WATER_Y + 0.08, groundHeight(lx, lz) + 0.08),
-      });
-    }
-  };
 
   return {
     group,
-    update(dt, t, cam, focus, match) {
-      // 1. Ambient drifting leaves around the camera
+    update(dt, t, cam) {
       ambient.position.set(cam.x, Math.max(WATER_Y + 0.5, cam.y - 6), cam.z);
       for (let i = 0; i < count; i++) {
         const l = items[i];
@@ -1476,71 +1440,350 @@ function buildFallingLeaves(
         ambient.setMatrixAt(i, m.compose(p.set(l.x, l.y, l.z), q, sc));
       }
       ambient.instanceMatrix.needsUpdate = true;
-
-      // 2. Tree-triggered shedding when the player (or nearby runners) pass by trees
-      let moved = false;
-      if (focus) {
-        if (!Number.isNaN(lastFocusX)) moved = Math.hypot(focus.x - lastFocusX, focus.z - lastFocusZ) > 0.08;
-        lastFocusX = focus.x;
-        lastFocusZ = focus.z;
-      }
-      for (let i = 0; i < canopies.length; i++) {
-        const c = canopies[i];
-        if (c.cd > 0) c.cd = Math.max(0, c.cd - dt);
-        if (c.cd > 0 || shed.length >= SHED_MAX) continue;
-        // Skip trees far from the camera
-        if (Math.abs(c.x - cam.x) > 42 || Math.abs(c.z - cam.z) > 42) continue;
-        let trigger = false;
-        if (focus && moved && Math.hypot(c.x - focus.x, c.z - focus.z) < 11.5 + c.r) {
-          trigger = true;
-        } else if (match) {
-          for (let pi = 0; pi < match.players.length; pi++) {
-            const pl = match.players[pi];
-            if (pl.out > 0 || pl.speed < 2.5) continue;
-            if (Math.hypot(c.x - pl.x, c.z - pl.z) < 8.5 + c.r) {
-              trigger = true;
-              break;
-            }
-          }
-        }
-        if (trigger) {
-          spawnFromTree(c, lush ? 7 : 5);
-          c.cd = 1.5 + Math.random() * 0.9;
-        }
-      }
-
-      let alive = 0;
-      for (let i = 0; i < shed.length; i++) {
-        const l = shed[i];
-        l.life -= dt;
-        if (l.life <= 0) continue;
-        if (l.y > l.groundY) {
-          l.y = Math.max(l.groundY, l.y + l.vy * dt);
-          l.x += (l.vx + wind * 0.55 + Math.sin(t * 2.4 + l.phase) * 1.25) * dt;
-          l.z += (l.vz + Math.cos(t * 1.9 + l.phase) * 0.9) * dt;
-          l.vx *= Math.max(0, 1 - dt * 1.8);
-          l.vz *= Math.max(0, 1 - dt * 1.8);
-          q.setFromEuler(e.set(t * l.spin + l.phase, t * l.spin * 0.75, Math.sin(t * 3.1 + l.phase) * 1.1));
-        } else {
-          // Rest flat briefly on the ground before fading out
-          q.setFromEuler(e.set(Math.PI / 2, l.phase, 0));
-        }
-        const fade = l.life < 0.7 ? Math.max(0.05, l.life / 0.7) : 1;
-        sc.set(fade * 1.15, fade * 1.15, fade * 1.15);
-        shedMesh.setMatrixAt(alive, m.compose(p.set(l.x, l.y, l.z), q, sc));
-        if (alive !== i) shed[alive] = l;
-        alive++;
-      }
-      shed.length = alive;
-      shedMesh.count = alive;
-      shedMesh.instanceMatrix.needsUpdate = true;
-      sc.set(1, 1, 1);
     },
     dispose() {
       geo.dispose();
       mat.dispose();
       ambient.dispose();
+    },
+  };
+}
+
+/** The colors of a world's leaves, as they fall. */
+function leafPalette(def: WorldDef): string[] {
+  const lush = def.tree === "autumn" || def.id === "bluffs" || def.id === "timberlands";
+  return lush ? ["#e06a2b", "#f0a22e", "#c94228", "#f7c84d", "#b84b26"] : [def.palette.leaf, def.palette.leafLight];
+}
+
+/** One tree's copy in a patch batch: which batch, its slot there, the part's own offset, and whether it's crown (not trunk). */
+interface TreeCopy {
+  mesh: THREE.InstancedMesh;
+  slot: number;
+  offset: THREE.Matrix4;
+  crown: boolean;
+}
+
+/** Something that happened to a tree, for sounds and sparks: where its crown is. */
+export interface TreeEvent {
+  kind: "fall" | "land" | "ignite" | "burnt";
+  x: number;
+  y: number;
+  z: number;
+}
+
+interface Forest {
+  group: THREE.Group;
+  update(dt: number, t: number, cam: THREE.Vector3, m: Match, bake: Bake | null): void;
+  dynamite(x: number, z: number, id: number): void;
+  drain(): TreeEvent[];
+  dispose(): void;
+}
+
+const WHITE = new THREE.Color(1, 1, 1);
+/** Copy colors multiply the tree's own: past 1 they glow, so the leaves read as flames. */
+const FLAME_TINT = new THREE.Color(2.6, 1.15, 0.38);
+const CHAR_TINT = new THREE.Color(0.27, 0.23, 0.21);
+
+/**
+ * Trees that come alive (see treelife.ts for the rules): they lean away and
+ * spring back as animals brush past and shake leaves loose; a few topple and
+ * lie where they fell; dynamite can set one alight, its crown glowing and
+ * burning away in flames and smoke to leave a charred snag. Only the trees
+ * that move are posed again, in their copies in the patch batches.
+ */
+function buildForest(def: WorldDef, look: Scenery, spots: readonly THREE.Matrix4[], copies: readonly TreeCopy[][], seed: number): Forest {
+  const autumn = def.tree === "autumn";
+  const crownH = autumn ? 4.4 : def.tree === "palm" ? 4.3 : def.tree === "cactus" ? 1.4 : 3.0;
+  const crownR = autumn ? 2.3 : 1.7;
+  const life = new TreeLife(
+    spots.map((mtx) => ({ x: mtx.elements[12], z: mtx.elements[14], r: crownR * (mtx.elements[5] || 1) })),
+    seed,
+    def.tree !== "crystal",
+  );
+  const group = new THREE.Group();
+  const events: TreeEvent[] = [];
+
+  // Leaves shaken loose: a world-space pool, on every level (fewer on Low).
+  const leafy = def.tree !== "cactus" && def.tree !== "dead" && def.tree !== "crystal";
+  const lush = autumn || def.id === "bluffs" || def.id === "timberlands";
+  const SHED_MAX = leafy ? Math.round(220 * Math.min(1.15, look.density)) : 0;
+  const leafGeo = new THREE.PlaneGeometry(0.28, 0.16);
+  const leafMat = new THREE.MeshToonMaterial({ color: "#ffffff", gradientMap: RAMP, side: THREE.DoubleSide });
+  const shedMesh = new THREE.InstancedMesh(leafGeo, leafMat, Math.max(1, SHED_MAX));
+  shedMesh.frustumCulled = false;
+  shedMesh.count = 0;
+  const col = new THREE.Color();
+  const palette = leafPalette(def);
+  for (let i = 0; i < Math.max(1, SHED_MAX); i++) shedMesh.setColorAt(i, col.set(palette[i % palette.length]));
+  if (leafy) group.add(shedMesh);
+  interface ShedLeaf {
+    x: number;
+    y: number;
+    z: number;
+    vx: number;
+    vy: number;
+    vz: number;
+    phase: number;
+    spin: number;
+    life: number;
+    groundY: number;
+  }
+  const shed: ShedLeaf[] = [];
+
+  // Flames and smoke: chunky blobs that rise and shrink, like the game's pops.
+  const FLAME_MAX = Math.round(150 * Math.min(1.15, look.density));
+  const flameGeo = new THREE.IcosahedronGeometry(0.5, 0);
+  const flameMat = new THREE.MeshBasicMaterial({ color: "#ffffff" });
+  const flameMesh = new THREE.InstancedMesh(flameGeo, flameMat, FLAME_MAX);
+  flameMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  flameMesh.frustumCulled = false;
+  flameMesh.setColorAt(0, col.set("#ffffff"));
+  flameMesh.count = 0;
+  group.add(flameMesh);
+  interface Blob {
+    x: number;
+    y: number;
+    z: number;
+    vx: number;
+    vy: number;
+    vz: number;
+    life: number;
+    max: number;
+    size: number;
+    smoke: boolean;
+    spin: number;
+  }
+  const blobs: Blob[] = [];
+  const FLAME_COLORS = ["#fff3a6", "#ffd166", "#ff9f1c", "#ff6b2b", "#e8452b"].map((c) => new THREE.Color(c));
+  const SMOKE = new THREE.Color("#4a4550");
+  const SMOKE_LIGHT = new THREE.Color("#7d7682");
+
+  const pos = new THREE.Vector3();
+  const quat = new THREE.Quaternion();
+  const scl = new THREE.Vector3();
+  const lean = new THREE.Quaternion();
+  const axis = new THREE.Vector3();
+  const base = new THREE.Matrix4();
+  const crownM = new THREE.Matrix4();
+  const shrink = new THREE.Matrix4();
+  const out = new THREE.Matrix4();
+  const tint = new THREE.Color();
+  const crownAt = new THREE.Vector3();
+  const touched = new Set<THREE.InstancedMesh>();
+  const tinted = new Set<THREE.InstancedMesh>();
+
+  /** Work out tree i's place (leaning, fallen) into `base`, and where its crown is into `crownAt`. */
+  const place = (i: number) => {
+    const [angle, dx, dz] = life.lean(i);
+    spots[i].decompose(pos, quat, scl);
+    if (angle !== 0) {
+      // Tip toward (dx, dz) about the foot of the trunk.
+      lean.setFromAxisAngle(axis.set(dz, 0, -dx), angle);
+      quat.premultiply(lean);
+    }
+    base.compose(pos, quat, scl);
+    crownAt.set(0, crownH, 0).applyMatrix4(base);
+  };
+
+  const pose = (i: number, t: number) => {
+    place(i);
+    const burn = life.burn(i);
+    const burning = life.burning(i);
+    // The crown burns away to nothing, shrinking about its own middle.
+    const keep = burn <= 0 ? 1 : burn >= 1 ? 0 : 1 - 0.92 * burn * burn;
+    if (keep !== 1) {
+      shrink.makeScale(keep, keep, keep);
+      crownM.makeTranslation(0, crownH, 0).multiply(shrink);
+      crownM.multiply(shrink.makeTranslation(0, -crownH, 0));
+    }
+    const flicker = 0.75 + 0.25 * Math.sin(t * 23 + i) * Math.sin(t * 7.3 + i * 0.7);
+    for (const c of copies[i]) {
+      if (c.crown && keep !== 1) out.multiplyMatrices(base, crownM).multiply(c.offset);
+      else out.multiplyMatrices(base, c.offset);
+      c.mesh.setMatrixAt(c.slot, out);
+      touched.add(c.mesh);
+      if (!c.mesh.instanceColor || burn <= 0) continue;
+      if (c.crown) {
+        // Glowing orange while it burns, darkening as it goes.
+        if (burning) tint.copy(WHITE).lerp(FLAME_TINT, Math.min(1, burn * 8) * flicker).lerp(CHAR_TINT, burn * 0.7);
+        else tint.copy(CHAR_TINT);
+      } else tint.copy(WHITE).lerp(CHAR_TINT, Math.min(1, burn * 1.6));
+      c.mesh.setColorAt(c.slot, tint);
+      tinted.add(c.mesh);
+    }
+  };
+
+  const spawnLeaves = (x: number, y: number, z: number, r: number, n: number) => {
+    for (let k = 0; k < n && shed.length < SHED_MAX; k++) {
+      const a = Math.random() * Math.PI * 2;
+      const rad = Math.random() * r;
+      const lx = x + Math.cos(a) * rad;
+      const lz = z + Math.sin(a) * rad;
+      shed.push({
+        x: lx,
+        y: y + (Math.random() - 0.5) * 1.3,
+        z: lz,
+        vx: Math.cos(a) * (0.4 + Math.random() * 0.9),
+        vy: -(0.7 + Math.random() * 0.9),
+        vz: Math.sin(a) * (0.4 + Math.random() * 0.9),
+        phase: Math.random() * Math.PI * 2,
+        spin: 2.2 + Math.random() * 3.4,
+        life: 3.4 + Math.random() * 1.8,
+        groundY: Math.max(WATER_Y + 0.08, groundHeight(lx, lz) + 0.08),
+      });
+    }
+  };
+
+  const spawnBlob = (x: number, y: number, z: number, smoke: boolean, size: number) => {
+    if (blobs.length >= FLAME_MAX) return;
+    const max = smoke ? 1.4 + Math.random() * 0.9 : 0.45 + Math.random() * 0.45;
+    blobs.push({
+      x,
+      y,
+      z,
+      vx: (Math.random() - 0.5) * 0.9,
+      vy: smoke ? 1.6 + Math.random() * 1.2 : 2.4 + Math.random() * 2.2,
+      vz: (Math.random() - 0.5) * 0.9,
+      life: max,
+      max,
+      size,
+      smoke,
+      spin: Math.random() * 6,
+    });
+  };
+
+  const m4 = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const e = new THREE.Euler();
+  const p = new THREE.Vector3();
+  const sc = new THREE.Vector3();
+  const near = (x: number, z: number, cam: THREE.Vector3, r: number) => Math.abs(x - cam.x) < r && Math.abs(z - cam.z) < r;
+  let wind = 1.4;
+  /** Trees that fell or burnt out this frame: the ground round them is baked again. */
+  const bakeAgain: number[] = [];
+
+  return {
+    group,
+    update(dt, t, cam, m, bake) {
+      wind = 1.4 + m.weather.windVisual * 3.2;
+      const changed = life.step(dt, m.players);
+      for (const n of life.drain()) {
+        const i = n.tree;
+        const s = spots[i].elements[5] || 1;
+        place(i);
+        if (n.kind === "rustle") {
+          if (leafy && near(crownAt.x, crownAt.z, cam, 60)) spawnLeaves(crownAt.x, crownAt.y, crownAt.z, crownR * s, Math.round(n.strength * (lush ? 7 : 5)));
+          continue;
+        }
+        if (n.kind === "fall" && leafy) spawnLeaves(crownAt.x, crownAt.y, crownAt.z, crownR * s, lush ? 18 : 12);
+        if (n.kind === "land" && leafy) spawnLeaves(crownAt.x, crownAt.y + 0.6, crownAt.z, crownR * s * 1.3, lush ? 16 : 10);
+        if (n.kind === "land" || n.kind === "burnt") bakeAgain.push(i);
+        if (n.kind === "ignite") {
+          for (let k = 0; k < 10; k++) spawnBlob(crownAt.x + (Math.random() - 0.5) * 2, crownAt.y - 1 + Math.random() * 2, crownAt.z + (Math.random() - 0.5) * 2, false, 0.8 * s);
+        }
+        events.push({ kind: n.kind, x: crownAt.x, y: crownAt.y, z: crownAt.z });
+      }
+      for (const i of changed) {
+        pose(i, t);
+        // Burning trees in view throw up flames and smoke from their crowns.
+        if (life.burning(i) && near(crownAt.x, crownAt.z, cam, 80)) {
+          const s = spots[i].elements[5] || 1;
+          const left = 1 - life.burn(i);
+          const rate = (14 + 10 * left) * Math.min(1.15, look.density) * dt;
+          for (let k = Math.floor(rate + Math.random()); k > 0; k--) {
+            const a = Math.random() * Math.PI * 2;
+            const r = Math.random() * crownR * s * (0.4 + 0.6 * left);
+            spawnBlob(crownAt.x + Math.cos(a) * r, crownAt.y + (Math.random() - 0.4) * 2 * s * left, crownAt.z + Math.sin(a) * r, false, (0.55 + 0.5 * left) * s);
+          }
+          if (Math.random() < 7 * dt) spawnBlob(crownAt.x, crownAt.y + 1.2 * s, crownAt.z, true, 0.9 * s);
+        }
+      }
+      for (const mesh of touched) mesh.instanceMatrix.needsUpdate = true;
+      for (const mesh of tinted) if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      touched.clear();
+      tinted.clear();
+      if (bakeAgain.length) {
+        // Fallen or burnt: the ground round it shows its new shadow, and its batch reaches its new place.
+        const meshes = new Set<THREE.InstancedMesh>();
+        for (const i of bakeAgain) {
+          const x = spots[i].elements[12];
+          const z = spots[i].elements[14];
+          const r = 7 * (spots[i].elements[5] || 1) + 3;
+          bake?.again(x - r, z - r, x + r, z + r);
+          for (const c of copies[i]) meshes.add(c.mesh);
+        }
+        for (const mesh of meshes) mesh.computeBoundingSphere();
+        bakeAgain.length = 0;
+      }
+
+      // Leaves drift down, rest a moment on the ground and fade.
+      if (leafy) {
+        let alive = 0;
+        for (let i = 0; i < shed.length; i++) {
+          const l = shed[i];
+          l.life -= dt;
+          if (l.life <= 0) continue;
+          if (l.y > l.groundY) {
+            l.y = Math.max(l.groundY, l.y + l.vy * dt);
+            l.x += (l.vx + wind * 0.55 + Math.sin(t * 2.4 + l.phase) * 1.25) * dt;
+            l.z += (l.vz + Math.cos(t * 1.9 + l.phase) * 0.9) * dt;
+            l.vx *= Math.max(0, 1 - dt * 1.8);
+            l.vz *= Math.max(0, 1 - dt * 1.8);
+            q.setFromEuler(e.set(t * l.spin + l.phase, t * l.spin * 0.75, Math.sin(t * 3.1 + l.phase) * 1.1));
+          } else {
+            q.setFromEuler(e.set(Math.PI / 2, l.phase, 0));
+          }
+          const fade = l.life < 0.7 ? Math.max(0.05, l.life / 0.7) : 1;
+          sc.set(fade * 1.15, fade * 1.15, fade * 1.15);
+          shedMesh.setMatrixAt(alive, m4.compose(p.set(l.x, l.y, l.z), q, sc));
+          if (alive !== i) shed[alive] = l;
+          alive++;
+        }
+        shed.length = alive;
+        if (shedMesh.count !== alive || alive > 0) {
+          shedMesh.count = alive;
+          shedMesh.instanceMatrix.needsUpdate = true;
+        }
+      }
+
+      // Flames rise, flicker from yellow to red and shrink away; smoke rises slower and swells.
+      let lit = 0;
+      for (let i = 0; i < blobs.length; i++) {
+        const b = blobs[i];
+        b.life -= dt;
+        if (b.life <= 0) continue;
+        b.x += (b.vx + wind * (b.smoke ? 0.35 : 0.12)) * dt;
+        b.y += b.vy * dt;
+        b.z += b.vz * dt;
+        const u = 1 - b.life / b.max;
+        const size = b.smoke ? b.size * (0.6 + u * 1.3) * Math.min(1, b.life * 2) : b.size * Math.sin(Math.PI * Math.min(1, 0.15 + u * 0.85)) * 1.1;
+        q.setFromEuler(e.set(b.spin + t * 2, b.spin * 0.7 + t * 1.3, 0));
+        flameMesh.setMatrixAt(lit, m4.compose(p.set(b.x, b.y, b.z), q, sc.set(size, size, size)));
+        if (b.smoke) flameMesh.setColorAt(lit, tint.copy(SMOKE).lerp(SMOKE_LIGHT, u));
+        else flameMesh.setColorAt(lit, FLAME_COLORS[Math.min(FLAME_COLORS.length - 1, Math.floor(u * FLAME_COLORS.length))]);
+        if (lit !== i) blobs[lit] = b;
+        lit++;
+      }
+      blobs.length = lit;
+      if (flameMesh.count !== lit || lit > 0) {
+        flameMesh.count = lit;
+        flameMesh.instanceMatrix.needsUpdate = true;
+        if (flameMesh.instanceColor) flameMesh.instanceColor.needsUpdate = true;
+      }
+    },
+    dynamite(x, z, id) {
+      life.dynamite(x, z, id);
+    },
+    drain() {
+      return events.splice(0, events.length);
+    },
+    dispose() {
+      leafGeo.dispose();
+      leafMat.dispose();
       shedMesh.dispose();
+      flameGeo.dispose();
+      flameMat.dispose();
+      flameMesh.dispose();
     },
   };
 }
