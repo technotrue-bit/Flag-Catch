@@ -13,6 +13,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { bakedToon, paletteColor } from "./models";
+import { OCC } from "./occlusion";
 
 const plainHook = THREE.Object3D.prototype.onBeforeRender;
 /** How much lighter a bevelled edge is painted than its face, when baked. */
@@ -215,6 +216,9 @@ export function fuseParts(
         col[v * 3 + 2] = c.b;
       }
       g.setAttribute("color", new THREE.BufferAttribute(col, 3));
+      // Each part's own shade comes along (see occlusion.ts), open where it had none.
+      const occ = src.attributes[OCC] as THREE.BufferAttribute | undefined;
+      g.setAttribute(OCC, occ ? occ.clone() : new THREE.BufferAttribute(new Uint8Array(n).fill(255), 1, true));
       return g;
     });
     o.geo = mergeGeometries(geos, false);

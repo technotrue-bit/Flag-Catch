@@ -41,6 +41,7 @@ import { type Scenery, sceneryFor } from "./look";
 import { overHorizon } from "./globe";
 import { SHADOW_REACH, SUN_BACK, shadowBoxCenter, shadowWeight } from "./shade";
 import { type Bake, BAKE_LAYER, bakeShade, bakedGround, heightGridOf, markCasters } from "./bake";
+import { footOpen, readsOpenness, setOpenness, standingShade } from "./occlusion";
 import { type BiomeChristmasProfile, type HolidayTheme, christmasProfileFor } from "./holiday";
 import type { WeatherState } from "./weather";
 
@@ -655,7 +656,15 @@ export function buildWorld(
   // Border posts, base pads and station pads never move: they're merged into
   // one shape per material, a handful of draws for the whole island in
   // place of one for every little piece (well over a hundred on the big maps).
-  batchStill(group, new Set<THREE.Object3D>([...faders.map((f) => f.mesh), ...stations.map((v) => v.box), ...keepList, groundTiles.group, water]), look);
+  const batches = batchStill(group, new Set<THREE.Object3D>([...faders.map((f) => f.mesh), ...stations.map((v) => v.box), ...keepList, groundTiles.group, water]), look);
+  // Darker at their feet, where they meet the ground; the houses too, in every state.
+  const footCopies = new Map<THREE.Material, THREE.Material>();
+  footShade(batches, footCopies, owned);
+  for (const rig of buildingRigs) {
+    const pieces: THREE.Object3D[] = [];
+    rig.root.traverse((o) => pieces.push(o));
+    footShade(pieces, footCopies, owned);
+  }
 
   // Almost nothing on the island moves: its thousands of pieces have their
   // place worked out once, here, and only these are placed again each frame.
@@ -1091,8 +1100,9 @@ function buildFlowersAndRocks(match: Match, rng: () => number, def: WorldDef, lo
     q.setFromEuler(e.set(rng() * 0.6, rng() * Math.PI * 2, rng() * 0.6));
     rockSpots.push(new THREE.Matrix4().compose(new THREE.Vector3(x, h - 0.08, z), q, new THREE.Vector3(sc * 1.2, sc * 0.6, sc)));
   }
-  // Pebbles too small for a shadow of their own worth drawing; they still take others' shadows.
-  scatterPatches(g, smalls, rockGeo, new THREE.MeshToonMaterial({ color: def.palette.rock, gradientMap: RAMP }), rockSpots, null, PROP_REACH, true, look.shadows);
+  // Darker at the foot, where they sit in the ground (see occlusion.ts).
+  standingShade(rockGeo, 0.4);
+  scatterPatches(g, smalls, rockGeo, readsOpenness(new THREE.MeshToonMaterial({ color: def.palette.rock, gradientMap: RAMP })), rockSpots, null, PROP_REACH, true, look.shadows);
   return g;
 }
 
@@ -1137,8 +1147,11 @@ function buildProps(match: Match, rng: () => number, def: WorldDef, look: Scener
     const palette = colors?.map((c) => new THREE.Color(c));
     // Only props that stand up a meter or so cast a shadow worth its cost.
     geo.computeBoundingBox();
+    const height = (geo.boundingBox!.max.y - geo.boundingBox!.min.y) * ((size[0] + size[1]) / 2) * flat;
     const tall = (geo.boundingBox!.max.y - geo.boundingBox!.min.y) * size[1] * flat >= 0.9;
-    scatterPatches(g, smalls, geo, mat, mats, palette ? tints.map((t) => palette[t]) : null, PROP_REACH, tall, look.shadows);
+    // Darker at the foot (see occlusion.ts).
+    standingShade(geo, height);
+    scatterPatches(g, smalls, geo, readsOpenness(mat), mats, palette ? tints.map((t) => palette[t]) : null, PROP_REACH, tall, look.shadows);
   };
   const white = () => new THREE.MeshToonMaterial({ color: "#ffffff", gradientMap: RAMP });
   const n = (k: number) => Math.min(900, Math.round(k * area * look.density));
@@ -1545,7 +1558,8 @@ const GHOST_REACH = 26;
  * Merge every plain, single mesh in `group` (not instanced, not in `keep` or
  * under it) into one mesh per material, in place.
  */
-function batchStill(group: THREE.Group, keep: Set<THREE.Object3D>, look: Scenery): void {
+function batchStill(group: THREE.Group, keep: Set<THREE.Object3D>, look: Scenery): THREE.Mesh[] {
+  const made: THREE.Mesh[] = [];
   group.updateMatrixWorld(true);
   const kept = (o: THREE.Object3D) => {
     for (let q: THREE.Object3D | null = o; q && q !== group; q = q.parent) if (keep.has(q)) return true;
@@ -1581,6 +1595,48 @@ function batchStill(group: THREE.Group, keep: Set<THREE.Object3D>, look: Scenery
     one.castShadow = cast;
     one.receiveShadow = basic ? receive : look.shadows;
     group.add(one);
+    made.push(one);
+  }
+  return made;
+}
+
+/**
+ * Foot shade (see occlusion.ts) for still toon pieces: each point is as open
+ * to the sky as its height over the ground (or the sea) there lets it be.
+ * Worked out once. A piece's shape is copied first if it's shared, and its
+ * material swapped for a copy that reads the shade (one copy a material,
+ * kept in `copies`). Pieces whose material has shader hooks of its own are
+ * left as they are.
+ */
+function footShade(meshes: Iterable<THREE.Object3D>, copies: Map<THREE.Material, THREE.Material>, owned: Array<{ dispose(): void }>): void {
+  const at = new THREE.Vector3();
+  const up = new THREE.Vector3();
+  const nm = new THREE.Matrix3();
+  const seen = new Set<THREE.BufferGeometry>();
+  for (const o of meshes) {
+    const mesh = o as THREE.Mesh;
+    const src = mesh.material;
+    if (!mesh.isMesh || (mesh as THREE.InstancedMesh).isInstancedMesh || !(src instanceof THREE.MeshToonMaterial)) continue;
+    if (src.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile || !mesh.geometry.attributes.normal || mesh.geometry.morphAttributes.position) continue;
+    if (sharedShape(mesh.geometry) || seen.has(mesh.geometry)) {
+      mesh.geometry = mesh.geometry.clone();
+      owned.push(mesh.geometry);
+    }
+    seen.add(mesh.geometry);
+    mesh.updateWorldMatrix(true, false);
+    nm.getNormalMatrix(mesh.matrixWorld);
+    setOpenness(mesh.geometry, (p, n) => {
+      at.copy(p).applyMatrix4(mesh.matrixWorld);
+      up.copy(n).applyMatrix3(nm).normalize();
+      return footOpen(at.y - Math.max(groundHeight(at.x, at.z), WATER_Y), up.y);
+    });
+    let mat = copies.get(src);
+    if (!mat) {
+      mat = readsOpenness(src.clone());
+      copies.set(src, mat);
+      owned.push(mat);
+    }
+    mesh.material = mat;
   }
 }
 
@@ -1722,7 +1778,8 @@ function seeThrough(base: THREE.Material, ghost: boolean, sway = false): THREE.M
       );
   };
   mat.customProgramCacheKey = () => `${ghost ? "see-ghost" : "see-solid"}${sway ? "-sway" : ""}`;
-  return mat;
+  // Every toon tree part carries its own shade (see treeParts).
+  return base instanceof THREE.MeshToonMaterial ? readsOpenness(mat) : mat;
 }
 
 /** Worlds green/lush enough for dynamic bending grass tufts on High. */

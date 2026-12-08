@@ -8,6 +8,7 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import type { HolidayTheme } from "./holiday";
 import { Cloth } from "./cloth";
+import { crownShade, groundShade } from "./occlusion";
 
 const rampCanvas = document.createElement("canvas");
 rampCanvas.width = 4;
@@ -512,6 +513,15 @@ export function treeParts(
       break;
     }
   }
+
+  // Their own shade (see occlusion.ts): a crown lights as one ball, darker
+  // beneath and in its creases; a trunk is darker at its foot, and a little
+  // all over under its crown.
+  const leafy = style !== "cactus" && style !== "dead";
+  if (leafy) crownShade(baseParts.slice(1).map((p) => p.geo), style === "palm" ? 0.35 : 0.6);
+  baseParts.forEach((p, i) => {
+    if (!leafy || i === 0) groundShade(p.geo, p.offset.equals(ID) ? null : p.offset, leafy ? 0.8 : 1);
+  });
 
   if (holiday !== "none") {
     const spots = treeOrnamentSpots(style);
