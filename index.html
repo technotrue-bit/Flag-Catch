@@ -49,10 +49,83 @@
         height: 100%;
         touch-action: none;
       }
+      /* The loading screen (see src/loading.ts). The same sky as the page, so it never flashes; its spinner only moves
+         with transform, which the browser animates on its own while the game is busy building. */
+      #fc-loading {
+        position: fixed;
+        inset: 0;
+        z-index: 2147483600;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 22px;
+        padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+        background: #7cc4f2;
+        color: #fff;
+        font-family: "Bricolage Grotesque", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+        opacity: 1;
+        transition: opacity 0.28s ease-out;
+        pointer-events: auto;
+      }
+      #fc-loading.out {
+        opacity: 0;
+        visibility: hidden;
+        pointer-events: none;
+        transition: opacity 0.28s ease-out, visibility 0s linear 0.28s;
+      }
+      #fc-loading .fc-load-logo {
+        margin: 0;
+        font-size: clamp(40px, 11vmin, 68px);
+        font-weight: 800;
+        line-height: 1;
+        letter-spacing: 1.5px;
+        -webkit-text-stroke: 3px #2b2340;
+        paint-order: stroke fill;
+        white-space: nowrap;
+      }
+      #fc-loading .fc-load-logo .a { color: #3d8bff; }
+      #fc-loading .fc-load-logo .b { color: #ff4f5e; }
+      #fc-loading .fc-load-spin {
+        width: 54px;
+        height: 54px;
+        border-radius: 50%;
+        border: 7px solid rgba(255, 255, 255, 0.35);
+        border-top-color: #fff;
+        box-sizing: border-box;
+        animation: fc-load-spin 0.9s linear infinite;
+        will-change: transform;
+      }
+      #fc-loading .fc-load-text {
+        font: 800 16px "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+        letter-spacing: 0.4px;
+        padding: 6px 16px;
+        border-radius: 999px;
+        background: rgba(43, 35, 64, 0.5);
+      }
+      @keyframes fc-load-spin {
+        to { transform: rotate(360deg); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #fc-loading .fc-load-spin { animation-duration: 2.4s; }
+      }
     </style>
   </head>
   <body>
     <div id="app"></div>
+    <div id="fc-loading" role="status" aria-live="polite">
+      <h1 class="fc-load-logo"><span class="a">FLAG</span> <span class="b">POP</span></h1>
+      <div class="fc-load-spin"></div>
+      <div class="fc-load-text">Loading…</div>
+    </div>
+    <script>
+      // Putting a kept match back is the slow start: say so (src/loading.ts says the same once the save is synced).
+      try {
+        if ((localStorage.getItem("flagcatch.match") || "").indexOf("FC2:") === 0) {
+          document.querySelector("#fc-loading .fc-load-text").textContent = "Getting your match back…";
+        }
+      } catch (e) {}
+    </script>
     <div id="boot-error" style="display:none;position:fixed;inset:0;align-items:center;justify-content:center;padding:24px;text-align:center;font:700 16px system-ui,sans-serif;color:#2b2340;background:#7cc4f2"></div>
     <script>
       // Show a readable message instead of a blank sky if the game cannot start.
@@ -63,6 +136,8 @@
           el.dataset.shown = "1";
           el.style.display = "flex";
           el.textContent = "Flag Pop could not start: " + msg;
+          var load = document.getElementById("fc-loading");
+          if (load) load.style.display = "none";
         }
         window.addEventListener("error", function (e) { show(e.message || "unknown error"); });
         window.addEventListener("unhandledrejection", function (e) { show(String(e.reason)); });
