@@ -124,6 +124,50 @@ const bits = new Float64Array(2);
 const words = new Int32Array(bits.buffer);
 function clearMemo(): void {
   memoX.fill(NaN);
+  sightW = Math.ceil((2 * WORLD_HALF_X) / SIGHT_CELL) + 2;
+  sightD = Math.ceil((2 * WORLD_HALF_Z) / SIGHT_CELL) + 2;
+  sightGrid = new Float32Array(sightW * sightD).fill(NaN);
+}
+
+/**
+ * The lie of the land on a coarse grid, for asking whether a rise of ground stands between two animals: far cheaper than
+ * the exact ground, and plenty for a hill's shape. Each corner is worked out the first time it's needed.
+ */
+const SIGHT_CELL = 4;
+let sightW = 0;
+let sightD = 0;
+let sightGrid = new Float32Array(0);
+
+function sightCorner(i: number, j: number): number {
+  const k = j * sightW + i;
+  let h = sightGrid[k];
+  if (h !== h) {
+    h = heightAt(i * SIGHT_CELL - WORLD_HALF_X, j * SIGHT_CELL - WORLD_HALF_Z);
+    sightGrid[k] = h;
+  }
+  return h;
+}
+
+/** The ground's height near (x, z), smoothed over a few metres. */
+export function sightHeight(x: number, z: number): number {
+  const u = Math.min(sightW - 1.001, Math.max(0, (x + WORLD_HALF_X) / SIGHT_CELL));
+  const v = Math.min(sightD - 1.001, Math.max(0, (z + WORLD_HALF_Z) / SIGHT_CELL));
+  const i = u | 0;
+  const j = v | 0;
+  const fu = u - i;
+  const fv = v - j;
+  const k = j * sightW + i;
+  let h00 = sightGrid[k];
+  let h10 = sightGrid[k + 1];
+  let h01 = sightGrid[k + sightW];
+  let h11 = sightGrid[k + sightW + 1];
+  if (h00 !== h00) h00 = sightCorner(i, j);
+  if (h10 !== h10) h10 = sightCorner(i + 1, j);
+  if (h01 !== h01) h01 = sightCorner(i, j + 1);
+  if (h11 !== h11) h11 = sightCorner(i + 1, j + 1);
+  const a = h00 + (h10 - h00) * fu;
+  const b = h01 + (h11 - h01) * fu;
+  return a + (b - a) * fv;
 }
 
 export let WORLD_HALF_X = 0;

@@ -1,12 +1,22 @@
 /**
- * Thumbs and keys. The left thumb points where to go: drag from wherever it
- * lands, and the animal heads that way relative to the camera, like the
+ * Thumbs, keys and pads. The left thumb points where to go: drag from wherever
+ * it lands, and the animal heads that way relative to the camera, like the
  * original's stylus. The right thumb has Jump, Throw and Item; for flyers
  * those are Bomb and Fire (held for the confetti gun). Left handed players can
  * swap the sides in Settings.
+ *
+ * Keys and pad buttons go through binds.ts, so they can be moved. A pad's
+ * left stick and d-pad steer; when a menu is up the arrows, WASD, the d-pad
+ * and the stick move the menu ring (nav.ts) instead.
  */
+import { type Action, DEFAULT_KEYS, DEFAULT_PAD, DPAD, type KeyBinds, type PadBinds, actionFor, bindableButton, bindableKey, resolve } from "./binds";
+import { stickResponse } from "./feel";
 import { applyStickDeadzone, latencyProfile } from "./latency";
+import type { Dir, MenuNav } from "./nav";
 import { settings } from "./settings";
+
+/** What the player last touched: the HUD shows key or pad hints to match. */
+export type Device = "touch" | "keys" | "pad";
 
 export interface Controls {
   /** Screen space steer: x right, y forward, length 0..1. */
@@ -38,6 +48,78 @@ export interface Controls {
   stick: { active: boolean; ox: number; oy: number; x: number; y: number };
   /** Whether a thumb landing at (x, y) steers; DS mode keeps it to the bottom screen. */
   canSteer(x: number, y: number): boolean;
+  /** Set by Escape, P or the pad's Menu button in a match; the game clears it. */
+  pauseQueued: boolean;
+  /** Tab or the pad's View button, held: the full scoreboard. */
+  boardHeld: boolean;
+  /** Keyboard, pad or touch, whichever was used last. */
+  device: Device;
+  /** Whether a pad is plugged in. */
+  padConnected: boolean;
+  /** Whether a menu is up: keys and the pad then move round it rather than play. Set by the game. */
+  menu: () => boolean;
+  /** The menu ring the keys and the pad drive. Set by the HUD. */
+  nav: MenuNav | null;
+  /** Read the pad; called once a frame. */
+  poll(dt: number): void;
+  /**
+   * The next key (or pad button) pressed goes to `take` instead of the game,
+   * for remapping; null when Escape cancels. Returns a function that stops listening.
+   */
+  listen(kind: "key" | "pad", take: (code: string | number | null) => void): () => void;
+}
+
+/** Below this the pad's stick is resting. */
+const PAD_DEADZONE = 0.2;
+/** A held direction repeats in menus after this long, then this often. */
+const NAV_DELAY = 0.38;
+const NAV_REPEAT = 0.12;
+
+const NAV_KEYS: Record<string, Dir> = {
+  ArrowUp: "up",
+  ArrowDown: "down",
+  ArrowLeft: "left",
+  ArrowRight: "right",
+  KeyW: "up",
+  KeyS: "down",
+  KeyA: "left",
+  KeyD: "right",
+};
+
+/** Key tables, worked out again only when the player changes a binding. */
+let keyChoice: KeyBinds | null = null;
+let keyTable: Record<Action, string[]> = resolve(DEFAULT_KEYS, {});
+let padChoice: PadBinds | null = null;
+let padTable: Record<Action, number[]> = resolve(DEFAULT_PAD, {});
+export function keyBinds(): Record<Action, string[]> {
+  if (keyChoice !== settings.keys) {
+    keyChoice = settings.keys;
+    keyTable = resolve(DEFAULT_KEYS, settings.keys);
+  }
+  return keyTable;
+}
+export function padBinds(): Record<Action, number[]> {
+  if (padChoice !== settings.pad) {
+    padChoice = settings.pad;
+    padTable = resolve(DEFAULT_PAD, settings.pad);
+  }
+  return padTable;
+}
+
+/** The pad in use: the one pressed most recently, standard layout first. */
+export function activePad(): Gamepad | null {
+  let best: Gamepad | null = null;
+  let pads: ReadonlyArray<Gamepad | null> = [];
+  try {
+    pads = navigator.getGamepads?.() ?? [];
+  } catch {
+    // Blocked by the page's permissions: no pads.
+  }
+  for (const p of pads) {
+    if (!p || !p.connected) continue;
+    if (!best || (p.mapping === "standard" && best.mapping !== "standard") || (p.mapping === best.mapping && p.timestamp > best.timestamp)) best = p;
+  }
+  return best;
 }
 
 const STICK_RANGE = 64;
@@ -56,7 +138,7 @@ export function createControls(surface: HTMLElement): Controls {
     fire: false,
     setButtonFire(down: boolean) {
       buttonFire = down;
-      c.fire = keyFire || buttonFire;
+      combine();
     },
     itemQueued: false,
     plantQueued: false,
@@ -65,17 +147,33 @@ export function createControls(surface: HTMLElement): Controls {
     setButtonJump(down: boolean) {
       if (down && !buttonJump && !keyJump) c.jumpQueued = true;
       buttonJump = down;
-      c.jump = keyJump || buttonJump;
+      combine();
     },
     dive: false,
     diveQueued: false,
     setButtonDive(down: boolean) {
       if (down && !buttonDive && !keyDive) c.diveQueued = true;
       buttonDive = down;
-      c.dive = keyDive || buttonDive;
+      combine();
     },
     stick: { active: false, ox: 0, oy: 0, x: 0, y: 0 },
     canSteer: (x) => (x > window.innerWidth * 0.5) === settings.leftHanded,
+    pauseQueued: false,
+    boardHeld: false,
+    device: typeof matchMedia === "function" && matchMedia("(pointer: fine)").matches ? "keys" : "touch",
+    padConnected: false,
+    menu: () => false,
+    nav: null,
+    poll,
+    listen(kind, take) {
+      const entry = { kind, take, armed: false };
+      capture = entry;
+      // The press that asked to listen is not the answer.
+      window.setTimeout(() => (entry.armed = true), 0);
+      return () => {
+        if (capture === entry) capture = null;
+      };
+    },
   };
   let stickId: number | null = null;
   let keyJump = false;
@@ -84,8 +182,34 @@ export function createControls(surface: HTMLElement): Controls {
   let buttonFire = false;
   let keyDive = false;
   let buttonDive = false;
+  let keyBoard = false;
+  let padJump = false;
+  let padFire = false;
+  let padDive = false;
+  let padBoard = false;
+  let padSteering = false;
+  let padPrev: boolean[] = [];
+  let navHeld: Dir | null = null;
+  let navWait = 0;
+  let capture: { kind: "key" | "pad"; take: (code: string | number | null) => void; armed: boolean } | null = null;
   const keys = new Set<string>();
 
+  /** Keys, the on-screen buttons and the pad all count. */
+  const combine = () => {
+    c.jump = keyJump || buttonJump || padJump;
+    c.fire = keyFire || buttonFire || padFire;
+    c.dive = keyDive || buttonDive || padDive;
+    c.boardHeld = keyBoard || padBoard;
+  };
+
+  window.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (e.pointerType === "touch" || e.pointerType === "pen") c.device = "touch";
+      else if (c.device === "pad" && e.isTrusted) c.device = "keys";
+    },
+    { capture: true, passive: true },
+  );
   surface.addEventListener("pointerdown", (e) => {
     if (stickId !== null || !c.canSteer(e.clientX, e.clientY)) return;
     stickId = e.pointerId;
@@ -127,20 +251,70 @@ export function createControls(surface: HTMLElement): Controls {
     }
     const deadzone = latencyProfile(settings.responsiveness).stickDeadzone;
     const [sx, sy] = applyStickDeadzone(dx, dy, STICK_RANGE, deadzone);
-    c.steerX = sx;
-    c.steerY = sy;
+    // A gentle curve: a small push is a fine, slow touch; a full push is full speed.
+    const mag = Math.hypot(sx, sy);
+    const k = mag > 1e-6 ? stickResponse(mag) / mag : 0;
+    c.steerX = sx * k;
+    c.steerY = sy * k;
   }
 
   window.addEventListener("keydown", (e) => {
+    if (capture?.kind === "key" && capture.armed) {
+      // Remapping: this key is the answer (Escape cancels).
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.repeat) return;
+      const take = capture.take;
+      if (e.code === "Escape") {
+        capture = null;
+        take(null);
+      } else if (bindableKey(e.code)) {
+        capture = null;
+        take(e.code);
+      }
+      return;
+    }
+    const nav = c.nav;
+    if (nav?.typing()) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    c.device = "keys";
+    if (c.menu() && nav) {
+      const dir = NAV_KEYS[e.code];
+      let used = true;
+      if (dir) nav.move(dir);
+      else if (e.repeat) used = e.code === "Tab";
+      else if (e.code === "Enter" || e.code === "Space" || e.code === "NumpadEnter") nav.choose();
+      else if (e.code === "Escape" || e.code === "Backspace" || keyBinds().pause.includes(e.code)) {
+        nav.wake();
+        // Nothing to go back from (down in a match): the pause key pauses.
+        if (!nav.back() && e.code !== "Backspace") c.pauseQueued = true;
+      } else if (e.code === "BracketLeft" || e.code === "PageUp" || e.code === "KeyQ") nav.tab(-1);
+      else if (e.code === "BracketRight" || e.code === "PageDown" || e.code === "KeyE") nav.tab(1);
+      else used = false;
+      if (e.code === "Tab") {
+        nav.step(e.shiftKey ? -1 : 1);
+        used = true;
+      }
+      if (used) e.preventDefault();
+      return;
+    }
+    // In a match: keep Space and Tab from scrolling the page or moving the browser's focus.
+    if (e.code === "Space" || e.code === "Tab" || e.code.startsWith("Arrow")) e.preventDefault();
     if (e.repeat) return;
     keys.add(e.code);
-    if (e.code === "Space") c.jumpQueued = true;
-    if (e.code === "KeyJ" || e.code === "KeyK" || e.code === "Enter") c.throwQueued = true;
-    if (e.code === "KeyE" || e.code === "KeyI") c.itemQueued = true;
-    if (e.code === "KeyR") c.plantQueued = true;
-    if (e.code === "KeyQ" || e.code === "KeyF") c.specialQueued = true;
-    if (e.code === "KeyT" || e.code === "KeyG") c.towerQueued = true;
-    if (e.code === "ShiftLeft" || e.code === "ShiftRight" || e.code === "KeyL") c.diveQueued = true;
+    const act = actionFor(keyBinds(), e.code);
+    if (act === "jump") c.jumpQueued = true;
+    else if (act === "fire") c.throwQueued = true;
+    else if (act === "item") c.itemQueued = true;
+    else if (act === "plant") c.plantQueued = true;
+    else if (act === "special") c.specialQueued = true;
+    else if (act === "tower") c.towerQueued = true;
+    else if (act === "dive") c.diveQueued = true;
+    else if (act === "pause") {
+      c.pauseQueued = true;
+      // The pause card opens with the ring already on Resume.
+      c.nav?.wake();
+    }
     syncKeys();
   });
   window.addEventListener("keyup", (e) => {
@@ -152,6 +326,7 @@ export function createControls(surface: HTMLElement): Controls {
     buttonJump = false;
     buttonFire = false;
     buttonDive = false;
+    padJump = padFire = padDive = padBoard = false;
     syncKeys();
   };
   window.addEventListener("blur", clearAll);
@@ -173,12 +348,134 @@ export function createControls(surface: HTMLElement): Controls {
       c.steerY = 0;
       keysSteering = false;
     }
-    keyJump = keys.has("Space");
-    c.jump = keyJump || buttonJump;
-    keyFire = keys.has("KeyJ") || keys.has("KeyK") || keys.has("Enter");
-    c.fire = keyFire || buttonFire;
-    keyDive = keys.has("ShiftLeft") || keys.has("ShiftRight") || keys.has("KeyL");
-    c.dive = keyDive || buttonDive;
+    const table = keyBinds();
+    const held = (a: Action) => table[a].some((k) => keys.has(k));
+    keyJump = held("jump");
+    keyFire = held("fire");
+    keyDive = held("dive");
+    keyBoard = held("board");
+    combine();
+  }
+
+  window.addEventListener("gamepadconnected", () => (c.padConnected = true));
+  window.addEventListener("gamepaddisconnected", () => {
+    c.padConnected = !!activePad();
+    if (!c.padConnected && c.device === "pad") c.device = "keys";
+  });
+
+  function poll(dt: number): void {
+    const gp = activePad();
+    if (!gp) {
+      if (padSteering) {
+        c.steerX = 0;
+        c.steerY = 0;
+        padSteering = false;
+      }
+      if (padPrev.length) {
+        padPrev = [];
+        padJump = padFire = padDive = padBoard = false;
+        combine();
+      }
+      return;
+    }
+    c.padConnected = true;
+    const now = gp.buttons.map((b) => b.pressed || b.value > 0.5);
+    const edge = (i: number) => !!now[i] && !padPrev[i];
+    const lx = gp.axes[0] ?? 0;
+    const ly = gp.axes[1] ?? 0;
+    const mag = Math.hypot(lx, ly);
+    const dx = (now[DPAD.right] ? 1 : 0) - (now[DPAD.left] ? 1 : 0);
+    const dy = (now[DPAD.up] ? 1 : 0) - (now[DPAD.down] ? 1 : 0);
+    const pressedAny = now.some((b, i) => b && !padPrev[i]);
+    if (pressedAny || mag > 0.5) c.device = "pad";
+
+    if (capture?.kind === "pad" && capture.armed) {
+      // Remapping: the first fresh press is the answer.
+      for (let i = 0; i < now.length; i++) {
+        if (!edge(i) || !bindableButton(i)) continue;
+        const take = capture.take;
+        capture = null;
+        take(i);
+        break;
+      }
+      padPrev = now;
+      return;
+    }
+
+    const nav = c.nav;
+    if (c.menu() && nav) {
+      if (padSteering) {
+        c.steerX = 0;
+        c.steerY = 0;
+        padSteering = false;
+      }
+      padJump = padFire = padDive = padBoard = false;
+      combine();
+      let dir: Dir | null = dy > 0 ? "up" : dy < 0 ? "down" : dx > 0 ? "right" : dx < 0 ? "left" : null;
+      if (!dir && mag > 0.55) dir = Math.abs(lx) > Math.abs(ly) ? (lx > 0 ? "right" : "left") : ly > 0 ? "down" : "up";
+      if (dir !== navHeld) {
+        navHeld = dir;
+        navWait = NAV_DELAY;
+        if (dir) nav.move(dir);
+      } else if (dir && (navWait -= dt) <= 0) {
+        navWait = NAV_REPEAT;
+        nav.move(dir);
+      }
+      if (edge(0)) nav.choose();
+      if (edge(1) || edge(9)) {
+        nav.wake();
+        if (!nav.back() && edge(9)) c.pauseQueued = true;
+      }
+      if (edge(4)) nav.tab(-1);
+      if (edge(5)) nav.tab(1);
+      if (pressedAny) nav.wake();
+      padPrev = now;
+      return;
+    }
+    navHeld = null;
+
+    // Steering: the d-pad goes full speed, the stick has the same soft start as a thumb.
+    let sx = 0;
+    let sy = 0;
+    if (dx || dy) {
+      const l = Math.hypot(dx, dy);
+      sx = dx / l;
+      sy = dy / l;
+    } else if (mag > PAD_DEADZONE) {
+      const k = stickResponse(Math.min(1, (mag - PAD_DEADZONE) / (1 - PAD_DEADZONE))) / mag;
+      sx = lx * k;
+      sy = -ly * k;
+    }
+    if (sx || sy) {
+      c.steerX = sx;
+      c.steerY = sy;
+      padSteering = true;
+    } else if (padSteering) {
+      c.steerX = 0;
+      c.steerY = 0;
+      padSteering = false;
+    }
+
+    const table = padBinds();
+    const held = (a: Action) => table[a].some((i) => !!now[i]);
+    const fresh = (a: Action) => table[a].some((i) => edge(i));
+    if (fresh("jump") && !keyJump && !buttonJump) c.jumpQueued = true;
+    if (fresh("fire")) c.throwQueued = true;
+    if (fresh("item")) c.itemQueued = true;
+    if (fresh("plant")) c.plantQueued = true;
+    if (fresh("special")) c.specialQueued = true;
+    if (fresh("tower")) c.towerQueued = true;
+    if (fresh("dive") && !keyDive && !buttonDive) c.diveQueued = true;
+    if (fresh("pause")) {
+      c.pauseQueued = true;
+      nav?.wake();
+    }
+    padJump = held("jump");
+    padFire = held("fire");
+    padDive = held("dive");
+    padBoard = held("board");
+    combine();
+    padPrev = now;
   }
 
   return c;

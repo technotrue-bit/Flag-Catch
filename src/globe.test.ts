@@ -87,3 +87,35 @@ describe("culling with the bend", () => {
     expect(frustum.intersectsBox(bentBounds(near, 0, 0, out))).toBe(true);
   });
 });
+
+describe("the sun's shadow pass", () => {
+  // Pull a shader's #include lines in, the way three.js does, to see what it really runs.
+  const resolve = (src: string): string =>
+    src.replace(/^[ \t]*#include +<(\w+)>/gm, (_, name: string) => resolve((THREE.ShaderChunk as Record<string, string>)[name] ?? ""));
+
+  it("is drawn flat, so every caster stands in its own shadow", async () => {
+    const { curveTheWorld, FLAT_PASS } = await import("./globe");
+    curveTheWorld();
+    for (const lib of [THREE.ShaderLib.depth, THREE.ShaderLib.distance]) {
+      const vertex = resolve(lib.vertexShader);
+      // The flat switch is defined in the vertex shader itself, ahead of the bend that checks it.
+      const defined = vertex.indexOf(`#define ${FLAT_PASS}`);
+      const checked = vertex.indexOf(`#ifdef ${FLAT_PASS}`);
+      expect(defined).toBeGreaterThanOrEqual(0);
+      expect(checked).toBeGreaterThan(defined);
+    }
+    // Everything else bends: no ordinary material defines the switch.
+    for (const name of ["toon", "phong", "standard", "basic"] as const) {
+      expect(resolve(THREE.ShaderLib[name].vertexShader)).not.toContain(`#define ${FLAT_PASS}`);
+    }
+    // And the switch is not three's DEPTH_PACKING, which the vertex shader never sees.
+    expect(THREE.ShaderChunk.project_vertex).not.toContain("DEPTH_PACKING");
+  });
+
+  it("is patched only once", async () => {
+    const { curveTheWorld, FLAT_PASS } = await import("./globe");
+    curveTheWorld();
+    curveTheWorld();
+    expect(THREE.ShaderLib.depth.vertexShader.split(`#define ${FLAT_PASS}`).length).toBe(2);
+  });
+});

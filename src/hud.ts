@@ -7,10 +7,12 @@
  */
 import { ANIMALS, ANIMAL_IDS, type AnimalDef, STYLE_NAMES, isMedicAnimal } from "./animals";
 import { GAME_NAME } from "./brand";
-import type { Controls } from "./input";
+import { type Controls, type Device, keyBinds, padBinds } from "./input";
+import { ACTIONS, ACTION_NAMES, type Action, DEFAULT_KEYS, DEFAULT_PAD, keyLabel, padLabel, rebind } from "./binds";
 import { FLAG_FREE, ME_GLOW, PALETTE, TEAMS } from "./palette";
 import { music, sfx } from "./audio";
-import { MAP_ZOOMS, type Settings, onSettings, setSetting, settings } from "./settings";
+import { MAP_ZOOMS, type Settings, TEXT_SCALE, onSettings, setSetting, settings } from "./settings";
+import { createMenuNav, navigable } from "./nav";
 import { cue } from "./cues";
 import { CONQUEST_TARGET, type Difficulty, HOARD_TARGET, ITEMS, type ItemKind, type Match, type Mode, type QuickChatKind, nearestBase, setSpawnTarget, tune } from "./sim";
 import { type Award, type Progress, UNLOCKS, costOf, nextUnlock } from "./progress";
@@ -18,12 +20,14 @@ import { DAILY_BONUS } from "./daily";
 import { allowedAnimals, allowedOn, allowedPick, whoPlays } from "./lineup";
 import { BASE_Z, MAPS, type MapDef, presetFor, WORLD_HALF_X, WORLD_HALF_Z, currentMap, currentWorld, groundHeight, isWater, landOf, onBridge, outposts, roadStrength, setMap, setWorld } from "./terrain";
 import { WORLDS, type WorldDef, worldById, worldsForMode } from "./worlds";
-import { type DsLayout, boardReserve, mapRect } from "./ds";
+import { BOARD_ROW_DS, type DsLayout, boardReserve, mapRect, readInsets } from "./ds";
 import { PORTAL, UPRIGHT_NAME } from "./portal";
 import { type BoardEntry, boardColumns, boardKey, formatKos } from "./board";
 import { TickerQueue, type TickerNews, inkOn } from "./ticker";
 import { shortName } from "./streaks";
 import { HOLIDAY_OPTIONS } from "./holiday";
+import { DAYTIME_OPTIONS } from "./daytime";
+import { cosmetic, MAX_LEVEL } from "./mastery";
 import { RESPONSIVENESS_OPTIONS, latencyProfile } from "./latency";
 import {
   type CarrierChipPos,
@@ -38,6 +42,8 @@ import {
   conquestIslandPositions,
   isCapturePromptAllowed,
 } from "./readability";
+import { type Box, type Goal, NEAR, type Pad, distanceText, placeMarker } from "./wayfind";
+import { bestOn, pointsToGo, riderFacts } from "./rider";
 
 /** Conquest point labels by control-flag index (0-2 are the v1.0 diagonal, 3-4 the v1.1 flanks). */
 const CFLAG_LABELS = ["FLAG 1", "CENTER", "FLAG 3", "W FLANK", "E FLANK"];
@@ -73,7 +79,7 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-cflags.on{display:block}
 .fc-cflag{position:absolute;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;gap:1.5px;white-space:nowrap}
 .fc-cflag .row{display:flex;align-items:center;gap:5px}
-.fc-cflag i{width:16px;height:16px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;font-style:normal;font-size:10px;font-weight:900;background:rgba(255,255,255,.22);border:2px solid rgba(255,255,255,.65);color:#fff}
+.fc-cflag i{width:16px;height:16px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;font-style:normal;font-size:11px;font-weight:900;background:rgba(255,255,255,.22);border:2px solid rgba(255,255,255,.65);color:#fff}
 .fc-cflag.c0 i{background:${TEAMS[0].color};border-color:#fff}
 .fc-cflag.c1 i{background:${TEAMS[1].color};border-color:#fff}
 .fc-cflag.hot i{animation:fcbreath .6s ease-in-out infinite}
@@ -95,7 +101,7 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-map-mag:hover{background:rgba(58,48,86,.95)}
 .fc-map-mag:active{transform:scale(.93)}
 .fc-map-mag svg{width:14px;height:14px;flex:none;stroke:currentColor;fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
-@media (max-width:560px){.fc-map-mag{top:calc(max(10px,var(--fc-sa-top)) + 44px);right:calc(max(10px,var(--fc-sa-right)) + ${MAP_W}px + 6px);height:30px;padding:0 8px 0 7px;font-size:10px}}
+@media (max-width:760px){.fc-map-mag{top:calc(max(10px,var(--fc-sa-top)) + 44px);right:calc(max(10px,var(--fc-sa-right)) + ${MAP_W}px + 6px);height:30px;padding:0 8px 0 7px;font-size:11px}}
 .fc-tick{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 44px);left:50%;transform:translateX(-50%);width:120px;height:24px;perspective:260px;transition:width .25s ease;pointer-events:none}
 .fc-tick.conq{top:calc(max(10px,var(--fc-sa-top)) + 112px)}
 .fc-tick .cube{position:absolute;inset:0;transform-style:preserve-3d;transform:translateZ(-12px)}
@@ -107,14 +113,27 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-tick .face.news::before{content:"";flex:none;width:6px;height:6px;border-radius:2px;background:currentColor;opacity:.75}
 .fc-tick-m{position:absolute;left:-999px;top:0;visibility:hidden;padding:0 12px;font-weight:900;font-size:12px;letter-spacing:1px;white-space:nowrap}
 @media (prefers-reduced-motion:reduce){.fc-tick,.fc-tick .cube.roll{transition:none}}
-.fc-sb{position:absolute;display:none;gap:5px;pointer-events:none;font-weight:900;font-size:10px;line-height:1;color:${PALETTE.ink};opacity:.88}
-.fc-sb.on{display:flex}
-.fc-sb .col{flex:1 1 0;min-width:0;display:flex;flex-direction:column;padding:3px 5px 4px;border-radius:9px;background:rgba(255,255,255,.45);box-shadow:inset 0 0 0 1.5px rgba(43,35,64,.07)}
-.fc-sb .hd,.fc-sb .r{display:grid;grid-template-columns:minmax(0,1fr) 20px 14px 18px 14px;align-items:center;column-gap:1px;height:12px;padding:0 3px}
-.fc-sb .hd{height:11px;font-size:8px;letter-spacing:.5px;color:rgba(43,35,64,.5)}
-.fc-sb .hd b{display:flex;align-items:center;gap:3px;min-width:0;padding-right:3px;overflow:hidden;white-space:nowrap;color:var(--tc)}
-.fc-sb .hd b::before{content:"";flex:none;width:7px;height:7px;border-radius:2px;background:var(--tc)}
-.fc-sb .hd b small{font-size:8px;color:rgba(43,35,64,.45)}
+.fc-still .fc-tick,.fc-still .fc-tick .cube.roll,.fc-still .fc-call,.fc-still .fc-way .chip{transition:none}
+.fc-still .bump,.fc-still .fc-coach.pop,.fc-still .fc-results .box,.fc-still .fc-results h1,.fc-still .fc-mapview canvas,.fc-still .shake,.fc-still .fc-logo,.fc-still .fc-today.hot,.fc-still .fc-cflag.hot i,.fc-still .fc-item.has,.fc-still .fc-streak,.fc-still .fc-alert,.fc-still .fc-threat i,.fc-still .fc-rotate .phone,.fc-still .fc-title .item.play,.fc-still .fc-title.out{animation:none!important}
+.fc-still .fc-pop,.fc-still .fc-pop.hit,.fc-still .fc-pop.ko,.fc-still .fc-pop.streak,.fc-still .fc-pop.shutdown{animation:fcfade 1s ease-out forwards!important}
+@keyframes fcfade{0%{transform:translate(-50%,-80%);opacity:0}15%{transform:translate(-50%,-80%);opacity:1}100%{transform:translate(-50%,-80%);opacity:0}}
+.fc-still .fc-feed div,.fc-still .fc-comms .line{animation-name:fcfadeonly!important}
+@keyframes fcfadeonly{0%{opacity:0}6%{opacity:1}85%{opacity:1}100%{opacity:0}}
+.fc-still .fc-count.show{animation:fcfadeonly .8s linear forwards!important;transform:translate(-50%,-50%)}
+.fc-sb{position:absolute;display:none;gap:5px;pointer-events:none;font-weight:900;font-size:12px;line-height:1;color:${PALETTE.ink};opacity:.88;cursor:pointer}
+.fc-sb.on{display:flex;pointer-events:auto}
+.fc-sb .col{flex:1 1 0;min-width:0;display:flex;flex-direction:column;padding:4px 6px 5px;border-radius:9px;background:rgba(255,255,255,.45);box-shadow:inset 0 0 0 1.5px rgba(43,35,64,.07)}
+.fc-sb .hd,.fc-sb .r{display:grid;grid-template-columns:minmax(0,1fr) 26px;align-items:center;column-gap:2px;height:16px;padding:0 3px}
+.fc-sb.open .hd,.fc-sb.open .r{grid-template-columns:minmax(0,1fr) 26px 20px 30px 20px}
+.fc-sb:not(.open) .hd span:nth-of-type(n+2),.fc-sb:not(.open) .r span:nth-of-type(n+3){display:none}
+.fc-sb .hd{font-size:11px;letter-spacing:.5px;color:rgba(43,35,64,.5)}
+.fc-sb .hd b{display:flex;align-items:center;gap:4px;min-width:0;padding-right:3px;overflow:hidden;white-space:nowrap;color:var(--tc)}
+.fc-sb .hd b::before{content:"";flex:none;width:8px;height:8px;border-radius:2px;background:var(--tc)}
+.fc-sb .hd b small{font-size:11px;color:rgba(43,35,64,.45)}
+.fc-sb:not(.open)::after{content:"";position:absolute;right:50%;bottom:-7px;width:0;height:0;margin-right:-6px;border-left:6px solid transparent;border-right:6px solid transparent;border-top:6px solid rgba(30,24,48,.46)}
+.fc-sb.open{opacity:.97;z-index:6;pointer-events:none}
+.fc-sb.open .hd{pointer-events:auto}
+.fc-tipping .fc-sb.wide:not(.open){opacity:0;pointer-events:none;transition:opacity .25s}
 .fc-sb span{text-align:center;font-variant-numeric:tabular-nums}
 .fc-sb .r .n{text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fc-sb .r .cr{color:#f5a623;margin-right:2px}
@@ -134,9 +153,9 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-jump{width:96px;height:96px;right:max(22px,calc(var(--fc-sa-right) + 12px));bottom:max(22px,var(--fc-sa-bottom));background:#46b4e8;font-size:17px}
 .fc-throw{width:78px;height:78px;right:max(132px,calc(var(--fc-sa-right) + 122px));bottom:max(30px,var(--fc-sa-bottom));background:#ff6b5b;font-size:14px}
 .fc-special{width:66px;height:66px;right:max(222px,calc(var(--fc-sa-right) + 212px));bottom:max(114px,calc(var(--fc-sa-bottom) + 104px));background:#f0820f;font-size:11px;flex-direction:column;line-height:1.05;display:none}
-.fc-tower{width:64px;height:64px;right:max(222px,calc(var(--fc-sa-right) + 212px));bottom:max(188px,calc(var(--fc-sa-bottom) + 178px));background:#5b6ee1;font-size:10px;flex-direction:column;line-height:1.05;display:none}
+.fc-tower{width:64px;height:64px;right:max(222px,calc(var(--fc-sa-right) + 212px));bottom:max(188px,calc(var(--fc-sa-bottom) + 178px));background:#5b6ee1;font-size:11px;flex-direction:column;line-height:1.05;display:none}
 .fc-dive{width:66px;height:66px;right:max(140px,calc(var(--fc-sa-right) + 130px));bottom:max(128px,calc(var(--fc-sa-bottom) + 118px));background:#2fb5b0;font-size:13px;display:none}
-.fc-item{width:64px;height:64px;right:max(46px,calc(var(--fc-sa-right) + 36px));bottom:max(130px,calc(var(--fc-sa-bottom) + 120px));background:rgba(150,150,170,.55);font-size:10px;text-align:center;line-height:1.05;padding:4px;box-sizing:border-box}
+.fc-item{width:64px;height:64px;right:max(46px,calc(var(--fc-sa-right) + 36px));bottom:max(130px,calc(var(--fc-sa-bottom) + 120px));background:rgba(150,150,170,.55);font-size:11px;text-align:center;line-height:1.05;padding:4px;box-sizing:border-box}
 .fc-item.has{background:linear-gradient(135deg,#ff6b9a,#ffb347);opacity:1;animation:fcglow 1.2s ease-in-out infinite}
 @keyframes fcglow{50%{box-shadow:0 5px 0 rgba(43,35,64,.28),0 0 18px 4px rgba(255,209,102,.9)}}
 .fc-medic{width:64px;height:64px;right:max(222px,calc(var(--fc-sa-right) + 212px));bottom:max(36px,calc(var(--fc-sa-bottom) + 26px));background:#3cbf7a;font-size:11px;text-align:center;line-height:1.05;flex-direction:column;display:none}
@@ -158,16 +177,16 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-capbar.on{display:flex}
 .fc-capbar .hd{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%}
 .fc-capbar .hd b{font-size:12px;letter-spacing:.6px}
-.fc-capbar .hd em{font-style:normal;font-size:10px;padding:1px 6px;border-radius:4px;background:rgba(255,255,255,.18)}
+.fc-capbar .hd em{font-style:normal;font-size:11px;padding:1px 6px;border-radius:4px;background:rgba(255,255,255,.18)}
 .fc-capbar.hot .hd em{background:#ffd166;color:${PALETTE.ink}}
 .fc-capbar .trk{position:relative;width:100%;height:9px;border-radius:5px;background:rgba(255,255,255,.2);overflow:hidden}
 .fc-capbar .trk u{display:block;height:100%;width:0%;border-radius:5px;transition:width .1s linear}
-.fc-capbar .cnt{display:flex;justify-content:space-between;width:100%;font-size:10px;font-variant-numeric:tabular-nums;opacity:.92}
+.fc-capbar .cnt{display:flex;justify-content:space-between;width:100%;font-size:11px;font-variant-numeric:tabular-nums;opacity:.92}
 .fc-capbar .cnt .c0{color:#7cc8ff}
 .fc-capbar .cnt .c1{color:#ff8a98}
 .fc-spawnbar{position:absolute;left:50%;top:calc(44% + 56px);transform:translateX(-50%);display:none;flex-direction:column;align-items:center;gap:5px;padding:7px 10px;border-radius:14px;background:rgba(24,20,38,.86);color:#fff;pointer-events:auto;box-shadow:0 4px 0 rgba(18,14,30,.32);border:1.5px solid rgba(255,255,255,.22);z-index:3}
 .fc-spawnbar.on{display:flex}
-.fc-spawnbar small{font-size:10px;font-weight:800;letter-spacing:.7px;opacity:.8}
+.fc-spawnbar small{font-size:11px;font-weight:800;letter-spacing:.7px;opacity:.8}
 .fc-spawnbar .row{display:flex;flex-wrap:wrap;justify-content:center;gap:5px}
 .fc-spawnbar .island{position:relative;width:260px;height:96px;border-radius:10px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.16)}
 .fc-spawnbar .island button{position:absolute;transform:translate(-50%,-50%);padding:4px 7px;font-size:10px}
@@ -207,10 +226,26 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-power{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 108px);left:50%;transform:translateX(-50%);padding:3px 12px;border-radius:999px;font-weight:900;font-size:13px;letter-spacing:1px;color:#fff;background:#ff6b9a;display:none;white-space:nowrap}
 .fc-stick{position:absolute;width:128px;height:128px;margin:-64px 0 0 -64px;border-radius:50%;border:3px solid rgba(255,255,255,.7);background:rgba(255,255,255,.14);display:none}
 .fc-knob{position:absolute;width:56px;height:56px;margin:-28px 0 0 -28px;border-radius:50%;background:rgba(255,255,255,.85);box-shadow:0 3px 0 rgba(43,35,64,.2);display:none}
+.fc-coach{position:absolute;left:50%;top:max(118px,calc(var(--fc-sa-top,0px) + 112px));transform:translateX(-50%);width:max-content;box-sizing:border-box;max-width:min(86vw,520px);padding:10px 16px;border-radius:14px;background:rgba(255,250,240,.96);color:${PALETTE.ink};font-weight:900;font-size:15px;text-align:center;box-shadow:0 4px 0 rgba(43,35,64,.22);border:3px solid #ffd166;display:none;pointer-events:none;z-index:3}
+.fc-coach.on{display:block}
+.fc-coach.pop{animation:fcin .35s cubic-bezier(.3,1.5,.5,1)}
+.fc-coach.praise{border-color:#7ee36b;color:#2f8a3a}
+.fc-menu .fc-coach{display:none!important}
+.fc-threat{position:absolute;left:0;top:0;width:34px;height:34px;margin:-17px 0 0 -17px;pointer-events:none;z-index:2;display:none}
+.fc-threat i{position:absolute;inset:0;background:#ff4f5e;clip-path:polygon(100% 50%,15% 8%,32% 50%,15% 92%);filter:drop-shadow(0 0 3px rgba(0,0,0,.5));animation:fc-threat .35s ease-in-out infinite alternate}
+@keyframes fc-threat{from{transform:scale(.85)}to{transform:scale(1.1)}}
+.fc-menu .fc-threat,.fc-hold .fc-threat{display:none!important}
+.fc-hold>*:not(.fc-keep){display:none!important}
+.fc-mastery{margin:6px auto 0;font-weight:900;font-size:13px;letter-spacing:.4px;color:${PALETTE.ink};opacity:.8}
+.fc-mastery.up{color:#e0a000;opacity:1}
 .fc-hint{position:absolute;left:max(18px,var(--fc-sa-left));bottom:max(18px,var(--fc-sa-bottom));font-weight:700;font-size:13px;color:rgba(43,35,64,.55)}
-.fc-arrow{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 74px);left:50%;width:34px;height:34px;margin-left:-17px;display:flex;align-items:center;justify-content:center}
-.fc-conq .fc-arrow{top:calc(max(10px,var(--fc-sa-top)) + 142px)}
-.fc-arrow i{width:0;height:0;border-left:11px solid transparent;border-right:11px solid transparent;border-bottom:22px solid ${FLAG_FREE};filter:drop-shadow(0 2px 0 rgba(43,35,64,.3))}
+.fc-way{position:absolute;left:0;top:0;width:0;height:0;pointer-events:none;display:none;z-index:2;will-change:transform}
+.fc-way.on{display:block}
+.fc-way .chip{position:absolute;left:0;top:0;display:flex;align-items:baseline;gap:5px;padding:5px 10px 5px 9px;border-radius:999px;background:var(--wc,${FLAG_FREE});color:#fff;font-weight:900;font-size:12px;line-height:1;letter-spacing:.5px;white-space:nowrap;border:2px solid #fff;box-shadow:0 3px 0 rgba(43,35,64,.3);transition:opacity .2s}
+.fc-way .chip.ink{color:${PALETTE.ink}}
+.fc-way .chip span{font-weight:800;font-variant-numeric:tabular-nums;opacity:.92}
+.fc-way i{position:absolute;left:0;top:0;width:0;height:0;margin:-7px 0 0 -8px;border-left:8px solid transparent;border-right:8px solid transparent;border-bottom:13px solid #fff;filter:drop-shadow(0 2px 0 rgba(43,35,64,.35))}
+.fc-way.near .chip,.fc-way.near i{opacity:0}
 .fc-call{position:absolute;left:50%;top:30%;transform:translate(-50%,-50%) scale(.6);font-weight:900;font-size:44px;color:#fff;-webkit-text-stroke:2px ${PALETTE.ink};paint-order:stroke fill;opacity:0;transition:transform .18s cubic-bezier(.3,1.6,.5,1),opacity .18s;white-space:nowrap}
 .fc-call.show{transform:translate(-50%,-50%) scale(1);opacity:1}
 .fc-top-left{position:absolute;top:max(10px,var(--fc-sa-top));left:max(10px,var(--fc-sa-left));display:flex;align-items:center;gap:6px;pointer-events:auto;z-index:2}
@@ -226,7 +261,7 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 @keyframes fcrot{0%,20%{transform:rotate(0)}50%,80%{transform:rotate(-90deg)}100%{transform:rotate(0)}}
 @media (orientation:portrait){.fc-rotate{display:flex}}
 .fc-menu .fc-stick,.fc-menu .fc-knob{display:none!important}
-.fc-menu .fc-streak,.fc-menu .fc-feed,.fc-menu .fc-comms,.fc-menu .fc-qwrap,.fc-menu .fc-koban,.fc-menu .fc-goal,.fc-menu .fc-goalcard,.fc-menu .fc-carrow,.fc-menu .fc-top,.fc-menu .fc-cflags,.fc-menu .fc-dom,.fc-menu .fc-alert,.fc-menu .fc-map,.fc-menu .fc-map-mag,.fc-menu .fc-tick,.fc-menu .fc-sb,.fc-menu .fc-btn,.fc-menu .fc-arrow,.fc-menu .fc-hint,.fc-menu .fc-power,.fc-menu .fc-hearts,.fc-menu .fc-out,.fc-menu .fc-revbar,.fc-menu .fc-capbar,.fc-menu .fc-spawnbar{display:none!important}
+.fc-menu .fc-streak,.fc-menu .fc-feed,.fc-menu .fc-comms,.fc-menu .fc-qwrap,.fc-menu .fc-koban,.fc-menu .fc-goal,.fc-menu .fc-goalcard,.fc-menu .fc-carrow,.fc-menu .fc-top,.fc-menu .fc-cflags,.fc-menu .fc-dom,.fc-menu .fc-alert,.fc-menu .fc-map,.fc-menu .fc-map-mag,.fc-menu .fc-tick,.fc-menu .fc-sb,.fc-menu .fc-btn,.fc-menu .fc-way,.fc-menu .fc-hint,.fc-menu .fc-power,.fc-menu .fc-hearts,.fc-menu .fc-out,.fc-menu .fc-revbar,.fc-menu .fc-capbar,.fc-menu .fc-spawnbar{display:none!important}
 .fc-sel{position:absolute;inset:0;pointer-events:none;display:flex;flex-direction:column;align-items:center;gap:8px;padding:max(10px,var(--fc-sa-top)) max(12px,var(--fc-sa-right)) max(10px,var(--fc-sa-bottom)) max(12px,var(--fc-sa-left))}
 .fc-sel h2{flex:none;margin:0;text-align:center;font-size:28px;line-height:1.05;font-weight:900;letter-spacing:.6px;color:#fff;-webkit-text-stroke:2px ${PALETTE.ink};paint-order:stroke fill}
 .fc-logo{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:0 10px;font-size:38px!important;letter-spacing:1.5px!important;animation:fclogo 3s ease-in-out infinite}
@@ -268,7 +303,9 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-mcard .blurb{font-size:12px;font-weight:600;color:rgba(43,35,64,.76);line-height:1.25}
 .fc-mcard .meta{margin-top:auto;padding-top:5px;border-top:1px solid rgba(43,35,64,.1);font-size:11px;font-weight:700;color:rgba(43,35,64,.68);line-height:1.32}
 .fc-mcard .meta strong{font-weight:800;color:${PALETTE.ink}}
-.fc-mk-wrap{flex:none;margin-top:auto;width:min(980px,100%);display:flex;flex-direction:column;gap:8px;pointer-events:none}
+.fc-mk-wrap{flex:0 1 auto;min-height:0;margin-top:auto;width:min(980px,100%);display:flex;flex-direction:column;gap:8px;pointer-events:none}
+.fc-mk-wrap>*{flex:none}
+.fc-mk-wrap>.fc-mk-grid{flex:0 1 auto;min-height:0;overflow-y:auto;scrollbar-width:none}
 .fc-mk-grid{pointer-events:auto;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;padding:6px;border-radius:18px;background:rgba(24,20,40,.62)}
 @media (max-width:760px){.fc-mk-grid{display:flex;overflow-x:auto;touch-action:pan-x;scrollbar-width:none}.fc-mk-grid::-webkit-scrollbar{display:none}.fc-mk-grid .fc-tile{flex:0 0 112px}}
 .fc-mk-dock{pointer-events:auto;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;padding:8px 12px;border-radius:20px;background:rgba(255,250,240,.94);box-shadow:0 5px 0 rgba(43,35,64,.24)}
@@ -281,15 +318,15 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-group>label{font-size:10px;font-weight:900;letter-spacing:.9px;color:rgba(43,35,64,.55)}
 .fc-seg{display:flex;flex-wrap:wrap;gap:3px;padding:3px;border-radius:12px;background:rgba(43,35,64,.09)}
 .fc-mode,.fc-size{pointer-events:auto;min-height:34px;min-width:52px;padding:4px 10px;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:9px;background:transparent;border:2px solid transparent;font-weight:800;font-size:12px;line-height:1.05;text-align:center;color:${PALETTE.ink};white-space:nowrap;cursor:pointer;-webkit-tap-highlight-color:transparent}
-.fc-mode small,.fc-size small{display:block;margin-top:1px;font-size:8px;font-weight:800;letter-spacing:.4px;color:rgba(43,35,64,.6)}
+.fc-mode small,.fc-size small{display:block;margin-top:1px;font-size:10px;font-weight:800;letter-spacing:.4px;color:rgba(43,35,64,.6)}
 .fc-size.big small{color:#e8455b}
 .fc-mode.on,.fc-size.on{background:#fffaf0;border-color:${PALETTE.ink};box-shadow:0 2px 0 rgba(43,35,64,.2)}
 .fc-setup{max-width:min(760px,100%)}
-@media (max-height:460px){.fc-sel{gap:5px}.fc-sel h2{font-size:20px}.fc-sel h2 small{display:none}.fc-mode,.fc-size{min-height:30px;padding:2px 8px;font-size:11px}.fc-mk-dock{padding:6px 10px}.fc-modecard{padding:8px 10px}.fc-modecard b{font-size:15px}.fc-mcard{padding:8px 10px}}
+@media (max-height:460px){.fc-mk-dock .fc-size small{display:none}.fc-mk-detail .perk,.fc-mk-detail .kit{font-size:11px}.fc-mk-wrap{gap:6px}.fc-sel{gap:5px}.fc-sel h2{font-size:20px}.fc-sel h2 small{display:none}.fc-mode,.fc-size{min-height:30px;padding:2px 8px;font-size:11px}.fc-mk-dock{padding:6px 10px}.fc-modecard{padding:8px 10px}.fc-modecard b{font-size:15px}.fc-mcard{padding:8px 10px}}
 @media (max-height:350px){.fc-sel h2{display:none}}
 @media (max-height:520px){.fc-tile .perk{display:none}}
 .fc-timer.goal{min-width:0;font-size:15px;line-height:1;padding:4px 10px 5px;white-space:nowrap}
-.fc-timer.goal small{display:block;font-size:8px;letter-spacing:.8px;opacity:.6}
+.fc-timer.goal small{display:block;font-size:10px;letter-spacing:.8px;opacity:.6}
 .fc-row{flex:none;margin-top:auto;max-width:100%;display:flex;justify-content:center;align-items:flex-end;gap:8px}
 .fc-tiles{pointer-events:auto;display:flex;gap:8px;overflow-x:auto;overflow-y:hidden;touch-action:pan-x;padding:10px 4px 6px;min-width:0;flex:0 1 auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
 .fc-tiles::-webkit-scrollbar{display:none}
@@ -298,7 +335,7 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-tile .toprow{display:flex;align-items:center;justify-content:space-between;gap:4px}
 .fc-tile b{display:block;font-size:12px;font-weight:900;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .fc-tile .cls{display:inline-block;width:8px;height:8px;border-radius:3px;flex:none}
-.fc-tile .bar{display:flex;align-items:center;gap:4px;font-size:8px;font-weight:800;color:rgba(43,35,64,.62);margin-top:2px}
+.fc-tile .bar{display:flex;align-items:center;gap:4px;font-size:10px;font-weight:800;color:rgba(43,35,64,.62);margin-top:2px}
 .fc-tile .bar span{width:24px}
 .fc-tile .bar i{flex:1;height:5px;border-radius:3px;background:rgba(43,35,64,.12);overflow:hidden}
 .fc-tile .bar i u{display:block;height:100%;border-radius:3px}
@@ -320,7 +357,7 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-stats{display:flex;justify-content:center;gap:6px;margin:6px 0 2px}
 .fc-stats div{min-width:58px;padding:5px 6px;border-radius:12px;background:rgba(43,35,64,.07)}
 .fc-stats b{display:block;font-size:20px;font-weight:900;line-height:1.1}
-.fc-stats small{display:block;font-size:9px;font-weight:900;letter-spacing:.6px;color:rgba(43,35,64,.55)}
+.fc-stats small{display:block;font-size:10px;font-weight:900;letter-spacing:.6px;color:rgba(43,35,64,.55)}
 @media (max-height:380px){.fc-card .box{padding:10px 18px}.fc-card h1{font-size:30px}.fc-pill b{font-size:26px}.fc-stats b{font-size:16px}.fc-card .go{margin-top:6px;padding:9px 22px;font-size:17px}}
 .fc-card .go.alt{background:#ff8a4c}
 .fc-players{display:flex;flex-wrap:wrap;gap:5px;justify-content:center;margin:4px 0}
@@ -338,13 +375,28 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-world{display:flex;align-items:center;gap:4px;padding:3px;border-radius:999px;background:rgba(43,35,64,.1)}
 .fc-world .arw{pointer-events:auto;width:34px;height:40px;display:flex;align-items:center;justify-content:center;border-radius:999px;font-weight:900;font-size:20px;color:${PALETTE.ink};cursor:pointer;-webkit-tap-highlight-color:transparent}
 .fc-world .name{min-width:132px;min-height:40px;padding:3px 10px;display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:999px;background:#fffaf0;border:3px solid ${PALETTE.ink};font-weight:900;font-size:15px;line-height:1.05;text-align:center}
-.fc-world .name small{display:block;margin-top:1px;font-size:9px;font-weight:800;letter-spacing:.3px;color:rgba(43,35,64,.6)}
+.fc-world .name small{display:block;margin-top:1px;font-size:10px;font-weight:800;letter-spacing:.3px;color:rgba(43,35,64,.6)}
 .fc-world .name.locked{background:#e9e4ee;color:rgba(43,35,64,.55)}
 .fc-mode.locked,.fc-size.locked{opacity:.45}
 .fc-tile{position:relative}
 .fc-tile.locked{background:rgba(233,228,238,.94)}
 .fc-tile.locked>*{opacity:.4}
-.fc-tile .lock{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);opacity:1!important;padding:5px 10px;border-radius:999px;background:${PALETTE.ink};color:#fff;font-size:11px;font-weight:900;white-space:nowrap}
+.fc-tile .lock{position:absolute;left:5px;right:5px;bottom:6px;opacity:1!important;padding:3px 4px;border-radius:9px;background:${PALETTE.ink};color:#fff;font-size:10px;font-weight:900;line-height:1.15;text-align:center;white-space:normal}
+.fc-tile .lock b{display:block;font-size:10px;letter-spacing:.6px;overflow:visible}
+.fc-tile .lock span{display:block;font-size:9.5px;font-weight:800;opacity:.85}
+.fc-tile .star{display:none;flex:none;align-items:center;justify-content:center;width:14px;height:14px;margin-left:auto;border-radius:50%;background:#ffd166;color:${PALETTE.ink};font-size:9px;font-style:normal;line-height:1;box-shadow:0 0 0 1.5px ${PALETTE.ink}}
+.fc-tile.best .star{display:inline-flex}
+.fc-tile .role{margin-top:3px;font-size:10px;font-weight:900;line-height:1.1;color:rgba(43,35,64,.68);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fc-mk-grid .fc-tile .perk{display:none}
+.fc-mk-detail{pointer-events:auto;flex:none;padding:6px 12px 7px;border-radius:16px;background:rgba(255,250,240,.94);box-shadow:0 4px 0 rgba(43,35,64,.22);text-align:left;color:${PALETTE.ink}}
+.fc-mk-detail .hd{display:flex;align-items:center;flex-wrap:wrap;gap:4px 6px}
+.fc-mk-detail .hd b{font-size:15px;font-weight:900;margin-right:2px}
+.fc-mk-detail .chip{padding:2px 8px;border-radius:999px;color:#fff;font-size:10px;font-weight:900;letter-spacing:.5px}
+.fc-mk-detail .chip.best{background:#ffd166;color:${PALETTE.ink};box-shadow:inset 0 0 0 1.5px ${PALETTE.ink}}
+.fc-mk-detail .chip.lock{background:#e8455b}
+.fc-mk-detail .perk{margin-top:2px;font-size:12px;font-weight:700;line-height:1.25;color:rgba(43,35,64,.82)}
+.fc-mk-detail .kit{display:flex;flex-wrap:wrap;gap:0 16px;margin-top:1px;font-size:12px;font-weight:700;line-height:1.3}
+.fc-mk-detail .kit em{margin-right:5px;font-style:normal;font-weight:900;font-size:10px;letter-spacing:.6px;color:rgba(43,35,64,.5)}
 .fc-play.locked{background:#9a93a8}
 .fc-step{display:contents}
 .fc-plays{margin-top:2px;font-size:10px;font-weight:900;letter-spacing:.4px;color:rgba(43,35,64,.62);text-align:center}
@@ -361,6 +413,7 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 @keyframes fcsnap{0%{opacity:0;transform:scale(1.06)}60%{opacity:1}100%{transform:none}}
 .fc-step[hidden]{display:none}
 .fc-sel h2.fc-logo>span{display:block}
+@media (max-height:420px){.fc-sel h2.fc-logo{font-size:28px!important;letter-spacing:1px!important}}
 .fc-sum{flex:none;pointer-events:auto;cursor:pointer;align-self:center;display:flex;flex-direction:column;align-items:flex-start;padding:6px 16px;border-radius:18px;background:rgba(255,250,240,.9);box-shadow:0 3px 0 rgba(43,35,64,.18);font-weight:900;font-size:15px;line-height:1.2}
 .fc-sum small{font-size:10px;font-weight:900;letter-spacing:.6px;color:rgba(43,35,64,.55)}
 .shake{animation:fcshake .35s}
@@ -388,6 +441,37 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-card .box.wide{max-width:min(720px,94vw);width:min(720px,94vw)}
 .fc-card h1.sm{font-size:28px}
 .fc-menu-list{display:flex;flex-direction:column;align-items:stretch;gap:8px;margin-top:8px;min-width:220px}
+.fc-menu-list .go.alt{background:#fff;color:${PALETTE.ink};box-shadow:0 4px 0 rgba(43,35,64,.22);border:2px solid rgba(43,35,64,.1)}
+.fc-tabs{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;margin:4px 0 10px}
+.fc-tabs .tab{padding:8px 14px;border-radius:999px;background:rgba(43,35,64,.08);color:rgba(43,35,64,.75);font-weight:900;font-size:12px;letter-spacing:.8px;cursor:pointer;user-select:none}
+.fc-tabs .tab.on{background:#46b4e8;color:#fff;box-shadow:0 3px 0 rgba(43,35,64,.22)}
+.fc-panes{min-height:120px}
+.fc-keys{display:grid;grid-template-columns:1fr 1fr;gap:4px 22px;margin:8px 0 6px;text-align:left}
+.fc-keys .krow{display:flex;align-items:center;gap:8px;min-height:30px}
+.fc-keys .krow span{flex:1;font-weight:800;font-size:13px}
+.fc-keys .krow.hd{min-height:14px}
+.fc-keys .krow.hd i{width:84px;text-align:center;font-style:normal;font-weight:900;font-size:10px;letter-spacing:1px;color:rgba(43,35,64,.5)}
+.fc-keys .kchip{width:84px;box-sizing:border-box;padding:6px 4px;border-radius:9px;background:rgba(43,35,64,.08);text-align:center;font-weight:900;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;box-shadow:inset 0 -2px 0 rgba(43,35,64,.12)}
+.fc-keys .kchip.moved{background:#e2f3fc;color:#1d6f99}
+.fc-keys .kchip.wait{background:#ffd166;color:${PALETTE.ink};font-size:10px;animation:fcwait .9s ease-in-out infinite alternate}
+@keyframes fcwait{from{opacity:1}to{opacity:.55}}
+@media (max-width:560px){.fc-keys{grid-template-columns:1fr}}
+.fc-ds .fc-keys{grid-template-columns:1fr;gap:2px}
+.fc-ring{position:fixed;display:none;z-index:2147483000;pointer-events:none;box-sizing:border-box;border:3px solid #ffd166;box-shadow:0 0 0 2px ${PALETTE.ink},inset 0 0 0 2px ${PALETTE.ink};border-radius:14px;animation:fcring 1.1s ease-in-out infinite alternate}
+.fc-ring.still{animation:none}
+@keyframes fcring{from{border-color:#ffd166}to{border-color:#fff3c4}}
+.fc-kh{position:absolute;top:-7px;right:-7px;display:none;min-width:22px;height:22px;padding:0 5px;box-sizing:border-box;border-radius:7px;background:#fffaf0;color:${PALETTE.ink};font-family:inherit;font-weight:900;font-size:11px;line-height:22px;letter-spacing:0;text-align:center;white-space:nowrap;pointer-events:none;box-shadow:0 2px 0 rgba(43,35,64,.3)}
+.fc-dev-keys .fc-kh,.fc-dev-pad .fc-kh{display:block}
+.fc-kh.pad{border-radius:999px}
+.fc-kh.b0{background:#3cbf7a;color:#fff}
+.fc-kh.b1{background:#e8455b;color:#fff}
+.fc-kh.b2{background:#46b4e8;color:#fff}
+.fc-kh.b3{background:#ffd166}
+.fc-pause .fc-kh{top:auto;bottom:-12px;right:auto;left:50%;transform:translateX(-50%)}
+.fc-menu .fc-kh{display:none!important}
+.fc-card .foot{display:flex;flex-direction:column;align-items:center}
+@media (max-height:440px){.fc-card .foot{flex-direction:row;justify-content:center;gap:14px;margin-top:6px}.fc-card .foot .small,.fc-card .foot .go{margin-top:0}}
+.fc-link{padding:7px 14px;border-radius:999px;background:${PALETTE.ink};color:#fff;font-weight:900;font-size:12px;letter-spacing:.6px;cursor:pointer;white-space:nowrap}
 .fc-menu-list .go{margin-top:0}
 .fc-grid{display:grid;grid-template-columns:1fr 1fr;gap:4px 18px;text-align:left}
 @media (max-width:560px){.fc-grid{grid-template-columns:1fr}}
@@ -429,6 +513,9 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-how{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:8px 0}
 @media (max-width:560px){.fc-how{grid-template-columns:repeat(2,1fr)}}
 .fc-how div{padding:8px;border-radius:14px;background:rgba(43,35,64,.06);font-size:12px;font-weight:700;line-height:1.25;color:rgba(43,35,64,.8)}
+.fc-how>div>div{padding:0;background:none;border-radius:0}
+.fc-tabs.tight{gap:5px}
+.fc-tabs.tight .tab{padding:7px 10px;font-size:11px;letter-spacing:.5px}
 .fc-how b{display:inline-flex;align-items:center;justify-content:center;min-width:44px;height:26px;margin-bottom:4px;padding:0 8px;border-radius:999px;color:#fff;font-size:11px;font-weight:900}
 .fc-steps{text-align:left;margin:8px auto;padding-left:22px;font-size:15px;font-weight:800;line-height:1.6;max-width:360px}
 .fc-back{pointer-events:auto}
@@ -467,93 +554,92 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-timer{font-size:13px;min-width:48px;padding:3px 7px;border-radius:10px}
 .fc-ds .fc-timer.goal{font-size:11px;padding:2px 7px}
 .fc-ds .fc-top-left{top:calc(var(--dst) + 6px);left:calc(var(--dsx) + 6px);gap:4px}
-.fc-ds .fc-chip{padding:4px 8px;border-radius:9px;font-size:10px}
+.fc-ds .fc-chip{padding:4px 8px;border-radius:9px;font-size:11px}
 .fc-ds .fc-pause{width:32px;height:28px;gap:4px}
 .fc-ds .fc-pause i{width:4px;height:12px}
-.fc-ds .fc-cflags{top:calc(var(--dst) + 33px);width:calc(var(--dsw) - 16px);max-width:236px;height:52px;font-size:8.5px}
+.fc-ds .fc-cflags{top:calc(var(--dst) + 33px);width:calc(var(--dsw) - 16px);max-width:236px;height:52px;font-size:11px}
 .fc-ds .fc-cflag{gap:1.5px}
 .fc-ds .fc-cflag .row{gap:3px}
-.fc-ds .fc-cflag i{width:12px;height:12px;font-size:8px;border-width:1.5px}
+.fc-ds .fc-cflag i{width:17px;height:17px;font-size:11px;border-width:1.5px}
+.fc-ds .fc-cflag .row span{display:none}
 .fc-ds .fc-cflag .bar{min-width:34px;height:2.5px}
-.fc-ds .fc-map-mag{height:26px;padding:0 7px 0 6px;font-size:9.5px;border-width:1.5px}
+.fc-ds .fc-map-mag{height:26px;padding:0 7px 0 6px;font-size:11px;border-width:1.5px}
 .fc-ds .fc-map-mag svg{width:12px;height:12px}
-.fc-ds .fc-dom{top:calc(var(--dst) + 110px);padding:3px 9px;font-size:10px;letter-spacing:.4px;max-width:calc(var(--dsw) - 16px)}
-.fc-ds .fc-alert{top:calc(var(--dst) + 112px);padding:3px 8px;font-size:9.5px;letter-spacing:.5px;gap:4px;max-width:calc(var(--dsw) - 16px)}
+.fc-ds .fc-dom{top:calc(var(--dst) + 110px);padding:3px 9px;font-size:11px;letter-spacing:.4px;max-width:calc(var(--dsw) - 16px)}
+.fc-ds .fc-alert{top:calc(var(--dst) + 112px);padding:3px 8px;font-size:11px;letter-spacing:.5px;gap:4px;max-width:calc(var(--dsw) - 16px)}
 .fc-ds .fc-alert .dir{border-left-width:4px;border-right-width:4px;border-bottom-width:9px}
-.fc-ds .fc-goalcard{top:calc(var(--dst) + 96px);font-size:10px;padding:5px 10px;max-width:calc(var(--dsw) - 16px)}
+.fc-ds .fc-goalcard{top:calc(var(--dst) + 96px);font-size:11px;padding:5px 10px;max-width:calc(var(--dsw) - 16px)}
 .fc-ds .fc-conq .fc-goalcard{top:calc(var(--dst) + 114px)}
-.fc-ds .fc-goal{top:calc(var(--dst) + 34px);padding:2px 8px;font-size:10px;max-width:calc(var(--dsw) - 16px);overflow:hidden;text-overflow:ellipsis}
+.fc-ds .fc-goal{top:calc(var(--dst) + 34px);padding:2px 8px;font-size:11px;max-width:calc(var(--dsw) - 16px);overflow:hidden;text-overflow:ellipsis}
 .fc-ds .fc-hearts{top:calc(var(--dst) + 38px);left:calc(var(--dsx) + 8px);font-size:14px;max-width:120px}
 .fc-ds .fc-hearts.many{font-size:11px;max-width:135px}
-.fc-ds .fc-streak{top:calc(var(--dst) + 58px);left:calc(var(--dsx) + 8px);font-size:10px;padding:2px 7px}
+.fc-ds .fc-streak{top:calc(var(--dst) + 58px);left:calc(var(--dsx) + 8px);font-size:11px;padding:2px 7px}
 .fc-ds .fc-streak.hot{font-size:11px}
 .fc-ds .fc-feed{top:calc(var(--dst) + 60px);left:auto;right:calc(var(--dsx) + 8px);align-items:flex-end;gap:2px;max-width:calc(var(--dsw) * .58)}
-.fc-ds .fc-feed div{padding:2px 7px;font-size:9px;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.fc-ds .fc-feed div{padding:2px 7px;font-size:11px;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .fc-ds .fc-comms{top:auto;bottom:auto;top:calc(var(--dst) + var(--dsh) - 52px);left:calc(var(--dsx) + 8px);max-width:calc(var(--dsw) * .62)}
-.fc-ds .fc-comms .line{padding:2px 7px;font-size:9.5px}
-.fc-ds .fc-qbtn{height:30px;min-width:34px;padding:0 8px;font-size:9.5px;border-radius:9px}
-.fc-ds .fc-qbar button{min-height:26px;padding:3px 7px;font-size:9.5px}
+.fc-ds .fc-comms .line{padding:2px 7px;font-size:11px}
+.fc-ds .fc-qbtn{height:30px;min-width:34px;padding:0 8px;font-size:11px;border-radius:9px}
+.fc-ds .fc-qbar button{min-height:26px;padding:3px 7px;font-size:11px}
 .fc-ds .fc-tick{top:calc(var(--dst) + 36px);height:19px;max-width:calc(var(--dsw) - 16px)}
 .fc-ds .fc-tick.conq{top:calc(var(--dst) + 88px)}
 .fc-ds .fc-tick .cube{transform:translateZ(-9.5px)}
 .fc-ds .fc-tick .cube.roll{transform:translateZ(-9.5px) rotateX(-90deg)}
 .fc-ds .fc-tick .front{transform:translateZ(9.5px)}
 .fc-ds .fc-tick .top{transform:rotateX(90deg) translateZ(9.5px)}
-.fc-ds .fc-tick .face{font-size:9.5px;letter-spacing:.5px;padding:0 8px;overflow:hidden;text-overflow:ellipsis}
-.fc-ds .fc-tick-m{font-size:9.5px;letter-spacing:.5px;padding:0 8px}
-.fc-ds .fc-arrow{top:calc(var(--dst) + 58px);width:24px;height:24px;margin-left:-12px}
-.fc-ds .fc-conq .fc-arrow{top:calc(var(--dst) + 112px)}
-.fc-ds .fc-arrow i{border-left-width:8px;border-right-width:8px;border-bottom-width:16px}
-.fc-ds .fc-power{top:calc(var(--dst) + 84px);font-size:10px;padding:2px 8px;letter-spacing:.6px}
+.fc-ds .fc-tick .face{font-size:11px;letter-spacing:.5px;padding:0 8px;overflow:hidden;text-overflow:ellipsis}
+.fc-ds .fc-tick-m{font-size:11px;letter-spacing:.5px;padding:0 8px}
+.fc-ds .fc-power{top:calc(var(--dst) + 84px);font-size:11px;padding:2px 8px;letter-spacing:.6px}
 .fc-ds .fc-call{top:calc(var(--dst) + var(--dsh) * .36);width:calc(var(--dsw) - 20px);font-size:22px;-webkit-text-stroke:1.5px ${PALETTE.ink};line-height:1.05;text-align:center;white-space:normal}
 .fc-ds .fc-count{top:calc(var(--dst) + var(--dsh) * .5);font-size:68px;-webkit-text-stroke:3px ${PALETTE.ink}}
 .fc-ds .fc-out{top:calc(var(--dst) + var(--dsh) * .42);font-size:13px;padding:6px 12px;max-width:calc(var(--dsw) - 24px);white-space:normal}
-.fc-ds .fc-out small{font-size:9.5px}
+.fc-ds .fc-out small{font-size:11px}
 .fc-ds .fc-spawnbar{top:calc(var(--dst) + var(--dsh) * .54);padding:5px 7px;gap:3px;max-width:calc(var(--dsw) - 16px)}
-.fc-ds .fc-spawnbar small{font-size:8.5px}
+.fc-ds .fc-spawnbar small{font-size:11px}
 .fc-ds .fc-spawnbar .row{gap:3px}
 .fc-ds .fc-spawnbar .island{width:184px;height:64px}
-.fc-ds .fc-spawnbar button{padding:3px 6px;font-size:9px;border-width:1.5px;border-radius:6px}
-.fc-ds .fc-spawnbar .island button{padding:2px 5px;font-size:8.5px}
-.fc-ds .fc-revbar{top:calc(var(--dst) + var(--dsh) - 10px);bottom:auto;transform:translate(-50%,-100%);padding:4px 10px;font-size:10px;gap:3px}
+.fc-ds .fc-spawnbar button{padding:3px 6px;font-size:11px;border-width:1.5px;border-radius:6px}
+.fc-ds .fc-spawnbar .island button{padding:2px 5px;font-size:11px}
+.fc-ds .fc-revbar{top:calc(var(--dst) + var(--dsh) - 10px);bottom:auto;transform:translate(-50%,-100%);padding:4px 10px;font-size:11px;gap:3px}
 .fc-ds .fc-revbar i{width:110px;height:6px}
-.fc-ds .fc-capbar{top:calc(var(--dst) + var(--dsh) - 8px);bottom:auto;transform:translate(-50%,-100%);min-width:168px;max-width:calc(var(--dsw) - 20px);padding:4px 10px;gap:3px;font-size:9.5px}
-.fc-ds .fc-capbar .hd b{font-size:10px}
-.fc-ds .fc-capbar .hd em{font-size:8.5px}
+.fc-ds .fc-capbar{top:calc(var(--dst) + var(--dsh) - 8px);bottom:auto;transform:translate(-50%,-100%);min-width:168px;max-width:calc(var(--dsw) - 20px);padding:4px 10px;gap:3px;font-size:11px}
+.fc-ds .fc-capbar .hd b{font-size:11px}
+.fc-ds .fc-capbar .hd em{font-size:11px}
 .fc-ds .fc-capbar .trk{height:6px}
-.fc-ds .fc-capbar .cnt{font-size:8.5px}
+.fc-ds .fc-capbar .cnt{font-size:11px}
 .fc-ds .fc-pop{font-size:15px;-webkit-text-stroke:1.4px ${PALETTE.ink}}
 .fc-ds .fc-pop.hit{font-size:11px;-webkit-text-stroke:1px ${PALETTE.ink}}
 .fc-ds .fc-pop.ko{font-size:18px;-webkit-text-stroke:1.6px ${PALETTE.ink}}
 .fc-ds .fc-pop.streak{font-size:16px;-webkit-text-stroke:1.5px ${PALETTE.ink}}
 .fc-ds .fc-pop.shutdown{font-size:17px;-webkit-text-stroke:1.5px ${PALETTE.ink}}
 .fc-ds .fc-vig{left:var(--dsx);top:var(--dst);width:var(--dsw);height:var(--dsh);right:auto;bottom:auto;border-radius:10px}
-.fc-ds .fc-sb{font-size:8.5px;gap:4px}
+.fc-ds .fc-sb{font-size:11px;gap:4px}
 .fc-ds .fc-sb .col{padding:2px 4px 3px;border-radius:7px}
-.fc-ds .fc-sb .hd,.fc-ds .fc-sb .r{grid-template-columns:minmax(0,1fr) 16px 12px 14px 12px;height:10.5px;padding:0 2px}
-.fc-ds .fc-sb .hd{height:10px;font-size:7px}
-.fc-ds .fc-sb .hd b small{font-size:7px}
+.fc-ds .fc-sb .hd,.fc-ds .fc-sb .r{grid-template-columns:minmax(0,1fr) 22px;height:14px;padding:0 2px}
+.fc-ds .fc-sb.open .hd,.fc-ds .fc-sb.open .r{grid-template-columns:minmax(0,1fr) 20px 16px 24px 16px}
+.fc-ds .fc-sb .hd{font-size:11px}
+.fc-ds .fc-sb .hd b small{font-size:11px}
 .fc-ds .fc-map{right:auto;border-radius:12px;background:rgba(255,255,255,.8);box-shadow:0 0 0 3px rgba(43,35,64,.14),0 3px 0 3px rgba(43,35,64,.1)}
 .fc-ds .fc-pad{left:var(--dsx);top:var(--dsb);width:var(--dsw);height:var(--dsbh);right:auto;bottom:auto}
 .fc-ds .fc-jump{width:80px;height:80px;right:8px;bottom:10px;font-size:13px}
 .fc-ds .fc-throw{width:64px;height:64px;right:16px;bottom:98px;font-size:11px}
-.fc-ds .fc-special{width:52px;height:52px;right:88px;bottom:14px;font-size:9px}
-.fc-ds .fc-tower{width:52px;height:52px;right:88px;bottom:74px;font-size:8.5px}
-.fc-ds .fc-item{width:54px;height:54px;right:20px;top:10px;bottom:auto;font-size:8.5px}
-.fc-ds .fc-dive{width:54px;height:54px;right:20px;top:70px;bottom:auto;font-size:10px}
+.fc-ds .fc-special{width:52px;height:52px;right:88px;bottom:14px;font-size:11px}
+.fc-ds .fc-tower{width:52px;height:52px;right:88px;bottom:74px;font-size:11px}
+.fc-ds .fc-item{width:54px;height:54px;right:20px;top:10px;bottom:auto;font-size:11px}
+.fc-ds .fc-dive{width:54px;height:54px;right:20px;top:70px;bottom:auto;font-size:11px}
 /* The medic's FLAG button sits in the right hand column, under Item; a medic who can dive gets Dive in the top corner instead. */
-.fc-ds .fc-medic{width:54px;height:54px;right:20px;top:70px;left:auto;bottom:auto;font-size:9px}
+.fc-ds .fc-medic{width:54px;height:54px;right:20px;top:70px;left:auto;bottom:auto;font-size:11px}
 .fc-ds .fc-medic b{font-size:15px}
 .fc-ds .fc-pad.medic .fc-dive{left:10px;top:10px;right:auto}
 .fc-ds .fc-big .fc-jump{width:88px;height:88px;right:4px;bottom:8px;font-size:14px}
 .fc-ds .fc-big .fc-throw{width:70px;height:70px;right:12px;bottom:104px;font-size:12px}
-.fc-ds .fc-big .fc-special{width:56px;height:56px;right:94px;bottom:12px;font-size:9.5px}
-.fc-ds .fc-big .fc-tower{width:56px;height:56px;right:94px;bottom:74px;font-size:9px}
-.fc-ds .fc-big .fc-item{width:58px;height:58px;right:16px;top:8px;font-size:9px}
+.fc-ds .fc-big .fc-special{width:56px;height:56px;right:94px;bottom:12px;font-size:11px}
+.fc-ds .fc-big .fc-tower{width:56px;height:56px;right:94px;bottom:74px;font-size:11px}
+.fc-ds .fc-big .fc-item{width:58px;height:58px;right:16px;top:8px;font-size:11px}
 .fc-ds .fc-big .fc-dive{width:58px;height:58px;right:16px;top:72px;font-size:11px}
-.fc-ds .fc-big .fc-medic{width:58px;height:58px;right:16px;top:72px;font-size:9.5px}
+.fc-ds .fc-big .fc-medic{width:58px;height:58px;right:16px;top:72px;font-size:11px}
 .fc-ds .fc-big .fc-pad.medic .fc-dive{left:8px;top:8px}
-.fc-ds .fc-hint{left:calc(var(--dsx) + 8px);bottom:calc(var(--dsbb) + 12px);width:calc(var(--dsw) * .28);text-align:center;font-size:10px;line-height:1.15}
+.fc-ds .fc-hint{left:calc(var(--dsx) + 8px);bottom:calc(var(--dsbb) + 12px);width:calc(var(--dsw) * .28);text-align:center;font-size:11px;line-height:1.15}
 .fc-ds .fc-left .fc-hint{left:auto;right:calc(var(--dsx) + 8px)}
 .fc-ds .fc-rotate{display:none!important}
 .fc-ds .fc-title{justify-content:flex-start;gap:6px;padding-top:calc(var(--dst) + var(--dsh) * .26);padding-bottom:calc(var(--dsbb) + 28px)}
@@ -572,32 +658,39 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-today em{font-size:9.5px;padding:2px 6px}
 .fc-ds .fc-modechip{font-size:10px;padding:3px 9px;gap:5px;max-width:100%;border-width:2px}
 .fc-ds .fc-modechip i{width:8px;height:8px}
-.fc-ds .fc-modechip small{font-size:8.5px}
+.fc-ds .fc-modechip small{font-size:9.5px}
 .fc-ds .fc-modegrid,.fc-ds .fc-mapgrid{grid-template-columns:1fr;gap:5px;padding:2px}
 .fc-ds .fc-modecard,.fc-ds .fc-mcard{padding:6px 8px 7px;gap:2px;border-radius:12px;border-width:2px;box-shadow:0 2px 0 rgba(43,35,64,.2)}
 .fc-ds .fc-modecard .bar,.fc-ds .fc-mcard .bar{height:5px;margin-bottom:2px}
 .fc-ds .fc-modecard b,.fc-ds .fc-mcard b{font-size:12.5px}
-.fc-ds .fc-modecard .tag,.fc-ds .fc-mcard .tag{font-size:8.5px}
+.fc-ds .fc-modecard .tag,.fc-ds .fc-mcard .tag{font-size:9.5px}
 .fc-ds .fc-modecard .blurb,.fc-ds .fc-mcard .blurb{font-size:10px;line-height:1.2}
 .fc-ds .fc-modecard .meta,.fc-ds .fc-mcard .meta{font-size:9.5px;padding-top:3px;line-height:1.2;flex-wrap:wrap;white-space:normal}
-.fc-ds .fc-mapview i{font-size:8.5px;padding:2px 7px}
-.fc-ds .fc-mapview b{font-size:8.5px;padding:2px 6px}
+.fc-ds .fc-mapview i{font-size:9.5px;padding:2px 7px}
+.fc-ds .fc-mapview b{font-size:9.5px;padding:2px 6px}
 .fc-ds .fc-mk-wrap{gap:4px}
+.fc-ds .fc-mk-detail{order:-1;padding:7px 10px;border-radius:12px}
+.fc-ds .fc-mk-detail .hd b{font-size:14px}
+.fc-ds .fc-mk-detail .perk,.fc-ds .fc-mk-detail .kit{font-size:11px}
+.fc-ds .fc-mk-detail .kit{flex-direction:column}
+.fc-ds .fc-tile .role{font-size:9.5px;margin-top:2px}
+.fc-ds .fc-tile .lock{left:3px;right:3px;bottom:4px;padding:2px 3px}
+.fc-ds .fc-tile .lock b,.fc-ds .fc-tile .lock span{font-size:9px}
 .fc-ds .fc-mk-grid{display:flex;gap:4px;padding:4px;border-radius:12px;overflow-x:auto;touch-action:pan-x;scrollbar-width:none}
 .fc-ds .fc-mk-grid::-webkit-scrollbar{display:none}
 .fc-ds .fc-mk-grid .fc-tile{flex:0 0 92px;width:92px;padding:4px 5px 5px;border-radius:10px}
 .fc-ds .fc-tile{width:92px}
 .fc-ds .fc-tile b{font-size:10.5px}
 .fc-ds .fc-tile .cls{width:6px;height:6px}
-.fc-ds .fc-tile .bar{font-size:7px;gap:3px;margin-top:1.5px}
+.fc-ds .fc-tile .bar{font-size:9px;gap:3px;margin-top:1.5px}
 .fc-ds .fc-tile .bar span{width:20px}
 .fc-ds .fc-tile .bar i{height:4px}
-.fc-ds .fc-tile .perk{font-size:8px;line-height:1.1;margin-top:2px}
+.fc-ds .fc-tile .perk{font-size:9.5px;line-height:1.1;margin-top:2px}
 .fc-ds .fc-tile .lock{font-size:8.5px;padding:3px 6px}
 .fc-ds .fc-mk-dock{padding:5px 7px;gap:5px;border-radius:14px;box-shadow:0 3px 0 rgba(43,35,64,.22)}
 .fc-ds .fc-mk-opts{gap:4px 6px}
 .fc-ds .fc-group{gap:2px}
-.fc-ds .fc-group>label{font-size:8px;letter-spacing:.6px}
+.fc-ds .fc-group>label{font-size:9.5px;letter-spacing:.6px}
 .fc-ds .fc-seg{gap:2px;padding:2px;border-radius:9px}
 .fc-ds .fc-setup{margin-top:auto;gap:4px 8px;padding:4px 6px 6px;border-radius:14px}
 .fc-ds .fc-mode,.fc-ds .fc-size{min-width:0;min-height:24px;padding:2px 6px;font-size:10.5px;border-radius:7px}
@@ -606,7 +699,7 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-horde-ctrl input[type=range]{width:48px}
 .fc-ds .fc-mk-actions{width:100%;justify-content:space-between;gap:6px}
 .fc-ds .fc-sum{padding:4px 9px;border-radius:11px;font-size:11px;min-width:0;flex:1 1 auto;max-width:100%}
-.fc-ds .fc-sum small{font-size:8px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fc-ds .fc-sum small{font-size:9.5px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fc-ds .fc-sum span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fc-ds .fc-world .name{min-width:100px;min-height:28px;font-size:12px}
 .fc-ds .fc-world .arw{width:26px;height:28px;font-size:16px}
@@ -621,16 +714,16 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-menu-list{gap:6px;min-width:0}
 .fc-ds .fc-board{gap:6px;margin:5px 0 4px}
 .fc-ds .fc-pill{min-width:70px;padding:4px 10px 5px;border-radius:12px}
-.fc-ds .fc-pill small{font-size:8px}
+.fc-ds .fc-pill small{font-size:9.5px}
 .fc-ds .fc-pill b{font-size:22px}
 .fc-ds .fc-vs{font-size:9px}
 .fc-ds .fc-stats{flex-wrap:wrap;gap:4px}
 .fc-ds .fc-stats div{min-width:44px;padding:3px 5px;border-radius:9px}
 .fc-ds .fc-stats b{font-size:14px}
-.fc-ds .fc-stats small{font-size:7.5px}
+.fc-ds .fc-stats small{font-size:9.5px}
 .fc-ds .fc-earn{font-size:12px}
 .fc-ds .fc-new{font-size:10px;padding:2px 7px}
-.fc-ds .fc-next small{font-size:8.5px}
+.fc-ds .fc-next small{font-size:9.5px}
 .fc-ds .fc-daily{font-size:11px;padding:4px 8px}
 .fc-ds .fc-players span{font-size:10px;padding:2px 7px}
 .fc-ds .fc-grid{grid-template-columns:1fr;gap:2px}
@@ -747,6 +840,36 @@ export interface Hud {
   readonly paused: boolean;
   /** Camera distance multiplier from the Zoom setting (smaller is closer). */
   readonly camScale: number;
+  /**
+   * Hold the match (as paused) with the whole HUD hidden but for `keep`, for
+   * photo mode and the end-of-match lineup; hold(false) gives everything
+   * back. The music dips while held, unless `duck` is false.
+   */
+  hold(on: boolean, keep?: HTMLElement, duck?: boolean): void;
+  /** The coach's tip (see coach.ts), or null for none. `praise` shows it as a quick "Nice!". */
+  coach(text: string | null, praise?: boolean): void;
+  /** Arrows at the screen's edge toward shots coming at you from off screen: each a point in page pixels and the arrow's angle. */
+  threats(list: ReadonlyArray<{ x: number; y: number; angle: number }>): void;
+  /** The goal marker for this frame (see wayfind.ts), or null for none. */
+  waypoint(w: WaypointView | null): void;
+  /** Open the scoreboard to everyone while held (Tab, or a pad's View button); false lets it close. */
+  scoreboard(open: boolean): void;
+}
+
+/** Where the goal is this frame, as main.ts sees it through the camera. */
+export interface WaypointView {
+  goal: Goal;
+  /** The point over the goal, projected: -1..1 across and up, `behind` the camera or not. */
+  ndcX: number;
+  ndcY: number;
+  behind: boolean;
+  /** Which way the goal lies from where the camera looks, radians clockwise from straight ahead. */
+  turn: number;
+  /** Your animal on the screen, in page pixels. */
+  meX: number;
+  meY: number;
+  /** The game view in page pixels. */
+  view: Box;
 }
 
 /** What the main menu's items do. Multiplayer and Leave game only show when given (and never on a portal). */
@@ -754,6 +877,8 @@ export interface TitleActions {
   onPlay(): void;
   onOnline?(): void;
   onLeave?(): void;
+  /** The collection book: stars, mastery, acorns and the wardrobe. */
+  onBook?(): void;
 }
 
 /** Today's Flag, a line on the first pick screen. */
@@ -790,9 +915,36 @@ export interface OnlineResults {
 export interface PauseActions {
   restart(): void;
   quit(): void;
+  /** Photo mode: the match holds still while you frame a shot. */
+  photo?(): void;
 }
 
+/**
+ * The Text size setting: the words in the match's messages and on the cards
+ * grow by --fc-ts (1 to 1.3). Only font sizes change (and the few fixed
+ * heights that hold a line of text), so nothing moves from where it sits.
+ */
+const SCALED = /\.fc-(coach|feed|comms|goal|tick|sb|way|power|out|capbar|revbar|streak|spawnbar|dom|alert|cflags?|hint|grid|opt|note|how|tile|detail|modecard|mcard|world|sum|stats|tabs|keys)\b/;
+const SCALED_HEIGHT = /\.fc-(tick|sb|cflag)\b/;
+export function scaleText(css: string): string {
+  return css.replace(/([^{}]+)\{([^{}]*)\}/g, (rule, sel: string, body: string) => {
+    if (!SCALED.test(sel) || sel.trimStart().startsWith("@")) return rule;
+    let b = body.replace(/(^|;)font-size:([0-9.]+)px/g, "$1font-size:calc($2px*var(--fc-ts,1))");
+    if (SCALED_HEIGHT.test(sel)) b = b.replace(/(^|;)(height|width):([0-9.]+)px/g, (m, pre: string, prop: string, n: string) => (Number(n) <= 26 ? `${pre}${prop}:calc(${n}px*var(--fc-ts,1))` : m));
+    return `${sel}{${b}}`;
+  });
+}
+
+type SettingsTab = "sound" | "display" | "controls" | "access";
+/** The settings tab last open, so the card opens where you left it. */
+let settingsTab: SettingsTab = "sound";
+
 const CLASS_COLORS = { land: "#5cb85c", water: "#46b4e8", air: "#9b7be8" } as const;
+
+/** The scoreboard's rows a team while it's small, its row height in the wide layout, and how long a tap opens it. */
+const BOARD_SMALL_ROWS = 3;
+const BOARD_ROW = 16;
+const BOARD_OPEN_FOR = 7;
 
 /** One knockout for the feed. `mine` when you're in it; `tag` a short extra like a streak. */
 export interface FeedLine {
@@ -852,11 +1004,13 @@ export function createHud(controls: Controls): Hud {
   // Inside a frame (the game page on TrueAIGaming.com), the page handles the notch.
   if (window.top !== window.self) document.documentElement.classList.add("fc-framed");
   const style = document.createElement("style");
-  style.textContent = CSS;
+  style.textContent = scaleText(CSS);
   document.head.appendChild(style);
 
   const root = el("div", "fc-hud");
   document.body.appendChild(root);
+  // The arrow keys and a pad's d-pad move a ring round whatever menu is up (nav.ts).
+  controls.nav = createMenuNav(() => controls.menu(), { move: () => sfx.hover() });
   // DS mode's bottom screen and the hinge above it; hidden in the normal layout.
   el("div", "fc-dsb", root);
   const hinge = el("div", "fc-hinge", root);
@@ -1003,7 +1157,7 @@ export function createHud(controls: Controls): Hud {
   /** Animals a team in the current match, for how many scoreboard rows to make room for. */
   let teamSize = 4;
   /** On DS mode's bottom screen, the strip above the map kept for the scoreboard (up to 5 rows). */
-  const mapReserve = () => (split && settings.scoreboard ? boardReserve(split.bottom, Math.min(5, teamSize)) : 0);
+  const mapReserve = () => (split && settings.scoreboard ? boardReserve(split.bottom, Math.min(BOARD_SMALL_ROWS, teamSize)) : 0);
   /**
    * Size the map for the layout: a small one on its side in the corner, or
    * in DS mode an upright one filling the middle of the bottom screen.
@@ -1045,7 +1199,6 @@ export function createHud(controls: Controls): Hud {
   let tickW = 120;
   let rolling = false;
   let rollNext: TickFace | null = null;
-  const reduceMotion = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
   const paintFace = (node: HTMLElement, side: string, f: TickFace) => {
     node.textContent = f.text;
     node.style.background = f.bg;
@@ -1085,7 +1238,7 @@ export function createHud(controls: Controls): Hud {
         rollNext = null;
         if (queued) roll(queued);
       },
-      reduceMotion ? 60 : 430,
+      settings.reduceMotion ? 60 : 430,
     );
   };
   const newsFace = (n: TickerNews): TickFace => ({ text: n.text, bg: n.color, news: true });
@@ -1103,11 +1256,29 @@ export function createHud(controls: Controls): Hud {
   let boardShown = "";
   let boardRows = 4;
   let boardTick = 0;
+  // Small, it shows each team's leaders and you, by knockouts; a tap (or
+  // holding Tab) opens it to everyone and every column for a few seconds.
+  let boardOpen = false;
+  let boardOpenT = 0;
+  let boardHeld = false;
+  const setBoardOpen = (open: boolean) => {
+    boardOpenT = open ? BOARD_OPEN_FOR : 0;
+    if (open === boardOpen) return;
+    boardOpen = open;
+    placeBoard();
+    if (liveMatch) drawBoard(liveMatch);
+  };
+  board.addEventListener("pointerdown", (e) => {
+    e.stopPropagation();
+    setBoardOpen(!boardOpen);
+    sfx.pick();
+  });
   /** Fit the scoreboard to the layout: where it goes and how many rows it has room for. */
   const placeBoard = () => {
-    const ROW = 12;
-    const CHROME = 11 + 7;
+    const ROW = (split ? BOARD_ROW_DS : BOARD_ROW) * TEXT_SCALE[settings.textSize];
+    const CHROME = ROW + 12;
     let h: number;
+    board.classList.toggle("open", boardOpen);
     if (split) {
       const b = split.bottom;
       const r = mapRect(b, WORLD_HALF_X / WORLD_HALF_Z, mapReserve());
@@ -1119,15 +1290,17 @@ export function createHud(controls: Controls): Hud {
       Object.assign(board.style, { left: `${b.x + left}px`, top: `${top}px`, width: `${Math.max(0, b.w - left - right)}px`, height: "", right: "" });
       board.classList.remove("wide");
     } else {
-      // Under the minimap, down to just above the item button.
-      const sa = (v: string) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(v)) || 0;
-      const top = Math.max(10, sa("--fc-sa-top")) + MAP_H + 8;
+      // Under the minimap: down to just above the item button, or, open, to the
+      // bottom of the screen for the few seconds it stays open.
+      const sa = readInsets();
+      const top = Math.max(10, sa.top) + MAP_H + 8;
       const buttons = (settings.bigButtons ? 142 + 76 : 130 + 64) + 10;
-      h = window.innerHeight - top - Math.max(buttons, sa("--fc-sa-bottom") + buttons - 10);
-      Object.assign(board.style, { left: "", top: `${top}px`, right: `${Math.max(10, sa("--fc-sa-right"))}px`, width: "264px", height: "" });
+      h = window.innerHeight - top - (boardOpen ? Math.max(10, sa.bottom) : Math.max(buttons, sa.bottom + buttons - 10));
+      Object.assign(board.style, { left: "", top: `${top}px`, right: `${Math.max(10, sa.right)}px`, width: boardOpen ? "360px" : "264px", height: "" });
       board.classList.add("wide");
     }
-    boardRows = Math.floor((h - CHROME) / ROW);
+    const fits = Math.floor((h - CHROME) / ROW);
+    boardRows = boardOpen ? fits : Math.min(BOARD_SMALL_ROWS, fits);
     boardShown = "";
   };
   const drawBoard = (m: Match) => {
@@ -1150,7 +1323,7 @@ export function createHud(controls: Controls): Hud {
     }));
     const cols = boardColumns(entries, boardRows);
     const down = m.players.filter((p) => p.out > 0).map((p) => p.id);
-    const key = `${boardRows}/${boardKey(cols)}/${down.join(",")}/${m.crownHolder}/${myTeam}`;
+    const key = `${boardRows}/${boardOpen}/${boardKey(cols)}/${down.join(",")}/${m.crownHolder}/${myTeam}`;
     if (key === boardShown) return;
     boardShown = key;
     cols.forEach((c, i) => {
@@ -1180,8 +1353,21 @@ export function createHud(controls: Controls): Hud {
     });
   };
 
-  const arrow = el("div", "fc-arrow", root);
-  el("i", "", arrow);
+  // The goal marker (see wayfind.ts): over the goal, or beside you pointing the way.
+  const way = el("div", "fc-way", root);
+  const wayChip = el("div", "chip", way);
+  const wayLabel = el("b", "", wayChip);
+  const wayDist = el("span", "", wayChip);
+  const wayArrow = el("i", "", way);
+  let wayGoal: Goal | null = null;
+  let wayAt: { x: number; y: number } | null = null;
+  let wayOver = false;
+  let wayColor = "";
+  let wayHalf = { w: 30, h: 12 };
+  let wayPad: Pad = { top: 90, right: 50, bottom: 30, left: 50 };
+  let wayPadKey = "";
+  let wayPadAge = 0;
+  let wayLast = 0;
 
   const stick = el("div", "fc-stick", root);
   const knob = el("div", "fc-knob", root);
@@ -1256,6 +1442,7 @@ export function createHud(controls: Controls): Hud {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.textContent = opt.label;
+    navigable(btn, { press: "down" });
     btn.addEventListener("pointerdown", (e) => {
       e.stopPropagation();
       if (btn.disabled || !liveMatch) return;
@@ -1326,6 +1513,61 @@ export function createHud(controls: Controls): Hud {
     openPause();
   });
 
+  // While a keyboard or a pad is in use, each thumb button wears the key or button that presses it.
+  const HINTED: Array<[HTMLElement, Action]> = [
+    [jump, "jump"],
+    [thr, "fire"],
+    [specialBtn, "special"],
+    [towerBtn, "tower"],
+    [item, "item"],
+    [dive, "dive"],
+    [medicBtn, "plant"],
+    [pauseChip, "pause"],
+  ];
+  const hintFor = new Map<HTMLElement, [string, string]>();
+  let hintDev: Device | "" = "";
+  let hintKeys: unknown = null;
+  let hintPads: unknown = null;
+  /** Put a button's hint back after its label changes (a new label replaces the button's insides). */
+  const badge = (node: HTMLElement) => {
+    const [text, cls] = hintFor.get(node) ?? ["", ""];
+    let k = node.querySelector<HTMLElement>(":scope > kbd");
+    if (!text) {
+      k?.remove();
+      return;
+    }
+    if (!k) k = el("kbd", "", node);
+    k.className = `fc-kh${cls ? ` ${cls}` : ""}`;
+    if (k.textContent !== text) k.textContent = text;
+  };
+  const steerText = () =>
+    controls.device === "pad"
+      ? "Left stick to steer"
+      : controls.device === "keys"
+        ? "WASD or the arrows to steer"
+        : split
+          ? "Drag here to steer"
+          : `Drag on the ${settings.leftHanded ? "right" : "left"} to steer`;
+  const refreshHints = () => {
+    const dev = controls.device;
+    if (dev === hintDev && settings.keys === hintKeys && settings.pad === hintPads) return;
+    hintDev = dev;
+    hintKeys = settings.keys;
+    hintPads = settings.pad;
+    root.classList.toggle("fc-dev-keys", dev === "keys");
+    root.classList.toggle("fc-dev-pad", dev === "pad");
+    const keysNow = keyBinds();
+    const padNow = padBinds();
+    for (const [node, a] of HINTED) {
+      const k = keysNow[a][0];
+      const b = padNow[a][0];
+      hintFor.set(node, dev === "pad" && b !== undefined ? [padLabel(b), `pad b${b}`] : dev === "keys" && k !== undefined ? [keyLabel(k), ""] : ["", ""]);
+      badge(node);
+    }
+    hint.textContent = steerText();
+  };
+  let shownBoardHeld = false;
+
   // Compact Quick-Chat trigger + 4-button strip (`1 Push`, `2 Medic`, `3 Defend`, `4 Nice`).
   const qWrap = el("div", "fc-qwrap", tl);
   const qBtn = document.createElement("button");
@@ -1390,6 +1632,8 @@ export function createHud(controls: Controls): Hud {
   const button = (parent: HTMLElement, text: string, cls: string, onTap: () => void) => {
     const b = el("div", cls, parent);
     b.textContent = text;
+    // B and Escape press whichever of these closes the card.
+    navigable(b, { back: /^(‹ )?(BACK|DONE|CLOSE|RESUME|OK|STAY|GOT IT)$/.test(text) });
     b.addEventListener("click", () => {
       sfx.pick();
       onTap();
@@ -1411,7 +1655,8 @@ export function createHud(controls: Controls): Hud {
       paused = false;
       music.duck(false);
     };
-    button(list, online ? "BACK TO THE MATCH" : "RESUME", "go", close);
+    // B, Escape and the pad's Menu button resume too; the ring starts here.
+    navigable(button(list, online ? "BACK TO THE MATCH" : "RESUME", "go", close), { back: true, primary: true });
     button(list, "SETTINGS", "go alt", () => openSettings());
     button(list, "HOW TO PLAY", "go alt", () => openHow());
     if (online) {
@@ -1420,6 +1665,13 @@ export function createHud(controls: Controls): Hud {
         pauseActions.quit();
       });
       return;
+    }
+    const photo = pauseActions.photo;
+    if (photo) {
+      button(list, "PHOTO MODE", "go alt", () => {
+        close();
+        photo();
+      });
     }
     const row = el("div", "row2", list);
     button(row, "RESTART", "small", () => {
@@ -1432,20 +1684,28 @@ export function createHud(controls: Controls): Hud {
     });
   }
 
-  /** Every setting on one card: full sound controls, holiday decor, view and controls. */
+  /**
+   * Settings, in four short tabs so each fits a phone screen: Sound,
+   * Display, Controls and Accessibility. The card opens on the tab last used.
+   */
   function openSettings(): void {
     const wasPaused = paused;
     paused = true;
     const { card: c, box } = card();
     box.classList.add("wide");
     el("h1", "sm", box).textContent = "SETTINGS";
-    const grid = el("div", "fc-grid", box);
+    const tabs = el("div", "fc-tabs", box);
+    tabs.setAttribute("role", "tablist");
+    const panes = el("div", "fc-panes", box);
+    let grid = panes;
     const head = (t: string) => (el("h3", "", grid).textContent = t);
     const row = (label: string) => {
       const r = el("div", "fc-opt", grid);
       el("span", "", r).textContent = label;
       return r;
     };
+    const note = (text: string) => (el("div", "fc-note", grid).textContent = text);
+    const wideRow = () => ((grid.lastElementChild as HTMLElement).style.gridColumn = "1 / -1");
     const slider = <K extends "zoom" | "master" | "music" | "sound" | "pops" | "ambience" | "shake">(label: string, key: K) => {
       const input = document.createElement("input");
       input.type = "range";
@@ -1453,89 +1713,175 @@ export function createHud(controls: Controls): Hud {
       input.max = "1";
       input.step = "0.05";
       input.value = String(settings[key]);
+      input.setAttribute("aria-label", label);
+      navigable(input);
       input.addEventListener("input", () => setSetting(key, Number(input.value)));
       input.addEventListener("change", () => sfx.pick());
       row(label).appendChild(input);
     };
-    const choice = <K extends "camTurn" | "graphics" | "holiday" | "responsiveness">(
+    const choice = <K extends "camTurn" | "graphics" | "holiday" | "responsiveness" | "daytime" | "textSize">(
       label: string,
       key: K,
       options: Array<[Settings[K], string]>,
       onChange?: (v: Settings[K]) => void,
     ) => {
       const seg = el("div", "fc-seg", row(label));
+      seg.setAttribute("role", "radiogroup");
+      seg.setAttribute("aria-label", label);
       const btns = options.map(([v, text]) => {
-        const b = el("div", "seg", seg);
+        const b = navigable(el("div", "seg", seg));
         b.textContent = text;
+        b.setAttribute("role", "radio");
         b.addEventListener("click", () => {
           setSetting(key, v);
-          btns.forEach((n, i) => n.classList.toggle("on", options[i][0] === v));
+          btns.forEach((n, i) => {
+            n.classList.toggle("on", options[i][0] === v);
+            n.setAttribute("aria-checked", String(options[i][0] === v));
+          });
           onChange?.(v);
           sfx.pick();
         });
         b.classList.toggle("on", settings[key] === v);
+        b.setAttribute("aria-checked", String(settings[key] === v));
         return b;
       });
     };
-    const toggle = <K extends "muted" | "chimes" | "calm" | "leftHanded" | "bigButtons" | "vibrate" | "dsMode" | "scoreboard" | "comms" | "overheadNames">(label: string, key: K) => {
-      const t = el("div", "fc-tog", row(label));
-      t.classList.toggle("on", settings[key]);
+    type Flag = "muted" | "chimes" | "calm" | "leftHanded" | "bigButtons" | "vibrate" | "aimAssist" | "batterySaver" | "dsMode" | "scoreboard" | "comms" | "overheadNames" | "reduceMotion";
+    const toggle = <K extends Flag>(label: string, key: K) => {
+      const t = navigable(el("div", "fc-tog", row(label)));
+      t.setAttribute("role", "switch");
+      t.setAttribute("aria-label", label);
+      const sync = () => {
+        t.classList.toggle("on", settings[key]);
+        t.setAttribute("aria-checked", String(settings[key]));
+      };
+      sync();
       t.addEventListener("click", () => {
         setSetting(key, !settings[key]);
-        t.classList.toggle("on", settings[key]);
+        sync();
         // Turning chimes on plays one so you hear what they are.
         if (key === "chimes" && settings[key]) cue("score");
         else sfx.pick();
       });
     };
-    head("SOUND");
-    toggle("Mute all audio", "muted");
-    slider("Master volume", "master");
-    slider("Music", "music");
-    slider("Sound effects", "sound");
-    slider("Pops & weapons", "pops");
-    slider("Weather & ambience", "ambience");
-    toggle("Chimes", "chimes");
-    head("VIEW & SEASON");
-    choice("Graphics", "graphics", [
-      ["low", "LOW"],
-      ["normal", "NORMAL"],
-      ["high", "HIGH"],
-    ]);
-    (grid.lastElementChild as HTMLElement).style.gridColumn = "1 / -1";
-    el("div", "fc-note", grid).textContent = "High adds sun shadows, swaying & falling leaves, grass that bends as you pass, and rich rain weather.";
-    choice("Holiday decor", "holiday", HOLIDAY_OPTIONS.map((h) => [h, h === "auto" ? "AUTO" : h === "off" ? "OFF" : h === "christmas" ? "XMAS" : "SPOOKY"]));
-    (grid.lastElementChild as HTMLElement).style.gridColumn = "1 / -1";
-    slider("Zoom", "zoom");
-    choice("Camera turn", "camTurn", [
-      ["slow", "SLOW"],
-      ["normal", "NORMAL"],
-      ["fast", "FAST"],
-    ]);
-    slider("Screen shake", "shake");
-    toggle("Calm effects", "calm");
-    toggle("Scoreboard", "scoreboard");
-    toggle("Overhead names", "overheadNames");
-    toggle("Battlefield comms", "comms");
-    toggle(PORTAL ? "Upright mode (two screens)" : "DS mode (phone upright)", "dsMode");
-    head("CONTROLS");
-    const respNote = document.createElement("div");
-    respNote.className = "fc-note";
-    const syncRespNote = (preset: Settings["responsiveness"]) => {
-      respNote.textContent = latencyProfile(preset).note;
+    const link = (label: string, text: string, onTap: () => void) => {
+      const b = navigable(el("div", "fc-link", row(label)));
+      b.textContent = text;
+      b.addEventListener("click", () => {
+        sfx.pick();
+        onTap();
+      });
     };
-    choice(
-      "Responsiveness",
-      "responsiveness",
-      RESPONSIVENESS_OPTIONS.map((id) => [id, id.toUpperCase()]),
-      syncRespNote,
-    );
-    (grid.lastElementChild as HTMLElement).style.gridColumn = "1 / -1";
-    syncRespNote(settings.responsiveness);
-    grid.appendChild(respNote);
-    toggle("Left handed", "leftHanded");
-    toggle("Big buttons", "bigButtons");
-    if (typeof navigator.vibrate === "function") toggle("Vibration", "vibrate");
+
+    const TABS: Array<[SettingsTab, string, () => void]> = [
+      [
+        "sound",
+        "SOUND",
+        () => {
+          toggle("Mute all audio", "muted");
+          slider("Master volume", "master");
+          slider("Music", "music");
+          slider("Sound effects", "sound");
+          slider("Pops & weapons", "pops");
+          slider("Weather & ambience", "ambience");
+          toggle("Chimes", "chimes");
+        },
+      ],
+      [
+        "display",
+        "DISPLAY",
+        () => {
+          choice("Graphics", "graphics", [
+            ["low", "LOW"],
+            ["normal", "NORMAL"],
+            ["high", "HIGH"],
+          ]);
+          wideRow();
+          note("High adds sun shadows, swaying & falling leaves, grass that bends as you pass, and rich rain weather.");
+          toggle("Battery saver (30 fps)", "batterySaver");
+          toggle(PORTAL ? "Upright mode (two screens)" : "DS mode (phone upright)", "dsMode");
+          choice("Holiday decor", "holiday", HOLIDAY_OPTIONS.map((h) => [h, h === "auto" ? "AUTO" : h === "off" ? "OFF" : h === "christmas" ? "XMAS" : "SPOOKY"]));
+          wideRow();
+          choice("Time of day", "daytime", DAYTIME_OPTIONS.map((d) => [d, d === "random" ? "MIXED" : d === "day" ? "MIDDAY" : "MY CLOCK"]));
+          wideRow();
+          slider("Zoom", "zoom");
+          choice("Camera turn", "camTurn", [
+            ["slow", "SLOW"],
+            ["normal", "NORMAL"],
+            ["fast", "FAST"],
+          ]);
+          toggle("Scoreboard", "scoreboard");
+          toggle("Overhead names", "overheadNames");
+          toggle("Battlefield comms", "comms");
+        },
+      ],
+      [
+        "controls",
+        "CONTROLS",
+        () => {
+          const respNote = document.createElement("div");
+          respNote.className = "fc-note";
+          const syncRespNote = (preset: Settings["responsiveness"]) => {
+            respNote.textContent = latencyProfile(preset).note;
+          };
+          choice(
+            "Responsiveness",
+            "responsiveness",
+            RESPONSIVENESS_OPTIONS.map((id) => [id, id.toUpperCase()]),
+            syncRespNote,
+          );
+          wideRow();
+          syncRespNote(settings.responsiveness);
+          grid.appendChild(respNote);
+          toggle("Aim assist", "aimAssist");
+          if (typeof navigator.vibrate === "function" || controls.padConnected) toggle("Vibration", "vibrate");
+          link("Keyboard & controller", "CHANGE KEYS", openKeys);
+          wideRow();
+          note("Plays with a keyboard or a game controller too: the arrows or the d-pad move round every menu.");
+        },
+      ],
+      [
+        "access",
+        "ACCESSIBILITY",
+        () => {
+          choice("Text size", "textSize", [
+            ["normal", "NORMAL"],
+            ["large", "LARGE"],
+            ["largest", "LARGEST"],
+          ]);
+          wideRow();
+          toggle("Reduce motion", "reduceMotion");
+          toggle("Calm effects", "calm");
+          note("Reduce motion keeps the camera steady (no zooming out at speed, no sway) and the screen still. Calm effects means fewer sparks and no lightning flash.");
+          slider("Screen shake", "shake");
+          toggle("Big buttons", "bigButtons");
+          toggle("Left handed", "leftHanded");
+        },
+      ],
+    ];
+    const tabEls: HTMLElement[] = [];
+    const show = (id: SettingsTab) => {
+      settingsTab = id;
+      panes.replaceChildren();
+      grid = el("div", "fc-grid", panes);
+      TABS.forEach(([tid], i) => {
+        tabEls[i].classList.toggle("on", tid === id);
+        tabEls[i].setAttribute("aria-selected", String(tid === id));
+      });
+      TABS.find(([tid]) => tid === id)?.[2]();
+      box.scrollTop = 0;
+    };
+    for (const [id, name] of TABS) {
+      const t = navigable(el("div", "tab", tabs));
+      t.textContent = name;
+      t.setAttribute("role", "tab");
+      t.addEventListener("click", () => {
+        if (settingsTab !== id) sfx.pick();
+        show(id);
+      });
+      tabEls.push(t);
+    }
+    show(settingsTab);
     if (new URLSearchParams(location.search).has("dev")) {
       const feelBtn = el("div", "small", box);
       feelBtn.textContent = "Feel tuning";
@@ -1545,7 +1891,9 @@ export function createHud(controls: Controls): Hud {
       });
       el("div", "", box);
     }
-    const more = el("div", "row2", box);
+    // On a short landscape screen the extra buttons and DONE share one line (CSS .foot).
+    const foot = el("div", "foot", box);
+    const more = el("div", "row2", foot);
     button(more, "HOW TO PLAY", "small", openHow);
     if (!isFullscreen() && !PORTAL) {
       const fs = button(more, "FULL SCREEN", "small", () => {
@@ -1553,37 +1901,217 @@ export function createHud(controls: Controls): Hud {
         if (isFullscreen()) fs.remove();
       });
     }
-    button(box, "DONE", "go", () => {
+    button(foot, "DONE", "go", () => {
       c.remove();
       paused = wasPaused;
+    }).dataset.back = "";
+  }
+
+  /**
+   * Keys and pad buttons: each action with its key and its pad button. Tap
+   * one (or choose it with the ring), then press the new key or button; an
+   * action that loses its only one takes the old one in a swap.
+   */
+  function openKeys(): void {
+    const { card: c, box } = card();
+    box.classList.add("wide");
+    el("h1", "sm", box).textContent = "KEYS & CONTROLLER";
+    el("div", "fc-note", box).textContent = "Tap a key or a button to change it, then press the new one. Steering stays on WASD, the arrows, the left stick and the d-pad.";
+    const grid = el("div", "fc-keys", box);
+    const head = el("div", "krow hd", grid);
+    el("span", "", head);
+    el("i", "", head).textContent = "KEY";
+    el("i", "", head).textContent = "PAD";
+    if (window.innerWidth >= 560 && !split) grid.appendChild(head.cloneNode(true));
+    let stop: (() => void) | null = null;
+    let waitTimer = 0;
+    const cancel = () => {
+      stop?.();
+      stop = null;
+      window.clearTimeout(waitTimer);
+    };
+    const chips: Array<() => void> = [];
+    const redraw = () => chips.forEach((f) => f());
+    for (const a of ACTIONS) {
+      const r = el("div", "krow", grid);
+      el("span", "", r).textContent = ACTION_NAMES[a];
+      for (const kind of ["key", "pad"] as const) {
+        const chip = navigable(el("b", `kchip ${kind}`, r));
+        const draw = () => {
+          chip.classList.remove("wait");
+          const now = kind === "key" ? keyBinds()[a] : padBinds()[a];
+          const names = [...new Set(now.map((k) => (typeof k === "number" ? padLabel(k) : keyLabel(k))))];
+          chip.textContent = names.length ? names.slice(0, 2).join(" · ") : "—";
+          chip.classList.toggle("moved", (kind === "key" ? settings.keys : settings.pad)[a] !== undefined);
+        };
+        chips.push(draw);
+        draw();
+        chip.addEventListener("click", () => {
+          cancel();
+          redraw();
+          sfx.pick();
+          chip.classList.add("wait");
+          chip.textContent = kind === "key" ? "PRESS A KEY" : "PRESS A BUTTON";
+          stop = controls.listen(kind, (code) => {
+            stop = null;
+            window.clearTimeout(waitTimer);
+            if (code !== null) {
+              if (kind === "key") setSetting("keys", rebind(DEFAULT_KEYS, settings.keys, a, code as string));
+              else setSetting("pad", rebind(DEFAULT_PAD, settings.pad, a, code as number));
+              sfx.pick();
+            }
+            redraw();
+          });
+          // Nothing pressed: give up after a while.
+          waitTimer = window.setTimeout(() => {
+            cancel();
+            redraw();
+          }, 6000);
+        });
+      }
+    }
+    const padNote = el("div", "fc-note", box);
+    padNote.textContent = controls.padConnected ? "Controller found." : "No controller yet: plug one in or pair it, then press any button on it.";
+    const foot = el("div", "foot", box);
+    const more = el("div", "row2", foot);
+    button(more, "RESET KEYS", "small", () => {
+      cancel();
+      setSetting("keys", {});
+      redraw();
+    });
+    button(more, "RESET PAD", "small", () => {
+      cancel();
+      setSetting("pad", {});
+      redraw();
+    });
+    button(foot, "DONE", "go", () => {
+      cancel();
+      c.remove();
     });
   }
 
-  /** The rules in tiles, matching the colors of the buttons. */
+  /**
+   * The rules in tiles, matching the colors of the buttons: the basics, then a
+   * tab for each mode. Opened from a match, it opens on that match's mode.
+   */
   function openHow(): void {
     const wasPaused = paused;
     paused = true;
     const { card: c, box } = card();
     box.classList.add("wide");
     el("h1", "sm", box).textContent = "HOW TO PLAY";
+    const tabs = el("div", "fc-tabs tight", box);
+    tabs.setAttribute("role", "tablist");
     const how = el("div", "fc-how", box);
+    const foot = el("p", "", box);
+    const k = (a: Action) => keyLabel(keyBinds()[a][0] ?? "");
+    const b = (a: Action) => padLabel(padBinds()[a][0] ?? -1);
     const left = settings.leftHanded ? "right" : "left";
-    const tiles: Array<[string, string, string]> = [
-      ["STEER", "#9b7be8", `Drag on the ${left} or use WASD/Arrows. Land animals stop crisp when you let go.`],
-      ["WATER HOP", "#46b4e8", "Water animals move slowly on land — tap JUMP right as you land for a boost, twice for a big burst!"],
-      ["CONQUEST", "#e8455b", "128v128 over 5 points to 1,000 points. Lead by 400+ to start a 60s dominance win! Deploy Rocket Towers (T) and revive rides as Heli Axolotl."],
-      ["HORDE", "#f0820f", "Defend your flag through up to 50 waves (1–500 enemies). You get 10 hearts, 2× damage, and slower healing."],
-      ["HERO KITS", "#ff6b5b", "Axolotl is the only Medic (heal beam, heal flag & heal cluster bomb). Glide Fish dives on water & summons mini fish. Mammoth, Lion & Wolf bring signature weapons."],
-      ["KILLS & CROWN", "#ff9f1c", "Knockouts heal ½ heart, assists count, and knocking out the crown leader grants 4s of speed & faster fire."],
+    type Tile = [string, string, string];
+    const pages: Array<[string, string, Tile[]]> = [
+      [
+        "basics",
+        "BASICS",
+        [
+          ["STEER", "#9b7be8", `Drag on the ${left}, or use WASD, the arrows or a controller's left stick. Land riders stop crisp when you let go.`],
+          ["JUMP & HOP", "#46b4e8", "Water riders crawl on land: tap JUMP just as you land to hop along faster, twice for a big burst. Land riders are slow in deep water."],
+          ["SPECIALS", "#f0820f", "Mammoth's TRUNK, Lion's ROAR, Glide Fish's ESCORT and Axolotl's HEAL FLAG fill up as they recharge: use them when rivals are close."],
+          ["MEDIC", "#3cbf7a", "Axolotl is the only medic: a heal beam, a Heal Flag and a heal cluster bomb. Glide Fish dives under water and brings mini fish."],
+          ["HEARTS & CROWN", "#ff9f1c", "Hearts grow back over time and each knockout heals ½ heart. Knock out the crown leader for 4s of speed and faster fire."],
+          [
+            "KEYS & PAD",
+            "#2b2340",
+            `Keys: ${k("jump")} jump, ${k("fire")} fire, ${k("item")} item, ${k("special")} special, ${k("board")} scores, ${k("pause")} pause. Controller: ${b("jump")} jump, ${b("fire")} fire, ${b("item")} item, ${b("special")} special. Change them in Settings, Controls.`,
+          ],
+        ],
+      ],
+      [
+        "capture",
+        "CAPTURE",
+        [
+          ["GOAL", "#46b4e8", "Grab a rival flag at their base and carry it home to yours. Most flags home when time runs out wins."],
+          ["STOP THEM", "#e8455b", "A rival with your flag is marked STOP: knock them out and they drop it. Touch your dropped flag (SAVE) to send it home."],
+          ["THE MARKER", "#ffd166", "The marker shows your next goal and how far it is. When it's off screen, it waits beside your rider pointing the way."],
+        ],
+      ],
+      [
+        "hoard",
+        "HOARD",
+        [
+          ["GOAL", "#3cbf7a", `Steal enemy flags and stack them at your base. Each one home adds points: first team to ${fmt(HOARD_TARGET)} wins.`],
+          ["STOP THEM", "#e8455b", "Knock out a rival carrying your flag and it drops. Touch it to send it home before they come back for it."],
+          ["THE MARKER", "#ffd166", "The marker always shows your next job: a flag to grab, home when you're carrying, or a thief to stop."],
+        ],
+      ],
+      [
+        "playful",
+        "PLAYFUL",
+        [
+          ["GOAL", "#ff6b9a", "One flag, and everyone's after it. Grab it and race it to your base, then go again."],
+          ["STEALS", "#e8455b", "Knock out whoever has the flag and it drops for anyone to grab: it changes hands fast."],
+          ["THE MARKER", "#ffd166", "The marker points at the flag, or at your base while you carry it."],
+        ],
+      ],
+      [
+        "deathmatch",
+        "DEATHMATCH",
+        [
+          ["GOAL", "#9b7be8", "Knock out rivals across the islands. The team with the most knockouts after 10 minutes wins."],
+          ["STREAKS", "#ff9f1c", "Knockouts in a row are worth bonus points, and assists count too."],
+          ["THE MARKER", "#ffd166", "The marker points at the nearest rival."],
+        ],
+      ],
+      [
+        "conquest",
+        "CONQUEST",
+        [
+          ["ZONES", "#e8455b", `Stand inside a zone's ring to capture it; more of your team inside captures faster. Held zones earn points: first to ${fmt(CONQUEST_TARGET)} wins.`],
+          ["DOMINANCE", "#ff9f1c", "Lead by 400 or more and a 60 second countdown to a dominance win begins. Close the gap by 50 to stop it."],
+          ["TOWERS & REVIVES", "#5b6ee1", `Deploy a Mini Rocket Tower with TOWER (${k("tower")}). Knocked out, pick where you come back, or wait: a medic can revive your ride.`],
+        ],
+      ],
+      [
+        "horde",
+        "HORDE",
+        [
+          ["GOAL", "#ff9f1c", "Defend your flag through up to 50 waves of 1 to 500 foes. You get 10 hearts and 2× damage, but heal slower."],
+          ["BREAKS", "#3cbf7a", "Between waves there's a short break: heal up and get back beside your flag."],
+          ["THE MARKER", "#ffd166", "If a foe makes off with your flag, the marker shows who to STOP."],
+        ],
+      ],
     ];
-    for (const [name, color, text] of tiles) {
-      const d = el("div", "", how);
-      const b = el("b", "", d);
-      b.textContent = name;
-      b.style.background = color;
-      el("div", "", d).textContent = text;
+    const tabEls: HTMLElement[] = [];
+    const show = (id: string) => {
+      const page = pages.find(([pid]) => pid === id) ?? pages[0];
+      pages.forEach(([pid], i) => {
+        tabEls[i].classList.toggle("on", pid === page[0]);
+        tabEls[i].setAttribute("aria-selected", String(pid === page[0]));
+      });
+      how.replaceChildren();
+      for (const [name, color, text] of page[2]) {
+        const d = el("div", "", how);
+        const tag = el("b", "", d);
+        tag.textContent = name;
+        tag.style.background = color;
+        el("div", "", d).textContent = text;
+      }
+      foot.textContent =
+        page[0] === "basics"
+          ? "Watch for the MISSILE LOCK warning, zoom the minimap (1× to 5×), and check red X marks for recent knockouts."
+          : "The coach pops up with tips the first few times something new happens.";
+    };
+    for (const [id, name] of pages) {
+      const t = navigable(el("div", "tab", tabs));
+      t.textContent = name;
+      t.setAttribute("role", "tab");
+      t.addEventListener("click", () => {
+        sfx.pick();
+        show(id);
+      });
+      tabEls.push(t);
     }
-    el("p", "", box).textContent = "Watch for the MISSILE LOCK warning, zoom the minimap (1× to 5×), and check red X marks for recent knockouts.";
+    // From a match, the rules of that match; from the menus, the basics.
+    show(!root.classList.contains("fc-menu") && liveMatch ? liveMatch.mode : "basics");
     button(box, "GOT IT", "go", () => {
       c.remove();
       paused = wasPaused;
@@ -1635,9 +2163,11 @@ export function createHud(controls: Controls): Hud {
 
   // Settings that change the layout take effect at once.
   const applyLayout = () => {
+    root.style.setProperty("--fc-ts", String(TEXT_SCALE[settings.textSize]));
+    root.classList.toggle("fc-still", settings.reduceMotion);
     root.classList.toggle("fc-left", settings.leftHanded);
     root.classList.toggle("fc-big", settings.bigButtons);
-    hint.textContent = split ? "Drag here to steer" : `Drag on the ${settings.leftHanded ? "right" : "left"} to steer`;
+    hint.textContent = steerText();
     // The scoreboard switched on or off: the map takes back its room or gives it up.
     if (settings.scoreboard !== boardSetting) {
       boardSetting = settings.scoreboard;
@@ -1678,9 +2208,157 @@ export function createHud(controls: Controls): Hud {
   };
   let hintTimer = 8;
 
+  const coachTip = el("div", "fc-coach", root);
+  let nudgeAge = 0;
+  /** Keep a tip clear of the thumb buttons: slide it sideways, and narrow it if it has to. */
+  const nudgeTip = () => {
+    coachTip.style.marginLeft = "0px";
+    coachTip.style.maxWidth = "";
+    if (!coachTip.classList.contains("on")) return;
+    const base = root.getBoundingClientRect();
+    const buttons = [...pad.querySelectorAll<HTMLElement>(".fc-btn")].map((n) => n.getBoundingClientRect()).filter((q) => q.width > 0);
+    for (let pass = 0; pass < 2; pass++) {
+      // Layout boxes, not the screen's: the pop-in scales the tip as it lands.
+      const w = coachTip.offsetWidth;
+      const left = base.left + coachTip.offsetLeft - w / 2;
+      const top = base.top + coachTip.offsetTop;
+      const bottom = top + coachTip.offsetHeight;
+      const mid = left + w / 2;
+      let from = 8;
+      let to = window.innerWidth - 8;
+      for (const q of buttons) {
+        if (q.bottom <= top || q.top >= bottom) continue;
+        if ((q.left + q.right) / 2 > mid) to = Math.min(to, q.left - 10);
+        else from = Math.max(from, q.right + 10);
+      }
+      const room = to - from;
+      if (room < 200) return;
+      if (w > room) {
+        coachTip.style.maxWidth = `${Math.floor(room)}px`;
+        continue;
+      }
+      const at = Math.max(from, Math.min(to - w, left));
+      if (at !== left) coachTip.style.marginLeft = `${Math.round(at - left)}px`;
+      return;
+    }
+  };
+  const threatEls: HTMLElement[] = [];
+  let holding = false;
   return {
     get paused() {
-      return paused;
+      return paused || holding;
+    },
+    hold(on, keep, duck = true) {
+      holding = on;
+      root.classList.toggle("fc-hold", on);
+      for (const c of root.children) (c as HTMLElement).classList.toggle("fc-keep", on && c === keep);
+      music.duck(on && duck);
+    },
+    scoreboard(open) {
+      boardHeld = open;
+      setBoardOpen(open);
+    },
+    waypoint(w) {
+      if (!w) {
+        way.classList.remove("on");
+        wayGoal = null;
+        wayAt = null;
+        return;
+      }
+      wayGoal = w.goal;
+      const now = performance.now();
+      const dt = wayLast ? Math.min(0.1, (now - wayLast) / 1000) : 0;
+      wayLast = now;
+      way.classList.add("on");
+      way.classList.toggle("near", w.goal.dist < NEAR);
+      if (w.goal.color !== wayColor) {
+        wayColor = w.goal.color;
+        wayChip.style.setProperty("--wc", wayColor);
+        wayChip.classList.toggle("ink", inkOn(wayColor) === "ink");
+      }
+      const dist = distanceText(w.goal.dist);
+      if (wayLabel.textContent !== w.goal.label || wayDist.textContent !== dist) {
+        const resize = wayLabel.textContent !== w.goal.label || (wayDist.textContent ?? "").length !== dist.length;
+        wayLabel.textContent = w.goal.label;
+        wayDist.textContent = dist;
+        if (resize) wayHalf = { w: wayChip.offsetWidth / 2, h: wayChip.offsetHeight / 2 };
+      }
+      // Keep clear of the safe area and of the bar under the score; measured
+      // now and then, not every frame, as reading the layout costs.
+      const v = w.view;
+      const tipOn = coachTip.classList.contains("on");
+      const key = `${v.left},${v.top},${v.width},${v.height},${tipOn ? coachTip.textContent?.length : 0}`;
+      if (key !== wayPadKey || --wayPadAge <= 0) {
+        wayPadKey = key;
+        wayPadAge = 90;
+        const sa = readInsets();
+        const ir = { top: sa.top, left: sa.left, right: window.innerWidth - sa.right, bottom: window.innerHeight - sa.bottom };
+        const tr = tick.getBoundingClientRect();
+        const under = tr.height > 0 && tr.bottom > v.top && tr.bottom < v.top + v.height * 0.5;
+        let top = under ? tr.bottom - v.top + 8 : Math.max(0, ir.top - v.top) + 10;
+        // A coach tip up top counts as part of the top bar while it shows.
+        if (tipOn) {
+          const cr = coachTip.getBoundingClientRect();
+          if (cr.bottom > v.top && cr.bottom < v.top + v.height * 0.6) top = Math.max(top, cr.bottom - v.top + 6);
+        }
+        wayPad = {
+          top,
+          right: Math.max(0, v.left + v.width - ir.right) + 12,
+          bottom: Math.max(0, v.top + v.height - ir.bottom) + 14,
+          left: Math.max(0, ir.left - v.left) + 12,
+        };
+      }
+      const { w: hw, h: hh } = wayHalf;
+      // Over the goal the chip stands on its arrow, so it needs its whole height above the point.
+      const pad = { top: wayPad.top + hh * 2 + 14, right: wayPad.right + hw, bottom: wayPad.bottom + hh + 12, left: wayPad.left + hw };
+      const orbit = Math.min(115, v.height * 0.3);
+      const spot = placeMarker(w.ndcX, w.ndcY, w.behind, w.turn, { x: w.meX, y: w.meY }, v, pad, orbit);
+      // Over the goal it sticks to it; beside you it glides, and it glides between the two.
+      const k = !wayAt || (spot.over && wayOver) ? 1 : 1 - Math.exp(-dt * 14);
+      const x = wayAt ? wayAt.x + (spot.x - wayAt.x) * k : spot.x;
+      const y = wayAt ? wayAt.y + (spot.y - wayAt.y) * k : spot.y;
+      wayAt = { x, y };
+      way.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;
+      if (spot.over !== wayOver || spot.over === false) {
+        wayOver = spot.over;
+        if (spot.over) {
+          wayChip.style.transform = "translate(-50%,calc(-100% - 12px))";
+          wayArrow.style.transform = `translate(0,-6px) rotate(${Math.PI}rad)`;
+        } else {
+          wayChip.style.transform = "translate(-50%,-50%)";
+          const a = spot.angle;
+          wayArrow.style.transform = `translate(${(Math.sin(a) * (hw + 9)).toFixed(1)}px,${(-Math.cos(a) * (hh + 9)).toFixed(1)}px) rotate(${a.toFixed(3)}rad)`;
+        }
+      }
+    },
+    threats(list) {
+      while (threatEls.length < list.length) {
+        const a = el("div", "fc-threat", root);
+        el("i", "", a);
+        threatEls.push(a);
+      }
+      threatEls.forEach((a, i) => {
+        const t = list[i];
+        a.style.display = t ? "block" : "none";
+        if (t) a.style.transform = `translate(${t.x.toFixed(1)}px,${t.y.toFixed(1)}px) rotate(${t.angle.toFixed(3)}rad)`;
+      });
+    },
+    coach(text, praise = false) {
+      coachTip.classList.toggle("on", !!text);
+      // While a tip teaches, the small scoreboard steps back so the two never overlap.
+      root.classList.toggle("fc-tipping", !!text);
+      coachTip.classList.toggle("praise", praise);
+      if (text && coachTip.textContent !== text) {
+        coachTip.textContent = text;
+        // Replay the pop-in for each new tip.
+        coachTip.classList.remove("pop");
+        void coachTip.offsetWidth;
+        coachTip.classList.add("pop");
+        nudgeTip();
+      } else if (text && ++nudgeAge % 20 === 0) {
+        // Buttons come and go (a special, a tower): check again now and then.
+        nudgeTip();
+      }
     },
     root,
     setOnline(on) {
@@ -1735,15 +2413,13 @@ export function createHud(controls: Controls): Hud {
       menu.setAttribute("role", "menu");
       const items: HTMLElement[] = [];
       const leave = (then: () => void) => {
-        document.removeEventListener("keydown", keys);
         t.remove();
         then();
       };
       const item = (text: string, cls: string, onTap: () => void) => {
-        const b = el("div", `item ${cls}`, menu);
+        const b = navigable(el("div", `item ${cls}`, menu));
         b.textContent = text;
         b.setAttribute("role", "menuitem");
-        b.tabIndex = 0;
         b.addEventListener("click", (e) => {
           e.stopPropagation();
           onTap();
@@ -1754,7 +2430,6 @@ export function createHud(controls: Controls): Hud {
       };
       item("PLAY", "play", () => {
         sfx.go();
-        document.removeEventListener("keydown", keys);
         t.classList.add("out");
         window.setTimeout(() => leave(actions.onPlay), 200);
       });
@@ -1762,6 +2437,13 @@ export function createHud(controls: Controls): Hud {
         sfx.pick();
         openSettings();
       });
+      const onBook = actions.onBook;
+      if (onBook) {
+        item("COLLECTION", "", () => {
+          sfx.pick();
+          onBook();
+        });
+      }
       const onOnline = actions.onOnline;
       if (onOnline && !PORTAL) {
         item("MULTIPLAYER", "", () => {
@@ -1781,16 +2463,6 @@ export function createHud(controls: Controls): Hud {
         at = i;
         items.forEach((b, k) => b.classList.toggle("sel", k === at));
       }
-      function keys(e: KeyboardEvent) {
-        if (!t.isConnected) return document.removeEventListener("keydown", keys);
-        if (root.querySelector(".fc-card")) return;
-        if (e.key === "ArrowDown" || e.key === "s" || e.key === "S") choose((at + 1) % items.length);
-        else if (e.key === "ArrowUp" || e.key === "w" || e.key === "W") choose((at - 1 + items.length) % items.length);
-        else if ((e.key === "Enter" || e.key === " ") && at >= 0) items[at].click();
-        else return;
-        e.preventDefault();
-      }
-      document.addEventListener("keydown", keys);
       el("div", "foot", t).textContent = `${GAME_NAME.toUpperCase()} · v1.0`;
       t.addEventListener("pointerdown", (e) => e.stopPropagation());
     },
@@ -1814,6 +2486,13 @@ export function createHud(controls: Controls): Hud {
       if (tag) tag.textContent = titleTag(points);
     },
     update(m, c, camYaw, deathMarks = [], dt = 1 / 60) {
+      refreshHints();
+      // Tab or the pad's View button, held: the whole scoreboard.
+      if (c.boardHeld !== shownBoardHeld) {
+        shownBoardHeld = c.boardHeld;
+        boardHeld = c.boardHeld;
+        setBoardOpen(c.boardHeld);
+      }
       const myId = m.localPlayerId;
       const me = m.players[myId] ?? m.players[0];
       const myTeam: 0 | 1 = me?.team ?? 0;
@@ -1940,6 +2619,7 @@ export function createHud(controls: Controls): Hud {
       if (me.item !== shownItem) {
         shownItem = me.item;
         item.textContent = me.item ? ITEMS[me.item].name : "ITEM";
+        badge(item);
         item.classList.toggle("has", !!me.item);
       }
       const running: Array<[string, number, string]> = [
@@ -2087,6 +2767,7 @@ export function createHud(controls: Controls): Hud {
         if (specialBtn.dataset.lbl !== html) {
           specialBtn.dataset.lbl = html;
           specialBtn.innerHTML = html;
+          badge(specialBtn);
         }
       }
 
@@ -2109,7 +2790,7 @@ export function createHud(controls: Controls): Hud {
       if (flyer) {
         if (me.def.special === "healbeam") {
           const locked = me.healTarget >= 0;
-          jumpLook = locked ? "<small>HEAL</small>SWITCH" : "<small>HEAL</small>BEAM";
+          jumpLook = locked ? "<small>HEALING</small>HOLD" : "<small>HOLD TO</small>HEAL";
           jumpBg = locked ? "#2fd48c" : "#3cbf7a";
         } else if (me.def.special === "glidedive") {
           const overWater = isWater(me.x, me.z);
@@ -2148,11 +2829,13 @@ export function createHud(controls: Controls): Hud {
       if (jumpLook !== shownJump) {
         shownJump = jumpLook;
         jump.innerHTML = jumpLook;
+        badge(jump);
         jump.classList.toggle("fly", flyer);
       }
       if (thrLook !== shownThrow) {
         shownThrow = thrLook;
         thr.innerHTML = thrLook;
+        badge(thr);
         thr.classList.toggle("fly", flyer || me.def.id === "mammoth");
       }
       if (jumpBg !== shownJumpBg) jump.style.background = shownJumpBg = jumpBg;
@@ -2192,64 +2875,8 @@ export function createHud(controls: Controls): Hud {
       else if (told) roll(newsFace(told));
       pad.classList.toggle("medic", me.medic);
       boardTick = (boardTick + 1) % 10;
+      if (boardOpen && !boardHeld && (boardOpenT -= dt) <= 0) setBoardOpen(false);
       if (boardTick === 0) drawBoard(m);
-
-      // Objective compass arrow.
-      let tx = NaN;
-      let tz = NaN;
-      let color: string = TEAMS[1].color;
-      if (m.mode === "deathmatch") {
-        let best = Infinity;
-        for (const o of m.players) {
-          if (o.team === me.team || o.out > 0) continue;
-          const d = Math.hypot(o.x - me.x, o.z - me.z);
-          if (d < best) {
-            best = d;
-            tx = o.x;
-            tz = o.z;
-          }
-        }
-        color = TEAMS[1].color;
-      } else if (isConquest) {
-        let best = Infinity;
-        for (const cf of m.controlFlags) {
-          if (cf.owner === me.team && !cf.contested) continue;
-          const d = Math.hypot(cf.x - me.x, cf.z - me.z);
-          if (d < best) {
-            best = d;
-            tx = cf.x;
-            tz = cf.z;
-            color = cf.owner === 1 - myTeam ? TEAMS[1].color : FLAG_FREE;
-          }
-        }
-      } else if (m.flags.length > 0 && isCapturePromptAllowed(m.mode) && me.carrying >= 0) {
-        const home = nearestBase(m, me.team, me.x, me.z);
-        tx = home.x;
-        tz = home.z;
-        color = TEAMS[0].color;
-      } else if (m.flags.length > 0 && isCapturePromptAllowed(m.mode)) {
-        let best = Infinity;
-        for (const f of m.flags) {
-          const steal = f.team !== me.team && f.state !== "carried";
-          const save = f.team === me.team && f.state === "dropped";
-          if (!steal && !save) continue;
-          const d = Math.hypot(f.x - me.x, f.z - me.z);
-          if (d < best) {
-            best = d;
-            tx = f.x;
-            tz = f.z;
-            color = TEAMS[visTeam(f.owner)].color;
-          }
-        }
-      }
-      if (Number.isFinite(tx)) {
-        arrow.style.display = "flex";
-        const ang = Math.atan2(tx - me.x, tz - me.z) - camYaw;
-        arrow.style.transform = `rotate(${-ang}rad)`;
-        (arrow.firstChild as HTMLElement).style.borderBottomColor = color;
-      } else {
-        arrow.style.display = "none";
-      }
 
       // Screen-edge arrows to your team's flag carrier and (optionally) the enemy carrier.
       const showCarrierArrows = m.flags.length > 0 && isCapturePromptAllowed(m.mode) && !m.over;
@@ -2331,7 +2958,7 @@ export function createHud(controls: Controls): Hud {
         for (let i = mapPings.length - 1; i >= 0; i--) {
           if (now - mapPings[i].at > 2600) mapPings.splice(i, 1);
         }
-        drawMap(mctx, mapBg, m, map.width, map.height, !!split, myName, settings.mapZoom, deathMarks, mapPings);
+        drawMap(mctx, mapBg, m, map.width, map.height, !!split, myName, settings.mapZoom, deathMarks, mapPings, wayGoal);
       }
 
       if (vigTimer > 0) {
@@ -2548,7 +3175,7 @@ export function createHud(controls: Controls): Hud {
         (next && nextIds.length ? ` · NEXT: ${nextIds.map(unlockName).join(", ").toUpperCase()} AT ${fmt(next.at)}` : "");
 
       if (daily) {
-        const line = el("div", `fc-today${daily.done ? " done" : ""}${daily.hot && !daily.done ? " hot" : ""}`, step1);
+        const line = navigable(el("div", `fc-today${daily.done ? " done" : ""}${daily.hot && !daily.done ? " hot" : ""}`, step1));
         el("b", "", line).textContent = `DAILY: ${daily.goal}`;
         el("em", "", line).textContent = daily.done
           ? `DONE${daily.streak > 1 ? ` · ${daily.streak} DAYS IN A ROW` : ""}`
@@ -2569,7 +3196,7 @@ export function createHud(controls: Controls): Hud {
         const locked = !open.has(def.id);
         const mapList = worldsForMode(def.id);
         const unlockedCount = mapList.filter((w) => open.has(w.id)).length;
-        const card = el("div", `fc-modecard${locked ? " locked" : ""}`, modeGrid);
+        const card = navigable(el("div", `fc-modecard${locked ? " locked" : ""}`, modeGrid));
         const bar = el("div", "bar", card);
         bar.style.background = def.accent;
         const head = el("div", "head", card);
@@ -2595,7 +3222,7 @@ export function createHud(controls: Controls): Hud {
       }
 
       // ── STEP 2: FILTERED MAP SELECTION ────────────────────────────────────
-      const modeChip = el("div", "fc-modechip", step2);
+      const modeChip = navigable(el("div", "fc-modechip", step2));
       modeChip.addEventListener("pointerdown", (e) => e.stopPropagation());
       modeChip.addEventListener("click", () => {
         sfx.pick();
@@ -2619,7 +3246,7 @@ export function createHud(controls: Controls): Hud {
           const locked = !open.has(w.id);
           const rec = !locked && w.bestModes.includes(mInfo.matchTag);
           const best = progress.best[w.id];
-          const card = el("div", `fc-mcard${locked ? " locked" : ""}${w.id === world ? " on" : ""}`, mapGrid);
+          const card = navigable(el("div", `fc-mcard${locked ? " locked" : ""}${w.id === world ? " on" : ""}`, mapGrid));
           const bar = el("div", "bar", card);
           bar.style.background = `linear-gradient(90deg, ${w.palette.grassLow} 0%, ${w.palette.sand} 52%, ${w.palette.waterShallow} 100%)`;
           const head = el("div", "head", card);
@@ -2658,8 +3285,40 @@ export function createHud(controls: Controls): Hud {
       const mkGrid = el("div", "fc-mk-grid", mkWrap);
       mkGrid.addEventListener("pointerdown", (e) => e.stopPropagation());
 
+      // The rider you're looking at, in full: its role, attack and special, and whether it suits this map.
+      const detail = el("div", "fc-mk-detail", mkWrap);
+      let shown = current;
+      const showRider = (id: string) => {
+        shown = id;
+        const a = ANIMALS[id];
+        if (!a) return;
+        const facts = riderFacts(a);
+        detail.replaceChildren();
+        const hd = el("div", "hd", detail);
+        el("b", "", hd).textContent = a.name;
+        const clsChip = el("span", "chip", hd);
+        clsChip.textContent = facts.cls.toUpperCase();
+        clsChip.style.background = CLASS_COLORS[a.cls];
+        const roleChip = el("span", "chip", hd);
+        roleChip.textContent = facts.role.toUpperCase();
+        roleChip.style.background = a.medic ? "#2fd48c" : PALETTE.ink;
+        if (bestOn(worldById(world), a)) el("span", "chip best", hd).textContent = "★ BEST HERE";
+        if (!open.has(id)) el("span", "chip lock", hd).textContent = `LOCKED · ${fmt(pointsToGo(costOf(id), progress.points))} PTS TO GO`;
+        else if (!allowedOn(id, world)) el("span", "chip lock", hd).textContent = "NOT ON THIS MAP";
+        el("div", "perk", detail).textContent = `${facts.role}: ${facts.roleLine}. ${a.perk}.`;
+        const kit = el("div", "kit", detail);
+        const line = (tag: string, text: string) => {
+          const row = el("span", "", kit);
+          el("em", "", row).textContent = tag;
+          row.append(text);
+        };
+        line("ATTACK", facts.attack);
+        line("SPECIAL", facts.special);
+      };
+
       const tiles = new Map<string, HTMLElement>();
       const pick = (id: string) => {
+        showRider(id);
         if (!open.has(id) || !allowedOn(id, world)) {
           const tile = tiles.get(id);
           if (tile) nope(tile);
@@ -2672,23 +3331,36 @@ export function createHud(controls: Controls): Hud {
       };
 
       for (const id of ANIMAL_IDS) {
-        const tile = animalTile(ANIMALS[id], mkGrid);
+        const tile = navigable(animalTile(ANIMALS[id], mkGrid));
         if (!open.has(id)) {
           tile.classList.add("locked");
-          el("div", "lock", tile).textContent = `LOCKED · ${fmt(costOf(id))} PTS`;
+          const lock = el("div", "lock", tile);
+          el("b", "", lock).textContent = "LOCKED";
+          el("span", "", lock).textContent = `${fmt(pointsToGo(costOf(id), progress.points))} PTS TO GO`;
         }
         tile.addEventListener("click", () => pick(id));
+        // A mouse over a tile, or the ring on it, shows that rider without picking it.
+        tile.addEventListener("pointerenter", (e) => {
+          if (e.pointerType === "mouse") showRider(id);
+        });
+        tile.addEventListener("pointerleave", (e) => {
+          if (e.pointerType === "mouse") showRider(current);
+        });
+        tile.addEventListener("fc-focus", () => showRider(id));
         tiles.set(id, tile);
       }
 
       function refreshTiles(): void {
         if (!tiles.size) return;
+        const here = worldById(world);
         tiles.forEach((tile, id) => {
           const banned = open.has(id) && !allowedOn(id, world);
           tile.classList.toggle("banned", banned);
           tile.querySelector(".ban")?.remove();
           if (banned) el("div", "lock ban", tile).textContent = "NOT ON THIS MAP";
+          tile.classList.toggle("best", bestOn(here, ANIMALS[id]));
         });
+        showRider(shown);
         if (!open.has(current) || !allowedOn(current, world)) {
           const swap = allowedPick(current, world);
           const choice =
@@ -2701,6 +3373,7 @@ export function createHud(controls: Controls): Hud {
         } else {
           tiles.forEach((t, key) => t.classList.toggle("on", key === current));
         }
+        if (shown !== current && open.has(shown) && allowedOn(shown, world)) showRider(current);
         refreshPlayBtn();
       }
 
@@ -2714,7 +3387,7 @@ export function createHud(controls: Controls): Hud {
       const sizes = el("div", "fc-seg", sizeGroup);
       const sizeBtns = new Map<number, HTMLElement>();
       for (const def of MAPS) {
-        const b = el("div", def.gigantic ? "fc-size big" : "fc-size", sizes);
+        const b = navigable(el("div", def.gigantic ? "fc-size big" : "fc-size", sizes));
         b.textContent = `${def.size}v${def.size}`;
         el("small", "", b).textContent = def.gigantic ? "GIGANTIC" : def.size === 8 ? "CLASSIC" : "BIG";
         b.addEventListener("click", () => {
@@ -2745,6 +3418,7 @@ export function createHud(controls: Controls): Hud {
         inp.min = String(min);
         inp.max = String(max);
         inp.value = String(value);
+        navigable(inp);
         const sync = () => (txt.textContent = `${label} ${inp.value}`);
         inp.addEventListener("input", () => {
           onChange(Number(inp.value));
@@ -2776,7 +3450,7 @@ export function createHud(controls: Controls): Hud {
         ["medium", "MEDIUM", "FAIR"],
         ["hard", "HARD", "SHARP"],
       ] as const) {
-        const b = el("div", "fc-size", diffs);
+        const b = navigable(el("div", "fc-size", diffs));
         b.textContent = name;
         el("small", "", b).textContent = desc;
         b.addEventListener("click", () => {
@@ -2789,13 +3463,13 @@ export function createHud(controls: Controls): Hud {
       diffBtns.forEach((n, k) => n.classList.toggle("on", k === difficulty));
 
       const dockActions = el("div", "fc-mk-actions", dock);
-      const summary = el("div", "fc-sum", dockActions);
+      const summary = navigable(el("div", "fc-sum", dockActions));
       summary.addEventListener("click", () => {
         sfx.pick();
         showStep(2);
       });
 
-      const play = el("div", "fc-play", dockActions);
+      const play = navigable(el("div", "fc-play", dockActions), { press: "down" });
       play.textContent = "PLAY";
 
       function refreshPlayBtn(): void {
@@ -2981,6 +3655,24 @@ export function createHud(controls: Controls): Hud {
           window.setTimeout(() => (fill.style.width = `${Math.round(((progress.points - prevAt) / span) * 100)}%`), 500);
         }
       }
+      // The long game: the animal's mastery, stars won here, and anything new to wear.
+      if (award?.mastery) {
+        const mx = award.mastery;
+        const up = mx.to > mx.from;
+        const line = el("div", `fc-mastery${up ? " up" : ""}`, box);
+        line.textContent = up
+          ? `${me.def.name.toUpperCase()} MASTERY LEVEL ${mx.to}${mx.to >= MAX_LEVEL ? " · MAX!" : "!"}`
+          : `+${fmt(mx.gained)} ${me.def.name.toUpperCase()} MASTERY · LEVEL ${mx.to}`;
+      }
+      if (award?.stars) {
+        const st = award.stars;
+        const what = [st & 1 ? "WIN" : "", st & 2 ? "WIN ON HARD" : ""].filter(Boolean).join(" + ");
+        el("div", "fc-mastery up", box).textContent = `★ NEW STAR${st & 1 && st & 2 ? "S" : ""} ON ${worldById(m.world.id).name.toUpperCase()}: ${what}`;
+      }
+      if (award?.gifts?.length) {
+        const opened = el("div", "", box);
+        for (const id of award.gifts) el("span", "fc-new", opened).textContent = `NEW LOOK: ${(cosmetic(id)?.name ?? id).toUpperCase()}`;
+      }
       // Today's Flag: the goal, and the bonus and streak when it's cleared.
       if (daily) {
         const line = el("div", `fc-daily${daily.done ? " done" : ""}`, box);
@@ -2992,9 +3684,9 @@ export function createHud(controls: Controls): Hud {
           : `DAILY: ${daily.goal} ${daily.have}/${daily.n}`;
       }
       const btns = el("div", "row2", box);
-      const again = el("div", "go", btns);
+      const again = navigable(el("div", "go", btns), { press: "down", primary: true });
       again.textContent = onl?.again ?? (daily && !daily.done ? "TRY AGAIN" : "PLAY AGAIN");
-      const change = el("div", "go alt", btns);
+      const change = navigable(el("div", "go alt", btns), { press: "down" });
       change.textContent = onl?.change ?? (daily ? "MENU" : "CHANGE SETUP");
       card.addEventListener("pointerdown", (e) => e.stopPropagation());
       again.addEventListener("pointerdown", (e) => {
@@ -3069,6 +3761,8 @@ function animalTile(a: AnimalDef, parent: HTMLElement): HTMLElement {
   const tile = el("div", "fc-tile", parent);
   const topRow = el("div", "toprow", tile);
   el("b", "", topRow).textContent = a.medic ? `${a.name} · MEDIC` : a.name;
+  // Lit when the map's own list of best riders names this one (the .best class).
+  el("i", "star", topRow).textContent = "★";
   const cls = el("span", "cls", topRow);
   cls.style.background = a.medic ? "#2fd48c" : CLASS_COLORS[a.cls];
   cls.title = a.medic ? "MEDIC · AIR" : a.cls.toUpperCase();
@@ -3084,6 +3778,7 @@ function animalTile(a: AnimalDef, parent: HTMLElement): HTMLElement {
     fill.style.width = `${Math.round(Math.max(0.08, Math.min(1, v)) * 100)}%`;
     fill.style.background = color;
   }
+  el("div", "role", tile).textContent = a.medic ? "Medic" : STYLE_NAMES[a.style];
   const perk = el("div", "perk", tile);
   el("strong", "", perk).textContent = `${STYLE_NAMES[a.style]}. `;
   perk.append(a.perk);
@@ -3253,6 +3948,7 @@ function drawMap(
   zoom = 1,
   deathMarks: readonly DeathMark[] = [],
   pings: readonly MapPing[] = [],
+  goal: Goal | null = null,
 ): void {
   ctx.clearRect(0, 0, w, h);
   ctx.save();
@@ -3384,28 +4080,105 @@ function drawMap(
     ctx.fillText(String(i + 1), cx, cy + 0.5 * s);
   }
 
+  // Teammates are round blue dots with a white rim; enemies are bigger red
+  // diamonds with a dark rim, drawn over them so a crowd never hides one. The
+  // shape tells them apart as much as the color does.
   const dot = m.players.length > 80 ? 1.35 : m.players.length > 40 ? 1.6 : m.players.length > 20 ? 2.2 : 3;
+  const foeDot = dot * 1.45;
+  const now = performance.now();
+  const threatPulse = (now % 900) / 900;
+  ctx.beginPath();
   for (const p of m.players) {
-    if (p.id === myId) continue;
-    // Downed teammates in Conquest show as green revive crosses.
-    if (p.out > 0) {
-      if (p.downed && p.team === myTeam) {
-        const [dx, dy] = at(p.x, p.z);
-        ctx.fillStyle = "#3cbf7a";
-        ctx.fillRect(dx - 3.2 * s, dy - 1.1 * s, 6.4 * s, 2.2 * s);
-        ctx.fillRect(dx - 1.1 * s, dy - 3.2 * s, 2.2 * s, 6.4 * s);
-      }
+    if (p.id === myId || p.team !== myTeam || p.out > 0) continue;
+    const [px, py] = at(p.x, p.z);
+    const r = dot * s;
+    ctx.moveTo(px + r, py);
+    ctx.arc(px, py, r, 0, Math.PI * 2);
+  }
+  ctx.fillStyle = TEAMS[0].color;
+  ctx.fill();
+  ctx.strokeStyle = "rgba(255,255,255,.9)";
+  ctx.lineWidth = Math.max(0.6, dot * 0.35) * s;
+  ctx.stroke();
+  // Downed teammates in Conquest show as green revive crosses.
+  ctx.fillStyle = "#3cbf7a";
+  for (const p of m.players) {
+    if (p.out <= 0 || !p.downed || p.team !== myTeam || p.id === myId) continue;
+    const [dx, dy] = at(p.x, p.z);
+    ctx.fillRect(dx - 3.2 * s, dy - 1.1 * s, 6.4 * s, 2.2 * s);
+    ctx.fillRect(dx - 1.1 * s, dy - 3.2 * s, 2.2 * s, 6.4 * s);
+  }
+  // Enemies, and which of them are close enough to you to be a threat.
+  const threatR = 34;
+  const near: Array<{ x: number; y: number; d: number; r: number }> = [];
+  const off: Array<{ x: number; y: number; d: number }> = [];
+  ctx.beginPath();
+  for (const p of m.players) {
+    if (p.team === myTeam || p.out > 0) continue;
+    const [px, py] = at(p.x, p.z);
+    const d = me ? Math.hypot(p.x - me.x, p.z - me.z) : Infinity;
+    if (px < -2 || py < -2 || px > w + 2 || py > h + 2) {
+      // Off the zoomed map: a pip at the edge for the nearest few.
+      if (d < threatR * 2.2) off.push({ x: px, y: py, d });
       continue;
     }
-    const thief = p.carrying >= 0 && p.team !== myTeam;
+    const thief = p.carrying >= 0;
+    const r = (thief ? Math.max(foeDot, 4.2) : foeDot) * s;
+    ctx.moveTo(px, py - r);
+    ctx.lineTo(px + r, py);
+    ctx.lineTo(px, py + r);
+    ctx.lineTo(px - r, py);
+    ctx.closePath();
+    if (me && me.out <= 0 && d < threatR) near.push({ x: px, y: py, d, r });
+  }
+  ctx.fillStyle = TEAMS[1].color;
+  ctx.fill();
+  ctx.strokeStyle = "#2b2340";
+  ctx.lineWidth = Math.max(0.7, dot * 0.4) * s;
+  ctx.stroke();
+  // Enemy flag carriers wear a white ring.
+  for (const p of m.players) {
+    if (p.team === myTeam || p.out > 0 || p.carrying < 0) continue;
     const [px, py] = at(p.x, p.z);
-    ctx.fillStyle = TEAMS[visTeam(p.team)].color;
     ctx.beginPath();
-    ctx.arc(px, py, (thief ? Math.max(dot, 3.4) : dot) * s, 0, Math.PI * 2);
-    ctx.fill();
-    if (thief) {
-      ctx.strokeStyle = "#ffffff";
-      ctx.lineWidth = 2 * s;
+    ctx.arc(px, py, (Math.max(foeDot, 4.2) + 1.6) * s, 0, Math.PI * 2);
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 1.6 * s;
+    ctx.stroke();
+  }
+  // Enemies near you pulse a red ring, nearest first, so you see what's on you.
+  near.sort((a, b) => a.d - b.d);
+  ctx.strokeStyle = "#ff2a3d";
+  ctx.lineWidth = 1.4 * s;
+  ctx.globalAlpha = 0.95 * (1 - threatPulse);
+  ctx.beginPath();
+  for (let i = 0; i < Math.min(near.length, 8); i++) {
+    const n = near[i];
+    const r = (foeDot + 2 + threatPulse * 5) * s;
+    ctx.moveTo(n.x + r, n.y);
+    ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
+  }
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+  if (off.length && me && me.out <= 0) {
+    off.sort((a, b) => a.d - b.d);
+    const [mx, my] = at(me.x, me.z);
+    const pad = 5 * s;
+    for (let i = 0; i < Math.min(off.length, 6); i++) {
+      const o = off[i];
+      const ang = Math.atan2(o.y - my, o.x - mx);
+      const ex = Math.min(w - pad, Math.max(pad, o.x));
+      const ey = Math.min(h - pad, Math.max(pad, o.y));
+      const len = 4.2 * s;
+      ctx.beginPath();
+      ctx.moveTo(ex + Math.cos(ang) * len, ey + Math.sin(ang) * len);
+      ctx.lineTo(ex + Math.cos(ang + 2.4) * len, ey + Math.sin(ang + 2.4) * len);
+      ctx.lineTo(ex + Math.cos(ang - 2.4) * len, ey + Math.sin(ang - 2.4) * len);
+      ctx.closePath();
+      ctx.fillStyle = TEAMS[1].color;
+      ctx.fill();
+      ctx.strokeStyle = "#2b2340";
+      ctx.lineWidth = 1 * s;
       ctx.stroke();
     }
   }
@@ -3433,9 +4206,26 @@ function drawMap(
     const [fx, fy] = at(c.x, c.z);
     mapPin(ctx, fx, fy, TEAMS[visTeam(f.owner)].color, s * (f.state === "home" ? 0.9 : 1.1));
   }
+  // Your goal (the same one the marker on screen points to): a ring that
+  // breathes, held at the map's edge when the zoomed map doesn't reach it.
+  if (goal && me && me.out <= 0) {
+    let [gx, gy] = at(goal.x, goal.z);
+    const edge = 7 * s;
+    gx = Math.min(w - edge, Math.max(edge, gx));
+    gy = Math.min(h - edge, Math.max(edge, gy));
+    const breathe = 0.5 + 0.5 * Math.sin(performance.now() / 260);
+    const rad = (5.5 + breathe * 2) * s;
+    ctx.beginPath();
+    ctx.arc(gx, gy, rad, 0, Math.PI * 2);
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 4 * s;
+    ctx.stroke();
+    ctx.strokeStyle = goal.color;
+    ctx.lineWidth = 2.2 * s;
+    ctx.stroke();
+  }
   // Expanding tactical ping rings from battlefield comms callouts.
   if (pings.length) {
-    const now = performance.now();
     for (const pg of pings) {
       const age = (now - pg.at) / 2500;
       if (age < 0 || age > 1) continue;
@@ -3452,14 +4242,33 @@ function drawMap(
       ctx.restore();
     }
   }
-  if (me && me.out <= 0) drawMe(ctx, at, me, w, h, s, name);
+  if (me && me.out <= 0) {
+    drawMe(ctx, at, me, w, h, s, name);
+    // The enemies closest to you again, over your marker and name, so none hides under them.
+    if (near.length) {
+      ctx.beginPath();
+      for (let i = 0; i < Math.min(near.length, 8); i++) {
+        const { x, y, r } = near[i];
+        ctx.moveTo(x, y - r);
+        ctx.lineTo(x + r, y);
+        ctx.lineTo(x, y + r);
+        ctx.lineTo(x - r, y);
+        ctx.closePath();
+      }
+      ctx.fillStyle = TEAMS[1].color;
+      ctx.fill();
+      ctx.strokeStyle = "#2b2340";
+      ctx.lineWidth = Math.max(0.7, dot * 0.4) * s;
+      ctx.stroke();
+    }
+  }
   ctx.restore();
 }
 
 /**
- * Your marker, so you find yourself in a crowd of team dots: a gold ring that pulses out, a bigger dot in your team's
- * color with a white edge, a gold arrow the way you face, and your name in a pill under it (over it near the bottom
- * edge, and kept inside the map).
+ * Your marker, so you find yourself in a crowd of team dots: a gold view cone the way you face, a dark halo, a gold
+ * ring that pulses out, a bigger gold dot (blue at its heart) with a white edge, a gold arrow the way you face, and your
+ * name in a pill under it (over it near the bottom edge, and kept inside the map).
  */
 function drawMe(
   ctx: CanvasRenderingContext2D,
@@ -3471,7 +4280,25 @@ function drawMe(
   name: string,
 ): void {
   const [x, y] = at(me.x, me.z);
-  const r = 4.2 * s;
+  const r = 5 * s;
+  // A soft gold cone the way you face, like a flashlight, under everything else.
+  const [cx, cy] = at(me.x + Math.sin(me.heading), me.z + Math.cos(me.heading));
+  const facing = Math.atan2(cy - y, cx - x);
+  const reach = 26 * s;
+  const cone = ctx.createRadialGradient(x, y, r, x, y, reach);
+  cone.addColorStop(0, "rgba(255,209,102,.55)");
+  cone.addColorStop(1, "rgba(255,209,102,0)");
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.arc(x, y, reach, facing - 0.55, facing + 0.55);
+  ctx.closePath();
+  ctx.fillStyle = cone;
+  ctx.fill();
+  // A dark halo behind the marker so it stands out on any ground.
+  ctx.beginPath();
+  ctx.arc(x, y, r + 3.2 * s, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(43,35,64,.55)";
+  ctx.fill();
   // Pulse: a ring grows and fades every 1.2 s.
   const t = (performance.now() % 1200) / 1200;
   ctx.beginPath();
@@ -3499,14 +4326,18 @@ function drawMe(
   ctx.strokeStyle = "#2b2340";
   ctx.lineWidth = 1 * s;
   ctx.stroke();
-  // The dot (own team is always Blue on your screen).
+  // The dot: gold, unlike any teammate's or enemy's, with your team's blue at its heart.
   ctx.beginPath();
   ctx.arc(x, y, r, 0, Math.PI * 2);
-  ctx.fillStyle = TEAMS[0].color;
+  ctx.fillStyle = ME_GLOW;
   ctx.fill();
   ctx.strokeStyle = "#ffffff";
   ctx.lineWidth = 1.8 * s;
   ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(x, y, r * 0.48, 0, Math.PI * 2);
+  ctx.fillStyle = TEAMS[0].color;
+  ctx.fill();
   ctx.beginPath();
   ctx.arc(x, y, r + 1.6 * s, 0, Math.PI * 2);
   ctx.strokeStyle = ME_GLOW;

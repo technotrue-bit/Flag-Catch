@@ -421,6 +421,24 @@ export const sfx = {
   fizzle(pan: number, near: number) {
     hiss(0.2, 3200, pan, 0.08 * near, "pop");
   },
+  /** A tree gives way: a creaking crack. */
+  treeCrack(pan: number, near: number) {
+    if (!allowSfx("treeCrack", near, 0.25)) return;
+    tone("sawtooth", 210, 70, 0.55, pan, 0.08 * near);
+    hiss(0.12, 1800, pan, 0.3 * near);
+  },
+  /** A tree hits the ground: a heavy, leafy thud. */
+  treeThud(pan: number, near: number) {
+    if (!allowSfx("treeThud", near, 0.25)) return;
+    tone("sine", 110, 32, 0.45, pan, 0.4 * near, 0, "pop");
+    hiss(0.5, 500, pan, 0.45 * near, "pop");
+  },
+  /** A tree catches fire: a whoosh with a crackle. */
+  treeFire(pan: number, near: number) {
+    if (!allowSfx("treeFire", near, 0.3)) return;
+    hiss(0.7, 420, pan, 0.5 * near);
+    [0.05, 0.16, 0.3].forEach((d) => tone("square", 1400 + d * 900, 300, 0.04, pan, 0.06 * near, d));
+  },
   grab(pan: number, near: number) {
     tone("triangle", 520, 1040, 0.12, pan, 0.25 * near);
     tone("triangle", 780, 1560, 0.12, pan, 0.2 * near, 0.07);
@@ -457,6 +475,10 @@ export const sfx = {
   pick() {
     tone("triangle", 880, 1320, 0.08, 0, 0.15);
   },
+  /** Moving the focus ring round a menu: a quiet tick. */
+  hover() {
+    tone("sine", 1480, 1480, 0.035, 0, 0.05);
+  },
   whistle() {
     tone("sine", 1800, 1800, 0.12, 0, 0.18);
     tone("sine", 1800, 2200, 0.3, 0, 0.18, 0.16);
@@ -467,6 +489,17 @@ export const sfx = {
   use(pan: number, near: number) {
     tone("sawtooth", 300, 900, 0.22, pan, 0.12 * near);
     hiss(0.25, 3000, pan, 0.12 * near);
+  },
+  /** Your hit landing on a rival: a short, dry thwack under the spark. */
+  confirm(pan: number, big = false) {
+    if (!allowSfx("confirm", 0.5, 0.05)) return;
+    tone("square", big ? 220 : 300, big ? 70 : 110, big ? 0.12 : 0.08, pan, big ? 0.3 : 0.22, 0, "pop");
+    hiss(big ? 0.1 : 0.06, 2000, pan, big ? 0.45 : 0.32, "pop");
+  },
+  /** A shot coming at you from off screen: a quick rising whistle. */
+  incoming(pan: number) {
+    if (!allowSfx("incoming", 0.5, 0.25)) return;
+    tone("sine", 900, 1900, 0.22, pan, 0.07);
   },
   block(pan: number, near: number) {
     if (!allowSfx("block", near, 0.06)) return;
@@ -580,5 +613,15 @@ export function buzz(ms: number | number[]): void {
     navigator.vibrate?.(ms);
   } catch {
     // No vibration here.
+  }
+  // A pad with rumble motors shakes too, for the buzz's total length.
+  const length = Array.isArray(ms) ? ms.reduce((sum, v, i) => (i % 2 === 0 ? sum + v : sum), 0) : ms;
+  try {
+    for (const p of navigator.getGamepads?.() ?? []) {
+      const motor = p?.vibrationActuator as { playEffect?: (kind: string, o: object) => Promise<unknown> } | null | undefined;
+      if (p?.connected && motor?.playEffect) void motor.playEffect("dual-rumble", { duration: Math.min(400, length), strongMagnitude: 0.45, weakMagnitude: 0.3 }).catch(() => {});
+    }
+  } catch {
+    // No pads here.
   }
 }

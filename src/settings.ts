@@ -6,12 +6,19 @@
 import { HOLIDAY_OPTIONS, type HolidaySetting } from "./holiday";
 import { latencyProfile, RESPONSIVENESS_OPTIONS, type Responsiveness } from "./latency";
 import type { Store } from "./progress";
+import { DAYTIME_OPTIONS, type DaytimeSetting } from "./daytime";
+import { DEFAULT_LOOK } from "./mastery";
+import { type KeyBinds, type PadBinds, cleanKeys, cleanPad } from "./binds";
 
 export type CamTurn = "slow" | "normal" | "fast";
 /** How much the game draws: Low for older phones, High for shadows, glow, reflections, bending grass and swaying foliage. */
 export type Graphics = "low" | "normal" | "high";
 export const GRAPHICS: readonly Graphics[] = ["low", "normal", "high"];
 export const MAP_ZOOMS = [1, 1.5, 2.5, 3.5, 5] as const;
+/** How big the words in the match and on the cards are. */
+export type TextSize = "normal" | "large" | "largest";
+export const TEXT_SIZES: readonly TextSize[] = ["normal", "large", "largest"];
+export const TEXT_SCALE: Readonly<Record<TextSize, number>> = { normal: 1, large: 1.15, largest: 1.3 };
 export type MapZoom = (typeof MAP_ZOOMS)[number];
 
 export interface Settings {
@@ -42,10 +49,14 @@ export interface Settings {
   bigButtons: boolean;
   /** A short buzz on hits and scores, where the phone allows it. */
   vibrate: boolean;
+  /** Throws bend a little toward a rival in front of you. */
+  aimAssist: boolean;
   /** Phone held upright: the game on a top screen, the map and controls on a bottom one. */
   dsMode: boolean;
   /** Graphics quality. */
   graphics: Graphics;
+  /** Draw 30 frames a second instead of 60: a cooler phone and a longer battery. */
+  batterySaver: boolean;
   /** The see-through scoreboard of knockouts, assists, times knocked out and streaks. */
   scoreboard: boolean;
   /** Seasonal holiday decor override ("auto" | "off" | "christmas" | "halloween"). */
@@ -58,6 +69,22 @@ export interface Settings {
   comms: boolean;
   /** Subtle distance-faded gamertags floating above nearby characters' heads. */
   overheadNames: boolean;
+  /** Time of day: a different light most matches, always midday, or following the phone's clock. */
+  daytime: DaytimeSetting;
+  /** The hat, trail and dance you wear (see mastery.ts); one you no longer have falls back to the default. */
+  hat: string;
+  trail: string;
+  dance: string;
+  /** Bigger words in the match and on the cards. */
+  textSize: TextSize;
+  /**
+   * Less movement: no zooming out with speed, no camera sway, still HUD.
+   * Starts on when the phone or computer is set to reduce motion.
+   */
+  reduceMotion: boolean;
+  /** Keys and pad buttons the player moved (see binds.ts); the rest keep their defaults. */
+  keys: KeyBinds;
+  pad: PadBinds;
 }
 
 export const DEFAULTS: Readonly<Settings> = {
@@ -75,14 +102,24 @@ export const DEFAULTS: Readonly<Settings> = {
   leftHanded: false,
   bigButtons: false,
   vibrate: true,
+  aimAssist: true,
   dsMode: false,
   graphics: "high",
+  batterySaver: false,
   scoreboard: true,
   holiday: "auto",
   mapZoom: 1.5,
   responsiveness: "snappy",
   comms: true,
   overheadNames: true,
+  daytime: "random",
+  hat: DEFAULT_LOOK.hat,
+  trail: DEFAULT_LOOK.trail,
+  dance: DEFAULT_LOOK.dance,
+  textSize: "normal",
+  reduceMotion: false,
+  keys: {},
+  pad: {},
 };
 
 const KEY = "flagcatch.settings";
@@ -91,10 +128,15 @@ const unit = (v: unknown, d: number) => (typeof v === "number" && Number.isFinit
 const pick = <T extends string>(v: unknown, options: readonly T[], d: T): T => (options.includes(v as T) ? (v as T) : d);
 const pickZoom = (v: unknown, d: MapZoom): MapZoom => (MAP_ZOOMS.includes(v as MapZoom) ? (v as MapZoom) : d);
 const bool = (v: unknown, d: boolean) => (typeof v === "boolean" ? v : d);
+const word = (v: unknown, d: string) => (typeof v === "string" && /^[a-z0-9]{1,24}$/.test(v) ? v : d);
 
-/** Settings from the store, falling back to the defaults and to the older Zoom and Music keys. */
-export function loadSettings(store: Store | null): Settings {
-  const s: Settings = { ...DEFAULTS };
+/**
+ * Settings from the store, falling back to the defaults and to the older Zoom
+ * and Music keys. `calmer` is the system asking for less motion: it's where
+ * Reduce motion starts until the player sets it.
+ */
+export function loadSettings(store: Store | null, calmer = false): Settings {
+  const s: Settings = { ...DEFAULTS, keys: {}, pad: {}, reduceMotion: calmer };
   if (!store) return s;
   try {
     const raw = store.getItem(KEY);
@@ -115,14 +157,24 @@ export function loadSettings(store: Store | null): Settings {
         leftHanded: bool(p.leftHanded, s.leftHanded),
         bigButtons: bool(p.bigButtons, s.bigButtons),
         vibrate: bool(p.vibrate, s.vibrate),
+        aimAssist: bool(p.aimAssist, s.aimAssist),
         dsMode: bool(p.dsMode, s.dsMode),
         graphics: pick(p.graphics, GRAPHICS, s.graphics),
+        batterySaver: bool(p.batterySaver, s.batterySaver),
         scoreboard: bool(p.scoreboard, s.scoreboard),
         holiday: pick(p.holiday, HOLIDAY_OPTIONS, s.holiday),
         mapZoom: pickZoom(p.mapZoom, s.mapZoom),
         responsiveness: pick(p.responsiveness, RESPONSIVENESS_OPTIONS, s.responsiveness),
         comms: bool(p.comms, s.comms),
         overheadNames: bool(p.overheadNames, s.overheadNames),
+        daytime: pick(p.daytime, DAYTIME_OPTIONS, s.daytime),
+        hat: word(p.hat, s.hat),
+        trail: word(p.trail, s.trail),
+        dance: word(p.dance, s.dance),
+        textSize: pick(p.textSize, TEXT_SIZES, s.textSize),
+        reduceMotion: bool(p.reduceMotion, s.reduceMotion),
+        keys: cleanKeys(p.keys),
+        pad: cleanPad(p.pad),
       };
     }
     const zoom = Number(store.getItem("flagcatch.zoom"));
@@ -156,8 +208,16 @@ const storage = (() => {
   }
 })();
 
+const systemCalm = (() => {
+  try {
+    return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  } catch {
+    return false;
+  }
+})();
+
 /** The live settings everyone reads. */
-export const settings: Settings = loadSettings(storage);
+export const settings: Settings = loadSettings(storage, systemCalm);
 const listeners: Array<(s: Settings) => void> = [];
 
 /** Change one setting, save it and tell whoever listens. */

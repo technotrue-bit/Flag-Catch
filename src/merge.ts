@@ -13,8 +13,11 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { bakedToon, paletteColor } from "./models";
+import { OCC } from "./occlusion";
 
 const plainHook = THREE.Object3D.prototype.onBeforeRender;
+/** How much lighter a bevelled edge is painted than its face, when baked. */
+const EDGE_WEAR = 0.22;
 const plainAfter = THREE.Object3D.prototype.onAfterRender;
 
 function needsUv(mat: THREE.Material): boolean {
@@ -96,10 +99,13 @@ export function mergeStatic(
         const c = paletteColor(x.material as THREE.Material)!;
         const n = g.attributes.position.count;
         const col = new Float32Array(n * 3);
+        // Bevelled edges (see bevelBox) are painted a shade lighter: worn paint.
+        const wear = x.geometry.attributes.wear as THREE.BufferAttribute | undefined;
         for (let i = 0; i < n; i++) {
-          col[i * 3] = c.r;
-          col[i * 3 + 1] = c.g;
-          col[i * 3 + 2] = c.b;
+          const lift = wear ? 1 + EDGE_WEAR * wear.getX(i) : 1;
+          col[i * 3] = Math.min(1, c.r * lift + (lift - 1) * 0.08);
+          col[i * 3 + 1] = Math.min(1, c.g * lift + (lift - 1) * 0.08);
+          col[i * 3 + 2] = Math.min(1, c.b * lift + (lift - 1) * 0.08);
         }
         g.setAttribute("color", new THREE.BufferAttribute(col, 3));
       }
@@ -210,6 +216,9 @@ export function fuseParts(
         col[v * 3 + 2] = c.b;
       }
       g.setAttribute("color", new THREE.BufferAttribute(col, 3));
+      // Each part's own shade comes along (see occlusion.ts), open where it had none.
+      const occ = src.attributes[OCC] as THREE.BufferAttribute | undefined;
+      g.setAttribute(OCC, occ ? occ.clone() : new THREE.BufferAttribute(new Uint8Array(n).fill(255), 1, true));
       return g;
     });
     o.geo = mergeGeometries(geos, false);

@@ -7,6 +7,7 @@ import { ANIMALS, ANIMAL_IDS, isMedicAnimal } from "./animals";
 import { sfx } from "./audio";
 import { CODE_LENGTH, type Member, type Picks, type RoomState, type Rules, cleanCode } from "./net/room";
 import { ONLINE_PER_TEAM, ONLINE_SIZES } from "./net/match";
+import { navigable } from "./nav";
 import { PALETTE, TEAMS } from "./palette";
 import type { Mode, Difficulty } from "./sim";
 import { WORLDS, worldById, worldsForMode } from "./worlds";
@@ -88,7 +89,7 @@ function el(tag: string, cls: string, parent?: HTMLElement): HTMLElement {
 }
 
 function button(parent: HTMLElement, text: string, cls: string, onTap: () => void, info?: string): HTMLElement {
-  const b = el("div", cls, parent);
+  const b = navigable(el("div", cls, parent), { back: /^(‹ )?(BACK|DONE|CLOSE|OK|CANCEL|LEAVE)$/.test(text) });
   b.textContent = text;
   if (info) el("small", "", b).textContent = info;
   b.addEventListener("click", (e) => {
@@ -165,7 +166,7 @@ function showCodePad(root: HTMLElement, onJoin: (code: string) => void, onBack: 
   const show = () => cells.forEach((cell, i) => (cell.textContent = code[i] ?? ""));
   const pad = el("div", "pad", box);
   for (const ch of "BCDFGHJKMNPQRTVWXZ2346789") {
-    const k = el("div", "", pad);
+    const k = navigable(el("div", "", pad));
     k.textContent = ch;
     k.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -175,7 +176,7 @@ function showCodePad(root: HTMLElement, onJoin: (code: string) => void, onBack: 
       show();
     });
   }
-  const del = el("div", "del", pad);
+  const del = navigable(el("div", "del", pad));
   del.textContent = "⌫";
   del.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -242,7 +243,7 @@ export function showRoom(root: HTMLElement, picks: Picks, open: ReadonlySet<stri
   const tiles = new Map<string, HTMLElement>();
   for (const id of ANIMAL_IDS) {
     if (!open.has(id)) continue;
-    const t = el("div", "", strip);
+    const t = navigable(el("div", "", strip));
     t.textContent = isMedicAnimal(id) ? `${ANIMALS[id].name} (Medic)` : ANIMALS[id].name;
     t.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -290,7 +291,7 @@ export function showRoom(root: HTMLElement, picks: Picks, open: ReadonlySet<stri
       const s = el("div", "fc-seg", g);
       for (const [v, name] of list) {
         if (label === "MODE" && !open.has(v)) continue;
-        const b = el("div", "fc-size", s);
+        const b = navigable(el("div", "fc-size", s));
         b.textContent = name;
         b.classList.toggle("on", v === cur);
         b.addEventListener("click", (e) => {

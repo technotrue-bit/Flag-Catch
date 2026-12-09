@@ -41,7 +41,25 @@ export interface AnimalRig {
   size: THREE.Vector3;
   /** Its main color, for the same. */
   tint: THREE.Color;
+  /**
+   * The baked head, with two expressions as morph targets: FACE_BLINK shuts
+   * the eyes, FACE_HAPPY squints them into happy arcs. Set its
+   * morphTargetInfluences. Missing on an animal without the standard eyes.
+   */
+  face?: THREE.Mesh;
+  /**
+   * Fluffy shell fur over a furry animal's head (see furCoat): costly, so
+   * show it only on High and only on the near, fully drawn animals.
+   */
+  fur?: THREE.Mesh;
 }
+
+/** Animals with fur: they get a tuft on the head, and shell fur on High. */
+const FURRY = new Set(["lion", "mammoth", "wolf", "panther", "bat"]);
+
+/** Morph target slots on AnimalRig.face. */
+export const FACE_BLINK = 0;
+export const FACE_HAPPY = 1;
 
 const INK = new THREE.Color("#2a2238");
 const PUPIL = "#231c33";
@@ -142,10 +160,15 @@ function ring(color: string, r: number, x: number, y: number, z: number, rx = Ma
 /** Two big friendly eyes looking forward from the face at depth `z`. */
 function eyes(g: THREE.Group, sep: number, y: number, z: number, r = 0.13, iris = PUPIL): void {
   for (const s of [-1, 1]) {
-    g.add(ball(WHITE, r * 2, r * 2.3, r * 1.4, s * sep, y, z));
-    g.add(ball(iris, r * 1.25, r * 1.5, r * 0.8, s * sep, y - r * 0.1, z + r * 0.42, false));
-    if (iris !== PUPIL) g.add(ball(PUPIL, r * 0.7, r * 1.1, r * 0.5, s * sep, y - r * 0.1, z + r * 0.6, false));
-    g.add(ball(WHITE, r * 0.5, r * 0.5, r * 0.3, s * sep + r * 0.28, y + r * 0.35, z + r * 0.72, false));
+    const parts = [
+      ball(WHITE, r * 2, r * 2.3, r * 1.4, s * sep, y, z),
+      ball(iris, r * 1.25, r * 1.5, r * 0.8, s * sep, y - r * 0.1, z + r * 0.42, false),
+      ...(iris !== PUPIL ? [ball(PUPIL, r * 0.7, r * 1.1, r * 0.5, s * sep, y - r * 0.1, z + r * 0.6, false)] : []),
+      ball(WHITE, r * 0.5, r * 0.5, r * 0.3, s * sep + r * 0.28, y + r * 0.35, z + r * 0.72, false),
+    ];
+    // Every piece of the eye closes about the eye's middle (see faceMorphs).
+    for (const m of parts) m.userData.eye = [s * sep, y, z, r];
+    g.add(...parts);
   }
 }
 
@@ -187,6 +210,8 @@ export function buildAnimal(id: string, team: string): AnimalRig {
   const count = (prefix: string, n: number) => Array.from({ length: n }, (_, i) => find(`${prefix}${i}`));
   const body = find("body") as THREE.Group;
   return {
+    face: root.getObjectByName("face") as THREE.Mesh | undefined,
+    fur: root.getObjectByName("fur") as THREE.Mesh | undefined,
     root,
     body,
     // One crowd shape per kind and team, shared by every copy.
@@ -789,6 +814,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
   wings.forEach((w, i) => (w.name = `wing${i}`));
   wheels.forEach((w, i) => (w.name = `wheel${i}`));
   rotors.forEach((r, i) => (r.name = `rotor${i}`));
+  if (FURRY.has(id)) tuft(head, team);
   // Bake: each group of still parts becomes one outlined mesh.
   const keepSet = new Set<THREE.Object3D>([
     head,
@@ -800,7 +826,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
     ...(tailRotor ? [tailRotor] : []),
   ]);
   bake(body, keepSet);
-  bake(head, new Set(wings));
+  bake(head, new Set(wings), FURRY.has(id) ? team : null);
   for (const w of [...wings, ...wheels, ...rotors]) bake(w as THREE.Group, new Set());
   if (pogo) bake(pogo, new Set());
   if (tailRotor) bake(tailRotor, new Set());
@@ -808,6 +834,8 @@ function makeAnimal(id: string, team: string): AnimalRig {
   far.computeBoundingBox();
   const size = far.boundingBox!.getSize(new THREE.Vector3());
   return {
+    face: root.getObjectByName("face") as THREE.Mesh | undefined,
+    fur: root.getObjectByName("fur") as THREE.Mesh | undefined,
     root,
     body,
     head,
@@ -847,7 +875,7 @@ function bakeWhole(root: THREE.Object3D, body: THREE.Object3D): THREE.BufferGeom
   const parts: THREE.BufferGeometry[] = [];
   body.traverse((o) => {
     const mesh = o as THREE.Mesh;
-    if (!mesh.isMesh) return;
+    if (!mesh.isMesh || mesh.userData.fur) return;
     const at = m.multiplyMatrices(toBody, mesh.matrixWorld);
     if (mesh.userData.plain) {
       parts.push((mesh.userData.plain as THREE.BufferGeometry).clone().applyMatrix4(at));
@@ -868,39 +896,245 @@ function bakeWhole(root: THREE.Object3D, body: THREE.Object3D): THREE.BufferGeom
   return mergeGeometries(parts) ?? new THREE.BufferGeometry();
 }
 
+/**
+ * The ink outline's width grows with distance so it stays about the same on
+ * screen: INK_WIDTH.uGrow is the world width of one outline at one meter away
+ * (set by setInkScale from the camera), and OUTLINE the least it ever is.
+ */
+const INK_WIDTH = { uGrow: { value: 0.003 } };
+
+/** Keep outlines about `px` CSS pixels wide for this camera and view height. */
+export function setInkScale(fovDeg: number, viewHeightCss: number, px = 1.3): void {
+  INK_WIDTH.uGrow.value = ((2 * Math.tan(THREE.MathUtils.degToRad(fovDeg) / 2)) / Math.max(1, viewHeightCss)) * px;
+}
+
+/**
+ * The animals' toon shader, with two additions:
+ * - outline shells (aInk = 1) are pushed out further the farther they are,
+ *   so the pen line keeps its width on screen instead of thinning away;
+ * - a thin warm rim of light around the edge, so an animal's shape reads
+ *   against busy ground.
+ */
 export const animalMat = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP });
+animalMat.onBeforeCompile = (shader) => {
+  shader.uniforms.uInkGrow = INK_WIDTH.uGrow;
+  shader.vertexShader = shader.vertexShader
+    .replace("#include <common>", "#include <common>\nattribute float aInk;\nvarying float vInk;\nuniform float uInkGrow;")
+    .replace(
+      "#include <morphtarget_vertex>",
+      `#include <morphtarget_vertex>
+      vInk = aInk;
+      #ifndef USE_INSTANCING
+      if (aInk > 0.5) {
+        float inkDepth = -(modelViewMatrix * vec4(transformed, 1.0)).z;
+        // Shell normals point inward, so out is along -objectNormal.
+        transformed -= normalize(objectNormal) * max(0.0, inkDepth * uInkGrow - ${OUTLINE.toFixed(3)});
+      }
+      #endif`,
+    );
+  shader.fragmentShader = shader.fragmentShader
+    .replace("#include <common>", "#include <common>\nvarying float vInk;")
+    .replace(
+      "#include <opaque_fragment>",
+      `{
+        float rim = 1.0 - max(dot(normal, normalize(vViewPosition)), 0.0);
+        outgoingLight += vec3(1.0, 0.95, 0.86) * smoothstep(0.6, 0.68, rim) * 0.2 * (1.0 - vInk);
+      }
+      #include <opaque_fragment>`,
+    );
+};
+animalMat.customProgramCacheKey = () => "animal-ink-rim";
+
+/** Copy the animal shader's additions onto a clone of animalMat (Material.clone drops them). */
+export function keepAnimalLook(copy: THREE.Material, from: THREE.Material): void {
+  if (from.onBeforeCompile === THREE.Material.prototype.onBeforeCompile) return;
+  copy.onBeforeCompile = from.onBeforeCompile;
+  copy.customProgramCacheKey = from.customProgramCacheKey;
+}
+
 const OUTLINE = 0.035;
+
+/**
+ * The two expressions for a part as morph deltas: blink flattens every eye
+ * piece into a line through the eye's middle; happy bends them into an
+ * upturned arc. Pieces that aren't an eye don't move.
+ */
+function faceMorphs(geo: THREE.BufferGeometry, eye: [number, number, number, number] | undefined): void {
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const n = pos.count;
+  const blink = new Float32Array(n * 3);
+  const happy = new Float32Array(n * 3);
+  if (eye) {
+    const [cx, cy, , r] = eye;
+    for (let i = 0; i < n; i++) {
+      const dx = pos.getX(i) - cx;
+      const dy = pos.getY(i) - cy;
+      blink[i * 3 + 1] = cy + dy * 0.1 - r * 0.2 - pos.getY(i);
+      const u = Math.min(1, Math.abs(dx) / (r * 1.1));
+      happy[i * 3 + 1] = cy + dy * 0.14 + r * 0.9 * (1 - u * u) - r * 0.3 - pos.getY(i);
+    }
+  }
+  geo.morphAttributes.position = [new THREE.BufferAttribute(blink, 3), new THREE.BufferAttribute(happy, 3)];
+  geo.morphTargetsRelative = true;
+}
+
+/** Mark a part's vertices as outline (1) or not (0) for the animal shader. */
+function inked(geo: THREE.BufferGeometry, ink: 0 | 1): THREE.BufferGeometry {
+  geo.setAttribute("aInk", new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count).fill(ink), 1));
+  return geo;
+}
 
 /**
  * Replace the plain parts of `group` (not those in `keep`) with one vertex
  * colored mesh. Parts marked ink also get an outline: a copy pushed out
  * along its normals with its faces turned inside out, so only its rim
- * shows around the part, like a pen line, in the same draw call.
+ * shows around the part, like a pen line, in the same draw call. A group
+ * with eyes in it becomes the face, with its expressions as morph targets.
  */
-function bake(group: THREE.Group, keep: Set<THREE.Object3D>): void {
+function bake(group: THREE.Group, keep: Set<THREE.Object3D>, furFor: string | null = null): void {
   const parts: THREE.BufferGeometry[] = [];
   /** The same parts without their outlines, for the crowd shape (see bakeWhole). */
   const plain: THREE.BufferGeometry[] = [];
   const color = new THREE.Color();
-  for (const child of [...group.children]) {
-    const mesh = child as THREE.Mesh;
-    if (!mesh.isMesh || keep.has(mesh) || mesh.userData.keep || mesh.userData.color === undefined) continue;
+  const own = group.children.filter((c) => {
+    const mesh = c as THREE.Mesh;
+    return mesh.isMesh && !keep.has(mesh) && !mesh.userData.keep && mesh.userData.color !== undefined;
+  }) as THREE.Mesh[];
+  const face = own.some((m) => m.userData.eye);
+  /** The parts that grow fur: outlined, not eyes, not the white/dark/pink trim. */
+  const pelt: THREE.BufferGeometry[] = [];
+  for (const mesh of own) {
     mesh.updateMatrix();
     const g = mesh.geometry.clone().applyMatrix4(mesh.matrix);
     for (const name of Object.keys(g.attributes)) if (name !== "position" && name !== "normal") g.deleteAttribute(name);
     const geo = g.index ? g.toNonIndexed() : g;
     color.set(mesh.userData.color as string);
-    parts.push(paint(geo, color));
+    paint(geo, color);
     plain.push(geo);
-    if (mesh.userData.ink) parts.push(shell(geo));
+    const eye = mesh.userData.eye as [number, number, number, number] | undefined;
+    // Fur on the animal, not on its team-colored hat or scarf.
+    const col = mesh.userData.color as string;
+    if (furFor !== null && mesh.userData.ink && !eye && !BALD.has(col) && col !== furFor) pelt.push(geo);
+    const near = inked(geo.clone(), 0);
+    if (face) faceMorphs(near, eye);
+    parts.push(near);
+    if (mesh.userData.ink) {
+      const line = inked(shell(geo), 1);
+      if (face) faceMorphs(line, eye);
+      parts.push(line);
+    }
     group.remove(mesh);
   }
   if (!parts.length) return;
   const merged = mergeGeometries(parts);
   if (!merged) return;
+  // mergeGeometries keeps the morphs but not that they're deltas.
+  merged.morphTargetsRelative = face;
   const baked = new THREE.Mesh(merged, animalMat);
   baked.userData.plain = mergeGeometries(plain);
+  if (face) baked.name = "face";
   group.add(baked);
+  if (pelt.length) {
+    const coat = furCoat(pelt);
+    if (coat) group.add(coat);
+  }
+}
+
+/** Colors that never grow fur: eye whites, pupils, blush, outline ink. */
+const BALD = new Set([WHITE, PUPIL, BLUSH, "#2a2238"]);
+
+/** Fur shells, past the skin: how many, and how far out the last one sits. */
+const FUR_LAYERS = 5;
+const FUR_LENGTH = 0.05;
+
+/**
+ * Shell fur: the skin drawn again FUR_LAYERS times, each pushed a little
+ * further out along its normals and with most of its pixels left out in a
+ * pattern of round strands that thin toward the tips. Seen together the
+ * layers read as short, soft fur, in one extra draw. Each strand darkens
+ * toward the root, like fur in its own shade.
+ */
+export const furMat = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP });
+furMat.onBeforeCompile = (shader) => {
+  shader.vertexShader = shader.vertexShader
+    .replace("#include <common>", "#include <common>\nattribute float aLayer;\nvarying float vLayer;\nvarying vec3 vFur;")
+    .replace(
+      "#include <begin_vertex>",
+      `#include <begin_vertex>
+      vLayer = aLayer;
+      vFur = position * 30.0;
+      transformed += normalize(objectNormal) * aLayer * ${FUR_LENGTH.toFixed(3)};`,
+    );
+  shader.fragmentShader = shader.fragmentShader
+    .replace("#include <common>", "#include <common>\nvarying float vLayer;\nvarying vec3 vFur;")
+    .replace(
+      "#include <color_fragment>",
+      `#include <color_fragment>
+      {
+        vec3 cell = floor(vFur);
+        float h = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+        // A strand in most cells, round, narrowing toward its tip.
+        float d = length(fract(vFur) - 0.5);
+        if (h < 0.2 || d > 0.48 * (1.0 - vLayer * 0.85)) discard;
+        diffuseColor.rgb *= 0.78 + 0.3 * vLayer;
+      }`,
+    );
+};
+furMat.customProgramCacheKey = () => "animal-fur";
+
+function furCoat(pelt: THREE.BufferGeometry[]): THREE.Mesh | null {
+  const skin = mergeGeometries(pelt.map((g) => {
+    const c = new THREE.BufferGeometry();
+    for (const name of ["position", "normal", "color"]) c.setAttribute(name, g.attributes[name]);
+    return c;
+  }));
+  if (!skin) return null;
+  const n = skin.attributes.position.count;
+  const layers: THREE.BufferGeometry[] = [];
+  for (let k = 1; k <= FUR_LAYERS; k++) {
+    const l = skin.clone();
+    l.setAttribute("aLayer", new THREE.BufferAttribute(new Float32Array(n).fill(k / FUR_LAYERS), 1));
+    layers.push(l);
+  }
+  const geo = mergeGeometries(layers);
+  if (!geo) return null;
+  const coat = new THREE.Mesh(geo, furMat);
+  coat.name = "fur";
+  coat.userData.fur = true;
+  coat.castShadow = false;
+  coat.visible = false;
+  return coat;
+}
+
+/**
+ * A little tuft of three spikes on top of a furry head, in the color of the
+ * head's topmost part: the cowlick a soft toy has. Plain geometry, baked
+ * with the head, so it costs nothing to draw.
+ */
+function tuft(head: THREE.Group, team: string): void {
+  // It grows from the crown: the highest furry part on the head's middle
+  // line (so not an ear), and not a team-colored hat.
+  const part = new THREE.Box3();
+  let best: THREE.Box3 | null = null;
+  let color = "#ffffff";
+  for (const c of head.children) {
+    const mesh = c as THREE.Mesh;
+    const col = mesh.userData.color as string | undefined;
+    if (!mesh.isMesh || col === undefined || mesh.userData.eye || !mesh.userData.ink || BALD.has(col) || col === team) continue;
+    mesh.updateMatrix();
+    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+    part.copy(mesh.geometry.boundingBox!).applyMatrix4(mesh.matrix);
+    if (Math.abs((part.min.x + part.max.x) / 2) > 0.12) continue;
+    if (!best || part.max.y > best.max.y) {
+      best = part.clone();
+      color = col;
+    }
+  }
+  if (!best) return;
+  const mid = best.getCenter(new THREE.Vector3());
+  for (const [dx, h, lean] of [[-0.07, 0.2, -0.45], [0, 0.26, 0], [0.07, 0.2, 0.45]] as const) {
+    head.add(cone(color, 0.05, h, mid.x + dx, best.max.y + h * 0.3, mid.z, 0, 0, -lean));
+  }
 }
 
 function paint(geo: THREE.BufferGeometry, c: THREE.Color): THREE.BufferGeometry {

@@ -5,7 +5,10 @@
  */
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import type { HolidayTheme } from "./holiday";
+import { Cloth } from "./cloth";
+import { crownShade, groundShade } from "./occlusion";
 
 const rampCanvas = document.createElement("canvas");
 rampCanvas.width = 4;
@@ -47,12 +50,39 @@ export function bakedToon(): THREE.MeshToonMaterial {
   return (baked ??= new THREE.MeshToonMaterial({ color: "#ffffff", gradientMap: RAMP, vertexColors: true }));
 }
 
-const boxGeo = new THREE.BoxGeometry(1, 1, 1);
 const cylGeo = new THREE.CylinderGeometry(0.5, 0.5, 1, 14);
 
+/** Every bevelled box made, one per size (see bevelBox). */
+const bevelCache = new Map<string, THREE.BufferGeometry>();
+const bevelShapes = new WeakSet<THREE.BufferGeometry>();
+
+/**
+ * A box of this size with its edges and corners cut at a small bevel, so
+ * the toon light catches a bright line along each edge instead of meeting
+ * at a hard seam. Each vertex carries `wear`: 0 on the flat faces, 1 along
+ * the bevels, so a merge (see mergeStatic) can paint the edges a shade
+ * lighter, like paint rubbed thin. Made once per size and shared.
+ */
+export function bevelBox(sx: number, sy: number, sz: number): THREE.BufferGeometry {
+  const key = `${sx}|${sy}|${sz}`;
+  let g = bevelCache.get(key);
+  if (g) return g;
+  const r = Math.min(0.07, Math.min(sx, sy, sz) * 0.16);
+  g = new RoundedBoxGeometry(sx, sy, sz, 1, r);
+  const nor = g.attributes.normal as THREE.BufferAttribute;
+  const wear = new Float32Array(nor.count);
+  for (let i = 0; i < nor.count; i++) {
+    const flat = Math.max(Math.abs(nor.getX(i)), Math.abs(nor.getY(i)), Math.abs(nor.getZ(i)));
+    wear[i] = THREE.MathUtils.smoothstep(1 - flat, 0.02, 0.2);
+  }
+  g.setAttribute("wear", new THREE.BufferAttribute(wear, 1));
+  bevelCache.set(key, g);
+  bevelShapes.add(g);
+  return g;
+}
+
 function box(color: string, sx: number, sy: number, sz: number, x = 0, y = 0, z = 0): THREE.Mesh {
-  const m = new THREE.Mesh(boxGeo, toon(color));
-  m.scale.set(sx, sy, sz);
+  const m = new THREE.Mesh(bevelBox(sx, sy, sz), toon(color));
   m.position.set(x, y, z);
   return m;
 }
@@ -86,8 +116,8 @@ export interface FlagRig {
   glow: THREE.Mesh;
   /** A pin that floats over the flag, drawn over everything, so you can always find it. */
   marker: THREE.Sprite;
-  /** The cloth's resting shape, for the flutter. */
-  rest: Float32Array;
+  /** The cloth's own physics, for the flutter (see flyCloth). */
+  sim: Cloth;
 }
 
 const CLOTH_W = 1.9;
@@ -195,7 +225,7 @@ const knobGeo = new THREE.SphereGeometry(0.22, 12, 9);
 
 /** Shapes every prop shares, which must outlive any one island. */
 export function sharedShape(g: THREE.BufferGeometry): boolean {
-  return g === boxGeo || g === cylGeo || g === glowGeo || g === knobGeo;
+  return g === cylGeo || g === glowGeo || g === knobGeo || bevelShapes.has(g);
 }
 
 /**
@@ -214,8 +244,7 @@ export function buildFlag(color: string, light: string, shape: string): FlagRig 
   const knob = new THREE.Mesh(knobGeo, look.knob);
   knob.position.y = POLE_H + 0.12;
   root.add(knob);
-  const geo = new THREE.PlaneGeometry(CLOTH_W, CLOTH_H, 8, 2);
-  geo.translate(CLOTH_W / 2, -CLOTH_H / 2, 0);
+  const geo = clothGeometry(CLOTH_W, CLOTH_H, 9, 5, -CLOTH_H / 2);
   const cloth = new THREE.Mesh(geo, look.cloth);
   cloth.position.set(0.07, POLE_H - 0.08, 0);
   root.add(cloth);
@@ -228,22 +257,63 @@ export function buildFlag(color: string, light: string, shape: string): FlagRig 
   marker.renderOrder = 20;
   marker.position.y = POLE_H + 0.7;
   root.add(marker);
-  const rest = Float32Array.from(geo.attributes.position.array as Float32Array);
-  return { root, cloth, glow, marker, rest };
+  return { root, cloth, glow, marker, sim: clothSim(geo) };
 }
 
-/** Ripple the cloth: waves run out from the pole and grow toward the free edge. */
-export function waveFlag(rig: FlagRig, t: number, strength: number): void {
-  const pos = rig.cloth.geometry.attributes.position as THREE.BufferAttribute;
-  const a = pos.array as Float32Array;
-  for (let i = 0; i < a.length; i += 3) {
-    const x = rig.rest[i];
-    const k = x / CLOTH_W;
-    a[i + 2] = Math.sin(x * 3.2 - t * 9) * 0.22 * k * strength;
-    a[i + 1] = rig.rest[i + 1] - k * k * 0.12 * (1 - strength * 0.6);
-  }
+/**
+ * A cloth hanging off a pole at x = 0 and flying out along +x, `cols` x `rows`
+ * squares, raised by `lift` (its middle is at 0 before that). Its bounds are
+ * made big enough for anywhere the cloth can swing, so it's never culled
+ * while it shows.
+ */
+function clothGeometry(w: number, h: number, cols: number, rows: number, lift: number): THREE.BufferGeometry {
+  const geo = new THREE.PlaneGeometry(w, h, cols, rows);
+  geo.translate(w / 2, lift, 0);
+  geo.userData.grid = [cols + 1, rows + 1];
+  const top = lift + h / 2;
+  geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, top - h / 2, 0), Math.hypot(w, h) * 1.05);
+  return geo;
+}
+
+function clothSim(geo: THREE.BufferGeometry): Cloth {
+  const [cols, rows] = geo.userData.grid as [number, number];
+  return new Cloth(geo.attributes.position.array as Float32Array, cols, rows);
+}
+
+const clothAt = new THREE.Vector3();
+const clothScale = new THREE.Vector3();
+const clothTurn = new THREE.Quaternion();
+/** The breeze every flag feels, m/s in the world, before its own motion. */
+const BREEZE_X = 3.4;
+const BREEZE_Z = 1.6;
+
+/**
+ * Fly a cloth for `dt` seconds: the breeze (scaled by `breeze`, 0..1), and
+ * the air the flag moves and spins through, by where its mesh is in the world
+ * (its matrices must be up to date, or it reads last frame's, a frame behind).
+ */
+export function flyCloth(mesh: THREE.Mesh, sim: Cloth, dt: number, breeze: number): void {
+  mesh.updateWorldMatrix(true, false);
+  mesh.matrixWorld.decompose(clothAt, clothTurn, clothScale);
+  const e = mesh.matrixWorld.elements;
+  // The local x axis in the world is (cos, 0, -sin) for a turn about y.
+  const yaw = Math.atan2(-e[2], e[0]);
+  const k = 0.55 + 0.45 * breeze;
+  sim.step(dt, clothAt.x, clothAt.y, clothAt.z, yaw, clothScale.x, { windX: BREEZE_X * k, windZ: BREEZE_Z * k, gust: 0.25 + 0.6 * breeze });
+  const pos = mesh.geometry.attributes.position as THREE.BufferAttribute;
+  (pos.array as Float32Array).set(sim.pos);
   pos.needsUpdate = true;
-  rig.cloth.geometry.computeVertexNormals();
+  mesh.geometry.computeVertexNormals();
+}
+
+/** Fly a team flag's cloth (see flyCloth). */
+export function waveFlag(rig: FlagRig, dt: number, strength: number): void {
+  flyCloth(rig.cloth, rig.sim, dt, strength);
+}
+
+/** A flag that went out of sight comes back hanging still, not mid swing from where it was. */
+export function restFlag(rig: FlagRig): void {
+  rig.sim.reset();
 }
 
 type TreePart = { geo: THREE.BufferGeometry; mat: THREE.Material; offset: THREE.Matrix4 };
@@ -443,6 +513,15 @@ export function treeParts(
       break;
     }
   }
+
+  // Their own shade (see occlusion.ts): a crown lights as one ball, darker
+  // beneath and in its creases; a trunk is darker at its foot, and a little
+  // all over under its crown.
+  const leafy = style !== "cactus" && style !== "dead";
+  if (leafy) crownShade(baseParts.slice(1).map((p) => p.geo), style === "palm" ? 0.35 : 0.6);
+  baseParts.forEach((p, i) => {
+    if (!leafy || i === 0) groundShade(p.geo, p.offset.equals(ID) ? null : p.offset, leafy ? 0.8 : 1);
+  });
 
   if (holiday !== "none") {
     const spots = treeOrnamentSpots(style);
@@ -700,6 +779,7 @@ export function buildBase(
 ): THREE.Group {
   const g = new THREE.Group();
   const pad = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius + 0.4, 0.5, 32), toon(teamLight));
+  pad.name = "pad";
   pad.position.y = 0.2;
   g.add(pad);
   const ring = new THREE.Mesh(new THREE.TorusGeometry(radius, 0.22, 8, 40), toon(teamColor));
@@ -866,6 +946,8 @@ export function buildRocketTower(teamColor: string, teamLight = teamColor): Rock
 export interface ConquestFlagRig {
   root: THREE.Group;
   cloth: THREE.Mesh;
+  /** The pennant's own physics: fly it with flyCloth. */
+  sim: Cloth;
   ring: THREE.Mesh;
   fill: THREE.Mesh;
   beacon: THREE.Mesh;
@@ -897,8 +979,9 @@ export function buildConquestFlag(radius = 16): ConquestFlagRig {
   root.add(pole);
 
   const clothMat = new THREE.MeshToonMaterial({ color: "#cbd5e1", gradientMap: RAMP, side: THREE.DoubleSide });
-  const cloth = new THREE.Mesh(new THREE.PlaneGeometry(4.0, 2.2), clothMat);
-  cloth.position.set(2.05, 9.4, 0);
+  const clothGeo = clothGeometry(4.0, 2.2, 11, 6, 0);
+  const cloth = new THREE.Mesh(clothGeo, clothMat);
+  cloth.position.set(0.12, 9.4, 0);
   root.add(cloth);
 
   const orbMat = new THREE.MeshToonMaterial({ color: "#e2e8f0", emissive: "#94a3b8", emissiveIntensity: 0.45, gradientMap: RAMP });
@@ -960,6 +1043,7 @@ export function buildConquestFlag(radius = 16): ConquestFlagRig {
   return {
     root,
     cloth,
+    sim: clothSim(clothGeo),
     ring,
     fill,
     beacon,
@@ -1640,7 +1724,8 @@ export function buildHealPickup(): { root: THREE.Group; spin: THREE.Group; dispo
 
 export interface HealBeamRig {
   group: THREE.Group;
-  update(from: THREE.Vector3, to: THREE.Vector3, t: number, optimal: boolean): void;
+  /** `strength` (0-1) thins the beam as it snaps back into the helicopter. */
+  update(from: THREE.Vector3, to: THREE.Vector3, t: number, optimal: boolean, strength?: number): void;
   dispose(): void;
 }
 
@@ -1663,18 +1748,10 @@ export function buildHealBeam(): HealBeamRig {
     depthWrite: false,
     side: THREE.DoubleSide,
   });
-  const coreMat = new THREE.MeshBasicMaterial({
-    color: "#fff8c4",
-    transparent: true,
-    opacity: 0.92,
-    depthWrite: false,
-  });
-  const beadMat = new THREE.MeshBasicMaterial({
-    color: "#9fffe0",
-    transparent: true,
-    opacity: 0.9,
-    depthWrite: false,
-  });
+  // The core and beads are all but solid: drawn opaque, they need no sorting
+  // against the glow around them and cost no blending.
+  const coreMat = new THREE.MeshBasicMaterial({ color: "#fff8c4" });
+  const beadMat = new THREE.MeshBasicMaterial({ color: "#9fffe0" });
 
   const outerSegs: THREE.Mesh[] = [];
   const coreSegs: THREE.Mesh[] = [];
@@ -1710,14 +1787,14 @@ export function buildHealBeam(): HealBeamRig {
 
   return {
     group,
-    update(from, to, t, optimal) {
+    update(from, to, t, optimal, strength = 1) {
       const dist = from.distanceTo(to);
       mid.addVectors(from, to).multiplyScalar(0.5);
       mid.y += Math.min(2.2, 0.55 + dist * 0.14) + Math.sin(t * 5) * 0.12;
       outerMat.color.set(optimal ? "#4bf2a7" : "#7ce8ff");
-      outerMat.opacity = optimal ? 0.55 + 0.15 * Math.sin(t * 10) : 0.36;
+      outerMat.opacity = (optimal ? 0.55 + 0.15 * Math.sin(t * 10) : 0.36) * (0.4 + 0.6 * strength);
       beadMat.color.set(optimal ? "#fff3a6" : "#a8f4ff");
-      const widthScale = optimal ? 1.2 : 0.85;
+      const widthScale = (optimal ? 1.2 : 0.85) * (0.35 + 0.65 * strength);
 
       for (let i = 0; i < SEGMENTS; i++) {
         evalQuad(from, mid, to, i / SEGMENTS, p0);
@@ -1743,7 +1820,7 @@ export function buildHealBeam(): HealBeamRig {
         const u = (t * 1.45 + i / BEADS) % 1;
         evalQuad(from, mid, to, u, p0);
         beads[i].position.copy(p0);
-        const s = (0.7 + 0.45 * Math.sin(u * Math.PI)) * (optimal ? 1.15 : 0.85);
+        const s = (0.7 + 0.45 * Math.sin(u * Math.PI)) * (optimal ? 1.15 : 0.85) * strength;
         beads[i].scale.setScalar(s);
       }
     },

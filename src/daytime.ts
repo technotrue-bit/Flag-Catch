@@ -1,0 +1,140 @@
+/**
+ * Time of day: the same island in morning, midday, sunset or night light.
+ * Each one recolors the world's palette and sets how strong the sun and sky
+ * fill are; night keeps enough light to play by, with a cool moon for a sun.
+ *
+ * Purely for looks, picked per match on this phone (see pickDaytime), so it
+ * never touches the match and online players may each see their own.
+ */
+import type { WorldPalette } from "./worlds";
+
+export type Daytime = "morning" | "day" | "sunset" | "night";
+export type DaytimeSetting = "random" | "day" | "clock";
+export const DAYTIME_OPTIONS: readonly DaytimeSetting[] = ["random", "day", "clock"];
+
+/** What the real clock says it is, by the hour (0-23). */
+export function daytimeAt(hour: number): Daytime {
+  if (hour >= 5 && hour < 9) return "morning";
+  if (hour >= 9 && hour < 17) return "day";
+  if (hour >= 17 && hour < 20) return "sunset";
+  return "night";
+}
+
+/**
+ * This match's light. "random" is mostly midday with the others now and
+ * then; `roll` is 0..1. Snowy and lava worlds keep their own light at night
+ * too, so they read as themselves.
+ */
+export function pickDaytime(setting: DaytimeSetting, roll: number, hour: number): Daytime {
+  if (setting === "day") return "day";
+  if (setting === "clock") return daytimeAt(hour);
+  if (roll < 0.55) return "day";
+  if (roll < 0.72) return "sunset";
+  if (roll < 0.87) return "morning";
+  return "night";
+}
+
+/** How each light changes the palette: a tint and how far toward it, for sky, ground and fill. */
+interface Grade {
+  sky: [string, number];
+  horizon: [string, number];
+  fog: [string, number];
+  ground: [string, number];
+  water: [string, number];
+  hemiSky: [string, number];
+  hemiGround: [string, number];
+  sun: [string, number];
+  /** Sun and sky fill strength, times the usual. */
+  sunPower: number;
+  fillPower: number;
+}
+
+const GRADES: Record<Exclude<Daytime, "day">, Grade> = {
+  morning: {
+    sky: ["#9fc8f0", 0.35],
+    horizon: ["#ffd9c2", 0.45],
+    fog: ["#ffe3d1", 0.35],
+    ground: ["#ffe9d6", 0.08],
+    water: ["#bfe3ff", 0.12],
+    hemiSky: ["#ffe6d4", 0.3],
+    hemiGround: ["#c7b3a3", 0.2],
+    sun: ["#ffd6a8", 0.55],
+    sunPower: 0.92,
+    fillPower: 0.95,
+  },
+  sunset: {
+    sky: ["#6b5fa8", 0.5],
+    horizon: ["#ff9a6b", 0.6],
+    fog: ["#f5a88a", 0.5],
+    ground: ["#ff9d6e", 0.16],
+    water: ["#ff8f7a", 0.2],
+    hemiSky: ["#ffb08a", 0.45],
+    hemiGround: ["#7d5a7a", 0.3],
+    sun: ["#ff9248", 0.75],
+    sunPower: 0.85,
+    fillPower: 0.82,
+  },
+  night: {
+    sky: ["#141b45", 0.82],
+    horizon: ["#30407a", 0.75],
+    fog: ["#2b3768", 0.72],
+    ground: ["#3a4a8a", 0.34],
+    water: ["#1d2a66", 0.45],
+    hemiSky: ["#7d8fd8", 0.6],
+    hemiGround: ["#2a2f55", 0.55],
+    sun: ["#a8c0ff", 0.85],
+    sunPower: 0.5,
+    fillPower: 0.62,
+  },
+};
+
+/** a toward b by k (0..1), as #rrggbb. */
+export function mixHex(a: string, b: string, k: number): string {
+  const pa = parseInt(a.slice(1), 16);
+  const pb = parseInt(b.slice(1), 16);
+  const ch = (shift: number) => {
+    const x = (pa >> shift) & 255;
+    const y = (pb >> shift) & 255;
+    return Math.round(x + (y - x) * k);
+  };
+  return `#${((ch(16) << 16) | (ch(8) << 8) | ch(0)).toString(16).padStart(6, "0")}`;
+}
+
+export interface DayLight {
+  palette: WorldPalette;
+  sunPower: number;
+  fillPower: number;
+}
+
+/** The palette and light strengths for `palette` at `time`. Midday is the palette as made. */
+export function lightFor(palette: WorldPalette, time: Daytime): DayLight {
+  if (time === "day") return { palette, sunPower: 1, fillPower: 1 };
+  const g = GRADES[time];
+  const m = (c: string, [to, k]: [string, number]) => mixHex(c, to, k);
+  return {
+    palette: {
+      ...palette,
+      skyTop: m(palette.skyTop, g.sky),
+      skyHorizon: m(palette.skyHorizon, g.horizon),
+      fog: m(palette.fog, g.fog),
+      sand: m(palette.sand, g.ground),
+      grassLow: m(palette.grassLow, g.ground),
+      grassHigh: m(palette.grassHigh, g.ground),
+      rock: m(palette.rock, g.ground),
+      trunk: m(palette.trunk, g.ground),
+      leaf: m(palette.leaf, g.ground),
+      leafLight: m(palette.leafLight, g.ground),
+      waterShallow: m(palette.waterShallow, g.water),
+      waterDeep: m(palette.waterDeep, g.water),
+      seabed: m(palette.seabed, g.water),
+      hemiSky: m(palette.hemiSky, g.hemiSky),
+      hemiGround: m(palette.hemiGround, g.hemiGround),
+      sun: m(palette.sun, g.sun),
+    },
+    sunPower: g.sunPower,
+    fillPower: g.fillPower,
+  };
+}
+
+/** The name shown in Settings and on the loading line. */
+export const DAYTIME_NAMES: Record<Daytime, string> = { morning: "Morning", day: "Midday", sunset: "Sunset", night: "Night" };
