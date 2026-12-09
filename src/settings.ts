@@ -51,7 +51,7 @@ export interface Settings {
   vibrate: boolean;
   /** Throws bend a little toward a rival in front of you. */
   aimAssist: boolean;
-  /** Flyers: stick down climbs and stick up dives, like pulling back on a plane's control stick. */
+  /** Flyers: stick down climbs, stick up dives, and left and right swap. */
   invertFly: boolean;
   /** Phone held upright: the game on a top screen, the map and controls on a bottom one. */
   dsMode: boolean;

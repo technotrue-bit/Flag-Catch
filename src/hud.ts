@@ -1812,7 +1812,7 @@ export function createHud(controls: Controls): Hud {
           syncRespNote(settings.responsiveness);
           grid.appendChild(respNote);
           toggle("Aim assist", "aimAssist");
-          toggle("Invert flying up/down", "invertFly");
+          toggle("Invert flying controls", "invertFly");
           if (typeof navigator.vibrate === "function" || controls.padConnected) toggle("Vibration", "vibrate");
           link("Keyboard & controller", "CHANGE KEYS", openKeys);
           wideRow();
