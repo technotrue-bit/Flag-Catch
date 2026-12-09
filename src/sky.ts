@@ -42,6 +42,9 @@ export interface Sunbeams {
   dispose(): void;
 }
 
+/** Beams fade from nothing at the first distance (meters from the camera) to full at the second. */
+export const NEAR_FADE: [number, number] = [14, 34];
+
 /** A few faint shafts of sunlight at spots across the island. */
 export function buildSunbeams(rng: () => number, halfX: number, halfZ: number, ground: (x: number, z: number) => number, brightness: number, color: string): Sunbeams {
   const group = new THREE.Group();
@@ -59,12 +62,14 @@ export function buildSunbeams(rng: () => number, halfX: number, halfZ: number, g
     vertexShader: /* glsl */ `
       varying float vAlong;
       varying float vEdge;
+      varying vec3 vView;
       void main() {
         vec3 transformed = position;
         vAlong = position.y / ${LEN.toFixed(1)};
         vec3 n = normalize( normalMatrix * normal );
         vec4 mv = modelViewMatrix * vec4( position, 1.0 );
         vEdge = abs( dot( n, normalize( - mv.xyz ) ) );
+        vView = mv.xyz;
         #include <project_vertex>
       }`,
     fragmentShader: /* glsl */ `
@@ -72,9 +77,14 @@ export function buildSunbeams(rng: () => number, halfX: number, halfZ: number, g
       uniform float uPower;
       varying float vAlong;
       varying float vEdge;
+      varying vec3 vView;
       void main() {
+        // A beam is a far off thing: it fades out as the camera comes near, so
+        // walking (or the menu camera sweeping) into one never washes the view white.
+        float far = smoothstep( ${NEAR_FADE[0].toFixed(1)}, ${NEAR_FADE[1].toFixed(1)}, length( vView ) );
+        if ( far <= 0.0 ) discard;
         // Soft at both ends and at the sides.
-        float a = smoothstep( 0.0, 0.12, vAlong ) * ( 1.0 - smoothstep( 0.35, 1.0, vAlong ) ) * pow( vEdge, 1.6 );
+        float a = smoothstep( 0.0, 0.12, vAlong ) * ( 1.0 - smoothstep( 0.35, 1.0, vAlong ) ) * pow( vEdge, 1.6 ) * far;
         gl_FragColor = vec4( uColor * a * uPower, 1.0 );
       }`,
   });
