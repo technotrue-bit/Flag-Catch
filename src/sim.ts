@@ -1645,6 +1645,11 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     leadT: 0,
     leadX: 0,
     leadZ: 0,
+    // Set here, not later, so every player keeps one shape: an object that grows a field
+    // mid-match makes the hot loops that read it throw away their fast compiled code.
+    jumpArc: false,
+    jumpCut: false,
+    aimAssist: false,
     mind: createBotMind(1, id, def.style),
   };
 }

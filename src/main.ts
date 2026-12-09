@@ -691,6 +691,16 @@ function warmShaders(): void {
     // The name tags over animals and the impact star are sprites that first show mid match.
     warmers.add(new THREE.Sprite(new THREE.SpriteMaterial({ map: blankTexture(), transparent: true, depthWrite: false })));
     warmers.add(new THREE.Sprite(new THREE.SpriteMaterial({ map: impactTexture(), transparent: true, depthTest: false, depthWrite: false, fog: false })));
+    // One of every animal, shaded as in a match: a bot or player that swaps to an
+    // animal nobody else is playing would otherwise build its shaders mid match.
+    const shade: ShadeUniform = { value: new THREE.Vector2(1, 1) };
+    for (const id of ANIMAL_IDS) {
+      const rig = buildAnimal(id, TEAMS[0].color);
+      ownShade(rig.root, shade);
+      warmers.add(rig.root);
+    }
+    // The Glide Fish's escorts are drawn with the plain materials.
+    warmers.add(buildAnimal("flyfish", TEAMS[0].color).root);
     warmers.traverse((o) => (o.frustumCulled = false));
   }
   // Drawn once, not just compiled: the first draw is when the browser waits
@@ -701,15 +711,22 @@ function warmShaders(): void {
   const hidden: THREE.Object3D[] = [];
   const culled: THREE.Object3D[] = [];
   const empty: THREE.InstancedMesh[] = [];
+  // Only the animals near you cast shadows, so the shadow pass meets most
+  // shapes (blinking faces, wings) only when one wanders close: cast them all
+  // for this one draw, so their shadow shaders are ready too.
+  const dark: THREE.Object3D[] = [];
   scene.traverse((o) => {
     if (!o.visible) { hidden.push(o); o.visible = true; }
     if (o.frustumCulled) { culled.push(o); o.frustumCulled = false; }
     if (o instanceof THREE.InstancedMesh && o.count === 0) { empty.push(o); o.count = 1; }
+    if ((o as THREE.Mesh).isMesh && !o.castShadow) { dark.push(o); o.castShadow = true; }
   });
+  if (renderer.shadowMap.enabled) renderer.shadowMap.needsUpdate = true;
   look.render(scene, camera);
   for (const o of hidden) o.visible = false;
   for (const o of culled) o.frustumCulled = true;
   for (const o of empty) o.count = 0;
+  for (const o of dark) o.castShadow = false;
   scene.remove(warmers);
 }
 
@@ -2805,6 +2822,13 @@ window.addEventListener("orientationchange", () => {
 resize();
 
 let acc = 0;
+/**
+ * The most match time one frame catches up on: three steps. After a slow frame
+ * (a phone busy with something else for a moment) the match runs a little
+ * behind rather than crowding six steps into the next frame, which made that
+ * frame slow too and could keep the game stuttering for a while.
+ */
+const CATCH_UP = STEP * 3;
 let last = performance.now();
 /** Your animal's drawn position, for see-through trees and the shadows round you. */
 const focus = new THREE.Vector3();
@@ -2836,7 +2860,7 @@ function frame(now: number): void {
     if (match.over) {
       startTitleDemo();
     } else {
-      acc += dt;
+      acc = Math.min(acc + dt, CATCH_UP);
       while (acc >= STEP) {
         snapshot();
         match.players[0].cpu = true;
@@ -2851,6 +2875,8 @@ function frame(now: number): void {
     const slow = slowMo > 0 && !net;
     slowMo = Math.max(0, slowMo - dt);
     acc += slow ? dt * 0.35 : dt;
+    // Online the match keeps time with the other players, so it always catches up.
+    if (!net) acc = Math.min(acc, CATCH_UP);
     while (acc >= STEP) {
       if (net?.role === "guest") guestStep(net);
       else {
