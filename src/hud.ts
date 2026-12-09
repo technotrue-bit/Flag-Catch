@@ -140,6 +140,20 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 @keyframes fcglow{50%{box-shadow:0 5px 0 rgba(43,35,64,.28),0 0 18px 4px rgba(255,209,102,.9)}}
 .fc-medic{width:64px;height:64px;right:max(222px,calc(var(--fc-sa-right) + 212px));bottom:max(36px,calc(var(--fc-sa-bottom) + 26px));background:#3cbf7a;font-size:11px;text-align:center;line-height:1.05;flex-direction:column;display:none}
 .fc-medic b{font-size:20px;line-height:1}
+/* Reverse sits over Throw, or above Dive while a swimmer has Dive showing. */
+.fc-rev{width:58px;height:58px;right:max(144px,calc(var(--fc-sa-right) + 134px));bottom:max(124px,calc(var(--fc-sa-bottom) + 114px));background:#8a74d6;font-size:12px;flex-direction:column;line-height:1}
+.fc-rev b{font-size:17px;line-height:.9}
+.fc-up,.fc-down{width:62px;height:62px;right:max(142px,calc(var(--fc-sa-right) + 132px));background:#4a9be0;font-size:12px;flex-direction:column;line-height:1;display:none}
+.fc-up b,.fc-down b{font-size:19px;line-height:.9}
+.fc-up{bottom:max(194px,calc(var(--fc-sa-bottom) + 184px))}
+.fc-down{bottom:max(122px,calc(var(--fc-sa-bottom) + 112px));background:#3a7cc4}
+.fc-up.top,.fc-down.low{opacity:.55}
+.fc-pad.swim .fc-rev{bottom:max(196px,calc(var(--fc-sa-bottom) + 186px))}
+.fc-pad.air .fc-up,.fc-pad.air .fc-down{display:flex}
+/* Flyers: Up and Down take the column over Throw; Reverse moves out to the far left of the pad, and the Axolotl's
+   bomb up over Item. */
+.fc-pad.air .fc-rev{width:52px;height:52px;right:max(300px,calc(var(--fc-sa-right) + 290px));bottom:max(34px,calc(var(--fc-sa-bottom) + 24px));font-size:11px}
+.fc-pad.air .fc-dive{right:max(48px,calc(var(--fc-sa-right) + 38px));bottom:max(204px,calc(var(--fc-sa-bottom) + 194px));width:60px;height:60px}
 .fc-btn.fly{flex-direction:column;line-height:1;text-align:center}
 .fc-btn.fly small{font-size:.62em;letter-spacing:.5px;opacity:.9}
 .fc-btn.fly b{font-size:1.35em}
@@ -408,6 +422,13 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-big .fc-throw{width:92px;height:92px;right:max(142px,calc(var(--fc-sa-right) + 132px));bottom:max(26px,var(--fc-sa-bottom));font-size:17px}
 .fc-big .fc-item{width:76px;height:76px;right:max(36px,calc(var(--fc-sa-right) + 26px));bottom:max(142px,calc(var(--fc-sa-bottom) + 132px));font-size:11px}
 .fc-big .fc-dive{width:78px;height:78px;right:max(150px,calc(var(--fc-sa-right) + 140px));bottom:max(136px,calc(var(--fc-sa-bottom) + 126px));font-size:15px}
+.fc-big .fc-rev{width:66px;height:66px;right:max(156px,calc(var(--fc-sa-right) + 146px));bottom:max(138px,calc(var(--fc-sa-bottom) + 128px))}
+.fc-big .fc-pad.swim .fc-rev{bottom:max(222px,calc(var(--fc-sa-bottom) + 212px))}
+.fc-big .fc-up,.fc-big .fc-down{width:72px;height:72px;right:max(152px,calc(var(--fc-sa-right) + 142px))}
+.fc-big .fc-up{bottom:max(212px,calc(var(--fc-sa-bottom) + 202px))}
+.fc-big .fc-down{bottom:max(132px,calc(var(--fc-sa-bottom) + 122px))}
+.fc-big .fc-pad.air .fc-rev{width:58px;height:58px;right:max(336px,calc(var(--fc-sa-right) + 326px))}
+.fc-big .fc-pad.air .fc-dive{right:max(44px,calc(var(--fc-sa-right) + 34px));bottom:max(228px,calc(var(--fc-sa-bottom) + 218px));width:66px;height:66px}
 .fc-big .fc-medic{width:74px;height:74px;right:max(248px,calc(var(--fc-sa-right) + 238px));bottom:max(30px,calc(var(--fc-sa-bottom) + 20px))}
 .fc-left .fc-hint{left:auto;right:max(18px,var(--fc-sa-right))}
 .fc-menu .fc-pause,.fc-pause.hide{display:none!important}
@@ -613,6 +634,11 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-big .fc-dive{width:58px;height:58px;right:16px;top:72px;font-size:11px}
 .fc-ds .fc-big .fc-medic{width:58px;height:58px;right:16px;top:72px;font-size:11px}
 .fc-ds .fc-big .fc-pad.medic .fc-dive{left:8px;top:8px}
+.fc-ds .fc-rev,.fc-ds .fc-pad.air .fc-rev,.fc-ds .fc-pad.swim .fc-rev,.fc-ds .fc-big .fc-rev{width:48px;height:48px;right:156px;bottom:14px;top:auto;font-size:11px}
+.fc-ds .fc-up,.fc-ds .fc-down{width:48px;height:48px;right:206px;font-size:11px}
+.fc-ds .fc-up{bottom:66px}
+.fc-ds .fc-down{bottom:14px}
+.fc-ds .fc-pad.air .fc-dive{right:156px;top:auto;left:auto;bottom:66px;width:48px;height:48px}
 .fc-ds .fc-hint{left:calc(var(--dsx) + 8px);bottom:calc(var(--dsbb) + 12px);width:calc(var(--dsw) * .28);text-align:center;font-size:11px;line-height:1.15}
 .fc-ds .fc-left .fc-hint{left:auto;right:calc(var(--dsx) + 8px)}
 .fc-ds .fc-rotate{display:none!important}
@@ -1343,6 +1369,14 @@ export function createHud(controls: Controls): Hud {
   // Shows only for swimmers in water; the ring drains with their breath.
   const dive = el("div", "fc-btn fc-dive", pad);
   dive.textContent = "DIVE";
+  // Everyone: hold to back up, still facing forward.
+  const revBtn = el("div", "fc-btn fc-rev", pad);
+  revBtn.innerHTML = "<b>&laquo;</b>BACK";
+  // Flyers only: hold to climb, or to dive (a fast dive is a swoop, with a burst of speed).
+  const upBtn = el("div", "fc-btn fc-up", pad);
+  upBtn.innerHTML = "<b>&#9650;</b>UP";
+  const downBtn = el("div", "fc-btn fc-down", pad);
+  downBtn.innerHTML = "<b>&#9660;</b>DOWN";
   // Medics only: plant a respawn flag; 45s cooldown in Conquest Control, 30s elsewhere.
   const medicBtn = el("div", "fc-btn fc-medic", pad);
   el("b", "", medicBtn).textContent = "+";
@@ -1437,6 +1471,9 @@ export function createHud(controls: Controls): Hud {
   press(towerBtn, () => (controls.towerQueued = true), () => {});
   press(dive, () => controls.setButtonDive(true), () => controls.setButtonDive(false));
   press(item, () => (controls.itemQueued = true), () => {});
+  press(revBtn, () => controls.setButtonBack(true), () => controls.setButtonBack(false));
+  press(upBtn, () => controls.setButtonClimb(1), () => controls.setButtonClimb(0));
+  press(downBtn, () => controls.setButtonClimb(-1), () => controls.setButtonClimb(0));
   press(medicBtn, () => (controls.plantQueued = true), () => {});
 
   const call = el("div", "fc-call", root);
@@ -1465,6 +1502,9 @@ export function createHud(controls: Controls): Hud {
     [towerBtn, "tower"],
     [item, "item"],
     [dive, "dive"],
+    [revBtn, "back"],
+    [upBtn, "up"],
+    [downBtn, "down"],
     [medicBtn, "plant"],
     [pauseChip, "pause"],
   ];
@@ -1962,10 +2002,11 @@ export function createHud(controls: Controls): Hud {
           ["SPECIALS", "#f0820f", "Mammoth's TRUNK, Lion's ROAR, Glide Fish's ESCORT and Axolotl's HEAL FLAG fill up as they recharge: use them when rivals are close."],
           ["MEDIC", "#3cbf7a", "Axolotl is the only medic: a heal beam, a Heal Flag and a heal cluster bomb. Glide Fish dives under water and brings mini fish."],
           ["HEARTS & CROWN", "#ff9f1c", "Hearts grow back over time and each knockout heals ½ heart. Knock out the crown leader for 4s of speed and faster fire."],
+          ["BACK & FLY", "#8a74d6", "Hold BACK to reverse while still facing ahead. Flyers: hold UP to climb out of reach of throws, DOWN to swoop in fast."],
           [
             "KEYS & PAD",
             "#2b2340",
-            `Keys: ${k("jump")} jump, ${k("fire")} fire, ${k("item")} item, ${k("special")} special, ${k("board")} scores, ${k("pause")} pause. Controller: ${b("jump")} jump, ${b("fire")} fire, ${b("item")} item, ${b("special")} special. Change them in Settings, Controls.`,
+            `Keys: ${k("jump")} jump, ${k("fire")} fire, ${k("item")} item, ${k("special")} special, ${k("back")} back, ${k("up")}/${k("down")} fly up/down, ${k("board")} scores, ${k("pause")} pause. Controller: ${b("jump")} jump, ${b("fire")} fire, ${b("item")} item, ${b("special")} special, ${b("back")} back, right stick flies up and down. Change them in Settings, Controls.`,
           ],
         ],
       ],
@@ -2771,6 +2812,17 @@ export function createHud(controls: Controls): Hud {
       if (told === "rest") roll(restFace);
       else if (told) roll(newsFace(told));
       pad.classList.toggle("medic", me.medic);
+      pad.classList.toggle("air", flyer);
+      pad.classList.toggle("swim", !flyer && canDive);
+      if (flyer) {
+        // Dimmed at the top and at the bottom: there's no further to go.
+        upBtn.classList.toggle("top", me.alt >= (me.carrying >= 0 ? tune.flyCarryCeiling : tune.flyCeiling) - 0.05);
+        downBtn.classList.toggle("low", me.alt <= tune.flyHeight + 0.05);
+      } else if (controls.climb !== 0) {
+        controls.setButtonClimb(0);
+        upBtn.classList.remove("down");
+        downBtn.classList.remove("down");
+      }
       boardTick = (boardTick + 1) % 10;
       if (boardOpen && !boardHeld && (boardOpenT -= dt) <= 0) setBoardOpen(false);
       if (boardTick === 0) drawBoard(m);

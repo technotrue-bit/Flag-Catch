@@ -144,6 +144,19 @@ export const tune = {
   flyHeight: 2.2,
   /** Flyers never slow below this share of their top speed. */
   flyMinSpeed: 0.35,
+  /** The highest a flyer can climb over the ground or water, for fights in the air out of reach of throws. */
+  flyCeiling: 14,
+  /** A flyer carrying a flag can't climb above this: it has to stay where the ground can catch it. */
+  flyCarryCeiling: 4.5,
+  /** How fast a flyer climbs, and how fast it drops when it dives (m/s). */
+  climbRate: 7,
+  diveRate: 12,
+  /** A flyer swooping down fast picks up this much extra speed, for swoopTime seconds after it levels out. */
+  swoopBoost: 0.35,
+  swoopTime: 0.8,
+  /** Backing up (Reverse held): this share of top speed on the ground or in the water, and in the air. */
+  reverseSpeed: 0.6,
+  flyReverse: 0.4,
   /** Hits an animal can take; the last one knocks it out. */
   maxHits: 3,
   /** A hit that doesn't knock you out only makes you flinch. */
@@ -419,6 +432,13 @@ export interface Input {
   jumpHeld?: boolean;
   /** Aim assist on: this player's throws bend toward a rival in front. */
   aim?: boolean;
+  /**
+   * Held: back up. The animal keeps facing the other way from where it moves, so it can back off a rival while
+   * still facing them; with no direction it backs straight up.
+   */
+  back?: boolean;
+  /** Flyers: climb (up to 1) or dive (down to -1). Let go and it holds the height it's at. */
+  climb?: number;
 }
 
 export const NO_INPUT: Input = {
@@ -594,6 +614,12 @@ export interface Player {
   aimAssist?: boolean;
   /** Glide Fish over-water dive boost timer (7s winding down from 2x to 1x). */
   glideDiveT: number;
+  /** Flyers: the height over the ground or water they hold, from tune.flyHeight up to tune.flyCeiling. */
+  alt: number;
+  /** Flyers: seconds of swoop speed left after a fast dive. */
+  swoopT: number;
+  /** Backing up this step. */
+  reversing: boolean;
   /** Kill-leader crown KO payoff timer (4s speed + faster firing). */
   crownBuffT: number;
   /** Axolotl Mercy-style lock-on heal beam target player id (-1 if none) & heal tick accumulator. */
@@ -1632,6 +1658,9 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     spawnTarget: -1,
     coyoteT: 0,
     glideDiveT: 0,
+    alt: tune.flyHeight,
+    swoopT: 0,
+    reversing: false,
     crownBuffT: 0,
     healTarget: -1,
     healTick: 0,
@@ -2089,26 +2118,33 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   if (stunned) p.stun = Math.max(0, p.stun - STEP);
   p.aimAssist = !!input.aim;
 
-  // Steering: turn toward the pointed direction, throttle by how far you point.
+  // Steering: turn toward the pointed direction, throttle by how far you point. Backing up, the animal turns to face
+  // away from the pointed direction and moves that way tail first; with nothing pointed it backs straight up.
+  const back = !stunned && !!input.back;
+  p.reversing = back;
   const mag = stunned ? 0 : Math.min(1, Math.hypot(input.dirX, input.dirZ));
+  const flip = back ? Math.PI : 0;
   if (mag > 0.05) {
-    const want = Math.atan2(input.dirX, input.dirZ);
+    const want = wrapAngle(Math.atan2(input.dirX, input.dirZ) + flip);
     const diff = wrapAngle(want - p.heading);
     const control = p.onSurface || p.def.cls === "air" ? 1 : 0.6;
     const maxTurn = p.def.turnRate * control * STEP * (flies(p.def) ? 1 : 0.5 + 0.5 * mag);
     p.heading = wrapAngle(p.heading + clamp(diff, -maxTurn, maxTurn));
   }
-  const facing = mag > 0.05 ? Math.cos(wrapAngle(Math.atan2(input.dirX, input.dirZ) - p.heading)) : 0;
-  const push = mag * Math.max(0.35, facing);
+  const facing = mag > 0.05 ? Math.cos(wrapAngle(Math.atan2(input.dirX, input.dirZ) + flip - p.heading)) : 0;
+  const push = back ? (mag > 0.05 ? mag * Math.max(0.35, facing) : 1) : mag * Math.max(0.35, facing);
   const boost = p.cpu ? Math.max(1, (p.skill ?? m.tierSkills[p.team][p.mind.tier]).pace) : 1;
-  const target = speedFor(m, p) * boost * (flies(p.def) ? tune.flyMinSpeed + (1 - tune.flyMinSpeed) * push : push);
+  const swoop = p.swoopT > 0 ? 1 + tune.swoopBoost : 1;
+  const target = back
+    ? -speedFor(m, p) * boost * push * (flies(p.def) ? tune.flyReverse : tune.reverseSpeed)
+    : speedFor(m, p) * boost * swoop * (flies(p.def) ? tune.flyMinSpeed + (1 - tune.flyMinSpeed) * push : push);
 
   // v0.5 Full stop: crisp quick stop on land, preserving Frost Floe ice slide, flyers' air cruise, and smooth water glide.
   const onIce = m.world.ice && p.medium === "land" && p.onSurface;
-  const fullStopping = !flies(p.def) && p.medium === "land" && mag <= 0.05 && !onIce;
+  const fullStopping = !flies(p.def) && p.medium === "land" && mag <= 0.05 && !back && !onIce;
   const rate = fullStopping ? tune.accel * 6 : target > p.speed ? tune.accel : tune.accel * 1.4;
   p.speed += clamp(target - p.speed, -rate * STEP, rate * STEP);
-  if (fullStopping && p.speed < 0.6) p.speed = 0;
+  if (fullStopping && Math.abs(p.speed) < 0.6) p.speed = 0;
 
   // Knockback decays fast so a pop reads as a burst, not a slide.
   const kDecay = Math.exp(-3.2 * STEP);
@@ -2163,7 +2199,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   const bombEdge = !stunned && (!!input.bomb || (diveDown && !p.diveWasHeld));
   const flyer = flies(p.def);
   if (flyer) {
-    fly(m, p);
+    fly(m, p, stunned ? 0 : clamp(input.climb ?? 0, -1, 1));
     if (act) {
       if (p.def.special === "glidedive") {
         // Glide Fish: over water only, Jump becomes Dive (2x speed boost winding down over 7s).
@@ -2292,13 +2328,25 @@ function settle(m: Match, p: Player, surf: number, water: boolean): void {
   }
 }
 
-function fly(m: Match, p: Player): void {
+/**
+ * A flyer holds its chosen height over the ground or water: `climb` raises it (up to 1) or dives (down to -1), and
+ * letting go holds the height it's at. A fast dive is a swoop: it gathers speed that lasts a moment after leveling out.
+ */
+function fly(m: Match, p: Player, climb: number): void {
   const surf = m.field.surfaceAt(p.x, p.z);
   const skimming = p.def.special === "glidedive" && p.glideDiveT > 0 && m.field.isWater(p.x, p.z) && !m.field.lava;
-  const cruise = skimming ? 0.85 : tune.flyHeight;
+  const top = p.carrying >= 0 ? tune.flyCarryCeiling : tune.flyCeiling;
+  if (climb > 0.05) p.alt += climb * tune.climbRate * STEP;
+  else if (climb < -0.05) p.alt += climb * tune.diveRate * STEP;
+  p.alt = clamp(skimming ? tune.flyHeight : p.alt, tune.flyHeight, Math.max(tune.flyHeight, top));
+  const cruise = skimming ? 0.85 : p.alt;
   const gap = surf + cruise - p.y;
-  if (gap < -0.5 && p.vy > -6) p.vy = Math.max(-6, p.vy - tune.gravity * 0.5 * STEP);
-  else p.vy += (clamp(gap * 6, -6, 9) - p.vy) * Math.min(1, 12 * STEP);
+  const diving = climb < -0.05;
+  const fall = diving ? tune.diveRate * 1.25 : 6;
+  if (gap < -0.5 && p.vy > -fall && !diving) p.vy = Math.max(-fall, p.vy - tune.gravity * 0.5 * STEP);
+  else p.vy += (clamp(gap * 6, -fall, 9) - p.vy) * Math.min(1, 12 * STEP);
+  if (p.vy < -7) p.swoopT = tune.swoopTime;
+  else p.swoopT = Math.max(0, p.swoopT - STEP);
   p.y += p.vy * STEP;
   if (p.y < surf + 0.2) {
     p.y = surf + 0.2;
@@ -2767,7 +2815,9 @@ function gunTarget(m: Match, p: Player, speed: number): [number, number, number,
     const ox = o.x - p.x;
     const oz = o.z - p.z;
     const od = Math.hypot(ox, oz);
-    if (od > reach || od < 0.5 || o.y > p.y + 2 || o.y < p.y - 4) return;
+    // Level or below (down to the ground from part way up; from the very top it has to swoop in first). One flying
+    // above is out of the gun's arc.
+    if (od > reach || od < 0.5 || o.y > p.y + 2 || o.y < p.y - clamp(p.alt + 1, 4, 9)) return;
     const off = Math.abs(wrapAngle(Math.atan2(ox, oz) - p.heading));
     if (off > tune.gunLockCone) return;
     const score = off + od / reach;
@@ -2777,7 +2827,7 @@ function gunTarget(m: Match, p: Player, speed: number): [number, number, number,
     const px = o.x + (o.sx + o.kx) * t;
     const pz = o.z + (o.sz + o.kz) * t;
     // A flyer rides the ground's ups and downs, so aim between where it is and where it's heading.
-    const py = flies(o.def) ? (o.y + m.field.surfaceAt(px, pz) + tune.flyHeight) / 2 : o.y;
+    const py = flies(o.def) ? (o.y + m.field.surfaceAt(px, pz) + o.alt) / 2 : o.y;
     best = [px, py + 0.9, pz, o.id];
   });
   return best;
@@ -3620,6 +3670,8 @@ function respawn(m: Match, p: Player): void {
   p.vy = 0;
   p.kx = p.kz = 0;
   p.speed = 0;
+  p.alt = tune.flyHeight;
+  p.swoopT = 0;
   p.onSurface = true;
   p.medium = isWater(x, z) ? "water" : "land";
   p.heading = Math.atan2(-x, -z);
@@ -4442,6 +4494,7 @@ function cpuInput(m: Match, p: Player): Input {
   }
   let throttle = Math.min(1, d / 4) * sk.pace;
   let jump = false;
+  let back = false;
   // Holding a spot: once there, turn to face the way trouble comes from rather than whichever way it walked in.
   if (p.mind.posted && d < 1.2 && p.foe < 0 && p.carrying < 0 && !flies(p.def) && (p.mind.postFX || p.mind.postFZ) && p.mind.quirk === "none") {
     const off = Math.abs(wrapAngle(Math.atan2(p.mind.postFX, p.mind.postFZ) - p.heading));
@@ -4535,6 +4588,8 @@ function cpuInput(m: Match, p: Player): Input {
     } else if (fd < backDist) {
       [dx, dz] = [-fx / fd, -fz / fd];
       throttle = 0.7 * sk.pace;
+      // Sharper players back up still facing the rival, so they can throw again on the way out.
+      back = sk.tactics > 0.3 && p.onSurface && (p.mind.archetype !== "rusher");
       if (holdWaterEdge && wet(m, p.x, p.z) && !wet(m, p.x + dx * 3, p.z + dz * 3)) {
         [dx, dz] = steerAlongGround(m, p, dx, dz, true);
       } else if (keepLandDry && m.field.isWater(p.x + dx * 3, p.z + dz * 3)) {
@@ -4681,6 +4736,7 @@ function cpuInput(m: Match, p: Player): Input {
     }
   }
   if (p.dodgeT > 0) {
+    back = false;
     p.dodgeT -= STEP;
     dx = dx * 0.3 + p.dodgeX;
     dz = dz * 0.3 + p.dodgeZ;
@@ -4718,6 +4774,7 @@ function cpuInput(m: Match, p: Player): Input {
     activeFoe.out <= 0 &&
     Math.hypot(activeFoe.x - p.x, activeFoe.z - p.z) < 14;
   if (p.unstickT > 0) {
+    back = false;
     p.unstickT -= STEP;
     dx = p.unstickX;
     dz = p.unstickZ;
@@ -4885,7 +4942,48 @@ function cpuInput(m: Match, p: Player): Input {
     m.towers.length < 24 &&
     m.controlFlags.some((cf) => (cf.owner === p.team || cf.contested) && Math.hypot(cf.x - p.x, cf.z - p.z) < 28) &&
     m.rng() < towerChance;
-  return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, bomb, useItem, plant, fire, special, tower };
+  const climb = flyer ? cpuClimb(m, p, sk) : 0;
+  if (back) {
+    // Backing up: point where to go tail first; the animal turns to face the other way, toward the rival.
+    return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, bomb, useItem, plant, fire, special, tower, back };
+  }
+  return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, bomb, useItem, plant, fire, special, tower, climb };
+}
+
+/**
+ * The height a CPU flyer wants. It cruises high between jobs, out of reach of throws, and swoops down onto what it's
+ * after on the ground (a flag, a rival, a teammate to heal): the dive gives it a burst of speed going in. A rival
+ * flyer it fights at that one's height, a touch above so its gun (which shoots level and down) bears. A flag carrier
+ * flies low, as it has to, and one in trouble with nothing in the air after it climbs out of reach.
+ */
+function cpuAlt(m: Match, p: Player, sk: Skill): number {
+  const low = tune.flyHeight;
+  if (p.carrying >= 0) return low;
+  // Each flyer its own cruising height, so a team's flyers don't stack at one level.
+  const cruise = 5.5 + ((p.id * 2.3) % 4) + sk.tactics * 1.5;
+  const foe = p.foe >= 0 ? m.players[p.foe] : undefined;
+  if (foe && foe.out <= 0 && foe.team !== p.team) {
+    const fd = Math.hypot(foe.x - p.x, foe.z - p.z);
+    if (flies(foe.def)) return clamp(foe.alt + 0.8, low, tune.flyCeiling);
+    // A ground rival: hang back high, then swoop in to strafe it once close.
+    return fd < 16 ? low : fd < 30 ? Math.min(cruise, 6) : cruise;
+  }
+  const g = p.goalTag;
+  const gd = Math.hypot(p.goalX - p.x, p.goalZ - p.z);
+  // Jobs done at the ground: pick up flags and items, heal, bomb, escort a carrier.
+  const groundJob =
+    g === "steal" || g === "bank" || g === "save" || g === "prize" || g === "revive" || g === "tend" || g === "escort" || g === "cap" || g.startsWith("cap_") || g === "bombrun" || g === "station";
+  if (groundJob) return gd < 14 ? low : cruise;
+  if (p.medic) return gd < 18 ? low + 1 : cruise;
+  if ((g === "retreat" || g === "regroup") && p.hp <= 1) return tune.flyCeiling;
+  return cruise;
+}
+
+/** Climb or dive toward the height cpuAlt wants, easing off as it gets there. */
+function cpuClimb(m: Match, p: Player, sk: Skill): number {
+  if (p.stun > 0) return 0;
+  const gap = cpuAlt(m, p, sk) - p.alt;
+  return Math.abs(gap) < 0.25 ? 0 : clamp(gap / 1.5, -1, 1);
 }
 
 /**
@@ -4935,7 +5033,7 @@ function cpuGun(m: Match, p: Player, sk: Skill): boolean {
     if (o.team === p.team || o.stun > 0 || o.diving || o.out > 0) return;
     if (Math.abs(o.x - p.x) > 15 || Math.abs(o.z - p.z) > 15) return;
     const od = Math.hypot(o.x - p.x, o.z - p.z);
-    if (od > 15 || od < 0.8 || o.y > p.y + 1.5 || o.y < p.y - 3) return;
+    if (od > 15 || od < 0.8 || o.y > p.y + 1.5 || o.y < p.y - clamp(p.alt, 3, 8)) return;
     let ax = o.x;
     let az = o.z;
     if (sk.leads) {
@@ -6334,6 +6432,8 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
     }
     if (score === -Infinity || !shared(o, 2)) continue;
     if (flyer && countNear(m, p.team, o.x, o.z, 6) >= 2) score -= 8;
+    // Flyers would sooner take on a rival flyer: the ground can't reach that one, so it's theirs to deal with.
+    if (flyer && flies(o.def)) score += 10;
     add("fight", score, ...fightAt(o), o.id);
   }
   if (stealBest && job !== "raid" && job !== "hunt" && near(stealBest) < 15 * s) add("steal", 70 - 2 * far(stealBest), stealBest.x, stealBest.z);
@@ -6867,6 +6967,16 @@ function flyerRoles(
     );
     if (prize) add("volley", 74 - far(prize), prize.x, prize.z);
   }
+  // Dogfight: a rival flyer about, above all one harrying a teammate flyer or carrying a flag, is for the flyers to
+  // chase down; the ground can't reach it once it climbs.
+  let ace: Player | undefined;
+  let aceScore = -Infinity;
+  for (const e of around) {
+    if (!flies(e.def) || e.out > 0 || d2(e, p) > reach * reach || !shared(e, 2)) continue;
+    const sc = (e.carrying >= 0 ? 16 : 0) + (e.hp <= 1 ? 6 : 0) - 1.3 * far(e);
+    if (sc > aceScore) [ace, aceScore] = [e, sc];
+  }
+  if (ace) add("dogfight", 64 + aceScore, ...lead(ace), ace.id);
   // Cover: a teammate on the ground with rivals closing in. Good teams see it from further off.
   if (sk.coord < 1) return;
   let ward: Player | undefined;

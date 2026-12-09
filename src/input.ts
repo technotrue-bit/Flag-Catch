@@ -2,8 +2,9 @@
  * Thumbs, keys and pads. The left thumb points where to go: drag from wherever
  * it lands, and the animal heads that way relative to the camera, like the
  * original's stylus. The right thumb has Jump, Throw and Item; for flyers
- * those are Bomb and Fire (held for the confetti gun). Left handed players can
- * swap the sides in Settings.
+ * those are Bomb and Fire (held for the confetti gun), and flyers get Up and
+ * Down too. Everyone has Reverse (held: back up facing forward). Left handed
+ * players can swap the sides in Settings.
  *
  * Keys and pad buttons go through binds.ts, so they can be moved. A pad's
  * left stick and d-pad steer; when a menu is up the arrows, WASD, the d-pad
@@ -44,6 +45,14 @@ export interface Controls {
   /** The on-screen Jump button calls this; keys and button combine. */
   setButtonJump(down: boolean): void;
   setButtonDive(down: boolean): void;
+  /** Held: back up (X, the REV button, a pad's L3 or its right stick pulled back on the ground). */
+  back: boolean;
+  setButtonBack(down: boolean): void;
+  /** A pad's right stick is pulled back: reverse for an animal on the ground (a flyer dives with it instead). */
+  stickBack: boolean;
+  /** Flyers: climb (up to 1) or dive (down to -1), from C / V, the UP and DOWN buttons, or a pad's right stick. */
+  climb: number;
+  setButtonClimb(dir: -1 | 0 | 1): void;
   /** Where the left thumb started and is now, for drawing the stick. */
   stick: { active: boolean; ox: number; oy: number; x: number; y: number };
   /** Whether a thumb landing at (x, y) steers; DS mode keeps it to the bottom screen. */
@@ -156,6 +165,17 @@ export function createControls(surface: HTMLElement): Controls {
       buttonDive = down;
       combine();
     },
+    back: false,
+    stickBack: false,
+    setButtonBack(down: boolean) {
+      buttonBack = down;
+      combine();
+    },
+    climb: 0,
+    setButtonClimb(dir: -1 | 0 | 1) {
+      buttonClimb = dir;
+      combine();
+    },
     stick: { active: false, ox: 0, oy: 0, x: 0, y: 0 },
     canSteer: (x) => (x > window.innerWidth * 0.5) === settings.leftHanded,
     pauseQueued: false,
@@ -183,6 +203,12 @@ export function createControls(surface: HTMLElement): Controls {
   let keyDive = false;
   let buttonDive = false;
   let keyBoard = false;
+  let keyBack = false;
+  let buttonBack = false;
+  let padBack = false;
+  let keyClimb = 0;
+  let buttonClimb = 0;
+  let padClimb = 0;
   let padJump = false;
   let padFire = false;
   let padDive = false;
@@ -200,6 +226,8 @@ export function createControls(surface: HTMLElement): Controls {
     c.fire = keyFire || buttonFire || padFire;
     c.dive = keyDive || buttonDive || padDive;
     c.boardHeld = keyBoard || padBoard;
+    c.back = keyBack || buttonBack || padBack;
+    c.climb = Math.max(-1, Math.min(1, keyClimb + buttonClimb + padClimb));
   };
 
   window.addEventListener(
@@ -326,7 +354,10 @@ export function createControls(surface: HTMLElement): Controls {
     buttonJump = false;
     buttonFire = false;
     buttonDive = false;
-    padJump = padFire = padDive = padBoard = false;
+    buttonBack = false;
+    buttonClimb = 0;
+    padJump = padFire = padDive = padBoard = padBack = false;
+    padClimb = 0;
     syncKeys();
   };
   window.addEventListener("blur", clearAll);
@@ -354,6 +385,8 @@ export function createControls(surface: HTMLElement): Controls {
     keyFire = held("fire");
     keyDive = held("dive");
     keyBoard = held("board");
+    keyBack = held("back");
+    keyClimb = (held("up") ? 1 : 0) - (held("down") ? 1 : 0);
     combine();
   }
 
@@ -371,9 +404,11 @@ export function createControls(surface: HTMLElement): Controls {
         c.steerY = 0;
         padSteering = false;
       }
+      c.stickBack = false;
       if (padPrev.length) {
         padPrev = [];
-        padJump = padFire = padDive = padBoard = false;
+        padJump = padFire = padDive = padBoard = padBack = false;
+        padClimb = 0;
         combine();
       }
       return;
@@ -409,7 +444,9 @@ export function createControls(surface: HTMLElement): Controls {
         c.steerY = 0;
         padSteering = false;
       }
-      padJump = padFire = padDive = padBoard = false;
+      padJump = padFire = padDive = padBoard = padBack = false;
+      padClimb = 0;
+      c.stickBack = false;
       combine();
       let dir: Dir | null = dy > 0 ? "up" : dy < 0 ? "down" : dx > 0 ? "right" : dx < 0 ? "left" : null;
       if (!dir && mag > 0.55) dir = Math.abs(lx) > Math.abs(ly) ? (lx > 0 ? "right" : "left") : ly > 0 ? "down" : "up";
@@ -474,6 +511,12 @@ export function createControls(surface: HTMLElement): Controls {
     padFire = held("fire");
     padDive = held("dive");
     padBoard = held("board");
+    // The right stick: up and down fly a flyer up and down; pulled back it also reverses (the game uses whichever fits).
+    const ry = gp.axes[3] ?? 0;
+    const rStick = Math.abs(ry) > 0.35 ? -ry : 0;
+    padClimb = (held("up") ? 1 : 0) - (held("down") ? 1 : 0) + rStick;
+    padBack = held("back");
+    c.stickBack = ry > 0.6;
     combine();
     padPrev = now;
   }

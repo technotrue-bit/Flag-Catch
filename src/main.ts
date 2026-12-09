@@ -1066,8 +1066,8 @@ function placeCamera(blend: number): void {
   const p = { ...drawn(me), speed: me.speed };
   const air = Math.max(0, p.y - surfaceHeight(p.x, p.z));
   const z = hud.camScale;
-  const dist = (9.5 + Math.min(4, air * 0.4) + p.speed * 0.08) * z;
-  const height = (4.2 + Math.min(5, air * 0.5)) * z;
+  const dist = (9.5 + Math.min(5, air * 0.4) + Math.max(0, p.speed) * 0.08) * z;
+  const height = (4.2 + Math.min(7, air * 0.5)) * z;
   const fx = Math.sin(camYaw);
   const fz = Math.cos(camYaw);
   camWant.set(p.x - fx * dist, p.y + height, p.z - fz * dist);
@@ -1087,7 +1087,8 @@ function placeCamera(blend: number): void {
     lead.x += (lx - lead.x) * k;
     lead.y += (lz - lead.y) * k;
   }
-  camTarget.set(p.x + lead.x, p.y + 1.6, p.z + lead.y);
+  // High up, look down a little more, so what's on the ground below stays in view for a swoop.
+  camTarget.set(p.x + lead.x, p.y + 1.6 - Math.min(3, Math.max(0, air - 3) * 0.3), p.z + lead.y);
   camLook.lerp(camTarget, Math.min(1, blend * 1.6));
   camera.position.copy(camPos);
   // Trauma shake (smooth, squared, with a little roll) and the springy kick from hits and landings.
@@ -1191,6 +1192,8 @@ function humanInput(): Input {
     special,
     tower,
     coyoteTime: prof.coyoteTime,
+    back: controls.back || (controls.stickBack && !flies(me.def)),
+    climb: flies(me.def) ? controls.climb : 0,
   };
 }
 
@@ -2501,7 +2504,8 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   springTo(spr, Math.max(-0.16, Math.min(0.16, -accel * 0.008)), dt, 55, 0.5);
   v.lean = spr.x;
   v.leanV = spr.v;
-  const moving = Math.min(1, p.speed / 10);
+  // Backing up (speed below 0) bobs along like walking forward.
+  const moving = Math.min(1, Math.abs(p.speed) / 10);
   const still = 1 - moving;
 
   if (p.onSurface && !v.grounded && v.fallVy < -3) {
@@ -2924,7 +2928,7 @@ function frame(now: number): void {
   // The view widens a little with speed and more on Turbo, for a rush.
   fovKick = Math.max(0, fovKick - dt * 14);
   // The view widens with speed and kicks on big moments, unless Reduce motion holds it steady.
-  const wantFov = phase === "play" && !settings.reduceMotion ? baseFov + Math.min(6, me.speed * 0.3) + (me.turboT > 0 ? 5 : 0) + fovKick * (settings.calm ? 0.4 : 1) : baseFov;
+  const wantFov = phase === "play" && !settings.reduceMotion ? baseFov + Math.min(6, Math.max(0, me.speed) * 0.3) + (me.turboT > 0 ? 5 : 0) + fovKick * (settings.calm ? 0.4 : 1) : baseFov;
   if (Math.abs(wantFov - camera.fov) > 0.05) {
     camera.fov += (wantFov - camera.fov) * Math.min(1, dt * 4);
     camera.updateProjectionMatrix();
