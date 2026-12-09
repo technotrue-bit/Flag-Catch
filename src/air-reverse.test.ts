@@ -64,8 +64,8 @@ describe("flying like a plane", () => {
   });
 
   it("left and right turn it, harder the further you push; up climbs and down dives", () => {
-    const [x1] = flyStick(0.5, 0, 0, turnStep);
-    const [x2] = flyStick(1, 0, 0, turnStep);
+    const [x1] = flyStick(-0.5, 0, 0, turnStep);
+    const [x2] = flyStick(-1, 0, 0, turnStep);
     expect(x1).toBeGreaterThan(0);
     expect(x2).toBeCloseTo(2 * x1, 3);
     expect(flyStick(0, 1, 0, turnStep)[2]).toBe(1);
@@ -74,14 +74,25 @@ describe("flying like a plane", () => {
     expect(flyStick(1, 0.15, 0, turnStep)[2]).toBe(0);
   });
 
-  it("with flying inverted, down climbs and up dives, and turning is unchanged", () => {
+  it("stick right turns toward the screen's right, the way a ground animal goes", () => {
+    for (const heading of [0, 1, -2.5]) {
+      // The camera sits behind the flyer: screen right is (-cos, sin) of its heading.
+      const rightX = -Math.cos(heading);
+      const rightZ = Math.sin(heading);
+      const [x, z] = flyStick(1, 0, heading, turnStep);
+      const [x0, z0] = flyStick(0, 0, heading, turnStep);
+      expect((x - x0) * rightX + (z - z0) * rightZ).toBeGreaterThan(0);
+    }
+  });
+
+  it("with flying inverted, down climbs, up dives, and left and right swap", () => {
     expect(flyStick(0, -1, 0, turnStep, true)[2]).toBe(1);
     expect(flyStick(0, 1, 0, turnStep, true)[2]).toBe(-1);
     expect(flyStick(0, 0.6, 0, turnStep, true)[2]).toBeCloseTo(-flyStick(0, 0.6, 0, turnStep)[2], 9);
     const [x, z] = flyStick(0.7, 0.5, 0.3, turnStep, true);
-    const [x0, z0] = flyStick(0.7, 0.5, 0.3, turnStep);
-    expect(x).toBe(x0);
-    expect(z).toBe(z0);
+    const [x0, z0] = flyStick(-0.7, 0.5, 0.3, turnStep);
+    expect(x).toBeCloseTo(x0, 12);
+    expect(z).toBeCloseTo(z0, 12);
   });
 
   it("an eagle on the stick turns, climbs and dives, and never stops", () => {
