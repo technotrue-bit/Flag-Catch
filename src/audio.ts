@@ -360,6 +360,24 @@ export const sfx = {
     tone("sawtooth", 440, 1420, 0.19, pan, 0.11 * near, 0, "pop");
     hiss(0.14, 2800, pan, 0.16 * near, "pop");
   },
+  /** One round from the Jet Raven's minigun: a short, deep brrt (throttled, so a stream reads as one roar). */
+  minigun(pan: number, near: number) {
+    if (!allowSfx("minigun", near, 0.05)) return;
+    hiss(0.05, 1400, pan, 0.16 * near, "pop");
+    tone("square", 210, 120, 0.05, pan, 0.07 * near, 0, "pop");
+  },
+  /** The Jet Raven's missile leaving the rail: a whoosh climbing away. */
+  jetMissile(pan: number, near: number) {
+    hiss(0.42, 2400, pan, 0.22 * near, "pop");
+    tone("sawtooth", 220, 900, 0.36, pan, 0.08 * near, 0, "pop");
+  },
+  /** The missile sights: a short beep while locking, a high double tone once locked. */
+  lockBeep(locked: boolean) {
+    if (locked) {
+      tone("square", 1660, 1660, 0.08, 0, 0.08);
+      tone("square", 1980, 1980, 0.12, 0, 0.08, 0.09);
+    } else tone("square", 980, 980, 0.035, 0, 0.05);
+  },
   /** Incoming missile lock-on warning ping (throttled). */
   missileAlert() {
     if (!ctx) return;
@@ -571,6 +589,7 @@ const ANIMAL_NOTE: Record<string, number> = {
   bat: 93,
   frog: 81,
   axolotl: 88,
+  raven: 72,
 };
 const PENTA = [0, 2, 4, 7, 9];
 

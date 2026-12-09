@@ -227,6 +227,13 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-threat i{position:absolute;inset:0;background:#ff4f5e;clip-path:polygon(100% 50%,15% 8%,32% 50%,15% 92%);filter:drop-shadow(0 0 3px rgba(0,0,0,.5));animation:fc-threat .35s ease-in-out infinite alternate}
 @keyframes fc-threat{from{transform:scale(.85)}to{transform:scale(1.1)}}
 .fc-menu .fc-threat,.fc-hold .fc-threat{display:none!important}
+.fc-lock{position:absolute;left:0;top:0;width:0;height:0;pointer-events:none;z-index:2;display:none}
+.fc-lock .box{position:absolute;left:calc(var(--s) * -1);top:calc(var(--s) * -1);width:calc(var(--s) * 2);height:calc(var(--s) * 2);box-sizing:border-box;border:3px solid #ffd166;border-radius:6px;clip-path:polygon(0 0,32% 0,32% 8%,8% 8%,8% 32%,0 32%,0 68%,8% 68%,8% 92%,32% 92%,32% 100%,68% 100%,68% 92%,92% 92%,92% 68%,100% 68%,100% 32%,92% 32%,92% 8%,68% 8%,68% 0,100% 0,100% 100%,0 100%);filter:drop-shadow(0 0 2px rgba(0,0,0,.6))}
+.fc-lock .tag{position:absolute;left:0;top:calc(var(--s) + 6px);transform:translateX(-50%);padding:2px 7px;border-radius:6px;background:rgba(43,35,64,.82);color:#ffd166;font-weight:900;font-size:12px;letter-spacing:1px;white-space:nowrap}
+.fc-lock.locked .box{border-color:#ff4f5e;animation:fc-lockpulse .3s ease-in-out infinite alternate}
+.fc-lock.locked .tag{background:#e8455b;color:#fff}
+@keyframes fc-lockpulse{from{transform:scale(1)}to{transform:scale(1.12)}}
+.fc-menu .fc-lock,.fc-hold .fc-lock{display:none!important}
 .fc-hold>*:not(.fc-keep){display:none!important}
 .fc-mastery{margin:6px auto 0;font-weight:900;font-size:13px;letter-spacing:.4px;color:${PALETTE.ink};opacity:.8}
 .fc-mastery.up{color:#e0a000;opacity:1}
@@ -848,6 +855,8 @@ export interface Hud {
   coach(text: string | null, praise?: boolean): void;
   /** Arrows at the screen's edge toward shots coming at you from off screen: each a point in page pixels and the arrow's angle. */
   threats(list: ReadonlyArray<{ x: number; y: number; angle: number }>): void;
+  /** The Jet Raven's missile sights on screen at (x, y), `progress` of the way to a lock, or null to hide them. */
+  lockOn(sight: { x: number; y: number; progress: number; locked: boolean } | null): void;
   /** The goal marker for this frame (see wayfind.ts), or null for none. */
   waypoint(w: WaypointView | null): void;
   /** Open the scoreboard to everyone while held (Tab, or a pad's View button); false lets it close. */
@@ -2209,6 +2218,10 @@ export function createHud(controls: Controls): Hud {
     }
   };
   const threatEls: HTMLElement[] = [];
+  const lockEl = el("div", "fc-lock", root);
+  el("div", "box", lockEl);
+  const lockTag = el("div", "tag", lockEl);
+  let lockShown = "";
   let holding = false;
   return {
     get paused() {
@@ -2295,6 +2308,25 @@ export function createHud(controls: Controls): Hud {
           const a = spot.angle;
           wayArrow.style.transform = `translate(${(Math.sin(a) * (hw + 9)).toFixed(1)}px,${(-Math.cos(a) * (hh + 9)).toFixed(1)}px) rotate(${a.toFixed(3)}rad)`;
         }
+      }
+    },
+    lockOn(sight) {
+      if (!sight) {
+        if (lockShown !== "") {
+          lockShown = "";
+          lockEl.style.display = "none";
+        }
+        return;
+      }
+      lockEl.style.display = "block";
+      lockEl.style.transform = `translate(${sight.x.toFixed(1)}px,${sight.y.toFixed(1)}px)`;
+      // The brackets close in from wide to snug as the lock builds.
+      lockEl.style.setProperty("--s", `${Math.round(54 - 26 * sight.progress)}px`);
+      const label = sight.locked ? "LOCKED" : "LOCKING";
+      if (label !== lockShown) {
+        lockShown = label;
+        lockTag.textContent = label;
+        lockEl.classList.toggle("locked", sight.locked);
       }
     },
     threats(list) {
@@ -2740,6 +2772,23 @@ export function createHud(controls: Controls): Hud {
             jumpLook = "<small>WATER</small>DIVE";
             jumpBg = overWater ? "#2fb5b0" : "#8fa3b8";
           }
+        } else if (me.def.special === "jetmissile") {
+          const left = Math.max(0, me.bombCd);
+          const loaded = Math.round((1 - left / tune.jetMissileReload) * 36) * 10;
+          const locked = me.lockHoldT > 0 && me.lockTarget >= 0 && me.lockT >= tune.jetLockTime;
+          if (left > 0) {
+            jumpLook = `<small>MISSILE</small><b>${Math.ceil(left)}</b>`;
+            jumpBg = `conic-gradient(#e8455b ${loaded}deg, #8fa3b8 ${loaded}deg)`;
+          } else if (locked) {
+            jumpLook = "<small>LET GO</small>LOCKED";
+            jumpBg = "#ff4f5e";
+          } else if (me.lockHoldT > 0) {
+            jumpLook = me.lockTarget >= 0 ? "<small>HOLD</small>LOCKING" : "<small>FIND A</small>TARGET";
+            jumpBg = "#ff9f1c";
+          } else {
+            jumpLook = "<small>HOLD: LOCK</small>MISSILE";
+            jumpBg = "#e8455b";
+          }
         } else {
           const fish = me.def.special === "missiles";
           const name = fish ? "MISSILE" : "BOMB";
@@ -2750,7 +2799,7 @@ export function createHud(controls: Controls): Hud {
           jumpBg = left > 0 ? `conic-gradient(${color} ${loaded}deg, #8fa3b8 ${loaded}deg)` : color;
         }
         const heat = Math.round(me.heat * 36) * 10;
-        thrLook = me.overheat > 0 ? `<small>COOL</small><b>${Math.ceil(me.overheat)}</b>` : "<small>CONFETTI</small>FIRE";
+        thrLook = me.overheat > 0 ? `<small>COOL</small><b>${Math.ceil(me.overheat)}</b>` : me.def.weapon === "minigun" ? "<small>CONFETTI</small>MINIGUN" : "<small>CONFETTI</small>FIRE";
         thrBg = me.overheat > 0 ? `conic-gradient(#e8455b ${heat}deg, #8fa3b8 ${heat}deg)` : heat > 0 ? `conic-gradient(#ffb347 ${heat}deg, #ff6b9a ${heat}deg)` : "#ff6b9a";
       } else if (me.def.id === "mammoth") {
         const left = Math.max(0, me.throwCd);

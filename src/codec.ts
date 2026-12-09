@@ -61,7 +61,7 @@ const INTENTS: readonly BotIntent[] = ["auto", "push", "flank", "defend", "hunt"
 const JOBS = ["raid", "guard", "hunt", "escort", "save", "support"] as const;
 const ROLES = ["attack", "defend", "medic"] as const;
 const CONQUEST_ROLES = ["defender", "pusher", "flanker", "medic"] as const;
-const FIRE_STYLES = ["", "smg", "pellet", "shotgun", "trunk", "tower", "minirocket", "healbomb"] as const;
+const FIRE_STYLES = ["", "smg", "pellet", "shotgun", "trunk", "tower", "minirocket", "healbomb", "tracer", "jetmissile"] as const;
 
 const clampI16 = (v: number): number => (v < -32768 ? -32768 : v > 32767 ? 32767 : v | 0);
 const clampU16 = (v: number): number => (v < 0 ? 0 : v > 65535 ? 65535 : v | 0);
@@ -359,7 +359,7 @@ function writeMeRecord(w: BinWriter, p: Player): void {
   w.u16(p.assists);
   w.u16(Math.round(p.heat * 1000));
   w.u16(Math.round(p.overheat * 100));
-  w.u16(Math.round(p.gunCd * 100));
+  w.u16(Math.round(Math.max(0, p.gunCd) * 100));
   w.u8(p.stings);
   w.u16(Math.round(p.stingT * 100));
   w.u16(Math.round(p.burnCd * 100));
@@ -839,7 +839,9 @@ export function encodeBinarySnap(
         (f.confetti ? 4 : 0) |
         (f.skidding ? 8 : 0) |
         (f.healCluster ? 16 : 0) |
-        (f.style === "minirocket" ? 32 : 0),
+        (f.style === "minirocket" ? 32 : 0) |
+        (f.style === "tracer" ? 64 : 0) |
+        (f.style === "jetmissile" ? 128 : 0),
     );
     w.i16(Math.round(f.x * 32));
     w.i16(Math.round(f.y * 64));
@@ -1278,7 +1280,7 @@ export function decodeBinarySnap(buf: Uint8Array, prev: Snap | null): Snap | nul
     X[o + 6] = fvx;
     X[o + 7] = fvy;
     X[o + 8] = fvz;
-    X[o + 9] = (fb & 2 ? 1 : 0) | (fb & 4 ? 2 : 0) | (fb & 8 ? 4 : 0) | (fb & 16 ? 8 : 0) | (fb & 32 ? 16 : 0);
+    X[o + 9] = (fb & 2 ? 1 : 0) | (fb & 4 ? 2 : 0) | (fb & 8 ? 4 : 0) | (fb & 16 ? 8 : 0) | (fb & 32 ? 16 : 0) | (fb & 64 ? 32 : 0) | (fb & 128 ? 64 : 0);
     X[o + 10] = homing;
     X[o + 11] = seek;
     X[o + 12] = life;
@@ -1814,7 +1816,7 @@ export function encodeCheckpoint(m: Match, meta: CheckpointMeta): Uint8Array {
       w.i16(Math.round(Math.max(-60, Math.min(60, p.bombCd)) * 100));
       w.u16(Math.round(p.heat * 1000));
       w.u16(Math.round(p.overheat * 100));
-      w.u16(Math.round(p.gunCd * 100));
+      w.u16(Math.round(Math.max(0, p.gunCd) * 100));
       w.u8(p.stings);
       w.u16(Math.round(p.stingT * 100));
       w.u8(p.smgBurst);
