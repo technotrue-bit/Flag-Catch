@@ -156,8 +156,17 @@ export function sightHeight(x: number, z: number): number {
   const j = v | 0;
   const fu = u - i;
   const fv = v - j;
-  const a = sightCorner(i, j) + (sightCorner(i + 1, j) - sightCorner(i, j)) * fu;
-  const b = sightCorner(i, j + 1) + (sightCorner(i + 1, j + 1) - sightCorner(i, j + 1)) * fu;
+  const k = j * sightW + i;
+  let h00 = sightGrid[k];
+  let h10 = sightGrid[k + 1];
+  let h01 = sightGrid[k + sightW];
+  let h11 = sightGrid[k + sightW + 1];
+  if (h00 !== h00) h00 = sightCorner(i, j);
+  if (h10 !== h10) h10 = sightCorner(i + 1, j);
+  if (h01 !== h01) h01 = sightCorner(i, j + 1);
+  if (h11 !== h11) h11 = sightCorner(i + 1, j + 1);
+  const a = h00 + (h10 - h00) * fu;
+  const b = h01 + (h11 - h01) * fu;
   return a + (b - a) * fv;
 }
 

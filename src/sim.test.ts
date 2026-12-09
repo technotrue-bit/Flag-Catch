@@ -981,6 +981,45 @@ describe("team plans and specialties", () => {
     expect(idle / onPoint).toBeLessThan(0.2);
   }, 30_000);
 
+  it("in Conquest, pushers meet short of the point they're after and go in on it together", () => {
+    let attacks = 0;
+    let alone = 0;
+    let waves = 0;
+    for (const seed of [1, 2, 3, 4]) {
+      const m = createMatch({ seed, humanAnimal: "lion", perTeam: 16, duration: 900, flagsPerTeam: 0, mode: "conquest", world: "home" });
+      for (const p of m.players) p.cpu = true;
+      const on = m.players.map(() => new Set<number>());
+      const was = m.brains.map((b) => b.wave);
+      for (let i = 0; i < 90 / STEP; i++) {
+        step(m, NO_INPUT);
+        m.brains.forEach((b, t) => {
+          if (was[t] === "gather" && b.wave === "go" && (b.pushCf ?? -1) >= 0) waves++;
+          was[t] = b.wave;
+        });
+        if (i % 12) continue;
+        for (const p of m.players) {
+          if (p.out > 0) {
+            on[p.id].clear();
+            continue;
+          }
+          for (const cf of m.controlFlags) {
+            const d = Math.hypot(p.x - cf.x, p.z - cf.z);
+            if (d > cf.capRadius + 4) on[p.id].delete(cf.id);
+            if (d > cf.capRadius || on[p.id].has(cf.id)) continue;
+            on[p.id].add(cf.id);
+            // Stepping onto a point not theirs that it was going for: is anyone of its team with it?
+            if (cf.owner === p.team || !p.goalTag.endsWith(`_${cf.id}`) || p.goalTag.startsWith("defend")) continue;
+            attacks++;
+            if (!m.players.some((t) => t !== p && t.team === p.team && t.out <= 0 && Math.hypot(t.x - p.x, t.z - p.z) < 15)) alone++;
+          }
+        }
+      }
+    }
+    expect(waves).toBeGreaterThan(20);
+    // Before, three in four went in on their own.
+    expect(alone / attacks).toBeLessThan(0.68);
+  }, 60_000);
+
   it("a tie at the buzzer goes to overtime, and the next capture wins it", () => {
     const m = capture(1, { duration: 1 });
     freezeOthers(m, []);

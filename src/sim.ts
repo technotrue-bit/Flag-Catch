@@ -4368,7 +4368,7 @@ function cpuInput(m: Match, p: Player): Input {
       p.goalTag !== "nemesis" &&
       p.goalTag !== "revive" &&
       p.goalTag !== "humanPing" &&
-      p.goalTag !== "stage" &&
+      !p.goalTag.startsWith("stage") &&
       p.foe < 0 &&
       !(wetBias(m, p) > 0 && !wet(m, p.x, p.z)) &&
       !(m.mode === "horde" && p.team === 1);
@@ -5167,6 +5167,67 @@ function rethink(m: Match, team: Team, sk: Skill): void {
   switchPlan(b, m.rng, pickPlan(m.rng, { behind: theirs - own, late, tactics: sk.tactics, vs }, avoid), m.time, m.scores);
 }
 
+/**
+ * Pushes on a point in waves, as a team of people plays Conquest: the pushers sent for the frontline point (when it
+ * isn't theirs) meet at a spot about 48 m short of it, on their own side, and go in together once most of them are
+ * there, after 9 s at the longest, or at once when teammates are already fighting on the point. Once the wave is spent
+ * (the point taken, or few of them left up there) the next one gathers.
+ */
+function conquestWave(m: Match, team: Team, front: ControlFlag | undefined, free: Player[]): void {
+  const b = m.brains[team];
+  if (!front || front.owner === team) {
+    b.pushCf = -1;
+    b.wave = "go";
+    return;
+  }
+  const group = free.filter((p) => p.out <= 0 && p.jobTarget === front.id && p.conquestRole === "pusher");
+  if (b.pushCf !== front.id) {
+    b.pushCf = front.id;
+    startGather(m, team, front);
+    return;
+  }
+  if (b.wave === "gather") {
+    const there = group.filter((p) => Math.hypot(p.x - b.stageX, p.z - b.stageZ) < 18).length;
+    if (there >= Math.max(2, Math.ceil(group.length * 0.6)) || m.time - b.waveT > 9 || front.capCount[team] >= 2) {
+      b.wave = "go";
+      b.waveT = m.time;
+      const caller = group.find((p) => Math.hypot(p.x - b.stageX, p.z - b.stageZ) < 18);
+      if (caller && there >= 2) tryBotCallout(m, caller, "push", front.name, true, 1.4);
+    }
+  } else if (m.time - b.waveT > 12 && group.filter((p) => Math.hypot(p.x - front.x, p.z - front.z) < 40).length < 2) {
+    startGather(m, team, front);
+  }
+}
+
+/** A new wave on the point: where its pushers meet, 44-56 m short of it on the side their own ground is. */
+function startGather(m: Match, team: Team, front: ControlFlag): void {
+  const b = m.brains[team];
+  b.wave = "gather";
+  b.waveT = m.time;
+  // From the nearest point of theirs, or home.
+  let fx = m.bases.find((x) => x.team === team)?.x ?? 0;
+  let fz = m.bases.find((x) => x.team === team)?.z ?? 0;
+  let best = Infinity;
+  for (const cf of m.controlFlags) {
+    const d = Math.hypot(cf.x - front.x, cf.z - front.z);
+    if (cf.owner === team && d < best) [best, fx, fz] = [d, cf.x, cf.z];
+  }
+  const d = Math.hypot(fx - front.x, fz - front.z) || 1;
+  const ux = (fx - front.x) / d;
+  const uz = (fz - front.z) / d;
+  [b.stageX, b.stageZ] = [front.x + ux * 48, front.z + uz * 48];
+  for (let k = 0; k < 6; k++) {
+    const r = 44 + m.rng() * 12;
+    const side = (m.rng() - 0.5) * 24;
+    const x = front.x + ux * r + uz * side;
+    const z = front.z + uz * r - ux * side;
+    if (inWorld(x, z) && !isWater(x, z) && !isLava(x, z)) {
+      [b.stageX, b.stageZ] = [x, z];
+      break;
+    }
+  }
+}
+
 /** Where a wave of raiders meets before going in together: the far side of the middle, somewhere new each time. */
 function stagePoint(m: Match, team: Team, lane: number): [number, number] {
   const flip = team === 0 ? 1 : -1;
@@ -5319,6 +5380,7 @@ function planTeam(m: Match, team: Team): void {
         pushIdx++;
       }
     }
+    conquestWave(m, team, frontlineFlag, free);
     return;
   }
 
@@ -6024,6 +6086,15 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
     if (targetCf) {
       const distToTarget = near(targetCf);
       const [tx, tz] = pointThreat(m, p.team, targetCf);
+      // The team is gathering for a push on this point: it waits with the others at the meeting spot short of it, and
+      // they go in together. (Not if it's already up at the point, past the meeting spot.)
+      const brain = m.brains[p.team];
+      if (brain.wave === "gather" && brain.pushCf === targetCf.id && targetCf.owner !== p.team && role !== "defender") {
+        const stageD = Math.hypot(brain.stageX - targetCf.x, brain.stageZ - targetCf.z);
+        if (distToTarget > Math.max(32, stageD - 8)) {
+          addPost(`stage_${targetCf.id}`, 93, { key: `stage_${targetCf.id}`, cx: brain.stageX, cz: brain.stageZ, rMin: 1, rMax: 8, tx, tz, hold: [3, 6] });
+        }
+      }
 
       if (role === "defender") {
         // Hold a spot of its own out at its own range (11-26m), on the side trouble comes from and by cover where there's
@@ -6344,6 +6415,7 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
       p.helpT = m.time;
       p.helpX = p.x;
       p.helpZ = p.z;
+      helpCallers(m, p.team).push(p);
       tryBotCallout(m, p, "help", undefined, true, 1.2);
     }
   }
@@ -6446,7 +6518,12 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
   }
   if (best.tag === "regroup" && p.goalTag !== "regroup") tryBotCallout(m, p, "regroup", undefined, true, 1.3);
   if (best.tag === "wingman" && p.goalTag !== "wingman") tryBotCallout(m, p, "ack", undefined, false, 1.4);
-  if (best.tag === "help" && p.goalTag !== "help") tryBotCallout(m, p, "coming", undefined, false, 1.4);
+  if (best.tag === "help" && p.goalTag !== "help") {
+    tryBotCallout(m, p, "coming", undefined, false, 1.4);
+    const n = answers(m);
+    n.set(p.mind.helpId, (n.get(p.mind.helpId) ?? 0) + 1);
+  }
+  if (best.tag.startsWith("stage") && !p.goalTag.startsWith("stage")) tryBotCallout(m, p, "gather", undefined, true, 0.9);
   p.goalTag = best.tag;
   p.foe = best.foe ?? -1;
   p.mind.posted = !!best.post;
@@ -6614,6 +6691,11 @@ function backOff(m: Match, p: Player, sk: Skill, enemies: Player[], job: string,
   const bold = !careful && (mind.boldness > 0.68 || mind.mood === "bold");
   const s = mapScale();
   const fleeing = mind.fleeT > 0;
+  // Healed enough to go again.
+  if (p.hp >= Math.min(p.maxHp, Math.max(2, p.maxHp * 0.6))) {
+    mind.fleeT = 0;
+    return;
+  }
   const reach = (fleeing ? 22 : 16) * s;
   let n = 0;
   let worst = 0;
@@ -6631,11 +6713,6 @@ function backOff(m: Match, p: Player, sk: Skill, enemies: Player[], job: string,
     ux += dx / d;
     uz += dz / d;
     if (d < nearestD) [nearest, nearestD] = [o, d];
-  }
-  // Healed enough to go again.
-  if (p.hp >= Math.min(p.maxHp, Math.max(2, p.maxHp * 0.6))) {
-    mind.fleeT = 0;
-    return;
   }
   const log = p.damageLog;
   const hitBy = log.length && m.time - log[log.length - 1].at < 2.5 ? m.players[log[log.length - 1].by] : undefined;
@@ -6984,6 +7061,7 @@ function regroupSpot(m: Match, p: Player, enemies: Player[], r: number): [number
   return [best.x - ((best.x - p.x) / d) * 3, best.z - ((best.z - p.z) / d) * 3];
 }
 
+
 /**
  * The teammate within earshot who has just called for help, or a person on the team plainly outnumbered, that p should
  * go to: the nearest one it isn't already beside, so long as two others aren't already on their way.
@@ -6992,8 +7070,8 @@ function helpCall(m: Match, p: Player): Player | undefined {
   const earshot = 40 * mapScale();
   let best: Player | undefined;
   let bestD = earshot;
-  for (const t of queryPlayers(m, p.x, p.z, earshot)) {
-    if (t === p || t.team !== p.team || t.out > 0) continue;
+  for (const t of helpCallers(m, p.team)) {
+    if (t === p || t.out > 0) continue;
     const d = Math.hypot(t.x - p.x, t.z - p.z);
     if (d >= bestD || d < 6) continue;
     const called = t.cpu ? m.time - (t.helpT ?? -1e9) < 4 && Math.hypot((t.helpX ?? 0) - p.x, (t.helpZ ?? 0) - p.z) < earshot : outnumbered(m, t);
@@ -7001,6 +7079,25 @@ function helpCall(m: Match, p: Player): Player | undefined {
     [best, bestD] = [t, d];
   }
   return best;
+}
+
+/**
+ * The players on a team who might want help just now: CPUs who called in the last few seconds, and the people (who
+ * never call, so are judged by what's round them). Worked out once a step, rather than by every bot searching its
+ * whole earshot, which on the big maps is most of the field; CPUs calling later in the step are added as they do.
+ */
+const helpLists = new WeakMap<Match, { tick: number; teams: Player[][] }>();
+function helpCallers(m: Match, team: number): Player[] {
+  let c = helpLists.get(m);
+  if (!c || c.tick !== stepTick) {
+    c = { tick: stepTick, teams: [] };
+    for (const t of m.players) {
+      if (t.out > 0 || (t.cpu && !(m.time - (t.helpT ?? -1e9) < 4))) continue;
+      (c.teams[t.team] ??= []).push(t);
+    }
+    helpLists.set(m, c);
+  }
+  return (c.teams[team] ??= []);
 }
 
 /** Whether rivals close round t outnumber its side there, two or more of them. */
@@ -7013,11 +7110,22 @@ function outnumbered(m: Match, t: Player): boolean {
   return foes >= 2 && foes > countNear(m, t.team, t.x, t.z, r);
 }
 
-/** How many of t's teammates are on their way to help it. */
+/**
+ * How many of t's teammates are on their way to help it: counted once a step for every caller at once, and added to as
+ * bots set off later in the step.
+ */
+const answerLists = new WeakMap<Match, { tick: number; n: Map<number, number> }>();
+function answers(m: Match): Map<number, number> {
+  let c = answerLists.get(m);
+  if (!c || c.tick !== stepTick) {
+    c = { tick: stepTick, n: new Map() };
+    for (const o of m.players) if (o.goalTag === "help" && o.out <= 0 && o.mind.helpId >= 0) c.n.set(o.mind.helpId, (c.n.get(o.mind.helpId) ?? 0) + 1);
+    answerLists.set(m, c);
+  }
+  return c.n;
+}
 function answering(m: Match, t: Player): number {
-  let n = 0;
-  for (const o of queryPlayers(m, t.x, t.z, 45 * mapScale())) if (o.team === t.team && o.goalTag === "help" && o.mind.helpId === t.id && o.out <= 0) n++;
-  return n;
+  return answers(m).get(t.id) ?? 0;
 }
 
 /** Whether another medic on p's team is already looking after t. */
@@ -7057,7 +7165,7 @@ function medicStation(m: Match, p: Player, pat: Player): [number, number] {
 }
 
 /** What sends a CPU somewhere loose (a fight, the middle, a pocket): the options whose coordinates can bend to suit its ground. */
-const LOOSE = new Set(["fight", "brawl", "shore", "vendetta", "trade", "nemesis", "pocket", "finish", "support", "cover"]);
+const LOOSE = new Set(["fight", "brawl", "shore", "vendetta", "trade", "nemesis", "pocket", "finish", "support", "cover", "help"]);
 
 /**
  * Each animal fights where it's strong. A swimmer takes its fights to the water: it lines up on a rival from the

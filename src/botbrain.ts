@@ -48,7 +48,8 @@ export type CalloutKind =
   | "regroup"
   | "nemesis"
   | "help"
-  | "coming";
+  | "coming"
+  | "gather";
 
 export interface BotSkillShape {
   react: number;
@@ -160,6 +161,7 @@ export interface BotMind {
 
   // Answering a teammate's call for help: who.
   helpId: number;
+
 
   // Backing off hurt: where it went to heal, and how much longer it lies low there if nothing comes after it.
   fleeT: number;
@@ -812,6 +814,7 @@ const CALLOUT_LINES: Record<CalloutKind, readonly string[]> = {
   nemesis: ["You again!", "This one's personal!", "I'm coming for you!", "Not this time!", "Twice now. Watch your back!"],
   help: ["Need a hand here!", "Two on me!", "Help, over here!", "Taking fire!"],
   coming: ["Coming!", "On my way!", "Hang on, I'm coming!", "Got you!"],
+  gather: ["Group up here!", "Wait up, we go together!", "Stack up first!", "Hold here a sec!"],
 };
 
 /** The most rivals a bot keeps track of at once; the longest unseen is forgotten first. */
