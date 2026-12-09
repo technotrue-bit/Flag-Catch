@@ -903,12 +903,12 @@ describe("team plans and specialties", () => {
    * Guards over a minute of matches: how many 10 s spells of guarding went more than 135 degrees round what they guard,
    * and of the times they stood still, how often they faced the other side's way.
    */
-  function guarding(mode: "capture" | "horde") {
+  function guarding(mode: "capture" | "horde", seeds = [1, 2, 3, 4]) {
     let spells = 0;
     let round = 0;
     let faced = 0;
     let facing = 0;
-    for (const seed of [1, 2, 3, 4]) {
+    for (const seed of seeds) {
       const m = capture(seed, { mode });
       const st = m.players.map(() => ({ t: 0, swept: 0, a: NaN }));
       for (let i = 0; i < 60 / STEP; i++) {
@@ -950,10 +950,11 @@ describe("team plans and specialties", () => {
   }, 30_000);
 
   it("Horde guards hold spots by the flag facing the waves, rather than circling it", () => {
-    const g = guarding("horde");
-    expect(g.spells).toBeGreaterThan(30);
-    // They used to run round the flag once every six seconds.
-    expect(g.round).toBeLessThan(0.25);
+    const g = guarding("horde", [1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(g.spells).toBeGreaterThan(60);
+    // They used to run round the flag once every six seconds (two spells in three went most of the way round). Holding
+    // their spots, about one in four still does as the waves move them about.
+    expect(g.round).toBeLessThan(0.3);
     expect(g.facing).toBeGreaterThan(0.6);
   }, 30_000);
 
@@ -1109,7 +1110,7 @@ describe("saves across the bots update", () => {
     const m = createMatch(o);
     for (let i = 0; i < 60 * 20; i++) step(m, NO_INPUT);
     const s = matchState(m) as unknown as { players: Array<Record<string, unknown> & { mind: Record<string, unknown> }> };
-    const added = ["beefId", "beef", "nemesisT", "tradeId", "tradeT", "aimId", "aimT", "aimErr", "shakeT", "leadBias", "aware", "awareT", "patient", "patientT", "postKey", "postX", "postZ", "postT", "postFX", "postFZ", "posted", "stepT", "stepX", "stepZ"];
+    const added = ["fleeT", "fleeX", "fleeZ", "beefId", "beef", "nemesisT", "tradeId", "tradeT", "aimId", "aimT", "aimErr", "shakeT", "leadBias", "aware", "awareT", "patient", "patientT", "postKey", "postX", "postZ", "postT", "postFX", "postFZ", "posted", "stepT", "stepX", "stepZ"];
     for (const p of s.players) {
       for (const k of added) delete p.mind[k];
       for (const k of ["spotT", "spotX", "spotZ", "leadT", "leadX", "leadZ"]) delete p[k];

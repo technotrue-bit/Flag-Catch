@@ -156,6 +156,11 @@ export interface BotMind {
   beef: number; // knockouts between them, either way
   nemesisT: number; // seconds left that it goes out of its way to find them
 
+  // Backing off hurt: where it went to heal, and how much longer it lies low there if nothing comes after it.
+  fleeT: number;
+  fleeX: number;
+  fleeZ: number;
+
   seed: number; // uint32 private PRNG state
 }
 
@@ -482,6 +487,9 @@ export function createBotMind(
     beefId: -1,
     beef: 0,
     nemesisT: 0,
+    fleeT: 0,
+    fleeX: 0,
+    fleeZ: 0,
     seed: hashSeed(matchSeed, playerId),
   };
 
@@ -620,6 +628,7 @@ export function stepBotMind(mind: BotMind, dt: number): void {
   if (mind.stepT > 0) mind.stepT = Math.max(0, mind.stepT - dt);
   if (mind.shakeT > 0) mind.shakeT = Math.max(0, mind.shakeT - dt);
   if (mind.nemesisT > 0) mind.nemesisT = Math.max(0, mind.nemesisT - dt);
+  if (mind.fleeT > 0) mind.fleeT = Math.max(0, mind.fleeT - dt);
   if (mind.tradeT > 0) {
     mind.tradeT = Math.max(0, mind.tradeT - dt);
     if (mind.tradeT <= 0) mind.tradeId = -1;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { type Match, type Mode, NO_INPUT, STEP, createMatch, setAnimal, step } from "./sim";
-import { isWater, surfaceHeight } from "./terrain";
+import { groundHeight, isWater, surfaceHeight } from "./terrain";
 
 type P = Match["players"][number];
 const match = (mode: Mode = "capture", world = "home", perTeam = 8, seed = 5) => createMatch({ seed, humanAnimal: "lion", perTeam, duration: 300, flagsPerTeam: 1, mode, world });
@@ -358,6 +358,43 @@ describe("what CPUs know about", () => {
     expect(front.me.mind.aware).toContain(front.foe.id);
   });
 
+  it("a rival over the brow of a hill is out of sight; the same distance across open ground isn't", () => {
+    // Two spots on land `gap` metres apart up the island, and how far the ground between rises over (or dips under) the line
+    // from a few metres above the first to the top of an animal on the second.
+    const gap = 30;
+    const clearance = (x: number, z: number) => {
+      const ay = surfaceHeight(x, z) + 4;
+      const by = surfaceHeight(x, z + gap) + 1.2;
+      let worst = -Infinity;
+      for (let t = 0.1; t < 0.95; t += 0.05) worst = Math.max(worst, groundHeight(x, z + gap * t) - (ay + (by - ay) * t));
+      return worst;
+    };
+    const dry = (x: number, z: number) => !isWater(x, z) && !isWater(x, z + gap);
+    let hidden: [number, number] | undefined;
+    let open: [number, number] | undefined;
+    // The Team Deathmatch island, laid out.
+    lookout(gap);
+    for (let z = -130; z <= 100 && !(hidden && open); z += 2) {
+      for (let x = -56; x <= 56; x += 4) {
+        if (!dry(x, z)) continue;
+        const c = clearance(x, z);
+        if (!hidden && c > 0.9) hidden = [x, z];
+        if (!open && c < -1.5) open = [x, z];
+      }
+    }
+    expect(hidden && open).toBeTruthy();
+    const looks = ([x, z]: [number, number]) => {
+      const { m, me, foe } = lookout(gap);
+      place(me, x, z);
+      place(foe, x, z + gap);
+      me.thinkCd = 0;
+      step(m, NO_INPUT, () => NO_INPUT);
+      return me.mind.aware.includes(foe.id);
+    };
+    expect(looks(hidden!)).toBe(false);
+    expect(looks(open!)).toBe(true);
+  });
+
   it("a CPU hears a rival right behind it", () => {
     const { m, me, foe } = lookout(-7);
     expect(goesFor(m, me, foe, 1.5)).toBeLessThan(1);
@@ -530,6 +567,106 @@ describe("fights with shape", () => {
     expect(three.toFriend).toBeLessThan(24);
     const one = stand([[0, 10]]);
     expect(one.regrouped).toBe(0);
+  });
+
+  /** A lion on its last hit with a rival lion in its face, a medic teammate a way behind it and home far off. */
+  function hurt(mood: "steady" | "bold", rivalHp = 3) {
+    const m = match("deathmatch");
+    const me = m.players.find((p) => p.team === 0 && p.id !== 0)!;
+    setAnimal(me, "lion");
+    me.mind.mood = mood;
+    me.mind.boldness = mood === "bold" ? 0.85 : 0.55;
+    const medic = m.players.find((p) => p.team === 0 && p !== me && p.id !== 0)!;
+    setAnimal(medic, "axolotl");
+    const rival = m.players.find((p) => p.team === 1)!;
+    setAnimal(rival, "lion");
+    only(m, me, medic, rival);
+    place(me, 0, 0);
+    me.heading = 0;
+    place(medic, 8, -20);
+    medic.cpu = false;
+    rival.cpu = false;
+    const hold = () => {
+      me.hp = 1;
+      rival.hp = rivalHp;
+      // Nobody heals back meanwhile.
+      me.healCd = rival.healCd = 9;
+      rival.stun = 0;
+      place(rival, 0, 9);
+      rival.heading = Math.PI;
+      place(medic, 8, -20);
+    };
+    return { m, me, medic, rival, hold };
+  }
+
+  it("a CPU on its last hit backs off to a medic near it, not all the way home, lies low, then gets back to it", () => {
+    const { m, me, medic, rival, hold } = hurt("steady");
+    let backed = 0;
+    for (let i = 0; i < 1.5 / STEP; i++) {
+      hold();
+      step(m, NO_INPUT, () => NO_INPUT);
+      if (me.goalTag === "retreat") backed++;
+    }
+    expect(backed).toBeGreaterThan(40);
+    expect(Math.hypot(me.mind.fleeX - medic.x, me.mind.fleeZ - medic.z)).toBeLessThan(6);
+    // The rival gone, it stays put by the medic while it heals...
+    place(rival, 0, 120);
+    rival.stun = 999;
+    for (let i = 0; i < 2 / STEP; i++) {
+      me.hp = 1;
+      place(medic, 8, -20);
+      step(m, NO_INPUT, () => NO_INPUT);
+    }
+    expect(me.goalTag).toBe("retreat");
+    // ...and, healed, it's off again.
+    for (let i = 0; i < 1 / STEP; i++) {
+      me.hp = 2;
+      step(m, NO_INPUT, () => NO_INPUT);
+    }
+    expect(me.goalTag).not.toBe("retreat");
+  });
+
+  it("a bold CPU on its last hit keeps at a rival who's on their last too; a steadier one backs off", () => {
+    const backs = (mood: "steady" | "bold") => {
+      const { m, me, hold } = hurt(mood, 1);
+      let backed = 0;
+      for (let i = 0; i < 1.5 / STEP; i++) {
+        hold();
+        step(m, NO_INPUT, () => NO_INPUT);
+        if (me.goalTag === "retreat") backed++;
+      }
+      return backed;
+    };
+    expect(backs("bold")).toBe(0);
+    expect(backs("steady")).toBeGreaterThan(40);
+  });
+
+  it("a rival on its last hit who turns to run gets chased down; one walking up doesn't", () => {
+    const chases = (away: boolean) => {
+      const m = match("deathmatch");
+      const me = m.players.find((p) => p.team === 0 && p.id !== 0)!;
+      setAnimal(me, "lion");
+      const rival = m.players.find((p) => p.team === 1)!;
+      setAnimal(rival, "lion");
+      only(m, me, rival);
+      place(me, 0, 0);
+      me.heading = 0;
+      rival.cpu = false;
+      let chased = 0;
+      for (let i = 0; i < 1.5 / STEP; i++) {
+        me.hp = 3;
+        rival.hp = 1;
+        rival.stun = 0;
+        place(rival, 0, 14);
+        rival.heading = away ? 0 : Math.PI;
+        rival.speed = 9;
+        step(m, NO_INPUT, () => NO_INPUT);
+        if (me.goalTag === "finish" && me.foe === rival.id) chased++;
+      }
+      return chased;
+    };
+    expect(chases(true)).toBeGreaterThan(40);
+    expect(chases(false)).toBe(0);
   });
 });
 

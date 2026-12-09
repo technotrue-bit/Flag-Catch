@@ -25,6 +25,7 @@ import {
   outposts,
   setMap,
   setWorld,
+  sightHeight,
   surfaceHeight,
   worldBuildingSpots,
 } from "./terrain";
@@ -6282,6 +6283,23 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
     }
   }
 
+  // A rival on its last hit, turned to run: go after them before they heal up, unless they're running into their friends.
+  if (!p.medic && p.hp >= 2 && !(m.mode === "horde" && p.team === 1)) {
+    let runner: Player | undefined;
+    let runnerD = 28 * s;
+    for (const o of enemies) {
+      if (o.hp > 1 || o.carrying >= 0 || o.speed < 3) continue;
+      const dx = o.x - p.x;
+      const dz = o.z - p.z;
+      const d = Math.hypot(dx, dz);
+      if (d >= runnerD || d < 3 || (Math.sin(o.heading) * dx + Math.cos(o.heading) * dz) / d < 0.3) continue;
+      [runner, runnerD] = [o, d];
+    }
+    if (runner && shared(runner, 2) && countNear(m, runner.team, runner.x, runner.z, 12 * s) <= countNear(m, p.team, p.x, p.z, 12 * s)) {
+      add("finish", 84 + p.mind.aggression * 6 - far(runner) * 1.2, ...fightAt(runner), runner.id);
+    }
+  }
+
   // Trading: a teammate just went down close by, so it goes for whoever did it while they're still busy with it.
   if (p.mind.tradeT > 0 && !p.medic) {
     const k = m.players[p.mind.tradeId];
@@ -6306,21 +6324,8 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
     }
   }
 
-  // Back off at one hit left and let it heal, near friends or a station.
-  if (sk.cautious && p.hp === 1 && countNear(m, enemyTeam, p.x, p.z, 12) > 0) {
-    let spot = { x: m.bases[p.team].x, z: m.bases[p.team].z };
-    let bestD = Infinity;
-    for (const b of m.bases) if (b.team === p.team && near(b) < bestD) [spot, bestD] = [b, near(b)];
-    for (const f of m.respawns) if (f.team === p.team && near(f) < bestD) [spot, bestD] = [f, near(f)];
-    add("retreat", job === "hunt" || job === "save" ? 76 : 90, spot.x, spot.z);
-  } else if (sk.cautious && p.hp <= 1.5 && p.mind.boldness < 0.42 && countNear(m, enemyTeam, p.x, p.z, 15) >= 2) {
-    // Extra cautious personalities disengage earlier when outnumbered
-    let spot = { x: m.bases[p.team].x, z: m.bases[p.team].z };
-    let bestD = Infinity;
-    for (const b of m.bases) if (b.team === p.team && near(b) < bestD) [spot, bestD] = [b, near(b)];
-    for (const f of m.respawns) if (f.team === p.team && near(f) < bestD) [spot, bestD] = [f, near(f)];
-    add("retreat", 76, spot.x, spot.z);
-  }
+  // Hurt and losing it: back off somewhere it can heal, and lie low there until it has.
+  backOff(m, p, sk, enemies, job, add);
 
   if (!p.item) {
     const stationReach = (25 + (p.mind.intent === "scavenge" ? 15 : p.mind.itemGreed * 12)) * s;
@@ -6519,7 +6524,7 @@ function noticeRivals(m: Match, p: Player, sk: Skill, rivals: Player[]): Player[
     let sees: boolean;
     if (o.diving) sees = d < 5;
     else if (d < 10) sees = true;
-    else sees = d < sight && (allRound || (dx * fx + dz * fz) / d > 0.26) && !wallBetween(m, p.x, p.z, o.x, o.z);
+    else sees = d < sight && (allRound || (dx * fx + dz * fz) / d > 0.26) && !wallBetween(m, p.x, p.z, o.x, o.z) && !(d > 16 && hillBetween(p, o));
     const heard = m.time - (o.spotT ?? -1e9);
     if (sees) {
       seen.push(o);
@@ -6545,9 +6550,129 @@ function noticeRivals(m: Match, p: Player, sk: Skill, rivals: Player[]): Player[
 }
 
 /**
- * What each team has called out about rivals: when a teammate last saw each one, and where that teammate was (so only
- * those within earshot heard). Kept for the match outside its saved state; it is only ever a few seconds deep.
+ * Whether a rise of ground hides o from p: the line from where a person playing p would be looking from (a few metres
+ * up, as the camera is) to the top of o passes under a hill or over the far side of the island's dome.
  */
+function hillBetween(p: Player, o: Player): boolean {
+  return groundHides(p.x, p.y + 4, p.z, o.x, o.y + 1.2, o.z);
+}
+
+/** Whether the ground rises over the line from (ax, ay, az) to (bx, by, bz) anywhere along it. */
+function groundHides(ax: number, ay: number, az: number, bx: number, by: number, bz: number): boolean {
+  for (let k = 1; k < 5; k++) {
+    const t = k * 0.2;
+    if (sightHeight(ax + (bx - ax) * t, az + (bz - az) * t) > ay + (by - ay) * t + 0.3) return true;
+  }
+  return false;
+}
+
+/**
+ * Backing off hurt, the way a person playing does. On its last hit (the careful a little before; the bold only once they're
+ * losing the fight: down against a fresher rival, or two of them), it goes where it can heal: a teammate's healing flag, a
+ * medic, a teammate who isn't past the rivals, or out of their sight round a building or over a rise close by; home only
+ * when nothing is nearer. Then it lies low there a while until it has healed, rather than walk back into the same fight.
+ */
+function backOff(m: Match, p: Player, sk: Skill, enemies: Player[], job: string, add: (tag: string, score: number, x: number, z: number) => void): void {
+  const mind = p.mind;
+  if (!sk.cautious || p.carrying >= 0 || (m.mode === "horde" && p.team === 1)) return;
+  const careful = mind.boldness < 0.4 || mind.mood === "cautious";
+  const bold = !careful && (mind.boldness > 0.68 || mind.mood === "bold");
+  const s = mapScale();
+  const fleeing = mind.fleeT > 0;
+  const reach = (fleeing ? 22 : 16) * s;
+  let n = 0;
+  let worst = 0;
+  let ux = 0;
+  let uz = 0;
+  let nearest: Player | undefined;
+  let nearestD = Infinity;
+  for (const o of enemies) {
+    const dx = o.x - p.x;
+    const dz = o.z - p.z;
+    const d = Math.hypot(dx, dz) || 0.01;
+    if (d > reach) continue;
+    n++;
+    worst = Math.max(worst, o.hp);
+    ux += dx / d;
+    uz += dz / d;
+    if (d < nearestD) [nearest, nearestD] = [o, d];
+  }
+  // Healed enough to go again.
+  if (p.hp >= Math.min(p.maxHp, Math.max(2, p.maxHp * 0.6))) {
+    mind.fleeT = 0;
+    return;
+  }
+  const log = p.damageLog;
+  const hitBy = log.length && m.time - log[log.length - 1].at < 2.5 ? m.players[log[log.length - 1].by] : undefined;
+  if (!n && !hitBy) {
+    // Nobody about: it lies low where it went until it's healed.
+    if (fleeing) add("retreat", 80, mind.fleeX, mind.fleeZ);
+    return;
+  }
+  const losing = n >= 2 || worst > p.hp;
+  const go = fleeing || (p.hp <= (careful ? 1.5 : 1) && (!bold || losing));
+  if (!go) return;
+  // Which way the trouble is: the rivals about, or whoever just hit it.
+  if (!n && hitBy) [ux, uz] = [hitBy.x - p.x, hitBy.z - p.z];
+  const ul = Math.hypot(ux, uz) || 1;
+  ux /= ul;
+  uz /= ul;
+  const swimmer = wetBias(m, p) > 0 && wet(m, p.x, p.z);
+  let bx = 0;
+  let bz = 0;
+  let best = Infinity;
+  let toMedic = false;
+  const consider = (x: number, z: number, cost: number, medic = false) => {
+    const dx = x - p.x;
+    const dz = z - p.z;
+    const d = Math.hypot(dx, dz) || 1;
+    // Nowhere past the rivals; a swimmer keeps to the water; and where it was already headed, unless something's better.
+    const toward = (dx * ux + dz * uz) / d;
+    if (toward > 0.3) cost += 40 * toward;
+    if (swimmer && !wet(m, x, z)) cost += 15;
+    if (fleeing && Math.hypot(x - mind.fleeX, z - mind.fleeZ) < 6) cost -= 6;
+    if (cost < best) [best, bx, bz, toMedic] = [cost, x, z, medic];
+  };
+  const range = 50 * s;
+  for (const hf of m.healFlags) {
+    const d = Math.hypot(hf.x - p.x, hf.z - p.z);
+    if (hf.team === p.team && hf.life > 2 && d < range) consider(hf.x - ux * hf.radius * 0.4, hf.z - uz * hf.radius * 0.4, d * 0.6 - 12, true);
+  }
+  for (const t of queryPlayers(m, p.x, p.z, range)) {
+    if (t === p || t.team !== p.team || t.out > 0) continue;
+    const dx = t.x - p.x;
+    const dz = t.z - p.z;
+    const d = Math.hypot(dx, dz);
+    if (d > range || d < 4) continue;
+    if (t.medic && !p.medic) consider(t.x - ux * 3, t.z - uz * 3, d * 0.8 - 6, true);
+    else if (t.stun <= 0 && t.hp >= 2) consider(t.x - (dx / d) * 3, t.z - (dz / d) * 3, d + 4);
+  }
+  // Out of their sight, close by.
+  const from = nearest ?? hitBy;
+  if (from) {
+    const away = Math.atan2(-ux, -uz);
+    const air = flies(p.def);
+    for (let k = 0; k < 7; k++) {
+      const a = away + (k - 3) * 0.4;
+      const r = (14 + (k % 3) * 4) * s;
+      const x = p.x + Math.sin(a) * r;
+      const z = p.z + Math.cos(a) * r;
+      if (!inWorld(x, z) || (!air && (isLava(x, z) || (p.def.cls === "land" && isWater(x, z))))) continue;
+      const hidden = wallBetween(m, from.x, from.z, x, z) || groundHides(from.x, from.y + 4, from.z, x, surfaceHeight(x, z) + 1.2, z);
+      consider(x, z, r * 0.4 + (hidden ? 6 : 24));
+    }
+  }
+  // Home, or one of its team's respawn flags: always there.
+  for (const b of m.bases) if (b.team === p.team) consider(b.x, b.z, Math.hypot(b.x - p.x, b.z - p.z) * 1.1 + 18);
+  for (const f of m.respawns) if (f.team === p.team) consider(f.x, f.z, Math.hypot(f.x - p.x, f.z - p.z) * 1.1 + 18);
+  if (best === Infinity) return;
+  if (!fleeing) tryBotCallout(m, p, toMedic ? "medic_need" : "regroup", undefined, toMedic);
+  mind.fleeT = 4;
+  mind.fleeX = bx;
+  mind.fleeZ = bz;
+  add("retreat", (job === "hunt" || job === "save" ? 78 : 90) + (losing ? 3 : 0), bx, bz);
+}
+
 /** Whether a standing building blocks the view from (ax, az) to (bx, bz). */
 function wallBetween(m: Match, ax: number, az: number, bx: number, bz: number): boolean {
   if (!m.buildings.length) return false;
