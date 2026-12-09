@@ -4647,7 +4647,14 @@ function cpuInput(m: Match, p: Player): Input {
   const shot = p.dodgeCd <= 0 && !p.diving ? incoming(m, p) : undefined;
   if (shot) {
     p.dodgeCd = 0.7;
-    if (m.rng() < clamp(sk.dodge * p.mind.dodgeReflex, 0.05, 0.96)) {
+    // A shot it can see coming it can try to get out of the way of, and it sees where that came from. One from behind
+    // it mostly can't, unless it already knew someone was back there.
+    const sv = Math.hypot(shot.vx, shot.vz) || 1;
+    const sees = flies(p.def) || p.mind.quirk === "scan" || (Math.sin(p.heading) * -shot.vx + Math.cos(p.heading) * -shot.vz) / sv > -0.2;
+    const thrower = m.players[shot.owner];
+    if (sees && thrower && thrower.team !== p.team) noteRival(p.mind, thrower.id, m.time);
+    const odds = sees ? 1 : thrower && knowsRival(p.mind, thrower.id, m.time, 2) ? 0.45 : 0.15;
+    if (m.rng() < clamp(sk.dodge * p.mind.dodgeReflex * odds, 0.05, 0.96)) {
       const low = shot.skidding || shot.y - m.field.surfaceAt(shot.x, shot.z) < 1.4;
       if (low && p.onSurface && p.def.cls === "land") p.dodgeJump = 0.15;
       else {

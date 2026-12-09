@@ -480,6 +480,41 @@ describe("how CPUs aim", () => {
     expect(mean(shaken)).toBeGreaterThan(mean(settled) * 1.15);
   }, 30_000);
 
+  it("a CPU dodges shots it can see coming, not ones from behind it, and knows who threw one it saw", () => {
+    const dodged = { front: 0, side: 0, back: 0 };
+    let knew = 0;
+    for (const way of ["front", "side", "back"] as const) {
+      for (let k = 0; k < 40; k++) {
+        const m = match("deathmatch", "home", 8, 300 + k);
+        const me = m.players.find((p) => p.team === 0 && p.id !== 0)!;
+        const foe = m.players.find((p) => p.team === 1)!;
+        setAnimal(me, "panther");
+        setAnimal(foe, "panther");
+        only(m, me, foe);
+        place(me, 0, 0);
+        place(foe, 0, 12);
+        foe.cpu = false;
+        foe.heading = Math.PI;
+        // Facing the thrower, side on to it (so it's out of sight but the shot isn't), or with its back to it. Held
+        // there, so it's whether it tries to get out of the way that counts.
+        const facing = way === "front" ? 0 : way === "side" ? Math.PI / 2 : Math.PI;
+        let did = false;
+        for (let i = 0; i < 1.2 / STEP && !did; i++) {
+          place(me, 0, 0);
+          me.heading = facing;
+          step(m, NO_INPUT, (p) => (p === foe ? { ...NO_INPUT, throwPressed: i === 0 } : NO_INPUT));
+          did = me.dodgeT > 0 || me.dodgeJump > 0;
+        }
+        if (did) dodged[way]++;
+        if (way === "side" && me.mind.aware.includes(foe.id)) knew++;
+      }
+    }
+    expect(dodged.front).toBeGreaterThanOrEqual(14);
+    expect(dodged.side).toBeGreaterThanOrEqual(14);
+    expect(dodged.back).toBeLessThan(Math.min(dodged.front, dodged.side) / 2);
+    expect(knew).toBeGreaterThanOrEqual(30);
+  });
+
   it("getting hit rattles a CPU", () => {
     const m = match("deathmatch");
     const me = m.players.find((p) => p.team === 0 && p.id !== 0)!;
