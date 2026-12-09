@@ -184,6 +184,17 @@ export const tune = {
   /** A flyer swooping down fast picks up this much extra speed, for swoopTime seconds after it levels out. */
   swoopBoost: 0.35,
   swoopTime: 0.8,
+  /**
+   * Flyers' escapes. A barrel roll flicks rollShift metres to one side over rollTime seconds, and shots pass through
+   * it meanwhile; it reloads in rollCooldown. A loop pulls up and over in a full backflip, loopHeight up at the top,
+   * hanging back while a chaser overshoots, and comes out on the same heading; it reloads in loopCooldown.
+   */
+  rollShift: 5,
+  rollTime: 0.5,
+  rollCooldown: 4,
+  loopHeight: 5,
+  loopTime: 1.1,
+  loopCooldown: 6,
   /** Backing up (Reverse held): this share of top speed on the ground or in the water, and in the air. */
   reverseSpeed: 0.6,
   flyReverse: 0.4,
@@ -469,6 +480,10 @@ export interface Input {
   back?: boolean;
   /** Flyers: climb (up to 1) or dive (down to -1). Let go and it holds the height it's at. */
   climb?: number;
+  /** Pressed, flyers: a barrel roll to the right (1) or left (-1). */
+  roll?: number;
+  /** Pressed, flyers: a loop (a backflip up and over). */
+  loop?: boolean;
 }
 
 export const NO_INPUT: Input = {
@@ -648,6 +663,13 @@ export interface Player {
   alt: number;
   /** Flyers: seconds of swoop speed left after a fast dive. */
   swoopT: number;
+  /** Flyers: seconds left of a barrel roll, which way (1 right, -1 left), and until the next one. */
+  rollT: number;
+  rollDir: number;
+  rollCd: number;
+  /** Flyers: seconds left of a loop, and until the next one. */
+  loopT: number;
+  loopCd: number;
   /** Backing up this step. */
   reversing: boolean;
   /** Kill-leader crown KO payoff timer (4s speed + faster firing). */
@@ -890,6 +912,8 @@ export type SimEvent =
   | { kind: "hopBoost"; x: number; y: number; z: number; player: number; chain: number }
   | { kind: "boom"; x: number; y: number; z: number; player: number }
   | { kind: "dive"; x: number; z: number; player: number }
+  /** A flyer's barrel roll (dir 1 right, -1 left) or loop. */
+  | { kind: "stunt"; x: number; y: number; z: number; player: number; move: "roll" | "loop"; dir: number }
   | { kind: "surface"; x: number; z: number; player: number }
   | { kind: "splash"; x: number; z: number; player: number }
   | { kind: "item"; x: number; z: number; player: number; item: ItemKind; station: number }
@@ -1703,6 +1727,11 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     glideDiveT: 0,
     alt: tune.flyHeight,
     swoopT: 0,
+    rollT: 0,
+    rollDir: 1,
+    rollCd: 0,
+    loopT: 0,
+    loopCd: 0,
     reversing: false,
     crownBuffT: 0,
     healTarget: -1,
@@ -2161,6 +2190,10 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   p.towerCd = Math.max(0, p.towerCd - STEP);
   p.hopBoostT = Math.max(0, p.hopBoostT - STEP);
   p.glideDiveT = Math.max(0, p.glideDiveT - STEP);
+  p.rollT = Math.max(0, p.rollT - STEP);
+  p.rollCd = Math.max(0, p.rollCd - STEP);
+  p.loopT = Math.max(0, p.loopT - STEP);
+  p.loopCd = Math.max(0, p.loopCd - STEP);
   p.crownBuffT = Math.max(0, p.crownBuffT - STEP);
   if (p.hopWindowT > 0) {
     p.hopWindowT = Math.max(0, p.hopWindowT - STEP);
@@ -2183,7 +2216,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   p.reversing = back;
   const mag = stunned ? 0 : Math.min(1, Math.hypot(input.dirX, input.dirZ));
   const flip = back ? Math.PI : 0;
-  if (mag > 0.05) {
+  if (mag > 0.05 && p.loopT <= 0) {
     const want = wrapAngle(Math.atan2(input.dirX, input.dirZ) + flip);
     const diff = wrapAngle(want - p.heading);
     const control = p.onSurface || p.def.cls === "air" ? 1 : 0.6;
@@ -2222,6 +2255,20 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   }
   let vx = p.sx + p.kx;
   let vz = p.sz + p.kz;
+  if (p.loopT > 0) {
+    // Over the top of a loop it's flying back the way it came, so along the ground it hangs back: a chaser overshoots.
+    const u = 1 - p.loopT / tune.loopTime;
+    const along = Math.cos(Math.PI * 2 * u);
+    vx = p.sx * along + p.kx;
+    vz = p.sz * along + p.kz;
+  }
+  if (p.rollT > 0) {
+    // A barrel roll flicks it sideways (to its right is (-cos, sin) of its heading).
+    const u = 1 - p.rollT / tune.rollTime;
+    const side = p.rollDir * Math.sin(Math.PI * u) * ((tune.rollShift * Math.PI) / (2 * tune.rollTime));
+    vx += -Math.cos(p.heading) * side;
+    vz += Math.sin(p.heading) * side;
+  }
   if (m.world.storm) {
     const w = p.medium === "air" ? 1 : 0.3;
     vx += m.wind[0] * w;
@@ -2258,7 +2305,19 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   const bombEdge = !stunned && (!!input.bomb || (diveDown && !p.diveWasHeld));
   const flyer = flies(p.def);
   if (flyer) {
-    fly(m, p, stunned ? 0 : clamp(input.climb ?? 0, -1, 1));
+    if (act && !stunned && p.loopT <= 0 && p.rollT <= 0) {
+      if (input.roll && p.rollCd <= 0) {
+        p.rollT = tune.rollTime;
+        p.rollDir = input.roll < 0 ? -1 : 1;
+        p.rollCd = tune.rollCooldown;
+        m.events.push({ kind: "stunt", x: p.x, y: p.y, z: p.z, player: p.id, move: "roll", dir: p.rollDir });
+      } else if (input.loop && p.loopCd <= 0) {
+        p.loopT = tune.loopTime;
+        p.loopCd = tune.loopCooldown;
+        m.events.push({ kind: "stunt", x: p.x, y: p.y, z: p.z, player: p.id, move: "loop", dir: 1 });
+      }
+    }
+    fly(m, p, stunned || p.loopT > 0 ? 0 : clamp(input.climb ?? 0, -1, 1));
     if (act) {
       if (p.def.special === "glidedive") {
         // Glide Fish: over water only, Jump becomes Dive (2x speed boost winding down over 7s).
@@ -2404,8 +2463,18 @@ function fly(m: Match, p: Player, climb: number): void {
   if (climb > 0.05) p.alt += climb * tune.climbRate * STEP;
   else if (climb < -0.05) p.alt += climb * tune.diveRate * STEP;
   p.alt = clamp(skimming ? tune.flyHeight : p.alt, tune.flyHeight, Math.max(tune.flyHeight, top));
-  const cruise = skimming ? 0.85 : p.alt;
+  // Up and over in a loop: it rises to loopHeight at the top and comes back down to where it started.
+  const rise = p.loopT > 0 ? tune.loopHeight * Math.sin(Math.PI * (1 - p.loopT / tune.loopTime)) : 0;
+  const cruise = (skimming ? 0.85 : p.alt) + rise;
   const gap = surf + cruise - p.y;
+  if (p.loopT > 0) {
+    // The loop flies its own path; nothing eases it.
+    p.vy = clamp(gap / STEP, -20, 20);
+    p.y += p.vy * STEP;
+    p.onSurface = false;
+    p.floatLeft = 0;
+    return;
+  }
   const diving = climb < -0.05;
   const fall = diving ? tune.diveRate * 1.25 : 6;
   if (gap < -0.5 && p.vy > -fall && !diving) p.vy = Math.max(-fall, p.vy - tune.gravity * 0.5 * STEP);
@@ -3760,7 +3829,7 @@ function stingAny(m: Match, f: Firecracker): boolean {
   }
   const nearby = queryPlayers(m, f.x, f.z, tune.confettiReach + 1.5);
   for (const p of nearby) {
-    if (p.team === f.team || p.out > 0 || p.diving) continue;
+    if (p.team === f.team || p.out > 0 || p.diving || p.rollT > 0) continue;
     const dx = p.x - f.x;
     const dz = p.z - f.z;
     if (dx * dx + dz * dz > tune.confettiReach * tune.confettiReach || f.y < p.y - 1 || f.y > p.y + 2.4) continue;
@@ -3793,6 +3862,8 @@ function protectedFrom(p: Player): boolean {
  */
 function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number, power = 1, rawDamage?: number): boolean {
   if (p.out > 0) return false;
+  // Mid barrel roll, shots and blasts slip past.
+  if (p.rollT > 0 && by >= 0) return false;
   if (protectedFrom(p)) {
     m.events.push({ kind: "block", x: p.x, y: p.y + 0.8, z: p.z, player: p.id });
     return false;
@@ -4014,6 +4085,7 @@ function respawn(m: Match, p: Player): void {
   p.speed = 0;
   p.alt = tune.flyHeight;
   p.swoopT = 0;
+  p.rollT = p.loopT = 0;
   p.onSurface = true;
   p.medium = isWater(x, z) ? "water" : "land";
   p.heading = Math.atan2(-x, -z);
@@ -4837,6 +4909,7 @@ function cpuInput(m: Match, p: Player): Input {
   let throttle = Math.min(1, d / 4) * sk.pace;
   let jump = false;
   let back = false;
+  let rollCmd = 0;
   // Holding a spot: once there, turn to face the way trouble comes from rather than whichever way it walked in.
   if (p.mind.posted && d < 1.2 && p.foe < 0 && p.carrying < 0 && !flies(p.def) && (p.mind.postFX || p.mind.postFZ) && p.mind.quirk === "none") {
     const off = Math.abs(wrapAngle(Math.atan2(p.mind.postFX, p.mind.postFZ) - p.heading));
@@ -5056,7 +5129,11 @@ function cpuInput(m: Match, p: Player): Input {
     const thrower = m.players[shot.owner];
     if (sees && thrower && thrower.team !== p.team) noteRival(p.mind, thrower.id, m.time);
     const odds = sees ? 1 : thrower && knowsRival(p.mind, thrower.id, m.time, 2) ? 0.45 : 0.15;
-    if (m.rng() < clamp(sk.dodge * p.mind.dodgeReflex * odds, 0.05, 0.96)) {
+    if (flies(p.def) && sees && p.rollCd <= 0 && p.loopT <= 0 && m.rng() < sk.dodge * 0.7) {
+      // A flyer that sees it coming barrel rolls out of the way, away from the shot's line.
+      const away = Math.sign((p.x - shot.x) * shot.vz - (p.z - shot.z) * shot.vx) || 1;
+      rollCmd = -Math.cos(p.heading) * shot.vz * away - Math.sin(p.heading) * shot.vx * away >= 0 ? 1 : -1;
+    } else if (m.rng() < clamp(sk.dodge * p.mind.dodgeReflex * odds, 0.05, 0.96)) {
       const low = shot.skidding || shot.y - m.field.surfaceAt(shot.x, shot.z) < 1.4;
       if (low && p.onSurface && p.def.cls === "land") p.dodgeJump = 0.15;
       else {
@@ -5287,11 +5364,37 @@ function cpuInput(m: Match, p: Player): Input {
     m.controlFlags.some((cf) => (cf.owner === p.team || cf.contested) && Math.hypot(cf.x - p.x, cf.z - p.z) < 28) &&
     m.rng() < towerChance;
   const climb = flyer ? cpuClimb(m, p, sk) : 0;
+  const loop = flyer && cpuLoop(m, p, sk);
+  const roll = flyer ? rollCmd : 0;
   if (back) {
     // Backing up: point where to go tail first; the animal turns to face the other way, toward the rival.
     return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, bomb, useItem, plant, fire, special, tower, back };
   }
-  return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, bomb, useItem, plant, fire, special, tower, climb };
+  return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, bomb, useItem, plant, fire, special, tower, climb, roll, loop };
+}
+
+/**
+ * Whether a CPU flyer loops: a rival flyer sitting on its tail, close and closing, firing or about to. Over the top it
+ * hangs back, the chaser overshoots, and it comes out behind them.
+ */
+function cpuLoop(m: Match, p: Player, sk: Skill): boolean {
+  if (p.loopCd > 0 || p.rollT > 0 || p.stun > 0 || p.carrying >= 0 || sk.dodge < 0.2) return false;
+  let tail = false;
+  m.spatial.forEachNear(m.players, p.x, p.z, 12, (o) => {
+    if (o.team === p.team || o.out > 0 || !flies(o.def) || Math.abs(o.y - p.y) > 3) return;
+    const rx = p.x - o.x;
+    const rz = p.z - o.z;
+    const d = Math.hypot(rx, rz);
+    if (d > 11 || d < 1) return;
+    // It's behind us, and pointed at us.
+    const behind = Math.cos(wrapAngle(Math.atan2(-rx, -rz) - p.heading)) < -0.6;
+    const aimed = Math.cos(wrapAngle(Math.atan2(rx, rz) - o.heading)) > 0.8;
+    if (behind && aimed) {
+      tail = true;
+      return false;
+    }
+  });
+  return tail && m.rng() < 0.04 * sk.dodge;
 }
 
 /**

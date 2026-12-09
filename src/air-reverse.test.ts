@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { flies } from "./animals";
-import { reverseStick } from "./input";
+import { flyStick, reverseStick } from "./input";
 import { type Match, NO_INPUT, STEP, createMatch, step, tune } from "./sim";
 import { isWater, surfaceHeight } from "./terrain";
 
@@ -49,6 +49,56 @@ describe("reversing with the stick", () => {
     expect(reverseStick(0, -0.25, true)).toBe(true);
     expect(reverseStick(0, -0.1, true)).toBe(false);
     expect(reverseStick(1, -0.2, true)).toBe(false);
+  });
+});
+
+describe("flying like a plane", () => {
+  const turnStep = 3 * STEP;
+
+  it("hands off, it flies straight on at full speed and holds its height", () => {
+    const [x, z, climb] = flyStick(0, 0, Math.PI / 2, turnStep);
+    expect(x).toBeCloseTo(1, 5);
+    expect(z).toBeCloseTo(0, 5);
+    expect(Math.hypot(x, z)).toBeCloseTo(1, 5);
+    expect(climb).toBe(0);
+  });
+
+  it("left and right turn it, harder the further you push; up climbs and down dives", () => {
+    const [x1] = flyStick(0.5, 0, 0, turnStep);
+    const [x2] = flyStick(1, 0, 0, turnStep);
+    expect(x1).toBeGreaterThan(0);
+    expect(x2).toBeCloseTo(2 * x1, 3);
+    expect(flyStick(0, 1, 0, turnStep)[2]).toBe(1);
+    expect(flyStick(0, -1, 0, turnStep)[2]).toBe(-1);
+    // A turn with the thumb a little off level doesn't climb.
+    expect(flyStick(1, 0.15, 0, turnStep)[2]).toBe(0);
+  });
+
+  it("an eagle on the stick turns, climbs and dives, and never stops", () => {
+    const m = alone("eagle");
+    const me = m.players[0];
+    me.x = 0;
+    me.z = 0;
+    secs(m, 1);
+    const fly = (sx: number, sy: number, s: number) => {
+      for (let i = 0; i < s / STEP; i++) {
+        const [dirX, dirZ, climb] = flyStick(sx, sy, me.heading, me.def.turnRate * STEP);
+        step(m, { ...NO_INPUT, dirX, dirZ, climb });
+        expect(me.speed).toBeGreaterThan(0);
+      }
+    };
+    fly(0, 0, 1);
+    expect(me.speed).toBeCloseTo(me.def.airSpeed, 0);
+    const h0 = me.heading;
+    fly(1, 0, 0.5);
+    expect(Math.abs(me.heading - h0)).toBeGreaterThan(0.5);
+    fly(0, 1, 1.2);
+    expect(me.alt).toBeGreaterThan(tune.flyHeight + 5);
+    const high = me.alt;
+    fly(0, 0, 1);
+    expect(me.alt).toBeCloseTo(high, 5);
+    fly(0, -1, 1.5);
+    expect(me.alt).toBe(tune.flyHeight);
   });
 });
 
@@ -174,5 +224,67 @@ describe("CPUs use the sky and back up", () => {
     expect(high / flyerSteps).toBeGreaterThan(0.15);
     expect(low / flyerSteps).toBeGreaterThan(0.15);
     expect(backing).toBeGreaterThan(0);
+  });
+});
+
+describe("barrel roll and loop", () => {
+  /** An eagle cruising level along +z in the middle of the island, everyone else parked. */
+  function cruising(): Match {
+    const m = alone("eagle");
+    const me = m.players[0];
+    me.x = 0;
+    me.z = -20;
+    me.heading = 0;
+    secs(m, 1.5, { ...NO_INPUT, dirX: 0, dirZ: 1 });
+    return m;
+  }
+
+  it("a barrel roll flicks the flyer sideways, shots slip past it, and it reloads", () => {
+    const m = cruising();
+    const me = m.players[0];
+    const h = me.heading;
+    const side = (x: number, z: number) => -Math.cos(h) * x + Math.sin(h) * z;
+    const s0 = side(me.x, me.z);
+    step(m, { ...NO_INPUT, dirX: Math.sin(h), dirZ: Math.cos(h), roll: 1 });
+    expect(m.events.some((e) => e.kind === "stunt" && e.move === "roll" && e.dir === 1)).toBe(true);
+    expect(me.rollT).toBeGreaterThan(0);
+    // Mid roll: a blast that would pop it does nothing.
+    const foe = m.players.find((o) => o.team !== me.team)!;
+    const hp = me.hp;
+    for (let i = 0; i < 6; i++) step(m, { ...NO_INPUT, dirX: Math.sin(h), dirZ: Math.cos(h) });
+    m.fires.push({ id: m.nextFireId++, owner: foe.id, team: foe.team, x: me.x, y: me.y + 0.3, z: me.z, vx: 0, vy: 0, vz: 0, skidding: false, life: 1, bomb: false, confetti: true });
+    step(m, { ...NO_INPUT, dirX: Math.sin(h), dirZ: Math.cos(h) });
+    expect(me.stings).toBe(0);
+    expect(me.hp).toBe(hp);
+    secs(m, tune.rollTime, { ...NO_INPUT, dirX: Math.sin(h), dirZ: Math.cos(h) });
+    expect(side(me.x, me.z) - s0).toBeGreaterThan(tune.rollShift * 0.8);
+    // Reloading: another press does nothing yet.
+    step(m, { ...NO_INPUT, dirX: Math.sin(h), dirZ: Math.cos(h), roll: -1 });
+    expect(me.rollT).toBe(0);
+    secs(m, tune.rollCooldown, { ...NO_INPUT, dirX: Math.sin(h), dirZ: Math.cos(h) });
+    step(m, { ...NO_INPUT, dirX: Math.sin(h), dirZ: Math.cos(h), roll: -1 });
+    expect(me.rollT).toBeGreaterThan(0);
+    expect(me.rollDir).toBe(-1);
+  });
+
+  it("a loop goes up and over, hangs back so a chaser overshoots, and comes out on the same heading", () => {
+    const m = cruising();
+    const me = m.players[0];
+    const h = me.heading;
+    const z0 = me.z;
+    const y0 = me.y;
+    step(m, { ...NO_INPUT, dirX: Math.sin(h), dirZ: Math.cos(h), loop: true });
+    expect(me.loopT).toBeGreaterThan(0);
+    let top = 0;
+    for (let i = 0; i < tune.loopTime / STEP; i++) {
+      // Steering is ignored over the top.
+      step(m, { ...NO_INPUT, dirX: 1, dirZ: 0 });
+      top = Math.max(top, me.y - y0);
+    }
+    expect(top).toBeGreaterThan(tune.loopHeight * 0.8);
+    expect(Math.abs(me.heading - h)).toBeLessThan(0.1);
+    // A straight flight would have covered speed x time; the loop covered far less ground.
+    expect(me.z - z0).toBeLessThan(me.def.airSpeed * tune.loopTime * 0.35);
+    expect(Math.abs(me.y - y0)).toBeLessThan(1);
   });
 });
