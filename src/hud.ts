@@ -14,7 +14,7 @@ import { music, sfx } from "./audio";
 import { MAP_ZOOMS, type Settings, TEXT_SCALE, onSettings, setSetting, settings } from "./settings";
 import { createMenuNav, navigable } from "./nav";
 import { cue } from "./cues";
-import { CONQUEST_TARGET, type Difficulty, HOARD_TARGET, ITEMS, type ItemKind, type Match, type Mode, type QuickChatKind, setSpawnTarget, tune } from "./sim";
+import { CONQUEST_TARGET, type Difficulty, HOARD_TARGET, ITEMS, type ItemKind, type Match, type Mode, type QuickChatKind, nearestBase, setSpawnTarget, tune } from "./sim";
 import { type Award, type Progress, UNLOCKS, costOf, nextUnlock } from "./progress";
 import { DAILY_BONUS } from "./daily";
 import { allowedAnimals, allowedOn, allowedPick, whoPlays } from "./lineup";
@@ -29,6 +29,19 @@ import { HOLIDAY_OPTIONS } from "./holiday";
 import { DAYTIME_OPTIONS } from "./daytime";
 import { cosmetic, MAX_LEVEL } from "./mastery";
 import { RESPONSIVENESS_OPTIONS, latencyProfile } from "./latency";
+import {
+  type CarrierChipPos,
+  GOAL_CARD_DURATION,
+  GOAL_CARD_MAX_WIDTH_PX,
+  type IslandPointLayout,
+  MODE_GOAL_COPY,
+  MODE_HUD_THEME,
+  SHOW_ENEMY_CARRIER_ARROWS,
+  type SafeRect,
+  clampCarrierChip,
+  conquestIslandPositions,
+  isCapturePromptAllowed,
+} from "./readability";
 import { type Box, type Goal, NEAR, type Pad, distanceText, placeMarker } from "./wayfind";
 import { bestOn, pointsToGo, riderFacts } from "./rider";
 
@@ -47,17 +60,24 @@ const CSS = `
 :root{--fc-sa-top:env(safe-area-inset-top,0px);--fc-sa-right:env(safe-area-inset-right,0px);--fc-sa-bottom:env(safe-area-inset-bottom,0px);--fc-sa-left:env(safe-area-inset-left,0px)}
 html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left:0px}
 .fc-hud{position:fixed;inset:0;pointer-events:none;font-family:"Plus Jakarta Sans",ui-rounded,"SF Pro Rounded",system-ui,sans-serif;color:${PALETTE.ink};-webkit-font-smoothing:antialiased}
+.fc-hud:not(.fc-menu){box-shadow:inset 0 0 0 4px var(--fc-mode-frame,transparent)}
 .fc-hud h1,.fc-hud h2,.fc-logo,.fc-play,.fc-title .item,.fc-btn,.fc-call,.fc-count,.fc-koban b,.fc-team,.fc-timer{font-family:"Bricolage Grotesque","Plus Jakarta Sans",system-ui,sans-serif}
 .fc-hud *{box-sizing:border-box}
 .fc-top{position:absolute;top:max(10px,var(--fc-sa-top));left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:8px}
+.fc-top{padding:2px 6px;border-radius:999px;box-shadow:0 0 0 2px var(--fc-mode-frame,transparent)}
+.fc-goalcard{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 98px);left:50%;transform:translateX(-50%) translateY(-6px);max-width:min(${GOAL_CARD_MAX_WIDTH_PX}px,88vw);padding:7px 16px;border-radius:12px;background:rgba(24,20,38,.86);border:2px solid var(--fc-mode-color,#46b4e8);color:#fff;font-weight:800;font-size:13px;letter-spacing:.3px;text-align:center;opacity:0;transition:opacity .25s ease,transform .25s ease;pointer-events:none;z-index:2;box-shadow:0 4px 0 rgba(18,14,30,.28)}
+.fc-goalcard.on{opacity:1;transform:translateX(-50%) translateY(0)}
+.fc-conq .fc-goalcard{top:calc(max(10px,var(--fc-sa-top)) + 144px)}
+.fc-carrow{position:fixed;left:0;top:0;display:none;align-items:center;gap:5px;padding:4px 9px 4px 7px;border-radius:999px;color:#fff;font-weight:900;font-size:10px;letter-spacing:.5px;white-space:nowrap;box-shadow:0 3px 0 rgba(43,35,64,.28);border:2px solid rgba(255,255,255,.85);will-change:transform;pointer-events:none;z-index:2}
+.fc-carrow i{display:inline-block;width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;border-bottom:11px solid #fff}
 .fc-team{display:flex;align-items:center;gap:8px;padding:6px 14px;border-radius:999px;font-weight:800;font-size:20px;color:#fff;font-variant-numeric:tabular-nums;white-space:nowrap;box-shadow:0 3px 0 rgba(43,35,64,.25)}
 .fc-team .ic{width:18px;height:18px;border-radius:50%;background:#fff}
 .fc-team.moon .ic{background:transparent;box-shadow:inset -6px -2px 0 0 #fff}
 .fc-timer{min-width:74px;text-align:center;padding:6px 12px;border-radius:14px;background:rgba(255,255,255,.9);font-weight:800;font-size:20px;font-variant-numeric:tabular-nums;white-space:nowrap;box-shadow:0 3px 0 rgba(43,35,64,.18)}
 .fc-timer.low{color:#e8455b}
-.fc-cflags{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 44px);left:50%;transform:translateX(-50%);display:none;align-items:center;gap:8px;padding:4px 11px;border-radius:10px;background:rgba(24,20,38,.76);color:#fff;font-size:11px;font-weight:800;letter-spacing:.4px}
-.fc-cflags.on{display:flex}
-.fc-cflag{display:flex;flex-direction:column;align-items:center;gap:2px;white-space:nowrap}
+.fc-cflags{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 44px);left:50%;transform:translateX(-50%);display:none;width:236px;height:64px;border-radius:12px;background:rgba(24,20,38,.78);border:1.5px solid rgba(255,255,255,.18);color:#fff;font-size:9px;font-weight:800;letter-spacing:.3px}
+.fc-cflags.on{display:block}
+.fc-cflag{position:absolute;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;gap:1.5px;white-space:nowrap}
 .fc-cflag .row{display:flex;align-items:center;gap:5px}
 .fc-cflag i{width:16px;height:16px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;font-style:normal;font-size:11px;font-weight:900;background:rgba(255,255,255,.22);border:2px solid rgba(255,255,255,.65);color:#fff}
 .fc-cflag.c0 i{background:${TEAMS[0].color};border-color:#fff}
@@ -65,7 +85,7 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-cflag.hot i{animation:fcbreath .6s ease-in-out infinite}
 .fc-cflag .bar{width:100%;min-width:36px;height:3px;border-radius:2px;background:rgba(255,255,255,.22);overflow:hidden}
 .fc-cflag .bar u{display:block;height:100%;width:0%;border-radius:2px;transition:width .12s linear}
-.fc-dom{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 74px);left:50%;transform:translateX(-50%);display:none;align-items:center;gap:8px;padding:5px 14px;border-radius:10px;background:#e8455b;color:#fff;font-weight:900;font-size:13px;letter-spacing:.8px;font-variant-numeric:tabular-nums;white-space:nowrap;box-shadow:0 3px 0 rgba(43,35,64,.3)}
+.fc-dom{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 142px);left:50%;transform:translateX(-50%);display:none;align-items:center;gap:8px;padding:5px 14px;border-radius:10px;background:#e8455b;color:#fff;font-weight:900;font-size:13px;letter-spacing:.8px;font-variant-numeric:tabular-nums;white-space:nowrap;box-shadow:0 3px 0 rgba(43,35,64,.3)}
 .fc-dom.on{display:flex}
 .fc-alert{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 106px);left:50%;transform:translateX(-50%);display:none;align-items:center;gap:7px;padding:5px 12px;border-radius:8px;background:rgba(218,38,56,.94);color:#fff;font-weight:900;font-size:12px;letter-spacing:.9px;white-space:nowrap;border:2px solid #ffd166;box-shadow:0 0 16px rgba(232,69,91,.7),0 3px 0 rgba(43,35,64,.3);animation:fcalert .45s ease-in-out infinite}
 .fc-alert.on{display:flex}
@@ -83,7 +103,7 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-map-mag svg{width:14px;height:14px;flex:none;stroke:currentColor;fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
 @media (max-width:760px){.fc-map-mag{top:calc(max(10px,var(--fc-sa-top)) + 44px);right:calc(max(10px,var(--fc-sa-right)) + ${MAP_W}px + 6px);height:30px;padding:0 8px 0 7px;font-size:11px}}
 .fc-tick{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 44px);left:50%;transform:translateX(-50%);width:120px;height:24px;perspective:260px;transition:width .25s ease;pointer-events:none}
-.fc-tick.conq{top:calc(max(10px,var(--fc-sa-top)) + 72px)}
+.fc-tick.conq{top:calc(max(10px,var(--fc-sa-top)) + 112px)}
 .fc-tick .cube{position:absolute;inset:0;transform-style:preserve-3d;transform:translateZ(-12px)}
 .fc-tick .cube.roll{transition:transform .42s cubic-bezier(.34,1.35,.55,1);transform:translateZ(-12px) rotateX(-90deg)}
 .fc-tick .face{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:6px;padding:0 12px;border-radius:7px;font-weight:900;font-size:12px;letter-spacing:1px;white-space:nowrap;color:#fff;-webkit-backface-visibility:hidden;backface-visibility:hidden;box-shadow:inset 0 -3px 0 rgba(43,35,64,.2),0 2px 0 rgba(43,35,64,.18)}
@@ -183,6 +203,8 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-spawnbar.on{display:flex}
 .fc-spawnbar small{font-size:11px;font-weight:800;letter-spacing:.7px;opacity:.8}
 .fc-spawnbar .row{display:flex;flex-wrap:wrap;justify-content:center;gap:5px}
+.fc-spawnbar .island{position:relative;width:260px;height:96px;border-radius:10px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.16)}
+.fc-spawnbar .island button{position:absolute;transform:translate(-50%,-50%);padding:4px 7px;font-size:10px}
 .fc-spawnbar button{appearance:none;border:2px solid rgba(255,255,255,.35);border-radius:8px;padding:5px 10px;background:rgba(255,255,255,.12);color:#fff;font:inherit;font-size:11px;font-weight:900;letter-spacing:.4px;cursor:pointer;white-space:nowrap}
 .fc-spawnbar button.on{background:${TEAMS[0].color};border-color:#ffd166;box-shadow:0 0 0 1px #ffd166}
 .fc-spawnbar button:disabled{opacity:.32;cursor:not-allowed}
@@ -261,7 +283,7 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 @keyframes fcrot{0%,20%{transform:rotate(0)}50%,80%{transform:rotate(-90deg)}100%{transform:rotate(0)}}
 @media (orientation:portrait){.fc-rotate{display:flex}}
 .fc-menu .fc-stick,.fc-menu .fc-knob{display:none!important}
-.fc-menu .fc-streak,.fc-menu .fc-feed,.fc-menu .fc-comms,.fc-menu .fc-qwrap,.fc-menu .fc-koban,.fc-menu .fc-goal,.fc-menu .fc-top,.fc-menu .fc-cflags,.fc-menu .fc-dom,.fc-menu .fc-alert,.fc-menu .fc-map,.fc-menu .fc-map-mag,.fc-menu .fc-tick,.fc-menu .fc-sb,.fc-menu .fc-btn,.fc-menu .fc-way,.fc-menu .fc-hint,.fc-menu .fc-power,.fc-menu .fc-hearts,.fc-menu .fc-out,.fc-menu .fc-revbar,.fc-menu .fc-capbar,.fc-menu .fc-spawnbar{display:none!important}
+.fc-menu .fc-streak,.fc-menu .fc-feed,.fc-menu .fc-comms,.fc-menu .fc-qwrap,.fc-menu .fc-koban,.fc-menu .fc-goal,.fc-menu .fc-goalcard,.fc-menu .fc-carrow,.fc-menu .fc-top,.fc-menu .fc-cflags,.fc-menu .fc-dom,.fc-menu .fc-alert,.fc-menu .fc-map,.fc-menu .fc-map-mag,.fc-menu .fc-tick,.fc-menu .fc-sb,.fc-menu .fc-btn,.fc-menu .fc-way,.fc-menu .fc-hint,.fc-menu .fc-power,.fc-menu .fc-hearts,.fc-menu .fc-out,.fc-menu .fc-revbar,.fc-menu .fc-capbar,.fc-menu .fc-spawnbar{display:none!important}
 .fc-sel{position:absolute;inset:0;pointer-events:none;display:flex;flex-direction:column;align-items:center;gap:8px;padding:max(10px,var(--fc-sa-top)) max(12px,var(--fc-sa-right)) max(10px,var(--fc-sa-bottom)) max(12px,var(--fc-sa-left))}
 .fc-sel h2{flex:none;margin:0;text-align:center;font-size:28px;line-height:1.05;font-weight:900;letter-spacing:.6px;color:#fff;-webkit-text-stroke:2px ${PALETTE.ink};paint-order:stroke fill}
 .fc-logo{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:0 10px;font-size:38px!important;letter-spacing:1.5px!important;animation:fclogo 3s ease-in-out infinite}
@@ -558,7 +580,7 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-chip{padding:4px 8px;border-radius:9px;font-size:11px}
 .fc-ds .fc-pause{width:32px;height:28px;gap:4px}
 .fc-ds .fc-pause i{width:4px;height:12px}
-.fc-ds .fc-cflags{top:calc(var(--dst) + 33px);gap:6px;padding:3px 8px;font-size:11px;max-width:calc(var(--dsw) - 16px)}
+.fc-ds .fc-cflags{top:calc(var(--dst) + 33px);width:calc(var(--dsw) - 16px);max-width:236px;height:52px;font-size:11px}
 .fc-ds .fc-cflag{gap:1.5px}
 .fc-ds .fc-cflag .row{gap:3px}
 .fc-ds .fc-cflag i{width:17px;height:17px;font-size:11px;border-width:1.5px}
@@ -566,9 +588,11 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-cflag .bar{min-width:34px;height:2.5px}
 .fc-ds .fc-map-mag{height:26px;padding:0 7px 0 6px;font-size:11px;border-width:1.5px}
 .fc-ds .fc-map-mag svg{width:12px;height:12px}
-.fc-ds .fc-dom{top:calc(var(--dst) + 60px);padding:3px 9px;font-size:11px;letter-spacing:.4px;max-width:calc(var(--dsw) - 16px)}
-.fc-ds .fc-alert{top:calc(var(--dst) + 82px);padding:3px 8px;font-size:11px;letter-spacing:.5px;gap:4px;max-width:calc(var(--dsw) - 16px)}
+.fc-ds .fc-dom{top:calc(var(--dst) + 110px);padding:3px 9px;font-size:11px;letter-spacing:.4px;max-width:calc(var(--dsw) - 16px)}
+.fc-ds .fc-alert{top:calc(var(--dst) + 112px);padding:3px 8px;font-size:11px;letter-spacing:.5px;gap:4px;max-width:calc(var(--dsw) - 16px)}
 .fc-ds .fc-alert .dir{border-left-width:4px;border-right-width:4px;border-bottom-width:9px}
+.fc-ds .fc-goalcard{top:calc(var(--dst) + 96px);font-size:11px;padding:5px 10px;max-width:calc(var(--dsw) - 16px)}
+.fc-ds .fc-conq .fc-goalcard{top:calc(var(--dst) + 114px)}
 .fc-ds .fc-goal{top:calc(var(--dst) + 34px);padding:2px 8px;font-size:11px;max-width:calc(var(--dsw) - 16px);overflow:hidden;text-overflow:ellipsis}
 .fc-ds .fc-hearts{top:calc(var(--dst) + 38px);left:calc(var(--dsx) + 8px);font-size:14px;max-width:120px}
 .fc-ds .fc-hearts.many{font-size:11px;max-width:135px}
@@ -581,7 +605,7 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-qbtn{height:30px;min-width:34px;padding:0 8px;font-size:11px;border-radius:9px}
 .fc-ds .fc-qbar button{min-height:26px;padding:3px 7px;font-size:11px}
 .fc-ds .fc-tick{top:calc(var(--dst) + 36px);height:19px;max-width:calc(var(--dsw) - 16px)}
-.fc-ds .fc-tick.conq{top:calc(var(--dst) + 58px)}
+.fc-ds .fc-tick.conq{top:calc(var(--dst) + 88px)}
 .fc-ds .fc-tick .cube{transform:translateZ(-9.5px)}
 .fc-ds .fc-tick .cube.roll{transform:translateZ(-9.5px) rotateX(-90deg)}
 .fc-ds .fc-tick .front{transform:translateZ(9.5px)}
@@ -591,12 +615,14 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-power{top:calc(var(--dst) + 84px);font-size:11px;padding:2px 8px;letter-spacing:.6px}
 .fc-ds .fc-call{top:calc(var(--dst) + var(--dsh) * .36);width:calc(var(--dsw) - 20px);font-size:22px;-webkit-text-stroke:1.5px ${PALETTE.ink};line-height:1.05;text-align:center;white-space:normal}
 .fc-ds .fc-count{top:calc(var(--dst) + var(--dsh) * .5);font-size:68px;-webkit-text-stroke:3px ${PALETTE.ink}}
-.fc-ds .fc-out{top:calc(var(--dst) + var(--dsh) * .48);font-size:13px;padding:6px 12px;max-width:calc(var(--dsw) - 24px);white-space:normal}
+.fc-ds .fc-out{top:calc(var(--dst) + var(--dsh) * .42);font-size:13px;padding:6px 12px;max-width:calc(var(--dsw) - 24px);white-space:normal}
 .fc-ds .fc-out small{font-size:11px}
-.fc-ds .fc-spawnbar{top:calc(var(--dst) + var(--dsh) * .68);padding:5px 7px;gap:3px;max-width:calc(var(--dsw) - 16px)}
+.fc-ds .fc-spawnbar{top:calc(var(--dst) + var(--dsh) * .54);padding:5px 7px;gap:3px;max-width:calc(var(--dsw) - 16px)}
 .fc-ds .fc-spawnbar small{font-size:11px}
 .fc-ds .fc-spawnbar .row{gap:3px}
+.fc-ds .fc-spawnbar .island{width:184px;height:64px}
 .fc-ds .fc-spawnbar button{padding:3px 6px;font-size:11px;border-width:1.5px;border-radius:6px}
+.fc-ds .fc-spawnbar .island button{padding:2px 5px;font-size:11px}
 .fc-ds .fc-revbar{top:calc(var(--dst) + var(--dsh) - 10px);bottom:auto;transform:translate(-50%,-100%);padding:4px 10px;font-size:11px;gap:3px}
 .fc-ds .fc-revbar i{width:110px;height:6px}
 .fc-ds .fc-capbar{top:calc(var(--dst) + var(--dsh) - 8px);bottom:auto;transform:translate(-50%,-100%);min-width:168px;max-width:calc(var(--dsw) - 20px);padding:4px 10px;gap:3px;font-size:11px}
@@ -800,6 +826,8 @@ export interface Hud {
   showTitle(points: number, actions: TitleActions): void;
   /** Today's Flag goal under the score while a daily match plays, or null to hide it. */
   setGoal(text: string | null, done?: boolean): void;
+  /** Show the one-line per-mode goal card at spawn / countdown for GOAL_CARD_DURATION seconds. */
+  showGoalCard(mode: Mode): void;
   /** New points total for a title screen already showing (an account save arrived). */
   titlePoints(points: number): void;
   /** Your site username, shown by your marker on the minimap ("You" until it comes). */
@@ -1045,6 +1073,33 @@ export function createHud(controls: Controls): Hud {
   const missileAlert = el("div", "fc-alert", root);
   const missileDir = el("span", "dir", missileAlert);
   el("span", "", missileAlert).textContent = "MISSILE LOCK";
+
+  // One-line per-mode goal card at spawn (distinct from Today's Flag daily pill).
+  const goalCard = el("div", "fc-goalcard", root);
+  let goalCardTimer = 0;
+
+  // Screen-edge carrier arrows (your team's carrier + optional enemy carrier).
+  const allyCarrierArrow = el("div", "fc-carrow ally", root);
+  allyCarrierArrow.style.background = TEAMS[0].color;
+  const allyCarrierIcon = el("i", "", allyCarrierArrow);
+  el("span", "", allyCarrierArrow).textContent = "ALLY FLAG";
+  const enemyCarrierArrow = el("div", "fc-carrow enemy", root);
+  enemyCarrierArrow.style.background = TEAMS[1].color;
+  const enemyCarrierIcon = el("i", "", enemyCarrierArrow);
+  el("span", "", enemyCarrierArrow).textContent = "ENEMY FLAG";
+
+  // Cached per-mode / per-layout state to avoid redundant DOM writes each frame.
+  let shownMode: Mode | null = null;
+  let islandCacheKey = "";
+  let islandPosCache: IslandPointLayout[] = [];
+  const chipState = new WeakMap<HTMLElement, { on: boolean; x: number; y: number; deg: number }>();
+  const applyModeTheme = (mode: Mode) => {
+    if (mode === shownMode) return;
+    shownMode = mode;
+    const theme = MODE_HUD_THEME[mode];
+    root.style.setProperty("--fc-mode-color", theme.color);
+    root.style.setProperty("--fc-mode-frame", theme.frame);
+  };
 
   const map = el("canvas", "fc-map", root) as HTMLCanvasElement;
   let liveMatch: Match | null = null;
@@ -1442,6 +1497,7 @@ export function createHud(controls: Controls): Hud {
   // Conquest tactical spawn selector (visible while downed)
   const spawnBar = el("div", "fc-spawnbar", root);
   el("small", "", spawnBar).textContent = "RESPAWN AT (OR TAP MAP)";
+  const spawnIsland = el("div", "island", spawnBar);
   const spawnRow = el("div", "row", spawnBar);
   const spawnChoices: Array<{ target: number; label: string; btn: HTMLButtonElement }> = [
     { target: -1, label: "AUTO" },
@@ -1458,7 +1514,7 @@ export function createHud(controls: Controls): Hud {
       setSpawnTarget(liveMatch, liveMatch.localPlayerId, opt.target);
       sfx.pick();
     });
-    spawnRow.appendChild(btn);
+    (opt.target >= 0 ? spawnIsland : spawnRow).appendChild(btn);
     return { ...opt, btn };
   });
   // Kill streaks: your run of knockouts and a feed of who knocked out whom (no full-screen KO banner).
@@ -2153,6 +2209,24 @@ export function createHud(controls: Controls): Hud {
     button(box, "OK", "go", () => c.remove());
   }
 
+  // Measured thumb-button rects for carrier-chip obstacle avoidance, refreshed on layout/visibility/resize changes.
+  let cachedButtonRects: SafeRect[] = [];
+  let buttonCacheKey = "";
+  const invalidateButtonRects = () => {
+    buttonCacheKey = "";
+  };
+  const measureButtonRects = (margin = 4): SafeRect[] => {
+    const rects: SafeRect[] = [];
+    for (const node of pad.querySelectorAll<HTMLElement>(".fc-btn")) {
+      if (getComputedStyle(node).display === "none") continue;
+      const r = node.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) continue;
+      rects.push({ left: r.left - margin, top: r.top - margin, right: r.right + margin, bottom: r.bottom + margin });
+    }
+    return rects;
+  };
+  window.addEventListener("resize", invalidateButtonRects);
+
   // Settings that change the layout take effect at once.
   const applyLayout = () => {
     root.style.setProperty("--fc-ts", String(TEXT_SCALE[settings.textSize]));
@@ -2168,6 +2242,7 @@ export function createHud(controls: Controls): Hud {
     if (!settings.comms) commsBox.replaceChildren();
     qWrap.style.display = settings.comms ? "flex" : "none";
     placeBoard();
+    invalidateButtonRects();
   };
   let boardSetting = settings.scoreboard;
   onSettings(applyLayout);
@@ -2385,6 +2460,7 @@ export function createHud(controls: Controls): Hud {
       split = next;
       placeMap();
       applyLayout();
+      invalidateButtonRects();
       // Turned upright on the pick screen: draw its map snapshot once the new layout is in place.
       if (refreshView) requestAnimationFrame(() => refreshView?.());
     },
@@ -2487,6 +2563,13 @@ export function createHud(controls: Controls): Hud {
       if (text !== null && goalPill.textContent !== text) goalPill.textContent = text;
       goalPill.classList.toggle("done", done);
     },
+    showGoalCard(mode) {
+      applyModeTheme(mode);
+      goalCard.textContent = MODE_GOAL_COPY[mode];
+      goalCard.classList.add("on");
+      if (goalCardTimer) window.clearTimeout(goalCardTimer);
+      goalCardTimer = window.setTimeout(() => goalCard.classList.remove("on"), GOAL_CARD_DURATION * 1000);
+    },
     titlePoints(points) {
       const tag = root.querySelector<HTMLElement>(".fc-title .tag");
       if (tag) tag.textContent = titleTag(points);
@@ -2504,6 +2587,7 @@ export function createHud(controls: Controls): Hud {
       const myTeam: 0 | 1 = me?.team ?? 0;
       const visTeam = (t: 0 | 1): 0 | 1 => (t === myTeam ? 0 : 1);
       const flip = myTeam === 1;
+      applyModeTheme(m.mode);
       if (m.mode === "horde" && m.horde) {
         setText(scoreA, `WAVE ${m.horde.wave}/${m.horde.maxWaves}`);
         setText(scoreB, `${m.horde.active + m.horde.toSpawn} LEFT`);
@@ -2549,9 +2633,28 @@ export function createHud(controls: Controls): Hud {
       liveMatch = m;
       // Conquest Control 5-point strip + Dominance countdown.
       const isConquest = m.mode === "conquest";
+      root.classList.toggle("fc-conq", isConquest);
       cflagsBar.classList.toggle("on", isConquest);
       tick.classList.toggle("conq", isConquest);
       if (isConquest) {
+        const nextIslandKey = `${m.controlFlags.length}:${flip ? 1 : 0}`;
+        if (nextIslandKey !== islandCacheKey) {
+          islandCacheKey = nextIslandKey;
+          islandPosCache = conquestIslandPositions(m.controlFlags, flip);
+          islandPosCache.forEach((pos, idx) => {
+            const ui = cflagEls[idx];
+            if (ui) {
+              ui.item.style.left = `${pos.leftPct}%`;
+              ui.item.style.top = `${pos.topPct}%`;
+            }
+          });
+          for (const sc of spawnChoices) {
+            if (sc.target >= 0 && islandPosCache[sc.target]) {
+              sc.btn.style.left = `${islandPosCache[sc.target].leftPct}%`;
+              sc.btn.style.top = `${islandPosCache[sc.target].topPct}%`;
+            }
+          }
+        }
         m.controlFlags.forEach((cf, idx) => {
           const ui = cflagEls[idx];
           if (!ui) return;
@@ -2892,6 +2995,80 @@ export function createHud(controls: Controls): Hud {
       boardTick = (boardTick + 1) % 10;
       if (boardOpen && !boardHeld && (boardOpenT -= dt) <= 0) setBoardOpen(false);
       if (boardTick === 0) drawBoard(m);
+
+      // Screen-edge arrows to your team's flag carrier and (optionally) the enemy carrier.
+      const showCarrierArrows = m.flags.length > 0 && isCapturePromptAllowed(m.mode) && !m.over;
+      let allyCarrier: Match["players"][number] | undefined;
+      let enemyCarrier: Match["players"][number] | undefined;
+      if (showCarrierArrows) {
+        let bestAllyDist = Infinity;
+        let bestEnemyDist = Infinity;
+        for (const p of m.players) {
+          if (p.out > 0 || p.carrying < 0) continue;
+          if (p.team === myTeam) {
+            if (p.id === myId) continue;
+            const d = Math.hypot(p.x - me.x, p.z - me.z);
+            if (d < bestAllyDist) {
+              bestAllyDist = d;
+              allyCarrier = p;
+            }
+          } else if (SHOW_ENEMY_CARRIER_ARROWS) {
+            const home = nearestBase(m, myTeam, p.x, p.z);
+            const d = Math.hypot(p.x - home.x, p.z - home.z);
+            if (d < bestEnemyDist) {
+              bestEnemyDist = d;
+              enemyCarrier = p;
+            }
+          }
+        }
+      }
+      const safeRect = split
+        ? { left: split.top.x + 52, top: split.top.y + 84, right: split.top.x + split.top.w - 52, bottom: split.top.y + split.top.h - 28 }
+        : { left: 64, top: 130, right: window.innerWidth - 64, bottom: window.innerHeight - 96 };
+      const nextBtnKey = `${window.innerWidth}x${window.innerHeight}:${settings.bigButtons ? 1 : 0}:${settings.leftHanded ? 1 : 0}:${split ? 1 : 0}:${medicBtn.style.display}:${specialBtn.style.display}:${towerBtn.style.display}:${dive.style.display}`;
+      if (!split && nextBtnKey !== buttonCacheKey) {
+        buttonCacheKey = nextBtnKey;
+        cachedButtonRects = measureButtonRects();
+      }
+      const chipObstacles = split ? undefined : cachedButtonRects;
+      const applyChip = (node: HTMLElement, icon: HTMLElement, pos: CarrierChipPos | null) => {
+        let st = chipState.get(node);
+        if (!st) {
+          st = { on: false, x: NaN, y: NaN, deg: NaN };
+          chipState.set(node, st);
+        }
+        if (!pos) {
+          if (st.on) {
+            st.on = false;
+            node.style.display = "none";
+          }
+          return;
+        }
+        if (!st.on) {
+          st.on = true;
+          node.style.display = "flex";
+        }
+        const rx = Math.round(pos.x);
+        const ry = Math.round(pos.y);
+        const deg = Math.round((pos.rot * 180) / Math.PI);
+        if (rx !== st.x || ry !== st.y) {
+          st.x = rx;
+          st.y = ry;
+          node.style.transform = `translate3d(${rx}px,${ry}px,0) translate(-50%,-50%)`;
+        }
+        if (deg !== st.deg) {
+          st.deg = deg;
+          icon.style.transform = `rotate(${deg}deg)`;
+        }
+      };
+      const allyPos = allyCarrier
+        ? clampCarrierChip(Math.atan2(allyCarrier.x - me.x, allyCarrier.z - me.z) - camYaw, Math.hypot(allyCarrier.x - me.x, allyCarrier.z - me.z), safeRect, null, chipObstacles)
+        : null;
+      const enemyPos = enemyCarrier
+        ? clampCarrierChip(Math.atan2(enemyCarrier.x - me.x, enemyCarrier.z - me.z) - camYaw, Math.hypot(enemyCarrier.x - me.x, enemyCarrier.z - me.z), safeRect, allyPos, chipObstacles)
+        : null;
+      applyChip(allyCarrierArrow, allyCarrierIcon, allyPos);
+      applyChip(enemyCarrierArrow, enemyCarrierIcon, enemyPos);
 
       mapTick = (mapTick + 1) % 2;
       if (mapTick === 0) {
