@@ -523,11 +523,12 @@ export function reverseStick(steerX: number, steerY: number, was: boolean): bool
  * A flyer's stick, plane style: it always flies forward at full speed. Left and right turn it (a full push turns as
  * fast as it can, a small one gently); up climbs and down dives, with a little dead zone so a turn doesn't also
  * climb. Returns the world direction to fly in (length 1, for full speed) and the climb (-1 to 1).
- * `turnStep` is how far it can turn in one step (turn rate x step). Pure, so the tests can run it.
+ * `turnStep` is how far it can turn in one step (turn rate x step). `invert` swaps up and down (Settings, "Invert
+ * flying"): stick down climbs and stick up dives, like a plane's control stick. Pure, so the tests can run it.
  */
-export function flyStick(steerX: number, steerY: number, heading: number, turnStep: number): [number, number, number] {
+export function flyStick(steerX: number, steerY: number, heading: number, turnStep: number, invert = false): [number, number, number] {
   const sx = Math.max(-1, Math.min(1, steerX));
-  const sy = Math.max(-1, Math.min(1, steerY));
+  const sy = Math.max(-1, Math.min(1, invert ? -steerY : steerY));
   const turn = Math.abs(sx) < 0.08 ? 0 : sx;
   const want = heading + turn * turnStep;
   const climb = Math.abs(sy) < 0.2 ? 0 : (sy - Math.sign(sy) * 0.2) / 0.8;

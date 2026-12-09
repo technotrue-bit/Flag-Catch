@@ -74,6 +74,16 @@ describe("flying like a plane", () => {
     expect(flyStick(1, 0.15, 0, turnStep)[2]).toBe(0);
   });
 
+  it("with flying inverted, down climbs and up dives, and turning is unchanged", () => {
+    expect(flyStick(0, -1, 0, turnStep, true)[2]).toBe(1);
+    expect(flyStick(0, 1, 0, turnStep, true)[2]).toBe(-1);
+    expect(flyStick(0, 0.6, 0, turnStep, true)[2]).toBeCloseTo(-flyStick(0, 0.6, 0, turnStep)[2], 9);
+    const [x, z] = flyStick(0.7, 0.5, 0.3, turnStep, true);
+    const [x0, z0] = flyStick(0.7, 0.5, 0.3, turnStep);
+    expect(x).toBe(x0);
+    expect(z).toBe(z0);
+  });
+
   it("an eagle on the stick turns, climbs and dives, and never stops", () => {
     const m = alone("eagle");
     const me = m.players[0];
