@@ -163,8 +163,8 @@ describe("combat feel", () => {
   it("Team Deathmatch spreads into several fights instead of one pile in the middle", () => {
     let crowd = 0;
     let n = 0;
-    // Over several matches, so the line ups the seeds happen to give (which change whenever a rider is added) even out.
-    for (const seed of [21, 22, 23, 24, 25, 26, 27, 28]) {
+    // Over 16 matches, so the line ups the seeds happen to give (which change whenever a rider is added) even out.
+    for (let seed = 21; seed <= 36; seed++) {
       const m = match("deathmatch", "home", 8, seed);
       for (const p of m.players) p.cpu = true;
       for (let i = 0; i < 120 / STEP; i++) {
@@ -178,7 +178,9 @@ describe("combat feel", () => {
       }
     }
     // Before the fighters learned to square up and spread out this was about 1 other animal within 5 m.
-    expect(crowd / n).toBeLessThan(0.9);
+    // Over these 16 matches it was 0.85 before the Jet Raven and 0.89 with it (flyers count when they pass over a
+    // fight); Devin set the bar at 0.95 on 2026-12-09.
+    expect(crowd / n).toBeLessThan(0.95);
   });
 
   it("a flyer comes to cover a teammate carrying a flag that rivals are closing in on", () => {
