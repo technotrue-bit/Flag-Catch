@@ -35,6 +35,7 @@ import {
 import { TEAMS } from "./palette";
 import { mulberry32 } from "./rng";
 import type { Match } from "./sim";
+import { HERO_TREE_CLEAR, type Keepout, clearOfSpawns, heroBaseTreeSpots, spawnKeepouts } from "./spawnclear";
 import type { WorldDef, WorldPalette } from "./worlds";
 import { BRIDGES, WATER_Y, WORLD_HALF_X, WORLD_HALF_Z, ZONE_EDGE, groundHeight, isWater, landOf, mapScale, onBridge, roadStrength, worldCaveSpots } from "./terrain";
 import { type Scenery, sceneryFor } from "./look";
@@ -309,12 +310,14 @@ export function buildWorld(
     if (def.road && roadStrength(x, z) > 0.35) return false;
     return true;
   };
+  /** Start spots: no tree or decoration stands on one, so nobody begins a match inside a tree. */
+  const spawnKeep = spawnKeepouts(match);
   for (let i = 0; i < want * 14 && spots.length < want; i++) {
     const x = (rng() - 0.5) * 2 * WORLD_HALF_X;
     const z = (rng() - 0.5) * 2 * WORLD_HALF_Z;
     const h = groundHeight(x, z);
     if (h < 1.2 || onBridge(x, z)) continue;
-    if (!clearOfStructures(x, z)) continue;
+    if (!clearOfStructures(x, z) || !clearOfSpawns(spawnKeep, x, z, 3.5)) continue;
     // Keep the bridge mouths open.
     if (Math.abs(Math.abs(z) - ZONE_EDGE) < 16 * s && BRIDGES.some((bx) => Math.abs(x - bx) < 7)) continue;
     const scale = (def.tree === "autumn" ? 0.85 : 0.7) + rng() * 0.65;
@@ -327,7 +330,7 @@ export function buildWorld(
   /** Patches of flowers, pebbles and props, each drawn only while near enough to see. */
   const smalls: SmallPatch[] = [];
   group.add(buildFlowersAndRocks(match, rng, def, look, smalls));
-  group.add(buildProps(match, rng, def, look, smalls));
+  group.add(buildProps(match, rng, def, look, smalls, spawnKeep));
   const clouds = buildClouds(rng, def, match.weather);
   group.add(clouds.mesh);
   const weathers = buildWeather(def, match.weather, look, holiday, time);
@@ -366,19 +369,17 @@ export function buildWorld(
       const heroPlaced: Array<[number, number]> = [];
       for (let bi = 0; bi < match.bases.length; bi++) {
         const b = match.bases[bi];
-        const ang = Math.atan2(-b.x, -b.z) + Math.PI;
-        const sideSign = bi % 2 === 0 ? 1 : -1;
-        const dist = match.baseRadius + 5.6;
-        const tx = b.x + Math.cos(ang) * dist * sideSign;
-        const tz = b.z - Math.sin(ang) * dist * sideSign;
-        const th = groundHeight(tx, tz);
-        if (th >= 1.1 && !onBridge(tx, tz) && slopeAt(tx, tz, th) < 0.45 && footprintFlat(tx, tz, th, 1.4, 0.55)) {
+        // Beside the base but off the respawn ring and every start spot (it used to stand on the first one).
+        for (const [tx, tz] of heroBaseTreeSpots(match, bi, spawnKeep)) {
+          const th = groundHeight(tx, tz);
+          if (th < 1.1 || onBridge(tx, tz) || slopeAt(tx, tz, th) >= 0.45 || !footprintFlat(tx, tz, th, 1.4, 0.55)) continue;
           const hero = buildChristmasTree(b.main ? 1.2 : 0.95, bi, bulbMats);
           hero.position.set(tx, th - 0.1, tz);
           hero.rotation.y = hRng() * Math.PI * 2;
           shade(hero, look);
           group.add(hero);
           heroPlaced.push([tx, tz]);
+          break;
         }
       }
       const wantHero = Math.min(20, Math.max(6, Math.round(9 * s * xmas.treeScale * look.density)));
@@ -387,7 +388,7 @@ export function buildWorld(
         const x = (hRng() - 0.5) * 2 * (WORLD_HALF_X * 0.86);
         const z = (hRng() - 0.5) * 2 * (WORLD_HALF_Z * 0.86);
         const h = groundHeight(x, z);
-        if (h < 1.35 || onBridge(x, z) || slopeAt(x, z, h) > 0.36 || !footprintFlat(x, z, h, 1.45, 0.42) || !clearOfStructures(x, z, 2)) continue;
+        if (h < 1.35 || onBridge(x, z) || slopeAt(x, z, h) > 0.36 || !footprintFlat(x, z, h, 1.45, 0.42) || !clearOfStructures(x, z, 2) || !clearOfSpawns(spawnKeep, x, z, HERO_TREE_CLEAR)) continue;
         if (Math.abs(Math.abs(z) - ZONE_EDGE) < 16 * s && BRIDGES.some((bx) => Math.abs(x - bx) < 8)) continue;
         if (heroPlaced.some(([hx, hz]) => Math.hypot(hx - x, hz - z) < 16)) continue;
         const hero = buildChristmasTree(0.95 + hRng() * 0.42, extraHero + 3, bulbMats);
@@ -501,7 +502,7 @@ export function buildWorld(
       const x = (hRng() - 0.5) * 2 * (WORLD_HALF_X * 0.88);
       const z = (hRng() - 0.5) * 2 * (WORLD_HALF_Z * 0.88);
       const h = groundHeight(x, z);
-      if (h < 1.3 || onBridge(x, z) || slopeAt(x, z, h) > 0.38 || !footprintFlat(x, z, h, 1.15, 0.38) || !clearOfStructures(x, z, 0)) continue;
+      if (h < 1.3 || onBridge(x, z) || slopeAt(x, z, h) > 0.38 || !footprintFlat(x, z, h, 1.15, 0.38) || !clearOfStructures(x, z, 0) || !clearOfSpawns(spawnKeep, x, z, 3)) continue;
       if (Math.abs(Math.abs(z) - ZONE_EDGE) < 14 * s && BRIDGES.some((bx) => Math.abs(x - bx) < 7)) continue;
       const prop = buildHolidayProp(holiday, placed, bulbMats);
       prop.position.set(x, h - 0.06, z);
@@ -1140,11 +1141,12 @@ function buildFlowersAndRocks(match: Match, rng: () => number, def: WorldDef, lo
  * floes on the cold sea, crystals round the storm spire, bleached bones on
  * the dunes and glowing rocks along the lava.
  */
-function buildProps(match: Match, rng: () => number, def: WorldDef, look: Scenery, smalls: SmallPatch[]): THREE.Group {
+function buildProps(match: Match, rng: () => number, def: WorldDef, look: Scenery, smalls: SmallPatch[], keep: readonly Keepout[]): THREE.Group {
   const g = new THREE.Group();
   const area = (WORLD_HALF_X * WORLD_HALF_Z) / (60 * 137);
   const clear = (x: number, z: number) =>
     !onBridge(x, z) &&
+    clearOfSpawns(keep, x, z, 2.5) &&
     !match.bases.some((b) => Math.hypot(b.x - x, b.z - z) < match.baseRadius + 2) &&
     !match.stations.some((st) => Math.hypot(st.x - x, st.z - z) < 3);
   const scatter = (
