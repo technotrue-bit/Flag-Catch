@@ -73,6 +73,7 @@ export const UNLOCKS: readonly Unlock[] = [
   { at: 2700, animals: ["flyfish"] },
   { at: 3250, animals: ["frog"], worlds: ["dunes"] },
   { at: 3850, animals: ["bat"], worlds: ["lava"], modes: ["playful"] },
+  { at: 4500, animals: ["raven"] },
 ];
 
 export const WIN_BONUS = 100;

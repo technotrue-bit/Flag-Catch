@@ -23,7 +23,7 @@ export const STYLE_NAMES: Record<Style, string> = {
 };
 
 /** Signature primary weapon kit (defaults to classic firecracker if omitted). */
-export type PrimaryWeapon = "firecracker" | "bash" | "shotgun" | "smg";
+export type PrimaryWeapon = "firecracker" | "bash" | "shotgun" | "smg" | "minigun";
 
 /** Signature secondary ability on Special button (Q / F / HUD button). */
 export type KitAbility = "trunk" | "roar" | "escort" | "healflag";
@@ -54,8 +54,11 @@ export interface AnimalDef {
   style: Style;
   /** How well it holds the road on ice; the default slides. */
   iceGrip?: number;
-  /** A flyer's special on Jump: standard bomb if omitted, or Glide Fish water-dive / Axolotl heal beam. */
-  special?: "missiles" | "glidedive" | "healbeam";
+  /**
+   * A flyer's special on Jump: standard bomb if omitted, or Glide Fish water-dive / Axolotl heal beam / the Raven's
+   * jet missile (hold to lock on, let go to fire; a tap fires it straight).
+   */
+  special?: "missiles" | "glidedive" | "healbeam" | "jetmissile";
   /** Signature primary weapon kit (v0.5). */
   weapon?: PrimaryWeapon;
   /** Signature active ability (v0.5/v1.0). */
@@ -274,6 +277,21 @@ export const ANIMALS: Record<string, AnimalDef> = {
     ability: "healflag",
     medic: true,
     perk: "Only medic! Hold-to-heal beam, 16m heal flag & cluster heal bomb",
+  }),
+  raven: animal({
+    id: "raven",
+    style: "bomber",
+    name: "Jet Raven",
+    cls: "air",
+    landSpeed: 10,
+    waterSpeed: 9,
+    airSpeed: 13.5,
+    turnRate: 2.8,
+    jumpSpeed: 8,
+    floatTime: 3,
+    weapon: "minigun",
+    special: "jetmissile",
+    perk: "Stealth jet: confetti minigun & lock-on missile",
   }),
 };
 

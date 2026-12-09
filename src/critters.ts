@@ -802,6 +802,92 @@ function makeAnimal(id: string, team: string): AnimalRig {
       style = "fly";
       break;
     }
+    case "raven": {
+      // A small stealth jet, all flat facets and sharp sweeps in matte slate, flown by a raven in an open cockpit.
+      // No real plane's markings: team-colored wingtips and fin tips, and a warm-tinted windscreen.
+      const JET = "#5a6274";
+      const JET_DARK = "#3d4352";
+      const HOLE = "#262a35";
+      const parts: THREE.Mesh[] = [];
+      const put = (...m: THREE.Mesh[]) => parts.push(...m);
+      // Fuselage, flat-sided shoulders with the intakes, and a wide flat nose.
+      put(rbox(JET, 0.64, 0.42, 2.7, 0, 0.9, -0.1, 0.16));
+      for (const s of [-1, 1]) {
+        const shoulder = rbox(JET, 0.44, 0.36, 1.5, s * 0.46, 0.86, -0.05, 0.1);
+        shoulder.rotation.y = s * 0.06;
+        put(shoulder);
+        const intake = rbox(HOLE, 0.36, 0.26, 0.1, s * 0.5, 0.86, 0.72, 0.04);
+        intake.rotation.y = s * 0.35;
+        put(intake);
+      }
+      const nose = cone(JET, 0.33, 1.05, 0, 0.92, 1.75, Math.PI / 2);
+      nose.scale.z = 0.36;
+      put(nose);
+      put(rbox(JET_DARK, 0.5, 0.06, 1.6, 0, 1.12, -0.6, 0.03));
+      for (const s of [-1, 1]) {
+        // Diamond wings: a broad root and a swept outer panel ending in a team-colored tip.
+        put(rbox(JET, 1.0, 0.08, 1.55, s * 0.9, 0.84, -0.4, 0.03));
+        const outer = rbox(JET, 1.15, 0.07, 0.8, s * 1.6, 0.84, -0.62, 0.03);
+        outer.rotation.y = s * 0.5;
+        put(outer);
+        const tip = rbox(team, 0.34, 0.09, 0.42, s * 2.08, 0.84, -0.88, 0.03);
+        tip.rotation.y = s * 0.5;
+        put(tip);
+        // Leading edge root extension, sweeping forward along the shoulders.
+        const lerx = rbox(JET, 0.4, 0.06, 0.9, s * 0.62, 0.86, 0.5, 0.03);
+        lerx.rotation.y = -s * 0.42;
+        put(lerx);
+        // Tailplanes.
+        const tail = rbox(JET, 0.82, 0.06, 0.6, s * 0.78, 0.84, -1.5, 0.02);
+        tail.rotation.y = s * 0.42;
+        put(tail);
+        // Twin fins, canted out and swept back, with team-colored tips.
+        const fin = rbox(JET, 0.07, 0.78, 0.72, s * 0.48, 1.3, -1.25, 0.03);
+        fin.rotation.set(-0.32, 0, -s * 0.42);
+        put(fin);
+        const finTip = rbox(team, 0.08, 0.18, 0.5, s * 0.63, 1.63, -1.4, 0.03);
+        finTip.rotation.set(-0.32, 0, -s * 0.42);
+        put(finTip);
+        // Flat engine nozzles, glowing.
+        put(rbox(HOLE, 0.36, 0.28, 0.32, s * 0.22, 0.86, -1.55, 0.06));
+        put(ball("#ffb347", 0.26, 0.2, 0.32, s * 0.22, 0.86, -1.75, false));
+        // Twin minigun barrels under the nose.
+        put(limb(METAL, 0.05, [s * 0.2, 0.72, 0.8], [s * 0.2, 0.72, 1.55]));
+        put(cyl(JET_DARK, 0.09, 0.3, s * 0.2, 0.72, 0.85, Math.PI / 2));
+      }
+      // Warm-tinted windscreen in front of the open cockpit, and its rim.
+      const screen = ball("#ffd27a", 0.62, 0.34, 0.5, 0, 1.2, 0.95);
+      screen.rotation.x = -0.35;
+      put(screen);
+      put(rbox(JET_DARK, 0.7, 0.12, 0.9, 0, 1.12, 0.45, 0.05));
+      // The raven: glossy blue-black feathers, sitting tall in the cockpit.
+      put(ball("#2f3447", 0.66, 0.62, 0.62, 0, 1.38, 0.42));
+      put(ball("#4a5170", 0.42, 0.42, 0.2, 0, 1.36, 0.68, false));
+      for (const s of [-1, 1]) put(ball("#2f3447", 0.18, 0.42, 0.36, s * 0.36, 1.36, 0.42));
+      for (const m of parts) {
+        // Model it big, fly it at toy size.
+        m.position.multiplyScalar(0.82);
+        m.scale.multiplyScalar(0.82);
+        add(m);
+      }
+      head.position.set(0, 1.5, 0.36);
+      head.add(ball("#33384d", 0.68, 0.64, 0.66));
+      // Big curved beak, dark with a light tip.
+      head.add(cone("#4a4f63", 0.13, 0.42, 0, -0.06, 0.46, Math.PI / 2 + 0.15));
+      head.add(ball("#8a90a6", 0.08, 0.06, 0.08, 0, -0.12, 0.66, false));
+      // Ruffled crest feathers.
+      for (let k = 0; k < 3; k++) head.add(cone("#262a3b", 0.07, 0.26, (k - 1) * 0.1, 0.32, -0.12 - k * 0.04, -0.55 - k * 0.12, 0, (k - 1) * 0.3));
+      eyes(head, 0.15, 0.08, 0.27, 0.11, "#8fd0ff");
+      blush(head, 0.24, -0.08, 0.26);
+      // Team-colored flight cap with goggles pushed up.
+      head.add(ball(team, 0.7, 0.32, 0.68, 0, 0.2, -0.04));
+      head.add(rbox("#2b3a55", 0.58, 0.07, 0.07, 0, 0.24, 0.27, 0.03));
+      for (const s of [-1, 1]) head.add(ball("#ffd27a", 0.18, 0.13, 0.05, s * 0.14, 0.25, 0.31, false));
+      scarf(body, team, 1.22, 0.38, 0.56, 0.52);
+      flagMount.position.set(0, 1.25, -0.7);
+      style = "fly";
+      break;
+    }
     default:
       return makeAnimal("lion", team);
   }

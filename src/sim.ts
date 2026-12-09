@@ -119,6 +119,36 @@ export const tune = {
   fishMissiles: 3,
   /** Seconds before the Glide Fish can fire its missiles again. */
   fishReload: 30,
+  /**
+   * The Jet Raven's confetti minigun: rounds a second, their speed (on top of the jet's own) and life, how much
+   * spread they leave the barrels with, and how many seconds of fire overheat it and how long it then cools. Rounds
+   * are plain bullets: once fired they fly straight on, so a stream fired through a turn trails off in a curve.
+   * Each round that connects is a confetti sting (confettiStings of them make a hit).
+   */
+  minigunRate: 15,
+  minigunSpeed: 44,
+  minigunLife: 0.6,
+  minigunSpread: 0.03,
+  minigunHeat: 5,
+  minigunCool: 2.5,
+  /** The minigun tips its stream down onto an enemy within this many radians of straight ahead. */
+  minigunCone: 0.3,
+  /**
+   * The Jet Raven's missile. Hold Jump to lock on to the enemy most nearly ahead (within jetLockCone, out to
+   * jetLockRange); kept within jetLockKeep for jetLockTime seconds it is LOCKED, and letting go fires a missile
+   * that homes in on them. Let go sooner (or just tap) and it fires straight where the jet points, down at the
+   * ground when diving. It bursts on what it hits with a blast a little wider than a bomb's.
+   */
+  jetLockTime: 0.9,
+  jetLockRange: 55,
+  jetLockCone: 0.55,
+  jetLockKeep: 1.0,
+  jetMissileSpeed: 32,
+  jetMissileTurn: 3.4,
+  jetMissileLife: 3.2,
+  jetMissileRadius: 7.5,
+  jetMissileCore: 2.5,
+  jetMissileReload: 12,
   /** Knockouts this close together count as a multi KO (double, triple...). */
   multiWindow: 4,
   /** Points for each knockout in a row past the first, up to streakBonusMax. */
@@ -627,6 +657,13 @@ export interface Player {
   healTick: number;
   /** Previous Dive button state for rising-edge Axolotl bomb trigger when held. */
   diveWasHeld: boolean;
+  /**
+   * Jet Raven missile lock: the enemy it's locking on to (-1 for none), seconds it has held them in its sights (at
+   * tune.jetLockTime it's LOCKED), and seconds Jump has been held (0 when it isn't).
+   */
+  lockTarget: number;
+  lockT: number;
+  lockHoldT: number;
   /** When the other team's CPUs last had eyes on this animal, and where the one who saw it stood: teammates within earshot of that spot hear the callout. */
   spotT?: number;
   spotX?: number;
@@ -701,7 +738,7 @@ export interface Firecracker {
   /** Axolotl heal cluster bomb (0.5 blast dmg + splits into 3 heal pickups). */
   healCluster?: boolean;
   /** Visual style hint for special projectiles. */
-  style?: "smg" | "pellet" | "shotgun" | "trunk" | "tower" | "minirocket" | "healbomb";
+  style?: "smg" | "pellet" | "shotgun" | "trunk" | "tower" | "minirocket" | "healbomb" | "tracer" | "jetmissile";
 }
 
 /** Orbiting mini fish companion summoned by Glide Fish (1 HP, fires homing 0.5-dmg mini rocket every 5s). */
@@ -873,6 +910,12 @@ export type SimEvent =
   | { kind: "shotgun"; x: number; y: number; z: number; player: number; heading: number }
   | { kind: "roar"; x: number; y: number; z: number; player: number }
   | { kind: "smg"; x: number; y: number; z: number; player: number }
+  /** A round from the Jet Raven's minigun. */
+  | { kind: "minigun"; x: number; y: number; z: number; player: number }
+  /** The Jet Raven fired its missile, homing on `target` (-1: fired straight). */
+  | { kind: "jetMissile"; x: number; y: number; z: number; player: number; target: number }
+  /** The Jet Raven's missile has locked on to `target`. */
+  | { kind: "lockOn"; player: number; target: number }
   | { kind: "respawn"; x: number; y: number; z: number; player: number }
   | { kind: "revive"; x: number; y: number; z: number; player: number; by: number }
   | { kind: "plant"; x: number; z: number; player: number; flag: number }
@@ -1665,6 +1708,9 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     healTarget: -1,
     healTick: 0,
     diveWasHeld: false,
+    lockTarget: -1,
+    lockT: 0,
+    lockHoldT: 0,
     spotT: -1e9,
     spotX: 0,
     spotZ: 0,
@@ -2040,6 +2086,19 @@ export function updateMissileLock(m: Match): void {
       lockAngle = Math.atan2(dx, dz);
     }
   }
+  // A Jet Raven locking on counts too: you hear it before the missile's away.
+  if (closestD === Infinity) {
+    for (const o of m.players) {
+      if (o.lockTarget !== lid || o.lockT <= 0 || o.team === me.team || o.out > 0) continue;
+      const dx = o.x - me.x;
+      const dz = o.z - me.z;
+      const d = Math.hypot(dx, dz);
+      if (d < closestD) {
+        closestD = d;
+        lockAngle = Math.atan2(dx, dz);
+      }
+    }
+  }
   m.missileLock = closestD < Infinity;
   if (m.missileLock) m.missileLockAngle = lockAngle;
 }
@@ -2211,6 +2270,9 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
         // Axolotl: hold Jump to keep the heal beam on the nearest teammate; Dive slot drops Heal Cluster Bomb.
         stepHealBeam(m, p, jumpDown);
         if (bombEdge) dropHealClusterBomb(m, p);
+      } else if (p.def.special === "jetmissile") {
+        // Jet Raven: hold Jump to lock on, let go to fire. A hit that stuns it doesn't let go for it.
+        if (!stunned) stepJetLock(m, p, !!input.jump, clamp(input.climb ?? 0, -1, 1));
       } else if (jumpEdge) {
         // Other flyers (Eagle, Bat) keep their bombs unchanged.
         dropBomb(m, p);
@@ -2218,7 +2280,10 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     }
     p.jumpWasHeld = jumpDown;
     p.diveWasHeld = diveDown;
-    if (act) stepGun(m, p, !stunned && (!!input.fire || input.throwPressed));
+    if (act) {
+      if (p.def.weapon === "minigun") stepMinigun(m, p, !stunned && (!!input.fire || input.throwPressed), clamp(input.climb ?? 0, -1, 1));
+      else stepGun(m, p, !stunned && (!!input.fire || input.throwPressed));
+    }
   } else {
     landJump(m, p, jumpDown, input.coyoteTime ?? 0, stunned ? false : input.jumpHeld);
     p.diveWasHeld = diveDown;
@@ -2833,6 +2898,276 @@ function gunTarget(m: Match, p: Player, speed: number): [number, number, number,
   return best;
 }
 
+/**
+ * The Jet Raven's confetti minigun: while the trigger is held it pours out rounds from twin barrels under the nose.
+ * Each round leaves with the jet's own speed added and then flies straight on like a real bullet, so a stream fired
+ * while turning hangs in the air as a curve. It tips the stream down onto an enemy nearly straight ahead (and down
+ * at the ground when diving), but never steers a round once it's out. Heat builds as it fires, as for the Eagle's gun.
+ */
+function stepMinigun(m: Match, p: Player, trigger: boolean, climb: number): void {
+  const wasLoading = p.bombCd > 0;
+  p.bombCd = Math.max(-60, p.bombCd - STEP);
+  if (wasLoading && p.bombCd <= 0) m.events.push({ kind: "bombReady", player: p.id });
+  // Kept a step below zero, not at it, so the rounds come at the gun's own rate and not rounded down to whole steps.
+  p.gunCd = Math.max(-STEP, p.gunCd - STEP);
+  if (p.overheat > 0) {
+    p.overheat = Math.max(0, p.overheat - STEP);
+    p.heat = p.overheat / tune.minigunCool;
+    return;
+  }
+  if (!trigger || p.out > 0) {
+    p.heat = Math.max(0, p.heat - STEP / tune.minigunCool);
+    return;
+  }
+  const fireMult = p.crownBuffT > 0 ? tune.crownFireMult : 1;
+  p.heat += (STEP / tune.minigunHeat) * fireMult;
+  if (p.heat >= 1) {
+    p.heat = 1;
+    p.overheat = tune.minigunCool;
+    m.events.push({ kind: "overheat", player: p.id });
+    return;
+  }
+  if (p.gunCd > 1e-9) return;
+  p.gunCd += (1 / tune.minigunRate) * fireMult;
+  const fx = Math.sin(p.heading);
+  const fz = Math.cos(p.heading);
+  // Barrels either side of the nose, taking turns.
+  const side = (m.nextFireId & 1) === 0 ? 1 : -1;
+  const x0 = p.x + fx * 1.6 + fz * side * 0.35;
+  const y0 = p.y + 0.35;
+  const z0 = p.z + fz * 1.6 - fx * side * 0.35;
+  const aim = ravenAim(m, p, tune.minigunSpeed + Math.max(0, p.speed));
+  let pitch: number;
+  let yaw = p.heading;
+  if (aim) {
+    const flat = Math.max(1, Math.hypot(aim[0] - x0, aim[2] - z0));
+    pitch = Math.atan2(aim[1] - y0, flat);
+    yaw += clamp(wrapAngle(Math.atan2(aim[0] - x0, aim[2] - z0) - p.heading), -0.12, 0.12);
+  } else if (climb < -0.05 || climb > 0.05) {
+    // Nobody in the sights: the stream goes where the nose points, down at the ground in a dive, up in a climb.
+    pitch = climb < 0 ? -0.12 + climb * 0.5 : 0.2 * climb;
+  } else {
+    // Level: flying low it sweeps the ground ahead at chest height; higher up it fires along the nose.
+    const ty = m.field.surfaceAt(p.x + fx * 18, p.z + fz * 18) + 1;
+    pitch = p.alt < 4 ? clamp(Math.atan2(ty - y0, 18), -0.3, 0.05) : -0.04;
+  }
+  yaw += (m.rng() - 0.5) * 2 * tune.minigunSpread;
+  pitch += (m.rng() - 0.5) * 2 * tune.minigunSpread;
+  const speed = tune.minigunSpeed;
+  const shot: Firecracker = {
+    id: m.nextFireId++,
+    owner: p.id,
+    team: p.team,
+    x: x0,
+    y: y0,
+    z: z0,
+    vx: Math.sin(yaw) * Math.cos(pitch) * speed + p.sx,
+    vy: Math.sin(pitch) * speed + p.vy * 0.5,
+    vz: Math.cos(yaw) * Math.cos(pitch) * speed + p.sz,
+    skidding: false,
+    life: tune.minigunLife,
+    bomb: false,
+    confetti: true,
+    style: "tracer",
+  };
+  m.fires.push(shot);
+  m.events.push({ kind: "minigun", x: shot.x, y: shot.y, z: shot.z, player: p.id });
+}
+
+/** The chest of the enemy the minigun tips its stream onto: nearly straight ahead, in reach, led by its motion. */
+function ravenAim(m: Match, p: Player, speed: number): [number, number, number] | null {
+  const reach = speed * tune.minigunLife;
+  let best: [number, number, number] | null = null;
+  let bestScore = Infinity;
+  m.spatial.forEachNear(m.players, p.x, p.z, reach + 2, (o) => {
+    if (o.team === p.team || o.out > 0 || o.diving) return;
+    const ox = o.x - p.x;
+    const oz = o.z - p.z;
+    const od = Math.hypot(ox, oz);
+    if (od > reach || od < 1 || o.y > p.y + 4) return;
+    const off = Math.abs(wrapAngle(Math.atan2(ox, oz) - p.heading));
+    if (off > tune.minigunCone) return;
+    const score = off + od / reach;
+    if (score >= bestScore) return;
+    bestScore = score;
+    const t = od / speed;
+    best = [o.x + (o.sx + o.kx) * t, o.y + 0.9, o.z + (o.sz + o.kz) * t];
+  });
+  return best;
+}
+
+/** Can the Jet Raven `p` keep (or take) a lock on `o`, within `cone` radians of its nose? */
+function lockable(p: Player, o: Player, cone: number, range: number): boolean {
+  if (o.team === p.team || o.out > 0 || o.diving) return false;
+  const ox = o.x - p.x;
+  const oz = o.z - p.z;
+  if (ox * ox + oz * oz > range * range) return false;
+  return Math.abs(wrapAngle(Math.atan2(ox, oz) - p.heading)) <= cone;
+}
+
+/** The enemy the Jet Raven's missile would start locking on to: the one most nearly ahead, flag carriers first. */
+export function lockCandidate(m: Match, p: Player): Player | undefined {
+  let best: Player | undefined;
+  let bestScore = Infinity;
+  for (const o of queryPlayers(m, p.x, p.z, tune.jetLockRange)) {
+    if (!lockable(p, o, tune.jetLockCone, tune.jetLockRange)) continue;
+    const off = Math.abs(wrapAngle(Math.atan2(o.x - p.x, o.z - p.z) - p.heading));
+    const score = (off / tune.jetLockCone + Math.hypot(o.x - p.x, o.z - p.z) / tune.jetLockRange) * (o.carrying >= 0 ? 0.6 : 1);
+    if (score < bestScore) {
+      bestScore = score;
+      best = o;
+    }
+  }
+  return best;
+}
+
+/**
+ * The Jet Raven's missile button. Held, it locks on: it picks the enemy most nearly ahead and, kept in its sights for
+ * tune.jetLockTime, is LOCKED on them. Let go and the missile fires: homing in on them if locked, or else straight
+ * along the nose (down at the ground while diving). It only locks and fires once loaded.
+ */
+function stepJetLock(m: Match, p: Player, held: boolean, climb: number): void {
+  if (held) {
+    p.lockHoldT += STEP;
+    if (p.bombCd > 0) {
+      p.lockTarget = -1;
+      p.lockT = 0;
+      return;
+    }
+    const cur = p.lockTarget >= 0 ? m.players[p.lockTarget] : undefined;
+    if (cur && lockable(p, cur, tune.jetLockKeep, tune.jetLockRange * 1.15)) {
+      if (p.lockT < tune.jetLockTime) {
+        p.lockT = Math.min(tune.jetLockTime, p.lockT + STEP);
+        if (p.lockT >= tune.jetLockTime) m.events.push({ kind: "lockOn", player: p.id, target: cur.id });
+      }
+    } else {
+      const next = lockCandidate(m, p);
+      p.lockTarget = next ? next.id : -1;
+      p.lockT = 0;
+    }
+    return;
+  }
+  if (p.lockHoldT > 0 && p.bombCd <= 0) {
+    const t = p.lockT >= tune.jetLockTime ? p.lockTarget : -1;
+    // Straight shots go where the nose points: a little down in level flight, steeply down in a dive.
+    const pitch = t >= 0 ? 0 : climb < -0.05 ? -0.12 + climb * 0.6 : climb > 0.05 ? 0.2 * climb : -0.07;
+    fireJetMissile(m, p, t, pitch);
+  }
+  p.lockHoldT = 0;
+  p.lockTarget = -1;
+  p.lockT = 0;
+}
+
+function fireJetMissile(m: Match, p: Player, target: number, pitch: number): void {
+  p.bombCd = tune.jetMissileReload;
+  const fx = Math.sin(p.heading);
+  const fz = Math.cos(p.heading);
+  const speed = tune.jetMissileSpeed + Math.max(0, p.speed) * 0.5;
+  const f: Firecracker = {
+    id: m.nextFireId++,
+    owner: p.id,
+    team: p.team,
+    x: p.x + fx * 1.2,
+    y: p.y - 0.1,
+    z: p.z + fz * 1.2,
+    vx: fx * Math.cos(pitch) * speed,
+    vy: Math.sin(pitch) * speed,
+    vz: fz * Math.cos(pitch) * speed,
+    skidding: false,
+    life: tune.jetMissileLife,
+    bomb: false,
+    // -2: a missile flying straight on.
+    homing: target >= 0 ? target : -2,
+    style: "jetmissile",
+  };
+  m.fires.push(f);
+  m.events.push({ kind: "jetMissile", x: f.x, y: f.y, z: f.z, player: p.id, target });
+}
+
+/**
+ * Fly a Jet Raven missile one step: a locked one turns (in three dimensions, up to jetMissileTurn radians a second)
+ * toward its target's chest; a straight one flies on. It bursts on an enemy, the ground, a building, or at the end of
+ * its fuel. False once it has burst.
+ */
+function stepJetMissile(m: Match, f: Firecracker): boolean {
+  const t = f.homing !== undefined && f.homing >= 0 ? m.players[f.homing] : undefined;
+  if (t && (t.out > 0 || t.diving)) f.homing = -2;
+  else if (t) {
+    const speed = Math.hypot(f.vx, f.vy, f.vz) || 1;
+    const dx = t.x - f.x;
+    const dy = t.y + 0.8 - f.y;
+    const dz = t.z - f.z;
+    const d = Math.hypot(dx, dy, dz) || 1;
+    const ux = f.vx / speed;
+    const uy = f.vy / speed;
+    const uz = f.vz / speed;
+    const cos = clamp((ux * dx + uy * dy + uz * dz) / d, -1, 1);
+    const ang = Math.acos(cos);
+    const turn = tune.jetMissileTurn * STEP;
+    if (ang <= turn) {
+      f.vx = (dx / d) * speed;
+      f.vy = (dy / d) * speed;
+      f.vz = (dz / d) * speed;
+    } else {
+      // Turn part way along the great circle from where it heads to where it wants to.
+      const s = Math.sin(ang);
+      const a = Math.sin(ang - turn) / s;
+      const b = Math.sin(turn) / s;
+      const nx = ux * a + (dx / d) * b;
+      const ny = uy * a + (dy / d) * b;
+      const nz = uz * a + (dz / d) * b;
+      const n = Math.hypot(nx, ny, nz) || 1;
+      f.vx = (nx / n) * speed;
+      f.vy = (ny / n) * speed;
+      f.vz = (nz / n) * speed;
+    }
+  }
+  f.x += f.vx * STEP;
+  f.y += f.vy * STEP;
+  f.z += f.vz * STEP;
+  if (!inWorld(f.x, f.z)) {
+    m.events.push({ kind: "fizzle", x: f.x, y: f.y, z: f.z });
+    return false;
+  }
+  const surf = surfaceHeight(f.x, f.z);
+  if (f.y <= surf + 0.15) {
+    jetBlast(m, f, f.x, surf, f.z);
+    return false;
+  }
+  if (hitBuilding(m, f.x, f.z, f.y, 0) || f.life <= 0) {
+    jetBlast(m, f, f.x, f.y, f.z);
+    return false;
+  }
+  for (const o of queryPlayers(m, f.x, f.z, 3)) {
+    if (o.team === f.team || o.out > 0 || o.diving) continue;
+    const dx = o.x - f.x;
+    const dy = o.y + 0.8 - f.y;
+    const dz = o.z - f.z;
+    if (dx * dx + dy * dy + dz * dz < 1.8 * 1.8) {
+      jetBlast(m, f, f.x, f.y, f.z);
+      return false;
+    }
+  }
+  return true;
+}
+
+/** A Jet Raven missile bursts at (x, y, z): a bomb's blast, a little wider, at whatever height it went off. */
+function jetBlast(m: Match, f: Firecracker, x: number, y: number, z: number): void {
+  m.events.push({ kind: "boom", x, y, z, player: f.owner });
+  const r = tune.jetMissileRadius;
+  for (const p of queryPlayers(m, x, z, r + 2)) {
+    if (p.team === f.team || p.out > 0 || p.stun > 0 || p.diving) continue;
+    const dx = p.x - x;
+    const dz = p.z - z;
+    const d2 = dx * dx + dz * dz;
+    if (d2 < r * r && Math.abs(p.y + 0.6 - y) < 3.5) pop(m, p, f.owner, dx || f.vx, dz || f.vz, d2 < tune.jetMissileCore * tune.jetMissileCore ? 2 : 1);
+  }
+  hitMiniFish(m, x, y + 1, z, f.team, r, 1);
+  hitHealFlag(m, x, z, f.team, r);
+  damageBuildingsAt(m, x, z, r + 1, 3);
+  damageTowersAt(m, x, z, r, f.team, 2);
+}
+
 /** Lava stings: one hit, and a hop back toward the nearest dry ground. */
 function burn(m: Match, p: Player): void {
   p.burnCd = tune.burnCooldown;
@@ -3223,6 +3558,10 @@ function stepFires(m: Match): void {
   const keep: Firecracker[] = [];
   for (const f of m.fires) {
     f.life -= STEP;
+    if (f.style === "jetmissile") {
+      if (stepJetMissile(m, f)) keep.push(f);
+      continue;
+    }
     if (!f.skidding) {
       if (!f.confetti) f.vy -= tune.gravity * STEP;
       f.y += f.vy * STEP;
@@ -3608,6 +3947,9 @@ function chooseConquestSpawn(m: Match, p: Player): { x: number; z: number; r: nu
  * full health and a moment of shield.
  */
 function respawn(m: Match, p: Player): void {
+  p.lockTarget = -1;
+  p.lockT = 0;
+  p.lockHoldT = 0;
   let best: { x: number; z: number; r: number };
   let biasZ = 0;
   if (m.mode === "conquest" && m.controlFlags.length >= 3) {
@@ -4902,6 +5244,8 @@ function cpuInput(m: Match, p: Player): Input {
         ).length;
         if (hurtCount >= 1) special = true;
       }
+    } else if (p.def.special === "jetmissile") {
+      jump = cpuJetMissile(m, p, sk);
     } else {
       jump = cpuBomb(m, p, sk);
     }
@@ -5029,15 +5373,19 @@ function cpuGun(m: Match, p: Player, sk: Skill): boolean {
   if (p.overheat > 0 || (sk.itemSmart && p.heat > 0.8)) return (p.firing = false);
   if (sk.itemSmart && !p.firing && p.heat > 0.35) return false;
   let keen = 0;
-  m.spatial.forEachNear(m.players, p.x, p.z, 16, (o) => {
+  // The Jet Raven's minigun reaches about twice as far as the Eagle's confetti gun.
+  const mini = p.def.weapon === "minigun";
+  const range = mini ? 26 : 15;
+  const below = mini ? clamp(p.alt + 1, 4, 10) : clamp(p.alt, 3, 8);
+  m.spatial.forEachNear(m.players, p.x, p.z, range + 1, (o) => {
     if (o.team === p.team || o.stun > 0 || o.diving || o.out > 0) return;
-    if (Math.abs(o.x - p.x) > 15 || Math.abs(o.z - p.z) > 15) return;
+    if (Math.abs(o.x - p.x) > range || Math.abs(o.z - p.z) > range) return;
     const od = Math.hypot(o.x - p.x, o.z - p.z);
-    if (od > 15 || od < 0.8 || o.y > p.y + 1.5 || o.y < p.y - clamp(p.alt, 3, 8)) return;
+    if (od > range || od < 0.8 || o.y > p.y + 1.5 || o.y < p.y - below) return;
     let ax = o.x;
     let az = o.z;
     if (sk.leads) {
-      const t = od / tune.confettiSpeed;
+      const t = od / (mini ? tune.minigunSpeed + p.speed : tune.confettiSpeed);
       ax += (Math.sin(o.heading) * o.speed + o.kx) * t;
       az += (Math.cos(o.heading) * o.speed + o.kz) * t;
     }
@@ -5096,6 +5444,24 @@ function cpuMissiles(m: Match, p: Player, sk: Skill): boolean {
   if (n === 0) return false;
   if (!sk.itemSmart) return true;
   return prize || n >= 2 || p.bombCd < -10;
+}
+
+/**
+ * Whether a CPU Jet Raven holds its missile button. Like a person it holds it down on an enemy ahead, keeps them in
+ * its sights until the missile locks, and lets go to fire. Better pilots save it for a flag carrier, a rival down to
+ * its last hit or one in the air, or once it has sat loaded a while; easy ones fire at the first enemy they line up.
+ * One that loses its target for long lets go anyway, and the missile flies off straight.
+ */
+function cpuJetMissile(m: Match, p: Player, sk: Skill): boolean {
+  if (p.bombCd > 0) return false;
+  if (p.lockHoldT > 0) {
+    if (p.lockTarget >= 0 && p.lockT >= tune.jetLockTime) return false;
+    return p.lockHoldT < 2.5 + sk.tactics;
+  }
+  const t = lockCandidate(m, p);
+  if (!t) return false;
+  if (sk.itemSmart && !(t.carrying >= 0 || t.hp <= 1 || flies(t.def) || p.bombCd < -8 || p.goalTag === "volley")) return false;
+  return m.rng() < 0.08 + sk.tactics * 0.1;
 }
 
 /** The closest heading to (dx, dz) that keeps lava out of the next few meters. */
@@ -6936,7 +7302,7 @@ function flyerRoles(
   const d2 = (a: { x: number; z: number }, b: { x: number; z: number }) => (a.x - b.x) ** 2 + (a.z - b.z) ** 2;
   // Only rivals within reach (and a fight's width beyond) matter here; big matches have many more than that.
   const around = enemies.filter((e) => d2(e, p) < (reach + 12) ** 2);
-  if (p.bombCd <= 0 && p.def.special !== "missiles") {
+  if (p.bombCd <= 0 && p.def.special !== "missiles" && p.def.special !== "jetmissile") {
     let best: Player | undefined;
     let bestN = 1;
     const r2 = tune.bombRadius ** 2;
@@ -6959,7 +7325,7 @@ function flyerRoles(
     }
     if (best && !taken) add("bombrun", 70 + 5 * Math.min(bestN, 4) - 1.5 * far(best), best.x, best.z);
   }
-  if (p.bombCd <= 0 && p.def.special === "missiles") {
+  if (p.bombCd <= 0 && (p.def.special === "missiles" || p.def.special === "jetmissile")) {
     const prize = nearest(
       p,
       enemies.filter((o) => o.carrying >= 0 || o.hp === 1),

@@ -122,7 +122,7 @@ interface Guest {
   lastZ: number;
 }
 
-const COSMETIC_AOI = new Set<SimEvent["kind"]>(["spray", "sting", "smg", "throw", "fizzle", "splash", "hopBoost", "hit"]);
+const COSMETIC_AOI = new Set<SimEvent["kind"]>(["spray", "sting", "smg", "throw", "fizzle", "splash", "hopBoost", "hit", "minigun"]);
 const EVENT_AOI_R2 = 120 * 120;
 
 const pickOk = (p: unknown): Picks | null => {

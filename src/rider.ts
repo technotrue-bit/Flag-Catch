@@ -37,6 +37,7 @@ export function riderFacts(a: AnimalDef): RiderFacts {
   const cls = a.cls === "land" ? "Land" : a.cls === "water" ? "Water" : "Air";
   let attack: string;
   if (a.special === "healbeam") attack = "Hold-to-heal beam for teammates";
+  else if (a.weapon === "minigun") attack = "Confetti minigun: fast, heavy streams";
   else if (a.cls === "air") attack = a.special === "glidedive" ? "Confetti spray, and a dive boost over water" : "Confetti spray, and bombs on JUMP";
   else if (a.weapon === "shotgun") attack = "Confetti shotgun, best up close";
   else if (a.weapon === "smg") attack = "Confetti SMG in rapid bursts";
@@ -49,6 +50,7 @@ export function riderFacts(a: AnimalDef): RiderFacts {
   else if (a.ability === "healflag") special = "HEAL FLAG: plants a 16 m healing flag";
   else if (a.dive) special = "DIVE: slips under water, out of reach";
   else if (a.cls === "water") special = "HOP: timed hops carry it across land";
+  else if (a.special === "jetmissile") special = "MISSILE: hold to lock on, tap to fire straight";
   else if (a.cls === "air") special = "BOMB: drops bombs from the air";
   else special = "No special: it's all speed";
   return {

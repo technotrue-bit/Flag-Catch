@@ -420,6 +420,15 @@ const miniRocketMat = toon("#68e1fd");
 const confettiGeo = new THREE.BoxGeometry(0.5, 0.08, 0.38);
 const CONFETTI = ["#ff6b9a", "#ffd166", "#46b4e8", "#7ee36b", "#b3a9ff", "#ffffff"];
 const confettiMats = CONFETTI.map((c) => toon(c));
+// The Jet Raven's minigun rounds: long thin streaks of glowing confetti, laid along their flight.
+// A unit streak with its front at the round: stretched back along the round's flight each frame.
+const tracerGeo = new THREE.BoxGeometry(0.34, 0.34, 1);
+tracerGeo.translate(0, 0, -0.5);
+const TRACERS = ["#ffd166", "#ff6b9a", "#7fe8ff", "#fff4c2"];
+const tracerMats = TRACERS.map((c) => new THREE.MeshBasicMaterial({ color: c }));
+// The Jet Raven's missile: a slim pale dart with a dark nose.
+const jetMissileMat = toon("#dfe4ec");
+const SMOKE = ["#ffffff", "#e8e4dc", "#ffd166"];
 const fireMeshes = new Map<number, THREE.Mesh>();
 /** Thrown dynamite (plain firecrackers) in flight: where one comes to rest, a tree by it may catch fire. */
 const dynamiteIds = new Set<number>();
@@ -686,7 +695,7 @@ let blankTex: THREE.DataTexture | null = null;
 function warmShaders(): void {
   if (!warmers) {
     warmers = new THREE.Group();
-    const mats = [fireMat, bombMat, missileMat, ...confettiMats, shieldMat, starMat, boltMat, warnMat, dizzyMat, haloMat, arrowMat];
+    const mats = [fireMat, bombMat, missileMat, jetMissileMat, ...tracerMats, ...confettiMats, shieldMat, starMat, boltMat, warnMat, dizzyMat, haloMat, arrowMat];
     for (const m of mats) warmers.add(new THREE.Mesh(starGeo, m));
     warmers.add(buildRespawnFlag(TEAMS[0].color));
     // The name tags over animals and the impact star are sprites that first show mid match.
@@ -1514,6 +1523,25 @@ function handleEvents(silent = false): void {
           hud.call("ROAR! TEAM +50% DMG", "#ffd166");
         }
         break;
+      case "minigun":
+        if (near > 0.01) sfx.minigun(pan, mine ? 0.9 : near);
+        if (Math.random() < 0.35) fx.burst(e.x, e.y, e.z, ["#ffd166", "#ffffff", "#ff9f1c"], 1, 3, 4, 0.14);
+        break;
+      case "jetMissile":
+        if (near > 0.01) sfx.jetMissile(pan, mine ? 1 : near);
+        fx.burst(e.x, e.y, e.z, SMOKE, mine ? 14 : 6, 3, 8, 0.24);
+        if (mine) {
+          hud.call(e.target >= 0 ? "FOX TWO! MISSILE AWAY" : "MISSILE AWAY!", "#e8455b");
+          buzz(45);
+          recoil(e.player, 1.6);
+        }
+        break;
+      case "lockOn":
+        if (mine) {
+          sfx.lockBeep(true);
+          buzz(25);
+        }
+        break;
       case "smg":
         if (near > 0.01) sfx.smg(pan, mine ? 0.95 : near);
         recoil(e.player, 1.2);
@@ -1740,7 +1768,8 @@ function handleEvents(silent = false): void {
       case "bombReady":
         if (mine) {
           sfx.item(0, 0.7);
-          hud.call(myPlayer().def.special === "missiles" ? "MISSILES READY!" : "BOMB READY!", "#ffd166");
+          const sp = myPlayer().def.special;
+          hud.call(sp === "missiles" ? "MISSILES READY!" : sp === "jetmissile" ? "MISSILE READY!" : "BOMB READY!", "#ffd166");
         }
         break;
       case "overheat":
@@ -2440,14 +2469,21 @@ function syncViews(t: number, dt: number): void {
     let mesh = fireMeshes.get(f.id);
     const missile = f.homing !== undefined && f.homing !== -1;
     const isMiniRocket = f.style === "minirocket";
+    const tracer = f.style === "tracer";
+    const jet = f.style === "jetmissile";
     if (!mesh) {
-      mesh = f.confetti
+      mesh = tracer
+        ? new THREE.Mesh(tracerGeo, tracerMats[f.id % tracerMats.length])
+        : jet
+          ? new THREE.Mesh(missileGeo, jetMissileMat)
+          : f.confetti
         ? new THREE.Mesh(confettiGeo, confettiMats[f.id % confettiMats.length])
         : new THREE.Mesh(
             f.bomb ? bombGeo : missile ? missileGeo : fireGeo,
             f.healCluster ? healBombMat : f.bomb ? bombMat : isMiniRocket ? miniRocketMat : missile ? missileMat : fireMat,
           );
       if (isMiniRocket) mesh.scale.setScalar(0.58);
+      if (jet) mesh.scale.set(0.75, 0.75, 1.35);
       scene.add(mesh);
       fireMeshes.set(f.id, mesh);
       if (!f.confetti && !f.bomb && !missile && !f.style && !f.healCluster) dynamiteIds.add(f.id);
@@ -2455,6 +2491,20 @@ function syncViews(t: number, dt: number): void {
     mesh.position.set(f.x, f.y, f.z);
     mesh.visible = !staged;
     if (staged) continue;
+    if (tracer || jet) {
+      // Laid along its flight, so a stream fired through a turn shows its curve.
+      lookAhead.set(f.x + f.vx, f.y + f.vy, f.z + f.vz);
+      mesh.lookAt(lookAhead);
+      if (tracer) {
+        // A streak as long as the round goes in a tenth of a second, so the stream reads as lines of fire.
+        // (No longer than it has flown, so a fresh one doesn't poke back through the jet.)
+        mesh.scale.z = Math.max(0.3, Math.min(6, Math.hypot(f.vx, f.vy, f.vz) * Math.min(0.1, tune.minigunLife - f.life)));
+        if (Math.random() < 0.12) fx.burst(f.x, f.y, f.z, CONFETTI, 1, 1, 3, 0.16);
+      } else if (Math.random() < 0.85) {
+        fx.burst(f.x - f.vx * 0.03, f.y - f.vy * 0.03, f.z - f.vz * 0.03, SMOKE, 1, 0.8, 1.5, 0.26);
+      }
+      continue;
+    }
     if (f.confetti) {
       // Confetti tumbles as it flies.
       mesh.rotation.x += dt * 17;
@@ -2480,6 +2530,8 @@ function syncViews(t: number, dt: number): void {
 
 /** Scratch spring for animate(). */
 const spr: Spring = { x: 0, v: 0 };
+/** Scratch point a shot is turned to face. */
+const lookAhead = new THREE.Vector3();
 
 /**
  * Bring an animal to life: lean into turns and against speeding up, bounce
@@ -2494,7 +2546,9 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   // Bank and lean ride springs: they swing a touch past and settle (overshoot).
   spr.x = v.bank;
   spr.v = v.bankV ?? 0;
-  springTo(spr, Math.max(-0.45, Math.min(0.45, -turn * 0.12)), dt, 70, 0.55);
+  // The jet banks hard into its turns, like a plane.
+  const jetBank = p.def.id === "raven" && !p.onSurface;
+  springTo(spr, jetBank ? Math.max(-1.05, Math.min(1.05, -turn * 0.32)) : Math.max(-0.45, Math.min(0.45, -turn * 0.12)), dt, 70, 0.55);
   v.bank = spr.x;
   v.bankV = spr.v;
   const accel = (p.speed - v.lastSpeed) / dt;
@@ -2625,6 +2679,11 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
         celY = arc * 0.6;
         celRy = c * Math.PI * 2;
         celRz = Math.sin(c * Math.PI * 2) * 0.48;
+        break;
+      case "raven":
+        // A victory barrel roll.
+        celY = arc * 0.5;
+        celRz = c * Math.PI * 2;
         break;
       case "axolotl":
         celY = arc * 0.55;
@@ -3280,7 +3339,7 @@ try {
   // No store: the coach just runs.
 }
 /** Attacks of every kind, so the "fire" tip knows you've found your button. */
-const ATTACKS = new Set(["throw", "spray", "shotgun", "smg", "bash", "missiles", "trunk", "roar", "boom", "healBeam"]);
+const ATTACKS = new Set(["throw", "spray", "shotgun", "smg", "bash", "missiles", "trunk", "roar", "boom", "healBeam", "minigun", "jetMissile"]);
 
 /** Specials of every kind, so the "special" tip knows you've used yours. */
 const SPECIALS = new Set(["trunk", "roar", "escortSpawn", "healFlagPlant"]);
@@ -3361,6 +3420,36 @@ function updateAim(t: number): void {
  * shot that will pass close by in the next second from off screen (with a
  * rising whistle the first time), and a red ring where a bomb will land near you.
  */
+/**
+ * The Jet Raven's missile sights, while you hold its button: brackets on the enemy it's locking on to, closing in
+ * as the lock builds, then LOCKED. A beep as it locks, and a steady tone once it has.
+ */
+let lockBeepCd = 0;
+function showLock(me: Player): void {
+  lockBeepCd = Math.max(0, lockBeepCd - 1 / 60);
+  const t = me.lockTarget >= 0 && me.lockHoldT > 0 && me.out <= 0 && phase === "play" && !hud.paused ? match.players[me.lockTarget] : undefined;
+  if (!t || t.out > 0) {
+    hud.lockOn(null);
+    return;
+  }
+  const at = drawn(t);
+  projected.set(at.x, at.y + 0.9 - dip(at.x - camera.position.x, at.z - camera.position.z), at.z).project(camera);
+  if (projected.z > 1) {
+    hud.lockOn(null);
+    return;
+  }
+  const progress = Math.min(1, me.lockT / tune.jetLockTime);
+  hud.lockOn({
+    x: viewRect.left + (projected.x * 0.5 + 0.5) * viewRect.width,
+    y: viewRect.top + (-projected.y * 0.5 + 0.5) * viewRect.height,
+    progress,
+    locked: progress >= 1,
+  });
+  if (progress < 1 && lockBeepCd <= 0) {
+    sfx.lockBeep(false);
+    lockBeepCd = 0.2;
+  }
+}
 const warnedFires = new Set<number>();
 const threatList: Array<{ x: number; y: number; angle: number }> = [];
 const landRings: THREE.Mesh[] = [];
@@ -3402,6 +3491,8 @@ function updateThreats(t: number): void {
         }
         continue;
       }
+      // Minigun rounds come too thick and fast to warn of one by one.
+      if (f.style === "tracer") continue;
       const homing = f.homing !== undefined && f.homing >= 0;
       if (homing && f.homing !== me.id) continue;
       if (!homing) {
@@ -3434,6 +3525,7 @@ function updateThreats(t: number): void {
     }
   }
   hud.threats(threatList);
+  showLock(me);
   landRingMat.opacity = 0.45 + Math.sin(t * 14) * 0.15;
   for (let i = 0; i < landRings.length; i++) landRings[i].visible = i < rings;
   if (warnedFires.size > 300) warnedFires.clear();
@@ -3548,13 +3640,13 @@ function coachNames(me: Player): ButtonNames {
     fire: tag("fire", fireName(me.def.id)),
     item: tag("item", "ITEM"),
     special: tag("special", special),
-    jump: tag("jump", me.def.cls === "air" ? "BOMB" : "JUMP"),
+    jump: tag("jump", me.def.special === "jetmissile" ? "MISSILE" : me.def.cls === "air" ? "BOMB" : "JUMP"),
     dive: tag("dive", "DIVE"),
   };
 }
 /** What your attack button says, for the "fire" tip. */
 function fireName(animal: string): string {
-  return animal === "lion" ? "SHOTGUN" : animal === "wolf" ? "SMG" : animal === "mammoth" ? "BASH" : "FIRE";
+  return animal === "lion" ? "SHOTGUN" : animal === "wolf" ? "SMG" : animal === "mammoth" ? "BASH" : animal === "raven" ? "MINIGUN" : "FIRE";
 }
 
 // ---- The golden acorn: each world's secret (see secret.ts). ----
