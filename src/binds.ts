@@ -9,9 +9,9 @@
  *
  * Pure, so the tests can run it.
  */
-export type Action = "jump" | "fire" | "item" | "special" | "dive" | "back" | "up" | "down" | "tower" | "plant" | "board" | "pause";
+export type Action = "jump" | "fire" | "item" | "special" | "dive" | "up" | "down" | "tower" | "plant" | "board" | "pause";
 
-export const ACTIONS: readonly Action[] = ["jump", "fire", "item", "special", "dive", "back", "up", "down", "tower", "plant", "board", "pause"];
+export const ACTIONS: readonly Action[] = ["jump", "fire", "item", "special", "dive", "up", "down", "tower", "plant", "board", "pause"];
 
 export const ACTION_NAMES: Record<Action, string> = {
   jump: "Jump / bomb",
@@ -19,7 +19,6 @@ export const ACTION_NAMES: Record<Action, string> = {
   item: "Item",
   special: "Special",
   dive: "Dive",
-  back: "Reverse",
   up: "Fly up",
   down: "Fly down",
   tower: "Rocket tower",
@@ -34,7 +33,6 @@ export const DEFAULT_KEYS: Readonly<Record<Action, readonly string[]>> = {
   item: ["KeyE", "KeyI"],
   special: ["KeyQ", "KeyF"],
   dive: ["ShiftLeft", "ShiftRight", "KeyL"],
-  back: ["KeyX"],
   up: ["KeyC"],
   down: ["KeyV"],
   tower: ["KeyT", "KeyG"],
@@ -49,8 +47,7 @@ export const DEFAULT_PAD: Readonly<Record<Action, readonly number[]>> = {
   item: [1],
   special: [3],
   dive: [4],
-  // A pad's right stick also flies up and down (and, pulled back on the ground, reverses).
-  back: [10],
+  // A pad's right stick also flies up and down.
   up: [11],
   down: [17],
   tower: [5],
