@@ -1,0 +1,158 @@
+import { describe, expect, it } from "vitest";
+import { flies } from "./animals";
+import { type Match, NO_INPUT, STEP, createMatch, step, tune } from "./sim";
+import { isWater, surfaceHeight } from "./terrain";
+
+/** Everyone but player 0 parked far off, so player 0 moves alone. */
+function alone(animal: string): Match {
+  const m = createMatch({ seed: 5, humanAnimal: animal, perTeam: 3, duration: 300, flagsPerTeam: 1, mode: "capture", world: "home" });
+  for (const p of m.players) {
+    if (p.id === 0) continue;
+    p.cpu = false;
+    p.stun = 999;
+  }
+  return m;
+}
+
+/** A dry, open spot in the middle to start from. */
+function dryMiddle(m: Match): void {
+  const me = m.players[0];
+  for (let z = -20; z <= 20; z += 2) {
+    for (let x = -20; x <= 20; x += 2) {
+      if (isWater(x, z) || isWater(x, z + 8) || isWater(x, z - 8)) continue;
+      me.x = x;
+      me.z = z;
+      me.y = surfaceHeight(x, z);
+      return;
+    }
+  }
+}
+
+const secs = (m: Match, s: number, input = NO_INPUT) => {
+  for (let i = 0; i < s / STEP; i++) step(m, input);
+};
+
+describe("backing up", () => {
+  it("held on its own, the animal backs straight up, still facing the way it was", () => {
+    const m = alone("lion");
+    dryMiddle(m);
+    const me = m.players[0];
+    me.heading = 0;
+    const z0 = me.z;
+    secs(m, 1, { ...NO_INPUT, back: true });
+    expect(me.heading).toBeCloseTo(0, 5);
+    expect(me.z).toBeLessThan(z0 - 1);
+    expect(me.speed).toBeLessThan(0);
+    expect(Math.abs(me.speed)).toBeLessThanOrEqual(me.def.landSpeed * tune.reverseSpeed + 0.01);
+    expect(me.reversing).toBe(true);
+    // Let go: it stops, then walks forward again.
+    secs(m, 0.5);
+    expect(me.speed).toBe(0);
+  });
+
+  it("with a direction, it moves that way tail first, facing the other way", () => {
+    const m = alone("lion");
+    dryMiddle(m);
+    const me = m.players[0];
+    me.heading = 0;
+    const x0 = me.x;
+    // Point screen right (+x): it turns to face -x and backs toward +x.
+    secs(m, 1.5, { ...NO_INPUT, dirX: 1, dirZ: 0, back: true });
+    expect(Math.abs(Math.abs(me.heading) - Math.PI / 2)).toBeLessThan(0.1);
+    expect(Math.sin(me.heading)).toBeLessThan(-0.9);
+    expect(me.x).toBeGreaterThan(x0 + 1);
+  });
+
+  it("flyers back up too, but slower than on the ground", () => {
+    const m = alone("eagle");
+    const me = m.players[0];
+    secs(m, 2);
+    secs(m, 2, { ...NO_INPUT, back: true });
+    expect(me.speed).toBeLessThan(0);
+    expect(Math.abs(me.speed)).toBeCloseTo(me.def.airSpeed * tune.flyReverse, 1);
+    expect(me.onSurface).toBe(false);
+  });
+});
+
+describe("flying up and down", () => {
+  it("climbs while Up is held, holds the height when let go, and stops at the ceiling", () => {
+    const m = alone("eagle");
+    const me = m.players[0];
+    secs(m, 2);
+    const h = () => me.y - surfaceHeight(me.x, me.z);
+    expect(h()).toBeCloseTo(tune.flyHeight, 0);
+    secs(m, 0.6, { ...NO_INPUT, climb: 1 });
+    const mid = me.alt;
+    expect(mid).toBeGreaterThan(tune.flyHeight + 3);
+    secs(m, 2);
+    expect(me.alt).toBeCloseTo(mid, 5);
+    expect(Math.abs(h() - mid)).toBeLessThan(1.5);
+    secs(m, 4, { ...NO_INPUT, climb: 1 });
+    expect(me.alt).toBe(tune.flyCeiling);
+  });
+
+  it("a fast dive is a swoop: it comes down quick and picks up speed", () => {
+    const m = alone("eagle");
+    const me = m.players[0];
+    // Hands off it cruises at its slowest, round the middle of the island, well clear of the edge.
+    me.x = 0;
+    me.z = 0;
+    secs(m, 1);
+    secs(m, 2, { ...NO_INPUT, climb: 1 });
+    secs(m, 1);
+    const cruising = me.speed;
+    let fastest = 0;
+    let swooped = false;
+    for (let i = 0; i < 1.5 / STEP; i++) {
+      step(m, { ...NO_INPUT, climb: -1 });
+      fastest = Math.max(fastest, me.speed);
+      swooped ||= me.swoopT > 0;
+    }
+    expect(swooped).toBe(true);
+    expect(me.alt).toBe(tune.flyHeight);
+    expect(fastest).toBeGreaterThan(cruising * 1.15);
+  });
+
+  it("a flyer carrying a flag can't climb out of reach", () => {
+    const m = alone("eagle");
+    const me = m.players[0];
+    me.carrying = m.flags.findIndex((f) => f.team !== me.team);
+    secs(m, 3, { ...NO_INPUT, climb: 1 });
+    expect(me.alt).toBeLessThanOrEqual(tune.flyCarryCeiling);
+  });
+
+  it("ground animals ignore Up and Down", () => {
+    const m = alone("lion");
+    dryMiddle(m);
+    const me = m.players[0];
+    secs(m, 1, { ...NO_INPUT, climb: 1 });
+    expect(me.onSurface).toBe(true);
+  });
+});
+
+describe("CPUs use the sky and back up", () => {
+  it("flyers cruise high, come down low to fight and grab, and ground animals sometimes back off facing their rival", () => {
+    let high = 0;
+    let low = 0;
+    let flyerSteps = 0;
+    let backing = 0;
+    for (const seed of [3, 4]) {
+      const m = createMatch({ seed, humanAnimal: "lion", perTeam: 8, duration: 90, flagsPerTeam: 3 });
+      for (let i = 0; i < 60 / STEP; i++) {
+        step(m, NO_INPUT);
+        for (const p of m.players) {
+          if (p.out > 0 || !p.cpu) continue;
+          if (flies(p.def)) {
+            flyerSteps++;
+            if (p.alt > 5) high++;
+            if (p.alt < tune.flyHeight + 0.5) low++;
+          } else if (p.reversing) backing++;
+        }
+      }
+    }
+    expect(flyerSteps).toBeGreaterThan(0);
+    expect(high / flyerSteps).toBeGreaterThan(0.15);
+    expect(low / flyerSteps).toBeGreaterThan(0.15);
+    expect(backing).toBeGreaterThan(0);
+  });
+});

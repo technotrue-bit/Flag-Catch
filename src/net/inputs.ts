@@ -7,7 +7,8 @@ import { type Input, NO_INPUT } from "../sim";
 
 /**
  * [step number, dirX, dirZ, held buttons (1 jump, 2 dive, 4 fire, 8 Jump physically held, 16 aim assist,
- * 32 "8 and 16 are sent"), throws, items, flags planted, specials?, towers?, bombs?].
+ * 32 "8 and 16 are sent", 64 reverse, 128 fly up, 256 fly down), throws, items, flags planted, specials?, towers?,
+ * bombs?].
  */
 export type InputFrame = [number, number, number, number, number, number, number, number?, number?, number?];
 
@@ -39,7 +40,10 @@ export class InputSender {
       (input.fire ? 4 : 0) |
       (input.jumpHeld ? 8 : 0) |
       (input.aim ? 16 : 0) |
-      (input.jumpHeld !== undefined ? 32 : 0);
+      (input.jumpHeld !== undefined ? 32 : 0) |
+      (input.back ? 64 : 0) |
+      ((input.climb ?? 0) > 0.3 ? 128 : 0) |
+      ((input.climb ?? 0) < -0.3 ? 256 : 0);
     this.recent.push([
       this.seq,
       r3(input.dirX),
@@ -111,6 +115,8 @@ export class InputQueue {
       special: counts[3] > this.used[3],
       tower: counts[4] > this.used[4],
       bomb: counts[5] > this.used[5],
+      back: (cur[3] & 64) !== 0,
+      climb: (cur[3] & 128 ? 1 : 0) - (cur[3] & 256 ? 1 : 0),
     };
     // One press used per step; more waiting go on the next steps.
     if (input.throwPressed) this.used[0]++;
@@ -133,7 +139,7 @@ function toFrame(raw: unknown): InputFrame | null {
     Math.floor(seq),
     dx * k,
     dz * k,
-    held & 63,
+    held & 511,
     Math.max(0, Math.floor(t)),
     Math.max(0, Math.floor(i)),
     Math.max(0, Math.floor(p)),
