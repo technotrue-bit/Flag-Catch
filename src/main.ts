@@ -14,7 +14,7 @@ import { type DailyResult, type DeathMark, type FeedLine, type MatchStats, type 
 import { shortName, streakTitle } from "./streaks";
 import { leaveGame } from "./leave";
 import { reportReady } from "./ready";
-import { createControls, keyBinds, padBinds } from "./input";
+import { createControls, keyBinds, padBinds, reverseStick } from "./input";
 import { type Action, keyLabel, padLabel } from "./binds";
 import { ActionBuffer, SpeculativeDedup, latencyProfile } from "./latency";
 import { type AnimalRig, buildAnimal, FACE_BLINK, FACE_HAPPY, keepAnimalLook, setInkScale } from "./critters";
@@ -1201,9 +1201,36 @@ function humanInput(): Input {
     special,
     tower,
     coyoteTime: prof.coyoteTime,
-    back: controls.back || (controls.stickBack && !flies(me.def)),
-    climb: flies(me.def) ? controls.climb : 0,
+    back: (reversing = reverseStick(controls.steerX, controls.steerY, reversing)),
+    climb: flyClimb(me),
   };
+}
+
+/** Backing up: the stick is pulled straight back (see reverseStick). */
+let reversing = false;
+/** The height a flyer is headed for (picked on the lever), or -1 to hold the height it's at. */
+let wantAlt = -1;
+
+/**
+ * A flyer's climb for this step. Keys and a pad's right stick climb and dive while held; the lever picks a height and
+ * the flyer climbs or dives to it on its own, easing in as it gets there.
+ */
+function flyClimb(me: Player): number {
+  const lever = controls.leverAlt;
+  controls.leverAlt = null;
+  if (!flies(me.def) || me.out > 0) {
+    wantAlt = -1;
+    return 0;
+  }
+  if (lever !== null) wantAlt = tune.flyHeight + lever * (tune.flyCeiling - tune.flyHeight);
+  if (controls.climb !== 0) {
+    wantAlt = -1;
+    return controls.climb;
+  }
+  if (wantAlt < 0) return 0;
+  const top = me.carrying >= 0 ? tune.flyCarryCeiling : tune.flyCeiling;
+  const gap = Math.min(wantAlt, top) - me.alt;
+  return Math.abs(gap) < 0.15 ? 0 : Math.max(-1, Math.min(1, gap / 0.8));
 }
 
 let stats: MatchStats = freshStats();

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { flies } from "./animals";
+import { reverseStick } from "./input";
 import { type Match, NO_INPUT, STEP, createMatch, step, tune } from "./sim";
 import { isWater, surfaceHeight } from "./terrain";
 
@@ -31,6 +32,25 @@ function dryMiddle(m: Match): void {
 const secs = (m: Match, s: number, input = NO_INPUT) => {
   for (let i = 0; i < s / STEP; i++) step(m, input);
 };
+
+describe("reversing with the stick", () => {
+  it("pulled straight back reverses; pushed forward or out to the side doesn't", () => {
+    expect(reverseStick(0, -1, false)).toBe(true);
+    expect(reverseStick(0.5, -0.8, false)).toBe(true);
+    expect(reverseStick(0, 1, false)).toBe(false);
+    expect(reverseStick(1, 0, false)).toBe(false);
+    expect(reverseStick(-0.9, -0.4, false)).toBe(false);
+    expect(reverseStick(0, -0.2, false)).toBe(false);
+  });
+
+  it("once reversing, carries on through a wider swing so it doesn't flicker", () => {
+    expect(reverseStick(0.8, -0.6, false)).toBe(false);
+    expect(reverseStick(0.8, -0.6, true)).toBe(true);
+    expect(reverseStick(0, -0.25, true)).toBe(true);
+    expect(reverseStick(0, -0.1, true)).toBe(false);
+    expect(reverseStick(1, -0.2, true)).toBe(false);
+  });
+});
 
 describe("backing up", () => {
   it("held on its own, the animal backs straight up, still facing the way it was", () => {
