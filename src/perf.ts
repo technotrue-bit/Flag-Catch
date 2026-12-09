@@ -132,23 +132,28 @@ export function boundBy(s: Pick<FrameSummary, "p50" | "cpu" | "gpu">, budget: nu
 }
 
 /**
- * Draws every Nth screen refresh, so a fast screen shows an even 60 (or 30
- * with battery saver) instead of uneven frames. The screen's refresh is
- * measured from the browser's own frame callbacks.
+ * Paces drawing to the frame rate wanted: an even 60 on a fast screen (or 30
+ * with battery saver, or when the phone can't keep 60, see Steady) instead of
+ * uneven frames. The screen's refresh is measured from the browser's own
+ * frame callbacks.
+ *
+ * A refresh is drawn once enough time has passed since the last drawn frame,
+ * not on a count of refreshes: when a frame runs long, a count would also skip
+ * the next refresh and turn one late frame into two.
  */
 export class Pacer {
-  /** Frames a second wanted: 60, or 30 for battery saver. */
+  /** Frames a second wanted: 60, or 30 for battery saver or a phone that can't keep 60. */
   target = 60;
   private gaps = new Float64Array(31);
   private gapN = 0;
   private gapAt = 0;
   private last = -1;
-  private count = 0;
+  private drawnAt = -Infinity;
   private sorted = new Float64Array(31);
   /** The screen's measured refresh interval, in ms (0 until measured). */
   refresh = 0;
 
-  /** Every how many refreshes a frame is drawn. */
+  /** Every how many refreshes a frame is drawn, when frames keep up. */
   every(): number {
     if (!this.refresh) return 1;
     const ratio = 1000 / this.target / this.refresh;
@@ -170,20 +175,94 @@ export class Pacer {
           const s = this.sorted.subarray(0, this.gapN);
           s.set(this.gaps.subarray(0, this.gapN));
           s.sort();
-          this.refresh = s[this.gapN >> 1];
+          // The quick end, not the middle: frames that run long stretch most
+          // gaps on a busy phone, but the screen's beat is still the shortest.
+          this.refresh = s[Math.floor(this.gapN * 0.1)];
         }
       }
     }
     this.last = now;
     const n = this.every();
     if (n <= 1) {
-      this.count = 0;
+      this.drawnAt = now;
       return true;
     }
-    this.count = (this.count + 1) % n;
-    return this.count === 0;
+    // Draw once the wanted interval is all but up (half a refresh early, so jitter in the callbacks doesn't skip one).
+    if (now - this.drawnAt >= n * this.refresh - this.refresh * 0.5) {
+      this.drawnAt = now;
+      return true;
+    }
+    return false;
   }
 }
+
+/** Seconds of play judged at a time for Steady. */
+const STEADY_WINDOW = 4;
+/** A window with this share of frames that missed the 60 beat can't keep 60. */
+const STEADY_DROP = 0.35;
+/** Seconds at 30 before trying 60 again (doubling each time a try fails). */
+const STEADY_RETRY = 40;
+
+/**
+ * Picks the frame rate to aim for: 60 while the phone keeps it, an even 30
+ * once it can't. In a big fight a phone that misses 60 lands anywhere from 20
+ * to 45, frame to frame, which reads as stutter; an even 30 looks smoother,
+ * and doing half the work keeps the phone cooler, so it slows down less.
+ * After a while at 30 it tries 60 again, and backs off longer each time 60
+ * doesn't hold.
+ */
+export class Steady {
+  /** The frame rate aimed for now. */
+  target = 60;
+  private time = 0;
+  private frames = 0;
+  private missed = 0;
+  private at30 = 0;
+  private wait = STEADY_RETRY;
+  /** True while a try at 60 is being judged. */
+  private trying = false;
+
+  /** One drawn frame of play: the gap since the last one, in ms. Returns the new target when it changes, else null. */
+  frame(ms: number): 30 | 60 | null {
+    if (!(ms > 0) || ms > 600) return null;
+    this.time += ms / 1000;
+    if (this.target === 30) {
+      this.at30 += ms / 1000;
+      if (this.at30 >= this.wait) {
+        this.at30 = 0;
+        this.trying = true;
+        this.reset();
+        this.target = 60;
+        return 60;
+      }
+      return null;
+    }
+    this.frames++;
+    if (ms >= SLOW_60) this.missed++;
+    if (this.time < STEADY_WINDOW) return null;
+    const share = this.missed / this.frames;
+    const tried = this.trying;
+    this.trying = false;
+    this.reset();
+    if (share < STEADY_DROP) {
+      if (tried) this.wait = STEADY_RETRY;
+      return null;
+    }
+    // 60 didn't hold: wait longer before the next try.
+    if (tried) this.wait = Math.min(this.wait * 2, 600);
+    this.target = 30;
+    return 30;
+  }
+
+  private reset(): void {
+    this.time = 0;
+    this.frames = 0;
+    this.missed = 0;
+  }
+}
+
+/** A gap this long missed the 60 beat (with room for a late callback). */
+const SLOW_60 = 21;
 
 /**
  * The processor time a frame's work takes, early on against now. A phone that

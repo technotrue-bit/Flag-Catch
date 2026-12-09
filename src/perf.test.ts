@@ -4,7 +4,7 @@
  */
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { FrameStats, HeatWatch, Pacer, boundBy, percentile } from "./perf";
+import { FrameStats, HeatWatch, Pacer, Steady, boundBy, percentile } from "./perf";
 import { buildTiles, distToBox, pickLevel, tileGeometry, tileLines } from "./tiles";
 
 describe("frame numbers", () => {
@@ -92,6 +92,42 @@ describe("frame pacing", () => {
     q.target = 30;
     screen(q, 1000 / 120, 60);
     expect(q.every()).toBe(4);
+  });
+
+  it("knows a 60 Hz screen even when most frames run long", () => {
+    // A busy phone: three frames in four take two refreshes.
+    const p = new Pacer();
+    let t = 0;
+    for (let i = 0; i < 120; i++) p.tick((t += i % 4 === 0 ? 1000 / 60 : 2000 / 60));
+    expect(p.refresh).toBeCloseTo(1000 / 60, 1);
+  });
+
+  it("holds an even 30 on a 60 Hz screen when frames take 20 ms", () => {
+    // Each drawn frame takes 20 ms, so the next callback comes two refreshes on;
+    // skipped refreshes come at once. Every drawn frame should be 33 ms apart.
+    const p = new Pacer();
+    p.target = 30;
+    for (let i = 0; i < 60; i++) p.tick((i * 1000) / 60);
+    let t = 1000;
+    const drawn: number[] = [];
+    for (let i = 0; i < 300; i++) {
+      if (p.tick(t)) {
+        drawn.push(t);
+        t += 2000 / 60;
+      } else t += 1000 / 60;
+    }
+    const gaps = drawn.slice(1).map((d, i) => d - drawn[i]);
+    for (const g of gaps) expect(g).toBeCloseTo(2000 / 60, 3);
+  });
+
+  it("doesn't skip a refresh after a late frame at 120 Hz", () => {
+    const p = new Pacer();
+    for (let i = 0; i < 60; i++) p.tick((i * 1000) / 120);
+    // A drawn frame ran long: its next callback is three refreshes on (25 ms). Drawn at once, not held for one more.
+    let t = 500;
+    expect(p.tick(t)).toBe(true);
+    t += 3000 / 120;
+    expect(p.tick(t)).toBe(true);
   });
 
   it("isn't fooled by a stall or a hidden tab", () => {
@@ -192,5 +228,46 @@ describe("tiles", () => {
     set.update(new THREE.Vector3(400, 1, 0));
     expect(set.shown).toBe(0);
     set.dispose();
+  });
+});
+
+describe("steady frame rate", () => {
+  const run = (st: Steady, ms: number, seconds: number) => {
+    const seen: Array<30 | 60> = [];
+    for (let t = 0; t < seconds * 1000; t += ms) {
+      const r = st.frame(ms);
+      if (r) seen.push(r);
+    }
+    return seen;
+  };
+
+  it("stays at 60 while frames keep up, even with a few slow ones", () => {
+    const st = new Steady();
+    let changed = false;
+    for (let i = 0; i < 3000; i++) if (st.frame(i % 10 === 0 ? 30 : 16.7)) changed = true;
+    expect(changed).toBe(false);
+    expect(st.target).toBe(60);
+  });
+
+  it("drops to 30 when a fight keeps missing 60", () => {
+    const st = new Steady();
+    expect(run(st, 28, 5)).toEqual([30]);
+    expect(st.target).toBe(30);
+  });
+
+  it("tries 60 again later, and waits longer when it still doesn't hold", () => {
+    const st = new Steady();
+    run(st, 28, 5);
+    // 40 s at 30, then a try at 60 that fails.
+    expect(run(st, 33.3, 40.2)).toEqual([60]);
+    expect(run(st, 28, 5)).toEqual([30]);
+    // Next try waits about 80 s, not 40.
+    let waited = 0;
+    while (st.target === 30 && waited < 200) waited += st.frame(33.3) ? 0 : 0.0333;
+    expect(waited).toBeGreaterThan(75);
+    expect(waited).toBeLessThan(85);
+    // This time 60 holds.
+    expect(run(st, 16.7, 20)).toEqual([]);
+    expect(st.target).toBe(60);
   });
 });

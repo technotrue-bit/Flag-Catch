@@ -27,7 +27,7 @@ import { pickGoal } from "./wayfind";
 import { installAtmosphere } from "./atmos";
 import { installShade, type ShadeUniform, shadeFor, shadeToon } from "./shade";
 import { Sharpness } from "./quality";
-import { Pacer } from "./perf";
+import { Pacer, Steady } from "./perf";
 import { CanvasSizer } from "./present";
 import { type PerfHud, createPerfHud } from "./perfhud";
 import {
@@ -177,6 +177,8 @@ const look = createLook(renderer);
 /** An even 60 on fast screens, or 30 with battery saver (see perf.ts). */
 const pacer = new Pacer();
 pacer.target = settings.batterySaver ? 30 : 60;
+/** Drops to an even 30 when a fight is more than the phone can draw at 60 (see perf.ts). */
+let steady = new Steady();
 // Sharp as the Graphics setting and screen allow, easing off if the phone can't keep 60.
 let sharpness = newSharpness();
 /**
@@ -546,8 +548,8 @@ const LOD_RANGE = 30;
 const NEAR_MAX = 8;
 // Animals this close to the camera cast the sun's shadows on High.
 const SHADOW_RANGE = 24;
-// And at most this many of them.
-const SHADOW_CASTERS = 10;
+// And at most this many of them: each is up to a dozen more draws for the sun's pass.
+const SHADOW_CASTERS = 6;
 
 /** A match from the current picks. A daily passes no plans to avoid, so every phone plays the same match. */
 function newMatch(seed: number, avoidPlans: readonly string[] = lastPlans, carryCrown = false): Match {
@@ -2085,7 +2087,10 @@ function syncViews(t: number, dt: number): void {
     if (v.tumble && !hiddenOut) v.tumble = undefined;
     const tumbling = !!v.tumble;
     const far = staged || (!tumbling && (dist > DRAW_RANGE || hiddenOut || atLens || overHorizon(eyeY, dist, p.y + r.size.y + 0.5)));
-    const full = tumbling || p.id === mineId || dist <= nearReach || (p.carrying >= 0 && dist < LOD_RANGE) || (brokenDown && dist < 42) || tags.has(p.id);
+    // A broken-down ride waiting for a medic is drawn in its kind's batch like
+    // any other (its tilt is in its body's pose), unless it's one of the nearest:
+    // a crowd of them round a flag each cost a full rig's dozen draws.
+    const full = tumbling || p.id === mineId || dist <= nearReach || (p.carrying >= 0 && dist < LOD_RANGE) || tags.has(p.id);
     const token = !full && dist > TOKEN_RANGE && p.carrying < 0;
     v.shown = !far;
     r.root.visible = !far && full;
@@ -3055,6 +3060,13 @@ function frame(now: number): void {
     const ratio = sharpness.frame(gap);
     if (ratio !== null) setSharpness(ratio);
     holdSixty();
+    if (!settings.batterySaver) {
+      const aim = steady.frame(gap);
+      if (aim !== null) {
+        pacer.target = aim;
+        sharpness.slowMs = slowFrame();
+      }
+    }
   }
 
   if (phase === "play" && !match.over) {
@@ -4516,6 +4528,7 @@ const rebuildForSettings = () => {
 const applySettings = () => {
   // Calm effects and Low graphics both thin out the sparks.
   fx.amount = (settings.calm ? 0.4 : 1) * (settings.graphics === "low" ? 0.6 : 1);
+  steady = new Steady();
   pacer.target = settings.batterySaver ? 30 : 60;
   sharpness.slowMs = slowFrame();
   const rebuild = settings.graphics !== look.level || detectHoliday(settings.holiday) !== holidayWas;
