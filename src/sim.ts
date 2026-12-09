@@ -604,6 +604,10 @@ export interface Player {
   spotT?: number;
   spotX?: number;
   spotZ?: number;
+  /** For a person at the controls: seconds they've been heading somewhere on purpose, and which way (smoothed). */
+  leadT?: number;
+  leadX?: number;
+  leadZ?: number;
   /** Individual autonomous AI personality, memory, mood, and tactical intent. */
   mind: BotMind;
 }
@@ -1630,6 +1634,9 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     spotT: -1e9,
     spotX: 0,
     spotZ: 0,
+    leadT: 0,
+    leadX: 0,
+    leadZ: 0,
     mind: createBotMind(1, id, def.style),
   };
 }
@@ -1910,11 +1917,14 @@ export function step(m: Match, human: Input, others?: (p: Player) => Input): voi
       planTeam(m, team);
     }
   }
+  people.length = 0;
+  for (const p of m.players) if (!p.cpu) people.push(p);
   for (const p of m.turn) {
     if (p.out > 9000) continue; // Parked Horde wave enemy
     if (p.cpu) stepBotMind(p.mind, STEP);
     const input = p.cpu ? cpuInput(m, p) : p.id === 0 || !others ? human : others(p);
     movePlayer(m, p, input);
+    if (!p.cpu) trackLead(p);
   }
   stepFires(m);
   stepMiniFish(m);
@@ -3427,6 +3437,7 @@ function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number, power 
   if (p.cpu) onBotDowned(p.mind, owner ? owner.id : -1);
   if (owner && owner.cpu && owner.id !== p.id) onBotKo(owner.mind, p.id);
   if (owner && owner.team !== p.team && !(m.mode === "horde" && p.team === 1)) callTrade(m, p, owner);
+  if (owner && owner.team !== p.team) noteBeef(m, p, owner);
   const wasCrown = p.id === m.crownHolder;
   m.events.push({ kind: "pop", x: p.x, y: p.y + 0.8, z: p.z, player: p.id, by });
   m.events.push({ kind: "ko", x: p.x, y: p.y + 0.8, z: p.z, player: p.id, by });
@@ -4344,6 +4355,8 @@ function cpuInput(m: Match, p: Player): Input {
       p.goalTag !== "guard" &&
       p.goalTag !== "retreat" &&
       p.goalTag !== "regroup" &&
+      p.goalTag !== "wingman" &&
+      p.goalTag !== "nemesis" &&
       p.goalTag !== "revive" &&
       p.goalTag !== "humanPing" &&
       p.goalTag !== "stage" &&
@@ -4758,7 +4771,7 @@ function cpuInput(m: Match, p: Player): Input {
           const [aim, tol] = botAim(p, o, sk);
           if (Math.abs(wrapAngle(aim - p.heading)) > tol) return;
         }
-        const grudgeKeen = o.id === p.mind.grudgeId && p.mind.grudgeT > 0 ? 1.35 : 1;
+        const grudgeKeen = (o.id === p.mind.grudgeId && p.mind.grudgeT > 0) || (o.id === p.mind.beefId && p.mind.nemesisT > 0) ? 1.35 : 1;
         const keen = (o.carrying >= 0 ? 2.4 : o.hp <= 1 ? 1.4 : 1) * (o.id === p.foe ? 1.5 : 1) * grudgeKeen;
         // Rattled, it lets fly quicker as well as looser.
         const rattled = p.mind.shakeT > 0 ? 1.4 : 1;
@@ -6249,6 +6262,26 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
     }
   }
 
+  // A person it has history with: for a minute or so it goes looking for them, further afield than a plain grudge.
+  if (p.mind.nemesisT > 0 && !p.medic) {
+    const o = m.players[p.mind.beefId];
+    if (o && o.team !== p.team && o.out <= 0 && near(o) < 90 * s) {
+      const seen = enemies.includes(o);
+      // In sight it squares up to them; otherwise it heads over their way, each from its own side.
+      const [x, z] = seen ? fightAt(o) : [o.x + Math.sin(p.mind.wanderAngle) * 8, o.z + Math.cos(p.mind.wanderAngle) * 8];
+      add("nemesis", (m.mode === "conquest" ? 82 : 78) + p.mind.aggression * 8 - far(o) * (seen ? 1.2 : 0.8), x, z, seen ? o.id : undefined);
+    }
+  }
+
+  // A person on its team heading somewhere with purpose: a couple of teammates with nothing pressing go along.
+  if (people.length && !p.medic && job !== "hunt" && job !== "save" && job !== "escort" && !(m.mode === "horde" && p.team === 1)) {
+    for (const h of people) {
+      if (h.team !== p.team || h.out > 0 || (h.leadT ?? 0) < 0.8 || near(h) > 35 * s) continue;
+      if (p.goalTag !== "wingman" && wingmen(m, h) >= 2) continue;
+      add("wingman", 74 - far(h), ...wingSpot(p, h));
+    }
+  }
+
   // Trading: a teammate just went down close by, so it goes for whoever did it while they're still busy with it.
   if (p.mind.tradeT > 0 && !p.medic) {
     const k = m.players[p.mind.tradeId];
@@ -6373,6 +6406,7 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
     return [0, m.bases[enemyTeam].z * 0.6];
   }
   if (best.tag === "regroup" && p.goalTag !== "regroup") tryBotCallout(m, p, "regroup", undefined, true, 1.3);
+  if (best.tag === "wingman" && p.goalTag !== "wingman") tryBotCallout(m, p, "ack", undefined, false, 1.4);
   p.goalTag = best.tag;
   p.foe = best.foe ?? -1;
   p.mind.posted = !!best.post;
@@ -6696,6 +6730,67 @@ function callTrade(m: Match, victim: Player, killer: Player): void {
 }
 
 /**
+ * A CPU and a person who keep knocking each other out: the second time, either way, the CPU makes it personal for a
+ * minute or so, going out of its way to find them, and tells them so. No more than two on a team take it up against
+ * the same person at once, so it's a rivalry rather than a mob.
+ */
+function noteBeef(m: Match, victim: Player, killer: Player): void {
+  const bot = victim.cpu && !killer.cpu ? victim : killer.cpu && !victim.cpu ? killer : undefined;
+  if (!bot || (m.mode === "horde" && bot.team === 1)) return;
+  const person = bot === victim ? killer : victim;
+  const mind = bot.mind;
+  if (mind.beefId !== person.id) {
+    mind.beefId = person.id;
+    mind.beef = 0;
+  }
+  mind.beef++;
+  if (mind.beef < 2) return;
+  const already = mind.nemesisT > 0;
+  if (!already) {
+    let others = 0;
+    for (const o of m.players) if (o !== bot && o.cpu && o.team === bot.team && o.mind.nemesisT > 0 && o.mind.beefId === person.id) others++;
+    if (others >= 2) return;
+  }
+  mind.nemesisT = 60 + mindRand(mind) * 30;
+  if (!already) {
+    // Said straight out, not left to the usual chance of a callout: the person should know.
+    m.events.push({ kind: "callout", player: bot.id, team: bot.team, kindTag: "nemesis", text: pickBotCallout(mind, "nemesis"), x: bot.x, z: bot.z, ping: false });
+  }
+}
+
+/** The people at the controls in this match: rebuilt at the start of every step. */
+const people: Player[] = [];
+
+/** How long a person has been heading somewhere on purpose: moving near full speed, the same way. */
+function trackLead(p: Player): void {
+  const top = p.medium === "water" ? p.def.waterSpeed : p.medium === "air" ? p.def.airSpeed : p.def.landSpeed;
+  const going = p.out <= 0 && p.speed > top * 0.55;
+  const k = 0.05;
+  p.leadX = (p.leadX ?? 0) * (1 - k) + (going ? Math.sin(p.heading) * k : 0);
+  p.leadZ = (p.leadZ ?? 0) * (1 - k) + (going ? Math.cos(p.heading) * k : 0);
+  const steady = Math.hypot(p.leadX, p.leadZ) > 0.6;
+  p.leadT = going && steady ? Math.min(6, (p.leadT ?? 0) + STEP) : Math.max(0, (p.leadT ?? 0) - 2 * STEP);
+}
+
+/** How many of a person's teammates are already going along with them. */
+function wingmen(m: Match, h: Player): number {
+  let n = 0;
+  m.spatial.forEachNear(m.players, h.x, h.z, 40, (o) => {
+    if (o.team === h.team && o.cpu && o.out <= 0 && o.goalTag === "wingman") n++;
+  });
+  return n;
+}
+
+/** Alongside a person on the move, a little behind and off to one side, and where they'll be in a moment. */
+function wingSpot(p: Player, h: Player): [number, number] {
+  const fx = Math.sin(h.heading);
+  const fz = Math.cos(h.heading);
+  const side = p.mind.flankSide * 5;
+  const ahead = h.speed * 0.8 - 3;
+  return [h.x + fx * ahead + fz * side, h.z + fz * ahead - fx * side];
+}
+
+/**
  * Where an outnumbered CPU falls back to: the nearest teammate out of the fight round it, and not off the way the rivals
  * are; a step short of them, on its own side.
  */
@@ -6766,7 +6861,7 @@ function medicStation(m: Match, p: Player, pat: Player): [number, number] {
 }
 
 /** What sends a CPU somewhere loose (a fight, the middle, a pocket): the options whose coordinates can bend to suit its ground. */
-const LOOSE = new Set(["fight", "brawl", "shore", "vendetta", "trade", "pocket", "finish", "support", "cover"]);
+const LOOSE = new Set(["fight", "brawl", "shore", "vendetta", "trade", "nemesis", "pocket", "finish", "support", "cover"]);
 
 /**
  * Each animal fights where it's strong. A swimmer takes its fights to the water: it lines up on a rival from the

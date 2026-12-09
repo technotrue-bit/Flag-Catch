@@ -1109,10 +1109,10 @@ describe("saves across the bots update", () => {
     const m = createMatch(o);
     for (let i = 0; i < 60 * 20; i++) step(m, NO_INPUT);
     const s = matchState(m) as unknown as { players: Array<Record<string, unknown> & { mind: Record<string, unknown> }> };
-    const added = ["tradeId", "tradeT", "aimId", "aimT", "aimErr", "shakeT", "leadBias", "aware", "awareT", "patient", "patientT", "postKey", "postX", "postZ", "postT", "postFX", "postFZ", "posted", "stepT", "stepX", "stepZ"];
+    const added = ["beefId", "beef", "nemesisT", "tradeId", "tradeT", "aimId", "aimT", "aimErr", "shakeT", "leadBias", "aware", "awareT", "patient", "patientT", "postKey", "postX", "postZ", "postT", "postFX", "postFZ", "posted", "stepT", "stepX", "stepZ"];
     for (const p of s.players) {
       for (const k of added) delete p.mind[k];
-      for (const k of ["spotT", "spotX", "spotZ"]) delete p[k];
+      for (const k of ["spotT", "spotX", "spotZ", "leadT", "leadX", "leadZ"]) delete p[k];
     }
     const back = createMatch(o);
     expect(restoreMatch(back, JSON.parse(JSON.stringify(s)))).toBe(true);

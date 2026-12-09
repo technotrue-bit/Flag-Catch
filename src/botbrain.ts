@@ -45,7 +45,8 @@ export type CalloutKind =
   | "gg"
   | "spotted"
   | "trade"
-  | "regroup";
+  | "regroup"
+  | "nemesis";
 
 export interface BotSkillShape {
   react: number;
@@ -149,6 +150,11 @@ export interface BotMind {
   // Fights with shape: when a teammate goes down close by, it goes straight for whoever did it.
   tradeId: number; // the rival who just knocked out a teammate near it (-1 if none)
   tradeT: number; // seconds left to pay them back while they're still busy with the knockout
+
+  // It notices the people in the match: one who keeps knocking it out (or who it keeps knocking out) becomes its rival.
+  beefId: number; // the person it has history with (-1 if none)
+  beef: number; // knockouts between them, either way
+  nemesisT: number; // seconds left that it goes out of its way to find them
 
   seed: number; // uint32 private PRNG state
 }
@@ -473,6 +479,9 @@ export function createBotMind(
     leadBias: 1,
     tradeId: -1,
     tradeT: 0,
+    beefId: -1,
+    beef: 0,
+    nemesisT: 0,
     seed: hashSeed(matchSeed, playerId),
   };
 
@@ -610,6 +619,7 @@ export function stepBotMind(mind: BotMind, dt: number): void {
   if (mind.postT > 0) mind.postT = Math.max(0, mind.postT - dt);
   if (mind.stepT > 0) mind.stepT = Math.max(0, mind.stepT - dt);
   if (mind.shakeT > 0) mind.shakeT = Math.max(0, mind.shakeT - dt);
+  if (mind.nemesisT > 0) mind.nemesisT = Math.max(0, mind.nemesisT - dt);
   if (mind.tradeT > 0) {
     mind.tradeT = Math.max(0, mind.tradeT - dt);
     if (mind.tradeT <= 0) mind.tradeId = -1;
@@ -784,6 +794,7 @@ const CALLOUT_LINES: Record<CalloutKind, readonly string[]> = {
   spotted: ["Rival here!", "Eyes on one!", "Heads up, incoming!", "One coming your way!"],
   trade: ["I'll get them!", "Trading!", "Paying that back!", "On them!"],
   regroup: ["Falling back!", "Too many here, regroup!", "Back to the group!", "Need a hand here!"],
+  nemesis: ["You again!", "This one's personal!", "I'm coming for you!", "Not this time!", "Twice now. Watch your back!"],
 };
 
 /** The most rivals a bot keeps track of at once; the longest unseen is forgotten first. */
@@ -1005,11 +1016,15 @@ export function scoreBiasForOption(
 
   let bias = 0;
 
+  if (tag === "wingman") {
+    // Team players fall in alongside; loners would rather do their own thing.
+    return (0.6 - mind.independence) * 10 + (mind.squadId >= 0 ? 2 : 0) + (mind.archetype === "maverick" || mind.archetype === "flanker" ? -3 : 0);
+  }
   if (tag === "regroup") {
     // The bold stand their ground longer; the cautious fall back sooner.
     return (0.55 - mind.boldness) * 10 + (mind.mood === "cautious" ? 5 : mind.mood === "bold" ? -4 : 0);
   }
-  if (tag === "fight" || tag === "brawl" || tag === "shore" || tag === "hunt" || tag === "vendetta" || tag === "trade") {
+  if (tag === "fight" || tag === "brawl" || tag === "shore" || tag === "hunt" || tag === "vendetta" || tag === "trade" || tag === "nemesis") {
     bias += (mind.aggression - 0.5) * 16 + (mind.boldness - 0.5) * 6;
     if (mind.intent === "hunt") bias += 8;
     if (mind.mood === "bold") bias += 4;

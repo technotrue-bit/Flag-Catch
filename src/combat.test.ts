@@ -532,3 +532,98 @@ describe("fights with shape", () => {
     expect(one.regrouped).toBe(0);
   });
 });
+
+describe("CPUs notice the people playing", () => {
+  /** The person (player 0) and four CPU teammates behind them, nobody else about. */
+  function squad() {
+    const m = match("deathmatch");
+    const me = m.players[0];
+    setAnimal(me, "lion");
+    const mates = m.players.filter((p) => p.team === 0 && p.id !== 0).slice(0, 4);
+    only(m, me, ...mates);
+    me.cpu = false;
+    place(me, 0, -20);
+    me.heading = 0;
+    const spots: Array<[number, number]> = [
+      [-6, -24],
+      [6, -24],
+      [0, -30],
+      [8, -18],
+    ];
+    mates.forEach((p, i) => {
+      setAnimal(p, "lion");
+      place(p, ...spots[i]);
+    });
+    return { m, me, mates };
+  }
+
+  it("a couple of teammates with nothing pressing fall in alongside a person heading somewhere, and no more", () => {
+    const { m, me, mates } = squad();
+    const startZ = mates.map((p) => p.z);
+    let most = 0;
+    for (let i = 0; i < 3 / STEP; i++) {
+      step(m, { ...NO_INPUT, dirZ: 1 });
+      most = Math.max(most, mates.filter((p) => p.goalTag === "wingman").length);
+    }
+    expect(me.z).toBeGreaterThan(10);
+    expect(most).toBeGreaterThanOrEqual(1);
+    expect(most).toBeLessThanOrEqual(2);
+    // Those going along have come the person's way (a slower animal can't keep up with a lion flat out).
+    const along = mates.filter((p) => p.goalTag === "wingman");
+    expect(along.length).toBeGreaterThanOrEqual(1);
+    for (const p of along) expect(p.z - startZ[mates.indexOf(p)]).toBeGreaterThan(15);
+  });
+
+  it("nobody tags along with a person standing about", () => {
+    const { m, mates } = squad();
+    for (let i = 0; i < 2.5 / STEP; i++) {
+      step(m, NO_INPUT);
+      for (const p of mates) expect(p.goalTag).not.toBe("wingman");
+    }
+  });
+
+  it("a CPU knocked out twice by the same person makes it personal, says so, and comes after them", () => {
+    const m = match("deathmatch");
+    const me = m.players[0];
+    setAnimal(me, "lion");
+    const bot = m.players.find((p) => p.team === 1)!;
+    only(m, me, bot);
+    me.cpu = false;
+    place(me, 0, 0);
+    let kos = 0;
+    let said = false;
+    let i = 0;
+    for (; i < 30 / STEP && kos < 2; i++) {
+      if (bot.out <= 0) {
+        // Standing dazed in front of the person, one hit from going down.
+        place(bot, 0, 7);
+        bot.hp = 1;
+        bot.stun = 0.5;
+      }
+      me.hp = 3;
+      me.heading = Math.atan2(bot.x - me.x, bot.z - me.z);
+      step(m, { ...NO_INPUT, throwPressed: i % 40 === 0 });
+      for (const e of m.events) {
+        if (e.kind === "ko" && e.player === bot.id && e.by === me.id) kos++;
+        if (e.kind === "callout" && e.player === bot.id && e.kindTag === "nemesis") said = true;
+      }
+    }
+    expect(kos).toBe(2);
+    expect(said).toBe(true);
+    expect(bot.mind.nemesisT).toBeGreaterThan(50);
+    // Once it's back, it heads for them from wherever it came back.
+    while (bot.out > 0) {
+      me.hp = 3;
+      step(m, NO_INPUT);
+    }
+    const from = Math.hypot(bot.x - me.x, bot.z - me.z);
+    let hunting = false;
+    for (let k = 0; k < 4 / STEP; k++) {
+      me.hp = 3;
+      step(m, NO_INPUT);
+      if (bot.goalTag === "nemesis") hunting = true;
+    }
+    expect(hunting).toBe(true);
+    expect(Math.hypot(bot.x - me.x, bot.z - me.z)).toBeLessThan(from - 10);
+  });
+});
