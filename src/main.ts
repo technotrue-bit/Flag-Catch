@@ -107,6 +107,7 @@ import { createLook, sceneryFor } from "./look";
 import { cue } from "./cues";
 import { applyDs, ds } from "./ds";
 import { detectHoliday } from "./holiday";
+import { loading } from "./loading";
 
 const params = new URLSearchParams(location.search);
 const store = (() => {
@@ -2839,6 +2840,8 @@ function frame(now: number): void {
     requestAnimationFrame(frame);
     return;
   }
+  // The frame before this one is on the glass: the loading screen lifts after a few (see loading.ts).
+  loading.drew();
   const work0 = performance.now();
   const gap = now - last;
   const dt = Math.min(0.1, gap / 1000);
@@ -3044,21 +3047,23 @@ function frame(now: number): void {
           match,
           stats,
           award,
-          () => {
-            if (dailyRun) return startDaily(dailyRun, true);
-            freshMatch(true);
-            startCountdown(true);
-          },
-          () => {
-            sessionCrownLeader = -1;
-            if (dailyRun) {
-              endDaily();
+          () =>
+            loadMatch(() => {
+              if (dailyRun) return startDaily(dailyRun, true);
+              freshMatch(true);
+              startCountdown(true);
+            }),
+          () =>
+            loadMenu(() => {
+              sessionCrownLeader = -1;
+              if (dailyRun) {
+                endDaily();
+                freshMatch(false);
+                return showTitle();
+              }
               freshMatch(false);
-              return showTitle();
-            }
-            freshMatch(false);
-            showSelect();
-          },
+              showSelect();
+            }),
           award ? progress : undefined,
           undefined,
           daily,
@@ -3098,6 +3103,17 @@ function applyGraphics(): void {
     for (const mat of Array.isArray(m) ? m : m ? [m] : []) mat.needsUpdate = true;
   });
   warmShaders();
+}
+
+/**
+ * Starting a match or going back to a menu builds a new island, which stalls a phone for a moment: show the loading
+ * screen first, then do it (see loading.ts). A second tap while one is waiting to start does nothing.
+ */
+function loadMatch(work: () => void): void {
+  loading.loadThen("Loading match…", work);
+}
+function loadMenu(work: () => void): void {
+  loading.loadThen("Loading…", work);
 }
 
 function freshMatch(carryCrown = false): void {
@@ -3205,8 +3221,10 @@ function showSelect(): void {
       perTeam = newSize;
       saveMode(mode);
       saveSize(perTeam);
-      freshMatch(false);
-      startCountdown(false);
+      loadMatch(() => {
+        freshMatch(false);
+        startCountdown(false);
+      });
     },
     (id, nextMode) => {
       clearTimeout(worldPreview);
@@ -3216,7 +3234,8 @@ function showSelect(): void {
         if (!modeChanged && id === match.world.id) return;
         if (nextMode !== undefined) mode = nextMode;
         worldId = id;
-        freshMatch(false);
+        // A new world builds a new island behind the menu.
+        loadMenu(() => phase === "select" && freshMatch(false));
       }, 200);
     },
     showTitle,
@@ -3240,7 +3259,7 @@ function todayLine(): TitleDaily {
     hot: dailyAsked,
     onPlay: () => {
       unlockAudio();
-      startDaily(dailyFor(new Date()), false);
+      loadMatch(() => startDaily(dailyFor(new Date()), false));
     },
   };
 }
@@ -3771,7 +3790,7 @@ function showTitle(): void {
   hud.showTitle(progress.points, {
     onPlay: () => {
       unlockAudio();
-      showSelect();
+      loadMenu(showSelect);
     },
     onOnline: () => {
       unlockAudio();
@@ -4320,22 +4339,26 @@ hud.setPauseActions({
     startPhoto();
   },
   restart() {
-    if (dailyRun) return startDaily(dailyRun, true);
-    freshMatch();
-    startCountdown(true);
+    loadMatch(() => {
+      if (dailyRun) return startDaily(dailyRun, true);
+      freshMatch();
+      startCountdown(true);
+    });
   },
   quit() {
     if (net || room) {
       leaveOnline();
       return;
     }
-    if (dailyRun) {
-      endDaily();
+    loadMenu(() => {
+      if (dailyRun) {
+        endDaily();
+        freshMatch();
+        return showTitle();
+      }
       freshMatch();
-      return showTitle();
-    }
-    freshMatch();
-    showSelect();
+      showSelect();
+    });
   },
 });
 
@@ -4355,11 +4378,9 @@ for (const kind of ["pointerup", "touchend", "keydown"]) {
 
 let dsWas = settings.dsMode;
 let holidayWas = detectHoliday(settings.holiday);
-const applySettings = () => {
-  // Calm effects and Low graphics both thin out the sparks.
-  fx.amount = (settings.calm ? 0.4 : 1) * (settings.graphics === "low" ? 0.6 : 1);
-  pacer.target = settings.batterySaver ? 30 : 60;
-  sharpness.slowMs = slowFrame();
+/** Graphics and holiday changes rebuild the island and its shaders; once the game is up, behind the loading screen. */
+let settingsBooted = false;
+const rebuildForSettings = () => {
   applyGraphics();
   const nextHoliday = detectHoliday(settings.holiday);
   if (nextHoliday !== holidayWas) {
@@ -4368,6 +4389,15 @@ const applySettings = () => {
     world = makeWorld();
     warmShaders();
   }
+};
+const applySettings = () => {
+  // Calm effects and Low graphics both thin out the sparks.
+  fx.amount = (settings.calm ? 0.4 : 1) * (settings.graphics === "low" ? 0.6 : 1);
+  pacer.target = settings.batterySaver ? 30 : 60;
+  sharpness.slowMs = slowFrame();
+  const rebuild = settings.graphics !== look.level || detectHoliday(settings.holiday) !== holidayWas;
+  if (rebuild && settingsBooted) loadMenu(rebuildForSettings);
+  else rebuildForSettings();
   if (settings.dsMode !== dsWas) {
     dsWas = settings.dsMode;
     resize();
@@ -4380,6 +4410,7 @@ const applySettings = () => {
 };
 onSettings(applySettings);
 applySettings();
+settingsBooted = true;
 
 function startCountdown(snap: boolean): void {
   phase = "countdown";
@@ -4531,6 +4562,8 @@ if (!resumeSession()) {
     showTitle();
   }
 }
+// Built: the loading screen from index.html lifts once the first frames are drawn.
+loading.done();
 // The first screen is up and drawn: tell the play page how long the start took (a number only; see ready.ts).
 requestAnimationFrame(() => requestAnimationFrame(() => void reportReady("flag-catch")));
 
