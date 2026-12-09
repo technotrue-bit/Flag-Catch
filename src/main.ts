@@ -28,6 +28,7 @@ import { installAtmosphere } from "./atmos";
 import { installShade, type ShadeUniform, shadeFor, shadeToon } from "./shade";
 import { Sharpness } from "./quality";
 import { Pacer } from "./perf";
+import { CanvasSizer } from "./present";
 import { type PerfHud, createPerfHud } from "./perfhud";
 import {
   type ConquestFlagRig,
@@ -204,6 +205,9 @@ function holdSixty(): void {
   if (!look.trim()) sharpness.min = 1;
 }
 renderer.setPixelRatio(sharpness.ratio);
+/** Size and sharpness changes, made only just before a frame is drawn (see present.ts). */
+const sizer = new CanvasSizer();
+sizer.pixelRatio(sharpness.ratio);
 app.appendChild(renderer.domElement);
 /** The performance overlay, with ?perf on the link (see perfhud.ts). */
 const perfHud: PerfHud | null = params.has("perf") ? createPerfHud(renderer) : null;
@@ -2779,8 +2783,8 @@ function resize(): void {
   const split = applyDs(app);
   const w = split ? split.top.w : window.innerWidth;
   const h = split ? split.top.h : window.innerHeight;
-  renderer.setSize(w, h, false);
-  look.setSize(w, h);
+  // The canvas itself is resized in the frame, just before it is drawn.
+  sizer.size(w, h);
   camera.aspect = w / h;
   // Wider view on short landscape phones so the sides don't feel cramped,
   // and a touch wider on the squarer DS top screen so you see round you.
@@ -2802,12 +2806,12 @@ resize();
 
 let acc = 0;
 let last = performance.now();
-const drawSize = new THREE.Vector2();
 /** Your animal's drawn position, for see-through trees and the shadows round you. */
 const focus = new THREE.Vector3();
 function frame(now: number): void {
   // On a 120 Hz screen every other refresh is skipped, for an even 60 (see perf.ts).
-  if (!isSoftwareGl && !pacer.tick(now)) {
+  // A frame with a size change waiting is never skipped, so the canvas is never left wiped.
+  if (!isSoftwareGl && !pacer.tick(now) && !sizer.due) {
     requestAnimationFrame(frame);
     return;
   }
@@ -2922,6 +2926,7 @@ function frame(now: number): void {
   updateWaypoint();
   hud.update(match, controls, camYaw, deathMarks);
   controls.nav?.frame();
+  sizer.apply(renderer, (_w, _h, ratio) => look.setPixelRatio(ratio));
   perfHud?.beforeRender();
   if (perfHud?.overdraw) perfHud.drawOverdraw(scene, camera);
   else look.render(scene, camera);
@@ -3049,11 +3054,9 @@ function frame(now: number): void {
 }
 requestAnimationFrame(frame);
 
+/** A new sharpness, made just before the next frame is drawn (changing it now would wipe the frame just drawn). */
 function setSharpness(ratio: number): void {
-  look.setPixelRatio(ratio);
-  renderer.getSize(drawSize);
-  renderer.setSize(drawSize.x, drawSize.y, false);
-  look.setSize(drawSize.x, drawSize.y);
+  sizer.pixelRatio(ratio);
 }
 
 /** A new Graphics setting: new passes and sharpness, and the island rebuilt at the new detail. */
