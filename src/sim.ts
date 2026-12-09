@@ -3426,6 +3426,7 @@ function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number, power 
   p.killedBy = owner ? owner.id : -1;
   if (p.cpu) onBotDowned(p.mind, owner ? owner.id : -1);
   if (owner && owner.cpu && owner.id !== p.id) onBotKo(owner.mind, p.id);
+  if (owner && owner.team !== p.team && !(m.mode === "horde" && p.team === 1)) callTrade(m, p, owner);
   const wasCrown = p.id === m.crownHolder;
   m.events.push({ kind: "pop", x: p.x, y: p.y + 0.8, z: p.z, player: p.id, by });
   m.events.push({ kind: "ko", x: p.x, y: p.y + 0.8, z: p.z, player: p.id, by });
@@ -4342,6 +4343,7 @@ function cpuInput(m: Match, p: Player): Input {
       !p.pressed &&
       p.goalTag !== "guard" &&
       p.goalTag !== "retreat" &&
+      p.goalTag !== "regroup" &&
       p.goalTag !== "revive" &&
       p.goalTag !== "humanPing" &&
       p.goalTag !== "stage" &&
@@ -4385,7 +4387,7 @@ function cpuInput(m: Match, p: Player): Input {
     dz /= l;
   }
   // Carriers and the badly hurt steer around enemies in the way.
-  if (sk.tactics > 0 && (p.carrying >= 0 || p.goalTag === "retreat")) {
+  if (sk.tactics > 0 && (p.carrying >= 0 || p.goalTag === "retreat" || p.goalTag === "regroup")) {
     let ax = 0;
     let az = 0;
     m.spatial.forEachNear(m.players, p.x, p.z, 11, (o) => {
@@ -6247,6 +6249,30 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
     }
   }
 
+  // Trading: a teammate just went down close by, so it goes for whoever did it while they're still busy with it.
+  if (p.mind.tradeT > 0 && !p.medic) {
+    const k = m.players[p.mind.tradeId];
+    // Not into a crowd of theirs, though: only while it's about even round the one it's after.
+    const fair = () => countNear(m, k.team, k.x, k.z, 12 * s) <= countNear(m, p.team, p.x, p.z, 12 * s) + 1;
+    if (k && k.team !== p.team && k.out <= 0 && k.stun <= 0 && near(k) < 30 * s && shared(k, 3) && fair()) {
+      add("trade", 88 + p.mind.aggression * 4 - far(k) * 1.2, ...fightAt(k), k.id);
+    }
+  }
+
+  // Outnumbered: rather than take on two or three alone, it falls back to the nearest teammate not caught up in it.
+  if (!flyer && !p.medic && m.mode !== "horde") {
+    const r = 16 * s;
+    let foes = 0;
+    for (const o of enemies) if (Math.abs(o.x - p.x) < r && Math.abs(o.z - p.z) < r && Math.hypot(o.x - p.x, o.z - p.z) < r) foes++;
+    if (foes >= 2) {
+      const short = foes - Math.max(1, countNear(m, p.team, p.x, p.z, r));
+      if (short >= 2 || (short >= 1 && p.hp < p.maxHp)) {
+        const spot = regroupSpot(m, p, enemies, r);
+        if (spot) add("regroup", 84 + short * 3 + (p.maxHp - p.hp) * 2 - far({ x: spot[0], z: spot[1] }) * 0.5, spot[0], spot[1]);
+      }
+    }
+  }
+
   // Back off at one hit left and let it heal, near friends or a station.
   if (sk.cautious && p.hp === 1 && countNear(m, enemyTeam, p.x, p.z, 12) > 0) {
     let spot = { x: m.bases[p.team].x, z: m.bases[p.team].z };
@@ -6346,6 +6372,7 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
     p.foe = -1;
     return [0, m.bases[enemyTeam].z * 0.6];
   }
+  if (best.tag === "regroup" && p.goalTag !== "regroup") tryBotCallout(m, p, "regroup", undefined, true, 1.3);
   p.goalTag = best.tag;
   p.foe = best.foe ?? -1;
   p.mind.posted = !!best.post;
@@ -6644,6 +6671,64 @@ function medicPatient(m: Match, p: Player): Player | undefined {
   return best;
 }
 
+/**
+ * A teammate who saw `victim` knocked out close by goes after `killer` for a few seconds, while they're still busy with
+ * the knockout: a trade, the way people back each other up, rather than each fighting their own fight.
+ */
+function callTrade(m: Match, victim: Player, killer: Player): void {
+  const s = mapScale();
+  // The few in a spot to do something about it: close to where it happened and not far from whoever did it.
+  const near: Array<[Player, number]> = [];
+  for (const t of queryPlayers(m, killer.x, killer.z, 30 * s)) {
+    if (t === victim || t.team !== victim.team || !t.cpu || t.out > 0 || t.carrying >= 0 || t.medic) continue;
+    const d = Math.hypot(t.x - killer.x, t.z - killer.z);
+    if (d > 30 * s || Math.hypot(t.x - victim.x, t.z - victim.z) > 28 * s) continue;
+    near.push([t, d]);
+  }
+  near.sort((a, b) => a[1] - b[1]);
+  let called = false;
+  for (const [t] of near.slice(0, 3)) {
+    t.mind.tradeId = killer.id;
+    t.mind.tradeT = 4;
+    noteRival(t.mind, killer.id, m.time);
+    if (!called) called = tryBotCallout(m, t, "trade", undefined, false, 1.2);
+  }
+}
+
+/**
+ * Where an outnumbered CPU falls back to: the nearest teammate out of the fight round it, and not off the way the rivals
+ * are; a step short of them, on its own side.
+ */
+function regroupSpot(m: Match, p: Player, enemies: Player[], r: number): [number, number] | null {
+  const s = mapScale();
+  let ex = 0;
+  let ez = 0;
+  let n = 0;
+  for (const o of enemies) {
+    if (Math.hypot(o.x - p.x, o.z - p.z) >= r) continue;
+    ex += o.x - p.x;
+    ez += o.z - p.z;
+    n++;
+  }
+  const el = Math.hypot(ex, ez) || 1;
+  let best: Player | undefined;
+  let bestCost = Infinity;
+  for (const t of queryPlayers(m, p.x, p.z, 60 * s)) {
+    if (t === p || t.team !== p.team || t.out > 0 || t.stun > 0) continue;
+    const dx = t.x - p.x;
+    const dz = t.z - p.z;
+    const d = Math.hypot(dx, dz);
+    if (d < r * 0.8 || d > 60 * s) continue;
+    // A teammate past the rivals is no refuge.
+    const toward = n ? (dx * ex + dz * ez) / (d * el) : 0;
+    const cost = d + (toward > 0.3 ? 40 * toward : 0);
+    if (cost < bestCost) [best, bestCost] = [t, cost];
+  }
+  if (!best) return null;
+  const d = Math.hypot(best.x - p.x, best.z - p.z) || 1;
+  return [best.x - ((best.x - p.x) / d) * 3, best.z - ((best.z - p.z) / d) * 3];
+}
+
 /** Whether another medic on p's team is already looking after t. */
 function medicTends(m: Match, p: Player, t: Player): boolean {
   for (const o of m.players) if (o !== p && o.medic && o.team === p.team && o.out <= 0 && o.mind.patient === t.id) return true;
@@ -6681,7 +6766,7 @@ function medicStation(m: Match, p: Player, pat: Player): [number, number] {
 }
 
 /** What sends a CPU somewhere loose (a fight, the middle, a pocket): the options whose coordinates can bend to suit its ground. */
-const LOOSE = new Set(["fight", "brawl", "shore", "vendetta", "pocket", "finish", "support", "cover"]);
+const LOOSE = new Set(["fight", "brawl", "shore", "vendetta", "trade", "pocket", "finish", "support", "cover"]);
 
 /**
  * Each animal fights where it's strong. A swimmer takes its fights to the water: it lines up on a rival from the

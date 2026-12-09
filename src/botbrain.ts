@@ -43,7 +43,9 @@ export type CalloutKind =
   | "swap"
   | "ack"
   | "gg"
-  | "spotted";
+  | "spotted"
+  | "trade"
+  | "regroup";
 
 export interface BotSkillShape {
   react: number;
@@ -143,6 +145,10 @@ export interface BotMind {
   aimErr: number; // which way and how far (radians) its first look at them was off
   shakeT: number; // seconds left rattled from being hit
   leadBias: number; // how far ahead of a moving rival it throws, against where they'll really be (1 is spot on)
+
+  // Fights with shape: when a teammate goes down close by, it goes straight for whoever did it.
+  tradeId: number; // the rival who just knocked out a teammate near it (-1 if none)
+  tradeT: number; // seconds left to pay them back while they're still busy with the knockout
 
   seed: number; // uint32 private PRNG state
 }
@@ -465,6 +471,8 @@ export function createBotMind(
     aimErr: 0,
     shakeT: 0,
     leadBias: 1,
+    tradeId: -1,
+    tradeT: 0,
     seed: hashSeed(matchSeed, playerId),
   };
 
@@ -602,6 +610,10 @@ export function stepBotMind(mind: BotMind, dt: number): void {
   if (mind.postT > 0) mind.postT = Math.max(0, mind.postT - dt);
   if (mind.stepT > 0) mind.stepT = Math.max(0, mind.stepT - dt);
   if (mind.shakeT > 0) mind.shakeT = Math.max(0, mind.shakeT - dt);
+  if (mind.tradeT > 0) {
+    mind.tradeT = Math.max(0, mind.tradeT - dt);
+    if (mind.tradeT <= 0) mind.tradeId = -1;
+  }
   if (mind.quirkT > 0) {
     mind.quirkT = Math.max(0, mind.quirkT - dt);
     if (mind.quirkT <= 0) mind.quirk = "none";
@@ -770,6 +782,8 @@ const CALLOUT_LINES: Record<CalloutKind, readonly string[]> = {
   ack: ["On it!", "Roger!", "Copy that!", "Right behind you!"],
   gg: ["GG!", "Great match!", "Close one!"],
   spotted: ["Rival here!", "Eyes on one!", "Heads up, incoming!", "One coming your way!"],
+  trade: ["I'll get them!", "Trading!", "Paying that back!", "On them!"],
+  regroup: ["Falling back!", "Too many here, regroup!", "Back to the group!", "Need a hand here!"],
 };
 
 /** The most rivals a bot keeps track of at once; the longest unseen is forgotten first. */
@@ -991,7 +1005,11 @@ export function scoreBiasForOption(
 
   let bias = 0;
 
-  if (tag === "fight" || tag === "brawl" || tag === "shore" || tag === "hunt" || tag === "vendetta") {
+  if (tag === "regroup") {
+    // The bold stand their ground longer; the cautious fall back sooner.
+    return (0.55 - mind.boldness) * 10 + (mind.mood === "cautious" ? 5 : mind.mood === "bold" ? -4 : 0);
+  }
+  if (tag === "fight" || tag === "brawl" || tag === "shore" || tag === "hunt" || tag === "vendetta" || tag === "trade") {
     bias += (mind.aggression - 0.5) * 16 + (mind.boldness - 0.5) * 6;
     if (mind.intent === "hunt") bias += 8;
     if (mind.mood === "bold") bias += 4;

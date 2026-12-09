@@ -464,3 +464,71 @@ describe("how CPUs aim", () => {
     expect(me.mind.aimT).toBeLessThan(0.1);
   });
 });
+
+describe("fights with shape", () => {
+  it("when a teammate is knocked out next to it, a CPU goes for whoever did it, even with another rival nearer", () => {
+    const m = match("deathmatch");
+    const me = m.players.find((p) => p.team === 0 && p.id !== 0)!;
+    setAnimal(me, "lion");
+    const [mate] = m.players.filter((p) => p.team === 0 && p !== me && p.id !== 0);
+    const [killer, other] = m.players.filter((p) => p.team === 1);
+    only(m, me, mate, killer, other);
+    place(me, 0, 0);
+    me.heading = 0;
+    place(mate, 4, 0);
+    place(killer, 4, 10);
+    killer.heading = Math.PI;
+    // The other rival is nearer, so on its own it would be the one to fight.
+    place(other, -4, 6);
+    for (const p of [mate, killer, other]) p.cpu = false;
+    mate.hp = 1;
+    let downAt = -1;
+    let traded = false;
+    for (let i = 0; i < 4 / STEP; i++) {
+      me.hp = 3;
+      place(killer, 4, 10);
+      place(other, -4, 6);
+      step(m, NO_INPUT, (p) => (p === killer && downAt < 0 ? { ...NO_INPUT, throwPressed: i % 40 === 0 } : NO_INPUT));
+      if (downAt < 0 && m.events.some((e) => e.kind === "ko" && e.player === mate.id)) downAt = m.time;
+      if (downAt >= 0 && m.time - downAt < 1.5 && me.foe === killer.id && me.goalTag === "trade") traded = true;
+    }
+    expect(downAt).toBeGreaterThanOrEqual(0);
+    expect(traded).toBe(true);
+  });
+
+  it("a CPU taking on three alone falls back to a teammate, but squares up to one", () => {
+    function stand(rivals: Array<[number, number]>) {
+      const m = match("deathmatch");
+      const me = m.players.find((p) => p.team === 0 && p.id !== 0)!;
+      setAnimal(me, "lion");
+      const friend = m.players.find((p) => p.team === 0 && p !== me && p.id !== 0)!;
+      const foes = m.players.filter((p) => p.team === 1).slice(0, rivals.length);
+      only(m, me, friend, ...foes);
+      place(me, 0, 0);
+      me.heading = 0;
+      place(friend, 0, -30);
+      for (const p of [friend, ...foes]) p.cpu = false;
+      let regrouped = 0;
+      for (let i = 0; i < 2 / STEP; i++) {
+        me.hp = 2;
+        // (Its Roar would stun them, and a stunned rival is no threat to fall back from.)
+        foes.forEach((f, k) => {
+          place(f, ...rivals[k]);
+          f.stun = 0;
+        });
+        step(m, NO_INPUT, () => NO_INPUT);
+        if (me.goalTag === "regroup") regrouped++;
+      }
+      return { regrouped, toFriend: Math.hypot(me.x - friend.x, me.z - friend.z) };
+    }
+    const three = stand([
+      [-3, 9],
+      [0, 10],
+      [3, 9],
+    ]);
+    expect(three.regrouped).toBeGreaterThan(30);
+    expect(three.toFriend).toBeLessThan(24);
+    const one = stand([[0, 10]]);
+    expect(one.regrouped).toBe(0);
+  });
+});
