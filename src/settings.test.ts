@@ -16,7 +16,7 @@ describe("settings", () => {
 
   it("save and load every setting", () => {
     const store = memory();
-    const s = { ...DEFAULTS, music: 0.3, chimes: false, leftHanded: true, camTurn: "slow" as const, calm: true, dsMode: true, graphics: "high" as const };
+    const s = { ...DEFAULTS, music: 0.3, chimes: false, leftHanded: true, invertFly: true, camTurn: "slow" as const, calm: true, dsMode: true, graphics: "high" as const };
     saveSettings(store, s);
     expect(loadSettings(store)).toEqual(s);
   });

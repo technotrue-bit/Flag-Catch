@@ -1724,7 +1724,7 @@ export function createHud(controls: Controls): Hud {
         return b;
       });
     };
-    type Flag = "muted" | "chimes" | "calm" | "leftHanded" | "bigButtons" | "vibrate" | "aimAssist" | "batterySaver" | "dsMode" | "scoreboard" | "comms" | "overheadNames" | "reduceMotion";
+    type Flag = "muted" | "chimes" | "calm" | "leftHanded" | "bigButtons" | "vibrate" | "aimAssist" | "invertFly" | "batterySaver" | "dsMode" | "scoreboard" | "comms" | "overheadNames" | "reduceMotion";
     const toggle = <K extends Flag>(label: string, key: K) => {
       const t = navigable(el("div", "fc-tog", row(label)));
       t.setAttribute("role", "switch");
@@ -1812,6 +1812,7 @@ export function createHud(controls: Controls): Hud {
           syncRespNote(settings.responsiveness);
           grid.appendChild(respNote);
           toggle("Aim assist", "aimAssist");
+          toggle("Invert flying up/down", "invertFly");
           if (typeof navigator.vibrate === "function" || controls.padConnected) toggle("Vibration", "vibrate");
           link("Keyboard & controller", "CHANGE KEYS", openKeys);
           wideRow();

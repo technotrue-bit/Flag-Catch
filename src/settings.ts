@@ -51,6 +51,8 @@ export interface Settings {
   vibrate: boolean;
   /** Throws bend a little toward a rival in front of you. */
   aimAssist: boolean;
+  /** Flyers: stick down climbs and stick up dives, like pulling back on a plane's control stick. */
+  invertFly: boolean;
   /** Phone held upright: the game on a top screen, the map and controls on a bottom one. */
   dsMode: boolean;
   /** Graphics quality. */
@@ -103,6 +105,7 @@ export const DEFAULTS: Readonly<Settings> = {
   bigButtons: false,
   vibrate: true,
   aimAssist: true,
+  invertFly: false,
   dsMode: false,
   graphics: "high",
   batterySaver: false,
@@ -158,6 +161,7 @@ export function loadSettings(store: Store | null, calmer = false): Settings {
         bigButtons: bool(p.bigButtons, s.bigButtons),
         vibrate: bool(p.vibrate, s.vibrate),
         aimAssist: bool(p.aimAssist, s.aimAssist),
+        invertFly: bool(p.invertFly, s.invertFly),
         dsMode: bool(p.dsMode, s.dsMode),
         graphics: pick(p.graphics, GRAPHICS, s.graphics),
         batterySaver: bool(p.batterySaver, s.batterySaver),
