@@ -605,6 +605,10 @@ export interface Player {
   spotT?: number;
   spotX?: number;
   spotZ?: number;
+  /** When this animal last called for help, and where from: teammates within earshot of that spot heard it. */
+  helpT?: number;
+  helpX?: number;
+  helpZ?: number;
   /** For a person at the controls: seconds they've been heading somewhere on purpose, and which way (smoothed). */
   leadT?: number;
   leadX?: number;
@@ -1635,6 +1639,9 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     spotT: -1e9,
     spotX: 0,
     spotZ: 0,
+    helpT: -1e9,
+    helpX: 0,
+    helpZ: 0,
     leadT: 0,
     leadX: 0,
     leadZ: 0,
@@ -4357,6 +4364,7 @@ function cpuInput(m: Match, p: Player): Input {
       p.goalTag !== "retreat" &&
       p.goalTag !== "regroup" &&
       p.goalTag !== "wingman" &&
+      p.goalTag !== "help" &&
       p.goalTag !== "nemesis" &&
       p.goalTag !== "revive" &&
       p.goalTag !== "humanPing" &&
@@ -6327,6 +6335,32 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
   // Hurt and losing it: back off somewhere it can heal, and lie low there until it has.
   backOff(m, p, sk, enemies, job, add);
 
+  // Outnumbered: it shouts for help, and teammates within earshot hear it.
+  if (!(m.mode === "horde" && p.team === 1) && m.time - (p.helpT ?? -1e9) > 3) {
+    const r = 16 * s;
+    let foes = 0;
+    for (const o of enemies) if (Math.abs(o.x - p.x) < r && Math.abs(o.z - p.z) < r && Math.hypot(o.x - p.x, o.z - p.z) < r) foes++;
+    if (foes >= 2 && foes > countNear(m, p.team, p.x, p.z, r)) {
+      p.helpT = m.time;
+      p.helpX = p.x;
+      p.helpZ = p.z;
+      tryBotCallout(m, p, "help", undefined, true, 1.2);
+    }
+  }
+  // A teammate close by called for help (or a person on the team is plainly in trouble): one or two who aren't in a
+  // fight of their own go to them, coming up alongside.
+  if (!p.medic && p.carrying < 0 && job !== "save" && !(m.mode === "horde" && p.team === 1) && !enemies.some((o) => near(o) < 12 * s)) {
+    const caller = helpCall(m, p);
+    if (caller) {
+      p.mind.helpId = caller.id;
+      const d = near(caller) || 1;
+      const ax = (caller.x - p.x) / d;
+      const az = (caller.z - p.z) / d;
+      const side = p.mind.flankSide || 1;
+      add("help", 84 + p.mind.aggression * 4 - far(caller) * 3, caller.x - ax * 3 + az * side * 3, caller.z - az * 3 - ax * side * 3);
+    }
+  }
+
   if (!p.item) {
     const stationReach = (25 + (p.mind.intent === "scavenge" ? 15 : p.mind.itemGreed * 12)) * s;
     for (const st of m.stations) {
@@ -6412,6 +6446,7 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
   }
   if (best.tag === "regroup" && p.goalTag !== "regroup") tryBotCallout(m, p, "regroup", undefined, true, 1.3);
   if (best.tag === "wingman" && p.goalTag !== "wingman") tryBotCallout(m, p, "ack", undefined, false, 1.4);
+  if (best.tag === "help" && p.goalTag !== "help") tryBotCallout(m, p, "coming", undefined, false, 1.4);
   p.goalTag = best.tag;
   p.foe = best.foe ?? -1;
   p.mind.posted = !!best.post;
@@ -6947,6 +6982,42 @@ function regroupSpot(m: Match, p: Player, enemies: Player[], r: number): [number
   if (!best) return null;
   const d = Math.hypot(best.x - p.x, best.z - p.z) || 1;
   return [best.x - ((best.x - p.x) / d) * 3, best.z - ((best.z - p.z) / d) * 3];
+}
+
+/**
+ * The teammate within earshot who has just called for help, or a person on the team plainly outnumbered, that p should
+ * go to: the nearest one it isn't already beside, so long as two others aren't already on their way.
+ */
+function helpCall(m: Match, p: Player): Player | undefined {
+  const earshot = 40 * mapScale();
+  let best: Player | undefined;
+  let bestD = earshot;
+  for (const t of queryPlayers(m, p.x, p.z, earshot)) {
+    if (t === p || t.team !== p.team || t.out > 0) continue;
+    const d = Math.hypot(t.x - p.x, t.z - p.z);
+    if (d >= bestD || d < 6) continue;
+    const called = t.cpu ? m.time - (t.helpT ?? -1e9) < 4 && Math.hypot((t.helpX ?? 0) - p.x, (t.helpZ ?? 0) - p.z) < earshot : outnumbered(m, t);
+    if (!called || (!(p.goalTag === "help" && p.mind.helpId === t.id) && answering(m, t) >= 2)) continue;
+    [best, bestD] = [t, d];
+  }
+  return best;
+}
+
+/** Whether rivals close round t outnumber its side there, two or more of them. */
+function outnumbered(m: Match, t: Player): boolean {
+  const r = 16 * mapScale();
+  let foes = 0;
+  for (const o of queryPlayers(m, t.x, t.z, r)) {
+    if (o.team !== t.team && o.out <= 0 && o.stun <= 0 && Math.hypot(o.x - t.x, o.z - t.z) < r) foes++;
+  }
+  return foes >= 2 && foes > countNear(m, t.team, t.x, t.z, r);
+}
+
+/** How many of t's teammates are on their way to help it. */
+function answering(m: Match, t: Player): number {
+  let n = 0;
+  for (const o of queryPlayers(m, t.x, t.z, 45 * mapScale())) if (o.team === t.team && o.goalTag === "help" && o.mind.helpId === t.id && o.out <= 0) n++;
+  return n;
 }
 
 /** Whether another medic on p's team is already looking after t. */

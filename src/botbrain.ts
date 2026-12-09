@@ -46,7 +46,9 @@ export type CalloutKind =
   | "spotted"
   | "trade"
   | "regroup"
-  | "nemesis";
+  | "nemesis"
+  | "help"
+  | "coming";
 
 export interface BotSkillShape {
   react: number;
@@ -155,6 +157,9 @@ export interface BotMind {
   beefId: number; // the person it has history with (-1 if none)
   beef: number; // knockouts between them, either way
   nemesisT: number; // seconds left that it goes out of its way to find them
+
+  // Answering a teammate's call for help: who.
+  helpId: number;
 
   // Backing off hurt: where it went to heal, and how much longer it lies low there if nothing comes after it.
   fleeT: number;
@@ -487,6 +492,7 @@ export function createBotMind(
     beefId: -1,
     beef: 0,
     nemesisT: 0,
+    helpId: -1,
     fleeT: 0,
     fleeX: 0,
     fleeZ: 0,
@@ -804,6 +810,8 @@ const CALLOUT_LINES: Record<CalloutKind, readonly string[]> = {
   trade: ["I'll get them!", "Trading!", "Paying that back!", "On them!"],
   regroup: ["Falling back!", "Too many here, regroup!", "Back to the group!", "Need a hand here!"],
   nemesis: ["You again!", "This one's personal!", "I'm coming for you!", "Not this time!", "Twice now. Watch your back!"],
+  help: ["Need a hand here!", "Two on me!", "Help, over here!", "Taking fire!"],
+  coming: ["Coming!", "On my way!", "Hang on, I'm coming!", "Got you!"],
 };
 
 /** The most rivals a bot keeps track of at once; the longest unseen is forgotten first. */
@@ -1028,6 +1036,10 @@ export function scoreBiasForOption(
   if (tag === "wingman") {
     // Team players fall in alongside; loners would rather do their own thing.
     return (0.6 - mind.independence) * 10 + (mind.squadId >= 0 ? 2 : 0) + (mind.archetype === "maverick" || mind.archetype === "flanker" ? -3 : 0);
+  }
+  if (tag === "help") {
+    // Team players answer a call; loners would rather do their own thing, and the aggressive are keen for a fight.
+    return (0.6 - mind.independence) * 8 + (mind.squadId >= 0 ? 2 : 0) + (mind.aggression - 0.5) * 6;
   }
   if (tag === "regroup") {
     // The bold stand their ground longer; the cautious fall back sooner.

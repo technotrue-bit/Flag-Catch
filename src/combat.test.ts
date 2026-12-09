@@ -569,6 +569,63 @@ describe("fights with shape", () => {
     expect(one.regrouped).toBe(0);
   });
 
+  it("a CPU outnumbered calls for help, and two free teammates within earshot come; a third has other things to do", () => {
+    const m = match("deathmatch");
+    const [me, ...mates] = m.players.filter((p) => p.team === 0 && p.id !== 0).slice(0, 4);
+    const foes = m.players.filter((p) => p.team === 1).slice(0, 2);
+    for (const p of [me, ...mates, ...foes]) setAnimal(p, "lion");
+    only(m, me, ...mates, ...foes);
+    place(me, 0, 0);
+    me.heading = 0;
+    mates.forEach((t, k) => {
+      place(t, (k - 1) * 6, -26);
+      t.heading = 0;
+    });
+    for (const f of foes) f.cpu = false;
+    let most = 0;
+    let came = false;
+    for (let i = 0; i < 2 / STEP; i++) {
+      foes.forEach((f, k) => {
+        place(f, k ? 3 : -3, 9);
+        f.stun = 0;
+      });
+      // It stands its ground, so the help has somewhere to come to.
+      place(me, 0, 0);
+      me.hp = 3;
+      step(m, NO_INPUT, () => NO_INPUT);
+      const going = mates.filter((t) => t.goalTag === "help" && t.mind.helpId === me.id);
+      most = Math.max(most, going.length);
+      if (going.some((t) => Math.hypot(t.x - me.x, t.z - me.z) < 16)) came = true;
+    }
+    expect(me.helpT).toBeGreaterThan(0);
+    expect(most).toBe(2);
+    expect(came).toBe(true);
+  });
+
+  it("CPU teammates come to a person who's outnumbered without being asked", () => {
+    const m = match("deathmatch");
+    const person = m.players[0];
+    const mate = m.players.find((p) => p.team === 0 && p.id !== 0)!;
+    const foes = m.players.filter((p) => p.team === 1).slice(0, 2);
+    for (const p of [person, mate, ...foes]) setAnimal(p, "lion");
+    only(m, person, mate, ...foes);
+    person.cpu = false;
+    for (const f of foes) f.cpu = false;
+    place(mate, 0, -26);
+    mate.heading = 0;
+    let going = 0;
+    for (let i = 0; i < 1.5 / STEP; i++) {
+      place(person, 0, 0);
+      foes.forEach((f, k) => {
+        place(f, k ? 3 : -3, 9);
+        f.stun = 0;
+      });
+      step(m, NO_INPUT, () => NO_INPUT);
+      if (mate.goalTag === "help" && mate.mind.helpId === person.id) going++;
+    }
+    expect(going).toBeGreaterThan(30);
+  });
+
   /** A lion on its last hit with a rival lion in its face, a medic teammate a way behind it and home far off. */
   function hurt(mood: "steady" | "bold", rivalHp = 3) {
     const m = match("deathmatch");
