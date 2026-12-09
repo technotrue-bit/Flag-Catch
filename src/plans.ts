@@ -67,6 +67,8 @@ export interface TeamBrain {
   waveT: number;
   stageX: number;
   stageZ: number;
+  /** In Conquest, the point the waves are going in on (-1 for none). */
+  pushCf?: number;
   /** This match's movement: patrol direction and pace, run width, the middle's rhythm and reach. */
   patrolDir: number;
   patrolPace: number;
@@ -155,6 +157,7 @@ export function newBrain(rng: RNG, plan: PlanId, time: number): TeamBrain {
     waveT: time,
     stageX: 0,
     stageZ: 0,
+    pushCf: -1,
     patrolDir: rng() < 0.5 ? -1 : 1,
     patrolPace: 0.25 + rng() * 0.25,
     wideJitter: 0.75 + rng() * 0.5,

@@ -42,7 +42,14 @@ export type CalloutKind =
   | "crown"
   | "swap"
   | "ack"
-  | "gg";
+  | "gg"
+  | "spotted"
+  | "trade"
+  | "regroup"
+  | "nemesis"
+  | "help"
+  | "coming"
+  | "gather";
 
 export interface BotSkillShape {
   react: number;
@@ -103,6 +110,63 @@ export interface BotMind {
   quirkAngle: number; // scan head-pan phase or sightsee offset angle
   sightX: number; // scenic detour world x
   sightZ: number; // scenic detour world z
+
+  // Swimmers commit to a dive and to coming up, and slide along the water between throws, rather than deciding afresh
+  // every frame (which bobbed them up and down) or throwing from one spot at the shore all fight long.
+  diveT: number; // seconds left of a dive it has committed to
+  upT: number; // seconds it stays up (to look and throw) before choosing to go under again
+  shiftT: number; // seconds left sliding along the water to a new spot
+  shiftSide: -1 | 1; // which way along the shore it slides
+  shiftCd: number; // seconds before it moves spot again even without having thrown
+  volley: number; // throws since it last moved spot
+
+  // Medics each look after a teammate of their own rather than all following the same one.
+  patient: number; // player id of the teammate this medic is tending (-1 if none)
+  patientT: number; // seconds before it looks round again for who needs it most
+
+  // Where it holds at an objective (see holdPost in sim.ts): a spot picked for a reason and kept a while, with a step
+  // or two about it now and then, rather than walking a ring round the flag by the clock.
+  postKey: string; // what the spot is for ("" for none)
+  postX: number;
+  postZ: number;
+  postT: number; // seconds before it picks its spot afresh
+  postFX: number; // which way it faces while it holds there (a unit vector; 0, 0 for no way in particular)
+  postFZ: number;
+  posted: boolean; // whether its current goal is that spot
+  stepT: number; // seconds before its next small step about the spot
+  stepX: number; // that step, from the spot
+  stepZ: number;
+
+  // What it knows of its rivals, the way a person keeps track: who it has seen, heard, been hit by or been told about,
+  // and when. A rival it hasn't caught sight of for a few seconds it no longer knows is there.
+  aware: number[]; // rival player ids, most recently noticed last (a handful at most)
+  awareT: number[]; // match time it last noticed each
+
+  // How it aims, the way a person does: the first throw at someone new is rushed and often off, the aim settles the
+  // longer it stays on them, and it shakes for a moment after it's hit. Some lead a moving rival too little, some too much.
+  aimId: number; // the rival it is drawing a bead on (-1 if none)
+  aimT: number; // seconds it has stayed on them
+  aimErr: number; // which way and how far (radians) its first look at them was off
+  shakeT: number; // seconds left rattled from being hit
+  leadBias: number; // how far ahead of a moving rival it throws, against where they'll really be (1 is spot on)
+
+  // Fights with shape: when a teammate goes down close by, it goes straight for whoever did it.
+  tradeId: number; // the rival who just knocked out a teammate near it (-1 if none)
+  tradeT: number; // seconds left to pay them back while they're still busy with the knockout
+
+  // It notices the people in the match: one who keeps knocking it out (or who it keeps knocking out) becomes its rival.
+  beefId: number; // the person it has history with (-1 if none)
+  beef: number; // knockouts between them, either way
+  nemesisT: number; // seconds left that it goes out of its way to find them
+
+  // Answering a teammate's call for help: who.
+  helpId: number;
+
+
+  // Backing off hurt: where it went to heal, and how much longer it lies low there if nothing comes after it.
+  fleeT: number;
+  fleeX: number;
+  fleeZ: number;
 
   seed: number; // uint32 private PRNG state
 }
@@ -400,6 +464,40 @@ export function createBotMind(
     quirkAngle: 0,
     sightX: 0,
     sightZ: 0,
+    diveT: 0,
+    upT: 0,
+    shiftT: 0,
+    shiftSide: 1,
+    shiftCd: 0,
+    volley: 0,
+    patient: -1,
+    patientT: 0,
+    postKey: "",
+    postX: 0,
+    postZ: 0,
+    postT: 0,
+    postFX: 0,
+    postFZ: 0,
+    posted: false,
+    stepT: 0,
+    stepX: 0,
+    stepZ: 0,
+    aware: [],
+    awareT: [],
+    aimId: -1,
+    aimT: 0,
+    aimErr: 0,
+    shakeT: 0,
+    leadBias: 1,
+    tradeId: -1,
+    tradeT: 0,
+    beefId: -1,
+    beef: 0,
+    nemesisT: 0,
+    helpId: -1,
+    fleeT: 0,
+    fleeX: 0,
+    fleeZ: 0,
     seed: hashSeed(matchSeed, playerId),
   };
 
@@ -488,12 +586,14 @@ export function createBotMind(
 
   // Stagger initial decision timer so bots make independent choices asynchronously
   mind.intentTimer = randRange(mind, 0.4, 5.2);
+  // Aces judge a moving rival about right; rookies are all over the place.
+  mind.leadBias = tier === "ace" ? randRange(mind, 0.88, 1.08) : tier === "rookie" ? randRange(mind, 0.55, 1.3) : randRange(mind, 0.72, 1.18);
   mind.mood = computeMood(mind);
   return mind;
 }
 
 export function cloneBotMind(mind: BotMind): BotMind {
-  return { ...mind };
+  return { ...mind, aware: [...(mind.aware ?? [])], awareT: [...(mind.awareT ?? [])] };
 }
 
 /** Derive the bot's live emotional/tactical mood from memory, momentum, and personality. */
@@ -526,6 +626,20 @@ export function stepBotMind(mind: BotMind, dt: number): void {
   }
   if (mind.calloutCd > 0) {
     mind.calloutCd = Math.max(0, mind.calloutCd - dt);
+  }
+  if (mind.diveT > 0) mind.diveT = Math.max(0, mind.diveT - dt);
+  if (mind.upT > 0) mind.upT = Math.max(0, mind.upT - dt);
+  if (mind.shiftT > 0) mind.shiftT = Math.max(0, mind.shiftT - dt);
+  if (mind.shiftCd > 0) mind.shiftCd = Math.max(0, mind.shiftCd - dt);
+  if (mind.patientT > 0) mind.patientT = Math.max(0, mind.patientT - dt);
+  if (mind.postT > 0) mind.postT = Math.max(0, mind.postT - dt);
+  if (mind.stepT > 0) mind.stepT = Math.max(0, mind.stepT - dt);
+  if (mind.shakeT > 0) mind.shakeT = Math.max(0, mind.shakeT - dt);
+  if (mind.nemesisT > 0) mind.nemesisT = Math.max(0, mind.nemesisT - dt);
+  if (mind.fleeT > 0) mind.fleeT = Math.max(0, mind.fleeT - dt);
+  if (mind.tradeT > 0) {
+    mind.tradeT = Math.max(0, mind.tradeT - dt);
+    if (mind.tradeT <= 0) mind.tradeId = -1;
   }
   if (mind.quirkT > 0) {
     mind.quirkT = Math.max(0, mind.quirkT - dt);
@@ -694,7 +808,40 @@ const CALLOUT_LINES: Record<CalloutKind, readonly string[]> = {
   swap: ["Switching to", "Swapping to", "Trying out"],
   ack: ["On it!", "Roger!", "Copy that!", "Right behind you!"],
   gg: ["GG!", "Great match!", "Close one!"],
+  spotted: ["Rival here!", "Eyes on one!", "Heads up, incoming!", "One coming your way!"],
+  trade: ["I'll get them!", "Trading!", "Paying that back!", "On them!"],
+  regroup: ["Falling back!", "Too many here, regroup!", "Back to the group!", "Need a hand here!"],
+  nemesis: ["You again!", "This one's personal!", "I'm coming for you!", "Not this time!", "Twice now. Watch your back!"],
+  help: ["Need a hand here!", "Two on me!", "Help, over here!", "Taking fire!"],
+  coming: ["Coming!", "On my way!", "Hang on, I'm coming!", "Got you!"],
+  gather: ["Group up here!", "Wait up, we go together!", "Stack up first!", "Hold here a sec!"],
 };
+
+/** The most rivals a bot keeps track of at once; the longest unseen is forgotten first. */
+const AWARE_MAX = 10;
+
+/** Note that the bot has just seen, heard or been told of rival `id` at match time `t`. */
+export function noteRival(mind: BotMind, id: number, t: number): void {
+  const i = mind.aware.indexOf(id);
+  if (i >= 0) {
+    mind.awareT[i] = Math.max(mind.awareT[i], t);
+    return;
+  }
+  if (mind.aware.length >= AWARE_MAX) {
+    let old = 0;
+    for (let k = 1; k < mind.awareT.length; k++) if (mind.awareT[k] < mind.awareT[old]) old = k;
+    mind.aware.splice(old, 1);
+    mind.awareT.splice(old, 1);
+  }
+  mind.aware.push(id);
+  mind.awareT.push(t);
+}
+
+/** Whether the bot knows rival `id` is about: noticed within the last `memory` seconds. */
+export function knowsRival(mind: BotMind, id: number, t: number, memory: number): boolean {
+  const i = mind.aware.indexOf(id);
+  return i >= 0 && t - mind.awareT[i] <= memory;
+}
 
 /** Pick a natural, short multiplayer callout line for a bot. */
 export function pickBotCallout(mind: BotMind, kind: CalloutKind, detail?: string): string {
@@ -889,7 +1036,19 @@ export function scoreBiasForOption(
 
   let bias = 0;
 
-  if (tag === "fight" || tag === "brawl" || tag === "shore" || tag === "hunt" || tag === "vendetta") {
+  if (tag === "wingman") {
+    // Team players fall in alongside; loners would rather do their own thing.
+    return (0.6 - mind.independence) * 10 + (mind.squadId >= 0 ? 2 : 0) + (mind.archetype === "maverick" || mind.archetype === "flanker" ? -3 : 0);
+  }
+  if (tag === "help") {
+    // Team players answer a call; loners would rather do their own thing, and the aggressive are keen for a fight.
+    return (0.6 - mind.independence) * 8 + (mind.squadId >= 0 ? 2 : 0) + (mind.aggression - 0.5) * 6;
+  }
+  if (tag === "regroup") {
+    // The bold stand their ground longer; the cautious fall back sooner.
+    return (0.55 - mind.boldness) * 10 + (mind.mood === "cautious" ? 5 : mind.mood === "bold" ? -4 : 0);
+  }
+  if (tag === "fight" || tag === "brawl" || tag === "shore" || tag === "hunt" || tag === "vendetta" || tag === "trade" || tag === "nemesis") {
     bias += (mind.aggression - 0.5) * 16 + (mind.boldness - 0.5) * 6;
     if (mind.intent === "hunt") bias += 8;
     if (mind.mood === "bold") bias += 4;

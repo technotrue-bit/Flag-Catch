@@ -25,6 +25,7 @@ import {
   outposts,
   setMap,
   setWorld,
+  sightHeight,
   surfaceHeight,
   worldBuildingSpots,
 } from "./terrain";
@@ -47,8 +48,10 @@ import {
   chooseRespawnSwap,
   cloneBotMind,
   createBotMind,
+  knowsRival,
   maybeStartQuirk,
   mindRand,
+  noteRival,
   onBotDowned,
   onBotKo,
   pickBotCallout,
@@ -598,6 +601,18 @@ export interface Player {
   healTick: number;
   /** Previous Dive button state for rising-edge Axolotl bomb trigger when held. */
   diveWasHeld: boolean;
+  /** When the other team's CPUs last had eyes on this animal, and where the one who saw it stood: teammates within earshot of that spot hear the callout. */
+  spotT?: number;
+  spotX?: number;
+  spotZ?: number;
+  /** When this animal last called for help, and where from: teammates within earshot of that spot heard it. */
+  helpT?: number;
+  helpX?: number;
+  helpZ?: number;
+  /** For a person at the controls: seconds they've been heading somewhere on purpose, and which way (smoothed). */
+  leadT?: number;
+  leadX?: number;
+  leadZ?: number;
   /** Individual autonomous AI personality, memory, mood, and tactical intent. */
   mind: BotMind;
 }
@@ -1621,6 +1636,15 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     healTarget: -1,
     healTick: 0,
     diveWasHeld: false,
+    spotT: -1e9,
+    spotX: 0,
+    spotZ: 0,
+    helpT: -1e9,
+    helpX: 0,
+    helpZ: 0,
+    leadT: 0,
+    leadX: 0,
+    leadZ: 0,
     mind: createBotMind(1, id, def.style),
   };
 }
@@ -1801,7 +1825,8 @@ export function restoreMatch(m: Match, raw: unknown): boolean {
     // v1.0 rule: enforce Axolotl-only medic even when restoring older checkpoints.
     p.medic = isMedicAnimal(p.def.id);
     if (saved.mind && typeof saved.mind === "object" && typeof saved.mind.seed === "number") {
-      p.mind = cloneBotMind(saved.mind);
+      // Anything a save from an older version lacks starts out as it does in a new match.
+      p.mind = cloneBotMind({ ...fresh.mind, ...saved.mind });
     } else {
       p.mind = createBotMind(1, p.id, p.def.style);
     }
@@ -1878,6 +1903,7 @@ function queryPlayers(m: Match, x: number, z: number, radius: number): Player[] 
  * other real player (see MatchOptions.seats).
  */
 export function step(m: Match, human: Input, others?: (p: Player) => Input): void {
+  stepTick++;
   m.events.length = 0;
   if (m.over) return;
   m.time += STEP;
@@ -1899,11 +1925,14 @@ export function step(m: Match, human: Input, others?: (p: Player) => Input): voi
       planTeam(m, team);
     }
   }
+  people.length = 0;
+  for (const p of m.players) if (!p.cpu) people.push(p);
   for (const p of m.turn) {
     if (p.out > 9000) continue; // Parked Horde wave enemy
     if (p.cpu) stepBotMind(p.mind, STEP);
     const input = p.cpu ? cpuInput(m, p) : p.id === 0 || !others ? human : others(p);
     movePlayer(m, p, input);
+    if (!p.cpu) trackLead(p);
   }
   stepFires(m);
   stepMiniFish(m);
@@ -3386,6 +3415,11 @@ function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number, power 
   if (owner && owner.team !== p.team) {
     p.damageLog.push({ by: owner.id, at: m.time });
     if (p.damageLog.length > 10) p.damageLog.shift();
+    // Whatever it was looking at, it knows who just hit it; and the hit knocks its aim off, so it has to settle again.
+    noteRival(p.mind, owner.id, m.time);
+    p.mind.shakeT = 1.2;
+    p.mind.aimT = 0;
+    p.mind.aimErr = (mindRand(p.mind) < 0.5 ? -1 : 1) * (0.9 + mindRand(p.mind) * 1.2);
   }
 
   p.hp = Math.max(0, Math.round((p.hp - dmg) * 2) / 2);
@@ -3410,6 +3444,8 @@ function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number, power 
   p.killedBy = owner ? owner.id : -1;
   if (p.cpu) onBotDowned(p.mind, owner ? owner.id : -1);
   if (owner && owner.cpu && owner.id !== p.id) onBotKo(owner.mind, p.id);
+  if (owner && owner.team !== p.team && !(m.mode === "horde" && p.team === 1)) callTrade(m, p, owner);
+  if (owner && owner.team !== p.team) noteBeef(m, p, owner);
   const wasCrown = p.id === m.crownHolder;
   m.events.push({ kind: "pop", x: p.x, y: p.y + 0.8, z: p.z, player: p.id, by });
   m.events.push({ kind: "ko", x: p.x, y: p.y + 0.8, z: p.z, player: p.id, by });
@@ -4313,7 +4349,9 @@ export function nearestBase(m: Match, team: Team, x: number, z: number): Base {
 function cpuInput(m: Match, p: Player): Input {
   const sk = p.skill ?? m.tierSkills[p.team][p.mind.tier];
   p.thinkCd -= STEP;
+  let thought = false;
   if (p.thinkCd <= 0) {
+    thought = true;
     p.thinkCd = sk.react * (0.8 + m.rng() * 0.4);
     const [gx, gz] = cpuGoal(m, p, sk);
     elbowRoom(m, p);
@@ -4324,9 +4362,13 @@ function cpuInput(m: Match, p: Player): Input {
       !p.pressed &&
       p.goalTag !== "guard" &&
       p.goalTag !== "retreat" &&
+      p.goalTag !== "regroup" &&
+      p.goalTag !== "wingman" &&
+      p.goalTag !== "help" &&
+      p.goalTag !== "nemesis" &&
       p.goalTag !== "revive" &&
       p.goalTag !== "humanPing" &&
-      p.goalTag !== "stage" &&
+      !p.goalTag.startsWith("stage") &&
       p.foe < 0 &&
       !(wetBias(m, p) > 0 && !wet(m, p.x, p.z)) &&
       !(m.mode === "horde" && p.team === 1);
@@ -4367,7 +4409,7 @@ function cpuInput(m: Match, p: Player): Input {
     dz /= l;
   }
   // Carriers and the badly hurt steer around enemies in the way.
-  if (sk.tactics > 0 && (p.carrying >= 0 || p.goalTag === "retreat")) {
+  if (sk.tactics > 0 && (p.carrying >= 0 || p.goalTag === "retreat" || p.goalTag === "regroup")) {
     let ax = 0;
     let az = 0;
     m.spatial.forEachNear(m.players, p.x, p.z, 11, (o) => {
@@ -4395,6 +4437,13 @@ function cpuInput(m: Match, p: Player): Input {
   }
   let throttle = Math.min(1, d / 4) * sk.pace;
   let jump = false;
+  // Holding a spot: once there, turn to face the way trouble comes from rather than whichever way it walked in.
+  if (p.mind.posted && d < 1.2 && p.foe < 0 && p.carrying < 0 && !flies(p.def) && (p.mind.postFX || p.mind.postFZ) && p.mind.quirk === "none") {
+    const off = Math.abs(wrapAngle(Math.atan2(p.mind.postFX, p.mind.postFZ) - p.heading));
+    dx = p.mind.postFX;
+    dz = p.mind.postFZ;
+    throttle = off > 0.3 ? 0.1 : 0;
+  }
   // Apply active human micro-quirks (brief tactical horizon scan, scenic pace, or celebratory victory hops)
   if (p.mind.quirk === "scan" && p.mind.quirkT > 0 && p.carrying < 0) {
     const pan = Math.sin(m.time * 4.2 + p.mind.wanderAngle) * p.mind.quirkAngle;
@@ -4456,7 +4505,29 @@ function cpuInput(m: Match, p: Player): Input {
     const prefRange = botStandoffRange(p.mind, 7);
     const backDist = clamp(prefRange * 0.62, 4.4, 5.8);
     const holdDist = holdWaterEdge ? 15 : clamp(prefRange * 1.22, 8.5, 11.8);
-    if (fd < backDist) {
+    // A swimmer that has just thrown from the water, or held one spot a couple of seconds, slides along the water to a
+    // new spot (often under it) before the next throw, the way a person shoots and moves, rather than throwing from
+    // one spot at the shore all fight long.
+    const shifting = holdWaterEdge && wet(m, p.x, p.z) && p.mind.shiftT > 0;
+    /** Across the line to the rival, easing off if they're close and in if they're far, so the next throw reaches. */
+    const slide = (aimX: number, aimZ: number): [number, number] => {
+      const keep = fd < 6 ? -0.5 : fd < 8 ? -0.3 : fd > 12 ? 0.35 : 0;
+      let side = p.mind.shiftSide;
+      let sx = aimZ * side + aimX * keep;
+      let sz = -aimX * side + aimZ * keep;
+      if (!inWorld(p.x + sx * 3, p.z + sz * 3) || !wet(m, p.x + sx * 3, p.z + sz * 3)) {
+        // The water (or the world) runs out this way: slide the other way.
+        side = p.mind.shiftSide = side === 1 ? -1 : 1;
+        sx = aimZ * side + aimX * keep;
+        sz = -aimX * side + aimZ * keep;
+      }
+      const l = Math.hypot(sx, sz) || 1;
+      throttle = 0.9 * sk.pace;
+      return [sx / l, sz / l];
+    };
+    if (fd < backDist && shifting) {
+      [dx, dz] = slide(fx / fd, fz / fd);
+    } else if (fd < backDist) {
       [dx, dz] = [-fx / fd, -fz / fd];
       throttle = 0.7 * sk.pace;
       if (holdWaterEdge && wet(m, p.x, p.z) && !wet(m, p.x + dx * 3, p.z + dz * 3)) {
@@ -4465,11 +4536,19 @@ function cpuInput(m: Match, p: Player): Input {
         [dx, dz] = steerAlongGround(m, p, dx, dz, false);
       }
     } else if (fd < holdDist) {
-      const [ax, az] = lead(foe);
-      const al = Math.hypot(ax - p.x, az - p.z) || 1;
-      let aimX = (ax - p.x) / al;
-      let aimZ = (az - p.z) / al;
-      const readyToThrow = holdWaterEdge && m.mode === "deathmatch" ? fd < 15.5 : p.throwCd <= 0.42 && fd < 15.5;
+      // Nothing to line up on while the rival is under water: keep moving until it comes up.
+      const readyToThrow = !shifting && !foe.diving && (holdWaterEdge && m.mode === "deathmatch" ? fd < 15.5 : p.throwCd <= 0.42 && fd < 15.5);
+      // Ready to throw, it turns to where it means to throw; otherwise it heads for where the rival is going.
+      let aimX: number;
+      let aimZ: number;
+      if (readyToThrow) {
+        const [aim] = botAim(p, foe, sk);
+        [aimX, aimZ] = [Math.sin(aim), Math.cos(aim)];
+      } else {
+        const [ax, az] = lead(foe);
+        const al = Math.hypot(ax - p.x, az - p.z) || 1;
+        [aimX, aimZ] = [(ax - p.x) / al, (az - p.z) / al];
+      }
       // Individualized duel circle-strafing when holding mid-range so bots don't stand stiffly
       if (!readyToThrow && fd > backDist + 0.8 && sk.dodge > 0.15) {
         const st = botStrafeOffset(p.mind, m.time);
@@ -4496,14 +4575,26 @@ function cpuInput(m: Match, p: Player): Input {
         dz /= l;
         throttle = Math.max(throttle, 0.45 * sk.pace);
       }
+      if (shifting) [dx, dz] = slide(aimX, aimZ);
+      else if (holdWaterEdge && wet(m, p.x, p.z) && readyToThrow && fd < 12.5) {
+        // In range from the water: hold this spot and turn to throw, rather than creeping back in to the one bit of
+        // water nearest the rival after every move.
+        const [aim, tol] = botAim(p, foe, sk);
+        [dx, dz] = [Math.sin(aim), Math.cos(aim)];
+        throttle = Math.abs(wrapAngle(aim - p.heading)) > Math.min(0.14, tol * 0.8) ? 0.08 : 0;
+        aimingAcrossEdge = true;
+      }
       const stepCrossesEdge = holdWaterEdge
         ? wet(m, p.x, p.z) && !wet(m, p.x + dx * 2.5, p.z + dz * 2.5)
         : p.def.cls === "land" && !m.field.isWater(p.x, p.z) && (wet(m, p.x + dx * 2.5, p.z + dz * 2.5) || m.field.isWater(p.x + dx * 2.5, p.z + dz * 2.5));
       if (stepCrossesEdge) {
         if (readyToThrow) {
           // Turn cleanly toward the rival to fire without crossing the shoreline; once lined up, hold steady to shoot.
-          const aimOff = Math.abs(wrapAngle(Math.atan2(dx, dz) - p.heading));
-          throttle = aimOff > 0.14 ? 0.08 : 0;
+          // Lined up means on the point the trigger checks: lead() sits 3 m along a rival's heading even when they
+          // stand still, and holding steady on that left a swimmer frozen beside a rival, never throwing.
+          const [aim, tol] = botAim(p, foe, sk);
+          [dx, dz] = [Math.sin(aim), Math.cos(aim)];
+          throttle = Math.abs(wrapAngle(aim - p.heading)) > Math.min(0.14, tol * 0.8) ? 0.08 : 0;
           aimingAcrossEdge = true;
         } else {
           // Between throws, weave along the shoreline instead of sitting frozen.
@@ -4556,7 +4647,14 @@ function cpuInput(m: Match, p: Player): Input {
   const shot = p.dodgeCd <= 0 && !p.diving ? incoming(m, p) : undefined;
   if (shot) {
     p.dodgeCd = 0.7;
-    if (m.rng() < clamp(sk.dodge * p.mind.dodgeReflex, 0.05, 0.96)) {
+    // A shot it can see coming it can try to get out of the way of, and it sees where that came from. One from behind
+    // it mostly can't, unless it already knew someone was back there.
+    const sv = Math.hypot(shot.vx, shot.vz) || 1;
+    const sees = flies(p.def) || p.mind.quirk === "scan" || (Math.sin(p.heading) * -shot.vx + Math.cos(p.heading) * -shot.vz) / sv > -0.2;
+    const thrower = m.players[shot.owner];
+    if (sees && thrower && thrower.team !== p.team) noteRival(p.mind, thrower.id, m.time);
+    const odds = sees ? 1 : thrower && knowsRival(p.mind, thrower.id, m.time, 2) ? 0.45 : 0.15;
+    if (m.rng() < clamp(sk.dodge * p.mind.dodgeReflex * odds, 0.05, 0.96)) {
       const low = shot.skidding || shot.y - m.field.surfaceAt(shot.x, shot.z) < 1.4;
       if (low && p.onSurface && p.def.cls === "land") p.dodgeJump = 0.15;
       else {
@@ -4657,6 +4755,13 @@ function cpuInput(m: Match, p: Player): Input {
   // Lava Loop: steer round the lava rather than into it.
   if (m.world.liquid === "lava" && p.medium !== "air") [dx, dz] = avoidLava(m, p, dx, dz);
 
+  // Drawing a bead: a new rival starts the aim afresh, a little off one way or the other, and it settles from there.
+  if (p.foe !== p.mind.aimId) {
+    p.mind.aimId = p.foe;
+    p.mind.aimT = 0;
+    p.mind.aimErr = (mindRand(p.mind) < 0.5 ? -1 : 1) * (0.9 + mindRand(p.mind) * 1.2);
+  } else if (p.foe >= 0 && p.stun <= 0) p.mind.aimT += STEP;
+
   // Throw / primary attack & kit specials when targets line up. Flyers spray confetti instead.
   const flyer = flies(p.def);
   let throwPressed = false;
@@ -4673,18 +4778,20 @@ function cpuInput(m: Match, p: Player): Input {
         const oz = o.z - p.z;
         const od = Math.hypot(ox, oz);
         if (od > attackRange || od < 0.6) return;
-        let ax = o.x;
-        let az = o.z;
-        if (sk.leads && p.def.weapon !== "bash") {
-          const t = od / tune.throwSpeed;
-          ax += (Math.sin(o.heading) * o.speed + o.kx) * t;
-          az += (Math.cos(o.heading) * o.speed + o.kz) * t;
+        if (p.def.weapon === "bash") {
+          const [ax, az] = aimPoint(p, o, sk);
+          if (Math.abs(wrapAngle(Math.atan2(ax - p.x, az - p.z) - p.heading)) > 0.65) return;
+        } else {
+          // Nowhere near facing them: no throw at them however its aim is off.
+          if (Math.abs(wrapAngle(Math.atan2(ox, oz) - p.heading)) > 1.5) return;
+          const [aim, tol] = botAim(p, o, sk);
+          if (Math.abs(wrapAngle(aim - p.heading)) > tol) return;
         }
-        const off = Math.abs(wrapAngle(Math.atan2(ax - p.x, az - p.z) - p.heading));
-        if (off > (p.def.weapon === "bash" ? 0.65 : sk.aimTol)) return;
-        const grudgeKeen = o.id === p.mind.grudgeId && p.mind.grudgeT > 0 ? 1.35 : 1;
+        const grudgeKeen = (o.id === p.mind.grudgeId && p.mind.grudgeT > 0) || (o.id === p.mind.beefId && p.mind.nemesisT > 0) ? 1.35 : 1;
         const keen = (o.carrying >= 0 ? 2.4 : o.hp <= 1 ? 1.4 : 1) * (o.id === p.foe ? 1.5 : 1) * grudgeKeen;
-        throwPressed = m.rng() < sk.throwRate * keen * Math.max(0.28, m.aggro) * p.mind.triggerHappy;
+        // Rattled, it lets fly quicker as well as looser.
+        const rattled = p.mind.shakeT > 0 ? 1.4 : 1;
+        throwPressed = m.rng() < sk.throwRate * keen * Math.max(0.28, m.aggro) * p.mind.triggerHappy * rattled;
         return false;
       });
     }
@@ -4747,15 +4854,21 @@ function cpuInput(m: Match, p: Player): Input {
     }
   }
   // Only divers duck, and never stay underwater while actively exiting water onto dry land.
-  const ducks = () =>
-    p.foe >= 0 && wet(m, p.x, p.z)
-      ? !!incoming(m, p) || threatened(m, p) || (p.hp < p.maxHp && p.breath > 2)
-      : threatened(m, p);
-  const dive =
-    !flyer &&
-    p.def.dive &&
-    (!wantsLand || wet(m, p.x + dx * 3, p.z + dz * 3)) &&
-    ((ducks() && m.rng() < sk.dodge + 0.3) || (p.carrying >= 0 && p.breath > 2.5));
+  const dive = !flyer && p.def.dive && cpuDive(m, p, sk, shot, thought, !wantsLand || wet(m, p.x + dx * 3, p.z + dz * 3));
+  // After two or three throws from the water, or a few seconds on one spot, a swimmer in a fight moves to a new spot.
+  if (holdWaterEdge && p.foe >= 0 && wet(m, p.x, p.z) && p.mind.shiftT <= 0) {
+    if (throwPressed) p.mind.volley++;
+    const volleyDone = throwPressed && p.mind.volley >= 2 + Math.floor(mindRand(p.mind) * 2);
+    if (volleyDone || p.mind.shiftCd <= 0) {
+      p.mind.volley = 0;
+      p.mind.shiftT = 0.8 + mindRand(p.mind) * 0.6;
+      // Mostly on the same way round, so it works its way along rather than back and forth over one spot.
+      if (mindRand(p.mind) < 0.25) p.mind.shiftSide = p.mind.shiftSide === 1 ? -1 : 1;
+      // Divers often slip under on the way and come up somewhere new.
+      if (p.def.dive && p.breath > 2.6 && mindRand(p.mind) < 0.55) p.mind.diveT = Math.min(p.mind.shiftT, p.breath - 0.8);
+      p.mind.shiftCd = p.mind.shiftT + 3 + mindRand(p.mind) * 1.5;
+    }
+  }
   const useItem = p.item !== null && (sk.itemSmart ? cpuWantsItem(m, p, d) : p.itemHeld > 2 + ((p.id % Math.max(1, m.players.length / 2)) % 5));
   const plant = p.medic && cpuWantsPlant(m, p);
   // Conquest defenders, tacticians, and pushers deploy mini rocket towers around owned or contested flags.
@@ -4768,6 +4881,39 @@ function cpuInput(m: Match, p: Player): Input {
     m.controlFlags.some((cf) => (cf.owner === p.team || cf.contested) && Math.hypot(cf.x - p.x, cf.z - p.z) < 28) &&
     m.rng() < towerChance;
   return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, bomb, useItem, plant, fire, special, tower };
+}
+
+/**
+ * Whether a CPU diver is under water this frame. Like a person it commits: it ducks a shot it sees coming, or slips
+ * under when shots are flying about or it's hurt in a fight, stays down a beat, then stays up long enough to look
+ * round and throw before it goes under again. (Choosing afresh every frame had swimmers bob up and down about twice
+ * a second.) A carrier stays under while its breath lasts and goes back down once it has caught its breath.
+ */
+function cpuDive(m: Match, p: Player, sk: Skill, shot: Firecracker | undefined, thought: boolean, may: boolean): boolean {
+  const mind = p.mind;
+  if (!may || !wet(m, p.x, p.z)) {
+    mind.diveT = 0;
+    return false;
+  }
+  if (p.carrying >= 0) return p.diving ? p.breath > 0.5 : p.breath > 3;
+  if (mind.diveT > 0 && p.breath > 0.35) return true;
+  if (p.diving) {
+    // Coming up: it stays up a while to look round and throw.
+    mind.diveT = 0;
+    mind.upT = 0.9 + mindRand(mind) * 1.1;
+    return false;
+  }
+  const hold = (lo: number, hi: number): boolean => {
+    mind.diveT = Math.min(lo + mindRand(mind) * (hi - lo), Math.max(0, p.breath - 0.5));
+    return mind.diveT > 0.3;
+  };
+  // A shot about to land: duck it, if it's seen in time, and come straight back up to answer it.
+  if (shot && mindRand(mind) < clamp(sk.dodge + 0.25, 0.1, 0.95)) return hold(0.45, 0.85);
+  if (!thought || mind.upT > 0 || p.breath < 2.5) return false;
+  // Shots flying about, or hurt in a fight: the warier it is, the likelier it slips under for a while.
+  const pressed = threatened(m, p) || (p.foe >= 0 && p.hp < p.maxHp);
+  if (pressed && mindRand(mind) < 0.15 + (1 - mind.boldness) * 0.35) return hold(1.0, 2.0);
+  return false;
 }
 
 /**
@@ -5028,6 +5174,67 @@ function rethink(m: Match, team: Team, sk: Skill): void {
   switchPlan(b, m.rng, pickPlan(m.rng, { behind: theirs - own, late, tactics: sk.tactics, vs }, avoid), m.time, m.scores);
 }
 
+/**
+ * Pushes on a point in waves, as a team of people plays Conquest: the pushers sent for the frontline point (when it
+ * isn't theirs) meet at a spot about 48 m short of it, on their own side, and go in together once most of them are
+ * there, after 9 s at the longest, or at once when teammates are already fighting on the point. Once the wave is spent
+ * (the point taken, or few of them left up there) the next one gathers.
+ */
+function conquestWave(m: Match, team: Team, front: ControlFlag | undefined, free: Player[]): void {
+  const b = m.brains[team];
+  if (!front || front.owner === team) {
+    b.pushCf = -1;
+    b.wave = "go";
+    return;
+  }
+  const group = free.filter((p) => p.out <= 0 && p.jobTarget === front.id && p.conquestRole === "pusher");
+  if (b.pushCf !== front.id) {
+    b.pushCf = front.id;
+    startGather(m, team, front);
+    return;
+  }
+  if (b.wave === "gather") {
+    const there = group.filter((p) => Math.hypot(p.x - b.stageX, p.z - b.stageZ) < 18).length;
+    if (there >= Math.max(2, Math.ceil(group.length * 0.6)) || m.time - b.waveT > 9 || front.capCount[team] >= 2) {
+      b.wave = "go";
+      b.waveT = m.time;
+      const caller = group.find((p) => Math.hypot(p.x - b.stageX, p.z - b.stageZ) < 18);
+      if (caller && there >= 2) tryBotCallout(m, caller, "push", front.name, true, 1.4);
+    }
+  } else if (m.time - b.waveT > 12 && group.filter((p) => Math.hypot(p.x - front.x, p.z - front.z) < 40).length < 2) {
+    startGather(m, team, front);
+  }
+}
+
+/** A new wave on the point: where its pushers meet, 44-56 m short of it on the side their own ground is. */
+function startGather(m: Match, team: Team, front: ControlFlag): void {
+  const b = m.brains[team];
+  b.wave = "gather";
+  b.waveT = m.time;
+  // From the nearest point of theirs, or home.
+  let fx = m.bases.find((x) => x.team === team)?.x ?? 0;
+  let fz = m.bases.find((x) => x.team === team)?.z ?? 0;
+  let best = Infinity;
+  for (const cf of m.controlFlags) {
+    const d = Math.hypot(cf.x - front.x, cf.z - front.z);
+    if (cf.owner === team && d < best) [best, fx, fz] = [d, cf.x, cf.z];
+  }
+  const d = Math.hypot(fx - front.x, fz - front.z) || 1;
+  const ux = (fx - front.x) / d;
+  const uz = (fz - front.z) / d;
+  [b.stageX, b.stageZ] = [front.x + ux * 48, front.z + uz * 48];
+  for (let k = 0; k < 6; k++) {
+    const r = 44 + m.rng() * 12;
+    const side = (m.rng() - 0.5) * 24;
+    const x = front.x + ux * r + uz * side;
+    const z = front.z + uz * r - ux * side;
+    if (inWorld(x, z) && !isWater(x, z) && !isLava(x, z)) {
+      [b.stageX, b.stageZ] = [x, z];
+      break;
+    }
+  }
+}
+
 /** Where a wave of raiders meets before going in together: the far side of the middle, somewhere new each time. */
 function stagePoint(m: Match, team: Team, lane: number): [number, number] {
   const flip = team === 0 ? 1 : -1;
@@ -5180,6 +5387,7 @@ function planTeam(m: Match, team: Team): void {
         pushIdx++;
       }
     }
+    conquestWave(m, team, frontlineFlag, free);
     return;
   }
 
@@ -5315,23 +5523,113 @@ function escortSpot(m: Match, p: Player, c: Player): [number, number] {
   return [c.x + (hx / len) * 7 + (hz / len) * 3 * side, c.z + (hz / len) * 7 - (hx / len) * 3 * side];
 }
 
-/** A guard walks a ring in front of its base, so it's always on the move and covers every side. Each team walks it its own way. */
-function patrolSpot(m: Match, p: Player, b: Base): [number, number] {
+/** Counts calls to step(), so answers worked out once in a step (see pointsNow) are never used in another. */
+let stepTick = 0;
+const pointsCache = new WeakMap<Match, { tick: number; quiet: Int8Array; threat: Float64Array; known: Uint8Array }>();
+
+/** This step's answers about Conquest points, worked out once whichever bot asks first: they're the same for all. */
+function pointsNow(m: Match): { quiet: Int8Array; threat: Float64Array; known: Uint8Array } {
+  const n = m.controlFlags.length * 2;
+  let c = pointsCache.get(m);
+  if (!c || c.quiet.length !== n) {
+    c = { tick: stepTick, quiet: new Int8Array(n), threat: new Float64Array(n * 2), known: new Uint8Array(n) };
+    pointsCache.set(m, c);
+  } else if (c.tick !== stepTick) {
+    c.tick = stepTick;
+    c.quiet.fill(0);
+    c.known.fill(0);
+  }
+  return c;
+}
+
+/** Whether `team` holds point `cf` with no rival near enough to threaten it. */
+function quietPoint(m: Match, team: Team, cf: ControlFlag): boolean {
+  if (cf.owner !== team || cf.contested || cf.capCount[team === 0 ? 1 : 0] > 0) return false;
+  const c = pointsNow(m);
+  const k = cf.id * 2 + team;
+  if (!c.quiet[k]) c.quiet[k] = countNear(m, team === 0 ? 1 : 0, cf.x, cf.z, cf.capRadius + 25) === 0 ? 1 : 2;
+  return c.quiet[k] === 1;
+}
+
+/**
+ * How many of p's teammates already hold point `cf` as defenders ahead of p: all of them while p is still on its way,
+ * and once p is there too, those with a lower id (so it's settled which stay).
+ */
+function holdersAhead(m: Match, p: Player, cf: ControlFlag): number {
+  const r = cf.capRadius + 10;
+  const there = Math.hypot(p.x - cf.x, p.z - cf.z) < r;
+  let n = 0;
+  for (const o of queryPlayers(m, cf.x, cf.z, r)) {
+    if (o === p || o.team !== p.team || o.out > 0 || o.conquestRole !== "defender" || (there && o.id > p.id)) continue;
+    if (Math.hypot(o.x - cf.x, o.z - cf.z) < r) n++;
+  }
+  return n;
+}
+
+/** The nearest point p's team doesn't hold, or holds but is under attack: where the fight is. */
+function conquestFront(m: Match, p: Player): ControlFlag | undefined {
+  let best: ControlFlag | undefined;
+  let bestD = Infinity;
+  for (const cf of m.controlFlags) {
+    if (quietPoint(m, p.team, cf)) continue;
+    const d = Math.hypot(cf.x - p.x, cf.z - p.z);
+    if (d < bestD) [best, bestD] = [cf, d];
+  }
+  return best;
+}
+
+/**
+ * The way trouble comes at point `cf` from, for `team` holding or taking it: the nearest rival close by, else the
+ * nearest point the team doesn't hold, else the rivals' home.
+ */
+function pointThreat(m: Match, team: Team, cf: ControlFlag): [number, number] {
+  const c = pointsNow(m);
+  const k = cf.id * 2 + team;
+  if (!c.known[k]) {
+    [c.threat[k * 2], c.threat[k * 2 + 1]] = pointThreatNow(m, team, cf);
+    c.known[k] = 1;
+  }
+  return [c.threat[k * 2], c.threat[k * 2 + 1]];
+}
+
+function pointThreatNow(m: Match, team: Team, cf: ControlFlag): [number, number] {
+  let tx = 0;
+  let tz = 0;
+  let best = 50;
+  for (const o of queryPlayers(m, cf.x, cf.z, 50)) {
+    if (o.team === team || o.out > 0) continue;
+    const d = Math.hypot(o.x - cf.x, o.z - cf.z);
+    if (d < best) [best, tx, tz] = [d, o.x - cf.x, o.z - cf.z];
+  }
+  if (tx || tz) return [tx, tz];
+  best = Infinity;
+  for (const c of m.controlFlags) {
+    if (c === cf || c.owner === team) continue;
+    const d = Math.hypot(c.x - cf.x, c.z - cf.z);
+    if (d < best) [best, tx, tz] = [d, c.x - cf.x, c.z - cf.z];
+  }
+  if (tx || tz) return [tx, tz];
+  const home = m.bases.find((b) => b.team !== team);
+  return home ? [home.x - cf.x, home.z - cf.z] : [0, 0];
+}
+
+/**
+ * A guard's spot in front of its base: out towards where thieves have been coming from (or the one it can see coming),
+ * each guard on its own spot. Each team stands its guards a little differently.
+ */
+function guardPost(m: Match, p: Player, b: Base, enemies: Player[]): PostSpec {
   const s = mapScale();
   const brain = m.brains[b.team];
   const flip = b.team === 0 ? 1 : -1;
-  // Turned round the middle for the north team, so both sides patrol alike; shifted towards where thieves come from.
+  // Shifted towards where thieves come from; turned round the middle for the north team, so both sides stand alike.
   const cx = b.x + brain.threatX * 0.5;
   const cz = b.z - flip * 5 * s;
   const r = 9 * s * PLANS[brain.plan].ring;
-  const a = m.time * brain.patrolPace * brain.patrolDir + p.lane * Math.PI * 2 + 0.7;
-  let x = cx + flip * Math.cos(a) * r;
-  let z = cz + flip * Math.sin(a) * r * 0.7;
-  if (p.def.cls !== "air" && (isWater(x, z) || isLava(x, z))) {
-    x = cx + (x - cx) * 0.5;
-    z = cz + (z - cz) * 0.5;
-  }
-  return [x, z];
+  let tx = brain.threatX;
+  let tz = -flip * 25 * s;
+  const coming = nearest(b, enemies, 45 * s);
+  if (coming) [tx, tz] = [coming.x - b.x, coming.z - b.z];
+  return { key: "guard", cx, cz, rMin: r * 0.3, rMax: r * 1.05, tx, tz, hold: [5, 10] };
 }
 
 /** The middle: each on its own lane, sweeping forward and back to the team's own rhythm; pushier plans sit further up. */
@@ -5550,6 +5848,23 @@ interface Option {
   z: number;
   /** The rival this option squares up to, if it's a fight. */
   foe?: number;
+  /** For holding a spot at an objective: worked out (see holdPost) only if this option wins. */
+  post?: PostSpec;
+}
+
+/** An objective to hold a spot at: round (cx, cz), rMin to rMax out, facing (tx, tz), the way trouble comes from. */
+interface PostSpec {
+  key: string;
+  cx: number;
+  cz: number;
+  rMin: number;
+  rMax: number;
+  tx: number;
+  tz: number;
+  /** Seconds to keep the spot before picking afresh. */
+  hold: [number, number];
+  /** Swimmers keep to the water for this one. */
+  swim?: boolean;
 }
 
 /**
@@ -5568,6 +5883,11 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
   const shared = (o: { x: number; z: number }, max: number) => sk.coord === 0 || fewCloser(m, p, o, Math.max(1, Math.round((max * sk.coord) / 3)));
   const opts: Option[] = [];
   const add = (tag: string, score: number, x: number, z: number, foe?: number) => opts.push({ tag, score, x, z, foe });
+  /** An option to hold a spot at an objective; until it wins, the spot counts as the one it holds now or the middle. */
+  const addPost = (tag: string, score: number, post: PostSpec) => {
+    const mine = p.mind.postKey === post.key && Math.hypot(p.mind.postX - post.cx, p.mind.postZ - post.cz) <= post.rMax + 4;
+    opts.push({ tag, score, x: mine ? p.mind.postX : post.cx, z: mine ? p.mind.postZ : post.cz, post });
+  };
   const flyer = flies(p.def);
   /** Where to take on rival `o` from: flyers swoop through, everyone else squares up at throwing range. */
   const fightAt = (o: Player): [number, number] => (flyer ? lead(o) : standoff(p, o, 7));
@@ -5596,7 +5916,9 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
   // A new raid starts a new run.
   if (job !== "raid") p.runFor = "";
   const enemyPool = m.spatial.active ? queryPlayers(m, p.x, p.z, 55 * s) : m.players;
-  const enemies = enemyPool.filter((o) => o.team !== p.team && (m.mode === "deathmatch" ? o.stun < 2 : o.stun <= 0) && o.out <= 0);
+  const around = enemyPool.filter((o) => o.team !== p.team && (m.mode === "deathmatch" ? o.stun < 2 : o.stun <= 0) && o.out <= 0);
+  // Only the rivals it knows are there: seen, heard, been hit by or told about. (Horde waves just come on.)
+  const enemies = m.mode === "horde" && p.team === 1 ? around : noticeRivals(m, p, sk, around);
 
   // Independent per-bot tactical re-evaluation on its own staggered timer
   if (p.mind.intentTimer <= 0) {
@@ -5702,16 +6024,23 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
     const pk = m.pockets[p.mind.pocketId];
     const swimmer = wetBias(m, p) > 0;
     if (pk && (!swimmer || wet(m, pk.x, pk.z))) {
-      const ang = p.mind.wanderAngle + m.time * 0.18 + (p.id % 5) * 1.25;
-      const px = clamp(pk.x + Math.cos(ang) * (pk.r * 0.55), 8 - WORLD_HALF_X, WORLD_HALF_X - 8);
-      const pz = clamp(pk.z + Math.sin(ang) * (pk.r * 0.55), 8 - WORLD_HALF_Z, WORLD_HALF_Z - 8);
-      if (!swimmer || wet(m, px, pz)) {
-        // Use elbowRoom crowding signal instead of an extra spatial query every cpuGoal
-        const crowdedHere = p.sepX * p.sepX + p.sepZ * p.sepZ > 0.32;
-        const crowdBonus = crowdedHere ? 9 : 0;
-        const basePocket = m.mode === "conquest" ? 62 : m.mode === "deathmatch" ? 48 : 52;
-        add("pocket", basePocket + crowdBonus - far(pk) * 0.9, px, pz);
-      }
+      // Use elbowRoom crowding signal instead of an extra spatial query every cpuGoal
+      const crowdedHere = p.sepX * p.sepX + p.sepZ * p.sepZ > 0.32;
+      const crowdBonus = crowdedHere ? 9 : 0;
+      const basePocket = m.mode === "conquest" ? 62 : m.mode === "deathmatch" ? 48 : 52;
+      // A spot in the pocket looking out towards the other side's half.
+      const tz = (p.team === 0 ? -1 : 1) * 20;
+      addPost("pocket", basePocket + crowdBonus - far(pk) * 0.9, {
+        key: `pocket_${pk.id}`,
+        cx: pk.x,
+        cz: pk.z,
+        rMin: pk.r * 0.15,
+        rMax: pk.r * 0.6,
+        tx: 0,
+        tz,
+        hold: [5, 10],
+        swim: swimmer,
+      });
     }
   }
 
@@ -5745,32 +6074,50 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
       !(m.time < 22 && p.mind.intentTarget === homeCfId && p.conquestRole !== "defender")
         ? m.controlFlags[p.mind.intentTarget]
         : undefined;
-    const targetCf =
+    let targetCf =
       personalCf ??
       (m.time < 22 && p.jobTarget === homeCfId && p.id % 3 !== 0 ? m.controlFlags[1] : undefined) ??
       m.controlFlags[p.jobTarget] ??
       m.controlFlags[1] ??
       m.controlFlags[0];
+    // A point nobody is attacking needs one or two to hold it; the rest move on to where the fight is.
+    let role = effRole;
+    if (targetCf && quietPoint(m, p.team, targetCf)) {
+      const stays = role === "defender" && holdersAhead(m, p, targetCf) < 2;
+      const front = stays ? undefined : conquestFront(m, p);
+      if (front) {
+        targetCf = front;
+        if (role === "defender") role = "pusher";
+      }
+    }
     if (targetCf) {
       const distToTarget = near(targetCf);
-      const ringAng = p.mind.wanderAngle + ((p.id * 1.6180339) % (Math.PI * 2)) + Math.sin(m.time * 0.14 + p.weave) * 0.4;
-
-      if (effRole === "defender") {
-        // Hold an individualized perimeter (11-26m) or anchor near an intact building by the flag; collapse in when contested
-        const guardR = targetCf.contested ? 8 + p.mind.boldness * 3 : 13 + p.mind.preferredRange * 1.25;
-        let gx = targetCf.x + Math.cos(ringAng) * guardR;
-        let gz = targetCf.z + Math.sin(ringAng) * guardR;
-        if (!targetCf.contested && m.buildings.length && p.mind.ambushBias > 0.3) {
-          const cover = m.buildings.find(
-            (b) => b.state !== "destroyed" && Math.hypot(b.x - targetCf.x, b.z - targetCf.z) < 46 && (b.id + p.id) % 3 === 0,
-          );
-          if (cover) {
-            gx = cover.x + Math.cos(ringAng) * (Math.max(cover.w, cover.d) * 0.75 + 3);
-            gz = cover.z + Math.sin(ringAng) * (Math.max(cover.w, cover.d) * 0.75 + 3);
-          }
+      const [tx, tz] = pointThreat(m, p.team, targetCf);
+      // The team is gathering for a push on this point: it waits with the others at the meeting spot short of it, and
+      // they go in together. (Not if it's already up at the point, past the meeting spot.)
+      const brain = m.brains[p.team];
+      if (brain.wave === "gather" && brain.pushCf === targetCf.id && targetCf.owner !== p.team && role !== "defender") {
+        const stageD = Math.hypot(brain.stageX - targetCf.x, brain.stageZ - targetCf.z);
+        if (distToTarget > Math.max(32, stageD - 8)) {
+          addPost(`stage_${targetCf.id}`, 93, { key: `stage_${targetCf.id}`, cx: brain.stageX, cz: brain.stageZ, rMin: 1, rMax: 8, tx, tz, hold: [3, 6] });
         }
-        add(`defend_${targetCf.id}`, targetCf.contested ? 94 : 84, gx, gz);
-      } else if (effRole === "flanker") {
+      }
+
+      if (role === "defender") {
+        // Hold a spot of its own out at its own range (11-26m), on the side trouble comes from and by cover where there's
+        // some; collapse in when contested.
+        const guardR = targetCf.contested ? 8 + p.mind.boldness * 3 : 13 + p.mind.preferredRange * 1.25;
+        addPost(`defend_${targetCf.id}`, targetCf.contested ? 94 : 84, {
+          key: `defend_${targetCf.id}${targetCf.contested ? "c" : ""}`,
+          cx: targetCf.x,
+          cz: targetCf.z,
+          rMin: guardR * 0.55,
+          rMax: guardR * 1.1,
+          tx,
+          tz,
+          hold: [6, 12],
+        });
+      } else if (role === "flanker") {
         // Swing wide along the bot's own flank side & corridor width through caves & outer hamlets before cutting in
         const flankSide = p.mind.independence >= 0.4 ? p.mind.flankSide : p.lane !== 0 ? p.lane : p.mind.flankSide;
         const flankX = flankSide * WORLD_HALF_X * p.mind.laneWidth;
@@ -5782,7 +6129,7 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
           add(`flank_run_${targetCf.id}`, 89, clamp(flankX, 16 - WORLD_HALF_X, WORLD_HALF_X - 16), targetCf.z + flip * 24);
         } else {
           const capR = 6.5 + (p.id % 3) * 2.5;
-          add(`flank_cap_${targetCf.id}`, 93, targetCf.x + Math.cos(ringAng) * capR, targetCf.z + Math.sin(ringAng) * capR);
+          addPost(`flank_cap_${targetCf.id}`, 93, { key: `cap_${targetCf.id}`, cx: targetCf.x, cz: targetCf.z, rMin: 2, rMax: capR, tx, tz, hold: [4, 9] });
         }
       } else {
         // Pushers & Medics: advance along personalized curve toward chosen flag, then fan around the 16m ring
@@ -5793,8 +6140,18 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
           const wpZ = p.z * 0.52 + targetCf.z * 0.48;
           add(`cap_${targetCf.id}`, 85, wpX, wpZ);
         } else {
-          const capR = targetCf.owner === p.team ? 11 + p.mind.preferredRange * 0.6 : 6 + (p.id % 4) * 2.2;
-          add(`cap_${targetCf.id}`, targetCf.owner === p.team ? 76 : 91, targetCf.x + Math.cos(ringAng) * capR, targetCf.z + Math.sin(ringAng) * capR);
+          const ours = targetCf.owner === p.team;
+          const capR = ours ? 11 + p.mind.preferredRange * 0.6 : 6 + (p.id % 4) * 2.2;
+          addPost(`cap_${targetCf.id}`, ours ? 76 : 91, {
+            key: `cap_${targetCf.id}`,
+            cx: targetCf.x,
+            cz: targetCf.z,
+            rMin: ours ? capR * 0.6 : 2,
+            rMax: capR,
+            tx,
+            tz,
+            hold: [4, 9],
+          });
         }
       }
     }
@@ -5825,8 +6182,8 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
       const d = near(cf);
       if (d < 55) {
         const capR = 8 + (p.id % 3) * 2;
-        const ang = (p.id * 1.1 + p.mind.wanderAngle) % (Math.PI * 2);
-        add(`cap_${cf.id}`, 90 - d * 0.35, cf.x + Math.cos(ang) * capR, cf.z + Math.sin(ang) * capR);
+        const [tx, tz] = pointThreat(m, p.team, cf);
+        addPost(`cap_${cf.id}`, 90 - d * 0.35, { key: `cap_${cf.id}`, cx: cf.x, cz: cf.z, rMin: 2, rMax: capR, tx, tz, hold: [4, 9] });
       }
     }
 
@@ -5846,7 +6203,11 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
     if (p.team === 0) {
       const prey = nearest(p, enemies, 48 * s);
       if (prey) add("fight", 82 - far(prey) * 2, ...fightAt(prey), prey.id);
-      if (flag) add("guard", 70, flag.x + Math.sin(m.time + p.weave) * 7, flag.z + Math.cos(m.time + p.weave) * 7);
+      if (flag) {
+        // Hold a spot by the flag facing the wave that's coming, or the way waves come from.
+        const wave = nearest(flag, enemies, 80 * s) ?? m.bases[enemyTeam];
+        addPost("guard", 70, { key: "guard", cx: flag.x, cz: flag.z, rMin: 3, rMax: 9, tx: wave.x - flag.x, tz: wave.z - flag.z, hold: [5, 10] });
+      }
     } else if (flag) {
       if (flag.state !== "carried") add("steal", 90 - far(flag), flag.x, flag.z);
       const prey = nearest(p, enemies, 22);
@@ -5886,14 +6247,14 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
     }
   } else if (job === "guard") {
     const b = m.bases[p.jobTarget] ?? m.bases[p.team];
-    const [x, z] = patrolSpot(m, p, b);
-    add("guard", 64, x, z);
+    addPost("guard", 64, guardPost(m, p, b, enemies));
   } else if (job === "raid") {
     if (stealBest) {
       const waiting = brain.wave === "gather" && !p.decoy && (plan.wave > 0 || plan.decoy > 0) && sk.coord >= 1 && near(stealBest) > 35 * s;
       if (waiting) {
-        const a = m.time * 0.9 + p.weave;
-        add("stage", 76, brain.stageX + Math.sin(a) * 4 * s, brain.stageZ + Math.cos(a) * 4 * s);
+        const tx = stealBest.x - brain.stageX;
+        const tz = stealBest.z - brain.stageZ;
+        addPost("stage", 76, { key: "stage", cx: brain.stageX, cz: brain.stageZ, rMin: 1, rMax: 5 * s, tx, tz, hold: [4, 8] });
         p.runFor = "";
       } else {
         const [x, z] = along(m, p, "raid", ...raidSpot(p, stealBest), sk);
@@ -5988,20 +6349,95 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
     }
   }
 
-  // Back off at one hit left and let it heal, near friends or a station.
-  if (sk.cautious && p.hp === 1 && countNear(m, enemyTeam, p.x, p.z, 12) > 0) {
-    let spot = { x: m.bases[p.team].x, z: m.bases[p.team].z };
-    let bestD = Infinity;
-    for (const b of m.bases) if (b.team === p.team && near(b) < bestD) [spot, bestD] = [b, near(b)];
-    for (const f of m.respawns) if (f.team === p.team && near(f) < bestD) [spot, bestD] = [f, near(f)];
-    add("retreat", job === "hunt" || job === "save" ? 76 : 90, spot.x, spot.z);
-  } else if (sk.cautious && p.hp <= 1.5 && p.mind.boldness < 0.42 && countNear(m, enemyTeam, p.x, p.z, 15) >= 2) {
-    // Extra cautious personalities disengage earlier when outnumbered
-    let spot = { x: m.bases[p.team].x, z: m.bases[p.team].z };
-    let bestD = Infinity;
-    for (const b of m.bases) if (b.team === p.team && near(b) < bestD) [spot, bestD] = [b, near(b)];
-    for (const f of m.respawns) if (f.team === p.team && near(f) < bestD) [spot, bestD] = [f, near(f)];
-    add("retreat", 76, spot.x, spot.z);
+  // A person it has history with: for a minute or so it goes looking for them, further afield than a plain grudge.
+  if (p.mind.nemesisT > 0 && !p.medic) {
+    const o = m.players[p.mind.beefId];
+    if (o && o.team !== p.team && o.out <= 0 && near(o) < 90 * s) {
+      const seen = enemies.includes(o);
+      // In sight it squares up to them; otherwise it heads over their way, each from its own side.
+      const [x, z] = seen ? fightAt(o) : [o.x + Math.sin(p.mind.wanderAngle) * 8, o.z + Math.cos(p.mind.wanderAngle) * 8];
+      add("nemesis", (m.mode === "conquest" ? 82 : 78) + p.mind.aggression * 8 - far(o) * (seen ? 1.2 : 0.8), x, z, seen ? o.id : undefined);
+    }
+  }
+
+  // A person on its team heading somewhere with purpose: a couple of teammates with nothing pressing go along.
+  if (people.length && !p.medic && job !== "hunt" && job !== "save" && job !== "escort" && !(m.mode === "horde" && p.team === 1)) {
+    for (const h of people) {
+      if (h.team !== p.team || h.out > 0 || (h.leadT ?? 0) < 0.8 || near(h) > 35 * s) continue;
+      if (p.goalTag !== "wingman" && wingmen(m, h) >= 2) continue;
+      add("wingman", 74 - far(h), ...wingSpot(p, h));
+    }
+  }
+
+  // A rival on its last hit, turned to run: go after them before they heal up, unless they're running into their friends.
+  if (!p.medic && p.hp >= 2 && !(m.mode === "horde" && p.team === 1)) {
+    let runner: Player | undefined;
+    let runnerD = 28 * s;
+    for (const o of enemies) {
+      if (o.hp > 1 || o.carrying >= 0 || o.speed < 3) continue;
+      const dx = o.x - p.x;
+      const dz = o.z - p.z;
+      const d = Math.hypot(dx, dz);
+      if (d >= runnerD || d < 3 || (Math.sin(o.heading) * dx + Math.cos(o.heading) * dz) / d < 0.3) continue;
+      [runner, runnerD] = [o, d];
+    }
+    if (runner && shared(runner, 2) && countNear(m, runner.team, runner.x, runner.z, 12 * s) <= countNear(m, p.team, p.x, p.z, 12 * s)) {
+      add("finish", 84 + p.mind.aggression * 6 - far(runner) * 1.2, ...fightAt(runner), runner.id);
+    }
+  }
+
+  // Trading: a teammate just went down close by, so it goes for whoever did it while they're still busy with it.
+  if (p.mind.tradeT > 0 && !p.medic) {
+    const k = m.players[p.mind.tradeId];
+    // Not into a crowd of theirs, though: only while it's about even round the one it's after.
+    const fair = () => countNear(m, k.team, k.x, k.z, 12 * s) <= countNear(m, p.team, p.x, p.z, 12 * s) + 1;
+    if (k && k.team !== p.team && k.out <= 0 && k.stun <= 0 && near(k) < 30 * s && shared(k, 3) && fair()) {
+      add("trade", 88 + p.mind.aggression * 4 - far(k) * 1.2, ...fightAt(k), k.id);
+    }
+  }
+
+  // Outnumbered: rather than take on two or three alone, it falls back to the nearest teammate not caught up in it.
+  if (!flyer && !p.medic && m.mode !== "horde") {
+    const r = 16 * s;
+    let foes = 0;
+    for (const o of enemies) if (Math.abs(o.x - p.x) < r && Math.abs(o.z - p.z) < r && Math.hypot(o.x - p.x, o.z - p.z) < r) foes++;
+    if (foes >= 2) {
+      const short = foes - Math.max(1, countNear(m, p.team, p.x, p.z, r));
+      if (short >= 2 || (short >= 1 && p.hp < p.maxHp)) {
+        const spot = regroupSpot(m, p, enemies, r);
+        if (spot) add("regroup", 84 + short * 3 + (p.maxHp - p.hp) * 2 - far({ x: spot[0], z: spot[1] }) * 0.5, spot[0], spot[1]);
+      }
+    }
+  }
+
+  // Hurt and losing it: back off somewhere it can heal, and lie low there until it has.
+  backOff(m, p, sk, enemies, job, add);
+
+  // Outnumbered: it shouts for help, and teammates within earshot hear it.
+  if (!(m.mode === "horde" && p.team === 1) && m.time - (p.helpT ?? -1e9) > 3) {
+    const r = 16 * s;
+    let foes = 0;
+    for (const o of enemies) if (Math.abs(o.x - p.x) < r && Math.abs(o.z - p.z) < r && Math.hypot(o.x - p.x, o.z - p.z) < r) foes++;
+    if (foes >= 2 && foes > countNear(m, p.team, p.x, p.z, r)) {
+      p.helpT = m.time;
+      p.helpX = p.x;
+      p.helpZ = p.z;
+      helpCallers(m, p.team).push(p);
+      tryBotCallout(m, p, "help", undefined, true, 1.2);
+    }
+  }
+  // A teammate close by called for help (or a person on the team is plainly in trouble): one or two who aren't in a
+  // fight of their own go to them, coming up alongside.
+  if (!p.medic && p.carrying < 0 && job !== "save" && !(m.mode === "horde" && p.team === 1) && !enemies.some((o) => near(o) < 12 * s)) {
+    const caller = helpCall(m, p);
+    if (caller) {
+      p.mind.helpId = caller.id;
+      const d = near(caller) || 1;
+      const ax = (caller.x - p.x) / d;
+      const az = (caller.z - p.z) / d;
+      const side = p.mind.flankSide || 1;
+      add("help", 84 + p.mind.aggression * 4 - far(caller) * 3, caller.x - ax * 3 + az * side * 3, caller.z - az * 3 - ax * side * 3);
+    }
   }
 
   if (!p.item) {
@@ -6016,15 +6452,15 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
     if (f.team !== p.team && near(f) < 20 * s) add("unplant", (job === "support" || job === "guard" ? 64 : 56) - 1.5 * (near(f) / s), f.x, f.z);
   }
 
-  if (p.role === "medic" && (job === "raid" || job === "support")) {
-    // Follow the teammate furthest into enemy ground, a little behind them.
-    const enemyZ = m.bases[enemyTeam].z;
-    let front: Player | undefined;
-    for (const t of m.players) {
-      if (t.team !== p.team || t === p || t.out > 0 || t.job === "guard" || t.medic) continue;
-      if (!front || Math.abs(t.z - enemyZ) < Math.abs(front.z - enemyZ)) front = t;
+  // A medic looks after a teammate of its own (see medicPatient), from just behind them on a slow loop in reach of its
+  // heal beam: before anything else while they're hurt, otherwise as keenly as a medic used to tag along at the front.
+  // (Every medic used to follow the one teammate furthest forward, so they all bunched up on one animal.)
+  if (p.medic && flyer) {
+    const pat = medicPatient(m, p);
+    if (pat) {
+      const hurt = pat.hp < pat.maxHp;
+      add("tend", hurt ? (pat.hp <= 1 ? 100 : 97) - far(pat) * 0.8 : 84, ...medicStation(m, p, pat));
     }
-    if (front) add("follow", 72, front.x, front.z - Math.sign(enemyZ) * 8 * s);
   }
 
   if (flyer) flyerRoles(m, p, sk, enemies, add, far, shared);
@@ -6087,9 +6523,293 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
     p.foe = -1;
     return [0, m.bases[enemyTeam].z * 0.6];
   }
+  if (best.tag === "regroup" && p.goalTag !== "regroup") tryBotCallout(m, p, "regroup", undefined, true, 1.3);
+  if (best.tag === "wingman" && p.goalTag !== "wingman") tryBotCallout(m, p, "ack", undefined, false, 1.4);
+  if (best.tag === "help" && p.goalTag !== "help") {
+    tryBotCallout(m, p, "coming", undefined, false, 1.4);
+    const n = answers(m);
+    n.set(p.mind.helpId, (n.get(p.mind.helpId) ?? 0) + 1);
+  }
+  if (best.tag.startsWith("stage") && !p.goalTag.startsWith("stage")) tryBotCallout(m, p, "gather", undefined, true, 0.9);
   p.goalTag = best.tag;
   p.foe = best.foe ?? -1;
+  p.mind.posted = !!best.post;
+  if (best.post) return holdPost(m, p, best.post, sk);
   return [best.x, best.z];
+}
+
+/**
+ * Where to stand at an objective, picked the way a person picks a spot: facing the way trouble comes from, by cover or
+ * on a rise when there's some, and clear of where teammates stand. It's kept a while, with a step or two about it now
+ * and then the way people shift their feet, and picked afresh once it has served its time, the objective has moved, or
+ * the bot has been somewhere else. Better players pick better spots: a beginner is as likely to stand anywhere.
+ * (Spots used to slide round a ring by the clock, so bots walked circles round flags.)
+ */
+function holdPost(m: Match, p: Player, spec: PostSpec, sk: Skill): [number, number] {
+  const mind = p.mind;
+  const tl = Math.hypot(spec.tx, spec.tz);
+  // Its time at the spot only starts once it gets there.
+  if (mind.postKey === spec.key && Math.hypot(p.x - mind.postX, p.z - mind.postZ) > 6) mind.postT = Math.max(mind.postT, spec.hold[0]);
+  if (mind.postKey !== spec.key || mind.postT <= 0 || Math.hypot(mind.postX - spec.cx, mind.postZ - spec.cz) > spec.rMax + 4) {
+    const flyer = flies(p.def);
+    const swims = !!spec.swim && wetBias(m, p) > 0;
+    // Where teammates already stand round here, or are headed to stand.
+    const spots: Array<[number, number]> = [];
+    for (const o of queryPlayers(m, spec.cx, spec.cz, spec.rMax + 16)) {
+      if (o === p || o.team !== p.team || o.out > 0) continue;
+      if (o.mind.postKey === spec.key && o.mind.postT > 0) spots.push([o.mind.postX, o.mind.postZ]);
+      else if (Math.hypot(o.x - spec.cx, o.z - spec.cz) < spec.rMax + 6) spots.push([o.x, o.z]);
+    }
+    const ahead = tl > 0 ? Math.atan2(spec.tx, spec.tz) : mindRand(mind) * Math.PI * 2;
+    const h0 = groundHeight(spec.cx, spec.cz);
+    let best = -Infinity;
+    for (let k = 0; k < 10; k++) {
+      const a = ahead + (mindRand(mind) - 0.5) * (tl > 0 ? 2.6 : Math.PI * 2);
+      const r = spec.rMin + mindRand(mind) * (spec.rMax - spec.rMin);
+      const x = clamp(spec.cx + Math.sin(a) * r, 6 - WORLD_HALF_X, WORLD_HALF_X - 6);
+      const z = clamp(spec.cz + Math.cos(a) * r, 6 - WORLD_HALF_Z, WORLD_HALF_Z - 6);
+      let sc = mindRand(mind) * (1.5 + (1 - sk.tactics) * 4);
+      // Out on the side they'll come from.
+      if (tl > 0) sc += ((Math.sin(a) * spec.tx + Math.cos(a) * spec.tz) / tl) * 3 * (0.3 + 0.7 * sk.tactics);
+      if (!flyer) {
+        if (isLava(x, z) || (p.def.cls === "land" && isWater(x, z))) sc -= 50;
+        if (swims && !wet(m, x, z)) sc -= 30;
+        // A rise to see from.
+        sc += clamp(groundHeight(x, z) - h0, -2, 2) * 0.6;
+        // Tucked in by a wall, not inside one.
+        for (const b of m.buildings) {
+          if (b.state === "destroyed" || Math.abs(b.x - x) > 14 || Math.abs(b.z - z) > 14) continue;
+          const gap = Math.hypot(b.x - x, b.z - z) - Math.max(b.w, b.d) * 0.6;
+          if (gap < 0.5) sc -= 20;
+          else if (gap < 5) sc += 2.5;
+        }
+      }
+      // Clear of teammates.
+      for (const [ox, oz] of spots) {
+        const d = Math.hypot(ox - x, oz - z);
+        if (d < 7) sc -= (7 - d) * 1.2;
+      }
+      if (sc > best) {
+        best = sc;
+        mind.postX = x;
+        mind.postZ = z;
+        const ol = Math.hypot(x - spec.cx, z - spec.cz) || 1;
+        [mind.postFX, mind.postFZ] = tl > 0 ? [spec.tx / tl, spec.tz / tl] : [(x - spec.cx) / ol, (z - spec.cz) / ol];
+      }
+    }
+    mind.postKey = spec.key;
+    mind.postT = spec.hold[0] + mindRand(mind) * (spec.hold[1] - spec.hold[0]);
+    mind.stepT = 0.6 + mindRand(mind) * 1.2;
+    mind.stepX = mind.stepZ = 0;
+  } else if (mind.stepT <= 0) {
+    // A step or two to one side or the other, as people shift about while they hold a spot.
+    mind.stepT = 1.3 + mindRand(mind) * 1.6;
+    const side = mindRand(mind) < 0.5 ? -1 : 1;
+    const len = 1.2 + mindRand(mind) * 1.6;
+    const fwd = (mindRand(mind) - 0.5) * 1.2;
+    const [fx, fz] = mind.postFX || mind.postFZ ? [mind.postFX, mind.postFZ] : [Math.sin(p.heading), Math.cos(p.heading)];
+    mind.stepX = fz * side * len + fx * fwd;
+    mind.stepZ = -fx * side * len + fz * fwd;
+    if (!flies(p.def) && (isLava(mind.postX + mind.stepX, mind.postZ + mind.stepZ) || (p.def.cls === "land" && isWater(mind.postX + mind.stepX, mind.postZ + mind.stepZ)))) {
+      mind.stepX = -mind.stepX;
+      mind.stepZ = -mind.stepZ;
+    }
+  }
+  return [mind.postX + mind.stepX, mind.postZ + mind.stepZ];
+}
+
+/**
+ * The rivals a bot knows are about, out of those near it, the way a person playing would: the ones in front of it it
+ * can see (a flyer, up high, sees all round), any close enough to hear, a diver only when right by it, and the few
+ * nearest it has noticed in the last few seconds and is keeping track of. It also knows of any a teammate within
+ * earshot has just called out. Flag carriers everyone knows about.
+ */
+function noticeRivals(m: Match, p: Player, sk: Skill, rivals: Player[]): Player[] {
+  const s = mapScale();
+  const mind = p.mind;
+  const fx = Math.sin(p.heading);
+  const fz = Math.cos(p.heading);
+  const sight = (38 + 17 * sk.tactics) * s;
+  const earshot = 35 * s;
+  const memory = 2 + 1.5 * sk.tactics;
+  const allRound = flies(p.def) || mind.quirk === "scan";
+  const seen: Player[] = [];
+  const seenD: number[] = [];
+  const known: Player[] = [];
+  for (const o of rivals) {
+    const dx = o.x - p.x;
+    const dz = o.z - p.z;
+    const d = Math.hypot(dx, dz) || 0.01;
+    let sees: boolean;
+    if (o.diving) sees = d < 5;
+    else if (d < 10) sees = true;
+    else sees = d < sight && (allRound || (dx * fx + dz * fz) / d > 0.26) && !wallBetween(m, p.x, p.z, o.x, o.z) && !(d > 16 && hillBetween(p, o));
+    const heard = m.time - (o.spotT ?? -1e9);
+    if (sees) {
+      seen.push(o);
+      seenD.push(d);
+      // Calling it out: teammates within earshot of here know about it for a few seconds.
+      if (heard > 1) {
+        if (d > 14 && heard > 8) tryBotCallout(m, p, "spotted", undefined, false, 0.5);
+        o.spotT = m.time;
+        o.spotX = p.x;
+        o.spotZ = p.z;
+      }
+      known.push(o);
+    } else if (o.carrying >= 0 || knowsRival(mind, o.id, m.time, memory) || (heard <= memory && Math.hypot((o.spotX ?? 0) - p.x, (o.spotZ ?? 0) - p.z) < earshot)) {
+      known.push(o);
+    }
+  }
+  // It keeps track of the few nearest it can see, not every one in a crowd.
+  if (seen.length > 6) {
+    const order = seen.map((_, i) => i).sort((a, b) => seenD[a] - seenD[b]);
+    for (let i = 0; i < 6; i++) noteRival(mind, seen[order[i]].id, m.time);
+  } else for (const o of seen) noteRival(mind, o.id, m.time);
+  return known;
+}
+
+/**
+ * Whether a rise of ground hides o from p: the line from where a person playing p would be looking from (a few metres
+ * up, as the camera is) to the top of o passes under a hill or over the far side of the island's dome.
+ */
+function hillBetween(p: Player, o: Player): boolean {
+  return groundHides(p.x, p.y + 4, p.z, o.x, o.y + 1.2, o.z);
+}
+
+/** Whether the ground rises over the line from (ax, ay, az) to (bx, by, bz) anywhere along it. */
+function groundHides(ax: number, ay: number, az: number, bx: number, by: number, bz: number): boolean {
+  for (let k = 1; k < 5; k++) {
+    const t = k * 0.2;
+    if (sightHeight(ax + (bx - ax) * t, az + (bz - az) * t) > ay + (by - ay) * t + 0.3) return true;
+  }
+  return false;
+}
+
+/**
+ * Backing off hurt, the way a person playing does. On its last hit (the careful a little before; the bold only once they're
+ * losing the fight: down against a fresher rival, or two of them), it goes where it can heal: a teammate's healing flag, a
+ * medic, a teammate who isn't past the rivals, or out of their sight round a building or over a rise close by; home only
+ * when nothing is nearer. Then it lies low there a while until it has healed, rather than walk back into the same fight.
+ */
+function backOff(m: Match, p: Player, sk: Skill, enemies: Player[], job: string, add: (tag: string, score: number, x: number, z: number) => void): void {
+  const mind = p.mind;
+  if (!sk.cautious || p.carrying >= 0 || (m.mode === "horde" && p.team === 1)) return;
+  const careful = mind.boldness < 0.4 || mind.mood === "cautious";
+  const bold = !careful && (mind.boldness > 0.68 || mind.mood === "bold");
+  const s = mapScale();
+  const fleeing = mind.fleeT > 0;
+  // Healed enough to go again.
+  if (p.hp >= Math.min(p.maxHp, Math.max(2, p.maxHp * 0.6))) {
+    mind.fleeT = 0;
+    return;
+  }
+  const reach = (fleeing ? 22 : 16) * s;
+  let n = 0;
+  let worst = 0;
+  let ux = 0;
+  let uz = 0;
+  let nearest: Player | undefined;
+  let nearestD = Infinity;
+  for (const o of enemies) {
+    const dx = o.x - p.x;
+    const dz = o.z - p.z;
+    const d = Math.hypot(dx, dz) || 0.01;
+    if (d > reach) continue;
+    n++;
+    worst = Math.max(worst, o.hp);
+    ux += dx / d;
+    uz += dz / d;
+    if (d < nearestD) [nearest, nearestD] = [o, d];
+  }
+  const log = p.damageLog;
+  const hitBy = log.length && m.time - log[log.length - 1].at < 2.5 ? m.players[log[log.length - 1].by] : undefined;
+  if (!n && !hitBy) {
+    // Nobody about: it lies low where it went until it's healed.
+    if (fleeing) add("retreat", 80, mind.fleeX, mind.fleeZ);
+    return;
+  }
+  const losing = n >= 2 || worst > p.hp;
+  const go = fleeing || (p.hp <= (careful ? 1.5 : 1) && (!bold || losing));
+  if (!go) return;
+  // Which way the trouble is: the rivals about, or whoever just hit it.
+  if (!n && hitBy) [ux, uz] = [hitBy.x - p.x, hitBy.z - p.z];
+  const ul = Math.hypot(ux, uz) || 1;
+  ux /= ul;
+  uz /= ul;
+  const swimmer = wetBias(m, p) > 0 && wet(m, p.x, p.z);
+  let bx = 0;
+  let bz = 0;
+  let best = Infinity;
+  let toMedic = false;
+  const consider = (x: number, z: number, cost: number, medic = false) => {
+    const dx = x - p.x;
+    const dz = z - p.z;
+    const d = Math.hypot(dx, dz) || 1;
+    // Nowhere past the rivals; a swimmer keeps to the water; and where it was already headed, unless something's better.
+    const toward = (dx * ux + dz * uz) / d;
+    if (toward > 0.3) cost += 40 * toward;
+    if (swimmer && !wet(m, x, z)) cost += 15;
+    if (fleeing && Math.hypot(x - mind.fleeX, z - mind.fleeZ) < 6) cost -= 6;
+    if (cost < best) [best, bx, bz, toMedic] = [cost, x, z, medic];
+  };
+  const range = 50 * s;
+  for (const hf of m.healFlags) {
+    const d = Math.hypot(hf.x - p.x, hf.z - p.z);
+    if (hf.team === p.team && hf.life > 2 && d < range) consider(hf.x - ux * hf.radius * 0.4, hf.z - uz * hf.radius * 0.4, d * 0.6 - 12, true);
+  }
+  for (const t of queryPlayers(m, p.x, p.z, range)) {
+    if (t === p || t.team !== p.team || t.out > 0) continue;
+    const dx = t.x - p.x;
+    const dz = t.z - p.z;
+    const d = Math.hypot(dx, dz);
+    if (d > range || d < 4) continue;
+    if (t.medic && !p.medic) consider(t.x - ux * 3, t.z - uz * 3, d * 0.8 - 6, true);
+    else if (t.stun <= 0 && t.hp >= 2) consider(t.x - (dx / d) * 3, t.z - (dz / d) * 3, d + 4);
+  }
+  // Out of their sight, close by.
+  const from = nearest ?? hitBy;
+  if (from) {
+    const away = Math.atan2(-ux, -uz);
+    const air = flies(p.def);
+    for (let k = 0; k < 7; k++) {
+      const a = away + (k - 3) * 0.4;
+      const r = (14 + (k % 3) * 4) * s;
+      const x = p.x + Math.sin(a) * r;
+      const z = p.z + Math.cos(a) * r;
+      if (!inWorld(x, z) || (!air && (isLava(x, z) || (p.def.cls === "land" && isWater(x, z))))) continue;
+      const hidden = wallBetween(m, from.x, from.z, x, z) || groundHides(from.x, from.y + 4, from.z, x, surfaceHeight(x, z) + 1.2, z);
+      consider(x, z, r * 0.4 + (hidden ? 6 : 24));
+    }
+  }
+  // Home, or one of its team's respawn flags: always there.
+  for (const b of m.bases) if (b.team === p.team) consider(b.x, b.z, Math.hypot(b.x - p.x, b.z - p.z) * 1.1 + 18);
+  for (const f of m.respawns) if (f.team === p.team) consider(f.x, f.z, Math.hypot(f.x - p.x, f.z - p.z) * 1.1 + 18);
+  if (best === Infinity) return;
+  if (!fleeing) tryBotCallout(m, p, toMedic ? "medic_need" : "regroup", undefined, toMedic);
+  mind.fleeT = 4;
+  mind.fleeX = bx;
+  mind.fleeZ = bz;
+  add("retreat", (job === "hunt" || job === "save" ? 78 : 90) + (losing ? 3 : 0), bx, bz);
+}
+
+/** Whether a standing building blocks the view from (ax, az) to (bx, bz). */
+function wallBetween(m: Match, ax: number, az: number, bx: number, bz: number): boolean {
+  if (!m.buildings.length) return false;
+  const vx = bx - ax;
+  const vz = bz - az;
+  const vv = vx * vx + vz * vz || 1;
+  const lox = Math.min(ax, bx);
+  const hix = Math.max(ax, bx);
+  const loz = Math.min(az, bz);
+  const hiz = Math.max(az, bz);
+  for (const b of m.buildings) {
+    if (b.state === "destroyed") continue;
+    const r = Math.min(b.w, b.d) * 0.5;
+    if (b.x < lox - r || b.x > hix + r || b.z < loz - r || b.z > hiz + r) continue;
+    const t = clamp(((b.x - ax) * vx + (b.z - az) * vz) / vv, 0, 1);
+    if (Math.hypot(ax + vx * t - b.x, az + vz * t - b.z) < r) return true;
+  }
+  return false;
 }
 
 /**
@@ -6164,8 +6884,295 @@ function flyerRoles(
   if (ward && threat && shared(threat, 2)) add("cover", 66 + 4 * Math.min(worst, 4) - 1.5 * far(threat), ...lead(threat));
 }
 
+/**
+ * The teammate a medic looks after. Like a person playing medic, it sticks with someone (for a couple of seconds at
+ * least, and longer while they're hurt) rather than flitting between whoever is nearest, and it picks someone no other
+ * medic is already tending, away from those that are, so a team's medics spread over its fights. Hurt teammates and
+ * flag carriers come first, ground animals before flyers, near before far.
+ */
+function medicPatient(m: Match, p: Player): Player | undefined {
+  const mind = p.mind;
+  const s = mapScale();
+  const fit = (t: Player | undefined): t is Player => !!t && t.team === p.team && t !== p && t.out <= 0 && !t.medic && !t.downed;
+  const cur = mind.patient >= 0 ? m.players[mind.patient] : undefined;
+  // Stay with them while they're hurt or the medic hasn't had a moment to look round, unless someone close by needs it
+  // more: a teammate hurt right here comes before one at full health, or one hurt far away.
+  if (fit(cur) && (cur.hp < cur.maxHp || mind.patientT > 0)) {
+    const curD = Math.hypot(cur.x - p.x, cur.z - p.z);
+    const hurt = cur.hp < cur.maxHp;
+    if (hurt && curD < 25 * s) return cur;
+    let closer = false;
+    for (const t of queryPlayers(m, p.x, p.z, 20 * s)) {
+      const d = Math.hypot(t.x - p.x, t.z - p.z);
+      if (t !== cur && fit(t) && t.hp < t.maxHp && d < 20 * s && (!hurt || d < curD * 0.5) && !medicTends(m, p, t)) closer = true;
+    }
+    if (!closer) return cur;
+  }
+  // Where the team's other medics are and who they're tending.
+  const taken = new Set<number>();
+  const busy: number[] = [];
+  for (const o of m.players) {
+    if (o === p || !o.medic || o.team !== p.team || o.out > 0) continue;
+    busy.push(o.x, o.z);
+    const q = o.mind.patient >= 0 ? m.players[o.mind.patient] : undefined;
+    if (q) {
+      taken.add(q.id);
+      busy.push(q.x, q.z);
+    }
+  }
+  let best: Player | undefined;
+  let bestScore = -Infinity;
+  const consider = (t: Player) => {
+    if (!fit(t)) return;
+    const d = Math.hypot(t.x - p.x, t.z - p.z) / s;
+    let sc = (t.hp < t.maxHp ? 20 + (t.maxHp - t.hp) * 6 : 0) + (t.carrying >= 0 ? 10 : 0) - d * 0.5 - Math.max(0, d - 30) * 0.5;
+    // A flyer or a sprinter outruns a medic's wings; a medic tends those it can keep up with.
+    if (flies(t.def)) sc -= 8;
+    if (t.def.landSpeed > 13) sc -= 3;
+    if (t.id === mind.patient) sc += 4;
+    // Someone another medic tends, or close by another medic or its patient, is looked after already.
+    if (taken.has(t.id)) sc -= 30;
+    else {
+      for (let i = 0; i < busy.length; i += 2) {
+        if (Math.abs(busy[i] - t.x) < 12 && Math.abs(busy[i + 1] - t.z) < 12 && Math.hypot(busy[i] - t.x, busy[i + 1] - t.z) < 12) {
+          sc -= 10;
+          break;
+        }
+      }
+    }
+    if (sc > bestScore) [best, bestScore] = [t, sc];
+  };
+  for (const t of queryPlayers(m, p.x, p.z, 60 * s)) if (Math.hypot(t.x - p.x, t.z - p.z) < 60 * s) consider(t);
+  if (!best) for (const t of m.players) consider(t);
+  mind.patient = best ? (best as Player).id : -1;
+  mind.patientT = 2 + mindRand(mind) * 1.5;
+  return best;
+}
+
+/**
+ * A teammate who saw `victim` knocked out close by goes after `killer` for a few seconds, while they're still busy with
+ * the knockout: a trade, the way people back each other up, rather than each fighting their own fight.
+ */
+function callTrade(m: Match, victim: Player, killer: Player): void {
+  const s = mapScale();
+  // The few in a spot to do something about it: close to where it happened and not far from whoever did it.
+  const near: Array<[Player, number]> = [];
+  for (const t of queryPlayers(m, killer.x, killer.z, 30 * s)) {
+    if (t === victim || t.team !== victim.team || !t.cpu || t.out > 0 || t.carrying >= 0 || t.medic) continue;
+    const d = Math.hypot(t.x - killer.x, t.z - killer.z);
+    if (d > 30 * s || Math.hypot(t.x - victim.x, t.z - victim.z) > 28 * s) continue;
+    near.push([t, d]);
+  }
+  near.sort((a, b) => a[1] - b[1]);
+  let called = false;
+  for (const [t] of near.slice(0, 3)) {
+    t.mind.tradeId = killer.id;
+    t.mind.tradeT = 4;
+    noteRival(t.mind, killer.id, m.time);
+    if (!called) called = tryBotCallout(m, t, "trade", undefined, false, 1.2);
+  }
+}
+
+/**
+ * A CPU and a person who keep knocking each other out: the second time, either way, the CPU makes it personal for a
+ * minute or so, going out of its way to find them, and tells them so. No more than two on a team take it up against
+ * the same person at once, so it's a rivalry rather than a mob.
+ */
+function noteBeef(m: Match, victim: Player, killer: Player): void {
+  const bot = victim.cpu && !killer.cpu ? victim : killer.cpu && !victim.cpu ? killer : undefined;
+  if (!bot || (m.mode === "horde" && bot.team === 1)) return;
+  const person = bot === victim ? killer : victim;
+  const mind = bot.mind;
+  if (mind.beefId !== person.id) {
+    mind.beefId = person.id;
+    mind.beef = 0;
+  }
+  mind.beef++;
+  if (mind.beef < 2) return;
+  const already = mind.nemesisT > 0;
+  if (!already) {
+    let others = 0;
+    for (const o of m.players) if (o !== bot && o.cpu && o.team === bot.team && o.mind.nemesisT > 0 && o.mind.beefId === person.id) others++;
+    if (others >= 2) return;
+  }
+  mind.nemesisT = 60 + mindRand(mind) * 30;
+  if (!already) {
+    // Said straight out, not left to the usual chance of a callout: the person should know.
+    m.events.push({ kind: "callout", player: bot.id, team: bot.team, kindTag: "nemesis", text: pickBotCallout(mind, "nemesis"), x: bot.x, z: bot.z, ping: false });
+  }
+}
+
+/** The people at the controls in this match: rebuilt at the start of every step. */
+const people: Player[] = [];
+
+/** How long a person has been heading somewhere on purpose: moving near full speed, the same way. */
+function trackLead(p: Player): void {
+  const top = p.medium === "water" ? p.def.waterSpeed : p.medium === "air" ? p.def.airSpeed : p.def.landSpeed;
+  const going = p.out <= 0 && p.speed > top * 0.55;
+  const k = 0.05;
+  p.leadX = (p.leadX ?? 0) * (1 - k) + (going ? Math.sin(p.heading) * k : 0);
+  p.leadZ = (p.leadZ ?? 0) * (1 - k) + (going ? Math.cos(p.heading) * k : 0);
+  const steady = Math.hypot(p.leadX, p.leadZ) > 0.6;
+  p.leadT = going && steady ? Math.min(6, (p.leadT ?? 0) + STEP) : Math.max(0, (p.leadT ?? 0) - 2 * STEP);
+}
+
+/** How many of a person's teammates are already going along with them. */
+function wingmen(m: Match, h: Player): number {
+  let n = 0;
+  m.spatial.forEachNear(m.players, h.x, h.z, 40, (o) => {
+    if (o.team === h.team && o.cpu && o.out <= 0 && o.goalTag === "wingman") n++;
+  });
+  return n;
+}
+
+/** Alongside a person on the move, a little behind and off to one side, and where they'll be in a moment. */
+function wingSpot(p: Player, h: Player): [number, number] {
+  const fx = Math.sin(h.heading);
+  const fz = Math.cos(h.heading);
+  const side = p.mind.flankSide * 5;
+  const ahead = h.speed * 0.8 - 3;
+  return [h.x + fx * ahead + fz * side, h.z + fz * ahead - fx * side];
+}
+
+/**
+ * Where an outnumbered CPU falls back to: the nearest teammate out of the fight round it, and not off the way the rivals
+ * are; a step short of them, on its own side.
+ */
+function regroupSpot(m: Match, p: Player, enemies: Player[], r: number): [number, number] | null {
+  const s = mapScale();
+  let ex = 0;
+  let ez = 0;
+  let n = 0;
+  for (const o of enemies) {
+    if (Math.hypot(o.x - p.x, o.z - p.z) >= r) continue;
+    ex += o.x - p.x;
+    ez += o.z - p.z;
+    n++;
+  }
+  const el = Math.hypot(ex, ez) || 1;
+  let best: Player | undefined;
+  let bestCost = Infinity;
+  for (const t of queryPlayers(m, p.x, p.z, 60 * s)) {
+    if (t === p || t.team !== p.team || t.out > 0 || t.stun > 0) continue;
+    const dx = t.x - p.x;
+    const dz = t.z - p.z;
+    const d = Math.hypot(dx, dz);
+    if (d < r * 0.8 || d > 60 * s) continue;
+    // A teammate past the rivals is no refuge.
+    const toward = n ? (dx * ex + dz * ez) / (d * el) : 0;
+    const cost = d + (toward > 0.3 ? 40 * toward : 0);
+    if (cost < bestCost) [best, bestCost] = [t, cost];
+  }
+  if (!best) return null;
+  const d = Math.hypot(best.x - p.x, best.z - p.z) || 1;
+  return [best.x - ((best.x - p.x) / d) * 3, best.z - ((best.z - p.z) / d) * 3];
+}
+
+
+/**
+ * The teammate within earshot who has just called for help, or a person on the team plainly outnumbered, that p should
+ * go to: the nearest one it isn't already beside, so long as two others aren't already on their way.
+ */
+function helpCall(m: Match, p: Player): Player | undefined {
+  const earshot = 40 * mapScale();
+  let best: Player | undefined;
+  let bestD = earshot;
+  for (const t of helpCallers(m, p.team)) {
+    if (t === p || t.out > 0) continue;
+    const d = Math.hypot(t.x - p.x, t.z - p.z);
+    if (d >= bestD || d < 6) continue;
+    const called = t.cpu ? m.time - (t.helpT ?? -1e9) < 4 && Math.hypot((t.helpX ?? 0) - p.x, (t.helpZ ?? 0) - p.z) < earshot : outnumbered(m, t);
+    if (!called || (!(p.goalTag === "help" && p.mind.helpId === t.id) && answering(m, t) >= 2)) continue;
+    [best, bestD] = [t, d];
+  }
+  return best;
+}
+
+/**
+ * The players on a team who might want help just now: CPUs who called in the last few seconds, and the people (who
+ * never call, so are judged by what's round them). Worked out once a step, rather than by every bot searching its
+ * whole earshot, which on the big maps is most of the field; CPUs calling later in the step are added as they do.
+ */
+const helpLists = new WeakMap<Match, { tick: number; teams: Player[][] }>();
+function helpCallers(m: Match, team: number): Player[] {
+  let c = helpLists.get(m);
+  if (!c || c.tick !== stepTick) {
+    c = { tick: stepTick, teams: [] };
+    for (const t of m.players) {
+      if (t.out > 0 || (t.cpu && !(m.time - (t.helpT ?? -1e9) < 4))) continue;
+      (c.teams[t.team] ??= []).push(t);
+    }
+    helpLists.set(m, c);
+  }
+  return (c.teams[team] ??= []);
+}
+
+/** Whether rivals close round t outnumber its side there, two or more of them. */
+function outnumbered(m: Match, t: Player): boolean {
+  const r = 16 * mapScale();
+  let foes = 0;
+  for (const o of queryPlayers(m, t.x, t.z, r)) {
+    if (o.team !== t.team && o.out <= 0 && o.stun <= 0 && Math.hypot(o.x - t.x, o.z - t.z) < r) foes++;
+  }
+  return foes >= 2 && foes > countNear(m, t.team, t.x, t.z, r);
+}
+
+/**
+ * How many of t's teammates are on their way to help it: counted once a step for every caller at once, and added to as
+ * bots set off later in the step.
+ */
+const answerLists = new WeakMap<Match, { tick: number; n: Map<number, number> }>();
+function answers(m: Match): Map<number, number> {
+  let c = answerLists.get(m);
+  if (!c || c.tick !== stepTick) {
+    c = { tick: stepTick, n: new Map() };
+    for (const o of m.players) if (o.goalTag === "help" && o.out <= 0 && o.mind.helpId >= 0) c.n.set(o.mind.helpId, (c.n.get(o.mind.helpId) ?? 0) + 1);
+    answerLists.set(m, c);
+  }
+  return c.n;
+}
+function answering(m: Match, t: Player): number {
+  return answers(m).get(t.id) ?? 0;
+}
+
+/** Whether another medic on p's team is already looking after t. */
+function medicTends(m: Match, p: Player, t: Player): boolean {
+  for (const o of m.players) if (o !== p && o.medic && o.team === p.team && o.out <= 0 && o.mind.patient === t.id) return true;
+  return false;
+}
+
+/**
+ * Where a medic flies to tend its patient: round a spot just behind them, away from the nearest rival (or towards
+ * home when none is close), on a slow loop each medic flies its own way round, so it's always in reach of the beam
+ * without hovering (it can't) or overshooting and doubling back.
+ */
+function medicStation(m: Match, p: Player, pat: Player): [number, number] {
+  let rival: Player | undefined;
+  let rivalD = 30;
+  for (const o of queryPlayers(m, pat.x, pat.z, 30)) {
+    if (o.team === pat.team || o.out > 0) continue;
+    const d = Math.hypot(o.x - pat.x, o.z - pat.z);
+    if (d < rivalD) [rival, rivalD] = [o, d];
+  }
+  const home = nearestBase(m, pat.team, pat.x, pat.z);
+  let bx = rival ? pat.x - rival.x : home.x - pat.x;
+  let bz = rival ? pat.z - rival.z : home.z - pat.z;
+  const bl = Math.hypot(bx, bz) || 1;
+  bx /= bl;
+  bz /= bl;
+  // Where they'll be in a moment, so it keeps up with them rather than trailing.
+  const px = pat.x + Math.sin(pat.heading) * pat.speed * 0.5;
+  const pz = pat.z + Math.cos(pat.heading) * pat.speed * 0.5;
+  const cx = px + bx * 2.5;
+  const cz = pz + bz * 2.5;
+  const r = 3;
+  if (Math.hypot(p.x - cx, p.z - cz) > r + 6) return [cx, cz];
+  const a = Math.atan2(p.x - cx, p.z - cz) + p.mind.flankSide * 0.8;
+  return [cx + Math.sin(a) * r, cz + Math.cos(a) * r];
+}
+
 /** What sends a CPU somewhere loose (a fight, the middle, a pocket): the options whose coordinates can bend to suit its ground. */
-const LOOSE = new Set(["fight", "brawl", "shore", "vendetta", "pocket", "finish", "support", "follow", "cover"]);
+const LOOSE = new Set(["fight", "brawl", "shore", "vendetta", "trade", "nemesis", "pocket", "finish", "support", "cover", "help"]);
 
 /**
  * Each animal fights where it's strong. A swimmer takes its fights to the water: it lines up on a rival from the
@@ -6227,6 +7234,36 @@ function fewCloser(m: Match, p: Player, o: { x: number; z: number }, max: number
   return ok;
 }
 
+/**
+ * Where a throw at `o` has to go to meet them: where they'll be once it gets there, or just where they are for CPUs
+ * that don't lead and for a bash. Both the aim a CPU turns to and the check that it's lined up use this.
+ */
+function aimPoint(p: Player, o: Player, sk: Skill): [number, number] {
+  if (!sk.leads || p.def.weapon === "bash") return [o.x, o.z];
+  // Each has its own habit of leading a moving rival a bit too little or too much.
+  const t = (Math.hypot(o.x - p.x, o.z - p.z) / tune.throwSpeed) * p.mind.leadBias;
+  return [o.x + (Math.sin(o.heading) * o.speed + o.kx) * t, o.z + (Math.cos(o.heading) * o.speed + o.kz) * t];
+}
+
+/**
+ * Which way a CPU means to throw at `o` (an angle), and how near its heading must come to that before it lets go.
+ * The first throw at someone new is rushed and often off to one side; the longer it stays on them the more that
+ * settles (quicker for better players) and the pickier it gets about letting go. Just after being hit its aim shakes
+ * and it throws looser.
+ */
+function botAim(p: Player, o: Player, sk: Skill): [number, number] {
+  const [ax, az] = aimPoint(p, o, sk);
+  const mind = p.mind;
+  const on = o.id === mind.aimId;
+  const shake = Math.min(1, mind.shakeT / 1.2);
+  const raw = on ? Math.exp(-mind.aimT / ((0.35 + sk.aimTol * 3) * (1 + 1.5 * shake))) : 1;
+  // How far to one side of the rival it would land, in meters: a body-width or two on a rushed throw.
+  const sloppy = 0.5 + (0.5 * sk.aimTol) / 0.14;
+  const err = (on ? mind.aimErr : ((o.id + p.id) % 2 ? 1 : -1) * 1.5) * sloppy;
+  const d = Math.max(2, Math.hypot(ax - p.x, az - p.z));
+  return [Math.atan2(ax - p.x, az - p.z) + Math.atan2(err * raw, d), sk.aimTol * (0.7 + 0.6 * raw) * (1 + 0.5 * shake)];
+}
+
 function lead(o: Player): [number, number] {
   return [o.x + Math.sin(o.heading) * 3, o.z + Math.cos(o.heading) * 3];
 }
@@ -6257,7 +7294,7 @@ function viaBridge(p: Player, gx: number, gz: number): [number, number] {
   return best ?? [gx, gz];
 }
 
-function nearest<T extends { x: number; z: number }>(p: Player, list: T[], maxD: number): T | undefined {
+function nearest<T extends { x: number; z: number }>(p: { x: number; z: number }, list: T[], maxD: number): T | undefined {
   let best: T | undefined;
   let bestD = maxD;
   for (const o of list) {
