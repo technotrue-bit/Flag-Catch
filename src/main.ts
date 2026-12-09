@@ -14,7 +14,7 @@ import { type DailyResult, type DeathMark, type FeedLine, type MatchStats, type 
 import { shortName, streakTitle } from "./streaks";
 import { leaveGame } from "./leave";
 import { reportReady } from "./ready";
-import { createControls, keyBinds, padBinds, reverseStick } from "./input";
+import { createControls, flyStick, keyBinds, padBinds, reverseStick } from "./input";
 import { type Action, keyLabel, padLabel } from "./binds";
 import { ActionBuffer, SpeculativeDedup, latencyProfile } from "./latency";
 import { type AnimalRig, buildAnimal, FACE_BLINK, FACE_HAPPY, keepAnimalLook, setInkScale } from "./critters";
@@ -299,6 +299,8 @@ interface PlayerView {
   squashV?: number;
   /** A throw's kick back (radians of pitch), sprung. */
   recoil?: Spring;
+  /** A flyer's barrel roll or loop under way: which, which way (1 right, -1 left), and seconds into it. */
+  stunt?: { move: "roll" | "loop"; dir: number; t: number };
   /** Seconds a landed hit holds this animal's pose, shaking in place. */
   freeze?: number;
   /** A knocked-out animal's tumble off the field before it bursts. */
@@ -1185,8 +1187,25 @@ function humanInput(): Input {
   const fx = Math.sin(camYaw);
   const fz = Math.cos(camYaw);
   // Screen right is forward x up: (-fz, fx).
-  const dirX = fx * controls.steerY - fz * controls.steerX;
-  const dirZ = fz * controls.steerY + fx * controls.steerX;
+  let dirX = fx * controls.steerY - fz * controls.steerX;
+  let dirZ = fz * controls.steerY + fx * controls.steerX;
+  // Flyers steer like a plane: always flying forward, the stick's up and down climbs and dives, left and right turns.
+  const flyer = flies(me.def) && me.out <= 0;
+  let climb = 0;
+  let roll = 0;
+  let loop = false;
+  const rollAsk = controls.rollQueued;
+  const loopAsk = controls.loopQueued;
+  controls.rollQueued = 0;
+  controls.loopQueued = false;
+  if (flyer) {
+    [dirX, dirZ, climb] = flyStick(controls.steerX, controls.steerY, me.heading, me.def.turnRate * STEP);
+    // Barrel roll the way the stick leans; with it level, the other way from last time.
+    if (rollAsk === 2) roll = controls.steerX > 0.15 ? 1 : controls.steerX < -0.15 ? -1 : (lastRoll = -lastRoll);
+    else roll = rollAsk;
+    if (roll) lastRoll = roll;
+    loop = loopAsk;
+  }
   return {
     dirX,
     dirZ,
@@ -1203,37 +1222,18 @@ function humanInput(): Input {
     special,
     tower,
     coyoteTime: prof.coyoteTime,
-    back: (reversing = reverseStick(controls.steerX, controls.steerY, reversing)),
-    climb: flyClimb(me),
+    back: (reversing = !flyer && reverseStick(controls.steerX, controls.steerY, reversing)),
+    climb,
+    roll,
+    loop,
   };
 }
 
+/** Which way the last barrel roll went, so a roll with the stick level goes the other way. */
+let lastRoll = -1;
+
 /** Backing up: the stick is pulled straight back (see reverseStick). */
 let reversing = false;
-/** The height a flyer is headed for (picked on the lever), or -1 to hold the height it's at. */
-let wantAlt = -1;
-
-/**
- * A flyer's climb for this step. Keys and a pad's right stick climb and dive while held; the lever picks a height and
- * the flyer climbs or dives to it on its own, easing in as it gets there.
- */
-function flyClimb(me: Player): number {
-  const lever = controls.leverAlt;
-  controls.leverAlt = null;
-  if (!flies(me.def) || me.out > 0) {
-    wantAlt = -1;
-    return 0;
-  }
-  if (lever !== null) wantAlt = tune.flyHeight + lever * (tune.flyCeiling - tune.flyHeight);
-  if (controls.climb !== 0) {
-    wantAlt = -1;
-    return controls.climb;
-  }
-  if (wantAlt < 0) return 0;
-  const top = me.carrying >= 0 ? tune.flyCarryCeiling : tune.flyCeiling;
-  const gap = Math.min(wantAlt, top) - me.alt;
-  return Math.abs(gap) < 0.15 ? 0 : Math.max(-1, Math.min(1, gap / 0.8));
-}
 
 let stats: MatchStats = freshStats();
 function freshStats(): MatchStats {
@@ -1801,6 +1801,14 @@ function handleEvents(silent = false): void {
           hud.call(sp === "missiles" ? "MISSILES READY!" : sp === "jetmissile" ? "MISSILE READY!" : "BOMB READY!", "#ffd166");
         }
         break;
+      case "stunt": {
+        const sv = views[e.player];
+        if (sv) sv.stunt = { move: e.move, dir: e.dir, t: 0 };
+        if (near > 0.01) sfx.jump(pan, mine ? 1 : near);
+        fx.burst(e.x, e.y + 0.4, e.z, ["#ffffff", "#bfe6ff"], e.move === "loop" ? 10 : 6, 4, 6, 0.18);
+        if (mine) hud.call(e.move === "loop" ? "LOOP!" : "BARREL ROLL!", "#7fd8ff");
+        break;
+      }
       case "overheat":
         if (mine) {
           sfx.fizzle(0, 1);
@@ -2644,6 +2652,16 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   let celRy = 0;
   let celRz = 0;
   let celHeadRx = 0;
+  if (v.stunt) {
+    // A barrel roll spins it once round its length; a loop flips it once nose up, over the top and round.
+    v.stunt.t += dt;
+    const dur = v.stunt.move === "roll" ? tune.rollTime : tune.loopTime;
+    const u = Math.min(1, v.stunt.t / dur);
+    const turn = u * u * (3 - 2 * u) * Math.PI * 2;
+    if (v.stunt.move === "roll") celRz -= v.stunt.dir * turn;
+    else celRx -= turn;
+    if (u >= 1 || p.out > 0) v.stunt = undefined;
+  }
   if (p.celebrateT > 0) {
     const c = Math.max(0, Math.min(1, 1 - p.celebrateT / 0.85));
     const arc = Math.sin(c * Math.PI);

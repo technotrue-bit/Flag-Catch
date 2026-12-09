@@ -140,21 +140,22 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 @keyframes fcglow{50%{box-shadow:0 5px 0 rgba(43,35,64,.28),0 0 18px 4px rgba(255,209,102,.9)}}
 .fc-medic{width:64px;height:64px;right:max(222px,calc(var(--fc-sa-right) + 212px));bottom:max(36px,calc(var(--fc-sa-bottom) + 26px));background:#3cbf7a;font-size:11px;text-align:center;line-height:1.05;flex-direction:column;display:none}
 .fc-medic b{font-size:20px;line-height:1}
-/* Flyers' height lever: one tall slider over Throw. Drag up to climb, down to dive; it stays where you leave it.
-   The fill is the height now, the knob where you're headed. The Axolotl's bomb moves up over Item to make room. */
-.fc-alt{position:absolute;display:none;pointer-events:auto;touch-action:none;user-select:none;-webkit-user-select:none;width:58px;height:150px;right:max(144px,calc(var(--fc-sa-right) + 134px));bottom:max(122px,calc(var(--fc-sa-bottom) + 112px));border-radius:29px;background:rgba(43,35,64,.32);border:3px solid rgba(255,255,255,.75);box-shadow:0 5px 0 rgba(43,35,64,.28);overflow:hidden;box-sizing:border-box}
-.fc-pad.air .fc-alt{display:block}
-.fc-alt u{position:absolute;left:0;right:0;bottom:0;background:linear-gradient(0deg,#3a7cc4,#6cc3f5);opacity:.85}
-.fc-alt s{position:absolute;left:0;right:0;top:0;height:0;background:repeating-linear-gradient(45deg,rgba(43,35,64,.45) 0 5px,rgba(43,35,64,.2) 5px 10px)}
-.fc-alt i{position:absolute;left:50%;width:40px;height:22px;margin-left:-20px;margin-bottom:-11px;border-radius:11px;background:#fff;box-shadow:0 2px 0 rgba(43,35,64,.3)}
-.fc-alt span{position:absolute;left:0;right:0;text-align:center;font-weight:900;font-size:12px;color:#fff;line-height:1;pointer-events:none;text-shadow:0 1px 0 rgba(43,35,64,.4)}
-.fc-alt .tp{top:6px}
-.fc-alt .bt{bottom:6px}
-.fc-alt.drag{border-color:#fff}
-.fc-left .fc-pad .fc-alt{transform:scaleX(-1)}
-.fc-big .fc-alt{width:66px;height:172px;right:max(150px,calc(var(--fc-sa-right) + 140px));bottom:max(134px,calc(var(--fc-sa-bottom) + 124px));border-radius:33px}
-.fc-ds .fc-alt,.fc-ds .fc-big .fc-alt{width:48px;height:108px;right:156px;bottom:12px;border-radius:24px}
+/* Flyers' escapes sit right over FIRE, under the right thumb: ROLL, and LOOP above it. The Axolotl's bomb moves up
+   over Item to make room. */
+.fc-roll,.fc-loop{width:62px;height:62px;right:max(142px,calc(var(--fc-sa-right) + 132px));font-size:12px;flex-direction:column;line-height:1;display:none}
+.fc-roll b,.fc-loop b{font-size:19px;line-height:.95}
+.fc-roll{bottom:max(120px,calc(var(--fc-sa-bottom) + 110px));background:#4a9be0}
+.fc-loop{bottom:max(192px,calc(var(--fc-sa-bottom) + 182px));background:#8a74d6}
+.fc-pad.air .fc-roll,.fc-pad.air .fc-loop{display:flex}
 .fc-pad.air .fc-dive{right:max(48px,calc(var(--fc-sa-right) + 38px));bottom:max(204px,calc(var(--fc-sa-bottom) + 194px));width:60px;height:60px}
+.fc-big .fc-roll,.fc-big .fc-loop{width:72px;height:72px;right:max(152px,calc(var(--fc-sa-right) + 142px))}
+.fc-big .fc-roll{bottom:max(130px,calc(var(--fc-sa-bottom) + 120px))}
+.fc-big .fc-loop{bottom:max(212px,calc(var(--fc-sa-bottom) + 202px))}
+.fc-big .fc-pad.air .fc-dive{right:max(44px,calc(var(--fc-sa-right) + 34px));bottom:max(228px,calc(var(--fc-sa-bottom) + 218px));width:66px;height:66px}
+.fc-ds .fc-roll,.fc-ds .fc-loop,.fc-ds .fc-big .fc-roll,.fc-ds .fc-big .fc-loop{width:48px;height:48px;right:156px;font-size:11px}
+.fc-ds .fc-roll,.fc-ds .fc-big .fc-roll{bottom:14px}
+.fc-ds .fc-loop,.fc-ds .fc-big .fc-loop{bottom:66px}
+.fc-ds .fc-pad.air .fc-dive,.fc-ds .fc-big .fc-pad.air .fc-dive{right:206px;top:auto;left:auto;bottom:14px;width:48px;height:48px}
 .fc-btn.fly{flex-direction:column;line-height:1;text-align:center}
 .fc-btn.fly small{font-size:.62em;letter-spacing:.5px;opacity:.9}
 .fc-btn.fly b{font-size:1.35em}
@@ -430,7 +431,6 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-big .fc-throw{width:92px;height:92px;right:max(142px,calc(var(--fc-sa-right) + 132px));bottom:max(26px,var(--fc-sa-bottom));font-size:17px}
 .fc-big .fc-item{width:76px;height:76px;right:max(36px,calc(var(--fc-sa-right) + 26px));bottom:max(142px,calc(var(--fc-sa-bottom) + 132px));font-size:11px}
 .fc-big .fc-dive{width:78px;height:78px;right:max(150px,calc(var(--fc-sa-right) + 140px));bottom:max(136px,calc(var(--fc-sa-bottom) + 126px));font-size:15px}
-.fc-big .fc-pad.air .fc-dive{right:max(44px,calc(var(--fc-sa-right) + 34px));bottom:max(228px,calc(var(--fc-sa-bottom) + 218px));width:66px;height:66px}
 .fc-big .fc-medic{width:74px;height:74px;right:max(248px,calc(var(--fc-sa-right) + 238px));bottom:max(30px,calc(var(--fc-sa-bottom) + 20px))}
 .fc-left .fc-hint{left:auto;right:max(18px,var(--fc-sa-right))}
 .fc-menu .fc-pause,.fc-pause.hide{display:none!important}
@@ -636,7 +636,6 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-big .fc-dive{width:58px;height:58px;right:16px;top:72px;font-size:11px}
 .fc-ds .fc-big .fc-medic{width:58px;height:58px;right:16px;top:72px;font-size:11px}
 .fc-ds .fc-big .fc-pad.medic .fc-dive{left:8px;top:8px}
-.fc-ds .fc-pad.air .fc-dive{right:156px;top:auto;left:auto;bottom:66px;width:48px;height:48px}
 .fc-ds .fc-hint{left:calc(var(--dsx) + 8px);bottom:calc(var(--dsbb) + 12px);width:calc(var(--dsw) * .28);text-align:center;font-size:11px;line-height:1.15}
 .fc-ds .fc-left .fc-hint{left:auto;right:calc(var(--dsx) + 8px)}
 .fc-ds .fc-rotate{display:none!important}
@@ -1369,45 +1368,11 @@ export function createHud(controls: Controls): Hud {
   // Shows only for swimmers in water; the ring drains with their breath.
   const dive = el("div", "fc-btn fc-dive", pad);
   dive.textContent = "DIVE";
-  // Flyers only: the height lever. Touch or drag anywhere on it to pick a height (a quick drag down is a swoop).
-  const lever = el("div", "fc-alt", pad);
-  const leverFill = el("u", "", lever);
-  const leverCap = el("s", "", lever);
-  const leverKnob = el("i", "", lever);
-  el("span", "tp", lever).textContent = "\u25B2";
-  el("span", "bt", lever).textContent = "\u25BC";
-  let leverId: number | null = null;
-  /** Where the thumb is on the lever, 0 (lowest) to 1 (highest), or -1 when not touched. */
-  let leverAt = -1;
-  const leverPick = (y: number) => {
-    const r = lever.getBoundingClientRect();
-    const edge = r.height * 0.12;
-    leverAt = Math.max(0, Math.min(1, (r.bottom - edge - y) / Math.max(1, r.height - edge * 2)));
-    controls.leverAlt = leverAt;
-  };
-  lever.addEventListener("pointerdown", (e) => {
-    e.stopPropagation();
-    if (leverId !== null) return;
-    leverId = e.pointerId;
-    try {
-      lever.setPointerCapture?.(e.pointerId);
-    } catch {
-      // A pointer the browser has already let go of; the touch still counts.
-    }
-    lever.classList.add("drag");
-    leverPick(e.clientY);
-  });
-  lever.addEventListener("pointermove", (e) => {
-    if (e.pointerId === leverId) leverPick(e.clientY);
-  });
-  const leverUp = (e: PointerEvent) => {
-    if (e.pointerId !== leverId) return;
-    leverId = null;
-    leverAt = -1;
-    lever.classList.remove("drag");
-  };
-  lever.addEventListener("pointerup", leverUp);
-  lever.addEventListener("pointercancel", leverUp);
+  // Flyers only: a barrel roll (shots slip past) and a loop (a backflip up and over, to shake a chaser).
+  const rollBtn = el("div", "fc-btn fc-roll fly", pad);
+  const loopBtn = el("div", "fc-btn fc-loop fly", pad);
+  let shownRoll = "";
+  let shownLoop = "";
   // Medics only: plant a respawn flag; 45s cooldown in Conquest Control, 30s elsewhere.
   const medicBtn = el("div", "fc-btn fc-medic", pad);
   el("b", "", medicBtn).textContent = "+";
@@ -1502,6 +1467,8 @@ export function createHud(controls: Controls): Hud {
   press(towerBtn, () => (controls.towerQueued = true), () => {});
   press(dive, () => controls.setButtonDive(true), () => controls.setButtonDive(false));
   press(item, () => (controls.itemQueued = true), () => {});
+  press(rollBtn, () => (controls.rollQueued = 2), () => {});
+  press(loopBtn, () => (controls.loopQueued = true), () => {});
   press(medicBtn, () => (controls.plantQueued = true), () => {});
 
   const call = el("div", "fc-call", root);
@@ -1530,6 +1497,8 @@ export function createHud(controls: Controls): Hud {
     [towerBtn, "tower"],
     [item, "item"],
     [dive, "dive"],
+    [rollBtn, "roll"],
+    [loopBtn, "loop"],
     [medicBtn, "plant"],
     [pauseChip, "pause"],
   ];
@@ -2027,11 +1996,11 @@ export function createHud(controls: Controls): Hud {
           ["SPECIALS", "#f0820f", "Mammoth's TRUNK, Lion's ROAR, Glide Fish's ESCORT and Axolotl's HEAL FLAG fill up as they recharge: use them when rivals are close."],
           ["MEDIC", "#3cbf7a", "Axolotl is the only medic: a heal beam, a Heal Flag and a heal cluster bomb. Glide Fish dives under water and brings mini fish."],
           ["HEARTS & CROWN", "#ff9f1c", "Hearts grow back over time and each knockout heals ½ heart. Knock out the crown leader for 4s of speed and faster fire."],
-          ["REVERSE & FLY", "#8a74d6", "Pull the stick straight back to reverse, still facing ahead. Flyers: slide the height lever up to climb out of reach, down to swoop in fast."],
+          ["REVERSE & FLY", "#8a74d6", "Pull the stick straight back to reverse, still facing ahead. Flyers never stop: stick up climbs, down dives (a swoop!), left and right turn. ROLL dodges shots, LOOP shakes a chaser."],
           [
             "KEYS & PAD",
             "#2b2340",
-            `Keys: ${k("jump")} jump, ${k("fire")} fire, ${k("item")} item, ${k("special")} special, ${k("up")}/${k("down")} fly up/down, ${k("board")} scores, ${k("pause")} pause. Controller: ${b("jump")} jump, ${b("fire")} fire, ${b("item")} item, ${b("special")} special, right stick flies up and down. Change them in Settings, Controls.`,
+            `Keys: ${k("jump")} jump, ${k("fire")} fire, ${k("item")} item, ${k("special")} special, ${k("roll")} barrel roll, ${k("loop")} loop, ${k("board")} scores, ${k("pause")} pause. Controller: ${b("jump")} jump, ${b("fire")} fire, ${b("item")} item, ${b("special")} special, flick the right stick sideways to roll or back to loop. Change them in Settings, Controls.`,
           ],
         ],
       ],
@@ -2878,17 +2847,23 @@ export function createHud(controls: Controls): Hud {
       else if (told) roll(newsFace(told));
       pad.classList.toggle("medic", me.medic);
       pad.classList.toggle("air", flyer);
-      pad.classList.toggle("swim", !flyer && canDive);
       if (flyer) {
-        const span = tune.flyCeiling - tune.flyHeight;
-        const now = Math.max(0, Math.min(1, (me.alt - tune.flyHeight) / span));
-        const at = leverAt >= 0 ? leverAt : now;
-        leverFill.style.height = `${(12 + now * 76).toFixed(1)}%`;
-        leverKnob.style.bottom = `${(12 + at * 76).toFixed(1)}%`;
-        // Carrying a flag: the top of the lever is out of bounds.
-        const cap = me.carrying >= 0 ? 1 - (tune.flyCarryCeiling - tune.flyHeight) / span : 0;
-        leverCap.style.height = `${(cap * 76 + (cap > 0 ? 12 : 0)).toFixed(1)}%`;
+        // Each fills back up round the edge while it reloads.
+        const ring = (node: HTMLElement, left: number, full: number, col: string, label: string, shown: string): string => {
+          const fill = Math.round((1 - Math.min(1, left / full)) * 36) * 10;
+          const html = left > 0 ? `<small>${label}</small><b>${Math.ceil(left)}</b>` : label === "ROLL" ? "<b>&#10227;</b>ROLL" : "<b>&#10226;</b>LOOP";
+          const bg = left > 0 ? `conic-gradient(${col} ${fill}deg, #8fa3b8 ${fill}deg)` : col;
+          if (html + bg !== shown) {
+            node.innerHTML = html;
+            node.style.background = bg;
+            badge(node);
+          }
+          return html + bg;
+        };
+        shownRoll = ring(rollBtn, me.rollCd, tune.rollCooldown, "#4a9be0", "ROLL", shownRoll);
+        shownLoop = ring(loopBtn, me.loopCd, tune.loopCooldown, "#8a74d6", "LOOP", shownLoop);
       }
+      pad.classList.toggle("swim", !flyer && canDive);
       boardTick = (boardTick + 1) % 10;
       if (boardOpen && !boardHeld && (boardOpenT -= dt) <= 0) setBoardOpen(false);
       if (boardTick === 0) drawBoard(m);

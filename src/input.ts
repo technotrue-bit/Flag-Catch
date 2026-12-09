@@ -2,8 +2,10 @@
  * Thumbs, keys and pads. The left thumb points where to go: drag from wherever
  * it lands, and the animal heads that way relative to the camera, like the
  * original's stylus. The right thumb has Jump, Throw and Item; for flyers
- * those are Bomb and Fire (held for the confetti gun), and flyers get a
- * height lever. Pulling the stick straight back reverses (see reverseStick).
+ * those are Bomb and Fire (held for the confetti gun). Pulling the stick
+ * straight back reverses (see reverseStick). Flyers steer like a plane
+ * instead (see flyStick): always flying forward, stick up and down climbs
+ * and dives, left and right turns.
  * Left handed players can swap the sides in Settings.
  *
  * Keys and pad buttons go through binds.ts, so they can be moved. A pad's
@@ -45,10 +47,13 @@ export interface Controls {
   /** The on-screen Jump button calls this; keys and button combine. */
   setButtonJump(down: boolean): void;
   setButtonDive(down: boolean): void;
-  /** Flyers, held: climb (up to 1) or dive (down to -1), from C / V or a pad's right stick. */
-  climb: number;
-  /** Flyers: a height picked on the lever, 0 (lowest) to 1 (highest); the game takes it and clears it. */
-  leverAlt: number | null;
+  /**
+   * Flyers: set by a tap on ROLL (C, L3) to 2 (the game picks the side from the stick), or by a flick of a pad's
+   * right stick to 1 (right) or -1 (left); the game clears it once used.
+   */
+  rollQueued: number;
+  /** Flyers: set by a tap on LOOP (V, R3, or the pad's right stick flicked back); cleared once used. */
+  loopQueued: boolean;
   /** Where the left thumb started and is now, for drawing the stick. */
   stick: { active: boolean; ox: number; oy: number; x: number; y: number };
   /** Whether a thumb landing at (x, y) steers; DS mode keeps it to the bottom screen. */
@@ -161,8 +166,8 @@ export function createControls(surface: HTMLElement): Controls {
       buttonDive = down;
       combine();
     },
-    climb: 0,
-    leverAlt: null,
+    rollQueued: 0,
+    loopQueued: false,
     stick: { active: false, ox: 0, oy: 0, x: 0, y: 0 },
     canSteer: (x) => (x > window.innerWidth * 0.5) === settings.leftHanded,
     pauseQueued: false,
@@ -190,8 +195,9 @@ export function createControls(surface: HTMLElement): Controls {
   let keyDive = false;
   let buttonDive = false;
   let keyBoard = false;
-  let keyClimb = 0;
-  let padClimb = 0;
+  /** Where a pad's right stick was flicked last poll, so a flick counts once. */
+  let flickX = 0;
+  let flickBack = false;
   let padJump = false;
   let padFire = false;
   let padDive = false;
@@ -209,7 +215,6 @@ export function createControls(surface: HTMLElement): Controls {
     c.fire = keyFire || buttonFire || padFire;
     c.dive = keyDive || buttonDive || padDive;
     c.boardHeld = keyBoard || padBoard;
-    c.climb = Math.max(-1, Math.min(1, keyClimb + padClimb));
   };
 
   window.addEventListener(
@@ -320,6 +325,8 @@ export function createControls(surface: HTMLElement): Controls {
     else if (act === "special") c.specialQueued = true;
     else if (act === "tower") c.towerQueued = true;
     else if (act === "dive") c.diveQueued = true;
+    else if (act === "roll") c.rollQueued = 2;
+    else if (act === "loop") c.loopQueued = true;
     else if (act === "pause") {
       c.pauseQueued = true;
       // The pause card opens with the ring already on Resume.
@@ -337,7 +344,6 @@ export function createControls(surface: HTMLElement): Controls {
     buttonFire = false;
     buttonDive = false;
     padJump = padFire = padDive = padBoard = false;
-    padClimb = 0;
     syncKeys();
   };
   window.addEventListener("blur", clearAll);
@@ -365,7 +371,6 @@ export function createControls(surface: HTMLElement): Controls {
     keyFire = held("fire");
     keyDive = held("dive");
     keyBoard = held("board");
-    keyClimb = (held("up") ? 1 : 0) - (held("down") ? 1 : 0);
     combine();
   }
 
@@ -386,7 +391,6 @@ export function createControls(surface: HTMLElement): Controls {
       if (padPrev.length) {
         padPrev = [];
         padJump = padFire = padDive = padBoard = false;
-        padClimb = 0;
         combine();
       }
       return;
@@ -423,7 +427,6 @@ export function createControls(surface: HTMLElement): Controls {
         padSteering = false;
       }
       padJump = padFire = padDive = padBoard = false;
-      padClimb = 0;
       combine();
       let dir: Dir | null = dy > 0 ? "up" : dy < 0 ? "down" : dx > 0 ? "right" : dx < 0 ? "left" : null;
       if (!dir && mag > 0.55) dir = Math.abs(lx) > Math.abs(ly) ? (lx > 0 ? "right" : "left") : ly > 0 ? "down" : "up";
@@ -488,10 +491,17 @@ export function createControls(surface: HTMLElement): Controls {
     padFire = held("fire");
     padDive = held("dive");
     padBoard = held("board");
-    // The right stick flies a flyer up and down.
+    if (fresh("roll")) c.rollQueued = 2;
+    if (fresh("loop")) c.loopQueued = true;
+    // A flick of the right stick: left or right barrel rolls that way, back loops.
+    const rx = gp.axes[2] ?? 0;
     const ry = gp.axes[3] ?? 0;
-    const rStick = Math.abs(ry) > 0.35 ? -ry : 0;
-    padClimb = (held("up") ? 1 : 0) - (held("down") ? 1 : 0) + rStick;
+    const fx = rx > 0.7 ? 1 : rx < -0.7 ? -1 : 0;
+    const fb = ry > 0.7;
+    if (fx && fx !== flickX) c.rollQueued = fx;
+    if (fb && !flickBack) c.loopQueued = true;
+    flickX = fx;
+    flickBack = fb;
     combine();
     padPrev = now;
   }
@@ -507,4 +517,19 @@ export function createControls(surface: HTMLElement): Controls {
 export function reverseStick(steerX: number, steerY: number, was: boolean): boolean {
   if (was) return steerY < -0.15 && Math.abs(steerX) < -steerY * 1.7;
   return steerY < -0.4 && Math.abs(steerX) < -steerY;
+}
+
+/**
+ * A flyer's stick, plane style: it always flies forward at full speed. Left and right turn it (a full push turns as
+ * fast as it can, a small one gently); up climbs and down dives, with a little dead zone so a turn doesn't also
+ * climb. Returns the world direction to fly in (length 1, for full speed) and the climb (-1 to 1).
+ * `turnStep` is how far it can turn in one step (turn rate x step). Pure, so the tests can run it.
+ */
+export function flyStick(steerX: number, steerY: number, heading: number, turnStep: number): [number, number, number] {
+  const sx = Math.max(-1, Math.min(1, steerX));
+  const sy = Math.max(-1, Math.min(1, steerY));
+  const turn = Math.abs(sx) < 0.08 ? 0 : sx;
+  const want = heading + turn * turnStep;
+  const climb = Math.abs(sy) < 0.2 ? 0 : (sy - Math.sign(sy) * 0.2) / 0.8;
+  return [Math.sin(want), Math.cos(want), climb];
 }

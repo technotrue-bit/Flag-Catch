@@ -7,10 +7,10 @@ import { type Input, NO_INPUT } from "../sim";
 
 /**
  * [step number, dirX, dirZ, held buttons (1 jump, 2 dive, 4 fire, 8 Jump physically held, 16 aim assist,
- * 32 "8 and 16 are sent", 64 reverse, 128 fly up, 256 fly down), throws, items, flags planted, specials?, towers?,
- * bombs?].
+ * 32 "8 and 16 are sent", 64 reverse, 128 fly up, 256 fly down, 512 the last barrel roll went left), throws,
+ * items, flags planted, specials?, towers?, bombs?, barrel rolls?, loops?].
  */
-export type InputFrame = [number, number, number, number, number, number, number, number?, number?, number?];
+export type InputFrame = [number, number, number, number, number, number, number, number?, number?, number?, number?, number?];
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 
@@ -23,6 +23,9 @@ export class InputSender {
   private specials = 0;
   private towers = 0;
   private bombs = 0;
+  private rolls = 0;
+  private loops = 0;
+  private rollLeft = false;
   private recent: InputFrame[] = [];
 
   /** Counts this step's input and returns its step number. */
@@ -34,6 +37,11 @@ export class InputSender {
     if (input.special) this.specials++;
     if (input.tower) this.towers++;
     if (input.bomb) this.bombs++;
+    if (input.roll) {
+      this.rolls++;
+      this.rollLeft = input.roll < 0;
+    }
+    if (input.loop) this.loops++;
     const held =
       (input.jump ? 1 : 0) |
       (input.dive ? 2 : 0) |
@@ -43,7 +51,8 @@ export class InputSender {
       (input.jumpHeld !== undefined ? 32 : 0) |
       (input.back ? 64 : 0) |
       ((input.climb ?? 0) > 0.3 ? 128 : 0) |
-      ((input.climb ?? 0) < -0.3 ? 256 : 0);
+      ((input.climb ?? 0) < -0.3 ? 256 : 0) |
+      (this.rollLeft ? 512 : 0);
     this.recent.push([
       this.seq,
       r3(input.dirX),
@@ -55,6 +64,8 @@ export class InputSender {
       this.specials,
       this.towers,
       this.bombs,
+      this.rolls,
+      this.loops,
     ]);
     if (this.recent.length > 12) this.recent.shift();
     return this.seq;
@@ -77,7 +88,7 @@ export class InputQueue {
   private line: InputFrame[] = [];
   private newest = 0;
   private last: InputFrame | null = null;
-  private used: [number, number, number, number, number, number] = [0, 0, 0, 0, 0, 0];
+  private used: number[] = [0, 0, 0, 0, 0, 0, 0, 0];
 
   push(frames: readonly unknown[]): void {
     for (const raw of frames) {
@@ -97,9 +108,9 @@ export class InputQueue {
     }
     const cur = this.last;
     if (!cur) return NO_INPUT;
-    const counts = [cur[4], cur[5], cur[6], cur[7] ?? 0, cur[8] ?? 0, cur[9] ?? 0];
+    const counts = [cur[4], cur[5], cur[6], cur[7] ?? 0, cur[8] ?? 0, cur[9] ?? 0, cur[10] ?? 0, cur[11] ?? 0];
     // A pile of presses at once (a long gap) counts as one more, not a burst.
-    for (let k = 0; k < 6; k++) if (counts[k] - this.used[k] > 2) this.used[k] = counts[k] - 1;
+    for (let k = 0; k < counts.length; k++) if (counts[k] - this.used[k] > 2) this.used[k] = counts[k] - 1;
     const input: Input = {
       dirX: cur[1],
       dirZ: cur[2],
@@ -117,6 +128,8 @@ export class InputQueue {
       bomb: counts[5] > this.used[5],
       back: (cur[3] & 64) !== 0,
       climb: (cur[3] & 128 ? 1 : 0) - (cur[3] & 256 ? 1 : 0),
+      roll: counts[6] > this.used[6] ? (cur[3] & 512 ? -1 : 1) : 0,
+      loop: counts[7] > this.used[7],
     };
     // One press used per step; more waiting go on the next steps.
     if (input.throwPressed) this.used[0]++;
@@ -125,26 +138,30 @@ export class InputQueue {
     if (input.special) this.used[3]++;
     if (input.tower) this.used[4]++;
     if (input.bomb) this.used[5]++;
+    if (input.roll) this.used[6]++;
+    if (input.loop) this.used[7]++;
     return input;
   }
 }
 
 function toFrame(raw: unknown): InputFrame | null {
-  if (!Array.isArray(raw) || (raw.length !== 7 && raw.length !== 9 && raw.length !== 10)) return null;
+  if (!Array.isArray(raw) || (raw.length !== 7 && raw.length !== 9 && raw.length !== 10 && raw.length !== 12)) return null;
   if (!raw.every((v) => typeof v === "number" && Number.isFinite(v))) return null;
-  const [seq, dx, dz, held, t, i, p, sp = 0, tw = 0, bm = 0] = raw as number[];
+  const [seq, dx, dz, held, t, i, p, sp = 0, tw = 0, bm = 0, rl = 0, lp = 0] = raw as number[];
   const len = Math.hypot(dx, dz);
   const k = len > 1 ? 1 / len : 1;
   return [
     Math.floor(seq),
     dx * k,
     dz * k,
-    held & 511,
+    held & 1023,
     Math.max(0, Math.floor(t)),
     Math.max(0, Math.floor(i)),
     Math.max(0, Math.floor(p)),
     Math.max(0, Math.floor(sp)),
     Math.max(0, Math.floor(tw)),
     Math.max(0, Math.floor(bm)),
+    Math.max(0, Math.floor(rl)),
+    Math.max(0, Math.floor(lp)),
   ];
 }
