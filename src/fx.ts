@@ -15,7 +15,14 @@ interface Bit {
   size: number;
   spin: number;
   gravity: number;
+  /** Air drag per second (0 for pops and confetti). */
+  drag: number;
+  /** Ground height it lands on and stops at (-Infinity: falls through, as pops always have). */
+  floor: number;
 }
+
+/** Wheel spray may fill the pool only this far, so pops and confetti always find room. */
+const SPRAY_ROOM = MAX - 200;
 
 export class Fx {
   private mesh: THREE.InstancedMesh;
@@ -55,10 +62,43 @@ export class Fx {
         size: size * (0.6 + Math.random() * 0.8),
         spin: Math.random() * 10,
         gravity,
+        drag: 0,
+        floor: -Infinity,
       });
       this.mesh.setColorAt(this.bits.length - 1, this.color.set(colors[i % colors.length]));
     }
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+  }
+
+  /**
+   * One bit thrown at a set velocity (wheel spray, see spray.ts), give or take
+   * `spread` m/s, slowed by `drag`, landing on `floor` and resting there.
+   */
+  spray(x: number, y: number, z: number, vx: number, vy: number, vz: number, spread: number, color: THREE.Color, size: number, gravity: number, drag: number, life: number, floor: number): void {
+    if (this.bits.length >= SPRAY_ROOM) return;
+    const l = life * (0.7 + Math.random() * 0.6);
+    this.bits.push({
+      x,
+      y,
+      z,
+      vx: vx + (Math.random() - 0.5) * 2 * spread,
+      vy: vy * (0.6 + Math.random() * 0.6),
+      vz: vz + (Math.random() - 0.5) * 2 * spread,
+      life: l,
+      max: l,
+      size: size * (0.6 + Math.random() * 0.8),
+      spin: Math.random() * 10,
+      gravity,
+      drag,
+      floor,
+    });
+    this.mesh.setColorAt(this.bits.length - 1, color);
+    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+  }
+
+  /** How full the pool is, 0 to 1 (spray thins out as it fills). */
+  get load(): number {
+    return this.bits.length / SPRAY_ROOM;
   }
 
   update(dt: number): void {
@@ -68,9 +108,20 @@ export class Fx {
       b.life -= dt;
       if (b.life <= 0) continue;
       b.vy -= b.gravity * dt;
+      if (b.drag > 0) {
+        const slow = Math.max(0, 1 - b.drag * dt);
+        b.vx *= slow;
+        b.vy *= slow;
+        b.vz *= slow;
+      }
       b.x += b.vx * dt;
       b.y += b.vy * dt;
       b.z += b.vz * dt;
+      if (b.y < b.floor) {
+        // Landed: it lies where it fell till it fades.
+        b.y = b.floor;
+        b.vx = b.vy = b.vz = 0;
+      }
       const k = b.life / b.max;
       this.dummy.position.set(b.x, b.y, b.z);
       this.dummy.rotation.set(b.spin * k, b.spin * k * 0.7, 0);

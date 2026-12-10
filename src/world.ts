@@ -46,6 +46,7 @@ import { footOpen, readsOpenness, setOpenness, standingShade } from "./occlusion
 import { type BiomeChristmasProfile, type HolidayTheme, christmasProfileFor } from "./holiday";
 import type { WeatherState } from "./weather";
 import { TreeLife, type TreeMover } from "./treelife";
+import { Surface } from "./spray";
 
 export interface World {
   /**
@@ -69,6 +70,8 @@ export interface World {
   readonly sunPower: number;
   /** How much of a real-time shadow something at (x, y, z) casts: 1 in High's shadow box, fading to 0 at its edge; 0 below High. */
   realShadow(x: number, y: number, z: number): number;
+  /** What the ground at (x, z) is made of, with its drawn color put in `color` (for wheel spray and tracks). */
+  surface(x: number, z: number, color: THREE.Color): Surface;
 }
 
 
@@ -172,6 +175,9 @@ export function buildWorld(
   });
   // The ground's heights, kept for the baked shade (see bake.ts), worked out once the island is built.
   const groundHeights = heightGridOf(groundGrid.geo, groundGrid.cols, groundGrid.rows);
+  // Kept for surface(): the ground's colors and what each point is made of.
+  const groundColors = (groundGrid.geo.attributes.color as THREE.BufferAttribute).array as Float32Array;
+  const groundKinds = groundGrid.kinds;
   groundGrid.geo.dispose();
   group.add(groundTiles.group);
 
@@ -740,6 +746,14 @@ export function buildWorld(
       inBox.set(x, y, z).applyMatrix4(sun.shadow.matrix);
       return shadowWeight(inBox.x, inBox.y);
     },
+    surface(x, z, color) {
+      const g = groundHeights;
+      const i = Math.max(0, Math.min(g.cols - 1, Math.round((x - g.x0) / g.dx)));
+      const j = Math.max(0, Math.min(g.rows - 1, Math.round((z - g.z0) / g.dz)));
+      const k = j * g.cols + i;
+      color.setRGB(groundColors[k * 3], groundColors[k * 3 + 1], groundColors[k * 3 + 2]);
+      return groundKinds[k] as Surface;
+    },
     flash() {
       flashT = 0.35;
     },
@@ -869,6 +883,8 @@ function mixHex(a: string, b: string, t: number): string {
 /** The ground's full grid, before it's cut into tiles: the geometry, its points along each side, and its material. */
 interface GroundGrid {
   geo: THREE.PlaneGeometry;
+  /** What each point of the grid is made of (see spray.ts), for what the wheels throw up. */
+  kinds: Uint8Array;
   cols: number;
   rows: number;
   material: THREE.MeshToonMaterial;
@@ -886,6 +902,8 @@ function buildGround(P: WorldPalette, def: WorldDef, look: Scenery, xmas: BiomeC
   geo.rotateX(-Math.PI / 2);
   const pos = geo.attributes.position as THREE.BufferAttribute;
   const colors = new Float32Array(pos.count * 3);
+  const kinds = new Uint8Array(pos.count);
+  const snowWorld = def.id === "frost" || def.id === "snowpeak";
   const sand = new THREE.Color(P.sand);
   const grassLow = new THREE.Color(P.grassLow);
   const grassHigh = new THREE.Color(P.grassHigh);
@@ -918,6 +936,7 @@ function buildGround(P: WorldPalette, def: WorldDef, look: Scenery, xmas: BiomeC
           c.lerp(frostCol, edge * xmas.snowStrength * 0.65);
         }
       }
+      kinds[i] = Surface.Plank;
       colors[i * 3] = c.r;
       colors[i * 3 + 1] = c.g;
       colors[i * 3 + 2] = c.b;
@@ -930,12 +949,15 @@ function buildGround(P: WorldPalette, def: WorldDef, look: Scenery, xmas: BiomeC
     else if (h < 0.9) c.copy(sand);
     else if (slope > 0.75) c.copy(rock);
     else c.copy(grassLow).lerp(grassHigh, Math.min(1, (h - 0.9) / 5));
+    let kind: Surface = h < 0.9 ? Surface.Sand : slope > 0.75 ? Surface.Rock : Surface.Grass;
     // Dirt paths, alpine lanes or harbor quays on Conquest worlds.
     let rs = 0;
     if (def.road && h >= 0.75 && slope <= 0.75) {
       rs = roadStrength(x, z);
       if (rs > 0.02) c.lerp(roadColor, rs * 0.82);
+      if (rs > 0.45) kind = def.id === "harbor" ? Surface.Paved : Surface.Dirt;
     }
+    if (snowWorld && kind !== Surface.Rock && kind !== Surface.Paved) kind = Surface.Snow;
     // Biome-tailored holiday snow dusting on flat & elevated terrain (keeps steep cliffs & lava channels dramatic)
     if (xmas && frostCol && h >= xmas.snowStartH) {
       const elev = Math.min(1, (h - xmas.snowStartH) / 2.1);
@@ -944,7 +966,9 @@ function buildGround(P: WorldPalette, def: WorldDef, look: Scenery, xmas: BiomeC
       const roadMask = 1 - rs * 0.55;
       const snowAmt = Math.min(0.88, elev * flat * patch * roadMask * xmas.snowStrength);
       if (snowAmt > 0.01) c.lerp(frostCol, snowAmt);
+      if (snowAmt > 0.4) kind = Surface.Snow;
     }
+    kinds[i] = kind;
     // A soft checker on the grass gives a sense of speed, like a lawn.
     if (h >= 0.9 && slope <= 0.75 && (Math.floor(x / 4) + Math.floor(z / 4)) % 2 === 0) c.multiplyScalar(0.94);
     // Each homeland's ground leans a little toward its team's color (own homeland always Blue).
@@ -960,7 +984,7 @@ function buildGround(P: WorldPalette, def: WorldDef, look: Scenery, xmas: BiomeC
   geo.computeVertexNormals();
   // Tiles need no texture coordinates.
   geo.deleteAttribute("uv");
-  return { geo, cols: segX + 1, rows: segZ + 1, material: new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP }) };
+  return { geo, kinds, cols: segX + 1, rows: segZ + 1, material: new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP }) };
 }
 
 /** True when the sea over this box is all deep (DEEP meters or more), checked every 4 m. */
