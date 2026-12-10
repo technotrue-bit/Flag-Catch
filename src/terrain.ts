@@ -272,12 +272,15 @@ function footingsFor(w: WorldDef, m: MapDef, scaleX: number, scaleZ: number, bXs
   let out = footingCache.get(key);
   if (out) return out;
   out = [];
+  // The ground is drawn as a grid of this size (world.ts buildGround): the flat stays flat for a cell and a half past
+  // the pad's edge, so no square of the drawn ground that touches the pad leans up into it.
+  const cell = Math.max(1, Math.sqrt(((LAYOUT_HALF_X * 2 * scaleX + 30) * (LAYOUT_HALF_Z * 2 * scaleZ + 30)) / 90000));
   const add = (x: number, z: number, radius: number) => {
     let h = rawBaseHeight(w, m, scaleX, scaleZ, bXs, bWidth, x, z);
     // Pads out in the water float on it; nothing to level. One on the shoreline gets a little beach to stand on.
     if (h < WATER_Y - 0.5) return;
     h = Math.max(h, WATER_Y + 0.05);
-    const r0 = radius + 0.8;
+    const r0 = radius + Math.max(0.8, cell * 1.5);
     out!.push({ x, z, h, r0, r1: r0 + Math.max(5, radius * 0.9) });
   };
   const baseR = m.baseRadius + 0.4;
@@ -288,6 +291,8 @@ function footingsFor(w: WorldDef, m: MapDef, scaleX: number, scaleZ: number, bXs
   // Horde puts its defended base on the middle spot, so that one is graded to a base's size.
   for (const [u, v] of stations) add(u * scaleX, v * scaleZ, u === 0 && v === 0 ? baseR : 2.5);
   if (w.buildings) for (const b of w.buildings) add(b.u * scaleX, b.v * scaleZ, Math.hypot(b.w, b.d) * 0.5);
+  // Conquest flag plinths (the middle one is already the middle station's).
+  if (w.conquest) for (const [u, v] of [[-24, 52], [24, -52], [-CONQUEST_FLANK_U, 0], [CONQUEST_FLANK_U, 0]]) add(u * scaleX, v * scaleZ, 3.6);
   footingCache.set(key, out);
   return out;
 }
