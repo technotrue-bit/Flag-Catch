@@ -1,0 +1,162 @@
+/**
+ * Shader warm-up without the giant frame.
+ *
+ * warmShaders (main.ts) draws once with hidden, off-screen and shadowless things switched on, so every shader is
+ * built before a match needs it. Switching on *everything* meant one frame drew the whole island: in 128v128
+ * Conquest about 8,600 draws and 13 million triangles (a normal frame is ~380 draws and ~1 million). An iPhone's GPU
+ * gives up on a frame that big and Safari drops the page, which is what restarting a match did.
+ *
+ * A shader depends on the kind of thing drawn and its material's settings, not on which copy it is: 256 lions with
+ * their own copies of the same materials share their shaders. So only the first thing of each kind is switched on.
+ * The key below is a cautious stand-in for three.js's own program key: two things share a key only when they'd
+ * share their shaders, so the worst a missed case costs is one shader built mid match, never a crash.
+ */
+import * as THREE from "three";
+
+const MAPS = [
+  "map",
+  "alphaMap",
+  "aoMap",
+  "bumpMap",
+  "normalMap",
+  "displacementMap",
+  "emissiveMap",
+  "envMap",
+  "lightMap",
+  "gradientMap",
+  "matcap",
+  "metalnessMap",
+  "roughnessMap",
+  "specularMap",
+  "clearcoatMap",
+  "transmissionMap",
+] as const;
+
+function materialKey(m: THREE.Material): string {
+  const r = m as unknown as Record<string, unknown>;
+  const maps = MAPS.filter((k) => r[k]).join(",");
+  const defines = m.defines ? JSON.stringify(m.defines) : "";
+  const shader = (m as THREE.ShaderMaterial).isShaderMaterial ? m.uuid : "";
+  return [
+    m.type,
+    m.name,
+    shader,
+    m.customProgramCacheKey(),
+    defines,
+    maps,
+    m.vertexColors ? 1 : 0,
+    m.transparent ? 1 : 0,
+    m.alphaTest > 0 ? 1 : 0,
+    m.side,
+    (r.fog as boolean | undefined) ? 1 : 0,
+    (r.flatShading as boolean | undefined) ? 1 : 0,
+    (r.sizeAttenuation as boolean | undefined) ? 1 : 0,
+    (r.wireframe as boolean | undefined) ? 1 : 0,
+    m.premultipliedAlpha ? 1 : 0,
+    m.dithering ? 1 : 0,
+  ].join("|");
+}
+
+/**
+ * The shaders `o` needs, as one string; null for things that draw nothing themselves (groups, bones). Shadow casting
+ * is in the key because the shadow pass builds shaders of its own.
+ */
+export function shaderKey(o: THREE.Object3D, castShadow = o.castShadow): string | null {
+  const mesh = o as THREE.Mesh;
+  const kind = (o as THREE.InstancedMesh).isInstancedMesh
+    ? "inst"
+    : (o as THREE.SkinnedMesh).isSkinnedMesh
+      ? "skin"
+      : (o as THREE.BatchedMesh).isBatchedMesh
+        ? "batch"
+        : (o as THREE.Points).isPoints
+          ? "points"
+          : (o as THREE.LineSegments).isLineSegments
+            ? "lines"
+            : (o as THREE.Line).isLine
+              ? "line"
+              : (o as THREE.Sprite).isSprite
+                ? "sprite"
+                : mesh.isMesh
+                  ? "mesh"
+                  : null;
+  if (!kind) return null;
+  const mats = Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : [];
+  if (!mats.length) return null;
+  const geo = mesh.geometry as THREE.BufferGeometry | undefined;
+  const attrs = geo ? Object.keys(geo.attributes).sort().join(",") : "";
+  const morphs = geo ? Object.keys(geo.morphAttributes).sort().join(",") : "";
+  const colors = (o as THREE.InstancedMesh).instanceColor ? "ic" : "";
+  return [kind, attrs, morphs, colors, castShadow ? "cast" : "", o.receiveShadow ? "recv" : "", ...mats.map(materialKey)].join("#");
+}
+
+/** What `warmUp` changed, so `restore` can put it back. */
+export interface WarmUndo {
+  hidden: THREE.Object3D[];
+  culled: THREE.Object3D[];
+  empty: THREE.InstancedMesh[];
+  dark: THREE.Object3D[];
+  /** Repeats of a kind already warmed, hidden for the draw. */
+  spare: THREE.Object3D[];
+}
+
+/**
+ * Sets the scene up for one draw of the first thing of each shader kind: shown (with its parents), not culled, an
+ * empty instance list given one instance, and casting a shadow. Later things of a kind already met are hidden. Every call starts afresh:
+ * three.js frees a shader once no material uses it, so a rebuilt island may need ones warmed before. Call `restore`
+ * right after the draw.
+ */
+export function warmUp(root: THREE.Object3D): WarmUndo {
+  const keys = new Set<string>();
+  const undo: WarmUndo = { hidden: [], culled: [], empty: [], dark: [], spare: [] };
+  const show = (o: THREE.Object3D | null) => {
+    for (; o; o = o.parent) {
+      if (!o.visible) {
+        o.visible = true;
+        undo.hidden.push(o);
+      }
+    }
+  };
+  const visit = (o: THREE.Object3D) => {
+    // Plain draw and shadow draw both count: either may be the one a match first needs.
+    const lit = shaderKey(o, false);
+    if (lit) {
+      const shade = shaderKey(o, true)!;
+      const wantLit = !keys.has(lit);
+      const wantShade = !keys.has(shade);
+      if (wantLit || wantShade) {
+        keys.add(lit);
+        keys.add(shade);
+        show(o);
+        if (o.frustumCulled) {
+          o.frustumCulled = false;
+          undo.culled.push(o);
+        }
+        const inst = o as THREE.InstancedMesh;
+        if (inst.isInstancedMesh && inst.count === 0) {
+          inst.count = 1;
+          undo.empty.push(inst);
+        }
+        if (!o.castShadow) {
+          o.castShadow = true;
+          undo.dark.push(o);
+        }
+      } else if (o.visible && !o.children.length) {
+        // A repeat adds nothing but work: a just-built crowd at a base in view would draw every animal in full.
+        o.visible = false;
+        undo.spare.push(o);
+      }
+    }
+    for (const c of o.children) visit(c);
+  };
+  visit(root);
+  return undo;
+}
+
+export function restore(undo: WarmUndo): void {
+  for (const o of undo.hidden) o.visible = false;
+  for (const o of undo.culled) o.frustumCulled = true;
+  for (const o of undo.empty) o.count = 0;
+  for (const o of undo.dark) o.castShadow = false;
+  for (const o of undo.spare) o.visible = true;
+}
