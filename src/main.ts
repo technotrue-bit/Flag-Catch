@@ -9,7 +9,8 @@ import * as THREE from "three";
 import { ANIMALS, ANIMAL_IDS, flies, isMedicAnimal } from "./animals";
 import { allowedAnimals } from "./lineup";
 import { GAME_NAME } from "./brand";
-import { type Mood, buzz, distanceGain, moodTone, music, setWeatherAmbience, sfx, unlockAudio } from "./audio";
+import { type Mood, buzz, distanceGain, moodTone, music, setRushWind, setWeatherAmbience, sfx, unlockAudio } from "./audio";
+import { Contrails, Rush, WINGTIPS, coldness, contrailStrength, diveRush, smooth } from "./contrail";
 import { Fx } from "./fx";
 import { TireCoat, Tracks, sprayStyle, wheelThrow } from "./spray";
 import { type DailyResult, type DeathMark, type FeedLine, type MatchStats, type TitleDaily, createHud } from "./hud";
@@ -253,6 +254,8 @@ const myId = () => match.localPlayerId;
 const myPlayer = () => match.players[match.localPlayerId] ?? match.players[0];
 const myTeam = (): 0 | 1 => myPlayer().team;
 const visTeam = (t: 0 | 1): 0 | 1 => (t === myTeam() ? 0 : 1);
+/** How cold the air is this match (see contrail.ts coldness), set as the island is built. */
+let airCold = 0.35;
 let world: World = makeWorld();
 const crowd = new Crowd(scene);
 /** The island's scenery for this match, at the Graphics setting's detail and holiday theme. */
@@ -260,9 +263,14 @@ function makeWorld(): World {
   look.setBright(match.world.id === "frost" || match.world.id === "snowpeak");
   // The light is picked each time the island is built, so a rematch on the same island keeps it.
   const time = pickDaytime(settings.daytime, Math.random(), new Date().getHours());
-  return buildWorld(scene, match, sceneryFor(settings.graphics), renderer, detectHoliday(settings.holiday), time);
+  const holiday = detectHoliday(settings.holiday);
+  airCold = coldness(match.world.id, match.weather.kind, holiday, time);
+  return buildWorld(scene, match, sceneryFor(settings.graphics), renderer, holiday, time);
 }
 const fx = new Fx(scene);
+// Wingtip trails and the rush of a dive (see contrail.ts); made now so the shader warm-up covers them.
+const contrails = new Contrails(scene);
+const rush = new Rush(scene);
 // Tire tracks in soft ground (see spray.ts); made now so the shader warm-up covers them.
 const tracks = new Tracks(scene);
 /** The island the tracks were pressed into: a new one wipes them. */
@@ -2185,6 +2193,7 @@ function syncViews(t: number, dt: number): void {
       continue;
     }
     const at = drawn(p);
+    if (flies(p.def)) trailTips(v, p, at, full, dt);
     if (token) {
       const lit = shadeOf(at.x, at.z, r.size.y, tokenLight);
       crowd.token(r, at.x, at.y, at.z, at.h, lit.x, lit.y);
@@ -2629,6 +2638,65 @@ function syncViews(t: number, dt: number): void {
       if (dynamiteIds.delete(id)) world.dynamite(mesh.position.x, mesh.position.z, id);
     }
   }
+}
+
+/** Scratch for trailTips(). */
+const tipAt = new Float32Array(6);
+const tipV = new THREE.Vector3();
+const tipRot = new THREE.Euler();
+
+/**
+ * A plane-like flyer's wingtips trail white in cold, thin air up high and in hard turns and pulls (see contrail.ts).
+ * Its tips follow the body's bank, rolls and loops, so a barrel roll leaves a spiral.
+ */
+function trailTips(v: PlayerView, p: Match["players"][number], at: { x: number; y: number; z: number; h: number }, full: boolean, dt: number): void {
+  const f = contrails.flight(p.id, at.y, at.h, dt);
+  const tip = WINGTIPS[p.def.id];
+  if (!tip) return;
+  const height = at.y - surfaceHeight(at.x, at.z);
+  const up = p.out <= 0 && !p.onSurface;
+  const strength = up ? contrailStrength(height, Math.abs(p.speed) / p.def.airSpeed, f.turn, f.pull, airCold) * (settings.calm ? 0.7 : 1) : 0;
+  const body = v.rig.body;
+  // A crowd stand-in far off isn't posed: level wings.
+  if (full) tipRot.copy(body.rotation);
+  else tipRot.set(0, 0, v.bank);
+  const sinH = Math.sin(at.h);
+  const cosH = Math.cos(at.h);
+  for (let s = 0; s < 2; s++) {
+    tipV.set(s === 0 ? tip[0] : -tip[0], tip[1], tip[2]).applyEuler(tipRot);
+    const lx = tipV.x + (full ? body.position.x : 0);
+    const ly = tipV.y + (full ? body.position.y : 0);
+    const lz = tipV.z + (full ? body.position.z : 0);
+    tipAt[s * 3] = at.x + lx * cosH + lz * sinH;
+    tipAt[s * 3 + 1] = at.y + ly;
+    tipAt[s * 3 + 2] = at.z - lx * sinH + lz * cosH;
+  }
+  contrails.feed(p.id, tipAt, strength);
+}
+
+/**
+ * The air this frame: wingtip trails age and turn to the camera, and while you dive the wind rushes past (streaks,
+ * a roar, the view stretching a little). Up high at speed a softer wind hums.
+ */
+function airFx(dt: number, me: Match["players"][number]): void {
+  const lit = 0.42 + 0.58 * world.sunPower;
+  contrails.tint.setRGB(lit, lit, Math.min(1, lit * 1.04));
+  rush.tint.setRGB(lit, lit, Math.min(1, lit * 1.04));
+  contrails.update(dt, camera);
+  const f = contrails.peek(me.id);
+  const flying = phase === "play" && !hud.paused && !photo && flies(me.def) && me.out <= 0 && !me.onSurface && !!f;
+  let dive = 0;
+  let wind = 0;
+  if (flying && f) {
+    const at = drawn(me);
+    const speed = Math.abs(me.speed) / me.def.airSpeed;
+    dive = diveRush(f.vy, speed);
+    const height = at.y - surfaceHeight(at.x, at.z);
+    wind = Math.max(dive, 0.16 * smooth(8, 14, height) * speed);
+    const fwd = me.speed;
+    rush.update(dt, camera, dive, Math.sin(at.h) * fwd, f.vy, Math.cos(at.h) * fwd, settings.calm || settings.reduceMotion);
+  } else rush.update(dt, camera, 0, 0, 0, 0, false);
+  setRushWind(wind);
 }
 
 /** Scratch for wheelSpray(). */
@@ -3173,11 +3241,13 @@ function frame(now: number): void {
   stepImpacts(dt);
   if (tracksOn !== world) {
     tracks.clear();
+    contrails.clear();
     tracksOn = world;
   }
   syncViews(t, Math.max(dt, 1 / 240));
   fx.update(dt);
   tracks.update(dt);
+  airFx(dt, me);
   if (photo) photo.place(camera, focus);
   else if (podium) placePodiumCamera(podium);
   else if (phase === "select" || phase === "title") placeSelectCamera(t);
@@ -3185,7 +3255,7 @@ function frame(now: number): void {
   // The view widens a little with speed and more on Turbo, for a rush.
   fovKick = Math.max(0, fovKick - dt * 14);
   // The view widens with speed and kicks on big moments, unless Reduce motion holds it steady.
-  const wantFov = phase === "play" && !settings.reduceMotion ? baseFov + Math.min(6, Math.max(0, me.speed) * 0.3) + (me.turboT > 0 ? 5 : 0) + fovKick * (settings.calm ? 0.4 : 1) : baseFov;
+  const wantFov = phase === "play" && !settings.reduceMotion ? baseFov + Math.min(6, Math.max(0, me.speed) * 0.3) + (me.turboT > 0 ? 5 : 0) + rush.strength * 5 + fovKick * (settings.calm ? 0.4 : 1) : baseFov;
   if (Math.abs(wantFov - camera.fov) > 0.05) {
     camera.fov += (wantFov - camera.fov) * Math.min(1, dt * 4);
     camera.updateProjectionMatrix();
@@ -4745,6 +4815,8 @@ const applySettings = () => {
   // Calm effects and Low graphics both thin out the sparks.
   fx.amount = (settings.calm ? 0.4 : 1) * (settings.graphics === "low" ? 0.6 : 1);
   tracks.setLevel(settings.graphics);
+  contrails.setLevel(settings.graphics);
+  rush.setLevel(settings.graphics);
   steady = new Steady();
   pacer.target = settings.batterySaver ? 30 : 60;
   sharpness.slowMs = slowFrame();
