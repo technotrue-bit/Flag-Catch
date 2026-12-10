@@ -6,7 +6,7 @@
  * then 3, 2, 1, GO!, then the match (with a pause menu), then results.
  */
 import * as THREE from "three";
-import { ANIMALS, ANIMAL_IDS, flies, isMedicAnimal } from "./animals";
+import { ANIMALS, ANIMAL_IDS, flies, isHeli, isMedicAnimal } from "./animals";
 import { allowedAnimals } from "./lineup";
 import { GAME_NAME } from "./brand";
 import { type Mood, buzz, distanceGain, moodTone, music, setWeatherAmbience, sfx, unlockAudio } from "./audio";
@@ -16,7 +16,7 @@ import { type DailyResult, type DeathMark, type FeedLine, type MatchStats, type 
 import { shortName, streakTitle } from "./streaks";
 import { leaveGame } from "./leave";
 import { reportReady } from "./ready";
-import { createControls, flyStick, keyBinds, padBinds, reverseStick } from "./input";
+import { createControls, flyStick, heliStick, keyBinds, padBinds, reverseStick } from "./input";
 import { type Action, keyLabel, padLabel } from "./binds";
 import { ActionBuffer, SpeculativeDedup, latencyProfile } from "./latency";
 import { type AnimalRig, buildAnimal, FACE_BLINK, FACE_HAPPY, keepAnimalLook, setInkScale, TIRE_COLOR } from "./critters";
@@ -67,6 +67,7 @@ import {
   type Mode,
   NO_INPUT,
   STEP,
+  heliYawRate,
   type SimEvent,
   aimTarget,
   createMatch,
@@ -1250,7 +1251,14 @@ function humanInput(): Input {
   const loopAsk = controls.loopQueued;
   controls.rollQueued = 0;
   controls.loopQueued = false;
-  if (flyer) {
+  // A helicopter flies like one: stick up forward, down back, left and right spin it round, let go and it hovers;
+  // UP and DOWN (held) set its height.
+  const heli = flyer && isHeli(me.def);
+  let heliBack = false;
+  if (heli) {
+    [dirX, dirZ, heliBack] = heliStick(controls.steerX, controls.steerY, me.heading, heliYawRate(me) * STEP, settings.invertFly);
+    climb = controls.lift;
+  } else if (flyer) {
     [dirX, dirZ, climb] = flyStick(controls.steerX, controls.steerY, me.heading, me.def.turnRate * STEP, settings.invertFly);
     // Barrel roll the way the stick leans; with it level, the other way from last time.
     if (rollAsk === 2) roll = controls.steerX > 0.15 ? 1 : controls.steerX < -0.15 ? -1 : (lastRoll = -lastRoll);
@@ -1274,7 +1282,7 @@ function humanInput(): Input {
     special,
     tower,
     coyoteTime: prof.coyoteTime,
-    back: (reversing = !flyer && reverseStick(controls.steerX, controls.steerY, reversing)),
+    back: heli ? heliBack : (reversing = !flyer && reverseStick(controls.steerX, controls.steerY, reversing)),
     climb,
     roll,
     loop,
@@ -2729,7 +2737,15 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   spr.v = v.bankV ?? 0;
   // The jet banks hard into its turns, like a plane.
   const jetBank = p.def.id === "raven" && !p.onSurface;
-  springTo(spr, jetBank ? Math.max(-1.05, Math.min(1.05, -turn * 0.32)) : Math.max(-0.45, Math.min(0.45, -turn * 0.12)), dt, 70, 0.55);
+  // A helicopter rolls a little into its turns and toward wherever it's drifting sideways.
+  const heli = isHeli(p.def) && !p.onSurface;
+  const slide = heli ? -Math.cos(p.heading) * p.sx + Math.sin(p.heading) * p.sz : 0;
+  const bankTo = jetBank
+    ? Math.max(-1.05, Math.min(1.05, -turn * 0.32))
+    : heli
+      ? Math.max(-0.42, Math.min(0.42, -turn * 0.05 + slide * 0.05))
+      : Math.max(-0.45, Math.min(0.45, -turn * 0.12));
+  springTo(spr, bankTo, dt, heli ? 30 : 70, 0.55);
   v.bank = spr.x;
   v.bankV = spr.v;
   const accel = (p.speed - v.lastSpeed) / dt;
@@ -2738,7 +2754,12 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   v.accel += (accel - v.accel) * Math.min(1, dt * 8);
   spr.x = v.lean;
   spr.v = v.leanV ?? 0;
-  springTo(spr, Math.max(-0.16, Math.min(0.16, -accel * 0.008)), dt, 55, 0.5);
+  if (heli) {
+    // A helicopter tips its nose down to fly forward (more the faster it goes, and more as it speeds up), and flares
+    // nose up to stop or back up. Its spring is soft, so it sways a touch past and settles.
+    const frac = p.speed / Math.max(1, p.def.airSpeed);
+    springTo(spr, Math.max(-0.36, Math.min(0.42, frac * 0.3 + v.accel * 0.022)), dt, 26, 0.5);
+  } else springTo(spr, Math.max(-0.16, Math.min(0.16, -accel * 0.008)), dt, 55, 0.5);
   v.lean = spr.x;
   v.leanV = spr.v;
   // Backing up (speed below 0) bobs along like walking forward.
@@ -2778,6 +2799,10 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   } else if (r.style === "swim" && p.medium === "water") {
     y = Math.sin(t * 3 + id) * 0.07;
     roll = Math.sin(t * 2.1 + id) * 0.06;
+  } else if (heli) {
+    // Hovering, it bobs slowly on its rotor wash and sways a little, as a helicopter never sits quite still.
+    y = Math.sin(t * 1.7 + id) * 0.11 + Math.sin(t * 2.9 + id * 2) * 0.04;
+    roll = (Math.sin(t * 1.3 + id) * 0.045 + Math.sin(t * 2.3 + id * 3) * 0.02) * still;
   } else if (r.style === "fly" && !p.onSurface) {
     y = Math.sin(t * 3 + id) * 0.15;
   } else if (p.onSurface) {
@@ -2898,10 +2923,10 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
     springTo(v.recoil, 0, dt, 200, 0.4);
     kickBack = Math.max(-0.35, Math.min(0.35, v.recoil.x));
   }
-  r.body.rotation.x = (r.style === "fly" && !p.onSurface ? pitch + 0.15 * moving : pitch) + celRx + kickBack;
+  r.body.rotation.x = (heli ? v.lean + Math.sin(t * 1.1 + id) * 0.025 * still : r.style === "fly" && !p.onSurface ? pitch + 0.15 * moving : pitch) + celRx + kickBack;
   if (p.stun > 0) v.spin += dt * 18;
   else v.spin *= 0.8;
-  r.body.rotation.y = v.spin + (v.cheer > 0 ? dance.ry : 0) + celRy;
+  r.body.rotation.y = v.spin + (v.cheer > 0 ? dance.ry : 0) + celRy + (heli ? Math.sin(t * 0.8 + id) * 0.05 * still : 0);
   if (v.cheer > 0) {
     r.body.rotation.x += dance.rx;
     r.body.rotation.z += dance.rz;
@@ -2934,7 +2959,8 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
 
   for (const w of r.wheels) w.rotation.x += p.speed * dt * 2.5;
   if (r.rotors) {
-    const spin = p.onSurface ? 14 : 34;
+    // Spun up in the air, harder as it pulls forward or climbs.
+    const spin = p.onSurface ? 14 : 32 + 8 * moving + Math.max(0, Math.min(6, p.vy));
     for (const rot of r.rotors) rot.rotation.y += dt * spin;
   }
   if (r.tailRotor) r.tailRotor.rotation.x += dt * 38;

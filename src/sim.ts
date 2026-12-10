@@ -2,7 +2,7 @@
  * The match simulation. No Three.js here: plain numbers stepped at a fixed
  * 60 Hz, so a seed replays the same match and the tests can run it headless.
  */
-import { ANIMALS, type AnimalDef, type Style, flies, isMedicAnimal } from "./animals";
+import { ANIMALS, type AnimalDef, type Style, flies, isHeli, isMedicAnimal } from "./animals";
 import { mulberry32, type RNG } from "./rng";
 import {
   BASE_Z,
@@ -198,6 +198,21 @@ export const tune = {
   /** Backing up (Reverse held): this share of top speed on the ground or in the water, and in the air. */
   reverseSpeed: 0.6,
   flyReverse: 0.4,
+  /**
+   * Helicopters. They yaw at heliYaw times their turn rate when hovering, easing to heliYawFast at full speed (a
+   * plane turns at 1x and never slows below flyMinSpeed, so a helicopter turns far tighter and can spin on the spot).
+   * They speed up at heliAccel and slow at heliBrake (m/s/s), so a let-go stick glides to a hover, and their path
+   * follows the nose at heliGrip, drifting a little wide through turns. Backing up is heliBack of top speed. They rise
+   * at heliRise and sink at heliSink (m/s): no plane's dive and swoop.
+   */
+  heliYaw: 1.9,
+  heliYawFast: 1.25,
+  heliAccel: 11,
+  heliBrake: 9,
+  heliGrip: 3.2,
+  heliBack: 0.45,
+  heliRise: 5.5,
+  heliSink: 6.5,
   /** Hits an animal can take; the last one knocks it out. */
   maxHits: 3,
   /** A hit that doesn't knock you out only makes you flinch. */
@@ -2266,7 +2281,9 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   p.reversing = back;
   const mag = stunned ? 0 : Math.min(1, Math.hypot(input.dirX, input.dirZ));
   const flip = back ? Math.PI : 0;
-  if (mag > 0.05 && p.loopT <= 0) {
+  const heli = isHeli(p.def);
+  if (heli) steerHeli(m, p, input, mag, back);
+  else if (mag > 0.05 && p.loopT <= 0) {
     const want = wrapAngle(Math.atan2(input.dirX, input.dirZ) + flip);
     const diff = wrapAngle(want - p.heading);
     const control = p.onSurface || p.def.cls === "air" ? 1 : 0.6;
@@ -2277,16 +2294,20 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   const push = back ? (mag > 0.05 ? mag * Math.max(0.35, facing) : 1) : mag * Math.max(0.35, facing);
   const boost = p.cpu ? Math.max(1, (p.skill ?? m.tierSkills[p.team][p.mind.tier]).pace) : 1;
   const swoop = p.swoopT > 0 ? 1 + tune.swoopBoost : 1;
-  const target = back
+  const target = heli
+    ? p.speed
+    : back
     ? -speedFor(m, p) * boost * push * (flies(p.def) ? tune.flyReverse : tune.reverseSpeed)
     : speedFor(m, p) * boost * swoop * (flies(p.def) ? tune.flyMinSpeed + (1 - tune.flyMinSpeed) * push : push);
 
   // v0.5 Full stop: crisp quick stop on land, preserving Frost Floe ice slide, flyers' air cruise, and smooth water glide.
   const onIce = m.world.ice && p.medium === "land" && p.onSurface;
   const fullStopping = !flies(p.def) && p.medium === "land" && mag <= 0.05 && !back && !onIce;
-  const rate = fullStopping ? tune.accel * 6 : target > p.speed ? tune.accel : tune.accel * 1.4;
-  p.speed += clamp(target - p.speed, -rate * STEP, rate * STEP);
-  if (fullStopping && Math.abs(p.speed) < 0.6) p.speed = 0;
+  if (!heli) {
+    const rate = fullStopping ? tune.accel * 6 : target > p.speed ? tune.accel : tune.accel * 1.4;
+    p.speed += clamp(target - p.speed, -rate * STEP, rate * STEP);
+    if (fullStopping && Math.abs(p.speed) < 0.6) p.speed = 0;
+  }
 
   // Knockback decays fast so a pop reads as a burst, not a slide.
   const kDecay = Math.exp(-3.2 * STEP);
@@ -2295,7 +2316,12 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
 
   const wantX = Math.sin(p.heading) * p.speed;
   const wantZ = Math.cos(p.heading) * p.speed;
-  if (onIce) {
+  if (heli) {
+    // A helicopter's path swings round after its nose: it drifts a little wide through a turn, then settles.
+    const grip = 1 - Math.exp(-tune.heliGrip * STEP);
+    p.sx += (wantX - p.sx) * grip;
+    p.sz += (wantZ - p.sz) * grip;
+  } else if (onIce) {
     const grip = 1 - Math.exp(-(p.def.iceGrip ?? tune.iceGrip) * STEP);
     p.sx += (wantX - p.sx) * grip;
     p.sz += (wantZ - p.sz) * grip;
@@ -2355,7 +2381,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   const bombEdge = !stunned && (!!input.bomb || (diveDown && !p.diveWasHeld));
   const flyer = flies(p.def);
   if (flyer) {
-    if (act && !stunned && p.loopT <= 0 && p.rollT <= 0) {
+    if (act && !stunned && !heli && p.loopT <= 0 && p.rollT <= 0) {
       if (input.roll && p.rollCd <= 0) {
         p.rollT = tune.rollTime;
         p.rollDir = input.roll < 0 ? -1 : 1;
@@ -2506,12 +2532,41 @@ function settle(m: Match, p: Player, surf: number, water: boolean): void {
  * A flyer holds its chosen height over the ground or water: `climb` raises it (up to 1) or dives (down to -1), and
  * letting go holds the height it's at. A fast dive is a swoop: it gathers speed that lasts a moment after leveling out.
  */
+/** How fast a helicopter can yaw now (radians a second): quickest hovering, a bit slower flat out. */
+export function heliYawRate(p: Player): number {
+  const frac = Math.min(1, Math.abs(p.speed) / Math.max(1, p.def.airSpeed));
+  return p.def.turnRate * (tune.heliYaw + (tune.heliYawFast - tune.heliYaw) * frac);
+}
+
+/**
+ * A helicopter's steering. It yaws toward the pointed direction (any push over 0.01 turns it, so a bare sliver of a
+ * push spins it on the spot) and flies by how far it's pushed (over 0.06), forward, or backward slowly while backing
+ * up. Asked to go somewhere well off its nose it mostly turns first, as a helicopter pivots. Let go, it eases down
+ * to a hover and sits there. Sets the heading and p.speed; movePlayer turns them into motion.
+ */
+function steerHeli(m: Match, p: Player, input: Input, mag: number, back: boolean): void {
+  let facing = 0;
+  if (mag > 0.01) {
+    const want = wrapAngle(Math.atan2(input.dirX, input.dirZ) + (back ? Math.PI : 0));
+    const maxTurn = heliYawRate(p) * STEP;
+    p.heading = wrapAngle(p.heading + clamp(wrapAngle(want - p.heading), -maxTurn, maxTurn));
+    facing = Math.cos(wrapAngle(want - p.heading));
+  }
+  const push = mag > 0.06 ? mag : 0;
+  const boost = p.cpu ? Math.max(1, (p.skill ?? m.tierSkills[p.team][p.mind.tier]).pace) : 1;
+  const top = speedFor(m, p) * boost;
+  const target = back ? -top * push * tune.heliBack * Math.max(0, facing) : top * push * Math.max(0.15, facing);
+  const rate = Math.abs(target) > Math.abs(p.speed) && Math.sign(target) !== -Math.sign(p.speed) ? tune.heliAccel : tune.heliBrake;
+  p.speed += clamp(target - p.speed, -rate * STEP, rate * STEP);
+}
+
 function fly(m: Match, p: Player, climb: number): void {
   const surf = m.field.surfaceAt(p.x, p.z);
   const skimming = p.def.special === "glidedive" && p.glideDiveT > 0 && m.field.isWater(p.x, p.z) && !m.field.lava;
   const top = p.carrying >= 0 ? tune.flyCarryCeiling : tune.flyCeiling;
-  if (climb > 0.05) p.alt += climb * tune.climbRate * STEP;
-  else if (climb < -0.05) p.alt += climb * tune.diveRate * STEP;
+  const heli = isHeli(p.def);
+  if (climb > 0.05) p.alt += climb * (heli ? tune.heliRise : tune.climbRate) * STEP;
+  else if (climb < -0.05) p.alt += climb * (heli ? tune.heliSink : tune.diveRate) * STEP;
   p.alt = clamp(skimming ? tune.flyHeight : p.alt, tune.flyHeight, Math.max(tune.flyHeight, top));
   // Up and over in a loop: it rises to loopHeight at the top and comes back down to where it started.
   const rise = p.loopT > 0 ? tune.loopHeight * Math.sin(Math.PI * (1 - p.loopT / tune.loopTime)) : 0;
@@ -2525,8 +2580,9 @@ function fly(m: Match, p: Player, climb: number): void {
     p.floatLeft = 0;
     return;
   }
-  const diving = climb < -0.05;
-  const fall = diving ? tune.diveRate * 1.25 : 6;
+  // A helicopter sinks gently: no plane's dive (or the swoop that comes out of one).
+  const diving = climb < -0.05 && !heli;
+  const fall = diving ? tune.diveRate * 1.25 : heli ? tune.heliSink : 6;
   if (gap < -0.5 && p.vy > -fall && !diving) p.vy = Math.max(-fall, p.vy - tune.gravity * 0.5 * STEP);
   else p.vy += (clamp(gap * 6, -fall, 9) - p.vy) * Math.min(1, 12 * STEP);
   if (p.vy < -7) p.swoopT = tune.swoopTime;
@@ -5091,7 +5147,8 @@ function cpuInput(m: Match, p: Player): Input {
   let back = false;
   let rollCmd = 0;
   // Holding a spot: once there, turn to face the way trouble comes from rather than whichever way it walked in.
-  if (p.mind.posted && d < 1.2 && p.foe < 0 && p.carrying < 0 && !flies(p.def) && (p.mind.postFX || p.mind.postFZ) && p.mind.quirk === "none") {
+  // A helicopter can too: it hovers on the spot and swings round to face it.
+  if (p.mind.posted && d < 1.2 && p.foe < 0 && p.carrying < 0 && (!flies(p.def) || isHeli(p.def)) && (p.mind.postFX || p.mind.postFZ) && p.mind.quirk === "none") {
     const off = Math.abs(wrapAngle(Math.atan2(p.mind.postFX, p.mind.postFZ) - p.heading));
     dx = p.mind.postFX;
     dz = p.mind.postFZ;
@@ -5309,8 +5366,8 @@ function cpuInput(m: Match, p: Player): Input {
     const thrower = m.players[shot.owner];
     if (sees && thrower && thrower.team !== p.team) noteRival(p.mind, thrower.id, m.time);
     const odds = sees ? 1 : thrower && knowsRival(p.mind, thrower.id, m.time, 2) ? 0.45 : 0.15;
-    if (flies(p.def) && sees && p.rollCd <= 0 && p.loopT <= 0 && m.rng() < sk.dodge * 0.7) {
-      // A flyer that sees it coming barrel rolls out of the way, away from the shot's line.
+    if (flies(p.def) && !isHeli(p.def) && sees && p.rollCd <= 0 && p.loopT <= 0 && m.rng() < sk.dodge * 0.7) {
+      // A plane that sees it coming barrel rolls out of the way, away from the shot's line. A helicopter sidesteps.
       const away = Math.sign((p.x - shot.x) * shot.vz - (p.z - shot.z) * shot.vx) || 1;
       rollCmd = -Math.cos(p.heading) * shot.vz * away - Math.sin(p.heading) * shot.vx * away >= 0 ? 1 : -1;
     } else if (m.rng() < clamp(sk.dodge * p.mind.dodgeReflex * odds, 0.05, 0.96)) {
@@ -5544,8 +5601,9 @@ function cpuInput(m: Match, p: Player): Input {
     m.controlFlags.some((cf) => (cf.owner === p.team || cf.contested) && Math.hypot(cf.x - p.x, cf.z - p.z) < 28) &&
     m.rng() < towerChance;
   const climb = flyer ? cpuClimb(m, p, sk) : 0;
-  const loop = flyer && cpuLoop(m, p, sk);
-  const roll = flyer ? rollCmd : 0;
+  const heli = isHeli(p.def);
+  const loop = flyer && !heli && cpuLoop(m, p, sk);
+  const roll = flyer && !heli ? rollCmd : 0;
   if (back) {
     // Backing up: point where to go tail first; the animal turns to face the other way, toward the rival.
     return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, bomb, useItem, plant, fire, special, tower, back };

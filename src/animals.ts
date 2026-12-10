@@ -65,6 +65,12 @@ export interface AnimalDef {
   ability?: KitAbility;
   /** True only for the Axolotl: the exclusive medic able to plant respawn flags and revive rides. */
   medic?: boolean;
+  /**
+   * A helicopter (the Axolotl's rescue chopper): it flies like one rather than like a plane. It hovers when let go,
+   * flies forward and back, spins round on the spot, drifts a little through its turns and holds its height until
+   * told to rise or sink (see isHeli).
+   */
+  heli?: boolean;
 }
 
 const BASE = {
@@ -276,6 +282,7 @@ export const ANIMALS: Record<string, AnimalDef> = {
     special: "healbeam",
     ability: "healflag",
     medic: true,
+    heli: true,
     perk: "Only medic! Hold-to-heal beam, 16m heal flag & cluster heal bomb",
   }),
   raven: animal({
@@ -305,4 +312,9 @@ export function isMedicAnimal(id: string): boolean {
 /** Flyers are always in the air: the stick steers and sets the speed, Jump drops a bomb and Throw fires the confetti gun. */
 export function flies(def: AnimalDef): boolean {
   return def.cls === "air";
+}
+
+/** Helicopters: flyers that hover, turn on the spot and fly forward or back as asked, rather than always onward. */
+export function isHeli(def: AnimalDef): boolean {
+  return def.cls === "air" && !!def.heli;
 }
