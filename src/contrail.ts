@@ -96,11 +96,57 @@ const STEP_M = 0.9;
 const STEP_S = 0.09;
 /** Width (m) as a trail is born, and how far it spreads by the time it's gone. */
 const W0 = 0.16;
-const W1 = 0.85;
-const ALPHA = 0.85;
+const W1 = 0.55;
+const ALPHA = 1;
+/** Floats kept per trail point: x, y, z, born, strength, distance along the trail, billow. */
+const S = 7;
+/** Metres of trail one repeat of the puff picture covers. */
+const PUFF_TILE = 1.8;
+
+/**
+ * The soft, lumpy cloud a trail is drawn with: overlapping round puffs down the middle of a strip, fading to nothing
+ * at its edges, repeating along it. Made from numbers (no canvas), the same every time.
+ */
+function puffTexture(): THREE.DataTexture {
+  const W = 32;
+  const H = 128;
+  // A strip unit of `y` is this many widths long, so puffs come out round on a trail at its full width.
+  const LONG = PUFF_TILE / W1;
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+  const puffs: [number, number, number, number][] = [];
+  for (let k = 0; k < Math.round(LONG * 4.5); k++) puffs.push([0.5 + (rnd() - 0.5) * 0.24, rnd(), 0.15 + rnd() * 0.13, 0.6 + rnd() * 0.4]);
+  const data = new Uint8Array(W * H * 4);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const u = (x + 0.5) / W;
+      const v = (y + 0.5) / H;
+      let clear = 1;
+      for (const [px, py, r, a] of puffs) {
+        let dy = Math.abs(v - py);
+        dy = Math.min(dy, 1 - dy) * LONG;
+        const d2 = (u - px) ** 2 + dy * dy;
+        clear *= 1 - a * Math.exp(-d2 / (r * r));
+      }
+      const edge = smooth(0, 0.3, u) * smooth(1, 0.7, u);
+      const i = (y * W + x) * 4;
+      data[i] = data[i + 1] = data[i + 2] = 255;
+      data[i + 3] = Math.round(255 * Math.min(1, (1 - clear) * 1.7) * edge);
+    }
+  }
+  const tex = new THREE.DataTexture(data, W, H, THREE.RGBAFormat);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
 
 interface Trail {
-  /** Points, oldest first: x, y, z, born, strength. */
+  /** Points, oldest first, S floats each (see S). */
   pts: Float32Array;
   n: number;
   /** The live tip (drawn as the newest point) while attached. */
@@ -127,6 +173,7 @@ export class Contrails {
   readonly mesh: THREE.Mesh;
   private pos: Float32Array;
   private col: Float32Array;
+  private uv: Float32Array;
   private pool: Trail[] = [];
   private live = new Map<number, Trail>();
   private flights = new Map<number, Flight>();
@@ -148,6 +195,9 @@ export class Contrails {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute("position", new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
     geo.setAttribute("color", new THREE.BufferAttribute(this.col, 4).setUsage(THREE.DynamicDrawUsage));
+    this.uv = new Float32Array(verts * 2);
+    for (let i = 0; i < verts; i++) this.uv[i * 2] = i % 2;
+    geo.setAttribute("uv", new THREE.BufferAttribute(this.uv, 2).setUsage(THREE.DynamicDrawUsage));
     const index: number[] = [];
     for (let t = 0; t < MAX_TRAILS; t++) {
       for (let i = 0; i < MAX_POINTS - 1; i++) {
@@ -157,13 +207,13 @@ export class Contrails {
     }
     geo.setIndex(index);
     geo.setDrawRange(0, 0);
-    const mat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+    const mat = new THREE.MeshBasicMaterial({ map: puffTexture(), vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide });
     this.mesh = new THREE.Mesh(geo, mat);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 8;
     this.mesh.name = "contrails";
     scene.add(this.mesh);
-    for (let i = 0; i < MAX_TRAILS; i++) this.pool.push({ pts: new Float32Array(MAX_POINTS * 5), n: 0, hx: 0, hy: 0, hz: 0, hs: 0, attached: false, fed: false });
+    for (let i = 0; i < MAX_TRAILS; i++) this.pool.push({ pts: new Float32Array(MAX_POINTS * S), n: 0, hx: 0, hy: 0, hz: 0, hs: 0, attached: false, fed: false });
     this.setLevel("normal");
   }
 
@@ -201,7 +251,7 @@ export class Contrails {
     const lastVy = f.vy;
     f.vy += (Math.max(-40, Math.min(40, vy)) - f.vy) * k;
     f.turn += (dh / step - f.turn) * k;
-    f.pull += (Math.max(0, (f.vy - lastVy) / step) - f.pull) * Math.min(1, step * 5);
+    f.pull += (Math.max(0, (f.vy - lastVy) / step) - f.pull) * Math.min(1, step * S);
     f.h = h;
     f.y = y;
     f.seen = this.now;
@@ -226,7 +276,7 @@ export class Contrails {
       const y = tips[s * 3 + 1];
       const z = tips[s * 3 + 2];
       if (tr && tr.n > 0) {
-        const o = (tr.n - 1) * 5;
+        const o = (tr.n - 1) * S;
         const jump = (x - tr.pts[o]) ** 2 + (y - tr.pts[o + 1]) ** 2 + (z - tr.pts[o + 2]) ** 2;
         // Respawned or snapped somewhere new: leave the old trail hanging and start afresh.
         if (jump > 12 * 12) {
@@ -249,7 +299,7 @@ export class Contrails {
       tr.hy = y;
       tr.hz = z;
       tr.hs = strength;
-      const last = tr.n > 0 ? (tr.n - 1) * 5 : -1;
+      const last = tr.n > 0 ? (tr.n - 1) * S : -1;
       const far = last < 0 || (x - tr.pts[last]) ** 2 + (y - tr.pts[last + 1]) ** 2 + (z - tr.pts[last + 2]) ** 2 > STEP_M * STEP_M;
       if (far || this.now - tr.pts[last + 3] > STEP_S) {
         // Nothing to show and nothing left: hand the ribbon back.
@@ -262,15 +312,18 @@ export class Contrails {
         }
         const cap = LEVELS[this.level].points - 1;
         if (tr.n >= cap) {
-          tr.pts.copyWithin(0, 5, tr.n * 5);
+          tr.pts.copyWithin(0, S, tr.n * S);
           tr.n--;
         }
-        const o = tr.n * 5;
+        const o = tr.n * S;
         tr.pts[o] = x;
         tr.pts[o + 1] = y;
         tr.pts[o + 2] = z;
         tr.pts[o + 3] = this.now;
         tr.pts[o + 4] = strength;
+        // How far along the trail this point is (so its puffs stay put in the air), and its own billow.
+        tr.pts[o + 5] = o > 0 ? tr.pts[o - S + 5] + Math.sqrt((x - tr.pts[o - S]) ** 2 + (y - tr.pts[o - S + 1]) ** 2 + (z - tr.pts[o - S + 2]) ** 2) : 0;
+        tr.pts[o + 6] = 0.7 + Math.random() * 0.6;
         tr.n++;
       }
     }
@@ -280,7 +333,7 @@ export class Contrails {
   private alive(tr: Trail): number {
     const life = LEVELS[this.level].life;
     let k = 0;
-    for (let i = 0; i < tr.n; i++) if (this.now - tr.pts[i * 5 + 3] < life && tr.pts[i * 5 + 4] > 0.01) k++;
+    for (let i = 0; i < tr.n; i++) if (this.now - tr.pts[i * S + 3] < life && tr.pts[i * S + 4] > 0.01) k++;
     return k;
   }
 
@@ -296,9 +349,9 @@ export class Contrails {
       tr.fed = false;
       // Drop points that have faded out.
       let dead = 0;
-      while (dead < tr.n && this.now - tr.pts[dead * 5 + 3] >= life) dead++;
+      while (dead < tr.n && this.now - tr.pts[dead * S + 3] >= life) dead++;
       if (dead > 0) {
-        tr.pts.copyWithin(0, dead * 5, tr.n * 5);
+        tr.pts.copyWithin(0, dead * S, tr.n * S);
         tr.n -= dead;
       }
       const count = tr.n + (tr.attached ? 1 : 0);
@@ -314,26 +367,32 @@ export class Contrails {
         // Past the end: fold the rest onto the last point, invisible.
         const j = Math.min(i, count - 1);
         const head = tr.attached && j === count - 1;
-        const px = head ? tr.hx : tr.pts[j * 5];
-        const py = head ? tr.hy : tr.pts[j * 5 + 1];
-        const pz = head ? tr.hz : tr.pts[j * 5 + 2];
-        const age = head ? 0 : this.now - tr.pts[j * 5 + 3];
-        const s = head ? tr.hs : tr.pts[j * 5 + 4];
+        const px = head ? tr.hx : tr.pts[j * S];
+        const py = head ? tr.hy : tr.pts[j * S + 1];
+        const pz = head ? tr.hz : tr.pts[j * S + 2];
+        const age = head ? 0 : this.now - tr.pts[j * S + 3];
+        const s = head ? tr.hs : tr.pts[j * S + 4];
+        const last = (tr.n - 1) * S;
+        const along = head ? tr.pts[last + 5] + Math.sqrt((px - tr.pts[last]) ** 2 + (py - tr.pts[last + 1]) ** 2 + (pz - tr.pts[last + 2]) ** 2) : tr.pts[j * S + 5];
+        const billow = head ? 1 : tr.pts[j * S + 6];
         const a0 = Math.max(0, j - 1);
         const a1 = Math.min(count - 1, j + 1);
-        const ax = a1 === count - 1 && tr.attached ? tr.hx : tr.pts[a1 * 5];
-        const ay = a1 === count - 1 && tr.attached ? tr.hy : tr.pts[a1 * 5 + 1];
-        const az = a1 === count - 1 && tr.attached ? tr.hz : tr.pts[a1 * 5 + 2];
-        this.tan.set(ax - tr.pts[a0 * 5], ay - tr.pts[a0 * 5 + 1], az - tr.pts[a0 * 5 + 2]);
+        const ax = a1 === count - 1 && tr.attached ? tr.hx : tr.pts[a1 * S];
+        const ay = a1 === count - 1 && tr.attached ? tr.hy : tr.pts[a1 * S + 1];
+        const az = a1 === count - 1 && tr.attached ? tr.hz : tr.pts[a1 * S + 2];
+        this.tan.set(ax - tr.pts[a0 * S], ay - tr.pts[a0 * S + 1], az - tr.pts[a0 * S + 2]);
         this.side.set(this.eye.x - px, this.eye.y - py, this.eye.z - pz).cross(this.tan);
         const len = this.side.length();
         const u = Math.min(1, age / life);
-        const w = (W0 + (W1 - W0) * Math.sqrt(u)) * (0.6 + 0.4 * s);
+        // Tight at the tip, swelling into uneven puffs as it ages.
+        // Never thinner than a pixel or two far off, so a trail high overhead still reads.
+        const far = Math.sqrt((this.eye.x - px) ** 2 + (this.eye.y - py) ** 2 + (this.eye.z - pz) ** 2) * 0.004;
+        const w = Math.max(far, (W0 + (W1 - W0) * Math.sqrt(u) * billow) * (0.6 + 0.4 * s));
         if (len > 1e-6) this.side.multiplyScalar(w / 2 / len);
         else this.side.set(0, 0, 0);
         // Fades in just behind the tip, then out with age.
         const fresh = head ? 0 : Math.min(1, (count - 1 - j) / 1.5);
-        const alpha = i >= count ? 0 : ALPHA * Math.sqrt(s) * (1 - u) * Math.sqrt(1 - u) * fresh;
+        const alpha = i >= count ? 0 : ALPHA * Math.sqrt(s) * (1 - u * u) * (1 - u * 0.4) * fresh;
         const v = (base + i * 2) * 3;
         this.pos[v] = px + this.side.x;
         this.pos[v + 1] = py + this.side.y;
@@ -341,6 +400,7 @@ export class Contrails {
         this.pos[v + 3] = px - this.side.x;
         this.pos[v + 4] = py - this.side.y;
         this.pos[v + 5] = pz - this.side.z;
+        this.uv[(base + i * 2) * 2 + 1] = this.uv[(base + i * 2) * 2 + 3] = along / PUFF_TILE;
         const c = (base + i * 2) * 4;
         for (let e = 0; e < 2; e++) {
           this.col[c + e * 4] = this.tint.r;
@@ -357,12 +417,16 @@ export class Contrails {
     if (slot > 0) {
       const pa = geo.getAttribute("position") as THREE.BufferAttribute;
       const ca = geo.getAttribute("color") as THREE.BufferAttribute;
+      const ua = geo.getAttribute("uv") as THREE.BufferAttribute;
       pa.clearUpdateRanges();
       ca.clearUpdateRanges();
+      ua.clearUpdateRanges();
       pa.addUpdateRange(0, slot * P * 2 * 3);
       ca.addUpdateRange(0, slot * P * 2 * 4);
+      ua.addUpdateRange(0, slot * P * 2 * 2);
       pa.needsUpdate = true;
       ca.needsUpdate = true;
+      ua.needsUpdate = true;
     }
   }
 
