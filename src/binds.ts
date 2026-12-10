@@ -18,7 +18,7 @@ export const ACTION_NAMES: Record<Action, string> = {
   fire: "Fire",
   item: "Item",
   special: "Special",
-  dive: "Dive",
+  dive: "Dive / plane boost",
   roll: "Barrel roll",
   loop: "Loop",
   tower: "Rocket tower",

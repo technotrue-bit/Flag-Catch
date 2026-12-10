@@ -5,7 +5,7 @@
  * Settings, How to play and the results card.
  * Big, soft and tucked into the corners so the middle stays clear.
  */
-import { ANIMALS, ANIMAL_IDS, type AnimalDef, STYLE_NAMES, isMedicAnimal } from "./animals";
+import { ANIMALS, ANIMAL_IDS, type AnimalDef, STYLE_NAMES, canBoost, isMedicAnimal } from "./animals";
 import { GAME_NAME } from "./brand";
 import { type Controls, type Device, keyBinds, padBinds } from "./input";
 import { ACTIONS, ACTION_NAMES, type Action, DEFAULT_KEYS, DEFAULT_PAD, keyLabel, padLabel, rebind } from "./binds";
@@ -156,6 +156,19 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-ds .fc-roll,.fc-ds .fc-big .fc-roll{bottom:14px}
 .fc-ds .fc-loop,.fc-ds .fc-big .fc-loop{bottom:66px}
 .fc-ds .fc-pad.air .fc-dive,.fc-ds .fc-big .fc-pad.air .fc-dive{right:206px;top:auto;left:auto;bottom:14px;width:48px;height:48px}
+/* Planes' BOOST: hold it. It sits left of FIRE on the same row, for the right thumb; its fill is the meter, filling up
+   from the bottom as it recharges and draining as you hold it. (The Axolotl, which can't boost, keeps this spot for
+   its medic flag.) */
+.fc-boost{width:70px;height:70px;right:max(222px,calc(var(--fc-sa-right) + 212px));bottom:max(28px,calc(var(--fc-sa-bottom) + 18px));font-size:12px;display:none;--fill:100%;background:linear-gradient(to top,#ff9f1c var(--fill),#8fa3b8 var(--fill))}
+.fc-boost b{font-size:19px;line-height:.95}
+.fc-boost.on{background:linear-gradient(to top,#ffd166 var(--fill),#8fa3b8 var(--fill));box-shadow:0 2px 0 rgba(43,35,64,.28),0 0 16px 4px rgba(255,170,60,.85);opacity:1}
+.fc-boost.dry{opacity:.7}
+.fc-pad.plane .fc-boost{display:flex}
+.fc-big .fc-boost{width:76px;height:76px;right:max(248px,calc(var(--fc-sa-right) + 238px));bottom:max(30px,calc(var(--fc-sa-bottom) + 20px))}
+/* DS mode: in the right hand column, straight over FIRE (the map's zoom chip sits by ROLL). */
+.fc-ds .fc-boost{width:54px;height:54px;right:20px;bottom:176px;font-size:10px}
+.fc-ds .fc-big .fc-boost{width:58px;height:58px;right:18px;bottom:188px}
+.fc-ds .fc-boost b{font-size:14px}
 .fc-btn.fly{flex-direction:column;line-height:1;text-align:center}
 .fc-btn.fly small{font-size:.62em;letter-spacing:.5px;opacity:.9}
 .fc-btn.fly b{font-size:1.35em}
@@ -1384,6 +1397,10 @@ export function createHud(controls: Controls): Hud {
   const loopBtn = el("div", "fc-btn fc-loop fly", pad);
   let shownRoll = "";
   let shownLoop = "";
+  // Planes only: hold to boost; the button fills and drains as its meter.
+  const boostBtn = el("div", "fc-btn fc-boost fly", pad);
+  boostBtn.innerHTML = "<b>&#187;</b>BOOST";
+  let shownBoost = "";
   // Medics only: plant a respawn flag; 45s cooldown in Conquest Control, 30s elsewhere.
   const medicBtn = el("div", "fc-btn fc-medic", pad);
   el("b", "", medicBtn).textContent = "+";
@@ -1480,6 +1497,7 @@ export function createHud(controls: Controls): Hud {
   press(item, () => (controls.itemQueued = true), () => {});
   press(rollBtn, () => (controls.rollQueued = 2), () => {});
   press(loopBtn, () => (controls.loopQueued = true), () => {});
+  press(boostBtn, () => controls.setButtonBoost(true), () => controls.setButtonBoost(false));
   press(medicBtn, () => (controls.plantQueued = true), () => {});
 
   const call = el("div", "fc-call", root);
@@ -1510,6 +1528,7 @@ export function createHud(controls: Controls): Hud {
     [dive, "dive"],
     [rollBtn, "roll"],
     [loopBtn, "loop"],
+    [boostBtn, "dive"],
     [medicBtn, "plant"],
     [pauseChip, "pause"],
   ];
@@ -2927,6 +2946,21 @@ export function createHud(controls: Controls): Hud {
         };
         shownRoll = ring(rollBtn, me.rollCd, tune.rollCooldown, "#4a9be0", "ROLL", shownRoll);
         shownLoop = ring(loopBtn, me.loopCd, tune.loopCooldown, "#8a74d6", "LOOP", shownLoop);
+      }
+      const plane = canBoost(me.def) && me.out <= 0;
+      pad.classList.toggle("plane", plane);
+      if (plane) {
+        const fill = Math.round((me.boostFuel / tune.boostTime) * 50) * 2;
+        const look = `${fill}${me.boostOn ? "on" : ""}${me.boostDry ? "dry" : ""}`;
+        if (look !== shownBoost) {
+          shownBoost = look;
+          boostBtn.style.setProperty("--fill", `${fill}%`);
+          boostBtn.classList.toggle("on", me.boostOn);
+          boostBtn.classList.toggle("dry", me.boostDry || fill < 2);
+        }
+      } else if (controls.boost) {
+        controls.setButtonBoost(false);
+        boostBtn.classList.remove("down");
       }
       pad.classList.toggle("swim", !flyer && canDive);
       boardTick = (boardTick + 1) % 10;

@@ -361,6 +361,13 @@ export const sfx = {
     if (!allowSfx("sting", near, 0.045)) return;
     tone("square", 1900, 2400, 0.03, pan, 0.06 * near, 0, "pop");
   },
+  /** A plane's boost kicking in: a rushing whoosh and a rising engine note. */
+  boost(pan: number, near: number) {
+    if (!allowSfx("boost", near, 0.08)) return;
+    hiss(0.45, 1400, pan, 0.4 * near);
+    tone("sawtooth", 140, 420, 0.4, pan, 0.12 * near);
+    tone("triangle", 600, 1500, 0.3, pan, 0.06 * near, 0.05);
+  },
   /** Lion confetti shotgun: punchy wide crack + confetti burst. */
   shotgun(pan: number, near: number) {
     hiss(0.24, 1600, pan, 0.58 * near, "pop");
