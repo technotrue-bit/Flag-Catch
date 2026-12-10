@@ -11,6 +11,7 @@ import { allowedAnimals } from "./lineup";
 import { GAME_NAME } from "./brand";
 import { type Mood, buzz, distanceGain, moodTone, music, setWeatherAmbience, sfx, unlockAudio } from "./audio";
 import { Fx } from "./fx";
+import { TireCoat, Tracks, sprayStyle, wheelThrow } from "./spray";
 import { type DailyResult, type DeathMark, type FeedLine, type MatchStats, type TitleDaily, createHud } from "./hud";
 import { shortName, streakTitle } from "./streaks";
 import { leaveGame } from "./leave";
@@ -18,7 +19,7 @@ import { reportReady } from "./ready";
 import { createControls, flyStick, keyBinds, padBinds, reverseStick } from "./input";
 import { type Action, keyLabel, padLabel } from "./binds";
 import { ActionBuffer, SpeculativeDedup, latencyProfile } from "./latency";
-import { type AnimalRig, buildAnimal, FACE_BLINK, FACE_HAPPY, keepAnimalLook, setInkScale } from "./critters";
+import { type AnimalRig, buildAnimal, FACE_BLINK, FACE_HAPPY, keepAnimalLook, setInkScale, TIRE_COLOR } from "./critters";
 import { Crowd, TOKEN_RANGE } from "./crowd";
 import { CapsuleShadows, SHADOW_RUN, SHADOW_X, SHADOW_Z } from "./capsule";
 import type { Shade } from "./bake";
@@ -262,6 +263,10 @@ function makeWorld(): World {
   return buildWorld(scene, match, sceneryFor(settings.graphics), renderer, detectHoliday(settings.holiday), time);
 }
 const fx = new Fx(scene);
+// Tire tracks in soft ground (see spray.ts); made now so the shader warm-up covers them.
+const tracks = new Tracks(scene);
+/** The island the tracks were pressed into: a new one wipes them. */
+let tracksOn: World | null = null;
 const controls = createControls(document.body);
 // In DS mode only the bottom screen steers; the top one is for watching.
 controls.canSteer = (x, y) => (!ds || y >= ds.bottom.y) && (x > window.innerWidth * 0.5) === settings.leftHanded;
@@ -296,6 +301,13 @@ interface PlayerView {
   fallVy: number;
   lastSpeed: number;
   lean: number;
+  /** Turning (heading change per second, above 0 left) and speeding up (m/s², smoothed), for wheel spray. */
+  turn: number;
+  accel: number;
+  /** Each wheel's last track mark end (x, y, z), NaN when lifted. */
+  treads: Float32Array;
+  /** Snow, sand or mud built up on its tires (wheeled rides only). */
+  coat: TireCoat | null;
   /** Spring speeds for the bank, lean and squash, so they overshoot and settle. */
   bankV?: number;
   leanV?: number;
@@ -799,7 +811,7 @@ function makeView(animal: string, team: number, me: boolean): PlayerView {
   // own, and so only your animal lights up.
   const shade: ShadeUniform = { value: new THREE.Vector2(1, 1) };
   const mats = ownShade(rig.root, shade, me ? ME_GLOW : undefined);
-  const view: PlayerView = { rig, ring, animal, bank: 0, spin: 0, badge, squash: 0, cheer: 0, grounded: true, fallVy: 0, lastSpeed: 0, lean: 0, casters, casting: false, key: `${animal}:${team}`, shown: true, shade, mats: [...mats] };
+  const view: PlayerView = { rig, ring, animal, bank: 0, spin: 0, badge, squash: 0, cheer: 0, grounded: true, fallVy: 0, lastSpeed: 0, lean: 0, turn: 0, accel: 0, treads: new Float32Array(rig.wheels.length * 3).fill(NaN), coat: rig.wheels.length ? new TireCoat(rig.wheels, TIRE_COLOR) : null, casters, casting: false, key: `${animal}:${team}`, shown: true, shade, mats: [...mats] };
   if (me) {
     const halo = new THREE.Mesh(haloGeo, haloMat);
     ring.add(halo);
@@ -2225,9 +2237,13 @@ function syncViews(t: number, dt: number): void {
     slope.set(surfaceHeight(p.x - 0.8, p.z) - surfaceHeight(p.x + 0.8, p.z), 1.6, surfaceHeight(p.x, p.z - 0.8) - surfaceHeight(p.x, p.z + 0.8)).normalize();
     v.ring.quaternion.setFromUnitVectors(UP, slope);
     v.ring.position.set(at.x, surfaceHeight(at.x, at.z) + 0.1, at.z);
-    // Dust behind wheels on land and a white wake on the water.
+    // Wheels throw up what they roll on and press tracks into it (see spray.ts);
+    // other animals kick dust behind them on land and a white wake on the water.
     const near = dist < 45;
-    if (near && !brokenDown && p.onSurface && p.speed > 6 && p.y > WATER_Y - 0.3 && Math.random() < dt * p.speed * 1.4) {
+    if (r.wheels.length) {
+      if (near && !brokenDown) wheelSpray(v, p, at, dist, dt);
+      else v.treads.fill(NaN);
+    } else if (near && !brokenDown && p.onSurface && p.speed > 6 && p.y > WATER_Y - 0.3 && Math.random() < dt * p.speed * 1.4) {
       const bx = p.x - Math.sin(p.heading) * 1.1 + (Math.random() - 0.5) * 0.8;
       const bz = p.z - Math.cos(p.heading) * 1.1 + (Math.random() - 0.5) * 0.8;
       const ground = groundHeight(bx, bz);
@@ -2615,6 +2631,84 @@ function syncViews(t: number, dt: number): void {
   }
 }
 
+/** Scratch for wheelSpray(). */
+const throwV = { x: 0, y: 0, z: 0 };
+const sprayColor = new THREE.Color();
+const groundColor = new THREE.Color();
+const WAKE_COLOR = new THREE.Color("#eaf9fb");
+
+/**
+ * What a wheeled ride's tires throw up and leave behind (see spray.ts): dirt
+ * clods, mud, sand or snow puffs off each wheel, thrown back off the tread and
+ * out away from a turn, and short tracks pressed into soft ground. Fewer bits
+ * farther from the camera, on Low graphics and with Calm effects.
+ */
+function wheelSpray(v: PlayerView, p: Match["players"][number], at: { x: number; y: number; z: number; h: number }, dist: number, dt: number): void {
+  const r = v.rig;
+  const speed = p.speed;
+  const moving = Math.abs(speed);
+  const lifted = !p.onSurface || p.y - surfaceHeight(at.x, at.z) > 0.5;
+  if (lifted || moving < 1.2) {
+    if (lifted) v.treads.fill(NaN);
+    return;
+  }
+  const sinH = Math.sin(at.h);
+  const cosH = Math.cos(at.h);
+  const back = speed >= 0 ? -1 : 1;
+  const wet = match.weather.rain > 0.15 && match.world.liquid !== "lava";
+  // Thinner far off, and as the effect pool fills up in a crowd.
+  const amount = fx.amount * Math.max(0, 1 - dist / 45) * Math.max(0, 1 - fx.load * 0.8);
+  const marks = dist < 40;
+  for (let i = 0; i < r.wheels.length; i++) {
+    const w = r.wheels[i];
+    const lx = w.position.x;
+    const lz = w.position.z;
+    const rad = (w.userData.radius as number | undefined) ?? 0.3;
+    const wx = at.x + lx * cosH + lz * sinH;
+    const wz = at.z - lx * sinH + lz * cosH;
+    const water = isWater(wx, wz);
+    const kind = water ? (match.world.liquid === "lava" ? "lava" : "water") : world.surface(wx, wz, groundColor);
+    const style = sprayStyle(kind, wet);
+    const gy = surfaceHeight(wx, wz);
+    // What it rolls through sticks to the tire (or washes off in water).
+    if (v.coat) v.coat.step(style, sprayColor.setHex(style.color).lerp(groundColor, water ? 0 : style.ground), moving, dt / r.wheels.length);
+    // Tracks: a strip from the last mark to here every meter or so.
+    const k = i * 3;
+    if (marks && style.track !== null) {
+      if (Number.isNaN(v.treads[k])) {
+        v.treads[k] = wx;
+        v.treads[k + 1] = gy;
+        v.treads[k + 2] = wz;
+      } else {
+        const dx = wx - v.treads[k];
+        const dz = wz - v.treads[k + 2];
+        const d2 = dx * dx + dz * dz;
+        if (d2 > 1.1 * 1.1) {
+          if (d2 < 16) tracks.stamp(v.treads[k], v.treads[k + 1], v.treads[k + 2], wx, gy, wz, (w.userData.tread as number | undefined) ?? 0.25, style.track);
+          v.treads[k] = wx;
+          v.treads[k + 1] = gy;
+          v.treads[k + 2] = wz;
+        }
+      }
+    } else v.treads[k] = NaN;
+    if (style.rate <= 0) continue;
+    const share = wheelThrow(throwV, lx, lz, at.h, speed, v.turn, v.accel, style.lift);
+    const want = style.rate * (moving / 10) * share * amount * dt;
+    let n = Math.floor(want) + (Math.random() < want % 1 ? 1 : 0);
+    // Off the back of the tire (the front when reversing), a little above the ground.
+    const ox = wx + back * sinH * rad * 0.8;
+    const oz = wz + back * cosH * rad * 0.8;
+    const size = style.size * (0.7 + rad * 0.8);
+    for (; n > 0; n--) {
+      if (water) sprayColor.copy(WAKE_COLOR);
+      else sprayColor.setHex(style.color).lerp(groundColor, style.ground);
+      sprayColor.multiplyScalar(0.88 + Math.random() * 0.24);
+      fx.spray(ox, gy + rad * 0.35, oz, throwV.x, throwV.y, throwV.z, 0.8 + moving * 0.05, sprayColor, size, style.gravity, style.drag, style.life, water ? gy - 0.4 : gy + size * 0.3);
+    }
+  }
+  if (v.coat && r.root.visible) v.coat.paint();
+}
+
 /** Scratch spring for animate(). */
 const spr: Spring = { x: 0, v: 0 };
 /** Scratch point a shot is turned to face. */
@@ -2640,6 +2734,8 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   v.bankV = spr.v;
   const accel = (p.speed - v.lastSpeed) / dt;
   v.lastSpeed = p.speed;
+  v.turn = turn;
+  v.accel += (accel - v.accel) * Math.min(1, dt * 8);
   spr.x = v.lean;
   spr.v = v.leanV ?? 0;
   springTo(spr, Math.max(-0.16, Math.min(0.16, -accel * 0.008)), dt, 55, 0.5);
@@ -3075,8 +3171,13 @@ function frame(now: number): void {
   treeNews(focus);
   stepFlashes(dt);
   stepImpacts(dt);
+  if (tracksOn !== world) {
+    tracks.clear();
+    tracksOn = world;
+  }
   syncViews(t, Math.max(dt, 1 / 240));
   fx.update(dt);
+  tracks.update(dt);
   if (photo) photo.place(camera, focus);
   else if (podium) placePodiumCamera(podium);
   else if (phase === "select" || phase === "title") placeSelectCamera(t);
@@ -4643,6 +4744,7 @@ const rebuildForSettings = () => {
 const applySettings = () => {
   // Calm effects and Low graphics both thin out the sparks.
   fx.amount = (settings.calm ? 0.4 : 1) * (settings.graphics === "low" ? 0.6 : 1);
+  tracks.setLevel(settings.graphics);
   steady = new Steady();
   pacer.target = settings.batterySaver ? 30 : 60;
   sharpness.slowMs = slowFrame();

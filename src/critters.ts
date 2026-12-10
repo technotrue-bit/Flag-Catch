@@ -66,6 +66,8 @@ const PUPIL = "#231c33";
 const WHITE = "#fffdf6";
 const BLUSH = "#ff8fa3";
 const TIRE = "#3b3550";
+/** The tire color, as drawn (see TireCoat in spray.ts). */
+export const TIRE_COLOR = new THREE.Color(TIRE);
 const METAL = "#c9ced8";
 
 // Shared unit shapes. A ball is a unit sphere scaled to its size (diameters).
@@ -180,6 +182,9 @@ function blush(g: THREE.Group, sep: number, y: number, z: number): void {
 function wheel(x: number, y: number, z: number, r: number, w: number, hub = METAL): THREE.Group {
   const g = new THREE.Group();
   g.position.set(x, y, z);
+  // Its size, for the spray and tracks it leaves (see spray.ts).
+  g.userData.radius = r;
+  g.userData.tread = w;
   g.add(cyl(TIRE, r, w, 0, 0, 0, 0, 0, Math.PI / 2));
   g.add(cyl(hub, r * 0.55, w + 0.04, 0, 0, 0, 0, 0, Math.PI / 2, false));
   g.add(rbox("#fffdf6", w + 0.06, r * 1.3, r * 0.22, 0, 0, 0, 0.02));
