@@ -4,8 +4,9 @@
  * can't cross Lava Loop; Storm Spire's wind shoves flyers about; on Frost Floe only the grippy animals hold the road.
  * An animal that can barely get about on a world isn't allowed there, for you or the CPUs (your rival rides your
  * animal, so yours has to be allowed too). Among the rest a CPU picks one that fits the world, and each team gets a
- * fair mix of jobs (raiders, hunters, guardians, a bomber, all rounders). The sim gives both teams the same line up
- * slot by slot, so neither side starts with the better animals.
+ * fair mix of jobs (raiders, hunters, guardians, a bomber, all rounders). Each team gets a set number of healers, and
+ * no more than its share of any one special ability (roleCap), so no side gets crowded with one kind of rider. The
+ * sim gives both teams the same line up slot by slot, so neither side starts with the better animals.
  */
 import { ANIMALS, ANIMAL_IDS, type AnimalDef, type Style } from "./animals";
 import type { WorldId } from "./worlds";
@@ -94,40 +95,125 @@ export function whoPlays(world: string): string {
 const MIX: Record<Style, number> = { raider: 0.32, hunter: 0.24, guardian: 0.2, allrounder: 0.16, bomber: 0.08 };
 
 /**
- * One team's CPU line up for `world`, `count` animals long. `first` is the animal already in slot 0 (yours, and
- * your rival's), counted toward the mix. Same rng, same line up.
+ * The part a ride's kit plays that a team only needs so many of: "healer" for the medic, or the name of its
+ * signature ability (the Lion's roar, the Mammoth's trunk cannon, the Glide Fish's escorts, the Raven's lock-on
+ * missile). Plain rides have none and may fill a team.
  */
-export function pickLineup(rng: () => number, world: string, count: number, first?: string): string[] {
+export function roleOf(def: AnimalDef | undefined): string | null {
+  if (!def) return null;
+  if (def.medic) return "healer";
+  return def.ability ?? (def.special && def.special !== "missiles" ? def.special : null);
+}
+
+/** One healer for every this many on a team (every nine in Conquest's big armies), the first in slot 3. */
+export function healerEvery(mode: string): number {
+  return mode === "conquest" ? 9 : 8;
+}
+
+/** The set number of healers a team of `size` gets: none under four, one from four, another every `every` more. */
+export function healersFor(size: number, every = 8): number {
+  return size < 4 ? 0 : 1 + Math.floor((size - 4) / every);
+}
+
+/** The most riders of one role a team of `size` may have: its healers, or one in five for an ability (at least 1). */
+export function roleCap(role: string, size: number, every = 8): number {
+  return role === "healer" ? Math.max(1, healersFor(size, every)) : Math.max(1, Math.ceil(size / 5));
+}
+
+/** Is a team of `size`, whose other riders hold `roles` (role to count), already full up on `id`'s role? */
+export function roleFull(id: string, roles: ReadonlyMap<string, number>, size: number, every = 8): boolean {
+  const role = roleOf(ANIMALS[id]);
+  return !!role && (roles.get(role) ?? 0) >= roleCap(role, size, every);
+}
+
+/**
+ * A whole team's line up for `world`, `size` riders long, slot by slot. `fixed` holds the slots people have picked
+ * (yours in slot 0); the CPUs fill the rest around them. With `healers`, the team gets its set number of healers
+ * (healersFor) in the healer slots (3, then every `healers` on), a healer someone picked counting toward it; no CPU rides a healer otherwise.
+ * No role goes past its cap (roleCap), and among what's left a CPU takes a job the team is short of and an animal
+ * that fits the world. `healers` is one healer per how many riders (healerEvery), or 0 for none. Same rng, same line up.
+ */
+export function teamLineup(rng: () => number, world: string, size: number, fixed: ReadonlyMap<number, string> = new Map(), healers = 8): string[] {
+  const every = healers || 8;
+  const healerSlot = (s: number) => s >= 3 && (s - 3) % every === 0;
   const fits = new Map(ANIMAL_IDS.map((id) => [id, worldFit(ANIMALS[id], world)]));
   const good = ANIMAL_IDS.filter((id) => fits.get(id)! >= POOR_FIT);
   const pool = good.length ? good : ANIMAL_IDS;
+  const medic = good.find((id) => ANIMALS[id].medic);
   const jobs = new Map<Style, number>();
   const used = new Map<string, number>();
+  const roles = new Map<string, number>();
   let placed = 0;
-  const place = (id: string) => {
+  const tally = (id: string) => {
     const s = ANIMALS[id].style;
     jobs.set(s, (jobs.get(s) ?? 0) + 1);
     used.set(id, (used.get(id) ?? 0) + 1);
     placed++;
   };
-  if (first && ANIMALS[first]) place(first);
+  const take = (id: string) => {
+    const role = roleOf(ANIMALS[id]);
+    if (role) roles.set(role, (roles.get(role) ?? 0) + 1);
+  };
+  for (const [s, id] of fixed) {
+    if (s >= size || !ANIMALS[id]) continue;
+    tally(id);
+    take(id);
+  }
+  let healersLeft = healers && medic ? healersFor(size, every) - (roles.get("healer") ?? 0) : 0;
+  /** A CPU never takes a healer outside the healer slots, nor a role the team is full up on. */
+  const open = (id: string) => !ANIMALS[id].medic && !roleFull(id, roles, size, every);
   const out: string[] = [];
-  for (let i = 0; i < count; i++) {
+  for (let s = 0; s < size; s++) {
+    const mine = fixed.get(s);
+    if (mine && ANIMALS[mine]) {
+      out.push(mine);
+      continue;
+    }
     // A job the team is short of weighs more, an animal it already has plenty of weighs less, and a better fit for
     // the world weighs most of all.
-    const weights = pool.map((id) => {
-      const def = ANIMALS[id];
-      const short = MIX[def.style] * (placed + 1) - (jobs.get(def.style) ?? 0);
-      const need = Math.max(0.08, 0.5 + short);
-      const fit = fits.get(id)!;
-      return fit * fit * need / (1 + 0.6 * (used.get(id) ?? 0));
-    });
-    const total = weights.reduce((a, b) => a + b, 0);
-    let r = rng() * total;
-    let k = 0;
-    while (k < pool.length - 1 && r >= weights[k]) r -= weights[k++];
-    out.push(pool[k]);
-    place(pool[k]);
+    const weigh = (from: readonly string[]) =>
+      from.map((id) => {
+        const def = ANIMALS[id];
+        const short = MIX[def.style] * (placed + 1) - (jobs.get(def.style) ?? 0);
+        const need = Math.max(0.08, 0.5 + short);
+        const fit = fits.get(id)!;
+        return fit * fit * need / (1 + 0.6 * (used.get(id) ?? 0));
+      });
+    const draw = (from: readonly string[], r0: number) => {
+      const weights = weigh(from);
+      let r = r0 * weights.reduce((a, b) => a + b, 0);
+      let k = 0;
+      while (k < from.length - 1 && r >= weights[k]) r -= weights[k++];
+      return from[k];
+    };
+    const r0 = rng();
+    let pick = draw(pool, r0);
+    if (healersLeft > 0 && healerSlot(s)) {
+      // The healer slot still draws, and the job it drew counts toward the team's mix, so the line up around it
+      // comes out as it always has.
+      healersLeft--;
+      tally(pick);
+      out.push(medic!);
+      take(medic!);
+      continue;
+    }
+    // Drew a role the team is full up on: the same draw over what's still open instead.
+    if (!open(pick)) {
+      const rest = pool.filter(open);
+      pick = rest.length ? draw(rest, r0) : pick;
+    }
+    tally(pick);
+    take(pick);
+    out.push(pick);
   }
   return out;
+}
+
+/**
+ * One team's CPU line up for `world`, `count` animals long, after `first` (the animal already in slot 0: yours, and
+ * your rival's), which counts toward the mix and the caps. Same rng, same line up.
+ */
+export function pickLineup(rng: () => number, world: string, count: number, first?: string): string[] {
+  if (!first || !ANIMALS[first]) return teamLineup(rng, world, count);
+  return teamLineup(rng, world, count + 1, new Map([[0, first]])).slice(1);
 }

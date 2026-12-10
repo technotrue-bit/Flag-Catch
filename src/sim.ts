@@ -33,7 +33,7 @@ import { type WorldDef, worldById } from "./worlds";
 import { type TerrainField, getTerrainField } from "./field";
 import { SpatialGrid } from "./spatial";
 import { PLANS, type TeamBrain, newBrain, pickPlan, switchPlan } from "./plans";
-import { allowedAnimals, allowedOn, allowedPick, pickLineup, worldFit } from "./lineup";
+import { allowedAnimals, allowedOn, allowedPick, healerEvery, healersFor, roleFull, roleOf, teamLineup, worldFit } from "./lineup";
 import { type MatchRead, chooseRide, chooseStance, learn, lifeReward, noteFight } from "./adapt";
 import { type WeatherState, getWeatherForMatch } from "./weather";
 import {
@@ -1249,8 +1249,15 @@ export function createMatch(opts: MatchOptions): Match {
   const humanAnimal = allowedPick(opts.humanAnimal, world.id);
   const count0 = mode === "horde" ? hordeTeamSize : opts.perTeam;
   const count1 = mode === "horde" ? hordeEnemyCap : opts.perTeam;
-  const picks0 = [humanAnimal, ...pickLineup(rng, world.id, Math.max(0, count0 - 1), humanAnimal)];
-  const picks1 = mode === "horde" ? pickLineup(rng, world.id, count1, humanAnimal) : picks0;
+  // Slots people picked: yours in slot 0 (your rival rides it too, except against the Horde), then online seats.
+  const fixed0 = new Map<number, string>([[0, humanAnimal]]);
+  const fixed1 = new Map<number, string>(mode === "horde" ? [] : [[0, humanAnimal]]);
+  for (const s of opts.seats ?? []) if (!(s.team === 0 && s.slot === 0)) (s.team === 0 ? fixed0 : fixed1).set(s.slot, allowedPick(s.animal, world.id));
+  const sameSeats = fixed0.size === fixed1.size && [...fixed0].every(([k, v]) => fixed1.get(k) === v);
+  const every = healerEvery(mode);
+  const picks0 = teamLineup(rng, world.id, count0, fixed0, every);
+  const picks1 =
+    mode === "horde" ? teamLineup(rng, world.id, count1, fixed1, 0) : sameSeats && count1 === count0 ? picks0 : teamLineup(rng, world.id, count1, fixed1, every);
 
   for (let team = 0 as Team; team <= 1; team = (team + 1) as Team) {
     const count = team === 0 ? count0 : count1;
@@ -1260,14 +1267,7 @@ export function createMatch(opts: MatchOptions): Match {
     for (let i = 0; i < count; i++) {
       const seat = opts.seats?.find((s) => s.team === team && s.slot === i && !(team === 0 && i === 0));
       const human = (team === 0 && i === 0) || !!seat;
-      const isMedicSlot = !human && !(mode === "horde" && team === 1) && (mode === "conquest" ? i % 9 === 3 : i % 8 === 3);
-      const def = seat
-        ? ANIMALS[allowedPick(seat.animal, world.id)] ?? ANIMALS.lion
-        : (team === 0 && i === 0) || (mode !== "horde" && team === 1 && i === 0)
-          ? ANIMALS[humanAnimal] ?? ANIMALS.lion
-          : isMedicSlot && ANIMALS.axolotl
-            ? ANIMALS.axolotl
-            : ANIMALS[picks[i % picks.length]] ?? ANIMALS.lion;
+      const def = ANIMALS[picks[i]] ?? ANIMALS.lion;
       // Teams start spread out round their base (see startSpot), not bunched on the pad.
       // In Conquest, spread starting squads across home flag, center base, and opposite flank.
       const b = bases[team];
@@ -1782,6 +1782,37 @@ export function queueCharacter(m: Match, playerId: number, animalId: string): bo
   if (!ANIMALS[animalId] || !allowedOn(animalId, m.world.id)) return false;
   p.nextAnimal = animalId;
   return true;
+}
+
+/**
+ * `p`'s team as roles go: how many of its other riders hold each role (roleOf), on the ride they're on or the one
+ * they've queued for their next life, and how big the team is.
+ */
+function teamRoles(m: Match, p: Player): { roles: Map<string, number>; size: number } {
+  const roles = new Map<string, number>();
+  let size = 0;
+  for (const o of m.players) {
+    if (o.team !== p.team) continue;
+    size++;
+    if (o === p) continue;
+    const now = roleOf(o.def);
+    const next = o.nextAnimal ? roleOf(ANIMALS[o.nextAnimal]) : null;
+    if (now) roles.set(now, (roles.get(now) ?? 0) + 1);
+    if (next && next !== now) roles.set(next, (roles.get(next) ?? 0) + 1);
+  }
+  return { roles, size };
+}
+
+/**
+ * True when `animalId`'s role (a healer, or a special ability) is full on the player's team: the team already has
+ * its set number of healers, or its share of that ability (lineup.ts roleCap). The ride they're on never is. Only
+ * bots are held to it; people pick any ride they like, and the bots fit around them.
+ */
+export function rideFull(m: Match, playerId: number, animalId: string): boolean {
+  const p = m.players[playerId];
+  if (!p || !ANIMALS[animalId] || animalId === p.def.id) return false;
+  const { roles, size } = teamRoles(m, p);
+  return roleFull(animalId, roles, size, healerEvery(m.mode));
 }
 
 /** Swap a player's animal in place (prototype animal picker). */
@@ -4230,7 +4261,8 @@ function rethinkOnRespawn(m: Match, p: Player, x: number, z: number): void {
   a.lifeT = m.time;
   const said = a.why ? tryBotCallout(m, p, "rethink", a.why, false, 1.5) : false;
 
-  // A new ride, at most every half minute or so; never off the team's last medic.
+  // A new ride, at most every half minute or so; never off one of the team's set number of healers, and never onto
+  // a role the team is full up on.
   if (p.mind.swapCd > 0) return;
   let teamMedics = 0;
   let teamSize = 0;
@@ -4241,9 +4273,22 @@ function rethinkOnRespawn(m: Match, p: Player, x: number, z: number): void {
     if (mate.medic) teamMedics++;
     if (mate !== p) teamStyles[mate.def.style] = (teamStyles[mate.def.style] ?? 0) + 1;
   }
-  if (p.medic && teamMedics <= 1) return;
+  const every = healerEvery(m.mode);
+  const healers = Math.max(1, healersFor(teamSize, every));
+  if (p.medic && teamMedics <= healers) return;
+  const { roles } = teamRoles(m, p);
+  const allowMedic = !(m.mode === "horde" && p.team === 1);
   const options: AnimalDef[] = [];
-  for (const id of allowedAnimals(m.world.id)) options.push(ANIMALS[id]);
+  for (const id of allowedAnimals(m.world.id)) if (id === p.def.id || !roleFull(id, roles, teamSize, every)) options.push(ANIMALS[id]);
+  // Short of the team's set number of healers (one left the job): the bot fills it.
+  const medicRide = allowMedic && (roles.get("healer") ?? 0) < healersFor(teamSize, every) ? options.find((d) => d.medic) : undefined;
+  if (medicRide && !p.medic) {
+    changeRide(m, p, medicRide.id, x, z);
+    p.mind.deathsSinceSwap = 0;
+    p.mind.swapCd = 24 + mindRand(p.mind) * 22;
+    if (!said) tryBotCallout(m, p, "swap", p.def.name.split(" ").pop(), false, 1.35);
+    return;
+  }
   if (options.length < 2) return;
   const next = chooseRide(
     a,
@@ -4255,7 +4300,7 @@ function rethinkOnRespawn(m: Match, p: Player, x: number, z: number): void {
       teamSize,
       teamMedics,
       isMedic: p.medic,
-      allowMedic: !(m.mode === "horde" && p.team === 1),
+      allowMedic,
       read,
     },
     noise,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PeerDeltaState, decodeBinarySnap, encodeBinarySnap } from "../codec";
-import { NO_INPUT, STEP, type Input, predict, step } from "../sim";
+import { NO_INPUT, STEP, type Input, predict, setAnimal, step } from "../sim";
 import { surfaceHeight } from "../terrain";
 import { InputQueue, InputSender } from "./inputs";
 import { type OnlineSetup, checkSetup, guestMatch, hostMatch, newSetup } from "./match";
@@ -58,6 +58,14 @@ describe("each phone's side of an online match (canonical coordinates)", () => {
     const snap = decodeBinarySnap(bytes, null)!;
     expect(snap).not.toBeNull();
     applySnap(local, snap, snap, 1);
+
+    // A host bot that changed ride shows on the guest too, from the snapshot alone.
+    const bot = host.players.find((p) => p.cpu && !p.medic && p.def.id !== "bat")!;
+    setAnimal(bot, "bat");
+    const delta2 = encodeBinarySnap(host, host.players[10], delta, 0);
+    const snap2 = decodeBinarySnap(delta2, snap)!;
+    applySnap(local, snap2, snap2, 1);
+    expect(local.players[bot.id].def.id).toBe("bat");
 
     for (let h = 0; h < host.players.length; h++) {
       const a = host.players[h];

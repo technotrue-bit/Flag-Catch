@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { ANIMALS } from "./animals";
 import { type MatchRead, type Personality, type RideChoice, chooseRide, chooseStance, learn, lifeReward, makeAdapt, noteFight } from "./adapt";
-import { NO_INPUT, createMatch, queueCharacter, readMatch, step } from "./sim";
-import { allowedAnimals, allowedOn, worldFit } from "./lineup";
+import { NO_INPUT, createMatch, queueCharacter, readMatch, rideFull, step } from "./sim";
+import { allowedAnimals, allowedOn, healersFor, roleCap, roleOf, worldFit } from "./lineup";
 
 const plain: Personality = { aggression: 0.5, boldness: 0.5, objectiveFocus: 0.6, independence: 0.55, archetype: "maverick" };
 const read = (r: Partial<MatchRead>): MatchRead => ({ lead: 0, late: 0.3, control: 0, fights: 0, form: 0, enemyAir: 0, ...r });
@@ -118,6 +118,24 @@ describe("Change character", () => {
     if (banned) expect(queueCharacter(m, 0, banned)).toBe(false);
     expect(queueCharacter(m, 0, "nope")).toBe(false);
   });
+
+  it("lets you take any ride, even one the bots are capped on, and the bots fit around you", () => {
+    // Four a side: one healer (a CPU's), and one rider per special ability.
+    const m = make();
+    const mates = m.players.filter((p) => p.team === 0);
+    expect(mates.filter((p) => p.medic)).toHaveLength(1);
+    // Full for a bot, but you may still take it.
+    expect(rideFull(m, 0, "axolotl")).toBe(true);
+    expect(queueCharacter(m, 0, "axolotl")).toBe(true);
+    expect(m.players[0].nextAnimal).toBe("axolotl");
+    // A plain ride is never full.
+    expect(rideFull(m, 0, "panther")).toBe(false);
+    expect(queueCharacter(m, 0, "panther")).toBe(true);
+    // Your queued pick holds its place: a bot teammate won't take the same ability in the meantime.
+    const mammothMate = mates.find((p) => p.id !== 0 && roleOf(p.def) === null)!;
+    queueCharacter(m, 0, "mammoth");
+    expect(rideFull(m, mammothMate.id, "mammoth")).toBe(true);
+  });
 });
 
 describe("bots adapt over a match", () => {
@@ -155,4 +173,29 @@ describe("bots adapt over a match", () => {
       expect(v).toBeLessThanOrEqual(1);
     }
   });
+});
+
+describe("bots keep the teams' roles balanced", () => {
+  it("every team keeps its set number of healers, and no ability goes past its cap, as bots change rides", () => {
+    const size = 12;
+    const m = createMatch({ seed: 909, humanAnimal: "lion", perTeam: size, duration: 300, flagsPerTeam: 1, mode: "capture", world: "home" });
+    m.players[0].cpu = true;
+    let swaps = 0;
+    for (let i = 0; i < 60 * 240 && !m.over; i++) {
+      step(m, NO_INPUT);
+      if (m.events.some((e) => e.kind === "swap")) swaps++;
+      if (i % 30) continue;
+      for (const t of [0, 1]) {
+        const team = m.players.filter((p) => p.team === t);
+        const tally = new Map<string, number>();
+        for (const p of team) {
+          const r = roleOf(p.def);
+          if (r) tally.set(r, (tally.get(r) ?? 0) + 1);
+        }
+        expect(tally.get("healer") ?? 0).toBe(healersFor(size));
+        for (const [r, n] of tally) expect(n, `team ${t} ${r}`).toBeLessThanOrEqual(roleCap(r, size));
+      }
+    }
+    expect(swaps).toBeGreaterThan(0);
+  }, 60_000);
 });
