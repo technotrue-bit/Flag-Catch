@@ -474,6 +474,10 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 @media (max-height:440px){.fc-card .foot{flex-direction:row;justify-content:center;gap:14px;margin-top:6px}.fc-card .foot .small,.fc-card .foot .go{margin-top:0}}
 .fc-link{padding:7px 14px;border-radius:999px;background:${PALETTE.ink};color:#fff;font-weight:900;font-size:12px;letter-spacing:.6px;cursor:pointer;white-space:nowrap}
 .fc-menu-list .go{margin-top:0}
+.fc-swap{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:6px;margin:8px 0 4px;padding:10px 6px 6px;max-height:calc(100vh - 190px);overflow-y:auto;-webkit-overflow-scrolling:touch;border-radius:16px;background:rgba(24,20,40,.62);text-align:left}
+.fc-swap .fc-tile .perk{display:none}
+.fc-swap .fc-tile .tag{position:absolute;top:-8px;right:6px;padding:1px 6px;border-radius:999px;background:${PALETTE.ink};color:#fff;font-size:9px;font-weight:900;letter-spacing:.5px}
+.fc-swap .fc-tile.on .tag{background:#ffd166;color:${PALETTE.ink}}
 .fc-grid{display:grid;grid-template-columns:1fr 1fr;gap:4px 18px;text-align:left}
 @media (max-width:560px){.fc-grid{grid-template-columns:1fr}}
 .fc-grid h3{grid-column:1/-1;margin:8px 0 0;font-size:11px;font-weight:900;letter-spacing:1px;color:rgba(43,35,64,.5)}
@@ -914,6 +918,11 @@ export interface PauseActions {
   quit(): void;
   /** Photo mode: the match holds still while you frame a shot. */
   photo?(): void;
+  /**
+   * "Change character": the rides you may take here, the one you're on, and the one waiting for your next
+   * respawn (""); pick queues one (your current ride cancels). Null where you can't change (online, daily runs).
+   */
+  character?(): { current: string; queued: string; options: string[]; pick(id: string): void } | null;
 }
 
 /**
@@ -1359,6 +1368,8 @@ export function createHud(controls: Controls): Hud {
   let shownItem: ItemKind | null | undefined;
   /** The knocked out seconds on show, -1 when up and about. */
   let shownOut = -1;
+  /** The ride waiting for your respawn as the knocked out card last said it. */
+  let shownNext = "";
   let mapTick = 0;
   let shownJump = "JUMP";
   let shownThrow = "THROW";
@@ -1635,6 +1646,7 @@ export function createHud(controls: Controls): Hud {
     };
     // B, Escape and the pad's Menu button resume too; the ring starts here.
     navigable(button(list, online ? "BACK TO THE MATCH" : "RESUME", "go", close), { back: true, primary: true });
+    if (!online && pauseActions.character?.()) button(list, "CHANGE CHARACTER", "go alt", () => openCharacter());
     button(list, "SETTINGS", "go alt", () => openSettings());
     button(list, "HOW TO PLAY", "go alt", () => openHow());
     if (online) {
@@ -1659,6 +1671,54 @@ export function createHud(controls: Controls): Hud {
     button(row, "QUIT TO MENU", "small", () => {
       close();
       pauseActions.quit();
+    });
+  }
+
+  /**
+   * Change character: pick a ride and you get it the next time you respawn, after you're knocked out. Your
+   * current ride cancels a change. Opens over the pause menu.
+   */
+  function openCharacter(): void {
+    const ch = pauseActions.character?.();
+    if (!ch) return;
+    const wasPaused = paused;
+    paused = true;
+    const { card: c, box } = card();
+    box.classList.add("wide");
+    el("h1", "sm", box).textContent = "CHANGE CHARACTER";
+    const note = el("p", "", box);
+    const grid = el("div", "fc-swap", box);
+    let queued = ch.queued;
+    const tiles = new Map<string, HTMLElement>();
+    const refresh = () => {
+      note.textContent = queued
+        ? `You'll switch to ${ANIMALS[queued].name} when you respawn, after your next knockout.`
+        : "Pick a ride. You switch to it when you respawn, after your next knockout.";
+      tiles.forEach((t, id) => {
+        t.classList.toggle("on", id === queued);
+        const tag = t.querySelector(".tag") as HTMLElement | null;
+        const text = id === ch.current ? "NOW" : id === queued ? "NEXT" : "";
+        if (tag) {
+          tag.textContent = text;
+          tag.hidden = !text;
+        }
+      });
+    };
+    for (const id of ch.options) {
+      const tile = navigable(animalTile(ANIMALS[id], grid));
+      el("span", "tag", tile);
+      tile.addEventListener("click", () => {
+        sfx.pick();
+        queued = id === ch.current || id === queued ? "" : id;
+        ch.pick(queued || ch.current);
+        refresh();
+      });
+      tiles.set(id, tile);
+    }
+    refresh();
+    button(box, "DONE", "go", () => {
+      c.remove();
+      paused = wasPaused;
     });
   }
 
@@ -2611,13 +2671,17 @@ export function createHud(controls: Controls): Hud {
         const pct = Math.round((me.reviveT / tune.conquestReviveTime) * 100);
         if (me.reviver >= 0) {
           outCard.innerHTML = `MEDIC FIXING RIDE · ${pct}%<small>Hold tight — getting you back in!</small>`;
-        } else if (secs !== shownOut) {
+        } else if (secs !== shownOut || me.nextAnimal !== shownNext) {
           shownOut = secs;
-          outCard.innerHTML = `RIDE BROKEN DOWN<small>Medic can revive · Respawn in ${secs}s</small>`;
+          shownNext = me.nextAnimal;
+          const as = me.nextAnimal && ANIMALS[me.nextAnimal] ? ` as ${ANIMALS[me.nextAnimal].name}` : "";
+          outCard.innerHTML = `RIDE BROKEN DOWN<small>Medic can revive · Respawn in ${secs}s${as}</small>`;
         }
-      } else if (Math.ceil(me.out) !== shownOut) {
+      } else if (Math.ceil(me.out) !== shownOut || me.nextAnimal !== shownNext) {
         shownOut = Math.ceil(me.out);
-        outCard.innerHTML = `KNOCKED OUT<small>Back in ${shownOut}</small>`;
+        shownNext = me.nextAnimal;
+        const as = me.nextAnimal && ANIMALS[me.nextAnimal] ? ` as ${ANIMALS[me.nextAnimal].name}` : "";
+        outCard.innerHTML = `KNOCKED OUT<small>Back in ${shownOut}${as}</small>`;
       }
 
       // Show revive progress bar when local player is fixing a downed teammate in Conquest.

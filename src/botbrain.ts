@@ -1,5 +1,6 @@
 // Individual AI bot personality, persona, skill tier, human quirks, memory, mood,
 // and autonomous tactical decision-making.
+// Its read of the match and what it learns over one (its stance and ride) live in adapt.ts.
 // Pure, zero-dependency module with a private deterministic PRNG per bot so same-seed
 // matches replay identically without perturbing the shared match RNG stream.
 
@@ -10,6 +11,8 @@ export type BotArchetype =
   | "tactician"
   | "opportunist"
   | "maverick";
+
+import { cloneAdapt, makeAdapt, type AdaptMind, type Stance } from "./adapt";
 
 export type BotMood = "steady" | "bold" | "cautious" | "vengeful" | "sneaky";
 
@@ -49,7 +52,8 @@ export type CalloutKind =
   | "nemesis"
   | "help"
   | "coming"
-  | "gather";
+  | "gather"
+  | "rethink";
 
 export interface BotSkillShape {
   react: number;
@@ -169,6 +173,9 @@ export interface BotMind {
   fleeZ: number;
 
   seed: number; // uint32 private PRNG state
+
+  // Its own read of the match and what it has learned this match about how to play it (see adapt.ts).
+  adapt: AdaptMind;
 }
 
 export interface BotDecisionContext {
@@ -499,6 +506,7 @@ export function createBotMind(
     fleeX: 0,
     fleeZ: 0,
     seed: hashSeed(matchSeed, playerId),
+    adapt: makeAdapt({ aggression: 0.5, boldness: 0.5, objectiveFocus: 0.6, independence: 0.5, archetype: "maverick" }),
   };
 
   const arch = pickArchetype(mind, animalStyle);
@@ -589,11 +597,17 @@ export function createBotMind(
   // Aces judge a moving rival about right; rookies are all over the place.
   mind.leadBias = tier === "ace" ? randRange(mind, 0.88, 1.08) : tier === "rookie" ? randRange(mind, 0.55, 1.3) : randRange(mind, 0.72, 1.18);
   mind.mood = computeMood(mind);
+  mind.adapt = makeAdapt(mind);
   return mind;
 }
 
 export function cloneBotMind(mind: BotMind): BotMind {
-  return { ...mind, aware: [...(mind.aware ?? [])], awareT: [...(mind.awareT ?? [])] };
+  return {
+    ...mind,
+    aware: [...(mind.aware ?? [])],
+    awareT: [...(mind.awareT ?? [])],
+    adapt: mind.adapt ? cloneAdapt(mind.adapt) : makeAdapt(mind),
+  };
 }
 
 /** Derive the bot's live emotional/tactical mood from memory, momentum, and personality. */
@@ -664,6 +678,7 @@ export function stepBotMind(mind: BotMind, dt: number): void {
 /** Record that this bot scored a KO; boosts confidence, clears grudge, and may spark a brief celebration hop. */
 export function onBotKo(mind: BotMind, victimId: number): void {
   mind.streak += 1;
+  mind.adapt.lifeKos += 1;
   mind.deathsSinceSwap = 0;
   let boost = 0.34;
   if (mind.grudgeId >= 0 && victimId === mind.grudgeId) {
@@ -815,6 +830,7 @@ const CALLOUT_LINES: Record<CalloutKind, readonly string[]> = {
   help: ["Need a hand here!", "Two on me!", "Help, over here!", "Taking fire!"],
   coming: ["Coming!", "On my way!", "Hang on, I'm coming!", "Got you!"],
   gather: ["Group up here!", "Wait up, we go together!", "Stack up first!", "Hold here a sec!"],
+  rethink: ["Switching it up!", "New plan!", "Let's try something else!"],
 };
 
 /** The most rivals a bot keeps track of at once; the longest unseen is forgotten first. */
@@ -848,6 +864,7 @@ export function pickBotCallout(mind: BotMind, kind: CalloutKind, detail?: string
   const bank = CALLOUT_LINES[kind];
   const base = bank[Math.floor(mindRand(mind) * bank.length)]!;
   if (kind === "swap" && detail) return `${base} ${detail}`;
+  if (kind === "rethink" && detail) return detail;
   if ((kind === "push" || kind === "defend") && detail && mindRand(mind) < 0.65) {
     return kind === "push" ? `Pushing ${detail}!` : `Defending ${detail}!`;
   }
@@ -857,6 +874,35 @@ export function pickBotCallout(mind: BotMind, kind: CalloutKind, detail?: string
 function pickFromArray(mind: BotMind, arr: number[]): number {
   if (arr.length === 0) return -1;
   return arr[Math.floor(mindRand(mind) * arr.length)]!;
+}
+
+/** How much each stance favours each plan, as multipliers on the personal-intent weights. */
+const STANCE_TILT: Record<Stance, Record<"push" | "flank" | "defend" | "hunt" | "ambush" | "roam" | "auto", number>> = {
+  attack: { push: 1.5, flank: 1.25, defend: 0.65, hunt: 0.9, ambush: 0.85, roam: 0.85, auto: 1 },
+  defend: { push: 0.6, flank: 0.75, defend: 1.8, hunt: 0.85, ambush: 1.35, roam: 0.7, auto: 1 },
+  skirmish: { push: 0.8, flank: 1, defend: 0.75, hunt: 1.6, ambush: 1.1, roam: 1.25, auto: 0.9 },
+  support: { push: 0.9, flank: 0.7, defend: 1.1, hunt: 0.8, ambush: 0.9, roam: 0.55, auto: 1.7 },
+};
+
+const NO_TILT = { push: 1, flank: 1, defend: 1, hunt: 1, ambush: 1, roam: 1, auto: 1 };
+
+/** A small pull toward goals that fit the bot's stance (on top of its personality's). */
+function stanceBias(mind: BotMind, tag: string): number {
+  if (!mind.adapt.settled) return 0;
+  const stance = mind.adapt.stance;
+  if (stance === "attack") {
+    if (tag === "steal" || tag === "raid" || tag.startsWith("cap_") || tag.startsWith("flank_")) return 4;
+    if (tag === "guard" || tag.startsWith("defend_")) return -2;
+  } else if (stance === "defend") {
+    if (tag === "guard" || tag.startsWith("defend_") || tag === "ambush" || tag.startsWith("ambush_")) return 4;
+    if (tag === "steal" || tag === "raid") return -2;
+  } else if (stance === "skirmish") {
+    if (tag === "fight" || tag === "brawl" || tag === "hunt" || tag === "finish" || tag === "trade" || tag === "vendetta") return 4;
+  } else {
+    if (tag === "wingman" || tag === "help") return 5;
+    if (tag === "pocket" || tag === "roam" || tag === "sightsee") return -3;
+  }
+  return 0;
 }
 
 /**
@@ -929,16 +975,18 @@ export function choosePersonalIntent(mind: BotMind, ctx: BotDecisionContext): Bo
       : 0.08;
 
   const wAuto = 0.22 + (1 - mind.independence) * 0.65;
+  // Its stance for this life (adapt.ts) tilts which plans it reaches for.
+  const st = mind.adapt.settled ? STANCE_TILT[mind.adapt.stance] : NO_TILT;
 
   const candidates: Array<{ intent: BotIntent; w: number }> = [
-    { intent: "push", w: Math.max(0.02, wPush) },
-    { intent: "flank", w: Math.max(0.02, wFlank) },
-    { intent: "defend", w: Math.max(0.02, wDefend) },
-    { intent: "hunt", w: Math.max(0.02, wHunt) },
+    { intent: "push", w: Math.max(0.02, wPush * st.push) },
+    { intent: "flank", w: Math.max(0.02, wFlank * st.flank) },
+    { intent: "defend", w: Math.max(0.02, wDefend * st.defend) },
+    { intent: "hunt", w: Math.max(0.02, wHunt * st.hunt) },
     { intent: "scavenge", w: Math.max(0.02, wScavenge) },
-    { intent: "ambush", w: Math.max(0.02, wAmbush) },
-    { intent: "roam", w: Math.max(0.02, wRoam) },
-    { intent: "auto", w: Math.max(0.02, wAuto) },
+    { intent: "ambush", w: Math.max(0.02, wAmbush * st.ambush) },
+    { intent: "roam", w: Math.max(0.02, wRoam * st.roam) },
+    { intent: "auto", w: Math.max(0.02, wAuto * st.auto) },
   ];
 
   // Low HP nudges non-reckless bots away from reckless pushes
@@ -1031,18 +1079,18 @@ export function scoreBiasForOption(
     return (0.55 - mind.boldness) * 8 + (mind.mood === "cautious" ? 5 : 0);
   }
   if (tag === "chase" || tag === "escort") {
-    return (mind.objectiveFocus - 0.5) * 4 + (isGrudgeFoe ? 4 : 0);
+    return (mind.objectiveFocus - 0.5) * 4 + (isGrudgeFoe ? 4 : 0) + (mind.adapt.settled && mind.adapt.stance === "support" ? 3 : 0);
   }
 
-  let bias = 0;
+  let bias = stanceBias(mind, tag);
 
   if (tag === "wingman") {
     // Team players fall in alongside; loners would rather do their own thing.
-    return (0.6 - mind.independence) * 10 + (mind.squadId >= 0 ? 2 : 0) + (mind.archetype === "maverick" || mind.archetype === "flanker" ? -3 : 0);
+    return bias + (0.6 - mind.independence) * 10 + (mind.squadId >= 0 ? 2 : 0) + (mind.archetype === "maverick" || mind.archetype === "flanker" ? -3 : 0);
   }
   if (tag === "help") {
     // Team players answer a call; loners would rather do their own thing, and the aggressive are keen for a fight.
-    return (0.6 - mind.independence) * 8 + (mind.squadId >= 0 ? 2 : 0) + (mind.aggression - 0.5) * 6;
+    return bias + (0.6 - mind.independence) * 8 + (mind.squadId >= 0 ? 2 : 0) + (mind.aggression - 0.5) * 6;
   }
   if (tag === "regroup") {
     // The bold stand their ground longer; the cautious fall back sooner.
