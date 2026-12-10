@@ -7,6 +7,7 @@
  */
 import * as THREE from "three";
 import { ANIMALS, ANIMAL_IDS, flies, isMedicAnimal } from "./animals";
+import { allowedAnimals } from "./lineup";
 import { GAME_NAME } from "./brand";
 import { type Mood, buzz, distanceGain, moodTone, music, setWeatherAmbience, sfx, unlockAudio } from "./audio";
 import { Fx } from "./fx";
@@ -71,6 +72,7 @@ import {
   isMode,
   predict,
   sendHumanQuickChat,
+  queueCharacter,
   setAnimal,
   step,
   tune,
@@ -1997,6 +1999,13 @@ function handleEvents(silent = false): void {
         break;
       case "swap":
         swapPlayerView(e.player);
+        // Your own "Change character" ride, taken on respawn: it's your pick from now on.
+        if (e.player === mineId) {
+          humanAnimal = e.to;
+          humanMedic = isMedicAnimal(e.to);
+          saveAnimal(e.to);
+          hud.call(`NOW RIDING ${ANIMALS[e.to].name.toUpperCase()}`, "#ffd166");
+        }
         if (near > 0.05 && match.players[e.player]) {
           fx.burst(e.x, e.y + 0.9, e.z, [TEAMS[visTeam(match.players[e.player].team)].light, "#ffffff"], 12, 5, 7, 0.18);
         }
@@ -4531,6 +4540,21 @@ let leaving = false;
 hud.setPauseActions({
   photo() {
     startPhoto();
+  },
+  character() {
+    // Offline matches only: online rides are the room's, and a daily run sets yours.
+    if (net || room || dailyRun || phase !== "play" || match.over) return null;
+    const me = myPlayer();
+    return {
+      current: me.def.id,
+      queued: me.nextAnimal,
+      options: allowedAnimals(match.world.id).filter(isOpen),
+      pick(id: string) {
+        if (!queueCharacter(match, myId(), id)) return;
+        const next = myPlayer().nextAnimal;
+        if (next) hud.call(`${ANIMALS[next].name.toUpperCase()} AFTER YOUR NEXT RESPAWN`, "#ffd166");
+      },
+    };
   },
   restart() {
     // Let go of the kept match now, not once the new one is built: if the page dies in between it must not come back.

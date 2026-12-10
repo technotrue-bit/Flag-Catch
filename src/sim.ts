@@ -33,7 +33,8 @@ import { type WorldDef, worldById } from "./worlds";
 import { type TerrainField, getTerrainField } from "./field";
 import { SpatialGrid } from "./spatial";
 import { PLANS, type TeamBrain, newBrain, pickPlan, switchPlan } from "./plans";
-import { allowedAnimals, allowedPick, pickLineup } from "./lineup";
+import { allowedAnimals, allowedOn, allowedPick, pickLineup, worldFit } from "./lineup";
+import { type MatchRead, chooseRide, chooseStance, learn, lifeReward, noteFight } from "./adapt";
 import { type WeatherState, getWeatherForMatch } from "./weather";
 import {
   type BotMind,
@@ -45,7 +46,6 @@ import {
   botStandoffRange,
   botStrafeOffset,
   choosePersonalIntent,
-  chooseRespawnSwap,
   cloneBotMind,
   createBotMind,
   knowsRival,
@@ -649,6 +649,8 @@ export interface Player {
   conquestRole: "defender" | "pusher" | "flanker" | "medic";
   /** Conquest respawn target: -1 = Auto Frontline, -2 = Home Base, 0..2 = specific owned control flag index. */
   spawnTarget: number;
+  /** A ride picked mid-match ("Change character"), taken on the next respawn ("" for none). */
+  nextAnimal: string;
   /** Ledge coyote-time grace remaining (seconds). */
   coyoteT: number;
   /** In a jump of its own (not a pop or a super jump): the jump's arc applies. */
@@ -1723,6 +1725,7 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     killedBy: -1,
     conquestRole: "pusher",
     spawnTarget: -1,
+    nextAnimal: "",
     coyoteT: 0,
     glideDiveT: 0,
     alt: tune.flyHeight,
@@ -1763,6 +1766,22 @@ export function setSpawnTarget(m: Match, playerId: number, target: number): void
   const p = m.players[playerId];
   if (!p) return;
   p.spawnTarget = target;
+}
+
+/**
+ * "Change character": the player picks a ride mid-match and gets it the next time they respawn. Passing the ride
+ * they already have (or "") cancels the change. Returns false for a ride that may not play this map.
+ */
+export function queueCharacter(m: Match, playerId: number, animalId: string): boolean {
+  const p = m.players[playerId];
+  if (!p) return false;
+  if (!animalId || animalId === p.def.id) {
+    p.nextAnimal = "";
+    return true;
+  }
+  if (!ANIMALS[animalId] || !allowedOn(animalId, m.world.id)) return false;
+  p.nextAnimal = animalId;
+  return true;
 }
 
 /** Swap a player's animal in place (prototype animal picker). */
@@ -3909,6 +3928,7 @@ function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number, power 
   p.killedBy = owner ? owner.id : -1;
   if (p.cpu) onBotDowned(p.mind, owner ? owner.id : -1);
   if (owner && owner.cpu && owner.id !== p.id) onBotKo(owner.mind, p.id);
+  if (owner && owner.team !== p.team) spreadFight(m, owner.team, p.x, p.z);
   if (owner && owner.team !== p.team && !(m.mode === "horde" && p.team === 1)) callTrade(m, p, owner);
   if (owner && owner.team !== p.team) noteBeef(m, p, owner);
   const wasCrown = p.id === m.crownHolder;
@@ -4102,44 +4122,159 @@ function respawn(m: Match, p: Player): void {
   p.shieldT = tune.spawnShield;
   p.grabCd = 0.5;
   p.runFor = "";
-  // Between-respawn animal & role swap for offline/fill bots (enforcing world-allowed picks & v1.0 Axolotl-only medic rule)
-  if (p.cpu && !(m.mode === "horde" && p.team === 1)) {
-    let teamMedics = 0;
-    let teamSize = 0;
-    for (const mate of m.players) {
-      if (mate.team !== p.team) continue;
-      teamSize++;
-      if (mate.medic) teamMedics++;
+  // A ride picked from "Change character" is taken now, on the way back in.
+  if (p.nextAnimal) {
+    const next = p.nextAnimal;
+    p.nextAnimal = "";
+    if (next !== p.def.id && ANIMALS[next] && allowedOn(next, m.world.id)) changeRide(m, p, next, x, z);
+  }
+  // Each CPU reads the match, learns from the life it just had, and picks how to play the next one, and on what.
+  else if (p.cpu && !(m.mode === "horde" && p.team === 1)) rethinkOnRespawn(m, p, x, z);
+  m.events.push({ kind: "respawn", x, y: p.y, z, player: p.id });
+}
+
+/** Put `p` on a different ride, clearing what belonged to the old one, and tell everyone. */
+function changeRide(m: Match, p: Player, nextAnimal: string, x: number, z: number): void {
+  const fromId = p.def.id;
+  setAnimal(p, nextAnimal);
+  // Clean up class-specific transient state on swap
+  p.diving = false;
+  p.glideDiveT = 0;
+  p.overheat = 0;
+  p.heat = 0;
+  for (let i = m.miniFish.length - 1; i >= 0; i--) {
+    if (m.miniFish[i].owner === p.id) m.miniFish.splice(i, 1);
+  }
+  p.role = p.medic ? "medic" : p.def.style === "guardian" ? "defend" : "attack";
+  if (m.mode === "conquest") {
+    p.conquestRole = p.medic ? "medic" : p.conquestRole === "medic" ? "pusher" : p.conquestRole;
+  }
+  m.events.push({ kind: "swap", x, y: p.y, z, player: p.id, from: fromId, to: nextAnimal });
+}
+
+/** Points for a team as a lead is read: Hoard and Conquest count fractions, the rest whole scores. */
+function teamPoints(m: Match, t: Team): number {
+  return m.mode === "hoard" || m.mode === "conquest" ? m.points[t] : m.scores[t];
+}
+
+/** `team`'s lead, -1..1: 0 level, near +1 well clear. */
+export function leadFor(m: Match, team: Team): number {
+  const a = teamPoints(m, team);
+  const b = teamPoints(m, (1 - team) as Team);
+  return Math.tanh((2 * (a - b)) / (a + b + 3));
+}
+
+/**
+ * What a bot sees of the match as it comes back in (adapt.ts MatchRead): the score, who holds the map (Conquest's
+ * points, or else how far each side has got into the other's half and who has whose flag), its team's fights as it
+ * has heard of them, how its own lives have gone, and how much of the other side flies. One pass over the players.
+ */
+export function readMatch(m: Match, p: Player): MatchRead {
+  const team = p.team;
+  let control = 0;
+  let foes = 0;
+  let air = 0;
+  if (m.mode === "conquest" && m.controlFlags.length) {
+    for (const cf of m.controlFlags) control += cf.owner === team ? 1 : cf.owner === 1 - team ? -1 : 0;
+    control /= m.controlFlags.length;
+    for (const o of m.players) if (o.team !== team) {
+      foes++;
+      if (o.def.cls === "air") air++;
     }
-    const nextAnimal = chooseRespawnSwap(p.mind, {
-      currentAnimal: p.def.id,
-      allowedAnimals: allowedAnimals(m.world.id),
-      teamMedics,
-      teamSize,
-      isMedic: p.medic,
-      allowMedic: !(m.mode === "horde" && p.team === 1),
-      waterHeavy: m.world.id === "lagoon" || m.world.id === "reef",
-    });
-    if (nextAnimal && nextAnimal !== p.def.id && ANIMALS[nextAnimal]) {
-      const fromId = p.def.id;
-      setAnimal(p, nextAnimal);
-      // Clean up class-specific transient state on swap
-      p.diving = false;
-      p.glideDiveT = 0;
-      p.overheat = 0;
-      p.heat = 0;
-      for (let i = m.miniFish.length - 1; i >= 0; i--) {
-        if (m.miniFish[i].owner === p.id) m.miniFish.splice(i, 1);
+  } else {
+    const home = m.bases.find((b) => b.team === team);
+    const toFoe = home && home.z > 0 ? -1 : 1;
+    let mine = 0;
+    let mineN = 0;
+    let theirs = 0;
+    for (const o of m.players) {
+      if (o.team !== team) {
+        foes++;
+        if (o.def.cls === "air") air++;
       }
-      p.role = p.medic ? "medic" : p.def.style === "guardian" ? "defend" : "attack";
-      if (m.mode === "conquest") {
-        p.conquestRole = p.medic ? "medic" : p.conquestRole === "medic" ? "pusher" : p.conquestRole;
-      }
-      m.events.push({ kind: "swap", x, y: p.y, z, player: p.id, from: fromId, to: nextAnimal });
-      tryBotCallout(m, p, "swap", p.def.name.split(" ").pop(), false, 1.35);
+      if (o.out > 0) continue;
+      const deep = (o.z * toFoe) / WORLD_HALF_Z;
+      if (o.team === team) {
+        mine += deep;
+        mineN++;
+      } else theirs -= deep;
+    }
+    const theirN = Math.max(1, foes);
+    control = mine / Math.max(1, mineN) - theirs / theirN;
+    for (const f of m.flags) {
+      if (f.state !== "carried" && f.state !== "dropped") continue;
+      control += f.owner === team ? -0.25 : 0.25;
     }
   }
-  m.events.push({ kind: "respawn", x, y: p.y, z, player: p.id });
+  return {
+    lead: leadFor(m, team),
+    late: m.time / Math.max(1, m.time + m.timeLeft),
+    control: clamp(control, -1, 1),
+    fights: p.mind.adapt.fightRead,
+    form: p.mind.adapt.form,
+    enemyAir: foes ? air / foes : 0,
+  };
+}
+
+/** A CPU coming back in: learn from the life just gone, choose its stance, maybe change ride, and say why. */
+function rethinkOnRespawn(m: Match, p: Player, x: number, z: number): void {
+  const a = p.mind.adapt;
+  const lead = leadFor(m, p.team);
+  if (m.time > 0) learn(a, p.def.id, lifeReward(a, lead, m.time));
+  const read = readMatch(m, p);
+  const noise = () => mindRand(p.mind);
+  const jitter = p.mind.tier === "rookie" ? 0.5 : p.mind.tier === "casual" ? 0.3 : 0.15;
+  chooseStance(a, p.mind, read, noise, jitter);
+  a.lifeKos = 0;
+  a.lifeLead = lead;
+  a.lifeT = m.time;
+  const said = a.why ? tryBotCallout(m, p, "rethink", a.why, false, 1.5) : false;
+
+  // A new ride, at most every half minute or so; never off the team's last medic.
+  if (p.mind.swapCd > 0) return;
+  let teamMedics = 0;
+  let teamSize = 0;
+  const teamStyles: Partial<Record<Style, number>> = {};
+  for (const mate of m.players) {
+    if (mate.team !== p.team) continue;
+    teamSize++;
+    if (mate.medic) teamMedics++;
+    if (mate !== p) teamStyles[mate.def.style] = (teamStyles[mate.def.style] ?? 0) + 1;
+  }
+  if (p.medic && teamMedics <= 1) return;
+  const options: AnimalDef[] = [];
+  for (const id of allowedAnimals(m.world.id)) options.push(ANIMALS[id]);
+  if (options.length < 2) return;
+  const next = chooseRide(
+    a,
+    {
+      current: p.def,
+      options,
+      fit: (d) => worldFit(d, m.world.id),
+      teamStyles,
+      teamSize,
+      teamMedics,
+      isMedic: p.medic,
+      allowMedic: !(m.mode === "horde" && p.team === 1),
+      read,
+    },
+    noise,
+  );
+  if (!next || next === p.def.id) return;
+  changeRide(m, p, next, x, z);
+  p.mind.deathsSinceSwap = 0;
+  p.mind.swapCd = 24 + mindRand(p.mind) * 22;
+  if (!said) tryBotCallout(m, p, "swap", p.def.name.split(" ").pop(), false, 1.35);
+}
+
+/** Everyone on both teams hears of a knockout: a fight won for one side, lost for the other; louder close by. */
+function spreadFight(m: Match, winner: Team, x: number, z: number): void {
+  if (m.mode === "horde") return;
+  for (const o of m.players) {
+    if (!o.cpu) continue;
+    const near = (o.x - x) ** 2 + (o.z - z) ** 2 < 60 * 60;
+    noteFight(o.mind.adapt, o.team === winner, near ? 1 : 0.45);
+  }
 }
 
 /** True where a medic may plant: dry ground, outside the enemy's bases. */
