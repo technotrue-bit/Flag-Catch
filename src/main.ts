@@ -4524,12 +4524,18 @@ function endOnline(): void {
   freshMatch();
 }
 
+/** From a tap on Restart or Quit until the next countdown: the match being left is never kept again. */
+let leaving = false;
+
 // Restart and Quit from the pause menu; online, Quit leaves the match.
 hud.setPauseActions({
   photo() {
     startPhoto();
   },
   restart() {
+    // Let go of the kept match now, not once the new one is built: if the page dies in between it must not come back.
+    leaving = true;
+    clearSession();
     loadMatch(() => {
       if (dailyRun) return startDaily(dailyRun, true);
       freshMatch();
@@ -4541,13 +4547,17 @@ hud.setPauseActions({
       leaveOnline();
       return;
     }
+    // The match is gone the moment Quit is tapped: if the menu's island is too much for the phone and the page
+    // reloads, it opens on the menu, never back in the match being left.
+    leaving = true;
+    clearSession();
     loadMenu(() => {
       if (dailyRun) {
         endDaily();
-        freshMatch();
         return showTitle();
       }
-      freshMatch();
+      // The menu builds its own island (showSelect's freshMatch). Building one here first meant two whole islands,
+      // 128v128 in Conquest, back to back, on a phone already short of memory.
       showSelect();
     });
   },
@@ -4565,17 +4575,23 @@ window.addEventListener("pagehide", () => saveSession());
 // A phone short on graphics memory can take the 3D view away; without this the game froze on its last frame.
 // Keep the match and start the page afresh, which puts it back. Only once a minute, so a phone that keeps losing it
 // doesn't reload forever.
+// If it goes again within the minute, the match itself is too much for the phone: let it go and reload onto the
+// title instead, so the page can never be stuck reopening a match that keeps crashing it.
 renderer.domElement.addEventListener("webglcontextlost", (e) => {
   e.preventDefault();
-  saveSession();
   const KEY = "flagcatch.glLostAt";
+  let again = false;
   try {
-    const last = Number(sessionStorage.getItem(KEY) ?? 0);
-    if (Date.now() - last < 60_000) return;
+    again = Date.now() - Number(sessionStorage.getItem(KEY) ?? 0) < 60_000;
     sessionStorage.setItem(KEY, String(Date.now()));
   } catch {
-    // Private browsing: reload anyway.
+    // Private browsing: treat it as the first time.
   }
+  if (again) {
+    // Not kept again as the page closes either.
+    leaving = true;
+    clearSession();
+  } else saveSession();
   location.reload();
 });
 
@@ -4622,6 +4638,7 @@ applySettings();
 settingsBooted = true;
 
 function startCountdown(snap: boolean): void {
+  leaving = false;
   phase = "countdown";
   camYaw = myPlayer().heading;
   if (snap) placeCamera(1);
@@ -4644,7 +4661,7 @@ const SESSION_PREFIX = "FC2:";
 const SESSION_MAX_MS = 24 * 3600 * 1000;
 
 function saveSession(): void {
-  if ((phase !== "play" && phase !== "countdown") || match.over || net) return;
+  if (leaving || (phase !== "play" && phase !== "countdown") || match.over || net) return;
   try {
     const bytes = encodeCheckpoint(match, {
       at: Date.now(),
@@ -4677,6 +4694,22 @@ function clearSession(): void {
   }
 }
 
+/**
+ * True when this tab already opened the kept match saved at `at`. Any page that lives on after opening it saves it
+ * afresh (a new time) when it's hidden or closed, so the same time again means the page died inside that match, or
+ * on the way out of it: opening it again would only crash again, so the game starts on the title instead.
+ */
+function resumedBefore(at: number): boolean {
+  const KEY = "flagcatch.resumedAt";
+  try {
+    if (sessionStorage.getItem(KEY) === String(at)) return true;
+    sessionStorage.setItem(KEY, String(at));
+  } catch {
+    // Private browsing: no way to tell, so open it.
+  }
+  return false;
+}
+
 /** Restores a binary crash-recovery checkpoint and opens it paused. False when absent or invalid. */
 function resumeSession(): boolean {
   let raw: string | null = null;
@@ -4704,7 +4737,7 @@ function resumeSession(): boolean {
     Number.isInteger(u.per) &&
     u.per >= 1 &&
     u.per <= 128;
-  if (!ck || !u || !fits) {
+  if (!ck || !u || !fits || resumedBefore(ck.at)) {
     clearSession();
     return false;
   }
