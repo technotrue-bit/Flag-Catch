@@ -80,6 +80,9 @@ export class Painter {
   private dist = 0;
   private drift = 0;
   private haze = 0;
+  /** Extra haze low down (mist in the valleys), fading out by `mistTop` degrees up. */
+  private mist = 0;
+  private mistTop = 1;
   glow: number = GLOW.none;
   bob = 0;
   phase = 0;
@@ -96,13 +99,32 @@ export class Painter {
    * slowly round the horizon (degrees a second).
    */
   shape(azDeg: number, dist: number, haze: number, key = dist || 1e7, drift = 0): this {
+    this.last = { azDeg, dist, haze, key, drift };
     this.cur = { key, pos: [], anc: [], col: [], fx: [], piv: [] };
     this.chunks.push(this.cur);
     this.az = azDeg * DEG;
     this.dist = dist;
     this.haze = Math.min(1, Math.max(0, haze));
+    this.mist = 0;
     this.drift = drift * DEG;
     this.plain();
+    return this;
+  }
+
+  private last = { azDeg: 0, dist: 0, haze: 0, key: 0, drift: 0 };
+  /** The shape being drawn, to come back to later with `resume`. */
+  mark(): { azDeg: number; dist: number; haze: number; key: number; drift: number } {
+    return { ...this.last };
+  }
+  /** Draw more on a shape started earlier (in front of what it has so far). */
+  resume(m: ReturnType<Painter["mark"]>): this {
+    return this.shape(m.azDeg, m.dist, m.haze, m.key - 0.01, m.drift);
+  }
+
+  /** Mist in the low parts of this shape: `amount` more haze at the waterline, none from `top` degrees up. */
+  misty(amount: number, top: number): this {
+    this.mist = amount;
+    this.mistTop = Math.max(0.1, top);
     return this;
   }
 
@@ -140,7 +162,8 @@ export class Painter {
   v(x: number, e: number, c: Rgb, bob = this.bob): void {
     const k = this.cur;
     k.pos.push(x * DEG, e * DEG, 0);
-    k.anc.push(this.az, this.dist, this.drift, this.haze);
+    const low = this.mist > 0 ? this.mist * (1 - Math.min(1, Math.max(0, e / this.mistTop))) ** 1.5 : 0;
+    k.anc.push(this.az, this.dist, this.drift, Math.min(1, this.haze + low));
     k.col.push(c.r, c.g, c.b);
     k.fx.push(this.glow, bob * DEG, this.phase, this.rise);
     k.piv.push(this.px, this.py, this.spin, this.riseH);
@@ -222,20 +245,23 @@ export interface RangeSpec {
   soft?: boolean;
   /** The color low down (forest, scree), toward which the slopes darken; a darker `color` if not given. */
   foot?: Rgb;
+  /** Extra haze in its valleys (0.3 if not given). */
+  mist?: number;
   /** Tree tops along the top, in these colors. */
   forest?: Rgb[];
   forestKind?: "round" | "pine";
   key?: number;
 }
 
-/** A mountain range: low poly peaks, each with a sunlit face and a shaded one, snow caps, and forest along hills. */
+/** A mountain range: rugged rocky peaks, each with a sunlit face and a shaded one split along a slanting ridge, gullies, snow that follows the rock, mesas banded in layers, forest along hills, and mist in the valleys. */
 export function range(p: Painter, rng: Rng, spec: RangeSpec): void {
   // Themes give heights and haze for a far range; drawn taller and clearer than that reads.
   const r = { ...spec, low: spec.low * 1.45, high: spec.high * 1.45 };
   p.shape(r.az, r.dist, r.haze * 0.6, r.key ?? (r.dist || 1e6));
+  p.misty(r.mist ?? 0.3, r.high * 0.5);
   const base = -0.8;
   const half = r.width / 2;
-  // The outline's corners, left to right, starting and ending under the waterline.
+  // The big shapes: peaks and saddles (or buttes), left to right, starting and ending under the waterline.
   const raw: Array<[number, number]> = [[-half, base]];
   let x = -half + span(rng, 0.5, 2);
   while (x < half - 1.5) {
@@ -266,67 +292,138 @@ export function range(p: Painter, rng: Rng, spec: RangeSpec): void {
     const n = raw.length - 1;
     raw[n][0] = Math.max(raw[n][0], raw[n - 1][0] + Math.max(1, raw[n - 1][1] * 1.1));
   }
-  // Break up the long straight slopes: each gets a corner partway, nudged outward (never inward, so the faces drawn below stay inside).
-  const pts: Array<[number, number]> = [raw[0]];
-  for (let i = 1; i < raw.length; i++) {
-    const [x0, e0] = raw[i - 1];
-    const [x1, e1] = raw[i];
-    if (!r.mesa && e0 > 0 && e1 > 0) {
-      const k = span(rng, 0.35, 0.65);
-      const lift = Math.abs(e1 - e0) * span(rng, 0.04, r.soft ? 0.22 : 0.14);
-      pts.push([x0 + (x1 - x0) * k, e0 + (e1 - e0) * k + lift]);
-    }
-    pts.push(raw[i]);
-  }
-  const foot = r.foot ?? mul(r.color, 0.8);
-  const tint = (c: Rgb, f: Rgb, e: number) => mix(f, c, Math.min(1, Math.max(0, e) / r.high));
-  for (let i = 0; i + 1 < pts.length; i++) {
-    const [x0, e0] = pts[i];
-    const [x1, e1] = pts[i + 1];
-    // Slopes rising to the right face left, and the other way round.
-    const k = p.side(e1 > e0 ? -1 : e1 < e0 ? 1 : 0);
-    const c = mul(r.color, k);
-    const f = mul(foot, k);
-    // Darker low down, toward the foot color.
-    p.tri(x0, base, x1, base, x1, e1, f, f, tint(c, f, e1));
-    p.tri(x0, base, x1, e1, x0, e0, f, tint(c, f, e1), tint(c, f, e0));
-  }
-  // Each peak's two faces meet in a slanting ridge down its front, so it reads as a solid pyramid.
+  // Each peak's two faces meet along a ridge slanting down its front to a point low on the slope.
+  const ridges: Array<{ px: number; pe: number; qx: number; qe: number }> = [];
   if (!r.mesa && !r.soft) {
     for (let i = 1; i + 1 < raw.length; i++) {
       const [px, pe] = raw[i];
       const [lx, le] = raw[i - 1];
       const [rx, re] = raw[i + 1];
       if (pe < le || pe < re) continue;
-      const qx = px + (rx - lx) * span(rng, -0.12, 0.18);
-      const qe = Math.max(base, Math.min(le, re) * span(rng, 0.2, 0.6));
-      const lit = mul(r.color, p.side(-1) * 1.04);
-      const dim = mul(r.color, p.side(1) * 0.94);
-      const fl = mul(foot, p.side(-1));
-      const fd = mul(foot, p.side(1));
-      p.tri(lx, le, px, pe, qx, qe, tint(lit, fl, le), tint(lit, fl, pe), tint(lit, fl, qe));
-      p.tri(px, pe, rx, re, qx, qe, tint(dim, fd, pe), tint(dim, fd, re), tint(dim, fd, qe));
+      const qx = Math.min(rx - 0.2, Math.max(lx + 0.2, px + (rx - lx) * span(rng, -0.14, 0.2)));
+      ridges.push({ px, pe, qx, qe: Math.max(0, Math.min(le, re) * span(rng, 0.1, 0.5)) });
+    }
+  }
+  // Rough it up: every edge broken again and again, nudged up or down a little less each time.
+  let pts = raw.map(([a, b]) => [a, b] as [number, number]);
+  const levels = r.soft ? 2 : 3;
+  const rough = r.soft ? 0.1 : r.mesa ? 0.05 : 0.2;
+  for (let lv = 0; lv < levels; lv++) {
+    const next: Array<[number, number]> = [pts[0]];
+    for (let i = 1; i < pts.length; i++) {
+      const [x0, e0] = pts[i - 1];
+      const [x1, e1] = pts[i];
+      const len = Math.hypot(x1 - x0, e1 - e0);
+      if (e0 > 0 && e1 > 0 && len > 0.3) {
+        const k = span(rng, 0.35, 0.65);
+        next.push([x0 + (x1 - x0) * k, Math.max(0.05, e0 + (e1 - e0) * k + (rng() * 2 - 1) * rough * len)]);
+      }
+      next.push(pts[i]);
+    }
+    pts = next;
+  }
+  // A corner where each ridge meets the ground line, so no column straddles it.
+  for (const g of ridges) {
+    const i = pts.findIndex(([px]) => px >= g.qx);
+    if (i > 0 && pts[i][0] !== g.qx) {
+      const [x0, e0] = pts[i - 1];
+      const [x1, e1] = pts[i];
+      pts.splice(i, 0, [g.qx, e0 + ((e1 - e0) * (g.qx - x0)) / (x1 - x0)]);
+    }
+  }
+  const foot = r.foot ?? mul(r.color, 0.8);
+  const lit = p.side(-1);
+  const dim = p.side(1);
+  /** The face color at height e, darker toward the foot. */
+  const shade = (k: number, e: number) => {
+    const up = Math.min(1, Math.max(0, e) / r.high);
+    // Light and shade tell apart most near the top; low down both faces sink into the same mist.
+    const kk = 1 + (k - 1) * Math.min(1, 0.3 + up * 1.4);
+    return mix(mul(foot, kk), mul(r.color, kk), up);
+  };
+  /** Which peak's ridge a column belongs to, and where along it the faces part (or null: all one face). */
+  const ridgeFor = (xm: number) => {
+    let best = null as (typeof ridges)[number] | null;
+    for (const g of ridges) if (!best || Math.abs(g.px - xm) < Math.abs(best.px - xm)) best = g;
+    return best;
+  };
+  const column = (x0: number, t0: number, x1: number, t1: number, lo0: number, lo1: number, k: number, jitter: number) => {
+    const c0 = mul(shade(k, t0), jitter);
+    const c1 = mul(shade(k, t1), jitter);
+    const f0 = mul(shade(k, lo0), jitter);
+    const f1 = mul(shade(k, lo1), jitter);
+    p.tri(x0, lo0, x1, lo1, x1, t1, f0, f1, c1);
+    p.tri(x0, lo0, x1, t1, x0, t0, f0, c1, c0);
+  };
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const [x0, e0] = pts[i];
+    const [x1, e1] = pts[i + 1];
+    const xm = (x0 + x1) / 2;
+    const jitter = 1;
+    const g = ridgeFor(xm);
+    if (!g) {
+      // Hills and mesas: lit by which way each bit of slope faces.
+      column(x0, e0, x1, e1, base, base, p.side(e1 > e0 ? -1 : e1 < e0 ? 1 : 0), jitter);
+      continue;
+    }
+    const lo = Math.min(g.px, g.qx);
+    const hi = Math.max(g.px, g.qx);
+    if (xm <= lo || xm >= hi) {
+      column(x0, e0, x1, e1, base, base, xm < g.px ? lit : dim, jitter);
+      continue;
+    }
+    // Under the slanting ridge: one face above it, the other below.
+    const rAt = (xx: number) => g.pe + ((g.qe - g.pe) * (xx - g.px)) / (g.qx - g.px);
+    const s0 = Math.min(e0, Math.max(base, rAt(x0)));
+    const s1 = Math.min(e1, Math.max(base, rAt(x1)));
+    const upper = g.qx > g.px ? dim : lit;
+    column(x0, s0, x1, s1, base, base, g.qx > g.px ? lit : dim, jitter);
+    column(x0, e0, x1, e1, s0, s1, upper, jitter);
+  }
+  if (!r.mesa && !r.soft) {
+    // Gullies: dark cracks running down from the notches in the skyline.
+    for (let i = 1; i + 1 < pts.length; i++) {
+      const [gx, ge] = pts[i];
+      if (ge < r.high * 0.35 || ge > pts[i - 1][1] || ge > pts[i + 1][1] || rng() < 0.35) continue;
+      const g = ridgeFor(gx);
+      const k = (g && gx > g.px ? dim : lit) * 0.8;
+      const lx = gx + span(rng, -0.4, 0.4) * ge * 0.3;
+      const le = ge * span(rng, 0.35, 0.6);
+      const w = Math.min(0.35, ge * 0.04);
+      p.tri(gx - w, ge - 0.05, gx + w, ge - 0.05, lx, le, mul(shade(1, ge), k), mul(shade(1, ge), k), mul(shade(1, le), k));
+    }
+  }
+  if (r.mesa) {
+    // Bands of rock in layers across the buttes.
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const [x0, e0] = pts[i];
+      const [x1, e1] = pts[i + 1];
+      for (const b of [0.3, 0.52, 0.74]) {
+        const be = r.high * b * 0.7;
+        const bw = r.high * 0.045;
+        if (e0 < be + bw * 1.5 || e1 < be + bw * 1.5) continue;
+        const c = mul(shade(p.side(e1 > e0 ? -1 : 1), be), 0.84);
+        p.rect(x0, be, x1, be + bw, c);
+      }
     }
   }
   const line = r.snowline ?? 1;
   if (line < 1 && r.snow) {
+    // Snow on everything above a ragged line, deep in the hollows, thin on the steep bits.
     const snowAt = r.high * line;
-    for (let i = 1; i + 1 < raw.length; i++) {
-      const [x, e] = raw[i];
-      const [xl, el] = raw[i - 1];
-      const [xr, er] = raw[i + 1];
-      if (e <= snowAt || e < el || e < er) continue;
-      // A cap down each side to the snow line, with a notch in the middle.
-      const kl = Math.min(0.75, (e - snowAt) / Math.max(0.01, e - el));
-      const kr = Math.min(0.75, (e - snowAt) / Math.max(0.01, e - er));
-      const lx = x + (xl - x) * kl;
-      const le = e + (el - e) * kl;
-      const rx = x + (xr - x) * kr;
-      const re = e + (er - e) * kr;
-      const nx = x + (rx + lx - 2 * x) * 0.25;
-      const ne = Math.max(le, re) - (e - Math.max(le, re)) * 0.15;
-      p.tri(x, e, lx, le, nx, ne, mul(r.snow, p.side(-1)));
-      p.tri(x, e, nx, ne, rx, re, mul(r.snow, p.side(1)));
+    const lineAt = pts.map(() => snowAt * span(rng, 0.85, 1.15));
+    const depth = pts.map(([, e]) => Math.max(0.3, (e - snowAt) * span(rng, 0.6, 1.1)));
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const [x0, e0] = pts[i];
+      const [x1, e1] = pts[i + 1];
+      if (e0 <= lineAt[i] && e1 <= lineAt[i + 1]) continue;
+      const b0 = Math.min(e0, Math.max(lineAt[i], e0 - depth[i]));
+      const b1 = Math.min(e1, Math.max(lineAt[i + 1], e1 - depth[i + 1]));
+      const g = ridgeFor((x0 + x1) / 2);
+      const k = g ? ((x0 + x1) / 2 < g.px ? lit : dim) : p.side(e1 > e0 ? -1 : 1);
+      const c = mul(r.snow, k);
+      p.tri(x0, b0, x1, b1, x1, e1 + 0.02, c);
+      p.tri(x0, b0, x1, e1 + 0.02, x0, e0 + 0.02, c);
     }
   }
   if (r.forest) {
@@ -723,6 +820,167 @@ export function iceberg(p: Painter, rng: Rng, az: number, dist: number, haze: nu
   }
 }
 
+/** A waterfall down a cliff from (x, top) to the sea: white water falling, spray rising where it lands. */
+export function waterfall(p: Painter, rng: Rng, x: number, top: number, bottom: number, w: number): void {
+  const water = hex("#dff3fb");
+  p.poly(
+    [
+      [x - w * 0.5, bottom],
+      [x + w * 0.5, bottom],
+      [x + w * 0.4, top],
+      [x - w * 0.4, top],
+    ],
+    mix(water, hex("#9fd3ea"), 0.35),
+  );
+  // Streaks of white tumbling down it.
+  const fall = top - bottom;
+  for (let i = 0; i < 5; i++) {
+    p.rising(x + (rng() - 0.5) * w * 0.5, top, -fall * 0.95, 0.35 + rng() * 0.15, i / 5);
+    p.disc(x + (rng() - 0.5) * w * 0.4, top, w * 0.22, w * 0.5, hex("#ffffff"), water, 6);
+  }
+  p.plain();
+  // Spray at its foot.
+  for (let i = 0; i < 3; i++) {
+    p.rising(x, bottom + 0.05, w * 1.2, 0.18 + rng() * 0.06, i / 3);
+    p.disc(x, bottom + 0.05, w * 0.6, w * 0.4, hex("#ffffff"), water, 7);
+  }
+  p.plain();
+}
+
+/** A sea arch: a rock bridge standing in the water, with sky through it. */
+export function seaArch(p: Painter, rng: Rng, az: number, dist: number, haze: number, w: number, h: number, rock: Rgb, top: Rgb | null): void {
+  p.shape(az, dist, haze);
+  const leg = w * span(rng, 0.2, 0.28);
+  const lit = mul(rock, p.side(-1));
+  const dim = mul(rock, p.side(1));
+  const hole = h * span(rng, 0.55, 0.7);
+  const cap = (xx: number) => h * (1 - 0.18 * (xx / (w / 2)) ** 2) + Math.sin(xx * 3.1) * 0.08;
+  // The two legs, rougher outside than in.
+  p.poly(
+    [
+      [-w / 2 - 0.2, -0.3],
+      [-w / 2 + leg, -0.3],
+      [-w / 2 + leg, hole * 0.9],
+      [-w / 2 + leg * 0.6, cap(-w / 2 + leg * 0.6)],
+      [-w / 2, cap(-w / 2) * 0.85],
+    ],
+    lit,
+  );
+  p.poly(
+    [
+      [w / 2 - leg, -0.3],
+      [w / 2 + 0.2, -0.3],
+      [w / 2, cap(w / 2) * 0.85],
+      [w / 2 - leg * 0.6, cap(w / 2 - leg * 0.6)],
+      [w / 2 - leg, hole * 0.9],
+    ],
+    dim,
+  );
+  // The span: an arch underneath, the island's top above.
+  const n = 8;
+  const inner = w / 2 - leg;
+  for (let i = 0; i < n; i++) {
+    const a0 = Math.PI * (i / n);
+    const a1 = Math.PI * ((i + 1) / n);
+    const x0 = -Math.cos(a0) * inner;
+    const x1 = -Math.cos(a1) * inner;
+    const u0 = hole * 0.9 + Math.sin(a0) * (hole * 0.1 + (h - hole) * 0.35);
+    const u1 = hole * 0.9 + Math.sin(a1) * (hole * 0.1 + (h - hole) * 0.35);
+    const c = mix(lit, dim, i / n);
+    p.tri(x0, u0, x1, u1, x1, cap(x1), c);
+    p.tri(x0, u0, x1, cap(x1), x0, cap(x0), c);
+    if (top) p.rect(x0, cap(x0) - 0.12, x1, cap(x1) + 0.04, top);
+  }
+  if (top) {
+    p.rect(-w / 2 + leg * 0.1, cap(-w / 2 + leg * 0.6) - 0.12, -inner, cap(-inner) + 0.04, top);
+    p.rect(inner, cap(inner) - 0.12, w / 2 - leg * 0.1, cap(w / 2 - leg * 0.6) + 0.04, top);
+  }
+}
+
+/** Hot air balloons drifting high over the sea, striped, gently rising and sinking. */
+export function balloons(p: Painter, k: Kit, count: number): void {
+  if (k.night || k.rain > 0) return;
+  const stripes = [
+    [hex("#ff5d5d"), hex("#ffd166")],
+    [hex("#4da6ff"), hex("#ffffff")],
+    [hex("#7bd389"), hex("#ffe08a")],
+    [hex("#c77dff"), hex("#ff9ecb")],
+    [hex("#ff8a3d"), hex("#3d5aff")],
+  ];
+  for (let i = 0; i < k.n(count); i++) {
+    p.shape(k.rng() * 360, k.near * span(k.rng, 0.7, 0.95), 0.06, k.near * 0.65, span(k.rng, 0.08, 0.2) * (k.rng() < 0.5 ? -1 : 1));
+    p.bob = span(k.rng, 0.25, 0.5);
+    p.phase = k.rng();
+    const s = span(k.rng, 0.7, 1.1);
+    const e = span(k.rng, 4, 9);
+    const [a, b] = stripes[Math.floor(k.rng() * stripes.length)];
+    p.disc(0, e, s * 0.55, s * 0.62, mul(a, p.side(-0.6) * 1.05), mul(a, 0.85), 10);
+    p.disc(0, e, s * 0.22, s * 0.6, mul(b, 1.02), mul(b, 0.85), 8);
+    p.poly(
+      [
+        [-s * 0.3, e - s * 0.45],
+        [s * 0.3, e - s * 0.45],
+        [s * 0.1, e - s * 0.78],
+        [-s * 0.1, e - s * 0.78],
+      ],
+      mul(a, 0.8),
+    );
+    p.rect(-s * 0.08, e - s * 0.98, s * 0.08, e - s * 0.84, hex("#7a5236"));
+    p.rect(-s * 0.09, e - s * 0.84, -s * 0.07, e - s * 0.76, hex("#5a4030"));
+    p.rect(s * 0.07, e - s * 0.84, s * 0.09, e - s * 0.76, hex("#5a4030"));
+    // The burner's flame, now and then.
+    p.glow = GLOW.beacon;
+    p.rect(-s * 0.03, e - s * 0.8, s * 0.03, e - s * 0.72, hex("#ffb347"));
+    p.plain();
+  }
+}
+
+/** A castle on a hilltop: a keep and towers with battlements, a flag, lit windows at night. */
+export function castle(p: Painter, rng: Rng, x: number, e: number, s: number, stone: Rgb, roof: Rgb | null, flag: Rgb, light: Rgb, ruined: boolean): void {
+  const lit = mul(stone, p.side(-0.6));
+  const dim = mul(stone, p.side(0.6));
+  const battlements = (x0: number, x1: number, top: number, c: Rgb) => {
+    const n = Math.max(2, Math.round((x1 - x0) / (s * 0.1)));
+    for (let i = 0; i < n; i += 2) {
+      if (ruined && rng() < 0.4) continue;
+      const a = x0 + ((x1 - x0) * i) / n;
+      p.rect(a, top, a + (x1 - x0) / n, top + s * 0.07, c);
+    }
+  };
+  // The curtain wall.
+  p.rect(x - s * 0.6, e, x + s * 0.6, e + s * 0.35, lit, mul(lit, 1.04));
+  battlements(x - s * 0.6, x + s * 0.6, e + s * 0.35, lit);
+  // The keep.
+  const kh = ruined ? s * 0.62 : s * 0.75;
+  p.rect(x - s * 0.22, e, x + s * 0.22, e + kh, dim, mul(dim, 1.04));
+  battlements(x - s * 0.22, x + s * 0.22, e + kh, dim);
+  // Towers at each end.
+  for (const side of [-1, 1]) {
+    const tx = x + side * s * 0.6;
+    const th = s * (ruined && side > 0 ? 0.42 : 0.6);
+    p.rect(tx - s * 0.11, e, tx + s * 0.11, e + th, side < 0 ? lit : dim);
+    if (roof && !ruined) p.tri(tx - s * 0.14, e + th, tx + s * 0.14, e + th, tx, e + th + s * 0.26, roof);
+    else battlements(tx - s * 0.11, tx + s * 0.11, e + th, side < 0 ? lit : dim);
+  }
+  if (!ruined) {
+    p.rect(x - s * 0.006, e + kh, x + s * 0.006, e + kh + s * 0.3, hex("#5a4a3c"));
+    p.tri(x + s * 0.006, e + kh + s * 0.3, x + s * 0.006, e + kh + s * 0.2, x + s * 0.17, e + kh + s * 0.25, flag);
+  }
+  p.glow = GLOW.twinkle;
+  for (const [wx, we] of [
+    [-0.1, 0.45],
+    [0.06, 0.45],
+    [-0.02, 0.6],
+    [-0.6, 0.4],
+    [0.6, 0.38],
+  ]) {
+    if (ruined && rng() < 0.5) continue;
+    p.phase = rng();
+    p.rect(x + wx * s - s * 0.025, e + we * s * (ruined ? 0.8 : 1), x + wx * s + s * 0.025, e + we * s * (ruined ? 0.8 : 1) + s * 0.06, light);
+  }
+  p.plain();
+}
+
 /* ---------------------------------------------------------------- themes */
 
 export interface BackdropInput {
@@ -754,6 +1012,9 @@ export interface Kit {
   near: number;
   mid: number;
   far: number;
+  /** The far mountain ranges, and the faint ones behind them. */
+  back: number;
+  beyond: number;
   /** Snow for tops and roofs, or null. */
   snow: Rgb | null;
   /** Window light. */
@@ -773,8 +1034,19 @@ function far(c: Rgb, P: WorldPalette, k: number): Rgb {
 }
 
 /** Islands dotted round the horizon, avoiding the bearings in `skip`. */
-function islands(p: Painter, k: Kit, count: number, form: IslandSpec["form"] | IslandSpec["form"][], trees: TreeKind, opts: Partial<IslandSpec> = {}): Array<{ az: number; dist: number; stand: (x: number) => number; width: number; height: number }> {
-  const out = [];
+interface Isle {
+  az: number;
+  dist: number;
+  stand: (x: number) => number;
+  width: number;
+  height: number;
+  form: IslandSpec["form"];
+  /** Go back to drawing on this island. */
+  place: () => void;
+}
+
+function islands(p: Painter, k: Kit, count: number, form: IslandSpec["form"] | IslandSpec["form"][], trees: TreeKind, opts: Partial<IslandSpec> = {}): Isle[] {
+  const out: Isle[] = [];
   const forms = Array.isArray(form) ? form : [form];
   for (let i = 0; i < count; i++) {
     const az = (i / count) * 360 + span(k.rng, -12, 12);
@@ -801,7 +1073,8 @@ function islands(p: Painter, k: Kit, count: number, form: IslandSpec["form"] | I
       ...opts,
     };
     const stand = island(p, k.rng, spec);
-    out.push({ az, dist, stand, width, height });
+    const m = p.mark();
+    out.push({ az, dist, stand, width, height, form: f, place: () => void p.resume(m) });
   }
   return out;
 }
@@ -833,7 +1106,8 @@ function clouds(p: Painter, k: Kit, count: number, stormy = false): void {
 /** Ranges round the whole horizon, with gaps of open sea between. */
 function ranges(p: Painter, k: Kit, count: number, spec: Omit<RangeSpec, "az" | "width" | "dist" | "haze">, dist: number, haze: number, offset = 0): void {
   for (let i = 0; i < count; i++) {
-    range(p, k.rng, { ...spec, az: offset + (i / count) * 360 + span(k.rng, -8, 8), width: (360 / count) * span(k.rng, 0.45, 0.8), dist, haze });
+    // The far ranges sit a long way out but not endlessly: they slide a touch as you move, behind the nearer hills.
+    range(p, k.rng, { ...spec, az: offset + (i / count) * 360 + span(k.rng, -8, 8), width: (360 / count) * span(k.rng, 0.45, 0.8), dist: dist || k.back, haze });
   }
 }
 
@@ -883,6 +1157,22 @@ function volcano(p: Painter, k: Kit, az: number, dist: number, haze: number, w: 
   }
 }
 
+/** A waterfall off the side of a tall island. */
+function islandFall(p: Painter, k: Kit, c: Isle): void {
+  if (c.height < 2.2) return;
+  c.place();
+  const x = c.width * span(k.rng, -0.18, 0.18);
+  waterfall(p, k.rng, x, c.stand(x) * 0.78, 0.1, Math.min(0.55, c.width * 0.05));
+}
+
+/** Sea arches standing out in the water. */
+function arches(p: Painter, k: Kit, count: number, rock: Rgb, top: Rgb | null): void {
+  for (let i = 0; i < count; i++) {
+    const near = k.rng() < 0.6;
+    seaArch(p, k.rng, k.rng() * 360, near ? k.near * span(k.rng, 0.85, 1.1) : k.mid * 0.8, near ? 0.06 : 0.2, span(k.rng, 3, 5.5), span(k.rng, 2, 3.4), rock, top);
+  }
+}
+
 /** Rolling foothills between the far mountains and the sea, wooded along their tops. */
 function hills(p: Painter, k: Kit, count: number, color: Rgb, forest: Rgb[] | undefined, kind: "round" | "pine" = "round", offset = 20, tall = 1): void {
   ranges(p, k, count, { low: 1.4 * tall, high: 2.8 * tall, color, foot: mul(color, 0.78), soft: true, forest: forest?.length ? forest : undefined, forestKind: kind, snowline: k.snow ? 0.55 : 1, snow: k.snow ?? undefined }, k.far, 0.2, offset);
@@ -894,13 +1184,23 @@ const THEMES: Record<WorldId, Theme> = {
     clouds(p, k, 6);
     ranges(p, k, 4, { low: 3.5, high: 7, color: far(hex("#6f93b0"), k.P, 0.3), foot: far(hex("#5a8a8a"), k.P, 0.3), snowline: k.snow ? 0.55 : 0.85, snow: k.snow ?? hex("#eef4fa") }, 0, 0.45);
     hills(p, k, 5, hex("#6aa35a"), [hex(k.P.leaf), hex("#3f8f55"), hex("#5aa860")]);
+    arches(p, k, 2, hex("#b7a99a"), hex(k.P.grassHigh));
     const isl = islands(p, k, 7, ["hill", "hill", "peak"], "round");
     const a = isl[0];
+    a.place();
     lighthouse(p, k.rng, a.width * 0.28, a.stand(a.width * 0.28) - 0.05, 1.1, k.light);
     const b = isl[2];
+    b.place();
     windmill(p, k.rng, -b.width * 0.15, b.stand(-b.width * 0.15) - 0.05, 1.2, hex("#f1e4c8"), hex("#fbfaf4"));
-    for (const c of [isl[1], isl[3]]) for (let i = 0; i < 3; i++) house(p, k.rng, -c.width * 0.3 + i * 0.7, c.stand(-c.width * 0.3 + i * 0.7) - 0.08, 0.5, hex("#f5ead8"), hex("#c8553d"), k.light, k.snow);
+    for (const c of [isl[1], isl[3]]) {
+      c.place();
+      for (let i = 0; i < 3; i++) house(p, k.rng, -c.width * 0.3 + i * 0.7, c.stand(-c.width * 0.3 + i * 0.7) - 0.08, 0.5, hex("#f5ead8"), hex("#c8553d"), k.light, k.snow);
+    }
+    isl[4].place();
+    castle(p, k.rng, 0, isl[4].stand(0) - 0.1, 1.5, hex("#d8d0c2"), hex("#4f6fb0"), hex("#ff5d5d"), k.light, false);
+    islandFall(p, k, isl[5]);
     boats(p, k, 8, ["sail", "sail", "fishing", "ferry"]);
+    balloons(p, k, 3);
     birds(p, k, 4, "#f4f6fa");
   },
   // Low atolls with palms all round, a big green volcano far off, catamarans.
@@ -908,8 +1208,11 @@ const THEMES: Record<WorldId, Theme> = {
     clouds(p, k, 7);
     volcano(p, k, k.bearing(140, 20), 0, 0.3, 34, 11, far(hex("#4f8f6a"), k.P, 0.3), far(hex("#3d7f5a"), k.P, 0.3), false);
     hills(p, k, 4, hex("#5aa06a"), [hex("#3f8f55"), hex("#4ea05e")], "round", 200, 0.8);
-    islands(p, k, 10, ["low", "low", "hill"], "palm", { haze: 0.05 });
+    const isl = islands(p, k, 10, ["low", "low", "hill"], "palm", { haze: 0.05 });
+    for (const c of isl) islandFall(p, k, c);
+    arches(p, k, 2, hex("#c9b89a"), hex("#6cbf5a"));
     boats(p, k, 9, ["cat", "sail", "sail", "fishing"]);
+    balloons(p, k, 2);
     birds(p, k, 4, "#f4f6fa");
   },
   // Golden hills, sea stacks and bluffs with wind turbines turning.
@@ -919,14 +1222,19 @@ const THEMES: Record<WorldId, Theme> = {
     hills(p, k, 5, hex("#c9a95a"), [hex("#8fa64a"), hex("#a3b25a")]);
     const isl = islands(p, k, 7, ["cliff", "cliff", "hill"], "round", { ground: hex(k.P.grassLow), sand: null });
     for (const c of isl.slice(0, 4)) {
+      c.place();
       const m = 2 + Math.floor(k.rng() * 3);
       for (let i = 0; i < m; i++) {
         const x = (i - (m - 1) / 2) * c.width * 0.2;
         turbine(p, k.rng, x, c.stand(x) - 0.05, 1.3, hex("#f2f2ee"));
       }
     }
+    isl[5].place();
     lighthouse(p, k.rng, isl[5].width * 0.2, isl[5].stand(isl[5].width * 0.2) - 0.05, 1.1, k.light);
+    islandFall(p, k, isl[4]);
+    arches(p, k, 3, hex("#c2a878"), hex(k.P.grassLow));
     boats(p, k, 7, ["sail", "fishing", "fishing"]);
+    balloons(p, k, 3);
     birds(p, k, 4, "#f4f6fa");
   },
   // Snowy mountains, icebergs drifting, an icebreaker.
@@ -947,8 +1255,13 @@ const THEMES: Record<WorldId, Theme> = {
     volcano(p, k, k.bearing(300, 25), 0, 0.3, 30, 12, far(hex("#4a9064"), k.P, 0.3), far(hex("#357a50"), k.P, 0.3), false);
     hills(p, k, 4, hex("#3f9a5a"), [hex("#2f8a4a"), hex("#4fae5e")], "round", 70);
     const isl = islands(p, k, 9, ["peak", "low", "hill", "low"], "palm", { haze: 0.05 });
-    for (const c of isl) if (c.height > 3) cloudCap(p, k, c);
+    for (const c of isl) {
+      islandFall(p, k, c);
+      if (c.height > 3) cloudCap(p, k, c);
+    }
+    arches(p, k, 2, hex("#8f8a7a"), hex("#4fae5e"));
     boats(p, k, 12, ["sail", "sail", "cat", "fishing", "ferry"]);
+    balloons(p, k, 2);
     birds(p, k, 6, "#f4f6fa");
   },
   // Dark jagged spires under storm clouds; lightning lights them up.
@@ -956,7 +1269,11 @@ const THEMES: Record<WorldId, Theme> = {
     clouds(p, k, 9, true);
     ranges(p, k, 5, { low: 5, high: 10, color: far(hex("#4a5266"), k.P, 0.2), foot: hex("#353b4a") }, 0, 0.35);
     ranges(p, k, 4, { low: 2, high: 4, color: hex("#424a5c"), foot: hex("#2e3340") }, k.far, 0.2, 45);
-    islands(p, k, 6, ["peak", "peak", "cliff"], "dead", { ground: hex("#4a5163"), sand: null, haze: 0.12 });
+    const isl = islands(p, k, 6, ["peak", "peak", "cliff"], "dead", { ground: hex("#4a5163"), sand: null, haze: 0.12 });
+    const c = isl[2];
+    c.place();
+    castle(p, k.rng, 0, c.stand(0) - 0.12, 1.8, hex("#5d6475"), null, hex("#8a2b2b"), hex("#ffcf6b"), true);
+    arches(p, k, 2, hex("#4a5163"), null);
     boats(p, k, 2, ["fishing"]);
     birds(p, k, 2, "#2d3240");
   },
@@ -966,7 +1283,9 @@ const THEMES: Record<WorldId, Theme> = {
     ranges(p, k, 4, { low: 3, high: 5.5, color: far(hex("#b8603e"), k.P, 0.25), foot: far(hex("#a04a30"), k.P, 0.25), mesa: true }, 0, 0.4);
     ranges(p, k, 5, { low: 1, high: 2, color: hex(k.P.sand), foot: mul(hex(k.P.sand), 0.85), soft: true }, k.mid, 0.15, 36);
     ranges(p, k, 3, { low: 1.4, high: 3, color: hex("#b4553a"), foot: hex("#8e3f2a"), mesa: true }, k.near * 1.2, 0.08, 80);
+    arches(p, k, 3, hex("#b8603e"), null);
     boats(p, k, 2, ["sail"]);
+    balloons(p, k, 3);
     birds(p, k, 3, "#3b2a26");
   },
   // Volcanoes glowing at their tops, smoking, over a sea of lava.
@@ -984,9 +1303,13 @@ const THEMES: Record<WorldId, Theme> = {
     ranges(p, k, 4, { low: 4, high: 7, color: far(hex("#5a7096"), k.P, 0.35), foot: far(hex("#4a5a76"), k.P, 0.35), snowline: k.snow ? 0.6 : 1, snow: k.snow ?? undefined }, 0, 0.5);
     hills(p, k, 5, hex("#9a6a3a"), k.autumn, "round", 20, 1.1);
     const isl = islands(p, k, 7, "hill", "autumn", { ground: hex("#9a7a3c"), sand: null, treeCount: k.n(18) });
+    isl[1].place();
     windmill(p, k.rng, 0, isl[1].stand(0) - 0.05, 1.3, hex("#a8533a"), hex("#f1e4c8"));
+    isl[3].place();
+    castle(p, k.rng, 0, isl[3].stand(0) - 0.1, 1.6, hex("#a59d92"), hex("#7a2f2a"), hex("#e8b83a"), k.light, false);
     for (const c of [isl[2], isl[4]])
       for (let i = 0; i < 2; i++) {
+        c.place();
         const x = (i - 0.5) * 1.1;
         house(p, k.rng, x, c.stand(x) - 0.08, 0.55, hex("#8b4a33"), hex("#5a3a2a"), k.light, k.snow);
         smoke(p, k.rng, x + 0.15, c.stand(x) + 0.5, 0.14, 1.5, 3, hex("#d8d4cc"));
@@ -1001,8 +1324,11 @@ const THEMES: Record<WorldId, Theme> = {
     ranges(p, k, 4, { low: 7, high: 12, color: far(hex("#6e86a6"), k.P, 0.25), foot: far(hex("#4f6684"), k.P, 0.25), snowline: 0.4, snow }, 0, 0.4);
     hills(p, k, 5, hex("#dfe8f0"), [hex("#2f5a46"), hex("#3a6a52")], "pine", 20, 1.2);
     const isl = islands(p, k, 6, ["hill", "peak"], "pine", { ground: hex("#e9f1f8"), sand: null, leaf: hex("#2f5a46"), snow, treeCount: k.n(16) });
+    isl[4].place();
+    castle(p, k.rng, 0, isl[4].stand(0) - 0.1, 1.6, hex("#e6e2da"), hex("#3f5f9a"), hex("#ff5d5d"), k.light, false);
     for (const c of isl.slice(0, 3))
       for (let i = 0; i < 3; i++) {
+        c.place();
         const x = (i - 1) * 0.8;
         house(p, k.rng, x, c.stand(x) - 0.08, 0.5, hex("#8b5a3c"), hex("#4a3a33"), k.light, snow);
         smoke(p, k.rng, x + 0.12, c.stand(x) + 0.45, 0.12, 1.4, 3, hex("#e4e6ea"));
@@ -1022,8 +1348,12 @@ const THEMES: Record<WorldId, Theme> = {
     skyline(p, k.rng, -22, 22, 0.45, 4, [hex("#d9d4c8"), hex("#b8c4d0"), hex("#8f9fb3"), hex("#e8dcc4"), hex("#a3b1a8")], k.light, k.snow);
     for (let i = 0; i < 4; i++) crane(p, -18 + i * 4.5 + k.rng(), 0.4, 2.2, hex(i % 2 ? "#d8483f" : "#e6b33a"), i % 2 ? 1 : -1);
     const isl = islands(p, k, 5, ["cliff", "hill"], "palm", { sand: hex(k.P.sand) });
+    isl[0].place();
     lighthouse(p, k.rng, 0, isl[0].stand(0) - 0.05, 1.4, k.light);
+    islandFall(p, k, isl[1]);
+    arches(p, k, 2, hex("#b7a99a"), hex(k.P.grassLow));
     boats(p, k, 10, ["cargo", "cargo", "ferry", "sail", "fishing"]);
+    balloons(p, k, 2);
     birds(p, k, 5, "#f4f6fa");
   },
 };
@@ -1058,12 +1388,19 @@ export function paintBackdrop(input: BackdropInput, painter = new Painter()): Pa
     near: reach + 520,
     mid: reach + 1300,
     far: reach + 3500,
+    back: reach + 8000,
+    beyond: reach + 16000,
     snow: christmas || snowy ? hex("#f6faff") : null,
     light: holiday === "halloween" ? hex("#ff9a3c") : hex("#ffd98a"),
     autumn: [hex("#e8743b"), hex("#d94f30"), hex("#f2b440"), hex("#c4632f"), hex("#9b8a3a")],
     n: (full) => Math.max(1, Math.round(full * busy)),
     bearing: (around, spread) => around + (rng() * 2 - 1) * spread,
   };
+  // Faint, tall ranges far behind everything, for depth: the world goes on.
+  if (level !== "low") {
+    const ghost = world.id === "lava" ? hex("#3a2a36") : mix(hex(P.skyTop), hex(P.rock), 0.35);
+    ranges(painter, kit, 5, { low: 6, high: 10, color: ghost, foot: ghost, mist: 0.25, snowline: christmas || snowy ? 0.55 : 1, snow: mix(hex("#ffffff"), hex(P.skyTop), 0.3) }, kit.beyond, 1, 36);
+  }
   THEMES[world.id](painter, kit);
   return painter;
 }
@@ -1142,7 +1479,8 @@ export function backdropMesh(geo: THREE.BufferGeometry, look: BackdropLook, wate
         if ( aFx.w > 0.0 ) {
           // A puff of smoke: rises and drifts downwind, grows, then shrinks away.
           life = fract( t * aFx.w + aFx.z );
-          vec2 c = aPiv.xy + vec2( life * aPiv.w * 0.35, life * aPiv.w );
+          // (Falling water, with a height below zero, drops straight.)
+          vec2 c = aPiv.xy + vec2( life * max( aPiv.w, 0.0 ) * 0.35, life * aPiv.w );
           float s = ( 0.4 + 1.1 * life ) * ( 1.0 - smoothstep( 0.7, 1.0, life ) );
           off = c + ( off - aPiv.xy ) * s;
         } else if ( aPiv.z != 0.0 ) {
