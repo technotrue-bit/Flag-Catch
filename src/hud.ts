@@ -478,7 +478,6 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-swap .fc-tile .perk{display:none}
 .fc-swap .fc-tile .tag{position:absolute;top:-8px;right:6px;padding:1px 6px;border-radius:999px;background:${PALETTE.ink};color:#fff;font-size:9px;font-weight:900;letter-spacing:.5px}
 .fc-swap .fc-tile.on .tag{background:#ffd166;color:${PALETTE.ink}}
-.fc-swap .fc-tile.full{opacity:.45}
 .fc-grid{display:grid;grid-template-columns:1fr 1fr;gap:4px 18px;text-align:left}
 @media (max-width:560px){.fc-grid{grid-template-columns:1fr}}
 .fc-grid h3{grid-column:1/-1;margin:8px 0 0;font-size:11px;font-weight:900;letter-spacing:1px;color:rgba(43,35,64,.5)}
@@ -923,7 +922,7 @@ export interface PauseActions {
    * "Change character": the rides you may take here, the one you're on, and the one waiting for your next
    * respawn (""); pick queues one (your current ride cancels). Null where you can't change (online, daily runs).
    */
-  character?(): { current: string; queued: string; options: string[]; full: string[]; pick(id: string): void } | null;
+  character?(): { current: string; queued: string; options: string[]; pick(id: string): void } | null;
 }
 
 /**
@@ -1690,20 +1689,15 @@ export function createHud(controls: Controls): Hud {
     const note = el("p", "", box);
     const grid = el("div", "fc-swap", box);
     let queued = ch.queued;
-    const full = new Set(ch.full);
-    let refused = "";
     const tiles = new Map<string, HTMLElement>();
     const refresh = () => {
-      note.textContent = refused
-        ? refused
-        : queued
-          ? `You'll switch to ${ANIMALS[queued].name} when you respawn, after your next knockout.`
-          : "Pick a ride. You switch to it when you respawn, after your next knockout.";
+      note.textContent = queued
+        ? `You'll switch to ${ANIMALS[queued].name} when you respawn, after your next knockout.`
+        : "Pick a ride. You switch to it when you respawn, after your next knockout.";
       tiles.forEach((t, id) => {
         t.classList.toggle("on", id === queued);
-        t.classList.toggle("full", full.has(id));
         const tag = t.querySelector(".tag") as HTMLElement | null;
-        const text = id === ch.current ? "NOW" : id === queued ? "NEXT" : full.has(id) ? "FULL" : "";
+        const text = id === ch.current ? "NOW" : id === queued ? "NEXT" : "";
         if (tag) {
           tag.textContent = text;
           tag.hidden = !text;
@@ -1714,15 +1708,6 @@ export function createHud(controls: Controls): Hud {
       const tile = navigable(animalTile(ANIMALS[id], grid));
       el("span", "tag", tile);
       tile.addEventListener("click", () => {
-        // Your team already has its healers, or its share of that ride's ability: so no side gets crowded with one.
-        if (full.has(id)) {
-          refused = ANIMALS[id].medic
-            ? "Your team already has its healers. Pick another ride."
-            : `Your team already has enough ${ANIMALS[id].name}s. Pick another ride.`;
-          refresh();
-          return;
-        }
-        refused = "";
         sfx.pick();
         queued = id === ch.current || id === queued ? "" : id;
         ch.pick(queued || ch.current);

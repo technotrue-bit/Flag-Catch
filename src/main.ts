@@ -73,7 +73,6 @@ import {
   predict,
   sendHumanQuickChat,
   queueCharacter,
-  rideFull,
   setAnimal,
   step,
   tune,
@@ -4552,7 +4551,6 @@ hud.setPauseActions({
       current: me.def.id,
       queued: me.nextAnimal,
       options: allowedAnimals(match.world.id).filter(isOpen),
-      full: allowedAnimals(match.world.id).filter((id) => rideFull(match, myId(), id)),
       pick(id: string) {
         if (!queueCharacter(match, myId(), id)) return;
         const next = myPlayer().nextAnimal;

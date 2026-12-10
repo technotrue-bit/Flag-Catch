@@ -119,18 +119,19 @@ describe("Change character", () => {
     expect(queueCharacter(m, 0, "nope")).toBe(false);
   });
 
-  it("won't put you on a role your team is full up on", () => {
+  it("lets you take any ride, even one the bots are capped on, and the bots fit around you", () => {
     // Four a side: one healer (a CPU's), and one rider per special ability.
     const m = make();
     const mates = m.players.filter((p) => p.team === 0);
     expect(mates.filter((p) => p.medic)).toHaveLength(1);
+    // Full for a bot, but you may still take it.
     expect(rideFull(m, 0, "axolotl")).toBe(true);
-    expect(queueCharacter(m, 0, "axolotl")).toBe(false);
-    expect(m.players[0].nextAnimal).toBe("");
+    expect(queueCharacter(m, 0, "axolotl")).toBe(true);
+    expect(m.players[0].nextAnimal).toBe("axolotl");
     // A plain ride is never full.
     expect(rideFull(m, 0, "panther")).toBe(false);
     expect(queueCharacter(m, 0, "panther")).toBe(true);
-    // Your queued pick holds its place: a teammate can't take the same ability in the meantime.
+    // Your queued pick holds its place: a bot teammate won't take the same ability in the meantime.
     const mammothMate = mates.find((p) => p.id !== 0 && roleOf(p.def) === null)!;
     queueCharacter(m, 0, "mammoth");
     expect(rideFull(m, mammothMate.id, "mammoth")).toBe(true);

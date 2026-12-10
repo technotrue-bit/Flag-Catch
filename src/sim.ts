@@ -1780,7 +1780,6 @@ export function queueCharacter(m: Match, playerId: number, animalId: string): bo
     return true;
   }
   if (!ANIMALS[animalId] || !allowedOn(animalId, m.world.id)) return false;
-  if (rideFull(m, playerId, animalId)) return false;
   p.nextAnimal = animalId;
   return true;
 }
@@ -1806,7 +1805,8 @@ function teamRoles(m: Match, p: Player): { roles: Map<string, number>; size: num
 
 /**
  * True when `animalId`'s role (a healer, or a special ability) is full on the player's team: the team already has
- * its set number of healers, or its share of that ability (lineup.ts roleCap). The ride they're on never is.
+ * its set number of healers, or its share of that ability (lineup.ts roleCap). The ride they're on never is. Only
+ * bots are held to it; people pick any ride they like, and the bots fit around them.
  */
 export function rideFull(m: Match, playerId: number, animalId: string): boolean {
   const p = m.players[playerId];
@@ -4157,7 +4157,7 @@ function respawn(m: Match, p: Player): void {
   if (p.nextAnimal) {
     const next = p.nextAnimal;
     p.nextAnimal = "";
-    if (next !== p.def.id && ANIMALS[next] && allowedOn(next, m.world.id) && !rideFull(m, p.id, next)) changeRide(m, p, next, x, z);
+    if (next !== p.def.id && ANIMALS[next] && allowedOn(next, m.world.id)) changeRide(m, p, next, x, z);
   }
   // Each CPU reads the match, learns from the life it just had, and picks how to play the next one, and on what.
   else if (p.cpu && !(m.mode === "horde" && p.team === 1)) rethinkOnRespawn(m, p, x, z);
