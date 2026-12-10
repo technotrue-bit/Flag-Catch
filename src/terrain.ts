@@ -103,6 +103,23 @@ const OUTPOSTS: ReadonlyArray<readonly [number, number]> = [
 ];
 const HOME_V = 70;
 
+/** Gift station pads, in layout units; the gigantic maps add a few more. */
+export const STATION_SPOTS: ReadonlyArray<readonly [number, number]> = [
+  [0, 0],
+  [16, 20],
+  [-16, -20],
+  [-18, 16],
+  [18, -16],
+  [-12, 52],
+  [12, -52],
+];
+export const GIGANTIC_STATION_SPOTS: ReadonlyArray<readonly [number, number]> = [
+  [0, 22],
+  [0, -22],
+  [-24, 60],
+  [24, -60],
+];
+
 let map: MapDef = MAPS[0];
 let world: WorldDef = WORLDS[0];
 let sx = 1;
@@ -233,8 +250,73 @@ export function groundHeight(x: number, z: number): number {
   return h;
 }
 
+/**
+ * A level footing under each thing built on the ground (base pads, gift stations, Conquest houses), so it reads as built
+ * into the hillside rather than dropped onto it: flat out to just past its edge at the height the ground had under its
+ * middle, then easing back into the hillside. The middle keeps its height, so spawns, flags and pads stay exactly where
+ * they were.
+ */
+interface Footing {
+  x: number;
+  z: number;
+  /** Flat out to here (meters)... */
+  r0: number;
+  /** ...and back to the natural ground by here. */
+  r1: number;
+  h: number;
+}
+const footingCache = new Map<string, Footing[]>();
+
+function footingsFor(w: WorldDef, m: MapDef, scaleX: number, scaleZ: number, bXs: readonly number[], bWidth: number): Footing[] {
+  const key = `${w.id}|${m.name}|${m.size}|${scaleX}|${scaleZ}|${bWidth}|${bXs.join(",")}`;
+  let out = footingCache.get(key);
+  if (out) return out;
+  out = [];
+  const add = (x: number, z: number, radius: number) => {
+    let h = rawBaseHeight(w, m, scaleX, scaleZ, bXs, bWidth, x, z);
+    // Pads out in the water float on it; nothing to level. One on the shoreline gets a little beach to stand on.
+    if (h < WATER_Y - 0.5) return;
+    h = Math.max(h, WATER_Y + 0.05);
+    const r0 = radius + 0.8;
+    out!.push({ x, z, h, r0, r1: r0 + Math.max(5, radius * 0.9) });
+  };
+  const baseR = m.baseRadius + 0.4;
+  add(0, LAYOUT_BASE_Z * scaleZ, baseR);
+  add(0, -LAYOUT_BASE_Z * scaleZ, baseR);
+  if (m.gigantic) for (const [ou, ov] of OUTPOSTS) add(ou * scaleX, ov * scaleZ, baseR);
+  const stations = m.gigantic ? [...STATION_SPOTS, ...GIGANTIC_STATION_SPOTS] : STATION_SPOTS;
+  // Horde puts its defended base on the middle spot, so that one is graded to a base's size.
+  for (const [u, v] of stations) add(u * scaleX, v * scaleZ, u === 0 && v === 0 ? baseR : 2.5);
+  if (w.buildings) for (const b of w.buildings) add(b.u * scaleX, b.v * scaleZ, Math.hypot(b.w, b.d) * 0.5);
+  footingCache.set(key, out);
+  return out;
+}
+
 /** Pure base island height (without bridge decks), safe for off-singleton baking. */
 export function evalBaseHeight(
+  w: WorldDef,
+  m: MapDef,
+  scaleX: number,
+  scaleZ: number,
+  bXs: readonly number[],
+  bWidth: number,
+  x: number,
+  z: number,
+): number {
+  let h = rawBaseHeight(w, m, scaleX, scaleZ, bXs, bWidth, x, z);
+  for (const f of footingsFor(w, m, scaleX, scaleZ, bXs, bWidth)) {
+    const dx = x - f.x;
+    const dz = z - f.z;
+    const d2 = dx * dx + dz * dz;
+    if (d2 >= f.r1 * f.r1) continue;
+    const d = Math.sqrt(d2);
+    const k = d <= f.r0 ? 1 : smooth(1 - (d - f.r0) / (f.r1 - f.r0));
+    h += (f.h - h) * k;
+  }
+  return h;
+}
+
+function rawBaseHeight(
   w: WorldDef,
   m: MapDef,
   scaleX: number,

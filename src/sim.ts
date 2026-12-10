@@ -27,6 +27,8 @@ import {
   setWorld,
   sightHeight,
   surfaceHeight,
+  STATION_SPOTS,
+  GIGANTIC_STATION_SPOTS,
   worldBuildingSpots,
 } from "./terrain";
 import { type WorldDef, worldById } from "./worlds";
@@ -425,24 +427,6 @@ export interface Station {
   /** Seconds until it offers an item again; ready at 0. */
   cd: number;
 }
-
-/** Station spots in layout units; point symmetric like the map. */
-const STATION_SPOTS: Array<[number, number]> = [
-  [0, 0],
-  [16, 20],
-  [-16, -20],
-  [-18, 16],
-  [18, -16],
-  [-12, 52],
-  [12, -52],
-];
-/** More on the gigantic maps, so nobody has a long trip to one. */
-const GIGANTIC_STATION_SPOTS: Array<[number, number]> = [
-  [0, 22],
-  [0, -22],
-  [-24, 60],
-  [24, -60],
-];
 
 export interface Input {
   /** Desired direction in world space; length 0..1 is the throttle. */
