@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ANIMALS } from "./animals";
-import { POOR_FIT, allowedAnimals, allowedOn, allowedPick, pickLineup, whoPlays, worldFit } from "./lineup";
+import { POOR_FIT, allowedAnimals, allowedOn, allowedPick, healerEvery, healersFor, pickLineup, roleCap, roleOf, teamLineup, whoPlays, worldFit } from "./lineup";
 import { dailyFor } from "./daily";
 import { mulberry32 } from "./rng";
 import { createMatch } from "./sim";
@@ -78,6 +78,45 @@ describe("CPU line ups fit the world", () => {
     for (let d = 0; d < 400; d++) {
       const day = dailyFor(new Date(2026, 10, 1 + d, 12));
       expect(allowedOn(day.animal, day.world), `${day.key} ${day.world} ${day.animal}`).toBe(true);
+    }
+  });
+});
+
+describe("team roles stay balanced", () => {
+  const count = (ids: string[], role: string) => ids.filter((id) => roleOf(ANIMALS[id]) === role).length;
+  const roles = [...new Set(Object.values(ANIMALS).map((d) => roleOf(d)).filter((r): r is string => !!r))];
+
+  it("gives each team its set number of healers and no role past its cap, whatever you pick", () => {
+    for (const world of WORLD_IDS) {
+      const medicOk = allowedOn("axolotl", world);
+      for (const size of [4, 8, 16, 32]) {
+        for (const first of ["lion", "axolotl", "mammoth", "raven"]) {
+          if (!allowedOn(first, world)) continue;
+          for (let seed = 1; seed <= 12; seed++) {
+            const ids = teamLineup(mulberry32(seed), world, size, new Map([[0, first]]));
+            expect(count(ids, "healer"), `${world} ${size} ${first}`).toBe(medicOk ? healersFor(size) : 0);
+            for (const role of roles) expect(count(ids, role), `${world} ${size} ${role}`).toBeLessThanOrEqual(roleCap(role, size));
+          }
+        }
+      }
+    }
+  });
+
+  it("caps match the plan: a healer in four to eleven, one more every eight, one in five of any ability", () => {
+    expect([1, 3, 4, 11, 12, 16, 128].map((n) => healersFor(n))).toEqual([0, 0, 1, 1, 2, 2, 16]);
+    expect(healersFor(128, healerEvery("conquest"))).toBe(14);
+    expect(roleCap("roar", 4)).toBe(1);
+    expect(roleCap("roar", 16)).toBe(4);
+    expect(roleOf(ANIMALS.axolotl)).toBe("healer");
+    expect(roleOf(ANIMALS.panther)).toBeNull();
+  });
+
+  it("both sides of a match get the same healers and roles", () => {
+    for (const mode of ["capture", "deathmatch", "conquest"] as const) {
+      const m = createMatch({ seed: 11, humanAnimal: "axolotl", perTeam: 16, duration: 60, flagsPerTeam: 1, mode, world: "home" });
+      const team = (t: number) => m.players.filter((p) => p.team === t).map((p) => p.def.id);
+      for (const role of roles) expect(count(team(0), role), `${mode} ${role}`).toBe(count(team(1), role));
+      expect(count(team(0), "healer")).toBe(healersFor(16, healerEvery(mode)));
     }
   });
 });

@@ -47,7 +47,7 @@ const KEYFRAME_EVERY = 40;
 
 const SNAP_MAGIC = 0x4650; // "FP"
 /** v2: v1.1 bigger maps (5 Conquest points, Horde center base); older peers reject cleanly. */
-const SNAP_VER = 2;
+const SNAP_VER = 3;
 const CKPT_MAGIC = 0x4643; // "FC"
 /** v3: v1.1 bigger maps. A v2 save holds positions on the old islands, so it is refused (fresh match) rather than loaded. */
 const CKPT_VER = 3;
@@ -266,6 +266,8 @@ export class PeerDeltaState {
   lastS: Int16Array | null = null;
   /** Last-sent building [hp10, state] per building. */
   lastBL: Int16Array | null = null;
+  /** Last-sent ride (index in ANIMAL_IDS) per player. */
+  lastRd: Int16Array | null = null;
   /** Reusable per-player quantization scratch buffer. */
   readonly curP = new Int32Array(P_STATE_STRIDE);
   /** Lightweight hash of last-sent towers, craters, heal flags, & pickups to skip unchanged lists on deltas. */
@@ -288,6 +290,7 @@ export class PeerDeltaState {
     this.lastF = null;
     this.lastS = null;
     this.lastBL = null;
+    this.lastRd = null;
     this.lastTwHash = 0;
     this.lastCrHash = 0;
     this.lastHfHash = 0;
@@ -546,6 +549,7 @@ export function encodeBinarySnap(
     if (!state.lastF || state.lastF.length !== m.flags.length * 9) state.lastF = new Int32Array(m.flags.length * 9);
     if (!state.lastS || state.lastS.length !== m.stations.length) state.lastS = new Int16Array(m.stations.length);
     if (!state.lastBL || state.lastBL.length !== m.buildings.length * 2) state.lastBL = new Int16Array(m.buildings.length * 2);
+    if (!state.lastRd || state.lastRd.length !== n) state.lastRd = new Int16Array(n);
   }
 
   const vx = viewer?.x ?? 0;
@@ -768,6 +772,26 @@ export function encodeBinarySnap(
     w.u16(p.outs);
     w.u8(p.streak);
     w.u16(p.assists);
+  }
+
+  // Rides: who changed animal (a bot's or a "Change character" swap on respawn), or everyone on a keyframe, so a
+  // guest who missed the swap event, or joined late, still has every rider on the right animal.
+  const lastRd = state.lastRd!;
+  const rideChanged: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const k = Math.max(0, ANIMAL_IDS.indexOf(m.players[i].def.id));
+    if (keyframe || lastRd[i] !== k) {
+      lastRd[i] = k;
+      if (!keyframe) rideChanged.push(i);
+    }
+  }
+  if (keyframe) for (let i = 0; i < n; i++) w.u8(lastRd[i]);
+  else {
+    w.u16(rideChanged.length);
+    for (const id of rideChanged) {
+      w.u16(id);
+      w.u8(lastRd[id]);
+    }
   }
 
   // Flags (delta-skipped if unchanged).
@@ -1223,6 +1247,24 @@ export function decodeBinarySnap(buf: Uint8Array, prev: Snap | null): Snap | nul
     }
   }
 
+  // Rides.
+  const rd = keyframe || !prev?.rd || prev.rd.length !== n ? new Array<number>(n).fill(-1) : prev.rd.slice();
+  if (keyframe) {
+    for (let i = 0; i < n; i++) {
+      const idx = r.u8();
+      rd[i] = idx < ANIMAL_IDS.length ? idx : -1;
+    }
+    if (r.failed) return null;
+  } else {
+    const rideCount = r.u16();
+    for (let k = 0; k < rideCount; k++) {
+      const id = r.u16();
+      const idx = r.u8();
+      if (r.failed) return null;
+      if (id < n && idx < ANIMAL_IDS.length) rd[id] = idx;
+    }
+  }
+
   // Flags.
   const flagTotal = r.u16();
   const F = keyframe || !prev || prev.F.length !== flagTotal * FN ? new Array<number>(flagTotal * FN).fill(0) : prev.F.slice();
@@ -1490,6 +1532,7 @@ export function decodeBinarySnap(buf: Uint8Array, prev: Snap | null): Snap | nul
     S,
     K,
     B,
+    rd,
     cf,
     bl,
     tw,

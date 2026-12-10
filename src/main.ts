@@ -73,6 +73,7 @@ import {
   predict,
   sendHumanQuickChat,
   queueCharacter,
+  rideFull,
   setAnimal,
   step,
   tune,
@@ -4481,6 +4482,8 @@ function guestDraw(n: GuestNet, now: number, dt: number): void {
   const at = n.buf.at(t);
   if (at) applySnap(match, at.a, at.b, at.k, id);
   for (const p of match.players) if (p.id !== id) pin(p);
+  // Anyone the host put on a new ride gets its model here too (a no-op for everyone else).
+  for (const p of match.players) if (views[p.id] && views[p.id].animal !== p.def.id) swapPlayerView(p.id);
   updateMissileLock(match);
   const due = n.queue.due(t);
   if (due.length) {
@@ -4549,6 +4552,7 @@ hud.setPauseActions({
       current: me.def.id,
       queued: me.nextAnimal,
       options: allowedAnimals(match.world.id).filter(isOpen),
+      full: allowedAnimals(match.world.id).filter((id) => rideFull(match, myId(), id)),
       pick(id: string) {
         if (!queueCharacter(match, myId(), id)) return;
         const next = myPlayer().nextAnimal;

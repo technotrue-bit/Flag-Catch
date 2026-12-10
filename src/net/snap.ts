@@ -4,8 +4,8 @@
  * main, hud) render each player's own team as Blue and own homeland at the
  * bottom of the minimap purely in UI/camera space.
  */
-import { isMedicAnimal } from "../animals";
-import { ITEMS, type ItemKind, type Match, type Player, type Team } from "../sim";
+import { ANIMAL_IDS, isMedicAnimal } from "../animals";
+import { ITEMS, type ItemKind, type Match, type Player, type Team, setAnimal } from "../sim";
 
 export const ITEM_IDS = Object.keys(ITEMS) as ItemKind[];
 
@@ -49,6 +49,8 @@ export interface Snap {
   K: number[];
   /** Scoreboard: [kos, outs, streak, assists] (4 per player) or legacy 3 per player. */
   B?: number[];
+  /** Each player's ride, as an index into ANIMAL_IDS (-1 unknown). */
+  rd?: number[];
   /** Conquest control flags: [owner, progress, contested, cap0, cap1] per flag. */
   cf?: number[];
   /** Destructible buildings: [hp, stateCode] per building. */
@@ -103,8 +105,10 @@ export function playerBits(p: Player): number {
 export function encodeSnap(m: Match): Snap {
   const P: number[] = [];
   const B: number[] = [];
+  const rd: number[] = [];
   for (const p of m.players) {
     B.push(p.kos, p.outs, p.streak, p.assists);
+    rd.push(ANIMAL_IDS.indexOf(p.def.id));
     P.push(
       r2(p.x),
       r2(p.y),
@@ -166,6 +170,7 @@ export function encodeSnap(m: Match): Snap {
     S: m.stations.map((s) => r1(s.cd)),
     K,
     B,
+    rd,
     crown: m.crownHolder,
   };
 
@@ -331,6 +336,9 @@ export function applySnap(local: Match, a: Snap, b: Snap, k: number, skip = -1):
     const A = a.P;
     const bits = B[o + 6];
     p.cpu = (bits & 32) !== 0;
+    // A rider who changed animal on the host (a bot's swap, or a "Change character" pick) changes here too.
+    const ride = b.rd?.[h];
+    if (ride !== undefined && ride >= 0 && ANIMAL_IDS[ride] && ANIMAL_IDS[ride] !== p.def.id) setAnimal(p, ANIMAL_IDS[ride]);
     p.medic = isMedicAnimal(p.def.id);
     p.score = B[o + 15];
     p.item = B[o + 11] >= 0 ? (ITEM_IDS[B[o + 11]] ?? null) : null;
