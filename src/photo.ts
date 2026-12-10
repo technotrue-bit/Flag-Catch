@@ -85,11 +85,23 @@ export function openPhoto(root: HTMLElement, canvas: HTMLCanvasElement, from: TH
   btn("DONE", "", () => api.close());
 
   // Drag to orbit, two fingers or the wheel to zoom.
+  // Every finger that lands here is photo mode's alone: it must not reach the
+  // steering stick under the HUD, which would take the finger over (pointer
+  // capture), so that lifting it never got back here and photo mode thought it
+  // was still down, after which dragging and pinching did nothing.
   const touches = new Map<number, { x: number; y: number }>();
   let pinch = 0;
   ui.addEventListener("pointerdown", (e) => {
-    ui.setPointerCapture(e.pointerId);
+    e.stopPropagation();
+    // A first finger starts afresh, whatever was missed before it.
+    if (e.isPrimary) touches.clear();
+    try {
+      ui.setPointerCapture(e.pointerId);
+    } catch {
+      // Already let go of; it's still followed below.
+    }
     touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    pinch = 0;
     tip.style.display = "none";
   });
   ui.addEventListener("pointermove", (e) => {
@@ -104,16 +116,21 @@ export function openPhoto(root: HTMLElement, canvas: HTMLCanvasElement, from: TH
     if (touches.size === 2) {
       const [a, b] = [...touches.values()];
       const d = Math.hypot(a.x - b.x, a.y - b.y);
-      if (pinch) dist = THREE.MathUtils.clamp(dist * (pinch / d), 2.5, 30);
+      if (pinch && d > 0) dist = THREE.MathUtils.clamp(dist * (pinch / d), 2.5, 30);
       pinch = d;
     }
   });
+  // Heard on the whole page, so a finger lifted anywhere is always let go of.
   const up = (e: PointerEvent) => {
-    touches.delete(e.pointerId);
-    if (touches.size < 2) pinch = 0;
+    if (!touches.delete(e.pointerId)) return;
+    pinch = 0;
   };
-  ui.addEventListener("pointerup", up);
-  ui.addEventListener("pointercancel", up);
+  const ends = ["pointerup", "pointercancel"] as const;
+  for (const kind of ends) window.addEventListener(kind, up, true);
+  ui.addEventListener("lostpointercapture", up);
+  // Safari zooms the whole page on a pinch unless told not to.
+  const noZoom = (e: Event) => e.preventDefault();
+  for (const kind of ["gesturestart", "gesturechange"]) ui.addEventListener(kind, noZoom);
   ui.addEventListener("wheel", (e) => {
     e.preventDefault();
     dist = THREE.MathUtils.clamp(dist * Math.exp(e.deltaY * 0.001), 2.5, 30);
@@ -169,6 +186,7 @@ export function openPhoto(root: HTMLElement, canvas: HTMLCanvasElement, from: TH
       out.toBlob((b) => b && save(b), "image/png");
     },
     close() {
+      for (const kind of ends) window.removeEventListener(kind, up, true);
       canvas.style.filter = "";
       ui.remove();
       onClose();
