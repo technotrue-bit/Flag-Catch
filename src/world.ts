@@ -11,6 +11,7 @@ import { type Splashes, rainSplashes, rainStreaks } from "./rain";
 import { bakeDepth, depthNorm, seaMaterial, wetGround } from "./sea";
 import { buildTiles } from "./tiles";
 import { type SkyLook, type Sunbeams, buildSunbeams, skyLookFor } from "./sky";
+import { buildBackdrop } from "./backdrop";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { addBulbs, bulbMaterial, bulbsAlike, fuseParts, mergeStatic } from "./merge";
 import {
@@ -39,7 +40,7 @@ import { HERO_TREE_CLEAR, type Keepout, clearOfSpawns, heroBaseTreeSpots, spawnK
 import type { WorldDef, WorldPalette } from "./worlds";
 import { BRIDGES, WATER_Y, WORLD_HALF_X, WORLD_HALF_Z, ZONE_EDGE, groundHeight, isWater, landOf, mapScale, onBridge, roadStrength, worldCaveSpots } from "./terrain";
 import { type Scenery, sceneryFor } from "./look";
-import { overHorizon } from "./globe";
+import { BEND, overHorizon } from "./globe";
 import { SHADOW_REACH, SUN_BACK, shadowBoxCenter, shadowWeight } from "./shade";
 import { type Bake, BAKE_LAYER, bakeShade, bakedGround, heightGridOf, markCasters } from "./bake";
 import { footOpen, readsOpenness, setOpenness, standingShade } from "./occlusion";
@@ -724,6 +725,14 @@ export function buildWorld(
     group.add(beams.group);
     owned.push(beams);
   }
+  // The world past the island (see backdrop.ts): far mountains, other islands, boats, birds and cloud banks, in one draw.
+  const backdrop = buildBackdrop(
+    { world: def, palette: P, time, holiday, rain: match.weather.rain, level: look.level, halfX: WORLD_HALF_X, halfZ: WORLD_HALF_Z },
+    { sky: P.skyHorizon, fog: P.fog, glow: skyLook.glow, glowAmount: sky ? skyLook.glowAmount : 0, time, haze: stormy ? 0.12 : rainy ? 0.18 : 0 },
+    WATER_Y,
+  );
+  group.add(backdrop.mesh);
+  owned.push(backdrop);
 
   const shallow = new THREE.Color(P.waterShallow);
   const deep = new THREE.Color(P.waterDeep);
@@ -761,6 +770,7 @@ export function buildWorld(
       if (sky) (sky.material as THREE.ShaderMaterial).uniforms.uTime.value = t;
       if (splashes && cam) splashes.update(dt, cam);
       beams?.update(t);
+      backdrop.update(t);
       clouds.update(t);
       if (cam) for (const w of weathers) w.update(dt, cam);
       if (leaves && cam) leaves.update(dt, t, cam);
@@ -828,6 +838,7 @@ export function buildWorld(
       }
       flashT = Math.max(0, flashT - dt);
       hemi.intensity = hemiBase + flashT * 6;
+      backdrop.flash(flashT / 0.35);
       if (lava) waterMat.emissiveIntensity = (rich ? 0.95 : 0.6) + 0.25 * Math.sin(t * 1.7) + 0.1 * Math.sin(t * 4.3);
       if (!sea) waterMat.color.copy(shallow).lerp(deep, 0.25 + 0.1 * Math.sin(t * 0.5));
       m.stations.forEach((st, i) => {
@@ -2213,7 +2224,9 @@ function buildSkyDome(P: WorldPalette, look: SkyLook = { glow: "#ffffff", glowAm
       varying vec3 vDir;
       void main() {
         vec3 d = normalize(vDir);
-        float y = d.y;
+        // Level with the sea's horizon, which the globe sinks as the camera climbs (see globe.ts).
+        float dipT = 2.0 * sqrt(max(cameraPosition.y - ${WATER_Y.toFixed(2)}, 0.5) * ${BEND.toFixed(6)});
+        float y = d.y + dipT / sqrt(1.0 + dipT * dipT);
         vec3 col = mix(uHorizon, uTop, pow(smoothstep(0.0, 0.5, y), 0.7));
         float s = max(dot(d, uSunDir), 0.0);
         // A warm band low on the horizon, strongest under the sun (morning and sunset most).
