@@ -11,7 +11,7 @@ import { allowedAnimals } from "./lineup";
 import { GAME_NAME } from "./brand";
 import { type Mood, buzz, distanceGain, moodTone, music, setWeatherAmbience, sfx, unlockAudio } from "./audio";
 import { Fx } from "./fx";
-import { Tracks, sprayStyle, wheelThrow } from "./spray";
+import { TireCoat, Tracks, sprayStyle, wheelThrow } from "./spray";
 import { type DailyResult, type DeathMark, type FeedLine, type MatchStats, type TitleDaily, createHud } from "./hud";
 import { shortName, streakTitle } from "./streaks";
 import { leaveGame } from "./leave";
@@ -19,7 +19,7 @@ import { reportReady } from "./ready";
 import { createControls, flyStick, keyBinds, padBinds, reverseStick } from "./input";
 import { type Action, keyLabel, padLabel } from "./binds";
 import { ActionBuffer, SpeculativeDedup, latencyProfile } from "./latency";
-import { type AnimalRig, buildAnimal, FACE_BLINK, FACE_HAPPY, keepAnimalLook, setInkScale } from "./critters";
+import { type AnimalRig, buildAnimal, FACE_BLINK, FACE_HAPPY, keepAnimalLook, setInkScale, TIRE_COLOR } from "./critters";
 import { Crowd, TOKEN_RANGE } from "./crowd";
 import { CapsuleShadows, SHADOW_RUN, SHADOW_X, SHADOW_Z } from "./capsule";
 import type { Shade } from "./bake";
@@ -306,6 +306,8 @@ interface PlayerView {
   accel: number;
   /** Each wheel's last track mark end (x, y, z), NaN when lifted. */
   treads: Float32Array;
+  /** Snow, sand or mud built up on its tires (wheeled rides only). */
+  coat: TireCoat | null;
   /** Spring speeds for the bank, lean and squash, so they overshoot and settle. */
   bankV?: number;
   leanV?: number;
@@ -809,7 +811,7 @@ function makeView(animal: string, team: number, me: boolean): PlayerView {
   // own, and so only your animal lights up.
   const shade: ShadeUniform = { value: new THREE.Vector2(1, 1) };
   const mats = ownShade(rig.root, shade, me ? ME_GLOW : undefined);
-  const view: PlayerView = { rig, ring, animal, bank: 0, spin: 0, badge, squash: 0, cheer: 0, grounded: true, fallVy: 0, lastSpeed: 0, lean: 0, turn: 0, accel: 0, treads: new Float32Array(rig.wheels.length * 3).fill(NaN), casters, casting: false, key: `${animal}:${team}`, shown: true, shade, mats: [...mats] };
+  const view: PlayerView = { rig, ring, animal, bank: 0, spin: 0, badge, squash: 0, cheer: 0, grounded: true, fallVy: 0, lastSpeed: 0, lean: 0, turn: 0, accel: 0, treads: new Float32Array(rig.wheels.length * 3).fill(NaN), coat: rig.wheels.length ? new TireCoat(rig.wheels, TIRE_COLOR) : null, casters, casting: false, key: `${animal}:${team}`, shown: true, shade, mats: [...mats] };
   if (me) {
     const halo = new THREE.Mesh(haloGeo, haloMat);
     ring.add(halo);
@@ -2668,6 +2670,8 @@ function wheelSpray(v: PlayerView, p: Match["players"][number], at: { x: number;
     const kind = water ? (match.world.liquid === "lava" ? "lava" : "water") : world.surface(wx, wz, groundColor);
     const style = sprayStyle(kind, wet);
     const gy = surfaceHeight(wx, wz);
+    // What it rolls through sticks to the tire (or washes off in water).
+    if (v.coat) v.coat.step(style, sprayColor.setHex(style.color).lerp(groundColor, water ? 0 : style.ground), moving, dt / r.wheels.length);
     // Tracks: a strip from the last mark to here every meter or so.
     const k = i * 3;
     if (marks && style.track !== null) {
@@ -2702,6 +2706,7 @@ function wheelSpray(v: PlayerView, p: Match["players"][number], at: { x: number;
       fx.spray(ox, gy + rad * 0.35, oz, throwV.x, throwV.y, throwV.z, 0.8 + moving * 0.05, sprayColor, size, style.gravity, style.drag, style.life, water ? gy - 0.4 : gy + size * 0.3);
     }
   }
+  if (v.coat && r.root.visible) v.coat.paint();
 }
 
 /** Scratch spring for animate(). */

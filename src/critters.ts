@@ -66,6 +66,8 @@ const PUPIL = "#231c33";
 const WHITE = "#fffdf6";
 const BLUSH = "#ff8fa3";
 const TIRE = "#3b3550";
+/** The tire color, as drawn (see TireCoat in spray.ts). */
+export const TIRE_COLOR = new THREE.Color(TIRE);
 const METAL = "#c9ced8";
 
 // Shared unit shapes. A ball is a unit sphere scaled to its size (diameters).

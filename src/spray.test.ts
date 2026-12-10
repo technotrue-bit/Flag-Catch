@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { Surface, TRACK_KEEP, Tracks, sprayStyle, wheelThrow } from "./spray";
+import { Surface, TRACK_KEEP, TireCoat, Tracks, coatStep, sprayStyle, wheelThrow } from "./spray";
 import { shaderKey } from "./warm";
 
 const v = () => ({ x: 0, y: 0, z: 0 });
@@ -94,5 +94,58 @@ describe("tire tracks", () => {
     plain.setColorAt(0, new THREE.Color());
     expect(shaderKey(t.mesh)).not.toBe(shaderKey(plain));
     expect(t.mesh.parent).toBe(scene);
+  });
+});
+
+describe("tire coat", () => {
+  const white = new THREE.Color(1, 1, 1);
+  const brown = new THREE.Color(0.2, 0.12, 0.05);
+
+  it("builds up snow while driving on it, to what snow holds", () => {
+    const c = { level: 0, color: new THREE.Color(0, 0, 0) };
+    const snow = sprayStyle(Surface.Snow, false);
+    for (let i = 0; i < 60; i++) coatStep(c, snow, white, 12, 0.1);
+    expect(c.level).toBeGreaterThan(0.6);
+    expect(c.level).toBeLessThanOrEqual(snow.stick + 1e-9);
+    expect(c.color.r).toBeGreaterThan(0.9);
+  });
+
+  it("takes on fresh mud over old snow, and washes clean in water", () => {
+    const c = { level: 0.8, color: white.clone() };
+    const mud = sprayStyle(Surface.Grass, true);
+    for (let i = 0; i < 40; i++) coatStep(c, mud, brown, 12, 0.1);
+    expect(c.color.r).toBeLessThan(0.4);
+    for (let i = 0; i < 40; i++) coatStep(c, sprayStyle("water", false), white, 12, 0.1);
+    expect(c.level).toBe(0);
+  });
+
+  it("wears down slowly on hard ground", () => {
+    const c = { level: 0.8, color: white.clone() };
+    coatStep(c, sprayStyle(Surface.Rock, false), white, 10, 1);
+    expect(c.level).toBeLessThan(0.8);
+    expect(c.level).toBeGreaterThan(0.6);
+  });
+
+  it("paints its own wheels' tires, not their outline, nor other rides sharing the shape", () => {
+    const tire = new THREE.Color("#3b3550");
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(18), 3));
+    // Two triangles: the tread, then its outline.
+    const cols = new Float32Array(18);
+    for (let i = 0; i < 6; i++) tire.toArray(cols, i * 3);
+    geo.setAttribute("color", new THREE.BufferAttribute(cols, 3));
+    geo.setAttribute("aInk", new THREE.BufferAttribute(new Float32Array([0, 0, 0, 1, 1, 1]), 1));
+    const mine = new THREE.Group();
+    mine.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial()));
+    const theirs = new THREE.Mesh(geo, new THREE.MeshBasicMaterial());
+    const coat = new TireCoat([mine], tire);
+    for (let i = 0; i < 80; i++) coat.step(sprayStyle(Surface.Snow, false), white, 12, 0.1);
+    coat.paint();
+    const painted = (mine.children[0] as THREE.Mesh).geometry;
+    expect(painted).not.toBe(geo);
+    const out = painted.attributes.color.array as Float32Array;
+    expect(out[0]).toBeGreaterThan(0.6);
+    expect(out[9]).toBeCloseTo(tire.r, 5);
+    expect((theirs.geometry.attributes.color.array as Float32Array)[0]).toBeCloseTo(tire.r, 5);
   });
 });

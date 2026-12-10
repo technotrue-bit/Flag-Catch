@@ -38,23 +38,28 @@ export interface SprayStyle {
   life: number;
   /** How high bits are thrown, against how hard. */
   lift: number;
+  /** How fast it sticks to the tires (coat per second at 10 m/s), and how thick it gets (0 to 1). */
+  cling: number;
+  stick: number;
+  /** How fast it washes (water) or burns (lava) the tires clean, per second. */
+  wash: number;
   /** Multiply tint the track starts at, as linear amounts (0xff keeps the ground as is); null: no tracks on this surface. */
   track: number | null;
 }
 
 const STYLES: Record<string, SprayStyle> = {
-  none: { rate: 0, color: 0xffffff, ground: 0, size: 0, gravity: 0, drag: 0, life: 0, lift: 0, track: null },
-  sand: { rate: 8, color: 0xf4e6c0, ground: 0.55, size: 0.17, gravity: 14, drag: 1.2, life: 0.6, lift: 0.9, track: 0xcdbca4 },
-  wetSand: { rate: 6, color: 0xa88f68, ground: 0.4, size: 0.17, gravity: 20, drag: 0.6, life: 0.55, lift: 0.7, track: 0xa89580 },
-  grass: { rate: 6, color: 0x7a5636, ground: 0.25, size: 0.16, gravity: 18, drag: 0.6, life: 0.55, lift: 0.8, track: 0xa8a48c },
-  dirt: { rate: 7, color: 0x8a6440, ground: 0.45, size: 0.16, gravity: 17, drag: 1, life: 0.6, lift: 0.85, track: 0xb09a84 },
-  mud: { rate: 8, color: 0x5e4630, ground: 0.15, size: 0.2, gravity: 22, drag: 0.4, life: 0.6, lift: 0.8, track: 0x9c8c7c },
-  rock: { rate: 1.2, color: 0x9da3ab, ground: 0.5, size: 0.1, gravity: 16, drag: 1.5, life: 0.45, lift: 0.6, track: null },
-  snow: { rate: 7, color: 0xffffff, ground: 0.55, size: 0.3, gravity: 5, drag: 2.6, life: 0.9, lift: 1.2, track: 0xa8b8d0 },
-  plank: { rate: 0, color: 0xffffff, ground: 0, size: 0, gravity: 0, drag: 0, life: 0, lift: 0, track: null },
-  paved: { rate: 0.8, color: 0xc4c8cc, ground: 0.6, size: 0.1, gravity: 10, drag: 2, life: 0.4, lift: 0.5, track: null },
-  water: { rate: 6, color: 0xeaf9fb, ground: 0, size: 0.2, gravity: 16, drag: 1, life: 0.5, lift: 1.1, track: null },
-  lava: { rate: 4, color: 0xff8a33, ground: 0, size: 0.16, gravity: 9, drag: 1, life: 0.6, lift: 1.2, track: null },
+  none: { rate: 0, color: 0xffffff, ground: 0, size: 0, gravity: 0, drag: 0, life: 0, lift: 0, cling: 0, stick: 0, wash: 0, track: null },
+  sand: { rate: 8, color: 0xf4e6c0, ground: 0.55, size: 0.17, gravity: 14, drag: 1.2, life: 0.6, lift: 0.9, cling: 0.5, stick: 0.75, wash: 0, track: 0xcdbca4 },
+  wetSand: { rate: 6, color: 0xa88f68, ground: 0.4, size: 0.17, gravity: 20, drag: 0.6, life: 0.55, lift: 0.7, cling: 0.45, stick: 0.85, wash: 0, track: 0xa89580 },
+  grass: { rate: 6, color: 0x7a5636, ground: 0.25, size: 0.16, gravity: 18, drag: 0.6, life: 0.55, lift: 0.8, cling: 0.12, stick: 0.3, wash: 0, track: 0xa8a48c },
+  dirt: { rate: 7, color: 0x8a6440, ground: 0.45, size: 0.16, gravity: 17, drag: 1, life: 0.6, lift: 0.85, cling: 0.25, stick: 0.55, wash: 0, track: 0xb09a84 },
+  mud: { rate: 8, color: 0x5e4630, ground: 0.15, size: 0.2, gravity: 22, drag: 0.4, life: 0.6, lift: 0.8, cling: 0.6, stick: 1, wash: 0, track: 0x9c8c7c },
+  rock: { rate: 1.2, color: 0x9da3ab, ground: 0.5, size: 0.1, gravity: 16, drag: 1.5, life: 0.45, lift: 0.6, cling: 0, stick: 0, wash: 0, track: null },
+  snow: { rate: 7, color: 0xffffff, ground: 0.55, size: 0.3, gravity: 5, drag: 2.6, life: 0.9, lift: 1.2, cling: 0.5, stick: 0.95, wash: 0, track: 0xa8b8d0 },
+  plank: { rate: 0, color: 0xffffff, ground: 0, size: 0, gravity: 0, drag: 0, life: 0, lift: 0, cling: 0, stick: 0, wash: 0, track: null },
+  paved: { rate: 0.8, color: 0xc4c8cc, ground: 0.6, size: 0.1, gravity: 10, drag: 2, life: 0.4, lift: 0.5, cling: 0, stick: 0, wash: 0, track: null },
+  water: { rate: 6, color: 0xeaf9fb, ground: 0, size: 0.2, gravity: 16, drag: 1, life: 0.5, lift: 1.1, cling: 0, stick: 0, wash: 0.45, track: null },
+  lava: { rate: 4, color: 0xff8a33, ground: 0, size: 0.16, gravity: 9, drag: 1, life: 0.6, lift: 1.2, cling: 0, stick: 0, wash: 0.8, track: null },
 };
 
 /** The spray for a surface; rain turns dirt and grass to mud and darkens sand. */
@@ -230,5 +235,123 @@ export class Tracks {
     this.next = 0;
     this.alive = 0;
     this.mesh.count = 0;
+  }
+}
+
+/** What has built up on a ride's tires: how thick (0 to 1) and what color. */
+export interface Coat {
+  level: number;
+  color: THREE.Color;
+}
+
+/**
+ * Drive `dt` seconds at `moving` m/s on ground of `style`, colored `col`:
+ * snow, sand and mud build up on the tires (fresh stuff on top shows most),
+ * hard ground slowly wears a thick coat down to what it holds, and water
+ * washes the tires clean (lava burns them clean).
+ */
+export function coatStep(c: Coat, style: SprayStyle, col: THREE.Color, moving: number, dt: number): void {
+  if (style.wash > 0) {
+    c.level = Math.max(0, c.level - style.wash * dt * Math.min(1, 0.3 + moving / 8));
+    return;
+  }
+  const pace = Math.min(1.5, moving / 10);
+  const swap = style.cling * dt * pace;
+  const add = swap * Math.max(0, 1 - c.level / Math.max(0.01, style.stick));
+  // Fresh stuff packs on over the old, even on a tire that's already caked.
+  if (swap > 0) c.color.lerp(col, Math.min(1, swap * 0.8 + (add * 1.5) / Math.max(0.05, c.level + add)));
+  if (add > 0) {
+    c.level += add;
+  } else if (c.level > style.stick) {
+    c.level = Math.max(style.stick, c.level - 0.1 * dt * pace);
+  }
+}
+
+/** A part of a wheel this coat paints: its colors, as built, and which are tire (1), hub (2) or outline (0). */
+interface CoatPart {
+  colors: THREE.BufferAttribute;
+  base: Float32Array;
+  kind: Uint8Array;
+  seed: Float32Array;
+}
+
+/**
+ * The tires' coat, painted onto the wheels: patches of snow, sand or mud that
+ * spread over the tread as it builds up, a little on the hubs, never on the
+ * outline. A ride's wheels share their shape with every ride of its kind, so
+ * the first time its tires pick something up they get shapes of their own.
+ */
+export class TireCoat implements Coat {
+  level = 0;
+  color = new THREE.Color(1, 1, 1);
+  private drawnLevel = 0;
+  private drawn = new THREE.Color(1, 1, 1);
+  private parts: CoatPart[] | null = null;
+
+  constructor(
+    private wheels: readonly THREE.Object3D[],
+    private tire: THREE.Color,
+  ) {}
+
+  step(style: SprayStyle, col: THREE.Color, moving: number, dt: number): void {
+    coatStep(this, style, col, moving, dt);
+  }
+
+  /** Repaint the wheels if the coat changed enough to see. */
+  paint(): void {
+    const dc = Math.abs(this.color.r - this.drawn.r) + Math.abs(this.color.g - this.drawn.g) + Math.abs(this.color.b - this.drawn.b);
+    if (Math.abs(this.level - this.drawnLevel) < 0.02 && (dc < 0.03 || this.level < 0.02)) return;
+    if (!this.parts) {
+      if (this.level < 0.02) return;
+      this.parts = this.own();
+    }
+    this.drawnLevel = this.level;
+    this.drawn.copy(this.color);
+    const { r, g, b } = this.color;
+    for (const part of this.parts) {
+      const out = part.colors.array as Float32Array;
+      for (let i = 0; i < part.kind.length; i++) {
+        const kind = part.kind[i];
+        if (!kind) continue;
+        // Patches: each facet takes the coat once the coat is thicker than its seed.
+        const cover = Math.min(1, Math.max(0, (this.level * (kind === 1 ? 1.05 : 0.7) - part.seed[i]) * 4)) * (kind === 1 ? 0.95 : 0.5);
+        const k = i * 3;
+        out[k] = part.base[k] + (r - part.base[k]) * cover;
+        out[k + 1] = part.base[k + 1] + (g - part.base[k + 1]) * cover;
+        out[k + 2] = part.base[k + 2] + (b - part.base[k + 2]) * cover;
+      }
+      part.colors.needsUpdate = true;
+    }
+  }
+
+  /** Give the wheels shapes of their own, so painting them leaves other rides of this kind alone. */
+  private own(): CoatPart[] {
+    const parts: CoatPart[] = [];
+    for (const w of this.wheels) {
+      w.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (!mesh.isMesh || !mesh.geometry.attributes.color) return;
+        const geo = mesh.geometry.clone();
+        mesh.geometry = geo;
+        const colors = geo.attributes.color as THREE.BufferAttribute;
+        const ink = geo.attributes.aInk as THREE.BufferAttribute | undefined;
+        const n = colors.count;
+        const base = new Float32Array(colors.array as ArrayLike<number>);
+        const kind = new Uint8Array(n);
+        const seed = new Float32Array(n);
+        for (let i = 0; i < n; i++) {
+          if (ink && ink.getX(i) > 0.5) continue;
+          const k = i * 3;
+          const tire = Math.abs(base[k] - this.tire.r) + Math.abs(base[k + 1] - this.tire.g) + Math.abs(base[k + 2] - this.tire.b) < 0.02;
+          kind[i] = tire ? 1 : 2;
+          // One seed per triangle (the shapes aren't indexed), so a facet is coated or not.
+          const tri = Math.floor(i / 3);
+          const h = Math.sin(tri * 12.9898 + n * 0.731) * 43758.5453;
+          seed[i] = h - Math.floor(h);
+        }
+        parts.push({ colors, base, kind, seed });
+      });
+    }
+    return parts;
   }
 }
