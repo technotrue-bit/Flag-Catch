@@ -12,6 +12,7 @@ import { GAME_NAME } from "./brand";
 import { type Mood, buzz, distanceGain, moodTone, music, setWeatherAmbience, sfx, unlockAudio } from "./audio";
 import { Fx } from "./fx";
 import { TireCoat, Tracks, sprayStyle, wheelThrow } from "./spray";
+import { DustRings } from "./wash";
 import { type DailyResult, type DeathMark, type FeedLine, type MatchStats, type TitleDaily, createHud } from "./hud";
 import { shortName, streakTitle } from "./streaks";
 import { leaveGame } from "./leave";
@@ -266,6 +267,8 @@ function makeWorld(): World {
 const fx = new Fx(scene);
 // Tire tracks in soft ground (see spray.ts); made now so the shader warm-up covers them.
 const tracks = new Tracks(scene);
+/** The blown-dust circles under low helicopters (see rotorWash). */
+const dustRings = new DustRings(scene);
 /** The island the tracks were pressed into: a new one wipes them. */
 let tracksOn: World | null = null;
 const controls = createControls(document.body);
@@ -307,6 +310,8 @@ interface PlayerView {
   accel: number;
   /** Each wheel's last track mark end (x, y, z), NaN when lifted. */
   treads: Float32Array;
+  /** A helicopter's dust ring's streaks, turning with its rotor. */
+  washSpin?: number;
   /** Snow, sand or mud built up on its tires (wheeled rides only). */
   coat: TireCoat | null;
   /** Spring speeds for the bank, lean and squash, so they overshoot and settle. */
@@ -812,7 +817,7 @@ function makeView(animal: string, team: number, me: boolean): PlayerView {
   // own, and so only your animal lights up.
   const shade: ShadeUniform = { value: new THREE.Vector2(1, 1) };
   const mats = ownShade(rig.root, shade, me ? ME_GLOW : undefined);
-  const view: PlayerView = { rig, ring, animal, bank: 0, spin: 0, badge, squash: 0, cheer: 0, grounded: true, fallVy: 0, lastSpeed: 0, lean: 0, turn: 0, accel: 0, treads: new Float32Array(rig.wheels.length * 3).fill(NaN), coat: rig.wheels.length ? new TireCoat(rig.wheels, TIRE_COLOR) : null, casters, casting: false, key: `${animal}:${team}`, shown: true, shade, mats: [...mats] };
+  const view: PlayerView = { rig, ring, animal, bank: 0, spin: 0, badge, squash: 0, cheer: 0, grounded: true, fallVy: 0, lastSpeed: 0, lean: 0, turn: 0, accel: 0, treads: new Float32Array((rig.wheels.length || (isHeli(ANIMALS[animal]) ? 1 : 0)) * 3).fill(NaN), coat: rig.wheels.length ? new TireCoat(rig.wheels, TIRE_COLOR) : null, casters, casting: false, key: `${animal}:${team}`, shown: true, shade, mats: [...mats] };
   if (me) {
     const halo = new THREE.Mesh(haloGeo, haloMat);
     ring.add(halo);
@@ -2147,6 +2152,7 @@ function syncViews(t: number, dt: number): void {
   capsules.strength = 0.55 + 0.45 * world.sunPower;
   capsules.begin();
   crowd.begin();
+  dustRings.begin();
   for (const p of match.players) {
     if (views[p.id] && views[p.id].animal !== p.def.id) swapPlayerView(p.id);
     const v = views[p.id];
@@ -2248,7 +2254,11 @@ function syncViews(t: number, dt: number): void {
     // Wheels throw up what they roll on and press tracks into it (see spray.ts);
     // other animals kick dust behind them on land and a white wake on the water.
     const near = dist < 45;
-    if (r.wheels.length) {
+    if (isHeli(p.def)) {
+      // A helicopter's downwash blasts the ground under it (see rotorWash).
+      if (near && !brokenDown && p.out <= 0) rotorWash(v, p, at, dist, dt);
+      else v.treads.fill(NaN);
+    } else if (r.wheels.length) {
       if (near && !brokenDown) wheelSpray(v, p, at, dist, dt);
       else v.treads.fill(NaN);
     } else if (near && !brokenDown && p.onSurface && p.speed > 6 && p.y > WATER_Y - 0.3 && Math.random() < dt * p.speed * 1.4) {
@@ -2292,6 +2302,7 @@ function syncViews(t: number, dt: number): void {
   }
 
   crowd.end();
+  dustRings.end();
   updateOverheadTags(cx, cz);
 
   const rings = [0, 0];
@@ -2716,6 +2727,88 @@ function wheelSpray(v: PlayerView, p: Match["players"][number], at: { x: number;
   }
   if (v.coat && r.root.visible) v.coat.paint();
 }
+
+/** Downwash reaches the ground from this high (m over it); nearer, it blasts harder and wider. */
+const WASH_REACH = 10;
+/** The scorch of blown ground under a helicopter is stamped each time it moves this far (m). */
+const WASH_STEP = 0.7;
+
+/**
+ * A helicopter's rotor downwash on the ground under it: a ring of dust (sand, snow, spray off water) blown out
+ * from the spot below it, wider and thicker the lower it flies and dying away as it climbs, and a trail of blown
+ * ground pressed along exactly where it has flown low, from liftoff to touchdown, fading back as the tracks do.
+ * Fewer bits farther from the camera, on Low graphics and with Calm effects.
+ */
+function rotorWash(v: PlayerView, p: Match["players"][number], at: { x: number; y: number; z: number; h: number }, dist: number, dt: number): void {
+  const water = isWater(at.x, at.z);
+  const gy = water ? WATER_Y : surfaceHeight(at.x, at.z);
+  const over = at.y - gy;
+  // 1 at the lowest a flyer goes, 0 at the wash's reach.
+  const s = Math.max(0, Math.min(1, (WASH_REACH - over) / (WASH_REACH - tune.flyHeight)));
+  if (s <= 0) {
+    v.treads.fill(NaN);
+    return;
+  }
+  const wet = match.weather.rain > 0.15 && match.world.liquid !== "lava";
+  const kind = water ? (match.world.liquid === "lava" ? "lava" : "water") : world.surface(at.x, at.z, groundColor);
+  const style = sprayStyle(kind, wet);
+  // The blown circle: about 1.5 m across high up, near 9 m right down low.
+  const radius = 0.8 + 3.6 * s * s;
+  // The blown circle itself, tilted to the slope, its streaks wheeling round with the rotor.
+  if (!water || match.world.liquid !== "lava") {
+    if (water) washColor.copy(WAKE_COLOR);
+    else washColor.setHex(style.rate > 0 ? style.color : 0xc9c2b4).lerp(groundColor, style.ground * 0.6).lerp(WHITE_SRGB, 0.3);
+    washNormal.set(surfaceHeight(at.x - 1, at.z) - surfaceHeight(at.x + 1, at.z), 2, surfaceHeight(at.x, at.z - 1) - surfaceHeight(at.x, at.z + 1));
+    if (water) washNormal.set(0, 1, 0);
+    washNormal.normalize();
+    v.washSpin = (v.washSpin ?? 0) + dt * (3 + 5 * s);
+    dustRings.add(at.x, gy, at.z, washNormal, radius * 1.25, s, v.washSpin, washColor);
+  }
+  // The trail of blown ground: a strip as wide as the circle's middle, stronger the lower it flies.
+  if (dist < 40 && style.track !== null) {
+    if (Number.isNaN(v.treads[0])) {
+      v.treads[0] = at.x;
+      v.treads[1] = gy;
+      v.treads[2] = at.z;
+    } else {
+      const dx = at.x - v.treads[0];
+      const dz = at.z - v.treads[2];
+      const d2 = dx * dx + dz * dz;
+      if (d2 > WASH_STEP * WASH_STEP) {
+        if (d2 < 16) {
+          // Toward the ground's own color as it climbs, so the trail thins out where it rose away.
+          sprayColor.setHex(style.track, THREE.LinearSRGBColorSpace).lerp(WHITE_LINEAR, 1 - s * 0.85);
+          tracks.stamp(v.treads[0], v.treads[1], v.treads[2], at.x, gy, at.z, radius * 0.9, sprayColor.getHex(THREE.LinearSRGBColorSpace));
+        }
+        v.treads[0] = at.x;
+        v.treads[1] = gy;
+        v.treads[2] = at.z;
+      }
+    }
+  } else v.treads[0] = NaN;
+  if (style.rate <= 0 && !water) return;
+  // Dust blown out along the ground in every direction from under it.
+  const amount = fx.amount * Math.max(0, 1 - dist / 45) * Math.max(0, 1 - fx.load * 0.8);
+  const want = (water ? 40 : 26 + style.rate * 4) * s * amount * dt;
+  let n = Math.floor(want) + (Math.random() < want % 1 ? 1 : 0);
+  const size = (water ? 0.22 : Math.max(0.16, style.size * 1.3)) * (0.8 + s * 0.6);
+  for (; n > 0; n--) {
+    const a = Math.random() * Math.PI * 2;
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    // Starts part way out and races outward, slowing in the air, so the dust piles up round the circle's edge.
+    const r0 = radius * (0.25 + Math.random() * 0.35);
+    const out = (3 + 7 * s) * (0.7 + Math.random() * 0.5);
+    if (water) sprayColor.copy(WAKE_COLOR);
+    else sprayColor.setHex(style.color).lerp(groundColor, style.ground).lerp(WHITE_SRGB, 0.3);
+    sprayColor.multiplyScalar(0.9 + Math.random() * 0.2);
+    fx.spray(at.x + ca * r0, gy + 0.12, at.z + sa * r0, ca * out + p.sx * 0.3, 0.6 + Math.random() * 1.2 * s, sa * out + p.sz * 0.3, 0.5, sprayColor, size, water ? 6 : 3, 2.2, water ? 0.55 : 0.7 + s * 0.3, gy - 0.4);
+  }
+}
+const WHITE_LINEAR = new THREE.Color().setHex(0xffffff, THREE.LinearSRGBColorSpace);
+const washColor = new THREE.Color();
+const washNormal = new THREE.Vector3();
+const WHITE_SRGB = new THREE.Color(0xffffff);
 
 /** Scratch spring for animate(). */
 const spr: Spring = { x: 0, v: 0 };
