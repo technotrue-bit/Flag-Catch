@@ -108,6 +108,7 @@ import { cue } from "./cues";
 import { applyDs, ds } from "./ds";
 import { detectHoliday } from "./holiday";
 import { loading } from "./loading";
+import { restore as restoreWarm, warmUp } from "./warm";
 
 const params = new URLSearchParams(location.search);
 const store = (() => {
@@ -612,10 +613,18 @@ function swapPlayerView(id: number): void {
   if (existingTag) next.rig.root.add(existingTag);
   views[id] = next;
   rebuildCrowdKinds();
+  freeUnused(old.aura ? [old.rig.root, old.ring, old.aura] : [old.rig.root, old.ring], [old.rig.far]);
 }
 
 function rebuildViews(): void {
+  // Everything taken off the island here; shapes and pictures nothing else uses any more are freed at the end.
+  const dropped: THREE.Object3D[] = [];
+  const farShapes: THREE.BufferGeometry[] = [];
   for (const v of views) {
+    dropped.push(v.rig.root, v.ring);
+    if (v.aura) dropped.push(v.aura);
+    // The crowd draws far animals with this one.
+    farShapes.push(v.rig.far);
     scene.remove(v.rig.root);
     scene.remove(v.ring);
     if (v.aura) scene.remove(v.aura);
@@ -630,7 +639,10 @@ function rebuildViews(): void {
   tags.clear();
   for (const [id, name] of names) addTag(id, name);
   rebuildCrowdKinds();
-  for (const f of flagViews) scene.remove(f.root);
+  for (const f of flagViews) {
+    scene.remove(f.root);
+    dropped.push(f.root);
+  }
   flagViews.length = 0;
   for (const m of flagMats) m.dispose();
   flagMats.length = 0;
@@ -647,7 +659,10 @@ function rebuildViews(): void {
     scene.add(f.root);
     flagViews.push(f);
   }
-  for (const cf of controlFlagViews) scene.remove(cf.root);
+  for (const cf of controlFlagViews) {
+    scene.remove(cf.root);
+    dropped.push(cf.root);
+  }
   controlFlagViews.length = 0;
   for (const cf of match.controlFlags) {
     const rig = buildConquestFlag(cf.capRadius);
@@ -657,16 +672,25 @@ function rebuildViews(): void {
     scene.add(rig.root);
     controlFlagViews.push(rig);
   }
-  for (const tw of towerViews.values()) scene.remove(tw.root);
+  for (const tw of towerViews.values()) {
+    scene.remove(tw.root);
+    dropped.push(tw.root);
+  }
   towerViews.clear();
-  for (const cr of craterViews.values()) scene.remove(cr.root);
+  for (const cr of craterViews.values()) {
+    scene.remove(cr.root);
+    dropped.push(cr.root);
+  }
   craterViews.clear();
   for (const mesh of fireMeshes.values()) scene.remove(mesh);
   fireMeshes.clear();
   dynamiteIds.clear();
   for (const g of respawnViews.values()) scene.remove(g);
   respawnViews.clear();
-  for (const mf of miniFishViews.values()) scene.remove(mf.root);
+  for (const mf of miniFishViews.values()) {
+    scene.remove(mf.root);
+    dropped.push(mf.root);
+  }
   miniFishViews.clear();
   for (const hf of healFlagViews.values()) {
     scene.remove(hf.root);
@@ -683,7 +707,33 @@ function rebuildViews(): void {
   hideOverheadTags();
   actionBuf.clear();
   specDedup.clear();
+  freeUnused(dropped, farShapes);
   warmShaders();
+}
+
+
+/**
+ * Frees the GPU copies of shapes and pictures in `dropped` that nothing on the island still uses. Each restart used
+ * to leave the last match's animals and flags behind on the GPU, and a phone that runs out of memory closes the page.
+ * Many shapes are shared (models.ts caches them), so only the ones no longer in the scene go; one that comes back
+ * later is simply sent to the GPU again.
+ */
+function freeUnused(dropped: THREE.Object3D[], shapes: THREE.BufferGeometry[] = []): void {
+  const geos = new Set<THREE.BufferGeometry>(shapes);
+  const texs = new Set<THREE.Texture>();
+  const each = (o: THREE.Object3D, geo: (g: THREE.BufferGeometry) => void, tex: (t: THREE.Texture) => void) => {
+    const m = o as THREE.Mesh;
+    if (m.geometry) geo(m.geometry);
+    for (const mat of Array.isArray(m.material) ? m.material : m.material ? [m.material] : []) {
+      for (const v of Object.values(mat)) if ((v as THREE.Texture)?.isTexture) tex(v as THREE.Texture);
+    }
+  };
+  for (const root of dropped) root.traverse((o) => each(o, (g) => geos.add(g), (t) => texs.add(t)));
+  const keep = (o: THREE.Object3D) => each(o, (g) => geos.delete(g), (t) => texs.delete(t));
+  scene.traverse(keep);
+  warmers?.traverse(keep);
+  for (const g of geos) g.dispose();
+  for (const t of texs) t.dispose();
 }
 
 /**
@@ -720,27 +770,15 @@ function warmShaders(): void {
   // Drawn once, not just compiled: the first draw is when the browser waits
   // for the shader to be ready. The next frame draws over it before it shows.
   // Hidden and off-screen things (flag markers, far animals) are drawn too,
-  // since they would otherwise wait for the moment they first appear.
+  // since they would otherwise wait for the moment they first appear, and they
+  // cast a shadow for this one draw, so their shadow shaders are ready too.
+  // Only the first of each kind is switched on (see warm.ts): switching on all
+  // of them drew the whole island in one frame, which crashed iPhones.
   scene.add(warmers);
-  const hidden: THREE.Object3D[] = [];
-  const culled: THREE.Object3D[] = [];
-  const empty: THREE.InstancedMesh[] = [];
-  // Only the animals near you cast shadows, so the shadow pass meets most
-  // shapes (blinking faces, wings) only when one wanders close: cast them all
-  // for this one draw, so their shadow shaders are ready too.
-  const dark: THREE.Object3D[] = [];
-  scene.traverse((o) => {
-    if (!o.visible) { hidden.push(o); o.visible = true; }
-    if (o.frustumCulled) { culled.push(o); o.frustumCulled = false; }
-    if (o instanceof THREE.InstancedMesh && o.count === 0) { empty.push(o); o.count = 1; }
-    if ((o as THREE.Mesh).isMesh && !o.castShadow) { dark.push(o); o.castShadow = true; }
-  });
+  const undo = warmUp(scene);
   if (renderer.shadowMap.enabled) renderer.shadowMap.needsUpdate = true;
   look.render(scene, camera);
-  for (const o of hidden) o.visible = false;
-  for (const o of culled) o.frustumCulled = true;
-  for (const o of empty) o.count = 0;
-  for (const o of dark) o.castShadow = false;
+  restoreWarm(undo);
   scene.remove(warmers);
 }
 
@@ -4523,6 +4561,23 @@ document.addEventListener("visibilitychange", () => {
   }
 });
 window.addEventListener("pagehide", () => saveSession());
+
+// A phone short on graphics memory can take the 3D view away; without this the game froze on its last frame.
+// Keep the match and start the page afresh, which puts it back. Only once a minute, so a phone that keeps losing it
+// doesn't reload forever.
+renderer.domElement.addEventListener("webglcontextlost", (e) => {
+  e.preventDefault();
+  saveSession();
+  const KEY = "flagcatch.glLostAt";
+  try {
+    const last = Number(sessionStorage.getItem(KEY) ?? 0);
+    if (Date.now() - last < 60_000) return;
+    sessionStorage.setItem(KEY, String(Date.now()));
+  } catch {
+    // Private browsing: reload anyway.
+  }
+  location.reload();
+});
 
 // Phones only start sound after a touch, so wake audio on the first one.
 for (const kind of ["pointerup", "touchend", "keydown"]) {
