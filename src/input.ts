@@ -54,6 +54,12 @@ export interface Controls {
   rollQueued: number;
   /** Flyers: set by a tap on LOOP (V, R3, or the pad's right stick flicked back); cleared once used. */
   loopQueued: boolean;
+  /**
+   * Planes: BOOST held (the on-screen button, or a pad's right stick pushed up). The Dive key and button (Shift, LB)
+   * boost a plane too, as it has nothing to dive with: see main.ts.
+   */
+  boost: boolean;
+  setButtonBoost(down: boolean): void;
   /** Where the left thumb started and is now, for drawing the stick. */
   stick: { active: boolean; ox: number; oy: number; x: number; y: number };
   /** Whether a thumb landing at (x, y) steers; DS mode keeps it to the bottom screen. */
@@ -168,6 +174,11 @@ export function createControls(surface: HTMLElement): Controls {
     },
     rollQueued: 0,
     loopQueued: false,
+    boost: false,
+    setButtonBoost(down: boolean) {
+      buttonBoost = down;
+      combine();
+    },
     stick: { active: false, ox: 0, oy: 0, x: 0, y: 0 },
     canSteer: (x) => (x > window.innerWidth * 0.5) === settings.leftHanded,
     pauseQueued: false,
@@ -195,6 +206,8 @@ export function createControls(surface: HTMLElement): Controls {
   let keyDive = false;
   let buttonDive = false;
   let keyBoard = false;
+  let buttonBoost = false;
+  let padBoost = false;
   /** Where a pad's right stick was flicked last poll, so a flick counts once. */
   let flickX = 0;
   let flickBack = false;
@@ -215,6 +228,7 @@ export function createControls(surface: HTMLElement): Controls {
     c.fire = keyFire || buttonFire || padFire;
     c.dive = keyDive || buttonDive || padDive;
     c.boardHeld = keyBoard || padBoard;
+    c.boost = buttonBoost || padBoost;
   };
 
   window.addEventListener(
@@ -343,7 +357,7 @@ export function createControls(surface: HTMLElement): Controls {
     buttonJump = false;
     buttonFire = false;
     buttonDive = false;
-    padJump = padFire = padDive = padBoard = false;
+    padJump = padFire = padDive = padBoard = padBoost = false;
     syncKeys();
   };
   window.addEventListener("blur", clearAll);
@@ -390,7 +404,7 @@ export function createControls(surface: HTMLElement): Controls {
       }
       if (padPrev.length) {
         padPrev = [];
-        padJump = padFire = padDive = padBoard = false;
+        padJump = padFire = padDive = padBoard = padBoost = false;
         combine();
       }
       return;
@@ -426,7 +440,7 @@ export function createControls(surface: HTMLElement): Controls {
         c.steerY = 0;
         padSteering = false;
       }
-      padJump = padFire = padDive = padBoard = false;
+      padJump = padFire = padDive = padBoard = padBoost = false;
       combine();
       let dir: Dir | null = dy > 0 ? "up" : dy < 0 ? "down" : dx > 0 ? "right" : dx < 0 ? "left" : null;
       if (!dir && mag > 0.55) dir = Math.abs(lx) > Math.abs(ly) ? (lx > 0 ? "right" : "left") : ly > 0 ? "down" : "up";
@@ -502,6 +516,8 @@ export function createControls(surface: HTMLElement): Controls {
     if (fb && !flickBack) c.loopQueued = true;
     flickX = fx;
     flickBack = fb;
+    // Pushed up and held: boost.
+    padBoost = ry < -0.7;
     combine();
     padPrev = now;
   }

@@ -306,3 +306,8 @@ export function isMedicAnimal(id: string): boolean {
 export function flies(def: AnimalDef): boolean {
   return def.cls === "air";
 }
+
+/** Planes boost (hold BOOST): every flyer but the Heli Axolotl, a helicopter. */
+export function canBoost(def: AnimalDef): boolean {
+  return def.cls === "air" && def.special !== "healbeam";
+}
