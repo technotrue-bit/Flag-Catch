@@ -206,17 +206,21 @@ export const tune = {
   boostRecharge: 8,
   boostSpeed: 0.6,
   /**
-   * The Mammoth's bulldozer blade (AnimalDef.blade), raised as a shield while BLADE (the Dive slot) is held. It stops
-   * every hit and stun coming at its front (within bladeArc, a cosine: 0.35 is about 70 degrees either side of
-   * straight ahead) and nothing from the sides or behind. It holds for up to bladeTime seconds of meter, each hit it
-   * stops costs bladeHitCost of that, and it fills back up from empty in bladeRecharge. Run dry, it drops till let go.
-   * Raised, the dozer crawls at bladeCrawl of its speed.
+   * The Mammoth's bulldozer blade (AnimalDef.blade), raised while BLADE (the Dive slot) is held: it extends up and out
+   * sideways into a wall bladeWide meters across and bladeTall high, standing bladeAhead in front of the dozer. Every
+   * shot, hit and stun whose path crosses the wall stops there, so teammates behind it are covered too; nothing from
+   * the sides or behind, and nothing dropped from high above. The wall takes bladeHp hearts of damage before it
+   * breaks. bladeRegen seconds after the last hit it's whole again (and a broken one comes back). Raised, the dozer
+   * crawls at bladeCrawl of its speed; it can stay up as long as it holds.
    */
-  bladeTime: 5,
-  bladeRecharge: 7,
-  bladeHitCost: 0.5,
-  bladeArc: 0.35,
+  bladeHp: 3,
+  bladeRegen: 10,
+  bladeWide: 5.6,
+  bladeTall: 2.4,
+  bladeAhead: 1.85,
   bladeCrawl: 0.6,
+  /** A stun the wall stops (Trunk Cannon, Roar) costs it this many hearts. */
+  bladeStunCost: 1,
   /** Backing up (Reverse held): this share of top speed on the ground or in the water, and in the air. */
   reverseSpeed: 0.6,
   flyReverse: 0.4,
@@ -704,10 +708,14 @@ export interface Player {
   boostFuel: number;
   boostOn: boolean;
   boostDry: boolean;
-  /** The Mammoth: seconds of blade shield left (full is tune.bladeTime), blade raised this step, and run dry. */
-  bladeFuel: number;
+  /**
+   * The Mammoth: hearts left in its blade wall (full is tune.bladeHp), raised this step, broken (down till it mends),
+   * and seconds till it mends (counting down from the last hit).
+   */
+  bladeHp: number;
   bladeOn: boolean;
-  bladeDry: boolean;
+  bladeBroken: boolean;
+  bladeMendT: number;
   /** Backing up this step. */
   reversing: boolean;
   /** Kill-leader crown KO payoff timer (4s speed + faster firing). */
@@ -957,6 +965,7 @@ export type SimEvent =
   | { kind: "item"; x: number; z: number; player: number; item: ItemKind; station: number }
   | { kind: "use"; x: number; y: number; z: number; player: number; item: ItemKind }
   | { kind: "block"; x: number; y: number; z: number; player: number }
+  | { kind: "bladeBreak"; x: number; y: number; z: number; player: number }
   | { kind: "zap"; x: number; y: number; z: number; player: number; by: number }
   | { kind: "hit"; x: number; y: number; z: number; player: number; by: number; hp: number; dmg?: number }
   | { kind: "ko"; x: number; y: number; z: number; player: number; by: number }
@@ -1774,9 +1783,10 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     boostFuel: tune.boostTime,
     boostOn: false,
     boostDry: false,
-    bladeFuel: tune.bladeTime,
+    bladeHp: tune.bladeHp,
     bladeOn: false,
-    bladeDry: false,
+    bladeBroken: false,
+    bladeMendT: 0,
     reversing: false,
     crownBuffT: 0,
     healTarget: -1,
@@ -2133,6 +2143,7 @@ export function step(m: Match, human: Input, others?: (p: Player) => Input): voi
   if (m.turn.length !== m.players.length) m.turnBack = [...m.players].reverse();
   m.turn = Math.round(m.time / STEP) % 2 === 1 ? m.turnBack : m.players;
   buildSpatialGrid(m);
+  walls = m.players.filter((p) => p.bladeOn);
 
   for (const team of [0, 1] as const) {
     m.planCd[team] -= STEP;
@@ -3612,7 +3623,7 @@ function doMammothTrunk(m: Match, p: Player): void {
     if (d > tune.trunkRange || d < 0.2 || Math.abs(o.y - p.y) > 3.5) continue;
     const dot = (dx * fx + dz * fz) / d;
     if (dot < 0.65) continue;
-    if (bladeStops(m, o, dx, dz)) continue;
+    if (walledOff(m, o, p.x, p.y, p.z, tune.bladeStunCost)) continue;
     o.stun = Math.max(o.stun, tune.trunkStun);
     o.speed *= 0.25;
     o.kx += (dx / d) * 8;
@@ -3682,7 +3693,7 @@ function doLionRoar(m: Match, p: Player): void {
     const d = Math.hypot(o.x - p.x, o.z - p.z);
     if (o.team === p.team) {
       if (d <= tune.roarBuffRange) o.buffT = Math.max(o.buffT, tune.roarBuffTime);
-    } else if (!o.diving && !protectedFrom(o) && d <= tune.roarStunRange && !bladeStops(m, o, o.x - p.x, o.z - p.z)) {
+    } else if (!o.diving && !protectedFrom(o) && d <= tune.roarStunRange && !walledOff(m, o, p.x, p.y, p.z, tune.bladeStunCost)) {
       o.stun = Math.max(o.stun, tune.roarStunTime);
       o.speed *= 0.3;
     }
@@ -3816,6 +3827,14 @@ function stepFires(m: Match): void {
     }
     f.x += f.vx * STEP;
     f.z += f.vz * STEP;
+    // Into a rival's blade wall: it stops there, and the wall takes the hit.
+    if (walls.length && !f.bomb && f.damage !== 0) {
+      const hit = wallAcross(f.team === 0 ? 1 : 0, f.x - f.vx * STEP, f.y, f.z - f.vz * STEP, f.x, f.y, f.z);
+      if (hit) {
+        wallTakes(m, hit.w, f.damage ?? 1, f.x - f.vx * STEP * (1 - hit.t), f.y, f.z - f.vz * STEP * (1 - hit.t));
+        continue;
+      }
+    }
     const surf = surfaceHeight(f.x, f.z);
     if (f.bomb) {
       if (f.y <= surf + 0.3) explode(m, f, surf);
@@ -4040,41 +4059,82 @@ export function heartsFor(def: AnimalDef, base: number): number {
 }
 
 /**
- * The Mammoth's blade: held up (`want`), it burns the meter and stands as a shield in front; let go (or run dry)
- * and the meter fills back up. Run dry, it stays down until let go.
+ * The Mammoth's blade: held up (`want`) it stands as a wall, unless broken. A blade that's been hit mends whole
+ * tune.bladeRegen seconds after the last hit, a broken one too.
  */
 function stepBlade(p: Player, want: boolean): void {
   if (!p.def.blade) {
     p.bladeOn = false;
     return;
   }
-  if (!want) p.bladeDry = false;
-  p.bladeOn = want && !p.bladeDry && p.bladeFuel > 0;
-  if (p.bladeOn) {
-    p.bladeFuel = Math.max(0, p.bladeFuel - STEP);
-    if (p.bladeFuel <= 0) p.bladeDry = true;
-  } else {
-    p.bladeFuel = Math.min(tune.bladeTime, p.bladeFuel + (STEP * tune.bladeTime) / tune.bladeRecharge);
+  if (p.bladeMendT > 0) {
+    p.bladeMendT = Math.max(0, p.bladeMendT - STEP);
+    if (p.bladeMendT <= 0) {
+      p.bladeHp = tune.bladeHp;
+      p.bladeBroken = false;
+    }
+  }
+  p.bladeOn = want && !p.bladeBroken && p.bladeHp > 0;
+}
+
+/** Raised blades this step, read once at its start (see step). */
+let walls: Player[] = [];
+
+/**
+ * Where along the path from (ax, az) to (bx, bz) it meets `w`'s blade wall, 0 to 1, or -1 if it doesn't (or comes
+ * from behind it: a wall only stops what comes at its front).
+ */
+function wallCross(w: Player, ax: number, az: number, bx: number, bz: number): number {
+  const fx = Math.sin(w.heading);
+  const fz = Math.cos(w.heading);
+  const cx = w.x + fx * tune.bladeAhead;
+  const cz = w.z + fz * tune.bladeAhead;
+  // Signed distances in front of the wall's line: the path must start in front and end behind.
+  const da = (ax - cx) * fx + (az - cz) * fz;
+  const db = (bx - cx) * fx + (bz - cz) * fz;
+  if (da <= 0 || db > 0) return -1;
+  const t = da / (da - db);
+  // How far along the wall (sideways) it crosses.
+  const side = (ax + (bx - ax) * t - cx) * fz - (az + (bz - az) * t - cz) * fx;
+  return Math.abs(side) <= tune.bladeWide / 2 ? t : -1;
+}
+
+/**
+ * The raised blade wall of `team` (if any) standing across the path of something coming from (ax, ay, az) at
+ * (bx, by, bz), and where it meets it. What comes from (or goes to) high over the wall's top passes over.
+ */
+function wallAcross(team: Team, ax: number, ay: number, az: number, bx: number, by: number, bz: number): { w: Player; t: number } | null {
+  for (const w of walls) {
+    if (w.team !== team || !w.bladeOn || w.out > 0) continue;
+    const top = w.y + tune.bladeTall;
+    if (by > top + 0.4 || ay > top + 2.5) continue;
+    const t = wallCross(w, ax, az, bx, bz);
+    if (t >= 0) return { w, t };
+  }
+  return null;
+}
+
+/** `w`'s blade wall takes `dmg` hearts at (x, y, z): it shows a block, and breaks if that was the last of it. */
+function wallTakes(m: Match, w: Player, dmg: number, x: number, y: number, z: number): void {
+  w.bladeHp = Math.max(0, Math.round((w.bladeHp - dmg) * 2) / 2);
+  w.bladeMendT = tune.bladeRegen;
+  m.events.push({ kind: "block", x, y, z, player: w.id });
+  if (w.bladeHp <= 0) {
+    w.bladeBroken = true;
+    w.bladeOn = false;
+    m.events.push({ kind: "bladeBreak", x: w.x + Math.sin(w.heading) * tune.bladeAhead, y: w.y + 1.2, z: w.z + Math.cos(w.heading) * tune.bladeAhead, player: w.id });
   }
 }
 
 /**
- * Whether `p`'s raised blade stops something coming along (dirX, dirZ), the way it travels (or pushes): only what
- * comes at its front. A stop costs the blade some meter and shows a block.
+ * Whether a blade wall of `p`'s team stands between `p` and something coming at it from `from` (a player, or a
+ * point), taking `dmg` hearts if so.
  */
-function bladeStops(m: Match, p: Player, dirX: number, dirZ: number): boolean {
-  if (!p.bladeOn) return false;
-  const len = Math.hypot(dirX, dirZ);
-  if (len < 1e-6) return false;
-  // Coming at its face means travelling against the way it faces.
-  const into = -(dirX * Math.sin(p.heading) + dirZ * Math.cos(p.heading)) / len;
-  if (into < tune.bladeArc) return false;
-  p.bladeFuel = Math.max(0, p.bladeFuel - tune.bladeHitCost);
-  if (p.bladeFuel <= 0) {
-    p.bladeOn = false;
-    p.bladeDry = true;
-  }
-  m.events.push({ kind: "block", x: p.x + Math.sin(p.heading) * 1.6, y: p.y + 1.1, z: p.z + Math.cos(p.heading) * 1.6, player: p.id });
+function walledOff(m: Match, p: Player, ax: number, ay: number, az: number, dmg: number): boolean {
+  if (!walls.length) return false;
+  const hit = wallAcross(p.team, ax, ay + 1, az, p.x, p.y + 1, p.z);
+  if (!hit) return false;
+  wallTakes(m, hit.w, dmg, ax + (p.x - ax) * hit.t, p.y + 1.1, az + (p.z - az) * hit.t);
   return true;
 }
 
@@ -4091,7 +4151,6 @@ function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number, power 
     m.events.push({ kind: "block", x: p.x, y: p.y + 0.8, z: p.z, player: p.id });
     return false;
   }
-  if (by !== p.id && bladeStops(m, p, dirX, dirZ)) return false;
   const owner = by >= 0 ? m.players[by] : undefined;
   let dmg = rawDamage ?? (power >= 2 ? 2 : 1);
   if (owner) {
@@ -4100,6 +4159,8 @@ function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number, power 
   }
   // Round to nearest 0.5 heart for crisp fractional heart display.
   dmg = Math.max(0.5, Math.round(dmg * 2) / 2);
+  // A rival's blade wall standing between them takes it instead.
+  if (owner && owner.team !== p.team && walledOff(m, p, owner.x, owner.y, owner.z, dmg)) return false;
 
   if (owner && owner.team !== p.team) {
     p.damageLog.push({ by: owner.id, at: m.time });
@@ -4150,6 +4211,7 @@ function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number, power 
   p.kx = p.kz = p.vy = 0;
   p.diving = false;
   p.shieldT = p.starT = p.turboT = 0;
+  p.bladeOn = false;
   if (m.mode === "conquest") {
     // Enter broken-down ride state for 7s (friendly medics can revive in 2.5s).
     p.downed = true;
@@ -4313,8 +4375,9 @@ function respawn(m: Match, p: Player): void {
   p.rollT = p.loopT = 0;
   p.boostFuel = tune.boostTime;
   p.boostOn = p.boostDry = false;
-  p.bladeFuel = tune.bladeTime;
-  p.bladeOn = p.bladeDry = false;
+  p.bladeHp = tune.bladeHp;
+  p.bladeOn = p.bladeBroken = false;
+  p.bladeMendT = 0;
   p.onSurface = true;
   p.medium = isWater(x, z) ? "water" : "land";
   p.heading = Math.atan2(-x, -z);
@@ -5892,12 +5955,13 @@ function cpuDive(m: Match, p: Player, sk: Skill, shot: Firecracker | undefined, 
 }
 
 /**
- * Whether a CPU Mammoth holds its blade up: when shots come at its front, or carrying a flag with a rival in front.
- * Once up it keeps it up a moment (mind.diveT, which only divers use otherwise), and it never runs it dry.
+ * Whether a CPU Mammoth holds its blade up: when shots are coming at its wall (at it, or at teammates behind it), or
+ * carrying a flag with a rival in front.
+ * Once up it keeps it up a moment (mind.diveT, which only divers use otherwise).
  */
 function cpuBlade(m: Match, p: Player, sk: Skill): boolean {
   const mind = p.mind;
-  if (p.bladeFuel < 0.8 || p.stun > 0) {
+  if (p.bladeBroken || p.stun > 0) {
     mind.diveT = 0;
     return false;
   }
@@ -5907,15 +5971,10 @@ function cpuBlade(m: Match, p: Player, sk: Skill): boolean {
   const fz = Math.cos(p.heading);
   let incoming = false;
   for (const f of m.fires) {
-    if (f.team === p.team || f.damage === 0) continue;
-    const dx = p.x - f.x;
-    const dz = p.z - f.z;
-    if (Math.abs(dx) > 12 || Math.abs(dz) > 12) continue;
-    const d = Math.hypot(dx, dz);
-    const v = Math.hypot(f.vx, f.vz);
-    if (d > 12 || d < 0.3 || v < 1) continue;
-    // Heading its way, and into its face.
-    if ((f.vx * dx + f.vz * dz) / (v * d) < 0.8 || -(f.vx * fx + f.vz * fz) / v < tune.bladeArc + 0.15) continue;
+    if (f.team === p.team || f.damage === 0 || f.bomb) continue;
+    if (Math.abs(p.x - f.x) > 14 || Math.abs(p.z - f.z) > 14) continue;
+    // Would it fly into the wall (at it, or at a teammate behind it) in the next half second?
+    if (wallCross(p, f.x, f.z, f.x + f.vx * 0.5, f.z + f.vz * 0.5) < 0) continue;
     incoming = true;
     break;
   }

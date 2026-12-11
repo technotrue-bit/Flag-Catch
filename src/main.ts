@@ -22,7 +22,7 @@ import { reportReady } from "./ready";
 import { createControls, flyStick, heliStick, keyBinds, padBinds, reverseStick } from "./input";
 import { type Action, keyLabel, padLabel } from "./binds";
 import { ActionBuffer, SpeculativeDedup, latencyProfile } from "./latency";
-import { type AnimalRig, BLADE_FOLD, buildAnimal, FACE_BLINK, FACE_HAPPY, keepAnimalLook, setInkScale, TIRE_COLOR, TREAD_GAP } from "./critters";
+import { type AnimalRig, buildAnimal, FACE_BLINK, FACE_HAPPY, keepAnimalLook, setInkScale, TIRE_COLOR, TREAD_GAP } from "./critters";
 import { Exhaust } from "./exhaust";
 import { Crowd, TOKEN_RANGE } from "./crowd";
 import { CapsuleShadows, SHADOW_RUN, SHADOW_X, SHADOW_Z } from "./capsule";
@@ -2045,6 +2045,18 @@ function handleEvents(silent = false): void {
         fx.burst(e.x, e.y, e.z, ["#7fd8ff", "#ffffff", "#ffd166"], 12, 5, 8, 0.18);
         if (mine) hud.call("BLOCKED!", "#7fd8ff");
         break;
+      case "bladeBreak":
+        // The blade wall gives way: a clang and a shower of yellow and steel bits.
+        if (near > 0.01) {
+          sfx.block(pan, near);
+          sfx.bash(pan, near * 0.7);
+        }
+        fx.burst(e.x, e.y, e.z, ["#f2b42c", "#c9ced8", "#5a5370", "#ffffff"], 26, 7, 14, 0.24);
+        if (mine) {
+          hud.call("BLADE BROKEN!", "#ff9f1c");
+          shake = Math.max(shake, 0.2);
+        }
+        break;
       case "escortSpawn":
         if (near > 0.01) sfx.escort(pan, mine ? 1 : near);
         fx.burst(e.x, e.y + 0.8, e.z, ["#68e1fd", "#ffd166", "#ffffff"], 22, 6, 9, 0.22);
@@ -2964,16 +2976,16 @@ const WHITE_SRGB = new THREE.Color(0xffffff);
 
 /** Track centers' distance from the middle (m) on the Dozer Mammoth. */
 const TRACK_HALF = 0.8;
-/** How far the blade's arms swing up (radians) and the extension stands past upright, with the shield up. */
-const BLADE_LIFT = -0.32;
-const BLADE_TOP_UP = 0.22;
+/** How far the blade's arms swing up (radians) with the wall up. */
+const BLADE_LIFT = -0.06;
 /** The bash: how long the blade's ram takes (sim sets bashT to this), and how far it punches out (m). */
 const BASH_TIME = 0.35;
 const BASH_REACH = 0.6;
 
 /**
  * The Dozer Mammoth's bulldozer comes alive: each track's cleats crawl round its belt at that track's own speed (the
- * outside track runs faster through a turn, and they run opposite ways spinning on the spot), the blade's shield extension swings up over its top edge as BLADE is held (and folds away again), the bash
+ * outside track runs faster through a turn, and they run opposite ways spinning on the spot), the blade grows into a
+ * wide wall as BLADE is held (a panel up out of its top edge, then wings out to the sides) and folds away again, the bash
  * rams the blade out and back with the whole dozer lurching into it, and the engine shakes it a little at idle.
  * A heavy machine, it barely leans into its turns.
  */
@@ -3005,7 +3017,17 @@ function dozer(v: PlayerView, p: Match["players"][number], t: number, dt: number
     r.blade.rotation.x = BLADE_LIFT * Math.max(0, k) - ram * 0.12;
     r.blade.position.z = 0.3 + ram * BASH_REACH;
   }
-  if (r.bladeTop) r.bladeTop.rotation.x = BLADE_FOLD + (BLADE_TOP_UP - BLADE_FOLD) * k;
+  // The wall: the center panel slides up out of the blade first, then the wings telescope out sideways and up.
+  const up = Math.max(0, k);
+  if (r.bladeTop) {
+    r.bladeTop.visible = up > 0.01;
+    r.bladeTop.scale.y = Math.max(0.01, Math.min(1.04, up / 0.6));
+  }
+  const out = Math.max(0, Math.min(1.06, (up - 0.25) / 0.75));
+  for (const w of r.bladeWings ?? []) {
+    w.visible = out > 0.01;
+    w.scale.set(Math.max(0.01, out), Math.max(0.01, 0.3 + 0.7 * Math.min(1, up / 0.8)), 1);
+  }
   // The whole dozer lurches into the ram, nose down.
   r.body.rotation.x += ram * 0.1;
   r.body.position.z = ram * 0.22;

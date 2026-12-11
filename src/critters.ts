@@ -29,12 +29,14 @@ export interface AnimalRig {
   pogo?: THREE.Object3D;
   /**
    * The Dozer Mammoth's bulldozer: the blade on its push arms (rotate x to raise it, move z to ram), the shield
-   * extension on its top edge (rotation.x from BLADE_FOLD folded to 0 standing up), the cleats along the top of each
+   * wall's center panel on its top edge (scale.y from 0 hidden to 1 up), the cleats along the top of each
    * track (userData.side 1 left / -1 right; slide each along z by its track's travel modulo TREAD_GAP),
    * and the tip of its exhaust stack.
    */
   blade?: THREE.Object3D;
   bladeTop?: THREE.Object3D;
+  /** The wall's side wings, left (+x) then right: grow them out by scale x and y (0 hidden to 1 full). */
+  bladeWings?: THREE.Object3D[];
   treads?: THREE.Object3D[];
   exhaust?: THREE.Object3D;
   /** How it moves, for the animator. */
@@ -67,8 +69,6 @@ export interface AnimalRig {
 /** Animals with fur: they get a tuft on the head, and shell fur on High. */
 const FURRY = new Set(["lion", "mammoth", "wolf", "panther", "bat"]);
 
-/** The shield extension's folded angle (hanging down behind the blade). */
-export const BLADE_FOLD = Math.PI + 0.2;
 /** Cleats on each run of a dozer track: how many, where the first sits and how far apart. */
 export const TREAD_GAP = 0.25;
 const TREAD_CLEATS = 7;
@@ -248,6 +248,7 @@ export function buildAnimal(id: string, team: string): AnimalRig {
     pogo: master.pogo ? find("pogo") : undefined,
     blade: master.blade ? find("blade") : undefined,
     bladeTop: master.bladeTop ? find("bladeTop") : undefined,
+    bladeWings: master.bladeWings?.length ? count("bladeWing", master.bladeWings.length) : undefined,
     treads: master.treads?.length ? count("tread", master.treads.length) : undefined,
     exhaust: master.exhaust ? find("exhaust") : undefined,
     style: master.style,
@@ -269,6 +270,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
   let pogo: THREE.Group | undefined;
   let blade: THREE.Group | undefined;
   let bladeTop: THREE.Group | undefined;
+  const bladeWings: THREE.Group[] = [];
   const treads: THREE.Group[] = [];
   const exhaust = new THREE.Object3D();
   let style: AnimalRig["style"] = "ride";
@@ -542,15 +544,12 @@ function makeAnimal(id: string, team: string): AnimalRig {
       head.add(ball(team, 0.98, 0.5, 0.88, 0, 0.36, -0.04));
       head.add(ball(team, 1.16, 0.07, 1.06, 0, 0.24, 0.04));
       head.add(rbox(WHITE, 0.12, 0.1, 0.8, 0, 0.6, -0.04, 0.04));
+      // Ears baked into the head (the draws go to the blade's wings instead).
       for (const s of [-1, 1]) {
-        const ear = new THREE.Group();
-        ear.position.set(s * 0.53, 0.02, -0.05);
-        ear.add(ball("#6b4430", 0.15, 0.74, 0.62, s * 0.06, 0, 0));
-        ear.add(ball("#e8a0a0", 0.06, 0.48, 0.4, 0, -0.02, 0.06, false));
-        head.add(ear);
-        wings.push(ear);
+        head.add(ball("#6b4430", 0.15, 0.74, 0.62, s * 0.59, 0.02, -0.05));
+        head.add(ball("#e8a0a0", 0.06, 0.48, 0.4, s * 0.54, 0, 0.01, false));
       }
-      // The blade, on push arms hinged at the hull's sides; raising it lifts the front up (see BLADE_* in main.ts).
+      // The blade, on push arms hinged at the hull's sides (see BLADE_* in main.ts).
       blade = new THREE.Group();
       blade.position.set(0, 0.62, 0.3);
       for (const s of [-1, 1]) {
@@ -562,14 +561,30 @@ function makeAnimal(id: string, team: string): AnimalRig {
       blade.add(rbox(METAL, 2.12, 0.1, 0.2, 0, -0.56, 1.02, 0.03));
       for (const s of [-1, 1]) blade.add(rbox(METAL, 0.12, 0.5, 0.2, s * 1.03, -0.36, 1.02, 0.03));
       blade.add(rbox(team, 1.7, 0.14, 0.03, 0, 0.04, 1.06, 0.01));
-      // The shield extension: folded down behind the blade, it swings up over its top edge to stand as a wall.
+      // The wall it raises: a center panel that slides up out of the blade's top edge, and a wing on each side that
+      // telescopes out sideways and up, together a wall about 5.6 m across and 2.4 m high (tune.bladeWide/Tall).
+      // Each grows from its hinge (scale 0 to 1, see main.ts), so it's hidden away inside the blade when down.
       bladeTop = new THREE.Group();
-      bladeTop.position.set(0, 0.32, 0.9);
-      bladeTop.add(rbox(YEL, 2.0, 0.6, 0.1, 0, 0.3, 0, 0.04));
-      bladeTop.add(rbox(team, 1.7, 0.16, 0.03, 0, 0.36, 0.06, 0.01));
-      for (const s of [-1, 1]) bladeTop.add(rbox(METAL, 0.08, 0.56, 0.14, s * 0.98, 0.3, 0, 0.02));
-      bladeTop.rotation.x = BLADE_FOLD;
+      bladeTop.position.set(0, 0.3, 0.92);
+      bladeTop.add(rbox(YEL, 2.0, 1.45, 0.1, 0, 0.72, 0, 0.04));
+      bladeTop.add(rbox(team, 1.7, 0.18, 0.03, 0, 0.95, 0.06, 0.01));
+      bladeTop.add(rbox(DARK, 0.9, 0.08, 0.03, 0, 0.55, 0.06, 0.02));
+      for (const s of [-1, 1]) bladeTop.add(rbox(METAL, 0.08, 1.4, 0.14, s * 0.98, 0.72, 0, 0.02));
+      bladeTop.scale.set(1, 0.01, 1);
       blade.add(bladeTop);
+      for (const s of [-1, 1]) {
+        const w = new THREE.Group();
+        w.position.set(s * 1.0, -0.6, 0.92);
+        w.add(rbox(YEL, 1.8, 2.32, 0.1, s * 0.9, 1.16, 0, 0.04));
+        w.add(rbox(team, 1.5, 0.18, 0.03, s * 0.9, 1.85, 0.06, 0.01));
+        w.add(rbox(team, 1.5, 0.18, 0.03, s * 0.9, 0.45, 0.06, 0.01));
+        w.add(rbox(METAL, 0.1, 2.3, 0.16, s * 1.78, 1.16, 0, 0.02));
+        w.add(rbox(METAL, 1.76, 0.08, 0.14, s * 0.9, 2.3, 0, 0.02));
+        w.scale.set(0.01, 0.01, 1);
+        w.visible = false;
+        blade.add(w);
+        bladeWings.push(w);
+      }
       body.add(blade);
       flagMount.position.set(0, 2.2, -0.95);
       break;
@@ -1002,6 +1017,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
   if (tailRotor) tailRotor.name = "tailRotor";
   if (blade) blade.name = "blade";
   if (bladeTop) bladeTop.name = "bladeTop";
+  bladeWings.forEach((g, i) => (g.name = `bladeWing${i}`));
   treads.forEach((g, i) => (g.name = `tread${i}`));
   const smoky = exhaust.position.lengthSq() > 0;
   if (smoky) {
@@ -1029,8 +1045,9 @@ function makeAnimal(id: string, team: string): AnimalRig {
   for (const w of [...wings, ...wheels, ...rotors]) bake(w as THREE.Group, new Set());
   if (pogo) bake(pogo, new Set());
   if (tailRotor) bake(tailRotor, new Set());
-  if (blade) bake(blade, new Set(bladeTop ? [bladeTop] : []));
+  if (blade) bake(blade, new Set([...(bladeTop ? [bladeTop] : []), ...bladeWings]));
   if (bladeTop) bake(bladeTop, new Set());
+  for (const g of bladeWings) bake(g, new Set());
   for (const g of treads) bake(g, new Set());
   const far = bakeWhole(root, body);
   far.computeBoundingBox();
@@ -1048,6 +1065,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
     pogo,
     blade,
     bladeTop,
+    bladeWings: bladeWings.length ? bladeWings : undefined,
     treads: treads.length ? treads : undefined,
     exhaust: smoky ? exhaust : undefined,
     style,
