@@ -681,6 +681,8 @@ export function encodeBinarySnap(
         // Bit 5: score
         if ((cur[9] >>> 8) !== (lastP[off + 9] >>> 8)) mask |= 32;
       }
+      // Bit 7: the state bits run past 16 (the Tank Turtle's), so a third byte of them follows.
+      if (mask & 4 && cur[6] > 0xffff) mask |= 128;
       if (mask !== 0) {
         // Outer horizon (65-105 m): purely kinematic motion updates at 10 Hz (alternating ticks) unless carrying or state changed.
         const dist2 = dx * dx + dz * dz;
@@ -752,7 +754,8 @@ export function encodeBinarySnap(
       w.i16(nearData[o + 1]); // y*64
       w.i8(Math.round(nearData[o + 5] / 16)); // vy*4
     }
-    if (mask & 4) w.u16(nearData[o + 6]); // bits
+    if (mask & 4) w.u16(nearData[o + 6] & 0xffff); // bits
+    if (mask & 128) w.u8(nearData[o + 6] >>> 16); // bits 16-23
     if (mask & 8) {
       const pack7 = nearData[o + 7];
       w.i8((pack7 & 0xff) - 128); // carrying (-1..127)
@@ -1215,7 +1218,8 @@ export function decodeBinarySnap(buf: Uint8Array, prev: Snap | null): Snap | nul
       }
     }
     if (mask & 4) {
-      const bits = r.u16();
+      let bits = r.u16();
+      if (mask & 128) bits |= r.u8() << 16;
       if (valid) P[o + 6] = bits;
     }
     if (mask & 8) {

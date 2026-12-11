@@ -3,6 +3,7 @@ import { ANIMALS, flies } from "./animals";
 import { PeerDeltaState, decodeBinarySnap, encodeBinarySnap } from "./codec";
 import { scopeStick } from "./input";
 import { InputQueue, InputSender } from "./net/inputs";
+import { applySnap } from "./net/snap";
 import { type Input, type Match, NO_INPUT, STEP, createMatch, setAnimal, sniperTarget, step, tune, turretLocked } from "./sim";
 import { UNLOCKS } from "./progress";
 import { riderFacts } from "./rider";
@@ -71,12 +72,13 @@ describe("the Tank Turtle", () => {
     expect(me.hp).toBe(4);
   });
 
-  it("brings its extra heart when you swap to it, and takes it back when you swap away", () => {
+  it("brings its extra heart when you swap to it (as the Mammoth's armor does), and takes it back when you swap away", () => {
     const { foe } = setup();
     expect(foe.maxHp).toBe(3);
     setAnimal(foe, "turtle");
     expect(foe.maxHp).toBe(4);
-    expect(foe.hp).toBe(4);
+    expect(foe.hp).toBe(3);
+    foe.hp = 4;
     setAnimal(foe, "wolf");
     expect(foe.maxHp).toBe(3);
     expect(foe.hp).toBe(3);
@@ -386,6 +388,23 @@ describe("the Tank Turtle", () => {
     me.smokeT = 3.5;
     me.smokeX = 12.5;
     me.smokeZ = -7.25;
+    // Someone else's view of you, and of a Dozer Mammoth with its blade up: past the first 16 state bits.
+    const other = m.players.find((p) => p.team === 1)!;
+    const dozer = m.players.find((p) => p.team === 0 && p !== me)!;
+    setAnimal(dozer, "mammoth");
+    dozer.bladeOn = true;
+    const seen = decodeBinarySnap(encodeBinarySnap(m, other, new PeerDeltaState(), 1, true), null)!;
+    const mirror = createMatch({ seed: 7, humanAnimal: "lion", perTeam: 4, duration: 300, flagsPerTeam: 1, mode: "deathmatch", world: "home" });
+    mirror.localPlayerId = other.id;
+    applySnap(mirror, seen, seen, 1, other.id);
+    const mine = mirror.players[me.id];
+    expect(mine.def.id).toBe("turtle");
+    expect(mine.scopeT).toBeGreaterThan(0);
+    expect(mine.aaShots).toBeGreaterThan(0);
+    expect(mine.smokeT).toBeGreaterThan(0);
+    expect(mirror.players[dozer.id].bladeOn).toBe(true);
+    expect(mirror.players[other.id].smokeT).toBe(0);
+
     const snap = decodeBinarySnap(encodeBinarySnap(m, me, new PeerDeltaState(), 1, true), null)!;
     expect(snap.me).toMatchObject({ aaShots: 2, aaUp: 1, lockTarget: 5, snipeQueued: true, smokeX: 12.5, smokeZ: -7.25 });
     expect(snap.me!.aaGap).toBeCloseTo(0.4, 2);

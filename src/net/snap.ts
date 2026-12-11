@@ -102,9 +102,10 @@ export function playerBits(p: Player): number {
     (p.crownBuffT > 0 ? 1024 : 0) |
     (p.glideDiveT > 0 ? 2048 : 0) |
     (p.boostOn ? 4096 : 0) |
-    (p.scopeT > 0 || p.snipeQueued ? 8192 : 0) |
-    (p.aaShots > 0 ? 16384 : 0) |
-    (p.smokeT > 0 ? 32768 : 0)
+    (p.bladeOn ? 8192 : 0) |
+    (p.scopeT > 0 || p.snipeQueued ? 16384 : 0) |
+    (p.aaShots > 0 ? 32768 : 0) |
+    (p.smokeT > 0 ? 65536 : 0)
   );
 }
 
@@ -383,10 +384,11 @@ export function applySnap(local: Match, a: Snap, b: Snap, k: number, skip = -1):
     p.crownBuffT = (bits & 1024) !== 0 ? Math.max(p.crownBuffT, 0.3) : 0;
     p.glideDiveT = (bits & 2048) !== 0 ? Math.max(p.glideDiveT, 0.3) : 0;
     p.boostOn = (bits & 4096) !== 0;
+    p.bladeOn = (bits & 8192) !== 0;
     // Tank Turtle: aiming, turret up, and a smoke screen laid where it stood when it first showed.
-    p.scopeT = (bits & 8192) !== 0 ? Math.max(p.scopeT, STEP_SHOWN) : 0;
-    p.aaShots = (bits & 16384) !== 0 ? Math.max(p.aaShots, 1) : 0;
-    if ((bits & 32768) !== 0) {
+    p.scopeT = (bits & 16384) !== 0 ? Math.max(p.scopeT, STEP_SHOWN) : 0;
+    p.aaShots = (bits & 32768) !== 0 ? Math.max(p.aaShots, 1) : 0;
+    if ((bits & 65536) !== 0) {
       if (p.smokeT <= 0) {
         p.smokeX = p.x;
         p.smokeZ = p.z;

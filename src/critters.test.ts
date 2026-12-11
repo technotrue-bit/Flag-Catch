@@ -73,6 +73,19 @@ describe("the cast", () => {
     expect(box(frog.pogo!).getCenter(new THREE.Vector3()).z).toBeGreaterThan(0.3);
   });
 
+  it("the mammoth drives a bulldozer: blade in front with its folding shield, cleats on both tracks, an exhaust stack", () => {
+    const dozer = buildAnimal("mammoth", BLUE);
+    expect(dozer.blade).toBeDefined();
+    expect(dozer.bladeTop).toBeDefined();
+    expect(dozer.treads).toHaveLength(2);
+    expect(dozer.exhaust).toBeDefined();
+    expect(box(dozer.blade!).max.z).toBeGreaterThan(1.2);
+    // Track wheels mark the ground but draw nothing.
+    expect(dozer.wheels).toHaveLength(4);
+    for (const w of dozer.wheels) expect(meshes(w)).toBe(0);
+    expect(buildAnimal("lion", BLUE).blade).toBeUndefined();
+  });
+
   it("the bird grips the bars instead of flapping", () => {
     expect(buildAnimal("bird", BLUE).wings).toHaveLength(0);
   });

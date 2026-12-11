@@ -71,8 +71,13 @@ export interface AnimalDef {
    * told to rise or sink (see isHeli).
    */
   heli?: boolean;
-  /** Hearts it starts each life with, when not the usual tune.maxHits (the Tank Turtle's armor gives it 4). */
-  hearts?: number;
+  /** Extra hearts over everyone's (the Mammoth's and the Tank Turtle's armor). */
+  armor?: number;
+  /**
+   * A bulldozer blade (the Mammoth's): held up on BLADE (the Dive slot) it shields the front, and the bash rams with
+   * it (see tune.blade* in sim.ts).
+   */
+  blade?: boolean;
   /** Its Dive button lays a smoke screen that breaks missile locks (the Tank Turtle). */
   smoke?: boolean;
 }
@@ -162,18 +167,20 @@ export const ANIMALS: Record<string, AnimalDef> = {
   mammoth: animal({
     id: "mammoth",
     style: "guardian",
-    name: "Skate Mammoth",
+    name: "Dozer Mammoth",
     cls: "land",
     landSpeed: 13.5,
     waterSpeed: 5,
     airSpeed: 9,
     turnRate: 2.9,
     jumpSpeed: 8,
-    toughness: 0.45,
-    iceGrip: 4,
+    toughness: 0.35,
+    iceGrip: 6,
+    armor: 1,
+    blade: true,
     weapon: "bash",
     ability: "trunk",
-    perk: "Full tank: 2-heart forward bash & stunning trunk cannon",
+    perk: "Toughest tank: 4 hearts, blade shield, stunning ram & trunk cannon",
   }),
   wolf: animal({
     id: "wolf",
@@ -320,7 +327,7 @@ export const ANIMALS: Record<string, AnimalDef> = {
     iceGrip: 5,
     weapon: "sniper",
     ability: "aaturret",
-    hearts: 4,
+    armor: 1,
     smoke: true,
     perk: "4 hearts: stop & snipe, smoke screen, anti-air missile turret",
   }),

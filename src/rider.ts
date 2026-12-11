@@ -42,7 +42,7 @@ export function riderFacts(a: AnimalDef): RiderFacts {
   else if (a.cls === "air") attack = a.special === "glidedive" ? "Confetti spray, and a dive boost over water" : "Confetti spray, and bombs on JUMP";
   else if (a.weapon === "shotgun") attack = "Confetti shotgun, best up close";
   else if (a.weapon === "smg") attack = "Confetti SMG in rapid bursts";
-  else if (a.weapon === "bash") attack = "Forward bash that knocks rivals flying";
+  else if (a.weapon === "bash") attack = a.blade ? "Bulldozer ram that stuns, and a BLADE shield up front" : "Forward bash that knocks rivals flying";
   else attack = "Confetti throw with a long arc";
   let special: string;
   if (a.ability === "trunk") special = "TRUNK: a stunning trunk cannon";

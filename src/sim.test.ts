@@ -988,7 +988,7 @@ describe("team plans and specialties", () => {
     let attacks = 0;
     let alone = 0;
     let waves = 0;
-    for (const seed of [1, 2, 3, 4]) {
+    for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
       const m = createMatch({ seed, humanAnimal: "lion", perTeam: 16, duration: 900, flagsPerTeam: 0, mode: "conquest", world: "home" });
       for (const p of m.players) p.cpu = true;
       const on = m.players.map(() => new Set<number>());
@@ -1021,7 +1021,7 @@ describe("team plans and specialties", () => {
     expect(waves).toBeGreaterThan(20);
     // Before, three in four went in on their own.
     expect(alone / attacks).toBeLessThan(0.68);
-  }, 60_000);
+  }, 120_000);
 
   it("a tie at the buzzer goes to overtime, and the next capture wins it", () => {
     const m = capture(1, { duration: 1 });
