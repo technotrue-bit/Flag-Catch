@@ -31,7 +31,7 @@ import {
 } from "./terrain";
 import { type WorldDef, worldById } from "./worlds";
 import { type TerrainField, getTerrainField } from "./field";
-import { SpatialGrid } from "./spatial";
+import { PointGrid, SpatialGrid } from "./spatial";
 import { PLANS, type TeamBrain, newBrain, pickPlan, switchPlan } from "./plans";
 import { allowedAnimals, allowedOn, allowedPick, healerEvery, healersFor, roleFull, roleOf, teamLineup, worldFit } from "./lineup";
 import { type MatchRead, chooseRide, chooseStance, learn, lifeReward, noteFight } from "./adapt";
@@ -5567,9 +5567,10 @@ function cpuInput(m: Match, p: Player): Input {
   const towerChance = (p.conquestRole === "defender" ? 0.015 : 0.005) * towerBias;
   const tower =
     m.mode === "conquest" &&
-    canDeployTower(m, p) &&
     m.towers.length < 24 &&
     m.controlFlags.some((cf) => (cf.owner === p.team || cf.contested) && Math.hypot(cf.x - p.x, cf.z - p.z) < 28) &&
+    // Last of the free checks: it asks the ground whether this is water, the dearest of them.
+    canDeployTower(m, p) &&
     m.rng() < towerChance;
   const climb = flyer ? cpuClimb(m, p, sk) : 0;
   const loop = flyer && cpuLoop(m, p, sk);
@@ -7641,6 +7642,9 @@ function wallBetween(m: Match, ax: number, az: number, bx: number, bz: number): 
  * loaded, the Glide Fish's volley at a prize (a flag carrier or a rival on its last hit), and cover for a teammate
  * that rivals are closing on, flag carriers first, strafing whoever is pressing them.
  */
+/** Reused by flyerRoles for its crowd counts (see PointGrid). */
+const flyerGrid = new PointGrid();
+
 function flyerRoles(
   m: Match,
   p: Player,
@@ -7659,10 +7663,14 @@ function flyerRoles(
     let best: Player | undefined;
     let bestN = 1;
     const r2 = tune.bombRadius ** 2;
+    // Each rival is counted against only those in its own and the next cells of a grid a bomb's width across, not all of them.
+    flyerGrid.build(around, p.x, p.z, reach + 12, tune.bombRadius);
     for (const e of around) {
       if (d2(e, p) > reach * reach) continue;
       let n = 0;
-      for (const o of around) if (d2(o, e) < r2) n++;
+      flyerGrid.near(e.x, e.z);
+      const found = flyerGrid.found;
+      for (let k = 0; k < flyerGrid.count; k++) if (d2(around[found[k]], e) < r2) n++;
       if (n > bestN || (n === bestN && best && e.carrying >= 0)) [best, bestN] = [e, n];
     }
     // Only another flyer closer to the bunch takes the run instead; the ground fighting there is what makes it worth bombing.
@@ -7701,16 +7709,24 @@ function flyerRoles(
   let ward: Player | undefined;
   let threat: Player | undefined;
   let worst = 0;
+  // Rivals within 12 m of each teammate, from a grid 12 m a cell: own cell and the 8 around it.
+  flyerGrid.build(around, p.x, p.z, reach + 12, 12);
   m.spatial.forEachNear(m.players, p.x, p.z, reach + 1, (t) => {
     if (t.team !== p.team || t === p || t.out > 0 || flies(t.def) || d2(t, p) > reach * reach) return;
     let n = 0;
     let close: Player | undefined;
     let closeD = 144;
-    for (const o of around) {
+    // The nearest, and of equally near ones the first in the list, as a walk down it would pick.
+    let closeAt = -1;
+    flyerGrid.near(t.x, t.z);
+    const found = flyerGrid.found;
+    for (let k = 0; k < flyerGrid.count; k++) {
+      const i = found[k];
+      const o = around[i];
       const d = d2(o, t);
       if (d > 144) continue;
       n++;
-      if (d < closeD) [close, closeD] = [o, d];
+      if (d < closeD || (d === closeD && close && i < closeAt)) [close, closeD, closeAt] = [o, d, i];
     }
     const weight = n * (t.carrying >= 0 ? 2.5 : 1) + (t.hp === 1 ? 0.5 : 0);
     if (close && weight > worst) [ward, threat, worst] = [t, close, weight];

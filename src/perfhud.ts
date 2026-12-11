@@ -2,7 +2,8 @@
  * The performance overlay, opened with `?perf` on the game's link: frames a
  * second and a graph of frame times, the slowest frames, hitches, draw calls
  * and triangles, the sharpness the game is drawn at, and what's holding the
- * frame rate back. Its Overdraw button shows how many layers are drawn over
+ * frame rate back, and how long each part of a frame takes (input, update,
+ * physics, render) against the 16.67 ms a frame has at 60. Its Overdraw button shows how many layers are drawn over
  * each pixel (dark: once; bright: many), which is what costs phones most:
  * solid things count where they're in front (the GPU skips what's hidden
  * behind them cheaply), see-through things count everywhere they cover.
@@ -10,7 +11,7 @@
  * For testing on a phone; players never see it.
  */
 import * as THREE from "three";
-import { FrameStats, HeatWatch, boundBy } from "./perf";
+import { FrameStats, HeatWatch, PHASES, PhaseClock, boundBy } from "./perf";
 
 /** Times the GPU's share of each frame, where the browser allows it (most desktops; few phones). */
 class GpuTimer {
@@ -76,6 +77,8 @@ export interface PerfFrame {
 }
 
 export interface PerfHud {
+  /** Times the parts of each frame: the game laps it as each part finishes (see PhaseClock). */
+  readonly phases: PhaseClock;
   /** Show how many layers cover each pixel instead of the game. */
   readonly overdraw: boolean;
   beforeRender(): void;
@@ -87,6 +90,7 @@ export function createPerfHud(renderer: THREE.WebGLRenderer): PerfHud {
   const stats = new FrameStats();
   const heat = new HeatWatch();
   const gpu = new GpuTimer(renderer);
+  const phases = new PhaseClock();
   renderer.info.autoReset = false;
 
   const box = document.createElement("div");
@@ -177,6 +181,7 @@ export function createPerfHud(renderer: THREE.WebGLRenderer): PerfHud {
   }
 
   return {
+    phases,
     get overdraw() {
       return overdraw;
     },
@@ -211,6 +216,17 @@ export function createPerfHud(renderer: THREE.WebGLRenderer): PerfHud {
       ];
       const slow = heat.slowdown();
       if (slow >= 1.4) lines.push(`warming: work ${slow.toFixed(1)}x slower than at start`);
+      // Each part of the frame against the 16.67 ms a frame has at 60 (a full bar is the whole budget).
+      const ph = phases.summary();
+      const BUDGET = 1000 / 60;
+      let sum = 0;
+      for (const p of PHASES) {
+        const { avg, p95 } = ph[p];
+        sum += avg;
+        const bar = "█".repeat(Math.min(20, Math.round((avg / BUDGET) * 20))).padEnd(20, "·");
+        lines.push(`${p.padEnd(7)} ${avg.toFixed(2).padStart(5)} ms ${bar} p95 ${p95.toFixed(1)}`);
+      }
+      lines.push(`total   ${sum.toFixed(2).padStart(5)} ms of 16.67 (${Math.round((sum / BUDGET) * 100)}%)`);
       if (overdraw) lines.push("dark: drawn once · bright: many layers");
       text.textContent = lines.join("\n");
     },
