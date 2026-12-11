@@ -19,6 +19,7 @@
  * The sums on the CPU are pure and tested; only `bakeShade` needs a GPU.
  */
 import * as THREE from "three";
+import { worldTexture } from "./texfilter";
 import { SUN_DIR } from "./atmos";
 import { SUN_RIGHT, SUN_UP } from "./shade";
 
@@ -356,9 +357,8 @@ export function bakeShade(renderer: THREE.WebGLRenderer, scene: THREE.Scene, gro
 
   const texture = new THREE.DataTexture(data, nx, nz, THREE.RGFormat, THREE.UnsignedByteType);
   texture.unpackAlignment = 1;
-  texture.magFilter = THREE.LinearFilter;
-  texture.minFilter = THREE.LinearMipmapLinearFilter;
-  texture.generateMipmaps = true;
+  // Mipmapped; world.ts adds the ground's anisotropy (see texfilter.ts).
+  worldTexture(texture);
   texture.wrapS = texture.wrapT = THREE.ClampToEdgeWrapping;
 
   /** Render `target` with `camera` (seeing BAKE_LAYER) and read it back. */

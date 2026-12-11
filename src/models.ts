@@ -4,6 +4,7 @@
  * themselves live in critters.ts.
  */
 import * as THREE from "three";
+import { flatTexture, worldTexture } from "./texfilter";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import type { HolidayTheme } from "./holiday";
@@ -89,17 +90,26 @@ function box(color: string, sx: number, sy: number, sz: number, x = 0, y = 0, z 
 }
 
 /**
+ * Height of the top of every floor-like pad (bases, stations, respawn flags, Conquest plinths) above the ground. Animals
+ * ride on the ground itself, so pads are sunk into it and only just show; any higher and wheels and feet vanish into them.
+ */
+export const PAD_TOP = 0.06;
+
+/**
  * A power up station: a short post holding a spinning gift box. The box
  * hides while the station recharges.
  */
 export function buildStation(): { root: THREE.Group; box: THREE.Group } {
   const root = new THREE.Group();
+  // Set into the ground with its top just above it (PAD_TOP), so animals, who ride on the ground, drive across it
+  // instead of sinking into it.
   const pad = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.5, 0.3, 20), toon("#f4f1e8"));
-  pad.position.y = 0.1;
+  pad.position.y = PAD_TOP - 0.15;
   root.add(pad);
   const ring = new THREE.Mesh(new THREE.TorusGeometry(2.2, 0.14, 6, 28), toon("#ffd166"));
   ring.rotation.x = Math.PI / 2;
-  ring.position.y = 0.28;
+  ring.scale.z = 0.45;
+  ring.position.y = PAD_TOP;
   root.add(ring);
   const boxG = new THREE.Group();
   boxG.position.y = 1.8;
@@ -165,7 +175,7 @@ function clothTexture(color: string, shape: string): THREE.CanvasTexture {
   ctx.strokeStyle = "#2b2340";
   ctx.lineWidth = 4;
   ctx.strokeRect(2, 2, 124, 80);
-  const tex = new THREE.CanvasTexture(c);
+  const tex = worldTexture(new THREE.CanvasTexture(c));
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
@@ -201,7 +211,8 @@ function markerTexture(color: string): THREE.CanvasTexture {
   ctx.lineTo(25, 30);
   ctx.closePath();
   ctx.fill();
-  const tex = new THREE.CanvasTexture(c);
+  // Drawn flat on the screen at about its own size (main.ts sets sizeAttenuation off).
+  const tex = flatTexture(new THREE.CanvasTexture(c));
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
@@ -783,17 +794,21 @@ export function buildBase(
   lightMats?: THREE.MeshBasicMaterial[],
 ): THREE.Group {
   const g = new THREE.Group();
+  // The pad is set into the ground (which is leveled under it, see terrain.ts footings) with its top just above it:
+  // animals ride on the ground, so a raised floor would swallow their wheels and feet.
   const pad = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius + 0.4, 0.5, 32), toon(teamLight));
   pad.name = "pad";
-  pad.position.y = 0.2;
+  pad.position.y = PAD_TOP - 0.25;
   g.add(pad);
+  // A low curb round the edge, flattened so a wheel rolling over it barely rises.
   const ring = new THREE.Mesh(new THREE.TorusGeometry(radius, 0.22, 8, 40), toon(teamColor));
   ring.rotation.x = Math.PI / 2;
-  ring.position.y = 0.48;
+  ring.scale.z = 0.3;
+  ring.position.y = PAD_TOP;
   g.add(ring);
   // Two posts and a banner with the team shape, readable without color.
-  g.add(box(teamColor, 0.4, 4.2, 0.4, -2.6, 2.3, -2.6));
-  g.add(box(teamColor, 0.4, 4.2, 0.4, 2.6, 2.3, -2.6));
+  g.add(box(teamColor, 0.4, 4.5, 0.4, -2.6, 2.15, -2.6));
+  g.add(box(teamColor, 0.4, 4.5, 0.4, 2.6, 2.15, -2.6));
   // Ends tucked into the posts: flush with their outer faces, the two would flicker through each other.
   g.add(box(teamLight, 5.5, 1.1, 0.25, 0, 4.0, -2.6));
   const emblemGeo = shape === "sun" ? new THREE.CylinderGeometry(0.55, 0.55, 0.3, 8) : new THREE.TorusGeometry(0.42, 0.18, 6, 16, Math.PI * 1.3);
@@ -816,11 +831,11 @@ export function buildBase(
     }
     g.add(festUpper);
 
-    // Grounded peppermint candy canes seated directly on top of the stone base pad (top at y = 0.45)
+    // Grounded peppermint candy canes seated directly on top of the base pad (top at PAD_TOP)
     const festBase = new THREE.Group();
     for (const sx of [-1, 1]) {
       const cane = buildCandyCane(2.4, 0.42);
-      cane.position.set(sx * 3.15, 0.44, -2.15);
+      cane.position.set(sx * 3.15, PAD_TOP - 0.01, -2.15);
       cane.rotation.y = sx > 0 ? Math.PI * 0.85 : Math.PI * 0.15;
       festBase.add(cane);
     }
@@ -873,11 +888,12 @@ export function buildMedicBadge(): THREE.Group {
 export function buildRespawnFlag(teamColor: string): THREE.Group {
   const g = new THREE.Group();
   const pad = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.3, 0.2, 16), toon("#f4f1e8"));
-  pad.position.y = 0.08;
+  pad.position.y = PAD_TOP - 0.1;
   g.add(pad);
   const ring = new THREE.Mesh(new THREE.TorusGeometry(1.15, 0.1, 6, 24), toon(teamColor));
   ring.rotation.x = Math.PI / 2;
-  ring.position.y = 0.2;
+  ring.scale.z = 0.6;
+  ring.position.y = PAD_TOP;
   g.add(ring);
   const pole = new THREE.Mesh(cylGeo, toon("#f4f1e8"));
   pole.scale.set(0.12, 3.4, 0.12);
@@ -965,23 +981,24 @@ export interface ConquestFlagRig {
 export function buildConquestFlag(radius = 16): ConquestFlagRig {
   const root = new THREE.Group();
 
-  // Stepped stone plinth with accent collar
+  // Stepped stone plinth with accent collar, set into the ground so animals drive over it rather than through it.
   const plinthBase = new THREE.Mesh(new THREE.CylinderGeometry(3.1, 3.6, 0.36, 20), toon("#cfc8bc"));
-  plinthBase.position.y = 0.16;
+  plinthBase.position.y = PAD_TOP - 0.18;
   root.add(plinthBase);
   const plinthTop = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.5, 0.32, 20), toon("#ece6d9"));
-  plinthTop.position.y = 0.48;
+  plinthTop.position.y = PAD_TOP + 0.08 - 0.16;
   root.add(plinthTop);
   const collarMat = new THREE.MeshToonMaterial({ color: "#cbd5e1", gradientMap: RAMP });
   const collar = new THREE.Mesh(new THREE.TorusGeometry(2.25, 0.14, 8, 24), collarMat);
   collar.rotation.x = Math.PI / 2;
-  collar.position.y = 0.64;
+  collar.scale.z = 0.4;
+  collar.position.y = PAD_TOP + 0.08;
   root.add(collar);
 
   // Tall flagpole + waving pennant
   const pole = new THREE.Mesh(cylGeo, toon("#f8f5ee"));
-  pole.scale.set(0.24, 11.4, 0.24);
-  pole.position.y = 5.9;
+  pole.scale.set(0.24, 11.7, 0.24);
+  pole.position.y = 5.75;
   root.add(pole);
 
   const clothMat = new THREE.MeshToonMaterial({ color: "#cbd5e1", gradientMap: RAMP, side: THREE.DoubleSide });

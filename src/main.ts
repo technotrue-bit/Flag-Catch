@@ -6,18 +6,20 @@
  * then 3, 2, 1, GO!, then the match (with a pause menu), then results.
  */
 import * as THREE from "three";
-import { ANIMALS, ANIMAL_IDS, canBoost, flies, isMedicAnimal } from "./animals";
+import { flatTexture, readTextureLimits, worldTexture } from "./texfilter";
+import { ANIMALS, ANIMAL_IDS, canBoost, flies, isHeli, isMedicAnimal } from "./animals";
 import { allowedAnimals } from "./lineup";
 import { GAME_NAME } from "./brand";
 import { type Mood, buzz, distanceGain, moodTone, music, setRushWind, setWeatherAmbience, sfx, unlockAudio } from "./audio";
 import { Contrails, Rush, WINGTIPS, coldness, contrailStrength, diveRush, smooth } from "./contrail";
 import { Fx } from "./fx";
-import { TireCoat, Tracks, sprayStyle, wheelThrow } from "./spray";
+import { Surface, TireCoat, Tracks, sprayStyle, wheelThrow } from "./spray";
+import { DustRings } from "./wash";
 import { type DailyResult, type DeathMark, type FeedLine, type MatchStats, type TitleDaily, createHud } from "./hud";
 import { shortName, streakTitle } from "./streaks";
 import { leaveGame } from "./leave";
 import { reportReady } from "./ready";
-import { createControls, flyStick, keyBinds, padBinds, reverseStick } from "./input";
+import { createControls, flyStick, heliStick, keyBinds, padBinds, reverseStick } from "./input";
 import { type Action, keyLabel, padLabel } from "./binds";
 import { ActionBuffer, SpeculativeDedup, latencyProfile } from "./latency";
 import { type AnimalRig, buildAnimal, FACE_BLINK, FACE_HAPPY, keepAnimalLook, setInkScale, TIRE_COLOR } from "./critters";
@@ -68,6 +70,7 @@ import {
   type Mode,
   NO_INPUT,
   STEP,
+  heliYawRate,
   type SimEvent,
   aimTarget,
   createMatch,
@@ -168,6 +171,7 @@ installAtmosphere();
 installShade();
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
 renderer.outputColorSpace = THREE.SRGBColorSpace;
+readTextureLimits(renderer);
 const isSoftwareGl = (() => {
   try {
     const gl = renderer.getContext();
@@ -278,6 +282,8 @@ const contrails = new Contrails(scene);
 const rush = new Rush(scene);
 // Tire tracks in soft ground (see spray.ts); made now so the shader warm-up covers them.
 const tracks = new Tracks(scene);
+/** The blown-dust circles under low helicopters (see rotorWash). */
+const dustRings = new DustRings(scene);
 /** The island the tracks were pressed into: a new one wipes them. */
 let tracksOn: World | null = null;
 const controls = createControls(document.body);
@@ -319,6 +325,12 @@ interface PlayerView {
   accel: number;
   /** Each wheel's last track mark end (x, y, z), NaN when lifted. */
   treads: Float32Array;
+  /** A helicopter's dust ring's streaks, turning with its rotor. */
+  washSpin?: number;
+  /** A helicopter's rotor power, 0 to 1: it spools down to an idle once set down and back up to lift off. */
+  rotorPow?: number;
+  /** Whether a helicopter was down on its skids last frame, for the puff of dust as it touches down. */
+  washLanded?: boolean;
   /** Snow, sand or mud built up on its tires (wheeled rides only). */
   coat: TireCoat | null;
   /** Spring speeds for the bank, lean and squash, so they overshoot and settle. */
@@ -866,7 +878,7 @@ function makeView(animal: string, team: number, me: boolean): PlayerView {
   // own, and so only your animal lights up.
   const shade: ShadeUniform = { value: new THREE.Vector2(1, 1) };
   const mats = ownShade(rig.root, shade, me ? ME_GLOW : undefined);
-  const view: PlayerView = { rig, ring, animal, bank: 0, spin: 0, badge, squash: 0, cheer: 0, grounded: true, fallVy: 0, lastSpeed: 0, lean: 0, turn: 0, accel: 0, treads: new Float32Array(rig.wheels.length * 3).fill(NaN), coat: rig.wheels.length ? new TireCoat(rig.wheels, TIRE_COLOR) : null, casters, casting: false, key: `${animal}:${team}`, shown: true, shade, mats: [...mats] };
+  const view: PlayerView = { rig, ring, animal, bank: 0, spin: 0, badge, squash: 0, cheer: 0, grounded: true, fallVy: 0, lastSpeed: 0, lean: 0, turn: 0, accel: 0, treads: new Float32Array((rig.wheels.length || (isHeli(ANIMALS[animal]) ? 1 : 0)) * 3).fill(NaN), coat: rig.wheels.length ? new TireCoat(rig.wheels, TIRE_COLOR) : null, casters, casting: false, key: `${animal}:${team}`, shown: true, shade, mats: [...mats] };
   if (me) {
     const halo = new THREE.Mesh(haloGeo, haloMat);
     ring.add(halo);
@@ -922,7 +934,7 @@ function addTag(id: number, name: string): void {
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText(name, w / 2, 34, w - 30);
-  const tex = new THREE.CanvasTexture(c);
+  const tex = flatTexture(new THREE.CanvasTexture(c));
   tex.colorSpace = THREE.SRGBColorSpace;
   const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, depthWrite: false, transparent: true }));
   tag.material.sizeAttenuation = false;
@@ -1022,10 +1034,9 @@ function getOverheadTex(label: string, team: 0 | 1, crowned: boolean): { tex: TH
   ctx.fillStyle = team === 0 ? "#dcebff" : "#ffd9da";
   ctx.fillText(label, startX + prefixW, midY, Math.max(32, w - 24 - prefixW));
 
-  const tex = new THREE.CanvasTexture(c);
+  // A label: no mipmaps (they'd blur the text and cost memory for up to OVERHEAD_CACHE_MAX names).
+  const tex = flatTexture(new THREE.CanvasTexture(c));
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.minFilter = THREE.LinearFilter;
-  tex.magFilter = THREE.LinearFilter;
   const entry = { tex, aspect: w / h };
   overheadTexCache.set(key, entry);
   if (overheadTexCache.size > OVERHEAD_CACHE_MAX) {
@@ -1306,7 +1317,14 @@ function humanInput(): Input {
   const loopAsk = controls.loopQueued;
   controls.rollQueued = 0;
   controls.loopQueued = false;
-  if (flyer) {
+  // A helicopter flies like one: stick up forward, down back, left and right spin it round, let go and it hovers;
+  // UP and DOWN (held) set its height.
+  const heli = flyer && isHeli(me.def);
+  let heliBack = false;
+  if (heli) {
+    [dirX, dirZ, heliBack] = heliStick(controls.steerX, controls.steerY, me.heading, heliYawRate(me) * STEP, settings.invertFly);
+    climb = controls.lift;
+  } else if (flyer) {
     [dirX, dirZ, climb] = flyStick(controls.steerX, controls.steerY, me.heading, me.def.turnRate * STEP, settings.invertFly);
     // Barrel roll the way the stick leans; with it level, the other way from last time.
     if (rollAsk === 2) roll = controls.steerX > 0.15 ? 1 : controls.steerX < -0.15 ? -1 : (lastRoll = -lastRoll);
@@ -1331,7 +1349,7 @@ function humanInput(): Input {
     special,
     tower,
     coyoteTime: prof.coyoteTime,
-    back: (reversing = !flyer && reverseStick(controls.steerX, controls.steerY, reversing)),
+    back: heli ? heliBack : (reversing = !flyer && reverseStick(controls.steerX, controls.steerY, reversing)),
     climb,
     roll,
     loop,
@@ -1452,7 +1470,7 @@ const impacts: Array<{ s: THREE.Sprite; life: number; max: number; size: number 
 const impactPool: THREE.Sprite[] = [];
 function blankTexture(): THREE.DataTexture {
   if (!blankTex) {
-    blankTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 0]), 1, 1);
+    blankTex = flatTexture(new THREE.DataTexture(new Uint8Array([255, 255, 255, 0]), 1, 1));
     blankTex.colorSpace = THREE.SRGBColorSpace;
     blankTex.needsUpdate = true;
   }
@@ -1475,7 +1493,7 @@ function impactTexture(): THREE.CanvasTexture {
       g.closePath();
       g.fill();
     }
-    impactTex = new THREE.CanvasTexture(c);
+    impactTex = worldTexture(new THREE.CanvasTexture(c));
     impactTex.colorSpace = THREE.SRGBColorSpace;
   }
   return impactTex;
@@ -2197,6 +2215,7 @@ function syncViews(t: number, dt: number): void {
   capsules.strength = 0.55 + 0.45 * world.sunPower;
   capsules.begin();
   crowd.begin();
+  dustRings.begin();
   for (const p of match.players) {
     if (views[p.id] && views[p.id].animal !== p.def.id) swapPlayerView(p.id);
     const v = views[p.id];
@@ -2300,7 +2319,11 @@ function syncViews(t: number, dt: number): void {
     // Wheels throw up what they roll on and press tracks into it (see spray.ts);
     // other animals kick dust behind them on land and a white wake on the water.
     const near = dist < 45;
-    if (r.wheels.length) {
+    if (isHeli(p.def)) {
+      // A helicopter's downwash blasts the ground under it (see rotorWash).
+      if (near && !brokenDown && p.out <= 0) rotorWash(v, p, at, dist, dt);
+      else v.treads.fill(NaN);
+    } else if (r.wheels.length) {
       if (near && !brokenDown) wheelSpray(v, p, at, dist, dt);
       else v.treads.fill(NaN);
     } else if (near && !brokenDown && p.onSurface && p.speed > 6 && p.y > WATER_Y - 0.3 && Math.random() < dt * p.speed * 1.4) {
@@ -2344,6 +2367,7 @@ function syncViews(t: number, dt: number): void {
   }
 
   crowd.end();
+  dustRings.end();
   updateOverheadTags(cx, cz);
 
   const rings = [0, 0];
@@ -2828,6 +2852,103 @@ function wheelSpray(v: PlayerView, p: Match["players"][number], at: { x: number;
   if (v.coat && r.root.visible) v.coat.paint();
 }
 
+/** A set-down helicopter's rotor idles at this share of its flying power. */
+const HELI_IDLE = 0.3;
+const approach = (from: number, to: number, step: number) => (from < to ? Math.min(to, from + step) : Math.max(to, from - step));
+
+/** Downwash reaches the ground from this high (m over it); nearer, it blasts harder and wider. */
+const WASH_REACH = 10;
+/** The scorch of blown ground under a helicopter is stamped each time it moves this far (m). */
+const WASH_STEP = 0.7;
+
+/**
+ * A helicopter's rotor downwash on the ground under it: a ring of dust (sand, snow, spray off water) blown out
+ * from the spot below it, wider and thicker the lower it flies and dying away as it climbs, and a trail of blown
+ * ground pressed along exactly where it has flown low, from liftoff to touchdown, fading back as the tracks do.
+ * Fewer bits farther from the camera, on Low graphics and with Calm effects.
+ */
+function rotorWash(v: PlayerView, p: Match["players"][number], at: { x: number; y: number; z: number; h: number }, dist: number, dt: number): void {
+  const water = isWater(at.x, at.z);
+  const gy = water ? WATER_Y : surfaceHeight(at.x, at.z);
+  const over = at.y - gy;
+  // 1 at the lowest a flyer cruises, 0 at the wash's reach, a little more still coming in to land; all of it scaled
+  // by how hard the rotor is turning (an idling rotor on the ground barely stirs the dust).
+  const s = Math.max(0, Math.min(1.25, (WASH_REACH - over) / (WASH_REACH - tune.flyHeight))) * (v.rotorPow ?? 1);
+  const touchdown = p.onSurface && !v.washLanded;
+  v.washLanded = p.onSurface;
+  if (s <= 0.02) {
+    v.treads.fill(NaN);
+    return;
+  }
+  const wet = match.weather.rain > 0.15 && match.world.liquid !== "lava";
+  const kind = water ? (match.world.liquid === "lava" ? "lava" : "water") : world.surface(at.x, at.z, groundColor);
+  const style = sprayStyle(kind, wet);
+  // The blown circle: about 1.5 m across high up, near 9 m right down low, wider still landing and lifting off.
+  const radius = 0.8 + 3.6 * s * s;
+  // The blown circle itself, tilted to the slope, its streaks wheeling round with the rotor.
+  if (!water || match.world.liquid !== "lava") {
+    if (water) washColor.copy(WAKE_COLOR);
+    else washColor.setHex(style.rate > 0 ? style.color : 0xc9c2b4).lerp(groundColor, style.ground * 0.6).lerp(WHITE_SRGB, 0.3);
+    washNormal.set(surfaceHeight(at.x - 1, at.z) - surfaceHeight(at.x + 1, at.z), 2, surfaceHeight(at.x, at.z - 1) - surfaceHeight(at.x, at.z + 1));
+    if (water) washNormal.set(0, 1, 0);
+    washNormal.normalize();
+    v.washSpin = (v.washSpin ?? 0) + dt * (3 + 5 * s);
+    dustRings.add(at.x, gy, at.z, washNormal, radius * 1.25, s, v.washSpin, washColor);
+    if (kind === Surface.Grass) {
+      // The grass under it pressed flat and shining in bands that roll outward, a little wider than the dust.
+      grassSheen.set(match.world.palette.grassLow).lerp(WHITE_SRGB, 0.45);
+      dustRings.add(at.x, gy, at.z, washNormal, radius * 1.45, Math.min(1, s) * 0.9, v.washSpin, grassSheen, true);
+    }
+  }
+  // The trail of blown ground: a strip as wide as the circle's middle, stronger the lower it flies.
+  if (dist < 40 && style.track !== null) {
+    if (Number.isNaN(v.treads[0])) {
+      v.treads[0] = at.x;
+      v.treads[1] = gy;
+      v.treads[2] = at.z;
+    } else {
+      const dx = at.x - v.treads[0];
+      const dz = at.z - v.treads[2];
+      const d2 = dx * dx + dz * dz;
+      if (d2 > WASH_STEP * WASH_STEP) {
+        if (d2 < 16) {
+          // Toward the ground's own color as it climbs, so the trail thins out where it rose away.
+          sprayColor.setHex(style.track, THREE.LinearSRGBColorSpace).lerp(WHITE_LINEAR, 1 - s * 0.85);
+          tracks.stamp(v.treads[0], v.treads[1], v.treads[2], at.x, gy, at.z, radius * 0.9, sprayColor.getHex(THREE.LinearSRGBColorSpace));
+        }
+        v.treads[0] = at.x;
+        v.treads[1] = gy;
+        v.treads[2] = at.z;
+      }
+    }
+  } else v.treads[0] = NaN;
+  if (style.rate <= 0 && !water) return;
+  // Dust blown out along the ground in every direction from under it.
+  const amount = fx.amount * Math.max(0, 1 - dist / 45) * Math.max(0, 1 - fx.load * 0.8);
+  const want = (water ? 40 : 26 + style.rate * 4) * s * amount * dt;
+  let n = Math.floor(want) + (Math.random() < want % 1 ? 1 : 0);
+  // Touching down, the last of the blast throws one big puff out round its skids.
+  if (touchdown && !water) n += Math.round(36 * amount);
+  const size = (water ? 0.22 : Math.max(0.16, style.size * 1.3)) * (0.8 + s * 0.6);
+  for (; n > 0; n--) {
+    const a = Math.random() * Math.PI * 2;
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    // Starts part way out and races outward, slowing in the air, so the dust piles up round the circle's edge.
+    const r0 = radius * (0.25 + Math.random() * 0.35);
+    const out = (3 + 7 * s) * (0.7 + Math.random() * 0.5);
+    if (water) sprayColor.copy(WAKE_COLOR);
+    else sprayColor.setHex(style.color).lerp(groundColor, style.ground).lerp(WHITE_SRGB, 0.3);
+    sprayColor.multiplyScalar(0.9 + Math.random() * 0.2);
+    fx.spray(at.x + ca * r0, gy + 0.12, at.z + sa * r0, ca * out + p.sx * 0.3, 0.6 + Math.random() * 1.2 * s, sa * out + p.sz * 0.3, 0.5, sprayColor, size, water ? 6 : 3, 2.2, water ? 0.55 : 0.7 + s * 0.3, gy - 0.4);
+  }
+}
+const WHITE_LINEAR = new THREE.Color().setHex(0xffffff, THREE.LinearSRGBColorSpace);
+const washColor = new THREE.Color();
+const grassSheen = new THREE.Color();
+const washNormal = new THREE.Vector3();
+const WHITE_SRGB = new THREE.Color(0xffffff);
+
 /** Scratch spring for animate(). */
 const spr: Spring = { x: 0, v: 0 };
 /** Scratch point a shot is turned to face. */
@@ -2848,7 +2969,15 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   spr.v = v.bankV ?? 0;
   // The jet banks hard into its turns, like a plane.
   const jetBank = p.def.id === "raven" && !p.onSurface;
-  springTo(spr, jetBank ? Math.max(-1.05, Math.min(1.05, -turn * 0.32)) : Math.max(-0.45, Math.min(0.45, -turn * 0.12)), dt, 70, 0.55);
+  // A helicopter rolls a little into its turns and toward wherever it's drifting sideways.
+  const heli = isHeli(p.def) && !p.onSurface;
+  const slide = heli ? -Math.cos(p.heading) * p.sx + Math.sin(p.heading) * p.sz : 0;
+  const bankTo = jetBank
+    ? Math.max(-1.05, Math.min(1.05, -turn * 0.32))
+    : heli
+      ? Math.max(-0.42, Math.min(0.42, -turn * 0.05 + slide * 0.05))
+      : Math.max(-0.45, Math.min(0.45, -turn * 0.12));
+  springTo(spr, bankTo, dt, heli ? 30 : 70, 0.55);
   v.bank = spr.x;
   v.bankV = spr.v;
   const accel = (p.speed - v.lastSpeed) / dt;
@@ -2857,7 +2986,12 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   v.accel += (accel - v.accel) * Math.min(1, dt * 8);
   spr.x = v.lean;
   spr.v = v.leanV ?? 0;
-  springTo(spr, Math.max(-0.16, Math.min(0.16, -accel * 0.008)), dt, 55, 0.5);
+  if (heli) {
+    // A helicopter tips its nose down to fly forward (more the faster it goes, and more as it speeds up), and flares
+    // nose up to stop or back up. Its spring is soft, so it sways a touch past and settles.
+    const frac = p.speed / Math.max(1, p.def.airSpeed);
+    springTo(spr, Math.max(-0.36, Math.min(0.42, frac * 0.3 + v.accel * 0.022)), dt, 26, 0.5);
+  } else springTo(spr, Math.max(-0.16, Math.min(0.16, -accel * 0.008)), dt, 55, 0.5);
   v.lean = spr.x;
   v.leanV = spr.v;
   // Backing up (speed below 0) bobs along like walking forward.
@@ -2899,6 +3033,10 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   } else if (r.style === "swim" && p.medium === "water") {
     y = Math.sin(t * 3 + id) * 0.07;
     roll = Math.sin(t * 2.1 + id) * 0.06;
+  } else if (heli) {
+    // Hovering, it bobs slowly on its rotor wash and sways a little, as a helicopter never sits quite still.
+    y = Math.sin(t * 1.7 + id) * 0.11 + Math.sin(t * 2.9 + id * 2) * 0.04;
+    roll = (Math.sin(t * 1.3 + id) * 0.045 + Math.sin(t * 2.3 + id * 3) * 0.02) * still;
   } else if (r.style === "fly" && !p.onSurface) {
     y = Math.sin(t * 3 + id) * 0.15;
   } else if (p.onSurface) {
@@ -3019,10 +3157,10 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
     springTo(v.recoil, 0, dt, 200, 0.4);
     kickBack = Math.max(-0.35, Math.min(0.35, v.recoil.x));
   }
-  r.body.rotation.x = (r.style === "fly" && !p.onSurface ? pitch + 0.15 * moving : pitch) + celRx + kickBack;
+  r.body.rotation.x = (heli ? v.lean + Math.sin(t * 1.1 + id) * 0.025 * still : r.style === "fly" && !p.onSurface ? pitch + 0.15 * moving : pitch) + celRx + kickBack;
   if (p.stun > 0) v.spin += dt * 18;
   else v.spin *= 0.8;
-  r.body.rotation.y = v.spin + (v.cheer > 0 ? dance.ry : 0) + celRy;
+  r.body.rotation.y = v.spin + (v.cheer > 0 ? dance.ry : 0) + celRy + (heli ? Math.sin(t * 0.8 + id) * 0.05 * still : 0);
   if (v.cheer > 0) {
     r.body.rotation.x += dance.rx;
     r.body.rotation.z += dance.rz;
@@ -3055,7 +3193,10 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
 
   for (const w of r.wheels) w.rotation.x += p.speed * dt * 2.5;
   if (r.rotors) {
-    const spin = p.onSurface ? 14 : 34;
+    // Spun up in the air, harder as it pulls forward or climbs; set down, it spools down to an idle (and back up to
+    // lift off), which rotorWash's dust follows.
+    const pow = isHeli(p.def) ? (v.rotorPow = approach(v.rotorPow ?? 1, p.onSurface ? HELI_IDLE : 1, dt * 1.4)) : p.onSurface ? HELI_IDLE : 1;
+    const spin = (32 + 8 * moving * pow + Math.max(0, Math.min(6, p.vy))) * pow;
     for (const rot of r.rotors) rot.rotation.y += dt * spin;
   }
   if (r.tailRotor) r.tailRotor.rotation.x += dt * 38;
@@ -3273,6 +3414,12 @@ let last = performance.now();
 /** Your animal's drawn position, for see-through trees and the shadows round you. */
 const focus = new THREE.Vector3();
 function frame(now: number): void {
+  // Safari can take the 3D view away without telling the page (no webglcontextlost): the HUD went on over a bare
+  // sky. Ask every frame, and put it back the same way.
+  if (renderer.getContext().isContextLost()) {
+    recoverLostView();
+    return;
+  }
   // On a 120 Hz screen every other refresh is skipped, for an even 60 (see perf.ts).
   // A frame with a size change waiting is never skipped, so the canvas is never left wiped.
   if (!isSoftwareGl && !pacer.tick(now) && !sizer.due) {
@@ -4899,6 +5046,13 @@ window.addEventListener("pagehide", () => saveSession());
 // title instead, so the page can never be stuck reopening a match that keeps crashing it.
 renderer.domElement.addEventListener("webglcontextlost", (e) => {
   e.preventDefault();
+  recoverLostView();
+});
+/** Set once the page is on its way to a reload, so a lost view is only acted on once. */
+let reloading = false;
+function recoverLostView(): void {
+  if (reloading) return;
+  reloading = true;
   const KEY = "flagcatch.glLostAt";
   let again = false;
   try {
@@ -4913,7 +5067,24 @@ renderer.domElement.addEventListener("webglcontextlost", (e) => {
     clearSession();
   } else saveSession();
   location.reload();
-});
+}
+
+/**
+ * A new Graphics level in the middle of a match: keep the match and open the page afresh at the new level, the same
+ * way the game opens when you come back to it. Rebuilding everything in place on top of a match already played (the
+ * island, every shader, High's passes and shadows) could leave an iPhone without its 3D view: the HUD kept going over
+ * a bare sky. A fresh page starts from nothing, as it does every time the game is opened at High.
+ * False (nothing done) when the match can't be kept: online, over, or not in a match; those rebuild in place.
+ */
+function reopenForGraphics(): boolean {
+  if (reloading || net || isSoftwareGl || match.over || leaving || (phase !== "play" && phase !== "countdown")) return false;
+  if (!saveSession()) return false;
+  reloading = true;
+  loading.show("Loading…");
+  // Let the loading screen paint before the page goes.
+  requestAnimationFrame(() => requestAnimationFrame(() => location.reload()));
+  return true;
+}
 
 // Phones only start sound after a touch, so wake audio on the first one.
 for (const kind of ["pointerup", "touchend", "keydown"]) {
@@ -4943,8 +5114,11 @@ const applySettings = () => {
   steady = new Steady();
   pacer.target = settings.batterySaver ? 30 : 60;
   sharpness.slowMs = slowFrame();
-  const rebuild = settings.graphics !== look.level || detectHoliday(settings.holiday) !== holidayWas;
-  if (rebuild && settingsBooted) loadMenu(rebuildForSettings);
+  const regraph = settings.graphics !== look.level;
+  const rebuild = regraph || detectHoliday(settings.holiday) !== holidayWas;
+  if (regraph && settingsBooted && reopenForGraphics()) {
+    // The page reopens at the new level, match and all.
+  } else if (rebuild && settingsBooted) loadMenu(rebuildForSettings);
   else rebuildForSettings();
   if (settings.dsMode !== dsWas) {
     dsWas = settings.dsMode;
@@ -4983,8 +5157,9 @@ const SESSION_PREFIX = "FC2:";
 /** Older than this, a match left behind is let go and the game opens on the title. */
 const SESSION_MAX_MS = 24 * 3600 * 1000;
 
-function saveSession(): void {
-  if (leaving || (phase !== "play" && phase !== "countdown") || match.over || net) return;
+/** Keeps the match for the page to reopen. True when it was written. */
+function saveSession(): boolean {
+  if (leaving || (phase !== "play" && phase !== "countdown") || match.over || net) return false;
   try {
     const bytes = encodeCheckpoint(match, {
       at: Date.now(),
@@ -5004,8 +5179,10 @@ function saveSession(): void {
       said,
     });
     localStorage.setItem(SESSION_KEY, SESSION_PREFIX + bytesToBase64(bytes));
+    return true;
   } catch {
     // Storage full or refused: the match just isn't kept.
+    return false;
   }
 }
 
