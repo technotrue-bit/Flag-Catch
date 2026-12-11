@@ -159,4 +159,36 @@ describe("flying a helicopter", () => {
     expect(me.rollT).toBe(0);
     expect(me.loopT).toBe(0);
   });
+
+  it("slowed down over dry ground, Down sets it down on its skids, where it sits; the stick lifts it back off", () => {
+    const m = alone("axolotl");
+    const me = m.players[0];
+    secs(m, 0.5);
+    secs(m, 2, stick(m, 0, 0, -1));
+    expect(me.onSurface).toBe(true);
+    expect(me.alt).toBe(0);
+    expect(me.y).toBeCloseTo(surfaceHeight(me.x, me.z), 5);
+    // Down there the stick turns it on its skids but doesn't slide it along.
+    const at = { x: me.x, z: me.z, h: me.heading };
+    secs(m, 0.3, stick(m, 1, 0));
+    expect(me.heading).not.toBeCloseTo(at.h, 2);
+    expect(Math.hypot(me.x - at.x, me.z - at.z)).toBeLessThan(0.01);
+    // Pushed forward, it lifts off, climbs back to cruising height and flies on.
+    secs(m, 1.5, stick(m, 0, 1));
+    expect(me.onSurface).toBe(false);
+    expect(me.alt).toBeCloseTo(tune.flyHeight, 5);
+    expect(me.speed).toBeGreaterThan(5);
+  });
+
+  it("can't set down while flying fast", () => {
+    const m = alone("axolotl");
+    const me = m.players[0];
+    // Down held while flying flat out: it stops at its cruising height.
+    secs(m, 2, () => {
+      const [dirX, dirZ, back] = heliStick(0, 1, me.heading, 0);
+      return { ...NO_INPUT, dirX, dirZ, back, climb: -1 };
+    });
+    expect(me.alt).toBe(tune.flyHeight);
+    expect(me.onSurface).toBe(false);
+  });
 });

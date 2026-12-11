@@ -213,6 +213,11 @@ export const tune = {
   heliBack: 0.45,
   heliRise: 5.5,
   heliSink: 6.5,
+  /**
+   * A helicopter slowed below heliLandSpeed (m/s) can sink under flyHeight and set down on its skids on dry ground,
+   * where it sits with its rotor idling. Pushing the stick lifts it back off to flyHeight; Up lifts it too.
+   */
+  heliLandSpeed: 2.5,
   /** Hits an animal can take; the last one knocks it out. */
   maxHits: 3,
   /** A hit that doesn't knock you out only makes you flinch. */
@@ -2393,7 +2398,10 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
         m.events.push({ kind: "stunt", x: p.x, y: p.y, z: p.z, player: p.id, move: "loop", dir: 1 });
       }
     }
-    fly(m, p, stunned || p.loopT > 0 ? 0 : clamp(input.climb ?? 0, -1, 1));
+    let climb = stunned || p.loopT > 0 ? 0 : clamp(input.climb ?? 0, -1, 1);
+    // A helicopter set down (or flying under its cruising height) lifts back up to it when the stick is pushed.
+    if (heli && !stunned && mag > 0.06 && p.alt < tune.flyHeight && climb <= 0) climb = 1;
+    fly(m, p, climb);
     if (act) {
       if (p.def.special === "glidedive") {
         // Glide Fish: over water only, Jump becomes Dive (2x speed boost winding down over 7s).
@@ -2552,7 +2560,8 @@ function steerHeli(m: Match, p: Player, input: Input, mag: number, back: boolean
     p.heading = wrapAngle(p.heading + clamp(wrapAngle(want - p.heading), -maxTurn, maxTurn));
     facing = Math.cos(wrapAngle(want - p.heading));
   }
-  const push = mag > 0.06 ? mag : 0;
+  // Set down, its skids hold it where it is (it can still swing round on them); it moves once it lifts off.
+  const push = mag > 0.06 && !p.onSurface ? mag : 0;
   const boost = p.cpu ? Math.max(1, (p.skill ?? m.tierSkills[p.team][p.mind.tier]).pace) : 1;
   const top = speedFor(m, p) * boost;
   const target = back ? -top * push * tune.heliBack * Math.max(0, facing) : top * push * Math.max(0.15, facing);
@@ -2567,7 +2576,9 @@ function fly(m: Match, p: Player, climb: number): void {
   const heli = isHeli(p.def);
   if (climb > 0.05) p.alt += climb * (heli ? tune.heliRise : tune.climbRate) * STEP;
   else if (climb < -0.05) p.alt += climb * (heli ? tune.heliSink : tune.diveRate) * STEP;
-  p.alt = clamp(skimming ? tune.flyHeight : p.alt, tune.flyHeight, Math.max(tune.flyHeight, top));
+  // A helicopter that has slowed down over dry ground can sink all the way and land; anything else stops at flyHeight.
+  const landable = heli && !m.field.isWater(p.x, p.z) && (p.onSurface || Math.abs(p.speed) < tune.heliLandSpeed);
+  p.alt = clamp(skimming ? tune.flyHeight : p.alt, landable ? 0 : tune.flyHeight, Math.max(tune.flyHeight, top));
   // Up and over in a loop: it rises to loopHeight at the top and comes back down to where it started.
   const rise = p.loopT > 0 ? tune.loopHeight * Math.sin(Math.PI * (1 - p.loopT / tune.loopTime)) : 0;
   const cruise = (skimming ? 0.85 : p.alt) + rise;
@@ -2588,6 +2599,16 @@ function fly(m: Match, p: Player, climb: number): void {
   if (p.vy < -7) p.swoopT = tune.swoopTime;
   else p.swoopT = Math.max(0, p.swoopT - STEP);
   p.y += p.vy * STEP;
+  if (landable && p.alt <= 0.01 && p.y <= surf + 0.25) {
+    // Down on its skids: it sits there, rotor idling, until told to lift off.
+    p.alt = 0;
+    p.y = surf;
+    p.vy = 0;
+    p.swoopT = 0;
+    p.onSurface = true;
+    p.floatLeft = 0;
+    return;
+  }
   if (p.y < surf + 0.2) {
     p.y = surf + 0.2;
     p.vy = Math.max(0, p.vy);

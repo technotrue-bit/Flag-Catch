@@ -11,7 +11,7 @@ import { allowedAnimals } from "./lineup";
 import { GAME_NAME } from "./brand";
 import { type Mood, buzz, distanceGain, moodTone, music, setWeatherAmbience, sfx, unlockAudio } from "./audio";
 import { Fx } from "./fx";
-import { TireCoat, Tracks, sprayStyle, wheelThrow } from "./spray";
+import { Surface, TireCoat, Tracks, sprayStyle, wheelThrow } from "./spray";
 import { DustRings } from "./wash";
 import { type DailyResult, type DeathMark, type FeedLine, type MatchStats, type TitleDaily, createHud } from "./hud";
 import { shortName, streakTitle } from "./streaks";
@@ -312,6 +312,10 @@ interface PlayerView {
   treads: Float32Array;
   /** A helicopter's dust ring's streaks, turning with its rotor. */
   washSpin?: number;
+  /** A helicopter's rotor power, 0 to 1: it spools down to an idle once set down and back up to lift off. */
+  rotorPow?: number;
+  /** Whether a helicopter was down on its skids last frame, for the puff of dust as it touches down. */
+  washLanded?: boolean;
   /** Snow, sand or mud built up on its tires (wheeled rides only). */
   coat: TireCoat | null;
   /** Spring speeds for the bank, lean and squash, so they overshoot and settle. */
@@ -2728,6 +2732,10 @@ function wheelSpray(v: PlayerView, p: Match["players"][number], at: { x: number;
   if (v.coat && r.root.visible) v.coat.paint();
 }
 
+/** A set-down helicopter's rotor idles at this share of its flying power. */
+const HELI_IDLE = 0.3;
+const approach = (from: number, to: number, step: number) => (from < to ? Math.min(to, from + step) : Math.max(to, from - step));
+
 /** Downwash reaches the ground from this high (m over it); nearer, it blasts harder and wider. */
 const WASH_REACH = 10;
 /** The scorch of blown ground under a helicopter is stamped each time it moves this far (m). */
@@ -2743,16 +2751,19 @@ function rotorWash(v: PlayerView, p: Match["players"][number], at: { x: number; 
   const water = isWater(at.x, at.z);
   const gy = water ? WATER_Y : surfaceHeight(at.x, at.z);
   const over = at.y - gy;
-  // 1 at the lowest a flyer goes, 0 at the wash's reach.
-  const s = Math.max(0, Math.min(1, (WASH_REACH - over) / (WASH_REACH - tune.flyHeight)));
-  if (s <= 0) {
+  // 1 at the lowest a flyer cruises, 0 at the wash's reach, a little more still coming in to land; all of it scaled
+  // by how hard the rotor is turning (an idling rotor on the ground barely stirs the dust).
+  const s = Math.max(0, Math.min(1.25, (WASH_REACH - over) / (WASH_REACH - tune.flyHeight))) * (v.rotorPow ?? 1);
+  const touchdown = p.onSurface && !v.washLanded;
+  v.washLanded = p.onSurface;
+  if (s <= 0.02) {
     v.treads.fill(NaN);
     return;
   }
   const wet = match.weather.rain > 0.15 && match.world.liquid !== "lava";
   const kind = water ? (match.world.liquid === "lava" ? "lava" : "water") : world.surface(at.x, at.z, groundColor);
   const style = sprayStyle(kind, wet);
-  // The blown circle: about 1.5 m across high up, near 9 m right down low.
+  // The blown circle: about 1.5 m across high up, near 9 m right down low, wider still landing and lifting off.
   const radius = 0.8 + 3.6 * s * s;
   // The blown circle itself, tilted to the slope, its streaks wheeling round with the rotor.
   if (!water || match.world.liquid !== "lava") {
@@ -2763,6 +2774,11 @@ function rotorWash(v: PlayerView, p: Match["players"][number], at: { x: number; 
     washNormal.normalize();
     v.washSpin = (v.washSpin ?? 0) + dt * (3 + 5 * s);
     dustRings.add(at.x, gy, at.z, washNormal, radius * 1.25, s, v.washSpin, washColor);
+    if (kind === Surface.Grass) {
+      // The grass under it pressed flat and shining in bands that roll outward, a little wider than the dust.
+      grassSheen.set(match.world.palette.grassLow).lerp(WHITE_SRGB, 0.45);
+      dustRings.add(at.x, gy, at.z, washNormal, radius * 1.45, Math.min(1, s) * 0.9, v.washSpin, grassSheen, true);
+    }
   }
   // The trail of blown ground: a strip as wide as the circle's middle, stronger the lower it flies.
   if (dist < 40 && style.track !== null) {
@@ -2791,6 +2807,8 @@ function rotorWash(v: PlayerView, p: Match["players"][number], at: { x: number; 
   const amount = fx.amount * Math.max(0, 1 - dist / 45) * Math.max(0, 1 - fx.load * 0.8);
   const want = (water ? 40 : 26 + style.rate * 4) * s * amount * dt;
   let n = Math.floor(want) + (Math.random() < want % 1 ? 1 : 0);
+  // Touching down, the last of the blast throws one big puff out round its skids.
+  if (touchdown && !water) n += Math.round(36 * amount);
   const size = (water ? 0.22 : Math.max(0.16, style.size * 1.3)) * (0.8 + s * 0.6);
   for (; n > 0; n--) {
     const a = Math.random() * Math.PI * 2;
@@ -2807,6 +2825,7 @@ function rotorWash(v: PlayerView, p: Match["players"][number], at: { x: number; 
 }
 const WHITE_LINEAR = new THREE.Color().setHex(0xffffff, THREE.LinearSRGBColorSpace);
 const washColor = new THREE.Color();
+const grassSheen = new THREE.Color();
 const washNormal = new THREE.Vector3();
 const WHITE_SRGB = new THREE.Color(0xffffff);
 
@@ -3052,8 +3071,10 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
 
   for (const w of r.wheels) w.rotation.x += p.speed * dt * 2.5;
   if (r.rotors) {
-    // Spun up in the air, harder as it pulls forward or climbs.
-    const spin = p.onSurface ? 14 : 32 + 8 * moving + Math.max(0, Math.min(6, p.vy));
+    // Spun up in the air, harder as it pulls forward or climbs; set down, it spools down to an idle (and back up to
+    // lift off), which rotorWash's dust follows.
+    const pow = isHeli(p.def) ? (v.rotorPow = approach(v.rotorPow ?? 1, p.onSurface ? HELI_IDLE : 1, dt * 1.4)) : p.onSurface ? HELI_IDLE : 1;
+    const spin = (32 + 8 * moving * pow + Math.max(0, Math.min(6, p.vy))) * pow;
     for (const rot of r.rotors) rot.rotation.y += dt * spin;
   }
   if (r.tailRotor) r.tailRotor.rotation.x += dt * 38;

@@ -2,7 +2,8 @@
  * The blown-dust circle on the ground under a low helicopter: a soft ring of dust racing outward from the spot under
  * its rotor, wide and thick right down low, shrinking and fading as it climbs. One instanced quad per helicopter,
  * lying on the ground and tilted to the slope, drawn by a small shader (no texture): a hazy middle, a thicker rim
- * where the dust piles up, and streaks that wheel round with the rotor.
+ * where the dust piles up, and streaks that wheel round with the rotor. Over grass a second ring shows the grass
+ * pressed flat: bright bands rolling outward, as downwash does to a lawn.
  *
  * It is always in the scene with at least one (invisible) quad, so warmShaders builds its shader before a match.
  */
@@ -14,6 +15,8 @@ const VERT = /* glsl */ `
 attribute float aFade;
 attribute float aSpin;
 attribute vec3 aColor;
+attribute float aKind;
+varying float vKind;
 varying vec2 vUv;
 varying float vFade;
 varying float vSpin;
@@ -23,6 +26,7 @@ void main() {
   vFade = aFade;
   vSpin = aSpin;
   vColor = aColor;
+  vKind = aKind;
   gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
 }
 `;
@@ -32,6 +36,7 @@ varying vec2 vUv;
 varying float vFade;
 varying float vSpin;
 varying vec3 vColor;
+varying float vKind;
 void main() {
   float d = length(vUv);
   if (d > 1.0) discard;
@@ -42,6 +47,13 @@ void main() {
   // Streaks that wheel round with the rotor, and break up the rim.
   float streak = 0.65 + 0.35 * sin(a * 7.0 + vSpin + d * 9.0) * sin(a * 3.0 - vSpin * 0.6);
   float alpha = (rim * streak + haze) * vFade;
+  if (vKind > 0.5) {
+    // Grass pressed flat by the blast catches the light: bright bands that roll outward from under the rotor,
+    // brushed into streaks, fading toward the edge.
+    float waves = 0.5 + 0.5 * sin(d * 15.0 - vSpin * 2.2);
+    float brush = 0.6 + 0.4 * sin(a * 23.0 + d * 4.0);
+    alpha = waves * waves * brush * (1.0 - smoothstep(0.55, 1.0, d)) * smoothstep(0.05, 0.25, d) * vFade * 0.75;
+  }
   gl_FragColor = vec4(vColor, alpha * 0.75);
 }
 `;
@@ -51,6 +63,7 @@ export class DustRings {
   private fade: THREE.InstancedBufferAttribute;
   private spin: THREE.InstancedBufferAttribute;
   private color: THREE.InstancedBufferAttribute;
+  private kind: THREE.InstancedBufferAttribute;
   private dummy = new THREE.Object3D();
   private up = new THREE.Vector3(0, 1, 0);
   private n = 0;
@@ -62,10 +75,12 @@ export class DustRings {
     this.fade = new THREE.InstancedBufferAttribute(new Float32Array(MAX), 1);
     this.spin = new THREE.InstancedBufferAttribute(new Float32Array(MAX), 1);
     this.color = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 3), 3);
-    for (const a of [this.fade, this.spin, this.color]) a.setUsage(THREE.DynamicDrawUsage);
+    this.kind = new THREE.InstancedBufferAttribute(new Float32Array(MAX), 1);
+    for (const a of [this.fade, this.spin, this.color, this.kind]) a.setUsage(THREE.DynamicDrawUsage);
     geo.setAttribute("aFade", this.fade);
     geo.setAttribute("aSpin", this.spin);
     geo.setAttribute("aColor", this.color);
+    geo.setAttribute("aKind", this.kind);
     const mat = new THREE.ShaderMaterial({
       vertexShader: VERT,
       fragmentShader: FRAG,
@@ -90,9 +105,10 @@ export class DustRings {
 
   /**
    * One ring `radius` across centered at (x, y, z) on ground whose slope's normal is `normal`, `fade` 0 to 1
-   * (how thick the dust is), `spin` the streaks' turn, `col` the dust's color.
+   * (how thick the dust is), `spin` the streaks' turn, `col` the dust's color. `grass`: instead of dust, the sheen
+   * of grass blown flat, in bands rolling outward.
    */
-  add(x: number, y: number, z: number, normal: THREE.Vector3, radius: number, fade: number, spin: number, col: THREE.Color): void {
+  add(x: number, y: number, z: number, normal: THREE.Vector3, radius: number, fade: number, spin: number, col: THREE.Color, grass = false): void {
     if (this.n >= MAX || fade <= 0.01) return;
     const i = this.n++;
     const d = this.dummy;
@@ -103,6 +119,7 @@ export class DustRings {
     this.mesh.setMatrixAt(i, d.matrix);
     this.fade.setX(i, Math.min(1, fade));
     this.spin.setX(i, spin);
+    this.kind.setX(i, grass ? 1 : 0);
     // The shader writes its color as is, so hand it the sRGB values the screen shows.
     col.getRGB(this.rgb, THREE.SRGBColorSpace);
     this.color.setXYZ(i, this.rgb.r, this.rgb.g, this.rgb.b);
@@ -123,5 +140,6 @@ export class DustRings {
     this.fade.needsUpdate = true;
     this.spin.needsUpdate = true;
     this.color.needsUpdate = true;
+    this.kind.needsUpdate = true;
   }
 }
