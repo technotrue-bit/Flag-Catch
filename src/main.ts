@@ -3269,6 +3269,12 @@ let last = performance.now();
 /** Your animal's drawn position, for see-through trees and the shadows round you. */
 const focus = new THREE.Vector3();
 function frame(now: number): void {
+  // Safari can take the 3D view away without telling the page (no webglcontextlost): the HUD went on over a bare
+  // sky. Ask every frame, and put it back the same way.
+  if (renderer.getContext().isContextLost()) {
+    recoverLostView();
+    return;
+  }
   // On a 120 Hz screen every other refresh is skipped, for an even 60 (see perf.ts).
   // A frame with a size change waiting is never skipped, so the canvas is never left wiped.
   if (!isSoftwareGl && !pacer.tick(now) && !sizer.due) {
@@ -4895,6 +4901,13 @@ window.addEventListener("pagehide", () => saveSession());
 // title instead, so the page can never be stuck reopening a match that keeps crashing it.
 renderer.domElement.addEventListener("webglcontextlost", (e) => {
   e.preventDefault();
+  recoverLostView();
+});
+/** Set once the page is on its way to a reload, so a lost view is only acted on once. */
+let reloading = false;
+function recoverLostView(): void {
+  if (reloading) return;
+  reloading = true;
   const KEY = "flagcatch.glLostAt";
   let again = false;
   try {
@@ -4909,7 +4922,24 @@ renderer.domElement.addEventListener("webglcontextlost", (e) => {
     clearSession();
   } else saveSession();
   location.reload();
-});
+}
+
+/**
+ * A new Graphics level in the middle of a match: keep the match and open the page afresh at the new level, the same
+ * way the game opens when you come back to it. Rebuilding everything in place on top of a match already played (the
+ * island, every shader, High's passes and shadows) could leave an iPhone without its 3D view: the HUD kept going over
+ * a bare sky. A fresh page starts from nothing, as it does every time the game is opened at High.
+ * False (nothing done) when the match can't be kept: online, over, or not in a match; those rebuild in place.
+ */
+function reopenForGraphics(): boolean {
+  if (reloading || net || isSoftwareGl || match.over || leaving || (phase !== "play" && phase !== "countdown")) return false;
+  if (!saveSession()) return false;
+  reloading = true;
+  loading.show("Loading…");
+  // Let the loading screen paint before the page goes.
+  requestAnimationFrame(() => requestAnimationFrame(() => location.reload()));
+  return true;
+}
 
 // Phones only start sound after a touch, so wake audio on the first one.
 for (const kind of ["pointerup", "touchend", "keydown"]) {
@@ -4939,8 +4969,11 @@ const applySettings = () => {
   steady = new Steady();
   pacer.target = settings.batterySaver ? 30 : 60;
   sharpness.slowMs = slowFrame();
-  const rebuild = settings.graphics !== look.level || detectHoliday(settings.holiday) !== holidayWas;
-  if (rebuild && settingsBooted) loadMenu(rebuildForSettings);
+  const regraph = settings.graphics !== look.level;
+  const rebuild = regraph || detectHoliday(settings.holiday) !== holidayWas;
+  if (regraph && settingsBooted && reopenForGraphics()) {
+    // The page reopens at the new level, match and all.
+  } else if (rebuild && settingsBooted) loadMenu(rebuildForSettings);
   else rebuildForSettings();
   if (settings.dsMode !== dsWas) {
     dsWas = settings.dsMode;
@@ -4979,8 +5012,9 @@ const SESSION_PREFIX = "FC2:";
 /** Older than this, a match left behind is let go and the game opens on the title. */
 const SESSION_MAX_MS = 24 * 3600 * 1000;
 
-function saveSession(): void {
-  if (leaving || (phase !== "play" && phase !== "countdown") || match.over || net) return;
+/** Keeps the match for the page to reopen. True when it was written. */
+function saveSession(): boolean {
+  if (leaving || (phase !== "play" && phase !== "countdown") || match.over || net) return false;
   try {
     const bytes = encodeCheckpoint(match, {
       at: Date.now(),
@@ -5000,8 +5034,10 @@ function saveSession(): void {
       said,
     });
     localStorage.setItem(SESSION_KEY, SESSION_PREFIX + bytesToBase64(bytes));
+    return true;
   } catch {
     // Storage full or refused: the match just isn't kept.
+    return false;
   }
 }
 
