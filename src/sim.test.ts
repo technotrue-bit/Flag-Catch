@@ -850,7 +850,9 @@ describe("team plans and specialties", () => {
 
   it("each animal leans to the job its style is made for", () => {
     const time: Record<string, Record<string, number>> = {};
-    for (const seed of [1, 2, 3, 4]) {
+    // 8 matches, not 4, with the same bars: 4 let one seeded run of luck dip hunters under their bar (0.099 for 0.1)
+    // while 16 still showed a lead of 0.17 (Devin's call, PR #59).
+    for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
       const m = capture(seed);
       while (!m.over) {
         step(m, NO_INPUT);
@@ -868,7 +870,7 @@ describe("team plans and specialties", () => {
     expect(share("raider", "raid")).toBeGreaterThan(share("guardian", "raid") + 0.2);
     expect(share("guardian", "guard")).toBeGreaterThan(share("raider", "guard") + 0.15);
     expect(share("hunter", "hunt")).toBeGreaterThan(share("raider", "hunt") + 0.1);
-  }, 20000);
+  }, 60000);
 
   it("every style has an animal, and every animal a style", () => {
     const styles = new Set(ANIMAL_IDS.map((id) => ANIMALS[id].style));
