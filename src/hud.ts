@@ -5,7 +5,7 @@
  * Settings, How to play and the results card.
  * Big, soft and tucked into the corners so the middle stays clear.
  */
-import { ANIMALS, ANIMAL_IDS, type AnimalDef, STYLE_NAMES, canBoost, isMedicAnimal } from "./animals";
+import { ANIMALS, ANIMAL_IDS, type AnimalDef, STYLE_NAMES, canBoost, isHeli, isMedicAnimal } from "./animals";
 import { GAME_NAME } from "./brand";
 import { type Controls, type Device, keyBinds, padBinds } from "./input";
 import { ACTIONS, ACTION_NAMES, type Action, DEFAULT_KEYS, DEFAULT_PAD, keyLabel, padLabel, rebind } from "./binds";
@@ -1397,6 +1397,8 @@ export function createHud(controls: Controls): Hud {
   const loopBtn = el("div", "fc-btn fc-loop fly", pad);
   let shownRoll = "";
   let shownLoop = "";
+  // A helicopter's two buttons are held UP (where LOOP is) and DOWN (where ROLL is) instead: it rises and sinks.
+  let heliPad = false;
   // Planes only: hold to boost; the button fills and drains as its meter.
   const boostBtn = el("div", "fc-btn fc-boost fly", pad);
   boostBtn.innerHTML = "<b>&#187;</b>BOOST";
@@ -1495,8 +1497,16 @@ export function createHud(controls: Controls): Hud {
   press(towerBtn, () => (controls.towerQueued = true), () => {});
   press(dive, () => controls.setButtonDive(true), () => controls.setButtonDive(false));
   press(item, () => (controls.itemQueued = true), () => {});
-  press(rollBtn, () => (controls.rollQueued = 2), () => {});
-  press(loopBtn, () => (controls.loopQueued = true), () => {});
+  press(
+    rollBtn,
+    () => (heliPad ? controls.setButtonLift(-1) : (controls.rollQueued = 2)),
+    () => controls.setButtonLift(0),
+  );
+  press(
+    loopBtn,
+    () => (heliPad ? controls.setButtonLift(1) : (controls.loopQueued = true)),
+    () => controls.setButtonLift(0),
+  );
   press(boostBtn, () => controls.setButtonBoost(true), () => controls.setButtonBoost(false));
   press(medicBtn, () => (controls.plantQueued = true), () => {});
 
@@ -2076,7 +2086,7 @@ export function createHud(controls: Controls): Hud {
           ["SPECIALS", "#f0820f", "Mammoth's TRUNK, Lion's ROAR, Glide Fish's ESCORT and Axolotl's HEAL FLAG fill up as they recharge: use them when rivals are close."],
           ["MEDIC", "#3cbf7a", "Axolotl is the only medic: a heal beam, a Heal Flag and a heal cluster bomb. Glide Fish dives under water and brings mini fish."],
           ["HEARTS & CROWN", "#ff9f1c", "Hearts grow back over time and each knockout heals ½ heart. Knock out the crown leader for 4s of speed and faster fire."],
-          ["REVERSE & FLY", "#8a74d6", "Pull the stick straight back to reverse, still facing ahead. Flyers never stop: stick up climbs, down dives (a swoop!), left and right turn. ROLL dodges shots, LOOP shakes a chaser."],
+          ["REVERSE & FLY", "#8a74d6", "Pull the stick straight back to reverse, still facing ahead. Flyers never stop: stick up climbs, down dives (a swoop!), left and right turn. ROLL dodges shots, LOOP shakes a chaser. The Heli Axolotl flies like a helicopter: stick up flies forward, down backs up, left and right spin it round, let go to hover; hold UP and DOWN to rise and sink, and stop and hold DOWN to land (push the stick to lift off)."],
           [
             "KEYS & PAD",
             "#2b2340",
@@ -2944,8 +2954,26 @@ export function createHud(controls: Controls): Hud {
           }
           return html + bg;
         };
-        shownRoll = ring(rollBtn, me.rollCd, tune.rollCooldown, "#4a9be0", "ROLL", shownRoll);
-        shownLoop = ring(loopBtn, me.loopCd, tune.loopCooldown, "#8a74d6", "LOOP", shownLoop);
+        if (isHeli(me.def)) {
+          // Held, not reloading: no rings.
+          const lit = (node: HTMLElement, html: string, col: string, shown: string): string => {
+            if (html + col !== shown) {
+              node.innerHTML = html;
+              node.style.background = col;
+              badge(node);
+            }
+            return html + col;
+          };
+          shownRoll = lit(rollBtn, "<b>&#9660;</b>DOWN", "#4a9be0", shownRoll);
+          shownLoop = lit(loopBtn, "<b>&#9650;</b>UP", "#8a74d6", shownLoop);
+        } else {
+          shownRoll = ring(rollBtn, me.rollCd, tune.rollCooldown, "#4a9be0", "ROLL", shownRoll);
+          shownLoop = ring(loopBtn, me.loopCd, tune.loopCooldown, "#8a74d6", "LOOP", shownLoop);
+        }
+      }
+      if (heliPad !== (flyer && isHeli(me.def))) {
+        heliPad = !heliPad;
+        controls.setButtonLift(0);
       }
       const plane = canBoost(me.def) && me.out <= 0;
       pad.classList.toggle("plane", plane);

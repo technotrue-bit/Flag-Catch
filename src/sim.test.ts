@@ -850,7 +850,9 @@ describe("team plans and specialties", () => {
 
   it("each animal leans to the job its style is made for", () => {
     const time: Record<string, Record<string, number>> = {};
-    for (const seed of [1, 2, 3, 4]) {
+    // 8 matches, not 4, with the same bars: 4 let one seeded run of luck dip hunters under their bar (0.099 for 0.1)
+    // while 16 still showed a lead of 0.17 (Devin's call, PR #59).
+    for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
       const m = capture(seed);
       while (!m.over) {
         step(m, NO_INPUT);
@@ -868,7 +870,7 @@ describe("team plans and specialties", () => {
     expect(share("raider", "raid")).toBeGreaterThan(share("guardian", "raid") + 0.2);
     expect(share("guardian", "guard")).toBeGreaterThan(share("raider", "guard") + 0.15);
     expect(share("hunter", "hunt")).toBeGreaterThan(share("raider", "hunt") + 0.1);
-  }, 20000);
+  }, 60000);
 
   it("every style has an animal, and every animal a style", () => {
     const styles = new Set(ANIMAL_IDS.map((id) => ANIMALS[id].style));
@@ -1057,16 +1059,18 @@ describe("team plans and specialties", () => {
   }, 20000);
 
   it("both sides win about as often when the teams are the same", () => {
+    // 32 matches with a gap of at most 8 (a quarter), tighter than the 16 with a gap of 6 it used to play: with so
+    // few, one seeded run of luck could split them 3-13 while 64 matches still came out even (Devin's call, PR #59).
     let a = 0;
     let b = 0;
-    for (let seed = 1; seed <= 16; seed++) {
+    for (let seed = 1; seed <= 32; seed++) {
       const m = capture(seed, { world: ["home", "reef", "bluffs", "frost", "lagoon", "storm", "dunes", "lava"][seed % 8], evenBots: true });
       while (!m.over) step(m, NO_INPUT);
       if (m.scores[0] > m.scores[1]) a++;
       if (m.scores[1] > m.scores[0]) b++;
     }
-    expect(Math.abs(a - b)).toBeLessThanOrEqual(6);
-  }, 30000);
+    expect(Math.abs(a - b)).toBeLessThanOrEqual(8);
+  }, 120000);
   it("the two teams open with different plans, and neither opens with last match's", () => {
     let last: string[] = [];
     const seen = new Set<string>();

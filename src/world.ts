@@ -49,6 +49,7 @@ import { type BiomeChristmasProfile, type HolidayTheme, christmasProfileFor } fr
 import type { WeatherState } from "./weather";
 import { TreeLife, type TreeMover } from "./treelife";
 import { Surface } from "./spray";
+import { isHeli } from "./animals";
 
 export interface World {
   /**
@@ -2115,14 +2116,15 @@ function buildGrass(match: Match, rng: () => number, P: WorldPalette, def: World
   geo.setAttribute("normal", new THREE.Float32BufferAttribute(new Array(positions.length / 3).fill([0, 1, 0]).flat(), 3));
   const time = { value: 0 };
   const wind = { value: 1 };
-  const actors = { value: Array.from({ length: GRASS_ACTORS }, () => new THREE.Vector3(1e5, 0, 1e5)) };
+  // Each: where an animal is (xyz), and w how hard a helicopter's rotor blasts the ground under it (0 for the rest).
+  const actors = { value: Array.from({ length: GRASS_ACTORS }, () => new THREE.Vector4(1e5, 0, 1e5, 0)) };
   const mat = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP, side: THREE.DoubleSide });
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = time;
     shader.uniforms.uWind = wind;
     shader.uniforms.uActors = actors;
     shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", `#include <common>\nuniform float uTime;\nuniform float uWind;\nuniform vec3 uActors[${GRASS_ACTORS}];`)
+      .replace("#include <common>", `#include <common>\nuniform float uTime;\nuniform float uWind;\nuniform vec4 uActors[${GRASS_ACTORS}];`)
       .replace(
         "#include <begin_vertex>",
         `#include <begin_vertex>
@@ -2134,7 +2136,22 @@ function buildGrass(match: Match, rng: () => number, P: WorldPalette, def: World
           for (int i = 0; i < ${GRASS_ACTORS}; i++) {
             vec2 delta = at.xz - uActors[i].xz;
             float dist = length(delta);
-            if (dist < 2.6 && dist > 0.001) {
+            float wash = uActors[i].w;
+            if (wash > 0.0) {
+              // A helicopter's downwash: the grass under it is blown flat outward from the spot below the rotor, in a
+              // circle that's wider and flatter the lower it flies, and thrashes in the blast as the gusts roll out.
+              float reach = 1.2 + 5.0 * wash * wash;
+              if (dist < reach) {
+                float k = 1.0 - dist / reach;
+                float blow = k * sqrt(k) * min(wash, 1.25) * position.y;
+                float thrash = 1.0 + 0.35 * sin(uTime * 26.0 + dist * 5.0 + at.x * 3.1) * sin(uTime * 11.0 - dist * 2.3);
+                vec2 dir = dist > 0.001 ? delta / dist : vec2(0.0, 1.0);
+                // Right under it the blades are pressed straight down rather than out.
+                float under = 1.0 - smoothstep(0.0, 0.9, dist);
+                transformed.xz += dir * blow * 1.05 * thrash * (1.0 - under * 0.7);
+                transformed.y -= blow * (0.45 + 0.35 * under);
+              }
+            } else if (dist < 2.6 && dist > 0.001) {
               float push = (1.0 - dist / 2.6);
               push = push * push * 0.95 * position.y;
               vec2 dir = delta / dist;
@@ -2185,7 +2202,7 @@ function buildGrass(match: Match, rng: () => number, P: WorldPalette, def: World
     group.add(mesh);
     batches.push({ mesh, x: (cx + 0.5) * GRASS_CHUNK, z: (cz + 0.5) * GRASS_CHUNK });
   }
-  const near: Array<{ x: number; y: number; z: number; d: number }> = [];
+  const near: Array<{ x: number; y: number; z: number; w: number; d: number }> = [];
   return {
     group,
     update(t, m, cam) {
@@ -2196,13 +2213,16 @@ function buildGrass(match: Match, rng: () => number, P: WorldPalette, def: World
         for (const p of m.players) {
           if (p.out > 0) continue;
           const d = Math.hypot(p.x - cam.x, p.z - cam.z);
-          if (d < GRASS_RANGE + 4) near.push({ x: p.x, y: p.y, z: p.z, d: p.id === 0 ? -1 : d });
+          // A helicopter blasts the grass from up to 10 m up (harder the lower, an idling one on the ground barely).
+          const w = isHeli(p.def) ? Math.max(1e-4, Math.min(1.25, (10 - p.alt) / (10 - 2.2)) * (p.onSurface ? 0.3 : 1)) : 0;
+          // Its wide circle of grass counts for more than one animal's few tufts, so it's among the first picked.
+          if (d < GRASS_RANGE + 8) near.push({ x: p.x, y: p.y, z: p.z, w, d: p.id === 0 ? -1 : w > 0 ? d * 0.5 : d });
         }
         near.sort((a, b) => a.d - b.d);
         for (let i = 0; i < GRASS_ACTORS; i++) {
           const a = near[i];
-          if (a) actors.value[i].set(a.x, a.y, a.z);
-          else actors.value[i].set(1e5, 0, 1e5);
+          if (a) actors.value[i].set(a.x, a.y, a.z, a.w);
+          else actors.value[i].set(1e5, 0, 1e5, 0);
         }
         const reach = GRASS_RANGE + GRASS_CHUNK * 0.71;
         for (const b of batches) b.mesh.visible = Math.hypot(b.x - cam.x, b.z - cam.z) < reach;

@@ -5,7 +5,9 @@
  * those are Bomb and Fire (held for the confetti gun). Pulling the stick
  * straight back reverses (see reverseStick). Flyers steer like a plane
  * instead (see flyStick): always flying forward, stick up and down climbs
- * and dives, left and right turns.
+ * and dives, left and right turns. Helicopters fly like helicopters (see
+ * heliStick): stick up flies forward, down backs up, left and right spin it
+ * round on the spot, let go and it hovers; UP and DOWN set its height.
  * Left handed players can swap the sides in Settings.
  *
  * Keys and pad buttons go through binds.ts, so they can be moved. A pad's
@@ -47,6 +49,13 @@ export interface Controls {
   /** The on-screen Jump button calls this; keys and button combine. */
   setButtonJump(down: boolean): void;
   setButtonDive(down: boolean): void;
+  /**
+   * Helicopters: held height, 1 to rise, -1 to sink, 0 to hold. From the on-screen UP and DOWN buttons (which stand
+   * where ROLL and LOOP do for other flyers), the LOOP and ROLL keys held (V up, C down), or a pad's right stick.
+   */
+  lift: number;
+  /** The on-screen UP (1) and DOWN (-1) buttons, held; 0 when let go. */
+  setButtonLift(dir: number): void;
   /**
    * Flyers: set by a tap on ROLL (C, L3) to 2 (the game picks the side from the stick), or by a flick of a pad's
    * right stick to 1 (right) or -1 (left); the game clears it once used.
@@ -174,6 +183,11 @@ export function createControls(surface: HTMLElement): Controls {
     },
     rollQueued: 0,
     loopQueued: false,
+    lift: 0,
+    setButtonLift(dir: number) {
+      buttonLift = dir;
+      combine();
+    },
     boost: false,
     setButtonBoost(down: boolean) {
       buttonBoost = down;
@@ -215,6 +229,9 @@ export function createControls(surface: HTMLElement): Controls {
   let padFire = false;
   let padDive = false;
   let padBoard = false;
+  let buttonLift = 0;
+  let keyLift = 0;
+  let padLift = 0;
   let padSteering = false;
   let padPrev: boolean[] = [];
   let navHeld: Dir | null = null;
@@ -228,6 +245,7 @@ export function createControls(surface: HTMLElement): Controls {
     c.fire = keyFire || buttonFire || padFire;
     c.dive = keyDive || buttonDive || padDive;
     c.boardHeld = keyBoard || padBoard;
+    c.lift = Math.max(-1, Math.min(1, buttonLift || keyLift || padLift));
     c.boost = buttonBoost || padBoost;
   };
 
@@ -357,7 +375,9 @@ export function createControls(surface: HTMLElement): Controls {
     buttonJump = false;
     buttonFire = false;
     buttonDive = false;
+    buttonLift = 0;
     padJump = padFire = padDive = padBoard = padBoost = false;
+    padLift = 0;
     syncKeys();
   };
   window.addEventListener("blur", clearAll);
@@ -385,6 +405,7 @@ export function createControls(surface: HTMLElement): Controls {
     keyFire = held("fire");
     keyDive = held("dive");
     keyBoard = held("board");
+    keyLift = (held("loop") ? 1 : 0) - (held("roll") ? 1 : 0);
     combine();
   }
 
@@ -405,6 +426,7 @@ export function createControls(surface: HTMLElement): Controls {
       if (padPrev.length) {
         padPrev = [];
         padJump = padFire = padDive = padBoard = padBoost = false;
+        padLift = 0;
         combine();
       }
       return;
@@ -441,6 +463,7 @@ export function createControls(surface: HTMLElement): Controls {
         padSteering = false;
       }
       padJump = padFire = padDive = padBoard = padBoost = false;
+      padLift = 0;
       combine();
       let dir: Dir | null = dy > 0 ? "up" : dy < 0 ? "down" : dx > 0 ? "right" : dx < 0 ? "left" : null;
       if (!dir && mag > 0.55) dir = Math.abs(lx) > Math.abs(ly) ? (lx > 0 ? "right" : "left") : ly > 0 ? "down" : "up";
@@ -516,6 +539,8 @@ export function createControls(surface: HTMLElement): Controls {
     if (fb && !flickBack) c.loopQueued = true;
     flickX = fx;
     flickBack = fb;
+    // Helicopters: the right stick up rises, down sinks; or hold the LOOP (up) and ROLL (down) buttons.
+    padLift = ry < -0.35 ? 1 : ry > 0.35 ? -1 : (held("loop") ? 1 : 0) - (held("roll") ? 1 : 0);
     // Pushed up and held: boost.
     padBoost = ry < -0.7;
     combine();
@@ -551,4 +576,29 @@ export function flyStick(steerX: number, steerY: number, heading: number, turnSt
   const want = heading - turn * turnStep;
   const climb = Math.abs(sy) < 0.2 ? 0 : (sy - Math.sign(sy) * 0.2) / 0.8;
   return [Math.sin(want), Math.cos(want), climb];
+}
+
+/** heliStick's push for a turn on the spot (the sim turns a helicopter for any push over 0.01, and moves it over 0.06). */
+export const HELI_YAW_ONLY = 0.04;
+/** The least push that moves a helicopter: just past the stick's dead zone it creeps. */
+export const HELI_CREEP = 0.08;
+
+/**
+ * A helicopter's stick: stick up flies forward (the further, the faster), down backs up slowly, left and right yaw it
+ * round (on the spot when hovering, so it turns far tighter than a plane), and let go it slows to a hover and sits
+ * there. Returns the world direction for the sim (its length is the throttle; a bare turn is a sliver of a push,
+ * under the speed the sim moves for) and whether it's backing up. `yawStep` is how far it can turn in one step.
+ * `invert` flips both ways, like flyStick. Pure, so the tests can run it.
+ */
+export function heliStick(steerX: number, steerY: number, heading: number, yawStep: number, invert = false): [number, number, boolean] {
+  const flip = invert ? -1 : 1;
+  const sx = Math.max(-1, Math.min(1, steerX * flip));
+  const sy = Math.max(-1, Math.min(1, steerY * flip));
+  const turn = Math.abs(sx) < 0.1 ? 0 : (sx - Math.sign(sx) * 0.1) / 0.9;
+  const want = heading - turn * yawStep;
+  const push = Math.abs(sy) < 0.18 ? 0 : (sy - Math.sign(sy) * 0.18) / 0.82;
+  const back = push < 0;
+  const mag = push ? Math.max(HELI_CREEP, Math.abs(push)) : turn ? HELI_YAW_ONLY : 0;
+  const s = back ? -1 : 1;
+  return [Math.sin(want) * mag * s, Math.cos(want) * mag * s, back];
 }
