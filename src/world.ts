@@ -5,7 +5,7 @@
 import * as THREE from "three";
 import { groundTexture, worldTexture } from "./texfilter";
 import { DITHER_GLSL, ditherByOpacity } from "./dither";
-import { type Daytime, lightFor } from "./daytime";
+import { type Daytime, lightFor, matteLight } from "./daytime";
 import { buildWildlife } from "./wildlife";
 import { ATMO, SUN_DIR, atmosphereFor, setAtmosphere } from "./atmos";
 import { type Splashes, rainSplashes, rainStreaks } from "./rain";
@@ -71,6 +71,12 @@ export interface World {
   readonly shade: Bake | null;
   /** The sun's strength against a clear midday's (less in rain, dusk and at night), for the soft shadows. */
   readonly sunPower: number;
+  /**
+   * The light on pale, matte stuff just above open ground this moment (blown dust), as a linear multiplier into
+   * `out`: about 1 at a clear midday, warm at sunset, dim and blue under the moon, duller in rain, bright for a moment
+   * when lightning lands. For effects drawn without the scene's lights, so they sit in its light instead of glowing.
+   */
+  light(out: THREE.Color): THREE.Color;
   /** How much of a real-time shadow something at (x, y, z) casts: 1 in High's shadow box, fading to 0 at its edge; 0 below High. */
   realShadow(x: number, y: number, z: number): number;
   /** What the ground at (x, z) is made of, with its drawn color put in `color` (for wheel spray and tracks). */
@@ -754,6 +760,10 @@ export function buildWorld(
   return {
     shade: bake,
     sunPower: Math.min(1, sun.intensity / 2.5),
+    light(out) {
+      matteLight(hemi.color, hemi.groundColor, hemi.intensity, sun.color, sun.intensity, SUN_DIR.y, out);
+      return out;
+    },
     realShadow(x, y, z) {
       if (!look.shadows) return 0;
       // Where it lands in the sun's shadow map, as last drawn.

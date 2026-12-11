@@ -136,5 +136,30 @@ export function lightFor(palette: WorldPalette, time: Daytime): DayLight {
   };
 }
 
+/** A color as three.js keeps it: linear red, green and blue. */
+export interface Rgb {
+  r: number;
+  g: number;
+  b: number;
+}
+
+/** What matteLight's sum comes to on a clear midday on Home Isle, so that reads as 1. */
+const MIDDAY_LIGHT = 0.86;
+
+/**
+ * The light falling on pale, matte stuff hanging just above open ground (blown dust), as the scene's toon lights
+ * would light it: mostly the sky's fill from above, a little bounced up off the ground, and the sun by how high it
+ * stands. Colors linear, `fill` and `sunPower` the lights' intensities, `sunUp` the sun direction's height; into
+ * `out`, about 1 at a clear midday, never past 1.15 (a lightning flash).
+ */
+export function matteLight(sky: Rgb, ground: Rgb, fill: number, sun: Rgb, sunPower: number, sunUp: number, out: Rgb): Rgb {
+  const s = sunPower * Math.max(0, sunUp) * 0.7;
+  const k = 1 / (Math.PI * MIDDAY_LIGHT);
+  out.r = Math.min(1.15, (sky.r * 0.75 * fill + ground.r * 0.25 * fill + sun.r * s) * k);
+  out.g = Math.min(1.15, (sky.g * 0.75 * fill + ground.g * 0.25 * fill + sun.g * s) * k);
+  out.b = Math.min(1.15, (sky.b * 0.75 * fill + ground.b * 0.25 * fill + sun.b * s) * k);
+  return out;
+}
+
 /** The name shown in Settings and on the loading line. */
 export const DAYTIME_NAMES: Record<Daytime, string> = { morning: "Morning", day: "Midday", sunset: "Sunset", night: "Night" };
