@@ -22,7 +22,8 @@ import { reportReady } from "./ready";
 import { createControls, flyStick, heliStick, keyBinds, padBinds, reverseStick } from "./input";
 import { type Action, keyLabel, padLabel } from "./binds";
 import { ActionBuffer, SpeculativeDedup, latencyProfile } from "./latency";
-import { type AnimalRig, buildAnimal, FACE_BLINK, FACE_HAPPY, keepAnimalLook, setInkScale, TIRE_COLOR } from "./critters";
+import { type AnimalRig, buildAnimal, FACE_BLINK, FACE_HAPPY, keepAnimalLook, setInkScale, TIRE_COLOR, TREAD_GAP } from "./critters";
+import { Exhaust } from "./exhaust";
 import { Crowd, TOKEN_RANGE } from "./crowd";
 import { CapsuleShadows, SHADOW_RUN, SHADOW_X, SHADOW_Z } from "./capsule";
 import type { Shade } from "./bake";
@@ -82,6 +83,7 @@ import {
   step,
   tune,
   updateMissileLock,
+  warmMatch,
   wrapAngle,
 } from "./sim";
 import { base64ToBytes, bytesToBase64, decodeCheckpoint, encodeCheckpoint } from "./codec";
@@ -223,6 +225,8 @@ sizer.pixelRatio(sharpness.ratio);
 app.appendChild(renderer.domElement);
 /** The performance overlay, with ?perf on the link (see perfhud.ts). */
 const perfHud: PerfHud | null = params.has("perf") ? createPerfHud(renderer) : null;
+/** Times input, update, physics and render each frame for the overlay (null without ?perf). */
+const clock = perfHud?.phases ?? null;
 
 const scene = new THREE.Scene();
 cullTheBend(scene);
@@ -283,6 +287,8 @@ const dustRings = new DustRings(scene);
 const dustPuffs = new DustPuffs(scene);
 /** The scene's light on blown dust this frame (see World.light). */
 const dustLight = new THREE.Color(1, 1, 1);
+/** The Dozer Mammoth's exhaust smoke (see dozerSmoke); made now so the shader warm-up covers it. */
+const exhaust = new Exhaust(scene);
 /** The island the tracks were pressed into: a new one wipes them. */
 let tracksOn: World | null = null;
 const controls = createControls(document.body);
@@ -342,6 +348,12 @@ interface PlayerView {
   stunt?: { move: "roll" | "loop"; dir: number; t: number };
   /** Seconds a landed hit holds this animal's pose, shaking in place. */
   freeze?: number;
+  /** The Dozer Mammoth: how far its blade shield is up (0 to 1, sprung), each track's travel (m), and smoke owed. */
+  bladeK?: number;
+  bladeV?: number;
+  treadL?: number;
+  treadR?: number;
+  smoke?: number;
   /** A knocked-out animal's tumble off the field before it bursts. */
   tumble?: { t: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; spin: number; bounced: boolean };
   /** Little stars that circle the head of a stunned animal. */
@@ -832,6 +844,8 @@ function warmShaders(): void {
     warmers.add(buildRespawnFlag(TEAMS[0].color));
     // A plane's boost flame first shows mid match.
     warmers.add(new THREE.Mesh(flameGeo, flameMat));
+    // A medic's healing beam (instanced pieces) first shows mid match.
+    warmers.add(buildHealBeam().group);
     // The name tags over animals and the impact star are sprites that first show mid match.
     warmers.add(new THREE.Sprite(new THREE.SpriteMaterial({ map: blankTexture(), transparent: true, depthWrite: false })));
     warmers.add(new THREE.Sprite(new THREE.SpriteMaterial({ map: impactTexture(), transparent: true, depthTest: false, depthWrite: false, fog: false })));
@@ -2035,6 +2049,18 @@ function handleEvents(silent = false): void {
         fx.burst(e.x, e.y, e.z, ["#7fd8ff", "#ffffff", "#ffd166"], 12, 5, 8, 0.18);
         if (mine) hud.call("BLOCKED!", "#7fd8ff");
         break;
+      case "bladeBreak":
+        // The blade wall gives way: a clang and a shower of yellow and steel bits.
+        if (near > 0.01) {
+          sfx.block(pan, near);
+          sfx.bash(pan, near * 0.7);
+        }
+        fx.burst(e.x, e.y, e.z, ["#f2b42c", "#c9ced8", "#5a5370", "#ffffff"], 26, 7, 14, 0.24);
+        if (mine) {
+          hud.call("BLADE BROKEN!", "#ff9f1c");
+          shake = Math.max(shake, 0.2);
+        }
+        break;
       case "escortSpawn":
         if (near > 0.01) sfx.escort(pan, mine ? 1 : near);
         fx.burst(e.x, e.y + 0.8, e.z, ["#68e1fd", "#ffd166", "#ffffff"], 22, 6, 9, 0.22);
@@ -2331,6 +2357,7 @@ function syncViews(t: number, dt: number): void {
     } else if (r.wheels.length) {
       if (near && !brokenDown) wheelSpray(v, p, at, dist, dt);
       else v.treads.fill(NaN);
+      if (r.exhaust && dist < 60 && !brokenDown && p.out <= 0) dozerSmoke(v, p, at, dist, dt);
     } else if (near && !brokenDown && p.onSurface && p.speed > 6 && p.y > WATER_Y - 0.3 && Math.random() < dt * p.speed * 1.4) {
       const bx = p.x - Math.sin(p.heading) * 1.1 + (Math.random() - 0.5) * 0.8;
       const bz = p.z - Math.cos(p.heading) * 1.1 + (Math.random() - 0.5) * 0.8;
@@ -2761,6 +2788,9 @@ function trailTips(v: PlayerView, p: Match["players"][number], at: { x: number; 
 function airFx(dt: number, me: Match["players"][number]): void {
   const lit = 0.42 + 0.58 * world.sunPower;
   contrails.tint.setRGB(lit, lit, Math.min(1, lit * 1.04));
+  // Smoke is darker stuff than a contrail's ice: at night it dims further, to a soft haze.
+  const dim = 0.25 + 0.75 * world.sunPower;
+  exhaust.tint.setRGB(dim, dim, Math.min(1, dim * 1.05));
   rush.tint.setRGB(lit, lit, Math.min(1, lit * 1.04));
   contrails.update(dt, camera);
   const f = contrails.peek(me.id);
@@ -2978,6 +3008,102 @@ const washNormal = new THREE.Vector3();
 const WHITE_SRGB = new THREE.Color(0xffffff);
 /** The pale tan fine dust turns toward, whatever it blew off. */
 const DUST_PALE = new THREE.Color(0xeee2c8);
+
+/** Track centers' distance from the middle (m) on the Dozer Mammoth. */
+const TRACK_HALF = 0.8;
+/** How far the blade's arms swing up (radians) with the wall up. */
+const BLADE_LIFT = -0.06;
+/** The bash: how long the blade's ram takes (sim sets bashT to this), and how far it punches out (m). */
+const BASH_TIME = 0.35;
+const BASH_REACH = 0.6;
+
+/**
+ * The Dozer Mammoth's bulldozer comes alive: each track's cleats crawl round its belt at that track's own speed (the
+ * outside track runs faster through a turn, and they run opposite ways spinning on the spot), the blade grows into a
+ * wide wall as BLADE is held (a panel up out of its top edge, then wings out to the sides) and folds away again, the bash
+ * rams the blade out and back with the whole dozer lurching into it, and the engine shakes it a little at idle.
+ * A heavy machine, it barely leans into its turns.
+ */
+function dozer(v: PlayerView, p: Match["players"][number], t: number, dt: number): void {
+  const r = v.rig;
+  // Each track's speed: the turn adds to one side and takes from the other (left is +x, heading up is a left turn).
+  const swing = Math.max(-4, Math.min(4, v.turn)) * TRACK_HALF;
+  const left = p.speed - swing;
+  const right = p.speed + swing;
+  v.treadL = ((v.treadL ?? 0) + left * dt) % 1000;
+  v.treadR = ((v.treadR ?? 0) + right * dt) % 1000;
+  for (const g of r.treads ?? []) {
+    const travel = g.userData.side === 1 ? v.treadL : v.treadR;
+    // The top of the belt runs forward over the dozer (the bottom lies still on the ground as it rolls over it).
+    g.position.z = ((travel % TREAD_GAP) + TREAD_GAP) % TREAD_GAP;
+  }
+  // Shield: up quick with a little overshoot as it locks, down a touch slower.
+  const want = p.bladeOn && p.out <= 0 ? 1 : 0;
+  spr.x = v.bladeK ?? 0;
+  spr.v = v.bladeV ?? 0;
+  springTo(spr, want, dt, want ? 260 : 140, want ? 0.45 : 0.8);
+  v.bladeK = Math.max(-0.05, Math.min(1.12, spr.x));
+  v.bladeV = spr.v;
+  const k = v.bladeK;
+  // The bash: the blade slams out fast, holds a beat at full reach and draws back.
+  const u = p.bashT > 0 ? 1 - Math.min(1, p.bashT / BASH_TIME) : 1;
+  const ram = u < 0.3 ? 1 - (1 - u / 0.3) ** 3 : u < 0.5 ? 1 : 1 - smooth(0.5, 1, u);
+  if (r.blade) {
+    r.blade.rotation.x = BLADE_LIFT * Math.max(0, k) - ram * 0.12;
+    r.blade.position.z = 0.3 + ram * BASH_REACH;
+  }
+  // The wall: the center panel slides up out of the blade first, then the wings telescope out sideways and up.
+  const up = Math.max(0, k);
+  if (r.bladeTop) {
+    r.bladeTop.visible = up > 0.01;
+    r.bladeTop.scale.y = Math.max(0.01, Math.min(1.04, up / 0.6));
+  }
+  const out = Math.max(0, Math.min(1.06, (up - 0.25) / 0.75));
+  for (const w of r.bladeWings ?? []) {
+    w.visible = out > 0.01;
+    w.scale.set(Math.max(0.01, out), Math.max(0.01, 0.3 + 0.7 * Math.min(1, up / 0.8)), 1);
+  }
+  // The whole dozer lurches into the ram, nose down.
+  r.body.rotation.x += ram * 0.1;
+  r.body.position.z = ram * 0.22;
+  // Heavy: a third of the lean into turns, and an engine's shiver when it idles (more with the blade working).
+  r.body.rotation.z *= 0.35;
+  const idle = 1 - Math.min(1, Math.abs(p.speed) / 3);
+  r.body.position.y += Math.sin(t * 47 + p.id) * 0.008 * (idle + k * 0.5);
+}
+
+/**
+ * The Dozer Mammoth's exhaust: little grey puffs out of its stack while it drives, thicker as it pulls away or pushes
+ * with the blade up, left hanging behind it to rise and thin out (see exhaust.ts). None while it sits still.
+ */
+function dozerSmoke(v: PlayerView, p: Match["players"][number], at: { x: number; y: number; z: number; h: number }, dist: number, dt: number): void {
+  const r = v.rig;
+  const pipe = r.exhaust;
+  if (!pipe) return;
+  const moving = Math.min(1, Math.abs(p.speed) / 9);
+  if (moving < 0.08) {
+    v.smoke = 0;
+    return;
+  }
+  const work = Math.min(1, Math.max(0, v.accel) / 8 + (p.bladeOn ? 0.35 : 0));
+  // Puffs a second: a steady chug, more when working; fewer far off.
+  const rate = (5 + 7 * moving + 8 * work) * Math.max(0.25, 1 - dist / 60);
+  v.smoke = (v.smoke ?? 0) + rate * dt;
+  if (v.smoke < 1) return;
+  const sinH = Math.sin(at.h);
+  const cosH = Math.cos(at.h);
+  const lx = pipe.position.x;
+  const lz = pipe.position.z + r.body.position.z;
+  const x = at.x + lx * cosH + lz * sinH;
+  const z = at.z - lx * sinH + lz * cosH;
+  const y = at.y + pipe.position.y * r.body.scale.y + r.body.position.y;
+  // It leaves the pipe upward and a little back, and keeps a share of the dozer's way so it doesn't snap behind.
+  const keep = p.speed * 0.35;
+  while (v.smoke >= 1) {
+    v.smoke -= 1;
+    exhaust.puff(x, y, z, sinH * keep + (Math.random() - 0.5) * 0.4, 1.4 + Math.random() * 0.6 + work * 0.6, cosH * keep + (Math.random() - 0.5) * 0.4, 0.3 * moving + 0.7 * work);
+  }
+}
 
 /** Scratch spring for animate(). */
 const spr: Spring = { x: 0, v: 0 };
@@ -3221,7 +3347,8 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
     if (face[FACE_HAPPY] > 0.5) face[FACE_BLINK] = 0;
   }
 
-  for (const w of r.wheels) w.rotation.x += p.speed * dt * 2.5;
+  if (r.blade) dozer(v, p, t, dt);
+  else for (const w of r.wheels) w.rotation.x += p.speed * dt * 2.5;
   if (r.rotors) {
     // Spun up in the air, harder as it pulls forward or climbs; set down, it spools down to an idle (and back up to
     // lift off), which rotorWash's dust follows.
@@ -3459,6 +3586,7 @@ function frame(now: number): void {
   // The frame before this one is on the glass: the loading screen lifts after a few (see loading.ts).
   loading.drew();
   const work0 = performance.now();
+  clock?.begin();
   const gap = now - last;
   const dt = Math.min(0.1, gap / 1000);
   last = now;
@@ -3471,6 +3599,7 @@ function frame(now: number): void {
     controls.pauseQueued = false;
     if ((phase === "play" || phase === "countdown") && !hud.paused && !match.over && !photo) hud.pause();
   }
+  clock?.lap("input");
   // Online, nobody's game stops for one player: no pausing and no hit stop.
   if (hitStop > 0 && !net) {
     hitStop -= dt;
@@ -3484,7 +3613,9 @@ function frame(now: number): void {
         snapshot();
         match.players[0].cpu = true;
         step(match, NO_INPUT);
+        clock?.lap("physics");
         handleEvents(true);
+        clock?.lap("update");
         acc -= STEP;
       }
       alpha = acc / STEP;
@@ -3497,12 +3628,20 @@ function frame(now: number): void {
     // Online the match keeps time with the other players, so it always catches up.
     if (!net) acc = Math.min(acc, CATCH_UP);
     while (acc >= STEP) {
-      if (net?.role === "guest") guestStep(net);
-      else {
+      if (net?.role === "guest") {
+        guestStep(net);
+        clock?.lap("physics");
+      } else {
         snapshot();
         if (net?.role === "host") hostStep(net);
-        else step(match, humanInput());
+        else {
+          const input = humanInput();
+          clock?.lap("input");
+          step(match, input);
+        }
+        clock?.lap("physics");
         handleEvents(false);
+        clock?.lap("update");
       }
       acc -= STEP;
     }
@@ -3535,6 +3674,7 @@ function frame(now: number): void {
     tracks.clear();
     contrails.clear();
     dustPuffs.clear();
+    exhaust.clear();
     tracksOn = world;
   }
   syncViews(t, Math.max(dt, 1 / 240));
@@ -3542,6 +3682,8 @@ function frame(now: number): void {
   dustPuffs.update(dt);
   tracks.update(dt);
   airFx(dt, me);
+  exhaust.amount = fx.amount;
+  exhaust.update(dt, camera);
   if (photo) photo.place(camera, focus);
   else if (podium) placePodiumCamera(podium);
   else if (phase === "select" || phase === "title") placeSelectCamera(t);
@@ -3580,10 +3722,15 @@ function frame(now: number): void {
   updateWaypoint();
   hud.update(match, controls, camYaw, deathMarks);
   controls.nav?.frame();
+  clock?.lap("update");
   sizer.apply(renderer, (_w, _h, ratio) => look.setPixelRatio(ratio));
   perfHud?.beforeRender();
   if (perfHud?.overdraw) perfHud.drawOverdraw(scene, camera);
   else look.render(scene, camera);
+  if (clock) {
+    clock.lap("render");
+    clock.end();
+  }
   perfHud?.afterRender({ gap, cpu: performance.now() - work0, playing: phase === "play", sharpness: sharpness.ratio, refresh: pacer.refresh, target: pacer.target });
   photo?.afterRender(renderer.domElement);
   if (phase === "play" && !hud.paused && !match.over) {
@@ -3790,6 +3937,8 @@ function installMatch(next: Match, lastMap = match.map, lastWorld = match.world)
   const prevTeam = match.players[match.localPlayerId]?.team ?? 0;
   const nextTeam = next.players[next.localPlayerId]?.team ?? 0;
   match = next;
+  // The CPUs' water map, built now (behind the loading screen) rather than in the match's first step (see warmMatch).
+  warmMatch(match);
   // A new team size, world, team perspective, or Conquest map rebuilds the island visuals.
   if (match.map !== lastMap || match.world !== lastWorld || match.mode === "conquest" || prevTeam !== nextTeam) {
     world.dispose();
@@ -4210,7 +4359,7 @@ function coachNames(me: Player): ButtonNames {
     item: tag("item", "ITEM"),
     special: tag("special", special),
     jump: tag("jump", me.def.special === "jetmissile" ? "MISSILE" : me.def.cls === "air" ? "BOMB" : "JUMP"),
-    dive: tag("dive", "DIVE"),
+    dive: tag("dive", me.def.blade ? "BLADE" : "DIVE"),
   };
 }
 /** What your attack button says, for the "fire" tip. */
@@ -5442,6 +5591,20 @@ function clampInt(v: number, lo: number, hi: number): number {
   renderer,
   look,
   bentCull,
+  /** The ?perf overlay's per-part frame times (null without ?perf). */
+  phases: clock,
+  /**
+   * Runs the match on by `seconds` at once (no effects or sounds for those steps), for probes that need a moment
+   * well into a match, such as a big Conquest fight. `cpu` hands your animal to the computer first, so the camera
+   * goes where the fighting is.
+   */
+  advance(seconds: number, cpu = false) {
+    if (cpu) match.players[match.localPlayerId].cpu = true;
+    for (let i = 0; i < Math.round(seconds / STEP) && !match.over; i++) {
+      snapshot();
+      step(match, NO_INPUT);
+    }
+  },
 };
 
 function loadAnimal(): string {

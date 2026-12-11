@@ -99,7 +99,8 @@ export function playerBits(p: Player): number {
     (p.reviveT > 0 ? 512 : 0) |
     (p.crownBuffT > 0 ? 1024 : 0) |
     (p.glideDiveT > 0 ? 2048 : 0) |
-    (p.boostOn ? 4096 : 0)
+    (p.boostOn ? 4096 : 0) |
+    (p.bladeOn ? 8192 : 0)
   );
 }
 
@@ -369,6 +370,7 @@ export function applySnap(local: Match, a: Snap, b: Snap, k: number, skip = -1):
     p.crownBuffT = (bits & 1024) !== 0 ? Math.max(p.crownBuffT, 0.3) : 0;
     p.glideDiveT = (bits & 2048) !== 0 ? Math.max(p.glideDiveT, 0.3) : 0;
     p.boostOn = (bits & 4096) !== 0;
+    p.bladeOn = (bits & 8192) !== 0;
     p.healTarget = -1;
     p.carrying = B[o + 7];
     p.stun = B[o + 8];

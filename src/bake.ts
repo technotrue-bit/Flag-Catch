@@ -361,9 +361,16 @@ export function bakeShade(renderer: THREE.WebGLRenderer, scene: THREE.Scene, gro
   worldTexture(texture);
   texture.wrapS = texture.wrapT = THREE.ClampToEdgeWrapping;
 
-  /** Render `target` with `camera` (seeing BAKE_LAYER) and read it back. */
-  const draw = (target: THREE.WebGLRenderTarget, camera: THREE.Camera, what: THREE.Scene, override: THREE.Material | null): Uint8Array => {
-    const out = new Uint8Array(target.width * target.height * 4);
+  /**
+   * Render `target` with `camera` (seeing BAKE_LAYER) and read it back: at once (the first bake, behind the
+   * loading screen), `later`, when the graphics chip gets to it, so a bake mid-match doesn't hold up the frame,
+   * or not at all (the sun's view is only read by the next view, on the graphics chip).
+   */
+  function draw(target: THREE.WebGLRenderTarget, camera: THREE.Camera, what: THREE.Scene, override: THREE.Material | null, read: "now"): Uint8Array;
+  function draw(target: THREE.WebGLRenderTarget, camera: THREE.Camera, what: THREE.Scene, override: THREE.Material | null, read: "later"): Promise<Uint8Array>;
+  function draw(target: THREE.WebGLRenderTarget, camera: THREE.Camera, what: THREE.Scene, override: THREE.Material | null, read: "none"): null;
+  function draw(target: THREE.WebGLRenderTarget, camera: THREE.Camera, what: THREE.Scene, override: THREE.Material | null, read: "now" | "later" | "none"): Uint8Array | Promise<Uint8Array> | null {
+    const out = read === "none" ? null : new Uint8Array(target.width * target.height * 4);
     const prevTarget = renderer.getRenderTarget();
     const prevColor = renderer.getClearColor(new THREE.Color());
     const prevAlpha = renderer.getClearAlpha();
@@ -375,18 +382,22 @@ export function bakeShade(renderer: THREE.WebGLRenderer, scene: THREE.Scene, gro
     renderer.setRenderTarget(target);
     renderer.clear();
     renderer.render(what, camera);
-    renderer.readRenderTargetPixels(target, 0, 0, target.width, target.height, out);
+    // Read straight away, or copied aside on the graphics chip now and fetched when it's done (the copy is made in
+    // order, so the target can be drawn over or thrown away straight after).
+    const later = out && read === "later" ? renderer.readRenderTargetPixelsAsync(target, 0, 0, target.width, target.height, out).then(() => out) : null;
+    if (out && read === "now") renderer.readRenderTargetPixels(target, 0, 0, target.width, target.height, out);
     renderer.setRenderTarget(prevTarget);
     renderer.setClearColor(prevColor, prevAlpha);
     what.background = prevBg;
     what.overrideMaterial = prevOverride;
-    return out;
-  };
+    return later ?? out;
+  }
   const targetOf = (width: number, height: number) =>
     new THREE.WebGLRenderTarget(width, height, { type: THREE.UnsignedByteType, format: THREE.RGBAFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false, depthBuffer: true });
 
-  /** Bake squares i0..i1-1 by j0..j1-1 (with enough round them for the blurs), into `data`. */
-  const bakeBox = (i0: number, j0: number, i1: number, j1: number) => {
+  let gone = false;
+  /** Bake squares i0..i1-1 by j0..j1-1 (with enough round them for the blurs), into `data`: now, or `later` (see draw). */
+  const bakeBox = (i0: number, j0: number, i1: number, j1: number, later = false): void => {
     // The sky's far look reaches about five meters: work out that much more and keep the middle.
     const pad = Math.ceil(6 / texel);
     const a0 = Math.max(0, i0 - pad);
@@ -452,7 +463,7 @@ export function bakeShade(renderer: THREE.WebGLRenderer, scene: THREE.Scene, gro
     sunCam.updateProjectionMatrix();
     sunCam.layers.set(BAKE_LAYER);
     const sunTarget = targetOf(sw, sh);
-    draw(sunTarget, sunCam, scene, depthMat);
+    draw(sunTarget, sunCam, scene, depthMat, "none");
 
     // 2. The ground from above, each square asking the sun's view whether anything stands in its way.
     const top = new THREE.OrthographicCamera(-(bw * texel) / 2, (bw * texel) / 2, (bl * texel) / 2, -(bl * texel) / 2, 0, 1);
@@ -474,38 +485,50 @@ export function bakeShade(renderer: THREE.WebGLRenderer, scene: THREE.Scene, gro
     const topTarget = targetOf(bw, bl);
     // The compare scene's camera sees layer 0, where its one mesh is.
     top.layers.set(0);
-    const sunPix = draw(topTarget, top, compareScene, null);
+    const sunRead = later ? draw(topTarget, top, compareScene, null, "later") : draw(topTarget, top, compareScene, null, "now");
     sunTarget.dispose();
 
     // 3. Everything from above, ground and all: the heights for the sky.
     top.layers.set(BAKE_LAYER);
     scene.add(groundMesh);
-    const hPix = draw(topTarget, top, scene, depthMat);
+    const hRead = later ? draw(topTarget, top, scene, depthMat, "later") : draw(topTarget, top, scene, depthMat, "now");
     scene.remove(groundMesh);
     topTarget.dispose();
     for (const o of hidden) o.visible = false;
 
-    // Rows come back from the bottom of the view, which is the +z end.
-    const h = new Float32Array(bw * bl);
-    const objSun = new Float32Array(bw * bl);
-    for (let r = 0; r < bl; r++) {
-      const j = bl - 1 - r;
-      for (let i = 0; i < bw; i++) {
-        const s = (r * bw + i) * 4;
-        h[j * bw + i] = yTop - unpackDepth(hPix[s], hPix[s + 1], hPix[s + 2], hPix[s + 3]) * top.far;
-        objSun[j * bw + i] = sunPix[s] / 255;
+    if (sunRead instanceof Uint8Array && hRead instanceof Uint8Array) finish(sunRead, hRead);
+    else
+      Promise.all([sunRead, hRead]).then(
+        ([sunPix, hPix]) => {
+          if (!gone) finish(sunPix, hPix);
+        },
+        // A lost context: the page reloads anyway (see main.ts), and the old shade stands till then.
+        () => {},
+      );
+
+    function finish(sunPix: Uint8Array, hPix: Uint8Array): void {
+      // Rows come back from the bottom of the view, which is the +z end.
+      const h = new Float32Array(bw * bl);
+      const objSun = new Float32Array(bw * bl);
+      for (let r = 0; r < bl; r++) {
+        const j = bl - 1 - r;
+        for (let i = 0; i < bw; i++) {
+          const s = (r * bw + i) * 4;
+          h[j * bw + i] = yTop - unpackDepth(hPix[s], hPix[s + 1], hPix[s + 2], hPix[s + 3]) * top.far;
+          objSun[j * bw + i] = sunPix[s] / 255;
+        }
       }
+      blurTwice(objSun, bw, bl, 1);
+      const sky = skyOpen(h, g, bw, bl, texel);
+      for (let j = j0; j < j1; j++)
+        for (let i = i0; i < i1; i++) {
+          const k = (j - b0) * bw + (i - a0);
+          const sun = Math.min(objSun[k], hillsAll[j * nx + i] / 255);
+          data[(j * nx + i) * 2] = Math.round(Math.min(1, Math.max(0, sun)) * 255);
+          data[(j * nx + i) * 2 + 1] = Math.round(Math.min(1, Math.max(0, sky[k])) * 255);
+        }
+      texture.needsUpdate = true;
     }
-    blurTwice(objSun, bw, bl, 1);
-    const sky = skyOpen(h, g, bw, bl, texel);
-    for (let j = j0; j < j1; j++)
-      for (let i = i0; i < i1; i++) {
-        const k = (j - b0) * bw + (i - a0);
-        const sun = Math.min(objSun[k], hillsAll[j * nx + i] / 255);
-        data[(j * nx + i) * 2] = Math.round(Math.min(1, Math.max(0, sun)) * 255);
-        data[(j * nx + i) * 2 + 1] = Math.round(Math.min(1, Math.max(0, sky[k])) * 255);
-      }
-    texture.needsUpdate = true;
   };
 
   bakeBox(0, 0, nx, nz);
@@ -524,9 +547,12 @@ export function bakeShade(renderer: THREE.WebGLRenderer, scene: THREE.Scene, gro
       const j0 = Math.max(0, Math.floor((z0 - grid.z0) / texel));
       const i1 = Math.min(nx, Math.ceil((x1 - grid.x0) / texel));
       const j1 = Math.min(nz, Math.ceil((z1 - grid.z0) / texel));
-      if (i1 > i0 && j1 > j0) bakeBox(i0, j0, i1, j1);
+      // Mid-match: the views are drawn now and read back as the graphics chip finishes them, a frame or two on,
+      // rather than stopping this frame to wait for everything it had queued (a whole frame's stall on a busy phone).
+      if (i1 > i0 && j1 > j0) bakeBox(i0, j0, i1, j1, true);
     },
     dispose() {
+      gone = true;
       texture.dispose();
       geo.dispose();
       depthMat.dispose();

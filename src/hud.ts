@@ -2084,6 +2084,7 @@ export function createHud(controls: Controls): Hud {
           ["STEER", "#9b7be8", `Drag on the ${left}, or use WASD, the arrows or a controller's left stick. Land riders stop crisp when you let go.`],
           ["JUMP & HOP", "#46b4e8", "Water riders crawl on land: tap JUMP just as you land to hop along faster, twice for a big burst. Land riders are slow in deep water."],
           ["SPECIALS", "#f0820f", "Mammoth's TRUNK, Lion's ROAR, Glide Fish's ESCORT and Axolotl's HEAL FLAG fill up as they recharge: use them when rivals are close."],
+          ["BLADE", "#e89a1a", "The Dozer Mammoth is the toughest tank: 4 hearts. Hold BLADE to raise the bulldozer blade into a wide wall that stops every hit from the front, for him and teammates behind it (not the sides or back). It takes 3 hearts before it breaks and mends 10s after the last hit. BASH rams with it and leaves rivals dazed."],
           ["MEDIC", "#3cbf7a", "Axolotl is the only medic: a heal beam, a Heal Flag and a heal cluster bomb. Glide Fish dives under water and brings mini fish."],
           ["HEARTS & CROWN", "#ff9f1c", "Hearts grow back over time and each knockout heals ½ heart. Knock out the crown leader for 4s of speed and faster fire."],
           ["REVERSE & FLY", "#8a74d6", "Pull the stick straight back to reverse, still facing ahead. Flyers never stop: stick up climbs, down dives (a swoop!), left and right turn. ROLL dodges shots, LOOP shakes a chaser. The Heli Axolotl flies like a helicopter: stick up flies forward, down backs up, left and right spin it round, let go to hover; hold UP and DOWN to rise and sink, and stop and hold DOWN to land (push the stick to lift off)."],
@@ -2908,9 +2909,17 @@ export function createHud(controls: Controls): Hud {
       if (thrBg !== shownThrowBg) thr.style.background = shownThrowBg = thrBg;
 
       const isAxo = me.def.id === "axolotl";
-      const canDive = isAxo || (me.def.dive && (me.medium === "water" || me.diving));
+      const blade = !!me.def.blade;
+      const canDive = isAxo || blade || (me.def.dive && (me.medium === "water" || me.diving));
       dive.style.display = canDive ? "flex" : "none";
-      if (isAxo) {
+      if (blade) {
+        // The Mammoth's BLADE: held, it raises the bulldozer blade as a wall; the ring is the wall's health, and a
+        // broken one counts down till it's mended.
+        const left = Math.round((me.bladeHp / tune.bladeHp) * 36) * 10;
+        dive.style.background = me.bladeOn ? `conic-gradient(#ffb21f ${left}deg, #c0563a ${left}deg)` : `conic-gradient(#e89a1a ${left}deg, #8fa3b8 ${left}deg)`;
+        dive.style.opacity = me.bladeBroken ? "0.6" : "";
+        setText(dive, me.bladeBroken ? `${Math.ceil(me.bladeMendT)}s` : "BLADE");
+      } else if (isAxo) {
         const left = Math.max(0, me.bombCd);
         const ready = left <= 0;
         const fill = Math.round((1 - Math.min(1, left / tune.healBombCooldown)) * 360);

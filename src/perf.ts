@@ -304,3 +304,78 @@ export class HeatWatch {
     return this.slowdown() >= 1.4;
   }
 }
+
+/** The parts of a frame the overlay times on their own. */
+export const PHASES = ["input", "update", "physics", "render"] as const;
+export type Phase = (typeof PHASES)[number];
+
+export interface PhaseSummary {
+  /** Average ms a frame over the frames kept. */
+  avg: number;
+  /** The slowest 1 frame in 20, in ms. */
+  p95: number;
+}
+
+/**
+ * Times each part of a frame with performance.now(): reading the controls
+ * (input), the match's own steps (physics), everything else the game works out
+ * (update: animation, effects, camera, HUD) and handing the frame to the
+ * graphics chip (render). The frame is split by laps: `lap(p)` gives the time
+ * since the last lap to `p`, so the parts always add up to the whole frame and
+ * nothing is counted twice.
+ */
+export class PhaseClock {
+  private now: () => number;
+  private at = 0;
+  private cur = new Float64Array(PHASES.length);
+  private kept = PHASES.map(() => new Float64Array(KEEP));
+  private n = 0;
+  private pos = 0;
+  private sorted = new Float64Array(KEEP);
+
+  constructor(now: () => number = () => performance.now()) {
+    this.now = now;
+  }
+
+  /** The frame starts now. */
+  begin(): void {
+    this.cur.fill(0);
+    this.at = this.now();
+  }
+
+  /** The time since the last lap (or begin) was spent on `p`. */
+  lap(p: Phase): void {
+    const t = this.now();
+    this.cur[PHASES.indexOf(p)] += t - this.at;
+    this.at = t;
+  }
+
+  /** The frame is done: keep its parts. */
+  end(): void {
+    for (let i = 0; i < PHASES.length; i++) this.kept[i][this.pos] = this.cur[i];
+    this.pos = (this.pos + 1) % KEEP;
+    this.n = Math.min(KEEP, this.n + 1);
+  }
+
+  /** Each part's average and slow (p95) time over the frames kept, last `frames` at most. */
+  summary(frames = 120): Record<Phase, PhaseSummary> {
+    const n = Math.min(this.n, frames);
+    const out = {} as Record<Phase, PhaseSummary>;
+    PHASES.forEach((p, i) => {
+      if (!n) {
+        out[p] = { avg: 0, p95: 0 };
+        return;
+      }
+      const s = this.sorted.subarray(0, n);
+      let sum = 0;
+      for (let k = 0; k < n; k++) {
+        const v = this.kept[i][(this.pos - 1 - k + KEEP) % KEEP];
+        s[k] = v;
+        sum += v;
+      }
+      s.sort();
+      out[p] = { avg: sum / n, p95: percentile(s, 0.95) };
+    });
+    return out;
+  }
+}
