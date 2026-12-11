@@ -644,10 +644,10 @@ export function buildWorld(
     // Face the banner toward the island's middle.
     g.rotation.y = Math.atan2(-b.x, -b.z) + Math.PI;
     shade(g, look);
-    // The pad is a floor the animals ride on, a step up from the ground. In
-    // the bake it would shade the ground under it, and the animals on it,
-    // which read their light from the ground (see shadeFor), would look as if
-    // they stood in its shadow. Its own shadow is only a few centimeters wide.
+    // The pad is a floor the animals ride on, set into the ground with its
+    // top just above it (models.ts PAD_TOP). In the bake it would shade the
+    // ground under it, and the animals on it, which read their light from the
+    // ground (see shadeFor), would look as if they stood in its shadow.
     const pad = g.getObjectByName("pad");
     if (pad) pad.castShadow = false;
     group.add(g);
