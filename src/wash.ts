@@ -8,6 +8,7 @@
  * It is always in the scene with at least one (invisible) quad, so warmShaders builds its shader before a match.
  */
 import * as THREE from "three";
+import { decal } from "./decal";
 
 const MAX = 24;
 
@@ -81,15 +82,15 @@ export class DustRings {
     geo.setAttribute("aSpin", this.spin);
     geo.setAttribute("aColor", this.color);
     geo.setAttribute("aKind", this.kind);
-    const mat = new THREE.ShaderMaterial({
-      vertexShader: VERT,
-      fragmentShader: FRAG,
-      transparent: true,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
-    });
+    // Laid on the ground, tilted to its slope: decals (see decal.ts).
+    const mat = decal(
+      new THREE.ShaderMaterial({
+        vertexShader: VERT,
+        fragmentShader: FRAG,
+        transparent: true,
+        depthWrite: false,
+      }),
+    );
     this.mesh = new THREE.InstancedMesh(geo, mat, MAX);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.mesh.frustumCulled = false;
