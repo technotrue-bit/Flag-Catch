@@ -245,7 +245,8 @@ describe("medics", () => {
     let hurtNear = 0;
     let hurtInReach = 0;
     let beamOn = 0;
-    for (let seed = 1; seed <= 8; seed++) {
+    // 32 matches, so the line ups the seeds give (which change whenever a rider is added) even out (Devin's call, PR #69).
+    for (let seed = 1; seed <= 32; seed++) {
       const m = match("capture", "home", 16, seed);
       for (const p of m.players) p.cpu = true;
       for (let i = 0; i < 90 / STEP; i++) {
@@ -274,7 +275,7 @@ describe("medics", () => {
     // Before this fix every medic on a team followed the same teammate, the one furthest forward: another medic was
     // within 12 m a third of the time.
     expect(l.bunched).toBeLessThan(0.2);
-  }, 60_000);
+  }, 240_000);
 
   it("a medic keeps a hurt teammate nearby within reach of its heal beam, and spends more time healing", () => {
     const l = medicLife();
@@ -282,7 +283,7 @@ describe("medics", () => {
     // and a medic had its beam on someone 13% of the time.
     expect(l.inReach).toBeGreaterThan(0.5);
     expect(l.beamOn).toBeGreaterThan(0.155);
-  }, 60_000);
+  }, 240_000);
 
   it("a medic tending a hurt teammate stays in beam range on smooth loops, not darting back and forth", () => {
     const m = match("capture");
@@ -789,6 +790,8 @@ describe("CPUs notice the people playing", () => {
     mates.forEach((p, i) => {
       setAnimal(p, "lion");
       place(p, ...spots[i]);
+      // All as able as each other, so which ones the seeded line up sends along doesn't decide whether they keep up.
+      p.mind.tier = "veteran";
     });
     return { m, me, mates };
   }

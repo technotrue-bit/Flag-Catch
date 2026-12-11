@@ -735,8 +735,9 @@ describe("CPU brains and difficulty", () => {
   it("harder rivals win more against the same teammates", () => {
     const margin = (difficulty: Difficulty) => {
       let total = 0;
-      // A match ends a capture or two either way, so it takes a good few for the difference to show through.
-      for (let seed = 1; seed <= 16; seed++) {
+      // A match ends a capture or two either way, so it takes a good few for the difference to show through: 64, so
+      // the line ups the seeds give (which change whenever a rider is added) even out (Devin's call, PR #69).
+      for (let seed = 1; seed <= 64; seed++) {
         const m = createMatch({ ...opts, seed, perTeam: 8, duration: 120, difficulty });
         m.players[0].cpu = true;
         while (!m.over) step(m, NO_INPUT);
@@ -748,7 +749,7 @@ describe("CPU brains and difficulty", () => {
     const hard = margin("hard");
     expect(easy).toBeGreaterThan(0);
     expect(easy).toBeGreaterThan(hard + 4);
-  }, 60_000);
+  }, 240_000);
 
   it("hard CPUs dodge more of the shots they see coming than easy ones", () => {
     const dodged = (difficulty: Difficulty) => {
