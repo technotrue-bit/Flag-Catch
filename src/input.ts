@@ -578,6 +578,21 @@ export function flyStick(steerX: number, steerY: number, heading: number, turnSt
   return [Math.sin(want), Math.cos(want), climb];
 }
 
+/**
+ * The Tank Turtle's stick while it aims its cannon (FIRE held): it looks round rather than drives. Left and right swing
+ * the barrel round, up and down tilt it up and down. A light touch moves it gently for a fine aim, a full push swings
+ * it as fast as it goes. Returns the world direction to face (length 1, as flyStick) and the tilt (-1 down to 1 up).
+ * `turnStep` is how far the hull can turn in one step while aiming. Pure, so the tests can run it.
+ */
+export function scopeStick(steerX: number, steerY: number, heading: number, turnStep: number): [number, number, number] {
+  const fine = (v: number) => {
+    const a = Math.min(1, Math.abs(v));
+    return a < 0.08 ? 0 : Math.sign(v) * Math.pow((a - 0.08) / 0.92, 1.7);
+  };
+  const want = heading - fine(steerX) * turnStep;
+  return [Math.sin(want), Math.cos(want), fine(steerY)];
+}
+
 /** heliStick's push for a turn on the spot (the sim turns a helicopter for any push over 0.01, and moves it over 0.06). */
 export const HELI_YAW_ONLY = 0.04;
 /** The least push that moves a helicopter: just past the stick's dead zone it creeps. */

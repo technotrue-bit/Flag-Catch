@@ -14,7 +14,7 @@ import { music, sfx } from "./audio";
 import { MAP_ZOOMS, type Settings, TEXT_SCALE, onSettings, setSetting, settings } from "./settings";
 import { createMenuNav, navigable } from "./nav";
 import { cue } from "./cues";
-import { CONQUEST_TARGET, type Difficulty, HOARD_TARGET, ITEMS, type ItemKind, type Match, type Mode, type QuickChatKind, setSpawnTarget, tune } from "./sim";
+import { CONQUEST_TARGET, type Difficulty, HOARD_TARGET, ITEMS, type ItemKind, type Match, type Mode, type QuickChatKind, setSpawnTarget, tune, turretLocked } from "./sim";
 import { type Award, type Progress, UNLOCKS, costOf, nextUnlock } from "./progress";
 import { DAILY_BONUS } from "./daily";
 import { allowedAnimals, allowedOn, allowedPick, whoPlays } from "./lineup";
@@ -242,6 +242,26 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-threat i{position:absolute;inset:0;background:#ff4f5e;clip-path:polygon(100% 50%,15% 8%,32% 50%,15% 92%);filter:drop-shadow(0 0 3px rgba(0,0,0,.5));animation:fc-threat .35s ease-in-out infinite alternate}
 @keyframes fc-threat{from{transform:scale(.85)}to{transform:scale(1.1)}}
 .fc-menu .fc-threat,.fc-hold .fc-threat{display:none!important}
+.fc-scope{position:absolute;left:0;top:0;pointer-events:none;display:none;overflow:hidden}
+.fc-scope .m{position:absolute;inset:0}
+.fc-scope svg{position:absolute;overflow:visible}
+.fc-scope .halo{stroke:rgba(255,255,255,.42);fill:none}
+.fc-scope .post{stroke:#0d1014;stroke-width:3.4;fill:none}
+.fc-scope .hair{stroke:#0d1014;stroke-width:.75;fill:none}
+.fc-scope .mil{fill:#0d1014}
+.fc-scope .c{fill:none;stroke:rgba(255,255,255,.9);stroke-width:1.1;stroke-dasharray:3 2.2}
+.fc-scope.steady .c{stroke:#8dffa6;stroke-dasharray:none}
+.fc-scope.on .c{stroke:#ff4f5e;stroke-width:1.8;stroke-dasharray:none}
+.fc-scope .d{fill:#ff4f5e}
+.fc-scope .rg,.fc-scope .tl{position:absolute;color:#f4fff0;font-weight:900;font-size:12px;letter-spacing:1px;white-space:nowrap;text-shadow:0 1px 2px #000,0 0 4px rgba(0,0,0,.8)}
+.fc-scope .tl{transform:translateY(-100%)}
+.fc-scope .tu{position:absolute;transform:translate(-50%,-50%);padding:3px 9px;border-radius:7px;background:#e8455b;color:#fff;font-weight:900;font-size:12px;letter-spacing:1px;white-space:nowrap;display:none;animation:fc-tupulse .35s ease-in-out infinite alternate}
+@keyframes fc-tupulse{from{transform:translate(-50%,-50%) scale(1)}to{transform:translate(-50%,-50%) scale(1.08)}}
+.fc-scope .t{position:absolute;transform:translate(-50%,-50%);padding:3px 9px;border-radius:7px;background:rgba(43,35,64,.82);color:#fff;font-weight:900;font-size:13px;letter-spacing:1px;white-space:nowrap}
+.fc-scope.on .t{background:#e8455b}
+.fc-special.salvo{background:#ff2d55!important;animation:fc-salvo .32s ease-in-out infinite alternate}
+@keyframes fc-salvo{from{box-shadow:0 5px 0 rgba(43,35,64,.28),0 0 0 0 rgba(255,45,85,0)}to{box-shadow:0 5px 0 rgba(43,35,64,.28),0 0 16px 6px rgba(255,79,94,.85)}}
+.fc-menu .fc-scope,.fc-hold .fc-scope{display:none!important}
 .fc-lock{position:absolute;left:0;top:0;width:0;height:0;pointer-events:none;z-index:2;display:none}
 .fc-lock .box{position:absolute;left:calc(var(--s) * -1);top:calc(var(--s) * -1);width:calc(var(--s) * 2);height:calc(var(--s) * 2);box-sizing:border-box;border:3px solid #ffd166;border-radius:6px;clip-path:polygon(0 0,32% 0,32% 8%,8% 8%,8% 32%,0 32%,0 68%,8% 68%,8% 92%,32% 92%,32% 100%,68% 100%,68% 92%,92% 92%,92% 68%,100% 68%,100% 32%,92% 32%,92% 8%,68% 8%,68% 0,100% 0,100% 100%,0 100%);filter:drop-shadow(0 0 2px rgba(0,0,0,.6))}
 .fc-lock .tag{position:absolute;left:0;top:calc(var(--s) + 6px);transform:translateX(-50%);padding:2px 7px;border-radius:6px;background:rgba(43,35,64,.82);color:#ffd166;font-weight:900;font-size:12px;letter-spacing:1px;white-space:nowrap}
@@ -863,7 +883,9 @@ export interface Hud {
   /** Arrows at the screen's edge toward shots coming at you from off screen: each a point in page pixels and the arrow's angle. */
   threats(list: ReadonlyArray<{ x: number; y: number; angle: number }>): void;
   /** The Jet Raven's missile sights on screen at (x, y), `progress` of the way to a lock, or null to hide them. */
-  lockOn(sight: { x: number; y: number; progress: number; locked: boolean } | null): void;
+  lockOn(sight: { x: number; y: number; progress: number; locked: boolean; label?: string } | null): void;
+  /** The Tank Turtle's sniper view (see ScopeView), or null to put it away. */
+  scope(view: ScopeView | null): void;
   /** The goal marker for this frame (see wayfind.ts), or null for none. */
   waypoint(w: WaypointView | null): void;
   /** Open the scoreboard to everyone while held (Tab, or a pad's View button); false lets it close. */
@@ -871,6 +893,30 @@ export interface Hud {
 }
 
 /** Where the goal is this frame, as main.ts sees it through the camera. */
+/** The Tank Turtle's sniper view for the HUD: how far in, where the barrel points, and what to show round it. */
+export interface ScopeView {
+  /** How far into the view, 0 to 1. */
+  k: number;
+  /** Where the barrel points, in page pixels. */
+  x: number;
+  y: number;
+  /** The 3D view's box on the page: the scope blacks out only that. */
+  rect: { left: number; top: number; width: number; height: number };
+  /** Radius in pixels of the ring a shot finds its mark within (it grows as the aim steadies). */
+  ring: number;
+  /** Aimed long enough for the ring to have grown full. */
+  steady: boolean;
+  /** A rival is in the ring and the cannon's loaded. */
+  onTarget: boolean;
+  /** How far off the barrel's line meets something ("64 m"), and how far it's tilted ("UP 12°"). */
+  range: string;
+  tilt: string;
+  /** A note that the turret is LOCKED and a SALVO would go, or "". */
+  turret: string;
+  /** What to do now. */
+  text: string;
+}
+
 export interface WaypointView {
   goal: Goal;
   /** The point over the goal, projected: -1..1 across and up, `behind` the camera or not. */
@@ -2294,6 +2340,29 @@ export function createHud(controls: Controls): Hud {
     }
   };
   const threatEls: HTMLElement[] = [];
+  const scopeEl = el("div", "fc-scope", root);
+  // Under the buttons and the rest of the HUD: only the view itself goes dark round the scope.
+  root.prepend(scopeEl);
+  const scopeMask = el("div", "m", scopeEl);
+  const scopeSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  scopeSvg.setAttribute("viewBox", "-100 -100 200 200");
+  // A duplex reticle: heavy posts in from the edge, fine hairs and mil dots in the middle, the ring a shot finds its
+  // mark within, and a red dot dead center.
+  const mils = [-22.5, -15, -7.5, 7.5, 15, 22.5].map((v) => `<circle cx="${v}" r="1.1"/><circle cy="${v}" r="1.1"/>`).join("");
+  scopeSvg.innerHTML =
+    `<path class="halo" stroke-width="5.4" d="M-100 0H-30M30 0H100M0 -100V-30M0 30V100"/>` +
+    `<path class="halo" stroke-width="2" d="M-30 0H30M0 -30V30"/>` +
+    `<path class="post" d="M-100 0H-30M30 0H100M0 -100V-30M0 30V100"/>` +
+    `<path class="hair" d="M-30 0H30M0 -30V30"/>` +
+    `<g class="mil">${mils}</g>` +
+    `<circle class="c" r="10"/><circle class="d" r="1.3"/>`;
+  scopeEl.append(scopeSvg);
+  const scopeRing = scopeSvg.querySelector(".c") as SVGCircleElement;
+  const scopeRange = el("div", "rg", scopeEl);
+  const scopeTilt = el("div", "tl", scopeEl);
+  const scopeTurret = el("div", "tu", scopeEl);
+  const scopeText = el("div", "t", scopeEl);
+  let scopeShown = "";
   const lockEl = el("div", "fc-lock", root);
   el("div", "box", lockEl);
   const lockTag = el("div", "tag", lockEl);
@@ -2386,6 +2455,57 @@ export function createHud(controls: Controls): Hud {
         }
       }
     },
+    scope(v) {
+      if (!v || v.k <= 0.02) {
+        if (scopeShown !== "") {
+          scopeShown = "";
+          scopeEl.style.display = "none";
+        }
+        return;
+      }
+      const { rect } = v;
+      // The scope's round field of view, as big as the view allows, centered on where the barrel points.
+      const r = Math.round(Math.min(rect.width, rect.height) * 0.47);
+      const x = Math.round(v.x - rect.left);
+      const y = Math.round(v.y - rect.top);
+      const ring = Math.max(2, Math.min(90, (v.ring / r) * 100));
+      const look = `${Math.round(v.k * 20)}|${rect.left},${rect.top},${rect.width},${rect.height}|${x},${y}|${ring.toFixed(1)}|${v.steady}|${v.onTarget}|${v.range}|${v.tilt}|${v.turret}|${v.text}`;
+      if (look === scopeShown) return;
+      scopeShown = look;
+      const st = scopeEl.style;
+      st.display = "block";
+      st.left = `${rect.left}px`;
+      st.top = `${rect.top}px`;
+      st.width = `${rect.width}px`;
+      st.height = `${rect.height}px`;
+      st.opacity = Math.min(1, v.k * 1.25).toFixed(2);
+      // Black all round the tube, a soft dark rim inside it, and a faint glint on the glass.
+      scopeMask.style.background =
+        `radial-gradient(circle ${Math.round(r * 0.9)}px at ${x - r * 0.35}px ${y - r * 0.4}px,rgba(200,228,255,.09),rgba(200,228,255,0) 70%),` +
+        `radial-gradient(circle ${r}px at ${x}px ${y}px,rgba(0,0,0,0) 0,rgba(0,0,0,0) 74%,rgba(6,8,10,.3) 90%,rgba(6,8,10,.75) 98.6%,#06080a 100%)`;
+      scopeSvg.setAttribute("width", `${r * 2}`);
+      scopeSvg.setAttribute("height", `${r * 2}`);
+      scopeSvg.style.left = `${x - r}px`;
+      scopeSvg.style.top = `${y - r}px`;
+      scopeRing.setAttribute("r", ring.toFixed(1));
+      scopeEl.classList.toggle("steady", v.steady);
+      scopeEl.classList.toggle("on", v.onTarget);
+      // Readouts to the right, over and under the heavy post: how far it's tilted, and how far off the line meets
+      // something.
+      scopeTilt.style.left = `${x + r * 0.5}px`;
+      scopeTilt.style.top = `${y - 7}px`;
+      scopeTilt.textContent = v.tilt;
+      scopeRange.style.left = `${x + r * 0.5}px`;
+      scopeRange.style.top = `${y + 7}px`;
+      scopeRange.textContent = v.range;
+      scopeTurret.style.display = v.turret ? "block" : "none";
+      scopeTurret.style.left = `${x}px`;
+      scopeTurret.style.top = `${y - r * 0.5}px`;
+      scopeTurret.textContent = v.turret;
+      scopeText.style.left = `${x}px`;
+      scopeText.style.top = `${y + r * 0.7}px`;
+      scopeText.textContent = v.text;
+    },
     lockOn(sight) {
       if (!sight) {
         if (lockShown !== "") {
@@ -2398,7 +2518,7 @@ export function createHud(controls: Controls): Hud {
       lockEl.style.transform = `translate(${sight.x.toFixed(1)}px,${sight.y.toFixed(1)}px)`;
       // The brackets close in from wide to snug as the lock builds.
       lockEl.style.setProperty("--s", `${Math.round(54 - 26 * sight.progress)}px`);
-      const label = sight.locked ? "LOCKED" : "LOCKING";
+      const label = sight.label ?? (sight.locked ? "LOCKED" : "LOCKING");
       if (label !== lockShown) {
         lockShown = label;
         lockTag.textContent = label;
@@ -2783,6 +2903,7 @@ export function createHud(controls: Controls): Hud {
       // Special ability button (Mammoth Trunk / Lion Roar / Glide Fish Escort / Axolotl Healing Flag).
       const ability = me.def.ability;
       const hasSpecial = Boolean(ability);
+      const salvoReady = me.out <= 0 && turretLocked(me);
       specialBtn.style.display = hasSpecial ? "flex" : "none";
       if (hasSpecial) {
         const cdMax =
@@ -2792,7 +2913,9 @@ export function createHud(controls: Controls): Hud {
               ? tune.roarCooldown
               : ability === "escort"
                 ? tune.escortCooldown
-                : tune.healFlagCooldown;
+                : ability === "aaturret"
+                  ? tune.aaReload
+                  : tune.healFlagCooldown;
         const left = Math.max(0, me.specialCd);
         const ready = left <= 0;
         const col =
@@ -2802,7 +2925,9 @@ export function createHud(controls: Controls): Hud {
               ? "#f0820f"
               : ability === "escort"
                 ? "#2fa4e7"
-                : "#2fd48c";
+                : ability === "aaturret"
+                  ? "#5d7f3e"
+                  : "#2fd48c";
         const label =
           ability === "trunk"
             ? "TRUNK"
@@ -2810,9 +2935,17 @@ export function createHud(controls: Controls): Hud {
               ? "ROAR"
               : ability === "escort"
                 ? "ESCORT"
-                : "<small>HEAL</small>FLAG";
+                : ability === "aaturret"
+                  ? salvoReady
+                    ? `<small>LOCKED</small>SALVO!`
+                    : me.aaShots > 0
+                      ? `<small>TURRET</small>${me.aaShots} LEFT`
+                      : "TURRET"
+                  : "<small>HEAL</small>FLAG";
         const fill = Math.round((1 - Math.min(1, left / cdMax)) * 360);
-        specialBtn.style.background = ready ? col : `conic-gradient(${col} ${fill}deg, #8fa3b8 ${fill}deg)`;
+        specialBtn.style.background = me.aaShots > 0 ? "#e8455b" : ready ? col : `conic-gradient(${col} ${fill}deg, #8fa3b8 ${fill}deg)`;
+        // Turret up and LOCKED on: the button pulses, and a tap lets every missile go at once.
+        specialBtn.classList.toggle("salvo", salvoReady);
         const html = ready ? label : `${Math.ceil(left)}s`;
         if (specialBtn.dataset.lbl !== html) {
           specialBtn.dataset.lbl = html;
@@ -2886,6 +3019,12 @@ export function createHud(controls: Controls): Hud {
         const loaded = Math.round((1 - Math.min(1, left / tune.bashCooldown)) * 36) * 10;
         thrLook = left > 0 ? `<small>BASH</small><b>${Math.ceil(left)}</b>` : "BASH";
         thrBg = left > 0 ? `conic-gradient(#c96838 ${loaded}deg, #8fa3b8 ${loaded}deg)` : "#c96838";
+      } else if (me.def.weapon === "sniper") {
+        const left = Math.max(0, me.throwCd);
+        const loaded = Math.round((1 - Math.min(1, left / tune.sniperReload)) * 36) * 10;
+        const aiming = me.scopeT > 0 || me.snipeQueued;
+        thrLook = left > 0 ? `<small>RELOAD</small><b>${Math.ceil(left)}</b>` : aiming ? "<small>LET GO</small>FIRE" : "<small>HOLD: AIM</small>SNIPE";
+        thrBg = left > 0 ? `conic-gradient(#5d7f3e ${loaded}deg, #8fa3b8 ${loaded}deg)` : aiming ? "#e8455b" : "#5d7f3e";
       } else if (me.def.id === "lion") {
         thrLook = "SHOTGUN";
         thrBg = "#ff7847";
@@ -2903,14 +3042,15 @@ export function createHud(controls: Controls): Hud {
         shownThrow = thrLook;
         thr.innerHTML = thrLook;
         badge(thr);
-        thr.classList.toggle("fly", flyer || me.def.id === "mammoth");
+        thr.classList.toggle("fly", flyer || me.def.id === "mammoth" || me.def.weapon === "sniper");
       }
       if (jumpBg !== shownJumpBg) jump.style.background = shownJumpBg = jumpBg;
       if (thrBg !== shownThrowBg) thr.style.background = shownThrowBg = thrBg;
 
       const isAxo = me.def.id === "axolotl";
       const blade = !!me.def.blade;
-      const canDive = isAxo || blade || (me.def.dive && (me.medium === "water" || me.diving));
+      const smoker = !!me.def.smoke;
+      const canDive = isAxo || blade || smoker || (me.def.dive && (me.medium === "water" || me.diving));
       dive.style.display = canDive ? "flex" : "none";
       if (blade) {
         // The Mammoth's BLADE: held, it raises the bulldozer blade as a wall; the ring is the wall's health, and a
@@ -2919,6 +3059,13 @@ export function createHud(controls: Controls): Hud {
         dive.style.background = me.bladeOn ? `conic-gradient(#ffb21f ${left}deg, #c0563a ${left}deg)` : `conic-gradient(#e89a1a ${left}deg, #8fa3b8 ${left}deg)`;
         dive.style.opacity = me.bladeBroken ? "0.6" : "";
         setText(dive, me.bladeBroken ? `${Math.ceil(me.bladeMendT)}s` : "BLADE");
+      } else if (smoker) {
+        const left = Math.max(0, me.bombCd);
+        const ready = left <= 0;
+        const fill = Math.round((1 - Math.min(1, left / tune.smokeReload)) * 360);
+        dive.style.background = ready ? "#7d8794" : `conic-gradient(#7d8794 ${fill}deg, #b9c3cf ${fill}deg)`;
+        dive.style.opacity = ready ? "1" : "0.78";
+        setText(dive, ready ? "SMOKE" : `${Math.ceil(left)}s`);
       } else if (isAxo) {
         const left = Math.max(0, me.bombCd);
         const ready = left <= 0;

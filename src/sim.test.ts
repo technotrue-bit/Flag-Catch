@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ANIMALS, ANIMAL_IDS } from "./animals";
+import { ANIMALS, ANIMAL_IDS, isHeli } from "./animals";
 import { type Difficulty, type Firecracker, HOARD_TARGET, type Input, type Match, NO_INPUT, SKILLS, STEP, createMatch, giveItem, matchState, restoreMatch, rivalSkill, step, TEAMMATE, tune } from "./sim";
 import { PLAN_IDS } from "./plans";
 import { BRIDGES, MAPS, ZONE_EDGE, fromLayout, groundHeight, isWater, landOf, mapScale, setMap, surfaceHeight } from "./terrain";
@@ -735,8 +735,9 @@ describe("CPU brains and difficulty", () => {
   it("harder rivals win more against the same teammates", () => {
     const margin = (difficulty: Difficulty) => {
       let total = 0;
-      // A match ends a capture or two either way, so it takes a good few for the difference to show through.
-      for (let seed = 1; seed <= 16; seed++) {
+      // A match ends a capture or two either way, so it takes a good few for the difference to show through: 64, so
+      // the line ups the seeds give (which change whenever a rider is added) even out (Devin's call, PR #69).
+      for (let seed = 1; seed <= 64; seed++) {
         const m = createMatch({ ...opts, seed, perTeam: 8, duration: 120, difficulty });
         m.players[0].cpu = true;
         while (!m.over) step(m, NO_INPUT);
@@ -748,7 +749,7 @@ describe("CPU brains and difficulty", () => {
     const hard = margin("hard");
     expect(easy).toBeGreaterThan(0);
     expect(easy).toBeGreaterThan(hard + 4);
-  }, 60_000);
+  }, 240_000);
 
   it("hard CPUs dodge more of the shots they see coming than easy ones", () => {
     const dodged = (difficulty: Difficulty) => {
@@ -831,20 +832,26 @@ describe("team plans and specialties", () => {
   }
 
   it("no CPU stands still for long", () => {
+    // A CPU helicopter holding a hover beside the mate it tends or escorts is at work, so a hover gets 6 s;
+    // everyone else still has to move within 4 s (Devin's call, PR #69: with the turtle in the lineups seed 1 has a
+    // heli medic hover 4.4 s beside the guard it tends).
     for (const seed of [1, 2, 3]) {
       const m = capture(seed);
       const still = new Map<number, number>();
       let worst = 0;
+      let worstHover = 0;
       while (!m.over) {
         step(m, NO_INPUT);
         for (const p of m.players) {
           const idle = p.out <= 0 && p.stun <= 0 && Math.abs(p.speed) < 0.6;
           const t = idle ? (still.get(p.id) ?? 0) + STEP : 0;
           still.set(p.id, t);
-          worst = Math.max(worst, t);
+          if (isHeli(p.def) && !p.onSurface) worstHover = Math.max(worstHover, t);
+          else worst = Math.max(worst, t);
         }
       }
       expect(worst).toBeLessThan(4);
+      expect(worstHover).toBeLessThan(6);
     }
   }, 20000);
 
