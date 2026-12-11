@@ -9,6 +9,7 @@ import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeom
 import type { HolidayTheme } from "./holiday";
 import { Cloth } from "./cloth";
 import { crownShade, groundShade } from "./occlusion";
+import { decal } from "./decal";
 
 const rampCanvas = document.createElement("canvas");
 rampCanvas.width = 4;
@@ -211,7 +212,8 @@ function flagLook(color: string, light: string, shape: string) {
   if (!look) {
     look = {
       cloth: new THREE.MeshToonMaterial({ color: "#ffffff", map: clothTexture(color, shape), gradientMap: RAMP, side: THREE.DoubleSide }),
-      glow: new THREE.MeshBasicMaterial({ color: light, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide }),
+      // The glow ring on the ground under a flag is a decal (see decal.ts).
+      glow: decal(new THREE.MeshBasicMaterial({ color: light, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide })),
       marker: new THREE.SpriteMaterial({ map: markerTexture(color), depthTest: false, depthWrite: false, transparent: true }),
       knob: new THREE.MeshToonMaterial({ color, gradientMap: RAMP }),
     };
@@ -627,7 +629,10 @@ export function buildCandyCane(height = 2.6, sink = 0.4): THREE.Group {
     const subPts: THREE.Vector3[] = [];
     for (let s = 0; s <= 4; s++) subPts.push(curve.getPoint(u0 + ((u1 - u0) * s) / 4));
     const subCurve = new THREE.CatmullRomCurve3(subPts);
-    const band = new THREE.Mesh(new THREE.TubeGeometry(subCurve, 5, radius, 10, false), i % 2 === 0 ? white : red);
+    // The bands overlap a little so no crack shows between them; the red ones are a touch fatter, so
+    // where they overlap one surface is always on top instead of the two flickering through each other
+    // (fat enough that a white band twisted half a facet round still stays inside).
+    const band = new THREE.Mesh(new THREE.TubeGeometry(subCurve, 5, i % 2 === 0 ? radius : radius * 1.12, 10, false), i % 2 === 0 ? white : red);
     g.add(band);
   }
   const tipCap = new THREE.Mesh(new THREE.SphereGeometry(radius, 10, 7), red);
@@ -789,7 +794,8 @@ export function buildBase(
   // Two posts and a banner with the team shape, readable without color.
   g.add(box(teamColor, 0.4, 4.2, 0.4, -2.6, 2.3, -2.6));
   g.add(box(teamColor, 0.4, 4.2, 0.4, 2.6, 2.3, -2.6));
-  g.add(box(teamLight, 5.6, 1.1, 0.25, 0, 4.0, -2.6));
+  // Ends tucked into the posts: flush with their outer faces, the two would flicker through each other.
+  g.add(box(teamLight, 5.5, 1.1, 0.25, 0, 4.0, -2.6));
   const emblemGeo = shape === "sun" ? new THREE.CylinderGeometry(0.55, 0.55, 0.3, 8) : new THREE.TorusGeometry(0.42, 0.18, 6, 16, Math.PI * 1.3);
   const emblem = new THREE.Mesh(emblemGeo, toon(teamColor));
   if (shape === "sun") emblem.rotation.x = Math.PI / 2;
@@ -1001,33 +1007,27 @@ export function buildConquestFlag(radius = 16): ConquestFlagRig {
   beacon.position.y = 18.5;
   root.add(beacon);
 
-  // Wide outer capture perimeter ring (polygonOffset prevents Z-fighting on sloped terrain)
-  const ringMat = new THREE.MeshBasicMaterial({
+  // Wide outer capture perimeter ring (a decal, see decal.ts)
+  const ringMat = decal(new THREE.MeshBasicMaterial({
     color: "#ffffff",
     transparent: true,
     opacity: 0.62,
     side: THREE.DoubleSide,
     depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
-  });
+  }));
   const ring = new THREE.Mesh(new THREE.RingGeometry(Math.max(2, radius - 0.85), radius, 64), ringMat);
   ring.rotation.x = -Math.PI / 2;
   ring.position.y = 0.22;
   root.add(ring);
 
   // Dynamic inner capture progress fill disc (scales 0.18..1.0 with |progress|)
-  const fillMat = new THREE.MeshBasicMaterial({
+  const fillMat = decal(new THREE.MeshBasicMaterial({
     color: "#e2e8f0",
     transparent: true,
     opacity: 0.18,
     side: THREE.DoubleSide,
     depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
-  });
+  }));
   const fill = new THREE.Mesh(new THREE.CircleGeometry(Math.max(2, radius - 0.9), 48), fillMat);
   fill.rotation.x = -Math.PI / 2;
   fill.position.y = 0.18;
@@ -1347,7 +1347,7 @@ export function buildCrater(r: number): CraterRig {
   const root = new THREE.Group();
   const scorch = new THREE.Mesh(
     new THREE.CircleGeometry(r, 18),
-    new THREE.MeshBasicMaterial({ color: "#262129", transparent: true, opacity: 0.78, depthWrite: false }),
+    decal(new THREE.MeshBasicMaterial({ color: "#262129", transparent: true, opacity: 0.78, depthWrite: false })),
   );
   scorch.rotation.x = -Math.PI / 2;
   scorch.position.y = 0.08;
@@ -1469,7 +1469,8 @@ export function buildHolidayProp(
       const base = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.92, 0.96, 12), toon("#f2f8ff"));
       base.position.y = -0.42;
       g.add(base);
-      const segGeo = new THREE.CylinderGeometry(0.11, 0.11, 0.38, 8);
+      // Each stripe ends where the next begins: overlapping, their sides would flicker through each other.
+      const segGeo = new THREE.CylinderGeometry(0.11, 0.11, 0.37, 8);
       for (let i = 0; i < 8; i++) {
         const seg = new THREE.Mesh(segGeo, toon(i % 2 === 0 ? "#e63946" : "#fff9f0"));
         seg.position.y = 0.02 + i * 0.37;
@@ -1562,18 +1563,15 @@ export function buildHealFlag(teamColor: string, radius = 16): HealFlagRig {
   pennant.add(box("#ffffff", 0.2, 0.62, 0.11, 0.85, 0, 0));
   root.add(pennant);
 
-  // 16-unit healing radius ring + soft fill disc (polygonOffset prevents Z-fighting on terrain)
+  // 16-unit healing radius ring + soft fill disc (decals, see decal.ts)
   const ringGeo = new THREE.RingGeometry(Math.max(1, radius - 0.65), radius, 64);
-  const ringMat = new THREE.MeshBasicMaterial({
+  const ringMat = decal(new THREE.MeshBasicMaterial({
     color: "#4bf2a7",
     transparent: true,
     opacity: 0.68,
     side: THREE.DoubleSide,
     depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
-  });
+  }));
   ownedGeos.push(ringGeo);
   ownedMats.push(ringMat);
   const ring = new THREE.Mesh(ringGeo, ringMat);
@@ -1582,16 +1580,13 @@ export function buildHealFlag(teamColor: string, radius = 16): HealFlagRig {
   root.add(ring);
 
   const fillGeo = new THREE.CircleGeometry(Math.max(1, radius - 0.68), 48);
-  const fillMat = new THREE.MeshBasicMaterial({
+  const fillMat = decal(new THREE.MeshBasicMaterial({
     color: "#3ee09c",
     transparent: true,
     opacity: 0.14,
     side: THREE.DoubleSide,
     depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
-  });
+  }));
   ownedGeos.push(fillGeo);
   ownedMats.push(fillMat);
   const fill = new THREE.Mesh(fillGeo, fillMat);
@@ -1650,16 +1645,13 @@ export function buildHealPickup(): { root: THREE.Group; spin: THREE.Group; dispo
 
   // Subtle ground glow halo
   const haloGeo = new THREE.RingGeometry(0.65, 1.02, 24);
-  const haloMat = new THREE.MeshBasicMaterial({
+  const haloMat = decal(new THREE.MeshBasicMaterial({
     color: "#5ef2b0",
     transparent: true,
     opacity: 0.52,
     side: THREE.DoubleSide,
     depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
-  });
+  }));
   ownedGeos.push(haloGeo);
   ownedMats.push(haloMat);
   const halo = new THREE.Mesh(haloGeo, haloMat);

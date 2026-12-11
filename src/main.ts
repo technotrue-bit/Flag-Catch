@@ -106,6 +106,7 @@ import { PODIUM_SLOTS, buildPodiumOverlay, podiumDistance, podiumGround, podiumS
 import { setSetting } from "./settings";
 import { WORLDS, worldById } from "./worlds";
 import { type World, buildWorld } from "./world";
+import { VIEW_NEAR, decal, viewFar } from "./decal";
 import { camTurnRate, onSettings, settings } from "./settings";
 import { createLook, sceneryFor } from "./look";
 import { cue } from "./cues";
@@ -234,7 +235,9 @@ scene.updateMatrixWorld = function (force?: boolean): void {
   }
   for (const c of this.children) if (c.visible || force) c.updateMatrixWorld(force);
 };
-const camera = new THREE.PerspectiveCamera(60, 1, 0.3, 400);
+// Near and far planes as tight as the game allows, so surfaces don't flicker through each other (see decal.ts);
+// the far plane follows each island's fog as it is built (makeWorld).
+const camera = new THREE.PerspectiveCamera(60, 1, VIEW_NEAR, viewFar(400));
 
 /** The plans the CPU teams opened with last match, kept across visits, so the next match opens differently. Read before the first newMatch below. */
 let lastPlans: string[] = (() => {
@@ -265,6 +268,8 @@ function makeWorld(): World {
   const time = pickDaytime(settings.daytime, Math.random(), new Date().getHours());
   const holiday = detectHoliday(settings.holiday);
   airCold = coldness(match.world.id, match.weather.kind, holiday, time);
+  camera.far = viewFar(match.world.fogFar);
+  camera.updateProjectionMatrix();
   return buildWorld(scene, match, sceneryFor(settings.graphics), renderer, holiday, time);
 }
 const fx = new Fx(scene);
@@ -477,9 +482,9 @@ const haloGeo = new THREE.RingGeometry(1.45, 1.75, 32);
 haloGeo.rotateX(-Math.PI / 2);
 const arrowGeo = new THREE.ConeGeometry(0.42, 0.75, 4);
 arrowGeo.rotateX(Math.PI);
-// Shared so a crowd of rings costs four materials, not hundreds.
-const ringMats = TEAMS.map((t) => new THREE.MeshBasicMaterial({ color: t.color, transparent: true, opacity: 0.32, depthWrite: false }));
-const bandMats = TEAMS.map((t) => new THREE.MeshBasicMaterial({ color: t.color, transparent: true, opacity: 0.95, depthWrite: false }));
+// Shared so a crowd of rings costs four materials, not hundreds. Rings lie on the ground: decals (see decal.ts).
+const ringMats = TEAMS.map((t) => decal(new THREE.MeshBasicMaterial({ color: t.color, transparent: true, opacity: 0.32, depthWrite: false })));
+const bandMats = TEAMS.map((t) => decal(new THREE.MeshBasicMaterial({ color: t.color, transparent: true, opacity: 0.95, depthWrite: false })));
 // Up to 520 slots per team so 128v128 Conquest and 500-enemy Horde fit cleanly.
 const MAX_RING_SLOTS = 520;
 const ringBatches = TEAMS.map((_, team) =>
@@ -541,7 +546,7 @@ function ownShade(root: THREE.Object3D, shade: ShadeUniform, glow?: THREE.ColorR
   });
   return [...copies.values()];
 }
-const haloMat = new THREE.MeshBasicMaterial({ color: ME_GLOW, transparent: true, opacity: 0.9, depthWrite: false });
+const haloMat = decal(new THREE.MeshBasicMaterial({ color: ME_GLOW, transparent: true, opacity: 0.9, depthWrite: false }));
 /** How much your own animal glows gold at the low point of its pulse (twice this at the top). */
 const ME_WARMTH = 0.045;
 // Drawn over trees and hills, so you can always find yourself.
@@ -553,7 +558,7 @@ const boltGeo = new THREE.CylinderGeometry(0.18, 0.05, 1, 5);
 boltGeo.translate(0, 0.5, 0);
 // Opaque: at 0.95 the blend was invisible but still cost sorting and a blend per pixel.
 const boltMat = new THREE.MeshBasicMaterial({ color: "#fff27a" });
-const warnMat = new THREE.MeshBasicMaterial({ color: "#fff27a", transparent: true, opacity: 0.2, depthWrite: false });
+const warnMat = decal(new THREE.MeshBasicMaterial({ color: "#fff27a", transparent: true, opacity: 0.2, depthWrite: false }));
 const flashPool = {
   bolt: [] as THREE.Mesh[],
   blast: [] as THREE.Mesh[],
@@ -3774,7 +3779,7 @@ let swimSince = -1;
  */
 const aimMark = new THREE.Group();
 {
-  const mat = new THREE.MeshBasicMaterial({ color: "#ff4f5e", transparent: true, opacity: 0.9, depthWrite: false, fog: false });
+  const mat = decal(new THREE.MeshBasicMaterial({ color: "#ff4f5e", transparent: true, opacity: 0.9, depthWrite: false, fog: false }));
   for (let i = 0; i < 4; i++) {
     const g = new THREE.RingGeometry(1.05, 1.3, 8, 1, (i * Math.PI) / 2 + 0.35, Math.PI / 2 - 0.7);
     g.rotateX(-Math.PI / 2);
@@ -3838,7 +3843,7 @@ function showLock(me: Player): void {
 const warnedFires = new Set<number>();
 const threatList: Array<{ x: number; y: number; angle: number }> = [];
 const landRings: THREE.Mesh[] = [];
-const landRingMat = new THREE.MeshBasicMaterial({ color: "#ff4f5e", transparent: true, opacity: 0.6, depthWrite: false, fog: false });
+const landRingMat = decal(new THREE.MeshBasicMaterial({ color: "#ff4f5e", transparent: true, opacity: 0.6, depthWrite: false, fog: false }));
 const projected = new THREE.Vector3();
 
 function updateThreats(t: number): void {

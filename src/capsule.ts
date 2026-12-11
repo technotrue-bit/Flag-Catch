@@ -17,6 +17,7 @@
  * Pure apart from the mesh, so the tests can check the shapes.
  */
 import * as THREE from "three";
+import { decal } from "./decal";
 import { SUN_DIR } from "./atmos";
 
 /** Along the ground, the way the sun's shadows fall (away from the sun). */
@@ -134,16 +135,16 @@ export class CapsuleShadows {
     this.sun.setUsage(THREE.DynamicDrawUsage);
     geo.setAttribute("aFoot", this.foot);
     geo.setAttribute("aSun", this.sun);
-    this.material = new THREE.ShaderMaterial({
-      vertexShader: VERT,
-      fragmentShader: FRAG,
-      uniforms: { uColor: { value: new THREE.Color("#141a2c") }, uStrength: { value: 1 } },
-      transparent: true,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
-    });
+    // A decal on the ground (see decal.ts).
+    this.material = decal(
+      new THREE.ShaderMaterial({
+        vertexShader: VERT,
+        fragmentShader: FRAG,
+        uniforms: { uColor: { value: new THREE.Color("#141a2c") }, uStrength: { value: 1 } },
+        transparent: true,
+        depthWrite: false,
+      }),
+    );
     this.mesh = new THREE.InstancedMesh(geo, this.material, max);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.mesh.count = 0;

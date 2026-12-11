@@ -9,6 +9,7 @@
  * spray kicks out away from the turn, mostly off the outer wheels.
  */
 import * as THREE from "three";
+import { decal } from "./decal";
 
 /** What the ground is made of under a wheel. Stored per ground vertex by world.ts. */
 export const Surface = {
@@ -152,17 +153,17 @@ export class Tracks {
     geo.rotateX(-Math.PI / 2);
     geo.deleteAttribute("uv");
     geo.deleteAttribute("normal");
-    const mat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      transparent: true,
-      blending: THREE.MultiplyBlending,
-      premultipliedAlpha: true,
-      depthWrite: false,
-      fog: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -4,
-    });
+    // Pressed into the ground: a decal (see decal.ts).
+    const mat = decal(
+      new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        blending: THREE.MultiplyBlending,
+        premultipliedAlpha: true,
+        depthWrite: false,
+        fog: false,
+      }),
+    );
     this.mesh = new THREE.InstancedMesh(geo, mat, TRACK_MAX);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.mesh.setColorAt(0, this.color.set(0xffffff));
