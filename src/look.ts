@@ -34,6 +34,8 @@ export interface Scenery {
   atmosphere: boolean;
   /** Sun shadows: things cast and receive them. */
   shadows: boolean;
+  /** Anisotropic filtering on the ground and water (see texfilter.ts), before the GPU's own limit. */
+  groundAniso: number;
 }
 
 export function sceneryFor(level: Graphics): Scenery {
@@ -48,6 +50,8 @@ export function sceneryFor(level: Graphics): Scenery {
     grass: high,
     atmosphere: level !== "low",
     shadows: high,
+    // Sharp ground into the distance; Low keeps it lighter for older phones.
+    groundAniso: level === "low" ? 4 : 8,
   };
 }
 

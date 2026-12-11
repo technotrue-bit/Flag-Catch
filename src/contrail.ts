@@ -13,6 +13,7 @@
  * Helicopters (the Heli Axolotl) have no wingtips: WINGTIPS leaves them out.
  */
 import * as THREE from "three";
+import { worldTexture } from "./texfilter";
 import type { Daytime } from "./daytime";
 import type { HolidayTheme } from "./holiday";
 import type { WeatherKind } from "./weather";
@@ -137,9 +138,7 @@ function puffTexture(): THREE.DataTexture {
   const tex = new THREE.DataTexture(data, W, H, THREE.RGBAFormat);
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.magFilter = THREE.LinearFilter;
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.generateMipmaps = true;
+  worldTexture(tex);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
   return tex;

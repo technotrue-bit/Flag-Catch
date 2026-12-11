@@ -4,6 +4,7 @@
  * themselves live in critters.ts.
  */
 import * as THREE from "three";
+import { flatTexture, worldTexture } from "./texfilter";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import type { HolidayTheme } from "./holiday";
@@ -164,7 +165,7 @@ function clothTexture(color: string, shape: string): THREE.CanvasTexture {
   ctx.strokeStyle = "#2b2340";
   ctx.lineWidth = 4;
   ctx.strokeRect(2, 2, 124, 80);
-  const tex = new THREE.CanvasTexture(c);
+  const tex = worldTexture(new THREE.CanvasTexture(c));
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
@@ -200,7 +201,8 @@ function markerTexture(color: string): THREE.CanvasTexture {
   ctx.lineTo(25, 30);
   ctx.closePath();
   ctx.fill();
-  const tex = new THREE.CanvasTexture(c);
+  // Drawn flat on the screen at about its own size (main.ts sets sizeAttenuation off).
+  const tex = flatTexture(new THREE.CanvasTexture(c));
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
