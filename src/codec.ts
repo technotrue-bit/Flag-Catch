@@ -47,7 +47,7 @@ const KEYFRAME_EVERY = 40;
 
 const SNAP_MAGIC = 0x4650; // "FP"
 /** v2: v1.1 bigger maps (5 Conquest points, Horde center base); older peers reject cleanly. */
-const SNAP_VER = 3;
+const SNAP_VER = 4;
 const CKPT_MAGIC = 0x4643; // "FC"
 /** v3: v1.1 bigger maps. A v2 save holds positions on the old islands, so it is refused (fresh match) rather than loaded. */
 const CKPT_VER = 3;
@@ -386,6 +386,19 @@ function writeMeRecord(w: BinWriter, p: Player): void {
   w.i16(p.healTarget);
   w.u16(Math.round(p.healTick * 100));
   w.u8(p.diveWasHeld ? 1 : 0);
+  // Missile locks (the Jet Raven's and the Tank Turtle turret's) and the rest of the Tank Turtle (v4).
+  w.i16(p.lockTarget);
+  w.u16(Math.round(Math.min(600, p.lockT) * 100));
+  w.u16(Math.round(Math.min(600, p.lockHoldT) * 100));
+  w.u16(Math.round(Math.min(600, p.scopeT) * 100));
+  w.u8(p.snipeQueued ? 1 : 0);
+  w.i16(Math.round(p.aimPitch * 1000));
+  w.u16(Math.round(Math.min(600, p.smokeT) * 100));
+  w.f32(p.smokeX);
+  w.f32(p.smokeZ);
+  w.u8(p.aaShots);
+  w.u8(Math.round(p.aaUp * 100));
+  w.u16(Math.round(Math.min(600, p.aaGap) * 100));
 }
 
 function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
@@ -449,6 +462,18 @@ function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
   const healTarget = r.i16();
   const healTick = r.u16() / 100;
   const diveWasHeld = r.u8() !== 0;
+  const lockTarget = r.i16();
+  const lockT = r.u16() / 100;
+  const lockHoldT = r.u16() / 100;
+  const scopeT = r.u16() / 100;
+  const snipeQueued = r.u8() !== 0;
+  const aimPitch = r.i16() / 1000;
+  const smokeT = r.u16() / 100;
+  const smokeX = r.f32();
+  const smokeZ = r.f32();
+  const aaShots = r.u8();
+  const aaUp = r.u8() / 100;
+  const aaGap = r.u16() / 100;
   return {
     x,
     y,
@@ -514,6 +539,18 @@ function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
     healTarget,
     healTick,
     diveWasHeld,
+    lockTarget,
+    lockT,
+    lockHoldT,
+    scopeT,
+    snipeQueued,
+    aimPitch,
+    smokeT,
+    smokeX,
+    smokeZ,
+    aaShots,
+    aaUp,
+    aaGap,
   };
 }
 

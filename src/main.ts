@@ -20,7 +20,7 @@ import { type DailyResult, type DeathMark, type FeedLine, type MatchStats, type 
 import { shortName, streakTitle } from "./streaks";
 import { leaveGame } from "./leave";
 import { reportReady } from "./ready";
-import { createControls, flyStick, heliStick, keyBinds, padBinds, reverseStick } from "./input";
+import { createControls, flyStick, heliStick, keyBinds, padBinds, reverseStick, scopeStick } from "./input";
 import { type Action, keyLabel, padLabel } from "./binds";
 import { ActionBuffer, SpeculativeDedup, latencyProfile } from "./latency";
 import { type AnimalRig, buildAnimal, FACE_BLINK, FACE_HAPPY, keepAnimalLook, setInkScale, TIRE_COLOR } from "./critters";
@@ -80,9 +80,13 @@ import {
   sendHumanQuickChat,
   queueCharacter,
   setAnimal,
+  barrelDir,
+  muzzle,
+  sniperCone,
   sniperTarget,
   step,
   tune,
+  turretLocked,
   updateMissileLock,
   warmMatch,
   wrapAngle,
@@ -314,6 +318,8 @@ interface PlayerView {
   smokeAt?: number;
   aaK?: number;
   aaYaw?: number;
+  /** How far the Tank Turtle's barrel is shown tilted up. */
+  gunPitch?: number;
   /** The red cross a medic wears. */
   badge?: THREE.Group;
   animal: string;
@@ -1203,6 +1209,8 @@ const camWant = new THREE.Vector3();
 const camTarget = new THREE.Vector3();
 /** How far into the Tank Turtle's sniper view the camera is, 0 to 1. */
 let scopeK = 0;
+/** How far up (or down) the sniper barrel is shown pointing, eased after the sim's aimPitch. */
+let scopePitch = 0;
 const scopePos = new THREE.Vector3();
 const scopeLook = new THREE.Vector3();
 placeCamera(1);
@@ -1239,13 +1247,16 @@ function placeCamera(blend: number): void {
   camera.position.copy(camPos);
   scopeLook.copy(camLook);
   if (scopeK > 0) {
-    // Up over the hatch, above the turtle's helmet, looking far out along the barrel.
-    const hx = Math.sin(p.h);
-    const hz = Math.cos(p.h);
-    scopePos.set(p.x + hx * 0.4, p.y + 3.1, p.z + hz * 0.4);
-    scopePos.y = Math.max(scopePos.y, surfaceHeight(scopePos.x, scopePos.z) + 1.5);
+    // Out past the muzzle, looking straight down the barrel's line: round and up or down as it's aimed, so the
+    // middle of the view is where the round goes.
+    const [ux, uy, uz] = barrelDir(p.h, scopePitch);
+    const [mx, my, mz] = muzzle(p, p.h, scopePitch);
+    scopePos.set(mx + ux * 0.25, my + uy * 0.25, mz + uz * 0.25);
+    scopePos.y = Math.max(scopePos.y, surfaceHeight(scopePos.x, scopePos.z) + 0.6);
     camera.position.lerp(scopePos, scopeK);
-    scopeLook.lerp(camTarget.set(p.x + hx * 60, p.y + 2.2, p.z + hz * 60), scopeK);
+    // On the way in it swings up over the turtle's helmet rather than through it.
+    camera.position.y += Math.sin(Math.PI * scopeK) * 1.4;
+    scopeLook.lerp(camTarget.set(scopePos.x + ux * 60, scopePos.y + uy * 60, scopePos.z + uz * 60), scopeK);
   }
   // Trauma shake (smooth, squared, with a little roll) and the springy kick from hits and landings.
   shakeAt(Math.min(1, shake * 1.25) * settings.shake, performance.now() / 1000, shakeOut);
@@ -1359,6 +1370,30 @@ function humanInput(): Input {
     if (roll) lastRoll = roll;
     loop = loopAsk;
   }
+  // The Tank Turtle aiming its cannon (FIRE held): the stick looks round instead of driving. Left and right swing the
+  // barrel round, up and down tilt it. Let go of FIRE and it holds still where it was aimed till the shot is off.
+  let aimPitch: number | undefined;
+  if (me.def.weapon === "sniper" && me.out <= 0) {
+    if (controls.fire && me.stun <= 0) {
+      if (!scopeAiming) {
+        scopeAiming = true;
+        aimWant = me.aimPitch;
+        // Pushing up or down to drive as FIRE goes down, the tilt waits for the stick to come back to the middle.
+        aimArmed = Math.abs(controls.steerY) < 0.35;
+      } else if (!aimArmed && Math.abs(controls.steerY) < 0.35) aimArmed = true;
+      let tilt: number;
+      [dirX, dirZ, tilt] = scopeStick(controls.steerX, aimArmed ? controls.steerY : 0, me.heading, me.def.turnRate * tune.sniperAimTurn * STEP);
+      aimWant = Math.max(-tune.sniperPitchDown, Math.min(tune.sniperPitchUp, aimWant + tilt * tune.sniperPitchRate * STEP));
+      aimPitch = aimWant;
+    } else {
+      scopeAiming = false;
+      if (me.snipeQueued) {
+        dirX = Math.sin(me.heading);
+        dirZ = Math.cos(me.heading);
+        aimPitch = me.aimPitch;
+      }
+    }
+  }
   return {
     dirX,
     dirZ,
@@ -1376,13 +1411,19 @@ function humanInput(): Input {
     special,
     tower,
     coyoteTime: prof.coyoteTime,
-    back: heli ? heliBack : (reversing = !flyer && reverseStick(controls.steerX, controls.steerY, reversing)),
+    back: heli ? heliBack : (reversing = !flyer && !scopeAiming && reverseStick(controls.steerX, controls.steerY, reversing)),
     climb,
     roll,
     loop,
     boost: planeBoost && (controls.boost || controls.dive),
+    aimPitch,
   };
 }
+
+/** Holding FIRE on the Tank Turtle: aiming, where the stick has the barrel pointing, and whether the tilt is live yet. */
+let scopeAiming = false;
+let aimWant = 0;
+let aimArmed = false;
 
 /** Which way the last barrel roll went, so a roll with the stick level goes the other way. */
 let lastRoll = -1;
@@ -1712,9 +1753,10 @@ function handleEvents(silent = false): void {
         if (Math.random() < 0.35) fx.burst(e.x, e.y, e.z, ["#ffd166", "#ffffff", "#ff9f1c"], 1, 3, 4, 0.14);
         break;
       case "jetMissile":
-        if (near > 0.01) sfx.jetMissile(pan, mine ? 1 : near);
+        if (near > 0.01 && !e.salvo) sfx.jetMissile(pan, mine ? 1 : near);
         fx.burst(e.x, e.y, e.z, SMOKE, mine ? 14 : 6, 3, 8, 0.24);
-        if (mine) {
+        // A SALVO's missiles get one call of their own (with the turret folding away), not one each.
+        if (mine && !e.salvo) {
           hud.call(myPlayer().def.ability === "aaturret" ? "TURRET MISSILE AWAY!" : e.target >= 0 ? "FOX TWO! MISSILE AWAY" : "MISSILE AWAY!", "#e8455b");
           buzz(45);
           if (myPlayer().def.ability !== "aaturret") recoil(e.player, 1.6);
@@ -1742,8 +1784,19 @@ function handleEvents(silent = false): void {
         if (mine) hud.call("SMOKE! LOCKS BROKEN", "#b8c0c8");
         break;
       case "turret":
+        if (e.salvo && near > 0.01) sfx.salvo(pan, mine ? 1 : near);
         if (near > 0.01) sfx.turret(pan, mine ? 1 : near, e.up);
-        if (mine) hud.call(e.up ? "TURRET UP! HUNTING FLYERS" : "TURRET RELOADING", e.up ? "#8fca6a" : "#b8c0c8");
+        if (e.salvo) {
+          fx.burst(e.x, e.y + 2.2, e.z, SMOKE, mine ? 22 : 10, 5, 7, 0.4);
+          fx.burst(e.x, e.y + 2.2, e.z, ["#ffd166", "#ff9f1c", "#ffffff"], 12, 6, 9, 0.2);
+        }
+        if (mine) {
+          hud.call(e.salvo ? "SALVO! ALL MISSILES AWAY" : e.up ? "TURRET UP! HUNTING FLYERS" : "TURRET RELOADING", e.salvo ? "#e8455b" : e.up ? "#8fca6a" : "#b8c0c8");
+          if (e.salvo) {
+            shake = Math.max(shake, 0.35);
+            buzz(70);
+          }
+        }
         break;
       case "smg":
         if (near > 0.01) sfx.smg(pan, mine ? 0.95 : near);
@@ -3099,6 +3152,11 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
       r.turret.rotation.y = v.aaYaw;
     }
   }
+  if (r.gun) {
+    // The sniper barrel tilts up and down as it's aimed.
+    v.gunPitch = (v.gunPitch ?? 0) + (p.aimPitch - (v.gunPitch ?? 0)) * Math.min(1, dt * 14);
+    r.gun.rotation.x = -v.gunPitch;
+  }
 
   let y = 0;
   let roll = 0;
@@ -3570,8 +3628,16 @@ function frame(now: number): void {
   const me = myPlayer();
   // Aiming the Tank Turtle's cannon, the view swings in behind the barrel and zooms in.
   const scoped = phase === "play" && !hud.paused && me.out <= 0 && me.def.weapon === "sniper" && (me.scopeT > 0 || me.snipeQueued || (controls.fire && me.stun <= 0));
+  if (scoped !== wasScoped) {
+    wasScoped = scoped;
+    if (me.def.weapon === "sniper" && phase === "play") sfx.scope(scoped);
+  }
   scopeK += ((scoped ? 1 : 0) - scopeK) * Math.min(1, dt * 7);
   if (scopeK < 0.002) scopeK = 0;
+  scopePitch += (me.aimPitch - scopePitch) * Math.min(1, dt * 30);
+  // On another phone this one times its own aim for the sights (see showScope).
+  if (controls.fire && me.stun <= 0 && me.def.weapon === "sniper") guestScopeT += dt;
+  else if (!me.snipeQueued) guestScopeT = 0;
   if (me.stun <= 0) camYaw += wrapAngle(me.heading - camYaw) * Math.min(1, dt * (scoped ? 12 : camTurnRate(settings)));
   shake = Math.max(0, shake - dt * TRAUMA_DECAY);
   kick.update(dt);
@@ -3610,8 +3676,8 @@ function frame(now: number): void {
   fovKick = Math.max(0, fovKick - dt * 14);
   // The view widens with speed and kicks on big moments, unless Reduce motion holds it steady.
   const runFov = phase === "play" && !settings.reduceMotion ? baseFov + Math.min(6, Math.max(0, me.speed) * 0.3) + (me.turboT > 0 ? 5 : 0) + (me.boostOn ? 7 : 0) + rush.strength * 5 + fovKick * (settings.calm ? 0.4 : 1) : baseFov;
-  // The sniper view zooms in to about half the usual width.
-  const wantFov = runFov + (baseFov * 0.5 - runFov) * scopeK;
+  // The sniper view zooms in to well under half the usual width.
+  const wantFov = runFov + (baseFov * 0.42 - runFov) * scopeK;
   if (Math.abs(wantFov - camera.fov) > 0.05) {
     camera.fov += (wantFov - camera.fov) * Math.min(1, dt * 4);
     camera.updateProjectionMatrix();
@@ -4092,27 +4158,63 @@ function showLock(me: Player): void {
   }
 }
 /**
- * The Tank Turtle's sniper view: the crosshair overlay as the view zooms in, and brackets on the enemy the shot will
- * find (when the anti-air turret isn't showing its own).
+ * The Tank Turtle's sniper view: the scope overlay as the view zooms in (the reticle where the barrel points, the ring
+ * a shot finds its mark within, how far off the barrel's line meets something and how far it's tilted), and brackets
+ * on the enemy the shot will find (when the anti-air turret isn't showing its own).
  */
 function showScope(me: Player, live: boolean): void {
   if (me.def.weapon !== "sniper" || scopeK <= 0 || !live) {
-    hud.scope(0, "", false);
+    hud.scope(null);
     return;
   }
+  // On another phone the host times the aim; this one keeps its own count of how long FIRE has been held.
+  const held = me.scopeT;
+  if (net?.role === "guest") me.scopeT = guestScopeT;
   const aim = sniperTarget(match, me);
-  const text =
-    me.throwCd > 0
-      ? `RELOADING ${me.throwCd.toFixed(1)}`
-      : me.snipeQueued
-        ? "STEADY..."
-        : aim
-          ? "ON TARGET: LET GO"
-          : "LET GO TO FIRE";
-  // The sights go where the barrel points, out at the edge of its reach.
+  const cone = sniperCone(me);
+  const steady = me.scopeT >= tune.sniperSteady;
+  me.scopeT = held;
+  const loaded = me.throwCd <= 0;
+  const text = !loaded
+    ? `RELOADING ${me.throwCd.toFixed(1)}`
+    : me.snipeQueued
+      ? "STEADY..."
+      : aim
+        ? "ON TARGET: LET GO"
+        : "STICK AIMS · LET GO FIRES";
+  // The middle of the scope is the barrel's line, out at the edge of its reach.
   const at = drawn(me);
-  projected.set(at.x + Math.sin(at.h) * 60, at.y + 1.3, at.z + Math.cos(at.h) * 60).project(camera);
-  hud.scope(scopeK, text, !!aim && me.throwCd <= 0, viewRect.left + (projected.x * 0.5 + 0.5) * viewRect.width, viewRect.top + (-projected.y * 0.5 + 0.5) * viewRect.height);
+  const [ux, uy, uz] = barrelDir(at.h, scopePitch);
+  const [mx, my, mz] = muzzle(at, at.h, scopePitch);
+  projected.set(mx + ux * 60, my + uy * 60, mz + uz * 60).project(camera);
+  const x = viewRect.left + (projected.x * 0.5 + 0.5) * viewRect.width;
+  const y = viewRect.top + (-projected.y * 0.5 + 0.5) * viewRect.height;
+  // How far off: the rival the shot would find, or else where the barrel's line meets the ground, within its reach.
+  let range = -1;
+  if (aim) range = Math.hypot(aim.target.x - mx, aim.target.y + 0.9 - my, aim.target.z - mz);
+  else {
+    for (let d = 3; d <= tune.sniperRange; d += 2.5) {
+      if (my + uy * d <= surfaceHeight(mx + ux * d, mz + uz * d)) {
+        range = d;
+        break;
+      }
+    }
+  }
+  const deg = Math.round((scopePitch * 180) / Math.PI);
+  hud.scope({
+    k: scopeK,
+    x,
+    y,
+    rect: viewRect,
+    // The ring on screen: as wide as the shot's reach to the side at this zoom.
+    ring: (Math.tan(cone) / Math.tan((camera.fov * Math.PI) / 360)) * (viewRect.height / 2),
+    steady,
+    onTarget: !!aim && loaded,
+    range: range < 0 ? "--- m" : `${Math.round(range)} m`,
+    tilt: deg > 0 ? `UP ${deg}°` : deg < 0 ? `DOWN ${-deg}°` : "LEVEL",
+    turret: turretLocked(me) ? "TURRET LOCKED: TAP SALVO!" : "",
+    text,
+  });
   if (aim && !(me.lockTarget >= 0 && me.lockHoldT > 0)) {
     projected.set(aim.target.x, aim.target.y + 0.9, aim.target.z).project(camera);
     if (projected.z <= 1) {
@@ -4120,12 +4222,16 @@ function showScope(me: Player, live: boolean): void {
         x: viewRect.left + (projected.x * 0.5 + 0.5) * viewRect.width,
         y: viewRect.top + (-projected.y * 0.5 + 0.5) * viewRect.height,
         progress: 1,
-        locked: me.throwCd <= 0,
-        label: me.throwCd <= 0 ? "ON TARGET" : "RELOADING",
+        locked: loaded,
+        label: loaded ? "ON TARGET" : "RELOADING",
       });
     }
   }
 }
+/** On another phone: how long FIRE has been held on the Tank Turtle's cannon (the host keeps the real count). */
+let guestScopeT = 0;
+/** Whether the sniper view was up last frame (for the click in and out). */
+let wasScoped = false;
 const warnedFires = new Set<number>();
 const threatList: Array<{ x: number; y: number; angle: number }> = [];
 const landRings: THREE.Mesh[] = [];

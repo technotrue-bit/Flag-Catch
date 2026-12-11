@@ -299,6 +299,7 @@ export const ME_KEYS = [
   "lockHoldT",
   "scopeT",
   "snipeQueued",
+  "aimPitch",
   "smokeT",
   "smokeX",
   "smokeZ",

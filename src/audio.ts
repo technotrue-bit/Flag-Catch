@@ -421,6 +421,17 @@ export const sfx = {
     tone("square", 160, 55, 0.32, pan, 0.2 * near, 0, "pop");
     tone("triangle", 900, 300, 0.08, pan, 0.1 * near, 0, "pop");
   },
+  /** Up to the Tank Turtle's scope (a soft mechanical clack and the lens sliding in) or back out of it. */
+  scope(inward: boolean) {
+    tone("square", inward ? 520 : 380, inward ? 380 : 520, 0.035, 0, 0.05, 0, "pop");
+    hiss(0.12, inward ? 1800 : 1200, 0, 0.05, "pop");
+  },
+  /** A SALVO: every missile off the turret at once, one big roar of a launch. */
+  salvo(pan: number, near: number) {
+    hiss(0.7, 1900, pan, 0.3 * near, "pop");
+    tone("sawtooth", 160, 760, 0.5, pan, 0.11 * near, 0, "pop");
+    tone("sawtooth", 200, 980, 0.42, pan, 0.08 * near, 0.06, "pop");
+  },
   /** A smoke screen going down: a long soft hiss. */
   smoke(pan: number, near: number) {
     hiss(0.9, 900, pan, 0.22 * near, "pop");

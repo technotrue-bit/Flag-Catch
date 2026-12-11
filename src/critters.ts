@@ -29,6 +29,8 @@ export interface AnimalRig {
   pogo?: THREE.Object3D;
   /** The Tank Turtle's anti-air pod: rises out of the shell and turns about while its turret is up. */
   turret?: THREE.Object3D;
+  /** The Tank Turtle's sniper barrel: tilts up and down about its root as it aims. */
+  gun?: THREE.Object3D;
   /** How it moves, for the animator. */
   style: "ride" | "fly" | "hop" | "swim";
   /** Where a carried flag rides. */
@@ -232,6 +234,7 @@ export function buildAnimal(id: string, team: string): AnimalRig {
     tailRotor: master.tailRotor ? find("tailRotor") : undefined,
     pogo: master.pogo ? find("pogo") : undefined,
     turret: master.turret ? find("turret") : undefined,
+    gun: master.gun ? find("gun") : undefined,
     style: master.style,
     flagMount: find("flagMount"),
   };
@@ -250,6 +253,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
   const flagMount = new THREE.Object3D();
   let pogo: THREE.Group | undefined;
   let turret: THREE.Group | undefined;
+  let gun: THREE.Group | undefined;
   let style: AnimalRig["style"] = "ride";
   const add = (...m: THREE.Object3D[]) => body.add(...m);
   const flap = (x: number, y: number, z: number, ...parts: THREE.Object3D[]) => {
@@ -930,10 +934,14 @@ function makeAnimal(id: string, team: string): AnimalRig {
         add(scute);
       }
       add(cyl(HULL_DARK, 0.34, 0.1, 0, 1.38, -0.05));
-      // The sniper barrel: long and thin, with a muzzle brake, and a scope along its left.
+      // The sniper barrel: long and thin, with a muzzle brake, tilting up and down from its mantlet as it aims (main.ts
+      // turns it); and a scope along its left.
       add(cyl(HULL_DARK, 0.2, 0.36, 0, 1.08, 0.62, Math.PI / 2));
-      add(limb(GUN, 0.08, [0, 1.1, 0.7], [0, 1.12, 2.2]));
-      add(rbox(GUN, 0.26, 0.2, 0.32, 0, 1.12, 2.28, 0.04));
+      gun = new THREE.Group();
+      gun.position.set(0, 1.1, 0.62);
+      gun.add(limb(GUN, 0.08, [0, 0, 0.08], [0, 0.02, 1.58]));
+      gun.add(rbox(GUN, 0.26, 0.2, 0.32, 0, 0.02, 1.66, 0.04));
+      body.add(gun);
       add(cyl(GUN, 0.07, 0.62, -0.36, 1.42, 0.3, Math.PI / 2));
       add(ball("#7fe8ff", 0.1, 0.1, 0.05, -0.36, 1.42, 0.62, false));
       for (const z of [0.1, 0.45]) add(limb(GUN, 0.03, [-0.36, 1.35, z], [-0.22, 1.27, z]));
@@ -979,6 +987,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
   flagMount.name = "flagMount";
   if (pogo) pogo.name = "pogo";
   if (turret) turret.name = "turret";
+  if (gun) gun.name = "gun";
   if (tailRotor) tailRotor.name = "tailRotor";
   wings.forEach((w, i) => (w.name = `wing${i}`));
   wheels.forEach((w, i) => (w.name = `wheel${i}`));
@@ -994,6 +1003,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
     ...(pogo ? [pogo] : []),
     ...(tailRotor ? [tailRotor] : []),
     ...(turret ? [turret] : []),
+    ...(gun ? [gun] : []),
   ]);
   bake(body, keepSet);
   bake(head, new Set(wings), FURRY.has(id) ? team : null);
@@ -1004,6 +1014,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
     // Folded away, it's not drawn at all.
     turret.visible = false;
   }
+  if (gun) bake(gun, new Set());
   if (tailRotor) bake(tailRotor, new Set());
   const far = bakeWhole(root, body);
   far.computeBoundingBox();
@@ -1020,6 +1031,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
     tailRotor,
     pogo,
     turret,
+    gun,
     style,
     flagMount,
     far,

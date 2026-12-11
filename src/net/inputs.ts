@@ -8,9 +8,9 @@ import { type Input, NO_INPUT } from "../sim";
 /**
  * [step number, dirX, dirZ, held buttons (1 jump, 2 dive, 4 fire, 8 Jump physically held, 16 aim assist,
  * 32 "8 and 16 are sent", 64 reverse, 128 fly up, 256 fly down, 512 the last barrel roll went left, 1024 boost), throws,
- * items, flags planted, specials?, towers?, bombs?, barrel rolls?, loops?].
+ * items, flags planted, specials?, towers?, bombs?, barrel rolls?, loops?, Tank Turtle barrel tilt while aiming?].
  */
-export type InputFrame = [number, number, number, number, number, number, number, number?, number?, number?, number?, number?];
+export type InputFrame = [number, number, number, number, number, number, number, number?, number?, number?, number?, number?, number?];
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 
@@ -54,7 +54,7 @@ export class InputSender {
       ((input.climb ?? 0) < -0.3 ? 256 : 0) |
       (this.rollLeft ? 512 : 0) |
       (input.boost ? 1024 : 0);
-    this.recent.push([
+    const frame: InputFrame = [
       this.seq,
       r3(input.dirX),
       r3(input.dirZ),
@@ -67,7 +67,10 @@ export class InputSender {
       this.bombs,
       this.rolls,
       this.loops,
-    ]);
+    ];
+    // Only a Tank Turtle aiming its cannon sends where its barrel points (so other frames stay as they were).
+    if (input.aimPitch !== undefined) frame.push(r3(input.aimPitch));
+    this.recent.push(frame);
     if (this.recent.length > 12) this.recent.shift();
     return this.seq;
   }
@@ -132,6 +135,7 @@ export class InputQueue {
       roll: counts[6] > this.used[6] ? (cur[3] & 512 ? -1 : 1) : 0,
       loop: counts[7] > this.used[7],
       boost: (cur[3] & 1024) !== 0,
+      aimPitch: cur[12],
     };
     // One press used per step; more waiting go on the next steps.
     if (input.throwPressed) this.used[0]++;
@@ -147,12 +151,12 @@ export class InputQueue {
 }
 
 function toFrame(raw: unknown): InputFrame | null {
-  if (!Array.isArray(raw) || (raw.length !== 7 && raw.length !== 9 && raw.length !== 10 && raw.length !== 12)) return null;
+  if (!Array.isArray(raw) || (raw.length !== 7 && raw.length !== 9 && raw.length !== 10 && raw.length !== 12 && raw.length !== 13)) return null;
   if (!raw.every((v) => typeof v === "number" && Number.isFinite(v))) return null;
-  const [seq, dx, dz, held, t, i, p, sp = 0, tw = 0, bm = 0, rl = 0, lp = 0] = raw as number[];
+  const [seq, dx, dz, held, t, i, p, sp = 0, tw = 0, bm = 0, rl = 0, lp = 0, pitch] = raw as number[];
   const len = Math.hypot(dx, dz);
   const k = len > 1 ? 1 / len : 1;
-  return [
+  const frame: InputFrame = [
     Math.floor(seq),
     dx * k,
     dz * k,
@@ -166,4 +170,6 @@ function toFrame(raw: unknown): InputFrame | null {
     Math.max(0, Math.floor(rl)),
     Math.max(0, Math.floor(lp)),
   ];
+  if (pitch !== undefined) frame.push(Math.max(-1.6, Math.min(1.6, pitch)));
+  return frame;
 }
