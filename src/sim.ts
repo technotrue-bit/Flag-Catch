@@ -2550,6 +2550,9 @@ function settle(m: Match, p: Player, surf: number, water: boolean): void {
  * A flyer holds its chosen height over the ground or water: `climb` raises it (up to 1) or dives (down to -1), and
  * letting go holds the height it's at. A fast dive is a swoop: it gathers speed that lasts a moment after leveling out.
  */
+/** A push that turns a helicopter on the spot without moving it (it turns over 0.01 and moves over 0.06). */
+const HOVER_TURN = 0.04;
+
 /** How fast a helicopter can yaw now (radians a second): quickest hovering, a bit slower flat out. */
 export function heliYawRate(p: Player): number {
   const frac = Math.min(1, Math.abs(p.speed) / Math.max(1, p.def.airSpeed));
@@ -5638,6 +5641,26 @@ function cpuInput(m: Match, p: Player): Input {
   const loop = flyer && !heli && cpuLoop(m, p, sk);
   const roll = flyer && !heli ? rollCmd : 0;
   const boost = flyer && cpuBoost(m, p, sk, dx, dz);
+  // A helicopter eases off in time to stop at its spot (it has a helicopter's momentum), rather than sailing past it.
+  if (heli) throttle = Math.min(throttle, Math.sqrt(2 * tune.heliBrake * 0.7 * d) / Math.max(1, p.def.airSpeed));
+  if (heli && !back && d < 3) {
+    // A helicopter at its spot hovers there and swings round to face whom it's there for (a rival to shoot at, or the
+    // teammate it's healing) with a sliver of a push that turns it without moving it, rather than chasing the spot
+    // round in circles as it drifts past.
+    const foe = p.foe >= 0 ? m.players[p.foe] : undefined;
+    const pat = p.goalTag === "tend" && p.mind.patient >= 0 ? m.players[p.mind.patient] : undefined;
+    const face = foe && foe.out <= 0 ? foe : pat && pat.out <= 0 ? pat : undefined;
+    if (face) {
+      const fx = face.x - p.x;
+      const fz = face.z - p.z;
+      const fl = Math.hypot(fx, fz);
+      if (fl > 0.5) {
+        dx = fx / fl;
+        dz = fz / fl;
+        throttle = HOVER_TURN;
+      }
+    }
+  }
   if (back) {
     // Backing up: point where to go tail first; the animal turns to face the other way, toward the rival.
     return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, bomb, useItem, plant, fire, special, tower, back };
@@ -8062,6 +8085,8 @@ function medicStation(m: Match, p: Player, pat: Player): [number, number] {
   const pz = pat.z + Math.cos(pat.heading) * pat.speed * 0.5;
   const cx = px + bx * 2.5;
   const cz = pz + bz * 2.5;
+  // A helicopter can hover, so it simply holds station there.
+  if (isHeli(p.def)) return [cx, cz];
   const r = 3;
   if (Math.hypot(p.x - cx, p.z - cz) > r + 6) return [cx, cz];
   const a = Math.atan2(p.x - cx, p.z - cz) + p.mind.flankSide * 0.8;
