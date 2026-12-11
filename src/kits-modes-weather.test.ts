@@ -226,7 +226,7 @@ describe("Flag Pop v0.5 mechanics", () => {
 });
 
 describe("Flag Pop v0.5 character kits", () => {
-  it("Mammoth is a full tank with no dynamite: 2-heart Forward Bash (3s cd) and stunning Trunk Cannon", () => {
+  it("Mammoth is a full tank with no dynamite: 2-heart Forward Bash on a short recharge and stunning Trunk Cannon", () => {
     expect(ANIMALS.mammoth.weapon).toBe("bash");
     expect(ANIMALS.mammoth.ability).toBe("trunk");
 
@@ -243,7 +243,7 @@ describe("Flag Pop v0.5 character kits", () => {
     // Primary attack triggers Forward Bash (no dynamite projectile spawned)
     step(m, { ...NO_INPUT, throwPressed: true });
     expect(m.fires.length).toBe(0);
-    expect(foe.hp).toBe(tune.maxHits - 2);
+    expect(foe.hp).toBe(foe.maxHp - 2);
     expect(mam.throwCd).toBeCloseTo(tune.bashCooldown, 1);
     expect(m.events.some((e) => e.kind === "bash")).toBe(true);
 
@@ -254,6 +254,77 @@ describe("Flag Pop v0.5 character kits", () => {
     step(m, { ...NO_INPUT, special: true });
     expect(foe.stun).toBeGreaterThan(1.0);
     expect(m.events.some((e) => e.kind === "trunk")).toBe(true);
+  });
+
+  it("Dozer Mammoth is the toughest tank: 4 hearts, a ram that leaves rivals dazed, and a blade shield that only covers its front", () => {
+    const m = createMatch({ ...BASE_OPTS, humanAnimal: "mammoth", perTeam: 2 });
+    const mam = m.players[0];
+    const foe = m.players.find((p) => p.team !== mam.team)!;
+    freezeAllExcept(m, [mam.id, foe.id]);
+    mam.cpu = false;
+    foe.cpu = false;
+    setAnimal(foe, "lion");
+    expect(mam.maxHp).toBe(tune.maxHits + 1);
+    expect(mam.hp).toBe(mam.maxHp);
+    expect(foe.maxHp).toBe(tune.maxHits);
+
+    // The ram: 2 hearts, and the rival it doesn't knock out is left dazed.
+    placeDry(mam, 0, 10);
+    placeDry(foe, 0, 13);
+    mam.heading = 0;
+    step(m, { ...NO_INPUT, throwPressed: true });
+    expect(foe.hp).toBe(tune.maxHits - 2);
+    expect(foe.stun).toBeGreaterThanOrEqual(tune.bashStun - 0.05);
+
+    // Blade up, facing the lion: its shotgun blast is stopped and costs the blade some meter.
+    const blast = (mamHeading: number) => {
+      placeDry(mam, 0, 10);
+      placeDry(foe, 0, 14);
+      foe.stun = 0;
+      foe.throwCd = 0;
+      mam.heading = mamHeading;
+      foe.heading = Math.PI;
+      mam.hp = mam.maxHp;
+      mam.shieldT = 0;
+      step(m, { ...NO_INPUT, dive: true }, (p) => (p.id === foe.id ? { ...NO_INPUT, throwPressed: true } : NO_INPUT));
+    };
+    blast(0);
+    expect(mam.bladeOn).toBe(true);
+    expect(mam.hp).toBe(mam.maxHp);
+    expect(mam.bladeFuel).toBeLessThan(tune.bladeTime - tune.bladeHitCost + 0.05);
+    expect(m.events.some((e) => e.kind === "block" && e.player === mam.id)).toBe(true);
+    // Facing away, the same blast hits: the blade only covers the front.
+    blast(Math.PI);
+    expect(mam.hp).toBeLessThan(mam.maxHp);
+    // Side on, too.
+    blast(Math.PI / 2);
+    expect(mam.hp).toBeLessThan(mam.maxHp);
+  });
+
+  it("Dozer Mammoth's blade holds up for bladeTime, drops when it runs dry until let go, and slows it while up", () => {
+    const m = createMatch({ ...BASE_OPTS, humanAnimal: "mammoth", perTeam: 1 });
+    const mam = m.players[0];
+    freezeAllExcept(m, [mam.id]);
+    mam.cpu = false;
+    const steps = Math.round(tune.bladeTime / STEP) + 2;
+    for (let i = 0; i < steps; i++) step(m, { ...NO_INPUT, dive: true });
+    expect(mam.bladeOn).toBe(false);
+    expect(mam.bladeDry).toBe(true);
+    step(m, { ...NO_INPUT, dive: true });
+    expect(mam.bladeOn).toBe(false);
+    step(m, NO_INPUT);
+    expect(mam.bladeDry).toBe(false);
+    expect(mam.bladeFuel).toBeGreaterThan(0);
+    // Driving flat out with the blade up is a crawl next to without.
+    const speedWith = (blade: boolean) => {
+      mam.bladeFuel = tune.bladeTime;
+      mam.bladeDry = false;
+      placeDry(mam, 0, 10);
+      mam.heading = 0;
+      for (let i = 0; i < 60; i++) step(m, { ...NO_INPUT, dirX: 0, dirZ: 1, dive: blade });
+      return mam.speed;
+    };
+    expect(speedWith(true)).toBeLessThan(speedWith(false) * 0.8);
   });
 
   it("Lion Confetti Shotgun deals 1.5 close, 1.0 mid, 0.5 far, and Roar stuns enemies 1s + buffs teammates 1.5x for 2s", () => {

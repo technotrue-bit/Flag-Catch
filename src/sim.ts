@@ -205,6 +205,18 @@ export const tune = {
   boostTime: 5,
   boostRecharge: 8,
   boostSpeed: 0.6,
+  /**
+   * The Mammoth's bulldozer blade (AnimalDef.blade), raised as a shield while BLADE (the Dive slot) is held. It stops
+   * every hit and stun coming at its front (within bladeArc, a cosine: 0.35 is about 70 degrees either side of
+   * straight ahead) and nothing from the sides or behind. It holds for up to bladeTime seconds of meter, each hit it
+   * stops costs bladeHitCost of that, and it fills back up from empty in bladeRecharge. Run dry, it drops till let go.
+   * Raised, the dozer crawls at bladeCrawl of its speed.
+   */
+  bladeTime: 5,
+  bladeRecharge: 7,
+  bladeHitCost: 0.5,
+  bladeArc: 0.35,
+  bladeCrawl: 0.6,
   /** Backing up (Reverse held): this share of top speed on the ground or in the water, and in the air. */
   reverseSpeed: 0.6,
   flyReverse: 0.4,
@@ -267,9 +279,11 @@ export const tune = {
   /** Kill restores half a heart. */
   killHeal: 0.5,
   /** Mammoth Forward Bash (2 hearts, 3s cd) & Trunk Cannon (stun). */
-  bashCooldown: 3.0,
+  bashCooldown: 2.6,
   bashDamage: 2,
-  bashRange: 4.5,
+  bashRange: 4.8,
+  /** Seconds a rival the bash hits (and doesn't knock out) stays dazed. */
+  bashStun: 1.1,
   trunkCooldown: 4.5,
   trunkRange: 14,
   trunkStun: 1.6,
@@ -690,6 +704,10 @@ export interface Player {
   boostFuel: number;
   boostOn: boolean;
   boostDry: boolean;
+  /** The Mammoth: seconds of blade shield left (full is tune.bladeTime), blade raised this step, and run dry. */
+  bladeFuel: number;
+  bladeOn: boolean;
+  bladeDry: boolean;
   /** Backing up this step. */
   reversing: boolean;
   /** Kill-leader crown KO payoff timer (4s speed + faster firing). */
@@ -1359,8 +1377,8 @@ export function createMatch(opts: MatchOptions): Match {
       }
       if (mode === "horde") {
         if (team === 0) {
-          p.maxHp = tune.hordePlayerHp;
-          p.hp = tune.hordePlayerHp;
+          p.maxHp = heartsFor(def, tune.hordePlayerHp);
+          p.hp = p.maxHp;
         } else {
           // Horde enemies start parked until spawned by the wave director.
           p.out = 99999;
@@ -1670,8 +1688,8 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     starT: 0,
     turboT: 0,
     itemHeld: 0,
-    hp: tune.maxHits,
-    maxHp: tune.maxHits,
+    hp: heartsFor(def, tune.maxHits),
+    maxHp: heartsFor(def, tune.maxHits),
     healCd: 0,
     out: 0,
     medic: false,
@@ -1756,6 +1774,9 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     boostFuel: tune.boostTime,
     boostOn: false,
     boostDry: false,
+    bladeFuel: tune.bladeTime,
+    bladeOn: false,
+    bladeDry: false,
     reversing: false,
     crownBuffT: 0,
     healTarget: -1,
@@ -1840,6 +1861,10 @@ export function rideFull(m: Match, playerId: number, animalId: string): boolean 
 export function setAnimal(p: Player, animalId: string): void {
   const def = ANIMALS[animalId];
   if (def) {
+    // Hearts follow the ride (the Mammoth carries an extra one), on whatever the mode gives everyone.
+    const base = p.maxHp - heartsFor(p.def, 0);
+    p.maxHp = heartsFor(def, base);
+    p.hp = Math.min(p.hp, p.maxHp);
     p.def = def;
     p.floatLeft = def.floatTime;
     p.medic = isMedicAnimal(def.id);
@@ -2319,7 +2344,8 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   } else {
     p.boostFuel = Math.min(tune.boostTime, p.boostFuel + (STEP * tune.boostTime) / tune.boostRecharge);
   }
-  const swoop = p.boostOn ? 1 + tune.boostSpeed : p.swoopT > 0 ? 1 + tune.swoopBoost : 1;
+  stepBlade(p, !stunned && !!input.dive && p.out <= 0);
+  const swoop = (p.boostOn ? 1 + tune.boostSpeed : p.swoopT > 0 ? 1 + tune.swoopBoost : 1) * (p.bladeOn ? tune.bladeCrawl : 1);
   const target = heli
     ? p.speed
     : back
@@ -3562,7 +3588,8 @@ function doMammothBash(m: Match, p: Player): void {
     if (d > tune.bashRange || Math.abs(o.y - p.y) > 2.6) continue;
     const dot = d > 0.01 ? (dx * fx + dz * fz) / d : 1;
     if (dot < 0.15) continue;
-    pop(m, o, p.id, fx, fz, 2, tune.bashDamage);
+    // The blade slams into them: knocked flying and left dazed (unless it knocked them out).
+    if (pop(m, o, p.id, fx, fz, 2, tune.bashDamage) && o.out <= 0) o.stun = Math.max(o.stun, tune.bashStun);
   }
   hitMiniFish(m, bx, p.y + 1.2, bz, p.team, tune.bashRange, tune.bashDamage);
   hitHealFlag(m, bx, bz, p.team, tune.bashRange);
@@ -3585,6 +3612,7 @@ function doMammothTrunk(m: Match, p: Player): void {
     if (d > tune.trunkRange || d < 0.2 || Math.abs(o.y - p.y) > 3.5) continue;
     const dot = (dx * fx + dz * fz) / d;
     if (dot < 0.65) continue;
+    if (bladeStops(m, o, dx, dz)) continue;
     o.stun = Math.max(o.stun, tune.trunkStun);
     o.speed *= 0.25;
     o.kx += (dx / d) * 8;
@@ -3654,7 +3682,7 @@ function doLionRoar(m: Match, p: Player): void {
     const d = Math.hypot(o.x - p.x, o.z - p.z);
     if (o.team === p.team) {
       if (d <= tune.roarBuffRange) o.buffT = Math.max(o.buffT, tune.roarBuffTime);
-    } else if (!o.diving && !protectedFrom(o) && d <= tune.roarStunRange) {
+    } else if (!o.diving && !protectedFrom(o) && d <= tune.roarStunRange && !bladeStops(m, o, o.x - p.x, o.z - p.z)) {
       o.stun = Math.max(o.stun, tune.roarStunTime);
       o.speed *= 0.3;
     }
@@ -4006,6 +4034,50 @@ function protectedFrom(p: Player): boolean {
   return p.shieldT > 0 || p.starT > 0;
 }
 
+/** How many hearts `def` has where everyone gets `base`: the Mammoth's armor adds its extra ones. */
+export function heartsFor(def: AnimalDef, base: number): number {
+  return base + (def.armor ?? 0);
+}
+
+/**
+ * The Mammoth's blade: held up (`want`), it burns the meter and stands as a shield in front; let go (or run dry)
+ * and the meter fills back up. Run dry, it stays down until let go.
+ */
+function stepBlade(p: Player, want: boolean): void {
+  if (!p.def.blade) {
+    p.bladeOn = false;
+    return;
+  }
+  if (!want) p.bladeDry = false;
+  p.bladeOn = want && !p.bladeDry && p.bladeFuel > 0;
+  if (p.bladeOn) {
+    p.bladeFuel = Math.max(0, p.bladeFuel - STEP);
+    if (p.bladeFuel <= 0) p.bladeDry = true;
+  } else {
+    p.bladeFuel = Math.min(tune.bladeTime, p.bladeFuel + (STEP * tune.bladeTime) / tune.bladeRecharge);
+  }
+}
+
+/**
+ * Whether `p`'s raised blade stops something coming along (dirX, dirZ), the way it travels (or pushes): only what
+ * comes at its front. A stop costs the blade some meter and shows a block.
+ */
+function bladeStops(m: Match, p: Player, dirX: number, dirZ: number): boolean {
+  if (!p.bladeOn) return false;
+  const len = Math.hypot(dirX, dirZ);
+  if (len < 1e-6) return false;
+  // Coming at its face means travelling against the way it faces.
+  const into = -(dirX * Math.sin(p.heading) + dirZ * Math.cos(p.heading)) / len;
+  if (into < tune.bladeArc) return false;
+  p.bladeFuel = Math.max(0, p.bladeFuel - tune.bladeHitCost);
+  if (p.bladeFuel <= 0) {
+    p.bladeOn = false;
+    p.bladeDry = true;
+  }
+  m.events.push({ kind: "block", x: p.x + Math.sin(p.heading) * 1.6, y: p.y + 1.1, z: p.z + Math.cos(p.heading) * 1.6, player: p.id });
+  return true;
+}
+
 /**
  * Hit `p` from along (dirX, dirZ). Supports fractional damage (0.5, 1.0, 1.5, 2.0),
  * Horde 2x defender multiplier, Lion Roar 1.5x damage buff, assist logging,
@@ -4019,6 +4091,7 @@ function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number, power 
     m.events.push({ kind: "block", x: p.x, y: p.y + 0.8, z: p.z, player: p.id });
     return false;
   }
+  if (by !== p.id && bladeStops(m, p, dirX, dirZ)) return false;
   const owner = by >= 0 ? m.players[by] : undefined;
   let dmg = rawDamage ?? (power >= 2 ? 2 : 1);
   if (owner) {
@@ -4240,6 +4313,8 @@ function respawn(m: Match, p: Player): void {
   p.rollT = p.loopT = 0;
   p.boostFuel = tune.boostTime;
   p.boostOn = p.boostDry = false;
+  p.bladeFuel = tune.bladeTime;
+  p.bladeOn = p.bladeDry = false;
   p.onSurface = true;
   p.medium = isWater(x, z) ? "water" : "land";
   p.heading = Math.atan2(-x, -z);
@@ -4271,6 +4346,7 @@ function respawn(m: Match, p: Player): void {
 function changeRide(m: Match, p: Player, nextAnimal: string, x: number, z: number): void {
   const fromId = p.def.id;
   setAnimal(p, nextAnimal);
+  p.hp = p.maxHp;
   // Clean up class-specific transient state on swap
   p.diving = false;
   p.glideDiveT = 0;
@@ -4810,7 +4886,7 @@ function stepHorde(m: Match): void {
         e.onSurface = true;
         e.medium = isWater(sx, sz) ? "water" : "land";
         // Waves get tougher gradually (higher HP on later waves)
-        e.maxHp = tune.maxHits + Math.floor((h.wave - 1) / 10);
+        e.maxHp = heartsFor(e.def, tune.maxHits + Math.floor((h.wave - 1) / 10));
         e.hp = e.maxHp;
         e.healCd = 0;
         e.damageLog.length = 0;
@@ -5621,7 +5697,8 @@ function cpuInput(m: Match, p: Player): Input {
     }
   }
   // Only divers duck, and never stay underwater while actively exiting water onto dry land.
-  const dive = !flyer && p.def.dive && cpuDive(m, p, sk, shot, thought, !wantsLand || wet(m, p.x + dx * 3, p.z + dz * 3));
+  // The Mammoth's BLADE shares the Dive slot.
+  const dive = !flyer && (p.def.dive ? cpuDive(m, p, sk, shot, thought, !wantsLand || wet(m, p.x + dx * 3, p.z + dz * 3)) : !!p.def.blade && cpuBlade(m, p, sk));
   // After two or three throws from the water, or a few seconds on one spot, a swimmer in a fight moves to a new spot.
   if (holdWaterEdge && p.foe >= 0 && wet(m, p.x, p.z) && p.mind.shiftT <= 0) {
     if (throwPressed) p.mind.volley++;
@@ -5811,6 +5888,53 @@ function cpuDive(m: Match, p: Player, sk: Skill, shot: Firecracker | undefined, 
   // Shots flying about, or hurt in a fight: the warier it is, the likelier it slips under for a while.
   const pressed = threatened(m, p) || (p.foe >= 0 && p.hp < p.maxHp);
   if (pressed && mindRand(mind) < 0.15 + (1 - mind.boldness) * 0.35) return hold(1.0, 2.0);
+  return false;
+}
+
+/**
+ * Whether a CPU Mammoth holds its blade up: when shots come at its front, or carrying a flag with a rival in front.
+ * Once up it keeps it up a moment (mind.diveT, which only divers use otherwise), and it never runs it dry.
+ */
+function cpuBlade(m: Match, p: Player, sk: Skill): boolean {
+  const mind = p.mind;
+  if (p.bladeFuel < 0.8 || p.stun > 0) {
+    mind.diveT = 0;
+    return false;
+  }
+  if (p.bladeOn && mind.diveT > 0) return true;
+  if (sk.tactics < 0.1) return false;
+  const fx = Math.sin(p.heading);
+  const fz = Math.cos(p.heading);
+  let incoming = false;
+  for (const f of m.fires) {
+    if (f.team === p.team || f.damage === 0) continue;
+    const dx = p.x - f.x;
+    const dz = p.z - f.z;
+    if (Math.abs(dx) > 12 || Math.abs(dz) > 12) continue;
+    const d = Math.hypot(dx, dz);
+    const v = Math.hypot(f.vx, f.vz);
+    if (d > 12 || d < 0.3 || v < 1) continue;
+    // Heading its way, and into its face.
+    if ((f.vx * dx + f.vz * dz) / (v * d) < 0.8 || -(f.vx * fx + f.vz * fz) / v < tune.bladeArc + 0.15) continue;
+    incoming = true;
+    break;
+  }
+  if (incoming && mindRand(mind) < 0.35 + sk.dodge * 0.6) {
+    mind.diveT = 0.6 + mindRand(mind) * 0.7;
+    return true;
+  }
+  if (p.carrying >= 0 && p.foe >= 0) {
+    const o = m.players[p.foe];
+    if (o && o.out <= 0) {
+      const dx = o.x - p.x;
+      const dz = o.z - p.z;
+      const d = Math.hypot(dx, dz);
+      if (d < 18 && d > 0.5 && (dx * fx + dz * fz) / d > 0.6 && mindRand(mind) < 0.1) {
+        mind.diveT = 1 + mindRand(mind) * 1.2;
+        return true;
+      }
+    }
+  }
   return false;
 }
 
