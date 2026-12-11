@@ -82,6 +82,7 @@ import {
   step,
   tune,
   updateMissileLock,
+  warmMatch,
   wrapAngle,
 } from "./sim";
 import { base64ToBytes, bytesToBase64, decodeCheckpoint, encodeCheckpoint } from "./codec";
@@ -223,6 +224,8 @@ sizer.pixelRatio(sharpness.ratio);
 app.appendChild(renderer.domElement);
 /** The performance overlay, with ?perf on the link (see perfhud.ts). */
 const perfHud: PerfHud | null = params.has("perf") ? createPerfHud(renderer) : null;
+/** Times input, update, physics and render each frame for the overlay (null without ?perf). */
+const clock = perfHud?.phases ?? null;
 
 const scene = new THREE.Scene();
 cullTheBend(scene);
@@ -828,6 +831,8 @@ function warmShaders(): void {
     warmers.add(buildRespawnFlag(TEAMS[0].color));
     // A plane's boost flame first shows mid match.
     warmers.add(new THREE.Mesh(flameGeo, flameMat));
+    // A medic's healing beam (instanced pieces) first shows mid match.
+    warmers.add(buildHealBeam().group);
     // The name tags over animals and the impact star are sprites that first show mid match.
     warmers.add(new THREE.Sprite(new THREE.SpriteMaterial({ map: blankTexture(), transparent: true, depthWrite: false })));
     warmers.add(new THREE.Sprite(new THREE.SpriteMaterial({ map: impactTexture(), transparent: true, depthTest: false, depthWrite: false, fog: false })));
@@ -3424,6 +3429,7 @@ function frame(now: number): void {
   // The frame before this one is on the glass: the loading screen lifts after a few (see loading.ts).
   loading.drew();
   const work0 = performance.now();
+  clock?.begin();
   const gap = now - last;
   const dt = Math.min(0.1, gap / 1000);
   last = now;
@@ -3436,6 +3442,7 @@ function frame(now: number): void {
     controls.pauseQueued = false;
     if ((phase === "play" || phase === "countdown") && !hud.paused && !match.over && !photo) hud.pause();
   }
+  clock?.lap("input");
   // Online, nobody's game stops for one player: no pausing and no hit stop.
   if (hitStop > 0 && !net) {
     hitStop -= dt;
@@ -3449,7 +3456,9 @@ function frame(now: number): void {
         snapshot();
         match.players[0].cpu = true;
         step(match, NO_INPUT);
+        clock?.lap("physics");
         handleEvents(true);
+        clock?.lap("update");
         acc -= STEP;
       }
       alpha = acc / STEP;
@@ -3462,12 +3471,20 @@ function frame(now: number): void {
     // Online the match keeps time with the other players, so it always catches up.
     if (!net) acc = Math.min(acc, CATCH_UP);
     while (acc >= STEP) {
-      if (net?.role === "guest") guestStep(net);
-      else {
+      if (net?.role === "guest") {
+        guestStep(net);
+        clock?.lap("physics");
+      } else {
         snapshot();
         if (net?.role === "host") hostStep(net);
-        else step(match, humanInput());
+        else {
+          const input = humanInput();
+          clock?.lap("input");
+          step(match, input);
+        }
+        clock?.lap("physics");
         handleEvents(false);
+        clock?.lap("update");
       }
       acc -= STEP;
     }
@@ -3543,10 +3560,15 @@ function frame(now: number): void {
   updateWaypoint();
   hud.update(match, controls, camYaw, deathMarks);
   controls.nav?.frame();
+  clock?.lap("update");
   sizer.apply(renderer, (_w, _h, ratio) => look.setPixelRatio(ratio));
   perfHud?.beforeRender();
   if (perfHud?.overdraw) perfHud.drawOverdraw(scene, camera);
   else look.render(scene, camera);
+  if (clock) {
+    clock.lap("render");
+    clock.end();
+  }
   perfHud?.afterRender({ gap, cpu: performance.now() - work0, playing: phase === "play", sharpness: sharpness.ratio, refresh: pacer.refresh, target: pacer.target });
   photo?.afterRender(renderer.domElement);
   if (phase === "play" && !hud.paused && !match.over) {
@@ -3753,6 +3775,8 @@ function installMatch(next: Match, lastMap = match.map, lastWorld = match.world)
   const prevTeam = match.players[match.localPlayerId]?.team ?? 0;
   const nextTeam = next.players[next.localPlayerId]?.team ?? 0;
   match = next;
+  // The CPUs' water map, built now (behind the loading screen) rather than in the match's first step (see warmMatch).
+  warmMatch(match);
   // A new team size, world, team perspective, or Conquest map rebuilds the island visuals.
   if (match.map !== lastMap || match.world !== lastWorld || match.mode === "conquest" || prevTeam !== nextTeam) {
     world.dispose();
@@ -5405,6 +5429,20 @@ function clampInt(v: number, lo: number, hi: number): number {
   renderer,
   look,
   bentCull,
+  /** The ?perf overlay's per-part frame times (null without ?perf). */
+  phases: clock,
+  /**
+   * Runs the match on by `seconds` at once (no effects or sounds for those steps), for probes that need a moment
+   * well into a match, such as a big Conquest fight. `cpu` hands your animal to the computer first, so the camera
+   * goes where the fighting is.
+   */
+  advance(seconds: number, cpu = false) {
+    if (cpu) match.players[match.localPlayerId].cpu = true;
+    for (let i = 0; i < Math.round(seconds / STEP) && !match.over; i++) {
+      snapshot();
+      step(match, NO_INPUT);
+    }
+  },
 };
 
 function loadAnimal(): string {

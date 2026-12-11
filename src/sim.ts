@@ -33,7 +33,7 @@ import {
 } from "./terrain";
 import { type WorldDef, worldById } from "./worlds";
 import { type TerrainField, getTerrainField } from "./field";
-import { SpatialGrid } from "./spatial";
+import { PointGrid, SpatialGrid } from "./spatial";
 import { PLANS, type TeamBrain, newBrain, pickPlan, switchPlan } from "./plans";
 import { allowedAnimals, allowedOn, allowedPick, healerEvery, healersFor, roleFull, roleOf, teamLineup, worldFit } from "./lineup";
 import { type MatchRead, chooseRide, chooseStance, learn, lifeReward, noteFight } from "./adapt";
@@ -2076,6 +2076,17 @@ function buildSpatialGrid(m: Match): void {
 function queryPlayers(m: Match, x: number, z: number, radius: number): Player[] {
   if (!m.spatial.active) return m.players;
   return m.spatial.query(m.players, x, z, radius);
+}
+
+/**
+ * Builds now what the match's first step would otherwise build: the map of water the CPUs plan around, and the
+ * height grid it's made from (see field.ts; kept per island, so each is built once a visit). In Conquest that's
+ * 100-150 ms, so the game does it behind the loading screen rather than as the match starts. Changes nothing the
+ * match does: the same grids get built either way.
+ */
+export function warmMatch(m: Match): void {
+  if (m.field.hasWater) void m.field.wetCells;
+  else void m.field.heights;
 }
 
 /**
@@ -5632,9 +5643,10 @@ function cpuInput(m: Match, p: Player): Input {
   const towerChance = (p.conquestRole === "defender" ? 0.015 : 0.005) * towerBias;
   const tower =
     m.mode === "conquest" &&
-    canDeployTower(m, p) &&
     m.towers.length < 24 &&
     m.controlFlags.some((cf) => (cf.owner === p.team || cf.contested) && Math.hypot(cf.x - p.x, cf.z - p.z) < 28) &&
+    // Last of the free checks: it asks the ground whether this is water, the dearest of them.
+    canDeployTower(m, p) &&
     m.rng() < towerChance;
   const climb = flyer ? cpuClimb(m, p, sk) : 0;
   const heli = isHeli(p.def);
@@ -5940,8 +5952,43 @@ function steerAlongGround(
 }
 
 /** An enemy shot about to pass close by, if there is one. */
+/**
+ * The shots in flight, on a grid 10 m a cell, for `incoming`: built the first time a CPU asks in a step. While the
+ * animals move, shots only stand still or get added at the end of the list (they fly and go in stepFires, after),
+ * so the grid holds for the rest of the step, and shots added since are checked one by one.
+ */
+const fireGrid = new PointGrid();
+const fireGridAt = { m: null as Match | null, tick: -1, fires: null as Firecracker[] | null, n: 0 };
+const fireNear: number[] = [];
+
+/** The first shot in the list (as a walk down it would find) closing on `p` within 10 m. */
 function incoming(m: Match, p: Player): Firecracker | undefined {
-  for (const f of m.fires) {
+  const fires = m.fires;
+  if (fires.length < 24) return incomingFrom(fires, p, 0, fires.length);
+  const at = fireGridAt;
+  if (at.m !== m || at.tick !== stepTick || at.fires !== fires) {
+    at.m = m;
+    at.tick = stepTick;
+    at.fires = fires;
+    at.n = fires.length;
+    fireGrid.build(fires, 0, 0, Math.max(m.field.halfX, m.field.halfZ) + 20, 10 + GRID_SPARE);
+  }
+  // Shots near p, in list order.
+  fireGrid.near(p.x, p.z);
+  const found = fireGrid.found;
+  fireNear.length = 0;
+  for (let k = 0; k < fireGrid.count; k++) fireNear.push(found[k]);
+  if (fireNear.length > 1) fireNear.sort((a, b) => a - b);
+  for (const i of fireNear) {
+    const f = incomingFrom(fires, p, i, i + 1);
+    if (f) return f;
+  }
+  return incomingFrom(fires, p, at.n, fires.length);
+}
+
+function incomingFrom(fires: readonly Firecracker[], p: Player, from: number, to: number): Firecracker | undefined {
+  for (let i = from; i < to; i++) {
+    const f = fires[i];
     if (f.team === p.team || f.damage === 0) continue;
     const rx = p.x - f.x;
     const rz = p.z - f.z;
@@ -7727,6 +7774,11 @@ function wallBetween(m: Match, ax: number, az: number, bx: number, bz: number): 
  * loaded, the Glide Fish's volley at a prize (a flag carrier or a rival on its last hit), and cover for a teammate
  * that rivals are closing on, flag carriers first, strafing whoever is pressing them.
  */
+/** Reused by flyerRoles for its crowd counts (see PointGrid). */
+const flyerGrid = new PointGrid();
+/** Cells a little wider than the distance tested, so rounding at a cell's edge can never leave a point out. */
+const GRID_SPARE = 0.5;
+
 function flyerRoles(
   m: Match,
   p: Player,
@@ -7745,10 +7797,14 @@ function flyerRoles(
     let best: Player | undefined;
     let bestN = 1;
     const r2 = tune.bombRadius ** 2;
+    // Each rival is counted against only those in its own and the next cells of a grid a bomb's width across, not all of them.
+    flyerGrid.build(around, p.x, p.z, reach + 12, tune.bombRadius + GRID_SPARE);
     for (const e of around) {
       if (d2(e, p) > reach * reach) continue;
       let n = 0;
-      for (const o of around) if (d2(o, e) < r2) n++;
+      flyerGrid.near(e.x, e.z);
+      const found = flyerGrid.found;
+      for (let k = 0; k < flyerGrid.count; k++) if (d2(around[found[k]], e) < r2) n++;
       if (n > bestN || (n === bestN && best && e.carrying >= 0)) [best, bestN] = [e, n];
     }
     // Only another flyer closer to the bunch takes the run instead; the ground fighting there is what makes it worth bombing.
@@ -7787,16 +7843,24 @@ function flyerRoles(
   let ward: Player | undefined;
   let threat: Player | undefined;
   let worst = 0;
+  // Rivals within 12 m of each teammate, from a grid 12 m a cell: own cell and the 8 around it.
+  flyerGrid.build(around, p.x, p.z, reach + 12, 12 + GRID_SPARE);
   m.spatial.forEachNear(m.players, p.x, p.z, reach + 1, (t) => {
     if (t.team !== p.team || t === p || t.out > 0 || flies(t.def) || d2(t, p) > reach * reach) return;
     let n = 0;
     let close: Player | undefined;
     let closeD = 144;
-    for (const o of around) {
+    // The nearest, and of equally near ones the first in the list, as a walk down it would pick.
+    let closeAt = -1;
+    flyerGrid.near(t.x, t.z);
+    const found = flyerGrid.found;
+    for (let k = 0; k < flyerGrid.count; k++) {
+      const i = found[k];
+      const o = around[i];
       const d = d2(o, t);
       if (d > 144) continue;
       n++;
-      if (d < closeD) [close, closeD] = [o, d];
+      if (d < closeD || (d === closeD && close && i < closeAt)) [close, closeD, closeAt] = [o, d, i];
     }
     const weight = n * (t.carrying >= 0 ? 2.5 : 1) + (t.hp === 1 ? 0.5 : 0);
     if (close && weight > worst) [ward, threat, worst] = [t, close, weight];
