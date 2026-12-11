@@ -415,6 +415,33 @@ export const sfx = {
     hiss(0.05, 1400, pan, 0.16 * near, "pop");
     tone("square", 210, 120, 0.05, pan, 0.07 * near, 0, "pop");
   },
+  /** The Tank Turtle's sniper cannon: a sharp crack with a deep boom under it. */
+  sniper(pan: number, near: number) {
+    hiss(0.09, 3600, pan, 0.3 * near, "pop");
+    tone("square", 160, 55, 0.32, pan, 0.2 * near, 0, "pop");
+    tone("triangle", 900, 300, 0.08, pan, 0.1 * near, 0, "pop");
+  },
+  /** Up to the Tank Turtle's scope (a soft mechanical clack and the lens sliding in) or back out of it. */
+  scope(inward: boolean) {
+    tone("square", inward ? 520 : 380, inward ? 380 : 520, 0.035, 0, 0.05, 0, "pop");
+    hiss(0.12, inward ? 1800 : 1200, 0, 0.05, "pop");
+  },
+  /** A SALVO: every missile off the turret at once, one big roar of a launch. */
+  salvo(pan: number, near: number) {
+    hiss(0.7, 1900, pan, 0.3 * near, "pop");
+    tone("sawtooth", 160, 760, 0.5, pan, 0.11 * near, 0, "pop");
+    tone("sawtooth", 200, 980, 0.42, pan, 0.08 * near, 0.06, "pop");
+  },
+  /** A smoke screen going down: a long soft hiss. */
+  smoke(pan: number, near: number) {
+    hiss(0.9, 900, pan, 0.22 * near, "pop");
+    tone("sine", 180, 120, 0.3, pan, 0.06 * near, 0, "pop");
+  },
+  /** The anti-air turret rising (a whirr climbing) or folding away (falling). */
+  turret(pan: number, near: number, up: boolean) {
+    tone("sawtooth", up ? 180 : 420, up ? 420 : 160, 0.45, pan, 0.06 * near, 0, "pop");
+    tone("square", up ? 880 : 660, up ? 1320 : 440, 0.06, pan, 0.05 * near, 0.42, "pop");
+  },
   /** The Jet Raven's missile leaving the rail: a whoosh climbing away. */
   jetMissile(pan: number, near: number) {
     hiss(0.42, 2400, pan, 0.22 * near, "pop");
@@ -639,6 +666,7 @@ const ANIMAL_NOTE: Record<string, number> = {
   frog: 81,
   axolotl: 88,
   raven: 72,
+  turtle: 62,
 };
 const PENTA = [0, 2, 4, 7, 9];
 

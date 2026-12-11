@@ -27,6 +27,10 @@ export interface AnimalRig {
   tailRotor?: THREE.Object3D;
   /** The frog's spring: squashes as it lands. */
   pogo?: THREE.Object3D;
+  /** The Tank Turtle's anti-air pod: rises out of the shell and turns about while its turret is up. */
+  turret?: THREE.Object3D;
+  /** The Tank Turtle's sniper barrel: tilts up and down about its root as it aims. */
+  gun?: THREE.Object3D;
   /**
    * The Dozer Mammoth's bulldozer: the blade on its push arms (rotate x to raise it, move z to ram), the shield
    * wall's center panel on its top edge (scale.y from 0 hidden to 1 up), the cleats along the top of each
@@ -246,6 +250,8 @@ export function buildAnimal(id: string, team: string): AnimalRig {
     rotors: master.rotors?.length ? count("rotor", master.rotors.length) : undefined,
     tailRotor: master.tailRotor ? find("tailRotor") : undefined,
     pogo: master.pogo ? find("pogo") : undefined,
+    turret: master.turret ? find("turret") : undefined,
+    gun: master.gun ? find("gun") : undefined,
     blade: master.blade ? find("blade") : undefined,
     bladeTop: master.bladeTop ? find("bladeTop") : undefined,
     bladeWings: master.bladeWings?.length ? count("bladeWing", master.bladeWings.length) : undefined,
@@ -268,6 +274,8 @@ function makeAnimal(id: string, team: string): AnimalRig {
   let tailRotor: THREE.Group | undefined;
   const flagMount = new THREE.Object3D();
   let pogo: THREE.Group | undefined;
+  let turret: THREE.Group | undefined;
+  let gun: THREE.Group | undefined;
   let blade: THREE.Group | undefined;
   let bladeTop: THREE.Group | undefined;
   const bladeWings: THREE.Group[] = [];
@@ -1006,6 +1014,83 @@ function makeAnimal(id: string, team: string): AnimalRig {
       style = "fly";
       break;
     }
+    case "turtle": {
+      // A low tracked tank in moss green. Its turret is a turtle shell, scutes and all, with a long sniper barrel and
+      // a scope; the turtle rides in the hatch on top. The anti-air pod folds away into the back of the shell.
+      const HULL = "#5d7f3e";
+      const HULL_DARK = "#465f2e";
+      const SHELL = "#7d9b46";
+      const SCUTE = "#a4b85c";
+      const GUN = "#3f4636";
+      const SKIN = "#8fca6a";
+      // Tracks: long rounded belts with tread blocks, and a sprocket wheel showing at the back of each.
+      for (const s of [-1, 1]) {
+        add(rbox(TIRE, 0.46, 0.56, 2.75, s * 0.8, 0.32, 0, 0.22));
+        for (let k = 0; k < 7; k++) add(rbox("#2c2740", 0.5, 0.07, 0.16, s * 0.8, 0.61, -1.15 + k * 0.38, 0.02));
+        add(rbox(HULL_DARK, 0.5, 0.08, 2.5, s * 0.8, 0.66, 0, 0.03));
+        wheelAt(wheel(s * 1.04, 0.32, -0.95, 0.27, 0.12, "#c9a646"));
+      }
+      // Hull, with a sloped front plate and a team stripe.
+      add(rbox(HULL, 1.25, 0.42, 2.4, 0, 0.66, -0.05, 0.12));
+      const glacis = rbox(HULL, 1.2, 0.36, 0.6, 0, 0.68, 1.2, 0.1);
+      glacis.rotation.x = 0.55;
+      add(glacis);
+      add(rbox(team, 1.27, 0.08, 0.5, 0, 0.8, -1.05, 0.03));
+      for (const s of [-1, 1]) add(ball("#fff4c2", 0.16, 0.14, 0.08, s * 0.45, 0.72, 1.42, false));
+      // The shell turret: a domed shell with raised scutes round a hatch, on a team-colored rim.
+      add(ball(team, 1.5, 0.2, 1.72, 0, 0.92, -0.15));
+      add(ball(SHELL, 1.4, 0.78, 1.62, 0, 1.0, -0.15));
+      add(ball(SCUTE, 0.42, 0.14, 0.46, 0, 1.36, -0.62));
+      for (const [x, z] of [[-0.42, 0.05], [0.42, 0.05], [-0.44, -0.55], [0.44, -0.55]] as const) {
+        const scute = ball(SCUTE, 0.36, 0.12, 0.42, x, 1.26, z - 0.08);
+        scute.rotation.z = -x * 0.7;
+        add(scute);
+      }
+      add(cyl(HULL_DARK, 0.34, 0.1, 0, 1.38, -0.05));
+      // The sniper barrel: long and thin, with a muzzle brake, tilting up and down from its mantlet as it aims (main.ts
+      // turns it); and a scope along its left.
+      add(cyl(HULL_DARK, 0.2, 0.36, 0, 1.08, 0.62, Math.PI / 2));
+      gun = new THREE.Group();
+      gun.position.set(0, 1.1, 0.62);
+      gun.add(limb(GUN, 0.08, [0, 0, 0.08], [0, 0.02, 1.58]));
+      gun.add(rbox(GUN, 0.26, 0.2, 0.32, 0, 0.02, 1.66, 0.04));
+      body.add(gun);
+      add(cyl(GUN, 0.07, 0.62, -0.36, 1.42, 0.3, Math.PI / 2));
+      add(ball("#7fe8ff", 0.1, 0.1, 0.05, -0.36, 1.42, 0.62, false));
+      for (const z of [0.1, 0.45]) add(limb(GUN, 0.03, [-0.36, 1.35, z], [-0.22, 1.27, z]));
+      // The turtle's front flippers resting on the hatch rim.
+      for (const s of [-1, 1]) {
+        const flipper = ball(SKIN, 0.34, 0.1, 0.18, s * 0.34, 1.47, 0.18);
+        flipper.rotation.y = s * 0.5;
+        add(flipper);
+      }
+      head.position.set(0, 1.78, 0.02);
+      head.add(ball(SKIN, 0.64, 0.58, 0.62));
+      head.add(ball("#b9e08f", 0.44, 0.26, 0.24, 0, -0.14, 0.24));
+      eyes(head, 0.15, 0.06, 0.26, 0.11);
+      blush(head, 0.24, -0.1, 0.24);
+      // Team-colored tank helmet with goggles.
+      head.add(ball(team, 0.68, 0.34, 0.66, 0, 0.2, -0.03));
+      head.add(rbox("#2b3a55", 0.58, 0.07, 0.07, 0, 0.24, 0.28, 0.03));
+      for (const s of [-1, 1]) head.add(ball("#ffd27a", 0.17, 0.13, 0.05, s * 0.14, 0.25, 0.31, false));
+      scarf(body, team, 1.5, 0.02, 0.6, 0.56);
+      // The anti-air pod: a little launcher with three tubes and a radar dish, folded down into the back of the shell
+      // until the turret is raised (main.ts lifts and turns it).
+      turret = new THREE.Group();
+      turret.position.set(0, 1.0, -0.7);
+      turret.add(cyl(HULL_DARK, 0.14, 0.5, 0, 0.25, 0));
+      turret.add(rbox(HULL, 0.62, 0.34, 0.6, 0, 0.62, 0, 0.08));
+      for (const x of [-0.17, 0, 0.17]) {
+        turret.add(cyl(GUN, 0.075, 0.62, x, 0.86, 0.08, Math.PI / 2 - 0.5));
+        turret.add(ball("#e8455b", 0.12, 0.12, 0.06, x, 0.98, 0.34, false));
+      }
+      const dish = cyl("#c9ced8", 0.2, 0.04, 0.38, 0.82, -0.12, 0, 0, Math.PI / 2 - 0.3);
+      turret.add(dish);
+      turret.add(limb(GUN, 0.03, [0.28, 0.66, -0.12], [0.38, 0.82, -0.12]));
+      body.add(turret);
+      flagMount.position.set(0, 1.6, -1.05);
+      break;
+    }
     default:
       return makeAnimal("lion", team);
   }
@@ -1014,6 +1099,8 @@ function makeAnimal(id: string, team: string): AnimalRig {
   head.name = "head";
   flagMount.name = "flagMount";
   if (pogo) pogo.name = "pogo";
+  if (turret) turret.name = "turret";
+  if (gun) gun.name = "gun";
   if (tailRotor) tailRotor.name = "tailRotor";
   if (blade) blade.name = "blade";
   if (bladeTop) bladeTop.name = "bladeTop";
@@ -1037,6 +1124,8 @@ function makeAnimal(id: string, team: string): AnimalRig {
     ...rotors,
     ...(pogo ? [pogo] : []),
     ...(tailRotor ? [tailRotor] : []),
+    ...(turret ? [turret] : []),
+    ...(gun ? [gun] : []),
     ...(blade ? [blade] : []),
     ...treads,
   ]);
@@ -1044,6 +1133,12 @@ function makeAnimal(id: string, team: string): AnimalRig {
   bake(head, new Set(wings), FURRY.has(id) ? team : null);
   for (const w of [...wings, ...wheels, ...rotors]) bake(w as THREE.Group, new Set());
   if (pogo) bake(pogo, new Set());
+  if (turret) {
+    bake(turret, new Set());
+    // Folded away, it's not drawn at all.
+    turret.visible = false;
+  }
+  if (gun) bake(gun, new Set());
   if (tailRotor) bake(tailRotor, new Set());
   if (blade) bake(blade, new Set([...(bladeTop ? [bladeTop] : []), ...bladeWings]));
   if (bladeTop) bake(bladeTop, new Set());
@@ -1063,6 +1158,8 @@ function makeAnimal(id: string, team: string): AnimalRig {
     rotors: rotors.length ? rotors : undefined,
     tailRotor,
     pogo,
+    turret,
+    gun,
     blade,
     bladeTop,
     bladeWings: bladeWings.length ? bladeWings : undefined,

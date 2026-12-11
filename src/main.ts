@@ -15,11 +15,12 @@ import { Contrails, Rush, WINGTIPS, coldness, contrailStrength, diveRush, smooth
 import { Fx } from "./fx";
 import { Surface, TireCoat, Tracks, sprayStyle, wheelThrow } from "./spray";
 import { DustPuffs, DustRings, SPIN_WRAP } from "./wash";
+import { type SmokeCloud, SmokeScreens } from "./smoke";
 import { type DailyResult, type DeathMark, type FeedLine, type MatchStats, type TitleDaily, createHud } from "./hud";
 import { shortName, streakTitle } from "./streaks";
 import { leaveGame } from "./leave";
 import { reportReady } from "./ready";
-import { createControls, flyStick, heliStick, keyBinds, padBinds, reverseStick } from "./input";
+import { createControls, flyStick, heliStick, keyBinds, padBinds, reverseStick, scopeStick } from "./input";
 import { type Action, keyLabel, padLabel } from "./binds";
 import { ActionBuffer, SpeculativeDedup, latencyProfile } from "./latency";
 import { type AnimalRig, buildAnimal, FACE_BLINK, FACE_HAPPY, keepAnimalLook, setInkScale, TIRE_COLOR, TREAD_GAP } from "./critters";
@@ -80,8 +81,13 @@ import {
   sendHumanQuickChat,
   queueCharacter,
   setAnimal,
+  barrelDir,
+  muzzle,
+  sniperCone,
+  sniperTarget,
   step,
   tune,
+  turretLocked,
   updateMissileLock,
   warmMatch,
   wrapAngle,
@@ -111,6 +117,7 @@ import { PODIUM_SLOTS, buildPodiumOverlay, podiumDistance, podiumGround, podiumS
 import { setSetting } from "./settings";
 import { WORLDS, worldById } from "./worlds";
 import { type World, buildWorld } from "./world";
+import { VIEW_NEAR, decal, viewFar } from "./decal";
 import { camTurnRate, onSettings, settings } from "./settings";
 import { createLook, sceneryFor } from "./look";
 import { cue } from "./cues";
@@ -242,7 +249,9 @@ scene.updateMatrixWorld = function (force?: boolean): void {
   }
   for (const c of this.children) if (c.visible || force) c.updateMatrixWorld(force);
 };
-const camera = new THREE.PerspectiveCamera(60, 1, 0.3, 400);
+// Near and far planes as tight as the game allows, so surfaces don't flicker through each other (see decal.ts);
+// the far plane follows each island's fog as it is built (makeWorld).
+const camera = new THREE.PerspectiveCamera(60, 1, VIEW_NEAR, viewFar(400));
 
 /** The plans the CPU teams opened with last match, kept across visits, so the next match opens differently. Read before the first newMatch below. */
 let lastPlans: string[] = (() => {
@@ -273,6 +282,8 @@ function makeWorld(): World {
   const time = pickDaytime(settings.daytime, Math.random(), new Date().getHours());
   const holiday = detectHoliday(settings.holiday);
   airCold = coldness(match.world.id, match.weather.kind, holiday, time);
+  camera.far = viewFar(match.world.fogFar);
+  camera.updateProjectionMatrix();
   return buildWorld(scene, match, sceneryFor(settings.graphics), renderer, holiday, time);
 }
 const fx = new Fx(scene);
@@ -287,6 +298,9 @@ const dustRings = new DustRings(scene);
 const dustPuffs = new DustPuffs(scene);
 /** The scene's light on blown dust this frame (see World.light). */
 const dustLight = new THREE.Color(1, 1, 1);
+/** Tank Turtle smoke screens (see smoke.ts). */
+const smokeScreens = new SmokeScreens(scene);
+const smokeList: SmokeCloud[] = [];
 /** The Dozer Mammoth's exhaust smoke (see dozerSmoke); made now so the shader warm-up covers it. */
 const exhaust = new Exhaust(scene);
 /** The island the tracks were pressed into: a new one wipes them. */
@@ -312,6 +326,12 @@ interface PlayerView {
   mats: THREE.Material[];
   /** Shield bubble or Star glow, made on first use. */
   aura?: THREE.Mesh;
+  /** Tank Turtle: when its smoke screen was first seen (view time), how far its turret has risen, and where it points. */
+  smokeAt?: number;
+  aaK?: number;
+  aaYaw?: number;
+  /** How far the Tank Turtle's barrel is shown tilted up. */
+  gunPitch?: number;
   /** The red cross a medic wears. */
   badge?: THREE.Group;
   animal: string;
@@ -485,6 +505,8 @@ const tracerGeo = new THREE.BoxGeometry(0.34, 0.34, 1);
 tracerGeo.translate(0, 0, -0.5);
 const TRACERS = ["#ffd166", "#ff6b9a", "#7fe8ff", "#fff4c2"];
 const tracerMats = TRACERS.map((c) => new THREE.MeshBasicMaterial({ color: c }));
+// The Tank Turtle's sniper round: a thin white-hot streak, longer than a minigun round's.
+const sniperMat = new THREE.MeshBasicMaterial({ color: "#fff6d8" });
 // The Jet Raven's missile: a slim pale dart with a dark nose.
 const jetMissileMat = toon("#dfe4ec");
 const SMOKE = ["#ffffff", "#e8e4dc", "#ffd166"];
@@ -505,9 +527,9 @@ const haloGeo = new THREE.RingGeometry(1.45, 1.75, 32);
 haloGeo.rotateX(-Math.PI / 2);
 const arrowGeo = new THREE.ConeGeometry(0.42, 0.75, 4);
 arrowGeo.rotateX(Math.PI);
-// Shared so a crowd of rings costs four materials, not hundreds.
-const ringMats = TEAMS.map((t) => new THREE.MeshBasicMaterial({ color: t.color, transparent: true, opacity: 0.32, depthWrite: false }));
-const bandMats = TEAMS.map((t) => new THREE.MeshBasicMaterial({ color: t.color, transparent: true, opacity: 0.95, depthWrite: false }));
+// Shared so a crowd of rings costs four materials, not hundreds. Rings lie on the ground: decals (see decal.ts).
+const ringMats = TEAMS.map((t) => decal(new THREE.MeshBasicMaterial({ color: t.color, transparent: true, opacity: 0.32, depthWrite: false })));
+const bandMats = TEAMS.map((t) => decal(new THREE.MeshBasicMaterial({ color: t.color, transparent: true, opacity: 0.95, depthWrite: false })));
 // Up to 520 slots per team so 128v128 Conquest and 500-enemy Horde fit cleanly.
 const MAX_RING_SLOTS = 520;
 const ringBatches = TEAMS.map((_, team) =>
@@ -569,7 +591,7 @@ function ownShade(root: THREE.Object3D, shade: ShadeUniform, glow?: THREE.ColorR
   });
   return [...copies.values()];
 }
-const haloMat = new THREE.MeshBasicMaterial({ color: ME_GLOW, transparent: true, opacity: 0.9, depthWrite: false });
+const haloMat = decal(new THREE.MeshBasicMaterial({ color: ME_GLOW, transparent: true, opacity: 0.9, depthWrite: false }));
 /** How much your own animal glows gold at the low point of its pulse (twice this at the top). */
 const ME_WARMTH = 0.045;
 // Drawn over trees and hills, so you can always find yourself.
@@ -581,7 +603,7 @@ const boltGeo = new THREE.CylinderGeometry(0.18, 0.05, 1, 5);
 boltGeo.translate(0, 0.5, 0);
 // Opaque: at 0.95 the blend was invisible but still cost sorting and a blend per pixel.
 const boltMat = new THREE.MeshBasicMaterial({ color: "#fff27a" });
-const warnMat = new THREE.MeshBasicMaterial({ color: "#fff27a", transparent: true, opacity: 0.2, depthWrite: false });
+const warnMat = decal(new THREE.MeshBasicMaterial({ color: "#fff27a", transparent: true, opacity: 0.2, depthWrite: false }));
 const flashPool = {
   bolt: [] as THREE.Mesh[],
   blast: [] as THREE.Mesh[],
@@ -839,7 +861,7 @@ let blankTex: THREE.DataTexture | null = null;
 function warmShaders(): void {
   if (!warmers) {
     warmers = new THREE.Group();
-    const mats = [fireMat, bombMat, missileMat, jetMissileMat, ...tracerMats, ...confettiMats, shieldMat, starMat, boltMat, warnMat, dizzyMat, haloMat, arrowMat];
+    const mats = [fireMat, bombMat, missileMat, jetMissileMat, ...tracerMats, sniperMat, smokeScreens.material, ...confettiMats, shieldMat, starMat, boltMat, warnMat, dizzyMat, haloMat, arrowMat];
     for (const m of mats) warmers.add(new THREE.Mesh(starGeo, m));
     warmers.add(buildRespawnFlag(TEAMS[0].color));
     // A plane's boost flame first shows mid match.
@@ -1203,6 +1225,12 @@ const lead = new THREE.Vector2();
 let lastLand = landOf(myPlayer().z);
 const camWant = new THREE.Vector3();
 const camTarget = new THREE.Vector3();
+/** How far into the Tank Turtle's sniper view the camera is, 0 to 1. */
+let scopeK = 0;
+/** How far up (or down) the sniper barrel is shown pointing, eased after the sim's aimPitch. */
+let scopePitch = 0;
+const scopePos = new THREE.Vector3();
+const scopeLook = new THREE.Vector3();
 placeCamera(1);
 
 function placeCamera(blend: number): void {
@@ -1235,6 +1263,19 @@ function placeCamera(blend: number): void {
   camTarget.set(p.x + lead.x, p.y + 1.6 - Math.min(3, Math.max(0, air - 3) * 0.3), p.z + lead.y);
   camLook.lerp(camTarget, Math.min(1, blend * 1.6));
   camera.position.copy(camPos);
+  scopeLook.copy(camLook);
+  if (scopeK > 0) {
+    // Out past the muzzle, looking straight down the barrel's line: round and up or down as it's aimed, so the
+    // middle of the view is where the round goes.
+    const [ux, uy, uz] = barrelDir(p.h, scopePitch);
+    const [mx, my, mz] = muzzle(p, p.h, scopePitch);
+    scopePos.set(mx + ux * 0.25, my + uy * 0.25, mz + uz * 0.25);
+    scopePos.y = Math.max(scopePos.y, surfaceHeight(scopePos.x, scopePos.z) + 0.6);
+    camera.position.lerp(scopePos, scopeK);
+    // On the way in it swings up over the turtle's helmet rather than through it.
+    camera.position.y += Math.sin(Math.PI * scopeK) * 1.4;
+    scopeLook.lerp(camTarget.set(scopePos.x + ux * 60, scopePos.y + uy * 60, scopePos.z + uz * 60), scopeK);
+  }
   // Trauma shake (smooth, squared, with a little roll) and the springy kick from hits and landings.
   shakeAt(Math.min(1, shake * 1.25) * settings.shake, performance.now() / 1000, shakeOut);
   // Reduce motion keeps the shake you chose but drops the springy kick and the roll.
@@ -1242,7 +1283,7 @@ function placeCamera(blend: number): void {
   camera.position.x += -fz * shakeOut.x + kick.x.x * sway;
   camera.position.y += shakeOut.y + kick.y.x * sway;
   camera.position.z += fx * shakeOut.x + kick.z.x * sway;
-  camera.lookAt(camLook);
+  camera.lookAt(scopeLook);
   if (shakeOut.roll && sway) camera.rotateZ(shakeOut.roll);
 }
 
@@ -1269,6 +1310,8 @@ function humanInput(): Input {
   controls.diveQueued = false;
 
   const isAxolotl = me.def.id === "axolotl";
+  // The Dive button drops the Axolotl's heal bomb, and lays the Tank Turtle's smoke.
+  const diveBomb = isAxolotl || !!me.def.smoke;
   const planeBoost = canBoost(me.def);
   if (me.out > 0) {
     actionBuf.clear();
@@ -1279,7 +1322,7 @@ function humanInput(): Input {
     if (rawPlant) actionBuf.record("plant", prof.actionBuffer);
     if (rawSpecial) actionBuf.record("special", prof.actionBuffer);
     if (rawTower) actionBuf.record("tower", prof.actionBuffer);
-    if (isAxolotl && rawDiveEdge) actionBuf.record("bomb", prof.actionBuffer);
+    if (diveBomb && rawDiveEdge) actionBuf.record("bomb", prof.actionBuffer);
   }
 
   const canAct = me.out <= 0 && me.stun <= 0;
@@ -1311,7 +1354,7 @@ function humanInput(): Input {
       ? canAct && match.mode === "conquest" && me.towerCd <= 0 && (actionBuf.consume("tower") || rawTower)
       : rawTower;
   const bomb =
-    isAxolotl &&
+    diveBomb &&
     (prof.actionBuffer > 0
       ? canAct && me.bombCd <= 0 && (actionBuf.consume("bomb") || rawDiveEdge)
       : rawDiveEdge);
@@ -1345,6 +1388,30 @@ function humanInput(): Input {
     if (roll) lastRoll = roll;
     loop = loopAsk;
   }
+  // The Tank Turtle aiming its cannon (FIRE held): the stick looks round instead of driving. Left and right swing the
+  // barrel round, up and down tilt it. Let go of FIRE and it holds still where it was aimed till the shot is off.
+  let aimPitch: number | undefined;
+  if (me.def.weapon === "sniper" && me.out <= 0) {
+    if (controls.fire && me.stun <= 0) {
+      if (!scopeAiming) {
+        scopeAiming = true;
+        aimWant = me.aimPitch;
+        // Pushing up or down to drive as FIRE goes down, the tilt waits for the stick to come back to the middle.
+        aimArmed = Math.abs(controls.steerY) < 0.35;
+      } else if (!aimArmed && Math.abs(controls.steerY) < 0.35) aimArmed = true;
+      let tilt: number;
+      [dirX, dirZ, tilt] = scopeStick(controls.steerX, aimArmed ? controls.steerY : 0, me.heading, me.def.turnRate * tune.sniperAimTurn * STEP);
+      aimWant = Math.max(-tune.sniperPitchDown, Math.min(tune.sniperPitchUp, aimWant + tilt * tune.sniperPitchRate * STEP));
+      aimPitch = aimWant;
+    } else {
+      scopeAiming = false;
+      if (me.snipeQueued) {
+        dirX = Math.sin(me.heading);
+        dirZ = Math.cos(me.heading);
+        aimPitch = me.aimPitch;
+      }
+    }
+  }
   return {
     dirX,
     dirZ,
@@ -1354,7 +1421,7 @@ function humanInput(): Input {
     aim: settings.aimAssist,
     throwPressed,
     // A plane has nothing to dive with: the Dive key and button boost it (and so does its own BOOST button).
-    dive: !isAxolotl && !planeBoost && controls.dive,
+    dive: !diveBomb && !planeBoost && controls.dive,
     bomb,
     useItem,
     plant,
@@ -1362,13 +1429,19 @@ function humanInput(): Input {
     special,
     tower,
     coyoteTime: prof.coyoteTime,
-    back: heli ? heliBack : (reversing = !flyer && reverseStick(controls.steerX, controls.steerY, reversing)),
+    back: heli ? heliBack : (reversing = !flyer && !scopeAiming && reverseStick(controls.steerX, controls.steerY, reversing)),
     climb,
     roll,
     loop,
     boost: planeBoost && (controls.boost || controls.dive),
+    aimPitch,
   };
 }
+
+/** Holding FIRE on the Tank Turtle: aiming, where the stick has the barrel pointing, and whether the tilt is live yet. */
+let scopeAiming = false;
+let aimWant = 0;
+let aimArmed = false;
 
 /** Which way the last barrel roll went, so a roll with the stick level goes the other way. */
 let lastRoll = -1;
@@ -1698,18 +1771,49 @@ function handleEvents(silent = false): void {
         if (Math.random() < 0.35) fx.burst(e.x, e.y, e.z, ["#ffd166", "#ffffff", "#ff9f1c"], 1, 3, 4, 0.14);
         break;
       case "jetMissile":
-        if (near > 0.01) sfx.jetMissile(pan, mine ? 1 : near);
+        if (near > 0.01 && !e.salvo) sfx.jetMissile(pan, mine ? 1 : near);
         fx.burst(e.x, e.y, e.z, SMOKE, mine ? 14 : 6, 3, 8, 0.24);
-        if (mine) {
-          hud.call(e.target >= 0 ? "FOX TWO! MISSILE AWAY" : "MISSILE AWAY!", "#e8455b");
+        // A SALVO's missiles get one call of their own (with the turret folding away), not one each.
+        if (mine && !e.salvo) {
+          hud.call(myPlayer().def.ability === "aaturret" ? "TURRET MISSILE AWAY!" : e.target >= 0 ? "FOX TWO! MISSILE AWAY" : "MISSILE AWAY!", "#e8455b");
           buzz(45);
-          recoil(e.player, 1.6);
+          if (myPlayer().def.ability !== "aaturret") recoil(e.player, 1.6);
         }
         break;
       case "lockOn":
         if (mine) {
           sfx.lockBeep(true);
           buzz(25);
+        }
+        break;
+      case "sniper":
+        if (near > 0.01) sfx.sniper(pan, mine ? 1 : near);
+        fx.burst(e.x, e.y, e.z, ["#fff27a", "#ffffff", "#ffb347"], 8, 7, 1, 0.22);
+        fx.burst(e.x, e.y, e.z, SMOKE, mine ? 12 : 6, 4, 2, 0.3);
+        recoil(e.player, 5);
+        if (mine) {
+          shake = Math.max(shake, 0.3);
+          buzz(40);
+        }
+        break;
+      case "smoke":
+        if (near > 0.01) sfx.smoke(pan, mine ? 1 : near);
+        fx.burst(e.x, e.y + 1, e.z, SMOKE, mine ? 10 : 5, 5, 2, 0.4);
+        if (mine) hud.call("SMOKE! LOCKS BROKEN", "#b8c0c8");
+        break;
+      case "turret":
+        if (e.salvo && near > 0.01) sfx.salvo(pan, mine ? 1 : near);
+        if (near > 0.01) sfx.turret(pan, mine ? 1 : near, e.up);
+        if (e.salvo) {
+          fx.burst(e.x, e.y + 2.2, e.z, SMOKE, mine ? 22 : 10, 5, 7, 0.4);
+          fx.burst(e.x, e.y + 2.2, e.z, ["#ffd166", "#ff9f1c", "#ffffff"], 12, 6, 9, 0.2);
+        }
+        if (mine) {
+          hud.call(e.salvo ? "SALVO! ALL MISSILES AWAY" : e.up ? "TURRET UP! HUNTING FLYERS" : "TURRET RELOADING", e.salvo ? "#e8455b" : e.up ? "#8fca6a" : "#b8c0c8");
+          if (e.salvo) {
+            shake = Math.max(shake, 0.35);
+            buzz(70);
+          }
         }
         break;
       case "smg":
@@ -1939,7 +2043,7 @@ function handleEvents(silent = false): void {
         if (mine) {
           sfx.item(0, 0.7);
           const sp = myPlayer().def.special;
-          hud.call(sp === "missiles" ? "MISSILES READY!" : sp === "jetmissile" ? "MISSILE READY!" : "BOMB READY!", "#ffd166");
+          hud.call(myPlayer().def.smoke ? "SMOKE READY!" : sp === "missiles" ? "MISSILES READY!" : sp === "jetmissile" ? "MISSILE READY!" : "BOMB READY!", "#ffd166");
         }
         break;
       case "stunt": {
@@ -2247,10 +2351,18 @@ function syncViews(t: number, dt: number): void {
   dustRings.light.copy(dustLight);
   dustPuffs.light.copy(dustLight);
   dustRings.begin();
+  smokeList.length = 0;
   for (const p of match.players) {
     if (views[p.id] && views[p.id].animal !== p.def.id) swapPlayerView(p.id);
     const v = views[p.id];
     const r = v.rig;
+    if (p.smokeT > 0) {
+      // A guest hears only that the smoke is up, so it times the cloud itself from when it first saw it.
+      v.smokeAt ??= t;
+      const age = t - v.smokeAt;
+      const left = net?.role === "guest" ? Math.max(0.3, tune.smokeTime - age) : p.smokeT;
+      smokeList.push({ x: p.smokeX, y: surfaceHeight(p.smokeX, p.smokeZ), z: p.smokeZ, age: net?.role === "guest" ? age : tune.smokeTime - p.smokeT, left, radius: tune.smokeRadius });
+    } else v.smokeAt = undefined;
     const dist = Math.hypot(p.x - cx, p.z - cz);
     // Another animal right at the lens is just a blur of fur: leave it out
     // (and on the pick screen, those near you, so your animal has the stage).
@@ -2400,6 +2512,7 @@ function syncViews(t: number, dt: number): void {
 
   crowd.end();
   dustRings.end();
+  smokeScreens.update(smokeList, camera);
   updateOverheadTags(cx, cz);
 
   const rings = [0, 0];
@@ -2688,10 +2801,13 @@ function syncViews(t: number, dt: number): void {
     let mesh = fireMeshes.get(f.id);
     const missile = f.homing !== undefined && f.homing !== -1;
     const isMiniRocket = f.style === "minirocket";
-    const tracer = f.style === "tracer";
+    const sniper = f.style === "sniper";
+    const tracer = f.style === "tracer" || sniper;
     const jet = f.style === "jetmissile";
     if (!mesh) {
-      mesh = tracer
+      mesh = sniper
+        ? new THREE.Mesh(tracerGeo, sniperMat)
+        : tracer
         ? new THREE.Mesh(tracerGeo, tracerMats[f.id % tracerMats.length])
         : jet
           ? new THREE.Mesh(missileGeo, jetMissileMat)
@@ -2703,6 +2819,7 @@ function syncViews(t: number, dt: number): void {
           );
       if (isMiniRocket) mesh.scale.setScalar(0.58);
       if (jet) mesh.scale.set(0.75, 0.75, 1.35);
+      if (sniper) mesh.scale.set(0.45, 0.45, 1);
       scene.add(mesh);
       fireMeshes.set(f.id, mesh);
       if (!f.confetti && !f.bomb && !missile && !f.style && !f.healCluster) dynamiteIds.add(f.id);
@@ -2717,8 +2834,11 @@ function syncViews(t: number, dt: number): void {
       if (tracer) {
         // A streak as long as the round goes in a tenth of a second, so the stream reads as lines of fire.
         // (No longer than it has flown, so a fresh one doesn't poke back through the jet.)
-        mesh.scale.z = Math.max(0.3, Math.min(6, Math.hypot(f.vx, f.vy, f.vz) * Math.min(0.1, tune.minigunLife - f.life)));
-        if (Math.random() < 0.12) fx.burst(f.x, f.y, f.z, CONFETTI, 1, 1, 3, 0.16);
+        const flown = (sniper ? tune.sniperLife : tune.minigunLife) - f.life;
+        mesh.scale.z = Math.max(0.3, Math.min(sniper ? 9 : 6, Math.hypot(f.vx, f.vy, f.vz) * Math.min(0.1, flown)));
+        if (sniper) {
+          if (Math.random() < 0.5) fx.burst(f.x, f.y, f.z, SMOKE, 1, 0.4, 0.5, 0.18);
+        } else if (Math.random() < 0.12) fx.burst(f.x, f.y, f.z, CONFETTI, 1, 1, 3, 0.16);
       } else if (Math.random() < 0.85) {
         fx.burst(f.x - f.vx * 0.03, f.y - f.vy * 0.03, f.z - f.vz * 0.03, SMOKE, 1, 0.8, 1.5, 0.26);
       }
@@ -3179,6 +3299,25 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   // Boosting, it stretches out long and lean.
   const dash = (v.boostK ?? 0) * 0.1;
   r.body.scale.set(sxz * (1 - dash * 0.4), sy * (1 - dash * 0.4), sxz * (1 + dash));
+  if (r.turret) {
+    // The anti-air pod rises out of the shell, sweeps round looking for flyers and swings onto the one it's locking.
+    const up = p.aaShots > 0 ? 1 : 0;
+    v.aaK = (v.aaK ?? 0) + (up - (v.aaK ?? 0)) * Math.min(1, dt / tune.aaRaise * 2.2);
+    const k = v.aaK;
+    r.turret.visible = k > 0.02;
+    if (r.turret.visible) {
+      r.turret.position.y = 0.45 + 0.75 * k;
+      const lock = p.lockTarget >= 0 ? match.players[p.lockTarget] : undefined;
+      const want = lock && lock.out <= 0 ? wrapAngle(Math.atan2(lock.x - p.x, lock.z - p.z) - p.heading) : Math.sin(t * 0.9 + id) * 2.6;
+      v.aaYaw = (v.aaYaw ?? 0) + wrapAngle(want - (v.aaYaw ?? 0)) * Math.min(1, dt * (lock ? 9 : 2.5));
+      r.turret.rotation.y = v.aaYaw;
+    }
+  }
+  if (r.gun) {
+    // The sniper barrel tilts up and down as it's aimed.
+    v.gunPitch = (v.gunPitch ?? 0) + (p.aimPitch - (v.gunPitch ?? 0)) * Math.min(1, dt * 14);
+    r.gun.rotation.x = -v.gunPitch;
+  }
 
   let y = 0;
   let roll = 0;
@@ -3649,7 +3788,19 @@ function frame(now: number): void {
     if (net?.role === "guest") guestDraw(net, now / 1000, dt);
   } else alpha = 1;
   const me = myPlayer();
-  if (me.stun <= 0) camYaw += wrapAngle(me.heading - camYaw) * Math.min(1, dt * camTurnRate(settings));
+  // Aiming the Tank Turtle's cannon, the view swings in behind the barrel and zooms in.
+  const scoped = phase === "play" && !hud.paused && me.out <= 0 && me.def.weapon === "sniper" && (me.scopeT > 0 || me.snipeQueued || (controls.fire && me.stun <= 0));
+  if (scoped !== wasScoped) {
+    wasScoped = scoped;
+    if (me.def.weapon === "sniper" && phase === "play") sfx.scope(scoped);
+  }
+  scopeK += ((scoped ? 1 : 0) - scopeK) * Math.min(1, dt * 7);
+  if (scopeK < 0.002) scopeK = 0;
+  scopePitch += (me.aimPitch - scopePitch) * Math.min(1, dt * 30);
+  // On another phone this one times its own aim for the sights (see showScope).
+  if (controls.fire && me.stun <= 0 && me.def.weapon === "sniper") guestScopeT += dt;
+  else if (!me.snipeQueued) guestScopeT = 0;
+  if (me.stun <= 0) camYaw += wrapAngle(me.heading - camYaw) * Math.min(1, dt * (scoped ? 12 : camTurnRate(settings)));
   shake = Math.max(0, shake - dt * TRAUMA_DECAY);
   kick.update(dt);
   const t = now / 1000;
@@ -3691,7 +3842,9 @@ function frame(now: number): void {
   // The view widens a little with speed and more on Turbo, for a rush.
   fovKick = Math.max(0, fovKick - dt * 14);
   // The view widens with speed and kicks on big moments, unless Reduce motion holds it steady.
-  const wantFov = phase === "play" && !settings.reduceMotion ? baseFov + Math.min(6, Math.max(0, me.speed) * 0.3) + (me.turboT > 0 ? 5 : 0) + (me.boostOn ? 7 : 0) + rush.strength * 5 + fovKick * (settings.calm ? 0.4 : 1) : baseFov;
+  const runFov = phase === "play" && !settings.reduceMotion ? baseFov + Math.min(6, Math.max(0, me.speed) * 0.3) + (me.turboT > 0 ? 5 : 0) + (me.boostOn ? 7 : 0) + rush.strength * 5 + fovKick * (settings.calm ? 0.4 : 1) : baseFov;
+  // The sniper view zooms in to well under half the usual width.
+  const wantFov = runFov + (baseFov * 0.42 - runFov) * scopeK;
   if (Math.abs(wantFov - camera.fov) > 0.05) {
     camera.fov += (wantFov - camera.fov) * Math.min(1, dt * 4);
     camera.updateProjectionMatrix();
@@ -4057,10 +4210,10 @@ try {
   // No store: the coach just runs.
 }
 /** Attacks of every kind, so the "fire" tip knows you've found your button. */
-const ATTACKS = new Set(["throw", "spray", "shotgun", "smg", "bash", "missiles", "trunk", "roar", "boom", "healBeam", "minigun", "jetMissile"]);
+const ATTACKS = new Set(["throw", "spray", "shotgun", "smg", "bash", "missiles", "trunk", "roar", "boom", "healBeam", "minigun", "jetMissile", "sniper"]);
 
 /** Specials of every kind, so the "special" tip knows you've used yours. */
-const SPECIALS = new Set(["trunk", "roar", "escortSpawn", "healFlagPlant"]);
+const SPECIALS = new Set(["trunk", "roar", "escortSpawn", "healFlagPlant", "turret"]);
 
 /** Something happened in the match: did it do what a tip asks? */
 function coachSaw(e: Match["events"][number], mineId: number, mt: 0 | 1): void {
@@ -4107,7 +4260,7 @@ let swimSince = -1;
  */
 const aimMark = new THREE.Group();
 {
-  const mat = new THREE.MeshBasicMaterial({ color: "#ff4f5e", transparent: true, opacity: 0.9, depthWrite: false, fog: false });
+  const mat = decal(new THREE.MeshBasicMaterial({ color: "#ff4f5e", transparent: true, opacity: 0.9, depthWrite: false, fog: false }));
   for (let i = 0; i < 4; i++) {
     const g = new THREE.RingGeometry(1.05, 1.3, 8, 1, (i * Math.PI) / 2 + 0.35, Math.PI / 2 - 0.7);
     g.rotateX(-Math.PI / 2);
@@ -4145,11 +4298,14 @@ function updateAim(t: number): void {
 let lockBeepCd = 0;
 function showLock(me: Player): void {
   lockBeepCd = Math.max(0, lockBeepCd - 1 / 60);
-  const t = me.lockTarget >= 0 && me.lockHoldT > 0 && me.out <= 0 && phase === "play" && !hud.paused ? match.players[me.lockTarget] : undefined;
+  const live = me.out <= 0 && phase === "play" && !hud.paused;
+  const t = me.lockTarget >= 0 && me.lockHoldT > 0 && live ? match.players[me.lockTarget] : undefined;
   if (!t || t.out > 0) {
     hud.lockOn(null);
+    showScope(me, live);
     return;
   }
+  showScope(me, live);
   const at = drawn(t);
   projected.set(at.x, at.y + 0.9 - dip(at.x - camera.position.x, at.z - camera.position.z), at.z).project(camera);
   if (projected.z > 1) {
@@ -4168,10 +4324,85 @@ function showLock(me: Player): void {
     lockBeepCd = 0.2;
   }
 }
+/**
+ * The Tank Turtle's sniper view: the scope overlay as the view zooms in (the reticle where the barrel points, the ring
+ * a shot finds its mark within, how far off the barrel's line meets something and how far it's tilted), and brackets
+ * on the enemy the shot will find (when the anti-air turret isn't showing its own).
+ */
+function showScope(me: Player, live: boolean): void {
+  if (me.def.weapon !== "sniper" || scopeK <= 0 || !live) {
+    hud.scope(null);
+    return;
+  }
+  // On another phone the host times the aim; this one keeps its own count of how long FIRE has been held.
+  const held = me.scopeT;
+  if (net?.role === "guest") me.scopeT = guestScopeT;
+  const aim = sniperTarget(match, me);
+  const cone = sniperCone(me);
+  const steady = me.scopeT >= tune.sniperSteady;
+  me.scopeT = held;
+  const loaded = me.throwCd <= 0;
+  const text = !loaded
+    ? `RELOADING ${me.throwCd.toFixed(1)}`
+    : me.snipeQueued
+      ? "STEADY..."
+      : aim
+        ? "ON TARGET: LET GO"
+        : "STICK AIMS · LET GO FIRES";
+  // The middle of the scope is the barrel's line, out at the edge of its reach.
+  const at = drawn(me);
+  const [ux, uy, uz] = barrelDir(at.h, scopePitch);
+  const [mx, my, mz] = muzzle(at, at.h, scopePitch);
+  projected.set(mx + ux * 60, my + uy * 60, mz + uz * 60).project(camera);
+  const x = viewRect.left + (projected.x * 0.5 + 0.5) * viewRect.width;
+  const y = viewRect.top + (-projected.y * 0.5 + 0.5) * viewRect.height;
+  // How far off: the rival the shot would find, or else where the barrel's line meets the ground, within its reach.
+  let range = -1;
+  if (aim) range = Math.hypot(aim.target.x - mx, aim.target.y + 0.9 - my, aim.target.z - mz);
+  else {
+    for (let d = 3; d <= tune.sniperRange; d += 2.5) {
+      if (my + uy * d <= surfaceHeight(mx + ux * d, mz + uz * d)) {
+        range = d;
+        break;
+      }
+    }
+  }
+  const deg = Math.round((scopePitch * 180) / Math.PI);
+  hud.scope({
+    k: scopeK,
+    x,
+    y,
+    rect: viewRect,
+    // The ring on screen: as wide as the shot's reach to the side at this zoom.
+    ring: (Math.tan(cone) / Math.tan((camera.fov * Math.PI) / 360)) * (viewRect.height / 2),
+    steady,
+    onTarget: !!aim && loaded,
+    range: range < 0 ? "--- m" : `${Math.round(range)} m`,
+    tilt: deg > 0 ? `UP ${deg}°` : deg < 0 ? `DOWN ${-deg}°` : "LEVEL",
+    turret: turretLocked(me) ? "TURRET LOCKED: TAP SALVO!" : "",
+    text,
+  });
+  if (aim && !(me.lockTarget >= 0 && me.lockHoldT > 0)) {
+    projected.set(aim.target.x, aim.target.y + 0.9, aim.target.z).project(camera);
+    if (projected.z <= 1) {
+      hud.lockOn({
+        x: viewRect.left + (projected.x * 0.5 + 0.5) * viewRect.width,
+        y: viewRect.top + (-projected.y * 0.5 + 0.5) * viewRect.height,
+        progress: 1,
+        locked: loaded,
+        label: loaded ? "ON TARGET" : "RELOADING",
+      });
+    }
+  }
+}
+/** On another phone: how long FIRE has been held on the Tank Turtle's cannon (the host keeps the real count). */
+let guestScopeT = 0;
+/** Whether the sniper view was up last frame (for the click in and out). */
+let wasScoped = false;
 const warnedFires = new Set<number>();
 const threatList: Array<{ x: number; y: number; angle: number }> = [];
 const landRings: THREE.Mesh[] = [];
-const landRingMat = new THREE.MeshBasicMaterial({ color: "#ff4f5e", transparent: true, opacity: 0.6, depthWrite: false, fog: false });
+const landRingMat = decal(new THREE.MeshBasicMaterial({ color: "#ff4f5e", transparent: true, opacity: 0.6, depthWrite: false, fog: false }));
 const projected = new THREE.Vector3();
 
 function updateThreats(t: number): void {
@@ -4348,7 +4579,7 @@ function updateCoach(): void {
 /** Your buttons' names for the tips, with the key or pad button when you're using one. */
 function coachNames(me: Player): ButtonNames {
   const ability = me.def.ability;
-  const special = ability === "trunk" ? "TRUNK" : ability === "roar" ? "ROAR" : ability === "escort" ? "ESCORT" : ability === "healflag" ? "HEAL FLAG" : "Your special";
+  const special = ability === "trunk" ? "TRUNK" : ability === "roar" ? "ROAR" : ability === "escort" ? "ESCORT" : ability === "healflag" ? "HEAL FLAG" : ability === "aaturret" ? "TURRET" : "Your special";
   const tag = (a: Action, name: string) => {
     const d = controls.device;
     const code = d === "pad" ? padBinds()[a][0] : d === "keys" ? keyBinds()[a][0] : undefined;
@@ -4359,12 +4590,12 @@ function coachNames(me: Player): ButtonNames {
     item: tag("item", "ITEM"),
     special: tag("special", special),
     jump: tag("jump", me.def.special === "jetmissile" ? "MISSILE" : me.def.cls === "air" ? "BOMB" : "JUMP"),
-    dive: tag("dive", me.def.blade ? "BLADE" : "DIVE"),
+    dive: tag("dive", me.def.smoke ? "SMOKE" : me.def.blade ? "BLADE" : "DIVE"),
   };
 }
 /** What your attack button says, for the "fire" tip. */
 function fireName(animal: string): string {
-  return animal === "lion" ? "SHOTGUN" : animal === "wolf" ? "SMG" : animal === "mammoth" ? "BASH" : animal === "raven" ? "MINIGUN" : "FIRE";
+  return animal === "lion" ? "SHOTGUN" : animal === "wolf" ? "SMG" : animal === "mammoth" ? "BASH" : animal === "raven" ? "MINIGUN" : animal === "turtle" ? "SNIPE" : "FIRE";
 }
 
 // ---- The golden acorn: each world's secret (see secret.ts). ----

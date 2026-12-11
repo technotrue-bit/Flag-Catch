@@ -23,10 +23,10 @@ export const STYLE_NAMES: Record<Style, string> = {
 };
 
 /** Signature primary weapon kit (defaults to classic firecracker if omitted). */
-export type PrimaryWeapon = "firecracker" | "bash" | "shotgun" | "smg" | "minigun";
+export type PrimaryWeapon = "firecracker" | "bash" | "shotgun" | "smg" | "minigun" | "sniper";
 
 /** Signature secondary ability on Special button (Q / F / HUD button). */
-export type KitAbility = "trunk" | "roar" | "escort" | "healflag";
+export type KitAbility = "trunk" | "roar" | "escort" | "healflag" | "aaturret";
 
 export interface AnimalDef {
   id: string;
@@ -71,13 +71,15 @@ export interface AnimalDef {
    * told to rise or sink (see isHeli).
    */
   heli?: boolean;
-  /** Extra hearts over everyone's (the Mammoth's armor). */
+  /** Extra hearts over everyone's (the Mammoth's and the Tank Turtle's armor). */
   armor?: number;
   /**
    * A bulldozer blade (the Mammoth's): held up on BLADE (the Dive slot) it shields the front, and the bash rams with
    * it (see tune.blade* in sim.ts).
    */
   blade?: boolean;
+  /** Its Dive button lays a smoke screen that breaks missile locks (the Tank Turtle). */
+  smoke?: boolean;
 }
 
 const BASE = {
@@ -308,6 +310,26 @@ export const ANIMALS: Record<string, AnimalDef> = {
     weapon: "minigun",
     special: "jetmissile",
     perk: "Stealth jet: confetti minigun & lock-on missile",
+  }),
+  turtle: animal({
+    id: "turtle",
+    style: "hunter",
+    name: "Tank Turtle",
+    cls: "land",
+    // About 15% slower than the other land riders (they average about 15 m/s on land), and slow in water too.
+    landSpeed: 13,
+    waterSpeed: 3.8,
+    airSpeed: 8,
+    turnRate: 2.5,
+    jumpSpeed: 7.5,
+    floatTime: 0.4,
+    toughness: 0.5,
+    iceGrip: 5,
+    weapon: "sniper",
+    ability: "aaturret",
+    armor: 1,
+    smoke: true,
+    perk: "4 hearts: stop & snipe, smoke screen, anti-air missile turret",
   }),
 };
 

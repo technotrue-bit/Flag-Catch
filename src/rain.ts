@@ -7,6 +7,7 @@
  * Each is one draw, moved on the CPU, and purely for looks.
  */
 import * as THREE from "three";
+import { decal } from "./decal";
 
 export interface RainSpec {
   color: string;
@@ -105,7 +106,8 @@ interface Landing {
 export function rainSplashes(ground: (x: number, z: number) => number, isWater: (x: number, z: number) => boolean, water: number, count: number): Splashes {
   const geo = new THREE.RingGeometry(0.78, 1, 18);
   geo.rotateX(-Math.PI / 2);
-  const mat = new THREE.MeshBasicMaterial({ color: "#ffffff", transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false });
+  // Laid on the ground or the sea: a decal (see decal.ts).
+  const mat = decal(new THREE.MeshBasicMaterial({ color: "#ffffff", transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }));
   const mesh = new THREE.InstancedMesh(geo, mat, count);
   mesh.frustumCulled = false;
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);

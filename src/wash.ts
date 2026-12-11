@@ -15,6 +15,7 @@
  * match.
  */
 import * as THREE from "three";
+import { decal } from "./decal";
 
 const MAX = 24;
 /**
@@ -128,17 +129,17 @@ export class DustRings {
     geo.setAttribute("aKind", this.kind);
     const uniforms = washUniforms();
     this.light = uniforms.uLight.value as THREE.Color;
-    const mat = new THREE.ShaderMaterial({
-      vertexShader: VERT,
-      fragmentShader: FRAG,
-      uniforms,
-      fog: true,
-      transparent: true,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
-    });
+    // Laid on the ground, tilted to its slope: decals (see decal.ts).
+    const mat = decal(
+      new THREE.ShaderMaterial({
+        vertexShader: VERT,
+        fragmentShader: FRAG,
+        uniforms,
+        fog: true,
+        transparent: true,
+        depthWrite: false,
+      }),
+    );
     this.mesh = new THREE.InstancedMesh(geo, mat, MAX);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.mesh.frustumCulled = false;
