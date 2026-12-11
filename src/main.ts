@@ -79,6 +79,7 @@ import {
   step,
   tune,
   updateMissileLock,
+  warmMatch,
   wrapAngle,
 } from "./sim";
 import { base64ToBytes, bytesToBase64, decodeCheckpoint, encodeCheckpoint } from "./codec";
@@ -818,6 +819,8 @@ function warmShaders(): void {
     warmers.add(buildRespawnFlag(TEAMS[0].color));
     // A plane's boost flame first shows mid match.
     warmers.add(new THREE.Mesh(flameGeo, flameMat));
+    // A medic's healing beam (instanced pieces) first shows mid match.
+    warmers.add(buildHealBeam().group);
     // The name tags over animals and the impact star are sprites that first show mid match.
     warmers.add(new THREE.Sprite(new THREE.SpriteMaterial({ map: blankTexture(), transparent: true, depthWrite: false })));
     warmers.add(new THREE.Sprite(new THREE.SpriteMaterial({ map: impactTexture(), transparent: true, depthTest: false, depthWrite: false, fog: false })));
@@ -3625,6 +3628,8 @@ function installMatch(next: Match, lastMap = match.map, lastWorld = match.world)
   const prevTeam = match.players[match.localPlayerId]?.team ?? 0;
   const nextTeam = next.players[next.localPlayerId]?.team ?? 0;
   match = next;
+  // The CPUs' water map, built now (behind the loading screen) rather than in the match's first step (see warmMatch).
+  warmMatch(match);
   // A new team size, world, team perspective, or Conquest map rebuilds the island visuals.
   if (match.map !== lastMap || match.world !== lastWorld || match.mode === "conquest" || prevTeam !== nextTeam) {
     world.dispose();
@@ -5249,6 +5254,18 @@ function clampInt(v: number, lo: number, hi: number): number {
   bentCull,
   /** The ?perf overlay's per-part frame times (null without ?perf). */
   phases: clock,
+  /**
+   * Runs the match on by `seconds` at once (no effects or sounds for those steps), for probes that need a moment
+   * well into a match, such as a big Conquest fight. `cpu` hands your animal to the computer first, so the camera
+   * goes where the fighting is.
+   */
+  advance(seconds: number, cpu = false) {
+    if (cpu) match.players[match.localPlayerId].cpu = true;
+    for (let i = 0; i < Math.round(seconds / STEP) && !match.over; i++) {
+      snapshot();
+      step(match, NO_INPUT);
+    }
+  },
 };
 
 function loadAnimal(): string {

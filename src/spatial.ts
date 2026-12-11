@@ -21,6 +21,9 @@ export class SpatialGrid {
   private readonly rows: number;
   private readonly head: Int32Array;
   private next: Int32Array;
+  /** Each row's first and last column with anyone in it (first > last: an empty row), so queries skip empty cells. */
+  private readonly rowLo: Int32Array;
+  private readonly rowHi: Int32Array;
   /** True when the entity count warrants spatial bucketing (>40 entities). */
   active = false;
 
@@ -31,6 +34,8 @@ export class SpatialGrid {
     this.rows = Math.ceil((halfZ * 2) / GRID_CELL) + 3;
     this.head = new Int32Array(this.cols * this.rows).fill(-1);
     this.next = new Int32Array(Math.max(16, initialCap));
+    this.rowLo = new Int32Array(this.rows);
+    this.rowHi = new Int32Array(this.rows);
   }
 
   rebuild(list: readonly SpatialEntity[]): void {
@@ -42,7 +47,9 @@ export class SpatialGrid {
     this.active = true;
     if (this.next.length < n) this.next = new Int32Array(n);
     this.head.fill(-1);
-    const { originX, originZ, invCell, cols, rows, head, next } = this;
+    const { originX, originZ, invCell, cols, rows, head, next, rowLo, rowHi } = this;
+    rowLo.fill(cols);
+    rowHi.fill(-1);
     const maxC = cols - 1;
     const maxR = rows - 1;
     for (let i = 0; i < n; i++) {
@@ -57,6 +64,8 @@ export class SpatialGrid {
       const cell = cz * cols + cx;
       next[i] = head[cell];
       head[cell] = i;
+      if (cx < rowLo[cz]) rowLo[cz] = cx;
+      if (cx > rowHi[cz]) rowHi[cz] = cx;
     }
   }
 
@@ -79,7 +88,7 @@ export class SpatialGrid {
       }
       return;
     }
-    const { originX, originZ, invCell, cols, rows, head, next } = this;
+    const { originX, originZ, invCell, cols, rows, head, next, rowLo, rowHi } = this;
     let cx0 = Math.floor((x - radius - originX) * invCell);
     let cx1 = Math.floor((x + radius - originX) * invCell);
     let cz0 = Math.floor((z - radius - originZ) * invCell);
@@ -90,7 +99,10 @@ export class SpatialGrid {
     if (cz1 >= rows) cz1 = rows - 1;
     for (let cz = cz0; cz <= cz1; cz++) {
       const rowOff = cz * cols;
-      for (let cx = cx0; cx <= cx1; cx++) {
+      // Only the stretch of the row that has anyone in it (the same cells in the same order, less the empty ones).
+      const lo = rowLo[cz] > cx0 ? rowLo[cz] : cx0;
+      const hi = rowHi[cz] < cx1 ? rowHi[cz] : cx1;
+      for (let cx = lo; cx <= hi; cx++) {
         let idx = head[rowOff + cx];
         while (idx !== -1) {
           if (visit(list[idx]) === false) return;

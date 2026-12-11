@@ -2075,6 +2075,17 @@ function queryPlayers(m: Match, x: number, z: number, radius: number): Player[] 
 }
 
 /**
+ * Builds now what the match's first step would otherwise build: the map of water the CPUs plan around, and the
+ * height grid it's made from (see field.ts; kept per island, so each is built once a visit). In Conquest that's
+ * 100-150 ms, so the game does it behind the loading screen rather than as the match starts. Changes nothing the
+ * match does: the same grids get built either way.
+ */
+export function warmMatch(m: Match): void {
+  if (m.field.hasWater) void m.field.wetCells;
+  else void m.field.heights;
+}
+
+/**
  * Advance one fixed step. `human` drives player 0; CPUs think for themselves. Online, `others` gives the input of each
  * other real player (see MatchOptions.seats).
  */
@@ -5855,8 +5866,43 @@ function steerAlongGround(
 }
 
 /** An enemy shot about to pass close by, if there is one. */
+/**
+ * The shots in flight, on a grid 10 m a cell, for `incoming`: built the first time a CPU asks in a step. While the
+ * animals move, shots only stand still or get added at the end of the list (they fly and go in stepFires, after),
+ * so the grid holds for the rest of the step, and shots added since are checked one by one.
+ */
+const fireGrid = new PointGrid();
+const fireGridAt = { m: null as Match | null, tick: -1, fires: null as Firecracker[] | null, n: 0 };
+const fireNear: number[] = [];
+
+/** The first shot in the list (as a walk down it would find) closing on `p` within 10 m. */
 function incoming(m: Match, p: Player): Firecracker | undefined {
-  for (const f of m.fires) {
+  const fires = m.fires;
+  if (fires.length < 24) return incomingFrom(fires, p, 0, fires.length);
+  const at = fireGridAt;
+  if (at.m !== m || at.tick !== stepTick || at.fires !== fires) {
+    at.m = m;
+    at.tick = stepTick;
+    at.fires = fires;
+    at.n = fires.length;
+    fireGrid.build(fires, 0, 0, Math.max(m.field.halfX, m.field.halfZ) + 20, 10 + GRID_SPARE);
+  }
+  // Shots near p, in list order.
+  fireGrid.near(p.x, p.z);
+  const found = fireGrid.found;
+  fireNear.length = 0;
+  for (let k = 0; k < fireGrid.count; k++) fireNear.push(found[k]);
+  if (fireNear.length > 1) fireNear.sort((a, b) => a - b);
+  for (const i of fireNear) {
+    const f = incomingFrom(fires, p, i, i + 1);
+    if (f) return f;
+  }
+  return incomingFrom(fires, p, at.n, fires.length);
+}
+
+function incomingFrom(fires: readonly Firecracker[], p: Player, from: number, to: number): Firecracker | undefined {
+  for (let i = from; i < to; i++) {
+    const f = fires[i];
     if (f.team === p.team || f.damage === 0) continue;
     const rx = p.x - f.x;
     const rz = p.z - f.z;
@@ -7644,6 +7690,8 @@ function wallBetween(m: Match, ax: number, az: number, bx: number, bz: number): 
  */
 /** Reused by flyerRoles for its crowd counts (see PointGrid). */
 const flyerGrid = new PointGrid();
+/** Cells a little wider than the distance tested, so rounding at a cell's edge can never leave a point out. */
+const GRID_SPARE = 0.5;
 
 function flyerRoles(
   m: Match,
@@ -7664,7 +7712,7 @@ function flyerRoles(
     let bestN = 1;
     const r2 = tune.bombRadius ** 2;
     // Each rival is counted against only those in its own and the next cells of a grid a bomb's width across, not all of them.
-    flyerGrid.build(around, p.x, p.z, reach + 12, tune.bombRadius);
+    flyerGrid.build(around, p.x, p.z, reach + 12, tune.bombRadius + GRID_SPARE);
     for (const e of around) {
       if (d2(e, p) > reach * reach) continue;
       let n = 0;
@@ -7710,7 +7758,7 @@ function flyerRoles(
   let threat: Player | undefined;
   let worst = 0;
   // Rivals within 12 m of each teammate, from a grid 12 m a cell: own cell and the 8 around it.
-  flyerGrid.build(around, p.x, p.z, reach + 12, 12);
+  flyerGrid.build(around, p.x, p.z, reach + 12, 12 + GRID_SPARE);
   m.spatial.forEachNear(m.players, p.x, p.z, reach + 1, (t) => {
     if (t.team !== p.team || t === p || t.out > 0 || flies(t.def) || d2(t, p) > reach * reach) return;
     let n = 0;

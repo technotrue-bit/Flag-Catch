@@ -1753,21 +1753,21 @@ export function buildHealBeam(): HealBeamRig {
   const coreMat = new THREE.MeshBasicMaterial({ color: "#fff8c4" });
   const beadMat = new THREE.MeshBasicMaterial({ color: "#9fffe0" });
 
-  const outerSegs: THREE.Mesh[] = [];
-  const coreSegs: THREE.Mesh[] = [];
-  for (let i = 0; i < SEGMENTS; i++) {
-    const o = new THREE.Mesh(segGeo, outerMat);
-    const c = new THREE.Mesh(coreGeo, coreMat);
-    group.add(o, c);
-    outerSegs.push(o);
-    coreSegs.push(c);
+  // One draw for each kind of piece: the glow's segments, the core's and the beads are instances of their
+  // shape, each with its own place, turn and size (they were thirty separate draws a beam). The glow's
+  // segments are all one color and opacity, so the order they're drawn in makes no difference.
+  const outerSegs = new THREE.InstancedMesh(segGeo, outerMat, SEGMENTS);
+  const coreSegs = new THREE.InstancedMesh(coreGeo, coreMat, SEGMENTS);
+  const beads = new THREE.InstancedMesh(beadGeo, beadMat, BEADS);
+  const pieces = [outerSegs, coreSegs, beads];
+  for (const m of pieces) {
+    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    group.add(m);
   }
-  const beads: THREE.Mesh[] = [];
-  for (let i = 0; i < BEADS; i++) {
-    const b = new THREE.Mesh(beadGeo, beadMat);
-    group.add(b);
-    beads.push(b);
-  }
+  const at = new THREE.Vector3();
+  const size = new THREE.Vector3();
+  const place = new THREE.Matrix4();
+  const still = new THREE.Quaternion();
 
   const mid = new THREE.Vector3();
   const p0 = new THREE.Vector3();
@@ -1805,26 +1805,25 @@ export function buildHealBeam(): HealBeamRig {
         q.setFromUnitVectors(up, diff);
         const pulse = 1 + 0.18 * Math.sin(t * 14 - i * 0.7);
 
-        const o = outerSegs[i];
-        o.position.addVectors(p0, p1).multiplyScalar(0.5);
-        o.quaternion.copy(q);
-        o.scale.set(widthScale * pulse, len * 1.04, widthScale * pulse);
-
-        const c = coreSegs[i];
-        c.position.copy(o.position);
-        c.quaternion.copy(q);
-        c.scale.set(widthScale * 0.9, len * 1.04, widthScale * 0.9);
+        at.addVectors(p0, p1).multiplyScalar(0.5);
+        outerSegs.setMatrixAt(i, place.compose(at, q, size.set(widthScale * pulse, len * 1.04, widthScale * pulse)));
+        coreSegs.setMatrixAt(i, place.compose(at, q, size.set(widthScale * 0.9, len * 1.04, widthScale * 0.9)));
       }
 
       for (let i = 0; i < BEADS; i++) {
         const u = (t * 1.45 + i / BEADS) % 1;
         evalQuad(from, mid, to, u, p0);
-        beads[i].position.copy(p0);
         const s = (0.7 + 0.45 * Math.sin(u * Math.PI)) * (optimal ? 1.15 : 0.85) * strength;
-        beads[i].scale.setScalar(s);
+        beads.setMatrixAt(i, place.compose(p0, still, size.set(s, s, s)));
+      }
+      // Bounded anew each frame, so a beam off the screen still costs no draws.
+      for (const m of pieces) {
+        m.instanceMatrix.needsUpdate = true;
+        m.computeBoundingSphere();
       }
     },
     dispose() {
+      for (const m of pieces) m.dispose();
       segGeo.dispose();
       coreGeo.dispose();
       beadGeo.dispose();
