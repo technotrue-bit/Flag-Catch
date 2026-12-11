@@ -6,7 +6,7 @@ vi.hoisted(() => {
   (globalThis as Record<string, unknown>).document ??= { createElement: () => ({ width: 0, height: 0, getContext: () => ctx }) };
 });
 import { Coach, type CoachView, TIPS } from "./coach";
-import { daytimeAt, lightFor, mixHex, pickDaytime } from "./daytime";
+import { daytimeAt, lightFor, matteLight, mixHex, pickDaytime } from "./daytime";
 import {
   COSMETICS,
   cosmeticsOpen,
@@ -240,6 +240,34 @@ describe("time of day", () => {
     expect(night.sunPower).toBeLessThan(1);
     expect(night.fillPower).toBeGreaterThan(0.5);
     expect(mixHex("#000000", "#ffffff", 0.5)).toBe("#808080");
+  });
+
+  it("lights blown dust like the ground: full at midday, dim and blue at night", () => {
+    // Linear colors, as three.js keeps them.
+    const lin = (hex: string) => {
+      const n = parseInt(hex.slice(1), 16);
+      const c = (v: number) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
+      return { r: c((n >> 16) & 255), g: c((n >> 8) & 255), b: c(n & 255) };
+    };
+    const SUN_UP = 80 / Math.hypot(40, 80, 30);
+    const lit = (time: "day" | "sunset" | "night") => {
+      const d = lightFor(WORLDS[0].palette, time);
+      const P = d.palette;
+      return matteLight(lin(P.hemiSky), lin(P.hemiGround), 1.45 * d.fillPower, lin(P.sun), 2.5 * d.sunPower, SUN_UP, { r: 0, g: 0, b: 0 });
+    };
+    const lum = (c: { r: number; g: number; b: number }) => c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722;
+    const day = lit("day");
+    const sunset = lit("sunset");
+    const night = lit("night");
+    expect(lum(day)).toBeGreaterThan(0.85);
+    expect(lum(day)).toBeLessThan(1.1);
+    expect(lum(night)).toBeLessThan(lum(day) * 0.4);
+    expect(lum(night)).toBeGreaterThan(0.1);
+    expect(night.b).toBeGreaterThan(night.r);
+    expect(sunset.r).toBeGreaterThan(sunset.b);
+    // A lightning flash brightens it, but only so far.
+    const flash = matteLight(lin("#ffffff"), lin("#ffffff"), 8, lin("#ffffff"), 2.5, SUN_UP, { r: 0, g: 0, b: 0 });
+    expect(Math.max(flash.r, flash.g, flash.b)).toBeLessThanOrEqual(1.15);
   });
 });
 

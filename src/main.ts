@@ -14,7 +14,7 @@ import { type Mood, buzz, distanceGain, moodTone, music, setRushWind, setWeather
 import { Contrails, Rush, WINGTIPS, coldness, contrailStrength, diveRush, smooth } from "./contrail";
 import { Fx } from "./fx";
 import { Surface, TireCoat, Tracks, sprayStyle, wheelThrow } from "./spray";
-import { DustRings } from "./wash";
+import { DustPuffs, DustRings, SPIN_WRAP } from "./wash";
 import { type DailyResult, type DeathMark, type FeedLine, type MatchStats, type TitleDaily, createHud } from "./hud";
 import { shortName, streakTitle } from "./streaks";
 import { leaveGame } from "./leave";
@@ -279,6 +279,10 @@ const rush = new Rush(scene);
 const tracks = new Tracks(scene);
 /** The blown-dust circles under low helicopters (see rotorWash). */
 const dustRings = new DustRings(scene);
+/** The soft clouds of dust they blow out (see rotorWash). */
+const dustPuffs = new DustPuffs(scene);
+/** The scene's light on blown dust this frame (see World.light). */
+const dustLight = new THREE.Color(1, 1, 1);
 /** The island the tracks were pressed into: a new one wipes them. */
 let tracksOn: World | null = null;
 const controls = createControls(document.body);
@@ -2210,6 +2214,12 @@ function syncViews(t: number, dt: number): void {
   capsules.strength = 0.55 + 0.45 * world.sunPower;
   capsules.begin();
   crowd.begin();
+  // Blown dust takes the scene's light: dim and blue at night, warm at sunset.
+  world.light(dustLight);
+  // Dust hangs in the air and scatters what light there is, so in dim light it reads a touch paler than the ground.
+  dustLight.setRGB(dustLight.r ** 0.8, dustLight.g ** 0.8, dustLight.b ** 0.8, THREE.LinearSRGBColorSpace);
+  dustRings.light.copy(dustLight);
+  dustPuffs.light.copy(dustLight);
   dustRings.begin();
   for (const p of match.players) {
     if (views[p.id] && views[p.id].animal !== p.def.id) swapPlayerView(p.id);
@@ -2883,15 +2893,17 @@ function rotorWash(v: PlayerView, p: Match["players"][number], at: { x: number; 
   // The blown circle itself, tilted to the slope, its streaks wheeling round with the rotor.
   if (!water || match.world.liquid !== "lava") {
     if (water) washColor.copy(WAKE_COLOR);
-    else washColor.setHex(style.rate > 0 ? style.color : 0xc9c2b4).lerp(groundColor, style.ground * 0.6).lerp(WHITE_SRGB, 0.3);
+    // Fine dust is paler than the ground it blows off, and shows by that in the sun; the shader lights it with the
+    // scene, so at night it is only as pale as moonlight makes it.
+    else washColor.setHex(style.rate > 0 ? style.color : 0xc9c2b4).lerp(groundColor, style.ground * 0.6).lerp(DUST_PALE, 0.5);
     washNormal.set(surfaceHeight(at.x - 1, at.z) - surfaceHeight(at.x + 1, at.z), 2, surfaceHeight(at.x, at.z - 1) - surfaceHeight(at.x, at.z + 1));
     if (water) washNormal.set(0, 1, 0);
     washNormal.normalize();
-    v.washSpin = (v.washSpin ?? 0) + dt * (3 + 5 * s);
+    v.washSpin = ((v.washSpin ?? 0) + dt * (3 + 5 * s)) % SPIN_WRAP;
     dustRings.add(at.x, gy, at.z, washNormal, radius * 1.25, s, v.washSpin, washColor);
     if (kind === Surface.Grass) {
       // The grass under it pressed flat and shining in bands that roll outward, a little wider than the dust.
-      grassSheen.set(match.world.palette.grassLow).lerp(WHITE_SRGB, 0.45);
+      grassSheen.set(match.world.palette.grassLow).lerp(WHITE_SRGB, 0.3);
       dustRings.add(at.x, gy, at.z, washNormal, radius * 1.45, Math.min(1, s) * 0.9, v.washSpin, grassSheen, true);
     }
   }
@@ -2917,14 +2929,33 @@ function rotorWash(v: PlayerView, p: Match["players"][number], at: { x: number; 
       }
     }
   } else v.treads[0] = NaN;
+  const lava = water && match.world.liquid === "lava";
+  // Soft clouds of dust (spray over water) rolling out from under it, swelling and thinning as they go: thick off sand,
+  // dirt and snow, light off rock and planks, thinner in the rain.
+  const dusty = water ? 0.8 : Math.max(0.25, Math.min(1.2, style.rate / 7)) * (wet ? 0.6 : 1);
+  const cloud = fx.amount * Math.max(0, 1 - dist / 60) * Math.max(0, 1 - dustPuffs.load * 0.7);
+  const wantPuffs = (6 + 12 * s) * Math.min(1, s) * dusty * cloud * dt;
+  let m = lava ? 0 : Math.floor(wantPuffs) + (Math.random() < wantPuffs % 1 ? 1 : 0);
+  // Touching down, the last of the blast throws a ring of dust out round its skids.
+  if (touchdown && !water) m += Math.round(10 * cloud * Math.min(1, dusty + 0.3));
+  for (; m > 0; m--) {
+    const a = Math.random() * Math.PI * 2;
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    const r0 = radius * (0.3 + Math.random() * 0.35);
+    const out = (1.5 + 4 * s) * (0.7 + Math.random() * 0.6);
+    puffColor.copy(washColor).multiplyScalar(0.92 + Math.random() * 0.16);
+    const grow = 1.6 + 2.2 * s * (0.7 + Math.random() * 0.6);
+    dustPuffs.add(at.x + ca * r0, gy + 0.1, at.z + sa * r0, ca * out + p.sx * 0.3, 0.3 + Math.random() * 0.6 * s, sa * out + p.sz * 0.3, 0.6 + 0.6 * s, grow, 1.1 + Math.random() * 0.8, 0.75 * Math.min(1, 0.4 + 0.6 * s), puffColor);
+  }
   if (style.rate <= 0 && !water) return;
-  // Dust blown out along the ground in every direction from under it.
+  // Grit blown out along the ground in every direction from under it: a few bits, the clouds carry the dust.
   const amount = fx.amount * Math.max(0, 1 - dist / 45) * Math.max(0, 1 - fx.load * 0.8);
-  const want = (water ? 40 : 26 + style.rate * 4) * s * amount * dt;
+  const want = (water ? 24 : 10 + style.rate * 1.6) * s * amount * dt;
   let n = Math.floor(want) + (Math.random() < want % 1 ? 1 : 0);
-  // Touching down, the last of the blast throws one big puff out round its skids.
-  if (touchdown && !water) n += Math.round(36 * amount);
-  const size = (water ? 0.22 : Math.max(0.16, style.size * 1.3)) * (0.8 + s * 0.6);
+  // Touching down, the last of the blast throws a handful out round its skids.
+  if (touchdown && !water) n += Math.round(14 * amount);
+  const size = (water ? 0.18 : Math.max(0.12, style.size)) * (0.8 + s * 0.5);
   for (; n > 0; n--) {
     const a = Math.random() * Math.PI * 2;
     const ca = Math.cos(a);
@@ -2933,16 +2964,20 @@ function rotorWash(v: PlayerView, p: Match["players"][number], at: { x: number; 
     const r0 = radius * (0.25 + Math.random() * 0.35);
     const out = (3 + 7 * s) * (0.7 + Math.random() * 0.5);
     if (water) sprayColor.copy(WAKE_COLOR);
-    else sprayColor.setHex(style.color).lerp(groundColor, style.ground).lerp(WHITE_SRGB, 0.3);
-    sprayColor.multiplyScalar(0.9 + Math.random() * 0.2);
+    else sprayColor.setHex(style.color).lerp(groundColor, style.ground).lerp(WHITE_SRGB, 0.1);
+    // Lit like the ground it came off (the bits are drawn without the scene's lights).
+    sprayColor.multiply(dustLight).multiplyScalar(0.9 + Math.random() * 0.2);
     fx.spray(at.x + ca * r0, gy + 0.12, at.z + sa * r0, ca * out + p.sx * 0.3, 0.6 + Math.random() * 1.2 * s, sa * out + p.sz * 0.3, 0.5, sprayColor, size, water ? 6 : 3, 2.2, water ? 0.55 : 0.7 + s * 0.3, gy - 0.4);
   }
 }
 const WHITE_LINEAR = new THREE.Color().setHex(0xffffff, THREE.LinearSRGBColorSpace);
 const washColor = new THREE.Color();
+const puffColor = new THREE.Color();
 const grassSheen = new THREE.Color();
 const washNormal = new THREE.Vector3();
 const WHITE_SRGB = new THREE.Color(0xffffff);
+/** The pale tan fine dust turns toward, whatever it blew off. */
+const DUST_PALE = new THREE.Color(0xeee2c8);
 
 /** Scratch spring for animate(). */
 const spr: Spring = { x: 0, v: 0 };
@@ -3499,10 +3534,12 @@ function frame(now: number): void {
   if (tracksOn !== world) {
     tracks.clear();
     contrails.clear();
+    dustPuffs.clear();
     tracksOn = world;
   }
   syncViews(t, Math.max(dt, 1 / 240));
   fx.update(dt);
+  dustPuffs.update(dt);
   tracks.update(dt);
   airFx(dt, me);
   if (photo) photo.place(camera, focus);
