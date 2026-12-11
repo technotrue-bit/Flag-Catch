@@ -3,6 +3,7 @@
  * power up stations. Built for one map; rebuilt when the team size changes.
  */
 import * as THREE from "three";
+import { groundTexture, worldTexture } from "./texfilter";
 import { DITHER_GLSL, ditherByOpacity } from "./dither";
 import { type Daytime, lightFor } from "./daytime";
 import { buildWildlife } from "./wildlife";
@@ -197,7 +198,7 @@ export function buildWorld(
   const waterGeo = new THREE.PlaneGeometry(seaW, seaL, seaCols, seaRows);
   waterGeo.rotateX(-Math.PI / 2);
   const lava = def.liquid === "lava";
-  const rich = look.richWater ? richLiquid(P, lava, waterGeo, renderer) : null;
+  const rich = look.richWater ? richLiquid(P, lava, waterGeo, look.groundAniso, renderer) : null;
   if (rich) owned.push(rich);
   const waterMat: THREE.MeshToonMaterial | THREE.MeshStandardMaterial = rich
     ? rich.material
@@ -210,6 +211,7 @@ export function buildWorld(
   let deepMat: THREE.MeshToonMaterial | THREE.MeshStandardMaterial | null = null;
   if (look.atmosphere && !lava) {
     const depth = bakeDepth(groundHeight, WATER_Y, WORLD_HALF_X, WORLD_HALF_Z);
+    groundTexture(depth.texture, look.groundAniso);
     owned.push(depth.texture);
     const rough = stormy ? 1 : match.weather.rain > 0 ? 0.6 : 0.3;
     deepMat = waterMat.clone();
@@ -716,6 +718,8 @@ export function buildWorld(
         if ((o as THREE.Mesh).isMesh && o.castShadow) o.layers.enable(BAKE_LAYER);
       });
     bake = bakeShade(renderer, scene, groundHeights, casters);
+    // The ground's light and shadow, seen at a low angle across the island.
+    groundTexture(bake.texture, look.groundAniso);
     owned.push(bake);
     bakedGround(groundMat, bake);
   }
@@ -1016,7 +1020,7 @@ function skyTexture(P: WorldPalette): THREE.Texture {
   grad.addColorStop(1, P.skyHorizon);
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 2, 256);
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = worldTexture(new THREE.CanvasTexture(canvas));
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
@@ -1273,7 +1277,7 @@ function softDot(): THREE.CanvasTexture {
   g.addColorStop(1, "rgba(255,255,255,0)");
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, 32, 32);
-  dot = new THREE.CanvasTexture(canvas);
+  dot = worldTexture(new THREE.CanvasTexture(canvas));
   dot.colorSpace = THREE.SRGBColorSpace;
   return dot;
 }
@@ -2313,7 +2317,7 @@ function buildSkyDome(P: WorldPalette, look: SkyLook = { glow: "#ffffff", glowAm
 }
 
 /** A tiling texture of soft ripples (or lava veins) drawn once at start up. */
-function rippleTexture(lava: boolean): THREE.CanvasTexture {
+function rippleTexture(lava: boolean, aniso: number): THREE.CanvasTexture {
   const N = 256;
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = N;
@@ -2358,10 +2362,9 @@ function rippleTexture(lava: boolean): THREE.CanvasTexture {
     }
   }
   ctx.putImageData(img, 0, 0);
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = groundTexture(new THREE.CanvasTexture(canvas), aniso);
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = lava ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-  tex.anisotropy = 4;
   return tex;
 }
 
@@ -2375,8 +2378,8 @@ interface RichLiquid {
  * High graphics: water that ripples and mirrors the sky, with the sun
  * glinting off it; or lava with glowing veins that slowly flow.
  */
-function richLiquid(P: WorldPalette, lava: boolean, geo: THREE.PlaneGeometry, renderer?: THREE.WebGLRenderer): RichLiquid {
-  const tex = rippleTexture(lava);
+function richLiquid(P: WorldPalette, lava: boolean, geo: THREE.PlaneGeometry, aniso: number, renderer?: THREE.WebGLRenderer): RichLiquid {
+  const tex = rippleTexture(lava, aniso);
   const size = geo.parameters;
   tex.repeat.set(size.width / (lava ? 26 : 16), size.height / (lava ? 26 : 16));
   if (lava) {

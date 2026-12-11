@@ -6,6 +6,7 @@
  * then 3, 2, 1, GO!, then the match (with a pause menu), then results.
  */
 import * as THREE from "three";
+import { flatTexture, readTextureLimits, worldTexture } from "./texfilter";
 import { ANIMALS, ANIMAL_IDS, canBoost, flies, isHeli, isMedicAnimal } from "./animals";
 import { allowedAnimals } from "./lineup";
 import { GAME_NAME } from "./brand";
@@ -169,6 +170,7 @@ installAtmosphere();
 installShade();
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
 renderer.outputColorSpace = THREE.SRGBColorSpace;
+readTextureLimits(renderer);
 const isSoftwareGl = (() => {
   try {
     const gl = renderer.getContext();
@@ -927,7 +929,7 @@ function addTag(id: number, name: string): void {
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText(name, w / 2, 34, w - 30);
-  const tex = new THREE.CanvasTexture(c);
+  const tex = flatTexture(new THREE.CanvasTexture(c));
   tex.colorSpace = THREE.SRGBColorSpace;
   const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, depthWrite: false, transparent: true }));
   tag.material.sizeAttenuation = false;
@@ -1027,10 +1029,9 @@ function getOverheadTex(label: string, team: 0 | 1, crowned: boolean): { tex: TH
   ctx.fillStyle = team === 0 ? "#dcebff" : "#ffd9da";
   ctx.fillText(label, startX + prefixW, midY, Math.max(32, w - 24 - prefixW));
 
-  const tex = new THREE.CanvasTexture(c);
+  // A label: no mipmaps (they'd blur the text and cost memory for up to OVERHEAD_CACHE_MAX names).
+  const tex = flatTexture(new THREE.CanvasTexture(c));
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.minFilter = THREE.LinearFilter;
-  tex.magFilter = THREE.LinearFilter;
   const entry = { tex, aspect: w / h };
   overheadTexCache.set(key, entry);
   if (overheadTexCache.size > OVERHEAD_CACHE_MAX) {
@@ -1464,7 +1465,7 @@ const impacts: Array<{ s: THREE.Sprite; life: number; max: number; size: number 
 const impactPool: THREE.Sprite[] = [];
 function blankTexture(): THREE.DataTexture {
   if (!blankTex) {
-    blankTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 0]), 1, 1);
+    blankTex = flatTexture(new THREE.DataTexture(new Uint8Array([255, 255, 255, 0]), 1, 1));
     blankTex.colorSpace = THREE.SRGBColorSpace;
     blankTex.needsUpdate = true;
   }
@@ -1487,7 +1488,7 @@ function impactTexture(): THREE.CanvasTexture {
       g.closePath();
       g.fill();
     }
-    impactTex = new THREE.CanvasTexture(c);
+    impactTex = worldTexture(new THREE.CanvasTexture(c));
     impactTex.colorSpace = THREE.SRGBColorSpace;
   }
   return impactTex;
