@@ -326,7 +326,8 @@ describe("what CPUs know about", () => {
   /** A lion facing up the island (+z) with a rival standing `dz` meters up (or, negative, down) from it. */
   function lookout(dz: number) {
     const m = match("deathmatch");
-    const me = m.players.find((p) => p.team === 0 && p.id !== 0)!;
+    // A CPU that started on land (its mind was made for its first ride), whichever the seeded line up puts first.
+    const me = m.players.find((p) => p.team === 0 && p.id !== 0 && p.def.cls === "land")!;
     setAnimal(me, "lion");
     const foe = m.players.find((p) => p.team === 1)!;
     setAnimal(foe, "lion");

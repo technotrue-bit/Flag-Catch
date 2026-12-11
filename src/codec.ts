@@ -61,7 +61,7 @@ const INTENTS: readonly BotIntent[] = ["auto", "push", "flank", "defend", "hunt"
 const JOBS = ["raid", "guard", "hunt", "escort", "save", "support"] as const;
 const ROLES = ["attack", "defend", "medic"] as const;
 const CONQUEST_ROLES = ["defender", "pusher", "flanker", "medic"] as const;
-const FIRE_STYLES = ["", "smg", "pellet", "shotgun", "trunk", "tower", "minirocket", "healbomb", "tracer", "jetmissile"] as const;
+const FIRE_STYLES = ["", "smg", "pellet", "shotgun", "trunk", "tower", "minirocket", "healbomb", "tracer", "jetmissile", "sniper"] as const;
 
 const clampI16 = (v: number): number => (v < -32768 ? -32768 : v > 32767 ? 32767 : v | 0);
 const clampU16 = (v: number): number => (v < 0 ? 0 : v > 65535 ? 65535 : v | 0);
@@ -863,8 +863,9 @@ export function encodeBinarySnap(
         (f.confetti ? 4 : 0) |
         (f.skidding ? 8 : 0) |
         (f.healCluster ? 16 : 0) |
-        (f.style === "minirocket" ? 32 : 0) |
-        (f.style === "tracer" ? 64 : 0) |
+        // A Tank Turtle's sniper round is the one shot with both of these (no other shot has both).
+        (f.style === "minirocket" || f.style === "sniper" ? 32 : 0) |
+        (f.style === "tracer" || f.style === "sniper" ? 64 : 0) |
         (f.style === "jetmissile" ? 128 : 0),
     );
     w.i16(Math.round(f.x * 32));

@@ -83,7 +83,11 @@ describe("Flag Pop v0.5 mechanics", () => {
     }
     expect(ANIMALS.goldfish.landSpeed).toBeLessThanOrEqual(7.0);
     expect(ANIMALS.frog.landSpeed).toBeLessThanOrEqual(7.0);
-    expect(landMin).toBeGreaterThanOrEqual(13.5);
+    // Every land rider keeps a quick pace, but for the Tank Turtle: Devin asked for it to be slower than the rest.
+    expect(landMin).toBe(ANIMALS.turtle.landSpeed);
+    const quickMin = Math.min(...Object.values(ANIMALS).filter((a) => a.cls === "land" && a.id !== "turtle").map((a) => a.landSpeed));
+    expect(quickMin).toBeGreaterThanOrEqual(13.5);
+    expect(ANIMALS.turtle.landSpeed).toBeLessThan(quickMin);
 
     // Timed jump-taps on landing chain a 1st and bigger 2nd hop boost.
     const m = createMatch({ ...BASE_OPTS, humanAnimal: "frog", perTeam: 1 });

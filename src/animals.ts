@@ -23,10 +23,10 @@ export const STYLE_NAMES: Record<Style, string> = {
 };
 
 /** Signature primary weapon kit (defaults to classic firecracker if omitted). */
-export type PrimaryWeapon = "firecracker" | "bash" | "shotgun" | "smg" | "minigun";
+export type PrimaryWeapon = "firecracker" | "bash" | "shotgun" | "smg" | "minigun" | "sniper";
 
 /** Signature secondary ability on Special button (Q / F / HUD button). */
-export type KitAbility = "trunk" | "roar" | "escort" | "healflag";
+export type KitAbility = "trunk" | "roar" | "escort" | "healflag" | "aaturret";
 
 export interface AnimalDef {
   id: string;
@@ -71,6 +71,10 @@ export interface AnimalDef {
    * told to rise or sink (see isHeli).
    */
   heli?: boolean;
+  /** Hearts it starts each life with, when not the usual tune.maxHits (the Tank Turtle's armor gives it 4). */
+  hearts?: number;
+  /** Its Dive button lays a smoke screen that breaks missile locks (the Tank Turtle). */
+  smoke?: boolean;
 }
 
 const BASE = {
@@ -299,6 +303,26 @@ export const ANIMALS: Record<string, AnimalDef> = {
     weapon: "minigun",
     special: "jetmissile",
     perk: "Stealth jet: confetti minigun & lock-on missile",
+  }),
+  turtle: animal({
+    id: "turtle",
+    style: "hunter",
+    name: "Tank Turtle",
+    cls: "land",
+    // About 15% slower than the other land riders (they average about 15 m/s on land), and slow in water too.
+    landSpeed: 13,
+    waterSpeed: 3.8,
+    airSpeed: 8,
+    turnRate: 2.5,
+    jumpSpeed: 7.5,
+    floatTime: 0.4,
+    toughness: 0.5,
+    iceGrip: 5,
+    weapon: "sniper",
+    ability: "aaturret",
+    hearts: 4,
+    smoke: true,
+    perk: "4 hearts: stop & snipe, smoke screen, anti-air missile turret",
   }),
 };
 

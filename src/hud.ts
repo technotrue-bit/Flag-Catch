@@ -242,6 +242,15 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-threat i{position:absolute;inset:0;background:#ff4f5e;clip-path:polygon(100% 50%,15% 8%,32% 50%,15% 92%);filter:drop-shadow(0 0 3px rgba(0,0,0,.5));animation:fc-threat .35s ease-in-out infinite alternate}
 @keyframes fc-threat{from{transform:scale(.85)}to{transform:scale(1.1)}}
 .fc-menu .fc-threat,.fc-hold .fc-threat{display:none!important}
+.fc-scope{position:absolute;inset:0;pointer-events:none;display:none;background:radial-gradient(circle at 50% 46%,transparent 0,transparent 34vmin,rgba(20,24,18,.55) 46vmin,rgba(12,14,10,.82) 70vmin)}
+.fc-scope .x{position:absolute;left:50%;top:46%;width:64px;height:64px;margin:-32px 0 0 -32px;border:2px solid rgba(255,255,255,.85);border-radius:50%;box-shadow:0 0 0 1px rgba(0,0,0,.35)}
+.fc-scope .x:before,.fc-scope .x:after{content:"";position:absolute;background:rgba(255,255,255,.9);box-shadow:0 0 0 1px rgba(0,0,0,.3)}
+.fc-scope .x:before{left:50%;top:-22px;bottom:-22px;width:2px;margin-left:-1px}
+.fc-scope .x:after{top:50%;left:-22px;right:-22px;height:2px;margin-top:-1px}
+.fc-scope.on .x{border-color:#ff4f5e}
+.fc-scope .t{position:absolute;left:50%;bottom:max(18px,calc(var(--fc-sa-bottom) + 10px));transform:translateX(-50%);padding:3px 9px;border-radius:7px;background:rgba(43,35,64,.82);color:#fff;font-weight:900;font-size:13px;letter-spacing:1px;white-space:nowrap}
+.fc-scope.on .t{background:#e8455b}
+.fc-menu .fc-scope,.fc-hold .fc-scope{display:none!important}
 .fc-lock{position:absolute;left:0;top:0;width:0;height:0;pointer-events:none;z-index:2;display:none}
 .fc-lock .box{position:absolute;left:calc(var(--s) * -1);top:calc(var(--s) * -1);width:calc(var(--s) * 2);height:calc(var(--s) * 2);box-sizing:border-box;border:3px solid #ffd166;border-radius:6px;clip-path:polygon(0 0,32% 0,32% 8%,8% 8%,8% 32%,0 32%,0 68%,8% 68%,8% 92%,32% 92%,32% 100%,68% 100%,68% 92%,92% 92%,92% 68%,100% 68%,100% 32%,92% 32%,92% 8%,68% 8%,68% 0,100% 0,100% 100%,0 100%);filter:drop-shadow(0 0 2px rgba(0,0,0,.6))}
 .fc-lock .tag{position:absolute;left:0;top:calc(var(--s) + 6px);transform:translateX(-50%);padding:2px 7px;border-radius:6px;background:rgba(43,35,64,.82);color:#ffd166;font-weight:900;font-size:12px;letter-spacing:1px;white-space:nowrap}
@@ -863,7 +872,12 @@ export interface Hud {
   /** Arrows at the screen's edge toward shots coming at you from off screen: each a point in page pixels and the arrow's angle. */
   threats(list: ReadonlyArray<{ x: number; y: number; angle: number }>): void;
   /** The Jet Raven's missile sights on screen at (x, y), `progress` of the way to a lock, or null to hide them. */
-  lockOn(sight: { x: number; y: number; progress: number; locked: boolean } | null): void;
+  lockOn(sight: { x: number; y: number; progress: number; locked: boolean; label?: string } | null): void;
+  /**
+   * The Tank Turtle's sniper view: `k` of the way in (0 hides it), with a crosshair and a line saying what to do
+   * (`text`), red-tinted when `onTarget`.
+   */
+  scope(k: number, text: string, onTarget: boolean, x?: number, y?: number): void;
   /** The goal marker for this frame (see wayfind.ts), or null for none. */
   waypoint(w: WaypointView | null): void;
   /** Open the scoreboard to everyone while held (Tab, or a pad's View button); false lets it close. */
@@ -2293,6 +2307,12 @@ export function createHud(controls: Controls): Hud {
     }
   };
   const threatEls: HTMLElement[] = [];
+  const scopeEl = el("div", "fc-scope", root);
+  // Under the buttons and the rest of the HUD: only the view itself darkens round the sights.
+  root.prepend(scopeEl);
+  const scopeX = el("div", "x", scopeEl);
+  const scopeText = el("div", "t", scopeEl);
+  let scopeShown = "";
   const lockEl = el("div", "fc-lock", root);
   el("div", "box", lockEl);
   const lockTag = el("div", "tag", lockEl);
@@ -2385,6 +2405,22 @@ export function createHud(controls: Controls): Hud {
         }
       }
     },
+    scope(k, text, onTarget, x, y) {
+      const at = x === undefined || y === undefined ? "50% 46%" : `${Math.round(x)}px ${Math.round(y)}px`;
+      const look = k <= 0.02 ? "" : `${Math.round(k * 20)}|${text}|${onTarget}|${at}`;
+      if (look === scopeShown) return;
+      scopeShown = look;
+      scopeEl.style.display = look ? "block" : "none";
+      if (!look) return;
+      scopeEl.style.opacity = Math.min(1, k * 1.25).toFixed(2);
+      // The sights sit where the barrel points; the view darkens round them.
+      const [ax, ay] = at.split(" ");
+      scopeX.style.left = ax;
+      scopeX.style.top = ay;
+      scopeEl.style.background = `radial-gradient(circle at ${at},transparent 0,transparent 30vmin,rgba(20,24,18,.5) 44vmin,rgba(12,14,10,.78) 70vmin)`;
+      scopeText.textContent = text;
+      scopeEl.classList.toggle("on", onTarget);
+    },
     lockOn(sight) {
       if (!sight) {
         if (lockShown !== "") {
@@ -2397,7 +2433,7 @@ export function createHud(controls: Controls): Hud {
       lockEl.style.transform = `translate(${sight.x.toFixed(1)}px,${sight.y.toFixed(1)}px)`;
       // The brackets close in from wide to snug as the lock builds.
       lockEl.style.setProperty("--s", `${Math.round(54 - 26 * sight.progress)}px`);
-      const label = sight.locked ? "LOCKED" : "LOCKING";
+      const label = sight.label ?? (sight.locked ? "LOCKED" : "LOCKING");
       if (label !== lockShown) {
         lockShown = label;
         lockTag.textContent = label;
@@ -2791,7 +2827,9 @@ export function createHud(controls: Controls): Hud {
               ? tune.roarCooldown
               : ability === "escort"
                 ? tune.escortCooldown
-                : tune.healFlagCooldown;
+                : ability === "aaturret"
+                  ? tune.aaReload
+                  : tune.healFlagCooldown;
         const left = Math.max(0, me.specialCd);
         const ready = left <= 0;
         const col =
@@ -2801,7 +2839,9 @@ export function createHud(controls: Controls): Hud {
               ? "#f0820f"
               : ability === "escort"
                 ? "#2fa4e7"
-                : "#2fd48c";
+                : ability === "aaturret"
+                  ? "#5d7f3e"
+                  : "#2fd48c";
         const label =
           ability === "trunk"
             ? "TRUNK"
@@ -2809,9 +2849,13 @@ export function createHud(controls: Controls): Hud {
               ? "ROAR"
               : ability === "escort"
                 ? "ESCORT"
-                : "<small>HEAL</small>FLAG";
+                : ability === "aaturret"
+                  ? me.aaShots > 0
+                    ? `<small>TURRET</small>${me.aaShots} LEFT`
+                    : "TURRET"
+                  : "<small>HEAL</small>FLAG";
         const fill = Math.round((1 - Math.min(1, left / cdMax)) * 360);
-        specialBtn.style.background = ready ? col : `conic-gradient(${col} ${fill}deg, #8fa3b8 ${fill}deg)`;
+        specialBtn.style.background = me.aaShots > 0 ? "#e8455b" : ready ? col : `conic-gradient(${col} ${fill}deg, #8fa3b8 ${fill}deg)`;
         const html = ready ? label : `${Math.ceil(left)}s`;
         if (specialBtn.dataset.lbl !== html) {
           specialBtn.dataset.lbl = html;
@@ -2885,6 +2929,12 @@ export function createHud(controls: Controls): Hud {
         const loaded = Math.round((1 - Math.min(1, left / tune.bashCooldown)) * 36) * 10;
         thrLook = left > 0 ? `<small>BASH</small><b>${Math.ceil(left)}</b>` : "BASH";
         thrBg = left > 0 ? `conic-gradient(#c96838 ${loaded}deg, #8fa3b8 ${loaded}deg)` : "#c96838";
+      } else if (me.def.weapon === "sniper") {
+        const left = Math.max(0, me.throwCd);
+        const loaded = Math.round((1 - Math.min(1, left / tune.sniperReload)) * 36) * 10;
+        const aiming = me.scopeT > 0 || me.snipeQueued;
+        thrLook = left > 0 ? `<small>RELOAD</small><b>${Math.ceil(left)}</b>` : aiming ? "<small>LET GO</small>FIRE" : "<small>HOLD: AIM</small>SNIPE";
+        thrBg = left > 0 ? `conic-gradient(#5d7f3e ${loaded}deg, #8fa3b8 ${loaded}deg)` : aiming ? "#e8455b" : "#5d7f3e";
       } else if (me.def.id === "lion") {
         thrLook = "SHOTGUN";
         thrBg = "#ff7847";
@@ -2902,15 +2952,23 @@ export function createHud(controls: Controls): Hud {
         shownThrow = thrLook;
         thr.innerHTML = thrLook;
         badge(thr);
-        thr.classList.toggle("fly", flyer || me.def.id === "mammoth");
+        thr.classList.toggle("fly", flyer || me.def.id === "mammoth" || me.def.weapon === "sniper");
       }
       if (jumpBg !== shownJumpBg) jump.style.background = shownJumpBg = jumpBg;
       if (thrBg !== shownThrowBg) thr.style.background = shownThrowBg = thrBg;
 
       const isAxo = me.def.id === "axolotl";
-      const canDive = isAxo || (me.def.dive && (me.medium === "water" || me.diving));
+      const smoker = !!me.def.smoke;
+      const canDive = isAxo || smoker || (me.def.dive && (me.medium === "water" || me.diving));
       dive.style.display = canDive ? "flex" : "none";
-      if (isAxo) {
+      if (smoker) {
+        const left = Math.max(0, me.bombCd);
+        const ready = left <= 0;
+        const fill = Math.round((1 - Math.min(1, left / tune.smokeReload)) * 360);
+        dive.style.background = ready ? "#7d8794" : `conic-gradient(#7d8794 ${fill}deg, #b9c3cf ${fill}deg)`;
+        dive.style.opacity = ready ? "1" : "0.78";
+        setText(dive, ready ? "SMOKE" : `${Math.ceil(left)}s`);
+      } else if (isAxo) {
         const left = Math.max(0, me.bombCd);
         const ready = left <= 0;
         const fill = Math.round((1 - Math.min(1, left / tune.healBombCooldown)) * 360);
