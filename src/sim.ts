@@ -2,7 +2,7 @@
  * The match simulation. No Three.js here: plain numbers stepped at a fixed
  * 60 Hz, so a seed replays the same match and the tests can run it headless.
  */
-import { ANIMALS, type AnimalDef, type Style, flies, isHeli, isMedicAnimal } from "./animals";
+import { ANIMALS, type AnimalDef, type Style, canBoost, flies, isHeli, isMedicAnimal } from "./animals";
 import { mulberry32, type RNG } from "./rng";
 import {
   BASE_Z,
@@ -195,6 +195,14 @@ export const tune = {
   loopHeight: 5,
   loopTime: 1.1,
   loopCooldown: 6,
+  /**
+   * Planes' boost (every flyer but the helicopter): hold it to fly boostSpeed faster for up to boostTime seconds of
+   * meter. Let go and the meter fills back up from wherever it was, empty to full in boostRecharge seconds. Run it dry
+   * and it stops until you let go.
+   */
+  boostTime: 5,
+  boostRecharge: 8,
+  boostSpeed: 0.6,
   /** Backing up (Reverse held): this share of top speed on the ground or in the water, and in the air. */
   reverseSpeed: 0.6,
   flyReverse: 0.4,
@@ -504,6 +512,8 @@ export interface Input {
   roll?: number;
   /** Pressed, flyers: a loop (a backflip up and over). */
   loop?: boolean;
+  /** Held, planes: boost (see canBoost). */
+  boost?: boolean;
 }
 
 export const NO_INPUT: Input = {
@@ -692,6 +702,10 @@ export interface Player {
   /** Flyers: seconds left of a loop, and until the next one. */
   loopT: number;
   loopCd: number;
+  /** Planes: seconds of boost left in the meter (full is tune.boostTime), boosting this step, and run dry (stays off till let go). */
+  boostFuel: number;
+  boostOn: boolean;
+  boostDry: boolean;
   /** Backing up this step. */
   reversing: boolean;
   /** Kill-leader crown KO payoff timer (4s speed + faster firing). */
@@ -1755,6 +1769,9 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     rollCd: 0,
     loopT: 0,
     loopCd: 0,
+    boostFuel: tune.boostTime,
+    boostOn: false,
+    boostDry: false,
     reversing: false,
     crownBuffT: 0,
     healTarget: -1,
@@ -2298,12 +2315,21 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   const facing = mag > 0.05 ? Math.cos(wrapAngle(Math.atan2(input.dirX, input.dirZ) + flip - p.heading)) : 0;
   const push = back ? (mag > 0.05 ? mag * Math.max(0.35, facing) : 1) : mag * Math.max(0.35, facing);
   const boost = p.cpu ? Math.max(1, (p.skill ?? m.tierSkills[p.team][p.mind.tier]).pace) : 1;
-  const swoop = p.swoopT > 0 ? 1 + tune.swoopBoost : 1;
+  // Boost: held, it burns the meter and flies flat out; let go (or run dry) and the meter fills back up.
+  if (!input.boost) p.boostDry = false;
+  p.boostOn = !stunned && !!input.boost && !p.boostDry && p.boostFuel > 0 && p.loopT <= 0 && canBoost(p.def);
+  if (p.boostOn) {
+    p.boostFuel = Math.max(0, p.boostFuel - STEP);
+    if (p.boostFuel <= 0) p.boostDry = true;
+  } else {
+    p.boostFuel = Math.min(tune.boostTime, p.boostFuel + (STEP * tune.boostTime) / tune.boostRecharge);
+  }
+  const swoop = p.boostOn ? 1 + tune.boostSpeed : p.swoopT > 0 ? 1 + tune.swoopBoost : 1;
   const target = heli
     ? p.speed
     : back
     ? -speedFor(m, p) * boost * push * (flies(p.def) ? tune.flyReverse : tune.reverseSpeed)
-    : speedFor(m, p) * boost * swoop * (flies(p.def) ? tune.flyMinSpeed + (1 - tune.flyMinSpeed) * push : push);
+    : speedFor(m, p) * boost * swoop * (p.boostOn ? 1 : flies(p.def) ? tune.flyMinSpeed + (1 - tune.flyMinSpeed) * push : push);
 
   // v0.5 Full stop: crisp quick stop on land, preserving Frost Floe ice slide, flyers' air cruise, and smooth water glide.
   const onIce = m.world.ice && p.medium === "land" && p.onSurface;
@@ -4214,6 +4240,8 @@ function respawn(m: Match, p: Player): void {
   p.alt = tune.flyHeight;
   p.swoopT = 0;
   p.rollT = p.loopT = 0;
+  p.boostFuel = tune.boostTime;
+  p.boostOn = p.boostDry = false;
   p.onSurface = true;
   p.medium = isWater(x, z) ? "water" : "land";
   p.heading = Math.atan2(-x, -z);
@@ -5625,11 +5653,53 @@ function cpuInput(m: Match, p: Player): Input {
   const heli = isHeli(p.def);
   const loop = flyer && !heli && cpuLoop(m, p, sk);
   const roll = flyer && !heli ? rollCmd : 0;
+  const boost = flyer && cpuBoost(m, p, sk, dx, dz);
   if (back) {
     // Backing up: point where to go tail first; the animal turns to face the other way, toward the rival.
     return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, bomb, useItem, plant, fire, special, tower, back };
   }
-  return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, bomb, useItem, plant, fire, special, tower, climb, roll, loop };
+  return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, bomb, useItem, plant, fire, special, tower, climb, roll, loop, boost };
+}
+
+/**
+ * Whether a CPU plane holds boost. Like a person it saves the meter for when speed counts: running a flag home,
+ * running down an enemy carrier or getting to a dropped flag first, or shaking a rival flyer off its tail. Not on an
+ * ordinary trip: it would leave its team behind when they go in together. It boosts only pointed about where it's
+ * steering (no burning it in a turn), and starts only with a good part of the meter; once going it holds on till the
+ * reason's gone or the meter's dry.
+ */
+function cpuBoost(m: Match, p: Player, sk: Skill, dx: number, dz: number): boolean {
+  if (!canBoost(p.def) || p.stun > 0 || p.boostDry || p.loopT > 0 || sk.tactics < 0.1) return false;
+  const lined = (dx !== 0 || dz !== 0) && Math.cos(wrapAngle(Math.atan2(dx, dz) - p.heading)) > 0.9;
+  const gd = Math.hypot(p.goalX - p.x, p.goalZ - p.z);
+  const foe = p.foe >= 0 ? m.players[p.foe] : undefined;
+  let want = false;
+  if (cpuTailed(m, p, 14)) want = true;
+  else if (!lined) want = false;
+  else if (p.carrying >= 0) want = gd > 8;
+  else if (foe && foe.out <= 0 && foe.team !== p.team && foe.carrying >= 0) want = Math.hypot(foe.x - p.x, foe.z - p.z) > 12;
+  else if (p.goalTag === "save") want = gd > 20;
+  if (!want) return false;
+  return p.boostOn || p.boostFuel >= tune.boostTime * (0.75 - 0.35 * Math.min(1, sk.tactics));
+}
+
+/** A rival flyer sitting on this flyer's tail: behind it, within `reach`, near its height and pointed at it. */
+function cpuTailed(m: Match, p: Player, reach: number): boolean {
+  let tail = false;
+  m.spatial.forEachNear(m.players, p.x, p.z, reach + 1, (o) => {
+    if (o.team === p.team || o.out > 0 || !flies(o.def) || Math.abs(o.y - p.y) > 3) return;
+    const rx = p.x - o.x;
+    const rz = p.z - o.z;
+    const d = Math.hypot(rx, rz);
+    if (d > reach || d < 1) return;
+    const behind = Math.cos(wrapAngle(Math.atan2(-rx, -rz) - p.heading)) < -0.6;
+    const aimed = Math.cos(wrapAngle(Math.atan2(rx, rz) - o.heading)) > 0.8;
+    if (behind && aimed) {
+      tail = true;
+      return false;
+    }
+  });
+  return tail;
 }
 
 /**

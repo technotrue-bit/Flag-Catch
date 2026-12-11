@@ -100,6 +100,48 @@ export function setWeatherAmbience(intensity: number): void {
   if (rainGain) rainGain.gain.setTargetAtTime(rainTarget * 0.14, ctx.currentTime, 0.35);
 }
 
+// The wind rushing past a diving flyer: noise through a band that climbs in pitch as it gets louder.
+let rushSource: AudioBufferSourceNode | null = null;
+let rushGain: GainNode | null = null;
+let rushFilter: BiquadFilterNode | null = null;
+let rushLevel = 0;
+
+/** The wind past your flyer, 0 (none) to 1 (a full-speed dive). Call each frame; cheap when nothing changes. */
+export function setRushWind(level: number): void {
+  const l = Math.max(0, Math.min(1, level));
+  if (!ctx || !sfxBus || !noise) return;
+  if (Math.abs(l - rushLevel) < 0.01 && !(l <= 0.02 && rushSource)) return;
+  rushLevel = l;
+  if (l > 0.02 && !rushSource) {
+    const src = ctx.createBufferSource();
+    src.buffer = noise;
+    src.loop = true;
+    // Start somewhere else in the noise than the rain loop does, so the two never line up.
+    const filt = ctx.createBiquadFilter();
+    filt.type = "bandpass";
+    filt.frequency.value = 500;
+    filt.Q.value = 0.8;
+    const g = ctx.createGain();
+    g.gain.value = 0;
+    src.connect(filt).connect(g).connect(sfxBus);
+    src.start(0, 0.7);
+    rushSource = src;
+    rushGain = g;
+    rushFilter = filt;
+  }
+  if (!rushGain || !rushFilter || !rushSource) return;
+  rushGain.gain.setTargetAtTime(Math.pow(l, 1.4) * 0.3, ctx.currentTime, 0.12);
+  rushFilter.frequency.setTargetAtTime(420 + 1500 * l, ctx.currentTime, 0.15);
+  if (l <= 0.02) {
+    // Gone quiet: stop the loop once it has faded, so an idle phone isn't mixing silence.
+    const src = rushSource;
+    rushSource = null;
+    rushGain = null;
+    rushFilter = null;
+    src.stop(ctx.currentTime + 0.6);
+  }
+}
+
 /*
  * Music: a sunny island loop in F major, written for this game.
  */
@@ -318,6 +360,13 @@ export const sfx = {
   sting(pan: number, near: number) {
     if (!allowSfx("sting", near, 0.045)) return;
     tone("square", 1900, 2400, 0.03, pan, 0.06 * near, 0, "pop");
+  },
+  /** A plane's boost kicking in: a rushing whoosh and a rising engine note. */
+  boost(pan: number, near: number) {
+    if (!allowSfx("boost", near, 0.08)) return;
+    hiss(0.45, 1400, pan, 0.4 * near);
+    tone("sawtooth", 140, 420, 0.4, pan, 0.12 * near);
+    tone("triangle", 600, 1500, 0.3, pan, 0.06 * near, 0.05);
   },
   /** Lion confetti shotgun: punchy wide crack + confetti burst. */
   shotgun(pan: number, near: number) {

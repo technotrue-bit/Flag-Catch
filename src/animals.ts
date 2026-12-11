@@ -318,3 +318,8 @@ export function flies(def: AnimalDef): boolean {
 export function isHeli(def: AnimalDef): boolean {
   return def.cls === "air" && !!def.heli;
 }
+
+/** Planes boost (hold BOOST): every flyer but the Heli Axolotl, a helicopter. */
+export function canBoost(def: AnimalDef): boolean {
+  return def.cls === "air" && def.special !== "healbeam";
+}

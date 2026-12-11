@@ -6,10 +6,11 @@
  * then 3, 2, 1, GO!, then the match (with a pause menu), then results.
  */
 import * as THREE from "three";
-import { ANIMALS, ANIMAL_IDS, flies, isHeli, isMedicAnimal } from "./animals";
+import { ANIMALS, ANIMAL_IDS, canBoost, flies, isHeli, isMedicAnimal } from "./animals";
 import { allowedAnimals } from "./lineup";
 import { GAME_NAME } from "./brand";
-import { type Mood, buzz, distanceGain, moodTone, music, setWeatherAmbience, sfx, unlockAudio } from "./audio";
+import { type Mood, buzz, distanceGain, moodTone, music, setRushWind, setWeatherAmbience, sfx, unlockAudio } from "./audio";
+import { Contrails, Rush, WINGTIPS, coldness, contrailStrength, diveRush, smooth } from "./contrail";
 import { Fx } from "./fx";
 import { Surface, TireCoat, Tracks, sprayStyle, wheelThrow } from "./spray";
 import { DustRings } from "./wash";
@@ -255,6 +256,8 @@ const myId = () => match.localPlayerId;
 const myPlayer = () => match.players[match.localPlayerId] ?? match.players[0];
 const myTeam = (): 0 | 1 => myPlayer().team;
 const visTeam = (t: 0 | 1): 0 | 1 => (t === myTeam() ? 0 : 1);
+/** How cold the air is this match (see contrail.ts coldness), set as the island is built. */
+let airCold = 0.35;
 let world: World = makeWorld();
 const crowd = new Crowd(scene);
 /** The island's scenery for this match, at the Graphics setting's detail and holiday theme. */
@@ -262,9 +265,14 @@ function makeWorld(): World {
   look.setBright(match.world.id === "frost" || match.world.id === "snowpeak");
   // The light is picked each time the island is built, so a rematch on the same island keeps it.
   const time = pickDaytime(settings.daytime, Math.random(), new Date().getHours());
-  return buildWorld(scene, match, sceneryFor(settings.graphics), renderer, detectHoliday(settings.holiday), time);
+  const holiday = detectHoliday(settings.holiday);
+  airCold = coldness(match.world.id, match.weather.kind, holiday, time);
+  return buildWorld(scene, match, sceneryFor(settings.graphics), renderer, holiday, time);
 }
 const fx = new Fx(scene);
+// Wingtip trails and the rush of a dive (see contrail.ts); made now so the shader warm-up covers them.
+const contrails = new Contrails(scene);
+const rush = new Rush(scene);
 // Tire tracks in soft ground (see spray.ts); made now so the shader warm-up covers them.
 const tracks = new Tracks(scene);
 /** The blown-dust circles under low helicopters (see rotorWash). */
@@ -332,6 +340,10 @@ interface PlayerView {
   tumble?: { t: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; spin: number; bounced: boolean };
   /** Little stars that circle the head of a stunned animal. */
   stars?: THREE.Group;
+  /** A plane's boost: how far into it the look is (0 off, 1 full, eased), whether it was boosting last frame, and its flames. */
+  boostK?: number;
+  boosting?: boolean;
+  flames?: THREE.Mesh[];
   /** Its meshes, which cast the sun's shadows only while near the camera. */
   casters: THREE.Object3D[];
   casting: boolean;
@@ -563,6 +575,42 @@ const UP = new THREE.Vector3(0, 1, 0);
 const starGeo = new THREE.OctahedronGeometry(0.16, 0);
 const dizzyMat = new THREE.MeshBasicMaterial({ color: "#ffe066" });
 const DUST = ["#ffffff", "#f2e6c8"];
+
+/**
+ * A boost flame: a cone from its base (the nozzle, at the origin) back to a point 1 m behind along -z, bright at the
+ * base and fading to nothing at the tip (it's drawn adding light, so dark reads as see-through). Scaled to length.
+ */
+function flameGeometry(base: string, mid: string, tip: string, radius: number): THREE.BufferGeometry {
+  const g = new THREE.ConeGeometry(radius, 1, 10, 3, true);
+  g.rotateX(-Math.PI / 2);
+  g.translate(0, 0, -0.5);
+  const pos = g.getAttribute("position");
+  const cols = new Float32Array(pos.count * 3);
+  const a = new THREE.Color(base);
+  const b = new THREE.Color(mid);
+  const c = new THREE.Color(tip);
+  const col = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    const u = Math.min(1, -pos.getZ(i));
+    if (u < 0.4) col.copy(a).lerp(b, u / 0.4);
+    else col.copy(b).lerp(c, (u - 0.4) / 0.6);
+    cols.set([col.r, col.g, col.b], i * 3);
+  }
+  g.setAttribute("color", new THREE.BufferAttribute(cols, 3));
+  return g;
+}
+/** The Jet Raven's afterburners, and the Glide Fish's water jet. */
+const flameGeo = flameGeometry("#ffe08a", "#ff6a10", "#1a0300", 0.2);
+const jetGeo = flameGeometry("#c8f6ff", "#2fa4e7", "#00070c", 0.16);
+const flameMat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false });
+/** Where each plane's boost shows, in its body's space: flame nozzles, and the points its trails stream from. */
+const BOOST_LOOK: Record<string, { flames?: Array<[number, number, number]>; jet?: boolean; flameLen?: number; trails: Array<[number, number, number]>; colors: THREE.Color[] }> = {
+  raven: { flames: [[-0.18, 0.705, -1.5], [0.18, 0.705, -1.5]], flameLen: 2, trails: [[-1.78, 0.69, -0.85], [1.78, 0.69, -0.85]], colors: [new THREE.Color("#ffffff"), new THREE.Color("#e6eefc")] },
+  flyfish: { flames: [[0, 1.1, -1.05]], jet: true, flameLen: 1.3, trails: [[0, 1.1, -1.0], [-1.55, 1.18, -0.1], [1.55, 1.18, -0.1]], colors: [new THREE.Color("#7fe3ff"), new THREE.Color("#ffffff"), new THREE.Color("#b8f1ff")] },
+  eagle: { trails: [[-1.75, 1.75, -0.5], [1.75, 1.75, -0.5]], colors: [new THREE.Color("#ffffff"), new THREE.Color("#fff1d6")] },
+  bat: { trails: [[-1.6, 1.38, -0.1], [1.6, 1.38, -0.1]], colors: [new THREE.Color("#e7dcff"), new THREE.Color("#c4a8ff")] },
+};
+const trailAt = new THREE.Vector3();
 const slope = new THREE.Vector3();
 const mount = new THREE.Vector3();
 const WAKE = ["#ffffff", "#d8f6f7"];
@@ -776,6 +824,8 @@ function warmShaders(): void {
     const mats = [fireMat, bombMat, missileMat, jetMissileMat, ...tracerMats, ...confettiMats, shieldMat, starMat, boltMat, warnMat, dizzyMat, haloMat, arrowMat];
     for (const m of mats) warmers.add(new THREE.Mesh(starGeo, m));
     warmers.add(buildRespawnFlag(TEAMS[0].color));
+    // A plane's boost flame first shows mid match.
+    warmers.add(new THREE.Mesh(flameGeo, flameMat));
     // The name tags over animals and the impact star are sprites that first show mid match.
     warmers.add(new THREE.Sprite(new THREE.SpriteMaterial({ map: blankTexture(), transparent: true, depthWrite: false })));
     warmers.add(new THREE.Sprite(new THREE.SpriteMaterial({ map: impactTexture(), transparent: true, depthTest: false, depthWrite: false, fog: false })));
@@ -1200,6 +1250,7 @@ function humanInput(): Input {
   controls.diveQueued = false;
 
   const isAxolotl = me.def.id === "axolotl";
+  const planeBoost = canBoost(me.def);
   if (me.out > 0) {
     actionBuf.clear();
   } else {
@@ -1283,7 +1334,8 @@ function humanInput(): Input {
     jumpHeld: controls.jump || rawJump,
     aim: settings.aimAssist,
     throwPressed,
-    dive: !isAxolotl && controls.dive,
+    // A plane has nothing to dive with: the Dive key and button boost it (and so does its own BOOST button).
+    dive: !isAxolotl && !planeBoost && controls.dive,
     bomb,
     useItem,
     plant,
@@ -1295,6 +1347,7 @@ function humanInput(): Input {
     climb,
     roll,
     loop,
+    boost: planeBoost && (controls.boost || controls.dive),
   };
 }
 
@@ -2203,6 +2256,7 @@ function syncViews(t: number, dt: number): void {
       continue;
     }
     const at = drawn(p);
+    if (flies(p.def)) trailTips(v, p, at, full, dt);
     if (token) {
       const lit = shadeOf(at.x, at.z, r.size.y, tokenLight);
       crowd.token(r, at.x, at.y, at.z, at.h, lit.x, lit.y);
@@ -2245,6 +2299,7 @@ function syncViews(t: number, dt: number): void {
     } else if (!frozen) {
       animate(v, p, t, dt);
     }
+    boostLook(v, p, t, dt, dist);
     // Into the shade under a tree or a cliff, and out into the sun again,
     // over a tenth of a second or so, as a body passes through a shadow's soft edge.
     const lit = v.shade.value.lerp(shadeOf(at.x, at.z, r.size.y, tokenLight), 1 - Math.exp(-dt * 14));
@@ -2654,6 +2709,65 @@ function syncViews(t: number, dt: number): void {
   }
 }
 
+/** Scratch for trailTips(). */
+const tipAt = new Float32Array(6);
+const tipV = new THREE.Vector3();
+const tipRot = new THREE.Euler();
+
+/**
+ * A plane-like flyer's wingtips trail white in cold, thin air up high and in hard turns and pulls (see contrail.ts).
+ * Its tips follow the body's bank, rolls and loops, so a barrel roll leaves a spiral.
+ */
+function trailTips(v: PlayerView, p: Match["players"][number], at: { x: number; y: number; z: number; h: number }, full: boolean, dt: number): void {
+  const f = contrails.flight(p.id, at.y, at.h, dt);
+  const tip = WINGTIPS[p.def.id];
+  if (!tip) return;
+  const height = at.y - surfaceHeight(at.x, at.z);
+  const up = p.out <= 0 && !p.onSurface;
+  const strength = up ? contrailStrength(height, Math.abs(p.speed) / p.def.airSpeed, f.turn, f.pull, airCold) * (settings.calm ? 0.7 : 1) : 0;
+  const body = v.rig.body;
+  // A crowd stand-in far off isn't posed: level wings.
+  if (full) tipRot.copy(body.rotation);
+  else tipRot.set(0, 0, v.bank);
+  const sinH = Math.sin(at.h);
+  const cosH = Math.cos(at.h);
+  for (let s = 0; s < 2; s++) {
+    tipV.set(s === 0 ? tip[0] : -tip[0], tip[1], tip[2]).applyEuler(tipRot);
+    const lx = tipV.x + (full ? body.position.x : 0);
+    const ly = tipV.y + (full ? body.position.y : 0);
+    const lz = tipV.z + (full ? body.position.z : 0);
+    tipAt[s * 3] = at.x + lx * cosH + lz * sinH;
+    tipAt[s * 3 + 1] = at.y + ly;
+    tipAt[s * 3 + 2] = at.z - lx * sinH + lz * cosH;
+  }
+  contrails.feed(p.id, tipAt, strength);
+}
+
+/**
+ * The air this frame: wingtip trails age and turn to the camera, and while you dive the wind rushes past (streaks,
+ * a roar, the view stretching a little). Up high at speed a softer wind hums.
+ */
+function airFx(dt: number, me: Match["players"][number]): void {
+  const lit = 0.42 + 0.58 * world.sunPower;
+  contrails.tint.setRGB(lit, lit, Math.min(1, lit * 1.04));
+  rush.tint.setRGB(lit, lit, Math.min(1, lit * 1.04));
+  contrails.update(dt, camera);
+  const f = contrails.peek(me.id);
+  const flying = phase === "play" && !hud.paused && !photo && flies(me.def) && me.out <= 0 && !me.onSurface && !!f;
+  let dive = 0;
+  let wind = 0;
+  if (flying && f) {
+    const at = drawn(me);
+    const speed = Math.abs(me.speed) / me.def.airSpeed;
+    dive = diveRush(f.vy, speed);
+    const height = at.y - surfaceHeight(at.x, at.z);
+    wind = Math.max(dive, 0.16 * smooth(8, 14, height) * speed);
+    const fwd = me.speed;
+    rush.update(dt, camera, dive, Math.sin(at.h) * fwd, f.vy, Math.cos(at.h) * fwd, settings.calm || settings.reduceMotion);
+  } else rush.update(dt, camera, 0, 0, 0, 0, false);
+  setRushWind(wind);
+}
+
 /** Scratch for wheelSpray(). */
 const throwV = { x: 0, y: 0, z: 0 };
 const sprayColor = new THREE.Color();
@@ -2900,7 +3014,9 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   const breathe = Math.sin(t * 2.4 + id) * 0.025 * still;
   const sy = 1 - 0.24 * v.squash + stretch + breathe;
   const sxz = 1 + 0.13 * v.squash - stretch * 0.5;
-  r.body.scale.set(sxz, sy, sxz);
+  // Boosting, it stretches out long and lean.
+  const dash = (v.boostK ?? 0) * 0.1;
+  r.body.scale.set(sxz * (1 - dash * 0.4), sy * (1 - dash * 0.4), sxz * (1 + dash));
 
   let y = 0;
   let roll = 0;
@@ -3080,10 +3196,72 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   if (r.tailRotor) r.tailRotor.rotation.x += dt * 38;
   let flap: number;
   if (v.cheer > 0 || p.celebrateT > 0) flap = -0.8 + Math.sin(t * 22) * 0.4;
+  // Boosting, a flyer holds its wings out stiff and swept, with a fast flutter.
+  else if (r.style === "fly" && p.boostOn && !p.onSurface) flap = 0.12 + Math.sin(t * 38 + id) * 0.05;
   else if (r.style === "fly") flap = p.onSurface ? 0.35 + Math.sin(t * 3 + id) * 0.08 : Math.sin(t * 13 + id) * 0.7;
   else if (!p.onSurface) flap = -0.6 + Math.sin(t * 18 + id) * 0.3;
   else flap = Math.sin(t * 10 + id) * 0.3 * moving + Math.sin(t * 2.5 + id) * 0.08;
   r.wings.forEach((w, i) => (w.rotation.z = (i % 2 === 0 ? 1 : -1) * flap));
+}
+
+/**
+ * A plane boosting: the Jet Raven's afterburners light, the Glide Fish shoots a water jet and streams little trails
+ * from its tail and fin tips, the Eagle and the Bat stream wind off their wing tips (and hold their wings out, see
+ * animate). It kicks off with a whoosh and a puff, and your own boost widens the view.
+ */
+function boostLook(v: PlayerView, p: Match["players"][number], t: number, dt: number, dist: number): void {
+  const on = p.boostOn && p.out <= 0;
+  const look = BOOST_LOOK[p.def.id];
+  const k = (v.boostK = Math.max(0, Math.min(1, (v.boostK ?? 0) + (on ? dt * 6 : -dt * 4))));
+  if (on && !v.boosting) {
+    const dx = p.x - camera.position.x;
+    const dz = p.z - camera.position.z;
+    const d = Math.hypot(dx, dz) || 1;
+    const near = v.me ? 1 : distanceGain(d);
+    if (near > 0.01) sfx.boost((dx * -Math.cos(camYaw) + dz * Math.sin(camYaw)) / d, near);
+    if (dist < 60) {
+      const bx = p.x - Math.sin(p.heading) * 1.4;
+      const bz = p.z - Math.cos(p.heading) * 1.4;
+      fx.burst(bx, p.y + 1, bz, look?.colors.map((c) => `#${c.getHexString()}`) ?? ["#ffffff"], 8, 3, 0, 0.2);
+    }
+    if (v.me) {
+      fovKick = Math.max(fovKick, 6);
+      buzz(25);
+    }
+  }
+  v.boosting = on;
+  if (!look) return;
+  const r = v.rig;
+  if (look.flames && (k > 0 || v.flames)) {
+    if (!v.flames) {
+      v.flames = look.flames.map(([x, y, z]) => {
+        const f = new THREE.Mesh(look.jet ? jetGeo : flameGeo, flameMat);
+        f.position.set(x, y, z);
+        f.renderOrder = 7;
+        r.body.add(f);
+        return f;
+      });
+    }
+    for (let i = 0; i < v.flames.length; i++) {
+      const f = v.flames[i];
+      f.visible = k > 0.02;
+      if (!f.visible) continue;
+      // A flickering flame that grows as the boost comes on.
+      const flick = 0.82 + Math.random() * 0.36 + Math.sin(t * 47 + i * 2.1) * 0.08;
+      const wide = 0.7 + 0.3 * k;
+      f.scale.set(wide, wide, (look.flameLen ?? 1) * k * flick);
+    }
+  }
+  // Trails from the near ones only, and thinner as the spark pool fills.
+  if (!on || !r.root.visible || dist > 70 || Math.random() < fx.load * 0.8) return;
+  r.root.updateMatrixWorld(true);
+  const life = 0.5 + 0.2 * fx.amount;
+  for (let i = 0; i < look.trails.length; i++) {
+    const [x, y, z] = look.trails[i];
+    r.body.localToWorld(trailAt.set(x, y, z));
+    const c = look.colors[(Math.random() * look.colors.length) | 0];
+    fx.spray(trailAt.x, trailAt.y, trailAt.z, 0, 0, 0, 0.12, c, p.def.id === "flyfish" ? 0.2 : 0.14, 0, 2, life, -Infinity);
+  }
 }
 
 /** Stars circling the head while an animal is stunned. */
@@ -3313,11 +3491,13 @@ function frame(now: number): void {
   stepImpacts(dt);
   if (tracksOn !== world) {
     tracks.clear();
+    contrails.clear();
     tracksOn = world;
   }
   syncViews(t, Math.max(dt, 1 / 240));
   fx.update(dt);
   tracks.update(dt);
+  airFx(dt, me);
   if (photo) photo.place(camera, focus);
   else if (podium) placePodiumCamera(podium);
   else if (phase === "select" || phase === "title") placeSelectCamera(t);
@@ -3325,7 +3505,7 @@ function frame(now: number): void {
   // The view widens a little with speed and more on Turbo, for a rush.
   fovKick = Math.max(0, fovKick - dt * 14);
   // The view widens with speed and kicks on big moments, unless Reduce motion holds it steady.
-  const wantFov = phase === "play" && !settings.reduceMotion ? baseFov + Math.min(6, Math.max(0, me.speed) * 0.3) + (me.turboT > 0 ? 5 : 0) + fovKick * (settings.calm ? 0.4 : 1) : baseFov;
+  const wantFov = phase === "play" && !settings.reduceMotion ? baseFov + Math.min(6, Math.max(0, me.speed) * 0.3) + (me.turboT > 0 ? 5 : 0) + (me.boostOn ? 7 : 0) + rush.strength * 5 + fovKick * (settings.calm ? 0.4 : 1) : baseFov;
   if (Math.abs(wantFov - camera.fov) > 0.05) {
     camera.fov += (wantFov - camera.fov) * Math.min(1, dt * 4);
     camera.updateProjectionMatrix();
@@ -4691,7 +4871,15 @@ function guestHeard(n: GuestNet, s: Snap): void {
   const bh = p.heading;
   applyMe(match, s.me);
   n.pending = n.pending.filter((q) => q.seq > s.a!);
+  // The boost meter isn't in the host's word: it's this phone's own, already run for these steps, so the replay
+  // mustn't burn it twice.
+  const fuel = p.boostFuel;
+  const dry = p.boostDry;
+  const on = p.boostOn;
   for (const q of n.pending) predict(match, p, q.input);
+  p.boostFuel = fuel;
+  p.boostDry = dry;
+  p.boostOn = on;
   const dx = p.x - bx;
   const dy = p.y - by;
   const dz = p.z - bz;
@@ -4885,6 +5073,8 @@ const applySettings = () => {
   // Calm effects and Low graphics both thin out the sparks.
   fx.amount = (settings.calm ? 0.4 : 1) * (settings.graphics === "low" ? 0.6 : 1);
   tracks.setLevel(settings.graphics);
+  contrails.setLevel(settings.graphics);
+  rush.setLevel(settings.graphics);
   steady = new Steady();
   pacer.target = settings.batterySaver ? 30 : 60;
   sharpness.slowMs = slowFrame();
