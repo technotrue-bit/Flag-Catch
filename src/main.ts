@@ -17,6 +17,7 @@ import { Surface, TireCoat, Tracks, sprayStyle, wheelThrow } from "./spray";
 import { DustPuffs, DustRings, RingKind, SPIN_WRAP } from "./wash";
 import { WAKE_WRAP, Wakes } from "./wake";
 import { type SmokeCloud, SmokeScreens } from "./smoke";
+import { type CoverSpot, CoverPads } from "./cover";
 import { type DailyResult, type DeathMark, type FeedLine, type MatchStats, type TitleDaily, createHud } from "./hud";
 import { shortName, streakTitle } from "./streaks";
 import { leaveGame } from "./leave";
@@ -85,6 +86,7 @@ import {
   barrelDir,
   closeGunMount,
   closeGunTarget,
+  coverOf,
   muzzle,
   sniperCone,
   sniperTarget,
@@ -325,6 +327,11 @@ const dustLight = new THREE.Color(1, 1, 1);
 /** Tank Turtle smoke screens (see smoke.ts). */
 const smokeScreens = new SmokeScreens(scene);
 const smokeList: SmokeCloud[] = [];
+/** The cover behind your teammates' raised Mammoth blades, marked on the ground (see cover.ts). */
+const coverPads = new CoverPads(scene);
+const coverList: CoverSpot[] = [];
+/** Half the cover's width behind a blade (as sim's COVER_HALF). */
+const COVER_HALF = tune.bladeWide / 2 + tune.coverSlack;
 /** The Dozer Mammoth's exhaust smoke (see dozerSmoke); made now so the shader warm-up covers it. */
 const exhaust = new Exhaust(scene);
 /** The island the tracks were pressed into: a new one wipes them. */
@@ -901,7 +908,7 @@ let blankTex: THREE.DataTexture | null = null;
 function warmShaders(): void {
   if (!warmers) {
     warmers = new THREE.Group();
-    const mats = [fireMat, bombMat, missileMat, jetMissileMat, ...tracerMats, sniperMat, smokeScreens.material, ...confettiMats, shieldMat, starMat, boltMat, warnMat, dizzyMat, haloMat, arrowMat];
+    const mats = [fireMat, bombMat, missileMat, jetMissileMat, ...tracerMats, sniperMat, smokeScreens.material, ...coverPads.materials, ...confettiMats, shieldMat, starMat, boltMat, warnMat, dizzyMat, haloMat, arrowMat];
     for (const m of mats) warmers.add(new THREE.Mesh(starGeo, m));
     warmers.add(buildRespawnFlag(TEAMS[0].color));
     // A plane's boost flame first shows mid match.
@@ -2410,6 +2417,10 @@ function syncViews(t: number, dt: number): void {
   wakes.light.copy(dustLight);
   dustRings.begin();
   smokeList.length = 0;
+  coverPads.light.copy(dustLight);
+  coverList.length = 0;
+  const meNow = match.players[mineId];
+  const myCover = meNow ? coverOf(match, meNow) : null;
   for (const p of match.players) {
     if (views[p.id] && views[p.id].animal !== p.def.id) swapPlayerView(p.id);
     const v = views[p.id];
@@ -2421,6 +2432,10 @@ function syncViews(t: number, dt: number): void {
       const left = net?.role === "guest" ? Math.max(0.3, tune.smokeTime - age) : p.smokeT;
       smokeList.push({ x: p.smokeX, y: surfaceHeight(p.smokeX, p.smokeZ), z: p.smokeZ, age: net?.role === "guest" ? age : tune.smokeTime - p.smokeT, left, radius: tune.smokeRadius });
     } else v.smokeAt = undefined;
+    if (p.bladeOn && p.out <= 0 && p.team === mt) {
+      const at = drawn(p);
+      coverList.push({ id: p.id, x: at.x, z: at.z, heading: at.h, ahead: tune.bladeAhead, half: COVER_HALF, deep: tune.coverDeep, mine: myCover === p });
+    }
     const dist = Math.hypot(p.x - cx, p.z - cz);
     // Another animal right at the lens is just a blur of fur: leave it out
     // (and on the pick screen, those near you, so your animal has the stage).
@@ -2578,6 +2593,7 @@ function syncViews(t: number, dt: number): void {
   crowd.end();
   dustRings.end();
   smokeScreens.update(smokeList, camera);
+  coverPads.update(coverList, surfaceHeight, dt);
   updateOverheadTags(cx, cz);
 
   const rings = [0, 0];
