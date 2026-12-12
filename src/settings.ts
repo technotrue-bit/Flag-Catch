@@ -9,6 +9,7 @@ import type { Store } from "./progress";
 import { DAYTIME_OPTIONS, type DaytimeSetting } from "./daytime";
 import { DEFAULT_LOOK } from "./mastery";
 import { type KeyBinds, type PadBinds, cleanKeys, cleanPad } from "./binds";
+import { PAD_DEADZONE_OPTIONS, PAD_STYLE_OPTIONS, type PadDeadzone, type PadStyleSetting } from "./gamepad";
 
 export type CamTurn = "slow" | "normal" | "fast";
 /** How much the game draws: Low for older phones, High for shadows, glow, reflections, bending grass and swaying foliage. */
@@ -87,6 +88,10 @@ export interface Settings {
   /** Keys and pad buttons the player moved (see binds.ts); the rest keep their defaults. */
   keys: KeyBinds;
   pad: PadBinds;
+  /** Which controller's button names to show: "auto" goes by the pad plugged in. */
+  padStyle: PadStyleSetting;
+  /** How far a controller's sticks lean before they count (bigger for a worn pad that drifts). */
+  padDeadzone: PadDeadzone;
 }
 
 export const DEFAULTS: Readonly<Settings> = {
@@ -123,6 +128,8 @@ export const DEFAULTS: Readonly<Settings> = {
   reduceMotion: false,
   keys: {},
   pad: {},
+  padStyle: "auto",
+  padDeadzone: "normal",
 };
 
 const KEY = "flagcatch.settings";
@@ -179,6 +186,8 @@ export function loadSettings(store: Store | null, calmer = false): Settings {
         reduceMotion: bool(p.reduceMotion, s.reduceMotion),
         keys: cleanKeys(p.keys),
         pad: cleanPad(p.pad),
+        padStyle: pick(p.padStyle, PAD_STYLE_OPTIONS, s.padStyle),
+        padDeadzone: pick(p.padDeadzone, PAD_DEADZONE_OPTIONS, s.padDeadzone),
       };
     }
     const zoom = Number(store.getItem("flagcatch.zoom"));

@@ -501,6 +501,18 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-kh.b1{background:#e8455b;color:#fff}
 .fc-kh.b2{background:#46b4e8;color:#fff}
 .fc-kh.b3{background:#ffd166}
+.fc-kh.playstation{font-size:12px}
+.fc-kh.playstation.b0{background:#5b8def}
+.fc-kh.playstation.b1{background:#e8455b}
+.fc-kh.playstation.b2{background:#d97cc0}
+.fc-kh.playstation.b3{background:#36b39a;color:#fff}
+.fc-kh.nintendo.b0,.fc-kh.nintendo.b1,.fc-kh.nintendo.b2,.fc-kh.nintendo.b3{background:#3a3546;color:#fff}
+html:not(.fc-ds) .fc-dev-pad .fc-pad{transform:scale(.62);transform-origin:100% 100%;opacity:.85}
+html:not(.fc-ds) .fc-dev-pad.fc-left .fc-pad .fc-btn{transform:none}
+.fc-dev-pad .fc-stick,.fc-dev-pad .fc-knob{display:none!important}
+html:not(.fc-ds) .fc-dev-pad .fc-pad .fc-kh{top:-13px;right:-13px;min-width:34px;height:34px;padding:0 7px;font-size:17px;line-height:34px;border-radius:999px}
+.fc-padnote{position:fixed;left:50%;bottom:max(14px,calc(var(--fc-sa-bottom) + 8px));transform:translateX(-50%);padding:7px 14px;border-radius:999px;background:rgba(43,35,64,.82);color:#fff;font-weight:800;font-size:13px;white-space:nowrap;pointer-events:none;opacity:0;transition:opacity .25s;z-index:2147483000}
+.fc-padnote.on{opacity:1}
 .fc-pause .fc-kh{top:auto;bottom:-12px;right:auto;left:50%;transform:translateX(-50%)}
 .fc-menu .fc-kh{display:none!important}
 .fc-card .foot{display:flex;flex-direction:column;align-items:center}
@@ -1411,6 +1423,15 @@ export function createHud(controls: Controls): Hud {
   const knob = el("div", "fc-knob", root);
   const hint = el("div", "fc-hint", root);
   hint.textContent = "Drag on the left to steer";
+  // A word when a controller is plugged in or taken away.
+  const padNotice = el("div", "fc-padnote", root);
+  let padNoticeTimer = 0;
+  controls.onPad = (connected, name) => {
+    padNotice.textContent = connected ? `${name} connected` : `${name} disconnected`;
+    padNotice.classList.add("on");
+    window.clearTimeout(padNoticeTimer);
+    padNoticeTimer = window.setTimeout(() => padNotice.classList.remove("on"), 2600);
+  };
 
   // The thumb buttons sit on a pad that flips over for left handed play.
   const pad = el("div", "fc-pad", root);
@@ -1592,6 +1613,7 @@ export function createHud(controls: Controls): Hud {
   let hintDev: Device | "" = "";
   let hintKeys: unknown = null;
   let hintPads: unknown = null;
+  let hintStyle = "";
   /** Put a button's hint back after its label changes (a new label replaces the button's insides). */
   const badge = (node: HTMLElement) => {
     const [text, cls] = hintFor.get(node) ?? ["", ""];
@@ -1614,7 +1636,8 @@ export function createHud(controls: Controls): Hud {
           : `Drag on the ${settings.leftHanded ? "right" : "left"} to steer`;
   const refreshHints = () => {
     const dev = controls.device;
-    if (dev === hintDev && settings.keys === hintKeys && settings.pad === hintPads) return;
+    if (dev === hintDev && settings.keys === hintKeys && settings.pad === hintPads && controls.padStyle === hintStyle) return;
+    hintStyle = controls.padStyle;
     hintDev = dev;
     hintKeys = settings.keys;
     hintPads = settings.pad;
@@ -1625,7 +1648,7 @@ export function createHud(controls: Controls): Hud {
     for (const [node, a] of HINTED) {
       const k = keysNow[a][0];
       const b = padNow[a][0];
-      hintFor.set(node, dev === "pad" && b !== undefined ? [padLabel(b), `pad b${b}`] : dev === "keys" && k !== undefined ? [keyLabel(k), ""] : ["", ""]);
+      hintFor.set(node, dev === "pad" && b !== undefined ? [padLabel(b, controls.padStyle), `pad ${controls.padStyle} b${b}`] : dev === "keys" && k !== undefined ? [keyLabel(k), ""] : ["", ""]);
       badge(node);
     }
     hint.textContent = steerText();
@@ -1832,7 +1855,7 @@ export function createHud(controls: Controls): Hud {
       input.addEventListener("change", () => sfx.pick());
       row(label).appendChild(input);
     };
-    const choice = <K extends "camTurn" | "graphics" | "holiday" | "responsiveness" | "daytime" | "textSize">(
+    const choice = <K extends "camTurn" | "graphics" | "holiday" | "responsiveness" | "daytime" | "textSize" | "padStyle" | "padDeadzone">(
       label: string,
       key: K,
       options: Array<[Settings[K], string]>,
@@ -1951,6 +1974,21 @@ export function createHud(controls: Controls): Hud {
           if (typeof navigator.vibrate === "function" || controls.padConnected) toggle("Vibration", "vibrate");
           link("Keyboard & controller", "CHANGE KEYS", openKeys);
           wideRow();
+          if (controls.padConnected) {
+            choice("Controller buttons", "padStyle", [
+              ["auto", "AUTO"],
+              ["xbox", "XBOX"],
+              ["playstation", "PS"],
+              ["nintendo", "SWITCH"],
+            ]);
+            wideRow();
+            choice("Stick dead zone", "padDeadzone", [
+              ["small", "SMALL"],
+              ["normal", "NORMAL"],
+              ["large", "LARGE"],
+            ]);
+            wideRow();
+          }
           note("Plays with a keyboard or a game controller too: the arrows or the d-pad move round every menu.");
         },
       ],
@@ -2054,7 +2092,7 @@ export function createHud(controls: Controls): Hud {
         const draw = () => {
           chip.classList.remove("wait");
           const now = kind === "key" ? keyBinds()[a] : padBinds()[a];
-          const names = [...new Set(now.map((k) => (typeof k === "number" ? padLabel(k) : keyLabel(k))))];
+          const names = [...new Set(now.map((k) => (typeof k === "number" ? padLabel(k, controls.padStyle) : keyLabel(k))))];
           chip.textContent = names.length ? names.slice(0, 2).join(" · ") : "—";
           chip.classList.toggle("moved", (kind === "key" ? settings.keys : settings.pad)[a] !== undefined);
         };
@@ -2085,7 +2123,9 @@ export function createHud(controls: Controls): Hud {
       }
     }
     const padNote = el("div", "fc-note", box);
-    padNote.textContent = controls.padConnected ? "Controller found." : "No controller yet: plug one in or pair it, then press any button on it.";
+    padNote.textContent = controls.padConnected
+      ? `${controls.padName} found. Xbox, PlayStation, Switch, 8BitDo and iPhone/iPad (MFi) controllers all work.`
+      : "No controller yet: plug one in or pair it, then press any button on it. Xbox, PlayStation, Switch, 8BitDo and iPhone/iPad (MFi) controllers all work.";
     const foot = el("div", "foot", box);
     const more = el("div", "row2", foot);
     button(more, "RESET KEYS", "small", () => {
@@ -2119,7 +2159,7 @@ export function createHud(controls: Controls): Hud {
     const how = el("div", "fc-how", box);
     const foot = el("p", "", box);
     const k = (a: Action) => keyLabel(keyBinds()[a][0] ?? "");
-    const b = (a: Action) => padLabel(padBinds()[a][0] ?? -1);
+    const b = (a: Action) => padLabel(padBinds()[a][0] ?? -1, controls.padStyle);
     const left = settings.leftHanded ? "right" : "left";
     type Tile = [string, string, string];
     const pages: Array<[string, string, Tile[]]> = [
@@ -2137,7 +2177,7 @@ export function createHud(controls: Controls): Hud {
           [
             "KEYS & PAD",
             "#2b2340",
-            `Keys: ${k("jump")} jump, ${k("fire")} fire, ${k("item")} item, ${k("special")} special, ${k("roll")} barrel roll, ${k("loop")} loop, ${k("board")} scores, ${k("pause")} pause. Controller: ${b("jump")} jump, ${b("fire")} fire, ${b("item")} item, ${b("special")} special, flick the right stick sideways to roll or back to loop. Change them in Settings, Controls.`,
+            `Keys: ${k("jump")} jump, ${k("fire")} fire, ${k("item")} item, ${k("special")} special, ${k("roll")} barrel roll, ${k("loop")} loop, ${k("board")} scores, ${k("pause")} pause. Controller (Xbox, PlayStation, Switch, 8BitDo or an iPhone/iPad one): left stick or d-pad steers, ${b("jump")} jump, ${b("fire")} fire (hold it on the Tank Turtle to aim; the right stick looks round), ${b("item")} item, ${b("special")} special, ${b("dive")} dive, blade, smoke or boost; flick the right stick sideways to roll or back to loop, push it up to boost, or for the Heli up and down to rise and sink. Change them in Settings, Controls.`,
           ],
         ],
       ],

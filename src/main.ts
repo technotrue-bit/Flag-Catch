@@ -1400,7 +1400,10 @@ function humanInput(): Input {
         aimArmed = Math.abs(controls.steerY) < 0.35;
       } else if (!aimArmed && Math.abs(controls.steerY) < 0.35) aimArmed = true;
       let tilt: number;
-      [dirX, dirZ, tilt] = scopeStick(controls.steerX, aimArmed ? controls.steerY : 0, me.heading, me.def.turnRate * tune.sniperAimTurn * STEP);
+      // On a controller the right stick looks round too, like a shooter's aim stick; it wins while it's leaned.
+      const look = controls.look;
+      const looking = look.x !== 0 || look.y !== 0;
+      [dirX, dirZ, tilt] = scopeStick(looking ? look.x : controls.steerX, looking ? look.y : aimArmed ? controls.steerY : 0, me.heading, me.def.turnRate * tune.sniperAimTurn * STEP);
       aimWant = Math.max(-tune.sniperPitchDown, Math.min(tune.sniperPitchUp, aimWant + tilt * tune.sniperPitchRate * STEP));
       aimPitch = aimWant;
     } else {
@@ -4583,7 +4586,7 @@ function coachNames(me: Player): ButtonNames {
   const tag = (a: Action, name: string) => {
     const d = controls.device;
     const code = d === "pad" ? padBinds()[a][0] : d === "keys" ? keyBinds()[a][0] : undefined;
-    return code === undefined ? name : `${name} (${typeof code === "number" ? padLabel(code) : keyLabel(code)})`;
+    return code === undefined ? name : `${name} (${typeof code === "number" ? padLabel(code, controls.padStyle) : keyLabel(code)})`;
   };
   return {
     fire: tag("fire", fireName(me.def.id)),

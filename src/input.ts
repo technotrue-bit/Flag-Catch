@@ -12,10 +12,14 @@
  *
  * Keys and pad buttons go through binds.ts, so they can be moved. A pad's
  * left stick and d-pad steer; when a menu is up the arrows, WASD, the d-pad
- * and the stick move the menu ring (nav.ts) instead.
+ * and the stick move the menu ring (nav.ts) instead. Any make of pad works:
+ * gamepad.ts reads each one into the standard layout and says which family
+ * it is, for the button names on screen. With several pads plugged in, the
+ * one pressed last plays.
  */
 import { type Action, DEFAULT_KEYS, DEFAULT_PAD, DPAD, type KeyBinds, type PadBinds, actionFor, bindableButton, bindableKey, resolve } from "./binds";
 import { stickResponse } from "./feel";
+import { DEADZONES, type Layout, type PadFrame, type PadInfo, type PadStyle, layoutFor, padInfo, radialDeadzone, readPad, styleFor } from "./gamepad";
 import { applyStickDeadzone, latencyProfile } from "./latency";
 import type { Dir, MenuNav } from "./nav";
 import { settings } from "./settings";
@@ -81,6 +85,14 @@ export interface Controls {
   device: Device;
   /** Whether a pad is plugged in. */
   padConnected: boolean;
+  /** The pad in use's family, for its button names (Settings can pick one). */
+  padStyle: PadStyle;
+  /** The pad in use's name, "Controller" when it's not known. */
+  padName: string;
+  /** A pad's right stick, past its dead zone: x right, y up, length 0..1. The Tank Turtle's scope looks round with it. */
+  look: { x: number; y: number };
+  /** Told when a pad is plugged in or taken away. Set by the HUD. */
+  onPad: ((connected: boolean, name: string) => void) | null;
   /** Whether a menu is up: keys and the pad then move round it rather than play. Set by the game. */
   menu: () => boolean;
   /** The menu ring the keys and the pad drive. Set by the HUD. */
@@ -94,8 +106,6 @@ export interface Controls {
   listen(kind: "key" | "pad", take: (code: string | number | null) => void): () => void;
 }
 
-/** Below this the pad's stick is resting. */
-const PAD_DEADZONE = 0.2;
 /** A held direction repeats in menus after this long, then this often. */
 const NAV_DELAY = 0.38;
 const NAV_REPEAT = 0.12;
@@ -131,20 +141,65 @@ export function padBinds(): Record<Action, number[]> {
   return padTable;
 }
 
-/** The pad in use: the one pressed most recently, standard layout first. */
-export function activePad(): Gamepad | null {
-  let best: Gamepad | null = null;
-  let pads: ReadonlyArray<Gamepad | null> = [];
+/** A pad seen so far: how to read it, what it is, and when it was last used. */
+interface Seen {
+  id: string;
+  layout: Layout;
+  info: PadInfo;
+  prev: boolean[];
+  frame: PadFrame | null;
+  lastUse: number;
+  standard: boolean;
+}
+const seen = new Map<number, Seen>();
+let activeIndex = -1;
+
+function allPads(): ReadonlyArray<Gamepad | null> {
   try {
-    pads = navigator.getGamepads?.() ?? [];
+    return navigator.getGamepads?.() ?? [];
   } catch {
     // Blocked by the page's permissions: no pads.
+    return [];
   }
-  for (const p of pads) {
-    if (!p || !p.connected) continue;
-    if (!best || (p.mapping === "standard" && best.mapping !== "standard") || (p.mapping === best.mapping && p.timestamp > best.timestamp)) best = p;
+}
+
+/**
+ * Reads every pad, and returns the one in use: the one pressed or pushed most recently (a pad nobody has touched yet
+ * counts from when it was found, standard layout first).
+ */
+function scanPads(now: number): { gp: Gamepad; pad: Seen } | null {
+  const pads = allPads();
+  const live = new Set<number>();
+  let best: { gp: Gamepad; pad: Seen } | null = null;
+  for (const gp of pads) {
+    if (!gp || !gp.connected) continue;
+    live.add(gp.index);
+    let pad = seen.get(gp.index);
+    if (!pad || pad.id !== gp.id) {
+      // First sight: its axes now are its resting values (a pad shows up on its first press, sticks let go).
+      pad = { id: gp.id, layout: layoutFor(gp, [...gp.axes]), info: padInfo(gp.id), prev: [], frame: null, lastUse: 0, standard: gp.mapping === "standard" };
+      seen.set(gp.index, pad);
+    }
+    const f = readPad(gp, pad.layout, pad.prev);
+    const used = f.pressed.some((b, i) => b && !pad.prev[i]) || Math.hypot(f.lx, f.ly) > 0.5 || Math.hypot(f.rx, f.ry) > 0.5;
+    if (used) pad.lastUse = now;
+    pad.frame = f;
+    if (!best || pad.lastUse > best.pad.lastUse || (pad.lastUse === best.pad.lastUse && pad.standard && !best.pad.standard)) best = { gp, pad };
   }
+  for (const i of [...seen.keys()]) if (!live.has(i)) seen.delete(i);
+  // The pads not in use move on to this frame now; the one in use does once poll has seen what's fresh on it.
+  for (const pad of seen.values()) if (pad !== best?.pad && pad.frame) pad.prev = pad.frame.pressed;
+  activeIndex = best ? best.gp.index : -1;
   return best;
+}
+
+/** The pad in use: the one pressed most recently. */
+export function activePad(): Gamepad | null {
+  const pads = allPads();
+  const p = activeIndex >= 0 ? pads[activeIndex] : null;
+  if (p?.connected) return p;
+  for (const q of pads) if (q?.connected) return q;
+  return null;
 }
 
 const STICK_RANGE = 64;
@@ -199,6 +254,10 @@ export function createControls(surface: HTMLElement): Controls {
     boardHeld: false,
     device: typeof matchMedia === "function" && matchMedia("(pointer: fine)").matches ? "keys" : "touch",
     padConnected: false,
+    padStyle: "xbox",
+    padName: "Controller",
+    look: { x: 0, y: 0 },
+    onPad: null,
     menu: () => false,
     nav: null,
     poll,
@@ -233,7 +292,6 @@ export function createControls(surface: HTMLElement): Controls {
   let keyLift = 0;
   let padLift = 0;
   let padSteering = false;
-  let padPrev: boolean[] = [];
   let navHeld: Dir | null = null;
   let navWait = 0;
   let capture: { kind: "key" | "pad"; take: (code: string | number | null) => void; armed: boolean } | null = null;
@@ -409,38 +467,74 @@ export function createControls(surface: HTMLElement): Controls {
     combine();
   }
 
-  window.addEventListener("gamepadconnected", () => (c.padConnected = true));
-  window.addEventListener("gamepaddisconnected", () => {
-    c.padConnected = !!activePad();
+  window.addEventListener("gamepadconnected", (e) => {
+    c.padConnected = true;
+    const gp = (e as GamepadEvent).gamepad;
+    c.onPad?.(true, gp ? padInfo(gp.id).name : "Controller");
+  });
+  window.addEventListener("gamepaddisconnected", (e) => {
+    const gp = (e as GamepadEvent).gamepad;
+    const wasActive = !!gp && gp.index === activeIndex;
+    if (gp) seen.delete(gp.index);
+    c.padConnected = allPads().some((p) => !!p?.connected);
+    if (wasActive) {
+      activeIndex = -1;
+      // The pad playing went flat or came unplugged in the middle of a match: hold the match, like a console does.
+      if (c.device === "pad" && !c.menu()) {
+        c.pauseQueued = true;
+        c.nav?.wake();
+      }
+    }
     if (!c.padConnected && c.device === "pad") c.device = "keys";
+    c.onPad?.(false, gp ? padInfo(gp.id).name : "Controller");
   });
 
+  function releasePad(): void {
+    if (padSteering) {
+      c.steerX = 0;
+      c.steerY = 0;
+      padSteering = false;
+    }
+    c.look.x = c.look.y = 0;
+    padJump = padFire = padDive = padBoard = padBoost = false;
+    padLift = 0;
+    flickX = 0;
+    flickBack = false;
+    combine();
+  }
+
+  let lastActive: Seen | null = null;
   function poll(dt: number): void {
-    const gp = activePad();
-    if (!gp) {
-      if (padSteering) {
-        c.steerX = 0;
-        c.steerY = 0;
-        padSteering = false;
-      }
-      if (padPrev.length) {
-        padPrev = [];
-        padJump = padFire = padDive = padBoard = padBoost = false;
-        padLift = 0;
-        combine();
+    const found = scanPads(performance.now());
+    if (!found || !found.pad.frame) {
+      if (lastActive) {
+        lastActive = null;
+        releasePad();
       }
       return;
     }
+    const { pad } = found;
+    const f = pad.frame as PadFrame;
+    if (pad !== lastActive) {
+      // Another pad took over: nothing the old one held carries on.
+      if (lastActive) releasePad();
+      lastActive = pad;
+    }
     c.padConnected = true;
-    const now = gp.buttons.map((b) => b.pressed || b.value > 0.5);
+    c.padName = pad.info.name;
+    c.padStyle = styleFor(settings.padStyle, pad.info.style);
+    const padPrev = pad.prev;
+    const now = f.pressed;
+    pad.prev = now;
     const edge = (i: number) => !!now[i] && !padPrev[i];
-    const lx = gp.axes[0] ?? 0;
-    const ly = gp.axes[1] ?? 0;
+    const dz = DEADZONES[settings.padDeadzone] ?? DEADZONES.normal;
+    const [lx, ly] = radialDeadzone(f.lx, f.ly, dz);
     const mag = Math.hypot(lx, ly);
+    const [rx, ry] = radialDeadzone(f.rx, f.ry, dz);
     const dx = (now[DPAD.right] ? 1 : 0) - (now[DPAD.left] ? 1 : 0);
     const dy = (now[DPAD.up] ? 1 : 0) - (now[DPAD.down] ? 1 : 0);
     const pressedAny = now.some((b, i) => b && !padPrev[i]);
-    if (pressedAny || mag > 0.5) c.device = "pad";
+    if (pressedAny || mag > 0.5 || Math.hypot(rx, ry) > 0.5) c.device = "pad";
 
     if (capture?.kind === "pad" && capture.armed) {
       // Remapping: the first fresh press is the answer.
@@ -451,20 +545,12 @@ export function createControls(surface: HTMLElement): Controls {
         take(i);
         break;
       }
-      padPrev = now;
       return;
     }
 
     const nav = c.nav;
     if (c.menu() && nav) {
-      if (padSteering) {
-        c.steerX = 0;
-        c.steerY = 0;
-        padSteering = false;
-      }
-      padJump = padFire = padDive = padBoard = padBoost = false;
-      padLift = 0;
-      combine();
+      releasePad();
       let dir: Dir | null = dy > 0 ? "up" : dy < 0 ? "down" : dx > 0 ? "right" : dx < 0 ? "left" : null;
       if (!dir && mag > 0.55) dir = Math.abs(lx) > Math.abs(ly) ? (lx > 0 ? "right" : "left") : ly > 0 ? "down" : "up";
       if (dir !== navHeld) {
@@ -483,7 +569,6 @@ export function createControls(surface: HTMLElement): Controls {
       if (edge(4)) nav.tab(-1);
       if (edge(5)) nav.tab(1);
       if (pressedAny) nav.wake();
-      padPrev = now;
       return;
     }
     navHeld = null;
@@ -495,8 +580,8 @@ export function createControls(surface: HTMLElement): Controls {
       const l = Math.hypot(dx, dy);
       sx = dx / l;
       sy = dy / l;
-    } else if (mag > PAD_DEADZONE) {
-      const k = stickResponse(Math.min(1, (mag - PAD_DEADZONE) / (1 - PAD_DEADZONE))) / mag;
+    } else if (mag > 0) {
+      const k = stickResponse(Math.min(1, mag)) / mag;
       sx = lx * k;
       sy = -ly * k;
     }
@@ -530,9 +615,9 @@ export function createControls(surface: HTMLElement): Controls {
     padBoard = held("board");
     if (fresh("roll")) c.rollQueued = 2;
     if (fresh("loop")) c.loopQueued = true;
+    c.look.x = rx;
+    c.look.y = -ry;
     // A flick of the right stick: left or right barrel rolls that way, back loops.
-    const rx = gp.axes[2] ?? 0;
-    const ry = gp.axes[3] ?? 0;
     const fx = rx > 0.7 ? 1 : rx < -0.7 ? -1 : 0;
     const fb = ry > 0.7;
     if (fx && fx !== flickX) c.rollQueued = fx;
@@ -544,7 +629,6 @@ export function createControls(surface: HTMLElement): Controls {
     // Pushed up and held: boost.
     padBoost = ry < -0.7;
     combine();
-    padPrev = now;
   }
 
   return c;
