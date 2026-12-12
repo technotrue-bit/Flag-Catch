@@ -136,7 +136,13 @@ export function checkSetup(raw: unknown): OnlineSetup | null {
     return null;
   }
   if (typeof s.duration !== "number" || s.duration < 20 || s.duration > 1800) return null;
-  if (typeof s.flagsPerTeam !== "number" || s.flagsPerTeam < 1 || s.flagsPerTeam > 20) return null;
+  if (typeof s.flagsPerTeam !== "number" || !Number.isInteger(s.flagsPerTeam) || s.flagsPerTeam < 1 || s.flagsPerTeam > 20) return null;
+  if (s.mode === "horde" && s.horde !== undefined) {
+    const h = s.horde as Partial<NonNullable<OnlineSetup["horde"]>> | null;
+    const whole = (v: unknown, lo: number, hi: number) => typeof v === "number" && Number.isInteger(v) && v >= lo && v <= hi;
+    // The same limits createMatch holds Horde to, and the defenders are the team: both phones build one match.
+    if (!h || typeof h !== "object" || !whole(h.maxWaves, 1, 50) || h.teamSize !== s.perTeam || !whole(h.enemyCap, 1, 500)) return null;
+  }
   if (!Array.isArray(s.seats) || s.seats.length < 1 || s.seats.length > ONLINE_MAX) return null;
   const used = new Set<number>();
   for (const seat of s.seats) {

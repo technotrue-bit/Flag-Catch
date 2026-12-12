@@ -150,6 +150,13 @@ export class InputQueue {
   }
 }
 
+/**
+ * Most presses of one button a frame may claim. A match is far shorter than this at one press a step; past 2^53 a
+ * count stops going up by one (n + 1 === n), so one sent up there would read as a fresh press every step.
+ */
+const PRESS_MAX = 2 ** 30;
+const presses = (v: number): number => Math.min(PRESS_MAX, Math.max(0, Math.floor(v)));
+
 function toFrame(raw: unknown): InputFrame | null {
   if (!Array.isArray(raw) || (raw.length !== 7 && raw.length !== 9 && raw.length !== 10 && raw.length !== 12 && raw.length !== 13)) return null;
   if (!raw.every((v) => typeof v === "number" && Number.isFinite(v))) return null;
@@ -161,14 +168,14 @@ function toFrame(raw: unknown): InputFrame | null {
     dx * k,
     dz * k,
     held & 2047,
-    Math.max(0, Math.floor(t)),
-    Math.max(0, Math.floor(i)),
-    Math.max(0, Math.floor(p)),
-    Math.max(0, Math.floor(sp)),
-    Math.max(0, Math.floor(tw)),
-    Math.max(0, Math.floor(bm)),
-    Math.max(0, Math.floor(rl)),
-    Math.max(0, Math.floor(lp)),
+    presses(t),
+    presses(i),
+    presses(p),
+    presses(sp),
+    presses(tw),
+    presses(bm),
+    presses(rl),
+    presses(lp),
   ];
   if (pitch !== undefined) frame.push(Math.max(-1.6, Math.min(1.6, pitch)));
   return frame;

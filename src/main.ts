@@ -3871,7 +3871,25 @@ const CATCH_UP = STEP * 3;
 let last = performance.now();
 /** Your animal's drawn position, for see-through trees and the shadows round you. */
 const focus = new THREE.Vector3();
+/**
+ * One drawn frame. Should anything in it ever throw, the kept match goes and isn't kept again as the page closes: a
+ * match that breaks the game would otherwise come straight back each time the game opened, and break it again.
+ */
 function frame(now: number): void {
+  try {
+    drawFrame(now);
+  } catch (err) {
+    try {
+      leaving = true;
+      clearSession();
+    } catch {
+      // The page broke before it was all set up: there is no kept match to let go of yet.
+    }
+    throw err;
+  }
+}
+
+function drawFrame(now: number): void {
   // Safari can take the 3D view away without telling the page (no webglcontextlost): the HUD went on over a bare
   // sky. Ask every frame, and put it back the same way.
   if (renderer.getContext().isContextLost()) {
@@ -5122,11 +5140,15 @@ function myName(): string {
   return me?.who.name ?? "You";
 }
 
-/** Checks a ticket. Local tests (?net=local) name players with "local:" and a name instead. */
+/**
+ * Checks a ticket. Local tests (?net=local) name players with "local:", a name and "#" with a tag for the tab
+ * instead, so two tabs side by side are two players even under one name (a room takes each account once).
+ */
 function checkWho(ticket: unknown): Promise<Who | null> {
   if (localNet) {
-    const name = typeof ticket === "string" && ticket.startsWith("local:") ? ticket.slice(6, 30) : "";
-    return Promise.resolve(name ? { name, uid: name, exp: Infinity } : null);
+    const body = typeof ticket === "string" && ticket.startsWith("local:") ? ticket.slice(6, 60) : "";
+    const name = body.split("#")[0].slice(0, 24);
+    return Promise.resolve(name ? { name, uid: body, exp: Infinity } : null);
   }
   return checkTicket(ticket, onlineInfo?.siteKey ?? null);
 }
@@ -5138,7 +5160,7 @@ async function onlineReady(): Promise<{ env: RoomEnv } | { why: string }> {
     if (!onlineInfo.signedIn || !onlineInfo.ticket || !onlineInfo.realtime) return { why: "signin" };
   }
   if (!me) {
-    const ticket = localNet ? `local:${(params.get("name") ?? "Player").slice(0, 24)}` : onlineInfo!.ticket!;
+    const ticket = localNet ? `local:${(params.get("name") ?? "Player").slice(0, 24).replace(/#/g, "")}#${newId()}` : onlineInfo!.ticket!;
     const who = await checkWho(ticket);
     if (!who) return { why: "signin" };
     me = { id: newId(), ticket, who };
@@ -5261,7 +5283,15 @@ async function joinRoom(env: RoomEnv, code: string, say: boolean): Promise<boole
       closeBusy = null;
       const why = err instanceof Error ? err.message : "";
       const text =
-        why === "full" ? "That room is full." : why === "playing" ? "That room is in a match. Try again when it ends." : why === "link" ? "Couldn't connect to that room." : "No room with that code. Check it and try again.";
+        why === "full"
+          ? "That room is full."
+          : why === "playing"
+            ? "That room is in a match. Try again when it ends."
+            : why === "twice"
+              ? "You're already in that room on another screen. Leave it there first."
+              : why === "link"
+                ? "Couldn't connect to that room."
+                : "No room with that code. Check it and try again.";
       showMessage(hud.root, "CAN'T JOIN", text, "OK", openOnline);
     }
     return false;
@@ -5868,7 +5898,26 @@ function resumeSession(): boolean {
   return true;
 }
 
-if (!resumeSession()) {
+/** Opens the kept match, if there is one. One that can't be opened is let go, and the game opens afresh without it. */
+function resumeOrForget(): boolean {
+  try {
+    return resumeSession();
+  } catch (err) {
+    clearSession();
+    let gone = false;
+    try {
+      gone = localStorage.getItem(SESSION_KEY) === null;
+    } catch {
+      // Storage refused: no way to tell.
+    }
+    if (!gone) throw err;
+    reloading = true;
+    location.reload();
+    return true;
+  }
+}
+
+if (!resumeOrForget()) {
   if (params.get("autostart") === "1") {
     hud.root.classList.remove("fc-menu");
     freshMatch(false);

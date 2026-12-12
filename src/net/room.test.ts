@@ -9,7 +9,7 @@ import { NO_INPUT, STEP, type Input, type SimEvent, predict, step } from "../sim
 import { EventQueue, SnapBuffer } from "./client";
 import { InputSender } from "./inputs";
 import { type OnlineSetup, guestMatch, hostMatch, newSetup } from "./match";
-import { GuestRoom, HostRoom, type RoomEnv, type RoomEvents, type RoomState, cleanCode, newCode } from "./room";
+import { GuestRoom, HostRoom, KEYFRAME_GAP_MS, type RoomEnv, type RoomEvents, type RoomState, cleanCode, newCode } from "./room";
 import { localSignal } from "./signal";
 import { type Snap, applyMe, applySnap } from "./snap";
 
@@ -216,6 +216,85 @@ describe("online rooms", () => {
     const auto = host.state().autoIn ?? 0;
     expect(auto).toBeGreaterThan(AUTO_START_S - 3);
     expect(host.due()).toBe(false);
+  }, 20000);
+
+  it("one account comes into a room once, whichever phone it knocks from", async () => {
+    const host = new HostRoom(env("Ana"), { animal: "lion", medic: false }, rules, false, phone().on);
+    closers.push(() => host.leave());
+    await host.begin();
+    const bea = new GuestRoom(env("Bea"), { animal: "penguin", medic: false }, host.code, phone().on);
+    closers.push(() => bea.leave());
+    await bea.begin();
+    await until(() => host.state().members.length === 2);
+    // The same names are the same accounts here (see env): a second Bea, and the host's own account, are turned away.
+    const again = new GuestRoom(env("Bea"), { animal: "frog", medic: false }, host.code, phone().on);
+    closers.push(() => again.leave());
+    await expect(again.begin()).rejects.toThrow("twice");
+    const ana = new GuestRoom(env("Ana"), { animal: "frog", medic: false }, host.code, phone().on);
+    closers.push(() => ana.leave());
+    await expect(ana.begin()).rejects.toThrow("twice");
+    expect(host.state().members.map((m) => m.name)).toEqual(["Ana", "Bea"]);
+  }, 20000);
+
+  it("two knocks from one phone while its ticket is checked let it in once", async () => {
+    const slow = env("Ana");
+    const check = slow.check;
+    slow.check = async (t) => {
+      await wait(80);
+      return check(t);
+    };
+    const host = new HostRoom(slow, { animal: "lion", medic: false }, rules, false, phone().on);
+    closers.push(() => host.leave());
+    await host.begin();
+    const knocker = env("Bea");
+    const topic = await knocker.signal.join(`fc:room:${host.code}`);
+    closers.push(() => topic.leave());
+    const oks: unknown[] = [];
+    topic.on((event, p) => {
+      if (event === "ok" && p.to === knocker.me.id) oks.push(p);
+    });
+    const hello = { to: host.code, from: knocker.me.id, ticket: knocker.me.ticket, picks: { animal: "frog", medic: false } };
+    topic.send("hello", hello);
+    topic.send("hello", hello);
+    topic.send("hello", hello);
+    await wait(400);
+    expect(oks.length).toBe(1);
+  }, 20000);
+
+  it("a phone asking for whole snapshots over and over gets one now and then, and a burst of picks one room list", async () => {
+    const h = phone();
+    const host = new HostRoom(env("Ana"), { animal: "lion", medic: false }, rules, false, h.on);
+    closers.push(() => host.leave());
+    await host.begin();
+    const b = phone();
+    const bea = new GuestRoom(env("Bea"), { animal: "penguin", medic: false }, host.code, b.on);
+    closers.push(() => bea.leave());
+    await bea.begin();
+    await until(() => host.state().members.length === 2);
+
+    const before = b.states.length;
+    for (let i = 0; i < 30; i++) bea.pick({ animal: i % 2 ? "shark" : "frog", medic: false });
+    bea.pick({ animal: "croc", medic: false });
+    await until(() => host.state().members.find((m) => m.name === "Bea")?.animal === "croc");
+    await wait(400);
+    expect(b.states.length - before).toBeLessThanOrEqual(4);
+    expect(b.states.at(-1)!.members.find((m) => m.you)?.animal).toBe("croc");
+
+    const setup = newSetup(5, "capture", "home", "medium", host.seats());
+    hostMatch(setup);
+    host.start(setup);
+    type Inside = { guests: Map<string, { delta: { needKeyframe: boolean } | null }>; fromGuest(g: unknown, msg: unknown, fast: boolean): void };
+    const inside = host as unknown as Inside;
+    const g = [...inside.guests.values()][0];
+    g.delta!.needKeyframe = false;
+    inside.fromGuest(g, { t: "kf" }, true);
+    expect(g.delta!.needKeyframe).toBe(true);
+    g.delta!.needKeyframe = false;
+    for (let i = 0; i < 20; i++) inside.fromGuest(g, { t: "kf" }, true);
+    expect(g.delta!.needKeyframe).toBe(false);
+    await wait(KEYFRAME_GAP_MS + 30);
+    inside.fromGuest(g, { t: "kf" }, false);
+    expect(g.delta!.needKeyframe).toBe(true);
   }, 20000);
 
   it("a code nobody is using says so", async () => {

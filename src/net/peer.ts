@@ -33,6 +33,8 @@ const ICE: RTCIceServer[] = [{ urls: ["stun:stun.l.google.com:19302", "stun:stun
 const DIRECT_MS = 9000;
 /** Largest message accepted from another phone. */
 const MAX_MSG = 64 * 1024;
+/** How far ahead of the next one in line a fallback "safe" message may be numbered and still be kept for later. */
+const RELAY_AHEAD = 256;
 
 export interface LinkOptions {
   signal: Signal;
@@ -271,7 +273,8 @@ export function openLink(o: LinkOptions): { ready: Promise<Link>; signalIn: (eve
         if (event === "f") fire(p.d, true);
         else if (event === "fb" && typeof p.d === "string") fireBin(base64ToBytes(p.d), true);
         else if ((event === "s" || event === "sb") && typeof p.n === "number") {
-          if (p.n >= expect && typeof p.d === "string") early.set(p.n, { bin: event === "sb", d: p.d });
+          // Only the next few in line are kept for later: a number far ahead (or not a whole one) would wait forever.
+          if (Number.isInteger(p.n) && p.n >= expect && p.n < expect + RELAY_AHEAD && typeof p.d === "string") early.set(p.n, { bin: event === "sb", d: p.d });
           while (early.has(expect)) {
             const item = early.get(expect)!;
             early.delete(expect);

@@ -120,10 +120,41 @@ interface Guest {
   heard: number;
   lastX: number;
   lastZ: number;
+  /** When a whole snapshot was last sent on its ask (ms): asking faster than KEYFRAME_GAP_MS gets no more. */
+  kfAt: number;
 }
+
+/** Fewest milliseconds between whole snapshots sent because a phone asked (one lost delta asks many times over). */
+export const KEYFRAME_GAP_MS = 250;
+/** Fewest milliseconds between room lists sent out because a guest changed its pick. */
+export const PICK_GAP_MS = 150;
 
 const COSMETIC_AOI = new Set<SimEvent["kind"]>(["spray", "sting", "smg", "throw", "fizzle", "splash", "hopBoost", "hit", "minigun"]);
 const EVENT_AOI_R2 = 120 * 120;
+
+const INDEX_KEYS = ["player", "victim", "by", "target", "owner"] as const;
+const NUMBER_KEYS = ["x", "y", "z", "heading", "t", "timer", "n", "wave", "maxWaves", "multi"] as const;
+
+/**
+ * Whether a match event from the host is fit to play here, in a match of `players`: every player it names is one of
+ * them (or -1, nobody), every spot and count is a number, its team is a team and any ride it names is an animal.
+ * The drawing looks these up directly, so one that isn't would break the match on this phone.
+ */
+export function eventOk(e: unknown, players: number): e is SimEvent {
+  if (!e || typeof e !== "object") return false;
+  const o = e as Record<string, unknown>;
+  if (typeof o.kind !== "string") return false;
+  for (const k of INDEX_KEYS) {
+    if (!(k in o)) continue;
+    const v = o[k];
+    if (typeof v !== "number" || !Number.isInteger(v) || v < -1 || v >= players) return false;
+  }
+  for (const k of NUMBER_KEYS) if (k in o && !(typeof o[k] === "number" && Number.isFinite(o[k]))) return false;
+  if ("team" in o && o.team !== 0 && o.team !== 1 && o.team !== -1) return false;
+  if ("to" in o && !(typeof o.to === "string" && ANIMALS[o.to])) return false;
+  if (("text" in o && typeof o.text !== "string") || ("name" in o && typeof o.name !== "string")) return false;
+  return true;
+}
 
 const pickOk = (p: unknown): Picks | null => {
   const o = p as Partial<Picks> | null;
@@ -137,6 +168,12 @@ export class HostRoom {
   private lobby: Topic | null = null;
   private guests = new Map<string, Guest>();
   private pending = new Map<string, ReturnType<typeof openLink>>();
+  /** Who each pending link is for, so one account can't come in twice while its link is still being set up. */
+  private pendingWho = new Map<string, Who>();
+  /** Phones whose knock is being checked: the ticket check takes a moment, and a second knock mustn't start another. */
+  private knocking = new Set<string>();
+  private pickAt = 0;
+  private pickTimer: ReturnType<typeof setTimeout> | undefined;
   private playing = false;
   private autoAt: number | null = null;
   private beacon: ReturnType<typeof setInterval> | undefined;
@@ -178,34 +215,63 @@ export class HostRoom {
     if (this.gone) return;
     if (event === "hello" && typeof p.from === "string" && p.to === this.code) {
       const from = p.from;
-      if (this.guests.has(from) || this.pending.has(from)) return;
+      if (from === this.env.me.id || this.guests.has(from) || this.pending.has(from) || this.knocking.has(from)) return;
       const picks = pickOk(p.picks);
-      const who = await this.env.check(p.ticket);
-      const why = !who ? "ticket" : this.playing ? "playing" : this.count() >= ONLINE_MAX ? "full" : !picks ? "picks" : null;
+      this.knocking.add(from);
+      let who: Who | null;
+      try {
+        who = await this.env.check(p.ticket);
+      } finally {
+        this.knocking.delete(from);
+      }
+      const why = !who
+        ? "ticket"
+        : this.playing
+          ? "playing"
+          : this.count() + this.pending.size >= ONLINE_MAX
+            ? "full"
+            : !picks
+              ? "picks"
+              : this.inRoom(who.uid)
+                ? "twice"
+                : null;
       if (why || !who || !picks || this.gone) {
         this.topic?.send("nope", { to: from, why: why ?? "closed" });
         return;
       }
       const link = openLink({ signal: this.env.signal, room: this.topic!, roomName: `fc:room:${this.code}`, me: this.env.me.id, other: from, offer: false, local: this.env.local });
       this.pending.set(from, link);
+      this.pendingWho.set(from, who);
       this.topic?.send("ok", { to: from, host: this.env.me.id });
       link.ready
         .then((l) => this.welcome(from, who, String(p.ticket), picks, l))
-        .catch(() => this.pending.delete(from));
+        .catch(() => {
+          this.pending.delete(from);
+          this.pendingWho.delete(from);
+        });
       return;
     }
     // Link set up messages go to the link they are for.
     if (typeof p.from === "string" && p.to === this.env.me.id) this.pending.get(p.from)?.signalIn(event, p);
   }
 
+  /** True when this account is already here: the host, a guest, or one on its way in. A ticket names one player. */
+  private inRoom(uid: string): boolean {
+    if (uid === this.env.me.who.uid) return true;
+    for (const g of this.guests.values()) if (g.who.uid === uid) return true;
+    for (const w of this.pendingWho.values()) if (w.uid === uid) return true;
+    return false;
+  }
+
   private welcome(id: string, who: Who, ticket: string, picks: Picks, link: Link): void {
     this.pending.delete(id);
-    if (this.gone || this.playing || this.count() >= ONLINE_MAX) {
+    this.pendingWho.delete(id);
+    if (this.gone || this.playing || this.count() >= ONLINE_MAX || this.guests.has(id)) {
       link.close();
       return;
     }
     const team = this.teamForNext();
-    const g: Guest = { id, who, ticket, animal: picks.animal, medic: picks.medic, team, slot: this.freeSlot(team), link, queue: null, delta: null, seat: -1, heard: 0, lastX: 0, lastZ: 0 };
+    const g: Guest = { id, who, ticket, animal: picks.animal, medic: picks.medic, team, slot: this.freeSlot(team), link, queue: null, delta: null, seat: -1, heard: 0, lastX: 0, lastZ: 0, kfAt: 0 };
     this.guests.set(id, g);
     link.onMessage((msg, fast) => this.fromGuest(g, msg, fast));
     link.onClose(() => this.drop(g));
@@ -230,25 +296,56 @@ export class HostRoom {
   }
 
   private fromGuest(g: Guest, msg: Record<string, unknown>, fast: boolean): void {
+    if (this.guests.get(g.id) !== g) return;
     if (fast) {
       if (msg.t === "in" && Array.isArray(msg.f) && g.queue) {
         g.queue.push(msg.f.slice(0, 16) as InputFrame[]);
         g.heard = Date.now();
-      } else if (msg.t === "kf" && g.delta) {
-        g.delta.requestKeyframe();
+      } else if (msg.t === "kf") {
+        this.keyframeFor(g);
       }
       return;
     }
-    if (msg.t === "kf" && g.delta) {
-      g.delta.requestKeyframe();
+    if (msg.t === "kf") {
+      this.keyframeFor(g);
     } else if (msg.t === "pick" && !this.playing) {
       const p = pickOk(msg);
-      if (p) {
+      if (p && (p.animal !== g.animal || p.medic !== g.medic)) {
         g.animal = p.animal;
         g.medic = p.medic;
-        this.changed();
+        this.changedSoon();
       }
     } else if (msg.t === "bye") this.drop(g);
+  }
+
+  /**
+   * A phone that lost a delta asks for a whole snapshot. Each one costs the host's upload many times a delta, and a
+   * phone could ask every message, so asks closer together than KEYFRAME_GAP_MS are let go (the phone asks again on
+   * its next broken delta, and every phone gets a whole one every couple of seconds anyway).
+   */
+  private keyframeFor(g: Guest): void {
+    if (!g.delta) return;
+    const now = Date.now();
+    if (now - g.kfAt < KEYFRAME_GAP_MS) return;
+    g.kfAt = now;
+    g.delta.requestKeyframe();
+  }
+
+  /**
+   * The room list again after a guest's pick, but no more often than PICK_GAP_MS: each one goes to every phone in
+   * the room, so a guest sending picks as fast as it can mustn't make the host send everyone that many. The last
+   * pick always goes out.
+   */
+  private changedSoon(): void {
+    if (this.pickTimer !== undefined) return;
+    const wait = this.pickAt + PICK_GAP_MS - Date.now();
+    const send = () => {
+      this.pickTimer = undefined;
+      this.pickAt = Date.now();
+      this.changed();
+    };
+    if (wait <= 0) send();
+    else this.pickTimer = setTimeout(send, wait);
   }
 
   private drop(g: Guest): void {
@@ -391,8 +488,11 @@ export class HostRoom {
     if (this.gone) return;
     this.gone = true;
     clearInterval(this.beacon);
+    clearTimeout(this.pickTimer);
     for (const g of this.guests.values()) g.link.close();
     this.guests.clear();
+    this.pending.clear();
+    this.pendingWho.clear();
     this.topic?.leave();
     this.lobby?.leave();
   }
@@ -408,6 +508,8 @@ export class GuestRoom {
   private lastSnap: Snap | null = null;
   /** When a quick match room will start, by this phone's clock. */
   private autoAt: number | null = null;
+  /** Players in the match being played (CPUs too), for checking the host's events against. */
+  private players = 0;
 
   constructor(
     private env: RoomEnv,
@@ -416,7 +518,7 @@ export class GuestRoom {
     private on: RoomEvents,
   ) {}
 
-  /** Knocks on the room; resolves once in, rejects with a reason ("none", "full", "playing", "ticket", "link"). */
+  /** Knocks on the room; resolves once in, rejects with a reason ("none", "full", "playing", "ticket", "twice", "link"). */
   async begin(): Promise<void> {
     const name = `fc:room:${this.code}`;
     const t = await this.env.signal.join(name);
@@ -475,18 +577,10 @@ export class GuestRoom {
   }
 
   private async fromHost(msg: Record<string, unknown>, fast: boolean): Promise<void> {
-    if (this.gone) return;
-    if (fast) {
-      if (msg.t === "s" && msg.s && typeof msg.s === "object") {
-        this.lastSnap = msg.s as Snap;
-        this.on.snap(this.lastSnap);
-      }
-      return;
-    }
-    if (msg.t === "s" && msg.s && typeof msg.s === "object") {
-      this.lastSnap = msg.s as Snap;
-      this.on.snap(this.lastSnap);
-    } else if (msg.t === "room" && Array.isArray(msg.members)) {
+    // Snapshots only come as binary frames (fromHostBin), which are checked as they're read; nothing else needs the
+    // fast channel.
+    if (this.gone || fast) return;
+    if (msg.t === "room" && Array.isArray(msg.members)) {
       const members: Member[] = [];
       for (const raw of msg.members.slice(0, ONLINE_MAX) as Array<Record<string, unknown>>) {
         const who = await this.env.check(raw.ticket);
@@ -527,10 +621,11 @@ export class GuestRoom {
       const you = Number(msg.you);
       if (setup && Number.isInteger(you) && you >= 0 && you < setup.animals.length) {
         this.lastSnap = null;
+        this.players = setup.animals.length;
         this.on.start(setup, you);
       }
     } else if (msg.t === "e" && Array.isArray(msg.e) && typeof msg.at === "number") {
-      this.on.events(msg.at, (msg.e as SimEvent[]).filter((e) => e && typeof e === "object" && typeof e.kind === "string"));
+      this.on.events(msg.at, (msg.e as unknown[]).filter((e): e is SimEvent => eventOk(e, this.players)));
     } else if (msg.t === "bye") this.end("host");
   }
 
