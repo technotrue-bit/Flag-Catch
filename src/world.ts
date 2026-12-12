@@ -889,6 +889,9 @@ export function buildWorld(
         if (o instanceof THREE.InstancedMesh) o.dispose();
       });
       for (const g of shapes) g.dispose();
+      // At High the sun casts shadows into a 1024x1024 map of its own (and its depth): only the light can free it, and
+      // left alone every island built at High (each Conquest match, each new world or Graphics change) kept one.
+      sun.dispose();
       if (scene.background instanceof THREE.Texture) scene.background.dispose();
       groundMat.dispose();
       waterMat.dispose();
@@ -2417,9 +2420,13 @@ function richLiquid(P: WorldPalette, lava: boolean, geo: THREE.PlaneGeometry, an
   if (renderer) {
     const pmrem = new THREE.PMREMGenerator(renderer);
     const skyScene = new THREE.Scene();
-    skyScene.add(buildSkyDome(P));
+    const dome = buildSkyDome(P);
+    skyScene.add(dome);
     env = pmrem.fromScene(skyScene, 0.02, 1, 1000);
     pmrem.dispose();
+    // Only drawn for the bake: freed now, or each island built at High kept a sky on the graphics chip.
+    dome.geometry.dispose();
+    (dome.material as THREE.Material).dispose();
   }
   const material = new THREE.MeshStandardMaterial({
     color: P.waterShallow,

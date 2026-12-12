@@ -241,6 +241,7 @@ export function createLook(renderer: THREE.WebGLRenderer, phone = isPhone()): Lo
   let composer: EffectComposer | null = null;
   let renderPass: RenderPass | null = null;
   let bloom: UnrealBloomPass | null = null;
+  let grade: ShaderPass | null = null;
   const size = new THREE.Vector2(1, 1);
   let bright = false;
   const threshold = () => (bright ? 2.2 : 1.02);
@@ -264,7 +265,7 @@ export function createLook(renderer: THREE.WebGLRenderer, phone = isPhone()): Lo
     const bloomSize = bloom.setSize.bind(bloom);
     bloom.setSize = (w, h) => bloomSize(Math.max(1, Math.round(w / 2)), Math.max(1, Math.round(h / 2)));
     composer.addPass(bloom);
-    const grade = new ShaderPass(GradeShader);
+    grade = new ShaderPass(GradeShader);
     composer.addPass(grade);
     foldBloom(bloom, grade);
     composer.setPixelRatio(renderer.getPixelRatio());
@@ -290,9 +291,11 @@ export function createLook(renderer: THREE.WebGLRenderer, phone = isPhone()): Lo
         composer.renderTarget1.dispose();
         composer.renderTarget2.dispose();
         bloom?.dispose();
+        grade?.dispose();
         composer = null;
         renderPass = null;
         bloom = null;
+        grade = null;
       }
       return maxPixelRatio(next, window.devicePixelRatio, isPhone());
     },
