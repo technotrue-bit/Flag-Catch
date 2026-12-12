@@ -5,6 +5,7 @@
  * Settings, How to play and the results card.
  * Big, soft and tucked into the corners so the middle stays clear.
  */
+import { haptic, hapticsAvailable } from "./haptics";
 import { ANIMALS, ANIMAL_IDS, type AnimalDef, STYLE_NAMES, canBoost, isHeli, isMedicAnimal } from "./animals";
 import { GAME_NAME } from "./brand";
 import { type Controls, type Device, keyBinds, padBinds } from "./input";
@@ -1875,6 +1876,8 @@ export function createHud(controls: Controls): Hud {
         // Turning chimes on plays one so you hear what they are.
         if (key === "chimes" && settings[key]) cue("score");
         else sfx.pick();
+        // Turning haptics on plays one so you feel what they are.
+        if (key === "vibrate" && settings[key]) haptic([25, 50, 25]);
       });
     };
     const link = (label: string, text: string, onTap: () => void) => {
@@ -1948,7 +1951,7 @@ export function createHud(controls: Controls): Hud {
           grid.appendChild(respNote);
           toggle("Aim assist", "aimAssist");
           toggle("Invert flying controls", "invertFly");
-          if (typeof navigator.vibrate === "function" || controls.padConnected) toggle("Vibration", "vibrate");
+          if (hapticsAvailable(controls.padConnected)) toggle("Haptics (buzz on hits, shots & taps)", "vibrate");
           link("Keyboard & controller", "CHANGE KEYS", openKeys);
           wideRow();
           note("Plays with a keyboard or a game controller too: the arrows or the d-pad move round every menu.");
