@@ -824,7 +824,7 @@ function rebuildViews(): void {
   towerViews.clear();
   for (const cr of craterViews.values()) {
     scene.remove(cr.root);
-    dropped.push(cr.root);
+    cr.dispose();
   }
   craterViews.clear();
   for (const mesh of fireMeshes.values()) scene.remove(mesh);
@@ -1242,9 +1242,9 @@ function swapAnimal(id: string): void {
   humanMedic = isMedicAnimal(id);
   if (id === views[mineId]?.animal) return;
   setAnimal(match.players[mineId], id);
-  scene.remove(views[mineId].rig.root);
-  scene.remove(views[mineId].ring);
-  views[mineId] = makeView(id, 0, true);
+  // Frees the last pick's own materials and shapes, takes off its bubble and moves your name tag over: each pick on
+  // the pick screen used to leave the last animal's copies behind (and, online, kept the whole rig alive by its tag).
+  swapPlayerView(mineId);
 }
 rebuildViews();
 
@@ -2711,6 +2711,8 @@ function syncViews(t: number, dt: number): void {
     if (activeTowers.has(id)) continue;
     scene.remove(rig.root);
     towerViews.delete(id);
+    // Each tower has its own base, ring and merged shapes: freed, or every tower ever built stayed on the graphics chip.
+    freeUnused([rig.root]);
   }
 
   // Lightning craters & unearthed power-up crystals.
@@ -2734,6 +2736,8 @@ function syncViews(t: number, dt: number): void {
     if (activeCraters.has(id)) continue;
     scene.remove(rig.root);
     craterViews.delete(id);
+    // Each crater has its own scorch, rim and crystal: freed, or every lightning strike stayed on the graphics chip.
+    rig.dispose();
   }
 
   // Glide Fish orbiting mini-fish escorts.
@@ -4933,6 +4937,8 @@ function endPodium(go = false): void {
     scene.remove(v.ring);
     for (const mat of v.mats) mat.dispose();
   }
+  // Their own shapes (medic badges, painted wheels) go too, as when any other animal leaves.
+  freeUnused(run.cast.flatMap(({ v }) => [v.rig.root, v.ring]));
   run.overlay.remove();
   hud.hold(false);
   if (go) run.next();
