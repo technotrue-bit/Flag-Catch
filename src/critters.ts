@@ -227,12 +227,7 @@ const built = new Map<string, AnimalRig>();
  * are copies sharing its geometry, so a 64 a side match loads fast.
  */
 export function buildAnimal(id: string, team: string): AnimalRig {
-  const key = `${id}|${team}`;
-  let master = built.get(key);
-  if (!master) {
-    master = makeAnimal(id, team);
-    built.set(key, master);
-  }
+  const master = prepareAnimal(id, team);
   const root = master.root.clone(true);
   const find = (name: string) => root.getObjectByName(name)!;
   const count = (prefix: string, n: number) => Array.from({ length: n }, (_, i) => find(`${prefix}${i}`));
@@ -263,6 +258,20 @@ export function buildAnimal(id: string, team: string): AnimalRig {
     style: master.style,
     flagMount: find("flagMount"),
   };
+}
+
+/**
+ * Builds and bakes the first of a kind for a team, if it isn't yet, without making a copy: the idle-time preload
+ * (see preload.ts) calls it so a match's first animals of each kind are ready when it starts.
+ */
+export function prepareAnimal(id: string, team: string): AnimalRig {
+  const key = `${id}|${team}`;
+  let master = built.get(key);
+  if (!master) {
+    master = makeAnimal(id, team);
+    built.set(key, master);
+  }
+  return master;
 }
 
 function makeAnimal(id: string, team: string): AnimalRig {
@@ -1167,6 +1176,9 @@ function makeAnimal(id: string, team: string): AnimalRig {
   for (const g of bladeWings) bake(g, new Set());
   for (const g of treads) bake(g, new Set());
   const far = bakeWhole(root, body);
+  // The outline-free copies were only for the crowd shape. Left in userData they'd be deep-copied as JSON every time
+  // this rider is cloned (three's Object3D.copy), which was ~40 ms a rider: 10 s to lay out a Conquest match.
+  root.traverse((o) => delete o.userData.plain);
   far.computeBoundingBox();
   const size = far.boundingBox!.getSize(new THREE.Vector3());
   return {

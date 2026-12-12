@@ -24,7 +24,7 @@ import { reportReady } from "./ready";
 import { createControls, flyStick, heliStick, keyBinds, padBinds, reverseStick, scopeStick } from "./input";
 import { type Action, keyLabel, padLabel } from "./binds";
 import { ActionBuffer, SpeculativeDedup, latencyProfile } from "./latency";
-import { type AnimalRig, buildAnimal, FACE_BLINK, FACE_HAPPY, keepAnimalLook, setInkScale, TIRE_COLOR, TREAD_GAP } from "./critters";
+import { type AnimalRig, buildAnimal, FACE_BLINK, FACE_HAPPY, keepAnimalLook, prepareAnimal, setInkScale, TIRE_COLOR, TREAD_GAP } from "./critters";
 import { Exhaust } from "./exhaust";
 import { Crowd, TOKEN_RANGE } from "./crowd";
 import { CapsuleShadows, SHADOW_RUN, SHADOW_X, SHADOW_Z } from "./capsule";
@@ -129,6 +129,7 @@ import { cue } from "./cues";
 import { applyDs, ds } from "./ds";
 import { detectHoliday } from "./holiday";
 import { loading } from "./loading";
+import { IdleQueue } from "./preload";
 import { restore as restoreWarm, warmUp } from "./warm";
 
 const params = new URLSearchParams(location.search);
@@ -288,17 +289,25 @@ let lastPlans: string[] = (() => {
 /** Today's Flag while one is being played (from the title screen's daily card or a kept match); null otherwise. */
 let dailyRun: Daily | null = null;
 
-let match: Match = newMatch(Number(params.get("seed") ?? 1));
+/**
+ * The first match, whose island is built behind the loading screen. Opening on the title builds the title's own
+ * island straight away: building the saved pick's island first (a Conquest one takes seconds on a phone) only to
+ * swap it for the title's moments later doubled the wait to open the game.
+ */
+let match: Match = bootsToTitle() ? titleDemoMatch() : newMatch(Number(params.get("seed") ?? 1));
 const myId = () => match.localPlayerId;
 const myPlayer = () => match.players[match.localPlayerId] ?? match.players[0];
 const myTeam = (): 0 | 1 => myPlayer().team;
 const visTeam = (t: 0 | 1): 0 | 1 => (t === myTeam() ? 0 : 1);
 /** How cold the air is this match (see contrail.ts coldness), set as the island is built. */
 let airCold = 0.35;
+/** Whether a match has been played on this island since it was built (see installMatch). */
+let islandPlayed = false;
 let world: World = makeWorld();
 const crowd = new Crowd(scene);
 /** The island's scenery for this match, at the Graphics setting's detail and holiday theme. */
 function makeWorld(): World {
+  islandPlayed = false;
   look.setBright(match.world.id === "frost" || match.world.id === "snowpeak");
   // The light is picked each time the island is built, so a rematch on the same island keeps it.
   const time = pickDaytime(settings.daytime, Math.random(), new Date().getHours());
@@ -3979,6 +3988,7 @@ function drawFrame(now: number): void {
       alpha = acc / STEP;
     }
   } else if (phase === "play" && (!hud.paused || net)) {
+    islandPlayed = true;
     // Just after your knockout the match eases through a beat of slow motion, so it lands.
     const slow = slowMo > 0 && !net;
     slowMo = Math.max(0, slowMo - dt);
@@ -4296,10 +4306,26 @@ function freshMatch(carryCrown = false): void {
   installMatch(newMatch(params.has("seed") ? match.rng() * 1e9 : Math.floor(Math.random() * 2 ** 31), lastPlans, carryCrown), lastMap, lastWorld);
 }
 
+/** True when the game will open on the title: no kept match to put back, no autostart, no daily link. */
+function bootsToTitle(): boolean {
+  if (params.get("autostart") === "1" || params.get("daily") === "1") return false;
+  try {
+    return localStorage.getItem("flagcatch.match") === null;
+  } catch {
+    return true;
+  }
+}
+
 /** Starts a brisk autonomous 8v8 background match for the Main Menu. */
 function startTitleDemo(): void {
   const lastMap = match.map;
   const lastWorld = match.world;
+  installMatch(titleDemoMatch(), lastMap, lastWorld);
+  acc = 0;
+}
+
+/** The Main Menu's background match: always on Home Isle, so the title's island is the same every time. */
+function titleDemoMatch(): Match {
   const demo = createMatch({
     seed: Math.floor(Math.random() * 2 ** 31),
     humanAnimal,
@@ -4312,8 +4338,7 @@ function startTitleDemo(): void {
     world: "home",
   });
   demo.players[0].cpu = true;
-  installMatch(demo, lastMap, lastWorld);
-  acc = 0;
+  return demo;
 }
 
 /** Makes `next` the match on screen: a new island if its map, world or perspective differs, fresh views and counters. */
@@ -4324,8 +4349,10 @@ function installMatch(next: Match, lastMap = match.map, lastWorld = match.world)
   match = next;
   // The CPUs' water map, built now (behind the loading screen) rather than in the match's first step (see warmMatch).
   warmMatch(match);
-  // A new team size, world, team perspective, or Conquest map rebuilds the island visuals.
-  if (match.map !== lastMap || match.world !== lastWorld || match.mode === "conquest" || prevTeam !== nextTeam) {
+  // A new team size, world or team perspective rebuilds the island visuals, and so does a Conquest island that a
+  // match has been fought on. One nobody has played on yet (the pick screen's preview of it) is used as it stands,
+  // so PLAY doesn't build the biggest island in the game a second time.
+  if (match.map !== lastMap || match.world !== lastWorld || (match.mode === "conquest" && islandPlayed) || prevTeam !== nextTeam) {
     world.dispose();
     world = makeWorld();
   }
@@ -6017,6 +6044,13 @@ if (!resumeOrForget()) {
 }
 // Built: the loading screen from index.html lifts once the first frames are drawn.
 loading.done();
+// While the player sits on a menu, each kind of animal in the rivals' colors is built ahead of time (yours were
+// built for the shader warm-up), so a match's first animals don't add to its loading screen.
+const preload = new IdleQueue(
+  () => (phase === "title" || phase === "select") && !loading.showing && document.visibilityState === "visible",
+  (cb, ms) => window.setTimeout(cb, ms),
+);
+preload.add(...ANIMAL_IDS.map((id) => () => void prepareAnimal(id, TEAMS[1].color)));
 // The first screen is up and drawn: tell the play page how long the start took (a number only; see ready.ts).
 requestAnimationFrame(() => requestAnimationFrame(() => void reportReady("flag-catch")));
 
@@ -6134,6 +6168,7 @@ function clampInt(v: number, lo: number, hi: number): number {
     startCountdown(true);
   },
   advance(seconds: number, cpu = false) {
+    islandPlayed = true;
     if (cpu) match.players[match.localPlayerId].cpu = true;
     for (let i = 0; i < Math.round(seconds / STEP) && !match.over; i++) {
       snapshot();
