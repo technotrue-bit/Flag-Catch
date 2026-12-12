@@ -79,6 +79,32 @@ export function wantsCanvasAA(level: Graphics, phone: boolean, device: number): 
 }
 
 /**
+ * The brightest linear light a pixel may carry into the glow and the grade.
+ * Far above anything the world lights (the sun's glint on rich water peaks in
+ * the tens), so it never dims a real highlight.
+ */
+export const LIGHT_CAP = 64;
+
+/**
+ * GLSL: a pixel made safe for High's passes. High draws the world into a half
+ * float target, which holds nothing past 65504: past that a pixel is Infinity,
+ * and blurring it into the glow, or a 0/0 anywhere in a shader, gives NaN. The
+ * glow is a blur down to 1/32 size, so one such pixel spreads across the whole
+ * view, and an iPhone shows a NaN pixel as see-through: the 3D view goes the
+ * page's pale color (white, or lavender in DS mode) under the HUD and flickers
+ * as the bad pixel comes and goes. Here NaN becomes 0 and Infinity the cap.
+ * Comparisons rather than isnan(), which some compilers optimize away; the
+ * min/max after them catch Infinity, and NaN too on GPUs that pick the number.
+ */
+export const SAFE_LIGHT_GLSL = /* glsl */ `
+  vec4 safeLight(vec4 c) {
+    // NaN fails every comparison.
+    vec4 ok = vec4(greaterThanEqual(c, vec4(-1e30)));
+    c = mix(vec4(0.0), c, ok);
+    return clamp(c, vec4(0.0), vec4(${LIGHT_CAP.toFixed(1)}));
+  }`;
+
+/**
  * The last pass: from the scene's linear light to screen colors, then a soft
  * color grade and vignette. One pass in place of two, which matters at 2x.
  */
@@ -107,10 +133,11 @@ const GradeShader = {
     uniform float uContrast;
     uniform float uWarm;
     varying vec2 vUv;
+    ${SAFE_LIGHT_GLSL}
     void main() {
-      vec4 c = texture2D(tDiffuse, vUv);
+      vec4 c = safeLight(texture2D(tDiffuse, vUv));
       // The glow, added here rather than in a pass of its own over the whole screen.
-      if (uBloom > 0.5) c += texture2D(tBloom, vUv);
+      if (uBloom > 0.5) c.rgb += safeLight(texture2D(tBloom, vUv)).rgb;
       vec3 lin = max(c.rgb, 0.0);
       c.rgb = mix(lin * 12.92, 1.055 * pow(lin, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, lin));
       float l = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
@@ -121,7 +148,9 @@ const GradeShader = {
       vec2 d = vUv - 0.5;
       float v = smoothstep(0.85, 0.2, length(d * vec2(1.15, 1.0)));
       col *= mix(1.0 - uVignette, 1.0, v);
-      gl_FragColor = vec4(clamp(col, 0.0, 1.0), c.a);
+      // Always solid: the glow's own alpha (its brightness, NaN if anything upstream went wrong) never reaches the
+      // canvas, where a see-through pixel shows the page behind the game.
+      gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
     }`,
 };
 
@@ -155,6 +184,8 @@ function foldBloom(bloom: UnrealBloomPass, grade: ShaderPass): void {
   const run = bloom.render.bind(bloom);
   const quad = (bloom as unknown as { _fsQuad: { material: THREE.Material; render: (r: THREE.WebGLRenderer) => void } })._fsQuad;
   const realRender = quad.render.bind(quad);
+  // What goes into the glow is made safe first, so one bad or blinding pixel can't flood the whole view.
+  guardHighPass(bloom);
   bloom.render = (renderer, writeBuffer, readBuffer, delta, mask) => {
     // Everything up to the last step (the blend over the scene), which is skipped.
     quad.render = (r) => {
@@ -172,6 +203,21 @@ function foldBloom(bloom: UnrealBloomPass, grade: ShaderPass): void {
     u.uBloom.value = bloom.enabled ? 1 : 0;
     gradeRender(renderer, writeBuffer, readBuffer, delta, mask);
   };
+}
+
+/** Make the glow's first step (picking out the bright parts) read the scene through safeLight. */
+export function guardHighPass(bloom: UnrealBloomPass): void {
+  const m = bloom.materialHighPassFilter;
+  if (m.fragmentShader.includes("safeLight")) return;
+  m.fragmentShader = guardShader(m.fragmentShader);
+  m.needsUpdate = true;
+}
+
+/** The high pass shader with its scene read made safe (see SAFE_LIGHT_GLSL). Throws if three.js changed the shader. */
+export function guardShader(src: string): string {
+  const read = "texture2D( tDiffuse, vUv )";
+  if (!src.includes(read)) throw new Error("bloom high pass: scene read not found");
+  return src.replace("void main()", `${SAFE_LIGHT_GLSL}\n\t\tvoid main()`).replace(read, `safeLight( ${read} )`);
 }
 
 export function createLook(renderer: THREE.WebGLRenderer): Look {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { maxPixelRatio, sceneryFor, wantsCanvasAA } from "./look";
+import { LuminosityHighPassShader } from "three/examples/jsm/shaders/LuminosityHighPassShader.js";
+import { guardShader, maxPixelRatio, SAFE_LIGHT_GLSL, sceneryFor, wantsCanvasAA } from "./look";
 
 describe("graphics levels", () => {
   it("draw Low at 1x, and Normal and High up to 2x", () => {
@@ -36,5 +37,22 @@ describe("graphics levels", () => {
     expect(wantsCanvasAA("normal", true, 3)).toBe(true);
     expect(wantsCanvasAA("high", false, 3)).toBe(true);
     expect(wantsCanvasAA("high", true, 1)).toBe(true);
+  });
+});
+
+describe("High's glow can't turn the view see-through", () => {
+  it("reads the scene through safeLight in three.js's own high pass shader", () => {
+    const src = guardShader(LuminosityHighPassShader.fragmentShader);
+    expect(src).toContain("safeLight( texture2D( tDiffuse, vUv ) )");
+    expect(src.indexOf("vec4 safeLight")).toBeLessThan(src.indexOf("void main()"));
+  });
+
+  it("turns NaN into nothing and caps Infinity", () => {
+    expect(SAFE_LIGHT_GLSL).toContain("greaterThanEqual");
+    expect(SAFE_LIGHT_GLSL).toMatch(/clamp\(c, vec4\(0\.0\), vec4\(64\.0\)\)/);
+  });
+
+  it("fails loudly if three.js changes the high pass shader", () => {
+    expect(() => guardShader("void main() { gl_FragColor = vec4(1.0); }")).toThrow();
   });
 });
