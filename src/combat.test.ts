@@ -181,7 +181,8 @@ describe("combat feel", () => {
     // Over these 16 matches it was 0.85 before the Jet Raven and 0.89 with it (flyers count when they pass over a
     // fight); Devin set the bar at 0.95 on 2026-12-09.
     expect(crowd / n).toBeLessThan(0.95);
-  });
+    // 16 two-minute matches: about 20 s on a CI runner, 30 on a slow one, so the same headroom as its neighbours.
+  }, 60_000);
 
   it("a flyer comes to cover a teammate carrying a flag that rivals are closing in on", () => {
     const m = match("capture");

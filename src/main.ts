@@ -106,6 +106,7 @@ import { type Signal, localSignal, realtimeSignal } from "./net/signal";
 import { type Snap, applyMe, applySnap } from "./net/snap";
 import { DELAY, DELAY_RELAYED, EventQueue, SnapBuffer } from "./net/client";
 import { InputSender } from "./net/inputs";
+import { idKey } from "./net/seal";
 import { type Who, checkTicket } from "./net/ticket";
 import { type RoomScreen, showBusy, showMessage, showOnlineMenu, showRoom } from "./onlineui";
 import { MAPS, WATER_Y, WORLD_HALF_X, WORLD_HALF_Z, groundHeight, isWater, landOf, mapFor, onBridge, presetFor, surfaceHeight } from "./terrain";
@@ -3904,7 +3905,25 @@ const CATCH_UP = STEP * 3;
 let last = performance.now();
 /** Your animal's drawn position, for see-through trees and the shadows round you. */
 const focus = new THREE.Vector3();
+/**
+ * One drawn frame. Should anything in it ever throw, the kept match goes and isn't kept again as the page closes: a
+ * match that breaks the game would otherwise come straight back each time the game opened, and break it again.
+ */
 function frame(now: number): void {
+  try {
+    drawFrame(now);
+  } catch (err) {
+    try {
+      leaving = true;
+      clearSession();
+    } catch {
+      // The page broke before it was all set up: there is no kept match to let go of yet.
+    }
+    throw err;
+  }
+}
+
+function drawFrame(now: number): void {
   // Safari can take the 3D view away without telling the page (no webglcontextlost): the HUD went on over a bare
   // sky. Ask every frame, and put it back the same way.
   if (renderer.getContext().isContextLost()) {
@@ -3936,6 +3955,9 @@ function frame(now: number): void {
     if ((phase === "play" || phase === "countdown") && !hud.paused && !match.over && !photo) hud.pause();
   }
   clock?.lap("input");
+  // The countdown runs on timers, and a browser can hold a tab's timers back (one put behind another, a phone
+  // waking): if the frames have gone on well past GO!, the match starts from here instead of waiting on them.
+  if (phase === "countdown" && now > countdownEnds + 1500) endCountdown(countdownRun);
   // Online, nobody's game stops for one player: no pausing and no hit stop.
   if (hitStop > 0 && !net) {
     hitStop -= dt;
@@ -5111,6 +5133,12 @@ function endDaily(): void {
 }
 
 // Signed in on TrueAIGaming: the account's save joins this one, and each payout goes back to it.
+/**
+ * This visit's own signing key for online play. Its public half goes to the site with "ready", and the site puts it
+ * in the match ticket, so only this page can use the ticket (see net/ticket.ts and net/seal.ts).
+ */
+const visitKey = idKey();
+
 const cloud = startCloud(
   "flag-catch",
   () => progress,
@@ -5124,6 +5152,7 @@ const cloud = startCloud(
     onlineInfo = info;
     me = null;
   },
+  visitKey.then((k) => k?.pub ?? null),
 );
 
 /*
@@ -5170,11 +5199,15 @@ function myName(): string {
   return me?.who.name ?? "You";
 }
 
-/** Checks a ticket. Local tests (?net=local) name players with "local:" and a name instead. */
+/**
+ * Checks a ticket. Local tests (?net=local) name players with "local:", a name and "#" with a tag for the tab
+ * instead, so two tabs side by side are two players even under one name (a room takes each account once).
+ */
 function checkWho(ticket: unknown): Promise<Who | null> {
   if (localNet) {
-    const name = typeof ticket === "string" && ticket.startsWith("local:") ? ticket.slice(6, 30) : "";
-    return Promise.resolve(name ? { name, uid: name, exp: Infinity } : null);
+    const body = typeof ticket === "string" && ticket.startsWith("local:") ? ticket.slice(6, 60) : "";
+    const name = body.split("#")[0].slice(0, 24);
+    return Promise.resolve(name ? { name, uid: body, exp: Infinity } : null);
   }
   return checkTicket(ticket, onlineInfo?.siteKey ?? null);
 }
@@ -5186,10 +5219,13 @@ async function onlineReady(): Promise<{ env: RoomEnv } | { why: string }> {
     if (!onlineInfo.signedIn || !onlineInfo.ticket || !onlineInfo.realtime) return { why: "signin" };
   }
   if (!me) {
-    const ticket = localNet ? `local:${(params.get("name") ?? "Player").slice(0, 24)}` : onlineInfo!.ticket!;
+    const ticket = localNet ? `local:${(params.get("name") ?? "Player").slice(0, 24).replace(/#/g, "")}#${newId()}` : onlineInfo!.ticket!;
     const who = await checkWho(ticket);
     if (!who) return { why: "signin" };
-    me = { id: newId(), ticket, who };
+    // A ticket naming this visit's key: what this phone says about itself in a room is signed with it.
+    const key = await visitKey;
+    const mine = !!key && !!who.key && who.key.x === key.pub.x && who.key.y === key.pub.y;
+    me = { id: newId(), ticket, who, sign: mine && key ? (text: string) => key.sign(text) : undefined };
   }
   if (!signal) {
     try {
@@ -5309,7 +5345,19 @@ async function joinRoom(env: RoomEnv, code: string, say: boolean): Promise<boole
       closeBusy = null;
       const why = err instanceof Error ? err.message : "";
       const text =
-        why === "full" ? "That room is full." : why === "playing" ? "That room is in a match. Try again when it ends." : why === "link" ? "Couldn't connect to that room." : "No room with that code. Check it and try again.";
+        why === "full"
+          ? "That room is full."
+          : why === "playing"
+            ? "That room is in a match. Try again when it ends."
+            : why === "twice"
+              ? "You're already in that room on another screen. Leave it there first."
+              : why === "update"
+                ? "That room is on another version of the game. Reload the page (and ask the host to reload theirs), then try again."
+                : why === "ticket"
+                  ? "Your sign-in couldn't be checked. Reload the page and try again."
+                  : why === "link"
+                ? "Couldn't connect to that room."
+                : "No room with that code. Check it and try again.";
       showMessage(hud.root, "CAN'T JOIN", text, "OK", openOnline);
     }
     return false;
@@ -5556,8 +5604,15 @@ function guestDraw(n: GuestNet, now: number, dt: number): void {
       if ("player" in e && e.player === id && specDedup.consume(e.kind, now)) return false;
       return true;
     });
-    handleEvents();
-    match.events = [];
+    // These came from another phone. Each was checked as it arrived (eventOk), but should one still trip the
+    // drawing, it costs only its own sounds and sparks: the match goes on rather than stopping here.
+    try {
+      handleEvents();
+    } catch (err) {
+      console.warn("Skipped a match event from the host that couldn't be shown.", err);
+    } finally {
+      match.events = [];
+    }
   }
   fix.multiplyScalar(Math.exp(-dt * prof.fixDecay));
   if (fix.lengthSq() < 1e-6) fix.set(0, 0, 0);
@@ -5758,18 +5813,31 @@ onSettings(applySettings);
 applySettings();
 settingsBooted = true;
 
+/** The countdown's beats ("3", "2", "1", then GO!) take this long (see hud.ts). */
+const COUNTDOWN_MS = 3 * 800;
+/** Which countdown is running, so one left over from before (a quick restart) can't start the next match early. */
+let countdownRun = 0;
+/** When the running countdown should be over, by the frame clock. */
+let countdownEnds = 0;
+
 function startCountdown(snap: boolean): void {
   leaving = false;
   phase = "countdown";
   camYaw = myPlayer().heading;
   if (snap) placeCamera(1);
-  hud.countdown(() => {
-    phase = "play";
-    music.play(1);
-    acc = 0;
-    controls.throwQueued = false;
-    sfx.whistle();
-  });
+  const run = ++countdownRun;
+  countdownEnds = performance.now() + COUNTDOWN_MS;
+  hud.countdown(() => endCountdown(run));
+}
+
+/** GO! Control is handed over, once, and only for the countdown still running. */
+function endCountdown(run: number): void {
+  if (run !== countdownRun || phase !== "countdown") return;
+  phase = "play";
+  music.play(1);
+  acc = 0;
+  controls.throwQueued = false;
+  sfx.whistle();
 }
 
 /**
@@ -5916,7 +5984,26 @@ function resumeSession(): boolean {
   return true;
 }
 
-if (!resumeSession()) {
+/** Opens the kept match, if there is one. One that can't be opened is let go, and the game opens afresh without it. */
+function resumeOrForget(): boolean {
+  try {
+    return resumeSession();
+  } catch (err) {
+    clearSession();
+    let gone = false;
+    try {
+      gone = localStorage.getItem(SESSION_KEY) === null;
+    } catch {
+      // Storage refused: no way to tell.
+    }
+    if (!gone) throw err;
+    reloading = true;
+    location.reload();
+    return true;
+  }
+}
+
+if (!resumeOrForget()) {
   if (params.get("autostart") === "1") {
     hud.root.classList.remove("fc-menu");
     freshMatch(false);

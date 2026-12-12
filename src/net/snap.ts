@@ -5,7 +5,7 @@
  * bottom of the minimap purely in UI/camera space.
  */
 import { ANIMAL_IDS, isMedicAnimal } from "../animals";
-import { ITEMS, type ItemKind, type Match, type Player, type Team, setAnimal } from "../sim";
+import { ITEMS, type ItemKind, type Match, type Player, type Team, setAnimal, wrapAngle } from "../sim";
 
 export const ITEM_IDS = Object.keys(ITEMS) as ItemKind[];
 
@@ -331,10 +331,7 @@ export function applyMe(local: Match, me: Partial<Record<MeKey, unknown>>): void
 
 const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
 function lerpAngle(a: number, b: number, k: number): number {
-  let d = b - a;
-  while (d > Math.PI) d -= Math.PI * 2;
-  while (d < -Math.PI) d += Math.PI * 2;
-  return a + d * k;
+  return a + wrapAngle(b - a) * k;
 }
 
 /**

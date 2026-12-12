@@ -5,6 +5,8 @@
  * own, or signed out, nothing is sent and the save stays on this device as before.
  */
 
+import { type PublicKey, publicKey } from "./net/seal";
+
 /** The site and its preview builds. Saves are only ever posted to one of these. */
 const SITE = [/^https:\/\/(www\.)?trueaigaming\.com$/, /^https:\/\/trueaigaming-[a-z0-9-]+-true-team2\.vercel\.app$/];
 
@@ -65,6 +67,7 @@ export function startCloud(
   apply: (data: unknown) => void,
   onName: (name: string) => void = () => {},
   onOnline: (info: OnlineInfo) => void = () => {},
+  pk?: Promise<PublicKey | null>,
 ): Cloud {
   if (window.parent === window) return { push() {} };
   let site: string | null = null;
@@ -90,7 +93,14 @@ export function startCloud(
     if (m.data != null) apply(m.data);
     push();
   });
-  // Says which game this is and nothing else, so any page may hear it.
-  window.parent.postMessage({ type: "tag:ready", game, v: 1 }, "*");
+  // Says which game this is, and the public half of this visit's signing key for the site to put in its match
+  // ticket (see net/ticket.ts), and nothing else, so any page may hear it. The key takes a moment to make; if it
+  // doesn't come (no WebCrypto), the page is told without it.
+  const ready = (key: unknown) => {
+    const k = publicKey(key);
+    window.parent.postMessage(k ? { type: "tag:ready", game, v: 1, pk: k } : { type: "tag:ready", game, v: 1 }, "*");
+  };
+  if (!pk) ready(null);
+  else void Promise.race([pk.catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), 1500))]).then(ready);
   return { push };
 }
