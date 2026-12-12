@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { type Input, type Match, NO_INPUT, type Player, coverOf, createMatch, setAnimal, step, tune, wallLocal, wallSpot } from "./sim";
 import { surfaceHeight } from "./terrain";
+import { PeerDeltaState, decodeBinarySnap, encodeBinarySnap } from "./codec";
+import { applySnap, encodeSnap } from "./net/snap";
 
 const BASE_OPTS = {
   seed: 12,
@@ -172,5 +174,28 @@ describe("cover behind the Dozer Mammoth's raised blade", () => {
     }
     // A good share of them (not every bot thinks of it, and those off to steal a flag or guard home carry on).
     expect(tucked / tries).toBeGreaterThan(0.2);
+  });
+
+  it("online: the Mammoth's grenades reach other phones as grenades", () => {
+    const { m, mam, foe } = setup();
+    placeDry(mam, 0, 10);
+    mam.heading = 0;
+    placeDry(foe, 0, 22);
+    step(m, { ...NO_INPUT, special: true }, () => NO_INPUT);
+    expect(m.fires.filter((f) => f.style === "grenade").length).toBe(1);
+    const other = m.players.find((p) => p.team === foe.team && p !== foe)!;
+    const mirror = () => {
+      const mm = createMatch(BASE_OPTS);
+      mm.localPlayerId = other.id;
+      return mm;
+    };
+    const bin = mirror();
+    const seen = decodeBinarySnap(encodeBinarySnap(m, foe, new PeerDeltaState(), 1, true), null)!;
+    applySnap(bin, seen, seen, 1, other.id);
+    expect(bin.fires.filter((f) => f.style === "grenade" && f.bomb).length).toBe(1);
+    const json = mirror();
+    const snap = JSON.parse(JSON.stringify(encodeSnap(m)));
+    applySnap(json, snap, snap, 1, other.id);
+    expect(json.fires.filter((f) => f.style === "grenade" && f.bomb).length).toBe(1);
   });
 });

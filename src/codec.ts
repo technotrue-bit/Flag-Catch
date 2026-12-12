@@ -906,7 +906,7 @@ export function encodeBinarySnap(
         (f.healCluster ? 16 : 0) |
         // A Tank Turtle's sniper round is the one shot with both 32 and 64, and its close-in gun's heavy round the
         // one with both 64 and 128.
-        (f.style === "minirocket" || f.style === "sniper" ? 32 : 0) |
+        (f.style === "minirocket" || f.style === "sniper" || f.style === "grenade" ? 32 : 0) |
         (f.style === "tracer" || f.style === "sniper" || f.style === "heavy" ? 64 : 0) |
         (f.style === "jetmissile" || f.style === "heavy" ? 128 : 0),
     );
