@@ -35,7 +35,7 @@ import { pickGoal } from "./wayfind";
 import { installAtmosphere } from "./atmos";
 import { installShade, type ShadeUniform, shadeFor, shadeToon } from "./shade";
 import { Sharpness } from "./quality";
-import { Pacer, Steady } from "./perf";
+import { HeatWatch, Pacer, Steady } from "./perf";
 import { CanvasSizer } from "./present";
 import { type PerfHud, createPerfHud } from "./perfhud";
 import {
@@ -201,6 +201,23 @@ const pacer = new Pacer();
 pacer.target = settings.batterySaver ? 30 : 60;
 /** Drops to an even 30 when a fight is more than the phone can draw at 60 (see perf.ts). */
 let steady = new Steady();
+/** Notices the phone slowing itself down as it warms, for the whole visit (see perf.ts). */
+const heat = new HeatWatch();
+/** Play frames since the start, for asking `heat` only now and then. */
+let heatAsk = 0;
+/** Frames in a row the view has been still (see stillView) since it was last drawn. */
+let stillFrames = 0;
+/**
+ * The view is held still behind the pause menu: nothing moves in a paused
+ * match, so the picture already on the glass is kept rather than drawn again
+ * 30 times a second. Not online (the match goes on there), in photo mode or
+ * on the end-of-match lineup (both also count as paused).
+ */
+function stillView(): boolean {
+  return phase === "play" && hud.paused && !net && !photo && !podium;
+}
+/** While still, the view is drawn again this often (in drawn frames) anyway, so a setting changed in the pause menu shows. */
+const STILL_REDRAW = 30;
 // Sharp as the Graphics setting and screen allow, easing off if the phone can't keep 60.
 let sharpness = newSharpness();
 /**
@@ -3880,6 +3897,8 @@ function frame(now: number): void {
   }
   // On a 120 Hz screen every other refresh is skipped, for an even 60 (see perf.ts).
   // A frame with a size change waiting is never skipped, so the canvas is never left wiped.
+  // Behind the title, the pick screen and the pause menu it's 30 (see IDLE_FPS).
+  pacer.idle = phase === "title" || phase === "select" || stillView();
   if (!isSoftwareGl && !pacer.tick(now) && !sizer.due) {
     requestAnimationFrame(frame);
     return;
@@ -4040,10 +4059,13 @@ function frame(now: number): void {
   hud.update(match, controls, camYaw, deathMarks);
   controls.nav?.frame();
   clock?.lap("update");
-  sizer.apply(renderer, (_w, _h, ratio) => look.setPixelRatio(ratio));
+  const resized = sizer.apply(renderer, (_w, _h, ratio) => look.setPixelRatio(ratio));
+  // Paused, the picture on the glass is kept (see stillView); a resize wiped it, so that frame is drawn.
+  const keep = stillView() && !resized && stillFrames > 1 && stillFrames % STILL_REDRAW !== 0;
+  stillFrames = stillView() ? stillFrames + 1 : 0;
   perfHud?.beforeRender();
   if (perfHud?.overdraw) perfHud.drawOverdraw(scene, camera);
-  else look.render(scene, camera);
+  else if (!keep) look.render(scene, camera, now);
   if (clock) {
     clock.lap("render");
     clock.end();
@@ -4051,6 +4073,14 @@ function frame(now: number): void {
   perfHud?.afterRender({ gap, cpu: performance.now() - work0, playing: phase === "play", sharpness: sharpness.ratio, refresh: pacer.refresh, target: pacer.target });
   photo?.afterRender(renderer.domElement);
   if (phase === "play" && !hud.paused && !match.over) {
+    // A warm phone stays at the frame rate and sharpness it has fallen to (see HeatWatch): each try back up drew
+    // flat out and stuttered for seconds, and warmed it more.
+    heat.push(now / 1000, performance.now() - work0);
+    // Asked once a second: it sorts the last 600 frames.
+    if (++heatAsk % 60 === 0 && heat.warm()) {
+      steady.hold();
+      sharpness.hold();
+    }
     const ratio = sharpness.frame(gap);
     if (ratio !== null) setSharpness(ratio);
     holdSixty();
@@ -5993,6 +6023,11 @@ function clampInt(v: number, lo: number, hi: number): number {
    * well into a match, such as a big Conquest fight. `cpu` hands your animal to the computer first, so the camera
    * goes where the fighting is.
    */
+  /** Plays again at once, as the results screen's Play Again does (for probes that soak several matches). */
+  again() {
+    freshMatch(true);
+    startCountdown(true);
+  },
   advance(seconds: number, cpu = false) {
     if (cpu) match.players[match.localPlayerId].cpu = true;
     for (let i = 0; i < Math.round(seconds / STEP) && !match.over; i++) {

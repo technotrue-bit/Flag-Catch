@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { LuminosityHighPassShader } from "three/examples/jsm/shaders/LuminosityHighPassShader.js";
-import { guardShader, maxPixelRatio, SAFE_LIGHT_GLSL, sceneryFor, wantsCanvasAA } from "./look";
+import { guardShader, maxPixelRatio, SAFE_LIGHT_GLSL, SHADOW_GAP_MS, sceneryFor, shadowDue, wantsCanvasAA } from "./look";
 
 describe("graphics levels", () => {
   it("draw Low at 1x, and Normal and High up to 2x", () => {
@@ -54,5 +54,31 @@ describe("High's glow can't turn the view see-through", () => {
 
   it("fails loudly if three.js changes the high pass shader", () => {
     expect(() => guardShader("void main() { gl_FragColor = vec4(1.0); }")).toThrow();
+  });
+});
+
+describe("the sun's shadows on a phone", () => {
+  /** How many of `frames` frames at `fps` redraw the shadow map, with `gap` ms between redraws at least. */
+  const redraws = (fps: number, frames: number, gap: number) => {
+    let at = -Infinity;
+    let n = 0;
+    for (let i = 0; i < frames; i++) {
+      // A little jitter in when frames come.
+      const now = (i * 1000) / fps + (i % 3) * 0.6;
+      if (shadowDue(now - at, gap)) {
+        at = now;
+        n++;
+      }
+    }
+    return n;
+  };
+
+  it("redraws every other frame at 60 and every frame at 30", () => {
+    expect(redraws(60, 600, SHADOW_GAP_MS)).toBe(300);
+    expect(redraws(30, 300, SHADOW_GAP_MS)).toBe(300);
+  });
+
+  it("redraws every frame away from phones", () => {
+    expect(redraws(60, 600, 0)).toBe(600);
   });
 });

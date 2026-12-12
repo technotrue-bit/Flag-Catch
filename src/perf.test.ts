@@ -4,7 +4,7 @@
  */
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { FrameStats, HeatWatch, Pacer, Steady, boundBy, percentile } from "./perf";
+import { FrameStats, HeatWatch, IDLE_FPS, Pacer, Steady, boundBy, percentile } from "./perf";
 import { buildTiles, distToBox, pickLevel, tileGeometry, tileLines } from "./tiles";
 
 describe("frame numbers", () => {
@@ -92,6 +92,26 @@ describe("frame pacing", () => {
     q.target = 30;
     screen(q, 1000 / 120, 60);
     expect(q.every()).toBe(4);
+  });
+
+  it("draws at most 30 behind a menu, on any screen, and 60 again after", () => {
+    expect(IDLE_FPS).toBe(30);
+    for (const hz of [60, 120]) {
+      const p = new Pacer();
+      screen(p, 1000 / hz, 60);
+      p.idle = true;
+      let drawn = 0;
+      for (let i = 60; i < 60 + hz * 10; i++) if (p.tick((i * 1000) / hz)) drawn++;
+      expect(drawn).toBeGreaterThan(295);
+      expect(drawn).toBeLessThan(305);
+      p.idle = false;
+      expect(p.aim()).toBe(60);
+    }
+    // Battery saver's 30 is already as low.
+    const q = new Pacer();
+    q.target = 30;
+    q.idle = true;
+    expect(q.aim()).toBe(30);
   });
 
   it("knows a 60 Hz screen even when most frames run long", () => {
@@ -269,5 +289,19 @@ describe("steady frame rate", () => {
     // This time 60 holds.
     expect(run(st, 16.7, 20)).toEqual([]);
     expect(st.target).toBe(60);
+  });
+
+  it("stays at 30 on a warm phone instead of trying 60 again", () => {
+    const st = new Steady();
+    st.hold();
+    run(st, 28, 5);
+    expect(st.target).toBe(30);
+    expect(run(st, 33.3, 600)).toEqual([]);
+    expect(st.target).toBe(30);
+    // A warm phone that still keeps 60 isn't pushed down.
+    const ok = new Steady();
+    ok.hold();
+    expect(run(ok, 16.7, 60)).toEqual([]);
+    expect(ok.target).toBe(60);
   });
 });
