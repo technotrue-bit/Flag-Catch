@@ -72,6 +72,17 @@ export function mapRect(bottom: Rect, ratio: number, reserveTop = 0): Rect {
   return { x: bottom.x + (bottom.w - w) / 2, y: bottom.y + reserveTop + (room - h) / 2, w, h };
 }
 
+/**
+ * How much more ground than the island the full screen map shows across and
+ * along, so the island keeps its shape: the island fits the screen's height (or
+ * width), and the sea round it fills the rest. Both are 1 or more.
+ */
+export function mapSpan(w: number, h: number, ratio: number): { x: number; z: number } {
+  if (w <= 0 || h <= 0 || ratio <= 0) return { x: 1, z: 1 };
+  const screen = w / h;
+  return { x: Math.max(1, screen / ratio), z: Math.max(1, ratio / screen) };
+}
+
 /** The scoreboard's row height on the bottom screen. */
 export const BOARD_ROW_DS = 14;
 

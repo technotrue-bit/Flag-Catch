@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DS_HINGE, boardReserve, dsLayout, dsWanted, mapRect } from "./ds";
+import { DS_HINGE, boardReserve, dsLayout, dsWanted, mapRect, mapSpan } from "./ds";
 
 describe("DS mode layout", () => {
   it("only splits the screen with DS mode on and the phone upright", () => {
@@ -53,5 +53,21 @@ describe("DS mode layout", () => {
     // Four rows fit on a phone; a squat screen never gives up more than about a third to it.
     expect(boardReserve(bottom, 4)).toBe(10 + 14 + 12 + 14 * 4 + 6);
     expect(boardReserve({ ...bottom, h: 200 }, 8)).toBe(64);
+  });
+
+  it("fills the whole bottom screen with the map, the island at its true shape in the sea", () => {
+    const { bottom } = dsLayout(390, 844, { top: 47, right: 0, bottom: 34, left: 0 });
+    for (const ratio of [0.44, 0.61, 0.92, 1.4]) {
+      const span = mapSpan(bottom.w, bottom.h, ratio);
+      // One of the two always fits exactly; the other shows extra sea.
+      expect(Math.min(span.x, span.z)).toBe(1);
+      expect(span.x).toBeGreaterThanOrEqual(1);
+      expect(span.z).toBeGreaterThanOrEqual(1);
+      // Metres per pixel match across and along, so the island isn't squashed.
+      const across = (ratio * span.x) / bottom.w;
+      const along = span.z / bottom.h;
+      expect(across).toBeCloseTo(along, 8);
+    }
+    expect(mapSpan(0, 100, 0.5)).toEqual({ x: 1, z: 1 });
   });
 });

@@ -20,7 +20,8 @@ import { DAILY_BONUS } from "./daily";
 import { allowedAnimals, allowedOn, allowedPick, whoPlays } from "./lineup";
 import { BASE_Z, MAPS, type MapDef, presetFor, WORLD_HALF_X, WORLD_HALF_Z, currentMap, currentWorld, groundHeight, isWater, landOf, onBridge, outposts, roadStrength, setMap, setWorld } from "./terrain";
 import { WORLDS, type WorldDef, worldById, worldsForMode } from "./worlds";
-import { BOARD_ROW_DS, type DsLayout, boardReserve, mapRect, readInsets } from "./ds";
+import { BOARD_ROW_DS, type DsLayout, boardReserve, mapSpan, readInsets } from "./ds";
+import { GlassLens } from "./lens";
 import { PORTAL, UPRIGHT_NAME } from "./portal";
 import { type BoardEntry, boardColumns, boardKey, formatKos } from "./board";
 import { TickerQueue, type TickerNews, inkOn } from "./ticker";
@@ -653,7 +654,30 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-sb.open .hd,.fc-ds .fc-sb.open .r{grid-template-columns:minmax(0,1fr) 20px 16px 24px 16px}
 .fc-ds .fc-sb .hd{font-size:11px}
 .fc-ds .fc-sb .hd b small{font-size:11px}
-.fc-ds .fc-map{right:auto;border-radius:12px;background:rgba(255,255,255,.8);box-shadow:0 0 0 3px rgba(43,35,64,.14),0 3px 0 3px rgba(43,35,64,.1)}
+.fc-ds .fc-map{right:auto;border-radius:10px;background:transparent;box-shadow:none}
+/* The map fills the bottom screen; the buttons float over it as tinted glass, and the lens canvas under them (lens.ts)
+   bends the map through each one so nothing on it is ever hidden. */
+.fc-lens{position:absolute;display:none;pointer-events:none;border-radius:10px}
+.fc-ds .fc-lens{display:block}
+.fc-menu .fc-lens{display:none!important}
+.fc-ds .fc-btn{opacity:1;border:2px solid rgba(255,255,255,.85);box-shadow:inset 0 1px 1px rgba(255,255,255,.7),inset 0 -2px 4px rgba(43,35,64,.18),0 3px 8px rgba(43,35,64,.22);text-shadow:0 1px 2px rgba(43,35,64,.9),0 0 3px rgba(43,35,64,.6);transition:transform .18s cubic-bezier(.3,1.6,.5,1)}
+.fc-ds .fc-btn.down{transform:scale(.92);box-shadow:inset 0 1px 1px rgba(255,255,255,.7),inset 0 -1px 3px rgba(43,35,64,.18),0 1px 4px rgba(43,35,64,.22)}
+.fc-ds .fc-jump{background:rgba(70,180,232,.46)}
+.fc-ds .fc-throw{background:rgba(255,107,91,.46)}
+.fc-ds .fc-special{background:rgba(240,130,15,.46)}
+.fc-ds .fc-tower{background:rgba(91,110,225,.46)}
+.fc-ds .fc-dive{background:rgba(47,181,176,.46)}
+.fc-ds .fc-item{background:rgba(150,150,170,.3)}
+.fc-ds .fc-pad .fc-item.has{background:linear-gradient(135deg,rgba(255,107,154,.55),rgba(255,179,71,.55))}
+.fc-ds .fc-medic{background:rgba(60,191,122,.46)}
+.fc-ds .fc-roll{background:rgba(74,155,224,.46)}
+.fc-ds .fc-loop{background:rgba(138,116,214,.46)}
+.fc-ds .fc-pad .fc-boost{background:linear-gradient(to top,rgba(255,159,28,.6) var(--fill),rgba(143,163,184,.3) var(--fill))}
+.fc-ds .fc-pad .fc-boost.on{background:linear-gradient(to top,rgba(255,209,102,.7) var(--fill),rgba(143,163,184,.3) var(--fill))}
+.fc-ds .fc-stick{border:2px solid rgba(255,255,255,.8);background:transparent}
+.fc-ds .fc-knob{background:rgba(255,255,255,.12);border:2px solid rgba(255,255,255,.9);box-sizing:border-box;box-shadow:0 3px 8px rgba(43,35,64,.25)}
+.fc-ds .fc-sb .col{background:rgba(255,255,255,.64);box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.9),0 2px 6px rgba(43,35,64,.18)}
+.fc-ds .fc-sb.open .col{background:rgba(255,255,255,.86)}
 .fc-ds .fc-pad{left:var(--dsx);top:var(--dsb);width:var(--dsw);height:var(--dsbh);right:auto;bottom:auto}
 .fc-ds .fc-jump{width:80px;height:80px;right:8px;bottom:10px;font-size:13px}
 .fc-ds .fc-throw{width:64px;height:64px;right:16px;bottom:98px;font-size:11px}
@@ -673,7 +697,7 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-big .fc-dive{width:58px;height:58px;right:16px;top:72px;font-size:11px}
 .fc-ds .fc-big .fc-medic{width:58px;height:58px;right:16px;top:72px;font-size:11px}
 .fc-ds .fc-big .fc-pad.medic .fc-dive{left:8px;top:8px}
-.fc-ds .fc-hint{left:calc(var(--dsx) + 8px);bottom:calc(var(--dsbb) + 12px);width:calc(var(--dsw) * .28);text-align:center;font-size:11px;line-height:1.15}
+.fc-ds .fc-hint{left:calc(var(--dsx) + 8px);bottom:calc(var(--dsbb) + 44px);width:calc(var(--dsw) * .28);text-align:center;font-size:11px;line-height:1.15}
 .fc-ds .fc-left .fc-hint{left:auto;right:calc(var(--dsx) + 8px)}
 .fc-ds .fc-rotate{display:none!important}
 .fc-ds .fc-title{justify-content:flex-start;gap:6px;padding-top:calc(var(--dst) + var(--dsh) * .26);padding-bottom:calc(var(--dsbb) + 28px)}
@@ -1194,15 +1218,29 @@ export function createHud(controls: Controls): Hud {
   let myName = "You";
   /** Animals a team in the current match, for how many scoreboard rows to make room for. */
   let teamSize = 4;
-  /** On DS mode's bottom screen, the strip above the map kept for the scoreboard (up to 5 rows). */
-  const mapReserve = () => (split && settings.scoreboard ? boardReserve(split.bottom, Math.min(BOARD_SMALL_ROWS, teamSize)) : 0);
+  /**
+   * DS mode's liquid glass: wherever a button sits or a thumb touches on the bottom screen, the map shows through a
+   * lens instead of being covered.
+   */
+  const lens = new GlassLens(map);
+  /**
+   * Color a thumb button. Over DS mode's full screen map its solid colors turn to tinted glass, so the map shows
+   * through; the cooldown sweeps keep their shape.
+   */
+  const paintBtn = (b: HTMLElement, bg: string) => {
+    b.dataset.bg = bg;
+    b.style.background = split ? glassBg(bg) : bg;
+  };
   /**
    * Size the map for the layout: a small one on its side in the corner, or
-   * in DS mode an upright one filling the middle of the bottom screen.
+   * in DS mode an upright one filling the whole bottom screen, the controls floating over it.
    */
   const placeMap = () => {
     if (split) {
-      const r = mapRect(split.bottom, WORLD_HALF_X / WORLD_HALF_Z, mapReserve());
+      const r = split.bottom;
+      const sp = mapSpan(r.w, r.h, WORLD_HALF_X / WORLD_HALF_Z);
+      spanX = sp.x;
+      spanZ = sp.z;
       map.width = Math.round(r.w * dpr);
       map.height = Math.round(r.h * dpr);
       Object.assign(map.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` });
@@ -1212,13 +1250,19 @@ export function createHud(controls: Controls): Hud {
         right: "auto",
         transform: "translate(0, -100%)",
       });
+      lens.place(r, dpr);
     } else {
+      spanX = spanZ = 1;
+      lens.place(null, dpr);
       map.width = MAP_W * dpr;
       map.height = MAP_H * dpr;
       map.removeAttribute("style");
       mapZoomBtn.removeAttribute("style");
     }
-    mapBg = drawMapBackground(map.width, map.height, !!split, mapFlip);
+    // The full screen map's ground is painted at 1.25 pixels a point and stretched smooth: sharp enough under the
+    // markers (which draw at full detail), and about as quick to build at a match's start as the old small map.
+    const bgScale = split ? Math.min(1, 1.25 / dpr) : 1;
+    mapBg = drawMapBackground(Math.round(map.width * bgScale), Math.round(map.height * bgScale), !!split, mapFlip);
   };
 
   // The ticker under the score: it rests on which land you're in, and news rolls in over it like a block turning.
@@ -1318,13 +1362,13 @@ export function createHud(controls: Controls): Hud {
     let h: number;
     board.classList.toggle("open", boardOpen);
     if (split) {
+      // Floating over the top of the map, clear of the button column (on the left for left handed play). Open, it
+      // drops down over the map for the few seconds it stays open.
       const b = split.bottom;
-      const r = mapRect(b, WORLD_HALF_X / WORLD_HALF_Z, mapReserve());
-      // Clear of the button column (on the left for left handed play).
       const left = settings.leftHanded ? 88 : 10;
       const right = settings.leftHanded ? 10 : 88;
-      const top = b.y + 10;
-      h = Math.max(0, r.y - top - 6);
+      const top = b.y + 8;
+      h = boardOpen ? b.h - 16 : boardReserve(b, Math.min(BOARD_SMALL_ROWS, teamSize)) - 16;
       Object.assign(board.style, { left: `${b.x + left}px`, top: `${top}px`, width: `${Math.max(0, b.w - left - right)}px`, height: "", right: "" });
       board.classList.remove("wide");
     } else {
@@ -2564,6 +2608,8 @@ export function createHud(controls: Controls): Hud {
     layout(next) {
       split = next;
       placeMap();
+      // Buttons painted for the other layout: glass on the DS bottom screen, solid otherwise.
+      for (const b of pad.querySelectorAll<HTMLElement>(".fc-btn")) if (b.dataset.bg) paintBtn(b, b.dataset.bg);
       applyLayout();
       // Turned upright on the pick screen: draw its map snapshot once the new layout is in place.
       if (refreshView) requestAnimationFrame(() => refreshView?.());
@@ -2895,7 +2941,7 @@ export function createHud(controls: Controls): Hud {
       if (me.medic) {
         const ready = me.medicCd <= 0;
         const fill = Math.round((1 - Math.min(1, me.medicCd / medicCdTotal)) * 360);
-        medicBtn.style.background = ready ? "#3cbf7a" : `conic-gradient(#3cbf7a ${fill}deg, #8fa3b8 ${fill}deg)`;
+        paintBtn(medicBtn, ready ? "#3cbf7a" : `conic-gradient(#3cbf7a ${fill}deg, #8fa3b8 ${fill}deg)`);
         setText(medicLabel, ready ? "FLAG" : String(Math.ceil(me.medicCd)));
         medicBtn.style.opacity = ready ? "1" : "0.75";
       }
@@ -2943,7 +2989,7 @@ export function createHud(controls: Controls): Hud {
                       : "TURRET"
                   : "<small>HEAL</small>FLAG";
         const fill = Math.round((1 - Math.min(1, left / cdMax)) * 360);
-        specialBtn.style.background = me.aaShots > 0 ? "#e8455b" : ready ? col : `conic-gradient(${col} ${fill}deg, #8fa3b8 ${fill}deg)`;
+        paintBtn(specialBtn, me.aaShots > 0 ? "#e8455b" : ready ? col : `conic-gradient(${col} ${fill}deg, #8fa3b8 ${fill}deg)`);
         // Turret up and LOCKED on: the button pulses, and a tap lets every missile go at once.
         specialBtn.classList.toggle("salvo", salvoReady);
         const html = ready ? label : `${Math.ceil(left)}s`;
@@ -2960,7 +3006,7 @@ export function createHud(controls: Controls): Hud {
         const left = Math.max(0, me.towerCd);
         const ready = left <= 0;
         const fill = Math.round((1 - Math.min(1, left / tune.towerCooldown)) * 360);
-        towerBtn.style.background = ready ? "#5b6ee1" : `conic-gradient(#5b6ee1 ${fill}deg, #8fa3b8 ${fill}deg)`;
+        paintBtn(towerBtn, ready ? "#5b6ee1" : `conic-gradient(#5b6ee1 ${fill}deg, #8fa3b8 ${fill}deg)`);
         setText(towerBtn, ready ? "TOWER" : `${Math.ceil(left)}s`);
       }
 
@@ -3044,8 +3090,8 @@ export function createHud(controls: Controls): Hud {
         badge(thr);
         thr.classList.toggle("fly", flyer || me.def.id === "mammoth" || me.def.weapon === "sniper");
       }
-      if (jumpBg !== shownJumpBg) jump.style.background = shownJumpBg = jumpBg;
-      if (thrBg !== shownThrowBg) thr.style.background = shownThrowBg = thrBg;
+      if (jumpBg !== shownJumpBg) paintBtn(jump, (shownJumpBg = jumpBg));
+      if (thrBg !== shownThrowBg) paintBtn(thr, (shownThrowBg = thrBg));
 
       const isAxo = me.def.id === "axolotl";
       const blade = !!me.def.blade;
@@ -3056,26 +3102,26 @@ export function createHud(controls: Controls): Hud {
         // The Mammoth's BLADE: held, it raises the bulldozer blade as a wall; the ring is the wall's health, and a
         // broken one counts down till it's mended.
         const left = Math.round((me.bladeHp / tune.bladeHp) * 36) * 10;
-        dive.style.background = me.bladeOn ? `conic-gradient(#ffb21f ${left}deg, #c0563a ${left}deg)` : `conic-gradient(#e89a1a ${left}deg, #8fa3b8 ${left}deg)`;
+        paintBtn(dive, me.bladeOn ? `conic-gradient(#ffb21f ${left}deg, #c0563a ${left}deg)` : `conic-gradient(#e89a1a ${left}deg, #8fa3b8 ${left}deg)`);
         dive.style.opacity = me.bladeBroken ? "0.6" : "";
         setText(dive, me.bladeBroken ? `${Math.ceil(me.bladeMendT)}s` : "BLADE");
       } else if (smoker) {
         const left = Math.max(0, me.bombCd);
         const ready = left <= 0;
         const fill = Math.round((1 - Math.min(1, left / tune.smokeReload)) * 360);
-        dive.style.background = ready ? "#7d8794" : `conic-gradient(#7d8794 ${fill}deg, #b9c3cf ${fill}deg)`;
+        paintBtn(dive, ready ? "#7d8794" : `conic-gradient(#7d8794 ${fill}deg, #b9c3cf ${fill}deg)`);
         dive.style.opacity = ready ? "1" : "0.78";
         setText(dive, ready ? "SMOKE" : `${Math.ceil(left)}s`);
       } else if (isAxo) {
         const left = Math.max(0, me.bombCd);
         const ready = left <= 0;
         const fill = Math.round((1 - Math.min(1, left / tune.healBombCooldown)) * 360);
-        dive.style.background = ready ? "#2fd48c" : `conic-gradient(#2fd48c ${fill}deg, #8fa3b8 ${fill}deg)`;
+        paintBtn(dive, ready ? "#2fd48c" : `conic-gradient(#2fd48c ${fill}deg, #8fa3b8 ${fill}deg)`);
         dive.style.opacity = ready ? "1" : "0.78";
         setText(dive, ready ? "BOMB" : `${Math.ceil(left)}s`);
       } else if (canDive) {
         const left = Math.round((me.breath / tune.diveBreath) * 360);
-        dive.style.background = `conic-gradient(#2fb5b0 ${left}deg, #8fa3b8 ${left}deg)`;
+        paintBtn(dive, `conic-gradient(#2fb5b0 ${left}deg, #8fa3b8 ${left}deg)`);
         dive.style.opacity = me.diveCd > 0 ? "0.5" : "";
         setText(dive, "DIVE");
       } else if (controls.dive) {
@@ -3105,7 +3151,7 @@ export function createHud(controls: Controls): Hud {
           const bg = left > 0 ? `conic-gradient(${col} ${fill}deg, #8fa3b8 ${fill}deg)` : col;
           if (html + bg !== shown) {
             node.innerHTML = html;
-            node.style.background = bg;
+            paintBtn(node, bg);
             badge(node);
           }
           return html + bg;
@@ -3115,7 +3161,7 @@ export function createHud(controls: Controls): Hud {
           const lit = (node: HTMLElement, html: string, col: string, shown: string): string => {
             if (html + col !== shown) {
               node.innerHTML = html;
-              node.style.background = col;
+              paintBtn(node, col);
               badge(node);
             }
             return html + col;
@@ -3159,6 +3205,7 @@ export function createHud(controls: Controls): Hud {
         }
         drawMap(mctx, mapBg, m, map.width, map.height, !!split, myName, settings.mapZoom, deathMarks, mapPings, wayGoal);
       }
+      if (split) lens.frame(dt, c.stick, pad, mapTick === 0);
 
       if (vigTimer > 0) {
         vigTimer -= dt;
@@ -3991,11 +4038,22 @@ function animalTile(a: AnimalDef, parent: HTMLElement): HTMLElement {
  * When `flip` is true (local player is canonical Team 1), the map rotates 180°
  * purely in presentation so your homeland still sits on the left/bottom.
  */
+/** A button's background as tinted glass: every solid #rrggbb in it made see-through. */
+export function glassBg(bg: string, alpha = 0.48): string {
+  return bg.replace(/#([0-9a-f]{6})\b/gi, (_, h: string) => `rgba(${parseInt(h.slice(0, 2), 16)},${parseInt(h.slice(2, 4), 16)},${parseInt(h.slice(4, 6), 16)},${alpha})`);
+}
+
+/**
+ * On DS mode's bottom screen the map fills the whole screen, so it shows more than the island: this many times the
+ * island's width across and its length along (see ds.ts mapSpan). Both 1 for the corner map.
+ */
+let spanX = 1;
+let spanZ = 1;
 function mapAt(x: number, z: number, w: number, h: number, upright: boolean, flip = false): [number, number] {
   const sx = flip ? -x : x;
   const sz = flip ? -z : z;
-  const u = sx / (2 * WORLD_HALF_X);
-  const v = sz / (2 * WORLD_HALF_Z);
+  const u = sx / (2 * WORLD_HALF_X * (upright ? spanX : 1));
+  const v = sz / (2 * WORLD_HALF_Z * (upright ? spanZ : 1));
   return upright ? [(0.5 + u) * w, (0.5 + v) * h] : [(0.5 - v) * w, (0.5 + u) * h];
 }
 
@@ -4010,14 +4068,24 @@ function drawMapBackground(w: number, h: number, upright: boolean, flip = false)
   const grass = rgb(P.grassLow);
   const sand = rgb(P.sand);
   const sea = rgb(P.waterShallow);
+  const deep = rgb(P.waterDeep);
   const sign = flip ? -1 : 1;
+  const kx = upright ? spanX : 1;
+  const kz = upright ? spanZ : 1;
   for (let py = 0; py < h; py++) {
     for (let px = 0; px < w; px++) {
-      const z = (upright ? py / h - 0.5 : 0.5 - px / w) * 2 * WORLD_HALF_Z * sign;
-      const x = (upright ? px / w - 0.5 : py / h - 0.5) * 2 * WORLD_HALF_X * sign;
+      const z = (upright ? py / h - 0.5 : 0.5 - px / w) * 2 * WORLD_HALF_Z * kz * sign;
+      const x = (upright ? px / w - 0.5 : py / h - 0.5) * 2 * WORLD_HALF_X * kx * sign;
       const i = (py * w + px) * 4;
       const g = groundHeight(x, z);
       let [r, gr, b] = onBridge(x, z) ? [201, 154, 104] : g > 0.9 ? grass : g > 0 ? sand : sea;
+      // The open sea round the island on the full screen map darkens with depth, so the coast reads at a glance.
+      if (g <= 0 && (kx > 1 || kz > 1)) {
+        const k = Math.min(0.7, -g / 6);
+        r = Math.round(r + (deep[0] - r) * k);
+        gr = Math.round(gr + (deep[1] - gr) * k);
+        b = Math.round(b + (deep[2] - b) * k);
+      }
       const rd = roadStrength(x, z);
       if (rd > 0.15 && g > 0.2) {
         const k = Math.min(0.65, rd * 0.65);
@@ -4192,7 +4260,7 @@ function drawMap(
   // Axolotl Healing Flags as mint green circles + white cross.
   for (const hf of m.healFlags) {
     const [x, y] = at(hf.x, hf.z);
-    const rad = Math.max(4 * s, (hf.radius / (2 * WORLD_HALF_Z)) * Math.max(w, h) * zScale);
+    const rad = Math.max(4 * s, hf.radius * (upright ? h / (2 * WORLD_HALF_Z * spanZ) : Math.max(w, h) / (2 * WORLD_HALF_Z)) * zScale);
     ctx.beginPath();
     ctx.arc(x, y, rad, 0, Math.PI * 2);
     ctx.fillStyle = "rgba(62, 224, 156, 0.22)";
@@ -4229,7 +4297,7 @@ function drawMap(
     for (let i = 0; i < held; i++) ctx.fillRect(bx - 6 * s + (i % 5) * 2.6 * s, by + (vt === 0 ? 7 : -9) * s - Math.floor(i / 5) * 2.6 * s, 2 * s, 2 * s);
   }
   // Conquest Control capture points (capture zone ring, live progress arc, and spawn selection halo).
-  const pxPerMeter = ((upright ? w : h) / (2 * WORLD_HALF_X)) * zScale;
+  const pxPerMeter = ((upright ? w : h) / (2 * WORLD_HALF_X * (upright ? spanX : 1))) * zScale;
   for (let i = 0; i < m.controlFlags.length; i++) {
     const cf = m.controlFlags[i];
     const [cx, cy] = at(cf.x, cf.z);
