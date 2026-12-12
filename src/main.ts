@@ -14,7 +14,8 @@ import { type Mood, buzz, distanceGain, moodTone, music, setRushWind, setWeather
 import { Contrails, Rush, WINGTIPS, coldness, contrailStrength, diveRush, smooth } from "./contrail";
 import { Fx } from "./fx";
 import { Surface, TireCoat, Tracks, sprayStyle, wheelThrow } from "./spray";
-import { DustPuffs, DustRings, SPIN_WRAP } from "./wash";
+import { DustPuffs, DustRings, RingKind, SPIN_WRAP } from "./wash";
+import { WAKE_WRAP, Wakes } from "./wake";
 import { type SmokeCloud, SmokeScreens } from "./smoke";
 import { type DailyResult, type DeathMark, type FeedLine, type MatchStats, type TitleDaily, createHud } from "./hud";
 import { shortName, streakTitle } from "./streaks";
@@ -299,6 +300,8 @@ const tracks = new Tracks(scene);
 const dustRings = new DustRings(scene);
 /** The soft clouds of dust they blow out (see rotorWash). */
 const dustPuffs = new DustPuffs(scene);
+/** The streaks of churned white water low flyers leave on the sea (see jetWash); made now so the warm-up covers them. */
+const wakes = new Wakes(scene, new THREE.Color("#eaf9fb"));
 /** The scene's light on blown dust this frame (see World.light). */
 const dustLight = new THREE.Color(1, 1, 1);
 /** Tank Turtle smoke screens (see smoke.ts). */
@@ -363,6 +366,8 @@ interface PlayerView {
   rotorPow?: number;
   /** Whether a helicopter was down on its skids last frame, for the puff of dust as it touches down. */
   washLanded?: boolean;
+  /** A low flyer's last wake mark on the water (x, z, time, strength, distance along), NaN when not over water (see waterWake). */
+  wakeAt?: Float32Array;
   /** Snow, sand or mud built up on its tires (wheeled rides only). */
   coat: TireCoat | null;
   /** Spring speeds for the bank, lean and squash, so they overshoot and settle. */
@@ -2374,6 +2379,7 @@ function syncViews(t: number, dt: number): void {
   dustLight.setRGB(dustLight.r ** 0.8, dustLight.g ** 0.8, dustLight.b ** 0.8, THREE.LinearSRGBColorSpace);
   dustRings.light.copy(dustLight);
   dustPuffs.light.copy(dustLight);
+  wakes.light.copy(dustLight);
   dustRings.begin();
   smokeList.length = 0;
   for (const p of match.players) {
@@ -2489,7 +2495,14 @@ function syncViews(t: number, dt: number): void {
     if (isHeli(p.def)) {
       // A helicopter's downwash blasts the ground under it (see rotorWash).
       if (near && !brokenDown && p.out <= 0) rotorWash(v, p, at, dist, dt);
-      else v.treads.fill(NaN);
+      else {
+        v.treads.fill(NaN);
+        v.wakeAt?.fill(NaN);
+      }
+    } else if (flies(p.def)) {
+      // A plane skimming the sea roughs it up under it and leaves a wake (see jetWash).
+      if (near && !brokenDown && p.out <= 0) jetWash(v, p, at, dist, dt);
+      else v.wakeAt?.fill(NaN);
     } else if (r.wheels.length) {
       if (near && !brokenDown) wheelSpray(v, p, at, dist, dt);
       else v.treads.fill(NaN);
@@ -3063,6 +3076,7 @@ function rotorWash(v: PlayerView, p: Match["players"][number], at: { x: number; 
   v.washLanded = p.onSurface;
   if (s <= 0.02) {
     v.treads.fill(NaN);
+    v.wakeAt?.fill(NaN);
     return;
   }
   const wet = match.weather.rain > 0.15 && match.world.liquid !== "lava";
@@ -3084,9 +3098,15 @@ function rotorWash(v: PlayerView, p: Match["players"][number], at: { x: number; 
     if (kind === Surface.Grass) {
       // The grass under it pressed flat and shining in bands that roll outward, a little wider than the dust.
       grassSheen.set(match.world.palette.grassLow).lerp(WHITE_SRGB, 0.3);
-      dustRings.add(at.x, gy, at.z, washNormal, radius * 1.45, Math.min(1, s) * 0.9, v.washSpin, grassSheen, true);
+      dustRings.add(at.x, gy, at.z, washNormal, radius * 1.45, Math.min(1, s) * 0.9, v.washSpin, grassSheen, RingKind.Grass);
+    }
+    if (water) {
+      // Ripples running out over the sea round the spray, and a wake behind it as it moves.
+      dustRings.add(at.x, gy, at.z, washNormal, radius * 1.6, Math.min(1, s) * 0.85, v.washSpin, WAKE_COLOR, RingKind.Water);
+      waterWake(v, at.x, at.z, radius * 0.9, Math.min(1, s) * Math.min(1, Math.hypot(p.sx, p.sz) / 3));
     }
   }
+  if (!water || match.world.liquid === "lava") v.wakeAt?.fill(NaN);
   // The trail of blown ground: a strip as wide as the circle's middle, stronger the lower it flies.
   if (dist < 40 && style.track !== null) {
     if (Number.isNaN(v.treads[0])) {
@@ -3150,6 +3170,93 @@ function rotorWash(v: PlayerView, p: Match["players"][number], at: { x: number; 
     fx.spray(at.x + ca * r0, gy + 0.12, at.z + sa * r0, ca * out + p.sx * 0.3, 0.6 + Math.random() * 1.2 * s, sa * out + p.sz * 0.3, 0.5, sprayColor, size, water ? 6 : 3, 2.2, water ? 0.55 : 0.7 + s * 0.3, gy - 0.4);
   }
 }
+/** A plane's jet wash reaches the water from this high (m over it): at its lowest cruise it is in full. */
+const JET_REACH = 7;
+/** A wake is laid in pieces this far apart (m). */
+const WAKE_STEP = 1.2;
+
+/** Lay the wake behind a flyer low over water: a piece from its last mark to (x, z) once it has moved far enough. */
+function waterWake(v: PlayerView, x: number, z: number, width: number, strength: number): void {
+  // The last mark: x, z, when (the wake's clock), how strong, and how far along the wake (for its streaks).
+  const w = (v.wakeAt ??= new Float32Array(5).fill(NaN));
+  if (Number.isNaN(w[0])) {
+    // A new wake starts its streaks anywhere in the pattern, so no two look alike.
+    if (strength > 0.02) w.set([x, z, wakes.time, strength, Math.random() * WAKE_WRAP]);
+    return;
+  }
+  const dx = x - w[0];
+  const dz = z - w[1];
+  const d2 = dx * dx + dz * dz;
+  if (d2 < WAKE_STEP * WAKE_STEP) return;
+  // A jump (respawn, a long frame) starts a new streak instead of drawing one across the sea.
+  if (d2 >= 36 || strength <= 0.02) {
+    w.fill(NaN);
+    if (strength > 0.02) w.set([x, z, wakes.time, strength, Math.random() * WAKE_WRAP]);
+    return;
+  }
+  const along = wakes.stamp(w[0], w[1], w[2], w[3], x, z, WATER_Y, width, strength, w[4]);
+  w.set([x, z, wakes.time, strength, along]);
+}
+
+/**
+ * A plane's jet wash on the sea as it skims low: a frothy, rippling patch blown out behind it, a long streaky wake of
+ * churned white water along its path, a stream of mist hanging over it, two plumes of spray thrown out to the sides
+ * and droplets kicked up behind. All of it stronger the lower and faster it
+ * flies, gone by JET_REACH up. Fewer bits farther from the camera, on Low graphics and with Calm effects.
+ */
+function jetWash(v: PlayerView, p: Match["players"][number], at: { x: number; y: number; z: number; h: number }, dist: number, dt: number): void {
+  if (match.world.liquid === "lava" || p.onSurface || !isWater(at.x, at.z)) {
+    v.wakeAt?.fill(NaN);
+    return;
+  }
+  const over = at.y - WATER_Y;
+  const pace = Math.min(1, Math.abs(p.speed) / p.def.airSpeed);
+  const s = Math.max(0, Math.min(1, (JET_REACH - over) / (JET_REACH - tune.flyHeight))) * (0.35 + 0.65 * pace);
+  if (s <= 0.03) {
+    v.wakeAt?.fill(NaN);
+    return;
+  }
+  const sinH = Math.sin(at.h);
+  const cosH = Math.cos(at.h);
+  // The blown patch sits just behind it, longer the faster it goes, its ripples rolling out.
+  const radius = 1 + 2.2 * s;
+  v.washSpin = ((v.washSpin ?? 0) + dt * (3 + 5 * s)) % SPIN_WRAP;
+  dustRings.add(at.x - sinH * radius * 0.2, WATER_Y, at.z - cosH * radius * 0.2, UP, radius, s * 0.9, v.washSpin, WAKE_COLOR, RingKind.Water, at.h, 1 + 0.8 * pace);
+  waterWake(v, at.x - sinH * 0.5, at.z - cosH * 0.5, 1.4 + 3 * s, s);
+  const cloud = fx.amount * Math.max(0, 1 - dist / 60) * Math.max(0, 1 - dustPuffs.load * 0.7);
+  // A stream of mist left hanging over the wake: soft clouds laid behind it that barely move, swelling and slowly
+  // rising as it flies on, so they string out into a misty trail.
+  const wantMist = (10 + 16 * s) * s * cloud * dt;
+  let m = Math.floor(wantMist) + (Math.random() < wantMist % 1 ? 1 : 0);
+  for (; m > 0; m--) {
+    const back = 0.5 + Math.random() * 2;
+    const side = (Math.random() - 0.5) * radius;
+    puffColor.copy(WAKE_COLOR).multiplyScalar(0.94 + Math.random() * 0.12);
+    dustPuffs.add(at.x - sinH * back + cosH * side, WATER_Y + 0.05, at.z - cosH * back - sinH * side, p.sx * 0.2 + cosH * side * 0.6, 0.25 + Math.random() * 0.35, p.sz * 0.2 - sinH * side * 0.6, 0.8, 2.2 + 2.6 * s, 1.8 + Math.random(), 0.42 * s, puffColor);
+  }
+  // Two plumes of spray thrown out to either side and streaming away behind it, like a speedboat's.
+  const wantPlume = (6 + 8 * s) * s * pace * cloud * dt;
+  let q = Math.floor(wantPlume) + (Math.random() < wantPlume % 1 ? 1 : 0);
+  for (; q > 0; q--) {
+    const side = Math.random() < 0.5 ? -1 : 1;
+    const out = (2 + 2 * s) * (0.8 + Math.random() * 0.4) * side;
+    const r0 = radius * 0.5 * side;
+    puffColor.copy(WAKE_COLOR).multiplyScalar(0.96 + Math.random() * 0.08);
+    dustPuffs.add(at.x - sinH * 0.8 + cosH * r0, WATER_Y + 0.1, at.z - cosH * 0.8 - sinH * r0, p.sx * 0.3 + cosH * out, 1.2 + s * Math.random(), p.sz * 0.3 - sinH * out, 0.5, 1.6 + 1.4 * s, 1 + Math.random() * 0.5, 0.55 * s, puffColor);
+  }
+  // Droplets kicked up behind and out to the sides.
+  const amount = fx.amount * Math.max(0, 1 - dist / 45) * Math.max(0, 1 - fx.load * 0.8);
+  const want = 36 * s * pace * amount * dt;
+  let n = Math.floor(want) + (Math.random() < want % 1 ? 1 : 0);
+  for (; n > 0; n--) {
+    // Mostly out along the two plumes.
+    const side = (Math.random() < 0.5 ? -1 : 1) * (0.5 + Math.random() * 0.5);
+    const out = (1.2 + 2 * s) * side;
+    sprayColor.copy(WAKE_COLOR).multiply(dustLight).multiplyScalar(0.9 + Math.random() * 0.2);
+    fx.spray(at.x - sinH * 1.2 + cosH * side * 0.6, WATER_Y + 0.1, at.z - cosH * 1.2 - sinH * side * 0.6, p.sx * 0.45 + cosH * out, 2.5 + 3.5 * s * Math.random(), p.sz * 0.45 - sinH * out, 0.5, sprayColor, 0.16 + 0.1 * s, 6, 1.6, 0.7, WATER_Y - 0.4);
+  }
+}
+
 const WHITE_LINEAR = new THREE.Color().setHex(0xffffff, THREE.LinearSRGBColorSpace);
 const washColor = new THREE.Color();
 const puffColor = new THREE.Color();
@@ -3880,12 +3987,14 @@ function frame(now: number): void {
     tracks.clear();
     contrails.clear();
     dustPuffs.clear();
+    wakes.clear();
     exhaust.clear();
     tracksOn = world;
   }
   syncViews(t, Math.max(dt, 1 / 240));
   fx.update(dt);
   dustPuffs.update(dt);
+  wakes.update(dt);
   tracks.update(dt);
   airFx(dt, me);
   exhaust.amount = fx.amount;

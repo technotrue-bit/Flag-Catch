@@ -5,7 +5,8 @@
  * rotor, wide and thick right down low, shrinking and fading as it climbs. One instanced quad per helicopter, lying on
  * the ground and tilted to the slope, drawn by a small shader (no texture): a faint haze in the middle and a thicker,
  * lumpy band further out whose billows roll outward. Over grass a second ring shows the grass pressed flat: pale bands
- * rolling outward, as downwash does to a lawn.
+ * rolling outward, as downwash does to a lawn. Over water it is a frothy patch with rings of ripples running out, also
+ * blown by a plane's jet wash as it skims the sea (stretched out behind it).
  *
  * DustPuffs: soft clouds of dust thrown out from under it that swell, drift and thin away.
  *
@@ -81,7 +82,13 @@ void main() {
   vec2 p = vec2((atan(vUv.y, vUv.x) / 6.2831853 + 0.5) * 9.0, d * 3.0 - vSpin * 0.25);
   float n = washNoise(p, vec2(9.0, 8.0)) * 0.65 + washNoise(p * 2.0 + vec2(0.0, 3.0), vec2(18.0, 16.0)) * 0.35;
   float alpha;
-  if (vKind > 0.5) {
+  if (vKind > 1.5) {
+    // Water: the blast flattens a patch of frothy, roughed-up water right under it, and rings of ripples run out
+    // from it (13 pass in one turn, so they meet up at the wrap), broken up where the billows are thin.
+    float ripples = smoothstep(0.55, 1.0, sin(d * 22.0 - vSpin * 2.5525440));
+    float froth = (1.0 - smoothstep(0.0, 0.5, d)) * (0.4 + 0.6 * smoothstep(0.3, 0.8, n));
+    alpha = (ripples * (0.35 + 0.65 * n) * smoothstep(0.12, 0.4, d) * (1.0 - smoothstep(0.55, 1.0, d)) * 0.7 + froth * 0.55);
+  } else if (vKind > 0.5) {
     // Grass pressed flat by the blast catches the light: soft pale bands that roll outward from under the rotor
     // (11 of them pass in one turn, so they too meet up at the wrap), broken up by the billows, fading toward the edge.
     float waves = 0.5 + 0.5 * sin(d * 15.0 - vSpin * 2.1598449);
@@ -103,6 +110,10 @@ function washUniforms(): { [k: string]: THREE.IUniform } {
   return THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uLight: { value: new THREE.Color(1, 1, 1) } }]);
 }
 
+/** What a ring shows: blown dust, grass pressed flat, or water roughed up with ripples running out. */
+export const RingKind = { Dust: 0, Grass: 1, Water: 2 } as const;
+export type RingKind = (typeof RingKind)[keyof typeof RingKind];
+
 export class DustRings {
   /** The scene's light on the dust (see World.light): set it once a frame. */
   readonly light: THREE.Color;
@@ -113,6 +124,7 @@ export class DustRings {
   private kind: THREE.InstancedBufferAttribute;
   private dummy = new THREE.Object3D();
   private up = new THREE.Vector3(0, 1, 0);
+  private yaw = new THREE.Quaternion();
   private n = 0;
 
   constructor(scene: THREE.Scene) {
@@ -156,20 +168,22 @@ export class DustRings {
   /**
    * One ring `radius` across centered at (x, y, z) on ground whose slope's normal is `normal`, `fade` 0 to 1
    * (how thick the dust is), `spin` the billows' roll (0 to SPIN_WRAP), `col` the dust's color as it would be in full
-   * midday light. `grass`: instead of dust, the sheen of grass blown flat, in bands rolling outward.
+   * midday light. `kind`: dust, the sheen of grass blown flat, or roughed-up water with ripples running out. `heading`
+   * turns it about the normal and `stretch` draws it that many times longer along the heading (a fast flyer's wash).
    */
-  add(x: number, y: number, z: number, normal: THREE.Vector3, radius: number, fade: number, spin: number, col: THREE.Color, grass = false): void {
+  add(x: number, y: number, z: number, normal: THREE.Vector3, radius: number, fade: number, spin: number, col: THREE.Color, kind: RingKind = RingKind.Dust, heading = 0, stretch = 1): void {
     if (this.n >= MAX || fade <= 0.01) return;
     const i = this.n++;
     const d = this.dummy;
     d.position.set(x, y + 0.06, z);
     d.quaternion.setFromUnitVectors(this.up, normal);
-    d.scale.setScalar(radius);
+    if (heading !== 0) d.quaternion.multiply(this.yaw.setFromAxisAngle(this.up, heading));
+    d.scale.set(radius, 1, radius * stretch);
     d.updateMatrix();
     this.mesh.setMatrixAt(i, d.matrix);
     this.fade.setX(i, Math.min(1, fade));
     this.spin.setX(i, spin);
-    this.kind.setX(i, grass ? 1 : 0);
+    this.kind.setX(i, kind);
     // Linear, as the scene's lights work; the shader turns it into the screen's colors at the end.
     this.color.setXYZ(i, col.r, col.g, col.b);
   }
@@ -193,7 +207,8 @@ export class DustRings {
   }
 }
 
-const PUFFS = 72;
+/** Puffs at once for every flyer together (helicopter dust and the mist off the sea behind planes). */
+const PUFFS = 128;
 
 const PUFF_VERT = /* glsl */ `
 #include <fog_pars_vertex>
