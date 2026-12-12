@@ -207,7 +207,8 @@ export class DustRings {
   }
 }
 
-const PUFFS = 72;
+/** Puffs at once for every flyer together (helicopter dust and the mist off the sea behind planes). */
+const PUFFS = 128;
 
 const PUFF_VERT = /* glsl */ `
 #include <fog_pars_vertex>

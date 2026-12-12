@@ -13,9 +13,16 @@ import * as THREE from "three";
 import { decal } from "./decal";
 
 /** Pieces of wake kept at once, for every flyer together; the oldest is reused first. */
-export const WAKE_MAX = 160;
+export const WAKE_MAX = 240;
 /** How long a piece of wake takes to fade away (s). */
-export const WAKE_LIFE = 3.2;
+export const WAKE_LIFE = 5;
+/**
+ * The distance along a wake (m) that pieces carry for its streaks wraps back to 0 past this: the streak pattern repeats
+ * exactly over it (STREAK_LEN m per noise cell), so the wrap never shows, and the numbers stay small for a phone.
+ */
+export const WAKE_WRAP = 384;
+/** How long one streak cell is along the wake (m). */
+const STREAK_LEN = 6;
 
 const VERT = /* glsl */ `
 #include <fog_pars_vertex>
@@ -24,6 +31,9 @@ uniform float uTime;
 // so the wake spreads and fades smoothly along its length with no seam where they meet.
 attribute vec2 aBorn;
 attribute vec2 aStrength;
+// How far along its wake each end lies (m), for the streaks running down it.
+attribute vec2 aDist;
+varying float vAlong;
 varying vec2 vUv;
 varying vec2 vWorld;
 varying float vAge;
@@ -35,6 +45,7 @@ void main() {
   float age = clamp((uTime - mix(aBorn.x, aBorn.y, k)) / ${WAKE_LIFE.toFixed(2)}, 0.0, 1.0);
   vAge = age;
   vStrength = mix(aStrength.x, aStrength.y, k);
+  vAlong = mix(aDist.x, aDist.y, k) / ${STREAK_LEN.toFixed(1)};
   vec3 p = position;
   // Narrow where it was just laid, spreading out as it ages.
   p.x *= mix(0.4, 1.0, sqrt(age));
@@ -54,6 +65,7 @@ varying vec2 vUv;
 varying vec2 vWorld;
 varying float vAge;
 varying float vStrength;
+varying float vAlong;
 #include <fog_pars_fragment>
 float wakeHash(vec2 p) {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -64,6 +76,17 @@ float wakeNoise(vec2 p) {
   f = f * f * (3.0 - 2.0 * f);
   return mix(mix(wakeHash(i), wakeHash(i + vec2(1.0, 0.0)), f.x), mix(wakeHash(i + vec2(0.0, 1.0)), wakeHash(i + vec2(1.0, 1.0)), f.x), f.y);
 }
+// Like wakeNoise, but repeating every per cells, so the streaks meet themselves where the distance wraps.
+float wakeNoiseP(vec2 p, vec2 per) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  float a = wakeHash(mod(i, per));
+  float b = wakeHash(mod(i + vec2(1.0, 0.0), per));
+  float c = wakeHash(mod(i + vec2(0.0, 1.0), per));
+  float d = wakeHash(mod(i + vec2(1.0, 1.0), per));
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
 void main() {
   float across = abs(vUv.x);
   // Churned foam down the middle, gone soonest; two lines out at the sides that last longer.
@@ -71,7 +94,12 @@ void main() {
   float lines = (1.0 - smoothstep(0.0, 0.22, abs(across - 0.76))) * smoothstep(0.0, 0.25, vAge) * (1.0 - vAge);
   // Broken up into bubbles and streaks that drift a little, fixed to the water, so pieces join without a seam.
   float n = wakeNoise(vWorld * 1.3 + vec2(uTime * 0.15, 0.0)) * 0.6 + wakeNoise(vWorld * 3.1 - vec2(0.0, uTime * 0.2)) * 0.4;
-  float foam = churn * (0.55 + 0.45 * n) + lines * smoothstep(0.2, 0.7, n);
+  // Long streaks of foam running down the wake, a dozen or so lanes across, drawn out thinner as it ages.
+  vec2 per = vec2(64.0, ${(WAKE_WRAP / STREAK_LEN).toFixed(1)});
+  float lane = vUv.x * 7.0 + 32.0;
+  float st = wakeNoiseP(vec2(lane, vAlong), per) * 0.65 + wakeNoiseP(vec2(lane * 2.3 + 5.0, vAlong * 2.0), per * vec2(1.0, 2.0)) * 0.35;
+  float streaks = smoothstep(0.42 + 0.2 * vAge, 0.85, st) * (1.0 - smoothstep(0.55, 1.0, across)) * (1.0 - vAge);
+  float foam = churn * (0.4 + 0.35 * n + 0.45 * st) + streaks * (0.5 + 0.5 * n) * 0.9 + lines * smoothstep(0.2, 0.7, n) * (0.6 + 0.6 * st);
   // The newest bit comes in quickly rather than popping on.
   float rise = smoothstep(0.0, 0.03, vAge);
   gl_FragColor = vec4(uFoam * uLight, min(1.0, foam * rise * vStrength * 1.4));
@@ -86,6 +114,7 @@ export class Wakes {
   readonly mesh: THREE.InstancedMesh;
   private born: THREE.InstancedBufferAttribute;
   private strength: THREE.InstancedBufferAttribute;
+  private dist: THREE.InstancedBufferAttribute;
   private clock: THREE.IUniform<number>;
   private dummy = new THREE.Object3D();
   private next = 0;
@@ -101,9 +130,11 @@ export class Wakes {
     geo.deleteAttribute("normal");
     this.born = new THREE.InstancedBufferAttribute(new Float32Array(WAKE_MAX * 2).fill(-1e9), 2);
     this.strength = new THREE.InstancedBufferAttribute(new Float32Array(WAKE_MAX * 2), 2);
-    for (const a of [this.born, this.strength]) a.setUsage(THREE.DynamicDrawUsage);
+    this.dist = new THREE.InstancedBufferAttribute(new Float32Array(WAKE_MAX * 2), 2);
+    for (const a of [this.born, this.strength, this.dist]) a.setUsage(THREE.DynamicDrawUsage);
     geo.setAttribute("aBorn", this.born);
     geo.setAttribute("aStrength", this.strength);
+    geo.setAttribute("aDist", this.dist);
     const uniforms = THREE.UniformsUtils.merge([
       THREE.UniformsLib.fog,
       { uLight: { value: new THREE.Color(1, 1, 1) }, uFoam: { value: foam.clone() }, uTime: { value: 0 } },
@@ -140,13 +171,16 @@ export class Wakes {
   /**
    * A stretch of wake on the water at height `y` from (x0, z0), laid at `t0` (see time) with strength `s0`, to
    * (x1, z1) laid now with `strength`, `width` m across once it has spread. Strengths are 0 to 1 (how hard the water
-   * was churned).
+   * was churned). `d0` is how far along its wake the start lies (0 to WAKE_WRAP); returns the same for the end, to pass
+   * as the next piece's `d0`.
    */
-  stamp(x0: number, z0: number, t0: number, s0: number, x1: number, z1: number, y: number, width: number, strength: number): void {
+  stamp(x0: number, z0: number, t0: number, s0: number, x1: number, z1: number, y: number, width: number, strength: number, d0 = 0): number {
     const dx = x1 - x0;
     const dz = z1 - z0;
     const len = Math.sqrt(dx * dx + dz * dz);
-    if (len < 0.05 || Math.max(s0, strength) <= 0.02) return;
+    // Past the wrap the end keeps counting on (the shader's streaks repeat over WAKE_WRAP), so this piece has no jump.
+    const d1 = d0 + len;
+    if (len < 0.05 || Math.max(s0, strength) <= 0.02) return d1 % WAKE_WRAP;
     const i = this.next;
     this.next = (this.next + 1) % WAKE_MAX;
     this.used = Math.max(this.used, i + 1);
@@ -159,10 +193,13 @@ export class Wakes {
     this.mesh.setMatrixAt(i, d.matrix);
     this.born.setXY(i, Math.min(t0, this.now), this.now);
     this.strength.setXY(i, Math.min(1, s0), Math.min(1, strength));
+    this.dist.setXY(i, d0, d1);
+    this.dist.needsUpdate = true;
     this.last = this.now;
     this.mesh.instanceMatrix.needsUpdate = true;
     this.born.needsUpdate = true;
     this.strength.needsUpdate = true;
+    return d1 % WAKE_WRAP;
   }
 
   update(dt: number): void {
