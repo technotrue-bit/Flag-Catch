@@ -150,6 +150,15 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
    over Item to make room. */
 .fc-roll,.fc-loop{width:62px;height:62px;right:max(142px,calc(var(--fc-sa-right) + 132px));font-size:12px;flex-direction:column;line-height:1;display:none}
 .fc-roll b,.fc-loop b{font-size:19px;line-height:.95}
+.fc-coverbtn{width:70px;height:70px;right:max(222px,calc(var(--fc-sa-right) + 212px));bottom:max(28px,calc(var(--fc-sa-bottom) + 18px));background:#3d8bff;font-size:12px;flex-direction:column;line-height:1;display:none;animation:fccover 1.1s ease-in-out infinite alternate}
+.fc-coverbtn.up{bottom:max(188px,calc(var(--fc-sa-bottom) + 178px))}
+.fc-coverbtn b{font-size:18px;line-height:1}
+.fc-coverbtn.go{animation:none;background:#1d5fc4}
+@keyframes fccover{from{box-shadow:0 0 0 0 rgba(61,139,255,.7)}to{box-shadow:0 0 0 9px rgba(61,139,255,0)}}
+.fc-big .fc-coverbtn{width:76px;height:76px;right:max(248px,calc(var(--fc-sa-right) + 238px));bottom:max(30px,calc(var(--fc-sa-bottom) + 20px))}
+.fc-big .fc-coverbtn.up{bottom:max(196px,calc(var(--fc-sa-bottom) + 186px))}
+.fc-ds .fc-coverbtn,.fc-ds .fc-big .fc-coverbtn,.fc-ds .fc-coverbtn.up{width:54px;height:54px;right:20px;bottom:176px;top:auto;font-size:10px;background:rgba(61,139,255,.6)}
+.fc-ds .fc-coverbtn b{font-size:14px}
 .fc-roll{bottom:max(120px,calc(var(--fc-sa-bottom) + 110px));background:#4a9be0}
 .fc-loop{bottom:max(192px,calc(var(--fc-sa-bottom) + 182px));background:#8a74d6}
 .fc-pad.air .fc-roll,.fc-pad.air .fc-loop{display:flex}
@@ -1490,6 +1499,9 @@ export function createHud(controls: Controls): Hud {
   // Flyers only: a barrel roll (shots slip past) and a loop (a backflip up and over, to shake a chaser).
   const rollBtn = el("div", "fc-btn fc-roll fly", pad);
   const loopBtn = el("div", "fc-btn fc-loop fly", pad);
+  // Near a teammate's raised Mammoth blade (on the ground): COVER, in ROLL's slot by JUMP, takes you round behind it.
+  const coverBtn = el("div", "fc-btn fc-coverbtn", pad);
+  coverBtn.innerHTML = "<b>&#x1F6E1;&#xFE0E;</b>COVER";
   let shownRoll = "";
   let shownLoop = "";
   // A helicopter's two buttons are held UP (where LOOP is) and DOWN (where ROLL is) instead: it rises and sinks.
@@ -1592,6 +1604,7 @@ export function createHud(controls: Controls): Hud {
   press(towerBtn, () => (controls.towerQueued = true), () => {});
   press(dive, () => controls.setButtonDive(true), () => controls.setButtonDive(false));
   press(item, () => (controls.itemQueued = true), () => {});
+  press(coverBtn, () => (controls.rollQueued = 2), () => {});
   press(
     rollBtn,
     () => (heliPad ? controls.setButtonLift(-1) : (controls.rollQueued = 2)),
@@ -1634,6 +1647,7 @@ export function createHud(controls: Controls): Hud {
     [item, "item"],
     [dive, "dive"],
     [rollBtn, "roll"],
+    [coverBtn, "roll"],
     [loopBtn, "loop"],
     [boostBtn, "dive"],
     [medicBtn, "plant"],
@@ -3107,10 +3121,14 @@ export function createHud(controls: Controls): Hud {
         me.out <= 0 &&
         !me.def.blade &&
         !flies(me.def) &&
-        m.players.some((o) => o.bladeOn && o.team === me.team && o.out <= 0 && o !== me && Math.hypot(o.x - me.x, o.z - me.z) < 12);
+        m.players.some((o) => o.bladeOn && o.team === me.team && o.out <= 0 && o !== me && Math.hypot(o.x - me.x, o.z - me.z) < tune.coverCall);
       coverPill.classList.toggle("show", inCover || nearCover);
       coverPill.classList.toggle("in", inCover);
-      const coverText = inCover ? "IN COVER" : "SHIELD UP · GET BEHIND IT";
+      coverBtn.style.display = nearCover && !me.diving ? "flex" : "none";
+      coverBtn.classList.toggle("go", me.coverGoT > 0);
+      // A medic's flag button has that slot: COVER sits up over SPECIAL instead.
+      coverBtn.classList.toggle("up", me.medic);
+      const coverText = inCover ? "IN COVER" : "SHIELD UP · TAP COVER";
       if ((inCover || nearCover) && coverPill.textContent !== coverText) coverPill.textContent = coverText;
       const isAxo = me.def.id === "axolotl";
       const blade = !!me.def.blade;

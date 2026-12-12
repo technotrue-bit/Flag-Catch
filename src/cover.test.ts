@@ -198,4 +198,44 @@ describe("cover behind the Dozer Mammoth's raised blade", () => {
     applySnap(json, snap, snap, 1, other.id);
     expect(json.fires.filter((f) => f.style === "grenade" && f.bomb).length).toBe(1);
   });
+
+  it("COVER (the ROLL slot on the ground) takes you round behind the wall by itself, even from out in front of it", () => {
+    for (const [sx, sz] of [
+      [4, 18],
+      [-7, 16],
+      [9, 6],
+    ]) {
+      const { m, mam, mate } = setup();
+      placeDry(mam, 0, 10);
+      mam.heading = 0;
+      placeDry(mate, sx, sz);
+      step(m, { ...NO_INPUT, dive: true }, () => NO_INPUT);
+      expect(coverOf(m, mate)).toBeNull();
+      step(m, { ...NO_INPUT, dive: true }, (p) => (p.id === mate.id ? { ...NO_INPUT, roll: 1 } : NO_INPUT));
+      expect(mate.coverGoT).toBeGreaterThan(0);
+      let t = 0;
+      while (!coverOf(m, mate) && t < tune.coverGoTime) {
+        step(m, { ...NO_INPUT, dive: true }, () => NO_INPUT);
+        t += 1 / 60;
+      }
+      expect(coverOf(m, mate)).toBe(mam);
+      // It settles in there.
+      for (let i = 0; i < 60; i++) step(m, { ...NO_INPUT, dive: true }, () => NO_INPUT);
+      expect(coverOf(m, mate)).toBe(mam);
+    }
+  });
+
+  it("COVER does nothing with no raised blade near, and pushing the stick away calls it off", () => {
+    const { m, mam, mate } = setup();
+    placeDry(mam, 0, 10);
+    mam.heading = 0;
+    placeDry(mate, 6, 16);
+    step(m, NO_INPUT, (p) => (p.id === mate.id ? { ...NO_INPUT, roll: 1 } : NO_INPUT));
+    expect(mate.coverGoT).toBe(0);
+    step(m, { ...NO_INPUT, dive: true }, () => NO_INPUT);
+    step(m, { ...NO_INPUT, dive: true }, (p) => (p.id === mate.id ? { ...NO_INPUT, roll: 1 } : NO_INPUT));
+    expect(mate.coverGoT).toBeGreaterThan(0);
+    step(m, { ...NO_INPUT, dive: true }, (p) => (p.id === mate.id ? { ...NO_INPUT, dirX: 1, dirZ: 1 } : NO_INPUT));
+    expect(mate.coverGoT).toBe(0);
+  });
 });

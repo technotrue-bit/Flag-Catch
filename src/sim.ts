@@ -307,6 +307,13 @@ export const tune = {
   coverArc: 1.7,
   coverReach: 3.5,
   coverPull: 3.2,
+  /**
+   * The COVER button (the ROLL slot, which only flyers use otherwise): pressed within coverCall meters of a teammate's
+   * raised blade, it steers you round to a spot behind it by itself, for up to coverGoTime seconds or until you push
+   * the stick the other way.
+   */
+  coverCall: 14,
+  coverGoTime: 4,
   /** Backing up (Reverse held): this share of top speed on the ground or in the water, and in the air. */
   reverseSpeed: 0.6,
   flyReverse: 0.4,
@@ -823,6 +830,9 @@ export interface Player {
   coverBy: number;
   /** And which of the spots behind it (COVER_SLOTS). */
   coverSlot: number;
+  /** COVER pressed: seconds left steering itself round behind teammate coverGoId's raised blade (0: not). */
+  coverGoT: number;
+  coverGoId: number;
   /** Backing up this step. */
   reversing: boolean;
   /** Kill-leader crown KO payoff timer (4s speed + faster firing). */
@@ -1940,6 +1950,8 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     bladeMendT: 0,
     coverBy: -1,
     coverSlot: 0,
+    coverGoT: 0,
+    coverGoId: -1,
     reversing: false,
     crownBuffT: 0,
     healTarget: -1,
@@ -2501,6 +2513,11 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   const stunned = p.stun > 0;
   if (stunned) p.stun = Math.max(0, p.stun - STEP);
   p.aimAssist = !!input.aim;
+  // On the ground, the ROLL slot is COVER: round behind a teammate's raised blade by itself.
+  if (!flies(p.def)) {
+    if (input.roll && !stunned) callCover(p);
+    if (p.coverGoT > 0) input = goToCover(m, p, input, stunned);
+  }
 
   // Steering: turn toward the pointed direction, throttle by how far you point. Backing up, the animal turns to face
   // away from the pointed direction and moves that way tail first; with nothing pointed it backs straight up.
@@ -4900,6 +4917,66 @@ function coverDrift(p: Player, dirX: number, dirZ: number, mag: number): [number
   return drift;
 }
 const NO_DRIFT: [number, number] = [0, 0];
+
+/** The teammate's raised blade COVER takes `p` behind: the nearest within tune.coverCall, if any. */
+export function coverCallFor(list: readonly Player[], p: Player): Player | null {
+  if (p.out > 0 || flies(p.def) || p.def.blade) return null;
+  let best: Player | null = null;
+  let bestD = tune.coverCall;
+  for (const w of list) {
+    if (w === p || w.team !== p.team || !w.bladeOn || w.out > 0) continue;
+    const d = Math.hypot(w.x - p.x, w.z - p.z);
+    if (d < bestD) {
+      best = w;
+      bestD = d;
+    }
+  }
+  return best;
+}
+
+/** COVER pressed: start steering round behind the nearest teammate's raised blade, if one is close enough. */
+function callCover(p: Player): void {
+  const w = coverCallFor(walls, p);
+  if (!w || coverIn(walls, p) === w) return;
+  p.coverGoT = tune.coverGoTime;
+  p.coverGoId = w.id;
+}
+
+/**
+ * Heading for cover after COVER: the stick is steered for you, round the end of the wall if you're out in front of
+ * it, then in to a spot beside the dozer, slowing as you get there. Once you're in, the cover's own pull and ride
+ * take over. Pushing the stick hard the other way, the blade going down or running out of time calls it off.
+ */
+function goToCover(m: Match, p: Player, input: Input, stunned: boolean): Input {
+  p.coverGoT = Math.max(0, p.coverGoT - STEP);
+  const w = m.players[p.coverGoId];
+  if (!w || !w.bladeOn || w.out > 0 || w.team !== p.team || p.coverGoT <= 0 || p.out > 0) {
+    p.coverGoT = 0;
+    return input;
+  }
+  if (coverIn(walls, p) === w) {
+    p.coverGoT = 0;
+    return { ...input, dirX: 0, dirZ: 0, back: false };
+  }
+  if (stunned) return input;
+  const [a, s] = wallLocal(w, p.x, p.z);
+  const side = s < 0 ? -1 : 1;
+  // Out in front of the wall: round its end first. Behind it: straight in to the spot.
+  const [tx, tz] = a > -0.3 ? wallSpot(w, Math.min(a, 1), side * (COVER_HALF + 1)) : wallSpot(w, -1.3, side * 2.3);
+  let dx = tx - p.x;
+  let dz = tz - p.z;
+  const len = Math.hypot(dx, dz);
+  if (len < 1e-3) return input;
+  dx /= len;
+  dz /= len;
+  const mag = Math.hypot(input.dirX, input.dirZ);
+  if (mag > 0.5 && (input.dirX * dx + input.dirZ * dz) / mag < -0.2) {
+    p.coverGoT = 0;
+    return input;
+  }
+  const k = a > -0.3 ? 1 : Math.max(0.35, Math.min(1, len / 1.5));
+  return { ...input, dirX: dx * k, dirZ: dz * k, back: false };
+}
 const drift: [number, number] = [0, 0];
 
 /** `w`'s blade wall takes `dmg` hearts at (x, y, z): it shows a block, and breaks if that was the last of it. */
@@ -5191,6 +5268,8 @@ function respawn(m: Match, p: Player): void {
   p.bladeOn = p.bladeBroken = false;
   p.bladeMendT = 0;
   p.coverBy = -1;
+  p.coverGoT = 0;
+  p.coverGoId = -1;
   p.onSurface = true;
   p.medium = isWater(x, z) ? "water" : "land";
   p.heading = Math.atan2(-x, -z);

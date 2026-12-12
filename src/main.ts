@@ -1440,6 +1440,9 @@ function humanInput(): Input {
     else roll = rollAsk;
     if (roll) lastRoll = roll;
     loop = loopAsk;
+  } else if (rollAsk && me.out <= 0) {
+    // On the ground the ROLL key and button are COVER: round behind a teammate's raised blade.
+    roll = 1;
   }
   // The Tank Turtle aiming its cannon (FIRE held): the stick looks round instead of driving. Left and right swing the
   // barrel round, up and down tilt it. Let go of FIRE and it holds still where it was aimed till the shot is off.
