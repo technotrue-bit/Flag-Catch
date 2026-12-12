@@ -293,7 +293,7 @@ export const tune = {
   bladeTall: 2.4,
   bladeAhead: 1.85,
   bladeCrawl: 0.6,
-  /** A stun the wall stops (Trunk Cannon, Roar) costs it this many hearts. */
+  /** A stun the wall stops (the Lion's Roar) costs it this many hearts. */
   bladeStunCost: 1,
   /**
    * Cover behind a raised blade: a patch coverDeep meters deep behind the wall and coverSlack past each end of it.
@@ -368,15 +368,27 @@ export const tune = {
   assistWindow: 5,
   /** Kill restores half a heart. */
   killHeal: 0.5,
-  /** Mammoth Forward Bash (2 hearts, 3s cd) & Trunk Cannon (stun). */
+  /** Mammoth Forward Bash (2 hearts, 3s cd) & grenade launcher. */
   bashCooldown: 2.6,
   bashDamage: 2,
   bashRange: 4.8,
   /** Seconds a rival the bash hits (and doesn't knock out) stays dazed. */
   bashStun: 1.1,
-  trunkCooldown: 4.5,
-  trunkRange: 14,
-  trunkStun: 1.6,
+  /**
+   * The Mammoth's grenade launcher (its special): one grenade lobbed on a high arc, grenadeCooldown seconds apart. It
+   * comes down on the nearest rival ahead within grenadeRange (where they're headed), or grenadeFar meters out if
+   * there's none, grenadeFlight seconds after it's fired, and goes off on landing or on hitting a rival on the way.
+   * Its splash is a little less than a flyer's bomb: grenadeDamage hearts within grenadeRadius, grenadeCoreDamage
+   * within grenadeCore (a bomb's is 1 and 2 hearts, out to 6 and 2.5 m).
+   */
+  grenadeCooldown: 5,
+  grenadeRange: 18,
+  grenadeFar: 13,
+  grenadeFlight: 0.85,
+  grenadeRadius: 5,
+  grenadeCore: 2.2,
+  grenadeDamage: 1,
+  grenadeCoreDamage: 1.5,
   /** Lion Confetti Shotgun & Roar (v1.0: 30s cd, 3s enemy stun, 1.5x 2s team+self buff). */
   shotgunCooldown: 0.92,
   shotgunClose: 6,
@@ -576,7 +588,7 @@ export interface Input {
   plant?: boolean;
   /** Held: a flyer or SMG user fires. */
   fire?: boolean;
-  /** Pressed: trigger kit special (Trunk Cannon, Lion Roar, Glide Fish Escort, Axolotl Heal Flag). */
+  /** Pressed: trigger kit special (Mammoth grenade, Lion Roar, Glide Fish Escort, Axolotl Heal Flag). */
   special?: boolean;
   /** Pressed: deploy a Mini Rocket Tower in Conquest Control. */
   tower?: boolean;
@@ -749,7 +761,7 @@ export interface Player {
   hopWindowT: number;
   hopChain: number;
   hopBoostT: number;
-  /** Kit special ability cooldown (Mammoth Trunk Cannon / Lion Roar). */
+  /** Kit special ability cooldown (Mammoth grenade launcher / Lion Roar). */
   specialCd: number;
   /** Active Lion Roar damage buff remaining (1.5x damage). */
   buffT: number;
@@ -929,7 +941,7 @@ export interface Firecracker {
   /** Axolotl heal cluster bomb (0.5 blast dmg + splits into 3 heal pickups). */
   healCluster?: boolean;
   /** Visual style hint for special projectiles. */
-  style?: "smg" | "pellet" | "shotgun" | "trunk" | "tower" | "minirocket" | "healbomb" | "tracer" | "jetmissile" | "sniper" | "heavy";
+  style?: "smg" | "pellet" | "shotgun" | "grenade" | "tower" | "minirocket" | "healbomb" | "tracer" | "jetmissile" | "sniper" | "heavy";
   /** One of a Tank Turtle turret's SALVO: it hits even a rival still flinching from the one before. */
   salvo?: boolean;
 }
@@ -1081,7 +1093,8 @@ export type SimEvent =
   | { kind: "return"; x: number; y: number; z: number; player: number; team: Team }
   | { kind: "jump"; player: number }
   | { kind: "hopBoost"; x: number; y: number; z: number; player: number; chain: number }
-  | { kind: "boom"; x: number; y: number; z: number; player: number }
+  /** A bomb (or, `small`, a grenade) going off. */
+  | { kind: "boom"; x: number; y: number; z: number; player: number; small?: boolean }
   | { kind: "dive"; x: number; z: number; player: number }
   /** A flyer's barrel roll (dir 1 right, -1 left) or loop. */
   | { kind: "stunt"; x: number; y: number; z: number; player: number; move: "roll" | "loop"; dir: number }
@@ -1102,7 +1115,8 @@ export type SimEvent =
   /** The Glide Fish fired its missiles. */
   | { kind: "missiles"; x: number; y: number; z: number; player: number; n: number }
   | { kind: "bash"; x: number; y: number; z: number; player: number }
-  | { kind: "trunk"; x: number; y: number; z: number; player: number; heading: number }
+  /** The Mammoth's grenade launcher fired. */
+  | { kind: "grenade"; x: number; y: number; z: number; player: number; heading: number }
   | { kind: "shotgun"; x: number; y: number; z: number; player: number; heading: number }
   | { kind: "roar"; x: number; y: number; z: number; player: number }
   | { kind: "smg"; x: number; y: number; z: number; player: number }
@@ -2689,9 +2703,9 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     else if (p.def.weapon === "smg") startSmgBurst(m, p);
     else throwFire(m, p);
   }
-  // Character special ability (Trunk Cannon / Lion Roar / Glide Fish Escort / Axolotl Healing Flag)
+  // Character special ability (Grenade launcher / Lion Roar / Glide Fish Escort / Axolotl Healing Flag)
   if (!stunned && !p.diving && input.special && p.specialCd <= 0) {
-    if (p.def.ability === "trunk") doMammothTrunk(m, p);
+    if (p.def.ability === "grenade") fireGrenade(m, p);
     else if (p.def.ability === "roar") doLionRoar(m, p);
     else if (p.def.ability === "escort") doGlideEscort(m, p);
     else if (p.def.ability === "healflag") doHealFlag(m, p);
@@ -4189,28 +4203,73 @@ function doMammothBash(m: Match, p: Player): void {
   damageTowersAt(m, bx, bz, tune.bashRange, p.team, 2);
 }
 
-/** Mammoth Trunk Cannon: pressurized blast wave that stuns enemies in front. */
-function doMammothTrunk(m: Match, p: Player): void {
-  p.specialCd = tune.trunkCooldown;
+/** Where the Mammoth's grenade launcher would drop a grenade now: on the nearest rival ahead in range, else out front. */
+export function grenadeAim(m: Match, p: Player): [number, number, number] {
   const fx = Math.sin(p.heading);
   const fz = Math.cos(p.heading);
-  m.events.push({ kind: "trunk", x: p.x + fx * 2, y: p.y + 1.1, z: p.z + fz * 2, player: p.id, heading: p.heading });
-  const nearby = queryPlayers(m, p.x + fx * 6, p.z + fz * 6, tune.trunkRange + 2);
-  for (const o of nearby) {
-    if (o.team === p.team || o.out > 0 || o.diving || protectedFrom(o)) continue;
+  let best: Player | undefined;
+  let bestD = tune.grenadeRange;
+  for (const o of queryPlayers(m, p.x, p.z, tune.grenadeRange + 1)) {
+    if (o.team === p.team || o.out > 0 || o.diving || inSmoke(m, o)) continue;
+    // Flyers up high are out of reach of a lob.
+    if (o.y - p.y > 4) continue;
     const dx = o.x - p.x;
     const dz = o.z - p.z;
     const d = Math.hypot(dx, dz);
-    if (d > tune.trunkRange || d < 0.2 || Math.abs(o.y - p.y) > 3.5) continue;
-    const dot = (dx * fx + dz * fz) / d;
-    if (dot < 0.65) continue;
-    if (walledOff(m, o, p.x, p.y, p.z, tune.bladeStunCost)) continue;
-    o.stun = Math.max(o.stun, tune.trunkStun);
-    o.speed *= 0.25;
-    o.kx += (dx / d) * 8;
-    o.kz += (dz / d) * 8;
-    p.score += 2;
+    if (d > bestD || d < 2.5 || (dx * fx + dz * fz) / d < 0.8) continue;
+    best = o;
+    bestD = d;
   }
+  if (best) {
+    // Where they'll be when it comes down.
+    const t = tune.grenadeFlight;
+    const x = best.x + (Math.sin(best.heading) * best.speed + best.kx) * t * 0.8;
+    const z = best.z + (Math.cos(best.heading) * best.speed + best.kz) * t * 0.8;
+    return [x, m.field.surfaceAt(x, z), z];
+  }
+  const x = p.x + fx * tune.grenadeFar;
+  const z = p.z + fz * tune.grenadeFar;
+  return [x, m.field.surfaceAt(x, z), z];
+}
+
+/** The Mammoth's grenade launcher: one grenade lobbed high from the top of the dozer, to come down on grenadeAim. */
+function fireGrenade(m: Match, p: Player): void {
+  p.specialCd = tune.grenadeCooldown;
+  const [tx, ty, tz] = grenadeAim(m, p);
+  // From the launcher's mouth on the hood's front right corner (0.4 m to the right, 0.8 m ahead, 1.6 m up).
+  const sin = Math.sin(p.heading);
+  const cos = Math.cos(p.heading);
+  const x = p.x - 0.4 * cos + 0.8 * sin;
+  const y = p.y + 1.6;
+  const z = p.z + 0.4 * sin + 0.8 * cos;
+  const t = tune.grenadeFlight;
+  const g: Firecracker = {
+    id: m.nextFireId++,
+    owner: p.id,
+    team: p.team,
+    x,
+    y,
+    z,
+    vx: (tx - x) / t,
+    // Up and over so it comes down where it's aimed just as the flight time runs out.
+    vy: (ty + 0.3 - y) / t + (tune.gravity * t) / 2,
+    vz: (tz - z) / t,
+    skidding: false,
+    life: 4,
+    bomb: true,
+    style: "grenade",
+  };
+  m.fires.push(g);
+  m.events.push({ kind: "grenade", x, y, z, player: p.id, heading: p.heading });
+}
+
+/** A grenade in flight that has hit a rival on the way down (or on the way up close by). */
+function grenadeStrikes(m: Match, f: Firecracker): boolean {
+  for (const o of queryPlayers(m, f.x, f.z, 2)) {
+    if (o.team === f.team || o.out > 0 || o.diving) continue;
+    if (Math.abs(o.x - f.x) < 0.9 && Math.abs(o.z - f.z) < 0.9 && f.y > o.y - 0.2 && f.y < o.y + 1.8) return true;
+  }
+  return false;
 }
 
 /**
@@ -4417,6 +4476,22 @@ function stepFires(m: Match): void {
       }
     }
     const surf = surfaceHeight(f.x, f.z);
+    if (f.style === "grenade") {
+      // Into a rival's raised blade: it goes off against the wall, which takes the worst of it.
+      if (walls.length) {
+        const hit = wallAcross(f.team === 0 ? 1 : 0, f.x - f.vx * STEP, f.y, f.z - f.vz * STEP, f.x, f.y, f.z);
+        if (hit) {
+          const hx = f.x - f.vx * STEP * (1 - hit.t);
+          const hz = f.z - f.vz * STEP * (1 - hit.t);
+          wallTakes(m, hit.w, tune.grenadeCoreDamage, hx, f.y, hz);
+          m.events.push({ kind: "boom", x: hx, y: f.y, z: hz, player: f.owner, small: true });
+          continue;
+        }
+      }
+      if (f.y <= surf + 0.3 || grenadeStrikes(m, f)) explode(m, f, Math.min(surf, f.y));
+      else if (inWorld(f.x, f.z) && f.life > 0) keep.push(f);
+      continue;
+    }
     if (f.bomb) {
       if (f.y <= surf + 0.3) explode(m, f, surf);
       else if (inWorld(f.x, f.z) && f.life > 0) keep.push(f);
@@ -4559,6 +4634,26 @@ function explode(m: Match, f: Firecracker, surf: number): void {
       });
     }
     if (m.healPickups.length > 36) m.healPickups.splice(0, m.healPickups.length - 36);
+    return;
+  }
+  if (f.style === "grenade") {
+    // A grenade: a little less splash than a bomb.
+    m.events.push({ kind: "boom", x: f.x, y: surf, z: f.z, player: f.owner, small: true });
+    const r = tune.grenadeRadius;
+    for (const p of queryPlayers(m, f.x, f.z, r + 2)) {
+      if (p.team === f.team || p.out > 0 || p.stun > 0 || p.diving) continue;
+      const dx = p.x - f.x;
+      const dz = p.z - f.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < r * r && Math.abs(p.y - surf) < 3) {
+        const core = d2 < tune.grenadeCore * tune.grenadeCore;
+        pop(m, p, f.owner, dx || 1, dz, core ? 2 : 1, core ? tune.grenadeCoreDamage : tune.grenadeDamage);
+      }
+    }
+    hitMiniFish(m, f.x, surf + 1.5, f.z, f.team, r, tune.grenadeDamage);
+    hitHealFlag(m, f.x, f.z, f.team, r);
+    damageBuildingsAt(m, f.x, f.z, r + 1.5, 2);
+    damageTowersAt(m, f.x, f.z, r + 0.5, f.team, 2);
     return;
   }
   m.events.push({ kind: "boom", x: f.x, y: surf, z: f.z, player: f.owner });
@@ -6465,14 +6560,15 @@ function cpuInput(m: Match, p: Player): Input {
         return false;
       });
     }
-    // Kit specials: Mammoth Trunk Cannon & Lion Roar
+    // Kit specials: Mammoth grenade launcher & Lion Roar
     if (p.specialCd <= 0 && p.def.ability) {
       m.spatial.forEachNear(m.players, p.x, p.z, scanR, (o) => {
         if (o.team === p.team || o.out > 0 || o.stun > 0 || o.diving) return;
         const od = Math.hypot(o.x - p.x, o.z - p.z);
-        if (p.def.ability === "trunk" && od <= tune.trunkRange - 1) {
+        if (p.def.ability === "grenade" && od <= tune.grenadeRange - 1 && od > 3 && o.y - p.y < 4) {
+          // A rival out ahead in lobbing range: one over the top at them.
           const off = Math.abs(wrapAngle(Math.atan2(o.x - p.x, o.z - p.z) - p.heading));
-          if (off < 0.5 && m.rng() < 0.25) {
+          if (off < 0.6 && m.rng() < 0.25) {
             special = true;
             return false;
           }
@@ -6783,6 +6879,8 @@ function cpuDive(m: Match, p: Player, sk: Skill, shot: Firecracker | undefined, 
 /** How far off a teammate's raised blade a CPU sees it as somewhere to take cover, and how far out rivals count. */
 const COVER_SEEK = 14;
 const COVER_THREAT = 24;
+/** Jobs (goal tags) a CPU won't drop to take cover unless it's already in a fight. */
+const COVER_BUSY = /^(steal|bank|save|prize|cap|revive|unplant|humanPing|station|escort|wingman)/;
 /** Most CPUs that crowd in behind one blade, and their spots behind it (meters along the wall from its middle). */
 const COVER_SLOTS = [-2.1, 2.1, -2.7, 2.7];
 
@@ -6819,7 +6917,9 @@ function sheltering(m: Match, w: Player): boolean {
 function cpuCover(m: Match, p: Player, sk: Skill): [number, number] | null {
   p.coverBy = -1;
   if (!walls.length || p.carrying >= 0 || flies(p.def) || p.def.blade || sk.tactics < 0.1) return null;
-  if (p.foe < 0 && !p.pressed) return null;
+  // Off on a job that can't wait (a flag to steal, save or bank, a point to take, a teammate to revive), it only
+  // stops for cover when it's in a fight right there.
+  if (p.foe < 0 && !p.pressed && COVER_BUSY.test(p.goalTag)) return null;
   let best: Player | null = null;
   let bestD = COVER_SEEK;
   for (const w of walls) {

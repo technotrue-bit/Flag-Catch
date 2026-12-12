@@ -2953,15 +2953,15 @@ export function createHud(controls: Controls): Hud {
         medicBtn.style.opacity = ready ? "1" : "0.75";
       }
 
-      // Special ability button (Mammoth Trunk / Lion Roar / Glide Fish Escort / Axolotl Healing Flag).
+      // Special ability button (Mammoth Grenade / Lion Roar / Glide Fish Escort / Axolotl Healing Flag).
       const ability = me.def.ability;
       const hasSpecial = Boolean(ability);
       const salvoReady = me.out <= 0 && turretLocked(me);
       specialBtn.style.display = hasSpecial ? "flex" : "none";
       if (hasSpecial) {
         const cdMax =
-          ability === "trunk"
-            ? tune.trunkCooldown
+          ability === "grenade"
+            ? tune.grenadeCooldown
             : ability === "roar"
               ? tune.roarCooldown
               : ability === "escort"
@@ -2972,8 +2972,8 @@ export function createHud(controls: Controls): Hud {
         const left = Math.max(0, me.specialCd);
         const ready = left <= 0;
         const col =
-          ability === "trunk"
-            ? "#8c6244"
+          ability === "grenade"
+            ? "#5f6b3a"
             : ability === "roar"
               ? "#f0820f"
               : ability === "escort"
@@ -2982,8 +2982,8 @@ export function createHud(controls: Controls): Hud {
                   ? "#5d7f3e"
                   : "#2fd48c";
         const label =
-          ability === "trunk"
-            ? "TRUNK"
+          ability === "grenade"
+            ? "GRENADE"
             : ability === "roar"
               ? "ROAR"
               : ability === "escort"

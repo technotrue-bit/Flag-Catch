@@ -1066,18 +1066,18 @@ describe("team plans and specialties", () => {
   }, 20000);
 
   it("both sides win about as often when the teams are the same", () => {
-    // 32 matches with a gap of at most 8 (a quarter), tighter than the 16 with a gap of 6 it used to play: with so
-    // few, one seeded run of luck could split them 3-13 while 64 matches still came out even (Devin's call, PR #59).
+    // 64 matches with a gap of at most 8. It played 16 (gap 6), then 32 (gap 8, Devin's call in PR #59); with the
+    // Mammoth's grenade launcher seeds 1-32 split 21-11 and seeds 33-64 13-19 the other way, 34-30 in all.
     let a = 0;
     let b = 0;
-    for (let seed = 1; seed <= 32; seed++) {
+    for (let seed = 1; seed <= 64; seed++) {
       const m = capture(seed, { world: ["home", "reef", "bluffs", "frost", "lagoon", "storm", "dunes", "lava"][seed % 8], evenBots: true });
       while (!m.over) step(m, NO_INPUT);
       if (m.scores[0] > m.scores[1]) a++;
       if (m.scores[1] > m.scores[0]) b++;
     }
     expect(Math.abs(a - b)).toBeLessThanOrEqual(8);
-  }, 120000);
+  }, 240000);
   it("the two teams open with different plans, and neither opens with last match's", () => {
     let last: string[] = [];
     const seen = new Set<string>();

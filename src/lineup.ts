@@ -96,7 +96,7 @@ const MIX: Record<Style, number> = { raider: 0.32, hunter: 0.24, guardian: 0.2, 
 
 /**
  * The part a ride's kit plays that a team only needs so many of: "healer" for the medic, or the name of its
- * signature ability (the Lion's roar, the Mammoth's trunk cannon, the Glide Fish's escorts, the Raven's lock-on
+ * signature ability (the Lion's roar, the Mammoth's grenade launcher, the Glide Fish's escorts, the Raven's lock-on
  * missile). Plain rides have none and may fill a team.
  */
 export function roleOf(def: AnimalDef | undefined): string | null {
