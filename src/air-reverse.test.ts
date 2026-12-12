@@ -304,8 +304,38 @@ describe("barrel roll and loop", () => {
     }
     expect(top).toBeGreaterThan(tune.loopHeight * 0.8);
     expect(Math.abs(me.heading - h)).toBeLessThan(0.1);
-    // A straight flight would have covered speed x time; the loop covered far less ground.
-    expect(me.z - z0).toBeLessThan(me.def.airSpeed * tune.loopTime * 0.35);
+    // A straight flight would have covered speed x time; the loop pulled it back behind where it started instead.
+    expect(me.z - z0).toBeLessThan(-tune.loopBack * 0.8);
+    expect(me.z - z0).toBeGreaterThan(-tune.loopBack * 1.3);
     expect(Math.abs(me.y - y0)).toBeLessThan(1);
+  });
+
+  it("the jet's loop pulls it back behind a chaser on its tail, pointed at them", () => {
+    const m = alone("raven");
+    const me = m.players[0];
+    me.x = 0;
+    me.z = -20;
+    me.heading = 0;
+    secs(m, 1.5, { ...NO_INPUT, dirX: 0, dirZ: 1 });
+    const z0 = me.z;
+    // A chaser 8 m behind, flying the same way just as fast.
+    let chaser = z0 - 8;
+    const speed = me.def.airSpeed;
+    step(m, { ...NO_INPUT, dirX: 0, dirZ: 1, loop: true });
+    chaser += speed * STEP;
+    // Partway over the top it's already moving backward along the ground.
+    let backward = false;
+    let last = me.z;
+    while (me.loopT > 0) {
+      step(m, { ...NO_INPUT, dirX: 0, dirZ: 1 });
+      chaser += speed * STEP;
+      if (me.z < last - 0.05) backward = true;
+      last = me.z;
+    }
+    expect(backward).toBe(true);
+    // It comes out behind where it pulled up, and the chaser has flown past it: now it's the one on their tail.
+    expect(me.z).toBeLessThan(z0 - tune.loopBack * 0.8);
+    expect(chaser - me.z).toBeGreaterThan(8);
+    expect(Math.abs(me.heading)).toBeLessThan(0.1);
   });
 });

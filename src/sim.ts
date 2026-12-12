@@ -235,13 +235,15 @@ export const tune = {
   /**
    * Flyers' escapes. A barrel roll flicks rollShift metres to one side over rollTime seconds, and shots pass through
    * it meanwhile; it reloads in rollCooldown. A loop pulls up and over in a full backflip, loopHeight up at the top,
-   * hanging back while a chaser overshoots, and comes out on the same heading; it reloads in loopCooldown.
+   * and over the top it flies back the way it came, so it comes out loopBack metres behind where it pulled up, on the
+   * same heading: a chaser overshoots and it lands on their tail. It reloads in loopCooldown.
    */
   rollShift: 5,
   rollTime: 0.5,
   rollCooldown: 4,
   loopHeight: 5,
   loopTime: 1.1,
+  loopBack: 6,
   loopCooldown: 6,
   /**
    * Planes' boost (every flyer but the helicopter): hold it to fly boostSpeed faster for up to boostTime seconds of
@@ -2497,11 +2499,14 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   let vx = p.sx + p.kx;
   let vz = p.sz + p.kz;
   if (p.loopT > 0) {
-    // Over the top of a loop it's flying back the way it came, so along the ground it hangs back: a chaser overshoots.
+    // Over the top of a loop it's flying back the way it came, so along the ground it hangs back and then pulls
+    // backward: it comes out loopBack metres behind where it started, and a chaser overshoots it.
     const u = 1 - p.loopT / tune.loopTime;
     const along = Math.cos(Math.PI * 2 * u);
-    vx = p.sx * along + p.kx;
-    vz = p.sz * along + p.kz;
+    // Zero at the start and end, fastest over the top; it adds up to exactly loopBack over the whole loop.
+    const pull = (tune.loopBack / tune.loopTime) * (1 - along);
+    vx = p.sx * along - Math.sin(p.heading) * pull + p.kx;
+    vz = p.sz * along - Math.cos(p.heading) * pull + p.kz;
   }
   if (p.rollT > 0) {
     // A barrel roll flicks it sideways (to its right is (-cos, sin) of its heading).
@@ -6355,11 +6360,12 @@ function cpuTailed(m: Match, p: Player, reach: number): boolean {
 
 /**
  * Whether a CPU flyer loops: a rival flyer sitting on its tail, close and closing, firing or about to. Over the top it
- * hangs back, the chaser overshoots, and it comes out behind them.
+ * pulls back, the chaser overshoots, and it comes out behind them; it then has a go at that chaser for a few seconds.
  */
 function cpuLoop(m: Match, p: Player, sk: Skill): boolean {
   if (p.loopCd > 0 || p.rollT > 0 || p.stun > 0 || p.carrying >= 0 || sk.dodge < 0.2) return false;
   let tail = false;
+  let chaser = -1;
   m.spatial.forEachNear(m.players, p.x, p.z, 12, (o) => {
     if (o.team === p.team || o.out > 0 || !flies(o.def) || Math.abs(o.y - p.y) > 3) return;
     const rx = p.x - o.x;
@@ -6371,10 +6377,16 @@ function cpuLoop(m: Match, p: Player, sk: Skill): boolean {
     const aimed = Math.cos(wrapAngle(Math.atan2(rx, rz) - o.heading)) > 0.8;
     if (behind && aimed) {
       tail = true;
+      chaser = o.id;
       return false;
     }
   });
-  return tail && m.rng() < 0.04 * sk.dodge;
+  const go = tail && m.rng() < 0.04 * sk.dodge;
+  if (go && p.mind.grudgeT < 6) {
+    p.mind.grudgeId = chaser;
+    p.mind.grudgeT = 6;
+  }
+  return go;
 }
 
 /**
