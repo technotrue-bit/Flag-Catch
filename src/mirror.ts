@@ -95,23 +95,10 @@ export async function startMirror(game: string): Promise<void> {
   const send = (key: string, value: string | null) => {
     if (key.startsWith(PREFIX)) window.parent.postMessage({ type: "tag:put", game, v: 1, key, value }, reply.site);
   };
-  // Every write goes through these two, whichever part of the game makes it.
-  const set = store.setItem.bind(store);
-  const remove = store.removeItem.bind(store);
-  const own = (s: Storage) => s === store;
-  const proto = Storage.prototype;
-  const protoSet = proto.setItem;
-  const protoRemove = proto.removeItem;
-  if (!shim) {
-    proto.setItem = function (this: Storage, key: string, value: string) {
-      protoSet.call(this, key, value);
-      if (own(this)) send(String(key), String(value));
-    };
-    proto.removeItem = function (this: Storage, key: string) {
-      protoRemove.call(this, key);
-      if (own(this)) send(String(key), null);
-    };
-  } else {
+  if (!shim) watchStore(store, send);
+  else {
+    const set = store.setItem.bind(store);
+    const remove = store.removeItem.bind(store);
     store.setItem = (key: string, value: string) => {
       set(key, value);
       send(String(key), String(value));
@@ -127,4 +114,23 @@ export async function startMirror(game: string): Promise<void> {
     const value = key === null ? null : store.getItem(key);
     if (key && value !== null) send(key, value);
   }
+}
+
+/**
+ * Calls `send` after every write to `store` (a value, or null for a removed key), whichever part of the game makes it:
+ * every write goes through Storage.prototype's setItem and removeItem. Chains onto whatever is there already, so the
+ * site mirror and the app's native backup could both watch.
+ */
+export function watchStore(store: Storage, send: (key: string, value: string | null) => void): void {
+  const proto = Storage.prototype;
+  const protoSet = proto.setItem;
+  const protoRemove = proto.removeItem;
+  proto.setItem = function (this: Storage, key: string, value: string) {
+    protoSet.call(this, key, value);
+    if (this === store) send(String(key), String(value));
+  };
+  proto.removeItem = function (this: Storage, key: string) {
+    protoRemove.call(this, key);
+    if (this === store) send(String(key), null);
+  };
 }
