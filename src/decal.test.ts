@@ -11,6 +11,7 @@ import { WORLDS } from "./worlds";
 import { buildCandyCane, buildCrater, buildHealPickup } from "./models";
 import { Tracks } from "./spray";
 import { DustRings } from "./wash";
+import { Wakes } from "./wake";
 
 describe("z-fighting: view planes", () => {
   it("keeps the near plane well out, inside the closest the camera gets (photo mode's 2.5 m)", () => {
@@ -38,12 +39,13 @@ describe("z-fighting: decals", () => {
     expect(DECAL_OFFSET).toEqual({ factor: -1, units: -4 });
   });
 
-  it("makes ground marks decals: tire tracks, rotor dust and grass rings, scorch, heal pickup glow", () => {
+  it("makes ground marks decals: tire tracks, rotor dust and grass rings, water wakes, scorch, heal pickup glow", () => {
     const tracks = new Tracks(new THREE.Scene());
     const rings = new DustRings(new THREE.Scene());
+    const wakes = new Wakes(new THREE.Scene(), new THREE.Color(1, 1, 1));
     const crater = buildCrater(2);
     const heal = buildHealPickup();
-    const flat: THREE.Material[] = [tracks.mesh.material as THREE.Material, (rings as unknown as { mesh: THREE.Mesh }).mesh.material as THREE.Material];
+    const flat: THREE.Material[] = [tracks.mesh.material as THREE.Material, (rings as unknown as { mesh: THREE.Mesh }).mesh.material as THREE.Material, wakes.mesh.material as THREE.Material];
     crater.root.traverse((o) => {
       const m = o as THREE.Mesh;
       if (m.isMesh && m.geometry.type === "CircleGeometry") flat.push(m.material as THREE.Material);
@@ -52,7 +54,7 @@ describe("z-fighting: decals", () => {
       const m = o as THREE.Mesh;
       if (m.isMesh && m.geometry.type === "RingGeometry") flat.push(m.material as THREE.Material);
     });
-    expect(flat.length).toBe(4);
+    expect(flat.length).toBe(5);
     for (const m of flat) expect([m.polygonOffset, m.polygonOffsetFactor, m.polygonOffsetUnits]).toEqual([true, -1, -4]);
   });
 

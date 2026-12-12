@@ -1,0 +1,202 @@
+/**
+ * The wake a flyer skimming low over water leaves on it: a streak of churned white water along exactly where it
+ * passed, foamy in the middle where the blast hit, spreading out behind it into two pale lines that drift apart and
+ * fade, as a boat's wake does.
+ *
+ * One instanced quad per stretch of wake (stamped every meter or so, like tire tracks), lying on the water and drawn by
+ * a small shader (no texture) in a single draw for every flyer. Each piece times its own fade on the GPU from when it
+ * was laid, so the CPU only writes a piece when it's new. It takes the scene's light (`light`, from World.light) and
+ * the fog, so the foam is pale in the sun and dim under the moon instead of glowing on the dark sea. It is always in the
+ * scene with at least one (invisible) quad, so warmShaders builds its shader before a match.
+ */
+import * as THREE from "three";
+import { decal } from "./decal";
+
+/** Pieces of wake kept at once, for every flyer together; the oldest is reused first. */
+export const WAKE_MAX = 160;
+/** How long a piece of wake takes to fade away (s). */
+export const WAKE_LIFE = 3.2;
+
+const VERT = /* glsl */ `
+#include <fog_pars_vertex>
+uniform float uTime;
+// When each end was laid (start, end) and how strong it was there: neighboring pieces share the end between them,
+// so the wake spreads and fades smoothly along its length with no seam where they meet.
+attribute vec2 aBorn;
+attribute vec2 aStrength;
+varying vec2 vUv;
+varying vec2 vWorld;
+varying float vAge;
+varying float vStrength;
+void main() {
+  vUv = uv * 2.0 - 1.0;
+  // uv.y is 1 at the piece's start and 0 at its end.
+  float k = 1.0 - uv.y;
+  float age = clamp((uTime - mix(aBorn.x, aBorn.y, k)) / ${WAKE_LIFE.toFixed(2)}, 0.0, 1.0);
+  vAge = age;
+  vStrength = mix(aStrength.x, aStrength.y, k);
+  vec3 p = position;
+  // Narrow where it was just laid, spreading out as it ages.
+  p.x *= mix(0.4, 1.0, sqrt(age));
+  vec4 world = modelMatrix * instanceMatrix * vec4(p, 1.0);
+  vWorld = world.xz;
+  vec4 mvPosition = viewMatrix * world;
+  gl_Position = projectionMatrix * mvPosition;
+  #include <fog_vertex>
+}
+`;
+
+const FRAG = /* glsl */ `
+uniform vec3 uLight;
+uniform vec3 uFoam;
+uniform float uTime;
+varying vec2 vUv;
+varying vec2 vWorld;
+varying float vAge;
+varying float vStrength;
+#include <fog_pars_fragment>
+float wakeHash(vec2 p) {
+  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+float wakeNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(wakeHash(i), wakeHash(i + vec2(1.0, 0.0)), f.x), mix(wakeHash(i + vec2(0.0, 1.0)), wakeHash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+void main() {
+  float across = abs(vUv.x);
+  // Churned foam down the middle, gone soonest; two lines out at the sides that last longer.
+  float churn = exp(-across * across * 4.0) * pow(1.0 - vAge, 1.5);
+  float lines = (1.0 - smoothstep(0.0, 0.22, abs(across - 0.76))) * smoothstep(0.0, 0.25, vAge) * (1.0 - vAge);
+  // Broken up into bubbles and streaks that drift a little, fixed to the water, so pieces join without a seam.
+  float n = wakeNoise(vWorld * 1.3 + vec2(uTime * 0.15, 0.0)) * 0.6 + wakeNoise(vWorld * 3.1 - vec2(0.0, uTime * 0.2)) * 0.4;
+  float foam = churn * (0.55 + 0.45 * n) + lines * smoothstep(0.2, 0.7, n);
+  // The newest bit comes in quickly rather than popping on.
+  float rise = smoothstep(0.0, 0.03, vAge);
+  gl_FragColor = vec4(uFoam * uLight, min(1.0, foam * rise * vStrength * 1.4));
+  #include <fog_fragment>
+  #include <colorspace_fragment>
+}
+`;
+
+export class Wakes {
+  /** The scene's light on the foam (see World.light): set it once a frame. */
+  readonly light: THREE.Color;
+  readonly mesh: THREE.InstancedMesh;
+  private born: THREE.InstancedBufferAttribute;
+  private strength: THREE.InstancedBufferAttribute;
+  private clock: THREE.IUniform<number>;
+  private dummy = new THREE.Object3D();
+  private next = 0;
+  private used = 0;
+  private now = 0;
+  /** The newest piece laid, so the pool can stop drawing once all have faded. */
+  private last = -1e9;
+
+  /** `foam`: the wake's color in full midday light (linear). */
+  constructor(scene: THREE.Scene, foam: THREE.Color) {
+    const geo = new THREE.PlaneGeometry(2, 2);
+    geo.rotateX(-Math.PI / 2);
+    geo.deleteAttribute("normal");
+    this.born = new THREE.InstancedBufferAttribute(new Float32Array(WAKE_MAX * 2).fill(-1e9), 2);
+    this.strength = new THREE.InstancedBufferAttribute(new Float32Array(WAKE_MAX * 2), 2);
+    for (const a of [this.born, this.strength]) a.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute("aBorn", this.born);
+    geo.setAttribute("aStrength", this.strength);
+    const uniforms = THREE.UniformsUtils.merge([
+      THREE.UniformsLib.fog,
+      { uLight: { value: new THREE.Color(1, 1, 1) }, uFoam: { value: foam.clone() }, uTime: { value: 0 } },
+    ]);
+    this.light = uniforms.uLight.value as THREE.Color;
+    this.clock = uniforms.uTime as THREE.IUniform<number>;
+    // Laid on the water: a decal (see decal.ts).
+    const mat = decal(
+      new THREE.ShaderMaterial({
+        vertexShader: VERT,
+        fragmentShader: FRAG,
+        uniforms,
+        fog: true,
+        transparent: true,
+        depthWrite: false,
+      }),
+    );
+    this.mesh = new THREE.InstancedMesh(geo, mat, WAKE_MAX);
+    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.mesh.frustumCulled = false;
+    this.mesh.castShadow = false;
+    this.mesh.receiveShadow = false;
+    // Over the sea, under the rotor's spray ring.
+    this.mesh.renderOrder = 1;
+    this.clear();
+    scene.add(this.mesh);
+  }
+
+  /** The wake's clock (s): pass a mark's time back to stamp() as `t0` when the next piece starts from it. */
+  get time(): number {
+    return this.now;
+  }
+
+  /**
+   * A stretch of wake on the water at height `y` from (x0, z0), laid at `t0` (see time) with strength `s0`, to
+   * (x1, z1) laid now with `strength`, `width` m across once it has spread. Strengths are 0 to 1 (how hard the water
+   * was churned).
+   */
+  stamp(x0: number, z0: number, t0: number, s0: number, x1: number, z1: number, y: number, width: number, strength: number): void {
+    const dx = x1 - x0;
+    const dz = z1 - z0;
+    const len = Math.sqrt(dx * dx + dz * dz);
+    if (len < 0.05 || Math.max(s0, strength) <= 0.02) return;
+    const i = this.next;
+    this.next = (this.next + 1) % WAKE_MAX;
+    this.used = Math.max(this.used, i + 1);
+    const d = this.dummy;
+    d.position.set((x0 + x1) * 0.5, y + 0.05, (z0 + z1) * 0.5);
+    d.rotation.set(0, Math.atan2(dx, dz), 0);
+    // Half sizes (the quad is 2 across): pieces meet end to end, so they never overlap into a brighter band.
+    d.scale.set(width * 0.5, 1, len * 0.5);
+    d.updateMatrix();
+    this.mesh.setMatrixAt(i, d.matrix);
+    this.born.setXY(i, Math.min(t0, this.now), this.now);
+    this.strength.setXY(i, Math.min(1, s0), Math.min(1, strength));
+    this.last = this.now;
+    this.mesh.instanceMatrix.needsUpdate = true;
+    this.born.needsUpdate = true;
+    this.strength.needsUpdate = true;
+  }
+
+  update(dt: number): void {
+    this.now += dt;
+    // Kept small so the shader's sums stay exact on a phone: every piece's birth moves back with it.
+    if (this.now > 600) this.rebase();
+    this.clock.value = this.now;
+    // Once everything has faded, draw just the one invisible piece.
+    this.mesh.count = this.now - this.last > WAKE_LIFE ? 1 : Math.max(1, this.used);
+  }
+
+  /** Drop them all (a new island). */
+  clear(): void {
+    this.born.array.fill(-1e9);
+    this.strength.array.fill(0);
+    this.dummy.position.set(0, -1000, 0);
+    this.dummy.rotation.set(0, 0, 0);
+    this.dummy.scale.setScalar(0.001);
+    this.dummy.updateMatrix();
+    for (let i = 0; i < WAKE_MAX; i++) this.mesh.setMatrixAt(i, this.dummy.matrix);
+    this.next = 0;
+    this.used = 0;
+    this.last = -1e9;
+    this.mesh.count = 1;
+    this.mesh.instanceMatrix.needsUpdate = true;
+    this.born.needsUpdate = true;
+    this.strength.needsUpdate = true;
+  }
+
+  private rebase(): void {
+    const b = this.born.array as Float32Array;
+    for (let i = 0; i < b.length; i++) b[i] = Math.max(-1e9, b[i] - this.now);
+    this.last -= this.now;
+    this.now = 0;
+    this.born.needsUpdate = true;
+  }
+}
