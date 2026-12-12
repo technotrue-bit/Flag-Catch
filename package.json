@@ -8,6 +8,9 @@
     "dev": "vite --port 3000",
     "build": "tsc --noEmit && vite build",
     "build:portal": "tsc --noEmit && VITE_PORTAL=1 vite build --outDir dist-portal",
+    "build:app": "tsc --noEmit && VITE_PORTAL=1 VITE_APP=1 vite build --outDir dist-app",
+    "ios:sync": "npm run build:app && cap sync ios",
+    "ios:open": "cap open ios",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview --port 3000",
     "test": "vitest run",
@@ -15,10 +18,14 @@
     "check": "npm run typecheck && npm test"
   },
   "dependencies": {
+    "@capacitor/core": "^9.2.0",
+    "@capacitor/preferences": "^9.0.2",
     "@supabase/realtime-js": "2.118.0",
     "three": "^0.182.0"
   },
   "devDependencies": {
+    "@capacitor/cli": "^9.2.0",
+    "@capacitor/ios": "^9.2.0",
     "@types/three": "^0.182.0",
     "typescript": "^5.9.3",
     "vite": "^7.1.7",
