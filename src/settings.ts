@@ -47,7 +47,7 @@ export interface Settings {
   /** Steer on the right, buttons on the left. */
   leftHanded: boolean;
   bigButtons: boolean;
-  /** A short buzz on hits and scores, where the phone allows it. */
+  /** Haptics: a short buzz on hits, shots, stuns, flags and button taps, where the device allows it (haptics.ts). */
   vibrate: boolean;
   /** Throws bend a little toward a rival in front of you. */
   aimAssist: boolean;

@@ -10,9 +10,10 @@ import { flatTexture, readTextureLimits, worldTexture } from "./texfilter";
 import { ANIMALS, ANIMAL_IDS, canBoost, flies, isHeli, isMedicAnimal } from "./animals";
 import { allowedAnimals } from "./lineup";
 import { GAME_NAME } from "./brand";
-import { type Mood, buzz, distanceGain, moodTone, music, setRushWind, setWeatherAmbience, sfx, unlockAudio } from "./audio";
+import { type Mood, distanceGain, moodTone, music, setRushWind, setWeatherAmbience, sfx, unlockAudio } from "./audio";
 import { Contrails, Rush, WINGTIPS, coldness, contrailStrength, diveRush, smooth } from "./contrail";
 import { Fx } from "./fx";
+import { haptic, installTapHaptics, syncTapHaptics } from "./haptics";
 import { Surface, TireCoat, Tracks, sprayStyle, wheelThrow } from "./spray";
 import { DustPuffs, DustRings, SPIN_WRAP } from "./wash";
 import { type SmokeCloud, SmokeScreens } from "./smoke";
@@ -1541,7 +1542,7 @@ function hitLanded(e: { x: number; y: number; z: number; player: number; by: num
   const calm = settings.calm ? 0.5 : 1;
   if (e.by === mineId && e.player !== mineId) {
     sfx.confirm(pan, big);
-    buzz(big ? 24 : 12);
+    haptic(big ? 24 : 12);
     if (!net) hitStop = Math.max(hitStop, big ? HIT_STOP_BIG : HIT_STOP);
     const me = match.players[mineId];
     if (me) kick.push(e.x - me.x, 0, e.z - me.z, (big ? 1.4 : 0.8) * calm * settings.shake);
@@ -1676,7 +1677,7 @@ function knockoutPunch(e: { x: number; y: number; z: number; player: number }, p
   floatAt(e.x, e.y + 1.9, e.z, "KNOCKOUT", "#ffd166", "ko");
   hud.flash("rgba(255,209,102,.6)", 0.55);
   cue("knockout");
-  buzz([30, 30, 60]);
+  haptic([30, 30, 60]);
 }
 
 function handleEvents(silent = false): void {
@@ -1751,11 +1752,13 @@ function handleEvents(silent = false): void {
       case "throw":
         if (near > 0.01) sfx.throw(pan, near);
         recoil(e.player, 3.2);
+        if (mine) haptic(12, { gate: ["fire", 90], strength: 0.3 });
         break;
       case "shotgun":
         if (near > 0.01) sfx.shotgun(pan, mine ? 1 : near);
         recoil(e.player, 4.5);
         fx.burst(e.x, e.y + 0.6, e.z, CONFETTI, 14, 9, 8, 0.22);
+        if (mine) haptic(22, { gate: ["fire", 90], strength: 0.5 });
         break;
       case "roar":
         if (near > 0.01) sfx.roar(pan, mine ? 1 : near);
@@ -1764,11 +1767,14 @@ function handleEvents(silent = false): void {
         if (mine) {
           shake = Math.max(shake, 0.25);
           hud.call("ROAR! TEAM +50% DMG", "#ffd166");
+          haptic([30, 40, 50], { strength: 0.6 });
         }
         break;
       case "minigun":
         if (near > 0.01) sfx.minigun(pan, mine ? 0.9 : near);
         if (Math.random() < 0.35) fx.burst(e.x, e.y, e.z, ["#ffd166", "#ffffff", "#ff9f1c"], 1, 3, 4, 0.14);
+        // Rapid fire: a light patter, spaced out so it never blurs into one long hum.
+        if (mine) haptic(7, { gate: ["fire", 130], strength: 0.25 });
         break;
       case "jetMissile":
         if (near > 0.01 && !e.salvo) sfx.jetMissile(pan, mine ? 1 : near);
@@ -1776,14 +1782,14 @@ function handleEvents(silent = false): void {
         // A SALVO's missiles get one call of their own (with the turret folding away), not one each.
         if (mine && !e.salvo) {
           hud.call(myPlayer().def.ability === "aaturret" ? "TURRET MISSILE AWAY!" : e.target >= 0 ? "FOX TWO! MISSILE AWAY" : "MISSILE AWAY!", "#e8455b");
-          buzz(45);
+          haptic(45);
           if (myPlayer().def.ability !== "aaturret") recoil(e.player, 1.6);
         }
         break;
       case "lockOn":
         if (mine) {
           sfx.lockBeep(true);
-          buzz(25);
+          haptic(25);
         }
         break;
       case "sniper":
@@ -1793,7 +1799,7 @@ function handleEvents(silent = false): void {
         recoil(e.player, 5);
         if (mine) {
           shake = Math.max(shake, 0.3);
-          buzz(40);
+          haptic(40);
         }
         break;
       case "smoke":
@@ -1812,7 +1818,7 @@ function handleEvents(silent = false): void {
           hud.call(e.salvo ? "SALVO! ALL MISSILES AWAY" : e.up ? "TURRET UP! HUNTING FLYERS" : "TURRET RELOADING", e.salvo ? "#e8455b" : e.up ? "#8fca6a" : "#b8c0c8");
           if (e.salvo) {
             shake = Math.max(shake, 0.35);
-            buzz(70);
+            haptic(70);
           }
         }
         break;
@@ -1820,14 +1826,19 @@ function handleEvents(silent = false): void {
         if (near > 0.01) sfx.smg(pan, mine ? 0.95 : near);
         recoil(e.player, 1.2);
         fx.burst(e.x, e.y + 0.4, e.z, CONFETTI, 3, 5, 5, 0.16);
+        if (mine) haptic(8, { gate: ["fire", 120], strength: 0.25 });
         break;
       case "bash":
         if (near > 0.01) sfx.bash(pan, mine ? 1 : near);
         fx.burst(e.x, e.y + 0.5, e.z, ["#e6d4b3", "#ffd166", "#ffffff"], 22, 9, 10, 0.26);
-        if (mine) shake = Math.max(shake, 0.22);
+        if (mine) {
+          shake = Math.max(shake, 0.22);
+          haptic(45, { strength: 0.6 });
+        }
         break;
       case "trunk":
         if (near > 0.01) sfx.trunk(pan, mine ? 1 : near);
+        if (mine) haptic(30);
         fx.burst(e.x, e.y + 0.9, e.z, ["#7fd8ff", "#ffffff", "#ffd166"], 16, 8, 8, 0.22);
         break;
       case "hopBoost":
@@ -1866,6 +1877,7 @@ function handleEvents(silent = false): void {
             lastDeathPos = null;
           }
           hud.call("REVIVED BY MEDIC!", "#5ef27b");
+          haptic([20, 50, 35]);
         } else if (!silent && e.by === mineId) {
           hud.call("TEAMMATE REVIVED!", "#5ef27b");
         }
@@ -1876,6 +1888,7 @@ function handleEvents(silent = false): void {
         fx.burst(e.x, e.y + 2.5, e.z, [TEAMS[vt].color, "#ffffff", "#ffd166"], 36, 10, 12, 0.28);
         if (!silent) {
           hud.call(`${e.name.toUpperCase()} CAPTURED!`, TEAMS[vt].color);
+          if (e.team === mt) haptic([25, 50, 25]);
         }
         break;
       }
@@ -1899,7 +1912,7 @@ function handleEvents(silent = false): void {
           hud.call(myStreak >= 2 ? `POPPED! ${myStreak} STREAK LOST` : "POPPED!", "#ff6b5b");
           hud.flash("rgba(255,79,94,.75)", 1);
           cue("popped");
-          buzz(140);
+          haptic(140);
         } else if (!silent && e.by === mineId) {
           knockoutPunch(e, pan);
         }
@@ -1933,7 +1946,7 @@ function handleEvents(silent = false): void {
           shake = Math.max(shake, settings.calm ? 0.2 : 0.25 + t.level * 0.1);
           fovKick = Math.max(fovKick, 3 + t.level * 2);
           hud.flash(t.level >= 3 ? "rgba(255,107,91,.7)" : "rgba(255,159,28,.65)", 0.5 + t.level * 0.15);
-          buzz(t.level >= 3 ? [40, 30, 40, 30, 90] : [30, 30, 70]);
+          haptic(t.level >= 3 ? [40, 30, 40, 30, 90] : [30, 30, 70]);
         } else if (e.n === 5 || e.n === 8) {
           const p = match.players[e.player];
           if (p) hud.call(`${nameOf(e.player)} IS ${e.n === 5 ? "UNSTOPPABLE" : "LEGENDARY"}!`, TEAMS[visTeam(p.team)].light);
@@ -1956,7 +1969,7 @@ function handleEvents(silent = false): void {
         fx.burst(e.x, e.y, e.z, ["#ffffff", "#e8455b", "#ffd166"], mine ? 18 : 8, 5, 10, 0.2);
         if (mine) {
           hud.call("MISSILES AWAY!", "#e8455b");
-          buzz(40);
+          haptic(40);
         }
         break;
       case "fizzle":
@@ -1972,10 +1985,11 @@ function handleEvents(silent = false): void {
           hud.call("GOT ONE! RUN HOME!", FLAG_FREE);
           hud.flash("rgba(126,227,107,.7)", 0.7);
           cue("grab");
-          buzz(30);
+          haptic(30);
         } else if (!silent && thief && thief.team !== mt) {
           hud.call("THEY TOOK A FLAG!", FLAG_ENEMY);
           cue("theyGrab");
+          haptic([15, 60, 15], { strength: 0.3 });
         }
         break;
       }
@@ -1985,6 +1999,7 @@ function handleEvents(silent = false): void {
         if (mine) {
           hud.call("SAVED!", TEAMS[0].color);
           cue("save");
+          haptic([25, 40, 25]);
         } else if (!silent && e.team === mt && e.player >= 0) hud.call("FLAG SAVED", TEAMS[0].light);
         break;
       case "drop":
@@ -2000,7 +2015,7 @@ function handleEvents(silent = false): void {
           hud.call(hoard ? "FLAG BANKED!" : "YOU SCORED!", TEAMS[0].color);
           hud.flash("rgba(255,209,102,.85)", 1);
           cue("score");
-          buzz([40, 60, 40]);
+          haptic([40, 60, 40]);
           fovKick = 7;
           shake = Math.max(shake, 0.2);
         } else if (!silent && e.team === mt) {
@@ -2058,7 +2073,7 @@ function handleEvents(silent = false): void {
         if (mine) {
           sfx.fizzle(0, 1);
           hud.call("TOO HOT! COOLING", "#ff9f1c");
-          buzz(60);
+          haptic(60);
         }
         break;
       case "item":
@@ -2102,7 +2117,7 @@ function handleEvents(silent = false): void {
         if (mine) {
           hud.call("HOT HOT LAVA!", "#ff7a2f");
           hud.flash("rgba(255,122,47,.75)", 0.8);
-          buzz(80);
+          haptic(80);
         }
         break;
       case "hit": {
@@ -2116,7 +2131,7 @@ function handleEvents(silent = false): void {
           shake = Math.max(shake, 0.3);
           hud.call(e.hp <= 1 ? "LOW HEALTH!" : "HIT!", "#ff6b5b");
           hud.flash("rgba(255,79,94,.6)", e.hp <= 1 ? 0.9 : 0.5);
-          buzz(50);
+          haptic(50);
         } else if (!silent && e.by === mineId) {
           // Attacker-only small "hit" popup over the struck rival.
           floatAt(e.x, e.y + 1.45, e.z, "hit", "#fff6d6", "hit");
@@ -2151,7 +2166,10 @@ function handleEvents(silent = false): void {
       case "block":
         if (near > 0.01) sfx.block(pan, near);
         fx.burst(e.x, e.y, e.z, ["#7fd8ff", "#ffffff", "#ffd166"], 12, 5, 8, 0.18);
-        if (mine) hud.call("BLOCKED!", "#7fd8ff");
+        if (mine) {
+          hud.call("BLOCKED!", "#7fd8ff");
+          haptic(20, { strength: 0.35 });
+        }
         break;
       case "bladeBreak":
         // The blade wall gives way: a clang and a shower of yellow and steel bits.
@@ -3528,7 +3546,7 @@ function boostLook(v: PlayerView, p: Match["players"][number], t: number, dt: nu
     }
     if (v.me) {
       fovKick = Math.max(fovKick, 6);
-      buzz(25);
+      haptic(25);
     }
   }
   v.boosting = on;
@@ -3788,6 +3806,10 @@ function frame(now: number): void {
     if (net?.role === "guest") guestDraw(net, now / 1000, dt);
   } else alpha = 1;
   const me = myPlayer();
+  // Stunned: a dizzy wobble in the hands as the stars start circling (a horde's parked 99999 isn't a stun).
+  const stunnedNow = phase === "play" && me.out <= 0 && me.stun > 0 && me.stun < 999;
+  if (stunnedNow && !wasStunned) haptic([35, 45, 25, 45, 25], { strength: 0.5 });
+  wasStunned = stunnedNow;
   // Aiming the Tank Turtle's cannon, the view swings in behind the barrel and zooms in.
   const scoped = phase === "play" && !hud.paused && me.out <= 0 && me.def.weapon === "sniper" && (me.scopeT > 0 || me.snipeQueued || (controls.fire && me.stun <= 0));
   if (scoped !== wasScoped) {
@@ -4399,6 +4421,8 @@ function showScope(me: Player, live: boolean): void {
 let guestScopeT = 0;
 /** Whether the sniper view was up last frame (for the click in and out). */
 let wasScoped = false;
+/** Whether you were stunned last frame, so the stun buzz plays once as it starts. */
+let wasStunned = false;
 const warnedFires = new Set<number>();
 const threatList: Array<{ x: number; y: number; angle: number }> = [];
 const landRings: THREE.Mesh[] = [];
@@ -5502,6 +5526,8 @@ function reopenForGraphics(): boolean {
 for (const kind of ["pointerup", "touchend", "keydown"]) {
   window.addEventListener(kind, () => unlockAudio(), { passive: true });
 }
+// A tick under the thumb on every button tap (and the iPhone's switch trick, see haptics.ts).
+installTapHaptics();
 
 let dsWas = settings.dsMode;
 let holidayWas = detectHoliday(settings.holiday);
@@ -5543,6 +5569,7 @@ const applySettings = () => {
   if (!settings.overheadNames) hideOverheadTags();
 };
 onSettings(applySettings);
+onSettings(syncTapHaptics);
 applySettings();
 settingsBooted = true;
 
