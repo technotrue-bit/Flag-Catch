@@ -1357,6 +1357,8 @@ export function buildFairgrounds(holiday: HolidayTheme = "none"): { root: THREE.
 export interface CraterRig {
   root: THREE.Group;
   crystal: THREE.Mesh;
+  /** Frees the shapes and materials this crater made for itself (not the shared rim color). */
+  dispose(): void;
 }
 
 /** Scorched lightning crater decal + optional glowing item crystal revealed inside. */
@@ -1381,7 +1383,15 @@ export function buildCrater(r: number): CraterRig {
   );
   crystal.position.y = 1.15;
   root.add(crystal);
-  return { root, crystal };
+  return {
+    root,
+    crystal,
+    dispose() {
+      for (const m of [scorch, rim, crystal]) m.geometry.dispose();
+      (scorch.material as THREE.Material).dispose();
+      (crystal.material as THREE.Material).dispose();
+    },
+  };
 }
 
 /** Festive holiday ground decorations with deep tapered snow-drift foundations so they never float on hills. */
