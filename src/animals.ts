@@ -80,6 +80,11 @@ export interface AnimalDef {
   blade?: boolean;
   /** Its Dive button lays a smoke screen that breaks missile locks (the Tank Turtle). */
   smoke?: boolean;
+  /**
+   * A small close-in gun turret that's always out and fires heavy rounds by itself at rivals close by (the Tank
+   * Turtle's; see tune.closeGun* in sim.ts).
+   */
+  closeGun?: boolean;
 }
 
 const BASE = {
@@ -329,7 +334,8 @@ export const ANIMALS: Record<string, AnimalDef> = {
     ability: "aaturret",
     armor: 1,
     smoke: true,
-    perk: "4 hearts: stop & snipe, smoke screen, anti-air missile turret",
+    closeGun: true,
+    perk: "4 hearts: stop & snipe, close-in gun, smoke screen, anti-air missiles",
   }),
 };
 

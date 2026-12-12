@@ -421,6 +421,12 @@ export const sfx = {
     tone("square", 160, 55, 0.32, pan, 0.2 * near, 0, "pop");
     tone("triangle", 900, 300, 0.08, pan, 0.1 * near, 0, "pop");
   },
+  /** A heavy round from the Tank Turtle's close-in gun: a short, deep thump with a bark on top. */
+  closeGun(pan: number, near: number) {
+    if (!allowSfx("closeGun", near, 0.08)) return;
+    tone("square", 130, 58, 0.11, pan, 0.13 * near, 0, "pop");
+    hiss(0.07, 2100, pan, 0.17 * near, "pop");
+  },
   /** Up to the Tank Turtle's scope (a soft mechanical clack and the lens sliding in) or back out of it. */
   scope(inward: boolean) {
     tone("square", inward ? 520 : 380, inward ? 380 : 520, 0.035, 0, 0.05, 0, "pop");

@@ -31,6 +31,8 @@ export interface AnimalRig {
   turret?: THREE.Object3D;
   /** The Tank Turtle's sniper barrel: tilts up and down about its root as it aims. */
   gun?: THREE.Object3D;
+  /** The Tank Turtle's close-in gun: a little turret on a post that turns (y) and tilts (x) onto rivals close by. */
+  closeGun?: THREE.Object3D;
   /**
    * The Dozer Mammoth's bulldozer: the blade on its push arms (rotate x to raise it, move z to ram), the shield
    * wall's center panel on its top edge (scale.y from 0 hidden to 1 up), the cleats along the top of each
@@ -252,6 +254,7 @@ export function buildAnimal(id: string, team: string): AnimalRig {
     pogo: master.pogo ? find("pogo") : undefined,
     turret: master.turret ? find("turret") : undefined,
     gun: master.gun ? find("gun") : undefined,
+    closeGun: master.closeGun ? find("closeGun") : undefined,
     blade: master.blade ? find("blade") : undefined,
     bladeTop: master.bladeTop ? find("bladeTop") : undefined,
     bladeWings: master.bladeWings?.length ? count("bladeWing", master.bladeWings.length) : undefined,
@@ -276,6 +279,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
   let pogo: THREE.Group | undefined;
   let turret: THREE.Group | undefined;
   let gun: THREE.Group | undefined;
+  let closeGun: THREE.Group | undefined;
   let blade: THREE.Group | undefined;
   let bladeTop: THREE.Group | undefined;
   const bladeWings: THREE.Group[] = [];
@@ -1016,7 +1020,8 @@ function makeAnimal(id: string, team: string): AnimalRig {
     }
     case "turtle": {
       // A low tracked tank in moss green. Its turret is a turtle shell, scutes and all, with a long sniper barrel and
-      // a scope; the turtle rides in the hatch on top. The anti-air pod folds away into the back of the shell.
+      // a scope; the turtle rides in the hatch on top. The anti-air pod folds away into the back of the shell, and a
+      // little close-in gun stands on a post at the front of the hull, opposite it.
       const HULL = "#5d7f3e";
       const HULL_DARK = "#465f2e";
       const SHELL = "#7d9b46";
@@ -1088,6 +1093,20 @@ function makeAnimal(id: string, team: string): AnimalRig {
       turret.add(dish);
       turret.add(limb(GUN, 0.03, [0.28, 0.66, -0.12], [0.38, 0.82, -0.12]));
       body.add(turret);
+      // The close-in gun: a stubby heavy barrel in a small housing with a team-colored ammo box, on a short post at
+      // the front left corner of the hull, ahead of the shell (the anti-air pod's at the back), always out. It turns
+      // about the top of its post (main.ts points it; sim.ts closeGunMount is the same spot).
+      add(cyl(team, 0.13, 0.06, 0.5, 0.9, 0.85));
+      add(cyl(HULL_DARK, 0.065, 0.26, 0.5, 1.02, 0.85));
+      closeGun = new THREE.Group();
+      closeGun.position.set(0.5, 1.14, 0.85);
+      closeGun.rotation.order = "YXZ";
+      closeGun.add(cyl(HULL_DARK, 0.15, 0.06, 0, 0.03, 0));
+      closeGun.add(rbox(HULL, 0.3, 0.22, 0.38, 0, 0.15, 0.02, 0.06));
+      closeGun.add(rbox(team, 0.12, 0.15, 0.2, 0.19, 0.13, -0.03, 0.03));
+      closeGun.add(limb(GUN, 0.055, [0, 0.15, 0.18], [0, 0.15, 0.6]));
+      closeGun.add(rbox(GUN, 0.13, 0.13, 0.12, 0, 0.15, 0.63, 0.03));
+      body.add(closeGun);
       flagMount.position.set(0, 1.6, -1.05);
       break;
     }
@@ -1101,6 +1120,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
   if (pogo) pogo.name = "pogo";
   if (turret) turret.name = "turret";
   if (gun) gun.name = "gun";
+  if (closeGun) closeGun.name = "closeGun";
   if (tailRotor) tailRotor.name = "tailRotor";
   if (blade) blade.name = "blade";
   if (bladeTop) bladeTop.name = "bladeTop";
@@ -1126,6 +1146,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
     ...(tailRotor ? [tailRotor] : []),
     ...(turret ? [turret] : []),
     ...(gun ? [gun] : []),
+    ...(closeGun ? [closeGun] : []),
     ...(blade ? [blade] : []),
     ...treads,
   ]);
@@ -1139,6 +1160,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
     turret.visible = false;
   }
   if (gun) bake(gun, new Set());
+  if (closeGun) bake(closeGun, new Set());
   if (tailRotor) bake(tailRotor, new Set());
   if (blade) bake(blade, new Set([...(bladeTop ? [bladeTop] : []), ...bladeWings]));
   if (bladeTop) bake(bladeTop, new Set());
@@ -1160,6 +1182,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
     pogo,
     turret,
     gun,
+    closeGun,
     blade,
     bladeTop,
     bladeWings: bladeWings.length ? bladeWings : undefined,
