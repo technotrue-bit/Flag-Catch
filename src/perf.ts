@@ -8,6 +8,9 @@
  *   frames cost the phone heat for nothing. Battery saver holds 30.
  * - HeatWatch: notices when the same work starts taking much longer after a
  *   few minutes, the sign of a phone slowing itself down as it warms.
+ * - Behind a menu (the title, the pick screen, the pause menu) the view is
+ *   drawn at most at IDLE_FPS: nobody is steering, and those minutes of full
+ *   speed drawing warmed the phone before the match even began.
  *
  * Pure, so the tests can feed them frame times.
  */
@@ -144,6 +147,8 @@ export function boundBy(s: Pick<FrameSummary, "p50" | "cpu" | "gpu">, budget: nu
 export class Pacer {
   /** Frames a second wanted: 60, or 30 for battery saver or a phone that can't keep 60. */
   target = 60;
+  /** True while a menu is over the view (see IDLE_FPS): drawn at most IDLE_FPS then. */
+  idle = false;
   private gaps = new Float64Array(31);
   private gapN = 0;
   private gapAt = 0;
@@ -156,10 +161,15 @@ export class Pacer {
   /** Every how many refreshes a frame is drawn, when frames keep up. */
   every(): number {
     if (!this.refresh) return 1;
-    const ratio = 1000 / this.target / this.refresh;
+    const ratio = 1000 / this.aim() / this.refresh;
     // A 90 Hz screen stays at 90 for a 60 target (every other frame would be 45),
     // 120 and 144 Hz draw every other frame, and 30 is every other at 60 Hz.
     return Math.max(1, Math.floor(ratio + 0.15));
+  }
+
+  /** The frame rate drawn now: the target, or less behind a menu. */
+  aim(): number {
+    return this.idle ? Math.min(this.target, IDLE_FPS) : this.target;
   }
 
   /** Called on every screen refresh; true when this one should be drawn. */
@@ -196,6 +206,9 @@ export class Pacer {
   }
 }
 
+/** The most frames a second drawn behind a menu: half the work, and the 3D there only drifts by. */
+export const IDLE_FPS = 30;
+
 /** Seconds of play judged at a time for Steady. */
 const STEADY_WINDOW = 4;
 /** A window with this share of frames that missed the 60 beat can't keep 60. */
@@ -221,6 +234,17 @@ export class Steady {
   private wait = STEADY_RETRY;
   /** True while a try at 60 is being judged. */
   private trying = false;
+  /** A warm phone: once at 30, stay there (see hold). */
+  private held = false;
+
+  /**
+   * The phone is slowing itself down to cool off (see HeatWatch): once 30 is
+   * needed, don't try 60 again this match. Each try drew flat out for a few
+   * seconds, stuttering while it was judged, and warmed the phone further.
+   */
+  hold(): void {
+    this.held = true;
+  }
 
   /** One drawn frame of play: the gap since the last one, in ms. Returns the new target when it changes, else null. */
   frame(ms: number): 30 | 60 | null {
@@ -228,7 +252,7 @@ export class Steady {
     this.time += ms / 1000;
     if (this.target === 30) {
       this.at30 += ms / 1000;
-      if (this.at30 >= this.wait) {
+      if (this.at30 >= this.wait && !this.held) {
         this.at30 = 0;
         this.trying = true;
         this.reset();

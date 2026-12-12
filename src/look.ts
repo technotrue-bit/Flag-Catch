@@ -168,7 +168,23 @@ export interface Look {
    * there is nothing left to give up.
    */
   trim(): boolean;
-  render(scene: THREE.Scene, camera: THREE.Camera): void;
+  render(scene: THREE.Scene, camera: THREE.Camera, now?: number): void;
+}
+
+/**
+ * The fewest ms between redraws of the sun's shadow map on a phone at High
+ * (or anywhere once the frame rate net has given up the glow): about 30 a
+ * second. At 60 frames a second the map is drawn every other frame, the
+ * whole island's shadow casters again, for a lag of one frame (16 ms) in a
+ * moving shadow; still scenery's shadows don't move at all. At 30 it's every
+ * frame, as before. A little early, so a 30 Hz frame that comes in a hair
+ * quick never skips one.
+ */
+export const SHADOW_GAP_MS = 1000 / 30 - 4;
+
+/** Whether the shadow map is due, `since` ms after it was last drawn. `gap` 0 draws it every frame. */
+export function shadowDue(since: number, gap: number): boolean {
+  return !(gap > 0) || since >= gap;
 }
 
 /**
@@ -220,7 +236,7 @@ export function guardShader(src: string): string {
   return src.replace("void main()", `${SAFE_LIGHT_GLSL}\n\t\tvoid main()`).replace(read, `safeLight( ${read} )`);
 }
 
-export function createLook(renderer: THREE.WebGLRenderer): Look {
+export function createLook(renderer: THREE.WebGLRenderer, phone = isPhone()): Look {
   let level: Graphics = "normal";
   let composer: EffectComposer | null = null;
   let renderPass: RenderPass | null = null;
@@ -230,7 +246,8 @@ export function createLook(renderer: THREE.WebGLRenderer): Look {
   const threshold = () => (bright ? 2.2 : 1.02);
   /** How many of High's extras have been given up to hold 60 (see trim). */
   let trims = 0;
-  let frame = 0;
+  /** When the shadow map was last drawn (performance.now ms). */
+  let shadowAt = -Infinity;
   // Plain PCF with a blur radius: soft enough, at a fraction of PCFSoft's taps.
   renderer.shadowMap.type = THREE.PCFShadowMap;
 
@@ -263,7 +280,10 @@ export function createLook(renderer: THREE.WebGLRenderer): Look {
       const high = next === "high";
       trims = 0;
       renderer.shadowMap.enabled = high;
-      renderer.shadowMap.autoUpdate = true;
+      // Shadows are drawn when render() says so (see SHADOW_GAP_MS).
+      renderer.shadowMap.autoUpdate = false;
+      renderer.shadowMap.needsUpdate = true;
+      shadowAt = -Infinity;
       if (high && !composer) build();
       if (!high && composer) {
         composer.dispose();
@@ -295,14 +315,20 @@ export function createLook(renderer: THREE.WebGLRenderer): Look {
       if (level !== "high" || trims >= 2) return false;
       trims++;
       if (trims === 1 && bloom) bloom.enabled = false;
-      // Shadows drawn every other frame: half the sun's work, and at 60 a
-      // frame's lag in a shadow is hard to see.
-      if (trims === 2) renderer.shadowMap.autoUpdate = false;
+      // Shadows drawn every other frame (see SHADOW_GAP_MS): half the sun's
+      // work, and at 60 a frame's lag in a shadow is hard to see. A phone
+      // does this from the start, so the step is free there.
       return true;
     },
-    render(scene, camera) {
-      if (trims >= 2 && renderer.shadowMap.enabled) renderer.shadowMap.needsUpdate = frame % 2 === 0;
-      frame++;
+    render(scene, camera, now = performance.now()) {
+      if (renderer.shadowMap.enabled) {
+        const gap = phone || trims >= 2 ? SHADOW_GAP_MS : 0;
+        // A clock that went back (a new page time origin) draws it at once.
+        if (now < shadowAt || shadowDue(now - shadowAt, gap)) {
+          renderer.shadowMap.needsUpdate = true;
+          shadowAt = now;
+        }
+      }
       if (!composer || !renderPass) {
         renderer.render(scene, camera);
         return;
