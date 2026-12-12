@@ -92,7 +92,14 @@ const LEGACY = ["flagcatch.size", "flagcatch.mode", "flagcatch.music"];
 const CLASSIC = ["lion", "penguin", "croc", "bird", "eagle", "mammoth", "wolf"];
 /** Enough phones, tablets and browsers for anyone; a save never grows past it. */
 const MAX_DEVICES = 64;
-const ID = /^[a-z0-9]{1,24}$/;
+const ID_SHAPE = /^[a-z0-9]{1,24}$/;
+/**
+ * A key a save may use for a world, device or animal. "constructor" has the right shape but is also a name every
+ * plain object already answers to, so a save carrying it could reach past its own tables (as far as Object.keys).
+ */
+const ID = { test: (s: string): boolean => ID_SHAPE.test(s) && !(s in Object.prototype) };
+/** Only a table's own entries, never what every object inherits. */
+const own = (o: object, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k);
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 export function fresh(): Progress {
@@ -200,7 +207,8 @@ export function save(store: Store | null, p: Progress): void {
 export function merge(into: Progress, other: Progress): boolean {
   const before = JSON.stringify(into);
   for (const [id, d] of Object.entries(other.dev)) {
-    const mine = into.dev[id];
+    if (!ID.test(id)) continue;
+    const mine = own(into.dev, id) ? into.dev[id] : undefined;
     if (!mine) {
       if (Object.keys(into.dev).length < MAX_DEVICES) into.dev[id] = { ...d };
       continue;
@@ -209,13 +217,14 @@ export function merge(into: Progress, other: Progress): boolean {
     mine.played = Math.max(mine.played, d.played);
     mine.wins = Math.max(mine.wins, d.wins);
   }
-  for (const [world, score] of Object.entries(other.best)) into.best[world] = Math.max(into.best[world] ?? 0, score);
+  for (const [world, score] of Object.entries(other.best)) if (ID.test(world)) into.best[world] = Math.max(own(into.best, world) ? into.best[world] : 0, score);
   for (const id of other.extra) if (!into.extra.includes(id)) into.extra.push(id);
-  for (const [world, bits] of Object.entries(other.stars)) into.stars[world] = (into.stars[world] ?? 0) | bits;
+  for (const [world, bits] of Object.entries(other.stars)) if (ID.test(world)) into.stars[world] = (own(into.stars, world) ? into.stars[world] : 0) | bits;
   for (const [id, per] of Object.entries(other.mx)) {
-    const mine = into.mx[id] ?? (Object.keys(into.mx).length < MAX_DEVICES ? (into.mx[id] = {}) : null);
+    if (!ID.test(id)) continue;
+    const mine = own(into.mx, id) ? into.mx[id] : Object.keys(into.mx).length < MAX_DEVICES ? (into.mx[id] = {}) : null;
     if (!mine) continue;
-    for (const [animal, n] of Object.entries(per)) mine[animal] = Math.max(mine[animal] ?? 0, n);
+    for (const [animal, n] of Object.entries(per)) if (ID.test(animal)) mine[animal] = Math.max(own(mine, animal) ? mine[animal] : 0, n);
   }
   // The run that reached the later day wins; on the same day, the longer one.
   const a = into.daily;

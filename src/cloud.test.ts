@@ -46,6 +46,19 @@ describe("account saves bridge", () => {
     expect(f.posted.length).toBe(3);
   });
 
+  it("hands the play page this visit's public key with ready, for the site to put in the match ticket", async () => {
+    const f = fakeFrame();
+    const pk = { x: "A".repeat(43), y: "B".repeat(43) };
+    startCloud("flag-catch", () => ({}), () => {}, undefined, undefined, Promise.resolve({ ...pk, d: "secret" } as never));
+    await new Promise((r) => setTimeout(r, 0));
+    // Only the public x and y go, whatever else the key object carries.
+    expect(f.posted).toEqual([{ msg: { type: "tag:ready", game: "flag-catch", v: 1, pk }, target: "*" }]);
+    const g = fakeFrame();
+    startCloud("flag-catch", () => ({}), () => {}, undefined, undefined, Promise.resolve(null));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(g.posted).toEqual([{ msg: { type: "tag:ready", game: "flag-catch", v: 1 }, target: "*" }]);
+  });
+
   it("ignores other origins, other windows and other games", () => {
     const f = fakeFrame();
     const applied: unknown[] = [];

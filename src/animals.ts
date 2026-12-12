@@ -338,6 +338,9 @@ export const ANIMALS: Record<string, AnimalDef> = {
     perk: "4 hearts: stop & snipe, close-in gun, smoke screen, anti-air missiles",
   }),
 };
+// Names come from other phones, saves and the address bar, and every check is `ANIMALS[name]`: with no prototype,
+// "toString", "constructor" or "__proto__" are no animal at all, rather than a function that passes for one.
+Object.setPrototypeOf(ANIMALS, null);
 
 export const ANIMAL_IDS = Object.keys(ANIMALS);
 

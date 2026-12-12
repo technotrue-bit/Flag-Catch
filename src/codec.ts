@@ -36,6 +36,7 @@ import {
   XN,
   playerBits,
 } from "./net/snap";
+import { WORLD_HALF_X, WORLD_HALF_Z } from "./terrain";
 import type { WeatherKind, WeatherState } from "./weather";
 import { WORLDS } from "./worlds";
 
@@ -2770,6 +2771,38 @@ export function decodeCheckpoint(buf: Uint8Array): DecodedCheckpoint | null {
 
   if (r.failed || r.left !== 0) return null;
 
+  /**
+   * A kept match that doesn't add up (bytes spoiled in storage, or a save written differently by another build) is
+   * let go rather than opened: a flag carried by nobody, or a shot from a player who isn't there, crashed the match a
+   * moment after it opened, and the page kept the broken match again as it closed.
+   */
+  const consistent = (m: Match): boolean => {
+    const n = players.length;
+    const who = (v: number) => Number.isInteger(v) && v >= -1 && v < n;
+    const finite = (...vs: number[]) => vs.every((v) => Number.isFinite(v));
+    // Nobody ever stands off the island (the match holds everyone to it): the match's own map is set by now.
+    const onIsland = (x: number, y: number, z: number) => Math.abs(x) <= WORLD_HALF_X + 10 && Math.abs(z) <= WORLD_HALF_Z + 10 && y > -200 && y < 1000;
+    for (let i = 0; i < n; i++) {
+      const s = players[i];
+      if (!finite(s.x, s.y, s.z, s.heading, s.speed, s.vy, s.kx, s.kz, s.sx, s.sz, s.hp, s.maxHp, s.goalX, s.goalZ)) return false;
+      if (!onIsland(s.x, s.y, s.z)) return false;
+      if (!Number.isInteger(s.carrying) || s.carrying < -1 || s.carrying >= flags.length) return false;
+      if (s.carrying >= 0 && (flags[s.carrying].state !== "carried" || flags[s.carrying].carrier !== i)) return false;
+      if (![s.reviver, s.killedBy, s.healTarget, s.foe, s.mindGrudgeId].every(who)) return false;
+      if (!s.damageLog.every((d) => who(d.by) && Number.isFinite(d.at))) return false;
+    }
+    for (let i = 0; i < flags.length; i++) {
+      const f = flags[i];
+      if (!finite(f.x, f.y, f.z, f.timer) || !onIsland(f.x, f.y, f.z) || !who(f.carrier) || f.base >= m.bases.length) return false;
+      if (f.state === "carried" && (f.carrier < 0 || players[f.carrier].carrying !== i)) return false;
+    }
+    for (const f of fires) if (!finite(f.x, f.y, f.z, f.vx, f.vy, f.vz, f.life) || !who(f.owner)) return false;
+    for (const list of [respawns, towers, miniFish, healFlags, healPickups] as Array<Array<{ owner: number; x: number; z: number }>>) {
+      for (const o of list) if (!who(o.owner) || !finite(o.x, o.z)) return false;
+    }
+    return who(crownHolder);
+  };
+
   return {
     at,
     daily: dailyStr || undefined,
@@ -2794,6 +2827,7 @@ export function decodeCheckpoint(buf: Uint8Array): DecodedCheckpoint | null {
       if (m.stations.length !== stationCds.length) return false;
       if (m.controlFlags.length !== cfSaved.length) return false;
       if (m.buildings.length !== blSaved.length) return false;
+      if (!consistent(m)) return false;
 
       m.seed = seed;
       if (m.rng.state) m.rng.state.a = rng | 0;

@@ -9132,6 +9132,9 @@ function nearest<T extends { x: number; z: number }>(p: { x: number; z: number }
 }
 
 export function wrapAngle(a: number): number {
+  // A huge angle (a broken save, a bad snapshot) is folded in one go: stepping 2π at a time would take forever, and
+  // past about 1e16 it never ends at all, since a - 2π is then a again.
+  if (!(a >= -64 && a <= 64)) a = Number.isFinite(a) ? a % (Math.PI * 2) : 0;
   while (a > Math.PI) a -= Math.PI * 2;
   while (a < -Math.PI) a += Math.PI * 2;
   return a;

@@ -230,7 +230,7 @@ describe("v1.1 codec: 5 points round-trip, older versions are refused cleanly", 
     ];
     const setup = newSetup(7, "conquest", "harbor", "medium", seats);
     expect(setup.v).toBe(SETUP_VERSION);
-    expect(SETUP_VERSION).toBe(2);
+    expect(SETUP_VERSION).toBe(3); // 2: five-point conquest; 3: signed room links (src/net/seal.ts)
     const host = hostMatch(setup);
     const guest = guestMatch(setup, 128);
     expect(guest.controlFlags.map((c) => [c.x, c.z])).toEqual(host.controlFlags.map((c) => [c.x, c.z]));
@@ -260,6 +260,7 @@ describe("v1.1 codec: 5 points round-trip, older versions are refused cleanly", 
     hostMatch(setup); // fills in the CPU animals the way a real host does before sending
     expect(checkSetup(JSON.parse(JSON.stringify(setup)))).not.toBeNull();
     expect(checkSetup({ ...setup, v: 1 })).toBeNull();
+    expect(checkSetup({ ...setup, v: 2 })).toBeNull();
   });
 
   it("checkpoints keep all 5 points; a v1.0 save decodes to null so the game starts fresh", () => {
