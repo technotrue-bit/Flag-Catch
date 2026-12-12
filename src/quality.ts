@@ -76,6 +76,11 @@ export class Sharpness {
     return null;
   }
 
+  /** Stay at this sharpness or below for the rest of the visit: no more tries a step sharper (a warm phone). */
+  hold(): void {
+    this.ceiling = Math.min(this.ceiling, this.ratio);
+  }
+
   /**
    * True once since frames last kept dropping at the lowest sharpness, so the
    * caller can give up something else instead (High's glow, then its shadows).

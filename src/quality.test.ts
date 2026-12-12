@@ -41,6 +41,16 @@ describe("sharpness", () => {
     expect(s.ratio).toBe(1);
   });
 
+  it("stops trying sharper once held (a warm phone)", () => {
+    const s = new Sharpness(2);
+    run(s, 90, 33);
+    expect(s.ratio).toBe(1.75);
+    s.hold();
+    expect(run(s, 90 * 40, 16.7)).toEqual([]);
+    // It can still step down.
+    expect(run(s, 90, 33)).toEqual([1.5]);
+  });
+
   it("tries sharper again after a calm spell, and keeps it if it holds", () => {
     const s = new Sharpness(2);
     run(s, 90, 33);
