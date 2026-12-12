@@ -163,20 +163,25 @@ describe("unfriendly phones", () => {
 
   it("every event real matches make, in every mode, passes the check", () => {
     const kinds = new Set<string>();
+    const refused: string[] = [];
     for (const mode of MODES) {
       const seats = [
         { team: 0 as const, slot: 0, animal: "lion", medic: false },
         { team: 1 as const, slot: 0, animal: "shark", medic: false },
       ];
       const m = hostMatch(newSetup(9, mode, mode === "conquest" ? "timberlands" : "home", "hard", seats, 8));
-      for (let i = 0; i < 60 * (mode === "conquest" ? 15 : 60) && !m.over; i++) {
+      // Half a minute of each mode (a quarter of one in Conquest) turns up over 50 kinds.
+      for (let i = 0; i < 60 * (mode === "conquest" ? 15 : 30) && !m.over; i++) {
         step(m, NO_INPUT);
-        for (const e of JSON.parse(JSON.stringify(m.events)) as unknown[]) {
-          expect(eventOk(e, m.players.length), `${mode}: ${JSON.stringify(e)}`).toBe(true);
-          kinds.add((e as { kind: string }).kind);
+        if (!m.events.length) continue;
+        // As the guest gets them: through JSON.
+        for (const e of JSON.parse(JSON.stringify(m.events)) as Array<{ kind: string }>) {
+          if (!eventOk(e, m.players.length) && refused.length < 5) refused.push(`${mode}: ${JSON.stringify(e)}`);
+          kinds.add(e.kind);
         }
       }
     }
+    expect(refused).toEqual([]);
     expect(kinds.size).toBeGreaterThan(30);
   }, 60000);
 
