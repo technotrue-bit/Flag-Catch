@@ -5,9 +5,16 @@
  * the link up takes a few messages over the room's topic (signal.ts).
  *
  * When two phones can't reach each other directly (some mobile networks block it), the link falls back to carrying
- * its messages over a topic of its own, at a lower rate.
+ * its messages over a topic of its own, at a lower rate: everything waiting is sent together a few times a second,
+ * as one broadcast, with the other way's acknowledgement riding along, so a match costs the site's Realtime only a
+ * handful of messages a second.
+ *
+ * Everything the two phones say to each other over the site's topics (the link set up and the fallback's batches)
+ * carries a tag made with the secrets only those two share (seal.ts), and anything without the right tag is dropped:
+ * someone else on the topic can't steer the link, speak for either phone, or replay what was said.
  */
 import { base64ToBytes, bytesToBase64 } from "../codec";
+import { type Pair, mac, macOk } from "./seal";
 import type { Signal, Topic } from "./signal";
 
 export interface Link {
@@ -35,6 +42,44 @@ const DIRECT_MS = 9000;
 const MAX_MSG = 64 * 1024;
 /** How far ahead of the next one in line a fallback "safe" message may be numbered and still be kept for later. */
 const RELAY_AHEAD = 256;
+/** The fallback sends one batch per link at most this often... */
+export const RELAY_TICK_MS = 100;
+/** ...and no more than this many batches a second from one phone, over all its fallback links together. */
+export const RELAY_SENDS_PER_S = 20;
+/** A "safe" message not acknowledged this long after it went is sent again. */
+const RESEND_MS = 1200;
+/** A quiet link still sends this often, so the other phone knows it's there. */
+const KEEPALIVE_MS = 1500;
+/** Silence this long on the fallback means the other phone is gone. */
+const SILENT_MS = 12000;
+/** How long the fallback waits to hear the other phone before giving up on the link. */
+const MEET_MS = 9000;
+/** Most of a batch, in characters (Realtime takes a few hundred kB a message; this stays well short of that). */
+const BATCH_CHARS = 128 * 1024;
+/** Fast messages kept for the next batch at most; older ones are let go, as a direct link would drop them. */
+const FAST_KEEP = 24;
+/** Messages waiting for acknowledgement at most: a phone this far behind has gone. */
+const UNACKED_MAX = 4096;
+/** Fallback links open on this phone right now, which share its sends. */
+let relaying = 0;
+/** How often each fallback link may send: RELAY_TICK_MS, or slower once several links share this phone's sends. */
+export const relayGap = (links = relaying): number => Math.max(RELAY_TICK_MS, Math.ceil((Math.max(1, links) * 1000) / RELAY_SENDS_PER_S));
+
+/** One fallback broadcast: numbered (`c`), with fast messages, numbered safe ones, an acknowledgement or a goodbye. */
+interface Batch {
+  c: number;
+  /** Fast messages: [1 for binary (Base64), else 0, the message]. */
+  f?: Array<[0 | 1, string]>;
+  /** Safe messages: [number, 1 for binary, the message]. */
+  s?: Array<[number, 0 | 1, string]>;
+  /** Every safe message up to this number has arrived... */
+  a?: number;
+  /** ...and these later ones too, waiting for the ones before them (so they aren't sent again). */
+  h?: number[];
+  bye?: 1;
+}
+/** Later safe messages a batch says are in hand, at most. */
+const HELD_MAX = 64;
 
 export interface LinkOptions {
   signal: Signal;
@@ -45,6 +90,8 @@ export interface LinkOptions {
   other: string;
   /** The joining phone makes the offer; the host answers. */
   offer: boolean;
+  /** The secrets this link's two phones share (seal.ts): every message between them over a topic is tagged with them. */
+  keys: Pair;
   /** Local tests (?net=local): no STUN, since both tabs are on one computer. */
   local?: boolean;
   /** False goes straight to the fallback (tests, and browsers without WebRTC do too). */
@@ -54,8 +101,16 @@ export interface LinkOptions {
 type Handler = (msg: Record<string, unknown>, fast: boolean) => void;
 type BinHandler = (buf: Uint8Array, fast: boolean) => void;
 
-/** Resolves with an open link, direct or relayed; rejects if neither comes up. */
-export function openLink(o: LinkOptions): { ready: Promise<Link>; signalIn: (event: string, payload: Record<string, unknown>) => void } {
+/** A link being set up: `ready` resolves once it's open (direct or relayed), and rejects if neither comes up. */
+export interface PendingLink {
+  ready: Promise<Link>;
+  /** Hands the link a set-up message heard on the room's topic. */
+  signalIn: (event: string, payload: Record<string, unknown>) => void;
+  /** Gives up on the link (the room closed, or the knock went nowhere): `ready` rejects. */
+  cancel: () => void;
+}
+
+export function openLink(o: LinkOptions): PendingLink {
   const handlers: Handler[] = [];
   const binHandlers: BinHandler[] = [];
   const earlyMsgs: Array<{ msg: Record<string, unknown>; fast: boolean }> = [];
@@ -119,31 +174,50 @@ export function openLink(o: LinkOptions): { ready: Promise<Link>; signalIn: (eve
   }
   let relay: Topic | null = null;
 
+  /**
+   * Says `body` to the other phone over the room's topic, tagged with this phone's secret for the link. The direct
+   * link's set up goes this way, so the encryption it then agrees on is with the other phone and nobody else.
+   */
+  const say = (event: string, body: Record<string, unknown>) => {
+    const d = JSON.stringify(body);
+    o.room.send(event, { to: o.other, from: o.me, d, m: mac(o.keys.send, `${event}|${o.other}|${d}`) });
+  };
+
   const signalIn = (event: string, p: Record<string, unknown>) => {
-    if (p.to !== o.me || p.from !== o.other || closed) return;
-    if (event === "sdp" && typeof p.sdp === "object" && p.sdp && pc) {
-      const desc = p.sdp as RTCSessionDescriptionInit;
+    if (p.to !== o.me || p.from !== o.other || closed || typeof p.d !== "string" || p.d.length > MAX_MSG) return;
+    // Only the other phone can tag a message for this link: anything else on the topic is someone else's word.
+    if (!macOk(o.keys.recv, `${event}|${o.me}|${p.d}`, p.m)) return;
+    let b: unknown;
+    try {
+      b = JSON.parse(p.d);
+    } catch {
+      return;
+    }
+    if (!b || typeof b !== "object") return;
+    const body = b as { sdp?: unknown; c?: unknown };
+    if (event === "sdp" && typeof body.sdp === "object" && body.sdp && pc) {
+      const desc = body.sdp as RTCSessionDescriptionInit;
       const conn = pc;
       void (async () => {
         try {
           await conn.setRemoteDescription(desc);
           if (desc.type === "offer") {
             await conn.setLocalDescription(await conn.createAnswer());
-            o.room.send("sdp", { to: o.other, from: o.me, sdp: conn.localDescription?.toJSON() });
+            say("sdp", { sdp: conn.localDescription?.toJSON() });
           }
         } catch {
           // A broken offer: the fallback takes over when the wait runs out.
         }
       })();
-    } else if (event === "ice" && typeof p.c === "object" && p.c && pc) {
-      void pc.addIceCandidate(p.c as RTCIceCandidateInit).catch(() => {});
+    } else if (event === "ice" && typeof body.c === "object" && body.c && pc) {
+      void pc.addIceCandidate(body.c as RTCIceCandidateInit).catch(() => {});
     } else if (event === "relay") {
       void startRelay();
     }
   };
   if (pc) {
     pc.onicecandidate = (e) => {
-      if (e.candidate) o.room.send("ice", { to: o.other, from: o.me, c: e.candidate.toJSON() });
+      if (e.candidate) say("ice", { c: e.candidate.toJSON() });
     };
   }
 
@@ -160,6 +234,8 @@ export function openLink(o: LinkOptions): { ready: Promise<Link>; signalIn: (eve
     shut();
     for (const h of closeHandlers) h();
   };
+  /** Set once the fallback is up: sends its goodbye at once. */
+  let sayBye: (() => void) | null = null;
   const makeLink = (
     relayed: boolean,
     fast: (s: string) => void,
@@ -198,7 +274,7 @@ export function openLink(o: LinkOptions): { ready: Promise<Link>; signalIn: (eve
     close: () => {
       if (closed) return;
       try {
-        if (relay) relay.send("bye", { from: o.me });
+        if (relay) sayBye?.();
         else safe(JSON.stringify({ t: "bye" }));
       } catch {
         // Already gone.
@@ -250,31 +326,132 @@ export function openLink(o: LinkOptions): { ready: Promise<Link>; signalIn: (eve
     relayStarted = true;
     clearTimeout(timer);
     // Ask the other side to come too (once), then meet on a topic just for this pair.
-    o.room.send("relay", { to: o.other, from: o.me });
+    say("relay", {});
     try {
-      const pair = [o.me, o.other].sort().join(":");
-      const t = await o.signal.join(`${o.roomName}:relay:${pair}`);
+      const pairName = [o.me, o.other].sort().join(":");
+      const t = await o.signal.join(`${o.roomName}:relay:${pairName}`);
+      if (closed) {
+        t.leave();
+        throw new Error("No link");
+      }
       relay = t;
-      closers.push(() => t.leave());
+      relaying++;
+      closers.push(() => {
+        t.leave();
+        relaying--;
+      });
       try {
         pc?.close();
       } catch {
         // Not needed any more.
       }
-      let seen = 0;
-      // Broadcasts can go missing, so "safe" messages (JSON or binary) are numbered, acknowledged and resent until acked.
+
+      // Going out: fast messages since the last batch, and "safe" ones (numbered) until the other phone has them.
+      let count = 0;
       let sent = 0;
-      const unacked = new Map<number, { e: "s" | "sb"; d: string }>();
+      let flushAt = 0;
+      let flushTimer: ReturnType<typeof setTimeout> | undefined;
+      let fastOut: Array<[0 | 1, string]> = [];
+      let bye = false;
+      const unacked = new Map<number, { bin: 0 | 1; d: string; at: number }>();
+      // Coming in: the newest batch so far, the next safe message due, and any that came ahead of it.
+      let lastIn = 0;
       let expect = 1;
-      const early = new Map<number, { bin: boolean; d: string }>();
+      const early = new Map<number, { bin: 0 | 1; d: string }>();
+      let heard = false;
+      let seen = Date.now();
+
+      const flush = () => {
+        flushTimer = undefined;
+        if (closed) return;
+        const now = Date.now();
+        const b: Batch = { c: ++count };
+        let size = 0;
+        if (fastOut.length) {
+          const keep: Array<[0 | 1, string]> = [];
+          for (let i = fastOut.length - 1; i >= 0 && keep.length < FAST_KEEP; i--) {
+            if (size + fastOut[i][1].length > BATCH_CHARS / 2) break;
+            size += fastOut[i][1].length;
+            keep.unshift(fastOut[i]);
+          }
+          fastOut = [];
+          if (keep.length) b.f = keep;
+        }
+        let more = false;
+        // Once anything is overdue, everything still unacknowledged that went a while ago goes again with it, in
+        // one batch: resending each on its own clock would send several small batches, and a steady pattern of
+        // loss could keep catching the same one.
+        let overdue = false;
+        for (const item of unacked.values()) {
+          if (item.at && now - item.at >= RESEND_MS) {
+            overdue = true;
+            break;
+          }
+        }
+        for (const [n, item] of unacked) {
+          if (item.at && !(overdue && now - item.at >= RESEND_MS / 3)) continue;
+          if (b.s && size + item.d.length > BATCH_CHARS) {
+            more = true;
+            break;
+          }
+          (b.s ??= []).push([n, item.bin, item.d]);
+          item.at = now;
+          size += item.d.length;
+        }
+        if (expect > 1) b.a = expect - 1;
+        if (early.size) b.h = [...early.keys()].sort((x, y) => x - y).slice(0, HELD_MAX);
+        if (bye) b.bye = 1;
+        const d = JSON.stringify(b);
+        t.send("b", { from: o.me, d, m: mac(o.keys.send, `b|${o.other}|${d}`) });
+        flushAt = now;
+        if (more) soon();
+      };
+      /** The next batch goes as soon as this link's turn comes round (see relayGap). */
+      const soon = () => {
+        if (flushTimer !== undefined || closed) return;
+        flushTimer = setTimeout(flush, Math.max(0, flushAt + relayGap() - Date.now()));
+      };
+      closers.push(() => clearTimeout(flushTimer));
+      sayBye = () => {
+        bye = true;
+        clearTimeout(flushTimer);
+        flush();
+      };
+
+      let met: () => void = () => {};
+      const meeting = new Promise<void>((r) => (met = r));
       t.on((event, p) => {
-        if (p.from !== o.other) return;
+        if (event !== "b" || p.from !== o.other || closed || typeof p.d !== "string" || p.d.length > BATCH_CHARS * 2) return;
+        if (!macOk(o.keys.recv, `b|${o.me}|${p.d}`, p.m)) return;
+        let b: Batch;
+        try {
+          b = JSON.parse(p.d) as Batch;
+        } catch {
+          return;
+        }
+        // Batches are numbered by the phone that sent them: one heard before (said again, by anyone) is let go.
+        if (!b || typeof b !== "object" || typeof b.c !== "number" || !(b.c > lastIn)) return;
+        lastIn = b.c;
         seen = Date.now();
-        if (event === "f") fire(p.d, true);
-        else if (event === "fb" && typeof p.d === "string") fireBin(base64ToBytes(p.d), true);
-        else if ((event === "s" || event === "sb") && typeof p.n === "number") {
-          // Only the next few in line are kept for later: a number far ahead (or not a whole one) would wait forever.
-          if (Number.isInteger(p.n) && p.n >= expect && p.n < expect + RELAY_AHEAD && typeof p.d === "string") early.set(p.n, { bin: event === "sb", d: p.d });
+        if (!heard) {
+          heard = true;
+          met();
+        }
+        if (typeof b.a === "number") {
+          for (const n of unacked.keys()) {
+            if (n > b.a) break;
+            unacked.delete(n);
+          }
+        }
+        // The other phone keeps these until the ones before them come, so they needn't go again.
+        if (Array.isArray(b.h)) for (const n of b.h.slice(0, HELD_MAX)) if (typeof n === "number") unacked.delete(n);
+        if (Array.isArray(b.s)) {
+          for (const item of b.s) {
+            if (!Array.isArray(item)) continue;
+            const [n, bin, d] = item;
+            // Only the next few in line are kept for later: a number far ahead (or not a whole one) would wait forever.
+            if (Number.isInteger(n) && n >= expect && n < expect + RELAY_AHEAD && typeof d === "string") early.set(n, { bin: bin === 1 ? 1 : 0, d });
+          }
           while (early.has(expect)) {
             const item = early.get(expect)!;
             early.delete(expect);
@@ -282,44 +459,63 @@ export function openLink(o: LinkOptions): { ready: Promise<Link>; signalIn: (eve
             if (item.bin) fireBin(base64ToBytes(item.d), false);
             else fire(item.d, false);
           }
-          t.send("a", { from: o.me, n: expect - 1 });
-        } else if (event === "a" && typeof p.n === "number") {
-          for (const k of [...unacked.keys()]) if (k <= p.n) unacked.delete(k);
-        } else if (event === "bye") lost();
-      });
-      // A relay has no "closed" of its own: silence for long enough means the other phone is gone.
-      seen = Date.now();
-      const tick = setInterval(() => {
-        if (closed) {
-          clearInterval(tick);
-          return;
+          // The acknowledgement goes back with the next batch.
+          soon();
         }
-        if (Date.now() - seen > 12000) {
-          clearInterval(tick);
+        if (Array.isArray(b.f)) {
+          for (const item of b.f.slice(-FAST_KEEP)) {
+            if (!Array.isArray(item) || typeof item[1] !== "string") continue;
+            if (item[0] === 1) fireBin(base64ToBytes(item[1]), true);
+            else fire(item[1], true);
+          }
+        }
+        if (b.bye === 1) lost();
+      });
+
+      // A relay has no "closed" of its own: silence for long enough means the other phone is gone. Until it has been
+      // heard, this phone calls on the pair's topic every moment; after, it keeps in touch and resends what's missing.
+      const tick = setInterval(() => {
+        if (closed) return;
+        const now = Date.now();
+        if ((heard && now - seen > SILENT_MS) || unacked.size > UNACKED_MAX) {
           lost();
           return;
         }
-        t.send("p", { from: o.me });
-        for (const [n, item] of unacked) t.send(item.e, { from: o.me, n, d: item.d });
-      }, 1500);
-      // Both ends wait a moment for the other to join before the first real message.
-      await new Promise((r) => setTimeout(r, 600));
+        let due = now - flushAt >= (heard ? KEEPALIVE_MS : 300);
+        if (!due) {
+          for (const item of unacked.values()) {
+            if (item.at && now - item.at >= RESEND_MS) {
+              due = true;
+              break;
+            }
+          }
+        }
+        if (due) soon();
+      }, 250);
+      closers.push(() => clearInterval(tick));
+      soon();
+      // Up once the other phone has been heard here: until then, nobody may be there at all (a knock said again
+      // by someone else gets no further than this).
+      let giveUp: ReturnType<typeof setTimeout> | undefined;
+      const gaveUp = await Promise.race([meeting.then(() => false), new Promise<boolean>((r) => (giveUp = setTimeout(() => r(true), MEET_MS)))]);
+      clearTimeout(giveUp);
+      if (gaveUp || closed) throw new Error("No link");
+      const queueFast = (bin: 0 | 1, d: string) => {
+        fastOut.push([bin, d]);
+        if (fastOut.length > FAST_KEEP * 2) fastOut.splice(0, fastOut.length - FAST_KEEP);
+        soon();
+      };
+      const queueSafe = (bin: 0 | 1, d: string) => {
+        unacked.set(++sent, { bin, d, at: 0 });
+        soon();
+      };
       resolveReady(
         makeLink(
           true,
-          (d) => t.send("f", { from: o.me, d }),
-          (d) => {
-            const n = ++sent;
-            unacked.set(n, { e: "s", d });
-            t.send("s", { from: o.me, n, d });
-          },
-          (b) => t.send("fb", { from: o.me, d: bytesToBase64(b) }),
-          (b) => {
-            const n = ++sent;
-            const d = bytesToBase64(b);
-            unacked.set(n, { e: "sb", d });
-            t.send("sb", { from: o.me, n, d });
-          },
+          (d) => queueFast(0, d),
+          (d) => queueSafe(0, d),
+          (b) => queueFast(1, bytesToBase64(b)),
+          (b) => queueSafe(1, bytesToBase64(b)),
         ),
       );
     } catch (err) {
@@ -335,11 +531,16 @@ export function openLink(o: LinkOptions): { ready: Promise<Link>; signalIn: (eve
     void (async () => {
       try {
         await conn.setLocalDescription(await conn.createOffer());
-        o.room.send("sdp", { to: o.other, from: o.me, sdp: conn.localDescription?.toJSON() });
+        say("sdp", { sdp: conn.localDescription?.toJSON() });
       } catch {
         void startRelay();
       }
     })();
   }
-  return { ready, signalIn };
+  const cancel = () => {
+    if (closed) return;
+    shut();
+    rejectReady(new Error("No link"));
+  };
+  return { ready, signalIn, cancel };
 }

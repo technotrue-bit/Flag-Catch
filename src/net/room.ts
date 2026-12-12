@@ -12,10 +12,11 @@ import type { Snap } from "./snap";
 import type { InputFrame } from "./inputs";
 import { InputQueue } from "./inputs";
 import { type OnlineSetup, ONLINE_MAX, ONLINE_SIZES, SETUP_VERSION, type Seat, checkSetup } from "./match";
-import { type Link, openLink } from "./peer";
+import { type Link, type PendingLink, openLink } from "./peer";
+import { type Half, type Pair, half, mac, macOk } from "./seal";
 import type { Signal, Topic } from "./signal";
-import type { Who } from "./ticket";
-import { type Difficulty, type Match, type Mode, type SimEvent, type Team, isMode } from "../sim";
+import { type Who, vouched } from "./ticket";
+import { type Difficulty, ITEMS, type Match, type Mode, type SimEvent, type Team, isMode } from "../sim";
 import { WORLDS } from "../worlds";
 
 /** Room codes: no vowels (so no words), no look-alikes (0 O 1 I L 5 S). */
@@ -24,6 +25,17 @@ export const CODE_LENGTH = 4;
 const LOBBY = "fc:lobby";
 /** An open quick match room starts this long after its second player joins (sooner when full). */
 export const AUTO_START_S = 20;
+/** Knocks a host looks at in a second at most: each costs a ticket check and a key, and real phones knock slowly. */
+export const KNOCKS_PER_S = 12;
+
+/**
+ * What a phone says about itself in a room, signed with its ticket's key (version 2 tickets, see ticket.ts): it is
+ * coming into room `code` (or holds it) as `id`, with `ek` the public half of its key for the room's links. A copy of
+ * the ticket is no use without the key, and what it signed only fits this room, this phone and this link key.
+ */
+export const statement = (role: "join" | "host", code: string, id: string, ek: string): string => `fc-${role}|${code}|${id}|${ek}`;
+/** Names one link the same way on both phones, for working out its secrets (seal.ts). */
+const linkSalt = (code: string, host: string, guest: string): string => `${code}|${host}|${guest}`;
 
 export function newCode(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(CODE_LENGTH));
@@ -77,6 +89,11 @@ export interface Identity {
   id: string;
   ticket: string;
   who: Who;
+  /**
+   * Signs with the key this phone's ticket names (a version 2 ticket made for this visit; see ticket.ts). Without it,
+   * the ticket names no key, and the phone can't prove the ticket is its own.
+   */
+  sign?: (text: string) => Promise<string>;
 }
 
 export interface RoomEnv {
@@ -122,6 +139,16 @@ interface Guest {
   lastZ: number;
   /** When a whole snapshot was last sent on its ask (ms): asking faster than KEYFRAME_GAP_MS gets no more. */
   kfAt: number;
+  /** Its key for the room's link, and its signed word for coming in with it (see statement), for everyone to check. */
+  ek: string;
+  sig?: string;
+}
+
+/** A phone let in but whose link isn't up yet: who it is, and what it said as it knocked. */
+interface Arriving {
+  who: Who;
+  ek: string;
+  sig?: string;
 }
 
 /** Fewest milliseconds between whole snapshots sent because a phone asked (one lost delta asks many times over). */
@@ -132,27 +159,50 @@ export const PICK_GAP_MS = 150;
 const COSMETIC_AOI = new Set<SimEvent["kind"]>(["spray", "sting", "smg", "throw", "fizzle", "splash", "hopBoost", "hit", "minigun"]);
 const EVENT_AOI_R2 = 120 * 120;
 
-const INDEX_KEYS = ["player", "victim", "by", "target", "owner"] as const;
-const NUMBER_KEYS = ["x", "y", "z", "heading", "t", "timer", "n", "wave", "maxWaves", "multi"] as const;
+/** Every kind of match event; TypeScript checks the list against SimEvent, so a new kind can't be left out here. */
+const EVENT_KINDS: ReadonlySet<string> = new Set(
+  Object.keys({
+    throw: 1, spray: 1, sting: 1, bombReady: 1, overheat: 1, pop: 1, fizzle: 1, grab: 1, drop: 1, bank: 1, return: 1,
+    jump: 1, hopBoost: 1, boom: 1, dive: 1, stunt: 1, surface: 1, splash: 1, item: 1, use: 1, block: 1, bladeBreak: 1,
+    zap: 1, hit: 1, ko: 1, assist: 1, streak: 1, shutdown: 1, missiles: 1, bash: 1, trunk: 1, shotgun: 1, roar: 1,
+    smg: 1, minigun: 1, jetMissile: 1, lockOn: 1, sniper: 1, closeGun: 1, smoke: 1, turret: 1, respawn: 1, revive: 1,
+    plant: 1, unplant: 1, towerPlant: 1, towerFire: 1, towerDestroy: 1, buildingHit: 1, buildingDestroy: 1, flagCap: 1,
+    wave: 1, dominance: 1, crater: 1, strike_warn: 1, strike: 1, escortSpawn: 1, escortFire: 1, escortDown: 1,
+    healBeam: 1, healFlagPlant: 1, healFlagBreak: 1, healBombBoom: 1, healPickup: 1, crownSlay: 1, burn: 1, swap: 1,
+    callout: 1, overtime: 1, end: 1,
+  } satisfies Record<SimEvent["kind"], 1>),
+);
+/** Players an event is about: always someone in the match (a flag sent home by its timer is "return" by -1). */
+const WHO_KEYS = ["player", "victim"] as const;
+/** Players an event may name or not: -1 is nobody (a fall, a missile fired straight). */
+const MAYBE_KEYS = ["by", "target", "owner"] as const;
+/** Spots, counts and lookups the drawing does sums with: a number, whenever an event has one. */
+const NUMBER_KEYS = ["x", "y", "z", "heading", "t", "timer", "n", "wave", "maxWaves", "multi", "hp", "dmg", "bonus", "chain", "dir", "flag", "tower", "building", "station", "id"] as const;
+const isItem = (v: unknown): boolean => typeof v === "string" && Object.prototype.hasOwnProperty.call(ITEMS, v);
+const isWhole = (v: unknown, lo: number, hi: number): boolean => typeof v === "number" && Number.isInteger(v) && v >= lo && v < hi;
 
 /**
- * Whether a match event from the host is fit to play here, in a match of `players`: every player it names is one of
- * them (or -1, nobody), every spot and count is a number, its team is a team and any ride it names is an animal.
- * The drawing looks these up directly, so one that isn't would break the match on this phone.
+ * Whether a match event from the host is fit to play here, in a match of `players`: a kind the game makes, every
+ * player it names one of them (-1, nobody, only where the game itself says so), every number a number, its team a
+ * team, any item an item and any ride an animal. The drawing looks these up directly, so one that isn't would break
+ * the match on this phone.
  */
 export function eventOk(e: unknown, players: number): e is SimEvent {
-  if (!e || typeof e !== "object") return false;
+  if (!e || typeof e !== "object" || Array.isArray(e)) return false;
   const o = e as Record<string, unknown>;
-  if (typeof o.kind !== "string") return false;
-  for (const k of INDEX_KEYS) {
-    if (!(k in o)) continue;
-    const v = o[k];
-    if (typeof v !== "number" || !Number.isInteger(v) || v < -1 || v >= players) return false;
-  }
+  if (typeof o.kind !== "string" || !EVENT_KINDS.has(o.kind)) return false;
+  for (const k of WHO_KEYS) if (k in o && !isWhole(o[k], k === "player" && o.kind === "return" ? -1 : 0, players)) return false;
+  for (const k of MAYBE_KEYS) if (k in o && !isWhole(o[k], -1, players)) return false;
   for (const k of NUMBER_KEYS) if (k in o && !(typeof o[k] === "number" && Number.isFinite(o[k]))) return false;
-  if ("team" in o && o.team !== 0 && o.team !== 1 && o.team !== -1) return false;
-  if ("to" in o && !(typeof o.to === "string" && ANIMALS[o.to])) return false;
-  if (("text" in o && typeof o.text !== "string") || ("name" in o && typeof o.name !== "string")) return false;
+  for (const v of Object.values(o)) if (typeof v === "number" && !Number.isFinite(v)) return false;
+  if ("team" in o && !(o.team === 0 || o.team === 1 || (o.team === -1 && o.kind === "dominance"))) return false;
+  if ("winner" in o && o.winner !== 0 && o.winner !== 1 && o.winner !== -1) return false;
+  if ("item" in o && !(isItem(o.item) || (o.item === null && o.kind === "crater"))) return false;
+  if ("craterItem" in o && !(o.craterItem === undefined || o.craterItem === null || isItem(o.craterItem))) return false;
+  for (const k of ["to", "from"] as const) if (k in o && !(typeof o[k] === "string" && ANIMALS[o[k] as string])) return false;
+  if ("move" in o && o.move !== "roll" && o.move !== "loop") return false;
+  if ("state" in o && o.state !== "intact" && o.state !== "damaged" && o.state !== "destroyed") return false;
+  for (const k of ["text", "name", "kindTag"] as const) if (k in o && typeof o[k] !== "string") return false;
   return true;
 }
 
@@ -167,13 +217,18 @@ export class HostRoom {
   private topic: Topic | null = null;
   private lobby: Topic | null = null;
   private guests = new Map<string, Guest>();
-  private pending = new Map<string, ReturnType<typeof openLink>>();
+  private pending = new Map<string, PendingLink>();
   /** Who each pending link is for, so one account can't come in twice while its link is still being set up. */
-  private pendingWho = new Map<string, Who>();
+  private arriving = new Map<string, Arriving>();
   /** Phones whose knock is being checked: the ticket check takes a moment, and a second knock mustn't start another. */
   private knocking = new Set<string>();
   private pickAt = 0;
   private pickTimer: ReturnType<typeof setTimeout> | undefined;
+  /** When the knocks looked at in the last second came (see KNOCKS_PER_S). */
+  private knocks: number[] = [];
+  /** This room's half of every link's keys, and the host's signed word for holding the room with it. */
+  private half: Half | null = null;
+  private said: string | undefined;
   private playing = false;
   private autoAt: number | null = null;
   private beacon: ReturnType<typeof setInterval> | undefined;
@@ -191,6 +246,8 @@ export class HostRoom {
   }
 
   async begin(): Promise<void> {
+    this.half = await half();
+    if (this.env.me.sign) this.said = await this.env.me.sign(statement("host", this.code, this.env.me.id, this.half.pub));
     const t = await this.env.signal.join(`fc:room:${this.code}`);
     this.topic = t;
     t.on((event, p) => void this.heard(event, p));
@@ -215,39 +272,57 @@ export class HostRoom {
     if (this.gone) return;
     if (event === "hello" && typeof p.from === "string" && p.to === this.code) {
       const from = p.from;
-      if (from === this.env.me.id || this.guests.has(from) || this.pending.has(from) || this.knocking.has(from)) return;
+      if (from === this.env.me.id || this.guests.has(from) || this.pending.has(from) || this.knocking.has(from) || !this.half) return;
+      const ek = p.ek;
+      // A phone on another version of the game, which can't make a link with this one, is told so (plainly: it
+      // has no key to check a tag with).
+      if (p.v !== SETUP_VERSION || typeof ek !== "string") {
+        this.topic?.send("nope", { to: from, why: "update" });
+        return;
+      }
+      if (!this.knockOk()) return;
       const picks = pickOk(p.picks);
       this.knocking.add(from);
       let who: Who | null;
+      let pair: Pair | null;
       try {
         who = await this.env.check(p.ticket);
+        // A ticket that names a key is theirs only if they signed this knock with it.
+        if (who?.key && !(await vouched(who, statement("join", this.code, from, ek), p.sig))) who = null;
+        pair = await this.half.pair(ek, linkSalt(this.code, this.env.me.id, from), this.env.me.id, from);
       } finally {
         this.knocking.delete(from);
       }
+      // Not a key: nobody to answer.
+      if (!pair || this.gone) return;
       const why = !who
         ? "ticket"
-        : this.playing
-          ? "playing"
-          : this.count() + this.pending.size >= ONLINE_MAX
-            ? "full"
-            : !picks
-              ? "picks"
-              : this.inRoom(who.uid)
-                ? "twice"
-                : null;
-      if (why || !who || !picks || this.gone) {
-        this.topic?.send("nope", { to: from, why: why ?? "closed" });
+        : // This phone's ticket names a key, so the site hands them out: one without is a copy, or a page from before.
+          !who.key && this.env.me.sign
+          ? "update"
+          : this.playing
+            ? "playing"
+            : this.count() + this.pending.size >= ONLINE_MAX
+              ? "full"
+              : !picks
+                ? "picks"
+                : this.inRoom(who.uid)
+                  ? "twice"
+                  : null;
+      if (why || !who || !picks) {
+        this.answer(from, pair, "nope", why ?? "closed");
         return;
       }
-      const link = openLink({ signal: this.env.signal, room: this.topic!, roomName: `fc:room:${this.code}`, me: this.env.me.id, other: from, offer: false, local: this.env.local });
+      const link = openLink({ signal: this.env.signal, room: this.topic!, roomName: `fc:room:${this.code}`, me: this.env.me.id, other: from, offer: false, local: this.env.local, keys: pair });
+      const arriving: Arriving = { who, ek, sig: typeof p.sig === "string" ? p.sig : undefined };
       this.pending.set(from, link);
-      this.pendingWho.set(from, who);
-      this.topic?.send("ok", { to: from, host: this.env.me.id });
+      this.arriving.set(from, arriving);
+      this.answer(from, pair, "ok");
       link.ready
-        .then((l) => this.welcome(from, who, String(p.ticket), picks, l))
+        .then((l) => this.welcome(from, arriving, String(p.ticket), picks, l))
         .catch(() => {
           this.pending.delete(from);
-          this.pendingWho.delete(from);
+          this.arriving.delete(from);
         });
       return;
     }
@@ -255,23 +330,59 @@ export class HostRoom {
     if (typeof p.from === "string" && p.to === this.env.me.id) this.pending.get(p.from)?.signalIn(event, p);
   }
 
+  /**
+   * Answers a knock: "ok" or "nope" (with why), and this room's key, the host's ticket and signed word, tagged with
+   * the link's secret so the knocking phone can tell the answer is from whoever holds this room's key and nobody else.
+   */
+  private answer(to: string, pair: Pair, event: "ok" | "nope", why = ""): void {
+    this.topic?.send(event, { to, from: this.env.me.id, why: why || undefined, ek: this.half?.pub, ticket: this.env.me.ticket, sig: this.said, m: mac(pair.send, `${event}|${to}|${why}`) });
+  }
+
+  /** True when another knock may be looked at now (no more than KNOCKS_PER_S a second); the rest knock again. */
+  private knockOk(): boolean {
+    const now = Date.now();
+    while (this.knocks.length && now - this.knocks[0] >= 1000) this.knocks.shift();
+    if (this.knocks.length >= KNOCKS_PER_S) return false;
+    this.knocks.push(now);
+    return true;
+  }
+
   /** True when this account is already here: the host, a guest, or one on its way in. A ticket names one player. */
   private inRoom(uid: string): boolean {
     if (uid === this.env.me.who.uid) return true;
     for (const g of this.guests.values()) if (g.who.uid === uid) return true;
-    for (const w of this.pendingWho.values()) if (w.uid === uid) return true;
+    for (const a of this.arriving.values()) if (a.who.uid === uid) return true;
     return false;
   }
 
-  private welcome(id: string, who: Who, ticket: string, picks: Picks, link: Link): void {
+  private welcome(id: string, arriving: Arriving, ticket: string, picks: Picks, link: Link): void {
+    const { who } = arriving;
     this.pending.delete(id);
-    this.pendingWho.delete(id);
+    this.arriving.delete(id);
     if (this.gone || this.playing || this.count() >= ONLINE_MAX || this.guests.has(id)) {
       link.close();
       return;
     }
     const team = this.teamForNext();
-    const g: Guest = { id, who, ticket, animal: picks.animal, medic: picks.medic, team, slot: this.freeSlot(team), link, queue: null, delta: null, seat: -1, heard: 0, lastX: 0, lastZ: 0, kfAt: 0 };
+    const g: Guest = {
+      id,
+      who,
+      ticket,
+      animal: picks.animal,
+      medic: picks.medic,
+      team,
+      slot: this.freeSlot(team),
+      link,
+      queue: null,
+      delta: null,
+      seat: -1,
+      heard: 0,
+      lastX: 0,
+      lastZ: 0,
+      kfAt: 0,
+      ek: arriving.ek,
+      sig: arriving.sig,
+    };
     this.guests.set(id, g);
     link.onMessage((msg, fast) => this.fromGuest(g, msg, fast));
     link.onClose(() => this.drop(g));
@@ -395,11 +506,12 @@ export class HostRoom {
     if (this.gone) return;
     const st = this.state();
     this.on.change(st);
-    // Everyone else gets the same list, with tickets so each phone checks each name itself.
-    const tickets: Record<string, string> = { [this.env.me.id]: this.env.me.ticket };
-    for (const g of this.guests.values()) tickets[g.id] = g.ticket;
+    // Everyone else gets the same list, with tickets so each phone checks each name itself, and each player's own
+    // signed word for being here (see statement), so nobody shows a name that isn't in the room.
+    const said: Record<string, { ticket: string; ek: string; sig?: string }> = { [this.env.me.id]: { ticket: this.env.me.ticket, ek: this.half?.pub ?? "", sig: this.said } };
+    for (const g of this.guests.values()) said[g.id] = { ticket: g.ticket, ek: g.ek, sig: g.sig };
     for (const g of this.guests.values()) {
-      g.link.safe({ t: "room", code: this.code, rules: this.rules, open: this.open, autoIn: st.autoIn, playing: this.playing, slow: st.slow, members: st.members.map((m) => ({ ...m, name: undefined, you: undefined, ticket: tickets[m.id] })) });
+      g.link.safe({ t: "room", code: this.code, rules: this.rules, open: this.open, autoIn: st.autoIn, playing: this.playing, slow: st.slow, members: st.members.map((m) => ({ ...m, name: undefined, you: undefined, ...said[m.id] })) });
     }
   }
 
@@ -490,9 +602,10 @@ export class HostRoom {
     clearInterval(this.beacon);
     clearTimeout(this.pickTimer);
     for (const g of this.guests.values()) g.link.close();
+    for (const l of this.pending.values()) l.cancel();
     this.guests.clear();
     this.pending.clear();
-    this.pendingWho.clear();
+    this.arriving.clear();
     this.topic?.leave();
     this.lobby?.leave();
   }
@@ -510,6 +623,12 @@ export class GuestRoom {
   private autoAt: number | null = null;
   /** Players in the match being played (CPUs too), for checking the host's events against. */
   private players = 0;
+  /** The host's id, once its answer checked out. */
+  private host = "";
+  /** The link while it's still being set up, to give up on if this phone leaves first. */
+  private coming: PendingLink | null = null;
+  /** Counts room lists as they come, so one still being checked when a newer one arrives is let go. */
+  private lists = 0;
 
   constructor(
     private env: RoomEnv,
@@ -518,42 +637,62 @@ export class GuestRoom {
     private on: RoomEvents,
   ) {}
 
-  /** Knocks on the room; resolves once in, rejects with a reason ("none", "full", "playing", "ticket", "twice", "link"). */
+  /**
+   * Knocks on the room; resolves once in, rejects with a reason ("none", "full", "playing", "ticket", "twice",
+   * "update", "link").
+   */
   async begin(): Promise<void> {
     const name = `fc:room:${this.code}`;
+    const mine = await half();
+    const sig = this.env.me.sign ? await this.env.me.sign(statement("join", this.code, this.env.me.id, mine.pub)) : undefined;
     const t = await this.env.signal.join(name);
     this.topic = t;
-    let link: ReturnType<typeof openLink> | null = null;
-    let host = "";
-    const answer = new Promise<string>((resolve, reject) => {
-      const knock = () => t.send("hello", { to: this.code, from: this.env.me.id, ticket: this.env.me.ticket, picks: this.picks });
+    let link: PendingLink | null = null;
+    const answer = new Promise<{ host: string; keys: Pair }>((resolve, reject) => {
+      let settled = false;
+      const knock = () => t.send("hello", { to: this.code, from: this.env.me.id, v: SETUP_VERSION, ticket: this.env.me.ticket, picks: this.picks, ek: mine.pub, sig });
       knock();
       const again = setInterval(knock, 1500);
       const give = setTimeout(() => {
+        if (settled) return;
+        settled = true;
         clearInterval(again);
         reject(new Error("none"));
       }, 6500);
       t.on((event, p) => {
-        if (p.to !== this.env.me.id && !(event === "ok" || event === "nope")) return;
-        if (event === "nope" && p.to === this.env.me.id) {
+        if (link && p.from === this.host) {
+          link.signalIn(event, p);
+          return;
+        }
+        if ((event !== "ok" && event !== "nope") || p.to !== this.env.me.id || settled) return;
+        // Anyone on the topic can answer; only the one whose answer checks out counts (see heardAnswer).
+        void this.heardAnswer(event, p, mine).then((keys) => {
+          if (!keys || settled) return;
+          settled = true;
           clearInterval(again);
           clearTimeout(give);
-          reject(new Error(typeof p.why === "string" ? p.why : "closed"));
-        } else if (event === "ok" && p.to === this.env.me.id && typeof p.host === "string" && !link) {
-          clearInterval(again);
-          clearTimeout(give);
-          host = p.host;
-          resolve(host);
-        } else if (link && p.from === host) link.signalIn(event, p);
+          if (event === "nope") reject(new Error(typeof p.why === "string" ? p.why : "closed"));
+          else resolve({ host: String(p.from), keys });
+        });
       });
     });
     try {
-      host = await answer;
-      link = openLink({ signal: this.env.signal, room: t, roomName: name, me: this.env.me.id, other: host, offer: true, local: this.env.local });
+      const a = await answer;
+      this.host = a.host;
+      if (this.gone) throw new Error("closed");
+      link = openLink({ signal: this.env.signal, room: t, roomName: name, me: this.env.me.id, other: a.host, offer: true, local: this.env.local, keys: a.keys });
+      this.coming = link;
       this.link = await link.ready.catch(() => {
-        throw new Error("link");
+        throw new Error(this.gone ? "closed" : "link");
       });
+      this.coming = null;
+      // Left while the link came up: it goes too, rather than keeping a seat in the room for nobody.
+      if (this.gone) {
+        this.link.close();
+        throw new Error("closed");
+      }
     } catch (err) {
+      link?.cancel();
       t.leave();
       throw err;
     }
@@ -562,6 +701,25 @@ export class GuestRoom {
     this.link.onClose(() => this.end("host"));
     // The topic is only needed while setting up (unless the link goes through it).
     if (!this.link.relayed) setTimeout(() => !this.gone && t.leave(), 4000);
+  }
+
+  /**
+   * The secrets for the link if this "ok" or "nope" is truly from whoever holds the room, else null: the answer is
+   * tagged with the secret worked out from this phone's key and the host's, and the host's ticket is real (signed by
+   * the key it names, when it names one; and it must name one if this phone's does, as the site then hands them out).
+   */
+  private async heardAnswer(event: string, p: Record<string, unknown>, mine: Half): Promise<Pair | null> {
+    const host = p.from;
+    const ek = p.ek;
+    if (typeof host !== "string" || host === this.env.me.id || typeof ek !== "string") return null;
+    const who = await this.env.check(p.ticket);
+    if (!who) return null;
+    if (who.key) {
+      if (!(await vouched(who, statement("host", this.code, host, ek), p.sig))) return null;
+    } else if (this.env.me.sign) return null;
+    const keys = await mine.pair(ek, linkSalt(this.code, host, this.env.me.id), this.env.me.id, host);
+    const why = typeof p.why === "string" ? p.why : "";
+    return keys && macOk(keys.recv, `${event}|${this.env.me.id}|${why}`, p.m) ? keys : null;
   }
 
   private fromHostBin(buf: Uint8Array): void {
@@ -581,21 +739,31 @@ export class GuestRoom {
     // fast channel.
     if (this.gone || fast) return;
     if (msg.t === "room" && Array.isArray(msg.members)) {
+      const list = ++this.lists;
       const members: Member[] = [];
       for (const raw of msg.members.slice(0, ONLINE_MAX) as Array<Record<string, unknown>>) {
         const who = await this.env.check(raw.ticket);
         if (!who || !ANIMALS[String(raw.animal)]) continue;
+        const id = String(raw.id);
+        const isHost = id === this.host;
+        // A name is shown only with that player's own signed word for being in this room (when their ticket names
+        // a key, as every ticket does once this phone's does): a copied ticket can't put someone here who isn't.
+        if (who.key) {
+          if (!(await vouched(who, statement(isHost ? "host" : "join", this.code, id, String(raw.ek)), raw.sig))) continue;
+        } else if (this.env.me.sign) continue;
         members.push({
-          id: String(raw.id),
+          id,
           name: who.name,
           animal: String(raw.animal),
           medic: !!raw.medic,
           team: raw.team === 1 ? 1 : 0,
           slot: Number(raw.slot) | 0,
-          host: !!raw.host,
-          you: raw.id === this.env.me.id,
+          host: isHost,
+          you: id === this.env.me.id,
         });
       }
+      // A newer list came while this one was being checked: that one stands.
+      if (list !== this.lists || this.gone) return;
       const r = (msg.rules ?? {}) as Partial<Rules>;
       const validSize = typeof r.perTeam === "number" && (ONLINE_SIZES as readonly number[]).includes(r.perTeam) ? r.perTeam : undefined;
       const rules: Rules = {
@@ -657,6 +825,7 @@ export class GuestRoom {
   leave(): void {
     if (this.gone) return;
     this.gone = true;
+    this.coming?.cancel();
     this.link?.close();
     this.topic?.leave();
   }

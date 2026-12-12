@@ -8,8 +8,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import { NO_INPUT, STEP, type Input, type SimEvent, predict, step } from "../sim";
 import { EventQueue, SnapBuffer } from "./client";
 import { InputSender } from "./inputs";
-import { type OnlineSetup, guestMatch, hostMatch, newSetup } from "./match";
+import { type OnlineSetup, SETUP_VERSION, guestMatch, hostMatch, newSetup } from "./match";
 import { GuestRoom, HostRoom, KEYFRAME_GAP_MS, type RoomEnv, type RoomEvents, type RoomState, cleanCode, newCode } from "./room";
+import { half } from "./seal";
 import { localSignal } from "./signal";
 import { type Snap, applyMe, applySnap } from "./snap";
 
@@ -253,7 +254,7 @@ describe("online rooms", () => {
     topic.on((event, p) => {
       if (event === "ok" && p.to === knocker.me.id) oks.push(p);
     });
-    const hello = { to: host.code, from: knocker.me.id, ticket: knocker.me.ticket, picks: { animal: "frog", medic: false } };
+    const hello = { to: host.code, from: knocker.me.id, v: SETUP_VERSION, ticket: knocker.me.ticket, picks: { animal: "frog", medic: false }, ek: (await half()).pub };
     topic.send("hello", hello);
     topic.send("hello", hello);
     topic.send("hello", hello);

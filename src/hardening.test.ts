@@ -9,7 +9,7 @@ import { InputQueue } from "./net/inputs";
 import { checkSetup, hostMatch, newSetup } from "./net/match";
 import { eventOk } from "./net/room";
 import { fresh, merge, parse } from "./progress";
-import { NO_INPUT, type Match, createMatch, step, wrapAngle } from "./sim";
+import { MODES, NO_INPUT, type Match, createMatch, step, wrapAngle } from "./sim";
 import { presetFor } from "./terrain";
 
 const meta = (): CheckpointMeta =>
@@ -132,32 +132,53 @@ describe("unfriendly phones", () => {
 
   it("events from the host that name no one in the match, or carry no numbers, are not played", () => {
     expect(eventOk({ kind: "jump", player: 3, x: 1, y: 2, z: 3 }, 16)).toBe(true);
+    // A flag sent home by its timer is returned by nobody; nothing else is done by nobody.
     expect(eventOk({ kind: "return", player: -1, x: 1, y: 2, z: 3, team: 1 }, 16)).toBe(true);
+    expect(eventOk({ kind: "jump", player: -1 }, 16)).toBe(false);
+    expect(eventOk({ kind: "assist", player: 2, victim: -1, x: 0, y: 0, z: 0 }, 16)).toBe(false);
+    expect(eventOk({ kind: "hit", player: 2, by: -1, hp: 3, x: 0, y: 0, z: 0 }, 16)).toBe(true);
     expect(eventOk({ kind: "jump", player: 16, x: 1, y: 2, z: 3 }, 16)).toBe(false);
     expect(eventOk({ kind: "jump", player: 1.5, x: 1, y: 2, z: 3 }, 16)).toBe(false);
     expect(eventOk({ kind: "jump", player: "0", x: 1, y: 2, z: 3 }, 16)).toBe(false);
     expect(eventOk({ kind: "hit", player: 2, by: 99, x: 0, y: 0, z: 0 }, 16)).toBe(false);
+    expect(eventOk({ kind: "hit", player: 2, by: 1, hp: Infinity, x: 0, y: 0, z: 0 }, 16)).toBe(false);
     expect(eventOk({ kind: "jump", player: 2, x: null, y: 0, z: 0 }, 16)).toBe(false);
     expect(eventOk({ kind: "bank", player: 2, team: 7, x: 0, y: 0, z: 0 }, 16)).toBe(false);
-    expect(eventOk({ kind: "swap", player: 2, to: "toString" }, 16)).toBe(false);
-    expect(eventOk({ kind: "swap", player: 2, to: "shark" }, 16)).toBe(true);
-    expect(eventOk({ kind: "capture", team: 0, name: 5, x: 0, y: 0, z: 0 }, 16)).toBe(false);
+    expect(eventOk({ kind: "bank", player: 2, team: -1, x: 0, y: 0, z: 0 }, 16)).toBe(false);
+    expect(eventOk({ kind: "dominance", team: -1, active: false, timer: 0 }, 16)).toBe(true);
+    expect(eventOk({ kind: "swap", player: 2, from: "lion", to: "toString" }, 16)).toBe(false);
+    expect(eventOk({ kind: "swap", player: 2, from: "constructor", to: "shark" }, 16)).toBe(false);
+    expect(eventOk({ kind: "swap", player: 2, from: "lion", to: "shark" }, 16)).toBe(true);
+    expect(eventOk({ kind: "use", player: 2, item: "toString", x: 0, y: 0, z: 0 }, 16)).toBe(false);
+    expect(eventOk({ kind: "use", player: 2, item: null, x: 0, y: 0, z: 0 }, 16)).toBe(false);
+    expect(eventOk({ kind: "crater", id: 1, item: null, x: 0, y: 0, z: 0 }, 16)).toBe(true);
+    expect(eventOk({ kind: "stunt", player: 2, move: "spin", dir: 1, x: 0, y: 0, z: 0 }, 16)).toBe(false);
+    expect(eventOk({ kind: "flagCap", flag: 0, team: 0, name: 5, x: 0, y: 0, z: 0 }, 16)).toBe(false);
+    expect(eventOk({ kind: "capture", team: 0, x: 0, y: 0, z: 0 }, 16)).toBe(false);
+    expect(eventOk({ kind: "toString", player: 1 }, 16)).toBe(false);
+    expect(eventOk([], 16)).toBe(false);
     expect(eventOk(null, 16)).toBe(false);
     expect(eventOk({ player: 1 }, 16)).toBe(false);
   });
 
-  it("every event a real match makes passes the check", () => {
-    const m = capture(9);
+  it("every event real matches make, in every mode, passes the check", () => {
     const kinds = new Set<string>();
-    for (let i = 0; i < 60 * 90; i++) {
-      step(m, NO_INPUT);
-      for (const e of JSON.parse(JSON.stringify(m.events)) as unknown[]) {
-        expect(eventOk(e, m.players.length), JSON.stringify(e)).toBe(true);
-        kinds.add((e as { kind: string }).kind);
+    for (const mode of MODES) {
+      const seats = [
+        { team: 0 as const, slot: 0, animal: "lion", medic: false },
+        { team: 1 as const, slot: 0, animal: "shark", medic: false },
+      ];
+      const m = hostMatch(newSetup(9, mode, mode === "conquest" ? "timberlands" : "home", "hard", seats, 8));
+      for (let i = 0; i < 60 * (mode === "conquest" ? 15 : 60) && !m.over; i++) {
+        step(m, NO_INPUT);
+        for (const e of JSON.parse(JSON.stringify(m.events)) as unknown[]) {
+          expect(eventOk(e, m.players.length), `${mode}: ${JSON.stringify(e)}`).toBe(true);
+          kinds.add((e as { kind: string }).kind);
+        }
       }
     }
-    expect(kinds.size).toBeGreaterThan(5);
-  });
+    expect(kinds.size).toBeGreaterThan(30);
+  }, 60000);
 
   it("a host's Horde setup must be one both phones can build", () => {
     const seats = [{ team: 0 as const, slot: 0, animal: "lion", medic: false }];

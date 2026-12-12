@@ -17,8 +17,10 @@ export const ONLINE_MAX = 8;
 /**
  * Bumped to 2 for the v1.1 bigger maps: host and guests must build the same island, so a phone on an
  * older build ignores a newer host's setup (and vice versa) instead of playing on mismatched ground.
+ * Bumped to 3 for signed links (room.ts, peer.ts): a phone from before can't knock on a room from now, or the
+ * other way round, so quick match only finds rooms of the same version and a typed code says to reload.
  */
-export const SETUP_VERSION = 2;
+export const SETUP_VERSION = 3;
 
 export interface Seat {
   team: Team;

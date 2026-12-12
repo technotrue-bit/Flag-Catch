@@ -106,6 +106,7 @@ import { type Signal, localSignal, realtimeSignal } from "./net/signal";
 import { type Snap, applyMe, applySnap } from "./net/snap";
 import { DELAY, DELAY_RELAYED, EventQueue, SnapBuffer } from "./net/client";
 import { InputSender } from "./net/inputs";
+import { idKey } from "./net/seal";
 import { type Who, checkTicket } from "./net/ticket";
 import { type RoomScreen, showBusy, showMessage, showOnlineMenu, showRoom } from "./onlineui";
 import { MAPS, WATER_Y, WORLD_HALF_X, WORLD_HALF_Z, groundHeight, isWater, landOf, mapFor, onBridge, presetFor, surfaceHeight } from "./terrain";
@@ -3950,6 +3951,9 @@ function drawFrame(now: number): void {
     if ((phase === "play" || phase === "countdown") && !hud.paused && !match.over && !photo) hud.pause();
   }
   clock?.lap("input");
+  // The countdown runs on timers, and a browser can hold a tab's timers back (one put behind another, a phone
+  // waking): if the frames have gone on well past GO!, the match starts from here instead of waiting on them.
+  if (phase === "countdown" && now > countdownEnds + 1500) endCountdown(countdownRun);
   // Online, nobody's game stops for one player: no pausing and no hit stop.
   if (hitStop > 0 && !net) {
     hitStop -= dt;
@@ -5123,6 +5127,12 @@ function endDaily(): void {
 }
 
 // Signed in on TrueAIGaming: the account's save joins this one, and each payout goes back to it.
+/**
+ * This visit's own signing key for online play. Its public half goes to the site with "ready", and the site puts it
+ * in the match ticket, so only this page can use the ticket (see net/ticket.ts and net/seal.ts).
+ */
+const visitKey = idKey();
+
 const cloud = startCloud(
   "flag-catch",
   () => progress,
@@ -5136,6 +5146,7 @@ const cloud = startCloud(
     onlineInfo = info;
     me = null;
   },
+  visitKey.then((k) => k?.pub ?? null),
 );
 
 /*
@@ -5205,7 +5216,10 @@ async function onlineReady(): Promise<{ env: RoomEnv } | { why: string }> {
     const ticket = localNet ? `local:${(params.get("name") ?? "Player").slice(0, 24).replace(/#/g, "")}#${newId()}` : onlineInfo!.ticket!;
     const who = await checkWho(ticket);
     if (!who) return { why: "signin" };
-    me = { id: newId(), ticket, who };
+    // A ticket naming this visit's key: what this phone says about itself in a room is signed with it.
+    const key = await visitKey;
+    const mine = !!key && !!who.key && who.key.x === key.pub.x && who.key.y === key.pub.y;
+    me = { id: newId(), ticket, who, sign: mine && key ? (text: string) => key.sign(text) : undefined };
   }
   if (!signal) {
     try {
@@ -5331,7 +5345,11 @@ async function joinRoom(env: RoomEnv, code: string, say: boolean): Promise<boole
             ? "That room is in a match. Try again when it ends."
             : why === "twice"
               ? "You're already in that room on another screen. Leave it there first."
-              : why === "link"
+              : why === "update"
+                ? "That room is on another version of the game. Reload the page (and ask the host to reload theirs), then try again."
+                : why === "ticket"
+                  ? "Your sign-in couldn't be checked. Reload the page and try again."
+                  : why === "link"
                 ? "Couldn't connect to that room."
                 : "No room with that code. Check it and try again.";
       showMessage(hud.root, "CAN'T JOIN", text, "OK", openOnline);
@@ -5580,8 +5598,15 @@ function guestDraw(n: GuestNet, now: number, dt: number): void {
       if ("player" in e && e.player === id && specDedup.consume(e.kind, now)) return false;
       return true;
     });
-    handleEvents();
-    match.events = [];
+    // These came from another phone. Each was checked as it arrived (eventOk), but should one still trip the
+    // drawing, it costs only its own sounds and sparks: the match goes on rather than stopping here.
+    try {
+      handleEvents();
+    } catch (err) {
+      console.warn("Skipped a match event from the host that couldn't be shown.", err);
+    } finally {
+      match.events = [];
+    }
   }
   fix.multiplyScalar(Math.exp(-dt * prof.fixDecay));
   if (fix.lengthSq() < 1e-6) fix.set(0, 0, 0);
@@ -5782,18 +5807,31 @@ onSettings(applySettings);
 applySettings();
 settingsBooted = true;
 
+/** The countdown's beats ("3", "2", "1", then GO!) take this long (see hud.ts). */
+const COUNTDOWN_MS = 3 * 800;
+/** Which countdown is running, so one left over from before (a quick restart) can't start the next match early. */
+let countdownRun = 0;
+/** When the running countdown should be over, by the frame clock. */
+let countdownEnds = 0;
+
 function startCountdown(snap: boolean): void {
   leaving = false;
   phase = "countdown";
   camYaw = myPlayer().heading;
   if (snap) placeCamera(1);
-  hud.countdown(() => {
-    phase = "play";
-    music.play(1);
-    acc = 0;
-    controls.throwQueued = false;
-    sfx.whistle();
-  });
+  const run = ++countdownRun;
+  countdownEnds = performance.now() + COUNTDOWN_MS;
+  hud.countdown(() => endCountdown(run));
+}
+
+/** GO! Control is handed over, once, and only for the countdown still running. */
+function endCountdown(run: number): void {
+  if (run !== countdownRun || phase !== "countdown") return;
+  phase = "play";
+  music.play(1);
+  acc = 0;
+  controls.throwQueued = false;
+  sfx.whistle();
 }
 
 /**

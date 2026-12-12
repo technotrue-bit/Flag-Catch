@@ -86,7 +86,11 @@ export function localSignal(): Signal {
       };
       return {
         send(event, payload) {
-          bc.postMessage({ event, payload });
+          try {
+            bc.postMessage({ event, payload });
+          } catch {
+            // Left already (as a Realtime topic would, this says nothing more).
+          }
         },
         on(h) {
           handlers.push(h);
