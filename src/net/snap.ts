@@ -151,7 +151,7 @@ export function encodeSnap(m: Match): Snap {
       r2(f.vx),
       r2(f.vy),
       r2(f.vz),
-      (f.bomb ? 1 : 0) | (f.confetti ? 2 : 0) | (f.skidding ? 4 : 0) | (f.healCluster ? 8 : 0) | (f.style === "minirocket" || f.style === "sniper" ? 16 : 0) | (f.style === "tracer" || f.style === "sniper" ? 32 : 0) | (f.style === "jetmissile" ? 64 : 0),
+      (f.bomb ? 1 : 0) | (f.confetti ? 2 : 0) | (f.skidding ? 4 : 0) | (f.healCluster ? 8 : 0) | (f.style === "minirocket" || f.style === "sniper" ? 16 : 0) | (f.style === "tracer" || f.style === "sniper" || f.style === "heavy" ? 32 : 0) | (f.style === "jetmissile" || f.style === "heavy" ? 64 : 0),
       f.homing ?? -1,
       f.seek ?? -1,
       r2(f.life),
@@ -454,7 +454,8 @@ export function applySnap(local: Match, a: Snap, b: Snap, k: number, skip = -1):
       confetti: (bits & 2) !== 0,
       skidding: (bits & 4) !== 0,
       healCluster: (bits & 8) !== 0,
-      style: (bits & 8) !== 0 ? "healbomb" : (bits & 48) === 48 ? "sniper" : (bits & 16) !== 0 ? "minirocket" : (bits & 32) !== 0 ? "tracer" : (bits & 64) !== 0 ? "jetmissile" : undefined,
+      // Two shots are told by a pair of bits no other shot has: a Tank Turtle's sniper round, and its close-in gun's.
+      style: (bits & 8) !== 0 ? "healbomb" : (bits & 48) === 48 ? "sniper" : (bits & 96) === 96 ? "heavy" : (bits & 16) !== 0 ? "minirocket" : (bits & 32) !== 0 ? "tracer" : (bits & 64) !== 0 ? "jetmissile" : undefined,
       homing: B[o + 10] >= 0 ? B[o + 10] : -1,
       seek: B[o + 11] >= 0 ? B[o + 11] : undefined,
       life: B[o + 12],

@@ -82,6 +82,8 @@ import {
   queueCharacter,
   setAnimal,
   barrelDir,
+  closeGunMount,
+  closeGunTarget,
   muzzle,
   sniperCone,
   sniperTarget,
@@ -333,6 +335,10 @@ interface PlayerView {
   aaYaw?: number;
   /** How far the Tank Turtle's barrel is shown tilted up. */
   gunPitch?: number;
+  /** Where the Tank Turtle's close-in gun is shown pointing (turn and tilt), and its kick from the last round (1 to 0). */
+  closeYaw?: number;
+  closePitch?: number;
+  closeKick?: number;
   /** The red cross a medic wears. */
   badge?: THREE.Group;
   animal: string;
@@ -508,6 +514,10 @@ const TRACERS = ["#ffd166", "#ff6b9a", "#7fe8ff", "#fff4c2"];
 const tracerMats = TRACERS.map((c) => new THREE.MeshBasicMaterial({ color: c }));
 // The Tank Turtle's sniper round: a thin white-hot streak, longer than a minigun round's.
 const sniperMat = new THREE.MeshBasicMaterial({ color: "#fff6d8" });
+// Its close-in gun's heavy round: a short, fat, hot orange slug.
+const heavyMat = new THREE.MeshBasicMaterial({ color: "#ffa23a" });
+/** How long a close-in gun round flies (see stepCloseGun in sim.ts). */
+const HEAVY_LIFE = tune.closeGunRange / tune.closeGunSpeed + 0.08;
 // The Jet Raven's missile: a slim pale dart with a dark nose.
 const jetMissileMat = toon("#dfe4ec");
 const SMOKE = ["#ffffff", "#e8e4dc", "#ffd166"];
@@ -1787,6 +1797,19 @@ function handleEvents(silent = false): void {
           buzz(25);
         }
         break;
+      case "closeGun": {
+        // A heavy round from a Tank Turtle's close-in gun: a deep thump, a flash at the muzzle and the gun kicking.
+        if (near > 0.01) sfx.closeGun(pan, mine ? 0.85 : near);
+        if (near > 0.01 || mine) {
+          // A hot flash out of the muzzle, a puff, and a spent case flicked out of the side.
+          fx.burst(e.x, e.y, e.z, ["#fff27a", "#ffb347", "#ffffff"], 6, 6, 1, 0.1);
+          fx.burst(e.x, e.y, e.z, SMOKE, 2, 1.5, 1, 0.2);
+          fx.burst(e.x, e.y - 0.1, e.z, ["#e0b13c", "#c9962a"], 1, 3, 5, 0.3);
+        }
+        const gunner = views[e.player];
+        if (gunner) gunner.closeKick = 1;
+        break;
+      }
       case "sniper":
         if (near > 0.01) sfx.sniper(pan, mine ? 1 : near);
         fx.burst(e.x, e.y, e.z, ["#fff27a", "#ffffff", "#ffb347"], 8, 7, 1, 0.22);
@@ -2803,11 +2826,14 @@ function syncViews(t: number, dt: number): void {
     const missile = f.homing !== undefined && f.homing !== -1;
     const isMiniRocket = f.style === "minirocket";
     const sniper = f.style === "sniper";
-    const tracer = f.style === "tracer" || sniper;
+    const heavy = f.style === "heavy";
+    const tracer = f.style === "tracer" || sniper || heavy;
     const jet = f.style === "jetmissile";
     if (!mesh) {
       mesh = sniper
         ? new THREE.Mesh(tracerGeo, sniperMat)
+        : heavy
+        ? new THREE.Mesh(tracerGeo, heavyMat)
         : tracer
         ? new THREE.Mesh(tracerGeo, tracerMats[f.id % tracerMats.length])
         : jet
@@ -2821,6 +2847,7 @@ function syncViews(t: number, dt: number): void {
       if (isMiniRocket) mesh.scale.setScalar(0.58);
       if (jet) mesh.scale.set(0.75, 0.75, 1.35);
       if (sniper) mesh.scale.set(0.45, 0.45, 1);
+      if (heavy) mesh.scale.set(0.75, 0.75, 1);
       scene.add(mesh);
       fireMeshes.set(f.id, mesh);
       if (!f.confetti && !f.bomb && !missile && !f.style && !f.healCluster) dynamiteIds.add(f.id);
@@ -2835,10 +2862,12 @@ function syncViews(t: number, dt: number): void {
       if (tracer) {
         // A streak as long as the round goes in a tenth of a second, so the stream reads as lines of fire.
         // (No longer than it has flown, so a fresh one doesn't poke back through the jet.)
-        const flown = (sniper ? tune.sniperLife : tune.minigunLife) - f.life;
-        mesh.scale.z = Math.max(0.3, Math.min(sniper ? 9 : 6, Math.hypot(f.vx, f.vy, f.vz) * Math.min(0.1, flown)));
+        const flown = (sniper ? tune.sniperLife : heavy ? HEAVY_LIFE : tune.minigunLife) - f.life;
+        mesh.scale.z = Math.max(0.3, Math.min(sniper ? 9 : heavy ? 2.2 : 6, Math.hypot(f.vx, f.vy, f.vz) * Math.min(heavy ? 0.05 : 0.1, flown)));
         if (sniper) {
           if (Math.random() < 0.5) fx.burst(f.x, f.y, f.z, SMOKE, 1, 0.4, 0.5, 0.18);
+        } else if (heavy) {
+          if (Math.random() < 0.25) fx.burst(f.x, f.y, f.z, SMOKE, 1, 0.3, 0.6, 0.14);
         } else if (Math.random() < 0.12) fx.burst(f.x, f.y, f.z, CONFETTI, 1, 1, 3, 0.16);
       } else if (Math.random() < 0.85) {
         fx.burst(f.x - f.vx * 0.03, f.y - f.vy * 0.03, f.z - f.vz * 0.03, SMOKE, 1, 0.8, 1.5, 0.26);
@@ -3318,6 +3347,31 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
     // The sniper barrel tilts up and down as it's aimed.
     v.gunPitch = (v.gunPitch ?? 0) + (p.aimPitch - (v.gunPitch ?? 0)) * Math.min(1, dt * 14);
     r.gun.rotation.x = -v.gunPitch;
+  }
+  if (r.closeGun) {
+    // The close-in gun swings onto the rival it's on and kicks back with each round. Another phone isn't told where
+    // it points, so it works that out the same way (sim.ts closeGunTarget).
+    let yaw = p.closeYaw;
+    let pitch = p.closePitch;
+    if (net?.role === "guest" && (p.out > 0 || p.stun > 0)) {
+      yaw = v.closeYaw ?? 0;
+      pitch = v.closePitch ?? 0;
+    } else if (net?.role === "guest") {
+      const foe = closeGunTarget(match, p);
+      yaw = pitch = 0;
+      if (foe) {
+        const [gx, gy, gz] = closeGunMount(p);
+        yaw = wrapAngle(Math.atan2(foe.x - gx, foe.z - gz) - p.heading);
+        pitch = Math.max(-0.4, Math.min(0.9, Math.atan2(foe.y + 0.8 - gy, Math.hypot(foe.x - gx, foe.z - gz))));
+      }
+    }
+    v.closeYaw = wrapAngle((v.closeYaw ?? 0) + wrapAngle(yaw - (v.closeYaw ?? 0)) * Math.min(1, dt * 16));
+    v.closePitch = (v.closePitch ?? 0) + (pitch - (v.closePitch ?? 0)) * Math.min(1, dt * 16);
+    v.closeKick = Math.max(0, (v.closeKick ?? 0) - dt * 8);
+    r.closeGun.rotation.set(-v.closePitch, v.closeYaw, 0);
+    const base = (r.closeGun.userData.base ??= r.closeGun.position.clone()) as THREE.Vector3;
+    const kick = v.closeKick * 0.08;
+    r.closeGun.position.set(base.x - Math.sin(v.closeYaw) * kick, base.y, base.z - Math.cos(v.closeYaw) * kick);
   }
 
   let y = 0;

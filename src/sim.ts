@@ -197,6 +197,32 @@ export const tune = {
   aaGap: 0.9,
   aaReload: 30,
   aaMissileSpeed: 34,
+  /**
+   * The Tank Turtle's close-in gun: a small turret at the front of the hull, opposite the anti-air pod, that's
+   * always out and works by itself. It swings (closeGunTurn radians a second) onto the nearest rival within
+   * closeGunRange, a flag carrier first and never one hidden in smoke, and while its barrel is on them (within
+   * closeGunCone) fires a heavy round every closeGunGap seconds for closeGunDamage hearts. Rounds fly straight at
+   * closeGunSpeed, just past its reach, with closeGunSpread of scatter, aimed closeGunLead of the way ahead of the
+   * rival's motion, so a rival who jinks can make it miss. A hit stings without making them flinch (see pop), so a
+   * rival under fire can still fight back or get away.
+   */
+  closeGunGap: 0.3,
+  closeGunDamage: 0.5,
+  closeGunRange: 6,
+  closeGunTurn: 3,
+  closeGunCone: 0.12,
+  closeGunSpeed: 42,
+  closeGunSpread: 0.06,
+  closeGunLead: 0.3,
+  /**
+   * How near a heavy round has to pass a rival to hit (smaller than confetti's reach), and how high above or below
+   * the tank a rival can be for the gun to go for them (flyers higher up are the anti-air turret's job).
+   */
+  closeGunHit: 0.8,
+  closeGunUp: 3.5,
+  closeGunDown: 2,
+  /** How far round from straight ahead the gun turns (radians, about 100°): the shell and turtle block it behind. */
+  closeGunArc: 1.75,
   /** Knockouts this close together count as a multi KO (double, triple...). */
   multiWindow: 4,
   /** Points for each knockout in a row past the first, up to streakBonusMax. */
@@ -804,6 +830,15 @@ export interface Player {
   aaShots: number;
   aaUp: number;
   aaGap: number;
+  /**
+   * Tank Turtle close-in gun: which way it points, as a turn from straight ahead and a tilt up (+) or down (-) in
+   * radians; seconds until it may fire again (kept a step below zero so rounds come at its own rate); and the rival
+   * it's on (-1: none).
+   */
+  closeYaw: number;
+  closePitch: number;
+  closeCd: number;
+  closeTarget: number;
   /** When the other team's CPUs last had eyes on this animal, and where the one who saw it stood: teammates within earshot of that spot hear the callout. */
   spotT?: number;
   spotX?: number;
@@ -878,7 +913,7 @@ export interface Firecracker {
   /** Axolotl heal cluster bomb (0.5 blast dmg + splits into 3 heal pickups). */
   healCluster?: boolean;
   /** Visual style hint for special projectiles. */
-  style?: "smg" | "pellet" | "shotgun" | "trunk" | "tower" | "minirocket" | "healbomb" | "tracer" | "jetmissile" | "sniper";
+  style?: "smg" | "pellet" | "shotgun" | "trunk" | "tower" | "minirocket" | "healbomb" | "tracer" | "jetmissile" | "sniper" | "heavy";
   /** One of a Tank Turtle turret's SALVO: it hits even a rival still flinching from the one before. */
   salvo?: boolean;
 }
@@ -1063,6 +1098,8 @@ export type SimEvent =
   | { kind: "lockOn"; player: number; target: number }
   /** The Tank Turtle's sniper cannon fired, from its muzzle. */
   | { kind: "sniper"; x: number; y: number; z: number; player: number }
+  /** A heavy round from the Tank Turtle's close-in gun, from its muzzle, at `target`. */
+  | { kind: "closeGun"; x: number; y: number; z: number; player: number; target: number }
   /** A Tank Turtle laid a smoke screen. */
   | { kind: "smoke"; x: number; y: number; z: number; player: number }
   /** A Tank Turtle's anti-air turret rose (up) or folded away after its last missile. */
@@ -1888,6 +1925,10 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     aaShots: 0,
     aaUp: 0,
     aaGap: 0,
+    closeYaw: 0,
+    closePitch: 0,
+    closeCd: 0,
+    closeTarget: -1,
     spotT: -1e9,
     spotX: 0,
     spotZ: 0,
@@ -2614,6 +2655,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   if (p.smgBurst > 0) stepSmgBurst(m, p);
 
   if (p.def.weapon === "sniper") stepTurtle(m, p, input, stunned);
+  if (p.def.closeGun) stepCloseGun(m, p, stunned);
   // Primary weapon routing
   if (!flyer && !stunned && !p.diving && p.def.weapon !== "sniper" && (input.throwPressed || (p.def.weapon === "smg" && input.fire)) && p.throwCd <= 0) {
     if (p.def.weapon === "bash") doMammothBash(m, p);
@@ -3518,6 +3560,101 @@ function fireSniper(m: Match, p: Player): void {
   // The cannon kicks the tank back a little.
   p.kx -= dx * 1.5;
   p.kz -= dz * 1.5;
+}
+
+/**
+ * The Tank Turtle's close-in gun, each step it can act (it needs no button): it swings onto the nearest rival close
+ * by and, once its barrel is on them, fires a heavy round every tune.closeGunGap seconds; with nobody close it swings
+ * back to the front. Stunned, it holds still.
+ */
+function stepCloseGun(m: Match, p: Player, stunned: boolean): void {
+  p.closeCd = Math.max(-STEP, p.closeCd - STEP);
+  if (stunned || p.out > 0) {
+    p.closeTarget = -1;
+    return;
+  }
+  const t = closeGunTarget(m, p);
+  p.closeTarget = t ? t.id : -1;
+  let wantYaw = 0;
+  let wantPitch = 0;
+  let ax = 0;
+  let ay = 0;
+  let az = 0;
+  const [gx, gy, gz] = closeGunMount(p);
+  if (t) {
+    // A little ahead of where they're going, at the chest.
+    const lead = (Math.hypot(t.x - gx, t.z - gz) / tune.closeGunSpeed) * tune.closeGunLead;
+    ax = t.x + (t.sx + t.kx) * lead;
+    ay = t.y + 0.8;
+    az = t.z + (t.sz + t.kz) * lead;
+    wantYaw = clamp(wrapAngle(Math.atan2(ax - gx, az - gz) - p.heading), -tune.closeGunArc, tune.closeGunArc);
+    wantPitch = clamp(Math.atan2(ay - gy, Math.hypot(ax - gx, az - gz)), -0.4, 0.9);
+  }
+  const most = tune.closeGunTurn * STEP;
+  p.closeYaw = wrapAngle(p.closeYaw + clamp(wrapAngle(wantYaw - p.closeYaw), -most, most));
+  p.closePitch += clamp(wantPitch - p.closePitch, -most, most);
+  if (!t || p.closeCd > 1e-9 || Math.abs(wrapAngle(wantYaw - p.closeYaw)) > tune.closeGunCone) return;
+  p.closeCd += tune.closeGunGap * (p.crownBuffT > 0 ? tune.crownFireMult : 1);
+  const yaw = p.heading + p.closeYaw + (m.rng() - 0.5) * 2 * tune.closeGunSpread;
+  const pitch = Math.atan2(ay - gy, Math.hypot(ax - gx, az - gz)) + (m.rng() - 0.5) * 2 * tune.closeGunSpread;
+  const dx = Math.sin(yaw) * Math.cos(pitch);
+  const dy = Math.sin(pitch);
+  const dz = Math.cos(yaw) * Math.cos(pitch);
+  // Out of the end of its short barrel.
+  const mx = gx + dx * 0.55;
+  const my = gy + dy * 0.55;
+  const mz = gz + dz * 0.55;
+  m.fires.push({
+    id: m.nextFireId++,
+    owner: p.id,
+    team: p.team,
+    x: mx,
+    y: my,
+    z: mz,
+    vx: dx * tune.closeGunSpeed,
+    vy: dy * tune.closeGunSpeed,
+    vz: dz * tune.closeGunSpeed,
+    skidding: false,
+    life: tune.closeGunRange / tune.closeGunSpeed + 0.08,
+    bomb: false,
+    confetti: true,
+    damage: tune.closeGunDamage,
+    style: "heavy",
+  });
+  m.events.push({ kind: "closeGun", x: mx, y: my, z: mz, player: p.id, target: t.id });
+}
+
+/** Where the Tank Turtle's close-in gun's barrel turns about: at the front left corner of the hull, ahead of the shell. */
+export function closeGunMount(p: { x: number; y: number; z: number; heading: number }): [number, number, number] {
+  const fx = Math.sin(p.heading);
+  const fz = Math.cos(p.heading);
+  // The rig's +x is the tank's left.
+  return [p.x + fx * 0.85 + fz * 0.5, p.y + 1.29, p.z + fz * 0.85 - fx * 0.5];
+}
+
+/**
+ * The rival the Tank Turtle's close-in gun goes for: the nearest within tune.closeGunRange and not hidden in smoke,
+ * a flag carrier first, staying on the one it's already on unless another is clearly nearer. Phones that watch use it
+ * too, to point the gun.
+ */
+export function closeGunTarget(m: Match, p: Player): Player | undefined {
+  const range = tune.closeGunRange;
+  let best: Player | undefined;
+  let bestScore = Infinity;
+  for (const o of queryPlayers(m, p.x, p.z, range + 2)) {
+    if (o.team === p.team || o.out > 0 || o.diving) continue;
+    const dy = o.y - p.y;
+    if (dy < -tune.closeGunDown || dy > tune.closeGunUp) continue;
+    const d = Math.hypot(o.x - p.x, o.z - p.z);
+    if (d > range || inSmoke(m, o)) continue;
+    if (tune.closeGunArc < Math.PI && Math.abs(wrapAngle(Math.atan2(o.x - p.x, o.z - p.z) - p.heading)) > tune.closeGunArc) continue;
+    const score = d * (o.carrying >= 0 ? 0.5 : 1) * (o.id === p.closeTarget ? 0.7 : 1);
+    if (score < bestScore) {
+      bestScore = score;
+      best = o;
+    }
+  }
+  return best;
 }
 
 /**
@@ -4444,15 +4581,18 @@ function stingAny(m: Match, f: Firecracker): boolean {
     return true;
   }
   const nearby = queryPlayers(m, f.x, f.z, tune.confettiReach + 1.5);
+  const heavy = f.style === "heavy";
+  const reach = heavy ? tune.closeGunHit : tune.confettiReach;
   for (const p of nearby) {
     if (p.team === f.team || p.out > 0 || p.diving || p.rollT > 0) continue;
     const dx = p.x - f.x;
     const dz = p.z - f.z;
-    if (dx * dx + dz * dz > tune.confettiReach * tune.confettiReach || f.y < p.y - 1 || f.y > p.y + 2.4) continue;
+    if (dx * dx + dz * dz > reach * reach || f.y < p.y - (heavy ? 0.4 : 1) || f.y > p.y + (heavy ? 2 : 2.4)) continue;
     if (p.stun > 0 || protectedFrom(p)) return true;
     if (f.damage !== undefined && f.damage > 0) {
-      // Wolf SMG burst round: deals direct damage per hit.
-      pop(m, p, f.owner, f.vx, f.vz, 0.7, f.damage);
+      // Wolf SMG burst round (and the Tank Turtle's sniper and close-in gun rounds): direct damage per hit. The
+      // close-in gun's rounds come too fast to make each one a flinch.
+      pop(m, p, f.owner, f.vx, f.vz, heavy ? 0.35 : 0.7, f.damage, !heavy);
       return true;
     }
     p.stings++;
@@ -4561,7 +4701,11 @@ function walledOff(m: Match, p: Player, ax: number, ay: number, az: number, dmg:
  * Horde 2x defender multiplier, Lion Roar 1.5x damage buff, assist logging,
  * Conquest broken-down ride state, and Horde enemy wave tracking.
  */
-function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number, power = 1, rawDamage?: number): boolean {
+/**
+ * A hit on `p` from player `by` (-1: nobody's): `rawDamage` hearts, or by `power` 1 or 2. A hit that doesn't `flinch`
+ * (the Tank Turtle's close-in gun) only stings: no stun, hop or lost aim, and a lighter push.
+ */
+function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number, power = 1, rawDamage?: number, flinch = true): boolean {
   if (p.out > 0) return false;
   // Mid barrel roll, shots and blasts slip past.
   if (p.rollT > 0 && by >= 0) return false;
@@ -4585,9 +4729,11 @@ function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number, power 
     if (p.damageLog.length > 10) p.damageLog.shift();
     // Whatever it was looking at, it knows who just hit it; and the hit knocks its aim off, so it has to settle again.
     noteRival(p.mind, owner.id, m.time);
-    p.mind.shakeT = 1.2;
-    p.mind.aimT = 0;
-    p.mind.aimErr = (mindRand(p.mind) < 0.5 ? -1 : 1) * (0.9 + mindRand(p.mind) * 1.2);
+    if (flinch) {
+      p.mind.shakeT = 1.2;
+      p.mind.aimT = 0;
+      p.mind.aimErr = (mindRand(p.mind) < 0.5 ? -1 : 1) * (0.9 + mindRand(p.mind) * 1.2);
+    }
   }
 
   p.hp = Math.max(0, Math.round((p.hp - dmg) * 2) / 2);
@@ -4595,14 +4741,16 @@ function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number, power 
   const len = Math.hypot(dirX, dirZ) || 1;
   const t = p.def.toughness;
   if (p.hp > 0) {
-    p.stun = tune.flinchTime * t * (dmg < 1 ? 0.55 : 1);
-    p.vy = tune.popLift * (dmg < 1 ? 0.18 : 0.3);
-    p.jumpArc = false;
-    p.onSurface = false;
+    if (flinch) {
+      p.stun = tune.flinchTime * t * (dmg < 1 ? 0.55 : 1);
+      p.vy = tune.popLift * (dmg < 1 ? 0.18 : 0.3);
+      p.jumpArc = false;
+      p.onSurface = false;
+    }
     const push = tune.popPush * 0.5 * (0.5 + 0.5 * t) * Math.min(2, power);
     p.kx = (dirX / len) * push;
     p.kz = (dirZ / len) * push;
-    p.speed *= 0.5;
+    p.speed *= flinch ? 0.5 : 0.9;
     if (owner) owner.score += 2;
     m.events.push({ kind: "hit", x: p.x, y: p.y + 0.8, z: p.z, player: p.id, by, hp: p.hp, dmg });
     return true;
@@ -4731,6 +4879,9 @@ function respawn(m: Match, p: Player): void {
   p.aimPitch = 0;
   p.aaShots = 0;
   p.aaUp = 0;
+  p.closeYaw = 0;
+  p.closePitch = 0;
+  p.closeTarget = -1;
   let best: { x: number; z: number; r: number };
   let biasZ = 0;
   if (m.mode === "conquest" && m.controlFlags.length >= 3) {
