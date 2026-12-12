@@ -2915,7 +2915,7 @@ function syncViews(t: number, dt: number): void {
             f.healCluster ? healBombMat : grenade ? grenadeMat : f.bomb ? bombMat : isMiniRocket ? miniRocketMat : missile ? missileMat : fireMat,
           );
       if (isMiniRocket) mesh.scale.setScalar(0.58);
-      if (grenade) mesh.scale.set(0.55, 0.55, 0.7);
+      if (grenade) mesh.scale.set(0.7, 0.7, 0.85);
       if (jet) mesh.scale.set(0.75, 0.75, 1.35);
       if (sniper) mesh.scale.set(0.45, 0.45, 1);
       if (heavy) mesh.scale.set(0.75, 0.75, 1);

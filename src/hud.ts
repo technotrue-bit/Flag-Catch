@@ -75,7 +75,7 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 @keyframes fcalert{50%{transform:translateX(-50%) scale(1.06);background:rgba(245,62,74,.98)}}
 .fc-goal{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 46px);left:50%;transform:translateX(-50%);padding:4px 12px;border-radius:999px;background:rgba(255,209,102,.95);font-weight:900;font-size:13px;white-space:nowrap;box-shadow:0 3px 0 rgba(43,35,64,.18)}
 .fc-goal.done{background:#7ee36b;color:#fff}
-.fc-cover{position:absolute;left:50%;bottom:calc(max(12px,var(--fc-sa-bottom,0px)) + 26%);transform:translateX(-50%) scale(.7);padding:5px 13px;border-radius:999px;background:rgba(255,255,255,.88);color:#1d5fc4;border:2.5px solid #3d8bff;font-weight:900;font-size:13px;letter-spacing:.5px;white-space:nowrap;box-shadow:0 3px 0 rgba(43,35,64,.18);opacity:0;pointer-events:none;transition:transform .18s cubic-bezier(.3,1.6,.5,1),opacity .18s}
+.fc-cover{position:absolute;left:50%;bottom:calc(max(12px,var(--fc-sa-bottom,0px)) + 9%);transform:translateX(-50%) scale(.7);padding:5px 13px;border-radius:999px;background:rgba(255,255,255,.88);color:#1d5fc4;border:2.5px solid #3d8bff;font-weight:900;font-size:13px;letter-spacing:.5px;white-space:nowrap;box-shadow:0 3px 0 rgba(43,35,64,.18);opacity:0;pointer-events:none;transition:transform .18s cubic-bezier(.3,1.6,.5,1),opacity .18s}
 .fc-cover.show{opacity:1;transform:translateX(-50%) scale(1)}
 .fc-cover.in{background:#3d8bff;color:#fff;border-color:#fff}
 .fc-ds .fc-cover{bottom:auto;top:calc(var(--dst) + var(--dsh) * .62);font-size:11px;padding:3px 9px}

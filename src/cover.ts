@@ -52,7 +52,7 @@ function padTexture(): THREE.DataTexture {
         // Rim: a bright band just inside the edge, soft both sides.
         const rim = Math.exp(-(((edge - 0.035) / 0.022) ** 2));
         // Fill: faint, a touch stronger toward the wall end.
-        const fill = 0.16 + 0.12 * v;
+        const fill = 0.2 + 0.14 * v;
         // Chevrons: point toward v = 1 (the wall), three of them down the middle.
         const sx = Math.abs(u - 0.5) * (w / h);
         let chev = 0;
