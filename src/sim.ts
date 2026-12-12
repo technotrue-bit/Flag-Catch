@@ -2,7 +2,7 @@
  * The match simulation. No Three.js here: plain numbers stepped at a fixed
  * 60 Hz, so a seed replays the same match and the tests can run it headless.
  */
-import { ANIMALS, type AnimalDef, type Style, canBoost, flies, isMedicAnimal } from "./animals";
+import { ANIMALS, type AnimalDef, type Style, canBoost, flies, isHeli, isMedicAnimal } from "./animals";
 import { mulberry32, type RNG } from "./rng";
 import {
   BASE_Z,
@@ -33,7 +33,7 @@ import {
 } from "./terrain";
 import { type WorldDef, worldById } from "./worlds";
 import { type TerrainField, getTerrainField } from "./field";
-import { SpatialGrid } from "./spatial";
+import { PointGrid, SpatialGrid } from "./spatial";
 import { PLANS, type TeamBrain, newBrain, pickPlan, switchPlan } from "./plans";
 import { allowedAnimals, allowedOn, allowedPick, healerEvery, healersFor, roleFull, roleOf, teamLineup, worldFit } from "./lineup";
 import { type MatchRead, chooseRide, chooseStance, learn, lifeReward, noteFight } from "./adapt";
@@ -151,6 +151,52 @@ export const tune = {
   jetMissileRadius: 7.5,
   jetMissileCore: 2.5,
   jetMissileReload: 12,
+  /**
+   * The Tank Turtle's sniper cannon (hold FIRE: it stops to aim, let go to shoot). The round flies straight and fast
+   * (sniperSpeed for sniperLife seconds, so about 100 m), for sniperDamage hearts; then sniperReload seconds to load
+   * the next. It tips the shot onto an enemy (ground or air) within sniperCone radians of the barrel and sniperRange,
+   * the full cone once it has been aimed for sniperSteady seconds (a snap shot gets about a third of it).
+   * While aiming the hull turns at sniperAimTurn of its usual rate, for a steady aim. A shot fires once the tank is
+   * still (under sniperStill m/s): let go while rolling and it brakes, then fires.
+   * While aiming it can also look up (to sniperPitchUp radians) and down (to sniperPitchDown), sniperPitchRate radians
+   * a second at full stick; driving off, the barrel settles back level. Being high or low counts sniperPitchSlack as
+   * much as being off to the side, so a shot at a rival on the ground needs no fuss over hills and dips, but a flyer
+   * up in the sky has to be looked up at.
+   */
+  sniperSpeed: 90,
+  sniperLife: 1.15,
+  sniperDamage: 1.5,
+  sniperSteady: 0.6,
+  sniperReload: 2,
+  sniperCone: 0.08,
+  sniperRange: 100,
+  sniperAimTurn: 0.45,
+  sniperStill: 0.5,
+  sniperPitchRate: 0.8,
+  sniperPitchUp: 1.0,
+  sniperPitchDown: 0.3,
+  sniperPitchSlack: 0.5,
+  /**
+   * The Tank Turtle's smoke screen (Dive button): a cloud smokeRadius across around where it was laid, for smokeTime
+   * seconds. Nobody inside can be locked on to, and a missile chasing someone inside loses them. smokeReload seconds
+   * from laying one to the next.
+   */
+  smokeTime: 7,
+  smokeRadius: 7,
+  smokeReload: 18,
+  /**
+   * The Tank Turtle's anti-air turret (Special): it rises out of the hull in aaRaise seconds and turns about looking
+   * for enemies in the air within aaRange. It holds one in its sights for tune.jetLockTime to lock on, keeps the
+   * lock aaHold seconds (time to call a SALVO: every missile left at once), then fires a homing missile; aaShots
+   * missiles, aaGap seconds apart while it keeps the lock, then it folds away and reloads for aaReload.
+   */
+  aaRange: 55,
+  aaRaise: 0.6,
+  aaShots: 3,
+  aaHold: 0.8,
+  aaGap: 0.9,
+  aaReload: 30,
+  aaMissileSpeed: 34,
   /** Knockouts this close together count as a multi KO (double, triple...). */
   multiWindow: 4,
   /** Points for each knockout in a row past the first, up to streakBonusMax. */
@@ -207,9 +253,45 @@ export const tune = {
   boostTime: 5,
   boostRecharge: 8,
   boostSpeed: 0.6,
+  /**
+   * The Mammoth's bulldozer blade (AnimalDef.blade), raised while BLADE (the Dive slot) is held: it extends up and out
+   * sideways into a wall bladeWide meters across and bladeTall high, standing bladeAhead in front of the dozer. Every
+   * shot, hit and stun whose path crosses the wall stops there, so teammates behind it are covered too; nothing from
+   * the sides or behind, and nothing dropped from high above. The wall takes bladeHp hearts of damage before it
+   * breaks. bladeRegen seconds after the last hit it's whole again (and a broken one comes back). Raised, the dozer
+   * crawls at bladeCrawl of its speed; it can stay up as long as it holds.
+   */
+  bladeHp: 3,
+  bladeRegen: 10,
+  bladeWide: 5.6,
+  bladeTall: 2.4,
+  bladeAhead: 1.85,
+  bladeCrawl: 0.6,
+  /** A stun the wall stops (Trunk Cannon, Roar) costs it this many hearts. */
+  bladeStunCost: 1,
   /** Backing up (Reverse held): this share of top speed on the ground or in the water, and in the air. */
   reverseSpeed: 0.6,
   flyReverse: 0.4,
+  /**
+   * Helicopters. They yaw at heliYaw times their turn rate when hovering, easing to heliYawFast at full speed (a
+   * plane turns at 1x and never slows below flyMinSpeed, so a helicopter turns far tighter and can spin on the spot).
+   * They speed up at heliAccel and slow at heliBrake (m/s/s), so a let-go stick glides to a hover, and their path
+   * follows the nose at heliGrip, drifting a little wide through turns. Backing up is heliBack of top speed. They rise
+   * at heliRise and sink at heliSink (m/s): no plane's dive and swoop.
+   */
+  heliYaw: 1.9,
+  heliYawFast: 1.25,
+  heliAccel: 11,
+  heliBrake: 9,
+  heliGrip: 3.2,
+  heliBack: 0.45,
+  heliRise: 5.5,
+  heliSink: 6.5,
+  /**
+   * A helicopter slowed below heliLandSpeed (m/s) can sink under flyHeight and set down on its skids on dry ground,
+   * where it sits with its rotor idling. Pushing the stick lifts it back off to flyHeight; Up lifts it too.
+   */
+  heliLandSpeed: 2.5,
   /** Hits an animal can take; the last one knocks it out. */
   maxHits: 3,
   /** A hit that doesn't knock you out only makes you flinch. */
@@ -249,9 +331,11 @@ export const tune = {
   /** Kill restores half a heart. */
   killHeal: 0.5,
   /** Mammoth Forward Bash (2 hearts, 3s cd) & Trunk Cannon (stun). */
-  bashCooldown: 3.0,
+  bashCooldown: 2.6,
   bashDamage: 2,
-  bashRange: 4.5,
+  bashRange: 4.8,
+  /** Seconds a rival the bash hits (and doesn't knock out) stays dazed. */
+  bashStun: 1.1,
   trunkCooldown: 4.5,
   trunkRange: 14,
   trunkStun: 1.6,
@@ -480,6 +564,11 @@ export interface Input {
   loop?: boolean;
   /** Held, planes: boost (see canBoost). */
   boost?: boolean;
+  /**
+   * Tank Turtle aiming its cannon: how far up (+) or down (-) to point the barrel, in radians from level. Left out,
+   * the barrel stays where it is (and settles level as the tank drives off).
+   */
+  aimPitch?: number;
 }
 
 export const NO_INPUT: Input = {
@@ -672,6 +761,14 @@ export interface Player {
   boostFuel: number;
   boostOn: boolean;
   boostDry: boolean;
+  /**
+   * The Mammoth: hearts left in its blade wall (full is tune.bladeHp), raised this step, broken (down till it mends),
+   * and seconds till it mends (counting down from the last hit).
+   */
+  bladeHp: number;
+  bladeOn: boolean;
+  bladeBroken: boolean;
+  bladeMendT: number;
   /** Backing up this step. */
   reversing: boolean;
   /** Kill-leader crown KO payoff timer (4s speed + faster firing). */
@@ -688,6 +785,25 @@ export interface Player {
   lockTarget: number;
   lockT: number;
   lockHoldT: number;
+  /**
+   * Tank Turtle: seconds FIRE has been held to aim the sniper cannon (0 when it isn't), and a shot asked for that
+   * fires as soon as the tank has stopped.
+   */
+  scopeT: number;
+  snipeQueued: boolean;
+  /** Tank Turtle: how far the sniper barrel points up (+) or down (-), in radians from level. */
+  aimPitch: number;
+  /** Tank Turtle smoke screen: seconds it has left, and where it was laid. */
+  smokeT: number;
+  smokeX: number;
+  smokeZ: number;
+  /**
+   * Tank Turtle anti-air turret: missiles left while it's up (0 when folded away), how far it has risen (0 to 1),
+   * and seconds until it may fire again. Its lock rides on lockTarget/lockT, so the sights and warnings show it.
+   */
+  aaShots: number;
+  aaUp: number;
+  aaGap: number;
   /** When the other team's CPUs last had eyes on this animal, and where the one who saw it stood: teammates within earshot of that spot hear the callout. */
   spotT?: number;
   spotX?: number;
@@ -762,7 +878,9 @@ export interface Firecracker {
   /** Axolotl heal cluster bomb (0.5 blast dmg + splits into 3 heal pickups). */
   healCluster?: boolean;
   /** Visual style hint for special projectiles. */
-  style?: "smg" | "pellet" | "shotgun" | "trunk" | "tower" | "minirocket" | "healbomb" | "tracer" | "jetmissile";
+  style?: "smg" | "pellet" | "shotgun" | "trunk" | "tower" | "minirocket" | "healbomb" | "tracer" | "jetmissile" | "sniper";
+  /** One of a Tank Turtle turret's SALVO: it hits even a rival still flinching from the one before. */
+  salvo?: boolean;
 }
 
 /** Orbiting mini fish companion summoned by Glide Fish (1 HP, fires homing 0.5-dmg mini rocket every 5s). */
@@ -921,6 +1039,7 @@ export type SimEvent =
   | { kind: "item"; x: number; z: number; player: number; item: ItemKind; station: number }
   | { kind: "use"; x: number; y: number; z: number; player: number; item: ItemKind }
   | { kind: "block"; x: number; y: number; z: number; player: number }
+  | { kind: "bladeBreak"; x: number; y: number; z: number; player: number }
   | { kind: "zap"; x: number; y: number; z: number; player: number; by: number }
   | { kind: "hit"; x: number; y: number; z: number; player: number; by: number; hp: number; dmg?: number }
   | { kind: "ko"; x: number; y: number; z: number; player: number; by: number }
@@ -939,9 +1058,16 @@ export type SimEvent =
   /** A round from the Jet Raven's minigun. */
   | { kind: "minigun"; x: number; y: number; z: number; player: number }
   /** The Jet Raven fired its missile, homing on `target` (-1: fired straight). */
-  | { kind: "jetMissile"; x: number; y: number; z: number; player: number; target: number }
+  | { kind: "jetMissile"; x: number; y: number; z: number; player: number; target: number; salvo?: boolean }
   /** The Jet Raven's missile has locked on to `target`. */
   | { kind: "lockOn"; player: number; target: number }
+  /** The Tank Turtle's sniper cannon fired, from its muzzle. */
+  | { kind: "sniper"; x: number; y: number; z: number; player: number }
+  /** A Tank Turtle laid a smoke screen. */
+  | { kind: "smoke"; x: number; y: number; z: number; player: number }
+  /** A Tank Turtle's anti-air turret rose (up) or folded away after its last missile. */
+  /** The Tank Turtle's anti-air turret rose (up) or folded away (after its last missile, or a SALVO of all of them). */
+  | { kind: "turret"; x: number; y: number; z: number; player: number; up: boolean; salvo?: boolean }
   | { kind: "respawn"; x: number; y: number; z: number; player: number }
   | { kind: "revive"; x: number; y: number; z: number; player: number; by: number }
   | { kind: "plant"; x: number; z: number; player: number; flag: number }
@@ -1109,6 +1235,8 @@ export interface Match {
   crownHolder: number;
   /** True while an enemy homing missile is locked onto player 0. */
   missileLock: boolean;
+  /** This step's smoke screens, as x, z pairs (rebuilt each step from the players' smokeT/smokeX/smokeZ). */
+  smokes: number[];
   /** World-space angle toward the closest locked missile chasing player 0. */
   missileLockAngle: number;
   /** Players in this step's order, and the reversed list it alternates with. */
@@ -1341,8 +1469,8 @@ export function createMatch(opts: MatchOptions): Match {
       }
       if (mode === "horde") {
         if (team === 0) {
-          p.maxHp = tune.hordePlayerHp;
-          p.hp = tune.hordePlayerHp;
+          p.maxHp = heartsFor(def, tune.hordePlayerHp);
+          p.hp = p.maxHp;
         } else {
           // Horde enemies start parked until spawned by the wave director.
           p.out = 99999;
@@ -1471,6 +1599,7 @@ export function createMatch(opts: MatchOptions): Match {
     horde,
     crownHolder: initialCrown,
     missileLock: false,
+    smokes: [],
     missileLockAngle: 0,
     fires: [],
     bases,
@@ -1652,8 +1781,8 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     starT: 0,
     turboT: 0,
     itemHeld: 0,
-    hp: tune.maxHits,
-    maxHp: tune.maxHits,
+    hp: heartsFor(def, tune.maxHits),
+    maxHp: heartsFor(def, tune.maxHits),
     healCd: 0,
     out: 0,
     medic: false,
@@ -1738,6 +1867,10 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     boostFuel: tune.boostTime,
     boostOn: false,
     boostDry: false,
+    bladeHp: tune.bladeHp,
+    bladeOn: false,
+    bladeBroken: false,
+    bladeMendT: 0,
     reversing: false,
     crownBuffT: 0,
     healTarget: -1,
@@ -1746,6 +1879,15 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     lockTarget: -1,
     lockT: 0,
     lockHoldT: 0,
+    scopeT: 0,
+    snipeQueued: false,
+    aimPitch: 0,
+    smokeT: 0,
+    smokeX: 0,
+    smokeZ: 0,
+    aaShots: 0,
+    aaUp: 0,
+    aaGap: 0,
     spotT: -1e9,
     spotX: 0,
     spotZ: 0,
@@ -1822,6 +1964,10 @@ export function rideFull(m: Match, playerId: number, animalId: string): boolean 
 export function setAnimal(p: Player, animalId: string): void {
   const def = ANIMALS[animalId];
   if (def) {
+    // Hearts follow the ride (the Mammoth carries an extra one), on whatever the mode gives everyone.
+    const base = p.maxHp - heartsFor(p.def, 0);
+    p.maxHp = heartsFor(def, base);
+    p.hp = Math.min(p.hp, p.maxHp);
     p.def = def;
     p.floatLeft = def.floatTime;
     p.medic = isMedicAnimal(def.id);
@@ -2061,6 +2207,17 @@ function queryPlayers(m: Match, x: number, z: number, radius: number): Player[] 
 }
 
 /**
+ * Builds now what the match's first step would otherwise build: the map of water the CPUs plan around, and the
+ * height grid it's made from (see field.ts; kept per island, so each is built once a visit). In Conquest that's
+ * 100-150 ms, so the game does it behind the loading screen rather than as the match starts. Changes nothing the
+ * match does: the same grids get built either way.
+ */
+export function warmMatch(m: Match): void {
+  if (m.field.hasWater) void m.field.wetCells;
+  else void m.field.heights;
+}
+
+/**
  * Advance one fixed step. `human` drives player 0; CPUs think for themselves. Online, `others` gives the input of each
  * other real player (see MatchOptions.seats).
  */
@@ -2079,6 +2236,9 @@ export function step(m: Match, human: Input, others?: (p: Player) => Input): voi
   if (m.turn.length !== m.players.length) m.turnBack = [...m.players].reverse();
   m.turn = Math.round(m.time / STEP) % 2 === 1 ? m.turnBack : m.players;
   buildSpatialGrid(m);
+  m.smokes.length = 0;
+  for (const p of m.players) if (p.smokeT > 0) m.smokes.push(p.smokeX, p.smokeZ);
+  walls = m.players.filter((p) => p.bladeOn);
 
   for (const team of [0, 1] as const) {
     m.planCd[team] -= STEP;
@@ -2204,7 +2364,9 @@ export function predict(m: Match, p: Player, input: Input): boolean {
   if (p.out > 0) return false;
   const kept = m.events.length;
   const fires = m.fires.length;
-  movePlayer(m, p, { ...input, throwPressed: false, useItem: false, plant: false, fire: false, special: false, tower: false, bomb: false }, false);
+  // A Tank Turtle's FIRE stays in: held, it brakes and turns slowly to aim, and the guess has to know.
+  const fire = p.def.weapon === "sniper" ? input.fire : false;
+  movePlayer(m, p, { ...input, throwPressed: false, useItem: false, plant: false, fire, special: false, tower: false, bomb: false }, false);
   let jumped = false;
   for (let i = kept; i < m.events.length; i++) if (m.events[i].kind === "jump") jumped = true;
   m.events.length = kept;
@@ -2213,6 +2375,8 @@ export function predict(m: Match, p: Player, input: Input): boolean {
 }
 
 function movePlayer(m: Match, p: Player, input: Input, act = true): void {
+  // A smoke screen hangs where it was laid, knocked out or not.
+  if (p.smokeT > 0) p.smokeT = Math.max(0, p.smokeT - STEP);
   if (p.out > 0) {
     p.healTarget = -1;
     p.healTick = 0;
@@ -2265,15 +2429,20 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
 
   // Steering: turn toward the pointed direction, throttle by how far you point. Backing up, the animal turns to face
   // away from the pointed direction and moves that way tail first; with nothing pointed it backs straight up.
-  const back = !stunned && !!input.back;
+  // Tank Turtle aiming its sniper cannon (FIRE held, or a shot waiting to go): it stops still and turns slowly.
+  const scoping = p.def.weapon === "sniper" && !stunned && !p.diving && (!!input.fire || p.snipeQueued);
+  if (p.def.weapon === "sniper") aimBarrel(p, input, scoping);
+  const back = !stunned && !!input.back && !scoping;
   p.reversing = back;
   const mag = stunned ? 0 : Math.min(1, Math.hypot(input.dirX, input.dirZ));
   const flip = back ? Math.PI : 0;
-  if (mag > 0.05 && p.loopT <= 0) {
+  const heli = isHeli(p.def);
+  if (heli) steerHeli(m, p, input, mag, back);
+  else if (mag > 0.05 && p.loopT <= 0) {
     const want = wrapAngle(Math.atan2(input.dirX, input.dirZ) + flip);
     const diff = wrapAngle(want - p.heading);
     const control = p.onSurface || p.def.cls === "air" ? 1 : 0.6;
-    const maxTurn = p.def.turnRate * control * STEP * (flies(p.def) ? 1 : 0.5 + 0.5 * mag);
+    const maxTurn = p.def.turnRate * control * STEP * (flies(p.def) ? 1 : 0.5 + 0.5 * mag) * (scoping ? tune.sniperAimTurn : 1);
     p.heading = wrapAngle(p.heading + clamp(diff, -maxTurn, maxTurn));
   }
   const facing = mag > 0.05 ? Math.cos(wrapAngle(Math.atan2(input.dirX, input.dirZ) + flip - p.heading)) : 0;
@@ -2288,17 +2457,24 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   } else {
     p.boostFuel = Math.min(tune.boostTime, p.boostFuel + (STEP * tune.boostTime) / tune.boostRecharge);
   }
-  const swoop = p.boostOn ? 1 + tune.boostSpeed : p.swoopT > 0 ? 1 + tune.swoopBoost : 1;
-  const target = back
+  stepBlade(p, !stunned && !!input.dive && p.out <= 0);
+  const swoop = (p.boostOn ? 1 + tune.boostSpeed : p.swoopT > 0 ? 1 + tune.swoopBoost : 1) * (p.bladeOn ? tune.bladeCrawl : 1);
+  const target = heli
+    ? p.speed
+    : scoping
+    ? 0
+    : back
     ? -speedFor(m, p) * boost * push * (flies(p.def) ? tune.flyReverse : tune.reverseSpeed)
     : speedFor(m, p) * boost * swoop * (p.boostOn ? 1 : flies(p.def) ? tune.flyMinSpeed + (1 - tune.flyMinSpeed) * push : push);
 
   // v0.5 Full stop: crisp quick stop on land, preserving Frost Floe ice slide, flyers' air cruise, and smooth water glide.
   const onIce = m.world.ice && p.medium === "land" && p.onSurface;
-  const fullStopping = !flies(p.def) && p.medium === "land" && mag <= 0.05 && !back && !onIce;
-  const rate = fullStopping ? tune.accel * 6 : target > p.speed ? tune.accel : tune.accel * 1.4;
-  p.speed += clamp(target - p.speed, -rate * STEP, rate * STEP);
-  if (fullStopping && Math.abs(p.speed) < 0.6) p.speed = 0;
+  const fullStopping = !flies(p.def) && p.medium === "land" && (mag <= 0.05 || scoping) && !back && (!onIce || scoping);
+  if (!heli) {
+    const rate = fullStopping ? tune.accel * 6 : target > p.speed ? tune.accel : tune.accel * 1.4;
+    p.speed += clamp(target - p.speed, -rate * STEP, rate * STEP);
+    if (fullStopping && Math.abs(p.speed) < 0.6) p.speed = 0;
+  }
 
   // Knockback decays fast so a pop reads as a burst, not a slide.
   const kDecay = Math.exp(-3.2 * STEP);
@@ -2307,7 +2483,12 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
 
   const wantX = Math.sin(p.heading) * p.speed;
   const wantZ = Math.cos(p.heading) * p.speed;
-  if (onIce) {
+  if (heli) {
+    // A helicopter's path swings round after its nose: it drifts a little wide through a turn, then settles.
+    const grip = 1 - Math.exp(-tune.heliGrip * STEP);
+    p.sx += (wantX - p.sx) * grip;
+    p.sz += (wantZ - p.sz) * grip;
+  } else if (onIce) {
     const grip = 1 - Math.exp(-(p.def.iceGrip ?? tune.iceGrip) * STEP);
     p.sx += (wantX - p.sx) * grip;
     p.sz += (wantZ - p.sz) * grip;
@@ -2370,7 +2551,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   const bombEdge = !stunned && (!!input.bomb || (diveDown && !p.diveWasHeld));
   const flyer = flies(p.def);
   if (flyer) {
-    if (act && !stunned && p.loopT <= 0 && p.rollT <= 0) {
+    if (act && !stunned && !heli && p.loopT <= 0 && p.rollT <= 0) {
       if (input.roll && p.rollCd <= 0) {
         p.rollT = tune.rollTime;
         p.rollDir = input.roll < 0 ? -1 : 1;
@@ -2382,7 +2563,10 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
         m.events.push({ kind: "stunt", x: p.x, y: p.y, z: p.z, player: p.id, move: "loop", dir: 1 });
       }
     }
-    fly(m, p, stunned || p.loopT > 0 ? 0 : clamp(input.climb ?? 0, -1, 1));
+    let climb = stunned || p.loopT > 0 ? 0 : clamp(input.climb ?? 0, -1, 1);
+    // A helicopter set down (or flying under its cruising height) lifts back up to it when the stick is pushed.
+    if (heli && !stunned && mag > 0.06 && p.alt < tune.flyHeight && climb <= 0) climb = 1;
+    fly(m, p, climb);
     if (act) {
       if (p.def.special === "glidedive") {
         // Glide Fish: over water only, Jump becomes Dive (2x speed boost winding down over 7s).
@@ -2429,8 +2613,9 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   // Wolf Confetti SMG follow-up burst rounds
   if (p.smgBurst > 0) stepSmgBurst(m, p);
 
+  if (p.def.weapon === "sniper") stepTurtle(m, p, input, stunned);
   // Primary weapon routing
-  if (!flyer && !stunned && !p.diving && (input.throwPressed || (p.def.weapon === "smg" && input.fire)) && p.throwCd <= 0) {
+  if (!flyer && !stunned && !p.diving && p.def.weapon !== "sniper" && (input.throwPressed || (p.def.weapon === "smg" && input.fire)) && p.throwCd <= 0) {
     if (p.def.weapon === "bash") doMammothBash(m, p);
     else if (p.def.weapon === "shotgun") doLionShotgun(m, p);
     else if (p.def.weapon === "smg") startSmgBurst(m, p);
@@ -2442,6 +2627,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     else if (p.def.ability === "roar") doLionRoar(m, p);
     else if (p.def.ability === "escort") doGlideEscort(m, p);
     else if (p.def.ability === "healflag") doHealFlag(m, p);
+    else if (p.def.ability === "aaturret") turretButton(m, p);
   }
   if (!stunned && input.useItem && p.item) useItem(m, p);
   if (!stunned && input.plant && p.medic) plantRespawn(m, p);
@@ -2521,13 +2707,48 @@ function settle(m: Match, p: Player, surf: number, water: boolean): void {
  * A flyer holds its chosen height over the ground or water: `climb` raises it (up to 1) or dives (down to -1), and
  * letting go holds the height it's at. A fast dive is a swoop: it gathers speed that lasts a moment after leveling out.
  */
+/** A push that turns a helicopter on the spot without moving it (it turns over 0.01 and moves over 0.06). */
+const HOVER_TURN = 0.04;
+
+/** How fast a helicopter can yaw now (radians a second): quickest hovering, a bit slower flat out. */
+export function heliYawRate(p: Player): number {
+  const frac = Math.min(1, Math.abs(p.speed) / Math.max(1, p.def.airSpeed));
+  return p.def.turnRate * (tune.heliYaw + (tune.heliYawFast - tune.heliYaw) * frac);
+}
+
+/**
+ * A helicopter's steering. It yaws toward the pointed direction (any push over 0.01 turns it, so a bare sliver of a
+ * push spins it on the spot) and flies by how far it's pushed (over 0.06), forward, or backward slowly while backing
+ * up. Asked to go somewhere well off its nose it mostly turns first, as a helicopter pivots. Let go, it eases down
+ * to a hover and sits there. Sets the heading and p.speed; movePlayer turns them into motion.
+ */
+function steerHeli(m: Match, p: Player, input: Input, mag: number, back: boolean): void {
+  let facing = 0;
+  if (mag > 0.01) {
+    const want = wrapAngle(Math.atan2(input.dirX, input.dirZ) + (back ? Math.PI : 0));
+    const maxTurn = heliYawRate(p) * STEP;
+    p.heading = wrapAngle(p.heading + clamp(wrapAngle(want - p.heading), -maxTurn, maxTurn));
+    facing = Math.cos(wrapAngle(want - p.heading));
+  }
+  // Set down, its skids hold it where it is (it can still swing round on them); it moves once it lifts off.
+  const push = mag > 0.06 && !p.onSurface ? mag : 0;
+  const boost = p.cpu ? Math.max(1, (p.skill ?? m.tierSkills[p.team][p.mind.tier]).pace) : 1;
+  const top = speedFor(m, p) * boost;
+  const target = back ? -top * push * tune.heliBack * Math.max(0, facing) : top * push * Math.max(0.15, facing);
+  const rate = Math.abs(target) > Math.abs(p.speed) && Math.sign(target) !== -Math.sign(p.speed) ? tune.heliAccel : tune.heliBrake;
+  p.speed += clamp(target - p.speed, -rate * STEP, rate * STEP);
+}
+
 function fly(m: Match, p: Player, climb: number): void {
   const surf = m.field.surfaceAt(p.x, p.z);
   const skimming = p.def.special === "glidedive" && p.glideDiveT > 0 && m.field.isWater(p.x, p.z) && !m.field.lava;
   const top = p.carrying >= 0 ? tune.flyCarryCeiling : tune.flyCeiling;
-  if (climb > 0.05) p.alt += climb * tune.climbRate * STEP;
-  else if (climb < -0.05) p.alt += climb * tune.diveRate * STEP;
-  p.alt = clamp(skimming ? tune.flyHeight : p.alt, tune.flyHeight, Math.max(tune.flyHeight, top));
+  const heli = isHeli(p.def);
+  if (climb > 0.05) p.alt += climb * (heli ? tune.heliRise : tune.climbRate) * STEP;
+  else if (climb < -0.05) p.alt += climb * (heli ? tune.heliSink : tune.diveRate) * STEP;
+  // A helicopter that has slowed down over dry ground can sink all the way and land; anything else stops at flyHeight.
+  const landable = heli && !m.field.isWater(p.x, p.z) && (p.onSurface || Math.abs(p.speed) < tune.heliLandSpeed);
+  p.alt = clamp(skimming ? tune.flyHeight : p.alt, landable ? 0 : tune.flyHeight, Math.max(tune.flyHeight, top));
   // Up and over in a loop: it rises to loopHeight at the top and comes back down to where it started.
   const rise = p.loopT > 0 ? tune.loopHeight * Math.sin(Math.PI * (1 - p.loopT / tune.loopTime)) : 0;
   const cruise = (skimming ? 0.85 : p.alt) + rise;
@@ -2540,13 +2761,24 @@ function fly(m: Match, p: Player, climb: number): void {
     p.floatLeft = 0;
     return;
   }
-  const diving = climb < -0.05;
-  const fall = diving ? tune.diveRate * 1.25 : 6;
+  // A helicopter sinks gently: no plane's dive (or the swoop that comes out of one).
+  const diving = climb < -0.05 && !heli;
+  const fall = diving ? tune.diveRate * 1.25 : heli ? tune.heliSink : 6;
   if (gap < -0.5 && p.vy > -fall && !diving) p.vy = Math.max(-fall, p.vy - tune.gravity * 0.5 * STEP);
   else p.vy += (clamp(gap * 6, -fall, 9) - p.vy) * Math.min(1, 12 * STEP);
   if (p.vy < -7) p.swoopT = tune.swoopTime;
   else p.swoopT = Math.max(0, p.swoopT - STEP);
   p.y += p.vy * STEP;
+  if (landable && p.alt <= 0.01 && p.y <= surf + 0.25) {
+    // Down on its skids: it sits there, rotor idling, until told to lift off.
+    p.alt = 0;
+    p.y = surf;
+    p.vy = 0;
+    p.swoopT = 0;
+    p.onSurface = true;
+    p.floatLeft = 0;
+    return;
+  }
   if (p.y < surf + 0.2) {
     p.y = surf + 0.2;
     p.vy = Math.max(0, p.vy);
@@ -3130,9 +3362,317 @@ function ravenAim(m: Match, p: Player, speed: number): [number, number, number] 
   return best;
 }
 
-/** Can the Jet Raven `p` keep (or take) a lock on `o`, within `cone` radians of its nose? */
-function lockable(p: Player, o: Player, cone: number, range: number): boolean {
+/** Is `o` inside a smoke screen (see tune.smokeTime)? Nothing can lock on to it there. */
+export function inSmoke(m: Match, o: { x: number; z: number }): boolean {
+  const s = m.smokes;
+  const r2 = tune.smokeRadius * tune.smokeRadius;
+  for (let i = 0; i < s.length; i += 2) {
+    const dx = o.x - s[i];
+    const dz = o.z - s[i + 1];
+    if (dx * dx + dz * dz < r2) return true;
+  }
+  return false;
+}
+
+/**
+ * The Tank Turtle's controls, each step it can act: the sniper cannon (hold FIRE to stop and aim, let go to shoot),
+ * the smoke screen (Dive button), and the anti-air turret once it's up.
+ */
+function stepTurtle(m: Match, p: Player, input: Input, stunned: boolean): void {
+  const wasLoading = p.bombCd > 0;
+  p.bombCd = Math.max(0, p.bombCd - STEP);
+  if (wasLoading && p.bombCd <= 0) m.events.push({ kind: "bombReady", player: p.id });
+  if (stunned || p.diving) {
+    p.scopeT = 0;
+    p.snipeQueued = false;
+  } else if (input.fire) {
+    p.scopeT += STEP;
+  } else if (p.scopeT > 0 && !p.snipeQueued) {
+    // Let go: the shot goes as soon as the tank is still (at once, if it already is), if the cannon is loaded. How
+    // long it was held stays in scopeT till then: a steady aim finds its mark better than a snap shot.
+    if (p.throwCd <= 0) p.snipeQueued = true;
+    else p.scopeT = 0;
+  }
+  if (p.snipeQueued && Math.abs(p.speed) < tune.sniperStill && p.throwCd <= 0) {
+    p.snipeQueued = false;
+    fireSniper(m, p);
+    p.scopeT = 0;
+  }
+  if (!stunned && input.bomb && p.bombCd <= 0) {
+    p.bombCd = tune.smokeReload;
+    p.smokeT = tune.smokeTime;
+    p.smokeX = p.x;
+    p.smokeZ = p.z;
+    // It counts from now, not from next step.
+    m.smokes.push(p.x, p.z);
+    m.events.push({ kind: "smoke", x: p.x, y: p.y, z: p.z, player: p.id });
+  }
+  stepTurret(m, p);
+}
+
+/**
+ * The sniper barrel's tilt, each step (people's phones predict it too): while aiming it goes where the stick has put
+ * it (no faster than tune.sniperPitchRate, with a little room so a person's own stick is never held back); driving
+ * off, it settles back level.
+ */
+function aimBarrel(p: Player, input: Input, scoping: boolean): void {
+  if (scoping && input.aimPitch !== undefined) {
+    const want = clamp(input.aimPitch, -tune.sniperPitchDown, tune.sniperPitchUp);
+    const most = tune.sniperPitchRate * 1.25 * STEP;
+    p.aimPitch += clamp(want - p.aimPitch, -most, most);
+  } else if (!scoping && Math.abs(p.speed) > tune.sniperStill && p.aimPitch !== 0) {
+    const most = tune.sniperPitchRate * STEP;
+    p.aimPitch = Math.abs(p.aimPitch) <= most ? 0 : p.aimPitch - Math.sign(p.aimPitch) * most;
+  }
+}
+
+/** Which way the sniper barrel points: along the heading, tilted up or down by aimPitch. */
+export function barrelDir(heading: number, pitch: number): [number, number, number] {
+  const c = Math.cos(pitch);
+  return [Math.sin(heading) * c, Math.sin(pitch), Math.cos(heading) * c];
+}
+
+/**
+ * Where the sniper cannon's muzzle is: out along the barrel, over the hull. The barrel turns up and down about its
+ * root at the front of the shell.
+ */
+export function muzzle(p: { x: number; y: number; z: number }, heading: number, pitch: number): [number, number, number] {
+  const [ux, uy, uz] = barrelDir(heading, pitch);
+  return [p.x + Math.sin(heading) * 0.6 + ux * 1.7, p.y + 1.3 + uy * 1.7, p.z + Math.cos(heading) * 0.6 + uz * 1.7];
+}
+
+/** How far the barrel would have to turn to point at (x, y, z) from the muzzle: off to the side and up or down. */
+function sniperOff(p: Player, mx: number, my: number, mz: number, x: number, y: number, z: number): number {
+  const dx = x - mx;
+  const dz = z - mz;
+  const flat = Math.hypot(dx, dz);
+  const side = Math.abs(wrapAngle(Math.atan2(dx, dz) - p.heading)) * Math.cos(p.aimPitch);
+  const tilt = (Math.atan2(y - my, flat) - p.aimPitch) * tune.sniperPitchSlack;
+  return Math.hypot(side, tilt);
+}
+
+/**
+ * The enemy the sniper cannon would hit, and where to aim to: the one most nearly along the barrel (side to side
+ * and up and down) within tune.sniperCone and tune.sniperRange, on the ground or in the air, led by its motion. Not
+ * one hidden in smoke.
+ */
+export function sniperTarget(m: Match, p: Player): { target: Player; x: number; y: number; z: number } | undefined {
+  const [mx, my, mz] = muzzle(p, p.heading, p.aimPitch);
+  let best: { target: Player; x: number; y: number; z: number } | undefined;
+  // It finds its mark best after a steady aim (tune.sniperSteady), and a CPU's own aim does more of the work.
+  let bestOff = sniperCone(p);
+  for (const o of queryPlayers(m, p.x, p.z, tune.sniperRange)) {
+    if (o.team === p.team || o.out > 0 || o.diving) continue;
+    const ox = o.x - p.x;
+    const oz = o.z - p.z;
+    const od = Math.hypot(ox, oz);
+    if (od > tune.sniperRange || od < 1) continue;
+    const off = sniperOff(p, mx, my, mz, o.x, o.y + 0.9, o.z);
+    if (off >= bestOff || inSmoke(m, o)) continue;
+    bestOff = off;
+    const t = Math.hypot(o.x - mx, o.y + 0.9 - my, o.z - mz) / tune.sniperSpeed;
+    best = { target: o, x: o.x + (o.sx + o.kx) * t, y: o.y + 0.9 + (o.onSurface ? 0 : o.vy * t), z: o.z + (o.sz + o.kz) * t };
+  }
+  return best;
+}
+
+/** How far off the barrel a shot still finds its mark: wider the longer it has been aimed. */
+export function sniperCone(p: Player): number {
+  return tune.sniperCone * (0.35 + 0.65 * Math.min(1, p.scopeT / tune.sniperSteady)) * (p.cpu ? 0.5 : 1);
+}
+
+/** The sniper cannon goes off: one fast, straight round, then tune.sniperReload to load the next. */
+function fireSniper(m: Match, p: Player): void {
+  p.throwCd = tune.sniperReload;
+  const [mx, my, mz] = muzzle(p, p.heading, p.aimPitch);
+  const aim = sniperTarget(m, p);
+  let [dx, dy, dz] = barrelDir(p.heading, p.aimPitch);
+  if (aim) {
+    dx = aim.x - mx;
+    dy = aim.y - my;
+    dz = aim.z - mz;
+    const d = Math.hypot(dx, dy, dz) || 1;
+    dx /= d;
+    dy /= d;
+    dz /= d;
+  }
+  const f: Firecracker = {
+    id: m.nextFireId++,
+    owner: p.id,
+    team: p.team,
+    x: mx,
+    y: my,
+    z: mz,
+    vx: dx * tune.sniperSpeed,
+    vy: dy * tune.sniperSpeed,
+    vz: dz * tune.sniperSpeed,
+    skidding: false,
+    life: tune.sniperLife,
+    bomb: false,
+    confetti: true,
+    damage: tune.sniperDamage,
+    style: "sniper",
+  };
+  m.fires.push(f);
+  m.events.push({ kind: "sniper", x: mx, y: my, z: mz, player: p.id });
+  // The cannon kicks the tank back a little.
+  p.kx -= dx * 1.5;
+  p.kz -= dz * 1.5;
+}
+
+/**
+ * Special: the anti-air turret rises out of the hull with its missiles. Pressed again while it's up and LOCKED on,
+ * it's a SALVO: every missile left at once, and the turret folds away to reload.
+ */
+function turretButton(m: Match, p: Player): void {
+  if (p.aaShots <= 0) raiseTurret(m, p);
+  else if (turretLocked(p)) salvo(m, p);
+}
+
+/** Is the Tank Turtle's anti-air turret up and LOCKED on to a flyer (so a SALVO would go)? */
+export function turretLocked(p: Player): boolean {
+  return p.def.ability === "aaturret" && p.aaShots > 0 && p.lockTarget >= 0 && p.lockT >= tune.jetLockTime;
+}
+
+/** The anti-air turret rises out of the hull with its missiles. */
+function raiseTurret(m: Match, p: Player): void {
+  p.aaShots = tune.aaShots;
+  p.aaUp = 0;
+  p.aaGap = 0;
+  p.lockTarget = -1;
+  p.lockT = 0;
+  p.lockHoldT = 0;
+  m.events.push({ kind: "turret", x: p.x, y: p.y, z: p.z, player: p.id, up: true });
+}
+
+/** Can the anti-air turret on `p` see `o` to lock on to it: an enemy in the air, in reach and not in smoke? */
+function airTarget(m: Match, p: Player, o: Player, range: number): boolean {
   if (o.team === p.team || o.out > 0 || o.diving) return false;
+  if (o.medium !== "air" && !flies(o.def)) return false;
+  const dx = o.x - p.x;
+  const dz = o.z - p.z;
+  return dx * dx + dz * dz <= range * range && !inSmoke(m, o);
+}
+
+/**
+ * The anti-air turret, while it's up: it looks about for enemies in the air, holds the nearest in its sights until
+ * it's locked on (tune.jetLockTime), and fires a homing missile; after its last one it folds away and reloads.
+ */
+function stepTurret(m: Match, p: Player): void {
+  if (p.aaShots <= 0) {
+    p.aaUp = Math.max(0, p.aaUp - STEP / tune.aaRaise);
+    return;
+  }
+  p.aaUp = Math.min(1, p.aaUp + STEP / tune.aaRaise);
+  p.aaGap = Math.max(0, p.aaGap - STEP);
+  if (p.aaUp < 1) return;
+  const cur = p.lockTarget >= 0 ? m.players[p.lockTarget] : undefined;
+  if (cur && airTarget(m, p, cur, tune.aaRange * 1.15)) {
+    if (p.lockT < tune.jetLockTime) {
+      p.lockT = Math.min(tune.jetLockTime, p.lockT + STEP);
+      if (p.lockT >= tune.jetLockTime) {
+        m.events.push({ kind: "lockOn", player: p.id, target: cur.id });
+        // LOCKED: a moment to call a SALVO before the first missile goes.
+        p.aaGap = Math.max(p.aaGap, tune.aaHold);
+      }
+    }
+  } else {
+    let best: Player | undefined;
+    let bestD = Infinity;
+    for (const o of queryPlayers(m, p.x, p.z, tune.aaRange)) {
+      if (!airTarget(m, p, o, tune.aaRange)) continue;
+      const d = Math.hypot(o.x - p.x, o.z - p.z) * (o.carrying >= 0 ? 0.6 : 1);
+      if (d < bestD) {
+        bestD = d;
+        best = o;
+      }
+    }
+    p.lockTarget = best ? best.id : -1;
+    p.lockT = 0;
+  }
+  // lockHoldT shows the sights while the turret has someone in them.
+  p.lockHoldT = p.lockTarget >= 0 ? Math.max(STEP, p.lockT) : 0;
+  // Locked on, it fires its missiles one by one, keeping the lock between them.
+  if (p.lockTarget >= 0 && p.lockT >= tune.jetLockTime && p.aaGap <= 0) {
+    fireTurretMissile(m, p, m.players[p.lockTarget]);
+    p.aaShots--;
+    p.aaGap = tune.aaGap;
+    if (p.aaShots <= 0) foldTurret(m, p, false);
+  }
+}
+
+/** SALVO: every missile the turret has left goes at once at the flyer it's locked on to, and it folds away. */
+function salvo(m: Match, p: Player): void {
+  const t = m.players[p.lockTarget];
+  const n = p.aaShots;
+  // Out of all three tubes, fanned a little, each turning in on the target.
+  for (let k = 0; k < n; k++) fireTurretMissile(m, p, t, n > 1 ? (k / (n - 1)) * 2 - 1 : 0, true);
+  p.aaShots = 0;
+  foldTurret(m, p, true);
+}
+
+/** The turret's out of missiles: it folds away and reloads for tune.aaReload. */
+function foldTurret(m: Match, p: Player, salvo: boolean): void {
+  p.aaShots = 0;
+  p.aaGap = 0;
+  p.lockTarget = -1;
+  p.lockT = 0;
+  p.lockHoldT = 0;
+  p.specialCd = tune.aaReload;
+  m.events.push({ kind: "turret", x: p.x, y: p.y, z: p.z, player: p.id, up: false, salvo });
+}
+
+/**
+ * One homing missile off the anti-air turret, pointed up at its target. A SALVO's missiles come out of the side
+ * tubes too (`fan` -1 to 1, left to right) and every one of them hits: a hit's flinch doesn't let the next slip by.
+ */
+function fireTurretMissile(m: Match, p: Player, t: Player, fan = 0, inSalvo = false): void {
+  const sideX = Math.cos(p.heading) * fan;
+  const sideZ = -Math.sin(p.heading) * fan;
+  const x = p.x + sideX * 0.17;
+  const y = p.y + 2.1;
+  const z = p.z + sideZ * 0.17;
+  let dx = t.x - x;
+  let dy = t.y + 0.8 - y;
+  let dz = t.z - z;
+  let d = Math.hypot(dx, dy, dz) || 1;
+  dx /= d;
+  dy /= d;
+  dz /= d;
+  if (fan) {
+    // Fanned out sideways (and a touch more up) at first; the missile turns in on its own.
+    dx += sideX * 0.35;
+    dz += sideZ * 0.35;
+    dy += Math.abs(fan) * 0.15;
+    d = Math.hypot(dx, dy, dz) || 1;
+    dx /= d;
+    dy /= d;
+    dz /= d;
+  }
+  const f: Firecracker = {
+    id: m.nextFireId++,
+    owner: p.id,
+    team: p.team,
+    x: x + dx * 0.8,
+    y: y + dy * 0.8,
+    z: z + dz * 0.8,
+    vx: dx * tune.aaMissileSpeed,
+    vy: dy * tune.aaMissileSpeed,
+    vz: dz * tune.aaMissileSpeed,
+    skidding: false,
+    life: tune.jetMissileLife,
+    bomb: false,
+    homing: t.id,
+    style: "jetmissile",
+  };
+  if (inSalvo) f.salvo = true;
+  m.fires.push(f);
+  m.events.push({ kind: "jetMissile", x: f.x, y: f.y, z: f.z, player: p.id, target: t.id, ...(inSalvo ? { salvo: true } : {}) });
+}
+
+/** Can the Jet Raven `p` keep (or take) a lock on `o`, within `cone` radians of its nose? */
+function lockable(m: Match, p: Player, o: Player, cone: number, range: number): boolean {
+  if (o.team === p.team || o.out > 0 || o.diving || inSmoke(m, o)) return false;
   const ox = o.x - p.x;
   const oz = o.z - p.z;
   if (ox * ox + oz * oz > range * range) return false;
@@ -3144,7 +3684,7 @@ export function lockCandidate(m: Match, p: Player): Player | undefined {
   let best: Player | undefined;
   let bestScore = Infinity;
   for (const o of queryPlayers(m, p.x, p.z, tune.jetLockRange)) {
-    if (!lockable(p, o, tune.jetLockCone, tune.jetLockRange)) continue;
+    if (!lockable(m, p, o, tune.jetLockCone, tune.jetLockRange)) continue;
     const off = Math.abs(wrapAngle(Math.atan2(o.x - p.x, o.z - p.z) - p.heading));
     const score = (off / tune.jetLockCone + Math.hypot(o.x - p.x, o.z - p.z) / tune.jetLockRange) * (o.carrying >= 0 ? 0.6 : 1);
     if (score < bestScore) {
@@ -3169,7 +3709,7 @@ function stepJetLock(m: Match, p: Player, held: boolean, climb: number): void {
       return;
     }
     const cur = p.lockTarget >= 0 ? m.players[p.lockTarget] : undefined;
-    if (cur && lockable(p, cur, tune.jetLockKeep, tune.jetLockRange * 1.15)) {
+    if (cur && lockable(m, p, cur, tune.jetLockKeep, tune.jetLockRange * 1.15)) {
       if (p.lockT < tune.jetLockTime) {
         p.lockT = Math.min(tune.jetLockTime, p.lockT + STEP);
         if (p.lockT >= tune.jetLockTime) m.events.push({ kind: "lockOn", player: p.id, target: cur.id });
@@ -3225,7 +3765,8 @@ function fireJetMissile(m: Match, p: Player, target: number, pitch: number): voi
  */
 function stepJetMissile(m: Match, f: Firecracker): boolean {
   const t = f.homing !== undefined && f.homing >= 0 ? m.players[f.homing] : undefined;
-  if (t && (t.out > 0 || t.diving)) f.homing = -2;
+  // Smoke (or a knock out, or a dive) shakes it off: it flies on straight.
+  if (t && (t.out > 0 || t.diving || inSmoke(m, t))) f.homing = -2;
   else if (t) {
     const speed = Math.hypot(f.vx, f.vy, f.vz) || 1;
     const dx = t.x - f.x;
@@ -3290,7 +3831,7 @@ function jetBlast(m: Match, f: Firecracker, x: number, y: number, z: number): vo
   m.events.push({ kind: "boom", x, y, z, player: f.owner });
   const r = tune.jetMissileRadius;
   for (const p of queryPlayers(m, x, z, r + 2)) {
-    if (p.team === f.team || p.out > 0 || p.stun > 0 || p.diving) continue;
+    if (p.team === f.team || p.out > 0 || (p.stun > 0 && !f.salvo) || p.diving) continue;
     const dx = p.x - x;
     const dz = p.z - z;
     const d2 = dx * dx + dz * dz;
@@ -3476,7 +4017,8 @@ function doMammothBash(m: Match, p: Player): void {
     if (d > tune.bashRange || Math.abs(o.y - p.y) > 2.6) continue;
     const dot = d > 0.01 ? (dx * fx + dz * fz) / d : 1;
     if (dot < 0.15) continue;
-    pop(m, o, p.id, fx, fz, 2, tune.bashDamage);
+    // The blade slams into them: knocked flying and left dazed (unless it knocked them out).
+    if (pop(m, o, p.id, fx, fz, 2, tune.bashDamage) && o.out <= 0) o.stun = Math.max(o.stun, tune.bashStun);
   }
   hitMiniFish(m, bx, p.y + 1.2, bz, p.team, tune.bashRange, tune.bashDamage);
   hitHealFlag(m, bx, bz, p.team, tune.bashRange);
@@ -3499,6 +4041,7 @@ function doMammothTrunk(m: Match, p: Player): void {
     if (d > tune.trunkRange || d < 0.2 || Math.abs(o.y - p.y) > 3.5) continue;
     const dot = (dx * fx + dz * fz) / d;
     if (dot < 0.65) continue;
+    if (walledOff(m, o, p.x, p.y, p.z, tune.bladeStunCost)) continue;
     o.stun = Math.max(o.stun, tune.trunkStun);
     o.speed *= 0.25;
     o.kx += (dx / d) * 8;
@@ -3568,7 +4111,7 @@ function doLionRoar(m: Match, p: Player): void {
     const d = Math.hypot(o.x - p.x, o.z - p.z);
     if (o.team === p.team) {
       if (d <= tune.roarBuffRange) o.buffT = Math.max(o.buffT, tune.roarBuffTime);
-    } else if (!o.diving && !protectedFrom(o) && d <= tune.roarStunRange) {
+    } else if (!o.diving && !protectedFrom(o) && d <= tune.roarStunRange && !walledOff(m, o, p.x, p.y, p.z, tune.bladeStunCost)) {
       o.stun = Math.max(o.stun, tune.roarStunTime);
       o.speed *= 0.3;
     }
@@ -3702,6 +4245,14 @@ function stepFires(m: Match): void {
     }
     f.x += f.vx * STEP;
     f.z += f.vz * STEP;
+    // Into a rival's blade wall: it stops there, and the wall takes the hit.
+    if (walls.length && !f.bomb && f.damage !== 0) {
+      const hit = wallAcross(f.team === 0 ? 1 : 0, f.x - f.vx * STEP, f.y, f.z - f.vz * STEP, f.x, f.y, f.z);
+      if (hit) {
+        wallTakes(m, hit.w, f.damage ?? 1, f.x - f.vx * STEP * (1 - hit.t), f.y, f.z - f.vz * STEP * (1 - hit.t));
+        continue;
+      }
+    }
     const surf = surfaceHeight(f.x, f.z);
     if (f.bomb) {
       if (f.y <= surf + 0.3) explode(m, f, surf);
@@ -3781,7 +4332,7 @@ function steerMissile(m: Match, f: Firecracker): void {
     }
   }
   let t = f.homing !== undefined && f.homing >= 0 ? m.players[f.homing] : undefined;
-  if (!t || t.out > 0 || t.stun > 0 || t.diving) {
+  if (!t || t.out > 0 || t.stun > 0 || t.diving || inSmoke(m, t)) {
     t = missileTarget(m, f.team, f.x, f.z, Math.atan2(f.vx, f.vz), [], f.maxRange ?? 45);
     f.homing = t ? t.id : -2;
   }
@@ -3802,7 +4353,7 @@ function missileTarget(m: Match, team: Team, x: number, z: number, heading: numb
   for (const o of pool) {
     if (o.team === team || o.out > 0 || o.stun > 0 || o.diving || skip.includes(o.id)) continue;
     const d = Math.hypot(o.x - x, o.z - z);
-    if (d > range) continue;
+    if (d > range || inSmoke(m, o)) continue;
     const ahead = Math.cos(wrapAngle(Math.atan2(o.x - x, o.z - z) - heading));
     const score = d * (1.6 - ahead * 0.6) * (o.carrying >= 0 ? 0.4 : 1);
     if (score < bestScore) {
@@ -3920,6 +4471,91 @@ function protectedFrom(p: Player): boolean {
   return p.shieldT > 0 || p.starT > 0;
 }
 
+/** How many hearts `def` has where everyone gets `base`: the Mammoth's and the Tank Turtle's armor add their extra ones. */
+export function heartsFor(def: AnimalDef, base: number): number {
+  return base + (def.armor ?? 0);
+}
+
+/**
+ * The Mammoth's blade: held up (`want`) it stands as a wall, unless broken. A blade that's been hit mends whole
+ * tune.bladeRegen seconds after the last hit, a broken one too.
+ */
+function stepBlade(p: Player, want: boolean): void {
+  if (!p.def.blade) {
+    p.bladeOn = false;
+    return;
+  }
+  if (p.bladeMendT > 0) {
+    p.bladeMendT = Math.max(0, p.bladeMendT - STEP);
+    if (p.bladeMendT <= 0) {
+      p.bladeHp = tune.bladeHp;
+      p.bladeBroken = false;
+    }
+  }
+  p.bladeOn = want && !p.bladeBroken && p.bladeHp > 0;
+}
+
+/** Raised blades this step, read once at its start (see step). */
+let walls: Player[] = [];
+
+/**
+ * Where along the path from (ax, az) to (bx, bz) it meets `w`'s blade wall, 0 to 1, or -1 if it doesn't (or comes
+ * from behind it: a wall only stops what comes at its front).
+ */
+function wallCross(w: Player, ax: number, az: number, bx: number, bz: number): number {
+  const fx = Math.sin(w.heading);
+  const fz = Math.cos(w.heading);
+  const cx = w.x + fx * tune.bladeAhead;
+  const cz = w.z + fz * tune.bladeAhead;
+  // Signed distances in front of the wall's line: the path must start in front and end behind.
+  const da = (ax - cx) * fx + (az - cz) * fz;
+  const db = (bx - cx) * fx + (bz - cz) * fz;
+  if (da <= 0 || db > 0) return -1;
+  const t = da / (da - db);
+  // How far along the wall (sideways) it crosses.
+  const side = (ax + (bx - ax) * t - cx) * fz - (az + (bz - az) * t - cz) * fx;
+  return Math.abs(side) <= tune.bladeWide / 2 ? t : -1;
+}
+
+/**
+ * The raised blade wall of `team` (if any) standing across the path of something coming from (ax, ay, az) at
+ * (bx, by, bz), and where it meets it. What comes from (or goes to) high over the wall's top passes over.
+ */
+function wallAcross(team: Team, ax: number, ay: number, az: number, bx: number, by: number, bz: number): { w: Player; t: number } | null {
+  for (const w of walls) {
+    if (w.team !== team || !w.bladeOn || w.out > 0) continue;
+    const top = w.y + tune.bladeTall;
+    if (by > top + 0.4 || ay > top + 2.5) continue;
+    const t = wallCross(w, ax, az, bx, bz);
+    if (t >= 0) return { w, t };
+  }
+  return null;
+}
+
+/** `w`'s blade wall takes `dmg` hearts at (x, y, z): it shows a block, and breaks if that was the last of it. */
+function wallTakes(m: Match, w: Player, dmg: number, x: number, y: number, z: number): void {
+  w.bladeHp = Math.max(0, Math.round((w.bladeHp - dmg) * 2) / 2);
+  w.bladeMendT = tune.bladeRegen;
+  m.events.push({ kind: "block", x, y, z, player: w.id });
+  if (w.bladeHp <= 0) {
+    w.bladeBroken = true;
+    w.bladeOn = false;
+    m.events.push({ kind: "bladeBreak", x: w.x + Math.sin(w.heading) * tune.bladeAhead, y: w.y + 1.2, z: w.z + Math.cos(w.heading) * tune.bladeAhead, player: w.id });
+  }
+}
+
+/**
+ * Whether a blade wall of `p`'s team stands between `p` and something coming at it from `from` (a player, or a
+ * point), taking `dmg` hearts if so.
+ */
+function walledOff(m: Match, p: Player, ax: number, ay: number, az: number, dmg: number): boolean {
+  if (!walls.length) return false;
+  const hit = wallAcross(p.team, ax, ay + 1, az, p.x, p.y + 1, p.z);
+  if (!hit) return false;
+  wallTakes(m, hit.w, dmg, ax + (p.x - ax) * hit.t, p.y + 1.1, az + (p.z - az) * hit.t);
+  return true;
+}
+
 /**
  * Hit `p` from along (dirX, dirZ). Supports fractional damage (0.5, 1.0, 1.5, 2.0),
  * Horde 2x defender multiplier, Lion Roar 1.5x damage buff, assist logging,
@@ -3941,6 +4577,8 @@ function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number, power 
   }
   // Round to nearest 0.5 heart for crisp fractional heart display.
   dmg = Math.max(0.5, Math.round(dmg * 2) / 2);
+  // A rival's blade wall standing between them takes it instead.
+  if (owner && owner.team !== p.team && walledOff(m, p, owner.x, owner.y, owner.z, dmg)) return false;
 
   if (owner && owner.team !== p.team) {
     p.damageLog.push({ by: owner.id, at: m.time });
@@ -3991,6 +4629,7 @@ function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number, power 
   p.kx = p.kz = p.vy = 0;
   p.diving = false;
   p.shieldT = p.starT = p.turboT = 0;
+  p.bladeOn = false;
   if (m.mode === "conquest") {
     // Enter broken-down ride state for 7s (friendly medics can revive in 2.5s).
     p.downed = true;
@@ -4087,6 +4726,11 @@ function respawn(m: Match, p: Player): void {
   p.lockTarget = -1;
   p.lockT = 0;
   p.lockHoldT = 0;
+  p.scopeT = 0;
+  p.snipeQueued = false;
+  p.aimPitch = 0;
+  p.aaShots = 0;
+  p.aaUp = 0;
   let best: { x: number; z: number; r: number };
   let biasZ = 0;
   if (m.mode === "conquest" && m.controlFlags.length >= 3) {
@@ -4154,6 +4798,9 @@ function respawn(m: Match, p: Player): void {
   p.rollT = p.loopT = 0;
   p.boostFuel = tune.boostTime;
   p.boostOn = p.boostDry = false;
+  p.bladeHp = tune.bladeHp;
+  p.bladeOn = p.bladeBroken = false;
+  p.bladeMendT = 0;
   p.onSurface = true;
   p.medium = isWater(x, z) ? "water" : "land";
   p.heading = Math.atan2(-x, -z);
@@ -4185,6 +4832,7 @@ function respawn(m: Match, p: Player): void {
 function changeRide(m: Match, p: Player, nextAnimal: string, x: number, z: number): void {
   const fromId = p.def.id;
   setAnimal(p, nextAnimal);
+  p.hp = p.maxHp;
   // Clean up class-specific transient state on swap
   p.diving = false;
   p.glideDiveT = 0;
@@ -4724,7 +5372,7 @@ function stepHorde(m: Match): void {
         e.onSurface = true;
         e.medium = isWater(sx, sz) ? "water" : "land";
         // Waves get tougher gradually (higher HP on later waves)
-        e.maxHp = tune.maxHits + Math.floor((h.wave - 1) / 10);
+        e.maxHp = heartsFor(e.def, tune.maxHits + Math.floor((h.wave - 1) / 10));
         e.hp = e.maxHp;
         e.healCd = 0;
         e.damageLog.length = 0;
@@ -5108,7 +5756,8 @@ function cpuInput(m: Match, p: Player): Input {
   let back = false;
   let rollCmd = 0;
   // Holding a spot: once there, turn to face the way trouble comes from rather than whichever way it walked in.
-  if (p.mind.posted && d < 1.2 && p.foe < 0 && p.carrying < 0 && !flies(p.def) && (p.mind.postFX || p.mind.postFZ) && p.mind.quirk === "none") {
+  // A helicopter can too: it hovers on the spot and swings round to face it.
+  if (p.mind.posted && d < 1.2 && p.foe < 0 && p.carrying < 0 && (!flies(p.def) || isHeli(p.def)) && (p.mind.postFX || p.mind.postFZ) && p.mind.quirk === "none") {
     const off = Math.abs(wrapAngle(Math.atan2(p.mind.postFX, p.mind.postFZ) - p.heading));
     dx = p.mind.postFX;
     dz = p.mind.postFZ;
@@ -5326,8 +5975,8 @@ function cpuInput(m: Match, p: Player): Input {
     const thrower = m.players[shot.owner];
     if (sees && thrower && thrower.team !== p.team) noteRival(p.mind, thrower.id, m.time);
     const odds = sees ? 1 : thrower && knowsRival(p.mind, thrower.id, m.time, 2) ? 0.45 : 0.15;
-    if (flies(p.def) && sees && p.rollCd <= 0 && p.loopT <= 0 && m.rng() < sk.dodge * 0.7) {
-      // A flyer that sees it coming barrel rolls out of the way, away from the shot's line.
+    if (flies(p.def) && !isHeli(p.def) && sees && p.rollCd <= 0 && p.loopT <= 0 && m.rng() < sk.dodge * 0.7) {
+      // A plane that sees it coming barrel rolls out of the way, away from the shot's line. A helicopter sidesteps.
       const away = Math.sign((p.x - shot.x) * shot.vz - (p.z - shot.z) * shot.vx) || 1;
       rollCmd = -Math.cos(p.heading) * shot.vz * away - Math.sin(p.heading) * shot.vx * away >= 0 ? 1 : -1;
     } else if (m.rng() < clamp(sk.dodge * p.mind.dodgeReflex * odds, 0.05, 0.96)) {
@@ -5445,8 +6094,29 @@ function cpuInput(m: Match, p: Player): Input {
   let throwPressed = false;
   let special = false;
   let bomb = false;
-  const fire = flyer && cpuGun(m, p, sk);
-  if (!flyer && !p.diving) {
+  let fire = flyer && cpuGun(m, p, sk);
+  let aimPitch: number | undefined;
+  if (p.def.weapon === "sniper") {
+    // Tank Turtle: stop, swing the barrel onto an enemy (round, and up or down to it), hold it there a moment and
+    // let fly.
+    const t = cpuSnipeTarget(m, p);
+    if (t && p.throwCd <= 0) {
+      const [aim, tol] = botAim(p, t, sk);
+      const off = Math.abs(wrapAngle(aim - p.heading));
+      const tilt = pitchTo(p, t);
+      const steady = p.scopeT >= 0.45 + (1 - sk.tactics) * 0.4 && Math.abs(p.speed) < tune.sniperStill;
+      const level = Math.abs(tilt - p.aimPitch) < 0.03;
+      if (p.scopeT > 0 && ((steady && level && off < Math.max(tol, tune.sniperCone * 0.6)) || p.scopeT > 3)) fire = false;
+      else if (p.scopeT > 0 || m.rng() < 0.025 * Math.max(0.4, m.aggro) * p.mind.triggerHappy) {
+        fire = true;
+        dx = Math.sin(aim);
+        dz = Math.cos(aim);
+        throttle = 1;
+        aimPitch = tilt;
+      }
+    }
+  }
+  if (!flyer && !p.diving && p.def.weapon !== "sniper") {
     const attackRange = p.def.weapon === "bash" ? tune.bashRange + 0.5 : p.def.weapon === "shotgun" ? tune.shotgunFar - 2 : 16;
     const scanR = Math.max(attackRange, 16) + 2;
     if (p.throwCd <= 0) {
@@ -5534,7 +6204,8 @@ function cpuInput(m: Match, p: Player): Input {
     }
   }
   // Only divers duck, and never stay underwater while actively exiting water onto dry land.
-  const dive = !flyer && p.def.dive && cpuDive(m, p, sk, shot, thought, !wantsLand || wet(m, p.x + dx * 3, p.z + dz * 3));
+  // The Mammoth's BLADE shares the Dive slot.
+  const dive = !flyer && (p.def.dive ? cpuDive(m, p, sk, shot, thought, !wantsLand || wet(m, p.x + dx * 3, p.z + dz * 3)) : !!p.def.blade && cpuBlade(m, p, sk));
   // After two or three throws from the water, or a few seconds on one spot, a swimmer in a fight moves to a new spot.
   if (holdWaterEdge && p.foe >= 0 && wet(m, p.x, p.z) && p.mind.shiftT <= 0) {
     if (throwPressed) p.mind.volley++;
@@ -5549,6 +6220,12 @@ function cpuInput(m: Match, p: Player): Input {
       p.mind.shiftCd = p.mind.shiftT + 3 + mindRand(p.mind) * 1.5;
     }
   }
+  if (p.def.smoke && p.bombCd <= 0 && cpuWantsSmoke(m, p) && m.rng() < 0.2) bomb = true;
+  if (p.def.ability === "aaturret" && p.specialCd <= 0 && p.aaShots <= 0 && m.rng() < 0.08) {
+    special = queryPlayers(m, p.x, p.z, tune.aaRange * 0.85).some((o) => o.team !== p.team && o.out <= 0 && (o.medium === "air" || flies(o.def)));
+  }
+  // Locked on to a flyer running a flag (and now and then to any), it lets the whole SALVO go.
+  if (turretLocked(p) && (m.players[p.lockTarget].carrying >= 0 || (p.aaShots >= 2 && mindRand(p.mind) < 0.004))) special = true;
   const useItem = p.item !== null && (sk.itemSmart ? cpuWantsItem(m, p, d) : p.itemHeld > 2 + ((p.id % Math.max(1, m.players.length / 2)) % 5));
   const plant = p.medic && cpuWantsPlant(m, p);
   // Conquest defenders, tacticians, and pushers deploy mini rocket towers around owned or contested flags.
@@ -5556,19 +6233,88 @@ function cpuInput(m: Match, p: Player): Input {
   const towerChance = (p.conquestRole === "defender" ? 0.015 : 0.005) * towerBias;
   const tower =
     m.mode === "conquest" &&
-    canDeployTower(m, p) &&
     m.towers.length < 24 &&
     m.controlFlags.some((cf) => (cf.owner === p.team || cf.contested) && Math.hypot(cf.x - p.x, cf.z - p.z) < 28) &&
+    // Last of the free checks: it asks the ground whether this is water, the dearest of them.
+    canDeployTower(m, p) &&
     m.rng() < towerChance;
   const climb = flyer ? cpuClimb(m, p, sk) : 0;
-  const loop = flyer && cpuLoop(m, p, sk);
-  const roll = flyer ? rollCmd : 0;
+  const heli = isHeli(p.def);
+  const loop = flyer && !heli && cpuLoop(m, p, sk);
+  const roll = flyer && !heli ? rollCmd : 0;
   const boost = flyer && cpuBoost(m, p, sk, dx, dz);
+  // A helicopter eases off in time to stop at its spot (it has a helicopter's momentum), rather than sailing past it.
+  if (heli) throttle = Math.min(throttle, Math.sqrt(2 * tune.heliBrake * 0.7 * d) / Math.max(1, p.def.airSpeed));
+  if (heli && !back && d < 3) {
+    // A helicopter at its spot hovers there and swings round to face whom it's there for (a rival to shoot at, or the
+    // teammate it's healing) with a sliver of a push that turns it without moving it, rather than chasing the spot
+    // round in circles as it drifts past.
+    const foe = p.foe >= 0 ? m.players[p.foe] : undefined;
+    const pat = p.goalTag === "tend" && p.mind.patient >= 0 ? m.players[p.mind.patient] : undefined;
+    const face = foe && foe.out <= 0 ? foe : pat && pat.out <= 0 ? pat : undefined;
+    if (face) {
+      const fx = face.x - p.x;
+      const fz = face.z - p.z;
+      const fl = Math.hypot(fx, fz);
+      if (fl > 0.5) {
+        dx = fx / fl;
+        dz = fz / fl;
+        throttle = HOVER_TURN;
+      }
+    }
+  }
   if (back) {
     // Backing up: point where to go tail first; the animal turns to face the other way, toward the rival.
-    return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, bomb, useItem, plant, fire, special, tower, back };
+    return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, bomb, useItem, plant, fire, special, tower, back, aimPitch };
   }
-  return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, bomb, useItem, plant, fire, special, tower, climb, roll, loop, boost };
+  return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, bomb, useItem, plant, fire, special, tower, climb, roll, loop, boost, aimPitch };
+}
+
+/** How far up (or down) the sniper barrel has to point to look at `t`'s chest, within how far it can tilt. */
+function pitchTo(p: Player, t: Player): number {
+  const bx = p.x + Math.sin(p.heading) * 0.6;
+  const bz = p.z + Math.cos(p.heading) * 0.6;
+  const up = Math.atan2(t.y + 0.9 - (p.y + 1.3), Math.hypot(t.x - bx, t.z - bz));
+  return clamp(up, -tune.sniperPitchDown, tune.sniperPitchUp);
+}
+
+/**
+ * The enemy a CPU Tank Turtle would snipe: the rival it's after if in range, else the nearest one in range not far off
+ * its nose. Never while it's running a flag, out of the water, or when the rival is hidden in smoke.
+ */
+function cpuSnipeTarget(m: Match, p: Player): Player | undefined {
+  if (p.carrying >= 0 || p.medium !== "land") return undefined;
+  // Gathering for and going in on a Conquest point with its wave, it keeps with them rather than stopping to snipe.
+  const brain = m.brains[p.team];
+  if (m.mode === "conquest" && brain.pushCf !== undefined && brain.pushCf >= 0 && p.goalTag.endsWith(`_${brain.pushCf}`)) return undefined;
+  const reach = tune.sniperRange * 0.55;
+  const ok = (o: Player | undefined): o is Player =>
+    !!o && o.team !== p.team && o.out <= 0 && !o.diving && Math.hypot(o.x - p.x, o.z - p.z) < reach && !inSmoke(m, o);
+  const foe = p.foe >= 0 ? m.players[p.foe] : undefined;
+  if (ok(foe)) return foe;
+  let best: Player | undefined;
+  let bestD = Infinity;
+  for (const o of queryPlayers(m, p.x, p.z, reach * 0.85)) {
+    if (!ok(o)) continue;
+    if (Math.abs(wrapAngle(Math.atan2(o.x - p.x, o.z - p.z) - p.heading)) > 1.3) continue;
+    const d = Math.hypot(o.x - p.x, o.z - p.z);
+    if (d < bestD) {
+      bestD = d;
+      best = o;
+    }
+  }
+  return best;
+}
+
+/** A CPU Tank Turtle lays smoke when something's locking on to it or a missile is coming for it. */
+function cpuWantsSmoke(m: Match, p: Player): boolean {
+  if (inSmoke(m, p)) return false;
+  for (const o of m.players) if (o.team !== p.team && o.out <= 0 && o.lockTarget === p.id && o.lockT > 0.3) return true;
+  for (const f of m.fires) {
+    if (f.team === p.team || f.homing !== p.id) continue;
+    if (Math.hypot(f.x - p.x, f.z - p.z) < 45) return true;
+  }
+  return false;
 }
 
 /**
@@ -5713,6 +6459,49 @@ function cpuDive(m: Match, p: Player, sk: Skill, shot: Firecracker | undefined, 
 }
 
 /**
+ * Whether a CPU Mammoth holds its blade up: when shots are coming at its wall (at it, or at teammates behind it), or
+ * carrying a flag with a rival in front.
+ * Once up it keeps it up a moment (mind.diveT, which only divers use otherwise).
+ */
+function cpuBlade(m: Match, p: Player, sk: Skill): boolean {
+  const mind = p.mind;
+  if (p.bladeBroken || p.stun > 0) {
+    mind.diveT = 0;
+    return false;
+  }
+  if (p.bladeOn && mind.diveT > 0) return true;
+  if (sk.tactics < 0.1) return false;
+  const fx = Math.sin(p.heading);
+  const fz = Math.cos(p.heading);
+  let incoming = false;
+  for (const f of m.fires) {
+    if (f.team === p.team || f.damage === 0 || f.bomb) continue;
+    if (Math.abs(p.x - f.x) > 14 || Math.abs(p.z - f.z) > 14) continue;
+    // Would it fly into the wall (at it, or at a teammate behind it) in the next half second?
+    if (wallCross(p, f.x, f.z, f.x + f.vx * 0.5, f.z + f.vz * 0.5) < 0) continue;
+    incoming = true;
+    break;
+  }
+  if (incoming && mindRand(mind) < 0.35 + sk.dodge * 0.6) {
+    mind.diveT = 0.6 + mindRand(mind) * 0.7;
+    return true;
+  }
+  if (p.carrying >= 0 && p.foe >= 0) {
+    const o = m.players[p.foe];
+    if (o && o.out <= 0) {
+      const dx = o.x - p.x;
+      const dz = o.z - p.z;
+      const d = Math.hypot(dx, dz);
+      if (d < 18 && d > 0.5 && (dx * fx + dz * fz) / d > 0.6 && mindRand(mind) < 0.1) {
+        mind.diveT = 1 + mindRand(mind) * 1.2;
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
  * A CPU flyer's trigger finger. It opens up once an enemy lines up ahead and
  * keeps spraying while they stay roughly in front. Good CPUs let go before
  * the gun overheats and wait for it to cool a little; Easy ones hold on until
@@ -5850,8 +6639,43 @@ function steerAlongGround(
 }
 
 /** An enemy shot about to pass close by, if there is one. */
+/**
+ * The shots in flight, on a grid 10 m a cell, for `incoming`: built the first time a CPU asks in a step. While the
+ * animals move, shots only stand still or get added at the end of the list (they fly and go in stepFires, after),
+ * so the grid holds for the rest of the step, and shots added since are checked one by one.
+ */
+const fireGrid = new PointGrid();
+const fireGridAt = { m: null as Match | null, tick: -1, fires: null as Firecracker[] | null, n: 0 };
+const fireNear: number[] = [];
+
+/** The first shot in the list (as a walk down it would find) closing on `p` within 10 m. */
 function incoming(m: Match, p: Player): Firecracker | undefined {
-  for (const f of m.fires) {
+  const fires = m.fires;
+  if (fires.length < 24) return incomingFrom(fires, p, 0, fires.length);
+  const at = fireGridAt;
+  if (at.m !== m || at.tick !== stepTick || at.fires !== fires) {
+    at.m = m;
+    at.tick = stepTick;
+    at.fires = fires;
+    at.n = fires.length;
+    fireGrid.build(fires, 0, 0, Math.max(m.field.halfX, m.field.halfZ) + 20, 10 + GRID_SPARE);
+  }
+  // Shots near p, in list order.
+  fireGrid.near(p.x, p.z);
+  const found = fireGrid.found;
+  fireNear.length = 0;
+  for (let k = 0; k < fireGrid.count; k++) fireNear.push(found[k]);
+  if (fireNear.length > 1) fireNear.sort((a, b) => a - b);
+  for (const i of fireNear) {
+    const f = incomingFrom(fires, p, i, i + 1);
+    if (f) return f;
+  }
+  return incomingFrom(fires, p, at.n, fires.length);
+}
+
+function incomingFrom(fires: readonly Firecracker[], p: Player, from: number, to: number): Firecracker | undefined {
+  for (let i = from; i < to; i++) {
+    const f = fires[i];
     if (f.team === p.team || f.damage === 0) continue;
     const rx = p.x - f.x;
     const rz = p.z - f.z;
@@ -7637,6 +8461,11 @@ function wallBetween(m: Match, ax: number, az: number, bx: number, bz: number): 
  * loaded, the Glide Fish's volley at a prize (a flag carrier or a rival on its last hit), and cover for a teammate
  * that rivals are closing on, flag carriers first, strafing whoever is pressing them.
  */
+/** Reused by flyerRoles for its crowd counts (see PointGrid). */
+const flyerGrid = new PointGrid();
+/** Cells a little wider than the distance tested, so rounding at a cell's edge can never leave a point out. */
+const GRID_SPARE = 0.5;
+
 function flyerRoles(
   m: Match,
   p: Player,
@@ -7655,10 +8484,14 @@ function flyerRoles(
     let best: Player | undefined;
     let bestN = 1;
     const r2 = tune.bombRadius ** 2;
+    // Each rival is counted against only those in its own and the next cells of a grid a bomb's width across, not all of them.
+    flyerGrid.build(around, p.x, p.z, reach + 12, tune.bombRadius + GRID_SPARE);
     for (const e of around) {
       if (d2(e, p) > reach * reach) continue;
       let n = 0;
-      for (const o of around) if (d2(o, e) < r2) n++;
+      flyerGrid.near(e.x, e.z);
+      const found = flyerGrid.found;
+      for (let k = 0; k < flyerGrid.count; k++) if (d2(around[found[k]], e) < r2) n++;
       if (n > bestN || (n === bestN && best && e.carrying >= 0)) [best, bestN] = [e, n];
     }
     // Only another flyer closer to the bunch takes the run instead; the ground fighting there is what makes it worth bombing.
@@ -7697,16 +8530,24 @@ function flyerRoles(
   let ward: Player | undefined;
   let threat: Player | undefined;
   let worst = 0;
+  // Rivals within 12 m of each teammate, from a grid 12 m a cell: own cell and the 8 around it.
+  flyerGrid.build(around, p.x, p.z, reach + 12, 12 + GRID_SPARE);
   m.spatial.forEachNear(m.players, p.x, p.z, reach + 1, (t) => {
     if (t.team !== p.team || t === p || t.out > 0 || flies(t.def) || d2(t, p) > reach * reach) return;
     let n = 0;
     let close: Player | undefined;
     let closeD = 144;
-    for (const o of around) {
+    // The nearest, and of equally near ones the first in the list, as a walk down it would pick.
+    let closeAt = -1;
+    flyerGrid.near(t.x, t.z);
+    const found = flyerGrid.found;
+    for (let k = 0; k < flyerGrid.count; k++) {
+      const i = found[k];
+      const o = around[i];
       const d = d2(o, t);
       if (d > 144) continue;
       n++;
-      if (d < closeD) [close, closeD] = [o, d];
+      if (d < closeD || (d === closeD && close && i < closeAt)) [close, closeD, closeAt] = [o, d, i];
     }
     const weight = n * (t.carrying >= 0 ? 2.5 : 1) + (t.hp === 1 ? 0.5 : 0);
     if (close && weight > worst) [ward, threat, worst] = [t, close, weight];
@@ -7995,6 +8836,8 @@ function medicStation(m: Match, p: Player, pat: Player): [number, number] {
   const pz = pat.z + Math.cos(pat.heading) * pat.speed * 0.5;
   const cx = px + bx * 2.5;
   const cz = pz + bz * 2.5;
+  // A helicopter can hover, so it simply holds station there.
+  if (isHeli(p.def)) return [cx, cz];
   const r = 3;
   if (Math.hypot(p.x - cx, p.z - cz) > r + 6) return [cx, cz];
   const a = Math.atan2(p.x - cx, p.z - cz) + p.mind.flankSide * 0.8;

@@ -7,21 +7,24 @@
  */
 import * as THREE from "three";
 import { flatTexture, readTextureLimits, worldTexture } from "./texfilter";
-import { ANIMALS, ANIMAL_IDS, canBoost, flies, isMedicAnimal } from "./animals";
+import { ANIMALS, ANIMAL_IDS, canBoost, flies, isHeli, isMedicAnimal } from "./animals";
 import { allowedAnimals } from "./lineup";
 import { GAME_NAME } from "./brand";
 import { type Mood, buzz, distanceGain, moodTone, music, setRushWind, setWeatherAmbience, sfx, unlockAudio } from "./audio";
 import { Contrails, Rush, WINGTIPS, coldness, contrailStrength, diveRush, smooth } from "./contrail";
 import { Fx } from "./fx";
-import { TireCoat, Tracks, sprayStyle, wheelThrow } from "./spray";
+import { Surface, TireCoat, Tracks, sprayStyle, wheelThrow } from "./spray";
+import { DustPuffs, DustRings, SPIN_WRAP } from "./wash";
+import { type SmokeCloud, SmokeScreens } from "./smoke";
 import { type DailyResult, type DeathMark, type FeedLine, type MatchStats, type TitleDaily, createHud } from "./hud";
 import { shortName, streakTitle } from "./streaks";
 import { leaveGame } from "./leave";
 import { reportReady } from "./ready";
-import { createControls, flyStick, keyBinds, padBinds, reverseStick } from "./input";
+import { createControls, flyStick, heliStick, keyBinds, padBinds, reverseStick, scopeStick } from "./input";
 import { type Action, keyLabel, padLabel } from "./binds";
 import { ActionBuffer, SpeculativeDedup, latencyProfile } from "./latency";
-import { type AnimalRig, buildAnimal, FACE_BLINK, FACE_HAPPY, keepAnimalLook, setInkScale, TIRE_COLOR } from "./critters";
+import { type AnimalRig, buildAnimal, FACE_BLINK, FACE_HAPPY, keepAnimalLook, setInkScale, TIRE_COLOR, TREAD_GAP } from "./critters";
+import { Exhaust } from "./exhaust";
 import { Crowd, TOKEN_RANGE } from "./crowd";
 import { CapsuleShadows, SHADOW_RUN, SHADOW_X, SHADOW_Z } from "./capsule";
 import type { Shade } from "./bake";
@@ -69,6 +72,7 @@ import {
   type Mode,
   NO_INPUT,
   STEP,
+  heliYawRate,
   type SimEvent,
   aimTarget,
   createMatch,
@@ -77,9 +81,15 @@ import {
   sendHumanQuickChat,
   queueCharacter,
   setAnimal,
+  barrelDir,
+  muzzle,
+  sniperCone,
+  sniperTarget,
   step,
   tune,
+  turretLocked,
   updateMissileLock,
+  warmMatch,
   wrapAngle,
 } from "./sim";
 import { base64ToBytes, bytesToBase64, decodeCheckpoint, encodeCheckpoint } from "./codec";
@@ -107,8 +117,10 @@ import { PODIUM_SLOTS, buildPodiumOverlay, podiumDistance, podiumGround, podiumS
 import { setSetting } from "./settings";
 import { WORLDS, worldById } from "./worlds";
 import { type World, buildWorld } from "./world";
+import { VIEW_NEAR, decal, viewFar } from "./decal";
 import { camTurnRate, onSettings, settings } from "./settings";
-import { createLook, sceneryFor } from "./look";
+import { createLook, sceneryFor, wantsCanvasAA } from "./look";
+import { isPhone } from "./device";
 import { cue } from "./cues";
 import { applyDs, ds } from "./ds";
 import { detectHoliday } from "./holiday";
@@ -166,7 +178,7 @@ curveTheWorld();
 // The air for every material: aerial perspective, low mist and cloud shadows (see atmos.ts).
 installAtmosphere();
 installShade();
-const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+const renderer = new THREE.WebGLRenderer({ antialias: wantsCanvasAA(settings.graphics, isPhone(), window.devicePixelRatio || 1), powerPreference: "high-performance" });
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 readTextureLimits(renderer);
 const isSoftwareGl = (() => {
@@ -221,6 +233,8 @@ sizer.pixelRatio(sharpness.ratio);
 app.appendChild(renderer.domElement);
 /** The performance overlay, with ?perf on the link (see perfhud.ts). */
 const perfHud: PerfHud | null = params.has("perf") ? createPerfHud(renderer) : null;
+/** Times input, update, physics and render each frame for the overlay (null without ?perf). */
+const clock = perfHud?.phases ?? null;
 
 const scene = new THREE.Scene();
 cullTheBend(scene);
@@ -236,7 +250,9 @@ scene.updateMatrixWorld = function (force?: boolean): void {
   }
   for (const c of this.children) if (c.visible || force) c.updateMatrixWorld(force);
 };
-const camera = new THREE.PerspectiveCamera(60, 1, 0.3, 400);
+// Near and far planes as tight as the game allows, so surfaces don't flicker through each other (see decal.ts);
+// the far plane follows each island's fog as it is built (makeWorld).
+const camera = new THREE.PerspectiveCamera(60, 1, VIEW_NEAR, viewFar(400));
 
 /** The plans the CPU teams opened with last match, kept across visits, so the next match opens differently. Read before the first newMatch below. */
 let lastPlans: string[] = (() => {
@@ -267,6 +283,8 @@ function makeWorld(): World {
   const time = pickDaytime(settings.daytime, Math.random(), new Date().getHours());
   const holiday = detectHoliday(settings.holiday);
   airCold = coldness(match.world.id, match.weather.kind, holiday, time);
+  camera.far = viewFar(match.world.fogFar);
+  camera.updateProjectionMatrix();
   return buildWorld(scene, match, sceneryFor(settings.graphics), renderer, holiday, time);
 }
 const fx = new Fx(scene);
@@ -275,6 +293,17 @@ const contrails = new Contrails(scene);
 const rush = new Rush(scene);
 // Tire tracks in soft ground (see spray.ts); made now so the shader warm-up covers them.
 const tracks = new Tracks(scene);
+/** The blown-dust circles under low helicopters (see rotorWash). */
+const dustRings = new DustRings(scene);
+/** The soft clouds of dust they blow out (see rotorWash). */
+const dustPuffs = new DustPuffs(scene);
+/** The scene's light on blown dust this frame (see World.light). */
+const dustLight = new THREE.Color(1, 1, 1);
+/** Tank Turtle smoke screens (see smoke.ts). */
+const smokeScreens = new SmokeScreens(scene);
+const smokeList: SmokeCloud[] = [];
+/** The Dozer Mammoth's exhaust smoke (see dozerSmoke); made now so the shader warm-up covers it. */
+const exhaust = new Exhaust(scene);
 /** The island the tracks were pressed into: a new one wipes them. */
 let tracksOn: World | null = null;
 const controls = createControls(document.body);
@@ -298,6 +327,12 @@ interface PlayerView {
   mats: THREE.Material[];
   /** Shield bubble or Star glow, made on first use. */
   aura?: THREE.Mesh;
+  /** Tank Turtle: when its smoke screen was first seen (view time), how far its turret has risen, and where it points. */
+  smokeAt?: number;
+  aaK?: number;
+  aaYaw?: number;
+  /** How far the Tank Turtle's barrel is shown tilted up. */
+  gunPitch?: number;
   /** The red cross a medic wears. */
   badge?: THREE.Group;
   animal: string;
@@ -316,6 +351,12 @@ interface PlayerView {
   accel: number;
   /** Each wheel's last track mark end (x, y, z), NaN when lifted. */
   treads: Float32Array;
+  /** A helicopter's dust ring's streaks, turning with its rotor. */
+  washSpin?: number;
+  /** A helicopter's rotor power, 0 to 1: it spools down to an idle once set down and back up to lift off. */
+  rotorPow?: number;
+  /** Whether a helicopter was down on its skids last frame, for the puff of dust as it touches down. */
+  washLanded?: boolean;
   /** Snow, sand or mud built up on its tires (wheeled rides only). */
   coat: TireCoat | null;
   /** Spring speeds for the bank, lean and squash, so they overshoot and settle. */
@@ -328,6 +369,12 @@ interface PlayerView {
   stunt?: { move: "roll" | "loop"; dir: number; t: number };
   /** Seconds a landed hit holds this animal's pose, shaking in place. */
   freeze?: number;
+  /** The Dozer Mammoth: how far its blade shield is up (0 to 1, sprung), each track's travel (m), and smoke owed. */
+  bladeK?: number;
+  bladeV?: number;
+  treadL?: number;
+  treadR?: number;
+  smoke?: number;
   /** A knocked-out animal's tumble off the field before it bursts. */
   tumble?: { t: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; spin: number; bounced: boolean };
   /** Little stars that circle the head of a stunned animal. */
@@ -459,6 +506,8 @@ const tracerGeo = new THREE.BoxGeometry(0.34, 0.34, 1);
 tracerGeo.translate(0, 0, -0.5);
 const TRACERS = ["#ffd166", "#ff6b9a", "#7fe8ff", "#fff4c2"];
 const tracerMats = TRACERS.map((c) => new THREE.MeshBasicMaterial({ color: c }));
+// The Tank Turtle's sniper round: a thin white-hot streak, longer than a minigun round's.
+const sniperMat = new THREE.MeshBasicMaterial({ color: "#fff6d8" });
 // The Jet Raven's missile: a slim pale dart with a dark nose.
 const jetMissileMat = toon("#dfe4ec");
 const SMOKE = ["#ffffff", "#e8e4dc", "#ffd166"];
@@ -479,9 +528,9 @@ const haloGeo = new THREE.RingGeometry(1.45, 1.75, 32);
 haloGeo.rotateX(-Math.PI / 2);
 const arrowGeo = new THREE.ConeGeometry(0.42, 0.75, 4);
 arrowGeo.rotateX(Math.PI);
-// Shared so a crowd of rings costs four materials, not hundreds.
-const ringMats = TEAMS.map((t) => new THREE.MeshBasicMaterial({ color: t.color, transparent: true, opacity: 0.32, depthWrite: false }));
-const bandMats = TEAMS.map((t) => new THREE.MeshBasicMaterial({ color: t.color, transparent: true, opacity: 0.95, depthWrite: false }));
+// Shared so a crowd of rings costs four materials, not hundreds. Rings lie on the ground: decals (see decal.ts).
+const ringMats = TEAMS.map((t) => decal(new THREE.MeshBasicMaterial({ color: t.color, transparent: true, opacity: 0.32, depthWrite: false })));
+const bandMats = TEAMS.map((t) => decal(new THREE.MeshBasicMaterial({ color: t.color, transparent: true, opacity: 0.95, depthWrite: false })));
 // Up to 520 slots per team so 128v128 Conquest and 500-enemy Horde fit cleanly.
 const MAX_RING_SLOTS = 520;
 const ringBatches = TEAMS.map((_, team) =>
@@ -543,7 +592,7 @@ function ownShade(root: THREE.Object3D, shade: ShadeUniform, glow?: THREE.ColorR
   });
   return [...copies.values()];
 }
-const haloMat = new THREE.MeshBasicMaterial({ color: ME_GLOW, transparent: true, opacity: 0.9, depthWrite: false });
+const haloMat = decal(new THREE.MeshBasicMaterial({ color: ME_GLOW, transparent: true, opacity: 0.9, depthWrite: false }));
 /** How much your own animal glows gold at the low point of its pulse (twice this at the top). */
 const ME_WARMTH = 0.045;
 // Drawn over trees and hills, so you can always find yourself.
@@ -555,7 +604,7 @@ const boltGeo = new THREE.CylinderGeometry(0.18, 0.05, 1, 5);
 boltGeo.translate(0, 0.5, 0);
 // Opaque: at 0.95 the blend was invisible but still cost sorting and a blend per pixel.
 const boltMat = new THREE.MeshBasicMaterial({ color: "#fff27a" });
-const warnMat = new THREE.MeshBasicMaterial({ color: "#fff27a", transparent: true, opacity: 0.2, depthWrite: false });
+const warnMat = decal(new THREE.MeshBasicMaterial({ color: "#fff27a", transparent: true, opacity: 0.2, depthWrite: false }));
 const flashPool = {
   bolt: [] as THREE.Mesh[],
   blast: [] as THREE.Mesh[],
@@ -813,11 +862,13 @@ let blankTex: THREE.DataTexture | null = null;
 function warmShaders(): void {
   if (!warmers) {
     warmers = new THREE.Group();
-    const mats = [fireMat, bombMat, missileMat, jetMissileMat, ...tracerMats, ...confettiMats, shieldMat, starMat, boltMat, warnMat, dizzyMat, haloMat, arrowMat];
+    const mats = [fireMat, bombMat, missileMat, jetMissileMat, ...tracerMats, sniperMat, smokeScreens.material, ...confettiMats, shieldMat, starMat, boltMat, warnMat, dizzyMat, haloMat, arrowMat];
     for (const m of mats) warmers.add(new THREE.Mesh(starGeo, m));
     warmers.add(buildRespawnFlag(TEAMS[0].color));
     // A plane's boost flame first shows mid match.
     warmers.add(new THREE.Mesh(flameGeo, flameMat));
+    // A medic's healing beam (instanced pieces) first shows mid match.
+    warmers.add(buildHealBeam().group);
     // The name tags over animals and the impact star are sprites that first show mid match.
     warmers.add(new THREE.Sprite(new THREE.SpriteMaterial({ map: blankTexture(), transparent: true, depthWrite: false })));
     warmers.add(new THREE.Sprite(new THREE.SpriteMaterial({ map: impactTexture(), transparent: true, depthTest: false, depthWrite: false, fog: false })));
@@ -863,7 +914,7 @@ function makeView(animal: string, team: number, me: boolean): PlayerView {
   // own, and so only your animal lights up.
   const shade: ShadeUniform = { value: new THREE.Vector2(1, 1) };
   const mats = ownShade(rig.root, shade, me ? ME_GLOW : undefined);
-  const view: PlayerView = { rig, ring, animal, bank: 0, spin: 0, badge, squash: 0, cheer: 0, grounded: true, fallVy: 0, lastSpeed: 0, lean: 0, turn: 0, accel: 0, treads: new Float32Array(rig.wheels.length * 3).fill(NaN), coat: rig.wheels.length ? new TireCoat(rig.wheels, TIRE_COLOR) : null, casters, casting: false, key: `${animal}:${team}`, shown: true, shade, mats: [...mats] };
+  const view: PlayerView = { rig, ring, animal, bank: 0, spin: 0, badge, squash: 0, cheer: 0, grounded: true, fallVy: 0, lastSpeed: 0, lean: 0, turn: 0, accel: 0, treads: new Float32Array((rig.wheels.length || (isHeli(ANIMALS[animal]) ? 1 : 0)) * 3).fill(NaN), coat: rig.wheels.length ? new TireCoat(rig.wheels, TIRE_COLOR) : null, casters, casting: false, key: `${animal}:${team}`, shown: true, shade, mats: [...mats] };
   if (me) {
     const halo = new THREE.Mesh(haloGeo, haloMat);
     ring.add(halo);
@@ -1175,6 +1226,12 @@ const lead = new THREE.Vector2();
 let lastLand = landOf(myPlayer().z);
 const camWant = new THREE.Vector3();
 const camTarget = new THREE.Vector3();
+/** How far into the Tank Turtle's sniper view the camera is, 0 to 1. */
+let scopeK = 0;
+/** How far up (or down) the sniper barrel is shown pointing, eased after the sim's aimPitch. */
+let scopePitch = 0;
+const scopePos = new THREE.Vector3();
+const scopeLook = new THREE.Vector3();
 placeCamera(1);
 
 function placeCamera(blend: number): void {
@@ -1207,6 +1264,19 @@ function placeCamera(blend: number): void {
   camTarget.set(p.x + lead.x, p.y + 1.6 - Math.min(3, Math.max(0, air - 3) * 0.3), p.z + lead.y);
   camLook.lerp(camTarget, Math.min(1, blend * 1.6));
   camera.position.copy(camPos);
+  scopeLook.copy(camLook);
+  if (scopeK > 0) {
+    // Out past the muzzle, looking straight down the barrel's line: round and up or down as it's aimed, so the
+    // middle of the view is where the round goes.
+    const [ux, uy, uz] = barrelDir(p.h, scopePitch);
+    const [mx, my, mz] = muzzle(p, p.h, scopePitch);
+    scopePos.set(mx + ux * 0.25, my + uy * 0.25, mz + uz * 0.25);
+    scopePos.y = Math.max(scopePos.y, surfaceHeight(scopePos.x, scopePos.z) + 0.6);
+    camera.position.lerp(scopePos, scopeK);
+    // On the way in it swings up over the turtle's helmet rather than through it.
+    camera.position.y += Math.sin(Math.PI * scopeK) * 1.4;
+    scopeLook.lerp(camTarget.set(scopePos.x + ux * 60, scopePos.y + uy * 60, scopePos.z + uz * 60), scopeK);
+  }
   // Trauma shake (smooth, squared, with a little roll) and the springy kick from hits and landings.
   shakeAt(Math.min(1, shake * 1.25) * settings.shake, performance.now() / 1000, shakeOut);
   // Reduce motion keeps the shake you chose but drops the springy kick and the roll.
@@ -1214,7 +1284,7 @@ function placeCamera(blend: number): void {
   camera.position.x += -fz * shakeOut.x + kick.x.x * sway;
   camera.position.y += shakeOut.y + kick.y.x * sway;
   camera.position.z += fx * shakeOut.x + kick.z.x * sway;
-  camera.lookAt(camLook);
+  camera.lookAt(scopeLook);
   if (shakeOut.roll && sway) camera.rotateZ(shakeOut.roll);
 }
 
@@ -1241,6 +1311,8 @@ function humanInput(): Input {
   controls.diveQueued = false;
 
   const isAxolotl = me.def.id === "axolotl";
+  // The Dive button drops the Axolotl's heal bomb, and lays the Tank Turtle's smoke.
+  const diveBomb = isAxolotl || !!me.def.smoke;
   const planeBoost = canBoost(me.def);
   if (me.out > 0) {
     actionBuf.clear();
@@ -1251,7 +1323,7 @@ function humanInput(): Input {
     if (rawPlant) actionBuf.record("plant", prof.actionBuffer);
     if (rawSpecial) actionBuf.record("special", prof.actionBuffer);
     if (rawTower) actionBuf.record("tower", prof.actionBuffer);
-    if (isAxolotl && rawDiveEdge) actionBuf.record("bomb", prof.actionBuffer);
+    if (diveBomb && rawDiveEdge) actionBuf.record("bomb", prof.actionBuffer);
   }
 
   const canAct = me.out <= 0 && me.stun <= 0;
@@ -1283,7 +1355,7 @@ function humanInput(): Input {
       ? canAct && match.mode === "conquest" && me.towerCd <= 0 && (actionBuf.consume("tower") || rawTower)
       : rawTower;
   const bomb =
-    isAxolotl &&
+    diveBomb &&
     (prof.actionBuffer > 0
       ? canAct && me.bombCd <= 0 && (actionBuf.consume("bomb") || rawDiveEdge)
       : rawDiveEdge);
@@ -1302,13 +1374,44 @@ function humanInput(): Input {
   const loopAsk = controls.loopQueued;
   controls.rollQueued = 0;
   controls.loopQueued = false;
-  if (flyer) {
+  // A helicopter flies like one: stick up forward, down back, left and right spin it round, let go and it hovers;
+  // UP and DOWN (held) set its height.
+  const heli = flyer && isHeli(me.def);
+  let heliBack = false;
+  if (heli) {
+    [dirX, dirZ, heliBack] = heliStick(controls.steerX, controls.steerY, me.heading, heliYawRate(me) * STEP, settings.invertFly);
+    climb = controls.lift;
+  } else if (flyer) {
     [dirX, dirZ, climb] = flyStick(controls.steerX, controls.steerY, me.heading, me.def.turnRate * STEP, settings.invertFly);
     // Barrel roll the way the stick leans; with it level, the other way from last time.
     if (rollAsk === 2) roll = controls.steerX > 0.15 ? 1 : controls.steerX < -0.15 ? -1 : (lastRoll = -lastRoll);
     else roll = rollAsk;
     if (roll) lastRoll = roll;
     loop = loopAsk;
+  }
+  // The Tank Turtle aiming its cannon (FIRE held): the stick looks round instead of driving. Left and right swing the
+  // barrel round, up and down tilt it. Let go of FIRE and it holds still where it was aimed till the shot is off.
+  let aimPitch: number | undefined;
+  if (me.def.weapon === "sniper" && me.out <= 0) {
+    if (controls.fire && me.stun <= 0) {
+      if (!scopeAiming) {
+        scopeAiming = true;
+        aimWant = me.aimPitch;
+        // Pushing up or down to drive as FIRE goes down, the tilt waits for the stick to come back to the middle.
+        aimArmed = Math.abs(controls.steerY) < 0.35;
+      } else if (!aimArmed && Math.abs(controls.steerY) < 0.35) aimArmed = true;
+      let tilt: number;
+      [dirX, dirZ, tilt] = scopeStick(controls.steerX, aimArmed ? controls.steerY : 0, me.heading, me.def.turnRate * tune.sniperAimTurn * STEP);
+      aimWant = Math.max(-tune.sniperPitchDown, Math.min(tune.sniperPitchUp, aimWant + tilt * tune.sniperPitchRate * STEP));
+      aimPitch = aimWant;
+    } else {
+      scopeAiming = false;
+      if (me.snipeQueued) {
+        dirX = Math.sin(me.heading);
+        dirZ = Math.cos(me.heading);
+        aimPitch = me.aimPitch;
+      }
+    }
   }
   return {
     dirX,
@@ -1319,7 +1422,7 @@ function humanInput(): Input {
     aim: settings.aimAssist,
     throwPressed,
     // A plane has nothing to dive with: the Dive key and button boost it (and so does its own BOOST button).
-    dive: !isAxolotl && !planeBoost && controls.dive,
+    dive: !diveBomb && !planeBoost && controls.dive,
     bomb,
     useItem,
     plant,
@@ -1327,13 +1430,19 @@ function humanInput(): Input {
     special,
     tower,
     coyoteTime: prof.coyoteTime,
-    back: (reversing = !flyer && reverseStick(controls.steerX, controls.steerY, reversing)),
+    back: heli ? heliBack : (reversing = !flyer && !scopeAiming && reverseStick(controls.steerX, controls.steerY, reversing)),
     climb,
     roll,
     loop,
     boost: planeBoost && (controls.boost || controls.dive),
+    aimPitch,
   };
 }
+
+/** Holding FIRE on the Tank Turtle: aiming, where the stick has the barrel pointing, and whether the tilt is live yet. */
+let scopeAiming = false;
+let aimWant = 0;
+let aimArmed = false;
 
 /** Which way the last barrel roll went, so a roll with the stick level goes the other way. */
 let lastRoll = -1;
@@ -1663,18 +1772,49 @@ function handleEvents(silent = false): void {
         if (Math.random() < 0.35) fx.burst(e.x, e.y, e.z, ["#ffd166", "#ffffff", "#ff9f1c"], 1, 3, 4, 0.14);
         break;
       case "jetMissile":
-        if (near > 0.01) sfx.jetMissile(pan, mine ? 1 : near);
+        if (near > 0.01 && !e.salvo) sfx.jetMissile(pan, mine ? 1 : near);
         fx.burst(e.x, e.y, e.z, SMOKE, mine ? 14 : 6, 3, 8, 0.24);
-        if (mine) {
-          hud.call(e.target >= 0 ? "FOX TWO! MISSILE AWAY" : "MISSILE AWAY!", "#e8455b");
+        // A SALVO's missiles get one call of their own (with the turret folding away), not one each.
+        if (mine && !e.salvo) {
+          hud.call(myPlayer().def.ability === "aaturret" ? "TURRET MISSILE AWAY!" : e.target >= 0 ? "FOX TWO! MISSILE AWAY" : "MISSILE AWAY!", "#e8455b");
           buzz(45);
-          recoil(e.player, 1.6);
+          if (myPlayer().def.ability !== "aaturret") recoil(e.player, 1.6);
         }
         break;
       case "lockOn":
         if (mine) {
           sfx.lockBeep(true);
           buzz(25);
+        }
+        break;
+      case "sniper":
+        if (near > 0.01) sfx.sniper(pan, mine ? 1 : near);
+        fx.burst(e.x, e.y, e.z, ["#fff27a", "#ffffff", "#ffb347"], 8, 7, 1, 0.22);
+        fx.burst(e.x, e.y, e.z, SMOKE, mine ? 12 : 6, 4, 2, 0.3);
+        recoil(e.player, 5);
+        if (mine) {
+          shake = Math.max(shake, 0.3);
+          buzz(40);
+        }
+        break;
+      case "smoke":
+        if (near > 0.01) sfx.smoke(pan, mine ? 1 : near);
+        fx.burst(e.x, e.y + 1, e.z, SMOKE, mine ? 10 : 5, 5, 2, 0.4);
+        if (mine) hud.call("SMOKE! LOCKS BROKEN", "#b8c0c8");
+        break;
+      case "turret":
+        if (e.salvo && near > 0.01) sfx.salvo(pan, mine ? 1 : near);
+        if (near > 0.01) sfx.turret(pan, mine ? 1 : near, e.up);
+        if (e.salvo) {
+          fx.burst(e.x, e.y + 2.2, e.z, SMOKE, mine ? 22 : 10, 5, 7, 0.4);
+          fx.burst(e.x, e.y + 2.2, e.z, ["#ffd166", "#ff9f1c", "#ffffff"], 12, 6, 9, 0.2);
+        }
+        if (mine) {
+          hud.call(e.salvo ? "SALVO! ALL MISSILES AWAY" : e.up ? "TURRET UP! HUNTING FLYERS" : "TURRET RELOADING", e.salvo ? "#e8455b" : e.up ? "#8fca6a" : "#b8c0c8");
+          if (e.salvo) {
+            shake = Math.max(shake, 0.35);
+            buzz(70);
+          }
         }
         break;
       case "smg":
@@ -1904,7 +2044,7 @@ function handleEvents(silent = false): void {
         if (mine) {
           sfx.item(0, 0.7);
           const sp = myPlayer().def.special;
-          hud.call(sp === "missiles" ? "MISSILES READY!" : sp === "jetmissile" ? "MISSILE READY!" : "BOMB READY!", "#ffd166");
+          hud.call(myPlayer().def.smoke ? "SMOKE READY!" : sp === "missiles" ? "MISSILES READY!" : sp === "jetmissile" ? "MISSILE READY!" : "BOMB READY!", "#ffd166");
         }
         break;
       case "stunt": {
@@ -2013,6 +2153,18 @@ function handleEvents(silent = false): void {
         if (near > 0.01) sfx.block(pan, near);
         fx.burst(e.x, e.y, e.z, ["#7fd8ff", "#ffffff", "#ffd166"], 12, 5, 8, 0.18);
         if (mine) hud.call("BLOCKED!", "#7fd8ff");
+        break;
+      case "bladeBreak":
+        // The blade wall gives way: a clang and a shower of yellow and steel bits.
+        if (near > 0.01) {
+          sfx.block(pan, near);
+          sfx.bash(pan, near * 0.7);
+        }
+        fx.burst(e.x, e.y, e.z, ["#f2b42c", "#c9ced8", "#5a5370", "#ffffff"], 26, 7, 14, 0.24);
+        if (mine) {
+          hud.call("BLADE BROKEN!", "#ff9f1c");
+          shake = Math.max(shake, 0.2);
+        }
         break;
       case "escortSpawn":
         if (near > 0.01) sfx.escort(pan, mine ? 1 : near);
@@ -2193,10 +2345,25 @@ function syncViews(t: number, dt: number): void {
   capsules.strength = 0.55 + 0.45 * world.sunPower;
   capsules.begin();
   crowd.begin();
+  // Blown dust takes the scene's light: dim and blue at night, warm at sunset.
+  world.light(dustLight);
+  // Dust hangs in the air and scatters what light there is, so in dim light it reads a touch paler than the ground.
+  dustLight.setRGB(dustLight.r ** 0.8, dustLight.g ** 0.8, dustLight.b ** 0.8, THREE.LinearSRGBColorSpace);
+  dustRings.light.copy(dustLight);
+  dustPuffs.light.copy(dustLight);
+  dustRings.begin();
+  smokeList.length = 0;
   for (const p of match.players) {
     if (views[p.id] && views[p.id].animal !== p.def.id) swapPlayerView(p.id);
     const v = views[p.id];
     const r = v.rig;
+    if (p.smokeT > 0) {
+      // A guest hears only that the smoke is up, so it times the cloud itself from when it first saw it.
+      v.smokeAt ??= t;
+      const age = t - v.smokeAt;
+      const left = net?.role === "guest" ? Math.max(0.3, tune.smokeTime - age) : p.smokeT;
+      smokeList.push({ x: p.smokeX, y: surfaceHeight(p.smokeX, p.smokeZ), z: p.smokeZ, age: net?.role === "guest" ? age : tune.smokeTime - p.smokeT, left, radius: tune.smokeRadius });
+    } else v.smokeAt = undefined;
     const dist = Math.hypot(p.x - cx, p.z - cz);
     // Another animal right at the lens is just a blur of fur: leave it out
     // (and on the pick screen, those near you, so your animal has the stage).
@@ -2296,9 +2463,14 @@ function syncViews(t: number, dt: number): void {
     // Wheels throw up what they roll on and press tracks into it (see spray.ts);
     // other animals kick dust behind them on land and a white wake on the water.
     const near = dist < 45;
-    if (r.wheels.length) {
+    if (isHeli(p.def)) {
+      // A helicopter's downwash blasts the ground under it (see rotorWash).
+      if (near && !brokenDown && p.out <= 0) rotorWash(v, p, at, dist, dt);
+      else v.treads.fill(NaN);
+    } else if (r.wheels.length) {
       if (near && !brokenDown) wheelSpray(v, p, at, dist, dt);
       else v.treads.fill(NaN);
+      if (r.exhaust && dist < 60 && !brokenDown && p.out <= 0) dozerSmoke(v, p, at, dist, dt);
     } else if (near && !brokenDown && p.onSurface && p.speed > 6 && p.y > WATER_Y - 0.3 && Math.random() < dt * p.speed * 1.4) {
       const bx = p.x - Math.sin(p.heading) * 1.1 + (Math.random() - 0.5) * 0.8;
       const bz = p.z - Math.cos(p.heading) * 1.1 + (Math.random() - 0.5) * 0.8;
@@ -2340,6 +2512,8 @@ function syncViews(t: number, dt: number): void {
   }
 
   crowd.end();
+  dustRings.end();
+  smokeScreens.update(smokeList, camera);
   updateOverheadTags(cx, cz);
 
   const rings = [0, 0];
@@ -2628,10 +2802,13 @@ function syncViews(t: number, dt: number): void {
     let mesh = fireMeshes.get(f.id);
     const missile = f.homing !== undefined && f.homing !== -1;
     const isMiniRocket = f.style === "minirocket";
-    const tracer = f.style === "tracer";
+    const sniper = f.style === "sniper";
+    const tracer = f.style === "tracer" || sniper;
     const jet = f.style === "jetmissile";
     if (!mesh) {
-      mesh = tracer
+      mesh = sniper
+        ? new THREE.Mesh(tracerGeo, sniperMat)
+        : tracer
         ? new THREE.Mesh(tracerGeo, tracerMats[f.id % tracerMats.length])
         : jet
           ? new THREE.Mesh(missileGeo, jetMissileMat)
@@ -2643,6 +2820,7 @@ function syncViews(t: number, dt: number): void {
           );
       if (isMiniRocket) mesh.scale.setScalar(0.58);
       if (jet) mesh.scale.set(0.75, 0.75, 1.35);
+      if (sniper) mesh.scale.set(0.45, 0.45, 1);
       scene.add(mesh);
       fireMeshes.set(f.id, mesh);
       if (!f.confetti && !f.bomb && !missile && !f.style && !f.healCluster) dynamiteIds.add(f.id);
@@ -2657,8 +2835,11 @@ function syncViews(t: number, dt: number): void {
       if (tracer) {
         // A streak as long as the round goes in a tenth of a second, so the stream reads as lines of fire.
         // (No longer than it has flown, so a fresh one doesn't poke back through the jet.)
-        mesh.scale.z = Math.max(0.3, Math.min(6, Math.hypot(f.vx, f.vy, f.vz) * Math.min(0.1, tune.minigunLife - f.life)));
-        if (Math.random() < 0.12) fx.burst(f.x, f.y, f.z, CONFETTI, 1, 1, 3, 0.16);
+        const flown = (sniper ? tune.sniperLife : tune.minigunLife) - f.life;
+        mesh.scale.z = Math.max(0.3, Math.min(sniper ? 9 : 6, Math.hypot(f.vx, f.vy, f.vz) * Math.min(0.1, flown)));
+        if (sniper) {
+          if (Math.random() < 0.5) fx.burst(f.x, f.y, f.z, SMOKE, 1, 0.4, 0.5, 0.18);
+        } else if (Math.random() < 0.12) fx.burst(f.x, f.y, f.z, CONFETTI, 1, 1, 3, 0.16);
       } else if (Math.random() < 0.85) {
         fx.burst(f.x - f.vx * 0.03, f.y - f.vy * 0.03, f.z - f.vz * 0.03, SMOKE, 1, 0.8, 1.5, 0.26);
       }
@@ -2728,6 +2909,9 @@ function trailTips(v: PlayerView, p: Match["players"][number], at: { x: number; 
 function airFx(dt: number, me: Match["players"][number]): void {
   const lit = 0.42 + 0.58 * world.sunPower;
   contrails.tint.setRGB(lit, lit, Math.min(1, lit * 1.04));
+  // Smoke is darker stuff than a contrail's ice: at night it dims further, to a soft haze.
+  const dim = 0.25 + 0.75 * world.sunPower;
+  exhaust.tint.setRGB(dim, dim, Math.min(1, dim * 1.05));
   rush.tint.setRGB(lit, lit, Math.min(1, lit * 1.04));
   contrails.update(dt, camera);
   const f = contrails.peek(me.id);
@@ -2824,6 +3008,224 @@ function wheelSpray(v: PlayerView, p: Match["players"][number], at: { x: number;
   if (v.coat && r.root.visible) v.coat.paint();
 }
 
+/** A set-down helicopter's rotor idles at this share of its flying power. */
+const HELI_IDLE = 0.3;
+const approach = (from: number, to: number, step: number) => (from < to ? Math.min(to, from + step) : Math.max(to, from - step));
+
+/** Downwash reaches the ground from this high (m over it); nearer, it blasts harder and wider. */
+const WASH_REACH = 10;
+/** The scorch of blown ground under a helicopter is stamped each time it moves this far (m). */
+const WASH_STEP = 0.7;
+
+/**
+ * A helicopter's rotor downwash on the ground under it: a ring of dust (sand, snow, spray off water) blown out
+ * from the spot below it, wider and thicker the lower it flies and dying away as it climbs, and a trail of blown
+ * ground pressed along exactly where it has flown low, from liftoff to touchdown, fading back as the tracks do.
+ * Fewer bits farther from the camera, on Low graphics and with Calm effects.
+ */
+function rotorWash(v: PlayerView, p: Match["players"][number], at: { x: number; y: number; z: number; h: number }, dist: number, dt: number): void {
+  const water = isWater(at.x, at.z);
+  const gy = water ? WATER_Y : surfaceHeight(at.x, at.z);
+  const over = at.y - gy;
+  // 1 at the lowest a flyer cruises, 0 at the wash's reach, a little more still coming in to land; all of it scaled
+  // by how hard the rotor is turning (an idling rotor on the ground barely stirs the dust).
+  const s = Math.max(0, Math.min(1.25, (WASH_REACH - over) / (WASH_REACH - tune.flyHeight))) * (v.rotorPow ?? 1);
+  const touchdown = p.onSurface && !v.washLanded;
+  v.washLanded = p.onSurface;
+  if (s <= 0.02) {
+    v.treads.fill(NaN);
+    return;
+  }
+  const wet = match.weather.rain > 0.15 && match.world.liquid !== "lava";
+  const kind = water ? (match.world.liquid === "lava" ? "lava" : "water") : world.surface(at.x, at.z, groundColor);
+  const style = sprayStyle(kind, wet);
+  // The blown circle: about 1.5 m across high up, near 9 m right down low, wider still landing and lifting off.
+  const radius = 0.8 + 3.6 * s * s;
+  // The blown circle itself, tilted to the slope, its streaks wheeling round with the rotor.
+  if (!water || match.world.liquid !== "lava") {
+    if (water) washColor.copy(WAKE_COLOR);
+    // Fine dust is paler than the ground it blows off, and shows by that in the sun; the shader lights it with the
+    // scene, so at night it is only as pale as moonlight makes it.
+    else washColor.setHex(style.rate > 0 ? style.color : 0xc9c2b4).lerp(groundColor, style.ground * 0.6).lerp(DUST_PALE, 0.5);
+    washNormal.set(surfaceHeight(at.x - 1, at.z) - surfaceHeight(at.x + 1, at.z), 2, surfaceHeight(at.x, at.z - 1) - surfaceHeight(at.x, at.z + 1));
+    if (water) washNormal.set(0, 1, 0);
+    washNormal.normalize();
+    v.washSpin = ((v.washSpin ?? 0) + dt * (3 + 5 * s)) % SPIN_WRAP;
+    dustRings.add(at.x, gy, at.z, washNormal, radius * 1.25, s, v.washSpin, washColor);
+    if (kind === Surface.Grass) {
+      // The grass under it pressed flat and shining in bands that roll outward, a little wider than the dust.
+      grassSheen.set(match.world.palette.grassLow).lerp(WHITE_SRGB, 0.3);
+      dustRings.add(at.x, gy, at.z, washNormal, radius * 1.45, Math.min(1, s) * 0.9, v.washSpin, grassSheen, true);
+    }
+  }
+  // The trail of blown ground: a strip as wide as the circle's middle, stronger the lower it flies.
+  if (dist < 40 && style.track !== null) {
+    if (Number.isNaN(v.treads[0])) {
+      v.treads[0] = at.x;
+      v.treads[1] = gy;
+      v.treads[2] = at.z;
+    } else {
+      const dx = at.x - v.treads[0];
+      const dz = at.z - v.treads[2];
+      const d2 = dx * dx + dz * dz;
+      if (d2 > WASH_STEP * WASH_STEP) {
+        if (d2 < 16) {
+          // Toward the ground's own color as it climbs, so the trail thins out where it rose away.
+          sprayColor.setHex(style.track, THREE.LinearSRGBColorSpace).lerp(WHITE_LINEAR, 1 - s * 0.85);
+          tracks.stamp(v.treads[0], v.treads[1], v.treads[2], at.x, gy, at.z, radius * 0.9, sprayColor.getHex(THREE.LinearSRGBColorSpace));
+        }
+        v.treads[0] = at.x;
+        v.treads[1] = gy;
+        v.treads[2] = at.z;
+      }
+    }
+  } else v.treads[0] = NaN;
+  const lava = water && match.world.liquid === "lava";
+  // Soft clouds of dust (spray over water) rolling out from under it, swelling and thinning as they go: thick off sand,
+  // dirt and snow, light off rock and planks, thinner in the rain.
+  const dusty = water ? 0.8 : Math.max(0.25, Math.min(1.2, style.rate / 7)) * (wet ? 0.6 : 1);
+  const cloud = fx.amount * Math.max(0, 1 - dist / 60) * Math.max(0, 1 - dustPuffs.load * 0.7);
+  const wantPuffs = (6 + 12 * s) * Math.min(1, s) * dusty * cloud * dt;
+  let m = lava ? 0 : Math.floor(wantPuffs) + (Math.random() < wantPuffs % 1 ? 1 : 0);
+  // Touching down, the last of the blast throws a ring of dust out round its skids.
+  if (touchdown && !water) m += Math.round(10 * cloud * Math.min(1, dusty + 0.3));
+  for (; m > 0; m--) {
+    const a = Math.random() * Math.PI * 2;
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    const r0 = radius * (0.3 + Math.random() * 0.35);
+    const out = (1.5 + 4 * s) * (0.7 + Math.random() * 0.6);
+    puffColor.copy(washColor).multiplyScalar(0.92 + Math.random() * 0.16);
+    const grow = 1.6 + 2.2 * s * (0.7 + Math.random() * 0.6);
+    dustPuffs.add(at.x + ca * r0, gy + 0.1, at.z + sa * r0, ca * out + p.sx * 0.3, 0.3 + Math.random() * 0.6 * s, sa * out + p.sz * 0.3, 0.6 + 0.6 * s, grow, 1.1 + Math.random() * 0.8, 0.75 * Math.min(1, 0.4 + 0.6 * s), puffColor);
+  }
+  if (style.rate <= 0 && !water) return;
+  // Grit blown out along the ground in every direction from under it: a few bits, the clouds carry the dust.
+  const amount = fx.amount * Math.max(0, 1 - dist / 45) * Math.max(0, 1 - fx.load * 0.8);
+  const want = (water ? 24 : 10 + style.rate * 1.6) * s * amount * dt;
+  let n = Math.floor(want) + (Math.random() < want % 1 ? 1 : 0);
+  // Touching down, the last of the blast throws a handful out round its skids.
+  if (touchdown && !water) n += Math.round(14 * amount);
+  const size = (water ? 0.18 : Math.max(0.12, style.size)) * (0.8 + s * 0.5);
+  for (; n > 0; n--) {
+    const a = Math.random() * Math.PI * 2;
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    // Starts part way out and races outward, slowing in the air, so the dust piles up round the circle's edge.
+    const r0 = radius * (0.25 + Math.random() * 0.35);
+    const out = (3 + 7 * s) * (0.7 + Math.random() * 0.5);
+    if (water) sprayColor.copy(WAKE_COLOR);
+    else sprayColor.setHex(style.color).lerp(groundColor, style.ground).lerp(WHITE_SRGB, 0.1);
+    // Lit like the ground it came off (the bits are drawn without the scene's lights).
+    sprayColor.multiply(dustLight).multiplyScalar(0.9 + Math.random() * 0.2);
+    fx.spray(at.x + ca * r0, gy + 0.12, at.z + sa * r0, ca * out + p.sx * 0.3, 0.6 + Math.random() * 1.2 * s, sa * out + p.sz * 0.3, 0.5, sprayColor, size, water ? 6 : 3, 2.2, water ? 0.55 : 0.7 + s * 0.3, gy - 0.4);
+  }
+}
+const WHITE_LINEAR = new THREE.Color().setHex(0xffffff, THREE.LinearSRGBColorSpace);
+const washColor = new THREE.Color();
+const puffColor = new THREE.Color();
+const grassSheen = new THREE.Color();
+const washNormal = new THREE.Vector3();
+const WHITE_SRGB = new THREE.Color(0xffffff);
+/** The pale tan fine dust turns toward, whatever it blew off. */
+const DUST_PALE = new THREE.Color(0xeee2c8);
+
+/** Track centers' distance from the middle (m) on the Dozer Mammoth. */
+const TRACK_HALF = 0.8;
+/** How far the blade's arms swing up (radians) with the wall up. */
+const BLADE_LIFT = -0.06;
+/** The bash: how long the blade's ram takes (sim sets bashT to this), and how far it punches out (m). */
+const BASH_TIME = 0.35;
+const BASH_REACH = 0.6;
+
+/**
+ * The Dozer Mammoth's bulldozer comes alive: each track's cleats crawl round its belt at that track's own speed (the
+ * outside track runs faster through a turn, and they run opposite ways spinning on the spot), the blade grows into a
+ * wide wall as BLADE is held (a panel up out of its top edge, then wings out to the sides) and folds away again, the bash
+ * rams the blade out and back with the whole dozer lurching into it, and the engine shakes it a little at idle.
+ * A heavy machine, it barely leans into its turns.
+ */
+function dozer(v: PlayerView, p: Match["players"][number], t: number, dt: number): void {
+  const r = v.rig;
+  // Each track's speed: the turn adds to one side and takes from the other (left is +x, heading up is a left turn).
+  const swing = Math.max(-4, Math.min(4, v.turn)) * TRACK_HALF;
+  const left = p.speed - swing;
+  const right = p.speed + swing;
+  v.treadL = ((v.treadL ?? 0) + left * dt) % 1000;
+  v.treadR = ((v.treadR ?? 0) + right * dt) % 1000;
+  for (const g of r.treads ?? []) {
+    const travel = g.userData.side === 1 ? v.treadL : v.treadR;
+    // The top of the belt runs forward over the dozer (the bottom lies still on the ground as it rolls over it).
+    g.position.z = ((travel % TREAD_GAP) + TREAD_GAP) % TREAD_GAP;
+  }
+  // Shield: up quick with a little overshoot as it locks, down a touch slower.
+  const want = p.bladeOn && p.out <= 0 ? 1 : 0;
+  spr.x = v.bladeK ?? 0;
+  spr.v = v.bladeV ?? 0;
+  springTo(spr, want, dt, want ? 260 : 140, want ? 0.45 : 0.8);
+  v.bladeK = Math.max(-0.05, Math.min(1.12, spr.x));
+  v.bladeV = spr.v;
+  const k = v.bladeK;
+  // The bash: the blade slams out fast, holds a beat at full reach and draws back.
+  const u = p.bashT > 0 ? 1 - Math.min(1, p.bashT / BASH_TIME) : 1;
+  const ram = u < 0.3 ? 1 - (1 - u / 0.3) ** 3 : u < 0.5 ? 1 : 1 - smooth(0.5, 1, u);
+  if (r.blade) {
+    r.blade.rotation.x = BLADE_LIFT * Math.max(0, k) - ram * 0.12;
+    r.blade.position.z = 0.3 + ram * BASH_REACH;
+  }
+  // The wall: the center panel slides up out of the blade first, then the wings telescope out sideways and up.
+  const up = Math.max(0, k);
+  if (r.bladeTop) {
+    r.bladeTop.visible = up > 0.01;
+    r.bladeTop.scale.y = Math.max(0.01, Math.min(1.04, up / 0.6));
+  }
+  const out = Math.max(0, Math.min(1.06, (up - 0.25) / 0.75));
+  for (const w of r.bladeWings ?? []) {
+    w.visible = out > 0.01;
+    w.scale.set(Math.max(0.01, out), Math.max(0.01, 0.3 + 0.7 * Math.min(1, up / 0.8)), 1);
+  }
+  // The whole dozer lurches into the ram, nose down.
+  r.body.rotation.x += ram * 0.1;
+  r.body.position.z = ram * 0.22;
+  // Heavy: a third of the lean into turns, and an engine's shiver when it idles (more with the blade working).
+  r.body.rotation.z *= 0.35;
+  const idle = 1 - Math.min(1, Math.abs(p.speed) / 3);
+  r.body.position.y += Math.sin(t * 47 + p.id) * 0.008 * (idle + k * 0.5);
+}
+
+/**
+ * The Dozer Mammoth's exhaust: little grey puffs out of its stack while it drives, thicker as it pulls away or pushes
+ * with the blade up, left hanging behind it to rise and thin out (see exhaust.ts). None while it sits still.
+ */
+function dozerSmoke(v: PlayerView, p: Match["players"][number], at: { x: number; y: number; z: number; h: number }, dist: number, dt: number): void {
+  const r = v.rig;
+  const pipe = r.exhaust;
+  if (!pipe) return;
+  const moving = Math.min(1, Math.abs(p.speed) / 9);
+  if (moving < 0.08) {
+    v.smoke = 0;
+    return;
+  }
+  const work = Math.min(1, Math.max(0, v.accel) / 8 + (p.bladeOn ? 0.35 : 0));
+  // Puffs a second: a steady chug, more when working; fewer far off.
+  const rate = (5 + 7 * moving + 8 * work) * Math.max(0.25, 1 - dist / 60);
+  v.smoke = (v.smoke ?? 0) + rate * dt;
+  if (v.smoke < 1) return;
+  const sinH = Math.sin(at.h);
+  const cosH = Math.cos(at.h);
+  const lx = pipe.position.x;
+  const lz = pipe.position.z + r.body.position.z;
+  const x = at.x + lx * cosH + lz * sinH;
+  const z = at.z - lx * sinH + lz * cosH;
+  const y = at.y + pipe.position.y * r.body.scale.y + r.body.position.y;
+  // It leaves the pipe upward and a little back, and keeps a share of the dozer's way so it doesn't snap behind.
+  const keep = p.speed * 0.35;
+  while (v.smoke >= 1) {
+    v.smoke -= 1;
+    exhaust.puff(x, y, z, sinH * keep + (Math.random() - 0.5) * 0.4, 1.4 + Math.random() * 0.6 + work * 0.6, cosH * keep + (Math.random() - 0.5) * 0.4, 0.3 * moving + 0.7 * work);
+  }
+}
+
 /** Scratch spring for animate(). */
 const spr: Spring = { x: 0, v: 0 };
 /** Scratch point a shot is turned to face. */
@@ -2844,7 +3246,15 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   spr.v = v.bankV ?? 0;
   // The jet banks hard into its turns, like a plane.
   const jetBank = p.def.id === "raven" && !p.onSurface;
-  springTo(spr, jetBank ? Math.max(-1.05, Math.min(1.05, -turn * 0.32)) : Math.max(-0.45, Math.min(0.45, -turn * 0.12)), dt, 70, 0.55);
+  // A helicopter rolls a little into its turns and toward wherever it's drifting sideways.
+  const heli = isHeli(p.def) && !p.onSurface;
+  const slide = heli ? -Math.cos(p.heading) * p.sx + Math.sin(p.heading) * p.sz : 0;
+  const bankTo = jetBank
+    ? Math.max(-1.05, Math.min(1.05, -turn * 0.32))
+    : heli
+      ? Math.max(-0.42, Math.min(0.42, -turn * 0.05 + slide * 0.05))
+      : Math.max(-0.45, Math.min(0.45, -turn * 0.12));
+  springTo(spr, bankTo, dt, heli ? 30 : 70, 0.55);
   v.bank = spr.x;
   v.bankV = spr.v;
   const accel = (p.speed - v.lastSpeed) / dt;
@@ -2853,7 +3263,12 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   v.accel += (accel - v.accel) * Math.min(1, dt * 8);
   spr.x = v.lean;
   spr.v = v.leanV ?? 0;
-  springTo(spr, Math.max(-0.16, Math.min(0.16, -accel * 0.008)), dt, 55, 0.5);
+  if (heli) {
+    // A helicopter tips its nose down to fly forward (more the faster it goes, and more as it speeds up), and flares
+    // nose up to stop or back up. Its spring is soft, so it sways a touch past and settles.
+    const frac = p.speed / Math.max(1, p.def.airSpeed);
+    springTo(spr, Math.max(-0.36, Math.min(0.42, frac * 0.3 + v.accel * 0.022)), dt, 26, 0.5);
+  } else springTo(spr, Math.max(-0.16, Math.min(0.16, -accel * 0.008)), dt, 55, 0.5);
   v.lean = spr.x;
   v.leanV = spr.v;
   // Backing up (speed below 0) bobs along like walking forward.
@@ -2885,6 +3300,25 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   // Boosting, it stretches out long and lean.
   const dash = (v.boostK ?? 0) * 0.1;
   r.body.scale.set(sxz * (1 - dash * 0.4), sy * (1 - dash * 0.4), sxz * (1 + dash));
+  if (r.turret) {
+    // The anti-air pod rises out of the shell, sweeps round looking for flyers and swings onto the one it's locking.
+    const up = p.aaShots > 0 ? 1 : 0;
+    v.aaK = (v.aaK ?? 0) + (up - (v.aaK ?? 0)) * Math.min(1, dt / tune.aaRaise * 2.2);
+    const k = v.aaK;
+    r.turret.visible = k > 0.02;
+    if (r.turret.visible) {
+      r.turret.position.y = 0.45 + 0.75 * k;
+      const lock = p.lockTarget >= 0 ? match.players[p.lockTarget] : undefined;
+      const want = lock && lock.out <= 0 ? wrapAngle(Math.atan2(lock.x - p.x, lock.z - p.z) - p.heading) : Math.sin(t * 0.9 + id) * 2.6;
+      v.aaYaw = (v.aaYaw ?? 0) + wrapAngle(want - (v.aaYaw ?? 0)) * Math.min(1, dt * (lock ? 9 : 2.5));
+      r.turret.rotation.y = v.aaYaw;
+    }
+  }
+  if (r.gun) {
+    // The sniper barrel tilts up and down as it's aimed.
+    v.gunPitch = (v.gunPitch ?? 0) + (p.aimPitch - (v.gunPitch ?? 0)) * Math.min(1, dt * 14);
+    r.gun.rotation.x = -v.gunPitch;
+  }
 
   let y = 0;
   let roll = 0;
@@ -2895,6 +3329,10 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   } else if (r.style === "swim" && p.medium === "water") {
     y = Math.sin(t * 3 + id) * 0.07;
     roll = Math.sin(t * 2.1 + id) * 0.06;
+  } else if (heli) {
+    // Hovering, it bobs slowly on its rotor wash and sways a little, as a helicopter never sits quite still.
+    y = Math.sin(t * 1.7 + id) * 0.11 + Math.sin(t * 2.9 + id * 2) * 0.04;
+    roll = (Math.sin(t * 1.3 + id) * 0.045 + Math.sin(t * 2.3 + id * 3) * 0.02) * still;
   } else if (r.style === "fly" && !p.onSurface) {
     y = Math.sin(t * 3 + id) * 0.15;
   } else if (p.onSurface) {
@@ -3015,10 +3453,10 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
     springTo(v.recoil, 0, dt, 200, 0.4);
     kickBack = Math.max(-0.35, Math.min(0.35, v.recoil.x));
   }
-  r.body.rotation.x = (r.style === "fly" && !p.onSurface ? pitch + 0.15 * moving : pitch) + celRx + kickBack;
+  r.body.rotation.x = (heli ? v.lean + Math.sin(t * 1.1 + id) * 0.025 * still : r.style === "fly" && !p.onSurface ? pitch + 0.15 * moving : pitch) + celRx + kickBack;
   if (p.stun > 0) v.spin += dt * 18;
   else v.spin *= 0.8;
-  r.body.rotation.y = v.spin + (v.cheer > 0 ? dance.ry : 0) + celRy;
+  r.body.rotation.y = v.spin + (v.cheer > 0 ? dance.ry : 0) + celRy + (heli ? Math.sin(t * 0.8 + id) * 0.05 * still : 0);
   if (v.cheer > 0) {
     r.body.rotation.x += dance.rx;
     r.body.rotation.z += dance.rz;
@@ -3049,9 +3487,13 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
     if (face[FACE_HAPPY] > 0.5) face[FACE_BLINK] = 0;
   }
 
-  for (const w of r.wheels) w.rotation.x += p.speed * dt * 2.5;
+  if (r.blade) dozer(v, p, t, dt);
+  else for (const w of r.wheels) w.rotation.x += p.speed * dt * 2.5;
   if (r.rotors) {
-    const spin = p.onSurface ? 14 : 34;
+    // Spun up in the air, harder as it pulls forward or climbs; set down, it spools down to an idle (and back up to
+    // lift off), which rotorWash's dust follows.
+    const pow = isHeli(p.def) ? (v.rotorPow = approach(v.rotorPow ?? 1, p.onSurface ? HELI_IDLE : 1, dt * 1.4)) : p.onSurface ? HELI_IDLE : 1;
+    const spin = (32 + 8 * moving * pow + Math.max(0, Math.min(6, p.vy))) * pow;
     for (const rot of r.rotors) rot.rotation.y += dt * spin;
   }
   if (r.tailRotor) r.tailRotor.rotation.x += dt * 38;
@@ -3284,6 +3726,7 @@ function frame(now: number): void {
   // The frame before this one is on the glass: the loading screen lifts after a few (see loading.ts).
   loading.drew();
   const work0 = performance.now();
+  clock?.begin();
   const gap = now - last;
   const dt = Math.min(0.1, gap / 1000);
   last = now;
@@ -3296,6 +3739,7 @@ function frame(now: number): void {
     controls.pauseQueued = false;
     if ((phase === "play" || phase === "countdown") && !hud.paused && !match.over && !photo) hud.pause();
   }
+  clock?.lap("input");
   // Online, nobody's game stops for one player: no pausing and no hit stop.
   if (hitStop > 0 && !net) {
     hitStop -= dt;
@@ -3309,7 +3753,9 @@ function frame(now: number): void {
         snapshot();
         match.players[0].cpu = true;
         step(match, NO_INPUT);
+        clock?.lap("physics");
         handleEvents(true);
+        clock?.lap("update");
         acc -= STEP;
       }
       alpha = acc / STEP;
@@ -3322,12 +3768,20 @@ function frame(now: number): void {
     // Online the match keeps time with the other players, so it always catches up.
     if (!net) acc = Math.min(acc, CATCH_UP);
     while (acc >= STEP) {
-      if (net?.role === "guest") guestStep(net);
-      else {
+      if (net?.role === "guest") {
+        guestStep(net);
+        clock?.lap("physics");
+      } else {
         snapshot();
         if (net?.role === "host") hostStep(net);
-        else step(match, humanInput());
+        else {
+          const input = humanInput();
+          clock?.lap("input");
+          step(match, input);
+        }
+        clock?.lap("physics");
         handleEvents(false);
+        clock?.lap("update");
       }
       acc -= STEP;
     }
@@ -3335,7 +3789,19 @@ function frame(now: number): void {
     if (net?.role === "guest") guestDraw(net, now / 1000, dt);
   } else alpha = 1;
   const me = myPlayer();
-  if (me.stun <= 0) camYaw += wrapAngle(me.heading - camYaw) * Math.min(1, dt * camTurnRate(settings));
+  // Aiming the Tank Turtle's cannon, the view swings in behind the barrel and zooms in.
+  const scoped = phase === "play" && !hud.paused && me.out <= 0 && me.def.weapon === "sniper" && (me.scopeT > 0 || me.snipeQueued || (controls.fire && me.stun <= 0));
+  if (scoped !== wasScoped) {
+    wasScoped = scoped;
+    if (me.def.weapon === "sniper" && phase === "play") sfx.scope(scoped);
+  }
+  scopeK += ((scoped ? 1 : 0) - scopeK) * Math.min(1, dt * 7);
+  if (scopeK < 0.002) scopeK = 0;
+  scopePitch += (me.aimPitch - scopePitch) * Math.min(1, dt * 30);
+  // On another phone this one times its own aim for the sights (see showScope).
+  if (controls.fire && me.stun <= 0 && me.def.weapon === "sniper") guestScopeT += dt;
+  else if (!me.snipeQueued) guestScopeT = 0;
+  if (me.stun <= 0) camYaw += wrapAngle(me.heading - camYaw) * Math.min(1, dt * (scoped ? 12 : camTurnRate(settings)));
   shake = Math.max(0, shake - dt * TRAUMA_DECAY);
   kick.update(dt);
   const t = now / 1000;
@@ -3359,12 +3825,17 @@ function frame(now: number): void {
   if (tracksOn !== world) {
     tracks.clear();
     contrails.clear();
+    dustPuffs.clear();
+    exhaust.clear();
     tracksOn = world;
   }
   syncViews(t, Math.max(dt, 1 / 240));
   fx.update(dt);
+  dustPuffs.update(dt);
   tracks.update(dt);
   airFx(dt, me);
+  exhaust.amount = fx.amount;
+  exhaust.update(dt, camera);
   if (photo) photo.place(camera, focus);
   else if (podium) placePodiumCamera(podium);
   else if (phase === "select" || phase === "title") placeSelectCamera(t);
@@ -3372,7 +3843,9 @@ function frame(now: number): void {
   // The view widens a little with speed and more on Turbo, for a rush.
   fovKick = Math.max(0, fovKick - dt * 14);
   // The view widens with speed and kicks on big moments, unless Reduce motion holds it steady.
-  const wantFov = phase === "play" && !settings.reduceMotion ? baseFov + Math.min(6, Math.max(0, me.speed) * 0.3) + (me.turboT > 0 ? 5 : 0) + (me.boostOn ? 7 : 0) + rush.strength * 5 + fovKick * (settings.calm ? 0.4 : 1) : baseFov;
+  const runFov = phase === "play" && !settings.reduceMotion ? baseFov + Math.min(6, Math.max(0, me.speed) * 0.3) + (me.turboT > 0 ? 5 : 0) + (me.boostOn ? 7 : 0) + rush.strength * 5 + fovKick * (settings.calm ? 0.4 : 1) : baseFov;
+  // The sniper view zooms in to well under half the usual width.
+  const wantFov = runFov + (baseFov * 0.42 - runFov) * scopeK;
   if (Math.abs(wantFov - camera.fov) > 0.05) {
     camera.fov += (wantFov - camera.fov) * Math.min(1, dt * 4);
     camera.updateProjectionMatrix();
@@ -3403,10 +3876,15 @@ function frame(now: number): void {
   updateWaypoint();
   hud.update(match, controls, camYaw, deathMarks);
   controls.nav?.frame();
+  clock?.lap("update");
   sizer.apply(renderer, (_w, _h, ratio) => look.setPixelRatio(ratio));
   perfHud?.beforeRender();
   if (perfHud?.overdraw) perfHud.drawOverdraw(scene, camera);
   else look.render(scene, camera);
+  if (clock) {
+    clock.lap("render");
+    clock.end();
+  }
   perfHud?.afterRender({ gap, cpu: performance.now() - work0, playing: phase === "play", sharpness: sharpness.ratio, refresh: pacer.refresh, target: pacer.target });
   photo?.afterRender(renderer.domElement);
   if (phase === "play" && !hud.paused && !match.over) {
@@ -3613,6 +4091,8 @@ function installMatch(next: Match, lastMap = match.map, lastWorld = match.world)
   const prevTeam = match.players[match.localPlayerId]?.team ?? 0;
   const nextTeam = next.players[next.localPlayerId]?.team ?? 0;
   match = next;
+  // The CPUs' water map, built now (behind the loading screen) rather than in the match's first step (see warmMatch).
+  warmMatch(match);
   // A new team size, world, team perspective, or Conquest map rebuilds the island visuals.
   if (match.map !== lastMap || match.world !== lastWorld || match.mode === "conquest" || prevTeam !== nextTeam) {
     world.dispose();
@@ -3731,10 +4211,10 @@ try {
   // No store: the coach just runs.
 }
 /** Attacks of every kind, so the "fire" tip knows you've found your button. */
-const ATTACKS = new Set(["throw", "spray", "shotgun", "smg", "bash", "missiles", "trunk", "roar", "boom", "healBeam", "minigun", "jetMissile"]);
+const ATTACKS = new Set(["throw", "spray", "shotgun", "smg", "bash", "missiles", "trunk", "roar", "boom", "healBeam", "minigun", "jetMissile", "sniper"]);
 
 /** Specials of every kind, so the "special" tip knows you've used yours. */
-const SPECIALS = new Set(["trunk", "roar", "escortSpawn", "healFlagPlant"]);
+const SPECIALS = new Set(["trunk", "roar", "escortSpawn", "healFlagPlant", "turret"]);
 
 /** Something happened in the match: did it do what a tip asks? */
 function coachSaw(e: Match["events"][number], mineId: number, mt: 0 | 1): void {
@@ -3781,7 +4261,7 @@ let swimSince = -1;
  */
 const aimMark = new THREE.Group();
 {
-  const mat = new THREE.MeshBasicMaterial({ color: "#ff4f5e", transparent: true, opacity: 0.9, depthWrite: false, fog: false });
+  const mat = decal(new THREE.MeshBasicMaterial({ color: "#ff4f5e", transparent: true, opacity: 0.9, depthWrite: false, fog: false }));
   for (let i = 0; i < 4; i++) {
     const g = new THREE.RingGeometry(1.05, 1.3, 8, 1, (i * Math.PI) / 2 + 0.35, Math.PI / 2 - 0.7);
     g.rotateX(-Math.PI / 2);
@@ -3819,11 +4299,14 @@ function updateAim(t: number): void {
 let lockBeepCd = 0;
 function showLock(me: Player): void {
   lockBeepCd = Math.max(0, lockBeepCd - 1 / 60);
-  const t = me.lockTarget >= 0 && me.lockHoldT > 0 && me.out <= 0 && phase === "play" && !hud.paused ? match.players[me.lockTarget] : undefined;
+  const live = me.out <= 0 && phase === "play" && !hud.paused;
+  const t = me.lockTarget >= 0 && me.lockHoldT > 0 && live ? match.players[me.lockTarget] : undefined;
   if (!t || t.out > 0) {
     hud.lockOn(null);
+    showScope(me, live);
     return;
   }
+  showScope(me, live);
   const at = drawn(t);
   projected.set(at.x, at.y + 0.9 - dip(at.x - camera.position.x, at.z - camera.position.z), at.z).project(camera);
   if (projected.z > 1) {
@@ -3842,10 +4325,85 @@ function showLock(me: Player): void {
     lockBeepCd = 0.2;
   }
 }
+/**
+ * The Tank Turtle's sniper view: the scope overlay as the view zooms in (the reticle where the barrel points, the ring
+ * a shot finds its mark within, how far off the barrel's line meets something and how far it's tilted), and brackets
+ * on the enemy the shot will find (when the anti-air turret isn't showing its own).
+ */
+function showScope(me: Player, live: boolean): void {
+  if (me.def.weapon !== "sniper" || scopeK <= 0 || !live) {
+    hud.scope(null);
+    return;
+  }
+  // On another phone the host times the aim; this one keeps its own count of how long FIRE has been held.
+  const held = me.scopeT;
+  if (net?.role === "guest") me.scopeT = guestScopeT;
+  const aim = sniperTarget(match, me);
+  const cone = sniperCone(me);
+  const steady = me.scopeT >= tune.sniperSteady;
+  me.scopeT = held;
+  const loaded = me.throwCd <= 0;
+  const text = !loaded
+    ? `RELOADING ${me.throwCd.toFixed(1)}`
+    : me.snipeQueued
+      ? "STEADY..."
+      : aim
+        ? "ON TARGET: LET GO"
+        : "STICK AIMS · LET GO FIRES";
+  // The middle of the scope is the barrel's line, out at the edge of its reach.
+  const at = drawn(me);
+  const [ux, uy, uz] = barrelDir(at.h, scopePitch);
+  const [mx, my, mz] = muzzle(at, at.h, scopePitch);
+  projected.set(mx + ux * 60, my + uy * 60, mz + uz * 60).project(camera);
+  const x = viewRect.left + (projected.x * 0.5 + 0.5) * viewRect.width;
+  const y = viewRect.top + (-projected.y * 0.5 + 0.5) * viewRect.height;
+  // How far off: the rival the shot would find, or else where the barrel's line meets the ground, within its reach.
+  let range = -1;
+  if (aim) range = Math.hypot(aim.target.x - mx, aim.target.y + 0.9 - my, aim.target.z - mz);
+  else {
+    for (let d = 3; d <= tune.sniperRange; d += 2.5) {
+      if (my + uy * d <= surfaceHeight(mx + ux * d, mz + uz * d)) {
+        range = d;
+        break;
+      }
+    }
+  }
+  const deg = Math.round((scopePitch * 180) / Math.PI);
+  hud.scope({
+    k: scopeK,
+    x,
+    y,
+    rect: viewRect,
+    // The ring on screen: as wide as the shot's reach to the side at this zoom.
+    ring: (Math.tan(cone) / Math.tan((camera.fov * Math.PI) / 360)) * (viewRect.height / 2),
+    steady,
+    onTarget: !!aim && loaded,
+    range: range < 0 ? "--- m" : `${Math.round(range)} m`,
+    tilt: deg > 0 ? `UP ${deg}°` : deg < 0 ? `DOWN ${-deg}°` : "LEVEL",
+    turret: turretLocked(me) ? "TURRET LOCKED: TAP SALVO!" : "",
+    text,
+  });
+  if (aim && !(me.lockTarget >= 0 && me.lockHoldT > 0)) {
+    projected.set(aim.target.x, aim.target.y + 0.9, aim.target.z).project(camera);
+    if (projected.z <= 1) {
+      hud.lockOn({
+        x: viewRect.left + (projected.x * 0.5 + 0.5) * viewRect.width,
+        y: viewRect.top + (-projected.y * 0.5 + 0.5) * viewRect.height,
+        progress: 1,
+        locked: loaded,
+        label: loaded ? "ON TARGET" : "RELOADING",
+      });
+    }
+  }
+}
+/** On another phone: how long FIRE has been held on the Tank Turtle's cannon (the host keeps the real count). */
+let guestScopeT = 0;
+/** Whether the sniper view was up last frame (for the click in and out). */
+let wasScoped = false;
 const warnedFires = new Set<number>();
 const threatList: Array<{ x: number; y: number; angle: number }> = [];
 const landRings: THREE.Mesh[] = [];
-const landRingMat = new THREE.MeshBasicMaterial({ color: "#ff4f5e", transparent: true, opacity: 0.6, depthWrite: false, fog: false });
+const landRingMat = decal(new THREE.MeshBasicMaterial({ color: "#ff4f5e", transparent: true, opacity: 0.6, depthWrite: false, fog: false }));
 const projected = new THREE.Vector3();
 
 function updateThreats(t: number): void {
@@ -4022,7 +4580,7 @@ function updateCoach(): void {
 /** Your buttons' names for the tips, with the key or pad button when you're using one. */
 function coachNames(me: Player): ButtonNames {
   const ability = me.def.ability;
-  const special = ability === "trunk" ? "TRUNK" : ability === "roar" ? "ROAR" : ability === "escort" ? "ESCORT" : ability === "healflag" ? "HEAL FLAG" : "Your special";
+  const special = ability === "trunk" ? "TRUNK" : ability === "roar" ? "ROAR" : ability === "escort" ? "ESCORT" : ability === "healflag" ? "HEAL FLAG" : ability === "aaturret" ? "TURRET" : "Your special";
   const tag = (a: Action, name: string) => {
     const d = controls.device;
     const code = d === "pad" ? padBinds()[a][0] : d === "keys" ? keyBinds()[a][0] : undefined;
@@ -4033,12 +4591,12 @@ function coachNames(me: Player): ButtonNames {
     item: tag("item", "ITEM"),
     special: tag("special", special),
     jump: tag("jump", me.def.special === "jetmissile" ? "MISSILE" : me.def.cls === "air" ? "BOMB" : "JUMP"),
-    dive: tag("dive", "DIVE"),
+    dive: tag("dive", me.def.smoke ? "SMOKE" : me.def.blade ? "BLADE" : "DIVE"),
   };
 }
 /** What your attack button says, for the "fire" tip. */
 function fireName(animal: string): string {
-  return animal === "lion" ? "SHOTGUN" : animal === "wolf" ? "SMG" : animal === "mammoth" ? "BASH" : animal === "raven" ? "MINIGUN" : "FIRE";
+  return animal === "lion" ? "SHOTGUN" : animal === "wolf" ? "SMG" : animal === "mammoth" ? "BASH" : animal === "raven" ? "MINIGUN" : animal === "turtle" ? "SNIPE" : "FIRE";
 }
 
 // ---- The golden acorn: each world's secret (see secret.ts). ----
@@ -5265,6 +5823,20 @@ function clampInt(v: number, lo: number, hi: number): number {
   renderer,
   look,
   bentCull,
+  /** The ?perf overlay's per-part frame times (null without ?perf). */
+  phases: clock,
+  /**
+   * Runs the match on by `seconds` at once (no effects or sounds for those steps), for probes that need a moment
+   * well into a match, such as a big Conquest fight. `cpu` hands your animal to the computer first, so the camera
+   * goes where the fighting is.
+   */
+  advance(seconds: number, cpu = false) {
+    if (cpu) match.players[match.localPlayerId].cpu = true;
+    for (let i = 0; i < Math.round(seconds / STEP) && !match.over; i++) {
+      snapshot();
+      step(match, NO_INPUT);
+    }
+  },
 };
 
 function loadAnimal(): string {

@@ -47,7 +47,7 @@ const KEYFRAME_EVERY = 40;
 
 const SNAP_MAGIC = 0x4650; // "FP"
 /** v2: v1.1 bigger maps (5 Conquest points, Horde center base); older peers reject cleanly. */
-const SNAP_VER = 3;
+const SNAP_VER = 4;
 const CKPT_MAGIC = 0x4643; // "FC"
 /** v3: v1.1 bigger maps. A v2 save holds positions on the old islands, so it is refused (fresh match) rather than loaded. */
 const CKPT_VER = 3;
@@ -61,7 +61,7 @@ const INTENTS: readonly BotIntent[] = ["auto", "push", "flank", "defend", "hunt"
 const JOBS = ["raid", "guard", "hunt", "escort", "save", "support"] as const;
 const ROLES = ["attack", "defend", "medic"] as const;
 const CONQUEST_ROLES = ["defender", "pusher", "flanker", "medic"] as const;
-const FIRE_STYLES = ["", "smg", "pellet", "shotgun", "trunk", "tower", "minirocket", "healbomb", "tracer", "jetmissile"] as const;
+const FIRE_STYLES = ["", "smg", "pellet", "shotgun", "trunk", "tower", "minirocket", "healbomb", "tracer", "jetmissile", "sniper"] as const;
 
 const clampI16 = (v: number): number => (v < -32768 ? -32768 : v > 32767 ? 32767 : v | 0);
 const clampU16 = (v: number): number => (v < 0 ? 0 : v > 65535 ? 65535 : v | 0);
@@ -386,6 +386,19 @@ function writeMeRecord(w: BinWriter, p: Player): void {
   w.i16(p.healTarget);
   w.u16(Math.round(p.healTick * 100));
   w.u8(p.diveWasHeld ? 1 : 0);
+  // Missile locks (the Jet Raven's and the Tank Turtle turret's) and the rest of the Tank Turtle (v4).
+  w.i16(p.lockTarget);
+  w.u16(Math.round(Math.min(600, p.lockT) * 100));
+  w.u16(Math.round(Math.min(600, p.lockHoldT) * 100));
+  w.u16(Math.round(Math.min(600, p.scopeT) * 100));
+  w.u8(p.snipeQueued ? 1 : 0);
+  w.i16(Math.round(p.aimPitch * 1000));
+  w.u16(Math.round(Math.min(600, p.smokeT) * 100));
+  w.f32(p.smokeX);
+  w.f32(p.smokeZ);
+  w.u8(p.aaShots);
+  w.u8(Math.round(p.aaUp * 100));
+  w.u16(Math.round(Math.min(600, p.aaGap) * 100));
 }
 
 function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
@@ -449,6 +462,18 @@ function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
   const healTarget = r.i16();
   const healTick = r.u16() / 100;
   const diveWasHeld = r.u8() !== 0;
+  const lockTarget = r.i16();
+  const lockT = r.u16() / 100;
+  const lockHoldT = r.u16() / 100;
+  const scopeT = r.u16() / 100;
+  const snipeQueued = r.u8() !== 0;
+  const aimPitch = r.i16() / 1000;
+  const smokeT = r.u16() / 100;
+  const smokeX = r.f32();
+  const smokeZ = r.f32();
+  const aaShots = r.u8();
+  const aaUp = r.u8() / 100;
+  const aaGap = r.u16() / 100;
   return {
     x,
     y,
@@ -514,6 +539,18 @@ function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
     healTarget,
     healTick,
     diveWasHeld,
+    lockTarget,
+    lockT,
+    lockHoldT,
+    scopeT,
+    snipeQueued,
+    aimPitch,
+    smokeT,
+    smokeX,
+    smokeZ,
+    aaShots,
+    aaUp,
+    aaGap,
   };
 }
 
@@ -644,6 +681,8 @@ export function encodeBinarySnap(
         // Bit 5: score
         if ((cur[9] >>> 8) !== (lastP[off + 9] >>> 8)) mask |= 32;
       }
+      // Bit 7: the state bits run past 16 (the Tank Turtle's), so a third byte of them follows.
+      if (mask & 4 && cur[6] > 0xffff) mask |= 128;
       if (mask !== 0) {
         // Outer horizon (65-105 m): purely kinematic motion updates at 10 Hz (alternating ticks) unless carrying or state changed.
         const dist2 = dx * dx + dz * dz;
@@ -715,7 +754,8 @@ export function encodeBinarySnap(
       w.i16(nearData[o + 1]); // y*64
       w.i8(Math.round(nearData[o + 5] / 16)); // vy*4
     }
-    if (mask & 4) w.u16(nearData[o + 6]); // bits
+    if (mask & 4) w.u16(nearData[o + 6] & 0xffff); // bits
+    if (mask & 128) w.u8(nearData[o + 6] >>> 16); // bits 16-23
     if (mask & 8) {
       const pack7 = nearData[o + 7];
       w.i8((pack7 & 0xff) - 128); // carrying (-1..127)
@@ -863,8 +903,9 @@ export function encodeBinarySnap(
         (f.confetti ? 4 : 0) |
         (f.skidding ? 8 : 0) |
         (f.healCluster ? 16 : 0) |
-        (f.style === "minirocket" ? 32 : 0) |
-        (f.style === "tracer" ? 64 : 0) |
+        // A Tank Turtle's sniper round is the one shot with both of these (no other shot has both).
+        (f.style === "minirocket" || f.style === "sniper" ? 32 : 0) |
+        (f.style === "tracer" || f.style === "sniper" ? 64 : 0) |
         (f.style === "jetmissile" ? 128 : 0),
     );
     w.i16(Math.round(f.x * 32));
@@ -1177,7 +1218,8 @@ export function decodeBinarySnap(buf: Uint8Array, prev: Snap | null): Snap | nul
       }
     }
     if (mask & 4) {
-      const bits = r.u16();
+      let bits = r.u16();
+      if (mask & 128) bits |= r.u8() << 16;
       if (valid) P[o + 6] = bits;
     }
     if (mask & 8) {

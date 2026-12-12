@@ -23,10 +23,10 @@ export const STYLE_NAMES: Record<Style, string> = {
 };
 
 /** Signature primary weapon kit (defaults to classic firecracker if omitted). */
-export type PrimaryWeapon = "firecracker" | "bash" | "shotgun" | "smg" | "minigun";
+export type PrimaryWeapon = "firecracker" | "bash" | "shotgun" | "smg" | "minigun" | "sniper";
 
 /** Signature secondary ability on Special button (Q / F / HUD button). */
-export type KitAbility = "trunk" | "roar" | "escort" | "healflag";
+export type KitAbility = "trunk" | "roar" | "escort" | "healflag" | "aaturret";
 
 export interface AnimalDef {
   id: string;
@@ -65,6 +65,21 @@ export interface AnimalDef {
   ability?: KitAbility;
   /** True only for the Axolotl: the exclusive medic able to plant respawn flags and revive rides. */
   medic?: boolean;
+  /**
+   * A helicopter (the Axolotl's rescue chopper): it flies like one rather than like a plane. It hovers when let go,
+   * flies forward and back, spins round on the spot, drifts a little through its turns and holds its height until
+   * told to rise or sink (see isHeli).
+   */
+  heli?: boolean;
+  /** Extra hearts over everyone's (the Mammoth's and the Tank Turtle's armor). */
+  armor?: number;
+  /**
+   * A bulldozer blade (the Mammoth's): held up on BLADE (the Dive slot) it shields the front, and the bash rams with
+   * it (see tune.blade* in sim.ts).
+   */
+  blade?: boolean;
+  /** Its Dive button lays a smoke screen that breaks missile locks (the Tank Turtle). */
+  smoke?: boolean;
 }
 
 const BASE = {
@@ -152,18 +167,20 @@ export const ANIMALS: Record<string, AnimalDef> = {
   mammoth: animal({
     id: "mammoth",
     style: "guardian",
-    name: "Skate Mammoth",
+    name: "Dozer Mammoth",
     cls: "land",
     landSpeed: 13.5,
     waterSpeed: 5,
     airSpeed: 9,
     turnRate: 2.9,
     jumpSpeed: 8,
-    toughness: 0.45,
-    iceGrip: 4,
+    toughness: 0.35,
+    iceGrip: 6,
+    armor: 1,
+    blade: true,
     weapon: "bash",
     ability: "trunk",
-    perk: "Full tank: 2-heart forward bash & stunning trunk cannon",
+    perk: "Toughest tank: 4 hearts, blade shield, stunning ram & trunk cannon",
   }),
   wolf: animal({
     id: "wolf",
@@ -276,6 +293,7 @@ export const ANIMALS: Record<string, AnimalDef> = {
     special: "healbeam",
     ability: "healflag",
     medic: true,
+    heli: true,
     perk: "Only medic! Hold-to-heal beam, 16m heal flag & cluster heal bomb",
   }),
   raven: animal({
@@ -293,6 +311,26 @@ export const ANIMALS: Record<string, AnimalDef> = {
     special: "jetmissile",
     perk: "Stealth jet: confetti minigun & lock-on missile",
   }),
+  turtle: animal({
+    id: "turtle",
+    style: "hunter",
+    name: "Tank Turtle",
+    cls: "land",
+    // About 15% slower than the other land riders (they average about 15 m/s on land), and slow in water too.
+    landSpeed: 13,
+    waterSpeed: 3.8,
+    airSpeed: 8,
+    turnRate: 2.5,
+    jumpSpeed: 7.5,
+    floatTime: 0.4,
+    toughness: 0.5,
+    iceGrip: 5,
+    weapon: "sniper",
+    ability: "aaturret",
+    armor: 1,
+    smoke: true,
+    perk: "4 hearts: stop & snipe, smoke screen, anti-air missile turret",
+  }),
 };
 
 export const ANIMAL_IDS = Object.keys(ANIMALS);
@@ -305,6 +343,11 @@ export function isMedicAnimal(id: string): boolean {
 /** Flyers are always in the air: the stick steers and sets the speed, Jump drops a bomb and Throw fires the confetti gun. */
 export function flies(def: AnimalDef): boolean {
   return def.cls === "air";
+}
+
+/** Helicopters: flyers that hover, turn on the spot and fly forward or back as asked, rather than always onward. */
+export function isHeli(def: AnimalDef): boolean {
+  return def.cls === "air" && !!def.heli;
 }
 
 /** Planes boost (hold BOOST): every flyer but the Heli Axolotl, a helicopter. */

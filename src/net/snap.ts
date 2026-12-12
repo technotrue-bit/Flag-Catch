@@ -81,6 +81,8 @@ export interface Snap {
   me?: Partial<Record<MeKey, unknown>>;
 }
 
+/** A stand-in for "held a moment", for an aiming flag sent as one bit. */
+const STEP_SHOWN = 0.05;
 const r2 = (v: number) => Math.round(v * 100) / 100;
 const r1 = (v: number) => Math.round(v * 10) / 10;
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
@@ -99,7 +101,11 @@ export function playerBits(p: Player): number {
     (p.reviveT > 0 ? 512 : 0) |
     (p.crownBuffT > 0 ? 1024 : 0) |
     (p.glideDiveT > 0 ? 2048 : 0) |
-    (p.boostOn ? 4096 : 0)
+    (p.boostOn ? 4096 : 0) |
+    (p.bladeOn ? 8192 : 0) |
+    (p.scopeT > 0 || p.snipeQueued ? 16384 : 0) |
+    (p.aaShots > 0 ? 32768 : 0) |
+    (p.smokeT > 0 ? 65536 : 0)
   );
 }
 
@@ -145,7 +151,7 @@ export function encodeSnap(m: Match): Snap {
       r2(f.vx),
       r2(f.vy),
       r2(f.vz),
-      (f.bomb ? 1 : 0) | (f.confetti ? 2 : 0) | (f.skidding ? 4 : 0) | (f.healCluster ? 8 : 0) | (f.style === "minirocket" ? 16 : 0) | (f.style === "tracer" ? 32 : 0) | (f.style === "jetmissile" ? 64 : 0),
+      (f.bomb ? 1 : 0) | (f.confetti ? 2 : 0) | (f.skidding ? 4 : 0) | (f.healCluster ? 8 : 0) | (f.style === "minirocket" || f.style === "sniper" ? 16 : 0) | (f.style === "tracer" || f.style === "sniper" ? 32 : 0) | (f.style === "jetmissile" ? 64 : 0),
       f.homing ?? -1,
       f.seek ?? -1,
       r2(f.life),
@@ -292,6 +298,15 @@ export const ME_KEYS = [
   "lockTarget",
   "lockT",
   "lockHoldT",
+  "scopeT",
+  "snipeQueued",
+  "aimPitch",
+  "smokeT",
+  "smokeX",
+  "smokeZ",
+  "aaShots",
+  "aaUp",
+  "aaGap",
 ] as const satisfies ReadonlyArray<keyof Player>;
 export type MeKey = (typeof ME_KEYS)[number];
 
@@ -369,6 +384,17 @@ export function applySnap(local: Match, a: Snap, b: Snap, k: number, skip = -1):
     p.crownBuffT = (bits & 1024) !== 0 ? Math.max(p.crownBuffT, 0.3) : 0;
     p.glideDiveT = (bits & 2048) !== 0 ? Math.max(p.glideDiveT, 0.3) : 0;
     p.boostOn = (bits & 4096) !== 0;
+    p.bladeOn = (bits & 8192) !== 0;
+    // Tank Turtle: aiming, turret up, and a smoke screen laid where it stood when it first showed.
+    p.scopeT = (bits & 16384) !== 0 ? Math.max(p.scopeT, STEP_SHOWN) : 0;
+    p.aaShots = (bits & 32768) !== 0 ? Math.max(p.aaShots, 1) : 0;
+    if ((bits & 65536) !== 0) {
+      if (p.smokeT <= 0) {
+        p.smokeX = p.x;
+        p.smokeZ = p.z;
+      }
+      p.smokeT = Math.max(p.smokeT, 0.3);
+    } else p.smokeT = 0;
     p.healTarget = -1;
     p.carrying = B[o + 7];
     p.stun = B[o + 8];
@@ -428,7 +454,7 @@ export function applySnap(local: Match, a: Snap, b: Snap, k: number, skip = -1):
       confetti: (bits & 2) !== 0,
       skidding: (bits & 4) !== 0,
       healCluster: (bits & 8) !== 0,
-      style: (bits & 8) !== 0 ? "healbomb" : (bits & 16) !== 0 ? "minirocket" : (bits & 32) !== 0 ? "tracer" : (bits & 64) !== 0 ? "jetmissile" : undefined,
+      style: (bits & 8) !== 0 ? "healbomb" : (bits & 48) === 48 ? "sniper" : (bits & 16) !== 0 ? "minirocket" : (bits & 32) !== 0 ? "tracer" : (bits & 64) !== 0 ? "jetmissile" : undefined,
       homing: B[o + 10] >= 0 ? B[o + 10] : -1,
       seek: B[o + 11] >= 0 ? B[o + 11] : undefined,
       life: B[o + 12],

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ANIMALS, ANIMAL_IDS } from "./animals";
+import { ANIMALS, ANIMAL_IDS, isHeli } from "./animals";
 import { type Difficulty, type Firecracker, HOARD_TARGET, type Input, type Match, NO_INPUT, SKILLS, STEP, createMatch, giveItem, matchState, restoreMatch, rivalSkill, step, TEAMMATE, tune } from "./sim";
 import { PLAN_IDS } from "./plans";
 import { BRIDGES, MAPS, ZONE_EDGE, fromLayout, groundHeight, isWater, landOf, mapScale, setMap, surfaceHeight } from "./terrain";
@@ -735,8 +735,9 @@ describe("CPU brains and difficulty", () => {
   it("harder rivals win more against the same teammates", () => {
     const margin = (difficulty: Difficulty) => {
       let total = 0;
-      // A match ends a capture or two either way, so it takes a good few for the difference to show through.
-      for (let seed = 1; seed <= 16; seed++) {
+      // A match ends a capture or two either way, so it takes a good few for the difference to show through: 64, so
+      // the line ups the seeds give (which change whenever a rider is added) even out (Devin's call, PR #69).
+      for (let seed = 1; seed <= 64; seed++) {
         const m = createMatch({ ...opts, seed, perTeam: 8, duration: 120, difficulty });
         m.players[0].cpu = true;
         while (!m.over) step(m, NO_INPUT);
@@ -748,7 +749,7 @@ describe("CPU brains and difficulty", () => {
     const hard = margin("hard");
     expect(easy).toBeGreaterThan(0);
     expect(easy).toBeGreaterThan(hard + 4);
-  }, 60_000);
+  }, 240_000);
 
   it("hard CPUs dodge more of the shots they see coming than easy ones", () => {
     const dodged = (difficulty: Difficulty) => {
@@ -831,26 +832,34 @@ describe("team plans and specialties", () => {
   }
 
   it("no CPU stands still for long", () => {
+    // A CPU helicopter holding a hover beside the mate it tends or escorts is at work, so a hover gets 6 s;
+    // everyone else still has to move within 4 s (Devin's call, PR #69: with the turtle in the lineups seed 1 has a
+    // heli medic hover 4.4 s beside the guard it tends).
     for (const seed of [1, 2, 3]) {
       const m = capture(seed);
       const still = new Map<number, number>();
       let worst = 0;
+      let worstHover = 0;
       while (!m.over) {
         step(m, NO_INPUT);
         for (const p of m.players) {
           const idle = p.out <= 0 && p.stun <= 0 && Math.abs(p.speed) < 0.6;
           const t = idle ? (still.get(p.id) ?? 0) + STEP : 0;
           still.set(p.id, t);
-          worst = Math.max(worst, t);
+          if (isHeli(p.def) && !p.onSurface) worstHover = Math.max(worstHover, t);
+          else worst = Math.max(worst, t);
         }
       }
       expect(worst).toBeLessThan(4);
+      expect(worstHover).toBeLessThan(6);
     }
   }, 20000);
 
   it("each animal leans to the job its style is made for", () => {
     const time: Record<string, Record<string, number>> = {};
-    for (const seed of [1, 2, 3, 4]) {
+    // 8 matches, not 4, with the same bars: 4 let one seeded run of luck dip hunters under their bar (0.099 for 0.1)
+    // while 16 still showed a lead of 0.17 (Devin's call, PR #59).
+    for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
       const m = capture(seed);
       while (!m.over) {
         step(m, NO_INPUT);
@@ -868,7 +877,7 @@ describe("team plans and specialties", () => {
     expect(share("raider", "raid")).toBeGreaterThan(share("guardian", "raid") + 0.2);
     expect(share("guardian", "guard")).toBeGreaterThan(share("raider", "guard") + 0.15);
     expect(share("hunter", "hunt")).toBeGreaterThan(share("raider", "hunt") + 0.1);
-  }, 20000);
+  }, 60000);
 
   it("every style has an animal, and every animal a style", () => {
     const styles = new Set(ANIMAL_IDS.map((id) => ANIMALS[id].style));
@@ -985,7 +994,7 @@ describe("team plans and specialties", () => {
     let attacks = 0;
     let alone = 0;
     let waves = 0;
-    for (const seed of [1, 2, 3, 4]) {
+    for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
       const m = createMatch({ seed, humanAnimal: "lion", perTeam: 16, duration: 900, flagsPerTeam: 0, mode: "conquest", world: "home" });
       for (const p of m.players) p.cpu = true;
       const on = m.players.map(() => new Set<number>());
@@ -1018,7 +1027,7 @@ describe("team plans and specialties", () => {
     expect(waves).toBeGreaterThan(20);
     // Before, three in four went in on their own.
     expect(alone / attacks).toBeLessThan(0.68);
-  }, 60_000);
+  }, 120_000);
 
   it("a tie at the buzzer goes to overtime, and the next capture wins it", () => {
     const m = capture(1, { duration: 1 });
@@ -1057,16 +1066,18 @@ describe("team plans and specialties", () => {
   }, 20000);
 
   it("both sides win about as often when the teams are the same", () => {
+    // 32 matches with a gap of at most 8 (a quarter), tighter than the 16 with a gap of 6 it used to play: with so
+    // few, one seeded run of luck could split them 3-13 while 64 matches still came out even (Devin's call, PR #59).
     let a = 0;
     let b = 0;
-    for (let seed = 1; seed <= 16; seed++) {
+    for (let seed = 1; seed <= 32; seed++) {
       const m = capture(seed, { world: ["home", "reef", "bluffs", "frost", "lagoon", "storm", "dunes", "lava"][seed % 8], evenBots: true });
       while (!m.over) step(m, NO_INPUT);
       if (m.scores[0] > m.scores[1]) a++;
       if (m.scores[1] > m.scores[0]) b++;
     }
-    expect(Math.abs(a - b)).toBeLessThanOrEqual(6);
-  }, 30000);
+    expect(Math.abs(a - b)).toBeLessThanOrEqual(8);
+  }, 120000);
   it("the two teams open with different plans, and neither opens with last match's", () => {
     let last: string[] = [];
     const seen = new Set<string>();

@@ -15,6 +15,7 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
+import { isPhone } from "./device";
 import type { Graphics } from "./settings";
 
 /** What the scenery builds at a Graphics level. */
@@ -56,11 +57,25 @@ export function sceneryFor(level: Graphics): Scenery {
 }
 
 /** The sharpest pixel ratio each level draws at, before the frame rate safety net. */
-export function maxPixelRatio(level: Graphics, device: number): number {
+export function maxPixelRatio(level: Graphics, device: number, phone = false): number {
   const d = device || 1;
   // High spends its time on shadows and glow, not on more pixels than Normal:
   // every full screen pass costs as much again at each step of sharpness.
-  return level === "low" ? 1 : Math.min(2, d);
+  // A phone is capped at 1.5: a 3x screen drawn at 2x is 78% more pixels than
+  // at 1.5, which is most of the heat, and at that density the eye can't tell.
+  return level === "low" ? 1 : Math.min(phone ? PHONE_MAX_RATIO : 2, d);
+}
+
+/** The sharpest a phone draws, before the frame rate safety net. */
+export const PHONE_MAX_RATIO = 1.5;
+
+/**
+ * Whether the canvas itself asks for multisampling. High draws into its own
+ * multisampled target and finishes with one flat pass, so on a dense phone the
+ * canvas's own multisampling is paid for every frame and never used.
+ */
+export function wantsCanvasAA(level: Graphics, phone: boolean, device: number): boolean {
+  return !(level === "high" && phone && device >= 2);
 }
 
 /**
@@ -213,7 +228,7 @@ export function createLook(renderer: THREE.WebGLRenderer): Look {
         renderPass = null;
         bloom = null;
       }
-      return maxPixelRatio(next, window.devicePixelRatio);
+      return maxPixelRatio(next, window.devicePixelRatio, isPhone());
     },
     setSize(w, h) {
       composer?.setSize(w, h);

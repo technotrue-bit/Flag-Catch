@@ -83,7 +83,11 @@ describe("Flag Pop v0.5 mechanics", () => {
     }
     expect(ANIMALS.goldfish.landSpeed).toBeLessThanOrEqual(7.0);
     expect(ANIMALS.frog.landSpeed).toBeLessThanOrEqual(7.0);
-    expect(landMin).toBeGreaterThanOrEqual(13.5);
+    // Every land rider keeps a quick pace, but for the Tank Turtle: Devin asked for it to be slower than the rest.
+    expect(landMin).toBe(ANIMALS.turtle.landSpeed);
+    const quickMin = Math.min(...Object.values(ANIMALS).filter((a) => a.cls === "land" && a.id !== "turtle").map((a) => a.landSpeed));
+    expect(quickMin).toBeGreaterThanOrEqual(13.5);
+    expect(ANIMALS.turtle.landSpeed).toBeLessThan(quickMin);
 
     // Timed jump-taps on landing chain a 1st and bigger 2nd hop boost.
     const m = createMatch({ ...BASE_OPTS, humanAnimal: "frog", perTeam: 1 });
@@ -226,7 +230,7 @@ describe("Flag Pop v0.5 mechanics", () => {
 });
 
 describe("Flag Pop v0.5 character kits", () => {
-  it("Mammoth is a full tank with no dynamite: 2-heart Forward Bash (3s cd) and stunning Trunk Cannon", () => {
+  it("Mammoth is a full tank with no dynamite: 2-heart Forward Bash on a short recharge and stunning Trunk Cannon", () => {
     expect(ANIMALS.mammoth.weapon).toBe("bash");
     expect(ANIMALS.mammoth.ability).toBe("trunk");
 
@@ -243,7 +247,7 @@ describe("Flag Pop v0.5 character kits", () => {
     // Primary attack triggers Forward Bash (no dynamite projectile spawned)
     step(m, { ...NO_INPUT, throwPressed: true });
     expect(m.fires.length).toBe(0);
-    expect(foe.hp).toBe(tune.maxHits - 2);
+    expect(foe.hp).toBe(foe.maxHp - 2);
     expect(mam.throwCd).toBeCloseTo(tune.bashCooldown, 1);
     expect(m.events.some((e) => e.kind === "bash")).toBe(true);
 
@@ -254,6 +258,131 @@ describe("Flag Pop v0.5 character kits", () => {
     step(m, { ...NO_INPUT, special: true });
     expect(foe.stun).toBeGreaterThan(1.0);
     expect(m.events.some((e) => e.kind === "trunk")).toBe(true);
+  });
+
+  it("Dozer Mammoth is the toughest tank: 4 hearts, a ram that leaves rivals dazed, and a blade shield that only covers its front", () => {
+    const m = createMatch({ ...BASE_OPTS, humanAnimal: "mammoth", perTeam: 2 });
+    const mam = m.players[0];
+    const foe = m.players.find((p) => p.team !== mam.team)!;
+    freezeAllExcept(m, [mam.id, foe.id]);
+    mam.cpu = false;
+    foe.cpu = false;
+    setAnimal(foe, "lion");
+    expect(mam.maxHp).toBe(tune.maxHits + 1);
+    expect(mam.hp).toBe(mam.maxHp);
+    expect(foe.maxHp).toBe(tune.maxHits);
+
+    // The ram: 2 hearts, and the rival it doesn't knock out is left dazed.
+    placeDry(mam, 0, 10);
+    placeDry(foe, 0, 13);
+    mam.heading = 0;
+    step(m, { ...NO_INPUT, throwPressed: true });
+    expect(foe.hp).toBe(tune.maxHits - 2);
+    expect(foe.stun).toBeGreaterThanOrEqual(tune.bashStun - 0.05);
+
+    // Blade up, facing the lion: its shotgun blast is stopped by the wall, which takes the hit.
+    const blast = (mamHeading: number) => {
+      placeDry(mam, 0, 10);
+      placeDry(foe, 0, 14);
+      foe.stun = 0;
+      foe.throwCd = 0;
+      mam.heading = mamHeading;
+      foe.heading = Math.PI;
+      mam.hp = mam.maxHp;
+      mam.shieldT = 0;
+      mam.bladeHp = tune.bladeHp;
+      mam.bladeBroken = false;
+      // One step to raise it, one to fire into it.
+      step(m, { ...NO_INPUT, dive: true });
+      step(m, { ...NO_INPUT, dive: true }, (p) => (p.id === foe.id ? { ...NO_INPUT, throwPressed: true } : NO_INPUT));
+    };
+    blast(0);
+    expect(mam.bladeOn).toBe(true);
+    expect(mam.hp).toBe(mam.maxHp);
+    expect(mam.bladeHp).toBe(tune.bladeHp - 1.5);
+    expect(m.events.some((e) => e.kind === "block" && e.player === mam.id)).toBe(true);
+    // Facing away, the same blast hits: the blade only covers the front.
+    blast(Math.PI);
+    expect(mam.hp).toBeLessThan(mam.maxHp);
+    // Side on, too.
+    blast(Math.PI / 2);
+    expect(mam.hp).toBeLessThan(mam.maxHp);
+  });
+
+  it("Dozer Mammoth's blade wall covers teammates behind it, takes 3 hearts before it breaks, and mends 10s after the last hit", () => {
+    const m = createMatch({ ...BASE_OPTS, humanAnimal: "mammoth", perTeam: 3 });
+    const mam = m.players[0];
+    const mate = m.players.find((p) => p.team === mam.team && p.id !== mam.id)!;
+    const foe = m.players.find((p) => p.team !== mam.team)!;
+    freezeAllExcept(m, [mam.id, mate.id, foe.id]);
+    for (const p of [mam, mate, foe]) p.cpu = false;
+    setAnimal(mate, "lion");
+    setAnimal(foe, "lion");
+    const others = (fire: boolean) => (p: { id: number }) => (p.id === foe.id && fire ? { ...NO_INPUT, throwPressed: true } : NO_INPUT);
+    const shoot = (mateX: number) => {
+      placeDry(mam, 0, 10);
+      placeDry(mate, mateX, 9);
+      placeDry(foe, 0, 17);
+      mam.heading = 0;
+      foe.heading = Math.PI;
+      foe.throwCd = 0;
+      mate.hp = mate.maxHp;
+      step(m, { ...NO_INPUT, dive: true }, others(false));
+      step(m, { ...NO_INPUT, dive: true }, others(true));
+    };
+    // A teammate tucked in behind the wall, off to one side of the dozer, is covered.
+    shoot(1.6);
+    expect(mate.hp).toBe(mate.maxHp);
+    expect(mam.hp).toBe(mam.maxHp);
+    expect(mam.bladeHp).toBeLessThan(tune.bladeHp);
+    // Damaged but standing: 10 s after the last hit it's whole again.
+    for (let i = 0; i < Math.round((tune.bladeRegen - 0.5) / STEP); i++) step(m, NO_INPUT, others(false));
+    expect(mam.bladeHp).toBeLessThan(tune.bladeHp);
+    for (let i = 0; i < Math.round(1 / STEP); i++) step(m, NO_INPUT, others(false));
+    expect(mam.bladeHp).toBe(tune.bladeHp);
+    // One out past the wall's end isn't.
+    shoot(tune.bladeWide / 2 + 3);
+    expect(mate.hp).toBeLessThan(mate.maxHp);
+
+    // A shot flying in is stopped at the wall, and three hearts of hits break it.
+    mam.bladeHp = tune.bladeHp;
+    mam.bladeBroken = false;
+    mam.bladeMendT = 0;
+    placeDry(mam, 0, 10);
+    mam.heading = 0;
+    step(m, { ...NO_INPUT, dive: true }, others(false));
+    for (let k = 0; k < 3; k++) {
+      m.fires.push({ id: m.nextFireId++, owner: foe.id, team: foe.team, x: 0, y: mam.y + 1, z: 16, vx: 0, vy: 0, vz: -30, skidding: false, life: 1, bomb: false, confetti: true, damage: 1 });
+      for (let i = 0; i < 20; i++) step(m, { ...NO_INPUT, dive: true }, others(false));
+    }
+    expect(mam.hp).toBe(mam.maxHp);
+    expect(mam.bladeBroken).toBe(true);
+    expect(mam.bladeOn).toBe(false);
+    // Broken, it stays down even held, until it mends.
+    for (let i = 0; i < Math.round((tune.bladeRegen - 0.5) / STEP); i++) step(m, { ...NO_INPUT, dive: true }, others(false));
+    expect(mam.bladeOn).toBe(false);
+    for (let i = 0; i < Math.round(1 / STEP); i++) step(m, { ...NO_INPUT, dive: true }, others(false));
+    expect(mam.bladeOn).toBe(true);
+    expect(mam.bladeHp).toBe(tune.bladeHp);
+  });
+
+  it("Dozer Mammoth's blade stays up as long as it's held, and slows it while up", () => {
+    const m = createMatch({ ...BASE_OPTS, humanAnimal: "mammoth", perTeam: 1 });
+    const mam = m.players[0];
+    freezeAllExcept(m, [mam.id]);
+    mam.cpu = false;
+    for (let i = 0; i < Math.round(20 / STEP); i++) step(m, { ...NO_INPUT, dive: true });
+    expect(mam.bladeOn).toBe(true);
+    step(m, NO_INPUT);
+    expect(mam.bladeOn).toBe(false);
+    // Driving flat out with the blade up is a crawl next to without.
+    const speedWith = (blade: boolean) => {
+      placeDry(mam, 0, 10);
+      mam.heading = 0;
+      for (let i = 0; i < 60; i++) step(m, { ...NO_INPUT, dirX: 0, dirZ: 1, dive: blade });
+      return mam.speed;
+    };
+    expect(speedWith(true)).toBeLessThan(speedWith(false) * 0.8);
   });
 
   it("Lion Confetti Shotgun deals 1.5 close, 1.0 mid, 0.5 far, and Roar stuns enemies 1s + buffs teammates 1.5x for 2s", () => {

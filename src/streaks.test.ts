@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ANIMALS } from "./animals";
-import { type Input, type Match, NO_INPUT, STEP, createMatch, giveItem, step, tune } from "./sim";
+import { type Input, type Match, NO_INPUT, STEP, createMatch, giveItem, setAnimal, step, tune } from "./sim";
 import { surfaceHeight } from "./terrain";
 import { shortName, streakTitle } from "./streaks";
 
@@ -119,6 +119,8 @@ describe("the Glide Fish's v1.0 kit", () => {
     expect(ANIMALS.flyfish.ability).toBe("escort");
     expect(tune.escortCooldown).toBe(90);
     const { m, me, foes } = setup(3, "flyfish");
+    // Named, so a new rider in the CPU line ups doesn't put a Lion here whose roar (they press Special too) stuns you.
+    foes.forEach((f, k) => setAnimal(f, ["panther", "bird", "panther"][k]));
     place(me, 0, 20);
     me.heading = Math.PI;
     foes.forEach((f, i) => place(f, -6 + i * 6, 12));

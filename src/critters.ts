@@ -27,6 +27,22 @@ export interface AnimalRig {
   tailRotor?: THREE.Object3D;
   /** The frog's spring: squashes as it lands. */
   pogo?: THREE.Object3D;
+  /** The Tank Turtle's anti-air pod: rises out of the shell and turns about while its turret is up. */
+  turret?: THREE.Object3D;
+  /** The Tank Turtle's sniper barrel: tilts up and down about its root as it aims. */
+  gun?: THREE.Object3D;
+  /**
+   * The Dozer Mammoth's bulldozer: the blade on its push arms (rotate x to raise it, move z to ram), the shield
+   * wall's center panel on its top edge (scale.y from 0 hidden to 1 up), the cleats along the top of each
+   * track (userData.side 1 left / -1 right; slide each along z by its track's travel modulo TREAD_GAP),
+   * and the tip of its exhaust stack.
+   */
+  blade?: THREE.Object3D;
+  bladeTop?: THREE.Object3D;
+  /** The wall's side wings, left (+x) then right: grow them out by scale x and y (0 hidden to 1 full). */
+  bladeWings?: THREE.Object3D[];
+  treads?: THREE.Object3D[];
+  exhaust?: THREE.Object3D;
   /** How it moves, for the animator. */
   style: "ride" | "fly" | "hop" | "swim";
   /** Where a carried flag rides. */
@@ -56,6 +72,11 @@ export interface AnimalRig {
 
 /** Animals with fur: they get a tuft on the head, and shell fur on High. */
 const FURRY = new Set(["lion", "mammoth", "wolf", "panther", "bat"]);
+
+/** Cleats on each run of a dozer track: how many, where the first sits and how far apart. */
+export const TREAD_GAP = 0.25;
+const TREAD_CLEATS = 7;
+const TREAD_FROM = -0.97;
 
 /** Morph target slots on AnimalRig.face. */
 export const FACE_BLINK = 0;
@@ -229,6 +250,13 @@ export function buildAnimal(id: string, team: string): AnimalRig {
     rotors: master.rotors?.length ? count("rotor", master.rotors.length) : undefined,
     tailRotor: master.tailRotor ? find("tailRotor") : undefined,
     pogo: master.pogo ? find("pogo") : undefined,
+    turret: master.turret ? find("turret") : undefined,
+    gun: master.gun ? find("gun") : undefined,
+    blade: master.blade ? find("blade") : undefined,
+    bladeTop: master.bladeTop ? find("bladeTop") : undefined,
+    bladeWings: master.bladeWings?.length ? count("bladeWing", master.bladeWings.length) : undefined,
+    treads: master.treads?.length ? count("tread", master.treads.length) : undefined,
+    exhaust: master.exhaust ? find("exhaust") : undefined,
     style: master.style,
     flagMount: find("flagMount"),
   };
@@ -246,6 +274,13 @@ function makeAnimal(id: string, team: string): AnimalRig {
   let tailRotor: THREE.Group | undefined;
   const flagMount = new THREE.Object3D();
   let pogo: THREE.Group | undefined;
+  let turret: THREE.Group | undefined;
+  let gun: THREE.Group | undefined;
+  let blade: THREE.Group | undefined;
+  let bladeTop: THREE.Group | undefined;
+  const bladeWings: THREE.Group[] = [];
+  const treads: THREE.Group[] = [];
+  const exhaust = new THREE.Object3D();
   let style: AnimalRig["style"] = "ride";
   const add = (...m: THREE.Object3D[]) => body.add(...m);
   const flap = (x: number, y: number, z: number, ...parts: THREE.Object3D[]) => {
@@ -440,40 +475,126 @@ function makeAnimal(id: string, team: string): AnimalRig {
       break;
     }
     case "mammoth": {
-      // Skateboard.
-      add(rbox("#e8455b", 1.3, 0.12, 2.6, 0, 0.34, 0, 0.06));
-      add(rbox(team, 0.3, 0.03, 2.4, 0, 0.41, 0, 0.01));
-      for (const [x, z] of [[-0.45, 0.95], [0.45, 0.95], [-0.45, -0.95], [0.45, -0.95]] as const) wheelAt(wheel(x, 0.17, z, 0.16, 0.16, "#ffd166"));
-      add(ball("#8a5a3b", 1.5, 1.35, 1.9, 0, 1.25, -0.1));
-      for (let k = 0; k < 4; k++) add(ball("#9d6b48", 0.55, 0.4, 0.55, Math.sin(k * 2.1) * 0.35, 1.85, -0.6 + k * 0.3));
-      for (const [x, z] of [[-0.45, 0.55], [0.45, 0.55], [-0.45, -0.7], [0.45, -0.7]] as const) {
-        add(limb("#7a4d33", 0.2, [x, 0.9, z], [x, 0.48, z]));
-        add(ball("#f4e6cf", 0.2, 0.1, 0.12, x, 0.42, z + 0.17, false));
-      }
-      add(limb("#7a4d33", 0.06, [0, 1.2, -1.0], [0, 0.9, -1.25]));
-      add(ball("#9d6b48", 0.22, 0.26, 0.22, 0, 0.86, -1.3));
-      head.position.set(0, 1.75, 0.85);
-      head.add(ball("#7a4d33", 1.15, 1.05, 0.95));
-      head.add(limb("#7a4d33", 0.14, [0, -0.15, 0.4], [0, -0.55, 0.55]));
-      head.add(limb("#7a4d33", 0.12, [0, -0.55, 0.55], [0, -0.75, 0.8]));
+      // A bulldozer: two crawler tracks, a yellow hull with the engine up front and an exhaust stack, an open seat,
+      // and the blade on two push arms. The Mammoth drives it in a team hard hat.
+      const YEL = "#f2b42c";
+      const DARK = "#3b3550";
       for (const s of [-1, 1]) {
-        head.add(limb(WHITE, 0.06, [s * 0.32, -0.32, 0.3], [s * 0.38, -0.45, 0.72]));
-        head.add(limb(WHITE, 0.05, [s * 0.38, -0.45, 0.72], [s * 0.32, -0.3, 0.95]));
+        const x = s * 0.8;
+        // The track's loop (the tread belt), with the cleats riding on it (see treads), guards over its ends.
+        add(rbox(TIRE, 0.38, 0.6, 2.4, x, 0.3, -0.05, 0.28));
+        add(rbox(YEL, 0.44, 0.08, 0.36, x, 0.66, 0.95, 0.03));
+        add(rbox(YEL, 0.44, 0.08, 0.34, x, 0.66, -1.09, 0.03));
+        // Road wheels on the outside of the belt.
+        for (const z of [-0.5, 0, 0.45]) add(cyl(METAL, 0.12, 0.05, s * 1.0, 0.2, z, 0, 0, Math.PI / 2, false));
+        // Drive sprocket (back) and idler (front) hubs. Their wheels are empty: they mark where the track meets the
+        // ground, for the spray and tracks it leaves (see spray.ts), and cost no draws; the cleats show it rolling.
+        for (const z of [-0.98, 0.88]) {
+          add(cyl(METAL, 0.19, 0.06, s * 1.0, 0.3, z, 0, 0, Math.PI / 2, false));
+          add(rbox("#fffdf6", 0.07, 0.24, 0.24, s * 1.02, 0.3, z, 0.04));
+          const w = new THREE.Group();
+          w.position.set(x, 0.3, z);
+          w.userData.radius = 0.3;
+          w.userData.tread = 0.38;
+          wheelAt(w);
+        }
+        // The cleats along the top of the belt: one draw a track, crawling round as it drives (see treads). The
+        // bottom of the belt lies on the ground, out of sight.
+        const g = new THREE.Group();
+        g.position.set(x, 0.6, 0);
+        for (let k = 0; k < TREAD_CLEATS; k++) g.add(rbox("#5a5370", 0.41, 0.07, 0.1, 0, 0, TREAD_FROM + k * TREAD_GAP, 0.02));
+        g.userData.side = s;
+        body.add(g);
+        treads.push(g);
       }
-      eyes(head, 0.24, 0.1, 0.44, 0.12);
-      blush(head, 0.36, -0.12, 0.4);
-      head.add(ball(team, 1.0, 0.42, 0.86, 0, 0.42, -0.05));
-      head.add(ball(team, 1.04, 0.14, 0.9, 0, 0.3, -0.05));
-      head.add(ball(WHITE, 0.36, 0.34, 0.36, 0, 0.7, -0.05));
+      // Hull, engine hood with a grille and a team stripe, and the exhaust stack.
+      add(rbox(YEL, 1.24, 0.5, 2.1, 0, 0.62, -0.05, 0.12));
+      add(rbox(YEL, 1.0, 0.46, 0.85, 0, 1.08, 0.5, 0.12));
+      add(rbox(DARK, 0.7, 0.28, 0.04, 0, 1.06, 0.93, 0.02));
+      for (let k = 0; k < 3; k++) add(rbox("#5a5370", 0.66, 0.03, 0.02, 0, 0.98 + k * 0.08, 0.955, 0.01));
+      add(rbox(team, 0.24, 0.03, 0.86, 0, 1.32, 0.5, 0.01));
+      add(cyl("#4a4558", 0.07, 0.62, 0.4, 1.5, 0.8));
+      add(cyl("#2b2738", 0.09, 0.08, 0.4, 1.82, 0.8));
+      exhaust.position.set(0.4, 1.88, 0.8);
+      // An amber work light on the hood's back corner, and a ripper tooth at the back.
+      add(ball("#ffb21f", 0.14, 0.12, 0.14, -0.38, 1.36, 0.18));
+      add(rbox(YEL, 0.9, 0.3, 0.18, 0, 0.55, -1.18, 0.06));
+      add(limb(METAL, 0.06, [0, 0.5, -1.25], [0, 0.12, -1.45]));
+      // Seat and backrest; levers in its front paws.
+      add(rbox(DARK, 0.92, 0.28, 0.78, 0, 0.98, -0.5, 0.1));
+      add(rbox(DARK, 0.92, 0.62, 0.16, 0, 1.3, -0.95, 0.08));
       for (const s of [-1, 1]) {
-        const ear = new THREE.Group();
-        ear.position.set(s * 0.55, 0.05, -0.05);
-        ear.add(ball("#6b4430", 0.16, 0.78, 0.66, s * 0.06, 0, 0));
-        ear.add(ball("#e8a0a0", 0.06, 0.5, 0.42, s * 0.0, -0.02, 0.06, false));
-        head.add(ear);
-        wings.push(ear);
+        add(limb(METAL, 0.035, [s * 0.3, 0.9, 0.0], [s * 0.34, 1.3, 0.12]));
+        add(ball("#e8455b", 0.1, 0.1, 0.1, s * 0.34, 1.33, 0.13, false));
       }
-      flagMount.position.set(0, 2.05, -0.8);
+      // The Mammoth itself, sitting in the seat.
+      add(ball("#8a5a3b", 1.3, 1.2, 1.4, 0, 1.62, -0.4));
+      for (let k = 0; k < 4; k++) add(ball("#9d6b48", 0.5, 0.36, 0.5, Math.sin(k * 2.1) * 0.3, 2.14, -0.75 + k * 0.26));
+      for (const s of [-1, 1]) {
+        add(limb("#7a4d33", 0.17, [s * 0.5, 1.6, -0.15], [s * 0.36, 1.36, 0.12]));
+        add(ball("#f4e6cf", 0.16, 0.08, 0.1, s * 0.36, 1.32, 0.24, false));
+        // Back legs on the footrests.
+        add(limb("#7a4d33", 0.18, [s * 0.4, 1.2, -0.3], [s * 0.4, 0.98, 0.0]));
+      }
+      add(limb("#7a4d33", 0.05, [0, 1.45, -1.05], [0, 1.25, -1.2]));
+      add(ball("#9d6b48", 0.18, 0.22, 0.18, 0, 1.2, -1.24));
+      head.position.set(0, 2.1, 0.1);
+      head.add(ball("#7a4d33", 1.1, 1.0, 0.92));
+      head.add(limb("#7a4d33", 0.13, [0, -0.15, 0.38], [0, -0.45, 0.52]));
+      head.add(limb("#7a4d33", 0.11, [0, -0.45, 0.52], [0, -0.58, 0.74]));
+      for (const s of [-1, 1]) {
+        head.add(limb(WHITE, 0.06, [s * 0.3, -0.3, 0.28], [s * 0.36, -0.43, 0.68]));
+        head.add(limb(WHITE, 0.05, [s * 0.36, -0.43, 0.68], [s * 0.3, -0.28, 0.9]));
+      }
+      eyes(head, 0.23, 0.08, 0.42, 0.12);
+      blush(head, 0.35, -0.13, 0.38);
+      // Team hard hat: dome, brim and a ridge.
+      head.add(ball(team, 0.98, 0.5, 0.88, 0, 0.36, -0.04));
+      head.add(ball(team, 1.16, 0.07, 1.06, 0, 0.24, 0.04));
+      head.add(rbox(WHITE, 0.12, 0.1, 0.8, 0, 0.6, -0.04, 0.04));
+      // Ears baked into the head (the draws go to the blade's wings instead).
+      for (const s of [-1, 1]) {
+        head.add(ball("#6b4430", 0.15, 0.74, 0.62, s * 0.59, 0.02, -0.05));
+        head.add(ball("#e8a0a0", 0.06, 0.48, 0.4, s * 0.54, 0, 0.01, false));
+      }
+      // The blade, on push arms hinged at the hull's sides (see BLADE_* in main.ts).
+      blade = new THREE.Group();
+      blade.position.set(0, 0.62, 0.3);
+      for (const s of [-1, 1]) {
+        blade.add(limb(YEL, 0.08, [s * 0.68, 0, 0], [s * 0.66, -0.22, 0.86]));
+        blade.add(limb(METAL, 0.05, [s * 0.34, 0.36, 0.3], [s * 0.34, 0.12, 0.88]));
+        blade.add(rbox(YEL, 0.12, 0.7, 0.1, s * 0.66, -0.12, 0.88, 0.03));
+      }
+      blade.add(rbox(YEL, 2.06, 0.9, 0.14, 0, -0.12, 0.98, 0.05));
+      blade.add(rbox(METAL, 2.12, 0.1, 0.2, 0, -0.56, 1.02, 0.03));
+      for (const s of [-1, 1]) blade.add(rbox(METAL, 0.12, 0.5, 0.2, s * 1.03, -0.36, 1.02, 0.03));
+      blade.add(rbox(team, 1.7, 0.14, 0.03, 0, 0.04, 1.06, 0.01));
+      // The wall it raises: a center panel that slides up out of the blade's top edge, and a wing on each side that
+      // telescopes out sideways and up, together a wall about 5.6 m across and 2.4 m high (tune.bladeWide/Tall).
+      // Each grows from its hinge (scale 0 to 1, see main.ts), so it's hidden away inside the blade when down.
+      bladeTop = new THREE.Group();
+      bladeTop.position.set(0, 0.3, 0.92);
+      bladeTop.add(rbox(YEL, 2.0, 1.45, 0.1, 0, 0.72, 0, 0.04));
+      bladeTop.add(rbox(team, 1.7, 0.18, 0.03, 0, 0.95, 0.06, 0.01));
+      bladeTop.add(rbox(DARK, 0.9, 0.08, 0.03, 0, 0.55, 0.06, 0.02));
+      for (const s of [-1, 1]) bladeTop.add(rbox(METAL, 0.08, 1.4, 0.14, s * 0.98, 0.72, 0, 0.02));
+      bladeTop.scale.set(1, 0.01, 1);
+      blade.add(bladeTop);
+      for (const s of [-1, 1]) {
+        const w = new THREE.Group();
+        w.position.set(s * 1.0, -0.6, 0.92);
+        w.add(rbox(YEL, 1.8, 2.32, 0.1, s * 0.9, 1.16, 0, 0.04));
+        w.add(rbox(team, 1.5, 0.18, 0.03, s * 0.9, 1.85, 0.06, 0.01));
+        w.add(rbox(team, 1.5, 0.18, 0.03, s * 0.9, 0.45, 0.06, 0.01));
+        w.add(rbox(METAL, 0.1, 2.3, 0.16, s * 1.78, 1.16, 0, 0.02));
+        w.add(rbox(METAL, 1.76, 0.08, 0.14, s * 0.9, 2.3, 0, 0.02));
+        w.scale.set(0.01, 0.01, 1);
+        w.visible = false;
+        blade.add(w);
+        bladeWings.push(w);
+      }
+      body.add(blade);
+      flagMount.position.set(0, 2.2, -0.95);
       break;
     }
     case "wolf": {
@@ -893,6 +1014,83 @@ function makeAnimal(id: string, team: string): AnimalRig {
       style = "fly";
       break;
     }
+    case "turtle": {
+      // A low tracked tank in moss green. Its turret is a turtle shell, scutes and all, with a long sniper barrel and
+      // a scope; the turtle rides in the hatch on top. The anti-air pod folds away into the back of the shell.
+      const HULL = "#5d7f3e";
+      const HULL_DARK = "#465f2e";
+      const SHELL = "#7d9b46";
+      const SCUTE = "#a4b85c";
+      const GUN = "#3f4636";
+      const SKIN = "#8fca6a";
+      // Tracks: long rounded belts with tread blocks, and a sprocket wheel showing at the back of each.
+      for (const s of [-1, 1]) {
+        add(rbox(TIRE, 0.46, 0.56, 2.75, s * 0.8, 0.32, 0, 0.22));
+        for (let k = 0; k < 7; k++) add(rbox("#2c2740", 0.5, 0.07, 0.16, s * 0.8, 0.61, -1.15 + k * 0.38, 0.02));
+        add(rbox(HULL_DARK, 0.5, 0.08, 2.5, s * 0.8, 0.66, 0, 0.03));
+        wheelAt(wheel(s * 1.04, 0.32, -0.95, 0.27, 0.12, "#c9a646"));
+      }
+      // Hull, with a sloped front plate and a team stripe.
+      add(rbox(HULL, 1.25, 0.42, 2.4, 0, 0.66, -0.05, 0.12));
+      const glacis = rbox(HULL, 1.2, 0.36, 0.6, 0, 0.68, 1.2, 0.1);
+      glacis.rotation.x = 0.55;
+      add(glacis);
+      add(rbox(team, 1.27, 0.08, 0.5, 0, 0.8, -1.05, 0.03));
+      for (const s of [-1, 1]) add(ball("#fff4c2", 0.16, 0.14, 0.08, s * 0.45, 0.72, 1.42, false));
+      // The shell turret: a domed shell with raised scutes round a hatch, on a team-colored rim.
+      add(ball(team, 1.5, 0.2, 1.72, 0, 0.92, -0.15));
+      add(ball(SHELL, 1.4, 0.78, 1.62, 0, 1.0, -0.15));
+      add(ball(SCUTE, 0.42, 0.14, 0.46, 0, 1.36, -0.62));
+      for (const [x, z] of [[-0.42, 0.05], [0.42, 0.05], [-0.44, -0.55], [0.44, -0.55]] as const) {
+        const scute = ball(SCUTE, 0.36, 0.12, 0.42, x, 1.26, z - 0.08);
+        scute.rotation.z = -x * 0.7;
+        add(scute);
+      }
+      add(cyl(HULL_DARK, 0.34, 0.1, 0, 1.38, -0.05));
+      // The sniper barrel: long and thin, with a muzzle brake, tilting up and down from its mantlet as it aims (main.ts
+      // turns it); and a scope along its left.
+      add(cyl(HULL_DARK, 0.2, 0.36, 0, 1.08, 0.62, Math.PI / 2));
+      gun = new THREE.Group();
+      gun.position.set(0, 1.1, 0.62);
+      gun.add(limb(GUN, 0.08, [0, 0, 0.08], [0, 0.02, 1.58]));
+      gun.add(rbox(GUN, 0.26, 0.2, 0.32, 0, 0.02, 1.66, 0.04));
+      body.add(gun);
+      add(cyl(GUN, 0.07, 0.62, -0.36, 1.42, 0.3, Math.PI / 2));
+      add(ball("#7fe8ff", 0.1, 0.1, 0.05, -0.36, 1.42, 0.62, false));
+      for (const z of [0.1, 0.45]) add(limb(GUN, 0.03, [-0.36, 1.35, z], [-0.22, 1.27, z]));
+      // The turtle's front flippers resting on the hatch rim.
+      for (const s of [-1, 1]) {
+        const flipper = ball(SKIN, 0.34, 0.1, 0.18, s * 0.34, 1.47, 0.18);
+        flipper.rotation.y = s * 0.5;
+        add(flipper);
+      }
+      head.position.set(0, 1.78, 0.02);
+      head.add(ball(SKIN, 0.64, 0.58, 0.62));
+      head.add(ball("#b9e08f", 0.44, 0.26, 0.24, 0, -0.14, 0.24));
+      eyes(head, 0.15, 0.06, 0.26, 0.11);
+      blush(head, 0.24, -0.1, 0.24);
+      // Team-colored tank helmet with goggles.
+      head.add(ball(team, 0.68, 0.34, 0.66, 0, 0.2, -0.03));
+      head.add(rbox("#2b3a55", 0.58, 0.07, 0.07, 0, 0.24, 0.28, 0.03));
+      for (const s of [-1, 1]) head.add(ball("#ffd27a", 0.17, 0.13, 0.05, s * 0.14, 0.25, 0.31, false));
+      scarf(body, team, 1.5, 0.02, 0.6, 0.56);
+      // The anti-air pod: a little launcher with three tubes and a radar dish, folded down into the back of the shell
+      // until the turret is raised (main.ts lifts and turns it).
+      turret = new THREE.Group();
+      turret.position.set(0, 1.0, -0.7);
+      turret.add(cyl(HULL_DARK, 0.14, 0.5, 0, 0.25, 0));
+      turret.add(rbox(HULL, 0.62, 0.34, 0.6, 0, 0.62, 0, 0.08));
+      for (const x of [-0.17, 0, 0.17]) {
+        turret.add(cyl(GUN, 0.075, 0.62, x, 0.86, 0.08, Math.PI / 2 - 0.5));
+        turret.add(ball("#e8455b", 0.12, 0.12, 0.06, x, 0.98, 0.34, false));
+      }
+      const dish = cyl("#c9ced8", 0.2, 0.04, 0.38, 0.82, -0.12, 0, 0, Math.PI / 2 - 0.3);
+      turret.add(dish);
+      turret.add(limb(GUN, 0.03, [0.28, 0.66, -0.12], [0.38, 0.82, -0.12]));
+      body.add(turret);
+      flagMount.position.set(0, 1.6, -1.05);
+      break;
+    }
     default:
       return makeAnimal("lion", team);
   }
@@ -901,7 +1099,18 @@ function makeAnimal(id: string, team: string): AnimalRig {
   head.name = "head";
   flagMount.name = "flagMount";
   if (pogo) pogo.name = "pogo";
+  if (turret) turret.name = "turret";
+  if (gun) gun.name = "gun";
   if (tailRotor) tailRotor.name = "tailRotor";
+  if (blade) blade.name = "blade";
+  if (bladeTop) bladeTop.name = "bladeTop";
+  bladeWings.forEach((g, i) => (g.name = `bladeWing${i}`));
+  treads.forEach((g, i) => (g.name = `tread${i}`));
+  const smoky = exhaust.position.lengthSq() > 0;
+  if (smoky) {
+    exhaust.name = "exhaust";
+    body.add(exhaust);
+  }
   wings.forEach((w, i) => (w.name = `wing${i}`));
   wheels.forEach((w, i) => (w.name = `wheel${i}`));
   rotors.forEach((r, i) => (r.name = `rotor${i}`));
@@ -915,12 +1124,26 @@ function makeAnimal(id: string, team: string): AnimalRig {
     ...rotors,
     ...(pogo ? [pogo] : []),
     ...(tailRotor ? [tailRotor] : []),
+    ...(turret ? [turret] : []),
+    ...(gun ? [gun] : []),
+    ...(blade ? [blade] : []),
+    ...treads,
   ]);
   bake(body, keepSet);
   bake(head, new Set(wings), FURRY.has(id) ? team : null);
   for (const w of [...wings, ...wheels, ...rotors]) bake(w as THREE.Group, new Set());
   if (pogo) bake(pogo, new Set());
+  if (turret) {
+    bake(turret, new Set());
+    // Folded away, it's not drawn at all.
+    turret.visible = false;
+  }
+  if (gun) bake(gun, new Set());
   if (tailRotor) bake(tailRotor, new Set());
+  if (blade) bake(blade, new Set([...(bladeTop ? [bladeTop] : []), ...bladeWings]));
+  if (bladeTop) bake(bladeTop, new Set());
+  for (const g of bladeWings) bake(g, new Set());
+  for (const g of treads) bake(g, new Set());
   const far = bakeWhole(root, body);
   far.computeBoundingBox();
   const size = far.boundingBox!.getSize(new THREE.Vector3());
@@ -935,6 +1158,13 @@ function makeAnimal(id: string, team: string): AnimalRig {
     rotors: rotors.length ? rotors : undefined,
     tailRotor,
     pogo,
+    turret,
+    gun,
+    blade,
+    bladeTop,
+    bladeWings: bladeWings.length ? bladeWings : undefined,
+    treads: treads.length ? treads : undefined,
+    exhaust: smoky ? exhaust : undefined,
     style,
     flagMount,
     far,

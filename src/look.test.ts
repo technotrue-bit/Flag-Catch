@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { maxPixelRatio, sceneryFor } from "./look";
+import { maxPixelRatio, sceneryFor, wantsCanvasAA } from "./look";
 
 describe("graphics levels", () => {
   it("draw Low at 1x, and Normal and High up to 2x", () => {
@@ -21,5 +21,20 @@ describe("graphics levels", () => {
     expect([high.shadows, high.richWater, high.skyDome, high.grass, high.mottle, high.atmosphere]).toEqual([true, true, true, true, true, true]);
     expect(sceneryFor("low").density).toBeLessThan(1);
     expect(high.density).toBeGreaterThan(1);
+  });
+
+  it("caps a phone at 1.5x, and leaves Low and non-phones alone", () => {
+    expect(maxPixelRatio("normal", 3, true)).toBe(1.5);
+    expect(maxPixelRatio("high", 3, true)).toBe(1.5);
+    expect(maxPixelRatio("low", 3, true)).toBe(1);
+    expect(maxPixelRatio("normal", 1, true)).toBe(1);
+    expect(maxPixelRatio("high", 3, false)).toBe(2);
+  });
+
+  it("drops the canvas's own multisampling only for High on a dense phone", () => {
+    expect(wantsCanvasAA("high", true, 3)).toBe(false);
+    expect(wantsCanvasAA("normal", true, 3)).toBe(true);
+    expect(wantsCanvasAA("high", false, 3)).toBe(true);
+    expect(wantsCanvasAA("high", true, 1)).toBe(true);
   });
 });
