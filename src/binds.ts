@@ -9,6 +9,8 @@
  *
  * Pure, so the tests can run it.
  */
+import { PAD_NAMES, type PadStyle } from "./gamepad";
+
 export type Action = "jump" | "fire" | "item" | "special" | "dive" | "roll" | "loop" | "tower" | "plant" | "board" | "pause";
 
 export const ACTIONS: readonly Action[] = ["jump", "fire", "item", "special", "dive", "roll", "loop", "tower", "plant", "board", "pause"];
@@ -169,8 +171,7 @@ export function keyLabel(code: string): string {
   return named[code] ?? code;
 }
 
-/** A pad button's name, Xbox style, which most pads print. */
-export const PAD_NAMES = ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "View", "Menu", "L3", "R3", "Up", "Down", "Left", "Right", "Home", "Pad"];
-export function padLabel(i: number): string {
-  return PAD_NAMES[i] ?? `B${i}`;
+/** A pad button's name on the player's kind of pad (Xbox names, which most pads print, when unknown). */
+export function padLabel(i: number, style: PadStyle = "xbox"): string {
+  return PAD_NAMES[style][i] ?? `B${i}`;
 }
