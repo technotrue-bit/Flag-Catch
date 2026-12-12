@@ -830,7 +830,10 @@ function rebuildViews(): void {
   for (const mesh of fireMeshes.values()) scene.remove(mesh);
   fireMeshes.clear();
   dynamiteIds.clear();
-  for (const g of respawnViews.values()) scene.remove(g);
+  for (const g of respawnViews.values()) {
+    scene.remove(g);
+    dropped.push(g);
+  }
   respawnViews.clear();
   for (const mf of miniFishViews.values()) {
     scene.remove(mf.root);
@@ -850,6 +853,9 @@ function rebuildViews(): void {
   for (const b of healBeams) b.group.visible = false;
   beamLinks.clear();
   hideOverheadTags();
+  // A new match has new bot names: last match's name pictures go, rather than sit on the graphics chip.
+  for (const { tex } of overheadTexCache.values()) tex.dispose();
+  overheadTexCache.clear();
   actionBuf.clear();
   specDedup.clear();
   freeUnused(dropped, farShapes);
@@ -1024,7 +1030,11 @@ function addTag(id: number, name: string): void {
 const OVERHEAD_MAX = 10;
 const overheadPool: THREE.Sprite[] = [];
 const overheadTexCache = new Map<string, { tex: THREE.CanvasTexture; aspect: number }>();
-const OVERHEAD_CACHE_MAX = 280;
+/**
+ * Name pictures kept for reuse. Only 10 show at once; each kept one stays on the graphics chip, and with fresh bot
+ * names every match 280 of them (about 11 MB) built up over a session. 64 covers a big fight's turnover.
+ */
+const OVERHEAD_CACHE_MAX = 64;
 const camFwd = new THREE.Vector3();
 
 function ensureOverheadPool(): void {
@@ -2666,6 +2676,8 @@ function syncViews(t: number, dt: number): void {
     if (planted.has(id)) continue;
     scene.remove(g);
     respawnViews.delete(id);
+    // Each flag has its own pad and ring shapes: freed, or every flag ever planted stayed on the graphics chip.
+    freeUnused([g]);
   }
 
   // Conquest Control flags (3 capturable zones).
