@@ -182,7 +182,7 @@ describe("cover behind the Dozer Mammoth's raised blade", () => {
     mam.heading = 0;
     placeDry(foe, 0, 22);
     step(m, { ...NO_INPUT, special: true }, () => NO_INPUT);
-    expect(m.fires.filter((f) => f.style === "grenade").length).toBe(1);
+    expect(m.fires.filter((f) => f.style === "grenade").length).toBe(tune.grenadeVolley);
     const other = m.players.find((p) => p.team === foe.team && p !== foe)!;
     const mirror = () => {
       const mm = createMatch(BASE_OPTS);
@@ -192,11 +192,11 @@ describe("cover behind the Dozer Mammoth's raised blade", () => {
     const bin = mirror();
     const seen = decodeBinarySnap(encodeBinarySnap(m, foe, new PeerDeltaState(), 1, true), null)!;
     applySnap(bin, seen, seen, 1, other.id);
-    expect(bin.fires.filter((f) => f.style === "grenade" && f.bomb).length).toBe(1);
+    expect(bin.fires.filter((f) => f.style === "grenade" && f.bomb).length).toBe(tune.grenadeVolley);
     const json = mirror();
     const snap = JSON.parse(JSON.stringify(encodeSnap(m)));
     applySnap(json, snap, snap, 1, other.id);
-    expect(json.fires.filter((f) => f.style === "grenade" && f.bomb).length).toBe(1);
+    expect(json.fires.filter((f) => f.style === "grenade" && f.bomb).length).toBe(tune.grenadeVolley);
   });
 
   it("COVER (the ROLL slot on the ground) takes you round behind the wall by itself, even from out in front of it", () => {
@@ -237,5 +237,80 @@ describe("cover behind the Dozer Mammoth's raised blade", () => {
     expect(mate.coverGoT).toBeGreaterThan(0);
     step(m, { ...NO_INPUT, dive: true }, (p) => (p.id === mate.id ? { ...NO_INPUT, dirX: 1, dirZ: 1 } : NO_INPUT));
     expect(mate.coverGoT).toBe(0);
+  });
+});
+
+describe("the Dozer Mammoth's grenade launcher", () => {
+  it("fires three at once, fanned out; they roll on after landing and go off a second later", () => {
+    const { m, mam, foe } = setup();
+    placeDry(mam, 0, 10);
+    mam.heading = 0;
+    // No rival ahead: they land 13 m out and roll.
+    foe.out = 1e5;
+    foe.x = 300;
+    step(m, { ...NO_INPUT, special: true }, () => NO_INPUT);
+    const gs = m.fires.filter((f) => f.style === "grenade");
+    expect(gs.length).toBe(3);
+    expect(mam.specialCd).toBeCloseTo(3, 1);
+    const ids = gs.map((f) => f.id);
+    const landedAt = new Map<number, number>();
+    const landedX = new Map<number, number>();
+    const boomAt = new Map<number, number>();
+    let t = 0;
+    for (let i = 0; i < 4 * 60 && boomAt.size < 3; i++) {
+      step(m, NO_INPUT, () => NO_INPUT);
+      t += 1 / 60;
+      for (const id of ids) {
+        const f = m.fires.find((g) => g.id === id);
+        if (f && f.skidding && !landedAt.has(id)) {
+          landedAt.set(id, t);
+          landedX.set(id, Math.hypot(f.x - mam.x, f.z - mam.z));
+        }
+        if (!f && !boomAt.has(id)) boomAt.set(id, t);
+      }
+    }
+    expect(landedAt.size).toBe(3);
+    expect(boomAt.size).toBe(3);
+    for (const id of ids) {
+      // A one second fuse from landing.
+      expect(boomAt.get(id)! - landedAt.get(id)!).toBeGreaterThan(tune.grenadeFuse - 0.05);
+      expect(boomAt.get(id)! - landedAt.get(id)!).toBeLessThan(tune.grenadeFuse + 0.05);
+    }
+  });
+
+  it("a grenade lands and rolls a little way on before it goes off", () => {
+    const { m, mam, foe } = setup();
+    placeDry(mam, 0, 10);
+    mam.heading = 0;
+    foe.out = 1e5;
+    foe.x = 300;
+    step(m, { ...NO_INPUT, special: true }, () => NO_INPUT);
+    const g = m.fires.find((f) => f.style === "grenade")!;
+    let landX = 0;
+    let landZ = 0;
+    let lastX = 0;
+    let lastZ = 0;
+    for (let i = 0; i < 4 * 60; i++) {
+      step(m, NO_INPUT, () => NO_INPUT);
+      const f = m.fires.find((h) => h.id === g.id);
+      if (!f) break;
+      if (f.skidding && !landX && !landZ) [landX, landZ] = [f.x, f.z];
+      [lastX, lastZ] = [f.x, f.z];
+    }
+    const rolled = Math.hypot(lastX - landX, lastZ - landZ);
+    expect(rolled).toBeGreaterThan(0.8);
+    expect(rolled).toBeLessThan(4);
+  });
+
+  it("a volley lands one hit on a rival it catches, not three", () => {
+    const { m, mam, foe } = setup();
+    placeDry(mam, 0, 10);
+    mam.heading = 0;
+    placeDry(foe, 0, 21);
+    foe.hp = foe.maxHp;
+    step(m, { ...NO_INPUT, special: true }, () => NO_INPUT);
+    for (let i = 0; i < 3 * 60; i++) step(m, NO_INPUT, () => NO_INPUT);
+    expect(foe.hp).toBeGreaterThanOrEqual(foe.maxHp - tune.grenadeCoreDamage);
+    expect(foe.hp).toBeLessThan(foe.maxHp);
   });
 });

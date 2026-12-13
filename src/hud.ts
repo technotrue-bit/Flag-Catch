@@ -101,7 +101,7 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 @media (prefers-reduced-motion:reduce){.fc-tick,.fc-tick .cube.roll{transition:none}}
 .fc-still .fc-tick,.fc-still .fc-tick .cube.roll,.fc-still .fc-call,.fc-still .fc-way .chip{transition:none}
 .fc-still .bump,.fc-still .fc-coach.pop,.fc-still .fc-results .box,.fc-still .fc-results h1,.fc-still .fc-mapview canvas,.fc-still .shake,.fc-still .fc-logo,.fc-still .fc-today.hot,.fc-still .fc-cflag.hot i,.fc-still .fc-item.has,.fc-still .fc-streak,.fc-still .fc-alert,.fc-still .fc-threat i,.fc-still .fc-rotate .phone,.fc-still .fc-title .item.play,.fc-still .fc-title.out{animation:none!important}
-.fc-still .fc-pop,.fc-still .fc-pop.hit,.fc-still .fc-pop.ko,.fc-still .fc-pop.streak,.fc-still .fc-pop.shutdown{animation:fcfade 1s ease-out forwards!important}
+.fc-still .fc-pop,.fc-still .fc-pop.hit,.fc-still .fc-pop.ko,.fc-still .fc-pop.streak,.fc-still .fc-pop.shutdown,.fc-still .fc-pop.boom{animation:fcfade 1s ease-out forwards!important}
 @keyframes fcfade{0%{transform:translate(-50%,-80%);opacity:0}15%{transform:translate(-50%,-80%);opacity:1}100%{transform:translate(-50%,-80%);opacity:0}}
 .fc-still .fc-feed div,.fc-still .fc-comms .line{animation-name:fcfadeonly!important}
 @keyframes fcfadeonly{0%{opacity:0}6%{opacity:1}85%{opacity:1}100%{opacity:0}}
@@ -580,6 +580,11 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-pop.streak{font-size:23px;-webkit-text-stroke:2px ${PALETTE.ink};text-shadow:0 0 14px rgba(255,159,28,.85);animation:fcfloat 1.25s ease-out forwards}
 .fc-pop.shutdown{font-size:25px;-webkit-text-stroke:2.2px ${PALETTE.ink};text-shadow:0 0 16px rgba(70,180,232,.9);animation:fcfloat 1.25s ease-out forwards}
 @keyframes fchit{0%{transform:translate(-50%,-10%) scale(.7);opacity:0}22%{transform:translate(-50%,-65%) scale(1.12);opacity:1}100%{transform:translate(-50%,-150%) scale(.95);opacity:0}}
+.fc-pop.boom{font-size:30px;-webkit-text-stroke:2.6px ${PALETTE.ink};letter-spacing:1px;text-shadow:0 3px 0 rgba(43,35,64,.25);animation:fcboom 1s cubic-bezier(.2,1.5,.45,1) forwards}
+@keyframes fcboom{0%{transform:translate(-50%,-50%) rotate(var(--tilt,0deg)) scale(.3);opacity:0}18%{transform:translate(-50%,-70%) rotate(var(--tilt,0deg)) scale(1.18);opacity:1}35%{transform:translate(-50%,-80%) rotate(calc(var(--tilt,0deg) * -.5)) scale(.96);opacity:1}100%{transform:translate(-50%,-150%) rotate(var(--tilt,0deg)) scale(1.02);opacity:0}}
+.fc-fuse{position:absolute;left:0;top:0;font-weight:900;font-size:17px;line-height:1;color:#fff;-webkit-text-stroke:1.6px ${PALETTE.ink};paint-order:stroke fill;font-variant-numeric:tabular-nums;white-space:nowrap;pointer-events:none;transform-origin:50% 100%;will-change:transform;transition:color .15s}
+.fc-ds .fc-fuse{font-size:12px;-webkit-text-stroke:1.2px ${PALETTE.ink}}
+.fc-ds .fc-pop.boom{font-size:20px!important;-webkit-text-stroke:1.8px ${PALETTE.ink}}
 @keyframes fcfloat{0%{transform:translate(-50%,-30%) scale(.5);opacity:0}20%{transform:translate(-50%,-80%) scale(1.15);opacity:1}100%{transform:translate(-50%,-220%) scale(1);opacity:0}}
 .fc-results .fc-stats b,.fc-results .fc-pill b{font-variant-numeric:tabular-nums}
 .fc-results h1{animation:fcwiggle 1.2s ease-in-out .4s 2}
@@ -885,7 +890,9 @@ export interface Hud {
   /** A soft colored glow round the screen edges. */
   flash(color: string, strength?: number): void;
   /** Text that floats up from a point on the screen (attacker-only hit/ko/streak/shutdown popups, or +points). */
-  floatText(x: number, y: number, text: string, color?: string, variant?: "hit" | "ko" | "streak" | "shutdown" | "points"): void;
+  floatText(x: number, y: number, text: string, color?: string, variant?: "hit" | "ko" | "streak" | "shutdown" | "points" | "boom", scale?: number): void;
+  /** This frame's fuse countdowns over rolling grenades: screen spot, seconds left, how near (0 to 1, for size). */
+  fuses(list: readonly { x: number; y: number; left: number; near: number }[]): void;
   /** 3, 2, 1, GO! then onDone. */
   countdown(onDone: () => void): void;
   showResults(
@@ -2348,6 +2355,8 @@ export function createHud(controls: Controls): Hud {
   const vig = el("div", "fc-vig", root);
   let vigTimer = 0;
   const pops = el("div", "fc-pops", root);
+  /** The countdowns over rolling grenades (see fuses). */
+  const fuseTags: HTMLElement[] = [];
 
   const rotate = el("div", "fc-rotate", root);
   // The card covers the game, so a touch on it is never steering: without this the stick grabs any touch on the left
@@ -2650,14 +2659,39 @@ export function createHud(controls: Controls): Hud {
       vig.style.opacity = String(0.55 + 0.4 * k);
       vigTimer = 0.12;
     },
-    floatText(x, y, text, color = "#ffd166", variant = "points") {
+    floatText(x, y, text, color = "#ffd166", variant = "points", scale = 1) {
       if (pops.childElementCount > 16) pops.firstElementChild?.remove();
       const n = el("div", `fc-pop${variant && variant !== "points" ? ` ${variant}` : ""}`, pops);
       n.textContent = text;
       n.style.left = `${x}px`;
       n.style.top = `${y}px`;
       n.style.color = color;
-      window.setTimeout(() => n.remove(), variant === "hit" ? 680 : 1200);
+      // A BOOM! tips a little one way or the other, each its own way.
+      if (variant === "boom") {
+        n.style.setProperty("--tilt", `${(Math.random() * 24 - 12).toFixed(1)}deg`);
+        // Smaller far off, so a volley's BOOM!s don't pile up into one blob.
+        n.style.fontSize = `${(30 * scale).toFixed(1)}px`;
+      }
+      window.setTimeout(() => n.remove(), variant === "hit" ? 680 : variant === "boom" ? 1000 : 1200);
+    },
+    fuses(list) {
+      while (fuseTags.length < list.length) fuseTags.push(el("div", "fc-fuse", pops));
+      for (let i = 0; i < fuseTags.length; i++) {
+        const tag = fuseTags[i];
+        const f = list[i];
+        if (!f) {
+          if (tag.style.display !== "none") tag.style.display = "none";
+          continue;
+        }
+        tag.style.display = "";
+        // Counts down in tenths: 1.0, 0.9 ... 0.1, swelling and warming up as it runs out.
+        const text = Math.max(0.1, Math.ceil(f.left * 10) / 10).toFixed(1);
+        if (tag.textContent !== text) tag.textContent = text;
+        const hot = 1 - Math.max(0, Math.min(1, f.left));
+        const size = (0.7 + 0.5 * f.near) * (1 + 0.25 * hot);
+        tag.style.transform = `translate(${f.x.toFixed(1)}px,${f.y.toFixed(1)}px) translate(-50%,-100%) scale(${size.toFixed(3)})`;
+        tag.style.color = hot > 0.6 ? "#ff6b5b" : hot > 0.3 ? "#ffb21f" : "#fff";
+      }
     },
     showTitle(points, actions) {
       root.classList.add("fc-menu");
