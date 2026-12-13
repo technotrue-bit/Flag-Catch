@@ -257,7 +257,7 @@ describe("Flag Pop v0.5 character kits", () => {
     placeDry(foe, 0, 20);
     step(m, { ...NO_INPUT, special: true });
     expect(m.events.some((e) => e.kind === "grenade")).toBe(true);
-    expect(m.fires.some((f) => f.style === "grenade")).toBe(true);
+    expect(m.fires.filter((f) => f.style === "grenade" && f.owner === mam.id).length).toBe(tune.grenadeVolley);
     expect(mam.specialCd).toBeCloseTo(tune.grenadeCooldown, 1);
     let boomed = false;
     for (let i = 0; i < 120 && !boomed; i++) {

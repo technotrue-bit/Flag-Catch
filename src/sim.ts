@@ -382,13 +382,21 @@ export const tune = {
   /** Seconds a rival the bash hits (and doesn't knock out) stays dazed. */
   bashStun: 1.1,
   /**
-   * The Mammoth's grenade launcher (its special): one grenade lobbed on a high arc, grenadeCooldown seconds apart. It
-   * comes down on the nearest rival ahead within grenadeRange (where they're headed), or grenadeFar meters out if
-   * there's none, grenadeFlight seconds after it's fired, and goes off on landing or on hitting a rival on the way.
-   * Its splash is a little less than a flyer's bomb: grenadeDamage hearts within grenadeRadius, grenadeCoreDamage
-   * within grenadeCore (a bomb's is 1 and 2 hearts, out to 6 and 2.5 m).
+   * The Mammoth's grenade launcher (its special): grenadeVolley grenades at once, lobbed on high arcs and fanned
+   * grenadeSpread meters apart, grenadeCooldown seconds to reload. They come down around the nearest rival ahead within
+   * grenadeRange (where they're headed), or grenadeFar meters out if there's none, about grenadeFlight seconds after
+   * they're fired. One that hits a rival on the way goes off then; one that lands rolls on (keeping grenadeRoll of its
+   * way, slowing by grenadeRollDrag) and goes off grenadeFuse seconds after landing. Each one's splash is a little less
+   * than a flyer's bomb: grenadeDamage hearts within grenadeRadius, grenadeCoreDamage within grenadeCore (a bomb's is
+   * 1 and 2 hearts, out to 6 and 2.5 m). A rival a grenade hits is dazed a moment, and the others in the same volley
+   * pass over it, so a volley lands one hit on each rival it catches.
    */
-  grenadeCooldown: 5,
+  grenadeCooldown: 3,
+  grenadeVolley: 3,
+  grenadeSpread: 2.4,
+  grenadeFuse: 1,
+  grenadeRoll: 0.4,
+  grenadeRollDrag: 2.6,
   grenadeRange: 18,
   grenadeFar: 13,
   grenadeFlight: 0.85,
@@ -833,6 +841,8 @@ export interface Player {
   /** COVER pressed: seconds left steering itself round behind teammate coverGoId's raised blade (0: not). */
   coverGoT: number;
   coverGoId: number;
+  /** The last Mammoth grenade volley that hit it (see Firecracker.volley): the rest of that volley passes it by. */
+  grenadeHitBy: number;
   /** Backing up this step. */
   reversing: boolean;
   /** Kill-leader crown KO payoff timer (4s speed + faster firing). */
@@ -952,6 +962,8 @@ export interface Firecracker {
   healCluster?: boolean;
   /** Visual style hint for special projectiles. */
   style?: "smg" | "pellet" | "shotgun" | "grenade" | "tower" | "minirocket" | "healbomb" | "tracer" | "jetmissile" | "sniper" | "heavy";
+  /** A Mammoth grenade: the id of the first grenade of its volley (a rival takes one hit a volley). */
+  volley?: number;
   /** One of a Tank Turtle turret's SALVO: it hits even a rival still flinching from the one before. */
   salvo?: boolean;
 }
@@ -1952,6 +1964,7 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     coverSlot: 0,
     coverGoT: 0,
     coverGoId: -1,
+    grenadeHitBy: -1,
     reversing: false,
     crownBuffT: 0,
     healTarget: -1,
@@ -4249,7 +4262,10 @@ export function grenadeAim(m: Match, p: Player): [number, number, number] {
   return [x, m.field.surfaceAt(x, z), z];
 }
 
-/** The Mammoth's grenade launcher: one grenade lobbed high from the top of the dozer, to come down on grenadeAim. */
+/**
+ * The Mammoth's grenade launcher: a volley of tune.grenadeVolley grenades lobbed high from the top of the dozer, the
+ * middle one to come down on grenadeAim and the others fanned out to either side of it.
+ */
 function fireGrenade(m: Match, p: Player): void {
   p.specialCd = tune.grenadeCooldown;
   const [tx, ty, tz] = grenadeAim(m, p);
@@ -4259,26 +4275,44 @@ function fireGrenade(m: Match, p: Player): void {
   const x = p.x - 0.4 * cos + 0.8 * sin;
   const y = p.y + 1.6;
   const z = p.z + 0.4 * sin + 0.8 * cos;
-  const t = tune.grenadeFlight;
-  const g: Firecracker = {
-    id: m.nextFireId++,
-    owner: p.id,
-    team: p.team,
-    x,
-    y,
-    z,
-    vx: (tx - x) / t,
-    // Up and over so it comes down where it's aimed just as the flight time runs out.
-    vy: (ty + 0.3 - y) / t + (tune.gravity * t) / 2,
-    vz: (tz - z) / t,
-    skidding: false,
-    life: 4,
-    bomb: true,
-    style: "grenade",
-  };
-  m.fires.push(g);
+  // Across the line of fire, for the fan.
+  const ax = tx - x;
+  const az = tz - z;
+  const al = Math.hypot(ax, az) || 1;
+  const sx = az / al;
+  const sz = -ax / al;
+  const n = tune.grenadeVolley;
+  const volley = m.nextFireId;
+  for (let i = 0; i < n; i++) {
+    const k = i - (n - 1) / 2;
+    const gx = tx + sx * k * tune.grenadeSpread;
+    const gz = tz + sz * k * tune.grenadeSpread;
+    const gy = k === 0 ? ty : m.field.surfaceAt(gx, gz);
+    // A touch apart in time, so they land as a ragged pattern rather than all at once.
+    const t = tune.grenadeFlight * (1 + k * 0.06);
+    m.fires.push({
+      id: m.nextFireId++,
+      owner: p.id,
+      team: p.team,
+      x,
+      y,
+      z,
+      vx: (gx - x) / t,
+      // Up and over so it comes down where it's aimed just as its flight time runs out.
+      vy: (gy + 0.3 - y) / t + (tune.gravity * t) / 2,
+      vz: (gz - z) / t,
+      skidding: false,
+      life: 4,
+      bomb: true,
+      style: "grenade",
+      volley,
+    });
+  }
   m.events.push({ kind: "grenade", x, y, z, player: p.id, heading: p.heading });
 }
+
+/** How high a rolling grenade's middle rides over the ground (m). */
+const GRENADE_UP = 0.15;
 
 /** A grenade in flight that has hit a rival on the way down (or on the way up close by). */
 function grenadeStrikes(m: Match, f: Firecracker): boolean {
@@ -4505,8 +4539,28 @@ function stepFires(m: Match): void {
           continue;
         }
       }
-      if (f.y <= surf + 0.3 || grenadeStrikes(m, f)) explode(m, f, Math.min(surf, f.y));
-      else if (inWorld(f.x, f.z) && f.life > 0) keep.push(f);
+      if (f.skidding) {
+        // Rolling along the ground, slowing, its fuse (life) burning down.
+        const k = Math.exp(-tune.grenadeRollDrag * STEP);
+        f.vx *= k;
+        f.vz *= k;
+        f.y = surf + GRENADE_UP;
+        if (f.life <= 0) explode(m, f, surf);
+        else if (inWorld(f.x, f.z)) keep.push(f);
+        else explode(m, f, surf);
+        continue;
+      }
+      if (grenadeStrikes(m, f)) explode(m, f, Math.min(surf, f.y));
+      else if (f.y <= surf + GRENADE_UP) {
+        // Down: it bounces on into a roll, and the fuse starts.
+        f.skidding = true;
+        f.y = surf + GRENADE_UP;
+        f.vy = 0;
+        f.vx *= tune.grenadeRoll;
+        f.vz *= tune.grenadeRoll;
+        f.life = tune.grenadeFuse;
+        keep.push(f);
+      } else if (inWorld(f.x, f.z) && f.life > 0) keep.push(f);
       continue;
     }
     if (f.bomb) {
@@ -4659,12 +4713,14 @@ function explode(m: Match, f: Firecracker, surf: number): void {
     const r = tune.grenadeRadius;
     for (const p of queryPlayers(m, f.x, f.z, r + 2)) {
       if (p.team === f.team || p.out > 0 || p.stun > 0 || p.diving) continue;
+      // Already caught by another of this volley.
+      if (f.volley !== undefined && p.grenadeHitBy === f.volley) continue;
       const dx = p.x - f.x;
       const dz = p.z - f.z;
       const d2 = dx * dx + dz * dz;
       if (d2 < r * r && Math.abs(p.y - surf) < 3) {
         const core = d2 < tune.grenadeCore * tune.grenadeCore;
-        pop(m, p, f.owner, dx || 1, dz, core ? 2 : 1, core ? tune.grenadeCoreDamage : tune.grenadeDamage);
+        if (pop(m, p, f.owner, dx || 1, dz, core ? 2 : 1, core ? tune.grenadeCoreDamage : tune.grenadeDamage) && f.volley !== undefined) p.grenadeHitBy = f.volley;
       }
     }
     hitMiniFish(m, f.x, surf + 1.5, f.z, f.team, r, tune.grenadeDamage);

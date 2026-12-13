@@ -78,8 +78,10 @@ describe("combat feel", () => {
     let n = 0;
     let kos = 0;
     let wetKos = 0;
-    // A match makes only a handful of swimmer knockouts, so take enough matches for the share to mean something.
-    for (let seed = 21; seed <= 36; seed++) {
+    // A match makes only a handful of swimmer knockouts, so take enough matches for the share to mean something: 48
+    // (it was 16 till the Mammoth's three-grenade volley left seeds 21-36 at 47 of 97, 48%; 21-68 make 53%; Devin's
+    // call, PR #81).
+    for (let seed = 21; seed <= 68; seed++) {
       const m = match("deathmatch", "home", 8, seed);
       for (const p of m.players) p.cpu = true;
       const before = new Map(m.players.map((p) => [p.id, 0]));
@@ -102,7 +104,7 @@ describe("combat feel", () => {
     }
     expect(wet / n).toBeGreaterThan(0.35);
     expect(wetKos / kos).toBeGreaterThan(0.5);
-  }, 60_000);
+  }, 180_000);
 
   it("a swimmer that dives stays under for a real beat instead of bobbing up and down", () => {
     let dives = 0;

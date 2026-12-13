@@ -537,6 +537,12 @@ const fireMat = toon("#e8455b");
 const bombGeo = new THREE.SphereGeometry(0.38, 12, 8);
 const bombMat = toon("#3b3550");
 const healBombMat = toon("#3ee09c");
+/** Rolling grenades' fuse countdowns this frame (see hud.fuses). */
+const fuseList: { x: number; y: number; left: number; near: number }[] = [];
+/** The colors a grenade's BOOM! comes in. */
+/** A rolling grenade's fizzing fuse. */
+const FUSE_SPARKS = ["#ffd166", "#ff9f1c", "#ffffff"];
+const BOOM_COLORS = ["#ffd166", "#ff9f1c", "#ff6b5b", "#ffffff", "#7ee36b"];
 /** The Mammoth's grenades: small, olive drab. */
 const grenadeMat = toon("#5f6b3a");
 const missileGeo = new THREE.ConeGeometry(0.3, 1.1, 4);
@@ -1576,10 +1582,10 @@ hud.setQuickChat((kind) => {
 
 /** Text that pops up from a spot in the world, like hit / KNOCKOUT / streak / SHUTDOWN over the rival. */
 const popAt = new THREE.Vector3();
-function floatAt(x: number, y: number, z: number, text: string, color: string, variant?: "hit" | "ko" | "streak" | "shutdown" | "points"): void {
+function floatAt(x: number, y: number, z: number, text: string, color: string, variant?: "hit" | "ko" | "streak" | "shutdown" | "points" | "boom", scale?: number): void {
   popAt.set(x, y - dip(x - camera.position.x, z - camera.position.z), z).project(camera);
   if (popAt.z > 1) return;
-  hud.floatText(viewRect.left + (popAt.x * 0.5 + 0.5) * viewRect.width, viewRect.top + (-popAt.y * 0.5 + 0.5) * viewRect.height, text, color, variant);
+  hud.floatText(viewRect.left + (popAt.x * 0.5 + 0.5) * viewRect.width, viewRect.top + (-popAt.y * 0.5 + 0.5) * viewRect.height, text, color, variant, scale);
 }
 
 /** A throw's kick back on the thrower's body, springing forward again. */
@@ -2108,6 +2114,14 @@ function handleEvents(silent = false): void {
         fx.burst(e.x, e.y + 0.5, e.z, ["#ffd166", "#ff9f1c", "#3b3550", "#ffffff"], e.small ? 45 : 70, e.small ? 11 : 14, e.small ? 13 : 16, e.small ? 0.32 : 0.4);
         flash(e.x, e.y + 0.3, e.z, "blast");
         if (!silent && near > 0.45) shake = Math.max(shake, (e.player === mineId ? 0.35 : 0.2) * (e.small ? 0.7 : 1));
+        // A grenade's: a playful BOOM! pops up somewhere round the blast, a different spot (and tilt) each time.
+        if (e.small && !silent && near > 0.05) {
+          const a = Math.random() * Math.PI * 2;
+          const r = 0.8 + Math.random() * 1.6;
+          const dist = Math.hypot(e.x - camera.position.x, e.z - camera.position.z);
+          const scale = Math.max(0.5, Math.min(1, 1.15 - dist / 45));
+          floatAt(e.x + Math.cos(a) * r, e.y + 1.2 + Math.random() * 2, e.z + Math.sin(a) * r, "BOOM!", BOOM_COLORS[Math.floor(Math.random() * BOOM_COLORS.length)], "boom", scale);
+        }
         break;
       case "spray":
         if (near > 0.03) sfx.spray(pan, mine ? 1 : near);
@@ -2968,9 +2982,27 @@ function syncViews(t: number, dt: number): void {
     if (missile) mesh.rotation.z += dt * 6;
     else mesh.rotation.x += dt * 12;
     if (Math.random() < 0.5) {
-      fx.burst(f.x, f.y + 0.2, f.z, f.healCluster ? ["#4bf2a7", "#fff8c4"] : grenade ? SMOKE : isMiniRocket ? ["#68e1fd", "#ffffff"] : ["#ffd166", "#ff9f1c"], 1, 1.5, 2, 0.14);
+      fx.burst(f.x, f.y + 0.2, f.z, f.healCluster ? ["#4bf2a7", "#fff8c4"] : grenade ? (f.skidding ? FUSE_SPARKS : SMOKE) : isMiniRocket ? ["#68e1fd", "#ffffff"] : ["#ffd166", "#ff9f1c"], 1, 1.5, 2, 0.14);
     }
   }
+  // Fuse countdowns over grenades rolling on the ground.
+  fuseList.length = 0;
+  if (!staged && phase === "play") {
+    for (const f of match.fires) {
+      if (f.style !== "grenade" || !f.skidding || fuseList.length >= 12) continue;
+      const dist = Math.hypot(f.x - camera.position.x, f.z - camera.position.z);
+      if (dist > 45) continue;
+      popAt.set(f.x, f.y + 0.55 - dip(f.x - camera.position.x, f.z - camera.position.z), f.z).project(camera);
+      if (popAt.z > 1 || Math.abs(popAt.x) > 1.1 || Math.abs(popAt.y) > 1.1) continue;
+      fuseList.push({
+        x: viewRect.left + (popAt.x * 0.5 + 0.5) * viewRect.width,
+        y: viewRect.top + (-popAt.y * 0.5 + 0.5) * viewRect.height,
+        left: f.life,
+        near: Math.max(0, Math.min(1, 1 - (dist - 6) / 30)),
+      });
+    }
+  }
+  hud.fuses(fuseList);
   for (const [id, mesh] of fireMeshes) {
     if (!alive.has(id)) {
       scene.remove(mesh);
