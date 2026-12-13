@@ -5244,8 +5244,6 @@ function endDaily(): void {
  */
 const visitKey = idKey();
 
-// The site's game page asks for DS mode while the game plays inside its card on an upright phone.
-listenForSiteDs("flag-catch");
 
 const cloud = startCloud(
   "flag-catch",
@@ -5920,6 +5918,14 @@ const applySettings = () => {
 onSettings(applySettings);
 applySettings();
 settingsBooted = true;
+// The site's game page asks for DS mode while the game plays on an upright phone after a swipe: only the layout
+// changes, so it swaps straight into the two screens with nothing rebuilt.
+listenForSiteDs("flag-catch", () => {
+  if (settings.dsMode === dsWas) return;
+  dsWas = settings.dsMode;
+  resize();
+  lockOrientation();
+});
 
 /** The countdown's beats ("3", "2", "1", then GO!) take this long (see hud.ts). */
 const COUNTDOWN_MS = 3 * 800;

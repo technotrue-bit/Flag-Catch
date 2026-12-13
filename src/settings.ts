@@ -246,22 +246,24 @@ export function setSetting<K extends keyof Settings>(key: K, value: Settings[K])
 }
 
 /**
- * TrueAIGaming's game page plays the game inside its card on a phone held upright, and asks for DS mode there: on
- * turns it on for this visit only, without saving it; off gives back the player's own choice. Nothing is saved either way.
+ * TrueAIGaming's game page plays the game on a phone held upright after a swipe, and asks for DS mode there: on turns it
+ * on for this visit only, without saving it; off gives back the player's own choice. Nothing is saved either way, and
+ * the settings listeners are not told (that would reapply every setting, which can rebuild the island behind a loading
+ * screen): the caller lays the page out again when this says DS mode changed.
  */
-export function holdDs(on: boolean): void {
+export function holdDs(on: boolean): boolean {
   if (on) {
     if (ownDs === null) ownDs = settings.dsMode;
-    if (settings.dsMode) return;
+    if (settings.dsMode) return false;
     settings.dsMode = true;
-  } else {
-    if (ownDs === null) return;
-    const own = ownDs;
-    ownDs = null;
-    if (settings.dsMode === own) return;
-    settings.dsMode = own;
+    return true;
   }
-  for (const fn of listeners) fn(settings);
+  if (ownDs === null) return false;
+  const own = ownDs;
+  ownDs = null;
+  if (settings.dsMode === own) return false;
+  settings.dsMode = own;
+  return true;
 }
 
 export function onSettings(fn: (s: Settings) => void): void {

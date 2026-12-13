@@ -17,24 +17,22 @@ describe("DS mode from the site's game page", () => {
     setSetting("dsMode", false);
     let heard = 0;
     onSettings(() => heard++);
-    holdDs(true);
+    expect(holdDs(true)).toBe(true);
     expect(settings.dsMode).toBe(true);
-    expect(heard).toBe(1);
     // Any save while it's held keeps the player's own choice.
     expect(savedSettings().dsMode).toBe(false);
-    holdDs(true);
-    expect(heard).toBe(1);
-    holdDs(false);
+    expect(holdDs(true)).toBe(false);
+    expect(holdDs(false)).toBe(true);
     expect(settings.dsMode).toBe(false);
-    expect(heard).toBe(2);
-    holdDs(false);
-    expect(heard).toBe(2);
+    expect(holdDs(false)).toBe(false);
+    // The settings listeners never hear it: reapplying every setting could rebuild the island.
+    expect(heard).toBe(0);
   });
 
   it("leaves a player who already plays in DS mode in it", () => {
     setSetting("dsMode", true);
-    holdDs(true);
-    holdDs(false);
+    expect(holdDs(true)).toBe(false);
+    expect(holdDs(false)).toBe(false);
     expect(settings.dsMode).toBe(true);
   });
 
@@ -43,7 +41,7 @@ describe("DS mode from the site's game page", () => {
     holdDs(true);
     setSetting("dsMode", true);
     expect(savedSettings().dsMode).toBe(true);
-    holdDs(false);
+    expect(holdDs(false)).toBe(false);
     expect(settings.dsMode).toBe(true);
     setSetting("dsMode", false);
   });

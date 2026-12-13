@@ -14,11 +14,12 @@ export function readDs(data: unknown, game: string): boolean | null {
   return m.on;
 }
 
-export function listenForSiteDs(game: string, hold: (on: boolean) => void = holdDs): void {
+/** changed runs when the site's ask turned DS mode on or off, to lay the game out again (only that, nothing else). */
+export function listenForSiteDs(game: string, changed: () => void, hold: (on: boolean) => boolean = holdDs): void {
   if (window.parent === window) return;
   window.addEventListener("message", (e: MessageEvent) => {
     if (e.source !== window.parent || !(isSite(e.origin) || devHost())) return;
     const on = readDs(e.data, game);
-    if (on !== null) hold(on);
+    if (on !== null && hold(on)) changed();
   });
 }
