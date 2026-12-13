@@ -959,6 +959,8 @@ export interface Firecracker {
   seek?: number;
   /** A paper missile chasing this player id; -1 for an ordinary shot. */
   homing?: number;
+  /** A missile this player shook off with a barrel roll or loop: it never goes after them again. */
+  dodged?: number;
   /** Direct damage dealt by special confetti slugs (Wolf SMG / Shotgun pellets). */
   damage?: number;
   /** Optional origin & max steering range for Conquest mini rocket tower missiles. */
@@ -3762,7 +3764,7 @@ function raiseTurret(m: Match, p: Player): void {
 
 /** Can the anti-air turret on `p` see `o` to lock on to it: an enemy in the air, in reach and not in smoke? */
 function airTarget(m: Match, p: Player, o: Player, range: number): boolean {
-  if (o.team === p.team || o.out > 0 || o.diving) return false;
+  if (o.team === p.team || o.out > 0 || o.diving || evading(o)) return false;
   if (o.medium !== "air" && !flies(o.def)) return false;
   const dx = o.x - p.x;
   const dz = o.z - p.z;
@@ -3885,9 +3887,17 @@ function fireTurretMissile(m: Match, p: Player, t: Player, fan = 0, inSalvo = fa
   m.events.push({ kind: "jetMissile", x: f.x, y: f.y, z: f.z, player: p.id, target: t.id, ...(inSalvo ? { salvo: true } : {}) });
 }
 
+/**
+ * Mid barrel roll or loop, a flyer shakes off missiles: one chasing it loses it for good and flies on (a paper
+ * missile goes after someone else), and no lock can be taken or kept on it meanwhile.
+ */
+export function evading(p: Player): boolean {
+  return p.rollT > 0 || p.loopT > 0;
+}
+
 /** Can the Jet Raven `p` keep (or take) a lock on `o`, within `cone` radians of its nose? */
 function lockable(m: Match, p: Player, o: Player, cone: number, range: number): boolean {
-  if (o.team === p.team || o.out > 0 || o.diving || inSmoke(m, o)) return false;
+  if (o.team === p.team || o.out > 0 || o.diving || inSmoke(m, o) || evading(o)) return false;
   const ox = o.x - p.x;
   const oz = o.z - p.z;
   if (ox * ox + oz * oz > range * range) return false;
@@ -3980,8 +3990,11 @@ function fireJetMissile(m: Match, p: Player, target: number, pitch: number): voi
  */
 function stepJetMissile(m: Match, f: Firecracker): boolean {
   const t = f.homing !== undefined && f.homing >= 0 ? m.players[f.homing] : undefined;
-  // Smoke (or a knock out, or a dive) shakes it off: it flies on straight.
-  if (t && (t.out > 0 || t.diving || inSmoke(m, t))) f.homing = -2;
+  // Smoke (or a knock out, a dive, a barrel roll or a loop) shakes it off: it flies on straight.
+  if (t && (t.out > 0 || t.diving || inSmoke(m, t) || evading(t))) {
+    if (evading(t)) f.dodged = t.id;
+    f.homing = -2;
+  }
   else if (t) {
     const speed = Math.hypot(f.vx, f.vy, f.vz) || 1;
     const dx = t.x - f.x;
@@ -4671,8 +4684,10 @@ function steerMissile(m: Match, f: Firecracker): void {
     }
   }
   let t = f.homing !== undefined && f.homing >= 0 ? m.players[f.homing] : undefined;
-  if (!t || t.out > 0 || t.stun > 0 || t.diving || inSmoke(m, t)) {
-    t = missileTarget(m, f.team, f.x, f.z, Math.atan2(f.vx, f.vz), [], f.maxRange ?? 45);
+  // A barrel roll or loop shakes it off for good: it goes after someone else, or flies on.
+  if (t && evading(t)) f.dodged = t.id;
+  if (!t || t.out > 0 || t.stun > 0 || t.diving || inSmoke(m, t) || evading(t)) {
+    t = missileTarget(m, f.team, f.x, f.z, Math.atan2(f.vx, f.vz), f.dodged !== undefined ? [f.dodged] : [], f.maxRange ?? 45);
     f.homing = t ? t.id : -2;
   }
   if (!t) return;
@@ -4690,7 +4705,7 @@ function missileTarget(m: Match, team: Team, x: number, z: number, heading: numb
   let bestScore = Infinity;
   const pool = queryPlayers(m, x, z, range + 4);
   for (const o of pool) {
-    if (o.team === team || o.out > 0 || o.stun > 0 || o.diving || skip.includes(o.id)) continue;
+    if (o.team === team || o.out > 0 || o.stun > 0 || o.diving || evading(o) || skip.includes(o.id)) continue;
     const d = Math.hypot(o.x - x, o.z - z);
     if (d > range || inSmoke(m, o)) continue;
     const ahead = Math.cos(wrapAngle(Math.atan2(o.x - x, o.z - z) - heading));
