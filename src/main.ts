@@ -63,6 +63,7 @@ import {
   flyCloth,
 } from "./models";
 import { FLAG_ENEMY, FLAG_FREE, ME_GLOW, TEAMS } from "./palette";
+import { MISSILE_COLORS, buildMissileRig, missileFrame, missileGrow, missileSide, missileWarmers, updateMissile, type MissileRig } from "./missilelook";
 import {
   CONQUEST_TARGET,
   DEATHMATCH_TIME,
@@ -550,10 +551,10 @@ const BOOM_COLORS = ["#ffd166", "#ff9f1c", "#ff6b5b", "#ffffff", "#7ee36b"];
 const grenadeMat = toon("#5f6b3a");
 /** A grenade's BOOM! shows only when it goes off within this many meters of you (or of the camera, while you're out). */
 const BOOM_NEAR = 16;
-const missileGeo = new THREE.ConeGeometry(0.3, 1.1, 4);
+// Every missile (homing or lock-on) is drawn by missilelook.ts: team colored, glowing, with a streak behind it.
+const MISSILE_LEN = 1.1;
+const missileGeo = new THREE.ConeGeometry(0.3, MISSILE_LEN, 4);
 missileGeo.rotateX(Math.PI / 2);
-const missileMat = toon("#f4f1e8");
-const miniRocketMat = toon("#68e1fd");
 // A flyer's confetti: little paper squares in party colors.
 const confettiGeo = new THREE.BoxGeometry(0.5, 0.08, 0.38);
 const CONFETTI = ["#ff6b9a", "#ffd166", "#46b4e8", "#7ee36b", "#b3a9ff", "#ffffff"];
@@ -570,10 +571,10 @@ const sniperMat = new THREE.MeshBasicMaterial({ color: "#fff6d8" });
 const heavyMat = new THREE.MeshBasicMaterial({ color: "#ffa23a" });
 /** How long a close-in gun round flies (see stepCloseGun in sim.ts). */
 const HEAVY_LIFE = tune.closeGunRange / tune.closeGunSpeed + 0.08;
-// The Jet Raven's missile: a slim pale dart with a dark nose.
-const jetMissileMat = toon("#dfe4ec");
 const SMOKE = ["#ffffff", "#e8e4dc", "#ffd166"];
-const fireMeshes = new Map<number, THREE.Mesh>();
+const fireMeshes = new Map<number, THREE.Object3D>();
+/** The missiles among them (see missilelook.ts). */
+const missileRigs = new Map<number, MissileRig>();
 /** Thrown dynamite (plain firecrackers) in flight: where one comes to rest, a tree by it may catch fire. */
 const dynamiteIds = new Set<number>();
 const respawnViews = new Map<number, THREE.Group>();
@@ -862,6 +863,7 @@ function rebuildViews(): void {
   craterViews.clear();
   for (const mesh of fireMeshes.values()) scene.remove(mesh);
   fireMeshes.clear();
+  missileRigs.clear();
   dynamiteIds.clear();
   for (const g of respawnViews.values()) {
     scene.remove(g);
@@ -933,8 +935,10 @@ let blankTex: THREE.DataTexture | null = null;
 function warmShaders(): void {
   if (!warmers) {
     warmers = new THREE.Group();
-    const mats = [fireMat, bombMat, grenadeMat, missileMat, jetMissileMat, ...tracerMats, sniperMat, smokeScreens.material, ...coverPads.materials, ...confettiMats, shieldMat, starMat, boltMat, warnMat, dizzyMat, haloMat, arrowMat];
+    const mats = [fireMat, bombMat, grenadeMat, ...tracerMats, sniperMat, smokeScreens.material, ...coverPads.materials, ...confettiMats, shieldMat, starMat, boltMat, warnMat, dizzyMat, haloMat, arrowMat];
     for (const m of mats) warmers.add(new THREE.Mesh(starGeo, m));
+    // Missiles: each side's paint, glow and streak.
+    for (const o of missileWarmers(missileGeo, MISSILE_LEN)) warmers.add(o);
     warmers.add(buildRespawnFlag(TEAMS[0].color));
     // A plane's boost flame first shows mid match.
     warmers.add(new THREE.Mesh(flameGeo, flameMat));
@@ -2934,36 +2938,39 @@ function syncViews(t: number, dt: number): void {
   for (let i = beamCount; i < healBeams.length; i++) healBeams[i].group.visible = false;
 
   const alive = new Set<number>();
+  missileFrame(t);
+  const meId = myId();
+  const meTeam = myTeam();
   for (const f of match.fires) {
     alive.add(f.id);
     let mesh = fireMeshes.get(f.id);
-    const missile = f.homing !== undefined && f.homing !== -1;
     const isMiniRocket = f.style === "minirocket";
     const sniper = f.style === "sniper";
     const heavy = f.style === "heavy";
     const tracer = f.style === "tracer" || sniper || heavy;
     const jet = f.style === "jetmissile";
+    const missile = jet || isMiniRocket || (f.homing !== undefined && f.homing !== -1);
     const grenade = f.style === "grenade";
     if (!mesh) {
-      mesh = sniper
-        ? new THREE.Mesh(tracerGeo, sniperMat)
-        : heavy
-        ? new THREE.Mesh(tracerGeo, heavyMat)
-        : tracer
-        ? new THREE.Mesh(tracerGeo, tracerMats[f.id % tracerMats.length])
-        : jet
-          ? new THREE.Mesh(missileGeo, jetMissileMat)
+      if (missile) {
+        const rig = buildMissileRig(missileGeo, MISSILE_LEN, missileSide(f.team, f.homing, meTeam, meId), isMiniRocket ? 0.58 : 1, jet);
+        missileRigs.set(f.id, rig);
+        mesh = rig.root;
+      } else {
+        const m = sniper
+          ? new THREE.Mesh(tracerGeo, sniperMat)
+          : heavy
+          ? new THREE.Mesh(tracerGeo, heavyMat)
+          : tracer
+          ? new THREE.Mesh(tracerGeo, tracerMats[f.id % tracerMats.length])
           : f.confetti
-        ? new THREE.Mesh(confettiGeo, confettiMats[f.id % confettiMats.length])
-        : new THREE.Mesh(
-            f.bomb ? bombGeo : missile ? missileGeo : fireGeo,
-            f.healCluster ? healBombMat : grenade ? grenadeMat : f.bomb ? bombMat : isMiniRocket ? miniRocketMat : missile ? missileMat : fireMat,
-          );
-      if (isMiniRocket) mesh.scale.setScalar(0.58);
-      if (grenade) mesh.scale.set(0.7, 0.7, 0.85);
-      if (jet) mesh.scale.set(0.75, 0.75, 1.35);
-      if (sniper) mesh.scale.set(0.45, 0.45, 1);
-      if (heavy) mesh.scale.set(0.75, 0.75, 1);
+          ? new THREE.Mesh(confettiGeo, confettiMats[f.id % confettiMats.length])
+          : new THREE.Mesh(f.bomb ? bombGeo : fireGeo, f.healCluster ? healBombMat : grenade ? grenadeMat : f.bomb ? bombMat : fireMat);
+        if (grenade) m.scale.set(0.7, 0.7, 0.85);
+        if (sniper) m.scale.set(0.45, 0.45, 1);
+        if (heavy) m.scale.set(0.75, 0.75, 1);
+        mesh = m;
+      }
       scene.add(mesh);
       fireMeshes.set(f.id, mesh);
       if (!f.confetti && !f.bomb && !missile && !f.style && !f.healCluster) dynamiteIds.add(f.id);
@@ -2971,7 +2978,18 @@ function syncViews(t: number, dt: number): void {
     mesh.position.set(f.x, f.y, f.z);
     mesh.visible = !staged;
     if (staged) continue;
-    if (tracer || jet) {
+    const rig = missileRigs.get(f.id);
+    if (rig) {
+      // Never smaller than a few pixels on screen, however far off (a phone's small view most of all).
+      const grow = missileGrow(mesh.position.distanceTo(camera.position), camera.fov, viewRect.height, rig.len);
+      updateMissile(rig, f.x, f.y, f.z, f.vx, f.vy, f.vz, grow, t, dt);
+      // A puff of its color off the tail now and then, so its path lingers a moment.
+      if (Math.random() < (jet ? 0.85 : 0.6)) {
+        fx.burst(f.x - f.vx * 0.03, f.y - f.vy * 0.03, f.z - f.vz * 0.03, MISSILE_COLORS[rig.side].puff, 1, 0.8, 1.5, 0.26);
+      }
+      continue;
+    }
+    if (tracer) {
       // Laid along its flight, so a stream fired through a turn shows its curve.
       lookAhead.set(f.x + f.vx, f.y + f.vy, f.z + f.vz);
       mesh.lookAt(lookAhead);
@@ -2985,8 +3003,6 @@ function syncViews(t: number, dt: number): void {
         } else if (heavy) {
           if (Math.random() < 0.25) fx.burst(f.x, f.y, f.z, SMOKE, 1, 0.3, 0.6, 0.14);
         } else if (Math.random() < 0.12) fx.burst(f.x, f.y, f.z, CONFETTI, 1, 1, 3, 0.16);
-      } else if (Math.random() < 0.85) {
-        fx.burst(f.x - f.vx * 0.03, f.y - f.vy * 0.03, f.z - f.vz * 0.03, SMOKE, 1, 0.8, 1.5, 0.26);
       }
       continue;
     }
@@ -2998,10 +3014,9 @@ function syncViews(t: number, dt: number): void {
       continue;
     }
     mesh.rotation.y = Math.atan2(f.vx, f.vz);
-    if (missile) mesh.rotation.z += dt * 6;
-    else mesh.rotation.x += dt * 12;
+    mesh.rotation.x += dt * 12;
     if (Math.random() < 0.5) {
-      fx.burst(f.x, f.y + 0.2, f.z, f.healCluster ? ["#4bf2a7", "#fff8c4"] : grenade ? (f.skidding ? FUSE_SPARKS : SMOKE) : isMiniRocket ? ["#68e1fd", "#ffffff"] : ["#ffd166", "#ff9f1c"], 1, 1.5, 2, 0.14);
+      fx.burst(f.x, f.y + 0.2, f.z, f.healCluster ? ["#4bf2a7", "#fff8c4"] : grenade ? (f.skidding ? FUSE_SPARKS : SMOKE) : ["#ffd166", "#ff9f1c"], 1, 1.5, 2, 0.14);
     }
   }
   // Fuse countdowns over grenades rolling on the ground.
@@ -3026,6 +3041,7 @@ function syncViews(t: number, dt: number): void {
     if (!alive.has(id)) {
       scene.remove(mesh);
       fireMeshes.delete(id);
+      missileRigs.delete(id);
       if (dynamiteIds.delete(id)) world.dynamite(mesh.position.x, mesh.position.z, id);
     }
   }
