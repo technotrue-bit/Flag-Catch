@@ -80,7 +80,7 @@ describe("combat feel", () => {
     let wetKos = 0;
     // A match makes only a handful of swimmer knockouts, so take enough matches for the share to mean something: 48
     // (it was 16 till the Mammoth's three-grenade volley left seeds 21-36 at 47 of 97, 48%; 21-68 make 53%; Devin's
-    // call, PR #81).
+    // call, PR #82).
     for (let seed = 21; seed <= 68; seed++) {
       const m = match("deathmatch", "home", 8, seed);
       for (const p of m.players) p.cpu = true;

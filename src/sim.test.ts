@@ -1068,7 +1068,7 @@ describe("team plans and specialties", () => {
   it("both sides win about as often when the teams are the same", () => {
     // 96 matches with a gap of at most 12 (an eighth). It played 16 (gap 6), 32 (gap 8, Devin's call in PR #59) and
     // 64 (gap 8, PR #80); with the Mammoth's three-grenade volley seeds 1-64 split 25-39 and 65-96 19-13, 44-52 in all
-    // (Devin's call, PR #81).
+    // (Devin's call, PR #82).
     let a = 0;
     let b = 0;
     for (let seed = 1; seed <= 96; seed++) {
