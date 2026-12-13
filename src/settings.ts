@@ -226,10 +226,41 @@ const systemCalm = (() => {
 export const settings: Settings = loadSettings(storage, systemCalm, isPhone());
 const listeners: Array<(s: Settings) => void> = [];
 
-/** Change one setting, save it and tell whoever listens. */
+/**
+ * The player's own DS mode choice while the site holds DS mode on for this visit (see holdDs), or null when it doesn't.
+ * Saves keep this value, so the site's hold never changes what the player chose.
+ */
+let ownDs: boolean | null = null;
+
+/** The settings as saved: the player's own choices, never the site's hold on DS mode. */
+export function savedSettings(s: Settings = settings, own: boolean | null = ownDs): Settings {
+  return own === null ? s : { ...s, dsMode: own };
+}
+
+/** Change one setting, save it and tell whoever listens. Changing DS mode by hand ends the site's hold on it. */
 export function setSetting<K extends keyof Settings>(key: K, value: Settings[K]): void {
+  if (key === "dsMode") ownDs = null;
   settings[key] = value;
-  saveSettings(storage, settings);
+  saveSettings(storage, savedSettings());
+  for (const fn of listeners) fn(settings);
+}
+
+/**
+ * TrueAIGaming's game page plays the game inside its card on a phone held upright, and asks for DS mode there: on
+ * turns it on for this visit only, without saving it; off gives back the player's own choice. Nothing is saved either way.
+ */
+export function holdDs(on: boolean): void {
+  if (on) {
+    if (ownDs === null) ownDs = settings.dsMode;
+    if (settings.dsMode) return;
+    settings.dsMode = true;
+  } else {
+    if (ownDs === null) return;
+    const own = ownDs;
+    ownDs = null;
+    if (settings.dsMode === own) return;
+    settings.dsMode = own;
+  }
   for (const fn of listeners) fn(settings);
 }
 

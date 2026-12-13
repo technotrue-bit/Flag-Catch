@@ -13,7 +13,7 @@ const SITE = [/^https:\/\/(www\.)?trueaigaming\.com$/, /^https:\/\/trueaigaming-
 export const isSite = (origin: string): boolean => SITE.some((re) => re.test(origin));
 
 /** The game served from this computer (development and tests): any page framing it may play the site. */
-const devHost = (): boolean => typeof location !== "undefined" && (location.hostname === "localhost" || location.hostname === "127.0.0.1");
+export const devHost = (): boolean => typeof location !== "undefined" && (location.hostname === "localhost" || location.hostname === "127.0.0.1");
 
 /**
  * What the play page says about online play ("tag:online"): signed out, or signed in with a ticket that names the

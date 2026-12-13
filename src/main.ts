@@ -102,6 +102,7 @@ import { HIT_FREEZE, HIT_STOP, HIT_STOP_BIG, Kick, type ShakeOffset, type Spring
 import * as progressStore from "./progress";
 import { type Daily, dailyFor, goalProgress, goalText } from "./daily";
 import { type OnlineInfo, startCloud } from "./cloud";
+import { listenForSiteDs } from "./site-ds";
 import { type OnlineSetup, guestMatch, hostMatch, newSetup } from "./net/match";
 import { GuestRoom, HostRoom, type Identity, type Picks, type RoomEnv, type RoomEvents, type RoomState, type Rules, findRooms, newId } from "./net/room";
 import { type Signal, localSignal, realtimeSignal } from "./net/signal";
@@ -5224,6 +5225,9 @@ function endDaily(): void {
  * in the match ticket, so only this page can use the ticket (see net/ticket.ts and net/seal.ts).
  */
 const visitKey = idKey();
+
+// The site's game page asks for DS mode while the game plays inside its card on an upright phone.
+listenForSiteDs("flag-catch");
 
 const cloud = startCloud(
   "flag-catch",
