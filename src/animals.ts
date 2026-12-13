@@ -26,7 +26,7 @@ export const STYLE_NAMES: Record<Style, string> = {
 export type PrimaryWeapon = "firecracker" | "bash" | "shotgun" | "smg" | "minigun" | "sniper";
 
 /** Signature secondary ability on Special button (Q / F / HUD button). */
-export type KitAbility = "trunk" | "roar" | "escort" | "healflag" | "aaturret";
+export type KitAbility = "grenade" | "roar" | "escort" | "healflag" | "aaturret";
 
 export interface AnimalDef {
   id: string;
@@ -184,8 +184,8 @@ export const ANIMALS: Record<string, AnimalDef> = {
     armor: 1,
     blade: true,
     weapon: "bash",
-    ability: "trunk",
-    perk: "Toughest tank: 4 hearts, blade shield, stunning ram & trunk cannon",
+    ability: "grenade",
+    perk: "Toughest tank: 4 hearts, blade shield, stunning ram & grenade launcher",
   }),
   wolf: animal({
     id: "wolf",

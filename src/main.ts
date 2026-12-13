@@ -17,6 +17,7 @@ import { Surface, TireCoat, Tracks, sprayStyle, wheelThrow } from "./spray";
 import { DustPuffs, DustRings, RingKind, SPIN_WRAP } from "./wash";
 import { WAKE_WRAP, Wakes } from "./wake";
 import { type SmokeCloud, SmokeScreens } from "./smoke";
+import { type CoverSpot, CoverPads } from "./cover";
 import { type DailyResult, type DeathMark, type FeedLine, type MatchStats, type TitleDaily, createHud } from "./hud";
 import { shortName, streakTitle } from "./streaks";
 import { leaveGame } from "./leave";
@@ -85,6 +86,7 @@ import {
   barrelDir,
   closeGunMount,
   closeGunTarget,
+  coverOf,
   muzzle,
   sniperCone,
   sniperTarget,
@@ -334,6 +336,11 @@ const dustLight = new THREE.Color(1, 1, 1);
 /** Tank Turtle smoke screens (see smoke.ts). */
 const smokeScreens = new SmokeScreens(scene);
 const smokeList: SmokeCloud[] = [];
+/** The cover behind your teammates' raised Mammoth blades, marked on the ground (see cover.ts). */
+const coverPads = new CoverPads(scene);
+const coverList: CoverSpot[] = [];
+/** Half the cover's width behind a blade (as sim's COVER_HALF). */
+const COVER_HALF = tune.bladeWide / 2 + tune.coverSlack;
 /** The Dozer Mammoth's exhaust smoke (see dozerSmoke); made now so the shader warm-up covers it. */
 const exhaust = new Exhaust(scene);
 /** The island the tracks were pressed into: a new one wipes them. */
@@ -530,6 +537,8 @@ const fireMat = toon("#e8455b");
 const bombGeo = new THREE.SphereGeometry(0.38, 12, 8);
 const bombMat = toon("#3b3550");
 const healBombMat = toon("#3ee09c");
+/** The Mammoth's grenades: small, olive drab. */
+const grenadeMat = toon("#5f6b3a");
 const missileGeo = new THREE.ConeGeometry(0.3, 1.1, 4);
 missileGeo.rotateX(Math.PI / 2);
 const missileMat = toon("#f4f1e8");
@@ -910,7 +919,7 @@ let blankTex: THREE.DataTexture | null = null;
 function warmShaders(): void {
   if (!warmers) {
     warmers = new THREE.Group();
-    const mats = [fireMat, bombMat, missileMat, jetMissileMat, ...tracerMats, sniperMat, smokeScreens.material, ...confettiMats, shieldMat, starMat, boltMat, warnMat, dizzyMat, haloMat, arrowMat];
+    const mats = [fireMat, bombMat, grenadeMat, missileMat, jetMissileMat, ...tracerMats, sniperMat, smokeScreens.material, ...coverPads.materials, ...confettiMats, shieldMat, starMat, boltMat, warnMat, dizzyMat, haloMat, arrowMat];
     for (const m of mats) warmers.add(new THREE.Mesh(starGeo, m));
     warmers.add(buildRespawnFlag(TEAMS[0].color));
     // A plane's boost flame first shows mid match.
@@ -1440,6 +1449,9 @@ function humanInput(): Input {
     else roll = rollAsk;
     if (roll) lastRoll = roll;
     loop = loopAsk;
+  } else if (rollAsk && me.out <= 0) {
+    // On the ground the ROLL key and button are COVER: round behind a teammate's raised blade.
+    roll = 1;
   }
   // The Tank Turtle aiming its cannon (FIRE held): the stick looks round instead of driving. Left and right swing the
   // barrel round, up and down tilt it. Let go of FIRE and it holds still where it was aimed till the shot is off.
@@ -1892,9 +1904,12 @@ function handleEvents(silent = false): void {
         fx.burst(e.x, e.y + 0.5, e.z, ["#e6d4b3", "#ffd166", "#ffffff"], 22, 9, 10, 0.26);
         if (mine) shake = Math.max(shake, 0.22);
         break;
-      case "trunk":
-        if (near > 0.01) sfx.trunk(pan, mine ? 1 : near);
-        fx.burst(e.x, e.y + 0.9, e.z, ["#7fd8ff", "#ffffff", "#ffd166"], 16, 8, 8, 0.22);
+      case "grenade":
+        // Out of the launcher on the dozer's roof: a puff of smoke and a kick.
+        if (near > 0.01) sfx.grenade(pan, mine ? 1 : near);
+        fx.burst(e.x, e.y + 0.2, e.z, SMOKE, 8, 2.5, 4, 0.24);
+        fx.burst(e.x, e.y + 0.2, e.z, ["#ffd166", "#ffffff"], 5, 4, 6, 0.14);
+        recoil(e.player, 0.8);
         break;
       case "hopBoost":
         if (near > 0.01) sfx.hopBoost(pan, mine ? 1 : near, e.chain);
@@ -2088,10 +2103,11 @@ function handleEvents(silent = false): void {
         fx.burst(e.x, 0.2, e.z, ["#ffffff", "#bff0f5"], 10, 3.5, 14, 0.18);
         break;
       case "boom":
-        if (near > 0.01) sfx.boom(pan, near);
-        fx.burst(e.x, e.y + 0.5, e.z, ["#ffd166", "#ff9f1c", "#3b3550", "#ffffff"], 70, 14, 16, 0.4);
+        // A grenade's is a smaller bang than a bomb's.
+        if (near > 0.01) sfx.boom(pan, near * (e.small ? 0.75 : 1));
+        fx.burst(e.x, e.y + 0.5, e.z, ["#ffd166", "#ff9f1c", "#3b3550", "#ffffff"], e.small ? 45 : 70, e.small ? 11 : 14, e.small ? 13 : 16, e.small ? 0.32 : 0.4);
         flash(e.x, e.y + 0.3, e.z, "blast");
-        if (!silent && near > 0.45) shake = Math.max(shake, e.player === mineId ? 0.35 : 0.2);
+        if (!silent && near > 0.45) shake = Math.max(shake, (e.player === mineId ? 0.35 : 0.2) * (e.small ? 0.7 : 1));
         break;
       case "spray":
         if (near > 0.03) sfx.spray(pan, mine ? 1 : near);
@@ -2419,6 +2435,10 @@ function syncViews(t: number, dt: number): void {
   wakes.light.copy(dustLight);
   dustRings.begin();
   smokeList.length = 0;
+  coverPads.light.copy(dustLight);
+  coverList.length = 0;
+  const meNow = match.players[mineId];
+  const myCover = meNow ? coverOf(match, meNow) : null;
   for (const p of match.players) {
     if (views[p.id] && views[p.id].animal !== p.def.id) swapPlayerView(p.id);
     const v = views[p.id];
@@ -2430,6 +2450,10 @@ function syncViews(t: number, dt: number): void {
       const left = net?.role === "guest" ? Math.max(0.3, tune.smokeTime - age) : p.smokeT;
       smokeList.push({ x: p.smokeX, y: surfaceHeight(p.smokeX, p.smokeZ), z: p.smokeZ, age: net?.role === "guest" ? age : tune.smokeTime - p.smokeT, left, radius: tune.smokeRadius });
     } else v.smokeAt = undefined;
+    if (p.bladeOn && p.out <= 0 && p.team === mt) {
+      const at = drawn(p);
+      coverList.push({ id: p.id, x: at.x, z: at.z, heading: at.h, ahead: tune.bladeAhead, half: COVER_HALF, deep: tune.coverDeep, mine: myCover === p });
+    }
     const dist = Math.hypot(p.x - cx, p.z - cz);
     // Another animal right at the lens is just a blur of fur: leave it out
     // (and on the pick screen, those near you, so your animal has the stage).
@@ -2587,6 +2611,7 @@ function syncViews(t: number, dt: number): void {
   crowd.end();
   dustRings.end();
   smokeScreens.update(smokeList, camera);
+  coverPads.update(coverList, surfaceHeight, dt);
   updateOverheadTags(cx, cz);
 
   const rings = [0, 0];
@@ -2885,6 +2910,7 @@ function syncViews(t: number, dt: number): void {
     const heavy = f.style === "heavy";
     const tracer = f.style === "tracer" || sniper || heavy;
     const jet = f.style === "jetmissile";
+    const grenade = f.style === "grenade";
     if (!mesh) {
       mesh = sniper
         ? new THREE.Mesh(tracerGeo, sniperMat)
@@ -2898,9 +2924,10 @@ function syncViews(t: number, dt: number): void {
         ? new THREE.Mesh(confettiGeo, confettiMats[f.id % confettiMats.length])
         : new THREE.Mesh(
             f.bomb ? bombGeo : missile ? missileGeo : fireGeo,
-            f.healCluster ? healBombMat : f.bomb ? bombMat : isMiniRocket ? miniRocketMat : missile ? missileMat : fireMat,
+            f.healCluster ? healBombMat : grenade ? grenadeMat : f.bomb ? bombMat : isMiniRocket ? miniRocketMat : missile ? missileMat : fireMat,
           );
       if (isMiniRocket) mesh.scale.setScalar(0.58);
+      if (grenade) mesh.scale.set(0.7, 0.7, 0.85);
       if (jet) mesh.scale.set(0.75, 0.75, 1.35);
       if (sniper) mesh.scale.set(0.45, 0.45, 1);
       if (heavy) mesh.scale.set(0.75, 0.75, 1);
@@ -2941,7 +2968,7 @@ function syncViews(t: number, dt: number): void {
     if (missile) mesh.rotation.z += dt * 6;
     else mesh.rotation.x += dt * 12;
     if (Math.random() < 0.5) {
-      fx.burst(f.x, f.y + 0.2, f.z, f.healCluster ? ["#4bf2a7", "#fff8c4"] : isMiniRocket ? ["#68e1fd", "#ffffff"] : ["#ffd166", "#ff9f1c"], 1, 1.5, 2, 0.14);
+      fx.burst(f.x, f.y + 0.2, f.z, f.healCluster ? ["#4bf2a7", "#fff8c4"] : grenade ? SMOKE : isMiniRocket ? ["#68e1fd", "#ffffff"] : ["#ffd166", "#ff9f1c"], 1, 1.5, 2, 0.14);
     }
   }
   for (const [id, mesh] of fireMeshes) {
@@ -4469,10 +4496,10 @@ try {
   // No store: the coach just runs.
 }
 /** Attacks of every kind, so the "fire" tip knows you've found your button. */
-const ATTACKS = new Set(["throw", "spray", "shotgun", "smg", "bash", "missiles", "trunk", "roar", "boom", "healBeam", "minigun", "jetMissile", "sniper"]);
+const ATTACKS = new Set(["throw", "spray", "shotgun", "smg", "bash", "missiles", "grenade", "roar", "boom", "healBeam", "minigun", "jetMissile", "sniper"]);
 
 /** Specials of every kind, so the "special" tip knows you've used yours. */
-const SPECIALS = new Set(["trunk", "roar", "escortSpawn", "healFlagPlant", "turret"]);
+const SPECIALS = new Set(["grenade", "roar", "escortSpawn", "healFlagPlant", "turret"]);
 
 /** Something happened in the match: did it do what a tip asks? */
 function coachSaw(e: Match["events"][number], mineId: number, mt: 0 | 1): void {
@@ -4838,7 +4865,7 @@ function updateCoach(): void {
 /** Your buttons' names for the tips, with the key or pad button when you're using one. */
 function coachNames(me: Player): ButtonNames {
   const ability = me.def.ability;
-  const special = ability === "trunk" ? "TRUNK" : ability === "roar" ? "ROAR" : ability === "escort" ? "ESCORT" : ability === "healflag" ? "HEAL FLAG" : ability === "aaturret" ? "TURRET" : "Your special";
+  const special = ability === "grenade" ? "GRENADE" : ability === "roar" ? "ROAR" : ability === "escort" ? "ESCORT" : ability === "healflag" ? "HEAL FLAG" : ability === "aaturret" ? "TURRET" : "Your special";
   const tag = (a: Action, name: string) => {
     const d = controls.device;
     const code = d === "pad" ? padBinds()[a][0] : d === "keys" ? keyBinds()[a][0] : undefined;
@@ -5530,9 +5557,9 @@ function guestStep(n: GuestNet): void {
       if (p.def.ability === "roar") {
         sfx.roar(0, 1);
         specDedup.record("roar", now);
-      } else if (p.def.ability === "trunk") {
-        sfx.trunk(0, 1);
-        specDedup.record("trunk", now);
+      } else if (p.def.ability === "grenade") {
+        sfx.grenade(0, 1);
+        specDedup.record("grenade", now);
       } else if (p.def.ability === "escort") {
         sfx.escort(0, 1);
         specDedup.record("escortSpawn", now);

@@ -230,9 +230,9 @@ describe("Flag Pop v0.5 mechanics", () => {
 });
 
 describe("Flag Pop v0.5 character kits", () => {
-  it("Mammoth is a full tank with no dynamite: 2-heart Forward Bash on a short recharge and stunning Trunk Cannon", () => {
+  it("Mammoth is a full tank with no dynamite: 2-heart Forward Bash on a short recharge and a grenade launcher", () => {
     expect(ANIMALS.mammoth.weapon).toBe("bash");
-    expect(ANIMALS.mammoth.ability).toBe("trunk");
+    expect(ANIMALS.mammoth.ability).toBe("grenade");
 
     const m = createMatch({ ...BASE_OPTS, humanAnimal: "mammoth", perTeam: 2 });
     const mam = m.players[0];
@@ -251,13 +251,25 @@ describe("Flag Pop v0.5 character kits", () => {
     expect(mam.throwCd).toBeCloseTo(tune.bashCooldown, 1);
     expect(m.events.some((e) => e.kind === "bash")).toBe(true);
 
-    // Special triggers Trunk Cannon stun
+    // Special lobs a grenade at the rival ahead: it lands on them for a little less than a bomb's direct hit.
     foe.hp = 3;
     foe.stun = 0;
     placeDry(foe, 0, 20);
     step(m, { ...NO_INPUT, special: true });
-    expect(foe.stun).toBeGreaterThan(1.0);
-    expect(m.events.some((e) => e.kind === "trunk")).toBe(true);
+    expect(m.events.some((e) => e.kind === "grenade")).toBe(true);
+    expect(m.fires.some((f) => f.style === "grenade")).toBe(true);
+    expect(mam.specialCd).toBeCloseTo(tune.grenadeCooldown, 1);
+    let boomed = false;
+    for (let i = 0; i < 120 && !boomed; i++) {
+      step(m, NO_INPUT);
+      boomed = m.events.some((e) => e.kind === "boom" && e.small);
+    }
+    expect(boomed).toBe(true);
+    expect(foe.hp).toBe(3 - tune.grenadeCoreDamage);
+    // A little less splash than a flyer's bomb, both in reach and in punch.
+    expect(tune.grenadeRadius).toBeLessThan(tune.bombRadius);
+    expect(tune.grenadeCoreDamage).toBeLessThan(2);
+    expect(tune.grenadeDamage).toBeLessThanOrEqual(1);
   });
 
   it("Dozer Mammoth is the toughest tank: 4 hearts, a ram that leaves rivals dazed, and a blade shield that only covers its front", () => {

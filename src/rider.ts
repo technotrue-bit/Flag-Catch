@@ -45,7 +45,7 @@ export function riderFacts(a: AnimalDef): RiderFacts {
   else if (a.weapon === "bash") attack = a.blade ? "Bulldozer ram that stuns, and a BLADE shield up front" : "Forward bash that knocks rivals flying";
   else attack = "Confetti throw with a long arc";
   let special: string;
-  if (a.ability === "trunk") special = "TRUNK: a stunning trunk cannon";
+  if (a.ability === "grenade") special = "GRENADE: lobs a grenade at the nearest rival ahead";
   else if (a.ability === "roar") special = "ROAR: stuns rivals and lifts your team";
   else if (a.ability === "escort") special = "ESCORT: 3 mini-fish rocket escorts";
   else if (a.ability === "healflag") special = "HEAL FLAG: plants a 16 m healing flag";

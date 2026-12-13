@@ -293,8 +293,27 @@ export const tune = {
   bladeTall: 2.4,
   bladeAhead: 1.85,
   bladeCrawl: 0.6,
-  /** A stun the wall stops (Trunk Cannon, Roar) costs it this many hearts. */
+  /** A stun the wall stops (the Lion's Roar) costs it this many hearts. */
   bladeStunCost: 1,
+  /**
+   * Cover behind a raised blade: a patch coverDeep meters deep behind the wall and coverSlack past each end of it.
+   * A teammate standing in it is covered from anything coming at the wall's front (within coverArc: how far round to
+   * the side, as sideways meters per meter out in front), even round the wall's ends, so getting behind it is easy.
+   * A player who steers at it (or lets go of the stick) within coverReach of it is drawn in at up to coverPull m/s, and
+   * one in it who isn't pushing hard rides along with the dozer, tucked in behind the blade.
+   */
+  coverDeep: 4.5,
+  coverSlack: 0.7,
+  coverArc: 1.7,
+  coverReach: 3.5,
+  coverPull: 3.2,
+  /**
+   * The COVER button (the ROLL slot, which only flyers use otherwise): pressed within coverCall meters of a teammate's
+   * raised blade, it steers you round to a spot behind it by itself, for up to coverGoTime seconds or until you push
+   * the stick the other way.
+   */
+  coverCall: 14,
+  coverGoTime: 4,
   /** Backing up (Reverse held): this share of top speed on the ground or in the water, and in the air. */
   reverseSpeed: 0.6,
   flyReverse: 0.4,
@@ -356,15 +375,27 @@ export const tune = {
   assistWindow: 5,
   /** Kill restores half a heart. */
   killHeal: 0.5,
-  /** Mammoth Forward Bash (2 hearts, 3s cd) & Trunk Cannon (stun). */
+  /** Mammoth Forward Bash (2 hearts, 3s cd) & grenade launcher. */
   bashCooldown: 2.6,
   bashDamage: 2,
   bashRange: 4.8,
   /** Seconds a rival the bash hits (and doesn't knock out) stays dazed. */
   bashStun: 1.1,
-  trunkCooldown: 4.5,
-  trunkRange: 14,
-  trunkStun: 1.6,
+  /**
+   * The Mammoth's grenade launcher (its special): one grenade lobbed on a high arc, grenadeCooldown seconds apart. It
+   * comes down on the nearest rival ahead within grenadeRange (where they're headed), or grenadeFar meters out if
+   * there's none, grenadeFlight seconds after it's fired, and goes off on landing or on hitting a rival on the way.
+   * Its splash is a little less than a flyer's bomb: grenadeDamage hearts within grenadeRadius, grenadeCoreDamage
+   * within grenadeCore (a bomb's is 1 and 2 hearts, out to 6 and 2.5 m).
+   */
+  grenadeCooldown: 5,
+  grenadeRange: 18,
+  grenadeFar: 13,
+  grenadeFlight: 0.85,
+  grenadeRadius: 5,
+  grenadeCore: 2.2,
+  grenadeDamage: 1,
+  grenadeCoreDamage: 1.5,
   /** Lion Confetti Shotgun & Roar (v1.0: 30s cd, 3s enemy stun, 1.5x 2s team+self buff). */
   shotgunCooldown: 0.92,
   shotgunClose: 6,
@@ -564,7 +595,7 @@ export interface Input {
   plant?: boolean;
   /** Held: a flyer or SMG user fires. */
   fire?: boolean;
-  /** Pressed: trigger kit special (Trunk Cannon, Lion Roar, Glide Fish Escort, Axolotl Heal Flag). */
+  /** Pressed: trigger kit special (Mammoth grenade, Lion Roar, Glide Fish Escort, Axolotl Heal Flag). */
   special?: boolean;
   /** Pressed: deploy a Mini Rocket Tower in Conquest Control. */
   tower?: boolean;
@@ -737,7 +768,7 @@ export interface Player {
   hopWindowT: number;
   hopChain: number;
   hopBoostT: number;
-  /** Kit special ability cooldown (Mammoth Trunk Cannon / Lion Roar). */
+  /** Kit special ability cooldown (Mammoth grenade launcher / Lion Roar). */
   specialCd: number;
   /** Active Lion Roar damage buff remaining (1.5x damage). */
   buffT: number;
@@ -795,6 +826,13 @@ export interface Player {
   bladeOn: boolean;
   bladeBroken: boolean;
   bladeMendT: number;
+  /** CPUs: the teammate Mammoth whose raised blade it's taking cover behind, or -1. */
+  coverBy: number;
+  /** And which of the spots behind it (COVER_SLOTS). */
+  coverSlot: number;
+  /** COVER pressed: seconds left steering itself round behind teammate coverGoId's raised blade (0: not). */
+  coverGoT: number;
+  coverGoId: number;
   /** Backing up this step. */
   reversing: boolean;
   /** Kill-leader crown KO payoff timer (4s speed + faster firing). */
@@ -913,7 +951,7 @@ export interface Firecracker {
   /** Axolotl heal cluster bomb (0.5 blast dmg + splits into 3 heal pickups). */
   healCluster?: boolean;
   /** Visual style hint for special projectiles. */
-  style?: "smg" | "pellet" | "shotgun" | "trunk" | "tower" | "minirocket" | "healbomb" | "tracer" | "jetmissile" | "sniper" | "heavy";
+  style?: "smg" | "pellet" | "shotgun" | "grenade" | "tower" | "minirocket" | "healbomb" | "tracer" | "jetmissile" | "sniper" | "heavy";
   /** One of a Tank Turtle turret's SALVO: it hits even a rival still flinching from the one before. */
   salvo?: boolean;
 }
@@ -1065,7 +1103,8 @@ export type SimEvent =
   | { kind: "return"; x: number; y: number; z: number; player: number; team: Team }
   | { kind: "jump"; player: number }
   | { kind: "hopBoost"; x: number; y: number; z: number; player: number; chain: number }
-  | { kind: "boom"; x: number; y: number; z: number; player: number }
+  /** A bomb (or, `small`, a grenade) going off. */
+  | { kind: "boom"; x: number; y: number; z: number; player: number; small?: boolean }
   | { kind: "dive"; x: number; z: number; player: number }
   /** A flyer's barrel roll (dir 1 right, -1 left) or loop. */
   | { kind: "stunt"; x: number; y: number; z: number; player: number; move: "roll" | "loop"; dir: number }
@@ -1086,7 +1125,8 @@ export type SimEvent =
   /** The Glide Fish fired its missiles. */
   | { kind: "missiles"; x: number; y: number; z: number; player: number; n: number }
   | { kind: "bash"; x: number; y: number; z: number; player: number }
-  | { kind: "trunk"; x: number; y: number; z: number; player: number; heading: number }
+  /** The Mammoth's grenade launcher fired. */
+  | { kind: "grenade"; x: number; y: number; z: number; player: number; heading: number }
   | { kind: "shotgun"; x: number; y: number; z: number; player: number; heading: number }
   | { kind: "roar"; x: number; y: number; z: number; player: number }
   | { kind: "smg"; x: number; y: number; z: number; player: number }
@@ -1908,6 +1948,10 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     bladeOn: false,
     bladeBroken: false,
     bladeMendT: 0,
+    coverBy: -1,
+    coverSlot: 0,
+    coverGoT: 0,
+    coverGoId: -1,
     reversing: false,
     crownBuffT: 0,
     healTarget: -1,
@@ -2403,6 +2447,8 @@ function speedFor(m: Match, p: Player): number {
 
 export function predict(m: Match, p: Player, input: Input): boolean {
   if (p.out > 0) return false;
+  // A guest's own guess (step never runs there): the walls standing now, for the cover's pull.
+  walls = m.players.filter((o) => o.bladeOn);
   const kept = m.events.length;
   const fires = m.fires.length;
   // A Tank Turtle's FIRE stays in: held, it brakes and turns slowly to aim, and the guess has to know.
@@ -2467,6 +2513,11 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   const stunned = p.stun > 0;
   if (stunned) p.stun = Math.max(0, p.stun - STEP);
   p.aimAssist = !!input.aim;
+  // On the ground, the ROLL slot is COVER: round behind a teammate's raised blade by itself.
+  if (!flies(p.def)) {
+    if (input.roll && !stunned) callCover(p);
+    if (p.coverGoT > 0) input = goToCover(m, p, input, stunned);
+  }
 
   // Steering: turn toward the pointed direction, throttle by how far you point. Backing up, the animal turns to face
   // away from the pointed direction and moves that way tail first; with nothing pointed it backs straight up.
@@ -2560,6 +2611,12 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     const w = p.medium === "air" ? 1 : 0.3;
     vx += m.wind[0] * w;
     vz += m.wind[1] * w;
+  }
+  // Behind a teammate's raised blade (or nearly): drawn in, and carried along tucked in behind it.
+  if (walls.length && !stunned && !back) {
+    const [cx, cz] = coverDrift(p, input.dirX, input.dirZ, mag);
+    vx += cx;
+    vz += cz;
   }
   let nx = p.x + vx * STEP;
   let nz = p.z + vz * STEP;
@@ -2663,9 +2720,9 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     else if (p.def.weapon === "smg") startSmgBurst(m, p);
     else throwFire(m, p);
   }
-  // Character special ability (Trunk Cannon / Lion Roar / Glide Fish Escort / Axolotl Healing Flag)
+  // Character special ability (Grenade launcher / Lion Roar / Glide Fish Escort / Axolotl Healing Flag)
   if (!stunned && !p.diving && input.special && p.specialCd <= 0) {
-    if (p.def.ability === "trunk") doMammothTrunk(m, p);
+    if (p.def.ability === "grenade") fireGrenade(m, p);
     else if (p.def.ability === "roar") doLionRoar(m, p);
     else if (p.def.ability === "escort") doGlideEscort(m, p);
     else if (p.def.ability === "healflag") doHealFlag(m, p);
@@ -4163,28 +4220,73 @@ function doMammothBash(m: Match, p: Player): void {
   damageTowersAt(m, bx, bz, tune.bashRange, p.team, 2);
 }
 
-/** Mammoth Trunk Cannon: pressurized blast wave that stuns enemies in front. */
-function doMammothTrunk(m: Match, p: Player): void {
-  p.specialCd = tune.trunkCooldown;
+/** Where the Mammoth's grenade launcher would drop a grenade now: on the nearest rival ahead in range, else out front. */
+export function grenadeAim(m: Match, p: Player): [number, number, number] {
   const fx = Math.sin(p.heading);
   const fz = Math.cos(p.heading);
-  m.events.push({ kind: "trunk", x: p.x + fx * 2, y: p.y + 1.1, z: p.z + fz * 2, player: p.id, heading: p.heading });
-  const nearby = queryPlayers(m, p.x + fx * 6, p.z + fz * 6, tune.trunkRange + 2);
-  for (const o of nearby) {
-    if (o.team === p.team || o.out > 0 || o.diving || protectedFrom(o)) continue;
+  let best: Player | undefined;
+  let bestD = tune.grenadeRange;
+  for (const o of queryPlayers(m, p.x, p.z, tune.grenadeRange + 1)) {
+    if (o.team === p.team || o.out > 0 || o.diving || inSmoke(m, o)) continue;
+    // Flyers up high are out of reach of a lob.
+    if (o.y - p.y > 4) continue;
     const dx = o.x - p.x;
     const dz = o.z - p.z;
     const d = Math.hypot(dx, dz);
-    if (d > tune.trunkRange || d < 0.2 || Math.abs(o.y - p.y) > 3.5) continue;
-    const dot = (dx * fx + dz * fz) / d;
-    if (dot < 0.65) continue;
-    if (walledOff(m, o, p.x, p.y, p.z, tune.bladeStunCost)) continue;
-    o.stun = Math.max(o.stun, tune.trunkStun);
-    o.speed *= 0.25;
-    o.kx += (dx / d) * 8;
-    o.kz += (dz / d) * 8;
-    p.score += 2;
+    if (d > bestD || d < 2.5 || (dx * fx + dz * fz) / d < 0.8) continue;
+    best = o;
+    bestD = d;
   }
+  if (best) {
+    // Where they'll be when it comes down.
+    const t = tune.grenadeFlight;
+    const x = best.x + (Math.sin(best.heading) * best.speed + best.kx) * t * 0.8;
+    const z = best.z + (Math.cos(best.heading) * best.speed + best.kz) * t * 0.8;
+    return [x, m.field.surfaceAt(x, z), z];
+  }
+  const x = p.x + fx * tune.grenadeFar;
+  const z = p.z + fz * tune.grenadeFar;
+  return [x, m.field.surfaceAt(x, z), z];
+}
+
+/** The Mammoth's grenade launcher: one grenade lobbed high from the top of the dozer, to come down on grenadeAim. */
+function fireGrenade(m: Match, p: Player): void {
+  p.specialCd = tune.grenadeCooldown;
+  const [tx, ty, tz] = grenadeAim(m, p);
+  // From the launcher's mouth on the hood's front right corner (0.4 m to the right, 0.8 m ahead, 1.6 m up).
+  const sin = Math.sin(p.heading);
+  const cos = Math.cos(p.heading);
+  const x = p.x - 0.4 * cos + 0.8 * sin;
+  const y = p.y + 1.6;
+  const z = p.z + 0.4 * sin + 0.8 * cos;
+  const t = tune.grenadeFlight;
+  const g: Firecracker = {
+    id: m.nextFireId++,
+    owner: p.id,
+    team: p.team,
+    x,
+    y,
+    z,
+    vx: (tx - x) / t,
+    // Up and over so it comes down where it's aimed just as the flight time runs out.
+    vy: (ty + 0.3 - y) / t + (tune.gravity * t) / 2,
+    vz: (tz - z) / t,
+    skidding: false,
+    life: 4,
+    bomb: true,
+    style: "grenade",
+  };
+  m.fires.push(g);
+  m.events.push({ kind: "grenade", x, y, z, player: p.id, heading: p.heading });
+}
+
+/** A grenade in flight that has hit a rival on the way down (or on the way up close by). */
+function grenadeStrikes(m: Match, f: Firecracker): boolean {
+  for (const o of queryPlayers(m, f.x, f.z, 2)) {
+    if (o.team === f.team || o.out > 0 || o.diving) continue;
+    if (Math.abs(o.x - f.x) < 0.9 && Math.abs(o.z - f.z) < 0.9 && f.y > o.y - 0.2 && f.y < o.y + 1.8) return true;
+  }
+  return false;
 }
 
 /**
@@ -4391,6 +4493,22 @@ function stepFires(m: Match): void {
       }
     }
     const surf = surfaceHeight(f.x, f.z);
+    if (f.style === "grenade") {
+      // Into a rival's raised blade: it goes off against the wall, which takes the worst of it.
+      if (walls.length) {
+        const hit = wallAcross(f.team === 0 ? 1 : 0, f.x - f.vx * STEP, f.y, f.z - f.vz * STEP, f.x, f.y, f.z);
+        if (hit) {
+          const hx = f.x - f.vx * STEP * (1 - hit.t);
+          const hz = f.z - f.vz * STEP * (1 - hit.t);
+          wallTakes(m, hit.w, tune.grenadeCoreDamage, hx, f.y, hz);
+          m.events.push({ kind: "boom", x: hx, y: f.y, z: hz, player: f.owner, small: true });
+          continue;
+        }
+      }
+      if (f.y <= surf + 0.3 || grenadeStrikes(m, f)) explode(m, f, Math.min(surf, f.y));
+      else if (inWorld(f.x, f.z) && f.life > 0) keep.push(f);
+      continue;
+    }
     if (f.bomb) {
       if (f.y <= surf + 0.3) explode(m, f, surf);
       else if (inWorld(f.x, f.z) && f.life > 0) keep.push(f);
@@ -4535,6 +4653,26 @@ function explode(m: Match, f: Firecracker, surf: number): void {
     if (m.healPickups.length > 36) m.healPickups.splice(0, m.healPickups.length - 36);
     return;
   }
+  if (f.style === "grenade") {
+    // A grenade: a little less splash than a bomb.
+    m.events.push({ kind: "boom", x: f.x, y: surf, z: f.z, player: f.owner, small: true });
+    const r = tune.grenadeRadius;
+    for (const p of queryPlayers(m, f.x, f.z, r + 2)) {
+      if (p.team === f.team || p.out > 0 || p.stun > 0 || p.diving) continue;
+      const dx = p.x - f.x;
+      const dz = p.z - f.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < r * r && Math.abs(p.y - surf) < 3) {
+        const core = d2 < tune.grenadeCore * tune.grenadeCore;
+        pop(m, p, f.owner, dx || 1, dz, core ? 2 : 1, core ? tune.grenadeCoreDamage : tune.grenadeDamage);
+      }
+    }
+    hitMiniFish(m, f.x, surf + 1.5, f.z, f.team, r, tune.grenadeDamage);
+    hitHealFlag(m, f.x, f.z, f.team, r);
+    damageBuildingsAt(m, f.x, f.z, r + 1.5, 2);
+    damageTowersAt(m, f.x, f.z, r + 0.5, f.team, 2);
+    return;
+  }
   m.events.push({ kind: "boom", x: f.x, y: surf, z: f.z, player: f.owner });
   const nearby = queryPlayers(m, f.x, f.z, tune.bombRadius + 2);
   for (const p of nearby) {
@@ -4672,6 +4810,175 @@ function wallAcross(team: Team, ax: number, ay: number, az: number, bx: number, 
   return null;
 }
 
+/**
+ * (x, z) seen from `w`'s blade wall: meters out in front of the wall's line (negative behind it), and meters
+ * sideways along it from its middle (to the dozer's right).
+ */
+export function wallLocal(w: Player, x: number, z: number): [number, number] {
+  const fx = Math.sin(w.heading);
+  const fz = Math.cos(w.heading);
+  const rx = x - w.x - fx * tune.bladeAhead;
+  const rz = z - w.z - fz * tune.bladeAhead;
+  return [rx * fx + rz * fz, rx * fz - rz * fx];
+}
+
+/** The world spot `ahead` meters out in front of `w`'s wall line and `side` meters along it (see wallLocal). */
+export function wallSpot(w: Player, ahead: number, side: number): [number, number] {
+  const fx = Math.sin(w.heading);
+  const fz = Math.cos(w.heading);
+  const a = tune.bladeAhead + ahead;
+  return [w.x + fx * a + fz * side, w.z + fz * a - fx * side];
+}
+
+/** Half the width of the cover behind a raised blade (see tune.coverDeep). */
+const COVER_HALF = tune.bladeWide / 2 + tune.coverSlack;
+
+/** Whether local spot (ahead, side) of a wall (see wallLocal) lies in the cover behind it. */
+function inCoverPatch(ahead: number, side: number): boolean {
+  return ahead <= 0 && ahead >= -tune.coverDeep && Math.abs(side) <= COVER_HALF;
+}
+
+/** A raised blade of `p`'s own team in `list` that `p` stands in cover behind, if any (never its own). */
+function coverIn(list: readonly Player[], p: Player): Player | null {
+  if (p.out > 0 || flies(p.def)) return null;
+  for (const w of list) {
+    if (w === p || w.team !== p.team || !w.bladeOn || w.out > 0) continue;
+    // Up on something over the wall's top, it's not behind it.
+    if (p.y > w.y + tune.bladeTall + 0.5) continue;
+    const [a, s] = wallLocal(w, p.x, p.z);
+    if (inCoverPatch(a, s)) return w;
+  }
+  return null;
+}
+
+/** The teammate Mammoth whose raised blade `p` is taking cover behind, if any (for the HUD and the views). */
+export function coverOf(m: Match, p: Player): Player | null {
+  return coverIn(m.players, p);
+}
+
+/**
+ * Something coming at `p` from (ax, ay, az): whether the blade wall `p` takes cover behind faces it (it's out in
+ * front of the wall, not too far round to the side, and not coming down from high above it).
+ */
+function coverFaces(w: Player, ax: number, ay: number, az: number): boolean {
+  if (ay > w.y + tune.bladeTall + 2.5) return false;
+  const [a, s] = wallLocal(w, ax, az);
+  return a > 0 && Math.abs(s) - tune.bladeWide / 2 <= a * tune.coverArc;
+}
+
+/**
+ * How cover pulls `p` this step (m/s, added to its way): one in cover that isn't pushing hard rides along with the
+ * dozer and tucks in behind the blade (clear of the dozer itself); a person steering at the cover, or letting go,
+ * close by it is drawn in. `dirX`, `dirZ` and `mag` are its stick.
+ */
+function coverDrift(p: Player, dirX: number, dirZ: number, mag: number): [number, number] {
+  if (!walls.length || p.out > 0 || flies(p.def) || p.def.blade || p.diving) return NO_DRIFT;
+  let best: Player | null = null;
+  let bestGap = Infinity;
+  let bestA = 0;
+  let bestS = 0;
+  for (const w of walls) {
+    if (w.team !== p.team || !w.bladeOn || w.out > 0 || p.y > w.y + tune.bladeTall + 0.5) continue;
+    const [a, s] = wallLocal(w, p.x, p.z);
+    // How far outside the cover it is (0 in it).
+    const gap = Math.hypot(Math.max(0, a, -tune.coverDeep - a), Math.max(0, Math.abs(s) - COVER_HALF));
+    if (gap < bestGap) {
+      best = w;
+      bestGap = gap;
+      bestA = a;
+      bestS = s;
+    }
+  }
+  if (!best) return NO_DRIFT;
+  if (bestGap > 0 && (p.cpu || bestGap > tune.coverReach)) return NO_DRIFT;
+  // Where to tuck in: just behind the blade, out beside the dozer's body (or right behind the dozer, if it's there).
+  const tuckA = clamp(bestA, -3.2, -0.7);
+  const behindDozer = tuckA < -tune.bladeAhead - 1.4;
+  const tuckS = behindDozer ? clamp(bestS, -COVER_HALF + 0.8, COVER_HALF - 0.8) : (Math.sign(bestS) || 1) * clamp(Math.abs(bestS), 1.8, COVER_HALF - 0.8);
+  const [tx, tz] = wallSpot(best, tuckA, tuckS);
+  const rx = tx - p.x;
+  const rz = tz - p.z;
+  const rl = Math.hypot(rx, rz);
+  if (bestGap > 0) {
+    // Outside it: steering at it (or not steering at all) draws it in, harder the closer it is.
+    const toward = mag < 0.1 ? 1 : (dirX * rx + dirZ * rz) / (Math.max(mag, 1e-6) * Math.max(rl, 1e-6));
+    if (toward < 0.3 || rl < 0.05) return NO_DRIFT;
+    const k = (0.8 + tune.coverPull * (1 - bestGap / tune.coverReach)) / rl;
+    drift[0] = rx * k;
+    drift[1] = rz * k;
+    return drift;
+  }
+  // In it, pushing hard: it goes where it's steered.
+  if (mag >= 0.5) return NO_DRIFT;
+  // In it: carried along with the dozer, and eased into its tucked-in spot.
+  const ease = Math.min(2, rl * 2.5) / Math.max(rl, 1e-6);
+  drift[0] = best.sx + rx * ease;
+  drift[1] = best.sz + rz * ease;
+  return drift;
+}
+const NO_DRIFT: [number, number] = [0, 0];
+
+/** The teammate's raised blade COVER takes `p` behind: the nearest within tune.coverCall, if any. */
+export function coverCallFor(list: readonly Player[], p: Player): Player | null {
+  if (p.out > 0 || flies(p.def) || p.def.blade) return null;
+  let best: Player | null = null;
+  let bestD = tune.coverCall;
+  for (const w of list) {
+    if (w === p || w.team !== p.team || !w.bladeOn || w.out > 0) continue;
+    const d = Math.hypot(w.x - p.x, w.z - p.z);
+    if (d < bestD) {
+      best = w;
+      bestD = d;
+    }
+  }
+  return best;
+}
+
+/** COVER pressed: start steering round behind the nearest teammate's raised blade, if one is close enough. */
+function callCover(p: Player): void {
+  const w = coverCallFor(walls, p);
+  if (!w || coverIn(walls, p) === w) return;
+  p.coverGoT = tune.coverGoTime;
+  p.coverGoId = w.id;
+}
+
+/**
+ * Heading for cover after COVER: the stick is steered for you, round the end of the wall if you're out in front of
+ * it, then in to a spot beside the dozer, slowing as you get there. Once you're in, the cover's own pull and ride
+ * take over. Pushing the stick hard the other way, the blade going down or running out of time calls it off.
+ */
+function goToCover(m: Match, p: Player, input: Input, stunned: boolean): Input {
+  p.coverGoT = Math.max(0, p.coverGoT - STEP);
+  const w = m.players[p.coverGoId];
+  if (!w || !w.bladeOn || w.out > 0 || w.team !== p.team || p.coverGoT <= 0 || p.out > 0) {
+    p.coverGoT = 0;
+    return input;
+  }
+  if (coverIn(walls, p) === w) {
+    p.coverGoT = 0;
+    return { ...input, dirX: 0, dirZ: 0, back: false };
+  }
+  if (stunned) return input;
+  const [a, s] = wallLocal(w, p.x, p.z);
+  const side = s < 0 ? -1 : 1;
+  // Out in front of the wall: round its end first. Behind it: straight in to the spot.
+  const [tx, tz] = a > -0.3 ? wallSpot(w, Math.min(a, 1), side * (COVER_HALF + 1)) : wallSpot(w, -1.3, side * 2.3);
+  let dx = tx - p.x;
+  let dz = tz - p.z;
+  const len = Math.hypot(dx, dz);
+  if (len < 1e-3) return input;
+  dx /= len;
+  dz /= len;
+  const mag = Math.hypot(input.dirX, input.dirZ);
+  if (mag > 0.5 && (input.dirX * dx + input.dirZ * dz) / mag < -0.2) {
+    p.coverGoT = 0;
+    return input;
+  }
+  const k = a > -0.3 ? 1 : Math.max(0.35, Math.min(1, len / 1.5));
+  return { ...input, dirX: dx * k, dirZ: dz * k, back: false };
+}
+const drift: [number, number] = [0, 0];
+
 /** `w`'s blade wall takes `dmg` hearts at (x, y, z): it shows a block, and breaks if that was the last of it. */
 function wallTakes(m: Match, w: Player, dmg: number, x: number, y: number, z: number): void {
   w.bladeHp = Math.max(0, Math.round((w.bladeHp - dmg) * 2) / 2);
@@ -4691,8 +4998,16 @@ function wallTakes(m: Match, w: Player, dmg: number, x: number, y: number, z: nu
 function walledOff(m: Match, p: Player, ax: number, ay: number, az: number, dmg: number): boolean {
   if (!walls.length) return false;
   const hit = wallAcross(p.team, ax, ay + 1, az, p.x, p.y + 1, p.z);
-  if (!hit) return false;
-  wallTakes(m, hit.w, dmg, ax + (p.x - ax) * hit.t, p.y + 1.1, az + (p.z - az) * hit.t);
+  if (hit) {
+    wallTakes(m, hit.w, dmg, ax + (p.x - ax) * hit.t, p.y + 1.1, az + (p.z - az) * hit.t);
+    return true;
+  }
+  // Taking cover behind a teammate's blade: what comes at the wall's front stops on the wall, even round its ends.
+  const w = coverIn(walls, p);
+  if (!w || !coverFaces(w, ax, ay, az)) return false;
+  const [, s] = wallLocal(w, p.x, p.z);
+  const [bx, bz] = wallSpot(w, 0.05, clamp(s, -tune.bladeWide / 2, tune.bladeWide / 2));
+  wallTakes(m, w, dmg, bx, w.y + 1.1, bz);
   return true;
 }
 
@@ -4952,6 +5267,9 @@ function respawn(m: Match, p: Player): void {
   p.bladeHp = tune.bladeHp;
   p.bladeOn = p.bladeBroken = false;
   p.bladeMendT = 0;
+  p.coverBy = -1;
+  p.coverGoT = 0;
+  p.coverGoId = -1;
   p.onSurface = true;
   p.medium = isWater(x, z) ? "water" : "land";
   p.heading = Math.atan2(-x, -z);
@@ -5820,7 +6138,10 @@ function cpuInput(m: Match, p: Player): Input {
   if (p.thinkCd <= 0) {
     thought = true;
     p.thinkCd = sk.react * (0.8 + m.rng() * 0.4);
-    const [gx, gz] = cpuGoal(m, p, sk);
+    let [gx, gz] = cpuGoal(m, p, sk);
+    // A teammate's blade up close by with rivals out in front of it: in behind it to fight from cover.
+    const tuck = cpuCover(m, p, sk);
+    if (tuck) [gx, gz] = tuck;
     elbowRoom(m, p);
     p.pressed = sk.dodge > 0.2 && threatened(m, p);
     // Safe human-like micro-quirks when not carrying, patrolling, retreating, or under immediate fire
@@ -5866,8 +6187,11 @@ function cpuInput(m: Match, p: Player): Input {
   const d = Math.hypot(dx, dz) || 1;
   dx /= d;
   dz /= d;
+  // Taking cover behind a teammate's blade, and in behind it now.
+  const coverW = p.coverBy >= 0 ? m.players[p.coverBy] : undefined;
+  const covered = !!coverW && coverIn(walls, p) === coverW;
   // Multi-band anti-crowding: lean away and fan into skirmish arcs so allies never pile into a blob (carriers keep their line).
-  if (p.carrying < 0 && (p.sepX || p.sepZ)) {
+  if (p.carrying < 0 && (p.sepX || p.sepZ) && !covered) {
     const sepW = m.mode === "conquest" && m.time < 8 ? 0.25 : 0.85;
     dx += p.sepX * sepW;
     dz += p.sepZ * sepW;
@@ -6082,6 +6406,26 @@ function cpuInput(m: Match, p: Player): Input {
       }
     }
   }
+  // In cover at its spot: it holds there behind the blade (riding along with the dozer) and turns to face the fight,
+  // throwing over the wall rather than strafing out from behind it.
+  if (covered && coverW && d < 2) {
+    const foeNow = p.foe >= 0 ? m.players[p.foe] : undefined;
+    let fx: number;
+    let fz: number;
+    if (foeNow && foeNow.out <= 0 && foeNow.team !== p.team) {
+      const [aim] = botAim(p, foeNow, sk);
+      fx = Math.sin(aim);
+      fz = Math.cos(aim);
+    } else {
+      fx = Math.sin(coverW.heading);
+      fz = Math.cos(coverW.heading);
+    }
+    const off = Math.abs(wrapAngle(Math.atan2(fx, fz) - p.heading));
+    dx = fx;
+    dz = fz;
+    back = false;
+    throttle = off > 0.2 ? 0.12 : 0;
+  }
   // Keep edge-holding swimmers in water and Deathmatch land animals dry by curving smoothly along the shore
   // rather than zeroing throttle (zero throttle sets mag=0 and deadlocks steering when heading faces the edge).
   if (!aimingAcrossEdge && holdWaterEdge && m.field.isWater(p.x, p.z)) {
@@ -6116,7 +6460,8 @@ function cpuInput(m: Match, p: Player): Input {
 
   // Dodge: notice a shot coming (or not), then hop it or sidestep.
   p.dodgeCd -= STEP;
-  const shot = p.dodgeCd <= 0 && !p.diving ? incoming(m, p) : undefined;
+  // Tucked in behind a blade, the wall takes what comes: no need to jump out of the way.
+  const shot = p.dodgeCd <= 0 && !p.diving && !covered ? incoming(m, p) : undefined;
   if (shot) {
     p.dodgeCd = 0.7;
     // A shot it can see coming it can try to get out of the way of, and it sees where that came from. One from behind
@@ -6196,7 +6541,7 @@ function cpuInput(m: Match, p: Player): Input {
     dz = p.unstickZ;
     throttle = sk.pace;
     jump = jump || (p.onSurface && p.unstickT > 0.6);
-  } else if (!holdingGround && p.stun <= 0 && p.out <= 0 && Math.hypot(p.x - p.lastX, p.z - p.lastZ) < STEP) {
+  } else if (!holdingGround && !covered && p.stun <= 0 && p.out <= 0 && Math.hypot(p.x - p.lastX, p.z - p.lastZ) < STEP) {
     // Pushing and getting nowhere, or standing still too long: reposition cleanly along valid ground.
     p.stuckT += STEP;
     if (p.stuckT > (throttle > 0.4 ? 1.1 : 1.8)) {
@@ -6294,14 +6639,15 @@ function cpuInput(m: Match, p: Player): Input {
         return false;
       });
     }
-    // Kit specials: Mammoth Trunk Cannon & Lion Roar
+    // Kit specials: Mammoth grenade launcher & Lion Roar
     if (p.specialCd <= 0 && p.def.ability) {
       m.spatial.forEachNear(m.players, p.x, p.z, scanR, (o) => {
         if (o.team === p.team || o.out > 0 || o.stun > 0 || o.diving) return;
         const od = Math.hypot(o.x - p.x, o.z - p.z);
-        if (p.def.ability === "trunk" && od <= tune.trunkRange - 1) {
+        if (p.def.ability === "grenade" && od <= tune.grenadeRange - 1 && od > 3 && o.y - p.y < 4) {
+          // A rival out ahead in lobbing range: one over the top at them.
           const off = Math.abs(wrapAngle(Math.atan2(o.x - p.x, o.z - p.z) - p.heading));
-          if (off < 0.5 && m.rng() < 0.25) {
+          if (off < 0.6 && m.rng() < 0.25) {
             special = true;
             return false;
           }
@@ -6609,6 +6955,77 @@ function cpuDive(m: Match, p: Player, sk: Skill, shot: Firecracker | undefined, 
   return false;
 }
 
+/** How far off a teammate's raised blade a CPU sees it as somewhere to take cover, and how far out rivals count. */
+const COVER_SEEK = 14;
+const COVER_THREAT = 24;
+/** Jobs (goal tags) a CPU won't drop to take cover unless it's already in a fight. */
+const COVER_BUSY = /^(steal|bank|save|prize|cap|revive|unplant|humanPing|station|escort|wingman)/;
+/** Most CPUs that crowd in behind one blade, and their spots behind it (meters along the wall from its middle). */
+const COVER_SLOTS = [-2.1, 2.1, -2.7, 2.7];
+
+/** A rival out in front of `w`'s wall, close enough to be a threat to whoever's behind it. */
+function rivalFacing(m: Match, w: Player): boolean {
+  let found = false;
+  m.spatial.forEachNear(m.players, w.x, w.z, COVER_THREAT, (o) => {
+    if (o.team === w.team || o.out > 0) return;
+    if (Math.abs(o.x - w.x) > COVER_THREAT || Math.abs(o.z - w.z) > COVER_THREAT) return;
+    if (!coverFaces(w, o.x, o.y, o.z)) return;
+    found = true;
+    return false;
+  });
+  return found;
+}
+
+/** Whether CPU teammates are tucked in behind `w`'s raised blade with a rival out in front of it. */
+function sheltering(m: Match, w: Player): boolean {
+  let any = false;
+  for (const o of m.players) {
+    if (o.coverBy === w.id && o.out <= 0 && coverIn(walls, o) === w) {
+      any = true;
+      break;
+    }
+  }
+  return any && rivalFacing(m, w);
+}
+
+/**
+ * Where a CPU goes to take cover behind a teammate Mammoth's raised blade, or null to carry on with its job. It does
+ * when one stands close by with rivals out in front of it and it's in a fight (or under fire) on foot, has no flag to
+ * run, and there's room behind it. The sharper the bot, the likelier it thinks of it. Sets p.coverBy.
+ */
+function cpuCover(m: Match, p: Player, sk: Skill): [number, number] | null {
+  p.coverBy = -1;
+  if (!walls.length || p.carrying >= 0 || flies(p.def) || p.def.blade || sk.tactics < 0.1) return null;
+  // Off on a job that can't wait (a flag to steal, save or bank, a point to take, a teammate to revive), it only
+  // stops for cover when it's in a fight right there.
+  if (p.foe < 0 && !p.pressed && COVER_BUSY.test(p.goalTag)) return null;
+  let best: Player | null = null;
+  let bestD = COVER_SEEK;
+  for (const w of walls) {
+    if (w.team !== p.team || w.out > 0 || !w.bladeOn) continue;
+    const d = Math.hypot(w.x - p.x, w.z - p.z);
+    if (d < bestD) {
+      best = w;
+      bestD = d;
+    }
+  }
+  if (!best || !rivalFacing(m, best)) return null;
+  // Not every bot thinks of it: each one's own lean, steadier for the sharper ones (no match dice spent).
+  if (((p.id * 37 + best.id * 11) % 100) / 100 > 0.3 + sk.tactics * 0.6) return null;
+  // Room behind it: the spots go in turn to whoever's there first.
+  let taken = 0;
+  for (const o of m.players) if (o !== p && o.coverBy === best.id && o.out <= 0) taken++;
+  if (taken >= COVER_SLOTS.length) return null;
+  // Its own spot by its number, so two bots don't fight over one.
+  const used = new Set<number>();
+  for (const o of m.players) if (o !== p && o.coverBy === best.id && o.out <= 0) used.add(o.coverSlot);
+  let slot = p.id % COVER_SLOTS.length;
+  while (used.has(slot)) slot = (slot + 1) % COVER_SLOTS.length;
+  p.coverSlot = slot;
+  p.coverBy = best.id;
+  return wallSpot(best, -1.3, COVER_SLOTS[slot]);
+}
+
 /**
  * Whether a CPU Mammoth holds its blade up: when shots are coming at its wall (at it, or at teammates behind it), or
  * carrying a flag with a rival in front.
@@ -6622,6 +7039,11 @@ function cpuBlade(m: Match, p: Player, sk: Skill): boolean {
   }
   if (p.bladeOn && mind.diveT > 0) return true;
   if (sk.tactics < 0.1) return false;
+  // Teammates tucked in behind it with rivals out in front: it holds the wall up for them.
+  if (p.bladeOn && sheltering(m, p)) {
+    mind.diveT = 0.5;
+    return true;
+  }
   const fx = Math.sin(p.heading);
   const fz = Math.cos(p.heading);
   let incoming = false;

@@ -391,11 +391,11 @@ export const sfx = {
     tone("sine", 145, 42, 0.26, pan, 0.42 * near, 0, "pop");
     hiss(0.22, 520, pan, 0.36 * near, "pop");
   },
-  /** Mammoth Trunk Cannon: trumpet blast + sonic shock. */
-  trunk(pan: number, near: number) {
-    tone("sawtooth", 310, 620, 0.18, pan, 0.22 * near, 0, "pop");
-    tone("triangle", 620, 440, 0.24, pan, 0.18 * near, 0.12, "pop");
-    hiss(0.22, 1800, pan, 0.28 * near, "pop");
+  /** The Mammoth's grenade launcher: a hollow thoonk as the grenade leaves the tube. */
+  grenade(pan: number, near: number) {
+    tone("sine", 180, 70, 0.16, pan, 0.4 * near, 0, "pop");
+    tone("triangle", 420, 160, 0.09, pan, 0.16 * near, 0, "pop");
+    hiss(0.12, 900, pan, 0.22 * near, "pop");
   },
   /** Water animal timed hop boost (higher pitch on 2nd chain). */
   hopBoost(chain: number, pan: number, near: number) {

@@ -14,7 +14,8 @@ import { music, sfx } from "./audio";
 import { MAP_ZOOMS, type Settings, TEXT_SCALE, onSettings, setSetting, settings } from "./settings";
 import { createMenuNav, navigable } from "./nav";
 import { cue } from "./cues";
-import { CONQUEST_TARGET, type Difficulty, HOARD_TARGET, ITEMS, type ItemKind, type Match, type Mode, type QuickChatKind, setSpawnTarget, tune, turretLocked } from "./sim";
+import { CONQUEST_TARGET, type Difficulty, HOARD_TARGET, ITEMS, type ItemKind, type Match, type Mode, type QuickChatKind, setSpawnTarget, tune, turretLocked, coverOf } from "./sim";
+import { flies } from "./animals";
 import { type Award, type Progress, UNLOCKS, costOf, nextUnlock } from "./progress";
 import { DAILY_BONUS } from "./daily";
 import { allowedAnimals, allowedOn, allowedPick, whoPlays } from "./lineup";
@@ -74,6 +75,10 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 @keyframes fcalert{50%{transform:translateX(-50%) scale(1.06);background:rgba(245,62,74,.98)}}
 .fc-goal{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 46px);left:50%;transform:translateX(-50%);padding:4px 12px;border-radius:999px;background:rgba(255,209,102,.95);font-weight:900;font-size:13px;white-space:nowrap;box-shadow:0 3px 0 rgba(43,35,64,.18)}
 .fc-goal.done{background:#7ee36b;color:#fff}
+.fc-cover{position:absolute;left:50%;bottom:calc(max(12px,var(--fc-sa-bottom,0px)) + 9%);transform:translateX(-50%) scale(.7);padding:5px 13px;border-radius:999px;background:rgba(255,255,255,.88);color:#1d5fc4;border:2.5px solid #3d8bff;font-weight:900;font-size:13px;letter-spacing:.5px;white-space:nowrap;box-shadow:0 3px 0 rgba(43,35,64,.18);opacity:0;pointer-events:none;transition:transform .18s cubic-bezier(.3,1.6,.5,1),opacity .18s}
+.fc-cover.show{opacity:1;transform:translateX(-50%) scale(1)}
+.fc-cover.in{background:#3d8bff;color:#fff;border-color:#fff}
+.fc-ds .fc-cover{bottom:auto;top:calc(var(--dst) + var(--dsh) * .62);font-size:11px;padding:3px 9px}
 .fc-team,.fc-timer{transition:transform .2s}
 .bump{animation:fcbump .45s cubic-bezier(.3,1.8,.5,1)}
 @keyframes fcbump{0%{transform:scale(1)}35%{transform:scale(1.28)}100%{transform:scale(1)}}
@@ -145,6 +150,15 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
    over Item to make room. */
 .fc-roll,.fc-loop{width:62px;height:62px;right:max(142px,calc(var(--fc-sa-right) + 132px));font-size:12px;flex-direction:column;line-height:1;display:none}
 .fc-roll b,.fc-loop b{font-size:19px;line-height:.95}
+.fc-coverbtn{width:70px;height:70px;right:max(222px,calc(var(--fc-sa-right) + 212px));bottom:max(28px,calc(var(--fc-sa-bottom) + 18px));background:#3d8bff;font-size:12px;flex-direction:column;line-height:1;display:none;animation:fccover 1.1s ease-in-out infinite alternate}
+.fc-coverbtn.up{bottom:max(188px,calc(var(--fc-sa-bottom) + 178px))}
+.fc-coverbtn b{font-size:18px;line-height:1}
+.fc-coverbtn.go{animation:none;background:#1d5fc4}
+@keyframes fccover{from{box-shadow:0 0 0 0 rgba(61,139,255,.7)}to{box-shadow:0 0 0 9px rgba(61,139,255,0)}}
+.fc-big .fc-coverbtn{width:76px;height:76px;right:max(248px,calc(var(--fc-sa-right) + 238px));bottom:max(30px,calc(var(--fc-sa-bottom) + 20px))}
+.fc-big .fc-coverbtn.up{bottom:max(196px,calc(var(--fc-sa-bottom) + 186px))}
+.fc-ds .fc-coverbtn,.fc-ds .fc-big .fc-coverbtn,.fc-ds .fc-coverbtn.up{width:54px;height:54px;right:20px;bottom:176px;top:auto;font-size:10px;background:rgba(61,139,255,.6)}
+.fc-ds .fc-coverbtn b{font-size:14px}
 .fc-roll{bottom:max(120px,calc(var(--fc-sa-bottom) + 110px));background:#4a9be0}
 .fc-loop{bottom:max(192px,calc(var(--fc-sa-bottom) + 182px));background:#8a74d6}
 .fc-pad.air .fc-roll,.fc-pad.air .fc-loop{display:flex}
@@ -296,7 +310,7 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 @keyframes fcrot{0%,20%{transform:rotate(0)}50%,80%{transform:rotate(-90deg)}100%{transform:rotate(0)}}
 @media (orientation:portrait){.fc-rotate{display:flex}}
 .fc-menu .fc-stick,.fc-menu .fc-knob{display:none!important}
-.fc-menu .fc-streak,.fc-menu .fc-feed,.fc-menu .fc-comms,.fc-menu .fc-qwrap,.fc-menu .fc-koban,.fc-menu .fc-goal,.fc-menu .fc-top,.fc-menu .fc-cflags,.fc-menu .fc-dom,.fc-menu .fc-alert,.fc-menu .fc-map,.fc-menu .fc-map-mag,.fc-menu .fc-tick,.fc-menu .fc-sb,.fc-menu .fc-btn,.fc-menu .fc-way,.fc-menu .fc-hint,.fc-menu .fc-power,.fc-menu .fc-hearts,.fc-menu .fc-out,.fc-menu .fc-revbar,.fc-menu .fc-capbar,.fc-menu .fc-spawnbar{display:none!important}
+.fc-menu .fc-streak,.fc-menu .fc-feed,.fc-menu .fc-comms,.fc-menu .fc-qwrap,.fc-menu .fc-koban,.fc-menu .fc-goal,.fc-menu .fc-cover,.fc-menu .fc-top,.fc-menu .fc-cflags,.fc-menu .fc-dom,.fc-menu .fc-alert,.fc-menu .fc-map,.fc-menu .fc-map-mag,.fc-menu .fc-tick,.fc-menu .fc-sb,.fc-menu .fc-btn,.fc-menu .fc-way,.fc-menu .fc-hint,.fc-menu .fc-power,.fc-menu .fc-hearts,.fc-menu .fc-out,.fc-menu .fc-revbar,.fc-menu .fc-capbar,.fc-menu .fc-spawnbar{display:none!important}
 .fc-sel{position:absolute;inset:0;pointer-events:none;display:flex;flex-direction:column;align-items:center;gap:8px;padding:max(10px,var(--fc-sa-top)) max(12px,var(--fc-sa-right)) max(10px,var(--fc-sa-bottom)) max(12px,var(--fc-sa-left))}
 .fc-sel h2{flex:none;margin:0;text-align:center;font-size:28px;line-height:1.05;font-weight:900;letter-spacing:.6px;color:#fff;-webkit-text-stroke:2px ${PALETTE.ink};paint-order:stroke fill}
 .fc-logo{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:0 10px;font-size:38px!important;letter-spacing:1.5px!important;animation:fclogo 3s ease-in-out infinite}
@@ -1485,6 +1499,9 @@ export function createHud(controls: Controls): Hud {
   // Flyers only: a barrel roll (shots slip past) and a loop (a backflip up and over, to shake a chaser).
   const rollBtn = el("div", "fc-btn fc-roll fly", pad);
   const loopBtn = el("div", "fc-btn fc-loop fly", pad);
+  // Near a teammate's raised Mammoth blade (on the ground): COVER, in ROLL's slot by JUMP, takes you round behind it.
+  const coverBtn = el("div", "fc-btn fc-coverbtn", pad);
+  coverBtn.innerHTML = "<b>&#x1F6E1;&#xFE0E;</b>COVER";
   let shownRoll = "";
   let shownLoop = "";
   // A helicopter's two buttons are held UP (where LOOP is) and DOWN (where ROLL is) instead: it rises and sinks.
@@ -1587,6 +1604,7 @@ export function createHud(controls: Controls): Hud {
   press(towerBtn, () => (controls.towerQueued = true), () => {});
   press(dive, () => controls.setButtonDive(true), () => controls.setButtonDive(false));
   press(item, () => (controls.itemQueued = true), () => {});
+  press(coverBtn, () => (controls.rollQueued = 2), () => {});
   press(
     rollBtn,
     () => (heliPad ? controls.setButtonLift(-1) : (controls.rollQueued = 2)),
@@ -1602,6 +1620,8 @@ export function createHud(controls: Controls): Hud {
 
   const call = el("div", "fc-call", root);
   const goalPill = el("div", "fc-goal", root);
+  // Behind a teammate's raised Mammoth blade (or one close by to get behind).
+  const coverPill = el("div", "fc-cover", root);
   goalPill.hidden = true;
   let callTimer = 0;
 
@@ -1627,6 +1647,7 @@ export function createHud(controls: Controls): Hud {
     [item, "item"],
     [dive, "dive"],
     [rollBtn, "roll"],
+    [coverBtn, "roll"],
     [loopBtn, "loop"],
     [boostBtn, "dive"],
     [medicBtn, "plant"],
@@ -2946,15 +2967,15 @@ export function createHud(controls: Controls): Hud {
         medicBtn.style.opacity = ready ? "1" : "0.75";
       }
 
-      // Special ability button (Mammoth Trunk / Lion Roar / Glide Fish Escort / Axolotl Healing Flag).
+      // Special ability button (Mammoth Grenade / Lion Roar / Glide Fish Escort / Axolotl Healing Flag).
       const ability = me.def.ability;
       const hasSpecial = Boolean(ability);
       const salvoReady = me.out <= 0 && turretLocked(me);
       specialBtn.style.display = hasSpecial ? "flex" : "none";
       if (hasSpecial) {
         const cdMax =
-          ability === "trunk"
-            ? tune.trunkCooldown
+          ability === "grenade"
+            ? tune.grenadeCooldown
             : ability === "roar"
               ? tune.roarCooldown
               : ability === "escort"
@@ -2965,8 +2986,8 @@ export function createHud(controls: Controls): Hud {
         const left = Math.max(0, me.specialCd);
         const ready = left <= 0;
         const col =
-          ability === "trunk"
-            ? "#8c6244"
+          ability === "grenade"
+            ? "#5f6b3a"
             : ability === "roar"
               ? "#f0820f"
               : ability === "escort"
@@ -2975,8 +2996,8 @@ export function createHud(controls: Controls): Hud {
                   ? "#5d7f3e"
                   : "#2fd48c";
         const label =
-          ability === "trunk"
-            ? "TRUNK"
+          ability === "grenade"
+            ? "GRENADE"
             : ability === "roar"
               ? "ROAR"
               : ability === "escort"
@@ -3093,6 +3114,22 @@ export function createHud(controls: Controls): Hud {
       if (jumpBg !== shownJumpBg) paintBtn(jump, (shownJumpBg = jumpBg));
       if (thrBg !== shownThrowBg) paintBtn(thr, (shownThrowBg = thrBg));
 
+      // A teammate's blade up: say so while you're in its cover, and point it out while one stands close by.
+      const inCover = me.out <= 0 && !!coverOf(m, me);
+      const nearCover =
+        !inCover &&
+        me.out <= 0 &&
+        !me.def.blade &&
+        !flies(me.def) &&
+        m.players.some((o) => o.bladeOn && o.team === me.team && o.out <= 0 && o !== me && Math.hypot(o.x - me.x, o.z - me.z) < tune.coverCall);
+      coverPill.classList.toggle("show", inCover || nearCover);
+      coverPill.classList.toggle("in", inCover);
+      coverBtn.style.display = nearCover && !me.diving ? "flex" : "none";
+      coverBtn.classList.toggle("go", me.coverGoT > 0);
+      // A medic's flag button has that slot: COVER sits up over SPECIAL instead.
+      coverBtn.classList.toggle("up", me.medic);
+      const coverText = inCover ? "IN COVER" : "SHIELD UP · TAP COVER";
+      if ((inCover || nearCover) && coverPill.textContent !== coverText) coverPill.textContent = coverText;
       const isAxo = me.def.id === "axolotl";
       const blade = !!me.def.blade;
       const smoker = !!me.def.smoke;

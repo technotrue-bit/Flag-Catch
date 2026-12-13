@@ -529,6 +529,11 @@ function makeAnimal(id: string, team: string): AnimalRig {
       add(cyl("#4a4558", 0.07, 0.62, 0.4, 1.5, 0.8));
       add(cyl("#2b2738", 0.09, 0.08, 0.4, 1.82, 0.8));
       exhaust.position.set(0.4, 1.88, 0.8);
+      // The grenade launcher on the hood's other front corner: a stubby olive tube cocked up and forward (sim's
+      // fireGrenade fires from its mouth).
+      add(rbox("#5f6b3a", 0.2, 0.14, 0.3, -0.4, 1.36, 0.45, 0.04));
+      add(limb("#5f6b3a", 0.09, [-0.4, 1.36, 0.4], [-0.4, 1.6, 0.8]));
+      add(cyl("#2b2738", 0.1, 0.05, -0.4, 1.62, 0.83, 0.55));
       // An amber work light on the hood's back corner, and a ripper tooth at the back.
       add(ball("#ffb21f", 0.14, 0.12, 0.14, -0.38, 1.36, 0.18));
       add(rbox(YEL, 0.9, 0.3, 0.18, 0, 0.55, -1.18, 0.06));

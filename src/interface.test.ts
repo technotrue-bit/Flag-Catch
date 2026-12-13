@@ -156,7 +156,7 @@ describe("the rider pick's details", () => {
   it("name each kit right", () => {
     expect(riderFacts(ANIMALS.lion).attack).toContain("shotgun");
     expect(riderFacts(ANIMALS.lion).special).toMatch(/^ROAR/);
-    expect(riderFacts(ANIMALS.mammoth).special).toMatch(/^TRUNK/);
+    expect(riderFacts(ANIMALS.mammoth).special).toMatch(/^GRENADE/);
     expect(riderFacts(ANIMALS.axolotl).role).toBe("Medic");
     expect(riderFacts(ANIMALS.axolotl).special).toMatch(/^HEAL FLAG/);
   });
