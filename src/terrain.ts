@@ -267,10 +267,18 @@ interface Footing {
 }
 const footingCache = new Map<string, Footing[]>();
 
+/** The last island asked about and its footings: every height on it asks again, and naming it each time (below) cost a third of a second per island built. */
+let lastFooting: { w: WorldDef; m: MapDef; scaleX: number; scaleZ: number; bXs: readonly number[]; bWidth: number; out: Footing[] } | null = null;
+
 function footingsFor(w: WorldDef, m: MapDef, scaleX: number, scaleZ: number, bXs: readonly number[], bWidth: number): Footing[] {
+  const last = lastFooting;
+  if (last && last.w === w && last.m === m && last.scaleX === scaleX && last.scaleZ === scaleZ && last.bXs === bXs && last.bWidth === bWidth) return last.out;
   const key = `${w.id}|${m.name}|${m.size}|${scaleX}|${scaleZ}|${bWidth}|${bXs.join(",")}`;
   let out = footingCache.get(key);
-  if (out) return out;
+  if (out) {
+    lastFooting = { w, m, scaleX, scaleZ, bXs, bWidth, out };
+    return out;
+  }
   out = [];
   // The ground is drawn as a grid of this size (world.ts buildGround): the flat stays flat for a cell and a half past
   // the pad's edge, so no square of the drawn ground that touches the pad leans up into it.
@@ -294,6 +302,7 @@ function footingsFor(w: WorldDef, m: MapDef, scaleX: number, scaleZ: number, bXs
   // Conquest flag plinths (the middle one is already the middle station's).
   if (w.conquest) for (const [u, v] of [[-24, 52], [24, -52], [-CONQUEST_FLANK_U, 0], [CONQUEST_FLANK_U, 0]]) add(u * scaleX, v * scaleZ, 3.6);
   footingCache.set(key, out);
+  lastFooting = { w, m, scaleX, scaleZ, bXs, bWidth, out };
   return out;
 }
 

@@ -37,6 +37,11 @@ export class Loading {
     return this.pending;
   }
 
+  /** True while the screen is up (or still waiting to start its work). */
+  get showing(): boolean {
+    return this.pending || this.view.visible();
+  }
+
   /** Puts the screen up (or changes its words). It stays until `done`. */
   show(text: string): void {
     this.settle = -1;
