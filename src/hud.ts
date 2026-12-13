@@ -14,7 +14,7 @@ import { music, sfx } from "./audio";
 import { MAP_ZOOMS, type Settings, TEXT_SCALE, onSettings, setSetting, settings } from "./settings";
 import { createMenuNav, navigable } from "./nav";
 import { cue } from "./cues";
-import { CONQUEST_TARGET, type Difficulty, HOARD_TARGET, ITEMS, type ItemKind, type Match, type Mode, type QuickChatKind, setSpawnTarget, tune, turretLocked, coverOf } from "./sim";
+import { CONQUEST_TARGET, type Difficulty, HOARD_TARGET, ITEMS, type ItemKind, type Match, type Mode, type QuickChatKind, setSpawnTarget, tune, turretLocked, coverOf, grenadesLeft } from "./sim";
 import { flies } from "./animals";
 import { type Award, type Progress, UNLOCKS, costOf, nextUnlock } from "./progress";
 import { DAILY_BONUS } from "./daily";
@@ -274,6 +274,9 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 @keyframes fc-tupulse{from{transform:translate(-50%,-50%) scale(1)}to{transform:translate(-50%,-50%) scale(1.08)}}
 .fc-scope .t{position:absolute;transform:translate(-50%,-50%);padding:3px 9px;border-radius:7px;background:rgba(43,35,64,.82);color:#fff;font-weight:900;font-size:13px;letter-spacing:1px;white-space:nowrap}
 .fc-scope.on .t{background:#e8455b}
+.fc-special.gren small.fc-gpips{font-size:10px;letter-spacing:1px;margin-top:2px;order:2}
+.fc-special.gren.down{animation:fc-gcharge .28s ease-out forwards}
+@keyframes fc-gcharge{from{box-shadow:0 0 0 0 rgba(255,209,102,0)}to{box-shadow:0 0 0 5px rgba(255,209,102,.95),0 0 18px 4px rgba(255,159,28,.75)}}
 .fc-special.salvo{background:#ff2d55!important;animation:fc-salvo .32s ease-in-out infinite alternate}
 @keyframes fc-salvo{from{box-shadow:0 5px 0 rgba(43,35,64,.28),0 0 0 0 rgba(255,45,85,0)}to{box-shadow:0 5px 0 rgba(43,35,64,.28),0 0 16px 6px rgba(255,79,94,.85)}}
 .fc-menu .fc-scope,.fc-hold .fc-scope{display:none!important}
@@ -1607,7 +1610,14 @@ export function createHud(controls: Controls): Hud {
     },
     () => controls.setButtonFire(false),
   );
-  press(specialBtn, () => (controls.specialQueued = true), () => {});
+  press(
+    specialBtn,
+    () => {
+      controls.specialQueued = true;
+      controls.setButtonSpecial(true);
+    },
+    () => controls.setButtonSpecial(false),
+  );
   press(towerBtn, () => (controls.towerQueued = true), () => {});
   press(dive, () => controls.setButtonDive(true), () => controls.setButtonDive(false));
   press(item, () => (controls.itemQueued = true), () => {});
@@ -3018,7 +3028,9 @@ export function createHud(controls: Controls): Hud {
                   ? tune.aaReload
                   : tune.healFlagCooldown;
         const left = Math.max(0, me.specialCd);
-        const ready = left <= 0;
+        // The grenade launcher loads one at a time: usable with any loaded, its ring fills toward the next one.
+        const loaded = ability === "grenade" ? grenadesLeft(me) : 0;
+        const ready = ability === "grenade" ? loaded >= tune.grenadeVolley : left <= 0;
         const col =
           ability === "grenade"
             ? "#5f6b3a"
@@ -3031,7 +3043,7 @@ export function createHud(controls: Controls): Hud {
                   : "#2fd48c";
         const label =
           ability === "grenade"
-            ? "GRENADE"
+            ? `GRENADE<small class="fc-gpips">${"●".repeat(loaded)}${"○".repeat(Math.max(0, tune.grenadeVolley - loaded))}</small>`
             : ability === "roar"
               ? "ROAR"
               : ability === "escort"
@@ -3043,11 +3055,16 @@ export function createHud(controls: Controls): Hud {
                       ? `<small>TURRET</small>${me.aaShots} LEFT`
                       : "TURRET"
                   : "<small>HEAL</small>FLAG";
-        const fill = Math.round((1 - Math.min(1, left / cdMax)) * 360);
+        const each = tune.grenadeCooldown / tune.grenadeVolley;
+        const fill =
+          ability === "grenade"
+            ? Math.round((1 - Math.min(1, (left - (tune.grenadeVolley - 1 - loaded) * each) / each)) * 360)
+            : Math.round((1 - Math.min(1, left / cdMax)) * 360);
         paintBtn(specialBtn, me.aaShots > 0 ? "#e8455b" : ready ? col : `conic-gradient(${col} ${fill}deg, #8fa3b8 ${fill}deg)`);
         // Turret up and LOCKED on: the button pulses, and a tap lets every missile go at once.
         specialBtn.classList.toggle("salvo", salvoReady);
-        const html = ready ? label : `${Math.ceil(left)}s`;
+        specialBtn.classList.toggle("gren", ability === "grenade");
+        const html = ready || loaded > 0 ? label : ability === "grenade" ? `<small>RELOAD</small>${Math.ceil(left)}s` : `${Math.ceil(left)}s`;
         if (specialBtn.dataset.lbl !== html) {
           specialBtn.dataset.lbl = html;
           specialBtn.innerHTML = html;

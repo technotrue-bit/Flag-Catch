@@ -40,6 +40,9 @@ export interface Controls {
   plantQueued: boolean;
   /** Set by a tap on Special ability (Trunk Cannon / Lion Roar / Escort / Heal Flag) or Q/F; cleared once used. */
   specialQueued: boolean;
+  /** Special held down (keys, the on-screen button and the pad combine): the Mammoth holds it to fire every grenade. */
+  specialDown: boolean;
+  setButtonSpecial(down: boolean): void;
   /** Set by a tap on Conquest Mini Rocket Tower deploy (or T); cleared once used. */
   towerQueued: boolean;
   /** Held to stay under water (swimmers only), or tapped as Axolotl's Heal Cluster Bomb (Shift / L). */
@@ -174,6 +177,11 @@ export function createControls(surface: HTMLElement): Controls {
       buttonJump = down;
       combine();
     },
+    specialDown: false,
+    setButtonSpecial(down: boolean) {
+      buttonSpecial = down;
+      combine();
+    },
     dive: false,
     diveQueued: false,
     setButtonDive(down: boolean) {
@@ -219,6 +227,9 @@ export function createControls(surface: HTMLElement): Controls {
   let buttonFire = false;
   let keyDive = false;
   let buttonDive = false;
+  let keySpecial = false;
+  let buttonSpecial = false;
+  let padSpecial = false;
   let keyBoard = false;
   let buttonBoost = false;
   let padBoost = false;
@@ -244,6 +255,7 @@ export function createControls(surface: HTMLElement): Controls {
     c.jump = keyJump || buttonJump || padJump;
     c.fire = keyFire || buttonFire || padFire;
     c.dive = keyDive || buttonDive || padDive;
+    c.specialDown = keySpecial || buttonSpecial || padSpecial;
     c.boardHeld = keyBoard || padBoard;
     c.lift = Math.max(-1, Math.min(1, buttonLift || keyLift || padLift));
     c.boost = buttonBoost || padBoost;
@@ -375,8 +387,10 @@ export function createControls(surface: HTMLElement): Controls {
     buttonJump = false;
     buttonFire = false;
     buttonDive = false;
+    buttonSpecial = false;
+    padSpecial = false;
     buttonLift = 0;
-    padJump = padFire = padDive = padBoard = padBoost = false;
+    padJump = padFire = padDive = padBoard = padBoost = padSpecial = false;
     padLift = 0;
     syncKeys();
   };
@@ -404,6 +418,7 @@ export function createControls(surface: HTMLElement): Controls {
     keyJump = held("jump");
     keyFire = held("fire");
     keyDive = held("dive");
+    keySpecial = held("special");
     keyBoard = held("board");
     keyLift = (held("loop") ? 1 : 0) - (held("roll") ? 1 : 0);
     combine();
@@ -425,7 +440,7 @@ export function createControls(surface: HTMLElement): Controls {
       }
       if (padPrev.length) {
         padPrev = [];
-        padJump = padFire = padDive = padBoard = padBoost = false;
+        padJump = padFire = padDive = padBoard = padBoost = padSpecial = false;
         padLift = 0;
         combine();
       }
@@ -462,7 +477,7 @@ export function createControls(surface: HTMLElement): Controls {
         c.steerY = 0;
         padSteering = false;
       }
-      padJump = padFire = padDive = padBoard = padBoost = false;
+      padJump = padFire = padDive = padBoard = padBoost = padSpecial = false;
       padLift = 0;
       combine();
       let dir: Dir | null = dy > 0 ? "up" : dy < 0 ? "down" : dx > 0 ? "right" : dx < 0 ? "left" : null;
@@ -527,6 +542,7 @@ export function createControls(surface: HTMLElement): Controls {
     padJump = held("jump");
     padFire = held("fire");
     padDive = held("dive");
+    padSpecial = held("special");
     padBoard = held("board");
     if (fresh("roll")) c.rollQueued = 2;
     if (fresh("loop")) c.loopQueued = true;

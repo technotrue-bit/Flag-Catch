@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { type Input, type Match, NO_INPUT, type Player, coverOf, createMatch, setAnimal, step, tune, wallLocal, wallSpot } from "./sim";
+import { type Input, type Match, NO_INPUT, type Player, coverOf, createMatch, grenadesLeft, setAnimal, specialReady, step, tune, wallLocal, wallSpot } from "./sim";
+import { GRENADE_HOLD, GrenadeTrigger } from "./grenadetrigger";
+import { InputQueue, InputSender } from "./net/inputs";
 import { surfaceHeight } from "./terrain";
 import { PeerDeltaState, decodeBinarySnap, encodeBinarySnap } from "./codec";
 import { applySnap, encodeSnap } from "./net/snap";
@@ -312,5 +314,104 @@ describe("the Dozer Mammoth's grenade launcher", () => {
     for (let i = 0; i < 3 * 60; i++) step(m, NO_INPUT, () => NO_INPUT);
     expect(foe.hp).toBeGreaterThanOrEqual(foe.maxHp - tune.grenadeCoreDamage);
     expect(foe.hp).toBeLessThan(foe.maxHp);
+  });
+
+  it("a tap fires one grenade at a time; the launcher loads them back one a second", () => {
+    const { m, mam, foe } = setup();
+    placeDry(mam, 0, 10);
+    mam.heading = 0;
+    foe.out = 1e5;
+    foe.x = 300;
+    const tap = { ...NO_INPUT, special: true, specialOne: true };
+    const count = () => m.fires.filter((f) => f.style === "grenade" && f.owner === mam.id).length;
+    expect(grenadesLeft(mam)).toBe(3);
+    step(m, tap, () => NO_INPUT);
+    expect(count()).toBe(1);
+    expect(grenadesLeft(mam)).toBe(2);
+    step(m, tap, () => NO_INPUT);
+    step(m, tap, () => NO_INPUT);
+    expect(count()).toBe(3);
+    expect(grenadesLeft(mam)).toBe(0);
+    expect(specialReady(mam)).toBe(false);
+    // Empty: a fourth tap does nothing.
+    step(m, tap, () => NO_INPUT);
+    expect(count()).toBe(3);
+    // About a second later one is back, and the whole launcher is full again by the 3 s reload.
+    for (let i = 0; i < 62; i++) step(m, NO_INPUT, () => NO_INPUT);
+    expect(grenadesLeft(mam)).toBe(1);
+    for (let i = 0; i < 2 * 60; i++) step(m, NO_INPUT, () => NO_INPUT);
+    expect(grenadesLeft(mam)).toBe(3);
+  });
+
+  it("holding fires every grenade loaded at once", () => {
+    const { m, mam, foe } = setup();
+    placeDry(mam, 0, 10);
+    mam.heading = 0;
+    foe.out = 1e5;
+    foe.x = 300;
+    step(m, { ...NO_INPUT, special: true, specialOne: true }, () => NO_INPUT);
+    // Two left: a hold sends both, fanned out.
+    step(m, { ...NO_INPUT, special: true }, () => NO_INPUT);
+    const gs = m.fires.filter((f) => f.style === "grenade" && f.owner === mam.id);
+    expect(gs.length).toBe(3);
+    expect(Math.abs(gs[1].vx - gs[2].vx)).toBeGreaterThan(0.5);
+    expect(grenadesLeft(mam)).toBe(0);
+    expect(mam.specialCd).toBeCloseTo(tune.grenadeCooldown, 1);
+  });
+
+  it("tapping three out one by one at a rival hits it no harder than a held volley", () => {
+    const { m, mam, foe } = setup();
+    placeDry(mam, 0, 10);
+    mam.heading = 0;
+    placeDry(foe, 0, 21);
+    foe.hp = foe.maxHp;
+    const tap = { ...NO_INPUT, special: true, specialOne: true };
+    for (let k = 0; k < 3; k++) {
+      step(m, tap, () => NO_INPUT);
+      for (let i = 0; i < 6; i++) step(m, NO_INPUT, () => NO_INPUT);
+    }
+    for (let i = 0; i < 3 * 60; i++) step(m, NO_INPUT, () => NO_INPUT);
+    expect(foe.hp).toBeGreaterThanOrEqual(foe.maxHp - tune.grenadeCoreDamage);
+    expect(foe.hp).toBeLessThan(foe.maxHp);
+  });
+
+  it("the GRENADE button: a quick tap is one, a hold is all", () => {
+    const dt = 1 / 60;
+    const t = new GrenadeTrigger();
+    // Pressed and let go within one step still counts as a tap.
+    expect(t.step(true, false, dt)).toBe("one");
+    expect(t.step(false, false, dt)).toBe(null);
+    // A short press: one, when let go.
+    expect(t.step(true, true, dt)).toBe(null);
+    for (let i = 0; i < 5; i++) expect(t.step(false, true, dt)).toBe(null);
+    expect(t.step(false, false, dt)).toBe("one");
+    // A hold: all, as soon as it's been held long enough, and nothing more when let go.
+    expect(t.step(true, true, dt)).toBe(null);
+    let shot: string | null = null;
+    let held = dt;
+    while (!shot && held < 1) {
+      shot = t.step(false, true, dt);
+      held += dt;
+    }
+    expect(shot).toBe("all");
+    expect(held).toBeGreaterThanOrEqual(GRENADE_HOLD);
+    expect(held).toBeLessThan(GRENADE_HOLD + 3 * dt);
+    expect(t.step(false, true, dt)).toBe(null);
+    expect(t.step(false, false, dt)).toBe(null);
+  });
+
+  it("a tap's one-grenade shot reaches the host online", () => {
+    const send = new InputSender();
+    const q = new InputQueue();
+    send.add({ ...NO_INPUT, special: true, specialOne: true });
+    q.push(send.frames());
+    const a = q.next();
+    expect(a.special).toBe(true);
+    expect(a.specialOne).toBe(true);
+    send.add({ ...NO_INPUT, special: true });
+    q.push(send.frames());
+    const b = q.next();
+    expect(b.special).toBe(true);
+    expect(b.specialOne).toBe(false);
   });
 });

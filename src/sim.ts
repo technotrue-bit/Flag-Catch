@@ -605,6 +605,11 @@ export interface Input {
   fire?: boolean;
   /** Pressed: trigger kit special (Mammoth grenade, Lion Roar, Glide Fish Escort, Axolotl Heal Flag). */
   special?: boolean;
+  /**
+   * With `special`, for the Mammoth: a tap, so the launcher fires just one grenade. Left out (a held press, or a CPU),
+   * it fires every grenade it has loaded at once.
+   */
+  specialOne?: boolean;
   /** Pressed: deploy a Mini Rocket Tower in Conquest Control. */
   tower?: boolean;
   /** Optional coyote-time grace window (seconds) supplied by the player's responsiveness preset. */
@@ -843,6 +848,8 @@ export interface Player {
   coverGoId: number;
   /** The last Mammoth grenade volley that hit it (see Firecracker.volley): the rest of that volley passes it by. */
   grenadeHitBy: number;
+  /** A Mammoth: the volley id of the grenades it has fired since its launcher was last fully loaded. */
+  grenadeMag: number;
   /** Backing up this step. */
   reversing: boolean;
   /** Kill-leader crown KO payoff timer (4s speed + faster firing). */
@@ -1965,6 +1972,7 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     coverGoT: 0,
     coverGoId: -1,
     grenadeHitBy: -1,
+    grenadeMag: -1,
     reversing: false,
     crownBuffT: 0,
     healTarget: -1,
@@ -2734,8 +2742,8 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     else throwFire(m, p);
   }
   // Character special ability (Grenade launcher / Lion Roar / Glide Fish Escort / Axolotl Healing Flag)
-  if (!stunned && !p.diving && input.special && p.specialCd <= 0) {
-    if (p.def.ability === "grenade") fireGrenade(m, p);
+  if (!stunned && !p.diving && input.special && specialReady(p)) {
+    if (p.def.ability === "grenade") fireGrenade(m, p, input.specialOne ? 1 : grenadesLeft(p));
     else if (p.def.ability === "roar") doLionRoar(m, p);
     else if (p.def.ability === "escort") doGlideEscort(m, p);
     else if (p.def.ability === "healflag") doHealFlag(m, p);
@@ -4262,12 +4270,34 @@ export function grenadeAim(m: Match, p: Player): [number, number, number] {
   return [x, m.field.surfaceAt(x, z), z];
 }
 
+/** Seconds of reload one grenade takes: a full launcher of tune.grenadeVolley takes tune.grenadeCooldown. */
+const grenadeEach = (): number => tune.grenadeCooldown / tune.grenadeVolley;
+
 /**
- * The Mammoth's grenade launcher: a volley of tune.grenadeVolley grenades lobbed high from the top of the dozer, the
- * middle one to come down on grenadeAim and the others fanned out to either side of it.
+ * How many grenades the Mammoth's launcher has loaded (0 to tune.grenadeVolley). They load back one at a time while
+ * its specialCd runs down, so this rides on specialCd alone and needs nothing more sent to guests.
  */
-function fireGrenade(m: Match, p: Player): void {
-  p.specialCd = tune.grenadeCooldown;
+export function grenadesLeft(p: Player): number {
+  if (p.def.ability !== "grenade") return 0;
+  const n = Math.floor((tune.grenadeCooldown - p.specialCd) / grenadeEach() + 1e-6);
+  return Math.max(0, Math.min(tune.grenadeVolley, n));
+}
+
+/** Whether a player's special can go now: a Mammoth with a grenade loaded, anyone else with no cooldown left. */
+export function specialReady(p: Player): boolean {
+  return p.def.ability === "grenade" ? grenadesLeft(p) > 0 : p.specialCd <= 0;
+}
+
+/**
+ * The Mammoth's grenade launcher: `count` grenades lobbed high from the top of the dozer (a tap fires one, holding
+ * fires all it has), the middle one to come down on grenadeAim and the others fanned out to either side of it. Each
+ * one adds its share of the reload. Every grenade fired before the launcher is full again counts as one volley, so
+ * tapping them out one by one can't hit a rival harder than firing them together.
+ */
+function fireGrenade(m: Match, p: Player, count: number): void {
+  if (count <= 0) return;
+  if (p.specialCd <= 0 || p.grenadeMag < 0) p.grenadeMag = m.nextFireId;
+  p.specialCd = Math.min(tune.grenadeCooldown, p.specialCd + count * grenadeEach());
   const [tx, ty, tz] = grenadeAim(m, p);
   // From the launcher's mouth on the hood's front right corner (0.4 m to the right, 0.8 m ahead, 1.6 m up).
   const sin = Math.sin(p.heading);
@@ -4281,8 +4311,8 @@ function fireGrenade(m: Match, p: Player): void {
   const al = Math.hypot(ax, az) || 1;
   const sx = az / al;
   const sz = -ax / al;
-  const n = tune.grenadeVolley;
-  const volley = m.nextFireId;
+  const n = count;
+  const volley = p.grenadeMag;
   for (let i = 0; i < n; i++) {
     const k = i - (n - 1) / 2;
     const gx = tx + sx * k * tune.grenadeSpread;

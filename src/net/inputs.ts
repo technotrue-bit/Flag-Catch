@@ -7,7 +7,8 @@ import { type Input, NO_INPUT } from "../sim";
 
 /**
  * [step number, dirX, dirZ, held buttons (1 jump, 2 dive, 4 fire, 8 Jump physically held, 16 aim assist,
- * 32 "8 and 16 are sent", 64 reverse, 128 fly up, 256 fly down, 512 the last barrel roll went left, 1024 boost), throws,
+ * 32 "8 and 16 are sent", 64 reverse, 128 fly up, 256 fly down, 512 the last barrel roll went left, 1024 boost,
+ * 2048 the last Special was a tap that fires one Mammoth grenade), throws,
  * items, flags planted, specials?, towers?, bombs?, barrel rolls?, loops?, Tank Turtle barrel tilt while aiming?].
  */
 export type InputFrame = [number, number, number, number, number, number, number, number?, number?, number?, number?, number?, number?];
@@ -26,6 +27,7 @@ export class InputSender {
   private rolls = 0;
   private loops = 0;
   private rollLeft = false;
+  private specialOne = false;
   private recent: InputFrame[] = [];
 
   /** Counts this step's input and returns its step number. */
@@ -34,7 +36,10 @@ export class InputSender {
     if (input.throwPressed) this.throws++;
     if (input.useItem) this.items++;
     if (input.plant) this.plants++;
-    if (input.special) this.specials++;
+    if (input.special) {
+      this.specials++;
+      this.specialOne = !!input.specialOne;
+    }
     if (input.tower) this.towers++;
     if (input.bomb) this.bombs++;
     if (input.roll) {
@@ -53,7 +58,8 @@ export class InputSender {
       ((input.climb ?? 0) > 0.3 ? 128 : 0) |
       ((input.climb ?? 0) < -0.3 ? 256 : 0) |
       (this.rollLeft ? 512 : 0) |
-      (input.boost ? 1024 : 0);
+      (input.boost ? 1024 : 0) |
+      (this.specialOne ? 2048 : 0);
     const frame: InputFrame = [
       this.seq,
       r3(input.dirX),
@@ -128,6 +134,7 @@ export class InputQueue {
       useItem: counts[1] > this.used[1],
       plant: counts[2] > this.used[2],
       special: counts[3] > this.used[3],
+      specialOne: (cur[3] & 2048) !== 0,
       tower: counts[4] > this.used[4],
       bomb: counts[5] > this.used[5],
       back: (cur[3] & 64) !== 0,
@@ -167,7 +174,7 @@ function toFrame(raw: unknown): InputFrame | null {
     Math.floor(seq),
     dx * k,
     dz * k,
-    held & 2047,
+    held & 4095,
     presses(t),
     presses(i),
     presses(p),

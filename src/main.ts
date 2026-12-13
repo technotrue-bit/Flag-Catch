@@ -25,6 +25,7 @@ import { reportReady } from "./ready";
 import { createControls, flyStick, heliStick, keyBinds, padBinds, reverseStick, scopeStick } from "./input";
 import { type Action, keyLabel, padLabel } from "./binds";
 import { ActionBuffer, SpeculativeDedup, latencyProfile } from "./latency";
+import { GrenadeTrigger, type GrenadeShot } from "./grenadetrigger";
 import { type AnimalRig, buildAnimal, FACE_BLINK, FACE_HAPPY, keepAnimalLook, prepareAnimal, setInkScale, TIRE_COLOR, TREAD_GAP } from "./critters";
 import { Exhaust } from "./exhaust";
 import { Crowd, TOKEN_RANGE } from "./crowd";
@@ -87,6 +88,7 @@ import {
   closeGunMount,
   closeGunTarget,
   coverOf,
+  specialReady,
   muzzle,
   sniperCone,
   sniperTarget,
@@ -540,12 +542,14 @@ const bombMat = toon("#3b3550");
 const healBombMat = toon("#3ee09c");
 /** Rolling grenades' fuse countdowns this frame (see hud.fuses). */
 const fuseList: { x: number; y: number; left: number; near: number }[] = [];
-/** The colors a grenade's BOOM! comes in. */
 /** A rolling grenade's fizzing fuse. */
 const FUSE_SPARKS = ["#ffd166", "#ff9f1c", "#ffffff"];
+/** The colors a grenade's BOOM! comes in. */
 const BOOM_COLORS = ["#ffd166", "#ff9f1c", "#ff6b5b", "#ffffff", "#7ee36b"];
 /** The Mammoth's grenades: small, olive drab. */
 const grenadeMat = toon("#5f6b3a");
+/** A grenade's BOOM! shows only when it goes off within this many meters of you (or of the camera, while you're out). */
+const BOOM_NEAR = 16;
 const missileGeo = new THREE.ConeGeometry(0.3, 1.1, 4);
 missileGeo.rotateX(Math.PI / 2);
 const missileMat = toon("#f4f1e8");
@@ -574,6 +578,9 @@ const fireMeshes = new Map<number, THREE.Mesh>();
 const dynamiteIds = new Set<number>();
 const respawnViews = new Map<number, THREE.Group>();
 const actionBuf = new ActionBuffer();
+const grenadeTrigger = new GrenadeTrigger();
+/** The last shot the GRENADE button asked for, kept for a press the action buffer holds a moment. */
+let lastGrenadeShot: GrenadeShot = "all";
 const specDedup = new SpeculativeDedup();
 let lastFlushAt = 0;
 let prevJumpSent = false;
@@ -1367,7 +1374,11 @@ function humanInput(): Input {
   const rawThrow = controls.throwQueued;
   const rawItem = controls.itemQueued;
   const rawPlant = controls.plantQueued;
-  const rawSpecial = controls.specialQueued;
+  // The Mammoth's GRENADE: a tap fires one when you let go, a hold fires every grenade loaded (grenadetrigger.ts).
+  const grenadeShot = me.def.ability === "grenade" ? grenadeTrigger.step(controls.specialQueued, controls.specialDown, STEP) : null;
+  if (me.def.ability !== "grenade") grenadeTrigger.reset();
+  if (grenadeShot) lastGrenadeShot = grenadeShot;
+  const rawSpecial = me.def.ability === "grenade" ? grenadeShot !== null : controls.specialQueued;
   const rawTower = controls.towerQueued;
   const rawDiveEdge = controls.diveQueued;
   controls.jumpQueued = false;
@@ -1416,7 +1427,7 @@ function humanInput(): Input {
       : rawPlant;
   const special =
     prof.actionBuffer > 0
-      ? canAct && !!me.def.ability && me.specialCd <= 0 && (actionBuf.consume("special") || rawSpecial)
+      ? canAct && !!me.def.ability && specialReady(me) && (actionBuf.consume("special") || rawSpecial)
       : rawSpecial;
   const tower =
     prof.actionBuffer > 0
@@ -1499,6 +1510,7 @@ function humanInput(): Input {
     plant,
     fire: controls.fire,
     special,
+    specialOne: special && me.def.ability === "grenade" && lastGrenadeShot === "one" ? true : undefined,
     tower,
     coyoteTime: prof.coyoteTime,
     back: heli ? heliBack : (reversing = !flyer && !scopeAiming && reverseStick(controls.steerX, controls.steerY, reversing)),
@@ -2115,13 +2127,19 @@ function handleEvents(silent = false): void {
         fx.burst(e.x, e.y + 0.5, e.z, ["#ffd166", "#ff9f1c", "#3b3550", "#ffffff"], e.small ? 45 : 70, e.small ? 11 : 14, e.small ? 13 : 16, e.small ? 0.32 : 0.4);
         flash(e.x, e.y + 0.3, e.z, "blast");
         if (!silent && near > 0.45) shake = Math.max(shake, (e.player === mineId ? 0.35 : 0.2) * (e.small ? 0.7 : 1));
-        // A grenade's: a playful BOOM! pops up somewhere round the blast, a different spot (and tilt) each time.
-        if (e.small && !silent && near > 0.05) {
-          const a = Math.random() * Math.PI * 2;
-          const r = 0.8 + Math.random() * 1.6;
-          const dist = Math.hypot(e.x - camera.position.x, e.z - camera.position.z);
-          const scale = Math.max(0.5, Math.min(1, 1.15 - dist / 45));
-          floatAt(e.x + Math.cos(a) * r, e.y + 1.2 + Math.random() * 2, e.z + Math.sin(a) * r, "BOOM!", BOOM_COLORS[Math.floor(Math.random() * BOOM_COLORS.length)], "boom", scale);
+        // A grenade's: a playful BOOM! pops up just over the blast, a different spot (and tilt) each time, and only
+        // when it's close to you, so far-off fights don't fill the screen with words.
+        if (e.small && !silent) {
+          const me = myPlayer();
+          const ox = me.out > 0 ? camera.position.x : me.x;
+          const oz = me.out > 0 ? camera.position.z : me.z;
+          const dist = Math.hypot(e.x - ox, e.z - oz);
+          if (dist <= BOOM_NEAR) {
+            const a = Math.random() * Math.PI * 2;
+            const r = 0.3 + Math.random() * 0.8;
+            const scale = 1 - 0.25 * (dist / BOOM_NEAR);
+            floatAt(e.x + Math.cos(a) * r, e.y + 0.9 + Math.random(), e.z + Math.sin(a) * r, "BOOM!", BOOM_COLORS[Math.floor(Math.random() * BOOM_COLORS.length)], "boom", scale);
+          }
         }
         break;
       case "spray":
@@ -5589,7 +5607,7 @@ function guestStep(n: GuestNet): void {
         specDedup.record("throw", now);
       }
     }
-    if (input.special && p.specialCd <= 0 && p.def.ability) {
+    if (input.special && specialReady(p) && p.def.ability) {
       if (p.def.ability === "roar") {
         sfx.roar(0, 1);
         specDedup.record("roar", now);
