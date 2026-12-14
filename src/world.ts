@@ -49,6 +49,8 @@ import { type BiomeChristmasProfile, type HolidayTheme, christmasProfileFor } fr
 import type { WeatherState } from "./weather";
 import { TreeLife, type TreeMover } from "./treelife";
 import { Surface } from "./spray";
+import { type Trail, trailGap, trailWeight, trailsFor } from "./trails";
+import { PAINT_ATTR, paintFor, paintGround } from "./groundpaint";
 import { isHeli } from "./animals";
 
 export interface World {
@@ -165,7 +167,9 @@ export function buildWorld(
   const myTeam: 0 | 1 = match.players[match.localPlayerId]?.team ?? 0;
   const visTeam = (t: 0 | 1): 0 | 1 => (t === myTeam ? 0 : 1);
   // The ground in tiles (see tiles.ts): only the tiles in view are drawn, and far ones with fewer triangles.
-  const groundGrid = buildGround(P, def, look, xmas, myTeam);
+  // Worn dirt trails from each base to its bridges and across the middle, on islands with no roads (see trails.ts).
+  const trails: Trail[] = def.road ? [] : trailsFor(match.bases.slice(0, 2), BRIDGES, ZONE_EDGE, 9 * mapScale(), mapScale());
+  const groundGrid = buildGround(P, def, look, xmas, myTeam, trails);
   const groundMat = groundGrid.material;
   const groundTiles = buildTiles(groundGrid.geo, groundGrid.cols, groundGrid.rows, {
     size: GROUND_TILE,
@@ -242,6 +246,8 @@ export function buildWorld(
   // Wet sand along the waterline, and a wet sheen in rain.
   const snowy = def.id === "frost" || def.id === "snowpeak" || !!xmas;
   const groundWet = look.atmosphere && !lava ? wetGround(groundMat, rainy && !snowy ? Math.min(1, match.weather.rain + 0.25) : stormy && !snowy ? 0.6 : 0) : null;
+  // Patches of clover and dry grass, a fine grain close up and the trails' edges (see groundpaint.ts).
+  paintGround(groundMat, paintFor(def.id, P.sand), look.groundAniso);
 
   // Conquest caves & destructible buildings (placed before trees so trees clear them).
   const caveSpots = def.caves ? worldCaveSpots() : [];
@@ -334,6 +340,7 @@ export function buildWorld(
     const h = groundHeight(x, z);
     if (h < 1.2 || onBridge(x, z)) continue;
     if (!clearOfStructures(x, z) || !clearOfSpawns(spawnKeep, x, z, 3.5)) continue;
+    if (trailGap(trails, x, z) < 1.4) continue;
     // Keep the bridge mouths open.
     if (Math.abs(Math.abs(z) - ZONE_EDGE) < 16 * s && BRIDGES.some((bx) => Math.abs(x - bx) < 7)) continue;
     const scale = (def.tree === "autumn" ? 0.85 : 0.7) + rng() * 0.65;
@@ -345,7 +352,7 @@ export function buildWorld(
   const faders: Array<{ at: THREE.Vector3; mat: THREE.MeshToonMaterial; mesh: THREE.Mesh }> = [];
   /** Patches of flowers, pebbles and props, each drawn only while near enough to see. */
   const smalls: SmallPatch[] = [];
-  group.add(buildFlowersAndRocks(match, rng, def, look, smalls));
+  group.add(buildFlowersAndRocks(match, rng, def, look, smalls, trails));
   group.add(buildProps(match, rng, def, look, smalls, spawnKeep));
   const clouds = buildClouds(rng, def, match.weather);
   group.add(clouds.mesh);
@@ -359,7 +366,7 @@ export function buildWorld(
     group.add(leaves.group);
     owned.push(leaves);
   }
-  const grass = look.grass && GRASSY.has(def.id) ? buildGrass(match, rng, P, def) : null;
+  const grass = look.grass && GRASSY.has(def.id) ? buildGrass(match, rng, P, def, trails) : null;
   if (grass) group.add(grass.group);
   // Birds and leaping fish, on High.
   const life = look.grass ? buildWildlife(def.id, time, groundHeight, WATER_Y, WORLD_HALF_X, WORLD_HALF_Z, def.liquid !== "lava") : null;
@@ -919,7 +926,7 @@ interface GroundGrid {
   material: THREE.MeshToonMaterial;
 }
 
-function buildGround(P: WorldPalette, def: WorldDef, look: Scenery, xmas: BiomeChristmasProfile | null, myTeam: 0 | 1 = 0): GroundGrid {
+function buildGround(P: WorldPalette, def: WorldDef, look: Scenery, xmas: BiomeChristmasProfile | null, myTeam: 0 | 1 = 0, trails: readonly Trail[] = []): GroundGrid {
   const w = WORLD_HALF_X * 2 + 30;
   const l = WORLD_HALF_Z * 2 + 30;
   // About a meter per square on Home Isle; coarser on the giants so the
@@ -932,6 +939,8 @@ function buildGround(P: WorldPalette, def: WorldDef, look: Scenery, xmas: BiomeC
   const pos = geo.attributes.position as THREE.BufferAttribute;
   const colors = new Float32Array(pos.count * 3);
   const kinds = new Uint8Array(pos.count);
+  // The paint (see groundpaint.ts): how grassy each point is, and its trail weight.
+  const paint = new Float32Array(pos.count * 2);
   const snowWorld = def.id === "frost" || def.id === "snowpeak";
   const sand = new THREE.Color(P.sand);
   const grassLow = new THREE.Color(P.grassLow);
@@ -966,6 +975,7 @@ function buildGround(P: WorldPalette, def: WorldDef, look: Scenery, xmas: BiomeC
         }
       }
       kinds[i] = Surface.Plank;
+      paint[i * 2] = 0;
       colors[i * 3] = c.r;
       colors[i * 3 + 1] = c.g;
       colors[i * 3 + 2] = c.b;
@@ -998,6 +1008,10 @@ function buildGround(P: WorldPalette, def: WorldDef, look: Scenery, xmas: BiomeC
       if (snowAmt > 0.4) kind = Surface.Snow;
     }
     kinds[i] = kind;
+    // Grassy (or snowy) ground takes the patches in full, sand a little, rock and paving none.
+    paint[i * 2] = kind === Surface.Grass || kind === Surface.Snow ? 1 - Math.min(1, rs * 1.4) : kind === Surface.Sand ? 0.3 * Math.min(1, Math.max(0, h + 0.2)) : 0;
+    // Trails run on the land, fading out where it drops to the beach.
+    if (trails.length && h > 0.4) paint[i * 2 + 1] = trailWeight(trailGap(trails, x, z), trails[0].half) * Math.min(1, (h - 0.4) / 0.5);
     // A soft checker on the grass gives a sense of speed, like a lawn.
     if (h >= 0.9 && slope <= 0.75 && (Math.floor(x / 4) + Math.floor(z / 4)) % 2 === 0) c.multiplyScalar(0.94);
     // Each homeland's ground leans a little toward its team's color (own homeland always Blue).
@@ -1010,6 +1024,7 @@ function buildGround(P: WorldPalette, def: WorldDef, look: Scenery, xmas: BiomeC
     colors[i * 3 + 2] = c.b;
   }
   geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  geo.setAttribute(PAINT_ATTR, new THREE.BufferAttribute(paint, 2));
   geo.computeVertexNormals();
   // Tiles need no texture coordinates.
   geo.deleteAttribute("uv");
@@ -1137,10 +1152,11 @@ function scatterPatches(g: THREE.Group, smalls: SmallPatch[], geo: THREE.BufferG
 const FLOWER_REACH = 60;
 const PROP_REACH = 95;
 
-function buildFlowersAndRocks(match: Match, rng: () => number, def: WorldDef, look: Scenery, smalls: SmallPatch[]): THREE.Group {
+function buildFlowersAndRocks(match: Match, rng: () => number, def: WorldDef, look: Scenery, smalls: SmallPatch[], trails: readonly Trail[] = []): THREE.Group {
   const g = new THREE.Group();
   const clear = (x: number, z: number) =>
     !onBridge(x, z) &&
+    trailGap(trails, x, z) > 0.2 &&
     !match.bases.some((b) => Math.hypot(b.x - x, b.z - z) < match.baseRadius + 2) &&
     !match.stations.some((st) => Math.hypot(st.x - x, st.z - z) < 3);
   const area = (WORLD_HALF_X * WORLD_HALF_Z) / (60 * 137);
@@ -2113,7 +2129,7 @@ interface Grass {
  * High graphics: tufts of grass that sway in the breeze AND bend away as
  * animals run through them, in chunks so far ones can be skipped.
  */
-function buildGrass(match: Match, rng: () => number, P: WorldPalette, def: WorldDef): Grass {
+function buildGrass(match: Match, rng: () => number, P: WorldPalette, def: WorldDef, trails: readonly Trail[] = []): Grass {
   const group = new THREE.Group();
   // A tuft: three tapered blades fanned round, dark at the root and light at the tip.
   const positions: number[] = [];
@@ -2194,6 +2210,7 @@ function buildGrass(match: Match, rng: () => number, P: WorldPalette, def: World
   const clear = (x: number, z: number) =>
     !onBridge(x, z) &&
     !(def.road && roadStrength(x, z) > 0.35) &&
+    trailGap(trails, x, z) > 0.1 &&
     !match.bases.some((b) => Math.hypot(b.x - x, b.z - z) < match.baseRadius + 1.5) &&
     !match.stations.some((st) => Math.hypot(st.x - x, st.z - z) < 3.2);
   for (let x = -WORLD_HALF_X; x < WORLD_HALF_X; x += spacing) {
