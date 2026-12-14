@@ -9521,6 +9521,21 @@ function medicPatient(m: Match, p: Player): Player | undefined {
   if (fit(cur) && (cur.hp < cur.maxHp || mind.patientT > 0)) {
     const curD = Math.hypot(cur.x - p.x, cur.z - p.z);
     const hurt = cur.hp < cur.maxHp;
+    // Still flying out to someone hurt, it turns to a hurt teammate a good deal nearer that no other medic has, rather
+    // than passing them by: the one it's after may have run on, and every second in the air is a second not healing.
+    if (hurt && curD > 10 * s) {
+      let near: Player | undefined;
+      let nearD = Math.min(curD * 0.6, 18 * s);
+      for (const t of queryPlayers(m, p.x, p.z, nearD)) {
+        const d = Math.hypot(t.x - p.x, t.z - p.z);
+        if (t !== cur && fit(t) && t.hp < t.maxHp && d < nearD && !medicTends(m, p, t)) [near, nearD] = [t, d];
+      }
+      if (near) {
+        mind.patient = near.id;
+        mind.patientT = 2 + mindRand(mind) * 1.5;
+        return near;
+      }
+    }
     if (hurt && curD < 25 * s) return cur;
     let closer = false;
     for (const t of queryPlayers(m, p.x, p.z, 20 * s)) {
