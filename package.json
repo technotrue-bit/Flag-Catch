@@ -6,7 +6,7 @@
   "description": "FLAG POP: fast, colorful 3D capture the flag, Horde defense, and 128v128 Conquest Control.",
   "scripts": {
     "dev": "vite --port 3000",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && node scripts/make-bundle.mjs",
     "build:portal": "tsc --noEmit && VITE_PORTAL=1 vite build --outDir dist-portal",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview --port 3000",
