@@ -28,4 +28,23 @@ Frames are kept out of git; each round says what they showed.
   out into an overexposed white-cyan bloom that wipes out the transparency… the foam line reads as a smeared glare
   streak". In the old lagoon frame: "opaque, milky blue right up to the foam line… big soft, out-of-focus blob
   highlights".
-- **Bar gate:** not run yet.
+- **Bar gate (new vs Sea of Thieves beach crop, 1 judge):** lost. Gap: "the open water from mid-frame up to the
+  horizon is one flat, oversaturated cyan-to-azure sheet… no visible Fresnel, so it never picks up the pale sky at
+  grazing angles… reads as blue plastic, with no swell or shape."
+
+## Round 2: open water shape and sky
+
+- **Shots:** reef shoreline, lagoon shoreline.
+- **Gap taken from round 1's bar gate:** flat oversaturated cyan sheet, no sky at a glance, no large wave shape.
+- **Change:**
+  - The game draws the island on a small globe: far water dips away from the camera, but its shading normal pointed
+    straight up, so the sea was never seen at a glance and the Fresnel sky never showed. The water's normal now
+    follows the globe's curve, so the far sea picks up the pale horizon sky as a real sea does.
+  - The sky it mirrors is a gradient from the horizon colour to the zenith's blue along the reflected ray (High also
+    keeps a little of the baked sky for the glow round the sun). Normal's toon water gets the same Fresnel sky.
+  - Deep water absorbs toward a darker, less saturated teal.
+  - A third, long wave (about 30 m) lies under the ripples, so open water has crests and troughs all the way out.
+- **Ship gate (new vs round 1, 1 fresh judge):** won both shots. The judge's gap in the round-1 frames: "a flat cyan
+  sheet of even saturation dusted with identical tiny white flecks… no mid-scale swell shapes and no darker troughs or
+  brighter crests"; "a flat, airbrushed cobalt plane with evenly spaced pinprick glints".
+- **Bar gate:** not run this round.
