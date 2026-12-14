@@ -61,7 +61,6 @@ import {
   stepBotMind,
 } from "./botbrain";
 import {
-  SOUT,
   TOUT,
   evalStrategicNet,
   evalTacticalNet,
@@ -5650,19 +5649,8 @@ function rethinkOnRespawn(m: Match, p: Player, x: number, z: number): void {
     return;
   }
   if (options.length < 2) return;
-  const rideBias =
-    useNet && sOut && sSensors
-      ? (d: AnimalDef): number => {
-          let b = 0;
-          if (d.style === "raider" || d.style === "bomber") b += sOut[SOUT.GOAL_PUSH] * 0.2;
-          if (d.style === "guardian") b += sOut[SOUT.GOAL_DEFEND] * 0.2;
-          if (d.style === "hunter") b += sOut[SOUT.GOAL_HUNT] * 0.2 + sSensors.enemyAir * 0.12;
-          if (d.cls === "water" && sSensors.enemyWater > 0.25) b += 0.12;
-          if (d.weapon === "sniper" || d.ability === "aaturret") b += sSensors.enemyAir * 0.14;
-          if (d.weapon === "shotgun" || d.ability === "grenade") b += sSensors.enemyHeavy * 0.12;
-          return b;
-        }
-      : undefined;
+  // The bot brain picks how a bot plays, not which animal it rides: its nudge toward counter-picks (a swimmer when
+  // rivals are in the water, and so on) put bots on animals they then fought badly on, swimmers on dry land above all.
   const next = chooseRide(
     a,
     {
@@ -5675,7 +5663,6 @@ function rethinkOnRespawn(m: Match, p: Player, x: number, z: number): void {
       isMedic: p.medic,
       allowMedic,
       read,
-      rideBias,
     },
     noise,
   );
@@ -9534,6 +9521,21 @@ function medicPatient(m: Match, p: Player): Player | undefined {
   if (fit(cur) && (cur.hp < cur.maxHp || mind.patientT > 0)) {
     const curD = Math.hypot(cur.x - p.x, cur.z - p.z);
     const hurt = cur.hp < cur.maxHp;
+    // Still flying out to someone hurt, it turns to a hurt teammate a good deal nearer that no other medic has, rather
+    // than passing them by: the one it's after may have run on, and every second in the air is a second not healing.
+    if (hurt && curD > 10 * s) {
+      let near: Player | undefined;
+      let nearD = Math.min(curD * 0.6, 18 * s);
+      for (const t of queryPlayers(m, p.x, p.z, nearD)) {
+        const d = Math.hypot(t.x - p.x, t.z - p.z);
+        if (t !== cur && fit(t) && t.hp < t.maxHp && d < nearD && !medicTends(m, p, t)) [near, nearD] = [t, d];
+      }
+      if (near) {
+        mind.patient = near.id;
+        mind.patientT = 2 + mindRand(mind) * 1.5;
+        return near;
+      }
+    }
     if (hurt && curD < 25 * s) return cur;
     let closer = false;
     for (const t of queryPlayers(m, p.x, p.z, 20 * s)) {
