@@ -1453,15 +1453,17 @@ const BALD = new Set([WHITE, PUPIL, BLUSH, "#2a2238"]);
 
 /** Fur shells, past the skin: how many, and how far out the last one sits. */
 const FUR_LAYERS = 6;
-const FUR_LENGTH = 0.06;
+const FUR_LENGTH = 0.032;
 
 /**
  * Shell fur: the coat drawn again FUR_LAYERS times, each pushed a little
  * further out along its normals (and combed a little down and back, more
- * toward the tips) with most of its pixels left out in a pattern of fine round
- * strands that thin toward the tips. Seen together the layers read as soft
- * fur that breaks the silhouette, in one extra draw. Lit as plush, a strand
- * is a shade darker at its root and catches the light at its tip.
+ * toward the tips) with most of its pixels left out in a pattern of very fine
+ * round strands that thin toward the tips. Seen together the layers read as a
+ * short, dense plush nap that softens the silhouette, in one extra draw. A
+ * strand is only a shade darker at its root, so the nap stays a soft texture
+ * over the form's own shading rather than noise, and it takes less of the
+ * fuzz sheen than bare skin (so its tips don't glitter).
  */
 export const furMat = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP });
 furMat.onBeforeCompile = (shader) => {
@@ -1474,10 +1476,10 @@ furMat.onBeforeCompile = (shader) => {
       "#include <begin_vertex>",
       `#include <begin_vertex>
       vLayer = aLayer;
-      vSoft = 1.0;
+      vSoft = 0.7;
       vOcc = aOcc;
       vInk = 0.0;
-      vFur = position * 44.0;
+      vFur = position * 110.0;
       vec3 furN = normalize(objectNormal);
       vec3 comb = vec3(0.0, -0.8, -0.6);
       transformed += furN * aLayer * ${FUR_LENGTH.toFixed(3)} + (comb - furN * dot(comb, furN)) * aLayer * aLayer * ${(FUR_LENGTH * 0.7).toFixed(3)};`,
@@ -1493,8 +1495,8 @@ furMat.onBeforeCompile = (shader) => {
         float h = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
         // A strand in most cells, round, narrowing toward its tip.
         float d = length(fract(vFur) - 0.5);
-        if (h < 0.12 || d > 0.5 * (1.0 - vLayer * 0.78)) discard;
-        diffuseColor.rgb *= 0.86 + 0.2 * vLayer + 0.08 * (h - 0.5);
+        if (h < 0.08 || d > 0.5 * (1.0 - vLayer * 0.7)) discard;
+        diffuseColor.rgb *= 0.88 + 0.12 * vLayer + 0.05 * (h - 0.5);
       }`,
     );
 };

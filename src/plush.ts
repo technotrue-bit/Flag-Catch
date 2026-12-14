@@ -19,9 +19,9 @@
 import * as THREE from "three";
 
 /** How far (m) a part's shade reaches onto its neighbors. */
-export const SHADE_REACH = 0.45;
+export const SHADE_REACH = 0.55;
 /** How dark a point all but buried among other parts gets (1 is black). */
-export const SHADE_STRENGTH = 0.85;
+export const SHADE_STRENGTH = 1;
 /** The darkest contact shade, so a crease never goes black. */
 export const SHADE_FLOOR = 0.32;
 
@@ -144,13 +144,13 @@ void RE_Direct_Toon( const in IncidentLight directLight, const in vec3 geometryP
 	float gloss = clamp( -vSoft, 0.0, 1.0 );
 	float nl = dot( geometryNormal, directLight.direction );
 	// Light wraps further round soft forms, with a smooth edge you can still see.
-	float wrap = mix( 0.28, 0.5, plush );
+	float wrap = mix( 0.25, 0.38, plush );
 	float w = clamp( ( nl + wrap ) / ( 1.0 + wrap ), 0.0, 1.0 );
 	w = w * w * ( 3.0 - 2.0 * w );
-	vec3 irradiance = mix( mix( vec3( 0.46, 0.47, 0.6 ), vec3( 0.3, 0.3, 0.42 ), plush ), vec3( 1.0 ), w );
+	vec3 irradiance = mix( mix( vec3( 0.44, 0.45, 0.58 ), vec3( 0.26, 0.26, 0.38 ), plush ), vec3( 1.0 ), w );
 	// Light that went into the felt comes back out warm, just past the edge.
 	irradiance += plush * vec3( 0.2, 0.07, 0.02 ) * w * ( 1.0 - w ) * 4.0;
-	irradiance *= mix( 1.0, vOcc, 0.5 );
+	irradiance *= mix( 1.0, vOcc, 0.7 );
 	reflectedLight.directDiffuse += irradiance * directLight.color * BRDF_Lambert( material.diffuseColor );
 	float lit = ( 1.0 - vInk ) * step( 0.0, nl + 0.2 );
 	// Fuzz catches the light toward the silhouette, in the coat's own color, paler.

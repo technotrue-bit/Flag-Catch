@@ -18,4 +18,9 @@ How each round is judged: frames are shot headless at High graphics with the HUD
   - The ink outline fades out closer than 4 m and is full width past 12 m (about 90% at the play camera), in a deep shade of each part's own color instead of near-black.
   - Shell fur (High) now covers the body's coat as well as the head (one switch for both), with finer strands combed down and back, lighter tips and plush light.
 - **Ship gate (new vs old, lion day):** won (fresh judge picked the new frame).
-- **Bar gate:** not yet re-run.
+- **Bar gate (vs the tiger):** lost. Gap named: "the fur looks like sparse, aliased, hard-tipped spikes of noise, with a static halo around the silhouette and glitter sparkle on the paws, and it buries the form; rebuild it as short, dense, combed plush with soft faded tips and no glints, so clean shading with a clear terminator and AO under the mane and arms shows the volume."
+
+## Round 2: a short, dense nap instead of spikes
+
+- **Changed:** the fur's strands are 2.5 times finer and half as long (3.2 cm), a strand's root is only a shade darker than its tip and its tip no brighter than the coat, and fur takes less of the fuzz sheen than bare skin, so it reads as a soft nap over the form instead of noise. The plush light's terminator is a little tighter and its shadow side a little deeper, and the contact shade reaches further (55 cm) and darker.
+- **Ship gate (round 2 vs round 1, lion day):** won. The judge on the old frame: "fur strands too long and too high-contrast: the paws burst into spiky sea-urchin starbursts and the mane gets a grainy, static-charged fringe."
