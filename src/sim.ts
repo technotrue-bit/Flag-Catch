@@ -61,7 +61,6 @@ import {
   stepBotMind,
 } from "./botbrain";
 import {
-  SOUT,
   TOUT,
   evalStrategicNet,
   evalTacticalNet,
@@ -5650,19 +5649,8 @@ function rethinkOnRespawn(m: Match, p: Player, x: number, z: number): void {
     return;
   }
   if (options.length < 2) return;
-  const rideBias =
-    useNet && sOut && sSensors
-      ? (d: AnimalDef): number => {
-          let b = 0;
-          if (d.style === "raider" || d.style === "bomber") b += sOut[SOUT.GOAL_PUSH] * 0.2;
-          if (d.style === "guardian") b += sOut[SOUT.GOAL_DEFEND] * 0.2;
-          if (d.style === "hunter") b += sOut[SOUT.GOAL_HUNT] * 0.2 + sSensors.enemyAir * 0.12;
-          if (d.cls === "water" && sSensors.enemyWater > 0.25) b += 0.12;
-          if (d.weapon === "sniper" || d.ability === "aaturret") b += sSensors.enemyAir * 0.14;
-          if (d.weapon === "shotgun" || d.ability === "grenade") b += sSensors.enemyHeavy * 0.12;
-          return b;
-        }
-      : undefined;
+  // The bot brain picks how a bot plays, not which animal it rides: its nudge toward counter-picks (a swimmer when
+  // rivals are in the water, and so on) put bots on animals they then fought badly on, swimmers on dry land above all.
   const next = chooseRide(
     a,
     {
@@ -5675,7 +5663,6 @@ function rethinkOnRespawn(m: Match, p: Player, x: number, z: number): void {
       isMedic: p.medic,
       allowMedic,
       read,
-      rideBias,
     },
     noise,
   );
@@ -6656,12 +6643,9 @@ function cpuInput(m: Match, p: Player): Input {
     const fx = foe.x - p.x;
     const fz = foe.z - p.z;
     const fd = Math.hypot(fx, fz) || 1;
-    // The bot brain nudges how far it stands off, but not a swimmer's: where a swimmer throws from is set by the water's
-    // edge, and a longer standoff walks it up onto the shore, where it makes fewer of its knockouts.
-    const prefRange =
-      useNet && p.def.cls !== "water"
-        ? clamp(botStandoffRange(p.mind, 7) + tOut[TOUT.RANGE_SHIFT] * 2.1 * netScale, 4.1, 12.6)
-        : botStandoffRange(p.mind, 7);
+    const prefRange = useNet
+      ? clamp(botStandoffRange(p.mind, 7) + tOut[TOUT.RANGE_SHIFT] * 2.1 * netScale, 4.1, 12.6)
+      : botStandoffRange(p.mind, 7);
     const backDist = clamp(prefRange * 0.62, 4.2, 6.0);
     const holdDist = holdWaterEdge ? 15 : clamp(prefRange * 1.22, 8.2, 12.6);
     // A swimmer that has just thrown from the water, or held one spot a couple of seconds, slides along the water to a
