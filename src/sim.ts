@@ -6656,9 +6656,12 @@ function cpuInput(m: Match, p: Player): Input {
     const fx = foe.x - p.x;
     const fz = foe.z - p.z;
     const fd = Math.hypot(fx, fz) || 1;
-    const prefRange = useNet
-      ? clamp(botStandoffRange(p.mind, 7) + tOut[TOUT.RANGE_SHIFT] * 2.1 * netScale, 4.1, 12.6)
-      : botStandoffRange(p.mind, 7);
+    // The bot brain nudges how far it stands off, but not a swimmer's: where a swimmer throws from is set by the water's
+    // edge, and a longer standoff walks it up onto the shore, where it makes fewer of its knockouts.
+    const prefRange =
+      useNet && p.def.cls !== "water"
+        ? clamp(botStandoffRange(p.mind, 7) + tOut[TOUT.RANGE_SHIFT] * 2.1 * netScale, 4.1, 12.6)
+        : botStandoffRange(p.mind, 7);
     const backDist = clamp(prefRange * 0.62, 4.2, 6.0);
     const holdDist = holdWaterEdge ? 15 : clamp(prefRange * 1.22, 8.2, 12.6);
     // A swimmer that has just thrown from the water, or held one spot a couple of seconds, slides along the water to a
