@@ -6,7 +6,7 @@ import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import { ATMO, ATMO2, atmosphereFor, cloudShade, installAtmosphere, setAtmosphere } from "./atmos";
 import { streakLength } from "./rain";
-import { DEEP, SWELL_FADE, bakeDepth, depthNorm, swellReach } from "./sea";
+import { DEEP, FAR_DEEP, SHORE_UP, SWELL_FADE, bakeDepth, causticTexture, depthCode, depthNorm, swellReach, waveTexture } from "./sea";
 import { skyLookFor } from "./sky";
 
 describe("the air", () => {
@@ -79,6 +79,40 @@ describe("the shoreline sea", () => {
     expect(at(0, 0)).toBe(255);
     expect(d.box.x).toBeLessThan(-50);
     expect(d.box.z).toBeGreaterThan(100);
+  });
+
+  it("keeps a little dry ground in the depth image, so the waterline falls where the ground's slope crosses it", () => {
+    expect(depthCode(SHORE_UP + 2, 0)).toBe(0);
+    expect(depthCode(0, 0)).toBeCloseTo(SHORE_UP / (FAR_DEEP + SHORE_UP), 9);
+    expect(depthCode(-FAR_DEEP - 1, 0)).toBe(1);
+    // Halfway between a sample 0.4 m up the beach and one 0.4 m under water is the waterline itself.
+    expect((depthCode(0.4, 0) + depthCode(-0.4, 0)) / 2).toBeCloseTo(depthCode(0, 0), 9);
+  });
+
+  it("bakes about square samples on a long island", () => {
+    const d = bakeDepth(() => -1, 0, 50, 100, 32);
+    expect(d.texture.image.width).toBe(32);
+    expect(d.texture.image.height).toBe(48);
+  });
+
+  it("draws waves that are flat on average, with crests and troughs, and a web of light with dark cells between", () => {
+    const w = waveTexture(64).image.data as Uint8Array;
+    let slope = 0;
+    let lo = 255;
+    let hi = 0;
+    for (let k = 0; k < 64 * 64; k++) {
+      slope += w[k * 4] - 127.5;
+      lo = Math.min(lo, w[k * 4 + 3]);
+      hi = Math.max(hi, w[k * 4 + 3]);
+    }
+    expect(Math.abs(slope / (64 * 64))).toBeLessThan(4);
+    expect(lo).toBe(0);
+    expect(hi).toBe(255);
+    const c = causticTexture(64).image.data as Uint8Array;
+    let bright = 0;
+    for (let k = 0; k < 64 * 64; k++) if (c[k * 4] > 128) bright++;
+    expect(bright / (64 * 64)).toBeGreaterThan(0.03);
+    expect(bright / (64 * 64)).toBeLessThan(0.4);
   });
 });
 
