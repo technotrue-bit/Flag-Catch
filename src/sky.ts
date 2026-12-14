@@ -25,7 +25,7 @@ export function skyLookFor(time: Daytime, rain: number, lava: boolean): SkyLook 
   const base: Record<Daytime, SkyLook> = {
     morning: { glow: "#ffc6a0", glowAmount: 0.45, night: 0, beams: 0.11 },
     day: { glow: "#fff4dc", glowAmount: 0.12, night: 0, beams: 0.045 },
-    sunset: { glow: "#ff8457", glowAmount: 0.6, night: 0, beams: 0.13 },
+    sunset: { glow: "#ffb054", glowAmount: 0.85, night: 0, beams: 0.13 },
     night: { glow: "#3b4a7a", glowAmount: 0.25, night: 1, beams: 0 },
   };
   const k = { ...base[time] };
