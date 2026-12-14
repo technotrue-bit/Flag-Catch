@@ -173,7 +173,14 @@ function lean(p: Personality, s: Stance): number {
  * Pick the stance for the coming life: the model's score for each, what each has paid this match, the bot's own
  * leanings, and a pull to stay on the current one (stronger while it's working). `noise` 0..1 from the bot's PRNG.
  */
-export function chooseStance(a: AdaptMind, p: Personality, read: MatchRead, noise: () => number, jitter: number): Stance {
+export function chooseStance(
+  a: AdaptMind,
+  p: Personality,
+  read: MatchRead,
+  noise: () => number,
+  jitter: number,
+  strategicBias?: readonly number[],
+): Stance {
   const f = features(read);
   let best: Stance = a.stance;
   let bestU = -Infinity;
@@ -181,6 +188,9 @@ export function chooseStance(a: AdaptMind, p: Personality, read: MatchRead, nois
   for (let i = 0; i < STANCES.length; i++) {
     let u = 0;
     for (let k = 0; k < FEATURES; k++) u += a.netW[i * FEATURES + k] * f[k];
+    if (strategicBias && i < strategicBias.length) {
+      u += clamp(strategicBias[i], -1, 1) * 0.45;
+    }
     u += a.stanceVal[i] * 0.6 + lean(p, STANCES[i]);
     if (i === cur) u += 0.2 + Math.max(0, a.stanceVal[i]) * 0.4;
     u += (noise() - 0.5) * jitter;
@@ -240,6 +250,8 @@ export interface RideChoice {
   isMedic: boolean;
   allowMedic: boolean;
   read: MatchRead;
+  /** Optional bounded counter-role affinity from the bot's Strategic Neural Net. */
+  rideBias?: (d: AnimalDef) => number;
 }
 
 /** How good a ride looks to this bot for its stance right now. */
@@ -258,6 +270,7 @@ export function rideScore(a: AdaptMind, d: AnimalDef, c: RideChoice): number {
     if (others >= Math.max(1, Math.floor(c.teamSize / 6))) s -= 0.8;
     else if (others === 0 && c.teamSize >= 6) s += 0.45;
   }
+  if (c.rideBias) s += clamp(c.rideBias(d), -0.32, 0.32);
   return s;
 }
 

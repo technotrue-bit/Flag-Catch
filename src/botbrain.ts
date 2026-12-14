@@ -13,6 +13,7 @@ export type BotArchetype =
   | "maverick";
 
 import { cloneAdapt, makeAdapt, type AdaptMind, type Stance } from "./adapt";
+import { cloneBotNet, createBotNet, stepBotNet, type BotNet } from "./botnet";
 
 export type BotMood = "steady" | "bold" | "cautious" | "vengeful" | "sneaky";
 
@@ -176,6 +177,9 @@ export interface BotMind {
 
   // Its own read of the match and what it has learned this match about how to play it (see adapt.ts).
   adapt: AdaptMind;
+
+  // Per-bot Dual Residual Neural Network (tactical combat/movement + strategic macro + live learning).
+  net: BotNet;
 }
 
 export interface BotDecisionContext {
@@ -507,6 +511,7 @@ export function createBotMind(
     fleeZ: 0,
     seed: hashSeed(matchSeed, playerId),
     adapt: makeAdapt({ aggression: 0.5, boldness: 0.5, objectiveFocus: 0.6, independence: 0.5, archetype: "maverick" }),
+    net: createBotNet({ archetype: "maverick", tier, aggression: 0.5, boldness: 0.5, flankDrive: 0.5, objectiveFocus: 0.6, independence: 0.5 }, () => 0.5),
   };
 
   const arch = pickArchetype(mind, animalStyle);
@@ -598,6 +603,15 @@ export function createBotMind(
   mind.leadBias = tier === "ace" ? randRange(mind, 0.88, 1.08) : tier === "rookie" ? randRange(mind, 0.55, 1.3) : randRange(mind, 0.72, 1.18);
   mind.mood = computeMood(mind);
   mind.adapt = makeAdapt(mind);
+  // Deterministic per-bot neural initialization from an independent hash stream so existing mind.seed rolls stay untouched.
+  let netSeed = pureHash(matchSeed, playerId * 131 + 17) || 0x9e3779b1;
+  const netRand = () => {
+    netSeed ^= (netSeed << 13) >>> 0;
+    netSeed ^= netSeed >>> 17;
+    netSeed ^= (netSeed << 5) >>> 0;
+    return (netSeed >>> 0) / 0x100000000;
+  };
+  mind.net = createBotNet(mind, netRand);
   return mind;
 }
 
@@ -607,6 +621,7 @@ export function cloneBotMind(mind: BotMind): BotMind {
     aware: [...(mind.aware ?? [])],
     awareT: [...(mind.awareT ?? [])],
     adapt: mind.adapt ? cloneAdapt(mind.adapt) : makeAdapt(mind),
+    net: mind.net ? cloneBotNet(mind.net) : createBotNet(mind, () => 0.5),
   };
 }
 
@@ -672,6 +687,7 @@ export function stepBotMind(mind: BotMind, dt: number): void {
   } else if (mind.momentum < 0) {
     mind.momentum = Math.min(0, mind.momentum + dt * 0.022);
   }
+  stepBotNet(mind.net, dt);
   mind.mood = computeMood(mind);
 }
 
