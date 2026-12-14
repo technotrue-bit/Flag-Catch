@@ -1,0 +1,106 @@
+# Flag Pop for iPhone and iPad
+
+The iOS app is the offline game (the same copy as `build:portal`) in a Capacitor shell. Version 1 has no sign-in and
+no online play: the player plays CPU animals and the save stays on the device, with a native backup.
+
+## What is different in the app
+
+The app build is `npm run build:app` (`VITE_APP=1`, plus `VITE_PORTAL=1`). Compared with the TrueAIGaming.com build:
+
+- **No online, account or Leave game.** Multiplayer, Leave game and Full screen are hidden, as in the portal copy
+  (`src/portal.ts` `APP` turns on `PORTAL`). The account save (`cloud.ts`) and the site mirror (`mirror.ts`) never
+  start. DS mode is called "Upright mode" in the app.
+- **Save backup.** Every `flagcatch.*` key is copied to native storage (Capacitor Preferences = iOS UserDefaults,
+  covered by iCloud and device backups). If iOS clears the web view's storage, the backup is put back at the next
+  launch. Progress from both sides is merged. The kept mid-match save (`flagcatch.match`) is not backed up, so the
+  crash-loop guards still work. Code: `src/nativesave.ts`, `src/appshell.ts`.
+- **Audio.** Sound comes back after a phone call, Siri, an alarm or another app (this fix is in every build). In
+  the app, the silent switch doesn't mute the game unless the player was already playing music when the app opened.
+  Then the game plays over their music and the switch mutes it. `src/audio.ts`.
+- **Screen.** The status bar is hidden and the home bar fades. A swipe from an edge needs a second swipe, so thumbs on
+  the controls never open Control Center. The phone stays sideways (either way round), except in Upright (DS) mode,
+  which also allows portrait. The app opens the way the player last played. Notch and Dynamic Island margins come
+  from the page's `env(safe-area-inset-*)`. iPad runs full screen (no Split View).
+- **Fonts** ship with the game in `public/fonts/` (all builds), so nothing calls Google Fonts.
+- **Launch.** The launch screen is the game's sky blue (#7cc4f2), then the loading screen, then the game, with no
+  white flash in between.
+
+Native code is in `ios/App/App/CapacitorView.swift` (`GameViewController`, and the small `GameShell` plugin for
+orientation) and `ios/App/App/App.swift` (status bar, home bar, edge swipes).
+
+## Building on a Mac
+
+You need macOS with **Xcode 26 or later** (App Store uploads have required the iOS 26 SDK since 28 April 2026), **Node 24 or
+later** (Capacitor 9's command line refuses older versions), and an Apple Developer account ($99/year).
+
+```sh
+git clone https://github.com/technotrue-bit/Flag-Catch && cd Flag-Catch
+npm ci
+npm run ios:sync     # builds dist-app and copies it into ios/App/App/public
+npm run ios:open     # opens ios/App/App.xcodeproj in Xcode
+```
+
+In Xcode:
+
+1. Select the **App** target, then **Signing & Capabilities**. Choose your team and keep "Automatically manage
+   signing" on.
+2. Check the bundle id: `com.trueaigaming.flagpop` (in `capacitor.config.ts` and the project). Change both before the
+   first upload if you want a different one. It can't change after that.
+3. Pick your iPhone (plugged in, with Developer Mode on) and press Run. Swift packages resolve on the first build.
+4. To ship: **Product > Archive**, then **Distribute App > App Store Connect** for TestFlight.
+
+Run `npm run ios:sync` again after every change to the game. Xcode only shows what was last synced.
+
+## Test on a real iPhone before TestFlight
+
+None of these could be checked here, because there is no Mac or Xcode in this environment:
+
+- [ ] It builds and runs. The Swift was written against the Capacitor 9.2 sources but never compiled.
+- [ ] The title screen shows PLAY, SETTINGS and COLLECTION only, and the fonts look like the website.
+- [ ] Play a match, close the app from the app switcher, reopen it: points and settings are still there.
+- [ ] Call the phone (or use Siri) during a match, hang up, tap the screen: sound comes back.
+- [ ] Silent switch on, no music playing: game sound plays. Start Music first, then open the app: Music keeps playing
+      and the game plays over it.
+- [ ] Turn the phone upright in a normal match: the screen stays sideways. Turn Upright mode on in Settings, turn the
+      phone upright: the two-screen layout appears. Quit and reopen while upright: it opens upright.
+- [ ] Landscape on a Dynamic Island phone: the timer and buttons clear the island and the home bar.
+- [ ] A long Conquest match on the oldest iPhone you'll support (iOS 16 is the minimum). If iOS kills the web view,
+      Capacitor reloads it and the kept match should come back.
+- [ ] Turn on Airplane Mode and launch the app: everything works.
+
+## App Store paperwork (Devin)
+
+Things only you can do, in App Store Connect unless noted:
+
+1. **App record**: name "Flag Pop" (check it's free), subtitle, category Games > Action (secondary: Casual), primary
+   language, bundle id from above, SKU.
+2. **Privacy policy URL** (required even with no data collected). A short page on trueaigaming.com: "Flag Pop for iOS
+   collects no personal data. Progress and settings are saved on your device and in your device backups. No
+   accounts, ads, analytics or tracking."
+3. **App Privacy** questionnaire: "Data Not Collected". The offline app sends nothing anywhere.
+4. **Age rating** questionnaire: cartoon or fantasy violence, infrequent or mild. Expect 9+. Answer "No" to
+   user-generated content, chat, gambling and web access.
+5. **Export compliance**: already answered in Info.plist (`ITSAppUsesNonExemptEncryption = NO`).
+6. **App icon**: the project has a 1024 × 1024 placeholder scaled up from `public/icon-512.png`, so it's soft.
+   Replace `ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png` with crisp 1024 × 1024 art (PNG, no
+   transparency, square corners, because iOS rounds them). Optional: dark and tinted versions for iOS 18+.
+7. **Screenshots**: iPhone 6.9" (1320 × 2868 or 2868 × 1320; landscape is fine for this game) is the one required
+   set; 3 to 10 images. If you keep iPad support, also 13" iPad (2064 × 2752 or 2752 × 2064). Optional: an app preview
+   video.
+8. **Description, keywords, support URL** (a support page or contact email page is required), copyright line.
+9. **Review notes**: "Offline game, no account needed. Online play is not in this version."
+10. **Pricing**: free or paid, and which countries.
+11. **TestFlight** first: internal testers need no review. External testers need a short beta review.
+
+## Left for later (not in this version)
+
+- Native haptics (PR #70 uses the web trick; a Capacitor Haptics call would be more reliable).
+- Controller rumble (WebKit has none; it needs a small native plugin).
+- Low Power Mode to start on Normal and Steady 30.
+- Photo mode saving to Photos (the `<a download>` fallback does nothing in the app; on iOS the share sheet path
+  should work, but this is untested).
+- Dropping the unused `public/assets/aistudio/` images (3.3 MB) from the app.
+- An iOS build in CI (`cap sync` plus `xcodebuild` on a macOS runner).
+- iPadOS 26 resizable windows: `UIRequiresFullScreen` is deprecated there, so iPad windows may be resized anyway.
+  Test the layout on an iPad, or drop iPad from the target (`TARGETED_DEVICE_FAMILY = 1`) for v1.
+- Online play, which needs sign-in, Sign in with Apple, account deletion and report/block (see the audit).
