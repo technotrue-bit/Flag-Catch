@@ -42,16 +42,46 @@ describe("the cast", () => {
     for (const id of ANIMAL_IDS) expect(meshes(buildAnimal(id, BLUE).root), id).toBeLessThanOrEqual(BEFORE[id]);
   });
 
-  it("fur is one extra draw, on furry animals only, and hidden until High shows it", () => {
+  it("fur is at most two extra draws (head and body), on furry animals only, hidden until High shows it", () => {
     for (const id of ANIMAL_IDS) {
       const rig = buildAnimal(id, BLUE);
       const coats: THREE.Object3D[] = [];
       rig.root.traverse((c) => c.userData.fur && coats.push(c));
-      expect(coats.length, id).toBe(rig.fur ? 1 : 0);
-      if (rig.fur) expect(rig.fur.visible, id).toBe(false);
+      expect(coats.length, id).toBeLessThanOrEqual(rig.fur ? 2 : 0);
+      if (rig.fur) expect(coats.length, id).toBeGreaterThan(0);
+      if (rig.fur) expect(coats.every((c) => !c.visible), id).toBe(true);
+      // One switch shows every coat.
+      if (rig.fur) {
+        rig.fur.visible = true;
+        expect(coats.every((c) => c.visible), id).toBe(true);
+      }
     }
     expect(buildAnimal("lion", BLUE).fur).toBeDefined();
     expect(buildAnimal("penguin", BLUE).fur).toBeUndefined();
+  });
+
+  it("the lion's body grows fur but its quad bike doesn't", () => {
+    const rig = buildAnimal("lion", BLUE);
+    const coats: THREE.Mesh[] = [];
+    rig.root.traverse((c) => c.userData.fur && coats.push(c as THREE.Mesh));
+    expect(coats.map((c) => c.parent?.name).sort()).toEqual(["body", "head"]);
+    const body = coats.find((c) => c.parent?.name === "body")!;
+    body.geometry.computeBoundingBox();
+    // The quad's wheels reach the ground; its fur starts at the lion's seat.
+    expect(body.geometry.boundingBox!.min.y).toBeGreaterThan(0.6);
+  });
+
+  it("the contact shade darkens where parts meet and leaves open fur bright", () => {
+    const face = buildAnimal("lion", BLUE).face!;
+    const occ = face.geometry.attributes.aOcc as THREE.BufferAttribute;
+    let lo = 1;
+    let hi = 0;
+    for (let i = 0; i < occ.count; i++) {
+      lo = Math.min(lo, occ.getX(i));
+      hi = Math.max(hi, occ.getX(i));
+    }
+    expect(hi).toBe(1);
+    expect(lo).toBeLessThan(0.6);
   });
 
   it("every animal with eyes can blink and smile", () => {
@@ -62,9 +92,9 @@ describe("the cast", () => {
     }
   });
 
-  it("the crowd shape carries no fur, outlines or expressions", () => {
+  it("the crowd shape carries no fur, outlines or expressions, but is lit as plush", () => {
     const far = buildAnimal("wolf", BLUE).far;
-    expect(Object.keys(far.attributes).sort()).toEqual(["color", "normal", "position"]);
+    expect(Object.keys(far.attributes).sort()).toEqual(["aOcc", "aSoft", "color", "normal", "position"]);
     expect(Object.keys(far.morphAttributes)).toHaveLength(0);
   });
 
