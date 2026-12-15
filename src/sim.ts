@@ -4696,11 +4696,17 @@ function steerMissile(m: Match, f: Firecracker): void {
       return;
     }
   }
+  // A missile shaken off by a barrel roll or loop has lost its lock for good and flies straight on,
+  // as a jet missile does, rather than swinging round onto someone else.
+  if (f.dodged !== undefined) return;
   let t = f.homing !== undefined && f.homing >= 0 ? m.players[f.homing] : undefined;
-  // A barrel roll or loop shakes it off for good: it goes after someone else, or flies on.
-  if (t && evading(t)) f.dodged = t.id;
-  if (!t || t.out > 0 || t.stun > 0 || t.diving || inSmoke(m, t) || evading(t)) {
-    t = missileTarget(m, f.team, f.x, f.z, Math.atan2(f.vx, f.vz), f.dodged !== undefined ? [f.dodged] : [], f.maxRange ?? 45);
+  if (t && evading(t)) {
+    f.dodged = t.id;
+    f.homing = -2;
+    return;
+  }
+  if (!t || t.out > 0 || t.stun > 0 || t.diving || inSmoke(m, t)) {
+    t = missileTarget(m, f.team, f.x, f.z, Math.atan2(f.vx, f.vz), [], f.maxRange ?? 45);
     f.homing = t ? t.id : -2;
   }
   if (!t) return;
