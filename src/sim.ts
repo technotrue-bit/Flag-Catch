@@ -60,6 +60,19 @@ import {
   scoreBiasForOption,
   stepBotMind,
 } from "./botbrain";
+import {
+  TOUT,
+  evalStrategicNet,
+  evalTacticalNet,
+  isTeamNeuralEnabled,
+  learnStrategic,
+  learnTactical,
+  neuralGoalBias,
+  observeRivalHabit,
+  tacticalLodInterval,
+  type StrategicSensors,
+  type TacticalSensors,
+} from "./botnet";
 
 export const STEP = 1 / 60;
 
@@ -5168,14 +5181,36 @@ function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number, power 
     p.kz = (dirZ / len) * push;
     p.speed *= flinch ? 0.5 : 0.9;
     if (owner) owner.score += 2;
+    if (p.cpu && isTeamNeuralEnabled(p.team)) {
+      p.mind.net.dodgeWatchT = 0;
+      const psk = p.skill ?? m.tierSkills[p.team][p.mind.tier];
+      learnTactical(p.mind.net, -0.24 * Math.min(1.5, dmg), p.mind.tier, psk.tactics);
+    }
+    if (owner && owner.cpu && owner.team !== p.team && isTeamNeuralEnabled(owner.team)) {
+      const osk = owner.skill ?? m.tierSkills[owner.team][owner.mind.tier];
+      learnTactical(owner.mind.net, 0.26 * Math.min(1.5, dmg), owner.mind.tier, osk.tactics);
+    }
     m.events.push({ kind: "hit", x: p.x, y: p.y + 0.8, z: p.z, player: p.id, by, hp: p.hp, dmg });
     return true;
   }
   // Knocked out
   if (owner) owner.score += 8;
   p.killedBy = owner ? owner.id : -1;
-  if (p.cpu) onBotDowned(p.mind, owner ? owner.id : -1);
-  if (owner && owner.cpu && owner.id !== p.id) onBotKo(owner.mind, p.id);
+  if (p.cpu) {
+    onBotDowned(p.mind, owner ? owner.id : -1);
+    if (isTeamNeuralEnabled(p.team)) {
+      p.mind.net.dodgeWatchT = 0;
+      const psk = p.skill ?? m.tierSkills[p.team][p.mind.tier];
+      learnTactical(p.mind.net, -0.72, p.mind.tier, psk.tactics);
+    }
+  }
+  if (owner && owner.cpu && owner.id !== p.id) {
+    onBotKo(owner.mind, p.id);
+    if (isTeamNeuralEnabled(owner.team)) {
+      const osk = owner.skill ?? m.tierSkills[owner.team][owner.mind.tier];
+      learnTactical(owner.mind.net, 0.78, owner.mind.tier, osk.tactics);
+    }
+  }
   if (owner && owner.team !== p.team) spreadFight(m, owner.team, p.x, p.z);
   if (owner && owner.team !== p.team && !(m.mode === "horde" && p.team === 1)) callTrade(m, p, owner);
   if (owner && owner.team !== p.team) noteBeef(m, p, owner);
@@ -5482,15 +5517,119 @@ export function readMatch(m: Match, p: Player): MatchRead {
   };
 }
 
+// Per-step cached anchor coordinates for O(1) proximity-tiered neural LOD in 64v64 & 128v128.
+let _lodMatch: Match | null = null;
+let _lodTime = -1;
+const _lodAnchors: Array<{ x: number; z: number }> = [];
+
+function nearestHumanDistSq(m: Match, p: Player): number {
+  if (m.players.length <= 32) return 0;
+  if (_lodMatch !== m || _lodTime !== m.time) {
+    _lodMatch = m;
+    _lodTime = m.time;
+    _lodAnchors.length = 0;
+    for (const o of m.players) {
+      if (!o.cpu) _lodAnchors.push({ x: o.x, z: o.z });
+    }
+    if (_lodAnchors.length === 0 && m.players.length > 0) {
+      _lodAnchors.push({ x: m.players[0].x, z: m.players[0].z });
+    }
+  }
+  let best = Infinity;
+  for (let i = 0; i < _lodAnchors.length; i++) {
+    const a = _lodAnchors[i];
+    const dx = p.x - a.x;
+    const dz = p.z - a.z;
+    const d2 = dx * dx + dz * dz;
+    if (d2 < best) best = d2;
+  }
+  return best;
+}
+
+const _tSensors: TacticalSensors = {
+  hpRatio: 1,
+  foeDist: Infinity,
+  foeHpRatio: 1,
+  foeCos: 0,
+  foeSin: 0,
+  foeClosing: 0,
+  foeCarrying: false,
+  foeDiving: false,
+  foeAir: false,
+  selfCarrying: false,
+  nearAllies: 0,
+  nearEnemies: 0,
+  threatShot: false,
+  pressed: false,
+  covered: false,
+  hasCoverNearby: false,
+  specialReady: false,
+  hasItem: false,
+  isFlyer: false,
+  isWater: false,
+  weaponKind: "mid",
+  momentum: 0,
+};
+
+const _sSensors: StrategicSensors = {
+  lead: 0,
+  late: 0,
+  control: 0,
+  fights: 0,
+  form: 0,
+  enemyAir: 0,
+  enemyWater: 0,
+  enemyHeavy: 0,
+  humanThreat: 0,
+  momentum: 0,
+};
+
+/** Populate StrategicSensors for a bot's Strategic Macro MLP without heap allocations. */
+function buildStrategicSensors(m: Match, p: Player, read: MatchRead): StrategicSensors {
+  let foes = 0;
+  let water = 0;
+  let heavy = 0;
+  let topRivalThreat = 0;
+  for (const o of m.players) {
+    if (o.team === p.team) continue;
+    foes++;
+    if (o.def.cls === "water") water++;
+    if (o.def.toughness <= 0.7 || o.maxHp >= 4) heavy++;
+    if (!o.cpu || o.id === m.crownHolder || o.streak >= 3) {
+      const threat = clamp((o.streak * 0.22 + (o.kos - o.outs) * 0.12) * (o.cpu ? 0.75 : 1.15), -1, 1);
+      if (threat > topRivalThreat) topRivalThreat = threat;
+    }
+  }
+  _sSensors.lead = read.lead;
+  _sSensors.late = read.late;
+  _sSensors.control = read.control;
+  _sSensors.fights = read.fights;
+  _sSensors.form = read.form;
+  _sSensors.enemyAir = read.enemyAir;
+  _sSensors.enemyWater = foes ? water / foes : 0;
+  _sSensors.enemyHeavy = foes ? heavy / foes : 0;
+  _sSensors.humanThreat = topRivalThreat;
+  _sSensors.momentum = p.mind.momentum;
+  return _sSensors;
+}
+
 /** A CPU coming back in: learn from the life just gone, choose its stance, maybe change ride, and say why. */
 function rethinkOnRespawn(m: Match, p: Player, x: number, z: number): void {
   const a = p.mind.adapt;
+  const sk = p.skill ?? m.tierSkills[p.team][p.mind.tier];
+  const useNet = isTeamNeuralEnabled(p.team);
   const lead = leadFor(m, p.team);
-  if (m.time > 0) learn(a, p.def.id, lifeReward(a, lead, m.time));
+  if (m.time > 0) {
+    const reward = lifeReward(a, lead, m.time);
+    learn(a, p.def.id, reward);
+    if (useNet) learnStrategic(p.mind.net, reward, p.mind.tier, sk.tactics);
+  }
   const read = readMatch(m, p);
+  const sSensors = useNet ? buildStrategicSensors(m, p, read) : undefined;
+  const sOut = useNet && sSensors ? evalStrategicNet(p.mind.net, sSensors, p.team) : undefined;
   const noise = () => mindRand(p.mind);
   const jitter = p.mind.tier === "rookie" ? 0.5 : p.mind.tier === "casual" ? 0.3 : 0.15;
-  chooseStance(a, p.mind, read, noise, jitter);
+  chooseStance(a, p.mind, read, noise, jitter, sOut);
   a.lifeKos = 0;
   a.lifeLead = lead;
   a.lifeT = m.time;
@@ -5525,6 +5664,8 @@ function rethinkOnRespawn(m: Match, p: Player, x: number, z: number): void {
     return;
   }
   if (options.length < 2) return;
+  // The bot brain picks how a bot plays, not which animal it rides: its nudge toward counter-picks (a swimmer when
+  // rivals are in the water, and so on) put bots on animals they then fought badly on, swimmers on dry land above all.
   const next = chooseRide(
     a,
     {
@@ -5771,6 +5912,15 @@ function stepConquest(m: Match): void {
       else if ((prev === 0 && cf.progress <= 0) || (prev === 1 && cf.progress >= 0)) cf.owner = -1;
       if (cf.owner !== prev && cf.owner !== -1) {
         m.events.push({ kind: "flagCap", flag: cf.id, name: cf.name, team: cf.owner, x: cf.x, y: surfaceHeight(cf.x, cf.z), z: cf.z });
+        if (isTeamNeuralEnabled(cf.owner)) {
+          m.spatial.forEachNear(m.players, cf.x, cf.z, CONQUEST_CAP_RADIUS + 4, (o) => {
+            if (o.cpu && o.team === cf.owner && o.out <= 0) {
+              const osk = o.skill ?? m.tierSkills[o.team][o.mind.tier];
+              learnTactical(o.mind.net, 0.55, o.mind.tier, osk.tactics);
+              learnStrategic(o.mind.net, 0.4, o.mind.tier, osk.tactics);
+            }
+          });
+        }
       }
     }
     if (cf.owner === 0) held0++;
@@ -5859,6 +6009,11 @@ function stepRevives(m: Match): void {
         p.hp = Math.max(1.5, Math.round(p.maxHp * 0.5 * 2) / 2);
         p.shieldT = 1.5;
         medic.score += 10;
+        if (medic.cpu && isTeamNeuralEnabled(medic.team)) {
+          const msk = medic.skill ?? m.tierSkills[medic.team][medic.mind.tier];
+          learnTactical(medic.mind.net, 0.65, medic.mind.tier, msk.tactics);
+          learnStrategic(medic.mind.net, 0.35, medic.mind.tier, msk.tactics);
+        }
         m.events.push({ kind: "revive", x: p.x, y: p.y + 0.8, z: p.z, player: p.id, by: medic.id });
       }
     } else {
@@ -6162,6 +6317,11 @@ function stepFlags(m: Match): void {
         const back = m.mode !== "hoard" && m.flagsPerTeam === 1;
         placeHome(m, flag, back ? m.bases[flag.owner] : base);
         m.events.push({ kind: "bank", x: base.x, y: surfaceHeight(base.x, base.z), z: base.z, player: c.id, team: c.team });
+        if (c.cpu && isTeamNeuralEnabled(c.team)) {
+          const csk = c.skill ?? m.tierSkills[c.team][c.mind.tier];
+          learnTactical(c.mind.net, 0.85, c.mind.tier, csk.tactics);
+          learnStrategic(c.mind.net, 0.55, c.mind.tier, csk.tactics);
+        }
         // Horde loss condition: if enemies steal and bank Team 0's flag, the Horde wins.
         if (m.mode === "horde" && c.team === 1) {
           m.over = true;
@@ -6188,6 +6348,11 @@ function stepFlags(m: Match): void {
       if (p.team === flag.team) {
         if (flag.state !== "dropped") continue;
         p.score += 5;
+        if (p.cpu && isTeamNeuralEnabled(p.team)) {
+          const psk = p.skill ?? m.tierSkills[p.team][p.mind.tier];
+          learnTactical(p.mind.net, 0.55, p.mind.tier, psk.tactics);
+          learnStrategic(p.mind.net, 0.35, p.mind.tier, psk.tactics);
+        }
         sendHome(m, flag, p.id);
         break;
       }
@@ -6196,7 +6361,13 @@ function stepFlags(m: Match): void {
       flag.carrier = p.id;
       p.carrying = flag.id;
       m.events.push({ kind: "grab", x: flag.x, y: flag.y, z: flag.z, player: p.id });
-      if (p.cpu) tryBotCallout(m, p, "escort", undefined, true, 1.4);
+      if (p.cpu) {
+        if (isTeamNeuralEnabled(p.team)) {
+          const psk = p.skill ?? m.tierSkills[p.team][p.mind.tier];
+          learnTactical(p.mind.net, 0.42, p.mind.tier, psk.tactics);
+        }
+        tryBotCallout(m, p, "escort", undefined, true, 1.4);
+      }
       break;
     }
   }
@@ -6291,6 +6462,95 @@ function cpuInput(m: Match, p: Player): Input {
   // Taking cover behind a teammate's blade, and in behind it now.
   const coverW = p.coverBy >= 0 ? m.players[p.coverBy] : undefined;
   const covered = !!coverW && coverIn(walls, p) === coverW;
+  // Check incoming projectile early so the Tactical Neural Net can react immediately.
+  p.dodgeCd -= STEP;
+  const shot = p.dodgeCd <= 0 && !p.diving && !covered ? incoming(m, p) : undefined;
+  const useNet = isTeamNeuralEnabled(p.team);
+  const netScale = useNet ? clamp(0.42 + sk.tactics * 0.68, 0.35, 1.1) : 0;
+  const net = p.mind.net;
+  if (useNet) {
+    // Reward clean dodges when the bot evades without getting hit.
+    if (net.dodgeWatchT > 0) {
+      net.dodgeWatchT -= STEP;
+      if (net.dodgeWatchT <= 0) {
+        net.dodgeWatchT = 0;
+        learnTactical(net, 0.26, p.mind.tier, sk.tactics);
+      }
+    }
+    const focusFoe = p.foe >= 0 ? m.players[p.foe] : undefined;
+    const validFoe = focusFoe && focusFoe.team !== p.team && focusFoe.out <= 0 ? focusFoe : undefined;
+    if (validFoe) {
+      const fdObs = Math.hypot(validFoe.x - p.x, validFoe.z - p.z);
+      if (fdObs < 30) {
+        observeRivalHabit(
+          net,
+          validFoe.id,
+          p.x,
+          p.z,
+          validFoe.x,
+          validFoe.z,
+          !validFoe.onSurface || validFoe.medium === "air" || validFoe.specialCd > 2 || validFoe.turboT > 0 || validFoe.starT > 0,
+          m.time,
+        );
+      }
+    }
+    const lodInterval = tacticalLodInterval(m.players.length, nearestHumanDistSq(m, p));
+    const urgentEval = thought || (shot !== undefined && lodInterval <= 0.2);
+    if (net.lodCd <= 0 || urgentEval) {
+      let nearAllies = 0;
+      let nearEnemies = 0;
+      m.spatial.forEachNear(m.players, p.x, p.z, 18, (o) => {
+        if (o === p || o.out > 0) return;
+        const ox = o.x - p.x;
+        const oz = o.z - p.z;
+        if (ox * ox + oz * oz > 18 * 18) return;
+        if (o.team === p.team) nearAllies++;
+        else if (o.stun <= 0) nearEnemies++;
+      });
+      let foeDist = Infinity;
+      let foeHpRatio = 1;
+      let foeCos = 0;
+      let foeSin = 0;
+      let foeClosing = 0;
+      if (validFoe) {
+        const fx = validFoe.x - p.x;
+        const fz = validFoe.z - p.z;
+        foeDist = Math.hypot(fx, fz) || 1;
+        foeHpRatio = validFoe.hp / Math.max(1, validFoe.maxHp);
+        const relA = wrapAngle(Math.atan2(fx, fz) - p.heading);
+        foeCos = Math.cos(relA);
+        foeSin = Math.sin(relA);
+        const fvx = Math.sin(validFoe.heading) * validFoe.speed;
+        const fvz = Math.cos(validFoe.heading) * validFoe.speed;
+        foeClosing = -(fvx * (fx / foeDist) + fvz * (fz / foeDist));
+      }
+      _tSensors.hpRatio = p.hp / Math.max(1, p.maxHp);
+      _tSensors.foeDist = foeDist;
+      _tSensors.foeHpRatio = foeHpRatio;
+      _tSensors.foeCos = foeCos;
+      _tSensors.foeSin = foeSin;
+      _tSensors.foeClosing = foeClosing;
+      _tSensors.foeCarrying = !!validFoe && validFoe.carrying >= 0;
+      _tSensors.foeDiving = !!validFoe && validFoe.diving;
+      _tSensors.foeAir = !!validFoe && (validFoe.medium === "air" || flies(validFoe.def));
+      _tSensors.selfCarrying = p.carrying >= 0;
+      _tSensors.nearAllies = nearAllies;
+      _tSensors.nearEnemies = nearEnemies;
+      _tSensors.threatShot = shot !== undefined;
+      _tSensors.pressed = p.pressed;
+      _tSensors.covered = covered;
+      _tSensors.hasCoverNearby = coverW !== undefined;
+      _tSensors.specialReady = p.specialCd <= 0 && !!(p.def.ability || p.def.special);
+      _tSensors.hasItem = p.item !== null;
+      _tSensors.isFlyer = flies(p.def);
+      _tSensors.isWater = p.def.cls === "water";
+      _tSensors.weaponKind = p.def.weapon === "bash" || p.def.weapon === "shotgun" ? "short" : p.def.weapon === "sniper" ? "long" : "mid";
+      _tSensors.momentum = p.mind.momentum;
+      evalTacticalNet(net, _tSensors, p.team);
+      net.lodCd = lodInterval * (0.85 + mindRand(p.mind) * 0.3);
+    }
+  }
+  const tOut = net.tOut;
   // Multi-band anti-crowding: lean away and fan into skirmish arcs so allies never pile into a blob (carriers keep their line).
   if (p.carrying < 0 && (p.sepX || p.sepZ) && !covered) {
     const sepW = m.mode === "conquest" && m.time < 8 ? 0.25 : 0.85;
@@ -6321,7 +6581,8 @@ function cpuInput(m: Match, p: Player): Input {
   }
   // Shots flying about on a long run: jink side to side, each CPU to its own beat, so it's harder to hit and no two run alike.
   if (d > 8 && p.pressed && p.carrying < 0 && p.dodgeT <= 0) {
-    const sway = Math.sin(m.time * (2.0 + p.mind.dodgeReflex * 1.1) + p.weave + p.mind.wanderAngle) * 0.32 * sk.dodge * p.mind.dodgeReflex;
+    const netSwayMult = useNet ? clamp(1 + tOut[TOUT.STRAFE_AMP] * 0.45 * netScale, 0.55, 1.55) : 1;
+    const sway = Math.sin(m.time * (2.0 + p.mind.dodgeReflex * 1.1) + p.weave + p.mind.wanderAngle) * 0.32 * sk.dodge * p.mind.dodgeReflex * netSwayMult;
     [dx, dz] = [dx + dz * sway, dz - dx * sway];
     const l = Math.hypot(dx, dz) || 1;
     dx /= l;
@@ -6397,9 +6658,11 @@ function cpuInput(m: Match, p: Player): Input {
     const fx = foe.x - p.x;
     const fz = foe.z - p.z;
     const fd = Math.hypot(fx, fz) || 1;
-    const prefRange = botStandoffRange(p.mind, 7);
-    const backDist = clamp(prefRange * 0.62, 4.4, 5.8);
-    const holdDist = holdWaterEdge ? 15 : clamp(prefRange * 1.22, 8.5, 11.8);
+    const prefRange = useNet
+      ? clamp(botStandoffRange(p.mind, 7) + tOut[TOUT.RANGE_SHIFT] * 2.1 * netScale, 4.1, 12.6)
+      : botStandoffRange(p.mind, 7);
+    const backDist = clamp(prefRange * 0.62, 4.2, 6.0);
+    const holdDist = holdWaterEdge ? 15 : clamp(prefRange * 1.22, 8.2, 12.6);
     // A swimmer that has just thrown from the water, or held one spot a couple of seconds, slides along the water to a
     // new spot (often under it) before the next throw, the way a person shoots and moves, rather than throwing from
     // one spot at the shore all fight long.
@@ -6426,7 +6689,7 @@ function cpuInput(m: Match, p: Player): Input {
       [dx, dz] = [-fx / fd, -fz / fd];
       throttle = 0.7 * sk.pace;
       // Sharper players back up still facing the rival, so they can throw again on the way out.
-      back = sk.tactics > 0.3 && p.onSurface && (p.mind.archetype !== "rusher");
+      back = sk.tactics > 0.3 && p.onSurface && (p.mind.archetype !== "rusher" || (useNet && tOut[TOUT.AGGRO_PUSH] < -0.25));
       if (holdWaterEdge && wet(m, p.x, p.z) && !wet(m, p.x + dx * 3, p.z + dz * 3)) {
         [dx, dz] = steerAlongGround(m, p, dx, dz, true);
       } else if (keepLandDry && m.field.isWater(p.x + dx * 3, p.z + dz * 3)) {
@@ -6448,7 +6711,12 @@ function cpuInput(m: Match, p: Player): Input {
       }
       // Individualized duel circle-strafing when holding mid-range so bots don't stand stiffly
       if (!readyToThrow && fd > backDist + 0.8 && sk.dodge > 0.15) {
-        const st = botStrafeOffset(p.mind, m.time);
+        if (useNet && tOut[TOUT.JUKE_FLIP] > 0.32 && net.jukeCd <= 0) {
+          p.mind.strafeBias = -p.mind.strafeBias;
+          net.jukeCd = 1.05 + mindRand(p.mind) * 1.1;
+        }
+        const netStrafeMult = useNet ? clamp(1 + tOut[TOUT.STRAFE_AMP] * 0.55 * netScale, 0.5, 1.6) : 1;
+        const st = botStrafeOffset(p.mind, m.time) * netStrafeMult;
         const cs = Math.cos(st);
         const sn = Math.sin(st);
         const sx = aimX * cs - aimZ * sn;
@@ -6462,7 +6730,8 @@ function cpuInput(m: Match, p: Player): Input {
       }
       [dx, dz] = [aimX, aimZ];
       // Close in to personal throwing range, then hold/strafe and aim; a teammate right alongside, and it shuffles over first.
-      throttle = Math.min(throttle, (fd < prefRange * 0.82 ? 0.24 + Math.abs(p.mind.strafeBias) * 0.2 : 0.45) * sk.pace);
+      const aggroSpeedMult = useNet ? clamp(1 + tOut[TOUT.AGGRO_PUSH] * 0.18 * netScale, 0.85, 1.25) : 1;
+      throttle = Math.min(throttle, (fd < prefRange * 0.82 ? 0.24 + Math.abs(p.mind.strafeBias) * 0.2 : 0.45) * sk.pace * aggroSpeedMult);
       const crowd = Math.hypot(p.sepX, p.sepZ);
       if (crowd > 0.25) {
         dx += p.sepX * 1.5;
@@ -6560,9 +6829,6 @@ function cpuInput(m: Match, p: Player): Input {
   }
 
   // Dodge: notice a shot coming (or not), then hop it or sidestep.
-  p.dodgeCd -= STEP;
-  // Tucked in behind a blade, the wall takes what comes: no need to jump out of the way.
-  const shot = p.dodgeCd <= 0 && !p.diving && !covered ? incoming(m, p) : undefined;
   if (shot) {
     p.dodgeCd = 0.7;
     // A shot it can see coming it can try to get out of the way of, and it sees where that came from. One from behind
@@ -6572,14 +6838,18 @@ function cpuInput(m: Match, p: Player): Input {
     const thrower = m.players[shot.owner];
     if (sees && thrower && thrower.team !== p.team) noteRival(p.mind, thrower.id, m.time);
     const odds = sees ? 1 : thrower && knowsRival(p.mind, thrower.id, m.time, 2) ? 0.45 : 0.15;
-    if (flies(p.def) && !isHeli(p.def) && sees && p.rollCd <= 0 && p.loopT <= 0 && m.rng() < sk.dodge * 0.7) {
+    const dodgeUrge = useNet ? tOut[TOUT.DODGE_URGE] * netScale : 0;
+    if (flies(p.def) && !isHeli(p.def) && sees && p.rollCd <= 0 && p.loopT <= 0 && m.rng() < sk.dodge * clamp(0.7 + dodgeUrge * 0.25, 0.35, 0.96)) {
       // A plane that sees it coming barrel rolls out of the way, away from the shot's line. A helicopter sidesteps.
       const away = Math.sign((p.x - shot.x) * shot.vz - (p.z - shot.z) * shot.vx) || 1;
       rollCmd = -Math.cos(p.heading) * shot.vz * away - Math.sin(p.heading) * shot.vx * away >= 0 ? 1 : -1;
-    } else if (m.rng() < clamp(sk.dodge * p.mind.dodgeReflex * odds, 0.05, 0.96)) {
+      if (useNet) net.dodgeWatchT = 0.55;
+    } else if (m.rng() < clamp(sk.dodge * p.mind.dodgeReflex * odds * clamp(1 + dodgeUrge * 0.32, 0.65, 1.4), 0.05, 0.98)) {
       const low = shot.skidding || shot.y - m.field.surfaceAt(shot.x, shot.z) < 1.4;
-      if (low && p.onSurface && p.def.cls === "land") p.dodgeJump = 0.15;
-      else {
+      if (low && p.onSurface && p.def.cls === "land") {
+        p.dodgeJump = 0.15;
+        if (useNet) net.dodgeWatchT = 0.55;
+      } else {
         // Step off the shot's line, staying on own ground when holding edge.
         const v = Math.hypot(shot.vx, shot.vz) || 1;
         let side = Math.sign((p.x - shot.x) * shot.vz - (p.z - shot.z) * shot.vx) || 1;
@@ -6594,6 +6864,7 @@ function cpuInput(m: Match, p: Player): Input {
         p.dodgeX = (shot.vz / v) * side;
         p.dodgeZ = (-shot.vx / v) * side;
         p.dodgeT = 0.35;
+        if (useNet) net.dodgeWatchT = 0.55;
       }
     }
   }
@@ -6736,11 +7007,13 @@ function cpuInput(m: Match, p: Player): Input {
         const keen = (o.carrying >= 0 ? 2.4 : o.hp <= 1 ? 1.4 : 1) * (o.id === p.foe ? 1.5 : 1) * grudgeKeen;
         // Rattled, it lets fly quicker as well as looser.
         const rattled = p.mind.shakeT > 0 ? 1.4 : 1;
-        throwPressed = m.rng() < sk.throwRate * keen * Math.max(0.28, m.aggro) * p.mind.triggerHappy * rattled;
+        const fireTempoMult = useNet ? clamp(1 + tOut[TOUT.FIRE_TEMPO] * 0.36 * netScale, 0.65, 1.45) : 1;
+        throwPressed = m.rng() < sk.throwRate * keen * Math.max(0.28, m.aggro) * p.mind.triggerHappy * rattled * fireTempoMult;
         return false;
       });
     }
     // Kit specials: Mammoth grenade launcher & Lion Roar
+    const specUrge = useNet ? tOut[TOUT.SPECIAL_URGE] * netScale : 0;
     if (p.specialCd <= 0 && p.def.ability) {
       m.spatial.forEachNear(m.players, p.x, p.z, scanR, (o) => {
         if (o.team === p.team || o.out > 0 || o.stun > 0 || o.diving) return;
@@ -6748,11 +7021,11 @@ function cpuInput(m: Match, p: Player): Input {
         if (p.def.ability === "grenade" && od <= tune.grenadeRange - 1 && od > 3 && o.y - p.y < 4) {
           // A rival out ahead in lobbing range: one over the top at them.
           const off = Math.abs(wrapAngle(Math.atan2(o.x - p.x, o.z - p.z) - p.heading));
-          if (off < 0.6 && m.rng() < 0.25) {
+          if (off < 0.6 && m.rng() < clamp(0.25 + specUrge * 0.18, 0.08, 0.52)) {
             special = true;
             return false;
           }
-        } else if (p.def.ability === "roar" && od <= tune.roarStunRange - 1 && m.rng() < 0.22) {
+        } else if (p.def.ability === "roar" && od <= tune.roarStunRange - 1 && m.rng() < clamp(0.22 + specUrge * 0.18, 0.08, 0.5)) {
           special = true;
           return false;
         }
@@ -6760,12 +7033,13 @@ function cpuInput(m: Match, p: Player): Input {
     }
   }
   // Flyer kit specials & actions: Glide Fish dive/escort, Axolotl heal beam/flag/cluster bomb, Eagle/Bat bombs.
+  const specUrgeFly = useNet ? tOut[TOUT.SPECIAL_URGE] * netScale : 0;
   if (flyer) {
     if (p.def.special === "glidedive") {
       if (p.glideDiveT <= 0.4 && m.field.isWater(p.x, p.z) && !m.field.lava && throttle > 0.5 && m.rng() < 0.08) {
         jump = true;
       }
-      if (p.specialCd <= 0 && m.rng() < 0.03) {
+      if (p.specialCd <= 0 && m.rng() < clamp(0.03 + specUrgeFly * 0.025, 0.01, 0.08)) {
         const foeNear = queryPlayers(m, p.x, p.z, 26).some((o) => o.team !== p.team && o.out <= 0);
         if (foeNear) special = true;
       }
@@ -6777,10 +7051,10 @@ function cpuInput(m: Match, p: Player): Input {
       const on = p.healTarget >= 0 ? m.players[p.healTarget] : undefined;
       const grab = on && on.out <= 0 ? on : healBeamPick(m, p);
       if (grab && grab.hp < grab.maxHp) jump = true;
-      if (p.bombCd <= 0 && (p.hp < p.maxHp || hurtAlly) && m.rng() < 0.06) {
+      if (p.bombCd <= 0 && (p.hp < p.maxHp || hurtAlly) && m.rng() < clamp(0.06 + specUrgeFly * 0.04, 0.02, 0.14)) {
         bomb = true;
       }
-      if (p.specialCd <= 0 && m.rng() < 0.04) {
+      if (p.specialCd <= 0 && m.rng() < clamp(0.04 + specUrgeFly * 0.035, 0.015, 0.1)) {
         const hurtCount = queryPlayers(m, p.x, p.z, tune.healFlagRadius).filter(
           (o) => o.team === p.team && o.out <= 0 && o.hp < o.maxHp,
         ).length;
@@ -6818,13 +7092,23 @@ function cpuInput(m: Match, p: Player): Input {
       p.mind.shiftCd = p.mind.shiftT + 3 + mindRand(p.mind) * 1.5;
     }
   }
-  if (p.def.smoke && p.bombCd <= 0 && cpuWantsSmoke(m, p) && m.rng() < 0.2) bomb = true;
-  if (p.def.ability === "aaturret" && p.specialCd <= 0 && p.aaShots <= 0 && m.rng() < 0.08) {
+  if (p.def.smoke && p.bombCd <= 0 && cpuWantsSmoke(m, p) && m.rng() < clamp(0.2 + specUrgeFly * 0.14, 0.06, 0.42)) bomb = true;
+  if (p.def.ability === "aaturret" && p.specialCd <= 0 && p.aaShots <= 0 && m.rng() < clamp(0.08 + specUrgeFly * 0.06, 0.03, 0.18)) {
     special = queryPlayers(m, p.x, p.z, tune.aaRange * 0.85).some((o) => o.team !== p.team && o.out <= 0 && (o.medium === "air" || flies(o.def)));
   }
   // Locked on to a flyer running a flag (and now and then to any), it lets the whole SALVO go.
   if (turretLocked(p) && (m.players[p.lockTarget].carrying >= 0 || (p.aaShots >= 2 && mindRand(p.mind) < 0.004))) special = true;
-  const useItem = p.item !== null && (sk.itemSmart ? cpuWantsItem(m, p, d) : p.itemHeld > 2 + ((p.id % Math.max(1, m.players.length / 2)) % 5));
+  const neuralClutchItem =
+    useNet &&
+    p.item !== null &&
+    sk.itemSmart &&
+    p.itemHeld >= 0.4 &&
+    tOut[TOUT.ITEM_URGE] * netScale > 0.48 &&
+    (((p.item === "shield" || p.item === "star") && p.hp <= p.maxHp * 0.55 && p.foe >= 0) ||
+      (p.item === "turbo" && (p.goalTag === "retreat" || p.goalTag === "steal" || p.goalTag === "chase")) ||
+      (p.item === "blast" && countEnemies(m, p, tune.blastRadius) > 0));
+  const useItem =
+    p.item !== null && (neuralClutchItem || (sk.itemSmart ? cpuWantsItem(m, p, d) : p.itemHeld > 2 + ((p.id % Math.max(1, m.players.length / 2)) % 5)));
   const plant = p.medic && cpuWantsPlant(m, p);
   // Conquest defenders, tacticians, and pushers deploy mini rocket towers around owned or contested flags.
   const towerBias = p.mind.archetype === "tactician" ? 1.75 : p.mind.intent === "defend" ? 1.45 : 1;
@@ -8278,6 +8562,11 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
       stationAvailable,
       isMedic: p.medic,
     });
+    // Refresh the bot's Strategic Macro MLP on its staggered personal intent cadence so it adapts mid-life too.
+    if (isTeamNeuralEnabled(p.team) && !(m.mode === "horde" && p.team === 1)) {
+      const readNow = readMatch(m, p);
+      evalStrategicNet(p.mind.net, buildStrategicSensors(m, p, readNow), p.team);
+    }
     // Occasional organic tactical callout when a bot commits to a fresh plan
     if (p.mind.intent === "push" || p.mind.intent === "flank" || p.mind.intent === "defend") {
       const cfName =
@@ -8817,9 +9106,11 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
     tag.startsWith("cap_") ||
     tag.startsWith("defend_") ||
     tag.startsWith("flank_");
+  const goalNetEnabled = isTeamNeuralEnabled(p.team) && !(m.mode === "horde" && p.team === 1);
+  const goalNetScale = goalNetEnabled ? clamp(0.4 + sk.tactics * 0.7, 0.35, 1.1) : 0;
   for (const o of opts) {
     const isGrudge = o.foe !== undefined && o.foe === p.mind.grudgeId && p.mind.grudgeT > 0;
-    const bias = scoreBiasForOption(p.mind, o.tag, isGrudge, hpRatio);
+    const bias = scoreBiasForOption(p.mind, o.tag, isGrudge, hpRatio) + (goalNetEnabled ? neuralGoalBias(p.mind.net, o.tag, hpRatio, goalNetScale) : 0);
     // Anti-crowding sector penalty on strategic/roam goals so excess allies peel off to quieter sectors without slowing combat loops
     let crowdPenalty = 0;
     if (m.players.length >= 16 && needsCrowdCheck(o.tag) && !(m.mode === "horde" && p.team === 1)) {
@@ -9245,6 +9536,21 @@ function medicPatient(m: Match, p: Player): Player | undefined {
   if (fit(cur) && (cur.hp < cur.maxHp || mind.patientT > 0)) {
     const curD = Math.hypot(cur.x - p.x, cur.z - p.z);
     const hurt = cur.hp < cur.maxHp;
+    // Still flying out to someone hurt, it turns to a hurt teammate a good deal nearer that no other medic has, rather
+    // than passing them by: the one it's after may have run on, and every second in the air is a second not healing.
+    if (hurt && curD > 10 * s) {
+      let near: Player | undefined;
+      let nearD = Math.min(curD * 0.6, 18 * s);
+      for (const t of queryPlayers(m, p.x, p.z, nearD)) {
+        const d = Math.hypot(t.x - p.x, t.z - p.z);
+        if (t !== cur && fit(t) && t.hp < t.maxHp && d < nearD && !medicTends(m, p, t)) [near, nearD] = [t, d];
+      }
+      if (near) {
+        mind.patient = near.id;
+        mind.patientT = 2 + mindRand(mind) * 1.5;
+        return near;
+      }
+    }
     if (hurt && curD < 25 * s) return cur;
     let closer = false;
     for (const t of queryPlayers(m, p.x, p.z, 20 * s)) {
@@ -9603,9 +9909,11 @@ function botAim(p: Player, o: Player, sk: Skill): [number, number] {
   const mind = p.mind;
   const on = o.id === mind.aimId;
   const shake = Math.min(1, mind.shakeT / 1.2);
-  const raw = on ? Math.exp(-mind.aimT / ((0.35 + sk.aimTol * 3) * (1 + 1.5 * shake))) : 1;
+  const aimDisc = isTeamNeuralEnabled(p.team) ? mind.net.tOut[TOUT.AIM_DISCIPLINE] * clamp(0.35 + sk.tactics * 0.65, 0.25, 1) : 0;
+  const settleScale = clamp(1 - aimDisc * 0.24, 0.74, 1.24);
+  const raw = on ? Math.exp(-mind.aimT / ((0.35 + sk.aimTol * 3) * (1 + 1.5 * shake) * settleScale)) : 1;
   // How far to one side of the rival it would land, in meters: a body-width or two on a rushed throw.
-  const sloppy = 0.5 + (0.5 * sk.aimTol) / 0.14;
+  const sloppy = (0.5 + (0.5 * sk.aimTol) / 0.14) * clamp(1 - aimDisc * 0.18, 0.8, 1.18);
   const err = (on ? mind.aimErr : ((o.id + p.id) % 2 ? 1 : -1) * 1.5) * sloppy;
   const d = Math.max(2, Math.hypot(ax - p.x, az - p.z));
   return [Math.atan2(ax - p.x, az - p.z) + Math.atan2(err * raw, d), sk.aimTol * (0.7 + 0.6 * raw) * (1 + 0.5 * shake)];

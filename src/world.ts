@@ -43,7 +43,7 @@ import { BRIDGES, WATER_Y, WORLD_HALF_X, WORLD_HALF_Z, ZONE_EDGE, groundHeight, 
 import { type Scenery, sceneryFor } from "./look";
 import { BEND, overHorizon } from "./globe";
 import { SHADOW_REACH, SUN_BACK, shadowBoxCenter, shadowWeight } from "./shade";
-import { type Bake, BAKE_LAYER, bakeShade, bakedGround, heightGridOf, markCasters } from "./bake";
+import { type Bake, BAKE_LAYER, bakeShade, bakedGround, groundAt, heightGridOf, markCasters } from "./bake";
 import { footOpen, readsOpenness, setOpenness, standingShade } from "./occlusion";
 import { type BiomeChristmasProfile, type HolidayTheme, christmasProfileFor } from "./holiday";
 import type { WeatherState } from "./weather";
@@ -215,14 +215,20 @@ export function buildWorld(
   let sea: { time: THREE.IUniform<number> } | null = null;
   /** Open deep water, drawn solid: nothing shows through it, so it needn't be blended over what's behind. */
   let deepMat: THREE.MeshToonMaterial | THREE.MeshStandardMaterial | null = null;
+  // The sun's light, for its glint off High's waves and the light it ripples over the shallows' sand.
+  const sunLight = sun.color.clone().multiplyScalar(sun.intensity);
   if (look.atmosphere && !lava) {
-    const depth = bakeDepth(groundHeight, WATER_Y, WORLD_HALF_X, WORLD_HALF_Z);
+    // Read off the ground's own grid where there is one, so the waterline falls exactly where the drawn ground meets it.
+    const g = groundHeights;
+    const gx1 = g.x0 + g.dx * (g.cols - 1);
+    const gz1 = g.z0 + g.dz * (g.rows - 1);
+    const depth = bakeDepth((x, z) => (x >= g.x0 && x <= gx1 && z >= g.z0 && z <= gz1 ? groundAt(g, x, z) : groundHeight(x, z)), WATER_Y, WORLD_HALF_X, WORLD_HALF_Z);
     groundTexture(depth.texture, look.groundAniso);
     owned.push(depth.texture);
     const rough = stormy ? 1 : match.weather.rain > 0 ? 0.6 : 0.3;
     deepMat = waterMat.clone();
     deepMat.transparent = false;
-    sea = seaMaterial(waterMat, depth, { deep: P.waterDeep, foam: P.foam, swell: 0.25 + 0.4 * rough, caps: rough }, WORLD_HALF_X, WORLD_HALF_Z, [deepMat]);
+    sea = seaMaterial(waterMat, depth, { deep: P.waterDeep, foam: P.foam, swell: 0.25 + 0.4 * rough, caps: rough, sun: sunLight, sky: P.skyHorizon, zenith: P.skyTop }, WORLD_HALF_X, WORLD_HALF_Z, [deepMat]);
   }
   // The sea in tiles too, all of one detail (it's flat; the swell is worked out on the GPU).
   const waterTiles = buildTiles(waterGeo, seaCols + 1, seaRows + 1, {
@@ -241,7 +247,7 @@ export function buildWorld(
   group.add(water);
   // Wet sand along the waterline, and a wet sheen in rain.
   const snowy = def.id === "frost" || def.id === "snowpeak" || !!xmas;
-  const groundWet = look.atmosphere && !lava ? wetGround(groundMat, rainy && !snowy ? Math.min(1, match.weather.rain + 0.25) : stormy && !snowy ? 0.6 : 0) : null;
+  const groundWet = look.atmosphere && !lava ? wetGround(groundMat, rainy && !snowy ? Math.min(1, match.weather.rain + 0.25) : stormy && !snowy ? 0.6 : 0, look.richWater ? sunLight : null) : null;
 
   // Conquest caves & destructible buildings (placed before trees so trees clear them).
   const caveSpots = def.caves ? worldCaveSpots() : [];
@@ -2399,10 +2405,10 @@ interface RichLiquid {
  * glinting off it; or lava with glowing veins that slowly flow.
  */
 function richLiquid(P: WorldPalette, lava: boolean, geo: THREE.PlaneGeometry, aniso: number, renderer?: THREE.WebGLRenderer): RichLiquid {
-  const tex = rippleTexture(lava, aniso);
-  const size = geo.parameters;
-  tex.repeat.set(size.width / (lava ? 26 : 16), size.height / (lava ? 26 : 16));
   if (lava) {
+    const tex = rippleTexture(lava, aniso);
+    const size = geo.parameters;
+    tex.repeat.set(size.width / 26, size.height / 26);
     const material = new THREE.MeshToonMaterial({ color: P.waterShallow, gradientMap: RAMP, emissive: "#ffffff", emissiveMap: tex, emissiveIntensity: 0.95 });
     return {
       material,
@@ -2428,24 +2434,21 @@ function richLiquid(P: WorldPalette, lava: boolean, geo: THREE.PlaneGeometry, an
     dome.geometry.dispose();
     (dome.material as THREE.Material).dispose();
   }
+  // The waves, the sky in them and the sun's glint are drawn by the sea's own shader (see sea.ts).
   const material = new THREE.MeshStandardMaterial({
     color: P.waterShallow,
-    roughness: 0.16,
-    metalness: 0.05,
-    normalMap: tex,
-    normalScale: new THREE.Vector2(0.55, 0.55),
+    roughness: 0.1,
+    metalness: 0,
     envMap: env?.texture ?? null,
-    envMapIntensity: 0.85,
+    envMapIntensity: 1,
     transparent: true,
-    opacity: 0.8,
   });
   return {
     material,
-    update(t) {
-      tex.offset.set(t * 0.012, t * 0.007);
+    update() {
+      // The waves move in the sea's shader.
     },
     dispose() {
-      tex.dispose();
       env?.dispose();
       material.dispose();
     },
