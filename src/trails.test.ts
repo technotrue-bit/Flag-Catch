@@ -75,3 +75,18 @@ describe("ground paint noise", () => {
     }
   });
 });
+
+describe("flowers", () => {
+  it("are a stem, two leaves and five petals: 39 points, fewer than the old ball's 60", async () => {
+    const THREE = await import("three");
+    const { flowerShape } = await import("./flowers");
+    const geo = flowerShape(new THREE.Color(0.2, 0.4, 0.2), new THREE.Color(1, 0.8, 0.2));
+    expect(geo.attributes.position.count).toBe(39);
+    expect(new THREE.IcosahedronGeometry(0.17, 0).attributes.position.count).toBe(60);
+    // The petals stand on the stem, a hand and a half up; the foot is on the ground.
+    geo.computeBoundingBox();
+    expect(geo.boundingBox!.min.y).toBeCloseTo(0, 5);
+    expect(geo.boundingBox!.max.y).toBeGreaterThan(0.25);
+    expect(geo.boundingBox!.max.y).toBeLessThan(0.4);
+  });
+});
