@@ -50,7 +50,7 @@ import type { WeatherState } from "./weather";
 import { TreeLife, type TreeMover } from "./treelife";
 import { Surface } from "./spray";
 import { type Trail, trailGap, trailWeight, trailsFor } from "./trails";
-import { PAINT_ATTR, paintFor, paintGround } from "./groundpaint";
+import { PAINT_ATTR, groundRamp, paintFor, paintGround } from "./groundpaint";
 import { flowerMaterial, flowerShape } from "./flowers";
 import { isHeli } from "./animals";
 
@@ -1111,7 +1111,7 @@ function buildGround(P: WorldPalette, def: WorldDef, look: Scenery, xmas: BiomeC
   geo.computeVertexNormals();
   // Tiles need no texture coordinates.
   geo.deleteAttribute("uv");
-  return { geo, kinds, cols: segX + 1, rows: segZ + 1, material: new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP }) };
+  return { geo, kinds, cols: segX + 1, rows: segZ + 1, material: new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: groundRamp() }) };
 }
 
 /** True when the sea over this box is all deep (DEEP meters or more), checked every 4 m. */
