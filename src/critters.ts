@@ -376,16 +376,20 @@ function makeAnimal(id: string, team: string): AnimalRig {
       }
       add(limb("#f2b33d", 0.06, [0, 1.15, -0.55], [0, 1.55, -1.0]));
       add(ball("#b4622d", 0.26, 0.26, 0.26, 0, 1.6, -1.05));
-      head.position.set(0, 2.0, 0.05);
+      // The head sits up clear of the shoulders, so the chest, shoulders and scarf read under it.
+      head.position.set(0, 2.14, 0.05);
       // The mane: a full back, then a ring of fat, overlapping clumps in two shades, the lower ones curling forward
-      // round the cheeks, so it reads as one shaggy mass framing the face rather than a ring of balls.
-      head.add(ball("#b4622d", 1.36, 1.28, 0.84, 0, 0.02, -0.1));
+      // round the cheeks, so it reads as one shaggy mass framing the face rather than a ring of balls. The lowest
+      // clumps are smaller and tucked up, so the mane frames the face without hiding the chest.
+      head.add(ball("#b4622d", 1.36, 1.2, 0.84, 0, 0.06, -0.1));
       for (let k = 0; k < 11; k++) {
         const a = (k / 11) * Math.PI * 2 + Math.PI / 2;
-        const low = Math.sin(a) < -0.25;
-        head.add(ball(k % 2 ? "#a8562a" : "#b4622d", 0.54, 0.5, 0.48, Math.cos(a) * 0.6, Math.sin(a) * 0.56, low ? 0.04 : -0.08));
+        const sa = Math.sin(a);
+        const low = sa < -0.25;
+        const size = sa < -0.6 ? 0.4 : 0.54;
+        head.add(ball(k % 2 ? "#a8562a" : "#b4622d", size, size * 0.92, 0.48, Math.cos(a) * 0.6, sa * (sa < 0 ? 0.48 : 0.56), low ? 0.04 : -0.08));
       }
-      for (const s of [-1, 1]) head.add(ball("#a8562a", 0.42, 0.38, 0.4, s * 0.4, -0.3, 0.22));
+      for (const s of [-1, 1]) head.add(ball("#a8562a", 0.36, 0.32, 0.36, s * 0.42, -0.2, 0.2));
       head.add(ball("#f2b33d", 0.82, 0.76, 0.72, 0, 0, 0.16));
       head.add(ball("#ffe3a3", 0.46, 0.32, 0.32, 0, -0.15, 0.48));
       head.add(ball("#7a3d2a", 0.17, 0.12, 0.1, 0, -0.06, 0.63, false));

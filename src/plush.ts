@@ -150,7 +150,7 @@ void RE_Direct_Toon( const in IncidentLight directLight, const in vec3 geometryP
 	vec3 irradiance = mix( mix( vec3( 0.44, 0.45, 0.58 ), vec3( 0.26, 0.26, 0.38 ), plush ), vec3( 1.0 ), w );
 	// Light that went into the felt comes back out warm, just past the edge.
 	irradiance += plush * vec3( 0.2, 0.07, 0.02 ) * w * ( 1.0 - w ) * 4.0;
-	irradiance *= mix( 1.0, vOcc, 0.7 );
+	irradiance *= mix( 1.0, vOcc, 0.85 );
 	reflectedLight.directDiffuse += irradiance * directLight.color * BRDF_Lambert( material.diffuseColor );
 	float lit = ( 1.0 - vInk ) * step( 0.0, nl + 0.2 );
 	// Fuzz catches the light toward the silhouette, in the coat's own color, paler.

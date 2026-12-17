@@ -51,3 +51,8 @@ How each round is judged: frames are shot headless at High graphics with the HUD
 
 - **Tried:** strands drawn out along a comb (down and back) so the nap flows one way; where the coat faces the camera the nap lies flat and quiet (30% coverage, almost no contrast), standing up as fuzz only toward the silhouette, with a warmer sheen there.
 - **Ship gate (vs round 5, same pose and framing):** lost two of three. "The fur goes hazy and low-contrast, so the mane lobes, cheeks, raised arms and chest run together into one fuzzy mass; group the strands into clumped tufts and add deeper occlusion in the mane crevices, under the chin and where the arms meet the torso." Another: "the lion sits too low and hunched: its head sinks into its shoulders, the bottom of the mane covers where the arms join the body and the cream chest is hidden." Reverted.
+
+## Round 7: the lion sits up, with crease shade and lighter lobe crowns
+
+- **Changed:** the lion's head sits 14 cm higher, clear of its shoulders, and the mane's lowest clumps are smaller and tucked up, so the cream chest, the shoulders and the team scarf read under the face. Contact shade now darkens direct light more in creases (85%, was 70%). The sculpted skins also bake their crease shade into their color, like a cavity map: each lobe's crown a touch lighter, its creases deeper.
+- **Ship gate (round 7 vs round 5, same pose and framing):** won. The judge on the old frame: "the head is sunk into the torso, which buries the blue collar and leaves the cream jaw sitting directly on the cream chest with no value break, so the lion reads hunched."
