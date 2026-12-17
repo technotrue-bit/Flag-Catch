@@ -51,6 +51,7 @@ import { TreeLife, type TreeMover } from "./treelife";
 import { Surface } from "./spray";
 import { type Trail, trailGap, trailWeight, trailsFor } from "./trails";
 import { PAINT_ATTR, paintFor, paintGround } from "./groundpaint";
+import { flowerMaterial, flowerShape } from "./flowers";
 import { isHeli } from "./animals";
 
 export interface World {
@@ -253,7 +254,7 @@ export function buildWorld(
   const snowy = def.id === "frost" || def.id === "snowpeak" || !!xmas;
   const groundWet = look.atmosphere && !lava ? wetGround(groundMat, rainy && !snowy ? Math.min(1, match.weather.rain + 0.25) : stormy && !snowy ? 0.6 : 0, look.richWater ? sunLight : null) : null;
   // Patches of clover and dry grass, a fine grain close up and the trails' edges (see groundpaint.ts).
-  paintGround(groundMat, paintFor(def.id, P.sand), look.groundAniso);
+  owned.push(paintGround(groundMat, paintFor(def.id, P.sand, def.petals), look.groundAniso));
 
   // Conquest caves & destructible buildings (placed before trees so trees clear them).
   const caveSpots = def.caves ? worldCaveSpots() : [];
@@ -325,7 +326,8 @@ export function buildWorld(
   // Trees grow with the island, drawn as one instanced batch per part.
   const rng = mulberry32(7);
   const s = mapScale();
-  const want = Math.min(Math.round(760 * look.density), Math.round(90 * def.trees * look.density * ((WORLD_HALF_X * WORLD_HALF_Z) / (60 * 137))));
+  // A fifth more than when they stood alone: gathered into groves (below), the open ground stays open.
+  const want = Math.min(Math.round(760 * look.density), Math.round(108 * def.trees * look.density * ((WORLD_HALF_X * WORLD_HALF_Z) / (60 * 137))));
   const spots: THREE.Matrix4[] = [];
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
@@ -340,27 +342,73 @@ export function buildWorld(
   };
   /** Start spots: no tree or decoration stands on one, so nobody begins a match inside a tree. */
   const spawnKeep = spawnKeepouts(match);
-  for (let i = 0; i < want * 14 && spots.length < want; i++) {
+  // Trees grow in small clumps spread across the island, with some standing on their own: spaced evenly one
+  // by one, they read as a lawn dotted with lollipops. Round the edge of a clump some grow only as low bushes
+  // (their trunks sunk out of sight). Each tree's own color is drawn from its own stream, so the flowers and rocks after keep theirs.
+  const tintRng = mulberry32(13);
+  const bushSink = def.tree === "round" ? 1.45 : def.tree === "autumn" ? 2.6 : def.tree === "pine" ? 0.7 : 0;
+  const groves: Array<[number, number, number]> = [];
+  const wantGroves = Math.max(8, Math.round(want / 4));
+  for (let i = 0; i < wantGroves * 40 && groves.length < wantGroves; i++) {
     const x = (rng() - 0.5) * 2 * WORLD_HALF_X;
     const z = (rng() - 0.5) * 2 * WORLD_HALF_Z;
+    if (groundHeight(x, z) < 1.6 || !clearOfStructures(x, z, 2) || trailGap(trails, x, z) < 3) continue;
+    if (groves.some(([gx, gz]) => Math.hypot(gx - x, gz - z) < 9 * s)) continue;
+    // Clumps mostly grow toward the shores, framing open meadow in the middle of each island.
+    let rim = false;
+    for (let k = 0; k < 8 && !rim; k++) rim = groundHeight(x + Math.cos(k * 0.785) * 13 * s, z + Math.sin(k * 0.785) * 13 * s) < 0.6;
+    if (!rim && rng() < 0.6) continue;
+    groves.push([x, z, (1.8 + rng() * 1.8) * s]);
+  }
+  const placed: Array<[number, number, number]> = [];
+  const tints: THREE.Color[] = [];
+  const hueSwing = def.tree === "autumn" ? 0.34 : 0.14;
+  for (let i = 0; i < want * 14 && spots.length < want; i++) {
+    let x: number;
+    let z: number;
+    let edge = 0;
+    if (groves.length && rng() < 0.55) {
+      // Dealt round the groves in turn, so every grove fills, wherever it is.
+      const g = groves[i % groves.length];
+      const a = rng() * Math.PI * 2;
+      const r = Math.sqrt(rng());
+      x = g[0] + Math.cos(a) * r * g[2];
+      z = g[1] + Math.sin(a) * r * g[2];
+      edge = r;
+    } else {
+      x = (rng() - 0.5) * 2 * WORLD_HALF_X;
+      z = (rng() - 0.5) * 2 * WORLD_HALF_Z;
+    }
     const h = groundHeight(x, z);
     if (h < 1.2 || onBridge(x, z)) continue;
     if (!clearOfStructures(x, z) || !clearOfSpawns(spawnKeep, x, z, 3.5)) continue;
     if (trailGap(trails, x, z) < 1.4) continue;
     // Keep the bridge mouths open.
     if (Math.abs(Math.abs(z) - ZONE_EDGE) < 16 * s && BRIDGES.some((bx) => Math.abs(x - bx) < 7)) continue;
-    const scale = (def.tree === "autumn" ? 0.85 : 0.7) + rng() * 0.65;
+    const bush = bushSink > 0 && edge > 0.6 && rng() < 0.3;
+    const scale = bush ? 0.5 + rng() * 0.3 : (def.tree === "autumn" ? 0.8 : 0.66) + rng() * 0.74;
+    // Room for the trunk: crowns may touch and overlap a little, trunks never crowd.
+    const room = bush ? 1.4 : 1.2 + 1.1 * scale;
+    if (placed.some(([px, pz, pr]) => Math.hypot(px - x, pz - z) < Math.max(room, pr))) continue;
+    placed.push([x, z, room]);
     q.setFromAxisAngle(up, rng() * Math.PI * 2);
-    spots.push(new THREE.Matrix4().compose(new THREE.Vector3(x, h - 0.2, z), q, new THREE.Vector3(scale, scale, scale)));
+    // A little taller or squatter than the next, so no two stand the same.
+    const tall = scale * (0.88 + tintRng() * 0.26);
+    spots.push(new THREE.Matrix4().compose(new THREE.Vector3(x, h - 0.2 - (bush ? bushSink * tall : 0), z), q, new THREE.Vector3(scale, tall, scale)));
+    // Its own shade of the world's leaves: a touch lighter or darker, warmer or cooler; bushes a little deeper.
+    const lum = (0.86 + tintRng() * 0.22) * (bush ? 0.96 : 1);
+    const hue = (tintRng() - 0.5) * hueSwing;
+    tints.push(new THREE.Color(lum * (1 + hue * 0.6), lum * (1 + hue * 0.15), lum * (1 - hue)));
   }
   const tmp = new THREE.Matrix4();
   /** Tall single pieces (base banners) that fade like the trees, worked out here rather than on the GPU. */
   const faders: Array<{ at: THREE.Vector3; mat: THREE.MeshToonMaterial; mesh: THREE.Mesh }> = [];
   /** Patches of flowers, pebbles and props, each drawn only while near enough to see. */
   const smalls: SmallPatch[] = [];
-  group.add(buildFlowersAndRocks(match, rng, def, look, smalls, trails));
-  group.add(buildProps(match, rng, def, look, smalls, spawnKeep));
-  const clouds = buildClouds(rng, def, match.weather);
+  // Flowers, rocks, props, clouds and grass each draw from their own stream, so moving a tree never moves them.
+  group.add(buildFlowersAndRocks(match, mulberry32(31), def, look, smalls, trails));
+  group.add(buildProps(match, mulberry32(37), def, look, smalls, spawnKeep));
+  const clouds = buildClouds(mulberry32(41), def, match.weather);
   group.add(clouds.mesh);
   const weathers = buildWeather(def, match.weather, look, holiday, time);
   for (const w of weathers) {
@@ -372,7 +420,7 @@ export function buildWorld(
     group.add(leaves.group);
     owned.push(leaves);
   }
-  const grass = look.grass && GRASSY.has(def.id) ? buildGrass(match, rng, P, def, trails) : null;
+  const grass = look.grass && GRASSY.has(def.id) ? buildGrass(match, mulberry32(43), P, def, trails) : null;
   if (grass) group.add(grass.group);
   // Birds and leaping fish, on High.
   const life = look.grass ? buildWildlife(def.id, time, groundHeight, WATER_Y, WORLD_HALF_X, WORLD_HALF_Z, def.liquid !== "lava") : null;
@@ -618,7 +666,7 @@ export function buildWorld(
         const crown = (fused?.members ?? [k]).every((i) => i > 0);
         list.forEach((idx, i) => {
           inst.setMatrixAt(i, tmp.multiplyMatrices(spots[idx], part.offset));
-          if (burnable) inst.setColorAt(i, WHITE);
+          if (burnable) inst.setColorAt(i, crown ? tints[idx] : WHITE);
           treeCopies[idx].push({ mesh: inst, slot: i, offset: part.offset, crown });
         });
         inst.instanceMatrix.needsUpdate = true;
@@ -750,7 +798,7 @@ export function buildWorld(
     group.add(splashes.mesh);
     owned.push(splashes);
   }
-  const beams: Sunbeams | null = look.atmosphere && skyLook.beams > 0 ? buildSunbeams(rng, WORLD_HALF_X, WORLD_HALF_Z, groundHeight, skyLook.beams, P.sun) : null;
+  const beams: Sunbeams | null = look.atmosphere && skyLook.beams > 0 ? buildSunbeams(mulberry32(47), WORLD_HALF_X, WORLD_HALF_Z, groundHeight, skyLook.beams, P.sun) : null;
   if (beams) {
     group.add(beams.group);
     owned.push(beams);
@@ -1154,6 +1202,11 @@ function scatterPatches(g: THREE.Group, smalls: SmallPatch[], geo: THREE.BufferG
   }
 }
 
+const fq = new THREE.Quaternion();
+const fe = new THREE.Euler();
+const fp = new THREE.Vector3();
+const fs = new THREE.Vector3();
+
 /** Flowers go first into the distance; small rocks and props a little later. */
 const FLOWER_REACH = 60;
 const PROP_REACH = 95;
@@ -1167,7 +1220,7 @@ function buildFlowersAndRocks(match: Match, rng: () => number, def: WorldDef, lo
     !match.stations.some((st) => Math.hypot(st.x - x, st.z - z) < 3);
   const area = (WORLD_HALF_X * WORLD_HALF_Z) / (60 * 137);
   const petals = def.petals.length ? def.petals : ["#ffffff"];
-  const flowerGeo = new THREE.IcosahedronGeometry(0.17, 0);
+  const flowerGeo = flowerShape(new THREE.Color(def.palette.grassLow).multiplyScalar(0.5), new THREE.Color("#ffd23f"));
   const flowerSpots: Array<[number, number, number, number]> = [];
   const wantFlowers = Math.min(Math.round(2400 * look.density), Math.round(700 * area * def.flowers * look.density));
   for (let i = 0; i < wantFlowers * 4 && flowerSpots.length < wantFlowers; ) {
@@ -1175,13 +1228,44 @@ function buildFlowersAndRocks(match: Match, rng: () => number, def: WorldDef, lo
     const cx = (rng() - 0.5) * 2 * WORLD_HALF_X;
     const cz = (rng() - 0.5) * 2 * WORLD_HALF_Z;
     const color = Math.floor(rng() * petals.length);
-    const n = 3 + Math.floor(rng() * 5);
+    const n = 5 + Math.floor(rng() * 7);
     for (let k = 0; k < n; k++, i++) {
-      const x = cx + (rng() - 0.5) * 2.4;
-      const z = cz + (rng() - 0.5) * 2.4;
+      const x = cx + (rng() - 0.5) * 1.9;
+      const z = cz + (rng() - 0.5) * 1.9;
       const h = groundHeight(x, z);
       if (h < 1.1 || !clear(x, z)) continue;
-      flowerSpots.push([x, h + 0.12, z, color]);
+      flowerSpots.push([x, h - 0.03, z, color]);
+    }
+  }
+  // Clumps of color along the trails' edges and round each base's pad, to lead the eye in.
+  const clump = (cx: number, cz: number, spread: number, n: number) => {
+    const color = Math.floor(rng() * petals.length);
+    for (let k = 0; k < n; k++) {
+      const x = cx + (rng() - 0.5) * spread;
+      const z = cz + (rng() - 0.5) * spread;
+      const h = groundHeight(x, z);
+      if (h < 1.1 || !clear(x, z)) continue;
+      flowerSpots.push([x, h - 0.03, z, color]);
+    }
+  };
+  if (look.level !== "low" && def.flowers > 0) {
+    for (const t of trails) {
+      const p = t.pts;
+      for (let i = 2; i + 3 < p.length; i += 4) {
+        const dx = p[i + 2] - p[i];
+        const dz = p[i + 3] - p[i + 1];
+        const len = Math.hypot(dx, dz) || 1;
+        const side = rng() < 0.5 ? 1 : -1;
+        const off = t.half + 0.9 + rng() * 0.8;
+        clump(p[i] - (dz / len) * off * side, p[i + 1] + (dx / len) * off * side, 1.1, 8 + Math.floor(rng() * 7));
+      }
+    }
+    for (const b of match.bases.slice(0, 2)) {
+      for (let k = 0; k < 7; k++) {
+        const a = (k / 7) * Math.PI * 2 + rng() * 0.5;
+        const r = match.baseRadius + 3 + rng() * 1.5;
+        clump(b.x + Math.cos(a) * r, b.z + Math.sin(a) * r, 1.2, 8 + Math.floor(rng() * 7));
+      }
     }
   }
   const petalColors = petals.map((c) => new THREE.Color(c));
@@ -1189,8 +1273,15 @@ function buildFlowersAndRocks(match: Match, rng: () => number, def: WorldDef, lo
     g,
     smalls,
     flowerGeo,
-    new THREE.MeshToonMaterial({ color: "#ffffff", gradientMap: RAMP }),
-    flowerSpots.map(([x, y, z]) => new THREE.Matrix4().makeTranslation(x, y, z)),
+    flowerMaterial(RAMP),
+    flowerSpots.map(([x, y, z], i) => {
+      // Each turned its own way, leaning a little, a little bigger or smaller.
+      const k = Math.sin(i * 12.9898 + x * 78.233) * 43758.5453;
+      const f = k - Math.floor(k);
+      fq.setFromEuler(fe.set((f - 0.5) * 0.35, f * 40, (((f * 7.3) % 1) - 0.5) * 0.35));
+      const sc = 0.9 + ((f * 3.7) % 1) * 0.5;
+      return new THREE.Matrix4().compose(fp.set(x, y, z), fq, fs.set(sc, sc, sc));
+    }),
     flowerSpots.map(([, , , ci]) => petalColors[ci]),
     FLOWER_REACH,
     false,

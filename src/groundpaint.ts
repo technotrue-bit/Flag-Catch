@@ -10,8 +10,12 @@
  * - The worn trails (see trails.ts): the ground grid carries a smooth trail
  *   weight, and the shader cuts a crisp, wobbly edge from it at 0.5, packed
  *   dirt inside and a darker, trodden rim round it.
+ * - Flowery verges: along the trails' edges the grass is dotted with tiny
+ *   flowers in the world's petal colors, a small texture of their own, in
+ *   the middle distance where a real flower would be a pixel (close up the
+ *   real flowers take over; far off the dots would only blur).
  *
- * One small tiling noise texture and three lookups a pixel.
+ * Two small tiling textures, four lookups a pixel.
  */
 import * as THREE from "three";
 import { groundTexture } from "./texfilter";
@@ -27,19 +31,58 @@ export interface PaintLook {
   dirt: THREE.Color;
   /** How strong the fine grain is: 0.1 is about a tenth lighter and darker. */
   grain: number;
+  /** The tiny flowers dotted in the meadows (none for none). */
+  petals: readonly string[];
 }
 
 /** A world's paint: its kind of ground, and its sand for the trails' earth. */
-export function paintFor(id: string, sand: string): PaintLook {
+export function paintFor(id: string, sand: string, petals: readonly string[] = []): PaintLook {
   const snowy = id === "frost" || id === "snowpeak";
   if (snowy)
-    return { cool: new THREE.Color(0.86, 0.92, 1.0), warm: new THREE.Color(1.03, 1.02, 0.98), dirt: new THREE.Color("#b9c7d6"), grain: 0.05 };
+    return { cool: new THREE.Color(0.86, 0.92, 1.0), warm: new THREE.Color(1.03, 1.02, 0.98), dirt: new THREE.Color("#b9c7d6"), grain: 0.05, petals: [] };
   if (id === "lava")
-    return { cool: new THREE.Color(0.82, 0.82, 0.86), warm: new THREE.Color(1.1, 1.02, 0.94), dirt: new THREE.Color("#5c4b45"), grain: 0.12 };
+    return { cool: new THREE.Color(0.82, 0.82, 0.86), warm: new THREE.Color(1.1, 1.02, 0.94), dirt: new THREE.Color("#5c4b45"), grain: 0.12, petals: [] };
   const dirt = new THREE.Color(sand).lerp(new THREE.Color("#a98559"), 0.46);
   if (id === "timberlands" || id === "bluffs" || id === "dunes")
-    return { cool: new THREE.Color(0.78, 0.8, 0.74), warm: new THREE.Color(1.18, 1.08, 0.8), dirt, grain: 0.14 };
-  return { cool: new THREE.Color(0.66, 0.79, 0.74), warm: new THREE.Color(1.2, 1.13, 0.7), dirt, grain: 0.16 };
+    return { cool: new THREE.Color(0.78, 0.8, 0.74), warm: new THREE.Color(1.18, 1.08, 0.8), dirt, grain: 0.14, petals };
+  return { cool: new THREE.Color(0.72, 0.83, 0.78), warm: new THREE.Color(1.17, 1.11, 0.74), dirt, grain: 0.16, petals };
+}
+
+/**
+ * Tiny flowers on a see-through tile, `size` square: round dots a few texels
+ * across in the given (linear) colors, about a third of the tile, stored
+ * premultiplied so the mipmaps blend them with the grass correctly.
+ */
+export function bloomData(colors: ReadonlyArray<THREE.Color>, size: number, seed = 5): Uint8Array {
+  let s = seed >>> 0 || 1;
+  const rand = () => {
+    s = (s + 0x6d2b79f5) | 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const out = new Uint8Array(size * size * 4);
+  if (!colors.length) return out;
+  const dots = Math.round(size * size * 0.032);
+  for (let d = 0; d < dots; d++) {
+    const cx = rand() * size;
+    const cy = rand() * size;
+    const r = 1.1 + rand() * 1.5;
+    const c = colors[Math.floor(rand() * colors.length)];
+    for (let y = Math.floor(cy - r - 1); y <= cy + r + 1; y++)
+      for (let x = Math.floor(cx - r - 1); x <= cx + r + 1; x++) {
+        const a = Math.min(1, Math.max(0, r + 0.5 - Math.hypot(x + 0.5 - cx, y + 0.5 - cy)));
+        if (a <= 0) continue;
+        const i = ((((y % size) + size) % size) * size + (((x % size) + size) % size)) * 4;
+        // Over what is there (premultiplied).
+        const keep = 1 - a;
+        out[i] = Math.round(out[i] * keep + c.r * a * 255);
+        out[i + 1] = Math.round(out[i + 1] * keep + c.g * a * 255);
+        out[i + 2] = Math.round(out[i + 2] * keep + c.b * a * 255);
+        out[i + 3] = Math.round(out[i + 3] * keep + a * 255);
+      }
+  }
+  return out;
 }
 
 /** Cells across the noise tile for each channel's two octaves. */
@@ -112,10 +155,21 @@ function noiseTexture(aniso: number): THREE.DataTexture {
  * sand, the baked shade) and keeps it apart in three.js's program cache.
  * The ground's geometry must carry PAINT_ATTR.
  */
-export function paintGround(mat: THREE.Material, look: PaintLook, aniso: number): void {
+export function paintGround(mat: THREE.Material, look: PaintLook, aniso: number): { dispose(): void } {
   const before = mat.onBeforeCompile;
   const beforeKey = mat.customProgramCacheKey;
+  const size = 128;
+  const bloom = new THREE.DataTexture(bloomData(look.petals.map((c) => new THREE.Color(c)), size), size, size, THREE.RGBAFormat);
+  bloom.wrapS = bloom.wrapT = THREE.RepeatWrapping;
+  bloom.magFilter = THREE.LinearFilter;
+  bloom.minFilter = THREE.LinearMipmapLinearFilter;
+  bloom.generateMipmaps = true;
+  bloom.colorSpace = THREE.NoColorSpace;
+  bloom.needsUpdate = true;
+  groundTexture(bloom, aniso);
   const u = {
+    uFcBloom: { value: bloom },
+    uFcBloomOn: { value: look.petals.length ? 1 : 0 },
     uFcNoise: { value: noiseTexture(aniso) },
     uFcCool: { value: look.cool.clone() },
     uFcWarm: { value: look.warm.clone() },
@@ -131,7 +185,7 @@ export function paintGround(mat: THREE.Material, look: PaintLook, aniso: number)
     shader.fragmentShader = shader.fragmentShader
       .replace(
         "#include <common>",
-        "#include <common>\nvarying vec2 vFcPaint;\nvarying vec2 vFcPaintAt;\nuniform sampler2D uFcNoise;\nuniform vec3 uFcCool;\nuniform vec3 uFcWarm;\nuniform vec3 uFcDirt;\nuniform float uFcGrain;",
+        "#include <common>\nvarying vec2 vFcPaint;\nvarying vec2 vFcPaintAt;\nuniform sampler2D uFcNoise;\nuniform vec3 uFcCool;\nuniform vec3 uFcWarm;\nuniform vec3 uFcDirt;\nuniform float uFcGrain;\nuniform sampler2D uFcBloom;\nuniform float uFcBloomOn;",
       )
       .replace(
         "#include <color_fragment>",
@@ -143,7 +197,7 @@ export function paintGround(mat: THREE.Material, look: PaintLook, aniso: number)
 		vec4 fcFine = texture2D( uFcNoise, vFcPaintAt * 0.137 + fcBig.ba * 0.6 );
 		float fcGrass = vFcPaint.x;
 		// Narrow steps on soft noise: patches with soft but definite edges, not an all-over haze.
-		float fcClover = smoothstep( 0.5, 0.56, fcBig.r * 0.45 + fcMid.g * 0.55 );
+		float fcClover = smoothstep( 0.49, 0.58, fcBig.r * 0.45 + fcMid.g * 0.55 );
 		float fcDry = smoothstep( 0.52, 0.58, fcBig.g * 0.4 + fcMid.b * 0.6 ) * ( 1.0 - fcClover );
 		vec3 fcC = diffuseColor.rgb;
 		fcC = mix( fcC, fcC * uFcCool, fcClover * fcGrass );
@@ -158,7 +212,14 @@ export function paintGround(mat: THREE.Material, look: PaintLook, aniso: number)
 		float fcWorn = smoothstep( 0.6, 0.95, vFcPaint.y );
 		vec3 fcDirt = uFcDirt * ( 0.86 + 0.22 * fcFine.b + 0.1 * fcWorn ) * ( 0.92 + 0.14 * fcMid.r );
 		fcDirt *= 1.0 + ( fcFine.a - 0.5 ) * 0.3;
-		diffuseColor.rgb = mix( fcC, fcDirt, fcPath );
+		fcC = mix( fcC, fcDirt, fcPath );
+		// Flowery verges in a band along the trails' edges (the tile turned off the grid's lines). Painted flowers
+		// are for the middle distance: close up the real ones (flowers.ts) take over, and far off they'd only blur.
+		float fcVerge = smoothstep( 0.1, 0.3, vFcPaint.y ) * ( 1.0 - smoothstep( 0.36, 0.46, fcT ) );
+		float fcSeen = length( vViewPosition );
+		float fcBloomAmt = fcVerge * 0.85 * fcGrass * uFcBloomOn * smoothstep( 5.0, 13.0, fcSeen ) * ( 1.0 - smoothstep( 32.0, 48.0, fcSeen ) );
+		vec4 fcFlower = texture2D( uFcBloom, mat2( 0.96, 0.28, -0.28, 0.96 ) * vFcPaintAt * 0.31 );
+		diffuseColor.rgb = fcC * ( 1.0 - fcFlower.a * fcBloomAmt ) + fcFlower.rgb * fcBloomAmt;
 	}`,
       );
   };
@@ -166,4 +227,5 @@ export function paintGround(mat: THREE.Material, look: PaintLook, aniso: number)
     return `${beforeKey.call(this)}|painted`;
   };
   mat.needsUpdate = true;
+  return bloom;
 }

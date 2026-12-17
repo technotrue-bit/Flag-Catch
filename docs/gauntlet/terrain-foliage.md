@@ -7,7 +7,7 @@ Frames are shot headless at High with the HUD hidden, from fixed camera spots, a
 Shots:
 
 - **Home vista:** high over our homeland on Home Isle, looking across the base to the far shore (also Autumn Timberlands and Frost Floe).
-- **By the base:** eye level in the grass on Home Isle, looking south across the base gate with trees either side.
+- **By the base:** eye level on Home Isle, looking across the base gate with trees either side (from round 2: standing on the trail and looking up it to the gate, so no tree ever grows where the camera stands).
 - **Cliff at the shore:** out over the water off Autumn Timberlands' west cliff.
 
 ## Round 0: where we start
@@ -30,3 +30,23 @@ What changed:
 Ship gate (new against old, one fresh judge each): won both. By the base, the old frame lost for "one flat mint-green plane ... no path and no change in shade or hue to lead the eye to the gate". Home vista, the old frame lost for "a flat, even lime green ... no dirt path".
 
 Bar gate: not run this round (the gap to the bar is still wide: the trees and grass are next).
+
+## Round 2: trees in clumps, real flowers, flowery verges
+
+Gap: "evenly spaced, identical lollipop trees" (round 0 bar gate), and, from this round's first ship gate, flowers that "read as placeholder coins".
+
+What changed:
+
+- Trees grow in small clumps, mostly toward the shores, framing open meadow in the middle of each island, with some standing alone. Low bushes round the edge of a clump (a tree with its trunk sunk out of sight). Each tree is a little taller or squatter than the next, in its own shade of the world's leaves. A fifth more trees overall.
+- Flowers rebuilt (src/flowers.ts): a stem, two leaves and five petals round a gold eye, 39 points against the old ball's 60. Bigger clumps, and clumps of color along the trails and round each base.
+- Tiny painted flowers dotted along the trails' verges in the middle distance, where a real flower would be a pixel (src/groundpaint.ts).
+- Flowers, rocks, props, grass tufts, clouds and sunbeams each draw from their own random stream, so moving a tree never moves them.
+- The shooter now freezes the clock and hides the clouds for ship gates: clouds drifted between runs and decided one gate on their own.
+
+Ship gate (new against old, one fresh judge each, clock frozen, clouds hidden):
+
+- First try, big groves and small flowers: lost both. "The tiny thin-stemmed salmon daisies are too small to see", and "all the tree mass sits in one heavy clump".
+- Second try, painted flower meadows and bigger flowers: won by the base, lost the vista to "pale, washed-out speckled patches that look like smudged textures" and "trees packed into a few small dark clumps".
+- Third try, clumps toward the shores, fewer bushes, painted flowers only on the verges: won both. The old vista lost for "evenly spaced, same-size single trees ... a procedural polka-dot scatter"; the old frame by the base for a tree hiding the player.
+
+Bar gate: not run (the trees themselves, faceted balls on sticks, are the next gap).
