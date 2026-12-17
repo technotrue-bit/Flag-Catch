@@ -1452,18 +1452,20 @@ function bake(group: THREE.Group, keep: Set<THREE.Object3D>, furFor: string | nu
 const BALD = new Set([WHITE, PUPIL, BLUSH, "#2a2238"]);
 
 /** Fur shells, past the skin: how many, and how far out the last one sits. */
-const FUR_LAYERS = 6;
-const FUR_LENGTH = 0.032;
+const FUR_LAYERS = 8;
+const FUR_LENGTH = 0.026;
 
 /**
  * Shell fur: the coat drawn again FUR_LAYERS times, each pushed a little
  * further out along its normals (and combed a little down and back, more
  * toward the tips) with most of its pixels left out in a pattern of very fine
  * round strands that thin toward the tips. Seen together the layers read as a
- * short, dense plush nap that softens the silhouette, in one extra draw. A
- * strand is only a shade darker at its root, so the nap stays a soft texture
- * over the form's own shading rather than noise, and it takes less of the
- * fuzz sheen than bare skin (so its tips don't glitter).
+ * short, dense, velvety nap that softens the silhouette, in one extra draw.
+ * Each strand's edge is soft (alpha to coverage, on High's multisampled
+ * frame) and the outer shells fade, so the fringe is a soft fuzz, not hard
+ * pixels; the inner shells are a shade darker, the fur's own shade, with no
+ * strand brighter than the next, so the nap stays a quiet texture over the
+ * form's shading. Fur takes less of the fuzz sheen than bare skin.
  */
 export const furMat = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP });
 furMat.onBeforeCompile = (shader) => {
@@ -1476,7 +1478,7 @@ furMat.onBeforeCompile = (shader) => {
       "#include <begin_vertex>",
       `#include <begin_vertex>
       vLayer = aLayer;
-      vSoft = 0.7;
+      vSoft = 0.55;
       vOcc = aOcc;
       vInk = 0.0;
       vFur = position * 110.0;
@@ -1493,14 +1495,22 @@ furMat.onBeforeCompile = (shader) => {
       {
         vec3 cell = floor(vFur);
         float h = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
-        // A strand in most cells, round, narrowing toward its tip.
+        // A strand in most cells, round, narrowing toward its tip, with a soft edge about a pixel wide.
         float d = length(fract(vFur) - 0.5);
-        if (h < 0.08 || d > 0.5 * (1.0 - vLayer * 0.7)) discard;
-        diffuseColor.rgb *= 0.88 + 0.12 * vLayer + 0.05 * (h - 0.5);
+        float r = 0.5 * (1.0 - vLayer * 0.7);
+        float soft = fwidth(d) * 0.75 + 0.02;
+        float cov = (1.0 - smoothstep(r - soft, r + soft, d)) * step(0.08, h);
+        // The outer shells fade, so the tips go soft.
+        cov *= 1.0 - vLayer * vLayer * 0.55;
+        if (cov < 0.04) discard;
+        diffuseColor.a = cov;
+        diffuseColor.rgb *= 0.86 + 0.14 * vLayer;
       }`,
     );
 };
 furMat.customProgramCacheKey = () => "animal-fur-plush";
+// A strand's soft edge and the fading tips become partial coverage of each pixel's samples.
+furMat.alphaToCoverage = true;
 
 function furCoat(pelt: THREE.BufferGeometry[]): THREE.Mesh | null {
   const skin = mergeGeometries(pelt.map((g) => {
