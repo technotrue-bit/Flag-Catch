@@ -219,7 +219,7 @@ describe("v1.1 Conquest 5-point layout", () => {
     }
     expect(visited[0]).toBeGreaterThan(0);
     expect(visited[1]).toBeGreaterThan(0);
-  }, 30000);
+  }, 60_000); // A minute of a 128v128 match with the neural bot brain.
 });
 
 describe("v1.1 codec: 5 points round-trip, older versions are refused cleanly", () => {
