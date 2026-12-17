@@ -140,6 +140,26 @@ export function noiseData(size: number, seed = 1): Uint8Array {
   return out;
 }
 
+let ramp: THREE.DataTexture | null = null;
+/**
+ * The ground's light ramp: the same four steps from shade to sun as every
+ * toon material's (models.ts), but blended rather than stepped, so gentle
+ * hills take soft light and shade across them instead of one flat step.
+ */
+export function groundRamp(): THREE.DataTexture {
+  if (!ramp) {
+    const steps = ["#9496b4", "#bdbed3", "#e3e3ee", "#ffffff"].map((c) => new THREE.Color().setStyle(c, THREE.NoColorSpace));
+    const data = new Uint8Array(steps.length * 4);
+    steps.forEach((c, i) => data.set([Math.round(c.r * 255), Math.round(c.g * 255), Math.round(c.b * 255), 255], i * 4));
+    ramp = new THREE.DataTexture(data, steps.length, 1, THREE.RGBAFormat);
+    ramp.magFilter = ramp.minFilter = THREE.LinearFilter;
+    ramp.generateMipmaps = false;
+    ramp.colorSpace = THREE.NoColorSpace;
+    ramp.needsUpdate = true;
+  }
+  return ramp;
+}
+
 let shared: THREE.DataTexture | null = null;
 /** The one noise texture every island's ground shares, made on first use. */
 function noiseTexture(aniso: number): THREE.DataTexture {

@@ -190,6 +190,7 @@ const AO_CAP = 3;
  * lower than what's around it sees less sky: the near look (a meter or so)
  * darkens the feet of rocks, walls and trunks and the ground under trees,
  * the far one (several meters) creases, hollows and the feet of cliffs.
+ * Round anything tall a wider, softer pool: the shade a tree sits in.
  * Slopes and ridges stay open.
  */
 export function skyOpen(h: Float32Array, g: Float32Array, nx: number, nz: number, texel: number): Float32Array {
@@ -198,11 +199,16 @@ export function skyOpen(h: Float32Array, g: Float32Array, nx: number, nz: number
   for (let k = 0; k < n; k++) capped[k] = Math.max(g[k], Math.min(h[k], g[k] + AO_CAP));
   const near = blurTwice(capped.slice(), nx, nz, Math.max(1, Math.round(0.6 / texel)));
   const far = blurTwice(capped, nx, nz, Math.max(1, Math.round(2.4 / texel)));
+  // Under and round anything tall (a tree's crown, a wall), a soft pool where the canopy hides much of the sky.
+  const tall = new Float32Array(n);
+  for (let k = 0; k < n; k++) tall[k] = h[k] - g[k] > 1.8 ? 1 : 0;
+  const pool = blurTwice(tall, nx, nz, Math.max(1, Math.round(1.9 / texel)));
   const out = new Float32Array(n);
   for (let k = 0; k < n; k++) {
     const a = Math.min(1, Math.max(0, (near[k] - g[k]) / 1.2));
     const b = Math.min(1, Math.max(0, (far[k] - g[k]) / 3));
-    out[k] = Math.max(0.32, 1 - 0.5 * a - 0.32 * b);
+    // Deep enough under a crown and round a trunk's foot that trees sit in pools of their own shade.
+    out[k] = Math.max(0.2, 1 - 0.6 * a - 0.36 * b - 0.42 * pool[k]);
   }
   return out;
 }
@@ -609,6 +615,8 @@ export function bakedGround(mat: THREE.Material, bake: Bake): void {
 	fcSun = fcShade.r;
 #endif
 fcAO = fcShade.g;
+// Ground in a shadow loses some of the sky's fill too (the thing casting it hides that as well), so shadows read deep and crisp.
+fcAO *= 0.6 + 0.4 * fcShade.r;
 #include <lights_fragment_begin>`,
       );
   };
