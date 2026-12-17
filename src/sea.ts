@@ -29,6 +29,8 @@ export const DEEP = 3;
 export const FAR_DEEP = 8;
 /** Meters of dry ground over the waterline the depth image keeps, so the shoreline falls exactly where the ground meets the water. */
 export const SHORE_UP = 1;
+/** How far out from the waterline (m) the depth image keeps the distance across the water, for the shore's foam. */
+export const SHORE_FAR = 24;
 /** The swell only rolls this far out past the island's edge, fading in over SWELL_FADE meters. */
 export const SWELL_FADE = 40;
 
@@ -61,8 +63,65 @@ export interface SeaDepth {
 }
 
 /**
- * Bake the water's depth round the island into a small image (see depthCode), `size` samples across and as many
- * along as keep them about square (up to twice as many).
+ * How far each sample of a grid of water depths (m, below zero over dry ground) lies from the waterline, across the
+ * water (m; 0 on dry ground, Infinity with no shore in reach). `dx` and `dz` are the grid's spacing. The shoreline is
+ * placed between two samples where the depth crosses zero, then the distance spreads out over the water.
+ */
+export function shoreDistance(depth: Float32Array, cols: number, rows: number, dx: number, dz: number): Float32Array {
+  const d = new Float32Array(cols * rows).fill(Infinity);
+  for (let k = 0; k < d.length; k++) if (depth[k] <= 0) d[k] = 0;
+  // Next to the shore: where between this sample and a dry neighbor the water runs out.
+  for (let j = 0; j < rows; j++) {
+    for (let i = 0; i < cols; i++) {
+      const k = j * cols + i;
+      const a = depth[k];
+      if (a <= 0) continue;
+      const near = (n: number, step: number) => {
+        const b = depth[n];
+        if (b <= 0) d[k] = Math.min(d[k], (a / (a - b)) * step);
+      };
+      if (i > 0) near(k - 1, dx);
+      if (i < cols - 1) near(k + 1, dx);
+      if (j > 0) near(k - cols, dz);
+      if (j < rows - 1) near(k + cols, dz);
+    }
+  }
+  // Two sweeps, each way across the grid, carry the distance out over the water.
+  const diag = Math.hypot(dx, dz);
+  const pass = (k: number, n: number, step: number) => {
+    if (d[n] + step < d[k]) d[k] = d[n] + step;
+  };
+  for (let j = 0; j < rows; j++) {
+    for (let i = 0; i < cols; i++) {
+      const k = j * cols + i;
+      if (d[k] === 0) continue;
+      if (i > 0) pass(k, k - 1, dx);
+      if (j > 0) {
+        pass(k, k - cols, dz);
+        if (i > 0) pass(k, k - cols - 1, diag);
+        if (i < cols - 1) pass(k, k - cols + 1, diag);
+      }
+    }
+  }
+  for (let j = rows - 1; j >= 0; j--) {
+    for (let i = cols - 1; i >= 0; i--) {
+      const k = j * cols + i;
+      if (d[k] === 0) continue;
+      if (i < cols - 1) pass(k, k + 1, dx);
+      if (j < rows - 1) {
+        pass(k, k + cols, dz);
+        if (i < cols - 1) pass(k, k + cols + 1, diag);
+        if (i > 0) pass(k, k + cols - 1, diag);
+      }
+    }
+  }
+  return d;
+}
+
+/**
+ * Bake the water's depth round the island into a small image, `size` samples across and as many along as keep them
+ * about square (up to twice as many): red is the depth (see depthCode), green how far the water there lies from the
+ * shore (0 to SHORE_FAR meters), so the foam can keep its width in meters however gently the beach slopes.
  */
 export function bakeDepth(ground: (x: number, z: number) => number, water: number, halfX: number, halfZ: number, size = 256): SeaDepth {
   const margin = 40;
@@ -73,15 +132,19 @@ export function bakeDepth(ground: (x: number, z: number) => number, water: numbe
   const cols = size;
   const rows = Math.max(4, Math.min(size * 2, Math.round((size * l) / w / 4) * 4));
   const data = new Uint8Array(cols * rows * 4);
+  const depth = new Float32Array(cols * rows);
   for (let j = 0; j < rows; j++) {
     for (let i = 0; i < cols; i++) {
       const x = x0 + ((i + 0.5) / cols) * w;
       const z = z0 + ((j + 0.5) / rows) * l;
-      const k = (j * cols + i) * 4;
-      data[k] = Math.round(depthCode(ground(x, z), water) * 255);
-      data[k + 3] = 255;
+      const k = j * cols + i;
+      depth[k] = water - ground(x, z);
+      data[k * 4] = Math.round(depthCode(water - depth[k], water) * 255);
+      data[k * 4 + 3] = 255;
     }
   }
+  const shore = shoreDistance(depth, cols, rows, w / cols, l / rows);
+  for (let k = 0; k < shore.length; k++) data[k * 4 + 1] = Math.round(Math.min(1, shore[k] / SHORE_FAR) * 255);
   const texture = new THREE.DataTexture(data, cols, rows, THREE.RGBAFormat);
   texture.magFilter = THREE.LinearFilter;
   texture.minFilter = THREE.LinearFilter;
@@ -256,6 +319,7 @@ export function seaMaterial(mat: THREE.MeshToonMaterial | THREE.MeshStandardMate
     uSeaSwell: { value: look.swell },
     uSeaCaps: { value: look.caps },
     uSeaWaves: { value: rich ? waveTexture() : null },
+    uSeaLace: { value: rich ? causticTexture() : null },
     uSeaSun: { value: SUN_DIR.clone() },
     uSeaSunCol: { value: look.sun?.clone() ?? new THREE.Color(2.5, 2.4, 2.25) },
     uSeaSky: { value: new THREE.Color(look.sky ?? "#d9f1ff") },
@@ -329,6 +393,7 @@ vec3 seaSkyAlong( vec3 r ) {
 }
 #ifdef SEA_RICH
 uniform sampler2D uSeaWaves;
+uniform sampler2D uSeaLace;
 uniform vec3 uSeaSun;
 uniform vec3 uSeaSunCol;
 // The three sizes of wave here: slope in rg, height in a.
@@ -342,7 +407,10 @@ vec4 seaW3;
         /* glsl */ `#include <color_fragment>
 	{
 		// Meters of water here (below zero over dry ground), and how deep that reads.
-		float seaDm = texture2D( uSeaDepth, ( vSeaW.xz - uSeaBox.xy ) / uSeaBox.zw ).r * ${span} - ${SHORE_UP.toFixed(1)};
+		vec2 seaBake = texture2D( uSeaDepth, ( vSeaW.xz - uSeaBox.xy ) / uSeaBox.zw ).rg;
+		float seaDm = seaBake.r * ${span} - ${SHORE_UP.toFixed(1)};
+		// Meters across the water from the waterline.
+		float seaShore = seaBake.g * ${SHORE_FAR.toFixed(1)};
 		float seaD = clamp( seaDm / ${DEEP.toFixed(1)}, 0.0, 1.0 );
 		float seaFar = smoothstep( ${DEEP.toFixed(1)}, ${FAR_DEEP.toFixed(1)}, seaDm );
 #ifdef SEA_RICH
@@ -351,11 +419,14 @@ vec4 seaW3;
 		seaW3 = texture2D( uSeaWaves, mat2( 0.6, 0.8, -0.8, 0.6 ) * vSeaW.xz * 0.034 + vec2( 0.0045, -0.0032 ) * uSeaTime );
 		float seaN1 = seaW1.a;
 		float seaN2 = seaW2.a;
-		float seaClear = 0.12;
+		float seaClear = 0.16;
+		// A web of foam strands drifting on the shallows.
+		float seaWeb = texture2D( uSeaLace, vSeaW.xz * 0.17 + vec2( 0.011, -0.007 ) * uSeaTime ).r;
 #else
 		float seaN1 = 0.5 + 0.25 * ( sin( vSeaW.x * 0.35 + uSeaTime * 0.6 ) + sin( vSeaW.z * 0.27 - uSeaTime * 0.4 ) );
 		float seaN2 = 0.5 + 0.5 * sin( vSeaW.x * 0.9 - vSeaW.z * 0.7 + uSeaTime * 0.5 );
 		float seaClear = 0.32;
+		float seaWeb = smoothstep( 0.45, 0.8, seaN2 * 0.6 + seaN1 * 0.4 );
 #endif
 		// Glass-clear over the sand, turquoise over the drop, the deep colour past it, darker still far out.
 		vec3 seaShallow = diffuseColor.rgb;
@@ -363,13 +434,26 @@ vec4 seaW3;
 		seaCol = mix( seaCol, uSeaDeep * vec3( 0.86, 0.95, 0.93 ), smoothstep( 0.35, 1.0, seaD ) );
 		// Deep water swallows the light: darker, and toward teal rather than a bright blue.
 		seaCol = mix( seaCol, uSeaDeep * vec3( 0.42, 0.68, 0.7 ), seaFar * 0.85 );
+#ifdef SEA_RICH
+		// Light through the waves: their tops glow a lighter, greener teal over darker troughs.
+		float seaRise = seaW3.a * 0.6 + seaW1.a * 0.4;
+		seaCol *= mix( 0.84, 1.16, seaRise );
+		seaCol = mix( seaCol, seaCol * vec3( 0.86, 1.12, 1.0 ), smoothstep( 0.55, 0.9, seaRise ) * seaD );
+#endif
 		float seaA = mix( seaClear, 1.0, smoothstep( 0.0, 0.8, seaD ) );
-		// Foam: a lacy line where the water meets the sand, lines lapping in, whitecaps far out.
-		float seaEdge = 1.0 - smoothstep( 0.0, 0.08 + 0.14 * seaN1, seaDm );
-		float seaRoll = sin( seaDm * 6.0 + uSeaTime * 1.7 + ( seaN1 - 0.5 ) * 2.5 );
-		float seaLap = smoothstep( 0.55, 0.95, seaRoll ) * ( 1.0 - smoothstep( 0.15, 1.1, seaDm ) ) * smoothstep( 0.35, 0.7, seaN2 );
+		// Foam, measured in meters from the waterline so it keeps its width however gently the beach slopes: a thin
+		// bright line where the water meets the sand, a little lace trailing behind it, thin lines rolling in parallel
+		// to the shore, and whitecaps far out.
+		// The surf: a band of foam rolling in to the sand, surging wider and back with the swash (in time with the
+		// run-up on the sand, see wetGround), solid at the waterline and breaking into cells toward its sharp outer edge.
+		float seaPh = uSeaTime * 0.8 + vSeaW.x * 0.11 + vSeaW.z * 0.07;
+		float seaBand = ( 0.45 + 0.45 * seaN1 ) * ( 0.75 + 0.35 * max( 0.0, sin( seaPh ) ) );
+		float seaEdge = ( 1.0 - smoothstep( seaBand - 0.07, seaBand, seaShore ) ) * smoothstep( 0.15, 0.45, seaWeb + 0.75 * ( 1.0 - seaShore / seaBand ) ) * ( 1.0 - smoothstep( 0.15, 0.6, seaDm ) );
+		float seaLace = ( 1.0 - smoothstep( seaBand, seaBand + 0.5 + 0.6 * seaN2, seaShore ) ) * smoothstep( 0.35, 0.75, seaWeb ) * smoothstep( 0.2, 0.6, seaN2 + 0.25 * seaN1 ) * ( 1.0 - smoothstep( 0.1, 0.6, seaDm ) );
+		float seaRoll = sin( seaShore * 1.1 + uSeaTime * 1.6 + ( seaN1 - 0.5 ) * 2.0 );
+		float seaLap = smoothstep( 0.9, 0.99, seaRoll ) * ( 1.0 - smoothstep( 2.0, 9.0, seaShore ) ) * ( 1.0 - smoothstep( 0.3, 1.4, seaDm ) ) * ( 0.3 + 0.7 * seaWeb );
 		float seaCap = vSeaCrest * smoothstep( 0.35, 0.65, seaN1 );
-		seaFoamK = clamp( max( seaEdge, seaLap * 0.75 ) + seaCap, 0.0, 1.0 );
+		seaFoamK = clamp( max( seaEdge, max( seaLace * 0.6, seaLap * 0.7 ) ) + seaCap, 0.0, 1.0 );
 		diffuseColor.rgb = mix( seaCol, uSeaFoam, seaFoamK );
 		diffuseColor.a = mix( seaA, 1.0, seaFoamK * 0.95 );
 	}`,
@@ -382,7 +466,7 @@ vec4 seaW3;
 		// The waves tip the swell's own normal, less far off (where they'd only shimmer) and under foam.
 		vec3 seaNW = seaOnGlobe( ( vec4( normal, 0.0 ) * viewMatrix ).xyz );
 		vec2 seaS = ( seaW1.rg * 2.0 - 1.0 ) * 0.55 + ( ( seaW2.rg * 2.0 - 1.0 ) * mat2( 0.8, -0.6, 0.6, 0.8 ) ) * 0.4;
-		float seaK = mix( 1.0, 0.3, smoothstep( 12.0, 160.0, length( vViewPosition ) ) ) * ( 1.0 - 0.8 * seaFoamK );
+		float seaK = mix( 1.0, 0.2, smoothstep( 10.0, 90.0, length( vViewPosition ) ) ) * ( 1.0 - 0.8 * seaFoamK );
 		// Long, low waves under the ripples, so the open water has shape all the way out.
 		vec2 seaBig = ( ( seaW3.rg * 2.0 - 1.0 ) * mat2( 0.6, 0.8, -0.8, 0.6 ) ) * 0.32;
 		seaNW = normalize( seaNW - vec3( seaS.x + seaBig.x, 0.0, seaS.y + seaBig.y ) * seaK - vec3( seaBig.x, 0.0, seaBig.y ) * ( 1.0 - seaK ) );
@@ -414,7 +498,10 @@ vec4 seaW3;
 #endif
 		float seaAO = seaAB + ( 1.0 - seaAB ) * seaF;
 		vec3 seaOut = seaBody * seaAB * ( 1.0 - seaF ) + seaSky * seaF + seaGlint;
-		gl_FragColor = vec4( seaOut / max( seaAO, 0.001 ), seaAO );
+		vec3 seaC = seaOut / max( seaAO, 0.001 );
+		// Foam stays just under the glow's threshold (see look.ts), so its lines stay crisp instead of haloing.
+		seaC = mix( seaC, min( seaC, vec3( 0.96 ) ), seaFoamK );
+		gl_FragColor = vec4( seaC, seaAO );
 	}
 #else
 	{
@@ -450,8 +537,9 @@ export interface GroundUniforms {
  * Wet sand above the waterline that comes and goes with the lapping, and a wet sheen in rain. With `sun` (the sun's
  * linear light, High), the sun's light also ripples over the sea floor under the shallows.
  */
-export function wetGround(mat: THREE.MeshToonMaterial, wet: number, sun: THREE.Color | null = null): GroundUniforms {
+export function wetGround(mat: THREE.MeshToonMaterial, wet: number, sun: THREE.Color | null = null, water: string | null = null): GroundUniforms {
   const u = {
+    uGWater: { value: new THREE.Color(water ?? "#5fd3d6") },
     uGTime: { value: 0 },
     uGWet: { value: wet },
     uGSun: { value: SUN_DIR.clone() },
@@ -459,6 +547,7 @@ export function wetGround(mat: THREE.MeshToonMaterial, wet: number, sun: THREE.C
     uGCaustic: { value: sun ? causticTexture() : null },
   };
   if (sun) mat.defines = { ...(mat.defines ?? {}), G_CAUSTICS: "" };
+  if (water) mat.defines = { ...(mat.defines ?? {}), G_WATER: "" };
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, u);
     shader.vertexShader = shader.vertexShader
@@ -467,7 +556,7 @@ export function wetGround(mat: THREE.MeshToonMaterial, wet: number, sun: THREE.C
     shader.fragmentShader = shader.fragmentShader
       .replace(
         "#include <common>",
-        "#include <common>\nvarying vec3 vGWorld;\nuniform float uGTime;\nuniform float uGWet;\nuniform vec3 uGSun;\n#ifdef G_CAUSTICS\nuniform vec3 uGSunCol;\nuniform sampler2D uGCaustic;\n#endif",
+        "#include <common>\nvarying vec3 vGWorld;\nuniform float uGTime;\nuniform float uGWet;\nuniform vec3 uGSun;\nuniform vec3 uGWater;\n#ifdef G_CAUSTICS\nuniform vec3 uGSunCol;\nuniform sampler2D uGCaustic;\n#endif",
       )
       .replace(
         "#include <color_fragment>",
@@ -475,7 +564,30 @@ export function wetGround(mat: THREE.MeshToonMaterial, wet: number, sun: THREE.C
 	float gLap = 0.18 + 0.12 * sin( uGTime * 0.9 + vGWorld.x * 0.13 + vGWorld.z * 0.09 );
 	float gShore = ( 1.0 - smoothstep( gLap, gLap + 0.25, vGWorld.y ) ) * smoothstep( -0.45, -0.05, vGWorld.y );
 	float gWet = max( gShore, uGWet * 0.7 );
-	diffuseColor.rgb *= 1.0 - 0.26 * gWet;`,
+	float gSheen = 0.0;
+	diffuseColor.rgb *= 1.0 - 0.26 * gWet;
+	{
+		// The swash: a thin sheet of water running up the sand and back with each wave (in time with the surf's band in
+		// the sea's shader), with foam along its leading edge.
+		float gRun = 0.03 + 0.13 * max( 0.0, sin( uGTime * 0.8 + vGWorld.x * 0.11 + vGWorld.z * 0.07 ) );
+		float gSheet = ( 1.0 - smoothstep( gRun - 0.015, gRun, vGWorld.y ) ) * step( -0.02, vGWorld.y );
+#ifdef G_CAUSTICS
+		float gCell = texture2D( uGCaustic, vGWorld.xz * 0.17 + vec2( 0.011, -0.007 ) * uGTime ).r;
+#else
+		float gCell = 0.5 + 0.5 * sin( vGWorld.x * 2.1 + sin( vGWorld.z * 1.7 ) * 1.3 );
+#endif
+		float gFront = ( 1.0 - smoothstep( 0.0, 0.03, abs( vGWorld.y - gRun + 0.02 ) ) ) * smoothstep( 0.1, 0.5, gCell + 0.35 ) * step( 0.0, vGWorld.y );
+		diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * 0.92 * ( 0.85 + 0.15 * uGWater ), gSheet * 0.5 );
+		diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.85 ), gFront * 0.85 );
+		gSheen = gSheet;
+	}
+#ifdef G_WATER
+	{
+		// Seen through the water, the sea floor takes on its colour and darkens the deeper it lies.
+		float gA = smoothstep( 0.0, 2.2, - vGWorld.y );
+		diffuseColor.rgb *= mix( vec3( 1.0 ), uGWater * 1.1, gA * 0.65 ) * ( 1.0 - 0.18 * gA );
+	}
+#endif`,
       )
       .replace(
         "#include <opaque_fragment>",
@@ -484,7 +596,7 @@ export function wetGround(mat: THREE.MeshToonMaterial, wet: number, sun: THREE.C
 		vec3 gS = normalize( ( viewMatrix * vec4( uGSun, 0.0 ) ).xyz );
 		vec3 gV = normalize( vViewPosition );
 		float gSpec = pow( max( dot( reflect( - gV, normal ), gS ), 0.0 ), 28.0 );
-		outgoingLight += vec3( 0.35 ) * gSpec * max( gShore * 0.5, uGWet );
+		outgoingLight += vec3( 0.35 ) * gSpec * max( max( gShore * 0.5, gSheen ), uGWet );
 	}
 #ifdef G_CAUSTICS
 	{
@@ -500,7 +612,7 @@ export function wetGround(mat: THREE.MeshToonMaterial, wet: number, sun: THREE.C
 	#include <opaque_fragment>`,
       );
   };
-  mat.customProgramCacheKey = () => (sun ? "wetground-caustics" : "wetground");
+  mat.customProgramCacheKey = () => `wetground${sun ? "-caustics" : ""}${water ? "-tint" : ""}`;
   mat.needsUpdate = true;
   return { time: u.uGTime, wet: u.uGWet };
 }
