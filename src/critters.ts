@@ -13,6 +13,7 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { RAMP } from "./models";
 import { type Blob, blobOf, contactShade, INK_FAR, INK_NEAR, PLUSH_LIGHTS } from "./plush";
+import { sculpt, SCULPT_BLEND, SCULPT_BLEND_HEAD, SCULPT_CELL, SCULPT_MIN_RADIUS, type SculptPart } from "./sculpt";
 
 export interface AnimalRig {
   root: THREE.Group;
@@ -388,7 +389,8 @@ function makeAnimal(id: string, team: string): AnimalRig {
       head.add(ball("#f2b33d", 0.82, 0.76, 0.72, 0, 0, 0.16));
       head.add(ball("#ffe3a3", 0.46, 0.32, 0.32, 0, -0.15, 0.48));
       head.add(ball("#7a3d2a", 0.17, 0.12, 0.1, 0, -0.06, 0.63, false));
-      for (const s of [-1, 1]) head.add(ball("#f2b33d", 0.24, 0.24, 0.14, s * 0.33, 0.34, 0.12));
+      // Round ears standing in front of the mane, so the head's outline reads.
+      for (const s of [-1, 1]) head.add(ball("#f2b33d", 0.26, 0.26, 0.16, s * 0.34, 0.35, 0.25));
       eyes(head, 0.18, 0.1, 0.46);
       blush(head, 0.3, -0.1, 0.44);
       scarf(body, team, 1.72, 0.0, 0.88, 0.78);
@@ -1299,7 +1301,7 @@ function bakeWhole(root: THREE.Object3D, body: THREE.Object3D): THREE.BufferGeom
     // index and no colors; give them the same layout as the baked ones, in
     // their own material's color, or the merge fails and the far animal vanishes.
     let g = mesh.geometry.clone().applyMatrix4(at);
-    if (g.index) g = g.toNonIndexed();
+    if (!g.index) indexed(g);
     for (const name of Object.keys(g.attributes)) if (name !== "position" && name !== "normal" && name !== "color") g.deleteAttribute(name);
     if (!g.attributes.color) {
       const mat = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshBasicMaterial;
@@ -1409,7 +1411,7 @@ function bake(group: THREE.Group, keep: Set<THREE.Object3D>, furFor: string | nu
   /** The same parts without their outlines, for the crowd shape (see bakeWhole). */
   const plain: THREE.BufferGeometry[] = [];
   const color = new THREE.Color();
-  const own = group.children.filter((c) => {
+  let own = group.children.filter((c) => {
     const mesh = c as THREE.Mesh;
     return mesh.isMesh && !keep.has(mesh) && !mesh.userData.keep && mesh.userData.color !== undefined;
   }) as THREE.Mesh[];
@@ -1418,6 +1420,26 @@ function bake(group: THREE.Group, keep: Set<THREE.Object3D>, furFor: string | nu
   const pelt: THREE.BufferGeometry[] = [];
   group.updateMatrixWorld(true);
   const toBody = plush ? new THREE.Matrix4().multiplyMatrices(plush.toBody, group.matrixWorld) : null;
+  // The animal's own soft balls and capsules here, joined into one sculpted skin (see sculpt.ts): the rest of the
+  // parts (eyes, noses, trim, garments, its ride, anything too thin to mesh) stay as they are.
+  const joined = plush && toBody ? own.filter(sculptable) : [];
+  if (plush && toBody && joined.length >= 2) {
+    // A head keeps its clumps and features distinct (a tight fillet); a body melts its limbs in (a wide one).
+    const geo = skinOf(joined, toBody, face ? SCULPT_BLEND_HEAD : SCULPT_BLEND);
+    plain.push(geo);
+    const soft = geo.attributes.aSoft as THREE.BufferAttribute;
+    let furry = 0;
+    for (let i = 0; i < soft.count; i++) furry += soft.getX(i) >= 0.95 ? 1 : 0;
+    if (furFor !== null && furry > soft.count / 2) pelt.push(geo);
+    const near = inked(geo.clone(), 0);
+    if (face) faceMorphs(near, undefined);
+    parts.push(near);
+    const line = inked(shell(geo, null), 1);
+    if (face) faceMorphs(line, undefined);
+    parts.push(line);
+    for (const m of joined) group.remove(m);
+    own = own.filter((m) => !joined.includes(m));
+  }
   for (const mesh of own) {
     mesh.updateMatrix();
     const g = mesh.geometry.clone().applyMatrix4(mesh.matrix);
@@ -1426,7 +1448,7 @@ function bake(group: THREE.Group, keep: Set<THREE.Object3D>, furFor: string | nu
     // The shade of the other parts, worked out on the shared corners before they're split per face.
     const self = plush?.blobs.get(mesh);
     plushed(g, soft, plush && toBody ? contactShade(g, toBody, self ? plush.all.filter((b) => b !== self) : plush.all) : null);
-    const geo = g.index ? g.toNonIndexed() : g;
+    const geo = g.index ? g : indexed(g);
     color.set(mesh.userData.color as string);
     paint(geo, color);
     plain.push(geo);
@@ -1527,6 +1549,7 @@ function furCoat(pelt: THREE.BufferGeometry[]): THREE.Mesh | null {
   const skin = mergeGeometries(pelt.map((g) => {
     const c = new THREE.BufferGeometry();
     for (const name of ["position", "normal", "color", "aOcc"]) c.setAttribute(name, g.attributes[name]);
+    c.setIndex(g.index);
     return c;
   }));
   if (!skin) return null;
@@ -1591,32 +1614,119 @@ function inkFor(color: THREE.Color): THREE.Color {
   return new THREE.Color().copy(color).multiplyScalar(0.3).lerp(INK, 0.35);
 }
 
-/** The inside out ink shell around a part of `color`. */
-function shell(geo: THREE.BufferGeometry, color: THREE.Color): THREE.BufferGeometry {
+/** Whether a part joins its group's sculpted skin: a soft, outlined ball or capsule of the animal, thick enough to mesh. */
+function sculptable(mesh: THREE.Mesh): boolean {
+  const ud = mesh.userData;
+  const soft = plush?.soft.get(mesh) ?? 0;
+  // Not eyes, glossy bits, the ride, or garments (knits keep their own seams).
+  if (!ud.ink || ud.eye || soft < 0.3 || soft === KNIT || typeof ud.soft === "number") return false;
+  if (mesh.geometry === sphereHi || mesh.geometry === sphereLo) {
+    // Big enough across to mesh, and not so thin it would break up (an ear can be a flat disc; a wing membrane can't).
+    const r = [mesh.scale.x / 2, mesh.scale.y / 2, mesh.scale.z / 2].sort((a, b) => a - b);
+    return r[2] >= SCULPT_MIN_RADIUS && r[0] >= SCULPT_MIN_RADIUS * 0.6;
+  }
+  if (mesh.geometry instanceof THREE.CapsuleGeometry) return mesh.geometry.parameters.radius >= SCULPT_MIN_RADIUS;
+  return false;
+}
+
+/**
+ * The sculpted skin of `joined` (in their group's space): one surface,
+ * colored and softened per vertex, shaded in its own creases and by the
+ * animal's other parts.
+ */
+function skinOf(joined: THREE.Mesh[], toBody: THREE.Matrix4, blend: number): THREE.BufferGeometry {
+  // The same kind for the other team has the same skin (team colors are never part of it): sculpt it once.
+  const key = `${blend}|${[...toBody.elements].map((e) => e.toFixed(4)).join(",")}|${joined
+    .map((m) => `${m.userData.color}:${plush?.soft.get(m)}:${[...m.matrix.elements].map((e) => e.toFixed(4)).join(",")}:${m.geometry.uuid}`)
+    .join(";")}`;
+  const kept = skins.get(key);
+  if (kept) return kept.clone();
+  const geo = sculptSkin(joined, toBody, blend);
+  skins.set(key, geo);
+  return geo.clone();
+}
+
+/** Sculpted skins already made, by their parts (see skinOf). */
+const skins = new Map<string, THREE.BufferGeometry>();
+
+function sculptSkin(joined: THREE.Mesh[], toBody: THREE.Matrix4, blend: number): THREE.BufferGeometry {
+  const one = new THREE.Vector3(1, 1, 1);
+  const spec: SculptPart[] = joined.map((m) => {
+    const capsule = m.geometry instanceof THREE.CapsuleGeometry;
+    const prm = capsule ? (m.geometry as THREE.CapsuleGeometry).parameters : null;
+    return {
+      matrix: new THREE.Matrix4().compose(m.position, m.quaternion, one),
+      radii: prm ? new THREE.Vector3(prm.radius, prm.height, prm.radius) : m.scale.clone().multiplyScalar(0.5),
+      capsule,
+      color: new THREE.Color(m.userData.color as string),
+      soft: plush?.soft.get(m) ?? 0,
+    };
+  });
+  const out = sculpt(spec, SCULPT_CELL, blend);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(out.position, 3));
+  geo.setAttribute("normal", new THREE.BufferAttribute(out.normal, 3));
+  geo.setIndex(new THREE.BufferAttribute(out.index, 1));
+  // The ride, eyes and trim shade it too, as the parts shade each other (the sculpt's own creases are in out.occ),
+  // worked out once per shared corner.
+  const mine = new Set(joined.map((m) => plush?.blobs.get(m)));
+  const others = contactShade(geo, toBody, (plush?.all ?? []).filter((b) => !mine.has(b)));
+  for (let i = 0; i < others.length; i++) others[i] = Math.min(others[i], out.occ[i]);
+  geo.setAttribute("aSoft", new THREE.BufferAttribute(out.soft, 1));
+  geo.setAttribute("aOcc", new THREE.BufferAttribute(others, 1));
+  geo.setAttribute("color", new THREE.BufferAttribute(out.color, 3));
+  return geo;
+}
+
+/**
+ * The inside out ink shell around a part of `color` (or of each vertex's own
+ * color, when null): its corners pushed out along their normals, its normals
+ * turned inward (so it stays dark from every side), and each triangle wound
+ * the other way round.
+ */
+function shell(geo: THREE.BufferGeometry, color: THREE.Color | null): THREE.BufferGeometry {
   const pos = geo.attributes.position as THREE.BufferAttribute;
   const nor = geo.attributes.normal as THREE.BufferAttribute;
   const n = pos.count;
   const p = new Float32Array(n * 3);
   const q = new Float32Array(n * 3);
-  for (let i = 0; i < n; i += 3) {
-    // Swap two corners of each triangle to turn it inside out.
-    for (let k = 0; k < 3; k++) {
-      const src = i + (k === 0 ? 0 : k === 1 ? 2 : 1);
-      const dst = (i + k) * 3;
-      p[dst] = pos.getX(src) + nor.getX(src) * OUTLINE;
-      p[dst + 1] = pos.getY(src) + nor.getY(src) * OUTLINE;
-      p[dst + 2] = pos.getZ(src) + nor.getZ(src) * OUTLINE;
-      // Normals point inward, so the shell stays dark from every side.
-      q[dst] = -nor.getX(src);
-      q[dst + 1] = -nor.getY(src);
-      q[dst + 2] = -nor.getZ(src);
-    }
+  for (let i = 0; i < n; i++) {
+    p[i * 3] = pos.getX(i) + nor.getX(i) * OUTLINE;
+    p[i * 3 + 1] = pos.getY(i) + nor.getY(i) * OUTLINE;
+    p[i * 3 + 2] = pos.getZ(i) + nor.getZ(i) * OUTLINE;
+    q[i * 3] = -nor.getX(i);
+    q[i * 3 + 1] = -nor.getY(i);
+    q[i * 3 + 2] = -nor.getZ(i);
+  }
+  const index = geo.index;
+  const tri = new Uint32Array(index ? index.count : n);
+  for (let t = 0; t < tri.length; t += 3) {
+    tri[t] = index ? index.getX(t) : t;
+    tri[t + 1] = index ? index.getX(t + 2) : t + 2;
+    tri[t + 2] = index ? index.getX(t + 1) : t + 1;
   }
   const out = new THREE.BufferGeometry();
   out.setAttribute("position", new THREE.BufferAttribute(p, 3));
   out.setAttribute("normal", new THREE.BufferAttribute(q, 3));
+  out.setIndex(new THREE.BufferAttribute(tri, 1));
   plushed(out, (geo.attributes.aSoft as THREE.BufferAttribute | undefined)?.getX(0) ?? 0, null);
-  return paint(out, inkFor(color));
+  if (color) return paint(out, inkFor(color));
+  // Each corner's own color, deepened.
+  const src = geo.attributes.color as THREE.BufferAttribute;
+  const ink = new Float32Array(n * 3);
+  const c = new THREE.Color();
+  for (let i = 0; i < n; i++) inkFor(c.fromBufferAttribute(src, i)).toArray(ink, i * 3);
+  out.setAttribute("color", new THREE.BufferAttribute(ink, 3));
+  return out;
+}
+
+/** Give an unindexed shape an index (each corner its own), so it merges with the indexed parts. */
+function indexed(geo: THREE.BufferGeometry): THREE.BufferGeometry {
+  const n = geo.attributes.position.count;
+  const tri = new Uint32Array(n);
+  for (let i = 0; i < n; i++) tri[i] = i;
+  geo.setIndex(new THREE.BufferAttribute(tri, 1));
+  return geo;
 }
 
 /** Give a part its softness (aSoft) and contact shade (aOcc, all open when null) for the plush light. */
