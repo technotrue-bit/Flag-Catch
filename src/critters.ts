@@ -359,21 +359,32 @@ function makeAnimal(id: string, team: string): AnimalRig {
       add(ball("#fff4c2", 0.28, 0.24, 0.12, 0, 0.72, 0.98));
       add(limb(TIRE, 0.06, [0, 0.85, 0.75], [0, 1.3, 0.7]));
       add(limb(TIRE, 0.06, [-0.45, 1.3, 0.7], [0.45, 1.3, 0.7]));
-      add(ball("#f2b33d", 0.95, 0.95, 0.85, 0, 1.38, -0.15));
-      add(ball("#ffe3a3", 0.6, 0.6, 0.3, 0, 1.32, 0.22));
+      // The lion: a round, chubby body and belly; short fat arms, each a shoulder, a thick upper arm and a forearm
+      // that narrows to the wrist, ending in a padded paw wrapped round the grip with three plump fingers curled over
+      // the bar; stubby legs with feet; a tufted tail.
+      add(ball("#f2b33d", 1.02, 1.0, 0.9, 0, 1.4, -0.15));
+      add(ball("#ffe3a3", 0.68, 0.66, 0.34, 0, 1.33, 0.22));
       for (const s of [-1, 1]) {
-        add(limb("#f2b33d", 0.13, [s * 0.38, 1.55, 0], [s * 0.42, 1.32, 0.66]));
-        add(ball("#ffe3a3", 0.22, 0.2, 0.22, s * 0.42, 1.32, 0.7));
-        add(limb("#f2b33d", 0.15, [s * 0.3, 1.05, 0], [s * 0.5, 0.95, 0.35]));
+        add(ball("#f2b33d", 0.38, 0.38, 0.38, s * 0.4, 1.6, -0.02));
+        add(limb("#f2b33d", 0.17, [s * 0.42, 1.58, 0], [s * 0.46, 1.4, 0.32]));
+        add(limb("#f2b33d", 0.13, [s * 0.46, 1.4, 0.32], [s * 0.45, 1.33, 0.6]));
+        add(ball("#ffe3a3", 0.3, 0.26, 0.3, s * 0.45, 1.31, 0.7));
+        for (let f = -1; f <= 1; f++) add(ball("#ffe3a3", 0.1, 0.1, 0.11, s * 0.45 + f * 0.085, 1.4, 0.8));
+        add(limb("#f2b33d", 0.17, [s * 0.3, 1.05, 0], [s * 0.5, 0.95, 0.35]));
+        add(ball("#ffe3a3", 0.26, 0.18, 0.3, s * 0.52, 0.9, 0.42));
       }
       add(limb("#f2b33d", 0.06, [0, 1.15, -0.55], [0, 1.55, -1.0]));
       add(ball("#b4622d", 0.26, 0.26, 0.26, 0, 1.6, -1.05));
       head.position.set(0, 2.0, 0.05);
-      head.add(ball("#b4622d", 1.2, 1.12, 0.8, 0, 0, -0.08));
-      for (let k = 0; k < 8; k++) {
-        const a = (k / 8) * Math.PI * 2;
-        head.add(ball("#a8562a", 0.42, 0.42, 0.42, Math.cos(a) * 0.55, Math.sin(a) * 0.5, -0.12));
+      // The mane: a full back, then a ring of fat, overlapping clumps in two shades, the lower ones curling forward
+      // round the cheeks, so it reads as one shaggy mass framing the face rather than a ring of balls.
+      head.add(ball("#b4622d", 1.36, 1.28, 0.84, 0, 0.02, -0.1));
+      for (let k = 0; k < 11; k++) {
+        const a = (k / 11) * Math.PI * 2 + Math.PI / 2;
+        const low = Math.sin(a) < -0.25;
+        head.add(ball(k % 2 ? "#a8562a" : "#b4622d", 0.54, 0.5, 0.48, Math.cos(a) * 0.6, Math.sin(a) * 0.56, low ? 0.04 : -0.08));
       }
+      for (const s of [-1, 1]) head.add(ball("#a8562a", 0.42, 0.38, 0.4, s * 0.4, -0.3, 0.22));
       head.add(ball("#f2b33d", 0.82, 0.76, 0.72, 0, 0, 0.16));
       head.add(ball("#ffe3a3", 0.46, 0.32, 0.32, 0, -0.15, 0.48));
       head.add(ball("#7a3d2a", 0.17, 0.12, 0.1, 0, -0.06, 0.63, false));
