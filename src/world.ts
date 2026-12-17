@@ -346,8 +346,15 @@ export function buildWorld(
   // by one, they read as a lawn dotted with lollipops. Round the edge of a clump some grow only as low bushes
   // (their trunks sunk out of sight). Each tree's own color is drawn from its own stream, so the flowers and rocks after keep theirs.
   const tintRng = mulberry32(13);
-  const bushSink = def.tree === "round" ? 1.45 : def.tree === "autumn" ? 2.6 : def.tree === "pine" ? 0.7 : 0;
-  const groves: Array<[number, number, number]> = [];
+  // On the leafy worlds dark evergreens grow among the world's own trees: whole clumps of them, and some alone,
+  // so no two stands look alike. The second species is kind 1 (see the batches below).
+  // High only: a second species is a few more draws a patch, which Normal keeps for the frame rate on phones.
+  const understory = look.level !== "high" ? null : def.tree === "round" ? "#245f44" : def.tree === "autumn" ? "#2c5238" : null;
+  const sinkOf = (style: string) => (style === "round" ? 1.45 : style === "autumn" ? 2.6 : style === "pine" ? 0.7 : 0);
+  /** Each tree's species: 0 the world's own, 1 the evergreens. Picked from a stream of its own, so the layout stays put. */
+  const kinds: number[] = [];
+  const kindRng = mulberry32(17);
+  const groves: Array<[number, number, number, number]> = [];
   const wantGroves = Math.max(8, Math.round(want / 4));
   for (let i = 0; i < wantGroves * 40 && groves.length < wantGroves; i++) {
     const x = (rng() - 0.5) * 2 * WORLD_HALF_X;
@@ -358,7 +365,7 @@ export function buildWorld(
     let rim = false;
     for (let k = 0; k < 8 && !rim; k++) rim = groundHeight(x + Math.cos(k * 0.785) * 13 * s, z + Math.sin(k * 0.785) * 13 * s) < 0.6;
     if (!rim && rng() < 0.6) continue;
-    groves.push([x, z, (1.8 + rng() * 1.8) * s]);
+    groves.push([x, z, (1.8 + rng() * 1.8) * s, understory && kindRng() < 0.4 ? 1 : 0]);
   }
   const placed: Array<[number, number, number]> = [];
   const tints: THREE.Color[] = [];
@@ -367,6 +374,7 @@ export function buildWorld(
     let x: number;
     let z: number;
     let edge = 0;
+    let kind = 0;
     if (groves.length && rng() < 0.55) {
       // Dealt round the groves in turn, so every grove fills, wherever it is.
       const g = groves[i % groves.length];
@@ -375,10 +383,13 @@ export function buildWorld(
       x = g[0] + Math.cos(a) * r * g[2];
       z = g[1] + Math.sin(a) * r * g[2];
       edge = r;
+      kind = g[3];
     } else {
       x = (rng() - 0.5) * 2 * WORLD_HALF_X;
       z = (rng() - 0.5) * 2 * WORLD_HALF_Z;
+      kind = understory && kindRng() < 0.25 ? 1 : 0;
     }
+    const bushSink = sinkOf(kind === 1 ? "pine" : def.tree);
     const h = groundHeight(x, z);
     if (h < 1.2 || onBridge(x, z)) continue;
     if (!clearOfStructures(x, z) || !clearOfSpawns(spawnKeep, x, z, 3.5)) continue;
@@ -394,10 +405,14 @@ export function buildWorld(
     q.setFromAxisAngle(up, rng() * Math.PI * 2);
     // A little taller or squatter than the next, so no two stand the same.
     const tall = scale * (0.88 + tintRng() * 0.26);
-    spots.push(new THREE.Matrix4().compose(new THREE.Vector3(x, h - 0.2 - (bush ? bushSink * tall : 0), z), q, new THREE.Vector3(scale, tall, scale)));
+    // Evergreens stand a little taller and slimmer than the round trees round them.
+    const slim = kind === 1 ? 0.86 : 1;
+    const up2 = kind === 1 ? tall * 1.18 : tall;
+    spots.push(new THREE.Matrix4().compose(new THREE.Vector3(x, h - 0.2 - (bush ? bushSink * up2 : 0), z), q, new THREE.Vector3(scale * slim, up2, scale * slim)));
+    kinds.push(kind);
     // Its own shade of the world's leaves: a touch lighter or darker, warmer or cooler; bushes a little deeper.
     const lum = (0.86 + tintRng() * 0.22) * (bush ? 0.96 : 1);
-    const hue = (tintRng() - 0.5) * hueSwing;
+    const hue = (tintRng() - 0.5) * (kind === 1 ? 0.08 : hueSwing);
     tints.push(new THREE.Color(lum * (1 + hue * 0.6), lum * (1 + hue * 0.15), lum * (1 - hue)));
   }
   const tmp = new THREE.Matrix4();
@@ -611,44 +626,53 @@ export function buildWorld(
   const solids: Array<{ meshes: THREE.InstancedMesh[]; x: number; z: number; top: number }> = [];
   const treeLeaf = xmas ? mixHex(P.leaf, xmas.frostTint, xmas.foliageFrost * 0.28) : P.leaf;
   const treeLeafLight = xmas ? mixHex(P.leafLight, xmas.frostTint, xmas.foliageFrost) : P.leafLight;
-  const parts = treeParts(def.tree, P.trunk, treeLeaf, treeLeafLight, holiday, xmas?.lightPalette);
   const treeTwinkles: Array<{ mat: THREE.MeshBasicMaterial; base: THREE.Color; phase: number }> = [];
-  const mats = parts.map((part, idx) => {
-    const isCanopy = idx > 0 && look.grass;
-    if (part.mat instanceof THREE.MeshBasicMaterial) owned.push(part.mat);
-    const solidMat = seeThrough(part.mat, false, isCanopy);
-    const ghostMat = seeThrough(part.mat, true, isCanopy);
-    if (xmas && part.mat instanceof THREE.MeshBasicMaterial) {
-      const base = part.mat.color.clone();
-      const phase = idx * 1.45;
-      treeTwinkles.push(
-        { mat: solidMat as THREE.MeshBasicMaterial, base, phase },
-        { mat: ghostMat as THREE.MeshBasicMaterial, base, phase },
-      );
+  /** One species' parts, its solid and see-through materials, and which solid parts are drawn fused. */
+  const kit = (style: string, leaf: string, leafLight: string) => {
+    const parts = treeParts(style, P.trunk, leaf, leafLight, holiday, xmas?.lightPalette);
+    const mats = parts.map((part, idx) => {
+      const isCanopy = idx > 0 && look.grass;
+      if (part.mat instanceof THREE.MeshBasicMaterial) owned.push(part.mat);
+      const solidMat = seeThrough(part.mat, false, isCanopy);
+      const ghostMat = seeThrough(part.mat, true, isCanopy);
+      if (xmas && part.mat instanceof THREE.MeshBasicMaterial) {
+        const base = part.mat.color.clone();
+        const phase = idx * 1.45;
+        treeTwinkles.push(
+          { mat: solidMat as THREE.MeshBasicMaterial, base, phase },
+          { mat: ghostMat as THREE.MeshBasicMaterial, base, phase },
+        );
+      }
+      return [solidMat, ghostMat];
+    });
+    owned.push(...mats.flat());
+    // The solid copies of parts that differ only in palette color (the leaves
+    // and the lighter top, or on Low the trunk too) are fused into one shape
+    // colored per vertex: one draw per patch for them, and one fewer in the
+    // sun's shadow pass. The see-through ghosts stay one per part, so they
+    // still blend in the same order.
+    const solidSets: Array<{ geo: THREE.BufferGeometry; mat: THREE.Material; members: number[] } | null | undefined> = parts.map(() => undefined);
+    const lookOf = (i: number) => (i > 0 && look.grass ? "sway" : "still");
+    const kindOf = (i: number) =>
+      parts[i].mat instanceof THREE.MeshToonMaterial ? lookOf(i) : parts[i].mat instanceof THREE.MeshBasicMaterial ? `bulb-${lookOf(i)}` : null;
+    for (const f of fuseParts(parts, kindOf)) {
+      if (!f.geo) continue;
+      const sway = f.members[0] > 0 && look.grass;
+      // Bulbs keep twinkling: each takes its color from its own part's solid material.
+      const mat = f.bulbs
+        ? addBulbs(seeThrough(parts[f.members[0]].mat, false, sway) as THREE.MeshBasicMaterial, f.members.map((i) => mats[i][0] as THREE.MeshBasicMaterial))
+        : seeThrough(bakedToon(), false, sway);
+      owned.push(mat);
+      solidSets[f.members[0]] = { geo: f.geo, mat, members: f.members.slice() };
+      for (const i of f.members.slice(1)) solidSets[i] = null;
     }
-    return [solidMat, ghostMat];
-  });
-  owned.push(...mats.flat());
-  // The solid copies of parts that differ only in palette color (the leaves
-  // and the lighter top, or on Low the trunk too) are fused into one shape
-  // colored per vertex: one draw per patch for them, and one fewer in the
-  // sun's shadow pass. The see-through ghosts stay one per part, so they
-  // still blend in the same order.
-  const solidSets: Array<{ geo: THREE.BufferGeometry; mat: THREE.Material; members: number[] } | null | undefined> = parts.map(() => undefined);
-  const lookOf = (i: number) => (i > 0 && look.grass ? "sway" : "still");
-  const kindOf = (i: number) =>
-    parts[i].mat instanceof THREE.MeshToonMaterial ? lookOf(i) : parts[i].mat instanceof THREE.MeshBasicMaterial ? `bulb-${lookOf(i)}` : null;
-  for (const f of fuseParts(parts, kindOf)) {
-    if (!f.geo) continue;
-    const sway = f.members[0] > 0 && look.grass;
-    // Bulbs keep twinkling: each takes its color from its own part's solid material.
-    const mat = f.bulbs
-      ? addBulbs(seeThrough(parts[f.members[0]].mat, false, sway) as THREE.MeshBasicMaterial, f.members.map((i) => mats[i][0] as THREE.MeshBasicMaterial))
-      : seeThrough(bakedToon(), false, sway);
-    owned.push(mat);
-    solidSets[f.members[0]] = { geo: f.geo, mat, members: f.members.slice() };
-    for (const i of f.members.slice(1)) solidSets[i] = null;
-  }
+    return { parts, mats, solidSets };
+  };
+  // The world's own trees, and (see understory) dark evergreens among them.
+  const kits = [kit(def.tree, treeLeaf, treeLeafLight)];
+  // Among autumn colors the evergreens stay green; among green trees they're a deeper, bluer green.
+  const fall = def.tree === "autumn";
+  if (understory) kits.push(kit("pine", mixHex(treeLeaf, understory, fall ? 0.94 : 0.62), mixHex(treeLeafLight, understory, fall ? 0.82 : 0.5)));
   for (const [key, list] of patches) {
     const [px, pz] = key.split(",").map(Number);
     const solid = { meshes: [] as THREE.InstancedMesh[], x: (px + 0.5) * TREE_PATCH, z: (pz + 0.5) * TREE_PATCH, top: 0 };
@@ -656,27 +680,31 @@ export function buildWorld(
     const hMult = def.tree === "autumn" ? 8 : 5;
     for (const idx of list) solid.top = Math.max(solid.top, spots[idx].elements[13] + hMult * spots[idx].elements[5]);
     solids.push(solid);
-    parts.forEach((part, k) => {
-      for (const ghost of [false, true]) {
-        // Solid parts that share a shader are drawn fused (see solidSets below).
-        if (!ghost && solidSets[k] === null) continue;
-        const fused = ghost ? null : solidSets[k];
-        const inst = new THREE.InstancedMesh(fused?.geo ?? part.geo, fused?.mat ?? mats[k][ghost ? 1 : 0], list.length);
-        // The crown is every part but the trunk (part 0); on Low the trunk can be fused in with it.
-        const crown = (fused?.members ?? [k]).every((i) => i > 0);
-        list.forEach((idx, i) => {
-          inst.setMatrixAt(i, tmp.multiplyMatrices(spots[idx], part.offset));
-          if (burnable) inst.setColorAt(i, crown ? tints[idx] : WHITE);
-          treeCopies[idx].push({ mesh: inst, slot: i, offset: part.offset, crown });
-        });
-        inst.instanceMatrix.needsUpdate = true;
-        inst.computeBoundingSphere();
-        inst.castShadow = !ghost && !(part.mat instanceof THREE.MeshBasicMaterial);
-        if (ghost) {
-          ghosts.push({ mesh: inst, x: (px + 0.5) * TREE_PATCH, z: (pz + 0.5) * TREE_PATCH });
-        } else solid.meshes.push(inst);
-        group.add(inst);
-      }
+    kits.forEach(({ parts, mats, solidSets }, sp) => {
+      const these = list.filter((idx) => kinds[idx] === sp);
+      if (!these.length) return;
+      parts.forEach((part, k) => {
+        for (const ghost of [false, true]) {
+          // Solid parts that share a shader are drawn fused (see solidSets below).
+          if (!ghost && solidSets[k] === null) continue;
+          const fused = ghost ? null : solidSets[k];
+          const inst = new THREE.InstancedMesh(fused?.geo ?? part.geo, fused?.mat ?? mats[k][ghost ? 1 : 0], these.length);
+          // The crown is every part but the trunk (part 0); on Low the trunk can be fused in with it.
+          const crown = (fused?.members ?? [k]).every((i) => i > 0);
+          these.forEach((idx, i) => {
+            inst.setMatrixAt(i, tmp.multiplyMatrices(spots[idx], part.offset));
+            if (burnable) inst.setColorAt(i, crown ? tints[idx] : WHITE);
+            treeCopies[idx].push({ mesh: inst, slot: i, offset: part.offset, crown });
+          });
+          inst.instanceMatrix.needsUpdate = true;
+          inst.computeBoundingSphere();
+          inst.castShadow = !ghost && !(part.mat instanceof THREE.MeshBasicMaterial);
+          if (ghost) {
+            ghosts.push({ mesh: inst, x: (px + 0.5) * TREE_PATCH, z: (pz + 0.5) * TREE_PATCH });
+          } else solid.meshes.push(inst);
+          group.add(inst);
+        }
+      });
     });
   }
 

@@ -62,3 +62,17 @@ What changed:
 - The vista shot is now framed like the reference: a steep three-quarter view, the island filling the frame, no sky.
 
 Ship gate (one fresh judge, by the base, clock frozen, clouds hidden): won. The old frame lost for "sparse single grass blades that look like toothpicks stuck in a flat green floor".
+
+## Round 4: evergreens among the round trees
+
+Bar gate after round 3 (one judge each, vista now framed like the reference): lost both. The vista: "identical round-canopy trees spread evenly ... group the trees into a few dense groves of mixed species". The cliff at the shore lost on the water ("a flat teal plane full of fine white speckle ... no real shoreline", the water lane's) and on the shore itself, which renders as a soft smear rather than a cliff (next for this lane).
+
+What changed:
+
+- At High, dark evergreens grow among the world's own trees on the leafy worlds (Home Isle, Bumpy Bluffs, Storm Spire, and Autumn Timberlands, where they stay green among the reds). Whole clumps are one species or the other, and some evergreens stand alone. They're a little taller and slimmer than the round trees round them, and a deeper, bluer green.
+- Which tree is which species comes from a random stream of its own, so the island's layout doesn't move: the same trees stand in the same places, some of them now evergreens.
+- Normal keeps one species: the second costs about 26 more draws at the spawn view (131 to 157), which a mid phone on Normal shouldn't pay. Triangles go down, as pines are lighter than round trees.
+
+Ship gate (one fresh judge each, clock frozen, clouds hidden): won both. The old vista lost for "every tree on the island is the same round lollipop canopy ... mix in a taller, darker second species such as conifers"; the old frame by the base for "a row of near-identical lollipop blobs".
+
+A first try that let the species choice move the layout lost the frame by the base on composition, the big trees beside the gate having moved away.
