@@ -103,7 +103,7 @@ import {
 import { base64ToBytes, bytesToBase64, decodeCheckpoint, encodeCheckpoint } from "./codec";
 import { HIT_FREEZE, HIT_STOP, HIT_STOP_BIG, Kick, type ShakeOffset, type Spring, TRAUMA_DECAY, shakeAt, springTo } from "./feel";
 import * as progressStore from "./progress";
-import { type Daily, dailyFor, goalProgress, goalText } from "./daily";
+import { type ChallengeMode, type Daily, dailyFor, goalProgress, goalText } from "./daily";
 import { type OnlineInfo, startCloud } from "./cloud";
 import { listenForSiteDs } from "./site-ds";
 import { type OnlineSetup, guestMatch, hostMatch, newSetup } from "./net/match";
@@ -122,6 +122,7 @@ import { acornSpot, reaches, type Spot } from "./secret";
 import { STAR, wornLook } from "./mastery";
 import { buildHat, danceAt, spinHat, TRAILS } from "./cosmetics";
 import { openBook } from "./book";
+import { openDailyChallenges } from "./challenges-ui";
 import { openPhoto, type PhotoMode } from "./photo";
 import { PODIUM_SLOTS, buildPodiumOverlay, podiumDistance, podiumGround, podiumSpot, podiumStage, topPlayers, type PodiumOverlay, type PodiumStage } from "./podium";
 import { setSetting } from "./settings";
@@ -1542,11 +1543,56 @@ function freshStats(): MatchStats {
   return { steals: 0, banks: 0, hits: 0, knockouts: 0, bestStreak: 0, saves: 0, items: 0 };
 }
 
+/** Whether Today's Flag drop-down notification already fired during this run. */
+let dailyRunNotified = false;
+/** Daily Flag payout already credited live mid-match (so results displays it without double-paying). */
+let dailyClearedLive: progressStore.DailyAward | null = null;
+/** Recent Conquest control-flag ids the player actively stood inside (flagId -> match.time). */
+const recentCapFlags = new Map<number, number>();
+
+/** Fires a celebratory golden sparkle burst around the player's animal when a daily challenge completes live. */
+function celebrateChallengeInWorld(): void {
+  const me = myPlayer();
+  if (me && me.out <= 0) {
+    fx.burst(me.x, me.y + 1.8, me.z, ["#ffd166", "#fff3a6", "#ff9f1c", "#7ee36b", "#46b4e8", "#ffffff"], 36, 9, 13, 0.26);
+  }
+}
+
+/** Fires the live in-game drop-down notification for Today's Flag the instant its goal is achieved. */
+function notifyDailyFlagLive(d: Daily): void {
+  if (dailyRunNotified) return;
+  dailyRunNotified = true;
+  if (!net && !timeParam && !params.has("per")) {
+    dailyClearedLive = progressStore.clearDaily(progress, d.key, device);
+    if (dailyClearedLive.first) {
+      progressStore.save(store, progress);
+      cloud.push();
+    }
+  }
+  celebrateChallengeInWorld();
+  sfx.challengeComplete();
+  buzz([25, 35, 55]);
+  const bonus = dailyClearedLive?.first ? dailyClearedLive.bonus : 0;
+  const streak = progress.daily.streak;
+  hud.notifyChallenge({
+    id: "dailyflag",
+    title: goalText(d),
+    description: "Today's Flag objective achieved!",
+    mode: "daily",
+    points: bonus,
+    mastery: 0,
+    unlockedCosmetic: null,
+    opened: dailyClearedLive?.opened ?? [],
+    badgeText: streak > 1 ? `${streak} DAY STREAK!` : bonus > 0 ? "DAILY BONUS PAID" : "GOAL COMPLETED!",
+  });
+}
+
 /** Today's Flag goal under the score, counting up as you go ("GRAB 2 FLAGS 1/2"). */
 function showGoal(d: Daily): void {
   const mt = myTeam();
   const { have, done } = goalProgress(d.goal, stats, match.over && match.scores[mt] > match.scores[1 - mt]);
   hud.setGoal(d.goal.kind === "win" ? `DAILY: ${goalText(d)}` : `DAILY: ${goalText(d)} ${have}/${d.goal.n}`, done);
+  if (done && phase === "play") notifyDailyFlagLive(d);
 }
 
 /** Counts what you did, for the results card. */
@@ -1561,6 +1607,75 @@ function countStats(): void {
     else if (e.kind === "item" && e.player === id) stats.items++;
   }
   stats.bestStreak = Math.max(stats.bestStreak, myPlayer().bestStreak ?? 0);
+}
+
+/** Commits daily challenge deltas, saves immediately, and fires the delicious drop-down notification + chime! */
+function commitDailyChallengeDeltas(deltas: progressStore.ChallengeDeltas): void {
+  if (match.mode !== "capture" && match.mode !== "conquest") return;
+  const me = myPlayer();
+  const res = progressStore.recordChallengeProgress(progress, new Date(), match.mode, deltas, {
+    device,
+    animal: me?.def.id,
+  });
+  if (!res.changed) return;
+  progressStore.save(store, progress);
+  if (res.completed.length > 0) {
+    cloud.push();
+    celebrateChallengeInWorld();
+    const hasSweep = res.completed.some((c) => c.mode === "sweep");
+    if (hasSweep) sfx.dailySweep();
+    else sfx.challengeComplete();
+    buzz([25, 35, 55]);
+    for (const item of res.completed) hud.notifyChallenge(item);
+  }
+}
+
+/** Tracks live Capture-the-Flag and Conquest Control events toward today's Daily Challenges. */
+function trackLiveDailyChallenges(): void {
+  if (phase !== "play") return;
+  if (match.mode !== "capture" && match.mode !== "conquest") return;
+  const id = myId();
+  const mt = myTeam();
+  const me = myPlayer();
+  const deltas: progressStore.ChallengeDeltas = {};
+  let any = false;
+  const bump = (k: keyof progressStore.ChallengeDeltas, n = 1) => {
+    deltas[k] = (deltas[k] ?? 0) + n;
+    any = true;
+  };
+  if (me && me.streak > 0) {
+    deltas.streak = Math.max(deltas.streak ?? 0, me.streak);
+    any = true;
+  }
+  for (const e of match.events) {
+    if (e.kind === "grab" && e.player === id) bump("steals");
+    else if (e.kind === "bank" && e.player === id) bump("banks");
+    else if (e.kind === "return" && e.player === id) bump("saves");
+    else if (e.kind === "pop" && e.by === id) {
+      bump("knockouts");
+      bump("takedowns");
+    } else if (e.kind === "assist" && e.player === id) {
+      bump("assists");
+      bump("takedowns");
+      bump("support");
+    } else if (e.kind === "revive" && e.by === id) {
+      bump("support");
+    } else if (e.kind === "hit" && e.by === id) {
+      bump("hits");
+    } else if (e.kind === "item" && e.player === id) {
+      bump("items");
+    } else if (e.kind === "streak" && e.player === id && e.n > 0) {
+      deltas.streak = Math.max(deltas.streak ?? 0, e.n);
+      any = true;
+    } else if (e.kind === "flagCap" && e.team === mt && me) {
+      const cf = match.controlFlags.find((c) => c.id === e.flag) ?? match.controlFlags[e.flag];
+      const capR = (cf?.capRadius ?? 10) + 14;
+      const inZoneNow = me.out <= 0 && Math.hypot(me.x - e.x, me.z - e.z) <= capR;
+      const helpedRecently = match.time - (recentCapFlags.get(e.flag) ?? -999) <= 8;
+      if (inZoneNow || helpedRecently) bump("flagCaps");
+    }
+  }
+  if (any) commitDailyChallengeDeltas(deltas);
 }
 
 /** Your run of knockouts as of the last batch of events, so a knockout of you can say what it cost. */
@@ -1770,6 +1885,7 @@ function knockoutPunch(e: { x: number; y: number; z: number; player: number }, p
 function handleEvents(silent = false): void {
   if (!silent) {
     countStats();
+    trackLiveDailyChallenges();
     if (dailyRun && phase === "play" && !match.over) showGoal(dailyRun);
   }
   const mineId = myId();
@@ -4112,6 +4228,16 @@ function drawFrame(now: number): void {
           step(match, input);
         }
         clock?.lap("physics");
+        if (match.mode === "conquest") {
+          const pMe = myPlayer();
+          if (pMe && pMe.out <= 0) {
+            for (const cf of match.controlFlags) {
+              if (Math.hypot(pMe.x - cf.x, pMe.z - cf.z) <= cf.capRadius + 10) {
+                recentCapFlags.set(cf.id, match.time);
+              }
+            }
+          }
+        }
         handleEvents(false);
         clock?.lap("update");
       }
@@ -4288,10 +4414,14 @@ function drawFrame(now: number): void {
             animal: myPlayer().def.id,
             hard: !net && difficulty === "hard",
           });
+    if (won && (match.mode === "capture" || match.mode === "conquest")) {
+      commitDailyChallengeDeltas({ win: 1 });
+    }
     let daily: DailyResult | undefined;
     if (award && dailyRun && !net) {
       const goal = goalProgress(dailyRun.goal, stats, a > b);
-      const cleared = goal.done ? progressStore.clearDaily(progress, dailyRun.key, device) : null;
+      if (goal.done && !dailyRunNotified) notifyDailyFlagLive(dailyRun);
+      const cleared = goal.done ? (dailyClearedLive ?? progressStore.clearDaily(progress, dailyRun.key, device)) : null;
       if (cleared?.first) {
         award.gained += cleared.bonus;
         for (const id of cleared.opened) if (!award.opened.includes(id)) award.opened.push(id);
@@ -4448,6 +4578,9 @@ function titleDemoMatch(): Match {
 /** Makes `next` the match on screen: a new island if its map, world or perspective differs, fresh views and counters. */
 function installMatch(next: Match, lastMap = match.map, lastWorld = match.world): void {
   endPodium();
+  recentCapFlags.clear();
+  dailyRunNotified = false;
+  dailyClearedLive = null;
   const prevTeam = match.players[match.localPlayerId]?.team ?? 0;
   const nextTeam = next.players[next.localPlayerId]?.team ?? 0;
   match = next;
@@ -4545,10 +4678,46 @@ const dailyAsked = params.get("daily") === "1";
 
 let dailyShown = false;
 
+/** Opens the Daily Challenges modal (Capture-the-Flag & Conquest Control objectives and unique rewards). */
+function openChallengesPanel(allowQuickPlay: boolean, onClose?: () => void): void {
+  unlockAudio();
+  openDailyChallenges(hud.root, {
+    progress,
+    look: myLook(),
+    wear: (kind, id) => {
+      setSetting(kind, id);
+      if (phase === "title" || phase === "select") rebuildViews();
+    },
+    onPlayMode: allowQuickPlay
+      ? (targetMode: ChallengeMode) => {
+          hud.root.querySelectorAll(".fc-title,.fc-sel").forEach((n) => n.remove());
+          mode = targetMode;
+          saveMode(mode);
+          if (targetMode === "conquest" && !worldById(worldId).conquest) {
+            worldId = "timberlands";
+            saveWorld(worldId);
+          } else if (targetMode === "capture" && worldById(worldId).conquest) {
+            worldId = "home";
+            saveWorld(worldId);
+          }
+          loadMatch(() => {
+            hud.root.classList.remove("fc-menu");
+            freshMatch(false);
+            tryLandscape();
+            startCountdown(false);
+          });
+        }
+      : undefined,
+    tap: () => sfx.pick(),
+    close: () => onClose?.(),
+  });
+}
+
 /** Today's Flag for the first pick screen. */
 function todayLine(): TitleDaily {
   const today = dailyFor(new Date());
   const key = today.key;
+  const chSnap = progressStore.challengeStatusFor(progress, new Date());
   return {
     goal: goalText(today),
     streak: progressStore.streakOn(progress, key),
@@ -4558,6 +4727,9 @@ function todayLine(): TitleDaily {
       unlockAudio();
       loadMatch(() => startDaily(dailyFor(new Date()), false));
     },
+    challengesCount: `${chSnap.completedCount}/${chSnap.totalCount}`,
+    challengesDone: chSnap.completedCount >= chSnap.totalCount,
+    onChallenges: () => openChallengesPanel(true),
   };
 }
 
@@ -5197,11 +5369,14 @@ function showTitle(): void {
   phase = "title";
   startTitleDemo();
   if (music.level !== 0) music.play(0);
+  const chSnap = progressStore.challengeStatusFor(progress, new Date());
   hud.showTitle(progress.points, {
     onPlay: () => {
       unlockAudio();
       loadMenu(showSelect);
     },
+    challengesCount: `${chSnap.completedCount}/${chSnap.totalCount}`,
+    onChallenges: () => openChallengesPanel(true),
     onOnline: () => {
       unlockAudio();
       openOnline();
@@ -5215,7 +5390,10 @@ function showTitle(): void {
         worlds: WORLDS.map((w) => ({ id: w.id, name: w.name, open: open.has(w.id) })),
         animals: ANIMAL_IDS.map((id) => ({ id, name: ANIMALS[id].name, open: open.has(id) })),
         look: myLook(),
-        wear: (kind, id) => setSetting(kind, id),
+        wear: (kind, id) => {
+          setSetting(kind, id);
+          if (phase === "title" || phase === "select") rebuildViews();
+        },
         tap: () => sfx.pick(),
         close: () => undefined,
       });
@@ -5251,6 +5429,8 @@ function startDaily(d: Daily, again: boolean): void {
 /** Back to your own picks after a daily (none of the daily's were saved, so the saved ones are still yours). */
 function endDaily(): void {
   dailyRun = null;
+  dailyRunNotified = false;
+  dailyClearedLive = null;
   hud.setGoal(null);
   humanAnimal = loadAnimal();
   if (!isOpen(humanAnimal)) humanAnimal = "lion";
@@ -5794,6 +5974,9 @@ let leaving = false;
 hud.setPauseActions({
   photo() {
     startPhoto();
+  },
+  challenges() {
+    openChallengesPanel(false);
   },
   character() {
     // Offline matches only: online rides are the room's, and a daily run sets yours.
