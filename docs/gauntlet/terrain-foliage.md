@@ -76,3 +76,14 @@ What changed:
 Ship gate (one fresh judge each, clock frozen, clouds hidden): won both. The old vista lost for "every tree on the island is the same round lollipop canopy ... mix in a taller, darker second species such as conifers"; the old frame by the base for "a row of near-identical lollipop blobs".
 
 A first try that let the species choice move the layout lost the frame by the base on composition, the big trees beside the gate having moved away.
+
+## Round 5: cliffs that read as cliffs
+
+Gap: the cliff at the shore rendered as a soft smear, the ground grid's 1 m colors blending grass, sand and rock down the drop (bar gate, round 3).
+
+What changed:
+
+- Wherever the ground stands steep, the ground shader paints it as bare rock in the world's rock color, cut crisply from the grass along a wandering edge, in layered bands that follow the height like a sea cliff's strata, with a dark line just under the grass lip where the turf overhangs. No flowers on rock. Gentle hills, like most of Home Isle, are untouched.
+- It shows on Autumn Timberlands' shore cliffs and Storm Spire's tower too.
+
+Ship gate (one fresh judge, the cliff at the shore): won. The old frame lost for "a blurry, washed-out smear ... It should be a crisp, opaque bank with a hard grass lip on top, a clearly brown earth or rock face with strata".
