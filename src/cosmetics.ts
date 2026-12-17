@@ -81,6 +81,47 @@ export function buildHat(id: string): THREE.Group | null {
       g.add(mesh(ball, "#26222f", 0.78, 0.22, 0.42, 0, 0.1, 0));
       g.add(mesh(ball, "#ffffff", 0.12, 0.1, 0.04, 0, 0.13, 0.2));
       break;
+    case "flagcrown": {
+      // Golden Flag Crown: royal golden band with 5 points, crimson gems, and a tiny fluttering flag spire.
+      g.add(mesh(cyl, "#f5b82e", 0.56, 0.2, 0.56, 0, 0.1, 0));
+      for (let i = 0; i < 5; i++) {
+        const a = (i / 5) * Math.PI * 2;
+        g.add(mesh(cone, "#ffd166", 0.16, 0.24, 0.16, Math.cos(a) * 0.22, 0.26, Math.sin(a) * 0.22));
+        g.add(mesh(ball, i % 2 === 0 ? "#ff4757" : "#46b4e8", 0.08, 0.08, 0.08, Math.cos(a) * 0.28, 0.11, Math.sin(a) * 0.28));
+      }
+      g.add(mesh(cyl, "#ffffff", 0.04, 0.44, 0.04, 0, 0.34, 0));
+      const pennant = mesh(cone, "#ff4757", 0.14, 0.28, 0.06, 0.13, 0.46, 0);
+      pennant.rotation.z = -Math.PI / 2;
+      g.add(pennant);
+      break;
+    }
+    case "beret": {
+      // Conquest Commander Beret: tilted tactical navy beret with golden star crest.
+      const cap = new THREE.Group();
+      cap.rotation.z = -0.22;
+      cap.rotation.x = 0.08;
+      cap.add(mesh(cyl, "#1f2a44", 0.52, 0.08, 0.52, 0, 0.05, 0));
+      cap.add(mesh(ball, "#2b426b", 0.68, 0.24, 0.64, 0.06, 0.15, 0));
+      cap.add(mesh(cyl, "#2b426b", 0.04, 0.1, 0.04, 0.04, 0.27, 0));
+      cap.add(mesh(ball, "#ffd166", 0.13, 0.13, 0.06, -0.1, 0.14, 0.26));
+      g.add(cap);
+      break;
+    }
+    case "sunhalo": {
+      // Sunburst Halo: floating golden halo ring with orbiting radiant star motes.
+      const halo = mesh(ring, "#ffd166", 0.62, 0.62, 0.55, 0, 0.32, 0);
+      halo.rotation.x = Math.PI / 2;
+      g.add(halo);
+      const orbit = new THREE.Group();
+      orbit.name = "spin";
+      orbit.position.y = 0.34;
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2;
+        orbit.add(mesh(ball, i % 2 === 0 ? "#fff6c2" : "#ff9f1c", 0.11, 0.11, 0.11, Math.cos(a) * 0.38, 0, Math.sin(a) * 0.38));
+      }
+      g.add(orbit);
+      break;
+    }
     default:
       return null;
   }
@@ -102,6 +143,8 @@ export const TRAILS: Record<string, { colors: string[]; rate: number; size: numb
   rainbow: { colors: ["#ff4757", "#ffa502", "#ffd166", "#2ed573", "#54d2ff", "#9b7be8"], rate: 22, size: 0.18, rise: 1 },
   goldtrail: { colors: ["#ffd166", "#f5b82e", "#fff3a6"], rate: 18, size: 0.16, rise: 1.5 },
   confetti: { colors: ["#ff6b9a", "#ffd166", "#54d2ff", "#7ee36b"], rate: 16, size: 0.2, rise: 2.5 },
+  starlight: { colors: ["#fff6c2", "#ffd166", "#7fd8ff", "#ffffff"], rate: 20, size: 0.18, rise: 2.4 },
+  aurora: { colors: ["#4bf2a7", "#54d2ff", "#a78bfa", "#e0f9ff"], rate: 19, size: 0.2, rise: 2.8 },
 };
 
 /** The bank-a-flag dance's offsets at `joy` (0 to 1 through it): lift, and turns about x, y and z. */
@@ -116,6 +159,10 @@ export function danceAt(dance: string, joy: number): { y: number; rx: number; ry
       return { y: Math.abs(Math.sin(joy * Math.PI * 3)) * 0.9, rx: 0, ry: 0, rz: 0 };
     case "twirl":
       return { y: hop * 0.6, rx: 0, ry: joy * Math.PI * 4, rz: 0 };
+    case "starjump":
+      return { y: Math.abs(Math.sin(joy * Math.PI * 2)) * 1.35, rx: Math.sin(joy * Math.PI * 2) * 0.3, ry: joy * Math.PI * 2, rz: Math.sin(joy * Math.PI * 4) * 0.28 };
+    case "victoryroll":
+      return { y: hop * 1.15, rx: Math.sin(joy * Math.PI) * 0.35, ry: joy * Math.PI * 2, rz: joy * Math.PI * 2 };
     default:
       // The happy spin every animal starts with.
       return { y: hop * 1.1, rx: 0, ry: joy * Math.PI * 2, rz: 0 };

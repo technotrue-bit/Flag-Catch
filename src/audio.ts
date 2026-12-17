@@ -616,6 +616,44 @@ export const sfx = {
       tone("sine", 1175, 1397, 0.07, 0, 0.045, 0.05);
     }
   },
+  /** Delicious tactile chime fanfare when a Daily Challenge drops down complete. */
+  challengeComplete() {
+    // Crisp warm pop as the banner springs down
+    tone("sine", 260, 560, 0.09, 0, 0.16);
+    // Lush major-9th ascending marimba + sparkling bell bloom
+    chime(
+      [
+        { m: 72, at: 0.02, dur: 0.24, kind: "pluck" }, // C5
+        { m: 76, at: 0.08, dur: 0.26, kind: "pluck" }, // E5
+        { m: 79, at: 0.14, dur: 0.3, kind: "pluck" },  // G5
+        { m: 83, at: 0.2, dur: 0.42, kind: "bell" },   // B5
+        { m: 86, at: 0.26, dur: 0.56, kind: "bell" },  // D6
+        { m: 91, at: 0.33, dur: 0.72, kind: "bell" },  // G6 sparkle crest
+      ],
+      0.24,
+      0,
+    );
+    // Airy shimmer puff synced with confetti burst
+    hiss(0.22, 6400, 0, 0.07);
+  },
+  /** Grand golden arpeggio when all 4 Daily Challenges are swept in a single day. */
+  dailySweep() {
+    tone("sine", 293, 660, 0.11, 0, 0.18);
+    chime(
+      [
+        { m: 72, at: 0.02, dur: 0.22, kind: "pluck" },
+        { m: 76, at: 0.07, dur: 0.24, kind: "pluck" },
+        { m: 79, at: 0.12, dur: 0.28, kind: "pluck" },
+        { m: 84, at: 0.18, dur: 0.36, kind: "bell" },
+        { m: 88, at: 0.25, dur: 0.45, kind: "bell" },
+        { m: 91, at: 0.32, dur: 0.58, kind: "bell" },
+        { m: 96, at: 0.4, dur: 0.9, kind: "bell" },
+      ],
+      0.28,
+      0,
+    );
+    hiss(0.32, 7000, 0, 0.09);
+  },
 };
 
 export interface ChimeNote {

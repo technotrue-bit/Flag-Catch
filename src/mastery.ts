@@ -77,8 +77,8 @@ export interface Cosmetic {
   id: string;
   kind: CosmeticKind;
   name: string;
-  /** What opens it: total stars, total mastery levels, golden acorns found; or only as a surprise gift. */
-  need: { stars?: number; levels?: number; secrets?: number; gift?: true };
+  /** What opens it: total stars, total mastery levels, golden acorns found; a surprise gift; or a daily challenge reward. */
+  need: { stars?: number; levels?: number; secrets?: number; gift?: true; daily?: true };
 }
 
 /** Every cosmetic. Ids are short so they fit the save's id rules. "none" and "spin" are always yours. */
@@ -92,6 +92,9 @@ export const COSMETICS: readonly Cosmetic[] = [
   { id: "acornhat", kind: "hat", name: "Golden acorn", need: { secrets: 3 } },
   { id: "bow", kind: "hat", name: "Big bow", need: { gift: true } },
   { id: "pirate", kind: "hat", name: "Pirate hat", need: { gift: true } },
+  { id: "flagcrown", kind: "hat", name: "Golden Flag Crown", need: { daily: true } },
+  { id: "beret", kind: "hat", name: "Conquest Beret", need: { daily: true } },
+  { id: "sunhalo", kind: "hat", name: "Sunburst Halo", need: { daily: true } },
 
   { id: "notrail", kind: "trail", name: "No trail", need: {} },
   { id: "sparkle", kind: "trail", name: "Sparkles", need: { levels: 1 } },
@@ -100,12 +103,16 @@ export const COSMETICS: readonly Cosmetic[] = [
   { id: "rainbow", kind: "trail", name: "Rainbow", need: { stars: 12 } },
   { id: "goldtrail", kind: "trail", name: "Gold dust", need: { secrets: 8 } },
   { id: "confetti", kind: "trail", name: "Confetti", need: { gift: true } },
+  { id: "starlight", kind: "trail", name: "Starlight Ribbon", need: { daily: true } },
+  { id: "aurora", kind: "trail", name: "Aurora Pulse", need: { daily: true } },
 
   { id: "spin", kind: "dance", name: "Happy spin", need: {} },
   { id: "flip", kind: "dance", name: "Backflip", need: { levels: 4 } },
   { id: "wiggle", kind: "dance", name: "Wiggle", need: { stars: 9 } },
   { id: "bounce", kind: "dance", name: "Bounce bounce", need: { levels: 12 } },
   { id: "twirl", kind: "dance", name: "Tiptoe twirl", need: { gift: true } },
+  { id: "starjump", kind: "dance", name: "Star Jump", need: { daily: true } },
+  { id: "victoryroll", kind: "dance", name: "Victory Barrel", need: { daily: true } },
 ];
 
 export const DEFAULT_LOOK = { hat: "none", trail: "notrail", dance: "spin" } as const;
@@ -114,7 +121,7 @@ export function cosmetic(id: string): Cosmetic | undefined {
   return COSMETICS.find((c) => c.id === id);
 }
 
-/** Every cosmetic open on this save: by stars, levels and acorns, plus gifts kept in `extra`. */
+/** Every cosmetic open on this save: by stars, levels and acorns, plus gifts and daily rewards kept in `extra`. */
 export function cosmeticsOpen(p: Progress): Set<string> {
   const stars = totalStars(p);
   const levels = totalLevels(p);
@@ -122,7 +129,7 @@ export function cosmeticsOpen(p: Progress): Set<string> {
   const open = new Set<string>();
   for (const c of COSMETICS) {
     const n = c.need;
-    if (n.gift) {
+    if (n.gift || n.daily) {
       if (p.extra.includes(c.id)) open.add(c.id);
       continue;
     }
@@ -134,6 +141,7 @@ export function cosmeticsOpen(p: Progress): Set<string> {
 /** How a locked cosmetic is opened, in a few words. */
 export function needText(c: Cosmetic): string {
   const n = c.need;
+  if (n.daily) return "Daily Challenge";
   if (n.gift) return "Surprise gift";
   if (n.stars) return `${n.stars} ★`;
   if (n.levels) return `${n.levels} mastery`;

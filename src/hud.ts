@@ -16,8 +16,9 @@ import { createMenuNav, navigable } from "./nav";
 import { cue } from "./cues";
 import { CONQUEST_TARGET, type Difficulty, HOARD_TARGET, ITEMS, type ItemKind, type Match, type Mode, type QuickChatKind, setSpawnTarget, tune, turretLocked, coverOf, grenadesLeft } from "./sim";
 import { flies } from "./animals";
-import { type Award, type Progress, UNLOCKS, costOf, nextUnlock } from "./progress";
+import { type Award, type ChallengeCompletion, type Progress, UNLOCKS, costOf, nextUnlock } from "./progress";
 import { DAILY_BONUS } from "./daily";
+import { createChallengeNotifier } from "./challenges-ui";
 import { allowedAnimals, allowedOn, allowedPick, whoPlays } from "./lineup";
 import { BASE_Z, MAPS, type MapDef, presetFor, WORLD_HALF_X, WORLD_HALF_Z, currentMap, currentWorld, groundHeight, isWater, landOf, onBridge, outposts, roadStrength, setMap, setWorld } from "./terrain";
 import { WORLDS, type WorldDef, worldById, worldsForMode } from "./worlds";
@@ -289,7 +290,7 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-lock.locked .tag{background:#e8455b;color:#fff}
 @keyframes fc-lockpulse{from{transform:scale(1)}to{transform:scale(1.12)}}
 .fc-menu .fc-lock,.fc-hold .fc-lock{display:none!important}
-.fc-hold>*:not(.fc-keep){display:none!important}
+.fc-hold>*:not(.fc-keep):not(.fc-chal-host){display:none!important}
 .fc-mastery{margin:6px auto 0;font-weight:900;font-size:13px;letter-spacing:.4px;color:${PALETTE.ink};opacity:.8}
 .fc-mastery.up{color:#e0a000;opacity:1}
 .fc-hint{position:absolute;left:max(18px,var(--fc-sa-left));bottom:max(18px,var(--fc-sa-bottom));font-weight:700;font-size:13px;color:rgba(43,35,64,.55)}
@@ -555,12 +556,17 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-title .item.play.sel{border-color:#fff}
 .fc-title .item.leave{background:rgba(43,35,64,.62);color:#fff}
 @keyframes fcbreath{50%{transform:scale(1.05)}}
+.fc-today-row{flex:none;display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;max-width:min(94vw,680px)}
 .fc-today{flex:none;pointer-events:auto;display:flex;align-items:center;gap:8px;padding:6px 7px 6px 16px;border-radius:999px;background:#fffaf0;border:3px solid #ffd166;box-shadow:0 4px 0 rgba(43,35,64,.2);cursor:pointer;max-width:min(92vw,480px)}
 .fc-today b{font-size:15px;font-weight:900;letter-spacing:.3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .fc-today em{font-style:normal;font-size:12px;font-weight:900;padding:3px 9px;border-radius:999px;background:#ffd166;white-space:nowrap}
 .fc-today.done{border-color:#7ee36b}
 .fc-today.done em{background:#7ee36b;color:#fff}
 .fc-today.hot{animation:fcbreath 1.8s ease-in-out infinite}
+.fc-today.chal{border-color:#46b4e8}
+.fc-today.chal em{background:#46b4e8;color:#fff}
+.fc-today.chal.done{border-color:#7ee36b}
+.fc-today.chal.done em{background:#7ee36b;color:#fff}
 .fc-daily{margin:8px 0 0;padding:6px 10px;border-radius:14px;background:rgba(255,209,102,.25);font-weight:900;font-size:13px}
 .fc-daily.done{background:rgba(126,227,107,.3)}
 .fc-title .foot{position:absolute;bottom:max(8px,var(--fc-sa-bottom));font-size:11px;font-weight:800;color:rgba(43,35,64,.55)}
@@ -940,6 +946,8 @@ export interface Hud {
   waypoint(w: WaypointView | null): void;
   /** Open the scoreboard to everyone while held (Tab, or a pad's View button); false lets it close. */
   scoreboard(open: boolean): void;
+  /** Drop down a celebratory notification banner when a Daily Challenge is achieved. */
+  notifyChallenge(item: ChallengeCompletion): void;
 }
 
 /** Where the goal is this frame, as main.ts sees it through the camera. */
@@ -989,6 +997,10 @@ export interface TitleActions {
   onLeave?(): void;
   /** The collection book: stars, mastery, acorns and the wardrobe. */
   onBook?(): void;
+  /** Opens the Capture-the-Flag & Conquest Control Daily Challenges panel. */
+  onChallenges?(): void;
+  /** Optional live summary text for the title screen button (e.g. "2/4"). */
+  challengesCount?: string;
 }
 
 /** Today's Flag, a line on the first pick screen. */
@@ -1002,6 +1014,10 @@ export interface TitleDaily {
   /** Pulses, for a player sent here to play it (?daily=1). */
   hot: boolean;
   onPlay(): void;
+  /** Daily Challenges quick badge ("2/4") and click handler. */
+  challengesCount?: string;
+  challengesDone?: boolean;
+  onChallenges?(): void;
 }
 
 /** How a daily match went, for the results card. */
@@ -1027,6 +1043,8 @@ export interface PauseActions {
   quit(): void;
   /** Photo mode: the match holds still while you frame a shot. */
   photo?(): void;
+  /** Opens the Daily Challenges progress drawer during a match. */
+  challenges?(): void;
   /**
    * "Change character": the rides you may take here, the one you're on, and the one waiting for your next
    * respawn (""); pick queues one (your current ride cancels). Null where you can't change (online, daily runs).
@@ -1124,6 +1142,7 @@ export function createHud(controls: Controls): Hud {
 
   const root = el("div", "fc-hud");
   document.body.appendChild(root);
+  const challengeNotifier = createChallengeNotifier(root);
   // The arrow keys and a pad's d-pad move a ring round whatever menu is up (nav.ts).
   controls.nav = createMenuNav(() => controls.menu(), { move: () => sfx.hover() });
   // DS mode's bottom screen and the hinge above it; hidden in the normal layout.
@@ -1808,6 +1827,7 @@ export function createHud(controls: Controls): Hud {
     // B, Escape and the pad's Menu button resume too; the ring starts here.
     navigable(button(list, online ? "BACK TO THE MATCH" : "RESUME", "go", close), { back: true, primary: true });
     if (!online && pauseActions.character?.()) button(list, "CHANGE CHARACTER", "go alt", () => openCharacter());
+    if (pauseActions.challenges) button(list, "DAILY CHALLENGES", "go alt", () => pauseActions.challenges!());
     button(list, "SETTINGS", "go alt", () => openSettings());
     button(list, "HOW TO PLAY", "go alt", () => openHow());
     if (online) {
@@ -2666,6 +2686,9 @@ export function createHud(controls: Controls): Hud {
     setPauseActions(a) {
       pauseActions = a;
     },
+    notifyChallenge(item) {
+      challengeNotifier.notify(item);
+    },
     flash(color, strength = 1) {
       const k = Math.min(1, strength) * (settings.calm ? 0.5 : 1);
       vig.style.transition = "none";
@@ -2741,10 +2764,14 @@ export function createHud(controls: Controls): Hud {
         t.classList.add("out");
         window.setTimeout(() => leave(actions.onPlay), 200);
       });
-      item("SETTINGS", "", () => {
-        sfx.pick();
-        openSettings();
-      });
+      const onChallenges = actions.onChallenges;
+      if (onChallenges) {
+        const lbl = actions.challengesCount ? `DAILY CHALLENGES · ${actions.challengesCount}` : "DAILY CHALLENGES";
+        item(lbl, "", () => {
+          sfx.pick();
+          onChallenges();
+        });
+      }
       const onBook = actions.onBook;
       if (onBook) {
         item("COLLECTION", "", () => {
@@ -2752,6 +2779,10 @@ export function createHud(controls: Controls): Hud {
           onBook();
         });
       }
+      item("SETTINGS", "", () => {
+        sfx.pick();
+        openSettings();
+      });
       const onOnline = actions.onOnline;
       if (onOnline && !PORTAL) {
         item("MULTIPLAYER", "", () => {
@@ -3517,7 +3548,8 @@ export function createHud(controls: Controls): Hud {
         (next && nextIds.length ? ` · NEXT: ${nextIds.map(unlockName).join(", ").toUpperCase()} AT ${fmt(next.at)}` : "");
 
       if (daily) {
-        const line = navigable(el("div", `fc-today${daily.done ? " done" : ""}${daily.hot && !daily.done ? " hot" : ""}`, step1));
+        const row = el("div", "fc-today-row", step1);
+        const line = navigable(el("div", `fc-today${daily.done ? " done" : ""}${daily.hot && !daily.done ? " hot" : ""}`, row));
         el("b", "", line).textContent = `DAILY: ${daily.goal}`;
         el("em", "", line).textContent = daily.done
           ? `DONE${daily.streak > 1 ? ` · ${daily.streak} DAYS IN A ROW` : ""}`
@@ -3529,6 +3561,17 @@ export function createHud(controls: Controls): Hud {
           sel.remove();
           daily.onPlay();
         });
+        if (daily.onChallenges) {
+          const chBtn = navigable(el("div", `fc-today chal${daily.challengesDone ? " done" : ""}`, row));
+          el("b", "", chBtn).textContent = "DAILY CHALLENGES";
+          el("em", "", chBtn).textContent = daily.challengesCount ?? "0/4";
+          chBtn.addEventListener("pointerdown", (e) => e.stopPropagation());
+          chBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            sfx.pick();
+            daily.onChallenges!();
+          });
+        }
       }
 
       const modeGrid = el("div", "fc-modegrid", step1);
