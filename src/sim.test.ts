@@ -749,7 +749,7 @@ describe("CPU brains and difficulty", () => {
     const hard = margin("hard");
     expect(easy).toBeGreaterThan(0);
     expect(easy).toBeGreaterThan(hard + 4);
-  }, 240_000);
+  }, 480_000); // Full matches; the neural bot brain (botnet.ts) made each one about a third slower.
 
   it("hard CPUs dodge more of the shots they see coming than easy ones", () => {
     const dodged = (difficulty: Difficulty) => {
@@ -1063,7 +1063,7 @@ describe("team plans and specialties", () => {
       if (m.scores[0] === m.scores[1]) draws++;
     }
     expect(draws).toBeLessThanOrEqual(2);
-  }, 20000);
+  }, 40_000); // Eight full matches with the neural bot brain.
 
   it("both sides win about as often when the teams are the same", () => {
     // 96 matches with a gap of at most 12 (an eighth). It played 16 (gap 6), 32 (gap 8, Devin's call in PR #59) and
