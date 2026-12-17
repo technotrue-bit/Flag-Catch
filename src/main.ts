@@ -63,7 +63,7 @@ import {
   flyCloth,
 } from "./models";
 import { FLAG_ENEMY, FLAG_FREE, ME_GLOW, TEAMS } from "./palette";
-import { MISSILE_COLORS, buildMissileRig, missileFrame, missileGrow, missileSide, missileWarmers, updateMissile, type MissileRig } from "./missilelook";
+import { MISSILE_COLORS, buildMissileRig, missileFrame, missileGrow, missileSide, missileWarmers, setMissileSide, updateMissile, type MissileRig } from "./missilelook";
 import {
   CONQUEST_TARGET,
   DEATHMATCH_TIME,
@@ -2941,6 +2941,8 @@ function syncViews(t: number, dt: number): void {
   missileFrame(t);
   const meId = myId();
   const meTeam = myTeam();
+  const meP = myPlayer();
+  let shookOff = false;
   for (const f of match.fires) {
     alive.add(f.id);
     let mesh = fireMeshes.get(f.id);
@@ -2980,6 +2982,13 @@ function syncViews(t: number, dt: number): void {
     if (staged) continue;
     const rig = missileRigs.get(f.id);
     if (rig) {
+      // A paper missile can pick a new target as it flies. One that was after you and isn't any more: your barrel
+      // roll or loop shook it off (or smoke did).
+      const side = missileSide(f.team, f.homing, meTeam, meId);
+      if (side !== rig.side) {
+        if (rig.side === "me" && (meP.rollT > 0 || meP.loopT > 0)) shookOff = true;
+        setMissileSide(rig, side);
+      }
       // Never smaller than a few pixels on screen, however far off (a phone's small view most of all).
       const grow = missileGrow(mesh.position.distanceTo(camera.position), camera.fov, viewRect.height, rig.len);
       updateMissile(rig, f.x, f.y, f.z, f.vx, f.vy, f.vz, grow, t, dt);
@@ -3019,6 +3028,7 @@ function syncViews(t: number, dt: number): void {
       fx.burst(f.x, f.y + 0.2, f.z, f.healCluster ? ["#4bf2a7", "#fff8c4"] : grenade ? (f.skidding ? FUSE_SPARKS : SMOKE) : ["#ffd166", "#ff9f1c"], 1, 1.5, 2, 0.14);
     }
   }
+  if (shookOff && !staged) hud.call("MISSILE SHAKEN!", "#7fd8ff");
   // Fuse countdowns over grenades rolling on the ground.
   fuseList.length = 0;
   if (!staged && phase === "play") {

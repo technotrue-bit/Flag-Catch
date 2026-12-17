@@ -182,6 +182,16 @@ export function buildMissileRig(geo: THREE.BufferGeometry, geoLen: number, side:
   return { root, body, glow, streak, flame, side, base, len: geoLen * (dart ? 1.35 : 1) * base, spins: !dart, spin: 0 };
 }
 
+/** A missile changes whose it looks like: one that was after you and was shaken off goes back to plain red. */
+export function setMissileSide(rig: MissileRig, side: MissileSide): void {
+  if (rig.side === side || !looks) return;
+  rig.side = side;
+  rig.body.material = looks.body[side];
+  rig.glow.material = looks.glow[side];
+  rig.streak.material = looks.streak[side];
+  rig.glow.scale.setScalar(MISSILE_LOOK.glow * (side === "me" ? MISSILE_LOOK.meGlow : 1));
+}
+
 /** Once a frame before the missiles are placed: a missile after you blinks. */
 export function missileFrame(t: number): void {
   if (!looks) return;
