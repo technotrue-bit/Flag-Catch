@@ -48,3 +48,27 @@ Frames are kept out of git; each round says what they showed.
   sheet of even saturation dusted with identical tiny white flecks… no mid-scale swell shapes and no darker troughs or
   brighter crests"; "a flat, airbrushed cobalt plane with evenly spaced pinprick glints".
 - **Bar gate:** not run this round.
+
+## Round 3: the surf
+
+- **Shots:** reef shoreline, lagoon shoreline.
+- **Gap (round 2's frames, as the round-3 judges saw them):** the waterline was a fat, soft white glow bleeding onto the
+  sand like bloom, with no lace and no wet sand.
+- **Change:**
+  - The depth image also keeps how far each bit of water lies from the shore, in meters. So the foam keeps its width
+    in meters however gently the beach slopes: before, foam measured in depth spread over meters of a gentle beach.
+  - The surf is a band of foam 0.5 to 1 m wide that surges in and out. It is solid at the waterline and breaks into
+    cells toward its sharp outer edge, with a little lace behind it and thin lines rolling in parallel to the shore.
+  - Foam stays just under the glow's threshold, so it no longer halos.
+  - On the sand, the swash runs up and back in time with the surf: a thin glossy sheet of water with foam along its
+    leading edge.
+  - The sea floor under the water takes on the water's colour and darkens with depth.
+  - At High the wave tops glow a lighter, greener teal over darker troughs, and the fine ripples fade sooner with
+    distance.
+  - Mid-round, a first try (a thin foam line only) won the reef shot but lost the lagoon shot. The judge saw "a faint
+    2–3 px pale line… the clear shallows just stop at the sand like a clipping plane", so the surf band went in.
+- **Ship gate (new vs round 2, 1 fresh judge):** won both shots. The judge's gaps in the round-2 frames: "a fat white glow
+  with soft edges… bleeds onto the sand like bloom"; "a thick, evenly bright, blurry white halo".
+- **Remaining gaps the judge named in the round-3 frames:** the shallows between the foam and the deep blue are pale
+  cream with no turquoise band, and the caustics clip toward white. The open water is still an evenly saturated blue
+  with same-size glints, without big swell shapes, translucent crests or dark troughs.
