@@ -789,6 +789,7 @@ export function buildWorld(
     groundTexture(bake.texture, look.groundAniso);
     owned.push(bake);
     bakedGround(groundMat, bake);
+    grass?.useBake(bake);
   }
   const buildingState = match.buildings.map((b) => b.state);
 
@@ -1568,7 +1569,7 @@ function buildFallingLeaves(def: WorldDef, weather: WeatherState, look: Scenery)
   if (def.tree === "cactus" || def.tree === "dead" || def.trees < 0.25) return null;
   const lush = def.tree === "autumn" || def.id === "bluffs" || def.id === "timberlands";
   const count = Math.round((lush ? 200 : 85) * Math.min(1.2, look.density));
-  const geo = new THREE.PlaneGeometry(0.28, 0.16);
+  const geo = leafShape();
   const mat = new THREE.MeshToonMaterial({ color: "#ffffff", gradientMap: RAMP, side: THREE.DoubleSide });
   const ambient = new THREE.InstancedMesh(geo, mat, count);
   ambient.frustumCulled = false;
@@ -1602,7 +1603,8 @@ function buildFallingLeaves(def: WorldDef, weather: WeatherState, look: Scenery)
   return {
     group,
     update(dt, t, cam) {
-      ambient.position.set(cam.x, Math.max(WATER_Y + 0.5, cam.y - 6), cam.z);
+      // They fall from the treetops round the camera, never from the open sky above a high one.
+      ambient.position.set(cam.x, Math.max(WATER_Y + 0.5, Math.min(cam.y - 6, groundHeight(cam.x, cam.z) + 2)), cam.z);
       for (let i = 0; i < count; i++) {
         const l = items[i];
         l.y -= l.speed * dt;
@@ -1624,6 +1626,19 @@ function buildFallingLeaves(def: WorldDef, weather: WeatherState, look: Scenery)
       ambient.dispose();
     },
   };
+}
+
+/** A falling leaf: pointed at both ends and folded a little along its middle, so it reads as a leaf, not a chip. */
+function leafShape(): THREE.BufferGeometry {
+  const geo = new THREE.BufferGeometry();
+  // Tip, stem end, and the two sides, lifted a little so the halves meet at an angle.
+  const tip = [0.13, 0, 0];
+  const stem = [-0.11, 0, 0];
+  const l = [-0.01, 0.022, 0.06];
+  const r = [-0.01, 0.022, -0.06];
+  geo.setAttribute("position", new THREE.Float32BufferAttribute([...stem, ...tip, ...l, ...tip, ...stem, ...r], 3));
+  geo.computeVertexNormals();
+  return geo;
 }
 
 /** The colors of a world's leaves, as they fall. */
@@ -2219,6 +2234,8 @@ const GRASS_ACTORS = 8;
 interface Grass {
   group: THREE.Group;
   update(t: number, m: Match, cam?: THREE.Vector3): void;
+  /** Shade the tufts with the island's baked shade, once it's made. */
+  useBake(bake: Bake): void;
   dispose(): void;
 }
 
@@ -2228,19 +2245,31 @@ interface Grass {
  */
 function buildGrass(match: Match, rng: () => number, P: WorldPalette, def: WorldDef, trails: readonly Trail[] = []): Grass {
   const group = new THREE.Group();
-  // A tuft: three tapered blades fanned round, dark at the root and light at the tip.
+  // A tuft: nine tapered blades rising from a clump, of different heights and leans, dark at the root and
+  // catching the sun at the tip, some tips a sunnier yellow-green and some a deeper green.
   const positions: number[] = [];
   const colors: number[] = [];
-  const root = new THREE.Color(P.grassHigh).multiplyScalar(0.72);
-  const tip = new THREE.Color(P.grassLow).lerp(new THREE.Color("#ffffff"), 0.18);
-  for (let b = 0; b < 3; b++) {
-    const a = (b / 3) * Math.PI + 0.3;
-    const cx = Math.cos(a);
-    const cz = Math.sin(a);
-    const lean = (b - 1) * 0.12;
-    const w = 0.09;
-    positions.push(-cx * w, 0, -cz * w, cx * w, 0, cz * w, lean * cz, 1, -lean * cx);
-    colors.push(root.r, root.g, root.b, root.r, root.g, root.b, tip.r, tip.g, tip.b);
+  const root = new THREE.Color(P.grassHigh).multiplyScalar(0.55);
+  const tip = new THREE.Color(P.grassLow).lerp(new THREE.Color("#ffffff"), 0.2);
+  const sunny = tip.clone().multiply(new THREE.Color(1.1, 1.06, 0.78));
+  const deep = tip.clone().multiplyScalar(0.84);
+  const blades = 9;
+  for (let b = 0; b < blades; b++) {
+    const f = (Math.sin(b * 91.7 + 3.1) * 43758.5453) % 1;
+    const g = Math.abs(f);
+    const a = (b / blades) * Math.PI * 2 + g * 0.8;
+    const ox = Math.cos(a);
+    const oz = Math.sin(a);
+    const r0 = 0.02 + 0.06 * g;
+    const tall = b === 0 ? 1 : 0.55 + 0.42 * Math.abs((g * 7.13) % 1);
+    const lean = (0.06 + 0.16 * Math.abs((g * 3.7) % 1)) * tall;
+    const w = 0.034 + 0.018 * Math.abs((g * 5.3) % 1);
+    // Each blade stands across its own outward lean, so the clump reads from every side.
+    const px = -oz * w;
+    const pz = ox * w;
+    positions.push(ox * r0 - px, 0, oz * r0 - pz, ox * r0 + px, 0, oz * r0 + pz, ox * (r0 + lean), tall, oz * (r0 + lean));
+    const t = b % 3 === 0 ? sunny : b % 3 === 1 ? tip : deep;
+    colors.push(root.r, root.g, root.b, root.r, root.g, root.b, t.r, t.g, t.b);
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
@@ -2252,12 +2281,43 @@ function buildGrass(match: Match, rng: () => number, P: WorldPalette, def: World
   // Each: where an animal is (xyz), and w how hard a helicopter's rotor blasts the ground under it (0 for the rest).
   const actors = { value: Array.from({ length: GRASS_ACTORS }, () => new THREE.Vector4(1e5, 0, 1e5, 0)) };
   const mat = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP, side: THREE.DoubleSide });
+  // The island's baked shade (see bake.ts), once it's made: tufts under a tree or a hill darken with the ground.
+  const shadeTex: { value: THREE.Texture | null } = { value: null };
+  const shadeRect = { value: new THREE.Vector4(0, 0, 0, 0) };
+  mat.defines = { ...(mat.defines ?? {}), FC_SHADE: "" };
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = time;
     shader.uniforms.uWind = wind;
     shader.uniforms.uActors = actors;
+    shader.uniforms.uFcBake = shadeTex;
+    shader.uniforms.uFcBakeRect = shadeRect;
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying vec2 vFcGrassShade;")
+      .replace(
+        "#include <lights_fragment_begin>",
+        `#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
+	fcShadowFar = vFcGrassShade.x;
+#else
+	fcSun = vFcGrassShade.x;
+#endif
+	fcAO = vFcGrassShade.y;
+#include <lights_fragment_begin>`,
+      );
     shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", `#include <common>\nuniform float uTime;\nuniform float uWind;\nuniform vec4 uActors[${GRASS_ACTORS}];`)
+      .replace(
+        "#include <common>",
+        `#include <common>\nuniform float uTime;\nuniform float uWind;\nuniform vec4 uActors[${GRASS_ACTORS}];\nuniform sampler2D uFcBake;\nuniform vec4 uFcBakeRect;\nvarying vec2 vFcGrassShade;`,
+      )
+      .replace(
+        "#include <color_vertex>",
+        `#include <color_vertex>
+        {
+          // The shade where the tuft stands; a tuft is lit as one, and its tips a little more open to the sky.
+          vec2 root = ( modelMatrix * instanceMatrix * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xz;
+          vFcGrassShade = uFcBakeRect.z > 0.0 ? texture2D( uFcBake, ( root - uFcBakeRect.xy ) * uFcBakeRect.zw ).rg : vec2( 1.0 );
+          vFcGrassShade.y = mix( vFcGrassShade.y, 1.0, 0.35 * position.y );
+        }`,
+      )
       .replace(
         "#include <begin_vertex>",
         `#include <begin_vertex>
@@ -2299,8 +2359,8 @@ function buildGrass(match: Match, rng: () => number, P: WorldPalette, def: World
   mat.customProgramCacheKey = () => "grass-bend";
 
   const area = WORLD_HALF_X * WORLD_HALF_Z * 4;
-  // About one tuft every 0.7 square meters on Home Isle, thinner on the giant maps.
-  const spacing = Math.max(0.85, Math.sqrt(area / 70000));
+  // About one tuft every 0.46 square meters on Home Isle, thinner on the giant maps.
+  const spacing = Math.max(0.68, Math.sqrt(area / 110000));
   const chunks = new Map<string, THREE.Matrix4[]>();
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
@@ -2318,7 +2378,7 @@ function buildGrass(match: Match, rng: () => number, P: WorldPalette, def: World
       if (h < 1.0) continue;
       const slope = Math.abs(groundHeight(px + 0.6, pz) - h) + Math.abs(groundHeight(px, pz + 0.6) - h);
       if (slope > 0.75 || !clear(px, pz)) continue;
-      const s = 0.3 + rng() * 0.32;
+      const s = 0.32 + rng() * 0.36;
       q.setFromAxisAngle(up, rng() * Math.PI * 2);
       const key = `${Math.floor(px / GRASS_CHUNK)},${Math.floor(pz / GRASS_CHUNK)}`;
       let list = chunks.get(key);
@@ -2339,6 +2399,10 @@ function buildGrass(match: Match, rng: () => number, P: WorldPalette, def: World
   const near: Array<{ x: number; y: number; z: number; w: number; d: number }> = [];
   return {
     group,
+    useBake(bake) {
+      shadeTex.value = bake.texture;
+      shadeRect.value.copy(bake.rect);
+    },
     update(t, m, cam) {
       time.value = t;
       wind.value = 0.8 + m.weather.windVisual * 1.2;

@@ -50,3 +50,15 @@ Ship gate (new against old, one fresh judge each, clock frozen, clouds hidden):
 - Third try, clumps toward the shores, fewer bushes, painted flowers only on the verges: won both. The old vista lost for "evenly spaced, same-size single trees ... a procedural polka-dot scatter"; the old frame by the base for a tree hiding the player.
 
 Bar gate: not run (the trees themselves, faceted balls on sticks, are the next gap).
+
+## Round 3: grass you can see from eye level
+
+Bar gate after round 2 (one judge each, to find the next gap): lost both. By the base, "a flat, evenly lit mid-green plane ... only a few lone grass blades" (wanting "dense grass clumps ... dark at the roots and sunlit at the tips"). The vista lost mostly to the shot itself, "the top ~45% of the frame is empty, washed-out pale-blue haze", plus falling leaves that read as "stray green confetti squares that look like render debris".
+
+What changed:
+
+- Grass tufts (High) are nine slim blades rising from a clump, of different heights, dark at the root, with tips from a sunny yellow-green to a deeper green, about a third denser. They take the island's baked shade, so tufts under a tree or a hill darken with the ground instead of glowing on shaded soil.
+- Falling leaves are leaf shaped (pointed both ends, folded down the middle), and fall from the treetops round the camera rather than from the open sky above a high one.
+- The vista shot is now framed like the reference: a steep three-quarter view, the island filling the frame, no sky.
+
+Ship gate (one fresh judge, by the base, clock frozen, clouds hidden): won. The old frame lost for "sparse single grass blades that look like toothpicks stuck in a flat green floor".
