@@ -87,3 +87,15 @@ What changed:
 - It shows on Autumn Timberlands' shore cliffs and Storm Spire's tower too.
 
 Ship gate (one fresh judge, the cliff at the shore): won. The old frame lost for "a blurry, washed-out smear ... It should be a crisp, opaque bank with a hard grass lip on top, a clearly brown earth or rock face with strata".
+
+## Round 6: trees sit in their own shade
+
+Bar gate against Tiny Glade (one judge each): lost both. The vista: "flat, shadowless lighting ... the matching trees have only tiny blob shadows under them ... add contact AO where the trunks meet the ground". By the base: the base gate itself, "two untextured blue box posts", the props lane's.
+
+The sun stands about 58° up, so the trees' shadows land mostly under their own crowns; a lower, warmer sun is the sky lane's to give. In this lane:
+
+- The baked shade adds a soft pool of canopy shade a few meters round anything tall (tree crowns, walls). Low rocks keep their tight contact shade.
+- Ground in a baked shadow also loses part of the sky's fill, as the thing casting it hides that too, so shadows read deep and crisp.
+- The ground takes the toon light through a blended ramp, so gentle hills shade softly rather than sitting in one flat step.
+
+Ship gate (one fresh judge each): won both. The vista was close (the judge's named gap was the base flag, the same in both); by the base, the old frame lost on a falling leaf drawn huge near the lens, which is next.
