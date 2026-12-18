@@ -99,3 +99,14 @@ The sun stands about 58° up, so the trees' shadows land mostly under their own 
 - The ground takes the toon light through a blended ramp, so gentle hills shade softly rather than sitting in one flat step.
 
 Ship gate (one fresh judge each): won both. The vista was close (the judge's named gap was the base flag, the same in both); by the base, the old frame lost on a falling leaf drawn huge near the lens, which is next.
+
+## Round 7: round trees with fuller crowns, and no leaves in the lens
+
+Gap: round trees read as "lollipop blobs on long, straight brown cylinder trunks" (round 4), and a falling leaf right by the lens drew as "a large flat lime-green shard" (round 6).
+
+What changed:
+
+- The round tree (Home Isle, Bumpy Bluffs, Storm Spire) has a crown of six leaf masses round a big middle one, set out at different heights so its outline breaks up like a real canopy, with a lighter top of two masses where the sun lands. The trunk tapers up from a flared foot, with two limbs reaching into the crown. The extra masses use a lighter sphere, to keep the count of points down.
+- Falling leaves shrink away within about 3 m of the camera, so none ever fills the view as a big flat shard.
+
+Ship gate (one fresh judge, the vista): won. The old frame lost for broadleaf trees as "single faceted blobs on thin stick trunks ... Rebuild each canopy as 3–5 overlapping rounded clumps".
