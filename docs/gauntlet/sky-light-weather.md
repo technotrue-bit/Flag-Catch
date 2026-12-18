@@ -28,3 +28,16 @@ doesn't drop to Low), HUD hidden, from photo mode. Frames stay out of git; they'
 - Ship gate (1 judge): **won**. Judge's gap for the old frame: "near-overhead sun shrinks every shadow to a small pool
   under its caster, so the island is an evenly lit lime-green carpet with no large light-and-shadow shapes".
 - Bar gate: not run yet.
+
+## Round 3: Home Isle at midday (behind-the-lion play view)
+
+- Gap (my read against both bars): the clouds were faceted icosahedrons in flat toon white, the most clip-art thing
+  in the sky. Sky's and Sea of Thieves' clouds are soft cumulus with lit tops and shade that takes the sky's color.
+- Change: clouds move from `world.ts` into `sky.ts` and are drawn as cumulus. Each has a tall central tower with
+  smaller puffs falling away to its sides, all on one flat base. A small shader lights them softly: light wraps far
+  round them, the shade takes the sky's color (blue-grey by day, lavender at sunset, dim blue at night, grey in
+  storms), undersides sit in shadow, and thin edges glow with the sun behind them. Far clouds melt into the horizon
+  haze. Still one draw: smooth puffs on High (detail 2), simpler ones below it (detail 1, as before).
+- Ship gate (1 judge): **won**. Judge's gap for the old frame: "flat, clipped-white blobs with no shading from lit top
+  to shadowed underside and no sky color in their shadows, so they look like unlit placeholder meshes".
+- Bar gate: not run yet.
