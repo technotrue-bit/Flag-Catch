@@ -62,17 +62,21 @@ const GRADES: Record<Exclude<Daytime, "day">, Grade> = {
     sunPower: 0.92,
     fillPower: 0.95,
   },
+  // Golden hour: a strong golden sun (yellow gold, not orange, so the grass
+  // glows warm yellow green rather than going olive) and a rosy fill from the
+  // pink sky, so shade goes rose rather than grey; the distance melts into
+  // warm haze (see atmos.ts), so ground and sky share one light.
   sunset: {
-    sky: ["#6b5fa8", 0.5],
-    horizon: ["#ff9a6b", 0.6],
-    fog: ["#f5a88a", 0.5],
-    ground: ["#ff9d6e", 0.16],
-    water: ["#ff8f7a", 0.2],
-    hemiSky: ["#ffb08a", 0.45],
-    hemiGround: ["#7d5a7a", 0.3],
-    sun: ["#ff9248", 0.75],
-    sunPower: 0.85,
-    fillPower: 0.82,
+    sky: ["#5a58ae", 0.58],
+    horizon: ["#ffa27e", 0.7],
+    fog: ["#ff9f86", 0.72],
+    ground: ["#ffc070", 0.08],
+    water: ["#ff9d8a", 0.22],
+    hemiSky: ["#f0a8c0", 0.6],
+    hemiGround: ["#8a5d7c", 0.32],
+    sun: ["#ffc86a", 0.88],
+    sunPower: 1.1,
+    fillPower: 0.78,
   },
   night: {
     sky: ["#141b45", 0.82],

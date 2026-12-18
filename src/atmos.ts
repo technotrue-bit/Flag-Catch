@@ -17,12 +17,17 @@ import type { Daytime } from "./daytime";
 import { BEND } from "./globe";
 import { WATER_Y } from "./terrain";
 
-/** Where the sun (or the moon, at night) shines from. */
-export const SUN_DIR = new THREE.Vector3(-40, 80, 30).normalize();
+/**
+ * Where the sun (or the moon, at night) shines from: about 33 degrees up, so
+ * trees, walls and animals cast long shadows (a tree's runs about 1.6 times
+ * its height) and slopes take on light and shade, rather than a noon sun
+ * straight overhead that leaves only small pools under everything.
+ */
+export const SUN_DIR = new THREE.Vector3(-40, 32, 30).normalize();
 
 /** x: mist strength, y: how high the mist reaches (meters), z: warmth toward the sun, w: time (seconds). */
 export const ATMO = { x: 0, y: 1.8, z: 0.08, w: 0 };
-/** x: unused, y: cloud shadow strength, z and w: how the shadows drift (meters a second). */
+/** x: distance haze strength, y: cloud shadow strength, z and w: how the shadows drift (meters a second). */
 export const ATMO2 = { x: 0, y: 0, z: 1.2, w: 0.3 };
 
 export interface Atmosphere {
@@ -30,6 +35,8 @@ export interface Atmosphere {
   mistTop: number;
   warm: number;
   cloudShadow: number;
+  /** How far the distance melts into the sky's color (0 for none): golden hour's warm haze. */
+  haze?: number;
 }
 
 /** The air for a match: the time of day, how rainy, and whether it's a lava world or Low graphics. */
@@ -37,7 +44,7 @@ export function atmosphereFor(time: Daytime, rain: number, storm: boolean, lava:
   const base: Record<Daytime, Atmosphere> = {
     morning: { mist: 0.38, mistTop: 2.4, warm: 0.12, cloudShadow: 0.18 },
     day: { mist: 0.14, mistTop: 1.6, warm: 0.06, cloudShadow: 0.22 },
-    sunset: { mist: 0.22, mistTop: 1.8, warm: 0.2, cloudShadow: 0.12 },
+    sunset: { mist: 0.24, mistTop: 1.8, warm: 0.28, cloudShadow: 0.12, haze: 0.36 },
     night: { mist: 0.26, mistTop: 2, warm: 0, cloudShadow: 0 },
   };
   const a = { ...base[time] };
@@ -63,6 +70,7 @@ export function setAtmosphere(a: Atmosphere, windX = 1.2, windZ = 0.3): void {
   ATMO.x = a.mist;
   ATMO.y = a.mistTop;
   ATMO.z = a.warm;
+  ATMO2.x = a.haze ?? 0;
   ATMO2.y = a.cloudShadow;
   ATMO2.z = windX;
   ATMO2.w = windZ;
@@ -130,7 +138,9 @@ export function installAtmosphere(): void {
 	#endif
 	// Mist low over the water and the low ground, from a few meters out.
 	float fogMist = fogAtmo.x * exp( - max( vFogWorld.y - ${WATER_Y.toFixed(2)}, 0.0 ) / max( fogAtmo.y, 0.1 ) ) * smoothstep( 4.0, fogEnd * 0.55, vFogDepth );
-	fogFactor = 1.0 - ( 1.0 - fogFactor ) * ( 1.0 - fogMist );
+	// Haze: past a few meters the land melts into the air's color, more the farther it is.
+	float fogHaze = fogAtmo2.x * ( 1.0 - exp( - max( vFogDepth - 6.0, 0.0 ) / 85.0 ) );
+	fogFactor = 1.0 - ( 1.0 - fogFactor ) * ( 1.0 - fogMist ) * ( 1.0 - fogHaze );
 	// Aerial perspective: warmer toward the sun, a touch cooler away from it.
 	vec3 fogDir = normalize( vFogWorld - cameraPosition );
 	float fogSun = pow( max( dot( fogDir, ${S} ), 0.0 ), 3.0 );
