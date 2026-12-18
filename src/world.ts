@@ -9,7 +9,7 @@ import { type Daytime, lightFor, matteLight } from "./daytime";
 import { buildWildlife } from "./wildlife";
 import { ATMO, SUN_DIR, atmosphereFor, setAtmosphere } from "./atmos";
 import { type Splashes, rainSplashes, rainStreaks } from "./rain";
-import { bakeDepth, depthNorm, seaMaterial, wetGround } from "./sea";
+import { bakeDepth, depthNorm, lavaMaterial, seaMaterial, wetGround } from "./sea";
 import { buildTiles } from "./tiles";
 import { type SkyLook, type Sunbeams, buildSunbeams, skyLookFor } from "./sky";
 import { buildBackdrop } from "./backdrop";
@@ -209,12 +209,13 @@ export function buildWorld(
   const waterGeo = new THREE.PlaneGeometry(seaW, seaL, seaCols, seaRows);
   waterGeo.rotateX(-Math.PI / 2);
   const lava = def.liquid === "lava";
-  const rich = look.richWater ? richLiquid(P, lava, waterGeo, look.groundAniso, renderer) : null;
+  const rich = look.richWater && !lava ? richLiquid(P, renderer) : null;
   if (rich) owned.push(rich);
   const waterMat: THREE.MeshToonMaterial | THREE.MeshStandardMaterial = rich
     ? rich.material
     : lava
-      ? new THREE.MeshToonMaterial({ color: P.waterShallow, gradientMap: RAMP, emissive: P.waterDeep, emissiveIntensity: 0.7 })
+      ? // With the atmosphere on, the crust and its glowing cracks are drawn by the lava's shader (see lavaMaterial).
+        new THREE.MeshToonMaterial({ color: P.waterShallow, gradientMap: RAMP, emissive: look.atmosphere ? "#ffffff" : P.waterDeep, emissiveIntensity: look.atmosphere ? 1 : 0.7 })
       : new THREE.MeshToonMaterial({ color: P.waterShallow, gradientMap: RAMP, transparent: true, opacity: 0.74 });
   // The shoreline (see sea.ts): clear shallows, deep water, lapping foam, swell and whitecaps out past the island.
   let sea: { time: THREE.IUniform<number> } | null = null;
@@ -222,7 +223,7 @@ export function buildWorld(
   let deepMat: THREE.MeshToonMaterial | THREE.MeshStandardMaterial | null = null;
   // The sun's light, for its glint off High's waves and the light it ripples over the shallows' sand.
   const sunLight = sun.color.clone().multiplyScalar(sun.intensity);
-  if (look.atmosphere && !lava) {
+  if (look.atmosphere) {
     // Read off the ground's own grid where there is one, so the waterline falls exactly where the drawn ground meets it.
     const g = groundHeights;
     const gx1 = g.x0 + g.dx * (g.cols - 1);
@@ -230,10 +231,15 @@ export function buildWorld(
     const depth = bakeDepth((x, z) => (x >= g.x0 && x <= gx1 && z >= g.z0 && z <= gz1 ? groundAt(g, x, z) : groundHeight(x, z)), WATER_Y, WORLD_HALF_X, WORLD_HALF_Z);
     groundTexture(depth.texture, look.groundAniso);
     owned.push(depth.texture);
-    const rough = stormy ? 1 : match.weather.rain > 0 ? 0.6 : 0.3;
-    deepMat = waterMat.clone();
-    deepMat.transparent = false;
-    sea = seaMaterial(waterMat, depth, { deep: P.waterDeep, foam: P.foam, swell: 0.25 + 0.4 * rough, caps: rough, sun: sunLight, glint: stormy ? 0.15 : rainy ? 0.35 : 1, sky: P.skyHorizon, zenith: P.skyTop }, WORLD_HALF_X, WORLD_HALF_Z, [deepMat]);
+    if (lava) {
+      // A sea of lava: cooled crust plates split by glowing cracks, molten and white-hot where it laps the rock.
+      sea = lavaMaterial(waterMat as THREE.MeshToonMaterial, depth, { hot: P.seabed, glow: P.waterDeep, crust: "#" + new THREE.Color(P.rock).multiplyScalar(0.55).getHexString() });
+    } else {
+      const rough = stormy ? 1 : match.weather.rain > 0 ? 0.6 : 0.3;
+      deepMat = waterMat.clone();
+      deepMat.transparent = false;
+      sea = seaMaterial(waterMat, depth, { deep: P.waterDeep, foam: P.foam, swell: 0.25 + 0.4 * rough, caps: rough, sun: sunLight, glint: stormy ? 0.15 : rainy ? 0.35 : 1, sky: P.skyHorizon, zenith: P.skyTop }, WORLD_HALF_X, WORLD_HALF_Z, [deepMat]);
+    }
   }
   // The sea in tiles too, all of one detail (it's flat; the swell is worked out on the GPU).
   const waterTiles = buildTiles(waterGeo, seaCols + 1, seaRows + 1, {
@@ -958,7 +964,7 @@ export function buildWorld(
       flashT = Math.max(0, flashT - dt);
       hemi.intensity = hemiBase + flashT * 6;
       backdrop.flash(flashT / 0.35);
-      if (lava) waterMat.emissiveIntensity = (rich ? 0.95 : 0.6) + 0.25 * Math.sin(t * 1.7) + 0.1 * Math.sin(t * 4.3);
+      if (lava) waterMat.emissiveIntensity = (look.atmosphere ? 1 : 0.6) + 0.25 * Math.sin(t * 1.7) + 0.1 * Math.sin(t * 4.3);
       if (!sea) waterMat.color.copy(shallow).lerp(deep, 0.25 + 0.1 * Math.sin(t * 0.5));
       m.stations.forEach((st, i) => {
         const v = stations[i];
@@ -2545,58 +2551,6 @@ function buildSkyDome(P: WorldPalette, look: SkyLook = { glow: "#ffffff", glowAm
   return dome;
 }
 
-/** A tiling texture of soft ripples (or lava veins) drawn once at start up. */
-function rippleTexture(lava: boolean, aniso: number): THREE.CanvasTexture {
-  const N = 256;
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = N;
-  const ctx = canvas.getContext("2d")!;
-  const img = ctx.createImageData(N, N);
-  // Waves with whole numbers of cycles across the tile, so it repeats seamlessly.
-  const waves = [
-    [3, 1, 0.0, 1],
-    [1, 4, 1.3, 0.8],
-    [5, -2, 2.1, 0.55],
-    [-2, 7, 0.7, 0.4],
-    [8, 3, 4.2, 0.3],
-    [-9, 5, 3.3, 0.22],
-  ];
-  const height = (u: number, v: number) => {
-    let h = 0;
-    for (const [a, b, p, amp] of waves) h += Math.sin((a * u + b * v) * Math.PI * 2 + p) * amp;
-    return h;
-  };
-  for (let j = 0; j < N; j++) {
-    for (let i = 0; i < N; i++) {
-      const u = i / N;
-      const v = j / N;
-      const k = (j * N + i) * 4;
-      if (lava) {
-        // Bright veins where the waves cross zero, dark crust between.
-        const vein = Math.pow(1 - Math.min(1, Math.abs(height(u, v)) / 0.6), 3);
-        img.data[k] = 120 + 135 * vein;
-        img.data[k + 1] = 40 + 160 * vein;
-        img.data[k + 2] = 20 + 40 * vein;
-      } else {
-        // A normal map from the slope of the waves.
-        const e = 1 / N;
-        const dx = (height(u + e, v) - height(u - e, v)) * 0.5;
-        const dz = (height(u, v + e) - height(u, v - e)) * 0.5;
-        const n = new THREE.Vector3(-dx * 6, -dz * 6, 1).normalize();
-        img.data[k] = (n.x * 0.5 + 0.5) * 255;
-        img.data[k + 1] = (n.y * 0.5 + 0.5) * 255;
-        img.data[k + 2] = (n.z * 0.5 + 0.5) * 255;
-      }
-      img.data[k + 3] = 255;
-    }
-  }
-  ctx.putImageData(img, 0, 0);
-  const tex = groundTexture(new THREE.CanvasTexture(canvas), aniso);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.colorSpace = lava ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-  return tex;
-}
-
 interface RichLiquid {
   material: THREE.MeshStandardMaterial | THREE.MeshToonMaterial;
   update(t: number): void;
@@ -2605,25 +2559,9 @@ interface RichLiquid {
 
 /**
  * High graphics: water that ripples and mirrors the sky, with the sun
- * glinting off it; or lava with glowing veins that slowly flow.
+ * glinting off it (the sea's shader in sea.ts draws the waves).
  */
-function richLiquid(P: WorldPalette, lava: boolean, geo: THREE.PlaneGeometry, aniso: number, renderer?: THREE.WebGLRenderer): RichLiquid {
-  if (lava) {
-    const tex = rippleTexture(lava, aniso);
-    const size = geo.parameters;
-    tex.repeat.set(size.width / 26, size.height / 26);
-    const material = new THREE.MeshToonMaterial({ color: P.waterShallow, gradientMap: RAMP, emissive: "#ffffff", emissiveMap: tex, emissiveIntensity: 0.95 });
-    return {
-      material,
-      update(t) {
-        tex.offset.set(t * 0.004, t * 0.0025);
-      },
-      dispose() {
-        tex.dispose();
-        material.dispose();
-      },
-    };
-  }
+function richLiquid(P: WorldPalette, renderer?: THREE.WebGLRenderer): RichLiquid {
   // The sky, baked once into a reflection map.
   let env: THREE.WebGLRenderTarget | null = null;
   if (renderer) {

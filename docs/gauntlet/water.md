@@ -106,4 +106,28 @@ Frames are kept out of git; each round says what they showed.
     with no turquoise tint"). The cliff lost: rain water read as "big, soft, smeared whitish blotches… no crisp
     ripples", the long texture wave mirroring the grey sky. So 4d keeps the ripples crisp in rain, lets the swell rows
     carry the long shapes there, and darkens and greys the water under rain clouds.
+- **Ship gate (round 4 final vs main, 1 judge per shot):** won both. Reef (4c): main's shallows were "a blown-out
+  cream-yellow haze with no turquoise tint". Cliff (4d): main's rain water was "lit for a sunny day under a storm
+  sky… warm-gold sun-glint sparkles that bloom". Remaining gaps the judges named: on clear days the open water is still
+  an even cyan with thin white glint dashes everywhere; in storms the sea needs real swell displacement and heavier,
+  rolling shapes.
+
+## Round 5: the lava sea
+
+- **Shots:** Lava Loop shore (camera (32, 10, 126) looking at (50, 0, 112), 55°) and wide (camera (20, 22, 140)
+  looking at (70, 0, 95), 60°).
+- **Before:** a flat bright-orange plane with one wavy yellow vein pattern repeating every 26 m.
+- **Change:** the lava gets its own shader (`lavaMaterial`), at Normal and High:
+  - Dark plates of cooled crust drift on it, split by cracks that glow: big plates, and finer cracks inside them,
+    warped so no cell is a straight-sided polygon.
+  - Molten pools well up where the crust has broken. The crust melts away where the lava laps the rock, with a
+    white-hot line at the shore (from the same baked shore distance as the sea).
+  - The glow breathes with the existing pulse and passes the glow's threshold at High, so cracks bloom.
+  - The old vein texture is gone.
+- **Ship gate (new vs main, 1 judge, both shots):** won both. The judge on main's lava: "one flat, fully saturated
+  orange covered edge to edge in identical, evenly spaced sine-wave yellow squiggles… It reads as an orange ocean or a
+  wallpaper tile, not molten rock."
+- **Remaining gaps the judge named in the new lava:** close up, the plates are only a little darker than the seams,
+  and the hot blobs and shoreline glow flood the foreground. From height the crust is one size of near-identical cells,
+  "a static honeycomb or giraffe print" with no big shapes, flow or quiet areas, turning to busy noise in the distance.
 
