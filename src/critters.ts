@@ -1525,27 +1525,30 @@ const FUR_LENGTH = 0.026;
 /**
  * Shell fur: the coat drawn again FUR_LAYERS times, each pushed a little
  * further out along its normals (and combed a little down and back, more
- * toward the tips) with most of its pixels left out in a pattern of very fine
- * round strands that thin toward the tips. The strands are groomed (combed
- * down and back) and gather into tufts: their tips lean in toward the middle
- * of their clump and are shorter toward its rim, so the coat parts into soft
- * clumps with shade between them, each clump its own shade, instead of an
- * even grain. Under the strands an opaque under-coat, a shade darker, covers
- * the skin, so the gaps between tufts read as the fur's own shade. Each
- * strand's edge is soft (alpha to coverage, on High's multisampled frame)
- * and the outer shells fade, so the fringe on the outline is a soft fuzz.
+ * toward the tips) with the pixels between its tufts left out. The coat
+ * grows in chunky tufts, groomed (stretched along the comb, down and back):
+ * each a soft cone, wide at the root and narrowing to its tip, whole in the
+ * middle and frayed into fine strands only at its rim, so the outline breaks
+ * into tufts rather than single hairs. Under the tufts an opaque under-coat
+ * covers the skin. Roots are darker than tips, which shows most toward the
+ * outline, where you look along the tufts; where the coat faces you it lies
+ * quiet, a smooth plush base rather than a grain of strands, and a short nap
+ * (a muzzle, a paw, a chest) is quieter still. Each tuft's edge is soft
+ * (alpha to coverage, on High's multisampled frame) and the outer shells
+ * fade, so the fringe on the outline is soft.
  */
 export const furMat = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP });
 furMat.onBeforeCompile = (shader) => {
   shader.vertexShader = shader.vertexShader
     .replace(
       "#include <common>",
-      "#include <common>\nattribute float aLayer;\nattribute float aOcc;\nattribute float aFurLen;\nvarying float vLayer;\nvarying vec3 vFur;\nvarying float vSoft;\nvarying float vOcc;\nvarying float vInk;",
+      "#include <common>\nattribute float aLayer;\nattribute float aOcc;\nattribute float aFurLen;\nvarying float vLayer;\nvarying vec3 vFur;\nvarying float vLen;\nvarying float vSoft;\nvarying float vOcc;\nvarying float vInk;",
     )
     .replace(
       "#include <begin_vertex>",
       `#include <begin_vertex>
       vLayer = aLayer;
+      vLen = aFurLen;
       vSoft = 0.62;
       vOcc = aOcc;
       vInk = 0.0;
@@ -1558,33 +1561,44 @@ furMat.onBeforeCompile = (shader) => {
       transformed += furN * aLayer * furLen + (comb - furN * dot(comb, furN)) * aLayer * aLayer * furLen * (0.6 + 0.3 * aFurLen);`,
     );
   shader.fragmentShader = shader.fragmentShader
-    .replace("#include <common>", "#include <common>\nvarying float vLayer;\nvarying vec3 vFur;")
+    .replace("#include <common>", "#include <common>\nvarying float vLayer;\nvarying vec3 vFur;\nvarying float vLen;")
     .replace("#include <lights_toon_pars_fragment>", PLUSH_LIGHTS)
     .replace(
       "#include <color_fragment>",
       `#include <color_fragment>
       {
-        // Tufts: a clump every few strands, its middle jittered.
+        // Tufts: one every few centimeters, stretched along the comb, its middle jittered.
         vec3 cq = vFur * 0.2;
         vec3 cc = floor(cq);
-        float ch = fract(sin(dot(cc, vec3(7.13, 157.1, 113.7))) * 43758.5453);
-        vec3 mid = cc + 0.5 + (fract(sin(vec3(dot(cc, vec3(127.1, 311.7, 74.7)), dot(cc, vec3(269.5, 183.3, 246.1)), dot(cc, vec3(113.5, 271.9, 124.6)))) * 43758.5453) - 0.5) * 0.5;
-        // A strand leans in toward its clump's middle as it rises.
-        vec3 sp = mix(vFur, mid * 5.0, vLayer * 0.5);
-        vec3 cell = floor(sp);
+        vec3 jit = fract(sin(vec3(dot(cc, vec3(127.1, 311.7, 74.7)), dot(cc, vec3(269.5, 183.3, 246.1)), dot(cc, vec3(113.5, 271.9, 124.6)))) * 43758.5453);
+        vec3 mid = cc + 0.5 + (jit - 0.5) * 0.4;
+        float fromMid = length(cq - mid);
+        // How far this is a nap (a muzzle's, a paw's) rather than a coat: a nap's tufts merge into one.
+        float nap = 1.0 - clamp((vLen - 0.55) / 0.45, 0.0, 1.0);
+        // Each tuft is a soft cone, wide at the root and narrowing to its tip, so the coat is chunky
+        // clumps with partings between them, and the outline breaks into tufts, not single hairs.
+        float rc = mix(0.6 + 0.3 * nap, 0.08, pow(vLayer, 0.8)) * (0.85 + 0.3 * jit.z);
+        float edge = fwidth(fromMid) + 0.04;
+        float cone = 1.0 - smoothstep(rc - edge, rc + edge, fromMid);
+        // Fine strands, round with a soft edge about a pixel wide, fray only a tuft's rim; its middle stays whole.
+        vec3 cell = floor(vFur);
         float h = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
-        // A strand in most cells, round, narrowing toward its tip, with a soft edge about a pixel wide.
-        float d = length(fract(sp) - 0.5);
+        float d = length(fract(vFur) - 0.5);
         float r = 0.5 * (1.0 - vLayer * 0.65);
         float soft = fwidth(d) * 0.75 + 0.02;
-        float cov = vLayer < 0.06 ? 1.0 : (1.0 - smoothstep(r - soft, r + soft, d)) * step(0.06, h);
-        // Toward a clump's rim its strands are shorter, so the tufts part at their tips; the outer shells fade.
-        cov *= 1.0 - smoothstep(0.3, 0.62, length(cq - mid)) * smoothstep(0.15, 0.7, vLayer);
+        float strand = (1.0 - smoothstep(r - soft, r + soft, d)) * step(0.06, h);
+        float fray = smoothstep(0.5, 1.0, fromMid / max(rc, 0.05));
+        float cov = vLayer < 0.06 ? 1.0 : cone * mix(1.0, strand, fray);
+        // The outer shells fade.
         cov *= 1.0 - vLayer * vLayer * 0.5;
         if (cov < 0.04) discard;
         diffuseColor.a = cov;
-        // The fur's own shade: darker at the root, each tuft a little different.
-        diffuseColor.rgb *= (0.8 + 0.22 * vLayer) * (0.94 + 0.12 * ch);
+        // Down in the partings the fur is in its own shade and the tips catch the light, each tuft a
+        // little different: most toward the outline, where you see along the tufts. Where the coat faces
+        // you (and on a short nap) it lies quiet, a smooth plush base.
+        float facing = abs(dot(normalize(vNormal), normalize(vViewPosition)));
+        float depth = mix(1.0, 0.45, nap) * mix(1.0, 0.3, smoothstep(0.35, 0.85, facing));
+        diffuseColor.rgb *= (1.0 - 0.24 * depth + 0.26 * depth * vLayer) * (1.0 + (jit.x - 0.5) * 0.1 * depth);
       }`,
     );
 };
