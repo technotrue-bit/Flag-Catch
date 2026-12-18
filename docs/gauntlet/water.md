@@ -72,3 +72,38 @@ Frames are kept out of git; each round says what they showed.
 - **Remaining gaps the judge named in the round-3 frames:** the shallows between the foam and the deep blue are pale
   cream with no turquoise band, and the caustics clip toward white. The open water is still an evenly saturated blue
   with same-size glints, without big swell shapes, translucent crests or dark troughs.
+- **Bar gate (round 3's reef shore vs the Sea of Thieves beach crop, 1 judge):** lost. Gap: "no wave shapes. The
+  whole deep-water area… is a flat, oversaturated cyan sheet covered in evenly spread, pixel-sized white specular
+  sparkle from one tiny tiling normal map that never scales up or fades with distance, so the far water… turns into
+  dense white static instead of reading as waves."
+
+## Round 4: wave shapes, aqua shallows, the cliff foot
+
+- **Shots:** reef shoreline, and a new one from the terrain lane's judge: Timberlands shore cliffs, seen from the sea
+  (camera (96, 12, 34) looking at (74, 1, 22), 55°). Their judge named the sea there as the gap: "speckled water and
+  no foam line where it meets the cliff base".
+- **Change:**
+  - Rows of wind-driven swell in three sizes (about 18, 11 and 7 m): sharp crests over wide troughs, moving at deep
+    water's own speeds, calm right by the beach. Crests are shaded lighter and greener, troughs darker toward navy.
+  - The fine ripples flatten out by 60 m instead of shimmering to the horizon.
+  - The sky is mirrored in the long waves only, with a little of the ripples. Sharp glints stay on the sun's path on
+    the water and dim under rain and storm clouds. This removes the even white static.
+  - Back-lit by the sun, the wave tops glow turquoise.
+  - The shallows are absorbed exponentially, so the water is clear right at the edge and a saturated aqua within a
+    meter. The caustics take the sand's colour instead of adding white.
+  - The surf keeps breaking white against a cliff's foot, where the water is deep right at the rock.
+  - Weather sets how rough the sea is. Under a clear sky the swell is low and the ripples stay crisp. In rain and
+    storms the swell rows rise, troughs go dark, the surf band widens, whitecaps break on the crests and the wind draws
+    streaks of foam along them.
+  - The water's own colour stays under the glow's threshold, so only glints bloom.
+- **Tries along the way (ship gate, 1 judge each, vs round 3):**
+  - 4a: the cliff won ("glitter pasted onto a storm" was the old frame). The reef lost: the shallows went "flat,
+    oversaturated neon cyan… like coloured gel" and bloomed.
+  - 4b, with moderate aqua and the glow cap: the cliff won again. The reef lost: the swell rows and dark troughs made
+    calm water read as "dark navy blotches and long stretched white streaks… instead of crisp sunlit ripples under a
+    clear sky". So 4c ties them to the weather.
+  - 4c, with rows and troughs tied to the weather: the reef won (main's shallows were "a blown-out cream-yellow haze
+    with no turquoise tint"). The cliff lost: rain water read as "big, soft, smeared whitish blotches… no crisp
+    ripples", the long texture wave mirroring the grey sky. So 4d keeps the ripples crisp in rain, lets the swell rows
+    carry the long shapes there, and darkens and greys the water under rain clouds.
+

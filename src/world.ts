@@ -233,7 +233,7 @@ export function buildWorld(
     const rough = stormy ? 1 : match.weather.rain > 0 ? 0.6 : 0.3;
     deepMat = waterMat.clone();
     deepMat.transparent = false;
-    sea = seaMaterial(waterMat, depth, { deep: P.waterDeep, foam: P.foam, swell: 0.25 + 0.4 * rough, caps: rough, sun: sunLight, sky: P.skyHorizon, zenith: P.skyTop }, WORLD_HALF_X, WORLD_HALF_Z, [deepMat]);
+    sea = seaMaterial(waterMat, depth, { deep: P.waterDeep, foam: P.foam, swell: 0.25 + 0.4 * rough, caps: rough, sun: sunLight, glint: stormy ? 0.15 : rainy ? 0.35 : 1, sky: P.skyHorizon, zenith: P.skyTop }, WORLD_HALF_X, WORLD_HALF_Z, [deepMat]);
   }
   // The sea in tiles too, all of one detail (it's flat; the swell is worked out on the GPU).
   const waterTiles = buildTiles(waterGeo, seaCols + 1, seaRows + 1, {
