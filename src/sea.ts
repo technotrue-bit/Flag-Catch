@@ -638,22 +638,32 @@ float lavaHeat;`,
 		vec2 lavaP = vLavaW.xz;
 		// Meters from the rock across the lava (see bakeDepth's shore distance).
 		float lavaShore = texture2D( uLavaDepth, ( lavaP - uLavaBox.xy ) / uLavaBox.zw ).g * ${SHORE_FAR.toFixed(1)};
-		// The crust drifts slowly; big plates and finer cracks within them, a little warped so no cell is a polygon.
+		float lavaDist = length( vViewPosition );
+		// Cool and hot zones drifting with the flow: big dark rafts with hairline seams where it's cool, broken crust and
+		// open molten channels where it's hot.
+		float lavaZone = smoothstep( 0.25, 0.7, texture2D( uLavaWaves, lavaP * 0.006 - vec2( 0.0012, 0.0005 ) * uLavaTime ).a );
+		// The crust drifts slowly along the flow (cells drawn out along it); big plates and finer cracks within them,
+		// a little warped so no cell is a polygon.
+		vec2 lavaF = vec2( lavaP.x * 0.62, lavaP.y );
 		vec2 lavaWarp = ( texture2D( uLavaWaves, lavaP * 0.02 + uLavaTime * 0.002 ).rg - 0.5 ) * 0.9;
-		float lavaBig = texture2D( uLavaCells, lavaP * 0.035 + lavaWarp * 0.08 + vec2( 0.0021, 0.0013 ) * uLavaTime ).r;
-		float lavaFine = texture2D( uLavaCells, mat2( 0.8, -0.6, 0.6, 0.8 ) * lavaP * 0.11 + lavaWarp * 0.15 - vec2( 0.0017, 0.0026 ) * uLavaTime ).r;
-		// Molten pools welling up where the crust has broken, and the crust melting away near the rock.
-		float lavaPool = smoothstep( 0.62, 0.85, texture2D( uLavaWaves, lavaP * 0.012 - vec2( 0.003, 0.001 ) * uLavaTime ).a );
-		float lavaNear = 1.0 - smoothstep( 0.5, 5.0, lavaShore );
-		float lavaCrack = max( smoothstep( 0.15, 0.75, lavaBig ), smoothstep( 0.35, 0.9, lavaFine ) * 0.55 );
-		float lavaMolten = max( lavaPool, lavaNear * 0.85 );
+		float lavaBig = texture2D( uLavaCells, lavaF * 0.035 + lavaWarp * 0.08 + vec2( 0.0021, 0.0013 ) * uLavaTime ).r;
+		float lavaFine = texture2D( uLavaCells, mat2( 0.8, -0.6, 0.6, 0.8 ) * lavaF * 0.11 + lavaWarp * 0.15 - vec2( 0.0017, 0.0026 ) * uLavaTime ).r;
+		// Seams: thin and tight where it's cool, wider where it's hot; the fine cracks fade out with distance.
+		float lavaSeam = smoothstep( mix( 0.72, 0.45, lavaZone ), 0.97, lavaBig );
+		float lavaFineSeam = smoothstep( mix( 0.8, 0.6, lavaZone ), 0.98, lavaFine ) * 0.5 * ( 1.0 - smoothstep( 25.0, 110.0, lavaDist ) );
+		// Molten pools welling up in the hot zones, and the crust melting away right at the rock.
+		float lavaPool = smoothstep( 0.6, 0.85, texture2D( uLavaWaves, lavaP * 0.012 - vec2( 0.003, 0.001 ) * uLavaTime ).a ) * lavaZone;
+		float lavaNear = 1.0 - smoothstep( 0.3, 2.2, lavaShore );
+		float lavaCrack = max( lavaSeam, lavaFineSeam );
+		float lavaMolten = max( lavaPool, lavaNear * 0.8 );
 		lavaHeat = max( lavaCrack, lavaMolten );
 		// Crust: dark rock, a touch warmer where it's thin; molten: the lava's own hot colour.
 		float lavaGrain = texture2D( uLavaWaves, lavaP * 0.3 ).a;
-		vec3 lavaRock = uLavaCrust * ( 0.75 + 0.5 * lavaGrain );
+		// Near-black basalt, a little warmer at the edges of the plates where the glow lights them from below.
+		vec3 lavaRock = uLavaCrust * ( 0.45 + 0.35 * lavaGrain ) + uLavaGlow * 0.08 * smoothstep( 0.3, 0.7, lavaBig );
 		diffuseColor.rgb = mix( lavaRock, uLavaHot, lavaMolten );
 		// The white-hot line where the lava laps the rock.
-		float lavaRim = 1.0 - smoothstep( 0.0, 0.6, lavaShore );
+		float lavaRim = 1.0 - smoothstep( 0.0, 0.45, lavaShore );
 		lavaHeat = max( lavaHeat, lavaRim );
 	}`,
       )
@@ -665,8 +675,8 @@ float lavaHeat;`,
 		// where hottest, breathing with the material's pulse.
 		float lavaPulse = emissive.r;
 		float lavaBreath = 0.85 + 0.15 * sin( uLavaTime * 1.3 + vLavaW.x * 0.07 + vLavaW.z * 0.05 );
-		vec3 lavaCol = mix( uLavaGlow, uLavaHot * 1.4, smoothstep( 0.6, 1.0, lavaHeat ) );
-		totalEmissiveRadiance = lavaCol * lavaHeat * lavaHeat * 2.4 * lavaPulse * lavaBreath;
+		vec3 lavaCol = mix( uLavaGlow, uLavaHot * 1.5, smoothstep( 0.45, 0.95, lavaHeat ) );
+		totalEmissiveRadiance = lavaCol * pow( lavaHeat, 1.5 ) * 3.2 * lavaPulse * lavaBreath;
 	}`,
       );
   };

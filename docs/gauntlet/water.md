@@ -131,3 +131,19 @@ Frames are kept out of git; each round says what they showed.
   and the hot blobs and shoreline glow flood the foreground. From height the crust is one size of near-identical cells,
   "a static honeycomb or giraffe print" with no big shapes, flow or quiet areas, turning to busy noise in the distance.
 
+## Round 6: the lava, second pass
+
+- **Gap (from round 5's judge):** the plates were only a little darker than the seams, the glow flooded the foreground,
+  and from height the crust was one size of identical cells, "a static honeycomb".
+- **Change:**
+  - Near-black basalt plates, warmer only at their edges where the glow lights them from below.
+  - Cool and hot zones drift with the flow. Cool zones have big dark rafts with hairline seams. Hot zones have wider
+    seams and molten pools.
+  - The cells are drawn out along the flow, and the fine cracks fade out with distance.
+  - The shoreline melt is narrower. Seam cores burn orange to yellow.
+- **Ship gate (vs round 5's lava, 1 judge, both shots):** won both. The judge on round 5: "one blown-out value… a
+  glowing Voronoi tile floor rather than lava"; "a uniform honeycomb… a procedural turtle-shell texture".
+- **Remaining gaps named:** away from the shore the crust reads cold, with hairline cracks breaking into dotted chains.
+  It wants continuous, antialiased crack widths, a heat ramp from each seam into its plate, varied heat per plate, and
+  about a quarter of the surface opened into wide molten channels between floes of varied size.
+
