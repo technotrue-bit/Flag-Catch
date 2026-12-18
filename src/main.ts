@@ -429,6 +429,10 @@ interface PlayerView {
   tumble?: { t: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; spin: number; bounced: boolean };
   /** Little stars that circle the head of a stunned animal. */
   stars?: THREE.Group;
+  /** Woven capture net draped over an enemy stunned by a helicopter's net. */
+  netWrap?: THREE.Group;
+  /** Remaining visual net-wrap timer (synced via netCatch events for online guests too). */
+  netHoldT?: number;
   /** A plane's boost: how far into it the look is (0 off, 1 full, eased), whether it was boosting last frame, and its flames. */
   boostK?: number;
   boosting?: boolean;
@@ -572,6 +576,35 @@ const sniperMat = new THREE.MeshBasicMaterial({ color: "#fff6d8" });
 const heavyMat = new THREE.MeshBasicMaterial({ color: "#ffa23a" });
 /** How long a close-in gun round flies (see stepCloseGun in sim.ts). */
 const HEAVY_LIFE = tune.closeGunRange / tune.closeGunSpeed + 0.08;
+// Helicopter capture net: expanding woven rope canopy with weighted corner buoys, plus wrap cage for trapped foes.
+const netCanopyGeo = new THREE.SphereGeometry(0.95, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.58);
+netCanopyGeo.rotateX(Math.PI / 2);
+const netRimGeo = new THREE.TorusGeometry(0.91, 0.055, 6, 16);
+const netWeightGeo = new THREE.SphereGeometry(0.12, 6, 6);
+const netCageGeo = new THREE.IcosahedronGeometry(1.05, 1);
+const netCinchGeo = new THREE.TorusGeometry(0.94, 0.045, 6, 14);
+const netRopeMat = new THREE.MeshBasicMaterial({ color: "#f6e2b3", wireframe: true });
+const netRimMat = toon("#e6c786");
+const netWeightMat = toon("#2dd4bf");
+const NET_SPARKS = ["#f6e2b3", "#2dd4bf", "#ffd166", "#ffffff"];
+function buildThrownNet(): THREE.Group {
+  const root = new THREE.Group();
+  const spin = new THREE.Group();
+  spin.name = "netSpin";
+  const canopy = new THREE.Mesh(netCanopyGeo, netRopeMat);
+  spin.add(canopy);
+  const rim = new THREE.Mesh(netRimGeo, netRimMat);
+  rim.position.z = -0.22;
+  spin.add(rim);
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    const w = new THREE.Mesh(netWeightGeo, netWeightMat);
+    w.position.set(Math.cos(a) * 0.91, Math.sin(a) * 0.91, -0.22);
+    spin.add(w);
+  }
+  root.add(spin);
+  return root;
+}
 const SMOKE = ["#ffffff", "#e8e4dc", "#ffd166"];
 const fireMeshes = new Map<number, THREE.Object3D>();
 /** The missiles among them (see missilelook.ts). */
@@ -936,7 +969,7 @@ let blankTex: THREE.DataTexture | null = null;
 function warmShaders(): void {
   if (!warmers) {
     warmers = new THREE.Group();
-    const mats = [fireMat, bombMat, grenadeMat, ...tracerMats, sniperMat, smokeScreens.material, ...coverPads.materials, ...confettiMats, shieldMat, starMat, boltMat, warnMat, dizzyMat, haloMat, arrowMat];
+    const mats = [fireMat, bombMat, grenadeMat, ...tracerMats, sniperMat, heavyMat, netRopeMat, netRimMat, netWeightMat, smokeScreens.material, ...coverPads.materials, ...confettiMats, shieldMat, starMat, boltMat, warnMat, dizzyMat, haloMat, arrowMat];
     for (const m of mats) warmers.add(new THREE.Mesh(starGeo, m));
     // Missiles: each side's paint, glow and streak.
     for (const o of missileWarmers(missileGeo, MISSILE_LEN)) warmers.add(o);
@@ -1386,6 +1419,8 @@ function humanInput(): Input {
   const rawSpecial = me.def.ability === "grenade" ? grenadeShot !== null : controls.specialQueued;
   const rawTower = controls.towerQueued;
   const rawDiveEdge = controls.diveQueued;
+  const rawFlagToss = controls.flagTossQueued;
+  const rawCarrierSprint = controls.carrierSprintQueued;
   controls.jumpQueued = false;
   controls.throwQueued = false;
   controls.itemQueued = false;
@@ -1393,6 +1428,8 @@ function humanInput(): Input {
   controls.specialQueued = false;
   controls.towerQueued = false;
   controls.diveQueued = false;
+  controls.flagTossQueued = false;
+  controls.carrierSprintQueued = false;
 
   const isAxolotl = me.def.id === "axolotl";
   // The Dive button drops the Axolotl's heal bomb, and lays the Tank Turtle's smoke.
@@ -1466,7 +1503,8 @@ function humanInput(): Input {
     [dirX, dirZ, heliBack] = heliStick(controls.steerX, controls.steerY, me.heading, heliYawRate(me) * STEP, settings.invertFly);
     climb = controls.lift;
   } else if (flyer) {
-    [dirX, dirZ, climb] = flyStick(controls.steerX, controls.steerY, me.heading, me.def.turnRate * STEP, settings.invertFly);
+    const stuntTurn = me.rollT > 0 ? 1.8 : me.loopT > 0 ? 1.65 : 1;
+    [dirX, dirZ, climb] = flyStick(controls.steerX, controls.steerY, me.heading, me.def.turnRate * stuntTurn * STEP, settings.invertFly);
     // Barrel roll the way the stick leans; with it level, the other way from last time.
     if (rollAsk === 2) roll = controls.steerX > 0.15 ? 1 : controls.steerX < -0.15 ? -1 : (lastRoll = -lastRoll);
     else roll = rollAsk;
@@ -1524,6 +1562,8 @@ function humanInput(): Input {
     loop,
     boost: planeBoost && (controls.boost || controls.dive),
     aimPitch,
+    flagToss: canAct && me.carrying >= 0 && rawFlagToss,
+    carrierSprint: canAct && me.carrying >= 0 && me.carrierSprintCd <= 0 && rawCarrierSprint,
   };
 }
 
@@ -2121,6 +2161,8 @@ function handleEvents(silent = false): void {
           cue("popped");
           buzz(140);
         } else if (!silent && e.by === mineId) {
+          hud.hitMarker("ko");
+          sfx.koPunch(myPlayer().combo, pan);
           knockoutPunch(e, pan);
         }
         break;
@@ -2266,6 +2308,29 @@ function handleEvents(silent = false): void {
         if (near > 0.03) sfx.spray(pan, mine ? 1 : near);
         fx.burst(e.x, e.y, e.z, CONFETTI, 2, 3, 6, 0.2);
         break;
+      case "netThrow":
+        if (near > 0.01) sfx.netThrow(pan, mine ? 1 : near);
+        fx.burst(e.x, e.y, e.z, NET_SPARKS, 8, 3.5, 6, 0.22);
+        recoil(e.player, -0.14);
+        break;
+      case "netCatch": {
+        if (near > 0.01) sfx.netCatch(pan, mine || e.by === mineId ? 1 : near);
+        fx.burst(e.x, e.y + 0.4, e.z, NET_SPARKS, 24, 6.5, 9, 0.26);
+        const caughtView = views[e.player];
+        if (caughtView) {
+          caughtView.squash = Math.max(caughtView.squash, 1);
+          caughtView.netHoldT = tune.netStun;
+        }
+        if (!silent && e.by === mineId) {
+          hud.hitMarker("hit");
+          hud.call("NETTED! 3s STUN", "#2dd4bf");
+          floatAt(e.x, e.y + 1.5, e.z, "NETTED!", "#2dd4bf", "boom", 0.95);
+        } else if (!silent && mine) {
+          shake = Math.max(shake, 0.28);
+          hud.call("CAPTURED IN NET! 3s", "#ffd166");
+        }
+        break;
+      }
       case "sting": {
         fx.burst(e.x, e.y, e.z, CONFETTI, 12, 5, 8, 0.18);
         if (views[e.player]) views[e.player].squash = Math.max(views[e.player].squash, 0.85);
@@ -2344,16 +2409,21 @@ function handleEvents(silent = false): void {
         if (near > 0.01) sfx.block(pan, near);
         if (!silent) hitLanded(e, pan, (e.dmg ?? 1) >= 2);
         const p = match.players[e.player];
-        if (p) fx.burst(e.x, e.y, e.z, ["#ffd166", "#ffffff", TEAMS[visTeam(p.team)].color], 10, 5, 8, 0.18);
+        if (p) fx.burst(e.x, e.y, e.z, ["#ffd166", "#ffffff", TEAMS[visTeam(p.team)].color], 10, 5, 8, 0.2);
         if (views[e.player]) views[e.player].squash = Math.max(views[e.player].squash, 0.7);
         talk(e.player, "ouch");
         if (mine) {
           shake = Math.max(shake, 0.3);
           hud.call(e.hp <= 1 ? "LOW HEALTH!" : "HIT!", "#ff6b5b");
           hud.flash("rgba(255,79,94,.6)", e.hp <= 1 ? 0.9 : 0.5);
+          if (e.fromX !== undefined && e.fromZ !== undefined) {
+            const ang = Math.atan2(e.fromX - e.x, e.fromZ - e.z) - camYaw;
+            hud.damageDir(-ang);
+          }
           buzz(50);
         } else if (!silent && e.by === mineId) {
-          // Attacker-only small "hit" popup over the struck rival.
+          hud.hitMarker("hit");
+          sfx.hitConfirm(myPlayer().combo, pan);
           floatAt(e.x, e.y + 1.45, e.z, "hit", "#fff6d6", "hit");
         }
         break;
@@ -2476,6 +2546,83 @@ function handleEvents(silent = false): void {
           }
         }
         break;
+      case "carrierSprint":
+        fx.burst(e.x, e.y + 0.3, e.z, ["#ffd166", "#27c785", "#ffffff"], 20, 7, 10, 0.2);
+        if (near > 0.01) sfx.carrierSprint(pan, mine ? 1 : near);
+        if (!silent && mine) {
+          fovKick = Math.max(fovKick, 5);
+          hud.call("SPRINT BURST!", "#27c785");
+          buzz(30);
+        }
+        break;
+      case "flagToss":
+        fx.burst(e.x, e.y + 0.4, e.z, ["#27c785", "#ffd166", "#ffffff"], 18, 6, 9, 0.2);
+        if (near > 0.01) sfx.flagToss(pan, mine ? 1 : near);
+        if (!silent && mine) {
+          hud.call(e.target >= 0 ? "PASS AWAY!" : "FLAG TOSSED!", "#27c785");
+          buzz(25);
+        }
+        break;
+      case "flagPass": {
+        fx.burst(e.x, e.y + 0.6, e.z, ["#ffd166", "#27c785", "#ffffff"], 34, 9, 12, 0.26);
+        const involved = !silent && (e.passer === mineId || e.catcher === mineId);
+        if (near > 0.01 || involved) sfx.flagCatch(pan, involved ? 1 : near);
+        if (involved) {
+          sfx.clutch();
+          hud.call("CLUTCH PASS! +15", "#ffd166");
+          hud.flash("rgba(39,199,133,.7)", 0.7);
+          floatAt(e.x, e.y + 2.2, e.z, "CLUTCH PASS!", "#ffd166", "streak");
+          fovKick = Math.max(fovKick, 5);
+          buzz([25, 25, 55]);
+        }
+        break;
+      }
+      case "hotZoneWarn":
+        if (!silent) {
+          sfx.hotZone(false);
+          hud.pingMap(e.x, e.z, "#ffd166");
+          hud.call(
+            e.kindTag === "sector" ? `HOT ZONE INBOUND: ${(e.name ?? "FLAG").toUpperCase()}!` : "GOLDEN DROP INBOUND!",
+            "#ffd166",
+          );
+        }
+        break;
+      case "hotZoneStart":
+        fx.burst(e.x, surfaceHeight(e.x, e.z) + 1.5, e.z, ["#ffd166", "#ff9f1c", "#ffffff"], 36, 10, 14, 0.28);
+        if (!silent) {
+          sfx.hotZone(true);
+          hud.pingMap(e.x, e.z, "#ffd166");
+          hud.call(
+            e.kindTag === "sector" ? `2× HOT ZONE: ${(e.name ?? "FLAG").toUpperCase()}!` : "GOLDEN SUPPLY CRATE LIVE!",
+            "#ffd166",
+          );
+        }
+        break;
+      case "hotZoneClaim":
+        fx.burst(e.x, e.y, e.z, ["#ffd166", "#ff9f1c", "#ffffff", "#27c785"], 44, 12, 14, 0.3);
+        if (!silent && e.player === mineId) {
+          sfx.clutch();
+          hud.call(
+            e.kindTag === "sector" ? "HOT ZONE CAPTURED! +25" : "GOLDEN CRATE CLAIMED!",
+            "#ffd166",
+          );
+          hud.flash("rgba(255,209,102,.85)", 0.85);
+          fovKick = Math.max(fovKick, 6);
+          buzz([35, 35, 70]);
+        } else if (!silent && e.team === mt) {
+          hud.call("TEAM CLAIMED HOT ZONE!", "#ffd166");
+        }
+        break;
+      case "clutch": {
+        if (!silent && (e.player === mineId || e.team === mt)) {
+          const label =
+            e.tag === "intercept" ? "FLAG INTERCEPTED!" : e.tag === "save" ? "LAST-SECOND SAVE!" : "COMEBACK SURGE!";
+          sfx.clutch();
+          hud.call(label, e.tag === "comeback" ? "#ff9f1c" : "#ffd166");
+          hud.flash("rgba(255,209,102,.7)", 0.65);
+        }
+        break;
+      }
     }
   }
   if (!silent) {
@@ -2562,7 +2709,64 @@ function treeNews(focus: THREE.Vector3): void {
   }
 }
 
+// Mid-Match Hot-Zone 3D Golden Beacon Pillar + Floating Supply Crate (reused across matches).
+const hotZoneGroup = new THREE.Group();
+hotZoneGroup.visible = false;
+const hzBeamMat = new THREE.MeshBasicMaterial({
+  color: 0xffd166,
+  transparent: true,
+  opacity: 0.24,
+  depthWrite: false,
+  side: THREE.DoubleSide,
+  blending: THREE.AdditiveBlending,
+});
+const hzBeam = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 2.1, 44, 16, 1, true), hzBeamMat);
+hzBeam.position.y = 22;
+hotZoneGroup.add(hzBeam);
+const hzRingMat = new THREE.MeshBasicMaterial({
+  color: 0xffd166,
+  transparent: true,
+  opacity: 0.65,
+  depthWrite: false,
+  side: THREE.DoubleSide,
+});
+const hzRing = new THREE.Mesh(new THREE.RingGeometry(2.8, 3.8, 28), hzRingMat);
+hzRing.rotation.x = -Math.PI / 2;
+hzRing.position.y = 0.16;
+hotZoneGroup.add(hzRing);
+const hzCrate = new THREE.Group();
+const hzBox = new THREE.Mesh(
+  new THREE.BoxGeometry(1.55, 1.55, 1.55),
+  new THREE.MeshStandardMaterial({ color: 0xffc83d, emissive: 0xff9f1c, emissiveIntensity: 0.45, roughness: 0.25, metalness: 0.4 }),
+);
+const hzRibbonMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+const hzRibbonA = new THREE.Mesh(new THREE.BoxGeometry(1.64, 0.26, 1.64), hzRibbonMat);
+const hzRibbonB = new THREE.Mesh(new THREE.BoxGeometry(0.26, 1.64, 1.64), hzRibbonMat);
+hzCrate.add(hzBox, hzRibbonA, hzRibbonB);
+hzCrate.position.y = 1.65;
+hotZoneGroup.add(hzCrate);
+scene.add(hotZoneGroup);
+
 function syncViews(t: number, dt: number): void {
+  // Update 3D Mid-Match Hot-Zone Beacon & Golden Supply Crate.
+  const hz = match.hotZone;
+  const hzVis = !staged && phase === "play" && !!hz && (hz.active || hz.warnT > 0);
+  hotZoneGroup.visible = hzVis;
+  if (hzVis) {
+    const gy = surfaceHeight(hz.x, hz.z);
+    hotZoneGroup.position.set(hz.x, gy, hz.z);
+    const pulse = 0.5 + 0.5 * Math.sin(t * (hz.active ? 5.2 : 9.0));
+    hzBeamMat.opacity = hz.active ? 0.18 + pulse * 0.14 : 0.08 + pulse * 0.1;
+    hzRingMat.opacity = hz.active ? 0.55 + pulse * 0.35 : 0.3 + pulse * 0.3;
+    const rs = hz.kind === "sector" ? 2.4 + pulse * 0.25 : 0.95 + pulse * 0.18;
+    hzRing.scale.setScalar(rs);
+    hzCrate.visible = hz.active && hz.kind === "crate";
+    if (hzCrate.visible) {
+      hzCrate.position.y = 1.65 + Math.sin(t * 3.4) * 0.32;
+      hzCrate.rotation.y = t * 1.9;
+      hzCrate.rotation.z = Math.sin(t * 2.2) * 0.12;
+    }
+  }
   const cx = camera.position.x;
   const cz = camera.position.z;
   // Only the nearest few animals cast shadows: a crowd at a base would
@@ -2669,6 +2873,7 @@ function syncViews(t: number, dt: number): void {
     if (p.turboT > 0 && p.speed > 4 && Math.random() < 0.6) fx.burst(p.x, p.y + 0.4, p.z, ["#ff6b5b", "#ffd166"], 1, 1.5, 3, 0.14);
     if (p.buffT > 0 && Math.random() < 0.25) fx.burst(p.x, p.y + 1.2, p.z, ["#ffd166", "#ff9f1c"], 1, 2, 3, 0.14);
     if (p.crownBuffT > 0 && Math.random() < 0.45) fx.burst(p.x, p.y + 1.0, p.z, ["#ffd166", "#fff8c4", "#ff9f1c"], 1, 2.5, 4, 0.16);
+    if (p.carrierSprintT > 0 && Math.random() < 0.6) fx.burst(p.x, p.y + 0.45, p.z, ["#27c785", "#ffd166", "#ffffff"], 1, 2.4, 3.5, 0.16);
     if (p.glideDiveT > 0 && Math.random() < 0.55) fx.burst(p.x, WATER_Y + 0.25, p.z, ["#68e1fd", "#ffffff", "#bff0f5"], 1, 2.2, 4, 0.18);
     r.root.position.set(at.x, at.y, at.z);
     r.root.rotation.y = at.h;
@@ -2696,7 +2901,7 @@ function syncViews(t: number, dt: number): void {
     // Into the shade under a tree or a cliff, and out into the sun again,
     // over a tenth of a second or so, as a body passes through a shadow's soft edge.
     const lit = v.shade.value.lerp(shadeOf(at.x, at.z, r.size.y, tokenLight), 1 - Math.exp(-dt * 14));
-    if (full) dizzy(v, p, t);
+    if (full) dizzy(v, p, t, dt);
     else crowd.body(v.key, r, lit.x, lit.y);
     const surf = surfaceHeight(p.x, p.z);
     // Tilt the ring to the slope so it never sinks into a hillside.
@@ -3067,13 +3272,16 @@ function syncViews(t: number, dt: number): void {
     const heavy = f.style === "heavy";
     const tracer = f.style === "tracer" || sniper || heavy;
     const jet = f.style === "jetmissile";
-    const missile = jet || isMiniRocket || (f.homing !== undefined && f.homing !== -1);
+    const net = f.style === "net";
+    const missile = !net && (jet || isMiniRocket || (f.homing !== undefined && f.homing !== -1));
     const grenade = f.style === "grenade";
     if (!mesh) {
       if (missile) {
         const rig = buildMissileRig(missileGeo, MISSILE_LEN, missileSide(f.team, f.homing, meTeam, meId), isMiniRocket ? 0.58 : 1, jet);
         missileRigs.set(f.id, rig);
         mesh = rig.root;
+      } else if (net) {
+        mesh = buildThrownNet();
       } else {
         const m = sniper
           ? new THREE.Mesh(tracerGeo, sniperMat)
@@ -3112,6 +3320,18 @@ function syncViews(t: number, dt: number): void {
       if (Math.random() < (jet ? 0.85 : 0.6)) {
         fx.burst(f.x - f.vx * 0.03, f.y - f.vy * 0.03, f.z - f.vz * 0.03, MISSILE_COLORS[rig.side].puff, 1, 0.8, 1.5, 0.26);
       }
+      continue;
+    }
+    if (net) {
+      // Thrown capture net blooms open wide as it sails forward and spins gently on its flight axis.
+      lookAhead.set(f.x + f.vx, f.y + f.vy, f.z + f.vz);
+      mesh.lookAt(lookAhead);
+      const flown = Math.max(0, tune.netLife - f.life);
+      const spread = 0.5 + Math.min(1, flown / 0.28) * 1.15;
+      mesh.scale.set(spread, spread, 0.75 + Math.min(1, flown / 0.28) * 0.45);
+      const spin = mesh.children[0];
+      if (spin) spin.rotation.z += dt * 7;
+      if (Math.random() < 0.45) fx.burst(f.x, f.y, f.z, NET_SPARKS, 1, 1.1, 2.2, 0.16);
       continue;
     }
     if (tracer) {
@@ -3781,7 +4001,10 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
     const u = Math.min(1, v.stunt.t / dur);
     const turn = u * u * (3 - 2 * u) * Math.PI * 2;
     if (v.stunt.move === "roll") celRz -= v.stunt.dir * turn;
-    else celRx -= turn;
+    else {
+      celRx -= turn;
+      celRz += v.bank * Math.sin(Math.PI * u) * 1.4;
+    }
     if (u >= 1 || p.out > 0) v.stunt = undefined;
   }
   if (p.celebrateT > 0) {
@@ -3991,10 +4214,13 @@ function boostLook(v: PlayerView, p: Match["players"][number], t: number, dt: nu
   }
 }
 
-/** Stars circling the head while an animal is stunned. */
-function dizzy(v: PlayerView, p: Match["players"][number], t: number): void {
-  if (p.stun <= 0) {
+/** Stars circling the head while an animal is stunned, plus the cinched capture net wrap when netted. */
+function dizzy(v: PlayerView, p: Match["players"][number], t: number, dt: number): void {
+  if (v.netHoldT && v.netHoldT > 0) v.netHoldT = Math.max(0, v.netHoldT - dt);
+  if (p.stun <= 0 || p.out > 0) {
     if (v.stars) v.stars.visible = false;
+    if (v.netWrap) v.netWrap.visible = false;
+    v.netHoldT = 0;
     return;
   }
   if (!v.stars) {
@@ -4015,6 +4241,38 @@ function dizzy(v: PlayerView, p: Match["players"][number], t: number): void {
     c.position.y = Math.sin(t * 8 + i * 2) * 0.08;
     c.rotation.y = t * 9;
   });
+
+  const netted = p.netT > 0 || (v.netHoldT ?? 0) > 0;
+  if (netted) {
+    if (!v.netWrap) {
+      const wrap = new THREE.Group();
+      const cage = new THREE.Mesh(netCageGeo, netRopeMat);
+      wrap.add(cage);
+      const ringA = new THREE.Mesh(netCinchGeo, netRimMat);
+      ringA.rotation.x = Math.PI / 2;
+      ringA.position.y = -0.35;
+      wrap.add(ringA);
+      const ringB = new THREE.Mesh(netCinchGeo, netRimMat);
+      ringB.rotation.set(Math.PI * 0.32, 0.5, 0.3);
+      wrap.add(ringB);
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2;
+        const w = new THREE.Mesh(netWeightGeo, netWeightMat);
+        w.position.set(Math.cos(a) * 0.94, -0.35, Math.sin(a) * 0.94);
+        wrap.add(w);
+      }
+      wrap.position.y = 0.9;
+      v.rig.root.add(wrap);
+      v.netWrap = wrap;
+    }
+    v.netWrap.visible = true;
+    const wiggle = Math.sin(t * 22 + p.id) * 0.07;
+    v.netWrap.rotation.set(wiggle, t * 1.2, -wiggle);
+    const pulse = 1 + Math.sin(t * 16) * 0.04;
+    v.netWrap.scale.set(pulse, 1 / pulse, pulse);
+  } else if (v.netWrap) {
+    v.netWrap.visible = false;
+  }
 }
 
 /** Pick screen turntable camera, or sweeping cinematic orbit over the live match on the title screen. */
@@ -4259,7 +4517,8 @@ function drawFrame(now: number): void {
   // On another phone this one times its own aim for the sights (see showScope).
   if (controls.fire && me.stun <= 0 && me.def.weapon === "sniper") guestScopeT += dt;
   else if (!me.snipeQueued) guestScopeT = 0;
-  if (me.stun <= 0) camYaw += wrapAngle(me.heading - camYaw) * Math.min(1, dt * (scoped ? 12 : camTurnRate(settings)));
+  const stuntCam = me.rollT > 0 || me.loopT > 0;
+  if (me.stun <= 0) camYaw += wrapAngle(me.heading - camYaw) * Math.min(1, dt * (scoped ? 12 : stuntCam ? Math.max(camTurnRate(settings), 8) : camTurnRate(settings)));
   shake = Math.max(0, shake - dt * TRAUMA_DECAY);
   kick.update(dt);
   const t = now / 1000;
@@ -4847,16 +5106,18 @@ function showLock(me: Player): void {
     hud.lockOn(null);
     return;
   }
-  const progress = Math.min(1, me.lockT / tune.jetLockTime);
+  const isNet = me.def.weapon === "net";
+  const progress = Math.min(1, me.lockT / (isNet ? tune.netLockTime : tune.jetLockTime));
   hud.lockOn({
     x: viewRect.left + (projected.x * 0.5 + 0.5) * viewRect.width,
     y: viewRect.top + (-projected.y * 0.5 + 0.5) * viewRect.height,
     progress,
     locked: progress >= 1,
+    label: isNet ? (progress >= 1 ? "NET LOCKED" : "NET LOCK...") : undefined,
   });
   if (progress < 1 && lockBeepCd <= 0) {
     sfx.lockBeep(false);
-    lockBeepCd = 0.2;
+    lockBeepCd = isNet ? 0.26 : 0.2;
   }
 }
 /**
@@ -5130,7 +5391,7 @@ function coachNames(me: Player): ButtonNames {
 }
 /** What your attack button says, for the "fire" tip. */
 function fireName(animal: string): string {
-  return animal === "lion" ? "SHOTGUN" : animal === "wolf" ? "SMG" : animal === "mammoth" ? "BASH" : animal === "raven" ? "MINIGUN" : animal === "turtle" ? "SNIPE" : "FIRE";
+  return animal === "lion" ? "SHOTGUN" : animal === "wolf" ? "SMG" : animal === "mammoth" ? "BASH" : animal === "raven" ? "MINIGUN" : animal === "turtle" ? "SNIPE" : animal === "axolotl" ? "NET" : "FIRE";
 }
 
 // ---- The golden acorn: each world's secret (see secret.ts). ----

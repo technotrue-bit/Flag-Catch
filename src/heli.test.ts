@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { ANIMALS, flies, isHeli } from "./animals";
 import { HELI_YAW_ONLY, heliStick } from "./input";
-import { type Input, type Match, NO_INPUT, STEP, createMatch, heliYawRate, step, tune } from "./sim";
+import { type Input, type Match, NO_INPUT, STEP, createMatch, heliYawRate, setAnimal, step, tune } from "./sim";
 import { isWater, surfaceHeight } from "./terrain";
+import { PeerDeltaState, decodeBinarySnap, encodeBinarySnap } from "./codec";
+import { applySnap, encodeSnap } from "./net/snap";
 
 /** Everyone but player 0 parked far off, so player 0 flies alone, from a dry open spot mid-island. */
 function alone(animal: string): Match {
@@ -190,5 +192,76 @@ describe("flying a helicopter", () => {
     });
     expect(me.alt).toBe(tune.flyHeight);
     expect(me.onSurface).toBe(false);
+  });
+
+  it("locks on slower than the jet missile, homes in on the locked rival, and keeps them stunned for 3 seconds", () => {
+    expect(tune.netLockTime).toBeGreaterThan(tune.jetLockTime);
+    const m = alone("axolotl");
+    const me = m.players[0];
+    const foe = m.players.find((p) => p.team !== me.team)!;
+    setAnimal(foe, "lion");
+    me.heading = 0;
+    foe.stun = 0;
+    foe.shieldT = 0;
+    foe.x = me.x;
+    foe.z = me.z + 18;
+    foe.y = surfaceHeight(foe.x, foe.z);
+    foe.onSurface = true;
+
+    // Holding fire for the missile's lock time (0.9s) is NOT yet enough to lock the net.
+    secs(m, tune.jetLockTime + 0.05, () => ({ ...NO_INPUT, fire: true }));
+    expect(me.lockTarget).toBe(foe.id);
+    expect(me.lockT).toBeLessThan(tune.netLockTime);
+
+    // Holding past tune.netLockTime completes the lock-on and emits lockOn.
+    let lockedEvent = false;
+    for (let i = 0; i < Math.ceil((tune.netLockTime - tune.jetLockTime + 0.1) / STEP); i++) {
+      step(m, { ...NO_INPUT, fire: true });
+      if (m.events.some((e) => e.kind === "lockOn" && e.player === me.id && e.target === foe.id)) lockedEvent = true;
+    }
+    expect(lockedEvent).toBe(true);
+    expect(me.lockT).toBeCloseTo(tune.netLockTime, 3);
+
+    // Releasing fire launches a homing capture net locked onto the enemy.
+    step(m, NO_INPUT);
+    expect(me.throwCd).toBeCloseTo(tune.netCooldown, 1);
+    const net = m.fires.find((f) => f.style === "net");
+    expect(net).toBeDefined();
+    expect(net!.homing).toBe(foe.id);
+    expect(m.events.some((e) => e.kind === "netThrow" && e.player === me.id)).toBe(true);
+
+    // Online snapshot round-trip preserves the net projectile style and homing target.
+    const binMirror = alone("axolotl");
+    const seen = decodeBinarySnap(encodeBinarySnap(m, foe, new PeerDeltaState(), 1, true), null)!;
+    applySnap(binMirror, seen, seen, 1, foe.id);
+    expect(binMirror.fires.some((f) => f.style === "net" && f.homing === foe.id)).toBe(true);
+    const jsonMirror = alone("axolotl");
+    applySnap(jsonMirror, JSON.parse(JSON.stringify(encodeSnap(m))), JSON.parse(JSON.stringify(encodeSnap(m))), 1, foe.id);
+    expect(jsonMirror.fires.some((f) => f.style === "net" && f.homing === foe.id)).toBe(true);
+
+    // Enemy tries to run sideways while the locked net is in flight — the homing net tracks and catches them!
+    let caught = false;
+    for (let i = 0; i < 120; i++) {
+      step(m, NO_INPUT, (p) => (p.id === foe.id ? { ...NO_INPUT, dirX: 1, dirZ: 0 } : NO_INPUT));
+      if (m.events.some((e) => e.kind === "netCatch" && e.player === foe.id && e.by === me.id)) {
+        caught = true;
+        break;
+      }
+    }
+    expect(caught).toBe(true);
+    expect(foe.stun).toBeCloseTo(3, 1);
+    expect(foe.netT).toBeCloseTo(3, 1);
+    expect(foe.speed).toBe(0);
+
+    // Enemy remains stunned for ~3 seconds even while trying to steer away.
+    for (let i = 0; i < 150; i++) {
+      step(m, NO_INPUT, (p) => (p.id === foe.id ? { ...NO_INPUT, dirX: 1, dirZ: 0 } : NO_INPUT));
+    }
+    expect(foe.stun).toBeGreaterThan(0.3);
+    expect(foe.netT).toBeGreaterThan(0.3);
+    // After the remaining ~0.6s, stun and net clear.
+    for (let i = 0; i < 45; i++) step(m, NO_INPUT);
+    expect(foe.stun).toBe(0);
+    expect(foe.netT).toBe(0);
   });
 });

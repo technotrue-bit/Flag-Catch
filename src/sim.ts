@@ -10,6 +10,7 @@ import {
   CONQUEST_CAP_RADIUS,
   CONQUEST_MAP,
   type MapDef,
+  WATER_Y,
   WORLD_HALF_X,
   WORLD_HALF_Z,
   ZONE_EDGE,
@@ -118,6 +119,17 @@ export const tune = {
   gunAimDist: 10,
   /** How hard locked-on confetti bends toward its target, per second. */
   confettiSeek: 8,
+  /** Helicopter lock-on capture net: slower lock-on than the Jet Raven's missile (1.35s vs 0.9s), traps & stuns for 3s. */
+  netCooldown: 3.5,
+  netLockTime: 1.35,
+  netLockRange: 34,
+  netLockCone: 0.58,
+  netLockKeep: 0.95,
+  netSpeed: 22,
+  netTurn: 2.7,
+  netLife: 1.9,
+  netRadius: 2.3,
+  netStun: 3.0,
   /** Power ups: how long Shield and Star last, Turbo too, and how fast it goes. */
   itemTime: 7,
   turboTime: 5,
@@ -327,6 +339,8 @@ export const tune = {
    */
   coverCall: 14,
   coverGoTime: 4,
+  /** Speed multiplier when heading into cover behind a teammate's raised shield (35% faster). */
+  coverSpeed: 1.35,
   /** Backing up (Reverse held): this share of top speed on the ground or in the water, and in the air. */
   reverseSpeed: 0.6,
   flyReverse: 0.4,
@@ -652,6 +666,10 @@ export interface Input {
    * the barrel stays where it is (and settles level as the tank drives off).
    */
   aimPitch?: number;
+  /** Pressed while carrying a flag: ballistic pass toward a forward teammate. */
+  flagToss?: boolean;
+  /** Pressed while carrying a flag: 1.6s adrenaline sprint-burst (7s cooldown). */
+  carrierSprint?: boolean;
 }
 
 export const NO_INPUT: Input = {
@@ -666,6 +684,8 @@ export const NO_INPUT: Input = {
   fire: false,
   special: false,
   tower: false,
+  flagToss: false,
+  carrierSprint: false,
 };
 
 export interface Player {
@@ -687,6 +707,8 @@ export interface Player {
   floatLeft: number;
   jumpWasHeld: boolean;
   stun: number;
+  /** Seconds left trapped inside a helicopter capture net (drives the wrapped-net visual). */
+  netT: number;
   throwCd: number;
   /** Seconds before this player may grab again after dropping a flag. */
   grabCd: number;
@@ -827,6 +849,14 @@ export interface Player {
   jumpCut?: boolean;
   /** Aim assist is on for this player (from their input). */
   aimAssist?: boolean;
+  /** Live combat & objective combo chain count (decays after 5.5s). */
+  combo: number;
+  /** Seconds remaining before the current combo chain resets. */
+  comboT: number;
+  /** Flag Carrier Sprint-Burst active duration remaining (seconds). */
+  carrierSprintT: number;
+  /** Flag Carrier Sprint-Burst cooldown remaining (seconds). */
+  carrierSprintCd: number;
   /** Glide Fish over-water dive boost timer (7s winding down from 2x to 1x). */
   glideDiveT: number;
   /** Flyers: the height over the ground or water they hold, from tune.flyHeight up to tune.flyCeiling. */
@@ -950,6 +980,16 @@ export interface Flag {
   base: number;
   /** Seconds left before a dropped flag goes home by itself. */
   timer: number;
+  /** Ballistic toss velocity when passed by a flag carrier. */
+  vx?: number;
+  vy?: number;
+  vz?: number;
+  /** Player id who tossed this flag (-1 if dropped by knockout). */
+  tossedBy?: number;
+  /** Team of the passer, for teammate catch credit. */
+  tossTeam?: Team;
+  /** Remaining catch-window seconds for a Clutch Pass bonus. */
+  tossT?: number;
 }
 
 export interface Firecracker {
@@ -983,7 +1023,7 @@ export interface Firecracker {
   /** Axolotl heal cluster bomb (0.5 blast dmg + splits into 3 heal pickups). */
   healCluster?: boolean;
   /** Visual style hint for special projectiles. */
-  style?: "smg" | "pellet" | "shotgun" | "grenade" | "tower" | "minirocket" | "healbomb" | "tracer" | "jetmissile" | "sniper" | "heavy";
+  style?: "smg" | "pellet" | "shotgun" | "grenade" | "tower" | "minirocket" | "healbomb" | "tracer" | "jetmissile" | "sniper" | "heavy" | "net";
   /** A Mammoth grenade: the id of the first grenade of its volley (a rival takes one hit a volley). */
   volley?: number;
   /** One of a Tank Turtle turret's SALVO: it hits even a rival still flinching from the one before. */
@@ -1126,6 +1166,8 @@ export interface DominanceState {
 export type SimEvent =
   | { kind: "throw"; x: number; y: number; z: number; player: number }
   | { kind: "spray"; x: number; y: number; z: number; player: number }
+  | { kind: "netThrow"; x: number; y: number; z: number; player: number }
+  | { kind: "netCatch"; x: number; y: number; z: number; player: number; by: number }
   | { kind: "sting"; x: number; y: number; z: number; player: number; by: number }
   | { kind: "bombReady"; player: number }
   | { kind: "overheat"; player: number }
@@ -1149,7 +1191,7 @@ export type SimEvent =
   | { kind: "block"; x: number; y: number; z: number; player: number }
   | { kind: "bladeBreak"; x: number; y: number; z: number; player: number }
   | { kind: "zap"; x: number; y: number; z: number; player: number; by: number }
-  | { kind: "hit"; x: number; y: number; z: number; player: number; by: number; hp: number; dmg?: number }
+  | { kind: "hit"; x: number; y: number; z: number; player: number; by: number; hp: number; dmg?: number; fromX?: number; fromZ?: number }
   | { kind: "ko"; x: number; y: number; z: number; player: number; by: number }
   | { kind: "assist"; x: number; y: number; z: number; player: number; victim: number }
   /** `player` knocked out `n` rivals in a row (and `multi` in quick succession), worth `bonus` extra points. */
@@ -1206,8 +1248,31 @@ export type SimEvent =
   | { kind: "burn"; x: number; y: number; z: number; player: number }
   | { kind: "swap"; x: number; y: number; z: number; player: number; from: string; to: string }
   | { kind: "callout"; player: number; team: Team; kindTag: CalloutKind; text: string; x: number; z: number; ping?: boolean }
+  | { kind: "carrierSprint"; x: number; y: number; z: number; player: number }
+  | { kind: "flagToss"; x: number; y: number; z: number; player: number; target: number }
+  | { kind: "flagPass"; x: number; y: number; z: number; passer: number; catcher: number; team: Team }
+  | { kind: "hotZoneWarn"; x: number; z: number; kindTag: "crate" | "sector"; flagIdx: number; name?: string }
+  | { kind: "hotZoneStart"; x: number; z: number; kindTag: "crate" | "sector"; flagIdx: number; name?: string }
+  | { kind: "hotZoneClaim"; x: number; y: number; z: number; player: number; team: Team; kindTag: "crate" | "sector"; item?: ItemKind | null }
+  | { kind: "clutch"; tag: "intercept" | "save" | "comeback"; x: number; y: number; z: number; player: number; team: Team }
   | { kind: "overtime" }
   | { kind: "end"; winner: Team | -1 };
+
+/** Mid-match Hot-Zone Supply Drop (Capture Golden Crate or Conquest 2x Hot-Zone sector). */
+export interface HotZoneState {
+  active: boolean;
+  /** Countdown seconds before drop/activation (4s warning). */
+  warnT: number;
+  /** Seconds remaining while active. */
+  timer: number;
+  /** Next match time (seconds) when a Hot-Zone triggers. */
+  nextAt: number;
+  kind: "crate" | "sector";
+  x: number;
+  z: number;
+  /** Conquest controlFlag id when kind === "sector", else -1. */
+  flagIdx: number;
+}
 
 export type QuickChatKind = "push" | "medic" | "defend" | "nice";
 
@@ -1340,6 +1405,8 @@ export interface Match {
   buildings: Building[];
   /** Conquest Dominance timer state. */
   dominance: DominanceState;
+  /** Mid-match Hot-Zone Supply Drop / 2x Conquest Hot-Zone sector state. */
+  hotZone: HotZoneState;
   /** Horde wave state (only in Horde mode). */
   horde: HordeState | null;
   /** Current kill leader wearing the floating 3D crown (-1 for none). */
@@ -1707,6 +1774,16 @@ export function createMatch(opts: MatchOptions): Match {
     nextHealPickupId: 0,
     buildings,
     dominance: { team: -1, timer: 0, peakLead: 0 },
+    hotZone: {
+      active: false,
+      warnT: 0,
+      timer: 0,
+      nextAt: 25,
+      kind: mode === "conquest" ? "sector" : "crate",
+      x: 0,
+      z: 0,
+      flagIdx: -1,
+    },
     horde,
     crownHolder: initialCrown,
     missileLock: false,
@@ -1880,6 +1957,7 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     floatLeft: def.floatTime,
     jumpWasHeld: false,
     stun: 0,
+    netT: 0,
     throwCd: 0,
     grabCd: 0,
     carrying: -1,
@@ -1967,6 +2045,10 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     spawnTarget: -1,
     nextAnimal: "",
     coyoteT: 0,
+    combo: 0,
+    comboT: 0,
+    carrierSprintT: 0,
+    carrierSprintCd: 0,
     glideDiveT: 0,
     alt: tune.flyHeight,
     swoopT: 0,
@@ -2137,6 +2219,7 @@ export interface MatchState {
     nextHealPickupId?: number;
     buildings?: Building[];
     dominance?: DominanceState;
+    hotZone?: HotZoneState;
     horde?: HordeState | null;
     crownHolder?: number;
     pockets?: SkirmishPocket[];
@@ -2183,6 +2266,7 @@ export function liveMatchState(m: Match): MatchState {
     nextHealPickupId,
     buildings,
     dominance,
+    hotZone,
     horde,
     crownHolder,
     pockets,
@@ -2226,6 +2310,7 @@ export function liveMatchState(m: Match): MatchState {
       nextHealPickupId,
       buildings,
       dominance,
+      hotZone,
       horde,
       crownHolder,
       pockets,
@@ -2281,6 +2366,7 @@ export function restoreMatch(m: Match, raw: unknown): boolean {
     nextHealPickupId,
     buildings,
     dominance,
+    hotZone,
     horde,
     crownHolder,
     pockets,
@@ -2305,6 +2391,7 @@ export function restoreMatch(m: Match, raw: unknown): boolean {
   if (typeof nextHealPickupId === "number") m.nextHealPickupId = nextHealPickupId;
   if (Array.isArray(buildings) && buildings.length === m.buildings.length) m.buildings = buildings;
   if (dominance) m.dominance = dominance;
+  if (hotZone) m.hotZone = { ...hotZone };
   if (horde !== undefined) m.horde = horde;
   if (typeof crownHolder === "number") m.crownHolder = crownHolder;
   if (Array.isArray(pockets)) m.pockets = pockets;
@@ -2387,6 +2474,7 @@ export function step(m: Match, human: Input, others?: (p: Player) => Input): voi
   stepStations(m);
   stepRespawns(m);
   stepFlags(m);
+  stepHotZone(m);
   if (m.mode === "conquest") {
     stepConquest(m);
     stepRevives(m);
@@ -2466,6 +2554,12 @@ export function updateMissileLock(m: Match): void {
   if (m.missileLock) m.missileLockAngle = lockAngle;
 }
 
+/** Water speed multiplier by depth: 5% slower (0.95x) close to land, ramping smoothly to 20% slower (0.80x) out toward open sea. */
+export function waterDepthFactor(depth: number): number {
+  const t = clamp((depth - 0.12) / 1.0, 0, 1);
+  return 0.95 - 0.15 * t;
+}
+
 function speedFor(m: Match, p: Player): number {
   const hop = p.medium === "land" && p.hopBoostT > 0 ? (p.hopChain >= 2 ? tune.hopBoost2 : tune.hopBoost1) : 1;
   // Glide Fish over-water Dive boost: starts at 2.0x and winds down smoothly (2.0x, 1.9x, 1.8x...) to 1.0x over 7s.
@@ -2474,10 +2568,14 @@ function speedFor(m: Match, p: Player): number {
       ? 1 + p.glideDiveT / tune.glideDiveDuration
       : 1;
   const crown = p.crownBuffT > 0 ? tune.crownSpeedBoost : 1;
+  const carrierSprint = p.carrierSprintT > 0 ? 1.42 : 1;
   const horde = m.mode === "horde" && p.team === 1 ? tune.hordeEnemySpeed : 1;
-  const boost = (p.turboT > 0 ? tune.turboBoost : 1) * (p.starT > 0 ? tune.starBoost : 1) * hop * glideDive * crown * horde;
+  const boost = (p.turboT > 0 ? tune.turboBoost : 1) * (p.starT > 0 ? tune.starBoost : 1) * hop * glideDive * crown * carrierSprint * horde;
   if (p.medium === "air" || flies(p.def)) return p.def.airSpeed * boost;
-  if (p.medium === "water") return p.def.waterSpeed * (p.diving ? tune.diveSpeed : 1) * boost;
+  if (p.medium === "water") {
+    const depth = Math.max(0, WATER_Y - m.field.heightAt(p.x, p.z));
+    return p.def.waterSpeed * waterDepthFactor(depth) * (p.diving ? tune.diveSpeed : 1) * boost;
+  }
   return p.def.landSpeed * boost;
 }
 
@@ -2535,6 +2633,12 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   p.loopT = Math.max(0, p.loopT - STEP);
   p.loopCd = Math.max(0, p.loopCd - STEP);
   p.crownBuffT = Math.max(0, p.crownBuffT - STEP);
+  p.carrierSprintT = Math.max(0, p.carrierSprintT - STEP);
+  p.carrierSprintCd = Math.max(0, p.carrierSprintCd - STEP);
+  if (p.comboT > 0) {
+    p.comboT = Math.max(0, p.comboT - STEP);
+    if (p.comboT <= 0) p.combo = 0;
+  }
   if (p.hopWindowT > 0) {
     p.hopWindowT = Math.max(0, p.hopWindowT - STEP);
     if (p.hopWindowT <= 0 && p.onSurface) p.hopChain = 0;
@@ -2548,6 +2652,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   }
   const stunned = p.stun > 0;
   if (stunned) p.stun = Math.max(0, p.stun - STEP);
+  p.netT = p.stun > 0 ? Math.max(0, Math.min(p.stun, p.netT - STEP)) : 0;
   p.aimAssist = !!input.aim;
   // On the ground, the ROLL slot is COVER: round behind a teammate's raised blade by itself.
   if (!flies(p.def)) {
@@ -2564,13 +2669,17 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   p.reversing = back;
   const mag = stunned ? 0 : Math.min(1, Math.hypot(input.dirX, input.dirZ));
   const flip = back ? Math.PI : 0;
+  const coverRush = !stunned && !flies(p.def) && (p.coverGoT > 0 || (p.cpu && p.coverBy >= 0 && !coverIn(walls, p)));
+  const coverBoost = coverRush ? tune.coverSpeed : 1;
   const heli = isHeli(p.def);
   if (heli) steerHeli(m, p, input, mag, back);
-  else if (mag > 0.05 && p.loopT <= 0) {
+  else if (mag > 0.05) {
     const want = wrapAngle(Math.atan2(input.dirX, input.dirZ) + flip);
     const diff = wrapAngle(want - p.heading);
     const control = p.onSurface || p.def.cls === "air" ? 1 : 0.6;
-    const maxTurn = p.def.turnRate * control * STEP * (flies(p.def) ? 1 : 0.5 + 0.5 * mag) * (scoping ? tune.sniperAimTurn : 1);
+    // Interactive roll & loop steering: agile aerobatic turn rate lets you carve out in any direction.
+    const stuntTurn = p.rollT > 0 ? 1.8 : p.loopT > 0 ? 1.65 : 1;
+    const maxTurn = p.def.turnRate * control * stuntTurn * coverBoost * STEP * (flies(p.def) ? 1 : 0.5 + 0.5 * mag) * (scoping ? tune.sniperAimTurn : 1);
     p.heading = wrapAngle(p.heading + clamp(diff, -maxTurn, maxTurn));
   }
   const facing = mag > 0.05 ? Math.cos(wrapAngle(Math.atan2(input.dirX, input.dirZ) + flip - p.heading)) : 0;
@@ -2578,7 +2687,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   const boost = p.cpu ? Math.max(1, (p.skill ?? m.tierSkills[p.team][p.mind.tier]).pace) : 1;
   // Boost: held, it burns the meter and flies flat out; let go (or run dry) and the meter fills back up.
   if (!input.boost) p.boostDry = false;
-  p.boostOn = !stunned && !!input.boost && !p.boostDry && p.boostFuel > 0 && p.loopT <= 0 && canBoost(p.def);
+  p.boostOn = !stunned && !!input.boost && !p.boostDry && p.boostFuel > 0 && p.loopT <= tune.loopTime * 0.45 && canBoost(p.def);
   if (p.boostOn) {
     p.boostFuel = Math.max(0, p.boostFuel - STEP);
     if (p.boostFuel <= 0) p.boostDry = true;
@@ -2586,7 +2695,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     p.boostFuel = Math.min(tune.boostTime, p.boostFuel + (STEP * tune.boostTime) / tune.boostRecharge);
   }
   stepBlade(p, !stunned && !!input.dive && p.out <= 0);
-  const swoop = (p.boostOn ? 1 + tune.boostSpeed : p.swoopT > 0 ? 1 + tune.swoopBoost : 1) * (p.bladeOn ? tune.bladeCrawl : 1);
+  const swoop = (p.boostOn ? 1 + tune.boostSpeed : p.swoopT > 0 ? 1 + tune.swoopBoost : 1) * (p.bladeOn ? tune.bladeCrawl : 1) * coverBoost;
   const target = heli
     ? p.speed
     : scoping
@@ -2599,7 +2708,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   const onIce = m.world.ice && p.medium === "land" && p.onSurface;
   const fullStopping = !flies(p.def) && p.medium === "land" && (mag <= 0.05 || scoping) && !back && (!onIce || scoping);
   if (!heli) {
-    const rate = fullStopping ? tune.accel * 6 : target > p.speed ? tune.accel : tune.accel * 1.4;
+    const rate = fullStopping ? tune.accel * 6 : (target > p.speed ? tune.accel : tune.accel * 1.4) * coverBoost;
     p.speed += clamp(target - p.speed, -rate * STEP, rate * STEP);
     if (fullStopping && Math.abs(p.speed) < 0.6) p.speed = 0;
   }
@@ -2697,7 +2806,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
         m.events.push({ kind: "stunt", x: p.x, y: p.y, z: p.z, player: p.id, move: "loop", dir: 1 });
       }
     }
-    let climb = stunned || p.loopT > 0 ? 0 : clamp(input.climb ?? 0, -1, 1);
+    let climb = stunned ? 0 : clamp(input.climb ?? 0, -1, 1);
     // A helicopter set down (or flying under its cruising height) lifts back up to it when the stick is pushed.
     if (heli && !stunned && mag > 0.06 && p.alt < tune.flyHeight && climb <= 0) climb = 1;
     fly(m, p, climb);
@@ -2723,7 +2832,8 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     p.jumpWasHeld = jumpDown;
     p.diveWasHeld = diveDown;
     if (act) {
-      if (p.def.weapon === "minigun") stepMinigun(m, p, !stunned && (!!input.fire || input.throwPressed), clamp(input.climb ?? 0, -1, 1));
+      if (p.def.weapon === "net") stepNet(m, p, !stunned && !!input.fire, !stunned && input.throwPressed, stunned);
+      else if (p.def.weapon === "minigun") stepMinigun(m, p, !stunned && (!!input.fire || input.throwPressed), clamp(input.climb ?? 0, -1, 1));
       else stepGun(m, p, !stunned && (!!input.fire || input.throwPressed));
     }
   } else {
@@ -2767,6 +2877,21 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   if (!stunned && input.useItem && p.item) useItem(m, p);
   if (!stunned && input.plant && p.medic) plantRespawn(m, p);
   if (!stunned && input.tower && m.mode === "conquest") deployTower(m, p);
+  if (!stunned && input.carrierSprint && p.carrying >= 0 && p.carrierSprintCd <= 0) {
+    p.carrierSprintT = 1.6;
+    p.carrierSprintCd = 7.0;
+    m.events.push({ kind: "carrierSprint", x: p.x, y: p.y + 0.5, z: p.z, player: p.id });
+  }
+  if (!stunned && input.flagToss && p.carrying >= 0) {
+    tossFlag(m, p);
+  }
+}
+
+/** Advance a player's live combat & objective Combo chain. */
+function bumpCombo(p: Player | undefined): void {
+  if (!p || p.out > 0) return;
+  p.combo = Math.min(99, p.combo + 1);
+  p.comboT = 5.5;
 }
 
 /**
@@ -2879,8 +3004,9 @@ function fly(m: Match, p: Player, climb: number): void {
   const skimming = p.def.special === "glidedive" && p.glideDiveT > 0 && m.field.isWater(p.x, p.z) && !m.field.lava;
   const top = p.carrying >= 0 ? tune.flyCarryCeiling : tune.flyCeiling;
   const heli = isHeli(p.def);
-  if (climb > 0.05) p.alt += climb * (heli ? tune.heliRise : tune.climbRate) * STEP;
-  else if (climb < -0.05) p.alt += climb * (heli ? tune.heliSink : tune.diveRate) * STEP;
+  const stuntClimb = !heli && (p.rollT > 0 || p.loopT > 0) ? 1.35 : 1;
+  if (climb > 0.05) p.alt += climb * (heli ? tune.heliRise : tune.climbRate * stuntClimb) * STEP;
+  else if (climb < -0.05) p.alt += climb * (heli ? tune.heliSink : tune.diveRate * stuntClimb) * STEP;
   // A helicopter that has slowed down over dry ground can sink all the way and land; anything else stops at flyHeight.
   const landable = heli && !m.field.isWater(p.x, p.z) && (p.onSurface || Math.abs(p.speed) < tune.heliLandSpeed);
   p.alt = clamp(skimming ? tune.flyHeight : p.alt, landable ? 0 : tune.flyHeight, Math.max(tune.flyHeight, top));
@@ -3364,6 +3490,119 @@ function stepGun(m: Match, p: Player, trigger: boolean): void {
   };
   m.fires.push(shot);
   m.events.push({ kind: "spray", x: shot.x, y: shot.y, z: shot.z, player: p.id });
+}
+
+/**
+ * The helicopter's lock-on capture net. Hold Fire to lock on to an enemy ahead (takes tune.netLockTime,
+ * slower than the Jet Raven's missile lock-on); let go once locked to launch a homing net that traps and
+ * stuns them for 3 seconds. Tap or release early to toss an unguided net straight ahead.
+ */
+function stepNet(m: Match, p: Player, held: boolean, tap: boolean, stunned: boolean): void {
+  const wasLoading = p.bombCd > 0;
+  p.bombCd = Math.max(-60, p.bombCd - STEP);
+  if (wasLoading && p.bombCd <= 0) m.events.push({ kind: "bombReady", player: p.id });
+  p.heat = 0;
+  p.overheat = 0;
+  if (stunned || p.diving || p.out > 0) {
+    p.lockHoldT = 0;
+    p.lockTarget = -1;
+    p.lockT = 0;
+    return;
+  }
+  if (held) {
+    p.lockHoldT += STEP;
+    if (p.throwCd > 0) {
+      p.lockTarget = -1;
+      p.lockT = 0;
+      return;
+    }
+    const cur = p.lockTarget >= 0 ? m.players[p.lockTarget] : undefined;
+    if (cur && lockable(m, p, cur, tune.netLockKeep, tune.netLockRange * 1.15)) {
+      if (p.lockT < tune.netLockTime) {
+        p.lockT = Math.min(tune.netLockTime, p.lockT + STEP);
+        if (p.lockT >= tune.netLockTime) m.events.push({ kind: "lockOn", player: p.id, target: cur.id });
+      }
+    } else {
+      const next = netLockCandidate(m, p);
+      p.lockTarget = next ? next.id : -1;
+      p.lockT = 0;
+    }
+    return;
+  }
+  if (p.lockHoldT > 0 && p.throwCd <= 0) {
+    const target = p.lockT >= tune.netLockTime ? p.lockTarget : -1;
+    fireCaptureNet(m, p, target);
+  } else if (tap && p.throwCd <= 0) {
+    fireCaptureNet(m, p, -1);
+  }
+  p.lockHoldT = 0;
+  p.lockTarget = -1;
+  p.lockT = 0;
+}
+
+/** The enemy the helicopter's capture net locks onto: closest to the nose within netLockRange, prioritizing carriers. */
+export function netLockCandidate(m: Match, p: Player): Player | undefined {
+  let best: Player | undefined;
+  let bestScore = Infinity;
+  for (const o of queryPlayers(m, p.x, p.z, tune.netLockRange)) {
+    if (!lockable(m, p, o, tune.netLockCone, tune.netLockRange)) continue;
+    const off = Math.abs(wrapAngle(Math.atan2(o.x - p.x, o.z - p.z) - p.heading));
+    const score =
+      (off / tune.netLockCone + Math.hypot(o.x - p.x, o.z - p.z) / tune.netLockRange) *
+      (o.carrying >= 0 ? 0.6 : 1) *
+      (o.stun > 0 ? 1.5 : 1);
+    if (score < bestScore) {
+      bestScore = score;
+      best = o;
+    }
+  }
+  return best;
+}
+
+function fireCaptureNet(m: Match, p: Player, target: number): void {
+  const fireMult = p.crownBuffT > 0 ? tune.crownFireMult : 1;
+  p.throwCd = tune.netCooldown * fireMult;
+  const speed = tune.netSpeed + Math.max(0, p.speed) * 0.4;
+  const x0 = p.x + Math.sin(p.heading) * 1.3;
+  const z0 = p.z + Math.cos(p.heading) * 1.3;
+  const y0 = Math.max(p.y + 0.65, surfaceHeight(x0, z0) + 0.7);
+  const locked = target >= 0 ? m.players[target] : undefined;
+  let tx: number;
+  let ty: number;
+  let tz: number;
+  if (locked && locked.out <= 0) {
+    tx = locked.x;
+    ty = locked.y + 0.9;
+    tz = locked.z;
+  } else {
+    tx = p.x + Math.sin(p.heading) * 14;
+    tz = p.z + Math.cos(p.heading) * 14;
+    ty = surfaceHeight(tx, tz) + 0.9;
+  }
+  const a = Math.atan2(tx - x0, tz - z0);
+  const flat = Math.max(1, Math.hypot(tx - x0, tz - z0));
+  const flightT = Math.min(tune.netLife, flat / speed);
+  const aimY = locked ? ty : ty + 0.5 * (tune.gravity * 0.35) * flightT * flightT;
+  const pitch = clamp(Math.atan2(aimY - y0, flat), -1.15, 0.55);
+  const shot: Firecracker = {
+    id: m.nextFireId++,
+    owner: p.id,
+    team: p.team,
+    x: x0,
+    y: y0,
+    z: z0,
+    vx: Math.sin(a) * Math.cos(pitch) * speed,
+    vy: Math.sin(pitch) * speed,
+    vz: Math.cos(a) * Math.cos(pitch) * speed,
+    skidding: false,
+    life: tune.netLife,
+    bomb: false,
+    confetti: false,
+    homing: target >= 0 ? target : -2,
+    style: "net",
+  };
+  m.fires.push(shot);
+  m.events.push({ kind: "netThrow", x: shot.x, y: shot.y, z: shot.z, player: p.id });
 }
 
 /**
@@ -4568,6 +4807,10 @@ function stepFires(m: Match): void {
       if (stepJetMissile(m, f)) keep.push(f);
       continue;
     }
+    if (f.style === "net") {
+      if (stepNetProjectile(m, f)) keep.push(f);
+      continue;
+    }
     if (!f.skidding) {
       if (!f.confetti) f.vy -= tune.gravity * STEP;
       f.y += f.vy * STEP;
@@ -4808,8 +5051,8 @@ function explode(m: Match, f: Firecracker, surf: number): void {
   damageTowersAt(m, f.x, f.z, tune.bombRadius + 1, f.team, 2);
 }
 
-/** Locked-on confetti bends toward its target's chest, enough to follow a dodge or a slope but not to turn round. */
-function seekConfetti(m: Match, f: Firecracker): void {
+/** Locked-on confetti or capture net bends toward its target's chest, enough to follow a dodge or slope but not turn round. */
+function seekConfetti(m: Match, f: Firecracker, rate = tune.confettiSeek): void {
   const o = m.players[f.seek!];
   if (!o || o.out > 0 || o.diving) return;
   const dx = o.x - f.x;
@@ -4818,7 +5061,7 @@ function seekConfetti(m: Match, f: Firecracker): void {
   const d = Math.hypot(dx, dy, dz) || 1;
   const speed = Math.hypot(f.vx, f.vy, f.vz);
   if ((dx * f.vx + dy * f.vy + dz * f.vz) / (d * speed) < 0.3) return;
-  const k = Math.min(1, tune.confettiSeek * STEP);
+  const k = Math.min(1, rate * STEP);
   const vx = f.vx + (dx / d * speed - f.vx) * k;
   const vy = f.vy + (dy / d * speed - f.vy) * k;
   const vz = f.vz + (dz / d * speed - f.vz) * k;
@@ -4826,6 +5069,105 @@ function seekConfetti(m: Match, f: Firecracker): void {
   f.vx = vx * n;
   f.vy = vy * n;
   f.vz = vz * n;
+}
+
+/** Fly a helicopter capture net one step: locked nets home in 3D (shaken by smoke/dive/roll/loop); unlocked nets arc gently. */
+function stepNetProjectile(m: Match, f: Firecracker): boolean {
+  const t = f.homing !== undefined && f.homing >= 0 ? m.players[f.homing] : undefined;
+  if (t && (t.out > 0 || t.diving || inSmoke(m, t) || evading(t))) {
+    if (evading(t)) f.dodged = t.id;
+    f.homing = -2;
+  } else if (t) {
+    const speed = Math.hypot(f.vx, f.vy, f.vz) || 1;
+    const dx = t.x - f.x;
+    const dy = t.y + 0.9 - f.y;
+    const dz = t.z - f.z;
+    const d = Math.hypot(dx, dy, dz) || 1;
+    const ux = f.vx / speed;
+    const uy = f.vy / speed;
+    const uz = f.vz / speed;
+    const cos = clamp((ux * dx + uy * dy + uz * dz) / d, -1, 1);
+    const ang = Math.acos(cos);
+    const turn = tune.netTurn * STEP;
+    if (ang <= turn) {
+      f.vx = (dx / d) * speed;
+      f.vy = (dy / d) * speed;
+      f.vz = (dz / d) * speed;
+    } else {
+      const s = Math.sin(ang);
+      const a = Math.sin(ang - turn) / s;
+      const b = Math.sin(turn) / s;
+      const nx = ux * a + (dx / d) * b;
+      const ny = uy * a + (dy / d) * b;
+      const nz = uz * a + (dz / d) * b;
+      const n = Math.hypot(nx, ny, nz) || 1;
+      f.vx = (nx / n) * speed;
+      f.vy = (ny / n) * speed;
+      f.vz = (nz / n) * speed;
+    }
+  } else {
+    f.vy -= tune.gravity * 0.35 * STEP;
+  }
+  const px = f.x;
+  const py = f.y;
+  const pz = f.z;
+  f.x += f.vx * STEP;
+  f.y += f.vy * STEP;
+  f.z += f.vz * STEP;
+  if (walls.length) {
+    const hit = wallAcross(f.team === 0 ? 1 : 0, px, py, pz, f.x, f.y, f.z);
+    if (hit) {
+      wallTakes(m, hit.w, tune.bladeStunCost, px + (f.x - px) * hit.t, py + (f.y - py) * hit.t, pz + (f.z - pz) * hit.t);
+      return false;
+    }
+  }
+  if (catchNet(m, f)) return false;
+  const surf = surfaceHeight(f.x, f.z);
+  if ((f.y <= surf + 0.15 && f.vy <= 0) || f.life <= 0 || !inWorld(f.x, f.z)) {
+    m.events.push({ kind: "fizzle", x: f.x, y: Math.max(f.y, surf + 0.2), z: f.z });
+    return false;
+  }
+  return true;
+}
+
+/** Helicopter capture net hit check: wraps and immobilizes a rival stunned for 3 seconds. */
+function catchNet(m: Match, f: Firecracker): boolean {
+  if (hitBuilding(m, f.x, f.z, f.y, 0.5)) {
+    m.events.push({ kind: "fizzle", x: f.x, y: f.y, z: f.z });
+    return true;
+  }
+  const owner = f.owner >= 0 ? m.players[f.owner] : undefined;
+  const nearby = queryPlayers(m, f.x, f.z, tune.netRadius + 1.5);
+  for (const p of nearby) {
+    if (p.team === f.team || p.out > 0 || p.diving || p.rollT > 0) continue;
+    const dx = p.x - f.x;
+    const dz = p.z - f.z;
+    if (dx * dx + dz * dz > tune.netRadius * tune.netRadius || Math.abs(f.y - (p.y + 0.9)) > 2.4) continue;
+    if (protectedFrom(p)) {
+      m.events.push({ kind: "block", x: p.x, y: p.y + 0.8, z: p.z, player: p.id });
+      return true;
+    }
+    if (owner && walledOff(m, p, owner.x, owner.y, owner.z, tune.bladeStunCost)) return true;
+    p.stun = Math.max(p.stun, tune.netStun);
+    p.netT = Math.max(p.netT, tune.netStun);
+    p.speed = 0;
+    p.sx = 0;
+    p.sz = 0;
+    p.kx = 0;
+    p.kz = 0;
+    p.vy = Math.min(p.vy, 0);
+    p.carrierSprintT = 0;
+    if (owner && owner.team !== p.team) {
+      owner.score += 3;
+      bumpCombo(owner);
+      p.damageLog.push({ by: owner.id, at: m.time });
+      if (p.damageLog.length > 10) p.damageLog.shift();
+      noteRival(p.mind, owner.id, m.time);
+    }
+    m.events.push({ kind: "netCatch", x: p.x, y: p.y + 0.9, z: p.z, player: p.id, by: f.owner });
+    return true;
+  }
+  return false;
 }
 
 /** Confetti projectile hit check: SMG rounds deal direct fractional damage; flyer confetti stings until 5 hits. */
@@ -5023,7 +5365,7 @@ function coverDrift(p: Player, dirX: number, dirZ: number, mag: number): [number
     // Outside it: steering at it (or not steering at all) draws it in, harder the closer it is.
     const toward = mag < 0.1 ? 1 : (dirX * rx + dirZ * rz) / (Math.max(mag, 1e-6) * Math.max(rl, 1e-6));
     if (toward < 0.3 || rl < 0.05) return NO_DRIFT;
-    const k = (0.8 + tune.coverPull * (1 - bestGap / tune.coverReach)) / rl;
+    const k = ((0.8 + tune.coverPull * (1 - bestGap / tune.coverReach)) * tune.coverSpeed) / rl;
     drift[0] = rx * k;
     drift[1] = rz * k;
     return drift;
@@ -5094,7 +5436,7 @@ function goToCover(m: Match, p: Player, input: Input, stunned: boolean): Input {
     p.coverGoT = 0;
     return input;
   }
-  const k = a > -0.3 ? 1 : Math.max(0.35, Math.min(1, len / 1.5));
+  const k = a > -0.3 ? 1 : Math.max(0.55, Math.min(1, len / 1.1));
   return { ...input, dirX: dx * k, dirZ: dz * k, back: false };
 }
 const drift: [number, number] = [0, 0];
@@ -5186,7 +5528,10 @@ function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number, power 
     p.kx = (dirX / len) * push;
     p.kz = (dirZ / len) * push;
     p.speed *= flinch ? 0.5 : 0.9;
-    if (owner) owner.score += 2;
+    if (owner) {
+      owner.score += 2;
+      if (owner.team !== p.team) bumpCombo(owner);
+    }
     if (p.cpu && isTeamNeuralEnabled(p.team)) {
       p.mind.net.dodgeWatchT = 0;
       const psk = p.skill ?? m.tierSkills[p.team][p.mind.tier];
@@ -5196,11 +5541,28 @@ function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number, power 
       const osk = owner.skill ?? m.tierSkills[owner.team][owner.mind.tier];
       learnTactical(owner.mind.net, 0.26 * Math.min(1.5, dmg), owner.mind.tier, osk.tactics);
     }
-    m.events.push({ kind: "hit", x: p.x, y: p.y + 0.8, z: p.z, player: p.id, by, hp: p.hp, dmg });
+    m.events.push({
+      kind: "hit",
+      x: p.x,
+      y: p.y + 0.8,
+      z: p.z,
+      player: p.id,
+      by,
+      hp: p.hp,
+      dmg,
+      fromX: owner?.x,
+      fromZ: owner?.z,
+    });
     return true;
   }
   // Knocked out
-  if (owner) owner.score += 8;
+  if (owner) {
+    owner.score += 8;
+    if (owner.team !== p.team) bumpCombo(owner);
+  }
+  p.combo = 0;
+  p.comboT = 0;
+  p.carrierSprintT = 0;
   p.killedBy = owner ? owner.id : -1;
   if (p.cpu) {
     onBotDowned(p.mind, owner ? owner.id : -1);
@@ -5419,6 +5781,7 @@ function respawn(m: Match, p: Player): void {
   p.healCd = 0;
   p.out = 0;
   p.stun = 0;
+  p.netT = 0;
   p.downed = false;
   p.reviveT = 0;
   p.reviver = -1;
@@ -5910,22 +6273,38 @@ function stepConquest(m: Match): void {
     cf.contested = c0 > 0 && c1 > 0;
     const diff = c0 - c1;
     if (diff !== 0) {
-      const rate = clamp(Math.abs(diff) * 0.14, 0.14, 0.55) * Math.sign(diff);
+      const isHotZone = m.hotZone.active && m.hotZone.kind === "sector" && m.hotZone.flagIdx === cf.id;
+      const rate = clamp(Math.abs(diff) * 0.14, 0.14, 0.55) * Math.sign(diff) * (isHotZone ? 2 : 1);
       cf.progress = clamp(cf.progress + rate * STEP, -1, 1);
       const prev = cf.owner;
       if (cf.progress >= 1) cf.owner = 0;
       else if (cf.progress <= -1) cf.owner = 1;
       else if ((prev === 0 && cf.progress <= 0) || (prev === 1 && cf.progress >= 0)) cf.owner = -1;
       if (cf.owner !== prev && cf.owner !== -1) {
-        m.events.push({ kind: "flagCap", flag: cf.id, name: cf.name, team: cf.owner, x: cf.x, y: surfaceHeight(cf.x, cf.z), z: cf.z });
-        if (isTeamNeuralEnabled(cf.owner)) {
-          m.spatial.forEachNear(m.players, cf.x, cf.z, CONQUEST_CAP_RADIUS + 4, (o) => {
-            if (o.cpu && o.team === cf.owner && o.out <= 0) {
+        const capY = surfaceHeight(cf.x, cf.z);
+        m.events.push({ kind: "flagCap", flag: cf.id, name: cf.name, team: cf.owner, x: cf.x, y: capY, z: cf.z });
+        let capperId = -1;
+        m.spatial.forEachNear(m.players, cf.x, cf.z, capRadius + 4, (o) => {
+          if (o.team === cf.owner && o.out <= 0) {
+            if (capperId < 0 || !o.cpu) capperId = o.id;
+            bumpCombo(o);
+            if (isHotZone) o.score += 25;
+            if (o.cpu && isTeamNeuralEnabled(cf.owner)) {
               const osk = o.skill ?? m.tierSkills[o.team][o.mind.tier];
               learnTactical(o.mind.net, 0.55, o.mind.tier, osk.tactics);
               learnStrategic(o.mind.net, 0.4, o.mind.tier, osk.tactics);
             }
-          });
+          }
+        });
+        if (isHotZone) {
+          m.events.push({ kind: "hotZoneClaim", x: cf.x, y: capY + 1.5, z: cf.z, player: capperId, team: cf.owner, kindTag: "sector" });
+          m.hotZone.active = false;
+          m.hotZone.timer = 0;
+          m.hotZone.nextAt = m.time + 45;
+        }
+        const otherTeam: Team = cf.owner === 0 ? 1 : 0;
+        if (m.points[otherTeam] - m.points[cf.owner] >= 120) {
+          m.events.push({ kind: "clutch", tag: "comeback", x: cf.x, y: capY + 1.2, z: cf.z, player: capperId, team: cf.owner });
         }
       }
     }
@@ -6015,6 +6394,7 @@ function stepRevives(m: Match): void {
         p.hp = Math.max(1.5, Math.round(p.maxHp * 0.5 * 2) / 2);
         p.shieldT = 1.5;
         medic.score += 10;
+        bumpCombo(medic);
         if (medic.cpu && isTeamNeuralEnabled(medic.team)) {
           const msk = medic.skill ?? m.tierSkills[medic.team][medic.mind.tier];
           learnTactical(medic.mind.net, 0.65, medic.mind.tier, msk.tactics);
@@ -6252,7 +6632,169 @@ function dropFlag(m: Match, p: Player): void {
   flag.x = p.x;
   flag.z = p.z;
   flag.y = surfaceHeight(p.x, p.z);
+  flag.vx = 0;
+  flag.vy = 0;
+  flag.vz = 0;
+  flag.tossedBy = -1;
+  flag.tossT = 0;
   m.events.push({ kind: "drop", x: flag.x, y: flag.y, z: flag.z, player: p.id });
+}
+
+/** Ballistic Teammate Flag Toss: arcs the carried flag toward the best forward teammate (or straight ahead). */
+function tossFlag(m: Match, p: Player): void {
+  if (p.carrying < 0) return;
+  const flag = m.flags[p.carrying];
+  const fwdX = Math.sin(p.heading);
+  const fwdZ = Math.cos(p.heading);
+  const home = nearestBase(m, p.team, p.x, p.z);
+  let bestAlly: Player | undefined;
+  let bestScore = -Infinity;
+  for (const o of m.players) {
+    if (o.id === p.id || o.team !== p.team || o.out > 0 || o.stun > 0 || o.carrying >= 0) continue;
+    const dx = o.x - p.x;
+    const dz = o.z - p.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 3.5 || dist > 44) continue;
+    const dot = (dx / dist) * fwdX + (dz / dist) * fwdZ;
+    if (dot < -0.15) continue;
+    const homeGain = Math.hypot(p.x - home.x, p.z - home.z) - Math.hypot(o.x - home.x, o.z - home.z);
+    const sc = dot * 26 + homeGain * 0.45 - Math.abs(dist - 18) * 0.4;
+    if (sc > bestScore) {
+      bestScore = sc;
+      bestAlly = o;
+    }
+  }
+  const tx = bestAlly ? clamp(bestAlly.x + bestAlly.sx * 0.4, 6 - WORLD_HALF_X, WORLD_HALF_X - 6) : clamp(p.x + fwdX * 22, 6 - WORLD_HALF_X, WORLD_HALF_X - 6);
+  const tz = bestAlly ? clamp(bestAlly.z + bestAlly.sz * 0.4, 6 - WORLD_HALF_Z, WORLD_HALF_Z - 6) : clamp(p.z + fwdZ * 22, 6 - WORLD_HALF_Z, WORLD_HALF_Z - 6);
+  const ty = bestAlly ? bestAlly.y + 0.6 : surfaceHeight(tx, tz);
+  const dist = Math.hypot(tx - p.x, tz - p.z);
+  const flightT = clamp(dist / 26, 0.45, 1.15);
+  const g = 24;
+  p.carrying = -1;
+  p.grabCd = 0.75;
+  flag.state = "dropped";
+  flag.timer = 12;
+  flag.carrier = -1;
+  flag.x = p.x;
+  flag.y = p.y + 1.4;
+  flag.z = p.z;
+  flag.vx = (tx - p.x) / flightT;
+  flag.vz = (tz - p.z) / flightT;
+  flag.vy = (ty - flag.y + 0.5 * g * flightT * flightT) / flightT;
+  flag.tossedBy = p.id;
+  flag.tossTeam = p.team;
+  flag.tossT = 2.6;
+  m.events.push({ kind: "flagToss", x: flag.x, y: flag.y, z: flag.z, player: p.id, target: bestAlly?.id ?? -1 });
+}
+
+/** Deterministic seed-derived roll for Hot-Zone drops so core match RNG stays untouched. */
+function hzRand(seed: number, salt: number): number {
+  let x = (Math.imul(seed | 0, 1664525) + Math.imul(salt | 0, 1013904223)) >>> 0;
+  x ^= x >>> 16;
+  x = Math.imul(x, 0x7feb352d) >>> 0;
+  x ^= x >>> 15;
+  return (x >>> 0) / 4294967296;
+}
+
+/** Mid-match Hot-Zone Supply Drops: Golden Crates (Capture/Hoard/Playful/DM) and 2x Conquest Hot-Zone sectors. */
+function stepHotZone(m: Match): void {
+  if (m.mode === "horde" || m.over) return;
+  const hz = m.hotZone;
+  const salt = Math.floor(m.time * 10);
+  if (!hz.active && hz.warnT <= 0) {
+    if (m.time < hz.nextAt) return;
+    if (m.mode === "conquest") {
+      if (!m.controlFlags.length) return;
+      const leadTeam: Team | -1 = m.points[0] > m.points[1] + 25 ? 0 : m.points[1] > m.points[0] + 25 ? 1 : -1;
+      const pool = m.controlFlags.filter((cf) => cf.contested || cf.owner === -1 || (leadTeam !== -1 && cf.owner === leadTeam));
+      const list = pool.length ? pool : m.controlFlags;
+      const pick = list[Math.floor(hzRand(m.seed, salt + 7) * list.length)];
+      hz.kind = "sector";
+      hz.flagIdx = pick.id;
+      hz.x = pick.x;
+      hz.z = pick.z;
+      hz.warnT = 4.0;
+      m.events.push({ kind: "hotZoneWarn", x: hz.x, z: hz.z, kindTag: "sector", flagIdx: pick.id, name: pick.name });
+    } else {
+      // Pick dry contested middle land for the Golden Supply Crate.
+      let sx = 0;
+      let sz = 0;
+      for (let i = 0; i < 18; i++) {
+        const cx = (hzRand(m.seed, salt + i * 2 + 1) * 2 - 1) * Math.min(42, m.field.halfX * 0.42);
+        const cz = (hzRand(m.seed, salt + i * 2 + 2) * 2 - 1) * Math.min(24, m.field.halfZ * 0.22);
+        if (!m.field.isWater(cx, cz)) {
+          sx = cx;
+          sz = cz;
+          break;
+        }
+      }
+      hz.kind = "crate";
+      hz.flagIdx = -1;
+      hz.x = sx;
+      hz.z = sz;
+      hz.warnT = 4.0;
+      m.events.push({ kind: "hotZoneWarn", x: sx, z: sz, kindTag: "crate", flagIdx: -1 });
+    }
+    return;
+  }
+  if (hz.warnT > 0) {
+    hz.warnT = Math.max(0, hz.warnT - STEP);
+    if (hz.warnT <= 0) {
+      hz.active = true;
+      hz.timer = 35;
+      m.events.push({
+        kind: "hotZoneStart",
+        x: hz.x,
+        z: hz.z,
+        kindTag: hz.kind,
+        flagIdx: hz.flagIdx,
+        name: hz.flagIdx >= 0 ? m.controlFlags[hz.flagIdx]?.name : undefined,
+      });
+    }
+    return;
+  }
+  if (hz.active) {
+    hz.timer -= STEP;
+    if (hz.kind === "crate") {
+      const nearby = queryPlayers(m, hz.x, hz.z, 4.6);
+      for (const p of nearby) {
+        if (p.out > 0 || p.stun > 0 || p.diving) continue;
+        const dx = p.x - hz.x;
+        const dz = p.z - hz.z;
+        if (dx * dx + dz * dz <= 4.2 * 4.2) {
+          bumpCombo(p);
+          p.hp = p.maxHp;
+          p.score += 25;
+          let bonusItem: ItemKind | null = null;
+          if (!p.item) {
+            const gifts: readonly ItemKind[] = ["star", "turbo", "shield"];
+            bonusItem = gifts[Math.floor(hzRand(m.seed, salt + p.id + 31) * gifts.length)];
+            p.item = bonusItem;
+            p.itemHeld = 0;
+          }
+          m.events.push({
+            kind: "hotZoneClaim",
+            x: hz.x,
+            y: surfaceHeight(hz.x, hz.z) + 1.0,
+            z: hz.z,
+            player: p.id,
+            team: p.team,
+            kindTag: "crate",
+            item: bonusItem,
+          });
+          hz.active = false;
+          hz.timer = 0;
+          hz.nextAt = m.time + 45;
+          return;
+        }
+      }
+    }
+    if (hz.timer <= 0) {
+      hz.active = false;
+      hz.timer = 0;
+      hz.nextAt = m.time + 40;
+    }
+  }
 }
 
 const SLOT_RINGS: Array<[radius: number, count: number]> = [
@@ -6306,6 +6848,11 @@ function placeHome(m: Match, flag: Flag, base: Base): void {
   flag.x = x;
   flag.z = z;
   flag.y = surfaceHeight(x, z);
+  flag.vx = 0;
+  flag.vy = 0;
+  flag.vz = 0;
+  flag.tossedBy = -1;
+  flag.tossT = 0;
 }
 
 function stepFlags(m: Match): void {
@@ -6317,12 +6864,19 @@ function stepFlags(m: Match): void {
       flag.z = c.z;
       const base = nearestBase(m, c.team, c.x, c.z);
       if (Math.hypot(c.x - base.x, c.z - base.z) < m.baseRadius) {
+        const oppTeam: Team = c.team === 0 ? 1 : 0;
+        const trailingHard = m.mode !== "hoard" && m.scores[oppTeam] - m.scores[c.team] >= 2;
         c.carrying = -1;
         c.score += 25;
+        bumpCombo(c);
         if (m.mode !== "hoard") m.scores[c.team] += 1;
         const back = m.mode !== "hoard" && m.flagsPerTeam === 1;
         placeHome(m, flag, back ? m.bases[flag.owner] : base);
-        m.events.push({ kind: "bank", x: base.x, y: surfaceHeight(base.x, base.z), z: base.z, player: c.id, team: c.team });
+        const by = surfaceHeight(base.x, base.z);
+        m.events.push({ kind: "bank", x: base.x, y: by, z: base.z, player: c.id, team: c.team });
+        if (trailingHard) {
+          m.events.push({ kind: "clutch", tag: "comeback", x: base.x, y: by + 1.2, z: base.z, player: c.id, team: c.team });
+        }
         if (c.cpu && isTeamNeuralEnabled(c.team)) {
           const csk = c.skill ?? m.tierSkills[c.team][c.mind.tier];
           learnTactical(c.mind.net, 0.85, c.mind.tier, csk.tactics);
@@ -6339,21 +6893,47 @@ function stepFlags(m: Match): void {
       continue;
     }
     if (flag.state === "dropped") {
+      if (flag.tossT && flag.tossT > 0) flag.tossT = Math.max(0, flag.tossT - STEP);
+      if ((flag.vx ?? 0) !== 0 || (flag.vy ?? 0) !== 0 || (flag.vz ?? 0) !== 0) {
+        flag.x = clamp(flag.x + (flag.vx ?? 0) * STEP, 4 - WORLD_HALF_X, WORLD_HALF_X - 4);
+        flag.z = clamp(flag.z + (flag.vz ?? 0) * STEP, 4 - WORLD_HALF_Z, WORLD_HALF_Z - 4);
+        flag.vy = (flag.vy ?? 0) - 24 * STEP;
+        flag.y += flag.vy * STEP;
+        const gh = surfaceHeight(flag.x, flag.z);
+        if (flag.y <= gh) {
+          flag.y = gh;
+          flag.vx = 0;
+          flag.vy = 0;
+          flag.vz = 0;
+        }
+      }
       flag.timer -= STEP;
       if (flag.timer <= 0) {
         sendHome(m, flag, -1);
         continue;
       }
     }
-    const nearby = queryPlayers(m, flag.x, flag.z, tune.grabRadius + 1.5);
+    const tossActive = (flag.tossT ?? 0) > 0;
+    const nearby = queryPlayers(m, flag.x, flag.z, tune.grabRadius + (tossActive ? 2.2 : 1.5));
     for (const p of nearby) {
       if (p.out > 0 || p.stun > 0) continue;
       const dx = p.x - flag.x;
       const dz = p.z - flag.z;
-      if (dx * dx + dz * dz >= tune.grabRadius * tune.grabRadius || Math.abs(p.y - flag.y) >= 2.5) continue;
+      const grabR = tune.grabRadius + (tossActive && p.team === flag.tossTeam && p.id !== flag.tossedBy ? 0.9 : 0);
+      const maxDy = tossActive ? 3.8 : 2.5;
+      if (dx * dx + dz * dz >= grabR * grabR || Math.abs(p.y - flag.y) >= maxDy) continue;
       if (p.team === flag.team) {
         if (flag.state !== "dropped") continue;
-        p.score += 5;
+        const intercepted = tossActive && flag.tossTeam !== p.team;
+        const enemyBase = nearestBase(m, p.team === 0 ? 1 : 0, flag.x, flag.z);
+        const nearEnemyBase = Math.hypot(flag.x - enemyBase.x, flag.z - enemyBase.z) < 30;
+        p.score += intercepted ? 15 : nearEnemyBase ? 12 : 5;
+        bumpCombo(p);
+        if (intercepted) {
+          m.events.push({ kind: "clutch", tag: "intercept", x: flag.x, y: flag.y + 1, z: flag.z, player: p.id, team: p.team });
+        } else if (nearEnemyBase) {
+          m.events.push({ kind: "clutch", tag: "save", x: flag.x, y: flag.y + 1, z: flag.z, player: p.id, team: p.team });
+        }
         if (p.cpu && isTeamNeuralEnabled(p.team)) {
           const psk = p.skill ?? m.tierSkills[p.team][p.mind.tier];
           learnTactical(p.mind.net, 0.55, p.mind.tier, psk.tactics);
@@ -6363,10 +6943,30 @@ function stepFlags(m: Match): void {
         break;
       }
       if (p.carrying >= 0 || p.grabCd > 0) continue;
+      const isPassCatch = tossActive && flag.tossTeam === p.team && flag.tossedBy !== undefined && flag.tossedBy >= 0 && flag.tossedBy !== p.id;
+      const passerId = isPassCatch ? (flag.tossedBy as number) : -1;
       flag.state = "carried";
       flag.carrier = p.id;
+      flag.vx = 0;
+      flag.vy = 0;
+      flag.vz = 0;
+      flag.tossedBy = -1;
+      flag.tossT = 0;
       p.carrying = flag.id;
       m.events.push({ kind: "grab", x: flag.x, y: flag.y, z: flag.z, player: p.id });
+      if (isPassCatch) {
+        p.score += 15;
+        p.carrierSprintT = Math.max(p.carrierSprintT, 1.8);
+        bumpCombo(p);
+        const passer = m.players[passerId];
+        if (passer && passer.team === p.team) {
+          passer.score += 15;
+          bumpCombo(passer);
+        }
+        m.events.push({ kind: "flagPass", x: flag.x, y: flag.y + 1, z: flag.z, passer: passerId, catcher: p.id, team: p.team });
+      } else {
+        bumpCombo(p);
+      }
       if (p.cpu) {
         if (isTeamNeuralEnabled(p.team)) {
           const psk = p.skill ?? m.tierSkills[p.team][p.mind.tier];
@@ -7151,11 +7751,33 @@ function cpuInput(m: Match, p: Player): Input {
       }
     }
   }
+  // Smart bot usage of Carrier Sprint-Burst & Clutch Flag Toss (enabled for all neural bots).
+  const neuralOn = isTeamNeuralEnabled(p.team);
+  const carrierSprint = neuralOn && p.carrying >= 0 && p.carrierSprintCd <= 0 && (p.pressed || p.hp <= 2 || d < 28);
+  const home = p.carrying >= 0 ? nearestBase(m, p.team, p.x, p.z) : null;
+  const homeDist = home ? Math.hypot(p.x - home.x, p.z - home.z) : 0;
+  const flagToss =
+    neuralOn &&
+    p.carrying >= 0 &&
+    p.hp <= 1 &&
+    p.pressed &&
+    home !== null &&
+    homeDist > 16 &&
+    m.players.some(
+      (o) =>
+        o.id !== p.id &&
+        o.team === p.team &&
+        o.out <= 0 &&
+        o.carrying < 0 &&
+        o.hp >= 2 &&
+        Math.hypot(o.x - p.x, o.z - p.z) < 28 &&
+        Math.hypot(o.x - home.x, o.z - home.z) < homeDist - 8,
+    );
   if (back) {
     // Backing up: point where to go tail first; the animal turns to face the other way, toward the rival.
-    return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, bomb, useItem, plant, fire, special, tower, back, aimPitch };
+    return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, bomb, useItem, plant, fire, special, tower, back, aimPitch, carrierSprint, flagToss };
   }
-  return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, bomb, useItem, plant, fire, special, tower, climb, roll, loop, boost, aimPitch };
+  return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, bomb, useItem, plant, fire, special, tower, climb, roll, loop, boost, aimPitch, carrierSprint, flagToss };
 }
 
 /** How far up (or down) the sniper barrel has to point to look at `t`'s chest, within how far it can tilt. */
@@ -7472,6 +8094,19 @@ function cpuBlade(m: Match, p: Player, sk: Skill): boolean {
  * it locks up.
  */
 function cpuGun(m: Match, p: Player, sk: Skill): boolean {
+  if (p.def.weapon === "net") {
+    if (p.throwCd > 0) return (p.firing = false);
+    // Hold to build lock-on just like a human pilot, then release once locked to launch the homing capture net.
+    if (p.lockHoldT > 0) {
+      if (p.lockTarget >= 0 && p.lockT >= tune.netLockTime) return (p.firing = false);
+      return (p.firing = p.lockHoldT < tune.netLockTime + 1.4);
+    }
+    const t = netLockCandidate(m, p);
+    if (!t || t.stun > 0) return (p.firing = false);
+    const keen = t.carrying >= 0 ? 2.2 : t.hp <= 1 ? 1.5 : 1;
+    p.firing = m.rng() < sk.throwRate * keen * m.aggro * 2.5;
+    return p.firing;
+  }
   if (p.overheat > 0 || (sk.itemSmart && p.heat > 0.8)) return (p.firing = false);
   if (sk.itemSmart && !p.firing && p.heat > 0.35) return false;
   let keen = 0;
@@ -8514,6 +9149,18 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
     }
     p.goalTag = "carry";
     return along(m, p, `carry${p.carrying}`, best.x, best.z, sk);
+  }
+
+  // Contest active Mid-Match Hot-Zone Drops (Golden Crate or 2x Conquest Hot-Zone sector).
+  if (m.hotZone.active && m.mode !== "horde") {
+    const hz = m.hotZone;
+    const hzDist = far(hz);
+    if (hz.kind === "crate" && hzDist < 5.5 && shared(hz, 1)) {
+      add("hotzone", 76 - hzDist * 8, hz.x, hz.z);
+    } else if (hz.kind === "sector" && hz.flagIdx >= 0 && hzDist < 9 && shared(hz, 4)) {
+      const cf = m.controlFlags[hz.flagIdx];
+      if (cf && cf.owner !== p.team) add("hotzone", 104 - hzDist * 5, hz.x, hz.z);
+    }
   }
 
   const job = p.job;

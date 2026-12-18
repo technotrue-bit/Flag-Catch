@@ -423,7 +423,9 @@ export function buildWorld(
   }
   const tmp = new THREE.Matrix4();
   /** Tall single pieces (base banners) that fade like the trees, worked out here rather than on the GPU. */
-  const faders: Array<{ at: THREE.Vector3; mat: THREE.MeshToonMaterial; mesh: THREE.Mesh }> = [];
+  const faders: Array<{ at: THREE.Vector3; mat: THREE.Material; mesh: THREE.Mesh; wide?: number }> = [];
+  /** Twinkling holiday light materials on instanced trees and fading hero evergreens. */
+  const treeTwinkles: Array<{ mat: THREE.MeshBasicMaterial; base: THREE.Color; phase: number }> = [];
   /** Patches of flowers, pebbles and props, each drawn only while near enough to see. */
   const smalls: SmallPatch[] = [];
   // Flowers, rocks, props, clouds and grass each draw from their own stream, so moving a tree never moves them.
@@ -463,6 +465,35 @@ export function buildWorld(
   if (holiday !== "none") {
     const hRng = mulberry32(99);
     if (xmas) {
+      // Wire each hero evergreen landmark into dithered camera-line transparency so it fades cleanly like forest trees.
+      const addHeroEvergreen = (hero: THREE.Group, tx: number, th: number, tz: number) => {
+        hero.position.set(tx, th - 0.1, tz);
+        hero.rotation.y = hRng() * Math.PI * 2;
+        shade(hero, look);
+        group.add(hero);
+        hero.updateMatrixWorld(true);
+        const at = new THREE.Vector3(tx, th + 1.5, tz);
+        const cloned = new Map<THREE.Material, THREE.Material>();
+        hero.traverse((obj) => {
+          const mesh = obj as THREE.Mesh;
+          if (!mesh.isMesh || Array.isArray(mesh.material)) return;
+          // Leave low snow mound & base gifts grounded; dither the trunk, pine boughs, snow caps, bulbs & star.
+          if (mesh.position.y < 0.05) return;
+          const src = mesh.material;
+          let mat = cloned.get(src);
+          if (!mat) {
+            mat = ditherByOpacity(src.clone());
+            cloned.set(src, mat);
+            owned.push(mat);
+            const bi = bulbMats.indexOf(src as THREE.MeshBasicMaterial);
+            if (bi >= 0) {
+              treeTwinkles.push({ mat: mat as THREE.MeshBasicMaterial, base: bulbBase[bi], phase: bi * 1.35 });
+            }
+          }
+          mesh.material = mat;
+          faders.push({ at, mat, mesh, wide: 0.9 });
+        });
+      };
       // 1. Hero glowing Christmas tree landmarks near bases and in gentle battlefield clearings
       const heroPlaced: Array<[number, number]> = [];
       for (let bi = 0; bi < match.bases.length; bi++) {
@@ -472,10 +503,7 @@ export function buildWorld(
           const th = groundHeight(tx, tz);
           if (th < 1.1 || onBridge(tx, tz) || slopeAt(tx, tz, th) >= 0.45 || !footprintFlat(tx, tz, th, 1.4, 0.55)) continue;
           const hero = buildChristmasTree(b.main ? 1.2 : 0.95, bi, bulbMats);
-          hero.position.set(tx, th - 0.1, tz);
-          hero.rotation.y = hRng() * Math.PI * 2;
-          shade(hero, look);
-          group.add(hero);
+          addHeroEvergreen(hero, tx, th, tz);
           heroPlaced.push([tx, tz]);
           break;
         }
@@ -490,10 +518,7 @@ export function buildWorld(
         if (Math.abs(Math.abs(z) - ZONE_EDGE) < 16 * s && BRIDGES.some((bx) => Math.abs(x - bx) < 8)) continue;
         if (heroPlaced.some(([hx, hz]) => Math.hypot(hx - x, hz - z) < 16)) continue;
         const hero = buildChristmasTree(0.95 + hRng() * 0.42, extraHero + 3, bulbMats);
-        hero.position.set(x, h - 0.1, z);
-        hero.rotation.y = hRng() * Math.PI * 2;
-        shade(hero, look);
-        group.add(hero);
+        addHeroEvergreen(hero, x, h, z);
         heroPlaced.push([x, z]);
         extraHero++;
       }
@@ -632,15 +657,16 @@ export function buildWorld(
   const solids: Array<{ meshes: THREE.InstancedMesh[]; x: number; z: number; top: number }> = [];
   const treeLeaf = xmas ? mixHex(P.leaf, xmas.frostTint, xmas.foliageFrost * 0.28) : P.leaf;
   const treeLeafLight = xmas ? mixHex(P.leafLight, xmas.frostTint, xmas.foliageFrost) : P.leafLight;
-  const treeTwinkles: Array<{ mat: THREE.MeshBasicMaterial; base: THREE.Color; phase: number }> = [];
   /** One species' parts, its solid and see-through materials, and which solid parts are drawn fused. */
   const kit = (style: string, leaf: string, leafLight: string) => {
     const parts = treeParts(style, P.trunk, leaf, leafLight, holiday, xmas?.lightPalette);
+    // Evergreens have low, wide cone boughs; widen their transparency lane so they fade cleanly before blocking sight.
+    const widePad = style === "pine" ? 0.65 : 0;
     const mats = parts.map((part, idx) => {
       const isCanopy = idx > 0 && look.grass;
       if (part.mat instanceof THREE.MeshBasicMaterial) owned.push(part.mat);
-      const solidMat = seeThrough(part.mat, false, isCanopy);
-      const ghostMat = seeThrough(part.mat, true, isCanopy);
+      const solidMat = seeThrough(part.mat, false, isCanopy, widePad);
+      const ghostMat = seeThrough(part.mat, true, isCanopy, widePad);
       if (xmas && part.mat instanceof THREE.MeshBasicMaterial) {
         const base = part.mat.color.clone();
         const phase = idx * 1.45;
@@ -666,8 +692,8 @@ export function buildWorld(
       const sway = f.members[0] > 0 && look.grass;
       // Bulbs keep twinkling: each takes its color from its own part's solid material.
       const mat = f.bulbs
-        ? addBulbs(seeThrough(parts[f.members[0]].mat, false, sway) as THREE.MeshBasicMaterial, f.members.map((i) => mats[i][0] as THREE.MeshBasicMaterial))
-        : seeThrough(bakedToon(), false, sway);
+        ? addBulbs(seeThrough(parts[f.members[0]].mat, false, sway, widePad) as THREE.MeshBasicMaterial, f.members.map((i) => mats[i][0] as THREE.MeshBasicMaterial))
+        : seeThrough(bakedToon(), false, sway, widePad);
       owned.push(mat);
       solidSets[f.members[0]] = { geo: f.geo, mat, members: f.members.slice() };
       for (const i of f.members.slice(1)) solidSets[i] = null;
@@ -949,7 +975,7 @@ export function buildWorld(
         SEE.uFocus.value.copy(focus);
         SEE.uWide.value = Math.max(0, clear - SEE_IN);
         for (const f of faders) {
-          const see = seeAmount(f.at, cam, focus, SEE.uWide.value);
+          const see = seeAmount(f.at, cam, focus, SEE.uWide.value + (f.wide ?? 0));
           f.mat.opacity = 1 - 0.8 * see;
         }
         for (const ff of festFaders) {
@@ -2154,8 +2180,13 @@ function seeAmount(at: THREE.Vector3, eye: THREE.Vector3, focus: THREE.Vector3, 
 
 const FOLIAGE = { uTime: { value: 0 }, uWind: { value: 1 } };
 
-function seeThrough(base: THREE.Material, ghost: boolean, sway = false): THREE.Material {
+function seeThrough(base: THREE.Material, ghost: boolean, sway = false, widePad = 0): THREE.Material {
   const mat = base.clone();
+  const seeIn = (SEE_IN + widePad).toFixed(2);
+  const seeOut = (SEE_OUT + widePad).toFixed(2);
+  const kEnd0 = widePad > 0 ? "0.95" : "0.92";
+  const kEnd1 = widePad > 0 ? "1.12" : "1.04";
+  const fadeAmt = widePad > 0 ? "0.80" : "0.74";
   // The ghost fades by leaving pixels out (see dither.ts), so it is drawn
   // with the solid scene and writes depth: no blending, no sorting.
   mat.onBeforeCompile = (shader) => {
@@ -2191,7 +2222,7 @@ function seeThrough(base: THREE.Material, ghost: boolean, sway = false): THREE.M
           vec2 ab = uFocus.xz - uEye.xz;
           float k = dot(at.xz - uEye.xz, ab) / max(dot(ab, ab), 0.0001);
           float d = distance(at.xz, uEye.xz + ab * clamp(k, 0.0, 1.0));
-          vSee = (1.0 - smoothstep(${SEE_IN.toFixed(2)} + uSeeWide, ${SEE_OUT.toFixed(2)} + uSeeWide, d)) * smoothstep(-0.08, 0.1, k) * (1.0 - smoothstep(0.92, 1.04, k));
+          vSee = (1.0 - smoothstep(${seeIn} + uSeeWide, ${seeOut} + uSeeWide, d)) * smoothstep(-0.08, 0.1, k) * (1.0 - smoothstep(${kEnd0}, ${kEnd1}, k));
           // Each copy skips the trees the other one draws.
           if (${ghost ? "vSee < 0.01" : "vSee >= 0.01"}) gl_Position = vec4(0.0, 0.0, -2.0, 1.0);
         }`,
@@ -2200,10 +2231,10 @@ function seeThrough(base: THREE.Material, ghost: boolean, sway = false): THREE.M
       .replace("#include <common>", `#include <common>\nvarying float vSee;\n${ghost ? DITHER_GLSL : ""}`)
       .replace(
         "#include <color_fragment>",
-        ghost ? "#include <color_fragment>\nif (ditherOut(gl_FragCoord.xy, 1.0 - 0.74 * vSee)) discard;" : "#include <color_fragment>",
+        ghost ? `#include <color_fragment>\nif (ditherOut(gl_FragCoord.xy, 1.0 - ${fadeAmt} * vSee)) discard;` : "#include <color_fragment>",
       );
   };
-  mat.customProgramCacheKey = () => `${ghost ? "see-ghost" : "see-solid"}${sway ? "-sway" : ""}`;
+  mat.customProgramCacheKey = () => `${ghost ? "see-ghost" : "see-solid"}${sway ? "-sway" : ""}${widePad > 0 ? "-wide" : ""}`;
   // Every toon tree part carries its own shade (see treeParts).
   return base instanceof THREE.MeshToonMaterial ? readsOpenness(mat) : mat;
 }

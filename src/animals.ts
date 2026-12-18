@@ -23,7 +23,7 @@ export const STYLE_NAMES: Record<Style, string> = {
 };
 
 /** Signature primary weapon kit (defaults to classic firecracker if omitted). */
-export type PrimaryWeapon = "firecracker" | "bash" | "shotgun" | "smg" | "minigun" | "sniper";
+export type PrimaryWeapon = "firecracker" | "bash" | "shotgun" | "smg" | "minigun" | "sniper" | "net";
 
 /** Signature secondary ability on Special button (Q / F / HUD button). */
 export type KitAbility = "grenade" | "roar" | "escort" | "healflag" | "aaturret";
@@ -295,11 +295,12 @@ export const ANIMALS: Record<string, AnimalDef> = {
     turnRate: 3.6,
     jumpSpeed: 8.5,
     floatTime: 3.0,
+    weapon: "net",
     special: "healbeam",
     ability: "healflag",
     medic: true,
     heli: true,
-    perk: "Only medic! Hold-to-heal beam, 16m heal flag & cluster heal bomb",
+    perk: "Only medic! Lock-on 3s capture net, hold-to-heal beam & 16m heal flag",
   }),
   raven: animal({
     id: "raven",

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type Input, type Match, NO_INPUT, type Player, coverOf, createMatch, grenadesLeft, setAnimal, specialReady, step, tune, wallLocal, wallSpot } from "./sim";
+import { type Input, type Match, NO_INPUT, type Player, coverOf, createMatch, grenadesLeft, setAnimal, specialReady, step, tune, wallLocal, wallSpot, waterDepthFactor } from "./sim";
 import { GRENADE_HOLD, GrenadeTrigger } from "./grenadetrigger";
 import { InputQueue, InputSender } from "./net/inputs";
 import { surfaceHeight } from "./terrain";
@@ -239,6 +239,32 @@ describe("cover behind the Dozer Mammoth's raised blade", () => {
     expect(mate.coverGoT).toBeGreaterThan(0);
     step(m, { ...NO_INPUT, dive: true }, (p) => (p.id === mate.id ? { ...NO_INPUT, dirX: 1, dirZ: 1 } : NO_INPUT));
     expect(mate.coverGoT).toBe(0);
+  });
+
+  it("taking cover runs 35% faster toward the shield", () => {
+    const { m, mam, mate } = setup();
+    placeDry(mam, 0, 10);
+    mam.heading = 0;
+    placeDry(mate, 11, 8.5);
+    mate.heading = -Math.PI / 2;
+    step(m, { ...NO_INPUT, dive: true }, () => NO_INPUT);
+    step(m, { ...NO_INPUT, dive: true }, (p) => (p.id === mate.id ? { ...NO_INPUT, roll: 1 } : NO_INPUT));
+    let peak = 0;
+    for (let i = 0; i < 40 && mate.coverGoT > 0; i++) {
+      step(m, { ...NO_INPUT, dive: true }, () => NO_INPUT);
+      peak = Math.max(peak, mate.speed);
+    }
+    expect(tune.coverSpeed).toBeCloseTo(1.35, 3);
+    expect(peak).toBeGreaterThan(mate.def.landSpeed * 1.25);
+    expect(peak).toBeLessThanOrEqual(mate.def.landSpeed * 1.36);
+  });
+
+  it("water slows riders by 5% close to land and 20% in open sea", () => {
+    expect(waterDepthFactor(0.05)).toBeCloseTo(0.95, 5);
+    expect(waterDepthFactor(0.12)).toBeCloseTo(0.95, 5);
+    expect(waterDepthFactor(0.62)).toBeCloseTo(0.875, 5);
+    expect(waterDepthFactor(1.12)).toBeCloseTo(0.80, 5);
+    expect(waterDepthFactor(3.0)).toBeCloseTo(0.80, 5);
   });
 });
 

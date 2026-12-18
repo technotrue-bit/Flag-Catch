@@ -62,7 +62,7 @@ const INTENTS: readonly BotIntent[] = ["auto", "push", "flank", "defend", "hunt"
 const JOBS = ["raid", "guard", "hunt", "escort", "save", "support"] as const;
 const ROLES = ["attack", "defend", "medic"] as const;
 const CONQUEST_ROLES = ["defender", "pusher", "flanker", "medic"] as const;
-const FIRE_STYLES = ["", "smg", "pellet", "shotgun", "grenade", "tower", "minirocket", "healbomb", "tracer", "jetmissile", "sniper", "heavy"] as const;
+const FIRE_STYLES = ["", "smg", "pellet", "shotgun", "grenade", "tower", "minirocket", "healbomb", "tracer", "jetmissile", "sniper", "heavy", "net"] as const;
 
 const clampI16 = (v: number): number => (v < -32768 ? -32768 : v > 32767 ? 32767 : v | 0);
 const clampU16 = (v: number): number => (v < 0 ? 0 : v > 65535 ? 65535 : v | 0);
@@ -904,11 +904,10 @@ export function encodeBinarySnap(
         (f.confetti ? 4 : 0) |
         (f.skidding ? 8 : 0) |
         (f.healCluster ? 16 : 0) |
-        // A Tank Turtle's sniper round is the one shot with both 32 and 64, and its close-in gun's heavy round the
-        // one with both 64 and 128.
-        (f.style === "minirocket" || f.style === "sniper" || f.style === "grenade" ? 32 : 0) |
+        // A Tank Turtle's sniper round is 32|64, its close-in gun's heavy round is 64|128, and a helicopter's capture net is 32|128.
+        (f.style === "minirocket" || f.style === "sniper" || f.style === "grenade" || f.style === "net" ? 32 : 0) |
         (f.style === "tracer" || f.style === "sniper" || f.style === "heavy" ? 64 : 0) |
-        (f.style === "jetmissile" || f.style === "heavy" ? 128 : 0),
+        (f.style === "jetmissile" || f.style === "heavy" || f.style === "net" ? 128 : 0),
     );
     w.i16(Math.round(f.x * 32));
     w.i16(Math.round(f.y * 64));

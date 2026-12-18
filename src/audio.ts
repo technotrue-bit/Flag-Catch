@@ -491,6 +491,18 @@ export const sfx = {
     hiss(0.24, 1500, pan, 0.22 * near);
     [523, 659, 784].forEach((f, i) => tone("sine", f, f * 1.25, 0.14, pan, 0.16 * near, i * 0.055));
   },
+  /** Helicopter throws out a wide capture net: crisp rope snap + billow whoosh. */
+  netThrow(pan: number, near: number) {
+    hiss(0.22, 1900, pan, 0.24 * near, "pop");
+    tone("triangle", 420, 220, 0.16, pan, 0.18 * near, 0, "pop");
+    tone("sine", 680, 960, 0.1, pan, 0.12 * near, 0.03, "pop");
+  },
+  /** Helicopter capture net wraps a rival: weighted thwack + tangling cinch chime. */
+  netCatch(pan: number, near: number) {
+    hiss(0.18, 1200, pan, 0.3 * near, "pop");
+    tone("triangle", 260, 140, 0.18, pan, 0.26 * near, 0, "pop");
+    [523, 659, 784].forEach((f, i) => tone("triangle", f, f * 1.03, 0.13, pan, 0.15 * near, 0.03 + i * 0.04, "pop"));
+  },
   /** Knocking out the kill-leader crown wearer grants speed + fire-rate surge. */
   crownSlay() {
     [587, 740, 880, 1175].forEach((f, i) => tone("triangle", f, f * 1.02, 0.16, 0, 0.18, i * 0.05));
@@ -653,6 +665,83 @@ export const sfx = {
       0,
     );
     hiss(0.32, 7000, 0, 0.09);
+  },
+  /** Pitch-escalating hit-confirm tick. */
+  hitConfirm(combo: number, pan = 0) {
+    const step = Math.min(10, Math.max(0, combo - 1));
+    const midi = scaleStep(76, step);
+    const freq = hz(midi);
+    tone("triangle", freq * 0.96, freq * 1.18, 0.055, pan, 0.16);
+    hiss(0.032, 3400, pan, 0.08);
+  },
+  /** Crunchy low-mid KO impact thump + combo-scaled harmonic confirm. */
+  koPunch(combo: number, pan = 0) {
+    const step = Math.min(8, Math.max(0, combo - 1));
+    const root = scaleStep(72, step);
+    tone("sine", 165, 48, 0.22, pan, 0.36, 0, "pop");
+    hiss(0.14, 1600, pan, 0.22, "pop");
+    chime(
+      [
+        { m: root, at: 0.01, dur: 0.16, kind: "pluck" },
+        { m: root + 7, at: 0.065, dur: 0.28, kind: "bell" },
+      ],
+      0.22,
+      pan,
+    );
+  },
+  /** Mid-match Hot-Zone Drop incoming warning or live activation flare. */
+  hotZone(start: boolean) {
+    if (!start) {
+      tone("triangle", 520, 780, 0.16, 0, 0.16);
+      tone("sine", 780, 1040, 0.22, 0, 0.15, 0.12);
+    } else {
+      tone("sine", 180, 80, 0.24, 0, 0.26);
+      chime(
+        [
+          { m: 74, at: 0.0, dur: 0.22, kind: "pluck" },
+          { m: 81, at: 0.07, dur: 0.28, kind: "bell" },
+          { m: 86, at: 0.14, dur: 0.44, kind: "bell" },
+        ],
+        0.24,
+        0,
+      );
+    }
+  },
+  /** Airy whip-arc whoosh when a flag carrier tosses the flag forward. */
+  flagToss(pan: number, near: number) {
+    hiss(0.2, 2600, pan, 0.28 * near);
+    tone("triangle", 340, 980, 0.18, pan, 0.22 * near);
+  },
+  /** Snappy triumphant catch chime on a Teammate Clutch Pass! */
+  flagCatch(pan: number, near: number) {
+    chime(
+      [
+        { m: 76, at: 0.0, dur: 0.16, kind: "pluck" },
+        { m: 81, at: 0.055, dur: 0.22, kind: "pluck" },
+        { m: 88, at: 0.11, dur: 0.38, kind: "bell" },
+      ],
+      0.26 * near,
+      pan,
+    );
+  },
+  /** Tight adrenaline speed-burst whoosh for Flag Carrier Sprint-Burst. */
+  carrierSprint(pan: number, near: number) {
+    hiss(0.24, 2100, pan, 0.26 * near);
+    tone("sawtooth", 220, 660, 0.22, pan, 0.14 * near);
+    tone("triangle", 540, 1280, 0.18, pan, 0.14 * near, 0.03);
+  },
+  /** Heroic fanfare stab for Clutch Plays (Intercept, Last-Second Save, Comeback Surge). */
+  clutch() {
+    chime(
+      [
+        { m: 77, at: 0.0, dur: 0.18, kind: "pluck" },
+        { m: 81, at: 0.06, dur: 0.22, kind: "pluck" },
+        { m: 84, at: 0.12, dur: 0.34, kind: "bell" },
+        { m: 89, at: 0.19, dur: 0.48, kind: "bell" },
+      ],
+      0.24,
+      0,
+    );
   },
 };
 

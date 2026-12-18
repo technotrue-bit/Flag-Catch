@@ -45,6 +45,10 @@ export interface Controls {
   setButtonSpecial(down: boolean): void;
   /** Set by a tap on Conquest Mini Rocket Tower deploy (or T); cleared once used. */
   towerQueued: boolean;
+  /** Set by a tap on Flag Toss HUD button or B/G (while carrying a flag); cleared once consumed. */
+  flagTossQueued: boolean;
+  /** Set by a tap on Carrier Sprint-Burst HUD button or Z/Shift (while carrying a flag); cleared once consumed. */
+  carrierSprintQueued: boolean;
   /** Held to stay under water (swimmers only), or tapped as Axolotl's Heal Cluster Bomb (Shift / L). */
   dive: boolean;
   /** Set on a fresh Dive/Bomb press (Shift / L / HUD button); cleared once consumed. */
@@ -172,6 +176,8 @@ export function createControls(surface: HTMLElement): Controls {
     plantQueued: false,
     specialQueued: false,
     towerQueued: false,
+    flagTossQueued: false,
+    carrierSprintQueued: false,
     setButtonJump(down: boolean) {
       if (down && !buttonJump && !keyJump) c.jumpQueued = true;
       buttonJump = down;
@@ -367,14 +373,24 @@ export function createControls(surface: HTMLElement): Controls {
     else if (act === "item") c.itemQueued = true;
     else if (act === "plant") c.plantQueued = true;
     else if (act === "special") c.specialQueued = true;
-    else if (act === "tower") c.towerQueued = true;
-    else if (act === "dive") c.diveQueued = true;
-    else if (act === "roll") c.rollQueued = 2;
+    else if (act === "tower") {
+      c.towerQueued = true;
+      // G also acts as Flag Toss when carrying a flag in Capture/Hoard/Playful modes.
+      if (e.code === "KeyG") c.flagTossQueued = true;
+    } else if (act === "dive") {
+      c.diveQueued = true;
+      // Shift also triggers Flag Carrier Sprint-Burst when carrying on land.
+      if (e.code === "ShiftLeft" || e.code === "ShiftRight") c.carrierSprintQueued = true;
+    } else if (act === "roll") c.rollQueued = 2;
     else if (act === "loop") c.loopQueued = true;
     else if (act === "pause") {
       c.pauseQueued = true;
       // The pause card opens with the ring already on Resume.
       c.nav?.wake();
+    } else if (e.code === "KeyB") {
+      c.flagTossQueued = true;
+    } else if (e.code === "KeyZ") {
+      c.carrierSprintQueued = true;
     }
     syncKeys();
   });
@@ -533,8 +549,14 @@ export function createControls(surface: HTMLElement): Controls {
     if (fresh("item")) c.itemQueued = true;
     if (fresh("plant")) c.plantQueued = true;
     if (fresh("special")) c.specialQueued = true;
-    if (fresh("tower")) c.towerQueued = true;
-    if (fresh("dive") && !keyDive && !buttonDive) c.diveQueued = true;
+    if (fresh("tower")) {
+      c.towerQueued = true;
+      c.flagTossQueued = true;
+    }
+    if (fresh("dive") && !keyDive && !buttonDive) {
+      c.diveQueued = true;
+      c.carrierSprintQueued = true;
+    }
     if (fresh("pause")) {
       c.pauseQueued = true;
       nav?.wake();

@@ -156,28 +156,29 @@ export const KEYFRAME_GAP_MS = 250;
 /** Fewest milliseconds between room lists sent out because a guest changed its pick. */
 export const PICK_GAP_MS = 150;
 
-const COSMETIC_AOI = new Set<SimEvent["kind"]>(["spray", "sting", "smg", "throw", "fizzle", "splash", "hopBoost", "hit", "minigun"]);
+const COSMETIC_AOI = new Set<SimEvent["kind"]>(["spray", "netThrow", "sting", "smg", "throw", "fizzle", "splash", "hopBoost", "hit", "minigun"]);
 const EVENT_AOI_R2 = 120 * 120;
 
 /** Every kind of match event; TypeScript checks the list against SimEvent, so a new kind can't be left out here. */
 const EVENT_KINDS: ReadonlySet<string> = new Set(
   Object.keys({
-    throw: 1, spray: 1, sting: 1, bombReady: 1, overheat: 1, pop: 1, fizzle: 1, grab: 1, drop: 1, bank: 1, return: 1,
+    throw: 1, spray: 1, netThrow: 1, netCatch: 1, sting: 1, bombReady: 1, overheat: 1, pop: 1, fizzle: 1, grab: 1, drop: 1, bank: 1, return: 1,
     jump: 1, hopBoost: 1, boom: 1, dive: 1, stunt: 1, surface: 1, splash: 1, item: 1, use: 1, block: 1, bladeBreak: 1,
     zap: 1, hit: 1, ko: 1, assist: 1, streak: 1, shutdown: 1, missiles: 1, bash: 1, grenade: 1, shotgun: 1, roar: 1,
     smg: 1, minigun: 1, jetMissile: 1, lockOn: 1, sniper: 1, closeGun: 1, smoke: 1, turret: 1, respawn: 1, revive: 1,
     plant: 1, unplant: 1, towerPlant: 1, towerFire: 1, towerDestroy: 1, buildingHit: 1, buildingDestroy: 1, flagCap: 1,
     wave: 1, dominance: 1, crater: 1, strike_warn: 1, strike: 1, escortSpawn: 1, escortFire: 1, escortDown: 1,
     healBeam: 1, healFlagPlant: 1, healFlagBreak: 1, healBombBoom: 1, healPickup: 1, crownSlay: 1, burn: 1, swap: 1,
-    callout: 1, overtime: 1, end: 1,
+    callout: 1, carrierSprint: 1, flagToss: 1, flagPass: 1,
+    hotZoneWarn: 1, hotZoneStart: 1, hotZoneClaim: 1, clutch: 1, overtime: 1, end: 1,
   } satisfies Record<SimEvent["kind"], 1>),
 );
 /** Players an event is about: always someone in the match (a flag sent home by its timer is "return" by -1). */
-const WHO_KEYS = ["player", "victim"] as const;
+const WHO_KEYS = ["player", "victim", "passer", "catcher"] as const;
 /** Players an event may name or not: -1 is nobody (a fall, a missile fired straight). */
 const MAYBE_KEYS = ["by", "target", "owner"] as const;
 /** Spots, counts and lookups the drawing does sums with: a number, whenever an event has one. */
-const NUMBER_KEYS = ["x", "y", "z", "heading", "t", "timer", "n", "wave", "maxWaves", "multi", "hp", "dmg", "bonus", "chain", "dir", "flag", "tower", "building", "station", "id"] as const;
+const NUMBER_KEYS = ["x", "y", "z", "fromX", "fromZ", "heading", "t", "timer", "n", "wave", "maxWaves", "multi", "hp", "dmg", "bonus", "chain", "dir", "flag", "flagIdx", "tower", "building", "station", "id"] as const;
 const isItem = (v: unknown): boolean => typeof v === "string" && Object.prototype.hasOwnProperty.call(ITEMS, v);
 const isWhole = (v: unknown, lo: number, hi: number): boolean => typeof v === "number" && Number.isInteger(v) && v >= lo && v < hi;
 
@@ -191,17 +192,18 @@ export function eventOk(e: unknown, players: number): e is SimEvent {
   if (!e || typeof e !== "object" || Array.isArray(e)) return false;
   const o = e as Record<string, unknown>;
   if (typeof o.kind !== "string" || !EVENT_KINDS.has(o.kind)) return false;
-  for (const k of WHO_KEYS) if (k in o && !isWhole(o[k], k === "player" && o.kind === "return" ? -1 : 0, players)) return false;
+  for (const k of WHO_KEYS) if (k in o && !isWhole(o[k], k === "player" && (o.kind === "return" || o.kind === "hotZoneClaim" || o.kind === "clutch") ? -1 : 0, players)) return false;
   for (const k of MAYBE_KEYS) if (k in o && !isWhole(o[k], -1, players)) return false;
   for (const k of NUMBER_KEYS) if (k in o && !(typeof o[k] === "number" && Number.isFinite(o[k]))) return false;
   for (const v of Object.values(o)) if (typeof v === "number" && !Number.isFinite(v)) return false;
   if ("team" in o && !(o.team === 0 || o.team === 1 || (o.team === -1 && o.kind === "dominance"))) return false;
   if ("winner" in o && o.winner !== 0 && o.winner !== 1 && o.winner !== -1) return false;
-  if ("item" in o && !(isItem(o.item) || (o.item === null && o.kind === "crater"))) return false;
+  if ("item" in o && !(isItem(o.item) || ((o.item === null || o.item === undefined) && (o.kind === "crater" || o.kind === "hotZoneClaim")))) return false;
   if ("craterItem" in o && !(o.craterItem === undefined || o.craterItem === null || isItem(o.craterItem))) return false;
   for (const k of ["to", "from"] as const) if (k in o && !(typeof o[k] === "string" && ANIMALS[o[k] as string])) return false;
   if ("move" in o && o.move !== "roll" && o.move !== "loop") return false;
   if ("state" in o && o.state !== "intact" && o.state !== "damaged" && o.state !== "destroyed") return false;
+  if ("tag" in o && o.tag !== "intercept" && o.tag !== "save" && o.tag !== "comeback") return false;
   for (const k of ["text", "name", "kindTag"] as const) if (k in o && typeof o[k] !== "string") return false;
   return true;
 }
