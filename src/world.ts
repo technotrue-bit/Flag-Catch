@@ -1644,6 +1644,9 @@ function buildFallingLeaves(def: WorldDef, weather: WeatherState, look: Scenery)
         if (l.z > R) l.z -= 2 * R;
         else if (l.z < -R) l.z += 2 * R;
         q.setFromEuler(e.set(t * l.spin + l.phase, t * l.spin * 0.7, Math.sin(t * 2.2 + l.phase) * 0.9));
+        // Right by the lens a leaf would fill the view as a big flat shard: it shrinks away within a few meters.
+        const near = Math.hypot(l.x, l.y + ambient.position.y - cam.y, l.z);
+        sc.setScalar(near >= 3 ? 1 : Math.max(0, (near - 1) / 2));
         ambient.setMatrixAt(i, m.compose(p.set(l.x, l.y, l.z), q, sc));
       }
       ambient.instanceMatrix.needsUpdate = true;
