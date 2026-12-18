@@ -586,6 +586,105 @@ vec4 seaW3;
   return { time: u.uSeaTime };
 }
 
+export interface LavaLook {
+  /** Molten lava at its hottest, its everyday glow, and the crust that cools on it. */
+  hot: string;
+  glow: string;
+  crust: string;
+}
+
+/**
+ * Make `mat` (the lava's toon material) into a sea of lava: dark plates of cooled crust drifting on it, split by cracks
+ * that glow (two sizes, the fine ones inside the plates), molten pools welling up between, and the crust breaking up
+ * hot and bright where the lava laps the rock, with a white-hot line at the shore. The glow breathes with the
+ * material's emissive intensity (world.ts pulses it). `depth` is the same baked image the sea uses.
+ */
+export function lavaMaterial(mat: THREE.MeshToonMaterial, depth: SeaDepth, look: LavaLook): SeaUniforms {
+  const u = {
+    uLavaTime: { value: 0 },
+    uLavaDepth: { value: depth.texture },
+    uLavaBox: { value: depth.box },
+    uLavaHot: { value: new THREE.Color(look.hot) },
+    uLavaGlow: { value: new THREE.Color(look.glow) },
+    uLavaCrust: { value: new THREE.Color(look.crust) },
+    uLavaCells: { value: causticTexture() },
+    uLavaWaves: { value: waveTexture() },
+  };
+  mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, u);
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vLavaW;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\n\tvLavaW = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        "#include <common>",
+        /* glsl */ `#include <common>
+varying vec3 vLavaW;
+uniform float uLavaTime;
+uniform sampler2D uLavaDepth;
+uniform vec4 uLavaBox;
+uniform vec3 uLavaHot;
+uniform vec3 uLavaGlow;
+uniform vec3 uLavaCrust;
+uniform sampler2D uLavaCells;
+uniform sampler2D uLavaWaves;
+// How much of the lava here glows, and how brightly.
+float lavaHeat;`,
+      )
+      .replace(
+        "#include <color_fragment>",
+        /* glsl */ `#include <color_fragment>
+	{
+		vec2 lavaP = vLavaW.xz;
+		// Meters from the rock across the lava (see bakeDepth's shore distance).
+		float lavaShore = texture2D( uLavaDepth, ( lavaP - uLavaBox.xy ) / uLavaBox.zw ).g * ${SHORE_FAR.toFixed(1)};
+		float lavaDist = length( vViewPosition );
+		// Cool and hot zones drifting with the flow: big dark rafts with hairline seams where it's cool, broken crust and
+		// open molten channels where it's hot.
+		float lavaZone = smoothstep( 0.25, 0.7, texture2D( uLavaWaves, lavaP * 0.006 - vec2( 0.0012, 0.0005 ) * uLavaTime ).a );
+		// The crust drifts slowly along the flow (cells drawn out along it); big plates and finer cracks within them,
+		// a little warped so no cell is a polygon.
+		vec2 lavaF = vec2( lavaP.x * 0.62, lavaP.y );
+		vec2 lavaWarp = ( texture2D( uLavaWaves, lavaP * 0.02 + uLavaTime * 0.002 ).rg - 0.5 ) * 0.9;
+		float lavaBig = texture2D( uLavaCells, lavaF * 0.035 + lavaWarp * 0.08 + vec2( 0.0021, 0.0013 ) * uLavaTime ).r;
+		float lavaFine = texture2D( uLavaCells, mat2( 0.8, -0.6, 0.6, 0.8 ) * lavaF * 0.11 + lavaWarp * 0.15 - vec2( 0.0017, 0.0026 ) * uLavaTime ).r;
+		// Seams: thin and tight where it's cool, wider where it's hot; the fine cracks fade out with distance.
+		float lavaSeam = smoothstep( mix( 0.72, 0.45, lavaZone ), 0.97, lavaBig );
+		float lavaFineSeam = smoothstep( mix( 0.8, 0.6, lavaZone ), 0.98, lavaFine ) * 0.5 * ( 1.0 - smoothstep( 25.0, 110.0, lavaDist ) );
+		// Molten pools welling up in the hot zones, and the crust melting away right at the rock.
+		float lavaPool = smoothstep( 0.6, 0.85, texture2D( uLavaWaves, lavaP * 0.012 - vec2( 0.003, 0.001 ) * uLavaTime ).a ) * lavaZone;
+		float lavaNear = 1.0 - smoothstep( 0.3, 2.2, lavaShore );
+		float lavaCrack = max( lavaSeam, lavaFineSeam );
+		float lavaMolten = max( lavaPool, lavaNear * 0.8 );
+		lavaHeat = max( lavaCrack, lavaMolten );
+		// Crust: dark rock, a touch warmer where it's thin; molten: the lava's own hot colour.
+		float lavaGrain = texture2D( uLavaWaves, lavaP * 0.3 ).a;
+		// Near-black basalt, a little warmer at the edges of the plates where the glow lights them from below.
+		vec3 lavaRock = uLavaCrust * ( 0.45 + 0.35 * lavaGrain ) + uLavaGlow * 0.08 * smoothstep( 0.3, 0.7, lavaBig );
+		diffuseColor.rgb = mix( lavaRock, uLavaHot, lavaMolten );
+		// The white-hot line where the lava laps the rock.
+		float lavaRim = 1.0 - smoothstep( 0.0, 0.45, lavaShore );
+		lavaHeat = max( lavaHeat, lavaRim );
+	}`,
+      )
+      .replace(
+        "#include <emissivemap_fragment>",
+        /* glsl */ `#include <emissivemap_fragment>
+	{
+		// The glow: cracks and pools shine on their own (past the glow's threshold at High, so they bloom), brightest
+		// where hottest, breathing with the material's pulse.
+		float lavaPulse = emissive.r;
+		float lavaBreath = 0.85 + 0.15 * sin( uLavaTime * 1.3 + vLavaW.x * 0.07 + vLavaW.z * 0.05 );
+		vec3 lavaCol = mix( uLavaGlow, uLavaHot * 1.5, smoothstep( 0.45, 0.95, lavaHeat ) );
+		totalEmissiveRadiance = lavaCol * pow( lavaHeat, 1.5 ) * 3.2 * lavaPulse * lavaBreath;
+	}`,
+      );
+  };
+  mat.customProgramCacheKey = () => "lava";
+  mat.needsUpdate = true;
+  return { time: u.uLavaTime };
+}
+
 /** The ground's shader extras: x is time, y is how wet the rain has made it. */
 export interface GroundUniforms {
   time: THREE.IUniform<number>;
