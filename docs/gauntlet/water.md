@@ -147,3 +147,37 @@ Frames are kept out of git; each round says what they showed.
   It wants continuous, antialiased crack widths, a heat ramp from each seam into its plate, varied heat per plate, and
   about a quarter of the surface opened into wide molten channels between floes of varied size.
 
+## Round 7: clear-day swell (not shipped)
+
+- **Gap (bar gate on round 4's reef shore, lost):** "the open water is a flat plane covered in a uniform,
+  high-frequency streaky normal map… tiny white specular flecks spread evenly everywhere… no readable swell".
+- **Tries (ship gate vs main, 1 judge each, reef and lagoon):**
+  - 7a: short-crested swell rows in wave groups, faces toward the camera lit turquoise, the ripples calming by 70 m.
+    Lost both: "a flat tinted plastic sheet, not moving water"; "the foreground water… soft, smeared and nearly
+    featureless".
+  - 7b: main's crisp ripples kept, gathered onto the swell's crests and the faces toward the sun. Lost the reef ("mushy
+    ripples and few, weak glints… next to the crisper, sparkling chop"). The lagoon "win" came down to a stray leaf in
+    the old frame, so it doesn't count.
+- **What it shows:** judged head to head, any calming or gathering of the even, crisp sparkle loses. The bar judges ask
+  for swell tall enough to break the horizon, which the play area's water can't have: it stays level so swimmers ride
+  the match's surface. The patch is kept out of git. Next: swell geometry out past the play area, where the sea
+  already rolls.
+
+
+## Round 8: a swimmer's wake
+
+- **Gap (open water with a swimmer at speed):** a shark at full speed left nothing on the water but the splash cubes,
+  so it looked parked on a scrolling ripple texture.
+- **Change:**
+  - A rider moving through the water now leaves a boat's wake. It is wider and stronger the faster the rider goes, and
+    there is none at a crawl.
+  - The wake has a trail of churned water straight behind: white foam clumps over bright, bubbly aqua water. The foam
+    opens into lace as it spreads and fades.
+  - Two bow waves fan out from the rider's nose in a V, their crests broken into uneven foam.
+  - It uses the flyers' wake pool: one draw, no texture. It is drawn dipped with the globe, so far-off wakes lie on
+    the sea, and capped under the bloom threshold, so it never glows.
+- **Ship gate (vs main, 1 judge, chase camera and raised rear view):** won both. The judge on main: "the sea does not
+  react to the rider at all… a rider who should be moving fast looks parked on a scrolling ripple texture".
+- **Remaining gaps named:** the wake is a flat decal with no displacement. The centre trail reads as a "washed-out
+  cream-green smear… more like a sandbar than foam". The arms are thin and straight, with no bow wave or spray where
+  the rider cuts the water. From above, the trail stays opaque too far before it spreads and fades.
