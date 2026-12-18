@@ -1,0 +1,9 @@
+{
+  "id": "flag-catch",
+  "title": "Flag Pop",
+  "ageRating": "9+",
+  "orientation": "landscape",
+  "online": ["Online matches with friends (room codes), which need a TrueAIGaming.com sign in", "Account saves through TrueAIGaming.com"],
+  "hostMessages": ["tag:hello", "tag:game-ready", "tag:ready", "tag:mirror", "tag:put", "tag:load", "tag:save", "tag:online", "tag:player", "tag:ds", "tag:leave"],
+  "ignoreHosts": ["w3.org", "threejs.org"]
+}

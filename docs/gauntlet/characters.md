@@ -1,0 +1,59 @@
+# Characters lane: Gauntlet log
+
+Bar: Party Animals (Steam 1260320), its soft, tactile, toy-like animals. Shots that matter: close third-person on a lion, penguin, eagle, mammoth and frog, in daylight and at sunset; a crowd of 8+ mid-match; a KO.
+
+How each round is judged: frames are shot headless at High graphics with the HUD, minimap and find-me rings hidden, at 1280x720. A fresh judge (a new agent each time, told nothing about which frame is ours or what changed) picks A or B blind and names the single biggest gap in the loser. Before/after frames stay out of git.
+
+## Round 0: baseline vs the bar
+
+- **Shot:** lion close-up on its quad bike, front three-quarter, Home island, day (vs the Party Animals tiger screenshot, cropped off its logo) and sunset (vs the corgi-in-snow screenshot).
+- **Bar gate:** lost both (2 of 2 judges picked Party Animals).
+- **Gaps named:** "fur reads as flat sandpaper speckle on almost unlit yellow inside a heavy ink outline, so it has no plush volume"; "a cel-shaded sticker, not a plush you could squeeze". Both asked for soft wrap lighting with a visible edge between light and shade, contact shade where the mane meets the face and the arms meet the torso, combed fur with darker roots, and a fuzzy silhouette in place of the hard outline.
+
+## Round 1: plush light, contact shade, soft silhouette
+
+- **Changed:** new `src/plush.ts`, used by `src/critters.ts`.
+  - The animals' toon ramp (four hard steps) is replaced by a plush light: the sun wraps round each form with a smooth but visible edge, warms just past that edge (light through felt), and fuzz catches the light toward the silhouette (velvet sheen). The ride is toy plastic with a soft highlight; eyes and noses get a small wet one.
+  - Contact shade baked once per kind: every vertex looks over its half sky and counts how much the animal's other parts hide, so manes darken where they meet faces and arms where they press on bodies. One number a vertex, no extra draws.
+  - The ink outline fades out closer than 4 m and is full width past 12 m (about 90% at the play camera), in a deep shade of each part's own color instead of near-black.
+  - Shell fur (High) now covers the body's coat as well as the head (one switch for both), with finer strands combed down and back, lighter tips and plush light.
+- **Ship gate (new vs old, lion day):** won (fresh judge picked the new frame).
+- **Bar gate (vs the tiger):** lost. Gap named: "the fur looks like sparse, aliased, hard-tipped spikes of noise, with a static halo around the silhouette and glitter sparkle on the paws, and it buries the form; rebuild it as short, dense, combed plush with soft faded tips and no glints, so clean shading with a clear terminator and AO under the mane and arms shows the volume."
+
+## Round 2: a short, dense nap instead of spikes
+
+- **Changed:** the fur's strands are 2.5 times finer and half as long (3.2 cm), a strand's root is only a shade darker than its tip and its tip no brighter than the coat, and fur takes less of the fuzz sheen than bare skin, so it reads as a soft nap over the form instead of noise. The plush light's terminator is a little tighter and its shadow side a little deeper, and the contact shade reaches further (55 cm) and darker.
+- **Ship gate (round 2 vs round 1, lion day):** won. The judge on the old frame: "fur strands too long and too high-contrast: the paws burst into spiky sea-urchin starbursts and the mane gets a grainy, static-charged fringe."
+- **Bar gate (vs the tiger):** lost. Gap named: "coarse, high-contrast grainy static, with bright speckled strand tips fizzing off the arms, paws and mane edges and no shadowing at the roots, instead of short, dense, velvety plush: shorten the shells and add more of them, remove the per-strand brightness noise, fade the tips and darken the inner shells, so smooth core shading and a soft fuzzy rim carry the form."
+
+## Round 3: velvet nap with soft tips
+
+- **Changed:** eight shorter shells (2.6 cm) in place of six. A strand's edge is soft and the outer shells fade, as partial coverage of High's multisampled pixels (alpha to coverage) instead of hard cut-outs, so the fringe is a soft fuzz, not single bright pixels. The inner shells are a shade darker (the fur's own shade), no strand is brighter than the next, and fur takes even less of the fuzz sheen.
+- **Shots:** from this round on, the shot harness pins the head's idle glance to straight ahead, so both builds are shot in the same pose. The first round-3 ship judge picked the old frame because the head had glanced about 40° aside in the new one ("the face sits on the outline").
+- **Ship gate (round 3 vs round 2, same pose):** won. The judge on the old frame: "the fur is overexposed and blooming: the sky-facing side of the head smears into a hazy white halo and the body washes out to a pale lemon yellow, which flattens the head and arms."
+- **Bar gate (vs the tiger):** lost, but the gap moved off the rendering and onto the build: "it looks put together from basic shapes: the mane is a ring of separate brown balloon spheres stuck behind a ball head, and the arms are noodle tubes of even width with no wrists or paws; resculpt it as one continuous plush mass, with the mane as a single clumped, overlapping silhouette that wraps into the cheeks, and short, chubby arms that taper into padded paws visibly gripping the handlebar."
+
+## Round 4: the lion as one plush mass
+
+- **Changed (the lion's build):** the mane is a full back plus eleven fat, overlapping clumps in two shades, the lower ones curling forward round the cheeks, and two cheek ruffs, so it frames the face as one shaggy mass. The body and belly are rounder. Each arm is a shoulder, a thick upper arm and a forearm that narrows to the wrist, ending in a padded paw wrapped round the grip with three plump fingers over the bar. The legs end in feet. The quad bike is untouched.
+- **Shots:** from this round on, the field of view is pinned too (50°), since the play camera widens it with speed.
+- **Ship gate (round 4 vs round 3, same pose and framing):** won. The judge on the old frame: "the mane is only a crescent of brown balls stuck to the back of the skull, so the far cheek and the chin show bare against the sky and the head reads as a bear cub wearing a bun."
+- **Bar gate (vs the tiger):** lost. Gap named: "fuzzy primitives glued together: the mane is about ten separate brown balls that cut into each other, and the capsule arms and sphere thighs are pushed into the torso with no smooth transitions or contact shadows; resculpt it as one continuous plush mesh with a single clumped, tufted mane and soft ambient occlusion in every crease and joint."
+
+## Round 5: one sculpted skin instead of glued balls
+
+- **Changed:** new `src/sculpt.ts`. In each part of a rig that moves as one (body, head, wings), an animal's own soft balls and capsules are joined into one continuous skin: each is a shape with a signed distance (an ellipsoid or a capsule), joined by a smooth minimum, so where two meet the surface swells into a soft fillet instead of a hard crease. The skin is meshed once per kind with surface nets on a 6 cm grid, with smooth normals from the distance's gradient, colors blended across seams, and shade in its own creases. A head uses a tight fillet (4.5 cm) so mane clumps and features stay distinct; a body a wide one (9 cm) so limbs melt in. Eyes, noses, blush, garments, the ride and anything too thin to mesh stay as they were. The lion's ears now stand in front of its mane.
+- **Cost:** every baked part now keeps its shared vertices (indexed), which more than pays for the skin: the lion is about 34k vertices (57k before) and its High fur about 46k (117k before). Sculpting takes 30 to 450 ms per kind at load, once per kind (both teams share a skin).
+- **Ship gate (round 5 vs round 4, same pose and framing):** the first try (a 9 cm fillet on the head too) lost: "the mane is one soft-focus, low-contrast brown blob that hides the ears: a face stuck on a fuzzy pompom." With the tight head fillet, darker creases and the ears out front, it won. The judge on the old frame: "the mane is a cluster of separate fuzzy spheres with dark shadowed gaps between every puff, a pile of brown pom-poms stuck behind the head."
+- **Bar gate (vs the tiger):** lost. Gap named: "the fur is the same fine, uniform grain on every surface (face, muzzle, paws, belly), with no groom direction, clumping or change in length, so it reads as TV static on a blob instead of plush; groom short fur that flows in one direction over smoothly shaded base forms, and keep the visible fuzz to the silhouette with a warm rim light and sheen."
+
+## Round 6 (not shipped): groomed fur, fuzz kept to the silhouette
+
+- **Tried:** strands drawn out along a comb (down and back) so the nap flows one way; where the coat faces the camera the nap lies flat and quiet (30% coverage, almost no contrast), standing up as fuzz only toward the silhouette, with a warmer sheen there.
+- **Ship gate (vs round 5, same pose and framing):** lost two of three. "The fur goes hazy and low-contrast, so the mane lobes, cheeks, raised arms and chest run together into one fuzzy mass; group the strands into clumped tufts and add deeper occlusion in the mane crevices, under the chin and where the arms meet the torso." Another: "the lion sits too low and hunched: its head sinks into its shoulders, the bottom of the mane covers where the arms join the body and the cream chest is hidden." Reverted.
+
+## Round 7: the lion sits up, with crease shade and lighter lobe crowns
+
+- **Changed:** the lion's head sits 14 cm higher, clear of its shoulders, and the mane's lowest clumps are smaller and tucked up, so the cream chest, the shoulders and the team scarf read under the face. Contact shade now darkens direct light more in creases (85%, was 70%). The sculpted skins also bake their crease shade into their color, like a cavity map: each lobe's crown a touch lighter, its creases deeper.
+- **Ship gate (round 7 vs round 5, same pose and framing):** won. The judge on the old frame: "the head is sunk into the torso, which buries the blue collar and leaves the cream jaw sitting directly on the cream chest with no value break, so the lion reads hunched."
+- **Bar gate (vs the tiger):** lost. Gap named: "the lion's fur is the same fine noise on every surface, with no clumping, no grooming direction and no change in strand length, so it reads as grainy TV static rather than plush; rebuild it as groomed, clumped fur that follows the volumes over a smooth plush base, with a clear edge between lit and shadow sides and soft contact shadows under the mane, in the armpits and on the lap, and keep the fuzz to a soft fringe on the outline."

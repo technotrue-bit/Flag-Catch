@@ -43,12 +43,15 @@ import { BRIDGES, WATER_Y, WORLD_HALF_X, WORLD_HALF_Z, ZONE_EDGE, groundHeight, 
 import { type Scenery, sceneryFor } from "./look";
 import { BEND, overHorizon } from "./globe";
 import { SHADOW_REACH, SUN_BACK, shadowBoxCenter, shadowWeight } from "./shade";
-import { type Bake, BAKE_LAYER, bakeShade, bakedGround, heightGridOf, markCasters } from "./bake";
+import { type Bake, BAKE_LAYER, bakeShade, bakedGround, groundAt, heightGridOf, markCasters } from "./bake";
 import { footOpen, readsOpenness, setOpenness, standingShade } from "./occlusion";
 import { type BiomeChristmasProfile, type HolidayTheme, christmasProfileFor } from "./holiday";
 import type { WeatherState } from "./weather";
 import { TreeLife, type TreeMover } from "./treelife";
 import { Surface } from "./spray";
+import { type Trail, trailGap, trailWeight, trailsFor } from "./trails";
+import { PAINT_ATTR, groundRamp, paintFor, paintGround } from "./groundpaint";
+import { flowerMaterial, flowerShape } from "./flowers";
 import { isHeli } from "./animals";
 
 export interface World {
@@ -165,7 +168,9 @@ export function buildWorld(
   const myTeam: 0 | 1 = match.players[match.localPlayerId]?.team ?? 0;
   const visTeam = (t: 0 | 1): 0 | 1 => (t === myTeam ? 0 : 1);
   // The ground in tiles (see tiles.ts): only the tiles in view are drawn, and far ones with fewer triangles.
-  const groundGrid = buildGround(P, def, look, xmas, myTeam);
+  // Worn dirt trails from each base to its bridges and across the middle, on islands with no roads (see trails.ts).
+  const trails: Trail[] = def.road ? [] : trailsFor(match.bases.slice(0, 2), BRIDGES, ZONE_EDGE, 9 * mapScale(), mapScale());
+  const groundGrid = buildGround(P, def, look, xmas, myTeam, trails);
   const groundMat = groundGrid.material;
   const groundTiles = buildTiles(groundGrid.geo, groundGrid.cols, groundGrid.rows, {
     size: GROUND_TILE,
@@ -215,14 +220,20 @@ export function buildWorld(
   let sea: { time: THREE.IUniform<number> } | null = null;
   /** Open deep water, drawn solid: nothing shows through it, so it needn't be blended over what's behind. */
   let deepMat: THREE.MeshToonMaterial | THREE.MeshStandardMaterial | null = null;
+  // The sun's light, for its glint off High's waves and the light it ripples over the shallows' sand.
+  const sunLight = sun.color.clone().multiplyScalar(sun.intensity);
   if (look.atmosphere && !lava) {
-    const depth = bakeDepth(groundHeight, WATER_Y, WORLD_HALF_X, WORLD_HALF_Z);
+    // Read off the ground's own grid where there is one, so the waterline falls exactly where the drawn ground meets it.
+    const g = groundHeights;
+    const gx1 = g.x0 + g.dx * (g.cols - 1);
+    const gz1 = g.z0 + g.dz * (g.rows - 1);
+    const depth = bakeDepth((x, z) => (x >= g.x0 && x <= gx1 && z >= g.z0 && z <= gz1 ? groundAt(g, x, z) : groundHeight(x, z)), WATER_Y, WORLD_HALF_X, WORLD_HALF_Z);
     groundTexture(depth.texture, look.groundAniso);
     owned.push(depth.texture);
     const rough = stormy ? 1 : match.weather.rain > 0 ? 0.6 : 0.3;
     deepMat = waterMat.clone();
     deepMat.transparent = false;
-    sea = seaMaterial(waterMat, depth, { deep: P.waterDeep, foam: P.foam, swell: 0.25 + 0.4 * rough, caps: rough }, WORLD_HALF_X, WORLD_HALF_Z, [deepMat]);
+    sea = seaMaterial(waterMat, depth, { deep: P.waterDeep, foam: P.foam, swell: 0.25 + 0.4 * rough, caps: rough, sun: sunLight, sky: P.skyHorizon, zenith: P.skyTop }, WORLD_HALF_X, WORLD_HALF_Z, [deepMat]);
   }
   // The sea in tiles too, all of one detail (it's flat; the swell is worked out on the GPU).
   const waterTiles = buildTiles(waterGeo, seaCols + 1, seaRows + 1, {
@@ -241,7 +252,9 @@ export function buildWorld(
   group.add(water);
   // Wet sand along the waterline, and a wet sheen in rain.
   const snowy = def.id === "frost" || def.id === "snowpeak" || !!xmas;
-  const groundWet = look.atmosphere && !lava ? wetGround(groundMat, rainy && !snowy ? Math.min(1, match.weather.rain + 0.25) : stormy && !snowy ? 0.6 : 0) : null;
+  const groundWet = look.atmosphere && !lava ? wetGround(groundMat, rainy && !snowy ? Math.min(1, match.weather.rain + 0.25) : stormy && !snowy ? 0.6 : 0, look.richWater ? sunLight : null, P.waterShallow) : null;
+  // Patches of clover and dry grass, a fine grain close up and the trails' edges (see groundpaint.ts).
+  owned.push(paintGround(groundMat, paintFor(def.id, P.sand, def.petals, P.rock), look.groundAniso));
 
   // Conquest caves & destructible buildings (placed before trees so trees clear them).
   const caveSpots = def.caves ? worldCaveSpots() : [];
@@ -313,7 +326,8 @@ export function buildWorld(
   // Trees grow with the island, drawn as one instanced batch per part.
   const rng = mulberry32(7);
   const s = mapScale();
-  const want = Math.min(Math.round(760 * look.density), Math.round(90 * def.trees * look.density * ((WORLD_HALF_X * WORLD_HALF_Z) / (60 * 137))));
+  // A fifth more than when they stood alone: gathered into groves (below), the open ground stays open.
+  const want = Math.min(Math.round(760 * look.density), Math.round(108 * def.trees * look.density * ((WORLD_HALF_X * WORLD_HALF_Z) / (60 * 137))));
   const spots: THREE.Matrix4[] = [];
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
@@ -328,26 +342,88 @@ export function buildWorld(
   };
   /** Start spots: no tree or decoration stands on one, so nobody begins a match inside a tree. */
   const spawnKeep = spawnKeepouts(match);
-  for (let i = 0; i < want * 14 && spots.length < want; i++) {
+  // Trees grow in small clumps spread across the island, with some standing on their own: spaced evenly one
+  // by one, they read as a lawn dotted with lollipops. Round the edge of a clump some grow only as low bushes
+  // (their trunks sunk out of sight). Each tree's own color is drawn from its own stream, so the flowers and rocks after keep theirs.
+  const tintRng = mulberry32(13);
+  // On the leafy worlds dark evergreens grow among the world's own trees: whole clumps of them, and some alone,
+  // so no two stands look alike. The second species is kind 1 (see the batches below).
+  // High only: a second species is a few more draws a patch, which Normal keeps for the frame rate on phones.
+  const understory = look.level !== "high" ? null : def.tree === "round" ? "#245f44" : def.tree === "autumn" ? "#2c5238" : null;
+  const sinkOf = (style: string) => (style === "round" ? 1.45 : style === "autumn" ? 2.6 : style === "pine" ? 0.7 : 0);
+  /** Each tree's species: 0 the world's own, 1 the evergreens. Picked from a stream of its own, so the layout stays put. */
+  const kinds: number[] = [];
+  const kindRng = mulberry32(17);
+  const groves: Array<[number, number, number, number]> = [];
+  const wantGroves = Math.max(8, Math.round(want / 4));
+  for (let i = 0; i < wantGroves * 40 && groves.length < wantGroves; i++) {
     const x = (rng() - 0.5) * 2 * WORLD_HALF_X;
     const z = (rng() - 0.5) * 2 * WORLD_HALF_Z;
+    if (groundHeight(x, z) < 1.6 || !clearOfStructures(x, z, 2) || trailGap(trails, x, z) < 3) continue;
+    if (groves.some(([gx, gz]) => Math.hypot(gx - x, gz - z) < 9 * s)) continue;
+    // Clumps mostly grow toward the shores, framing open meadow in the middle of each island.
+    let rim = false;
+    for (let k = 0; k < 8 && !rim; k++) rim = groundHeight(x + Math.cos(k * 0.785) * 13 * s, z + Math.sin(k * 0.785) * 13 * s) < 0.6;
+    if (!rim && rng() < 0.6) continue;
+    groves.push([x, z, (1.8 + rng() * 1.8) * s, understory && kindRng() < 0.4 ? 1 : 0]);
+  }
+  const placed: Array<[number, number, number]> = [];
+  const tints: THREE.Color[] = [];
+  const hueSwing = def.tree === "autumn" ? 0.34 : 0.14;
+  for (let i = 0; i < want * 14 && spots.length < want; i++) {
+    let x: number;
+    let z: number;
+    let edge = 0;
+    let kind = 0;
+    if (groves.length && rng() < 0.55) {
+      // Dealt round the groves in turn, so every grove fills, wherever it is.
+      const g = groves[i % groves.length];
+      const a = rng() * Math.PI * 2;
+      const r = Math.sqrt(rng());
+      x = g[0] + Math.cos(a) * r * g[2];
+      z = g[1] + Math.sin(a) * r * g[2];
+      edge = r;
+      kind = g[3];
+    } else {
+      x = (rng() - 0.5) * 2 * WORLD_HALF_X;
+      z = (rng() - 0.5) * 2 * WORLD_HALF_Z;
+      kind = understory && kindRng() < 0.25 ? 1 : 0;
+    }
+    const bushSink = sinkOf(kind === 1 ? "pine" : def.tree);
     const h = groundHeight(x, z);
     if (h < 1.2 || onBridge(x, z)) continue;
     if (!clearOfStructures(x, z) || !clearOfSpawns(spawnKeep, x, z, 3.5)) continue;
+    if (trailGap(trails, x, z) < 1.4) continue;
     // Keep the bridge mouths open.
     if (Math.abs(Math.abs(z) - ZONE_EDGE) < 16 * s && BRIDGES.some((bx) => Math.abs(x - bx) < 7)) continue;
-    const scale = (def.tree === "autumn" ? 0.85 : 0.7) + rng() * 0.65;
+    const bush = bushSink > 0 && edge > 0.6 && rng() < 0.3;
+    const scale = bush ? 0.5 + rng() * 0.3 : (def.tree === "autumn" ? 0.8 : 0.66) + rng() * 0.74;
+    // Room for the trunk: crowns may touch and overlap a little, trunks never crowd.
+    const room = bush ? 1.4 : 1.2 + 1.1 * scale;
+    if (placed.some(([px, pz, pr]) => Math.hypot(px - x, pz - z) < Math.max(room, pr))) continue;
+    placed.push([x, z, room]);
     q.setFromAxisAngle(up, rng() * Math.PI * 2);
-    spots.push(new THREE.Matrix4().compose(new THREE.Vector3(x, h - 0.2, z), q, new THREE.Vector3(scale, scale, scale)));
+    // A little taller or squatter than the next, so no two stand the same.
+    const tall = scale * (0.88 + tintRng() * 0.26);
+    // Evergreens stand a little taller and slimmer than the round trees round them.
+    const slim = kind === 1 ? 0.86 : 1;
+    const up2 = kind === 1 ? tall * 1.18 : tall;
+    spots.push(new THREE.Matrix4().compose(new THREE.Vector3(x, h - 0.2 - (bush ? bushSink * up2 : 0), z), q, new THREE.Vector3(scale * slim, up2, scale * slim)));
+    kinds.push(kind);
+    // Its own shade of the world's leaves: a touch lighter or darker, warmer or cooler; bushes a little deeper.
+    const lum = (0.86 + tintRng() * 0.22) * (bush ? 0.96 : 1);
+    const hue = (tintRng() - 0.5) * (kind === 1 ? 0.08 : hueSwing);
+    tints.push(new THREE.Color(lum * (1 + hue * 0.6), lum * (1 + hue * 0.15), lum * (1 - hue)));
   }
   const tmp = new THREE.Matrix4();
   /** Tall single pieces (base banners) that fade like the trees, worked out here rather than on the GPU. */
   const faders: Array<{ at: THREE.Vector3; mat: THREE.MeshToonMaterial; mesh: THREE.Mesh }> = [];
   /** Patches of flowers, pebbles and props, each drawn only while near enough to see. */
   const smalls: SmallPatch[] = [];
-  group.add(buildFlowersAndRocks(match, rng, def, look, smalls));
-  group.add(buildProps(match, rng, def, look, smalls, spawnKeep));
-  const clouds = buildClouds(rng, def, match.weather);
+  // Flowers, rocks, props, clouds and grass each draw from their own stream, so moving a tree never moves them.
+  group.add(buildFlowersAndRocks(match, mulberry32(31), def, look, smalls, trails));
+  group.add(buildProps(match, mulberry32(37), def, look, smalls, spawnKeep));
+  const clouds = buildClouds(mulberry32(41), def, match.weather);
   group.add(clouds.mesh);
   const weathers = buildWeather(def, match.weather, look, holiday, time);
   for (const w of weathers) {
@@ -359,7 +435,7 @@ export function buildWorld(
     group.add(leaves.group);
     owned.push(leaves);
   }
-  const grass = look.grass && GRASSY.has(def.id) ? buildGrass(match, rng, P, def) : null;
+  const grass = look.grass && GRASSY.has(def.id) ? buildGrass(match, mulberry32(43), P, def, trails) : null;
   if (grass) group.add(grass.group);
   // Birds and leaping fish, on High.
   const life = look.grass ? buildWildlife(def.id, time, groundHeight, WATER_Y, WORLD_HALF_X, WORLD_HALF_Z, def.liquid !== "lava") : null;
@@ -550,44 +626,53 @@ export function buildWorld(
   const solids: Array<{ meshes: THREE.InstancedMesh[]; x: number; z: number; top: number }> = [];
   const treeLeaf = xmas ? mixHex(P.leaf, xmas.frostTint, xmas.foliageFrost * 0.28) : P.leaf;
   const treeLeafLight = xmas ? mixHex(P.leafLight, xmas.frostTint, xmas.foliageFrost) : P.leafLight;
-  const parts = treeParts(def.tree, P.trunk, treeLeaf, treeLeafLight, holiday, xmas?.lightPalette);
   const treeTwinkles: Array<{ mat: THREE.MeshBasicMaterial; base: THREE.Color; phase: number }> = [];
-  const mats = parts.map((part, idx) => {
-    const isCanopy = idx > 0 && look.grass;
-    if (part.mat instanceof THREE.MeshBasicMaterial) owned.push(part.mat);
-    const solidMat = seeThrough(part.mat, false, isCanopy);
-    const ghostMat = seeThrough(part.mat, true, isCanopy);
-    if (xmas && part.mat instanceof THREE.MeshBasicMaterial) {
-      const base = part.mat.color.clone();
-      const phase = idx * 1.45;
-      treeTwinkles.push(
-        { mat: solidMat as THREE.MeshBasicMaterial, base, phase },
-        { mat: ghostMat as THREE.MeshBasicMaterial, base, phase },
-      );
+  /** One species' parts, its solid and see-through materials, and which solid parts are drawn fused. */
+  const kit = (style: string, leaf: string, leafLight: string) => {
+    const parts = treeParts(style, P.trunk, leaf, leafLight, holiday, xmas?.lightPalette);
+    const mats = parts.map((part, idx) => {
+      const isCanopy = idx > 0 && look.grass;
+      if (part.mat instanceof THREE.MeshBasicMaterial) owned.push(part.mat);
+      const solidMat = seeThrough(part.mat, false, isCanopy);
+      const ghostMat = seeThrough(part.mat, true, isCanopy);
+      if (xmas && part.mat instanceof THREE.MeshBasicMaterial) {
+        const base = part.mat.color.clone();
+        const phase = idx * 1.45;
+        treeTwinkles.push(
+          { mat: solidMat as THREE.MeshBasicMaterial, base, phase },
+          { mat: ghostMat as THREE.MeshBasicMaterial, base, phase },
+        );
+      }
+      return [solidMat, ghostMat];
+    });
+    owned.push(...mats.flat());
+    // The solid copies of parts that differ only in palette color (the leaves
+    // and the lighter top, or on Low the trunk too) are fused into one shape
+    // colored per vertex: one draw per patch for them, and one fewer in the
+    // sun's shadow pass. The see-through ghosts stay one per part, so they
+    // still blend in the same order.
+    const solidSets: Array<{ geo: THREE.BufferGeometry; mat: THREE.Material; members: number[] } | null | undefined> = parts.map(() => undefined);
+    const lookOf = (i: number) => (i > 0 && look.grass ? "sway" : "still");
+    const kindOf = (i: number) =>
+      parts[i].mat instanceof THREE.MeshToonMaterial ? lookOf(i) : parts[i].mat instanceof THREE.MeshBasicMaterial ? `bulb-${lookOf(i)}` : null;
+    for (const f of fuseParts(parts, kindOf)) {
+      if (!f.geo) continue;
+      const sway = f.members[0] > 0 && look.grass;
+      // Bulbs keep twinkling: each takes its color from its own part's solid material.
+      const mat = f.bulbs
+        ? addBulbs(seeThrough(parts[f.members[0]].mat, false, sway) as THREE.MeshBasicMaterial, f.members.map((i) => mats[i][0] as THREE.MeshBasicMaterial))
+        : seeThrough(bakedToon(), false, sway);
+      owned.push(mat);
+      solidSets[f.members[0]] = { geo: f.geo, mat, members: f.members.slice() };
+      for (const i of f.members.slice(1)) solidSets[i] = null;
     }
-    return [solidMat, ghostMat];
-  });
-  owned.push(...mats.flat());
-  // The solid copies of parts that differ only in palette color (the leaves
-  // and the lighter top, or on Low the trunk too) are fused into one shape
-  // colored per vertex: one draw per patch for them, and one fewer in the
-  // sun's shadow pass. The see-through ghosts stay one per part, so they
-  // still blend in the same order.
-  const solidSets: Array<{ geo: THREE.BufferGeometry; mat: THREE.Material; members: number[] } | null | undefined> = parts.map(() => undefined);
-  const lookOf = (i: number) => (i > 0 && look.grass ? "sway" : "still");
-  const kindOf = (i: number) =>
-    parts[i].mat instanceof THREE.MeshToonMaterial ? lookOf(i) : parts[i].mat instanceof THREE.MeshBasicMaterial ? `bulb-${lookOf(i)}` : null;
-  for (const f of fuseParts(parts, kindOf)) {
-    if (!f.geo) continue;
-    const sway = f.members[0] > 0 && look.grass;
-    // Bulbs keep twinkling: each takes its color from its own part's solid material.
-    const mat = f.bulbs
-      ? addBulbs(seeThrough(parts[f.members[0]].mat, false, sway) as THREE.MeshBasicMaterial, f.members.map((i) => mats[i][0] as THREE.MeshBasicMaterial))
-      : seeThrough(bakedToon(), false, sway);
-    owned.push(mat);
-    solidSets[f.members[0]] = { geo: f.geo, mat, members: f.members.slice() };
-    for (const i of f.members.slice(1)) solidSets[i] = null;
-  }
+    return { parts, mats, solidSets };
+  };
+  // The world's own trees, and (see understory) dark evergreens among them.
+  const kits = [kit(def.tree, treeLeaf, treeLeafLight)];
+  // Among autumn colors the evergreens stay green; among green trees they're a deeper, bluer green.
+  const fall = def.tree === "autumn";
+  if (understory) kits.push(kit("pine", mixHex(treeLeaf, understory, fall ? 0.94 : 0.62), mixHex(treeLeafLight, understory, fall ? 0.82 : 0.5)));
   for (const [key, list] of patches) {
     const [px, pz] = key.split(",").map(Number);
     const solid = { meshes: [] as THREE.InstancedMesh[], x: (px + 0.5) * TREE_PATCH, z: (pz + 0.5) * TREE_PATCH, top: 0 };
@@ -595,27 +680,31 @@ export function buildWorld(
     const hMult = def.tree === "autumn" ? 8 : 5;
     for (const idx of list) solid.top = Math.max(solid.top, spots[idx].elements[13] + hMult * spots[idx].elements[5]);
     solids.push(solid);
-    parts.forEach((part, k) => {
-      for (const ghost of [false, true]) {
-        // Solid parts that share a shader are drawn fused (see solidSets below).
-        if (!ghost && solidSets[k] === null) continue;
-        const fused = ghost ? null : solidSets[k];
-        const inst = new THREE.InstancedMesh(fused?.geo ?? part.geo, fused?.mat ?? mats[k][ghost ? 1 : 0], list.length);
-        // The crown is every part but the trunk (part 0); on Low the trunk can be fused in with it.
-        const crown = (fused?.members ?? [k]).every((i) => i > 0);
-        list.forEach((idx, i) => {
-          inst.setMatrixAt(i, tmp.multiplyMatrices(spots[idx], part.offset));
-          if (burnable) inst.setColorAt(i, WHITE);
-          treeCopies[idx].push({ mesh: inst, slot: i, offset: part.offset, crown });
-        });
-        inst.instanceMatrix.needsUpdate = true;
-        inst.computeBoundingSphere();
-        inst.castShadow = !ghost && !(part.mat instanceof THREE.MeshBasicMaterial);
-        if (ghost) {
-          ghosts.push({ mesh: inst, x: (px + 0.5) * TREE_PATCH, z: (pz + 0.5) * TREE_PATCH });
-        } else solid.meshes.push(inst);
-        group.add(inst);
-      }
+    kits.forEach(({ parts, mats, solidSets }, sp) => {
+      const these = list.filter((idx) => kinds[idx] === sp);
+      if (!these.length) return;
+      parts.forEach((part, k) => {
+        for (const ghost of [false, true]) {
+          // Solid parts that share a shader are drawn fused (see solidSets below).
+          if (!ghost && solidSets[k] === null) continue;
+          const fused = ghost ? null : solidSets[k];
+          const inst = new THREE.InstancedMesh(fused?.geo ?? part.geo, fused?.mat ?? mats[k][ghost ? 1 : 0], these.length);
+          // The crown is every part but the trunk (part 0); on Low the trunk can be fused in with it.
+          const crown = (fused?.members ?? [k]).every((i) => i > 0);
+          these.forEach((idx, i) => {
+            inst.setMatrixAt(i, tmp.multiplyMatrices(spots[idx], part.offset));
+            if (burnable) inst.setColorAt(i, crown ? tints[idx] : WHITE);
+            treeCopies[idx].push({ mesh: inst, slot: i, offset: part.offset, crown });
+          });
+          inst.instanceMatrix.needsUpdate = true;
+          inst.computeBoundingSphere();
+          inst.castShadow = !ghost && !(part.mat instanceof THREE.MeshBasicMaterial);
+          if (ghost) {
+            ghosts.push({ mesh: inst, x: (px + 0.5) * TREE_PATCH, z: (pz + 0.5) * TREE_PATCH });
+          } else solid.meshes.push(inst);
+          group.add(inst);
+        }
+      });
     });
   }
 
@@ -728,6 +817,7 @@ export function buildWorld(
     groundTexture(bake.texture, look.groundAniso);
     owned.push(bake);
     bakedGround(groundMat, bake);
+    grass?.useBake(bake);
   }
   const buildingState = match.buildings.map((b) => b.state);
 
@@ -737,7 +827,7 @@ export function buildWorld(
     group.add(splashes.mesh);
     owned.push(splashes);
   }
-  const beams: Sunbeams | null = look.atmosphere && skyLook.beams > 0 ? buildSunbeams(rng, WORLD_HALF_X, WORLD_HALF_Z, groundHeight, skyLook.beams, P.sun) : null;
+  const beams: Sunbeams | null = look.atmosphere && skyLook.beams > 0 ? buildSunbeams(mulberry32(47), WORLD_HALF_X, WORLD_HALF_Z, groundHeight, skyLook.beams, P.sun) : null;
   if (beams) {
     group.add(beams.group);
     owned.push(beams);
@@ -919,7 +1009,7 @@ interface GroundGrid {
   material: THREE.MeshToonMaterial;
 }
 
-function buildGround(P: WorldPalette, def: WorldDef, look: Scenery, xmas: BiomeChristmasProfile | null, myTeam: 0 | 1 = 0): GroundGrid {
+function buildGround(P: WorldPalette, def: WorldDef, look: Scenery, xmas: BiomeChristmasProfile | null, myTeam: 0 | 1 = 0, trails: readonly Trail[] = []): GroundGrid {
   const w = WORLD_HALF_X * 2 + 30;
   const l = WORLD_HALF_Z * 2 + 30;
   // About a meter per square on Home Isle; coarser on the giants so the
@@ -932,6 +1022,8 @@ function buildGround(P: WorldPalette, def: WorldDef, look: Scenery, xmas: BiomeC
   const pos = geo.attributes.position as THREE.BufferAttribute;
   const colors = new Float32Array(pos.count * 3);
   const kinds = new Uint8Array(pos.count);
+  // The paint (see groundpaint.ts): how grassy each point is, and its trail weight.
+  const paint = new Float32Array(pos.count * 2);
   const snowWorld = def.id === "frost" || def.id === "snowpeak";
   const sand = new THREE.Color(P.sand);
   const grassLow = new THREE.Color(P.grassLow);
@@ -966,6 +1058,7 @@ function buildGround(P: WorldPalette, def: WorldDef, look: Scenery, xmas: BiomeC
         }
       }
       kinds[i] = Surface.Plank;
+      paint[i * 2] = 0;
       colors[i * 3] = c.r;
       colors[i * 3 + 1] = c.g;
       colors[i * 3 + 2] = c.b;
@@ -998,6 +1091,10 @@ function buildGround(P: WorldPalette, def: WorldDef, look: Scenery, xmas: BiomeC
       if (snowAmt > 0.4) kind = Surface.Snow;
     }
     kinds[i] = kind;
+    // Grassy (or snowy) ground takes the patches in full, sand a little, rock and paving none.
+    paint[i * 2] = kind === Surface.Grass || kind === Surface.Snow ? 1 - Math.min(1, rs * 1.4) : kind === Surface.Sand ? 0.3 * Math.min(1, Math.max(0, h + 0.2)) : 0;
+    // Trails run on the land, fading out where it drops to the beach.
+    if (trails.length && h > 0.4) paint[i * 2 + 1] = trailWeight(trailGap(trails, x, z), trails[0].half) * Math.min(1, (h - 0.4) / 0.5);
     // A soft checker on the grass gives a sense of speed, like a lawn.
     if (h >= 0.9 && slope <= 0.75 && (Math.floor(x / 4) + Math.floor(z / 4)) % 2 === 0) c.multiplyScalar(0.94);
     // Each homeland's ground leans a little toward its team's color (own homeland always Blue).
@@ -1010,10 +1107,11 @@ function buildGround(P: WorldPalette, def: WorldDef, look: Scenery, xmas: BiomeC
     colors[i * 3 + 2] = c.b;
   }
   geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  geo.setAttribute(PAINT_ATTR, new THREE.BufferAttribute(paint, 2));
   geo.computeVertexNormals();
   // Tiles need no texture coordinates.
   geo.deleteAttribute("uv");
-  return { geo, kinds, cols: segX + 1, rows: segZ + 1, material: new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP }) };
+  return { geo, kinds, cols: segX + 1, rows: segZ + 1, material: new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: groundRamp() }) };
 }
 
 /** True when the sea over this box is all deep (DEEP meters or more), checked every 4 m. */
@@ -1133,19 +1231,25 @@ function scatterPatches(g: THREE.Group, smalls: SmallPatch[], geo: THREE.BufferG
   }
 }
 
+const fq = new THREE.Quaternion();
+const fe = new THREE.Euler();
+const fp = new THREE.Vector3();
+const fs = new THREE.Vector3();
+
 /** Flowers go first into the distance; small rocks and props a little later. */
 const FLOWER_REACH = 60;
 const PROP_REACH = 95;
 
-function buildFlowersAndRocks(match: Match, rng: () => number, def: WorldDef, look: Scenery, smalls: SmallPatch[]): THREE.Group {
+function buildFlowersAndRocks(match: Match, rng: () => number, def: WorldDef, look: Scenery, smalls: SmallPatch[], trails: readonly Trail[] = []): THREE.Group {
   const g = new THREE.Group();
   const clear = (x: number, z: number) =>
     !onBridge(x, z) &&
+    trailGap(trails, x, z) > 0.2 &&
     !match.bases.some((b) => Math.hypot(b.x - x, b.z - z) < match.baseRadius + 2) &&
     !match.stations.some((st) => Math.hypot(st.x - x, st.z - z) < 3);
   const area = (WORLD_HALF_X * WORLD_HALF_Z) / (60 * 137);
   const petals = def.petals.length ? def.petals : ["#ffffff"];
-  const flowerGeo = new THREE.IcosahedronGeometry(0.17, 0);
+  const flowerGeo = flowerShape(new THREE.Color(def.palette.grassLow).multiplyScalar(0.5), new THREE.Color("#ffd23f"));
   const flowerSpots: Array<[number, number, number, number]> = [];
   const wantFlowers = Math.min(Math.round(2400 * look.density), Math.round(700 * area * def.flowers * look.density));
   for (let i = 0; i < wantFlowers * 4 && flowerSpots.length < wantFlowers; ) {
@@ -1153,13 +1257,44 @@ function buildFlowersAndRocks(match: Match, rng: () => number, def: WorldDef, lo
     const cx = (rng() - 0.5) * 2 * WORLD_HALF_X;
     const cz = (rng() - 0.5) * 2 * WORLD_HALF_Z;
     const color = Math.floor(rng() * petals.length);
-    const n = 3 + Math.floor(rng() * 5);
+    const n = 5 + Math.floor(rng() * 7);
     for (let k = 0; k < n; k++, i++) {
-      const x = cx + (rng() - 0.5) * 2.4;
-      const z = cz + (rng() - 0.5) * 2.4;
+      const x = cx + (rng() - 0.5) * 1.9;
+      const z = cz + (rng() - 0.5) * 1.9;
       const h = groundHeight(x, z);
       if (h < 1.1 || !clear(x, z)) continue;
-      flowerSpots.push([x, h + 0.12, z, color]);
+      flowerSpots.push([x, h - 0.03, z, color]);
+    }
+  }
+  // Clumps of color along the trails' edges and round each base's pad, to lead the eye in.
+  const clump = (cx: number, cz: number, spread: number, n: number) => {
+    const color = Math.floor(rng() * petals.length);
+    for (let k = 0; k < n; k++) {
+      const x = cx + (rng() - 0.5) * spread;
+      const z = cz + (rng() - 0.5) * spread;
+      const h = groundHeight(x, z);
+      if (h < 1.1 || !clear(x, z)) continue;
+      flowerSpots.push([x, h - 0.03, z, color]);
+    }
+  };
+  if (look.level !== "low" && def.flowers > 0) {
+    for (const t of trails) {
+      const p = t.pts;
+      for (let i = 2; i + 3 < p.length; i += 4) {
+        const dx = p[i + 2] - p[i];
+        const dz = p[i + 3] - p[i + 1];
+        const len = Math.hypot(dx, dz) || 1;
+        const side = rng() < 0.5 ? 1 : -1;
+        const off = t.half + 0.9 + rng() * 0.8;
+        clump(p[i] - (dz / len) * off * side, p[i + 1] + (dx / len) * off * side, 1.1, 8 + Math.floor(rng() * 7));
+      }
+    }
+    for (const b of match.bases.slice(0, 2)) {
+      for (let k = 0; k < 7; k++) {
+        const a = (k / 7) * Math.PI * 2 + rng() * 0.5;
+        const r = match.baseRadius + 3 + rng() * 1.5;
+        clump(b.x + Math.cos(a) * r, b.z + Math.sin(a) * r, 1.2, 8 + Math.floor(rng() * 7));
+      }
     }
   }
   const petalColors = petals.map((c) => new THREE.Color(c));
@@ -1167,8 +1302,15 @@ function buildFlowersAndRocks(match: Match, rng: () => number, def: WorldDef, lo
     g,
     smalls,
     flowerGeo,
-    new THREE.MeshToonMaterial({ color: "#ffffff", gradientMap: RAMP }),
-    flowerSpots.map(([x, y, z]) => new THREE.Matrix4().makeTranslation(x, y, z)),
+    flowerMaterial(RAMP),
+    flowerSpots.map(([x, y, z], i) => {
+      // Each turned its own way, leaning a little, a little bigger or smaller.
+      const k = Math.sin(i * 12.9898 + x * 78.233) * 43758.5453;
+      const f = k - Math.floor(k);
+      fq.setFromEuler(fe.set((f - 0.5) * 0.35, f * 40, (((f * 7.3) % 1) - 0.5) * 0.35));
+      const sc = 0.9 + ((f * 3.7) % 1) * 0.5;
+      return new THREE.Matrix4().compose(fp.set(x, y, z), fq, fs.set(sc, sc, sc));
+    }),
     flowerSpots.map(([, , , ci]) => petalColors[ci]),
     FLOWER_REACH,
     false,
@@ -1455,7 +1597,7 @@ function buildFallingLeaves(def: WorldDef, weather: WeatherState, look: Scenery)
   if (def.tree === "cactus" || def.tree === "dead" || def.trees < 0.25) return null;
   const lush = def.tree === "autumn" || def.id === "bluffs" || def.id === "timberlands";
   const count = Math.round((lush ? 200 : 85) * Math.min(1.2, look.density));
-  const geo = new THREE.PlaneGeometry(0.28, 0.16);
+  const geo = leafShape();
   const mat = new THREE.MeshToonMaterial({ color: "#ffffff", gradientMap: RAMP, side: THREE.DoubleSide });
   const ambient = new THREE.InstancedMesh(geo, mat, count);
   ambient.frustumCulled = false;
@@ -1489,7 +1631,8 @@ function buildFallingLeaves(def: WorldDef, weather: WeatherState, look: Scenery)
   return {
     group,
     update(dt, t, cam) {
-      ambient.position.set(cam.x, Math.max(WATER_Y + 0.5, cam.y - 6), cam.z);
+      // They fall from the treetops round the camera, never from the open sky above a high one.
+      ambient.position.set(cam.x, Math.max(WATER_Y + 0.5, Math.min(cam.y - 6, groundHeight(cam.x, cam.z) + 2)), cam.z);
       for (let i = 0; i < count; i++) {
         const l = items[i];
         l.y -= l.speed * dt;
@@ -1511,6 +1654,19 @@ function buildFallingLeaves(def: WorldDef, weather: WeatherState, look: Scenery)
       ambient.dispose();
     },
   };
+}
+
+/** A falling leaf: pointed at both ends and folded a little along its middle, so it reads as a leaf, not a chip. */
+function leafShape(): THREE.BufferGeometry {
+  const geo = new THREE.BufferGeometry();
+  // Tip, stem end, and the two sides, lifted a little so the halves meet at an angle.
+  const tip = [0.13, 0, 0];
+  const stem = [-0.11, 0, 0];
+  const l = [-0.01, 0.022, 0.06];
+  const r = [-0.01, 0.022, -0.06];
+  geo.setAttribute("position", new THREE.Float32BufferAttribute([...stem, ...tip, ...l, ...tip, ...stem, ...r], 3));
+  geo.computeVertexNormals();
+  return geo;
 }
 
 /** The colors of a world's leaves, as they fall. */
@@ -2106,6 +2262,8 @@ const GRASS_ACTORS = 8;
 interface Grass {
   group: THREE.Group;
   update(t: number, m: Match, cam?: THREE.Vector3): void;
+  /** Shade the tufts with the island's baked shade, once it's made. */
+  useBake(bake: Bake): void;
   dispose(): void;
 }
 
@@ -2113,21 +2271,33 @@ interface Grass {
  * High graphics: tufts of grass that sway in the breeze AND bend away as
  * animals run through them, in chunks so far ones can be skipped.
  */
-function buildGrass(match: Match, rng: () => number, P: WorldPalette, def: WorldDef): Grass {
+function buildGrass(match: Match, rng: () => number, P: WorldPalette, def: WorldDef, trails: readonly Trail[] = []): Grass {
   const group = new THREE.Group();
-  // A tuft: three tapered blades fanned round, dark at the root and light at the tip.
+  // A tuft: nine tapered blades rising from a clump, of different heights and leans, dark at the root and
+  // catching the sun at the tip, some tips a sunnier yellow-green and some a deeper green.
   const positions: number[] = [];
   const colors: number[] = [];
-  const root = new THREE.Color(P.grassHigh).multiplyScalar(0.72);
-  const tip = new THREE.Color(P.grassLow).lerp(new THREE.Color("#ffffff"), 0.18);
-  for (let b = 0; b < 3; b++) {
-    const a = (b / 3) * Math.PI + 0.3;
-    const cx = Math.cos(a);
-    const cz = Math.sin(a);
-    const lean = (b - 1) * 0.12;
-    const w = 0.09;
-    positions.push(-cx * w, 0, -cz * w, cx * w, 0, cz * w, lean * cz, 1, -lean * cx);
-    colors.push(root.r, root.g, root.b, root.r, root.g, root.b, tip.r, tip.g, tip.b);
+  const root = new THREE.Color(P.grassHigh).multiplyScalar(0.55);
+  const tip = new THREE.Color(P.grassLow).lerp(new THREE.Color("#ffffff"), 0.2);
+  const sunny = tip.clone().multiply(new THREE.Color(1.1, 1.06, 0.78));
+  const deep = tip.clone().multiplyScalar(0.84);
+  const blades = 9;
+  for (let b = 0; b < blades; b++) {
+    const f = (Math.sin(b * 91.7 + 3.1) * 43758.5453) % 1;
+    const g = Math.abs(f);
+    const a = (b / blades) * Math.PI * 2 + g * 0.8;
+    const ox = Math.cos(a);
+    const oz = Math.sin(a);
+    const r0 = 0.02 + 0.06 * g;
+    const tall = b === 0 ? 1 : 0.55 + 0.42 * Math.abs((g * 7.13) % 1);
+    const lean = (0.06 + 0.16 * Math.abs((g * 3.7) % 1)) * tall;
+    const w = 0.034 + 0.018 * Math.abs((g * 5.3) % 1);
+    // Each blade stands across its own outward lean, so the clump reads from every side.
+    const px = -oz * w;
+    const pz = ox * w;
+    positions.push(ox * r0 - px, 0, oz * r0 - pz, ox * r0 + px, 0, oz * r0 + pz, ox * (r0 + lean), tall, oz * (r0 + lean));
+    const t = b % 3 === 0 ? sunny : b % 3 === 1 ? tip : deep;
+    colors.push(root.r, root.g, root.b, root.r, root.g, root.b, t.r, t.g, t.b);
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
@@ -2139,12 +2309,43 @@ function buildGrass(match: Match, rng: () => number, P: WorldPalette, def: World
   // Each: where an animal is (xyz), and w how hard a helicopter's rotor blasts the ground under it (0 for the rest).
   const actors = { value: Array.from({ length: GRASS_ACTORS }, () => new THREE.Vector4(1e5, 0, 1e5, 0)) };
   const mat = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP, side: THREE.DoubleSide });
+  // The island's baked shade (see bake.ts), once it's made: tufts under a tree or a hill darken with the ground.
+  const shadeTex: { value: THREE.Texture | null } = { value: null };
+  const shadeRect = { value: new THREE.Vector4(0, 0, 0, 0) };
+  mat.defines = { ...(mat.defines ?? {}), FC_SHADE: "" };
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = time;
     shader.uniforms.uWind = wind;
     shader.uniforms.uActors = actors;
+    shader.uniforms.uFcBake = shadeTex;
+    shader.uniforms.uFcBakeRect = shadeRect;
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying vec2 vFcGrassShade;")
+      .replace(
+        "#include <lights_fragment_begin>",
+        `#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
+	fcShadowFar = vFcGrassShade.x;
+#else
+	fcSun = vFcGrassShade.x;
+#endif
+	fcAO = vFcGrassShade.y;
+#include <lights_fragment_begin>`,
+      );
     shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", `#include <common>\nuniform float uTime;\nuniform float uWind;\nuniform vec4 uActors[${GRASS_ACTORS}];`)
+      .replace(
+        "#include <common>",
+        `#include <common>\nuniform float uTime;\nuniform float uWind;\nuniform vec4 uActors[${GRASS_ACTORS}];\nuniform sampler2D uFcBake;\nuniform vec4 uFcBakeRect;\nvarying vec2 vFcGrassShade;`,
+      )
+      .replace(
+        "#include <color_vertex>",
+        `#include <color_vertex>
+        {
+          // The shade where the tuft stands; a tuft is lit as one, and its tips a little more open to the sky.
+          vec2 root = ( modelMatrix * instanceMatrix * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xz;
+          vFcGrassShade = uFcBakeRect.z > 0.0 ? texture2D( uFcBake, ( root - uFcBakeRect.xy ) * uFcBakeRect.zw ).rg : vec2( 1.0 );
+          vFcGrassShade.y = mix( vFcGrassShade.y, 1.0, 0.35 * position.y );
+        }`,
+      )
       .replace(
         "#include <begin_vertex>",
         `#include <begin_vertex>
@@ -2186,14 +2387,15 @@ function buildGrass(match: Match, rng: () => number, P: WorldPalette, def: World
   mat.customProgramCacheKey = () => "grass-bend";
 
   const area = WORLD_HALF_X * WORLD_HALF_Z * 4;
-  // About one tuft every 0.7 square meters on Home Isle, thinner on the giant maps.
-  const spacing = Math.max(0.85, Math.sqrt(area / 70000));
+  // About one tuft every 0.46 square meters on Home Isle, thinner on the giant maps.
+  const spacing = Math.max(0.68, Math.sqrt(area / 110000));
   const chunks = new Map<string, THREE.Matrix4[]>();
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
   const clear = (x: number, z: number) =>
     !onBridge(x, z) &&
     !(def.road && roadStrength(x, z) > 0.35) &&
+    trailGap(trails, x, z) > 0.1 &&
     !match.bases.some((b) => Math.hypot(b.x - x, b.z - z) < match.baseRadius + 1.5) &&
     !match.stations.some((st) => Math.hypot(st.x - x, st.z - z) < 3.2);
   for (let x = -WORLD_HALF_X; x < WORLD_HALF_X; x += spacing) {
@@ -2204,7 +2406,7 @@ function buildGrass(match: Match, rng: () => number, P: WorldPalette, def: World
       if (h < 1.0) continue;
       const slope = Math.abs(groundHeight(px + 0.6, pz) - h) + Math.abs(groundHeight(px, pz + 0.6) - h);
       if (slope > 0.75 || !clear(px, pz)) continue;
-      const s = 0.3 + rng() * 0.32;
+      const s = 0.32 + rng() * 0.36;
       q.setFromAxisAngle(up, rng() * Math.PI * 2);
       const key = `${Math.floor(px / GRASS_CHUNK)},${Math.floor(pz / GRASS_CHUNK)}`;
       let list = chunks.get(key);
@@ -2225,6 +2427,10 @@ function buildGrass(match: Match, rng: () => number, P: WorldPalette, def: World
   const near: Array<{ x: number; y: number; z: number; w: number; d: number }> = [];
   return {
     group,
+    useBake(bake) {
+      shadeTex.value = bake.texture;
+      shadeRect.value.copy(bake.rect);
+    },
     update(t, m, cam) {
       time.value = t;
       wind.value = 0.8 + m.weather.windVisual * 1.2;
@@ -2399,10 +2605,10 @@ interface RichLiquid {
  * glinting off it; or lava with glowing veins that slowly flow.
  */
 function richLiquid(P: WorldPalette, lava: boolean, geo: THREE.PlaneGeometry, aniso: number, renderer?: THREE.WebGLRenderer): RichLiquid {
-  const tex = rippleTexture(lava, aniso);
-  const size = geo.parameters;
-  tex.repeat.set(size.width / (lava ? 26 : 16), size.height / (lava ? 26 : 16));
   if (lava) {
+    const tex = rippleTexture(lava, aniso);
+    const size = geo.parameters;
+    tex.repeat.set(size.width / 26, size.height / 26);
     const material = new THREE.MeshToonMaterial({ color: P.waterShallow, gradientMap: RAMP, emissive: "#ffffff", emissiveMap: tex, emissiveIntensity: 0.95 });
     return {
       material,
@@ -2428,24 +2634,21 @@ function richLiquid(P: WorldPalette, lava: boolean, geo: THREE.PlaneGeometry, an
     dome.geometry.dispose();
     (dome.material as THREE.Material).dispose();
   }
+  // The waves, the sky in them and the sun's glint are drawn by the sea's own shader (see sea.ts).
   const material = new THREE.MeshStandardMaterial({
     color: P.waterShallow,
-    roughness: 0.16,
-    metalness: 0.05,
-    normalMap: tex,
-    normalScale: new THREE.Vector2(0.55, 0.55),
+    roughness: 0.1,
+    metalness: 0,
     envMap: env?.texture ?? null,
-    envMapIntensity: 0.85,
+    envMapIntensity: 1,
     transparent: true,
-    opacity: 0.8,
   });
   return {
     material,
-    update(t) {
-      tex.offset.set(t * 0.012, t * 0.007);
+    update() {
+      // The waves move in the sea's shader.
     },
     dispose() {
-      tex.dispose();
       env?.dispose();
       material.dispose();
     },
