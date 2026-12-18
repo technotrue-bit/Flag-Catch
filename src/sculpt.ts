@@ -35,6 +35,8 @@ export interface SculptPart {
   color: THREE.Color;
   /** How soft (see plush.ts), carried to each vertex. */
   soft: number;
+  /** How long its fur grows (1 the usual), carried to each vertex. */
+  fur: number;
 }
 
 /** The joined surface: shared vertices, and triangles (three indices each) between them. */
@@ -43,6 +45,7 @@ export interface Sculpted {
   normal: Float32Array;
   color: Float32Array;
   soft: Float32Array;
+  fur: Float32Array;
   /** How open each vertex is to the sky, from the shape crowding round it (1 open). */
   occ: Float32Array;
   index: Uint32Array;
@@ -248,6 +251,7 @@ export function sculpt(parts: readonly SculptPart[], cell = SCULPT_CELL, blend =
   // Per vertex: color and softness blended from the nearest parts, and the shade of the shape crowding round.
   const col = new Float32Array(nv * 3);
   const soft = new Float32Array(nv);
+  const fur = new Float32Array(nv);
   const occ = new Float32Array(nv);
   const dist = new Float32Array(parts.length);
   const step = 0.06;
@@ -260,6 +264,7 @@ export function sculpt(parts: readonly SculptPart[], cell = SCULPT_CELL, blend =
     let gr = 0;
     let b = 0;
     let sf = 0;
+    let fl = 0;
     for (let s = 0; s < shapes.length; s++) {
       const w = Math.exp(-(dist[s] - near) / 0.02);
       wsum += w;
@@ -267,11 +272,13 @@ export function sculpt(parts: readonly SculptPart[], cell = SCULPT_CELL, blend =
       gr += parts[s].color.g * w;
       b += parts[s].color.b * w;
       sf += parts[s].soft * w;
+      fl += parts[s].fur * w;
     }
     col[i * 3] = r / wsum;
     col[i * 3 + 1] = gr / wsum;
     col[i * 3 + 2] = b / wsum;
     soft[i] = sf / wsum;
+    fur[i] = fl / wsum;
     // How far the shape keeps from points stepped out along the normal: closer than the step means a crease.
     g.fromArray(nor, i * 3);
     let hidden = 0;
@@ -283,5 +290,5 @@ export function sculpt(parts: readonly SculptPart[], cell = SCULPT_CELL, blend =
     col[i * 3 + 1] *= cavity;
     col[i * 3 + 2] *= cavity;
   }
-  return { position: pos, normal: nor, color: col, soft, occ, index: new Uint32Array(tris) };
+  return { position: pos, normal: nor, color: col, soft, fur, occ, index: new Uint32Array(tris) };
 }

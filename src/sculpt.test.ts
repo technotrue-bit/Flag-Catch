@@ -8,6 +8,7 @@ const ball = (x: number, y: number, z: number, r: number, color = "#ffffff"): Sc
   capsule: false,
   color: new THREE.Color(color),
   soft: 1,
+  fur: 1,
 });
 
 describe("sculpt", () => {
