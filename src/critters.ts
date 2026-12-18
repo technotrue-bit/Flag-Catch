@@ -102,6 +102,20 @@ const COAT_EXTRA: Record<string, readonly string[]> = {
   axolotl: ["#ffb6cf", "#ffdce8"],
   turtle: ["#8fca6a", "#b9e08f"],
 };
+/**
+ * How long a coat's fur grows, by its color (1 the usual): a lion's mane (and
+ * its tail tuft) in long locks, a mammoth's shaggy hair longer, and pale
+ * muzzles, paws and bellies short and tight.
+ */
+const FUR_LONG: Record<string, number> = {
+  "#b4622d": 2.6,
+  "#a8562a": 2.6,
+  "#9d6b48": 1.8,
+  "#ffe3a3": 0.55,
+  "#f4f1e8": 0.55,
+  "#f4e6cf": 0.55,
+};
+
 /** Knitted hats and scarves in the team color: soft, but less than fur. */
 const KNIT = 0.6;
 /** Animals whose team-colored headgear is a hard helmet, not a knit. */
@@ -383,11 +397,14 @@ function makeAnimal(id: string, team: string): AnimalRig {
       // clumps are smaller and tucked up, so the mane frames the face without hiding the chest.
       head.add(ball("#b4622d", 1.36, 1.2, 0.84, 0, 0.06, -0.1));
       for (let k = 0; k < 11; k++) {
-        const a = (k / 11) * Math.PI * 2 + Math.PI / 2;
+        // Each clump a little different in size, reach and depth, so they read as locks, not a ring of balls.
+        const vary = (k * 0.618034) % 1;
+        const a = (k / 11) * Math.PI * 2 + Math.PI / 2 + (vary - 0.5) * 0.18;
         const sa = Math.sin(a);
         const low = sa < -0.25;
-        const size = sa < -0.6 ? 0.4 : 0.54;
-        head.add(ball(k % 2 ? "#a8562a" : "#b4622d", size, size * 0.92, 0.48, Math.cos(a) * 0.6, sa * (sa < 0 ? 0.48 : 0.56), low ? 0.04 : -0.08));
+        const size = (sa < -0.6 ? 0.4 : 0.54) * (0.86 + 0.28 * vary);
+        const reach = 0.56 + (vary - 0.5) * 0.08;
+        head.add(ball(k % 2 ? "#a8562a" : "#b4622d", size, size * 0.92, 0.48, Math.cos(a) * reach * 1.07, sa * (sa < 0 ? 0.48 : reach), (low ? 0.04 : -0.08) + (vary - 0.5) * 0.08));
       }
       for (const s of [-1, 1]) head.add(ball("#a8562a", 0.36, 0.32, 0.36, s * 0.42, -0.2, 0.2));
       head.add(ball("#f2b33d", 0.82, 0.76, 0.72, 0, 0, 0.16));
@@ -1430,11 +1447,13 @@ function bake(group: THREE.Group, keep: Set<THREE.Object3D>, furFor: string | nu
   if (plush && toBody && joined.length >= 2) {
     // A head keeps its clumps and features distinct (a tight fillet); a body melts its limbs in (a wide one).
     const geo = skinOf(joined, toBody, face ? SCULPT_BLEND_HEAD : SCULPT_BLEND);
+    const furLen = geo.attributes.aFurLen;
+    geo.deleteAttribute("aFurLen");
     plain.push(geo);
     const soft = geo.attributes.aSoft as THREE.BufferAttribute;
     let furry = 0;
     for (let i = 0; i < soft.count; i++) furry += soft.getX(i) >= 0.95 ? 1 : 0;
-    if (furFor !== null && furry > soft.count / 2) pelt.push(geo);
+    if (furFor !== null && furry > soft.count / 2) pelt.push(withFurLength(geo, furLen as THREE.BufferAttribute));
     const near = inked(geo.clone(), 0);
     if (face) faceMorphs(near, undefined);
     parts.push(near);
@@ -1459,7 +1478,9 @@ function bake(group: THREE.Group, keep: Set<THREE.Object3D>, furFor: string | nu
     const eye = mesh.userData.eye as [number, number, number, number] | undefined;
     // Fur on the animal's own soft coat: not its eyes, blush, team-colored hat or scarf, or its ride.
     const col = mesh.userData.color as string;
-    if (furFor !== null && soft >= 0.95 && col !== BLUSH) pelt.push(geo);
+    if (furFor !== null && soft >= 0.95 && col !== BLUSH) {
+      pelt.push(withFurLength(geo, new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count).fill(FUR_LONG[col] ?? 1), 1)));
+    }
     const near = inked(geo.clone(), 0);
     if (face) faceMorphs(near, eye);
     parts.push(near);
@@ -1483,6 +1504,15 @@ function bake(group: THREE.Group, keep: Set<THREE.Object3D>, furFor: string | nu
     const coat = furCoat(pelt);
     if (coat) group.add(coat);
   }
+}
+
+/** A copy of a part for its fur coat, with how long its fur grows at each vertex. */
+function withFurLength(geo: THREE.BufferGeometry, len: THREE.BufferAttribute): THREE.BufferGeometry {
+  const coat = new THREE.BufferGeometry();
+  for (const name of ["position", "normal", "color", "aOcc"]) coat.setAttribute(name, geo.attributes[name]);
+  coat.setAttribute("aFurLen", len);
+  coat.setIndex(geo.index);
+  return coat;
 }
 
 /** Colors that never grow fur: eye whites, pupils, blush, outline ink. */
@@ -1510,7 +1540,7 @@ furMat.onBeforeCompile = (shader) => {
   shader.vertexShader = shader.vertexShader
     .replace(
       "#include <common>",
-      "#include <common>\nattribute float aLayer;\nattribute float aOcc;\nvarying float vLayer;\nvarying vec3 vFur;\nvarying float vSoft;\nvarying float vOcc;\nvarying float vInk;",
+      "#include <common>\nattribute float aLayer;\nattribute float aOcc;\nattribute float aFurLen;\nvarying float vLayer;\nvarying vec3 vFur;\nvarying float vSoft;\nvarying float vOcc;\nvarying float vInk;",
     )
     .replace(
       "#include <begin_vertex>",
@@ -1523,7 +1553,9 @@ furMat.onBeforeCompile = (shader) => {
       vec3 comb = vec3(0.0, -0.8, -0.6);
       vFur = (position - comb * dot(position, comb) * 0.55) * 95.0;
       vec3 furN = normalize(objectNormal);
-      transformed += furN * aLayer * ${FUR_LENGTH.toFixed(3)} + (comb - furN * dot(comb, furN)) * aLayer * aLayer * ${(FUR_LENGTH * 0.9).toFixed(3)};`,
+      // Long locks reach further and sweep further back; a short nap lies tight.
+      float furLen = ${FUR_LENGTH.toFixed(3)} * aFurLen;
+      transformed += furN * aLayer * furLen + (comb - furN * dot(comb, furN)) * aLayer * aLayer * furLen * (0.6 + 0.3 * aFurLen);`,
     );
   shader.fragmentShader = shader.fragmentShader
     .replace("#include <common>", "#include <common>\nvarying float vLayer;\nvarying vec3 vFur;")
@@ -1563,7 +1595,7 @@ furMat.alphaToCoverage = true;
 function furCoat(pelt: THREE.BufferGeometry[]): THREE.Mesh | null {
   const skin = mergeGeometries(pelt.map((g) => {
     const c = new THREE.BufferGeometry();
-    for (const name of ["position", "normal", "color", "aOcc"]) c.setAttribute(name, g.attributes[name]);
+    for (const name of ["position", "normal", "color", "aOcc", "aFurLen"]) c.setAttribute(name, g.attributes[name]);
     c.setIndex(g.index);
     return c;
   }));
@@ -1676,6 +1708,7 @@ function sculptSkin(joined: THREE.Mesh[], toBody: THREE.Matrix4, blend: number):
       capsule,
       color: new THREE.Color(m.userData.color as string),
       soft: plush?.soft.get(m) ?? 0,
+      fur: FUR_LONG[m.userData.color as string] ?? 1,
     };
   });
   const out = sculpt(spec, SCULPT_CELL, blend);
@@ -1689,6 +1722,8 @@ function sculptSkin(joined: THREE.Mesh[], toBody: THREE.Matrix4, blend: number):
   const others = contactShade(geo, toBody, (plush?.all ?? []).filter((b) => !mine.has(b)));
   for (let i = 0; i < others.length; i++) others[i] = Math.min(others[i], out.occ[i]);
   geo.setAttribute("aSoft", new THREE.BufferAttribute(out.soft, 1));
+  // How long the fur grows here: only the coat (see coatOf) wears it; bake() takes it off the skin itself.
+  geo.setAttribute("aFurLen", new THREE.BufferAttribute(out.fur, 1));
   geo.setAttribute("aOcc", new THREE.BufferAttribute(others, 1));
   geo.setAttribute("color", new THREE.BufferAttribute(out.color, 3));
   return geo;
