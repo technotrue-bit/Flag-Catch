@@ -11,7 +11,7 @@ import { ATMO, SUN_DIR, atmosphereFor, setAtmosphere } from "./atmos";
 import { type Splashes, rainSplashes, rainStreaks } from "./rain";
 import { bakeDepth, depthNorm, lavaMaterial, seaMaterial, wetGround } from "./sea";
 import { buildTiles } from "./tiles";
-import { type SkyLook, type Sunbeams, buildSunbeams, skyLookFor } from "./sky";
+import { type SkyLook, type Sunbeams, buildClouds, buildSunbeams, skyLookFor } from "./sky";
 import { buildBackdrop } from "./backdrop";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { addBulbs, bulbMaterial, bulbsAlike, fuseParts, mergeStatic } from "./merge";
@@ -429,7 +429,7 @@ export function buildWorld(
   // Flowers, rocks, props, clouds and grass each draw from their own stream, so moving a tree never moves them.
   group.add(buildFlowersAndRocks(match, mulberry32(31), def, look, smalls, trails));
   group.add(buildProps(match, mulberry32(37), def, look, smalls, spawnKeep));
-  const clouds = buildClouds(mulberry32(41), def, match.weather);
+  const clouds = buildClouds(mulberry32(41), def, match.weather, P, time, look.level === "high");
   group.add(clouds.mesh);
   const weathers = buildWeather(def, match.weather, look, holiday, time);
   for (const w of weathers) {
@@ -1140,59 +1140,6 @@ function skyTexture(P: WorldPalette): THREE.Texture {
   const tex = worldTexture(new THREE.CanvasTexture(canvas));
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
-}
-
-/** Puffy low poly clouds in one instanced batch, kept crisp white instead of fading into the fog. */
-interface Clouds {
-  mesh: THREE.InstancedMesh;
-  update(t: number): void;
-}
-
-function buildClouds(rng: () => number, def: WorldDef, weather: WeatherState): Clouds {
-  const puffs: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number; speed: number }> = [];
-  const stormy = def.storm || def.visualStorm || weather.rain > 0;
-  const count = Math.min(44, Math.round((stormy ? 14 : 10) + (WORLD_HALF_X * WORLD_HALF_Z) / 2500));
-  for (let i = 0; i < count; i++) {
-    const cx = (rng() - 0.5) * 2 * (WORLD_HALF_X + 120);
-    const cy = 38 + rng() * 22;
-    const cz = (rng() - 0.5) * 2 * (WORLD_HALF_Z + 60);
-    const speed = (0.6 + rng() * 0.9) * (def.storm || def.visualStorm ? 3.8 : 1 + weather.windVisual * 1.4);
-    const n = 3 + Math.floor(rng() * 3);
-    for (let k = 0; k < n; k++) {
-      const r = 3 + rng() * 3;
-      puffs.push({ x: cx + (k - n / 2) * 3.4 + rng() * 1.5, y: cy + rng() * 1.5, z: cz + rng() * 2.5, sx: r * 1.3, sy: r * 0.75, sz: r, speed });
-    }
-  }
-  const mat = new THREE.MeshToonMaterial({ color: stormy ? "#8f9ab5" : def.liquid === "lava" ? "#6f5560" : "#ffffff", gradientMap: RAMP, fog: false });
-  // Clouds carry no fog, so they show past the camera's far plane (which ends just past the fog, see
-  // decal.ts): those far ones are drawn pinned to the back, just in front of the far horizon (backdrop.ts,
-  // pinned at 0.99999), instead of being cut off.
-  mat.onBeforeCompile = (shader) => {
-    shader.vertexShader = shader.vertexShader.replace(
-      "#include <project_vertex>",
-      "#include <project_vertex>\n\tgl_Position.z = min( gl_Position.z, gl_Position.w * 0.99998 );",
-    );
-  };
-  mat.customProgramCacheKey = () => "cloud-pinned";
-  const mesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), mat, puffs.length);
-  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  mesh.frustumCulled = false;
-  const m = new THREE.Matrix4();
-  const q = new THREE.Quaternion();
-  const pos = new THREE.Vector3();
-  const scale = new THREE.Vector3();
-  const span = WORLD_HALF_X + 160;
-  return {
-    mesh,
-    update(t: number) {
-      puffs.forEach((p, i) => {
-        // Drift across the island and wrap around the far side.
-        const x = ((((p.x + t * p.speed + span) % (span * 2)) + span * 2) % (span * 2)) - span;
-        mesh.setMatrixAt(i, m.compose(pos.set(x, p.y, p.z), q, scale.set(p.sx, p.sy, p.sz)));
-      });
-      mesh.instanceMatrix.needsUpdate = true;
-    },
-  };
 }
 
 /** Flower patches on the grass and small rocks on the beaches, as two instanced batches. */
