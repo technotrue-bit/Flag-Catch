@@ -17,8 +17,13 @@ import type { Daytime } from "./daytime";
 import { BEND } from "./globe";
 import { WATER_Y } from "./terrain";
 
-/** Where the sun (or the moon, at night) shines from. */
-export const SUN_DIR = new THREE.Vector3(-40, 80, 30).normalize();
+/**
+ * Where the sun (or the moon, at night) shines from: about 33 degrees up, so
+ * trees, walls and animals cast long shadows (a tree's runs about 1.6 times
+ * its height) and slopes take on light and shade, rather than a noon sun
+ * straight overhead that leaves only small pools under everything.
+ */
+export const SUN_DIR = new THREE.Vector3(-40, 32, 30).normalize();
 
 /** x: mist strength, y: how high the mist reaches (meters), z: warmth toward the sun, w: time (seconds). */
 export const ATMO = { x: 0, y: 1.8, z: 0.08, w: 0 };

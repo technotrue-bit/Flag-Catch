@@ -17,3 +17,14 @@ doesn't drop to Low), HUD hidden, from photo mode. Frames stay out of git; they'
   into the air's color. Ship gate (1 judge): **won**. Judge's gap for the old frame: "the grass and foliage are a
   muddy, underexposed olive that looks filtered gray instead of lit by the warm sunset".
 - Bar gate: not run yet. The sky still shows no low sun, and the light still falls from high overhead.
+
+## Round 2: Home Isle at midday (same wide view), after merging main (meadows, clumped trees, plush animals)
+
+- Gap, named by the terrain lane's judge and passed on by the orchestrator: "flat, shadowless lighting … only tiny
+  blob shadows"; it wants "a low, warm sun that casts long, crisp tree shadows".
+- Change: the sun (`SUN_DIR` in `atmos.ts`) drops from about 58 degrees up to about 33, keeping its compass bearing.
+  A tree's shadow now runs about 1.6 times its height instead of 0.6. The baked ground shade, High's shadow box and
+  the animals' drop shadows all read `SUN_DIR`, so they follow without changes to their own files.
+- Ship gate (1 judge): **won**. Judge's gap for the old frame: "near-overhead sun shrinks every shadow to a small pool
+  under its caster, so the island is an evenly lit lime-green carpet with no large light-and-shadow shapes".
+- Bar gate: not run yet.
