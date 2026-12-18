@@ -50,17 +50,20 @@ interface Grade {
 }
 
 const GRADES: Record<Exclude<Daytime, "day">, Grade> = {
+  // Dawn: a soft peach-gold sun low over a pale blue sky, so lit sides warm
+  // and shade stays cool and fresh; a peach horizon and a light morning
+  // haze over the distance (see atmos.ts).
   morning: {
-    sky: ["#9fc8f0", 0.35],
-    horizon: ["#ffd9c2", 0.45],
-    fog: ["#ffe3d1", 0.35],
-    ground: ["#ffe9d6", 0.08],
-    water: ["#bfe3ff", 0.12],
-    hemiSky: ["#ffe6d4", 0.3],
-    hemiGround: ["#c7b3a3", 0.2],
-    sun: ["#ffd6a8", 0.55],
-    sunPower: 0.92,
-    fillPower: 0.95,
+    sky: ["#8fb9e8", 0.4],
+    horizon: ["#ffc8a8", 0.62],
+    fog: ["#f6d2c4", 0.55],
+    ground: ["#ffe2c4", 0.06],
+    water: ["#cfe0f0", 0.18],
+    hemiSky: ["#a9c2f0", 0.45],
+    hemiGround: ["#b8a6a0", 0.25],
+    sun: ["#ffc890", 0.7],
+    sunPower: 0.95,
+    fillPower: 0.9,
   },
   // Golden hour: a strong golden sun (yellow gold, not orange, so the grass
   // glows warm yellow green rather than going olive) and a rosy fill from the

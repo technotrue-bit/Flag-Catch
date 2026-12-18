@@ -58,3 +58,13 @@ doesn't drop to Low), HUD hidden, from photo mode. Frames stay out of git; they'
   little thicker and taller.
 - Ship gate (1 judge): **won**. Judge's gap for the old frame: "water is a flat, oversaturated neon-cyan slab, the
   loudest color in the frame, which breaks from the hazy palette of the sky and mountains".
+
+## Round 5: Home Isle in the morning (same wide view)
+
+- Gap (my read): morning looked like midday, with the same cyan sea and crisp, saturated distance. Only a faint pink
+  on the horizon set it apart.
+- Change: a dawn grade of its own. A soft peach-gold sun stands over a pale blue sky, so lit sides warm and shade stays
+  cool and fresh. The horizon goes peach, the fog pale peach, and the water paler and softer. Morning gets the
+  thickest haze of the day (0.4) and a little more low mist, and its horizon glow toward the sun is stronger.
+- Ship gate (1 judge): **won**. Judge's gap for the old frame: "a flat grey-white wash with no warm dawn light, so the
+  frame reads as an overcast midday and the milky fog flattens the mountains into colourless cutouts".
