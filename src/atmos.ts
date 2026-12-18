@@ -42,7 +42,7 @@ export interface Atmosphere {
 /** The air for a match: the time of day, how rainy, and whether it's a lava world or Low graphics. */
 export function atmosphereFor(time: Daytime, rain: number, storm: boolean, lava: boolean, low: boolean): Atmosphere {
   const base: Record<Daytime, Atmosphere> = {
-    morning: { mist: 0.38, mistTop: 2.4, warm: 0.12, cloudShadow: 0.18 },
+    morning: { mist: 0.4, mistTop: 2.6, warm: 0.18, cloudShadow: 0.18, haze: 0.4 },
     day: { mist: 0.2, mistTop: 2.2, warm: 0.1, cloudShadow: 0.22, haze: 0.36 },
     sunset: { mist: 0.24, mistTop: 1.8, warm: 0.28, cloudShadow: 0.12, haze: 0.36 },
     night: { mist: 0.26, mistTop: 2, warm: 0, cloudShadow: 0 },
