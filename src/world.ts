@@ -233,7 +233,7 @@ export function buildWorld(
     const rough = stormy ? 1 : match.weather.rain > 0 ? 0.6 : 0.3;
     deepMat = waterMat.clone();
     deepMat.transparent = false;
-    sea = seaMaterial(waterMat, depth, { deep: P.waterDeep, foam: P.foam, swell: 0.25 + 0.4 * rough, caps: rough, sun: sunLight, sky: P.skyHorizon, zenith: P.skyTop }, WORLD_HALF_X, WORLD_HALF_Z, [deepMat]);
+    sea = seaMaterial(waterMat, depth, { deep: P.waterDeep, foam: P.foam, swell: 0.25 + 0.4 * rough, caps: rough, sun: sunLight, glint: stormy ? 0.15 : rainy ? 0.35 : 1, sky: P.skyHorizon, zenith: P.skyTop }, WORLD_HALF_X, WORLD_HALF_Z, [deepMat]);
   }
   // The sea in tiles too, all of one detail (it's flat; the swell is worked out on the GPU).
   const waterTiles = buildTiles(waterGeo, seaCols + 1, seaRows + 1, {
@@ -1644,6 +1644,9 @@ function buildFallingLeaves(def: WorldDef, weather: WeatherState, look: Scenery)
         if (l.z > R) l.z -= 2 * R;
         else if (l.z < -R) l.z += 2 * R;
         q.setFromEuler(e.set(t * l.spin + l.phase, t * l.spin * 0.7, Math.sin(t * 2.2 + l.phase) * 0.9));
+        // Right by the lens a leaf would fill the view as a big flat shard: it shrinks away within a few meters.
+        const near = Math.hypot(l.x, l.y + ambient.position.y - cam.y, l.z);
+        sc.setScalar(near >= 3 ? 1 : Math.max(0, (near - 1) / 2));
         ambient.setMatrixAt(i, m.compose(p.set(l.x, l.y, l.z), q, sc));
       }
       ambient.instanceMatrix.needsUpdate = true;

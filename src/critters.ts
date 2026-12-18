@@ -1496,13 +1496,14 @@ const FUR_LENGTH = 0.026;
  * Shell fur: the coat drawn again FUR_LAYERS times, each pushed a little
  * further out along its normals (and combed a little down and back, more
  * toward the tips) with most of its pixels left out in a pattern of very fine
- * round strands that thin toward the tips. Seen together the layers read as a
- * short, dense, velvety nap that softens the silhouette, in one extra draw.
- * Each strand's edge is soft (alpha to coverage, on High's multisampled
- * frame) and the outer shells fade, so the fringe is a soft fuzz, not hard
- * pixels; the inner shells are a shade darker, the fur's own shade, with no
- * strand brighter than the next, so the nap stays a quiet texture over the
- * form's shading. Fur takes less of the fuzz sheen than bare skin.
+ * round strands that thin toward the tips. The strands are groomed (combed
+ * down and back) and gather into tufts: their tips lean in toward the middle
+ * of their clump and are shorter toward its rim, so the coat parts into soft
+ * clumps with shade between them, each clump its own shade, instead of an
+ * even grain. Under the strands an opaque under-coat, a shade darker, covers
+ * the skin, so the gaps between tufts read as the fur's own shade. Each
+ * strand's edge is soft (alpha to coverage, on High's multisampled frame)
+ * and the outer shells fade, so the fringe on the outline is a soft fuzz.
  */
 export const furMat = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP });
 furMat.onBeforeCompile = (shader) => {
@@ -1515,13 +1516,14 @@ furMat.onBeforeCompile = (shader) => {
       "#include <begin_vertex>",
       `#include <begin_vertex>
       vLayer = aLayer;
-      vSoft = 0.55;
+      vSoft = 0.62;
       vOcc = aOcc;
       vInk = 0.0;
-      vFur = position * 110.0;
-      vec3 furN = normalize(objectNormal);
+      // Groomed down and back: strand space is drawn out along the comb, so the nap flows one way.
       vec3 comb = vec3(0.0, -0.8, -0.6);
-      transformed += furN * aLayer * ${FUR_LENGTH.toFixed(3)} + (comb - furN * dot(comb, furN)) * aLayer * aLayer * ${(FUR_LENGTH * 0.7).toFixed(3)};`,
+      vFur = (position - comb * dot(position, comb) * 0.55) * 95.0;
+      vec3 furN = normalize(objectNormal);
+      transformed += furN * aLayer * ${FUR_LENGTH.toFixed(3)} + (comb - furN * dot(comb, furN)) * aLayer * aLayer * ${(FUR_LENGTH * 0.9).toFixed(3)};`,
     );
   shader.fragmentShader = shader.fragmentShader
     .replace("#include <common>", "#include <common>\nvarying float vLayer;\nvarying vec3 vFur;")
@@ -1530,18 +1532,27 @@ furMat.onBeforeCompile = (shader) => {
       "#include <color_fragment>",
       `#include <color_fragment>
       {
-        vec3 cell = floor(vFur);
+        // Tufts: a clump every few strands, its middle jittered.
+        vec3 cq = vFur * 0.2;
+        vec3 cc = floor(cq);
+        float ch = fract(sin(dot(cc, vec3(7.13, 157.1, 113.7))) * 43758.5453);
+        vec3 mid = cc + 0.5 + (fract(sin(vec3(dot(cc, vec3(127.1, 311.7, 74.7)), dot(cc, vec3(269.5, 183.3, 246.1)), dot(cc, vec3(113.5, 271.9, 124.6)))) * 43758.5453) - 0.5) * 0.5;
+        // A strand leans in toward its clump's middle as it rises.
+        vec3 sp = mix(vFur, mid * 5.0, vLayer * 0.5);
+        vec3 cell = floor(sp);
         float h = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
         // A strand in most cells, round, narrowing toward its tip, with a soft edge about a pixel wide.
-        float d = length(fract(vFur) - 0.5);
-        float r = 0.5 * (1.0 - vLayer * 0.7);
+        float d = length(fract(sp) - 0.5);
+        float r = 0.5 * (1.0 - vLayer * 0.65);
         float soft = fwidth(d) * 0.75 + 0.02;
-        float cov = (1.0 - smoothstep(r - soft, r + soft, d)) * step(0.08, h);
-        // The outer shells fade, so the tips go soft.
-        cov *= 1.0 - vLayer * vLayer * 0.55;
+        float cov = vLayer < 0.06 ? 1.0 : (1.0 - smoothstep(r - soft, r + soft, d)) * step(0.06, h);
+        // Toward a clump's rim its strands are shorter, so the tufts part at their tips; the outer shells fade.
+        cov *= 1.0 - smoothstep(0.3, 0.62, length(cq - mid)) * smoothstep(0.15, 0.7, vLayer);
+        cov *= 1.0 - vLayer * vLayer * 0.5;
         if (cov < 0.04) discard;
         diffuseColor.a = cov;
-        diffuseColor.rgb *= 0.86 + 0.14 * vLayer;
+        // The fur's own shade: darker at the root, each tuft a little different.
+        diffuseColor.rgb *= (0.8 + 0.22 * vLayer) * (0.94 + 0.12 * ch);
       }`,
     );
 };
@@ -1559,9 +1570,10 @@ function furCoat(pelt: THREE.BufferGeometry[]): THREE.Mesh | null {
   if (!skin) return null;
   const n = skin.attributes.position.count;
   const layers: THREE.BufferGeometry[] = [];
-  for (let k = 1; k <= FUR_LAYERS; k++) {
+  for (let k = 0; k <= FUR_LAYERS; k++) {
     const l = skin.clone();
-    l.setAttribute("aLayer", new THREE.BufferAttribute(new Float32Array(n).fill(k / FUR_LAYERS), 1));
+    // The under-coat (k = 0) sits a hair off the skin.
+    l.setAttribute("aLayer", new THREE.BufferAttribute(new Float32Array(n).fill(k === 0 ? 0.05 : k / FUR_LAYERS), 1));
     layers.push(l);
   }
   const geo = mergeGeometries(layers);
