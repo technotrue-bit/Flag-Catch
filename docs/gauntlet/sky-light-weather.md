@@ -41,3 +41,20 @@ doesn't drop to Low), HUD hidden, from photo mode. Frames stay out of git; they'
 - Ship gate (1 judge): **won**. Judge's gap for the old frame: "flat, clipped-white blobs with no shading from lit top
   to shadowed underside and no sky color in their shadows, so they look like unlit placeholder meshes".
 - Bar gate: not run yet.
+
+## Bar gate 1: Home Isle at midday (wide view) vs Sky: Children of the Light (trailer frame: island, sea, big cloud)
+
+- **Lost** (1 judge). Named gap: "no shared atmosphere or light temperature: fog only touches the backdrop mountains,
+  which read as flat grey cutouts behind fully saturated far hills and a saturated cyan sea, and a neutral white sun
+  casts plain darker-green shadows". The judge asked for continuous distance and height fog that desaturates and blues
+  everything toward the horizon, a key light warmed toward gold, and shadows and ambient light tinted with the sky's blue.
+
+## Round 4: Home Isle at midday (same wide view)
+
+- Change: midday keeps the world's own colors, but its light leans gold (the sun 45% of the way to `#ffd9a0`) and its
+  sky fill takes the sky's own blue (35% of the way to the world's `skyTop`), so shade reads cool and sunlit sides warm.
+  The sun and fill are a touch stronger, which holds the brightness. Midday gets the distance haze sunset already had
+  (`haze` 0.36): past a few meters, the land and sea melt toward the air's pale blue. The low mist over the water is a
+  little thicker and taller.
+- Ship gate (1 judge): **won**. Judge's gap for the old frame: "water is a flat, oversaturated neon-cyan slab, the
+  loudest color in the frame, which breaks from the hazy palette of the sky and mountains".

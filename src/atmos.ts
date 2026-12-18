@@ -35,7 +35,7 @@ export interface Atmosphere {
   mistTop: number;
   warm: number;
   cloudShadow: number;
-  /** How far the distance melts into the sky's color (0 for none): golden hour's warm haze. */
+  /** How far the distance melts into the air's color (0 for none): aerial perspective, warm at golden hour. */
   haze?: number;
 }
 
@@ -43,7 +43,7 @@ export interface Atmosphere {
 export function atmosphereFor(time: Daytime, rain: number, storm: boolean, lava: boolean, low: boolean): Atmosphere {
   const base: Record<Daytime, Atmosphere> = {
     morning: { mist: 0.38, mistTop: 2.4, warm: 0.12, cloudShadow: 0.18 },
-    day: { mist: 0.14, mistTop: 1.6, warm: 0.06, cloudShadow: 0.22 },
+    day: { mist: 0.2, mistTop: 2.2, warm: 0.1, cloudShadow: 0.22, haze: 0.36 },
     sunset: { mist: 0.24, mistTop: 1.8, warm: 0.28, cloudShadow: 0.12, haze: 0.36 },
     night: { mist: 0.26, mistTop: 2, warm: 0, cloudShadow: 0 },
   };

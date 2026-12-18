@@ -230,7 +230,9 @@ describe("time of day", () => {
 
   it("leaves midday as made and darkens the night without losing it", () => {
     const pal = WORLDS[0].palette;
-    expect(lightFor(pal, "day").palette).toBe(pal);
+    // Midday keeps the world's own colors; only its light warms and its fill takes the sky's blue.
+    const noon = lightFor(pal, "day").palette;
+    expect([noon.skyTop, noon.grassLow, noon.waterShallow]).toEqual([pal.skyTop, pal.grassLow, pal.waterShallow]);
     const night = lightFor(pal, "night");
     const lum = (hex: string) => {
       const n = parseInt(hex.slice(1), 16);
