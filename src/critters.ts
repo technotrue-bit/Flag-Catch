@@ -1519,7 +1519,7 @@ function withFurLength(geo: THREE.BufferGeometry, len: THREE.BufferAttribute): T
 const BALD = new Set([WHITE, PUPIL, BLUSH, "#2a2238"]);
 
 /** Fur shells, past the skin: how many, and how far out the last one sits. */
-const FUR_LAYERS = 8;
+const FUR_LAYERS = 12;
 const FUR_LENGTH = 0.026;
 
 /**
@@ -1533,9 +1533,11 @@ const FUR_LENGTH = 0.026;
  * covers the skin. Roots are darker than tips, which shows most toward the
  * outline, where you look along the tufts; where the coat faces you it lies
  * quiet, a smooth plush base rather than a grain of strands, and a short nap
- * (a muzzle, a paw, a chest) is quieter still. Each tuft's edge is soft
- * (alpha to coverage, on High's multisampled frame) and the outer shells
- * fade, so the fringe on the outline is soft.
+ * (a muzzle, a paw, a chest) is quieter still. The shells are blended over
+ * each other from the skin out, so a tuft's soft edge and its fading tips
+ * melt into what's behind them instead of stepping, and they sit close
+ * enough that a strand on the outline reads as one tapered fiber, not a
+ * dotted line.
  */
 export const furMat = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP });
 furMat.onBeforeCompile = (shader) => {
@@ -1603,8 +1605,9 @@ furMat.onBeforeCompile = (shader) => {
     );
 };
 furMat.customProgramCacheKey = () => "animal-fur-plush";
-// A strand's soft edge and the fading tips become partial coverage of each pixel's samples.
-furMat.alphaToCoverage = true;
+// Blended, shell over shell from the skin out (the order they're merged in): a tuft's soft edge fades
+// smoothly into what's behind it, where a few coverage samples a pixel would step it.
+furMat.transparent = true;
 
 function furCoat(pelt: THREE.BufferGeometry[]): THREE.Mesh | null {
   const skin = mergeGeometries(pelt.map((g) => {
