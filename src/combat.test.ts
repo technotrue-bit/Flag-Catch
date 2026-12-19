@@ -248,8 +248,9 @@ describe("medics", () => {
     let hurtNear = 0;
     let hurtInReach = 0;
     let beamOn = 0;
-    // 32 matches, so the line ups the seeds give (which change whenever a rider is added) even out (Devin's call, PR #69).
-    for (let seed = 1; seed <= 32; seed++) {
+    // 64 matches, so the line ups the seeds give (which change whenever a rider is added) even out (Devin's call, PR #69;
+    // doubled from 32 when any small rule change was enough to swing the result across the line).
+    for (let seed = 1; seed <= 64; seed++) {
       const m = match("capture", "home", 16, seed);
       for (const p of m.players) p.cpu = true;
       for (let i = 0; i < 90 / STEP; i++) {
