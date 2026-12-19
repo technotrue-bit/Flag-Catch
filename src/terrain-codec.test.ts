@@ -8,6 +8,7 @@ import {
   decodeCheckpoint,
   encodeBinarySnap,
   encodeCheckpoint,
+  snapBase,
 } from "./codec";
 import { getTerrainField } from "./field";
 import { NO_INPUT, STEP, createMatch, step } from "./sim";
@@ -121,6 +122,7 @@ describe("Phase 3a: binary delta + 105 m AoI codec on 128v128 Conquest", () => {
     const kfBytes = encodeBinarySnap(host, host.players[guestSeat], peer, 10, true);
     let lastSnap = decodeBinarySnap(kfBytes, null);
     expect(lastSnap).not.toBeNull();
+    peer.ack(lastSnap!.seq);
     applySnap(guest, lastSnap!, lastSnap!, 1);
     expect(guest.controlFlags[1].owner).toBe(0);
     expect(guest.controlFlags[1].progress).toBeCloseTo(0.75, 2);
@@ -144,20 +146,24 @@ describe("Phase 3a: binary delta + 105 m AoI codec on 128v128 Conquest", () => {
       const next = decodeBinarySnap(deltaBytes, lastSnap);
       expect(next).not.toBeNull();
       lastSnap = next;
+      peer.ack(next!.seq);
     }
     const avgSize = sizes.reduce((a, b) => a + b, 0) / sizes.length;
     expect(AOI_RADIUS).toBe(105);
     expect(avgSize).toBeLessThan(1500);
 
-    // 3. Dropped delta triggers null decode -> keyframe request recovers cleanly
+    // 3. A dropped delta costs nothing: the next is built on the snapshot the guest said it holds
     step(host, NO_INPUT, () => NO_INPUT);
     encodeBinarySnap(host, host.players[guestSeat], peer, 30, false); // dropped in flight!
     step(host, NO_INPUT, () => NO_INPUT);
-    const outOfOrder = encodeBinarySnap(host, host.players[guestSeat], peer, 31, false);
-    expect(decodeBinarySnap(outOfOrder, lastSnap)).toBeNull();
+    const after = encodeBinarySnap(host, host.players[guestSeat], peer, 31, false);
+    expect(snapBase(after)).toBe(lastSnap!.seq);
+    expect(decodeBinarySnap(after, lastSnap)).not.toBeNull();
+    // Built on one the guest never got (it can't say which it holds): null, and a keyframe request recovers cleanly.
+    expect(decodeBinarySnap(after, null)).toBeNull();
     peer.requestKeyframe();
     const recovered = encodeBinarySnap(host, host.players[guestSeat], peer, 32, false);
-    const recSnap = decodeBinarySnap(recovered, lastSnap);
+    const recSnap = decodeBinarySnap(recovered, null);
     expect(recSnap).not.toBeNull();
   });
 

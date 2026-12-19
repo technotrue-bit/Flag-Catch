@@ -747,6 +747,8 @@ describe("Part B: Flag Pop v1.0 Update Note", () => {
       const buf = encodeBinarySnap(big, big.players[0], bigPeer, tick, tick === 1);
       prevSnap = decodeBinarySnap(buf, prevSnap);
       expect(prevSnap).not.toBeNull();
+      // The guest says it holds it, so the next delta is built on it.
+      bigPeer.ack(prevSnap!.seq);
       if (tick > 1) {
         deltaSum += buf.byteLength;
         deltaCount++;
