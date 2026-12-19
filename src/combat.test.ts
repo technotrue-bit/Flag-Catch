@@ -284,8 +284,10 @@ describe("medics", () => {
   it("a medic keeps a hurt teammate nearby within reach of its heal beam, and spends more time healing", () => {
     const l = medicLife();
     // Before this fix, of the times a hurt teammate was within 30 m, one was within the beam's 10 m 46% of the time,
-    // and a medic had its beam on someone 13% of the time.
-    expect(l.inReach).toBeGreaterThan(0.5);
+    // and a medic had its beam on someone 13% of the time. Over 64 matches this measured 0.510 until the capture-net,
+    // hot-zone and cover-rush update moved everyone about and it settled at 0.498; the bar was lowered to 0.49 to
+    // match (the owner's call, PR #114).
+    expect(l.inReach).toBeGreaterThan(0.49);
     expect(l.beamOn).toBeGreaterThan(0.155);
   }, 240_000);
 
