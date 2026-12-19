@@ -45,11 +45,17 @@ import { WORLDS } from "./worlds";
 export const AOI_RADIUS = 105;
 const AOI_R2 = AOI_RADIUS * AOI_RADIUS;
 const FIRE_AOI_R2 = (AOI_RADIUS + 20) * (AOI_RADIUS + 20);
-const KEYFRAME_EVERY = 40;
+/**
+ * A whole snapshot at least this often (in snapshots). Deltas are built on a snapshot the guest has said it holds
+ * (PeerDeltaState.ack), so a lost or late one breaks nothing and whole ones are needed only now and then.
+ */
+const KEYFRAME_EVERY = 200;
+/** Snapshots the host remembers per guest to build deltas on (a few seconds at 20 a second). */
+export const DELTA_BASES = 48;
 
 const SNAP_MAGIC = 0x4650; // "FP"
 /** v2: v1.1 bigger maps (5 Conquest points, Horde center base); older peers reject cleanly. */
-const SNAP_VER = 4;
+const SNAP_VER = 5;
 const CKPT_MAGIC = 0x4643; // "FC"
 /** v3: v1.1 bigger maps. A v2 save holds positions on the old islands, so it is refused (fresh match) rather than loaded. */
 const CKPT_VER = 3;
@@ -278,8 +284,62 @@ export class PeerDeltaState {
   lastHfHash = 0;
   lastHpHash = 0;
 
+  /** Newest snapshot this guest says it holds (from its input messages); deltas are built on it. */
+  acked = 0;
+  /** What was sent up to each recent snapshot, to build a delta on any one the guest holds. */
+  private bases = new Map<number, DeltaBase>();
+
   requestKeyframe(): void {
     this.needKeyframe = true;
+  }
+
+  /** The guest holds snapshot `seq` (sent by the host, decoded there). */
+  ack(seq: unknown): void {
+    if (typeof seq === "number" && Number.isInteger(seq) && seq > this.acked && seq <= this.seq) this.acked = seq;
+  }
+
+  /** The snapshot to build the next delta on: the newest the guest holds, else the newest whole one sent (hoping). */
+  baseFor(): number {
+    if (this.acked && this.bases.has(this.acked)) return this.acked;
+    if (this.lastFullSeq > this.acked && this.bases.has(this.lastFullSeq)) return this.lastFullSeq;
+    return 0;
+  }
+
+  /** Puts back what had been sent as of snapshot `seq`. */
+  restore(seq: number): void {
+    const b = this.bases.get(seq);
+    if (!b) return;
+    this.lastP = b.P.slice();
+    this.lastB = b.B.slice();
+    this.lastF = b.F.slice();
+    this.lastS = b.S.slice();
+    this.lastBL = b.BL.slice();
+    this.lastRd = b.Rd.slice();
+    this.lastTwHash = b.tw;
+    this.lastCrHash = b.cr;
+    this.lastHfHash = b.hf;
+    this.lastHpHash = b.hp;
+  }
+
+  /** Remembers what has been sent as of snapshot `seq`. */
+  save(seq: number): void {
+    if (!this.lastP || !this.lastB || !this.lastF || !this.lastS || !this.lastBL || !this.lastRd) return;
+    this.bases.set(seq, {
+      P: this.lastP.slice(),
+      B: this.lastB.slice(),
+      F: this.lastF.slice(),
+      S: this.lastS.slice(),
+      BL: this.lastBL.slice(),
+      Rd: this.lastRd.slice(),
+      tw: this.lastTwHash,
+      cr: this.lastCrHash,
+      hf: this.lastHfHash,
+      hp: this.lastHpHash,
+    });
+    for (const k of this.bases.keys()) {
+      if (k > seq - DELTA_BASES) break;
+      this.bases.delete(k);
+    }
   }
 
   reset(): void {
@@ -297,7 +357,30 @@ export class PeerDeltaState {
     this.lastCrHash = 0;
     this.lastHfHash = 0;
     this.lastHpHash = 0;
+    this.acked = 0;
+    this.bases.clear();
   }
+}
+
+interface DeltaBase {
+  P: Int32Array;
+  B: Int32Array;
+  F: Int32Array;
+  S: Int16Array;
+  BL: Int16Array;
+  Rd: Int16Array;
+  tw: number;
+  cr: number;
+  hf: number;
+  hp: number;
+}
+
+/** The snapshot a binary frame's delta is built on (0 for a whole one), or -1 if it isn't a snapshot frame. */
+export function snapBase(buf: Uint8Array): number {
+  if (buf.byteLength < 12) return -1;
+  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  if (dv.getUint16(0, true) !== SNAP_MAGIC || dv.getUint8(2) !== SNAP_VER) return -1;
+  return dv.getUint32(8, true);
 }
 
 function quantizePlayer(p: Player, out: Int32Array, off: number): void {
@@ -570,8 +653,9 @@ export function encodeBinarySnap(
   forceFull = false,
 ): Uint8Array {
   const n = m.players.length;
-  const prevSeq = state.seq;
   const seq = ++state.seq;
+  // Built on a snapshot the guest holds, so one that goes missing or comes late costs nothing after it.
+  const prevSeq = state.baseFor();
   const keyframe =
     forceFull ||
     state.needKeyframe ||
@@ -579,6 +663,7 @@ export function encodeBinarySnap(
     !state.lastP ||
     state.lastP.length !== n * P_STATE_STRIDE ||
     seq - state.lastFullSeq >= KEYFRAME_EVERY;
+  if (!keyframe) state.restore(prevSeq);
 
   if (keyframe) {
     state.needKeyframe = false;
@@ -686,10 +771,8 @@ export function encodeBinarySnap(
       // Bit 7: the state bits run past 16 (the Tank Turtle's), so a third byte of them follows.
       if (mask & 4 && cur[6] > 0xffff) mask |= 128;
       if (mask !== 0) {
-        // Outer horizon (65-105 m): purely kinematic motion updates at 10 Hz (alternating ticks) unless carrying or state changed.
-        const dist2 = dx * dx + dz * dz;
-        const outerKinOnly = !keyframe && viewer && p.carrying < 0 && dist2 > 65 * 65 && (mask & (4 | 8 | 16 | 32)) === 0;
-        if (outerKinOnly && ((i + seq) & 1) !== 0) continue;
+        // Every changed player in sight goes every time: deltas are built on a snapshot the guest holds, so one left
+        // out here would show where it was back then, a step backwards, rather than where it last was.
         nearIds.push(i);
         nearMasks.push(mask);
         nearRel.push(rdx, rdz);
@@ -1158,6 +1241,20 @@ export function encodeBinarySnap(
     for (let i = 0; i < nLocks; i++) w.u16(Math.round(Math.min(60, st.lockTs[i] ?? 0) * 100));
   }
 
+  // Hot Zone (the golden crate or a doubled flag): always sent while it's warning or live, so guests see it too.
+  const hz = m.hotZone;
+  const hzOn = !!hz && (hz.active || hz.warnT > 0);
+  w.u8(hzOn ? 1 : 0);
+  if (hzOn) {
+    w.u8((hz.active ? 1 : 0) | (hz.kind === "sector" ? 2 : 0));
+    w.u8(Math.round(Math.min(25, Math.max(0, hz.warnT)) * 10));
+    w.u16(Math.round(Math.min(600, Math.max(0, hz.timer)) * 10));
+    w.i16(Math.round(hz.x * 32));
+    w.i16(Math.round(hz.z * 32));
+    w.i16(hz.flagIdx);
+  }
+
+  state.save(seq);
   return w.finish();
 }
 
@@ -1616,6 +1713,17 @@ export function decodeBinarySnap(buf: Uint8Array, prev: Snap | null): Snap | nul
     }
   }
 
+  let hz: number[] | undefined;
+  if (r.left > 0 && r.u8() !== 0) {
+    const bits = r.u8();
+    const warnT = r.u8() / 10;
+    const timer = r.u16() / 10;
+    const hx = r.i16() / 32;
+    const hzz = r.i16() / 32;
+    const flagIdx = r.i16();
+    hz = [bits & 1, (bits >> 1) & 1, warnT, timer, hx, hzz, flagIdx];
+  }
+
   if (r.failed) return null;
 
   return {
@@ -1646,6 +1754,7 @@ export function decodeBinarySnap(buf: Uint8Array, prev: Snap | null): Snap | nul
     hp,
     hb,
     st,
+    hz,
     seq,
     a: ack,
     me,

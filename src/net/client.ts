@@ -11,6 +11,11 @@ import type { Snap } from "./snap";
 export const DELAY = 0.1;
 export const DELAY_RELAYED = 0.3;
 
+/** A snapshot this far (s) behind the host's clock as seen so far counts as behind, not just slow... */
+const LOW_JUMP = 0.25;
+/** ...and this many in a row mean the host's clock really did fall back (a lone late one is only late). */
+const LOW_RUN = 4;
+
 export class SnapBuffer {
   private list: Snap[] = [];
   /** Host match time minus this phone's clock, as best seen so far. */
@@ -23,6 +28,9 @@ export class SnapBuffer {
   delay = DELAY;
   /** This phone's clock when the last snapshot came. */
   heardAt = 0;
+  /** Snapshots in a row that came well behind the host's clock as seen so far, and the least behind of them. */
+  private lowRun = 0;
+  private lowMax = 0;
 
   /** Configures static or jitter-adaptive interpolation bounds from the chosen Responsiveness preset. */
   setProfile(preset: Responsiveness, relayed: boolean): void {
@@ -57,8 +65,21 @@ export class SnapBuffer {
     this.heardAt = now;
     const o = s.t - now;
     // The fastest arrivals say where the host's clock really is; slower ones only nudge it.
-    if (this.offset === null || o > this.offset) this.offset = o;
-    else this.offset += (o - this.offset) * 0.02;
+    if (this.offset === null || o > this.offset) {
+      this.offset = o;
+      this.lowRun = 0;
+    } else if (o < this.offset - LOW_JUMP) {
+      // Several in a row well behind: the host's match stood still a while (its phone locked or the game in the
+      // background), so its clock is that far behind for good. Go to it now rather than freezing everyone for ages.
+      this.lowMax = this.lowRun === 0 ? o : Math.max(this.lowMax, o);
+      if (++this.lowRun >= LOW_RUN) {
+        this.offset = this.lowMax;
+        this.lowRun = 0;
+      }
+    } else {
+      this.lowRun = 0;
+      this.offset += (o - this.offset) * 0.02;
+    }
     const last = this.list[this.list.length - 1];
     if (!last || s.t > last.t) this.list.push(s);
     else if (!this.list.some((x) => x.t === s.t)) {
@@ -99,6 +120,7 @@ export class SnapBuffer {
     this.jitter = 0;
     this.prevNow = null;
     this.prevHostT = null;
+    this.lowRun = 0;
   }
 }
 
