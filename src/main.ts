@@ -2934,6 +2934,11 @@ function syncViews(t: number, dt: number): void {
       const colors = ground <= WATER_Y ? (match.world.liquid === "lava" ? EMBERS : WAKE) : ground < 0.9 ? [P.sand, P.foam] : [P.grassLow, P.sand];
       fx.burst(bx, surf + 0.15, bz, colors, 1, 1.6, 3, 0.24);
     }
+    if (!isHeli(p.def) && !flies(p.def)) {
+      // On the water a rider leaves a wake behind it, as a boat does (see swimWake).
+      if (near && !brokenDown && p.out <= 0 && p.medium === "water" && match.world.liquid !== "lava") swimWake(v, p, at);
+      else v.wakeAt?.fill(NaN);
+    }
     const air = p.y - surf;
     v.ring.scale.setScalar(Math.max(0.4, 1 - air * 0.06));
     // Its soft shadow: just the contact patch if it casts a real one (High, close by).
@@ -3659,7 +3664,7 @@ const JET_REACH = 7;
 const WAKE_STEP = 1.2;
 
 /** Lay the wake behind a flyer low over water: a piece from its last mark to (x, z) once it has moved far enough. */
-function waterWake(v: PlayerView, x: number, z: number, width: number, strength: number): void {
+function waterWake(v: PlayerView, x: number, z: number, width: number, strength: number, fan = false): void {
   // The last mark: x, z, when (the wake's clock), how strong, and how far along the wake (for its streaks).
   const w = (v.wakeAt ??= new Float32Array(5).fill(NaN));
   if (Number.isNaN(w[0])) {
@@ -3677,8 +3682,15 @@ function waterWake(v: PlayerView, x: number, z: number, width: number, strength:
     if (strength > 0.02) w.set([x, z, wakes.time, strength, Math.random() * WAKE_WRAP]);
     return;
   }
-  const along = wakes.stamp(w[0], w[1], w[2], w[3], x, z, WATER_Y, width, strength, w[4]);
+  const along = wakes.stamp(w[0], w[1], w[2], w[3], x, z, WATER_Y, width, strength, w[4], fan);
   w.set([x, z, wakes.time, strength, along]);
+}
+
+/** A rider moving through the water leaves a wake behind it: wider and whiter the faster it goes, none at a crawl. */
+function swimWake(v: PlayerView, p: Match["players"][number], at: { x: number; z: number; h: number }): void {
+  const pace = Math.min(1, Math.abs(p.speed) / Math.max(1, p.def.waterSpeed));
+  const s = Math.max(0, (pace - 0.25) / 0.75);
+  waterWake(v, at.x - Math.sin(at.h) * 0.6, at.z - Math.cos(at.h) * 0.6, 4 + 14 * s, s, true);
 }
 
 /**
