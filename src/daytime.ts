@@ -96,7 +96,7 @@ const GRADES: Record<Exclude<Daytime, "day">, Grade> = {
 };
 
 /** The gold the midday sun leans toward. */
-const MIDDAY_SUN = "#ffd9a0";
+const MIDDAY_SUN = "#ffd391";
 
 /** a toward b by k (0..1), as #rrggbb. */
 export function mixHex(a: string, b: string, k: number): string {
@@ -118,16 +118,17 @@ export interface DayLight {
 
 /**
  * The palette and light strengths for `palette` at `time`. Midday keeps the
- * world's own colors and only warms its light: the sun leans gold and the sky
- * fill takes the sky's own blue, so shade reads cool and sunlit sides warm
- * instead of everything sitting under one neutral white light.
+ * world's own colors and only warms its light: the sun is a pale gold and the
+ * sky fill takes much of the sky's own blue, so shade reads cool blue and
+ * sunlit sides warm instead of everything sitting under one neutral white
+ * light.
  */
 export function lightFor(palette: WorldPalette, time: Daytime): DayLight {
   if (time === "day") {
     return {
-      palette: { ...palette, sun: mixHex(palette.sun, MIDDAY_SUN, 0.45), hemiSky: mixHex(palette.hemiSky, palette.skyTop, 0.35) },
-      sunPower: 1.06,
-      fillPower: 1.04,
+      palette: { ...palette, sun: mixHex(palette.sun, MIDDAY_SUN, 0.65), hemiSky: mixHex(palette.hemiSky, palette.skyTop, 0.55) },
+      sunPower: 1.12,
+      fillPower: 1.1,
     };
   }
   const g = GRADES[time];

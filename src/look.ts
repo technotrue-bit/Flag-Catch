@@ -15,6 +15,7 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
+import { GRADE } from "./atmos";
 import { isPhone } from "./device";
 import type { Graphics } from "./settings";
 
@@ -114,9 +115,10 @@ const GradeShader = {
     tBloom: { value: null as THREE.Texture | null },
     uBloom: { value: 0 },
     uVignette: { value: 0.2 },
-    uSaturation: { value: 1.1 },
+    uSaturation: { value: 1.06 },
     uContrast: { value: 1.05 },
     uWarm: { value: 0.012 },
+    uCool: { value: 0 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -132,6 +134,7 @@ const GradeShader = {
     uniform float uSaturation;
     uniform float uContrast;
     uniform float uWarm;
+    uniform float uCool;
     varying vec2 vUv;
     ${SAFE_LIGHT_GLSL}
     void main() {
@@ -143,8 +146,9 @@ const GradeShader = {
       float l = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
       vec3 col = mix(vec3(l), c.rgb, uSaturation);
       col = (col - 0.5) * uContrast + 0.5;
-      // A touch of sunshine in the light parts, a touch of blue in the shade.
-      col += vec3(uWarm, uWarm * 0.4, -uWarm) * (l - 0.35);
+      // The hour's split tone (see atmos.ts GRADE): its sunlight in the light parts, the sky's blue in the shade.
+      col += uWarm * smoothstep(0.35, 0.95, l) * vec3(1.0, 0.45, -0.6);
+      col += uCool * (1.0 - smoothstep(0.05, 0.45, l)) * vec3(-0.5, -0.1, 0.9);
       vec2 d = vUv - 0.5;
       float v = smoothstep(0.85, 0.2, length(d * vec2(1.15, 1.0)));
       col *= mix(1.0 - uVignette, 1.0, v);
@@ -217,6 +221,8 @@ function foldBloom(bloom: UnrealBloomPass, grade: ShaderPass): void {
   const gradeRender = grade.render.bind(grade);
   grade.render = (renderer, writeBuffer, readBuffer, delta, mask) => {
     u.uBloom.value = bloom.enabled ? 1 : 0;
+    u.uWarm.value = GRADE.warm;
+    u.uCool.value = GRADE.cool;
     gradeRender(renderer, writeBuffer, readBuffer, delta, mask);
   };
 }

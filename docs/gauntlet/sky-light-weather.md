@@ -68,3 +68,51 @@ doesn't drop to Low), HUD hidden, from photo mode. Frames stay out of git; they'
   thickest haze of the day (0.4) and a little more low mist, and its horizon glow toward the sun is stronger.
 - Ship gate (1 judge): **won**. Judge's gap for the old frame: "a flat grey-white wash with no warm dawn light, so the
   frame reads as an overcast midday and the milky fog flattens the mountains into colourless cutouts".
+
+## Round 6: Home Isle at night (wide view): not shipped
+
+- Try 1: a stronger silver-blue moon key over a darker fill and a deeper indigo sky, with less blue tint on the ground.
+  Ship gate (1 judge): **lost**. Judge's gap for the new frame: "lit and graded like daytime, with saturated
+  yellow-green grass, saturated royal-blue water and bright sand that get none of the cool moonlit shift".
+- Try 2: the old brightness with the ground, sand and water shifted harder toward a dim, desaturated blue. It came out
+  nearly identical to the old night, so it was not judged, and night stays as it was.
+
+## Bar gate 2: Home Isle at midday (behind-the-lion play view), main with #109, vs Sky: Children of the Light (village)
+
+- **Lost** (1 judge). Named gap: "a flat, neutral-white sun with dark untinted shadows and almost no cast-shadow shapes
+  on the ground, so the oversaturated lime hillside reads as one even value from the kart to the tree line". The judge
+  asked for a pale-gold sun, ambient and shadow fill tinted toward the sky blue, and a readable light-and-shadow pattern.
+
+## Round 7: Home Isle at midday (wide view)
+
+- Change: midday's sun is a stronger pale gold (65% of the way to `#ffd391`, up from 45% to `#ffd9a0`). Its sky fill
+  takes more of the world's own sky blue (55%, up from 35%), and both are a touch stronger to hold brightness. The
+  drifting cloud shadows are patterned about half as large (`CLOUD_SCALE` 0.032, up from 0.018), so several cross a
+  field at once. At midday they are deeper (0.34) and tinted cool: they take away the warm sun first and leave the
+  sky's blue. High's final grade gets an hourly split tone (`GRADE` in `atmos.ts`): the sun's gold in the light parts
+  and the sky's blue in the shade (day 0.07 / 0.08, morning 0.04 / 0.05, sunset 0.06 / 0.04, night 0 / 0.03, softer
+  in rain). Its saturation eases from 1.1 to 1.06, to calm the lime.
+- Ship gate (1 judge): **won**. Judge's gap for the old frame: "lighting is flat and has no clear sun direction: the
+  tree canopies, pines and grass are single flat tones of saturated green with no warm sunlit tops or cool shadow sides".
+
+## Bar gate 3: Home Isle at midday (play view), with round 7, vs Sky: Children of the Light (village)
+
+- **Lost** (1 judge), but the gap moved from the light to the sky. Named gap: "a flat blue-to-white gradient with one
+  lone clip-art cloud, which leaves the upper third of the frame empty and flat". The judge asked for layered clouds: a
+  large soft cumulus bank low behind the mountains, tinted with the same blue distance haze, and a smaller mid layer
+  scaled for perspective. It also asked for a warm sun glow off to one side and a deeper blue at the top of the sky.
+
+## Round 8: Home Isle at midday (play view)
+
+- Change: the sky dome moves from `world.ts` into `sky.ts` (`buildSkyDome`, same call) and gains:
+  - a deeper blue toward the top;
+  - a broad warm glow over the sun's side of the sky;
+  - a painted mid layer of soft cumulus on a sky plane. They shrink toward the horizon with perspective, are lit from
+    the sun's side, and melt into the haze far off;
+  - a soft cumulus bank low along the horizon, rising over the far mountains: a ragged top, billows inside, lit on top
+    and toward the sun, a little blued by the distance.
+  New `SkyLook.bank` sets how much cloud each hour shows; there's more in rain and little over lava. The 3D cumulus
+  also become a fuller, wider layer: 15 clusters instead of 10, spread out past the island. The water's sky reflection
+  still bakes a plain dome.
+- Ship gate (1 judge): **won**. Judge's gap for the old frame: "a flat, empty cyan gradient with no cloud layers and no
+  warm haze at the horizon, so the whole top third looks like a placeholder skybox".

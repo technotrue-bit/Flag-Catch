@@ -11,7 +11,7 @@ import { ATMO, SUN_DIR, atmosphereFor, setAtmosphere } from "./atmos";
 import { type Splashes, rainSplashes, rainStreaks } from "./rain";
 import { bakeDepth, depthNorm, lavaMaterial, seaMaterial, wetGround } from "./sea";
 import { buildTiles } from "./tiles";
-import { type SkyLook, type Sunbeams, buildClouds, buildSunbeams, skyLookFor } from "./sky";
+import { type Sunbeams, buildClouds, buildSkyDome, buildSunbeams, skyLookFor } from "./sky";
 import { buildBackdrop } from "./backdrop";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { addBulbs, bulbMaterial, bulbsAlike, fuseParts, mergeStatic } from "./merge";
@@ -2446,87 +2446,6 @@ function buildGrass(match: Match, rng: () => number, P: WorldPalette, def: World
       mat.dispose();
     },
   };
-}
-
-/** High graphics: a sky dome with a sun, fading into the fog at the horizon. */
-function buildSkyDome(P: WorldPalette, look: SkyLook = { glow: "#ffffff", glowAmount: 0, night: 0, beams: 0 }): THREE.Mesh {
-  const mat = new THREE.ShaderMaterial({
-    side: THREE.BackSide,
-    depthWrite: false,
-    fog: false,
-    uniforms: {
-      uTop: { value: new THREE.Color(P.skyTop) },
-      uHorizon: { value: new THREE.Color(P.skyHorizon) },
-      uFog: { value: new THREE.Color(P.fog) },
-      uSun: { value: new THREE.Color(P.sun) },
-      uSunDir: { value: SUN_DIR.clone() },
-      uGlow: { value: new THREE.Color(look.glow) },
-      uGlowAmt: { value: look.glowAmount },
-      uNight: { value: look.night },
-      uTime: { value: 0 },
-    },
-    vertexShader: /* glsl */ `
-      varying vec3 vDir;
-      void main() {
-        vDir = position;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        gl_Position.z = gl_Position.w;
-      }`,
-    fragmentShader: /* glsl */ `
-      uniform vec3 uTop;
-      uniform vec3 uHorizon;
-      uniform vec3 uFog;
-      uniform vec3 uSun;
-      uniform vec3 uSunDir;
-      uniform vec3 uGlow;
-      uniform float uGlowAmt;
-      uniform float uNight;
-      uniform float uTime;
-      varying vec3 vDir;
-      void main() {
-        vec3 d = normalize(vDir);
-        // Level with the sea's horizon, which the globe sinks as the camera climbs (see globe.ts).
-        float dipT = 2.0 * sqrt(max(cameraPosition.y - ${WATER_Y.toFixed(2)}, 0.5) * ${BEND.toFixed(6)});
-        float y = d.y + dipT / sqrt(1.0 + dipT * dipT);
-        vec3 col = mix(uHorizon, uTop, pow(smoothstep(0.0, 0.5, y), 0.7));
-        float s = max(dot(d, uSunDir), 0.0);
-        // A warm band low on the horizon, strongest under the sun (morning and sunset most).
-        vec2 hz = normalize(d.xz + 1e-4);
-        float az = max(dot(hz, normalize(uSunDir.xz)), 0.0);
-        float band = exp(-max(y, 0.0) * 7.0) * (0.3 + 0.7 * az * az);
-        col = mix(col, uGlow, clamp(band * uGlowAmt, 0.0, 1.0));
-        // The haze round the sun, brighter low in the sky.
-        col += uSun * pow(s, 8.0) * 0.16 * (1.0 - smoothstep(0.0, 0.7, y)) * (1.0 - uNight);
-        col = mix(uFog, col, smoothstep(-0.02, 0.06, y));
-        if (uNight > 0.5) {
-          // Stars: a few bright points that twinkle, fading toward the horizon.
-          vec3 cell = floor(d * 170.0);
-          float h = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
-          if (h > 0.9935) {
-            vec3 c = normalize(cell + 0.5);
-            float r = length(d - c) * 170.0;
-            float tw = 0.6 + 0.4 * sin(uTime * (2.0 + h * 3.0) + h * 400.0);
-            col += vec3(0.92, 0.95, 1.0) * smoothstep(0.55, 0.0, r) * tw * smoothstep(0.02, 0.3, y);
-          }
-          // The moon: a crisp pale disc with a soft halo.
-          float disc = smoothstep(0.99935, 0.9996, s);
-          float mottle = 0.88 + 0.12 * sin(d.x * 900.0) * sin(d.z * 700.0);
-          col = mix(col, vec3(0.93, 0.95, 1.0) * mottle, disc);
-          col += vec3(0.55, 0.62, 0.85) * pow(s, 60.0) * 0.25;
-        } else {
-          col += uSun * (pow(s, 900.0) * 3.5 + pow(s, 60.0) * 0.35 + pow(s, 6.0) * 0.08);
-        }
-        gl_FragColor = vec4(col, 1.0);
-      }`,
-  });
-  const dome = new THREE.Mesh(new THREE.SphereGeometry(300, 40, 20), mat);
-  dome.frustumCulled = false;
-  // Drawn after the solid scenery, not before: the GPU then skips the sky
-  // wherever land, trees or animals already cover it, instead of shading the
-  // whole screen as sky and painting over most of it. (See-through things
-  // still come after, and blend over it as before.)
-  dome.renderOrder = 5;
-  return dome;
 }
 
 interface RichLiquid {
