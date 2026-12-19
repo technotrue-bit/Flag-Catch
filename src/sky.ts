@@ -1,7 +1,9 @@
 /**
  * The sky's extras by time of day, and the soft sunbeams.
- * - The dome (built in world.ts) takes a glow and a horizon band toward the
- *   sun from `skyLookFor`, and stars and a moon at night.
+ * - The dome (buildSkyDome): a sky that deepens toward the top, a warm glow
+ *   on the sun's side, a soft bank of cumulus low along the horizon, a
+ *   horizon band toward the sun from `skyLookFor`, and stars and a moon at
+ *   night.
  * - Sunbeams: a few faint shafts of light slanting down from the sun across
  *   the island in the morning and at sunset (fainter by day, none in rain or
  *   at night). They're soft glowing shapes, not true light shafts.
@@ -10,9 +12,10 @@
  */
 import * as THREE from "three";
 import { SUN_DIR } from "./atmos";
+import { BEND } from "./globe";
 import type { Daytime } from "./daytime";
 import { mixHex } from "./daytime";
-import { WORLD_HALF_X, WORLD_HALF_Z } from "./terrain";
+import { WATER_Y, WORLD_HALF_X, WORLD_HALF_Z } from "./terrain";
 import type { WeatherState } from "./weather";
 import type { WorldDef, WorldPalette } from "./worlds";
 
@@ -24,20 +27,23 @@ export interface SkyLook {
   night: number;
   /** How bright the sunbeams are (0 for none). */
   beams: number;
+  /** How much of a cloud bank lies low along the horizon (0 for none, more in rain). */
+  bank: number;
 }
 
 export function skyLookFor(time: Daytime, rain: number, lava: boolean): SkyLook {
   const overcast = rain > 0 || lava;
   const base: Record<Daytime, SkyLook> = {
-    morning: { glow: "#ffc49a", glowAmount: 0.6, night: 0, beams: 0.11 },
-    day: { glow: "#fff4dc", glowAmount: 0.12, night: 0, beams: 0.045 },
-    sunset: { glow: "#ffb054", glowAmount: 0.85, night: 0, beams: 0.13 },
-    night: { glow: "#3b4a7a", glowAmount: 0.25, night: 1, beams: 0 },
+    morning: { glow: "#ffc49a", glowAmount: 0.6, night: 0, beams: 0.11, bank: 0.9 },
+    day: { glow: "#fff4dc", glowAmount: 0.12, night: 0, beams: 0.045, bank: 1 },
+    sunset: { glow: "#ffb054", glowAmount: 0.85, night: 0, beams: 0.13, bank: 1 },
+    night: { glow: "#3b4a7a", glowAmount: 0.25, night: 1, beams: 0, bank: 0.6 },
   };
   const k = { ...base[time] };
   if (overcast) {
     k.glowAmount *= 0.4;
     k.beams = 0;
+    k.bank = lava ? 0.45 : k.bank * 1.25;
   }
   return k;
 }
@@ -170,11 +176,12 @@ export function cloudLightFor(P: WorldPalette, time: Daytime, stormy: boolean, l
 export function buildClouds(rng: () => number, def: WorldDef, weather: WeatherState, P: WorldPalette, time: Daytime, high: boolean): Clouds {
   const puffs: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number; speed: number }> = [];
   const stormy = !!(def.storm || def.visualStorm) || weather.rain > 0;
-  const count = Math.min(44, Math.round((stormy ? 14 : 10) + (WORLD_HALF_X * WORLD_HALF_Z) / 2500));
+  const count = Math.min(48, Math.round((stormy ? 16 : 15) + (WORLD_HALF_X * WORLD_HALF_Z) / 2500));
   for (let i = 0; i < count; i++) {
-    const cx = (rng() - 0.5) * 2 * (WORLD_HALF_X + 120);
+    // Out past the island as well as over it, so far ones sit small and low toward the horizon.
+    const cx = (rng() - 0.5) * 2 * (WORLD_HALF_X + 200);
     const base = 36 + rng() * 22;
-    const cz = (rng() - 0.5) * 2 * (WORLD_HALF_Z + 60);
+    const cz = (rng() - 0.5) * 2 * (WORLD_HALF_Z + 140);
     const speed = (0.6 + rng() * 0.9) * (def.storm || def.visualStorm ? 3.8 : 1 + weather.windVisual * 1.4);
     // The tower in the middle, then smaller puffs out to each side, every one standing on the same base.
     const big = 4.2 + rng() * 2.8;
@@ -252,7 +259,7 @@ export function buildClouds(rng: () => number, def: WorldDef, weather: WeatherSt
   const q = new THREE.Quaternion();
   const pos = new THREE.Vector3();
   const scale = new THREE.Vector3();
-  const span = WORLD_HALF_X + 160;
+  const span = WORLD_HALF_X + 240;
   return {
     mesh,
     update(t: number) {
@@ -264,4 +271,159 @@ export function buildClouds(rng: () => number, def: WorldDef, weather: WeatherSt
       mesh.instanceMatrix.needsUpdate = true;
     },
   };
+}
+
+/** The sky as seen from a dome with no glow, bank or night: what reflections (the rich water's sky map) are baked from. */
+const PLAIN_SKY: SkyLook = { glow: "#ffffff", glowAmount: 0, night: 0, beams: 0, bank: 0 };
+
+/**
+ * Normal and High: the sky dome. A pale horizon deepening to a fuller blue at
+ * the top, a broad warm glow on the sun's side and the sun itself, a soft bank
+ * of cumulus low along the horizon behind the far mountains (lit on top and
+ * toward the sun, and blued by the distance like everything that far away),
+ * a band of color on the horizon under the sun, and stars and a moon at
+ * night. It fades into the fog at the horizon, level with the sea's horizon
+ * however high the camera is.
+ */
+export function buildSkyDome(P: WorldPalette, look: SkyLook = PLAIN_SKY): THREE.Mesh {
+  const lit = new THREE.Color(mixHex("#ffffff", P.sun, 0.4));
+  const shade = new THREE.Color(mixHex(P.skyTop, "#9aa2b8", 0.45));
+  if (look.night > 0.5) {
+    lit.lerp(new THREE.Color("#1c2550"), 0.55);
+    shade.lerp(new THREE.Color("#0d1230"), 0.35);
+  }
+  const mat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+    uniforms: {
+      uTop: { value: new THREE.Color(P.skyTop) },
+      uHorizon: { value: new THREE.Color(P.skyHorizon) },
+      uFog: { value: new THREE.Color(P.fog) },
+      uSun: { value: new THREE.Color(P.sun) },
+      uSunDir: { value: SUN_DIR.clone() },
+      uGlow: { value: new THREE.Color(look.glow) },
+      uGlowAmt: { value: look.glowAmount },
+      uNight: { value: look.night },
+      uBank: { value: look.bank },
+      uCloudLit: { value: lit },
+      uCloudShade: { value: shade },
+      uTime: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec3 vDir;
+      void main() {
+        vDir = position;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        gl_Position.z = gl_Position.w;
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uTop;
+      uniform vec3 uHorizon;
+      uniform vec3 uFog;
+      uniform vec3 uSun;
+      uniform vec3 uSunDir;
+      uniform vec3 uGlow;
+      uniform float uGlowAmt;
+      uniform float uNight;
+      uniform float uBank;
+      uniform vec3 uCloudLit;
+      uniform vec3 uCloudShade;
+      uniform float uTime;
+      varying vec3 vDir;
+      float skyHash(vec2 p) {
+        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+      }
+      float skyNoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(skyHash(i), skyHash(i + vec2(1.0, 0.0)), f.x), mix(skyHash(i + vec2(0.0, 1.0)), skyHash(i + vec2(1.0, 1.0)), f.x), f.y);
+      }
+      float skyFbm(vec2 p) {
+        float v = 0.0;
+        float a = 0.5;
+        for (int i = 0; i < 4; i++) {
+          v += a * skyNoise(p);
+          p = p * 2.03 + 17.1;
+          a *= 0.5;
+        }
+        return v;
+      }
+      void main() {
+        vec3 d = normalize(vDir);
+        // Level with the sea's horizon, which the globe sinks as the camera climbs (see globe.ts).
+        float dipT = 2.0 * sqrt(max(cameraPosition.y - ${WATER_Y.toFixed(2)}, 0.5) * ${BEND.toFixed(6)});
+        float y = d.y + dipT / sqrt(1.0 + dipT * dipT);
+        vec3 col = mix(uHorizon, uTop, pow(smoothstep(0.0, 0.5, y), 0.7));
+        // The blue deepens toward the top, so the pale horizon reads as air.
+        col = mix(col, uTop * vec3(0.72, 0.84, 0.98), smoothstep(0.4, 1.0, y) * (1.0 - uNight));
+        float s = max(dot(d, uSunDir), 0.0);
+        // A warm band low on the horizon, strongest under the sun (morning and sunset most).
+        vec2 hz = normalize(d.xz + 1e-4);
+        float az = max(dot(hz, normalize(uSunDir.xz)), 0.0);
+        float band = exp(-max(y, 0.0) * 7.0) * (0.3 + 0.7 * az * az);
+        col = mix(col, uGlow, clamp(band * uGlowAmt, 0.0, 1.0));
+        // A broad warm glow over the sun's side of the sky, and the haze round the sun, brighter low down.
+        col += uSun * (pow(s, 4.0) * 0.1 + pow(s, 16.0) * 0.1) * (1.0 - uNight);
+        col += uSun * pow(s, 8.0) * 0.16 * (1.0 - smoothstep(0.0, 0.7, y)) * (1.0 - uNight);
+        // A layer of soft cumulus overhead, painted on a plane so they shrink toward the horizon, lit from the sun's side.
+        float bankK = min(uBank, 1.0);
+        if (uBank > 0.0 && y > 0.03) {
+          vec2 uv = d.xz / (y + 0.12) * 1.4 + vec2(uTime * 0.004, uTime * 0.0015);
+          float dens = skyFbm(uv * 1.6);
+          float lo = 0.57 - max(uBank - 1.0, 0.0) * 0.4;
+          float cover = smoothstep(lo, lo + 0.15, dens);
+          if (cover > 0.001) {
+            float toSun = skyFbm(uv * 1.6 + normalize(uSunDir.xz) * 0.09);
+            vec3 cloud = mix(uCloudShade, uCloudLit, clamp(0.55 + (dens - toSun) * 4.0, 0.0, 1.0));
+            cloud = mix(cloud, uHorizon, smoothstep(0.45, 0.05, y) * 0.45);
+            col = mix(col, cloud, cover * smoothstep(0.03, 0.14, y) * bankK * 0.92);
+          }
+        }
+        // A bank of soft cumulus low along the horizon, rising over the far mountains: a ragged top, billows inside,
+        // lit on top and toward the sun, a little blued by the distance.
+        if (uBank > 0.0 && y < 0.45) {
+          vec2 around = hz * 3.2;
+          float top = 0.07 + 0.22 * uBank * skyFbm(around * 0.8 + vec2(uTime * 0.002, 0.0));
+          float billow = skyFbm(around * 3.4 + vec2(0.0, y * 20.0));
+          float edge = top + (billow - 0.5) * 0.08;
+          float cover = smoothstep(edge, edge - 0.035, y) * smoothstep(-0.03, 0.02, y);
+          float up = clamp(y / max(edge, 0.02), 0.0, 1.0);
+          float sunSide = pow(az, 2.0);
+          vec3 cloud = mix(uCloudShade, uCloudLit, clamp(0.2 + 0.6 * up + 0.15 * sunSide + 0.35 * (billow - 0.5), 0.0, 1.0));
+          cloud += uCloudLit * smoothstep(0.65, 1.0, up) * sunSide * 0.22;
+          cloud = mix(cloud, uHorizon, 0.22);
+          col = mix(col, cloud, cover * bankK);
+        }
+        col = mix(uFog, col, smoothstep(-0.02, 0.06, y));
+        if (uNight > 0.5) {
+          // Stars: a few bright points that twinkle, fading toward the horizon.
+          vec3 cell = floor(d * 170.0);
+          float h = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+          if (h > 0.9935) {
+            vec3 c = normalize(cell + 0.5);
+            float r = length(d - c) * 170.0;
+            float tw = 0.6 + 0.4 * sin(uTime * (2.0 + h * 3.0) + h * 400.0);
+            col += vec3(0.92, 0.95, 1.0) * smoothstep(0.55, 0.0, r) * tw * smoothstep(0.02, 0.3, y);
+          }
+          // The moon: a crisp pale disc with a soft halo.
+          float disc = smoothstep(0.99935, 0.9996, s);
+          float mottle = 0.88 + 0.12 * sin(d.x * 900.0) * sin(d.z * 700.0);
+          col = mix(col, vec3(0.93, 0.95, 1.0) * mottle, disc);
+          col += vec3(0.55, 0.62, 0.85) * pow(s, 60.0) * 0.25;
+        } else {
+          col += uSun * (pow(s, 900.0) * 3.5 + pow(s, 60.0) * 0.35 + pow(s, 6.0) * 0.08);
+        }
+        gl_FragColor = vec4(col, 1.0);
+      }`,
+  });
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(300, 40, 20), mat);
+  dome.frustumCulled = false;
+  // Drawn after the solid scenery, not before: the GPU then skips the sky
+  // wherever land, trees or animals already cover it, instead of shading the
+  // whole screen as sky and painting over most of it. (See-through things
+  // still come after, and blend over it as before.)
+  dome.renderOrder = 5;
+  return dome;
 }

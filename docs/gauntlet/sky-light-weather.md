@@ -94,3 +94,25 @@ doesn't drop to Low), HUD hidden, from photo mode. Frames stay out of git; they'
   in rain). Its saturation eases from 1.1 to 1.06, to calm the lime.
 - Ship gate (1 judge): **won**. Judge's gap for the old frame: "lighting is flat and has no clear sun direction: the
   tree canopies, pines and grass are single flat tones of saturated green with no warm sunlit tops or cool shadow sides".
+
+## Bar gate 3: Home Isle at midday (play view), with round 7, vs Sky: Children of the Light (village)
+
+- **Lost** (1 judge), but the gap moved from the light to the sky. Named gap: "a flat blue-to-white gradient with one
+  lone clip-art cloud, which leaves the upper third of the frame empty and flat". The judge asked for layered clouds: a
+  large soft cumulus bank low behind the mountains, tinted with the same blue distance haze, and a smaller mid layer
+  scaled for perspective. It also asked for a warm sun glow off to one side and a deeper blue at the top of the sky.
+
+## Round 8: Home Isle at midday (play view)
+
+- Change: the sky dome moves from `world.ts` into `sky.ts` (`buildSkyDome`, same call) and gains:
+  - a deeper blue toward the top;
+  - a broad warm glow over the sun's side of the sky;
+  - a painted mid layer of soft cumulus on a sky plane. They shrink toward the horizon with perspective, are lit from
+    the sun's side, and melt into the haze far off;
+  - a soft cumulus bank low along the horizon, rising over the far mountains: a ragged top, billows inside, lit on top
+    and toward the sun, a little blued by the distance.
+  New `SkyLook.bank` sets how much cloud each hour shows; there's more in rain and little over lava. The 3D cumulus
+  also become a fuller, wider layer: 15 clusters instead of 10, spread out past the island. The water's sky reflection
+  still bakes a plain dome.
+- Ship gate (1 judge): **won**. Judge's gap for the old frame: "a flat, empty cyan gradient with no cloud layers and no
+  warm haze at the horizon, so the whole top third looks like a placeholder skybox".
