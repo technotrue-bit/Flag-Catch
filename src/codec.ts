@@ -31,6 +31,7 @@ import {
   MFN,
   type MeKey,
   PN,
+  STRYKER_PHASES,
   type Snap,
   TWN,
   XN,
@@ -897,7 +898,7 @@ export function encodeBinarySnap(
   w.u16(nearFires.length);
   for (const f of nearFires) {
     w.u32(f.id);
-    w.u16(f.owner);
+    w.i16(f.owner);
     w.u8(
       (f.team & 1) |
         (f.bomb ? 2 : 0) |
@@ -1130,6 +1131,33 @@ export function encodeBinarySnap(
     w.u16(beams[i * 2 + 1]);
   }
 
+  // Cow-Piloted Stryker Juggernaut Boss (global boss state, always sent when active).
+  const st = m.stryker && m.stryker.active ? m.stryker : null;
+  w.u8(st ? 1 : 0);
+  if (st) {
+    const phaseIdx = Math.max(0, STRYKER_PHASES.indexOf(st.phase));
+    const nLocks = Math.min(3, st.lockIds.length);
+    w.u8((st.team & 1) | ((phaseIdx & 7) << 1) | ((nLocks & 3) << 4));
+    w.u8(Math.min(255, st.flips));
+    w.i16(Math.round(st.x * 32));
+    w.i16(Math.round(st.y * 64));
+    w.i16(Math.round(st.z * 32));
+    w.i16(Math.round(st.heading * 1000));
+    w.i16(Math.round(st.speed * 64));
+    w.u16(Math.round(st.hp * 10));
+    w.u16(Math.round(st.maxHp * 10));
+    w.u16(Math.round(Math.min(600, st.phaseT) * 100));
+    w.u8(Math.round(st.outriggerK * 255));
+    w.u8(Math.round(st.launcherK * 255));
+    w.i16(Math.round(st.scanYaw * 1000));
+    w.i16(Math.round(st.mgYaw * 1000));
+    w.i16(Math.round(st.mgPitch * 1000));
+    w.i8(st.goalFlag);
+    w.u8(Math.round(Math.min(2.5, st.hitT) * 100));
+    for (let i = 0; i < nLocks; i++) w.i16(st.lockIds[i]);
+    for (let i = 0; i < nLocks; i++) w.u16(Math.round(Math.min(60, st.lockTs[i] ?? 0) * 100));
+  }
+
   return w.finish();
 }
 
@@ -1344,7 +1372,7 @@ export function decodeBinarySnap(buf: Uint8Array, prev: Snap | null): Snap | nul
   for (let k = 0; k < fireCount; k++) {
     const o = k * XN;
     const id = r.u32();
-    const owner = r.u16();
+    const owner = r.i16();
     const fb = r.u8();
     const fx = r.i16() / 32;
     const fy = r.i16() / 64;
@@ -1558,6 +1586,36 @@ export function decodeBinarySnap(buf: Uint8Array, prev: Snap | null): Snap | nul
     }
   }
 
+  let st: number[] | undefined;
+  if (r.left > 0) {
+    const hasStryker = r.u8() !== 0;
+    if (hasStryker) {
+      const sb = r.u8();
+      const team = sb & 1;
+      const phaseIdx = (sb >> 1) & 7;
+      const nLocks = (sb >> 4) & 3;
+      const flips = r.u8();
+      const sx = r.i16() / 32;
+      const sy = r.i16() / 64;
+      const sz = r.i16() / 32;
+      const heading = r.i16() / 1000;
+      const speed = r.i16() / 64;
+      const stHp = r.u16() / 10;
+      const stMaxHp = r.u16() / 10;
+      const phaseT = r.u16() / 100;
+      const outriggerK = r.u8() / 255;
+      const launcherK = r.u8() / 255;
+      const scanYaw = r.i16() / 1000;
+      const mgYaw = r.i16() / 1000;
+      const mgPitch = r.i16() / 1000;
+      const goalFlag = r.i8();
+      const hitT = r.u8() / 100;
+      st = [team, flips, sx, sy, sz, heading, speed, stHp, stMaxHp, phaseIdx, phaseT, outriggerK, launcherK, scanYaw, mgYaw, mgPitch, goalFlag, hitT, nLocks];
+      for (let i = 0; i < nLocks; i++) st.push(r.i16());
+      for (let i = 0; i < nLocks; i++) st.push(r.u16() / 100);
+    }
+  }
+
   if (r.failed) return null;
 
   return {
@@ -1587,6 +1645,7 @@ export function decodeBinarySnap(buf: Uint8Array, prev: Snap | null): Snap | nul
     hf,
     hp,
     hb,
+    st,
     seq,
     a: ack,
     me,

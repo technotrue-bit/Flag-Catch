@@ -5,7 +5,9 @@
  * bottom of the minimap purely in UI/camera space.
  */
 import { ANIMAL_IDS, isMedicAnimal } from "../animals";
-import { ITEMS, type ItemKind, type Match, type Player, type Team, setAnimal, wrapAngle } from "../sim";
+import { ITEMS, type ItemKind, type Match, type Player, type StrykerPhase, type Team, setAnimal, wrapAngle } from "../sim";
+
+export const STRYKER_PHASES: readonly StrykerPhase[] = ["moving", "deploying", "scanning", "firing", "packing", "flipping"];
 
 export const ITEM_IDS = Object.keys(ITEMS) as ItemKind[];
 
@@ -73,6 +75,8 @@ export interface Snap {
   hp?: number[];
   /** Active Axolotl heal beams: [healerId, targetId] pairs. */
   hb?: number[];
+  /** Cow-Piloted Stryker Juggernaut Boss state array. */
+  st?: number[];
   /** Binary delta sequence id (set by binary codec). */
   seq?: number;
   /** Last input sequence acknowledged by the host for this recipient. */
@@ -226,6 +230,35 @@ export function encodeSnap(m: Match): Snap {
     if (p.healTarget >= 0 && p.out <= 0) hb.push(p.id, p.healTarget);
   }
   if (hb.length) snap.hb = hb;
+  if (m.stryker && m.stryker.active) {
+    const s = m.stryker;
+    const phaseIdx = Math.max(0, STRYKER_PHASES.indexOf(s.phase));
+    const nLocks = Math.min(3, s.lockIds.length);
+    const stArr = [
+      s.team,
+      s.flips,
+      r2(s.x),
+      r2(s.y),
+      r2(s.z),
+      r3(s.heading),
+      r2(s.speed),
+      r1(s.hp),
+      r1(s.maxHp),
+      phaseIdx,
+      r2(s.phaseT),
+      r3(s.outriggerK),
+      r3(s.launcherK),
+      r3(s.scanYaw),
+      r3(s.mgYaw),
+      r3(s.mgPitch),
+      s.goalFlag,
+      r2(s.hitT),
+      nLocks,
+    ];
+    for (let i = 0; i < nLocks; i++) stArr.push(s.lockIds[i]);
+    for (let i = 0; i < nLocks; i++) stArr.push(r2(s.lockTs[i] ?? 0));
+    snap.st = stArr;
+  }
   return snap;
 }
 
@@ -604,6 +637,79 @@ export function applySnap(local: Match, a: Snap, b: Snap, k: number, skip = -1):
       const tid = b.hb[o + 1];
       if (hid >= 0 && hid < n && hid !== skip) local.players[hid].healTarget = tid;
     }
+  }
+  // Cow-Piloted Stryker Juggernaut Boss (interpolate position, heading, outriggers, launchers, & turret).
+  if (b.st && b.st.length >= 19) {
+    const B = b.st;
+    const A = a.st && a.st.length >= 19 ? a.st : B;
+    const far = Math.abs(A[2] - B[2]) + Math.abs(A[4] - B[4]) > 8;
+    const kk = far ? 1 : k;
+    const nLocks = Math.max(0, Math.min(3, B[18] | 0));
+    const lockIds: number[] = [];
+    const lockTs: number[] = [];
+    for (let i = 0; i < nLocks && 19 + nLocks + i < B.length; i++) {
+      lockIds.push(B[19 + i]);
+      lockTs.push(B[19 + nLocks + i]);
+    }
+    const phase = STRYKER_PHASES[B[9]] ?? "moving";
+    if (!local.stryker) {
+      local.stryker = {
+        active: true,
+        team: (B[0] ? 1 : 0) as Team,
+        flips: B[1],
+        x: lerp(A[2], B[2], kk),
+        y: lerp(A[3], B[3], kk),
+        z: lerp(A[4], B[4], kk),
+        heading: lerpAngle(A[5], B[5], kk),
+        speed: lerp(A[6], B[6], kk),
+        hp: B[7],
+        maxHp: B[8],
+        phase,
+        phaseT: B[10],
+        outriggerK: lerp(A[11], B[11], kk),
+        launcherK: lerp(A[12], B[12], kk),
+        scanYaw: lerpAngle(A[13], B[13], kk),
+        mgYaw: lerpAngle(A[14], B[14], kk),
+        mgPitch: lerp(A[15], B[15], kk),
+        mgCd: 0,
+        salvoCd: 0,
+        lockIds,
+        lockTs,
+        fireQueue: [],
+        fireGapT: 0,
+        goalFlag: B[16],
+        hitT: B[17],
+        noEnemyT: 0,
+        stuckT: 0,
+        lastX: B[2],
+        lastZ: B[4],
+      };
+    } else {
+      const s = local.stryker;
+      s.active = true;
+      s.team = (B[0] ? 1 : 0) as Team;
+      s.flips = B[1];
+      s.x = lerp(A[2], B[2], kk);
+      s.y = lerp(A[3], B[3], kk);
+      s.z = lerp(A[4], B[4], kk);
+      s.heading = lerpAngle(A[5], B[5], kk);
+      s.speed = lerp(A[6], B[6], kk);
+      s.hp = B[7];
+      s.maxHp = B[8];
+      s.phase = phase;
+      s.phaseT = B[10];
+      s.outriggerK = lerp(A[11], B[11], kk);
+      s.launcherK = lerp(A[12], B[12], kk);
+      s.scanYaw = lerpAngle(A[13], B[13], kk);
+      s.mgYaw = lerpAngle(A[14], B[14], kk);
+      s.mgPitch = lerp(A[15], B[15], kk);
+      s.goalFlag = B[16];
+      s.hitT = B[17];
+      s.lockIds = lockIds;
+      s.lockTs = lockTs;
+    }
+  } else {
+    local.stryker = null;
   }
 
   local.time = lerp(a.t, b.t, k);

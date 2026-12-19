@@ -512,6 +512,31 @@ export const tune = {
   towerHp: 2,
   craterRadius: 2.6,
   craterItemChance: 0.48,
+  /**
+   * Cow-Piloted Stryker Juggernaut Boss (Conquest winning team & Horde boss waves):
+   * 50 hearts, ~5% slower than normal drivers (~14.5 m/s avg -> 13.8 m/s), stops on spotting enemies to deploy
+   * hydraulic outriggers & dorsal missile launchers, scans & locks up to 3 enemies for 5s before firing tracking
+   * missiles, plus a rapid close-range coaxial machine gun. Defeating all 50 hearts flips it to escort your team.
+   */
+  strykerMaxHp: 50,
+  strykerSpeed: 13.8,
+  strykerTurnRate: 1.55,
+  strykerRadius: 2.9,
+  strykerSightRange: 48,
+  strykerKeepRange: 54,
+  strykerDeployTime: 1.1,
+  strykerPackTime: 0.9,
+  strykerLockTime: 5.0,
+  strykerMaxLocks: 3,
+  strykerMissileSpeed: 28,
+  strykerMissileTurn: 3.1,
+  strykerMissileLife: 3.8,
+  strykerSalvoCd: 3.0,
+  strykerMgRange: 20,
+  strykerMgRate: 8,
+  strykerMgSpeed: 54,
+  strykerMgDamage: 0.5,
+  strykerFlipTime: 2.2,
 };
 
 /**
@@ -1255,8 +1280,60 @@ export type SimEvent =
   | { kind: "hotZoneStart"; x: number; z: number; kindTag: "crate" | "sector"; flagIdx: number; name?: string }
   | { kind: "hotZoneClaim"; x: number; y: number; z: number; player: number; team: Team; kindTag: "crate" | "sector"; item?: ItemKind | null }
   | { kind: "clutch"; tag: "intercept" | "save" | "comeback"; x: number; y: number; z: number; player: number; team: Team }
+  | { kind: "strykerSpawn"; x: number; y: number; z: number; team: Team }
+  | { kind: "strykerDeploy"; x: number; y: number; z: number; team: Team; up: boolean }
+  | { kind: "strykerSalvo"; x: number; y: number; z: number; team: Team; n: number }
+  | { kind: "strykerMg"; x: number; y: number; z: number; team: Team }
+  | { kind: "strykerHit"; x: number; y: number; z: number; hp: number; dmg: number; by: number }
+  | { kind: "strykerFlip"; x: number; y: number; z: number; team: Team; by: number; flips: number }
   | { kind: "overtime" }
   | { kind: "end"; winner: Team | -1 };
+
+export type StrykerPhase = "moving" | "deploying" | "scanning" | "firing" | "packing" | "flipping";
+
+/** Cow-Piloted Stryker Juggernaut armored boss vehicle. */
+export interface StrykerState {
+  active: boolean;
+  team: Team;
+  /** How many times the Stryker has been defeated and flipped teams. */
+  flips: number;
+  x: number;
+  y: number;
+  z: number;
+  heading: number;
+  speed: number;
+  hp: number;
+  maxHp: number;
+  phase: StrykerPhase;
+  phaseT: number;
+  /** 0 = stowed, 1 = hydraulic outriggers planted on the ground. */
+  outriggerK: number;
+  /** 0 = recessed in roof bay, 1 = dorsal missile launcher pod deployed & elevated. */
+  launcherK: number;
+  /** World yaw of the scanning missile pod / radar sweep. */
+  scanYaw: number;
+  /** World yaw & pitch of the close-range coaxial machine gun turret. */
+  mgYaw: number;
+  mgPitch: number;
+  mgCd: number;
+  salvoCd: number;
+  /** Up to 3 enemies currently being scanned/locked onto. */
+  lockIds: number[];
+  /** Lock progress (seconds, 0..strykerLockTime) parallel to lockIds. */
+  lockTs: number[];
+  /** Queued target player IDs receiving staggered homing missiles during "firing". */
+  fireQueue: number[];
+  fireGapT: number;
+  /** Target Conquest controlFlag id (-1 when roaming or in Horde). */
+  goalFlag: number;
+  /** Recent hit flash timer (seconds). */
+  hitT: number;
+  /** Time with no enemies in keep range before packing up. */
+  noEnemyT: number;
+  stuckT: number;
+  lastX: number;
+  lastZ: number;
+}
 
 /** Mid-match Hot-Zone Supply Drop (Capture Golden Crate or Conquest 2x Hot-Zone sector). */
 export interface HotZoneState {
@@ -1409,6 +1486,8 @@ export interface Match {
   hotZone: HotZoneState;
   /** Horde wave state (only in Horde mode). */
   horde: HordeState | null;
+  /** Cow-Piloted Stryker Juggernaut Boss (Conquest winning team / Horde boss waves). */
+  stryker: StrykerState | null;
   /** Current kill leader wearing the floating 3D crown (-1 for none). */
   crownHolder: number;
   /** True while an enemy homing missile is locked onto player 0. */
@@ -1785,6 +1864,7 @@ export function createMatch(opts: MatchOptions): Match {
       flagIdx: -1,
     },
     horde,
+    stryker: null,
     crownHolder: initialCrown,
     missileLock: false,
     smokes: [],
@@ -2483,6 +2563,9 @@ export function step(m: Match, human: Input, others?: (p: Player) => Input): voi
   if (m.mode === "horde") {
     stepHorde(m);
   }
+  if (m.mode === "conquest" || m.mode === "horde" || m.stryker) {
+    stepStryker(m);
+  }
   updateMissileLock(m);
 
   if (m.mode === "hoard") {
@@ -2543,6 +2626,19 @@ export function updateMissileLock(m: Match): void {
       if (o.lockTarget !== lid || o.lockT <= 0 || o.team === me.team || o.out > 0) continue;
       const dx = o.x - me.x;
       const dz = o.z - me.z;
+      const d = Math.hypot(dx, dz);
+      if (d < closestD) {
+        closestD = d;
+        lockAngle = Math.atan2(dx, dz);
+      }
+    }
+  }
+  // A hostile Stryker scanning & locking onto the local player triggers the lock-on warning too.
+  if (m.stryker && m.stryker.active && m.stryker.team !== me.team && m.stryker.phase !== "flipping") {
+    const idx = m.stryker.lockIds.indexOf(lid);
+    if (idx >= 0 && (m.stryker.lockTs[idx] ?? 0) > 0) {
+      const dx = m.stryker.x - me.x;
+      const dz = m.stryker.z - me.z;
       const d = Math.hypot(dx, dz);
       if (d < closestD) {
         closestD = d;
@@ -2783,6 +2879,19 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
         nx = b.x + (bx / d) * rad;
         nz = b.z + (bz / d) * rad;
       }
+    }
+  }
+  // Soft chassis collision with the Cow-Piloted Stryker armored hull.
+  if (!flies(p.def) && m.stryker && m.stryker.active) {
+    const s = m.stryker;
+    const rad = tune.strykerRadius + 0.9;
+    const sx = nx - s.x;
+    const sz = nz - s.z;
+    const d2 = sx * sx + sz * sz;
+    if (d2 < rad * rad && d2 > 1e-4 && Math.abs(p.y - s.y) < 3.6) {
+      const d = Math.sqrt(d2);
+      nx = s.x + (sx / d) * rad;
+      nz = s.z + (sz / d) * rad;
     }
   }
   p.x = nx;
@@ -4258,7 +4367,7 @@ function stepJetMissile(m: Match, f: Firecracker): boolean {
     const uz = f.vz / speed;
     const cos = clamp((ux * dx + uy * dy + uz * dz) / d, -1, 1);
     const ang = Math.acos(cos);
-    const turn = tune.jetMissileTurn * STEP;
+    const turn = (f.owner === -1 ? tune.strykerMissileTurn : tune.jetMissileTurn) * STEP;
     if (ang <= turn) {
       f.vx = (dx / d) * speed;
       f.vy = (dy / d) * speed;
@@ -4293,6 +4402,15 @@ function stepJetMissile(m: Match, f: Firecracker): boolean {
     jetBlast(m, f, f.x, f.y, f.z);
     return false;
   }
+  if (m.stryker && m.stryker.active && m.stryker.team !== f.team) {
+    const sdx = m.stryker.x - f.x;
+    const sdz = m.stryker.z - f.z;
+    const r = tune.strykerRadius + 0.6;
+    if (sdx * sdx + sdz * sdz < r * r && f.y >= m.stryker.y - 0.5 && f.y <= m.stryker.y + 4.3) {
+      jetBlast(m, f, f.x, f.y, f.z);
+      return false;
+    }
+  }
   for (const o of queryPlayers(m, f.x, f.z, 3)) {
     if (o.team === f.team || o.out > 0 || o.diving) continue;
     const dx = o.x - f.x;
@@ -4321,6 +4439,7 @@ function jetBlast(m: Match, f: Firecracker, x: number, y: number, z: number): vo
   hitHealFlag(m, x, z, f.team, r);
   damageBuildingsAt(m, x, z, r + 1, 3);
   damageTowersAt(m, x, z, r, f.team, 2);
+  damageStrykerAt(m, x, z, r, f.team, 2, f.owner);
 }
 
 /** Lava stings: one hit, and a hop back toward the nearest dry ground. */
@@ -4504,6 +4623,7 @@ function doMammothBash(m: Match, p: Player): void {
   hitHealFlag(m, bx, bz, p.team, tune.bashRange);
   damageBuildingsAt(m, bx, bz, tune.bashRange + 1, 2);
   damageTowersAt(m, bx, bz, tune.bashRange, p.team, 2);
+  damageStrykerAt(m, bx, bz, tune.bashRange, p.team, tune.bashDamage, p.id);
 }
 
 /** Where the Mammoth's grenade launcher would drop a grenade now: on the nearest rival ahead in range, else out front. */
@@ -4666,6 +4786,7 @@ function doLionShotgun(m: Match, p: Player): void {
   hitHealFlag(m, p.x + fx * 8, p.z + fz * 8, p.team, 9);
   damageBuildingsAt(m, p.x + fx * 8, p.z + fz * 8, 9, 1);
   damageTowersAt(m, p.x + fx * 8, p.z + fz * 8, 9, p.team, 1);
+  damageStrykerAt(m, p.x + fx * 8, p.z + fz * 8, 9, p.team, 1.5, p.id);
 }
 
 /** Lion Roar (v1.0): 30s cd, stuns nearby enemies for 3s, buffs teammates + Lion with 1.5x attack for 2s; never stuns teammates. */
@@ -4898,10 +5019,11 @@ function stepFires(m: Match): void {
       f.vx *= k;
       f.vz *= k;
     }
-    // Check building, rocket tower, healing flag, & orbiting mini-fish impact first
+    // Check building, rocket tower, healing flag, Stryker hull, & orbiting mini-fish impact first
     if (
       hitBuilding(m, f.x, f.z, f.y, missile ? 2 : 1) ||
       hitTower(m, f.x, f.z, f.team, 1) ||
+      hitStryker(m, f.x, f.z, f.y, f.team, f.damage ?? (missile ? 2 : 1), f.owner) ||
       hitHealFlag(m, f.x, f.z, f.team, tune.hitRadius) ||
       hitMiniFish(m, f.x, f.y, f.z, f.team, tune.hitRadius + 0.6, f.damage ?? 1)
     ) {
@@ -5034,6 +5156,7 @@ function explode(m: Match, f: Firecracker, surf: number): void {
     hitHealFlag(m, f.x, f.z, f.team, r);
     damageBuildingsAt(m, f.x, f.z, r + 1.5, 2);
     damageTowersAt(m, f.x, f.z, r + 0.5, f.team, 2);
+    damageStrykerAt(m, f.x, f.z, r + 0.5, f.team, tune.grenadeCoreDamage, f.owner);
     return;
   }
   m.events.push({ kind: "boom", x: f.x, y: surf, z: f.z, player: f.owner });
@@ -5049,6 +5172,7 @@ function explode(m: Match, f: Firecracker, surf: number): void {
   hitHealFlag(m, f.x, f.z, f.team, tune.bombRadius);
   damageBuildingsAt(m, f.x, f.z, tune.bombRadius + 2, 3);
   damageTowersAt(m, f.x, f.z, tune.bombRadius + 1, f.team, 2);
+  damageStrykerAt(m, f.x, f.z, tune.bombRadius + 1, f.team, 2.5, f.owner);
 }
 
 /** Locked-on confetti or capture net bends toward its target's chest, enough to follow a dodge or slope but not turn round. */
@@ -5175,6 +5299,7 @@ function stingAny(m: Match, f: Firecracker): boolean {
   if (
     hitBuilding(m, f.x, f.z, f.y, 0.5) ||
     hitTower(m, f.x, f.z, f.team, 0.5) ||
+    hitStryker(m, f.x, f.z, f.y, f.team, f.damage && f.damage > 0 ? f.damage : 0.35, f.owner) ||
     hitHealFlag(m, f.x, f.z, f.team, tune.confettiReach) ||
     hitMiniFish(m, f.x, f.y, f.z, f.team, tune.confettiReach + 0.5, f.damage ?? 0.5)
   ) {
@@ -6269,6 +6394,15 @@ function stepConquest(m: Match): void {
         else c1++;
       }
     }
+    // An active Cow-Piloted Stryker counts as 2 units inside a Conquest capture ring!
+    if (m.stryker && m.stryker.active && m.stryker.phase !== "flipping") {
+      const sdx = m.stryker.x - cf.x;
+      const sdz = m.stryker.z - cf.z;
+      if (sdx * sdx + sdz * sdz <= capR2) {
+        if (m.stryker.team === 0) c0 += 2;
+        else c1 += 2;
+      }
+    }
     cf.capCount = [c0, c1];
     cf.contested = c0 > 0 && c1 > 0;
     const diff = c0 - c1;
@@ -6509,6 +6643,501 @@ function stepHorde(m: Match): void {
   }
 }
 
+/** Find a clean dry spawn spot for the Cow-Piloted Stryker near a reference point. */
+function strykerSpawnSpot(m: Match, team: Team, custom?: [number, number]): [number, number] {
+  if (custom) return custom;
+  if (m.mode === "horde") {
+    const flag = m.flags[0];
+    const cx = flag && flag.state === "home" ? flag.x : m.bases[0].x;
+    const cz = flag && flag.state === "home" ? flag.z : m.bases[0].z;
+    return hordeRingSpot(m, cx, cz);
+  }
+  const base = m.bases[team] ?? m.bases[0];
+  const dirZ = team === 0 ? -1 : 1;
+  for (let dist = 12; dist <= 34; dist += 4) {
+    for (const offX of [0, 8, -8, 16, -16]) {
+      const tx = clamp(base.x + offX, 8 - WORLD_HALF_X, WORLD_HALF_X - 8);
+      const tz = clamp(base.z + dirZ * dist, 8 - WORLD_HALF_Z, WORLD_HALF_Z - 8);
+      if (!m.field.isWater(tx, tz)) return [tx, tz];
+    }
+  }
+  return [clamp(base.x, 8 - WORLD_HALF_X, WORLD_HALF_X - 8), clamp(base.z + dirZ * 12, 8 - WORLD_HALF_Z, WORLD_HALF_Z - 8)];
+}
+
+/** Spawn the Cow-Piloted Stryker Juggernaut Boss for `team`. */
+export function spawnStryker(m: Match, team: Team, customSpot?: [number, number]): StrykerState {
+  const [sx, sz] = strykerSpawnSpot(m, team, customSpot);
+  const sy = m.field.surfaceAt(sx, sz);
+  const heading = Math.atan2(-sx, -sz);
+  const st: StrykerState = {
+    active: true,
+    team,
+    flips: 0,
+    x: sx,
+    y: sy,
+    z: sz,
+    heading,
+    speed: 0,
+    hp: tune.strykerMaxHp,
+    maxHp: tune.strykerMaxHp,
+    phase: "moving",
+    phaseT: 0,
+    outriggerK: 0,
+    launcherK: 0,
+    scanYaw: heading,
+    mgYaw: heading,
+    mgPitch: 0,
+    mgCd: 0.25,
+    salvoCd: 0,
+    lockIds: [],
+    lockTs: [],
+    fireQueue: [],
+    fireGapT: 0,
+    goalFlag: -1,
+    hitT: 0,
+    noEnemyT: 0,
+    stuckT: 0,
+    lastX: sx,
+    lastZ: sz,
+  };
+  m.stryker = st;
+  m.events.push({ kind: "strykerSpawn", x: sx, y: sy + 2, z: sz, team });
+  return st;
+}
+
+/** Pick the next objective point for the Stryker to roll toward (pushing enemy Conquest flags or Horde objective). */
+function strykerGoal(m: Match, s: StrykerState): [number, number, number] {
+  if (m.mode === "conquest" && m.controlFlags.length > 0) {
+    let bestCf: ControlFlag | undefined;
+    let bestScore = Infinity;
+    for (const cf of m.controlFlags) {
+      if (cf.owner === s.team && !cf.contested) continue;
+      const d = Math.hypot(cf.x - s.x, cf.z - s.z);
+      // Prefer contested or enemy-owned flags, then nearest neutral flag.
+      const weight = cf.contested ? 0.72 : cf.owner !== -1 ? 0.85 : 1.0;
+      const score = d * weight;
+      if (score < bestScore) {
+        bestScore = score;
+        bestCf = cf;
+      }
+    }
+    if (!bestCf) {
+      // All flags owned: patrol center flag or push toward enemy home flag.
+      bestCf = m.controlFlags[s.team === 0 ? 2 : 0] ?? m.controlFlags[1] ?? m.controlFlags[0];
+    }
+    return [bestCf.x, bestCf.z, bestCf.id];
+  }
+  // Horde or other modes: Team 1 pushes defended flag, Team 0 hunts nearest enemy / guards flag.
+  if (s.team === 1 && m.flags.length > 0) {
+    const fl = m.flags[0];
+    return [fl.x, fl.z, -1];
+  }
+  let nearFoe: Player | undefined;
+  let nearD = Infinity;
+  for (const p of m.players) {
+    if (p.team === s.team || p.out > 0 || p.diving) continue;
+    const d = Math.hypot(p.x - s.x, p.z - s.z);
+    if (d < nearD) {
+      nearD = d;
+      nearFoe = p;
+    }
+  }
+  if (nearFoe) return [nearFoe.x, nearFoe.z, -1];
+  const center = m.bases[0];
+  return [center ? center.x : 0, center ? center.z : 0, -1];
+}
+
+/** Apply damage to the Stryker; defeating all 50 hearts flips it to the opposing team to escort them! */
+function applyStrykerDamage(m: Match, s: StrykerState, dmg: number, byPlayer: number): void {
+  if (!s.active || s.phase === "flipping" || dmg <= 0) return;
+  s.hp = Math.max(0, Math.round((s.hp - dmg) * 10) / 10);
+  s.hitT = 0.16;
+  m.events.push({ kind: "strykerHit", x: s.x, y: s.y + 2.1, z: s.z, hp: s.hp, dmg, by: byPlayer });
+  if (s.hp <= 0) {
+    const newTeam: Team = s.team === 0 ? 1 : 0;
+    s.team = newTeam;
+    s.flips++;
+    s.hp = s.maxHp;
+    s.phase = "flipping";
+    s.phaseT = 0;
+    s.speed = 0;
+    s.lockIds.length = 0;
+    s.lockTs.length = 0;
+    s.fireQueue.length = 0;
+    s.fireGapT = 0;
+    s.salvoCd = 1.5;
+    s.noEnemyT = 0;
+    const killer = byPlayer >= 0 ? m.players[byPlayer] : undefined;
+    if (killer && killer.team === newTeam) {
+      killer.score += 50;
+      bumpCombo(killer);
+    }
+    m.spatial.forEachNear(m.players, s.x, s.z, 26, (ally) => {
+      if (ally.team === newTeam && ally.out <= 0 && ally.id !== byPlayer) {
+        ally.score += 15;
+      }
+    });
+    m.events.push({ kind: "strykerFlip", x: s.x, y: s.y + 2.2, z: s.z, team: newTeam, by: byPlayer, flips: s.flips });
+  }
+}
+
+export function hitStryker(m: Match, x: number, z: number, y: number, byTeam: Team, dmg: number, byPlayer = -1): boolean {
+  const s = m.stryker;
+  if (!s || !s.active || s.team === byTeam) return false;
+  const r = tune.strykerRadius + 0.65;
+  const dx = x - s.x;
+  const dz = z - s.z;
+  if (dx * dx + dz * dz > r * r || y < s.y - 0.6 || y > s.y + 4.3) return false;
+  applyStrykerDamage(m, s, dmg, byPlayer);
+  return true;
+}
+
+export function damageStrykerAt(m: Match, x: number, z: number, r: number, byTeam: Team | -1, dmg: number, byPlayer = -1): void {
+  const s = m.stryker;
+  if (!s || !s.active || (byTeam !== -1 && s.team === byTeam)) return;
+  const reach = r + tune.strykerRadius;
+  const dx = x - s.x;
+  const dz = z - s.z;
+  if (dx * dx + dz * dz <= reach * reach) {
+    applyStrykerDamage(m, s, dmg, byPlayer);
+  }
+}
+
+/** Check if a player is a valid target for the Stryker's lock-on scanner. */
+function strykerCanSee(m: Match, s: StrykerState, p: Player | undefined, range: number): p is Player {
+  if (!p || p.team === s.team || p.out > 0 || p.diving || inSmoke(m, p)) return false;
+  const dx = p.x - s.x;
+  const dz = p.z - s.z;
+  return dx * dx + dz * dz <= range * range;
+}
+
+/** Fire one tracking homing missile from the Stryker's elevated dorsal launcher pod. */
+function fireStrykerMissile(m: Match, s: StrykerState, targetId: number, tubeIdx: number): void {
+  const t = m.players[targetId];
+  const validTarget = strykerCanSee(m, s, t, tune.strykerKeepRange + 14) ? t : undefined;
+  const yaw = validTarget ? Math.atan2(validTarget.x - s.x, validTarget.z - s.z) : s.scanYaw;
+  const side = (tubeIdx - 1) * 0.65;
+  const sx = s.x + Math.cos(yaw) * side + Math.sin(yaw) * 0.35;
+  const sz = s.z - Math.sin(yaw) * side + Math.cos(yaw) * 0.35;
+  const sy = s.y + 3.15;
+  const sp = tune.strykerMissileSpeed;
+  // Launch upward-and-toward target so the salvo arcs cleanly out of the roof pod before diving onto locked foes.
+  const vx = Math.sin(yaw) * sp * 0.78;
+  const vy = sp * 0.62;
+  const vz = Math.cos(yaw) * sp * 0.78;
+  m.fires.push({
+    id: m.nextFireId++,
+    owner: -1,
+    team: s.team,
+    x: sx,
+    y: sy,
+    z: sz,
+    vx,
+    vy,
+    vz,
+    skidding: false,
+    life: tune.strykerMissileLife,
+    bomb: false,
+    confetti: false,
+    homing: validTarget ? validTarget.id : -2,
+    style: "jetmissile",
+    salvo: true,
+  });
+}
+
+/** Step the Cow-Piloted Stryker Juggernaut Boss: spawn trigger, movement, siege deploy, 5s 3-target lock, tracking missiles, & close MG. */
+function stepStryker(m: Match): void {
+  // Spawn trigger: Conquest winning team gets the Juggernaut once they take a clear lead.
+  if (!m.stryker) {
+    if (m.mode === "conquest") {
+      const lead = m.points[0] - m.points[1];
+      const absLead = Math.abs(lead);
+      const leader: Team | -1 = lead > 0 ? 0 : lead < 0 ? 1 : -1;
+      if (m.time >= 20 && leader !== -1 && (absLead >= 12 || m.points[leader] >= 45)) {
+        spawnStryker(m, leader);
+      }
+    } else if (m.mode === "horde" && m.horde && m.horde.breakT <= 0) {
+      const bossWave = m.horde.maxWaves < 3 ? m.horde.maxWaves : 3;
+      if (m.horde.wave >= bossWave) {
+        spawnStryker(m, 1);
+      }
+    }
+    return;
+  }
+
+  const s = m.stryker;
+  if (!s.active) return;
+
+  if (s.hitT > 0) s.hitT = Math.max(0, s.hitT - STEP);
+  if (s.mgCd > 0) s.mgCd = Math.max(0, s.mgCd - STEP);
+  if (s.salvoCd > 0) s.salvoCd = Math.max(0, s.salvoCd - STEP);
+  s.phaseT += STEP;
+
+  // Rebooting after being defeated & flipped to the opposing team.
+  if (s.phase === "flipping") {
+    s.speed = 0;
+    s.launcherK = Math.max(0, s.launcherK - STEP * 2.2);
+    s.outriggerK = Math.max(0, s.outriggerK - STEP * 2.2);
+    if (s.phaseT >= tune.strykerFlipTime) {
+      s.phase = "moving";
+      s.phaseT = 0;
+      s.outriggerK = 0;
+      s.launcherK = 0;
+    }
+    return;
+  }
+
+  // Close-range coaxial machine gun: fires rapid 0.5-heart bursts at the closest enemy within 20m (even while rolling or deployed).
+  const mgNear = queryPlayers(m, s.x, s.z, tune.strykerMgRange + 2);
+  let mgTarget: Player | undefined;
+  let mgBestD = tune.strykerMgRange;
+  for (const o of mgNear) {
+    if (!strykerCanSee(m, s, o, mgBestD)) continue;
+    if (Math.abs(o.y - s.y) > 12) continue;
+    const d = Math.hypot(o.x - s.x, o.z - s.z);
+    if (d < mgBestD) {
+      mgBestD = d;
+      mgTarget = o;
+    }
+  }
+  if (mgTarget) {
+    const mdx = mgTarget.x - s.x;
+    const mdz = mgTarget.z - s.z;
+    const horiz = Math.hypot(mdx, mdz) || 1;
+    const wantYaw = Math.atan2(mdx, mdz);
+    const wantPitch = clamp(Math.atan2(mgTarget.y + 0.9 - (s.y + 2.35), horiz), -0.35, 0.72);
+    const yawDiff = wrapAngle(wantYaw - s.mgYaw);
+    s.mgYaw = wrapAngle(s.mgYaw + clamp(yawDiff, -5.0 * STEP, 5.0 * STEP));
+    s.mgPitch += clamp(wantPitch - s.mgPitch, -3.5 * STEP, 3.5 * STEP);
+    if (s.mgCd <= 0 && Math.abs(yawDiff) < 0.35) {
+      s.mgCd = 1 / tune.strykerMgRate;
+      const spreadYaw = s.mgYaw + (m.rng() - 0.5) * 0.06;
+      const spreadPitch = s.mgPitch + (m.rng() - 0.5) * 0.04;
+      const cosP = Math.cos(spreadPitch);
+      const bx = s.x + Math.sin(s.mgYaw) * 1.9;
+      const by = s.y + 2.35;
+      const bz = s.z + Math.cos(s.mgYaw) * 1.9;
+      m.fires.push({
+        id: m.nextFireId++,
+        owner: -1,
+        team: s.team,
+        x: bx,
+        y: by,
+        z: bz,
+        vx: Math.sin(spreadYaw) * cosP * tune.strykerMgSpeed,
+        vy: Math.sin(spreadPitch) * tune.strykerMgSpeed,
+        vz: Math.cos(spreadYaw) * cosP * tune.strykerMgSpeed,
+        skidding: false,
+        life: 0.45,
+        bomb: false,
+        confetti: true,
+        damage: tune.strykerMgDamage,
+        style: "heavy",
+      });
+      m.events.push({ kind: "strykerMg", x: bx, y: by, z: bz, team: s.team });
+    }
+  } else {
+    // Relax coaxial turret forward with hull.
+    s.mgYaw = wrapAngle(s.mgYaw + clamp(wrapAngle(s.heading - s.mgYaw), -2.4 * STEP, 2.4 * STEP));
+    s.mgPitch *= Math.exp(-5 * STEP);
+  }
+
+  // Gather visible enemies in sight / keep range.
+  const scanRange = s.phase === "moving" ? tune.strykerSightRange : tune.strykerKeepRange;
+  const visibleEnemies: Array<{ p: Player; d: number }> = [];
+  for (const o of queryPlayers(m, s.x, s.z, scanRange + 2)) {
+    if (!strykerCanSee(m, s, o, scanRange)) continue;
+    visibleEnemies.push({ p: o, d: Math.hypot(o.x - s.x, o.z - s.z) });
+  }
+  visibleEnemies.sort((a, b) => a.d - b.d);
+
+  if (s.phase === "moving") {
+    s.outriggerK = 0;
+    s.launcherK = 0;
+    s.lockIds.length = 0;
+    s.lockTs.length = 0;
+    s.scanYaw = wrapAngle(s.scanYaw + clamp(wrapAngle(s.heading - s.scanYaw), -2.5 * STEP, 2.5 * STEP));
+
+    // Once it sees enemies, stop and deploy hydraulic outriggers & missile launchers!
+    if (visibleEnemies.length > 0) {
+      s.phase = "deploying";
+      s.phaseT = 0;
+      s.noEnemyT = 0;
+      m.events.push({ kind: "strykerDeploy", x: s.x, y: s.y + 2, z: s.z, team: s.team, up: true });
+      return;
+    }
+
+    const [gx, gz, goalFlag] = strykerGoal(m, s);
+    s.goalFlag = goalFlag;
+    const dx = gx - s.x;
+    const dz = gz - s.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist > 4.5) {
+      let wantYaw = Math.atan2(dx, dz);
+      // Gently steer away from deep water / lava directly ahead.
+      const lookX = s.x + Math.sin(wantYaw) * 6;
+      const lookZ = s.z + Math.cos(wantYaw) * 6;
+      if (m.field.isWater(lookX, lookZ)) {
+        for (const off of [0.65, -0.65, 1.25, -1.25]) {
+          const cand = wantYaw + off;
+          if (!m.field.isWater(s.x + Math.sin(cand) * 6, s.z + Math.cos(cand) * 6)) {
+            wantYaw = cand;
+            break;
+          }
+        }
+      }
+      const turn = clamp(wrapAngle(wantYaw - s.heading), -tune.strykerTurnRate * STEP, tune.strykerTurnRate * STEP);
+      s.heading = wrapAngle(s.heading + turn);
+      const align = Math.max(0.35, Math.cos(wrapAngle(wantYaw - s.heading)));
+      const waterSlow = m.field.isWater(s.x, s.z) ? 0.78 : 1;
+      const targetSpeed = tune.strykerSpeed * align * waterSlow;
+      s.speed += clamp(targetSpeed - s.speed, -16 * STEP, 12 * STEP);
+    } else {
+      s.speed = Math.max(0, s.speed - 18 * STEP);
+    }
+
+    let nx = clamp(s.x + Math.sin(s.heading) * s.speed * STEP, 6 - WORLD_HALF_X, WORLD_HALF_X - 6);
+    let nz = clamp(s.z + Math.cos(s.heading) * s.speed * STEP, 6 - WORLD_HALF_Z, WORLD_HALF_Z - 6);
+    // Avoid driving through intact buildings.
+    for (const b of m.buildings) {
+      if (b.state === "destroyed") continue;
+      const rad = Math.max(b.w, b.d) * 0.5 + tune.strykerRadius;
+      const bx = nx - b.x;
+      const bz = nz - b.z;
+      const d2 = bx * bx + bz * bz;
+      if (d2 < rad * rad && d2 > 1e-4) {
+        const d = Math.sqrt(d2);
+        nx = b.x + (bx / d) * rad;
+        nz = b.z + (bz / d) * rad;
+      }
+    }
+    s.x = nx;
+    s.z = nz;
+    s.y = m.field.surfaceAt(s.x, s.z);
+    s.lastX = s.x;
+    s.lastZ = s.z;
+    return;
+  }
+
+  if (s.phase === "deploying") {
+    // Brake to a full stop, extend 4 hydraulic outriggers (first half), then elevate missile launchers (second half).
+    s.speed = Math.max(0, s.speed - 28 * STEP);
+    if (s.speed > 0.05) {
+      s.x = clamp(s.x + Math.sin(s.heading) * s.speed * STEP, 6 - WORLD_HALF_X, WORLD_HALF_X - 6);
+      s.z = clamp(s.z + Math.cos(s.heading) * s.speed * STEP, 6 - WORLD_HALF_Z, WORLD_HALF_Z - 6);
+      s.y = m.field.surfaceAt(s.x, s.z);
+    }
+    const half = tune.strykerDeployTime * 0.5;
+    s.outriggerK = clamp(s.phaseT / half, 0, 1);
+    s.launcherK = clamp((s.phaseT - half) / half, 0, 1);
+    if (s.phaseT >= tune.strykerDeployTime) {
+      s.outriggerK = 1;
+      s.launcherK = 1;
+      s.phase = "scanning";
+      s.phaseT = 0;
+    }
+    return;
+  }
+
+  if (s.phase === "scanning") {
+    s.speed = 0;
+    s.outriggerK = 1;
+    s.launcherK = 1;
+
+    // Drop any locked targets that died, dived, smoked, or escaped keep range.
+    for (let i = s.lockIds.length - 1; i >= 0; i--) {
+      const target = m.players[s.lockIds[i]];
+      if (!strykerCanSee(m, s, target, tune.strykerKeepRange + 4)) {
+        s.lockIds.splice(i, 1);
+        s.lockTs.splice(i, 1);
+      }
+    }
+
+    // Acquire up to strykerMaxLocks (3) enemies simultaneously.
+    for (const { p: foe } of visibleEnemies) {
+      if (s.lockIds.length >= tune.strykerMaxLocks) break;
+      if (!s.lockIds.includes(foe.id)) {
+        s.lockIds.push(foe.id);
+        s.lockTs.push(0);
+      }
+    }
+
+    if (s.lockIds.length > 0) {
+      s.noEnemyT = 0;
+      // Aim dorsal scanner toward the primary locked enemy with a gentle scanning sweep.
+      const primary = m.players[s.lockIds[0]];
+      if (primary) {
+        const want = Math.atan2(primary.x - s.x, primary.z - s.z) + Math.sin(m.time * 3.4) * 0.22;
+        s.scanYaw = wrapAngle(s.scanYaw + clamp(wrapAngle(want - s.scanYaw), -3.2 * STEP, 3.2 * STEP));
+      }
+      // Build 5-second lock timers while salvo is off cooldown.
+      if (s.salvoCd <= 0) {
+        const readyIndices: number[] = [];
+        for (let i = 0; i < s.lockTs.length; i++) {
+          s.lockTs[i] += STEP;
+          if (s.lockTs[i] >= tune.strykerLockTime) readyIndices.push(i);
+        }
+        if (readyIndices.length > 0) {
+          // Fire tracking missiles at every target that finished its 5s lock!
+          s.fireQueue.length = 0;
+          for (let i = readyIndices.length - 1; i >= 0; i--) {
+            const idx = readyIndices[i];
+            s.fireQueue.unshift(s.lockIds[idx]);
+            s.lockIds.splice(idx, 1);
+            s.lockTs.splice(idx, 1);
+          }
+          s.fireGapT = 0;
+          s.phase = "firing";
+          s.phaseT = 0;
+          m.events.push({ kind: "strykerSalvo", x: s.x, y: s.y + 3.2, z: s.z, team: s.team, n: s.fireQueue.length });
+        }
+      }
+    } else {
+      // Sweep radar looking for targets; pack up once the area stays clear for 1.5s.
+      s.scanYaw = wrapAngle(s.scanYaw + 1.8 * STEP);
+      s.noEnemyT += STEP;
+      if (s.noEnemyT >= 1.5) {
+        s.phase = "packing";
+        s.phaseT = 0;
+        m.events.push({ kind: "strykerDeploy", x: s.x, y: s.y + 2, z: s.z, team: s.team, up: false });
+      }
+    }
+    return;
+  }
+
+  if (s.phase === "firing") {
+    s.speed = 0;
+    s.outriggerK = 1;
+    s.launcherK = 1;
+    s.fireGapT -= STEP;
+    if (s.fireGapT <= 0 && s.fireQueue.length > 0) {
+      const targetId = s.fireQueue.shift()!;
+      const tubeIdx = s.fireQueue.length % 3;
+      fireStrykerMissile(m, s, targetId, tubeIdx);
+      s.fireGapT = 0.22;
+    }
+    if (s.fireQueue.length === 0 && s.phaseT >= 0.45) {
+      s.salvoCd = tune.strykerSalvoCd;
+      s.phase = "scanning";
+      s.phaseT = 0;
+    }
+    return;
+  }
+
+  if (s.phase === "packing") {
+    s.speed = 0;
+    const half = tune.strykerPackTime * 0.5;
+    s.launcherK = clamp(1 - s.phaseT / half, 0, 1);
+    s.outriggerK = clamp(1 - (s.phaseT - half) / half, 0, 1);
+    if (s.phaseT >= tune.strykerPackTime) {
+      s.launcherK = 0;
+      s.outriggerK = 0;
+      s.phase = "moving";
+      s.phaseT = 0;
+    }
+  }
+}
+
 /** A Star pops any enemy it bumps into. */
 function stepStars(m: Match): void {
   for (const p of m.players) {
@@ -6605,6 +7234,7 @@ function useItem(m: Match, p: Player): void {
         if (!protectedFrom(o)) m.events.push({ kind: "zap", x: o.x, y: o.y, z: o.z, player: o.id, by: p.id });
         pop(m, o, p.id, o.x - p.x, o.z - p.z);
       }
+      damageStrykerAt(m, p.x, p.z, tune.lightningRadius, p.team, 3, p.id);
       break;
     }
     case "blast": {
@@ -6616,6 +7246,7 @@ function useItem(m: Match, p: Player): void {
       }
       damageBuildingsAt(m, p.x, p.z, tune.blastRadius + 1, 2);
       damageTowersAt(m, p.x, p.z, tune.blastRadius + 1, p.team, 2);
+      damageStrykerAt(m, p.x, p.z, tune.blastRadius + 1, p.team, 3, p.id);
       break;
     }
   }
@@ -7617,6 +8248,15 @@ function cpuInput(m: Match, p: Player): Input {
         throwPressed = m.rng() < sk.throwRate * keen * Math.max(0.28, m.aggro) * p.mind.triggerHappy * rattled * fireTempoMult;
         return false;
       });
+    }
+    // Also engage an opposing Cow-Piloted Stryker boss when lined up in front!
+    if (!throwPressed && p.throwCd <= 0 && m.stryker && m.stryker.active && m.stryker.team !== p.team && m.stryker.phase !== "flipping") {
+      const sdx = m.stryker.x - p.x;
+      const sdz = m.stryker.z - p.z;
+      const sd = Math.hypot(sdx, sdz);
+      if (sd < attackRange + 4 && Math.abs(wrapAngle(Math.atan2(sdx, sdz) - p.heading)) < 0.72) {
+        throwPressed = m.rng() < sk.throwRate * 1.45 * Math.max(0.35, m.aggro);
+      }
     }
     // Kit specials: Mammoth grenade launcher & Lion Roar
     const specUrge = useNet ? tOut[TOUT.SPECIAL_URGE] * netScale : 0;

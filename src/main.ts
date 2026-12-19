@@ -64,6 +64,7 @@ import {
 } from "./models";
 import { FLAG_ENEMY, FLAG_FREE, ME_GLOW, TEAMS } from "./palette";
 import { MISSILE_COLORS, buildMissileRig, missileFrame, missileGrow, missileSide, missileWarmers, setMissileSide, updateMissile, type MissileRig } from "./missilelook";
+import { type StrykerRig, buildStrykerRig, setStrykerTeamColors, updateStrykerRig } from "./stryker";
 import {
   CONQUEST_TARGET,
   DEATHMATCH_TIME,
@@ -504,6 +505,7 @@ const flagShades: ShadeUniform[] = [];
 const flagMats: THREE.Material[] = [];
 const controlFlagViews: ConquestFlagRig[] = [];
 const towerViews = new Map<number, RocketTowerRig>();
+let strykerView: StrykerRig | null = null;
 const craterViews = new Map<number, CraterRig>();
 const miniFishViews = new Map<number, AnimalRig>();
 const healFlagViews = new Map<number, HealFlagRig>();
@@ -890,6 +892,11 @@ function rebuildViews(): void {
     dropped.push(tw.root);
   }
   towerViews.clear();
+  if (strykerView) {
+    scene.remove(strykerView.root);
+    strykerView.dispose();
+    strykerView = null;
+  }
   for (const cr of craterViews.values()) {
     scene.remove(cr.root);
     cr.dispose();
@@ -2304,6 +2311,50 @@ function handleEvents(silent = false): void {
           }
         }
         break;
+      case "strykerSpawn": {
+        sfx.strykerSpawn();
+        const vt = visTeam(e.team);
+        fx.burst(e.x, e.y + 1, e.z, [TEAMS[vt].color, "#fde68a", "#ffffff"], 42, 10, 14, 0.34);
+        if (!silent) {
+          hud.call(vt === 0 ? "COW STRYKER DEPLOYED!" : "ENEMY COW STRYKER INBOUND!", TEAMS[vt].color);
+          shake = Math.max(shake, 0.16);
+        }
+        break;
+      }
+      case "strykerDeploy":
+        if (near > 0.01) sfx.strykerDeploy(pan, near, e.up);
+        fx.burst(e.x, e.y - 1.2, e.z, ["#cbd5e1", "#f59e0b", "#ffffff"], 14, 4.5, 9, 0.22);
+        break;
+      case "strykerSalvo":
+        if (near > 0.01) sfx.strykerSalvo(pan, near);
+        fx.burst(e.x, e.y + 0.5, e.z, ["#fde047", "#f97316", "#ef4444", "#ffffff"], 26, 8, 12, 0.3);
+        if (!silent && near > 0.25) shake = Math.max(shake, 0.18);
+        break;
+      case "strykerMg":
+        if (near > 0.02) sfx.strykerMg(pan, near);
+        if (strykerView) {
+          strykerView.mgRecoil = 1;
+          strykerView.mgFlashT = 0.07;
+        }
+        break;
+      case "strykerHit":
+        if (near > 0.02) sfx.confirm(pan, e.dmg >= 2);
+        fx.burst(e.x, e.y, e.z, ["#fde047", "#fb923c", "#ffffff"], 8, 5, 8, 0.18);
+        if (e.by === mineId && !silent) {
+          hud.hitMarker("hit");
+        }
+        break;
+      case "strykerFlip": {
+        sfx.strykerFlip();
+        const vt = visTeam(e.team);
+        fx.burst(e.x, e.y + 1, e.z, [TEAMS[vt].color, TEAMS[vt].light, "#ffd166", "#ffffff"], 65, 13, 16, 0.38);
+        if (!silent) {
+          hud.call(vt === 0 ? "STRYKER CAPTURED! ESCORTING YOUR TEAM!" : "RIVALS FLIPPED THE STRYKER!", TEAMS[vt].color);
+          hud.flash(vt === 0 ? "rgba(70,180,232,.45)" : "rgba(232,69,91,.45)", 0.7);
+          shake = Math.max(shake, 0.32);
+        }
+        break;
+      }
       case "spray":
         if (near > 0.03) sfx.spray(pan, mine ? 1 : near);
         fx.burst(e.x, e.y, e.z, CONFETTI, 2, 3, 6, 0.2);
@@ -3111,6 +3162,23 @@ function syncViews(t: number, dt: number): void {
     towerViews.delete(id);
     // Each tower has its own base, ring and merged shapes: freed, or every tower ever built stayed on the graphics chip.
     freeUnused([rig.root]);
+  }
+
+  // Cow-Piloted Stryker Juggernaut Boss (Conquest / Horde).
+  if (match.stryker && match.stryker.active) {
+    const st = match.stryker;
+    const vt = visTeam(st.team);
+    if (!strykerView) {
+      strykerView = buildStrykerRig(TEAMS[vt].color, TEAMS[vt].light);
+      scene.add(strykerView.root);
+    } else {
+      setStrykerTeamColors(strykerView, TEAMS[vt].color, TEAMS[vt].light);
+    }
+    updateStrykerRig(strykerView, st, match, dt, t);
+  } else if (strykerView) {
+    scene.remove(strykerView.root);
+    strykerView.dispose();
+    strykerView = null;
   }
 
   // Lightning craters & unearthed power-up crystals.
