@@ -150,7 +150,9 @@ void RE_Direct_Toon( const in IncidentLight directLight, const in vec3 geometryP
 	vec3 irradiance = mix( mix( vec3( 0.44, 0.45, 0.58 ), vec3( 0.26, 0.26, 0.38 ), plush ), vec3( 1.0 ), w );
 	// Light that went into the felt comes back out warm, just past the edge.
 	irradiance += plush * vec3( 0.2, 0.07, 0.02 ) * w * ( 1.0 - w ) * 4.0;
-	irradiance *= mix( 1.0, vOcc, 0.85 );
+	// Deeper toward the creases, so a chin, an armpit or a mane's edge sits in soft shade.
+	float occ = pow( vOcc, 1.5 );
+	irradiance *= mix( 1.0, occ, 0.85 );
 	reflectedLight.directDiffuse += irradiance * directLight.color * BRDF_Lambert( material.diffuseColor );
 	float lit = ( 1.0 - vInk ) * step( 0.0, nl + 0.2 );
 	// Fuzz catches the light toward the silhouette, in the coat's own color, paler.
@@ -166,7 +168,7 @@ void RE_Direct_Toon( const in IncidentLight directLight, const in vec3 geometryP
 }
 
 void RE_IndirectDiffuse_Toon( const in vec3 irradiance, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in ToonMaterial material, inout ReflectedLight reflectedLight ) {
-	reflectedLight.indirectDiffuse += irradiance * vOcc * BRDF_Lambert( material.diffuseColor );
+	reflectedLight.indirectDiffuse += irradiance * pow( vOcc, 1.5 ) * BRDF_Lambert( material.diffuseColor );
 }
 
 #define RE_Direct RE_Direct_Toon
