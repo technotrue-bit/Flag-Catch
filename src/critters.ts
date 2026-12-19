@@ -108,9 +108,9 @@ const COAT_EXTRA: Record<string, readonly string[]> = {
  * muzzles, paws and bellies short and tight.
  */
 const FUR_LONG: Record<string, number> = {
-  "#b4622d": 2.6,
-  "#a8562a": 2.6,
-  "#9d6b48": 1.8,
+  "#b4622d": 1.6,
+  "#a8562a": 1.6,
+  "#9d6b48": 1.5,
   "#ffe3a3": 0.55,
   "#f4f1e8": 0.55,
   "#f4e6cf": 0.55,
@@ -1520,7 +1520,7 @@ const BALD = new Set([WHITE, PUPIL, BLUSH, "#2a2238"]);
 
 /** Fur shells, past the skin: how many, and how far out the last one sits. */
 const FUR_LAYERS = 8;
-const FUR_LENGTH = 0.026;
+const FUR_LENGTH = 0.019;
 
 /**
  * Shell fur: the coat drawn again FUR_LAYERS times, each pushed a little
@@ -1533,9 +1533,11 @@ const FUR_LENGTH = 0.026;
  * covers the skin. Roots are darker than tips, which shows most toward the
  * outline, where you look along the tufts; where the coat faces you it lies
  * quiet, a smooth plush base rather than a grain of strands, and a short nap
- * (a muzzle, a paw, a chest) is quieter still. Each tuft's edge is soft
- * (alpha to coverage, on High's multisampled frame) and the outer shells
- * fade, so the fringe on the outline is soft.
+ * (a muzzle, a paw, a chest) is quieter still. The shells are blended over
+ * each other from the skin out, so a tuft's soft edge and its fading tips
+ * melt into what's behind them instead of stepping, and the fur is short
+ * enough that its shells sit under a pixel apart at play distance, so a
+ * strand on the outline reads as one tapered fiber, not a dotted line.
  */
 export const furMat = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP });
 furMat.onBeforeCompile = (shader) => {
@@ -1577,7 +1579,7 @@ furMat.onBeforeCompile = (shader) => {
         float nap = 1.0 - clamp((vLen - 0.55) / 0.45, 0.0, 1.0);
         // Each tuft is a soft cone, wide at the root and narrowing to its tip, so the coat is chunky
         // clumps with partings between them, and the outline breaks into tufts, not single hairs.
-        float rc = mix(0.6 + 0.3 * nap, 0.08, pow(vLayer, 0.8)) * (0.85 + 0.3 * jit.z);
+        float rc = mix(0.72 + 0.3 * nap, 0.12, pow(vLayer, 0.8)) * (0.85 + 0.3 * jit.z);
         float edge = fwidth(fromMid) + 0.04;
         float cone = 1.0 - smoothstep(rc - edge, rc + edge, fromMid);
         // Fine strands, round with a soft edge about a pixel wide, fray only a tuft's rim; its middle stays whole.
@@ -1603,8 +1605,9 @@ furMat.onBeforeCompile = (shader) => {
     );
 };
 furMat.customProgramCacheKey = () => "animal-fur-plush";
-// A strand's soft edge and the fading tips become partial coverage of each pixel's samples.
-furMat.alphaToCoverage = true;
+// Blended, shell over shell from the skin out (the order they're merged in): a tuft's soft edge fades
+// smoothly into what's behind it, where a few coverage samples a pixel would step it.
+furMat.transparent = true;
 
 function furCoat(pelt: THREE.BufferGeometry[]): THREE.Mesh | null {
   const skin = mergeGeometries(pelt.map((g) => {
