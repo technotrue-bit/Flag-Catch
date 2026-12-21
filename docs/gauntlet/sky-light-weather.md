@@ -185,7 +185,9 @@ doesn't drop to Low), HUD hidden, from photo mode. Frames stay out of git; they'
   35% at 100 m at midday (`drain` 0.5), lighter in the morning (0.3), none at sunset or night. The treeline and the
   hills beyond lose color in layers without going milky. The haze itself stays as it was. The motes now take their
   layout from a seeded stream, as the sunbeams do, so two frames of the same build show the same specks.
-- Ship gate: best of 3, because judge 1 decided on poses (the old frame's flag and the lion facing away). **Won 2-0.**
+- Ship gate: best of 3, because judge 1 decided on poses (the old frame's flag and the lion facing away). **Won 2-1.**
+  Judge 3 picked the old frame: the new midground has "a cool, milky wash: the tree tops are pale mint and don't separate
+  into a warm sunlit top and a shaded underside". That's the drain's cost at mid range, and the next round to watch.
   Judge 2's gap for the old frame: "it pushes its trees to a flat, over-bright lime green with almost no
   self-shadowing, so the foliage loses its volume and blends into the sunlit grass, which flattens the depth between
   foreground and midground".
