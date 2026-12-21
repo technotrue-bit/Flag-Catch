@@ -11,7 +11,7 @@ import { ATMO, SUN_DIR, atmosphereFor, setAtmosphere } from "./atmos";
 import { type Splashes, rainSplashes, rainStreaks } from "./rain";
 import { bakeDepth, depthNorm, lavaMaterial, seaMaterial, wetGround } from "./sea";
 import { buildTiles } from "./tiles";
-import { type Sunbeams, buildClouds, buildSkyDome, buildSunbeams, skyLookFor } from "./sky";
+import { type Motes, type Sunbeams, buildClouds, buildMotes, buildSkyDome, buildSunbeams, skyLookFor } from "./sky";
 import { buildBackdrop } from "./backdrop";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { addBulbs, bulbMaterial, bulbsAlike, fuseParts, mergeStatic } from "./merge";
@@ -864,6 +864,12 @@ export function buildWorld(
     group.add(beams.group);
     owned.push(beams);
   }
+  // Pollen and dust in the air round the camera, fireflies at night (see sky.ts).
+  const motes: Motes | null = look.atmosphere && !splashes && !snowy && !lava ? buildMotes(time, look.level === "high") : null;
+  if (motes) {
+    group.add(motes.points);
+    owned.push(motes);
+  }
   // The world past the island (see backdrop.ts): far mountains, other islands, boats, birds and cloud banks, in one draw.
   const backdrop = buildBackdrop(
     { world: def, palette: P, time, holiday, rain: match.weather.rain, level: look.level, halfX: WORLD_HALF_X, halfZ: WORLD_HALF_Z },
@@ -921,6 +927,7 @@ export function buildWorld(
       if (sky) (sky.material as THREE.ShaderMaterial).uniforms.uTime.value = t;
       if (splashes && cam) splashes.update(dt, cam);
       beams?.update(t);
+      if (motes && cam) motes.update(t, cam);
       backdrop.update(t);
       clouds.update(t);
       if (cam) for (const w of weathers) w.update(dt, cam);

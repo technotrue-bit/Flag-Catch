@@ -126,9 +126,9 @@ export interface DayLight {
 export function lightFor(palette: WorldPalette, time: Daytime): DayLight {
   if (time === "day") {
     return {
-      palette: { ...palette, sun: mixHex(palette.sun, MIDDAY_SUN, 0.65), hemiSky: mixHex(palette.hemiSky, palette.skyTop, 0.55) },
-      sunPower: 1.12,
-      fillPower: 1.1,
+      palette: { ...palette, sun: mixHex(palette.sun, MIDDAY_SUN, 0.8), hemiSky: mixHex(palette.hemiSky, palette.skyTop, 0.7) },
+      sunPower: 1.2,
+      fillPower: 1.14,
     };
   }
   const g = GRADES[time];

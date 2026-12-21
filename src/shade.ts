@@ -32,6 +32,13 @@ export const SHADOW_FADE = 0.12;
 /** How far back along the sun's direction the shadow camera stands from the middle of its box. */
 export const SUN_BACK = 100;
 
+/**
+ * The sky fill's tint where the sun doesn't reach (in a shadow or on a side
+ * turned away from it): cooler, since shade is lit by the blue sky alone, so
+ * sunlit and shaded ground part by hue as well as by brightness.
+ */
+export const SHADE_COOL: readonly [number, number, number] = [0.84, 0.93, 1.14];
+
 /** The sun's view, as three.js's shadow camera builds it (looking down the sun's direction, up as up). */
 export const SUN_RIGHT = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), SUN_DIR).normalize();
 export const SUN_UP = new THREE.Vector3().crossVectors(SUN_DIR, SUN_RIGHT);
@@ -109,9 +116,14 @@ ${s.slice(at + open.length)}`;
 #ifdef FC_SHADE
 	float fcSun = 1.0;
 	float fcAO = 1.0;
+	// How much of the sun this point really gets, once shadows and its own facing are counted (set as lights are added).
+	float fcLit = 1.0;
 	// The sun is the one light along the sun's direction (the rim light comes from elsewhere).
+	bool fcIsSun( const in vec3 dir ) {
+		return dot( dir, normalize( ( viewMatrix * vec4( ${glslVec(SUN_DIR)}, 0.0 ) ).xyz ) ) > 0.999;
+	}
 	float fcSunPart( const in vec3 dir ) {
-		return dot( dir, normalize( ( viewMatrix * vec4( ${glslVec(SUN_DIR)}, 0.0 ) ).xyz ) ) > 0.999 ? fcSun : 1.0;
+		return fcIsSun( dir ) ? fcSun : 1.0;
 	}
 #endif
 `;
@@ -121,6 +133,11 @@ ${s.slice(at + open.length)}`;
   if (dirAt < 0 || reAt < 0) throw new Error("shade: lights_fragment_begin has changed");
   b = `${b.slice(0, reAt)}#ifdef FC_SHADE
 		directLight.color *= fcSunPart( directLight.direction );
+		if ( fcIsSun( directLight.direction ) ) {
+			// What's left of the sun after its shadow and the baked shade, and none on sides turned from it.
+			float fcGot = dot( directLight.color, vec3( 1.0 ) ) / max( dot( directionalLight.color, vec3( 1.0 ) ), 1e-4 );
+			fcLit = clamp( fcGot, 0.0, 1.0 ) * smoothstep( 0.0, 0.25, dot( geometryNormal, directLight.direction ) );
+		}
 		#endif
 
 		${b.slice(reAt)}`;
@@ -128,6 +145,8 @@ ${s.slice(at + open.length)}`;
   C.lights_fragment_end = `${C.lights_fragment_end}
 #ifdef FC_SHADE
 	reflectedLight.indirectDiffuse *= fcAO;
+	// Shade is lit by the blue sky alone (no warm light bounced from sunlit ground): where the sun doesn't reach, the fill cools.
+	reflectedLight.indirectDiffuse *= mix( vec3( ${SHADE_COOL.map((v) => v.toFixed(3)).join(", ")} ), vec3( 1.0 ), fcLit );
 #endif
 `;
 }
