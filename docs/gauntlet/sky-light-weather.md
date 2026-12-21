@@ -161,3 +161,31 @@ doesn't drop to Low), HUD hidden, from photo mode. Frames stay out of git; they'
 - Ship gate (1 judge): **won**. Judge's gap for the old frame: "the tree cluster on the left is a soft, smeared mass of
   flat lime green with no warm tops or cooler undersides to give it form… muddy and unfinished next to B's sharp,
   well-shaded canopies".
+
+## Bar gate 6: Home Isle at midday (play view), with round 11, vs Sky: Children of the Light (village)
+
+- **Lost** (1 judge). Named gap: "almost no aerial perspective: the mid-ground pines, round trees and tanks are as
+  saturated and contrasty as the foreground grass, and haze only reaches the far mountain". The judge asked for a
+  pale-cyan distance fog that starts 20-30 m out and steadily lifts values and drains saturation.
+
+## Round 12: Home Isle at midday (wide view): not shipped
+
+- Try: midday haze from 0.36 to 0.6 (about 0.15 at 30 m, 0.28 at 60 m, 0.4 at 100 m, toward the world's pale
+  sky-blue fog).
+- Ship gate, best of 3: **lost 0-3**. Judge 1 decided on random mote positions; judge 3 on a dirt patch. Judge 2's gap for the new frame: "the
+  midground is lit flat: the tree canopies and grass have weak shadow-side occlusion and little value contrast, so
+  they fade into the hazy background and the frame loses its sense of depth". Uniform haze strong enough to set the
+  treeline apart also flattens it. Reverted. Next idea: a haze that drains saturation more than it lifts values, and
+  builds later.
+
+## Round 12b: Home Isle at midday (wide view)
+
+- Change: aerial perspective that keeps the light and shade. A new shared fog setting (`ATMO3.x`, the hour's `drain`)
+  pulls colors toward their own luminance with distance, starting about 15 m out: about 10% at 30 m, 24% at 60 m and
+  35% at 100 m at midday (`drain` 0.5), lighter in the morning (0.3), none at sunset or night. The treeline and the
+  hills beyond lose color in layers without going milky. The haze itself stays as it was. The motes now take their
+  layout from a seeded stream, as the sunbeams do, so two frames of the same build show the same specks.
+- Ship gate: best of 3, because judge 1 decided on poses (the old frame's flag and the lion facing away). **Won 2-0.**
+  Judge 2's gap for the old frame: "it pushes its trees to a flat, over-bright lime green with almost no
+  self-shadowing, so the foliage loses its volume and blends into the sunlit grass, which flattens the depth between
+  foreground and midground".

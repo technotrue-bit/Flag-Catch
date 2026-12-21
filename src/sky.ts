@@ -455,10 +455,10 @@ const MOTE_BOX = [34, 9, 34] as const;
  * glowing when you look toward the sun through them. At night they're
  * fireflies that blink. One draw, all moved on the GPU; none in rain.
  */
-export function buildMotes(time: Daytime, high: boolean): Motes {
+export function buildMotes(time: Daytime, high: boolean, rng: () => number = Math.random): Motes {
   const n = high ? 520 : 260;
   const seeds = new Float32Array(n * 4);
-  for (let i = 0; i < n * 4; i++) seeds[i] = Math.random();
+  for (let i = 0; i < n * 4; i++) seeds[i] = rng();
   const geo = new THREE.BufferGeometry();
   // Positions are worked out in the shader; this only gives three.js a count.
   geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(n * 3), 3));
