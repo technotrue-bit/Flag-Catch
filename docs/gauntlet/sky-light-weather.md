@@ -145,3 +145,19 @@ doesn't drop to Low), HUD hidden, from photo mode. Frames stay out of git; they'
   between the camera and the horizon, and the sky and midground look like a flat, clean render". Judge 3: "its air is
   dead: it lacks the drifting luminous motes… the space between the camera and the horizon reads as an empty, flat
   blue backdrop instead of a lit volume".
+
+## Bar gate 5: Home Isle at midday (play view), with round 10, vs Sky: Children of the Light (village)
+
+- **Lost** (1 judge). Named gap: "the light has no authority: the ambient and sky fill are so strong that the sun's
+  shadows look weak and washed out, which flattens the meadow, the gate and the spawn pad into one bright, neutral
+  yellow-green value band". The judge asked to cut the ambient fill by about half, raise the sun and shadow opacity,
+  tint the shadows a blue-violet taken from the sky, and add a few large soft cloud shadows.
+
+## Round 11: Home Isle at midday (wide view)
+
+- Change: midday's fill drops from 1.14 to 0.75 and its sun rises from 1.2 to 1.5. The sun's gold eases from 80% to
+  70%, so the brightness test still holds. Shade's fill tint (`SHADE_COOL`) moves toward blue-violet: (0.88, 0.88,
+  1.18), was (0.84, 0.93, 1.14). Midday cloud shadows deepen from 0.34 to 0.42.
+- Ship gate (1 judge): **won**. Judge's gap for the old frame: "the tree cluster on the left is a soft, smeared mass of
+  flat lime green with no warm tops or cooler undersides to give it form… muddy and unfinished next to B's sharp,
+  well-shaded canopies".

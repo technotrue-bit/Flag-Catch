@@ -118,17 +118,17 @@ export interface DayLight {
 
 /**
  * The palette and light strengths for `palette` at `time`. Midday keeps the
- * world's own colors and only warms its light: the sun is a pale gold and the
- * sky fill takes much of the sky's own blue, so shade reads cool blue and
- * sunlit sides warm instead of everything sitting under one neutral white
- * light.
+ * world's own colors and only changes its light: a strong pale-gold sun over
+ * a weaker fill that takes much of the sky's own blue, so the sun has
+ * authority (shadows read as masses) and shade reads cool while sunlit sides
+ * warm, instead of everything sitting in one bright, even band.
  */
 export function lightFor(palette: WorldPalette, time: Daytime): DayLight {
   if (time === "day") {
     return {
-      palette: { ...palette, sun: mixHex(palette.sun, MIDDAY_SUN, 0.8), hemiSky: mixHex(palette.hemiSky, palette.skyTop, 0.7) },
-      sunPower: 1.2,
-      fillPower: 1.14,
+      palette: { ...palette, sun: mixHex(palette.sun, MIDDAY_SUN, 0.7), hemiSky: mixHex(palette.hemiSky, palette.skyTop, 0.7) },
+      sunPower: 1.5,
+      fillPower: 0.75,
     };
   }
   const g = GRADES[time];

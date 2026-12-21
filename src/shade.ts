@@ -34,10 +34,10 @@ export const SUN_BACK = 100;
 
 /**
  * The sky fill's tint where the sun doesn't reach (in a shadow or on a side
- * turned away from it): cooler, since shade is lit by the blue sky alone, so
+ * turned away from it): a cooler blue-violet, since shade is lit by the sky alone, so
  * sunlit and shaded ground part by hue as well as by brightness.
  */
-export const SHADE_COOL: readonly [number, number, number] = [0.84, 0.93, 1.14];
+export const SHADE_COOL: readonly [number, number, number] = [0.88, 0.88, 1.18];
 
 /** The sun's view, as three.js's shadow camera builds it (looking down the sun's direction, up as up). */
 export const SUN_RIGHT = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), SUN_DIR).normalize();
