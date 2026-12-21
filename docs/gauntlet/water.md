@@ -201,3 +201,24 @@ Frames are kept out of git; each round says what they showed.
 - **Remaining gaps named:** the swell is "a soft, symmetric hump… with the same fine chop stretched over it and no
   sharpened crest, foam, light glowing through the wave or shadow in the trough", so it half-reads as the surface
   bulging over the far beaches. The middle distance keeps the same even chop.
+
+## Round 10: waves rolling in to the shore
+
+- **Tried first, dropped unjudged:** shading the round-9 horizon swell (dark troughs, turquoise crests, a foam lip)
+  with shorter, sharper waves on a finer grid. Seen from the shots' cameras, the swell zone is only a thin band at the
+  top of the sea, so the shading hardly showed, and the taller crests hid more of the far islands. The swell can't come
+  nearer: flags, pickups and spray all sit at the flat sea level.
+- **Gap (the brief's first shot, the shoreline; earlier bar critics: "no wave shapes"):** the shore had only a still
+  foam rim. No wave rolled in or broke.
+- **Change (High):**
+  - Ridges of water roll in toward the beach about 12 m apart, in time with the swash, so a crest reaches the sand just
+    before the surf surges up it. They reach the shore at a slant and come in sets.
+  - Each ridge is drawn from the baked distance to the waterline: it tips the water's normal, so the sky and the light
+    move across it, and its band carries more water over the sand, so it reads a deeper turquoise.
+  - The crest breaks into a ragged lip of white foam a few meters out.
+  - Shading only, so the water stays level for swimmers.
+- **Ship gate (vs round 9, 1 judge, lagoon and reef shores):** won both. The judge on round 9's lagoon: "a glassy,
+  still lagoon with an even painted foam rim and no wave line rolling in or breaking anywhere".
+- **Remaining gaps named:** the whitewater is "a flat, patchy foam decal sitting out in the deeper blue with no crest,
+  steepened face or lip under it, and it never reaches the beach". On the reef the only motion is "a faint mint swell
+  band… no crest highlight, foam front or run-up". The shoreline foam is "still a fixed painted rim".
