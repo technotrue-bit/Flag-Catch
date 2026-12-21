@@ -7,7 +7,7 @@
  * Snapshots are sent per-peer as binary delta frames with 105 m globe-horizon AoI filtering (codec.ts).
  */
 import { ANIMALS } from "../animals";
-import { PeerDeltaState, decodeBinarySnap, encodeBinarySnap } from "../codec";
+import { PeerDeltaState, decodeBinarySnap, encodeBinarySnap, snapBase } from "../codec";
 import type { Snap } from "./snap";
 import type { InputFrame } from "./inputs";
 import { InputQueue } from "./inputs";
@@ -416,6 +416,8 @@ export class HostRoom {
       if (msg.t === "in" && Array.isArray(msg.f) && g.queue) {
         g.queue.push(msg.f.slice(0, 16) as InputFrame[]);
         g.heard = Date.now();
+        // The newest snapshot it holds: the next deltas are built on that one.
+        g.delta?.ack(msg.s);
       } else if (msg.t === "kf") {
         this.keyframeFor(g);
       }
@@ -623,6 +625,10 @@ export class GuestRoom {
   private last: RoomState | null = null;
   /** Most recent decoded snapshot for binary delta reconstruction. */
   private lastSnap: Snap | null = null;
+  /** Recent snapshots by number, for deltas built on any one of them (see PeerDeltaState.ack). */
+  private snaps = new Map<number, Snap>();
+  /** The newest snapshot decoded, sent back with each input message. */
+  private newestSeq = 0;
   /** When a quick match room will start, by this phone's clock. */
   private autoAt: number | null = null;
   /** Players in the match being played (CPUs too), for checking the host's events against. */
@@ -728,11 +734,17 @@ export class GuestRoom {
 
   private fromHostBin(buf: Uint8Array): void {
     if (this.gone) return;
-    const s = decodeBinarySnap(buf, this.lastSnap);
+    const base = snapBase(buf);
+    const s = base < 0 ? null : decodeBinarySnap(buf, base === 0 ? null : (this.snaps.get(base) ?? null));
     if (!s) {
-      // Dropped or out-of-order delta: request an immediate keyframe from host.
+      // Built on a snapshot this phone never got (the whole one it hoped for went missing): ask for a whole one.
       this.link?.fast({ t: "kf" });
       return;
+    }
+    if (typeof s.seq === "number") {
+      this.snaps.set(s.seq, s);
+      if (this.snaps.size > 64) this.snaps.delete(this.snaps.keys().next().value!);
+      if (s.seq > this.newestSeq) this.newestSeq = s.seq;
     }
     this.lastSnap = s;
     this.on.snap(s);
@@ -793,6 +805,8 @@ export class GuestRoom {
       const you = Number(msg.you);
       if (setup && Number.isInteger(you) && you >= 0 && you < setup.animals.length) {
         this.lastSnap = null;
+        this.snaps.clear();
+        this.newestSeq = 0;
         this.players = setup.animals.length;
         this.on.start(setup, you);
       }
@@ -812,7 +826,7 @@ export class GuestRoom {
   }
 
   sendInput(frames: InputFrame[]): void {
-    this.link?.fast({ t: "in", f: frames });
+    this.link?.fast({ t: "in", f: frames, s: this.newestSeq });
   }
 
   get relayed(): boolean {

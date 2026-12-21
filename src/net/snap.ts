@@ -77,6 +77,8 @@ export interface Snap {
   hb?: number[];
   /** Cow-Piloted Stryker Juggernaut Boss state array. */
   st?: number[];
+  /** Hot Zone while warning or live: [active, sector, warnT, timer, x, z, flagIdx]. */
+  hz?: number[];
   /** Binary delta sequence id (set by binary codec). */
   seq?: number;
   /** Last input sequence acknowledged by the host for this recipient. */
@@ -710,6 +712,23 @@ export function applySnap(local: Match, a: Snap, b: Snap, k: number, skip = -1):
     }
   } else {
     local.stryker = null;
+  }
+
+  // Hot Zone: only the host runs it, so guests take where it is and how long it has left from the host.
+  const hz = local.hotZone;
+  if (hz) {
+    if (b.hz && b.hz.length >= 7) {
+      hz.active = b.hz[0] === 1;
+      hz.kind = b.hz[1] === 1 ? "sector" : "crate";
+      hz.warnT = b.hz[2];
+      hz.timer = b.hz[3];
+      hz.x = b.hz[4];
+      hz.z = b.hz[5];
+      hz.flagIdx = b.hz[6];
+    } else {
+      hz.active = false;
+      hz.warnT = 0;
+    }
   }
 
   local.time = lerp(a.t, b.t, k);

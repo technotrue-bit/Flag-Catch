@@ -19,8 +19,10 @@ export const ONLINE_MAX = 8;
  * older build ignores a newer host's setup (and vice versa) instead of playing on mismatched ground.
  * Bumped to 3 for signed links (room.ts, peer.ts): a phone from before can't knock on a room from now, or the
  * other way round, so quick match only finds rooms of the same version and a typed code says to reload.
+ * Bumped to 4 for deltas built on the snapshot each guest says it holds (codec.ts PeerDeltaState.ack): an older
+ * phone sends no such word and reads deltas the old way, so the two can't share a room.
  */
-export const SETUP_VERSION = 3;
+export const SETUP_VERSION = 4;
 
 export interface Seat {
   team: Team;
