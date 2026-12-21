@@ -1903,10 +1903,11 @@ function sculptSkin(joined: THREE.Mesh[], toBody: THREE.Matrix4, blend: number):
   geo.setAttribute("position", new THREE.BufferAttribute(out.position, 3));
   geo.setAttribute("normal", new THREE.BufferAttribute(out.normal, 3));
   geo.setIndex(new THREE.BufferAttribute(out.index, 1));
-  // The ride, eyes and trim shade it too, as the parts shade each other (the sculpt's own creases are in out.occ),
-  // worked out once per shared corner.
+  // The ride, eyes and trim shade it, and so do its own parts from outside (an arm the side of the body, a
+  // mane the rim of the face), as well as the sculpt's own creases (out.occ), worked out once per shared corner.
   const mine = new Set(joined.map((m) => plush?.blobs.get(m)));
-  const others = contactShade(geo, toBody, (plush?.all ?? []).filter((b) => !mine.has(b)));
+  const own = (plush?.all ?? []).filter((b) => mine.has(b));
+  const others = contactShade(geo, toBody, (plush?.all ?? []).filter((b) => !mine.has(b)), own);
   for (let i = 0; i < others.length; i++) others[i] = Math.min(others[i], out.occ[i]);
   geo.setAttribute("aSoft", new THREE.BufferAttribute(out.soft, 1));
   // How long the fur grows here: only the coat (see coatOf) wears it; bake() takes it off the skin itself.
