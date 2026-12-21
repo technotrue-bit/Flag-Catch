@@ -56,6 +56,102 @@ export function swellReach(x: number, z: number, halfX: number, halfZ: number): 
   return k * k * (3 - 2 * k);
 }
 
+/**
+ * The swell's three long waves: wave vector (rad/m), how fast each rolls (rad/s, a deep-water wave's speed for its
+ * length) and its share of the height. The shader's seaSwell and swellLift below are built from the same numbers.
+ */
+export const SWELL_WAVES = [
+  { kx: 0.11, kz: 0.05, speed: 1.1, share: 1 },
+  { kx: -0.04, kz: 0.13, speed: 0.8, share: 0.6 },
+  { kx: 0.17, kz: 0.12, speed: 1.7, share: 0.3 },
+] as const;
+/** How far each point of the sea is drawn toward the crest passing it, m per meter of swell (trochoidal waves). */
+export const SWELL_PULL = 2;
+/** The far swell (see swellFar) starts this far out toward the horizon, and is all there by SWELL_FAR_TO. */
+export const SWELL_FAR_FROM = 0.5;
+export const SWELL_FAR_TO = 0.9;
+/**
+ * The sea takes the far air's haze from HAZE_FROM of the way to the horizon (see swellFar) to all of HAZE_AMOUNT a
+ * little past it, so its far edge melts into the sky as a far-off sea does.
+ */
+const HAZE_FROM = 0.3;
+const HAZE_TO = 1.05;
+const HAZE_AMOUNT = 0.55;
+/** The far swell keeps to water at least this deep (m), all of it from SWELL_DEEP_TO. */
+export const SWELL_DEEP_FROM = 3;
+export const SWELL_DEEP_TO = 6;
+
+function smooth(a: number, b: number, x: number): number {
+  const k = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return k * k * (3 - 2 * k);
+}
+
+/**
+ * How much of the far swell reaches (x, z), seen from `eye` over water at height `water`: none near the camera, all
+ * of it toward the horizon, which lies sqrt(eye height / BEND) out on the globe (see globe.ts). So the sea's far edge
+ * rolls against the land beyond, while the water near the camera, where the riders swim, lies level.
+ */
+export function swellFar(x: number, z: number, eye: { x: number; y: number; z: number }, water: number): number {
+  const horizon = Math.sqrt(Math.max(eye.y - water, 1.5) / BEND);
+  return smooth(SWELL_FAR_FROM * horizon, SWELL_FAR_TO * horizon, Math.hypot(x - eye.x, z - eye.z));
+}
+
+/**
+ * The swell as the sea is drawn, for things that ride it (an animal swimming far off): a function giving how far the
+ * swell lifts the sea's surface at (x, z) at time `t`, seen from `eye`. It solves for the point of the sea that the
+ * trochoidal waves draw over (x, z), so a rider sits on the surface the shader draws there.
+ */
+export function swellLift(depth: SeaDepth, look: SeaLook, halfX: number, halfZ: number, water: number): (x: number, z: number, t: number, eye: { x: number; y: number; z: number }) => number {
+  const data = depth.texture.image.data as Uint8Array;
+  const cols = depth.texture.image.width;
+  const rows = depth.texture.image.height;
+  const box = depth.box;
+  const span = FAR_DEEP + SHORE_UP;
+  const texel = (i: number, j: number): number => data[(Math.min(rows - 1, Math.max(0, j)) * cols + Math.min(cols - 1, Math.max(0, i))) * 4] / 255;
+  // The depth image's red, filtered as the GPU filters it (linear, clamped at the edge), as a share of the far swell.
+  const deep = (x: number, z: number): number => {
+    const u = ((x - box.x) / box.z) * cols - 0.5;
+    const v = ((z - box.y) / box.w) * rows - 0.5;
+    const i = Math.floor(u);
+    const j = Math.floor(v);
+    const fu = u - i;
+    const fv = v - j;
+    const r = (texel(i, j) * (1 - fu) + texel(i + 1, j) * fu) * (1 - fv) + (texel(i, j + 1) * (1 - fu) + texel(i + 1, j + 1) * fu) * fv;
+    return smooth(SWELL_DEEP_FROM, SWELL_DEEP_TO, r * span - SHORE_UP);
+  };
+  const far = look.far ?? 0;
+  const height = (x: number, z: number, eye: { x: number; y: number; z: number }): number =>
+    Math.max(swellReach(x, z, halfX, halfZ) * look.swell, far > 0 ? swellFar(x, z, eye, water) * far * deep(x, z) : 0);
+  return (x, z, t, eye) => {
+    // The point of the sea drawn over (x, z): where the pull toward the crests from there lands on (x, z).
+    let px = x;
+    let pz = z;
+    let y = 0;
+    for (let n = 0; n < 10; n++) {
+      const a = height(px, pz, eye);
+      if (a <= 0 && n === 0) return 0;
+      let mx = 0;
+      let mz = 0;
+      y = 0;
+      for (const w of SWELL_WAVES) {
+        const ph = px * w.kx + pz * w.kz + t * w.speed;
+        const c = Math.cos(ph) * w.share;
+        const k = Math.hypot(w.kx, w.kz);
+        y += Math.sin(ph) * w.share * a;
+        mx += (w.kx / k) * c;
+        mz += (w.kz / k) * c;
+      }
+      const nx = x - SWELL_PULL * a * mx;
+      const nz = z - SWELL_PULL * a * mz;
+      // Each step lands at least a third closer at the heights used: stop within a centimeter.
+      if (Math.abs(nx - px) + Math.abs(nz - pz) < 0.01) break;
+      px = nx;
+      pz = nz;
+    }
+    return y;
+  };
+}
+
 export interface SeaDepth {
   texture: THREE.DataTexture;
   /** The baked area: min x, min z, width, length. */
@@ -288,6 +384,8 @@ export interface SeaLook {
   foam: string;
   /** Swell height in meters, out past the island. */
   swell: number;
+  /** Swell height in meters toward the horizon, wherever the camera is (see seaFarK): it rolls the sea's far edge. */
+  far?: number;
   /** How much of the swell's crests break white, 0 to 1. */
   caps: number;
   /** The sun's light (linear color times intensity), for its glint off the waves on High. */
@@ -297,6 +395,8 @@ export interface SeaLook {
   /** The sky's colour at the horizon and overhead, which the water mirrors (more at a glance across it). */
   sky?: string;
   zenith?: string;
+  /** The air's colour at the horizon (the fog's), which the sea melts into toward its far edge. */
+  haze?: string;
 }
 
 /** The uniforms the sea's shader reads; `time` moves on each frame. */
@@ -319,6 +419,7 @@ export function seaMaterial(mat: THREE.MeshToonMaterial | THREE.MeshStandardMate
     uSeaFoam: { value: new THREE.Color(look.foam) },
     uSeaPlay: { value: new THREE.Vector2(halfX, halfZ) },
     uSeaSwell: { value: look.swell },
+    uSeaFar: { value: look.far ?? 0 },
     uSeaCaps: { value: look.caps },
     uSeaWaves: { value: rich ? waveTexture() : null },
     uSeaLace: { value: rich ? causticTexture() : null },
@@ -327,6 +428,7 @@ export function seaMaterial(mat: THREE.MeshToonMaterial | THREE.MeshStandardMate
     uSeaGlint: { value: look.glint ?? 1 },
     uSeaSky: { value: new THREE.Color(look.sky ?? "#d9f1ff") },
     uSeaZenith: { value: new THREE.Color(look.zenith ?? "#7cc4f2") },
+    uSeaHaze: { value: new THREE.Color(look.haze ?? look.sky ?? "#cbe9fa") },
   };
   mat.transparent = true;
   const span = (FAR_DEEP + SHORE_UP).toFixed(1);
@@ -336,21 +438,39 @@ export function seaMaterial(mat: THREE.MeshToonMaterial | THREE.MeshStandardMate
 uniform float uSeaTime;
 uniform vec2 uSeaPlay;
 uniform float uSeaSwell;
+uniform float uSeaFar;
+uniform sampler2D uSeaDepth;
+uniform vec4 uSeaBox;
 uniform float uSeaCaps;
 varying vec3 vSeaW;
 varying float vSeaCrest;
-// The swell: three long waves summed; returns the height and (in g) its slope.
-float seaSwell( vec2 p, out vec2 g ) {
-	vec2 k1 = vec2( 0.11, 0.05 ); vec2 k2 = vec2( -0.04, 0.13 ); vec2 k3 = vec2( 0.17, 0.12 );
-	float a1 = dot( p, k1 ) + uSeaTime * 1.1;
-	float a2 = dot( p, k2 ) + uSeaTime * 0.8;
-	float a3 = dot( p, k3 ) + uSeaTime * 1.7;
-	g = k1 * cos( a1 ) + 0.6 * k2 * cos( a2 ) + 0.3 * k3 * cos( a3 );
-	return sin( a1 ) + 0.6 * sin( a2 ) + 0.3 * sin( a3 );
+varying float vSeaHaze;
+// The swell, \`a\` meters high: three long waves, trochoidal (Gerstner), each point drawn toward the crest passing it, so
+// the crests come to a peak between wide troughs (and the sea's squares crowd in where the shape needs them). Returns
+// how far the point moves, its normal in n, and the height it would have 1 m high in h (for the crests' foam).
+vec3 seaSwell( vec2 p, float a, out vec3 n, out float h ) {
+${SWELL_WAVES.map((w, i) => `\tvec2 k${i + 1} = vec2( ${w.kx.toFixed(3)}, ${w.kz.toFixed(3)} );\n\tfloat a${i + 1} = dot( p, k${i + 1} ) + uSeaTime * ${w.speed.toFixed(2)};`).join("\n")}
+	vec3 s = vec3( sin( a1 ), sin( a2 ), sin( a3 ) );
+	vec3 c = vec3( cos( a1 ), cos( a2 ), cos( a3 ) );
+	vec3 w = vec3( ${SWELL_WAVES.map((w) => w.share.toFixed(2)).join(", ")} );
+	h = dot( w, s );
+	// The pull toward the crests (SWELL_PULL m per meter of height), short of folding over at the heights used.
+	vec2 pull = ${SWELL_PULL.toFixed(1)} * a * ( normalize( k1 ) * w.x * c.x + normalize( k2 ) * w.y * c.y + normalize( k3 ) * w.z * c.z );
+	vec2 g = a * ( k1 * w.x * c.x + k2 * w.y * c.y + k3 * w.z * c.z );
+	float up = 1.0 - ${SWELL_PULL.toFixed(1)} * a * dot( vec3( length( k1 ), length( k2 ), length( k3 ) ) * w, s );
+	n = normalize( vec3( - g.x, up, - g.y ) );
+	return vec3( pull.x, a * h, pull.y );
 }
 float seaReach( vec2 p ) {
 	vec2 o = max( abs( p ) - uSeaPlay, 0.0 );
 	return smoothstep( 0.0, ${SWELL_FADE.toFixed(1)}, length( o ) );
+}
+// The far swell (see swellFar): it rises toward the horizon wherever the camera is, so the sea's far edge rolls
+// against the land beyond while the water near the camera, where the riders swim, lies level. Only over deep water.
+float seaFarK( vec2 p, float y ) {
+	float horizon = sqrt( max( cameraPosition.y - y, 1.5 ) / ${BEND.toFixed(6)} );
+	float deep = smoothstep( ${SWELL_DEEP_FROM.toFixed(1)}, ${SWELL_DEEP_TO.toFixed(1)}, texture2D( uSeaDepth, ( p - uSeaBox.xy ) / uSeaBox.zw ).r * ${span} - ${SHORE_UP.toFixed(1)} );
+	return smoothstep( ${SWELL_FAR_FROM.toFixed(2)} * horizon, ${SWELL_FAR_TO.toFixed(2)} * horizon, length( p - cameraPosition.xz ) ) * deep;
 }`;
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", `#include <common>\n${pars}`)
@@ -358,16 +478,20 @@ float seaReach( vec2 p ) {
         "#include <beginnormal_vertex>",
         /* glsl */ `#include <beginnormal_vertex>
 	vec2 seaP = ( modelMatrix * vec4( position, 1.0 ) ).xz;
-	vec2 seaG;
-	float seaH = seaSwell( seaP, seaG );
-	float seaK = seaReach( seaP ) * uSeaSwell;
-	objectNormal = normalize( vec3( - seaG.x * seaK, 1.0, - seaG.y * seaK ) );`,
+	float seaFarAt = seaFarK( seaP, ( modelMatrix * vec4( position, 1.0 ) ).y );
+	float seaK = max( seaReach( seaP ) * uSeaSwell, seaFarAt * uSeaFar );
+	float seaH;
+	vec3 seaMove = seaSwell( seaP, seaK, objectNormal, seaH );`,
       )
       .replace(
         "#include <begin_vertex>",
         /* glsl */ `#include <begin_vertex>
-	transformed.y += seaH * seaK;
-	vSeaCrest = smoothstep( 1.05, 1.6, seaH ) * seaReach( seaP ) * uSeaCaps;
+	transformed += seaMove;
+	// How near the horizon this water lies (see seaHazeK): on the globe the horizon is only a stone's throw out, so the
+	// sea takes the far air's haze by how close to its edge it is, not by meters.
+	vSeaHaze = smoothstep( ${HAZE_FROM.toFixed(2)}, ${HAZE_TO.toFixed(2)}, length( seaP - cameraPosition.xz ) / sqrt( max( cameraPosition.y - ( modelMatrix * vec4( position, 1.0 ) ).y, 1.5 ) / ${BEND.toFixed(6)} ) );
+	// Out past the island the crests break white even in fair weather; toward the horizon only as the wind rises.
+	vSeaCrest = smoothstep( 1.05, 1.6, seaH ) * max( seaReach( seaP ) * uSeaCaps, seaFarAt * clamp( ( uSeaCaps - 0.3 ) / 0.7, 0.0, 1.0 ) );
 	vSeaW = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;`,
       );
     shader.fragmentShader = shader.fragmentShader
@@ -383,6 +507,8 @@ uniform vec3 uSeaSky;
 uniform vec3 uSeaZenith;
 uniform float uSeaCaps;
 varying vec3 vSeaW;
+varying float vSeaHaze;
+uniform vec3 uSeaHaze;
 varying float vSeaCrest;
 // How much foam covers the water here, 0 to 1.
 float seaFoamK;
@@ -560,6 +686,8 @@ vec4 seaW3;
 		vec3 seaC = seaOut / max( seaAO, 0.001 );
 		// Foam stays just under the glow's threshold (see look.ts), so its lines stay crisp instead of haloing.
 		seaC = mix( seaC, min( seaC, vec3( 0.96 ) ), seaFoamK );
+		// Toward its far edge the sea melts into the air's haze, as a far sea does, instead of staying vivid to the end.
+		seaC = mix( seaC, uSeaHaze, vSeaHaze * ${HAZE_AMOUNT.toFixed(2)} );
 		gl_FragColor = vec4( seaC, seaAO );
 	}
 #else
@@ -572,6 +700,8 @@ vec4 seaW3;
 		vec3 seaSky = seaSkyAlong( normalize( ( vec4( reflect( - seaV, seaN ), 0.0 ) * viewMatrix ).xyz ) );
 		outgoingLight = mix( outgoingLight, seaSky, seaF );
 		diffuseColor.a += ( 1.0 - diffuseColor.a ) * seaF;
+		// Toward its far edge the sea melts into the air's haze (see the rich water's).
+		outgoingLight = mix( outgoingLight, uSeaHaze, vSeaHaze * ${HAZE_AMOUNT.toFixed(2)} );
 	}
 	#include <opaque_fragment>
 #endif`,
