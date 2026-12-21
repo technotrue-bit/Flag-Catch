@@ -648,7 +648,7 @@ describe("online audit", () => {
   }, 240000);
 
   it("26. the match end reaches the guest", () => {
-    const x = run({ seconds: 70, cond: LTE, mode: "capture", duration: 60 });
+    const x = run({ seconds: 70, cond: LTE, mode: "hoard", duration: 60 });
     const last = x.guest.timeLeft;
     record("Match end (60 s match)", { hostOver: x.host.over, guestTimeLeft: r(last, 2), guestFlaggedOver: x.guest.over });
     expect(x.host.over).toBe(true);

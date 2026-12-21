@@ -23,10 +23,10 @@ export const STYLE_NAMES: Record<Style, string> = {
 };
 
 /** Signature primary weapon kit (defaults to classic firecracker if omitted). */
-export type PrimaryWeapon = "firecracker" | "bash" | "shotgun" | "smg" | "minigun" | "sniper" | "net";
+export type PrimaryWeapon = "firecracker" | "bash" | "shotgun" | "smg" | "minigun" | "sniper" | "net" | "dualmg";
 
 /** Signature secondary ability on Special button (Q / F / HUD button). */
-export type KitAbility = "grenade" | "roar" | "escort" | "healflag" | "aaturret";
+export type KitAbility = "grenade" | "roar" | "escort" | "healflag" | "aaturret" | "flares";
 
 export interface AnimalDef {
   id: string;
@@ -56,9 +56,9 @@ export interface AnimalDef {
   iceGrip?: number;
   /**
    * A flyer's special on Jump: standard bomb if omitted, or Glide Fish water-dive / Axolotl heal beam / the Raven's
-   * jet missile (hold to lock on, let go to fire; a tap fires it straight).
+   * jet missile (hold to lock on, let go to fire; a tap fires it straight) / Apache Parrot's ground-attack missiles.
    */
-  special?: "missiles" | "glidedive" | "healbeam" | "jetmissile";
+  special?: "missiles" | "glidedive" | "healbeam" | "jetmissile" | "groundmissile";
   /** Signature primary weapon kit (v0.5). */
   weapon?: PrimaryWeapon;
   /** Signature active ability (v0.5/v1.0). */
@@ -338,6 +338,23 @@ export const ANIMALS: Record<string, AnimalDef> = {
     closeGun: true,
     perk: "4 hearts: stop & snipe, close-in gun, smoke screen, anti-air missiles",
   }),
+  parrot: animal({
+    id: "parrot",
+    style: "bomber",
+    name: "Apache Parrot",
+    cls: "air",
+    landSpeed: 10.5,
+    waterSpeed: 10.5,
+    airSpeed: 13.8,
+    turnRate: 4.5,
+    jumpSpeed: 8.5,
+    floatTime: 3.0,
+    weapon: "dualmg",
+    special: "groundmissile",
+    ability: "flares",
+    heli: true,
+    perk: "Agile attack heli: dual wing MGs, 2-shot ground missiles & auto-flares/chaff",
+  }),
 };
 // Names come from other phones, saves and the address bar, and every check is `ANIMALS[name]`: with no prototype,
 // "toString", "constructor" or "__proto__" are no animal at all, rather than a function that passes for one.
@@ -360,7 +377,7 @@ export function isHeli(def: AnimalDef): boolean {
   return def.cls === "air" && !!def.heli;
 }
 
-/** Planes boost (hold BOOST): every flyer but the Heli Axolotl, a helicopter. */
+/** Planes boost (hold BOOST): every flyer except helicopters. */
 export function canBoost(def: AnimalDef): boolean {
-  return def.cls === "air" && def.special !== "healbeam";
+  return def.cls === "air" && !def.heli;
 }

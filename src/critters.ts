@@ -77,7 +77,7 @@ export interface AnimalRig {
 /** Animals with fur: they get a tuft on the head, and shell fur on High. */
 const FURRY = new Set(["lion", "mammoth", "wolf", "panther", "bat"]);
 /** Animals in feathers, a little less soft than fur. The rest have skin: soft vinyl. */
-const FEATHERED = new Set(["penguin", "bird", "eagle", "raven"]);
+const FEATHERED = new Set(["penguin", "bird", "eagle", "raven", "parrot"]);
 
 /** How soft an animal's coat is (see plush.ts): fur 1, feathers 0.8, skin 0.45. */
 function coatOf(id: string): number {
@@ -101,6 +101,7 @@ const COAT_EXTRA: Record<string, readonly string[]> = {
   frog: ["#4fb84f", "#d8f5a0"],
   axolotl: ["#ffb6cf", "#ffdce8"],
   turtle: ["#8fca6a", "#b9e08f"],
+  parrot: ["#e63946", "#ffd166", "#1d84e8"],
 };
 /**
  * How long a coat's fur grows, by its color (1 the usual): a lion's mane (and
@@ -1014,6 +1015,175 @@ function makeAnimal(id: string, team: string): AnimalRig {
       head.add(rbox("#e8455b", 0.16, 0.05, 0.06, 0, 0.38, 0.19, 0.01));
       head.add(rbox("#e8455b", 0.05, 0.13, 0.06, 0, 0.38, 0.19, 0.01));
       flagMount.position.set(0, 1.55, -0.95);
+      style = "fly";
+      break;
+    }
+    case "parrot": {
+      // AH-64 Apache-inspired attack helicopter in matte olive drab with twin turbine nacelles, stub wings
+      // holding dual side machine guns + outboard honeycomb rocket pods + inboard ground-attack missile racks,
+      // chin TADS sensor turret, wheeled landing gear, 4-blade main rotor, X tail rotor, and a Scarlet Macaw
+      // Parrot pilot visible inside the faceted armored glass canopy.
+      const OLIVE = "#4b5342";
+      const OLIVE_DARK = "#363c30";
+      const GUNMETAL = "#252924";
+      const LENS = "#6b47a8";
+      const PARROT_RED = "#e63946";
+      const PARROT_GOLD = "#ffd166";
+      const PARROT_BLUE = "#1d84e8";
+      const PARROT_BEAK = "#f4ead5";
+
+      // Wheeled Apache landing gear (two main gear struts + tires + small tail wheel).
+      for (const s of [-1, 1]) {
+        add(limb(OLIVE_DARK, 0.055, [s * 0.42, 0.66, 0.48], [s * 0.56, 0.24, 0.54]));
+        add(limb(GUNMETAL, 0.036, [s * 0.34, 0.68, 0.24], [s * 0.54, 0.28, 0.5]));
+        add(cyl(TIRE, 0.22, 0.13, s * 0.58, 0.22, 0.54, 0, 0, Math.PI / 2));
+        add(cyl(OLIVE_DARK, 0.11, 0.145, s * 0.58, 0.22, 0.54, 0, 0, Math.PI / 2));
+      }
+      add(limb(OLIVE_DARK, 0.035, [0, 0.94, -1.88], [0, 0.52, -1.96]));
+      add(cyl(TIRE, 0.1, 0.07, 0, 0.48, -1.96, 0, 0, Math.PI / 2));
+
+      // Armored olive-drab main fuselage, side avionics sponsons, and team stripe.
+      add(rbox(OLIVE, 0.94, 0.56, 2.02, 0, 0.92, 0.08, 0.09));
+      add(rbox(OLIVE_DARK, 0.78, 0.26, 1.72, 0, 0.64, 0.18, 0.06));
+      for (const s of [-1, 1]) {
+        // Bulky forward avionics cheeks flanking the lower cockpit (signature Apache nose silhouette).
+        add(rbox(OLIVE, 0.36, 0.32, 1.32, s * 0.52, 0.76, 0.36, 0.06));
+        add(rbox(team, 0.07, 0.12, 1.12, s * 0.69, 0.79, 0.24, 0.02));
+      }
+      // Upper spine / transmission housing behind cockpit.
+      add(rbox(OLIVE, 0.74, 0.42, 1.12, 0, 1.36, -0.34, 0.08));
+      add(rbox(OLIVE_DARK, 0.58, 0.22, 0.82, 0, 1.62, -0.22, 0.05));
+
+      // Chin TADS/PNVS sensor turret with optical lens + under-chin chain gun detail.
+      add(rbox(OLIVE_DARK, 0.54, 0.24, 0.34, 0, 0.8, 1.18, 0.05));
+      add(cyl(OLIVE, 0.15, 0.26, 0.12, 0.78, 1.32, Math.PI / 2));
+      add(cyl(LENS, 0.09, 0.06, 0.12, 0.78, 1.44, Math.PI / 2));
+      add(rbox(OLIVE, 0.22, 0.22, 0.26, -0.14, 0.78, 1.3, 0.04));
+      add(cyl(GUNMETAL, 0.11, 0.18, 0, 0.97, 1.24, Math.PI / 2));
+      // Under-chin turret mount + short stabilizer detail.
+      add(rbox(GUNMETAL, 0.26, 0.18, 0.28, 0, 0.48, 0.74, 0.03));
+      add(limb(GUNMETAL, 0.04, [0, 0.44, 0.82], [0, 0.41, 1.24]));
+
+      // Twin side turbofan engine nacelles flanking the upper cockpit with dark round intakes.
+      for (const s of [-1, 1]) {
+        add(rbox(OLIVE, 0.52, 0.46, 1.18, s * 0.66, 1.26, -0.16, 0.14));
+        add(cyl(OLIVE_DARK, 0.2, 0.18, s * 0.66, 1.26, 0.42, Math.PI / 2));
+        add(cyl(GUNMETAL, 0.14, 0.12, s * 0.66, 1.26, 0.48, Math.PI / 2));
+        add(ball(OLIVE_DARK, 0.11, 0.11, 0.16, s * 0.66, 1.26, 0.51, false));
+        // Rear exhaust duct & wire cutter / sensor boom.
+        add(cyl(GUNMETAL, 0.13, 0.24, s * 0.66, 1.24, -0.8, Math.PI / 2));
+        add(limb(GUNMETAL, 0.024, [s * 0.74, 1.48, 0.18], [s * 0.96, 1.54, 0.26]));
+      }
+
+      // Wide stub wings on both sides carrying dual side MGs, outboard rocket pods, and inboard missile racks.
+      for (const s of [-1, 1]) {
+        // Tapered stub wing + team wingtip pod.
+        add(rbox(OLIVE, 1.22, 0.14, 0.62, s * 1.06, 0.98, 0.12, 0.04));
+        add(rbox(OLIVE_DARK, 0.28, 0.18, 0.48, s * 1.66, 0.96, 0.12, 0.05));
+        add(rbox(team, 0.26, 0.1, 0.22, s * 1.68, 1.03, 0.12, 0.02));
+
+        // Dual side-mounted machine guns on BOTH stub wings (receiver + twin barrels + muzzle brakes).
+        add(rbox(GUNMETAL, 0.2, 0.18, 0.64, s * 1.15, 0.84, 0.28, 0.03));
+        add(limb(GUNMETAL, 0.036, [s * 1.11, 0.83, 0.54], [s * 1.11, 0.81, 1.24]));
+        add(limb(GUNMETAL, 0.036, [s * 1.19, 0.83, 0.54], [s * 1.19, 0.81, 1.24]));
+        add(cyl(METAL, 0.048, 0.09, s * 1.11, 0.81, 1.26, Math.PI / 2));
+        add(cyl(METAL, 0.048, 0.09, s * 1.19, 0.81, 1.26, Math.PI / 2));
+
+        // Outboard Hydra 70 cylindrical rocket pod with dark honeycomb front face.
+        add(rbox(OLIVE_DARK, 0.1, 0.28, 0.28, s * 1.52, 0.82, 0.12, 0.02));
+        add(cyl(OLIVE, 0.2, 0.72, s * 1.52, 0.66, 0.14, Math.PI / 2));
+        add(cyl(GUNMETAL, 0.18, 0.08, s * 1.52, 0.66, 0.5, Math.PI / 2));
+        for (let k = 0; k < 6; k++) {
+          const a = (k / 6) * Math.PI * 2;
+          add(ball("#121412", 0.055, 0.055, 0.04, s * 1.52 + Math.cos(a) * 0.1, 0.66 + Math.sin(a) * 0.1, 0.54, false));
+        }
+
+        // Inboard pylon + twin ground-attack missiles with yellow warhead bands.
+        add(rbox(OLIVE_DARK, 0.1, 0.26, 0.3, s * 0.84, 0.8, 0.14, 0.02));
+        for (const row of [-0.08, 0.08]) {
+          const mx = s * 0.84 + row;
+          const my = 0.64 - Math.abs(row) * 0.5;
+          add(cyl(GUNMETAL, 0.052, 0.68, mx, my, 0.22, Math.PI / 2));
+          add(cone(OLIVE_DARK, 0.052, 0.14, mx, my, 0.61, Math.PI / 2));
+          add(cyl("#e8c84a", 0.056, 0.06, mx, my, 0.44, Math.PI / 2));
+        }
+      }
+
+      // Armored cockpit frame struts + faceted translucent Apache canopy (Parrot pilot visible inside!).
+      for (const s of [-1, 1]) {
+        add(limb(GUNMETAL, 0.032, [s * 0.34, 1.12, 1.02], [s * 0.28, 1.66, 0.32]));
+        add(limb(GUNMETAL, 0.028, [s * 0.42, 1.12, 0.42], [s * 0.34, 1.64, -0.02]));
+      }
+      add(rbox(GUNMETAL, 0.6, 0.05, 0.06, 0, 1.66, 0.32, 0.01));
+      const canopy = new THREE.Mesh(
+        new THREE.BoxGeometry(0.76, 0.54, 0.96),
+        new THREE.MeshToonMaterial({ color: "#9fd6dc", gradientMap: RAMP, transparent: true, opacity: 0.26, depthWrite: false }),
+      );
+      canopy.position.set(0, 1.38, 0.48);
+      canopy.rotation.x = 0.22;
+      canopy.userData.keep = true;
+      add(canopy);
+
+      // Tail boom, vertical swept tailfin (with team color stripe), horizontal stabilator, and X-4-blade tail rotor.
+      add(limb(OLIVE, 0.2, [0, 1.12, -0.82], [0, 1.2, -2.08]));
+      const tailFin = rbox(OLIVE, 0.12, 0.86, 0.48, 0, 1.48, -1.96, 0.04);
+      tailFin.rotation.x = -0.22;
+      add(tailFin);
+      const tailTeam = rbox(team, 0.135, 0.24, 0.42, 0, 1.72, -2.04, 0.02);
+      tailTeam.rotation.x = -0.22;
+      add(tailTeam);
+      add(rbox(OLIVE_DARK, 0.96, 0.07, 0.28, 0, 1.16, -1.84, 0.02));
+      // X-angled 4-blade Apache tail rotor.
+      tailRotor = new THREE.Group();
+      tailRotor.position.set(0.18, 1.56, -2.02);
+      tailRotor.add(cyl(GUNMETAL, 0.08, 0.12, 0, 0, 0, 0, 0, Math.PI / 2));
+      const tb1 = rbox(GUNMETAL, 0.04, 0.72, 0.08, 0.04, 0, 0, 0.01);
+      tb1.rotation.x = 0.45;
+      tailRotor.add(tb1);
+      const tb2 = rbox(GUNMETAL, 0.04, 0.72, 0.08, 0.07, 0, 0, 0.01);
+      tb2.rotation.x = -0.75;
+      tailRotor.add(tb2);
+      body.add(tailRotor);
+
+      // Heavy 4-blade main rotor mast, swashplate, mast cap, and 4 long blades with yellow/team tips.
+      add(cyl(GUNMETAL, 0.1, 0.56, 0, 1.88, -0.18));
+      add(cyl(OLIVE_DARK, 0.22, 0.08, 0, 1.84, -0.18));
+      const mainRotor = new THREE.Group();
+      mainRotor.position.set(0, 2.16, -0.18);
+      mainRotor.add(cyl(GUNMETAL, 0.24, 0.14, 0, 0, 0));
+      mainRotor.add(cyl(OLIVE_DARK, 0.16, 0.16, 0, 0.13, 0));
+      mainRotor.add(rbox(GUNMETAL, 3.55, 0.05, 0.19, 0, 0.03, 0, 0.015));
+      mainRotor.add(rbox(GUNMETAL, 0.19, 0.05, 3.55, 0, 0.03, 0, 0.015));
+      for (const s of [-1, 1]) {
+        mainRotor.add(rbox(PARROT_GOLD, 0.26, 0.055, 0.2, s * 1.62, 0.03, 0, 0.01));
+        mainRotor.add(rbox(team, 0.2, 0.055, 0.26, 0, 0.03, s * 1.62, 0.01));
+      }
+      body.add(mainRotor);
+      rotors.push(mainRotor);
+
+      // Scarlet Macaw Parrot pilot inside the cockpit!
+      add(ball(PARROT_RED, 0.48, 0.44, 0.46, 0, 1.16, 0.42));
+      for (const s of [-1, 1]) {
+        // Bright gold & cobalt-blue macaw wing feathers tucked on the cockpit shoulders.
+        add(ball(PARROT_GOLD, 0.16, 0.24, 0.26, s * 0.24, 1.16, 0.36, false));
+        add(ball(PARROT_BLUE, 0.12, 0.2, 0.24, s * 0.26, 1.08, 0.28, false));
+      }
+      head.position.set(0, 1.44, 0.48);
+      head.add(ball(PARROT_RED, 0.56, 0.52, 0.54));
+      // White macaw cheek patches.
+      for (const s of [-1, 1]) head.add(ball("#fff9f0", 0.16, 0.2, 0.2, s * 0.2, 0.02, 0.14, false));
+      // Expressive blink/smile eyes (required by critters.test.ts!).
+      eyes(head, 0.15, 0.05, 0.24, 0.1);
+      // Iconic curved hooked parrot beak (ivory upper hook + dark lower mandible).
+      const upperBeak = cone(PARROT_BEAK, 0.11, 0.24, 0, -0.02, 0.34, Math.PI * 0.62);
+      head.add(upperBeak);
+      head.add(ball(GUNMETAL, 0.12, 0.09, 0.12, 0, -0.1, 0.28, false));
+      // Bold tropical head crest feathers + tiny pilot headset earcups.
+      head.add(ball(PARROT_RED, 0.14, 0.2, 0.22, 0, 0.3, -0.02, false));
+      head.add(ball(PARROT_GOLD, 0.1, 0.16, 0.18, 0, 0.34, -0.1, false));
+      for (const s of [-1, 1]) head.add(cyl(GUNMETAL, 0.09, 0.06, s * 0.28, 0.02, -0.02, 0, 0, Math.PI / 2));
+
+      flagMount.position.set(0, 1.58, -1.15);
       style = "fly";
       break;
     }

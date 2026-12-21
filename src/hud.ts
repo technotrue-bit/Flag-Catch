@@ -3041,7 +3041,8 @@ export function createHud(controls: Controls): Hud {
         missileDir.style.transform = `rotate(${-ang}rad)`;
         const lp = m.players[m.localPlayerId];
         let tip = "";
-        if (lp && flies(lp.def) && !isHeli(lp.def)) tip = lp.rollCd <= 0 ? "ROLL!" : lp.loopCd <= 0 ? "LOOP!" : "";
+        if (lp && lp.def.ability === "flares") tip = lp.flareT > 0 ? "FLARES ON" : lp.specialCd <= 0 ? "FLARES!" : "";
+        else if (lp && flies(lp.def) && !isHeli(lp.def)) tip = lp.rollCd <= 0 ? "ROLL!" : lp.loopCd <= 0 ? "LOOP!" : "";
         setText(missileTip, tip);
       }
 
@@ -3077,6 +3078,7 @@ export function createHud(controls: Controls): Hud {
         ["SHIELD", me.shieldT, "#46b4e8"],
         ["TURBO", me.turboT, "#ff6b5b"],
         ["CROWN SURGE", me.crownBuffT, "#f5a623"],
+        ["FLARES & CHAFF", me.flareT, "#ffb347"],
         ["WATER BOOST", me.glideDiveT, "#2fb5b0"],
         ["ROAR 1.5×", me.buffT, "#f0820f"],
       ];
@@ -3246,10 +3248,13 @@ export function createHud(controls: Controls): Hud {
                 ? tune.escortCooldown
                 : ability === "aaturret"
                   ? tune.aaReload
-                  : tune.healFlagCooldown;
+                  : ability === "flares"
+                    ? tune.flareCooldown
+                    : tune.healFlagCooldown;
         const left = Math.max(0, me.specialCd);
         // The grenade launcher loads one at a time: usable with any loaded, its ring fills toward the next one.
         const loaded = ability === "grenade" ? grenadesLeft(me) : 0;
+        const flaresOn = ability === "flares" && me.flareT > 0;
         const ready = ability === "grenade" ? loaded >= tune.grenadeVolley : left <= 0;
         const col =
           ability === "grenade"
@@ -3260,7 +3265,9 @@ export function createHud(controls: Controls): Hud {
                 ? "#2fa4e7"
                 : ability === "aaturret"
                   ? "#5d7f3e"
-                  : "#2fd48c";
+                  : ability === "flares"
+                    ? "#ff9f1c"
+                    : "#2fd48c";
         const label =
           ability === "grenade"
             ? `GRENADE<small class="fc-gpips">${"●".repeat(loaded)}${"○".repeat(Math.max(0, tune.grenadeVolley - loaded))}</small>`
@@ -3274,17 +3281,21 @@ export function createHud(controls: Controls): Hud {
                     : me.aaShots > 0
                       ? `<small>TURRET</small>${me.aaShots} LEFT`
                       : "TURRET"
-                  : "<small>HEAL</small>FLAG";
+                  : ability === "flares"
+                    ? flaresOn
+                      ? `<small>FLARES</small>${Math.ceil(me.flareT)}s`
+                      : "<small>CHAFF</small>FLARES"
+                    : "<small>HEAL</small>FLAG";
         const each = tune.grenadeCooldown / tune.grenadeVolley;
         const fill =
           ability === "grenade"
             ? Math.round((1 - Math.min(1, (left - (tune.grenadeVolley - 1 - loaded) * each) / each)) * 360)
             : Math.round((1 - Math.min(1, left / cdMax)) * 360);
-        paintBtn(specialBtn, me.aaShots > 0 ? "#e8455b" : ready ? col : `conic-gradient(${col} ${fill}deg, #8fa3b8 ${fill}deg)`);
-        // Turret up and LOCKED on: the button pulses, and a tap lets every missile go at once.
-        specialBtn.classList.toggle("salvo", salvoReady);
+        paintBtn(specialBtn, me.aaShots > 0 ? "#e8455b" : flaresOn ? "#ffb347" : ready ? col : `conic-gradient(${col} ${fill}deg, #8fa3b8 ${fill}deg)`);
+        // Turret up and LOCKED on (or active flares): pulse the button.
+        specialBtn.classList.toggle("salvo", salvoReady || flaresOn);
         specialBtn.classList.toggle("gren", ability === "grenade");
-        const html = ready || loaded > 0 ? label : ability === "grenade" ? `<small>RELOAD</small>${Math.ceil(left)}s` : `${Math.ceil(left)}s`;
+        const html = ready || loaded > 0 || flaresOn ? label : ability === "grenade" ? `<small>RELOAD</small>${Math.ceil(left)}s` : `${Math.ceil(left)}s`;
         if (specialBtn.dataset.lbl !== html) {
           specialBtn.dataset.lbl = html;
           specialBtn.innerHTML = html;
@@ -3340,6 +3351,14 @@ export function createHud(controls: Controls): Hud {
             jumpLook = "<small>HOLD: LOCK</small>MISSILE";
             jumpBg = "#e8455b";
           }
+        } else if (me.def.special === "groundmissile") {
+          const left = Math.max(0, me.bombCd);
+          const recharging = me.rocketShots <= 0 && left > 0;
+          const loaded = Math.round((1 - Math.min(1, left / tune.groundMissileCooldown)) * 36) * 10;
+          jumpLook = recharging
+            ? `<small>ROCKETS</small><b>${Math.ceil(left)}</b>`
+            : `<small>ROCKETS</small>${me.rocketShots}/${tune.groundMissileShots}`;
+          jumpBg = recharging ? `conic-gradient(#d9532f ${loaded}deg, #8fa3b8 ${loaded}deg)` : "#d9532f";
         } else {
           const fish = me.def.special === "missiles";
           const name = fish ? "MISSILE" : "BOMB";
@@ -3366,6 +3385,10 @@ export function createHud(controls: Controls): Hud {
             thrLook = "<small>HOLD: LOCK</small>NET";
             thrBg = "#1ea896";
           }
+        } else if (me.def.weapon === "dualmg") {
+          const heat = Math.round(me.heat * 36) * 10;
+          thrLook = me.overheat > 0 ? `<small>COOL</small><b>${Math.ceil(me.overheat)}</b>` : "<small>DUAL</small>MG";
+          thrBg = me.overheat > 0 ? `conic-gradient(#e8455b ${heat}deg, #8fa3b8 ${heat}deg)` : heat > 0 ? `conic-gradient(#ffb347 ${heat}deg, #d9532f ${heat}deg)` : "#e8632b";
         } else {
           const heat = Math.round(me.heat * 36) * 10;
           thrLook = me.overheat > 0 ? `<small>COOL</small><b>${Math.ceil(me.overheat)}</b>` : me.def.weapon === "minigun" ? "<small>CONFETTI</small>MINIGUN" : "<small>CONFETTI</small>FIRE";

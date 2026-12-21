@@ -2021,6 +2021,46 @@ function handleEvents(silent = false): void {
         if (near > 0.01) sfx.minigun(pan, mine ? 0.9 : near);
         if (Math.random() < 0.35) fx.burst(e.x, e.y, e.z, ["#ffd166", "#ffffff", "#ff9f1c"], 1, 3, 4, 0.14);
         break;
+      case "dualMg": {
+        if (near > 0.01) sfx.dualMg(pan, mine ? 0.9 : near);
+        const shooter = match.players[e.player];
+        if (shooter && (mine || near > 0.05)) {
+          const fxDir = Math.sin(shooter.heading);
+          const fzDir = Math.cos(shooter.heading);
+          for (const side of [-1, 1]) {
+            fx.burst(
+              shooter.x + fxDir * 1.2 + fzDir * side * tune.dualMgOffset,
+              shooter.y + 0.58,
+              shooter.z + fzDir * 1.2 - fxDir * side * tune.dualMgOffset,
+              ["#fff27a", "#ffb347", "#ffffff"],
+              2,
+              4,
+              2,
+              0.1,
+            );
+          }
+        }
+        break;
+      }
+      case "groundMissile":
+        if (near > 0.01) sfx.groundMissile(pan, mine ? 1 : near);
+        fx.burst(e.x, e.y, e.z, SMOKE, mine ? 12 : 6, 3, 6, 0.24);
+        fx.burst(e.x, e.y, e.z, ["#ff9f1c", "#fff27a", "#ff595e"], mine ? 8 : 4, 5, 3, 0.18);
+        if (mine) {
+          buzz(35);
+          recoil(e.player, 1.2);
+        }
+        break;
+      case "flares":
+        if (near > 0.01) sfx.flares(pan, mine ? 1 : near);
+        // Dramatic glowing magnesium flares + shimmering silver chaff bursts flanking the helicopter.
+        fx.burst(e.x, e.y, e.z, ["#ffffff", "#fff59d", "#ffb347", "#ff6b35"], mine ? 22 : 12, 9, 4, 0.55);
+        fx.burst(e.x, e.y + 0.3, e.z, ["#e6eefc", "#cfe2ff", "#ffffff", "#9fb3c8"], mine ? 20 : 10, 8, 5, 0.65);
+        if (mine) {
+          hud.call("FLARES & CHAFF! LOCKS BROKEN", "#ffb347");
+          buzz([35, 30, 35]);
+        }
+        break;
       case "jetMissile":
         if (near > 0.01 && !e.salvo) sfx.jetMissile(pan, mine ? 1 : near);
         fx.burst(e.x, e.y, e.z, SMOKE, mine ? 14 : 6, 3, 8, 0.24);
@@ -2394,7 +2434,7 @@ function handleEvents(silent = false): void {
         if (mine) {
           sfx.item(0, 0.7);
           const sp = myPlayer().def.special;
-          hud.call(myPlayer().def.smoke ? "SMOKE READY!" : sp === "missiles" ? "MISSILES READY!" : sp === "jetmissile" ? "MISSILE READY!" : "BOMB READY!", "#ffd166");
+          hud.call(myPlayer().def.smoke ? "SMOKE READY!" : sp === "missiles" ? "MISSILES READY!" : sp === "jetmissile" ? "MISSILE READY!" : sp === "groundmissile" ? "ROCKETS READY!" : "BOMB READY!", "#ffd166");
         }
         break;
       case "stunt": {
@@ -2858,6 +2898,27 @@ function syncViews(t: number, dt: number): void {
       const left = net?.role === "guest" ? Math.max(0.3, tune.smokeTime - age) : p.smokeT;
       smokeList.push({ x: p.smokeX, y: surfaceHeight(p.smokeX, p.smokeZ), z: p.smokeZ, age: net?.role === "guest" ? age : tune.smokeTime - p.smokeT, left, radius: tune.smokeRadius });
     } else v.smokeAt = undefined;
+    if (p.flareT > 0 && p.out <= 0) {
+      // Continuous burning magnesium flares & glittering metallic chaff streaming behind the Apache Parrot.
+      const bx = p.x - Math.sin(p.heading) * 1.1;
+      const bz = p.z - Math.cos(p.heading) * 1.1;
+      if (Math.random() < 0.55) {
+        const side = Math.random() < 0.5 ? -1 : 1;
+        fx.burst(
+          bx + Math.cos(p.heading) * side * 0.8,
+          p.y + 0.45,
+          bz - Math.sin(p.heading) * side * 0.8,
+          ["#ffffff", "#fff59d", "#ffb347", "#ff6b35"],
+          2,
+          5.5,
+          -2,
+          0.42,
+        );
+      }
+      if (Math.random() < 0.5) {
+        fx.burst(bx, p.y + 0.55, bz, ["#e6eefc", "#ffffff", "#b8cde0"], 2, 6, 1.5, 0.5);
+      }
+    }
     if (p.bladeOn && p.out <= 0 && p.team === mt) {
       const at = drawn(p);
       coverList.push({ id: p.id, x: at.x, z: at.z, heading: at.h, ahead: tune.bladeAhead, half: COVER_HALF, deep: tune.coverDeep, mine: myCover === p });
@@ -3345,12 +3406,13 @@ function syncViews(t: number, dt: number): void {
     const heavy = f.style === "heavy";
     const tracer = f.style === "tracer" || sniper || heavy;
     const jet = f.style === "jetmissile";
+    const groundMissile = f.style === "groundmissile";
     const net = f.style === "net";
-    const missile = !net && (jet || isMiniRocket || (f.homing !== undefined && f.homing !== -1));
+    const missile = !net && (jet || groundMissile || isMiniRocket || (f.homing !== undefined && f.homing !== -1));
     const grenade = f.style === "grenade";
     if (!mesh) {
       if (missile) {
-        const rig = buildMissileRig(missileGeo, MISSILE_LEN, missileSide(f.team, f.homing, meTeam, meId), isMiniRocket ? 0.58 : 1, jet);
+        const rig = buildMissileRig(missileGeo, MISSILE_LEN, missileSide(f.team, f.homing, meTeam, meId), isMiniRocket ? 0.58 : groundMissile ? 0.85 : 1, jet || groundMissile);
         missileRigs.set(f.id, rig);
         mesh = rig.root;
       } else if (net) {
@@ -3380,17 +3442,17 @@ function syncViews(t: number, dt: number): void {
     const rig = missileRigs.get(f.id);
     if (rig) {
       // A paper missile can pick a new target as it flies. One that was after you and isn't any more: your barrel
-      // roll or loop shook it off (or smoke did).
+      // roll, loop, or flares shook it off (or smoke did).
       const side = missileSide(f.team, f.homing, meTeam, meId);
       if (side !== rig.side) {
-        if (rig.side === "me" && (meP.rollT > 0 || meP.loopT > 0)) shookOff = true;
+        if (rig.side === "me" && (meP.rollT > 0 || meP.loopT > 0 || meP.flareT > 0)) shookOff = true;
         setMissileSide(rig, side);
       }
       // Never smaller than a few pixels on screen, however far off (a phone's small view most of all).
       const grow = missileGrow(mesh.position.distanceTo(camera.position), camera.fov, viewRect.height, rig.len);
       updateMissile(rig, f.x, f.y, f.z, f.vx, f.vy, f.vz, grow, t, dt);
       // A puff of its color off the tail now and then, so its path lingers a moment.
-      if (Math.random() < (jet ? 0.85 : 0.6)) {
+      if (Math.random() < (jet || groundMissile ? 0.85 : 0.6)) {
         fx.burst(f.x - f.vx * 0.03, f.y - f.vy * 0.03, f.z - f.vz * 0.03, MISSILE_COLORS[rig.side].puff, 1, 0.8, 1.5, 0.26);
       }
       continue;
@@ -4164,6 +4226,11 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
         celY = arc * 0.55;
         celRy = c * Math.PI * 2;
         celRx = -arc * 0.2;
+        break;
+      case "parrot":
+        celY = arc * 0.6;
+        celRy = c * Math.PI * 2;
+        celRx = arc * 0.25;
         break;
       default:
         celY = arc * 0.7;
@@ -5084,10 +5151,10 @@ try {
   // No store: the coach just runs.
 }
 /** Attacks of every kind, so the "fire" tip knows you've found your button. */
-const ATTACKS = new Set(["throw", "spray", "shotgun", "smg", "bash", "missiles", "grenade", "roar", "boom", "healBeam", "minigun", "jetMissile", "sniper"]);
+const ATTACKS = new Set(["throw", "spray", "shotgun", "smg", "bash", "missiles", "grenade", "roar", "boom", "healBeam", "minigun", "dualMg", "groundMissile", "jetMissile", "sniper"]);
 
 /** Specials of every kind, so the "special" tip knows you've used yours. */
-const SPECIALS = new Set(["grenade", "roar", "escortSpawn", "healFlagPlant", "turret"]);
+const SPECIALS = new Set(["grenade", "roar", "escortSpawn", "healFlagPlant", "turret", "flares"]);
 
 /** Something happened in the match: did it do what a tip asks? */
 function coachSaw(e: Match["events"][number], mineId: number, mt: 0 | 1): void {
@@ -5455,7 +5522,7 @@ function updateCoach(): void {
 /** Your buttons' names for the tips, with the key or pad button when you're using one. */
 function coachNames(me: Player): ButtonNames {
   const ability = me.def.ability;
-  const special = ability === "grenade" ? "GRENADE" : ability === "roar" ? "ROAR" : ability === "escort" ? "ESCORT" : ability === "healflag" ? "HEAL FLAG" : ability === "aaturret" ? "TURRET" : "Your special";
+  const special = ability === "grenade" ? "GRENADE" : ability === "roar" ? "ROAR" : ability === "escort" ? "ESCORT" : ability === "healflag" ? "HEAL FLAG" : ability === "aaturret" ? "TURRET" : ability === "flares" ? "FLARES" : "Your special";
   const tag = (a: Action, name: string) => {
     const d = controls.device;
     const code = d === "pad" ? padBinds()[a][0] : d === "keys" ? keyBinds()[a][0] : undefined;
@@ -5465,13 +5532,13 @@ function coachNames(me: Player): ButtonNames {
     fire: tag("fire", fireName(me.def.id)),
     item: tag("item", "ITEM"),
     special: tag("special", special),
-    jump: tag("jump", me.def.special === "jetmissile" ? "MISSILE" : me.def.cls === "air" ? "BOMB" : "JUMP"),
+    jump: tag("jump", me.def.special === "jetmissile" ? "MISSILE" : me.def.special === "groundmissile" ? "ROCKETS" : me.def.cls === "air" ? "BOMB" : "JUMP"),
     dive: tag("dive", me.def.smoke ? "SMOKE" : me.def.blade ? "BLADE" : "DIVE"),
   };
 }
 /** What your attack button says, for the "fire" tip. */
 function fireName(animal: string): string {
-  return animal === "lion" ? "SHOTGUN" : animal === "wolf" ? "SMG" : animal === "mammoth" ? "BASH" : animal === "raven" ? "MINIGUN" : animal === "turtle" ? "SNIPE" : animal === "axolotl" ? "NET" : "FIRE";
+  return animal === "lion" ? "SHOTGUN" : animal === "wolf" ? "SMG" : animal === "mammoth" ? "BASH" : animal === "raven" ? "MINIGUN" : animal === "parrot" ? "DUAL MG" : animal === "turtle" ? "SNIPE" : animal === "axolotl" ? "NET" : "FIRE";
 }
 
 // ---- The golden acorn: each world's secret (see secret.ts). ----

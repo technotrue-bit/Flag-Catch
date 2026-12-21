@@ -69,7 +69,7 @@ const INTENTS: readonly BotIntent[] = ["auto", "push", "flank", "defend", "hunt"
 const JOBS = ["raid", "guard", "hunt", "escort", "save", "support"] as const;
 const ROLES = ["attack", "defend", "medic"] as const;
 const CONQUEST_ROLES = ["defender", "pusher", "flanker", "medic"] as const;
-const FIRE_STYLES = ["", "smg", "pellet", "shotgun", "grenade", "tower", "minirocket", "healbomb", "tracer", "jetmissile", "sniper", "heavy", "net"] as const;
+const FIRE_STYLES = ["", "smg", "pellet", "shotgun", "grenade", "tower", "minirocket", "healbomb", "tracer", "jetmissile", "sniper", "heavy", "net", "groundmissile"] as const;
 
 const clampI16 = (v: number): number => (v < -32768 ? -32768 : v > 32767 ? 32767 : v | 0);
 const clampU16 = (v: number): number => (v < 0 ? 0 : v > 65535 ? 65535 : v | 0);
@@ -481,6 +481,8 @@ function writeMeRecord(w: BinWriter, p: Player): void {
   w.u16(Math.round(Math.min(600, p.smokeT) * 100));
   w.f32(p.smokeX);
   w.f32(p.smokeZ);
+  w.u16(Math.round(Math.min(600, p.flareT) * 100));
+  w.u8(p.rocketShots);
   w.u8(p.aaShots);
   w.u8(Math.round(p.aaUp * 100));
   w.u16(Math.round(Math.min(600, p.aaGap) * 100));
@@ -556,6 +558,8 @@ function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
   const smokeT = r.u16() / 100;
   const smokeX = r.f32();
   const smokeZ = r.f32();
+  const flareT = r.u16() / 100;
+  const rocketShots = r.u8();
   const aaShots = r.u8();
   const aaUp = r.u8() / 100;
   const aaGap = r.u16() / 100;
@@ -633,6 +637,8 @@ function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
     smokeT,
     smokeX,
     smokeZ,
+    flareT,
+    rocketShots,
     aaShots,
     aaUp,
     aaGap,
@@ -988,10 +994,10 @@ export function encodeBinarySnap(
         (f.confetti ? 4 : 0) |
         (f.skidding ? 8 : 0) |
         (f.healCluster ? 16 : 0) |
-        // A Tank Turtle's sniper round is 32|64, its close-in gun's heavy round is 64|128, and a helicopter's capture net is 32|128.
-        (f.style === "minirocket" || f.style === "sniper" || f.style === "grenade" || f.style === "net" ? 32 : 0) |
-        (f.style === "tracer" || f.style === "sniper" || f.style === "heavy" ? 64 : 0) |
-        (f.style === "jetmissile" || f.style === "heavy" || f.style === "net" ? 128 : 0),
+        // Paired bits: sniper (32|64), heavy (64|128), helicopter net (32|128), groundmissile (32|64|128).
+        (f.style === "minirocket" || f.style === "sniper" || f.style === "grenade" || f.style === "net" || f.style === "groundmissile" ? 32 : 0) |
+        (f.style === "tracer" || f.style === "sniper" || f.style === "heavy" || f.style === "groundmissile" ? 64 : 0) |
+        (f.style === "jetmissile" || f.style === "heavy" || f.style === "net" || f.style === "groundmissile" ? 128 : 0),
     );
     w.i16(Math.round(f.x * 32));
     w.i16(Math.round(f.y * 64));

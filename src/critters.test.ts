@@ -34,7 +34,7 @@ const box = (o: THREE.Object3D) => {
 // close-in gun, which turns on its own.)
 const BEFORE: Record<string, number> = {
   lion: 6, penguin: 4, croc: 4, bird: 6, eagle: 4, mammoth: 8, wolf: 6,
-  shark: 4, goldfish: 9, panther: 4, flyfish: 4, bat: 4, frog: 3, axolotl: 5, raven: 2, turtle: 7,
+  shark: 4, goldfish: 9, panther: 4, flyfish: 4, bat: 4, frog: 3, axolotl: 5, raven: 2, turtle: 7, parrot: 5,
 };
 
 describe("the cast", () => {

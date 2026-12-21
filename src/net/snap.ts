@@ -111,7 +111,8 @@ export function playerBits(p: Player): number {
     (p.bladeOn ? 8192 : 0) |
     (p.scopeT > 0 || p.snipeQueued ? 16384 : 0) |
     (p.aaShots > 0 ? 32768 : 0) |
-    (p.smokeT > 0 ? 65536 : 0)
+    (p.smokeT > 0 ? 65536 : 0) |
+    (p.flareT > 0 ? 131072 : 0)
   );
 }
 
@@ -157,7 +158,7 @@ export function encodeSnap(m: Match): Snap {
       r2(f.vx),
       r2(f.vy),
       r2(f.vz),
-      (f.bomb ? 1 : 0) | (f.confetti ? 2 : 0) | (f.skidding ? 4 : 0) | (f.healCluster ? 8 : 0) | (f.style === "minirocket" || f.style === "sniper" || f.style === "grenade" || f.style === "net" ? 16 : 0) | (f.style === "tracer" || f.style === "sniper" || f.style === "heavy" ? 32 : 0) | (f.style === "jetmissile" || f.style === "heavy" || f.style === "net" ? 64 : 0),
+      (f.bomb ? 1 : 0) | (f.confetti ? 2 : 0) | (f.skidding ? 4 : 0) | (f.healCluster ? 8 : 0) | (f.style === "minirocket" || f.style === "sniper" || f.style === "grenade" || f.style === "net" || f.style === "groundmissile" ? 16 : 0) | (f.style === "tracer" || f.style === "sniper" || f.style === "heavy" || f.style === "groundmissile" ? 32 : 0) | (f.style === "jetmissile" || f.style === "heavy" || f.style === "net" || f.style === "groundmissile" ? 64 : 0),
       f.homing ?? -1,
       f.seek ?? -1,
       r2(f.life),
@@ -339,6 +340,8 @@ export const ME_KEYS = [
   "smokeT",
   "smokeX",
   "smokeZ",
+  "flareT",
+  "rocketShots",
   "aaShots",
   "aaUp",
   "aaGap",
@@ -427,6 +430,7 @@ export function applySnap(local: Match, a: Snap, b: Snap, k: number, skip = -1):
       }
       p.smokeT = Math.max(p.smokeT, 0.3);
     } else p.smokeT = 0;
+    p.flareT = (bits & 131072) !== 0 ? Math.max(p.flareT, 0.3) : 0;
     p.healTarget = -1;
     p.carrying = B[o + 7];
     p.stun = B[o + 8];
@@ -486,8 +490,8 @@ export function applySnap(local: Match, a: Snap, b: Snap, k: number, skip = -1):
       confetti: (bits & 2) !== 0,
       skidding: (bits & 4) !== 0,
       healCluster: (bits & 8) !== 0,
-      // Paired bits distinguish special shots: sniper (16|32), heavy (32|64), helicopter net (16|64), grenade (1|16).
-      style: (bits & 8) !== 0 ? "healbomb" : (bits & 17) === 17 ? "grenade" : (bits & 112) === 80 ? "net" : (bits & 48) === 48 ? "sniper" : (bits & 96) === 96 ? "heavy" : (bits & 16) !== 0 ? "minirocket" : (bits & 32) !== 0 ? "tracer" : (bits & 64) !== 0 ? "jetmissile" : undefined,
+      // Paired bits distinguish special shots: groundmissile (16|32|64), sniper (16|32), heavy (32|64), helicopter net (16|64), grenade (1|16).
+      style: (bits & 8) !== 0 ? "healbomb" : (bits & 17) === 17 ? "grenade" : (bits & 112) === 112 ? "groundmissile" : (bits & 112) === 80 ? "net" : (bits & 48) === 48 ? "sniper" : (bits & 96) === 96 ? "heavy" : (bits & 16) !== 0 ? "minirocket" : (bits & 32) !== 0 ? "tracer" : (bits & 64) !== 0 ? "jetmissile" : undefined,
       homing: B[o + 10] >= 0 ? B[o + 10] : -1,
       seek: B[o + 11] >= 0 ? B[o + 11] : undefined,
       life: B[o + 12],

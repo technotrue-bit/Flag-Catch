@@ -39,10 +39,13 @@ const stick = (m: Match, sx: number, sy: number, climb = 0) => (): Input => {
 };
 
 describe("flying a helicopter", () => {
-  it("only the Heli Axolotl is a helicopter", () => {
+  it("only the Heli Axolotl and Apache Parrot are helicopters", () => {
     expect(isHeli(ANIMALS.axolotl)).toBe(true);
-    for (const def of Object.values(ANIMALS)) if (def.id !== "axolotl") expect(isHeli(def)).toBe(false);
+    expect(isHeli(ANIMALS.parrot)).toBe(true);
+    for (const def of Object.values(ANIMALS))
+      if (def.id !== "axolotl" && def.id !== "parrot") expect(isHeli(def)).toBe(false);
     expect(flies(ANIMALS.axolotl)).toBe(true);
+    expect(flies(ANIMALS.parrot)).toBe(true);
   });
 
   it("the stick: up flies forward, down backs up, sideways alone only turns, let go and it's still", () => {
