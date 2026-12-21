@@ -279,7 +279,7 @@ describe("the Dozer Mammoth's grenade launcher", () => {
     step(m, { ...NO_INPUT, special: true }, () => NO_INPUT);
     const gs = m.fires.filter((f) => f.style === "grenade");
     expect(gs.length).toBe(3);
-    expect(mam.specialCd).toBeCloseTo(3, 1);
+    expect(mam.specialCd).toBeCloseTo(tune.grenadeCooldown, 1);
     const ids = gs.map((f) => f.id);
     const landedAt = new Map<number, number>();
     const landedX = new Map<number, number>();
@@ -342,7 +342,7 @@ describe("the Dozer Mammoth's grenade launcher", () => {
     expect(foe.hp).toBeLessThan(foe.maxHp);
   });
 
-  it("a tap fires one grenade at a time; the launcher loads them back one a second", () => {
+  it("a tap fires one grenade at a time; the launcher loads them back one by one", () => {
     const { m, mam, foe } = setup();
     placeDry(mam, 0, 10);
     mam.heading = 0;
@@ -362,10 +362,13 @@ describe("the Dozer Mammoth's grenade launcher", () => {
     // Empty: a fourth tap does nothing.
     step(m, tap, () => NO_INPUT);
     expect(count()).toBe(3);
-    // About a second later one is back, and the whole launcher is full again by the 3 s reload.
-    for (let i = 0; i < 62; i++) step(m, NO_INPUT, () => NO_INPUT);
+    // A third of the reload later one is back, and the whole launcher is full again by the end of it.
+    const each = (tune.grenadeCooldown / tune.grenadeVolley) * 60;
+    for (let i = 0; i < each - 5; i++) step(m, NO_INPUT, () => NO_INPUT);
+    expect(grenadesLeft(mam)).toBe(0);
+    for (let i = 0; i < 7; i++) step(m, NO_INPUT, () => NO_INPUT);
     expect(grenadesLeft(mam)).toBe(1);
-    for (let i = 0; i < 2 * 60; i++) step(m, NO_INPUT, () => NO_INPUT);
+    for (let i = 0; i < 2 * each; i++) step(m, NO_INPUT, () => NO_INPUT);
     expect(grenadesLeft(mam)).toBe(3);
   });
 
