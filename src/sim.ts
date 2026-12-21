@@ -499,7 +499,7 @@ export const tune = {
   crownSpeedBoost: 1.3,
   crownFireMult: 0.65,
   /** Wolf Confetti SMG burst. */
-  smgCooldown: 0.65,
+  smgCooldown: 0.63,
   smgBurstCount: 3,
   smgBurstInterval: 0.06,
   smgSpeed: 32,
