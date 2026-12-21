@@ -10,7 +10,7 @@
  * The rush of a dive. Diving fast, thin streaks of air whip past the camera (still air you fly through, stretched by
  * your speed), with a roar of wind in audio.ts. Only for you.
  *
- * Helicopters (the Heli Axolotl) have no wingtips: WINGTIPS leaves them out.
+ * Helicopters (the Heli Axolotl and the Apache Parrot) have no wingtips: WINGTIPS leaves them out.
  */
 import * as THREE from "three";
 import { worldTexture } from "./texfilter";
