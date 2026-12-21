@@ -9,9 +9,11 @@
  *   at night). They're soft glowing shapes, not true light shafts.
  * - Clouds: soft cumulus drifting over the island, lit like real ones (see
  *   buildClouds).
+ * - Motes: specks of pollen and dust drifting in the air round the camera,
+ *   glowing when the sun is behind them; fireflies at night (see buildMotes).
  */
 import * as THREE from "three";
-import { SUN_DIR } from "./atmos";
+import { ATMO2, SUN_DIR } from "./atmos";
 import { BEND } from "./globe";
 import type { Daytime } from "./daytime";
 import { mixHex } from "./daytime";
@@ -426,4 +428,125 @@ export function buildSkyDome(P: WorldPalette, look: SkyLook = PLAIN_SKY): THREE.
   // still come after, and blend over it as before.)
   dome.renderOrder = 5;
   return dome;
+}
+
+/** Specks drifting in the air round the camera: pollen and dust by day, fireflies at night. */
+export interface Motes {
+  points: THREE.Points;
+  update(t: number, cam: THREE.Vector3): void;
+  dispose(): void;
+}
+
+/** How the air's specks look at each hour: their color and how brightly they show. Fireflies blink at night. */
+export const MOTE_LOOK: Record<Daytime, { color: string; glow: number }> = {
+  morning: { color: "#ffe6c4", glow: 1.4 },
+  day: { color: "#fff3d0", glow: 1.2 },
+  sunset: { color: "#ffc070", glow: 1.7 },
+  night: { color: "#d8ff7a", glow: 2.4 },
+};
+
+/** The box of air round the camera the specks fill, in meters (wide, tall, deep). */
+const MOTE_BOX = [34, 9, 34] as const;
+
+/**
+ * Pollen and dust drifting in the air round the camera, so the air between
+ * the sky and the meadow is alive: soft specks that drift with the wind and
+ * bob, fading in a few meters out and away before the box's edge, and
+ * glowing when you look toward the sun through them. At night they're
+ * fireflies that blink. One draw, all moved on the GPU; none in rain.
+ */
+export function buildMotes(time: Daytime, high: boolean): Motes {
+  const n = high ? 520 : 260;
+  const seeds = new Float32Array(n * 4);
+  for (let i = 0; i < n * 4; i++) seeds[i] = Math.random();
+  const geo = new THREE.BufferGeometry();
+  // Positions are worked out in the shader; this only gives three.js a count.
+  geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+  geo.setAttribute("seed", new THREE.BufferAttribute(seeds, 4));
+  const look = MOTE_LOOK[time];
+  const mat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    fog: false,
+    uniforms: {
+      uTime: { value: 0 },
+      uCam: { value: new THREE.Vector3() },
+      uWind: { value: new THREE.Vector2() },
+      uScale: { value: 600 },
+      uSunDir: { value: SUN_DIR.clone() },
+      uColor: { value: new THREE.Color(look.color) },
+      uGlow: { value: look.glow },
+      uNight: { value: time === "night" ? 1 : 0 },
+    },
+    vertexShader: /* glsl */ `
+      attribute vec4 seed;
+      uniform float uTime;
+      uniform vec3 uCam;
+      uniform vec2 uWind;
+      uniform float uScale;
+      uniform vec3 uSunDir;
+      varying float vAlpha;
+      varying float vBack;
+      varying float vTw;
+      void main() {
+        vec3 box = vec3( ${MOTE_BOX.map((v) => v.toFixed(1)).join(", ")} );
+        vec3 p = seed.xyz * box;
+        // Drift with the wind, wander and bob.
+        p.xz += uWind * uTime * 0.35;
+        p.x += sin( uTime * 0.37 + seed.w * 12.0 ) * 0.7;
+        p.z += cos( uTime * 0.29 + seed.w * 9.0 ) * 0.7;
+        p.y += sin( uTime * 0.6 + seed.w * 6.283 ) * 0.4;
+        // Wrapped into the box round the camera.
+        vec3 base = uCam - vec3( box.x * 0.5, 2.5, box.z * 0.5 );
+        p = base + mod( p - base, box );
+        vec4 mv = modelViewMatrix * vec4( p, 1.0 );
+        gl_Position = projectionMatrix * mv;
+        float dist = - mv.z;
+        gl_PointSize = 0.12 * ( 0.6 + 0.8 * fract( seed.w * 7.0 ) ) * uScale / max( dist, 0.5 );
+        // In a few meters out, gone before the box's edge, so none pops in or out.
+        vAlpha = smoothstep( 1.5, 4.0, dist ) * ( 1.0 - smoothstep( 11.0, 16.0, dist ) );
+        // Looking toward the sun through them, they light up.
+        vBack = pow( max( dot( normalize( p - cameraPosition ), uSunDir ), 0.0 ), 4.0 );
+        vTw = seed.w;
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor;
+      uniform float uGlow;
+      uniform float uNight;
+      uniform float uTime;
+      varying float vAlpha;
+      varying float vBack;
+      varying float vTw;
+      void main() {
+        float r = length( gl_PointCoord - 0.5 ) * 2.0;
+        float a = 1.0 - smoothstep( 0.0, 1.0, r );
+        a *= a;
+        // Fireflies blink, each in its own time.
+        float blink = uNight > 0.5 ? max( 0.0, sin( uTime * ( 1.2 + vTw * 1.8 ) + vTw * 50.0 ) ) : 1.0;
+        float k = a * vAlpha * blink * ( 0.35 + 0.9 * vBack ) * uGlow;
+        gl_FragColor = vec4( uColor * k, 1.0 );
+      }`,
+  });
+  const points = new THREE.Points(geo, mat);
+  points.frustumCulled = false;
+  points.renderOrder = 3;
+  const size = new THREE.Vector2();
+  // Point sizes are in pixels: scaled to this frame's height and field of view.
+  points.onBeforeRender = (renderer, _scene, camera) => {
+    renderer.getDrawingBufferSize(size);
+    mat.uniforms.uScale.value = size.y * 0.5 * camera.projectionMatrix.elements[5];
+  };
+  return {
+    points,
+    update(t, cam) {
+      mat.uniforms.uTime.value = t;
+      (mat.uniforms.uCam.value as THREE.Vector3).copy(cam);
+      (mat.uniforms.uWind.value as THREE.Vector2).set(ATMO2.z, ATMO2.w);
+    },
+    dispose() {
+      geo.dispose();
+      mat.dispose();
+    },
+  };
 }

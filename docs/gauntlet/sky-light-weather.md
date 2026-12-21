@@ -116,3 +116,48 @@ doesn't drop to Low), HUD hidden, from photo mode. Frames stay out of git; they'
   still bakes a plain dome.
 - Ship gate (1 judge): **won**. Judge's gap for the old frame: "a flat, empty cyan gradient with no cloud layers and no
   warm haze at the horizon, so the whole top third looks like a placeholder skybox".
+
+## Round 9: Home Isle at midday (wide view): not shipped
+
+- Gap, from bar gate 4 (play view vs Sky's village, after round 8's layered sky): the sky was no longer named.
+  Instead: "a flat, neutral white sun whose shadows are only darker local green with no cool sky fill… so sunlit and
+  shadowed grass separate by hue (warm vs cool) and not only by brightness".
+- Try 1: a stronger gold sun and a bluer fill, plus High's split-tone bands moved into the middle tones. Ship gate
+  (1 judge): **lost**. Judge's gap for the new frame: "a dark, sooty smear of speckled dirt… a grimy rendering
+  blemish". A split keyed on brightness can't tell sunlit middle tones from shade, so brown dirt in the sun went
+  grey-blue.
+- Try 2: the old split-tone bands, and the hue split moved into the lighting itself (`shade.ts`). Wherever the sun
+  doesn't reach, the sky fill cools (`SHADE_COOL`). That covers shadows, baked shade at every level, and sides turned
+  away from the sun. Ship gate (1 judge): **lost**, on noise. The judge's gap was "no drifting leaves or other
+  particles in the air… a frozen diorama", and leaf particles are random from run to run.
+
+## Round 10: Home Isle at midday (play view)
+
+- Gap: round 9's judge, and the bar: Sky's air is full of floating light, and ours had nothing between the camera
+  and the horizon.
+- Change: specks of pollen and dust drift in the air round the camera (`buildMotes` in `sky.ts`). They drift with
+  the wind and bob, fade in a few meters out and away before the edge of their box, and glow when you look toward
+  the sun through them. They're gold at sunset and fireflies that blink at night, with none in rain or on snow or
+  lava worlds. One additive points draw moved on the GPU: 260 specks below High, 520 on High. Round 9's
+  lighting change (try 2) rides along.
+- Ship gate: best of 3, because judge 1 decided on noise (the old frame's flag happened to be crumpled). **Won 3-0.**
+  Judge 2's gap for the old frame: "it has no air: it is missing the drifting sunlit motes… nothing catches light
+  between the camera and the horizon, and the sky and midground look like a flat, clean render". Judge 3: "its air is
+  dead: it lacks the drifting luminous motes… the space between the camera and the horizon reads as an empty, flat
+  blue backdrop instead of a lit volume".
+
+## Bar gate 5: Home Isle at midday (play view), with round 10, vs Sky: Children of the Light (village)
+
+- **Lost** (1 judge). Named gap: "the light has no authority: the ambient and sky fill are so strong that the sun's
+  shadows look weak and washed out, which flattens the meadow, the gate and the spawn pad into one bright, neutral
+  yellow-green value band". The judge asked to cut the ambient fill by about half, raise the sun and shadow opacity,
+  tint the shadows a blue-violet taken from the sky, and add a few large soft cloud shadows.
+
+## Round 11: Home Isle at midday (wide view)
+
+- Change: midday's fill drops from 1.14 to 0.75 and its sun rises from 1.2 to 1.5. The sun's gold eases from 80% to
+  70%, so the brightness test still holds. Shade's fill tint (`SHADE_COOL`) moves toward blue-violet: (0.88, 0.88,
+  1.18), was (0.84, 0.93, 1.14). Midday cloud shadows deepen from 0.34 to 0.42.
+- Ship gate (1 judge): **won**. Judge's gap for the old frame: "the tree cluster on the left is a soft, smeared mass of
+  flat lime green with no warm tops or cooler undersides to give it form… muddy and unfinished next to B's sharp,
+  well-shaded canopies".
