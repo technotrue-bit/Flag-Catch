@@ -471,6 +471,12 @@ function keep(p: Match["players"][number]): void {
 }
 /** The drawn position of `p` this frame. */
 function drawn(p: Match["players"][number]): typeof ip {
+  const at = drawnFlat(p);
+  // Out toward the horizon the drawn sea swells (see World.swellAt): an animal in the water far off rides it.
+  if (p.medium === "water") at.y += world.swellAt(at.x, at.z, camera.position);
+  return at;
+}
+function drawnFlat(p: Match["players"][number]): typeof ip {
   const k = p.id * 4;
   if (prev.length <= k || Math.abs(prev[k] - p.x) + Math.abs(prev[k + 2] - p.z) > 6) {
     ip.x = p.x;
@@ -3019,7 +3025,7 @@ function syncViews(t: number, dt: number): void {
     // Tilt the ring to the slope so it never sinks into a hillside.
     slope.set(surfaceHeight(p.x - 0.8, p.z) - surfaceHeight(p.x + 0.8, p.z), 1.6, surfaceHeight(p.x, p.z - 0.8) - surfaceHeight(p.x, p.z + 0.8)).normalize();
     v.ring.quaternion.setFromUnitVectors(UP, slope);
-    v.ring.position.set(at.x, surfaceHeight(at.x, at.z) + 0.1, at.z);
+    v.ring.position.set(at.x, surfaceHeight(at.x, at.z) + 0.1 + (p.medium === "water" ? world.swellAt(at.x, at.z, camera.position) : 0), at.z);
     // Wheels throw up what they roll on and press tracks into it (see spray.ts);
     // other animals kick dust behind them on land and a white wake on the water.
     const near = dist < 45;
