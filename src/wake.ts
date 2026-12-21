@@ -13,6 +13,7 @@
 import * as THREE from "three";
 import { decal } from "./decal";
 import { BEND } from "./globe";
+import { SWELL_FAR_FROM } from "./sea";
 
 /** Pieces of wake kept at once, for every flyer together; the oldest is reused first. */
 export const WAKE_MAX = 240;
@@ -40,6 +41,7 @@ attribute float aFan;
 varying float vAlong;
 varying float vFan;
 varying float vHalf;
+varying float vNear;
 varying vec2 vUv;
 varying vec2 vWorld;
 varying float vAge;
@@ -64,6 +66,9 @@ void main() {
   vWorld = world.xz;
   // Dipped with the globe (see globe.ts), so a wake far off still lies on the sea there.
   vec2 globeD = world.xz - cameraPosition.xz;
+  // Gone before the sea starts to swell toward the horizon (see swellFar in sea.ts), where it would sink and float.
+  float horizon = sqrt(max(cameraPosition.y - world.y, 1.5) / ${BEND.toFixed(6)});
+  vNear = 1.0 - smoothstep(${(SWELL_FAR_FROM - 0.1).toFixed(2)} * horizon, ${SWELL_FAR_FROM.toFixed(2)} * horizon, length(globeD));
   world.y -= ${BEND.toFixed(6)} * dot(globeD, globeD);
   vec4 mvPosition = viewMatrix * world;
   gl_Position = projectionMatrix * mvPosition;
@@ -82,6 +87,7 @@ varying float vStrength;
 varying float vAlong;
 varying float vFan;
 varying float vHalf;
+varying float vNear;
 #include <fog_pars_fragment>
 float wakeHash(vec2 p) {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -129,7 +135,7 @@ vec2 boatWake() {
 
 void main() {
   if (vFan > 0.5) {
-    vec2 w = boatWake() * smoothstep(0.0, 0.02, vAge) * vStrength;
+    vec2 w = boatWake() * smoothstep(0.0, 0.02, vAge) * vStrength * vNear;
     float foam = min(1.0, w.x * 1.2);
     float churn = min(1.0, w.y * 0.55) * (1.0 - foam);
     float a = foam + churn;
@@ -155,7 +161,7 @@ void main() {
   float foam = churn * (0.4 + 0.35 * n + 0.45 * st) + streaks * (0.5 + 0.5 * n) * 0.9 + lines * smoothstep(0.2, 0.7, n) * (0.6 + 0.6 * st);
   // The newest bit comes in quickly rather than popping on.
   float rise = smoothstep(0.0, 0.03, vAge);
-  gl_FragColor = vec4(uFoam * uLight, min(1.0, foam * rise * vStrength * 1.4));
+  gl_FragColor = vec4(uFoam * uLight, min(1.0, foam * rise * vStrength * 1.4) * vNear);
   #include <fog_fragment>
   #include <colorspace_fragment>
 }

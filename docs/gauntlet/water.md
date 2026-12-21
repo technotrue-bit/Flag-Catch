@@ -181,3 +181,23 @@ Frames are kept out of git; each round says what they showed.
 - **Remaining gaps named:** the wake is a flat decal with no displacement. The centre trail reads as a "washed-out
   cream-green smear… more like a sandbar than foam". The arms are thin and straight, with no bow wave or spray where
   the rider cuts the water. From above, the trail stays opaque too far before it spreads and fades.
+
+## Round 9: swell at the horizon, and far water in the haze
+
+- **Gap (last bar critic, and the sky lane's):** on a clear day there was no swell tall enough to break the horizon.
+  The far sea stayed a vivid "neon cyan" right up to a hard edge against the hazy sky and land.
+- **A different approach from round 7:** no calming of the near ripples (that lost twice). The near water is left
+  exactly as it was, and the change is all at the far edge:
+  - A far swell rises toward the horizon wherever the camera is. The globe puts the horizon only sqrt(eye height /
+    BEND) out, about 60 m, so the play area often reaches past it, and a swell only outside the play area wouldn't
+    show. The swell starts at half the way to the horizon and is full by 90%, over deep water only.
+  - The water within reach stays level. An animal swimming far off rides the swell (render only, through
+    `World.swellAt` and a CPU copy of the waves), and wakes fade out before the swell starts.
+  - Trochoidal (Gerstner) waves: crests peak between wide troughs.
+  - The far sea melts into the fog's colour by how near the horizon it lies.
+- **Ship gate (vs main, 1 judge, reef sea view and lagoon swimmer chase camera):** won both. The judge on main: "an
+  evenly chopped dome whose horizon is one smooth, unbroken arc, and its ripples keep full contrast right up to the
+  beach… a rippled lake on a tiny planet rather than an ocean".
+- **Remaining gaps named:** the swell is "a soft, symmetric hump… with the same fine chop stretched over it and no
+  sharpened crest, foam, light glowing through the wave or shadow in the trough", so it half-reads as the surface
+  bulging over the far beaches. The middle distance keeps the same even chop.
