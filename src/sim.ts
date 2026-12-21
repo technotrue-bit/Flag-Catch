@@ -289,8 +289,8 @@ export const tune = {
    * and over the top it flies back the way it came, so it comes out loopBack metres behind where it pulled up, on the
    * same heading: a chaser overshoots and it lands on their tail. It reloads in loopCooldown.
    */
-  rollShift: 5,
-  rollTime: 0.5,
+  rollShift: 7.5,
+  rollTime: 0.72,
   rollCooldown: 4,
   loopHeight: 5,
   loopTime: 1.1,
