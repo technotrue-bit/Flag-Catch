@@ -70,7 +70,12 @@ describe("Apache Parrot attack helicopter", () => {
     let sawDualEvent = false;
     let sawLeft = false;
     let sawRight = false;
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 65; i++) {
+      foe.x = 0;
+      foe.z = 12;
+      foe.y = m.field.surfaceAt(0, 12);
+      foe.sx = 0;
+      foe.sz = 0;
       step(m, { ...NO_INPUT, fire: true });
       for (const e of m.events) {
         if (e.kind === "dualMg" && e.player === me.id) {

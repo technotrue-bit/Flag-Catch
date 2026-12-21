@@ -196,17 +196,17 @@ export function eventOk(e: unknown, players: number): e is SimEvent {
   if (typeof o.kind !== "string" || !EVENT_KINDS.has(o.kind)) return false;
   for (const k of WHO_KEYS) if (k in o && !isWhole(o[k], k === "player" && (o.kind === "return" || o.kind === "hotZoneClaim" || o.kind === "clutch" || o.kind === "boom") ? -1 : 0, players)) return false;
   for (const k of MAYBE_KEYS) if (k in o && !isWhole(o[k], -1, players)) return false;
-  for (const k of NUMBER_KEYS) if (k in o && !(typeof o[k] === "number" && Number.isFinite(o[k]))) return false;
+  for (const k of NUMBER_KEYS) if (o[k] !== undefined && !(typeof o[k] === "number" && Number.isFinite(o[k]))) return false;
   for (const v of Object.values(o)) if (typeof v === "number" && !Number.isFinite(v)) return false;
   if ("team" in o && !(o.team === 0 || o.team === 1 || (o.team === -1 && o.kind === "dominance"))) return false;
   if ("winner" in o && o.winner !== 0 && o.winner !== 1 && o.winner !== -1) return false;
   if ("item" in o && !(isItem(o.item) || ((o.item === null || o.item === undefined) && (o.kind === "crater" || o.kind === "hotZoneClaim")))) return false;
   if ("craterItem" in o && !(o.craterItem === undefined || o.craterItem === null || isItem(o.craterItem))) return false;
-  for (const k of ["to", "from"] as const) if (k in o && !(typeof o[k] === "string" && ANIMALS[o[k] as string])) return false;
-  if ("move" in o && o.move !== "roll" && o.move !== "loop") return false;
-  if ("state" in o && o.state !== "intact" && o.state !== "damaged" && o.state !== "destroyed") return false;
-  if ("tag" in o && o.tag !== "intercept" && o.tag !== "save" && o.tag !== "comeback") return false;
-  for (const k of ["text", "name", "kindTag"] as const) if (k in o && typeof o[k] !== "string") return false;
+  for (const k of ["to", "from"] as const) if (o[k] !== undefined && !(typeof o[k] === "string" && ANIMALS[o[k] as string])) return false;
+  if (o.move !== undefined && o.move !== "roll" && o.move !== "loop") return false;
+  if (o.state !== undefined && o.state !== "intact" && o.state !== "damaged" && o.state !== "destroyed") return false;
+  if (o.tag !== undefined && o.tag !== "intercept" && o.tag !== "save" && o.tag !== "comeback") return false;
+  for (const k of ["text", "name", "kindTag"] as const) if (o[k] !== undefined && typeof o[k] !== "string") return false;
   return true;
 }
 

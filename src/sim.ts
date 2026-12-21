@@ -120,7 +120,7 @@ export const tune = {
   /** How hard locked-on confetti bends toward its target, per second. */
   confettiSeek: 8,
   /** Helicopter lock-on capture net: slower lock-on than the Jet Raven's missile (1.35s vs 0.9s), traps & stuns for 3s. */
-  netCooldown: 3.5,
+  netCooldown: 2.8,
   netLockTime: 1.35,
   netLockRange: 34,
   netLockCone: 0.58,
@@ -155,11 +155,11 @@ export const tune = {
   minigunRate: 15,
   minigunSpeed: 44,
   minigunLife: 0.6,
-  minigunSpread: 0.03,
-  minigunHeat: 5,
-  minigunCool: 2.5,
+  minigunSpread: 0.04,
+  minigunHeat: 3.8,
+  minigunCool: 2.8,
   /** The minigun tips its stream down onto an enemy within this many radians of straight ahead. */
-  minigunCone: 0.3,
+  minigunCone: 0.22,
   /**
    * The Jet Raven's missile. Hold Jump to lock on to the enemy most nearly ahead (within jetLockCone, out to
    * jetLockRange); kept within jetLockKeep for jetLockTime seconds it is LOCKED, and letting go fires a missile
@@ -173,34 +173,34 @@ export const tune = {
   jetMissileSpeed: 32,
   jetMissileTurn: 3.4,
   jetMissileLife: 3.2,
-  jetMissileRadius: 7.5,
-  jetMissileCore: 2.5,
-  jetMissileReload: 12,
+  jetMissileRadius: 6.8,
+  jetMissileCore: 2.2,
+  jetMissileReload: 18,
   /**
    * Apache Parrot attack helicopter: nimble gunship agility multiplier, twin side-mounted wing machine guns,
    * air-to-ground explosive rockets (splash slightly smaller than a bomb's), and flares & chaff countermeasures.
    */
-  apacheAgile: 1.45,
-  dualMgRate: 10,
-  dualMgSpeed: 42,
-  dualMgLife: 0.65,
-  dualMgSpread: 0.025,
-  dualMgHeat: 5.5,
-  dualMgCool: 2.4,
-  dualMgCone: 0.34,
-  dualMgDamage: 0.3,
+  apacheAgile: 1.4,
+  dualMgRate: 6.5,
+  dualMgSpeed: 40,
+  dualMgLife: 0.6,
+  dualMgSpread: 0.042,
+  dualMgHeat: 3.8,
+  dualMgCool: 2.8,
+  dualMgCone: 0.24,
+  dualMgDamage: 0,
   dualMgOffset: 1.15,
   groundMissileSpeed: 34,
   groundMissileLife: 2.2,
   groundMissileShots: 2,
   groundMissileGap: 0.28,
   groundMissileCooldown: 5,
-  groundMissileRadius: 4.6,
-  groundMissileCore: 1.9,
-  groundMissileDamage: 1,
-  groundMissileCoreDamage: 1.8,
-  flareTime: 4.5,
-  flareCooldown: 10,
+  groundMissileRadius: 4.1,
+  groundMissileCore: 1.6,
+  groundMissileDamage: 0.5,
+  groundMissileCoreDamage: 1.0,
+  flareTime: 3.5,
+  flareCooldown: 14,
   /**
    * The Tank Turtle's sniper cannon (hold FIRE: it stops to aim, let go to shoot). The round flies straight and fast
    * (sniperSpeed for sniperLife seconds, so about 100 m), for sniperDamage hearts; then sniperReload seconds to load
@@ -218,7 +218,7 @@ export const tune = {
   sniperDamage: 1.5,
   sniperSteady: 0.6,
   sniperReload: 2,
-  sniperCone: 0.08,
+  sniperCone: 0.065,
   sniperRange: 100,
   sniperAimTurn: 0.45,
   sniperStill: 0.5,
@@ -428,7 +428,7 @@ export const tune = {
   /** Kill restores half a heart. */
   killHeal: 0.5,
   /** Mammoth Forward Bash (2 hearts, 3s cd) & grenade launcher. */
-  bashCooldown: 2.6,
+  bashCooldown: 3.0,
   bashDamage: 2,
   bashRange: 4.8,
   /** Seconds a rival the bash hits (and doesn't knock out) stays dazed. */
@@ -443,7 +443,7 @@ export const tune = {
    * 1 and 2 hearts, out to 6 and 2.5 m). A rival a grenade hits is dazed a moment, and the others in the same volley
    * pass over it, so a volley lands one hit on each rival it catches.
    */
-  grenadeCooldown: 3,
+  grenadeCooldown: 4.5,
   grenadeVolley: 3,
   grenadeSpread: 2.4,
   grenadeFuse: 1,
@@ -457,7 +457,7 @@ export const tune = {
   grenadeDamage: 1,
   grenadeCoreDamage: 1.5,
   /** Lion Confetti Shotgun & Roar (v1.0: 30s cd, 3s enemy stun, 1.5x 2s team+self buff). */
-  shotgunCooldown: 0.92,
+  shotgunCooldown: 0.78,
   shotgunClose: 6,
   shotgunMid: 12,
   shotgunFar: 18,
@@ -475,7 +475,7 @@ export const tune = {
   escortCooldown: 90.0,
   escortFireInterval: 5.0,
   escortRocketDamage: 0.5,
-  escortRange: 34,
+  escortRange: 42,
   escortOrbitRadius: 2.6,
   /** Axolotl exclusive medic kit: Mercy heal beam, 16m healing flag, cluster heal bomb. */
   healBeamInterval: 1.6,
@@ -499,8 +499,8 @@ export const tune = {
   crownSpeedBoost: 1.3,
   crownFireMult: 0.65,
   /** Wolf Confetti SMG burst. */
-  smgCooldown: 0.58,
-  smgBurstCount: 4,
+  smgCooldown: 0.65,
+  smgBurstCount: 3,
   smgBurstInterval: 0.06,
   smgSpeed: 32,
   smgDamage: 0.5,
@@ -2284,7 +2284,7 @@ export function rideFull(m: Match, playerId: number, animalId: string): boolean 
 export function setAnimal(p: Player, animalId: string): void {
   const def = ANIMALS[animalId];
   if (def) {
-    // Hearts follow the ride (the Mammoth carries an extra one), on whatever the mode gives everyone.
+    // Hearts follow the ride (the Mammoth and Tank Turtle carry an extra one), on whatever the mode gives everyone.
     const base = p.maxHp - heartsFor(p.def, 0);
     p.maxHp = heartsFor(def, base);
     p.hp = Math.min(p.hp, p.maxHp);
@@ -2293,6 +2293,28 @@ export function setAnimal(p: Player, animalId: string): void {
     p.medic = isMedicAnimal(def.id);
     p.healTarget = -1;
     p.healTick = 0;
+    p.rocketShots = def.special === "groundmissile" ? tune.groundMissileShots : 0;
+    p.lockTarget = -1;
+    p.lockT = 0;
+    p.lockHoldT = 0;
+    p.scopeT = 0;
+    p.snipeQueued = false;
+    p.aimPitch = 0;
+    p.aaShots = 0;
+    p.aaUp = 0;
+    p.aaGap = 0;
+    p.flareT = 0;
+    p.smokeT = 0;
+    p.smgBurst = 0;
+    p.smgTick = 0;
+    p.glideDiveT = 0;
+    p.bashT = 0;
+    p.heat = 0;
+    p.overheat = 0;
+    p.bladeOn = false;
+    p.bladeBroken = false;
+    p.bladeHp = tune.bladeHp;
+    p.bladeMendT = 0;
   }
 }
 
@@ -3965,7 +3987,6 @@ function stepDualMg(m: Match, p: Player, trigger: boolean, climb: number): void 
       life: tune.dualMgLife,
       bomb: false,
       confetti: true,
-      damage: tune.dualMgDamage,
       style: "tracer",
     });
   }
@@ -5133,7 +5154,7 @@ function doLionShotgun(m: Match, p: Player): void {
     const dx = o.x - p.x;
     const dz = o.z - p.z;
     const d = Math.hypot(dx, dz);
-    if (d > tune.shotgunFar || Math.abs(o.y - p.y) > 3.2) continue;
+    if (d > tune.shotgunFar || Math.abs(o.y - p.y) > 4.2 + d * 0.16) continue;
     const dot = d > 0.01 ? (dx * fx + dz * fz) / d : 1;
     if (dot < 0.78) continue;
     const dmg = d <= tune.shotgunClose ? 1.5 : d <= tune.shotgunMid ? 1.0 : 0.5;
@@ -5188,20 +5209,32 @@ function stepSmgBurst(m: Match, p: Player): void {
 }
 
 function fireSmgRound(m: Match, p: Player, spread: number): void {
-  const a = aimHeading(m, p) + spread;
+  const aim = aimTarget(m, p);
+  const a = (p.aimAssist && aim ? aim.heading : p.heading) + spread;
   const fx = Math.sin(a);
   const fz = Math.cos(a);
   const speed = tune.smgSpeed + Math.max(0, p.speed) * 0.35;
+  const x0 = p.x + fx * 1.4;
+  const y0 = p.y + 1.0;
+  const z0 = p.z + fz * 1.4;
+  let pitch: number;
+  if (aim) {
+    const flat = Math.max(1, Math.hypot(aim.target.x - x0, aim.target.z - z0));
+    pitch = clamp(Math.atan2(aim.target.y + 0.8 - y0, flat), -0.4, 0.45);
+  } else {
+    const ty = m.field.surfaceAt(p.x + fx * 12, p.z + fz * 12) + 0.9;
+    pitch = clamp(Math.atan2(ty - y0, 12), -0.35, 0.25);
+  }
   const shot: Firecracker = {
     id: m.nextFireId++,
     owner: p.id,
     team: p.team,
-    x: p.x + fx * 1.4,
-    y: p.y + 1.0,
-    z: p.z + fz * 1.4,
-    vx: fx * speed,
-    vy: 0,
-    vz: fz * speed,
+    x: x0,
+    y: y0,
+    z: z0,
+    vx: fx * Math.cos(pitch) * speed,
+    vy: Math.sin(pitch) * speed,
+    vz: fz * Math.cos(pitch) * speed,
     skidding: false,
     life: 0.56,
     bomb: false,
@@ -5255,19 +5288,40 @@ function aimHeading(m: Match, p: Player): number {
 function launch(m: Match, p: Player, offset: number, homing = -1): void {
   const d = p.def;
   const missile = homing !== -1;
-  const base = missile ? p.heading : aimHeading(m, p);
+  const aim = !missile ? aimTarget(m, p) : null;
+  const base = missile ? p.heading : (p.aimAssist && aim ? aim.heading : p.heading);
   const fx = Math.sin(base + offset);
   const fz = Math.cos(base + offset);
   const speed = missile ? tune.missileSpeed : tune.throwSpeed * d.shotSpeed + Math.max(0, p.speed) * 0.6;
+  const x0 = p.x + fx * 1.4;
+  const y0 = p.y + 1.2;
+  const z0 = p.z + fz * 1.4;
+  let vy = missile ? 0 : tune.throwLift * d.shotLift;
+  if (!missile) {
+    if (aim) {
+      const dist = Math.hypot(aim.target.x - x0, aim.target.z - z0);
+      if (dist > 1.5 && dist < tune.aimRange) {
+        const tf = dist / Math.max(1, speed);
+        const exactVy = (aim.target.y + 0.75 - y0 + 0.5 * tune.gravity * tf * tf) / tf;
+        vy = clamp(exactVy, 0.5, tune.throwLift * d.shotLift + 5.5);
+      }
+    } else {
+      const look = 11;
+      const ty = m.field.surfaceAt(x0 + fx * look, z0 + fz * look) + 0.75;
+      const tf = look / Math.max(1, speed);
+      const slopeVy = (ty - y0 + 0.5 * tune.gravity * tf * tf) / tf;
+      vy = clamp(slopeVy, 1.5, tune.throwLift * d.shotLift + 3.0);
+    }
+  }
   const fire: Firecracker = {
     id: m.nextFireId++,
     owner: p.id,
     team: p.team,
-    x: p.x + fx * 1.4,
-    y: p.y + 1.2,
-    z: p.z + fz * 1.4,
+    x: x0,
+    y: y0,
+    z: z0,
     vx: fx * speed,
-    vy: missile ? 0 : tune.throwLift * d.shotLift,
+    vy,
     vz: fz * speed,
     skidding: false,
     life: missile ? 4 : tune.fireLife,
@@ -5300,11 +5354,12 @@ function stepFires(m: Match): void {
     }
     f.x += f.vx * STEP;
     f.z += f.vz * STEP;
-    // Into a rival's blade wall: it stops there, and the wall takes the hit.
-    if (walls.length && !f.bomb && f.damage !== 0) {
+    // Into a rival's blade wall: it stops there, and the wall takes the hit (grenades handle their own blast below).
+    if (walls.length && !f.bomb && f.style !== "grenade" && f.damage !== 0) {
       const hit = wallAcross(f.team === 0 ? 1 : 0, f.x - f.vx * STEP, f.y, f.z - f.vz * STEP, f.x, f.y, f.z);
       if (hit) {
-        wallTakes(m, hit.w, f.damage ?? 1, f.x - f.vx * STEP * (1 - hit.t), f.y, f.z - f.vz * STEP * (1 - hit.t));
+        const wallDmg = f.damage ?? (f.confetti ? 1 / tune.confettiStings : 1);
+        wallTakes(m, hit.w, wallDmg, f.x - f.vx * STEP * (1 - hit.t), f.y, f.z - f.vz * STEP * (1 - hit.t));
         continue;
       }
     }
@@ -5670,7 +5725,8 @@ function stingAny(m: Match, f: Firecracker): boolean {
   const nearby = queryPlayers(m, f.x, f.z, tune.confettiReach + 1.5);
   const heavy = f.style === "heavy";
   const dualMg = f.style === "tracer" && f.damage !== undefined && f.damage > 0;
-  const rapid = heavy || dualMg;
+  const smg = f.style === "smg";
+  const rapid = heavy || dualMg || smg;
   const reach = heavy ? tune.closeGunHit : dualMg ? 1.15 : tune.confettiReach;
   for (const p of nearby) {
     if (p.team === f.team || p.out > 0 || p.diving || p.rollT > 0) continue;
@@ -5679,9 +5735,9 @@ function stingAny(m: Match, f: Firecracker): boolean {
     if (dx * dx + dz * dz > reach * reach || f.y < p.y - (heavy ? 0.4 : 1) || f.y > p.y + (heavy ? 2 : 2.4)) continue;
     if (p.stun > 0 || protectedFrom(p)) return true;
     if (f.damage !== undefined && f.damage > 0) {
-      // Wolf SMG burst round, Apache Parrot dual wing MGs, and Tank Turtle sniper/close-in gun rounds: direct damage.
-      // Rapid MG streams don't flinch each round so simultaneous wing shots never block each other.
-      pop(m, p, f.owner, f.vx, f.vz, rapid ? 0.35 : 0.7, f.damage, !rapid);
+      // Wolf SMG burst rounds, Apache Parrot dual wing MGs, and Tank Turtle sniper/close-in gun rounds: direct damage.
+      // Rapid multi-round streams don't flinch each round so follow-up shots aren't swallowed by flinch immunity.
+      pop(m, p, f.owner, f.vx, f.vz, smg ? 0.45 : rapid ? 0.35 : 0.7, f.damage, !rapid);
       return true;
     }
     p.stings++;
@@ -6039,8 +6095,7 @@ function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number, power 
       by,
       hp: p.hp,
       dmg,
-      fromX: owner?.x,
-      fromZ: owner?.z,
+      ...(owner ? { fromX: owner.x, fromZ: owner.z } : {}),
     });
     return true;
   }
@@ -6255,6 +6310,19 @@ function respawn(m: Match, p: Player): void {
   p.alt = tune.flyHeight;
   p.swoopT = 0;
   p.rollT = p.loopT = p.flareT = 0;
+  p.heat = p.overheat = p.gunCd = 0;
+  p.stings = 0;
+  p.stingT = 0;
+  p.smgBurst = 0;
+  p.smgTick = 0;
+  p.glideDiveT = 0;
+  p.bashT = 0;
+  p.smokeT = 0;
+  p.healTarget = -1;
+  p.healTick = 0;
+  p.hopWindowT = 0;
+  p.hopChain = 0;
+  p.hopBoostT = 0;
   if (p.def.special === "groundmissile") {
     p.rocketShots = tune.groundMissileShots;
     p.bombCd = 0;
@@ -7741,13 +7809,14 @@ function stepHotZone(m: Match): void {
     if (hz.warnT <= 0) {
       hz.active = true;
       hz.timer = 35;
+      const hzName = hz.flagIdx >= 0 ? m.controlFlags[hz.flagIdx]?.name : undefined;
       m.events.push({
         kind: "hotZoneStart",
         x: hz.x,
         z: hz.z,
         kindTag: hz.kind,
         flagIdx: hz.flagIdx,
-        name: hz.flagIdx >= 0 ? m.controlFlags[hz.flagIdx]?.name : undefined,
+        ...(hzName !== undefined ? { name: hzName } : {}),
       });
     }
     return;
