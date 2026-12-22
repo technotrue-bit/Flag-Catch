@@ -172,6 +172,15 @@ export function groundRush(speed: number, top: number, turbo: boolean): number {
   return t * (turbo ? 0.9 : 0.18);
 }
 
+/** The furthest a ride rocks back on its wheels as it pulls away, or dips its nose braking (radians). */
+export const LEAN_MAX = 0.24;
+/** How much dust the back wheels raise, 0 to 1: a haze at speed, thick pulling away hard or in a tight turn. */
+export function wheelDust(speed: number, accel: number, turn: number): number {
+  const run = Math.min(1, Math.max(0, (speed - 2) / 10));
+  const work = Math.max(Math.min(1, Math.max(0, accel) / 18), Math.min(1, Math.abs(turn) / 2.6) * run);
+  return Math.min(1, run * 0.45 + work * 0.55);
+}
+
 /** A hit freezes the animals in it for this long (seconds): seen, not simulated. */
 export const HIT_FREEZE = 0.06;
 /** Offline, your hits and knockouts hold the whole match this long. */
