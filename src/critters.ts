@@ -1681,8 +1681,41 @@ function withFurLength(geo: THREE.BufferGeometry, len: THREE.BufferAttribute): T
   const coat = new THREE.BufferGeometry();
   for (const name of ["position", "normal", "color", "aOcc"]) coat.setAttribute(name, geo.attributes[name]);
   coat.setAttribute("aFurLen", len);
+  coat.setAttribute("aComb", combOf(geo, len));
   coat.setIndex(geo.index);
   return coat;
+}
+
+/** The way the fur lies when nothing else says: down and back. */
+const COMB = new THREE.Vector3(0, -0.8, -0.6).normalize();
+/** How far a mane's locks sweep down and back from straight out. */
+const SWEEP = new THREE.Vector3(0, -0.25, -0.45);
+
+/**
+ * Which way the fur is combed at each vertex: down and back, but long locks
+ * (a mane) comb out from the middle of the part group they grow on (its
+ * head) along each lobe, swept back, so the mane radiates like a lion's.
+ */
+function combOf(geo: THREE.BufferGeometry, len: THREE.BufferAttribute): THREE.BufferAttribute {
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const nor = geo.attributes.normal as THREE.BufferAttribute;
+  const out = new Float32Array(pos.count * 3);
+  const p = new THREE.Vector3();
+  const n = new THREE.Vector3();
+  const c = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    const long = THREE.MathUtils.clamp((len.getX(i) - 1) / 0.6, 0, 1);
+    c.copy(COMB);
+    if (long > 0) {
+      // Out from the middle, along the surface, swept back.
+      p.fromBufferAttribute(pos, i);
+      n.fromBufferAttribute(nor, i);
+      p.addScaledVector(n, -p.dot(n)).normalize().add(SWEEP);
+      if (p.lengthSq() > 1e-6) c.lerp(p.normalize(), long).normalize();
+    }
+    c.toArray(out, i * 3);
+  }
+  return new THREE.BufferAttribute(out, 3);
 }
 
 /** Colors that never grow fur: eye whites, pupils, blush, outline ink. */
@@ -1714,7 +1747,7 @@ furMat.onBeforeCompile = (shader) => {
   shader.vertexShader = shader.vertexShader
     .replace(
       "#include <common>",
-      "#include <common>\nattribute float aLayer;\nattribute float aOcc;\nattribute float aFurLen;\nvarying float vLayer;\nvarying vec3 vFur;\nvarying float vLen;\nvarying float vSoft;\nvarying float vOcc;\nvarying float vInk;",
+      "#include <common>\nattribute float aLayer;\nattribute float aOcc;\nattribute float aFurLen;\nattribute vec3 aComb;\nvarying float vLayer;\nvarying vec3 vFur;\nvarying float vLen;\nvarying float vSoft;\nvarying float vOcc;\nvarying float vInk;",
     )
     .replace(
       "#include <begin_vertex>",
@@ -1724,8 +1757,9 @@ furMat.onBeforeCompile = (shader) => {
       vSoft = 0.62;
       vOcc = aOcc;
       vInk = 0.0;
-      // Groomed down and back: strand space is drawn out along the comb, so the nap flows one way.
-      vec3 comb = vec3(0.0, -0.8, -0.6);
+      // Groomed (down and back, or out along a mane's lobes): strand space is drawn out along the comb, so
+      // the nap flows that way.
+      vec3 comb = aComb;
       vFur = (position - comb * dot(position, comb) * 0.55) * 95.0;
       vec3 furN = normalize(objectNormal);
       // Long locks reach further and sweep further back; a short nap lies tight.
@@ -1782,7 +1816,7 @@ furMat.transparent = true;
 function furCoat(pelt: THREE.BufferGeometry[]): THREE.Mesh | null {
   const skin = mergeGeometries(pelt.map((g) => {
     const c = new THREE.BufferGeometry();
-    for (const name of ["position", "normal", "color", "aOcc", "aFurLen"]) c.setAttribute(name, g.attributes[name]);
+    for (const name of ["position", "normal", "color", "aOcc", "aFurLen", "aComb"]) c.setAttribute(name, g.attributes[name]);
     c.setIndex(g.index);
     return c;
   }));

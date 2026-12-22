@@ -71,6 +71,37 @@ describe("the cast", () => {
     expect(body.geometry.boundingBox!.min.y).toBeGreaterThan(0.6);
   });
 
+  it("a lion's mane combs out along its lobes; its body fur lies down and back", () => {
+    const rig = buildAnimal("lion", BLUE);
+    const coats: THREE.Mesh[] = [];
+    rig.root.traverse((c) => c.userData.fur && coats.push(c as THREE.Mesh));
+    const mane = coats.find((c) => c.parent === rig.head)!.geometry.attributes;
+    let out = 0;
+    let long = 0;
+    let left = 0;
+    let right = 0;
+    for (let i = 0; i < mane.position.count; i++) {
+      if (mane.aFurLen.getX(i) < 1.5) continue;
+      const [x, y] = [mane.position.getX(i), mane.position.getY(i)];
+      if (Math.abs(x) < 0.4) continue;
+      long++;
+      if (mane.aComb.getX(i) * x + mane.aComb.getY(i) * y > 0) out++;
+      if (mane.aComb.getX(i) > 0.3) right++;
+      if (mane.aComb.getX(i) < -0.3) left++;
+    }
+    expect(long).toBeGreaterThan(100);
+    // Most locks point out from the face, both ways.
+    expect(out / long).toBeGreaterThan(0.6);
+    expect(left).toBeGreaterThan(long * 0.15);
+    expect(right).toBeGreaterThan(long * 0.15);
+    const body = coats.find((c) => c.parent !== rig.head)!.geometry.attributes;
+    for (let i = 0; i < body.position.count; i += 97) {
+      if (body.aFurLen.getX(i) > 1) continue;
+      expect(body.aComb.getY(i)).toBeCloseTo(-0.8, 3);
+      expect(body.aComb.getZ(i)).toBeCloseTo(-0.6, 3);
+    }
+  });
+
   it("the contact shade darkens where parts meet and leaves open fur bright", () => {
     const face = buildAnimal("lion", BLUE).face!;
     const occ = face.geometry.attributes.aOcc as THREE.BufferAttribute;
