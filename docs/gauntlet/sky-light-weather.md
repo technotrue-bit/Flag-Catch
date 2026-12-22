@@ -268,3 +268,27 @@ That verdict was one too many decided by chance, so the shots changed before rou
 - Ship gate (1 judge): **won**. Judge's gap for the old frame: "clouds are shaded in neutral, mottled grey instead of
   sky-tinted blue, so they read as dirty, heavy lumps of wadding with no sunlit glow or light scattering".
 - Checked by eye, not judged: the wide view, morning, sunset, night and Storm at High; midday and Dunes at Normal.
+
+## Bar gate 10: Home Isle at midday (play view), with round 14, vs Sky: Children of the Light (village)
+
+- **Lost** (1 judge), but the clouds are no longer the gap. Named gap: "light never stages depth: the grass and tree
+  canopies hold the same saturated, evenly lit yellow-green from the foreground to the hill crest and then jump straight
+  to pale grey mountains". The judge asked for the mid and far tree lines to step cooler, paler and lower in contrast
+  toward the horizon's blue.
+
+## Round 15: Home Isle at midday (play view)
+
+- Found first: nearly all the land in this view is within 40 m, because the little globe curves away. Rounds 12 and 12b
+  were tuned for 30 to 100 m, so they barely showed here, and they faded toward pale grey, which judges called milky.
+- Change: distance goes blue, not grey.
+  - Things turn the air's own hue with distance, with their light and shade kept: green, then blue green, then blue. The
+    hue comes from half the world's fog and half its sky (`airHue` in `atmos.ts`), so the hills go lavender in the
+    morning, mauve at sunset and sand in the desert. It starts at 10 m.
+  - The haze that shows in front of the land is that clear hue too, before the pale fog.
+  - The mountains and far shores take it as well, so they stand blue against the bright cloud.
+  - Animals and their rides hold back from it, so a rival across the meadow is easier to see than before.
+  - It starts farther out the higher the camera is, so from the air the island under you keeps its color.
+- Ship gate (1 judge): **won**. Judge's gap for the old frame: "almost no aerial perspective: its midground pines, far
+  treeline and hills keep nearly the same saturated yellow-green as the foreground grass and its mountains fade to a
+  dull grey-green instead of cooling into the sky's blue".
+- Checked by eye, not judged: the wide view, morning, sunset, night and Storm at High, and Dunes at Normal.

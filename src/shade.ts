@@ -170,7 +170,8 @@ export function shadeToon(mat: THREE.Material, shade: ShadeUniform | null, insta
   const before = mat.onBeforeCompile;
   const beforeKey = mat.customProgramCacheKey;
   const ownKey = beforeKey !== THREE.Material.prototype.customProgramCacheKey;
-  mat.defines = { ...(mat.defines ?? {}), FC_SHADE: "" };
+  // FC_ACTOR: the far air holds back from animals and their rides (see atmos.ts).
+  mat.defines = { ...(mat.defines ?? {}), FC_SHADE: "", FC_ACTOR: "" };
   mat.onBeforeCompile = function (this: THREE.Material, shader, r) {
     before.call(this, shader, r);
     if (instanced) {
