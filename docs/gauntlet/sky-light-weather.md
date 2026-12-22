@@ -248,3 +248,10 @@ That verdict was one too many decided by chance, so the shots changed before rou
 - Checked by eye, not judged: all eleven worlds and Christmas (Storm at High, the rest at Normal), and Home in the
   morning and at sunset at High and at night at Normal. The far scenery sits a little differently, since the paper
   clouds took part in its dice rolls.
+
+## Bar gate 9: Home Isle at midday (play view), with round 13, vs Sky: Children of the Light (village)
+
+- **Lost** (1 judge). Named gap: "clouds are isolated, lumpy blobs shaded in dirty neutral grey with smeary noise
+  detail, so they read as floating boulders instead of luminous vapor". The judge asked for sunlit faces pushed to a
+  warm near-white, shadow sides in sky blue or lavender, edges feathered into wisps, and one large glowing bank along the
+  horizon that backlights the hills and trees.
