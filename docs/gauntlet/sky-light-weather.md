@@ -292,3 +292,12 @@ That verdict was one too many decided by chance, so the shots changed before rou
   treeline and hills keep nearly the same saturated yellow-green as the foreground grass and its mountains fade to a
   dull grey-green instead of cooling into the sky's blue".
 - Checked by eye, not judged: the wide view, morning, sunset, night and Storm at High, and Dunes at Normal.
+
+## Bar gate 11: Home Isle at midday (play view), with round 15, vs Sky: Children of the Light (village)
+
+- **Lost** (1 judge). Named gap: "daylight is flat and front-on, so the tree canopies and the whole meadow sit in one
+  narrow band of mid-green with shaded sides barely darker or cooler than lit ones; it needs a lower sun from the side
+  or behind, giving warm lit tops against deep blue-teal shadow masses".
+- Cause, found at last: every toon material samples one ramp whose darkest step is 0.58. A side turned completely away
+  from the sun still gets 58% of its light, and one just past edge-on 74%, so no sun or fill setting could make a shadow
+  side.
