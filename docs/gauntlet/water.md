@@ -222,3 +222,34 @@ Frames are kept out of git; each round says what they showed.
 - **Remaining gaps named:** the whitewater is "a flat, patchy foam decal sitting out in the deeper blue with no crest,
   steepened face or lip under it, and it never reaches the beach". On the reef the only motion is "a faint mint swell
   band… no crest highlight, foam front or run-up". The shoreline foam is "still a fixed painted rim".
+
+## Round 11: white only where it's earned, swells you can read, whitewater at the shore
+
+- **Bar gate first (live main vs Sea of Thieves, 1 judge):** lost both.
+  - Shore: theirs has "real rolling swells coming in toward the beach, with pale crests, darker teal faces and a last
+    wave that turns translucent green as it thins over the sand". Ours was "a flat sheet right up to the shore, covered
+    mid-frame in even white dashes", its foam with "no wave under it".
+  - Open sea: theirs is "built from long swells with lit and shadowed faces, and its bright white is grouped into one
+    sun-glitter path". Ours "spreads the same white dashes evenly from foreground to horizon… they look like noise
+    rather than light".
+- **What the dashes were:** the ripples mirrored the thin pale band just above the horizon sharply, so every tilted
+  facet flashed cream-white. Round 7 fought them by calming the ripples and lost; the fault was the colour they
+  mirrored, not their crispness.
+- **Change (High unless said):**
+  - The sea mirrors the lower sky blurred together, a mid blue, as a rippled sea does (High and Normal). The ripples
+    stay crisp; white is left for the sun and foam. The baked sky's share drops from 30% to 12%, and seen at a glance
+    the mirror is never as strong as glass.
+  - The swells show in fair weather: their slope is most of rough weather's, their faces toward you lie darker and
+    their backs lighter, and the mirror follows them more than the ripples far off.
+  - A few crests break on calm days, in sparse groups.
+  - At the shore a broken crest trails a band of whitewater toward the sand, opening into lace, with a steep darker
+    face of water just ahead of it.
+- **Ship gate (vs main, 1 judge, swimmer chase camera and lagoon shore):** won both. The judge on main: "equally
+  bright white streaks cover the surface edge to edge… static scratched over a smooth mound, burying the swell";
+  "no wave ever arrives at the beach".
+- **Caught before shipping:** the first cut left two of the new values undeclared on Normal, so its sea didn't draw at
+  all. `sky-water.test.ts` now expands both versions of the sea's shader and fails if any value of the sea's own is
+  used without being declared.
+- **Remaining gaps named:** the open swell is "too low and softly lit, with no crests, lit faces or translucency", with
+  "dull grey-beige reflection patches". The breaker's leading edge is "a razor-sharp, jagged cut-out with no face
+  height or tumbling white water".
