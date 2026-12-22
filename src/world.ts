@@ -998,7 +998,7 @@ export function buildWorld(
           const see = seeAmount(f.at, cam, focus, SEE.uWide.value + (f.wide ?? 0));
           // A hero tree the camera swings right past fades out too (see lensFade).
           const near = f.lens ? lensFade(lensGap(cam.x, cam.y, cam.z, f.at.x, f.at.z, f.at.y - 0.4 * f.lens, f.at.y + 3.6 * f.lens, 1.7 * f.lens), 1.5 * f.lens) : 0;
-          f.mat.opacity = 1 - Math.max(0.8 * see, near);
+          f.mat.opacity = 1 - Math.max(SEE_FADE * see, near);
         }
         for (const ff of festFaders) {
           ff.group.visible = seeAmount(ff.at, cam, focus, SEE.uWide.value) < 0.35;
@@ -2189,6 +2189,8 @@ const SEE = { uEye: { value: new THREE.Vector3(0, 1e4, 0) }, uFocus: { value: ne
 /** Trees closer than this to the line of sight fade all the way; they're solid again past SEE_OUT. */
 const SEE_IN = 2.3;
 const SEE_OUT = 3.8;
+/** How much of a tree goes when it stands right in the way: all but a hint, so it never lies like a milky film over you. */
+const SEE_FADE = 0.94;
 
 /** The same sum as the tree shader: 1 on the line from the camera to you, 0 well clear of it; `wide` widens the lane. */
 function seeAmount(at: THREE.Vector3, eye: THREE.Vector3, focus: THREE.Vector3, wide = 0): number {
@@ -2208,7 +2210,7 @@ function seeThrough(base: THREE.Material, ghost: boolean, sway = false, widePad 
   const seeOut = (SEE_OUT + widePad).toFixed(2);
   const kEnd0 = widePad > 0 ? "0.95" : "0.92";
   const kEnd1 = widePad > 0 ? "1.12" : "1.04";
-  const fadeAmt = widePad > 0 ? "0.80" : "0.74";
+  const fadeAmt = SEE_FADE.toFixed(2);
   // The ghost fades by leaving pixels out (see dither.ts), so it is drawn
   // with the solid scene and writes depth: no blending, no sorting.
   mat.onBeforeCompile = (shader) => {
