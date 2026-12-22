@@ -98,3 +98,23 @@ to share the usage limit with the other lanes.
 - **Bar gate (desktop at High, vs Fall Guys' level editor, which is a card picker too, 1 judge):** won. Gap named for the
   bar: "no focal hierarchy: nine near-identical blue tiles pushed to the bottom edge".
 - **Next:** picking a rider. It shows every rider's name and stats but no picture of any of them.
+
+## Round 6: the match HUD
+
+- **Before:** flat, see-through thumb buttons with only a word on them, a white dot for the sun team, tiny hearts, and a
+  steering hint you could barely read. A tip, the land's name and the flag marker stacked up over your animal.
+- **Changed:** every thumb button has its own inked picture (`src/hudart.ts`, inline SVG) with its word on the rim, and a
+  big number while it reloads. The score is one joined bar with the sun and moon from the flags. Hearts, map, chips,
+  marker and stick share the ink outline. On screens over 760 wide, a tip takes the land name's spot under the score and
+  the hearts move up beside PING.
+- **Bug found on the way:** on a helicopter DOWN covered the rider's special (Flares, Heal Flag). The special now has its
+  own spot to the left.
+- **Ship gate (phone sideways at Normal, 1 judge a try):** won twice, before and after clearing the middle. Gap named for
+  the old frame: "flat, icon-less, semi-transparent text discs that must be read rather than recognised".
+- **Bar gate (vs Overwatch's ping wheel, from Blizzard's own ping article, 1 judge a try):** lost twice. First: the tip,
+  land name, pin and marker "stack down the centre". After clearing that: "no restraint in its hierarchy: a dozen heavy,
+  thick-outlined elements all shout at the same volume".
+- **After the last judge:** PING got a picture, SHOTGUN's word shrank to fit its button, and the helicopter fix went in.
+  No judge has seen those.
+- **Reference:** no official shot of a full Overwatch match HUD turned up, so this is a crop with its ping wheel open.
+- **Next for the HUD:** make the small things quieter (zoom, PING, the empty ITEM), so fire and the score read first.
