@@ -3473,10 +3473,8 @@ function syncViews(t: number, dt: number): void {
       // Never smaller than a few pixels on screen, however far off (a phone's small view most of all).
       const grow = missileGrow(mesh.position.distanceTo(camera.position), camera.fov, viewRect.height, rig.len);
       updateMissile(rig, f.x, f.y, f.z, f.vx, f.vy, f.vz, grow, t, dt);
-      // A puff of its color off the tail now and then, so its path lingers a moment.
-      if (Math.random() < (jet || groundMissile ? 0.85 : 0.6)) {
-        fx.burst(f.x - f.vx * 0.03, f.y - f.vy * 0.03, f.z - f.vz * 0.03, MISSILE_COLORS[rig.side].puff, 1, 0.8, 1.5, 0.26);
-      }
+      // Smoke of its color all along its path, lingering a moment.
+      rig.owed = fx.trail(f.x, f.y, f.z, f.vx, f.vy, f.vz, dt, MISSILE_COLORS[rig.side].streak, rig.base * Math.min(grow, 2), rig.owed);
       continue;
     }
     if (net) {

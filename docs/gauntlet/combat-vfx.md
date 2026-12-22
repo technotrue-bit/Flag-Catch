@@ -28,3 +28,12 @@ Bar: Overwatch (Steam 2357570). Judges are fresh, blind, and pick one of two fra
 - Ship gate (1 judge per shot): won both. Named gaps in round 2: hard-edged balloon lumps with stick sparks up close; small popcorn puffs with no hot core and no dark smoke framing the fire at play distance.
 - Bar gate (1 judge, close-up): lost. Named gap in ours: near-identical yellow-white popcorn balls with little falloff from hot core to smoke, flat dart sparks, faint smoke, and no convincing light or scorch on the ground or the kart.
 - Next: less yellow-white up close, one dominant blast shape instead of equal balls, and real light on the ground and nearby riders.
+
+## Round 4: missile trail
+
+- Shot: the Jet Raven fires a missile straight ahead over Home Isle (High), against round 3. Normal (dunes) and Low checked by eye. One missile, not yet a volley.
+- Before: loose flat squares behind the missile, and far off its glow hung in the air above it.
+- Changed: an even trail of soft smoke in the team's color, lit warm at the engine; the glow dips with the globe, so it stays on the missile.
+- Ship gate (1 judge): won. Named gap in the old frame: a broken string of square chips with no smoke body, like confetti rather than a missile under thrust.
+- Bar gate (1 judge, against Steam screenshot 9, orbs with streaks): lost. Named gap in ours: the missile is a small blurry dot with no hard core or shape, and the trail is muddy grey-pink puffs rather than a bright, tapered, team-colored streak.
+- Next: a white-hot core and a crisp tapered streak ahead of the smoke; then a real volley.

@@ -6,7 +6,7 @@ vi.hoisted(() => {
   const ctx = new Proxy({}, { get: () => () => undefined, set: () => true });
   (globalThis as Record<string, unknown>).document ??= { createElement: () => ({ width: 0, height: 0, getContext: () => ctx }) };
 });
-import { MISSILE_COLORS, MISSILE_LOOK, buildMissileRig, missileBlink, missileGrow, missileSide, streakLength, updateMissile } from "./missilelook";
+import { MISSILE_COLORS, MISSILE_LOOK, bendSprite, buildMissileRig, missileBlink, missileGrow, missileSide, streakLength, updateMissile } from "./missilelook";
 import { TEAMS } from "./palette";
 
 describe("missiles: whose they look like", () => {
@@ -87,5 +87,13 @@ describe("missiles: the rig", () => {
     const streakEnd = new THREE.Vector3(0, 0, -1).applyMatrix4(rig.streak.matrixWorld);
     expect(streakEnd.x).toBeLessThan(10);
     expect(rig.len).toBeCloseTo(0.55);
+  });
+});
+
+describe("missile glow on the globe", () => {
+  it("dips with the world: three.js's sprite shader still has the step we patch", () => {
+    const out = bendSprite(THREE.ShaderLib.sprite.vertexShader);
+    expect(out).toContain("globeD");
+    expect(() => bendSprite("void main() {}")).toThrow();
   });
 });
