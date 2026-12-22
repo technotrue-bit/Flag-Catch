@@ -93,6 +93,11 @@ export class Fx {
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
   }
 
+  /** Smoke behind a missile (see Blasts.trail). Call once a frame, with what it returned last time as `owed`. */
+  trail(x: number, y: number, z: number, vx: number, vy: number, vz: number, dt: number, css: string, size: number, owed: number): number {
+    return this.blasts.trail(x, y, z, vx, vy, vz, dt, css, size, this.amount, owed);
+  }
+
   /**
    * One bit thrown at a set velocity (wheel spray, see spray.ts), give or take
    * `spread` m/s, slowed by `drag`, landing on `floor` and resting there.
@@ -176,6 +181,9 @@ export class Fx {
 
 /** Pieces each batch holds; the oldest is reused when one fills. */
 const PUFF_CAP = 192;
+const TRAIL_CAP = 256;
+/** Meters of a missile's flight per puff of its smoke. */
+const TRAIL_STEP = 0.8;
 const GLOW_CAP = 160;
 const MARK_CAP = 24;
 
@@ -438,7 +446,7 @@ function puffMaterial(): THREE.ShaderMaterial {
           col *= 0.84 + 0.2 * crest;
         }
         // Soft at the edge: flame feathers out, smoke more so.
-        gl_FragColor = vec4(col, smoothstep(0.0, (vKind < 0.5 ? 0.2 : 0.32) * (1.0 - 0.7 * smoothstep(9.0, 22.0, vDepth)), rim));
+        gl_FragColor = vec4(col, smoothstep(0.0, (vKind < 0.5 ? 0.2 : 0.32) * (1.0 - 0.7 * smoothstep(9.0, 22.0, vDepth)), rim) * (vColor.a > 1.1 ? 0.72 : 1.0));
         #include <colorspace_fragment>
         #include <fog_fragment>
       }`,
@@ -623,6 +631,8 @@ const DUST_TINT = lin("#ecdcbc");
 /** Explosions, drawn by the GPU from when and how each piece was thrown (see the note above Batch). */
 class Blasts {
   private puffs: Batch;
+  /** Missile smoke: apart from the blasts, so a sky full of missiles never cuts an explosion short. */
+  private trails: Batch;
   private glow: Batch;
   private marks: Batch;
   private mats: THREE.ShaderMaterial[];
@@ -639,6 +649,7 @@ class Blasts {
     // Marks after the ground and the sea, then puffs, then glow over both.
     this.marks = new Batch(scene, MARK_CAP, mark, 1);
     this.puffs = new Batch(scene, PUFF_CAP, puff, 2);
+    this.trails = new Batch(scene, TRAIL_CAP, puff, 2);
     this.glow = new Batch(scene, GLOW_CAP, glow, 4);
   }
 
@@ -716,10 +727,38 @@ class Blasts {
     }
   }
 
+  /**
+   * Smoke behind a missile at (x, y, z) flying (vx, vy, vz): a puff every TRAIL_STEP meters it covers, so the trail is
+   * even at any speed or frame rate. `owed` is the way covered since the last puff; returns what's owed now.
+   */
+  trail(x: number, y: number, z: number, vx: number, vy: number, vz: number, dt: number, css: string, size: number, amount: number, owed: number): number {
+    const speed = Math.hypot(vx, vy, vz);
+    const step = TRAIL_STEP / Math.max(0.35, amount);
+    let way = owed + speed * dt;
+    if (speed < 0.1) return way;
+    const c = lin(css);
+    // At most a few a frame, whatever the frame took.
+    for (let i = 0; way >= step && i < 6; i++) {
+      way -= step;
+      // Back along the flight to where it was then, and out behind the tail.
+      const back = (way + 0.7 * size) / speed;
+      const r = Math.random;
+      this.trails.add(
+        [x - vx * back, y - vy * back, z - vz * back, this.time - way / speed],
+        [(r() - 0.5) * 0.9 - vx * 0.03, (r() - 0.5) * 0.9, (r() - 0.5) * 0.9 - vz * 0.03, 0.5 + r() * 0.35],
+        [0.34 * size, (0.7 + r() * 0.35) * size, SMOKE, r()],
+        // (Over 1 marks missile smoke, a little see-through: you look along your own.)
+        [0.3 + c[0] * 0.75, 0.3 + c[1] * 0.75, 0.3 + c[2] * 0.75, 1.3],
+      );
+    }
+    return Math.min(way, step);
+  }
+
   update(dt: number): void {
     this.time += dt;
     for (const m of this.mats) m.uniforms.uTime.value = this.time;
     this.puffs.sync(this.time);
+    this.trails.sync(this.time);
     this.glow.sync(this.time);
     this.marks.sync(this.time);
   }
