@@ -71,6 +71,21 @@ describe("the cast", () => {
     expect(body.geometry.boundingBox!.min.y).toBeGreaterThan(0.6);
   });
 
+  it("fur is six shells from its closed base out to its tips, in that order, so they blend from the skin out", () => {
+    const coats: THREE.Mesh[] = [];
+    buildAnimal("lion", BLUE).root.traverse((c) => c.userData.fur && coats.push(c as THREE.Mesh));
+    expect(coats.length).toBeGreaterThan(0);
+    for (const { geometry } of coats) {
+      const layer = geometry.attributes.aLayer;
+      const heights: number[] = [];
+      for (let i = 0; i < layer.count; i++) if (heights[heights.length - 1] !== layer.getX(i)) heights.push(layer.getX(i));
+      expect(heights).toHaveLength(6);
+      expect([...heights].sort((a, b) => a - b)).toEqual(heights);
+      expect(heights[0]).toBeLessThan(0.25);
+      expect(heights[5]).toBe(1);
+    }
+  });
+
   it("a lion's mane combs out along its lobes; its body fur lies down and back", () => {
     const rig = buildAnimal("lion", BLUE);
     const coats: THREE.Mesh[] = [];

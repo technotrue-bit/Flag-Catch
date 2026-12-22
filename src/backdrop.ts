@@ -1,6 +1,6 @@
 /**
  * The world past the island: distant mountains, other islands and far
- * shores, cloud banks, boats on the horizon and birds, so the island sits in
+ * shores, boats on the horizon and birds, so the island sits in
  * a lived-in world instead of an empty haze.
  *
  * On this toy globe (see globe.ts) the sea curves away into a horizon well
@@ -750,17 +750,6 @@ export function flock(p: Painter, rng: Rng, az: number, dist: number, e: number,
   p.plain();
 }
 
-/** A bank of cloud low on the horizon, flat underneath, drifting. */
-export function cloudBank(p: Painter, rng: Rng, az: number, width: number, e: number, size: number, top: Rgb, under: Rgb, haze: number, drift: number): void {
-  p.shape(az, 0, haze, 2e7, drift);
-  const n = Math.max(3, Math.round(width / (size * 1.1)));
-  for (let i = 0; i < n; i++) {
-    const u = (i + 0.5) / n - 0.5;
-    const r = size * span(rng, 0.6, 1.15) * (1 - Math.abs(u) * 0.9);
-    p.disc(u * width, e + r * 0.35, r * 1.25, r, top, under, 9, e);
-  }
-}
-
 /** A distant town or city: blocks of buildings, their windows lit at night, a tower's red light blinking. */
 export function skyline(p: Painter, rng: Rng, x0: number, x1: number, e: number, tall: number, colors: Rgb[], light: Rgb, snow: Rgb | null): void {
   let x = x0;
@@ -1094,15 +1083,6 @@ function birds(p: Painter, k: Kit, count: number, c: string): void {
   for (let i = 0; i < n; i++) flock(p, k.rng, k.rng() * 360, k.near * 0.6, span(k.rng, 3, 9), 3 + Math.floor(k.rng() * 5), span(k.rng, 0.32, 0.45), bats ? hex("#2a2333") : hex(c), bats);
 }
 
-function clouds(p: Painter, k: Kit, count: number, stormy = false): void {
-  if (k.level === "low") return;
-  const top = stormy ? hex("#7d869c") : k.night ? hex("#5a6690") : mix(hex("#ffffff"), hex(k.P.skyHorizon), 0.25);
-  const under = stormy ? hex("#5a6176") : mix(top, hex(k.P.skyTop), 0.35);
-  for (let i = 0; i < count; i++) {
-    cloudBank(p, k.rng, (i / count) * 360 + span(k.rng, -15, 15), span(k.rng, 18, 40), span(k.rng, 3, 7), span(k.rng, 1.6, 3), top, under, stormy ? 0.25 : 0.4, span(k.rng, 0.04, 0.1) * (k.rng() < 0.5 ? -1 : 1));
-  }
-}
-
 /** Ranges round the whole horizon, with gaps of open sea between. */
 function ranges(p: Painter, k: Kit, count: number, spec: Omit<RangeSpec, "az" | "width" | "dist" | "haze">, dist: number, haze: number, offset = 0): void {
   for (let i = 0; i < count; i++) {
@@ -1181,7 +1161,6 @@ function hills(p: Painter, k: Kit, count: number, color: Rgb, forest: Rgb[] | un
 const THEMES: Record<WorldId, Theme> = {
   // Green islands with round trees, a lighthouse and a windmill; sailboats and gulls; blue mountains and green hills far off.
   home(p, k) {
-    clouds(p, k, 6);
     ranges(p, k, 4, { low: 3.5, high: 7, color: far(hex("#6f93b0"), k.P, 0.3), foot: far(hex("#5a8a8a"), k.P, 0.3), snowline: k.snow ? 0.55 : 0.85, snow: k.snow ?? hex("#eef4fa") }, 0, 0.45);
     hills(p, k, 5, hex("#6aa35a"), [hex(k.P.leaf), hex("#3f8f55"), hex("#5aa860")]);
     arches(p, k, 2, hex("#b7a99a"), hex(k.P.grassHigh));
@@ -1205,7 +1184,6 @@ const THEMES: Record<WorldId, Theme> = {
   },
   // Low atolls with palms all round, a big green volcano far off, catamarans.
   reef(p, k) {
-    clouds(p, k, 7);
     volcano(p, k, k.bearing(140, 20), 0, 0.3, 34, 11, far(hex("#4f8f6a"), k.P, 0.3), far(hex("#3d7f5a"), k.P, 0.3), false);
     hills(p, k, 4, hex("#5aa06a"), [hex("#3f8f55"), hex("#4ea05e")], "round", 200, 0.8);
     const isl = islands(p, k, 10, ["low", "low", "hill"], "palm", { haze: 0.05 });
@@ -1217,7 +1195,6 @@ const THEMES: Record<WorldId, Theme> = {
   },
   // Golden hills, sea stacks and bluffs with wind turbines turning.
   bluffs(p, k) {
-    clouds(p, k, 6);
     ranges(p, k, 4, { low: 3, high: 5.5, color: far(hex("#9a9a7a"), k.P, 0.3), foot: far(hex("#8a8a60"), k.P, 0.3), snowline: k.snow ? 0.6 : 1, snow: k.snow ?? undefined }, 0, 0.45);
     hills(p, k, 5, hex("#c9a95a"), [hex("#8fa64a"), hex("#a3b25a")]);
     const isl = islands(p, k, 7, ["cliff", "cliff", "hill"], "round", { ground: hex(k.P.grassLow), sand: null });
@@ -1239,7 +1216,6 @@ const THEMES: Record<WorldId, Theme> = {
   },
   // Snowy mountains, icebergs drifting, an icebreaker.
   frost(p, k) {
-    clouds(p, k, 5);
     const snow = hex("#f6fbff");
     ranges(p, k, 4, { low: 5, high: 9, color: far(hex("#7f9cc0"), k.P, 0.2), foot: far(hex("#5f7fa4"), k.P, 0.2), snowline: 0.45, snow }, 0, 0.4);
     ranges(p, k, 5, { low: 2.5, high: 4.5, color: hex("#8fb0cf"), foot: hex("#6f90b0"), snowline: 0.3, snow }, k.far, 0.25, 30);
@@ -1250,7 +1226,6 @@ const THEMES: Record<WorldId, Theme> = {
   },
   // Tall jungle volcanoes and palm islets on a wide open sea, lots of sails.
   lagoon(p, k) {
-    clouds(p, k, 8);
     ranges(p, k, 3, { low: 5, high: 9, color: far(hex("#3f8a5c"), k.P, 0.3), foot: far(hex("#2f7a4c"), k.P, 0.3) }, 0, 0.45);
     volcano(p, k, k.bearing(300, 25), 0, 0.3, 30, 12, far(hex("#4a9064"), k.P, 0.3), far(hex("#357a50"), k.P, 0.3), false);
     hills(p, k, 4, hex("#3f9a5a"), [hex("#2f8a4a"), hex("#4fae5e")], "round", 70);
@@ -1266,7 +1241,6 @@ const THEMES: Record<WorldId, Theme> = {
   },
   // Dark jagged spires under storm clouds; lightning lights them up.
   storm(p, k) {
-    clouds(p, k, 9, true);
     ranges(p, k, 5, { low: 5, high: 10, color: far(hex("#4a5266"), k.P, 0.2), foot: hex("#353b4a") }, 0, 0.35);
     ranges(p, k, 4, { low: 2, high: 4, color: hex("#424a5c"), foot: hex("#2e3340") }, k.far, 0.2, 45);
     const isl = islands(p, k, 6, ["peak", "peak", "cliff"], "dead", { ground: hex("#4a5163"), sand: null, haze: 0.12 });
@@ -1279,7 +1253,6 @@ const THEMES: Record<WorldId, Theme> = {
   },
   // Red mesas and buttes, rolling dunes, vultures overhead.
   dunes(p, k) {
-    clouds(p, k, 4);
     ranges(p, k, 4, { low: 3, high: 5.5, color: far(hex("#b8603e"), k.P, 0.25), foot: far(hex("#a04a30"), k.P, 0.25), mesa: true }, 0, 0.4);
     ranges(p, k, 5, { low: 1, high: 2, color: hex(k.P.sand), foot: mul(hex(k.P.sand), 0.85), soft: true }, k.mid, 0.15, 36);
     ranges(p, k, 3, { low: 1.4, high: 3, color: hex("#b4553a"), foot: hex("#8e3f2a"), mesa: true }, k.near * 1.2, 0.08, 80);
@@ -1299,7 +1272,6 @@ const THEMES: Record<WorldId, Theme> = {
   },
   // Autumn hills of red, orange and gold, far blue mountains, a windmill and chimney smoke; geese heading south.
   timberlands(p, k) {
-    clouds(p, k, 7, true);
     ranges(p, k, 4, { low: 4, high: 7, color: far(hex("#5a7096"), k.P, 0.35), foot: far(hex("#4a5a76"), k.P, 0.35), snowline: k.snow ? 0.6 : 1, snow: k.snow ?? undefined }, 0, 0.5);
     hills(p, k, 5, hex("#9a6a3a"), k.autumn, "round", 20, 1.1);
     const isl = islands(p, k, 7, "hill", "autumn", { ground: hex("#9a7a3c"), sand: null, treeCount: k.n(18) });
@@ -1319,7 +1291,6 @@ const THEMES: Record<WorldId, Theme> = {
   },
   // Big alpine peaks with deep snow, pine ridges, chalets with smoke.
   snowpeak(p, k) {
-    clouds(p, k, 5);
     const snow = hex("#f8fbff");
     ranges(p, k, 4, { low: 7, high: 12, color: far(hex("#6e86a6"), k.P, 0.25), foot: far(hex("#4f6684"), k.P, 0.25), snowline: 0.4, snow }, 0, 0.4);
     hills(p, k, 5, hex("#dfe8f0"), [hex("#2f5a46"), hex("#3a6a52")], "pine", 20, 1.2);
@@ -1338,7 +1309,6 @@ const THEMES: Record<WorldId, Theme> = {
   },
   // A city across the bay, cranes and container ships, a lighthouse, ferries and gulls.
   harbor(p, k) {
-    clouds(p, k, 6);
     ranges(p, k, 4, { low: 3, high: 6, color: far(hex("#6d8fa8"), k.P, 0.35), foot: far(hex("#5a7f86"), k.P, 0.35), soft: true, snowline: k.snow ? 0.6 : 1, snow: k.snow ?? undefined }, 0, 0.5);
     hills(p, k, 4, hex("#6a9a5a"), [hex("#3f8f55"), hex("#5aa860")], "round", 100);
     const city = k.bearing(30, 40);

@@ -102,7 +102,7 @@ import {
   wrapAngle,
 } from "./sim";
 import { base64ToBytes, bytesToBase64, decodeCheckpoint, encodeCheckpoint } from "./codec";
-import { HIT_FREEZE, HIT_STOP, HIT_STOP_BIG, Kick, type ShakeOffset, type Spring, TRAUMA_DECAY, shakeAt, springTo } from "./feel";
+import { CHASE_FAST, CHASE_FOV, CHASE_REST, CHASE_TURN, HIT_FREEZE, HIT_STOP, HIT_STOP_BIG, Kick, LEAN_MAX, type ShakeOffset, type Spring, TRAUMA_DECAY, chaseRun, chaseTurn, groundRush, shakeAt, springTo, wheelDust } from "./feel";
 import * as progressStore from "./progress";
 import { type ChallengeMode, type Daily, dailyFor, goalProgress, goalText } from "./daily";
 import { type OnlineInfo, startCloud } from "./cloud";
@@ -1340,6 +1340,8 @@ rebuildViews();
 let camYaw = myPlayer().heading;
 const camPos = new THREE.Vector3();
 const camLook = new THREE.Vector3();
+/** How far the camera is into its low, close driving view, 0 to 1 (see chaseRun). */
+let chase = 0;
 let shake = 0;
 let hitStop = 0;
 /** Seconds of slow motion left after your knockout (offline only; the match runs at a third of the speed). */
@@ -1369,8 +1371,14 @@ function placeCamera(blend: number): void {
   const p = { ...drawn(me), speed: me.speed };
   const air = Math.max(0, p.y - surfaceHeight(p.x, p.z));
   const z = hud.camScale;
-  const dist = (9.5 + Math.min(5, air * 0.4) + Math.max(0, p.speed) * 0.08) * z;
-  const height = (4.2 + Math.min(7, air * 0.5)) * z;
+  // Driving, it comes in low and close and looks up the road (see chaseRun); it eases there, so a bump can't jerk it.
+  // Reduce motion keeps it at its standing distance throughout.
+  const runTo = settings.reduceMotion ? 0 : chaseRun(p.speed, air);
+  chase += (runTo - chase) * (blend >= 1 ? 1 : blend * 0.35);
+  const mix = (k: keyof typeof CHASE_REST) => CHASE_REST[k] + (CHASE_FAST[k] - CHASE_REST[k]) * chase;
+  const curve = chase * chaseTurn(wrapAngle(p.h - camYaw));
+  const dist = (mix("back") + CHASE_TURN.back * curve + Math.min(5, air * 0.4)) * z;
+  const height = (mix("up") + CHASE_TURN.up * curve + Math.min(7, air * 0.5)) * z;
   const fx = Math.sin(camYaw);
   const fz = Math.cos(camYaw);
   camWant.set(p.x - fx * dist, p.y + height, p.z - fz * dist);
@@ -1391,7 +1399,8 @@ function placeCamera(blend: number): void {
     lead.y += (lz - lead.y) * k;
   }
   // High up, look down a little more, so what's on the ground below stays in view for a swoop.
-  camTarget.set(p.x + lead.x, p.y + 1.6 - Math.min(3, Math.max(0, air - 3) * 0.3), p.z + lead.y);
+  const ahead = mix("ahead");
+  camTarget.set(p.x + lead.x + fx * ahead, p.y + mix("look") - Math.min(3, Math.max(0, air - 3) * 0.3), p.z + lead.y + fz * ahead);
   camLook.lerp(camTarget, Math.min(1, blend * 1.6));
   camera.position.copy(camPos);
   scopeLook.copy(camLook);
@@ -3597,7 +3606,13 @@ function airFx(dt: number, me: Match["players"][number]): void {
     wind = Math.max(dive, 0.16 * smooth(8, 14, height) * speed);
     const fwd = me.speed;
     rush.update(dt, camera, dive, Math.sin(at.h) * fwd, f.vy, Math.cos(at.h) * fwd, settings.calm || settings.reduceMotion);
-  } else rush.update(dt, camera, 0, 0, 0, 0, false);
+  } else {
+    // Driving flat out, the air streaks past too, fainter; Turbo brings it on full.
+    const run = phase === "play" && !hud.paused && !photo && me.out <= 0 && me.stun <= 0;
+    const at = drawn(me);
+    const fast = run ? groundRush(me.speed, me.medium === "water" ? me.def.waterSpeed : me.def.landSpeed, me.turboT > 0) : 0;
+    rush.update(dt, camera, fast, Math.sin(at.h) * me.speed, 0, Math.cos(at.h) * me.speed, settings.calm || settings.reduceMotion);
+  }
   setRushWind(wind);
 }
 
@@ -3629,6 +3644,10 @@ function wheelSpray(v: PlayerView, p: Match["players"][number], at: { x: number;
   // Thinner far off, and as the effect pool fills up in a crowd.
   const amount = fx.amount * Math.max(0, 1 - dist / 45) * Math.max(0, 1 - fx.load * 0.8);
   const marks = dist < 40;
+  // Dry ground (and snow, as powder) also comes up as soft dust off the back wheels: a haze driving along, billowing as you pull away or
+  // throw it into a turn (see wheelDust). The bits thrown with it thin out, so it reads as dust rather than confetti.
+  const dusty = wheelDust(moving, v.accel, v.turn);
+  const haze = dusty * fx.amount * Math.max(0, 1 - dist / 45) * Math.max(0, 1 - dustPuffs.load);
   for (let i = 0; i < r.wheels.length; i++) {
     const w = r.wheels[i];
     const lx = w.position.x;
@@ -3663,7 +3682,12 @@ function wheelSpray(v: PlayerView, p: Match["players"][number], at: { x: number;
     } else v.treads[k] = NaN;
     if (style.rate <= 0) continue;
     const share = wheelThrow(throwV, lx, lz, at.h, speed, v.turn, v.accel, style.lift);
-    const want = style.rate * (moving / 10) * share * amount * dt;
+    const dry = !water && style.rate > 0 && (!wet || kind === Surface.Snow);
+    if (dry && lz * back > 0 && Math.random() < haze * 45 * dt) {
+      puffColor.setHex(style.color).lerp(groundColor, style.ground * 0.6).lerp(DUST_PALE, 0.45);
+      dustPuffs.add(wx + back * sinH * rad, gy + 0.12, wz + back * cosH * rad, throwV.x * 0.15 + p.sx * 0.35, 0.5 + Math.random() * 0.5, throwV.z * 0.15 + p.sz * 0.35, 0.7, 1.5 + dusty * 1.6, 0.7 + Math.random() * 0.4, 0.5 + 0.4 * dusty, puffColor);
+    }
+    const want = style.rate * (moving / 10) * share * amount * dt * (dry ? 0.12 : 1);
     let n = Math.floor(want) + (Math.random() < want % 1 ? 1 : 0);
     // Off the back of the tire (the front when reversing), a little above the ground.
     const ox = wx + back * sinH * rad * 0.8;
@@ -4025,7 +4049,7 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
     ? Math.max(-1.05, Math.min(1.05, -turn * 0.32))
     : heli
       ? Math.max(-0.42, Math.min(0.42, -turn * 0.05 + slide * 0.05))
-      : Math.max(-0.45, Math.min(0.45, -turn * 0.12));
+      : Math.max(-0.45, Math.min(0.45, -turn * 0.15));
   springTo(spr, bankTo, dt, heli ? 30 : 70, 0.55);
   v.bank = spr.x;
   v.bankV = spr.v;
@@ -4040,7 +4064,7 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
     // nose up to stop or back up. Its spring is soft, so it sways a touch past and settles.
     const frac = p.speed / Math.max(1, p.def.airSpeed);
     springTo(spr, Math.max(-0.36, Math.min(0.42, frac * 0.3 + v.accel * 0.022)), dt, 26, 0.5);
-  } else springTo(spr, Math.max(-0.16, Math.min(0.16, -accel * 0.008)), dt, 55, 0.5);
+  } else springTo(spr, Math.max(-LEAN_MAX, Math.min(LEAN_MAX, -accel * 0.014)), dt, 55, 0.42);
   v.lean = spr.x;
   v.leanV = spr.v;
   // Backing up (speed below 0) bobs along like walking forward.
@@ -4707,7 +4731,7 @@ function drawFrame(now: number): void {
   // The view widens a little with speed and more on Turbo, for a rush.
   fovKick = Math.max(0, fovKick - dt * 14);
   // The view widens with speed and kicks on big moments, unless Reduce motion holds it steady.
-  const runFov = phase === "play" && !settings.reduceMotion ? baseFov + Math.min(6, Math.max(0, me.speed) * 0.3) + (me.turboT > 0 ? 5 : 0) + (me.boostOn ? 7 : 0) + rush.strength * 5 + fovKick * (settings.calm ? 0.4 : 1) : baseFov;
+  const runFov = phase === "play" && !settings.reduceMotion ? baseFov + Math.max(chase * CHASE_FOV, Math.min(6, Math.max(0, me.speed) * 0.3)) + (me.turboT > 0 ? 5 : 0) + (me.boostOn ? 7 : 0) + (flies(me.def) ? rush.strength * 5 : 0) + fovKick * (settings.calm ? 0.4 : 1) : baseFov;
   // The sniper view zooms in to well under half the usual width.
   const wantFov = runFov + (baseFov * 0.42 - runFov) * scopeK;
   if (Math.abs(wantFov - camera.fov) > 0.05) {

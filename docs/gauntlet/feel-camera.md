@@ -30,3 +30,38 @@ What changed:
 Ship gate (new against old, three fresh judges): won 3 of 3. The old lost for "keeps the tree fully opaque until the lens is almost inside it ... a half-transparent green slab across the left ~40% of the screen in frames 10-11" and "the tree only half-fades ... a translucent green slab of foliage covers the left third of the screen for about 300 ms" and "a dark, half-opaque slab and then a huge see-through green sheet cover the left third of the screen beside the kart".
 
 Bar gate, against Rocket League: lost 3 of 3, all on the same gap: no sense of speed. "The chase camera sits too far back, too high ... the kart is a small figure ... with half the frame below it filled by slowly drifting grass." "Lower the camera and aim it a few metres ahead of the kart so the kart sits in the bottom third of the frame, then add an FOV widen ... plus motion blur or speed lines and dust."
+
+## Round 2: a low, close driving camera
+
+Gap: no sense of speed (named by all three judges). From here on, one judge per gate per shot, to keep the loop lean. New shot, **flat out on the straight**: the same start, with a half-second right turn at 0.3 s; frames from 1.2 s.
+
+What changed:
+
+- Driving, the camera eases in from 9.5 m back and 4.2 m up to 6.9 and 3.3, and looks 6 m further up the road, so you're bigger and sit lower in the view. Standing still or high in the air it hangs back as before (src/feel.ts `chaseRun`).
+- In a hard turn it rises and hangs back again by about 2 m, so the curve you've carved stays in view (`chaseTurn`).
+- The view widens by 12 degrees flat out instead of about 4 (not with Reduce motion).
+- Faint streaks of air near top speed, full on Turbo (`groundRush`), drawn by the dive streaks flyers already had.
+- The camera's turning speed is as it was, because steering follows it.
+- Reduce motion holds the camera at its standing distance, with no widening.
+- Trees standing between the camera and you go down to a hint (6% of their pixels) instead of a quarter, so they no longer lie over you like a milky film (src/world.ts `SEE_FADE`). Won its own ship gate on the straight.
+
+Ship gate, first try (6.4 m back, 3.1 m up, no rise in turns): lost the turn. "So low and close that the ground behind the kart is cropped, so the drift arc and skid marks barely read." Not shipped.
+
+Ship gate, second try: won the turn and the straight. The old lost for "a small toy in a wide field and never gains presence" and "a small, static, dead-centre figure with little weight or sense of speed".
+
+Bar gate, against Rocket League (the straight): lost. "Near-identical upright rear pose for all 12 frames ... no body roll, squat ... just flat untextured white cubes for dust while tree canopies dither across the driver."
+
+## Round 3: weight and dust
+
+Gap: "no body roll, squat ... just flat untextured white cubes for dust."
+
+What changed:
+
+- A ride rocks back further on its wheels as it pulls away and dips further braking (up to about 14 degrees, from 9), a touch springier, and rolls a quarter harder into turns.
+- The back wheels raise soft puffs of dust (powder on snow): a haze at speed, thick pulling away or in a hard turn (src/feel.ts `wheelDust`). They're the puffs helicopters already blow up. The cubes thrown with it are cut by 88% there. Mud, water and lava spray as before.
+
+Ship gate: won the turn, the straight and a phone-size frame of the turn at Normal graphics. The old lost for "a sparse scatter of flat, hard-edged white squares that read as untextured placeholder particles" and "large, opaque, hard-edged white polygons ... looking like litter instead of dust".
+
+Bar gate, against Rocket League (the turn): lost. "The kart stays locked mid-frame at a constant size through the whole turn ... Add ... a lateral camera lag that lets the kart swing off-centre in turns ... and bright, long-lived drift and boost trails."
+
+Checked this round: headless Chromium's software GPU can force Low graphics, but these captures report a real GPU name, and the game confirms it drew High and Normal as asked. No round so far was judged on Low.

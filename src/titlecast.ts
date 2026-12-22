@@ -18,14 +18,16 @@ const FRIENDS = ["penguin", "frog", "panther"];
 
 /** Where each stands: across the screen (0 to 1) on a wide screen, and in DS mode's own screen, and how far back in meters. */
 const SLOTS: ReadonlyArray<{ wide: number; ds: number; back: number }> = [
-  { wide: 0.27, ds: 0.5, back: 0 },
-  { wide: 0.09, ds: 0.19, back: 1.9 },
-  { wide: 0.45, ds: 0.81, back: 1.5 },
+  { wide: 0.255, ds: 0.5, back: 0 },
+  { wide: 0.085, ds: 0.19, back: 1.9 },
+  { wide: 0.415, ds: 0.81, back: 1.5 },
 ];
 
 /** How far the camera stands from the front one, and how high. */
 const DIST = 5.1;
 const EYE = 1.5;
+/** How far from the middle of the pad toward the camera, so the gate behind has room. */
+const OUT = 3;
 
 /** Who stands on the title with you, you first. */
 export function titleCast(mine: string): string[] {
@@ -40,8 +42,8 @@ export interface TitleStage {
   dz: number;
 }
 
-/** How far round from the sun they face, best first: light falls across them, and your base's gate stands behind the menu, not in the way. */
-const TURNS = [1.15, 0.95, 1.35, 0.5, 0];
+/** How far round from the sun they face, best first: the light's on their faces, and your base's gate frames them, clear of the menu. */
+const TURNS = [-0.12, 0.05, 0.3, 0.6, 0.9];
 
 /**
  * On your base's pad, which scenery keeps off, so nothing stands in the way.
@@ -49,10 +51,14 @@ const TURNS = [1.15, 0.95, 1.35, 0.5, 0];
  * the camera's feet dry.
  */
 export function titleStage(m: Match): TitleStage {
-  const { x, z } = m.bases.find((b) => b.team === 0 && b.main) ?? m.bases[0];
+  const base = m.bases.find((b) => b.team === 0 && b.main) ?? m.bases[0];
   const sun = Math.atan2(SUN_DIR.x, SUN_DIR.z);
-  const facing = (turn: number): TitleStage => ({ x, z, dx: Math.sin(sun + turn), dz: Math.cos(sun + turn) });
-  const dry = (s: TitleStage) => !isWater(x + s.dx * DIST, z + s.dz * DIST);
+  const facing = (turn: number): TitleStage => {
+    const dx = Math.sin(sun + turn);
+    const dz = Math.cos(sun + turn);
+    return { x: base.x + dx * OUT, z: base.z + dz * OUT, dx, dz };
+  };
+  const dry = (s: TitleStage) => !isWater(s.x + s.dx * DIST, s.z + s.dz * DIST);
   return TURNS.map(facing).find(dry) ?? facing(TURNS[0]);
 }
 
@@ -60,7 +66,6 @@ export function titleStage(m: Match): TitleStage {
 interface CastView {
   rig: AnimalRig;
   badge?: THREE.Group;
-  cheer: number;
 }
 
 /** What main.ts lends the title. */
@@ -109,7 +114,7 @@ export class TitleCast<V extends CastView> {
     const { stage } = this;
     const ahead = (x - stage.x) * stage.dx + (z - stage.z) * stage.dz;
     const side = (x - stage.x) * stage.dz - (z - stage.z) * stage.dx;
-    if (ahead > -6 && ahead < DIST + 5 && Math.abs(side) < 9) return true;
+    if (ahead > -24 && ahead < DIST + 5 && Math.abs(side) < 18) return true;
     return !this.ds && ahead > -26 && ahead < DIST && side / (this.half * (DIST - ahead)) > -0.12;
   }
 
@@ -141,15 +146,18 @@ export class TitleCast<V extends CastView> {
       pose.y = ground + (air ? 0.7 : 0) + (1 - k) ** 2 * 7;
       pose.vy = k < 1 ? -14 : 0;
       pose.onSurface = k >= 1 && !air;
-      // Three quarters on, turned a little toward the menu.
-      pose.heading = Math.atan2(stage.dx, stage.dz) + (i === 2 ? -0.35 : 0.42);
-      const beat = (this.age + i * 1.4) % 5.2;
+      // Facing the lens, wherever on screen they stand; yours a touch aside so its ride shows.
+      pose.heading = Math.atan2(stage.x + stage.dx * DIST - x, stage.z + stage.dz * DIST - z) + (i === 0 ? 0.08 : 0);
+      const beat = this.age % 5.2;
       pose.celebrateT = !still && i === 0 && this.age > 1 && beat < 0.85 ? 0.85 - beat : 0;
-      if (!still && i > 0 && this.age > 1.5 && beat < dt && v.cheer <= 0) v.cheer = 1.1;
       v.rig.root.visible = k > 0;
       v.rig.root.position.set(x, pose.y, z);
       v.rig.root.rotation.y = pose.heading;
       this.host.animate(v, pose, ground, t, dt);
+      // Yours hops for joy without the spin: its face stays toward you.
+      v.rig.body.rotation.y *= 0.12;
+      // Glances round stay small: their eyes keep coming back to you.
+      v.rig.head.rotation.y *= 0.3;
     });
     const lead = this.cast[0];
     lead.v.rig.root.updateMatrixWorld(true);
