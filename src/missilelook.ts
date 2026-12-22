@@ -17,6 +17,7 @@
  * None of this changes where a missile is or what it hits: it's only the picture.
  */
 import * as THREE from "three";
+import { BEND } from "./globe";
 import { RAMP } from "./models";
 import { TEAMS } from "./palette";
 import { flatTexture } from "./texfilter";
@@ -101,6 +102,8 @@ export interface MissileRig {
   /** Turns round its length as it flies (the homing paper missiles do; the lock-on darts don't). */
   spins: boolean;
   spin: number;
+  /** Meters flown since its last puff of smoke (see Fx.trail). */
+  owed: number;
 }
 
 interface Looks {
@@ -133,6 +136,20 @@ function glowTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+/** three.js's sprite vertex shader, dipping with the globe. Throws if three.js changed the shader. */
+export function bendSprite(src: string): string {
+  const at = "vec4 mvPosition = modelViewMatrix[ 3 ];";
+  if (!src.includes(at)) throw new Error("sprite shader: position step not found");
+  return src.replace(
+    at,
+    `${at}
+	{
+		vec2 globeD = modelMatrix[ 3 ].xz - cameraPosition.xz;
+		mvPosition.xyz -= ( viewMatrix * vec4( 0.0, ${BEND.toFixed(6)} * dot( globeD, globeD ), 0.0, 0.0 ) ).xyz;
+	}`,
+  );
+}
+
 function make(): Looks {
   const sides: MissileSide[] = ["ours", "theirs", "me"];
   const tex = glowTexture();
@@ -150,6 +167,11 @@ function make(): Looks {
       depthWrite: false,
       fog: false,
     });
+    // three.js's sprites skip the step that bends the world (see globe.ts), so far off the glow hung in the air above
+    // its missile: lower it the same way.
+    glow[s].onBeforeCompile = (shader) => {
+      shader.vertexShader = bendSprite(shader.vertexShader);
+    };
     streak[s] = new THREE.MeshBasicMaterial({ color: c.streak, transparent: true, opacity: 0.78, depthWrite: false, fog: false });
   }
   // The streak: a cone lying back along the missile's flight from its tail, fat at the missile, thin at the end.
@@ -179,7 +201,7 @@ export function buildMissileRig(geo: THREE.BufferGeometry, geoLen: number, side:
   glow.scale.setScalar(MISSILE_LOOK.glow * (side === "me" ? MISSILE_LOOK.meGlow : 1));
   glow.renderOrder = 2;
   root.add(streak, body, flame, glow);
-  return { root, body, glow, streak, flame, side, base, len: geoLen * (dart ? 1.35 : 1) * base, spins: !dart, spin: 0 };
+  return { root, body, glow, streak, flame, side, base, len: geoLen * (dart ? 1.35 : 1) * base, spins: !dart, spin: 0, owed: 0 };
 }
 
 /** A missile changes whose it looks like: one that was after you and was shaken off goes back to plain red. */
