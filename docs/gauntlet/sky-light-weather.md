@@ -344,6 +344,9 @@ That verdict was one too many decided by chance, so the shots changed before rou
   warm-to-cool shading, so the sky shows no sun direction and the horizon behind the flat, neon-green hill has no depth
   or atmosphere". Round 17 had no gate of its own: its judge was cut off by a usage limit before answering, and was
   given this one instead.
+- Fixed after that gate, in a last look at every world: Lagoon's beach, which faces away from the new sun, had gone
+  asphalt grey. Warm surfaces (sand, dirt, bark, brown rock) now keep most of their warmth in the shade, and warm ground
+  keeps more of the sun on far slopes. It also keeps Home's path golden, so the judged frames changed a little.
 - Cost: a phone-size frame on Normal takes 216 to 221 ms to draw on the software renderer, against 212 to 214 for the
   live build (1 to 4% more). Only the ratio means anything, and it isn't timed on a real phone.
 
