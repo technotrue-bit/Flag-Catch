@@ -2128,8 +2128,7 @@ function handleEvents(silent = false): void {
       case "boom":
         // A grenade's is a smaller bang than a bomb's.
         if (near > 0.01) sfx.boom(pan, near * (e.small ? 0.75 : 1));
-        fx.burst(e.x, e.y + 0.5, e.z, ["#ffd166", "#ff9f1c", "#3b3550", "#ffffff"], e.small ? 45 : 70, e.small ? 11 : 14, e.small ? 13 : 16, e.small ? 0.32 : 0.4);
-        flash(e.x, e.y + 0.3, e.z, "blast");
+        fx.blast(e.x, e.y, e.z, !!e.small);
         if (!silent && near > 0.45) shake = Math.max(shake, (e.player === mineId ? 0.35 : 0.2) * (e.small ? 0.7 : 1));
         // A grenade's: a playful BOOM! pops up just over the blast, a different spot (and tilt) each time, and only
         // when it's close to you, so far-off fights don't fill the screen with words.
