@@ -138,6 +138,7 @@ import { applyDs, ds } from "./ds";
 import { detectHoliday } from "./holiday";
 import { loading } from "./loading";
 import { IdleQueue } from "./preload";
+import { TitleCast, type TitleHost } from "./titlecast";
 import { restore as restoreWarm, warmUp } from "./warm";
 
 const params = new URLSearchParams(location.search);
@@ -544,6 +545,8 @@ interface PodiumRun {
   next: () => void;
 }
 let podium: PodiumRun | null = null;
+/** The animals up close on the title screen (see titlecast.ts); made on its first frame. */
+let titleCast: TitleCast<PlayerView> | null = null;
 let staged = false;
 const crownMesh = buildCrown();
 crownMesh.visible = false;
@@ -838,6 +841,7 @@ function swapPlayerView(id: number): void {
 }
 
 function rebuildViews(): void {
+  endTitleCast();
   // Everything taken off the island here; shapes and pictures nothing else uses any more are freed at the end.
   const dropped: THREE.Object3D[] = [];
   const farShapes: THREE.BufferGeometry[] = [];
@@ -2938,7 +2942,7 @@ function syncViews(t: number, dt: number): void {
     // Just knocked out: it tumbles away before it's gone.
     if (v.tumble && !hiddenOut) v.tumble = undefined;
     const tumbling = !!v.tumble;
-    const far = staged || (!tumbling && (dist > DRAW_RANGE || hiddenOut || atLens || overHorizon(eyeY, dist, p.y + r.size.y + 0.5)));
+    const far = staged || titleCast?.crowds(p.x, p.z) || (!tumbling && (dist > DRAW_RANGE || hiddenOut || atLens || overHorizon(eyeY, dist, p.y + r.size.y + 0.5)));
     // A broken-down ride waiting for a medic is drawn in its kind's batch like
     // any other (its tilt is in its body's pose), unless it's one of the nearest:
     // a crowd of them round a flag each cost a full rig's dozen draws.
@@ -3076,6 +3080,8 @@ function syncViews(t: number, dt: number): void {
   }
 
   if (podium) posePodium(podium, t, dt);
+  if (phase !== "title") endTitleCast();
+  else (titleCast ??= new TitleCast(titleHost, match, humanAnimal)).update(t, dt, camera.fov, camera.aspect, ds !== null, settings.reduceMotion);
 
   // Floating golden crown above the kill leader (carries into the next round).
   const leader = match.crownHolder >= 0 ? match.players[match.crownHolder] : undefined;
@@ -3157,10 +3163,12 @@ function syncViews(t: number, dt: number): void {
       const reach = tall * 0.55 * SHADOW_RUN * 0.5;
       capsules.add(f.x, ground, f.z, UP, v.root.rotation.y, tall, 0.8 * size, 0.8 * size, v.root.position.y - ground, sunAt(f.x + SHADOW_X * reach, f.z + SHADOW_Z * reach), world.realShadow(f.x, ground + 1, f.z));
     }
+    // On the title a flag by the cast would stand in the picture.
+    if (titleCast?.crowds(v.root.position.x, v.root.position.z)) v.root.visible = false;
     if (v.root.visible) waveFlag(v, dt, flutter);
     else restFlag(v);
     // The pin over a big flag always shows; in Hoard only over one on the move.
-    v.marker.visible = big || f.state !== "home";
+    v.marker.visible = !titleCast && (big || f.state !== "home");
     if (v.marker.visible) {
       const pin = big ? 0.085 : 0.065;
       v.marker.scale.set(pin / size, (pin * 1.25) / size, 1);
@@ -4427,24 +4435,9 @@ function dizzy(v: PlayerView, p: Match["players"][number], t: number, dt: number
   }
 }
 
-/** Pick screen turntable camera, or sweeping cinematic orbit over the live match on the title screen. */
+/** Pick screen turntable camera, or up close with the cast on the title screen, the live match behind them. */
 function placeSelectCamera(t: number): void {
-  if (phase === "title") {
-    // Follow active flag carriers or sweep across mid-island action during the live background game.
-    const carrier = match.players.find((p) => p.carrying >= 0 && p.out <= 0);
-    const tx = carrier ? carrier.x * 0.65 : Math.sin(t * 0.14) * 20;
-    const tz = carrier ? carrier.z * 0.65 : Math.cos(t * 0.11) * 32;
-    const ty = Math.max(surfaceHeight(tx, tz), WATER_Y);
-    const a = t * 0.14;
-    const r = 34;
-    camWant.set(tx + Math.sin(a) * r, ty + 16, tz + Math.cos(a) * r);
-    camPos.lerp(camWant, 0.03);
-    camTarget.set(tx, ty + 2, tz);
-    camLook.lerp(camTarget, 0.05);
-    camera.position.copy(camPos);
-    camera.lookAt(camLook);
-    return;
-  }
+  if (phase === "title" && titleCast) return titleCast.place(camera, t, settings.reduceMotion);
   const p = myPlayer();
   const a = p.heading + Math.PI * 0.75 + t * 0.38;
   const r = 6.2;
@@ -4683,6 +4676,8 @@ function drawFrame(now: number): void {
     focus.set(stage.x - stage.dx * back, podiumGround(stage.x, stage.z) + 1, stage.z - stage.dz * back);
     const [ex, ez] = podiumSpot(stage, PODIUM_SLOTS.length - 1, podiumDist(), camera.fov, camera.aspect);
     clear = Math.hypot(ex - focus.x, ez - focus.z) + 1.5;
+  } else if (titleCast) {
+    clear = titleCast.focus(focus);
   } else {
     const seen = drawn(me);
     focus.set(seen.x, seen.y + 1, seen.z);
@@ -5680,6 +5675,38 @@ function endPodium(go = false): void {
   run.overlay.remove();
   hud.hold(false);
   if (go) run.next();
+}
+
+/** What the title screen's cast borrows from here (see titlecast.ts). */
+const titleHost: TitleHost<PlayerView> = {
+  scene,
+  view(animal) {
+    const v = makeView(animal, 0, false);
+    for (const o of v.casters) o.castShadow = true;
+    v.casting = true;
+    return v;
+  },
+  flag: () => buildFlag(TEAMS[1].color, TEAMS[1].light, TEAMS[1].shape),
+  wave: waveFlag,
+  animate(v, pose, ground, t, dt) {
+    const r = v.rig;
+    animate(v, pose, t, dt);
+    v.shade.value.lerp(shadeOf(pose.x, pose.z, r.size.y, tokenLight), 1 - Math.exp(-dt * 14));
+    const reach = (r.size.y * 0.55 + Math.max(0, pose.y - ground)) * SHADOW_RUN * 0.5;
+    capsules.add(pose.x, ground, pose.z, UP, pose.heading, r.size.y, r.size.x, r.size.z, pose.y - ground, sunAt(pose.x + SHADOW_X * reach, pose.z + SHADOW_Z * reach), world.realShadow(pose.x, pose.y, pose.z));
+  },
+  drop(cast, flag) {
+    for (const v of cast) {
+      scene.remove(v.rig.root);
+      for (const mat of v.mats) mat.dispose();
+    }
+    freeUnused([...cast.map((v) => v.rig.root), flag.root]);
+  },
+};
+
+function endTitleCast(): void {
+  titleCast?.end();
+  titleCast = null;
 }
 
 /** Where the camera stands for the lineup, as podium.ts lays it out for this screen. */
@@ -6855,6 +6882,9 @@ function clampInt(v: number, lo: number, hi: number): number {
     return world;
   },
   /** The end-of-match lineup while it's up. */
+  get titleCast() {
+    return titleCast;
+  },
   get podium() {
     return podium;
   },

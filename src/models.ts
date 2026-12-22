@@ -152,11 +152,11 @@ function clothTexture(color: string, shape: string): THREE.CanvasTexture {
     ctx.beginPath();
     ctx.arc(cx, cy, 20, 0, Math.PI * 2);
     ctx.fill();
-    ctx.globalCompositeOperation = "destination-out";
+    // The bite out of the moon is the cloth's own color: cut through, it showed as a black blot.
+    ctx.fillStyle = color;
     ctx.beginPath();
     ctx.arc(cx + 10, cy - 6, 17, 0, Math.PI * 2);
     ctx.fill();
-    ctx.globalCompositeOperation = "source-over";
   } else {
     ctx.beginPath();
     ctx.arc(cx, cy, 12, 0, Math.PI * 2);
