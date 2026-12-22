@@ -1487,8 +1487,9 @@ export function backdropMesh(geo: THREE.BufferGeometry, look: BackdropLook, wate
 
         vec3 col = aCol * uTint * ( 1.0 + uFlash * 1.4 );
         // This far off everything turns the air's own hue, its light and shade kept, more the farther it is: blue
-        // mountains under a blue sky.
-        if ( aFx.x < 0.5 ) col = mix( col, dot( col, vec3( 0.2126, 0.7152, 0.0722 ) ) * 0.85 * mix( uAir.yzw, uAir.yzw * uAir.yzw, 0.6 ), 0.9 * smoothstep( 0.0, 0.14, aAnchor.w ) );
+        // mountains under a blue sky. Snow and cloud stay white.
+        float bright = dot( col, vec3( 0.2126, 0.7152, 0.0722 ) );
+        if ( aFx.x < 0.5 ) col = mix( col, bright * 0.85 * mix( uAir.yzw, uAir.yzw * uAir.yzw, 0.6 ), 0.9 * smoothstep( 0.0, 0.14, aAnchor.w ) * ( 1.0 - smoothstep( 0.6, 0.85, bright ) ) );
         // Into the sky's own color at this bearing, warmer toward the sun.
         vec2 hz = normalize( dir.xz + 1e-4 );
         float sunAz = max( dot( hz, normalize( uSunDir.xz ) ), 0.0 );
