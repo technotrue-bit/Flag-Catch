@@ -1817,7 +1817,7 @@ furMat.onBeforeCompile = (shader) => {
         float up = shape * (0.34 + 0.6 * hair) * (0.9 + 0.2 * own) + 0.42 * smoothstep(0.62, 0.95, hair);
         // Seen from too far to tell the locks apart, they blend into an even coat. How far is how much of the
         // coat a pixel spans the way it isn't foreshortened: on the outline the other way always looks far.
-        float far = smoothstep(0.3, 0.7, min(length(dFdx(q)), length(dFdy(q))));
+        float far = smoothstep(0.2, 0.5, min(length(dFdx(q)), length(dFdy(q))));
         up = mix(up, 0.6, far);
         // A muzzle's or a paw's nap is shallower than a coat.
         float nap = 1.0 - clamp((vLen - 0.55) / 0.45, 0.0, 1.0);
@@ -1828,6 +1828,7 @@ furMat.onBeforeCompile = (shader) => {
         diffuseColor.a = cov;
         // Dark down at the roots and in the partings, light on the tips.
         float lit = mix(mix(shape, up, 0.35), vLayer, 0.3);
+        lit = mix(lit, 0.6, far);
         diffuseColor.rgb *= mix(1.0, (0.74 + 0.42 * smoothstep(0.1, 0.85, lit)) * (0.95 + 0.1 * own), mix(1.0, 0.4, nap));
         pileLean = vec2(dot(off, side) * 0.6, (0.5 - tip) * 0.35) * mix(1.0, 0.35, nap) * (1.0 - far);
       }`,
