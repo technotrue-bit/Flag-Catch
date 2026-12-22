@@ -584,16 +584,40 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-tog::after{content:"";position:absolute;left:3px;top:3px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 2px 0 rgba(43,35,64,.2);transition:transform .15s}
 .fc-tog.on{background:#3cbf7a}
 .fc-tog.on::after{transform:translateX(22px)}
-.fc-title{position:absolute;inset:0;pointer-events:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:max(10px,var(--fc-sa-top)) max(16px,var(--fc-sa-right)) max(10px,var(--fc-sa-bottom)) max(16px,var(--fc-sa-left))}
-.fc-title .fc-logo{margin:0;font-size:64px!important;line-height:1;font-weight:900;color:#fff;-webkit-text-stroke:3px ${PALETTE.ink};paint-order:stroke fill}
+/* The title: the name and a line up top, the island in the middle, and the menu low down: a big PLAY, a row of
+   chunky tiles under it (each an icon on a colored disc), and Leave tucked in the corner. A soft shade under the
+   menu keeps it readable over any island. */
+.fc-title{position:absolute;inset:0;pointer-events:none;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:10px;padding:max(14px,var(--fc-sa-top)) max(16px,var(--fc-sa-right)) max(22px,calc(var(--fc-sa-bottom) + 12px)) max(16px,var(--fc-sa-left))}
+.fc-title::before{content:"";position:absolute;left:0;right:0;bottom:0;height:52%;z-index:-1;pointer-events:none;background:linear-gradient(to top,rgba(30,22,56,.5),rgba(30,22,56,.18) 55%,rgba(30,22,56,0))}
+.fc-title .fc-logo{margin:2px 0 0;font-size:64px!important;line-height:1;font-weight:900;color:#fff;-webkit-text-stroke:3px ${PALETTE.ink};paint-order:stroke fill}
 .fc-title .fc-logo .flag{transform:scale(1.5);margin:0 10px}
-.fc-title .tag{font-weight:900;font-size:15px;color:#fff;-webkit-text-stroke:0;padding:4px 14px;border-radius:999px;background:rgba(43,35,64,.5)}
-.fc-title .menu{pointer-events:auto;display:flex;flex-direction:column;align-items:stretch;gap:9px;width:min(300px,80vw)}
-.fc-title .item{padding:10px 18px;border-radius:999px;background:rgba(255,250,240,.95);color:${PALETTE.ink};font-weight:900;font-size:20px;letter-spacing:1px;text-align:center;box-shadow:0 4px 0 rgba(43,35,64,.22);border:3px solid transparent;cursor:pointer;outline:none}
-.fc-title .item.sel{border-color:${PALETTE.ink}}
-.fc-title .item.play{padding:12px 18px;background:#46b4e8;color:#fff;font-size:28px;box-shadow:0 6px 0 rgba(43,35,64,.3);border:4px solid rgba(255,255,255,.85);animation:fcbreath 1.8s ease-in-out infinite}
-.fc-title .item.play.sel{border-color:#fff}
-.fc-title .item.leave{background:rgba(43,35,64,.62);color:#fff}
+.fc-title .tag{font-weight:800;font-size:14px;letter-spacing:.3px;color:#fff;-webkit-text-stroke:0;padding:5px 16px;border-radius:999px;background:rgba(43,35,64,.62);box-shadow:0 3px 0 rgba(43,35,64,.2)}
+.fc-title .menu{pointer-events:auto;margin-top:auto;display:flex;flex-direction:column;align-items:stretch;gap:18px;width:min(620px,92vw)}
+.fc-title .row{display:flex;gap:10px}
+.fc-title .item{position:relative;flex:1 1 0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;min-width:0;padding:12px 6px 10px;border-radius:20px;background:linear-gradient(180deg,#fffef9,#fff0d2);color:${PALETTE.ink};font-weight:900;font-size:13.5px;letter-spacing:.7px;line-height:1;text-align:center;white-space:nowrap;border:3px solid ${PALETTE.ink};box-shadow:inset 0 -5px 0 rgba(43,35,64,.09),0 5px 0 ${PALETTE.ink},0 10px 18px rgba(30,22,56,.3);cursor:pointer;outline:none;transition:transform .14s cubic-bezier(.3,1.6,.5,1),box-shadow .14s}
+.fc-title .item .lb{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.fc-title .item .ic{flex:none;width:44px;height:44px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--disc,#46b4e8);border:3px solid ${PALETTE.ink};box-shadow:inset 0 -4px 0 rgba(0,0,0,.18),inset 0 3px 0 rgba(255,255,255,.4)}
+.fc-title .item svg{display:block;flex:none;width:24px;height:24px;color:#fff;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;overflow:visible}
+.fc-title .item svg .f{fill:currentColor}
+.fc-title .item svg .n{stroke:none}
+.fc-title .item svg .c{stroke:var(--disc,#46b4e8)}
+.fc-title .item svg .h{fill:var(--disc,#46b4e8);stroke:none}
+.fc-title .item .badge{position:absolute;top:-12px;right:-9px;padding:3px 8px 4px;border-radius:999px;background:#ffd166;color:${PALETTE.ink};font-size:12px;letter-spacing:.2px;border:2.5px solid ${PALETTE.ink};box-shadow:0 2px 0 ${PALETTE.ink};transform:rotate(7deg)}
+.fc-title .item.sel,.fc-title .item:hover{transform:translateY(-3px);box-shadow:inset 0 -5px 0 rgba(43,35,64,.09),0 8px 0 ${PALETTE.ink},0 16px 22px rgba(30,22,56,.32)}
+.fc-title .item.sel{background:linear-gradient(180deg,#fff,#fff4c2)}
+.fc-title .item:active{transform:translateY(3px);box-shadow:inset 0 -5px 0 rgba(43,35,64,.09),0 2px 0 ${PALETTE.ink},0 5px 10px rgba(30,22,56,.25)}
+.fc-title .item.chal{--disc:#ff9f1c}
+.fc-title .item.book{--disc:#ff5c8a}
+.fc-title .item.online{--disc:#7a6cf5}
+.fc-title .item.gear{--disc:#2fb5b0}
+.fc-title .item.play{flex:none;align-self:center;width:min(360px,100%);flex-direction:row;gap:12px;padding:15px 20px 18px;border-radius:26px;border-width:4px;font-size:42px;letter-spacing:4px;background:repeating-linear-gradient(-55deg,rgba(255,255,255,.17) 0 12px,rgba(255,255,255,0) 12px 26px),linear-gradient(180deg,#ffe46b 0%,#ffc61f 58%,#ffad0f 100%);box-shadow:inset 0 4px 0 rgba(255,255,255,.6),inset 0 -7px 0 rgba(200,104,0,.32),0 7px 0 ${PALETTE.ink},0 16px 26px rgba(30,22,56,.36);animation:fcplay 1.8s ease-in-out infinite}
+.fc-title .item.play svg{width:34px;height:34px;color:${PALETTE.ink};stroke:none;fill:currentColor}
+.fc-title .item.play .lb{padding-left:4px}
+.fc-title .item.play.sel{background:repeating-linear-gradient(-55deg,rgba(255,255,255,.22) 0 12px,rgba(255,255,255,0) 12px 26px),linear-gradient(180deg,#fff08f 0%,#ffcf33 58%,#ffb21a 100%)}
+@keyframes fcplay{50%{transform:scale(1.04)}}
+.fc-title .item.leave{position:absolute;top:max(12px,var(--fc-sa-top));left:max(12px,var(--fc-sa-left));flex:none;flex-direction:row;gap:6px;padding:7px 14px 7px 10px;border-radius:999px;border:2.5px solid rgba(255,255,255,.85);background:rgba(43,35,64,.66);color:#fff;font-size:12px;letter-spacing:.6px;box-shadow:0 3px 0 rgba(43,35,64,.3)}
+.fc-title .item.leave svg{width:16px;height:16px}
+.fc-title .item.leave.sel,.fc-title .item.leave:hover{transform:none;background:rgba(43,35,64,.86);box-shadow:0 3px 0 rgba(43,35,64,.3)}
 @keyframes fcbreath{50%{transform:scale(1.05)}}
 .fc-today-row{flex:none;display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;max-width:min(94vw,680px)}
 .fc-today{flex:none;pointer-events:auto;display:flex;align-items:center;gap:8px;padding:6px 7px 6px 16px;border-radius:999px;background:#fffaf0;border:3px solid #ffd166;box-shadow:0 4px 0 rgba(43,35,64,.2);cursor:pointer;max-width:min(92vw,480px)}
@@ -608,11 +632,11 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-today.chal.done em{background:#7ee36b;color:#fff}
 .fc-daily{margin:8px 0 0;padding:6px 10px;border-radius:14px;background:rgba(255,209,102,.25);font-weight:900;font-size:13px}
 .fc-daily.done{background:rgba(126,227,107,.3)}
-.fc-title .foot{position:absolute;bottom:max(8px,var(--fc-sa-bottom));font-size:11px;font-weight:800;color:rgba(43,35,64,.55)}
+.fc-title .foot{position:absolute;right:max(14px,var(--fc-sa-right));bottom:max(6px,var(--fc-sa-bottom));font-size:10px;font-weight:800;letter-spacing:.4px;color:rgba(255,255,255,.62)}
 .fc-title.out{animation:fcout .3s ease-in forwards}
 @keyframes fcout{to{opacity:0;transform:scale(1.08)}}
-@media (max-height:420px){.fc-today{padding:3px 5px 3px 12px}.fc-today b{font-size:13px}.fc-title{gap:6px}.fc-title .fc-logo{font-size:44px!important}.fc-title .fc-logo .flag{transform:scale(1.1)}.fc-title .menu{gap:7px}.fc-title .item{padding:7px 16px;font-size:17px}.fc-title .item.play{padding:8px 16px;font-size:23px}.fc-title .tag{font-size:12px}}
-@media (max-height:320px){.fc-title .fc-logo{font-size:34px!important}.fc-title .tag{display:none}.fc-title .item{padding:5px 14px;font-size:15px}.fc-title .item.play{padding:6px 14px;font-size:19px}}
+@media (max-height:420px){.fc-today{padding:3px 5px 3px 12px}.fc-today b{font-size:13px}.fc-title{gap:6px}.fc-title .fc-logo{font-size:44px!important}.fc-title .fc-logo .flag{transform:scale(1.1)}.fc-title .menu{gap:14px}.fc-title .item{gap:5px;padding:9px 6px 8px;font-size:12px}.fc-title .item .ic{width:36px;height:36px}.fc-title .item svg{width:20px;height:20px}.fc-title .item.play{padding:8px 18px 10px;font-size:30px}.fc-title .item.play svg{width:24px;height:24px}.fc-title .tag{font-size:12px}}
+@media (max-height:320px){.fc-title .fc-logo{font-size:34px!important}.fc-title .tag{display:none}.fc-title .menu{gap:10px;width:100%}.fc-title .row{gap:6px}.fc-title .item{flex-direction:row;gap:4px;padding:5px 3px 6px;border-radius:14px;font-size:10px;letter-spacing:0;box-shadow:0 3px 0 ${PALETTE.ink}}.fc-title .item .ic{width:24px;height:24px;border-width:2px}.fc-title .item svg{width:14px;height:14px}.fc-title .item .badge{top:-9px;right:-6px;padding:1px 6px 2px;font-size:10px}.fc-title .item.play{padding:5px 14px 7px;font-size:22px;box-shadow:0 4px 0 ${PALETTE.ink}}.fc-title .item.play svg{width:18px;height:18px}}
 .fc-how{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:8px 0}
 @media (max-width:560px){.fc-how{grid-template-columns:repeat(2,1fr)}}
 .fc-how div{padding:8px;border-radius:14px;background:rgba(43,35,64,.06);font-size:12px;font-weight:700;line-height:1.25;color:rgba(43,35,64,.8)}
@@ -780,9 +804,18 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-title .fc-logo{font-size:34px!important;-webkit-text-stroke:2px ${PALETTE.ink}}
 .fc-ds .fc-title .fc-logo .flag{transform:scale(.95);margin:0 4px}
 .fc-ds .fc-title .tag{margin-top:auto;font-size:11px;padding:3px 10px;max-width:calc(var(--dsw) - 20px);text-align:center}
-.fc-ds .fc-title .menu{width:min(240px,calc(var(--dsw) - 32px));gap:6px}
-.fc-ds .fc-title .item{padding:7px 12px;font-size:14px;letter-spacing:.6px}
-.fc-ds .fc-title .item.play{padding:9px 12px;font-size:19px}
+.fc-ds .fc-title::before{display:none}
+.fc-ds .fc-title .menu{margin-top:0;width:min(300px,calc(var(--dsw) - 24px));gap:8px}
+.fc-ds .fc-title .row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.fc-ds .fc-title .item{flex-direction:row;justify-content:flex-start;gap:6px;padding:5px 8px 6px;border-radius:14px;border-width:2.5px;font-size:11px;letter-spacing:.4px;box-shadow:0 3px 0 ${PALETTE.ink}}
+.fc-ds .fc-title .item .ic{width:26px;height:26px;border-width:2px}
+.fc-ds .fc-title .item svg{width:15px;height:15px}
+.fc-ds .fc-title .item .badge{top:-9px;right:-6px;padding:1px 6px 2px;font-size:10px}
+.fc-ds .fc-title .item.play{justify-content:center;padding:7px 12px 9px;font-size:22px;letter-spacing:3px;border-width:3px;box-shadow:inset 0 3px 0 rgba(255,255,255,.6),0 4px 0 ${PALETTE.ink}}
+.fc-ds .fc-title .item.play svg{width:18px;height:18px}
+@media (min-height:720px){.fc-ds .fc-title .menu,.fc-ds .fc-title .row{gap:12px}.fc-ds .fc-title .row .item{flex-direction:column;justify-content:center;gap:7px;padding:11px 6px 12px;border-width:3px;border-radius:18px;font-size:13px;box-shadow:inset 0 -5px 0 rgba(43,35,64,.09),0 4px 0 ${PALETTE.ink}}.fc-ds .fc-title .item .ic{width:42px;height:42px;border-width:3px}.fc-ds .fc-title .item svg{width:23px;height:23px}.fc-ds .fc-title .item .badge{top:-11px;padding:3px 8px 4px;font-size:12px}.fc-ds .fc-title .item.play{padding:12px 12px 15px;font-size:32px}.fc-ds .fc-title .item.play svg{width:26px;height:26px}}
+.fc-ds .fc-title .item.leave{top:calc(var(--dst) + 8px);left:calc(var(--dsx) + 8px);padding:6px 11px 6px 8px;font-size:11px;box-shadow:none}
+.fc-ds .fc-title .item.leave svg{width:14px;height:14px}
 .fc-ds .fc-title .foot{bottom:calc(var(--dsbb) + 8px);font-size:9.5px}
 .fc-ds .fc-sel{padding:calc(var(--dsb) + 5px) calc(var(--dsx) + 5px) calc(var(--dsbb) + 5px);gap:4px}
 .fc-ds .fc-sel h2.fc-logo{display:none}
@@ -1169,6 +1202,15 @@ export interface SelectInfo {
   open: Set<string>;
 }
 
+/** The title screen's icons (24 x 24): f filled, c cut out in the disc's color, h a hole, n no outline. */
+const TITLE_ICON = {
+  play: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 4.7v14.6c0 1.2 1.3 1.9 2.3 1.3l11.7-7.3c1-.6 1-2 0-2.6L8.8 3.4C7.8 2.8 6.5 3.5 6.5 4.7z"/></svg>`,
+  chal: `<svg viewBox="0 0 24 24" aria-hidden="true"><path class="f" d="M7.5 3.6h9v5.3a4.5 4.5 0 0 1-9 0z"/><path d="M7.5 5.6H4.6c0 3.1 1.3 4.8 3.6 5.2M16.5 5.6h2.9c0 3.1-1.3 4.8-3.6 5.2M12 13.6v3.1"/><path class="f" d="M8.5 20.2h7l-.8-3H9.3z"/></svg>`,
+  book: `<svg viewBox="0 0 24 24" aria-hidden="true"><path class="f" d="M12 6.8C10 5.2 7.2 4.7 4.2 5.2v12.6c3-.5 5.8 0 7.8 1.6 2-1.6 4.8-2.1 7.8-1.6V5.2C16.8 4.7 14 5.2 12 6.8z"/><path class="c" d="M12 7.4v11"/></svg>`,
+  online: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle class="f n" cx="17" cy="8" r="3.5"/><path class="f n" d="M13 20.2c0-4.2 1.2-6.9 4.2-6.9 3.4 0 5.3 2.7 5.5 6.9z"/><circle class="f c" cx="9" cy="8" r="4.7"/><path class="f c" d="M1.2 21c.3-5 3.3-7.8 7.8-7.8s7.5 2.8 7.8 7.8z"/></svg>`,
+  gear: `<svg viewBox="0 0 24 24" aria-hidden="true"><g class="f n">${[0, 45, 90, 135, 180, 225, 270, 315].map((a) => `<rect x="9.9" y="1.4" width="4.2" height="6" rx="1.3" transform="rotate(${a} 12 12)"/>`).join("")}<circle cx="12" cy="12" r="7.3"/></g><circle class="h" cx="12" cy="12" r="3.1"/></svg>`,
+  leave: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 4.5H6.2c-.9 0-1.7.8-1.7 1.7v11.6c0 .9.8 1.7 1.7 1.7h4.3M14.5 8l4 4-4 4M18.3 12H9.6"/></svg>`,
+};
 const titleTag = (points: number): string => (points > 0 ? `★ ${fmt(points)} POINTS` : "Pop rivals, grab flags, rule the arena!");
 
 /** A display name for anything on the unlock track. */
@@ -2835,14 +2877,19 @@ export function createHud(controls: Controls): Hud {
       el("div", "tag", t).textContent = titleTag(points);
       const menu = el("div", "menu", t);
       menu.setAttribute("role", "menu");
+      const row = el("div", "row", menu);
       const items: HTMLElement[] = [];
       const leave = (then: () => void) => {
         t.remove();
         then();
       };
-      const item = (text: string, cls: string, onTap: () => void) => {
-        const b = navigable(el("div", `item ${cls}`, menu));
-        b.textContent = text;
+      const item = (text: string, cls: keyof typeof TITLE_ICON, onTap: () => void, badge = "") => {
+        const tile = cls !== "play" && cls !== "leave";
+        const b = navigable(el("div", `item ${cls}`, tile ? row : menu));
+        if (tile) el("span", "ic", b).innerHTML = TITLE_ICON[cls];
+        else b.innerHTML = TITLE_ICON[cls];
+        el("span", "lb", b).textContent = text;
+        if (badge) el("span", "badge", b).textContent = badge;
         b.setAttribute("role", "menuitem");
         b.addEventListener("click", (e) => {
           e.stopPropagation();
@@ -2857,35 +2904,36 @@ export function createHud(controls: Controls): Hud {
         t.classList.add("out");
         window.setTimeout(() => leave(actions.onPlay), 200);
       });
+      menu.appendChild(row);
       const onChallenges = actions.onChallenges;
       if (onChallenges) {
-        const lbl = actions.challengesCount ? `DAILY CHALLENGES · ${actions.challengesCount}` : "DAILY CHALLENGES";
-        item(lbl, "", () => {
+        const go = () => {
           sfx.pick();
           onChallenges();
-        });
+        };
+        item("CHALLENGES", "chal", go, actions.challengesCount);
       }
       const onBook = actions.onBook;
       if (onBook) {
-        item("COLLECTION", "", () => {
+        item("COLLECTION", "book", () => {
           sfx.pick();
           onBook();
         });
       }
-      item("SETTINGS", "", () => {
-        sfx.pick();
-        openSettings();
-      });
       const onOnline = actions.onOnline;
       if (onOnline && !PORTAL) {
-        item("MULTIPLAYER", "", () => {
+        item("MULTIPLAYER", "online", () => {
           sfx.pick();
           leave(onOnline);
         });
       }
+      item("SETTINGS", "gear", () => {
+        sfx.pick();
+        openSettings();
+      });
       const onLeave = actions.onLeave;
       if (onLeave && !PORTAL) {
-        item("LEAVE GAME", "leave", () => {
+        item("LEAVE", "leave", () => {
           sfx.pick();
           confirmLeave(onLeave);
         });
