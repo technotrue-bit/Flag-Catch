@@ -42,7 +42,7 @@ export interface Puff {
 
 /**
  * Heaps the puffs. `amount` is how much cloud there is (1 on a fair day). In a
- * storm the heaps stand taller and closer and the sky above them fills in.
+ * storm the heaps stand taller and the sky above them fills in.
  */
 export function cloudPuffs(rng: () => number, amount = 1, storm = false): Puff[] {
   const puffs: Puff[] = [];

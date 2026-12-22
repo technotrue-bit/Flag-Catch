@@ -231,7 +231,7 @@ That verdict was one too many decided by chance, so the shots changed before rou
   where it used to work out up to 16 layers of noise.
   - Tops are near white at midday and undersides take the sky's own blue-grey. The same strip takes the light of every
     hour and weather: gold on violet at sunset, dim blue at night, dull red over lava. In a storm the heaps stand taller
-    and closer and the sky above them fills in.
+    and the sky above them fills in.
   - The tallest stand to each side of the view a match opens on, from either end of the island.
   - The blue behind them is fuller, and the pale band at the horizon narrower. High and Normal now show the same sky.
   - High's warm grade leaves the brightest whites alone, so cloud tops don't turn cream.

@@ -383,7 +383,7 @@ export function buildSkyDome(P: WorldPalette, look: SkyLook = PLAIN_SKY): THREE.
             cloud += uCloudLit * k.b * (0.08 + 0.9 * pow(s, 3.0)) * uCloudRim;
             // Their feet melt into the horizon's haze.
             cloud = mix(cloud, uHorizon, 0.7 * exp(-max(y, 0.0) * 16.0));
-            cloudy = c.a * smoothstep(1.0, 0.95, at.y);
+            cloudy = c.a * (1.0 - smoothstep(0.95, 1.0, at.y));
             col = mix(col, cloud, cloudy);
           }
         }
