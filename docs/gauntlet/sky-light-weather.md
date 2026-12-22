@@ -255,3 +255,16 @@ That verdict was one too many decided by chance, so the shots changed before rou
   detail, so they read as floating boulders instead of luminous vapor". The judge asked for sunlit faces pushed to a
   warm near-white, shadow sides in sky blue or lavender, edges feathered into wisps, and one large glowing bank along the
   horizon that backlights the hills and trees.
+
+## Round 14: Home Isle at midday (play view)
+
+- Change: the clouds go from rock to vapor.
+  - One bank now runs all the way round the horizon, rolling higher and lower, and the tall heaps rise out of it, so the
+    hills and trees stand against cloud almost everywhere.
+  - Their light comes mostly from their big shapes, with only a hint of the small bumps. Faces are a warm near-white,
+    and shade is the sky's own blue leaning lavender, never grey (the clouds overhead take the same shade).
+  - Outlines are pushed about by fine noise and thin out into wisps, and the bank's feet melt into a brighter haze.
+  - Storm clouds keep round 13's weight: dark undersides and deep shadows.
+- Ship gate (1 judge): **won**. Judge's gap for the old frame: "clouds are shaded in neutral, mottled grey instead of
+  sky-tinted blue, so they read as dirty, heavy lumps of wadding with no sunlit glow or light scattering".
+- Checked by eye, not judged: the wide view, morning, sunset, night and Storm at High; midday and Dunes at Normal.

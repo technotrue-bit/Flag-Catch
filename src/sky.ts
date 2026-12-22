@@ -174,9 +174,9 @@ export interface CloudLight {
 export function cloudLightFor(P: WorldPalette, time: Daytime, stormy: boolean, lava: boolean): CloudLight {
   if (lava) return { lit: "#b08a84", shade: "#4f3c45", rim: 0.4 };
   if (stormy) return { lit: mixHex("#c9ced9", P.skyHorizon, 0.25), shade: mixHex("#5c677e", P.skyTop, 0.2), rim: 0.25 };
-  // By day white, with a touch of the horizon so it sits in the orange skies of the desert and the bluffs too.
-  const lit = time === "day" ? mixHex("#ffffff", P.skyHorizon, 0.35) : mixHex("#ffffff", P.sun, 0.55);
-  const shade = mixHex(P.skyTop, "#9aa2b8", time === "night" ? 0.15 : 0.45);
+  const lit = mixHex("#ffffff", P.sun, time === "day" ? 0.12 : 0.55);
+  // Shade is the sky's own light, leaning lavender: grey would read as rock.
+  const shade = mixHex(P.skyTop, "#a9aee6", time === "night" ? 0.15 : 0.45);
   if (time === "night") return { lit: mixHex(lit, "#1c2550", 0.55), shade: mixHex(shade, "#0d1230", 0.35), rim: 0.55 };
   return { lit, shade, rim: 1 };
 }
@@ -327,6 +327,8 @@ export function buildSkyDome(P: WorldPalette, look: SkyLook = PLAIN_SKY): THREE.
       uCloudLit: { value: new THREE.Color(light.lit) },
       uCloudShade: { value: new THREE.Color(light.shade) },
       uCloudRim: { value: light.rim },
+      // How dark and how bright the shade runs: fair clouds glow through, storm clouds don't.
+      uCloudDeep: { value: look.stormy || look.lava ? new THREE.Vector2(0.5, 0.95) : new THREE.Vector2(0.78, 1.1) },
       uTime: { value: 0 },
     },
     vertexShader: /* glsl */ `
@@ -350,6 +352,7 @@ export function buildSkyDome(P: WorldPalette, look: SkyLook = PLAIN_SKY): THREE.
       uniform vec3 uCloudLit;
       uniform vec3 uCloudShade;
       uniform float uCloudRim;
+      uniform vec2 uCloudDeep;
       uniform float uTime;
       varying vec3 vDir;
       void main() {
@@ -377,12 +380,13 @@ export function buildSkyDome(P: WorldPalette, look: SkyLook = PLAIN_SKY): THREE.
           if (at.y > 0.0 && at.y < 1.0) {
             vec4 c = texture2D(tClouds, at);
             vec3 k = c.rgb / max(c.a, 0.004);
-            vec3 cloud = uCloudShade * mix(0.5, 0.95, k.g);
-            cloud = mix(cloud, uCloudLit, k.r);
+            vec3 cloud = uCloudShade * mix(uCloudDeep.x, uCloudDeep.y, k.g);
+            // Squared, so there are as many soft middle tones to the eye as there are in the light.
+            cloud = mix(cloud, uCloudLit, k.r * k.r);
             // Thin edges let the light through, most with the sun behind them.
             cloud += uCloudLit * k.b * (0.08 + 0.9 * pow(s, 3.0)) * uCloudRim;
-            // Their feet melt into the horizon's haze.
-            cloud = mix(cloud, uHorizon, 0.7 * exp(-max(y, 0.0) * 16.0));
+            // Their feet melt into the horizon's bright haze, so the whole bank glows behind the hills.
+            cloud = mix(cloud, uHorizon * 1.05, 0.85 * exp(-max(y, 0.0) * 11.0));
             cloudy = c.a * (1.0 - smoothstep(0.95, 1.0, at.y));
             col = mix(col, cloud, cloudy);
           }
@@ -417,7 +421,7 @@ export function buildSkyDome(P: WorldPalette, look: SkyLook = PLAIN_SKY): THREE.
     mat.addEventListener("dispose", () => strip?.dispose());
     dome.onBeforeRender = (renderer) => {
       if (strip) return;
-      strip = cloudStrip(cloudPuffs(mulberry32(61), look.bank, look.stormy), renderer.getDrawingBufferSize(new THREE.Vector2()).x > 1500 ? 4096 : 2048);
+      strip = cloudStrip(cloudPuffs(mulberry32(61), look.bank, look.stormy), renderer.getDrawingBufferSize(new THREE.Vector2()).x > 1500 ? 4096 : 2048, look.stormy);
       strip.bake(renderer);
       mat.uniforms.tClouds.value = strip.texture;
     };
