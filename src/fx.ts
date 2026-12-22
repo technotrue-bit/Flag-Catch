@@ -510,8 +510,9 @@ function glowMaterial(): THREE.ShaderMaterial {
         }
         // Hotter colors cool as they go.
         vec3 col = mix(vColor.rgb, vColor.rgb * vec3(1.0, 0.55, 0.3), vK * vColor.a);
+        // Not turned to screen colors, on purpose: Low and Normal add this straight onto the finished picture, where
+        // that step would lift the faint edges into a solid white slab. High adds it to linear light either way.
         gl_FragColor = vec4(col * v * vFade, 1.0);
-        #include <colorspace_fragment>
       }`,
     transparent: true,
     depthWrite: false,

@@ -17,4 +17,5 @@ Bar: Overwatch (Steam 2357570). Judges are fresh, blind, and pick one of two fra
 - Changed: fireballs shaded as lumpy balls, white hot at the heart through yellow and orange to soot in the creases; rounder, softer smoke; no puff cut straight by its quad; the fire lights the ground around it.
 - Ship gate (1 judge): won. Named gap in round 1: flat yellow-white blobs with almost no fire-to-smoke ramp, and one cut off along a straight vertical edge.
 - Bar gate (1 judge): lost. Named gap in ours: lumpy, hard-edged blobs like melted plastic balloons, two of them blown out to white starbursts, untextured hexagon debris, stick-like sparks, no wispy dissolving edges, no scorching or direction where they meet the sand.
+- Also fixed: at Normal and Low (phones) the flash and halo drew as a solid white slab, from round 1 on. Found on Home Isle after judging; the judged High frame is unchanged to the pixel.
 - Next: wispy, dissolving edges; a shorter, smaller flash; tapered sparks and shaded debris.
