@@ -285,7 +285,7 @@ export function sculpt(parts: readonly SculptPart[], cell = SCULPT_CELL, blend =
     for (let s = 1; s <= 4; s++) hidden += Math.max(0, s * step - field(p.copy(q).addScaledVector(g, s * step))) / (s * step) / 2 ** s;
     occ[i] = Math.max(0.3, 1 - hidden * 2.4);
     // Baked into the color too, like a cavity map: each lobe's crown a touch lighter, its creases deeper.
-    const cavity = 0.84 + 0.22 * occ[i];
+    const cavity = 0.9 + 0.12 * occ[i];
     col[i * 3] *= cavity;
     col[i * 3 + 1] *= cavity;
     col[i * 3 + 2] *= cavity;

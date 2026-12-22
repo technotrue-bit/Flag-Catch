@@ -137,7 +137,8 @@ export function contactShade(geo: THREE.BufferGeometry, toBody: THREE.Matrix4, b
  * How much the ray from _p (off the surface along _n) toward _d is blocked
  * within `reach`: 1 right against a part, fading to 0 at `reach`. Buried in
  * another part is all shade; in one of `mine` it's the skin over that part,
- * so none.
+ * so none, and one of `mine` shades only half as much from outside, so the
+ * creases inside one sculpted skin (between a mane's lobes) stay light.
  */
 function blocked(near: readonly Blob[], mine: ReadonlySet<Blob>, reach: number): number {
   let most = 0;
@@ -155,7 +156,7 @@ function blocked(near: readonly Blob[], mine: ReadonlySet<Blob>, reach: number):
         const disc = bq * bq - a * c;
         if (disc >= 0) {
           const f = (-bq - Math.sqrt(disc)) / a / reach;
-          if (f < 1) w = 1 - f * f;
+          if (f < 1) w = (1 - f * f) * (mine.has(b) ? 0.5 : 1);
         }
       }
     }
