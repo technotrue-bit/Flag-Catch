@@ -191,3 +191,67 @@ doesn't drop to Low), HUD hidden, from photo mode. Frames stay out of git; they'
   Judge 2's gap for the old frame: "it pushes its trees to a flat, over-bright lime green with almost no
   self-shadowing, so the foliage loses its volume and blends into the sunlit grass, which flattens the depth between
   foreground and midground".
+
+## Bar gate 7: Home Isle at midday (play view), with round 12b, vs Sky: Children of the Light (village)
+
+- **Lost** (1 judge). Named gap: "no warm/cool split: a neutral sun over untinted ambient turns every shadow… into a
+  darker, muddier copy of its saturated local color".
+- A first answer (a bluer, slightly stronger fill in the shade) was built but never shipped. Its one finished judge
+  picked it for the look of the water, which was the same code in both frames, so that verdict said nothing about the
+  change.
+
+## How frames are shot, from here on
+
+That verdict was one too many decided by chance, so the shots changed before round 13:
+
+- The page now runs on a virtual clock (60 frames a second, however slow the machine) with seeded dice. Two runs of the
+  same build match pixel for pixel (0 of 2,073,600 pixels differ), so a pair differs only by the change being judged.
+- The old real-time shots ran at a few frames a second. The game's frame rate net gives up High's glow, then half its
+  shadow work, when frames run that slow, so earlier rounds may have been judged on a trimmed High. Glow on or off
+  turned out to change the frame's brightness very little.
+- Normal, the level phones start on, is shot too. Rounds 1 to 12 were only ever judged at High, and that hid a mistake:
+  the clouds round 8 painted on the sky came out **dirty grey-brown on Normal**, because the dome skipped the color
+  conversion that High's last pass does for it. Round 13 fixes it.
+
+## Bar gate 8: Home Isle at midday (play view), main at 1884e7f, vs Sky: Children of the Light (village)
+
+- **Lost** (1 judge). Named gap: "clouds are thin, smeared beige streaks on a pale blue wash that fades into a flat
+  cream horizon band, with no mass, lit side or shadow side". The judge asked for two or three large sculpted cumulus
+  banks stacked behind the mountain and tree line, with near-white sunlit tops and cool blue-grey undersides.
+- Measured beside it: Sky's frame runs from near black to near white (brightness 0.05 to 0.99 from its darkest to its
+  brightest hundredth, 16% of it dark). Ours sits in the bright half (0.37 to 0.95, none of it dark), at every graphics
+  level. That's the next thing to work on.
+
+## Round 13: Home Isle at midday (play view)
+
+- Change: the painted cloud smears are gone. Great heaps of cumulus stand along the horizon behind the mountains instead
+  (new `src/cloudbank.ts`). About 1,700 round puffs (3,000 in a storm), heaped into towers and covered in bumps, are
+  drawn once as a relief when a world loads. A second pass puts the sun on it: lit sides, shade, the shadow one tower
+  throws on the next and dark creases. A third softens it. The dome then only reads the picture, one lookup a pixel
+  where it used to work out up to 16 layers of noise.
+  - Tops are near white at midday and undersides take the sky's own blue-grey. The same strip takes the light of every
+    hour and weather: gold on violet at sunset, dim blue at night, dull red over lava. In a storm the heaps stand taller
+    and the sky above them fills in.
+  - The tallest stand to each side of the view a match opens on, from either end of the island.
+  - The blue behind them is fuller, and the pale band at the horizon narrower. High and Normal now show the same sky.
+  - High's warm grade leaves the brightest whites alone, so cloud tops don't turn cream.
+- Tidied along the way: the flat paper clouds in the far scenery are gone (they clashed). Sunbeams glow only when you
+  look toward the sun; from the opening view one used to stand up over the horizon like a stray white pole. The specks in
+  the air fade against the daytime sky, where they had started to read as snow.
+- Ship gate (1 judge): **won**. Judge's gap for the old frame: "only smeared beige cirrus wisps over a washed-out
+  teal-to-cream gradient, with no sunlit cloud volume to give scale, depth or light direction above the treeline".
+- After the gate, one small touch: midday's white tops take a little of each world's horizon color, so they sit in the
+  orange skies of Bluffs and Dunes.
+- Cost: on the software renderer the dome takes about a third less time a frame than before (32 ms against 50, only the
+  ratio means anything), plus a one-off 0.2 s when a world loads there. The strip is 2 MB on a phone and 8 MB on a big
+  screen. Not yet timed on a real phone.
+- Checked by eye, not judged: all eleven worlds and Christmas (Storm at High, the rest at Normal), and Home in the
+  morning and at sunset at High and at night at Normal. The far scenery sits a little differently, since the paper
+  clouds took part in its dice rolls.
+
+## Bar gate 9: Home Isle at midday (play view), with round 13, vs Sky: Children of the Light (village)
+
+- **Lost** (1 judge). Named gap: "clouds are isolated, lumpy blobs shaded in dirty neutral grey with smeary noise
+  detail, so they read as floating boulders instead of luminous vapor". The judge asked for sunlit faces pushed to a
+  warm near-white, shadow sides in sky blue or lavender, edges feathered into wisps, and one large glowing bank along the
+  horizon that backlights the hills and trees.
