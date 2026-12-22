@@ -1,0 +1,224 @@
+# Water lane: Gauntlet log
+
+Bar: Sea of Thieves (Steam 1172620). Reference frames are its official Steam screenshots and frames from its trailers
+(launch, Season 21, A Pirate's Life). For the shoreline the reference is the Season 21 beach frame cropped to the
+water and sand: clear water over pale sand with light rippling on it, a soft drop into turquoise, fine waves with
+glints.
+
+Our frames are shot headless at High, 1280x720, HUD hidden, midday, holiday decor off, from pinned cameras:
+
+- reef shoreline: Ring Reef, camera (34, 11, 126) looking at (47, 0, 113), 55° view
+- lagoon shoreline: Deep Lagoon, camera (10, 10, 124) looking at (26, 0, 112), 55° view
+
+Frames are kept out of git; each round says what they showed.
+
+## Round 1: shoreline
+
+- **Shots:** reef shoreline, lagoon shoreline.
+- **Before:** the shallows at High were a milky white-cyan glare that swallowed the sand and the foam line; the sea
+  was one large wavy texture repeating every 16 m, with big soft blobs of highlight.
+- **Change:** High's water draws its own surface. Small sharp-crested waves in two sizes drift across each other (a
+  new tiling wave image, no visible repeat). The water is glass-clear over the sand, turquoise over the drop, the deep
+  colour past it and darker again far out. It mirrors the sky by Fresnel (more at a glance than looking down), and
+  the sun glints sharply off the crests. The sun's light ripples over the sand under the shallows (caustics). The depth
+  image now keeps the dry ground just above the waterline and is read off the ground's own grid, so the foam line
+  sits exactly where the drawn sand meets the water. Normal keeps its toon water with the same depth colours and a
+  crisper waterline.
+- **Ship gate (new vs old, 1 fresh judge):** won both shots. The judge's gap in the old reef frame: "shallows blown
+  out into an overexposed white-cyan bloom that wipes out the transparency… the foam line reads as a smeared glare
+  streak". In the old lagoon frame: "opaque, milky blue right up to the foam line… big soft, out-of-focus blob
+  highlights".
+- **Bar gate (new vs Sea of Thieves beach crop, 1 judge):** lost. Gap: "the open water from mid-frame up to the
+  horizon is one flat, oversaturated cyan-to-azure sheet… no visible Fresnel, so it never picks up the pale sky at
+  grazing angles… reads as blue plastic, with no swell or shape."
+
+## Round 2: open water shape and sky
+
+- **Shots:** reef shoreline, lagoon shoreline.
+- **Gap taken from round 1's bar gate:** flat oversaturated cyan sheet, no sky at a glance, no large wave shape.
+- **Change:**
+  - The game draws the island on a small globe: far water dips away from the camera, but its shading normal pointed
+    straight up, so the sea was never seen at a glance and the Fresnel sky never showed. The water's normal now
+    follows the globe's curve, so the far sea picks up the pale horizon sky as a real sea does.
+  - The sky it mirrors is a gradient from the horizon colour to the zenith's blue along the reflected ray (High also
+    keeps a little of the baked sky for the glow round the sun). Normal's toon water gets the same Fresnel sky.
+  - Deep water absorbs toward a darker, less saturated teal.
+  - A third, long wave (about 30 m) lies under the ripples, so open water has crests and troughs all the way out.
+- **Ship gate (new vs round 1, 1 fresh judge):** won both shots. The judge's gap in the round-1 frames: "a flat cyan
+  sheet of even saturation dusted with identical tiny white flecks… no mid-scale swell shapes and no darker troughs or
+  brighter crests"; "a flat, airbrushed cobalt plane with evenly spaced pinprick glints".
+- **Bar gate:** not run this round.
+
+## Round 3: the surf
+
+- **Shots:** reef shoreline, lagoon shoreline.
+- **Gap (round 2's frames, as the round-3 judges saw them):** the waterline was a fat, soft white glow bleeding onto the
+  sand like bloom, with no lace and no wet sand.
+- **Change:**
+  - The depth image also keeps how far each bit of water lies from the shore, in meters. So the foam keeps its width
+    in meters however gently the beach slopes: before, foam measured in depth spread over meters of a gentle beach.
+  - The surf is a band of foam 0.5 to 1 m wide that surges in and out. It is solid at the waterline and breaks into
+    cells toward its sharp outer edge, with a little lace behind it and thin lines rolling in parallel to the shore.
+  - Foam stays just under the glow's threshold, so it no longer halos.
+  - On the sand, the swash runs up and back in time with the surf: a thin glossy sheet of water with foam along its
+    leading edge.
+  - The sea floor under the water takes on the water's colour and darkens with depth.
+  - At High the wave tops glow a lighter, greener teal over darker troughs, and the fine ripples fade sooner with
+    distance.
+  - Mid-round, a first try (a thin foam line only) won the reef shot but lost the lagoon shot. The judge saw "a faint
+    2–3 px pale line… the clear shallows just stop at the sand like a clipping plane", so the surf band went in.
+- **Ship gate (new vs round 2, 1 fresh judge):** won both shots. The judge's gaps in the round-2 frames: "a fat white glow
+  with soft edges… bleeds onto the sand like bloom"; "a thick, evenly bright, blurry white halo".
+- **Remaining gaps the judge named in the round-3 frames:** the shallows between the foam and the deep blue are pale
+  cream with no turquoise band, and the caustics clip toward white. The open water is still an evenly saturated blue
+  with same-size glints, without big swell shapes, translucent crests or dark troughs.
+- **Bar gate (round 3's reef shore vs the Sea of Thieves beach crop, 1 judge):** lost. Gap: "no wave shapes. The
+  whole deep-water area… is a flat, oversaturated cyan sheet covered in evenly spread, pixel-sized white specular
+  sparkle from one tiny tiling normal map that never scales up or fades with distance, so the far water… turns into
+  dense white static instead of reading as waves."
+
+## Round 4: wave shapes, aqua shallows, the cliff foot
+
+- **Shots:** reef shoreline, and a new one from the terrain lane's judge: Timberlands shore cliffs, seen from the sea
+  (camera (96, 12, 34) looking at (74, 1, 22), 55°). Their judge named the sea there as the gap: "speckled water and
+  no foam line where it meets the cliff base".
+- **Change:**
+  - Rows of wind-driven swell in three sizes (about 18, 11 and 7 m): sharp crests over wide troughs, moving at deep
+    water's own speeds, calm right by the beach. Crests are shaded lighter and greener, troughs darker toward navy.
+  - The fine ripples flatten out by 60 m instead of shimmering to the horizon.
+  - The sky is mirrored in the long waves only, with a little of the ripples. Sharp glints stay on the sun's path on
+    the water and dim under rain and storm clouds. This removes the even white static.
+  - Back-lit by the sun, the wave tops glow turquoise.
+  - The shallows are absorbed exponentially, so the water is clear right at the edge and a saturated aqua within a
+    meter. The caustics take the sand's colour instead of adding white.
+  - The surf keeps breaking white against a cliff's foot, where the water is deep right at the rock.
+  - Weather sets how rough the sea is. Under a clear sky the swell is low and the ripples stay crisp. In rain and
+    storms the swell rows rise, troughs go dark, the surf band widens, whitecaps break on the crests and the wind draws
+    streaks of foam along them.
+  - The water's own colour stays under the glow's threshold, so only glints bloom.
+- **Tries along the way (ship gate, 1 judge each, vs round 3):**
+  - 4a: the cliff won ("glitter pasted onto a storm" was the old frame). The reef lost: the shallows went "flat,
+    oversaturated neon cyan… like coloured gel" and bloomed.
+  - 4b, with moderate aqua and the glow cap: the cliff won again. The reef lost: the swell rows and dark troughs made
+    calm water read as "dark navy blotches and long stretched white streaks… instead of crisp sunlit ripples under a
+    clear sky". So 4c ties them to the weather.
+  - 4c, with rows and troughs tied to the weather: the reef won (main's shallows were "a blown-out cream-yellow haze
+    with no turquoise tint"). The cliff lost: rain water read as "big, soft, smeared whitish blotches… no crisp
+    ripples", the long texture wave mirroring the grey sky. So 4d keeps the ripples crisp in rain, lets the swell rows
+    carry the long shapes there, and darkens and greys the water under rain clouds.
+- **Ship gate (round 4 final vs main, 1 judge per shot):** won both. Reef (4c): main's shallows were "a blown-out
+  cream-yellow haze with no turquoise tint". Cliff (4d): main's rain water was "lit for a sunny day under a storm
+  sky… warm-gold sun-glint sparkles that bloom". Remaining gaps the judges named: on clear days the open water is still
+  an even cyan with thin white glint dashes everywhere; in storms the sea needs real swell displacement and heavier,
+  rolling shapes.
+
+## Round 5: the lava sea
+
+- **Shots:** Lava Loop shore (camera (32, 10, 126) looking at (50, 0, 112), 55°) and wide (camera (20, 22, 140)
+  looking at (70, 0, 95), 60°).
+- **Before:** a flat bright-orange plane with one wavy yellow vein pattern repeating every 26 m.
+- **Change:** the lava gets its own shader (`lavaMaterial`), at Normal and High:
+  - Dark plates of cooled crust drift on it, split by cracks that glow: big plates, and finer cracks inside them,
+    warped so no cell is a straight-sided polygon.
+  - Molten pools well up where the crust has broken. The crust melts away where the lava laps the rock, with a
+    white-hot line at the shore (from the same baked shore distance as the sea).
+  - The glow breathes with the existing pulse and passes the glow's threshold at High, so cracks bloom.
+  - The old vein texture is gone.
+- **Ship gate (new vs main, 1 judge, both shots):** won both. The judge on main's lava: "one flat, fully saturated
+  orange covered edge to edge in identical, evenly spaced sine-wave yellow squiggles… It reads as an orange ocean or a
+  wallpaper tile, not molten rock."
+- **Remaining gaps the judge named in the new lava:** close up, the plates are only a little darker than the seams,
+  and the hot blobs and shoreline glow flood the foreground. From height the crust is one size of near-identical cells,
+  "a static honeycomb or giraffe print" with no big shapes, flow or quiet areas, turning to busy noise in the distance.
+
+## Round 6: the lava, second pass
+
+- **Gap (from round 5's judge):** the plates were only a little darker than the seams, the glow flooded the foreground,
+  and from height the crust was one size of identical cells, "a static honeycomb".
+- **Change:**
+  - Near-black basalt plates, warmer only at their edges where the glow lights them from below.
+  - Cool and hot zones drift with the flow. Cool zones have big dark rafts with hairline seams. Hot zones have wider
+    seams and molten pools.
+  - The cells are drawn out along the flow, and the fine cracks fade out with distance.
+  - The shoreline melt is narrower. Seam cores burn orange to yellow.
+- **Ship gate (vs round 5's lava, 1 judge, both shots):** won both. The judge on round 5: "one blown-out value… a
+  glowing Voronoi tile floor rather than lava"; "a uniform honeycomb… a procedural turtle-shell texture".
+- **Remaining gaps named:** away from the shore the crust reads cold, with hairline cracks breaking into dotted chains.
+  It wants continuous, antialiased crack widths, a heat ramp from each seam into its plate, varied heat per plate, and
+  about a quarter of the surface opened into wide molten channels between floes of varied size.
+
+## Round 7: clear-day swell (not shipped)
+
+- **Gap (bar gate on round 4's reef shore, lost):** "the open water is a flat plane covered in a uniform,
+  high-frequency streaky normal map… tiny white specular flecks spread evenly everywhere… no readable swell".
+- **Tries (ship gate vs main, 1 judge each, reef and lagoon):**
+  - 7a: short-crested swell rows in wave groups, faces toward the camera lit turquoise, the ripples calming by 70 m.
+    Lost both: "a flat tinted plastic sheet, not moving water"; "the foreground water… soft, smeared and nearly
+    featureless".
+  - 7b: main's crisp ripples kept, gathered onto the swell's crests and the faces toward the sun. Lost the reef ("mushy
+    ripples and few, weak glints… next to the crisper, sparkling chop"). The lagoon "win" came down to a stray leaf in
+    the old frame, so it doesn't count.
+- **What it shows:** judged head to head, any calming or gathering of the even, crisp sparkle loses. The bar judges ask
+  for swell tall enough to break the horizon, which the play area's water can't have: it stays level so swimmers ride
+  the match's surface. The patch is kept out of git. Next: swell geometry out past the play area, where the sea
+  already rolls.
+
+
+## Round 8: a swimmer's wake
+
+- **Gap (open water with a swimmer at speed):** a shark at full speed left nothing on the water but the splash cubes,
+  so it looked parked on a scrolling ripple texture.
+- **Change:**
+  - A rider moving through the water now leaves a boat's wake. It is wider and stronger the faster the rider goes, and
+    there is none at a crawl.
+  - The wake has a trail of churned water straight behind: white foam clumps over bright, bubbly aqua water. The foam
+    opens into lace as it spreads and fades.
+  - Two bow waves fan out from the rider's nose in a V, their crests broken into uneven foam.
+  - It uses the flyers' wake pool: one draw, no texture. It is drawn dipped with the globe, so far-off wakes lie on
+    the sea, and capped under the bloom threshold, so it never glows.
+- **Ship gate (vs main, 1 judge, chase camera and raised rear view):** won both. The judge on main: "the sea does not
+  react to the rider at all… a rider who should be moving fast looks parked on a scrolling ripple texture".
+- **Remaining gaps named:** the wake is a flat decal with no displacement. The centre trail reads as a "washed-out
+  cream-green smear… more like a sandbar than foam". The arms are thin and straight, with no bow wave or spray where
+  the rider cuts the water. From above, the trail stays opaque too far before it spreads and fades.
+
+## Round 9: swell at the horizon, and far water in the haze
+
+- **Gap (last bar critic, and the sky lane's):** on a clear day there was no swell tall enough to break the horizon.
+  The far sea stayed a vivid "neon cyan" right up to a hard edge against the hazy sky and land.
+- **A different approach from round 7:** no calming of the near ripples (that lost twice). The near water is left
+  exactly as it was, and the change is all at the far edge:
+  - A far swell rises toward the horizon wherever the camera is. The globe puts the horizon only sqrt(eye height /
+    BEND) out, about 60 m, so the play area often reaches past it, and a swell only outside the play area wouldn't
+    show. The swell starts at half the way to the horizon and is full by 90%, over deep water only.
+  - The water within reach stays level. An animal swimming far off rides the swell (render only, through
+    `World.swellAt` and a CPU copy of the waves), and wakes fade out before the swell starts.
+  - Trochoidal (Gerstner) waves: crests peak between wide troughs.
+  - The far sea melts into the fog's colour by how near the horizon it lies.
+- **Ship gate (vs main, 1 judge, reef sea view and lagoon swimmer chase camera):** won both. The judge on main: "an
+  evenly chopped dome whose horizon is one smooth, unbroken arc, and its ripples keep full contrast right up to the
+  beach… a rippled lake on a tiny planet rather than an ocean".
+- **Remaining gaps named:** the swell is "a soft, symmetric hump… with the same fine chop stretched over it and no
+  sharpened crest, foam, light glowing through the wave or shadow in the trough", so it half-reads as the surface
+  bulging over the far beaches. The middle distance keeps the same even chop.
+
+## Round 10: waves rolling in to the shore
+
+- **Tried first, dropped unjudged:** shading the round-9 horizon swell (dark troughs, turquoise crests, a foam lip)
+  with shorter, sharper waves on a finer grid. Seen from the shots' cameras, the swell zone is only a thin band at the
+  top of the sea, so the shading hardly showed, and the taller crests hid more of the far islands. The swell can't come
+  nearer: flags, pickups and spray all sit at the flat sea level.
+- **Gap (the brief's first shot, the shoreline; earlier bar critics: "no wave shapes"):** the shore had only a still
+  foam rim. No wave rolled in or broke.
+- **Change (High):**
+  - Ridges of water roll in toward the beach about 12 m apart, in time with the swash, so a crest reaches the sand just
+    before the surf surges up it. They reach the shore at a slant and come in sets.
+  - Each ridge is drawn from the baked distance to the waterline: it tips the water's normal, so the sky and the light
+    move across it, and its band carries more water over the sand, so it reads a deeper turquoise.
+  - The crest breaks into a ragged lip of white foam a few meters out.
+  - Shading only, so the water stays level for swimmers.
+- **Ship gate (vs round 9, 1 judge, lagoon and reef shores):** won both. The judge on round 9's lagoon: "a glassy,
+  still lagoon with an even painted foam rim and no wave line rolling in or breaking anywhere".
+- **Remaining gaps named:** the whitewater is "a flat, patchy foam decal sitting out in the deeper blue with no crest,
+  steepened face or lip under it, and it never reaches the beach". On the reef the only motion is "a faint mint swell
+  band… no crest highlight, foam front or run-up". The shoreline foam is "still a fixed painted rim".

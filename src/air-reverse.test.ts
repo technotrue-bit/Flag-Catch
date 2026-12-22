@@ -288,7 +288,7 @@ describe("barrel roll and loop", () => {
     expect(me.rollDir).toBe(-1);
   });
 
-  it("a loop goes up and over, hangs back so a chaser overshoots, and comes out on the same heading", () => {
+  it("a neutral loop goes up and over, hangs back so a chaser overshoots, and comes out on the same heading", () => {
     const m = cruising();
     const me = m.players[0];
     const h = me.heading;
@@ -298,8 +298,8 @@ describe("barrel roll and loop", () => {
     expect(me.loopT).toBeGreaterThan(0);
     let top = 0;
     for (let i = 0; i < tune.loopTime / STEP; i++) {
-      // Steering is ignored over the top.
-      step(m, { ...NO_INPUT, dirX: 1, dirZ: 0 });
+      // Neutral steering preserves heading through the loop.
+      step(m, NO_INPUT);
       top = Math.max(top, me.y - y0);
     }
     expect(top).toBeGreaterThan(tune.loopHeight * 0.8);
@@ -308,6 +308,30 @@ describe("barrel roll and loop", () => {
     expect(me.z - z0).toBeLessThan(-tune.loopBack * 0.8);
     expect(me.z - z0).toBeGreaterThan(-tune.loopBack * 1.3);
     expect(Math.abs(me.y - y0)).toBeLessThan(1);
+  });
+
+  it("steering and climb during a roll or loop interactively redirect the exit flight path", () => {
+    // Interactive loop exit: steering right turns heading right out of the flip, climb raises exit altitude.
+    const mLoop = cruising();
+    const meLoop = mLoop.players[0];
+    const h0 = meLoop.heading;
+    const y0 = meLoop.y;
+    step(mLoop, { ...NO_INPUT, dirX: Math.sin(h0), dirZ: Math.cos(h0), loop: true });
+    for (let i = 0; i < tune.loopTime / STEP; i++) {
+      step(mLoop, { ...NO_INPUT, dirX: 1, dirZ: 0, climb: 1 });
+    }
+    expect(meLoop.heading - h0).toBeGreaterThan(0.8);
+    expect(meLoop.y).toBeGreaterThan(y0 + 2);
+
+    // Interactive roll exit: steering left turns sharply out of the barrel roll.
+    const mRoll = cruising();
+    const meRoll = mRoll.players[0];
+    const r0 = meRoll.heading;
+    step(mRoll, { ...NO_INPUT, dirX: Math.sin(r0), dirZ: Math.cos(r0), roll: 1 });
+    for (let i = 0; i < tune.rollTime / STEP; i++) {
+      step(mRoll, { ...NO_INPUT, dirX: -1, dirZ: 0 });
+    }
+    expect(r0 - meRoll.heading).toBeGreaterThan(0.7);
   });
 
   it("the jet's loop pulls it back behind a chaser on its tail, pointed at them", () => {

@@ -219,7 +219,7 @@ describe("v1.1 Conquest 5-point layout", () => {
     }
     expect(visited[0]).toBeGreaterThan(0);
     expect(visited[1]).toBeGreaterThan(0);
-  }, 30000);
+  }, 60_000); // A minute of a 128v128 match with the neural bot brain.
 });
 
 describe("v1.1 codec: 5 points round-trip, older versions are refused cleanly", () => {
@@ -230,7 +230,7 @@ describe("v1.1 codec: 5 points round-trip, older versions are refused cleanly", 
     ];
     const setup = newSetup(7, "conquest", "harbor", "medium", seats);
     expect(setup.v).toBe(SETUP_VERSION);
-    expect(SETUP_VERSION).toBe(3); // 2: five-point conquest; 3: signed room links (src/net/seal.ts)
+    expect(SETUP_VERSION).toBe(4); // 2: five-point conquest; 3: signed room links (src/net/seal.ts); 4: deltas on acked snapshots
     const host = hostMatch(setup);
     const guest = guestMatch(setup, 128);
     expect(guest.controlFlags.map((c) => [c.x, c.z])).toEqual(host.controlFlags.map((c) => [c.x, c.z]));

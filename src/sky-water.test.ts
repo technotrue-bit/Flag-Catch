@@ -6,7 +6,7 @@ import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import { ATMO, ATMO2, atmosphereFor, cloudShade, installAtmosphere, setAtmosphere } from "./atmos";
 import { streakLength } from "./rain";
-import { DEEP, SWELL_FADE, bakeDepth, depthNorm, swellReach } from "./sea";
+import { DEEP, FAR_DEEP, SHORE_UP, SWELL_FADE, SWELL_PULL, SWELL_WAVES, bakeDepth, causticTexture, depthCode, depthNorm, shoreDistance, swellFar, swellLift, swellReach, waveTexture } from "./sea";
 import { skyLookFor } from "./sky";
 
 describe("the air", () => {
@@ -79,6 +79,100 @@ describe("the shoreline sea", () => {
     expect(at(0, 0)).toBe(255);
     expect(d.box.x).toBeLessThan(-50);
     expect(d.box.z).toBeGreaterThan(100);
+  });
+
+  it("keeps a little dry ground in the depth image, so the waterline falls where the ground's slope crosses it", () => {
+    expect(depthCode(SHORE_UP + 2, 0)).toBe(0);
+    expect(depthCode(0, 0)).toBeCloseTo(SHORE_UP / (FAR_DEEP + SHORE_UP), 9);
+    expect(depthCode(-FAR_DEEP - 1, 0)).toBe(1);
+    // Halfway between a sample 0.4 m up the beach and one 0.4 m under water is the waterline itself.
+    expect((depthCode(0.4, 0) + depthCode(-0.4, 0)) / 2).toBeCloseTo(depthCode(0, 0), 9);
+  });
+
+  it("measures how far the water lies from the shore in meters, however gently the beach slopes", () => {
+    // A beach along x: dry for x < 2.5, getting deeper beyond, gently on one grid and steeply on the other.
+    for (const slope of [0.05, 0.5]) {
+      const cols = 12;
+      const depth = new Float32Array(cols * 3);
+      for (let j = 0; j < 3; j++) for (let i = 0; i < cols; i++) depth[j * cols + i] = (i - 2.5) * slope;
+      const d = shoreDistance(depth, cols, 3, 1, 1);
+      expect(d[1 * cols + 2]).toBe(0);
+      expect(d[1 * cols + 3]).toBeCloseTo(0.5, 6);
+      expect(d[1 * cols + 9]).toBeCloseTo(6.5, 6);
+    }
+    // No shore in reach: open sea all the way.
+    expect(shoreDistance(new Float32Array(4).fill(5), 2, 2, 1, 1)[0]).toBe(Infinity);
+  });
+
+  it("bakes about square samples on a long island", () => {
+    const d = bakeDepth(() => -1, 0, 50, 100, 32);
+    expect(d.texture.image.width).toBe(32);
+    expect(d.texture.image.height).toBe(48);
+  });
+
+  it("draws waves that are flat on average, with crests and troughs, and a web of light with dark cells between", () => {
+    const w = waveTexture(64).image.data as Uint8Array;
+    let slope = 0;
+    let lo = 255;
+    let hi = 0;
+    for (let k = 0; k < 64 * 64; k++) {
+      slope += w[k * 4] - 127.5;
+      lo = Math.min(lo, w[k * 4 + 3]);
+      hi = Math.max(hi, w[k * 4 + 3]);
+    }
+    expect(Math.abs(slope / (64 * 64))).toBeLessThan(4);
+    expect(lo).toBe(0);
+    expect(hi).toBe(255);
+    const c = causticTexture(64).image.data as Uint8Array;
+    let bright = 0;
+    for (let k = 0; k < 64 * 64; k++) if (c[k * 4] > 128) bright++;
+    expect(bright / (64 * 64)).toBeGreaterThan(0.03);
+    expect(bright / (64 * 64)).toBeLessThan(0.4);
+  });
+});
+
+describe("the swell toward the horizon", () => {
+  const look = { deep: "#0a4f7a", foam: "#ffffff", swell: 0.3, far: 1.2, caps: 0.3 };
+  // Seen from 6 m up the horizon lies 63 m out on the globe.
+  const eye = { x: 0, y: 6, z: 0 };
+  const deep = swellLift(bakeDepth(() => -10, 0, 50, 50, 32), look, 50, 50, 0);
+
+  it("leaves the water near the camera level, and rises toward the horizon", () => {
+    expect(swellFar(20, 10, eye, 0)).toBe(0);
+    expect(swellFar(60, 10, eye, 0)).toBe(1);
+    expect(deep(12, -8, 2.5, eye)).toBe(0);
+    let hi = 0;
+    for (let t = 0; t < 20; t += 0.7) hi = Math.max(hi, Math.abs(deep(58, 14, t, eye)));
+    expect(hi).toBeGreaterThan(0.6);
+    expect(hi).toBeLessThan(1.9 * look.far + 0.01);
+  });
+
+  it("puts a rider on the surface the shader draws, where the waves pull the sea toward their crests", () => {
+    for (const [px, pz, t] of [
+      [40, 30, 1.3],
+      [-45, 20, 7.9],
+      [10, -60, 4.4],
+      [52, -18, 12.2],
+    ]) {
+      // A point of the sea as the shader moves it (seaSwell): drawn toward the crests and lifted (all deep here).
+      const a = Math.max(swellReach(px, pz, 50, 50) * look.swell, swellFar(px, pz, eye, 0) * look.far);
+      let y = 0;
+      let mx = 0;
+      let mz = 0;
+      for (const w of SWELL_WAVES) {
+        const ph = px * w.kx + pz * w.kz + t * w.speed;
+        const k = Math.hypot(w.kx, w.kz);
+        y += Math.sin(ph) * w.share * a;
+        mx += (w.kx / k) * Math.cos(ph) * w.share;
+        mz += (w.kz / k) * Math.cos(ph) * w.share;
+      }
+      expect(Math.abs(deep(px + SWELL_PULL * a * mx, pz + SWELL_PULL * a * mz, t, eye) - y)).toBeLessThan(0.02);
+    }
+  });
+
+  it("keeps off shallow water, so far beaches stay dry", () => {
+    const shallow = swellLift(bakeDepth(() => -2, 0, 50, 50, 32), look, 50, 50, 0);
+    for (let t = 0; t < 10; t += 1.1) expect(shallow(44, 28, t, eye)).toBe(0);
   });
 });
 

@@ -16,8 +16,9 @@ import { createMenuNav, navigable } from "./nav";
 import { cue } from "./cues";
 import { CONQUEST_TARGET, type Difficulty, HOARD_TARGET, ITEMS, type ItemKind, type Match, type Mode, type QuickChatKind, setSpawnTarget, tune, turretLocked, coverOf, grenadesLeft } from "./sim";
 import { flies } from "./animals";
-import { type Award, type Progress, UNLOCKS, costOf, nextUnlock } from "./progress";
+import { type Award, type ChallengeCompletion, type Progress, UNLOCKS, costOf, nextUnlock } from "./progress";
 import { DAILY_BONUS } from "./daily";
+import { createChallengeNotifier } from "./challenges-ui";
 import { allowedAnimals, allowedOn, allowedPick, whoPlays } from "./lineup";
 import { BASE_Z, MAPS, type MapDef, presetFor, WORLD_HALF_X, WORLD_HALF_Z, currentMap, currentWorld, groundHeight, isWater, landOf, onBridge, outposts, roadStrength, setMap, setWorld } from "./terrain";
 import { WORLDS, type WorldDef, worldById, worldsForMode } from "./worlds";
@@ -65,12 +66,25 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-cflag.c0 i{background:${TEAMS[0].color};border-color:#fff}
 .fc-cflag.c1 i{background:${TEAMS[1].color};border-color:#fff}
 .fc-cflag.hot i{animation:fcbreath .6s ease-in-out infinite}
+.fc-cflag.hz i{border-color:#ffd166!important;box-shadow:0 0 0 2px rgba(255,209,102,.85),0 0 10px rgba(255,209,102,.95);animation:fcbreath .55s ease-in-out infinite}
+.fc-cflag.hz .row span{color:#ffd166}
 .fc-cflag .bar{width:100%;min-width:36px;height:3px;border-radius:2px;background:rgba(255,255,255,.22);overflow:hidden}
 .fc-cflag .bar u{display:block;height:100%;width:0%;border-radius:2px;transition:width .12s linear}
 .fc-dom{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 74px);left:50%;transform:translateX(-50%);display:none;align-items:center;gap:8px;padding:5px 14px;border-radius:10px;background:#e8455b;color:#fff;font-weight:900;font-size:13px;letter-spacing:.8px;font-variant-numeric:tabular-nums;white-space:nowrap;box-shadow:0 3px 0 rgba(43,35,64,.3)}
 .fc-dom.on{display:flex}
+.fc-stryker{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 98px);left:50%;transform:translateX(-50%);display:none;flex-direction:column;gap:4px;min-width:236px;max-width:300px;padding:6px 11px;border-radius:10px;background:rgba(24,30,44,.9);border:2px solid rgba(255,255,255,.22);color:#fff;box-shadow:0 4px 0 rgba(20,24,36,.42);pointer-events:none}
+.fc-stryker.on{display:flex}
+.fc-stryker .hdr{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:11px;font-weight:900;letter-spacing:.5px;white-space:nowrap}
+.fc-stryker .tag{display:inline-flex;align-items:center;gap:6px}
+.fc-stryker .badge{padding:1px 6px;border-radius:4px;font-size:10px;font-weight:900;color:#fff;letter-spacing:.4px}
+.fc-stryker .hp{font-variant-numeric:tabular-nums;color:#fde68a}
+.fc-stryker .bar{width:100%;height:7px;border-radius:4px;background:rgba(255,255,255,.16);overflow:hidden}
+.fc-stryker .bar u{display:block;height:100%;border-radius:4px;transition:width .12s linear}
+.fc-stryker .sub{font-size:10px;font-weight:800;letter-spacing:.45px;color:#cbd5e1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .fc-alert{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 106px);left:50%;transform:translateX(-50%);display:none;align-items:center;gap:7px;padding:5px 12px;border-radius:8px;background:rgba(218,38,56,.94);color:#fff;font-weight:900;font-size:12px;letter-spacing:.9px;white-space:nowrap;border:2px solid #ffd166;box-shadow:0 0 16px rgba(232,69,91,.7),0 3px 0 rgba(43,35,64,.3);animation:fcalert .45s ease-in-out infinite}
 .fc-alert.on{display:flex}
+.fc-alert .tip{color:#ffd166}
+.fc-alert .tip:empty{display:none}
 .fc-alert .dir{display:inline-block;width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;border-bottom:12px solid #ffd166}
 @keyframes fcalert{50%{transform:translateX(-50%) scale(1.06);background:rgba(245,62,74,.98)}}
 .fc-goal{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 46px);left:50%;transform:translateX(-50%);padding:4px 12px;border-radius:999px;background:rgba(255,209,102,.95);font-weight:900;font-size:13px;white-space:nowrap;box-shadow:0 3px 0 rgba(43,35,64,.18)}
@@ -100,7 +114,7 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-tick-m{position:absolute;left:-999px;top:0;visibility:hidden;padding:0 12px;font-weight:900;font-size:12px;letter-spacing:1px;white-space:nowrap}
 @media (prefers-reduced-motion:reduce){.fc-tick,.fc-tick .cube.roll{transition:none}}
 .fc-still .fc-tick,.fc-still .fc-tick .cube.roll,.fc-still .fc-call,.fc-still .fc-way .chip{transition:none}
-.fc-still .bump,.fc-still .fc-coach.pop,.fc-still .fc-results .box,.fc-still .fc-results h1,.fc-still .fc-mapview canvas,.fc-still .shake,.fc-still .fc-logo,.fc-still .fc-today.hot,.fc-still .fc-cflag.hot i,.fc-still .fc-item.has,.fc-still .fc-streak,.fc-still .fc-alert,.fc-still .fc-threat i,.fc-still .fc-rotate .phone,.fc-still .fc-title .item.play,.fc-still .fc-title.out{animation:none!important}
+.fc-still .bump,.fc-still .fc-coach.pop,.fc-still .fc-results .box,.fc-still .fc-results h1,.fc-still .fc-mapview canvas,.fc-still .shake,.fc-still .fc-logo,.fc-still .fc-today.hot,.fc-still .fc-cflag.hot i,.fc-still .fc-cflag.hz i,.fc-still .fc-item.has,.fc-still .fc-streak,.fc-still .fc-combo,.fc-still .fc-alert,.fc-still .fc-threat i,.fc-still .fc-rotate .phone,.fc-still .fc-title .item.play,.fc-still .fc-title.out{animation:none!important}
 .fc-still .fc-pop,.fc-still .fc-pop.hit,.fc-still .fc-pop.ko,.fc-still .fc-pop.streak,.fc-still .fc-pop.shutdown,.fc-still .fc-pop.boom{animation:fcfade 1s ease-out forwards!important}
 @keyframes fcfade{0%{transform:translate(-50%,-80%);opacity:0}15%{transform:translate(-50%,-80%);opacity:1}100%{transform:translate(-50%,-80%);opacity:0}}
 .fc-still .fc-feed div,.fc-still .fc-comms .line{animation-name:fcfadeonly!important}
@@ -136,15 +150,15 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-sb.wide .r.me .f{color:#d9640a}
 .fc-btn{position:absolute;pointer-events:auto;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:800;color:#fff;letter-spacing:.4px;white-space:nowrap;user-select:none;-webkit-user-select:none;touch-action:none;box-shadow:0 5px 0 rgba(43,35,64,.28);border:3px solid rgba(255,255,255,.75);opacity:.9}
 .fc-btn.down{transform:translateY(3px);box-shadow:0 2px 0 rgba(43,35,64,.28);opacity:1}
-.fc-jump{width:96px;height:96px;right:max(22px,calc(var(--fc-sa-right) + 12px));bottom:max(22px,var(--fc-sa-bottom));background:#46b4e8;font-size:17px}
-.fc-throw{width:78px;height:78px;right:max(132px,calc(var(--fc-sa-right) + 122px));bottom:max(30px,var(--fc-sa-bottom));background:#ff6b5b;font-size:14px}
-.fc-special{width:66px;height:66px;right:max(222px,calc(var(--fc-sa-right) + 212px));bottom:max(114px,calc(var(--fc-sa-bottom) + 104px));background:#f0820f;font-size:11px;flex-direction:column;line-height:1.05;display:none}
-.fc-tower{width:64px;height:64px;right:max(222px,calc(var(--fc-sa-right) + 212px));bottom:max(188px,calc(var(--fc-sa-bottom) + 178px));background:#5b6ee1;font-size:11px;flex-direction:column;line-height:1.05;display:none}
-.fc-dive{width:66px;height:66px;right:max(140px,calc(var(--fc-sa-right) + 130px));bottom:max(128px,calc(var(--fc-sa-bottom) + 118px));background:#2fb5b0;font-size:13px;display:none}
-.fc-item{width:64px;height:64px;right:max(46px,calc(var(--fc-sa-right) + 36px));bottom:max(130px,calc(var(--fc-sa-bottom) + 120px));background:rgba(150,150,170,.55);font-size:11px;text-align:center;line-height:1.05;padding:4px;box-sizing:border-box}
+.fc-throw{width:104px;height:104px;right:max(18px,calc(var(--fc-sa-right) + 10px));bottom:max(20px,var(--fc-sa-bottom));background:#ff6b5b;font-size:16px}
+.fc-special{width:82px;height:82px;right:max(134px,calc(var(--fc-sa-right) + 126px));bottom:max(114px,calc(var(--fc-sa-bottom) + 104px));background:#f0820f;font-size:12px;flex-direction:column;line-height:1.05;display:none}
+.fc-jump{width:76px;height:76px;right:max(138px,calc(var(--fc-sa-right) + 130px));bottom:max(24px,var(--fc-sa-bottom));background:#46b4e8;font-size:14px}
+.fc-tower{width:64px;height:64px;right:max(226px,calc(var(--fc-sa-right) + 216px));bottom:max(188px,calc(var(--fc-sa-bottom) + 178px));background:#5b6ee1;font-size:11px;flex-direction:column;line-height:1.05;display:none}
+.fc-dive{width:64px;height:64px;right:max(226px,calc(var(--fc-sa-right) + 216px));bottom:max(116px,calc(var(--fc-sa-bottom) + 106px));background:#2fb5b0;font-size:13px;display:none}
+.fc-item{width:64px;height:64px;right:max(38px,calc(var(--fc-sa-right) + 28px));bottom:max(138px,calc(var(--fc-sa-bottom) + 128px));background:rgba(150,150,170,.55);font-size:11px;text-align:center;line-height:1.05;padding:4px;box-sizing:border-box}
 .fc-item.has{background:linear-gradient(135deg,#ff6b9a,#ffb347);opacity:1;animation:fcglow 1.2s ease-in-out infinite}
 @keyframes fcglow{50%{box-shadow:0 5px 0 rgba(43,35,64,.28),0 0 18px 4px rgba(255,209,102,.9)}}
-.fc-medic{width:64px;height:64px;right:max(222px,calc(var(--fc-sa-right) + 212px));bottom:max(36px,calc(var(--fc-sa-bottom) + 26px));background:#3cbf7a;font-size:11px;text-align:center;line-height:1.05;flex-direction:column;display:none}
+.fc-medic{width:64px;height:64px;right:max(226px,calc(var(--fc-sa-right) + 216px));bottom:max(32px,calc(var(--fc-sa-bottom) + 22px));background:#3cbf7a;font-size:11px;text-align:center;line-height:1.05;flex-direction:column;display:none}
 .fc-medic b{font-size:20px;line-height:1}
 /* Flyers' escapes sit right over FIRE, under the right thumb: ROLL, and LOOP above it. The Axolotl's bomb moves up
    over Item to make room. */
@@ -167,10 +181,10 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-big .fc-roll{bottom:max(130px,calc(var(--fc-sa-bottom) + 120px))}
 .fc-big .fc-loop{bottom:max(212px,calc(var(--fc-sa-bottom) + 202px))}
 .fc-big .fc-pad.air .fc-dive{right:max(44px,calc(var(--fc-sa-right) + 34px));bottom:max(228px,calc(var(--fc-sa-bottom) + 218px));width:66px;height:66px}
-.fc-ds .fc-roll,.fc-ds .fc-loop,.fc-ds .fc-big .fc-roll,.fc-ds .fc-big .fc-loop{width:48px;height:48px;right:156px;font-size:11px}
+.fc-ds .fc-roll,.fc-ds .fc-loop,.fc-ds .fc-big .fc-roll,.fc-ds .fc-big .fc-loop{width:48px;height:48px;right:180px;font-size:11px}
 .fc-ds .fc-roll,.fc-ds .fc-big .fc-roll{bottom:14px}
-.fc-ds .fc-loop,.fc-ds .fc-big .fc-loop{bottom:66px}
-.fc-ds .fc-pad.air .fc-dive,.fc-ds .fc-big .fc-pad.air .fc-dive{right:206px;top:auto;left:auto;bottom:14px;width:48px;height:48px}
+.fc-ds .fc-loop,.fc-ds .fc-big .fc-loop{bottom:68px}
+.fc-ds .fc-pad.air .fc-dive,.fc-ds .fc-big .fc-pad.air .fc-dive{right:232px;top:auto;left:auto;bottom:14px;width:48px;height:48px}
 /* Planes' BOOST: hold it. It sits left of FIRE on the same row, for the right thumb; its fill is the meter, filling up
    from the bottom as it recharges and draining as you hold it. (The Axolotl, which can't boost, keeps this spot for
    its medic flag.) */
@@ -218,7 +232,34 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-streak{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 74px);left:max(10px,var(--fc-sa-left));padding:3px 10px 3px 8px;border-radius:999px;background:linear-gradient(90deg,#ff6b5b,#ff9f1c 60%,#ffd166);color:#fff;font-weight:900;font-size:13px;letter-spacing:.5px;-webkit-text-stroke:0;box-shadow:0 2px 0 rgba(43,35,64,.25);pointer-events:none;animation:fcflame .9s ease-in-out infinite}
 .fc-streak.hot{font-size:15px;box-shadow:0 0 14px 2px rgba(255,159,28,.8),0 2px 0 rgba(43,35,64,.25)}
 @keyframes fcflame{50%{transform:scale(1.07) rotate(-2deg)}}
-.fc-feed{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 102px);left:max(10px,var(--fc-sa-left));display:flex;flex-direction:column;align-items:flex-start;gap:3px;pointer-events:none}
+/* Center Hit-Marker X & Directional Incoming Damage Arcs */
+.fc-hitmark{position:absolute;left:50%;top:50%;width:44px;height:44px;margin:-22px 0 0 -22px;pointer-events:none;opacity:0;z-index:8;transform:scale(.72);filter:drop-shadow(0 1px 2px rgba(20,16,32,.85))}
+.fc-hitmark.show{animation:fchm .2s cubic-bezier(.16,1,.3,1) forwards}
+.fc-hitmark.ko{width:62px;height:62px;margin:-31px 0 0 -31px;animation:fchm .36s cubic-bezier(.16,1,.3,1) forwards;filter:drop-shadow(0 0 10px rgba(255,90,95,.95))}
+@keyframes fchm{0%{opacity:1;transform:scale(1.22)}35%{opacity:1;transform:scale(.96)}100%{opacity:0;transform:scale(.82)}}
+.fc-dmglayer{position:absolute;left:50%;top:50%;width:188px;height:188px;margin:-94px 0 0 -94px;pointer-events:none;z-index:7}
+.fc-dmgdir{position:absolute;inset:0;pointer-events:none;animation:fcdmg .68s ease-out forwards}
+.fc-dmgdir::before{content:"";position:absolute;left:50%;top:0;width:54px;height:14px;margin-left:-27px;border-radius:999px;background:linear-gradient(180deg,#ff3b5c,rgba(255,130,67,.9) 65%,transparent);box-shadow:0 0 14px rgba(255,59,92,.85)}
+@keyframes fcdmg{0%{opacity:.95;transform:rotate(var(--ang,0rad)) scale(1.06)}100%{opacity:0;transform:rotate(var(--ang,0rad)) scale(.96)}}
+/* Escalating Live Combo Chain Counter */
+.fc-combo{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 104px);left:max(10px,var(--fc-sa-left));display:none;flex-direction:column;gap:3px;min-width:98px;padding:4px 10px 5px;border-radius:10px;background:rgba(24,20,38,.82);border:1.5px solid rgba(255,209,102,.65);color:#fff;pointer-events:none;box-shadow:0 3px 0 rgba(20,16,32,.3);z-index:4}
+.fc-combo.on{display:flex}
+.fc-combo.pop{animation:fccombopop .22s cubic-bezier(.22,1.4,.36,1)}
+.fc-combo .hd{display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-family:"Bricolage Grotesque","Plus Jakarta Sans",system-ui,sans-serif;font-weight:900;font-variant-numeric:tabular-nums}
+.fc-combo .hd b{font-size:16px;color:#ffd166;line-height:1}
+.fc-combo .hd small{font-size:10px;letter-spacing:.6px;color:#fff;opacity:.92}
+.fc-combo.hot{border-color:#ff7b47;box-shadow:0 0 14px rgba(255,159,28,.6),0 3px 0 rgba(20,16,32,.3)}
+.fc-combo.hot .hd b{color:#ff9f1c}
+.fc-combo i{display:block;width:100%;height:3px;border-radius:2px;background:rgba(255,255,255,.2);overflow:hidden}
+.fc-combo u{display:block;height:100%;width:100%;background:linear-gradient(90deg,#ffd166,#ff6b5b);transition:width .08s linear}
+@keyframes fccombopop{0%{transform:scale(1.18)}100%{transform:scale(1)}}
+/* Contextual Flag Carrier Buttons (visible only while carrying an enemy flag) */
+.fc-toss,.fc-sprint{width:64px;height:64px;font-size:11px;flex-direction:column;line-height:1.05;display:none}
+.fc-toss b,.fc-sprint b{font-size:17px;line-height:.95}
+.fc-toss{right:max(136px,calc(var(--fc-sa-right) + 126px));bottom:max(204px,calc(var(--fc-sa-bottom) + 194px));background:linear-gradient(135deg,#27c785,#149e6b)}
+.fc-sprint{right:max(46px,calc(var(--fc-sa-right) + 36px));bottom:max(204px,calc(var(--fc-sa-bottom) + 194px));background:linear-gradient(135deg,#ff9f1c,#ff6b5b)}
+.fc-sprint.on{box-shadow:0 5px 0 rgba(43,35,64,.28),0 0 18px 3px rgba(255,209,102,.95)}
+.fc-feed{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 144px);left:max(10px,var(--fc-sa-left));display:flex;flex-direction:column;align-items:flex-start;gap:3px;pointer-events:none}
 .fc-feed div{padding:3px 10px;border-radius:999px;background:rgba(43,35,64,.58);color:#fff;font-size:11px;font-weight:900;letter-spacing:.3px;white-space:nowrap;animation:fcfeed 4.5s ease-out forwards}
 .fc-feed div.mine{background:rgba(255,250,240,.95);color:${PALETTE.ink};box-shadow:0 0 0 2px #ffd166}
 .fc-feed i{font-style:normal;margin:0 5px;color:#ffd166}
@@ -287,7 +328,7 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-lock.locked .tag{background:#e8455b;color:#fff}
 @keyframes fc-lockpulse{from{transform:scale(1)}to{transform:scale(1.12)}}
 .fc-menu .fc-lock,.fc-hold .fc-lock{display:none!important}
-.fc-hold>*:not(.fc-keep){display:none!important}
+.fc-hold>*:not(.fc-keep):not(.fc-chal-host){display:none!important}
 .fc-mastery{margin:6px auto 0;font-weight:900;font-size:13px;letter-spacing:.4px;color:${PALETTE.ink};opacity:.8}
 .fc-mastery.up{color:#e0a000;opacity:1}
 .fc-hint{position:absolute;left:max(18px,var(--fc-sa-left));bottom:max(18px,var(--fc-sa-bottom));font-weight:700;font-size:13px;color:rgba(43,35,64,.55)}
@@ -313,7 +354,7 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 @keyframes fcrot{0%,20%{transform:rotate(0)}50%,80%{transform:rotate(-90deg)}100%{transform:rotate(0)}}
 @media (orientation:portrait){.fc-rotate{display:flex}}
 .fc-menu .fc-stick,.fc-menu .fc-knob{display:none!important}
-.fc-menu .fc-streak,.fc-menu .fc-feed,.fc-menu .fc-comms,.fc-menu .fc-qwrap,.fc-menu .fc-koban,.fc-menu .fc-goal,.fc-menu .fc-cover,.fc-menu .fc-top,.fc-menu .fc-cflags,.fc-menu .fc-dom,.fc-menu .fc-alert,.fc-menu .fc-map,.fc-menu .fc-map-mag,.fc-menu .fc-tick,.fc-menu .fc-sb,.fc-menu .fc-btn,.fc-menu .fc-way,.fc-menu .fc-hint,.fc-menu .fc-power,.fc-menu .fc-hearts,.fc-menu .fc-out,.fc-menu .fc-revbar,.fc-menu .fc-capbar,.fc-menu .fc-spawnbar{display:none!important}
+.fc-menu .fc-streak,.fc-menu .fc-combo,.fc-menu .fc-hitmark,.fc-menu .fc-dmglayer,.fc-menu .fc-feed,.fc-menu .fc-comms,.fc-menu .fc-qwrap,.fc-menu .fc-koban,.fc-menu .fc-goal,.fc-menu .fc-cover,.fc-menu .fc-top,.fc-menu .fc-cflags,.fc-menu .fc-dom,.fc-menu .fc-stryker,.fc-menu .fc-alert,.fc-menu .fc-map,.fc-menu .fc-map-mag,.fc-menu .fc-tick,.fc-menu .fc-sb,.fc-menu .fc-btn,.fc-menu .fc-way,.fc-menu .fc-hint,.fc-menu .fc-power,.fc-menu .fc-hearts,.fc-menu .fc-out,.fc-menu .fc-revbar,.fc-menu .fc-capbar,.fc-menu .fc-spawnbar{display:none!important}
 .fc-sel{position:absolute;inset:0;pointer-events:none;display:flex;flex-direction:column;align-items:center;gap:8px;padding:max(10px,var(--fc-sa-top)) max(12px,var(--fc-sa-right)) max(10px,var(--fc-sa-bottom)) max(12px,var(--fc-sa-left))}
 .fc-sel h2{flex:none;margin:0;text-align:center;font-size:28px;line-height:1.05;font-weight:900;letter-spacing:.6px;color:#fff;-webkit-text-stroke:2px ${PALETTE.ink};paint-order:stroke fill}
 .fc-logo{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:0 10px;font-size:38px!important;letter-spacing:1.5px!important;animation:fclogo 3s ease-in-out infinite}
@@ -478,10 +519,11 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-left .fc-pad{transform:scaleX(-1)}
 .fc-left .fc-pad .fc-btn{transform:scaleX(-1)}
 .fc-left .fc-pad .fc-btn.down{transform:scaleX(-1) translateY(3px)}
-.fc-big .fc-jump{width:114px;height:114px;right:max(16px,calc(var(--fc-sa-right) + 6px));bottom:max(16px,var(--fc-sa-bottom));font-size:19px}
-.fc-big .fc-throw{width:92px;height:92px;right:max(142px,calc(var(--fc-sa-right) + 132px));bottom:max(26px,var(--fc-sa-bottom));font-size:17px}
-.fc-big .fc-item{width:76px;height:76px;right:max(36px,calc(var(--fc-sa-right) + 26px));bottom:max(142px,calc(var(--fc-sa-bottom) + 132px));font-size:11px}
-.fc-big .fc-dive{width:78px;height:78px;right:max(150px,calc(var(--fc-sa-right) + 140px));bottom:max(136px,calc(var(--fc-sa-bottom) + 126px));font-size:15px}
+.fc-big .fc-throw{width:118px;height:118px;right:max(14px,calc(var(--fc-sa-right) + 6px));bottom:max(16px,var(--fc-sa-bottom));font-size:18px}
+.fc-big .fc-special{width:92px;height:92px;right:max(144px,calc(var(--fc-sa-right) + 134px));bottom:max(122px,calc(var(--fc-sa-bottom) + 112px));font-size:13px}
+.fc-big .fc-jump{width:88px;height:88px;right:max(146px,calc(var(--fc-sa-right) + 136px));bottom:max(22px,var(--fc-sa-bottom));font-size:16px}
+.fc-big .fc-item{width:74px;height:74px;right:max(34px,calc(var(--fc-sa-right) + 24px));bottom:max(148px,calc(var(--fc-sa-bottom) + 138px));font-size:11px}
+.fc-big .fc-dive{width:76px;height:76px;right:max(248px,calc(var(--fc-sa-right) + 238px));bottom:max(132px,calc(var(--fc-sa-bottom) + 122px));font-size:15px}
 .fc-big .fc-medic{width:74px;height:74px;right:max(248px,calc(var(--fc-sa-right) + 238px));bottom:max(30px,calc(var(--fc-sa-bottom) + 20px))}
 .fc-left .fc-hint{left:auto;right:max(18px,var(--fc-sa-right))}
 .fc-menu .fc-pause,.fc-pause.hide{display:none!important}
@@ -553,12 +595,17 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-title .item.play.sel{border-color:#fff}
 .fc-title .item.leave{background:rgba(43,35,64,.62);color:#fff}
 @keyframes fcbreath{50%{transform:scale(1.05)}}
+.fc-today-row{flex:none;display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;max-width:min(94vw,680px)}
 .fc-today{flex:none;pointer-events:auto;display:flex;align-items:center;gap:8px;padding:6px 7px 6px 16px;border-radius:999px;background:#fffaf0;border:3px solid #ffd166;box-shadow:0 4px 0 rgba(43,35,64,.2);cursor:pointer;max-width:min(92vw,480px)}
 .fc-today b{font-size:15px;font-weight:900;letter-spacing:.3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .fc-today em{font-style:normal;font-size:12px;font-weight:900;padding:3px 9px;border-radius:999px;background:#ffd166;white-space:nowrap}
 .fc-today.done{border-color:#7ee36b}
 .fc-today.done em{background:#7ee36b;color:#fff}
 .fc-today.hot{animation:fcbreath 1.8s ease-in-out infinite}
+.fc-today.chal{border-color:#46b4e8}
+.fc-today.chal em{background:#46b4e8;color:#fff}
+.fc-today.chal.done{border-color:#7ee36b}
+.fc-today.chal.done em{background:#7ee36b;color:#fff}
 .fc-daily{margin:8px 0 0;padding:6px 10px;border-radius:14px;background:rgba(255,209,102,.25);font-weight:900;font-size:13px}
 .fc-daily.done{background:rgba(126,227,107,.3)}
 .fc-title .foot{position:absolute;bottom:max(8px,var(--fc-sa-bottom));font-size:11px;font-weight:800;color:rgba(43,35,64,.55)}
@@ -627,6 +674,7 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-map-mag{height:26px;padding:0 7px 0 6px;font-size:11px;border-width:1.5px}
 .fc-ds .fc-map-mag svg{width:12px;height:12px}
 .fc-ds .fc-dom{top:calc(var(--dst) + 60px);padding:3px 9px;font-size:11px;letter-spacing:.4px;max-width:calc(var(--dsw) - 16px)}
+.fc-ds .fc-stryker{top:calc(var(--dst) + 82px);min-width:190px;max-width:calc(var(--dsw) - 18px);padding:4px 8px}
 .fc-ds .fc-alert{top:calc(var(--dst) + 82px);padding:3px 8px;font-size:11px;letter-spacing:.5px;gap:4px;max-width:calc(var(--dsw) - 16px)}
 .fc-ds .fc-alert .dir{border-left-width:4px;border-right-width:4px;border-bottom-width:9px}
 .fc-ds .fc-goal{top:calc(var(--dst) + 34px);padding:2px 8px;font-size:11px;max-width:calc(var(--dsw) - 16px);overflow:hidden;text-overflow:ellipsis}
@@ -701,24 +749,30 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-sb .col{background:rgba(255,255,255,.64);box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.9),0 2px 6px rgba(43,35,64,.18)}
 .fc-ds .fc-sb.open .col{background:rgba(255,255,255,.86)}
 .fc-ds .fc-pad{left:var(--dsx);top:var(--dsb);width:var(--dsw);height:var(--dsbh);right:auto;bottom:auto}
-.fc-ds .fc-jump{width:80px;height:80px;right:8px;bottom:10px;font-size:13px}
-.fc-ds .fc-throw{width:64px;height:64px;right:16px;bottom:98px;font-size:11px}
-.fc-ds .fc-special{width:52px;height:52px;right:88px;bottom:14px;font-size:11px}
-.fc-ds .fc-tower{width:52px;height:52px;right:88px;bottom:74px;font-size:11px}
+.fc-ds .fc-throw{width:88px;height:88px;right:6px;bottom:8px;font-size:13px}
+.fc-ds .fc-special{width:72px;height:72px;right:102px;bottom:10px;font-size:11.5px}
+.fc-ds .fc-jump{width:62px;height:62px;right:16px;bottom:104px;font-size:12px}
+.fc-ds .fc-tower{width:52px;height:52px;right:108px;bottom:90px;font-size:11px}
 .fc-ds .fc-item{width:54px;height:54px;right:20px;top:10px;bottom:auto;font-size:11px}
 .fc-ds .fc-dive{width:54px;height:54px;right:20px;top:70px;bottom:auto;font-size:11px}
 /* The medic's FLAG button sits in the right hand column, under Item; a medic who can dive gets Dive in the top corner instead. */
 .fc-ds .fc-medic{width:54px;height:54px;right:20px;top:70px;left:auto;bottom:auto;font-size:11px}
 .fc-ds .fc-medic b{font-size:15px}
 .fc-ds .fc-pad.medic .fc-dive{left:10px;top:10px;right:auto}
-.fc-ds .fc-big .fc-jump{width:88px;height:88px;right:4px;bottom:8px;font-size:14px}
-.fc-ds .fc-big .fc-throw{width:70px;height:70px;right:12px;bottom:104px;font-size:12px}
-.fc-ds .fc-big .fc-special{width:56px;height:56px;right:94px;bottom:12px;font-size:11px}
-.fc-ds .fc-big .fc-tower{width:56px;height:56px;right:94px;bottom:74px;font-size:11px}
+.fc-ds .fc-big .fc-throw{width:96px;height:96px;right:4px;bottom:6px;font-size:14px}
+.fc-ds .fc-big .fc-special{width:78px;height:78px;right:108px;bottom:8px;font-size:12px}
+.fc-ds .fc-big .fc-jump{width:66px;height:66px;right:14px;bottom:110px;font-size:12.5px}
+.fc-ds .fc-big .fc-tower{width:56px;height:56px;right:114px;bottom:94px;font-size:11px}
 .fc-ds .fc-big .fc-item{width:58px;height:58px;right:16px;top:8px;font-size:11px}
 .fc-ds .fc-big .fc-dive{width:58px;height:58px;right:16px;top:72px;font-size:11px}
 .fc-ds .fc-big .fc-medic{width:58px;height:58px;right:16px;top:72px;font-size:11px}
 .fc-ds .fc-big .fc-pad.medic .fc-dive{left:8px;top:8px}
+.fc-ds .fc-hitmark,.fc-ds .fc-dmglayer{top:calc(var(--dst) + var(--dsh) * .5)}
+.fc-ds .fc-combo{top:calc(var(--dst) + 80px);left:calc(var(--dsx) + 8px);min-width:82px;padding:3px 7px}
+.fc-ds .fc-combo .hd b{font-size:13px}
+.fc-ds .fc-toss{width:50px;height:50px;right:108px;bottom:150px;font-size:10px;background:rgba(39,199,133,.6)}
+.fc-ds .fc-sprint{width:50px;height:50px;right:108px;bottom:92px;font-size:10px;background:rgba(255,159,28,.6)}
+.fc-ds .fc-toss b,.fc-ds .fc-sprint b{font-size:14px}
 .fc-ds .fc-hint{left:calc(var(--dsx) + 8px);bottom:calc(var(--dsbb) + 44px);width:calc(var(--dsw) * .28);text-align:center;font-size:11px;line-height:1.15}
 .fc-ds .fc-left .fc-hint{left:auto;right:calc(var(--dsx) + 8px)}
 .fc-ds .fc-rotate{display:none!important}
@@ -938,6 +992,12 @@ export interface Hud {
   waypoint(w: WaypointView | null): void;
   /** Open the scoreboard to everyone while held (Tab, or a pad's View button); false lets it close. */
   scoreboard(open: boolean): void;
+  /** Drop down a celebratory notification banner when a Daily Challenge is achieved. */
+  notifyChallenge(item: ChallengeCompletion): void;
+  /** Center-screen crisp X hit-marker confirmation flash (white hit, crimson KO). */
+  hitMarker(kind: "hit" | "ko"): void;
+  /** Directional incoming damage arc around center viewport pointing toward attacker (0 = straight ahead). */
+  damageDir(relAngleRad: number): void;
 }
 
 /** Where the goal is this frame, as main.ts sees it through the camera. */
@@ -987,6 +1047,10 @@ export interface TitleActions {
   onLeave?(): void;
   /** The collection book: stars, mastery, acorns and the wardrobe. */
   onBook?(): void;
+  /** Opens the Capture-the-Flag & Conquest Control Daily Challenges panel. */
+  onChallenges?(): void;
+  /** Optional live summary text for the title screen button (e.g. "2/4"). */
+  challengesCount?: string;
 }
 
 /** Today's Flag, a line on the first pick screen. */
@@ -1000,6 +1064,10 @@ export interface TitleDaily {
   /** Pulses, for a player sent here to play it (?daily=1). */
   hot: boolean;
   onPlay(): void;
+  /** Daily Challenges quick badge ("2/4") and click handler. */
+  challengesCount?: string;
+  challengesDone?: boolean;
+  onChallenges?(): void;
 }
 
 /** How a daily match went, for the results card. */
@@ -1025,6 +1093,8 @@ export interface PauseActions {
   quit(): void;
   /** Photo mode: the match holds still while you frame a shot. */
   photo?(): void;
+  /** Opens the Daily Challenges progress drawer during a match. */
+  challenges?(): void;
   /**
    * "Change character": the rides you may take here, the one you're on, and the one waiting for your next
    * respawn (""); pick queues one (your current ride cancels). Null where you can't change (online, daily runs).
@@ -1122,6 +1192,7 @@ export function createHud(controls: Controls): Hud {
 
   const root = el("div", "fc-hud");
   document.body.appendChild(root);
+  const challengeNotifier = createChallengeNotifier(root);
   // The arrow keys and a pad's d-pad move a ring round whatever menu is up (nav.ts).
   controls.nav = createMenuNav(() => controls.menu(), { move: () => sfx.hover() });
   // DS mode's bottom screen and the hinge above it; hidden in the normal layout.
@@ -1156,10 +1227,23 @@ export function createHud(controls: Controls): Hud {
     cflagEls[idx] = { item, badge, lbl, fill };
   }
   const domBanner = el("div", "fc-dom", root);
+  // Cow-Piloted Stryker Juggernaut Boss status bar (Conquest / Horde).
+  const strykerBar = el("div", "fc-stryker", root);
+  const strykerHdr = el("div", "hdr", strykerBar);
+  const strykerTag = el("span", "tag", strykerHdr);
+  const strykerBadge = el("span", "badge", strykerTag);
+  const strykerName = el("span", "", strykerTag);
+  strykerName.textContent = "COW STRYKER";
+  const strykerHp = el("span", "hp", strykerHdr);
+  const strykerTrack = el("div", "bar", strykerBar);
+  const strykerFill = el("u", "", strykerTrack);
+  const strykerSub = el("div", "sub", strykerBar);
   // Homing missile lock alert with directional chevron.
   const missileAlert = el("div", "fc-alert", root);
   const missileDir = el("span", "dir", missileAlert);
   el("span", "", missileAlert).textContent = "MISSILE LOCK";
+  // A plane with its ROLL or LOOP ready can shake the missile off: say so.
+  const missileTip = el("span", "tip", missileAlert);
 
   const map = el("canvas", "fc-map", root) as HTMLCanvasElement;
   let liveMatch: Match | null = null;
@@ -1577,6 +1661,23 @@ export function createHud(controls: Controls): Hud {
   const streakBadge = el("div", "fc-streak", root);
   streakBadge.hidden = true;
   let shownStreak = -1;
+  // Center-screen Hit-Marker X & Directional Incoming Damage Arcs
+  const hitMark = el("div", "fc-hitmark", root);
+  hitMark.innerHTML = `<svg viewBox="0 0 48 48" width="100%" height="100%" aria-hidden="true"><g stroke="currentColor" stroke-width="4.2" stroke-linecap="round"><line x1="9" y1="9" x2="18" y2="18"/><line x1="39" y1="9" x2="30" y2="18"/><line x1="9" y1="39" x2="18" y2="30"/><line x1="39" y1="39" x2="30" y2="30"/></g></svg>`;
+  const dmgLayer = el("div", "fc-dmglayer", root);
+  // Escalating Live Combo Chain badge
+  const comboBox = el("div", "fc-combo", root);
+  const comboHd = el("div", "hd", comboBox);
+  const comboNum = el("b", "", comboHd);
+  const comboLbl = el("small", "", comboHd);
+  const comboBar = el("u", "", el("i", "", comboBox));
+  let shownCombo = 0;
+  // Contextual Flag Carrier Buttons (only shown while carrying an enemy flag)
+  const tossBtn = el("div", "fc-btn fc-toss", pad);
+  tossBtn.innerHTML = `<b>&#10150;</b><span>TOSS</span>`;
+  const sprintBtn = el("div", "fc-btn fc-sprint", pad);
+  sprintBtn.innerHTML = `<b>&#9889;</b><span>BURST</span>`;
+  let shownCarrierSprint = "";
   const feedBox = el("div", "fc-feed", root);
   const commsBox = el("div", "fc-comms", root);
   const mapPings: MapPing[] = [];
@@ -1634,6 +1735,8 @@ export function createHud(controls: Controls): Hud {
   );
   press(boostBtn, () => controls.setButtonBoost(true), () => controls.setButtonBoost(false));
   press(medicBtn, () => (controls.plantQueued = true), () => {});
+  press(tossBtn, () => (controls.flagTossQueued = true), () => {});
+  press(sprintBtn, () => (controls.carrierSprintQueued = true), () => {});
 
   const call = el("div", "fc-call", root);
   const goalPill = el("div", "fc-goal", root);
@@ -1804,6 +1907,7 @@ export function createHud(controls: Controls): Hud {
     // B, Escape and the pad's Menu button resume too; the ring starts here.
     navigable(button(list, online ? "BACK TO THE MATCH" : "RESUME", "go", close), { back: true, primary: true });
     if (!online && pauseActions.character?.()) button(list, "CHANGE CHARACTER", "go alt", () => openCharacter());
+    if (pauseActions.challenges) button(list, "DAILY CHALLENGES", "go alt", () => pauseActions.challenges!());
     button(list, "SETTINGS", "go alt", () => openSettings());
     button(list, "HOW TO PLAY", "go alt", () => openHow());
     if (online) {
@@ -2662,6 +2766,22 @@ export function createHud(controls: Controls): Hud {
     setPauseActions(a) {
       pauseActions = a;
     },
+    notifyChallenge(item) {
+      challengeNotifier.notify(item);
+    },
+    hitMarker(kind) {
+      hitMark.className = "fc-hitmark";
+      hitMark.style.color = kind === "ko" ? "#ff5a5f" : "#ffffff";
+      // Force reflow so rapid consecutive hits snap cleanly.
+      void hitMark.offsetWidth;
+      hitMark.classList.add("show", kind);
+    },
+    damageDir(relAngleRad) {
+      if (dmgLayer.childElementCount > 4) dmgLayer.firstElementChild?.remove();
+      const arc = el("div", "fc-dmgdir", dmgLayer);
+      arc.style.setProperty("--ang", `${relAngleRad.toFixed(3)}rad`);
+      arc.addEventListener("animationend", () => arc.remove(), { once: true });
+    },
     flash(color, strength = 1) {
       const k = Math.min(1, strength) * (settings.calm ? 0.5 : 1);
       vig.style.transition = "none";
@@ -2737,10 +2857,14 @@ export function createHud(controls: Controls): Hud {
         t.classList.add("out");
         window.setTimeout(() => leave(actions.onPlay), 200);
       });
-      item("SETTINGS", "", () => {
-        sfx.pick();
-        openSettings();
-      });
+      const onChallenges = actions.onChallenges;
+      if (onChallenges) {
+        const lbl = actions.challengesCount ? `DAILY CHALLENGES · ${actions.challengesCount}` : "DAILY CHALLENGES";
+        item(lbl, "", () => {
+          sfx.pick();
+          onChallenges();
+        });
+      }
       const onBook = actions.onBook;
       if (onBook) {
         item("COLLECTION", "", () => {
@@ -2748,6 +2872,10 @@ export function createHud(controls: Controls): Hud {
           onBook();
         });
       }
+      item("SETTINGS", "", () => {
+        sfx.pick();
+        openSettings();
+      });
       const onOnline = actions.onOnline;
       if (onOnline && !PORTAL) {
         item("MULTIPLAYER", "", () => {
@@ -2848,11 +2976,12 @@ export function createHud(controls: Controls): Hud {
           if (!ui) return;
           const vOwner = cf.owner === -1 ? -1 : visTeam(cf.owner);
           const relProg = flip ? -cf.progress : cf.progress;
-          ui.item.className = `fc-cflag${vOwner === 0 ? " c0" : vOwner === 1 ? " c1" : ""}${cf.contested ? " hot" : ""}`;
-          setText(ui.lbl, CFLAG_LABELS[idx] ?? `FLAG ${idx + 1}`);
+          const isHz = m.hotZone.active && m.hotZone.kind === "sector" && m.hotZone.flagIdx === cf.id;
+          ui.item.className = `fc-cflag${vOwner === 0 ? " c0" : vOwner === 1 ? " c1" : ""}${cf.contested ? " hot" : ""}${isHz ? " hz" : ""}`;
+          setText(ui.lbl, isHz ? `${CFLAG_LABELS[idx] ?? `FLAG ${idx + 1}`} 2×` : (CFLAG_LABELS[idx] ?? `FLAG ${idx + 1}`));
           const mag = Math.round(Math.min(1, Math.abs(relProg)) * 100);
           ui.fill.style.width = `${mag}%`;
-          ui.fill.style.background = relProg >= 0 ? TEAMS[0].color : TEAMS[1].color;
+          ui.fill.style.background = isHz ? "#ffd166" : relProg >= 0 ? TEAMS[0].color : TEAMS[1].color;
         });
         const domOn = m.dominance.team >= 0;
         domBanner.classList.toggle("on", domOn);
@@ -2866,11 +2995,55 @@ export function createHud(controls: Controls): Hud {
         domBanner.classList.remove("on");
       }
 
+      // Cow-Piloted Stryker Juggernaut Boss bar.
+      const st = m.stryker;
+      const stOn = !!(st && st.active);
+      strykerBar.classList.toggle("on", stOn);
+      if (stOn && st) {
+        const vt = visTeam(st.team);
+        const col = TEAMS[vt].color;
+        strykerBar.style.borderColor = col;
+        strykerBadge.style.background = col;
+        setText(strykerBadge, vt === 0 ? "ALLY BOSS" : "ENEMY BOSS");
+        const hpDisp = Math.ceil(st.hp);
+        setText(strykerHp, `${hpDisp} / ${st.maxHp} ♥`);
+        strykerFill.style.width = `${Math.max(0, Math.min(100, Math.round((st.hp / Math.max(1, st.maxHp)) * 100)))}%`;
+        strykerFill.style.background = col;
+        let phaseText = "ADVANCING";
+        if (st.phase === "flipping") {
+          phaseText = vt === 0 ? "CAPTURED! REBOOTING TO ESCORT YOUR TEAM" : "FLIPPED! REBOOTING FOR RIVALS";
+        } else if (st.phase === "deploying") {
+          phaseText = "DEPLOYING OUTRIGGERS & MISSILE PODS";
+        } else if (st.phase === "scanning") {
+          const nLocks = st.lockIds.length;
+          if (nLocks > 0) {
+            const maxLock = Math.max(...st.lockTs, 0);
+            const left = Math.max(0, Math.ceil(tune.strykerLockTime - maxLock));
+            phaseText = `SCANNING · ${nLocks}/${tune.strykerMaxLocks} LOCKS (${left}s)`;
+          } else {
+            phaseText = "SCANNING AREA FOR TARGETS";
+          }
+        } else if (st.phase === "firing") {
+          phaseText = "FIRING TRACKING MISSILE SALVO!";
+        } else if (st.phase === "packing") {
+          phaseText = "PACKING OUTRIGGERS";
+        } else if (st.goalFlag >= 0 && m.controlFlags[st.goalFlag]) {
+          const flagLbl = CFLAG_LABELS[st.goalFlag] ?? `FLAG ${st.goalFlag + 1}`;
+          phaseText = st.flips > 0 ? `ESCORTING → ${flagLbl}` : `PUSHING → ${flagLbl}`;
+        }
+        setText(strykerSub, phaseText);
+      }
+
       // Homing missile lock alert.
       missileAlert.classList.toggle("on", m.missileLock);
       if (m.missileLock) {
         const ang = m.missileLockAngle - camYaw;
         missileDir.style.transform = `rotate(${-ang}rad)`;
+        const lp = m.players[m.localPlayerId];
+        let tip = "";
+        if (lp && lp.def.ability === "flares") tip = lp.flareT > 0 ? "FLARES ON" : lp.specialCd <= 0 ? "FLARES!" : "";
+        else if (lp && flies(lp.def) && !isHeli(lp.def)) tip = lp.rollCd <= 0 ? "ROLL!" : lp.loopCd <= 0 ? "LOOP!" : "";
+        setText(missileTip, tip);
       }
 
       stick.style.display = knob.style.display = c.stick.active ? "block" : "none";
@@ -2900,10 +3073,12 @@ export function createHud(controls: Controls): Hud {
         item.classList.toggle("has", !!me.item);
       }
       const running: Array<[string, number, string]> = [
+        ["SPRINT BURST", me.carrierSprintT, "#27c785"],
         ["STAR", me.starT, "#ffb347"],
         ["SHIELD", me.shieldT, "#46b4e8"],
         ["TURBO", me.turboT, "#ff6b5b"],
         ["CROWN SURGE", me.crownBuffT, "#f5a623"],
+        ["FLARES & CHAFF", me.flareT, "#ffb347"],
         ["WATER BOOST", me.glideDiveT, "#2fb5b0"],
         ["ROAR 1.5×", me.buffT, "#f0820f"],
       ];
@@ -2912,6 +3087,53 @@ export function createHud(controls: Controls): Hud {
       if (on) {
         setText(power, `${on[0]} ${Math.ceil(on[1])}`);
         power.style.background = on[2];
+      }
+      // Live Combo Chain counter (visible when combo >= 2)
+      const comboOn = me.combo >= 2 && me.comboT > 0 && me.out <= 0;
+      comboBox.classList.toggle("on", comboOn);
+      if (comboOn) {
+        comboBox.classList.toggle("hot", me.combo >= 5);
+        if (me.combo !== shownCombo) {
+          shownCombo = me.combo;
+          comboNum.textContent = `${me.combo}×`;
+          comboLbl.textContent = me.combo >= 8 ? "UNSTOPPABLE" : me.combo >= 5 ? "ON FIRE" : "COMBO";
+          comboBox.classList.remove("pop");
+          void comboBox.offsetWidth;
+          comboBox.classList.add("pop");
+        }
+        comboBar.style.width = `${Math.round(Math.min(1, me.comboT / 5.5) * 100)}%`;
+      } else {
+        shownCombo = 0;
+      }
+      // Contextual Flag Carrier Buttons (TOSS + SPRINT BURST)
+      const carrying = me.carrying >= 0 && me.out <= 0;
+      tossBtn.style.display = carrying ? "flex" : "none";
+      sprintBtn.style.display = carrying ? "flex" : "none";
+      if (carrying) {
+        const spCd = me.carrierSprintCd;
+        const spOn = me.carrierSprintT > 0;
+        const spKey = `${spOn ? "1" : "0"}:${Math.ceil(spCd)}:${c.device}`;
+        if (spKey !== shownCarrierSprint) {
+          shownCarrierSprint = spKey;
+          sprintBtn.classList.toggle("on", spOn);
+          if (spOn) {
+            sprintBtn.innerHTML = `<b>&#9889;</b><span>GO!</span>`;
+            paintBtn(sprintBtn, "linear-gradient(135deg,#ffd166,#ff6b5b)");
+            sprintBtn.style.opacity = "1";
+          } else if (spCd > 0) {
+            const deg = Math.round((1 - Math.min(1, spCd / 7.0)) * 360);
+            sprintBtn.innerHTML = `<b>${Math.ceil(spCd)}s</b><span>BURST</span>`;
+            paintBtn(sprintBtn, `conic-gradient(#ff9f1c ${deg}deg, #8fa3b8 ${deg}deg)`);
+            sprintBtn.style.opacity = "0.78";
+          } else {
+            const kh = c.device === "keys" ? "SHIFT" : "BURST";
+            sprintBtn.innerHTML = `<b>&#9889;</b><span>${kh}</span>`;
+            paintBtn(sprintBtn, "linear-gradient(135deg,#ff9f1c,#ff6b5b)");
+            sprintBtn.style.opacity = "1";
+          }
+          const th = c.device === "keys" ? "TOSS [G]" : "TOSS";
+          tossBtn.innerHTML = `<b>&#10150;</b><span>${th}</span>`;
+        }
       }
       syncHeartCount(me.maxHp);
       heartIcons.forEach((h, i) => {
@@ -3026,10 +3248,13 @@ export function createHud(controls: Controls): Hud {
                 ? tune.escortCooldown
                 : ability === "aaturret"
                   ? tune.aaReload
-                  : tune.healFlagCooldown;
+                  : ability === "flares"
+                    ? tune.flareCooldown
+                    : tune.healFlagCooldown;
         const left = Math.max(0, me.specialCd);
         // The grenade launcher loads one at a time: usable with any loaded, its ring fills toward the next one.
         const loaded = ability === "grenade" ? grenadesLeft(me) : 0;
+        const flaresOn = ability === "flares" && me.flareT > 0;
         const ready = ability === "grenade" ? loaded >= tune.grenadeVolley : left <= 0;
         const col =
           ability === "grenade"
@@ -3040,7 +3265,9 @@ export function createHud(controls: Controls): Hud {
                 ? "#2fa4e7"
                 : ability === "aaturret"
                   ? "#5d7f3e"
-                  : "#2fd48c";
+                  : ability === "flares"
+                    ? "#ff9f1c"
+                    : "#2fd48c";
         const label =
           ability === "grenade"
             ? `GRENADE<small class="fc-gpips">${"●".repeat(loaded)}${"○".repeat(Math.max(0, tune.grenadeVolley - loaded))}</small>`
@@ -3054,17 +3281,21 @@ export function createHud(controls: Controls): Hud {
                     : me.aaShots > 0
                       ? `<small>TURRET</small>${me.aaShots} LEFT`
                       : "TURRET"
-                  : "<small>HEAL</small>FLAG";
+                  : ability === "flares"
+                    ? flaresOn
+                      ? `<small>FLARES</small>${Math.ceil(me.flareT)}s`
+                      : "<small>CHAFF</small>FLARES"
+                    : "<small>HEAL</small>FLAG";
         const each = tune.grenadeCooldown / tune.grenadeVolley;
         const fill =
           ability === "grenade"
             ? Math.round((1 - Math.min(1, (left - (tune.grenadeVolley - 1 - loaded) * each) / each)) * 360)
             : Math.round((1 - Math.min(1, left / cdMax)) * 360);
-        paintBtn(specialBtn, me.aaShots > 0 ? "#e8455b" : ready ? col : `conic-gradient(${col} ${fill}deg, #8fa3b8 ${fill}deg)`);
-        // Turret up and LOCKED on: the button pulses, and a tap lets every missile go at once.
-        specialBtn.classList.toggle("salvo", salvoReady);
+        paintBtn(specialBtn, me.aaShots > 0 ? "#e8455b" : flaresOn ? "#ffb347" : ready ? col : `conic-gradient(${col} ${fill}deg, #8fa3b8 ${fill}deg)`);
+        // Turret up and LOCKED on (or active flares): pulse the button.
+        specialBtn.classList.toggle("salvo", salvoReady || flaresOn);
         specialBtn.classList.toggle("gren", ability === "grenade");
-        const html = ready || loaded > 0 ? label : ability === "grenade" ? `<small>RELOAD</small>${Math.ceil(left)}s` : `${Math.ceil(left)}s`;
+        const html = ready || loaded > 0 || flaresOn ? label : ability === "grenade" ? `<small>RELOAD</small>${Math.ceil(left)}s` : `${Math.ceil(left)}s`;
         if (specialBtn.dataset.lbl !== html) {
           specialBtn.dataset.lbl = html;
           specialBtn.innerHTML = html;
@@ -3120,6 +3351,14 @@ export function createHud(controls: Controls): Hud {
             jumpLook = "<small>HOLD: LOCK</small>MISSILE";
             jumpBg = "#e8455b";
           }
+        } else if (me.def.special === "groundmissile") {
+          const left = Math.max(0, me.bombCd);
+          const recharging = me.rocketShots <= 0 && left > 0;
+          const loaded = Math.round((1 - Math.min(1, left / tune.groundMissileCooldown)) * 36) * 10;
+          jumpLook = recharging
+            ? `<small>ROCKETS</small><b>${Math.ceil(left)}</b>`
+            : `<small>ROCKETS</small>${me.rocketShots}/${tune.groundMissileShots}`;
+          jumpBg = recharging ? `conic-gradient(#d9532f ${loaded}deg, #8fa3b8 ${loaded}deg)` : "#d9532f";
         } else {
           const fish = me.def.special === "missiles";
           const name = fish ? "MISSILE" : "BOMB";
@@ -3129,9 +3368,32 @@ export function createHud(controls: Controls): Hud {
           jumpLook = left > 0 ? `<small>${name}</small><b>${Math.ceil(left)}</b>` : fish ? "<small>MISSILES</small>FIRE" : name;
           jumpBg = left > 0 ? `conic-gradient(${color} ${loaded}deg, #8fa3b8 ${loaded}deg)` : color;
         }
-        const heat = Math.round(me.heat * 36) * 10;
-        thrLook = me.overheat > 0 ? `<small>COOL</small><b>${Math.ceil(me.overheat)}</b>` : me.def.weapon === "minigun" ? "<small>CONFETTI</small>MINIGUN" : "<small>CONFETTI</small>FIRE";
-        thrBg = me.overheat > 0 ? `conic-gradient(#e8455b ${heat}deg, #8fa3b8 ${heat}deg)` : heat > 0 ? `conic-gradient(#ffb347 ${heat}deg, #ff6b9a ${heat}deg)` : "#ff6b9a";
+        if (me.def.weapon === "net") {
+          const left = Math.max(0, me.throwCd);
+          const loaded = Math.round((1 - Math.min(1, left / tune.netCooldown)) * 36) * 10;
+          const locked = me.lockHoldT > 0 && me.lockTarget >= 0 && me.lockT >= tune.netLockTime;
+          if (left > 0) {
+            thrLook = `<small>NET</small><b>${Math.ceil(left)}</b>`;
+            thrBg = `conic-gradient(#1ea896 ${loaded}deg, #8fa3b8 ${loaded}deg)`;
+          } else if (locked) {
+            thrLook = "<small>LET GO</small>LOCKED!";
+            thrBg = "#2dd4bf";
+          } else if (me.lockHoldT > 0) {
+            thrLook = me.lockTarget >= 0 ? "<small>HOLD</small>LOCKING" : "<small>FIND A</small>TARGET";
+            thrBg = "#f59e0b";
+          } else {
+            thrLook = "<small>HOLD: LOCK</small>NET";
+            thrBg = "#1ea896";
+          }
+        } else if (me.def.weapon === "dualmg") {
+          const heat = Math.round(me.heat * 36) * 10;
+          thrLook = me.overheat > 0 ? `<small>COOL</small><b>${Math.ceil(me.overheat)}</b>` : "<small>DUAL</small>MG";
+          thrBg = me.overheat > 0 ? `conic-gradient(#e8455b ${heat}deg, #8fa3b8 ${heat}deg)` : heat > 0 ? `conic-gradient(#ffb347 ${heat}deg, #d9532f ${heat}deg)` : "#e8632b";
+        } else {
+          const heat = Math.round(me.heat * 36) * 10;
+          thrLook = me.overheat > 0 ? `<small>COOL</small><b>${Math.ceil(me.overheat)}</b>` : me.def.weapon === "minigun" ? "<small>CONFETTI</small>MINIGUN" : "<small>CONFETTI</small>FIRE";
+          thrBg = me.overheat > 0 ? `conic-gradient(#e8455b ${heat}deg, #8fa3b8 ${heat}deg)` : heat > 0 ? `conic-gradient(#ffb347 ${heat}deg, #ff6b9a ${heat}deg)` : "#ff6b9a";
+        }
       } else if (me.def.id === "mammoth") {
         const left = Math.max(0, me.throwCd);
         const loaded = Math.round((1 - Math.min(1, left / tune.bashCooldown)) * 36) * 10;
@@ -3509,7 +3771,8 @@ export function createHud(controls: Controls): Hud {
         (next && nextIds.length ? ` · NEXT: ${nextIds.map(unlockName).join(", ").toUpperCase()} AT ${fmt(next.at)}` : "");
 
       if (daily) {
-        const line = navigable(el("div", `fc-today${daily.done ? " done" : ""}${daily.hot && !daily.done ? " hot" : ""}`, step1));
+        const row = el("div", "fc-today-row", step1);
+        const line = navigable(el("div", `fc-today${daily.done ? " done" : ""}${daily.hot && !daily.done ? " hot" : ""}`, row));
         el("b", "", line).textContent = `DAILY: ${daily.goal}`;
         el("em", "", line).textContent = daily.done
           ? `DONE${daily.streak > 1 ? ` · ${daily.streak} DAYS IN A ROW` : ""}`
@@ -3521,6 +3784,17 @@ export function createHud(controls: Controls): Hud {
           sel.remove();
           daily.onPlay();
         });
+        if (daily.onChallenges) {
+          const chBtn = navigable(el("div", `fc-today chal${daily.challengesDone ? " done" : ""}`, row));
+          el("b", "", chBtn).textContent = "DAILY CHALLENGES";
+          el("em", "", chBtn).textContent = daily.challengesCount ?? "0/4";
+          chBtn.addEventListener("pointerdown", (e) => e.stopPropagation());
+          chBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            sfx.pick();
+            daily.onChallenges!();
+          });
+        }
       }
 
       const modeGrid = el("div", "fc-modegrid", step1);
@@ -4433,6 +4707,65 @@ function drawMap(
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(String(i + 1), cx, cy + 0.5 * s);
+  }
+
+  // Mid-Match Hot-Zone Drop / 2x Conquest Hot-Zone pulsing golden beacon on minimap.
+  if (m.hotZone && (m.hotZone.active || m.hotZone.warnT > 0)) {
+    const [hx, hy] = at(m.hotZone.x, m.hotZone.z);
+    const pulse = (performance.now() % 1100) / 1100;
+    ctx.beginPath();
+    ctx.arc(hx, hy, (7 + pulse * 10) * s, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(255, 209, 102, ${(1 - pulse) * 0.92})`;
+    ctx.lineWidth = 2.1 * s;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(hx, hy - 5.2 * s);
+    ctx.lineTo(hx + 5.2 * s, hy);
+    ctx.lineTo(hx, hy + 5.2 * s);
+    ctx.lineTo(hx - 5.2 * s, hy);
+    ctx.closePath();
+    ctx.fillStyle = m.hotZone.active ? "#ffd166" : "rgba(255,209,102,.6)";
+    ctx.fill();
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 1.4 * s;
+    ctx.stroke();
+  }
+
+  // Cow-Piloted Stryker Juggernaut Boss icon & deployed scan range on minimap.
+  if (m.stryker && m.stryker.active) {
+    const st = m.stryker;
+    const [sx, sy] = at(st.x, st.z);
+    const col = TEAMS[visTeam(st.team)].color;
+    if (st.phase === "scanning" || st.phase === "firing" || st.phase === "deploying") {
+      const scanR = Math.max(10 * s, tune.strykerSightRange * pxPerMeter);
+      ctx.beginPath();
+      ctx.arc(sx, sy, scanR, 0, Math.PI * 2);
+      ctx.strokeStyle = st.phase === "firing" ? "rgba(239,68,68,.55)" : "rgba(245,158,11,.42)";
+      ctx.lineWidth = 1.3 * s;
+      ctx.stroke();
+    }
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.fillStyle = col;
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 1.8 * s;
+    // Armored hexagonal boss hull badge
+    ctx.beginPath();
+    ctx.moveTo(0, -6.5 * s);
+    ctx.lineTo(5.6 * s, -3.2 * s);
+    ctx.lineTo(5.6 * s, 3.2 * s);
+    ctx.lineTo(0, 6.5 * s);
+    ctx.lineTo(-5.6 * s, 3.2 * s);
+    ctx.lineTo(-5.6 * s, -3.2 * s);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#ffffff";
+    ctx.font = `900 ${6.5 * s}px system-ui, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("★", 0, 0.5 * s);
+    ctx.restore();
   }
 
   // Teammates are round blue dots with a white rim; enemies are bigger red

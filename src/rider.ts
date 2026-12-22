@@ -36,7 +36,8 @@ const ROLE_NAMES: Record<Style, string> = {
 export function riderFacts(a: AnimalDef): RiderFacts {
   const cls = a.cls === "land" ? "Land" : a.cls === "water" ? "Water" : "Air";
   let attack: string;
-  if (a.special === "healbeam") attack = "Hold-to-heal beam for teammates";
+  if (a.weapon === "net") attack = "Lock-on capture net (hold to lock, 3s stun) & hold-to-heal beam";
+  else if (a.special === "healbeam") attack = "Hold-to-heal beam for teammates";
   else if (a.weapon === "minigun") attack = "Confetti minigun: fast, heavy streams";
   else if (a.weapon === "sniper") attack = a.closeGun ? "Sniper cannon (hold FIRE, let go to shoot), and a close-in gun that fires by itself" : "Sniper cannon: hold FIRE to stop and aim, let go to shoot";
   else if (a.cls === "air") attack = a.special === "glidedive" ? "Confetti spray, and a dive boost over water" : "Confetti spray, and bombs on JUMP";

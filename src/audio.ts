@@ -491,10 +491,72 @@ export const sfx = {
     hiss(0.24, 1500, pan, 0.22 * near);
     [523, 659, 784].forEach((f, i) => tone("sine", f, f * 1.25, 0.14, pan, 0.16 * near, i * 0.055));
   },
+  /** Helicopter throws out a wide capture net: crisp rope snap + billow whoosh. */
+  netThrow(pan: number, near: number) {
+    hiss(0.22, 1900, pan, 0.24 * near, "pop");
+    tone("triangle", 420, 220, 0.16, pan, 0.18 * near, 0, "pop");
+    tone("sine", 680, 960, 0.1, pan, 0.12 * near, 0.03, "pop");
+  },
+  /** Helicopter capture net wraps a rival: weighted thwack + tangling cinch chime. */
+  netCatch(pan: number, near: number) {
+    hiss(0.18, 1200, pan, 0.3 * near, "pop");
+    tone("triangle", 260, 140, 0.18, pan, 0.26 * near, 0, "pop");
+    [523, 659, 784].forEach((f, i) => tone("triangle", f, f * 1.03, 0.13, pan, 0.15 * near, 0.03 + i * 0.04, "pop"));
+  },
   /** Knocking out the kill-leader crown wearer grants speed + fire-rate surge. */
   crownSlay() {
     [587, 740, 880, 1175].forEach((f, i) => tone("triangle", f, f * 1.02, 0.16, 0, 0.18, i * 0.05));
     tone("sawtooth", 440, 880, 0.22, 0, 0.08, 0.08);
+  },
+  /** Cow-Piloted Stryker arrives: heavy armored rumble + playful cow-horn brass fanfare. */
+  strykerSpawn() {
+    tone("sawtooth", 145, 112, 0.42, 0, 0.14);
+    tone("triangle", 196, 164, 0.45, 0, 0.16, 0.04);
+    [294, 370, 440, 587].forEach((f, i) => tone("triangle", f, f * 1.01, 0.2, 0, 0.14, 0.16 + i * 0.06));
+  },
+  /** Stryker outriggers & missile launchers deploying or stowing: hydraulic hiss + steel clunk. */
+  strykerDeploy(pan: number, near: number, up: boolean) {
+    hiss(0.28, up ? 1400 : 1000, pan, 0.22 * near);
+    tone("square", up ? 140 : 210, up ? 240 : 120, 0.22, pan, 0.14 * near);
+    tone("triangle", up ? 310 : 190, up ? 480 : 140, 0.16, pan, 0.14 * near, 0.12);
+  },
+  /** Stryker fires its locked-on tracking missile salvo. */
+  strykerSalvo(pan: number, near: number) {
+    [0, 0.09, 0.18].forEach((d) => {
+      hiss(0.2, 2200, pan, 0.28 * near, "pop");
+      tone("sawtooth", 320, 1280, 0.24, pan, 0.09 * near, d, "pop");
+    });
+  },
+  /** Stryker close-range coaxial machine gun burst. */
+  strykerMg(pan: number, near: number) {
+    if (!allowSfx("strykerMg", near, 0.08)) return;
+    hiss(0.06, 2600, pan, 0.18 * near, "pop");
+    tone("square", 240, 90, 0.055, pan, 0.14 * near, 0, "pop");
+  },
+  /** Defeated Stryker flips teams to escort its captors! */
+  strykerFlip() {
+    tone("sawtooth", 155, 122, 0.36, 0, 0.13);
+    [392, 494, 587, 784, 988].forEach((f, i) => tone("triangle", f, f * 1.02, 0.2, 0, 0.16, 0.06 + i * 0.055));
+  },
+  /** Apache Parrot dual side machine guns: punchy twin autocannon chatter. */
+  dualMg(pan: number, near: number) {
+    if (!allowSfx("dualMg", near, 0.06)) return;
+    hiss(0.055, 2900, pan, 0.18 * near, "pop");
+    tone("square", 280, 115, 0.05, pan, 0.14 * near, 0, "pop");
+    tone("triangle", 420, 180, 0.04, pan, 0.1 * near, 0.015, "pop");
+  },
+  /** Apache Parrot air-to-ground rocket launch: sharp ignition whoosh. */
+  groundMissile(pan: number, near: number) {
+    hiss(0.24, 2100, pan, 0.3 * near, "pop");
+    tone("sawtooth", 340, 980, 0.22, pan, 0.12 * near, 0, "pop");
+  },
+  /** Apache Parrot flares & chaff deployment: rapid pop-pop-pop magnesium ejections + metallic hiss. */
+  flares(pan: number, near: number) {
+    hiss(0.32, 4400, pan, 0.26 * near, "pop");
+    [0, 0.06, 0.12, 0.19].forEach((d, i) => {
+      tone("triangle", 760 + i * 110, 320, 0.08, pan, 0.16 * near, d, "pop");
+      hiss(0.08, 3600 + i * 300, pan, 0.14 * near, "pop");
+    });
   },
   boom(pan: number, near: number) {
     hiss(0.55, 600, pan, 0.75 * near, "pop");
@@ -616,6 +678,121 @@ export const sfx = {
       tone("sine", 1175, 1397, 0.07, 0, 0.045, 0.05);
     }
   },
+  /** Delicious tactile chime fanfare when a Daily Challenge drops down complete. */
+  challengeComplete() {
+    // Crisp warm pop as the banner springs down
+    tone("sine", 260, 560, 0.09, 0, 0.16);
+    // Lush major-9th ascending marimba + sparkling bell bloom
+    chime(
+      [
+        { m: 72, at: 0.02, dur: 0.24, kind: "pluck" }, // C5
+        { m: 76, at: 0.08, dur: 0.26, kind: "pluck" }, // E5
+        { m: 79, at: 0.14, dur: 0.3, kind: "pluck" },  // G5
+        { m: 83, at: 0.2, dur: 0.42, kind: "bell" },   // B5
+        { m: 86, at: 0.26, dur: 0.56, kind: "bell" },  // D6
+        { m: 91, at: 0.33, dur: 0.72, kind: "bell" },  // G6 sparkle crest
+      ],
+      0.24,
+      0,
+    );
+    // Airy shimmer puff synced with confetti burst
+    hiss(0.22, 6400, 0, 0.07);
+  },
+  /** Grand golden arpeggio when all 4 Daily Challenges are swept in a single day. */
+  dailySweep() {
+    tone("sine", 293, 660, 0.11, 0, 0.18);
+    chime(
+      [
+        { m: 72, at: 0.02, dur: 0.22, kind: "pluck" },
+        { m: 76, at: 0.07, dur: 0.24, kind: "pluck" },
+        { m: 79, at: 0.12, dur: 0.28, kind: "pluck" },
+        { m: 84, at: 0.18, dur: 0.36, kind: "bell" },
+        { m: 88, at: 0.25, dur: 0.45, kind: "bell" },
+        { m: 91, at: 0.32, dur: 0.58, kind: "bell" },
+        { m: 96, at: 0.4, dur: 0.9, kind: "bell" },
+      ],
+      0.28,
+      0,
+    );
+    hiss(0.32, 7000, 0, 0.09);
+  },
+  /** Pitch-escalating hit-confirm tick. */
+  hitConfirm(combo: number, pan = 0) {
+    const step = Math.min(10, Math.max(0, combo - 1));
+    const midi = scaleStep(76, step);
+    const freq = hz(midi);
+    tone("triangle", freq * 0.96, freq * 1.18, 0.055, pan, 0.16);
+    hiss(0.032, 3400, pan, 0.08);
+  },
+  /** Crunchy low-mid KO impact thump + combo-scaled harmonic confirm. */
+  koPunch(combo: number, pan = 0) {
+    const step = Math.min(8, Math.max(0, combo - 1));
+    const root = scaleStep(72, step);
+    tone("sine", 165, 48, 0.22, pan, 0.36, 0, "pop");
+    hiss(0.14, 1600, pan, 0.22, "pop");
+    chime(
+      [
+        { m: root, at: 0.01, dur: 0.16, kind: "pluck" },
+        { m: root + 7, at: 0.065, dur: 0.28, kind: "bell" },
+      ],
+      0.22,
+      pan,
+    );
+  },
+  /** Mid-match Hot-Zone Drop incoming warning or live activation flare. */
+  hotZone(start: boolean) {
+    if (!start) {
+      tone("triangle", 520, 780, 0.16, 0, 0.16);
+      tone("sine", 780, 1040, 0.22, 0, 0.15, 0.12);
+    } else {
+      tone("sine", 180, 80, 0.24, 0, 0.26);
+      chime(
+        [
+          { m: 74, at: 0.0, dur: 0.22, kind: "pluck" },
+          { m: 81, at: 0.07, dur: 0.28, kind: "bell" },
+          { m: 86, at: 0.14, dur: 0.44, kind: "bell" },
+        ],
+        0.24,
+        0,
+      );
+    }
+  },
+  /** Airy whip-arc whoosh when a flag carrier tosses the flag forward. */
+  flagToss(pan: number, near: number) {
+    hiss(0.2, 2600, pan, 0.28 * near);
+    tone("triangle", 340, 980, 0.18, pan, 0.22 * near);
+  },
+  /** Snappy triumphant catch chime on a Teammate Clutch Pass! */
+  flagCatch(pan: number, near: number) {
+    chime(
+      [
+        { m: 76, at: 0.0, dur: 0.16, kind: "pluck" },
+        { m: 81, at: 0.055, dur: 0.22, kind: "pluck" },
+        { m: 88, at: 0.11, dur: 0.38, kind: "bell" },
+      ],
+      0.26 * near,
+      pan,
+    );
+  },
+  /** Tight adrenaline speed-burst whoosh for Flag Carrier Sprint-Burst. */
+  carrierSprint(pan: number, near: number) {
+    hiss(0.24, 2100, pan, 0.26 * near);
+    tone("sawtooth", 220, 660, 0.22, pan, 0.14 * near);
+    tone("triangle", 540, 1280, 0.18, pan, 0.14 * near, 0.03);
+  },
+  /** Heroic fanfare stab for Clutch Plays (Intercept, Last-Second Save, Comeback Surge). */
+  clutch() {
+    chime(
+      [
+        { m: 77, at: 0.0, dur: 0.18, kind: "pluck" },
+        { m: 81, at: 0.06, dur: 0.22, kind: "pluck" },
+        { m: 84, at: 0.12, dur: 0.34, kind: "bell" },
+        { m: 89, at: 0.19, dur: 0.48, kind: "bell" },
+      ],
+      0.24,
+      0,
+    );
+  },
 };
 
 export interface ChimeNote {
@@ -673,6 +850,7 @@ const ANIMAL_NOTE: Record<string, number> = {
   axolotl: 88,
   raven: 72,
   turtle: 62,
+  parrot: 86,
 };
 const PENTA = [0, 2, 4, 7, 9];
 

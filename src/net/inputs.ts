@@ -87,10 +87,20 @@ export class InputSender {
   }
 }
 
+/** Steps waiting in line at most: past this a phone is far behind (it was away), and its oldest steps go at once... */
+const LINE_MAX = 30;
+/** ...down to this many. */
+const LINE_KEEP = 8;
+/** Steps over which the line's shortest length is watched (a second)... */
+const LINE_WINDOW = 60;
+/** ...and if it never got shorter than this, one step is let go, so a standing wait melts away without a jolt. */
+const LINE_STANDING = 3;
+
 /**
- * Hands the host one canonical input a step for a player on another phone. Steps arrive in bunches, so a few wait
- * in line; if the line runs dry the last stick and held buttons carry on, and if it grows long the oldest are
- * skipped so that player never lags far behind.
+ * Hands the host one canonical input a step for a player on another phone. Steps arrive in bunches (a jittery link,
+ * or the fallback's batches), so they wait in line; if the line runs dry the last stick and held buttons carry on.
+ * A line that stays long for a second loses one step, gently, so that player never lags far behind; a bunch that
+ * comes all at once is played out, not thrown away. A step let go still passes on a jump or dive tapped in it.
  */
 export class InputQueue {
   /** The last step used, which goes back to that phone so it knows what the host has seen. */
@@ -107,10 +117,26 @@ export class InputQueue {
       this.newest = f[0];
       this.line.push(f);
     }
-    if (this.line.length > 8) this.line.splice(0, this.line.length - 3);
+    if (this.line.length > LINE_MAX) while (this.line.length > LINE_KEEP) this.dropOne();
+  }
+
+  private shortest = Infinity;
+  private watched = 0;
+
+  /** Lets the oldest waiting step go, keeping any jump or dive tapped in it for the step after. */
+  private dropOne(): void {
+    const gone = this.line.shift();
+    const next = this.line[0];
+    if (gone && next) next[3] |= gone[3] & 3;
   }
 
   next(): Input {
+    this.shortest = Math.min(this.shortest, this.line.length);
+    if (++this.watched >= LINE_WINDOW) {
+      if (this.shortest >= LINE_STANDING) this.dropOne();
+      this.watched = 0;
+      this.shortest = Infinity;
+    }
     const f = this.line.shift();
     if (f) {
       this.ack = f[0];

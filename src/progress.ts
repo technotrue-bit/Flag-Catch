@@ -4,9 +4,27 @@
  * worlds and Playful mode along the way. Pure logic over a tiny store, so
  * the tests can run it without a browser.
  */
-import { DAILY_BONUS, dayBefore } from "./daily";
+import {
+  type ChallengeMetric,
+  type ChallengeMode,
+  DAILY_BONUS,
+  type DailyChallenge,
+  dailyChallengesFor,
+  dayBefore,
+} from "./daily";
 import type { Mode } from "./sim";
-import { cosmeticsOpen, giftFor, masteryGain, masteryLevel, masteryOf, STAR, STAR_MASK } from "./mastery";
+import { cosmetic, cosmeticsOpen, giftFor, masteryGain, masteryLevel, masteryOf, STAR, STAR_MASK } from "./mastery";
+
+export interface DailyChallengesState {
+  /** Local date YYYY-MM-DD these counts belong to, or "" before any daily challenge progress. */
+  day: string;
+  /** Live progress per challenge id on `day`. */
+  prog: Record<string, number>;
+  /** Challenge ids already completed & paid out on `day` (sorted). */
+  done: string[];
+  /** True once the all-4 Daily Sweep grand bonus has been paid out on `day`. */
+  sweep: boolean;
+}
 
 export interface Progress {
   /** Points earned over every match. */
@@ -24,6 +42,8 @@ export interface Progress {
   dev: Record<string, Tally>;
   /** Daily Flag: the last day cleared, the run of days in a row up to it, and the longest run. */
   daily: DailyRun;
+  /** Daily Challenges (Capture & Conquest): today's progress, completed ids, and sweep status. */
+  challenges: DailyChallengesState;
   /**
    * Mastery points each device earned with each animal (see mastery.ts). Kept per device, like `dev`, so two
    * phones' play adds up: an animal's mastery is the sum over devices.
@@ -75,6 +95,7 @@ export const UNLOCKS: readonly Unlock[] = [
   { at: 3850, animals: ["bat"], worlds: ["lava"], modes: ["playful"] },
   { at: 4500, animals: ["raven"] },
   { at: 5200, animals: ["turtle"] },
+  { at: 0, animals: ["parrot"] },
 ];
 
 export const WIN_BONUS = 100;
@@ -102,8 +123,23 @@ const ID = { test: (s: string): boolean => ID_SHAPE.test(s) && !(s in Object.pro
 const own = (o: object, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k);
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
+export function freshChallenges(): DailyChallengesState {
+  return { day: "", prog: {}, done: [], sweep: false };
+}
+
 export function fresh(): Progress {
-  return { points: 0, best: {}, played: 0, wins: 0, extra: [], dev: {}, daily: { last: "", streak: 0, best: 0 }, mx: {}, stars: {} };
+  return {
+    points: 0,
+    best: {},
+    played: 0,
+    wins: 0,
+    extra: [],
+    dev: {},
+    daily: { last: "", streak: 0, best: 0 },
+    challenges: freshChallenges(),
+    mx: {},
+    stars: {},
+  };
 }
 
 const count = (n: unknown): number => (typeof n === "number" && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0);
@@ -151,6 +187,19 @@ export function parse(raw: unknown, device: string): Progress {
   if (typeof r.daily === "object" && r.daily !== null && !Array.isArray(r.daily)) {
     const d = r.daily as Record<string, unknown>;
     if (typeof d.last === "string" && DAY.test(d.last) && count(d.streak) > 0) p.daily = { last: d.last, streak: count(d.streak), best: Math.max(count(d.best), count(d.streak)) };
+  }
+  if (typeof r.challenges === "object" && r.challenges !== null && !Array.isArray(r.challenges)) {
+    const c = r.challenges as Record<string, unknown>;
+    if (typeof c.day === "string" && DAY.test(c.day)) {
+      const prog: Record<string, number> = {};
+      if (typeof c.prog === "object" && c.prog !== null && !Array.isArray(c.prog)) {
+        for (const [id, n] of Object.entries(c.prog)) if (ID.test(id) && count(n) > 0) prog[id] = count(n);
+      }
+      const done = Array.isArray(c.done)
+        ? [...new Set(c.done.filter((x): x is string => typeof x === "string" && ID.test(x)))].sort()
+        : [];
+      p.challenges = { day: c.day, prog, done, sweep: c.sweep === true };
+    }
   }
   if (typeof r.stars === "object" && r.stars !== null && !Array.isArray(r.stars)) {
     for (const [world, bits] of Object.entries(r.stars)) if (ID.test(world) && count(bits) > 0) p.stars[world] = count(bits) & STAR_MASK;
@@ -232,6 +281,20 @@ export function merge(into: Progress, other: Progress): boolean {
   const best = Math.max(a.best, b.best);
   if (b.last > a.last || (b.last === a.last && b.streak > a.streak)) into.daily = { last: b.last, streak: b.streak, best };
   else into.daily.best = best;
+  // Daily challenges: the newer calendar day wins; on the same day, keep the highest progress and union completed ids.
+  const ca = into.challenges;
+  const cb = other.challenges;
+  if (cb.day > ca.day) {
+    into.challenges = { day: cb.day, prog: { ...cb.prog }, done: [...cb.done].sort(), sweep: cb.sweep };
+  } else if (cb.day === ca.day && cb.day !== "") {
+    for (const [id, n] of Object.entries(cb.prog)) {
+      if (ID.test(id)) ca.prog[id] = Math.max(own(ca.prog, id) ? ca.prog[id] : 0, n);
+    }
+    const mergedDone = new Set<string>(ca.done);
+    for (const id of cb.done) if (ID.test(id)) mergedDone.add(id);
+    ca.done = [...mergedDone].sort();
+    ca.sweep = ca.sweep || cb.sweep;
+  }
   total(into);
   return JSON.stringify(into) !== before;
 }
@@ -365,4 +428,190 @@ export function clearDaily(p: Progress, key: string, device = "local"): DailyAwa
 /** The streak as it stands on `key`: alive if the last clear was today or yesterday, else 0. */
 export function streakOn(p: Progress, key: string): number {
   return p.daily.last === key || p.daily.last === dayBefore(key) ? p.daily.streak : 0;
+}
+
+// ── DAILY CHALLENGES TRACKING & REWARD PAYOUTS ───────────────────────────────
+
+export interface ChallengeStatus {
+  challenge: DailyChallenge;
+  have: number;
+  done: boolean;
+  cosmeticOwned: boolean;
+}
+
+export interface DailyChallengesSnapshot {
+  key: string;
+  items: ChallengeStatus[];
+  completedCount: number;
+  totalCount: number;
+  sweepDone: boolean;
+  sweepCosmeticId: string;
+  sweepCosmeticOwned: boolean;
+  sweepPoints: number;
+  sweepOwnedBonusPoints: number;
+  sweepMastery: number;
+}
+
+export interface ChallengeCompletion {
+  id: string;
+  title: string;
+  description: string;
+  mode: ChallengeMode | "sweep" | "daily";
+  points: number;
+  mastery: number;
+  /** Non-null when this completion unlocked a brand-new unique daily cosmetic. */
+  unlockedCosmetic: { id: string; name: string; kind: "hat" | "trail" | "dance" } | null;
+  /** Additional unlock-track items opened by the bonus points (animals/worlds/modes). */
+  opened: string[];
+  /** Optional custom reward badge label (e.g. streak count for Today's Flag). */
+  badgeText?: string;
+}
+
+export type ChallengeDeltas = Partial<Record<ChallengeMetric, number>>;
+
+/** Ensures `p.challenges` is scoped to `key`, resetting daily counts cleanly on a new calendar date. */
+function ensureChallengeDay(p: Progress, key: string): DailyChallengesState {
+  if (p.challenges.day !== key) {
+    if (p.challenges.day < key) {
+      p.challenges = { day: key, prog: {}, done: [], sweep: false };
+    }
+  }
+  return p.challenges;
+}
+
+/** Read-only snapshot of today's Capture & Conquest daily challenges and current progress. */
+export function challengeStatusFor(p: Progress, date: Date | string): DailyChallengesSnapshot {
+  const set = dailyChallengesFor(date);
+  const sameDay = p.challenges.day === set.key;
+  const openCosmetics = cosmeticsOpen(p);
+  const items: ChallengeStatus[] = set.challenges.map((ch) => {
+    const done = sameDay && p.challenges.done.includes(ch.id);
+    const rawHave = sameDay ? (p.challenges.prog[ch.id] ?? 0) : 0;
+    const have = done ? ch.target : Math.min(ch.target, rawHave);
+    return {
+      challenge: ch,
+      have,
+      done,
+      cosmeticOwned: openCosmetics.has(ch.reward.cosmeticId),
+    };
+  });
+  return {
+    key: set.key,
+    items,
+    completedCount: items.filter((x) => x.done).length,
+    totalCount: items.length,
+    sweepDone: sameDay && p.challenges.sweep,
+    sweepCosmeticId: set.sweepReward.cosmeticId,
+    sweepCosmeticOwned: openCosmetics.has(set.sweepReward.cosmeticId),
+    sweepPoints: set.sweepReward.points,
+    sweepOwnedBonusPoints: set.sweepReward.ownedBonusPoints,
+    sweepMastery: set.sweepReward.mastery,
+  };
+}
+
+/**
+ * Applies live match deltas for `mode` (`capture` or `conquest`) to today's Daily Challenges.
+ * Any challenge that crosses its target is immediately completed, paid out (points + mastery + unique cosmetic),
+ * and returned so the HUD can drop down a delicious completion notification on the spot!
+ */
+export function recordChallengeProgress(
+  p: Progress,
+  date: Date | string,
+  mode: Mode,
+  deltas: ChallengeDeltas,
+  opts: { device?: string; animal?: string } = {},
+): { changed: boolean; completed: ChallengeCompletion[] } {
+  if (mode !== "capture" && mode !== "conquest") return { changed: false, completed: [] };
+  const set = dailyChallengesFor(date);
+  if (p.challenges.day > set.key) return { changed: false, completed: [] };
+  const state = ensureChallengeDay(p, set.key);
+  const device = opts.device ?? "local";
+  const animal = opts.animal && ID.test(opts.animal) ? opts.animal : undefined;
+  let changed = false;
+  const completed: ChallengeCompletion[] = [];
+
+  for (const ch of set.challenges) {
+    if (ch.mode !== mode) continue;
+    if (state.done.includes(ch.id)) continue;
+    const delta = deltas[ch.metric];
+    if (!delta || delta <= 0) continue;
+    const prev = state.prog[ch.id] ?? 0;
+    // Streak challenges track highest streak achieved rather than summing streak events.
+    const next = ch.metric === "streak" ? Math.max(prev, Math.floor(delta)) : prev + Math.floor(delta);
+    const clamped = Math.min(ch.target, next);
+    if (clamped !== prev) {
+      state.prog[ch.id] = clamped;
+      changed = true;
+    }
+    if (clamped >= ch.target) {
+      state.done = [...new Set([...state.done, ch.id])].sort();
+      changed = true;
+      completed.push(payoutChallengeReward(p, ch.id, ch.title, ch.description, ch.mode, ch.reward, device, animal));
+    }
+  }
+
+  // Check for Daily Sweep (all 4 challenges completed today!)
+  if (completed.length > 0 && !state.sweep && set.challenges.every((ch) => state.done.includes(ch.id))) {
+    state.sweep = true;
+    changed = true;
+    completed.push(
+      payoutChallengeReward(
+        p,
+        "dailysweep",
+        set.sweepReward.title,
+        "Completed all 4 Daily Challenges today!",
+        "sweep",
+        {
+          points: set.sweepReward.points,
+          mastery: set.sweepReward.mastery,
+          cosmeticId: set.sweepReward.cosmeticId,
+          ownedBonusPoints: set.sweepReward.ownedBonusPoints,
+        },
+        device,
+        animal,
+      ),
+    );
+  }
+
+  return { changed, completed };
+}
+
+function payoutChallengeReward(
+  p: Progress,
+  id: string,
+  title: string,
+  description: string,
+  mode: ChallengeMode | "sweep",
+  reward: { points: number; mastery: number; cosmeticId: string; ownedBonusPoints: number },
+  device: string,
+  animal?: string,
+): ChallengeCompletion {
+  const before = unlocked(p);
+  let unlockedCosmetic: ChallengeCompletion["unlockedCosmetic"] = null;
+  let pts = reward.points;
+  const item = cosmetic(reward.cosmeticId);
+  if (item && !p.extra.includes(item.id)) {
+    p.extra.push(item.id);
+    unlockedCosmetic = { id: item.id, name: item.name, kind: item.kind };
+  } else {
+    pts += reward.ownedBonusPoints;
+  }
+  const mine = (p.dev[device] ??= { points: 0, played: 0, wins: 0 });
+  mine.points += pts;
+  total(p);
+  if (animal && reward.mastery > 0) {
+    const row = (p.mx[device] ??= {});
+    row[animal] = (row[animal] ?? 0) + reward.mastery;
+  }
+  const opened = [...unlocked(p)].filter((x) => !before.has(x));
+  return {
+    id,
+    title,
+    description,
+    mode,
+    points: pts,
+    mastery: animal ? reward.mastery : 0,
+    unlockedCosmetic,
+    opened,
+  };
 }

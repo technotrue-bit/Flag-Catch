@@ -50,29 +50,36 @@ interface Grade {
 }
 
 const GRADES: Record<Exclude<Daytime, "day">, Grade> = {
+  // Dawn: a soft peach-gold sun low over a pale blue sky, so lit sides warm
+  // and shade stays cool and fresh; a peach horizon and a light morning
+  // haze over the distance (see atmos.ts).
   morning: {
-    sky: ["#9fc8f0", 0.35],
-    horizon: ["#ffd9c2", 0.45],
-    fog: ["#ffe3d1", 0.35],
-    ground: ["#ffe9d6", 0.08],
-    water: ["#bfe3ff", 0.12],
-    hemiSky: ["#ffe6d4", 0.3],
-    hemiGround: ["#c7b3a3", 0.2],
-    sun: ["#ffd6a8", 0.55],
-    sunPower: 0.92,
-    fillPower: 0.95,
+    sky: ["#8fb9e8", 0.4],
+    horizon: ["#ffc8a8", 0.62],
+    fog: ["#f6d2c4", 0.55],
+    ground: ["#ffe2c4", 0.06],
+    water: ["#cfe0f0", 0.18],
+    hemiSky: ["#a9c2f0", 0.45],
+    hemiGround: ["#b8a6a0", 0.25],
+    sun: ["#ffc890", 0.7],
+    sunPower: 0.95,
+    fillPower: 0.9,
   },
+  // Golden hour: a strong golden sun (yellow gold, not orange, so the grass
+  // glows warm yellow green rather than going olive) and a rosy fill from the
+  // pink sky, so shade goes rose rather than grey; the distance melts into
+  // warm haze (see atmos.ts), so ground and sky share one light.
   sunset: {
-    sky: ["#6b5fa8", 0.5],
-    horizon: ["#ff9a6b", 0.6],
-    fog: ["#f5a88a", 0.5],
-    ground: ["#ff9d6e", 0.16],
-    water: ["#ff8f7a", 0.2],
-    hemiSky: ["#ffb08a", 0.45],
-    hemiGround: ["#7d5a7a", 0.3],
-    sun: ["#ff9248", 0.75],
-    sunPower: 0.85,
-    fillPower: 0.82,
+    sky: ["#5a58ae", 0.58],
+    horizon: ["#ffa27e", 0.7],
+    fog: ["#ff9f86", 0.72],
+    ground: ["#ffc070", 0.08],
+    water: ["#ff9d8a", 0.22],
+    hemiSky: ["#f0a8c0", 0.6],
+    hemiGround: ["#8a5d7c", 0.32],
+    sun: ["#ffc86a", 0.88],
+    sunPower: 1.1,
+    fillPower: 0.78,
   },
   night: {
     sky: ["#141b45", 0.82],
@@ -87,6 +94,9 @@ const GRADES: Record<Exclude<Daytime, "day">, Grade> = {
     fillPower: 0.62,
   },
 };
+
+/** The gold the midday sun leans toward. */
+const MIDDAY_SUN = "#ffd391";
 
 /** a toward b by k (0..1), as #rrggbb. */
 export function mixHex(a: string, b: string, k: number): string {
@@ -106,9 +116,21 @@ export interface DayLight {
   fillPower: number;
 }
 
-/** The palette and light strengths for `palette` at `time`. Midday is the palette as made. */
+/**
+ * The palette and light strengths for `palette` at `time`. Midday keeps the
+ * world's own colors and only changes its light: a strong pale-gold sun over
+ * a weaker fill that takes much of the sky's own blue, so the sun has
+ * authority (shadows read as masses) and shade reads cool while sunlit sides
+ * warm, instead of everything sitting in one bright, even band.
+ */
 export function lightFor(palette: WorldPalette, time: Daytime): DayLight {
-  if (time === "day") return { palette, sunPower: 1, fillPower: 1 };
+  if (time === "day") {
+    return {
+      palette: { ...palette, sun: mixHex(palette.sun, MIDDAY_SUN, 0.7), hemiSky: mixHex(palette.hemiSky, palette.skyTop, 0.7) },
+      sunPower: 1.5,
+      fillPower: 0.75,
+    };
+  }
   const g = GRADES[time];
   const m = (c: string, [to, k]: [string, number]) => mixHex(c, to, k);
   return {

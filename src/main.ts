@@ -63,7 +63,8 @@ import {
   flyCloth,
 } from "./models";
 import { FLAG_ENEMY, FLAG_FREE, ME_GLOW, TEAMS } from "./palette";
-import { MISSILE_COLORS, buildMissileRig, missileFrame, missileGrow, missileSide, missileWarmers, updateMissile, type MissileRig } from "./missilelook";
+import { MISSILE_COLORS, buildMissileRig, missileFrame, missileGrow, missileSide, missileWarmers, setMissileSide, updateMissile, type MissileRig } from "./missilelook";
+import { type StrykerRig, buildStrykerRig, setStrykerTeamColors, updateStrykerRig } from "./stryker";
 import {
   CONQUEST_TARGET,
   DEATHMATCH_TIME,
@@ -103,7 +104,7 @@ import {
 import { base64ToBytes, bytesToBase64, decodeCheckpoint, encodeCheckpoint } from "./codec";
 import { HIT_FREEZE, HIT_STOP, HIT_STOP_BIG, Kick, type ShakeOffset, type Spring, TRAUMA_DECAY, shakeAt, springTo } from "./feel";
 import * as progressStore from "./progress";
-import { type Daily, dailyFor, goalProgress, goalText } from "./daily";
+import { type ChallengeMode, type Daily, dailyFor, goalProgress, goalText } from "./daily";
 import { type OnlineInfo, startCloud } from "./cloud";
 import { listenForSiteDs } from "./site-ds";
 import { type OnlineSetup, guestMatch, hostMatch, newSetup } from "./net/match";
@@ -122,6 +123,7 @@ import { acornSpot, reaches, type Spot } from "./secret";
 import { STAR, wornLook } from "./mastery";
 import { buildHat, danceAt, spinHat, TRAILS } from "./cosmetics";
 import { openBook } from "./book";
+import { openDailyChallenges } from "./challenges-ui";
 import { openPhoto, type PhotoMode } from "./photo";
 import { PODIUM_SLOTS, buildPodiumOverlay, podiumDistance, podiumGround, podiumSpot, podiumStage, topPlayers, type PodiumOverlay, type PodiumStage } from "./podium";
 import { setSetting } from "./settings";
@@ -428,6 +430,10 @@ interface PlayerView {
   tumble?: { t: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; spin: number; bounced: boolean };
   /** Little stars that circle the head of a stunned animal. */
   stars?: THREE.Group;
+  /** Woven capture net draped over an enemy stunned by a helicopter's net. */
+  netWrap?: THREE.Group;
+  /** Remaining visual net-wrap timer (synced via netCatch events for online guests too). */
+  netHoldT?: number;
   /** A plane's boost: how far into it the look is (0 off, 1 full, eased), whether it was boosting last frame, and its flames. */
   boostK?: number;
   boosting?: boolean;
@@ -465,6 +471,12 @@ function keep(p: Match["players"][number]): void {
 }
 /** The drawn position of `p` this frame. */
 function drawn(p: Match["players"][number]): typeof ip {
+  const at = drawnFlat(p);
+  // Out toward the horizon the drawn sea swells (see World.swellAt): an animal in the water far off rides it.
+  if (p.medium === "water") at.y += world.swellAt(at.x, at.z, camera.position);
+  return at;
+}
+function drawnFlat(p: Match["players"][number]): typeof ip {
   const k = p.id * 4;
   if (prev.length <= k || Math.abs(prev[k] - p.x) + Math.abs(prev[k + 2] - p.z) > 6) {
     ip.x = p.x;
@@ -499,6 +511,7 @@ const flagShades: ShadeUniform[] = [];
 const flagMats: THREE.Material[] = [];
 const controlFlagViews: ConquestFlagRig[] = [];
 const towerViews = new Map<number, RocketTowerRig>();
+let strykerView: StrykerRig | null = null;
 const craterViews = new Map<number, CraterRig>();
 const miniFishViews = new Map<number, AnimalRig>();
 const healFlagViews = new Map<number, HealFlagRig>();
@@ -571,6 +584,35 @@ const sniperMat = new THREE.MeshBasicMaterial({ color: "#fff6d8" });
 const heavyMat = new THREE.MeshBasicMaterial({ color: "#ffa23a" });
 /** How long a close-in gun round flies (see stepCloseGun in sim.ts). */
 const HEAVY_LIFE = tune.closeGunRange / tune.closeGunSpeed + 0.08;
+// Helicopter capture net: expanding woven rope canopy with weighted corner buoys, plus wrap cage for trapped foes.
+const netCanopyGeo = new THREE.SphereGeometry(0.95, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.58);
+netCanopyGeo.rotateX(Math.PI / 2);
+const netRimGeo = new THREE.TorusGeometry(0.91, 0.055, 6, 16);
+const netWeightGeo = new THREE.SphereGeometry(0.12, 6, 6);
+const netCageGeo = new THREE.IcosahedronGeometry(1.05, 1);
+const netCinchGeo = new THREE.TorusGeometry(0.94, 0.045, 6, 14);
+const netRopeMat = new THREE.MeshBasicMaterial({ color: "#f6e2b3", wireframe: true });
+const netRimMat = toon("#e6c786");
+const netWeightMat = toon("#2dd4bf");
+const NET_SPARKS = ["#f6e2b3", "#2dd4bf", "#ffd166", "#ffffff"];
+function buildThrownNet(): THREE.Group {
+  const root = new THREE.Group();
+  const spin = new THREE.Group();
+  spin.name = "netSpin";
+  const canopy = new THREE.Mesh(netCanopyGeo, netRopeMat);
+  spin.add(canopy);
+  const rim = new THREE.Mesh(netRimGeo, netRimMat);
+  rim.position.z = -0.22;
+  spin.add(rim);
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    const w = new THREE.Mesh(netWeightGeo, netWeightMat);
+    w.position.set(Math.cos(a) * 0.91, Math.sin(a) * 0.91, -0.22);
+    spin.add(w);
+  }
+  root.add(spin);
+  return root;
+}
 const SMOKE = ["#ffffff", "#e8e4dc", "#ffd166"];
 const fireMeshes = new Map<number, THREE.Object3D>();
 /** The missiles among them (see missilelook.ts). */
@@ -856,6 +898,11 @@ function rebuildViews(): void {
     dropped.push(tw.root);
   }
   towerViews.clear();
+  if (strykerView) {
+    scene.remove(strykerView.root);
+    strykerView.dispose();
+    strykerView = null;
+  }
   for (const cr of craterViews.values()) {
     scene.remove(cr.root);
     cr.dispose();
@@ -935,7 +982,7 @@ let blankTex: THREE.DataTexture | null = null;
 function warmShaders(): void {
   if (!warmers) {
     warmers = new THREE.Group();
-    const mats = [fireMat, bombMat, grenadeMat, ...tracerMats, sniperMat, smokeScreens.material, ...coverPads.materials, ...confettiMats, shieldMat, starMat, boltMat, warnMat, dizzyMat, haloMat, arrowMat];
+    const mats = [fireMat, bombMat, grenadeMat, ...tracerMats, sniperMat, heavyMat, netRopeMat, netRimMat, netWeightMat, smokeScreens.material, ...coverPads.materials, ...confettiMats, shieldMat, starMat, boltMat, warnMat, dizzyMat, haloMat, arrowMat];
     for (const m of mats) warmers.add(new THREE.Mesh(starGeo, m));
     // Missiles: each side's paint, glow and streak.
     for (const o of missileWarmers(missileGeo, MISSILE_LEN)) warmers.add(o);
@@ -1385,6 +1432,8 @@ function humanInput(): Input {
   const rawSpecial = me.def.ability === "grenade" ? grenadeShot !== null : controls.specialQueued;
   const rawTower = controls.towerQueued;
   const rawDiveEdge = controls.diveQueued;
+  const rawFlagToss = controls.flagTossQueued;
+  const rawCarrierSprint = controls.carrierSprintQueued;
   controls.jumpQueued = false;
   controls.throwQueued = false;
   controls.itemQueued = false;
@@ -1392,6 +1441,8 @@ function humanInput(): Input {
   controls.specialQueued = false;
   controls.towerQueued = false;
   controls.diveQueued = false;
+  controls.flagTossQueued = false;
+  controls.carrierSprintQueued = false;
 
   const isAxolotl = me.def.id === "axolotl";
   // The Dive button drops the Axolotl's heal bomb, and lays the Tank Turtle's smoke.
@@ -1465,7 +1516,8 @@ function humanInput(): Input {
     [dirX, dirZ, heliBack] = heliStick(controls.steerX, controls.steerY, me.heading, heliYawRate(me) * STEP, settings.invertFly);
     climb = controls.lift;
   } else if (flyer) {
-    [dirX, dirZ, climb] = flyStick(controls.steerX, controls.steerY, me.heading, me.def.turnRate * STEP, settings.invertFly);
+    const stuntTurn = me.rollT > 0 ? 1.8 : me.loopT > 0 ? 1.65 : 1;
+    [dirX, dirZ, climb] = flyStick(controls.steerX, controls.steerY, me.heading, me.def.turnRate * stuntTurn * STEP, settings.invertFly);
     // Barrel roll the way the stick leans; with it level, the other way from last time.
     if (rollAsk === 2) roll = controls.steerX > 0.15 ? 1 : controls.steerX < -0.15 ? -1 : (lastRoll = -lastRoll);
     else roll = rollAsk;
@@ -1523,6 +1575,8 @@ function humanInput(): Input {
     loop,
     boost: planeBoost && (controls.boost || controls.dive),
     aimPitch,
+    flagToss: canAct && me.carrying >= 0 && rawFlagToss,
+    carrierSprint: canAct && me.carrying >= 0 && me.carrierSprintCd <= 0 && rawCarrierSprint,
   };
 }
 
@@ -1542,11 +1596,56 @@ function freshStats(): MatchStats {
   return { steals: 0, banks: 0, hits: 0, knockouts: 0, bestStreak: 0, saves: 0, items: 0 };
 }
 
+/** Whether Today's Flag drop-down notification already fired during this run. */
+let dailyRunNotified = false;
+/** Daily Flag payout already credited live mid-match (so results displays it without double-paying). */
+let dailyClearedLive: progressStore.DailyAward | null = null;
+/** Recent Conquest control-flag ids the player actively stood inside (flagId -> match.time). */
+const recentCapFlags = new Map<number, number>();
+
+/** Fires a celebratory golden sparkle burst around the player's animal when a daily challenge completes live. */
+function celebrateChallengeInWorld(): void {
+  const me = myPlayer();
+  if (me && me.out <= 0) {
+    fx.burst(me.x, me.y + 1.8, me.z, ["#ffd166", "#fff3a6", "#ff9f1c", "#7ee36b", "#46b4e8", "#ffffff"], 36, 9, 13, 0.26);
+  }
+}
+
+/** Fires the live in-game drop-down notification for Today's Flag the instant its goal is achieved. */
+function notifyDailyFlagLive(d: Daily): void {
+  if (dailyRunNotified) return;
+  dailyRunNotified = true;
+  if (!net && !timeParam && !params.has("per")) {
+    dailyClearedLive = progressStore.clearDaily(progress, d.key, device);
+    if (dailyClearedLive.first) {
+      progressStore.save(store, progress);
+      cloud.push();
+    }
+  }
+  celebrateChallengeInWorld();
+  sfx.challengeComplete();
+  buzz([25, 35, 55]);
+  const bonus = dailyClearedLive?.first ? dailyClearedLive.bonus : 0;
+  const streak = progress.daily.streak;
+  hud.notifyChallenge({
+    id: "dailyflag",
+    title: goalText(d),
+    description: "Today's Flag objective achieved!",
+    mode: "daily",
+    points: bonus,
+    mastery: 0,
+    unlockedCosmetic: null,
+    opened: dailyClearedLive?.opened ?? [],
+    badgeText: streak > 1 ? `${streak} DAY STREAK!` : bonus > 0 ? "DAILY BONUS PAID" : "GOAL COMPLETED!",
+  });
+}
+
 /** Today's Flag goal under the score, counting up as you go ("GRAB 2 FLAGS 1/2"). */
 function showGoal(d: Daily): void {
   const mt = myTeam();
   const { have, done } = goalProgress(d.goal, stats, match.over && match.scores[mt] > match.scores[1 - mt]);
   hud.setGoal(d.goal.kind === "win" ? `DAILY: ${goalText(d)}` : `DAILY: ${goalText(d)} ${have}/${d.goal.n}`, done);
+  if (done && phase === "play") notifyDailyFlagLive(d);
 }
 
 /** Counts what you did, for the results card. */
@@ -1561,6 +1660,75 @@ function countStats(): void {
     else if (e.kind === "item" && e.player === id) stats.items++;
   }
   stats.bestStreak = Math.max(stats.bestStreak, myPlayer().bestStreak ?? 0);
+}
+
+/** Commits daily challenge deltas, saves immediately, and fires the delicious drop-down notification + chime! */
+function commitDailyChallengeDeltas(deltas: progressStore.ChallengeDeltas): void {
+  if (match.mode !== "capture" && match.mode !== "conquest") return;
+  const me = myPlayer();
+  const res = progressStore.recordChallengeProgress(progress, new Date(), match.mode, deltas, {
+    device,
+    animal: me?.def.id,
+  });
+  if (!res.changed) return;
+  progressStore.save(store, progress);
+  if (res.completed.length > 0) {
+    cloud.push();
+    celebrateChallengeInWorld();
+    const hasSweep = res.completed.some((c) => c.mode === "sweep");
+    if (hasSweep) sfx.dailySweep();
+    else sfx.challengeComplete();
+    buzz([25, 35, 55]);
+    for (const item of res.completed) hud.notifyChallenge(item);
+  }
+}
+
+/** Tracks live Capture-the-Flag and Conquest Control events toward today's Daily Challenges. */
+function trackLiveDailyChallenges(): void {
+  if (phase !== "play") return;
+  if (match.mode !== "capture" && match.mode !== "conquest") return;
+  const id = myId();
+  const mt = myTeam();
+  const me = myPlayer();
+  const deltas: progressStore.ChallengeDeltas = {};
+  let any = false;
+  const bump = (k: keyof progressStore.ChallengeDeltas, n = 1) => {
+    deltas[k] = (deltas[k] ?? 0) + n;
+    any = true;
+  };
+  if (me && me.streak > 0) {
+    deltas.streak = Math.max(deltas.streak ?? 0, me.streak);
+    any = true;
+  }
+  for (const e of match.events) {
+    if (e.kind === "grab" && e.player === id) bump("steals");
+    else if (e.kind === "bank" && e.player === id) bump("banks");
+    else if (e.kind === "return" && e.player === id) bump("saves");
+    else if (e.kind === "pop" && e.by === id) {
+      bump("knockouts");
+      bump("takedowns");
+    } else if (e.kind === "assist" && e.player === id) {
+      bump("assists");
+      bump("takedowns");
+      bump("support");
+    } else if (e.kind === "revive" && e.by === id) {
+      bump("support");
+    } else if (e.kind === "hit" && e.by === id) {
+      bump("hits");
+    } else if (e.kind === "item" && e.player === id) {
+      bump("items");
+    } else if (e.kind === "streak" && e.player === id && e.n > 0) {
+      deltas.streak = Math.max(deltas.streak ?? 0, e.n);
+      any = true;
+    } else if (e.kind === "flagCap" && e.team === mt && me) {
+      const cf = match.controlFlags.find((c) => c.id === e.flag) ?? match.controlFlags[e.flag];
+      const capR = (cf?.capRadius ?? 10) + 14;
+      const inZoneNow = me.out <= 0 && Math.hypot(me.x - e.x, me.z - e.z) <= capR;
+      const helpedRecently = match.time - (recentCapFlags.get(e.flag) ?? -999) <= 8;
+      if (inZoneNow || helpedRecently) bump("flagCaps");
+    }
+  }
+  if (any) commitDailyChallengeDeltas(deltas);
 }
 
 /** Your run of knockouts as of the last batch of events, so a knockout of you can say what it cost. */
@@ -1770,6 +1938,7 @@ function knockoutPunch(e: { x: number; y: number; z: number; player: number }, p
 function handleEvents(silent = false): void {
   if (!silent) {
     countStats();
+    trackLiveDailyChallenges();
     if (dailyRun && phase === "play" && !match.over) showGoal(dailyRun);
   }
   const mineId = myId();
@@ -1857,6 +2026,46 @@ function handleEvents(silent = false): void {
       case "minigun":
         if (near > 0.01) sfx.minigun(pan, mine ? 0.9 : near);
         if (Math.random() < 0.35) fx.burst(e.x, e.y, e.z, ["#ffd166", "#ffffff", "#ff9f1c"], 1, 3, 4, 0.14);
+        break;
+      case "dualMg": {
+        if (near > 0.01) sfx.dualMg(pan, mine ? 0.9 : near);
+        const shooter = match.players[e.player];
+        if (shooter && (mine || near > 0.05)) {
+          const fxDir = Math.sin(shooter.heading);
+          const fzDir = Math.cos(shooter.heading);
+          for (const side of [-1, 1]) {
+            fx.burst(
+              shooter.x + fxDir * 1.2 + fzDir * side * tune.dualMgOffset,
+              shooter.y + 0.58,
+              shooter.z + fzDir * 1.2 - fxDir * side * tune.dualMgOffset,
+              ["#fff27a", "#ffb347", "#ffffff"],
+              2,
+              4,
+              2,
+              0.1,
+            );
+          }
+        }
+        break;
+      }
+      case "groundMissile":
+        if (near > 0.01) sfx.groundMissile(pan, mine ? 1 : near);
+        fx.burst(e.x, e.y, e.z, SMOKE, mine ? 12 : 6, 3, 6, 0.24);
+        fx.burst(e.x, e.y, e.z, ["#ff9f1c", "#fff27a", "#ff595e"], mine ? 8 : 4, 5, 3, 0.18);
+        if (mine) {
+          buzz(35);
+          recoil(e.player, 1.2);
+        }
+        break;
+      case "flares":
+        if (near > 0.01) sfx.flares(pan, mine ? 1 : near);
+        // Dramatic glowing magnesium flares + shimmering silver chaff bursts flanking the helicopter.
+        fx.burst(e.x, e.y, e.z, ["#ffffff", "#fff59d", "#ffb347", "#ff6b35"], mine ? 22 : 12, 9, 4, 0.55);
+        fx.burst(e.x, e.y + 0.3, e.z, ["#e6eefc", "#cfe2ff", "#ffffff", "#9fb3c8"], mine ? 20 : 10, 8, 5, 0.65);
+        if (mine) {
+          hud.call("FLARES & CHAFF! LOCKS BROKEN", "#ffb347");
+          buzz([35, 30, 35]);
+        }
         break;
       case "jetMissile":
         if (near > 0.01 && !e.salvo) sfx.jetMissile(pan, mine ? 1 : near);
@@ -2005,6 +2214,8 @@ function handleEvents(silent = false): void {
           cue("popped");
           buzz(140);
         } else if (!silent && e.by === mineId) {
+          hud.hitMarker("ko");
+          sfx.koPunch(myPlayer().combo, pan);
           knockoutPunch(e, pan);
         }
         break;
@@ -2145,10 +2356,77 @@ function handleEvents(silent = false): void {
           }
         }
         break;
+      case "strykerSpawn": {
+        sfx.strykerSpawn();
+        const vt = visTeam(e.team);
+        fx.burst(e.x, e.y + 1, e.z, [TEAMS[vt].color, "#fde68a", "#ffffff"], 42, 10, 14, 0.34);
+        if (!silent) {
+          hud.call(vt === 0 ? "COW STRYKER DEPLOYED!" : "ENEMY COW STRYKER INBOUND!", TEAMS[vt].color);
+          shake = Math.max(shake, 0.16);
+        }
+        break;
+      }
+      case "strykerDeploy":
+        if (near > 0.01) sfx.strykerDeploy(pan, near, e.up);
+        fx.burst(e.x, e.y - 1.2, e.z, ["#cbd5e1", "#f59e0b", "#ffffff"], 14, 4.5, 9, 0.22);
+        break;
+      case "strykerSalvo":
+        if (near > 0.01) sfx.strykerSalvo(pan, near);
+        fx.burst(e.x, e.y + 0.5, e.z, ["#fde047", "#f97316", "#ef4444", "#ffffff"], 26, 8, 12, 0.3);
+        if (!silent && near > 0.25) shake = Math.max(shake, 0.18);
+        break;
+      case "strykerMg":
+        if (near > 0.02) sfx.strykerMg(pan, near);
+        if (strykerView) {
+          strykerView.mgRecoil = 1;
+          strykerView.mgFlashT = 0.07;
+        }
+        break;
+      case "strykerHit":
+        if (near > 0.02) sfx.confirm(pan, e.dmg >= 2);
+        fx.burst(e.x, e.y, e.z, ["#fde047", "#fb923c", "#ffffff"], 8, 5, 8, 0.18);
+        if (e.by === mineId && !silent) {
+          hud.hitMarker("hit");
+        }
+        break;
+      case "strykerFlip": {
+        sfx.strykerFlip();
+        const vt = visTeam(e.team);
+        fx.burst(e.x, e.y + 1, e.z, [TEAMS[vt].color, TEAMS[vt].light, "#ffd166", "#ffffff"], 65, 13, 16, 0.38);
+        if (!silent) {
+          hud.call(vt === 0 ? "STRYKER CAPTURED! ESCORTING YOUR TEAM!" : "RIVALS FLIPPED THE STRYKER!", TEAMS[vt].color);
+          hud.flash(vt === 0 ? "rgba(70,180,232,.45)" : "rgba(232,69,91,.45)", 0.7);
+          shake = Math.max(shake, 0.32);
+        }
+        break;
+      }
       case "spray":
         if (near > 0.03) sfx.spray(pan, mine ? 1 : near);
         fx.burst(e.x, e.y, e.z, CONFETTI, 2, 3, 6, 0.2);
         break;
+      case "netThrow":
+        if (near > 0.01) sfx.netThrow(pan, mine ? 1 : near);
+        fx.burst(e.x, e.y, e.z, NET_SPARKS, 8, 3.5, 6, 0.22);
+        recoil(e.player, -0.14);
+        break;
+      case "netCatch": {
+        if (near > 0.01) sfx.netCatch(pan, mine || e.by === mineId ? 1 : near);
+        fx.burst(e.x, e.y + 0.4, e.z, NET_SPARKS, 24, 6.5, 9, 0.26);
+        const caughtView = views[e.player];
+        if (caughtView) {
+          caughtView.squash = Math.max(caughtView.squash, 1);
+          caughtView.netHoldT = tune.netStun;
+        }
+        if (!silent && e.by === mineId) {
+          hud.hitMarker("hit");
+          hud.call("NETTED! 3s STUN", "#2dd4bf");
+          floatAt(e.x, e.y + 1.5, e.z, "NETTED!", "#2dd4bf", "boom", 0.95);
+        } else if (!silent && mine) {
+          shake = Math.max(shake, 0.28);
+          hud.call("CAPTURED IN NET! 3s", "#ffd166");
+        }
+        break;
+      }
       case "sting": {
         fx.burst(e.x, e.y, e.z, CONFETTI, 12, 5, 8, 0.18);
         if (views[e.player]) views[e.player].squash = Math.max(views[e.player].squash, 0.85);
@@ -2161,7 +2439,7 @@ function handleEvents(silent = false): void {
         if (mine) {
           sfx.item(0, 0.7);
           const sp = myPlayer().def.special;
-          hud.call(myPlayer().def.smoke ? "SMOKE READY!" : sp === "missiles" ? "MISSILES READY!" : sp === "jetmissile" ? "MISSILE READY!" : "BOMB READY!", "#ffd166");
+          hud.call(myPlayer().def.smoke ? "SMOKE READY!" : sp === "missiles" ? "MISSILES READY!" : sp === "jetmissile" ? "MISSILE READY!" : sp === "groundmissile" ? "ROCKETS READY!" : "BOMB READY!", "#ffd166");
         }
         break;
       case "stunt": {
@@ -2227,16 +2505,21 @@ function handleEvents(silent = false): void {
         if (near > 0.01) sfx.block(pan, near);
         if (!silent) hitLanded(e, pan, (e.dmg ?? 1) >= 2);
         const p = match.players[e.player];
-        if (p) fx.burst(e.x, e.y, e.z, ["#ffd166", "#ffffff", TEAMS[visTeam(p.team)].color], 10, 5, 8, 0.18);
+        if (p) fx.burst(e.x, e.y, e.z, ["#ffd166", "#ffffff", TEAMS[visTeam(p.team)].color], 10, 5, 8, 0.2);
         if (views[e.player]) views[e.player].squash = Math.max(views[e.player].squash, 0.7);
         talk(e.player, "ouch");
         if (mine) {
           shake = Math.max(shake, 0.3);
           hud.call(e.hp <= 1 ? "LOW HEALTH!" : "HIT!", "#ff6b5b");
           hud.flash("rgba(255,79,94,.6)", e.hp <= 1 ? 0.9 : 0.5);
+          if (e.fromX !== undefined && e.fromZ !== undefined) {
+            const ang = Math.atan2(e.fromX - e.x, e.fromZ - e.z) - camYaw;
+            hud.damageDir(-ang);
+          }
           buzz(50);
         } else if (!silent && e.by === mineId) {
-          // Attacker-only small "hit" popup over the struck rival.
+          hud.hitMarker("hit");
+          sfx.hitConfirm(myPlayer().combo, pan);
           floatAt(e.x, e.y + 1.45, e.z, "hit", "#fff6d6", "hit");
         }
         break;
@@ -2359,6 +2642,83 @@ function handleEvents(silent = false): void {
           }
         }
         break;
+      case "carrierSprint":
+        fx.burst(e.x, e.y + 0.3, e.z, ["#ffd166", "#27c785", "#ffffff"], 20, 7, 10, 0.2);
+        if (near > 0.01) sfx.carrierSprint(pan, mine ? 1 : near);
+        if (!silent && mine) {
+          fovKick = Math.max(fovKick, 5);
+          hud.call("SPRINT BURST!", "#27c785");
+          buzz(30);
+        }
+        break;
+      case "flagToss":
+        fx.burst(e.x, e.y + 0.4, e.z, ["#27c785", "#ffd166", "#ffffff"], 18, 6, 9, 0.2);
+        if (near > 0.01) sfx.flagToss(pan, mine ? 1 : near);
+        if (!silent && mine) {
+          hud.call(e.target >= 0 ? "PASS AWAY!" : "FLAG TOSSED!", "#27c785");
+          buzz(25);
+        }
+        break;
+      case "flagPass": {
+        fx.burst(e.x, e.y + 0.6, e.z, ["#ffd166", "#27c785", "#ffffff"], 34, 9, 12, 0.26);
+        const involved = !silent && (e.passer === mineId || e.catcher === mineId);
+        if (near > 0.01 || involved) sfx.flagCatch(pan, involved ? 1 : near);
+        if (involved) {
+          sfx.clutch();
+          hud.call("CLUTCH PASS! +15", "#ffd166");
+          hud.flash("rgba(39,199,133,.7)", 0.7);
+          floatAt(e.x, e.y + 2.2, e.z, "CLUTCH PASS!", "#ffd166", "streak");
+          fovKick = Math.max(fovKick, 5);
+          buzz([25, 25, 55]);
+        }
+        break;
+      }
+      case "hotZoneWarn":
+        if (!silent) {
+          sfx.hotZone(false);
+          hud.pingMap(e.x, e.z, "#ffd166");
+          hud.call(
+            e.kindTag === "sector" ? `HOT ZONE INBOUND: ${(e.name ?? "FLAG").toUpperCase()}!` : "GOLDEN DROP INBOUND!",
+            "#ffd166",
+          );
+        }
+        break;
+      case "hotZoneStart":
+        fx.burst(e.x, surfaceHeight(e.x, e.z) + 1.5, e.z, ["#ffd166", "#ff9f1c", "#ffffff"], 36, 10, 14, 0.28);
+        if (!silent) {
+          sfx.hotZone(true);
+          hud.pingMap(e.x, e.z, "#ffd166");
+          hud.call(
+            e.kindTag === "sector" ? `2× HOT ZONE: ${(e.name ?? "FLAG").toUpperCase()}!` : "GOLDEN SUPPLY CRATE LIVE!",
+            "#ffd166",
+          );
+        }
+        break;
+      case "hotZoneClaim":
+        fx.burst(e.x, e.y, e.z, ["#ffd166", "#ff9f1c", "#ffffff", "#27c785"], 44, 12, 14, 0.3);
+        if (!silent && e.player === mineId) {
+          sfx.clutch();
+          hud.call(
+            e.kindTag === "sector" ? "HOT ZONE CAPTURED! +25" : "GOLDEN CRATE CLAIMED!",
+            "#ffd166",
+          );
+          hud.flash("rgba(255,209,102,.85)", 0.85);
+          fovKick = Math.max(fovKick, 6);
+          buzz([35, 35, 70]);
+        } else if (!silent && e.team === mt) {
+          hud.call("TEAM CLAIMED HOT ZONE!", "#ffd166");
+        }
+        break;
+      case "clutch": {
+        if (!silent && (e.player === mineId || e.team === mt)) {
+          const label =
+            e.tag === "intercept" ? "FLAG INTERCEPTED!" : e.tag === "save" ? "LAST-SECOND SAVE!" : "COMEBACK SURGE!";
+          sfx.clutch();
+          hud.call(label, e.tag === "comeback" ? "#ff9f1c" : "#ffd166");
+          hud.flash("rgba(255,209,102,.7)", 0.65);
+        }
+        break;
+      }
     }
   }
   if (!silent) {
@@ -2445,7 +2805,64 @@ function treeNews(focus: THREE.Vector3): void {
   }
 }
 
+// Mid-Match Hot-Zone 3D Golden Beacon Pillar + Floating Supply Crate (reused across matches).
+const hotZoneGroup = new THREE.Group();
+hotZoneGroup.visible = false;
+const hzBeamMat = new THREE.MeshBasicMaterial({
+  color: 0xffd166,
+  transparent: true,
+  opacity: 0.24,
+  depthWrite: false,
+  side: THREE.DoubleSide,
+  blending: THREE.AdditiveBlending,
+});
+const hzBeam = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 2.1, 44, 16, 1, true), hzBeamMat);
+hzBeam.position.y = 22;
+hotZoneGroup.add(hzBeam);
+const hzRingMat = new THREE.MeshBasicMaterial({
+  color: 0xffd166,
+  transparent: true,
+  opacity: 0.65,
+  depthWrite: false,
+  side: THREE.DoubleSide,
+});
+const hzRing = new THREE.Mesh(new THREE.RingGeometry(2.8, 3.8, 28), hzRingMat);
+hzRing.rotation.x = -Math.PI / 2;
+hzRing.position.y = 0.16;
+hotZoneGroup.add(hzRing);
+const hzCrate = new THREE.Group();
+const hzBox = new THREE.Mesh(
+  new THREE.BoxGeometry(1.55, 1.55, 1.55),
+  new THREE.MeshStandardMaterial({ color: 0xffc83d, emissive: 0xff9f1c, emissiveIntensity: 0.45, roughness: 0.25, metalness: 0.4 }),
+);
+const hzRibbonMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+const hzRibbonA = new THREE.Mesh(new THREE.BoxGeometry(1.64, 0.26, 1.64), hzRibbonMat);
+const hzRibbonB = new THREE.Mesh(new THREE.BoxGeometry(0.26, 1.64, 1.64), hzRibbonMat);
+hzCrate.add(hzBox, hzRibbonA, hzRibbonB);
+hzCrate.position.y = 1.65;
+hotZoneGroup.add(hzCrate);
+scene.add(hotZoneGroup);
+
 function syncViews(t: number, dt: number): void {
+  // Update 3D Mid-Match Hot-Zone Beacon & Golden Supply Crate.
+  const hz = match.hotZone;
+  const hzVis = !staged && phase === "play" && !!hz && (hz.active || hz.warnT > 0);
+  hotZoneGroup.visible = hzVis;
+  if (hzVis) {
+    const gy = surfaceHeight(hz.x, hz.z);
+    hotZoneGroup.position.set(hz.x, gy, hz.z);
+    const pulse = 0.5 + 0.5 * Math.sin(t * (hz.active ? 5.2 : 9.0));
+    hzBeamMat.opacity = hz.active ? 0.18 + pulse * 0.14 : 0.08 + pulse * 0.1;
+    hzRingMat.opacity = hz.active ? 0.55 + pulse * 0.35 : 0.3 + pulse * 0.3;
+    const rs = hz.kind === "sector" ? 2.4 + pulse * 0.25 : 0.95 + pulse * 0.18;
+    hzRing.scale.setScalar(rs);
+    hzCrate.visible = hz.active && hz.kind === "crate";
+    if (hzCrate.visible) {
+      hzCrate.position.y = 1.65 + Math.sin(t * 3.4) * 0.32;
+      hzCrate.rotation.y = t * 1.9;
+      hzCrate.rotation.z = Math.sin(t * 2.2) * 0.12;
+    }
+  }
   const cx = camera.position.x;
   const cz = camera.position.z;
   // Only the nearest few animals cast shadows: a crowd at a base would
@@ -2486,6 +2903,27 @@ function syncViews(t: number, dt: number): void {
       const left = net?.role === "guest" ? Math.max(0.3, tune.smokeTime - age) : p.smokeT;
       smokeList.push({ x: p.smokeX, y: surfaceHeight(p.smokeX, p.smokeZ), z: p.smokeZ, age: net?.role === "guest" ? age : tune.smokeTime - p.smokeT, left, radius: tune.smokeRadius });
     } else v.smokeAt = undefined;
+    if (p.flareT > 0 && p.out <= 0) {
+      // Continuous burning magnesium flares & glittering metallic chaff streaming behind the Apache Parrot.
+      const bx = p.x - Math.sin(p.heading) * 1.1;
+      const bz = p.z - Math.cos(p.heading) * 1.1;
+      if (Math.random() < 0.55) {
+        const side = Math.random() < 0.5 ? -1 : 1;
+        fx.burst(
+          bx + Math.cos(p.heading) * side * 0.8,
+          p.y + 0.45,
+          bz - Math.sin(p.heading) * side * 0.8,
+          ["#ffffff", "#fff59d", "#ffb347", "#ff6b35"],
+          2,
+          5.5,
+          -2,
+          0.42,
+        );
+      }
+      if (Math.random() < 0.5) {
+        fx.burst(bx, p.y + 0.55, bz, ["#e6eefc", "#ffffff", "#b8cde0"], 2, 6, 1.5, 0.5);
+      }
+    }
     if (p.bladeOn && p.out <= 0 && p.team === mt) {
       const at = drawn(p);
       coverList.push({ id: p.id, x: at.x, z: at.z, heading: at.h, ahead: tune.bladeAhead, half: COVER_HALF, deep: tune.coverDeep, mine: myCover === p });
@@ -2552,6 +2990,7 @@ function syncViews(t: number, dt: number): void {
     if (p.turboT > 0 && p.speed > 4 && Math.random() < 0.6) fx.burst(p.x, p.y + 0.4, p.z, ["#ff6b5b", "#ffd166"], 1, 1.5, 3, 0.14);
     if (p.buffT > 0 && Math.random() < 0.25) fx.burst(p.x, p.y + 1.2, p.z, ["#ffd166", "#ff9f1c"], 1, 2, 3, 0.14);
     if (p.crownBuffT > 0 && Math.random() < 0.45) fx.burst(p.x, p.y + 1.0, p.z, ["#ffd166", "#fff8c4", "#ff9f1c"], 1, 2.5, 4, 0.16);
+    if (p.carrierSprintT > 0 && Math.random() < 0.6) fx.burst(p.x, p.y + 0.45, p.z, ["#27c785", "#ffd166", "#ffffff"], 1, 2.4, 3.5, 0.16);
     if (p.glideDiveT > 0 && Math.random() < 0.55) fx.burst(p.x, WATER_Y + 0.25, p.z, ["#68e1fd", "#ffffff", "#bff0f5"], 1, 2.2, 4, 0.18);
     r.root.position.set(at.x, at.y, at.z);
     r.root.rotation.y = at.h;
@@ -2579,13 +3018,13 @@ function syncViews(t: number, dt: number): void {
     // Into the shade under a tree or a cliff, and out into the sun again,
     // over a tenth of a second or so, as a body passes through a shadow's soft edge.
     const lit = v.shade.value.lerp(shadeOf(at.x, at.z, r.size.y, tokenLight), 1 - Math.exp(-dt * 14));
-    if (full) dizzy(v, p, t);
+    if (full) dizzy(v, p, t, dt);
     else crowd.body(v.key, r, lit.x, lit.y);
     const surf = surfaceHeight(p.x, p.z);
     // Tilt the ring to the slope so it never sinks into a hillside.
     slope.set(surfaceHeight(p.x - 0.8, p.z) - surfaceHeight(p.x + 0.8, p.z), 1.6, surfaceHeight(p.x, p.z - 0.8) - surfaceHeight(p.x, p.z + 0.8)).normalize();
     v.ring.quaternion.setFromUnitVectors(UP, slope);
-    v.ring.position.set(at.x, surfaceHeight(at.x, at.z) + 0.1, at.z);
+    v.ring.position.set(at.x, surfaceHeight(at.x, at.z) + 0.1 + (p.medium === "water" ? world.swellAt(at.x, at.z, camera.position) : 0), at.z);
     // Wheels throw up what they roll on and press tracks into it (see spray.ts);
     // other animals kick dust behind them on land and a white wake on the water.
     const near = dist < 45;
@@ -2611,6 +3050,11 @@ function syncViews(t: number, dt: number): void {
       const P = match.world.palette;
       const colors = ground <= WATER_Y ? (match.world.liquid === "lava" ? EMBERS : WAKE) : ground < 0.9 ? [P.sand, P.foam] : [P.grassLow, P.sand];
       fx.burst(bx, surf + 0.15, bz, colors, 1, 1.6, 3, 0.24);
+    }
+    if (!isHeli(p.def) && !flies(p.def)) {
+      // On the water a rider leaves a wake behind it, as a boat does (see swimWake).
+      if (near && !brokenDown && p.out <= 0 && p.medium === "water" && match.world.liquid !== "lava") swimWake(v, p, at);
+      else v.wakeAt?.fill(NaN);
     }
     const air = p.y - surf;
     v.ring.scale.setScalar(Math.max(0.4, 1 - air * 0.06));
@@ -2786,6 +3230,23 @@ function syncViews(t: number, dt: number): void {
     freeUnused([rig.root]);
   }
 
+  // Cow-Piloted Stryker Juggernaut Boss (Conquest / Horde).
+  if (match.stryker && match.stryker.active) {
+    const st = match.stryker;
+    const vt = visTeam(st.team);
+    if (!strykerView) {
+      strykerView = buildStrykerRig(TEAMS[vt].color, TEAMS[vt].light);
+      scene.add(strykerView.root);
+    } else {
+      setStrykerTeamColors(strykerView, TEAMS[vt].color, TEAMS[vt].light);
+    }
+    updateStrykerRig(strykerView, st, match, dt, t);
+  } else if (strykerView) {
+    scene.remove(strykerView.root);
+    strykerView.dispose();
+    strykerView = null;
+  }
+
   // Lightning craters & unearthed power-up crystals.
   const activeCraters = new Set<number>();
   for (const cr of match.craters) {
@@ -2940,6 +3401,8 @@ function syncViews(t: number, dt: number): void {
   missileFrame(t);
   const meId = myId();
   const meTeam = myTeam();
+  const meP = myPlayer();
+  let shookOff = false;
   for (const f of match.fires) {
     alive.add(f.id);
     let mesh = fireMeshes.get(f.id);
@@ -2948,13 +3411,17 @@ function syncViews(t: number, dt: number): void {
     const heavy = f.style === "heavy";
     const tracer = f.style === "tracer" || sniper || heavy;
     const jet = f.style === "jetmissile";
-    const missile = jet || isMiniRocket || (f.homing !== undefined && f.homing !== -1);
+    const groundMissile = f.style === "groundmissile";
+    const net = f.style === "net";
+    const missile = !net && (jet || groundMissile || isMiniRocket || (f.homing !== undefined && f.homing !== -1));
     const grenade = f.style === "grenade";
     if (!mesh) {
       if (missile) {
-        const rig = buildMissileRig(missileGeo, MISSILE_LEN, missileSide(f.team, f.homing, meTeam, meId), isMiniRocket ? 0.58 : 1, jet);
+        const rig = buildMissileRig(missileGeo, MISSILE_LEN, missileSide(f.team, f.homing, meTeam, meId), isMiniRocket ? 0.58 : groundMissile ? 0.85 : 1, jet || groundMissile);
         missileRigs.set(f.id, rig);
         mesh = rig.root;
+      } else if (net) {
+        mesh = buildThrownNet();
       } else {
         const m = sniper
           ? new THREE.Mesh(tracerGeo, sniperMat)
@@ -2979,13 +3446,32 @@ function syncViews(t: number, dt: number): void {
     if (staged) continue;
     const rig = missileRigs.get(f.id);
     if (rig) {
+      // A paper missile can pick a new target as it flies. One that was after you and isn't any more: your barrel
+      // roll, loop, or flares shook it off (or smoke did).
+      const side = missileSide(f.team, f.homing, meTeam, meId);
+      if (side !== rig.side) {
+        if (rig.side === "me" && (meP.rollT > 0 || meP.loopT > 0 || meP.flareT > 0)) shookOff = true;
+        setMissileSide(rig, side);
+      }
       // Never smaller than a few pixels on screen, however far off (a phone's small view most of all).
       const grow = missileGrow(mesh.position.distanceTo(camera.position), camera.fov, viewRect.height, rig.len);
       updateMissile(rig, f.x, f.y, f.z, f.vx, f.vy, f.vz, grow, t, dt);
       // A puff of its color off the tail now and then, so its path lingers a moment.
-      if (Math.random() < (jet ? 0.85 : 0.6)) {
+      if (Math.random() < (jet || groundMissile ? 0.85 : 0.6)) {
         fx.burst(f.x - f.vx * 0.03, f.y - f.vy * 0.03, f.z - f.vz * 0.03, MISSILE_COLORS[rig.side].puff, 1, 0.8, 1.5, 0.26);
       }
+      continue;
+    }
+    if (net) {
+      // Thrown capture net blooms open wide as it sails forward and spins gently on its flight axis.
+      lookAhead.set(f.x + f.vx, f.y + f.vy, f.z + f.vz);
+      mesh.lookAt(lookAhead);
+      const flown = Math.max(0, tune.netLife - f.life);
+      const spread = 0.5 + Math.min(1, flown / 0.28) * 1.15;
+      mesh.scale.set(spread, spread, 0.75 + Math.min(1, flown / 0.28) * 0.45);
+      const spin = mesh.children[0];
+      if (spin) spin.rotation.z += dt * 7;
+      if (Math.random() < 0.45) fx.burst(f.x, f.y, f.z, NET_SPARKS, 1, 1.1, 2.2, 0.16);
       continue;
     }
     if (tracer) {
@@ -3018,6 +3504,7 @@ function syncViews(t: number, dt: number): void {
       fx.burst(f.x, f.y + 0.2, f.z, f.healCluster ? ["#4bf2a7", "#fff8c4"] : grenade ? (f.skidding ? FUSE_SPARKS : SMOKE) : ["#ffd166", "#ff9f1c"], 1, 1.5, 2, 0.14);
     }
   }
+  if (shookOff && !staged) hud.call("MISSILE SHAKEN!", "#7fd8ff");
   // Fuse countdowns over grenades rolling on the ground.
   fuseList.length = 0;
   if (!staged && phase === "play") {
@@ -3312,7 +3799,7 @@ const JET_REACH = 7;
 const WAKE_STEP = 1.2;
 
 /** Lay the wake behind a flyer low over water: a piece from its last mark to (x, z) once it has moved far enough. */
-function waterWake(v: PlayerView, x: number, z: number, width: number, strength: number): void {
+function waterWake(v: PlayerView, x: number, z: number, width: number, strength: number, fan = false): void {
   // The last mark: x, z, when (the wake's clock), how strong, and how far along the wake (for its streaks).
   const w = (v.wakeAt ??= new Float32Array(5).fill(NaN));
   if (Number.isNaN(w[0])) {
@@ -3330,8 +3817,15 @@ function waterWake(v: PlayerView, x: number, z: number, width: number, strength:
     if (strength > 0.02) w.set([x, z, wakes.time, strength, Math.random() * WAKE_WRAP]);
     return;
   }
-  const along = wakes.stamp(w[0], w[1], w[2], w[3], x, z, WATER_Y, width, strength, w[4]);
+  const along = wakes.stamp(w[0], w[1], w[2], w[3], x, z, WATER_Y, width, strength, w[4], fan);
   w.set([x, z, wakes.time, strength, along]);
+}
+
+/** A rider moving through the water leaves a wake behind it: wider and whiter the faster it goes, none at a crawl. */
+function swimWake(v: PlayerView, p: Match["players"][number], at: { x: number; z: number; h: number }): void {
+  const pace = Math.min(1, Math.abs(p.speed) / Math.max(1, p.def.waterSpeed));
+  const s = Math.max(0, (pace - 0.25) / 0.75);
+  waterWake(v, at.x - Math.sin(at.h) * 0.6, at.z - Math.cos(at.h) * 0.6, 4 + 14 * s, s, true);
 }
 
 /**
@@ -3654,7 +4148,10 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
     const u = Math.min(1, v.stunt.t / dur);
     const turn = u * u * (3 - 2 * u) * Math.PI * 2;
     if (v.stunt.move === "roll") celRz -= v.stunt.dir * turn;
-    else celRx -= turn;
+    else {
+      celRx -= turn;
+      celRz += v.bank * Math.sin(Math.PI * u) * 1.4;
+    }
     if (u >= 1 || p.out > 0) v.stunt = undefined;
   }
   if (p.celebrateT > 0) {
@@ -3734,6 +4231,11 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
         celY = arc * 0.55;
         celRy = c * Math.PI * 2;
         celRx = -arc * 0.2;
+        break;
+      case "parrot":
+        celY = arc * 0.6;
+        celRy = c * Math.PI * 2;
+        celRx = arc * 0.25;
         break;
       default:
         celY = arc * 0.7;
@@ -3864,10 +4366,13 @@ function boostLook(v: PlayerView, p: Match["players"][number], t: number, dt: nu
   }
 }
 
-/** Stars circling the head while an animal is stunned. */
-function dizzy(v: PlayerView, p: Match["players"][number], t: number): void {
-  if (p.stun <= 0) {
+/** Stars circling the head while an animal is stunned, plus the cinched capture net wrap when netted. */
+function dizzy(v: PlayerView, p: Match["players"][number], t: number, dt: number): void {
+  if (v.netHoldT && v.netHoldT > 0) v.netHoldT = Math.max(0, v.netHoldT - dt);
+  if (p.stun <= 0 || p.out > 0) {
     if (v.stars) v.stars.visible = false;
+    if (v.netWrap) v.netWrap.visible = false;
+    v.netHoldT = 0;
     return;
   }
   if (!v.stars) {
@@ -3888,6 +4393,38 @@ function dizzy(v: PlayerView, p: Match["players"][number], t: number): void {
     c.position.y = Math.sin(t * 8 + i * 2) * 0.08;
     c.rotation.y = t * 9;
   });
+
+  const netted = p.netT > 0 || (v.netHoldT ?? 0) > 0;
+  if (netted) {
+    if (!v.netWrap) {
+      const wrap = new THREE.Group();
+      const cage = new THREE.Mesh(netCageGeo, netRopeMat);
+      wrap.add(cage);
+      const ringA = new THREE.Mesh(netCinchGeo, netRimMat);
+      ringA.rotation.x = Math.PI / 2;
+      ringA.position.y = -0.35;
+      wrap.add(ringA);
+      const ringB = new THREE.Mesh(netCinchGeo, netRimMat);
+      ringB.rotation.set(Math.PI * 0.32, 0.5, 0.3);
+      wrap.add(ringB);
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2;
+        const w = new THREE.Mesh(netWeightGeo, netWeightMat);
+        w.position.set(Math.cos(a) * 0.94, -0.35, Math.sin(a) * 0.94);
+        wrap.add(w);
+      }
+      wrap.position.y = 0.9;
+      v.rig.root.add(wrap);
+      v.netWrap = wrap;
+    }
+    v.netWrap.visible = true;
+    const wiggle = Math.sin(t * 22 + p.id) * 0.07;
+    v.netWrap.rotation.set(wiggle, t * 1.2, -wiggle);
+    const pulse = 1 + Math.sin(t * 16) * 0.04;
+    v.netWrap.scale.set(pulse, 1 / pulse, pulse);
+  } else if (v.netWrap) {
+    v.netWrap.visible = false;
+  }
 }
 
 /** Pick screen turntable camera, or sweeping cinematic orbit over the live match on the title screen. */
@@ -4101,6 +4638,16 @@ function drawFrame(now: number): void {
           step(match, input);
         }
         clock?.lap("physics");
+        if (match.mode === "conquest") {
+          const pMe = myPlayer();
+          if (pMe && pMe.out <= 0) {
+            for (const cf of match.controlFlags) {
+              if (Math.hypot(pMe.x - cf.x, pMe.z - cf.z) <= cf.capRadius + 10) {
+                recentCapFlags.set(cf.id, match.time);
+              }
+            }
+          }
+        }
         handleEvents(false);
         clock?.lap("update");
       }
@@ -4122,7 +4669,8 @@ function drawFrame(now: number): void {
   // On another phone this one times its own aim for the sights (see showScope).
   if (controls.fire && me.stun <= 0 && me.def.weapon === "sniper") guestScopeT += dt;
   else if (!me.snipeQueued) guestScopeT = 0;
-  if (me.stun <= 0) camYaw += wrapAngle(me.heading - camYaw) * Math.min(1, dt * (scoped ? 12 : camTurnRate(settings)));
+  const stuntCam = me.rollT > 0 || me.loopT > 0;
+  if (me.stun <= 0) camYaw += wrapAngle(me.heading - camYaw) * Math.min(1, dt * (scoped ? 12 : stuntCam ? Math.max(camTurnRate(settings), 8) : camTurnRate(settings)));
   shake = Math.max(0, shake - dt * TRAUMA_DECAY);
   kick.update(dt);
   const t = now / 1000;
@@ -4277,10 +4825,14 @@ function drawFrame(now: number): void {
             animal: myPlayer().def.id,
             hard: !net && difficulty === "hard",
           });
+    if (won && (match.mode === "capture" || match.mode === "conquest")) {
+      commitDailyChallengeDeltas({ win: 1 });
+    }
     let daily: DailyResult | undefined;
     if (award && dailyRun && !net) {
       const goal = goalProgress(dailyRun.goal, stats, a > b);
-      const cleared = goal.done ? progressStore.clearDaily(progress, dailyRun.key, device) : null;
+      if (goal.done && !dailyRunNotified) notifyDailyFlagLive(dailyRun);
+      const cleared = goal.done ? (dailyClearedLive ?? progressStore.clearDaily(progress, dailyRun.key, device)) : null;
       if (cleared?.first) {
         award.gained += cleared.bonus;
         for (const id of cleared.opened) if (!award.opened.includes(id)) award.opened.push(id);
@@ -4437,6 +4989,9 @@ function titleDemoMatch(): Match {
 /** Makes `next` the match on screen: a new island if its map, world or perspective differs, fresh views and counters. */
 function installMatch(next: Match, lastMap = match.map, lastWorld = match.world): void {
   endPodium();
+  recentCapFlags.clear();
+  dailyRunNotified = false;
+  dailyClearedLive = null;
   const prevTeam = match.players[match.localPlayerId]?.team ?? 0;
   const nextTeam = next.players[next.localPlayerId]?.team ?? 0;
   match = next;
@@ -4534,10 +5089,46 @@ const dailyAsked = params.get("daily") === "1";
 
 let dailyShown = false;
 
+/** Opens the Daily Challenges modal (Capture-the-Flag & Conquest Control objectives and unique rewards). */
+function openChallengesPanel(allowQuickPlay: boolean, onClose?: () => void): void {
+  unlockAudio();
+  openDailyChallenges(hud.root, {
+    progress,
+    look: myLook(),
+    wear: (kind, id) => {
+      setSetting(kind, id);
+      if (phase === "title" || phase === "select") rebuildViews();
+    },
+    onPlayMode: allowQuickPlay
+      ? (targetMode: ChallengeMode) => {
+          hud.root.querySelectorAll(".fc-title,.fc-sel").forEach((n) => n.remove());
+          mode = targetMode;
+          saveMode(mode);
+          if (targetMode === "conquest" && !worldById(worldId).conquest) {
+            worldId = "timberlands";
+            saveWorld(worldId);
+          } else if (targetMode === "capture" && worldById(worldId).conquest) {
+            worldId = "home";
+            saveWorld(worldId);
+          }
+          loadMatch(() => {
+            hud.root.classList.remove("fc-menu");
+            freshMatch(false);
+            tryLandscape();
+            startCountdown(false);
+          });
+        }
+      : undefined,
+    tap: () => sfx.pick(),
+    close: () => onClose?.(),
+  });
+}
+
 /** Today's Flag for the first pick screen. */
 function todayLine(): TitleDaily {
   const today = dailyFor(new Date());
   const key = today.key;
+  const chSnap = progressStore.challengeStatusFor(progress, new Date());
   return {
     goal: goalText(today),
     streak: progressStore.streakOn(progress, key),
@@ -4547,6 +5138,9 @@ function todayLine(): TitleDaily {
       unlockAudio();
       loadMatch(() => startDaily(dailyFor(new Date()), false));
     },
+    challengesCount: `${chSnap.completedCount}/${chSnap.totalCount}`,
+    challengesDone: chSnap.completedCount >= chSnap.totalCount,
+    onChallenges: () => openChallengesPanel(true),
   };
 }
 
@@ -4562,10 +5156,10 @@ try {
   // No store: the coach just runs.
 }
 /** Attacks of every kind, so the "fire" tip knows you've found your button. */
-const ATTACKS = new Set(["throw", "spray", "shotgun", "smg", "bash", "missiles", "grenade", "roar", "boom", "healBeam", "minigun", "jetMissile", "sniper"]);
+const ATTACKS = new Set(["throw", "spray", "shotgun", "smg", "bash", "missiles", "grenade", "roar", "boom", "healBeam", "minigun", "dualMg", "groundMissile", "jetMissile", "sniper"]);
 
 /** Specials of every kind, so the "special" tip knows you've used yours. */
-const SPECIALS = new Set(["grenade", "roar", "escortSpawn", "healFlagPlant", "turret"]);
+const SPECIALS = new Set(["grenade", "roar", "escortSpawn", "healFlagPlant", "turret", "flares"]);
 
 /** Something happened in the match: did it do what a tip asks? */
 function coachSaw(e: Match["events"][number], mineId: number, mt: 0 | 1): void {
@@ -4664,16 +5258,18 @@ function showLock(me: Player): void {
     hud.lockOn(null);
     return;
   }
-  const progress = Math.min(1, me.lockT / tune.jetLockTime);
+  const isNet = me.def.weapon === "net";
+  const progress = Math.min(1, me.lockT / (isNet ? tune.netLockTime : tune.jetLockTime));
   hud.lockOn({
     x: viewRect.left + (projected.x * 0.5 + 0.5) * viewRect.width,
     y: viewRect.top + (-projected.y * 0.5 + 0.5) * viewRect.height,
     progress,
     locked: progress >= 1,
+    label: isNet ? (progress >= 1 ? "NET LOCKED" : "NET LOCK...") : undefined,
   });
   if (progress < 1 && lockBeepCd <= 0) {
     sfx.lockBeep(false);
-    lockBeepCd = 0.2;
+    lockBeepCd = isNet ? 0.26 : 0.2;
   }
 }
 /**
@@ -4931,7 +5527,7 @@ function updateCoach(): void {
 /** Your buttons' names for the tips, with the key or pad button when you're using one. */
 function coachNames(me: Player): ButtonNames {
   const ability = me.def.ability;
-  const special = ability === "grenade" ? "GRENADE" : ability === "roar" ? "ROAR" : ability === "escort" ? "ESCORT" : ability === "healflag" ? "HEAL FLAG" : ability === "aaturret" ? "TURRET" : "Your special";
+  const special = ability === "grenade" ? "GRENADE" : ability === "roar" ? "ROAR" : ability === "escort" ? "ESCORT" : ability === "healflag" ? "HEAL FLAG" : ability === "aaturret" ? "TURRET" : ability === "flares" ? "FLARES" : "Your special";
   const tag = (a: Action, name: string) => {
     const d = controls.device;
     const code = d === "pad" ? padBinds()[a][0] : d === "keys" ? keyBinds()[a][0] : undefined;
@@ -4941,13 +5537,13 @@ function coachNames(me: Player): ButtonNames {
     fire: tag("fire", fireName(me.def.id)),
     item: tag("item", "ITEM"),
     special: tag("special", special),
-    jump: tag("jump", me.def.special === "jetmissile" ? "MISSILE" : me.def.cls === "air" ? "BOMB" : "JUMP"),
+    jump: tag("jump", me.def.special === "jetmissile" ? "MISSILE" : me.def.special === "groundmissile" ? "ROCKETS" : me.def.cls === "air" ? "BOMB" : "JUMP"),
     dive: tag("dive", me.def.smoke ? "SMOKE" : me.def.blade ? "BLADE" : "DIVE"),
   };
 }
 /** What your attack button says, for the "fire" tip. */
 function fireName(animal: string): string {
-  return animal === "lion" ? "SHOTGUN" : animal === "wolf" ? "SMG" : animal === "mammoth" ? "BASH" : animal === "raven" ? "MINIGUN" : animal === "turtle" ? "SNIPE" : "FIRE";
+  return animal === "lion" ? "SHOTGUN" : animal === "wolf" ? "SMG" : animal === "mammoth" ? "BASH" : animal === "raven" ? "MINIGUN" : animal === "parrot" ? "DUAL MG" : animal === "turtle" ? "SNIPE" : animal === "axolotl" ? "NET" : "FIRE";
 }
 
 // ---- The golden acorn: each world's secret (see secret.ts). ----
@@ -5186,11 +5782,14 @@ function showTitle(): void {
   phase = "title";
   startTitleDemo();
   if (music.level !== 0) music.play(0);
+  const chSnap = progressStore.challengeStatusFor(progress, new Date());
   hud.showTitle(progress.points, {
     onPlay: () => {
       unlockAudio();
       loadMenu(showSelect);
     },
+    challengesCount: `${chSnap.completedCount}/${chSnap.totalCount}`,
+    onChallenges: () => openChallengesPanel(true),
     onOnline: () => {
       unlockAudio();
       openOnline();
@@ -5204,7 +5803,10 @@ function showTitle(): void {
         worlds: WORLDS.map((w) => ({ id: w.id, name: w.name, open: open.has(w.id) })),
         animals: ANIMAL_IDS.map((id) => ({ id, name: ANIMALS[id].name, open: open.has(id) })),
         look: myLook(),
-        wear: (kind, id) => setSetting(kind, id),
+        wear: (kind, id) => {
+          setSetting(kind, id);
+          if (phase === "title" || phase === "select") rebuildViews();
+        },
         tap: () => sfx.pick(),
         close: () => undefined,
       });
@@ -5240,6 +5842,8 @@ function startDaily(d: Daily, again: boolean): void {
 /** Back to your own picks after a daily (none of the daily's were saved, so the saved ones are still yours). */
 function endDaily(): void {
   dailyRun = null;
+  dailyRunNotified = false;
+  dailyClearedLive = null;
   hud.setGoal(null);
   humanAnimal = loadAnimal();
   if (!isOpen(humanAnimal)) humanAnimal = "lion";
@@ -5783,6 +6387,9 @@ let leaving = false;
 hud.setPauseActions({
   photo() {
     startPhoto();
+  },
+  challenges() {
+    openChallengesPanel(false);
   },
   character() {
     // Offline matches only: online rides are the room's, and a daily run sets yours.

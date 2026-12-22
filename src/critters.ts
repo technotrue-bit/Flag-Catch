@@ -12,6 +12,8 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { RAMP } from "./models";
+import { type Blob, blobOf, contactShade, INK_FAR, INK_NEAR, PLUSH_LIGHTS } from "./plush";
+import { sculpt, SCULPT_BLEND, SCULPT_BLEND_HEAD, SCULPT_CELL, SCULPT_MIN_RADIUS, type SculptPart } from "./sculpt";
 
 export interface AnimalRig {
   root: THREE.Group;
@@ -74,6 +76,53 @@ export interface AnimalRig {
 
 /** Animals with fur: they get a tuft on the head, and shell fur on High. */
 const FURRY = new Set(["lion", "mammoth", "wolf", "panther", "bat"]);
+/** Animals in feathers, a little less soft than fur. The rest have skin: soft vinyl. */
+const FEATHERED = new Set(["penguin", "bird", "eagle", "raven", "parrot"]);
+
+/** How soft an animal's coat is (see plush.ts): fur 1, feathers 0.8, skin 0.45. */
+function coatOf(id: string): number {
+  return FURRY.has(id) ? 1 : FEATHERED.has(id) ? 0.8 : 0.45;
+}
+
+/**
+ * An animal's own colors on its body that its head and wings don't show
+ * (wings, bellies, legs, tails, fins), so they're drawn soft too: every other
+ * color on the body is its ride, drawn as hard toy plastic.
+ */
+const COAT_EXTRA: Record<string, readonly string[]> = {
+  croc: ["#3e8049"],
+  bird: ["#f2b33d", "#fff0b3"],
+  eagle: ["#6b4430", "#8a5a3b", "#c99a68"],
+  mammoth: ["#8a5a3b", "#9d6b48"],
+  shark: ["#6a7c96"],
+  goldfish: ["#ff5f3a"],
+  flyfish: ["#dff4ff"],
+  bat: ["#4a3d63", "#9a8ab8"],
+  frog: ["#4fb84f", "#d8f5a0"],
+  axolotl: ["#ffb6cf", "#ffdce8"],
+  turtle: ["#8fca6a", "#b9e08f"],
+  parrot: ["#e63946", "#ffd166", "#1d84e8"],
+};
+/**
+ * How long a coat's fur grows, by its color (1 the usual): a lion's mane (and
+ * its tail tuft) in long locks, a mammoth's shaggy hair longer, and pale
+ * muzzles, paws and bellies short and tight.
+ */
+const FUR_LONG: Record<string, number> = {
+  "#b4622d": 1.6,
+  "#a8562a": 1.6,
+  "#9d6b48": 1.5,
+  "#ffe3a3": 0.55,
+  "#f4f1e8": 0.55,
+  "#f4e6cf": 0.55,
+};
+
+/** Knitted hats and scarves in the team color: soft, but less than fur. */
+const KNIT = 0.6;
+/** Animals whose team-colored headgear is a hard helmet, not a knit. */
+const HARD_HATS = new Set(["mammoth", "turtle", "raven"]);
+/** Eyes, and the small wet bits on a face (noses, goggle lenses): glossy. */
+const GLOSSY = -1;
 
 /** Cleats on each run of a dozer track: how many, where the first sits and how far apart. */
 export const TREAD_GAP = 0.25;
@@ -110,6 +159,8 @@ function part(geo: THREE.BufferGeometry, color: string, ink = true): THREE.Mesh 
   const m = new THREE.Mesh(geo);
   m.userData.color = color;
   m.userData.ink = ink;
+  // Balls, capsules and cones can be an animal's soft body; boxes, wheels and rings never are.
+  m.userData.round = geo === sphereHi || geo === sphereLo || geo === coneGeo || geo instanceof THREE.CapsuleGeometry;
   return m;
 }
 
@@ -216,8 +267,10 @@ function wheel(x: number, y: number, z: number, r: number, w: number, hub = META
 
 /** A neck scarf in the team color: every animal wears one. */
 function scarf(g: THREE.Group, team: string, y: number, z: number, w: number, d = w): void {
-  g.add(ball(team, w, 0.24, d, 0, y, z));
-  g.add(ball(team, 0.22, 0.32, 0.12, w * 0.22, y - 0.16, z - d * 0.42));
+  const knot = ball(team, w, 0.24, d, 0, y, z);
+  const tail = ball(team, 0.22, 0.32, 0.12, w * 0.22, y - 0.16, z - d * 0.42);
+  knot.userData.soft = tail.userData.soft = KNIT;
+  g.add(knot, tail);
 }
 
 const built = new Map<string, AnimalRig>();
@@ -234,7 +287,7 @@ export function buildAnimal(id: string, team: string): AnimalRig {
   const body = find("body") as THREE.Group;
   return {
     face: root.getObjectByName("face") as THREE.Mesh | undefined,
-    fur: root.getObjectByName("fur") as THREE.Mesh | undefined,
+    fur: linkFur(root),
     root,
     body,
     // One crowd shape per kind and team, shared by every copy.
@@ -322,25 +375,44 @@ function makeAnimal(id: string, team: string): AnimalRig {
       add(ball("#fff4c2", 0.28, 0.24, 0.12, 0, 0.72, 0.98));
       add(limb(TIRE, 0.06, [0, 0.85, 0.75], [0, 1.3, 0.7]));
       add(limb(TIRE, 0.06, [-0.45, 1.3, 0.7], [0.45, 1.3, 0.7]));
-      add(ball("#f2b33d", 0.95, 0.95, 0.85, 0, 1.38, -0.15));
-      add(ball("#ffe3a3", 0.6, 0.6, 0.3, 0, 1.32, 0.22));
+      // The lion: a round, chubby body and belly; short fat arms, each a shoulder, a thick upper arm and a forearm
+      // that narrows to the wrist, ending in a padded paw wrapped round the grip with three plump fingers curled over
+      // the bar; stubby legs with feet; a tufted tail.
+      add(ball("#f2b33d", 1.02, 1.0, 0.9, 0, 1.4, -0.15));
+      add(ball("#ffe3a3", 0.68, 0.66, 0.34, 0, 1.33, 0.22));
       for (const s of [-1, 1]) {
-        add(limb("#f2b33d", 0.13, [s * 0.38, 1.55, 0], [s * 0.42, 1.32, 0.66]));
-        add(ball("#ffe3a3", 0.22, 0.2, 0.22, s * 0.42, 1.32, 0.7));
-        add(limb("#f2b33d", 0.15, [s * 0.3, 1.05, 0], [s * 0.5, 0.95, 0.35]));
+        add(ball("#f2b33d", 0.38, 0.38, 0.38, s * 0.4, 1.6, -0.02));
+        add(limb("#f2b33d", 0.17, [s * 0.42, 1.58, 0], [s * 0.46, 1.4, 0.32]));
+        add(limb("#f2b33d", 0.13, [s * 0.46, 1.4, 0.32], [s * 0.45, 1.33, 0.6]));
+        add(ball("#ffe3a3", 0.3, 0.26, 0.3, s * 0.45, 1.31, 0.7));
+        for (let f = -1; f <= 1; f++) add(ball("#ffe3a3", 0.1, 0.1, 0.11, s * 0.45 + f * 0.085, 1.4, 0.8));
+        add(limb("#f2b33d", 0.17, [s * 0.3, 1.05, 0], [s * 0.5, 0.95, 0.35]));
+        add(ball("#ffe3a3", 0.26, 0.18, 0.3, s * 0.52, 0.9, 0.42));
       }
       add(limb("#f2b33d", 0.06, [0, 1.15, -0.55], [0, 1.55, -1.0]));
       add(ball("#b4622d", 0.26, 0.26, 0.26, 0, 1.6, -1.05));
-      head.position.set(0, 2.0, 0.05);
-      head.add(ball("#b4622d", 1.2, 1.12, 0.8, 0, 0, -0.08));
-      for (let k = 0; k < 8; k++) {
-        const a = (k / 8) * Math.PI * 2;
-        head.add(ball("#a8562a", 0.42, 0.42, 0.42, Math.cos(a) * 0.55, Math.sin(a) * 0.5, -0.12));
+      // The head sits up clear of the shoulders, so the chest, shoulders and scarf read under it.
+      head.position.set(0, 2.14, 0.05);
+      // The mane: a full back, then a ring of fat, overlapping clumps in two shades, the lower ones curling forward
+      // round the cheeks, so it reads as one shaggy mass framing the face rather than a ring of balls. The lowest
+      // clumps are smaller and tucked up, so the mane frames the face without hiding the chest.
+      head.add(ball("#b4622d", 1.36, 1.2, 0.84, 0, 0.06, -0.1));
+      for (let k = 0; k < 11; k++) {
+        // Each clump a little different in size, reach and depth, so they read as locks, not a ring of balls.
+        const vary = (k * 0.618034) % 1;
+        const a = (k / 11) * Math.PI * 2 + Math.PI / 2 + (vary - 0.5) * 0.18;
+        const sa = Math.sin(a);
+        const low = sa < -0.25;
+        const size = (sa < -0.6 ? 0.4 : 0.54) * (0.86 + 0.28 * vary);
+        const reach = 0.56 + (vary - 0.5) * 0.08;
+        head.add(ball(k % 2 ? "#a8562a" : "#b4622d", size, size * 0.92, 0.48, Math.cos(a) * reach * 1.07, sa * (sa < 0 ? 0.48 : reach), (low ? 0.04 : -0.08) + (vary - 0.5) * 0.08));
       }
+      for (const s of [-1, 1]) head.add(ball("#a8562a", 0.36, 0.32, 0.36, s * 0.42, -0.2, 0.2));
       head.add(ball("#f2b33d", 0.82, 0.76, 0.72, 0, 0, 0.16));
       head.add(ball("#ffe3a3", 0.46, 0.32, 0.32, 0, -0.15, 0.48));
       head.add(ball("#7a3d2a", 0.17, 0.12, 0.1, 0, -0.06, 0.63, false));
-      for (const s of [-1, 1]) head.add(ball("#f2b33d", 0.24, 0.24, 0.14, s * 0.33, 0.34, 0.12));
+      // Round ears standing in front of the mane, so the head's outline reads.
+      for (const s of [-1, 1]) head.add(ball("#f2b33d", 0.26, 0.26, 0.16, s * 0.34, 0.35, 0.25));
       eyes(head, 0.18, 0.1, 0.46);
       blush(head, 0.3, -0.1, 0.44);
       scarf(body, team, 1.72, 0.0, 0.88, 0.78);
@@ -946,6 +1018,175 @@ function makeAnimal(id: string, team: string): AnimalRig {
       style = "fly";
       break;
     }
+    case "parrot": {
+      // AH-64 Apache-inspired attack helicopter in matte olive drab with twin turbine nacelles, stub wings
+      // holding dual side machine guns + outboard honeycomb rocket pods + inboard ground-attack missile racks,
+      // chin TADS sensor turret, wheeled landing gear, 4-blade main rotor, X tail rotor, and a Scarlet Macaw
+      // Parrot pilot visible inside the faceted armored glass canopy.
+      const OLIVE = "#4b5342";
+      const OLIVE_DARK = "#363c30";
+      const GUNMETAL = "#252924";
+      const LENS = "#6b47a8";
+      const PARROT_RED = "#e63946";
+      const PARROT_GOLD = "#ffd166";
+      const PARROT_BLUE = "#1d84e8";
+      const PARROT_BEAK = "#f4ead5";
+
+      // Wheeled Apache landing gear (two main gear struts + tires + small tail wheel).
+      for (const s of [-1, 1]) {
+        add(limb(OLIVE_DARK, 0.055, [s * 0.42, 0.66, 0.48], [s * 0.56, 0.24, 0.54]));
+        add(limb(GUNMETAL, 0.036, [s * 0.34, 0.68, 0.24], [s * 0.54, 0.28, 0.5]));
+        add(cyl(TIRE, 0.22, 0.13, s * 0.58, 0.22, 0.54, 0, 0, Math.PI / 2));
+        add(cyl(OLIVE_DARK, 0.11, 0.145, s * 0.58, 0.22, 0.54, 0, 0, Math.PI / 2));
+      }
+      add(limb(OLIVE_DARK, 0.035, [0, 0.94, -1.88], [0, 0.52, -1.96]));
+      add(cyl(TIRE, 0.1, 0.07, 0, 0.48, -1.96, 0, 0, Math.PI / 2));
+
+      // Armored olive-drab main fuselage, side avionics sponsons, and team stripe.
+      add(rbox(OLIVE, 0.94, 0.56, 2.02, 0, 0.92, 0.08, 0.09));
+      add(rbox(OLIVE_DARK, 0.78, 0.26, 1.72, 0, 0.64, 0.18, 0.06));
+      for (const s of [-1, 1]) {
+        // Bulky forward avionics cheeks flanking the lower cockpit (signature Apache nose silhouette).
+        add(rbox(OLIVE, 0.36, 0.32, 1.32, s * 0.52, 0.76, 0.36, 0.06));
+        add(rbox(team, 0.07, 0.12, 1.12, s * 0.69, 0.79, 0.24, 0.02));
+      }
+      // Upper spine / transmission housing behind cockpit.
+      add(rbox(OLIVE, 0.74, 0.42, 1.12, 0, 1.36, -0.34, 0.08));
+      add(rbox(OLIVE_DARK, 0.58, 0.22, 0.82, 0, 1.62, -0.22, 0.05));
+
+      // Chin TADS/PNVS sensor turret with optical lens + under-chin chain gun detail.
+      add(rbox(OLIVE_DARK, 0.54, 0.24, 0.34, 0, 0.8, 1.18, 0.05));
+      add(cyl(OLIVE, 0.15, 0.26, 0.12, 0.78, 1.32, Math.PI / 2));
+      add(cyl(LENS, 0.09, 0.06, 0.12, 0.78, 1.44, Math.PI / 2));
+      add(rbox(OLIVE, 0.22, 0.22, 0.26, -0.14, 0.78, 1.3, 0.04));
+      add(cyl(GUNMETAL, 0.11, 0.18, 0, 0.97, 1.24, Math.PI / 2));
+      // Under-chin turret mount + short stabilizer detail.
+      add(rbox(GUNMETAL, 0.26, 0.18, 0.28, 0, 0.48, 0.74, 0.03));
+      add(limb(GUNMETAL, 0.04, [0, 0.44, 0.82], [0, 0.41, 1.24]));
+
+      // Twin side turbofan engine nacelles flanking the upper cockpit with dark round intakes.
+      for (const s of [-1, 1]) {
+        add(rbox(OLIVE, 0.52, 0.46, 1.18, s * 0.66, 1.26, -0.16, 0.14));
+        add(cyl(OLIVE_DARK, 0.2, 0.18, s * 0.66, 1.26, 0.42, Math.PI / 2));
+        add(cyl(GUNMETAL, 0.14, 0.12, s * 0.66, 1.26, 0.48, Math.PI / 2));
+        add(ball(OLIVE_DARK, 0.11, 0.11, 0.16, s * 0.66, 1.26, 0.51, false));
+        // Rear exhaust duct & wire cutter / sensor boom.
+        add(cyl(GUNMETAL, 0.13, 0.24, s * 0.66, 1.24, -0.8, Math.PI / 2));
+        add(limb(GUNMETAL, 0.024, [s * 0.74, 1.48, 0.18], [s * 0.96, 1.54, 0.26]));
+      }
+
+      // Wide stub wings on both sides carrying dual side MGs, outboard rocket pods, and inboard missile racks.
+      for (const s of [-1, 1]) {
+        // Tapered stub wing + team wingtip pod.
+        add(rbox(OLIVE, 1.22, 0.14, 0.62, s * 1.06, 0.98, 0.12, 0.04));
+        add(rbox(OLIVE_DARK, 0.28, 0.18, 0.48, s * 1.66, 0.96, 0.12, 0.05));
+        add(rbox(team, 0.26, 0.1, 0.22, s * 1.68, 1.03, 0.12, 0.02));
+
+        // Dual side-mounted machine guns on BOTH stub wings (receiver + twin barrels + muzzle brakes).
+        add(rbox(GUNMETAL, 0.2, 0.18, 0.64, s * 1.15, 0.84, 0.28, 0.03));
+        add(limb(GUNMETAL, 0.036, [s * 1.11, 0.83, 0.54], [s * 1.11, 0.81, 1.24]));
+        add(limb(GUNMETAL, 0.036, [s * 1.19, 0.83, 0.54], [s * 1.19, 0.81, 1.24]));
+        add(cyl(METAL, 0.048, 0.09, s * 1.11, 0.81, 1.26, Math.PI / 2));
+        add(cyl(METAL, 0.048, 0.09, s * 1.19, 0.81, 1.26, Math.PI / 2));
+
+        // Outboard Hydra 70 cylindrical rocket pod with dark honeycomb front face.
+        add(rbox(OLIVE_DARK, 0.1, 0.28, 0.28, s * 1.52, 0.82, 0.12, 0.02));
+        add(cyl(OLIVE, 0.2, 0.72, s * 1.52, 0.66, 0.14, Math.PI / 2));
+        add(cyl(GUNMETAL, 0.18, 0.08, s * 1.52, 0.66, 0.5, Math.PI / 2));
+        for (let k = 0; k < 6; k++) {
+          const a = (k / 6) * Math.PI * 2;
+          add(ball("#121412", 0.055, 0.055, 0.04, s * 1.52 + Math.cos(a) * 0.1, 0.66 + Math.sin(a) * 0.1, 0.54, false));
+        }
+
+        // Inboard pylon + twin ground-attack missiles with yellow warhead bands.
+        add(rbox(OLIVE_DARK, 0.1, 0.26, 0.3, s * 0.84, 0.8, 0.14, 0.02));
+        for (const row of [-0.08, 0.08]) {
+          const mx = s * 0.84 + row;
+          const my = 0.64 - Math.abs(row) * 0.5;
+          add(cyl(GUNMETAL, 0.052, 0.68, mx, my, 0.22, Math.PI / 2));
+          add(cone(OLIVE_DARK, 0.052, 0.14, mx, my, 0.61, Math.PI / 2));
+          add(cyl("#e8c84a", 0.056, 0.06, mx, my, 0.44, Math.PI / 2));
+        }
+      }
+
+      // Armored cockpit frame struts + faceted translucent Apache canopy (Parrot pilot visible inside!).
+      for (const s of [-1, 1]) {
+        add(limb(GUNMETAL, 0.032, [s * 0.34, 1.12, 1.02], [s * 0.28, 1.66, 0.32]));
+        add(limb(GUNMETAL, 0.028, [s * 0.42, 1.12, 0.42], [s * 0.34, 1.64, -0.02]));
+      }
+      add(rbox(GUNMETAL, 0.6, 0.05, 0.06, 0, 1.66, 0.32, 0.01));
+      const canopy = new THREE.Mesh(
+        new THREE.BoxGeometry(0.76, 0.54, 0.96),
+        new THREE.MeshToonMaterial({ color: "#9fd6dc", gradientMap: RAMP, transparent: true, opacity: 0.26, depthWrite: false }),
+      );
+      canopy.position.set(0, 1.38, 0.48);
+      canopy.rotation.x = 0.22;
+      canopy.userData.keep = true;
+      add(canopy);
+
+      // Tail boom, vertical swept tailfin (with team color stripe), horizontal stabilator, and X-4-blade tail rotor.
+      add(limb(OLIVE, 0.2, [0, 1.12, -0.82], [0, 1.2, -2.08]));
+      const tailFin = rbox(OLIVE, 0.12, 0.86, 0.48, 0, 1.48, -1.96, 0.04);
+      tailFin.rotation.x = -0.22;
+      add(tailFin);
+      const tailTeam = rbox(team, 0.135, 0.24, 0.42, 0, 1.72, -2.04, 0.02);
+      tailTeam.rotation.x = -0.22;
+      add(tailTeam);
+      add(rbox(OLIVE_DARK, 0.96, 0.07, 0.28, 0, 1.16, -1.84, 0.02));
+      // X-angled 4-blade Apache tail rotor.
+      tailRotor = new THREE.Group();
+      tailRotor.position.set(0.18, 1.56, -2.02);
+      tailRotor.add(cyl(GUNMETAL, 0.08, 0.12, 0, 0, 0, 0, 0, Math.PI / 2));
+      const tb1 = rbox(GUNMETAL, 0.04, 0.72, 0.08, 0.04, 0, 0, 0.01);
+      tb1.rotation.x = 0.45;
+      tailRotor.add(tb1);
+      const tb2 = rbox(GUNMETAL, 0.04, 0.72, 0.08, 0.07, 0, 0, 0.01);
+      tb2.rotation.x = -0.75;
+      tailRotor.add(tb2);
+      body.add(tailRotor);
+
+      // Heavy 4-blade main rotor mast, swashplate, mast cap, and 4 long blades with yellow/team tips.
+      add(cyl(GUNMETAL, 0.1, 0.56, 0, 1.88, -0.18));
+      add(cyl(OLIVE_DARK, 0.22, 0.08, 0, 1.84, -0.18));
+      const mainRotor = new THREE.Group();
+      mainRotor.position.set(0, 2.16, -0.18);
+      mainRotor.add(cyl(GUNMETAL, 0.24, 0.14, 0, 0, 0));
+      mainRotor.add(cyl(OLIVE_DARK, 0.16, 0.16, 0, 0.13, 0));
+      mainRotor.add(rbox(GUNMETAL, 3.55, 0.05, 0.19, 0, 0.03, 0, 0.015));
+      mainRotor.add(rbox(GUNMETAL, 0.19, 0.05, 3.55, 0, 0.03, 0, 0.015));
+      for (const s of [-1, 1]) {
+        mainRotor.add(rbox(PARROT_GOLD, 0.26, 0.055, 0.2, s * 1.62, 0.03, 0, 0.01));
+        mainRotor.add(rbox(team, 0.2, 0.055, 0.26, 0, 0.03, s * 1.62, 0.01));
+      }
+      body.add(mainRotor);
+      rotors.push(mainRotor);
+
+      // Scarlet Macaw Parrot pilot inside the cockpit!
+      add(ball(PARROT_RED, 0.48, 0.44, 0.46, 0, 1.16, 0.42));
+      for (const s of [-1, 1]) {
+        // Bright gold & cobalt-blue macaw wing feathers tucked on the cockpit shoulders.
+        add(ball(PARROT_GOLD, 0.16, 0.24, 0.26, s * 0.24, 1.16, 0.36, false));
+        add(ball(PARROT_BLUE, 0.12, 0.2, 0.24, s * 0.26, 1.08, 0.28, false));
+      }
+      head.position.set(0, 1.44, 0.48);
+      head.add(ball(PARROT_RED, 0.56, 0.52, 0.54));
+      // White macaw cheek patches.
+      for (const s of [-1, 1]) head.add(ball("#fff9f0", 0.16, 0.2, 0.2, s * 0.2, 0.02, 0.14, false));
+      // Expressive blink/smile eyes (required by critters.test.ts!).
+      eyes(head, 0.15, 0.05, 0.24, 0.1);
+      // Iconic curved hooked parrot beak (ivory upper hook + dark lower mandible).
+      const upperBeak = cone(PARROT_BEAK, 0.11, 0.24, 0, -0.02, 0.34, Math.PI * 0.62);
+      head.add(upperBeak);
+      head.add(ball(GUNMETAL, 0.12, 0.09, 0.12, 0, -0.1, 0.28, false));
+      // Bold tropical head crest feathers + tiny pilot headset earcups.
+      head.add(ball(PARROT_RED, 0.14, 0.2, 0.22, 0, 0.3, -0.02, false));
+      head.add(ball(PARROT_GOLD, 0.1, 0.16, 0.18, 0, 0.34, -0.1, false));
+      for (const s of [-1, 1]) head.add(cyl(GUNMETAL, 0.09, 0.06, s * 0.28, 0.02, -0.02, 0, 0, Math.PI / 2));
+
+      flagMount.position.set(0, 1.58, -1.15);
+      style = "fly";
+      break;
+    }
     case "raven": {
       // A small stealth jet, all flat facets and sharp sweeps in matte slate, flown by a raven in an open cockpit.
       // No real plane's markings: team-colored wingtips and fin tips, and a warm-tinted windscreen.
@@ -1149,6 +1390,9 @@ function makeAnimal(id: string, team: string): AnimalRig {
   wheels.forEach((w, i) => (w.name = `wheel${i}`));
   rotors.forEach((r, i) => (r.name = `rotor${i}`));
   if (FURRY.has(id)) tuft(head, team);
+  // How soft each part is and the shade the parts cast on each other, worked out over the whole animal at rest
+  // before its groups are baked down (see plush.ts).
+  plush = plushFor(id, team, root, body, head, wings);
   // Bake: each group of still parts becomes one outlined mesh.
   const keepSet = new Set<THREE.Object3D>([
     head,
@@ -1164,7 +1408,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
     ...(blade ? [blade] : []),
     ...treads,
   ]);
-  bake(body, keepSet);
+  bake(body, keepSet, FURRY.has(id) ? team : null);
   bake(head, new Set(wings), FURRY.has(id) ? team : null);
   for (const w of [...wings, ...wheels, ...rotors]) bake(w as THREE.Group, new Set());
   if (pogo) bake(pogo, new Set());
@@ -1180,6 +1424,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
   if (bladeTop) bake(bladeTop, new Set());
   for (const g of bladeWings) bake(g, new Set());
   for (const g of treads) bake(g, new Set());
+  plush = null;
   const far = bakeWhole(root, body);
   // The outline-free copies were only for the crowd shape. Left in userData they'd be deep-copied as JSON every time
   // this rider is cloned (three's Object3D.copy), which was ~40 ms a rider: 10 s to lay out a Conquest match.
@@ -1188,7 +1433,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
   const size = far.boundingBox!.getSize(new THREE.Vector3());
   return {
     face: root.getObjectByName("face") as THREE.Mesh | undefined,
-    fur: root.getObjectByName("fur") as THREE.Mesh | undefined,
+    fur: linkFur(root),
     root,
     body,
     head,
@@ -1242,16 +1487,18 @@ function bakeWhole(root: THREE.Object3D, body: THREE.Object3D): THREE.BufferGeom
       parts.push((mesh.userData.plain as THREE.BufferGeometry).clone().applyMatrix4(at));
       return;
     }
+    // (Its softness and contact shade ride along, so the crowd is lit like the near animals.)
     // Parts kept out of the bake (glowing bits, spinning wheels) come with an
     // index and no colors; give them the same layout as the baked ones, in
     // their own material's color, or the merge fails and the far animal vanishes.
     let g = mesh.geometry.clone().applyMatrix4(at);
-    if (g.index) g = g.toNonIndexed();
+    if (!g.index) indexed(g);
     for (const name of Object.keys(g.attributes)) if (name !== "position" && name !== "normal" && name !== "color") g.deleteAttribute(name);
     if (!g.attributes.color) {
       const mat = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshBasicMaterial;
       paint(g, mat.color ?? new THREE.Color("#ffffff"));
     }
+    plushed(g, 0, null);
     parts.push(g);
   });
   return mergeGeometries(parts) ?? new THREE.BufferGeometry();
@@ -1270,41 +1517,39 @@ export function setInkScale(fovDeg: number, viewHeightCss: number, px = 1.3): vo
 }
 
 /**
- * The animals' toon shader, with two additions:
- * - outline shells (aInk = 1) are pushed out further the farther they are,
- *   so the pen line keeps its width on screen instead of thinning away;
- * - a thin warm rim of light around the edge, so an animal's shape reads
- *   against busy ground.
+ * The animals' shader: the toon material lit as soft plush (see plush.ts),
+ * with outline shells (aInk = 1) that keep a pen line's width on screen far
+ * off, so an animal reads against busy ground, and fade away close up, where
+ * the soft light carries the form.
  */
 export const animalMat = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP });
 animalMat.onBeforeCompile = (shader) => {
   shader.uniforms.uInkGrow = INK_WIDTH.uGrow;
   shader.vertexShader = shader.vertexShader
-    .replace("#include <common>", "#include <common>\nattribute float aInk;\nvarying float vInk;\nuniform float uInkGrow;")
+    .replace(
+      "#include <common>",
+      "#include <common>\nattribute float aInk;\nattribute float aSoft;\nattribute float aOcc;\nvarying float vInk;\nvarying float vSoft;\nvarying float vOcc;\nuniform float uInkGrow;",
+    )
     .replace(
       "#include <morphtarget_vertex>",
       `#include <morphtarget_vertex>
       vInk = aInk;
+      vSoft = aSoft;
+      vOcc = aOcc;
       #ifndef USE_INSTANCING
       if (aInk > 0.5) {
         float inkDepth = -(modelViewMatrix * vec4(transformed, 1.0)).z;
-        // Shell normals point inward, so out is along -objectNormal.
-        transformed -= normalize(objectNormal) * max(0.0, inkDepth * uInkGrow - ${OUTLINE.toFixed(3)});
+        float inkT = clamp((inkDepth - ${INK_NEAR.toFixed(1)}) / ${(INK_FAR - INK_NEAR).toFixed(1)}, 0.0, 1.0);
+        float inkWide = max(inkDepth * uInkGrow, ${OUTLINE.toFixed(3)}) * inkT * inkT * (3.0 - 2.0 * inkT);
+        // Baked ${OUTLINE.toFixed(3)} out; moved to inkWide out, or tucked just inside the part when there's to be
+        // none. Shell normals point inward, so out is along -objectNormal.
+        transformed -= normalize(objectNormal) * ((inkWide > 0.002 ? inkWide : -0.006) - ${OUTLINE.toFixed(3)});
       }
       #endif`,
     );
-  shader.fragmentShader = shader.fragmentShader
-    .replace("#include <common>", "#include <common>\nvarying float vInk;")
-    .replace(
-      "#include <opaque_fragment>",
-      `{
-        float rim = 1.0 - max(dot(normal, normalize(vViewPosition)), 0.0);
-        outgoingLight += vec3(1.0, 0.95, 0.86) * smoothstep(0.6, 0.68, rim) * 0.2 * (1.0 - vInk);
-      }
-      #include <opaque_fragment>`,
-    );
+  shader.fragmentShader = shader.fragmentShader.replace("#include <lights_toon_pars_fragment>", PLUSH_LIGHTS);
 };
-animalMat.customProgramCacheKey = () => "animal-ink-rim";
+animalMat.customProgramCacheKey = () => "animal-plush";
 
 /** Copy the animal shader's additions onto a clone of animalMat (Material.clone drops them). */
 export function keepAnimalLook(copy: THREE.Material, from: THREE.Material): void {
@@ -1357,30 +1602,60 @@ function bake(group: THREE.Group, keep: Set<THREE.Object3D>, furFor: string | nu
   /** The same parts without their outlines, for the crowd shape (see bakeWhole). */
   const plain: THREE.BufferGeometry[] = [];
   const color = new THREE.Color();
-  const own = group.children.filter((c) => {
+  let own = group.children.filter((c) => {
     const mesh = c as THREE.Mesh;
     return mesh.isMesh && !keep.has(mesh) && !mesh.userData.keep && mesh.userData.color !== undefined;
   }) as THREE.Mesh[];
   const face = own.some((m) => m.userData.eye);
   /** The parts that grow fur: outlined, not eyes, not the white/dark/pink trim. */
   const pelt: THREE.BufferGeometry[] = [];
+  group.updateMatrixWorld(true);
+  const toBody = plush ? new THREE.Matrix4().multiplyMatrices(plush.toBody, group.matrixWorld) : null;
+  // The animal's own soft balls and capsules here, joined into one sculpted skin (see sculpt.ts): the rest of the
+  // parts (eyes, noses, trim, garments, its ride, anything too thin to mesh) stay as they are.
+  const joined = plush && toBody ? own.filter(sculptable) : [];
+  if (plush && toBody && joined.length >= 2) {
+    // A head keeps its clumps and features distinct (a tight fillet); a body melts its limbs in (a wide one).
+    const geo = skinOf(joined, toBody, face ? SCULPT_BLEND_HEAD : SCULPT_BLEND);
+    const furLen = geo.attributes.aFurLen;
+    geo.deleteAttribute("aFurLen");
+    plain.push(geo);
+    const soft = geo.attributes.aSoft as THREE.BufferAttribute;
+    let furry = 0;
+    for (let i = 0; i < soft.count; i++) furry += soft.getX(i) >= 0.95 ? 1 : 0;
+    if (furFor !== null && furry > soft.count / 2) pelt.push(withFurLength(geo, furLen as THREE.BufferAttribute));
+    const near = inked(geo.clone(), 0);
+    if (face) faceMorphs(near, undefined);
+    parts.push(near);
+    const line = inked(shell(geo, null), 1);
+    if (face) faceMorphs(line, undefined);
+    parts.push(line);
+    for (const m of joined) group.remove(m);
+    own = own.filter((m) => !joined.includes(m));
+  }
   for (const mesh of own) {
     mesh.updateMatrix();
     const g = mesh.geometry.clone().applyMatrix4(mesh.matrix);
     for (const name of Object.keys(g.attributes)) if (name !== "position" && name !== "normal") g.deleteAttribute(name);
-    const geo = g.index ? g.toNonIndexed() : g;
+    const soft = plush?.soft.get(mesh) ?? 0;
+    // The shade of the other parts, worked out on the shared corners before they're split per face.
+    const self = plush?.blobs.get(mesh);
+    plushed(g, soft, plush && toBody ? contactShade(g, toBody, self ? plush.all.filter((b) => b !== self) : plush.all) : null);
+    const geo = g.index ? g : indexed(g);
     color.set(mesh.userData.color as string);
     paint(geo, color);
     plain.push(geo);
     const eye = mesh.userData.eye as [number, number, number, number] | undefined;
-    // Fur on the animal, not on its team-colored hat or scarf.
+    // Fur on the animal's own soft coat: not its eyes, blush, team-colored hat or scarf, or its ride.
     const col = mesh.userData.color as string;
-    if (furFor !== null && mesh.userData.ink && !eye && !BALD.has(col) && col !== furFor) pelt.push(geo);
+    if (furFor !== null && soft >= 0.95 && col !== BLUSH) {
+      pelt.push(withFurLength(geo, new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count).fill(FUR_LONG[col] ?? 1), 1)));
+    }
     const near = inked(geo.clone(), 0);
     if (face) faceMorphs(near, eye);
     parts.push(near);
     if (mesh.userData.ink) {
-      const line = inked(shell(geo), 1);
+      const line = inked(shell(geo, color), 1);
       if (face) faceMorphs(line, eye);
       parts.push(line);
     }
@@ -1401,60 +1676,123 @@ function bake(group: THREE.Group, keep: Set<THREE.Object3D>, furFor: string | nu
   }
 }
 
+/** A copy of a part for its fur coat, with how long its fur grows at each vertex. */
+function withFurLength(geo: THREE.BufferGeometry, len: THREE.BufferAttribute): THREE.BufferGeometry {
+  const coat = new THREE.BufferGeometry();
+  for (const name of ["position", "normal", "color", "aOcc"]) coat.setAttribute(name, geo.attributes[name]);
+  coat.setAttribute("aFurLen", len);
+  coat.setIndex(geo.index);
+  return coat;
+}
+
 /** Colors that never grow fur: eye whites, pupils, blush, outline ink. */
 const BALD = new Set([WHITE, PUPIL, BLUSH, "#2a2238"]);
 
 /** Fur shells, past the skin: how many, and how far out the last one sits. */
-const FUR_LAYERS = 5;
-const FUR_LENGTH = 0.05;
+const FUR_LAYERS = 8;
+const FUR_LENGTH = 0.019;
 
 /**
- * Shell fur: the skin drawn again FUR_LAYERS times, each pushed a little
- * further out along its normals and with most of its pixels left out in a
- * pattern of round strands that thin toward the tips. Seen together the
- * layers read as short, soft fur, in one extra draw. Each strand darkens
- * toward the root, like fur in its own shade.
+ * Shell fur: the coat drawn again FUR_LAYERS times, each pushed a little
+ * further out along its normals (and combed a little down and back, more
+ * toward the tips) with the pixels between its tufts left out. The coat
+ * grows in chunky tufts, groomed (stretched along the comb, down and back):
+ * each a soft cone, wide at the root and narrowing to its tip, whole in the
+ * middle and frayed into fine strands only at its rim, so the outline breaks
+ * into tufts rather than single hairs. Under the tufts an opaque under-coat
+ * covers the skin. Roots are darker than tips, which shows most toward the
+ * outline, where you look along the tufts; where the coat faces you it lies
+ * quiet, a smooth plush base rather than a grain of strands, and a short nap
+ * (a muzzle, a paw, a chest) is quieter still. The shells are blended over
+ * each other from the skin out, so a tuft's soft edge and its fading tips
+ * melt into what's behind them instead of stepping, and the fur is short
+ * enough that its shells sit under a pixel apart at play distance, so a
+ * strand on the outline reads as one tapered fiber, not a dotted line.
  */
 export const furMat = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP });
 furMat.onBeforeCompile = (shader) => {
   shader.vertexShader = shader.vertexShader
-    .replace("#include <common>", "#include <common>\nattribute float aLayer;\nvarying float vLayer;\nvarying vec3 vFur;")
+    .replace(
+      "#include <common>",
+      "#include <common>\nattribute float aLayer;\nattribute float aOcc;\nattribute float aFurLen;\nvarying float vLayer;\nvarying vec3 vFur;\nvarying float vLen;\nvarying float vSoft;\nvarying float vOcc;\nvarying float vInk;",
+    )
     .replace(
       "#include <begin_vertex>",
       `#include <begin_vertex>
       vLayer = aLayer;
-      vFur = position * 30.0;
-      transformed += normalize(objectNormal) * aLayer * ${FUR_LENGTH.toFixed(3)};`,
+      vLen = aFurLen;
+      vSoft = 0.62;
+      vOcc = aOcc;
+      vInk = 0.0;
+      // Groomed down and back: strand space is drawn out along the comb, so the nap flows one way.
+      vec3 comb = vec3(0.0, -0.8, -0.6);
+      vFur = (position - comb * dot(position, comb) * 0.55) * 95.0;
+      vec3 furN = normalize(objectNormal);
+      // Long locks reach further and sweep further back; a short nap lies tight.
+      float furLen = ${FUR_LENGTH.toFixed(3)} * aFurLen;
+      transformed += furN * aLayer * furLen + (comb - furN * dot(comb, furN)) * aLayer * aLayer * furLen * (0.6 + 0.3 * aFurLen);`,
     );
   shader.fragmentShader = shader.fragmentShader
-    .replace("#include <common>", "#include <common>\nvarying float vLayer;\nvarying vec3 vFur;")
+    .replace("#include <common>", "#include <common>\nvarying float vLayer;\nvarying vec3 vFur;\nvarying float vLen;")
+    .replace("#include <lights_toon_pars_fragment>", PLUSH_LIGHTS)
     .replace(
       "#include <color_fragment>",
       `#include <color_fragment>
       {
+        // Tufts: one every few centimeters, stretched along the comb, its middle jittered.
+        vec3 cq = vFur * 0.2;
+        vec3 cc = floor(cq);
+        vec3 jit = fract(sin(vec3(dot(cc, vec3(127.1, 311.7, 74.7)), dot(cc, vec3(269.5, 183.3, 246.1)), dot(cc, vec3(113.5, 271.9, 124.6)))) * 43758.5453);
+        vec3 mid = cc + 0.5 + (jit - 0.5) * 0.4;
+        float fromMid = length(cq - mid);
+        // How far this is a nap (a muzzle's, a paw's) rather than a coat: a nap's tufts merge into one.
+        float nap = 1.0 - clamp((vLen - 0.55) / 0.45, 0.0, 1.0);
+        // Each tuft is a soft cone, wide at the root and narrowing to its tip, so the coat is chunky
+        // clumps with partings between them, and the outline breaks into tufts, not single hairs.
+        float rc = mix(0.72 + 0.3 * nap, 0.12, pow(vLayer, 0.8)) * (0.85 + 0.3 * jit.z);
+        float edge = fwidth(fromMid) + 0.04;
+        float cone = 1.0 - smoothstep(rc - edge, rc + edge, fromMid);
+        // Fine strands, round with a soft edge about a pixel wide, fray only a tuft's rim; its middle stays whole.
         vec3 cell = floor(vFur);
         float h = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
-        // A strand in most cells, round, narrowing toward its tip.
         float d = length(fract(vFur) - 0.5);
-        if (h < 0.2 || d > 0.48 * (1.0 - vLayer * 0.85)) discard;
-        diffuseColor.rgb *= 0.78 + 0.3 * vLayer;
+        float r = 0.5 * (1.0 - vLayer * 0.65);
+        float soft = fwidth(d) * 0.75 + 0.02;
+        float strand = (1.0 - smoothstep(r - soft, r + soft, d)) * step(0.06, h);
+        float fray = smoothstep(0.5, 1.0, fromMid / max(rc, 0.05));
+        float cov = vLayer < 0.06 ? 1.0 : cone * mix(1.0, strand, fray);
+        // The outer shells fade.
+        cov *= 1.0 - vLayer * vLayer * 0.5;
+        if (cov < 0.04) discard;
+        diffuseColor.a = cov;
+        // Down in the partings the fur is in its own shade and the tips catch the light, each tuft a
+        // little different: most toward the outline, where you see along the tufts. Where the coat faces
+        // you (and on a short nap) it lies quiet, a smooth plush base.
+        float facing = abs(dot(normalize(vNormal), normalize(vViewPosition)));
+        float depth = mix(1.0, 0.45, nap) * mix(1.0, 0.3, smoothstep(0.35, 0.85, facing));
+        diffuseColor.rgb *= (1.0 - 0.24 * depth + 0.26 * depth * vLayer) * (1.0 + (jit.x - 0.5) * 0.1 * depth);
       }`,
     );
 };
-furMat.customProgramCacheKey = () => "animal-fur";
+furMat.customProgramCacheKey = () => "animal-fur-plush";
+// Blended, shell over shell from the skin out (the order they're merged in): a tuft's soft edge fades
+// smoothly into what's behind it, where a few coverage samples a pixel would step it.
+furMat.transparent = true;
 
 function furCoat(pelt: THREE.BufferGeometry[]): THREE.Mesh | null {
   const skin = mergeGeometries(pelt.map((g) => {
     const c = new THREE.BufferGeometry();
-    for (const name of ["position", "normal", "color"]) c.setAttribute(name, g.attributes[name]);
+    for (const name of ["position", "normal", "color", "aOcc", "aFurLen"]) c.setAttribute(name, g.attributes[name]);
+    c.setIndex(g.index);
     return c;
   }));
   if (!skin) return null;
   const n = skin.attributes.position.count;
   const layers: THREE.BufferGeometry[] = [];
-  for (let k = 1; k <= FUR_LAYERS; k++) {
+  for (let k = 0; k <= FUR_LAYERS; k++) {
     const l = skin.clone();
-    l.setAttribute("aLayer", new THREE.BufferAttribute(new Float32Array(n).fill(k / FUR_LAYERS), 1));
+    // The under-coat (k = 0) sits a hair off the skin.
+    l.setAttribute("aLayer", new THREE.BufferAttribute(new Float32Array(n).fill(k === 0 ? 0.05 : k / FUR_LAYERS), 1));
     layers.push(l);
   }
   const geo = mergeGeometries(layers);
@@ -1506,29 +1844,214 @@ function paint(geo: THREE.BufferGeometry, c: THREE.Color): THREE.BufferGeometry 
   return geo;
 }
 
-/** The inside out ink shell around a part. */
-function shell(geo: THREE.BufferGeometry): THREE.BufferGeometry {
+/** The outline's color for a part of `color`: a deep shade of it, a little toward ink. */
+function inkFor(color: THREE.Color): THREE.Color {
+  return new THREE.Color().copy(color).multiplyScalar(0.3).lerp(INK, 0.35);
+}
+
+/** Whether a part joins its group's sculpted skin: a soft, outlined ball or capsule of the animal, thick enough to mesh. */
+function sculptable(mesh: THREE.Mesh): boolean {
+  const ud = mesh.userData;
+  const soft = plush?.soft.get(mesh) ?? 0;
+  // Not eyes, glossy bits, the ride, or garments (knits keep their own seams).
+  if (!ud.ink || ud.eye || soft < 0.3 || soft === KNIT || typeof ud.soft === "number") return false;
+  if (mesh.geometry === sphereHi || mesh.geometry === sphereLo) {
+    // Big enough across to mesh, and not so thin it would break up (an ear can be a flat disc; a wing membrane can't).
+    const r = [mesh.scale.x / 2, mesh.scale.y / 2, mesh.scale.z / 2].sort((a, b) => a - b);
+    return r[2] >= SCULPT_MIN_RADIUS && r[0] >= SCULPT_MIN_RADIUS * 0.6;
+  }
+  if (mesh.geometry instanceof THREE.CapsuleGeometry) return mesh.geometry.parameters.radius >= SCULPT_MIN_RADIUS;
+  return false;
+}
+
+/**
+ * The sculpted skin of `joined` (in their group's space): one surface,
+ * colored and softened per vertex, shaded in its own creases and by the
+ * animal's other parts.
+ */
+function skinOf(joined: THREE.Mesh[], toBody: THREE.Matrix4, blend: number): THREE.BufferGeometry {
+  // The same kind for the other team has the same skin (team colors are never part of it): sculpt it once.
+  const key = `${blend}|${[...toBody.elements].map((e) => e.toFixed(4)).join(",")}|${joined
+    .map((m) => `${m.userData.color}:${plush?.soft.get(m)}:${[...m.matrix.elements].map((e) => e.toFixed(4)).join(",")}:${m.geometry.uuid}`)
+    .join(";")}`;
+  const kept = skins.get(key);
+  if (kept) return kept.clone();
+  const geo = sculptSkin(joined, toBody, blend);
+  skins.set(key, geo);
+  return geo.clone();
+}
+
+/** Sculpted skins already made, by their parts (see skinOf). */
+const skins = new Map<string, THREE.BufferGeometry>();
+
+function sculptSkin(joined: THREE.Mesh[], toBody: THREE.Matrix4, blend: number): THREE.BufferGeometry {
+  const one = new THREE.Vector3(1, 1, 1);
+  const spec: SculptPart[] = joined.map((m) => {
+    const capsule = m.geometry instanceof THREE.CapsuleGeometry;
+    const prm = capsule ? (m.geometry as THREE.CapsuleGeometry).parameters : null;
+    return {
+      matrix: new THREE.Matrix4().compose(m.position, m.quaternion, one),
+      radii: prm ? new THREE.Vector3(prm.radius, prm.height, prm.radius) : m.scale.clone().multiplyScalar(0.5),
+      capsule,
+      color: new THREE.Color(m.userData.color as string),
+      soft: plush?.soft.get(m) ?? 0,
+      fur: FUR_LONG[m.userData.color as string] ?? 1,
+    };
+  });
+  const out = sculpt(spec, SCULPT_CELL, blend);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(out.position, 3));
+  geo.setAttribute("normal", new THREE.BufferAttribute(out.normal, 3));
+  geo.setIndex(new THREE.BufferAttribute(out.index, 1));
+  // The ride, eyes and trim shade it, and so do its own parts from outside (an arm the side of the body, a
+  // mane the rim of the face), as well as the sculpt's own creases (out.occ), worked out once per shared corner.
+  const mine = new Set(joined.map((m) => plush?.blobs.get(m)));
+  const own = (plush?.all ?? []).filter((b) => mine.has(b));
+  const others = contactShade(geo, toBody, (plush?.all ?? []).filter((b) => !mine.has(b)), own);
+  for (let i = 0; i < others.length; i++) others[i] = Math.min(others[i], out.occ[i]);
+  geo.setAttribute("aSoft", new THREE.BufferAttribute(out.soft, 1));
+  // How long the fur grows here: only the coat (see coatOf) wears it; bake() takes it off the skin itself.
+  geo.setAttribute("aFurLen", new THREE.BufferAttribute(out.fur, 1));
+  geo.setAttribute("aOcc", new THREE.BufferAttribute(others, 1));
+  geo.setAttribute("color", new THREE.BufferAttribute(out.color, 3));
+  return geo;
+}
+
+/**
+ * The inside out ink shell around a part of `color` (or of each vertex's own
+ * color, when null): its corners pushed out along their normals, its normals
+ * turned inward (so it stays dark from every side), and each triangle wound
+ * the other way round.
+ */
+function shell(geo: THREE.BufferGeometry, color: THREE.Color | null): THREE.BufferGeometry {
   const pos = geo.attributes.position as THREE.BufferAttribute;
   const nor = geo.attributes.normal as THREE.BufferAttribute;
   const n = pos.count;
   const p = new Float32Array(n * 3);
   const q = new Float32Array(n * 3);
-  for (let i = 0; i < n; i += 3) {
-    // Swap two corners of each triangle to turn it inside out.
-    for (let k = 0; k < 3; k++) {
-      const src = i + (k === 0 ? 0 : k === 1 ? 2 : 1);
-      const dst = (i + k) * 3;
-      p[dst] = pos.getX(src) + nor.getX(src) * OUTLINE;
-      p[dst + 1] = pos.getY(src) + nor.getY(src) * OUTLINE;
-      p[dst + 2] = pos.getZ(src) + nor.getZ(src) * OUTLINE;
-      // Normals point inward, so the shell stays dark from every side.
-      q[dst] = -nor.getX(src);
-      q[dst + 1] = -nor.getY(src);
-      q[dst + 2] = -nor.getZ(src);
-    }
+  for (let i = 0; i < n; i++) {
+    p[i * 3] = pos.getX(i) + nor.getX(i) * OUTLINE;
+    p[i * 3 + 1] = pos.getY(i) + nor.getY(i) * OUTLINE;
+    p[i * 3 + 2] = pos.getZ(i) + nor.getZ(i) * OUTLINE;
+    q[i * 3] = -nor.getX(i);
+    q[i * 3 + 1] = -nor.getY(i);
+    q[i * 3 + 2] = -nor.getZ(i);
+  }
+  const index = geo.index;
+  const tri = new Uint32Array(index ? index.count : n);
+  for (let t = 0; t < tri.length; t += 3) {
+    tri[t] = index ? index.getX(t) : t;
+    tri[t + 1] = index ? index.getX(t + 2) : t + 2;
+    tri[t + 2] = index ? index.getX(t + 1) : t + 1;
   }
   const out = new THREE.BufferGeometry();
   out.setAttribute("position", new THREE.BufferAttribute(p, 3));
   out.setAttribute("normal", new THREE.BufferAttribute(q, 3));
-  return paint(out, INK);
+  out.setIndex(new THREE.BufferAttribute(tri, 1));
+  plushed(out, (geo.attributes.aSoft as THREE.BufferAttribute | undefined)?.getX(0) ?? 0, null);
+  if (color) return paint(out, inkFor(color));
+  // Each corner's own color, deepened.
+  const src = geo.attributes.color as THREE.BufferAttribute;
+  const ink = new Float32Array(n * 3);
+  const c = new THREE.Color();
+  for (let i = 0; i < n; i++) inkFor(c.fromBufferAttribute(src, i)).toArray(ink, i * 3);
+  out.setAttribute("color", new THREE.BufferAttribute(ink, 3));
+  return out;
+}
+
+/** Give an unindexed shape an index (each corner its own), so it merges with the indexed parts. */
+function indexed(geo: THREE.BufferGeometry): THREE.BufferGeometry {
+  const n = geo.attributes.position.count;
+  const tri = new Uint32Array(n);
+  for (let i = 0; i < n; i++) tri[i] = i;
+  geo.setIndex(new THREE.BufferAttribute(tri, 1));
+  return geo;
+}
+
+/** Give a part its softness (aSoft) and contact shade (aOcc, all open when null) for the plush light. */
+function plushed(geo: THREE.BufferGeometry, soft: number, occ: Float32Array | null): THREE.BufferGeometry {
+  const n = geo.attributes.position.count;
+  geo.setAttribute("aSoft", new THREE.BufferAttribute(new Float32Array(n).fill(soft), 1));
+  geo.setAttribute("aOcc", new THREE.BufferAttribute(occ ?? new Float32Array(n).fill(1), 1));
+  return geo;
+}
+
+/** While an animal is being baked: how soft each part is, and the parts as occluders (see plush.ts). */
+interface Plush {
+  soft: Map<THREE.Object3D, number>;
+  blobs: Map<THREE.Object3D, Blob>;
+  all: Blob[];
+  /** World to the animal's body space. */
+  toBody: THREE.Matrix4;
+}
+let plush: Plush | null = null;
+
+/**
+ * The plush setup for an animal at rest: each part's softness, and every part
+ * big enough to cast shade as an occluder in body space.
+ */
+function plushFor(id: string, team: string, root: THREE.Object3D, body: THREE.Object3D, head: THREE.Object3D, wings: THREE.Object3D[]): Plush {
+  root.updateMatrixWorld(true);
+  const toBody = body.matrixWorld.clone().invert();
+  // The coat's colors: what the head and wings are made of, less eyes, trim, team colors and gear.
+  const pelt = new Set<string>(COAT_EXTRA[id] ?? []);
+  const trim = new Set([WHITE, PUPIL, BLUSH, TIRE, METAL, team]);
+  for (const g of [head, ...wings]) {
+    for (const c of g.children) {
+      const ud = c.userData;
+      if ((c as THREE.Mesh).isMesh && ud.round && ud.ink && !ud.eye && !trim.has(ud.color as string)) pelt.add(ud.color as string);
+    }
+  }
+  const coat = coatOf(id);
+  const out: Plush = { soft: new Map(), blobs: new Map(), all: [], toBody };
+  const at = new THREE.Matrix4();
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh || mesh.userData.color === undefined) return;
+    out.soft.set(mesh, softness(mesh, pelt, team, coat, HARD_HATS.has(id), mesh.parent === head));
+    const blob = blobOf(mesh.geometry, at.multiplyMatrices(toBody, mesh.matrixWorld));
+    if (blob.radius < 0.06) return;
+    out.blobs.set(mesh, blob);
+    out.all.push(blob);
+  });
+  return out;
+}
+
+/** How soft a part is: its coat's softness, KNIT for a team-colored knit, 0 for hard plastic, GLOSSY for eyes and noses. */
+function softness(mesh: THREE.Mesh, pelt: Set<string>, team: string, coat: number, hardHat: boolean, inHead: boolean): number {
+  const ud = mesh.userData;
+  if (ud.eye) return GLOSSY;
+  if (typeof ud.soft === "number") return ud.soft;
+  if (!ud.round) return 0;
+  const col = ud.color as string;
+  if (pelt.has(col) || col === BLUSH) return coat;
+  if (col === team) return hardHat ? 0 : KNIT;
+  // A small bare bit on a face: a nose, a lens, a tooth.
+  if (inHead && !ud.ink && Math.max(mesh.scale.x, mesh.scale.y, mesh.scale.z) < 0.25) return GLOSSY * 0.7;
+  return 0;
+}
+
+/**
+ * The animal's coats of shell fur (head and body) under one switch: main.ts
+ * shows `fur` on High, and setting the first coat's `visible` sets them all.
+ */
+function linkFur(root: THREE.Object3D): THREE.Mesh | undefined {
+  const coats: THREE.Mesh[] = [];
+  root.traverse((o) => {
+    if (o.name === "fur") coats.push(o as THREE.Mesh);
+  });
+  if (coats.length < 2) return coats[0];
+  const [first, ...rest] = coats;
+  let on = first.visible;
+  for (const c of rest) c.visible = on;
+  Object.defineProperty(first, "visible", {
+    configurable: true,
+    enumerable: true,
+    get: () => on,
+    set: (v: boolean) => {
+      on = v;
+      for (const c of rest) c.visible = v;
+    },
+  });
+  return first;
 }

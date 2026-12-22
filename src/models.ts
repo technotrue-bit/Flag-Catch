@@ -421,6 +421,8 @@ export function treeParts(
   lightPalette?: readonly string[],
 ): TreePart[] {
   const ball = new THREE.SphereGeometry(1, 10, 7);
+  /** A smaller leaf mass, in fewer facets: the extra lumps that break a round crown's outline. */
+  const lump = new THREE.SphereGeometry(1, 8, 6);
   const tube = new THREE.CylinderGeometry(0.5, 0.5, 1, 8);
   const cone = new THREE.ConeGeometry(1, 1, 9);
   let baseParts: TreePart[];
@@ -511,15 +513,30 @@ export function treeParts(
       break;
     }
     default: {
-      // Round, soft trees: a trunk and a cluster of leaf balls.
-      const crown = fuse([
-        [ball, M(0, 2.9, 0, 1.5, 1.35, 1.5)],
-        [ball, M(0.85, 2.6, 0.3, 0.95, 0.9, 0.95)],
-        [ball, M(-0.7, 2.7, -0.4, 1.0, 0.9, 1.0)],
+      // Round, soft trees: a trunk that tapers up from a flared foot, two limbs reaching into a lumpy crown of
+      // leaf masses, and a lighter top where the sun lands.
+      const taper = new THREE.CylinderGeometry(0.3, 0.5, 1, 8);
+      const flare = new THREE.CylinderGeometry(0.5, 1, 1, 8);
+      const bole = fuse([
+        [taper, M(0, 1.05, 0, 0.5, 2.1, 0.5)],
+        [flare, M(0, 0.15, 0, 0.5, 0.3, 0.5)],
+        [taper, M(0.34, 2.05, 0.08, 0.2, 1.0, 0.2, 0.15, 0, -0.62)],
+        [taper, M(-0.3, 2.1, -0.12, 0.18, 0.9, 0.18, -0.2, 0, 0.58)],
       ]);
-      const top = fuse([[ball, M(0.35, 3.75, 0.25, 0.85, 0.75, 0.85)]]);
+      const crown = fuse([
+        [ball, M(0, 3.0, 0, 1.3, 1.12, 1.3)],
+        [ball, M(1.15, 2.7, 0.4, 0.92, 0.82, 0.92)],
+        [ball, M(-1.05, 2.85, -0.5, 0.96, 0.84, 0.96)],
+        [lump, M(0.3, 2.55, -1.15, 0.84, 0.74, 0.84)],
+        [lump, M(-0.5, 2.5, 1.05, 0.8, 0.7, 0.8)],
+        [lump, M(0.75, 3.35, -0.6, 0.7, 0.62, 0.7)],
+      ]);
+      const top = fuse([
+        [ball, M(0.25, 3.85, 0.25, 0.82, 0.7, 0.82)],
+        [lump, M(-0.6, 3.55, 0.3, 0.6, 0.52, 0.6)],
+      ]);
       baseParts = [
-        { geo: tube, mat: toon(trunk), offset: M(0, 1.1, 0, 0.5, 2.2, 0.5) },
+        { geo: bole, mat: toon(trunk), offset: ID },
         { geo: crown, mat: toon(leaf), offset: ID },
         { geo: top, mat: toon(leafLight), offset: ID },
       ];

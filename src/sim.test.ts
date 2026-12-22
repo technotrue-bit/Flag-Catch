@@ -749,7 +749,7 @@ describe("CPU brains and difficulty", () => {
     const hard = margin("hard");
     expect(easy).toBeGreaterThan(0);
     expect(easy).toBeGreaterThan(hard + 4);
-  }, 240_000);
+  }, 480_000); // Full matches; the neural bot brain (botnet.ts) made each one about a third slower.
 
   it("hard CPUs dodge more of the shots they see coming than easy ones", () => {
     const dodged = (difficulty: Difficulty) => {
@@ -994,7 +994,8 @@ describe("team plans and specialties", () => {
     let attacks = 0;
     let alone = 0;
     let waves = 0;
-    for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
+    // 40 matches: eight at a time land anywhere from 0.61 to 0.71.
+    for (let seed = 1; seed <= 40; seed++) {
       const m = createMatch({ seed, humanAnimal: "lion", perTeam: 16, duration: 900, flagsPerTeam: 0, mode: "conquest", world: "home" });
       for (const p of m.players) p.cpu = true;
       const on = m.players.map(() => new Set<number>());
@@ -1024,10 +1025,10 @@ describe("team plans and specialties", () => {
         }
       }
     }
-    expect(waves).toBeGreaterThan(20);
+    expect(waves).toBeGreaterThan(100);
     // Before, three in four went in on their own.
     expect(alone / attacks).toBeLessThan(0.68);
-  }, 120_000);
+  }, 600_000);
 
   it("a tie at the buzzer goes to overtime, and the next capture wins it", () => {
     const m = capture(1, { duration: 1 });
@@ -1063,7 +1064,7 @@ describe("team plans and specialties", () => {
       if (m.scores[0] === m.scores[1]) draws++;
     }
     expect(draws).toBeLessThanOrEqual(2);
-  }, 20000);
+  }, 40_000); // Eight full matches with the neural bot brain.
 
   it("both sides win about as often when the teams are the same", () => {
     // 96 matches with a gap of at most 12 (an eighth). It played 16 (gap 6), 32 (gap 8, Devin's call in PR #59) and

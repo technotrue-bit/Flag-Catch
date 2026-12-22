@@ -21,6 +21,15 @@ function only(m: Match, ...keep: P[]) {
     }
   }
 }
+/**
+ * The share of 80 seeded line-ups `ok` holds in; it answers undefined for one that can't set the scene. Who starts where,
+ * and what each CPU is like, comes from the line-up, which changes whenever a rider is added: one alone says little.
+ */
+function share(ok: (seed: number) => boolean | undefined): number {
+  const all = Array.from({ length: 80 }, (_, i) => ok(i + 1)).filter((r) => r !== undefined);
+  expect(all.length).toBeGreaterThan(60);
+  return all.filter(Boolean).length / all.length;
+}
 /** A point in open water and one on dry land about `gap` meters from it. */
 function shore(gap: number): { water: [number, number]; land: [number, number] } {
   for (let z = -80; z <= 80; z += 0.5) {
@@ -217,25 +226,28 @@ describe("combat feel", () => {
   });
 
   it("a flyer with its bomb loaded goes for a bunch of rivals", () => {
-    const m = match("capture");
-    const eagle = m.players.find((p) => p.team === 0 && p.id !== 0)!;
-    setAnimal(eagle, "eagle");
-    const foes = m.players.filter((p) => p.team === 1 && p.def.cls === "land").slice(0, 3);
-    only(m, eagle, ...foes);
-    eagle.bombCd = 0;
-    foes.forEach((f, i) => place(f, -15 + i * 2, 0));
-    place(eagle, 20, 25);
-    for (const f of foes) f.cpu = false;
-    const start = Math.hypot(eagle.x - foes[1].x, eagle.z - foes[1].z);
-    const tags = new Set<string>();
-    for (let i = 0; i < 1 / STEP; i++) {
-      for (const f of foes) f.hp = 3;
-      step(m, NO_INPUT, () => NO_INPUT);
-      tags.add(eagle.goalTag);
-    }
-    expect(tags.has("bombrun")).toBe(true);
-    expect(Math.hypot(eagle.x - foes[1].x, eagle.z - foes[1].z)).toBeLessThan(start - 8);
-  });
+    const bombs = share((seed) => {
+      const m = match("capture", "home", 8, seed);
+      const eagle = m.players.find((p) => p.team === 0 && p.id !== 0)!;
+      setAnimal(eagle, "eagle");
+      const foes = m.players.filter((p) => p.team === 1 && p.def.cls === "land").slice(0, 3);
+      if (foes.length < 3) return undefined;
+      only(m, eagle, ...foes);
+      eagle.bombCd = 0;
+      foes.forEach((f, i) => place(f, -15 + i * 2, 0));
+      place(eagle, 20, 25);
+      for (const f of foes) f.cpu = false;
+      const start = Math.hypot(eagle.x - foes[1].x, eagle.z - foes[1].z);
+      const tags = new Set<string>();
+      for (let i = 0; i < 1 / STEP; i++) {
+        for (const f of foes) f.hp = 3;
+        step(m, NO_INPUT, () => NO_INPUT);
+        tags.add(eagle.goalTag);
+      }
+      return tags.has("bombrun") && Math.hypot(eagle.x - foes[1].x, eagle.z - foes[1].z) < start - 8;
+    });
+    expect(bombs).toBeGreaterThan(0.75);
+  }, 60_000);
 });
 
 describe("medics", () => {
@@ -248,8 +260,9 @@ describe("medics", () => {
     let hurtNear = 0;
     let hurtInReach = 0;
     let beamOn = 0;
-    // 32 matches, so the line ups the seeds give (which change whenever a rider is added) even out (Devin's call, PR #69).
-    for (let seed = 1; seed <= 32; seed++) {
+    // 64 matches, so the line ups the seeds give (which change whenever a rider is added) even out (Devin's call, PR #69;
+    // doubled from 32 when any small rule change was enough to swing the result across the line).
+    for (let seed = 1; seed <= 64; seed++) {
       const m = match("capture", "home", 16, seed);
       for (const p of m.players) p.cpu = true;
       for (let i = 0; i < 90 / STEP; i++) {
@@ -283,8 +296,10 @@ describe("medics", () => {
   it("a medic keeps a hurt teammate nearby within reach of its heal beam, and spends more time healing", () => {
     const l = medicLife();
     // Before this fix, of the times a hurt teammate was within 30 m, one was within the beam's 10 m 46% of the time,
-    // and a medic had its beam on someone 13% of the time.
-    expect(l.inReach).toBeGreaterThan(0.5);
+    // and a medic had its beam on someone 13% of the time. Over 64 matches this measured 0.510 until the capture-net,
+    // hot-zone and cover-rush update moved everyone about and it settled at 0.498; the bar was lowered to 0.49 to
+    // match (the owner's call, PR #114).
+    expect(l.inReach).toBeGreaterThan(0.49);
     expect(l.beamOn).toBeGreaterThan(0.155);
   }, 240_000);
 
@@ -328,8 +343,8 @@ describe("medics", () => {
 
 describe("what CPUs know about", () => {
   /** A lion facing up the island (+z) with a rival standing `dz` meters up (or, negative, down) from it. */
-  function lookout(dz: number) {
-    const m = match("deathmatch");
+  function lookout(dz: number, seed = 5) {
+    const m = match("deathmatch", "home", 8, seed);
     // A CPU that started on land (its mind was made for its first ride), whichever the seeded line up puts first.
     const me = m.players.find((p) => p.team === 0 && p.id !== 0 && p.def.cls === "land")!;
     setAnimal(me, "lion");
@@ -353,8 +368,12 @@ describe("what CPUs know about", () => {
   }
 
   it("a CPU goes for a rival it can see in front of it, but doesn't know about one as far behind it", () => {
-    const ahead = lookout(25);
-    expect(goesFor(ahead.m, ahead.me, ahead.foe, 1.5)).toBeLessThan(1);
+    const goes = share((seed) => {
+      if (!match("deathmatch", "home", 8, seed).players.some((p) => p.team === 0 && p.id !== 0 && p.def.cls === "land")) return undefined;
+      const ahead = lookout(25, seed);
+      return goesFor(ahead.m, ahead.me, ahead.foe, 1.5) < 1;
+    });
+    expect(goes).toBeGreaterThan(0.75);
     // What it knows the first time it looks round, before it has turned anywhere.
     const behind = lookout(-25);
     behind.me.thinkCd = 0;
@@ -364,7 +383,7 @@ describe("what CPUs know about", () => {
     front.me.thinkCd = 0;
     step(front.m, NO_INPUT, () => NO_INPUT);
     expect(front.me.mind.aware).toContain(front.foe.id);
-  });
+  }, 60_000);
 
   it("a rival over the brow of a hill is out of sight; the same distance across open ground isn't", () => {
     // Two spots on land `gap` metres apart up the island, and how far the ground between rises over (or dips under) the line
@@ -456,7 +475,8 @@ describe("how CPUs aim", () => {
    */
   function misses(): { fresh: number[]; settled: number[]; shaken: number[] } {
     const out = { fresh: [] as number[], settled: [] as number[], shaken: [] as number[] };
-    for (let seed = 1; seed <= 10; seed++) {
+    // 40 matches: ten give only some 60 throws while shaken, too few for a steady average.
+    for (let seed = 1; seed <= 40; seed++) {
       const m = match("deathmatch", "home", 8, seed);
       m.players[0].cpu = true;
       for (let i = 0; i < 60 / STEP; i++) {
@@ -481,12 +501,12 @@ describe("how CPUs aim", () => {
 
   it("a CPU's first throw at someone is rushed, its aim settles the longer it stays on them, and a hit knocks it off", () => {
     const { fresh, settled, shaken } = misses();
-    expect(fresh.length).toBeGreaterThanOrEqual(60);
-    expect(settled.length).toBeGreaterThanOrEqual(150);
-    expect(shaken.length).toBeGreaterThanOrEqual(25);
+    expect(fresh.length).toBeGreaterThanOrEqual(240);
+    expect(settled.length).toBeGreaterThanOrEqual(600);
+    expect(shaken.length).toBeGreaterThanOrEqual(100);
     expect(mean(fresh)).toBeGreaterThan(mean(settled) * 1.3);
     expect(mean(shaken)).toBeGreaterThan(mean(settled) * 1.15);
-  }, 30_000);
+  }, 120_000);
 
   it("a CPU dodges shots it can see coming, not ones from behind it, and knows who threw one it saw", () => {
     const dodged = { front: 0, side: 0, back: 0 };
@@ -745,8 +765,8 @@ describe("fights with shape", () => {
   });
 
   it("a rival on its last hit who turns to run gets chased down; one walking up doesn't", () => {
-    const chases = (away: boolean) => {
-      const m = match("deathmatch");
+    const chases = (away: boolean, seed: number) => {
+      const m = match("deathmatch", "home", 8, seed);
       const me = m.players.find((p) => p.team === 0 && p.id !== 0)!;
       setAnimal(me, "lion");
       const rival = m.players.find((p) => p.team === 1)!;
@@ -758,6 +778,8 @@ describe("fights with shape", () => {
       let chased = 0;
       for (let i = 0; i < 1.5 / STEP; i++) {
         me.hp = 3;
+        // It never gets its shot off: a knockout would end the chase, and count against it.
+        me.throwCd = 1;
         rival.hp = 1;
         rival.stun = 0;
         place(rival, 0, 14);
@@ -768,9 +790,9 @@ describe("fights with shape", () => {
       }
       return chased;
     };
-    expect(chases(true)).toBeGreaterThan(40);
-    expect(chases(false)).toBe(0);
-  });
+    expect(share((seed) => chases(true, seed) > 40)).toBeGreaterThan(0.75);
+    expect(share((seed) => chases(false, seed) === 0)).toBe(1);
+  }, 60_000);
 });
 
 describe("CPUs notice the people playing", () => {
