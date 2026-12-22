@@ -112,6 +112,34 @@ export function stickResponse(mag: number): number {
   return Math.pow(m, STICK_CURVE);
 }
 
+/**
+ * Props the camera comes right up against fade out (dithered, see dither.ts),
+ * so a turn that swings the camera past a tree never fills the view with a
+ * slab of it cut by the lens. A prop is taken as an upright capsule round its
+ * trunk: from `y0` to `y1` up its middle, `r` round. `lensGap` is how far the
+ * lens is from the outside of it, in metres (below 0 inside it).
+ */
+export function lensGap(ex: number, ey: number, ez: number, x: number, z: number, y0: number, y1: number, r: number): number {
+  const dy = ey < y0 ? y0 - ey : ey > y1 ? ey - y1 : 0;
+  return Math.hypot(ex - x, dy, ez - z) - r;
+}
+/** Wholly gone this close to the lens (metres); solid again from LENS_CLEAR. Both scale with the prop's `reach`. */
+export const LENS_GONE = 0.8;
+export const LENS_CLEAR = 3;
+/** How faded a prop `gap` metres from the lens is: 1 gone, 0 solid. A big prop (`reach` over 1) starts fading further out. */
+export function lensFade(gap: number, reach = 1): number {
+  const t = Math.min(1, Math.max(0, (gap - LENS_GONE * reach) / ((LENS_CLEAR - LENS_GONE) * reach)));
+  return 1 - t * t * (3 - 2 * t);
+}
+/** The same two sums for shaders (`foot` is the bottom of the trunk; y0 and y1 are up from it). */
+export const LENS_GLSL = `
+float lensGap(vec3 eye, vec3 foot, float y0, float y1, float r) {
+  float dy = max(max(foot.y + y0 - eye.y, eye.y - foot.y - y1), 0.0);
+  return length(vec3(eye.x - foot.x, dy, eye.z - foot.z)) - r;
+}
+float lensFade(float gap, float reach) { return 1.0 - smoothstep(${LENS_GONE.toFixed(2)} * reach, ${LENS_CLEAR.toFixed(2)} * reach, gap); }
+`;
+
 /** A hit freezes the animals in it for this long (seconds): seen, not simulated. */
 export const HIT_FREEZE = 0.06;
 /** Offline, your hits and knockouts hold the whole match this long. */

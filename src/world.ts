@@ -53,6 +53,7 @@ import { type Trail, trailGap, trailWeight, trailsFor } from "./trails";
 import { PAINT_ATTR, groundRamp, paintFor, paintGround } from "./groundpaint";
 import { flowerMaterial, flowerShape } from "./flowers";
 import { isHeli } from "./animals";
+import { LENS_GLSL, lensFade, lensGap } from "./feel";
 
 export interface World {
   /**
@@ -423,7 +424,7 @@ export function buildWorld(
   }
   const tmp = new THREE.Matrix4();
   /** Tall single pieces (base banners) that fade like the trees, worked out here rather than on the GPU. */
-  const faders: Array<{ at: THREE.Vector3; mat: THREE.Material; mesh: THREE.Mesh; wide?: number }> = [];
+  const faders: Array<{ at: THREE.Vector3; mat: THREE.Material; mesh: THREE.Mesh; wide?: number; lens?: number }> = [];
   /** Twinkling holiday light materials on instanced trees and fading hero evergreens. */
   const treeTwinkles: Array<{ mat: THREE.MeshBasicMaterial; base: THREE.Color; phase: number }> = [];
   /** Patches of flowers, pebbles and props, each drawn only while near enough to see. */
@@ -491,7 +492,7 @@ export function buildWorld(
             }
           }
           mesh.material = mat;
-          faders.push({ at, mat, mesh, wide: 0.9 });
+          faders.push({ at, mat, mesh, wide: 0.9, lens: hero.scale.x });
         });
       };
       // 1. Hero glowing Christmas tree landmarks near bases and in gentle battlefield clearings
@@ -976,7 +977,9 @@ export function buildWorld(
         SEE.uWide.value = Math.max(0, clear - SEE_IN);
         for (const f of faders) {
           const see = seeAmount(f.at, cam, focus, SEE.uWide.value + (f.wide ?? 0));
-          f.mat.opacity = 1 - 0.8 * see;
+          // A hero tree the camera swings right past fades out too (see lensFade).
+          const near = f.lens ? lensFade(lensGap(cam.x, cam.y, cam.z, f.at.x, f.at.z, f.at.y - 0.4 * f.lens, f.at.y + 3.6 * f.lens, 1.7 * f.lens), 1.5 * f.lens) : 0;
+          f.mat.opacity = 1 - Math.max(0.8 * see, near);
         }
         for (const ff of festFaders) {
           ff.group.visible = seeAmount(ff.at, cam, focus, SEE.uWide.value) < 0.35;
@@ -2198,7 +2201,7 @@ function seeThrough(base: THREE.Material, ghost: boolean, sway = false, widePad 
     shader.vertexShader = shader.vertexShader
       .replace(
         "#include <common>",
-        "#include <common>\nuniform vec3 uEye;\nuniform vec3 uFocus;\nuniform float uSeeWide;\nuniform float uFoliageTime;\nuniform float uFoliageWind;\nvarying float vSee;",
+        `#include <common>\nuniform vec3 uEye;\nuniform vec3 uFocus;\nuniform float uSeeWide;\nuniform float uFoliageTime;\nuniform float uFoliageWind;\nvarying float vSee;\n${LENS_GLSL}`,
       )
       .replace(
         "#include <begin_vertex>",
@@ -2222,7 +2225,10 @@ function seeThrough(base: THREE.Material, ghost: boolean, sway = false, widePad 
           vec2 ab = uFocus.xz - uEye.xz;
           float k = dot(at.xz - uEye.xz, ab) / max(dot(ab, ab), 0.0001);
           float d = distance(at.xz, uEye.xz + ab * clamp(k, 0.0, 1.0));
-          vSee = (1.0 - smoothstep(${seeIn} + uSeeWide, ${seeOut} + uSeeWide, d)) * smoothstep(-0.08, 0.1, k) * (1.0 - smoothstep(${kEnd0}, ${kEnd1}, k));
+          vSee = ${fadeAmt} * (1.0 - smoothstep(${seeIn} + uSeeWide, ${seeOut} + uSeeWide, d)) * smoothstep(-0.08, 0.1, k) * (1.0 - smoothstep(${kEnd0}, ${kEnd1}, k));
+          // A tree the camera swings right past fades all the way out, so its crown never fills the view (see lensFade).
+          float s = length((modelMatrix * instanceMatrix)[0].xyz);
+          vSee = max(vSee, lensFade(lensGap(uEye, at, 1.4 * s, 4.6 * s, 2.2 * s), s));
           // Each copy skips the trees the other one draws.
           if (${ghost ? "vSee < 0.01" : "vSee >= 0.01"}) gl_Position = vec4(0.0, 0.0, -2.0, 1.0);
         }`,
@@ -2231,7 +2237,7 @@ function seeThrough(base: THREE.Material, ghost: boolean, sway = false, widePad 
       .replace("#include <common>", `#include <common>\nvarying float vSee;\n${ghost ? DITHER_GLSL : ""}`)
       .replace(
         "#include <color_fragment>",
-        ghost ? `#include <color_fragment>\nif (ditherOut(gl_FragCoord.xy, 1.0 - ${fadeAmt} * vSee)) discard;` : "#include <color_fragment>",
+        ghost ? `#include <color_fragment>\nif (ditherOut(gl_FragCoord.xy, 1.0 - vSee)) discard;` : "#include <color_fragment>",
       );
   };
   mat.customProgramCacheKey = () => `${ghost ? "see-ghost" : "see-solid"}${sway ? "-sway" : ""}${widePad > 0 ? "-wide" : ""}`;
