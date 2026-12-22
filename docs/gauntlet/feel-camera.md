@@ -60,6 +60,8 @@ What changed:
 - A ride rocks back further on its wheels as it pulls away and dips further braking (up to about 14 degrees, from 9), a touch springier, and rolls a quarter harder into turns.
 - The back wheels raise soft puffs of dust (powder on snow): a haze at speed, thick pulling away or in a hard turn (src/feel.ts `wheelDust`). They're the puffs helicopters already blow up. The cubes thrown with it are cut by 88% there. Mud, water and lava spray as before.
 
-Ship gate: won the turn and the straight. The old lost for "a sparse scatter of flat, hard-edged white squares that read as untextured placeholder particles" and "large, opaque, hard-edged white polygons ... looking like litter instead of dust".
+Ship gate: won the turn, the straight and a phone-size frame of the turn at Normal graphics. The old lost for "a sparse scatter of flat, hard-edged white squares that read as untextured placeholder particles" and "large, opaque, hard-edged white polygons ... looking like litter instead of dust".
 
 Bar gate, against Rocket League (the turn): lost. "The kart stays locked mid-frame at a constant size through the whole turn ... Add ... a lateral camera lag that lets the kart swing off-centre in turns ... and bright, long-lived drift and boost trails."
+
+Checked this round: headless Chromium's software GPU can force Low graphics, but these captures report a real GPU name, and the game confirms it drew High and Normal as asked. No round so far was judged on Low.
