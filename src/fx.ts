@@ -4,6 +4,7 @@
  * and a scorch mark that fades.
  */
 import * as THREE from "three";
+import { BEND } from "./globe";
 import { isWater, surfaceHeight } from "./terrain";
 
 const MAX = 600;
@@ -304,6 +305,11 @@ const PIECE_VERT = /* glsl */ `
   varying float vK;
   varying float vSeed;
   varying vec4 vColor;
+  // Into view space, lowered with the globe like the ground around it (see globe.ts).
+  vec4 toView(vec3 p) {
+    vec2 g = p.xz - cameraPosition.xz;
+    return viewMatrix * vec4(p.x, p.y - ${BEND.toFixed(6)} * dot(g, g), p.z, 1.0);
+  }
   // Off the far plane: a piece not alive now is never drawn.
   #define HIDE { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; }
 `;
@@ -335,7 +341,7 @@ function puffMaterial(): THREE.ShaderMaterial {
         float c = cos(ang), s = sin(ang);
         vec2 corner = position.xy;
         vNoiseUv = vec2(c * corner.x - s * corner.y, s * corner.x + c * corner.y) + aShape.w * vec2(3.7, 5.3);
-        vec4 mvPosition = viewMatrix * vec4(pos, 1.0);
+        vec4 mvPosition = toView(pos);
         mvPosition.xy += corner * size;
         gl_Position = projectionMatrix * mvPosition;
         vUv = corner * 2.0;
@@ -442,7 +448,7 @@ function glowMaterial(): THREE.ShaderMaterial {
           float e = exp(-drag * age);
           vec3 pos = aStart.xyz + aVel.xyz * (1.0 - e) / drag - vec3(0.0, 7.0 * age * age, 0.0);
           vec3 vel = aVel.xyz * e - vec3(0.0, 14.0 * age, 0.0);
-          mvPosition = viewMatrix * vec4(pos, 1.0);
+          mvPosition = toView(pos);
           vec2 v = (mat3(viewMatrix) * vel).xy;
           float len = length(v);
           vec2 axis = len > 0.001 ? v / len : vec2(1.0, 0.0);
@@ -455,7 +461,7 @@ function glowMaterial(): THREE.ShaderMaterial {
           float size = mix(aShape.x, aShape.y, pop);
           float ang = aShape.w * 6.2832;
           float c = cos(ang), s = sin(ang);
-          mvPosition = viewMatrix * vec4(aStart.xyz, 1.0);
+          mvPosition = toView(aStart.xyz);
           // Never so big it whites out the view up close.
           size = min(size, max(0.5, -mvPosition.z) * (kind < 0.5 ? 0.42 : 0.6));
           // Pulled toward the camera, so the ground doesn't cut it in half.
@@ -525,7 +531,7 @@ function markMaterial(): THREE.ShaderMaterial {
         vec3 b = cross(t, up);
         float r = kind < 0.5 ? mix(aShape.x, aShape.y, 1.0 - pow(1.0 - k, 3.0)) : aShape.x * (0.75 + 0.25 * min(1.0, age * 12.0));
         vec3 pos = aStart.xyz + up * 0.06 + (t * position.x + b * position.y) * 2.0 * r;
-        vec4 mvPosition = viewMatrix * vec4(pos, 1.0);
+        vec4 mvPosition = toView(pos);
         gl_Position = projectionMatrix * mvPosition;
         vUv = position.xy * 2.0;
         vK = k;
