@@ -544,11 +544,12 @@ float seaRowsH;
 // A wave rolling in to the shore here: its height, 0 to 1, and its slope (see the surf in color_fragment).
 float seaSurfH;
 vec2 seaSurfG;
-// One wave of the wind's swell along dir: its height (sharp crests over wide troughs, 0 to 1) and, in g, its slope.
-float seaRow( vec2 p, vec2 dir, float k, out vec2 g ) {
+// One wave of the wind's swell along dir: its height (sharp crests over wide troughs, 0 to 1; the higher q, the
+// sharper) and, in g, its slope.
+float seaRow( vec2 p, vec2 dir, float k, float q, out vec2 g ) {
 	float th = dot( p, dir ) * k - uSeaTime * sqrt( 9.8 * k );
-	float e = exp( 1.6 * ( sin( th ) - 1.0 ) );
-	g = dir * ( k * 1.6 * cos( th ) * e );
+	float e = exp( q * ( sin( th ) - 1.0 ) );
+	g = dir * ( k * q * cos( th ) * e );
 	return e;
 }
 vec4 seaW2;
@@ -575,9 +576,16 @@ vec4 seaW3;
 			vec2 seaG1;
 			vec2 seaG2;
 			vec2 seaG3;
-			seaRowsH = seaRow( vSeaW.xz, vec2( 0.8, 0.6 ), 0.35, seaG1 ) * 0.5 + seaRow( vSeaW.xz, vec2( 0.55, 0.835 ), 0.57, seaG2 ) * 0.3 + seaRow( vSeaW.xz, vec2( 0.955, 0.296 ), 0.9, seaG3 ) * 0.2;
+			vec2 seaG4;
+			vec2 seaG5;
+			float seaShort = seaRow( vSeaW.xz, vec2( 0.8, 0.6 ), 0.35, 1.6, seaG1 ) * 0.5 + seaRow( vSeaW.xz, vec2( 0.55, 0.835 ), 0.57, 1.6, seaG2 ) * 0.3 + seaRow( vSeaW.xz, vec2( 0.955, 0.296 ), 0.9, 1.6, seaG3 ) * 0.2;
+			// Long swells, 31 and 23 m from crest to crest, crossing at an angle so their faces show from any side and their
+			// crests run short, as at sea: narrow crests with a steep face to each side over long, flat troughs. Most of the
+			// sea's shape is theirs. (The water itself lies level: swimmers ride it.)
+			float seaLong = seaRow( vSeaW.xz, vec2( 0.42, 0.907 ), 0.2, 3.5, seaG4 ) * 0.6 + seaRow( vSeaW.xz, vec2( 0.95, 0.312 ), 0.27, 3.5, seaG5 ) * 0.4;
+			seaRowsH = seaLong * 0.55 + seaShort * 0.45;
 			// Under a clear sky the swell is a little lower; rain and storms raise it.
-			seaRowsG = ( seaG1 * 0.3 + seaG2 * 0.18 + seaG3 * 0.1 ) * seaOpen * mix( 0.8, 1.0, seaRoughK );
+			seaRowsG = ( ( seaG1 * 0.3 + seaG2 * 0.18 + seaG3 * 0.1 ) * mix( 0.8, 1.0, seaRoughK ) + ( seaG4 * 1.3 + seaG5 * 0.75 ) * mix( 0.9, 1.3, seaRoughK ) ) * seaOpen;
 		}
 		seaW1 = texture2D( uSeaWaves, vSeaW.xz * 0.11 + vec2( 0.013, 0.008 ) * uSeaTime );
 		seaW2 = texture2D( uSeaWaves, mat2( 0.8, -0.6, 0.6, 0.8 ) * vSeaW.xz * 0.29 + vec2( -0.021, 0.026 ) * uSeaTime );
@@ -593,6 +601,7 @@ vec4 seaW3;
 		// Whitewater trailing a crest that has broken, and the steep face of water just ahead of a crest (see below).
 		float seaSurfFoam = 0.0;
 		float seaSurfFace = 0.0;
+		float seaSurfFoot = 0.0;
 		{
 			// Waves rolling in to the shore: a ridge every 12 m or so, in time with the swash (a crest reaches
 			// the sand just before the surf surges up it, see seaPh), its face steepening over the shallows and its crest breaking
@@ -622,8 +631,15 @@ vec4 seaW3;
 			float seaBehind = seaU * 12.566;
 			float seaBroken = 1.0 - smoothstep( 5.0, 9.0, seaShore - seaBehind );
 			float seaNear = ( 1.0 - smoothstep( 10.0, 20.0, seaShore ) ) * smoothstep( 0.3, 0.6, seaOutL ) * ( 1.0 - smoothstep( 4.0, 8.0, seaDm ) ) * ( 0.55 + 0.45 * sin( seaPhS * 0.37 + vSeaW.x * 0.013 - vSeaW.z * 0.017 ) );
-			seaSurfFoam = exp( - seaBehind / 2.2 ) * seaBroken * seaNear * smoothstep( 0.3, 0.55, seaN2 * 0.55 + seaN1 * 0.45 + 0.3 * exp( - seaBehind / 0.7 ) );
-			seaSurfFace = smoothstep( 0.8, 0.99, seaU ) * seaSet * ( 1.0 - smoothstep( 2.0, 10.0, seaShore ) );
+			// Meters behind the crest (ahead of it, below zero), its front edge ragged so the whitewater tumbles forward
+			// over the face instead of ending in a cut line.
+			float seaAway = ( seaU < 0.5 ? seaBehind : seaBehind - 12.566 ) + ( seaN2 - 0.5 ) * 0.9 + ( seaN1 - 0.5 ) * 0.5;
+			seaSurfFoam = smoothstep( -0.7, 0.35, seaAway ) * exp( - max( seaAway, 0.0 ) / 2.2 ) * seaBroken * seaNear * smoothstep( 0.3, 0.55, seaN2 * 0.55 + seaN1 * 0.45 + 0.35 * exp( - abs( seaAway ) / 0.8 ) );
+			// The face standing up ahead of it: from its foot (dark) to its lip (1: thin, lit through).
+			float seaAhead = max( - seaAway, 0.0 );
+			float seaStand = step( 0.5, seaU ) * seaSet * ( 1.0 - smoothstep( 3.0, 10.0, seaShore ) );
+			seaSurfFace = exp( - seaAhead / 1.1 ) * seaStand;
+			seaSurfFoot = ( 1.0 - smoothstep( 1.2, 3.2, seaAhead ) ) * ( 1.0 - exp( - seaAhead / 1.1 ) ) * seaStand;
 		}
 #else
 		float seaN1 = 0.5 + 0.25 * ( sin( vSeaW.x * 0.35 + uSeaTime * 0.6 ) + sin( vSeaW.z * 0.27 - uSeaTime * 0.4 ) );
@@ -634,6 +650,7 @@ vec4 seaW3;
 		float seaSurfLip = 0.0;
 		float seaSurfFoam = 0.0;
 		float seaSurfFace = 0.0;
+		float seaSurfFoot = 0.0;
 #endif
 		// Glass-clear over the sand, turquoise over the drop, the deep colour past it, darker still far out.
 		vec3 seaShallow = diffuseColor.rgb;
@@ -648,13 +665,16 @@ vec4 seaW3;
 		seaCol = mix( seaCol, uSeaDeep * vec3( 0.42, 0.68, 0.7 ), seaFar * 0.85 );
 		// Under rain clouds the sea goes darker and greyer.
 		seaCol = mix( seaCol, vec3( dot( seaCol, vec3( 0.3, 0.59, 0.11 ) ) ), 0.35 * seaRoughK ) * ( 1.0 - 0.22 * seaRoughK );
-		// The steep face ahead of a breaking wave: deeper, darker water standing up before it tips over.
-		seaCol = mix( seaCol, seaCol * vec3( 0.62, 0.86, 0.9 ), seaSurfFace );
+		// The steep face ahead of a breaking wave: dark at its foot, and lit through turquoise where it thins to its lip.
+		seaCol = mix( seaCol, seaCol * vec3( 0.55, 0.8, 0.86 ), seaSurfFoot );
+		seaCol = mix( seaCol, seaAqua * vec3( 0.95, 1.12, 1.04 ), 0.6 * seaSurfFace );
 #ifdef SEA_RICH
 		// Light through the waves: their tops glow a lighter, greener teal over darker troughs.
 		float seaRise = mix( seaW3.a * 0.6 + seaW1.a * 0.4, seaRowsH * 0.6 + seaW3.a * 0.25 + seaW1.a * 0.15, seaOpen );
 		seaCol *= mix( mix( 0.86, 0.74, seaRoughK ), mix( 1.14, 1.2, seaRoughK ), seaRise );
 		seaCol = mix( seaCol, seaCol * vec3( 0.86, 1.12, 1.0 ), smoothstep( 0.55, 0.9, seaRise ) * seaD );
+		// The swells' crests run thin enough for the sun to come through them, a brighter turquoise along their tops.
+		seaCol = mix( seaCol, seaAqua * vec3( 0.8, 1.05, 1.0 ), 0.38 * smoothstep( 0.55, 0.95, seaRowsH ) * seaOpen * ( 1.0 - 0.6 * seaRoughK ) );
 		seaCol = mix( seaCol, seaCol * vec3( 0.72, 0.82, 1.04 ), ( 1.0 - smoothstep( 0.15, 0.45, seaRise ) ) * seaD * seaRoughK );
 #endif
 		// Absorbed exponentially: clear right at the edge, already well coloured a meter out.
@@ -749,8 +769,10 @@ vec4 seaW3;
 		seaC = mix( seaC, min( seaC, vec3( 0.96 ) ), seaFoamK );
 		// The swells' faces toward you lie darker and their backs lighter, so the open sea reads as rolling water.
 		vec2 seaToCam = normalize( cameraPosition.xz - vSeaW.xz );
-		float seaFace = clamp( - dot( seaRowsG, seaToCam ) * 10.0, -1.0, 1.0 ) * ( 1.0 - seaFoamK );
-		seaC *= 1.0 - 0.3 * max( seaFace, 0.0 ) + 0.14 * max( - seaFace, 0.0 );
+		float seaFace = clamp( - dot( seaRowsG, seaToCam ) * 6.0, -1.0, 1.0 ) * ( 1.0 - seaFoamK );
+		seaC *= 1.0 - 0.36 * max( seaFace, 0.0 ) + 0.18 * max( - seaFace, 0.0 );
+		// The sun catches the crests' tops, a bright, green-lit line along each swell.
+		seaC += uSeaSunCol * vec3( 0.014, 0.04, 0.036 ) * smoothstep( 0.6, 0.95, seaRowsH ) * seaOpen * ( 1.0 - seaFoamK ) * ( 1.0 - 0.7 * seaRoughK );
 		// Toward its far edge the sea melts into the air's haze, as a far sea does, instead of staying vivid to the end.
 		seaC = mix( seaC, uSeaHaze, vSeaHaze * ${HAZE_AMOUNT.toFixed(2)} );
 		gl_FragColor = vec4( seaC, seaAO );

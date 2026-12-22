@@ -109,13 +109,16 @@ float wakeNoiseP(vec2 p, vec2 per) {
   float d = wakeHash(mod(i + vec2(1.0, 1.0), per));
   return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
+// The bubbles in a swimmer's foam: how bright each patch of it is (see boatWake).
+float boatTex;
 // A swimmer's wake (see the file's comment): how much white foam (x), and how much churned, bubbly water under it (y).
 vec2 boatWake() {
   float m = abs(vUv.x) * vHalf;
   float n1 = wakeNoise(vWorld * 1.3 + vec2(uTime * 0.2, 0.0));
   float n2 = wakeNoise(vWorld * 3.7 - vec2(0.0, uTime * 0.3));
   float n3 = wakeNoise(vWorld * 8.9 + vec2(uTime * 0.5, -uTime * 0.4));
-  float lace = n1 * 0.45 + n2 * 0.35 + n3 * 0.2;
+  float n4 = wakeNoise(vWorld * 17.0 - vec2(uTime * 0.7, uTime * 0.5));
+  float lace = n1 * 0.4 + n2 * 0.35 + n3 * 0.25;
   float fade = pow(1.0 - vAge, 1.6);
   // The churned trail straight behind, widening as it settles: bubbly water, bright under the surface...
   float sig = 0.55 + 1.9 * vAge;
@@ -123,12 +126,15 @@ vec2 boatWake() {
   float bubbles = exp(-m * m / (sig * sig * 2.2)) * fade;
   // ...with clumps of white foam on it, thick right behind, opening into lace as they spread.
   float t = 0.36 + 0.25 * vAge + 0.3 * (1.0 - core);
-  float clumps = core * fade * smoothstep(t, t + 0.12, lace);
+  // Little holes of dark water open between the bubbles, more toward the edges and as the foam ages.
+  float holes = mix(0.45, 1.0, smoothstep(0.22, 0.46, n4 * 0.55 + n3 * 0.45 + core * 0.3 - vAge * 0.3));
+  boatTex = 0.9 + 0.1 * smoothstep(0.3, 0.7, n4 * 0.6 + n3 * 0.4);
+  float clumps = core * fade * smoothstep(t, t + 0.1, lace) * holes;
   // The two bow waves at its edges: a crest of foam each, broken up unevenly, fading as they spread.
   float beyond = m - vHalf * 0.84;
   float crest = 1.0 - smoothstep(0.0, 0.2 + 0.4 * vAge, abs(beyond));
   float arms = smoothstep(0.0, 0.05, vAge) * pow(1.0 - vAge, 1.3);
-  float armFoam = crest * arms * smoothstep(0.45, 0.62, n1 * 0.55 + n3 * 0.45);
+  float armFoam = crest * arms * smoothstep(0.45, 0.62, n1 * 0.55 + n3 * 0.45) * holes;
   float armBubbles = (1.0 - smoothstep(0.0, 0.6 + 0.8 * vAge, abs(beyond + 0.25))) * arms * 0.4;
   return vec2(max(clumps, armFoam), max(bubbles, armBubbles));
 }
@@ -136,12 +142,15 @@ vec2 boatWake() {
 void main() {
   if (vFan > 0.5) {
     vec2 w = boatWake() * smoothstep(0.0, 0.02, vAge) * vStrength * vNear;
-    float foam = min(1.0, w.x * 1.2);
+    float foam = min(1.0, w.x * 1.7);
     float churn = min(1.0, w.y * 0.55) * (1.0 - foam);
     float a = foam + churn;
-    // Kept under the bloom's threshold, like the sea's own foam, so it never glows; the bubbly water a bright aqua.
-    vec3 white = min(uFoam * uLight, vec3(0.94));
-    vec3 col = (white * foam + white * vec3(0.3, 0.84, 0.8) * churn) / max(a, 0.001);
+    // Foam is white in any light: it takes the light's brightness, and only a little of its tint, so a gold sun doesn't
+    // turn it sandy. Kept under the bloom's threshold, like the sea's own foam, so it never glows; the bubbly water
+    // under it a bright aqua.
+    vec3 lit = mix(vec3(dot(uLight, vec3(0.3, 0.59, 0.11))), uLight, 0.25) * 1.4;
+    vec3 white = min(uFoam * lit, vec3(0.95));
+    vec3 col = (white * boatTex * foam + white * vec3(0.3, 0.84, 0.8) * churn) / max(a, 0.001);
     gl_FragColor = vec4(col, a);
     #include <fog_fragment>
     #include <colorspace_fragment>

@@ -253,3 +253,27 @@ Frames are kept out of git; each round says what they showed.
 - **Remaining gaps named:** the open swell is "too low and softly lit, with no crests, lit faces or translucency", with
   "dull grey-beige reflection patches". The breaker's leading edge is "a razor-sharp, jagged cut-out with no face
   height or tumbling white water".
+
+## Round 12: tall swells, white wakes, a breaker with a face
+
+- **Gaps (round 11's ship judge):** the open swell was "too low and softly lit, with no crests, lit faces or
+  translucency", with "dull grey-beige reflection patches"; the breaker's edge was "a razor-sharp, jagged cut-out with
+  no face height or tumbling white water".
+- **What the beige patches were:** not reflections but the swimmer's wake. Its foam was one flat tone tinted by the gold
+  sun, about (191, 205, 186) on screen, the "cream-green smear" round 8's judge named.
+- **Change:**
+  - Two long swells, 31 and 23 m from crest to crest, cross at an angle, with narrow crests and steep faces over long,
+    flat troughs. They carry most of the sea's slope, so it shades as tall, rolling water: dark faces toward you, light
+    backs, and crest tops lit a bright turquoise as the sun comes through them. The surface itself stays level, so
+    swimmers and floating things don't move. (High)
+  - A first cut with rounded long waves shaded as broad smudges and didn't read as waves; the narrow crests, which
+    put the dark face and the lit top side by side, were what made it work.
+  - The swimmer's wake foam is white in any light (it takes the light's brightness and a quarter of its tint), with
+    bubbles and small holes in it.
+  - The breaker's front edge is ragged and soft, tumbling forward over a face that is dark at its foot and lit through
+    turquoise at its lip. (High)
+- **Ship gate (vs main, 1 judge, swimmer chase camera and lagoon shore):** won both. The judge on main: the wake "reads
+  as a muddy decal rather than churned, aerated white water"; the wave front "reads as a torn paper layer".
+- **Remaining gaps named:** the wake has "no bow wave, displaced trough or raised shoulders", and its arms break into
+  disconnected dashes. At the sand, "a stiff, sawtooth white ribbon with no wet sand, run-up or backwash, so the sea
+  stops at the beach instead of washing onto it".

@@ -147,7 +147,8 @@ const GradeShader = {
       vec3 col = mix(vec3(l), c.rgb, uSaturation);
       col = (col - 0.5) * uContrast + 0.5;
       // The hour's split tone (see atmos.ts GRADE): its sunlight in the light parts, the sky's blue in the shade.
-      col += uWarm * smoothstep(0.35, 0.95, l) * vec3(1.0, 0.45, -0.6);
+      // The brightest whites (cloud tops) stay white.
+      col += uWarm * smoothstep(0.35, 0.95, l) * (1.0 - 0.8 * smoothstep(0.82, 0.97, l)) * vec3(1.0, 0.45, -0.6);
       col += uCool * (1.0 - smoothstep(0.05, 0.45, l)) * vec3(-0.5, -0.1, 0.9);
       vec2 d = vUv - 0.5;
       float v = smoothstep(0.85, 0.2, length(d * vec2(1.15, 1.0)));
