@@ -1,5 +1,11 @@
-/** Pops, confetti and splashes: a small pool of instanced cubes. */
+/**
+ * Pops, confetti and splashes: a small pool of instanced cubes. And explosions (see Blasts): a white-hot flash, a toon
+ * fireball that cools from white to red, smoke that billows up and breaks apart, sparks, a shock ring on the ground
+ * and a scorch mark that fades.
+ */
 import * as THREE from "three";
+import { BEND } from "./globe";
+import { isWater, surfaceHeight } from "./terrain";
 
 const MAX = 600;
 
@@ -32,6 +38,9 @@ export class Fx {
   /** Share of sparks kept; Calm effects in Settings lowers it. */
   amount = 1;
 
+  /** Explosions (see Blasts); made now so the shader warm-up covers them. */
+  private blasts: Blasts;
+
   constructor(scene: THREE.Scene) {
     this.mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: "#ffffff" }), MAX);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -41,6 +50,16 @@ export class Fx {
     this.mesh.count = 0;
     this.mesh.frustumCulled = false;
     scene.add(this.mesh);
+    this.blasts = new Blasts(scene);
+  }
+
+  /**
+   * A bomb (or, `small`, a grenade) going off at (x, y, z): the flash, fireball, smoke, sparks, shock ring and scorch
+   * of Blasts, and a few chunks of dirt and hot embers thrown out.
+   */
+  blast(x: number, y: number, z: number, small: boolean): void {
+    this.blasts.spawn(x, y, z, small, this.amount);
+    this.burst(x, y + 0.4, z, ["#4a3d3a", "#6b5646", "#ffb347", "#ffd166"], small ? 12 : 18, small ? 9 : 11, 16, small ? 0.2 : 0.24);
   }
 
   burst(x: number, y: number, z: number, colors: readonly string[], count: number, speed: number, gravity = 18, size = 0.28): void {
@@ -139,5 +158,551 @@ export class Fx {
     this.mesh.count = n;
     this.mesh.instanceMatrix.needsUpdate = true;
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+    this.blasts.update(dt);
+  }
+}
+
+// ---- Explosions ----
+//
+// Every piece of an explosion is one instance of a quad in one of three batches (one draw each, and none at all once
+// the last piece is gone): toon puffs (fire, smoke, dust), glow (flash, halo, sparks) and marks on the ground (shock
+// ring, scorch). A piece is written once, when the explosion starts: where it starts, how it's thrown, when, for how
+// long and how big. From then on the GPU moves, grows, colors and fades it from the time alone, so a burst costs the
+// phone nothing each frame but one number.
+
+/** Pieces each batch holds; the oldest is reused when one fills. */
+const PUFF_CAP = 192;
+const GLOW_CAP = 160;
+const MARK_CAP = 24;
+
+/** Kinds of puff, glow and mark (aShape.z). */
+const FIRE = 0;
+const SMOKE = 1;
+const DUST = 2;
+const FLASH = 0;
+const HALO = 1;
+const SPARK = 2;
+const RING = 0;
+const SCORCH = 1;
+const LIT = 2;
+
+/** A small tiling cloud noise (two octaves of smooth value noise), for ragged edges that eat away. */
+function noiseTexture(): THREE.DataTexture {
+  const n = 64;
+  const lattice = (cells: number, seed: number) => {
+    const v = new Float32Array(cells * cells);
+    let s = seed;
+    for (let i = 0; i < v.length; i++) {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      v[i] = s / 4294967296;
+    }
+    return (x: number, y: number) => {
+      const fx = (x / n) * cells;
+      const fy = (y / n) * cells;
+      const x0 = Math.floor(fx);
+      const y0 = Math.floor(fy);
+      const tx = fx - x0;
+      const ty = fy - y0;
+      const sx = tx * tx * (3 - 2 * tx);
+      const sy = ty * ty * (3 - 2 * ty);
+      const at = (i: number, j: number) => v[((j % cells) + cells) % cells * cells + (((i % cells) + cells) % cells)];
+      const a = at(x0, y0) + (at(x0 + 1, y0) - at(x0, y0)) * sx;
+      const b = at(x0, y0 + 1) + (at(x0 + 1, y0 + 1) - at(x0, y0 + 1)) * sx;
+      return a + (b - a) * sy;
+    };
+  };
+  const big = lattice(4, 7);
+  const small = lattice(8, 31);
+  const data = new Uint8Array(n * n * 4);
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      const v = big(x, y) * 0.68 + small(x, y) * 0.32;
+      const i = (y * n + x) * 4;
+      data[i] = data[i + 1] = data[i + 2] = Math.round(v * 255);
+      data[i + 3] = 255;
+    }
+  }
+  const tex = new THREE.DataTexture(data, n, n);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** How each piece is placed: start (x, y, z, start time), throw (vx, vy, vz, life), shape (a, b, kind, seed), color. */
+const ATTRS = ["aStart", "aVel", "aShape", "aColor"] as const;
+
+/** One batch of pieces: a ring of instance slots on one quad. */
+class Batch {
+  readonly mesh: THREE.Mesh;
+  private data: Float32Array[];
+  private attrs: THREE.InstancedBufferAttribute[];
+  private geo: THREE.InstancedBufferGeometry;
+  private next = 0;
+  private used = 0;
+  private dirty = false;
+  /** When the last piece written ends (Blasts' time). */
+  endsAt = -Infinity;
+
+  constructor(
+    scene: THREE.Scene,
+    readonly cap: number,
+    material: THREE.ShaderMaterial,
+    order: number,
+  ) {
+    const quad = new THREE.PlaneGeometry(1, 1);
+    this.geo = new THREE.InstancedBufferGeometry();
+    this.geo.index = quad.index;
+    this.geo.setAttribute("position", quad.getAttribute("position"));
+    this.data = ATTRS.map(() => new Float32Array(cap * 4));
+    this.attrs = ATTRS.map((name, i) => {
+      const attr = new THREE.InstancedBufferAttribute(this.data[i], 4);
+      attr.setUsage(THREE.DynamicDrawUsage);
+      this.geo.setAttribute(name, attr);
+      return attr;
+    });
+    this.geo.instanceCount = 0;
+    this.mesh = new THREE.Mesh(this.geo, material);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = order;
+    scene.add(this.mesh);
+  }
+
+  /** Writes one piece. */
+  add(start: readonly number[], vel: readonly number[], shape: readonly number[], color: readonly number[]): void {
+    const i = this.next;
+    this.next = (this.next + 1) % this.cap;
+    this.used = Math.max(this.used, i + 1);
+    const o = i * 4;
+    this.data[0].set(start, o);
+    this.data[1].set(vel, o);
+    this.data[2].set(shape, o);
+    this.data[3].set(color, o);
+    this.endsAt = Math.max(this.endsAt, start[3] + vel[3]);
+    this.dirty = true;
+  }
+
+  /** Before a draw: send what was written, and draw only while something lives. */
+  sync(time: number): void {
+    if (this.dirty) {
+      for (const a of this.attrs) a.needsUpdate = true;
+      this.geo.instanceCount = this.used;
+      this.dirty = false;
+    }
+    this.mesh.visible = time < this.endsAt;
+  }
+}
+
+/** GLSL shared by the batches: the time, life fraction and an off-screen spot for pieces not alive now. */
+const PIECE_VERT = /* glsl */ `
+  attribute vec4 aStart;
+  attribute vec4 aVel;
+  attribute vec4 aShape;
+  attribute vec4 aColor;
+  uniform float uTime;
+  varying vec2 vUv;
+  varying float vK;
+  varying float vSeed;
+  varying vec4 vColor;
+  // Into view space, lowered with the globe like the ground around it (see globe.ts).
+  vec4 toView(vec3 p) {
+    vec2 g = p.xz - cameraPosition.xz;
+    return viewMatrix * vec4(p.x, p.y - ${BEND.toFixed(6)} * dot(g, g), p.z, 1.0);
+  }
+  // Off the far plane: a piece not alive now is never drawn.
+  #define HIDE { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; }
+`;
+
+/** Toon puffs: fire, smoke and dust. Cut out with ragged edges, so they sort themselves and cost no blending. */
+function puffMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.lights, THREE.UniformsLib.fog, { uTime: { value: 0 }, uNoise: { value: null } }]),
+    vertexShader: /* glsl */ `
+      ${PIECE_VERT}
+      varying float vKind;
+      varying vec2 vNoiseUv;
+      varying float vDepth;
+      #include <fog_pars_vertex>
+      void main() {
+        float age = uTime - aStart.w;
+        float k = age / max(aVel.w, 0.001);
+        if (age < 0.0 || k >= 1.0) HIDE
+        float kind = aShape.z;
+        // Thrown out hard and slowed by the air: fire most, dust less, smoke least (it drifts and rises).
+        float drag = kind < 0.5 ? 6.5 : (kind < 1.5 ? 1.8 : 3.6);
+        vec3 pos = aStart.xyz + aVel.xyz * (1.0 - exp(-drag * age)) / drag;
+        if (kind > 0.5 && kind < 1.5) pos.y += 0.55 * age;
+        // Swells out fast, then slows.
+        float grow = 1.0 - pow(1.0 - min(1.0, k * (kind < 0.5 ? 2.2 : 1.4)), 3.0);
+        float size = mix(aShape.x, aShape.y, grow);
+        if (kind < 0.5) size *= 1.0 - 0.35 * smoothstep(0.6, 1.0, k);
+        float ang = aShape.w * 6.2832 + age * (fract(aShape.w * 7.13) - 0.5) * 1.6;
+        float c = cos(ang), s = sin(ang);
+        vec2 corner = position.xy;
+        vNoiseUv = vec2(c * corner.x - s * corner.y, s * corner.x + c * corner.y) + aShape.w * vec2(3.7, 5.3);
+        vec4 mvPosition = toView(pos);
+        // The quad is a quarter bigger than the puff, for the lumps that stick out.
+        mvPosition.xy += corner * size * 1.25;
+        gl_Position = projectionMatrix * mvPosition;
+        vUv = corner * 2.5;
+        vK = k;
+        vSeed = aShape.w;
+        vKind = kind;
+        vColor = aColor;
+        vDepth = -mvPosition.z;
+        #include <fog_vertex>
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D uNoise;
+      varying vec2 vUv;
+      varying float vK;
+      varying float vSeed;
+      varying vec4 vColor;
+      varying float vKind;
+      varying vec2 vNoiseUv;
+      varying float vDepth;
+      #include <common>
+      #include <fog_pars_fragment>
+      #include <lights_pars_begin>
+      void main() {
+        float d = length(vUv);
+        float n = texture2D(uNoise, vNoiseUv * 0.55).r;
+        float n2 = texture2D(uNoise, vNoiseUv * 1.3 + 0.5).r;
+        // A billowy blob (bumps round its rim), eaten away from its rim and its thin spots as it ages.
+        float bumps = 0.07 * sin(atan(vUv.y, vUv.x) * 5.0 + vSeed * 40.0);
+        float shape = d * 0.8 + (n - 0.5) * 0.7 + (0.5 - n2) * 0.26 + 0.04 + bumps * d;
+        // Gone before the quad's own edge, so no puff is ever cut off straight.
+        shape += smoothstep(0.85, 1.25, d) * 1.2;
+        float start = vKind < 0.5 ? 0.45 : (vKind < 1.5 ? 0.22 : 0.1);
+        float limit = 0.86 - smoothstep(start, 1.0, vK) * 0.98;
+        // Right at the camera a puff thins to rags rather than filling the view.
+        limit -= (1.0 - smoothstep(2.5, 7.0, vDepth)) * 0.45;
+        if (shape > limit) discard;
+        float rim = limit - shape;
+        // Every puff is a ball of smaller lumps (cauliflower billows): N is its bumpy face, crest how proud the lump stands.
+        vec2 q = vUv * 0.85;
+        vec2 bu = vUv * (vKind < 0.5 ? 0.42 : 0.24) + vSeed * vec2(3.7, 5.3);
+        float b0 = texture2D(uNoise, bu).r;
+        vec2 g = vec2(texture2D(uNoise, bu + vec2(0.035, 0.0)).r - b0, texture2D(uNoise, bu + vec2(0.0, 0.035)).r - b0) * (vKind < 0.5 ? 14.0 : 7.0);
+        vec3 N = normalize(vec3(q - g, sqrt(max(0.05, 1.0 - dot(q, q)))));
+        float crest = smoothstep(0.25, 0.75, b0);
+        vec3 col;
+        if (vKind < 0.5) {
+          // Fire: white hot only at its heart and only at first. The crests of its billows burn yellow, their sides
+          // orange and the creases and tops cool to soot, so it has a body rather than a flat fill.
+          float heat = 0.92 - vK * 0.95 - d * d * 0.34 + (crest - 0.5) * 0.42 + (N.z - 0.75) * 0.35 - max(N.y, 0.0) * 0.16;
+          col = vec3(0.16, 0.07, 0.06);
+          col = mix(col, vec3(0.75, 0.13, 0.04), smoothstep(0.02, 0.14, heat));
+          col = mix(col, vec3(1.7, 0.5, 0.06), smoothstep(0.2, 0.34, heat));
+          col = mix(col, vec3(2.3, 1.15, 0.16), smoothstep(0.46, 0.6, heat));
+          col = mix(col, vec3(4.0, 3.3, 2.0), smoothstep(0.8, 0.95, heat));
+          // An inked rim, a shade cooler.
+          col *= mix(0.5, 1.0, smoothstep(0.0, 0.09, rim));
+        } else {
+          // Smoke and dust: lit by the scene's own lights in toon bands, a ball of smaller lumps (cauliflower billows).
+          vec3 irr = ambientLightColor;
+          #if NUM_HEMI_LIGHTS > 0
+            irr += getHemisphereLightIrradiance(hemisphereLights[0], N);
+          #endif
+          #if NUM_DIR_LIGHTS > 0
+            float ndl;
+            #pragma unroll_loop_start
+            for (int i = 0; i < NUM_DIR_LIGHTS; i++) {
+              ndl = dot(N, directionalLights[i].direction) + (n - 0.5) * 0.35;
+              irr += directionalLights[i].color * (smoothstep(-0.15, 0.05, ndl) * 0.6 + smoothstep(0.35, 0.5, ndl) * 0.4);
+            }
+            #pragma unroll_loop_end
+          #endif
+          col = vColor.rgb * irr * RECIPROCAL_PI;
+          // Shade goes cool, as in the toon world around it; the lit side stays warm.
+          float lum = dot(col, vec3(0.3, 0.55, 0.15));
+          col = mix(col * vec3(0.86, 0.9, 1.12), col, smoothstep(0.1, 0.45, lum));
+          // Fresh smoke glows from the fire under it.
+          col += vec3(1.4, 0.45, 0.08) * (1.0 - smoothstep(0.0, 0.3, vK)) * clamp(0.6 - N.y, 0.0, 1.0) * vColor.a;
+          // Dark in the creases between billows, and no hard rim: smoke, not stone.
+          col *= 0.84 + 0.2 * crest;
+        }
+        gl_FragColor = vec4(col, 1.0);
+        #include <colorspace_fragment>
+        #include <fog_fragment>
+      }`,
+    lights: true,
+    fog: true,
+  });
+}
+
+/** Glow: the flash, a halo of heat, and sparks streaked along their flight. Adds light, so nothing to sort. */
+function glowMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uTime: { value: 0 } }]),
+    vertexShader: /* glsl */ `
+      ${PIECE_VERT}
+      varying float vKind;
+      varying float vFade;
+      uniform float fogNear;
+      uniform float fogFar;
+      void main() {
+        float age = uTime - aStart.w;
+        float k = age / max(aVel.w, 0.001);
+        if (age < 0.0 || k >= 1.0) HIDE
+        float kind = aShape.z;
+        vec4 mvPosition;
+        vec2 corner = position.xy;
+        if (kind > 1.5) {
+          // A spark: thrown, slowed and falling, drawn as a streak along its flight on screen.
+          float drag = 1.6;
+          float e = exp(-drag * age);
+          vec3 pos = aStart.xyz + aVel.xyz * (1.0 - e) / drag - vec3(0.0, 7.0 * age * age, 0.0);
+          vec3 vel = aVel.xyz * e - vec3(0.0, 14.0 * age, 0.0);
+          mvPosition = toView(pos);
+          vec2 v = (mat3(viewMatrix) * vel).xy;
+          float len = length(v);
+          vec2 axis = len > 0.001 ? v / len : vec2(1.0, 0.0);
+          vec2 side = vec2(-axis.y, axis.x);
+          float L = aShape.x + len * 0.04;
+          float W = aShape.y * (1.0 - 0.5 * k);
+          mvPosition.xy += axis * (corner.x - 0.5) * L + side * corner.y * W;
+        } else {
+          float pop = kind < 0.5 ? 1.0 - pow(1.0 - min(1.0, k * 2.5), 2.0) : 1.0 - pow(1.0 - k, 3.0);
+          float size = mix(aShape.x, aShape.y, pop);
+          float ang = aShape.w * 6.2832;
+          float c = cos(ang), s = sin(ang);
+          mvPosition = toView(aStart.xyz);
+          // Never so big it whites out the view up close.
+          size = min(size, max(0.5, -mvPosition.z) * (kind < 0.5 ? 0.42 : 0.6));
+          // Pulled toward the camera, so the ground doesn't cut it in half.
+          mvPosition.xyz += normalize(-mvPosition.xyz) * size * 0.35;
+          mvPosition.xy += vec2(c * corner.x - s * corner.y, s * corner.x + c * corner.y) * size;
+        }
+        gl_Position = projectionMatrix * mvPosition;
+        vUv = corner * 2.0;
+        vK = k;
+        vSeed = aShape.w;
+        vKind = kind;
+        vColor = aColor;
+        vFade = 1.0 - smoothstep(fogNear, fogFar, -mvPosition.z);
+      }`,
+    fragmentShader: /* glsl */ `
+      varying vec2 vUv;
+      varying float vK;
+      varying float vSeed;
+      varying vec4 vColor;
+      varying float vKind;
+      varying float vFade;
+      void main() {
+        float d = length(vUv);
+        float v;
+        if (vKind < 0.5) {
+          // The flash: a white-hot core with sharp rays, gone in a blink.
+          float a = atan(vUv.y, vUv.x) + vSeed * 6.2832;
+          float rays = pow(abs(cos(a * 2.5)), 24.0) + 0.7 * pow(abs(cos(a * 3.5 + 1.3)), 40.0);
+          float body = 1.0 - smoothstep(0.0, 1.0, d);
+          v = body * body * body * 1.4 + rays * (1.0 - smoothstep(0.1, 1.0, d)) * 1.1 + (1.0 - smoothstep(0.16, 0.24, d)) * 1.5;
+          v *= 1.0 - vK * vK;
+        } else if (vKind < 1.5) {
+          v = pow(max(0.0, 1.0 - d), 2.4) * (1.0 - vK) * (1.0 - vK);
+        } else {
+          float across = max(0.0, 1.0 - abs(vUv.y));
+          float head = smoothstep(-1.0, 0.6, vUv.x);
+          v = across * across * head * (1.0 - vK * 0.7);
+        }
+        // Hotter colors cool as they go.
+        vec3 col = mix(vColor.rgb, vColor.rgb * vec3(1.0, 0.55, 0.3), vK * vColor.a);
+        // Not turned to screen colors, on purpose: Low and Normal add this straight onto the finished picture, where
+        // that step would lift the faint edges into a solid white slab. High adds it to linear light either way.
+        gl_FragColor = vec4(col * v * vFade, 1.0);
+      }`,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    fog: true,
+  });
+}
+
+/** Marks on the ground: the shock ring racing out to the blast's reach, and the scorch left behind. */
+function markMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uTime: { value: 0 }, uNoise: { value: null } }]),
+    vertexShader: /* glsl */ `
+      ${PIECE_VERT}
+      varying float vKind;
+      #include <fog_pars_vertex>
+      void main() {
+        float age = uTime - aStart.w;
+        float k = age / max(aVel.w, 0.001);
+        if (age < 0.0 || k >= 1.0) HIDE
+        float kind = aShape.z;
+        // Lies on the ground's slope (aVel.xyz is its normal), a hair above it.
+        vec3 up = normalize(aVel.xyz);
+        vec3 t = normalize(cross(up, vec3(0.0, 0.0, 1.0)));
+        vec3 b = cross(t, up);
+        float r = kind < 0.5 ? mix(aShape.x, aShape.y, 1.0 - pow(1.0 - k, 3.0)) : aShape.x * (0.75 + 0.25 * min(1.0, age * 12.0));
+        vec3 pos = aStart.xyz + up * 0.06 + (t * position.x + b * position.y) * 2.0 * r;
+        vec4 mvPosition = toView(pos);
+        gl_Position = projectionMatrix * mvPosition;
+        vUv = position.xy * 2.0;
+        vK = k;
+        vSeed = aShape.w;
+        vKind = kind;
+        vColor = aColor;
+        #include <fog_vertex>
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D uNoise;
+      varying vec2 vUv;
+      varying float vK;
+      varying float vSeed;
+      varying vec4 vColor;
+      varying float vKind;
+      #include <common>
+      #include <fog_pars_fragment>
+      void main() {
+        float d = length(vUv);
+        float a;
+        vec3 col = vColor.rgb;
+        if (vKind < 0.5) {
+          // A bright band, crisp on its outer edge, fading as it spreads.
+          a = smoothstep(0.7, 0.95, d) * (1.0 - smoothstep(0.97, 1.0, d));
+          a *= (1.0 - vK) * (1.0 - vK);
+        } else if (vKind > 1.5) {
+          // The fire's light on the ground around it.
+          a = pow(max(0.0, 1.0 - d), 1.6) * (1.0 - vK) * (1.0 - vK);
+        } else {
+          float n = texture2D(uNoise, vUv * 0.42 + vSeed * 3.0).r;
+          float ang = atan(vUv.y, vUv.x);
+          float rays = pow(abs(sin(ang * 3.5 + vSeed * 20.0)), 4.0) * 0.22;
+          float shape = d - rays + (n - 0.5) * 0.5;
+          a = 1.0 - smoothstep(0.5, 0.62, shape);
+          // Darkest in the middle.
+          col *= 0.55 + 0.45 * smoothstep(0.0, 0.6, d);
+          a *= 1.0 - smoothstep(0.6, 1.0, vK);
+        }
+        if (a < 0.01) discard;
+        gl_FragColor = vec4(col, a * vColor.a);
+        #include <colorspace_fragment>
+        #include <fog_fragment>
+      }`,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -4,
+    fog: true,
+  });
+}
+
+const tmpColor = new THREE.Color();
+/** Linear RGB of a CSS color, times `boost`. */
+function lin(css: string, boost = 1): [number, number, number] {
+  tmpColor.set(css);
+  return [tmpColor.r * boost, tmpColor.g * boost, tmpColor.b * boost];
+}
+const SMOKE_TINT = lin("#8b8491");
+const DUST_TINT = lin("#ecdcbc");
+
+/** Explosions, drawn by the GPU from when and how each piece was thrown (see the note above Batch). */
+class Blasts {
+  private puffs: Batch;
+  private glow: Batch;
+  private marks: Batch;
+  private mats: THREE.ShaderMaterial[];
+  private time = 0;
+
+  constructor(scene: THREE.Scene) {
+    const noise = noiseTexture();
+    const puff = puffMaterial();
+    const glow = glowMaterial();
+    const mark = markMaterial();
+    puff.uniforms.uNoise.value = noise;
+    mark.uniforms.uNoise.value = noise;
+    this.mats = [puff, glow, mark];
+    // Marks after the ground, puffs with the world, glow over both.
+    this.marks = new Batch(scene, MARK_CAP, mark, 1);
+    this.puffs = new Batch(scene, PUFF_CAP, puff, 0);
+    this.glow = new Batch(scene, GLOW_CAP, glow, 4);
+  }
+
+  /** One explosion at (x, y, z); `small` for a grenade's. `amount` thins the pieces (Calm effects, Low graphics). */
+  spawn(x: number, y: number, z: number, small: boolean, amount: number): void {
+    const t = this.time;
+    const s = small ? 1 : 1.3;
+    const many = (n: number) => Math.max(2, Math.round(n * Math.max(0.35, amount)));
+    const r = Math.random;
+    // The flash and the heat around it.
+    this.glow.add([x, y + 0.7 * s, z, t], [0, 0, 0, 0.12], [1.6 * s, 4.6 * s, FLASH, r()], [4.2, 3.7, 2.6, 0.2]);
+    this.glow.add([x, y + 0.8 * s, z, t], [0, 0, 0, 0.34], [3.2 * s, 6.4 * s, HALO, r()], [1.9, 0.75, 0.2, 0.6]);
+    // The fireball: hot puffs thrown out and up from the middle.
+    const fire = many(small ? 10 : 13);
+    for (let i = 0; i < fire; i++) {
+      const a = r() * Math.PI * 2;
+      const up = 0.25 + r() * 0.75;
+      const out = Math.sqrt(1 - up * up);
+      const sp = (4 + r() * 5) * s;
+      this.puffs.add(
+        [x + Math.cos(a) * out * 0.3 * s, y + (0.45 + up * 0.35) * s, z + Math.sin(a) * out * 0.3 * s, t + r() * 0.04],
+        [Math.cos(a) * out * sp, up * sp * 0.9, Math.sin(a) * out * sp, 0.36 + r() * 0.24],
+        [(0.7 + r() * 0.4) * s, (1.7 + r() * 0.8) * s, FIRE, r()],
+        [0, 0, 0, 0],
+      );
+    }
+    // Smoke: rolls up out of the fire in a column of small billows and hangs, breaking apart.
+    const smoke = many(small ? 10 : 14);
+    for (let i = 0; i < smoke; i++) {
+      const a = (i / smoke) * Math.PI * 2 + r() * 0.8;
+      const out = 0.25 + r() * 0.75;
+      const lift = r();
+      this.puffs.add(
+        [x + Math.cos(a) * out * 0.5 * s, y + (0.6 + lift * 1.1) * s, z + Math.sin(a) * out * 0.5 * s, t + 0.05 + r() * 0.12],
+        [Math.cos(a) * out * 2.4 * s, (1.6 + lift * 3) * s, Math.sin(a) * out * 2.4 * s, 1.1 + r() * 0.9],
+        [(0.7 + r() * 0.35) * s, (1.3 + r() * 1.2) * s, SMOKE, r()],
+        [SMOKE_TINT[0], SMOKE_TINT[1], SMOKE_TINT[2], 1],
+      );
+    }
+    // A ring of dust kicked out low along the ground.
+    const dust = many(small ? 10 : 14);
+    for (let i = 0; i < dust; i++) {
+      const a = (i / dust) * Math.PI * 2 + r() * 0.5;
+      const sp = (6.5 + r() * 3.5) * s;
+      this.puffs.add(
+        [x + Math.cos(a) * 0.8 * s, y + 0.15, z + Math.sin(a) * 0.8 * s, t + 0.02],
+        [Math.cos(a) * sp, 0.3 + r() * 0.5, Math.sin(a) * sp, 0.4 + r() * 0.3],
+        [0.45 * s, (0.95 + r() * 0.45) * s, DUST, r()],
+        [DUST_TINT[0], DUST_TINT[1], DUST_TINT[2], 0],
+      );
+    }
+    // Sparks, streaking out and falling.
+    const sparks = many(small ? 16 : 24);
+    for (let i = 0; i < sparks; i++) {
+      const a = r() * Math.PI * 2;
+      const up = -0.1 + r() * 1.05;
+      const out = Math.sqrt(Math.max(0, 1 - up * up));
+      const sp = 11 + r() * 13;
+      this.glow.add(
+        [x, y + 0.6 * s, z, t + r() * 0.05],
+        [Math.cos(a) * out * sp, up * sp, Math.sin(a) * out * sp, 0.3 + r() * 0.35],
+        [0.3, 0.13, SPARK, r()],
+        [3.2, 2.2, 0.9, 1],
+      );
+    }
+    // On the ground (not in the air or over water): the shock ring out to the blast's reach, and a scorch mark.
+    const ground = surfaceHeight(x, z);
+    if (Math.abs(y - ground) < 0.8 && !isWater(x, z)) {
+      const h = 1.2;
+      const nx = -(surfaceHeight(x + h, z) - surfaceHeight(x - h, z)) / (2 * h);
+      const nz = -(surfaceHeight(x, z + h) - surfaceHeight(x, z - h)) / (2 * h);
+      this.marks.add([x, ground, z, t], [nx, 1, nz, 0.6], [(small ? 6 : 8), 0, LIT, r()], [1.6, 0.62, 0.12, 0.85]);
+      this.marks.add([x, ground, z, t], [nx, 1, nz, 0.34], [0.6 * s, (small ? 5 : 6) * 1.05, RING, r()], [1, 0.9, 0.62, 0.9]);
+      this.marks.add([x, ground, z, t], [nx, 1, nz, 7], [(small ? 2 : 2.7) * 1, 0, SCORCH, r()], [0.07, 0.05, 0.055, 0.72]);
+    }
+  }
+
+  update(dt: number): void {
+    this.time += dt;
+    for (const m of this.mats) m.uniforms.uTime.value = this.time;
+    this.puffs.sync(this.time);
+    this.glow.sync(this.time);
+    this.marks.sync(this.time);
   }
 }
