@@ -364,21 +364,25 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-logo small{flex-basis:100%}
 @keyframes fclogo{50%{transform:translateY(-3px) rotate(-1deg)}}
 .fc-sel h2 small{display:block;margin-top:2px;font-size:13px;letter-spacing:0;-webkit-text-stroke:0;color:#fff;text-shadow:0 1px 4px rgba(24,20,38,.7)}
-.fc-modegrid{pointer-events:auto;width:min(920px,100%);flex:1 1 auto;min-height:0;overflow-y:auto;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;padding:4px 4px 10px;align-content:start;-webkit-overflow-scrolling:touch;touch-action:pan-y}
-@media (max-width:740px){.fc-modegrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:460px){.fc-modegrid{grid-template-columns:1fr}}
-.fc-modecard{position:relative;display:flex;flex-direction:column;gap:5px;padding:12px 14px 13px;border-radius:18px;background:rgba(255,250,240,.95);border:3px solid rgba(43,35,64,.14);box-shadow:0 4px 0 rgba(43,35,64,.22);cursor:pointer;text-align:left;transition:transform .14s,border-color .14s,box-shadow .14s}
-.fc-modecard:hover{transform:translateY(-2px);border-color:${PALETTE.ink};box-shadow:0 6px 0 rgba(43,35,64,.24)}
-.fc-modecard:active{transform:translateY(1px);box-shadow:0 2px 0 rgba(43,35,64,.22)}
-.fc-modecard.on{border-color:${PALETTE.ink};box-shadow:0 4px 0 ${PALETTE.ink}}
-.fc-modecard.locked{background:rgba(232,228,238,.9);opacity:.78}
-.fc-modecard .bar{height:8px;border-radius:5px;margin-bottom:3px}
-.fc-modecard .head{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
-.fc-modecard b{font-family:"Bricolage Grotesque","Plus Jakarta Sans",system-ui,sans-serif;font-size:17px;font-weight:900;line-height:1.1;color:${PALETTE.ink};letter-spacing:.2px}
-.fc-modecard .tag{font-size:10px;font-weight:900;letter-spacing:.5px;color:#e8455b;white-space:nowrap}
-.fc-modecard .blurb{font-size:12px;font-weight:600;color:rgba(43,35,64,.78);line-height:1.3}
-.fc-modecard .meta{margin-top:auto;padding-top:6px;border-top:1px solid rgba(43,35,64,.1);font-size:11px;font-weight:800;color:rgba(43,35,64,.66);display:flex;justify-content:space-between;gap:8px;white-space:nowrap}
-.fc-modecard .meta strong{font-weight:900;color:${PALETTE.ink}}
+/* Picking a mode: six big color cards, all on screen at once, each with its picture breaking out of the top. The island
+   behind steps back into deep blue. */
+.fc-sel.modes::before{content:"";position:absolute;inset:0;z-index:-1;background:radial-gradient(ellipse at 50% 40%,rgba(38,74,180,.62),rgba(20,24,84,.9))}
+.fc-sel.modes .fc-step{justify-content:center}
+.fc-modegrid{pointer-events:auto;width:min(980px,100%);flex:0 1 auto;min-height:0;overflow-y:auto;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:minmax(0,190px);gap:22px 14px;padding:20px 8px 12px;-webkit-overflow-scrolling:touch;touch-action:pan-y;scrollbar-width:none}
+.fc-modecard{position:relative;display:flex;flex-direction:column;justify-content:flex-end;gap:3px;min-height:112px;padding:10px 14px 15px;border-radius:22px;background:radial-gradient(circle at 80% 34%,rgba(255,255,255,.62),rgba(255,255,255,0) 46%),linear-gradient(172deg,rgba(255,255,255,.14),rgba(43,35,64,.14)),var(--c);border:3px solid ${PALETTE.ink};box-shadow:inset 0 3px 0 rgba(255,255,255,.5),inset 0 -6px 0 rgba(43,35,64,.2),0 5px 0 ${PALETTE.ink},0 12px 20px rgba(12,12,48,.35);cursor:pointer;text-align:left;color:#fff;transition:transform .14s cubic-bezier(.3,1.6,.5,1)}
+.fc-modecard:hover{transform:translateY(-3px)}
+.fc-modecard:active{transform:translateY(3px)}
+.fc-modecard.on{outline:4px solid #ffe46b;outline-offset:1px}
+.fc-modecard .ic{position:absolute;right:12px;top:-20px;width:138px;height:138px;transform:rotate(6deg);filter:drop-shadow(0 5px 0 rgba(43,35,64,.28));transition:transform .18s cubic-bezier(.3,1.8,.5,1);pointer-events:none}
+.fc-modecard .ic svg{display:block;width:100%;height:100%;overflow:visible}
+.fc-modecard:hover .ic,.fc-modecard.on .ic{transform:rotate(-4deg) scale(1.08)}
+.fc-modecard .tag{position:absolute;left:11px;top:11px;padding:4px 9px;border-radius:999px;background:rgba(43,35,64,.72);font-size:10.5px;font-weight:900;letter-spacing:.4px;line-height:1;white-space:nowrap}
+.fc-modecard b{font-family:"Bricolage Grotesque","Plus Jakarta Sans",system-ui,sans-serif;font-size:30px;font-weight:900;line-height:1;letter-spacing:.4px;white-space:nowrap;-webkit-text-stroke:4.5px ${PALETTE.ink};paint-order:stroke fill;text-shadow:0 2px 0 ${PALETTE.ink}}
+.fc-modecard .blurb{font-size:15px;white-space:nowrap;font-weight:800;line-height:1.2;text-shadow:0 1px 2px rgba(43,35,64,.55)}
+.fc-modecard .meta{font-size:12px;font-weight:800;line-height:1;opacity:.88;text-shadow:0 1px 2px rgba(43,35,64,.5)}
+.fc-modecard.locked{--c:#8781a0!important}
+.fc-modecard.locked .ic{filter:grayscale(.85) drop-shadow(0 4px 0 rgba(43,35,64,.28));opacity:.75}
+.fc-modecard.locked .tag{background:#e8455b}
 .fc-modechip{pointer-events:auto;flex:none;display:inline-flex;align-items:center;gap:8px;padding:5px 12px;border-radius:999px;background:rgba(255,250,240,.94);border:2.5px solid ${PALETTE.ink};box-shadow:0 3px 0 rgba(43,35,64,.2);font-size:12px;font-weight:900;color:${PALETTE.ink};cursor:pointer;white-space:nowrap}
 .fc-modechip i{display:inline-block;width:10px;height:10px;border-radius:3px;flex:none}
 .fc-modechip small{font-size:10px;font-weight:800;color:rgba(43,35,64,.6);margin-left:2px}
@@ -415,8 +419,8 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-size.big small{color:#e8455b}
 .fc-mode.on,.fc-size.on{background:#fffaf0;border-color:${PALETTE.ink};box-shadow:0 2px 0 rgba(43,35,64,.2)}
 .fc-setup{max-width:min(760px,100%)}
-@media (max-height:460px){.fc-mk-dock .fc-size small{display:none}.fc-mk-detail .perk,.fc-mk-detail .kit{font-size:11px}.fc-mk-wrap{gap:6px}.fc-sel{gap:5px}.fc-sel h2{font-size:20px}.fc-sel h2 small{display:none}.fc-mode,.fc-size{min-height:30px;padding:2px 8px;font-size:11px}.fc-mk-dock{padding:6px 10px}.fc-modecard{padding:8px 10px}.fc-modecard b{font-size:15px}.fc-mcard{padding:8px 10px}}
-@media (max-height:350px){.fc-sel h2{display:none}}
+@media (max-height:460px){.fc-mk-dock .fc-size small{display:none}.fc-mk-detail .perk,.fc-mk-detail .kit{font-size:11px}.fc-mk-wrap{gap:6px}.fc-sel{gap:5px}.fc-sel h2{font-size:20px}.fc-sel h2 small{display:none}.fc-mode,.fc-size{min-height:30px;padding:2px 8px;font-size:11px}.fc-mk-dock{padding:6px 10px}.fc-modegrid{gap:18px 11px;padding-top:16px}.fc-modecard{min-height:96px;padding:8px 11px 12px;gap:2px}.fc-modecard .ic{top:-15px;right:7px;width:70px;height:70px}.fc-modecard .tag{left:8px;top:8px;font-size:10.5px}.fc-modecard b{font-size:20px;-webkit-text-stroke-width:4px}.fc-modecard .blurb{font-size:min(12.5px,1.55vw)}.fc-modecard .meta{display:none}.fc-mcard{padding:8px 10px}}
+@media (max-height:350px){.fc-sel h2{display:none}.fc-sel.modes .fc-pts{display:none}.fc-sel.modes .fc-today-row{align-self:flex-end;flex-wrap:nowrap;max-width:calc(100% - 160px)}.fc-sel.modes .fc-today b{font-size:10.5px}.fc-sel.modes .fc-today em{font-size:10px}.fc-modecard .ic{width:46px;height:46px;top:-12px}.fc-modecard .tag{font-size:9px;padding:3px 7px}.fc-modecard b{font-size:17px}}
 @media (max-height:520px){.fc-tile .perk{display:none}}
 .fc-timer.goal{min-width:0;font-size:15px;line-height:1;padding:4px 10px 5px;white-space:nowrap}
 .fc-timer.goal small{display:block;font-size:10px;letter-spacing:.8px;opacity:.6}
@@ -652,6 +656,7 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-how b{display:inline-flex;align-items:center;justify-content:center;min-width:44px;height:26px;margin-bottom:4px;padding:0 8px;border-radius:999px;color:#fff;font-size:11px;font-weight:900}
 .fc-steps{text-align:left;margin:8px auto;padding-left:22px;font-size:15px;font-weight:800;line-height:1.6;max-width:360px}
 .fc-back{pointer-events:auto}
+.fc-sel .fc-back{background:#fffaf0;color:${PALETTE.ink};border:2.5px solid ${PALETTE.ink};box-shadow:0 3px 0 ${PALETTE.ink}}
 .fc-vig{position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity .5s ease-out}
 .fc-pops{position:absolute;inset:0;pointer-events:none;overflow:hidden}
 .fc-pop{position:absolute;font-weight:900;font-size:22px;-webkit-text-stroke:2px ${PALETTE.ink};paint-order:stroke fill;white-space:nowrap;animation:fcfloat 1s ease-out forwards}
@@ -834,13 +839,21 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-modechip{font-size:10px;padding:3px 9px;gap:5px;max-width:100%;border-width:2px}
 .fc-ds .fc-modechip i{width:8px;height:8px}
 .fc-ds .fc-modechip small{font-size:9.5px}
-.fc-ds .fc-modegrid,.fc-ds .fc-mapgrid{grid-template-columns:1fr;gap:5px;padding:2px}
-.fc-ds .fc-modecard,.fc-ds .fc-mcard{padding:6px 8px 7px;gap:2px;border-radius:12px;border-width:2px;box-shadow:0 2px 0 rgba(43,35,64,.2)}
-.fc-ds .fc-modecard .bar,.fc-ds .fc-mcard .bar{height:5px;margin-bottom:2px}
-.fc-ds .fc-modecard b,.fc-ds .fc-mcard b{font-size:12.5px}
-.fc-ds .fc-modecard .tag,.fc-ds .fc-mcard .tag{font-size:9.5px}
-.fc-ds .fc-modecard .blurb,.fc-ds .fc-mcard .blurb{font-size:10px;line-height:1.2}
-.fc-ds .fc-modecard .meta,.fc-ds .fc-mcard .meta{font-size:9.5px;padding-top:3px;line-height:1.2;flex-wrap:wrap;white-space:normal}
+.fc-ds .fc-mapgrid{grid-template-columns:1fr;gap:5px;padding:2px}
+.fc-ds .fc-sel.modes::before{display:none}
+.fc-ds .fc-modegrid{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 9px;padding:13px 5px 8px}
+.fc-ds .fc-modecard{min-height:80px;padding:6px 8px 10px;border-radius:15px;gap:2px}
+.fc-ds .fc-modecard .ic{top:-12px;right:4px;width:54px;height:54px}
+.fc-ds .fc-modecard b{font-size:16px;-webkit-text-stroke-width:3.5px}
+.fc-ds .fc-modecard .blurb{font-size:min(10.5px,2.4vw);letter-spacing:-.1px}
+.fc-ds .fc-modecard .meta{display:none}
+.fc-ds .fc-modecard .tag{left:7px;top:7px;padding:3px 6px;font-size:9px}
+.fc-ds .fc-mcard{padding:6px 8px 7px;gap:2px;border-radius:12px;border-width:2px;box-shadow:0 2px 0 rgba(43,35,64,.2)}
+.fc-ds .fc-mcard .bar{height:5px;margin-bottom:2px}
+.fc-ds .fc-mcard b{font-size:12.5px}
+.fc-ds .fc-mcard .tag{font-size:9.5px}
+.fc-ds .fc-mcard .blurb{font-size:10px;line-height:1.2}
+.fc-ds .fc-mcard .meta{font-size:9.5px;padding-top:3px;line-height:1.2;flex-wrap:wrap;white-space:normal}
 .fc-ds .fc-mapview i{font-size:9.5px;padding:2px 7px}
 .fc-ds .fc-mapview b{font-size:9.5px;padding:2px 6px}
 .fc-ds .fc-mk-wrap{gap:4px}
@@ -1218,6 +1231,15 @@ const TITLE_ART = {
   online: `<svg viewBox="0 0 64 64" aria-hidden="true"><g stroke="#2b2340" stroke-width="3" stroke-linejoin="round"><path fill="#343a5c" d="M44 6c10 0 17 8 17 19s-7 19-17 19-17-8-17-19S34 6 44 6z"/><path fill="#fff" stroke-width="0" d="M44 20c3-5 13-4 13 5 0 8-6 14-13 14s-13-6-13-14c0-9 10-10 13-5z"/><path fill="#3d8bff" d="M29 14C32 5 56 5 59 14c-9-3-21-3-30 0z"/><path fill="#ffb01f" stroke-width="2.5" d="M39 27h10l-5 6z"/></g><g fill="#2b2340"><circle cx="38" cy="23" r="2.7"/><circle cx="50" cy="23" r="2.7"/></g><g stroke="#2b2340" stroke-width="3" stroke-linejoin="round"><path fill="#b8521f" d="M22 19c4-3 8 0 9 3 4 0 7 3 7 7 3 3 3 8 0 11 0 5-3 8-7 8-2 4-6 5-9 3-3 2-7 1-9-3-4 0-7-3-7-8-3-3-3-8 0-11 0-4 3-7 7-7 1-3 5-6 9-3z"/><circle cx="12" cy="29" r="4" fill="#ffc34d"/><circle cx="32" cy="29" r="4" fill="#ffc34d"/><path fill="#ffc34d" d="M22 26c7 0 11 4 11 10s-4 11-11 11-11-5-11-11 4-10 11-10z"/></g><path fill="#fff1d0" d="M22 37c4 0 6 2 6 4s-3 4-6 4-6-2-6-4 2-4 6-4z"/><g fill="#2b2340"><circle cx="17" cy="34" r="2.6"/><circle cx="27" cy="34" r="2.6"/><path d="M19.5 37.500h5L22 40.500z"/></g></svg>`,
   gear: `<svg viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="fcArtGear" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#b9c8e6"/></linearGradient></defs><g fill="#2b2340">${[0, 45, 90, 135, 180, 225, 270, 315].map((a) => `<rect x="23.5" y="2" width="17" height="18" rx="5" transform="rotate(${a} 32 32)"/>`).join("")}<circle cx="32" cy="32" r="23"/></g><g fill="url(#fcArtGear)">${[0, 45, 90, 135, 180, 225, 270, 315].map((a) => `<rect x="26.5" y="5" width="11" height="15" rx="3" fill="#d5dff2" transform="rotate(${a} 32 32)"/>`).join("")}<circle cx="32" cy="32" r="20"/></g><circle cx="32" cy="32" r="10" fill="#ffb01f" stroke="#2b2340" stroke-width="3"/><path fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" d="M18 28c1-5 4-8 8-10M27 30c1-2 2-3 4-3"/></svg>`,
   leave: `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" d="M10.5 4.500H6.200c-.9 0-1.7.8-1.7 1.700v11.600c0 .9.8 1.7 1.7 1.700h4.300M14.5 8l4 4-4 4M18.3 12H9.6"/></svg>`,
+};
+/** Each game mode's picture (64 x 64), inked like the title's: a rival flag, a crown, a monster, a glove, a full chest and a pinwheel. */
+const MODE_ART: Record<Mode, string> = {
+  capture: `<svg viewBox="0 0 64 64" aria-hidden="true"><g stroke="#2b2340" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><path fill="#fffbea" d="M13 6c2 0 3 1 3 3v49H10V9c0-2 1-3 3-3z"/><path fill="#ff5f6d" d="M16 10c9-5 16 4 25 1 5-1 9-3 14-3-3 5-3 9-3 13s2 8 4 12c-6 0-10 3-15 4-9 2-16-6-25-2z"/><circle cx="13" cy="6" r="4" fill="#ffd23f"/></g><path fill="#fffbea" d="M38 16a8 8 0 1 0 5 13 9 9 0 0 1-5-13z"/><path fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" opacity=".7" d="M20 14c4-1 6 0 9 1"/></svg>`,
+  conquest: `<svg viewBox="0 0 64 64" aria-hidden="true"><g stroke="#2b2340" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><path fill="#3a4fb8" d="M7 46h50l-5 12H12z"/><path fill="#ffb01f" d="M10 40l-3-24 13 9L32 8l12 17 13-9-3 24z"/><path fill="#ffd96b" d="M10 40h44v6H10z"/><circle cx="7" cy="15" r="4" fill="#5cb8ff"/><circle cx="32" cy="8" r="4.5" fill="#ff5f6d"/><circle cx="57" cy="15" r="4" fill="#5cb8ff"/></g><path fill="#ff5f6d" stroke="#2b2340" stroke-width="2.5" d="M32 25l6 7-6 6-6-6z"/><path fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" opacity=".75" d="M14 28l2 8"/></svg>`,
+  horde: `<svg viewBox="0 0 64 64" aria-hidden="true"><g stroke="#2b2340" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><path fill="#7ee36b" d="M32 8c13 0 22 9 22 22v27l-7-5-6 6-9-6-9 6-6-6-7 5V30C10 17 19 8 32 8z"/><path fill="#ffd96b" d="M15 15L9 4c8 0 11 4 12 7M49 15l6-11c-8 0-11 4-12 7"/><path fill="#2b2340" d="M19 36h26c0 8-5 11-13 11s-13-3-13-11z"/><path fill="#fff" stroke-width="1.5" d="M22 36h6l-3 6zM36 36h6l-3 6z"/><circle cx="23" cy="25" r="6.5" fill="#fff"/><circle cx="41" cy="25" r="6.5" fill="#fff"/></g><g fill="#2b2340"><circle cx="25" cy="26" r="2.9"/><circle cx="39" cy="26" r="2.9"/></g><path fill="none" stroke="#2b2340" stroke-width="3" stroke-linecap="round" d="M16 16l11 4M48 16l-11 4"/></svg>`,
+  deathmatch: `<svg viewBox="0 0 64 64" aria-hidden="true"><g stroke="#2b2340" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><path fill="#ffd23f" d="M32 3l6 11 12-5-2 13 12 4-9 9 7 11-13-1-2 13-11-7-10 8-3-13-13 2 6-11-9-9 12-4-3-13 13 4z"/><path fill="#ff5f6d" d="M20 26c0-7 5-10 12-10 9 0 14 5 14 13 0 6-3 9-6 11v6H24v-6c-3-2-4-5-4-8-4 0-6-3-6-5s2-4 6-4z"/><path fill="#fffbea" d="M22 43h20v8H22z"/><path fill="none" d="M20 26c5 0 8 1 9 5"/></g><path fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" opacity=".8" d="M29 21c4-1 7 0 9 3"/></svg>`,
+  hoard: `<svg viewBox="0 0 64 64" aria-hidden="true"><g stroke="#2b2340" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><path fill="#5cb8ff" d="M20 30V8l16 5-16 7"/><path fill="#7ee36b" d="M46 30V12l-14 4 14 6"/><path fill="#b5682a" d="M8 30h48v24c0 3-2 5-5 5H13c-3 0-5-2-5-5z"/><path fill="#8f4b1b" d="M8 30h48v9H8z"/><path fill="none" stroke="#ffd23f" stroke-width="4" d="M18 32v25M46 32v25"/><path fill="#ffd23f" d="M26 34h12v11c0 3-3 5-6 5s-6-2-6-5z"/></g><circle cx="32" cy="41" r="2.6" fill="#2b2340"/><path fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" opacity=".6" d="M12 45v8"/></svg>`,
+  playful: `<svg viewBox="0 0 64 64" aria-hidden="true"><g stroke="#2b2340" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><path fill="#fffbea" d="M30 34h5v25h-5z"/><path fill="#ff5f6d" d="M32 30C22 26 18 14 26 4c10 2 14 14 6 26z"/><path fill="#ffd23f" d="M32 30c4-10 16-14 26-6-2 10-14 14-26 6z"/><path fill="#5cb8ff" d="M32 30c10 4 14 16 6 26-10-2-14-14-6-26z"/><path fill="#7ee36b" d="M32 30C28 40 16 44 6 36c2-10 14-14 26-6z"/><circle cx="32" cy="30" r="5.5" fill="#fff"/></g></svg>`,
 };
 const titleTag = (points: number): string => (points > 0 ? `★ ${fmt(points)} POINTS` : "Pop rivals, grab flags, rule the arena!");
 
@@ -3705,8 +3727,8 @@ export function createHud(controls: Controls): Hud {
           id: "capture",
           name: "CAPTURE",
           short: "Capture",
-          accent: "#46b4e8",
-          blurb: "Raid rival land, grab their flags, and race them back to your base before time runs out.",
+          accent: "#2f8ff0",
+          blurb: "Grab their flags, race them home.",
           scale: "8v8 – 128v128",
           matchTag: "Capture",
         },
@@ -3715,7 +3737,7 @@ export function createHud(controls: Controls): Hud {
           name: "CONQUEST CONTROL",
           short: "Conquest",
           accent: "#e8455b",
-          blurb: `Massive 128v128 war over 5 control points. First to ${CONQUEST_TARGET} pts or 60s dominance wins — with revives, rocket towers & destructible towns.`,
+          blurb: "Hold the points in one huge war.",
           scale: "128v128 · 3 Flags",
           matchTag: "Conquest",
         },
@@ -3724,7 +3746,7 @@ export function createHud(controls: Controls): Hud {
           name: "HORDE",
           short: "Horde",
           accent: "#ff9f1c",
-          blurb: "Co-op wave defense! Protect your flag with 10 hearts and 2× damage against up to 50 waves and 500 foes.",
+          blurb: "Team up against wave after wave.",
           scale: "4–32 Co-op",
           matchTag: "Horde",
         },
@@ -3733,7 +3755,7 @@ export function createHud(controls: Controls): Hud {
           name: "DEATHMATCH",
           short: "Deathmatch",
           accent: "#9b7be8",
-          blurb: "Pure knockout brawl — pop rivals across the islands. Highest team KO score in 10 minutes takes the crown.",
+          blurb: "Score the most knockouts.",
           scale: "8v8 – 128v128",
           matchTag: "Deathmatch",
         },
@@ -3742,7 +3764,7 @@ export function createHud(controls: Controls): Hud {
           name: "HOARD",
           short: "Hoard",
           accent: "#3cbf7a",
-          blurb: `Steal and stack enemy flags at home to build points fast — first team to ${HOARD_TARGET} points wins.`,
+          blurb: `Stack up flags. First to ${HOARD_TARGET} wins.`,
           scale: "8v8 – 128v128",
           matchTag: "Hoard",
         },
@@ -3751,7 +3773,7 @@ export function createHud(controls: Controls): Hud {
           name: "PLAYFUL",
           short: "Playful",
           accent: "#ff6b9a",
-          blurb: "High-speed one-flag chase with instant action and nonstop steals across the islands.",
+          blurb: "One flag, nonstop steals.",
           scale: "8v8 – 128v128",
           matchTag: "Playful",
         },
@@ -3861,17 +3883,12 @@ export function createHud(controls: Controls): Hud {
         const mapList = worldsForMode(def.id);
         const unlockedCount = mapList.filter((w) => open.has(w.id)).length;
         const card = navigable(el("div", `fc-modecard${locked ? " locked" : ""}`, modeGrid));
-        const bar = el("div", "bar", card);
-        bar.style.background = def.accent;
-        const head = el("div", "head", card);
-        el("b", "", head).textContent = def.name;
-        if (locked) el("span", "tag", head).textContent = `LOCKED · ${fmt(costOf(def.id))} PTS`;
-        else if (def.id === "conquest") el("span", "tag", head).textContent = "3 HUGE MAPS";
-        else if (def.id === "horde") el("span", "tag", head).textContent = "CO-OP WAVES";
+        card.style.setProperty("--c", def.accent);
+        el("span", "ic", card).innerHTML = MODE_ART[def.id];
+        el("span", "tag", card).textContent = locked ? `LOCKED · ${fmt(costOf(def.id))} PTS` : def.scale;
+        el("b", "", card).textContent = def.short.toUpperCase();
         el("div", "blurb", card).textContent = def.blurb;
-        const meta = el("div", "meta", card);
-        el("span", "", meta).innerHTML = `<strong>${mapList.length} ${mapList.length === 1 ? "Map" : "Maps"}</strong> (${unlockedCount} open)`;
-        el("span", "", meta).textContent = def.scale;
+        el("div", "meta", card).textContent = `${mapList.length} ${mapList.length === 1 ? "map" : "maps"} · ${unlockedCount} open`;
         card.addEventListener("click", () => {
           if (locked) {
             nope(card);
@@ -4183,6 +4200,7 @@ export function createHud(controls: Controls): Hud {
         step1.hidden = n !== 1;
         step2.hidden = n !== 2;
         step3.hidden = n !== 3;
+        sel.classList.toggle("modes", n === 1);
         if (n === 1) {
           titleText.textContent = "GAME MODE";
           titleSub.textContent = "Step 1 of 3 · Choose your game type";

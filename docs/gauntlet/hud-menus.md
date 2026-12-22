@@ -78,3 +78,16 @@ to share the usage limit with the other lanes.
   each, on tries 3, 4 and 5. Gap named for the bar each time: "no focal point". The frame that shipped differs from try 5
   only in the camera's angle and the animals' gaze, and has no bar judge of its own. This beats a Fall Guys menu screen,
   not its title: no official shot of that turned up.
+
+## Round 5: picking a mode
+
+- **Before:** six cream cards full of small text over a busy island. On a phone the bottom row was cut off.
+- **Changed:** six cards filled with their mode's color, each with a drawn picture breaking out of the top (a rival flag, a
+  crown, a monster, a glove, a full chest, a pinwheel), a big name and one short line. All six fit without scrolling,
+  down to 568x300, and two by three in DS mode. The island steps back into deep blue. Locked modes are gray with a red
+  price. Conquest Control is shortened to CONQUEST on its card.
+- **Ship gate (phone sideways at Normal, 1 judge):** won. Gap named for the old frame: "text-heavy beige forms with no
+  mode art, and the bottom row cut off mid-sentence".
+- **Bar gate (desktop at High, vs Fall Guys' level editor, which is a card picker too, 1 judge):** won. Gap named for the
+  bar: "no focal hierarchy: nine near-identical blue tiles pushed to the bottom edge".
+- **Next:** picking a rider. It shows every rider's name and stats but no picture of any of them.
