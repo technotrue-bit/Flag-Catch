@@ -37,7 +37,22 @@ export const SUN_BACK = 100;
  * turned away from it): a cooler blue-violet, since shade is lit by the sky alone, so
  * sunlit and shaded ground part by hue as well as by brightness.
  */
-export const SHADE_COOL: readonly [number, number, number] = [0.88, 0.88, 1.18];
+export const SHADE_COOL: readonly [number, number, number] = [0.7, 0.84, 1.16];
+
+/**
+ * A little cool sky light added in the shade, whatever the surface's own
+ * color (linear): green grass reflects almost no blue, so tinting its fill
+ * alone leaves its shade a darker green; this turns it blue green.
+ */
+export const SHADE_TINT: readonly [number, number, number] = [0.0, 0.014, 0.05];
+
+/** The darkest step of the toon ramps (models.ts, groundpaint.ts): 0x94 of 255. */
+export const RAMP_DARK = 0.58;
+/** How much of the sun a side facing dead away from it still gets: a little, for softness. Animals and rides get more, so they stay easy to read. */
+export const SHADE_SIDE = 0.12;
+export const SHADE_SIDE_ACTOR = 0.4;
+/** How sunlit level ground is: what the ramp gives it, so shaping the slopes leaves the island as bright as it was. */
+export const GROUND_LEVEL = 0.9;
 
 /** The sun's view, as three.js's shadow camera builds it (looking down the sun's direction, up as up). */
 export const SUN_RIGHT = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), SUN_DIR).normalize();
@@ -111,6 +126,36 @@ ${s.slice(at + open.length)}`;
 			${s.slice(retAt)}`;
   C.shadowmap_pars_fragment = s;
 
+  // Sides turned from the sun: the toon ramps' darkest step is over half the sun (RAMP_DARK), so a side facing dead away
+  // was nearly as bright as a lit one and nothing had a shadow side. Here the same steps run down to SHADE_SIDE.
+  const ramp = "return vec3( texture2D( gradientMap, coord ).r );";
+  if (!C.gradientmap_pars_fragment.includes(ramp)) throw new Error("shade: the toon ramp lookup has changed");
+  C.gradientmap_pars_fragment = `#ifdef FC_GROUND
+	// How warm the ground's own color is here (sand, dirt), set before the lights are added up.
+	float fcWarmth = 0.0;
+#endif
+${C.gradientmap_pars_fragment}`.replace(
+    ramp,
+    `float fcRamp = texture2D( gradientMap, coord ).r;
+		float fcStep = clamp( ( fcRamp - ${RAMP_DARK.toFixed(3)} ) / ${(1 - RAMP_DARK).toFixed(3)}, 0.0, 1.0 );
+		#if defined( DOUBLE_SIDED )
+			// Thin things (grass blades, petals, flags) let the light through, so their far side stays soft.
+			return vec3( fcRamp );
+		#elif defined( FC_ACTOR )
+			return vec3( mix( ${SHADE_SIDE_ACTOR.toFixed(3)}, 1.0, fcStep ) );
+		#elif defined( FC_GROUND )
+			// The land takes the sun's real angle, not the ramp's steps: just as bright as before where it lies level,
+			// brighter on crests turned to the sun, falling off down the flanks turned from it (sand and dirt less far, so
+			// a beach on the far side of an island still looks sunny).
+			if ( dot( lightDirection, normalize( ( viewMatrix * vec4( ${glslVec(SUN_DIR)}, 0.0 ) ).xyz ) ) > 0.999 ) {
+				return vec3( min( ${GROUND_LEVEL.toFixed(2)} * mix( pow( max( dotNL, 0.0 ) / ${SUN_DIR.y.toFixed(4)}, 1.6 ), 1.0, mix( 0.22, 0.55, fcWarmth ) ), 1.3 ) );
+			}
+			return vec3( mix( ${SHADE_SIDE.toFixed(3)}, 1.0, fcStep ) );
+		#else
+			return vec3( mix( ${SHADE_SIDE.toFixed(3)}, 1.0, fcStep ) );
+		#endif`,
+  );
+
   // The hooks a shaded material sets: how much sun and how much sky reach this point.
   C.lights_pars_begin = `${C.lights_pars_begin}
 #ifdef FC_SHADE
@@ -136,17 +181,34 @@ ${s.slice(at + open.length)}`;
 		if ( fcIsSun( directLight.direction ) ) {
 			// What's left of the sun after its shadow and the baked shade, and none on sides turned from it.
 			float fcGot = dot( directLight.color, vec3( 1.0 ) ) / max( dot( directionalLight.color, vec3( 1.0 ) ), 1e-4 );
-			fcLit = clamp( fcGot, 0.0, 1.0 ) * smoothstep( 0.0, 0.25, dot( geometryNormal, directLight.direction ) );
+			#ifdef FC_GROUND
+				// Flanks cool as they turn from the sun, well before they're in the dark.
+				fcLit = clamp( fcGot, 0.0, 1.0 ) * smoothstep( 0.1, ${(SUN_DIR.y * 0.96).toFixed(4)}, dot( geometryNormal, directLight.direction ) );
+			#else
+				fcLit = clamp( fcGot, 0.0, 1.0 ) * smoothstep( 0.0, 0.25, dot( geometryNormal, directLight.direction ) );
+			#endif
+		} else {
+			// The rim light from the far side is a highlight: it doesn't fill the shade.
+			directLight.color *= mix( 0.45, 1.0, fcLit );
 		}
 		#endif
 
 		${b.slice(reAt)}`;
-  C.lights_fragment_begin = b;
+  C.lights_fragment_begin = `#ifdef FC_GROUND
+	fcWarmth = smoothstep( 0.0, 0.25, ( diffuseColor.r - diffuseColor.g ) / max( diffuseColor.r, 0.001 ) );
+#endif
+${b}`;
   C.lights_fragment_end = `${C.lights_fragment_end}
 #ifdef FC_SHADE
 	reflectedLight.indirectDiffuse *= fcAO;
 	// Shade is lit by the blue sky alone (no warm light bounced from sunlit ground): where the sun doesn't reach, the fill cools.
-	reflectedLight.indirectDiffuse *= mix( vec3( ${SHADE_COOL.map((v) => v.toFixed(3)).join(", ")} ), vec3( 1.0 ), fcLit );
+	// Warm things (sand, dirt, bark, brown rock) keep most of their warmth there: cooled like grass, a beach on the far
+	// side of an island looked like asphalt.
+	float fcWarm = 0.75 * smoothstep( 0.0, 0.25, ( diffuseColor.r - diffuseColor.g ) / max( diffuseColor.r, 0.001 ) );
+	reflectedLight.indirectDiffuse *= mix( mix( vec3( ${SHADE_COOL.map((v) => v.toFixed(3)).join(", ")} ), vec3( 1.0 ), fcWarm ), vec3( 1.0 ), fcLit );
+	#ifndef FC_ACTOR
+		reflectedLight.indirectDiffuse += vec3( ${SHADE_TINT.map((v) => v.toFixed(3)).join(", ")} ) * ( 1.0 - fcLit ) * ( 1.0 - fcWarm ) * fcAO;
+	#endif
 #endif
 `;
 }
@@ -170,7 +232,8 @@ export function shadeToon(mat: THREE.Material, shade: ShadeUniform | null, insta
   const before = mat.onBeforeCompile;
   const beforeKey = mat.customProgramCacheKey;
   const ownKey = beforeKey !== THREE.Material.prototype.customProgramCacheKey;
-  mat.defines = { ...(mat.defines ?? {}), FC_SHADE: "" };
+  // FC_ACTOR: the far air holds back from animals and their rides (see atmos.ts).
+  mat.defines = { ...(mat.defines ?? {}), FC_SHADE: "", FC_ACTOR: "" };
   mat.onBeforeCompile = function (this: THREE.Material, shader, r) {
     before.call(this, shader, r);
     if (instanced) {

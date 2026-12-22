@@ -255,3 +255,104 @@ That verdict was one too many decided by chance, so the shots changed before rou
   detail, so they read as floating boulders instead of luminous vapor". The judge asked for sunlit faces pushed to a
   warm near-white, shadow sides in sky blue or lavender, edges feathered into wisps, and one large glowing bank along the
   horizon that backlights the hills and trees.
+
+## Round 14: Home Isle at midday (play view)
+
+- Change: the clouds go from rock to vapor.
+  - One bank now runs all the way round the horizon, rolling higher and lower, and the tall heaps rise out of it, so the
+    hills and trees stand against cloud almost everywhere.
+  - Their light comes mostly from their big shapes, with only a hint of the small bumps. Faces are a warm near-white,
+    and shade is the sky's own blue leaning lavender, never grey (the clouds overhead take the same shade).
+  - Outlines are pushed about by fine noise and thin out into wisps, and the bank's feet melt into a brighter haze.
+  - Storm clouds keep round 13's weight: dark undersides and deep shadows.
+- Ship gate (1 judge): **won**. Judge's gap for the old frame: "clouds are shaded in neutral, mottled grey instead of
+  sky-tinted blue, so they read as dirty, heavy lumps of wadding with no sunlit glow or light scattering".
+- Checked by eye, not judged: the wide view, morning, sunset, night and Storm at High; midday and Dunes at Normal.
+
+## Bar gate 10: Home Isle at midday (play view), with round 14, vs Sky: Children of the Light (village)
+
+- **Lost** (1 judge), but the clouds are no longer the gap. Named gap: "light never stages depth: the grass and tree
+  canopies hold the same saturated, evenly lit yellow-green from the foreground to the hill crest and then jump straight
+  to pale grey mountains". The judge asked for the mid and far tree lines to step cooler, paler and lower in contrast
+  toward the horizon's blue.
+
+## Round 15: Home Isle at midday (play view)
+
+- Found first: nearly all the land in this view is within 40 m, because the little globe curves away. Rounds 12 and 12b
+  were tuned for 30 to 100 m, so they barely showed here, and they faded toward pale grey, which judges called milky.
+- Change: distance goes blue, not grey.
+  - Things turn the air's own hue with distance, with their light and shade kept: green, then blue green, then blue. The
+    hue comes from half the world's fog and half its sky (`airHue` in `atmos.ts`), so the hills go lavender in the
+    morning, mauve at sunset and sand in the desert. It starts at 10 m.
+  - The haze that shows in front of the land is that clear hue too, before the pale fog.
+  - The mountains and far shores take it as well, so they stand blue against the bright cloud.
+  - Animals and their rides hold back from it, so a rival across the meadow is easier to see than before.
+  - It starts farther out the higher the camera is, so from the air the island under you keeps its color.
+- Ship gate (1 judge): **won**. Judge's gap for the old frame: "almost no aerial perspective: its midground pines, far
+  treeline and hills keep nearly the same saturated yellow-green as the foreground grass and its mountains fade to a
+  dull grey-green instead of cooling into the sky's blue".
+- Checked by eye, not judged: the wide view, morning, sunset, night and Storm at High, and Dunes at Normal.
+
+## Bar gate 11: Home Isle at midday (play view), with round 15, vs Sky: Children of the Light (village)
+
+- **Lost** (1 judge). Named gap: "daylight is flat and front-on, so the tree canopies and the whole meadow sit in one
+  narrow band of mid-green with shaded sides barely darker or cooler than lit ones; it needs a lower sun from the side
+  or behind, giving warm lit tops against deep blue-teal shadow masses".
+- Cause, found at last: every toon material samples one ramp whose darkest step is 0.58. A side turned completely away
+  from the sun still gets 58% of its light, and one just past edge-on 74%, so no sun or fill setting could make a shadow
+  side.
+
+## Round 16: Home Isle at midday (play view)
+
+- Change: things have a shadow side.
+  - The toon ramps' steps now run from full sun down to 12% on a side facing dead away, where they stopped at 58%
+    (`SHADE_SIDE`, in the shared shader patch in `shade.ts`, so the ramps themselves are untouched). Animals and their
+    rides stop at 40%, so they stay easy to read, and thin double-sided things (grass blades, petals, flags) keep the
+    soft ramp, since light comes through them.
+  - Shade is deeper and bluer (`SHADE_COOL` 0.7, 0.84, 1.16), and the rim light from the far side no longer fills it.
+  - The sun moves from behind one team to the side of the line between the bases, about 32 degrees up as before. Both
+    teams see everything modeled by the same side light, neither attacks into the sun, and shadows rake across the field.
+- Fixed on the way: the sunbeams. The world stops placing its still things before the beams are added (since #36), so all
+  six stood on one spot in the middle of the island, bolt upright. That was the stray white pole round 13 dimmed and
+  wrongly put down to one far-off beam. They now stand across the island, leaning toward the sun.
+- Measured on High: canopies go from 1.3 times brighter in the sun than in the shade to 2.2, and grass in a cast shadow
+  sits at 4.3. The darkest hundredth of the frame falls from 0.36 to 0.28 (Sky: 0.05).
+- Ship gate (1 judge): **won**. Judge's gap for the old frame: "light is near-frontal and overfilled, so the tree
+  canopies, pines and clouds collapse into pale, single-value shapes with no warm lit side against a cool shadow side".
+- Checked by eye, not judged: the wide view, sunset in three directions and one morning view at High, midday at Normal.
+
+## Bar gate 12: Home Isle at midday (play view), with round 16, vs Sky: Children of the Light (village)
+
+- **Lost** (1 judge). The gap has narrowed to the ground: "sunlight never shapes the land: the whole hillside from
+  foreground to ridge sits at nearly one saturated mid-green value and its shade is only a darker version of that same
+  green, so it needs bright sunlit crests rolling off into broad, soft shaded flanks filled with cool blue-teal sky
+  light".
+
+## Round 17: Home Isle at midday, at desktop size on High and at phone size on Normal
+
+- Change: the sun shapes the land. The ground took its light through the toon ramp, which is nearly flat over gentle
+  slopes. It now takes the sun's true angle: just as bright as before where it lies level, brighter on crests turned to
+  the sun, falling off down the flanks. Flanks cool as they turn, and all shade gets a little sky blue of its own
+  (`SHADE_TINT`), since green grass reflects almost no blue and its shade stayed a darker green.
+- Found by shooting at phone size: round 15's blue distance turned the golden dirt path grey and the trees minty on
+  Normal. Warm colors now hold back from it, and it eases a little (`drain` 0.66, `haze` 0.45). Snow and cloud in the far
+  scenery stay white too (Reef's volcano had grown a cyan cap).
+- Graphics level: read back from the game (`__FC__.look.level`) on every shot from here on. The shooter used for rounds 1
+  to 12 was checked as well: it ran at High, as those entries say.
+- Ship gate for rounds 14 to 17 together against the live game, after merging main (1 judge, both frames): **won on
+  both**. Judge's gap for the live build: "clouds are blurry, grey, clay-like lumps with no crisp sunlit edge or
+  warm-to-cool shading, so the sky shows no sun direction and the horizon behind the flat, neon-green hill has no depth
+  or atmosphere". Round 17 had no gate of its own: its judge was cut off by a usage limit before answering, and was
+  given this one instead.
+- Fixed after that gate, in a last look at every world: Lagoon's beach, which faces away from the new sun, had gone
+  asphalt grey. Warm surfaces (sand, dirt, bark, brown rock) now keep most of their warmth in the shade, and warm ground
+  keeps more of the sun on far slopes. It also keeps Home's path golden, so the judged frames changed a little.
+- Cost: a phone-size frame on Normal takes 216 to 221 ms to draw on the software renderer, against 212 to 214 for the
+  live build (1 to 4% more). Only the ratio means anything, and it isn't timed on a real phone.
+
+## Bar gate 13: Home Isle at midday (play view), with rounds 14 to 17, vs Sky: Children of the Light (village)
+
+- **Lost** (1 judge). Named gap: "clouds have shaded sides that fade to nearly the same pale grey-blue as the sky behind
+  them, so they read as blurry, half-transparent smudges with no solid volume and no glow to light the scene". That came
+  with round 16's side sun, which put half of each cloud in shade. The judge asked for a firm silhouette, a warm bright
+  edge on the sun's side, a clearly darker cool underside, and one luminous bank behind the hill.

@@ -127,7 +127,7 @@ export function buildWorld(
   const isLava = def.liquid === "lava";
   // The air (see atmos.ts): mist, warmth toward the sun and cloud shadows drifting with the wind.
   const drift = (stormy ? 3.8 : 1 + match.weather.windVisual * 1.4) * 1.1;
-  setAtmosphere(atmosphereFor(time, match.weather.rain, stormy, isLava, !look.atmosphere), drift, drift * 0.2);
+  setAtmosphere(atmosphereFor(time, match.weather.rain, stormy, isLava, !look.atmosphere), drift, drift * 0.2, mixHex(P.fog, P.skyTop, 0.5));
   const skyLook = skyLookFor(time, match.weather.rain + (stormy ? 0.7 : 0), isLava);
   const group = new THREE.Group();
   scene.add(group);
