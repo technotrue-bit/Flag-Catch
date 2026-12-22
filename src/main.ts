@@ -6905,10 +6905,11 @@ function clampInt(v: number, lo: number, hi: number): number {
   get world() {
     return world;
   },
-  /** The end-of-match lineup while it's up. */
+  /** The animals up close while the title is up. */
   get titleCast() {
     return titleCast;
   },
+  /** The end-of-match lineup while it's up. */
   get podium() {
     return podium;
   },

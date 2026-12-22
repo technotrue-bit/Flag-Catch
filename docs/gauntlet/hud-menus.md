@@ -79,6 +79,13 @@ to share the usage limit with the other lanes.
   only in the camera's angle and the animals' gaze, and has no bar judge of its own. This beats a Fall Guys menu screen,
   not its title: no official shot of that turned up.
 
+### The title as it stands on main, judged once more
+
+- The frame on main after #132 (75de8bf, desktop at High), 3 fresh judges, order balanced: **won the bar gate 3-0**. Gap
+  named for the bar by all three: "no focal hierarchy".
+- The reference is still Fall Guys' level editor. Its official shots on Steam, PlayStation, Nintendo and fallguys.com are
+  the same six plus key art, and none shows the main menu. So this beats a Fall Guys menu screen, not its title.
+
 ## Round 5: picking a mode
 
 - **Before:** six cream cards full of small text over a busy island. On a phone the bottom row was cut off.
