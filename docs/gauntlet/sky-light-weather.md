@@ -301,3 +301,22 @@ That verdict was one too many decided by chance, so the shots changed before rou
 - Cause, found at last: every toon material samples one ramp whose darkest step is 0.58. A side turned completely away
   from the sun still gets 58% of its light, and one just past edge-on 74%, so no sun or fill setting could make a shadow
   side.
+
+## Round 16: Home Isle at midday (play view)
+
+- Change: things have a shadow side.
+  - The toon ramps' steps now run from full sun down to 12% on a side facing dead away, where they stopped at 58%
+    (`SHADE_SIDE`, in the shared shader patch in `shade.ts`, so the ramps themselves are untouched). Animals and their
+    rides stop at 40%, so they stay easy to read, and thin double-sided things (grass blades, petals, flags) keep the
+    soft ramp, since light comes through them.
+  - Shade is deeper and bluer (`SHADE_COOL` 0.7, 0.84, 1.16), and the rim light from the far side no longer fills it.
+  - The sun moves from behind one team to the side of the line between the bases, about 32 degrees up as before. Both
+    teams see everything modeled by the same side light, neither attacks into the sun, and shadows rake across the field.
+- Fixed on the way: the sunbeams. The world stops placing its still things before the beams are added (since #36), so all
+  six stood on one spot in the middle of the island, bolt upright. That was the stray white pole round 13 dimmed and
+  wrongly put down to one far-off beam. They now stand across the island, leaning toward the sun.
+- Measured on High: canopies go from 1.3 times brighter in the sun than in the shade to 2.2, and grass in a cast shadow
+  sits at 4.3. The darkest hundredth of the frame falls from 0.36 to 0.28 (Sky: 0.05).
+- Ship gate (1 judge): **won**. Judge's gap for the old frame: "light is near-frontal and overfilled, so the tree
+  canopies, pines and clouds collapse into pale, single-value shapes with no warm lit side against a cool shadow side".
+- Checked by eye, not judged: the wide view, sunset in three directions and one morning view at High, midday at Normal.

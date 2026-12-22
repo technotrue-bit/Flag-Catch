@@ -18,12 +18,14 @@ import { BEND } from "./globe";
 import { WATER_Y } from "./terrain";
 
 /**
- * Where the sun (or the moon, at night) shines from: about 33 degrees up, so
+ * Where the sun (or the moon, at night) shines from: about 32 degrees up, so
  * trees, walls and animals cast long shadows (a tree's runs about 1.6 times
  * its height) and slopes take on light and shade, rather than a noon sun
- * straight overhead that leaves only small pools under everything.
+ * straight overhead that leaves only small pools under everything. It stands
+ * to the side of the line between the two bases, so both teams see everything
+ * modeled by the same side light and neither attacks into the sun.
  */
-export const SUN_DIR = new THREE.Vector3(-40, 32, 30).normalize();
+export const SUN_DIR = new THREE.Vector3(-48, 30, 5).normalize();
 
 /**
  * High's split tone for the hour (see look.ts): how far the light parts of

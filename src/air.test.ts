@@ -1,8 +1,11 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { ATMO3, airHue, atmosphereFor, installAtmosphere, setAtmosphere } from "./atmos";
+import { ATMO3, SUN_DIR, airHue, atmosphereFor, installAtmosphere, setAtmosphere } from "./atmos";
 import { lightFor, mixHex } from "./daytime";
-import { shadeToon } from "./shade";
+import { groundRamp } from "./groundpaint";
+import { mulberry32 } from "./rng";
+import { RAMP_DARK, SHADE_SIDE, SHADE_SIDE_ACTOR, installShade, shadeToon } from "./shade";
+import { buildSunbeams } from "./sky";
 import { WORLDS } from "./worlds";
 
 const bright = (c: THREE.Color) => c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722;
@@ -44,5 +47,36 @@ describe("the far air", () => {
     expect(mat.defines).toHaveProperty("FC_ACTOR");
     const fog = THREE.ShaderChunk.fog_fragment;
     expect(fog).toMatch(/#ifdef FC_ACTOR[\s\S]*fogDrain \*= 0\.\d+;[\s\S]*fogHaze \*= 0\.\d+;[\s\S]*#endif/);
+  });
+});
+
+describe("the light", () => {
+  it("leaves a side turned from the sun in shade, softer on animals, and lets it through thin things", () => {
+    installShade();
+    const ramp = THREE.ShaderChunk.gradientmap_pars_fragment;
+    expect(SHADE_SIDE).toBeLessThan(0.2);
+    expect(SHADE_SIDE_ACTOR).toBeGreaterThan(SHADE_SIDE);
+    expect(ramp.indexOf("DOUBLE_SIDED")).toBeLessThan(ramp.indexOf("FC_ACTOR"));
+    expect(ramp).toContain(`mix( ${SHADE_SIDE.toFixed(3)}, 1.0, fcStep )`);
+  });
+
+  it("measures shade from the ramps' real darkest step", () => {
+    // If the toon ramps change (models.ts and groundpaint.ts share their steps), RAMP_DARK has to follow.
+    expect((groundRamp().image.data as Uint8Array)[0] / 255).toBeCloseTo(RAMP_DARK, 2);
+  });
+
+  it("comes from the side of the line between the bases, so neither team attacks into the sun", () => {
+    expect(Math.abs(SUN_DIR.z / Math.hypot(SUN_DIR.x, SUN_DIR.z))).toBeLessThan(0.2);
+  });
+
+  it("puts every sunbeam in its own place, leaning toward the sun", () => {
+    const { group } = buildSunbeams(mulberry32(47), 60, 80, () => 0, 0.1, "#ffffff");
+    const spots = new Set<string>();
+    const up = new THREE.Vector3();
+    for (const beam of group.children) {
+      expect(up.setFromMatrixColumn(beam.matrixWorld, 1).normalize().dot(SUN_DIR)).toBeCloseTo(1, 5);
+      spots.add(`${beam.matrixWorld.elements[12].toFixed(2)},${beam.matrixWorld.elements[14].toFixed(2)}`);
+    }
+    expect(spots.size).toBe(group.children.length);
   });
 });

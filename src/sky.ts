@@ -132,6 +132,9 @@ export function buildSunbeams(rng: () => number, halfX: number, halfZ: number, g
     group.add(mesh);
     beams.push({ mesh, mat: own, phase: rng() * 10 });
   }
+  // Put in place here, once: the world stops placing its still things before these are added (see freezeStill in
+  // world.ts), and unplaced they all stood on one spot, upright, as a white pole in the middle of the island.
+  group.updateMatrixWorld(true);
   return {
     group,
     update(t) {

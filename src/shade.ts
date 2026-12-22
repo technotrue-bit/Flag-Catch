@@ -37,7 +37,13 @@ export const SUN_BACK = 100;
  * turned away from it): a cooler blue-violet, since shade is lit by the sky alone, so
  * sunlit and shaded ground part by hue as well as by brightness.
  */
-export const SHADE_COOL: readonly [number, number, number] = [0.88, 0.88, 1.18];
+export const SHADE_COOL: readonly [number, number, number] = [0.7, 0.84, 1.16];
+
+/** The darkest step of the toon ramps (models.ts, groundpaint.ts): 0x94 of 255. */
+export const RAMP_DARK = 0.58;
+/** How much of the sun a side facing dead away from it still gets: a little, for softness. Animals and rides get more, so they stay easy to read. */
+export const SHADE_SIDE = 0.12;
+export const SHADE_SIDE_ACTOR = 0.4;
 
 /** The sun's view, as three.js's shadow camera builds it (looking down the sun's direction, up as up). */
 export const SUN_RIGHT = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), SUN_DIR).normalize();
@@ -111,6 +117,24 @@ ${s.slice(at + open.length)}`;
 			${s.slice(retAt)}`;
   C.shadowmap_pars_fragment = s;
 
+  // Sides turned from the sun: the toon ramps' darkest step is over half the sun (RAMP_DARK), so a side facing dead away
+  // was nearly as bright as a lit one and nothing had a shadow side. Here the same steps run down to SHADE_SIDE.
+  const ramp = "return vec3( texture2D( gradientMap, coord ).r );";
+  if (!C.gradientmap_pars_fragment.includes(ramp)) throw new Error("shade: the toon ramp lookup has changed");
+  C.gradientmap_pars_fragment = C.gradientmap_pars_fragment.replace(
+    ramp,
+    `float fcRamp = texture2D( gradientMap, coord ).r;
+		float fcStep = clamp( ( fcRamp - ${RAMP_DARK.toFixed(3)} ) / ${(1 - RAMP_DARK).toFixed(3)}, 0.0, 1.0 );
+		#if defined( DOUBLE_SIDED )
+			// Thin things (grass blades, petals, flags) let the light through, so their far side stays soft.
+			return vec3( fcRamp );
+		#elif defined( FC_ACTOR )
+			return vec3( mix( ${SHADE_SIDE_ACTOR.toFixed(3)}, 1.0, fcStep ) );
+		#else
+			return vec3( mix( ${SHADE_SIDE.toFixed(3)}, 1.0, fcStep ) );
+		#endif`,
+  );
+
   // The hooks a shaded material sets: how much sun and how much sky reach this point.
   C.lights_pars_begin = `${C.lights_pars_begin}
 #ifdef FC_SHADE
@@ -137,6 +161,9 @@ ${s.slice(at + open.length)}`;
 			// What's left of the sun after its shadow and the baked shade, and none on sides turned from it.
 			float fcGot = dot( directLight.color, vec3( 1.0 ) ) / max( dot( directionalLight.color, vec3( 1.0 ) ), 1e-4 );
 			fcLit = clamp( fcGot, 0.0, 1.0 ) * smoothstep( 0.0, 0.25, dot( geometryNormal, directLight.direction ) );
+		} else {
+			// The rim light from the far side is a highlight: it doesn't fill the shade.
+			directLight.color *= mix( 0.45, 1.0, fcLit );
 		}
 		#endif
 
