@@ -22,7 +22,7 @@
  * Pure apart from the material, so the tests can check the layouts in node.
  */
 import * as THREE from "three";
-import { SUN_DIR } from "./atmos";
+import { ATMO3, SUN_DIR } from "./atmos";
 import type { Daytime } from "./daytime";
 import { BEND } from "./globe";
 import type { HolidayTheme } from "./holiday";
@@ -1422,6 +1422,8 @@ export function backdropMesh(geo: THREE.BufferGeometry, look: BackdropLook, wate
       uSunDir: { value: SUN_DIR.clone() },
       uLights: { value: l.lights },
       uHazeAdd: { value: look.haze },
+      // The air's own hue (see airHue), shared with the land's haze.
+      uAir: { value: ATMO3 },
       uFlash: { value: 0 },
       uWaterY: { value: waterY },
     },
@@ -1435,6 +1437,7 @@ export function backdropMesh(geo: THREE.BufferGeometry, look: BackdropLook, wate
       uniform vec3 uSunDir;
       uniform float uLights;
       uniform float uHazeAdd;
+      uniform vec4 uAir;
       uniform float uFlash;
       uniform float uWaterY;
       attribute vec4 aAnchor;
@@ -1483,10 +1486,15 @@ export function backdropMesh(geo: THREE.BufferGeometry, look: BackdropLook, wate
         if ( aFx.x > 0.5 && aFx.x < 3.5 && uLights < 0.02 ) gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 );
 
         vec3 col = aCol * uTint * ( 1.0 + uFlash * 1.4 );
+        // This far off everything turns the air's own hue, its light and shade kept, more the farther it is: blue
+        // mountains under a blue sky. Snow and cloud stay white.
+        float bright = dot( col, vec3( 0.2126, 0.7152, 0.0722 ) );
+        if ( aFx.x < 0.5 ) col = mix( col, bright * 0.85 * mix( uAir.yzw, uAir.yzw * uAir.yzw, 0.6 ), 0.9 * smoothstep( 0.0, 0.14, aAnchor.w ) * ( 1.0 - smoothstep( 0.6, 0.85, bright ) ) );
         // Into the sky's own color at this bearing, warmer toward the sun.
         vec2 hz = normalize( dir.xz + 1e-4 );
         float sunAz = max( dot( hz, normalize( uSunDir.xz ) ), 0.0 );
-        vec3 sky = mix( uSky, uGlow, clamp( ( 0.3 + 0.7 * sunAz * sunAz ) * uGlowAmt, 0.0, 1.0 ) );
+        // The haze is mostly the air's color, not the pale horizon's.
+        vec3 sky = mix( mix( uSky, uAir.yzw * 0.55, 0.6 ), uGlow, clamp( ( 0.3 + 0.7 * sunAz * sunAz ) * uGlowAmt, 0.0, 1.0 ) );
         float haze = clamp( aAnchor.w + uHazeAdd + life * 0.5, 0.0, 1.0 );
         col = mix( col, sky, haze );
         // Misty at the waterline.

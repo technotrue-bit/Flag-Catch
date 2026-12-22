@@ -13,6 +13,7 @@ import { GAME_NAME } from "./brand";
 import { type Mood, buzz, distanceGain, moodTone, music, setRushWind, setWeatherAmbience, sfx, unlockAudio } from "./audio";
 import { Contrails, Rush, WINGTIPS, coldness, contrailStrength, diveRush, smooth } from "./contrail";
 import { Fx } from "./fx";
+import { DriveTrails, trailHeat } from "./drivetrail";
 import { Surface, TireCoat, Tracks, sprayStyle, wheelThrow } from "./spray";
 import { DustPuffs, DustRings, RingKind, SPIN_WRAP } from "./wash";
 import { WAKE_WRAP, Wakes } from "./wake";
@@ -102,7 +103,7 @@ import {
   wrapAngle,
 } from "./sim";
 import { base64ToBytes, bytesToBase64, decodeCheckpoint, encodeCheckpoint } from "./codec";
-import { CHASE_FAST, CHASE_FOV, CHASE_REST, CHASE_TURN, HIT_FREEZE, HIT_STOP, HIT_STOP_BIG, Kick, LEAN_MAX, type ShakeOffset, type Spring, TRAUMA_DECAY, chaseRun, chaseTurn, groundRush, shakeAt, springTo, wheelDust } from "./feel";
+import { CHASE_FAST, CHASE_FOV, CHASE_REST, CHASE_SWING, CHASE_TURN, HIT_FREEZE, HIT_STOP, HIT_STOP_BIG, Kick, LEAN_MAX, type ShakeOffset, type Spring, TRAUMA_DECAY, chaseRun, chaseTurn, groundRush, shakeAt, springTo, wheelDust } from "./feel";
 import * as progressStore from "./progress";
 import { type ChallengeMode, type Daily, dailyFor, goalProgress, goalText } from "./daily";
 import { type OnlineInfo, startCloud } from "./cloud";
@@ -336,6 +337,9 @@ const tracks = new Tracks(scene);
 const dustRings = new DustRings(scene);
 /** The soft clouds of dust they blow out (see rotorWash). */
 const dustPuffs = new DustPuffs(scene);
+/** Team-color ribbons off the back wheels, on Turbo and in the hardest turns. */
+const driveTrails = new DriveTrails(scene);
+const TRAIL_COLORS = TEAMS.map((t) => new THREE.Color(t.color).offsetHSL(0, 0.15, 0));
 /** The streaks of churned white water low flyers leave on the sea (see jetWash); made now so the warm-up covers them. */
 const wakes = new Wakes(scene, new THREE.Color("#eaf9fb"));
 /** The scene's light on blown dust this frame (see World.light). */
@@ -1342,6 +1346,8 @@ const camPos = new THREE.Vector3();
 const camLook = new THREE.Vector3();
 /** How far the camera is into its low, close driving view, 0 to 1 (see chaseRun). */
 let chase = 0;
+/** How far the camera has slid over in a hard turn, in metres (above 0 to its left). */
+let swing = 0;
 let shake = 0;
 let hitStop = 0;
 /** Seconds of slow motion left after your knockout (offline only; the match runs at a third of the speed). */
@@ -1404,6 +1410,14 @@ function placeCamera(blend: number): void {
   camLook.lerp(camTarget, Math.min(1, blend * 1.6));
   camera.position.copy(camPos);
   scopeLook.copy(camLook);
+  // In a hard turn you swing out toward the outside of the view and ease back as you straighten up. The camera slides
+  // over without turning (camYaw is left alone), so steering is exactly as it was. Nothing with Reduce motion (chase is 0).
+  const outTo = curve * Math.sign(wrapAngle(p.h - camYaw)) * CHASE_SWING;
+  swing += (outTo - swing) * (blend >= 1 ? 1 : blend * 0.4);
+  camera.position.x += fz * swing;
+  camera.position.z -= fx * swing;
+  scopeLook.x += fz * swing;
+  scopeLook.z -= fx * swing;
   if (scopeK > 0) {
     // Out past the muzzle, looking straight down the barrel's line: round and up or down as it's aimed, so the
     // middle of the view is where the round goes.
@@ -3647,6 +3661,7 @@ function wheelSpray(v: PlayerView, p: Match["players"][number], at: { x: number;
   // Dry ground (and snow, as powder) also comes up as soft dust off the back wheels: a haze driving along, billowing as you pull away or
   // throw it into a turn (see wheelDust). The bits thrown with it thin out, so it reads as dust rather than confetti.
   const dusty = wheelDust(moving, v.accel, v.turn);
+  const heat = p.out > 0 ? 0 : trailHeat(speed, p.medium === "water" ? p.def.waterSpeed : p.def.landSpeed, v.turn, p.turboT > 0);
   const haze = dusty * fx.amount * Math.max(0, 1 - dist / 45) * Math.max(0, 1 - dustPuffs.load);
   for (let i = 0; i < r.wheels.length; i++) {
     const w = r.wheels[i];
@@ -3659,6 +3674,7 @@ function wheelSpray(v: PlayerView, p: Match["players"][number], at: { x: number;
     const kind = water ? (match.world.liquid === "lava" ? "lava" : "water") : world.surface(wx, wz, groundColor);
     const style = sprayStyle(kind, wet);
     const gy = surfaceHeight(wx, wz);
+    if (lz * back > 0) driveTrails.feed(p.id * 16 + i, wx, gy + 0.09, wz, heat, TRAIL_COLORS[p.team]);
     // What it rolls through sticks to the tire (or washes off in water).
     if (v.coat) v.coat.step(style, sprayColor.setHex(style.color).lerp(groundColor, water ? 0 : style.ground), moving, dt / r.wheels.length);
     // Tracks: a strip from the last mark to here every meter or so.
@@ -4712,6 +4728,7 @@ function drawFrame(now: number): void {
     tracks.clear();
     contrails.clear();
     dustPuffs.clear();
+    driveTrails.clear();
     wakes.clear();
     exhaust.clear();
     tracksOn = world;
@@ -4719,6 +4736,7 @@ function drawFrame(now: number): void {
   syncViews(t, Math.max(dt, 1 / 240));
   fx.update(dt);
   dustPuffs.update(dt);
+  driveTrails.update(dt, settings.calm ? 0.5 : 1);
   wakes.update(dt);
   tracks.update(dt);
   airFx(dt, me);
