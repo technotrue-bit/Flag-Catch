@@ -3,7 +3,7 @@
  * arc and aim assist in the match (sim.ts), and the new input bits online.
  */
 import { describe, expect, it } from "vitest";
-import { Kick, LENS_CLEAR, LENS_GLSL, LENS_GONE, SHAKE_MOVE, lensFade, lensGap, noise1, shakeAt, springTo, stickResponse } from "./feel";
+import { CHASE_FAST, CHASE_REST, Kick, LENS_CLEAR, LENS_GLSL, LENS_GONE, SHAKE_MOVE, chaseRun, chaseTurn, groundRush, lensFade, lensGap, noise1, shakeAt, springTo, stickResponse } from "./feel";
 import { InputQueue, InputSender } from "./net/inputs";
 import { type Input, type Match, NO_INPUT, STEP, aimTarget, createMatch, step, tune } from "./sim";
 import { isWater, surfaceHeight } from "./terrain";
@@ -134,6 +134,30 @@ describe("springs", () => {
     expect(far).toBeGreaterThan(0.05);
     expect(Math.abs(k.x.x)).toBeLessThan(0.01);
     expect(k.y.x).toBe(0);
+  });
+});
+
+describe("the driving camera", () => {
+  it("hangs back standing or high up, and is all the way in flat out on the ground", () => {
+    expect(chaseRun(0, 0)).toBe(0);
+    expect(chaseRun(-5, 0)).toBe(0);
+    expect(chaseRun(14, 0)).toBe(1);
+    expect(chaseRun(14, 1)).toBe(1);
+    expect(chaseRun(14, 10)).toBe(0);
+    expect(CHASE_FAST.back).toBeLessThan(CHASE_REST.back);
+    expect(CHASE_FAST.up).toBeLessThan(CHASE_REST.up);
+  });
+
+  it("rises in a hard turn either way, and ignores small steering", () => {
+    expect(chaseTurn(0.1)).toBe(0);
+    expect(chaseTurn(1)).toBe(1);
+    expect(chaseTurn(-0.5)).toBeCloseTo(chaseTurn(0.5), 9);
+  });
+
+  it("streaks the air only near top speed, and most on Turbo", () => {
+    expect(groundRush(8, 15, false)).toBe(0);
+    expect(groundRush(15, 15, false)).toBeGreaterThan(0);
+    expect(groundRush(15, 15, true)).toBeGreaterThan(groundRush(15, 15, false));
   });
 });
 
