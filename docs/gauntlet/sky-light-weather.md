@@ -320,3 +320,10 @@ That verdict was one too many decided by chance, so the shots changed before rou
 - Ship gate (1 judge): **won**. Judge's gap for the old frame: "light is near-frontal and overfilled, so the tree
   canopies, pines and clouds collapse into pale, single-value shapes with no warm lit side against a cool shadow side".
 - Checked by eye, not judged: the wide view, sunset in three directions and one morning view at High, midday at Normal.
+
+## Bar gate 12: Home Isle at midday (play view), with round 16, vs Sky: Children of the Light (village)
+
+- **Lost** (1 judge). The gap has narrowed to the ground: "sunlight never shapes the land: the whole hillside from
+  foreground to ridge sits at nearly one saturated mid-green value and its shade is only a darker version of that same
+  green, so it needs bright sunlit crests rolling off into broad, soft shaded flanks filled with cool blue-teal sky
+  light".
