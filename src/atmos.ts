@@ -57,7 +57,7 @@ export interface Atmosphere {
 export function atmosphereFor(time: Daytime, rain: number, storm: boolean, lava: boolean, low: boolean): Atmosphere {
   const base: Record<Daytime, Atmosphere> = {
     morning: { mist: 0.4, mistTop: 2.6, warm: 0.18, cloudShadow: 0.18, haze: 0.4, grade: { warm: 0.04, cool: 0.05 }, drain: 0.5 },
-    day: { mist: 0.2, mistTop: 2.2, warm: 0.1, cloudShadow: 0.42, haze: 0.5, grade: { warm: 0.08, cool: 0.1 }, drain: 0.8 },
+    day: { mist: 0.2, mistTop: 2.2, warm: 0.1, cloudShadow: 0.42, haze: 0.45, grade: { warm: 0.08, cool: 0.1 }, drain: 0.66 },
     sunset: { mist: 0.24, mistTop: 1.8, warm: 0.28, cloudShadow: 0.12, haze: 0.36, grade: { warm: 0.06, cool: 0.04 }, drain: 0.35 },
     night: { mist: 0.26, mistTop: 2, warm: 0, cloudShadow: 0, grade: { warm: 0, cool: 0.03 }, drain: 0.4 },
   };
@@ -186,6 +186,8 @@ export function installAtmosphere(): void {
 	float fogDrain = fogAtmo3.x * ( 1.0 - exp( - max( vFogDepth - 10.0 - 1.3 * fogUp, 0.0 ) / ( 28.0 + fogUp ) ) );
 	// Haze: the air itself shows in front of the land, a clear blue before it is a pale one.
 	float fogHaze = fogAtmo2.x * ( 1.0 - exp( - max( vFogDepth - 12.0 - 1.3 * fogUp, 0.0 ) / ( 50.0 + fogUp ) ) );
+	// Warm things (a dirt path, sand, trunks) keep their warmth longer: gold against blue green is what the eye follows.
+	fogDrain *= 1.0 - 0.6 * smoothstep( 0.0, 0.25, ( gl_FragColor.r - gl_FragColor.g ) / max( gl_FragColor.r, 0.001 ) );
 	#ifdef FC_ACTOR
 		// Animals and their rides stand out against it, so a rival across the meadow is easy to see.
 		fogDrain *= 0.25;

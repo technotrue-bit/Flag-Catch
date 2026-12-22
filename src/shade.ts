@@ -51,6 +51,8 @@ export const RAMP_DARK = 0.58;
 /** How much of the sun a side facing dead away from it still gets: a little, for softness. Animals and rides get more, so they stay easy to read. */
 export const SHADE_SIDE = 0.12;
 export const SHADE_SIDE_ACTOR = 0.4;
+/** How sunlit level ground is: what the ramp gives it, so shaping the slopes leaves the island as bright as it was. */
+export const GROUND_LEVEL = 0.9;
 
 /** The sun's view, as three.js's shadow camera builds it (looking down the sun's direction, up as up). */
 export const SUN_RIGHT = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), SUN_DIR).normalize();
@@ -141,7 +143,7 @@ ${s.slice(at + open.length)}`;
 			// The land takes the sun's real angle, not the ramp's steps: just as bright as before where it lies level,
 			// brighter on crests turned to the sun, falling off down the flanks turned from it.
 			if ( dot( lightDirection, normalize( ( viewMatrix * vec4( ${glslVec(SUN_DIR)}, 0.0 ) ).xyz ) ) > 0.999 ) {
-				return vec3( min( 0.9 * ( 0.08 + 0.92 * pow( max( dotNL, 0.0 ) / ${SUN_DIR.y.toFixed(4)}, 1.6 ) ), 1.3 ) );
+				return vec3( min( ${GROUND_LEVEL.toFixed(2)} * ( 0.08 + 0.92 * pow( max( dotNL, 0.0 ) / ${SUN_DIR.y.toFixed(4)}, 1.6 ) ), 1.3 ) );
 			}
 			return vec3( mix( ${SHADE_SIDE.toFixed(3)}, 1.0, fcStep ) );
 		#else

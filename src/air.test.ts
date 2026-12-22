@@ -4,7 +4,7 @@ import { ATMO3, SUN_DIR, airHue, atmosphereFor, installAtmosphere, setAtmosphere
 import { lightFor, mixHex } from "./daytime";
 import { groundRamp } from "./groundpaint";
 import { mulberry32 } from "./rng";
-import { RAMP_DARK, SHADE_SIDE, SHADE_SIDE_ACTOR, installShade, shadeToon } from "./shade";
+import { GROUND_LEVEL, RAMP_DARK, SHADE_SIDE, SHADE_SIDE_ACTOR, installShade, shadeToon } from "./shade";
 import { buildSunbeams } from "./sky";
 import { WORLDS } from "./worlds";
 
@@ -63,6 +63,18 @@ describe("the light", () => {
   it("measures shade from the ramps' real darkest step", () => {
     // If the toon ramps change (models.ts and groundpaint.ts share their steps), RAMP_DARK has to follow.
     expect((groundRamp().image.data as Uint8Array)[0] / 255).toBeCloseTo(RAMP_DARK, 2);
+  });
+
+  it("shapes slopes by the sun's angle without changing how bright level ground is", () => {
+    // What the ground's ramp (four steps, blended) gives level ground, run down to SHADE_SIDE as the shader does.
+    const steps = groundRamp().image.data as Uint8Array;
+    const at = (SUN_DIR.y * 0.5 + 0.5) * 4 - 0.5;
+    const i = Math.floor(at);
+    const ramp = (steps[i * 4] + (steps[(i + 1) * 4] - steps[i * 4]) * (at - i)) / 255;
+    const level = SHADE_SIDE + (1 - SHADE_SIDE) * ((ramp - RAMP_DARK) / (1 - RAMP_DARK));
+    expect(GROUND_LEVEL).toBeCloseTo(level, 1);
+    installShade();
+    expect(THREE.ShaderChunk.gradientmap_pars_fragment).toMatch(/#elif defined\( FC_GROUND \)[\s\S]*pow\(/);
   });
 
   it("comes from the side of the line between the bases, so neither team attacks into the sun", () => {
