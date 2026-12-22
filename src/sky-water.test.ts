@@ -6,7 +6,7 @@ import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import { ATMO, ATMO2, atmosphereFor, cloudShade, installAtmosphere, setAtmosphere } from "./atmos";
 import { streakLength } from "./rain";
-import { bakeDepth, causticTexture, DEEP, depthCode, depthNorm, FAR_DEEP, seaMaterial, SHORE_UP, shoreDistance, SWELL_FADE, SWELL_PULL, SWELL_WAVES, swellFar, swellLift, swellReach, waveTexture } from "./sea";
+import { bakeDepth, causticTexture, DEEP, depthCode, depthNorm, FAR_DEEP, seaMaterial, SHORE_UP, shoreDistance, SWELL_FADE, SWELL_PULL, SWELL_WAVES, swellFar, swellLift, swellReach, waveTexture, wetGround } from "./sea";
 import { skyLookFor } from "./sky";
 
 describe("the air", () => {
@@ -164,12 +164,29 @@ describe("the sea's shader", () => {
       const shader = { uniforms: {}, vertexShader: lib.vertexShader, fragmentShader: lib.fragmentShader };
       (mat.onBeforeCompile as unknown as (s: typeof shader, r: unknown) => void)(shader, null);
       for (const source of [shader.vertexShader, shader.fragmentShader]) {
+        expect(source).not.toContain("${");
         // Comments aside, every local (and global) of the sea's own is named sea…: each needs a type before it somewhere.
         const code = expand(source, "SEA_RICH", rich).replace(/\/\/.*$/gm, "");
         const declared = new Set([...code.matchAll(/\b(?:float|int|bool|[iu]?vec[234]|mat[234])\s+(sea[A-Z]\w*)/g)].map((m) => m[1]));
         const used = new Set([...code.matchAll(/\bsea[A-Z]\w*/g)].map((m) => m[0]));
         expect([...used].filter((n) => !declared.has(n)), rich ? "High" : "Normal").toEqual([]);
       }
+    }
+  });
+
+  it("declares every value the sand under it uses, with High's caustics and without", () => {
+    for (const sun of [new THREE.Color(2, 2, 2), null]) {
+      const mat = new THREE.MeshToonMaterial();
+      wetGround(mat, 0.2, sun, "#5fd3d6", "#d9f1ff");
+      const lib = THREE.ShaderLib.toon;
+      const shader = { uniforms: {}, vertexShader: lib.vertexShader, fragmentShader: lib.fragmentShader };
+      (mat.onBeforeCompile as unknown as (s: typeof shader, r: unknown) => void)(shader, null);
+      // The sand's own values are named g…
+      expect(shader.fragmentShader).not.toContain("${");
+      const code = expand(shader.fragmentShader, "G_CAUSTICS", !!sun).replace(/\/\/.*$/gm, "");
+      const declared = new Set([...code.matchAll(/\b(?:float|int|bool|vec[234]|mat[234])\s+(g[A-Z]\w*)/g)].map((m) => m[1]));
+      const used = new Set([...code.matchAll(/\bg[A-Z]\w*/g)].map((m) => m[0]));
+      expect([...used].filter((n) => !declared.has(n)), sun ? "High" : "Normal").toEqual([]);
     }
   });
 });

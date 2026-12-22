@@ -277,3 +277,35 @@ Frames are kept out of git; each round says what they showed.
 - **Remaining gaps named:** the wake has "no bow wave, displaced trough or raised shoulders", and its arms break into
   disconnected dashes. At the sand, "a stiff, sawtooth white ribbon with no wet sand, run-up or backwash, so the sea
   stops at the beach instead of washing onto it".
+
+## Round 13: the sea washes onto the beach, and phones get the real sea
+
+- **Shots checked:** headless Chromium has a software GPU, which forces Low graphics. The shooter has reported a real
+  GPU since before the first judged round (added 7 hours before it), so no round was judged on Low. From now on every
+  gate shot's level is read back from `__FC__.look.level`, and one frame per gate is Normal at phone size.
+- **Bar gate (live main vs Sea of Thieves, 1 judge):** lost both.
+  - Beach: ours is "a nearly flat sheet with blurry flecks", its foam line "lies on top with no wave under it", while
+    theirs is "built from overlapping raised swells with light faces, dark troughs and fine ripples that follow them,
+    ending in a see-through green wave front at the sand".
+  - Open sea: "hardly any wave has a clear lit side and dark side", against "dark troughs, paler backs and a path of
+    sharp sun sparkles breaking along the crests"; detail should also "shrink and soften… with distance".
+- **Change:**
+  - One swash beat, shared by the sea's shader and the sand's (`SWASH`): a wave's crest reaches the sand, the water runs
+    up in a rush, then drains back slowly, higher with the bigger sets.
+  - On the sand (High and Normal): a thin sheet of water with a line of foam on its front and froth left webbed behind
+    it, in uneven tongues along the beach. The sand it reached stays wet, darker and cooler, shining with the sky.
+  - At the waterline (both levels): soft lobes of froth instead of the old rim, whose edge came from a cell pattern and
+    showed as sawtooth spikes.
+  - Normal, which phones start on, had a plain gradient with a painted stripe. It now draws the two tall swells and
+    the shore's breaking wave (face, lip, whitewater) as well, for three small noise reads and no ridge tilt in the
+    sky's mirror; the shore's wave is skipped everywhere but near the shore. Its foam is white rather than cream.
+- **Found on the way:** the first cut's sand shader had an unfilled template placeholder and failed to compile; the
+  shader tests now cover the sand too and reject placeholders. A breaking wave's distance from the shore was measured
+  from the wrong crest, which drew a thin foam line ahead of the next, unbroken wave; fixed. On Normal the foam on far
+  crests showed the noise image as a lattice in storms; it uses smooth patches there instead.
+- **Ship gate (vs main, 1 judge, lagoon shore on High and on Normal at phone size):** won both. The judge on main:
+  "flat, hard-edged triangular shards butted straight against dry sand"; on the phone "nothing actually breaks or
+  washes in… a sea that is little more than a colour gradient".
+- **Remaining gaps named:** the breaking wave is "a hazy, half-transparent foam smear lying flat on the surface with no
+  raised crest or curl"; on the phone it "reads as a flat beige cut-out… no volume". The wash on the sand ends "in a
+  thin, broken dashed line".
