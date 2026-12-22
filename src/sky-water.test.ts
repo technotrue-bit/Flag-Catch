@@ -6,7 +6,7 @@ import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import { ATMO, ATMO2, atmosphereFor, cloudShade, installAtmosphere, setAtmosphere } from "./atmos";
 import { streakLength } from "./rain";
-import { DEEP, FAR_DEEP, SHORE_UP, SWELL_FADE, SWELL_PULL, SWELL_WAVES, bakeDepth, causticTexture, depthCode, depthNorm, shoreDistance, swellFar, swellLift, swellReach, waveTexture } from "./sea";
+import { bakeDepth, causticTexture, DEEP, depthCode, depthNorm, FAR_DEEP, seaMaterial, SHORE_UP, shoreDistance, SWELL_FADE, SWELL_PULL, SWELL_WAVES, swellFar, swellLift, swellReach, waveTexture } from "./sea";
 import { skyLookFor } from "./sky";
 
 describe("the air", () => {
@@ -128,6 +128,49 @@ describe("the shoreline sea", () => {
     for (let k = 0; k < 64 * 64; k++) if (c[k * 4] > 128) bright++;
     expect(bright / (64 * 64)).toBeGreaterThan(0.03);
     expect(bright / (64 * 64)).toBeLessThan(0.4);
+  });
+});
+
+/** A shader source as the GPU sees it with `on` defined: the other side of `on`'s branches is dropped, all else kept. */
+function expand(source: string, on: string, defined: boolean): string {
+  const out: string[] = [];
+  const keep: boolean[] = [];
+  const mine: boolean[] = [];
+  for (const line of source.split("\n")) {
+    const t = line.trim();
+    if (t.startsWith("#if")) {
+      const own = t === `#ifdef ${on}` || t === `#ifndef ${on}`;
+      mine.push(own);
+      keep.push(own ? (t === `#ifdef ${on}`) === defined : true);
+    } else if (t.startsWith("#else")) {
+      if (mine[mine.length - 1]) keep[keep.length - 1] = !keep[keep.length - 1];
+    } else if (t.startsWith("#endif")) {
+      mine.pop();
+      keep.pop();
+    } else if (keep.every(Boolean)) out.push(line);
+  }
+  return out.join("\n");
+}
+
+describe("the sea's shader", () => {
+  it("declares every value it uses, on High and on Normal alike", () => {
+    const depth = bakeDepth(() => -10, 0, 50, 50, 32);
+    const look = { deep: "#0a4f7a", foam: "#ffffff", swell: 0.3, caps: 0.3 };
+    for (const [mat, lib, rich] of [
+      [new THREE.MeshStandardMaterial(), THREE.ShaderLib.standard, true],
+      [new THREE.MeshToonMaterial(), THREE.ShaderLib.toon, false],
+    ] as const) {
+      seaMaterial(mat, depth, look, 50, 50);
+      const shader = { uniforms: {}, vertexShader: lib.vertexShader, fragmentShader: lib.fragmentShader };
+      (mat.onBeforeCompile as unknown as (s: typeof shader, r: unknown) => void)(shader, null);
+      for (const source of [shader.vertexShader, shader.fragmentShader]) {
+        // Comments aside, every local (and global) of the sea's own is named sea…: each needs a type before it somewhere.
+        const code = expand(source, "SEA_RICH", rich).replace(/\/\/.*$/gm, "");
+        const declared = new Set([...code.matchAll(/\b(?:float|int|bool|[iu]?vec[234]|mat[234])\s+(sea[A-Z]\w*)/g)].map((m) => m[1]));
+        const used = new Set([...code.matchAll(/\bsea[A-Z]\w*/g)].map((m) => m[0]));
+        expect([...used].filter((n) => !declared.has(n)), rich ? "High" : "Normal").toEqual([]);
+      }
+    }
   });
 });
 
