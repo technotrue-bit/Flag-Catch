@@ -1,0 +1,32 @@
+# Game feel and camera lane
+
+The camera and the feel of motion (follow, lag, framing, FOV kick, hit-stop, shake, speed lines, squash, how weighty driving and flying look), against Rocket League (driving and its chase camera) and Overwatch (hit feedback).
+
+Judged on motion, not stills. Each shot is 12 frames 100 ms apart, tiled into one contact sheet per side. They're played headless at High, on a steady 60 fps clock (frames, timers and the match clock all step together), with the same seed, the same held keys and a fixed time of day, so old and new replay the same moment. Frames come straight off the 3D canvas, so there's no HUD. Rocket League's side is 12 consecutive frames from its Steam gameplay trailer (55.7 s on: boosting behind the car on its chase camera), cropped clear of the broadcast HUD. Both sides get the same crop. Each sheet pair is judged blind as A and B by fresh judges. The frames themselves are kept out of git.
+
+Shots:
+
+- **Accelerate and turn hard:** Rally Lion on Home Isle (seed 3, one a side), full throttle from its base, hard right at 0.5 s for a second; frames from 0.4 s.
+- Still to come: a jump and landing, a boost, a hit taken, a helicopter takeoff.
+
+## Round 0: where we start
+
+Bar gate, against Rocket League: lost 2 of 2. Both judges named the same gap: the camera doesn't handle obstacles.
+
+- "As it trails wide on the outside of the right turn (frames 5–11), it drives straight through the Christmas tree ... tree geometry clipped by the lens blocks up to a third of the frame."
+- "Foliage covers the left edge for seven frames in a row, and in frame 11 tree geometry cuts through the camera's near plane across a third of the screen ... dither-fade any mesh that comes within about 1.5 m of the lens."
+
+Measured: in the turn, the camera passes 1.0 m from the trunk of the Christmas tree by the base, and it fades only while it stands on the line from the camera to you.
+
+## Round 1: props right up against the lens fade out
+
+Gap: the camera passing through trees (named by both judges).
+
+What changed:
+
+- Every tree, and every hero Christmas tree, is taken as an upright capsule round its trunk. As the lens comes within 3 m of its outside it dithers out, and it's wholly gone 0.8 m out, before the near plane can cut it (src/feel.ts `lensGap`, `lensFade`). Big trees start further out (the base's Christmas tree from about 5 m).
+- The trees use the see-through ghosts they already had: the shader works out the gap per tree from where the camera is, so it costs a few sums a vertex and nothing on the CPU. The Christmas trees use their existing dither fade (src/world.ts, a few lines).
+
+Ship gate (new against old, three fresh judges): won 3 of 3. The old lost for "keeps the tree fully opaque until the lens is almost inside it ... a half-transparent green slab across the left ~40% of the screen in frames 10-11" and "the tree only half-fades ... a translucent green slab of foliage covers the left third of the screen for about 300 ms" and "a dark, half-opaque slab and then a huge see-through green sheet cover the left third of the screen beside the kart".
+
+Bar gate, against Rocket League: lost 3 of 3, all on the same gap: no sense of speed. "The chase camera sits too far back, too high ... the kart is a small figure ... with half the frame below it filled by slowly drifting grass." "Lower the camera and aim it a few metres ahead of the kart so the kart sits in the bottom third of the frame, then add an FOV widen ... plus motion blur or speed lines and dust."

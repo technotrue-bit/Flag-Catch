@@ -3,7 +3,7 @@
  * arc and aim assist in the match (sim.ts), and the new input bits online.
  */
 import { describe, expect, it } from "vitest";
-import { Kick, SHAKE_MOVE, noise1, shakeAt, springTo, stickResponse } from "./feel";
+import { Kick, LENS_CLEAR, LENS_GLSL, LENS_GONE, SHAKE_MOVE, lensFade, lensGap, noise1, shakeAt, springTo, stickResponse } from "./feel";
 import { InputQueue, InputSender } from "./net/inputs";
 import { type Input, type Match, NO_INPUT, STEP, aimTarget, createMatch, step, tune } from "./sim";
 import { isWater, surfaceHeight } from "./terrain";
@@ -134,6 +134,40 @@ describe("springs", () => {
     expect(far).toBeGreaterThan(0.05);
     expect(Math.abs(k.x.x)).toBeLessThan(0.01);
     expect(k.y.x).toBe(0);
+  });
+});
+
+describe("props right up against the lens", () => {
+  it("measures the gap to the outside of an upright capsule, below 0 inside it", () => {
+    // Level with the middle of a trunk, 5 m off, round a 2 m capsule: 3 m clear.
+    expect(lensGap(5, 3, 0, 0, 0, 1, 5, 2)).toBeCloseTo(3, 9);
+    // Above its top, the height counts too.
+    expect(lensGap(0, 9, 3, 0, 0, 1, 5, 2)).toBeCloseTo(5 - 2, 9);
+    // Inside it.
+    expect(lensGap(0.5, 3, 0, 0, 0, 1, 5, 2)).toBeLessThan(0);
+  });
+
+  it("is gone up close, solid well clear, and fades smoothly between", () => {
+    expect(lensFade(-1)).toBe(1);
+    expect(lensFade(LENS_GONE)).toBe(1);
+    expect(lensFade(LENS_CLEAR)).toBe(0);
+    expect(lensFade(LENS_CLEAR + 4)).toBe(0);
+    let last = 1;
+    for (let g = LENS_GONE; g <= LENS_CLEAR; g += 0.05) {
+      const k = lensFade(g);
+      expect(k).toBeLessThanOrEqual(last + 1e-12);
+      last = k;
+    }
+  });
+
+  it("starts further out for a bigger prop", () => {
+    const gap = LENS_CLEAR * 1.2;
+    expect(lensFade(gap)).toBe(0);
+    expect(lensFade(gap, 1.8)).toBeGreaterThan(0.1);
+  });
+
+  it("gives shaders the same edges", () => {
+    expect(LENS_GLSL).toContain(`smoothstep(${LENS_GONE.toFixed(2)} * reach, ${LENS_CLEAR.toFixed(2)} * reach, gap)`);
   });
 });
 
