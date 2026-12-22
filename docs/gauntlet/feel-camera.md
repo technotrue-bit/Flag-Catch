@@ -65,3 +65,17 @@ Ship gate: won the turn, the straight and a phone-size frame of the turn at Norm
 Bar gate, against Rocket League (the turn): lost. "The kart stays locked mid-frame at a constant size through the whole turn ... Add ... a lateral camera lag that lets the kart swing off-centre in turns ... and bright, long-lived drift and boost trails."
 
 Checked this round: headless Chromium's software GPU can force Low graphics, but these captures report a real GPU name, and the game confirms it drew High and Normal as asked. No round so far was judged on Low.
+
+## Round 4: swing wide, and bright trails
+
+Gap: "the kart stays locked mid-frame ... add a lateral camera lag that lets the kart swing off-centre in turns ... and bright, long-lived drift and boost trails." New shot, **Turbo down the straight** (Turbo switched on at 1 s; frames from 1.1 s).
+
+What changed:
+
+- In a hard turn the camera slides up to 2.2 m toward the inside, so you swing out wide in the view and ease back as you straighten up (src/feel.ts `CHASE_SWING`). It slides without turning, so steering is exactly as it was. Off with Reduce motion.
+- Back wheels leave bright ribbons in the team's color on Turbo and in the hardest turns at speed, on every ride (src/drivetrail.ts). One mesh, one draw, 32 wheels at once at most, gone in under a second, half as strong with Calm effects.
+- Turbo's streaks of air are less than half as strong: round 2's were thick white slabs up close.
+
+Ship gate: won the turn, Turbo and a phone-size frame of the turn at Normal graphics. The old lost for "thin, faint grey marks and weak dust that sink into the grass, so the kart seems to rotate in place" and "thick, hard-edged white slabs, one of which sits over the kart's rear".
+
+Bar gate, against Rocket League (the turn): lost. "Only flat, matte blue ribbon trails and faint tan dust ... add emissive exhaust and drift sparks ... and streaking ground detail near the lens."
