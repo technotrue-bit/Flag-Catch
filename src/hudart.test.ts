@@ -1,0 +1,29 @@
+import { describe, expect, it } from "vitest";
+import { artFor, countsDown, hudArt } from "./hudart";
+
+describe("thumb button pictures", () => {
+  it("picks a picture from a button's words", () => {
+    const cases: Array<[string, string]> = [
+      ["JUMP", "jump"], ["SUPER JUMP", "jump"], ["THROW", "cracker"], ["ITEM", "gift"], ["SHOTGUN", "shotgun"], ["SMG", "bullets"],
+      ["CONFETTIMINIGUN", "bullets"], ["CONFETTIFIRE", "bullets"], ["DUALMG", "bullets"], ["HOLD: AIMSNIPE", "scope"], ["LET GOFIRE", "scope"],
+      ["HOLD: LOCKNET", "net"], ["HOLD: LOCKMISSILE", "rocket"], ["MISSILESFIRE", "rocket"], ["ROCKETS2/4", "rocket"], ["LOCKEDSALVO!", "rocket"],
+      ["TURRET3 LEFT", "tower"], ["TOWER", "tower"], ["HEALFLAG", "medflag"], ["HOLD TOHEAL", "heal"], ["HEALINGHOLD", "heal"], ["WATERDIVE", "dive"],
+      ["BOOST3", "dive"], ["»BOOST", "turbo"], ["TURBO", "turbo"], ["CHAFFFLARES", "flare"], ["GRENADE●●○", "grenade"], ["BLADE", "shield"],
+      ["🛡︎COVER", "shield"], ["▲UP", "up"], ["▼DOWN", "down"], ["⚡BURST", "bolt"], ["⚡SHIFT", "bolt"], ["➦TOSS [G]", "toss"], ["➦TOSS", "toss"],
+    ];
+    for (const [label, id] of cases) expect([label, artFor(label)]).toEqual([label, id]);
+  });
+
+  it("keeps the picture it has while a button locks on, cools or counts", () => {
+    for (const label of ["LET GOLOCKED!", "HOLDLOCKING", "FIND ATARGET", "COOL2", "7s", "12", "RELOAD5"]) expect([label, artFor(label)]).toEqual([label, null]);
+  });
+
+  it("tells a countdown from ammo and names", () => {
+    for (const label of ["7s", "12", "MISSILE4", "7sBURST", "RELOAD5s", "NET3", "+12", "FLARES6s"]) expect([label, countsDown(label)]).toEqual([label, true]);
+    for (const label of ["JUMP", "ROCKETS2/4", "TURRET3 LEFT", "GRENADE●●○", "SHOTGUN"]) expect([label, countsDown(label)]).toEqual([label, false]);
+  });
+
+  it("draws every picture as an inline image, so nothing downloads", () => {
+    expect(hudArt("jump")).toMatch(/^url\("data:image\/svg\+xml,/);
+  });
+});

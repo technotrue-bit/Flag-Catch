@@ -1,0 +1,101 @@
+/**
+ * The in-match buttons' pictures: small inked drawings, so a thumb finds a button by its shape and color and the words
+ * only confirm it. Each is drawn on a 64 by 64 square and used as a CSS image.
+ */
+const INK = "#2b2340";
+
+/** Wrap a drawing's shapes with the shared ink outline. */
+const art = (body: string): string =>
+  `url("data:image/svg+xml,${encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" stroke="${INK}" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">${body}</svg>`,
+  )}")`;
+
+const ROCKET = `<path d="M20 44 8 56" stroke="#ffb347" stroke-width="9"/><path d="M20 44 11 53" stroke="#fff3c4" stroke-width="4"/><path d="M18 30 8 34l8 6M34 46l-4 10-6-8" fill="#ffd166"/><path d="M16 40C16 22 34 8 56 8c0 22-14 40-32 40z" fill="#fffaf0"/><circle cx="40" cy="24" r="6" fill="#46b4e8"/>`;
+const SHIELD = `<path d="M32 6 54 14v16c0 14-9 23-22 28C19 53 10 44 10 30V14z" fill="#fffaf0"/><path d="M32 14v36c-9-4-14-11-14-20V19z" fill="#8fd3ff" stroke="none"/>`;
+const BOLT = `<path d="M38 4 12 36h16l-6 24 30-34H35z" fill="#ffe066"/>`;
+
+const ART = {
+  jump: art(`<path d="M32 5 56 30H43v14H21V30H8z" fill="#fffaf0"/><path d="M19 51h26M24 59h16" stroke="#fffaf0" stroke-width="5"/>`),
+  up: art(`<path d="M32 8 56 36H42v20H22V36H8z" fill="#fffaf0"/>`),
+  down: art(`<path d="M32 56 8 28h14V8h20v20h14z" fill="#fffaf0"/>`),
+  cracker: art(`<path d="M42 18c2-9 9-11 14-7" /><path d="m24 14 24 14-18 30L6 44z" fill="#ff5b7b"/><path d="m18 24 24 14M12 34l24 14" stroke="#ffe066" stroke-width="5"/><path d="m56 3 2 5 5 2-5 2-2 5-2-5-5-2 5-2z" fill="#ffe066" stroke-width="2.5"/>`),
+  triple: art(`<path d="M32 16V6M14 20 9 11M50 20l5-9"/><path d="m8 22 12-4 10 32-12 4z" fill="#46b4e8"/><path d="m56 22-12-4-10 32 12 4z" fill="#3cbf7a"/><path d="M25 16h14v42H25z" fill="#ff5b7b"/><path d="M25 28h14M25 42h14" stroke="#ffe066"/>`),
+  shotgun: art(`<path d="M10 22 26 15l14 32-16 7z" fill="#ff4b55"/><path d="m24 54 16-7 4 9-16 6z" fill="#ffd166"/><path d="M10 22 26 15" /><g fill="#fffaf0" stroke-width="3"><circle cx="12" cy="9" r="4.5"/><circle cx="26" cy="6" r="4.5"/></g><path d="M38 12h16v33H38z" fill="#ff4b55"/><path d="M36 45h20v11H36z" fill="#ffd166"/><path d="M43 18v20" stroke="#ffb0b5" stroke-width="4"/>`),
+  bullets: art(`<g fill="#ffd166"><path d="M6 32c0-10 4-17 7-20 3 3 7 10 7 20v20H6zM25 26c0-10 4-17 7-20 3 3 7 10 7 20v26H25zM44 32c0-10 4-17 7-20 3 3 7 10 7 20v20H44z"/></g><path d="M6 42h14M25 42h14M44 42h14"/>`),
+  roar: art(`<path d="m32 3 7 6 9-2 3 9 9 4-3 9 4 8-8 5-1 9-10 1-6 7-9-5-9 3-5-8-9-3 1-9-5-7 6-6 1-10 9 1z" fill="#a8481a"/><path d="M15 26c0-9 8-13 17-13s17 4 17 13-4 24-17 24-17-15-17-24z" fill="#ffd166"/><path d="M22 34h20c0 9-4 14-10 14s-10-5-10-14z" fill="#e8344a"/><path d="m24 35 4 5 2-5M40 35l-4 5-2-5" fill="#fff" stroke-width="2"/><path d="m21 21 7 4M43 21l-7 4"/><path d="M28 28h8l-4 4z" fill="${INK}" stroke-width="2"/>`),
+  gift: art(`<path d="M32 18C24 2 10 8 18 18M32 18C40 2 54 8 46 18"/><path d="M11 30h42v28H11z" fill="#fffaf0"/><path d="M6 18h52v13H6z" fill="#fffaf0"/><path d="M26 18h12v40H26z" fill="#ff6b9a"/>`),
+  star: art(`<path d="m32 4 8 18 20 2-15 13 4 20-17-10-17 10 4-20L4 24l20-2z" fill="#ffe066"/><path d="M26 28v5M38 28v5"/>`),
+  shield: art(SHIELD),
+  rocket: art(ROCKET),
+  bolt: art(BOLT),
+  blast: art(`<path d="m32 3 6 14 14-7-5 15 14 6-14 7 6 15-15-6-6 14-6-14-15 6 6-15L3 31l14-6-6-15 15 7z" fill="#ffb347"/><circle cx="32" cy="32" r="9" fill="#fff3c4"/>`),
+  turbo: art(`<path d="M8 10 30 32 8 54V38l6-6-6-6zM32 10l24 22-24 22V38l6-6-6-6z" fill="#ffe066"/>`),
+  tower: art(`<path d="M18 30h28l5 28H13z" fill="#cdd6f4"/><path d="M12 14h9v6h6v-6h10v6h6v-6h9v18H12z" fill="#fffaf0"/><path d="M27 58V46a5 5 0 0 1 10 0v12z" fill="${INK}"/>`),
+  dive: art(`<path d="M32 40 14 22h11V5h14v17h11z" fill="#fffaf0"/><path d="M5 48c7-7 11-7 18 0s11 7 18 0 11-7 18 0" stroke-width="11"/><path d="M5 48c7-7 11-7 18 0s11 7 18 0 11-7 18 0" stroke="#bff3ff" stroke-width="5"/>`),
+  bomb: art(`<path d="M42 20c2-8 8-10 13-7"/><circle cx="28" cy="38" r="21" fill="#5a4f86"/><path d="m36 14 11 9-4 6-13-9z" fill="#cdd6f4"/><path d="M16 36c1-6 4-9 9-10" stroke="#fff" stroke-width="5"/><path d="m56 4 2 6 5 2-5 2-2 6-2-6-5-2 5-2z" fill="#ffe066" stroke-width="2.5"/>`),
+  net: art(`<circle cx="32" cy="32" r="25" fill="#fffaf0"/><path d="M20 10c-5 14-5 30 0 44M32 7v50M44 10c5 14 5 30 0 44M10 20c14 5 30 5 44 0M7 32h50M10 44c14-5 30-5 44 0" stroke-width="3"/>`),
+  scope: art(`<circle cx="32" cy="32" r="20" stroke-width="13"/><circle cx="32" cy="32" r="20" stroke="#fffaf0" stroke-width="6"/><path d="M32 4v18M32 42v18M4 32h18M42 32h18" stroke-width="9"/><path d="M32 5v16M32 43v16M5 32h16M43 32h16" stroke="#fffaf0" stroke-width="4"/><circle cx="32" cy="32" r="4" fill="#ff4b55" stroke-width="2"/>`),
+  bash: art(`<path d="M4 20 14 24M8 6l8 9M4 38l9-3" stroke="#ffe066" stroke-width="6"/><path d="M22 14h26c7 0 11 4 11 11v14c0 8-5 13-13 13H32c-9 0-12-5-12-12z" fill="#fffaf0"/><path d="M20 24h16M20 33h16M22 42h14M36 16v18c0 5 3 8 9 8"/>`),
+  heal: art(`<path d="M23 6h18v17h17v18H41v17H23V41H6V23h17z" fill="#fffaf0"/><path d="M30 14h4M14 30v4" stroke="#8ff0bf" stroke-width="5"/>`),
+  medflag: art(`<path d="M14 6v54" stroke-width="11"/><path d="M14 7v52" stroke="#ffd166" stroke-width="4"/><path d="M20 10h38l-7 14 7 14H20z" fill="#fffaf0"/><path d="M35 15v18M26 24h18" stroke="#2fae6c" stroke-width="7"/>`),
+  roll: art(`<path d="M54 32a22 22 0 1 1-8-17" stroke-width="13"/><path d="M54 32a22 22 0 1 1-8-17" stroke="#fffaf0" stroke-width="6"/><path d="m36 20 20 4 2-20z" fill="#fffaf0"/>`),
+  loop: art(`<path d="M10 32a22 22 0 1 0 8-17" stroke-width="13"/><path d="M10 32a22 22 0 1 0 8-17" stroke="#fffaf0" stroke-width="6"/><path d="M28 20 8 24 6 4z" fill="#fffaf0"/>`),
+  smoke: art(`<path d="M17 52a12 12 0 0 1-2-24 15 15 0 0 1 28-7 13 13 0 0 1 8 25c-3 5-9 7-14 6z" fill="#fffaf0"/><path d="M24 34a7 7 0 0 1 12-3" />`),
+  toss: art(`<path d="M8 14v44" stroke-width="10"/><path d="M8 14v44" stroke="#ffd166" stroke-width="4"/><path d="M13 16h22l-5 9 5 9H13z" fill="#ff5b7b"/><path d="M28 50c2-10 8-14 16-14v-9l17 15-17 15v-9c-7 0-12 0-16 2z" fill="#fffaf0"/>`),
+  grenade: art(`<path d="M20 28h24c6 6 6 20 0 26-6 7-18 7-24 0-6-6-6-20 0-26z" fill="#a9c25a"/><path d="M22 16h20v12H22z" fill="#cdd6f4"/><path d="M42 18c10 2 13 8 12 18"/><circle cx="16" cy="13" r="7" stroke="#ffe066"/><path d="M15 40h34M32 28v30" stroke-width="3"/>`),
+  plane: art(`<path d="M58 6 5 30l15 8 5 19 10-12 13 7z" fill="#fffaf0"/><path d="M58 6 20 38M58 6 35 45"/>`),
+  flare: art(`<path d="M32 60C30 44 24 34 12 24M32 60c0-18 0-28 0-38M32 60c2-16 8-26 20-36" stroke="#fff3c4" stroke-width="5"/><g fill="#ffe066" stroke-width="3"><path d="m12 8 3 9 9 3-9 3-3 9-3-9-6-3 6-3zM32 3l4 9 9 4-9 3-4 9-4-9-9-3 9-4zM52 8l3 9 6 3-6 3-3 9-3-9-9-3 9-3z"/></g>`),
+  ping: art(`<path d="M8 25h12l24-15v44L20 39H8z" fill="#ffd166"/><path d="m14 40 4 16h10l-4-14" fill="#fffaf0"/><path d="M52 22c5 6 5 14 0 20"/>`),
+  sun: art(`<path d="m32 2 6 9 10-4 1 11 11 1-4 10 7 7-10 5 2 11-11-1-4 10-8-7-8 7-4-10-11 1 2-11-10-5 7-7-4-10 11-1 1-11 10 4z" fill="#ffd166"/><circle cx="32" cy="32" r="12" fill="#fff3c4"/>`),
+  moon: art(`<path d="M42 6a27 27 0 1 0 16 36A22 22 0 0 1 42 6z" fill="#fff3c4"/>`),
+};
+export type HudArt = keyof typeof ART;
+
+/** A drawing as a CSS image value. */
+export const hudArt = (id: HudArt): string => ART[id];
+
+/** What each button's words mean in pictures; the first match wins. */
+const BY_WORD: Array<[RegExp, HudArt | null]> = [
+  [/^ITEM/, "gift"],
+  [/SALVO/, "rocket"],
+  [/LOCKED|LOCKING|TARGET|^COOL/, null],
+  [/CONFETTI/, "bullets"],
+  [/NET\d*$/, "net"],
+  [/^STAR/, "star"],
+  [/TRIPLE/, "triple"],
+  [/LIGHTNING|BURST|SHIFT|GO!/, "bolt"],
+  [/BLAST/, "blast"],
+  [/TURBO|BOOST$/, "turbo"],
+  [/SHOTGUN/, "shotgun"],
+  [/GRENADE/, "grenade"],
+  [/ROAR/, "roar"],
+  [/ESCORT/, "plane"],
+  [/FLARES/, "flare"],
+  [/MISSILE|ROCKET/, "rocket"],
+  [/SMOKE/, "smoke"],
+  [/BOMB/, "bomb"],
+  [/TURRET|TOWER| LEFT/, "tower"],
+  [/SNIPE|FIRE$/, "scope"],
+  [/SMG|MG$|MINIGUN/, "bullets"],
+  [/BASH/, "bash"],
+  [/BLADE|COVER|SHIELD/, "shield"],
+  [/DIVE|BOOST/, "dive"],
+  [/FLAG/, "medflag"],
+  [/HEAL|HOLD/, "heal"],
+  [/JUMP/, "jump"],
+  [/THROW/, "cracker"],
+  [/TOSS/, "toss"],
+  [/ROLL/, "roll"],
+  [/LOOP/, "loop"],
+  [/DOWN/, "down"],
+  [/UP$/, "up"],
+];
+
+/** The picture for a button's words, or null when they name nothing new (it keeps the one it has). */
+export function artFor(label: string): HudArt | null {
+  for (const [re, id] of BY_WORD) if (re.test(label)) return id;
+  return null;
+}
+
+/** Is this button's label a countdown ("7s", "MISSILE4"), rather than ammo ("2/4") or a name? */
+export const countsDown = (label: string): boolean => /^\d+s|(^|[A-Z+])\d+s?$/.test(label);
