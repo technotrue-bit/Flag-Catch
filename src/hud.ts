@@ -72,6 +72,15 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-cflag .bar u{display:block;height:100%;width:0%;border-radius:2px;transition:width .12s linear}
 .fc-dom{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 74px);left:50%;transform:translateX(-50%);display:none;align-items:center;gap:8px;padding:5px 14px;border-radius:10px;background:#e8455b;color:#fff;font-weight:900;font-size:13px;letter-spacing:.8px;font-variant-numeric:tabular-nums;white-space:nowrap;box-shadow:0 3px 0 rgba(43,35,64,.3)}
 .fc-dom.on{display:flex}
+.fc-stryker{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 98px);left:50%;transform:translateX(-50%);display:none;flex-direction:column;gap:4px;min-width:236px;max-width:300px;padding:6px 11px;border-radius:10px;background:rgba(24,30,44,.9);border:2px solid rgba(255,255,255,.22);color:#fff;box-shadow:0 4px 0 rgba(20,24,36,.42);pointer-events:none}
+.fc-stryker.on{display:flex}
+.fc-stryker .hdr{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:11px;font-weight:900;letter-spacing:.5px;white-space:nowrap}
+.fc-stryker .tag{display:inline-flex;align-items:center;gap:6px}
+.fc-stryker .badge{padding:1px 6px;border-radius:4px;font-size:10px;font-weight:900;color:#fff;letter-spacing:.4px}
+.fc-stryker .hp{font-variant-numeric:tabular-nums;color:#fde68a}
+.fc-stryker .bar{width:100%;height:7px;border-radius:4px;background:rgba(255,255,255,.16);overflow:hidden}
+.fc-stryker .bar u{display:block;height:100%;border-radius:4px;transition:width .12s linear}
+.fc-stryker .sub{font-size:10px;font-weight:800;letter-spacing:.45px;color:#cbd5e1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .fc-alert{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 106px);left:50%;transform:translateX(-50%);display:none;align-items:center;gap:7px;padding:5px 12px;border-radius:8px;background:rgba(218,38,56,.94);color:#fff;font-weight:900;font-size:12px;letter-spacing:.9px;white-space:nowrap;border:2px solid #ffd166;box-shadow:0 0 16px rgba(232,69,91,.7),0 3px 0 rgba(43,35,64,.3);animation:fcalert .45s ease-in-out infinite}
 .fc-alert.on{display:flex}
 .fc-alert .tip{color:#ffd166}
@@ -345,7 +354,7 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 @keyframes fcrot{0%,20%{transform:rotate(0)}50%,80%{transform:rotate(-90deg)}100%{transform:rotate(0)}}
 @media (orientation:portrait){.fc-rotate{display:flex}}
 .fc-menu .fc-stick,.fc-menu .fc-knob{display:none!important}
-.fc-menu .fc-streak,.fc-menu .fc-combo,.fc-menu .fc-hitmark,.fc-menu .fc-dmglayer,.fc-menu .fc-feed,.fc-menu .fc-comms,.fc-menu .fc-qwrap,.fc-menu .fc-koban,.fc-menu .fc-goal,.fc-menu .fc-cover,.fc-menu .fc-top,.fc-menu .fc-cflags,.fc-menu .fc-dom,.fc-menu .fc-alert,.fc-menu .fc-map,.fc-menu .fc-map-mag,.fc-menu .fc-tick,.fc-menu .fc-sb,.fc-menu .fc-btn,.fc-menu .fc-way,.fc-menu .fc-hint,.fc-menu .fc-power,.fc-menu .fc-hearts,.fc-menu .fc-out,.fc-menu .fc-revbar,.fc-menu .fc-capbar,.fc-menu .fc-spawnbar{display:none!important}
+.fc-menu .fc-streak,.fc-menu .fc-combo,.fc-menu .fc-hitmark,.fc-menu .fc-dmglayer,.fc-menu .fc-feed,.fc-menu .fc-comms,.fc-menu .fc-qwrap,.fc-menu .fc-koban,.fc-menu .fc-goal,.fc-menu .fc-cover,.fc-menu .fc-top,.fc-menu .fc-cflags,.fc-menu .fc-dom,.fc-menu .fc-stryker,.fc-menu .fc-alert,.fc-menu .fc-map,.fc-menu .fc-map-mag,.fc-menu .fc-tick,.fc-menu .fc-sb,.fc-menu .fc-btn,.fc-menu .fc-way,.fc-menu .fc-hint,.fc-menu .fc-power,.fc-menu .fc-hearts,.fc-menu .fc-out,.fc-menu .fc-revbar,.fc-menu .fc-capbar,.fc-menu .fc-spawnbar{display:none!important}
 .fc-sel{position:absolute;inset:0;pointer-events:none;display:flex;flex-direction:column;align-items:center;gap:8px;padding:max(10px,var(--fc-sa-top)) max(12px,var(--fc-sa-right)) max(10px,var(--fc-sa-bottom)) max(12px,var(--fc-sa-left))}
 .fc-sel h2{flex:none;margin:0;text-align:center;font-size:28px;line-height:1.05;font-weight:900;letter-spacing:.6px;color:#fff;-webkit-text-stroke:2px ${PALETTE.ink};paint-order:stroke fill}
 .fc-logo{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:0 10px;font-size:38px!important;letter-spacing:1.5px!important;animation:fclogo 3s ease-in-out infinite}
@@ -665,6 +674,7 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-map-mag{height:26px;padding:0 7px 0 6px;font-size:11px;border-width:1.5px}
 .fc-ds .fc-map-mag svg{width:12px;height:12px}
 .fc-ds .fc-dom{top:calc(var(--dst) + 60px);padding:3px 9px;font-size:11px;letter-spacing:.4px;max-width:calc(var(--dsw) - 16px)}
+.fc-ds .fc-stryker{top:calc(var(--dst) + 82px);min-width:190px;max-width:calc(var(--dsw) - 18px);padding:4px 8px}
 .fc-ds .fc-alert{top:calc(var(--dst) + 82px);padding:3px 8px;font-size:11px;letter-spacing:.5px;gap:4px;max-width:calc(var(--dsw) - 16px)}
 .fc-ds .fc-alert .dir{border-left-width:4px;border-right-width:4px;border-bottom-width:9px}
 .fc-ds .fc-goal{top:calc(var(--dst) + 34px);padding:2px 8px;font-size:11px;max-width:calc(var(--dsw) - 16px);overflow:hidden;text-overflow:ellipsis}
@@ -1217,6 +1227,17 @@ export function createHud(controls: Controls): Hud {
     cflagEls[idx] = { item, badge, lbl, fill };
   }
   const domBanner = el("div", "fc-dom", root);
+  // Cow-Piloted Stryker Juggernaut Boss status bar (Conquest / Horde).
+  const strykerBar = el("div", "fc-stryker", root);
+  const strykerHdr = el("div", "hdr", strykerBar);
+  const strykerTag = el("span", "tag", strykerHdr);
+  const strykerBadge = el("span", "badge", strykerTag);
+  const strykerName = el("span", "", strykerTag);
+  strykerName.textContent = "COW STRYKER";
+  const strykerHp = el("span", "hp", strykerHdr);
+  const strykerTrack = el("div", "bar", strykerBar);
+  const strykerFill = el("u", "", strykerTrack);
+  const strykerSub = el("div", "sub", strykerBar);
   // Homing missile lock alert with directional chevron.
   const missileAlert = el("div", "fc-alert", root);
   const missileDir = el("span", "dir", missileAlert);
@@ -2974,6 +2995,45 @@ export function createHud(controls: Controls): Hud {
         domBanner.classList.remove("on");
       }
 
+      // Cow-Piloted Stryker Juggernaut Boss bar.
+      const st = m.stryker;
+      const stOn = !!(st && st.active);
+      strykerBar.classList.toggle("on", stOn);
+      if (stOn && st) {
+        const vt = visTeam(st.team);
+        const col = TEAMS[vt].color;
+        strykerBar.style.borderColor = col;
+        strykerBadge.style.background = col;
+        setText(strykerBadge, vt === 0 ? "ALLY BOSS" : "ENEMY BOSS");
+        const hpDisp = Math.ceil(st.hp);
+        setText(strykerHp, `${hpDisp} / ${st.maxHp} ♥`);
+        strykerFill.style.width = `${Math.max(0, Math.min(100, Math.round((st.hp / Math.max(1, st.maxHp)) * 100)))}%`;
+        strykerFill.style.background = col;
+        let phaseText = "ADVANCING";
+        if (st.phase === "flipping") {
+          phaseText = vt === 0 ? "CAPTURED! REBOOTING TO ESCORT YOUR TEAM" : "FLIPPED! REBOOTING FOR RIVALS";
+        } else if (st.phase === "deploying") {
+          phaseText = "DEPLOYING OUTRIGGERS & MISSILE PODS";
+        } else if (st.phase === "scanning") {
+          const nLocks = st.lockIds.length;
+          if (nLocks > 0) {
+            const maxLock = Math.max(...st.lockTs, 0);
+            const left = Math.max(0, Math.ceil(tune.strykerLockTime - maxLock));
+            phaseText = `SCANNING · ${nLocks}/${tune.strykerMaxLocks} LOCKS (${left}s)`;
+          } else {
+            phaseText = "SCANNING AREA FOR TARGETS";
+          }
+        } else if (st.phase === "firing") {
+          phaseText = "FIRING TRACKING MISSILE SALVO!";
+        } else if (st.phase === "packing") {
+          phaseText = "PACKING OUTRIGGERS";
+        } else if (st.goalFlag >= 0 && m.controlFlags[st.goalFlag]) {
+          const flagLbl = CFLAG_LABELS[st.goalFlag] ?? `FLAG ${st.goalFlag + 1}`;
+          phaseText = st.flips > 0 ? `ESCORTING → ${flagLbl}` : `PUSHING → ${flagLbl}`;
+        }
+        setText(strykerSub, phaseText);
+      }
+
       // Homing missile lock alert.
       missileAlert.classList.toggle("on", m.missileLock);
       if (m.missileLock) {
@@ -2981,7 +3041,8 @@ export function createHud(controls: Controls): Hud {
         missileDir.style.transform = `rotate(${-ang}rad)`;
         const lp = m.players[m.localPlayerId];
         let tip = "";
-        if (lp && flies(lp.def) && !isHeli(lp.def)) tip = lp.rollCd <= 0 ? "ROLL!" : lp.loopCd <= 0 ? "LOOP!" : "";
+        if (lp && lp.def.ability === "flares") tip = lp.flareT > 0 ? "FLARES ON" : lp.specialCd <= 0 ? "FLARES!" : "";
+        else if (lp && flies(lp.def) && !isHeli(lp.def)) tip = lp.rollCd <= 0 ? "ROLL!" : lp.loopCd <= 0 ? "LOOP!" : "";
         setText(missileTip, tip);
       }
 
@@ -3017,6 +3078,7 @@ export function createHud(controls: Controls): Hud {
         ["SHIELD", me.shieldT, "#46b4e8"],
         ["TURBO", me.turboT, "#ff6b5b"],
         ["CROWN SURGE", me.crownBuffT, "#f5a623"],
+        ["FLARES & CHAFF", me.flareT, "#ffb347"],
         ["WATER BOOST", me.glideDiveT, "#2fb5b0"],
         ["ROAR 1.5×", me.buffT, "#f0820f"],
       ];
@@ -3186,10 +3248,13 @@ export function createHud(controls: Controls): Hud {
                 ? tune.escortCooldown
                 : ability === "aaturret"
                   ? tune.aaReload
-                  : tune.healFlagCooldown;
+                  : ability === "flares"
+                    ? tune.flareCooldown
+                    : tune.healFlagCooldown;
         const left = Math.max(0, me.specialCd);
         // The grenade launcher loads one at a time: usable with any loaded, its ring fills toward the next one.
         const loaded = ability === "grenade" ? grenadesLeft(me) : 0;
+        const flaresOn = ability === "flares" && me.flareT > 0;
         const ready = ability === "grenade" ? loaded >= tune.grenadeVolley : left <= 0;
         const col =
           ability === "grenade"
@@ -3200,7 +3265,9 @@ export function createHud(controls: Controls): Hud {
                 ? "#2fa4e7"
                 : ability === "aaturret"
                   ? "#5d7f3e"
-                  : "#2fd48c";
+                  : ability === "flares"
+                    ? "#ff9f1c"
+                    : "#2fd48c";
         const label =
           ability === "grenade"
             ? `GRENADE<small class="fc-gpips">${"●".repeat(loaded)}${"○".repeat(Math.max(0, tune.grenadeVolley - loaded))}</small>`
@@ -3214,17 +3281,21 @@ export function createHud(controls: Controls): Hud {
                     : me.aaShots > 0
                       ? `<small>TURRET</small>${me.aaShots} LEFT`
                       : "TURRET"
-                  : "<small>HEAL</small>FLAG";
+                  : ability === "flares"
+                    ? flaresOn
+                      ? `<small>FLARES</small>${Math.ceil(me.flareT)}s`
+                      : "<small>CHAFF</small>FLARES"
+                    : "<small>HEAL</small>FLAG";
         const each = tune.grenadeCooldown / tune.grenadeVolley;
         const fill =
           ability === "grenade"
             ? Math.round((1 - Math.min(1, (left - (tune.grenadeVolley - 1 - loaded) * each) / each)) * 360)
             : Math.round((1 - Math.min(1, left / cdMax)) * 360);
-        paintBtn(specialBtn, me.aaShots > 0 ? "#e8455b" : ready ? col : `conic-gradient(${col} ${fill}deg, #8fa3b8 ${fill}deg)`);
-        // Turret up and LOCKED on: the button pulses, and a tap lets every missile go at once.
-        specialBtn.classList.toggle("salvo", salvoReady);
+        paintBtn(specialBtn, me.aaShots > 0 ? "#e8455b" : flaresOn ? "#ffb347" : ready ? col : `conic-gradient(${col} ${fill}deg, #8fa3b8 ${fill}deg)`);
+        // Turret up and LOCKED on (or active flares): pulse the button.
+        specialBtn.classList.toggle("salvo", salvoReady || flaresOn);
         specialBtn.classList.toggle("gren", ability === "grenade");
-        const html = ready || loaded > 0 ? label : ability === "grenade" ? `<small>RELOAD</small>${Math.ceil(left)}s` : `${Math.ceil(left)}s`;
+        const html = ready || loaded > 0 || flaresOn ? label : ability === "grenade" ? `<small>RELOAD</small>${Math.ceil(left)}s` : `${Math.ceil(left)}s`;
         if (specialBtn.dataset.lbl !== html) {
           specialBtn.dataset.lbl = html;
           specialBtn.innerHTML = html;
@@ -3280,6 +3351,14 @@ export function createHud(controls: Controls): Hud {
             jumpLook = "<small>HOLD: LOCK</small>MISSILE";
             jumpBg = "#e8455b";
           }
+        } else if (me.def.special === "groundmissile") {
+          const left = Math.max(0, me.bombCd);
+          const recharging = me.rocketShots <= 0 && left > 0;
+          const loaded = Math.round((1 - Math.min(1, left / tune.groundMissileCooldown)) * 36) * 10;
+          jumpLook = recharging
+            ? `<small>ROCKETS</small><b>${Math.ceil(left)}</b>`
+            : `<small>ROCKETS</small>${me.rocketShots}/${tune.groundMissileShots}`;
+          jumpBg = recharging ? `conic-gradient(#d9532f ${loaded}deg, #8fa3b8 ${loaded}deg)` : "#d9532f";
         } else {
           const fish = me.def.special === "missiles";
           const name = fish ? "MISSILE" : "BOMB";
@@ -3306,6 +3385,10 @@ export function createHud(controls: Controls): Hud {
             thrLook = "<small>HOLD: LOCK</small>NET";
             thrBg = "#1ea896";
           }
+        } else if (me.def.weapon === "dualmg") {
+          const heat = Math.round(me.heat * 36) * 10;
+          thrLook = me.overheat > 0 ? `<small>COOL</small><b>${Math.ceil(me.overheat)}</b>` : "<small>DUAL</small>MG";
+          thrBg = me.overheat > 0 ? `conic-gradient(#e8455b ${heat}deg, #8fa3b8 ${heat}deg)` : heat > 0 ? `conic-gradient(#ffb347 ${heat}deg, #d9532f ${heat}deg)` : "#e8632b";
         } else {
           const heat = Math.round(me.heat * 36) * 10;
           thrLook = me.overheat > 0 ? `<small>COOL</small><b>${Math.ceil(me.overheat)}</b>` : me.def.weapon === "minigun" ? "<small>CONFETTI</small>MINIGUN" : "<small>CONFETTI</small>FIRE";
@@ -4646,6 +4729,43 @@ function drawMap(
     ctx.strokeStyle = "#ffffff";
     ctx.lineWidth = 1.4 * s;
     ctx.stroke();
+  }
+
+  // Cow-Piloted Stryker Juggernaut Boss icon & deployed scan range on minimap.
+  if (m.stryker && m.stryker.active) {
+    const st = m.stryker;
+    const [sx, sy] = at(st.x, st.z);
+    const col = TEAMS[visTeam(st.team)].color;
+    if (st.phase === "scanning" || st.phase === "firing" || st.phase === "deploying") {
+      const scanR = Math.max(10 * s, tune.strykerSightRange * pxPerMeter);
+      ctx.beginPath();
+      ctx.arc(sx, sy, scanR, 0, Math.PI * 2);
+      ctx.strokeStyle = st.phase === "firing" ? "rgba(239,68,68,.55)" : "rgba(245,158,11,.42)";
+      ctx.lineWidth = 1.3 * s;
+      ctx.stroke();
+    }
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.fillStyle = col;
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 1.8 * s;
+    // Armored hexagonal boss hull badge
+    ctx.beginPath();
+    ctx.moveTo(0, -6.5 * s);
+    ctx.lineTo(5.6 * s, -3.2 * s);
+    ctx.lineTo(5.6 * s, 3.2 * s);
+    ctx.lineTo(0, 6.5 * s);
+    ctx.lineTo(-5.6 * s, 3.2 * s);
+    ctx.lineTo(-5.6 * s, -3.2 * s);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#ffffff";
+    ctx.font = `900 ${6.5 * s}px system-ui, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("★", 0, 0.5 * s);
+    ctx.restore();
   }
 
   // Teammates are round blue dots with a white rim; enemies are bigger red

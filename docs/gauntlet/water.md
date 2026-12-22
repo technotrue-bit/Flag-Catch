@@ -147,3 +147,78 @@ Frames are kept out of git; each round says what they showed.
   It wants continuous, antialiased crack widths, a heat ramp from each seam into its plate, varied heat per plate, and
   about a quarter of the surface opened into wide molten channels between floes of varied size.
 
+## Round 7: clear-day swell (not shipped)
+
+- **Gap (bar gate on round 4's reef shore, lost):** "the open water is a flat plane covered in a uniform,
+  high-frequency streaky normal map… tiny white specular flecks spread evenly everywhere… no readable swell".
+- **Tries (ship gate vs main, 1 judge each, reef and lagoon):**
+  - 7a: short-crested swell rows in wave groups, faces toward the camera lit turquoise, the ripples calming by 70 m.
+    Lost both: "a flat tinted plastic sheet, not moving water"; "the foreground water… soft, smeared and nearly
+    featureless".
+  - 7b: main's crisp ripples kept, gathered onto the swell's crests and the faces toward the sun. Lost the reef ("mushy
+    ripples and few, weak glints… next to the crisper, sparkling chop"). The lagoon "win" came down to a stray leaf in
+    the old frame, so it doesn't count.
+- **What it shows:** judged head to head, any calming or gathering of the even, crisp sparkle loses. The bar judges ask
+  for swell tall enough to break the horizon, which the play area's water can't have: it stays level so swimmers ride
+  the match's surface. The patch is kept out of git. Next: swell geometry out past the play area, where the sea
+  already rolls.
+
+
+## Round 8: a swimmer's wake
+
+- **Gap (open water with a swimmer at speed):** a shark at full speed left nothing on the water but the splash cubes,
+  so it looked parked on a scrolling ripple texture.
+- **Change:**
+  - A rider moving through the water now leaves a boat's wake. It is wider and stronger the faster the rider goes, and
+    there is none at a crawl.
+  - The wake has a trail of churned water straight behind: white foam clumps over bright, bubbly aqua water. The foam
+    opens into lace as it spreads and fades.
+  - Two bow waves fan out from the rider's nose in a V, their crests broken into uneven foam.
+  - It uses the flyers' wake pool: one draw, no texture. It is drawn dipped with the globe, so far-off wakes lie on
+    the sea, and capped under the bloom threshold, so it never glows.
+- **Ship gate (vs main, 1 judge, chase camera and raised rear view):** won both. The judge on main: "the sea does not
+  react to the rider at all… a rider who should be moving fast looks parked on a scrolling ripple texture".
+- **Remaining gaps named:** the wake is a flat decal with no displacement. The centre trail reads as a "washed-out
+  cream-green smear… more like a sandbar than foam". The arms are thin and straight, with no bow wave or spray where
+  the rider cuts the water. From above, the trail stays opaque too far before it spreads and fades.
+
+## Round 9: swell at the horizon, and far water in the haze
+
+- **Gap (last bar critic, and the sky lane's):** on a clear day there was no swell tall enough to break the horizon.
+  The far sea stayed a vivid "neon cyan" right up to a hard edge against the hazy sky and land.
+- **A different approach from round 7:** no calming of the near ripples (that lost twice). The near water is left
+  exactly as it was, and the change is all at the far edge:
+  - A far swell rises toward the horizon wherever the camera is. The globe puts the horizon only sqrt(eye height /
+    BEND) out, about 60 m, so the play area often reaches past it, and a swell only outside the play area wouldn't
+    show. The swell starts at half the way to the horizon and is full by 90%, over deep water only.
+  - The water within reach stays level. An animal swimming far off rides the swell (render only, through
+    `World.swellAt` and a CPU copy of the waves), and wakes fade out before the swell starts.
+  - Trochoidal (Gerstner) waves: crests peak between wide troughs.
+  - The far sea melts into the fog's colour by how near the horizon it lies.
+- **Ship gate (vs main, 1 judge, reef sea view and lagoon swimmer chase camera):** won both. The judge on main: "an
+  evenly chopped dome whose horizon is one smooth, unbroken arc, and its ripples keep full contrast right up to the
+  beach… a rippled lake on a tiny planet rather than an ocean".
+- **Remaining gaps named:** the swell is "a soft, symmetric hump… with the same fine chop stretched over it and no
+  sharpened crest, foam, light glowing through the wave or shadow in the trough", so it half-reads as the surface
+  bulging over the far beaches. The middle distance keeps the same even chop.
+
+## Round 10: waves rolling in to the shore
+
+- **Tried first, dropped unjudged:** shading the round-9 horizon swell (dark troughs, turquoise crests, a foam lip)
+  with shorter, sharper waves on a finer grid. Seen from the shots' cameras, the swell zone is only a thin band at the
+  top of the sea, so the shading hardly showed, and the taller crests hid more of the far islands. The swell can't come
+  nearer: flags, pickups and spray all sit at the flat sea level.
+- **Gap (the brief's first shot, the shoreline; earlier bar critics: "no wave shapes"):** the shore had only a still
+  foam rim. No wave rolled in or broke.
+- **Change (High):**
+  - Ridges of water roll in toward the beach about 12 m apart, in time with the swash, so a crest reaches the sand just
+    before the surf surges up it. They reach the shore at a slant and come in sets.
+  - Each ridge is drawn from the baked distance to the waterline: it tips the water's normal, so the sky and the light
+    move across it, and its band carries more water over the sand, so it reads a deeper turquoise.
+  - The crest breaks into a ragged lip of white foam a few meters out.
+  - Shading only, so the water stays level for swimmers.
+- **Ship gate (vs round 9, 1 judge, lagoon and reef shores):** won both. The judge on round 9's lagoon: "a glassy,
+  still lagoon with an even painted foam rim and no wave line rolling in or breaking anywhere".
+- **Remaining gaps named:** the whitewater is "a flat, patchy foam decal sitting out in the deeper blue with no crest,
+  steepened face or lip under it, and it never reaches the beach". On the reef the only motion is "a faint mint swell
+  band… no crest highlight, foam front or run-up". The shoreline foam is "still a fixed painted rim".

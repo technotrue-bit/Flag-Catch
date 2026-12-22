@@ -49,6 +49,26 @@ describe("plush", () => {
     expect(shade).toBeLessThan(0.9);
   });
 
+  it("a skin's own part shades it from outside, but not the skin over that part", () => {
+    const id = new THREE.Matrix4();
+    // An arm beside a body: a point on the body's side facing the arm is shaded by it.
+    const arm = ballAt(0.4, 0, 0, 0.2);
+    expect(contactShade(point([0, 0, 0], [1, 0, 0]), id, [], [arm])[0]).toBeLessThan(0.9);
+    // On the arm itself (sunk a hair into it), the arm doesn't shade its own skin.
+    expect(contactShade(point([0.4, 0.19, 0], [0, 1, 0]), id, [], [arm])[0]).toBe(1);
+    // Another part the point is buried in still shades it all the way.
+    expect(contactShade(point([0.4, 0.19, 0], [0, 1, 0]), id, [arm])[0]).toBeCloseTo(SHADE_FLOOR, 5);
+  });
+
+  it("a point right under another part is darker than one beside it", () => {
+    const id = new THREE.Matrix4();
+    const chest = () => point([0, 0, 0], [0, 0.3, 0.95]);
+    const under = contactShade(chest(), id, [ballAt(0, 0.3, 0.05, 0.12)])[0];
+    const beside = contactShade(chest(), id, [ballAt(0.3, 0, 0.05, 0.12)])[0];
+    expect(under).toBeLessThan(beside);
+    expect(under).toBeGreaterThanOrEqual(SHADE_FLOOR);
+  });
+
   it("the outline is gone close up and whole far off", () => {
     expect(inkShare(INK_NEAR - 1)).toBe(0);
     expect(inkShare(INK_FAR + 1)).toBe(1);

@@ -1,7 +1,8 @@
 /**
  * The wake a flyer skimming low over water leaves on it: a streak of churned white water along exactly where it
  * passed, foamy in the middle where the blast hit, spreading out behind it into two pale lines that drift apart and
- * fade, as a boat's wake does.
+ * fade, as a boat's wake does. A rider swimming fast leaves a boat's wake (a `fan` piece): a trail of lacy white water
+ * straight behind it, and two bow waves fanning out from it in a V, their crests broken into foam.
  *
  * One instanced quad per stretch of wake (stamped every meter or so, like tire tracks), lying on the water and drawn by
  * a small shader (no texture) in a single draw for every flyer. Each piece times its own fade on the GPU from when it
@@ -11,6 +12,8 @@
  */
 import * as THREE from "three";
 import { decal } from "./decal";
+import { BEND } from "./globe";
+import { SWELL_FAR_FROM } from "./sea";
 
 /** Pieces of wake kept at once, for every flyer together; the oldest is reused first. */
 export const WAKE_MAX = 240;
@@ -33,7 +36,12 @@ attribute vec2 aBorn;
 attribute vec2 aStrength;
 // How far along its wake each end lies (m), for the streaks running down it.
 attribute vec2 aDist;
+// 1 for a swimmer's wake (a V fanning out from its nose), 0 for a flyer's.
+attribute float aFan;
 varying float vAlong;
+varying float vFan;
+varying float vHalf;
+varying float vNear;
 varying vec2 vUv;
 varying vec2 vWorld;
 varying float vAge;
@@ -47,10 +55,21 @@ void main() {
   vStrength = mix(aStrength.x, aStrength.y, k);
   vAlong = mix(aDist.x, aDist.y, k) / ${STREAK_LEN.toFixed(1)};
   vec3 p = position;
-  // Narrow where it was just laid, spreading out as it ages.
-  p.x *= mix(0.4, 1.0, sqrt(age));
+  // Narrow where it was just laid, spreading out as it ages: a swimmer's from about its own width, quickly at first,
+  // as the two waves off its nose fan out.
+  float spread = mix(mix(0.4, 1.0, sqrt(age)), mix(0.08, 1.0, sqrt(age)), aFan);
+  p.x *= spread;
+  vFan = aFan;
+  // Half the width it has spread to (m), for the swimmer's foam, which is sized in meters.
+  vHalf = length(instanceMatrix[0].xyz) * spread;
   vec4 world = modelMatrix * instanceMatrix * vec4(p, 1.0);
   vWorld = world.xz;
+  // Dipped with the globe (see globe.ts), so a wake far off still lies on the sea there.
+  vec2 globeD = world.xz - cameraPosition.xz;
+  // Gone before the sea starts to swell toward the horizon (see swellFar in sea.ts), where it would sink and float.
+  float horizon = sqrt(max(cameraPosition.y - world.y, 1.5) / ${BEND.toFixed(6)});
+  vNear = 1.0 - smoothstep(${(SWELL_FAR_FROM - 0.1).toFixed(2)} * horizon, ${SWELL_FAR_FROM.toFixed(2)} * horizon, length(globeD));
+  world.y -= ${BEND.toFixed(6)} * dot(globeD, globeD);
   vec4 mvPosition = viewMatrix * world;
   gl_Position = projectionMatrix * mvPosition;
   #include <fog_vertex>
@@ -66,6 +85,9 @@ varying vec2 vWorld;
 varying float vAge;
 varying float vStrength;
 varying float vAlong;
+varying float vFan;
+varying float vHalf;
+varying float vNear;
 #include <fog_pars_fragment>
 float wakeHash(vec2 p) {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -87,7 +109,44 @@ float wakeNoiseP(vec2 p, vec2 per) {
   float d = wakeHash(mod(i + vec2(1.0, 1.0), per));
   return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
+// A swimmer's wake (see the file's comment): how much white foam (x), and how much churned, bubbly water under it (y).
+vec2 boatWake() {
+  float m = abs(vUv.x) * vHalf;
+  float n1 = wakeNoise(vWorld * 1.3 + vec2(uTime * 0.2, 0.0));
+  float n2 = wakeNoise(vWorld * 3.7 - vec2(0.0, uTime * 0.3));
+  float n3 = wakeNoise(vWorld * 8.9 + vec2(uTime * 0.5, -uTime * 0.4));
+  float lace = n1 * 0.45 + n2 * 0.35 + n3 * 0.2;
+  float fade = pow(1.0 - vAge, 1.6);
+  // The churned trail straight behind, widening as it settles: bubbly water, bright under the surface...
+  float sig = 0.55 + 1.9 * vAge;
+  float core = exp(-m * m / (sig * sig));
+  float bubbles = exp(-m * m / (sig * sig * 2.2)) * fade;
+  // ...with clumps of white foam on it, thick right behind, opening into lace as they spread.
+  float t = 0.36 + 0.25 * vAge + 0.3 * (1.0 - core);
+  float clumps = core * fade * smoothstep(t, t + 0.12, lace);
+  // The two bow waves at its edges: a crest of foam each, broken up unevenly, fading as they spread.
+  float beyond = m - vHalf * 0.84;
+  float crest = 1.0 - smoothstep(0.0, 0.2 + 0.4 * vAge, abs(beyond));
+  float arms = smoothstep(0.0, 0.05, vAge) * pow(1.0 - vAge, 1.3);
+  float armFoam = crest * arms * smoothstep(0.45, 0.62, n1 * 0.55 + n3 * 0.45);
+  float armBubbles = (1.0 - smoothstep(0.0, 0.6 + 0.8 * vAge, abs(beyond + 0.25))) * arms * 0.4;
+  return vec2(max(clumps, armFoam), max(bubbles, armBubbles));
+}
+
 void main() {
+  if (vFan > 0.5) {
+    vec2 w = boatWake() * smoothstep(0.0, 0.02, vAge) * vStrength * vNear;
+    float foam = min(1.0, w.x * 1.2);
+    float churn = min(1.0, w.y * 0.55) * (1.0 - foam);
+    float a = foam + churn;
+    // Kept under the bloom's threshold, like the sea's own foam, so it never glows; the bubbly water a bright aqua.
+    vec3 white = min(uFoam * uLight, vec3(0.94));
+    vec3 col = (white * foam + white * vec3(0.3, 0.84, 0.8) * churn) / max(a, 0.001);
+    gl_FragColor = vec4(col, a);
+    #include <fog_fragment>
+    #include <colorspace_fragment>
+    return;
+  }
   float across = abs(vUv.x);
   // Churned foam down the middle, gone soonest; two lines out at the sides that last longer.
   float churn = exp(-across * across * 4.0) * pow(1.0 - vAge, 1.5);
@@ -102,7 +161,7 @@ void main() {
   float foam = churn * (0.4 + 0.35 * n + 0.45 * st) + streaks * (0.5 + 0.5 * n) * 0.9 + lines * smoothstep(0.2, 0.7, n) * (0.6 + 0.6 * st);
   // The newest bit comes in quickly rather than popping on.
   float rise = smoothstep(0.0, 0.03, vAge);
-  gl_FragColor = vec4(uFoam * uLight, min(1.0, foam * rise * vStrength * 1.4));
+  gl_FragColor = vec4(uFoam * uLight, min(1.0, foam * rise * vStrength * 1.4) * vNear);
   #include <fog_fragment>
   #include <colorspace_fragment>
 }
@@ -115,6 +174,7 @@ export class Wakes {
   private born: THREE.InstancedBufferAttribute;
   private strength: THREE.InstancedBufferAttribute;
   private dist: THREE.InstancedBufferAttribute;
+  private fan: THREE.InstancedBufferAttribute;
   private clock: THREE.IUniform<number>;
   private dummy = new THREE.Object3D();
   private next = 0;
@@ -131,10 +191,12 @@ export class Wakes {
     this.born = new THREE.InstancedBufferAttribute(new Float32Array(WAKE_MAX * 2).fill(-1e9), 2);
     this.strength = new THREE.InstancedBufferAttribute(new Float32Array(WAKE_MAX * 2), 2);
     this.dist = new THREE.InstancedBufferAttribute(new Float32Array(WAKE_MAX * 2), 2);
-    for (const a of [this.born, this.strength, this.dist]) a.setUsage(THREE.DynamicDrawUsage);
+    this.fan = new THREE.InstancedBufferAttribute(new Float32Array(WAKE_MAX), 1);
+    for (const a of [this.born, this.strength, this.dist, this.fan]) a.setUsage(THREE.DynamicDrawUsage);
     geo.setAttribute("aBorn", this.born);
     geo.setAttribute("aStrength", this.strength);
     geo.setAttribute("aDist", this.dist);
+    geo.setAttribute("aFan", this.fan);
     const uniforms = THREE.UniformsUtils.merge([
       THREE.UniformsLib.fog,
       { uLight: { value: new THREE.Color(1, 1, 1) }, uFoam: { value: foam.clone() }, uTime: { value: 0 } },
@@ -172,9 +234,9 @@ export class Wakes {
    * A stretch of wake on the water at height `y` from (x0, z0), laid at `t0` (see time) with strength `s0`, to
    * (x1, z1) laid now with `strength`, `width` m across once it has spread. Strengths are 0 to 1 (how hard the water
    * was churned). `d0` is how far along its wake the start lies (0 to WAKE_WRAP); returns the same for the end, to pass
-   * as the next piece's `d0`.
+   * as the next piece's `d0`. `fan` lays a swimmer's wake, a V fanning out to `width`, instead of a flyer's.
    */
-  stamp(x0: number, z0: number, t0: number, s0: number, x1: number, z1: number, y: number, width: number, strength: number, d0 = 0): number {
+  stamp(x0: number, z0: number, t0: number, s0: number, x1: number, z1: number, y: number, width: number, strength: number, d0 = 0, fan = false): number {
     const dx = x1 - x0;
     const dz = z1 - z0;
     const len = Math.sqrt(dx * dx + dz * dz);
@@ -195,6 +257,8 @@ export class Wakes {
     this.strength.setXY(i, Math.min(1, s0), Math.min(1, strength));
     this.dist.setXY(i, d0, d1);
     this.dist.needsUpdate = true;
+    this.fan.setX(i, fan ? 1 : 0);
+    this.fan.needsUpdate = true;
     this.last = this.now;
     this.mesh.instanceMatrix.needsUpdate = true;
     this.born.needsUpdate = true;

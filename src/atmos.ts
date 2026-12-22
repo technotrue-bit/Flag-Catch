@@ -25,8 +25,16 @@ import { WATER_Y } from "./terrain";
  */
 export const SUN_DIR = new THREE.Vector3(-40, 32, 30).normalize();
 
+/**
+ * High's split tone for the hour (see look.ts): how far the light parts of
+ * the frame lean to the sun's gold (warm) and the shade to the sky's blue (cool).
+ */
+export const GRADE = { warm: 0.012, cool: 0 };
+
 /** x: mist strength, y: how high the mist reaches (meters), z: warmth toward the sun, w: time (seconds). */
 export const ATMO = { x: 0, y: 1.8, z: 0.08, w: 0 };
+/** x: how far color drains out with distance (aerial perspective that keeps light and shade), y, z, w: unused. */
+export const ATMO3 = { x: 0, y: 0, z: 0, w: 0 };
 /** x: distance haze strength, y: cloud shadow strength, z and w: how the shadows drift (meters a second). */
 export const ATMO2 = { x: 0, y: 0, z: 1.2, w: 0.3 };
 
@@ -37,15 +45,19 @@ export interface Atmosphere {
   cloudShadow: number;
   /** How far the distance melts into the air's color (0 for none): aerial perspective, warm at golden hour. */
   haze?: number;
+  /** High's split tone: gold in the light parts and blue in the shade (see GRADE). */
+  grade?: { warm: number; cool: number };
+  /** How much color drains out of the distance (0 for none), keeping its light and shade: things read farther off. */
+  drain?: number;
 }
 
 /** The air for a match: the time of day, how rainy, and whether it's a lava world or Low graphics. */
 export function atmosphereFor(time: Daytime, rain: number, storm: boolean, lava: boolean, low: boolean): Atmosphere {
   const base: Record<Daytime, Atmosphere> = {
-    morning: { mist: 0.4, mistTop: 2.6, warm: 0.18, cloudShadow: 0.18, haze: 0.4 },
-    day: { mist: 0.2, mistTop: 2.2, warm: 0.1, cloudShadow: 0.22, haze: 0.36 },
-    sunset: { mist: 0.24, mistTop: 1.8, warm: 0.28, cloudShadow: 0.12, haze: 0.36 },
-    night: { mist: 0.26, mistTop: 2, warm: 0, cloudShadow: 0 },
+    morning: { mist: 0.4, mistTop: 2.6, warm: 0.18, cloudShadow: 0.18, haze: 0.4, grade: { warm: 0.04, cool: 0.05 }, drain: 0.3 },
+    day: { mist: 0.2, mistTop: 2.2, warm: 0.1, cloudShadow: 0.42, haze: 0.36, grade: { warm: 0.08, cool: 0.1 }, drain: 0.5 },
+    sunset: { mist: 0.24, mistTop: 1.8, warm: 0.28, cloudShadow: 0.12, haze: 0.36, grade: { warm: 0.06, cool: 0.04 } },
+    night: { mist: 0.26, mistTop: 2, warm: 0, cloudShadow: 0, grade: { warm: 0, cool: 0.03 } },
   };
   const a = { ...base[time] };
   const wet = Math.max(rain, storm ? 0.7 : 0);
@@ -55,6 +67,7 @@ export function atmosphereFor(time: Daytime, rain: number, storm: boolean, lava:
     a.mistTop += 0.8;
     a.warm *= 0.4;
     a.cloudShadow *= 0.35;
+    if (a.grade) a.grade = { warm: a.grade.warm * 0.3, cool: a.grade.cool * 0.6 };
   }
   if (lava) {
     a.mist = Math.max(a.mist, 0.2);
@@ -71,15 +84,21 @@ export function setAtmosphere(a: Atmosphere, windX = 1.2, windZ = 0.3): void {
   ATMO.y = a.mistTop;
   ATMO.z = a.warm;
   ATMO2.x = a.haze ?? 0;
+  ATMO3.x = a.drain ?? 0;
+  GRADE.warm = a.grade?.warm ?? 0.012;
+  GRADE.cool = a.grade?.cool ?? 0;
   ATMO2.y = a.cloudShadow;
   ATMO2.z = windX;
   ATMO2.w = windZ;
 }
 
+/** How finely the cloud shadows are patterned (per meter): patches a few tens of meters across, so several cross a field at once. */
+export const CLOUD_SCALE = 0.032;
+
 /** Cloud shade at a point, 0 to 1 (the same sums as the shader, for the tests). */
 export function cloudShade(x: number, z: number, t: number, driftX = ATMO2.z, driftZ = ATMO2.w): number {
-  const qx = (x - driftX * t) * 0.018;
-  const qz = (z - driftZ * t) * 0.018;
+  const qx = (x - driftX * t) * CLOUD_SCALE;
+  const qz = (z - driftZ * t) * CLOUD_SCALE;
   const n = Math.sin(qx * 1.7 + Math.sin(qz * 1.3)) * Math.sin(qz * 1.9 - Math.sin(qx * 0.8)) + 0.35 * Math.sin(qx * 3.1 + qz * 2.3);
   const e0 = 0.25;
   const e1 = 0.75;
@@ -114,6 +133,7 @@ export function installAtmosphere(): void {
 	varying vec3 vFogWorld;
 	uniform vec4 fogAtmo;
 	uniform vec4 fogAtmo2;
+	uniform vec4 fogAtmo3;
 	#ifdef FOG_EXP2
 		uniform float fogDensity;
 	#else
@@ -124,10 +144,10 @@ export function installAtmosphere(): void {
   THREE.ShaderChunk.fog_fragment = /* glsl */ `
 #ifdef USE_FOG
 	if ( fogAtmo2.y > 0.0 ) {
-		// Cloud shadows drifting with the wind.
-		vec2 cq = ( vFogWorld.xz - fogAtmo2.zw * fogAtmo.w ) * 0.018;
+		// Cloud shadows drifting with the wind: cool blue shade, lit by the sky alone (the warm sun takes the most light away).
+		vec2 cq = ( vFogWorld.xz - fogAtmo2.zw * fogAtmo.w ) * ${CLOUD_SCALE.toFixed(4)};
 		float cn = sin( cq.x * 1.7 + sin( cq.y * 1.3 ) ) * sin( cq.y * 1.9 - sin( cq.x * 0.8 ) ) + 0.35 * sin( cq.x * 3.1 + cq.y * 2.3 );
-		gl_FragColor.rgb *= 1.0 - fogAtmo2.y * smoothstep( 0.25, 0.75, cn );
+		gl_FragColor.rgb *= 1.0 - fogAtmo2.y * smoothstep( 0.25, 0.75, cn ) * vec3( 1.0, 0.9, 0.62 );
 	}
 	#ifdef FOG_EXP2
 		float fogFactor = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );
@@ -138,6 +158,9 @@ export function installAtmosphere(): void {
 	#endif
 	// Mist low over the water and the low ground, from a few meters out.
 	float fogMist = fogAtmo.x * exp( - max( vFogWorld.y - ${WATER_Y.toFixed(2)}, 0.0 ) / max( fogAtmo.y, 0.1 ) ) * smoothstep( 4.0, fogEnd * 0.55, vFogDepth );
+	// Color drains out with distance, light and shade kept, so the treeline and the hills beyond read as layers.
+	float fogDrain = fogAtmo3.x * ( 1.0 - exp( - max( vFogDepth - 15.0, 0.0 ) / 70.0 ) );
+	gl_FragColor.rgb = mix( gl_FragColor.rgb, vec3( dot( gl_FragColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) ) ), fogDrain );
 	// Haze: past a few meters the land melts into the air's color, more the farther it is.
 	float fogHaze = fogAtmo2.x * ( 1.0 - exp( - max( vFogDepth - 6.0, 0.0 ) / 85.0 ) );
 	fogFactor = 1.0 - ( 1.0 - fogFactor ) * ( 1.0 - fogMist ) * ( 1.0 - fogHaze );
@@ -152,5 +175,6 @@ export function installAtmosphere(): void {
     if (!("fogColor" in shader.uniforms)) continue;
     shader.uniforms.fogAtmo = { value: ATMO };
     shader.uniforms.fogAtmo2 = { value: ATMO2 };
+    shader.uniforms.fogAtmo3 = { value: ATMO3 };
   }
 }

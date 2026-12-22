@@ -508,6 +508,56 @@ export const sfx = {
     [587, 740, 880, 1175].forEach((f, i) => tone("triangle", f, f * 1.02, 0.16, 0, 0.18, i * 0.05));
     tone("sawtooth", 440, 880, 0.22, 0, 0.08, 0.08);
   },
+  /** Cow-Piloted Stryker arrives: heavy armored rumble + playful cow-horn brass fanfare. */
+  strykerSpawn() {
+    tone("sawtooth", 145, 112, 0.42, 0, 0.14);
+    tone("triangle", 196, 164, 0.45, 0, 0.16, 0.04);
+    [294, 370, 440, 587].forEach((f, i) => tone("triangle", f, f * 1.01, 0.2, 0, 0.14, 0.16 + i * 0.06));
+  },
+  /** Stryker outriggers & missile launchers deploying or stowing: hydraulic hiss + steel clunk. */
+  strykerDeploy(pan: number, near: number, up: boolean) {
+    hiss(0.28, up ? 1400 : 1000, pan, 0.22 * near);
+    tone("square", up ? 140 : 210, up ? 240 : 120, 0.22, pan, 0.14 * near);
+    tone("triangle", up ? 310 : 190, up ? 480 : 140, 0.16, pan, 0.14 * near, 0.12);
+  },
+  /** Stryker fires its locked-on tracking missile salvo. */
+  strykerSalvo(pan: number, near: number) {
+    [0, 0.09, 0.18].forEach((d) => {
+      hiss(0.2, 2200, pan, 0.28 * near, "pop");
+      tone("sawtooth", 320, 1280, 0.24, pan, 0.09 * near, d, "pop");
+    });
+  },
+  /** Stryker close-range coaxial machine gun burst. */
+  strykerMg(pan: number, near: number) {
+    if (!allowSfx("strykerMg", near, 0.08)) return;
+    hiss(0.06, 2600, pan, 0.18 * near, "pop");
+    tone("square", 240, 90, 0.055, pan, 0.14 * near, 0, "pop");
+  },
+  /** Defeated Stryker flips teams to escort its captors! */
+  strykerFlip() {
+    tone("sawtooth", 155, 122, 0.36, 0, 0.13);
+    [392, 494, 587, 784, 988].forEach((f, i) => tone("triangle", f, f * 1.02, 0.2, 0, 0.16, 0.06 + i * 0.055));
+  },
+  /** Apache Parrot dual side machine guns: punchy twin autocannon chatter. */
+  dualMg(pan: number, near: number) {
+    if (!allowSfx("dualMg", near, 0.06)) return;
+    hiss(0.055, 2900, pan, 0.18 * near, "pop");
+    tone("square", 280, 115, 0.05, pan, 0.14 * near, 0, "pop");
+    tone("triangle", 420, 180, 0.04, pan, 0.1 * near, 0.015, "pop");
+  },
+  /** Apache Parrot air-to-ground rocket launch: sharp ignition whoosh. */
+  groundMissile(pan: number, near: number) {
+    hiss(0.24, 2100, pan, 0.3 * near, "pop");
+    tone("sawtooth", 340, 980, 0.22, pan, 0.12 * near, 0, "pop");
+  },
+  /** Apache Parrot flares & chaff deployment: rapid pop-pop-pop magnesium ejections + metallic hiss. */
+  flares(pan: number, near: number) {
+    hiss(0.32, 4400, pan, 0.26 * near, "pop");
+    [0, 0.06, 0.12, 0.19].forEach((d, i) => {
+      tone("triangle", 760 + i * 110, 320, 0.08, pan, 0.16 * near, d, "pop");
+      hiss(0.08, 3600 + i * 300, pan, 0.14 * near, "pop");
+    });
+  },
   boom(pan: number, near: number) {
     hiss(0.55, 600, pan, 0.75 * near, "pop");
     tone("square", 220, 40, 0.4, pan, 0.22 * near, 0, "pop");
@@ -800,6 +850,7 @@ const ANIMAL_NOTE: Record<string, number> = {
   axolotl: 88,
   raven: 72,
   turtle: 62,
+  parrot: 86,
 };
 const PENTA = [0, 2, 4, 7, 9];
 

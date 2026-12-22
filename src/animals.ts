@@ -23,10 +23,10 @@ export const STYLE_NAMES: Record<Style, string> = {
 };
 
 /** Signature primary weapon kit (defaults to classic firecracker if omitted). */
-export type PrimaryWeapon = "firecracker" | "bash" | "shotgun" | "smg" | "minigun" | "sniper" | "net";
+export type PrimaryWeapon = "firecracker" | "bash" | "shotgun" | "smg" | "minigun" | "sniper" | "net" | "dualmg";
 
 /** Signature secondary ability on Special button (Q / F / HUD button). */
-export type KitAbility = "grenade" | "roar" | "escort" | "healflag" | "aaturret";
+export type KitAbility = "grenade" | "roar" | "escort" | "healflag" | "aaturret" | "flares";
 
 export interface AnimalDef {
   id: string;
@@ -56,9 +56,9 @@ export interface AnimalDef {
   iceGrip?: number;
   /**
    * A flyer's special on Jump: standard bomb if omitted, or Glide Fish water-dive / Axolotl heal beam / the Raven's
-   * jet missile (hold to lock on, let go to fire; a tap fires it straight).
+   * jet missile (hold to lock on, let go to fire; a tap fires it straight) / Apache Parrot's ground-attack missiles.
    */
-  special?: "missiles" | "glidedive" | "healbeam" | "jetmissile";
+  special?: "missiles" | "glidedive" | "healbeam" | "jetmissile" | "groundmissile";
   /** Signature primary weapon kit (v0.5). */
   weapon?: PrimaryWeapon;
   /** Signature active ability (v0.5/v1.0). */
@@ -111,6 +111,7 @@ export const ANIMALS: Record<string, AnimalDef> = {
     cls: "land",
     landSpeed: 15,
     waterSpeed: 5,
+    toughness: 0.8,
     weapon: "shotgun",
     ability: "roar",
     perk: "Confetti shotgun (1.5 close) & team-buffing stun roar",
@@ -120,12 +121,15 @@ export const ANIMALS: Record<string, AnimalDef> = {
     style: "raider",
     name: "Surf Penguin",
     cls: "water",
-    landSpeed: 6.2,
+    landSpeed: 6.8,
     waterSpeed: 16.5,
     airSpeed: 9,
     turnRate: 3.8,
     jumpSpeed: 9.5,
+    shotSpeed: 1.15,
+    shotCooldown: 0.72,
     dive: true,
+    toughness: 0.85,
     iceGrip: 7,
     perk: "Swift swimmer, ice grip, chains timed land hops",
   }),
@@ -139,6 +143,8 @@ export const ANIMALS: Record<string, AnimalDef> = {
     airSpeed: 8.5,
     turnRate: 3.2,
     jumpSpeed: 8.5,
+    shotSpeed: 1.1,
+    shotCooldown: 0.82,
     dive: true,
     toughness: 0.75,
     perk: "Tough swimmer, dives, timed hop bursts on land",
@@ -148,12 +154,14 @@ export const ANIMALS: Record<string, AnimalDef> = {
     style: "hunter",
     name: "Moto Bird",
     cls: "land",
-    landSpeed: 14.5,
+    landSpeed: 14.8,
     waterSpeed: 5.5,
     airSpeed: 11,
     turnRate: 4.2,
     jumpSpeed: 11,
     floatTime: 0.95,
+    shotSpeed: 1.15,
+    shotCooldown: 0.78,
     perk: "Sharp turns and big hops",
   }),
   eagle: animal({
@@ -208,13 +216,15 @@ export const ANIMALS: Record<string, AnimalDef> = {
     style: "raider",
     name: "Jet Shark",
     cls: "water",
-    landSpeed: 5.5,
+    landSpeed: 6.2,
     waterSpeed: 18,
     airSpeed: 8.5,
-    turnRate: 3.0,
+    turnRate: 3.2,
     jumpSpeed: 9,
+    shotSpeed: 1.2,
+    shotCooldown: 0.75,
     dive: true,
-    toughness: 0.85,
+    toughness: 0.75,
     perk: "Fastest in water; hop-chain to cross land",
   }),
   goldfish: animal({
@@ -223,11 +233,14 @@ export const ANIMALS: Record<string, AnimalDef> = {
     name: "Bowl Goldfish",
     cls: "water",
     landSpeed: 6.8,
-    waterSpeed: 14,
+    waterSpeed: 15,
     airSpeed: 9,
     turnRate: 4.6,
     jumpSpeed: 9.8,
     floatTime: 0.7,
+    shotSpeed: 1.15,
+    shotCooldown: 0.72,
+    toughness: 0.8,
     perk: "Agile bowl swimmer; timed double-hops boost on land",
   }),
   panther: animal({
@@ -235,10 +248,13 @@ export const ANIMALS: Record<string, AnimalDef> = {
     style: "raider",
     name: "Dash Panther",
     cls: "land",
-    landSpeed: 16,
+    landSpeed: 16.4,
     waterSpeed: 4.5,
     turnRate: 4.5,
     jumpSpeed: 9.5,
+    shotSpeed: 1.22,
+    shotCooldown: 0.62,
+    toughness: 0.78,
     perk: "Fast on land with razor sharp turns",
   }),
   flyfish: animal({
@@ -248,10 +264,11 @@ export const ANIMALS: Record<string, AnimalDef> = {
     cls: "air",
     landSpeed: 7,
     waterSpeed: 13.5,
-    airSpeed: 11.5,
-    turnRate: 3.9,
+    airSpeed: 13.0,
+    turnRate: 4.0,
     jumpSpeed: 10,
     floatTime: 2.6,
+    toughness: 0.82,
     special: "glidedive",
     ability: "escort",
     perk: "Over-water 2x dive boost & 3 mini-fish rocket escorts",
@@ -264,10 +281,10 @@ export const ANIMALS: Record<string, AnimalDef> = {
     landSpeed: 9,
     waterSpeed: 6,
     airSpeed: 14,
-    turnRate: 3.6,
+    turnRate: 4.0,
     jumpSpeed: 8.5,
     floatTime: 3.6,
-    toughness: 1.2,
+    toughness: 0.95,
     perk: "Fastest flyer, but fragile",
   }),
   frog: animal({
@@ -276,11 +293,14 @@ export const ANIMALS: Record<string, AnimalDef> = {
     name: "Pogo Frog",
     cls: "water",
     landSpeed: 7.0,
-    waterSpeed: 14.5,
+    waterSpeed: 15.2,
     airSpeed: 10,
     turnRate: 3.6,
     jumpSpeed: 14,
     floatTime: 0.9,
+    shotSpeed: 1.15,
+    shotCooldown: 0.78,
+    toughness: 0.85,
     dive: true,
     perk: "Giant pogo jumps, dives, huge timed hop boosts",
   }),
@@ -291,10 +311,11 @@ export const ANIMALS: Record<string, AnimalDef> = {
     cls: "air",
     landSpeed: 9.5,
     waterSpeed: 10,
-    airSpeed: 11.8,
+    airSpeed: 12.2,
     turnRate: 3.6,
     jumpSpeed: 8.5,
     floatTime: 3.0,
+    toughness: 0.7,
     weapon: "net",
     special: "healbeam",
     ability: "healflag",
@@ -313,6 +334,7 @@ export const ANIMALS: Record<string, AnimalDef> = {
     turnRate: 2.8,
     jumpSpeed: 8,
     floatTime: 3,
+    toughness: 1.2,
     weapon: "minigun",
     special: "jetmissile",
     perk: "Stealth jet: confetti minigun & lock-on missile",
@@ -329,7 +351,7 @@ export const ANIMALS: Record<string, AnimalDef> = {
     turnRate: 2.5,
     jumpSpeed: 7.5,
     floatTime: 0.4,
-    toughness: 0.5,
+    toughness: 0.65,
     iceGrip: 5,
     weapon: "sniper",
     ability: "aaturret",
@@ -337,6 +359,24 @@ export const ANIMALS: Record<string, AnimalDef> = {
     smoke: true,
     closeGun: true,
     perk: "4 hearts: stop & snipe, close-in gun, smoke screen, anti-air missiles",
+  }),
+  parrot: animal({
+    id: "parrot",
+    style: "bomber",
+    name: "Apache Parrot",
+    cls: "air",
+    landSpeed: 10.5,
+    waterSpeed: 10.5,
+    airSpeed: 13.0,
+    turnRate: 4.5,
+    jumpSpeed: 8.5,
+    floatTime: 3.0,
+    toughness: 1.15,
+    weapon: "dualmg",
+    special: "groundmissile",
+    ability: "flares",
+    heli: true,
+    perk: "Agile attack heli: dual wing MGs, 2-shot ground missiles & auto-flares/chaff",
   }),
 };
 // Names come from other phones, saves and the address bar, and every check is `ANIMALS[name]`: with no prototype,
@@ -360,7 +400,7 @@ export function isHeli(def: AnimalDef): boolean {
   return def.cls === "air" && !!def.heli;
 }
 
-/** Planes boost (hold BOOST): every flyer but the Heli Axolotl, a helicopter. */
+/** Planes boost (hold BOOST): every flyer except helicopters. */
 export function canBoost(def: AnimalDef): boolean {
-  return def.cls === "air" && def.special !== "healbeam";
+  return def.cls === "air" && !def.heli;
 }

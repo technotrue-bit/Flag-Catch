@@ -294,19 +294,22 @@ describe("Proximity-tiered LOD scaling & real-match neural lift", () => {
     let neuralKos = 0;
     let baseKos = 0;
 
+    // Five seeds, each played from both sides, so one match's luck (or any small rule change) can't decide it.
     try {
-      for (const side of [0, 1] as const) {
-        const opp: 0 | 1 = side === 0 ? 1 : 0;
-        setTeamNeuralEnabled(side, true);
-        setTeamNeuralEnabled(opp, false);
-        const m = createMatch({ seed: 1011, humanAnimal: "lion", perTeam: 6, duration: 90, flagsPerTeam: 1, mode: "capture", world: "home" });
-        for (const p of m.players) p.cpu = true;
-        for (let i = 0; i < 60 * 55 && !m.over; i++) step(m, NO_INPUT);
-        neuralScore += m.scores[side];
-        baseScore += m.scores[opp];
-        for (const p of m.players) {
-          if (p.team === side) neuralKos += p.kos;
-          else baseKos += p.kos;
+      for (const seed of [1011, 1012, 1013, 1014, 1015]) {
+        for (const side of [0, 1] as const) {
+          const opp: 0 | 1 = side === 0 ? 1 : 0;
+          setTeamNeuralEnabled(side, true);
+          setTeamNeuralEnabled(opp, false);
+          const m = createMatch({ seed, humanAnimal: "lion", perTeam: 6, duration: 90, flagsPerTeam: 1, mode: "capture", world: "home" });
+          for (const p of m.players) p.cpu = true;
+          for (let i = 0; i < 60 * 55 && !m.over; i++) step(m, NO_INPUT);
+          neuralScore += m.scores[side];
+          baseScore += m.scores[opp];
+          for (const p of m.players) {
+            if (p.team === side) neuralKos += p.kos;
+            else baseKos += p.kos;
+          }
         }
       }
     } finally {
@@ -315,5 +318,5 @@ describe("Proximity-tiered LOD scaling & real-match neural lift", () => {
     }
 
     expect(neuralScore + neuralKos * 0.25).toBeGreaterThan(baseScore + baseKos * 0.25);
-  }, 25_000);
+  }, 150_000);
 });

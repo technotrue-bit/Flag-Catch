@@ -120,7 +120,7 @@ export const tune = {
   /** How hard locked-on confetti bends toward its target, per second. */
   confettiSeek: 8,
   /** Helicopter lock-on capture net: slower lock-on than the Jet Raven's missile (1.35s vs 0.9s), traps & stuns for 3s. */
-  netCooldown: 3.5,
+  netCooldown: 2.8,
   netLockTime: 1.35,
   netLockRange: 34,
   netLockCone: 0.58,
@@ -155,11 +155,11 @@ export const tune = {
   minigunRate: 15,
   minigunSpeed: 44,
   minigunLife: 0.6,
-  minigunSpread: 0.03,
-  minigunHeat: 5,
-  minigunCool: 2.5,
+  minigunSpread: 0.04,
+  minigunHeat: 3.8,
+  minigunCool: 2.8,
   /** The minigun tips its stream down onto an enemy within this many radians of straight ahead. */
-  minigunCone: 0.3,
+  minigunCone: 0.22,
   /**
    * The Jet Raven's missile. Hold Jump to lock on to the enemy most nearly ahead (within jetLockCone, out to
    * jetLockRange); kept within jetLockKeep for jetLockTime seconds it is LOCKED, and letting go fires a missile
@@ -173,9 +173,34 @@ export const tune = {
   jetMissileSpeed: 32,
   jetMissileTurn: 3.4,
   jetMissileLife: 3.2,
-  jetMissileRadius: 7.5,
-  jetMissileCore: 2.5,
-  jetMissileReload: 12,
+  jetMissileRadius: 6.8,
+  jetMissileCore: 2.2,
+  jetMissileReload: 18,
+  /**
+   * Apache Parrot attack helicopter: nimble gunship agility multiplier, twin side-mounted wing machine guns,
+   * air-to-ground explosive rockets (splash slightly smaller than a bomb's), and flares & chaff countermeasures.
+   */
+  apacheAgile: 1.4,
+  dualMgRate: 6.5,
+  dualMgSpeed: 40,
+  dualMgLife: 0.6,
+  dualMgSpread: 0.042,
+  dualMgHeat: 3.8,
+  dualMgCool: 2.8,
+  dualMgCone: 0.24,
+  dualMgDamage: 0,
+  dualMgOffset: 1.15,
+  groundMissileSpeed: 34,
+  groundMissileLife: 2.2,
+  groundMissileShots: 2,
+  groundMissileGap: 0.28,
+  groundMissileCooldown: 5,
+  groundMissileRadius: 4.1,
+  groundMissileCore: 1.6,
+  groundMissileDamage: 0.5,
+  groundMissileCoreDamage: 1.0,
+  flareTime: 3.5,
+  flareCooldown: 14,
   /**
    * The Tank Turtle's sniper cannon (hold FIRE: it stops to aim, let go to shoot). The round flies straight and fast
    * (sniperSpeed for sniperLife seconds, so about 100 m), for sniperDamage hearts; then sniperReload seconds to load
@@ -193,7 +218,7 @@ export const tune = {
   sniperDamage: 1.5,
   sniperSteady: 0.6,
   sniperReload: 2,
-  sniperCone: 0.08,
+  sniperCone: 0.065,
   sniperRange: 100,
   sniperAimTurn: 0.45,
   sniperStill: 0.5,
@@ -289,8 +314,8 @@ export const tune = {
    * and over the top it flies back the way it came, so it comes out loopBack metres behind where it pulled up, on the
    * same heading: a chaser overshoots and it lands on their tail. It reloads in loopCooldown.
    */
-  rollShift: 5,
-  rollTime: 0.5,
+  rollShift: 7.5,
+  rollTime: 0.72,
   rollCooldown: 4,
   loopHeight: 5,
   loopTime: 1.1,
@@ -403,7 +428,7 @@ export const tune = {
   /** Kill restores half a heart. */
   killHeal: 0.5,
   /** Mammoth Forward Bash (2 hearts, 3s cd) & grenade launcher. */
-  bashCooldown: 2.6,
+  bashCooldown: 3.0,
   bashDamage: 2,
   bashRange: 4.8,
   /** Seconds a rival the bash hits (and doesn't knock out) stays dazed. */
@@ -418,7 +443,7 @@ export const tune = {
    * 1 and 2 hearts, out to 6 and 2.5 m). A rival a grenade hits is dazed a moment, and the others in the same volley
    * pass over it, so a volley lands one hit on each rival it catches.
    */
-  grenadeCooldown: 3,
+  grenadeCooldown: 4.5,
   grenadeVolley: 3,
   grenadeSpread: 2.4,
   grenadeFuse: 1,
@@ -432,7 +457,7 @@ export const tune = {
   grenadeDamage: 1,
   grenadeCoreDamage: 1.5,
   /** Lion Confetti Shotgun & Roar (v1.0: 30s cd, 3s enemy stun, 1.5x 2s team+self buff). */
-  shotgunCooldown: 0.92,
+  shotgunCooldown: 0.78,
   shotgunClose: 6,
   shotgunMid: 12,
   shotgunFar: 18,
@@ -450,7 +475,7 @@ export const tune = {
   escortCooldown: 90.0,
   escortFireInterval: 5.0,
   escortRocketDamage: 0.5,
-  escortRange: 34,
+  escortRange: 42,
   escortOrbitRadius: 2.6,
   /** Axolotl exclusive medic kit: Mercy heal beam, 16m healing flag, cluster heal bomb. */
   healBeamInterval: 1.6,
@@ -474,8 +499,8 @@ export const tune = {
   crownSpeedBoost: 1.3,
   crownFireMult: 0.65,
   /** Wolf Confetti SMG burst. */
-  smgCooldown: 0.58,
-  smgBurstCount: 4,
+  smgCooldown: 0.63,
+  smgBurstCount: 3,
   smgBurstInterval: 0.06,
   smgSpeed: 32,
   smgDamage: 0.5,
@@ -512,6 +537,31 @@ export const tune = {
   towerHp: 2,
   craterRadius: 2.6,
   craterItemChance: 0.48,
+  /**
+   * Cow-Piloted Stryker Juggernaut Boss (Conquest winning team & Horde boss waves):
+   * 50 hearts, ~5% slower than normal drivers (~14.5 m/s avg -> 13.8 m/s), stops on spotting enemies to deploy
+   * hydraulic outriggers & dorsal missile launchers, scans & locks up to 3 enemies for 5s before firing tracking
+   * missiles, plus a rapid close-range coaxial machine gun. Defeating all 50 hearts flips it to escort your team.
+   */
+  strykerMaxHp: 50,
+  strykerSpeed: 13.8,
+  strykerTurnRate: 1.55,
+  strykerRadius: 2.9,
+  strykerSightRange: 48,
+  strykerKeepRange: 54,
+  strykerDeployTime: 1.1,
+  strykerPackTime: 0.9,
+  strykerLockTime: 5.0,
+  strykerMaxLocks: 3,
+  strykerMissileSpeed: 28,
+  strykerMissileTurn: 3.1,
+  strykerMissileLife: 3.8,
+  strykerSalvoCd: 3.0,
+  strykerMgRange: 20,
+  strykerMgRate: 8,
+  strykerMgSpeed: 54,
+  strykerMgDamage: 0.5,
+  strykerFlipTime: 2.2,
 };
 
 /**
@@ -921,6 +971,10 @@ export interface Player {
   smokeT: number;
   smokeX: number;
   smokeZ: number;
+  /** Apache Parrot flares & chaff countermeasures: seconds of missile lock-on/homing immunity left. */
+  flareT: number;
+  /** Apache Parrot ground-attack missiles left before the 5s recharge (starts at 2). */
+  rocketShots: number;
   /**
    * Tank Turtle anti-air turret: missiles left while it's up (0 when folded away), how far it has risen (0 to 1),
    * and seconds until it may fire again. Its lock rides on lockTarget/lockT, so the sights and warnings show it.
@@ -1023,7 +1077,7 @@ export interface Firecracker {
   /** Axolotl heal cluster bomb (0.5 blast dmg + splits into 3 heal pickups). */
   healCluster?: boolean;
   /** Visual style hint for special projectiles. */
-  style?: "smg" | "pellet" | "shotgun" | "grenade" | "tower" | "minirocket" | "healbomb" | "tracer" | "jetmissile" | "sniper" | "heavy" | "net";
+  style?: "smg" | "pellet" | "shotgun" | "grenade" | "tower" | "minirocket" | "healbomb" | "tracer" | "jetmissile" | "sniper" | "heavy" | "net" | "groundmissile";
   /** A Mammoth grenade: the id of the first grenade of its volley (a rival takes one hit a volley). */
   volley?: number;
   /** One of a Tank Turtle turret's SALVO: it hits even a rival still flinching from the one before. */
@@ -1208,6 +1262,12 @@ export type SimEvent =
   | { kind: "smg"; x: number; y: number; z: number; player: number }
   /** A round from the Jet Raven's minigun. */
   | { kind: "minigun"; x: number; y: number; z: number; player: number }
+  /** A paired burst from the Apache Parrot's dual side machine guns. */
+  | { kind: "dualMg"; x: number; y: number; z: number; player: number }
+  /** The Apache Parrot launched a ground-attack missile. */
+  | { kind: "groundMissile"; x: number; y: number; z: number; player: number }
+  /** The Apache Parrot deployed flares and chaff countermeasures. */
+  | { kind: "flares"; x: number; y: number; z: number; player: number }
   /** The Jet Raven fired its missile, homing on `target` (-1: fired straight). */
   | { kind: "jetMissile"; x: number; y: number; z: number; player: number; target: number; salvo?: boolean }
   /** The Jet Raven's missile has locked on to `target`. */
@@ -1255,8 +1315,60 @@ export type SimEvent =
   | { kind: "hotZoneStart"; x: number; z: number; kindTag: "crate" | "sector"; flagIdx: number; name?: string }
   | { kind: "hotZoneClaim"; x: number; y: number; z: number; player: number; team: Team; kindTag: "crate" | "sector"; item?: ItemKind | null }
   | { kind: "clutch"; tag: "intercept" | "save" | "comeback"; x: number; y: number; z: number; player: number; team: Team }
+  | { kind: "strykerSpawn"; x: number; y: number; z: number; team: Team }
+  | { kind: "strykerDeploy"; x: number; y: number; z: number; team: Team; up: boolean }
+  | { kind: "strykerSalvo"; x: number; y: number; z: number; team: Team; n: number }
+  | { kind: "strykerMg"; x: number; y: number; z: number; team: Team }
+  | { kind: "strykerHit"; x: number; y: number; z: number; hp: number; dmg: number; by: number }
+  | { kind: "strykerFlip"; x: number; y: number; z: number; team: Team; by: number; flips: number }
   | { kind: "overtime" }
   | { kind: "end"; winner: Team | -1 };
+
+export type StrykerPhase = "moving" | "deploying" | "scanning" | "firing" | "packing" | "flipping";
+
+/** Cow-Piloted Stryker Juggernaut armored boss vehicle. */
+export interface StrykerState {
+  active: boolean;
+  team: Team;
+  /** How many times the Stryker has been defeated and flipped teams. */
+  flips: number;
+  x: number;
+  y: number;
+  z: number;
+  heading: number;
+  speed: number;
+  hp: number;
+  maxHp: number;
+  phase: StrykerPhase;
+  phaseT: number;
+  /** 0 = stowed, 1 = hydraulic outriggers planted on the ground. */
+  outriggerK: number;
+  /** 0 = recessed in roof bay, 1 = dorsal missile launcher pod deployed & elevated. */
+  launcherK: number;
+  /** World yaw of the scanning missile pod / radar sweep. */
+  scanYaw: number;
+  /** World yaw & pitch of the close-range coaxial machine gun turret. */
+  mgYaw: number;
+  mgPitch: number;
+  mgCd: number;
+  salvoCd: number;
+  /** Up to 3 enemies currently being scanned/locked onto. */
+  lockIds: number[];
+  /** Lock progress (seconds, 0..strykerLockTime) parallel to lockIds. */
+  lockTs: number[];
+  /** Queued target player IDs receiving staggered homing missiles during "firing". */
+  fireQueue: number[];
+  fireGapT: number;
+  /** Target Conquest controlFlag id (-1 when roaming or in Horde). */
+  goalFlag: number;
+  /** Recent hit flash timer (seconds). */
+  hitT: number;
+  /** Time with no enemies in keep range before packing up. */
+  noEnemyT: number;
+  stuckT: number;
+  lastX: number;
+  lastZ: number;
+}
 
 /** Mid-match Hot-Zone Supply Drop (Capture Golden Crate or Conquest 2x Hot-Zone sector). */
 export interface HotZoneState {
@@ -1409,6 +1521,8 @@ export interface Match {
   hotZone: HotZoneState;
   /** Horde wave state (only in Horde mode). */
   horde: HordeState | null;
+  /** Cow-Piloted Stryker Juggernaut Boss (Conquest winning team / Horde boss waves). */
+  stryker: StrykerState | null;
   /** Current kill leader wearing the floating 3D crown (-1 for none). */
   crownHolder: number;
   /** True while an enemy homing missile is locked onto player 0. */
@@ -1785,6 +1899,7 @@ export function createMatch(opts: MatchOptions): Match {
       flagIdx: -1,
     },
     horde,
+    stryker: null,
     crownHolder: initialCrown,
     missileLock: false,
     smokes: [],
@@ -2084,6 +2199,8 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     smokeT: 0,
     smokeX: 0,
     smokeZ: 0,
+    flareT: 0,
+    rocketShots: def.special === "groundmissile" ? tune.groundMissileShots : 0,
     aaShots: 0,
     aaUp: 0,
     aaGap: 0,
@@ -2167,7 +2284,7 @@ export function rideFull(m: Match, playerId: number, animalId: string): boolean 
 export function setAnimal(p: Player, animalId: string): void {
   const def = ANIMALS[animalId];
   if (def) {
-    // Hearts follow the ride (the Mammoth carries an extra one), on whatever the mode gives everyone.
+    // Hearts follow the ride (the Mammoth and Tank Turtle carry an extra one), on whatever the mode gives everyone.
     const base = p.maxHp - heartsFor(p.def, 0);
     p.maxHp = heartsFor(def, base);
     p.hp = Math.min(p.hp, p.maxHp);
@@ -2176,6 +2293,28 @@ export function setAnimal(p: Player, animalId: string): void {
     p.medic = isMedicAnimal(def.id);
     p.healTarget = -1;
     p.healTick = 0;
+    p.rocketShots = def.special === "groundmissile" ? tune.groundMissileShots : 0;
+    p.lockTarget = -1;
+    p.lockT = 0;
+    p.lockHoldT = 0;
+    p.scopeT = 0;
+    p.snipeQueued = false;
+    p.aimPitch = 0;
+    p.aaShots = 0;
+    p.aaUp = 0;
+    p.aaGap = 0;
+    p.flareT = 0;
+    p.smokeT = 0;
+    p.smgBurst = 0;
+    p.smgTick = 0;
+    p.glideDiveT = 0;
+    p.bashT = 0;
+    p.heat = 0;
+    p.overheat = 0;
+    p.bladeOn = false;
+    p.bladeBroken = false;
+    p.bladeHp = tune.bladeHp;
+    p.bladeMendT = 0;
   }
 }
 
@@ -2483,6 +2622,9 @@ export function step(m: Match, human: Input, others?: (p: Player) => Input): voi
   if (m.mode === "horde") {
     stepHorde(m);
   }
+  if (m.mode === "conquest" || m.mode === "horde" || m.stryker) {
+    stepStryker(m);
+  }
   updateMissileLock(m);
 
   if (m.mode === "hoard") {
@@ -2543,6 +2685,19 @@ export function updateMissileLock(m: Match): void {
       if (o.lockTarget !== lid || o.lockT <= 0 || o.team === me.team || o.out > 0) continue;
       const dx = o.x - me.x;
       const dz = o.z - me.z;
+      const d = Math.hypot(dx, dz);
+      if (d < closestD) {
+        closestD = d;
+        lockAngle = Math.atan2(dx, dz);
+      }
+    }
+  }
+  // A hostile Stryker scanning & locking onto the local player triggers the lock-on warning too.
+  if (m.stryker && m.stryker.active && m.stryker.team !== me.team && m.stryker.phase !== "flipping") {
+    const idx = m.stryker.lockIds.indexOf(lid);
+    if (idx >= 0 && (m.stryker.lockTs[idx] ?? 0) > 0) {
+      const dx = m.stryker.x - me.x;
+      const dz = m.stryker.z - me.z;
       const d = Math.hypot(dx, dz);
       if (d < closestD) {
         closestD = d;
@@ -2632,6 +2787,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   p.rollCd = Math.max(0, p.rollCd - STEP);
   p.loopT = Math.max(0, p.loopT - STEP);
   p.loopCd = Math.max(0, p.loopCd - STEP);
+  p.flareT = Math.max(0, p.flareT - STEP);
   p.crownBuffT = Math.max(0, p.crownBuffT - STEP);
   p.carrierSprintT = Math.max(0, p.carrierSprintT - STEP);
   p.carrierSprintCd = Math.max(0, p.carrierSprintCd - STEP);
@@ -2721,8 +2877,9 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   const wantX = Math.sin(p.heading) * p.speed;
   const wantZ = Math.cos(p.heading) * p.speed;
   if (heli) {
-    // A helicopter's path swings round after its nose: it drifts a little wide through a turn, then settles.
-    const grip = 1 - Math.exp(-tune.heliGrip * STEP);
+    // A helicopter's path swings round after its nose: attack helicopters grip noticeably tighter.
+    const agile = p.def.weapon === "dualmg" ? tune.apacheAgile : 1;
+    const grip = 1 - Math.exp(-tune.heliGrip * agile * STEP);
     p.sx += (wantX - p.sx) * grip;
     p.sz += (wantZ - p.sz) * grip;
   } else if (onIce) {
@@ -2785,6 +2942,19 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
       }
     }
   }
+  // Soft chassis collision with the Cow-Piloted Stryker armored hull.
+  if (!flies(p.def) && m.stryker && m.stryker.active) {
+    const s = m.stryker;
+    const rad = tune.strykerRadius + 0.9;
+    const sx = nx - s.x;
+    const sz = nz - s.z;
+    const d2 = sx * sx + sz * sz;
+    if (d2 < rad * rad && d2 > 1e-4 && Math.abs(p.y - s.y) < 3.6) {
+      const d = Math.sqrt(d2);
+      nx = s.x + (sx / d) * rad;
+      nz = s.z + (sz / d) * rad;
+    }
+  }
   p.x = nx;
   p.z = nz;
 
@@ -2824,6 +2994,9 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
       } else if (p.def.special === "jetmissile") {
         // Jet Raven: hold Jump to lock on, let go to fire. A hit that stuns it doesn't let go for it.
         if (!stunned) stepJetLock(m, p, !!input.jump, clamp(input.climb ?? 0, -1, 1));
+      } else if (p.def.special === "groundmissile") {
+        // Apache Parrot: shoot explosive ground-attack missiles downward toward the ground ahead.
+        if (jumpEdge) fireGroundMissile(m, p, clamp(input.climb ?? 0, -1, 1));
       } else if (jumpEdge) {
         // Other flyers (Eagle, Bat) keep their bombs unchanged.
         dropBomb(m, p);
@@ -2834,6 +3007,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     if (act) {
       if (p.def.weapon === "net") stepNet(m, p, !stunned && !!input.fire, !stunned && input.throwPressed, stunned);
       else if (p.def.weapon === "minigun") stepMinigun(m, p, !stunned && (!!input.fire || input.throwPressed), clamp(input.climb ?? 0, -1, 1));
+      else if (p.def.weapon === "dualmg") stepDualMg(m, p, !stunned && (!!input.fire || input.throwPressed), clamp(input.climb ?? 0, -1, 1));
       else stepGun(m, p, !stunned && (!!input.fire || input.throwPressed));
     }
   } else {
@@ -2866,13 +3040,18 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     else if (p.def.weapon === "smg") startSmgBurst(m, p);
     else throwFire(m, p);
   }
-  // Character special ability (Grenade launcher / Lion Roar / Glide Fish Escort / Axolotl Healing Flag)
+  // Character special ability (Grenade launcher / Lion Roar / Glide Fish Escort / Axolotl Healing Flag / AA Turret / Flares & Chaff)
   if (!stunned && !p.diving && input.special && specialReady(p)) {
     if (p.def.ability === "grenade") fireGrenade(m, p, input.specialOne ? 1 : grenadesLeft(p));
     else if (p.def.ability === "roar") doLionRoar(m, p);
     else if (p.def.ability === "escort") doGlideEscort(m, p);
     else if (p.def.ability === "healflag") doHealFlag(m, p);
     else if (p.def.ability === "aaturret") turretButton(m, p);
+    else if (p.def.ability === "flares") deployFlares(m, p);
+  }
+  // Apache Parrot auto-countermeasure: automatically fires flares & chaff when a missile tries to lock on or chase it.
+  if (!stunned && p.def.ability === "flares" && p.specialCd <= 0 && p.flareT <= 0 && threatenedByMissile(m, p)) {
+    deployFlares(m, p);
   }
   if (!stunned && input.useItem && p.item) useItem(m, p);
   if (!stunned && input.plant && p.medic) plantRespawn(m, p);
@@ -2994,8 +3173,10 @@ function steerHeli(m: Match, p: Player, input: Input, mag: number, back: boolean
   const push = mag > 0.06 && !p.onSurface ? mag : 0;
   const boost = p.cpu ? Math.max(1, (p.skill ?? m.tierSkills[p.team][p.mind.tier]).pace) : 1;
   const top = speedFor(m, p) * boost;
-  const target = back ? -top * push * tune.heliBack * Math.max(0, facing) : top * push * Math.max(0.15, facing);
-  const rate = Math.abs(target) > Math.abs(p.speed) && Math.sign(target) !== -Math.sign(p.speed) ? tune.heliAccel : tune.heliBrake;
+  const agile = p.def.weapon === "dualmg" ? tune.apacheAgile : 1;
+  const backScale = p.def.weapon === "dualmg" ? tune.heliBack * 1.35 : tune.heliBack;
+  const target = back ? -top * push * backScale * Math.max(0, facing) : top * push * Math.max(0.25, facing);
+  const rate = (Math.abs(target) > Math.abs(p.speed) && Math.sign(target) !== -Math.sign(p.speed) ? tune.heliAccel : tune.heliBrake) * agile;
   p.speed += clamp(target - p.speed, -rate * STEP, rate * STEP);
 }
 
@@ -3004,9 +3185,10 @@ function fly(m: Match, p: Player, climb: number): void {
   const skimming = p.def.special === "glidedive" && p.glideDiveT > 0 && m.field.isWater(p.x, p.z) && !m.field.lava;
   const top = p.carrying >= 0 ? tune.flyCarryCeiling : tune.flyCeiling;
   const heli = isHeli(p.def);
+  const agile = heli && p.def.weapon === "dualmg" ? 1.35 : 1;
   const stuntClimb = !heli && (p.rollT > 0 || p.loopT > 0) ? 1.35 : 1;
-  if (climb > 0.05) p.alt += climb * (heli ? tune.heliRise : tune.climbRate * stuntClimb) * STEP;
-  else if (climb < -0.05) p.alt += climb * (heli ? tune.heliSink : tune.diveRate * stuntClimb) * STEP;
+  if (climb > 0.05) p.alt += climb * (heli ? tune.heliRise * agile : tune.climbRate * stuntClimb) * STEP;
+  else if (climb < -0.05) p.alt += climb * (heli ? tune.heliSink * agile : tune.diveRate * stuntClimb) * STEP;
   // A helicopter that has slowed down over dry ground can sink all the way and land; anything else stops at flyHeight.
   const landable = heli && !m.field.isWater(p.x, p.z) && (p.onSurface || Math.abs(p.speed) < tune.heliLandSpeed);
   p.alt = clamp(skimming ? tune.flyHeight : p.alt, landable ? 0 : tune.flyHeight, Math.max(tune.flyHeight, top));
@@ -3736,6 +3918,312 @@ function ravenAim(m: Match, p: Player, speed: number): [number, number, number] 
   return best;
 }
 
+/**
+ * The Apache Parrot's dual side-mounted wing machine guns: fires paired tracer rounds simultaneously from both
+ * left and right stub wings, converging onto enemies within dualMgCone (or raking the ground ahead).
+ */
+function stepDualMg(m: Match, p: Player, trigger: boolean, climb: number): void {
+  const wasLoading = p.bombCd > 0;
+  p.bombCd = Math.max(-60, p.bombCd - STEP);
+  if (wasLoading && p.bombCd <= 0 && p.rocketShots <= 0) {
+    p.rocketShots = tune.groundMissileShots;
+    m.events.push({ kind: "bombReady", player: p.id });
+  }
+  p.gunCd = Math.max(-STEP, p.gunCd - STEP);
+  if (p.overheat > 0) {
+    p.overheat = Math.max(0, p.overheat - STEP);
+    p.heat = p.overheat / tune.dualMgCool;
+    return;
+  }
+  if (!trigger || p.out > 0) {
+    p.heat = Math.max(0, p.heat - STEP / tune.dualMgCool);
+    return;
+  }
+  const fireMult = p.crownBuffT > 0 ? tune.crownFireMult : 1;
+  p.heat += (STEP / tune.dualMgHeat) * fireMult;
+  if (p.heat >= 1) {
+    p.heat = 1;
+    p.overheat = tune.dualMgCool;
+    m.events.push({ kind: "overheat", player: p.id });
+    return;
+  }
+  if (p.gunCd > 1e-9) return;
+  p.gunCd += (1 / tune.dualMgRate) * fireMult;
+  const fx = Math.sin(p.heading);
+  const fz = Math.cos(p.heading);
+  const speed = tune.dualMgSpeed;
+  const aim = dualMgAim(m, p, speed + Math.max(0, p.speed) * 0.5);
+  const y0 = p.y + 0.55;
+  for (const side of [-1, 1] as const) {
+    // Wing-mounted machine guns on both left and right stub wings.
+    const x0 = p.x + fx * 0.85 + fz * side * tune.dualMgOffset;
+    const z0 = p.z + fz * 0.85 - fx * side * tune.dualMgOffset;
+    let pitch: number;
+    let yaw = p.heading;
+    if (aim) {
+      const flat = Math.max(1, Math.hypot(aim[0] - x0, aim[2] - z0));
+      pitch = Math.atan2(aim[1] - y0, flat);
+      yaw += clamp(wrapAngle(Math.atan2(aim[0] - x0, aim[2] - z0) - p.heading), -0.22, 0.22);
+    } else if (climb < -0.05 || climb > 0.05) {
+      pitch = climb < 0 ? -0.16 + climb * 0.4 : 0.14 * climb;
+    } else {
+      const look = 15;
+      const ty = m.field.surfaceAt(p.x + fx * look, p.z + fz * look) + 0.9;
+      pitch = clamp(Math.atan2(ty - y0, look), -0.45, 0.05);
+    }
+    yaw += (m.rng() - 0.5) * 2 * tune.dualMgSpread;
+    pitch += (m.rng() - 0.5) * 2 * tune.dualMgSpread;
+    m.fires.push({
+      id: m.nextFireId++,
+      owner: p.id,
+      team: p.team,
+      x: x0,
+      y: y0,
+      z: z0,
+      vx: Math.sin(yaw) * Math.cos(pitch) * speed + p.sx * 0.5,
+      vy: Math.sin(pitch) * speed + p.vy * 0.35,
+      vz: Math.cos(yaw) * Math.cos(pitch) * speed + p.sz * 0.5,
+      skidding: false,
+      life: tune.dualMgLife,
+      bomb: false,
+      confetti: true,
+      style: "tracer",
+    });
+  }
+  m.events.push({ kind: "dualMg", x: p.x + fx * 0.9, y: y0, z: p.z + fz * 0.9, player: p.id });
+}
+
+/** Enemy chest (or hostile Stryker) within the Apache Parrot's dual MG cone, led by target motion. */
+function dualMgAim(m: Match, p: Player, speed: number): [number, number, number] | null {
+  const reach = speed * tune.dualMgLife;
+  let best: [number, number, number] | null = null;
+  let bestScore = Infinity;
+  m.spatial.forEachNear(m.players, p.x, p.z, reach + 2, (o) => {
+    if (o.team === p.team || o.out > 0 || o.diving) return;
+    const ox = o.x - p.x;
+    const oz = o.z - p.z;
+    const od = Math.hypot(ox, oz);
+    if (od > reach || od < 1 || o.y > p.y + 6) return;
+    const off = Math.abs(wrapAngle(Math.atan2(ox, oz) - p.heading));
+    if (off > tune.dualMgCone) return;
+    const score = off + od / reach;
+    if (score >= bestScore) return;
+    bestScore = score;
+    const t = od / speed;
+    best = [o.x + (o.sx + o.kx) * t, o.y + 0.9, o.z + (o.sz + o.kz) * t];
+  });
+  if (!best && m.stryker && m.stryker.active && m.stryker.team !== p.team) {
+    const s = m.stryker;
+    const od = Math.hypot(s.x - p.x, s.z - p.z);
+    if (od <= reach && od >= 1.5) {
+      const off = Math.abs(wrapAngle(Math.atan2(s.x - p.x, s.z - p.z) - p.heading));
+      if (off <= tune.dualMgCone) best = [s.x, s.y + 1.8, s.z];
+    }
+  }
+  return best;
+}
+
+/**
+ * The Apache Parrot's air-to-ground missile: launches from alternating under-wing rocket pods aimed downward at
+ * the ground (or a ground enemy / Stryker in front), detonating with splash damage slightly smaller than a bomb.
+ */
+function fireGroundMissile(m: Match, p: Player, climb: number): void {
+  if (p.bombCd > 0 || p.rocketShots <= 0) return;
+  const side = p.rocketShots % 2 === 0 ? 1 : -1;
+  p.rocketShots--;
+  p.bombCd = p.rocketShots > 0 ? tune.groundMissileGap : tune.groundMissileCooldown;
+  const fx = Math.sin(p.heading);
+  const fz = Math.cos(p.heading);
+  const x0 = p.x + fx * 0.9 + fz * side * 1.35;
+  const z0 = p.z + fz * 0.9 - fx * side * 1.35;
+  const y0 = Math.max(p.y + 0.3, m.field.surfaceAt(x0, z0) + 0.6);
+  const speed = tune.groundMissileSpeed;
+  // Look for a ground foe or hostile Stryker ahead to angle the ground rocket right onto their spot.
+  let tx = p.x + fx * clamp(12 + p.alt * 1.35, 10, 26);
+  let tz = p.z + fz * clamp(12 + p.alt * 1.35, 10, 26);
+  let ty = m.field.surfaceAt(tx, tz) + 0.2;
+  let bestScore = Infinity;
+  const reach = 38;
+  for (const o of queryPlayers(m, p.x, p.z, reach)) {
+    if (o.team === p.team || o.out > 0 || o.diving) continue;
+    const ox = o.x - p.x;
+    const oz = o.z - p.z;
+    const od = Math.hypot(ox, oz);
+    if (od < 3 || od > reach || o.y > p.y + 1.5) continue;
+    const off = Math.abs(wrapAngle(Math.atan2(ox, oz) - p.heading));
+    if (off > 0.42) continue;
+    const score = off * 1.6 + od / reach;
+    if (score < bestScore) {
+      bestScore = score;
+      const lead = (od / speed) * 0.7;
+      tx = o.x + (o.sx + o.kx) * lead;
+      tz = o.z + (o.sz + o.kz) * lead;
+      ty = Math.min(o.y + 0.5, m.field.surfaceAt(tx, tz) + 1.2);
+    }
+  }
+  if (bestScore === Infinity && m.stryker && m.stryker.active && m.stryker.team !== p.team) {
+    const s = m.stryker;
+    const od = Math.hypot(s.x - p.x, s.z - p.z);
+    if (od >= 3 && od <= reach && Math.abs(wrapAngle(Math.atan2(s.x - p.x, s.z - p.z) - p.heading)) <= 0.42) {
+      tx = s.x;
+      ty = s.y + 1.2;
+      tz = s.z;
+      bestScore = 0;
+    }
+  }
+  let dx = tx - x0;
+  let dy = ty - y0;
+  let dz = tz - z0;
+  if (bestScore === Infinity && climb < -0.1) dy -= Math.abs(climb) * 3.5;
+  const d = Math.hypot(dx, dy, dz) || 1;
+  dx /= d;
+  dy /= d;
+  dz /= d;
+  // Ensure the ground missile always pitches at least slightly downward toward the terrain.
+  if (dy > -0.1) {
+    dy = -0.18;
+    const n = Math.hypot(dx, dy, dz) || 1;
+    dx /= n;
+    dy /= n;
+    dz /= n;
+  }
+  m.fires.push({
+    id: m.nextFireId++,
+    owner: p.id,
+    team: p.team,
+    x: x0,
+    y: y0,
+    z: z0,
+    vx: dx * speed,
+    vy: dy * speed,
+    vz: dz * speed,
+    skidding: false,
+    life: tune.groundMissileLife,
+    bomb: false,
+    confetti: false,
+    homing: -2,
+    style: "groundmissile",
+  });
+  m.events.push({ kind: "groundMissile", x: x0, y: y0, z: z0, player: p.id });
+}
+
+/** Step an Apache Parrot ground-attack missile: flies fast toward the ground and bursts with splash smaller than a bomb. */
+function stepGroundMissile(m: Match, f: Firecracker): boolean {
+  f.vy -= tune.gravity * 0.22 * STEP;
+  f.x += f.vx * STEP;
+  f.y += f.vy * STEP;
+  f.z += f.vz * STEP;
+  if (!inWorld(f.x, f.z)) {
+    m.events.push({ kind: "fizzle", x: f.x, y: f.y, z: f.z });
+    return false;
+  }
+  const surf = surfaceHeight(f.x, f.z);
+  if (f.y <= surf + 0.2) {
+    groundMissileBlast(m, f, f.x, surf, f.z);
+    return false;
+  }
+  if (hitBuilding(m, f.x, f.z, f.y, 0) || f.life <= 0) {
+    groundMissileBlast(m, f, f.x, Math.max(surf, f.y), f.z);
+    return false;
+  }
+  if (m.stryker && m.stryker.active && m.stryker.team !== f.team) {
+    const sdx = m.stryker.x - f.x;
+    const sdz = m.stryker.z - f.z;
+    const r = tune.strykerRadius + 0.6;
+    if (sdx * sdx + sdz * sdz < r * r && f.y >= m.stryker.y - 0.5 && f.y <= m.stryker.y + 4.3) {
+      groundMissileBlast(m, f, f.x, f.y, f.z);
+      return false;
+    }
+  }
+  for (const o of queryPlayers(m, f.x, f.z, 2.5)) {
+    if (o.team === f.team || o.out > 0 || o.diving) continue;
+    const dx = o.x - f.x;
+    const dy = o.y + 0.8 - f.y;
+    const dz = o.z - f.z;
+    if (dx * dx + dy * dy + dz * dz < 1.6 * 1.6) {
+      groundMissileBlast(m, f, f.x, f.y, f.z);
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Apache Parrot ground missile splash detonation: slightly smaller blast radius than a flyer bomb. */
+function groundMissileBlast(m: Match, f: Firecracker, x: number, y: number, z: number): void {
+  m.events.push({ kind: "boom", x, y, z, player: f.owner, small: true });
+  const r = tune.groundMissileRadius;
+  const r2 = r * r;
+  const core2 = tune.groundMissileCore * tune.groundMissileCore;
+  for (const p of queryPlayers(m, x, z, r + 2)) {
+    if (p.team === f.team || p.out > 0 || p.stun > 0 || p.diving) continue;
+    const dx = p.x - x;
+    const dz = p.z - z;
+    const d2 = dx * dx + dz * dz;
+    if (d2 < r2 && Math.abs(p.y + 0.6 - y) < 3.4) {
+      const core = d2 < core2;
+      pop(m, p, f.owner, dx || 1, dz, core ? 1.5 : 1, core ? tune.groundMissileCoreDamage : tune.groundMissileDamage);
+    }
+  }
+  hitMiniFish(m, x, y + 1, z, f.team, r, tune.groundMissileDamage);
+  hitHealFlag(m, x, z, f.team, r);
+  damageBuildingsAt(m, x, z, r + 1.5, 2);
+  damageTowersAt(m, x, z, r + 0.8, f.team, 2);
+  damageStrykerAt(m, x, z, r + 0.8, f.team, 2.2, f.owner);
+}
+
+/** True when a hostile homing missile is chasing `p` or an enemy launcher/Stryker is actively locking onto `p`. */
+function threatenedByMissile(m: Match, p: Player): boolean {
+  for (const f of m.fires) {
+    if (f.team === p.team || f.homing !== p.id) continue;
+    if (Math.hypot(f.x - p.x, f.z - p.z) < 48) return true;
+  }
+  for (const o of m.players) {
+    if (o.team === p.team || o.out > 0) continue;
+    if (o.lockTarget === p.id && o.lockT >= 0.25) return true;
+  }
+  if (m.stryker && m.stryker.active && m.stryker.team !== p.team && m.stryker.phase !== "flipping") {
+    const idx = m.stryker.lockIds.indexOf(p.id);
+    if (idx >= 0 && (m.stryker.lockTs[idx] ?? 0) >= 0.35) return true;
+  }
+  return false;
+}
+
+/**
+ * Apache Parrot Flares & Chaff countermeasures: dumps burning magnesium flares and shimmering chaff ribbons,
+ * immediately breaking all incoming missile locks/chasers and blocking new locks for tune.flareTime seconds.
+ */
+function deployFlares(m: Match, p: Player): void {
+  p.flareT = tune.flareTime;
+  p.specialCd = tune.flareCooldown;
+  // Shake off every hostile homing missile / net currently chasing this helicopter and decoy it off-axis.
+  for (const f of m.fires) {
+    if (f.team === p.team || f.homing !== p.id) continue;
+    f.dodged = p.id;
+    f.homing = -2;
+    const speed = Math.hypot(f.vx, f.vz) || 1;
+    const ang = Math.atan2(f.vx, f.vz) + (m.rng() < 0.5 ? 0.45 : -0.45);
+    f.vx = Math.sin(ang) * speed;
+    f.vz = Math.cos(ang) * speed;
+    f.vy = Math.min(f.vy, -3);
+  }
+  // Break active locks held by enemy Ravens, Tank Turtle AA turrets, or Heli Axolotls.
+  for (const o of m.players) {
+    if (o.team !== p.team && o.lockTarget === p.id) {
+      o.lockTarget = -1;
+      o.lockT = 0;
+    }
+  }
+  // Strip lock from hostile Cow-Piloted Stryker scanner too.
+  if (m.stryker && m.stryker.active && m.stryker.team !== p.team) {
+    const idx = m.stryker.lockIds.indexOf(p.id);
+    if (idx >= 0) {
+      m.stryker.lockIds.splice(idx, 1);
+      m.stryker.lockTs.splice(idx, 1);
+    }
+  }
+  m.events.push({ kind: "flares", x: p.x, y: p.y + 0.5, z: p.z, player: p.id });
+}
+
 /** Is `o` inside a smoke screen (see tune.smokeTime)? Nothing can lock on to it there. */
 export function inSmoke(m: Match, o: { x: number; z: number }): boolean {
   const s = m.smokes;
@@ -4140,11 +4628,11 @@ function fireTurretMissile(m: Match, p: Player, t: Player, fan = 0, inSalvo = fa
 }
 
 /**
- * Mid barrel roll or loop, a flyer shakes off missiles: one chasing it loses it for good and flies on (a paper
- * missile goes after someone else), and no lock can be taken or kept on it meanwhile.
+ * Mid barrel roll, loop, or flares & chaff, a flyer shakes off missiles: one chasing it loses it for good and flies
+ * on (a paper missile goes after someone else), and no lock can be taken or kept on it meanwhile.
  */
 export function evading(p: Player): boolean {
-  return p.rollT > 0 || p.loopT > 0;
+  return p.rollT > 0 || p.loopT > 0 || p.flareT > 0;
 }
 
 /** Can the Jet Raven `p` keep (or take) a lock on `o`, within `cone` radians of its nose? */
@@ -4258,7 +4746,7 @@ function stepJetMissile(m: Match, f: Firecracker): boolean {
     const uz = f.vz / speed;
     const cos = clamp((ux * dx + uy * dy + uz * dz) / d, -1, 1);
     const ang = Math.acos(cos);
-    const turn = tune.jetMissileTurn * STEP;
+    const turn = (f.owner === -1 ? tune.strykerMissileTurn : tune.jetMissileTurn) * STEP;
     if (ang <= turn) {
       f.vx = (dx / d) * speed;
       f.vy = (dy / d) * speed;
@@ -4293,6 +4781,15 @@ function stepJetMissile(m: Match, f: Firecracker): boolean {
     jetBlast(m, f, f.x, f.y, f.z);
     return false;
   }
+  if (m.stryker && m.stryker.active && m.stryker.team !== f.team) {
+    const sdx = m.stryker.x - f.x;
+    const sdz = m.stryker.z - f.z;
+    const r = tune.strykerRadius + 0.6;
+    if (sdx * sdx + sdz * sdz < r * r && f.y >= m.stryker.y - 0.5 && f.y <= m.stryker.y + 4.3) {
+      jetBlast(m, f, f.x, f.y, f.z);
+      return false;
+    }
+  }
   for (const o of queryPlayers(m, f.x, f.z, 3)) {
     if (o.team === f.team || o.out > 0 || o.diving) continue;
     const dx = o.x - f.x;
@@ -4321,6 +4818,7 @@ function jetBlast(m: Match, f: Firecracker, x: number, y: number, z: number): vo
   hitHealFlag(m, x, z, f.team, r);
   damageBuildingsAt(m, x, z, r + 1, 3);
   damageTowersAt(m, x, z, r, f.team, 2);
+  damageStrykerAt(m, x, z, r, f.team, 2, f.owner);
 }
 
 /** Lava stings: one hit, and a hop back toward the nearest dry ground. */
@@ -4504,6 +5002,7 @@ function doMammothBash(m: Match, p: Player): void {
   hitHealFlag(m, bx, bz, p.team, tune.bashRange);
   damageBuildingsAt(m, bx, bz, tune.bashRange + 1, 2);
   damageTowersAt(m, bx, bz, tune.bashRange, p.team, 2);
+  damageStrykerAt(m, bx, bz, tune.bashRange, p.team, tune.bashDamage, p.id);
 }
 
 /** Where the Mammoth's grenade launcher would drop a grenade now: on the nearest rival ahead in range, else out front. */
@@ -4655,7 +5154,7 @@ function doLionShotgun(m: Match, p: Player): void {
     const dx = o.x - p.x;
     const dz = o.z - p.z;
     const d = Math.hypot(dx, dz);
-    if (d > tune.shotgunFar || Math.abs(o.y - p.y) > 3.2) continue;
+    if (d > tune.shotgunFar || Math.abs(o.y - p.y) > 4.2 + d * 0.16) continue;
     const dot = d > 0.01 ? (dx * fx + dz * fz) / d : 1;
     if (dot < 0.78) continue;
     const dmg = d <= tune.shotgunClose ? 1.5 : d <= tune.shotgunMid ? 1.0 : 0.5;
@@ -4666,6 +5165,7 @@ function doLionShotgun(m: Match, p: Player): void {
   hitHealFlag(m, p.x + fx * 8, p.z + fz * 8, p.team, 9);
   damageBuildingsAt(m, p.x + fx * 8, p.z + fz * 8, 9, 1);
   damageTowersAt(m, p.x + fx * 8, p.z + fz * 8, 9, p.team, 1);
+  damageStrykerAt(m, p.x + fx * 8, p.z + fz * 8, 9, p.team, 1.5, p.id);
 }
 
 /** Lion Roar (v1.0): 30s cd, stuns nearby enemies for 3s, buffs teammates + Lion with 1.5x attack for 2s; never stuns teammates. */
@@ -4709,20 +5209,32 @@ function stepSmgBurst(m: Match, p: Player): void {
 }
 
 function fireSmgRound(m: Match, p: Player, spread: number): void {
-  const a = aimHeading(m, p) + spread;
+  const aim = aimTarget(m, p);
+  const a = (p.aimAssist && aim ? aim.heading : p.heading) + spread;
   const fx = Math.sin(a);
   const fz = Math.cos(a);
   const speed = tune.smgSpeed + Math.max(0, p.speed) * 0.35;
+  const x0 = p.x + fx * 1.4;
+  const y0 = p.y + 1.0;
+  const z0 = p.z + fz * 1.4;
+  let pitch: number;
+  if (aim) {
+    const flat = Math.max(1, Math.hypot(aim.target.x - x0, aim.target.z - z0));
+    pitch = clamp(Math.atan2(aim.target.y + 0.8 - y0, flat), -0.4, 0.45);
+  } else {
+    const ty = m.field.surfaceAt(p.x + fx * 12, p.z + fz * 12) + 0.9;
+    pitch = clamp(Math.atan2(ty - y0, 12), -0.35, 0.25);
+  }
   const shot: Firecracker = {
     id: m.nextFireId++,
     owner: p.id,
     team: p.team,
-    x: p.x + fx * 1.4,
-    y: p.y + 1.0,
-    z: p.z + fz * 1.4,
-    vx: fx * speed,
-    vy: 0,
-    vz: fz * speed,
+    x: x0,
+    y: y0,
+    z: z0,
+    vx: fx * Math.cos(pitch) * speed,
+    vy: Math.sin(pitch) * speed,
+    vz: fz * Math.cos(pitch) * speed,
     skidding: false,
     life: 0.56,
     bomb: false,
@@ -4776,19 +5288,40 @@ function aimHeading(m: Match, p: Player): number {
 function launch(m: Match, p: Player, offset: number, homing = -1): void {
   const d = p.def;
   const missile = homing !== -1;
-  const base = missile ? p.heading : aimHeading(m, p);
+  const aim = !missile ? aimTarget(m, p) : null;
+  const base = missile ? p.heading : (p.aimAssist && aim ? aim.heading : p.heading);
   const fx = Math.sin(base + offset);
   const fz = Math.cos(base + offset);
   const speed = missile ? tune.missileSpeed : tune.throwSpeed * d.shotSpeed + Math.max(0, p.speed) * 0.6;
+  const x0 = p.x + fx * 1.4;
+  const y0 = p.y + 1.2;
+  const z0 = p.z + fz * 1.4;
+  let vy = missile ? 0 : tune.throwLift * d.shotLift;
+  if (!missile) {
+    if (aim) {
+      const dist = Math.hypot(aim.target.x - x0, aim.target.z - z0);
+      if (dist > 1.5 && dist < tune.aimRange) {
+        const tf = dist / Math.max(1, speed);
+        const exactVy = (aim.target.y + 0.75 - y0 + 0.5 * tune.gravity * tf * tf) / tf;
+        vy = clamp(exactVy, 0.5, tune.throwLift * d.shotLift + 5.5);
+      }
+    } else {
+      const look = 11;
+      const ty = m.field.surfaceAt(x0 + fx * look, z0 + fz * look) + 0.75;
+      const tf = look / Math.max(1, speed);
+      const slopeVy = (ty - y0 + 0.5 * tune.gravity * tf * tf) / tf;
+      vy = clamp(slopeVy, 1.5, tune.throwLift * d.shotLift + 3.0);
+    }
+  }
   const fire: Firecracker = {
     id: m.nextFireId++,
     owner: p.id,
     team: p.team,
-    x: p.x + fx * 1.4,
-    y: p.y + 1.2,
-    z: p.z + fz * 1.4,
+    x: x0,
+    y: y0,
+    z: z0,
     vx: fx * speed,
-    vy: missile ? 0 : tune.throwLift * d.shotLift,
+    vy,
     vz: fz * speed,
     skidding: false,
     life: missile ? 4 : tune.fireLife,
@@ -4807,6 +5340,10 @@ function stepFires(m: Match): void {
       if (stepJetMissile(m, f)) keep.push(f);
       continue;
     }
+    if (f.style === "groundmissile") {
+      if (stepGroundMissile(m, f)) keep.push(f);
+      continue;
+    }
     if (f.style === "net") {
       if (stepNetProjectile(m, f)) keep.push(f);
       continue;
@@ -4817,11 +5354,12 @@ function stepFires(m: Match): void {
     }
     f.x += f.vx * STEP;
     f.z += f.vz * STEP;
-    // Into a rival's blade wall: it stops there, and the wall takes the hit.
-    if (walls.length && !f.bomb && f.damage !== 0) {
+    // Into a rival's blade wall: it stops there, and the wall takes the hit (grenades handle their own blast below).
+    if (walls.length && !f.bomb && f.style !== "grenade" && f.damage !== 0) {
       const hit = wallAcross(f.team === 0 ? 1 : 0, f.x - f.vx * STEP, f.y, f.z - f.vz * STEP, f.x, f.y, f.z);
       if (hit) {
-        wallTakes(m, hit.w, f.damage ?? 1, f.x - f.vx * STEP * (1 - hit.t), f.y, f.z - f.vz * STEP * (1 - hit.t));
+        const wallDmg = f.damage ?? (f.confetti ? 1 / tune.confettiStings : 1);
+        wallTakes(m, hit.w, wallDmg, f.x - f.vx * STEP * (1 - hit.t), f.y, f.z - f.vz * STEP * (1 - hit.t));
         continue;
       }
     }
@@ -4898,10 +5436,11 @@ function stepFires(m: Match): void {
       f.vx *= k;
       f.vz *= k;
     }
-    // Check building, rocket tower, healing flag, & orbiting mini-fish impact first
+    // Check building, rocket tower, healing flag, Stryker hull, & orbiting mini-fish impact first
     if (
       hitBuilding(m, f.x, f.z, f.y, missile ? 2 : 1) ||
       hitTower(m, f.x, f.z, f.team, 1) ||
+      hitStryker(m, f.x, f.z, f.y, f.team, f.damage ?? (missile ? 2 : 1), f.owner) ||
       hitHealFlag(m, f.x, f.z, f.team, tune.hitRadius) ||
       hitMiniFish(m, f.x, f.y, f.z, f.team, tune.hitRadius + 0.6, f.damage ?? 1)
     ) {
@@ -5034,6 +5573,7 @@ function explode(m: Match, f: Firecracker, surf: number): void {
     hitHealFlag(m, f.x, f.z, f.team, r);
     damageBuildingsAt(m, f.x, f.z, r + 1.5, 2);
     damageTowersAt(m, f.x, f.z, r + 0.5, f.team, 2);
+    damageStrykerAt(m, f.x, f.z, r + 0.5, f.team, tune.grenadeCoreDamage, f.owner);
     return;
   }
   m.events.push({ kind: "boom", x: f.x, y: surf, z: f.z, player: f.owner });
@@ -5049,6 +5589,7 @@ function explode(m: Match, f: Firecracker, surf: number): void {
   hitHealFlag(m, f.x, f.z, f.team, tune.bombRadius);
   damageBuildingsAt(m, f.x, f.z, tune.bombRadius + 2, 3);
   damageTowersAt(m, f.x, f.z, tune.bombRadius + 1, f.team, 2);
+  damageStrykerAt(m, f.x, f.z, tune.bombRadius + 1, f.team, 2.5, f.owner);
 }
 
 /** Locked-on confetti or capture net bends toward its target's chest, enough to follow a dodge or slope but not turn round. */
@@ -5175,6 +5716,7 @@ function stingAny(m: Match, f: Firecracker): boolean {
   if (
     hitBuilding(m, f.x, f.z, f.y, 0.5) ||
     hitTower(m, f.x, f.z, f.team, 0.5) ||
+    hitStryker(m, f.x, f.z, f.y, f.team, f.damage && f.damage > 0 ? f.damage : 0.35, f.owner) ||
     hitHealFlag(m, f.x, f.z, f.team, tune.confettiReach) ||
     hitMiniFish(m, f.x, f.y, f.z, f.team, tune.confettiReach + 0.5, f.damage ?? 0.5)
   ) {
@@ -5182,7 +5724,10 @@ function stingAny(m: Match, f: Firecracker): boolean {
   }
   const nearby = queryPlayers(m, f.x, f.z, tune.confettiReach + 1.5);
   const heavy = f.style === "heavy";
-  const reach = heavy ? tune.closeGunHit : tune.confettiReach;
+  const dualMg = f.style === "tracer" && f.damage !== undefined && f.damage > 0;
+  const smg = f.style === "smg";
+  const rapid = heavy || dualMg || smg;
+  const reach = heavy ? tune.closeGunHit : dualMg ? 1.15 : tune.confettiReach;
   for (const p of nearby) {
     if (p.team === f.team || p.out > 0 || p.diving || p.rollT > 0) continue;
     const dx = p.x - f.x;
@@ -5190,9 +5735,9 @@ function stingAny(m: Match, f: Firecracker): boolean {
     if (dx * dx + dz * dz > reach * reach || f.y < p.y - (heavy ? 0.4 : 1) || f.y > p.y + (heavy ? 2 : 2.4)) continue;
     if (p.stun > 0 || protectedFrom(p)) return true;
     if (f.damage !== undefined && f.damage > 0) {
-      // Wolf SMG burst round (and the Tank Turtle's sniper and close-in gun rounds): direct damage per hit. The
-      // close-in gun's rounds come too fast to make each one a flinch.
-      pop(m, p, f.owner, f.vx, f.vz, heavy ? 0.35 : 0.7, f.damage, !heavy);
+      // Wolf SMG burst rounds, Apache Parrot dual wing MGs, and Tank Turtle sniper/close-in gun rounds: direct damage.
+      // Rapid multi-round streams don't flinch each round so follow-up shots aren't swallowed by flinch immunity.
+      pop(m, p, f.owner, f.vx, f.vz, smg ? 0.45 : rapid ? 0.35 : 0.7, f.damage, !rapid);
       return true;
     }
     p.stings++;
@@ -5550,8 +6095,7 @@ function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number, power 
       by,
       hp: p.hp,
       dmg,
-      fromX: owner?.x,
-      fromZ: owner?.z,
+      ...(owner ? { fromX: owner.x, fromZ: owner.z } : {}),
     });
     return true;
   }
@@ -5765,7 +6309,24 @@ function respawn(m: Match, p: Player): void {
   p.speed = 0;
   p.alt = tune.flyHeight;
   p.swoopT = 0;
-  p.rollT = p.loopT = 0;
+  p.rollT = p.loopT = p.flareT = 0;
+  p.heat = p.overheat = p.gunCd = 0;
+  p.stings = 0;
+  p.stingT = 0;
+  p.smgBurst = 0;
+  p.smgTick = 0;
+  p.glideDiveT = 0;
+  p.bashT = 0;
+  p.smokeT = 0;
+  p.healTarget = -1;
+  p.healTick = 0;
+  p.hopWindowT = 0;
+  p.hopChain = 0;
+  p.hopBoostT = 0;
+  if (p.def.special === "groundmissile") {
+    p.rocketShots = tune.groundMissileShots;
+    p.bombCd = 0;
+  }
   p.boostFuel = tune.boostTime;
   p.boostOn = p.boostDry = false;
   p.bladeHp = tune.bladeHp;
@@ -6269,6 +6830,15 @@ function stepConquest(m: Match): void {
         else c1++;
       }
     }
+    // An active Cow-Piloted Stryker counts as 2 units inside a Conquest capture ring!
+    if (m.stryker && m.stryker.active && m.stryker.phase !== "flipping") {
+      const sdx = m.stryker.x - cf.x;
+      const sdz = m.stryker.z - cf.z;
+      if (sdx * sdx + sdz * sdz <= capR2) {
+        if (m.stryker.team === 0) c0 += 2;
+        else c1 += 2;
+      }
+    }
     cf.capCount = [c0, c1];
     cf.contested = c0 > 0 && c1 > 0;
     const diff = c0 - c1;
@@ -6509,6 +7079,501 @@ function stepHorde(m: Match): void {
   }
 }
 
+/** Find a clean dry spawn spot for the Cow-Piloted Stryker near a reference point. */
+function strykerSpawnSpot(m: Match, team: Team, custom?: [number, number]): [number, number] {
+  if (custom) return custom;
+  if (m.mode === "horde") {
+    const flag = m.flags[0];
+    const cx = flag && flag.state === "home" ? flag.x : m.bases[0].x;
+    const cz = flag && flag.state === "home" ? flag.z : m.bases[0].z;
+    return hordeRingSpot(m, cx, cz);
+  }
+  const base = m.bases[team] ?? m.bases[0];
+  const dirZ = team === 0 ? -1 : 1;
+  for (let dist = 12; dist <= 34; dist += 4) {
+    for (const offX of [0, 8, -8, 16, -16]) {
+      const tx = clamp(base.x + offX, 8 - WORLD_HALF_X, WORLD_HALF_X - 8);
+      const tz = clamp(base.z + dirZ * dist, 8 - WORLD_HALF_Z, WORLD_HALF_Z - 8);
+      if (!m.field.isWater(tx, tz)) return [tx, tz];
+    }
+  }
+  return [clamp(base.x, 8 - WORLD_HALF_X, WORLD_HALF_X - 8), clamp(base.z + dirZ * 12, 8 - WORLD_HALF_Z, WORLD_HALF_Z - 8)];
+}
+
+/** Spawn the Cow-Piloted Stryker Juggernaut Boss for `team`. */
+export function spawnStryker(m: Match, team: Team, customSpot?: [number, number]): StrykerState {
+  const [sx, sz] = strykerSpawnSpot(m, team, customSpot);
+  const sy = m.field.surfaceAt(sx, sz);
+  const heading = Math.atan2(-sx, -sz);
+  const st: StrykerState = {
+    active: true,
+    team,
+    flips: 0,
+    x: sx,
+    y: sy,
+    z: sz,
+    heading,
+    speed: 0,
+    hp: tune.strykerMaxHp,
+    maxHp: tune.strykerMaxHp,
+    phase: "moving",
+    phaseT: 0,
+    outriggerK: 0,
+    launcherK: 0,
+    scanYaw: heading,
+    mgYaw: heading,
+    mgPitch: 0,
+    mgCd: 0.25,
+    salvoCd: 0,
+    lockIds: [],
+    lockTs: [],
+    fireQueue: [],
+    fireGapT: 0,
+    goalFlag: -1,
+    hitT: 0,
+    noEnemyT: 0,
+    stuckT: 0,
+    lastX: sx,
+    lastZ: sz,
+  };
+  m.stryker = st;
+  m.events.push({ kind: "strykerSpawn", x: sx, y: sy + 2, z: sz, team });
+  return st;
+}
+
+/** Pick the next objective point for the Stryker to roll toward (pushing enemy Conquest flags or Horde objective). */
+function strykerGoal(m: Match, s: StrykerState): [number, number, number] {
+  if (m.mode === "conquest" && m.controlFlags.length > 0) {
+    let bestCf: ControlFlag | undefined;
+    let bestScore = Infinity;
+    for (const cf of m.controlFlags) {
+      if (cf.owner === s.team && !cf.contested) continue;
+      const d = Math.hypot(cf.x - s.x, cf.z - s.z);
+      // Prefer contested or enemy-owned flags, then nearest neutral flag.
+      const weight = cf.contested ? 0.72 : cf.owner !== -1 ? 0.85 : 1.0;
+      const score = d * weight;
+      if (score < bestScore) {
+        bestScore = score;
+        bestCf = cf;
+      }
+    }
+    if (!bestCf) {
+      // All flags owned: patrol center flag or push toward enemy home flag.
+      bestCf = m.controlFlags[s.team === 0 ? 2 : 0] ?? m.controlFlags[1] ?? m.controlFlags[0];
+    }
+    return [bestCf.x, bestCf.z, bestCf.id];
+  }
+  // Horde or other modes: Team 1 pushes defended flag, Team 0 hunts nearest enemy / guards flag.
+  if (s.team === 1 && m.flags.length > 0) {
+    const fl = m.flags[0];
+    return [fl.x, fl.z, -1];
+  }
+  let nearFoe: Player | undefined;
+  let nearD = Infinity;
+  for (const p of m.players) {
+    if (p.team === s.team || p.out > 0 || p.diving) continue;
+    const d = Math.hypot(p.x - s.x, p.z - s.z);
+    if (d < nearD) {
+      nearD = d;
+      nearFoe = p;
+    }
+  }
+  if (nearFoe) return [nearFoe.x, nearFoe.z, -1];
+  const center = m.bases[0];
+  return [center ? center.x : 0, center ? center.z : 0, -1];
+}
+
+/** Apply damage to the Stryker; defeating all 50 hearts flips it to the opposing team to escort them! */
+function applyStrykerDamage(m: Match, s: StrykerState, dmg: number, byPlayer: number): void {
+  if (!s.active || s.phase === "flipping" || dmg <= 0) return;
+  s.hp = Math.max(0, Math.round((s.hp - dmg) * 10) / 10);
+  s.hitT = 0.16;
+  m.events.push({ kind: "strykerHit", x: s.x, y: s.y + 2.1, z: s.z, hp: s.hp, dmg, by: byPlayer });
+  if (s.hp <= 0) {
+    const newTeam: Team = s.team === 0 ? 1 : 0;
+    s.team = newTeam;
+    s.flips++;
+    s.hp = s.maxHp;
+    s.phase = "flipping";
+    s.phaseT = 0;
+    s.speed = 0;
+    s.lockIds.length = 0;
+    s.lockTs.length = 0;
+    s.fireQueue.length = 0;
+    s.fireGapT = 0;
+    s.salvoCd = 1.5;
+    s.noEnemyT = 0;
+    const killer = byPlayer >= 0 ? m.players[byPlayer] : undefined;
+    if (killer && killer.team === newTeam) {
+      killer.score += 50;
+      bumpCombo(killer);
+    }
+    m.spatial.forEachNear(m.players, s.x, s.z, 26, (ally) => {
+      if (ally.team === newTeam && ally.out <= 0 && ally.id !== byPlayer) {
+        ally.score += 15;
+      }
+    });
+    m.events.push({ kind: "strykerFlip", x: s.x, y: s.y + 2.2, z: s.z, team: newTeam, by: byPlayer, flips: s.flips });
+  }
+}
+
+export function hitStryker(m: Match, x: number, z: number, y: number, byTeam: Team, dmg: number, byPlayer = -1): boolean {
+  const s = m.stryker;
+  if (!s || !s.active || s.team === byTeam) return false;
+  const r = tune.strykerRadius + 0.65;
+  const dx = x - s.x;
+  const dz = z - s.z;
+  if (dx * dx + dz * dz > r * r || y < s.y - 0.6 || y > s.y + 4.3) return false;
+  applyStrykerDamage(m, s, dmg, byPlayer);
+  return true;
+}
+
+export function damageStrykerAt(m: Match, x: number, z: number, r: number, byTeam: Team | -1, dmg: number, byPlayer = -1): void {
+  const s = m.stryker;
+  if (!s || !s.active || (byTeam !== -1 && s.team === byTeam)) return;
+  const reach = r + tune.strykerRadius;
+  const dx = x - s.x;
+  const dz = z - s.z;
+  if (dx * dx + dz * dz <= reach * reach) {
+    applyStrykerDamage(m, s, dmg, byPlayer);
+  }
+}
+
+/** Check if a player is a valid target for the Stryker's lock-on scanner. */
+function strykerCanSee(m: Match, s: StrykerState, p: Player | undefined, range: number): p is Player {
+  if (!p || p.team === s.team || p.out > 0 || p.diving || inSmoke(m, p)) return false;
+  const dx = p.x - s.x;
+  const dz = p.z - s.z;
+  return dx * dx + dz * dz <= range * range;
+}
+
+/** Fire one tracking homing missile from the Stryker's elevated dorsal launcher pod. */
+function fireStrykerMissile(m: Match, s: StrykerState, targetId: number, tubeIdx: number): void {
+  const t = m.players[targetId];
+  const validTarget = strykerCanSee(m, s, t, tune.strykerKeepRange + 14) && !evading(t) ? t : undefined;
+  const yaw = validTarget ? Math.atan2(validTarget.x - s.x, validTarget.z - s.z) : s.scanYaw;
+  const side = (tubeIdx - 1) * 0.65;
+  const sx = s.x + Math.cos(yaw) * side + Math.sin(yaw) * 0.35;
+  const sz = s.z - Math.sin(yaw) * side + Math.cos(yaw) * 0.35;
+  const sy = s.y + 3.15;
+  const sp = tune.strykerMissileSpeed;
+  // Launch upward-and-toward target so the salvo arcs cleanly out of the roof pod before diving onto locked foes.
+  const vx = Math.sin(yaw) * sp * 0.78;
+  const vy = sp * 0.62;
+  const vz = Math.cos(yaw) * sp * 0.78;
+  m.fires.push({
+    id: m.nextFireId++,
+    owner: -1,
+    team: s.team,
+    x: sx,
+    y: sy,
+    z: sz,
+    vx,
+    vy,
+    vz,
+    skidding: false,
+    life: tune.strykerMissileLife,
+    bomb: false,
+    confetti: false,
+    homing: validTarget ? validTarget.id : -2,
+    style: "jetmissile",
+    salvo: true,
+  });
+}
+
+/** Step the Cow-Piloted Stryker Juggernaut Boss: spawn trigger, movement, siege deploy, 5s 3-target lock, tracking missiles, & close MG. */
+function stepStryker(m: Match): void {
+  // Spawn trigger: Conquest winning team gets the Juggernaut once they take a clear lead.
+  if (!m.stryker) {
+    if (m.mode === "conquest") {
+      const lead = m.points[0] - m.points[1];
+      const absLead = Math.abs(lead);
+      const leader: Team | -1 = lead > 0 ? 0 : lead < 0 ? 1 : -1;
+      if (m.time >= 20 && leader !== -1 && (absLead >= 12 || m.points[leader] >= 45)) {
+        spawnStryker(m, leader);
+      }
+    } else if (m.mode === "horde" && m.horde && m.horde.breakT <= 0) {
+      const bossWave = m.horde.maxWaves < 3 ? m.horde.maxWaves : 3;
+      if (m.horde.wave >= bossWave) {
+        spawnStryker(m, 1);
+      }
+    }
+    return;
+  }
+
+  const s = m.stryker;
+  if (!s.active) return;
+
+  if (s.hitT > 0) s.hitT = Math.max(0, s.hitT - STEP);
+  if (s.mgCd > 0) s.mgCd = Math.max(0, s.mgCd - STEP);
+  if (s.salvoCd > 0) s.salvoCd = Math.max(0, s.salvoCd - STEP);
+  s.phaseT += STEP;
+
+  // Rebooting after being defeated & flipped to the opposing team.
+  if (s.phase === "flipping") {
+    s.speed = 0;
+    s.launcherK = Math.max(0, s.launcherK - STEP * 2.2);
+    s.outriggerK = Math.max(0, s.outriggerK - STEP * 2.2);
+    if (s.phaseT >= tune.strykerFlipTime) {
+      s.phase = "moving";
+      s.phaseT = 0;
+      s.outriggerK = 0;
+      s.launcherK = 0;
+    }
+    return;
+  }
+
+  // Close-range coaxial machine gun: fires rapid 0.5-heart bursts at the closest enemy within 20m (even while rolling or deployed).
+  const mgNear = queryPlayers(m, s.x, s.z, tune.strykerMgRange + 2);
+  let mgTarget: Player | undefined;
+  let mgBestD = tune.strykerMgRange;
+  for (const o of mgNear) {
+    if (!strykerCanSee(m, s, o, mgBestD)) continue;
+    if (Math.abs(o.y - s.y) > 12) continue;
+    const d = Math.hypot(o.x - s.x, o.z - s.z);
+    if (d < mgBestD) {
+      mgBestD = d;
+      mgTarget = o;
+    }
+  }
+  if (mgTarget) {
+    const mdx = mgTarget.x - s.x;
+    const mdz = mgTarget.z - s.z;
+    const horiz = Math.hypot(mdx, mdz) || 1;
+    const wantYaw = Math.atan2(mdx, mdz);
+    const wantPitch = clamp(Math.atan2(mgTarget.y + 0.9 - (s.y + 2.35), horiz), -0.35, 0.72);
+    const yawDiff = wrapAngle(wantYaw - s.mgYaw);
+    s.mgYaw = wrapAngle(s.mgYaw + clamp(yawDiff, -5.0 * STEP, 5.0 * STEP));
+    s.mgPitch += clamp(wantPitch - s.mgPitch, -3.5 * STEP, 3.5 * STEP);
+    if (s.mgCd <= 0 && Math.abs(yawDiff) < 0.35) {
+      s.mgCd = 1 / tune.strykerMgRate;
+      const spreadYaw = s.mgYaw + (m.rng() - 0.5) * 0.06;
+      const spreadPitch = s.mgPitch + (m.rng() - 0.5) * 0.04;
+      const cosP = Math.cos(spreadPitch);
+      const bx = s.x + Math.sin(s.mgYaw) * 1.9;
+      const by = s.y + 2.35;
+      const bz = s.z + Math.cos(s.mgYaw) * 1.9;
+      m.fires.push({
+        id: m.nextFireId++,
+        owner: -1,
+        team: s.team,
+        x: bx,
+        y: by,
+        z: bz,
+        vx: Math.sin(spreadYaw) * cosP * tune.strykerMgSpeed,
+        vy: Math.sin(spreadPitch) * tune.strykerMgSpeed,
+        vz: Math.cos(spreadYaw) * cosP * tune.strykerMgSpeed,
+        skidding: false,
+        life: 0.45,
+        bomb: false,
+        confetti: true,
+        damage: tune.strykerMgDamage,
+        style: "heavy",
+      });
+      m.events.push({ kind: "strykerMg", x: bx, y: by, z: bz, team: s.team });
+    }
+  } else {
+    // Relax coaxial turret forward with hull.
+    s.mgYaw = wrapAngle(s.mgYaw + clamp(wrapAngle(s.heading - s.mgYaw), -2.4 * STEP, 2.4 * STEP));
+    s.mgPitch *= Math.exp(-5 * STEP);
+  }
+
+  // Gather visible enemies in sight / keep range.
+  const scanRange = s.phase === "moving" ? tune.strykerSightRange : tune.strykerKeepRange;
+  const visibleEnemies: Array<{ p: Player; d: number }> = [];
+  for (const o of queryPlayers(m, s.x, s.z, scanRange + 2)) {
+    if (!strykerCanSee(m, s, o, scanRange) || evading(o)) continue;
+    visibleEnemies.push({ p: o, d: Math.hypot(o.x - s.x, o.z - s.z) });
+  }
+  visibleEnemies.sort((a, b) => a.d - b.d);
+
+  if (s.phase === "moving") {
+    s.outriggerK = 0;
+    s.launcherK = 0;
+    s.lockIds.length = 0;
+    s.lockTs.length = 0;
+    s.scanYaw = wrapAngle(s.scanYaw + clamp(wrapAngle(s.heading - s.scanYaw), -2.5 * STEP, 2.5 * STEP));
+
+    // Once it sees enemies, stop and deploy hydraulic outriggers & missile launchers!
+    if (visibleEnemies.length > 0) {
+      s.phase = "deploying";
+      s.phaseT = 0;
+      s.noEnemyT = 0;
+      m.events.push({ kind: "strykerDeploy", x: s.x, y: s.y + 2, z: s.z, team: s.team, up: true });
+      return;
+    }
+
+    const [gx, gz, goalFlag] = strykerGoal(m, s);
+    s.goalFlag = goalFlag;
+    const dx = gx - s.x;
+    const dz = gz - s.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist > 4.5) {
+      let wantYaw = Math.atan2(dx, dz);
+      // Gently steer away from deep water / lava directly ahead.
+      const lookX = s.x + Math.sin(wantYaw) * 6;
+      const lookZ = s.z + Math.cos(wantYaw) * 6;
+      if (m.field.isWater(lookX, lookZ)) {
+        for (const off of [0.65, -0.65, 1.25, -1.25]) {
+          const cand = wantYaw + off;
+          if (!m.field.isWater(s.x + Math.sin(cand) * 6, s.z + Math.cos(cand) * 6)) {
+            wantYaw = cand;
+            break;
+          }
+        }
+      }
+      const turn = clamp(wrapAngle(wantYaw - s.heading), -tune.strykerTurnRate * STEP, tune.strykerTurnRate * STEP);
+      s.heading = wrapAngle(s.heading + turn);
+      const align = Math.max(0.35, Math.cos(wrapAngle(wantYaw - s.heading)));
+      const waterSlow = m.field.isWater(s.x, s.z) ? 0.78 : 1;
+      const targetSpeed = tune.strykerSpeed * align * waterSlow;
+      s.speed += clamp(targetSpeed - s.speed, -16 * STEP, 12 * STEP);
+    } else {
+      s.speed = Math.max(0, s.speed - 18 * STEP);
+    }
+
+    let nx = clamp(s.x + Math.sin(s.heading) * s.speed * STEP, 6 - WORLD_HALF_X, WORLD_HALF_X - 6);
+    let nz = clamp(s.z + Math.cos(s.heading) * s.speed * STEP, 6 - WORLD_HALF_Z, WORLD_HALF_Z - 6);
+    // Avoid driving through intact buildings.
+    for (const b of m.buildings) {
+      if (b.state === "destroyed") continue;
+      const rad = Math.max(b.w, b.d) * 0.5 + tune.strykerRadius;
+      const bx = nx - b.x;
+      const bz = nz - b.z;
+      const d2 = bx * bx + bz * bz;
+      if (d2 < rad * rad && d2 > 1e-4) {
+        const d = Math.sqrt(d2);
+        nx = b.x + (bx / d) * rad;
+        nz = b.z + (bz / d) * rad;
+      }
+    }
+    s.x = nx;
+    s.z = nz;
+    s.y = m.field.surfaceAt(s.x, s.z);
+    s.lastX = s.x;
+    s.lastZ = s.z;
+    return;
+  }
+
+  if (s.phase === "deploying") {
+    // Brake to a full stop, extend 4 hydraulic outriggers (first half), then elevate missile launchers (second half).
+    s.speed = Math.max(0, s.speed - 28 * STEP);
+    if (s.speed > 0.05) {
+      s.x = clamp(s.x + Math.sin(s.heading) * s.speed * STEP, 6 - WORLD_HALF_X, WORLD_HALF_X - 6);
+      s.z = clamp(s.z + Math.cos(s.heading) * s.speed * STEP, 6 - WORLD_HALF_Z, WORLD_HALF_Z - 6);
+      s.y = m.field.surfaceAt(s.x, s.z);
+    }
+    const half = tune.strykerDeployTime * 0.5;
+    s.outriggerK = clamp(s.phaseT / half, 0, 1);
+    s.launcherK = clamp((s.phaseT - half) / half, 0, 1);
+    if (s.phaseT >= tune.strykerDeployTime) {
+      s.outriggerK = 1;
+      s.launcherK = 1;
+      s.phase = "scanning";
+      s.phaseT = 0;
+    }
+    return;
+  }
+
+  if (s.phase === "scanning") {
+    s.speed = 0;
+    s.outriggerK = 1;
+    s.launcherK = 1;
+
+    // Drop any locked targets that died, dived, smoked, or escaped keep range.
+    for (let i = s.lockIds.length - 1; i >= 0; i--) {
+      const target = m.players[s.lockIds[i]];
+      if (!strykerCanSee(m, s, target, tune.strykerKeepRange + 4)) {
+        s.lockIds.splice(i, 1);
+        s.lockTs.splice(i, 1);
+      }
+    }
+
+    // Acquire up to strykerMaxLocks (3) enemies simultaneously.
+    for (const { p: foe } of visibleEnemies) {
+      if (s.lockIds.length >= tune.strykerMaxLocks) break;
+      if (!s.lockIds.includes(foe.id)) {
+        s.lockIds.push(foe.id);
+        s.lockTs.push(0);
+      }
+    }
+
+    if (s.lockIds.length > 0) {
+      s.noEnemyT = 0;
+      // Aim dorsal scanner toward the primary locked enemy with a gentle scanning sweep.
+      const primary = m.players[s.lockIds[0]];
+      if (primary) {
+        const want = Math.atan2(primary.x - s.x, primary.z - s.z) + Math.sin(m.time * 3.4) * 0.22;
+        s.scanYaw = wrapAngle(s.scanYaw + clamp(wrapAngle(want - s.scanYaw), -3.2 * STEP, 3.2 * STEP));
+      }
+      // Build 5-second lock timers while salvo is off cooldown.
+      if (s.salvoCd <= 0) {
+        const readyIndices: number[] = [];
+        for (let i = 0; i < s.lockTs.length; i++) {
+          s.lockTs[i] += STEP;
+          if (s.lockTs[i] >= tune.strykerLockTime) readyIndices.push(i);
+        }
+        if (readyIndices.length > 0) {
+          // Fire tracking missiles at every target that finished its 5s lock!
+          s.fireQueue.length = 0;
+          for (let i = readyIndices.length - 1; i >= 0; i--) {
+            const idx = readyIndices[i];
+            s.fireQueue.unshift(s.lockIds[idx]);
+            s.lockIds.splice(idx, 1);
+            s.lockTs.splice(idx, 1);
+          }
+          s.fireGapT = 0;
+          s.phase = "firing";
+          s.phaseT = 0;
+          m.events.push({ kind: "strykerSalvo", x: s.x, y: s.y + 3.2, z: s.z, team: s.team, n: s.fireQueue.length });
+        }
+      }
+    } else {
+      // Sweep radar looking for targets; pack up once the area stays clear for 1.5s.
+      s.scanYaw = wrapAngle(s.scanYaw + 1.8 * STEP);
+      s.noEnemyT += STEP;
+      if (s.noEnemyT >= 1.5) {
+        s.phase = "packing";
+        s.phaseT = 0;
+        m.events.push({ kind: "strykerDeploy", x: s.x, y: s.y + 2, z: s.z, team: s.team, up: false });
+      }
+    }
+    return;
+  }
+
+  if (s.phase === "firing") {
+    s.speed = 0;
+    s.outriggerK = 1;
+    s.launcherK = 1;
+    s.fireGapT -= STEP;
+    if (s.fireGapT <= 0 && s.fireQueue.length > 0) {
+      const targetId = s.fireQueue.shift()!;
+      const tubeIdx = s.fireQueue.length % 3;
+      fireStrykerMissile(m, s, targetId, tubeIdx);
+      s.fireGapT = 0.22;
+    }
+    if (s.fireQueue.length === 0 && s.phaseT >= 0.45) {
+      s.salvoCd = tune.strykerSalvoCd;
+      s.phase = "scanning";
+      s.phaseT = 0;
+    }
+    return;
+  }
+
+  if (s.phase === "packing") {
+    s.speed = 0;
+    const half = tune.strykerPackTime * 0.5;
+    s.launcherK = clamp(1 - s.phaseT / half, 0, 1);
+    s.outriggerK = clamp(1 - (s.phaseT - half) / half, 0, 1);
+    if (s.phaseT >= tune.strykerPackTime) {
+      s.launcherK = 0;
+      s.outriggerK = 0;
+      s.phase = "moving";
+      s.phaseT = 0;
+    }
+  }
+}
+
 /** A Star pops any enemy it bumps into. */
 function stepStars(m: Match): void {
   for (const p of m.players) {
@@ -6605,6 +7670,7 @@ function useItem(m: Match, p: Player): void {
         if (!protectedFrom(o)) m.events.push({ kind: "zap", x: o.x, y: o.y, z: o.z, player: o.id, by: p.id });
         pop(m, o, p.id, o.x - p.x, o.z - p.z);
       }
+      damageStrykerAt(m, p.x, p.z, tune.lightningRadius, p.team, 3, p.id);
       break;
     }
     case "blast": {
@@ -6616,6 +7682,7 @@ function useItem(m: Match, p: Player): void {
       }
       damageBuildingsAt(m, p.x, p.z, tune.blastRadius + 1, 2);
       damageTowersAt(m, p.x, p.z, tune.blastRadius + 1, p.team, 2);
+      damageStrykerAt(m, p.x, p.z, tune.blastRadius + 1, p.team, 3, p.id);
       break;
     }
   }
@@ -6742,13 +7809,14 @@ function stepHotZone(m: Match): void {
     if (hz.warnT <= 0) {
       hz.active = true;
       hz.timer = 35;
+      const hzName = hz.flagIdx >= 0 ? m.controlFlags[hz.flagIdx]?.name : undefined;
       m.events.push({
         kind: "hotZoneStart",
         x: hz.x,
         z: hz.z,
         kindTag: hz.kind,
         flagIdx: hz.flagIdx,
-        name: hz.flagIdx >= 0 ? m.controlFlags[hz.flagIdx]?.name : undefined,
+        ...(hzName !== undefined ? { name: hzName } : {}),
       });
     }
     return;
@@ -7618,6 +8686,15 @@ function cpuInput(m: Match, p: Player): Input {
         return false;
       });
     }
+    // Also engage an opposing Cow-Piloted Stryker boss when lined up in front!
+    if (!throwPressed && p.throwCd <= 0 && m.stryker && m.stryker.active && m.stryker.team !== p.team && m.stryker.phase !== "flipping") {
+      const sdx = m.stryker.x - p.x;
+      const sdz = m.stryker.z - p.z;
+      const sd = Math.hypot(sdx, sdz);
+      if (sd < attackRange + 4 && Math.abs(wrapAngle(Math.atan2(sdx, sdz) - p.heading)) < 0.72) {
+        throwPressed = m.rng() < sk.throwRate * 1.45 * Math.max(0.35, m.aggro);
+      }
+    }
     // Kit specials: Mammoth grenade launcher & Lion Roar
     const specUrge = useNet ? tOut[TOUT.SPECIAL_URGE] * netScale : 0;
     if (p.specialCd <= 0 && p.def.ability) {
@@ -7668,6 +8745,8 @@ function cpuInput(m: Match, p: Player): Input {
       }
     } else if (p.def.special === "jetmissile") {
       jump = cpuJetMissile(m, p, sk);
+    } else if (p.def.special === "groundmissile") {
+      jump = cpuGroundMissile(m, p, sk);
     } else {
       jump = cpuBomb(m, p, sk);
     }
@@ -8110,10 +9189,10 @@ function cpuGun(m: Match, p: Player, sk: Skill): boolean {
   if (p.overheat > 0 || (sk.itemSmart && p.heat > 0.8)) return (p.firing = false);
   if (sk.itemSmart && !p.firing && p.heat > 0.35) return false;
   let keen = 0;
-  // The Jet Raven's minigun reaches about twice as far as the Eagle's confetti gun.
-  const mini = p.def.weapon === "minigun";
+  // The Jet Raven's minigun and Apache Parrot's dual MGs reach about twice as far as the Eagle's confetti gun.
+  const mini = p.def.weapon === "minigun" || p.def.weapon === "dualmg";
   const range = mini ? 26 : 15;
-  const below = mini ? clamp(p.alt + 1, 4, 10) : clamp(p.alt, 3, 8);
+  const below = mini ? clamp(p.alt + 1, 4, 12) : clamp(p.alt, 3, 8);
   m.spatial.forEachNear(m.players, p.x, p.z, range + 1, (o) => {
     if (o.team === p.team || o.stun > 0 || o.diving || o.out > 0) return;
     if (Math.abs(o.x - p.x) > range || Math.abs(o.z - p.z) > range) return;
@@ -8122,7 +9201,7 @@ function cpuGun(m: Match, p: Player, sk: Skill): boolean {
     let ax = o.x;
     let az = o.z;
     if (sk.leads) {
-      const t = od / (mini ? tune.minigunSpeed + p.speed : tune.confettiSpeed);
+      const t = od / (p.def.weapon === "dualmg" ? tune.dualMgSpeed + p.speed * 0.5 : mini ? tune.minigunSpeed + p.speed : tune.confettiSpeed);
       ax += (Math.sin(o.heading) * o.speed + o.kx) * t;
       az += (Math.cos(o.heading) * o.speed + o.kz) * t;
     }
@@ -8160,6 +9239,25 @@ function cpuBomb(m: Match, p: Player, sk: Skill): boolean {
   if (n === 0) return false;
   if (!sk.itemSmart) return true;
   return n >= 2 || thief || p.goalTag === "bomb" || p.goalTag === "steal" || p.bombCd < -12;
+}
+
+/** When a CPU Apache Parrot fires a ground-attack missile: enemy or hostile Stryker ahead in its firing arc. */
+function cpuGroundMissile(m: Match, p: Player, sk: Skill): boolean {
+  if (p.bombCd > 0 || p.rocketShots <= 0 || p.stun > 0) return false;
+  if (m.stryker && m.stryker.active && m.stryker.team !== p.team) {
+    const od = Math.hypot(m.stryker.x - p.x, m.stryker.z - p.z);
+    if (od >= 5 && od <= 34 && Math.abs(wrapAngle(Math.atan2(m.stryker.x - p.x, m.stryker.z - p.z) - p.heading)) <= 0.36) return true;
+  }
+  let found = false;
+  m.spatial.forEachNear(m.players, p.x, p.z, 34, (o) => {
+    if (o.team === p.team || o.stun > 0 || o.diving || o.out > 0 || o.y > p.y + 1.5) return;
+    const od = Math.hypot(o.x - p.x, o.z - p.z);
+    if (od < 5 || od > 34) return;
+    if (Math.abs(wrapAngle(Math.atan2(o.x - p.x, o.z - p.z) - p.heading)) > (sk.itemSmart ? 0.32 : 0.42)) return;
+    found = true;
+    return false;
+  });
+  return found;
 }
 
 /**
@@ -10098,7 +11196,7 @@ function flyerRoles(
   const d2 = (a: { x: number; z: number }, b: { x: number; z: number }) => (a.x - b.x) ** 2 + (a.z - b.z) ** 2;
   // Only rivals within reach (and a fight's width beyond) matter here; big matches have many more than that.
   const around = enemies.filter((e) => d2(e, p) < (reach + 12) ** 2);
-  if (p.bombCd <= 0 && p.def.special !== "missiles" && p.def.special !== "jetmissile") {
+  if (p.bombCd <= 0 && p.def.special !== "missiles" && p.def.special !== "jetmissile" && p.def.special !== "groundmissile") {
     let best: Player | undefined;
     let bestN = 1;
     const r2 = tune.bombRadius ** 2;
@@ -10125,7 +11223,7 @@ function flyerRoles(
     }
     if (best && !taken) add("bombrun", 70 + 5 * Math.min(bestN, 4) - 1.5 * far(best), best.x, best.z);
   }
-  if (p.bombCd <= 0 && (p.def.special === "missiles" || p.def.special === "jetmissile")) {
+  if (p.bombCd <= 0 && (p.def.special === "missiles" || p.def.special === "jetmissile" || p.def.special === "groundmissile")) {
     const prize = nearest(
       p,
       enemies.filter((o) => o.carrying >= 0 || o.hp === 1),

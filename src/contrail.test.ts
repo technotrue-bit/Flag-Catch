@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { ANIMALS, flies } from "./animals";
+import { ANIMALS, flies, isHeli } from "./animals";
 import { Contrails, Rush, WINGTIPS, coldness, contrailStrength, diveRush } from "./contrail";
 
 describe("how cold the air is", () => {
@@ -41,10 +41,10 @@ describe("wingtip trails", () => {
     expect(contrailStrength(13, 0.2, 0, 0, frost)).toBe(0);
   });
 
-  it("every plane-like flyer has wingtips; the helicopter doesn't", () => {
+  it("every plane-like flyer has wingtips; the helicopters don't", () => {
     for (const def of Object.values(ANIMALS)) {
       if (!flies(def)) continue;
-      if (def.id === "axolotl") expect(WINGTIPS[def.id]).toBeUndefined();
+      if (isHeli(def)) expect(WINGTIPS[def.id]).toBeUndefined();
       else expect(WINGTIPS[def.id]).toBeDefined();
     }
   });

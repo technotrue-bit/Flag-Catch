@@ -9,9 +9,9 @@ import { type Daytime, lightFor, matteLight } from "./daytime";
 import { buildWildlife } from "./wildlife";
 import { ATMO, SUN_DIR, atmosphereFor, setAtmosphere } from "./atmos";
 import { type Splashes, rainSplashes, rainStreaks } from "./rain";
-import { bakeDepth, depthNorm, lavaMaterial, seaMaterial, wetGround } from "./sea";
+import { bakeDepth, depthNorm, lavaMaterial, seaMaterial, swellLift, wetGround } from "./sea";
 import { buildTiles } from "./tiles";
-import { type SkyLook, type Sunbeams, buildClouds, buildSunbeams, skyLookFor } from "./sky";
+import { type Motes, type Sunbeams, buildClouds, buildMotes, buildSkyDome, buildSunbeams, skyLookFor } from "./sky";
 import { buildBackdrop } from "./backdrop";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { addBulbs, bulbMaterial, bulbsAlike, fuseParts, mergeStatic } from "./merge";
@@ -85,6 +85,11 @@ export interface World {
   realShadow(x: number, y: number, z: number): number;
   /** What the ground at (x, z) is made of, with its drawn color put in `color` (for wheel spray and tracks). */
   surface(x: number, z: number, color: THREE.Color): Surface;
+  /**
+   * How far the swell lifts the drawn sea at (x, z), seen from the camera at `cam`: 0 near the camera and over
+   * shallow water, rising toward the horizon (see swellLift), so an animal swimming far off rides it.
+   */
+  swellAt(x: number, z: number, cam: THREE.Vector3): number;
 }
 
 
@@ -220,6 +225,8 @@ export function buildWorld(
       : new THREE.MeshToonMaterial({ color: P.waterShallow, gradientMap: RAMP, transparent: true, opacity: 0.74 });
   // The shoreline (see sea.ts): clear shallows, deep water, lapping foam, swell and whitecaps out past the island.
   let sea: { time: THREE.IUniform<number> } | null = null;
+  /** The swell as the sea draws it, for what rides it (see World.swellAt). */
+  let swell: ReturnType<typeof swellLift> | null = null;
   /** Open deep water, drawn solid: nothing shows through it, so it needn't be blended over what's behind. */
   let deepMat: THREE.MeshToonMaterial | THREE.MeshStandardMaterial | null = null;
   // The sun's light, for its glint off High's waves and the light it ripples over the shallows' sand.
@@ -239,7 +246,9 @@ export function buildWorld(
       const rough = stormy ? 1 : match.weather.rain > 0 ? 0.6 : 0.3;
       deepMat = waterMat.clone();
       deepMat.transparent = false;
-      sea = seaMaterial(waterMat, depth, { deep: P.waterDeep, foam: P.foam, swell: 0.25 + 0.4 * rough, caps: rough, sun: sunLight, glint: stormy ? 0.15 : rainy ? 0.35 : 1, sky: P.skyHorizon, zenith: P.skyTop }, WORLD_HALF_X, WORLD_HALF_Z, [deepMat]);
+      const seaLook = { deep: P.waterDeep, foam: P.foam, swell: 0.25 + 0.4 * rough, far: 1 + 0.5 * rough, caps: rough, sun: sunLight, glint: stormy ? 0.15 : rainy ? 0.35 : 1, sky: P.skyHorizon, zenith: P.skyTop, haze: P.fog };
+      sea = seaMaterial(waterMat, depth, seaLook, WORLD_HALF_X, WORLD_HALF_Z, [deepMat]);
+      swell = swellLift(depth, seaLook, WORLD_HALF_X, WORLD_HALF_Z, WATER_Y);
     }
   }
   // The sea in tiles too, all of one detail (it's flat; the swell is worked out on the GPU).
@@ -249,8 +258,8 @@ export function buildWorld(
     reaches: [],
     skirt: 0,
     sea: WATER_Y,
-    // The swell lifts far water a little over its resting height.
-    lift: 1.5,
+    // The swell lifts far water a little over its resting height (toward the horizon up to 2.9 m, see seaFarK).
+    lift: 3,
     material: (x0, z0, x1, z1) => (deepMat && allDeep(x0, z0, x1, z1) ? deepMat : waterMat),
     receiveShadow: look.shadows && !lava,
   });
@@ -865,6 +874,12 @@ export function buildWorld(
     group.add(beams.group);
     owned.push(beams);
   }
+  // Pollen and dust in the air round the camera, fireflies at night (see sky.ts).
+  const motes: Motes | null = look.atmosphere && !splashes && !snowy && !lava ? buildMotes(time, look.level === "high", mulberry32(53)) : null;
+  if (motes) {
+    group.add(motes.points);
+    owned.push(motes);
+  }
   // The world past the island (see backdrop.ts): far mountains, other islands, boats, birds and cloud banks, in one draw.
   const backdrop = buildBackdrop(
     { world: def, palette: P, time, holiday, rain: match.weather.rain, level: look.level, halfX: WORLD_HALF_X, halfZ: WORLD_HALF_Z },
@@ -886,6 +901,9 @@ export function buildWorld(
     light(out) {
       matteLight(hemi.color, hemi.groundColor, hemi.intensity, sun.color, sun.intensity, SUN_DIR.y, out);
       return out;
+    },
+    swellAt(x, z, cam) {
+      return swell ? swell(x, z, lastT, cam) : 0;
     },
     realShadow(x, y, z) {
       if (!look.shadows) return 0;
@@ -922,6 +940,7 @@ export function buildWorld(
       if (sky) (sky.material as THREE.ShaderMaterial).uniforms.uTime.value = t;
       if (splashes && cam) splashes.update(dt, cam);
       beams?.update(t);
+      if (motes && cam) motes.update(t, cam);
       backdrop.update(t);
       clouds.update(t);
       if (cam) for (const w of weathers) w.update(dt, cam);
@@ -2452,87 +2471,6 @@ function buildGrass(match: Match, rng: () => number, P: WorldPalette, def: World
       mat.dispose();
     },
   };
-}
-
-/** High graphics: a sky dome with a sun, fading into the fog at the horizon. */
-function buildSkyDome(P: WorldPalette, look: SkyLook = { glow: "#ffffff", glowAmount: 0, night: 0, beams: 0 }): THREE.Mesh {
-  const mat = new THREE.ShaderMaterial({
-    side: THREE.BackSide,
-    depthWrite: false,
-    fog: false,
-    uniforms: {
-      uTop: { value: new THREE.Color(P.skyTop) },
-      uHorizon: { value: new THREE.Color(P.skyHorizon) },
-      uFog: { value: new THREE.Color(P.fog) },
-      uSun: { value: new THREE.Color(P.sun) },
-      uSunDir: { value: SUN_DIR.clone() },
-      uGlow: { value: new THREE.Color(look.glow) },
-      uGlowAmt: { value: look.glowAmount },
-      uNight: { value: look.night },
-      uTime: { value: 0 },
-    },
-    vertexShader: /* glsl */ `
-      varying vec3 vDir;
-      void main() {
-        vDir = position;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        gl_Position.z = gl_Position.w;
-      }`,
-    fragmentShader: /* glsl */ `
-      uniform vec3 uTop;
-      uniform vec3 uHorizon;
-      uniform vec3 uFog;
-      uniform vec3 uSun;
-      uniform vec3 uSunDir;
-      uniform vec3 uGlow;
-      uniform float uGlowAmt;
-      uniform float uNight;
-      uniform float uTime;
-      varying vec3 vDir;
-      void main() {
-        vec3 d = normalize(vDir);
-        // Level with the sea's horizon, which the globe sinks as the camera climbs (see globe.ts).
-        float dipT = 2.0 * sqrt(max(cameraPosition.y - ${WATER_Y.toFixed(2)}, 0.5) * ${BEND.toFixed(6)});
-        float y = d.y + dipT / sqrt(1.0 + dipT * dipT);
-        vec3 col = mix(uHorizon, uTop, pow(smoothstep(0.0, 0.5, y), 0.7));
-        float s = max(dot(d, uSunDir), 0.0);
-        // A warm band low on the horizon, strongest under the sun (morning and sunset most).
-        vec2 hz = normalize(d.xz + 1e-4);
-        float az = max(dot(hz, normalize(uSunDir.xz)), 0.0);
-        float band = exp(-max(y, 0.0) * 7.0) * (0.3 + 0.7 * az * az);
-        col = mix(col, uGlow, clamp(band * uGlowAmt, 0.0, 1.0));
-        // The haze round the sun, brighter low in the sky.
-        col += uSun * pow(s, 8.0) * 0.16 * (1.0 - smoothstep(0.0, 0.7, y)) * (1.0 - uNight);
-        col = mix(uFog, col, smoothstep(-0.02, 0.06, y));
-        if (uNight > 0.5) {
-          // Stars: a few bright points that twinkle, fading toward the horizon.
-          vec3 cell = floor(d * 170.0);
-          float h = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
-          if (h > 0.9935) {
-            vec3 c = normalize(cell + 0.5);
-            float r = length(d - c) * 170.0;
-            float tw = 0.6 + 0.4 * sin(uTime * (2.0 + h * 3.0) + h * 400.0);
-            col += vec3(0.92, 0.95, 1.0) * smoothstep(0.55, 0.0, r) * tw * smoothstep(0.02, 0.3, y);
-          }
-          // The moon: a crisp pale disc with a soft halo.
-          float disc = smoothstep(0.99935, 0.9996, s);
-          float mottle = 0.88 + 0.12 * sin(d.x * 900.0) * sin(d.z * 700.0);
-          col = mix(col, vec3(0.93, 0.95, 1.0) * mottle, disc);
-          col += vec3(0.55, 0.62, 0.85) * pow(s, 60.0) * 0.25;
-        } else {
-          col += uSun * (pow(s, 900.0) * 3.5 + pow(s, 60.0) * 0.35 + pow(s, 6.0) * 0.08);
-        }
-        gl_FragColor = vec4(col, 1.0);
-      }`,
-  });
-  const dome = new THREE.Mesh(new THREE.SphereGeometry(300, 40, 20), mat);
-  dome.frustumCulled = false;
-  // Drawn after the solid scenery, not before: the GPU then skips the sky
-  // wherever land, trees or animals already cover it, instead of shading the
-  // whole screen as sky and painting over most of it. (See-through things
-  // still come after, and blend over it as before.)
-  dome.renderOrder = 5;
-  return dome;
 }
 
 interface RichLiquid {
