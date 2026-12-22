@@ -40,3 +40,15 @@ not Fall Guys' title.
 - **Bar gate (desktop, vs Fall Guys):** lost 0-3. All three named the same gap: "four identical cream cards with tiny flat
   glyphs". They want each tile in its own color, big rendered props that break the card's edge, sizes by priority, and
   no animal half hidden behind the menu.
+
+## Round 3: title screen, tiles with pictures
+
+- **Changed:** each tile has its own color and a drawn, inked picture that breaks out of its edge (two riders, a trophy, a
+  sticker book, a gear). Multiplayer and Challenges are bigger than Collection and Settings. The name gets a thick ink
+  edge and a drop. Animals passing half behind the menu are hidden, and the shade behind it is lighter.
+- **Ship gate (phone sideways, vs round 2):** won 3-0, order balanced. Gap named for the old frame by all three: "four
+  identical cream cards with tiny generic glyphs read as a web dashboard".
+- **Bar gate (desktop, vs Fall Guys):** lost 0-3. Two judges: four striped colors compete, icons and labels switch sides
+  between rows, and the block covers the arch and tree; use one or two colors, one icon and label grid, bigger letters,
+  and clear the world behind the menu. The third: the crisp menu floats over a muddier scene (smeared clouds, a blank
+  gray banner, flat ground).

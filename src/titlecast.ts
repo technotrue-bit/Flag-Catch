@@ -82,6 +82,9 @@ export class TitleCast<V extends CastView> {
   private readonly mount = new THREE.Vector3();
   private readonly look = new THREE.Vector3();
   private age = 0;
+  /** Half the view's width at one meter off, and whether it's DS mode's own screen, as last drawn. */
+  private half = 1;
+  private ds = false;
 
   constructor(
     private readonly host: TitleHost<V>,
@@ -101,12 +104,13 @@ export class TitleCast<V extends CastView> {
     host.scene.add(this.flag.root);
   }
 
-  /** Whether a spot is so near them that a passing animal would run through the picture. */
+  /** Whether a passing animal here would run through the picture: right by them, or close by but half behind the menu. */
   crowds(x: number, z: number): boolean {
     const { stage } = this;
     const ahead = (x - stage.x) * stage.dx + (z - stage.z) * stage.dz;
-    const side = Math.abs((x - stage.x) * stage.dz - (z - stage.z) * stage.dx);
-    return ahead > -6 && ahead < DIST + 5 && side < 9;
+    const side = (x - stage.x) * stage.dz - (z - stage.z) * stage.dx;
+    if (ahead > -6 && ahead < DIST + 5 && Math.abs(side) < 9) return true;
+    return !this.ds && ahead > -26 && ahead < DIST && side / (this.half * (DIST - ahead)) > -0.12;
   }
 
   /** What must stay in plain sight: sets `out` to their middle and returns how wide they stand, so trees in between make way. */
@@ -121,7 +125,8 @@ export class TitleCast<V extends CastView> {
   update(t: number, dt: number, fovDeg: number, aspect: number, ds: boolean, still: boolean): void {
     this.age += dt;
     const { stage } = this;
-    const half = Math.tan((fovDeg * Math.PI) / 360) * aspect;
+    const half = (this.half = Math.tan((fovDeg * Math.PI) / 360) * aspect);
+    this.ds = ds;
     this.cast.forEach(({ v, pose }, i) => {
       const slot = SLOTS[i];
       const side = ((ds ? slot.ds : slot.wide) - 0.5) * 2 * half * (DIST + slot.back);
