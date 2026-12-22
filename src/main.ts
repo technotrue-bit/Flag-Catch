@@ -102,7 +102,7 @@ import {
   wrapAngle,
 } from "./sim";
 import { base64ToBytes, bytesToBase64, decodeCheckpoint, encodeCheckpoint } from "./codec";
-import { CHASE_FAST, CHASE_FOV, CHASE_REST, CHASE_TURN, HIT_FREEZE, HIT_STOP, HIT_STOP_BIG, Kick, type ShakeOffset, type Spring, TRAUMA_DECAY, chaseRun, chaseTurn, groundRush, shakeAt, springTo } from "./feel";
+import { CHASE_FAST, CHASE_FOV, CHASE_REST, CHASE_TURN, HIT_FREEZE, HIT_STOP, HIT_STOP_BIG, Kick, LEAN_MAX, type ShakeOffset, type Spring, TRAUMA_DECAY, chaseRun, chaseTurn, groundRush, shakeAt, springTo, wheelDust } from "./feel";
 import * as progressStore from "./progress";
 import { type ChallengeMode, type Daily, dailyFor, goalProgress, goalText } from "./daily";
 import { type OnlineInfo, startCloud } from "./cloud";
@@ -3638,6 +3638,10 @@ function wheelSpray(v: PlayerView, p: Match["players"][number], at: { x: number;
   // Thinner far off, and as the effect pool fills up in a crowd.
   const amount = fx.amount * Math.max(0, 1 - dist / 45) * Math.max(0, 1 - fx.load * 0.8);
   const marks = dist < 40;
+  // Dry ground (and snow, as powder) also comes up as soft dust off the back wheels: a haze driving along, billowing as you pull away or
+  // throw it into a turn (see wheelDust). The bits thrown with it thin out, so it reads as dust rather than confetti.
+  const dusty = wheelDust(moving, v.accel, v.turn);
+  const haze = dusty * fx.amount * Math.max(0, 1 - dist / 45) * Math.max(0, 1 - dustPuffs.load);
   for (let i = 0; i < r.wheels.length; i++) {
     const w = r.wheels[i];
     const lx = w.position.x;
@@ -3672,7 +3676,12 @@ function wheelSpray(v: PlayerView, p: Match["players"][number], at: { x: number;
     } else v.treads[k] = NaN;
     if (style.rate <= 0) continue;
     const share = wheelThrow(throwV, lx, lz, at.h, speed, v.turn, v.accel, style.lift);
-    const want = style.rate * (moving / 10) * share * amount * dt;
+    const dry = !water && style.rate > 0 && (!wet || kind === Surface.Snow);
+    if (dry && lz * back > 0 && Math.random() < haze * 45 * dt) {
+      puffColor.setHex(style.color).lerp(groundColor, style.ground * 0.6).lerp(DUST_PALE, 0.45);
+      dustPuffs.add(wx + back * sinH * rad, gy + 0.12, wz + back * cosH * rad, throwV.x * 0.15 + p.sx * 0.35, 0.5 + Math.random() * 0.5, throwV.z * 0.15 + p.sz * 0.35, 0.7, 1.5 + dusty * 1.6, 0.7 + Math.random() * 0.4, 0.5 + 0.4 * dusty, puffColor);
+    }
+    const want = style.rate * (moving / 10) * share * amount * dt * (dry ? 0.12 : 1);
     let n = Math.floor(want) + (Math.random() < want % 1 ? 1 : 0);
     // Off the back of the tire (the front when reversing), a little above the ground.
     const ox = wx + back * sinH * rad * 0.8;
@@ -4034,7 +4043,7 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
     ? Math.max(-1.05, Math.min(1.05, -turn * 0.32))
     : heli
       ? Math.max(-0.42, Math.min(0.42, -turn * 0.05 + slide * 0.05))
-      : Math.max(-0.45, Math.min(0.45, -turn * 0.12));
+      : Math.max(-0.45, Math.min(0.45, -turn * 0.15));
   springTo(spr, bankTo, dt, heli ? 30 : 70, 0.55);
   v.bank = spr.x;
   v.bankV = spr.v;
@@ -4049,7 +4058,7 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
     // nose up to stop or back up. Its spring is soft, so it sways a touch past and settles.
     const frac = p.speed / Math.max(1, p.def.airSpeed);
     springTo(spr, Math.max(-0.36, Math.min(0.42, frac * 0.3 + v.accel * 0.022)), dt, 26, 0.5);
-  } else springTo(spr, Math.max(-0.16, Math.min(0.16, -accel * 0.008)), dt, 55, 0.5);
+  } else springTo(spr, Math.max(-LEAN_MAX, Math.min(LEAN_MAX, -accel * 0.014)), dt, 55, 0.42);
   v.lean = spr.x;
   v.leanV = spr.v;
   // Backing up (speed below 0) bobs along like walking forward.

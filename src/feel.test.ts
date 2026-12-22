@@ -3,7 +3,7 @@
  * arc and aim assist in the match (sim.ts), and the new input bits online.
  */
 import { describe, expect, it } from "vitest";
-import { CHASE_FAST, CHASE_REST, Kick, LENS_CLEAR, LENS_GLSL, LENS_GONE, SHAKE_MOVE, chaseRun, chaseTurn, groundRush, lensFade, lensGap, noise1, shakeAt, springTo, stickResponse } from "./feel";
+import { CHASE_FAST, CHASE_REST, Kick, LENS_CLEAR, LENS_GLSL, LENS_GONE, SHAKE_MOVE, chaseRun, chaseTurn, groundRush, lensFade, lensGap, noise1, shakeAt, springTo, stickResponse, wheelDust } from "./feel";
 import { InputQueue, InputSender } from "./net/inputs";
 import { type Input, type Match, NO_INPUT, STEP, aimTarget, createMatch, step, tune } from "./sim";
 import { isWater, surfaceHeight } from "./terrain";
@@ -158,6 +158,17 @@ describe("the driving camera", () => {
     expect(groundRush(8, 15, false)).toBe(0);
     expect(groundRush(15, 15, false)).toBeGreaterThan(0);
     expect(groundRush(15, 15, true)).toBeGreaterThan(groundRush(15, 15, false));
+  });
+});
+
+describe("wheel dust", () => {
+  it("is nothing standing, a haze at speed, thick pulling away or turning hard", () => {
+    expect(wheelDust(0, 0, 0)).toBe(0);
+    const cruise = wheelDust(15, 0, 0);
+    expect(cruise).toBeGreaterThan(0.2);
+    expect(wheelDust(15, 0, 2.6)).toBeGreaterThan(cruise);
+    expect(wheelDust(5, 18, 0)).toBeGreaterThan(wheelDust(5, 0, 0));
+    expect(wheelDust(20, 40, -9)).toBeLessThanOrEqual(1);
   });
 });
 
