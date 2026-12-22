@@ -874,7 +874,7 @@ export function buildWorld(
     owned.push(beams);
   }
   // Pollen and dust in the air round the camera, fireflies at night (see sky.ts).
-  const motes: Motes | null = look.atmosphere && !splashes && !snowy && !lava ? buildMotes(time, look.level === "high") : null;
+  const motes: Motes | null = look.atmosphere && !splashes && !snowy && !lava ? buildMotes(time, look.level === "high", mulberry32(53)) : null;
   if (motes) {
     group.add(motes.points);
     owned.push(motes);
