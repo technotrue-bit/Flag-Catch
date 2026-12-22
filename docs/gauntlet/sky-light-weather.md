@@ -327,3 +327,29 @@ That verdict was one too many decided by chance, so the shots changed before rou
   foreground to ridge sits at nearly one saturated mid-green value and its shade is only a darker version of that same
   green, so it needs bright sunlit crests rolling off into broad, soft shaded flanks filled with cool blue-teal sky
   light".
+
+## Round 17: Home Isle at midday, at desktop size on High and at phone size on Normal
+
+- Change: the sun shapes the land. The ground took its light through the toon ramp, which is nearly flat over gentle
+  slopes. It now takes the sun's true angle: just as bright as before where it lies level, brighter on crests turned to
+  the sun, falling off down the flanks. Flanks cool as they turn, and all shade gets a little sky blue of its own
+  (`SHADE_TINT`), since green grass reflects almost no blue and its shade stayed a darker green.
+- Found by shooting at phone size: round 15's blue distance turned the golden dirt path grey and the trees minty on
+  Normal. Warm colors now hold back from it, and it eases a little (`drain` 0.66, `haze` 0.45). Snow and cloud in the far
+  scenery stay white too (Reef's volcano had grown a cyan cap).
+- Graphics level: read back from the game (`__FC__.look.level`) on every shot from here on. The shooter used for rounds 1
+  to 12 was checked as well: it ran at High, as those entries say.
+- Ship gate for rounds 14 to 17 together against the live game, after merging main (1 judge, both frames): **won on
+  both**. Judge's gap for the live build: "clouds are blurry, grey, clay-like lumps with no crisp sunlit edge or
+  warm-to-cool shading, so the sky shows no sun direction and the horizon behind the flat, neon-green hill has no depth
+  or atmosphere". Round 17 had no gate of its own: its judge was cut off by a usage limit before answering, and was
+  given this one instead.
+- Cost: a phone-size frame on Normal takes 216 to 221 ms to draw on the software renderer, against 212 to 214 for the
+  live build (1 to 4% more). Only the ratio means anything, and it isn't timed on a real phone.
+
+## Bar gate 13: Home Isle at midday (play view), with rounds 14 to 17, vs Sky: Children of the Light (village)
+
+- **Lost** (1 judge). Named gap: "clouds have shaded sides that fade to nearly the same pale grey-blue as the sky behind
+  them, so they read as blurry, half-transparent smudges with no solid volume and no glow to light the scene". That came
+  with round 16's side sun, which put half of each cloud in shade. The judge asked for a firm silhouette, a warm bright
+  edge on the sun's side, a clearly darker cool underside, and one luminous bank behind the hill.
