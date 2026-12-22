@@ -184,6 +184,7 @@ const HALO = 1;
 const SPARK = 2;
 const RING = 0;
 const SCORCH = 1;
+const LIT = 2;
 
 /** A small tiling cloud noise (two octaves of smooth value noise), for ragged edges that eat away. */
 function noiseTexture(): THREE.DataTexture {
@@ -342,9 +343,10 @@ function puffMaterial(): THREE.ShaderMaterial {
         vec2 corner = position.xy;
         vNoiseUv = vec2(c * corner.x - s * corner.y, s * corner.x + c * corner.y) + aShape.w * vec2(3.7, 5.3);
         vec4 mvPosition = toView(pos);
-        mvPosition.xy += corner * size;
+        // The quad is a quarter bigger than the puff, for the lumps that stick out.
+        mvPosition.xy += corner * size * 1.25;
         gl_Position = projectionMatrix * mvPosition;
-        vUv = corner * 2.0;
+        vUv = corner * 2.5;
         vK = k;
         vSeed = aShape.w;
         vKind = kind;
@@ -371,30 +373,35 @@ function puffMaterial(): THREE.ShaderMaterial {
         // A billowy blob (bumps round its rim), eaten away from its rim and its thin spots as it ages.
         float bumps = 0.07 * sin(atan(vUv.y, vUv.x) * 5.0 + vSeed * 40.0);
         float shape = d * 0.8 + (n - 0.5) * 0.7 + (0.5 - n2) * 0.26 + 0.04 + bumps * d;
+        // Gone before the quad's own edge, so no puff is ever cut off straight.
+        shape += smoothstep(0.85, 1.25, d) * 1.2;
         float start = vKind < 0.5 ? 0.45 : (vKind < 1.5 ? 0.22 : 0.1);
         float limit = 0.86 - smoothstep(start, 1.0, vK) * 0.98;
         // Right at the camera a puff thins to rags rather than filling the view.
         limit -= (1.0 - smoothstep(2.5, 7.0, vDepth)) * 0.45;
         if (shape > limit) discard;
         float rim = limit - shape;
+        // Every puff is a ball of smaller lumps (cauliflower billows): N is its bumpy face, crest how proud the lump stands.
+        vec2 q = vUv * 0.85;
+        vec2 bu = vUv * (vKind < 0.5 ? 0.42 : 0.24) + vSeed * vec2(3.7, 5.3);
+        float b0 = texture2D(uNoise, bu).r;
+        vec2 g = vec2(texture2D(uNoise, bu + vec2(0.035, 0.0)).r - b0, texture2D(uNoise, bu + vec2(0.0, 0.035)).r - b0) * (vKind < 0.5 ? 14.0 : 7.0);
+        vec3 N = normalize(vec3(q - g, sqrt(max(0.05, 1.0 - dot(q, q)))));
+        float crest = smoothstep(0.25, 0.75, b0);
         vec3 col;
         if (vKind < 0.5) {
-          // Fire: hot in the middle and early, cooling through yellow and orange to a sooty red.
-          float heat = 1.08 - vK * 1.12 - d * 0.3 + (n - 0.5) * 0.25;
+          // Fire: white hot only at its heart and only at first. The crests of its billows burn yellow, their sides
+          // orange and the creases and tops cool to soot, so it has a body rather than a flat fill.
+          float heat = 0.92 - vK * 0.95 - d * d * 0.34 + (crest - 0.5) * 0.42 + (N.z - 0.75) * 0.35 - max(N.y, 0.0) * 0.16;
           col = vec3(0.16, 0.07, 0.06);
-          col = mix(col, vec3(0.75, 0.13, 0.04), smoothstep(0.06, 0.1, heat));
-          col = mix(col, vec3(1.7, 0.5, 0.06), smoothstep(0.26, 0.3, heat));
-          col = mix(col, vec3(2.6, 1.55, 0.3), smoothstep(0.5, 0.54, heat));
-          col = mix(col, vec3(4.0, 3.3, 2.0), smoothstep(0.74, 0.78, heat));
+          col = mix(col, vec3(0.75, 0.13, 0.04), smoothstep(0.02, 0.14, heat));
+          col = mix(col, vec3(1.7, 0.5, 0.06), smoothstep(0.2, 0.34, heat));
+          col = mix(col, vec3(2.3, 1.15, 0.16), smoothstep(0.46, 0.6, heat));
+          col = mix(col, vec3(4.0, 3.3, 2.0), smoothstep(0.8, 0.95, heat));
           // An inked rim, a shade cooler.
-          col *= rim < 0.05 ? 0.62 : 1.0;
+          col *= mix(0.5, 1.0, smoothstep(0.0, 0.09, rim));
         } else {
           // Smoke and dust: lit by the scene's own lights in toon bands, a ball of smaller lumps (cauliflower billows).
-          vec2 q = vUv * 0.85;
-          vec2 bu = vUv * 0.33 + vSeed * vec2(3.7, 5.3);
-          float b0 = texture2D(uNoise, bu).r;
-          vec2 g = vec2(texture2D(uNoise, bu + vec2(0.035, 0.0)).r - b0, texture2D(uNoise, bu + vec2(0.0, 0.035)).r - b0) * 16.0;
-          vec3 N = normalize(vec3(q - g, sqrt(max(0.05, 1.0 - dot(q, q)))));
           vec3 irr = ambientLightColor;
           #if NUM_HEMI_LIGHTS > 0
             irr += getHemisphereLightIrradiance(hemisphereLights[0], N);
@@ -414,7 +421,8 @@ function puffMaterial(): THREE.ShaderMaterial {
           col = mix(col * vec3(0.86, 0.9, 1.12), col, smoothstep(0.1, 0.45, lum));
           // Fresh smoke glows from the fire under it.
           col += vec3(1.4, 0.45, 0.08) * (1.0 - smoothstep(0.0, 0.3, vK)) * clamp(0.6 - N.y, 0.0, 1.0) * vColor.a;
-          col *= rim < 0.03 ? 0.8 : 1.0;
+          // Dark in the creases between billows, and no hard rim: smoke, not stone.
+          col *= 0.84 + 0.2 * crest;
         }
         gl_FragColor = vec4(col, 1.0);
         #include <colorspace_fragment>
@@ -557,6 +565,9 @@ function markMaterial(): THREE.ShaderMaterial {
           // A bright band, crisp on its outer edge, fading as it spreads.
           a = smoothstep(0.7, 0.95, d) * (1.0 - smoothstep(0.97, 1.0, d));
           a *= (1.0 - vK) * (1.0 - vK);
+        } else if (vKind > 1.5) {
+          // The fire's light on the ground around it.
+          a = pow(max(0.0, 1.0 - d), 1.6) * (1.0 - vK) * (1.0 - vK);
         } else {
           float n = texture2D(uNoise, vUv * 0.42 + vSeed * 3.0).r;
           float ang = atan(vUv.y, vUv.x);
@@ -644,7 +655,7 @@ class Blasts {
       this.puffs.add(
         [x + Math.cos(a) * out * 0.5 * s, y + (0.6 + lift * 1.1) * s, z + Math.sin(a) * out * 0.5 * s, t + 0.05 + r() * 0.12],
         [Math.cos(a) * out * 2.4 * s, (1.6 + lift * 3) * s, Math.sin(a) * out * 2.4 * s, 1.1 + r() * 0.9],
-        [(0.75 + r() * 0.35) * s, (1.6 + r() * 0.9) * s, SMOKE, r()],
+        [(0.7 + r() * 0.35) * s, (1.3 + r() * 1.2) * s, SMOKE, r()],
         [SMOKE_TINT[0], SMOKE_TINT[1], SMOKE_TINT[2], 1],
       );
     }
@@ -680,6 +691,7 @@ class Blasts {
       const h = 1.2;
       const nx = -(surfaceHeight(x + h, z) - surfaceHeight(x - h, z)) / (2 * h);
       const nz = -(surfaceHeight(x, z + h) - surfaceHeight(x, z - h)) / (2 * h);
+      this.marks.add([x, ground, z, t], [nx, 1, nz, 0.6], [(small ? 6 : 8), 0, LIT, r()], [1.6, 0.62, 0.12, 0.85]);
       this.marks.add([x, ground, z, t], [nx, 1, nz, 0.34], [0.6 * s, (small ? 5 : 6) * 1.05, RING, r()], [1, 0.9, 0.62, 0.9]);
       this.marks.add([x, ground, z, t], [nx, 1, nz, 7], [(small ? 2 : 2.7) * 1, 0, SCORCH, r()], [0.07, 0.05, 0.055, 0.72]);
     }
