@@ -595,7 +595,8 @@ export function markCasters(root: THREE.Object3D, skip: ReadonlySet<THREE.Object
 export function bakedGround(mat: THREE.Material, bake: Bake): void {
   const before = mat.onBeforeCompile;
   const beforeKey = mat.customProgramCacheKey;
-  mat.defines = { ...(mat.defines ?? {}), FC_SHADE: "" };
+  // FC_GROUND: lit by the sun's real angle, so crests and flanks show (see shade.ts).
+  mat.defines = { ...(mat.defines ?? {}), FC_SHADE: "", FC_GROUND: "" };
   mat.onBeforeCompile = function (this: THREE.Material, shader, r) {
     before.call(this, shader, r);
     shader.uniforms.uFcBake = { value: bake.texture };

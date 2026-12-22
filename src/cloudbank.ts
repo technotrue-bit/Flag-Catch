@@ -1,13 +1,15 @@
 /**
- * The far cumulus: tall heaps of cloud standing along the horizon behind the
- * mountains, lower ones in front of them, and a few small fair weather ones
- * higher up. They are sculpted once, the first time a world is drawn, into a
- * strip of sky that runs all the way round:
+ * The far cumulus: a bank of cloud all the way round the horizon behind the
+ * mountains, with tall heaps rising out of it, lower ones in front, and a few
+ * small fair weather ones higher up. They are sculpted once, the first time a
+ * world is drawn, into a strip of sky that runs all the way round:
  *
  * 1. a relief of round puffs heaped into towers, each covered in smaller and
  *    smaller bumps, on flat bases;
  * 2. the sun's light on that relief: lit sides and shaded ones, the shadow one
- *    tower throws on the next, and dark creases where puffs meet, softened.
+ *    tower throws on the next, and dark creases where puffs meet;
+ * 3. the softening that turns it from rock to vapor: light spread over its
+ *    neighbors, and an outline that frays into wisps.
  *
  * After that the sky dome (sky.ts) only reads the finished picture, once a
  * pixel. It keeps how lit each part is, not its color, so the same strip takes
@@ -91,11 +93,13 @@ export function cloudPuffs(rng: () => number, amount = 1, storm = false): Puff[]
   // A match opens looking along the island (toward -z or +z, a quarter turn either way from +x), so the tallest
   // heaps stand to each side of those two lines.
   const heroes = [-68, -122, 112, 58].map((deg) => ((deg + 360) % 360) * (Math.PI / 180));
-  for (const x of heroes) heap(x + span(-0.05, 0.05), -0.03, span(0.33, 0.4) * k, span(0.8, 1), 5, 0, 1);
-  // Middling ones fill between, leaving gaps of blue.
-  for (let i = 0; i < 6; i++) heap((i / 6) * TAU + span(0.1, 0.5), -0.03, span(0.12, 0.18) * k, span(0.5, 0.75), 5, 0.2, 0.6);
+  for (const x of heroes) heap(x + span(-0.05, 0.05), -0.03, span(0.34, 0.41) * k, span(0.95, 1.15), 5, 0.08, 0.8);
+  // One bank runs all the way round behind them, rolling higher and lower, so they rise out of something.
+  for (let i = 0; i < 22; i++) heap(((i + span(0.2, 0.8)) / 22) * TAU, -0.03, (0.18 + 0.05 * Math.sin(i * 1.7) + span(-0.02, 0.02)) * k, span(0.42, 0.56), 4, 0, 1);
+  // Middling ones stand in front.
+  for (let i = 0; i < 6; i++) heap((i / 6) * TAU + span(0.1, 0.5), -0.03, span(0.12, 0.18) * k, span(0.5, 0.75), 5, 0.24, 0.5);
   // The nearest row, low along the horizon.
-  for (let i = 0; i < 9; i++) heap((i / 9) * TAU + span(0, 0.45), -0.03, span(0.055, 0.09) * k, span(0.35, 0.6), 5, 0.4, 0.15);
+  for (let i = 0; i < 9; i++) heap((i / 9) * TAU + span(0, 0.45), -0.03, span(0.05, 0.08) * k, span(0.35, 0.6), 5, 0.42, 0.15);
   // Small ones higher up, flat underneath.
   const small = storm ? 22 : Math.round(6 * Math.min(1, amount));
   for (let i = 0; i < small; i++) {
@@ -178,7 +182,7 @@ function reliefMaterial(width: number): THREE.ShaderMaterial {
         // The flat base, a little uneven.
         float y = vPuff.y + vQ.y * vPuff.z;
         if (y < vCloud.x + 0.35 * vPuff.z * (0.5 - b)) discard;
-        float h = vPuff.w + vPuff.z * (sqrt(r * r - d2) * 0.85 + 0.3 * b);
+        float h = vPuff.w + vPuff.z * (sqrt(r * r - d2) * 0.85 + 0.16 * b);
         gl_FragDepth = 1.0 - clamp(h, 0.0, 0.9999);
         float up = clamp((y - vCloud.x) / max(vCloud.y - vCloud.x, 0.001), 0.0, 1.0);
         // Alpha 0 is open sky; the rest holds how far off the cloud is.
@@ -188,16 +192,18 @@ function reliefMaterial(width: number): THREE.ShaderMaterial {
 }
 
 /** The second pass: the sun on the relief. Red how sunlit, green how open to the sky, blue how thin the edge is, alpha cloud or not. */
-function lightMaterial(relief: THREE.Texture, w: number, h: number): THREE.ShaderMaterial {
+function lightMaterial(relief: THREE.Texture, w: number, h: number, storm: boolean): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     depthTest: false,
     depthWrite: false,
-    uniforms: { tRelief: { value: relief }, uTexel: { value: new THREE.Vector2(1 / w, 1 / h) }, uSun: { value: SUN_DIR.clone() } },
+    uniforms: { tRelief: { value: relief }, uTexel: { value: new THREE.Vector2(1 / w, 1 / h) }, uSun: { value: SUN_DIR.clone() }, uHeavy: { value: storm ? 1 : 0 } },
     vertexShader: FULL_VERTEX,
     fragmentShader: /* glsl */ `
       uniform sampler2D tRelief;
       uniform vec2 uTexel;
       uniform vec3 uSun;
+      // 0 for fair weather vapor, which light gets all through; 1 for storm clouds, dark underneath.
+      uniform float uHeavy;
       varying vec2 vUv;
       ${PACK}
       // Radians to strip.
@@ -236,8 +242,8 @@ function lightMaterial(relief: THREE.Texture, w: number, h: number): THREE.Shade
         float h = unpackHeight(t.rg);
         float up = t.b;
         float far = (1.0 - t.a) / 0.6;
-        // The big form, the billows and the small bumps.
-        vec2 g = slope(at, h, 1.5) * 0.3 + slope(at, h, 5.0) * 0.35 + slope(at, h, 16.0) * 0.45;
+        // Mostly the big form, then the billows, with only a hint of the small bumps: a cloud is vapor, not rock.
+        vec2 g = slope(at, h, 1.5) * 0.08 + slope(at, h, 5.0) * 0.27 + slope(at, h, 15.0) * 0.4 + slope(at, h, 32.0) * 0.4;
         vec3 n = normalize(vec3(-g, 1.0));
         // The sun as seen from here: how far to the right, up, and behind you it is. Leaned to the side and up a
         // little, so clouds straight across from the sun keep their form.
@@ -246,14 +252,14 @@ function lightMaterial(relief: THREE.Texture, w: number, h: number): THREE.Shade
         float lit = smoothstep(-0.05, 0.92, dot(n, sun));
         // The shadow of whatever stands between here and the sun.
         float shadow = 0.0;
-        float s = 0.008;
+        float s = 0.012;
         for (int i = 0; i < 14; i++) {
           float over = heightAt(at + sun.xy * s * TO_UV) - (h + sun.z * s) - 0.002;
           // Something far nearer is another cloud a long way in front, not one that shades this.
           if (over > 0.0 && over < 0.14) shadow = max(shadow, clamp(over / (s * 0.9), 0.0, 1.0) * (1.0 - float(i) / 16.0));
           s *= 1.22;
         }
-        lit *= 1.0 - 0.8 * shadow;
+        lit *= 1.0 - mix(0.45, 0.8, uHeavy) * shadow;
         // Creases and undersides see less of the sky.
         float shut = 0.0;
         for (int i = 0; i < 12; i++) {
@@ -262,9 +268,9 @@ function lightMaterial(relief: THREE.Texture, w: number, h: number): THREE.Shade
           float over = heightAt(at + d * TO_UV) - h;
           if (over < 0.14) shut += clamp(over / length(d), 0.0, 1.0);
         }
-        float open = 1.0 - min(1.0, shut / 7.0);
-        open *= mix(0.35, 1.0, smoothstep(-0.75, 0.35, n.y)) * mix(0.45, 1.0, smoothstep(0.0, 0.5, up));
-        lit *= mix(0.3, 1.0, smoothstep(0.05, 0.75, up));
+        float open = 1.0 - min(0.8, shut / mix(10.0, 7.0, uHeavy));
+        open *= mix(0.35, 1.0, smoothstep(-0.75, 0.35, n.y)) * mix(mix(0.8, 0.45, uHeavy), 1.0, smoothstep(0.0, 0.5, up));
+        lit *= mix(mix(0.62, 0.3, uHeavy), 1.0, smoothstep(0.05, 0.7, up));
         // The air pales the farthest row a little.
         lit = mix(lit, 0.62, 0.12 * far);
         open = mix(open, 0.75, 0.15 * far);
@@ -274,24 +280,51 @@ function lightMaterial(relief: THREE.Texture, w: number, h: number): THREE.Shade
   });
 }
 
-/** The last pass: a cloud has no hard lines inside it, so the light is softened over its neighbors; the outline stays. */
+/**
+ * The last pass: a cloud has no hard lines, so its light is softened over its neighbors, and its outline is pushed
+ * about by fine noise and let thin out until it ends in wisps.
+ */
 function softenMaterial(light: THREE.Texture, w: number, h: number): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     depthTest: false,
     depthWrite: false,
-    uniforms: { tLight: { value: light }, uTexel: { value: new THREE.Vector2(1 / w, 1 / h) } },
+    // Blurred over the same stretch of sky whatever the strip's size.
+    uniforms: { tLight: { value: light }, uTexel: { value: new THREE.Vector2(1 / w, 1 / h) }, uWide: { value: w / 4096 } },
     vertexShader: FULL_VERTEX,
     fragmentShader: /* glsl */ `
       uniform sampler2D tLight;
       uniform vec2 uTexel;
+      uniform float uWide;
       varying vec2 vUv;
+      // Smooth noise that repeats after this many cells, so it joins up where the strip does.
+      float hash(vec2 p, float cells) {
+        vec3 q = fract(vec3(mod(p.x, cells), p.y, mod(p.x, cells)) * vec3(0.1031, 0.1030, 0.0973));
+        q += dot(q, q.yzx + 33.33);
+        return fract((q.x + q.y) * q.z);
+      }
+      float noise(vec2 uv, float cells) {
+        vec2 p = uv * vec2(cells, cells / 8.0);
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hash(i, cells), hash(i + vec2(1.0, 0.0), cells), f.x), mix(hash(i + vec2(0.0, 1.0), cells), hash(i + vec2(1.0, 1.0), cells), f.x), f.y);
+      }
       void main() {
-        float a = texture2D(tLight, vUv).a;
+        // The outline wanders a little...
+        vec2 push = vec2(noise(vUv, 420.0), noise(vUv + 0.37, 420.0)) - 0.5;
+        push += 0.3 * (vec2(noise(vUv + 0.71, 1100.0), noise(vUv + 0.13, 1100.0)) - 0.5);
+        vec2 at = vUv + push * vec2(0.0042, 0.0336);
         vec4 sum = vec4(0.0);
-        for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
+        float all = 0.0;
+        for (int y = -4; y <= 4; y++) for (int x = -4; x <= 4; x++) {
           vec2 c = vec2(float(x), float(y));
-          sum += texture2D(tLight, vUv + c * uTexel) * exp(-dot(c, c) * 0.9);
+          float w = exp(-dot(c, c) * 0.11);
+          sum += texture2D(tLight, at + c * uTexel * uWide) * w;
+          all += w;
         }
+        // ...and thins out unevenly.
+        float fray = noise(vUv + 0.53, 700.0) * 0.6 + noise(vUv + 0.29, 1700.0) * 0.4 - 0.5;
+        float a = smoothstep(0.06, 0.95, sum.a / all + fray * 0.45 * (1.0 - sum.a / all));
         gl_FragColor = vec4(sum.rgb / max(sum.a, 0.001) * a, a);
       }`,
   });
@@ -306,7 +339,7 @@ export interface CloudStrip {
 }
 
 /** A strip for these puffs, `width` texels round (an eighth of that tall). */
-export function cloudStrip(puffs: Puff[], width: number): CloudStrip {
+export function cloudStrip(puffs: Puff[], width: number, storm = false): CloudStrip {
   const h = width / 8;
   const target = new THREE.WebGLRenderTarget(width, h, { depthBuffer: false, wrapS: THREE.RepeatWrapping, magFilter: THREE.LinearFilter, minFilter: THREE.LinearFilter });
   return {
@@ -325,7 +358,7 @@ export function cloudStrip(puffs: Puff[], width: number): CloudStrip {
       geo.instanceCount = puffs.length;
       const passes = [
         { mesh: new THREE.Mesh(geo, reliefMaterial(width)), into: relief },
-        { mesh: new THREE.Mesh(quad, lightMaterial(relief.texture, width, h)), into: light },
+        { mesh: new THREE.Mesh(quad, lightMaterial(relief.texture, width, h, storm)), into: light },
         { mesh: new THREE.Mesh(quad, softenMaterial(light.texture, width, h)), into: target },
       ];
       const camera = new THREE.Camera();
