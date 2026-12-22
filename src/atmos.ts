@@ -35,6 +35,10 @@ export const GRADE = { warm: 0.012, cool: 0 };
 export const ATMO = { x: 0, y: 1.8, z: 0.08, w: 0 };
 /** x: how far color drains out with distance (aerial perspective that keeps light and shade), y, z, w: unused. */
 export const ATMO3 = { x: 0, y: 0, z: 0, w: 0 };
+/** An explosion's light on everything around it: where it is, and how strong now (0: none). Set by fx.ts. */
+export const BLAST = { x: 0, y: 0, z: 0, w: 0 };
+/** How far an explosion's light reaches, in meters. */
+export const BLAST_REACH = 11;
 /** x: distance haze strength, y: cloud shadow strength, z and w: how the shadows drift (meters a second). */
 export const ATMO2 = { x: 0, y: 0, z: 1.2, w: 0.3 };
 
@@ -134,6 +138,7 @@ export function installAtmosphere(): void {
 	uniform vec4 fogAtmo;
 	uniform vec4 fogAtmo2;
 	uniform vec4 fogAtmo3;
+	uniform vec4 fogBlast;
 	#ifdef FOG_EXP2
 		uniform float fogDensity;
 	#else
@@ -143,6 +148,12 @@ export function installAtmosphere(): void {
 #endif`;
   THREE.ShaderChunk.fog_fragment = /* glsl */ `
 #ifdef USE_FOG
+	if ( fogBlast.w > 0.0 ) {
+		// A blast's warm light: the ground, karts and animals near it light up for a moment.
+		float bl = max( 0.0, 1.0 - distance( vFogWorld, fogBlast.xyz ) / ${BLAST_REACH.toFixed(1)} );
+		bl *= bl * fogBlast.w;
+		gl_FragColor.rgb = gl_FragColor.rgb * ( 1.0 + bl * vec3( 1.15, 0.3, -0.25 ) ) + bl * vec3( 0.2, 0.05, 0.0 );
+	}
 	if ( fogAtmo2.y > 0.0 ) {
 		// Cloud shadows drifting with the wind: cool blue shade, lit by the sky alone (the warm sun takes the most light away).
 		vec2 cq = ( vFogWorld.xz - fogAtmo2.zw * fogAtmo.w ) * ${CLOUD_SCALE.toFixed(4)};
@@ -176,5 +187,6 @@ export function installAtmosphere(): void {
     shader.uniforms.fogAtmo = { value: ATMO };
     shader.uniforms.fogAtmo2 = { value: ATMO2 };
     shader.uniforms.fogAtmo3 = { value: ATMO3 };
+    shader.uniforms.fogBlast = { value: BLAST };
   }
 }
