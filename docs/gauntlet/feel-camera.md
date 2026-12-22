@@ -42,6 +42,8 @@ What changed:
 - The view widens by 12 degrees flat out instead of about 4 (not with Reduce motion).
 - Faint streaks of air near top speed, full on Turbo (`groundRush`), drawn by the dive streaks flyers already had.
 - The camera's turning speed is as it was, because steering follows it.
+- Reduce motion holds the camera at its standing distance, with no widening.
+- Trees standing between the camera and you go down to a hint (6% of their pixels) instead of a quarter, so they no longer lie over you like a milky film (src/world.ts `SEE_FADE`). Won its own ship gate on the straight.
 
 Ship gate, first try (6.4 m back, 3.1 m up, no rise in turns): lost the turn. "So low and close that the ground behind the kart is cropped, so the drift arc and skid marks barely read." Not shipped.
 

@@ -1368,7 +1368,8 @@ function placeCamera(blend: number): void {
   const air = Math.max(0, p.y - surfaceHeight(p.x, p.z));
   const z = hud.camScale;
   // Driving, it comes in low and close and looks up the road (see chaseRun); it eases there, so a bump can't jerk it.
-  const runTo = chaseRun(p.speed, air);
+  // Reduce motion keeps it at its standing distance throughout.
+  const runTo = settings.reduceMotion ? 0 : chaseRun(p.speed, air);
   chase += (runTo - chase) * (blend >= 1 ? 1 : blend * 0.35);
   const mix = (k: keyof typeof CHASE_REST) => CHASE_REST[k] + (CHASE_FAST[k] - CHASE_REST[k]) * chase;
   const curve = chase * chaseTurn(wrapAngle(p.h - camYaw));
