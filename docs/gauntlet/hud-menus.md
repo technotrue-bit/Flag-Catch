@@ -52,3 +52,29 @@ not Fall Guys' title.
   between rows, and the block covers the arch and tree; use one or two colors, one icon and label grid, bigger letters,
   and clear the world behind the menu. The third: the crisp menu floats over a muddier scene (smeared clouds, a blank
   gray banner, flat ground).
+
+## How frames are shot, corrected before round 4's last tries
+
+Rounds 1 to 3 were judged on the wrong picture. The game drops to Low graphics when it finds a software GPU, which is
+what headless Chromium has, and no real device shows that by default. Frames are now shot with the GPU's name reported
+as a real one: High on desktop and Normal on phones, the game's own defaults. From here on there is one judge a gate,
+to share the usage limit with the other lanes.
+
+## Round 4: title screen, one grid for the tiles and a stage that frames the cast
+
+- **Shipped:** all four tiles share one grid (name bottom left, picture big and breaking the top right edge, no stripes,
+  no picture under a name). The camera swings so the base's gate frames the animals and open sky stands behind the menu.
+  All three face the lens and their glances stay small. Yours still hops now and then, without the spin that turned its
+  back on you. Animals driving close behind are hidden.
+- **Ship gate (phone sideways, vs round 3):** won on the sixth try. The tries that lost, and what each judge named:
+  1. Blue and cream tiles in pairs, icon left: "murky and badly staged" and "a distinct color per button" (on Low).
+  2. Blue, coral and cream, same layout: "icons jammed left, labels floating off-centre".
+  3. Round 3's layout with bigger pictures: labels ran into the pictures, and the frog was caught facing away.
+  4. Labels cleared: the animals looked aside, the frog hung in mid hop, the gate sat behind PLAY.
+  5. Facing the lens: the lion was caught glancing sideways, and the menu cut the gate.
+
+  The gap named for the old frame in the end: "the menu sits on top of its busiest scenery".
+- **Bar gate (desktop at High, vs Fall Guys' level editor):** tries 1 and 2 lost, then won three in a row, one judge
+  each, on tries 3, 4 and 5. Gap named for the bar each time: "no focal point". The frame that shipped differs from try 5
+  only in the camera's angle and the animals' gaze, and has no bar judge of its own. This beats a Fall Guys menu screen,
+  not its title: no official shot of that turned up.
