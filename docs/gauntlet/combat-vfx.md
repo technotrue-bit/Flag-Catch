@@ -19,3 +19,12 @@ Bar: Overwatch (Steam 2357570). Judges are fresh, blind, and pick one of two fra
 - Bar gate (1 judge): lost. Named gap in ours: lumpy, hard-edged blobs like melted plastic balloons, two of them blown out to white starbursts, untextured hexagon debris, stick-like sparks, no wispy dissolving edges, no scorching or direction where they meet the sand.
 - Also fixed: at Normal and Low (phones) the flash and halo drew as a solid white slab, from round 1 on. Found on Home Isle after judging; the judged High frame is unchanged to the pixel.
 - Next: wispy, dissolving edges; a shorter, smaller flash; tapered sparks and shaded debris.
+
+## Round 3: flame, not plastic
+
+- Shots: the close-up on the dunes (High), and the same volley at normal play distance on Home Isle (Normal, phone-sized canvas), both against main with round 2 live. Low checked by eye.
+- First try: feathered, wispy flame edges, a smaller and shorter flash, needle sparks, smaller shaded debris, bigger scorch. Won the close-up, lost at play distance (1 judge each): washed-out, see-through smoke over the fire hid its hot centers and smeared three blasts into one muddy band.
+- Final: dark smoke is drawn behind and above the fire, edges tighten and wisps calm down with distance, and far blasts are drawn up to 45% bigger.
+- Ship gate (1 judge per shot): won both. Named gaps in round 2: hard-edged balloon lumps with stick sparks up close; small popcorn puffs with no hot core and no dark smoke framing the fire at play distance.
+- Bar gate (1 judge, close-up): lost. Named gap in ours: near-identical yellow-white popcorn balls with little falloff from hot core to smoke, flat dart sparks, faint smoke, and no convincing light or scorch on the ground or the kart.
+- Next: less yellow-white up close, one dominant blast shape instead of equal balls, and real light on the ground and nearby riders.

@@ -12,6 +12,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { RAMP } from "./models";
+import { PILE_CELLS, pileTexture } from "./pile";
 import { type Blob, blobOf, contactShade, INK_FAR, INK_NEAR, PLUSH_LIGHTS } from "./plush";
 import { sculpt, SCULPT_BLEND, SCULPT_BLEND_HEAD, SCULPT_CELL, SCULPT_MIN_RADIUS, type SculptPart } from "./sculpt";
 
@@ -1721,33 +1722,41 @@ function combOf(geo: THREE.BufferGeometry, len: THREE.BufferAttribute): THREE.Bu
 /** Colors that never grow fur: eye whites, pupils, blush, outline ink. */
 const BALD = new Set([WHITE, PUPIL, BLUSH, "#2a2238"]);
 
-/** Fur shells, past the skin: how many, and how far out the last one sits. */
-const FUR_LAYERS = 8;
-const FUR_LENGTH = 0.019;
+/**
+ * How far up the fur each of its shells sits (1 is the tips). The first is
+ * solid: below it the coat is closed, so shells down there would only be
+ * drawn over.
+ */
+const FUR_SHELLS = [0.22, 0.38, 0.54, 0.69, 0.85, 1];
+/** How long (m) the usual fur is (see FUR_LONG). */
+const FUR_LENGTH = 0.026;
+/** Locks to a meter across the comb (they're 2.5 times as long along it), and hairs across a lock. */
+const LOCKS = 34;
+const HAIRS = 5;
 
 /**
- * Shell fur: the coat drawn again FUR_LAYERS times, each pushed a little
- * further out along its normals (and combed a little down and back, more
- * toward the tips) with the pixels between its tufts left out. The coat
- * grows in chunky tufts, groomed (stretched along the comb, down and back):
- * each a soft cone, wide at the root and narrowing to its tip, whole in the
- * middle and frayed into fine strands only at its rim, so the outline breaks
- * into tufts rather than single hairs. Under the tufts an opaque under-coat
- * covers the skin. Roots are darker than tips, which shows most toward the
- * outline, where you look along the tufts; where the coat faces you it lies
- * quiet, a smooth plush base rather than a grain of strands, and a short nap
- * (a muzzle, a paw, a chest) is quieter still. The shells are blended over
- * each other from the skin out, so a tuft's soft edge and its fading tips
- * melt into what's behind them instead of stepping, and the fur is short
- * enough that its shells sit under a pixel apart at play distance, so a
- * strand on the outline reads as one tapered fiber, not a dotted line.
+ * Shell fur: the coat drawn again once per shell (FUR_SHELLS), each pushed
+ * further out along its normals and swept along the comb, more toward the
+ * tips, with only the pixels where the pile stands that tall. The pile (see
+ * pile.ts) is small overlapping locks laid along the comb all over the
+ * coat, so it shows from the front too: each rises from a dark root to a
+ * light tip that lies over the next one's root, tilts a little in the light,
+ * and is made of hairs that end unevenly, the odd one running past the rest.
+ * Those long ones are the soft fringe on the outline. A short nap (a muzzle,
+ * a paw, a chest) is shallower and quieter. From too far off to tell the
+ * locks apart they blend into an even coat, so it doesn't shimmer.
+ *
+ * The shells are blended over each other from the skin out (the order
+ * they're merged in), so soft edges melt into what's behind them. Two
+ * texture lookups a pixel, no hashing.
  */
 export const furMat = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP });
 furMat.onBeforeCompile = (shader) => {
+  shader.uniforms.uPile = { value: pileTexture() };
   shader.vertexShader = shader.vertexShader
     .replace(
       "#include <common>",
-      "#include <common>\nattribute float aLayer;\nattribute float aOcc;\nattribute float aFurLen;\nattribute vec3 aComb;\nvarying float vLayer;\nvarying vec3 vFur;\nvarying float vLen;\nvarying float vSoft;\nvarying float vOcc;\nvarying float vInk;",
+      "#include <common>\nattribute float aLayer;\nattribute float aOcc;\nattribute float aFurLen;\nattribute vec3 aComb;\nvarying float vLayer;\nvarying vec3 vFur;\nvarying vec3 vComb;\nvarying vec3 vCombV;\nvarying vec3 vSkinN;\nvarying float vLen;\nvarying float vSoft;\nvarying float vOcc;\nvarying float vInk;",
     )
     .replace(
       "#include <begin_vertex>",
@@ -1757,60 +1766,83 @@ furMat.onBeforeCompile = (shader) => {
       vSoft = 0.62;
       vOcc = aOcc;
       vInk = 0.0;
-      // Groomed (down and back, or out along a mane's lobes): strand space is drawn out along the comb, so
-      // the nap flows that way.
+      // Groomed down and back, or out along a mane's lobes.
       vec3 comb = aComb;
-      vFur = (position - comb * dot(position, comb) * 0.55) * 95.0;
+      vFur = position;
       vec3 furN = normalize(objectNormal);
+      vComb = comb;
+      vCombV = normalize((modelViewMatrix * vec4(comb, 0.0)).xyz);
+      vSkinN = furN;
       // Long locks reach further and sweep further back; a short nap lies tight.
       float furLen = ${FUR_LENGTH.toFixed(3)} * aFurLen;
       transformed += furN * aLayer * furLen + (comb - furN * dot(comb, furN)) * aLayer * aLayer * furLen * (0.6 + 0.3 * aFurLen);`,
     );
   shader.fragmentShader = shader.fragmentShader
-    .replace("#include <common>", "#include <common>\nvarying float vLayer;\nvarying vec3 vFur;\nvarying float vLen;")
+    .replace(
+      "#include <common>",
+      `#include <common>
+      uniform sampler3D uPile;
+      varying float vLayer;
+      varying vec3 vFur;
+      varying vec3 vComb;
+      varying vec3 vCombV;
+      varying vec3 vSkinN;
+      varying float vLen;
+      // How the lock here leans: x across it, y up along the comb.
+      vec2 pileLean = vec2(0.0);`,
+    )
     .replace("#include <lights_toon_pars_fragment>", PLUSH_LIGHTS)
     .replace(
       "#include <color_fragment>",
       `#include <color_fragment>
       {
-        // Tufts: one every few centimeters, stretched along the comb, its middle jittered.
-        vec3 cq = vFur * 0.2;
-        vec3 cc = floor(cq);
-        vec3 jit = fract(sin(vec3(dot(cc, vec3(127.1, 311.7, 74.7)), dot(cc, vec3(269.5, 183.3, 246.1)), dot(cc, vec3(113.5, 271.9, 124.6)))) * 43758.5453);
-        vec3 mid = cc + 0.5 + (jit - 0.5) * 0.4;
-        float fromMid = length(cq - mid);
-        // How far this is a nap (a muzzle's, a paw's) rather than a coat: a nap's tufts merge into one.
+        vec3 comb = normalize(vComb);
+        vec3 side = normalize(cross(vSkinN, comb));
+        // The lock here, 2.5 times as long along the comb as across it: which way to its middle, and how
+        // near the parting with the next.
+        vec3 q = (vFur - comb * dot(vFur, comb) * 0.6) * ${LOCKS.toFixed(1)};
+        vec4 lock = texture(uPile, q * ${(1 / PILE_CELLS).toFixed(4)});
+        vec3 off = 1.0 - lock.rgb * 2.0;
+        float along = dot(off, comb);
+        // Its hairs, drawn far out along it and set out from its own middle, so they follow a comb that turns.
+        vec3 root = (q - off) * 0.37;
+        vec3 strand = root + ((off - comb * along) * ${HAIRS.toFixed(1)} + comb * along * 0.8) * ${(1 / PILE_CELLS).toFixed(4)};
+        float hair = smoothstep(0.04, 0.6, texture(uPile, strand).a);
+        // Each lock is a little different.
+        float own = fract(dot(root, vec3(7.13, 11.71, 5.37)));
+        // From its root (0) to its tip (1), which lies over the next one's root, its hairs ending unevenly.
+        float tip = clamp(along * 0.95 + 0.5, 0.0, 1.0);
+        float shape = (0.55 + 0.45 * tip) * mix(0.55, 1.0, smoothstep(0.0, 0.4, lock.a)) * (1.0 - 0.45 * smoothstep(0.55 + 0.4 * hair, 1.0 + 0.3 * hair, tip));
+        // Most hairs stop with their lock; the odd one runs past it, and those make the soft fringe on the outline.
+        float up = shape * (0.34 + 0.6 * hair) * (0.9 + 0.2 * own) + 0.42 * smoothstep(0.62, 0.95, hair);
+        // Seen from too far to tell the locks apart, they blend into an even coat. How far is how much of the
+        // coat a pixel spans the way it isn't foreshortened: on the outline the other way always looks far.
+        float far = smoothstep(0.2, 0.5, min(length(dFdx(q)), length(dFdy(q))));
+        up = mix(up, 0.6, far);
+        // A muzzle's or a paw's nap is shallower than a coat.
         float nap = 1.0 - clamp((vLen - 0.55) / 0.45, 0.0, 1.0);
-        // Each tuft is a soft cone, wide at the root and narrowing to its tip, so the coat is chunky
-        // clumps with partings between them, and the outline breaks into tufts, not single hairs.
-        float rc = mix(0.72 + 0.3 * nap, 0.12, pow(vLayer, 0.8)) * (0.85 + 0.3 * jit.z);
-        float edge = fwidth(fromMid) + 0.04;
-        float cone = 1.0 - smoothstep(rc - edge, rc + edge, fromMid);
-        // Fine strands, round with a soft edge about a pixel wide, fray only a tuft's rim; its middle stays whole.
-        vec3 cell = floor(vFur);
-        float h = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
-        float d = length(fract(vFur) - 0.5);
-        float r = 0.5 * (1.0 - vLayer * 0.65);
-        float soft = fwidth(d) * 0.75 + 0.02;
-        float strand = (1.0 - smoothstep(r - soft, r + soft, d)) * step(0.06, h);
-        float fray = smoothstep(0.5, 1.0, fromMid / max(rc, 0.05));
-        float cov = vLayer < 0.06 ? 1.0 : cone * mix(1.0, strand, fray);
-        // The outer shells fade.
-        cov *= 1.0 - vLayer * vLayer * 0.5;
+        // Softer and thinner toward the tips, so the fringe fades out instead of ending in dots.
+        float edge = min(fwidth(up) * 0.5, 0.12) + 0.05 + 0.1 * vLayer;
+        float cov = vLayer < 0.25 ? 1.0 : smoothstep(vLayer - edge, vLayer + edge, up) * (1.0 - 0.6 * smoothstep(0.4, 1.0, vLayer));
         if (cov < 0.04) discard;
         diffuseColor.a = cov;
-        // Down in the partings the fur is in its own shade and the tips catch the light, each tuft a
-        // little different: most toward the outline, where you see along the tufts. Where the coat faces
-        // you (and on a short nap) it lies quiet, a smooth plush base.
-        float facing = abs(dot(normalize(vNormal), normalize(vViewPosition)));
-        float depth = mix(1.0, 0.45, nap) * mix(1.0, 0.3, smoothstep(0.35, 0.85, facing));
-        diffuseColor.rgb *= (1.0 - 0.24 * depth + 0.26 * depth * vLayer) * (1.0 + (jit.x - 0.5) * 0.1 * depth);
+        // Dark down at the roots and in the partings, light on the tips.
+        float lit = mix(mix(shape, up, 0.35), vLayer, 0.3);
+        lit = mix(lit, 0.6, far);
+        diffuseColor.rgb *= mix(1.0, (0.74 + 0.42 * smoothstep(0.1, 0.85, lit)) * (0.95 + 0.1 * own), mix(1.0, 0.4, nap));
+        pileLean = vec2(dot(off, side) * 0.6, (0.5 - tip) * 0.35) * mix(1.0, 0.35, nap) * (1.0 - far);
       }`,
+    )
+    .replace(
+      "#include <normal_fragment_maps>",
+      `#include <normal_fragment_maps>
+      // Each lock is its own little rounded shape in the light.
+      normal = normalize(normal + normalize(cross(normal, vCombV)) * pileLean.x + vCombV * pileLean.y);`,
     );
 };
-furMat.customProgramCacheKey = () => "animal-fur-plush";
-// Blended, shell over shell from the skin out (the order they're merged in): a tuft's soft edge fades
-// smoothly into what's behind it, where a few coverage samples a pixel would step it.
+furMat.customProgramCacheKey = () => "animal-fur-pile";
+// Blended, shell over shell: a hair's soft edge fades smoothly into what's behind it, where a few coverage
+// samples a pixel would step it.
 furMat.transparent = true;
 
 function furCoat(pelt: THREE.BufferGeometry[]): THREE.Mesh | null {
@@ -1823,10 +1855,9 @@ function furCoat(pelt: THREE.BufferGeometry[]): THREE.Mesh | null {
   if (!skin) return null;
   const n = skin.attributes.position.count;
   const layers: THREE.BufferGeometry[] = [];
-  for (let k = 0; k <= FUR_LAYERS; k++) {
+  for (const up of FUR_SHELLS) {
     const l = skin.clone();
-    // The under-coat (k = 0) sits a hair off the skin.
-    l.setAttribute("aLayer", new THREE.BufferAttribute(new Float32Array(n).fill(k === 0 ? 0.05 : k / FUR_LAYERS), 1));
+    l.setAttribute("aLayer", new THREE.BufferAttribute(new Float32Array(n).fill(up), 1));
     layers.push(l);
   }
   const geo = mergeGeometries(layers);

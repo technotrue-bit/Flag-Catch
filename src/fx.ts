@@ -42,7 +42,11 @@ export class Fx {
   private blasts: Blasts;
 
   constructor(scene: THREE.Scene) {
-    this.mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: "#ffffff" }), MAX);
+    const cube = new THREE.BoxGeometry(1, 1, 1);
+    // Each side a little lighter or darker (right, left, top, bottom, front, back), so a bit reads as solid.
+    const shade = [0.86, 0.72, 1, 0.55, 0.92, 0.66];
+    cube.setAttribute("color", new THREE.Float32BufferAttribute(Array.from({ length: 72 }, (_, i) => shade[Math.floor(i / 12)]), 3));
+    this.mesh = new THREE.InstancedMesh(cube, new THREE.MeshBasicMaterial({ color: "#ffffff", vertexColors: true }), MAX);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     // Made now rather than on the first burst: adding colors later changes the
     // shader, and building a shader mid match stalls a phone.
@@ -59,7 +63,7 @@ export class Fx {
    */
   blast(x: number, y: number, z: number, small: boolean): void {
     this.blasts.spawn(x, y, z, small, this.amount);
-    this.burst(x, y + 0.4, z, ["#4a3d3a", "#6b5646", "#ffb347", "#ffd166"], small ? 12 : 18, small ? 9 : 11, 16, small ? 0.2 : 0.24);
+    this.burst(x, y + 0.4, z, ["#4a3d3a", "#6b5646", "#ffb347", "#ffd166"], small ? 10 : 16, small ? 9 : 11, 16, small ? 0.12 : 0.15);
   }
 
   burst(x: number, y: number, z: number, colors: readonly string[], count: number, speed: number, gravity = 18, size = 0.28): void {
@@ -315,7 +319,8 @@ const PIECE_VERT = /* glsl */ `
   #define HIDE { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; }
 `;
 
-/** Toon puffs: fire, smoke and dust. Cut out with ragged edges, so they sort themselves and cost no blending. */
+/** Toon puffs: fire, smoke and dust. Drawn in the order they were thrown (smoke, then dust, then fire),
+ * so the fire burns bright in front of its own dark smoke without any sorting. */
 function puffMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.lights, THREE.UniformsLib.fog, { uTime: { value: 0 }, uNoise: { value: null } }]),
@@ -344,6 +349,8 @@ function puffMaterial(): THREE.ShaderMaterial {
         vNoiseUv = vec2(c * corner.x - s * corner.y, s * corner.x + c * corner.y) + aShape.w * vec2(3.7, 5.3);
         vec4 mvPosition = toView(pos);
         // The quad is a quarter bigger than the puff, for the lumps that stick out.
+        // From far off it's drawn bigger, so on a phone a blast still reads as one.
+        size *= 1.0 + 0.45 * smoothstep(9.0, 26.0, -mvPosition.z);
         mvPosition.xy += corner * size * 1.25;
         gl_Position = projectionMatrix * mvPosition;
         vUv = corner * 2.5;
@@ -379,6 +386,11 @@ function puffMaterial(): THREE.ShaderMaterial {
         float limit = 0.86 - smoothstep(start, 1.0, vK) * 0.98;
         // Right at the camera a puff thins to rags rather than filling the view.
         limit -= (1.0 - smoothstep(2.5, 7.0, vDepth)) * 0.45;
+        // Wisps: a finer noise, drawn out upward and streaming up with age, shreds the edge more and more as it burns out.
+        float wisp = texture2D(uNoise, vec2(vUv.x * 0.95, vUv.y * 0.42 - vK * 0.55) + vSeed * vec2(9.1, 2.3)).r;
+        shape += (0.5 - wisp) * (vKind < 0.5 ? 0.35 + vK * 0.9 : 0.2 + vK * 0.7) * smoothstep(0.25, 0.9, d)
+          // Far off they'd be specks: the shapes go bold and simple instead.
+          * (1.0 - 0.85 * smoothstep(9.0, 22.0, vDepth));
         if (shape > limit) discard;
         float rim = limit - shape;
         // Every puff is a ball of smaller lumps (cauliflower billows): N is its bumpy face, crest how proud the lump stands.
@@ -399,7 +411,8 @@ function puffMaterial(): THREE.ShaderMaterial {
           col = mix(col, vec3(2.3, 1.15, 0.16), smoothstep(0.46, 0.6, heat));
           col = mix(col, vec3(4.0, 3.3, 2.0), smoothstep(0.8, 0.95, heat));
           // An inked rim, a shade cooler.
-          col *= mix(0.5, 1.0, smoothstep(0.0, 0.09, rim));
+          // Thin flame at the rim: redder, not outlined.
+          col *= mix(vec3(0.95, 0.5, 0.3), vec3(1.0), smoothstep(0.0, 0.22, rim));
         } else {
           // Smoke and dust: lit by the scene's own lights in toon bands, a ball of smaller lumps (cauliflower billows).
           vec3 irr = ambientLightColor;
@@ -424,11 +437,14 @@ function puffMaterial(): THREE.ShaderMaterial {
           // Dark in the creases between billows, and no hard rim: smoke, not stone.
           col *= 0.84 + 0.2 * crest;
         }
-        gl_FragColor = vec4(col, 1.0);
+        // Soft at the edge: flame feathers out, smoke more so.
+        gl_FragColor = vec4(col, smoothstep(0.0, (vKind < 0.5 ? 0.2 : 0.32) * (1.0 - 0.7 * smoothstep(9.0, 22.0, vDepth)), rim));
         #include <colorspace_fragment>
         #include <fog_fragment>
       }`,
     lights: true,
+    transparent: true,
+    depthWrite: false,
     fog: true,
   });
 }
@@ -504,9 +520,11 @@ function glowMaterial(): THREE.ShaderMaterial {
         } else if (vKind < 1.5) {
           v = pow(max(0.0, 1.0 - d), 2.4) * (1.0 - vK) * (1.0 - vK);
         } else {
-          float across = max(0.0, 1.0 - abs(vUv.y));
-          float head = smoothstep(-1.0, 0.6, vUv.x);
-          v = across * across * head * (1.0 - vK * 0.7);
+          // A needle: fat and white at the front, drawn out to nothing behind.
+          float along = vUv.x * 0.5 + 0.5;
+          float wide = along * along * (1.0 - smoothstep(0.86, 1.0, along)) + 0.02;
+          float across = max(0.0, 1.0 - abs(vUv.y) / wide);
+          v = across * (0.35 + 1.3 * along) * (1.0 - vK * 0.7);
         }
         // Hotter colors cool as they go.
         vec3 col = mix(vColor.rgb, vColor.rgb * vec3(1.0, 0.55, 0.3), vK * vColor.a);
@@ -599,7 +617,7 @@ function lin(css: string, boost = 1): [number, number, number] {
   tmpColor.set(css);
   return [tmpColor.r * boost, tmpColor.g * boost, tmpColor.b * boost];
 }
-const SMOKE_TINT = lin("#8b8491");
+const SMOKE_TINT = lin("#6f6675");
 const DUST_TINT = lin("#ecdcbc");
 
 /** Explosions, drawn by the GPU from when and how each piece was thrown (see the note above Batch). */
@@ -618,9 +636,9 @@ class Blasts {
     puff.uniforms.uNoise.value = noise;
     mark.uniforms.uNoise.value = noise;
     this.mats = [puff, glow, mark];
-    // Marks after the ground, puffs with the world, glow over both.
+    // Marks after the ground and the sea, then puffs, then glow over both.
     this.marks = new Batch(scene, MARK_CAP, mark, 1);
-    this.puffs = new Batch(scene, PUFF_CAP, puff, 0);
+    this.puffs = new Batch(scene, PUFF_CAP, puff, 2);
     this.glow = new Batch(scene, GLOW_CAP, glow, 4);
   }
 
@@ -631,22 +649,8 @@ class Blasts {
     const many = (n: number) => Math.max(2, Math.round(n * Math.max(0.35, amount)));
     const r = Math.random;
     // The flash and the heat around it.
-    this.glow.add([x, y + 0.7 * s, z, t], [0, 0, 0, 0.12], [1.6 * s, 4.6 * s, FLASH, r()], [4.2, 3.7, 2.6, 0.2]);
-    this.glow.add([x, y + 0.8 * s, z, t], [0, 0, 0, 0.34], [3.2 * s, 6.4 * s, HALO, r()], [1.9, 0.75, 0.2, 0.6]);
-    // The fireball: hot puffs thrown out and up from the middle.
-    const fire = many(small ? 10 : 13);
-    for (let i = 0; i < fire; i++) {
-      const a = r() * Math.PI * 2;
-      const up = 0.25 + r() * 0.75;
-      const out = Math.sqrt(1 - up * up);
-      const sp = (4 + r() * 5) * s;
-      this.puffs.add(
-        [x + Math.cos(a) * out * 0.3 * s, y + (0.45 + up * 0.35) * s, z + Math.sin(a) * out * 0.3 * s, t + r() * 0.04],
-        [Math.cos(a) * out * sp, up * sp * 0.9, Math.sin(a) * out * sp, 0.36 + r() * 0.24],
-        [(0.7 + r() * 0.4) * s, (1.7 + r() * 0.8) * s, FIRE, r()],
-        [0, 0, 0, 0],
-      );
-    }
+    this.glow.add([x, y + 0.7 * s, z, t], [0, 0, 0, 0.09], [1.4 * s, 3.4 * s, FLASH, r()], [3.2, 2.5, 1.3, 0.2]);
+    this.glow.add([x, y + 0.8 * s, z, t], [0, 0, 0, 0.34], [3 * s, 6.4 * s, HALO, r()], [1.2, 0.42, 0.09, 0.6]);
     // Smoke: rolls up out of the fire in a column of small billows and hangs, breaking apart.
     const smoke = many(small ? 10 : 14);
     for (let i = 0; i < smoke; i++) {
@@ -654,9 +658,9 @@ class Blasts {
       const out = 0.25 + r() * 0.75;
       const lift = r();
       this.puffs.add(
-        [x + Math.cos(a) * out * 0.5 * s, y + (0.6 + lift * 1.1) * s, z + Math.sin(a) * out * 0.5 * s, t + 0.05 + r() * 0.12],
+        [x + Math.cos(a) * out * 0.5 * s, y + (0.9 + lift * 1.2) * s, z + Math.sin(a) * out * 0.5 * s, t + 0.03 + r() * 0.1],
         [Math.cos(a) * out * 2.4 * s, (1.6 + lift * 3) * s, Math.sin(a) * out * 2.4 * s, 1.1 + r() * 0.9],
-        [(0.7 + r() * 0.35) * s, (1.3 + r() * 1.2) * s, SMOKE, r()],
+        [(0.9 + r() * 0.4) * s, (1.7 + r() * 1.2) * s, SMOKE, r()],
         [SMOKE_TINT[0], SMOKE_TINT[1], SMOKE_TINT[2], 1],
       );
     }
@@ -670,6 +674,20 @@ class Blasts {
         [Math.cos(a) * sp, 0.3 + r() * 0.5, Math.sin(a) * sp, 0.4 + r() * 0.3],
         [0.45 * s, (0.95 + r() * 0.45) * s, DUST, r()],
         [DUST_TINT[0], DUST_TINT[1], DUST_TINT[2], 0],
+      );
+    }
+    // The fireball: hot puffs thrown out and up from the middle.
+    const fire = many(small ? 10 : 13);
+    for (let i = 0; i < fire; i++) {
+      const a = r() * Math.PI * 2;
+      const up = 0.25 + r() * 0.75;
+      const out = Math.sqrt(1 - up * up);
+      const sp = (4 + r() * 5) * s;
+      this.puffs.add(
+        [x + Math.cos(a) * out * 0.3 * s, y + (0.45 + up * 0.35) * s, z + Math.sin(a) * out * 0.3 * s, t + r() * 0.04],
+        [Math.cos(a) * out * sp, up * sp * 0.9, Math.sin(a) * out * sp, 0.36 + r() * 0.24],
+        [(0.7 + r() * 0.4) * s, (1.7 + r() * 0.8) * s, FIRE, r()],
+        [0, 0, 0, 0],
       );
     }
     // Sparks, streaking out and falling.
@@ -694,7 +712,7 @@ class Blasts {
       const nz = -(surfaceHeight(x, z + h) - surfaceHeight(x, z - h)) / (2 * h);
       this.marks.add([x, ground, z, t], [nx, 1, nz, 0.6], [(small ? 6 : 8), 0, LIT, r()], [1.6, 0.62, 0.12, 0.85]);
       this.marks.add([x, ground, z, t], [nx, 1, nz, 0.34], [0.6 * s, (small ? 5 : 6) * 1.05, RING, r()], [1, 0.9, 0.62, 0.9]);
-      this.marks.add([x, ground, z, t], [nx, 1, nz, 7], [(small ? 2 : 2.7) * 1, 0, SCORCH, r()], [0.07, 0.05, 0.055, 0.72]);
+      this.marks.add([x, ground, z, t], [nx, 1, nz, 7], [small ? 2.8 : 3.6, 0, SCORCH, r()], [0.07, 0.05, 0.055, 0.72]);
     }
   }
 
