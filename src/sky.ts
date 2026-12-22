@@ -174,7 +174,8 @@ export interface CloudLight {
 export function cloudLightFor(P: WorldPalette, time: Daytime, stormy: boolean, lava: boolean): CloudLight {
   if (lava) return { lit: "#b08a84", shade: "#4f3c45", rim: 0.4 };
   if (stormy) return { lit: mixHex("#c9ced9", P.skyHorizon, 0.25), shade: mixHex("#5c677e", P.skyTop, 0.2), rim: 0.25 };
-  const lit = mixHex("#ffffff", P.sun, time === "day" ? 0 : 0.55);
+  // By day white, with a touch of the horizon so it sits in the orange skies of the desert and the bluffs too.
+  const lit = time === "day" ? mixHex("#ffffff", P.skyHorizon, 0.35) : mixHex("#ffffff", P.sun, 0.55);
   const shade = mixHex(P.skyTop, "#9aa2b8", time === "night" ? 0.15 : 0.45);
   if (time === "night") return { lit: mixHex(lit, "#1c2550", 0.55), shade: mixHex(shade, "#0d1230", 0.35), rim: 0.55 };
   return { lit, shade, rim: 1 };

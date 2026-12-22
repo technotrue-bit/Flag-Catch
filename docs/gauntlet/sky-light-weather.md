@@ -225,10 +225,10 @@ That verdict was one too many decided by chance, so the shots changed before rou
 ## Round 13: Home Isle at midday (play view)
 
 - Change: the painted cloud smears are gone. Great heaps of cumulus stand along the horizon behind the mountains instead
-  (new `src/cloudbank.ts`). About 1,450 round puffs, heaped into towers and covered in bumps, are drawn once as a relief
-  when a world loads. A second pass puts the sun on it: lit sides, shade, the shadow one tower throws on the next and
-  dark creases. A third softens it. The dome then only reads the picture, one lookup a pixel where it used to work out
-  16 layers of noise.
+  (new `src/cloudbank.ts`). About 1,700 round puffs (3,000 in a storm), heaped into towers and covered in bumps, are
+  drawn once as a relief when a world loads. A second pass puts the sun on it: lit sides, shade, the shadow one tower
+  throws on the next and dark creases. A third softens it. The dome then only reads the picture, one lookup a pixel
+  where it used to work out up to 16 layers of noise.
   - Tops are near white at midday and undersides take the sky's own blue-grey. The same strip takes the light of every
     hour and weather: gold on violet at sunset, dim blue at night, dull red over lava. In a storm the heaps stand taller
     and closer and the sky above them fills in.
@@ -240,5 +240,11 @@ That verdict was one too many decided by chance, so the shots changed before rou
   the air fade against the daytime sky, where they had started to read as snow.
 - Ship gate (1 judge): **won**. Judge's gap for the old frame: "only smeared beige cirrus wisps over a washed-out
   teal-to-cream gradient, with no sunlit cloud volume to give scale, depth or light direction above the treeline".
-- Checked by eye, not judged: midday, morning and sunset at High, midday and night at Normal, Storm at High, Frost and
-  Lava at Normal.
+- After the gate, one small touch: midday's white tops take a little of each world's horizon color, so they sit in the
+  orange skies of Bluffs and Dunes.
+- Cost: on the software renderer the dome takes about a third less time a frame than before (32 ms against 50, only the
+  ratio means anything), plus a one-off 0.2 s when a world loads there. The strip is 2 MB on a phone and 8 MB on a big
+  screen. Not yet timed on a real phone.
+- Checked by eye, not judged: all eleven worlds and Christmas (Storm at High, the rest at Normal), and Home in the
+  morning and at sunset at High and at night at Normal. The far scenery sits a little differently, since the paper
+  clouds took part in its dice rolls.
