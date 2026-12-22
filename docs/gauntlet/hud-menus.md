@@ -26,3 +26,17 @@ not Fall Guys' title.
 - **Bar gate (desktop, vs Fall Guys):** lost 0-3. All three named the same gap: "no hero". "Put a posed player character
   with a flag in the midground, push in the camera", plus a logo (ours is hidden for judging) and rendered icons in
   place of flat ones.
+
+## Round 2: title screen, a cast up close
+
+- **Changed:** your animal stands up close on your base's pad with the rivals' flag on its back, two friends behind it,
+  and the live match still running in the distance (new `src/titlecast.ts`). They drop in one by one, look round and
+  cheer. The menu moves to a column on the right, two by two tiles under PLAY; in DS mode the cast has the top screen,
+  with the name on the pad under it. Scenery keeps off the pad, so no tree can stand in the way.
+- **Found on the way:** the moon on the red team's flag had a black blot in it (a hole cut through the cloth). It is a
+  clean crescent now, in matches too.
+- **Ship gate (phone sideways, vs round 1):** won 3-0, order balanced. Gap named for the old frame by all three: "no
+  characters or focal point, just a blurred, empty landscape".
+- **Bar gate (desktop, vs Fall Guys):** lost 0-3. All three named the same gap: "four identical cream cards with tiny flat
+  glyphs". They want each tile in its own color, big rendered props that break the card's edge, sizes by priority, and
+  no animal half hidden behind the menu.
