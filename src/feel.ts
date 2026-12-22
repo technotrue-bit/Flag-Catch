@@ -140,6 +140,38 @@ float lensGap(vec3 eye, vec3 foot, float y0, float y1, float r) {
 float lensFade(float gap, float reach) { return 1.0 - smoothstep(${LENS_GONE.toFixed(2)} * reach, ${LENS_CLEAR.toFixed(2)} * reach, gap); }
 `;
 
+/**
+ * How far the chase camera has settled into its driving view: 0 standing still or up in the air, 1 flat out along the
+ * ground or the water. Driving, it drops in low and close and looks well up the road, so you sit in the lower third
+ * of the view with the ground rushing past; standing or flying, it hangs back for a look round.
+ */
+export function chaseRun(speed: number, air: number): number {
+  const ease = (x: number) => {
+    const t = Math.min(1, Math.max(0, x));
+    return t * t * (3 - 2 * t);
+  };
+  return ease((speed - 2) / 10) * (1 - ease((air - 3) / 5));
+}
+/** The view standing (at rest) and flat out: metres back, up, further ahead it looks, and how high it looks. */
+export const CHASE_REST = { back: 9.5, up: 4.2, ahead: 0, look: 1.6 };
+export const CHASE_FAST = { back: 6.9, up: 3.3, ahead: 6, look: 2 };
+/**
+ * How hard you're turning, 0 to 1, from how far your heading has swung ahead of the camera (radians). In a hard turn
+ * the camera rises and hangs back by CHASE_TURN metres, so the whole curve you've carved stays in view.
+ */
+export function chaseTurn(lag: number): number {
+  const t = Math.min(1, Math.max(0, (Math.abs(lag) - 0.15) / 0.65));
+  return t * t * (3 - 2 * t);
+}
+export const CHASE_TURN = { back: 2.2, up: 1.9 };
+/** Degrees the view widens flat out: a rush at the edges, while the camera coming in closer keeps you as big. */
+export const CHASE_FOV = 12;
+/** Streaks of air past the camera, 0 to 1: from three quarters of `top` speed up, and all out on Turbo. */
+export function groundRush(speed: number, top: number, turbo: boolean): number {
+  const t = Math.min(1, Math.max(0, (speed / Math.max(1, top) - 0.7) / 0.3));
+  return t * (turbo ? 0.9 : 0.18);
+}
+
 /** A hit freezes the animals in it for this long (seconds): seen, not simulated. */
 export const HIT_FREEZE = 0.06;
 /** Offline, your hits and knockouts hold the whole match this long. */
