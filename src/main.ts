@@ -2070,7 +2070,7 @@ function handleEvents(silent = false): void {
         if (near > 0.01) sfx.shotgun(pan, mine ? 1 : near);
         recoil(e.player, 4.5);
         fx.muzzle(e.x, e.y, e.z, e.heading, 1);
-        fx.burst(e.x, e.y + 0.2, e.z, CONFETTI, 8, 7, 8, 0.16);
+        fx.burst(e.x + Math.sin(e.heading) * 1.4, e.y + 0.2, e.z + Math.cos(e.heading) * 1.4, CONFETTI, 8, 7, 8, 0.13);
         break;
       case "roar":
         if (near > 0.01) sfx.roar(pan, mine ? 1 : near);
