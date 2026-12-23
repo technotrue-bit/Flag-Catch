@@ -3,7 +3,7 @@
  * arc and aim assist in the match (sim.ts), and the new input bits online.
  */
 import { describe, expect, it } from "vitest";
-import { CHASE_FAST, CHASE_REST, Kick, LENS_CLEAR, LENS_GLSL, LENS_GONE, SHAKE_MOVE, chaseRun, chaseTurn, groundRush, lensFade, lensGap, noise1, shakeAt, springTo, stickResponse, wheelDust } from "./feel";
+import { CHASE_FAST, CHASE_REST, Kick, LENS_CLEAR, LENS_GLSL, LENS_GONE, SHAKE_MOVE, chaseRun, chaseTurn, groundRush, lensFade, lensGap, noise1, shakeAt, springTo, stickResponse, surgeStep, wheelDust } from "./feel";
 import { InputQueue, InputSender } from "./net/inputs";
 import { type Input, type Match, NO_INPUT, STEP, aimTarget, createMatch, step, tune } from "./sim";
 import { isWater, surfaceHeight } from "./terrain";
@@ -158,6 +158,24 @@ describe("the driving camera", () => {
     expect(groundRush(8, 15, false)).toBe(0);
     expect(groundRush(15, 15, false)).toBeGreaterThan(0);
     expect(groundRush(15, 15, true)).toBeGreaterThan(groundRush(15, 15, false));
+  });
+});
+
+describe("Turbo's camera kick", () => {
+  it("jumps out fast, settles further back while Turbo lasts, and comes all the way home", () => {
+    const s = { x: 0, v: 0 };
+    let peak = 0;
+    let at = 0;
+    for (let i = 0; i < 180; i++) {
+      surgeStep(s, 1 / 60, true, i === 0);
+      if (s.x > peak) [peak, at] = [s.x, i / 60];
+    }
+    expect(peak).toBeGreaterThan(0.6);
+    expect(peak).toBeLessThan(1.3);
+    expect(at).toBeLessThan(0.35);
+    expect(s.x).toBeCloseTo(0.25, 2);
+    for (let i = 0; i < 180; i++) surgeStep(s, 1 / 60, false, false);
+    expect(s.x).toBeCloseTo(0, 2);
   });
 });
 

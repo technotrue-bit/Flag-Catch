@@ -106,7 +106,7 @@ import {
   wrapAngle,
 } from "./sim";
 import { base64ToBytes, bytesToBase64, decodeCheckpoint, encodeCheckpoint } from "./codec";
-import { CHASE_FAST, CHASE_FOV, CHASE_REST, CHASE_SWING, CHASE_TURN, HIT_FREEZE, HIT_STOP, HIT_STOP_BIG, Kick, LEAN_MAX, type ShakeOffset, type Spring, TRAUMA_DECAY, chaseRun, chaseTurn, groundRush, shakeAt, springTo, wheelDust } from "./feel";
+import { CHASE_FAST, CHASE_FOV, CHASE_REST, CHASE_SWING, CHASE_TURN, HIT_FREEZE, HIT_STOP, HIT_STOP_BIG, Kick, LEAN_MAX, SURGE, type ShakeOffset, type Spring, TRAUMA_DECAY, chaseRun, chaseTurn, groundRush, shakeAt, springTo, surgeStep, wheelDust } from "./feel";
 import * as progressStore from "./progress";
 import { type ChallengeMode, type Daily, dailyFor, goalProgress, goalText } from "./daily";
 import { type OnlineInfo, startCloud } from "./cloud";
@@ -1382,6 +1382,9 @@ let chase = 0;
 let swing = 0;
 /** The low, close view of a dogfight, which keeps its eyes on your rival (see dogcam.ts). */
 const dogCam = new DogCam();
+/** The camera's kick as Turbo starts (see surgeStep). */
+const surge: Spring = { x: 0, v: 0 };
+let wasTurbo = false;
 let shake = 0;
 let hitStop = 0;
 /** Seconds of slow motion left after your knockout (offline only; the match runs at a third of the speed). */
@@ -1417,8 +1420,8 @@ function placeCamera(blend: number): void {
   chase += (runTo - chase) * (blend >= 1 ? 1 : blend * 0.35);
   const mix = (k: keyof typeof CHASE_REST) => CHASE_REST[k] + (CHASE_FAST[k] - CHASE_REST[k]) * chase;
   const curve = chase * chaseTurn(wrapAngle(p.h - camYaw));
-  const dist = (mix("back") + CHASE_TURN.back * curve + Math.min(5, air * 0.4)) * z;
-  const height = (mix("up") + CHASE_TURN.up * curve + Math.min(7, air * 0.5)) * z;
+  const dist = (mix("back") + CHASE_TURN.back * curve + SURGE.back * surge.x + Math.min(5, air * 0.4)) * z;
+  const height = (mix("up") + CHASE_TURN.up * curve + SURGE.up * surge.x + Math.min(7, air * 0.5)) * z;
   const fx = Math.sin(camYaw);
   const fz = Math.cos(camYaw);
   camWant.set(p.x - fx * dist, p.y + height, p.z - fz * dist);
@@ -3698,7 +3701,7 @@ function airFx(dt: number, me: Match["players"][number]): void {
     // The ground close by rushes past too. Not with Reduce motion, and half as strong with Calm effects.
     const ground = run && me.onSurface && me.medium !== "water" && !settings.reduceMotion && me.speed > 0 ? groundStreak(me.speed, me.def.landSpeed, me.turboT > 0) : 0;
     driveGlow.rushGround(at.x, at.z, Math.sin(at.h) * me.speed, Math.cos(at.h) * me.speed, ground * (settings.calm ? 0.5 : 1), surfaceHeight);
-    rush.update(dt, camera, fast, Math.sin(at.h) * me.speed, 0, Math.cos(at.h) * me.speed, settings.calm || settings.reduceMotion);
+    rush.update(dt, camera, Math.min(1, fast * (1 + surge.x)), Math.sin(at.h) * me.speed, 0, Math.cos(at.h) * me.speed, settings.calm || settings.reduceMotion);
   }
   setRushWind(wind);
 }
@@ -3801,8 +3804,9 @@ function wheelSpray(v: PlayerView, p: Match["players"][number], at: { x: number;
     }
   }
   if (turbo && tail < 0 && dist < 60 && speed > 0) {
-    // Two flames out of the back.
-    for (const sx of [-0.3, 0.3]) driveGlow.flame(at.x + sinH * tail + cosH * sx, at.y + 0.78, at.z + cosH * tail - sinH * sx, -sinH, -cosH, 1.15, TRAIL_COLORS[p.team]);
+    // Two flames out of the back, bursting out as Turbo catches.
+    const burst = 1 + 0.9 * Math.min(1, Math.max(0, 1 - (tune.turboTime - p.turboT) / 0.45));
+    for (const sx of [-0.3, 0.3]) driveGlow.flame(at.x + sinH * tail + cosH * sx, at.y + 0.78, at.z + cosH * tail - sinH * sx, -sinH, -cosH, 1.15 * burst, TRAIL_COLORS[p.team], burst);
   }
   if (v.coat && r.root.visible) v.coat.paint();
 }
@@ -4850,15 +4854,22 @@ function drawFrame(now: number): void {
   if (photo) photo.place(camera, focus);
   else if (podium) placePodiumCamera(podium);
   else if (phase === "select" || phase === "title") placeSelectCamera(t);
-  else placeCamera(Math.min(1, dt * latencyProfile(settings.responsiveness).camFollowRate));
+  else {
+    // Turbo's kick, for your own ride. None with Reduce motion.
+    const turbo = me.turboT > 0 && me.out <= 0 && phase === "play" && !settings.reduceMotion;
+    if (phase === "play" && !hud.paused) surgeStep(surge, dt, turbo, turbo && !wasTurbo);
+    if (settings.reduceMotion || phase !== "play") surge.x = surge.v = 0;
+    wasTurbo = turbo;
+    placeCamera(Math.min(1, dt * latencyProfile(settings.responsiveness).camFollowRate));
+  }
   // The view widens a little with speed and more on Turbo, for a rush.
   fovKick = Math.max(0, fovKick - dt * 14);
   // The view widens with speed and kicks on big moments, unless Reduce motion holds it steady.
-  const runFov = phase === "play" && !settings.reduceMotion ? baseFov + Math.max(chase * CHASE_FOV, Math.min(6, Math.max(0, me.speed) * 0.3)) + (me.turboT > 0 ? 5 : 0) + (me.boostOn ? 7 : 0) + (flies(me.def) ? rush.strength * 5 : 0) + fovKick * (settings.calm ? 0.4 : 1) : baseFov;
+  const runFov = phase === "play" && !settings.reduceMotion ? baseFov + Math.max(chase * CHASE_FOV, Math.min(6, Math.max(0, me.speed) * 0.3)) + (me.turboT > 0 ? 3 : 0) + SURGE.fov * surge.x * (settings.calm ? 0.5 : 1) + (me.boostOn ? 7 : 0) + (flies(me.def) ? rush.strength * 5 : 0) + fovKick * (settings.calm ? 0.4 : 1) : baseFov;
   // The sniper view zooms in to well under half the usual width.
   const wantFov = runFov + (baseFov * 0.42 - runFov) * scopeK;
   if (Math.abs(wantFov - camera.fov) > 0.05) {
-    camera.fov += (wantFov - camera.fov) * Math.min(1, dt * 4);
+    camera.fov += (wantFov - camera.fov) * Math.min(1, dt * (4 + 10 * Math.min(1, surge.x)));
     camera.updateProjectionMatrix();
     setInkScale(camera.fov, viewRect.height);
   }
