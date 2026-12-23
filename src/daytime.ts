@@ -96,7 +96,7 @@ const GRADES: Record<Exclude<Daytime, "day">, Grade> = {
 };
 
 /** The gold the midday sun leans toward. */
-const MIDDAY_SUN = "#ffd391";
+const MIDDAY_SUN = "#ffca7c";
 
 /** a toward b by k (0..1), as #rrggbb. */
 export function mixHex(a: string, b: string, k: number): string {
@@ -126,8 +126,8 @@ export interface DayLight {
 export function lightFor(palette: WorldPalette, time: Daytime): DayLight {
   if (time === "day") {
     return {
-      palette: { ...palette, sun: mixHex(palette.sun, MIDDAY_SUN, 0.7), hemiSky: mixHex(palette.hemiSky, palette.skyTop, 0.7) },
-      sunPower: 1.5,
+      palette: { ...palette, sun: mixHex(palette.sun, MIDDAY_SUN, 0.8), hemiSky: mixHex(palette.hemiSky, palette.skyTop, 0.7) },
+      sunPower: 1.68,
       fillPower: 0.75,
     };
   }
