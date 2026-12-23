@@ -5,6 +5,7 @@
  * Settings, How to play and the results card.
  * Big, soft and tucked into the corners so the middle stays clear.
  */
+import { onTail, wayOut } from "./dogfight";
 import { ANIMALS, ANIMAL_IDS, type AnimalDef, STYLE_NAMES, canBoost, isHeli, isMedicAnimal } from "./animals";
 import { GAME_NAME } from "./brand";
 import { type Controls, type Device, keyBinds, padBinds } from "./input";
@@ -14,7 +15,7 @@ import { music, sfx } from "./audio";
 import { MAP_ZOOMS, type Settings, TEXT_SCALE, onSettings, setSetting, settings } from "./settings";
 import { createMenuNav, navigable } from "./nav";
 import { cue } from "./cues";
-import { CONQUEST_TARGET, type Difficulty, HOARD_TARGET, ITEMS, type ItemKind, type Match, type Mode, type QuickChatKind, setSpawnTarget, tune, turretLocked, coverOf, grenadesLeft } from "./sim";
+import { CONQUEST_TARGET, type Difficulty, HOARD_TARGET, ITEMS, type ItemKind, type Match, type Mode, type QuickChatKind, setSpawnTarget, tune, turretLocked, coverOf, evading, grenadesLeft } from "./sim";
 import { flies } from "./animals";
 import { type Award, type ChallengeCompletion, type Progress, UNLOCKS, costOf, nextUnlock } from "./progress";
 import { DAILY_BONUS } from "./daily";
@@ -85,6 +86,11 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-stryker .sub{font-size:10px;font-weight:800;letter-spacing:.45px;color:#cbd5e1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .fc-alert{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 106px);left:50%;transform:translateX(-50%);display:none;align-items:center;gap:7px;padding:5px 12px;border-radius:8px;background:rgba(218,38,56,.94);color:#fff;font-weight:900;font-size:12px;letter-spacing:.9px;white-space:nowrap;border:2px solid #ffd166;box-shadow:0 0 16px rgba(232,69,91,.7),0 3px 0 rgba(43,35,64,.3);animation:fcalert .45s ease-in-out infinite}
 .fc-alert.on{display:flex}
+/* A rival flyer on your tail: the missile alert's shape in amber, and a glow on the button that shakes it off. */
+.fc-alert.tail{top:calc(max(10px,var(--fc-sa-top)) + 138px);background:rgba(196,96,12,.94);border-color:#fff3d6;box-shadow:0 0 12px rgba(255,159,28,.6),0 3px 0 rgba(43,35,64,.3);animation:none}
+.fc-btn.shake{outline:3px solid #ffd166;outline-offset:2px;animation:fcshake .5s ease-in-out infinite alternate}
+@keyframes fcshake{from{outline-color:rgba(255,209,102,.35)}to{outline-color:#ffd166}}
+.fc-still .fc-btn.shake{animation:none}
 .fc-alert .tip{color:#ffd166}
 .fc-alert .tip:empty{display:none}
 .fc-alert .dir{display:inline-block;width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;border-bottom:12px solid #ffd166}
@@ -739,6 +745,7 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-dom{top:calc(var(--dst) + 60px);padding:3px 9px;font-size:11px;letter-spacing:.4px;max-width:calc(var(--dsw) - 16px)}
 .fc-ds .fc-stryker{top:calc(var(--dst) + 82px);min-width:190px;max-width:calc(var(--dsw) - 18px);padding:4px 8px}
 .fc-ds .fc-alert{top:calc(var(--dst) + 82px);padding:3px 8px;font-size:11px;letter-spacing:.5px;gap:4px;max-width:calc(var(--dsw) - 16px)}
+.fc-ds .fc-alert.tail{top:calc(var(--dst) + 108px)}
 .fc-ds .fc-alert .dir{border-left-width:4px;border-right-width:4px;border-bottom-width:9px}
 .fc-ds .fc-goal{top:calc(var(--dst) + 34px);padding:2px 8px;font-size:11px;max-width:calc(var(--dsw) - 16px);overflow:hidden;text-overflow:ellipsis}
 .fc-ds .fc-hearts{top:calc(var(--dst) + 42px);left:calc(var(--dsx) + 8px);font-size:14px;max-width:120px}
@@ -982,6 +989,9 @@ export interface MapPing {
   color: string;
   at: number;
 }
+
+/** What to do about a rival flyer on your tail, by the way out you have ready (see wayOut). */
+const TAIL_TIPS = { loop: "LOOP!", roll: "ROLL!", flares: "FLARES!", height: "HOLD UP OR DOWN!", boost: "BOOST!", "": "" } as const;
 
 export interface Hud {
   update(m: Match, controls: Controls, camYaw: number, deathMarks?: readonly DeathMark[], dt?: number): void;
@@ -1344,6 +1354,12 @@ export function createHud(controls: Controls): Hud {
   el("span", "", missileAlert).textContent = "MISSILE LOCK";
   // A plane with its ROLL or LOOP ready can shake the missile off: say so.
   const missileTip = el("span", "tip", missileAlert);
+  // A rival flyer on your tail, which way it is, and the quickest way to lose it.
+  const tailAlert = el("div", "fc-alert tail", root);
+  const tailDir = el("span", "dir", tailAlert);
+  el("span", "", tailAlert).textContent = "ON YOUR TAIL";
+  const tailTip = el("span", "tip", tailAlert);
+  let tailLeft = 0;
 
   const map = el("canvas", "fc-map", root) as HTMLCanvasElement;
   let liveMatch: Match | null = null;
@@ -3168,6 +3184,19 @@ export function createHud(controls: Controls): Hud {
         else if (lp && flies(lp.def) && !isHeli(lp.def)) tip = lp.rollCd <= 0 ? "ROLL!" : lp.loopCd <= 0 ? "LOOP!" : "";
         setText(missileTip, tip);
       }
+
+      // A rival flyer on your tail. It stays up a beat after, so it doesn't flicker as they weave.
+      const flyMe = m.players[m.localPlayerId];
+      const chaser = flyMe && !m.over ? onTail(m, flyMe) : undefined;
+      tailLeft = chaser ? 0.5 : Math.max(0, tailLeft - (dt ?? 0));
+      if (!flyMe || flyMe.out > 0 || !flies(flyMe.def) || evading(flyMe)) tailLeft = 0;
+      if (chaser) tailDir.style.transform = `rotate(${-(Math.atan2(chaser.x - flyMe.x, chaser.z - flyMe.z) - camYaw)}rad)`;
+      const out = tailLeft > 0 ? wayOut(flyMe) : "";
+      setText(tailTip, TAIL_TIPS[out]);
+      tailAlert.classList.toggle("on", tailLeft > 0 && !m.missileLock);
+      rollBtn.classList.toggle("shake", out === "roll" || out === "height");
+      loopBtn.classList.toggle("shake", out === "loop" || out === "height");
+      boostBtn.classList.toggle("shake", out === "boost");
 
       stick.style.display = knob.style.display = c.stick.active ? "block" : "none";
       const size = Math.max(1, Math.ceil(m.players.length / 2));
