@@ -27,7 +27,7 @@ import { createControls, flyStick, heliStick, keyBinds, padBinds, reverseStick, 
 import { type Action, keyLabel, padLabel } from "./binds";
 import { ActionBuffer, SpeculativeDedup, latencyProfile } from "./latency";
 import { GrenadeTrigger, type GrenadeShot } from "./grenadetrigger";
-import { type AnimalRig, buildAnimal, FACE_BLINK, FACE_HAPPY, keepAnimalLook, prepareAnimal, setInkScale, TIRE_COLOR, TREAD_GAP } from "./critters";
+import { type AnimalRig, buildAnimal, FACE_BLINK, FACE_HAPPY, keepAnimalLook, prepareAnimal, setCoat, setInkScale, TIRE_COLOR, TREAD_GAP } from "./critters";
 import { Exhaust } from "./exhaust";
 import { Crowd, TOKEN_RANGE } from "./crowd";
 import { CapsuleShadows, SHADOW_RUN, SHADOW_X, SHADOW_Z } from "./capsule";
@@ -238,6 +238,7 @@ let sharpness = newSharpness();
  * half its shadow work (see holdSixty), and only then goes all the way to 1x.
  */
 function newSharpness(): Sharpness {
+  setCoat(isSoftwareGl ? "low" : settings.graphics);
   if (isSoftwareGl) {
     look.set("low");
     return new Sharpness(1, 1);

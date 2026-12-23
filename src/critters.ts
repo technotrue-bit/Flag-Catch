@@ -15,6 +15,7 @@ import { RAMP } from "./models";
 import { PILE_CELLS, pileTexture } from "./pile";
 import { type Blob, blobOf, contactShade, INK_FAR, INK_NEAR, PLUSH_LIGHTS } from "./plush";
 import { sculpt, SCULPT_BLEND, SCULPT_BLEND_HEAD, SCULPT_CELL, SCULPT_MIN_RADIUS, type SculptPart } from "./sculpt";
+import type { Graphics } from "./settings";
 
 export interface AnimalRig {
   root: THREE.Group;
@@ -1512,9 +1513,31 @@ function bakeWhole(root: THREE.Object3D, body: THREE.Object3D): THREE.BufferGeom
  */
 const INK_WIDTH = { uGrow: { value: 0.003 } };
 
-/** Keep outlines about `px` CSS pixels wide for this camera and view height. */
+/** How wide, in the world, Normal's painted strands (see paintPile) should be one meter from the camera. */
+const STRAND_WIDTH = { uStrandGrow: { value: 0.006 } };
+/** This share of the view's height, so the coat reads the same on any screen... */
+const STRAND_VIEW = 1 / 170;
+/** ...but never thinner than this many CSS pixels, which would shimmer. */
+const STRAND_PX = 2;
+
+/** Keep outlines about `px` CSS pixels wide, and painted strands wide enough to see, for this camera and view height. */
 export function setInkScale(fovDeg: number, viewHeightCss: number, px = 1.3): void {
-  INK_WIDTH.uGrow.value = ((2 * Math.tan(THREE.MathUtils.degToRad(fovDeg) / 2)) / Math.max(1, viewHeightCss)) * px;
+  const tall = 2 * Math.tan(THREE.MathUtils.degToRad(fovDeg) / 2);
+  const h = Math.max(1, viewHeightCss);
+  INK_WIDTH.uGrow.value = (tall / h) * px;
+  STRAND_WIDTH.uStrandGrow.value = tall * Math.max(STRAND_VIEW, STRAND_PX / h);
+}
+
+/** Whether the pile is painted on the animals' skin: at Normal, in place of High's shells of fur (see setCoat). */
+let painted = false;
+
+/**
+ * The coat furry animals wear at a Graphics level: plain at Low, the pile
+ * painted on their skin at Normal, and at High shells of fur (main.ts shows
+ * `fur`), which cover the skin. Shaders built after this wear it.
+ */
+export function setCoat(level: Graphics): void {
+  painted = level === "normal";
 }
 
 /**
@@ -1525,6 +1548,7 @@ export function setInkScale(fovDeg: number, viewHeightCss: number, px = 1.3): vo
  */
 export const animalMat = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP });
 animalMat.onBeforeCompile = (shader) => {
+  if (painted) paintPile(shader);
   shader.uniforms.uInkGrow = INK_WIDTH.uGrow;
   shader.vertexShader = shader.vertexShader
     .replace(
@@ -1550,7 +1574,88 @@ animalMat.onBeforeCompile = (shader) => {
     );
   shader.fragmentShader = shader.fragmentShader.replace("#include <lights_toon_pars_fragment>", PLUSH_LIGHTS);
 };
-animalMat.customProgramCacheKey = () => "animal-plush";
+animalMat.customProgramCacheKey = () => (painted ? "animal-plush-pile" : "animal-plush");
+
+/** How many of the biggest of Normal's painted strands there are to a meter across the comb. */
+const STRANDS = 12;
+
+/**
+ * Normal's coat: the same pile as High's fur (see furMat), painted on the
+ * skin itself instead of grown in shells, so it costs two texture lookups a
+ * pixel and nothing more to draw. The strands come in sizes, each half the
+ * last: the two that read on this screen from here are blended, the finer
+ * fraying the ends of the bigger, so the coat shows on a phone from the
+ * game's own camera as well as close up, with next to no shimmer.
+ *
+ * A strand is laid out by how far along the comb it is, so the comb has to
+ * run one way over the whole animal: down and back, on a mane too (one that
+ * fans out from the middle would draw rings round it).
+ */
+function paintPile(shader: { vertexShader: string; fragmentShader: string; uniforms: Record<string, THREE.IUniform> }): void {
+  shader.uniforms.uPile = { value: pileTexture() };
+  shader.uniforms.uStrandGrow = STRAND_WIDTH.uStrandGrow;
+  shader.vertexShader = shader.vertexShader
+    .replace("#include <common>", "#include <common>\n#ifndef CROWD\nuniform float uStrandGrow;\nattribute float aCoat;\nvarying vec4 vCoat;\nvarying float vStrand;\n#endif")
+    .replace(
+      "#include <project_vertex>",
+      `#include <project_vertex>
+      #ifndef CROWD
+      // Where on the coat this is, and how strongly its pile shows: less seen edge-on, where the strands would crowd
+      // into each other.
+      vCoat = vec4(position, aCoat * smoothstep(0.1, 0.45, abs(dot(normalize(transformedNormal), normalize(mvPosition.xyz)))));
+      // Which size of strand is wide enough to see from here, in halvings of the biggest.
+      vStrand = max(0.0, -log2(${STRANDS.toFixed(1)} * max(1e-5, -mvPosition.z * uStrandGrow)));
+      #endif`,
+    );
+  shader.fragmentShader = shader.fragmentShader
+    .replace(
+      "#include <common>",
+      `#include <common>
+      #ifndef CROWD
+      uniform sampler3D uPile;
+      uniform mat3 normalMatrix;
+      varying vec4 vCoat;
+      varying float vStrand;
+      // How the strand here leans, in the coat's own space.
+      vec3 pileLean = vec3(0.0);
+      #endif`,
+    )
+    .replace(
+      "#include <color_fragment>",
+      `#include <color_fragment>
+      #ifndef CROWD
+      if (vCoat.w > 0.01) {
+        const vec3 comb = vec3(${COMB.toArray().map((v) => v.toFixed(3)).join(", ")});
+        float size = floor(vStrand);
+        float f = smoothstep(0.0, 1.0, vStrand - size);
+        // Laid out several times as long along the comb as across it.
+        vec3 laid = (vCoat.xyz - comb * dot(vCoat.xyz, comb) * 0.78) * exp2(size) * ${(STRANDS / PILE_CELLS).toFixed(3)};
+        vec4 fine = textureLod(uPile, laid * 2.0, 0.0);
+        vec4 big = textureLod(uPile, laid + comb * (fine.a - 0.4) * f * ${(0.5 / PILE_CELLS).toFixed(4)}, 0.0);
+        // The way from the middle of each strand, and how far from its root (0) to its tip (1), which lies over
+        // the next one's root.
+        vec3 offFine = 1.0 - fine.rgb * 2.0;
+        vec3 offBig = 1.0 - big.rgb * 2.0;
+        float alongFine = dot(offFine, comb);
+        float alongBig = dot(offBig, comb);
+        vec2 tip = clamp(vec2(alongBig, alongFine) * 0.95 + 0.5, 0.0, 1.0);
+        // Dark at the root and in the partings, light at the tip; on the whole as bright as the bare skin.
+        vec2 lit = tip * mix(vec2(0.6), vec2(1.0), smoothstep(0.0, 0.4, vec2(big.a, fine.a)));
+        diffuseColor.rgb *= 1.0 + 0.55 * vCoat.w * (mix(lit.x, lit.y, f) - 0.45) * vec3(0.9, 1.05, 1.15);
+        // Each strand is its own little rounded shape in the light.
+        vec3 across = mix(offBig - comb * alongBig, offFine - comb * alongFine, f);
+        pileLean = (across * 0.7 + comb * (0.5 - mix(tip.x, tip.y, f)) * 0.3) * vCoat.w;
+      }
+      #endif`,
+    )
+    .replace(
+      "#include <normal_fragment_maps>",
+      `#include <normal_fragment_maps>
+      #ifndef CROWD
+      normal = normalize(normal + normalMatrix * pileLean);
+      #endif`,
+    );
+}
 
 /** Copy the animal shader's additions onto a clone of animalMat (Material.clone drops them). */
 export function keepAnimalLook(copy: THREE.Material, from: THREE.Material): void {
@@ -1624,11 +1729,12 @@ function bake(group: THREE.Group, keep: Set<THREE.Object3D>, furFor: string | nu
     const soft = geo.attributes.aSoft as THREE.BufferAttribute;
     let furry = 0;
     for (let i = 0; i < soft.count; i++) furry += soft.getX(i) >= 0.95 ? 1 : 0;
-    if (furFor !== null && furry > soft.count / 2) pelt.push(withFurLength(geo, furLen as THREE.BufferAttribute));
-    const near = inked(geo.clone(), 0);
+    const hair = furFor !== null && furry > soft.count / 2 ? withFurLength(geo, furLen as THREE.BufferAttribute) : null;
+    if (hair) pelt.push(hair);
+    const near = coated(inked(geo.clone(), 0), hair);
     if (face) faceMorphs(near, undefined);
     parts.push(near);
-    const line = inked(shell(geo, null), 1);
+    const line = coated(inked(shell(geo, null), 1), null);
     if (face) faceMorphs(line, undefined);
     parts.push(line);
     for (const m of joined) group.remove(m);
@@ -1649,14 +1755,13 @@ function bake(group: THREE.Group, keep: Set<THREE.Object3D>, furFor: string | nu
     const eye = mesh.userData.eye as [number, number, number, number] | undefined;
     // Fur on the animal's own soft coat: not its eyes, blush, team-colored hat or scarf, or its ride.
     const col = mesh.userData.color as string;
-    if (furFor !== null && soft >= 0.95 && col !== BLUSH) {
-      pelt.push(withFurLength(geo, new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count).fill(FUR_LONG[col] ?? 1), 1)));
-    }
-    const near = inked(geo.clone(), 0);
+    const hair = furFor !== null && soft >= 0.95 && col !== BLUSH ? withFurLength(geo, new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count).fill(FUR_LONG[col] ?? 1), 1)) : null;
+    if (hair) pelt.push(hair);
+    const near = coated(inked(geo.clone(), 0), hair);
     if (face) faceMorphs(near, eye);
     parts.push(near);
     if (mesh.userData.ink) {
-      const line = inked(shell(geo, color), 1);
+      const line = coated(inked(shell(geo, color), 1), null);
       if (face) faceMorphs(line, eye);
       parts.push(line);
     }
@@ -1675,6 +1780,26 @@ function bake(group: THREE.Group, keep: Set<THREE.Object3D>, furFor: string | nu
     const coat = furCoat(pelt);
     if (coat) group.add(coat);
   }
+}
+
+/**
+ * Mark a part with how strongly Normal's painted pile shows on it (aCoat, see paintPile). `hair` is its fur (see
+ * withFurLength), or null for a part that grows none.
+ */
+function coated(geo: THREE.BufferGeometry, hair: THREE.BufferGeometry | null): THREE.BufferGeometry {
+  const out = new Float32Array(geo.attributes.position.count);
+  if (hair) {
+    const { aFurLen, normal } = hair.attributes;
+    for (let i = 0; i < out.length; i++) {
+      // A muzzle's or a paw's short nap is quieter than a coat, and so are strands seen end-on, combed into the skin
+      // (a brow): only their ends show there, as grain.
+      const nap = 0.4 + 0.6 * THREE.MathUtils.clamp((aFurLen.getX(i) - 0.55) / 0.45, 0, 1);
+      const into = Math.abs(normal.getX(i) * COMB.x + normal.getY(i) * COMB.y + normal.getZ(i) * COMB.z);
+      out[i] = nap * (1 - 0.9 * THREE.MathUtils.smoothstep(into, 0.6, 0.9));
+    }
+  }
+  geo.setAttribute("aCoat", new THREE.BufferAttribute(out, 1));
+  return geo;
 }
 
 /** A copy of a part for its fur coat, with how long its fur grows at each vertex. */
