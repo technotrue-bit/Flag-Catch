@@ -2335,7 +2335,7 @@ function handleEvents(silent = false): void {
       case "grab": {
         if (near > 0.01) sfx.grab(pan, near);
         const thief = match.players[e.player];
-        if (thief) fx.pickup(e.x, e.y, e.z, TEAMS[visTeam(thief.team === 0 ? 1 : 0)].color, true);
+        if (thief) fx.flagGrab(e.x, e.y, e.z, TEAMS[visTeam(thief.team === 0 ? 1 : 0)].color);
         talk(e.player, "happy");
         if (mine) {
           hud.call("GOT ONE! RUN HOME!", FLAG_FREE);
@@ -2525,7 +2525,7 @@ function handleEvents(silent = false): void {
           hud.call(`GOT ${ITEMS[e.item].name}!`, "#ff6b9a");
           cue("powerUp");
         }
-        if (near > 0.01 || mine) fx.pickup(e.x, match.players[e.player]?.y ?? surfaceHeight(e.x, e.z), e.z, "#ff6b9a", false);
+        if (near > 0.01 || mine) fx.pickup(e.x, match.players[e.player]?.y ?? surfaceHeight(e.x, e.z), e.z, "#ff6b9a");
         break;
       case "use":
         if (near > 0.01) sfx.use(pan, near);
