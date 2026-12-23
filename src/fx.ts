@@ -104,9 +104,14 @@ export class Fx {
     this.blasts.hit(x, y, z, dx, dz, css, big, this.amount);
   }
 
-  /** Something picked up at (x, y, z), in the color `css`; `big` for a flag. */
-  pickup(x: number, y: number, z: number, css: string, big: boolean): void {
-    this.blasts.pickup(x, y, z, css, big, this.amount);
+  /** An item picked up at (x, y, z), in the color `css`. */
+  pickup(x: number, y: number, z: number, css: string): void {
+    this.blasts.pickup(x, y, z, css, this.amount);
+  }
+
+  /** A flag of the color `css` grabbed at (x, y, z). */
+  flagGrab(x: number, y: number, z: number, css: string): void {
+    this.blasts.flagGrab(x, y, z, css, this.amount);
   }
 
   /** Smoke behind a missile (see Blasts.trail). Call once a frame, with what it returned last time as `owed`. */
@@ -213,6 +218,8 @@ const FLASH = 0;
 const HALO = 1;
 const SPARK = 2;
 const TWINKLE = 3;
+const LICK = 4;
+const BEAM = 5;
 const RING = 0;
 const SCORCH = 1;
 const LIT = 2;
@@ -496,7 +503,28 @@ function glowMaterial(): THREE.ShaderMaterial {
         float kind = aShape.z;
         vec4 mvPosition;
         vec2 corner = position.xy;
-        if (kind > 2.5) {
+        if (kind > 4.5) {
+          // A beam: stands on the ground, shoots up, then narrows away. Set behind the rider, so it never covers them.
+          mvPosition = toView(aStart.xyz);
+          mvPosition.xyz += normalize(mvPosition.xyz) * 1.2;
+          float up = 1.0 - pow(1.0 - min(1.0, k * 4.0), 3.0);
+          float wide = aShape.x * (1.0 - smoothstep(0.55, 1.0, k)) * (1.0 + 0.5 * smoothstep(9.0, 26.0, -mvPosition.z));
+          mvPosition.xy += vec2(corner.x * wide, (corner.y + 0.5) * aShape.y * up);
+        } else if (kind > 3.5) {
+          // A lick of flame: a tongue from its root to its tip, stretched along its flight as seen on screen.
+          vec3 dir = normalize(aVel.xyz);
+          float far = 1.0 + 0.35 * smoothstep(9.0, 26.0, distance(cameraPosition, aStart.xyz));
+          float L = aShape.x * far * (0.45 + 0.55 * min(1.0, k * 4.0)) * (1.0 - 0.5 * smoothstep(0.5, 1.0, k));
+          float W = aShape.y * far;
+          vec3 root = aStart.xyz + aVel.xyz * (1.0 - exp(-5.0 * age)) / 5.0;
+          mvPosition = toView(root);
+          vec2 axis = (mat3(viewMatrix) * dir).xy * L;
+          float len = length(axis);
+          axis = len > 0.001 ? axis / len : vec2(0.0, 1.0);
+          // Seen end on it still shows a stub.
+          len = max(len, W * 0.8);
+          mvPosition.xy += axis * (corner.x + 0.5) * len + vec2(-axis.y, axis.x) * corner.y * W;
+        } else if (kind > 2.5) {
           // A twinkle: tossed up, slows and hangs, popping in and shrinking away.
           mvPosition = toView(aStart.xyz + aVel.xyz * (1.0 - exp(-4.0 * age)) / 4.0);
           float size = mix(aShape.x, aShape.y, smoothstep(0.0, 0.2, k)) * (1.0 - smoothstep(0.55, 1.0, k));
@@ -545,6 +573,36 @@ function glowMaterial(): THREE.ShaderMaterial {
       varying float vKind;
       varying float vFade;
       void main() {
+        if (vKind > 4.5) {
+          // Hard-edged, bright down the sides, with arrowheads streaming up it, thinning out toward the top.
+          float h = vUv.y * 0.5 + 0.5;
+          float ax = abs(vUv.x);
+          float arrow = step(0.5, fract(h * 5.0 + ax * 0.35 - vK * 3.0));
+          float side = step(0.8, ax);
+          vec3 c = mix(vColor.rgb, vec3(1.0), max(side * 0.45, arrow * 0.14));
+          float cover = (0.62 + 0.23 * arrow + 0.38 * side) * (1.0 - smoothstep(0.3, 1.0, h)) * (1.0 - smoothstep(0.7, 1.0, vK)) * vFade;
+          gl_FragColor = linearToOutputTexel(vec4(c, 1.0)) * min(cover, 1.0);
+          return;
+        }
+        if (vKind > 3.5) {
+          // Flame in flat steps of heat with hard edges: white-yellow at the root, orange, then red, wagging to a point.
+          float u = vUv.x * 0.5 + 0.5;
+          float y = vUv.y + 0.3 * u * u * sin(u * 5.0 + vSeed * 40.0 - vK * 7.0);
+          float wide = 1.5 * sqrt(u + 0.015) * pow(1.0 - u, 0.85) * (1.0 - 0.85 * vK * vK);
+          float in_ = 1.0 - abs(y) / max(wide, 0.001);
+          float px = max(fwidth(in_), 0.02);
+          float cover = smoothstep(0.0, px, in_);
+          // The tips thin out to nothing, like flame does, rather than ending in a solid point.
+          cover *= 1.0 - 0.8 * smoothstep(0.5, 1.0, u);
+          if (cover < 0.01) discard;
+          float heat = in_ * 0.75 + (1.0 - u) * 0.45 - vK * 0.7;
+          vec3 c = vec3(0.62, 0.07, 0.02);
+          c = mix(c, vec3(1.0, 0.27, 0.02), step(0.08, heat));
+          c = mix(c, vec3(1.15, 0.68, 0.06), step(0.34, heat));
+          c = mix(c, vec3(1.3, 1.15, 0.62), step(0.64, heat));
+          gl_FragColor = linearToOutputTexel(vec4(c, 1.0)) * cover * vFade;
+          return;
+        }
         if (vKind > 2.5) {
           // A solid four-point star, white at heart. It covers what's behind it, as light added to a bright field only turns white.
           float star = sqrt(abs(vUv.x)) + sqrt(abs(vUv.y));
@@ -790,14 +848,25 @@ class Blasts {
     const r = Math.random;
     const fx = Math.sin(heading);
     const fz = Math.cos(heading);
+    // Set back a little from where the shot starts, so it comes out of the shooter rather than hanging in front.
+    x -= fx * 0.6 * size;
+    z -= fz * 0.6 * size;
     // A white-hot star at the barrel, gone in a blink, never the same twice.
-    this.glow.add([x + fx * 0.3 * size, y, z + fz * 0.3 * size, t], [0, 0, 0, 0.075], [0.8 * size, (1.5 + r() * 0.4) * size, FLASH, r()], [1.9, 0.75, 0.12, 0.4]);
-    // A tongue of flame out ahead of it, longest in the middle.
-    const tongues = size > 0.6 ? 1 : 0;
-    for (let i = -tongues; i <= tongues; i++) {
-      const a = heading + i * 0.3 + (r() - 0.5) * 0.12;
-      const sp = (i === 0 ? 7 : 4.5) * size;
-      this.glow.add([x, y, z, t], [Math.sin(a) * sp, 0, Math.cos(a) * sp, 0.09], [(i === 0 ? 1.7 : 1.1) * size, 0.75 * size, SPARK, r()], [2.2, 0.85, 0.12, 0.4]);
+    this.glow.add([x + fx * 0.3 * size, y, z + fz * 0.3 * size, t], [0, 0, 0, 0.075], [0.7 * size, (1.5 + r() * 0.3) * size, FLASH, r()], [1.1, 0.4, 0.06, 0.4]);
+    // Licks of flame: a long one down the barrel, shorter ones splayed round it, so it's a shape from every side.
+    const n0 = Math.round((size > 0.6 ? 6 : 3) * (0.5 + 0.5 * amount));
+    for (let i = 0; i <= n0; i++) {
+      const round = ((i + r() * 0.5) / n0) * Math.PI * 2;
+      const splay = i === 0 ? 0 : 0.5 + r() * 0.45;
+      const side = Math.cos(round) * Math.sin(splay);
+      const sp = (i === 0 ? 5 : 3.5) * size;
+      const ahead = Math.cos(splay);
+      this.glow.add(
+        [x + fx * 0.15 * size, y, z + fz * 0.15 * size, t],
+        [(fx * ahead + fz * side) * sp, Math.sin(round) * Math.sin(splay) * sp, (fz * ahead - fx * side) * sp, i === 0 ? 0.12 : 0.08 + r() * 0.04],
+        [(i === 0 ? 2.3 : 1 + r() * 0.5) * size, (i === 0 ? 0.85 : 0.55) * size, LICK, r()],
+        [0, 0, 0, 0],
+      );
     }
     // Streaks thrown out ahead of it in a narrow cone.
     const n = Math.max(2, Math.round((3 + 5 * size) * amount));
@@ -816,25 +885,49 @@ class Blasts {
   }
 
   /** Unlike a shot or a hit, it doesn't burst: a ring spreads on the ground and solid stars float up and hang. */
-  pickup(x: number, y: number, z: number, css: string, big: boolean, amount: number): void {
+  pickup(x: number, y: number, z: number, css: string, amount: number): void {
     const t = this.time;
     const r = Math.random;
-    const s = big ? 1.3 : 1;
     const [cr, cg, cb] = lin(css);
-    this.glow.add([x, y + 0.9, z, t], [0, 0, 0, 0.45], [1.5 * s, 3 * s, HALO, r()], [cr * 0.9 + 0.1, cg * 0.9 + 0.1, cb * 0.9 + 0.1, 0]);
-    const n = Math.max(4, Math.round((big ? 12 : 10) * amount));
+    this.glow.add([x, y + 0.9, z, t], [0, 0, 0, 0.45], [1.5, 3, HALO, r()], [cr * 0.9 + 0.1, cg * 0.9 + 0.1, cb * 0.9 + 0.1, 0]);
+    const n = Math.max(4, Math.round(10 * amount));
     for (let i = 0; i < n; i++) {
       const a = (i / n) * Math.PI * 2 + r() * 0.4;
       const out = 1.1 + r() * 1.1;
       this.glow.add(
-        [x + Math.cos(a) * 0.7 * s, y + 0.3 + r() * 0.5, z + Math.sin(a) * 0.7 * s, t + r() * 0.15],
-        [Math.cos(a) * out, (5 + r() * 5) * s, Math.sin(a) * out, 0.55 + r() * 0.3],
-        [0.2 * s, (0.6 + r() * 0.35) * s, TWINKLE, r()],
+        [x + Math.cos(a) * 0.7, y + 0.3 + r() * 0.5, z + Math.sin(a) * 0.7, t + r() * 0.15],
+        [Math.cos(a) * out, (5 + r() * 5), Math.sin(a) * out, 0.55 + r() * 0.3],
+        [0.2, (0.6 + r() * 0.35), TWINKLE, r()],
         i % 2 ? [1, 0.64, 0.1, 0] : [cr, cg, cb, 0],
       );
     }
     const ground = surfaceHeight(x, z);
-    if (Math.abs(y - ground) < 1.5) this.marks.add([x, ground, z, t], [0, 1, 0, 0.6], [0.6, 2.8 * s, RING, r()], [cr, cg, cb, 1]);
+    if (Math.abs(y - ground) < 1.5) this.marks.add([x, ground, z, t], [0, 1, 0, 0.6], [0.6, 2.8, RING, r()], [cr, cg, cb, 1]);
+  }
+
+  /** The biggest moment there is, so it's like nothing else: a tall beam in the flag's color, and stars climbing round it, wide of the rider's face. */
+  flagGrab(x: number, y: number, z: number, css: string, amount: number): void {
+    const t = this.time;
+    const r = Math.random;
+    const [cr, cg, cb] = lin(css);
+    // From the ground up, even when a flyer took it.
+    const ground = surfaceHeight(x, z);
+    const foot = Math.min(y, ground);
+    this.glow.add([x, foot, z, t], [0, 0, 0, 1], [1.9, 12 + y - foot, BEAM, r()], [cr, cg, cb, 0]);
+    const n = Math.max(5, Math.round(12 * amount));
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + r() * 0.3;
+      this.glow.add(
+        [x + Math.cos(a) * 1.9, y + r() * 1.5, z + Math.sin(a) * 1.9, t + r() * 0.3],
+        [Math.cos(a) * 1.5, 11 + r() * 13, Math.sin(a) * 1.5, 0.6 + r() * 0.35],
+        [0.2, 0.6 + r() * 0.35, TWINKLE, r()],
+        [cr, cg, cb, 0],
+      );
+    }
+    if (Math.abs(y - ground) < 1.5) {
+      this.marks.add([x, ground, z, t], [0, 1, 0, 0.6], [0.8, 4.2, RING, r()], [cr, cg, cb, 1]);
+      this.marks.add([x, ground, z, t + 0.18], [0, 1, 0, 0.6], [0.6, 3, RING, r()], [1, 1, 1, 1]);
+    }
   }
 
   hit(x: number, y: number, z: number, dx: number, dz: number, css: string, big: boolean, amount: number): void {

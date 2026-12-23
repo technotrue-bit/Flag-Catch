@@ -74,3 +74,23 @@ Bar: Overwatch (Steam 2357570). Judges are fresh, blind, and pick one of two fra
 - Cost in the 10-a-side fight: 281 ms a frame before, 272 ms after (first version), and 568 ms each with four captures running (final), on a software renderer. No difference could be measured; no real phone has been tried.
 - The gold trail of a missile after you, seen side-on: clearly gold beside a rival's red one. By eye only.
 - Next: licks of flame, hard-edged, for muzzle flashes and explosions.
+
+## Round 8: a flag grab like nothing else, and flame with edges
+
+- Shots: a rider picking up an item beside one grabbing a flag, and the side-on shotgun blast (Normal, phone-sized canvas, Home Isle). High (dunes) and Low checked for the parts they show.
+- Changed: a flag grab throws up a tall beam in the flag's color behind the rider, with stars climbing wide of their face; a muzzle flash is made of hard-edged licks of flame, white-yellow to orange to red, instead of a soft glow.
+- Ship gate (1 judge): won both, the flag about 90% sure and the shotgun about 70%.
+- Tried and dropped: the same licks leaping out of explosions. Two versions looked like loose petals by eye; the third went to a judge and lost both shots (about 65% at play distance, 75% closer): horns and foliage stuck onto the fireballs. Explosions are as they were.
+- Bar gate (1 judge, muzzle flash against the gunner in Steam screenshot 4): lost, about 85% sure. Named gap in ours: near-equal, evenly fanned petals, each with its own outline, so it reads as a flower. Wanted: one or two forward spikes twice as long, uneven widths and angles, one shared ramp from a white-hot core to deep orange tips, and a few loose shards.
+- Flaws named in the winners: the beam is a flat, see-through panel that washes out the name tag; the flash floats a little ahead of the rider, with no gun to be seen.
+- Next: the uneven, one-core muzzle flash; explosions with more outward force from their own shape, not from added spikes.
+
+## Round 9: a shot that comes out of the shooter
+
+- Shot: the side-on shotgun blast at two moments, two frames apart (Normal, phone-sized canvas, Home Isle), with the shooter moved so nothing covers the flash. High (dunes) and Low checked by eye.
+- Changed, on the live flash: it starts at the shooter instead of floating ahead, its tips thin out, its core is a little bigger, and the shotgun's confetti flies out ahead instead of covering the root.
+- Three versions went to judges, so a lucky pass is likelier than usual. In order: one long tongue with a shared color ramp (lost both: a flamethrower, then debris); a spiky burst with a big white core (lost both: a jet exhaust, then debris); this one (won both, about 75% and 70%).
+- Also tried and dropped: jets of fire flung out of explosions. The first version lost at play distance and won closer (about 65% and 60%); the second, with the jets shrinking away at distance, lost both (about 65% and 60%). Explosions are as they were.
+- Bar gate (1 judge, against the gunner in Steam screenshot 4): lost, about 85% sure. Named gap in ours: even, leaf-like spikes, each with its own outline and inner streaks. Wanted: one near-white core over the inner third, and 3 to 5 jagged shards of very different sizes.
+- Worth knowing: the two versions that followed the bar judge's advice both lost to the live one. What won was where the flash sits, not its shape.
+- Next: KO pop, helicopter over sand and the smoke screen, none of which has had a round yet.
