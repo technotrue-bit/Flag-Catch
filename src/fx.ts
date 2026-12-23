@@ -592,10 +592,8 @@ function glowMaterial(): THREE.ShaderMaterial {
           float in_ = 1.0 - abs(y) / max(wide, 0.001);
           float px = max(fwidth(in_), 0.02);
           float cover = smoothstep(0.0, px, in_);
-          // A blast's licks (vColor.r 1) melt into the fire they come out of: only their tips show, and cooler.
-          cover *= mix(1.0, smoothstep(0.22, 0.5, u), vColor.r);
           if (cover < 0.01) discard;
-          float heat = in_ * 0.75 + (1.0 - u) * 0.45 - vK * 0.7 - vColor.r * 0.12;
+          float heat = in_ * 0.75 + (1.0 - u) * 0.45 - vK * 0.7;
           vec3 c = vec3(0.62, 0.07, 0.02);
           c = mix(c, vec3(1.0, 0.27, 0.02), step(0.08, heat));
           c = mix(c, vec3(1.15, 0.68, 0.06), step(0.34, heat));
@@ -809,19 +807,6 @@ class Blasts {
         [0, 0, 0, 0],
       );
     }
-    // Licks of flame leaping out of it, up more than sideways.
-    const licks = many(small ? 6 : 8);
-    for (let i = 0; i < licks; i++) {
-      const a = (i / licks) * Math.PI * 2 + r() * 0.6;
-      const up = 0.25 + r() * 0.85;
-      const sp = (2 + r() * 1.5) * s;
-      this.glow.add(
-        [x + Math.cos(a) * 0.65 * s, y + (0.6 + up * 0.6) * s, z + Math.sin(a) * 0.65 * s, t + 0.02 + r() * 0.14],
-        [Math.cos(a) * sp + leanX, up * sp, Math.sin(a) * sp + leanZ, 0.2 + r() * 0.16],
-        [(1.7 + r() * 1.2) * s, (1.1 + r() * 0.6) * s, LICK, r()],
-        [1, 0, 0, 0],
-      );
-    }
     // Sparks, streaking out and falling.
     const sparks = many(small ? 16 : 24);
     for (let i = 0; i < sparks; i++) {
@@ -920,7 +905,10 @@ class Blasts {
     const t = this.time;
     const r = Math.random;
     const [cr, cg, cb] = lin(css);
-    this.glow.add([x, y, z, t], [0, 0, 0, 1], [1.9, 12, BEAM, r()], [cr, cg, cb, 0]);
+    // From the ground up, even when a flyer took it.
+    const ground = surfaceHeight(x, z);
+    const foot = Math.min(y, ground);
+    this.glow.add([x, foot, z, t], [0, 0, 0, 1], [1.9, 12 + y - foot, BEAM, r()], [cr, cg, cb, 0]);
     const n = Math.max(5, Math.round(12 * amount));
     for (let i = 0; i < n; i++) {
       const a = (i / n) * Math.PI * 2 + r() * 0.3;
@@ -931,7 +919,6 @@ class Blasts {
         [cr, cg, cb, 0],
       );
     }
-    const ground = surfaceHeight(x, z);
     if (Math.abs(y - ground) < 1.5) {
       this.marks.add([x, ground, z, t], [0, 1, 0, 0.6], [0.8, 4.2, RING, r()], [cr, cg, cb, 1]);
       this.marks.add([x, ground, z, t + 0.18], [0, 1, 0, 0.6], [0.6, 3, RING, r()], [1, 1, 1, 1]);
