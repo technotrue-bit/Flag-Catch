@@ -148,6 +148,8 @@ describe("the rider pick's details", () => {
   it("say something for every rider: class, role, attack and special", () => {
     for (const id of ANIMAL_IDS) {
       const f = riderFacts(ANIMALS[id]);
+      // One line each on a phone held sideways.
+      expect([id, f.attack.length <= 38, f.special.length <= 38]).toEqual([id, true, true]);
       expect(["Land", "Water", "Air"]).toContain(f.cls);
       for (const v of [f.role, f.roleLine, f.attack, f.special]) expect(v.length).toBeGreaterThan(3);
     }
