@@ -356,3 +356,54 @@ That verdict was one too many decided by chance, so the shots changed before rou
   them, so they read as blurry, half-transparent smudges with no solid volume and no glow to light the scene". That came
   with round 16's side sun, which put half of each cloud in shade. The judge asked for a firm silhouette, a warm bright
   edge on the sun's side, a clearly darker cool underside, and one luminous bank behind the hill.
+
+## Round 18: Home Isle at midday, at desktop size on High and at phone size on Normal (not shipped on its own)
+
+- Change, for bar gate 13: the clouds' shaded sides went blue violet and clearly darker than the sky, their outlines
+  firmed up, and the far ones massed into one bank that swells behind the hill a match opens on. The clouds drifting over
+  the island were still faceted shapes. They are now soft cards cut from the same sculpted vapor as the far ones, lit for
+  wherever the sun stands from there: one draw, moved on the GPU instead of placing 106 puffs every frame (more on bigger
+  maps).
+- Ship gate (1 judge, both frames, against rounds 14 to 17): **won on both**. Judge's gap for the old build: "the shaded
+  side of every cumulus fades to near-transparent sky blue instead of holding an opaque cool lavender-grey core and
+  underside, so the clouds read as thin white cutouts with no mass".
+- Held back all the same. The orchestrator saw a tall cloud on a phone at night, in the live game, that read as a dark
+  smudge. Its shaded side was darker than the night sky, and this round made that worse and gave the new island clouds
+  the same fault.
+
+## Bar gate 14: Home Isle at midday (play view), with round 18, vs Sky: Children of the Light (village)
+
+- **Lost** (1 judge). Named gap: "ragged-edged lumps with mottled, muddy mauve-grey shadow cores that sit like cutouts on
+  the blue, so the sky never reads as the scene's light source; merge them into a few broad, soft-edged masses, lift
+  their shadows to a luminous pale blue-cream, and let that glow bleed as haze over the far treeline and hill crest".
+- Gate 13 had asked for darker shade, so Sky's own frame was measured to settle it. Its cloud bank is the brightest thing
+  on screen: half of it is above 250 of 255, and on the left bank even the darkest twentieth is about 235. Round 18's
+  middle value was 213 and its darkest twentieth 155. In Sky the land carries the dark, not the clouds.
+
+## Round 19: Home Isle at midday, at desktop size on High and at phone size on Normal
+
+- Change: the sky is the light source.
+  - A fair cloud's shaded side is the sky's own color made paler and a little violet, always lighter than the sky behind
+    it. A test holds every fair world to that at every hour. The live game broke it in all of them by day, in the morning
+    and at night (0.68 to 0.87 of the sky's brightness), which is what the smudge was.
+  - The clouds are broader and smoother: fewer, larger towers, shallower bumps, calmer edges, and light that follows the
+    big forms.
+  - Their glow spills over the far treeline and hilltops as sunlit haze (`ATMO4` in `atmos.ts`), most toward the sun.
+    The sea keeps its own color, animals and their rides take less of it, and there is none at night, in rain, in storms
+    or over lava. Storm clouds stay as heavy as they were.
+- Ship gate for rounds 18 and 19 together against the live game (1 judge, both frames): **won on both**. Judge's gap for
+  the live build: "overhead cloud is a hard-edged, clay-like lump with a flat lavender-grey underside, cropped by the top
+  of both frames and clashing with the painterly cumulus on the horizon".
+- After the gate: morning shade came up a little, because the new test caught Home Isle and Frost just under the line,
+  and the new haze now shares the old one's falloff to save time. That moves the judged frames by less than half a
+  brightness level on average, and by 9 of 255 at most.
+- Checked by eye, not judged: night in two directions, morning, sunset, Storm, Frost, Lagoon, Dunes, Lava and Bluffs at
+  phone size on Normal, Home Isle on Low, and the wide view on High.
+- Cost: a phone-size frame on Normal takes 219 to 223 ms to draw on the software renderer, against 215 to 217 for the
+  live build (about 2% more). Only the ratio means anything, and it isn't timed on a real phone.
+
+## Bar gate 15: Home Isle at midday (play view), with rounds 18 and 19, vs Sky: Children of the Light (village)
+
+- **Lost** (1 judge), but the gap has left the sky for the ground: "the sunlight is flat, holding the whole hill at one
+  even, saturated green from the kart to the treeline with only the hard cast shadows breaking it, so it needs large soft
+  cloud shadows and a warm-lit to cool-teal shade gradient rolling over the slope to give the ground volume and depth".

@@ -7,8 +7,8 @@
  * - Sunbeams: a few faint shafts of light slanting down from the sun across
  *   the island in the morning and at sunset (fainter by day, none in rain or
  *   at night). They're soft glowing shapes, not true light shafts.
- * - Clouds: soft cumulus drifting over the island, lit like real ones (see
- *   buildClouds).
+ * - Clouds: cumulus drifting over the island, of the same soft vapor as the
+ *   ones on the horizon (see buildClouds).
  * - Motes: specks of pollen and dust drifting in the air round the camera,
  *   glowing when the sun is behind them; fireflies at night (see buildMotes).
  */
@@ -17,7 +17,7 @@ import { ATMO2, SUN_DIR } from "./atmos";
 import { BEND } from "./globe";
 import type { Daytime } from "./daytime";
 import { mixHex } from "./daytime";
-import { type CloudStrip, STRIP_LOW, STRIP_TALL, cloudPuffs, cloudStrip } from "./cloudbank";
+import { CARD_KINDS, type CloudStrip, STRIP_LOW, STRIP_TALL, cardPuffs, cloudPuffs, cloudStrip } from "./cloudbank";
 import { mulberry32 } from "./rng";
 import { WATER_Y, WORLD_HALF_X, WORLD_HALF_Z } from "./terrain";
 import type { WeatherState } from "./weather";
@@ -155,139 +155,185 @@ export function buildSunbeams(rng: () => number, halfX: number, halfZ: number, g
 
 /** Soft cumulus over the island, in one instanced batch. */
 export interface Clouds {
-  mesh: THREE.InstancedMesh;
+  mesh: THREE.Mesh;
   update(t: number): void;
+  dispose(): void;
 }
 
-/** How far down a puff's round underside is cut flat (a fraction of its height), so a cloud sits on one level base. */
-export const CLOUD_BASE = 0.3;
-
-/** The colors a cloud is painted in: its sunlit side, its shaded side and how strongly its thin edges catch the light. */
+/**
+ * The colors a cloud is painted in: its sunlit side, its shaded side, how strongly its thin edges catch the light, and
+ * how dark and how bright its shade runs (fair clouds glow through, storm clouds don't).
+ */
 export interface CloudLight {
   lit: string;
   shade: string;
   rim: number;
+  deep: readonly [number, number];
 }
 
 /**
- * Clouds take the light of the hour: white tops and sky-blue shade by day,
- * gold tops and rose shade at sunset, dim moonlit blue at night, grey in a
- * storm and dull red over lava.
+ * Clouds take the light of the hour: white by day, gold at sunset, moonlit at
+ * night, grey in a storm and dull red over lava. In fair weather their shaded
+ * side is the sky's own color made paler and a little violet, always lighter
+ * than the sky behind it: that is what makes a cloud solid and lit from
+ * within, where a darker shade reads as rock by day and as a smudge at night.
  */
 export function cloudLightFor(P: WorldPalette, time: Daytime, stormy: boolean, lava: boolean): CloudLight {
-  if (lava) return { lit: "#b08a84", shade: "#4f3c45", rim: 0.4 };
-  if (stormy) return { lit: mixHex("#c9ced9", P.skyHorizon, 0.25), shade: mixHex("#5c677e", P.skyTop, 0.2), rim: 0.25 };
+  if (lava) return { lit: "#b08a84", shade: "#4f3c45", rim: 0.4, deep: [0.5, 0.95] };
+  if (stormy) return { lit: mixHex("#c9ced9", P.skyHorizon, 0.25), shade: mixHex("#5c677e", P.skyTop, 0.2), rim: 0.25, deep: [0.5, 0.95] };
   const lit = mixHex("#ffffff", P.sun, time === "day" ? 0.12 : 0.55);
-  // Shade is the sky's own light, leaning lavender: grey would read as rock.
-  const shade = mixHex(P.skyTop, "#a9aee6", time === "night" ? 0.15 : 0.45);
-  if (time === "night") return { lit: mixHex(lit, "#1c2550", 0.55), shade: mixHex(shade, "#0d1230", 0.35), rim: 0.55 };
-  return { lit, shade, rim: 1 };
+  // The sky as it is behind the clouds, partway up from the horizon.
+  const behind = mixHex(P.skyTop, P.skyHorizon, 0.6);
+  if (time === "night") {
+    const moonlit = mixHex(lit, "#1c2550", 0.5);
+    return { lit: moonlit, shade: mixHex(behind, moonlit, 0.35), rim: 0.55, deep: [0.86, 1.05] };
+  }
+  const shade = { morning: mixHex(behind, "#cfc9e6", 0.5), day: mixHex(behind, "#e3dff0", 0.6), sunset: mixHex(behind, "#a79fd6", 0.5) }[time];
+  return { lit, shade, rim: 1, deep: [{ morning: 0.8, day: 0.74, sunset: 0.72 }[time], 1.04] };
+}
+
+/** The bright haze the clouds' feet melt into, whose light spills over the far trees and hilltops (see atmos.ts). */
+export function cloudGlow(P: WorldPalette, time: Daytime): string {
+  return mixHex(P.skyHorizon, cloudLightFor(P, time, false, false).lit, 0.55);
+}
+
+function cloudUniforms(light: CloudLight) {
+  return {
+    uCloudLit: { value: new THREE.Color(light.lit) },
+    uCloudShade: { value: new THREE.Color(light.shade) },
+    uCloudRim: { value: light.rim },
+    uCloudDeep: { value: new THREE.Vector2(...light.deep) },
+  };
 }
 
 /**
- * Cumulus drifting across the island: each a tall round tower with smaller
- * puffs falling away to its sides, all on one flat base. Lit softly, as
- * clouds are: light wraps far round them, the shade takes the sky's color,
- * undersides sit in shadow and thin edges glow, most of all with the sun
- * behind them (a silver lining). Far ones melt into the horizon's haze.
- * One draw; smooth puffs on High, simpler ones below it.
+ * A cloud's color, the same for the far ones and those overhead, from `k` (how sunlit it is, how open to the sky, how
+ * thin its edge) and `behind` (how nearly the sun is right behind it).
  */
-export function buildClouds(rng: () => number, def: WorldDef, weather: WeatherState, P: WorldPalette, time: Daytime, high: boolean): Clouds {
-  const puffs: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number; speed: number }> = [];
+const CLOUD_COLOR = /* glsl */ `
+      uniform vec3 uCloudLit;
+      uniform vec3 uCloudShade;
+      uniform float uCloudRim;
+      uniform vec2 uCloudDeep;
+      vec3 cloudColor(vec3 k, float behind) {
+        vec3 cloud = uCloudShade * mix(uCloudDeep.x, uCloudDeep.y, k.g);
+        // Curved, so there are as many soft middle tones to the eye as there are in the light.
+        float lit = min(k.r * 1.3, 1.0);
+        cloud = mix(cloud, uCloudLit, lit * lit);
+        // A bright rim where an edge catches the sun, and light through thin edges with the sun behind them.
+        return cloud + uCloudLit * (0.32 * k.b * k.b * k.b * k.r + k.b * (0.02 + 0.9 * pow(behind, 3.0))) * uCloudRim;
+      }`;
+
+/**
+ * Cumulus drifting across the island, of the same vapor as the heaps on the
+ * horizon: a few clouds sculpted once (see cloudbank.ts), each drawn as a card
+ * that faces the camera and is lit for wherever the sun stands from there. Far
+ * ones melt into the horizon's haze. One draw, all moved on the GPU.
+ */
+export function buildClouds(rng: () => number, def: WorldDef, weather: WeatherState, P: WorldPalette, time: Daytime): Clouds {
   const stormy = !!(def.storm || def.visualStorm) || weather.rain > 0;
   const count = Math.min(48, Math.round((stormy ? 16 : 15) + (WORLD_HALF_X * WORLD_HALF_Z) / 2500));
+  const places = new Float32Array(count * 4);
+  const looks = new Float32Array(count * 3);
   for (let i = 0; i < count; i++) {
     // Out past the island as well as over it, so far ones sit small and low toward the horizon.
-    const cx = (rng() - 0.5) * 2 * (WORLD_HALF_X + 200);
-    const base = 36 + rng() * 22;
-    const cz = (rng() - 0.5) * 2 * (WORLD_HALF_Z + 140);
+    const x = (rng() - 0.5) * 2 * (WORLD_HALF_X + 200);
+    const y = 42 + rng() * 22;
+    const z = (rng() - 0.5) * 2 * (WORLD_HALF_Z + 140);
     const speed = (0.6 + rng() * 0.9) * (def.storm || def.visualStorm ? 3.8 : 1 + weather.windVisual * 1.4);
-    // The tower in the middle, then smaller puffs out to each side, every one standing on the same base.
-    const big = 4.2 + rng() * 2.8;
-    const tower = { sx: big * 1.25, sy: big * (1 + rng() * 0.35), sz: big };
-    puffs.push({ x: cx, y: base + CLOUD_BASE * tower.sy, z: cz, ...tower, speed });
-    const n = 3 + Math.floor(rng() * 3);
-    for (let k = 0; k < n; k++) {
-      const side = k % 2 ? 1 : -1;
-      const step = 1 + Math.floor(k / 2);
-      const r = big * (0.86 - 0.18 * step) * (0.85 + rng() * 0.3);
-      const sy = r * (0.8 + rng() * 0.25);
-      puffs.push({ x: cx + side * big * (0.55 + 0.7 * step) + (rng() - 0.5) * 1.2, y: base + CLOUD_BASE * sy, z: cz + (rng() - 0.5) * big * 0.9, sx: r * 1.3, sy, sz: r, speed });
-    }
+    places.set([x, y, z, speed], i * 4);
+    // How wide its card is, which cloud it shows, and whether that one is turned round.
+    looks.set([28 + rng() * 20, Math.floor(rng() * CARD_KINDS), rng() < 0.5 ? -1 : 1], i * 3);
   }
-  const light = cloudLightFor(P, time, stormy, def.liquid === "lava");
+  const quad = new THREE.PlaneGeometry(1, 1);
+  const geo = new THREE.InstancedBufferGeometry();
+  geo.index = quad.index;
+  geo.setAttribute("position", quad.attributes.position);
+  geo.setAttribute("aPlace", new THREE.InstancedBufferAttribute(places, 4));
+  geo.setAttribute("aLook", new THREE.InstancedBufferAttribute(looks, 3));
+  geo.instanceCount = count;
   const mat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
     fog: false,
     uniforms: {
-      uLit: { value: new THREE.Color(light.lit) },
-      uShade: { value: new THREE.Color(light.shade) },
+      ...cloudUniforms(cloudLightFor(P, time, stormy, def.liquid === "lava")),
+      tCards: { value: null as THREE.Texture | null },
       uHorizon: { value: new THREE.Color(P.skyHorizon) },
       uSunDir: { value: SUN_DIR.clone() },
-      uRim: { value: light.rim },
+      uTime: { value: 0 },
     },
     vertexShader: /* glsl */ `
-      varying vec3 vNormalW;
-      varying vec3 vWorld;
+      attribute vec4 aPlace;
+      attribute vec3 aLook;
+      uniform vec3 uSunDir;
+      uniform float uTime;
+      varying vec2 vUv;
+      varying vec3 vSun;
+      varying vec4 vCard;
       void main() {
-        // A round puff with its underside cut flat.
-        vec3 transformed = position;
-        float cut = -${CLOUD_BASE.toFixed(3)};
-        vec3 n = normal;
-        if ( transformed.y < cut ) {
-          transformed.y = cut;
-          n = vec3( 0.0, -1.0, 0.0 );
-        }
-        // Each puff is a stretched sphere (no turn), so its normal leans by the inverse of its stretch.
-        vec3 stretch = vec3( length( instanceMatrix[ 0 ].xyz ), length( instanceMatrix[ 1 ].xyz ), length( instanceMatrix[ 2 ].xyz ) );
-        vNormalW = normalize( mat3( modelMatrix ) * ( n / stretch ) );
-        vWorld = ( modelMatrix * instanceMatrix * vec4( transformed, 1.0 ) ).xyz;
+        // Drifts across the island and wraps around the far side.
+        const float SPAN = ${(WORLD_HALF_X + 240).toFixed(1)};
+        vec3 at = aPlace.xyz;
+        at.x = mod( at.x + uTime * aPlace.w + SPAN, 2.0 * SPAN ) - SPAN;
+        // Faces the camera from where the globe lets it be seen (see globe.ts), upright.
+        vec3 to = cameraPosition - at;
+        to.y += ${BEND.toFixed(6)} * dot( to.xz, to.xz );
+        float dist = length( to );
+        vec3 z = to / dist;
+        vec3 x = normalize( vec3( z.z, 0.0, -z.x ) + vec3( 1e-4, 0.0, 0.0 ) );
+        vec3 y = cross( z, x );
+        vec3 transformed = at + ( x * position.x + y * position.y * 0.5 ) * aLook.x;
+        vUv = vec2( ( aLook.y + 0.5 + position.x * aLook.z ) / ${CARD_KINDS.toFixed(1)}, position.y + 0.5 );
+        // The sun as the card sees it, leaned to the side and up a little so every cloud keeps its form (as in cloudbank.ts).
+        vSun = normalize( vec3( dot( uSunDir, x ) * aLook.z, dot( uSunDir, y ) * 1.4, dot( uSunDir, z ) * 0.4 ) );
+        // How far up the cloud this is, how much of the shaded underside shows from below, how far off it is, and how
+        // nearly the sun is behind it. (Right at the camera it thins to nothing.)
+        vCard = vec4( smoothstep( 0.16, 0.5, position.y + 0.5 ), smoothstep( 0.35, 0.95, -z.y ), smoothstep( 110.0, 380.0, dist ), max( dot( -z, uSunDir ), 0.0 ) );
         #include <project_vertex>
         // No fog, so far ones show past the far plane: pinned just in front of the far horizon (backdrop.ts) instead.
         gl_Position.z = min( gl_Position.z, gl_Position.w * 0.99998 );
       }`,
     fragmentShader: /* glsl */ `
-      uniform vec3 uLit;
-      uniform vec3 uShade;
+      uniform sampler2D tCards;
       uniform vec3 uHorizon;
-      uniform vec3 uSunDir;
-      uniform float uRim;
-      varying vec3 vNormalW;
-      varying vec3 vWorld;
+      varying vec2 vUv;
+      varying vec3 vSun;
+      varying vec4 vCard;
+      ${CLOUD_COLOR}
       void main() {
-        vec3 n = normalize( vNormalW );
-        vec3 v = normalize( cameraPosition - vWorld );
-        // Light wraps far round a cloud: lit tops, shade in the sky's color.
-        float lit = smoothstep( -0.45, 0.8, dot( n, uSunDir ) );
-        vec3 col = mix( uShade, uLit, lit );
-        // Undersides in their own shadow.
-        col *= mix( 0.82, 1.0, smoothstep( -0.95, -0.15, n.y ) );
-        // Thin edges glow, most with the sun behind the cloud.
-        float edge = pow( 1.0 - clamp( dot( n, v ), 0.0, 1.0 ), 3.0 );
-        float behind = pow( max( dot( -v, uSunDir ), 0.0 ), 3.0 );
-        col += uLit * edge * ( 0.16 + 0.75 * behind ) * uRim;
+        vec4 c = texture2D( tCards, vUv );
+        if ( c.a < 0.004 ) discard;
+        vec3 k = c.rgb / c.a;
+        // Which way this part of the cloud faces.
+        vec3 n = vec3( k.xy * 2.0 - 1.0, 0.0 );
+        n.z = sqrt( max( 1.0 - dot( n.xy, n.xy ), 0.0 ) );
+        float lit = smoothstep( -0.05, 0.92, dot( n, vSun ) ) * mix( 0.62, 1.0, vCard.x ) * ( 1.0 - 0.45 * vCard.y );
+        vec3 col = cloudColor( vec3( lit, k.b, pow( 1.0 - n.z, 2.0 ) ), vCard.w );
         // Far ones melt into the horizon's haze.
-        col = mix( col, uHorizon, 0.5 * smoothstep( 110.0, 380.0, distance( vWorld.xz, cameraPosition.xz ) ) );
-        gl_FragColor = vec4( col, 1.0 );
+        gl_FragColor = vec4( mix( col, uHorizon, 0.5 * vCard.z ), c.a );
         #include <colorspace_fragment>
       }`,
   });
-  const mesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, high ? 2 : 1), mat, puffs.length);
-  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  const mesh = new THREE.Mesh(geo, mat);
   mesh.frustumCulled = false;
-  const m = new THREE.Matrix4();
-  const q = new THREE.Quaternion();
-  const pos = new THREE.Vector3();
-  const scale = new THREE.Vector3();
-  const span = WORLD_HALF_X + 240;
+  // Behind everything else that is see-through: the sea, rain, smoke, name tags.
+  mesh.renderOrder = -2;
+  let strip: CloudStrip | null = null;
+  mesh.onBeforeRender = (renderer) => {
+    if (strip) return;
+    strip = cloudStrip(cardPuffs(mulberry32(67)), 2048, stormy, true);
+    strip.bake(renderer);
+    mat.uniforms.tCards.value = strip.texture;
+  };
   return {
     mesh,
     update(t: number) {
-      puffs.forEach((p, i) => {
-        // Drift across the island and wrap around the far side.
-        const x = ((((p.x + t * p.speed + span) % (span * 2)) + span * 2) % (span * 2)) - span;
-        mesh.setMatrixAt(i, m.compose(pos.set(x, p.y, p.z), q, scale.set(p.sx, p.sy, p.sz)));
-      });
-      mesh.instanceMatrix.needsUpdate = true;
+      mat.uniforms.uTime.value = t;
+    },
+    dispose() {
+      mat.dispose();
+      strip?.dispose();
     },
   };
 }
@@ -327,11 +373,9 @@ export function buildSkyDome(P: WorldPalette, look: SkyLook = PLAIN_SKY): THREE.
       uNight: { value: look.night },
       uBank: { value: look.bank },
       tClouds: { value: null as THREE.Texture | null },
-      uCloudLit: { value: new THREE.Color(light.lit) },
-      uCloudShade: { value: new THREE.Color(light.shade) },
-      uCloudRim: { value: light.rim },
-      // How dark and how bright the shade runs: fair clouds glow through, storm clouds don't.
-      uCloudDeep: { value: look.stormy || look.lava ? new THREE.Vector2(0.5, 0.95) : new THREE.Vector2(0.78, 1.1) },
+      ...cloudUniforms(light),
+      // What their feet melt into: the horizon's haze, bright with sunlight on a fair day.
+      uCloudFeet: { value: new THREE.Color(look.stormy || look.lava || look.night ? P.skyHorizon : cloudGlow(P, look.time)).multiplyScalar(1.05) },
       uTime: { value: 0 },
     },
     vertexShader: /* glsl */ `
@@ -352,12 +396,10 @@ export function buildSkyDome(P: WorldPalette, look: SkyLook = PLAIN_SKY): THREE.
       uniform float uNight;
       uniform float uBank;
       uniform sampler2D tClouds;
-      uniform vec3 uCloudLit;
-      uniform vec3 uCloudShade;
-      uniform float uCloudRim;
-      uniform vec2 uCloudDeep;
+      uniform vec3 uCloudFeet;
       uniform float uTime;
       varying vec3 vDir;
+      ${CLOUD_COLOR}
       void main() {
         vec3 d = normalize(vDir);
         // Level with the sea's horizon, which the globe sinks as the camera climbs (see globe.ts).
@@ -382,14 +424,9 @@ export function buildSkyDome(P: WorldPalette, look: SkyLook = PLAIN_SKY): THREE.
           vec2 at = vec2(atan(d.z, d.x) * 0.15915494 + 0.012 * sin(uTime * 0.012), (0.5 * log((1.0 + yc) / (1.0 - yc)) - (${STRIP_LOW.toFixed(4)})) / ${STRIP_TALL.toFixed(8)});
           if (at.y > 0.0 && at.y < 1.0) {
             vec4 c = texture2D(tClouds, at);
-            vec3 k = c.rgb / max(c.a, 0.004);
-            vec3 cloud = uCloudShade * mix(uCloudDeep.x, uCloudDeep.y, k.g);
-            // Squared, so there are as many soft middle tones to the eye as there are in the light.
-            cloud = mix(cloud, uCloudLit, k.r * k.r);
-            // Thin edges let the light through, most with the sun behind them.
-            cloud += uCloudLit * k.b * (0.08 + 0.9 * pow(s, 3.0)) * uCloudRim;
-            // Their feet melt into the horizon's bright haze, so the whole bank glows behind the hills.
-            cloud = mix(cloud, uHorizon * 1.05, 0.85 * exp(-max(y, 0.0) * 11.0));
+            vec3 cloud = cloudColor(c.rgb / max(c.a, 0.004), s);
+            // Their feet melt into the bright haze, so the whole bank glows behind the hills.
+            cloud = mix(cloud, uCloudFeet, 0.85 * exp(-max(y, 0.0) * 11.0));
             cloudy = c.a * (1.0 - smoothstep(0.95, 1.0, at.y));
             col = mix(col, cloud, cloudy);
           }

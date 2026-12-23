@@ -1,9 +1,10 @@
-import type * as THREE from "three";
+import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { type Puff, STRIP_LOW, STRIP_TALL, cloudPuffs } from "./cloudbank";
+import { CARD_KINDS, type Puff, STRIP_LOW, STRIP_TALL, cardPuffs, cloudPuffs } from "./cloudbank";
 import { mulberry32 } from "./rng";
-import { buildSkyDome, skyLookFor } from "./sky";
-import { WORLDS } from "./worlds";
+import { lightFor } from "./daytime";
+import { buildClouds, buildSkyDome, cloudLightFor, skyLookFor } from "./sky";
+import { WORLDS, type WorldPalette } from "./worlds";
 
 const TAU = Math.PI * 2;
 const fair = cloudPuffs(mulberry32(61), 1);
@@ -58,12 +59,86 @@ describe("the far cumulus", () => {
   });
 });
 
+describe("the clouds over the island", () => {
+  const cards = cardPuffs(mulberry32(67));
+
+  it("keeps each cloud well inside its own card, so none is cut off straight", () => {
+    const wide = TAU / CARD_KINDS;
+    for (let i = 0; i < CARD_KINDS; i++) {
+      const mine = cards.filter((p) => p.x >= i * wide && p.x < (i + 1) * wide);
+      expect(mine.length).toBeGreaterThan(20);
+      for (const p of mine) {
+        expect(p.x - p.r * 1.13).toBeGreaterThan(i * wide);
+        expect(p.x + p.r * 1.13).toBeLessThan((i + 1) * wide);
+        expect(p.y + p.r * 1.13).toBeLessThan(STRIP_LOW + STRIP_TALL);
+        expect(p.base).toBeGreaterThan(STRIP_LOW + 0.05);
+      }
+    }
+  });
+
+  it("is one draw, placed on the GPU: nothing is worked out again each frame but the time", () => {
+    const clouds = buildClouds(mulberry32(41), WORLDS[0], { rain: 0, windX: 0, windZ: 0, windVisual: 0.2 } as never, WORLDS[0].palette, "day");
+    const places = (clouds.mesh.geometry.attributes.aPlace as THREE.InstancedBufferAttribute).array.slice();
+    clouds.update(12.5);
+    expect((clouds.mesh.material as THREE.ShaderMaterial).uniforms.uTime.value).toBe(12.5);
+    expect((clouds.mesh.geometry.attributes.aPlace as THREE.InstancedBufferAttribute).array).toEqual(places);
+    clouds.dispose();
+  });
+});
+
+describe("the light on clouds", () => {
+  const lum = (c: THREE.Color) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+
+  const TIMES = ["morning", "day", "sunset", "night"] as const;
+  const fairWorlds = WORLDS.filter((w) => !w.storm && !w.visualStorm && w.liquid !== "lava");
+
+  /** The sky about 14 degrees up, as the dome paints it: most of the way from the horizon to its fuller top color. */
+  function skyBehind(P: WorldPalette): THREE.Color {
+    const top = new THREE.Color(P.skyTop);
+    top.setRGB(top.r ** 1.45, top.g ** 1.45, top.b ** 1.45);
+    return new THREE.Color(P.skyHorizon).lerp(top, 0.77);
+  }
+
+  it("keeps a fair cloud's shaded side lighter than the sky behind it, in every world at every hour", () => {
+    // A darker one turned the tall clouds into dark smudges on the night sky, and into rocks on the day's.
+    for (const w of fairWorlds) {
+      for (const time of TIMES) {
+        const P = lightFor(w.palette, time).palette;
+        const light = cloudLightFor(P, time, false, false);
+        const darkest = new THREE.Color(light.shade).multiplyScalar(light.deep[0]);
+        expect(lum(darkest), `${w.id}, ${time}`).toBeGreaterThan(lum(skyBehind(P)));
+      }
+    }
+  });
+
+  it("still leaves the sunlit side clearly brighter than the shaded one, so clouds keep their form", () => {
+    for (const w of fairWorlds) {
+      for (const time of TIMES) {
+        const light = cloudLightFor(lightFor(w.palette, time).palette, time, false, false);
+        expect(lum(new THREE.Color(light.lit)), `${w.id}, ${time}`).toBeGreaterThan(1.2 * lum(new THREE.Color(light.shade).multiplyScalar(light.deep[0])));
+      }
+    }
+  });
+
+  it("keeps storm clouds heavy", () => {
+    const storm = WORLDS.find((w) => w.storm)!;
+    expect(lum(new THREE.Color(cloudLightFor(storm.palette, "day", true, false).shade))).toBeLessThan(0.25);
+  });
+});
+
 describe("the sky dome", () => {
   it("turns its colors into the screen's own, as every other sky shape does", () => {
     // High's last pass does this for the whole frame. Normal has no last pass: without it here, white clouds came
     // out dirty brown on phones.
     const mat = buildSkyDome(WORLDS[0].palette, skyLookFor("day", 0, false)).material as THREE.ShaderMaterial;
     expect(mat.fragmentShader).toMatch(/gl_FragColor = vec4\(col, 1\.0\);\s*#include <colorspace_fragment>/);
+  });
+
+  it("paints the far clouds and the ones overhead with the same colors", () => {
+    const P = WORLDS[0].palette;
+    const dome = (buildSkyDome(P, skyLookFor("day", 0, false)).material as THREE.ShaderMaterial).uniforms;
+    const near = (buildClouds(mulberry32(41), WORLDS[0], { rain: 0, windVisual: 0.2 } as never, P, "day").mesh.material as THREE.ShaderMaterial).uniforms;
+    for (const k of ["uCloudLit", "uCloudShade", "uCloudRim", "uCloudDeep"]) expect(near[k].value, k).toEqual(dome[k].value);
   });
 
   it("has no clouds to sculpt for the plain sky reflections are made from", () => {
