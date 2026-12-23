@@ -36,7 +36,7 @@ import { CapsuleShadows, SHADOW_RUN, SHADOW_X, SHADOW_Z } from "./capsule";
 import type { Shade } from "./bake";
 import { mergeStatic } from "./merge";
 import { bentCull, cullTheBend, curveTheWorld, dip, overHorizon, pinDip } from "./globe";
-import { pickGoal } from "./wayfind";
+import { NEAR, pickGoal } from "./wayfind";
 import { installAtmosphere } from "./atmos";
 import { installShade, type ShadeUniform, shadeFor, shadeToon } from "./shade";
 import { Sharpness } from "./quality";
@@ -2089,7 +2089,7 @@ function handleEvents(silent = false): void {
         if (near > 0.01) sfx.shotgun(pan, mine ? 1 : near);
         recoil(e.player, 4.5);
         fx.muzzle(e.x, e.y, e.z, e.heading, 1);
-        fx.burst(e.x, e.y + 0.2, e.z, CONFETTI, 8, 7, 8, 0.16);
+        fx.burst(e.x + Math.sin(e.heading) * 1.4, e.y + 0.2, e.z + Math.cos(e.heading) * 1.4, CONFETTI, 8, 7, 8, 0.13);
         break;
       case "roar":
         if (near > 0.01) sfx.roar(pan, mine ? 1 : near);
@@ -5575,9 +5575,12 @@ function updateWaypoint(): void {
   const goal = phase === "play" && !hud.paused && !match.over && me.out <= 0 ? pickGoal(match, me) : null;
   if (!goal) {
     hud.waypoint(null);
+    for (const f of flagViews) f.marker.layers.set(0);
     return;
   }
   const pin = goal.flag >= 0 ? flagViews[goal.flag]?.marker : undefined;
+  // The HUD's marker speaks for this flag, so its pin steps off the camera's layer (it still says where to stand).
+  flagViews.forEach((f, i) => f.marker.layers.set(i === goal.flag && goal.dist > NEAR ? 31 : 0));
   let lift = 0;
   if (pin?.visible) {
     pin.getWorldPosition(goalAt);
