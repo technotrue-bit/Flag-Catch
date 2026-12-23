@@ -13,6 +13,7 @@ import { GAME_NAME } from "./brand";
 import { type Mood, buzz, distanceGain, moodTone, music, setRushWind, setWeatherAmbience, sfx, unlockAudio } from "./audio";
 import { Contrails, Rush, WINGTIPS, coldness, contrailStrength, diveRush, smooth } from "./contrail";
 import { Fx } from "./fx";
+import { DriveGlow, groundStreak, sparkRate } from "./driveglow";
 import { DriveTrails, trailHeat } from "./drivetrail";
 import { Surface, TireCoat, Tracks, sprayStyle, wheelThrow } from "./spray";
 import { DustPuffs, DustRings, RingKind, SPIN_WRAP } from "./wash";
@@ -341,6 +342,8 @@ const dustRings = new DustRings(scene);
 const dustPuffs = new DustPuffs(scene);
 /** Team-color ribbons off the back wheels, on Turbo and in the hardest turns. */
 const driveTrails = new DriveTrails(scene);
+/** Turbo flames, sparks off the wheels and the ground rushing past. */
+const driveGlow = new DriveGlow(scene);
 const TRAIL_COLORS = TEAMS.map((t) => new THREE.Color(t.color).offsetHSL(0, 0.15, 0));
 /** The streaks of churned white water low flyers leave on the sea (see jetWash); made now so the warm-up covers them. */
 const wakes = new Wakes(scene, new THREE.Color("#eaf9fb"));
@@ -2500,9 +2503,17 @@ function handleEvents(silent = false): void {
         if (sv) sv.stunt = { move: e.move, dir: e.dir, t: 0 };
         if (near > 0.01) sfx.jump(pan, mine ? 1 : near);
         fx.burst(e.x, e.y + 0.4, e.z, ["#ffffff", "#bfe6ff"], e.move === "loop" ? 10 : 6, 4, 6, 0.18);
-        if (mine) hud.call(e.move === "loop" ? "LOOP!" : "BARREL ROLL!", "#7fd8ff");
+        // One that shook someone off says that instead (see "shake").
+        if (mine && !match.events.some((o) => o.kind === "shake" && o.player === e.player)) hud.call(e.move === "loop" ? "LOOP!" : "BARREL ROLL!", "#7fd8ff");
         break;
       }
+      case "shake":
+        // You lost whoever was on your tail.
+        if (mine) {
+          sfx.item(0, 0.8);
+          hud.call(e.how === "gaveup" ? "THEY GAVE UP!" : e.how === "outrun" ? "OUTRAN THEM!" : "SHOOK THEM OFF!", "#8ce99a");
+        }
+        break;
       case "overheat":
         if (mine) {
           sfx.fizzle(0, 1);
@@ -2941,6 +2952,7 @@ function syncViews(t: number, dt: number): void {
   dustPuffs.light.copy(dustLight);
   wakes.light.copy(dustLight);
   dustRings.begin();
+  driveGlow.begin(camera);
   smokeList.length = 0;
   coverPads.light.copy(dustLight);
   coverList.length = 0;
@@ -3041,7 +3053,8 @@ function syncViews(t: number, dt: number): void {
       for (const o of v.casters) o.castShadow = cast;
     }
     if (p.starT > 0 && Math.random() < 0.5) fx.burst(p.x, p.y + 1, p.z, ["#ffd166", "#ff6b9a", "#7fd8ff", "#7ee36b"], 1, 3, 4, 0.16);
-    if (p.turboT > 0 && p.speed > 4 && Math.random() < 0.6) fx.burst(p.x, p.y + 0.4, p.z, ["#ff6b5b", "#ffd166"], 1, 1.5, 3, 0.14);
+    // Rides on wheels have flames instead (see wheelSpray).
+    if (p.turboT > 0 && p.speed > 4 && !views[p.id]?.rig.wheels.length && Math.random() < 0.6) fx.burst(p.x, p.y + 0.4, p.z, ["#ff6b5b", "#ffd166"], 1, 1.5, 3, 0.14);
     if (p.buffT > 0 && Math.random() < 0.25) fx.burst(p.x, p.y + 1.2, p.z, ["#ffd166", "#ff9f1c"], 1, 2, 3, 0.14);
     if (p.crownBuffT > 0 && Math.random() < 0.45) fx.burst(p.x, p.y + 1.0, p.z, ["#ffd166", "#fff8c4", "#ff9f1c"], 1, 2.5, 4, 0.16);
     if (p.carrierSprintT > 0 && Math.random() < 0.6) fx.burst(p.x, p.y + 0.45, p.z, ["#27c785", "#ffd166", "#ffffff"], 1, 2.4, 3.5, 0.16);
@@ -3653,6 +3666,9 @@ function airFx(dt: number, me: Match["players"][number]): void {
     const run = phase === "play" && !hud.paused && !photo && me.out <= 0 && me.stun <= 0;
     const at = drawn(me);
     const fast = run ? groundRush(me.speed, me.medium === "water" ? me.def.waterSpeed : me.def.landSpeed, me.turboT > 0) : 0;
+    // The ground close by rushes past too. Not with Reduce motion, and half as strong with Calm effects.
+    const ground = run && me.onSurface && me.medium !== "water" && !settings.reduceMotion && me.speed > 0 ? groundStreak(me.speed, me.def.landSpeed, me.turboT > 0) : 0;
+    driveGlow.rushGround(at.x, at.z, Math.sin(at.h) * me.speed, Math.cos(at.h) * me.speed, ground * (settings.calm ? 0.5 : 1), surfaceHeight);
     rush.update(dt, camera, fast, Math.sin(at.h) * me.speed, 0, Math.cos(at.h) * me.speed, settings.calm || settings.reduceMotion);
   }
   setRushWind(wind);
@@ -3690,6 +3706,9 @@ function wheelSpray(v: PlayerView, p: Match["players"][number], at: { x: number;
   // throw it into a turn (see wheelDust). The bits thrown with it thin out, so it reads as dust rather than confetti.
   const dusty = wheelDust(moving, v.accel, v.turn);
   const heat = p.out > 0 ? 0 : trailHeat(speed, p.medium === "water" ? p.def.waterSpeed : p.def.landSpeed, v.turn, p.turboT > 0);
+  const turbo = p.turboT > 0 && p.out <= 0;
+  const sparks = sparkRate(heat, turbo, v.turn) * fx.amount * Math.max(0, 1 - dist / 40);
+  let tail = 0;
   const haze = dusty * fx.amount * Math.max(0, 1 - dist / 45) * Math.max(0, 1 - dustPuffs.load);
   for (let i = 0; i < r.wheels.length; i++) {
     const w = r.wheels[i];
@@ -3702,7 +3721,15 @@ function wheelSpray(v: PlayerView, p: Match["players"][number], at: { x: number;
     const kind = water ? (match.world.liquid === "lava" ? "lava" : "water") : world.surface(wx, wz, groundColor);
     const style = sprayStyle(kind, wet);
     const gy = surfaceHeight(wx, wz);
-    if (lz * back > 0) driveTrails.feed(p.id * 16 + i, wx, gy + 0.09, wz, heat, TRAIL_COLORS[p.team]);
+    if (lz * back > 0) {
+      driveTrails.feed(p.id * 16 + i, wx, gy + 0.09, wz, heat, TRAIL_COLORS[p.team]);
+      tail = Math.min(tail, lz - rad - 0.35);
+      if (!water && Math.random() < sparks * dt) {
+        // Thrown back and out, away from the way it's turning.
+        const out = -Math.sign(v.turn) * (1.5 + Math.random() * 3);
+        driveGlow.spark(wx, gy + 0.1, wz, -sinH * (2 + Math.random() * 4) + p.sx * 0.45 + cosH * out, 1.8 + Math.random() * 3, -cosH * (2 + Math.random() * 3) + p.sz * 0.45 - sinH * out);
+      }
+    }
     // What it rolls through sticks to the tire (or washes off in water).
     if (v.coat) v.coat.step(style, sprayColor.setHex(style.color).lerp(groundColor, water ? 0 : style.ground), moving, dt / r.wheels.length);
     // Tracks: a strip from the last mark to here every meter or so.
@@ -3743,6 +3770,10 @@ function wheelSpray(v: PlayerView, p: Match["players"][number], at: { x: number;
       sprayColor.multiplyScalar(0.88 + Math.random() * 0.24);
       fx.spray(ox, gy + rad * 0.35, oz, throwV.x, throwV.y, throwV.z, 0.8 + moving * 0.05, sprayColor, size, style.gravity, style.drag, style.life, water ? gy - 0.4 : gy + size * 0.3);
     }
+  }
+  if (turbo && tail < 0 && dist < 60 && speed > 0) {
+    // Two flames out of the back.
+    for (const sx of [-0.3, 0.3]) driveGlow.flame(at.x + sinH * tail + cosH * sx, at.y + 0.78, at.z + cosH * tail - sinH * sx, -sinH, -cosH, 1.15, TRAIL_COLORS[p.team]);
   }
   if (v.coat && r.root.visible) v.coat.paint();
 }
@@ -4767,6 +4798,7 @@ function drawFrame(now: number): void {
     contrails.clear();
     dustPuffs.clear();
     driveTrails.clear();
+    driveGlow.clear();
     wakes.clear();
     exhaust.clear();
     tracksOn = world;
@@ -4778,6 +4810,7 @@ function drawFrame(now: number): void {
   wakes.update(dt);
   tracks.update(dt);
   airFx(dt, me);
+  driveGlow.update(dt, settings.calm ? 0.6 : 1);
   exhaust.amount = fx.amount;
   exhaust.update(dt, camera);
   if (photo) photo.place(camera, focus);

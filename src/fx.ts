@@ -4,6 +4,7 @@
  * and a scorch mark that fades.
  */
 import * as THREE from "three";
+import { BLAST } from "./atmos";
 import { BEND } from "./globe";
 import { isWater, surfaceHeight } from "./terrain";
 
@@ -185,6 +186,8 @@ const TRAIL_CAP = 256;
 /** Meters of a missile's flight per puff of its smoke. */
 const TRAIL_STEP = 0.55;
 const GLOW_CAP = 160;
+/** Seconds a blast lights up what is around it. */
+const LIGHT_LIFE = 0.65;
 const MARK_CAP = 24;
 
 /** Kinds of puff, glow and mark (aShape.z). */
@@ -413,12 +416,12 @@ function puffMaterial(): THREE.ShaderMaterial {
           // Fire: white hot only at its heart and only at first. The crests of its billows burn yellow, their sides
           // orange and the creases and tops cool to soot, so it has a body rather than a flat fill.
           float heat = 0.92 - vK * 0.95 - d * d * 0.34 + (crest - 0.5) * 0.42 + (N.z - 0.75) * 0.35 - max(N.y, 0.0) * 0.16;
+          // (Not far past white: on High anything brighter blooms, and up close the shapes drown in it.)
           col = vec3(0.16, 0.07, 0.06);
           col = mix(col, vec3(0.75, 0.13, 0.04), smoothstep(0.02, 0.14, heat));
-          col = mix(col, vec3(1.7, 0.5, 0.06), smoothstep(0.2, 0.34, heat));
-          col = mix(col, vec3(2.3, 1.15, 0.16), smoothstep(0.46, 0.6, heat));
-          col = mix(col, vec3(4.0, 3.3, 2.0), smoothstep(0.8, 0.95, heat));
-          // An inked rim, a shade cooler.
+          col = mix(col, vec3(1.2, 0.46, 0.05), smoothstep(0.2, 0.34, heat));
+          col = mix(col, vec3(1.35, 1.0, 0.15), smoothstep(0.46, 0.6, heat));
+          col = mix(col, vec3(1.8, 1.7, 1.25), smoothstep(0.8, 0.95, heat));
           // Thin flame at the rim: redder, not outlined.
           col *= mix(vec3(0.95, 0.5, 0.3), vec3(1.0), smoothstep(0.0, 0.22, rim));
         } else {
@@ -637,6 +640,11 @@ class Blasts {
   private marks: Batch;
   private mats: THREE.ShaderMaterial[];
   private time = 0;
+  /** How strong the blasts' light was when last lit, and when that was. */
+  private light = 0;
+  private litAt = -Infinity;
+  /** Which this is of the blasts going off together. */
+  private chain = 0;
 
   constructor(scene: THREE.Scene) {
     const noise = noiseTexture();
@@ -656,12 +664,19 @@ class Blasts {
   /** One explosion at (x, y, z); `small` for a grenade's. `amount` thins the pieces (Calm effects, Low graphics). */
   spawn(x: number, y: number, z: number, small: boolean, amount: number): void {
     const t = this.time;
-    const s = small ? 1 : 1.3;
+    // No two alike: each bursts out its own way, and ones going off together (a volley of grenades) take turns at big,
+    // small and between, so they read as one uneven chain and not a row of copies. Looks only: the shock ring always
+    // runs out to the real reach.
+    this.chain = t - this.litAt < 0.4 ? this.chain + 1 : 0;
+    const s = (small ? 1 : 1.3) * [1.3, 0.72, 1][this.chain % 3] * (0.93 + Math.random() * 0.14);
+    const lean = Math.random() * Math.PI * 2;
+    const leanX = Math.cos(lean) * 2.6 * s;
+    const leanZ = Math.sin(lean) * 2.6 * s;
     const many = (n: number) => Math.max(2, Math.round(n * Math.max(0.35, amount)));
     const r = Math.random;
     // The flash and the heat around it.
-    this.glow.add([x, y + 0.7 * s, z, t], [0, 0, 0, 0.09], [1.4 * s, 3.4 * s, FLASH, r()], [3.2, 2.5, 1.3, 0.2]);
-    this.glow.add([x, y + 0.8 * s, z, t], [0, 0, 0, 0.34], [3 * s, 6.4 * s, HALO, r()], [1.2, 0.42, 0.09, 0.6]);
+    this.glow.add([x, y + 0.7 * s, z, t], [0, 0, 0, 0.09], [1.4 * s, 3.4 * s, FLASH, r()], [2, 1.6, 0.85, 0.2]);
+    this.glow.add([x, y + 0.8 * s, z, t], [0, 0, 0, 0.34], [3 * s, 6.4 * s, HALO, r()], [0.7, 0.24, 0.05, 0.6]);
     // Smoke: rolls up out of the fire in a column of small billows and hangs, breaking apart.
     const smoke = many(small ? 10 : 14);
     for (let i = 0; i < smoke; i++) {
@@ -670,7 +685,7 @@ class Blasts {
       const lift = r();
       this.puffs.add(
         [x + Math.cos(a) * out * 0.5 * s, y + (0.9 + lift * 1.2) * s, z + Math.sin(a) * out * 0.5 * s, t + 0.03 + r() * 0.1],
-        [Math.cos(a) * out * 2.4 * s, (1.6 + lift * 3) * s, Math.sin(a) * out * 2.4 * s, 1.1 + r() * 0.9],
+        [Math.cos(a) * out * 2.4 * s + leanX * 0.6, (1.6 + lift * 3) * s, Math.sin(a) * out * 2.4 * s + leanZ * 0.6, 1.1 + r() * 0.9],
         [(0.9 + r() * 0.4) * s, (1.7 + r() * 1.2) * s, SMOKE, r()],
         [SMOKE_TINT[0], SMOKE_TINT[1], SMOKE_TINT[2], 1],
       );
@@ -696,7 +711,7 @@ class Blasts {
       const sp = (4 + r() * 5) * s;
       this.puffs.add(
         [x + Math.cos(a) * out * 0.3 * s, y + (0.45 + up * 0.35) * s, z + Math.sin(a) * out * 0.3 * s, t + r() * 0.04],
-        [Math.cos(a) * out * sp, up * sp * 0.9, Math.sin(a) * out * sp, 0.36 + r() * 0.24],
+        [Math.cos(a) * out * sp + leanX, up * sp * 0.9, Math.sin(a) * out * sp + leanZ, 0.36 + r() * 0.24],
         [(0.7 + r() * 0.4) * s, (1.7 + r() * 0.8) * s, FIRE, r()],
         [0, 0, 0, 0],
       );
@@ -715,6 +730,14 @@ class Blasts {
         [3.2, 2.2, 0.9, 1],
       );
     }
+    // Its light on everything near (see BLAST in atmos.ts). Blasts going off together share one light, between them.
+    const old = this.lightNow();
+    const w = 1 / (1 + old);
+    BLAST.x += (x - BLAST.x) * w;
+    BLAST.y += (y + 1.2 * s - BLAST.y) * w;
+    BLAST.z += (z - BLAST.z) * w;
+    this.light = Math.min(1.1, old + 0.8 * s);
+    this.litAt = t;
     // On the ground (not in the air or over water): the shock ring out to the blast's reach, and a scorch mark.
     const ground = surfaceHeight(x, z);
     if (Math.abs(y - ground) < 0.8 && !isWater(x, z)) {
@@ -722,9 +745,15 @@ class Blasts {
       const nx = -(surfaceHeight(x + h, z) - surfaceHeight(x - h, z)) / (2 * h);
       const nz = -(surfaceHeight(x, z + h) - surfaceHeight(x, z - h)) / (2 * h);
       this.marks.add([x, ground, z, t], [nx, 1, nz, 0.6], [(small ? 6 : 8), 0, LIT, r()], [1.6, 0.62, 0.12, 0.85]);
-      this.marks.add([x, ground, z, t], [nx, 1, nz, 0.34], [0.6 * s, (small ? 5 : 6) * 1.05, RING, r()], [1, 0.9, 0.62, 0.9]);
+      this.marks.add([x, ground, z, t], [nx, 1, nz, 0.34], [0.6, (small ? 5 : 6) * 1.05, RING, r()], [1, 0.9, 0.62, 0.9]);
       this.marks.add([x, ground, z, t], [nx, 1, nz, 7], [small ? 2.8 : 3.6, 0, SCORCH, r()], [0.07, 0.05, 0.055, 0.72]);
     }
+  }
+
+  /** How strong the blasts' light is now: full at once, gone in LIGHT_LIFE seconds. */
+  private lightNow(): number {
+    const k = Math.max(0, 1 - (this.time - this.litAt) / LIGHT_LIFE);
+    return this.light * k * k;
   }
 
   /**
@@ -757,6 +786,7 @@ class Blasts {
   update(dt: number): void {
     this.time += dt;
     for (const m of this.mats) m.uniforms.uTime.value = this.time;
+    BLAST.w = this.lightNow();
     this.puffs.sync(this.time);
     this.trails.sync(this.time);
     this.glow.sync(this.time);
