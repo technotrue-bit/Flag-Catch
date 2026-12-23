@@ -140,7 +140,9 @@ import { applyDs, ds } from "./ds";
 import { detectHoliday } from "./holiday";
 import { loading } from "./loading";
 import { IdleQueue } from "./preload";
-import { TitleCast, type TitleHost } from "./titlecast";
+import { TitleCast, type TitleHost, type TitleStage, titleStage } from "./titlecast";
+import { setPortrait } from "./portraits";
+import { shootPortrait } from "./portraitshot";
 import { restore as restoreWarm, warmUp } from "./warm";
 
 const params = new URLSearchParams(location.search);
@@ -484,7 +486,31 @@ function drawn(p: Match["players"][number]): typeof ip {
   if (p.medium === "water") at.y += world.swellAt(at.x, at.z, camera.position);
   return at;
 }
+/**
+ * Picking a rider, yours is drawn on your base's pad (where nothing stands in the way, as on the title), on the left
+ * of the screen with its face to you. Null any other time.
+ */
+let riderStage: { match: Match; stage: TitleStage } | null = null;
+function riderSpot(): TitleStage | null {
+  if (phase !== "select" || ds || !hud.pickingRider) return null;
+  if (riderStage?.match !== match) riderStage = { match, stage: titleStage(match) };
+  return riderStage.stage;
+}
+/** On a phone held sideways the name and numbers cover more of the picture: stand back, and lift the rider over them. */
+const riderLow = (): boolean => camera.aspect > 1.8;
+const riderDist = (): number => (riderLow() ? 7.1 : 6.2);
+/** How far right of your rider the camera stands, so the tiles have the rest of the screen. */
+const riderSide = (): number => 0.6 * Math.tan((camera.fov * Math.PI) / 360) * camera.aspect * riderDist();
 function drawnFlat(p: Match["players"][number]): typeof ip {
+  const spot = p.id === myId() ? riderSpot() : null;
+  if (spot) {
+    ip.x = spot.x;
+    ip.z = spot.z;
+    ip.y = podiumGround(spot.x, spot.z) + (flies(p.def) ? 0.7 : 0);
+    // Turned a little toward the tiles, looking about.
+    ip.h = Math.atan2(spot.dx, spot.dz) + Math.atan2(riderSide(), riderDist()) + 0.12 + (settings.reduceMotion ? 0 : Math.sin(performance.now() * 0.0007) * 0.25);
+    return ip;
+  }
   const k = p.id * 4;
   if (prev.length <= k || Math.abs(prev[k] - p.x) + Math.abs(prev[k + 2] - p.z) > 6) {
     ip.x = p.x;
@@ -2914,6 +2940,7 @@ function syncViews(t: number, dt: number): void {
   const nearReach = Math.min(LOD_RANGE, nth(NEAR_MAX));
   const eyeY = camera.position.y;
   const mineId = myId();
+  const spot = riderSpot();
   const mt = myTeam();
   capsules.strength = 0.55 + 0.45 * world.sunPower;
   capsules.begin();
@@ -2978,7 +3005,7 @@ function syncViews(t: number, dt: number): void {
     // Just knocked out: it tumbles away before it's gone.
     if (v.tumble && !hiddenOut) v.tumble = undefined;
     const tumbling = !!v.tumble;
-    const far = staged || titleCast?.crowds(p.x, p.z) || (!tumbling && (dist > DRAW_RANGE || hiddenOut || atLens || overHorizon(eyeY, dist, p.y + r.size.y + 0.5)));
+    const far = staged || titleCast?.crowds(p.x, p.z) || (spot && p.id !== mineId && Math.hypot(p.x - spot.x, p.z - spot.z) < 13) || (!tumbling && (dist > DRAW_RANGE || hiddenOut || atLens || overHorizon(eyeY, dist, p.y + r.size.y + 0.5)));
     // A broken-down ride waiting for a medic is drawn in its kind's batch like
     // any other (its tilt is in its body's pose), unless it's one of the nearest:
     // a crowd of them round a flag each cost a full rig's dozen draws.
@@ -3110,6 +3137,7 @@ function syncViews(t: number, dt: number): void {
       const pulse = 0.5 + 0.5 * Math.sin(t * 4);
       v.me.halo.scale.setScalar(1 + pulse * 0.12);
       haloMat.opacity = 0.55 + pulse * 0.4;
+      v.me.arrow.visible = phase !== "select";
       v.me.arrow.position.y = 3.4 + pulse * 0.35;
       v.me.arrow.rotation.y = t * 2;
       for (const mat of v.me.mats) mat.emissiveIntensity = ME_WARMTH + pulse * ME_WARMTH;
@@ -4509,6 +4537,16 @@ function dizzy(v: PlayerView, p: Match["players"][number], t: number, dt: number
 function placeSelectCamera(t: number): void {
   if (phase === "title" && titleCast) return titleCast.place(camera, t, settings.reduceMotion);
   const p = myPlayer();
+  const spot = riderSpot();
+  if (spot) {
+    const side = riderSide();
+    const g = podiumGround(spot.x, spot.z);
+    camPos.set(spot.x + spot.dx * riderDist() + spot.dz * side, g + 1.9, spot.z + spot.dz * riderDist() - spot.dx * side);
+    camLook.set(spot.x + spot.dz * side, g + (riderLow() ? 0.1 : 0.65), spot.z - spot.dx * side);
+    camera.position.copy(camPos);
+    camera.lookAt(camLook);
+    return;
+  }
   const a = p.heading + Math.PI * 0.75 + t * 0.38;
   const r = 6.2;
   camPos.set(p.x + Math.sin(a) * r, p.y + 2.6, p.z + Math.cos(a) * r);
@@ -6860,6 +6898,8 @@ const preload = new IdleQueue(
   () => (phase === "title" || phase === "select") && !loading.showing && document.visibilityState === "visible",
   (cb, ms) => window.setTimeout(cb, ms),
 );
+// The riders' pictures for the pick screen first (which builds them in your colors on the way).
+preload.add(...ANIMAL_IDS.map((id) => () => setPortrait(id, shootPortrait(renderer, id, TEAMS[0].color))));
 preload.add(...ANIMAL_IDS.map((id) => () => void prepareAnimal(id, TEAMS[1].color)));
 // The first screen is up and drawn: tell the play page how long the start took (a number only; see ready.ts).
 requestAnimationFrame(() => requestAnimationFrame(() => void reportReady("flag-catch")));
