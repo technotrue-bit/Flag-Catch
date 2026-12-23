@@ -22,6 +22,8 @@ const tokenMat = new THREE.MeshToonMaterial({ color: "#ffffff", gradientMap: RAM
  */
 const crowdMat = animalMat.clone();
 keepAnimalLook(crowdMat, animalMat);
+// Too far off to tell the pile on a coat (see paintPile in critters.ts).
+crowdMat.defines = { ...crowdMat.defines, CROWD: "" };
 shadeToon(crowdMat, null, true);
 
 export class Crowd {

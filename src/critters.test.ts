@@ -7,7 +7,8 @@ vi.hoisted(() => {
   (globalThis as Record<string, unknown>).document ??= { createElement: () => ({ width: 0, height: 0, getContext: () => ctx }) };
 });
 import { ANIMAL_IDS } from "./animals";
-import { buildAnimal } from "./critters";
+import { animalMat, buildAnimal, setCoat } from "./critters";
+import { Crowd } from "./crowd";
 import { TEAMS } from "./palette";
 
 const BLUE = TEAMS[0].color;
@@ -115,6 +116,77 @@ describe("the cast", () => {
       expect(body.aComb.getY(i)).toBeCloseTo(-0.8, 3);
       expect(body.aComb.getZ(i)).toBeCloseTo(-0.6, 3);
     }
+  });
+
+  it("the pile is painted on furry skin only: not on eyes, the ride, an outline or an animal with no fur, and quieter on a muzzle", () => {
+    const skin = (id: string) => {
+      const near: Array<{ on: number; soft: number; ink: number }> = [];
+      buildAnimal(id, BLUE).root.traverse((o) => {
+        const g = (o as THREE.Mesh).geometry;
+        if (!g?.attributes.aInk) return;
+        // Every baked part says so itself: one left out would take whatever the GPU has lying about.
+        expect(g.attributes.aCoat, `${id} ${o.name}`).toBeDefined();
+        for (let i = 0; i < g.attributes.aCoat.count; i++) near.push({ on: g.attributes.aCoat.getX(i), soft: g.attributes.aSoft.getX(i), ink: g.attributes.aInk.getX(i) });
+      });
+      return near;
+    };
+    for (const id of ["frog", "penguin", "turtle"]) expect(Math.max(...skin(id).map((v) => v.on)), id).toBe(0);
+    const lion = skin("lion");
+    const fur = lion.filter((v) => v.on > 0);
+    expect(fur.length).toBeGreaterThan(3000);
+    // Only on the soft coat, never on the outline's shell.
+    expect(fur.every((v) => v.soft >= 0.95 && v.ink === 0)).toBe(true);
+    expect(lion.filter((v) => v.soft <= 0 && v.ink === 0).every((v) => v.on === 0)).toBe(true);
+    // Full on the coat, at most 0.4 on a muzzle's or a paw's short nap (here where it's all muzzle, not where it
+    // blends into the cheeks).
+    expect(Math.max(...fur.map((v) => v.on))).toBeCloseTo(1, 2);
+    const g = buildAnimal("lion", BLUE).face!.geometry;
+    const pale = new THREE.Color("#ffe3a3");
+    const c = new THREE.Color();
+    let muzzle = 0;
+    for (let i = 0; i < g.attributes.position.count; i++) {
+      if (g.attributes.aInk.getX(i) || g.attributes.aCoat.getX(i) === 0) continue;
+      c.fromBufferAttribute(g.attributes.color as THREE.BufferAttribute, i);
+      // By hue: creases are tinted a little darker.
+      if (Math.abs(c.r / c.g - pale.r / pale.g) > 0.02 || Math.abs(c.b / c.g - pale.b / pale.g) > 0.02) continue;
+      muzzle++;
+      expect(g.attributes.aCoat.getX(i)).toBeLessThan(0.42);
+    }
+    expect(muzzle).toBeGreaterThan(50);
+  });
+
+  it("the animals' shader paints the pile at Normal only: Low stays plain and High's fur covers the skin", () => {
+    const built = (level: "low" | "normal" | "high") => {
+      setCoat(level);
+      const shader = { uniforms: {} as Record<string, THREE.IUniform>, vertexShader: THREE.ShaderLib.toon.vertexShader, fragmentShader: THREE.ShaderLib.toon.fragmentShader };
+      animalMat.onBeforeCompile(shader as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
+      return { ...shader, key: animalMat.customProgramCacheKey() };
+    };
+    const [low, normal, high] = [built("low"), built("normal"), built("high")];
+    setCoat("low");
+    for (const plain of [low, high]) {
+      expect(plain.uniforms.uPile).toBeUndefined();
+      expect(plain.vertexShader + plain.fragmentShader).not.toMatch(/aCoat|uPile/);
+      expect(plain.key).toBe(low.key);
+    }
+    // Its own shader, or three.js would hand Normal's animals the plain one it already has.
+    expect(normal.key).not.toBe(low.key);
+    expect(normal.uniforms.uPile).toBeDefined();
+    // Each step found its place in three.js's shader: the strand set in the vertex stage, painted into the color, and
+    // leaning the normal the light falls on.
+    expect(normal.vertexShader).toContain("vCoat = vec4(position");
+    expect(normal.fragmentShader).toMatch(/diffuseColor\.rgb \*= 1\.0 \+ [\d.]+ \* vCoat\.w/);
+    expect(normal.fragmentShader).toContain("normal = normalize(normal + normalMatrix * pileLean)");
+    // Two lookups a pixel is the whole cost.
+    expect(normal.fragmentShader.match(/textureLod\(uPile/g)).toHaveLength(2);
+  });
+
+  it("the crowd leaves the painted pile out", () => {
+    const scene = new THREE.Scene();
+    new Crowd(scene).rebuild(new Map([["lion:0", { rig: buildAnimal("lion", BLUE), count: 2 }]]));
+    const batch = scene.children.find((o) => (o as THREE.InstancedMesh).geometry?.attributes.aSoft) as THREE.InstancedMesh;
+    expect(batch.geometry.attributes.aCoat).toBeUndefined();
+    expect((batch.material as THREE.Material).defines).toHaveProperty("CROWD");
   });
 
   it("the contact shade darkens where parts meet and leaves open fur bright", () => {
