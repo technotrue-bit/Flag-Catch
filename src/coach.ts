@@ -138,8 +138,8 @@ const DEFAULT_NAMES: ButtonNames = { fire: "FIRE", item: "ITEM", special: "Your 
 
 /** A tip stays up at least this long once shown, so it can be read. */
 const MIN_SHOW = 2.5;
-/** A tip that isn't done is let go after this long, and rests before it can come back. */
-const MAX_SHOW = 9;
+/** A tip that isn't done is let go after this long, and rests before it can come back: long enough to read, no more. */
+const MAX_SHOW = 5.5;
 const REST = 25;
 /** "Nice!" after a tip is done, for this long. */
 const PRAISE = 1.4;

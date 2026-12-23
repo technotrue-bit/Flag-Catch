@@ -137,3 +137,21 @@ to share the usage limit with the other lanes.
   not a character pick, so it isn't a like for like win.
 - **Not measured:** what taking the 17 portraits costs on a real phone. They are taken one at a time while idle on a menu.
 - **Next:** the match HUD again, for restraint.
+
+## Round 8: a calmer match HUD
+
+- **Aim:** the gap named in round 6, restraint. The attack button, the flag marker and the score lead; the rest steps back.
+- **Changed:** pause, PING, zoom, tips and the steering hint are flat ink instead of outlined cream. The other thumb
+  buttons keep their colors with a finer outline and a lower lip. An empty ITEM is faint. The flag marker stands clear of
+  your animal's head, and the pin it stands on is hidden while it shows. An unfinished tip leaves after 5.5 seconds, not 9.
+  Every button is the same size as before.
+- **Ship gate (phone sideways at Normal, 1 judge a try):** lost, then won.
+  1. Lost with every button but the attack as dark glass with a colored rim: "the secondary actions look disabled".
+  2. Won with their colors back. Gap named for the old HUD: its marker "stabs into the player's own head, while the equally
+     loud cream pause, ping and zoom buttons compete with the score and timer instead of receding".
+- **Bar gate (vs Overwatch's ping wheel, 1 judge a try):** lost twice, on earlier versions of this round: "no single visual
+  system or clear hierarchy", then "several UI kits competing". The version that shipped has no bar judge of its own.
+- **Also, on the rider pick:** the ability lines are reworded to fit one line each on a phone sideways (measured for all 17
+  riders at 852x393 and 740x360), and wrap instead of ending in "...". The smallest phones show them too.
+- **Key caps on touch:** a touch-only player never sees them. They need a real key press, a gamepad or a mouse device.
+- **Next:** results and podium, then the map step, which is still text cards.

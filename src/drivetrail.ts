@@ -1,8 +1,9 @@
 /**
  * Bright ribbons in the team's color off a ride's back wheels: all out on
- * Turbo, and in the hardest turns at speed. They lie just over the ground
- * where each wheel has been, hottest at the tire, and thin away behind in under
- * a second, so they also tell you whose ride just went by.
+ * Turbo, and in the hardest turns at speed. Each is rounded, brighter
+ * down its middle, white hot at the tire; behind, it lifts a
+ * little, narrows and breaks up, gone in under a second. They also tell you
+ * whose ride just went by.
  *
  * Picture only. All of them are one mesh and one draw.
  */
@@ -17,7 +18,10 @@ export const LIFE = 0.85;
 const STEP = 0.55;
 const GAP = 4;
 /** Half a ribbon's width at the tire, in metres. */
-const HALF = 0.2;
+const HALF = 0.24;
+/** How high its middle stands over its edges, and how far it has lifted by the end, in metres. */
+const CROWN = 0.09;
+const LIFT = 0.28;
 
 function ease(x: number): number {
   const t = Math.min(1, Math.max(0, x));
@@ -46,9 +50,9 @@ interface Ribbon {
 
 export class DriveTrails {
   readonly mesh: THREE.Mesh;
-  private pos = new Float32Array(RIBBONS * POINTS * 6);
-  private col = new Float32Array(RIBBONS * POINTS * 8);
-  private index = new Uint16Array(RIBBONS * (POINTS - 1) * 6);
+  private pos = new Float32Array(RIBBONS * POINTS * 9);
+  private col = new Float32Array(RIBBONS * POINTS * 12);
+  private index = new Uint16Array(RIBBONS * (POINTS - 1) * 12);
   private ribbons: Ribbon[] = [];
 
   constructor(scene: THREE.Scene) {
@@ -61,7 +65,8 @@ export class DriveTrails {
     const mat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, fog: false });
     this.mesh = new THREE.Mesh(geo, mat);
     this.mesh.frustumCulled = false;
-    this.mesh.renderOrder = 2;
+    // Over the dust, which would drown them.
+    this.mesh.renderOrder = 4;
     this.mesh.name = "driveTrails";
     scene.add(this.mesh);
   }
@@ -114,25 +119,30 @@ export class DriveTrails {
         const dz = b.z - a.z;
         const l = Math.hypot(dx, dz) || 1;
         const left = 1 - p.age / LIFE;
-        const w = (HALF * (0.35 + 0.65 * left)) / l;
-        const alpha = Math.min(1, p.heat * strength * Math.sqrt(left) * 1.3);
+        const w = (HALF * (0.25 + 0.75 * left)) / l;
+        // The old end breaks up: every other stretch thins out sooner. Which one goes by where it lies, so none flickers.
+        const gap = 0.5 + 0.5 * Math.sin(p.x * 2.3 + p.z * 2.9);
+        const alpha = Math.min(1, p.heat * strength * Math.sqrt(left) * 1.4) * (1 - 0.6 * gap * (1 - left) * (1 - left));
         // White hot at the tire, the team's color behind.
-        const hot = 0.4 * Math.max(0, 1 - p.age / 0.12) * p.heat;
-        for (let s = -1; s <= 1; s += 2) {
+        const hot = 0.85 * Math.max(0, 1 - p.age / 0.22) * p.heat;
+        const up = p.y + LIFT * (1 - left) * (1 - left);
+        for (let s = -1; s <= 1; s++) {
           const k = v * 3;
+          const mid = s === 0;
           this.pos[k] = p.x - dz * w * s;
-          this.pos[k + 1] = p.y;
+          this.pos[k + 1] = up + (mid ? CROWN * left : 0);
           this.pos[k + 2] = p.z + dx * w * s;
           const c = v * 4;
-          this.col[c] = r.color.r + (1 - r.color.r) * hot;
-          this.col[c + 1] = r.color.g + (1 - r.color.g) * hot;
-          this.col[c + 2] = r.color.b + (1 - r.color.b) * hot;
-          this.col[c + 3] = alpha;
+          const h = mid ? Math.max(hot, 0.16 * left) : hot * 0.5;
+          this.col[c] = r.color.r + (1 - r.color.r) * h;
+          this.col[c + 1] = r.color.g + (1 - r.color.g) * h;
+          this.col[c + 2] = r.color.b + (1 - r.color.b) * h;
+          this.col[c + 3] = mid ? alpha : alpha * 0.85;
           v++;
         }
         if (i > 0) {
-          this.index.set([v - 4, v - 3, v - 2, v - 3, v - 1, v - 2], n);
-          n += 6;
+          this.index.set([v - 6, v - 5, v - 3, v - 5, v - 2, v - 3, v - 5, v - 4, v - 2, v - 4, v - 1, v - 2], n);
+          n += 12;
         }
       }
     }
