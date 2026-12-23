@@ -2275,7 +2275,11 @@ function handleEvents(silent = false): void {
           startTumble(e);
         }
         const p = match.players[e.player];
-        if (p) fx.burst(e.x, e.y, e.z, ["#ffd166", "#ff6b5b", "#ffffff", TEAMS[visTeam(p.team)].color], 26, 9);
+        if (p) {
+          const color = TEAMS[visTeam(p.team)].color;
+          fx.knockout(e.x, e.y, e.z, color);
+          fx.burst(e.x, e.y + 0.7, e.z, ["#ffd166", "#ffffff", color], 14, 9);
+        }
         talk(e.player, mine ? "sad" : "ouch");
         if (mine) {
           lastDeathPos = { x: e.x, z: e.z };
