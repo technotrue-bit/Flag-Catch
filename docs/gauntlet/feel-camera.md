@@ -79,3 +79,19 @@ What changed:
 Ship gate: won the turn, Turbo and a phone-size frame of the turn at Normal graphics. The old lost for "thin, faint grey marks and weak dust that sink into the grass, so the kart seems to rotate in place" and "thick, hard-edged white slabs, one of which sits over the kart's rear".
 
 Bar gate, against Rocket League (the turn): lost. "Only flat, matte blue ribbon trails and faint tan dust ... add emissive exhaust and drift sparks ... and streaking ground detail near the lens."
+
+## Round 5: flames, sparks and rushing ground
+
+First, round 4's ribbons in a crowd: 10 a side, 20 rides bunched up on Turbo, phone size, Normal graphics. One extra draw; with its pool full the ribbons take about 0.1 ms of CPU a frame on the test machine (not a phone). Flags, rivals and the HUD all stay clear. Ribbons lie flat on the ground and missile smoke hangs in the air, so they don't read alike; no missile was in the shot, so that is from the design, not a frame.
+
+Gap: "add emissive exhaust and drift sparks ... and streaking ground detail near the lens."
+
+What changed (src/driveglow.ts, all one mesh and one draw):
+
+- Turbo blows two flames out of the back of anything on wheels: white hot, gold, ember, then the team's color. The red cubes those rides dropped on Turbo are gone.
+- In the hardest turns golden sparks fly back and out from the back wheels.
+- Near top speed, faint streaks of ground rush past to either side of you, never across you. Off with Reduce motion, half as strong with Calm effects.
+
+Ship gate: won the turn, Turbo and a phone-size frame of the turn at Normal graphics. The old lost for "faint, soft tan haze and clean blue ribbons, so the turn reads as gliding" and "no visible thrust source ... red cubes dribble out behind it".
+
+Bar gate, against Rocket League (Turbo down the straight): lost. "Pinned to the same screen spot at the same size and dead-on rear angle for about ten straight frames ... Add spring-damped camera lag with a boost FOV kick and pull-back ... and replace the flat, opaque blue ribbon trails with tapering, emissive ones that break up with speed."
