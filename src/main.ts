@@ -142,7 +142,7 @@ import { detectHoliday } from "./holiday";
 import { loading } from "./loading";
 import { IdleQueue } from "./preload";
 import { TitleCast, type TitleHost, type TitleStage, titleStage } from "./titlecast";
-import { setPortrait } from "./portraits";
+import { hasPortrait, setPortrait } from "./portraits";
 import { shootPortrait } from "./portraitshot";
 import { restore as restoreWarm, warmUp } from "./warm";
 
@@ -4993,6 +4993,9 @@ function drawFrame(now: number): void {
       if (award.opened.length) window.setTimeout(() => phase === "results" && cue("unlock"), 2600);
       else if (award.record) window.setTimeout(() => phase === "results" && cue("best"), 2200);
     }
+    // The results card shows your rider's picture: take it now if no menu had the time to.
+    const mineIs = myPlayer().def.id;
+    if (!hasPortrait(mineIs)) setPortrait(mineIs, shootPortrait(renderer, mineIs, TEAMS[0].color));
     // First the five best line up on the island (see startPodium), then the results card.
     let results: () => void;
     if (net) {
@@ -5033,7 +5036,7 @@ function drawFrame(now: number): void {
       b > a ? ((1 - mt) as 0 | 1) : mt,
       {
         title: horde ? (won ? "WAVES CLEARED" : "FLAG LOST") : won ? "VICTORY" : draw ? "DRAW" : "DEFEAT",
-        color: won ? TEAMS[0].light : draw ? "#ffd166" : TEAMS[1].light,
+        color: won ? "#ffe066" : draw ? "#fffaf0" : TEAMS[1].color,
         line: horde && match.horde ? `WAVE ${match.horde.wave} OF ${match.horde.maxWaves}` : `YOUR TEAM ${a}  –  ${b} RIVALS`,
       },
       results,
