@@ -243,8 +243,7 @@ function ring(color: string, r: number, x: number, y: number, z: number, rx = Ma
 
 /**
  * Two big friendly eyes looking forward from the face at depth `z`: smooth
- * glassy balls (their pupils and catchlights are drawn on, see face.ts), each
- * under a soft lid of the head's own coat, so it sits in the head and not on it.
+ * glassy balls, their pupils, lids and catchlights drawn on (see face.ts).
  */
 function eyes(g: THREE.Group, sep: number, y: number, z: number, r = 0.13, iris = PUPIL): void {
   setFace(g, { eyes: [sep, y, z, r] });
@@ -263,9 +262,8 @@ function eyes(g: THREE.Group, sep: number, y: number, z: number, r = 0.13, iris 
       ...(iris !== PUPIL ? [ball(PUPIL, r * 0.7, r * 1.1, r * 0.5, s * sep, y - r * 0.1, z + r * 0.6)] : []),
       ball(WHITE, r * 0.5, r * 0.5, r * 0.3, s * sep + r * 0.28, y + r * 0.35, z + r * 0.72),
     ];
-    // Its lids: a soft rim just over the top of it, and a lower one under it.
+    // The cheek swells up under it, so it sits in the head and not on it.
     const under = nearestBall(g, s * sep, y - r * 1.1, z - r * 0.3);
-    if (eye.userData.lid !== iris) g.add(ball(eye.userData.lid as string, r * 2, r * 1.1, r * 1.6, s * sep, y + r * 1.16, z - r * 0.55));
     if (under) g.add(ball(under, r * 2.1, r * 1.1, r * 1.6, s * sep, y - r * 1.12, z - r * 0.46));
     g.add(eye);
   }

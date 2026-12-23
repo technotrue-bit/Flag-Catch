@@ -210,7 +210,7 @@ describe("the cast", () => {
     }
   });
 
-  it("eyes sit in soft lids of the head's own coat, and the shader draws them shut over the eye", () => {
+  it("eyes are round and know the color of the head's own coat, for the lids the shader draws over them", () => {
     for (const id of ANIMAL_IDS) {
       if (id === "goldfish") continue;
       const g = buildAnimal(id, BLUE).face!.geometry;

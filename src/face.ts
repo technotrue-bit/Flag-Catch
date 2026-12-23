@@ -5,8 +5,9 @@
  * - An eye is one smooth ball. Its white, its big dark pupil (or a colored
  *   iris round one), the lid's shade and its catchlight are drawn on it pixel
  *   by pixel (eyeball), so they're round and sharp however close the camera is.
- *   So are its lids: they close over it in the coat's own color, down to a
- *   curved line for a blink, or to an arch for a happy squint.
+ *   So are its lids, in the coat's own color: the upper one just rims the open
+ *   eye, and they close to a curved line for a blink, or to an arch for a
+ *   happy squint.
  * - The skin round it darkens where the eye sits in, and takes the blush on
  *   each cheek (faceSkin): fur too, so neither is a part stuck on top.
  *
@@ -122,18 +123,22 @@ vec4 eyeball(vec3 iris, float px, out float lidded) {
   glass = mix(${vec3(PUPIL)}, glass, smoothstep(1.0 - px * 2.0, 1.0 + px * 2.0, length((p - vec2(0.0, -0.04)) / vec2(0.36, 0.56))));
   col = mix(glass, col, smoothstep(1.0 - px * 1.4, 1.0 + px * 1.4, d));
   // The lid's soft shade across the top.
-  col *= mix(0.45, 1.0, smoothstep(1.12, 0.45, p.y));
+  col *= mix(0.45, 1.0, smoothstep(1.0, 0.3, p.y + 0.3 * p.x * p.x));
   float shine = 1.0 - smoothstep(0.215 - px, 0.215 + px, length((p - vec2(0.25, 0.34)) / vec2(1.0, 1.12)));
   shine += 0.6 * (1.0 - smoothstep(0.09 - px, 0.09 + px, length(p - vec2(-0.27, -0.42))));
-  // Its lids close from both sides: a blink on a soft curve low down, a happy squint on an arch.
+  // Its lids: open, the upper one just rims it. They close from both sides, a blink on a soft curve low down, a happy
+  // squint on an arch.
   vec2 shut = vBlush.zw;
+  float shutting = smoothstep(0.0, 0.3, max(shut.x, shut.y));
+  float rest = 0.93 - 0.3 * p.x * p.x;
   float curve = 0.3 * p.x * p.x - 0.5;
   float arch = 0.36 - 0.72 * p.x * p.x;
-  float top = min(mix(1.4, curve, shut.x), mix(1.4, arch, shut.y));
+  float top = min(mix(rest, curve, shut.x), mix(rest, arch, shut.y));
   float low = max(mix(-1.4, curve, shut.x), mix(-1.4, arch, shut.y));
   float open = smoothstep(-px, px, top - p.y) * smoothstep(-px, px, p.y - low);
-  float lash = 1.0 - smoothstep(0.06 - px, 0.06 + px, min(abs(p.y - top), abs(p.y - low)));
-  lash *= smoothstep(1.0, 0.7, abs(p.x)) * smoothstep(0.0, 0.1, max(shut.x, shut.y));
+  float thick = mix(0.035, 0.06, shutting);
+  float lash = 1.0 - smoothstep(thick - px, thick + px, min(abs(p.y - top), abs(p.y - low)));
+  lash *= smoothstep(1.0, 0.7, abs(p.x)) * mix(0.75, 1.0, shutting);
   vec3 lid = vec3(vFace.z, vBlush.xy) * mix(1.0, 0.6, smoothstep(0.7, 1.05, rim));
   lidded = 1.0 - open * (1.0 - lash);
   return vec4(mix(mix(lid, col, open), ${vec3(PUPIL)}, lash), shine * (1.0 - lidded));
