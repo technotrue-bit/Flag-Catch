@@ -163,7 +163,7 @@ const EVENT_AOI_R2 = 120 * 120;
 const EVENT_KINDS: ReadonlySet<string> = new Set(
   Object.keys({
     throw: 1, spray: 1, netThrow: 1, netCatch: 1, sting: 1, bombReady: 1, overheat: 1, pop: 1, fizzle: 1, grab: 1, drop: 1, bank: 1, return: 1,
-    jump: 1, hopBoost: 1, boom: 1, dive: 1, stunt: 1, surface: 1, splash: 1, item: 1, use: 1, block: 1, bladeBreak: 1,
+    jump: 1, hopBoost: 1, boom: 1, dive: 1, stunt: 1, shake: 1, surface: 1, splash: 1, item: 1, use: 1, block: 1, bladeBreak: 1,
     zap: 1, hit: 1, ko: 1, assist: 1, streak: 1, shutdown: 1, missiles: 1, bash: 1, grenade: 1, shotgun: 1, roar: 1,
     smg: 1, minigun: 1, dualMg: 1, groundMissile: 1, flares: 1, jetMissile: 1, lockOn: 1, sniper: 1, closeGun: 1, smoke: 1, turret: 1, respawn: 1, revive: 1,
     plant: 1, unplant: 1, towerPlant: 1, towerFire: 1, towerDestroy: 1, buildingHit: 1, buildingDestroy: 1, flagCap: 1,

@@ -2474,9 +2474,17 @@ function handleEvents(silent = false): void {
         if (sv) sv.stunt = { move: e.move, dir: e.dir, t: 0 };
         if (near > 0.01) sfx.jump(pan, mine ? 1 : near);
         fx.burst(e.x, e.y + 0.4, e.z, ["#ffffff", "#bfe6ff"], e.move === "loop" ? 10 : 6, 4, 6, 0.18);
-        if (mine) hud.call(e.move === "loop" ? "LOOP!" : "BARREL ROLL!", "#7fd8ff");
+        // One that shook someone off says that instead (see "shake").
+        if (mine && !match.events.some((o) => o.kind === "shake" && o.player === e.player)) hud.call(e.move === "loop" ? "LOOP!" : "BARREL ROLL!", "#7fd8ff");
         break;
       }
+      case "shake":
+        // You lost whoever was on your tail.
+        if (mine) {
+          sfx.item(0, 0.8);
+          hud.call(e.how === "gaveup" ? "THEY GAVE UP!" : e.how === "outrun" ? "OUTRAN THEM!" : "SHOOK THEM OFF!", "#8ce99a");
+        }
+        break;
       case "overheat":
         if (mine) {
           sfx.fizzle(0, 1);
