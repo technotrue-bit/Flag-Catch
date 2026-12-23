@@ -3489,7 +3489,7 @@ function syncViews(t: number, dt: number): void {
       const grow = missileGrow(mesh.position.distanceTo(camera.position), camera.fov, viewRect.height, rig.len);
       updateMissile(rig, f.x, f.y, f.z, f.vx, f.vy, f.vz, grow, t, dt);
       // Smoke of its color all along its path, lingering a moment.
-      rig.owed = fx.trail(f.x, f.y, f.z, f.vx, f.vy, f.vz, dt, MISSILE_COLORS[rig.side].streak, rig.base * Math.min(grow, 2), rig.owed);
+      rig.owed = fx.trail(f.x, f.y, f.z, f.vx, f.vy, f.vz, dt, MISSILE_COLORS[rig.side].trail, rig.base * Math.min(grow, 2), rig.owed);
       continue;
     }
     if (net) {

@@ -37,3 +37,13 @@ Bar: Overwatch (Steam 2357570). Judges are fresh, blind, and pick one of two fra
 - Ship gate (1 judge): won. Named gap in the old frame: a broken string of square chips with no smoke body, like confetti rather than a missile under thrust.
 - Bar gate (1 judge, against Steam screenshot 9, orbs with streaks): lost. Named gap in ours: the missile is a small blurry dot with no hard core or shape, and the trail is muddy grey-pink puffs rather than a bright, tapered, team-colored streak.
 - Next: a white-hot core and a crisp tapered streak ahead of the smoke; then a real volley.
+
+## Round 5: light that lands, and a blast with a leader
+
+- Shots: a volley at play distance on Home Isle (Normal, phone-sized canvas), and the same volley nearer, rolling toward it (High), against round 4. Low checked by eye on the third version.
+- Final: a blast's warm light falls on the ground, trees, karts and animals within 11 m for 0.65 s; blasts going off together take turns at big, small and between, each leaning its own way; on High the fire no longer glares past its own shape.
+- Four versions went to judges, so a lucky pass is likelier than usual. In order: one huge ball per blast (won far, lost near: overexposed); the same, darkened (lost both: flat orange slabs with no hot core); round 3's fire with the new light (won near, lost far: three same-sized balls in a row); this one (won both).
+- Named gaps in round 4, from the judges who passed it: a fused caterpillar of same-height balls with no dominant blast; a blown-out white-yellow smear up close.
+- Bar gate (1 judge, nearer shot): lost. Named gap in ours: smooth, marbled blobs with hard cut-out edges, no shaped flame licks, few sparks, and one white starburst that hazes over the rider.
+- Cost, three blasts overlapping, Normal: 172 and 180 ms a frame before, 211 and 171 ms after, on a software renderer whose quiet frames alone swing from 147 to 211 ms. No difference could be measured (the first version of this round); a real phone has not been tried.
+- Next: hits, muzzle flashes and pickups, which are seen far more often.
