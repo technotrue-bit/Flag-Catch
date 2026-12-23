@@ -183,7 +183,7 @@ export class Fx {
 const PUFF_CAP = 192;
 const TRAIL_CAP = 256;
 /** Meters of a missile's flight per puff of its smoke. */
-const TRAIL_STEP = 0.8;
+const TRAIL_STEP = 0.55;
 const GLOW_CAP = 160;
 const MARK_CAP = 24;
 
@@ -446,7 +446,7 @@ function puffMaterial(): THREE.ShaderMaterial {
           col *= 0.84 + 0.2 * crest;
         }
         // Soft at the edge: flame feathers out, smoke more so.
-        gl_FragColor = vec4(col, smoothstep(0.0, (vKind < 0.5 ? 0.2 : 0.32) * (1.0 - 0.7 * smoothstep(9.0, 22.0, vDepth)), rim) * (vColor.a > 1.1 ? 0.72 : 1.0));
+        gl_FragColor = vec4(col, smoothstep(0.0, (vKind < 0.5 ? 0.2 : 0.32) * (vColor.a > 1.1 ? 1.5 : 1.0 - 0.7 * smoothstep(9.0, 22.0, vDepth)), rim) * (vColor.a > 1.1 ? 0.8 : 1.0));
         #include <colorspace_fragment>
         #include <fog_fragment>
       }`,
@@ -746,7 +746,7 @@ class Blasts {
       this.trails.add(
         [x - vx * back, y - vy * back, z - vz * back, this.time - way / speed],
         [(r() - 0.5) * 0.9 - vx * 0.03, (r() - 0.5) * 0.9, (r() - 0.5) * 0.9 - vz * 0.03, 0.5 + r() * 0.35],
-        [0.34 * size, (0.7 + r() * 0.35) * size, SMOKE, r()],
+        [0.6 * size, (1 + r() * 0.4) * size, SMOKE, r()],
         // (Over 1 marks missile smoke, a little see-through: you look along your own.)
         [0.3 + c[0] * 0.75, 0.3 + c[1] * 0.75, 0.3 + c[2] * 0.75, 1.3],
       );
