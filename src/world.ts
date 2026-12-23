@@ -9,6 +9,7 @@ import { type Daytime, lightFor, matteLight } from "./daytime";
 import { buildWildlife } from "./wildlife";
 import { ATMO, SUN_DIR, atmosphereFor, setAtmosphere } from "./atmos";
 import { type Splashes, rainSplashes, rainStreaks } from "./rain";
+import { Breakers, shores } from "./breakers";
 import { bakeDepth, depthNorm, lavaMaterial, seaMaterial, swellLift, wetGround } from "./sea";
 import { buildTiles } from "./tiles";
 import { type Motes, type Sunbeams, buildClouds, buildMotes, buildSkyDome, buildSunbeams, cloudGlow, skyLookFor } from "./sky";
@@ -225,6 +226,7 @@ export function buildWorld(
       : new THREE.MeshToonMaterial({ color: P.waterShallow, gradientMap: RAMP, transparent: true, opacity: 0.74 });
   // The shoreline (see sea.ts): clear shallows, deep water, lapping foam, swell and whitecaps out past the island.
   let sea: { time: THREE.IUniform<number> } | null = null;
+  let breakers: Breakers | null = null;
   /** The swell as the sea draws it, for what rides it (see World.swellAt). */
   let swell: ReturnType<typeof swellLift> | null = null;
   /** Open deep water, drawn solid: nothing shows through it, so it needn't be blended over what's behind. */
@@ -249,6 +251,12 @@ export function buildWorld(
       const seaLook = { deep: P.waterDeep, foam: P.foam, swell: 0.25 + 0.4 * rough, far: 1 + 0.5 * rough, caps: rough, sun: sunLight, glint: stormy ? 0.15 : rainy ? 0.35 : 1, sky: P.skyHorizon, zenith: P.skyTop, haze: P.fog };
       sea = seaMaterial(waterMat, depth, seaLook, WORLD_HALF_X, WORLD_HALF_Z, [deepMat]);
       swell = swellLift(depth, seaLook, WORLD_HALF_X, WORLD_HALF_Z, WATER_Y);
+      // The waves breaking on the beaches (see breakers.ts), coarser along the shore below High.
+      const surf = shores(depth, look.richWater ? 0.9 : 1.8);
+      if (surf.length) {
+        breakers = new Breakers(surf, depth, { shallow: P.waterShallow, deep: P.waterDeep, foam: P.foam, sky: P.skyHorizon, zenith: P.skyTop, rough, glint: seaLook.glint, rich: !!rich });
+        owned.push(breakers);
+      }
     }
   }
   // The sea in tiles too, all of one detail (it's flat; the swell is worked out on the GPU).
@@ -265,6 +273,7 @@ export function buildWorld(
   });
   const water = waterTiles.group;
   water.position.y = WATER_Y;
+  if (breakers) water.add(breakers.mesh);
   group.add(water);
   // Wet sand along the waterline, and a wet sheen in rain.
   const snowy = def.id === "frost" || def.id === "snowpeak" || !!xmas;
@@ -904,7 +913,7 @@ export function buildWorld(
       return out;
     },
     swellAt(x, z, cam) {
-      return swell ? swell(x, z, lastT, cam) : 0;
+      return (swell ? swell(x, z, lastT, cam) : 0) + (breakers ? breakers.lift(x, z, lastT) : 0);
     },
     realShadow(x, y, z) {
       if (!look.shadows) return 0;
@@ -937,6 +946,7 @@ export function buildWorld(
       water.position.y = WATER_Y + Math.sin(t * 0.9) * 0.05;
       ATMO.w = t;
       if (sea) sea.time.value = t;
+      breakers?.update(t, hemi, sun);
       if (groundWet) groundWet.time.value = t;
       if (sky) (sky.material as THREE.ShaderMaterial).uniforms.uTime.value = t;
       if (splashes && cam) splashes.update(dt, cam);
