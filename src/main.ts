@@ -13,6 +13,7 @@ import { GAME_NAME } from "./brand";
 import { type Mood, buzz, distanceGain, moodTone, music, setRushWind, setWeatherAmbience, sfx, unlockAudio } from "./audio";
 import { Contrails, Rush, WINGTIPS, coldness, contrailStrength, diveRush, smooth } from "./contrail";
 import { Fx } from "./fx";
+import { DogCam } from "./dogcam";
 import { DriveGlow, groundStreak, sparkRate } from "./driveglow";
 import { DriveTrails, trailHeat } from "./drivetrail";
 import { Surface, TireCoat, Tracks, sprayStyle, wheelThrow } from "./spray";
@@ -1374,6 +1375,8 @@ const camLook = new THREE.Vector3();
 let chase = 0;
 /** How far the camera has slid over in a hard turn, in metres (above 0 to its left). */
 let swing = 0;
+/** The low, close view of a dogfight, which keeps its eyes on your rival (see dogcam.ts). */
+const dogCam = new DogCam();
 /** The camera's kick as Turbo starts (see surgeStep). */
 const surge: Spring = { x: 0, v: 0 };
 let wasTurbo = false;
@@ -1417,9 +1420,17 @@ function placeCamera(blend: number): void {
   const fx = Math.sin(camYaw);
   const fz = Math.cos(camYaw);
   camWant.set(p.x - fx * dist, p.y + height, p.z - fz * dist);
+  // A dogfight has its own view, which it eases over to.
+  const duel = dogCam.k;
+  if (duel > 0) {
+    dogCam.place(p.x, p.y, p.z, camYaw + dogCam.yaw, z);
+    camWant.lerp(dogCam.eye, duel);
+  }
   // Never dip under the ground or the sea.
   camWant.y = Math.max(camWant.y, surfaceHeight(camWant.x, camWant.z) + 1.5);
   camPos.lerp(camWant, blend);
+  // Climbing and diving in a dogfight, the lag would let you slide up over your rival or out of the bottom of the view.
+  if (duel > 0) camPos.y += (camWant.y - camPos.y) * Math.min(1, blend * 2) * duel;
   // Look ahead: lead toward where you're heading, further the faster you go,
   // so a turn shows what's round it before the camera swings after you.
   const reach = 4 + Math.min(3, Math.max(0, p.speed) * 0.2);
@@ -1436,7 +1447,9 @@ function placeCamera(blend: number): void {
   // High up, look down a little more, so what's on the ground below stays in view for a swoop.
   const ahead = mix("ahead");
   camTarget.set(p.x + lead.x + fx * ahead, p.y + mix("look") - Math.min(3, Math.max(0, air - 3) * 0.3), p.z + lead.y + fz * ahead);
+  if (duel > 0) camTarget.lerp(dogCam.at, duel);
   camLook.lerp(camTarget, Math.min(1, blend * 1.6));
+  if (duel > 0) camLook.y += (camTarget.y - camLook.y) * Math.min(1, blend * 2) * duel;
   camera.position.copy(camPos);
   scopeLook.copy(camLook);
   // In a hard turn you swing out toward the outside of the view and ease back as you straighten up. The camera slides
@@ -1467,7 +1480,13 @@ function placeCamera(blend: number): void {
   camera.position.y += shakeOut.y + kick.y.x * sway;
   camera.position.z += fx * shakeOut.x + kick.z.x * sway;
   camera.lookAt(scopeLook);
-  if (shakeOut.roll && sway) camera.rotateZ(shakeOut.roll);
+  const tip = shakeOut.roll * sway + dogCam.roll * duel;
+  if (tip) camera.rotateZ(tip);
+}
+
+/** The way the view faces: behind you, and swung round after your rival in a dogfight. */
+function viewYaw(): number {
+  return camYaw + dogCam.yaw * dogCam.k;
 }
 
 function humanInput(): Input {
@@ -2578,7 +2597,7 @@ function handleEvents(silent = false): void {
           hud.call(e.hp <= 1 ? "LOW HEALTH!" : "HIT!", "#ff6b5b");
           hud.flash("rgba(255,79,94,.6)", e.hp <= 1 ? 0.9 : 0.5);
           if (e.fromX !== undefined && e.fromZ !== undefined) {
-            const ang = Math.atan2(e.fromX - e.x, e.fromZ - e.z) - camYaw;
+            const ang = Math.atan2(e.fromX - e.x, e.fromZ - e.z) - viewYaw();
             hud.damageDir(-ang);
           }
           buzz(50);
@@ -3137,7 +3156,8 @@ function syncViews(t: number, dt: number): void {
       const pulse = 0.5 + 0.5 * Math.sin(t * 4);
       v.me.halo.scale.setScalar(1 + pulse * 0.12);
       haloMat.opacity = 0.55 + pulse * 0.4;
-      v.me.arrow.visible = phase !== "select";
+      // Hunting a rival flyer you're big in the view, and the arrow would stand right where they are.
+      v.me.arrow.visible = phase !== "select" && dogCam.tight < 0.5;
       v.me.arrow.position.y = 3.4 + pulse * 0.35;
       v.me.arrow.rotation.y = t * 2;
       for (const mat of v.me.mats) mat.emissiveIntensity = ME_WARMTH + pulse * ME_WARMTH;
@@ -4117,8 +4137,9 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   // Bank and lean ride springs: they swing a touch past and settle (overshoot).
   spr.x = v.bank;
   spr.v = v.bankV ?? 0;
-  // The jet banks hard into its turns, like a plane.
+  // The jet banks hard into its turns, and so does every plane: you see at a glance which way a rival is breaking.
   const jetBank = p.def.id === "raven" && !p.onSurface;
+  const plane = flies(p.def) && !p.onSurface;
   // A helicopter rolls a little into its turns and toward wherever it's drifting sideways.
   const heli = isHeli(p.def) && !p.onSurface;
   const slide = heli ? -Math.cos(p.heading) * p.sx + Math.sin(p.heading) * p.sz : 0;
@@ -4126,7 +4147,9 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
     ? Math.max(-1.05, Math.min(1.05, -turn * 0.32))
     : heli
       ? Math.max(-0.42, Math.min(0.42, -turn * 0.05 + slide * 0.05))
-      : Math.max(-0.45, Math.min(0.45, -turn * 0.15));
+      : plane
+        ? Math.max(-0.85, Math.min(0.85, -turn * 0.26))
+        : Math.max(-0.45, Math.min(0.45, -turn * 0.15));
   springTo(spr, bankTo, dt, heli ? 30 : 70, 0.55);
   v.bank = spr.x;
   v.bankV = spr.v;
@@ -4773,6 +4796,8 @@ function drawFrame(now: number): void {
   else if (!me.snipeQueued) guestScopeT = 0;
   const stuntCam = me.rollT > 0 || me.loopT > 0;
   if (me.stun <= 0) camYaw += wrapAngle(me.heading - camYaw) * Math.min(1, dt * (scoped ? 12 : stuntCam ? Math.max(camTurnRate(settings), 8) : camTurnRate(settings)));
+  if (phase === "play" && !settings.reduceMotion) dogCam.update(dt, match, me, drawn(me).h, settings.leftHanded);
+  else dogCam.reset();
   shake = Math.max(0, shake - dt * TRAUMA_DECAY);
   kick.update(dt);
   const t = now / 1000;
@@ -4860,7 +4885,7 @@ function drawFrame(now: number): void {
   updateAim(t);
   updateThreats(t);
   updateWaypoint();
-  hud.update(match, controls, camYaw, deathMarks);
+  hud.update(match, controls, viewYaw(), deathMarks);
   controls.nav?.frame();
   clock?.lap("update");
   const resized = sizer.apply(renderer, (_w, _h, ratio) => look.setPixelRatio(ratio));
@@ -5591,7 +5616,7 @@ function updateWaypoint(): void {
     ndcX: goalAt.x,
     ndcY: goalAt.y + lift,
     behind: goalAt.z > 1,
-    turn: -(Math.atan2(goal.x - me.x, goal.z - me.z) - camYaw),
+    turn: -(Math.atan2(goal.x - me.x, goal.z - me.z) - viewYaw()),
     meX: viewRect.left + (meAt.x * 0.5 + 0.5) * viewRect.width,
     meY: viewRect.top + (-meAt.y * 0.5 + 0.5) * viewRect.height,
     view: viewRect,
