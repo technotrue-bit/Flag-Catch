@@ -177,14 +177,18 @@ varying vec3 vViewPosition;
 varying float vSoft;
 varying float vOcc;
 varying float vInk;
+// An eye's catchlight here (see face.ts), added on top of the light like the shine on a glass bead.
+float eyeShine = 0.0;
+// How soft it is here: vSoft, unless an eye's lid has come down over it.
+float plushSoft = 0.0;
 
 struct ToonMaterial {
 	vec3 diffuseColor;
 };
 
 void RE_Direct_Toon( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in ToonMaterial material, inout ReflectedLight reflectedLight ) {
-	float plush = clamp( vSoft, 0.0, 1.0 );
-	float gloss = clamp( -vSoft, 0.0, 1.0 );
+	float plush = clamp( plushSoft, 0.0, 1.0 );
+	float gloss = clamp( -plushSoft, 0.0, 1.0 );
 	float nl = dot( geometryNormal, directLight.direction );
 	// Light wraps further round soft forms, with a smooth edge you can still see.
 	float wrap = mix( 0.25, 0.38, plush );
@@ -207,13 +211,15 @@ void RE_Direct_Toon( const in IncidentLight directLight, const in vec3 geometryP
 	// A soft highlight on plastic, a small wet one on eyes and noses.
 	vec3 h = normalize( directLight.direction + geometryViewDir );
 	float nh = max( dot( geometryNormal, h ), 0.0 );
-	float hard = 1.0 - clamp( abs( vSoft ), 0.0, 1.0 );
+	float hard = 1.0 - clamp( abs( plushSoft ), 0.0, 1.0 );
 	float spec = gloss * pow( nh, 80.0 ) * 1.4 + hard * pow( nh, 24.0 ) * 0.16;
 	reflectedLight.directDiffuse += spec * lit * directLight.color;
+	reflectedLight.directDiffuse += eyeShine * 0.2 * directLight.color;
 }
 
 void RE_IndirectDiffuse_Toon( const in vec3 irradiance, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in ToonMaterial material, inout ReflectedLight reflectedLight ) {
 	reflectedLight.indirectDiffuse += irradiance * pow( vOcc, 1.5 ) * BRDF_Lambert( material.diffuseColor );
+	reflectedLight.indirectDiffuse += eyeShine * 0.14 * irradiance;
 }
 
 #define RE_Direct RE_Direct_Toon

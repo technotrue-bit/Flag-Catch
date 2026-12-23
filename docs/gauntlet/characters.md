@@ -140,3 +140,22 @@ How each round is judged: frames are shot headless at High graphics with the HUD
   - Normal, against the tiger: "the silhouette is perfectly smooth and hard, and the surface is only a faint blotchy texture ... Add shell or fin fur with directional, clumped strands that break up the outline."
 - **About the frames so far:** the game forces Low on a software GPU when it starts, and the harness switched to High only after that. So every round until now was judged with the animals on High but over an island built at Low (no grass, plain sky), the same on both sides of each ship gate. The harness now reports a real GPU, so it starts on the level asked for.
 - **For next time:** the lion's mane as layered locks (built, being fitted to the new light), then the eyes and blush, then a thin fringe on Normal's outline.
+
+## Round 19: faces
+
+- **First, what didn't ship:** the lion's mane rebuilt as layered, tapered locks (kept on a branch). It lost its ship gate to the round mane on both shots. From behind on a phone: "cut into many small, drip-like spikes with dark, carved creases ... Merge the spikes into a handful of fat, rounded clumps and lift the crease shadows to a warm mid-orange". Up close: it "sweeps straight back behind the ears like hedgehog quills, leaving the cheeks and chin bare ... Wrap full, rounded clumps around the cheeks and under the chin, and hold them in a darker rust". That's the brief for the next try.
+- **Changed (every animal's face, all graphics levels):**
+  - Eyes are one smooth glassy ball each, with a big dark pupil, a glow at the bottom, a catchlight and a small second glint, and a thin felt lid in the coat's own color across the top. They were four low-poly balls each, the catchlight stuck on.
+  - The skin and fur darken where an eye sits in, and the cheek swells up under it.
+  - Blush is breathed onto the coat instead of two pink discs.
+  - Blinks and happy squints are lids closing over the eye, to a curved line or an arch. Before, the eye was squashed flat.
+  - Scarves are a soft padded roll, and noses, hats and bobbles are rounder.
+- **How:** `src/face.ts`. Everything on an eye is drawn by the shader pixel by pixel, so it's round and sharp from any distance. Every corner of a head carries where it is from the nearer eye and from the blush, which are straight-line sums of its position, so they're exact between corners even on a coarse head. The game still sets the same two numbers for a blink and a squint. The far-off crowd keeps its simple eyes.
+- **Tried and dropped:** sculpting a lid of fur over each eye. It read as a stern brow, or as bumps on top of the eyes. The bird, whose helmet hides it, had the friendliest face, which settled it.
+- **Also fixed:** hats floated up to half a meter above every animal's head, and had since before this lane started. They were set on the top of the head's bounding box, which takes in the ears, both expressions and the hidden fur. They sit on the crown now (`seatHat` in `src/cosmetics.ts`).
+- **Cost:** no extra draws, and 10% more triangles on the lion (33,186 against 30,050). Drawing the lion alone at an iPhone's size in software: on Normal 28.0 ms against 26.4 up close and 22.4 against 21.7 from the game's camera (three runs each); on High no difference beyond the noise (two runs each). Not timed on a real phone.
+- **Ship gate (vs main: the lion on a phone at Normal, the wolf up close on High):** won both. On main's lion: "The eyes are lidless, almost unshaded white ovals with faceted outlines, jagged black pupils ... the lion's stare looks blank and broken." On main's wolf: "they look like placeholders next to the good fur."
+- **Bar gate (the wolf against the corgi, the lion against the tiger, both on High):** lost both, but neither note mentions the face.
+  - The wolf: "fine, high-contrast speckle spread evenly over smooth balls and hard cone ears, with a gritty, pixelated edge, so it reads as static on plastic instead of soft plush. Group the strands into larger, softer tufts of varied length (especially on the ears, cheeks and outline) and cut the strand-to-strand contrast so smooth light-to-shadow gradients carry the form."
+  - The lion: "the mane is a cluster of smooth, inflated lobes with thin streaky grooves and a speckled, pixelated edge."
+- **For next time:** High's fur itself: softer, bigger tufts and a soft edge, less strand contrast. Then Normal's outline, then the mane in fat, rounded clumps. The goldfish still has its old eyes: it builds its own, on the sides of its head.

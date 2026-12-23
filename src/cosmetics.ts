@@ -129,6 +129,37 @@ export function buildHat(id: string): THREE.Group | null {
   return g;
 }
 
+/** How far (m) from a hat's middle the head's height is taken: about its brim, clear of a cowlick or a bobble. */
+const BRIM = 0.13;
+/** How far (m) a hat settles down onto the head. */
+const SETTLE = 0.05;
+
+/**
+ * Put a hat on an animal's head, down on its crown. The top of the head's
+ * bounding box won't do: it takes in the ears, every expression the face can
+ * make and its hidden coat of fur, and a hat up there floats in the air.
+ */
+export function seatHat(hat: THREE.Object3D, head: THREE.Object3D): void {
+  head.updateWorldMatrix(true, true);
+  const skin: THREE.Object3D[] = [];
+  head.traverse((o) => {
+    if ((o as THREE.Mesh).isMesh && !o.userData.fur) skin.push(o);
+  });
+  const from = new THREE.Vector3();
+  const down = new THREE.Vector3(0, -1, 0).transformDirection(head.matrixWorld);
+  const ray = new THREE.Raycaster();
+  const tops: number[] = [];
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    ray.set(head.localToWorld(from.set(hat.position.x + Math.cos(a) * BRIM, 3, hat.position.z + Math.sin(a) * BRIM)), down);
+    const hit = ray.intersectObjects(skin, false)[0];
+    if (hit) tops.push(head.worldToLocal(hit.point).y);
+  }
+  tops.sort((a, b) => a - b);
+  hat.position.y += (tops[tops.length >> 1] ?? 0) - SETTLE;
+  head.add(hat);
+}
+
 /** Turn a hat's moving parts (the propeller). */
 export function spinHat(hat: THREE.Object3D, dt: number, speed: number): void {
   const blades = hat.getObjectByName("spin");
