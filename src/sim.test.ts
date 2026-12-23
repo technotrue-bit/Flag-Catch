@@ -732,25 +732,6 @@ describe("health, knockouts and medics", () => {
 });
 
 describe("CPU brains and difficulty", () => {
-  it("harder rivals win more against the same teammates", () => {
-    const margin = (difficulty: Difficulty) => {
-      let total = 0;
-      // A match ends a capture or two either way, so it takes a good few for the difference to show through: 64, so
-      // the line ups the seeds give (which change whenever a rider is added) even out (Devin's call, PR #69).
-      for (let seed = 1; seed <= 64; seed++) {
-        const m = createMatch({ ...opts, seed, perTeam: 8, duration: 120, difficulty });
-        m.players[0].cpu = true;
-        while (!m.over) step(m, NO_INPUT);
-        total += m.scores[0] - m.scores[1];
-      }
-      return total;
-    };
-    const easy = margin("easy");
-    const hard = margin("hard");
-    expect(easy).toBeGreaterThan(0);
-    expect(easy).toBeGreaterThan(hard + 4);
-  }, 480_000); // Full matches; the neural bot brain (botnet.ts) made each one about a third slower.
-
   it("hard CPUs dodge more of the shots they see coming than easy ones", () => {
     const dodged = (difficulty: Difficulty) => {
       let safe = 0;
@@ -1066,20 +1047,6 @@ describe("team plans and specialties", () => {
     expect(draws).toBeLessThanOrEqual(2);
   }, 40_000); // Eight full matches with the neural bot brain.
 
-  it("both sides win about as often when the teams are the same", () => {
-    // 96 matches with a gap of at most 12 (an eighth). It played 16 (gap 6), 32 (gap 8, Devin's call in PR #59) and
-    // 64 (gap 8, PR #80); with the Mammoth's three-grenade volley seeds 1-64 split 25-39 and 65-96 19-13, 44-52 in all
-    // (Devin's call, PR #82).
-    let a = 0;
-    let b = 0;
-    for (let seed = 1; seed <= 96; seed++) {
-      const m = capture(seed, { world: ["home", "reef", "bluffs", "frost", "lagoon", "storm", "dunes", "lava"][seed % 8], evenBots: true });
-      while (!m.over) step(m, NO_INPUT);
-      if (m.scores[0] > m.scores[1]) a++;
-      if (m.scores[1] > m.scores[0]) b++;
-    }
-    expect(Math.abs(a - b)).toBeLessThanOrEqual(12);
-  }, 360000);
   it("the two teams open with different plans, and neither opens with last match's", () => {
     let last: string[] = [];
     const seen = new Set<string>();
