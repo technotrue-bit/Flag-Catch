@@ -118,3 +118,22 @@ to share the usage limit with the other lanes.
   No judge has seen those.
 - **Reference:** no official shot of a full Overwatch match HUD turned up, so this is a crop with its ping wheel open.
 - **Next for the HUD:** make the small things quieter (zoom, PING, the empty ITEM), so fire and the score read first.
+
+## Round 7: picking a rider
+
+- **Before:** a wall of text cards with bars, cut-off names and LOCKED slabs, and a clipped second row. No picture of any
+  rider, and yours was hidden behind the cards.
+- **Changed:** your rider stands on the left on your base's pad, face to you, with its name, class, bars and abilities.
+  On the right, every rider has a portrait on its class's color, all 17 on screen at once. `src/portraitshot.ts`
+  photographs each one with the game's own renderer while you're on a menu, so nothing downloads. Locked riders keep
+  their colors, with a padlock and the points to go. PLAY is yellow, as on the title.
+- **Small screens:** 568x300 keeps the portraits and one row of settings, and drops the bars, abilities and the map
+  button (BACK still changes the map). In DS mode the portraits slide sideways.
+- **Ship gate (phone sideways at Normal, 1 judge a try):** won twice. Gap named for the old screen: "a wall of washed-out,
+  text-and-stat-bar cards ... it reads like a spreadsheet".
+- **Bar gate (desktop at High, vs Fall Guys' level editor, 1 judge a try):** lost, then won. The loss: "mostly dimmed,
+  muddy locked thumbnails sunk into a flat navy void", so locked riders got their color back and the grid a bright tray.
+  Gap named for the bar after that: "no hero preview, stats or clear call to action". The reference is a level editor,
+  not a character pick, so it isn't a like for like win.
+- **Not measured:** what taking the 17 portraits costs on a real phone. They are taken one at a time while idle on a menu.
+- **Next:** the match HUD again, for restraint.
