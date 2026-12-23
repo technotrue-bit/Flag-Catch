@@ -13,6 +13,8 @@
  *   mirrored in them (more at a glance than looking down), the sun glinting
  *   off their crests, and the sun's light rippling over the sand under the
  *   shallows.
+ * - Surf: the waves breaking on the beaches stand up out of it as shapes of
+ *   their own (see breakers.ts); here is the foam they leave on the water.
  * - Wet sand: a dark band above the waterline that rises and falls with the
  *   lapping, and a wet sheen on the ground in rain.
  *
@@ -156,6 +158,8 @@ export interface SeaDepth {
   texture: THREE.DataTexture;
   /** The baked area: min x, min z, width, length. */
   box: THREE.Vector4;
+  /** The same numbers unrounded, for the CPU: meters of water (below zero over dry ground) and to the waterline. */
+  grid: { cols: number; rows: number; depth: Float32Array; shore: Float32Array };
 }
 
 /**
@@ -247,7 +251,7 @@ export function bakeDepth(ground: (x: number, z: number) => number, water: numbe
   texture.wrapS = texture.wrapT = THREE.ClampToEdgeWrapping;
   // Past the edge of the image the sea is deep: the edge texels are open water.
   texture.needsUpdate = true;
-  return { texture, box: new THREE.Vector4(x0, z0, w, l) };
+  return { texture, box: new THREE.Vector4(x0, z0, w, l), grid: { cols, rows, depth, shore } };
 }
 
 /** Waves across the wave image: cycles across x, cycles across y (whole numbers, so it tiles), phase, height. */
@@ -410,7 +414,7 @@ export interface SeaUniforms {
  * The surf's beat, shared by the sea's shader and the sand it runs up (see wetGround), so the breakers, the foam at the
  * waterline and the water on the beach all move as one wave.
  */
-const SWASH = /* glsl */ `
+export const SWASH = /* glsl */ `
 // Where in its cycle the wave breaking at p is: 0 as its crest reaches the sand, 1 as the next one does.
 float swashAt( vec2 p, float t ) {
 	return fract( ( t * 0.8 + p.x * 0.11 + p.y * 0.07 - 1.1708 ) / 6.2832 );
@@ -422,6 +426,30 @@ float swashRun( float u ) {
 // How big this set's waves are, 0.1 to 1.
 float swashSet( vec2 p, float t ) {
 	return 0.55 + 0.45 * sin( ( t * 0.8 + p.x * 0.11 + p.y * 0.07 ) * 0.37 + p.x * 0.013 - p.y * 0.017 );
+}`;
+
+/** The water's own look, shared by the sea's shader and the waves that break on it (see breakers.ts). */
+export const WATER_LOOK = /* glsl */ `
+// The water's colour where it runs thin, from its shallows'.
+vec3 waterAqua( vec3 shallow ) {
+	return max( mix( vec3( dot( shallow, vec3( 0.3, 0.59, 0.11 ) ) ), shallow, 1.1 ), 0.0 ) * vec3( 0.86, 0.95, 0.92 );
+}
+// Its colour over dm meters of water, far (0 to 1) of the way to the deep sea: glass-clear over the sand, turquoise over
+// the drop, the deep colour past it. Deep water swallows the light: darker, and toward teal rather than a bright blue.
+vec3 waterTint( vec3 shallow, vec3 deep, float dm, float far ) {
+	vec3 c = mix( waterAqua( shallow ), mix( shallow, deep, 0.55 ), smoothstep( 0.4, 1.6, dm ) );
+	c = mix( c, deep * vec3( 0.86, 0.95, 0.93 ), smoothstep( 1.2, 3.0, dm ) );
+	return mix( c, deep * vec3( 0.42, 0.68, 0.7 ), far * 0.85 );
+}
+// Under rain clouds the sea goes darker and greyer (rough 0 to 1).
+vec3 waterGloom( vec3 c, float rough ) {
+	return mix( c, vec3( dot( c, vec3( 0.3, 0.59, 0.11 ) ) ), 0.35 * rough ) * ( 1.0 - 0.22 * rough );
+}
+// The sky mirrored along a world direction. The sea is never glass, so what it mirrors is the sky's lower half blurred
+// together: a mid blue, not the thin pale band right on the horizon (mirrored sharply, that band flashes in every
+// ripple as white dashes over the whole sea), deepening to the zenith's blue higher up.
+vec3 waterSky( vec3 r, vec3 horizon, vec3 zenith ) {
+	return mix( mix( horizon, zenith, 0.55 ), zenith, smoothstep( 0.0, 0.55, r.y ) );
 }`;
 
 /**
@@ -520,6 +548,7 @@ float seaFarK( vec2 p, float y ) {
         "#include <common>",
         /* glsl */ `#include <common>
 ${SWASH}
+${WATER_LOOK}
 uniform float uSeaTime;
 uniform sampler2D uSeaDepth;
 uniform vec4 uSeaBox;
@@ -540,12 +569,6 @@ float seaRoughK;
 // glance, as on a real round world, and mirrors the pale sky at the horizon.
 vec3 seaOnGlobe( vec3 n ) {
 	return normalize( n + vec3( vSeaW.x - cameraPosition.x, 0.0, vSeaW.z - cameraPosition.z ) * ${(2 * BEND).toFixed(4)} );
-}
-// The sky mirrored along a world direction. The sea is never glass, so what it mirrors is the sky's lower half blurred
-// together: a mid blue, not the thin pale band right on the horizon (mirrored sharply, that band flashes in every
-// ripple as white dashes over the whole sea), deepening to the zenith's blue higher up.
-vec3 seaSkyAlong( vec3 r ) {
-	return mix( mix( uSeaSky, uSeaZenith, 0.55 ), uSeaZenith, smoothstep( 0.0, 0.55, r.y ) );
 }
 uniform sampler2D uSeaWaves;
 // How far the rows of swell reach here: calm right by the beach.
@@ -680,9 +703,11 @@ vec4 seaW3;
 			// forward over the face instead of ending in a cut line.
 			float seaFrom = seaU < 0.5 ? seaBehind : seaBehind - 12.566;
 			float seaAway = seaFrom + ( seaN2 - 0.5 ) * 0.9 + ( seaN1 - 0.5 ) * 0.5;
-			// Broken once that crest is within a few meters of the sand.
-			float seaBroken = 1.0 - smoothstep( 5.0, 9.0, seaShore - seaFrom );
+			// Broken once that crest is within a few meters of the sand (where breakers.ts drops it into whitewater).
+			float seaBroken = 1.0 - smoothstep( 2.5, 5.5, seaShore - seaFrom );
 			seaSurfFoam = smoothstep( -0.7, 0.35, seaAway ) * exp( - max( seaAway, 0.0 ) / 2.2 ) * seaBroken * seaNear * smoothstep( 0.3, 0.55, seaN2 * 0.55 + seaN1 * 0.45 + 0.35 * exp( - abs( seaAway ) / 0.8 ) );
+			// The whitewater spills ahead over the shallows in lace, thinning as it spreads.
+			seaSurfFoam = max( seaSurfFoam, 0.85 * seaBroken * seaNear * ( 1.0 - smoothstep( 0.6, 3.6, - seaFrom ) ) * step( seaFrom, 0.0 ) * smoothstep( 0.5, 0.72, seaFroth * 0.65 + seaN2 * 0.45 - 0.09 * max( - seaFrom - 1.0, 0.0 ) ) );
 			// The face standing up ahead of it: from its foot (dark) to its lip (1: thin, lit through).
 			float seaAhead = max( - seaAway, 0.0 );
 			float seaStand = step( 0.5, seaU ) * seaSet * ( 1.0 - smoothstep( 3.0, 10.0, seaShore ) );
@@ -694,13 +719,8 @@ vec4 seaW3;
 		vec3 seaShallow = diffuseColor.rgb;
 		// A wave rolling in carries more water over the sand: its band reads deeper, more turquoise.
 		seaDm += 0.9 * seaSurfH;
-		vec3 seaAqua = max( mix( vec3( dot( seaShallow, vec3( 0.3, 0.59, 0.11 ) ) ), seaShallow, 1.1 ), 0.0 ) * vec3( 0.86, 0.95, 0.92 );
-		vec3 seaCol = mix( seaAqua, mix( seaShallow, uSeaDeep, 0.55 ), smoothstep( 0.4, 1.6, seaDm ) );
-		seaCol = mix( seaCol, uSeaDeep * vec3( 0.86, 0.95, 0.93 ), smoothstep( 1.2, 3.0, seaDm ) );
-		// Deep water swallows the light: darker, and toward teal rather than a bright blue.
-		seaCol = mix( seaCol, uSeaDeep * vec3( 0.42, 0.68, 0.7 ), seaFar * 0.85 );
-		// Under rain clouds the sea goes darker and greyer.
-		seaCol = mix( seaCol, vec3( dot( seaCol, vec3( 0.3, 0.59, 0.11 ) ) ), 0.35 * seaRoughK ) * ( 1.0 - 0.22 * seaRoughK );
+		vec3 seaAqua = waterAqua( seaShallow );
+		vec3 seaCol = waterGloom( waterTint( seaShallow, uSeaDeep, seaDm, seaFar ), seaRoughK );
 		// The steep face ahead of a breaking wave: dark at its foot, and lit through turquoise where it thins to its lip.
 		seaCol = mix( seaCol, seaCol * vec3( 0.55, 0.8, 0.86 ), seaSurfFoot );
 		seaCol = mix( seaCol, seaAqua * vec3( 0.95, 1.12, 1.04 ), 0.6 * seaSurfFace );
@@ -785,7 +805,7 @@ vec4 seaW3;
 		// Glints only along the sun's path on the water, not scattered over the whole sea.
 		float seaPath = pow( max( dot( reflect( - seaV, seaNSoft ), seaL ), 0.0 ), 6.0 );
 		vec3 seaGlint = uSeaSunCol * ( pow( seaRL, 1800.0 ) * 24.0 * seaPath + pow( seaRL, 90.0 ) * 0.25 ) * ( 1.0 - seaFoamK ) * uSeaGlint;
-		vec3 seaSky = seaSkyAlong( normalize( ( vec4( reflect( - seaV, seaNR ), 0.0 ) * viewMatrix ).xyz ) );
+		vec3 seaSky = waterSky( normalize( ( vec4( reflect( - seaV, seaNR ), 0.0 ) * viewMatrix ).xyz ), uSeaSky, uSeaZenith );
 		// Back-lit by the sun, the wave tops glow turquoise through.
 		float seaBack = pow( max( dot( - seaV, seaL ), 0.0 ), 3.0 ) * max( smoothstep( 0.45, 0.85, mix( seaW3.a, seaRowsH, seaOpen ) ), seaSurfH );
 #ifdef USE_ENVMAP
@@ -821,7 +841,7 @@ vec4 seaW3;
 		vec3 seaN = normalize( ( viewMatrix * vec4( seaOnGlobe( ( vec4( normal, 0.0 ) * viewMatrix ).xyz ), 0.0 ) ).xyz );
 		float seaF = ( 0.02 + 0.98 * pow( 1.0 - clamp( dot( seaN, seaV ), 0.0, 1.0 ), 5.0 ) ) * ( 1.0 - seaFoamK );
 		seaF = min( seaF, 0.85 );
-		vec3 seaSky = seaSkyAlong( normalize( ( vec4( reflect( - seaV, seaN ), 0.0 ) * viewMatrix ).xyz ) );
+		vec3 seaSky = waterSky( normalize( ( vec4( reflect( - seaV, seaN ), 0.0 ) * viewMatrix ).xyz ), uSeaSky, uSeaZenith );
 		outgoingLight = mix( outgoingLight, seaSky, seaF );
 		diffuseColor.a += ( 1.0 - diffuseColor.a ) * seaF;
 		// The swells' faces toward you darker, their backs lighter (see the rich water's).
