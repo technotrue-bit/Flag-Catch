@@ -536,6 +536,49 @@ html:not(.fc-ds) .riders .fc-play{padding:7px 16px;font-size:15px;letter-spacing
 .fc-count.show{animation:fcpop .8s cubic-bezier(.3,1.6,.5,1) forwards}
 @keyframes fcpop{0%{transform:translate(-50%,-50%) scale(.4);opacity:0}25%{transform:translate(-50%,-50%) scale(1.08);opacity:1}70%{transform:translate(-50%,-50%) scale(1);opacity:1}100%{transform:translate(-50%,-50%) scale(1.25);opacity:0}}
 .fc-card .row2{display:flex;gap:10px;justify-content:center}
+/* The results card: the outcome in big letters over the card's top edge, your rider's picture beside your numbers. */
+.fc-results{background:radial-gradient(ellipse at 50% 40%,rgba(54,120,246,.94),rgba(24,34,110,.97))}
+.fc-results .box{border:3.5px solid ${PALETTE.ink};box-shadow:0 7px 0 ${PALETTE.ink};width:min(620px,92vw);max-width:none;padding:14px 22px 18px}
+.fc-results h1{font-family:"Bricolage Grotesque","Plus Jakarta Sans",system-ui,sans-serif;font-size:46px;line-height:1.05;letter-spacing:.5px;-webkit-text-stroke:9px ${PALETTE.ink};text-shadow:0 5px 0 ${PALETTE.ink};margin-bottom:10px}
+.fc-results .fc-board{gap:0;margin:6px 0 12px}
+.fc-results .fc-pill{display:flex;align-items:center;gap:10px;min-width:150px;padding:5px 26px 6px 14px;border:3px solid ${PALETTE.ink};border-radius:18px 8px 8px 18px;margin-right:-10px;box-shadow:inset 0 3px 0 rgba(255,255,255,.35),inset 0 -5px 0 rgba(43,35,64,.18),0 4px 0 ${PALETTE.ink}}
+.fc-results .fc-vs~.fc-pill{flex-direction:row-reverse;border-radius:8px 18px 18px 8px;padding:5px 14px 6px 26px;margin:0 0 0 -10px}
+.fc-results .fc-pill small{flex:1;font-size:12px;letter-spacing:.4px;text-align:center}
+.fc-results .fc-pill b{font-family:"Bricolage Grotesque","Plus Jakarta Sans",system-ui,sans-serif;font-size:36px;-webkit-text-stroke:6px ${PALETTE.ink};paint-order:stroke fill}
+.fc-results .fc-vs{position:relative;z-index:1;padding:11px 12px;border:3px solid ${PALETTE.ink};border-radius:13px;background:#fffaf0;color:${PALETTE.ink};font-size:12px;box-shadow:0 4px 0 ${PALETTE.ink}}
+.fc-results .fc-mine{display:flex;align-items:center;gap:14px;text-align:left}
+.fc-results .fc-mine .pic{flex:none;width:104px;height:104px;border-radius:20px;border:3px solid ${PALETTE.ink};box-shadow:0 4px 0 ${PALETTE.ink};background:radial-gradient(circle at 50% 38%,rgba(255,255,255,.7),rgba(255,255,255,0) 66%),var(--c);background-size:cover}
+.fc-results .fc-mine .pic i{display:block;width:100%;height:100%;background:center/cover no-repeat;border-radius:16px}
+.fc-results .fc-mine .side{flex:1;min-width:0}
+.fc-results .fc-mine p{margin:0 0 6px;color:${PALETTE.ink};font-weight:900;font-size:16px}
+.fc-results .fc-stats{margin:0;gap:7px}
+.fc-results .fc-stats div{flex:1;min-width:0;padding:6px 3px 7px;border-radius:13px;text-align:center;background:rgba(61,139,255,.14)}
+.fc-results .fc-stats div:last-child{background:#ffd166}
+.fc-results .fc-stats b{font-family:"Bricolage Grotesque","Plus Jakarta Sans",system-ui,sans-serif;font-size:26px}
+.fc-results .fc-stats small{letter-spacing:.2px;color:rgba(43,35,64,.72)}
+.fc-results .fc-earn{margin-top:10px;font-size:17px}
+.fc-results .fc-next{max-width:none}
+.fc-results .fc-next i{height:16px;border:2.5px solid ${PALETTE.ink};border-radius:9px;background:#fff}
+.fc-results .fc-next small{font-size:12px;letter-spacing:.2px;color:rgba(43,35,64,.78)}
+.fc-results .go{border:3.5px solid ${PALETTE.ink};color:${PALETTE.ink};letter-spacing:.5px;padding:9px 28px 10px;background:repeating-linear-gradient(-55deg,rgba(255,255,255,.17) 0 10px,rgba(255,255,255,0) 10px 22px),linear-gradient(180deg,#ffe46b 0%,#ffc61f 58%,#ffad0f 100%);box-shadow:inset 0 3px 0 rgba(255,255,255,.6),0 5px 0 ${PALETTE.ink}}
+.fc-results.fc-card .go.alt{background:#fff}
+@media (max-height:460px){
+.fc-results .box{width:min(700px,90vw);padding:6px 18px 12px}
+.fc-results h1{font-size:32px;-webkit-text-stroke-width:7px;text-shadow:0 4px 0 ${PALETTE.ink};margin-bottom:4px}
+.fc-results .fc-board{margin:3px 0 9px}
+.fc-results .fc-pill b{font-size:25px;-webkit-text-stroke-width:5px}
+.fc-results .fc-board .fc-pill{padding-top:2px;padding-bottom:3px}
+.fc-results .fc-vs{padding:7px 10px;font-size:11px}
+.fc-results .fc-mine .pic{width:78px;height:78px;border-radius:16px}
+.fc-results .fc-mine p{font-size:13px;margin-bottom:4px}
+.fc-results .fc-stats b{font-size:20px}
+.fc-results .fc-stats div{padding:3px 2px 4px;border-radius:10px}
+.fc-results .fc-earn{margin-top:6px;font-size:14px}
+.fc-results .fc-next{margin-top:3px}
+.fc-results .fc-next i{height:12px}
+.fc-results .fc-next small{font-size:10.5px}
+.fc-results .go{margin-top:8px;padding:6px 22px 7px;font-size:16px}
+}
 .fc-results .box{animation:fcin .45s cubic-bezier(.3,1.5,.5,1)}
 @keyframes fcin{0%{transform:scale(.7) translateY(30px);opacity:0}100%{transform:none;opacity:1}}
 .fc-board{display:flex;align-items:center;justify-content:center;gap:10px;margin:8px 0 6px}
@@ -4437,7 +4480,16 @@ export function createHud(controls: Controls): Hud {
       if (m.mode === "conquest" && m.dominance.team >= 0 && m.dominance.timer <= 0) {
         el("p", "", box).textContent = m.dominance.team === myTeam ? "Won by 60-second Dominance!" : "Rivals won by Dominance!";
       }
-      const row = el("div", "fc-stats", box);
+      // Your rider's picture, and beside it who led the match and what you did.
+      const mine = el("div", "fc-mine", box);
+      const pic = el("div", "pic", mine);
+      pic.style.setProperty("--c", me.def.medic ? "#2fbf86" : CLASS_COLORS[me.def.cls]);
+      showPortrait(me.def.id, el("i", "", pic));
+      const side = el("div", "side", mine);
+      const mvp = m.players.reduce((best, p) => (p.score > best.score ? p : best), me);
+      el("p", "", side).textContent =
+        mvp.id === myId ? "You were the MVP!" : `MVP: ${mvp.def.name} on ${TEAMS[visTeam(mvp.team)].name}, ${mvp.score} points`;
+      const row = el("div", "fc-stats", side);
       const stat = (n: number, label: string) => {
         const c = el("div", "", row);
         countUp(el("b", "", c), n);
@@ -4449,9 +4501,6 @@ export function createHud(controls: Controls): Hud {
       stat(me.assists, "ASSISTS");
       if (stats.bestStreak >= 2) stat(stats.bestStreak, "STREAK");
       stat(me.score, "POINTS");
-      const mvp = m.players.reduce((best, p) => (p.score > best.score ? p : best), me);
-      el("p", "", box).textContent =
-        mvp.id === myId ? "You were the MVP!" : `MVP: ${mvp.def.name} on ${TEAMS[visTeam(mvp.team)].name}, ${mvp.score} points`;
       // Online: every real player's points, best first, in their team's color.
       if (onl && onl.players.length > 1) {
         const list = el("div", "fc-players", box);
