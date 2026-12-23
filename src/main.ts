@@ -13,6 +13,7 @@ import { GAME_NAME } from "./brand";
 import { type Mood, buzz, distanceGain, moodTone, music, setRushWind, setWeatherAmbience, sfx, unlockAudio } from "./audio";
 import { Contrails, Rush, WINGTIPS, coldness, contrailStrength, diveRush, smooth } from "./contrail";
 import { Fx } from "./fx";
+import { DriveGlow, groundStreak, sparkRate } from "./driveglow";
 import { DriveTrails, trailHeat } from "./drivetrail";
 import { Surface, TireCoat, Tracks, sprayStyle, wheelThrow } from "./spray";
 import { DustPuffs, DustRings, RingKind, SPIN_WRAP } from "./wash";
@@ -139,7 +140,9 @@ import { applyDs, ds } from "./ds";
 import { detectHoliday } from "./holiday";
 import { loading } from "./loading";
 import { IdleQueue } from "./preload";
-import { TitleCast, type TitleHost } from "./titlecast";
+import { TitleCast, type TitleHost, type TitleStage, titleStage } from "./titlecast";
+import { setPortrait } from "./portraits";
+import { shootPortrait } from "./portraitshot";
 import { restore as restoreWarm, warmUp } from "./warm";
 
 const params = new URLSearchParams(location.search);
@@ -339,6 +342,8 @@ const dustRings = new DustRings(scene);
 const dustPuffs = new DustPuffs(scene);
 /** Team-color ribbons off the back wheels, on Turbo and in the hardest turns. */
 const driveTrails = new DriveTrails(scene);
+/** Turbo flames, sparks off the wheels and the ground rushing past. */
+const driveGlow = new DriveGlow(scene);
 const TRAIL_COLORS = TEAMS.map((t) => new THREE.Color(t.color).offsetHSL(0, 0.15, 0));
 /** The streaks of churned white water low flyers leave on the sea (see jetWash); made now so the warm-up covers them. */
 const wakes = new Wakes(scene, new THREE.Color("#eaf9fb"));
@@ -481,7 +486,31 @@ function drawn(p: Match["players"][number]): typeof ip {
   if (p.medium === "water") at.y += world.swellAt(at.x, at.z, camera.position);
   return at;
 }
+/**
+ * Picking a rider, yours is drawn on your base's pad (where nothing stands in the way, as on the title), on the left
+ * of the screen with its face to you. Null any other time.
+ */
+let riderStage: { match: Match; stage: TitleStage } | null = null;
+function riderSpot(): TitleStage | null {
+  if (phase !== "select" || ds || !hud.pickingRider) return null;
+  if (riderStage?.match !== match) riderStage = { match, stage: titleStage(match) };
+  return riderStage.stage;
+}
+/** On a phone held sideways the name and numbers cover more of the picture: stand back, and lift the rider over them. */
+const riderLow = (): boolean => camera.aspect > 1.8;
+const riderDist = (): number => (riderLow() ? 7.1 : 6.2);
+/** How far right of your rider the camera stands, so the tiles have the rest of the screen. */
+const riderSide = (): number => 0.6 * Math.tan((camera.fov * Math.PI) / 360) * camera.aspect * riderDist();
 function drawnFlat(p: Match["players"][number]): typeof ip {
+  const spot = p.id === myId() ? riderSpot() : null;
+  if (spot) {
+    ip.x = spot.x;
+    ip.z = spot.z;
+    ip.y = podiumGround(spot.x, spot.z) + (flies(p.def) ? 0.7 : 0);
+    // Turned a little toward the tiles, looking about.
+    ip.h = Math.atan2(spot.dx, spot.dz) + Math.atan2(riderSide(), riderDist()) + 0.12 + (settings.reduceMotion ? 0 : Math.sin(performance.now() * 0.0007) * 0.25);
+    return ip;
+  }
   const k = p.id * 4;
   if (prev.length <= k || Math.abs(prev[k] - p.x) + Math.abs(prev[k + 2] - p.z) > 6) {
     ip.x = p.x;
@@ -2039,7 +2068,8 @@ function handleEvents(silent = false): void {
       case "shotgun":
         if (near > 0.01) sfx.shotgun(pan, mine ? 1 : near);
         recoil(e.player, 4.5);
-        fx.burst(e.x, e.y + 0.6, e.z, CONFETTI, 14, 9, 8, 0.22);
+        fx.muzzle(e.x, e.y, e.z, e.heading, 1);
+        fx.burst(e.x, e.y + 0.2, e.z, CONFETTI, 8, 7, 8, 0.16);
         break;
       case "roar":
         if (near > 0.01) sfx.roar(pan, mine ? 1 : near);
@@ -2052,7 +2082,7 @@ function handleEvents(silent = false): void {
         break;
       case "minigun":
         if (near > 0.01) sfx.minigun(pan, mine ? 0.9 : near);
-        if (Math.random() < 0.35) fx.burst(e.x, e.y, e.z, ["#ffd166", "#ffffff", "#ff9f1c"], 1, 3, 4, 0.14);
+        if (near > 0.01) fx.muzzle(e.x, e.y, e.z, match.players[e.player]?.heading ?? 0, 0.4);
         break;
       case "dualMg": {
         if (near > 0.01) sfx.dualMg(pan, mine ? 0.9 : near);
@@ -2061,15 +2091,12 @@ function handleEvents(silent = false): void {
           const fxDir = Math.sin(shooter.heading);
           const fzDir = Math.cos(shooter.heading);
           for (const side of [-1, 1]) {
-            fx.burst(
+            fx.muzzle(
               shooter.x + fxDir * 1.2 + fzDir * side * tune.dualMgOffset,
               shooter.y + 0.58,
               shooter.z + fzDir * 1.2 - fxDir * side * tune.dualMgOffset,
-              ["#fff27a", "#ffb347", "#ffffff"],
-              2,
-              4,
-              2,
-              0.1,
+              shooter.heading,
+              0.35,
             );
           }
         }
@@ -2115,8 +2142,8 @@ function handleEvents(silent = false): void {
         if (near > 0.01) sfx.closeGun(pan, mine ? 0.85 : near);
         if (near > 0.01 || mine) {
           // A hot flash out of the muzzle, a puff, and a spent case flicked out of the side.
-          fx.burst(e.x, e.y, e.z, ["#fff27a", "#ffb347", "#ffffff"], 6, 6, 1, 0.1);
-          fx.burst(e.x, e.y, e.z, SMOKE, 2, 1.5, 1, 0.2);
+          const at = match.players[e.target];
+          fx.muzzle(e.x, e.y, e.z, at ? Math.atan2(at.x - e.x, at.z - e.z) : (match.players[e.player]?.heading ?? 0), 0.7);
           fx.burst(e.x, e.y - 0.1, e.z, ["#e0b13c", "#c9962a"], 1, 3, 5, 0.3);
         }
         const gunner = views[e.player];
@@ -2125,8 +2152,7 @@ function handleEvents(silent = false): void {
       }
       case "sniper":
         if (near > 0.01) sfx.sniper(pan, mine ? 1 : near);
-        fx.burst(e.x, e.y, e.z, ["#fff27a", "#ffffff", "#ffb347"], 8, 7, 1, 0.22);
-        fx.burst(e.x, e.y, e.z, SMOKE, mine ? 12 : 6, 4, 2, 0.3);
+        fx.muzzle(e.x, e.y, e.z, match.players[e.player]?.heading ?? 0, 1.4);
         recoil(e.player, 5);
         if (mine) {
           shake = Math.max(shake, 0.3);
@@ -2156,7 +2182,7 @@ function handleEvents(silent = false): void {
       case "smg":
         if (near > 0.01) sfx.smg(pan, mine ? 0.95 : near);
         recoil(e.player, 1.2);
-        fx.burst(e.x, e.y + 0.4, e.z, CONFETTI, 3, 5, 5, 0.16);
+        fx.muzzle(e.x, e.y, e.z, match.players[e.player]?.heading ?? 0, 0.55);
         break;
       case "bash":
         if (near > 0.01) sfx.bash(pan, mine ? 1 : near);
@@ -2308,7 +2334,7 @@ function handleEvents(silent = false): void {
       case "grab": {
         if (near > 0.01) sfx.grab(pan, near);
         const thief = match.players[e.player];
-        if (thief) fx.burst(e.x, e.y + 2, e.z, [TEAMS[visTeam(thief.team === 0 ? 1 : 0)].color, "#ffffff"], 10, 4, 10, 0.2);
+        if (thief) fx.pickup(e.x, e.y, e.z, TEAMS[visTeam(thief.team === 0 ? 1 : 0)].color, true);
         talk(e.player, "happy");
         if (mine) {
           hud.call("GOT ONE! RUN HOME!", FLAG_FREE);
@@ -2474,9 +2500,17 @@ function handleEvents(silent = false): void {
         if (sv) sv.stunt = { move: e.move, dir: e.dir, t: 0 };
         if (near > 0.01) sfx.jump(pan, mine ? 1 : near);
         fx.burst(e.x, e.y + 0.4, e.z, ["#ffffff", "#bfe6ff"], e.move === "loop" ? 10 : 6, 4, 6, 0.18);
-        if (mine) hud.call(e.move === "loop" ? "LOOP!" : "BARREL ROLL!", "#7fd8ff");
+        // One that shook someone off says that instead (see "shake").
+        if (mine && !match.events.some((o) => o.kind === "shake" && o.player === e.player)) hud.call(e.move === "loop" ? "LOOP!" : "BARREL ROLL!", "#7fd8ff");
         break;
       }
+      case "shake":
+        // You lost whoever was on your tail.
+        if (mine) {
+          sfx.item(0, 0.8);
+          hud.call(e.how === "gaveup" ? "THEY GAVE UP!" : e.how === "outrun" ? "OUTRAN THEM!" : "SHOOK THEM OFF!", "#8ce99a");
+        }
+        break;
       case "overheat":
         if (mine) {
           sfx.fizzle(0, 1);
@@ -2490,7 +2524,7 @@ function handleEvents(silent = false): void {
           hud.call(`GOT ${ITEMS[e.item].name}!`, "#ff6b9a");
           cue("powerUp");
         }
-        fx.burst(e.x, 2, e.z, ["#ff6b9a", "#ffd166", "#ffffff"], mine ? 24 : 10, 5, 10, 0.2);
+        if (near > 0.01 || mine) fx.pickup(e.x, match.players[e.player]?.y ?? surfaceHeight(e.x, e.z), e.z, "#ff6b9a", false);
         break;
       case "use":
         if (near > 0.01) sfx.use(pan, near);
@@ -2532,7 +2566,11 @@ function handleEvents(silent = false): void {
         if (near > 0.01) sfx.block(pan, near);
         if (!silent) hitLanded(e, pan, (e.dmg ?? 1) >= 2);
         const p = match.players[e.player];
-        if (p) fx.burst(e.x, e.y, e.z, ["#ffd166", "#ffffff", TEAMS[visTeam(p.team)].color], 10, 5, 8, 0.2);
+        if (p) {
+          const by = e.by >= 0 ? match.players[e.by] : undefined;
+          fx.hit(e.x, e.y + 0.8, e.z, by ? e.x - by.x : 0, by ? e.z - by.z : 0, TEAMS[visTeam(p.team)].color, (e.dmg ?? 1) >= 2);
+          fx.burst(e.x, e.y + 0.4, e.z, ["#ffd166", "#ffffff", TEAMS[visTeam(p.team)].color], 5, 5, 8, 0.14);
+        }
         if (views[e.player]) views[e.player].squash = Math.max(views[e.player].squash, 0.7);
         talk(e.player, "ouch");
         if (mine) {
@@ -2902,6 +2940,7 @@ function syncViews(t: number, dt: number): void {
   const nearReach = Math.min(LOD_RANGE, nth(NEAR_MAX));
   const eyeY = camera.position.y;
   const mineId = myId();
+  const spot = riderSpot();
   const mt = myTeam();
   capsules.strength = 0.55 + 0.45 * world.sunPower;
   capsules.begin();
@@ -2914,6 +2953,7 @@ function syncViews(t: number, dt: number): void {
   dustPuffs.light.copy(dustLight);
   wakes.light.copy(dustLight);
   dustRings.begin();
+  driveGlow.begin(camera);
   smokeList.length = 0;
   coverPads.light.copy(dustLight);
   coverList.length = 0;
@@ -2965,7 +3005,7 @@ function syncViews(t: number, dt: number): void {
     // Just knocked out: it tumbles away before it's gone.
     if (v.tumble && !hiddenOut) v.tumble = undefined;
     const tumbling = !!v.tumble;
-    const far = staged || titleCast?.crowds(p.x, p.z) || (!tumbling && (dist > DRAW_RANGE || hiddenOut || atLens || overHorizon(eyeY, dist, p.y + r.size.y + 0.5)));
+    const far = staged || titleCast?.crowds(p.x, p.z) || (spot && p.id !== mineId && Math.hypot(p.x - spot.x, p.z - spot.z) < 13) || (!tumbling && (dist > DRAW_RANGE || hiddenOut || atLens || overHorizon(eyeY, dist, p.y + r.size.y + 0.5)));
     // A broken-down ride waiting for a medic is drawn in its kind's batch like
     // any other (its tilt is in its body's pose), unless it's one of the nearest:
     // a crowd of them round a flag each cost a full rig's dozen draws.
@@ -3014,7 +3054,8 @@ function syncViews(t: number, dt: number): void {
       for (const o of v.casters) o.castShadow = cast;
     }
     if (p.starT > 0 && Math.random() < 0.5) fx.burst(p.x, p.y + 1, p.z, ["#ffd166", "#ff6b9a", "#7fd8ff", "#7ee36b"], 1, 3, 4, 0.16);
-    if (p.turboT > 0 && p.speed > 4 && Math.random() < 0.6) fx.burst(p.x, p.y + 0.4, p.z, ["#ff6b5b", "#ffd166"], 1, 1.5, 3, 0.14);
+    // Rides on wheels have flames instead (see wheelSpray).
+    if (p.turboT > 0 && p.speed > 4 && !views[p.id]?.rig.wheels.length && Math.random() < 0.6) fx.burst(p.x, p.y + 0.4, p.z, ["#ff6b5b", "#ffd166"], 1, 1.5, 3, 0.14);
     if (p.buffT > 0 && Math.random() < 0.25) fx.burst(p.x, p.y + 1.2, p.z, ["#ffd166", "#ff9f1c"], 1, 2, 3, 0.14);
     if (p.crownBuffT > 0 && Math.random() < 0.45) fx.burst(p.x, p.y + 1.0, p.z, ["#ffd166", "#fff8c4", "#ff9f1c"], 1, 2.5, 4, 0.16);
     if (p.carrierSprintT > 0 && Math.random() < 0.6) fx.burst(p.x, p.y + 0.45, p.z, ["#27c785", "#ffd166", "#ffffff"], 1, 2.4, 3.5, 0.16);
@@ -3096,6 +3137,7 @@ function syncViews(t: number, dt: number): void {
       const pulse = 0.5 + 0.5 * Math.sin(t * 4);
       v.me.halo.scale.setScalar(1 + pulse * 0.12);
       haloMat.opacity = 0.55 + pulse * 0.4;
+      v.me.arrow.visible = phase !== "select";
       v.me.arrow.position.y = 3.4 + pulse * 0.35;
       v.me.arrow.rotation.y = t * 2;
       for (const mat of v.me.mats) mat.emissiveIntensity = ME_WARMTH + pulse * ME_WARMTH;
@@ -3625,6 +3667,9 @@ function airFx(dt: number, me: Match["players"][number]): void {
     const run = phase === "play" && !hud.paused && !photo && me.out <= 0 && me.stun <= 0;
     const at = drawn(me);
     const fast = run ? groundRush(me.speed, me.medium === "water" ? me.def.waterSpeed : me.def.landSpeed, me.turboT > 0) : 0;
+    // The ground close by rushes past too. Not with Reduce motion, and half as strong with Calm effects.
+    const ground = run && me.onSurface && me.medium !== "water" && !settings.reduceMotion && me.speed > 0 ? groundStreak(me.speed, me.def.landSpeed, me.turboT > 0) : 0;
+    driveGlow.rushGround(at.x, at.z, Math.sin(at.h) * me.speed, Math.cos(at.h) * me.speed, ground * (settings.calm ? 0.5 : 1), surfaceHeight);
     rush.update(dt, camera, fast, Math.sin(at.h) * me.speed, 0, Math.cos(at.h) * me.speed, settings.calm || settings.reduceMotion);
   }
   setRushWind(wind);
@@ -3662,6 +3707,9 @@ function wheelSpray(v: PlayerView, p: Match["players"][number], at: { x: number;
   // throw it into a turn (see wheelDust). The bits thrown with it thin out, so it reads as dust rather than confetti.
   const dusty = wheelDust(moving, v.accel, v.turn);
   const heat = p.out > 0 ? 0 : trailHeat(speed, p.medium === "water" ? p.def.waterSpeed : p.def.landSpeed, v.turn, p.turboT > 0);
+  const turbo = p.turboT > 0 && p.out <= 0;
+  const sparks = sparkRate(heat, turbo, v.turn) * fx.amount * Math.max(0, 1 - dist / 40);
+  let tail = 0;
   const haze = dusty * fx.amount * Math.max(0, 1 - dist / 45) * Math.max(0, 1 - dustPuffs.load);
   for (let i = 0; i < r.wheels.length; i++) {
     const w = r.wheels[i];
@@ -3674,7 +3722,15 @@ function wheelSpray(v: PlayerView, p: Match["players"][number], at: { x: number;
     const kind = water ? (match.world.liquid === "lava" ? "lava" : "water") : world.surface(wx, wz, groundColor);
     const style = sprayStyle(kind, wet);
     const gy = surfaceHeight(wx, wz);
-    if (lz * back > 0) driveTrails.feed(p.id * 16 + i, wx, gy + 0.09, wz, heat, TRAIL_COLORS[p.team]);
+    if (lz * back > 0) {
+      driveTrails.feed(p.id * 16 + i, wx, gy + 0.09, wz, heat, TRAIL_COLORS[p.team]);
+      tail = Math.min(tail, lz - rad - 0.35);
+      if (!water && Math.random() < sparks * dt) {
+        // Thrown back and out, away from the way it's turning.
+        const out = -Math.sign(v.turn) * (1.5 + Math.random() * 3);
+        driveGlow.spark(wx, gy + 0.1, wz, -sinH * (2 + Math.random() * 4) + p.sx * 0.45 + cosH * out, 1.8 + Math.random() * 3, -cosH * (2 + Math.random() * 3) + p.sz * 0.45 - sinH * out);
+      }
+    }
     // What it rolls through sticks to the tire (or washes off in water).
     if (v.coat) v.coat.step(style, sprayColor.setHex(style.color).lerp(groundColor, water ? 0 : style.ground), moving, dt / r.wheels.length);
     // Tracks: a strip from the last mark to here every meter or so.
@@ -3715,6 +3771,10 @@ function wheelSpray(v: PlayerView, p: Match["players"][number], at: { x: number;
       sprayColor.multiplyScalar(0.88 + Math.random() * 0.24);
       fx.spray(ox, gy + rad * 0.35, oz, throwV.x, throwV.y, throwV.z, 0.8 + moving * 0.05, sprayColor, size, style.gravity, style.drag, style.life, water ? gy - 0.4 : gy + size * 0.3);
     }
+  }
+  if (turbo && tail < 0 && dist < 60 && speed > 0) {
+    // Two flames out of the back.
+    for (const sx of [-0.3, 0.3]) driveGlow.flame(at.x + sinH * tail + cosH * sx, at.y + 0.78, at.z + cosH * tail - sinH * sx, -sinH, -cosH, 1.15, TRAIL_COLORS[p.team]);
   }
   if (v.coat && r.root.visible) v.coat.paint();
 }
@@ -4477,6 +4537,16 @@ function dizzy(v: PlayerView, p: Match["players"][number], t: number, dt: number
 function placeSelectCamera(t: number): void {
   if (phase === "title" && titleCast) return titleCast.place(camera, t, settings.reduceMotion);
   const p = myPlayer();
+  const spot = riderSpot();
+  if (spot) {
+    const side = riderSide();
+    const g = podiumGround(spot.x, spot.z);
+    camPos.set(spot.x + spot.dx * riderDist() + spot.dz * side, g + 1.9, spot.z + spot.dz * riderDist() - spot.dx * side);
+    camLook.set(spot.x + spot.dz * side, g + (riderLow() ? 0.1 : 0.65), spot.z - spot.dx * side);
+    camera.position.copy(camPos);
+    camera.lookAt(camLook);
+    return;
+  }
   const a = p.heading + Math.PI * 0.75 + t * 0.38;
   const r = 6.2;
   camPos.set(p.x + Math.sin(a) * r, p.y + 2.6, p.z + Math.cos(a) * r);
@@ -4729,6 +4799,7 @@ function drawFrame(now: number): void {
     contrails.clear();
     dustPuffs.clear();
     driveTrails.clear();
+    driveGlow.clear();
     wakes.clear();
     exhaust.clear();
     tracksOn = world;
@@ -4740,6 +4811,7 @@ function drawFrame(now: number): void {
   wakes.update(dt);
   tracks.update(dt);
   airFx(dt, me);
+  driveGlow.update(dt, settings.calm ? 0.6 : 1);
   exhaust.amount = fx.amount;
   exhaust.update(dt, camera);
   if (photo) photo.place(camera, focus);
@@ -6826,6 +6898,8 @@ const preload = new IdleQueue(
   () => (phase === "title" || phase === "select") && !loading.showing && document.visibilityState === "visible",
   (cb, ms) => window.setTimeout(cb, ms),
 );
+// The riders' pictures for the pick screen first (which builds them in your colors on the way).
+preload.add(...ANIMAL_IDS.map((id) => () => setPortrait(id, shootPortrait(renderer, id, TEAMS[0].color))));
 preload.add(...ANIMAL_IDS.map((id) => () => void prepareAnimal(id, TEAMS[1].color)));
 // The first screen is up and drawn: tell the play page how long the start took (a number only; see ready.ts).
 requestAnimationFrame(() => requestAnimationFrame(() => void reportReady("flag-catch")));

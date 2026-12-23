@@ -5,6 +5,7 @@
  * Settings, How to play and the results card.
  * Big, soft and tucked into the corners so the middle stays clear.
  */
+import { onTail, wayOut } from "./dogfight";
 import { ANIMALS, ANIMAL_IDS, type AnimalDef, STYLE_NAMES, canBoost, isHeli, isMedicAnimal } from "./animals";
 import { GAME_NAME } from "./brand";
 import { type Controls, type Device, keyBinds, padBinds } from "./input";
@@ -14,7 +15,7 @@ import { music, sfx } from "./audio";
 import { MAP_ZOOMS, type Settings, TEXT_SCALE, onSettings, setSetting, settings } from "./settings";
 import { createMenuNav, navigable } from "./nav";
 import { cue } from "./cues";
-import { CONQUEST_TARGET, type Difficulty, HOARD_TARGET, ITEMS, type ItemKind, type Match, type Mode, type QuickChatKind, setSpawnTarget, tune, turretLocked, coverOf, grenadesLeft } from "./sim";
+import { CONQUEST_TARGET, type Difficulty, HOARD_TARGET, ITEMS, type ItemKind, type Match, type Mode, type QuickChatKind, setSpawnTarget, tune, turretLocked, coverOf, evading, grenadesLeft } from "./sim";
 import { flies } from "./animals";
 import { type Award, type ChallengeCompletion, type Progress, UNLOCKS, costOf, nextUnlock } from "./progress";
 import { DAILY_BONUS } from "./daily";
@@ -35,6 +36,7 @@ import { cosmetic, MAX_LEVEL } from "./mastery";
 import { RESPONSIVENESS_OPTIONS, latencyProfile } from "./latency";
 import { type Box, type Goal, NEAR, type Pad, distanceText, placeMarker } from "./wayfind";
 import { bestOn, pointsToGo, riderFacts } from "./rider";
+import { showPortrait } from "./portraits";
 
 /** Conquest point labels by control-flag index (0-2 are the v1.0 diagonal, 3-4 the v1.1 flanks). */
 const CFLAG_LABELS = ["FLAG 1", "CENTER", "FLAG 3", "W FLANK", "E FLANK"];
@@ -85,6 +87,11 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-stryker .sub{font-size:10px;font-weight:800;letter-spacing:.45px;color:#cbd5e1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .fc-alert{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 106px);left:50%;transform:translateX(-50%);display:none;align-items:center;gap:7px;padding:5px 12px;border-radius:8px;background:rgba(218,38,56,.94);color:#fff;font-weight:900;font-size:12px;letter-spacing:.9px;white-space:nowrap;border:2px solid #ffd166;box-shadow:0 0 16px rgba(232,69,91,.7),0 3px 0 rgba(43,35,64,.3);animation:fcalert .45s ease-in-out infinite}
 .fc-alert.on{display:flex}
+/* A rival flyer on your tail: the missile alert's shape in amber, and a glow on the button that shakes it off. */
+.fc-alert.tail{top:calc(max(10px,var(--fc-sa-top)) + 138px);background:rgba(196,96,12,.94);border-color:#fff3d6;box-shadow:0 0 12px rgba(255,159,28,.6),0 3px 0 rgba(43,35,64,.3);animation:none}
+.fc-btn.shake{outline:3px solid #ffd166;outline-offset:2px;animation:fcshake .5s ease-in-out infinite alternate}
+@keyframes fcshake{from{outline-color:rgba(255,209,102,.35)}to{outline-color:#ffd166}}
+.fc-still .fc-btn.shake{animation:none}
 .fc-alert .tip{color:#ffd166}
 .fc-alert .tip:empty{display:none}
 .fc-alert .dir{display:inline-block;width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;border-bottom:12px solid #ffd166}
@@ -411,6 +418,59 @@ html:not(.fc-ds) .fc-goal:not([hidden])~.fc-coach{top:calc(max(10px,var(--fc-sa-
 .fc-modecard.locked{--c:#8781a0!important}
 .fc-modecard.locked .ic{filter:grayscale(.85) drop-shadow(0 4px 0 rgba(43,35,64,.28));opacity:.75}
 .fc-modecard.locked .tag{background:#e8455b}
+/* Picking a rider: yours turns on the left with its name and numbers under it, everyone's picture on the right, the
+   match below. */
+.fc-rider{pointer-events:auto;position:relative;aspect-ratio:1/1.02;min-width:0;border-radius:15px;overflow:hidden;background:radial-gradient(circle at 50% 38%,rgba(255,255,255,.65),rgba(255,255,255,0) 66%),linear-gradient(180deg,rgba(255,255,255,.18),rgba(43,35,64,.22)),var(--c);border:3px solid ${PALETTE.ink};box-shadow:0 4px 0 ${PALETTE.ink};cursor:pointer;transition:transform .14s cubic-bezier(.3,1.6,.5,1)}
+.fc-rider .pic{position:absolute;inset:0 0 5%;background:center/cover no-repeat;opacity:0;transition:opacity .25s,transform .18s cubic-bezier(.3,1.8,.5,1)}
+.fc-rider .pic.ready{opacity:1}
+.fc-rider:hover{transform:translateY(-3px)}
+.fc-rider:hover .pic,.fc-rider.on .pic{transform:scale(1.08)}
+.fc-rider.on{outline:4px solid #ffe46b;outline-offset:0;transform:translateY(-2px);z-index:1}
+.fc-rider b{position:absolute;left:0;right:0;bottom:3px;text-align:center;font-family:"Bricolage Grotesque","Plus Jakarta Sans",system-ui,sans-serif;font-size:min(12.5px,1.36vw);font-weight:900;line-height:1;letter-spacing:0;color:#fff;white-space:nowrap;-webkit-text-stroke:3.5px ${PALETTE.ink};paint-order:stroke fill}
+.fc-rider .star{display:none;position:absolute;left:4px;top:4px;width:18px;height:18px;align-items:center;justify-content:center;border-radius:50%;background:#ffd166;border:2px solid ${PALETTE.ink};color:${PALETTE.ink};font-style:normal;font-size:10px;line-height:1}
+.fc-rider.best .star{display:flex}
+.fc-rider.banned{--c:#8781a0!important}
+.fc-rider.locked .pic.ready{filter:brightness(.93)}
+.fc-rider.banned .pic.ready{filter:grayscale(.8);opacity:.6}
+.fc-rider .lock{position:absolute;right:3px;top:3px;padding:3px 6px;border-radius:999px;background:${PALETTE.ink};color:#ffd166;font-size:10px;font-weight:900;line-height:1;white-space:nowrap}
+.fc-rider .lock:not(.ban){display:flex;align-items:center;gap:3px}
+.fc-rider .lock:not(.ban)::before{content:"";width:1em;height:1.1em;background:${hudArt("lock")} center/contain no-repeat}
+.fc-rider .lock.ban{background:#e8455b;color:#fff}
+html:not(.fc-ds) .fc-sel.riders::before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(to left,rgba(47,107,240,.95) 40%,rgba(54,120,246,.7) 57%,rgba(54,120,246,0) 70%),linear-gradient(to top,rgba(20,24,84,.8),rgba(20,24,84,0) 46%)}
+html:not(.fc-ds) .riders .fc-mk-wrap{flex:1 1 0;margin-top:0;width:min(1200px,100%);display:grid;grid-template-columns:minmax(0,37fr) minmax(0,63fr);grid-template-rows:minmax(0,1fr) auto;gap:10px 14px}
+html:not(.fc-ds) .riders .fc-mk-grid{grid-column:2;grid-row:1;align-self:center;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:11px 9px;padding:11px 11px 14px;border-radius:20px;border:3px solid ${PALETTE.ink};box-shadow:0 5px 0 ${PALETTE.ink},inset 0 3px 0 rgba(255,255,255,.35);background:repeating-linear-gradient(-55deg,rgba(255,255,255,.1) 0 16px,rgba(255,255,255,0) 16px 34px),linear-gradient(180deg,#7fd0ff,#4a9bf5);max-height:100%;overflow:visible}
+html:not(.fc-ds) .riders .fc-mk-detail{grid-column:1;grid-row:1;align-self:end;padding:0 4px 2px;background:none;box-shadow:none;color:#fff}
+html:not(.fc-ds) .riders .fc-mk-detail .hd b{flex-basis:100%;font-family:"Bricolage Grotesque","Plus Jakarta Sans",system-ui,sans-serif;font-size:min(38px,3.7vw);line-height:1;-webkit-text-stroke:6px ${PALETTE.ink};paint-order:stroke fill;text-shadow:0 3px 0 ${PALETTE.ink}}
+html:not(.fc-ds) .riders .fc-mk-detail .chip{border:2px solid ${PALETTE.ink};box-shadow:none}
+html:not(.fc-ds) .riders .fc-mk-detail .stats{margin-top:4px;max-width:270px}
+html:not(.fc-ds) .riders .fc-mk-detail .perk{display:none}
+html:not(.fc-ds) .riders .fc-mk-detail .kit{margin-top:4px;flex-direction:column;gap:1px;font-size:min(13px,1.42vw);text-shadow:0 1px 2px rgba(20,16,50,.8)}
+html:not(.fc-ds) .riders .fc-mk-detail .kit em{color:#ffd166}
+.fc-mk-detail .stats .bar{display:flex;align-items:center;gap:8px;margin-top:3px;font-size:11px;font-weight:900;text-shadow:0 1px 2px rgba(20,16,50,.8)}
+.fc-mk-detail .stats .bar span{width:34px}
+.fc-mk-detail .stats .bar i{flex:1;height:9px;border-radius:5px;background:rgba(20,16,50,.55);border:2px solid ${PALETTE.ink};overflow:hidden}
+.fc-mk-detail .stats .bar u{display:block;height:100%;border-radius:3px}
+html:not(.fc-ds) .riders .fc-mk-dock{grid-column:1/-1;grid-row:2;border:3px solid ${PALETTE.ink};box-shadow:0 4px 0 ${PALETTE.ink};background:#fffaf0}
+html:not(.fc-ds) .riders .fc-sum{border:3px solid ${PALETTE.ink};border-radius:14px;padding:4px 14px;background:#fff;box-shadow:0 3px 0 ${PALETTE.ink}}
+@media (max-height:460px){html:not(.fc-ds) .riders .fc-mk-detail .kit>*{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}html:not(.fc-ds) .riders .fc-mk-detail .kit{font-size:min(12px,1.36vw)}html:not(.fc-ds) .riders .fc-mk-detail{min-width:0}html:not(.fc-ds) .riders .fc-mk-detail .hd b{font-size:min(32px,3.4vw)}html:not(.fc-ds) .riders .fc-mk-grid{gap:7px 8px;padding:8px 9px 11px}html:not(.fc-ds) .riders .fc-rider{aspect-ratio:1/.95}}
+/* The smallest phones: name and class only, and one row of settings. */
+@media (max-height:350px),(max-width:700px){
+html:not(.fc-ds) .fc-sel.riders{padding-top:max(8px,var(--fc-sa-top))}
+html:not(.fc-ds) .riders .fc-mk-wrap{grid-template-columns:minmax(0,32fr) minmax(0,68fr);gap:8px}
+html:not(.fc-ds) .riders .fc-mk-grid{gap:7px 6px;padding:7px 7px 9px;border-radius:15px}
+html:not(.fc-ds) .riders .fc-rider{aspect-ratio:1/.98;border-width:2.5px;border-radius:12px}
+html:not(.fc-ds) .riders .fc-rider b{font-size:9.5px;-webkit-text-stroke-width:3px;letter-spacing:-.35px}
+html:not(.fc-ds) .riders .fc-rider .lock{font-size:8.5px;padding:2px 4px}
+html:not(.fc-ds) .riders .fc-rider .star{width:15px;height:15px;font-size:8px;left:2px;top:2px}
+html:not(.fc-ds) .riders .fc-mk-detail :is(.stats,.kit,.chip:not(.lock)){display:none}
+html:not(.fc-ds) .riders .fc-mk-detail .hd b{font-size:20px;-webkit-text-stroke-width:5px}
+html:not(.fc-ds) .riders .fc-mk-dock{flex-wrap:nowrap;padding:4px 8px;gap:8px;border-radius:15px}
+html:not(.fc-ds) .riders .fc-mk-dock .fc-group>label,html:not(.fc-ds) .riders .fc-sum{display:none}
+html:not(.fc-ds) .riders .fc-size{padding:2px 5px;font-size:10px}
+html:not(.fc-ds) .riders .fc-play{padding:7px 16px;font-size:15px;letter-spacing:1px}
+}
+.riders .fc-play{border:3.5px solid ${PALETTE.ink};color:${PALETTE.ink};background:repeating-linear-gradient(-55deg,rgba(255,255,255,.17) 0 10px,rgba(255,255,255,0) 10px 22px),linear-gradient(180deg,#ffe46b 0%,#ffc61f 58%,#ffad0f 100%);box-shadow:inset 0 3px 0 rgba(255,255,255,.6),0 5px 0 ${PALETTE.ink};letter-spacing:2px}
+.riders .fc-play.locked{background:#9a93a8;color:#fff}
 .fc-modechip{pointer-events:auto;flex:none;display:inline-flex;align-items:center;gap:8px;padding:5px 12px;border-radius:999px;background:rgba(255,250,240,.94);border:2.5px solid ${PALETTE.ink};box-shadow:0 3px 0 rgba(43,35,64,.2);font-size:12px;font-weight:900;color:${PALETTE.ink};cursor:pointer;white-space:nowrap}
 .fc-modechip i{display:inline-block;width:10px;height:10px;border-radius:3px;flex:none}
 .fc-modechip small{font-size:10px;font-weight:800;color:rgba(43,35,64,.6);margin-left:2px}
@@ -739,6 +799,7 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-dom{top:calc(var(--dst) + 60px);padding:3px 9px;font-size:11px;letter-spacing:.4px;max-width:calc(var(--dsw) - 16px)}
 .fc-ds .fc-stryker{top:calc(var(--dst) + 82px);min-width:190px;max-width:calc(var(--dsw) - 18px);padding:4px 8px}
 .fc-ds .fc-alert{top:calc(var(--dst) + 82px);padding:3px 8px;font-size:11px;letter-spacing:.5px;gap:4px;max-width:calc(var(--dsw) - 16px)}
+.fc-ds .fc-alert.tail{top:calc(var(--dst) + 108px)}
 .fc-ds .fc-alert .dir{border-left-width:4px;border-right-width:4px;border-bottom-width:9px}
 .fc-ds .fc-goal{top:calc(var(--dst) + 34px);padding:2px 8px;font-size:11px;max-width:calc(var(--dsw) - 16px);overflow:hidden;text-overflow:ellipsis}
 .fc-ds .fc-hearts{top:calc(var(--dst) + 42px);left:calc(var(--dsx) + 8px);font-size:14px;max-width:120px}
@@ -884,6 +945,7 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-mcard .meta{font-size:9.5px;padding-top:3px;line-height:1.2;flex-wrap:wrap;white-space:normal}
 .fc-ds .fc-mapview i{font-size:9.5px;padding:2px 7px}
 .fc-ds .fc-mapview b{font-size:9.5px;padding:2px 6px}
+.fc-ds .fc-mk-detail .stats{display:none}
 .fc-ds .fc-mk-wrap{gap:4px}
 .fc-ds .fc-mk-detail{order:-1;padding:7px 10px;border-radius:12px}
 .fc-ds .fc-mk-detail .hd b{font-size:14px}
@@ -892,9 +954,11 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-tile .role{font-size:9.5px;margin-top:2px}
 .fc-ds .fc-tile .lock{left:3px;right:3px;bottom:4px;padding:2px 3px}
 .fc-ds .fc-tile .lock b,.fc-ds .fc-tile .lock span{font-size:9px}
-.fc-ds .fc-mk-grid{display:flex;gap:4px;padding:4px;border-radius:12px;overflow-x:auto;touch-action:pan-x;scrollbar-width:none}
+.fc-ds .fc-mk-grid{display:flex;gap:6px;padding:6px;border-radius:12px;overflow-x:auto;touch-action:pan-x;scrollbar-width:none}
 .fc-ds .fc-mk-grid::-webkit-scrollbar{display:none}
 .fc-ds .fc-mk-grid .fc-tile{flex:0 0 92px;width:92px;padding:4px 5px 5px;border-radius:10px}
+.fc-ds .fc-mk-grid .fc-rider{flex:0 0 84px;width:84px;border-radius:12px;border-width:2.5px}
+.fc-ds .fc-mk-grid .fc-rider b{font-size:11px}
 .fc-ds .fc-tile{width:92px}
 .fc-ds .fc-tile b{font-size:10.5px}
 .fc-ds .fc-tile .cls{width:6px;height:6px}
@@ -983,6 +1047,9 @@ export interface MapPing {
   at: number;
 }
 
+/** What to do about a rival flyer on your tail, by the way out you have ready (see wayOut). */
+const TAIL_TIPS = { loop: "LOOP!", roll: "ROLL!", flares: "FLARES!", height: "HOLD UP OR DOWN!", boost: "BOOST!", "": "" } as const;
+
 export interface Hud {
   update(m: Match, controls: Controls, camYaw: number, deathMarks?: readonly DeathMark[], dt?: number): void;
   call(text: string, color?: string): void;
@@ -1052,6 +1119,8 @@ export interface Hud {
   readonly root: HTMLElement;
   /** Fit the HUD to DS mode's two screens, or back to the whole view (null). */
   layout(split: DsLayout | null): void;
+  /** True while the rider tiles are up: the camera stands your rider to the left of them. */
+  readonly pickingRider: boolean;
   /** True while the pause menu or a card over it is open; the match waits. */
   readonly paused: boolean;
   /** Camera distance multiplier from the Zoom setting (smaller is closer). */
@@ -1344,6 +1413,12 @@ export function createHud(controls: Controls): Hud {
   el("span", "", missileAlert).textContent = "MISSILE LOCK";
   // A plane with its ROLL or LOOP ready can shake the missile off: say so.
   const missileTip = el("span", "tip", missileAlert);
+  // A rival flyer on your tail, which way it is, and the quickest way to lose it.
+  const tailAlert = el("div", "fc-alert tail", root);
+  const tailDir = el("span", "dir", tailAlert);
+  el("span", "", tailAlert).textContent = "ON YOUR TAIL";
+  const tailTip = el("span", "tip", tailAlert);
+  let tailLeft = 0;
 
   const map = el("canvas", "fc-map", root) as HTMLCanvasElement;
   let liveMatch: Match | null = null;
@@ -1423,6 +1498,7 @@ export function createHud(controls: Controls): Hud {
   /** Redraws the pick screen's map snapshot, while one is showing. */
   let refreshView: (() => void) | null = null;
   /** The label by your marker on the minimap. */
+  let pickingRider = false;
   let myName = "You";
   /** Animals a team in the current match, for how many scoreboard rows to make room for. */
   let teamSize = 4;
@@ -2673,6 +2749,9 @@ export function createHud(controls: Controls): Hud {
   let lockShown = "";
   let holding = false;
   return {
+    get pickingRider() {
+      return pickingRider;
+    },
     get paused() {
       return paused || holding;
     },
@@ -3168,6 +3247,19 @@ export function createHud(controls: Controls): Hud {
         else if (lp && flies(lp.def) && !isHeli(lp.def)) tip = lp.rollCd <= 0 ? "ROLL!" : lp.loopCd <= 0 ? "LOOP!" : "";
         setText(missileTip, tip);
       }
+
+      // A rival flyer on your tail. It stays up a beat after, so it doesn't flicker as they weave.
+      const flyMe = m.players[m.localPlayerId];
+      const chaser = flyMe && !m.over ? onTail(m, flyMe) : undefined;
+      tailLeft = chaser ? 0.5 : Math.max(0, tailLeft - (dt ?? 0));
+      if (!flyMe || flyMe.out > 0 || !flies(flyMe.def) || evading(flyMe)) tailLeft = 0;
+      if (chaser) tailDir.style.transform = `rotate(${-(Math.atan2(chaser.x - flyMe.x, chaser.z - flyMe.z) - camYaw)}rad)`;
+      const out = tailLeft > 0 ? wayOut(flyMe) : "";
+      setText(tailTip, TAIL_TIPS[out]);
+      tailAlert.classList.toggle("on", tailLeft > 0 && !m.missileLock);
+      rollBtn.classList.toggle("shake", out === "roll" || out === "height");
+      loopBtn.classList.toggle("shake", out === "loop" || out === "height");
+      boostBtn.classList.toggle("shake", out === "boost");
 
       stick.style.display = knob.style.display = c.stick.active ? "block" : "none";
       const size = Math.max(1, Math.ceil(m.players.length / 2));
@@ -4032,6 +4124,7 @@ export function createHud(controls: Controls): Hud {
         if (bestOn(worldById(world), a)) el("span", "chip best", hd).textContent = "★ BEST HERE";
         if (!open.has(id)) el("span", "chip lock", hd).textContent = `LOCKED · ${fmt(pointsToGo(costOf(id), progress.points))} PTS TO GO`;
         else if (!allowedOn(id, world)) el("span", "chip lock", hd).textContent = "NOT ON THIS MAP";
+        statBars(a, el("div", "stats", detail));
         el("div", "perk", detail).textContent = `${facts.role}: ${facts.roleLine}. ${a.perk}.`;
         const kit = el("div", "kit", detail);
         const line = (tag: string, text: string) => {
@@ -4058,12 +4151,11 @@ export function createHud(controls: Controls): Hud {
       };
 
       for (const id of ANIMAL_IDS) {
-        const tile = navigable(animalTile(ANIMALS[id], mkGrid));
+        const tile = navigable(riderTile(ANIMALS[id], mkGrid));
         if (!open.has(id)) {
           tile.classList.add("locked");
           const lock = el("div", "lock", tile);
-          el("b", "", lock).textContent = "LOCKED";
-          el("span", "", lock).textContent = `${fmt(pointsToGo(costOf(id), progress.points))} PTS TO GO`;
+          lock.textContent = `${fmt(pointsToGo(costOf(id), progress.points))}`;
         }
         tile.addEventListener("click", () => pick(id));
         // A mouse over a tile, or the ring on it, shows that rider without picking it.
@@ -4084,7 +4176,7 @@ export function createHud(controls: Controls): Hud {
           const banned = open.has(id) && !allowedOn(id, world);
           tile.classList.toggle("banned", banned);
           tile.querySelector(".ban")?.remove();
-          if (banned) el("div", "lock ban", tile).textContent = "NOT ON THIS MAP";
+          if (banned) el("div", "lock ban", tile).textContent = "NOT HERE";
           tile.classList.toggle("best", bestOn(here, ANIMALS[id]));
         });
         showRider(shown);
@@ -4247,6 +4339,8 @@ export function createHud(controls: Controls): Hud {
         step2.hidden = n !== 2;
         step3.hidden = n !== 3;
         sel.classList.toggle("modes", n === 1);
+        sel.classList.toggle("riders", n === 3);
+        pickingRider = n === 3;
         if (n === 1) {
           titleText.textContent = "GAME MODE";
           titleSub.textContent = "Step 1 of 3 · Choose your game type";
@@ -4485,15 +4579,8 @@ function el(tag: string, cls: string, parent?: HTMLElement): HTMLElement {
   return n;
 }
 
-function animalTile(a: AnimalDef, parent: HTMLElement): HTMLElement {
-  const tile = el("div", "fc-tile", parent);
-  const topRow = el("div", "toprow", tile);
-  el("b", "", topRow).textContent = a.medic ? `${a.name} · MEDIC` : a.name;
-  // Lit when the map's own list of best riders names this one (the .best class).
-  el("i", "star", topRow).textContent = "★";
-  const cls = el("span", "cls", topRow);
-  cls.style.background = a.medic ? "#2fd48c" : CLASS_COLORS[a.cls];
-  cls.title = a.medic ? "MEDIC · AIR" : a.cls.toUpperCase();
+/** How well a rider does on land, in water and in the air, as three bars. */
+function statBars(a: AnimalDef, tile: HTMLElement): void {
   const bars: Array<[string, number, string]> = [
     ["Land", a.landSpeed / 17, CLASS_COLORS.land],
     ["Swim", a.waterSpeed / 16, CLASS_COLORS.water],
@@ -4506,6 +4593,30 @@ function animalTile(a: AnimalDef, parent: HTMLElement): HTMLElement {
     fill.style.width = `${Math.round(Math.max(0.08, Math.min(1, v)) * 100)}%`;
     fill.style.background = color;
   }
+}
+
+/** A rider on the pick screen: its picture on its class's color, its name, and what's left to open it. */
+function riderTile(a: AnimalDef, parent: HTMLElement): HTMLElement {
+  const tile = el("div", "fc-rider", parent);
+  tile.style.setProperty("--c", a.medic ? "#2fbf86" : CLASS_COLORS[a.cls]);
+  showPortrait(a.id, el("div", "pic", tile));
+  el("b", "", tile).textContent = (a.name.split(" ").pop() ?? a.name).toUpperCase();
+  // Lit when the map's own list of best riders names this one (the .best class).
+  el("i", "star", tile).textContent = "★";
+  tile.setAttribute("aria-label", a.name);
+  return tile;
+}
+
+function animalTile(a: AnimalDef, parent: HTMLElement): HTMLElement {
+  const tile = el("div", "fc-tile", parent);
+  const topRow = el("div", "toprow", tile);
+  el("b", "", topRow).textContent = a.medic ? `${a.name} · MEDIC` : a.name;
+  // Lit when the map's own list of best riders names this one (the .best class).
+  el("i", "star", topRow).textContent = "★";
+  const cls = el("span", "cls", topRow);
+  cls.style.background = a.medic ? "#2fd48c" : CLASS_COLORS[a.cls];
+  cls.title = a.medic ? "MEDIC · AIR" : a.cls.toUpperCase();
+  statBars(a, tile);
   el("div", "role", tile).textContent = a.medic ? "Medic" : STYLE_NAMES[a.style];
   const perk = el("div", "perk", tile);
   el("strong", "", perk).textContent = `${STYLE_NAMES[a.style]}. `;

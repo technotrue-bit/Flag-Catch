@@ -47,3 +47,30 @@ Bar: Overwatch (Steam 2357570). Judges are fresh, blind, and pick one of two fra
 - Bar gate (1 judge, nearer shot): lost. Named gap in ours: smooth, marbled blobs with hard cut-out edges, no shaped flame licks, few sparks, and one white starburst that hazes over the rider.
 - Cost, three blasts overlapping, Normal: 172 and 180 ms a frame before, 211 and 171 ms after, on a software renderer whose quiet frames alone swing from 147 to 211 ms. No difference could be measured (the first version of this round); a real phone has not been tried.
 - Next: hits, muzzle flashes and pickups, which are seen far more often.
+
+## Round 6: the missile after you
+
+- Why: round 4 gave a missile chasing you the red team's own trail color. Head-on it shows no trail at all, only one more red dot.
+- Changed: a gold ring that never blinks off and gold smoke for the one after you; a white-hot core and closer-laid smoke for every missile.
+- Shots at phone size: one chasing you beside three that aren't (Normal on Home Isle and the dunes, Low on Home Isle), and four of your own fired together. Its smoke covers small patches; the rival placed there was behind a tree, so hiding a rival was not really tested.
+- Ship gate (1 judge): won. No bar gate asked for.
+
+## Round 7: gunshots and hits
+
+- Shots: a rider side-on fires a shotgun, and another takes a heavy hit, on Home Isle (Normal, phone-sized canvas). The shot and hit were placed by the test, so both versions show the same moment. Dunes on High and Home Isle on Low checked by eye.
+- Before: a few flat cubes for a shot; for a hit, a grey-white star pasted over the rider and more cubes.
+- Changed: a muzzle flash with a star, a tongue of flame, streaks down the barrel and a puff of smoke, for the shotgun, SMG, minigun, sniper and close-in gun; a hit bursts in sparks of the victim's team color, thrown on along the shot.
+- Ship gate (1 judge per shot): won both, first try.
+- Bar gate (1 judge, against the gunner in Steam screenshot 4): lost. Named gap in ours: a soft yellow-white glow floating in the air with no gun behind it, no hard-edged flame shapes or orange-to-dark steps, no readable sparks or smoke. (A first try was thrown out: the frame was cut before the gun fired.)
+- Next: hard-edged flame shapes for the flash, licks of flame for the explosions.
+
+### Round 7, second half: pickups, a crowded fight, the gold trail from the side
+
+- Shots (Normal, phone-sized canvas, Home Isle): two riders each picking something up (an item, a flag); a staged 10-a-side pile-up; a volley at play distance. High and Low checked by eye.
+- Changed: a pickup or a flag grab floats up in solid four-point stars, colored gold and pink (or the flag's team), instead of a few cubes; the Apache Parrot's twin guns flash like the other guns; blast smoke stays dark while the fire burns, then pales, turns see-through and clears sooner.
+- Ship gate, first try (1 judge): pickups won (about 90% sure); the fight lost (about 60%), for smoke merging riders and fire into one clump. That smoke was the same code in both versions, but the complaint was fair to both, so it was fixed.
+- Ship gate, second try (1 fresh judge): the fight won (about 85%), the volley won (about 60%). Pickups were not judged again; they did not change.
+- Named flaws left: a flag grab's stars crowd the rider's face; a flag and an item look alike; the middle of a pile-up still overlaps; a volley's fireballs merge into one band.
+- Cost in the 10-a-side fight: 281 ms a frame before, 272 ms after (first version), and 568 ms each with four captures running (final), on a software renderer. No difference could be measured; no real phone has been tried.
+- The gold trail of a missile after you, seen side-on: clearly gold beside a rival's red one. By eye only.
+- Next: licks of flame, hard-edged, for muzzle flashes and explosions.

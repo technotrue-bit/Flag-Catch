@@ -94,6 +94,21 @@ export class Fx {
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
   }
 
+  /** A gun going off at (x, y, z), pointing `heading`; `size` 1 for a big gun, less for a small quick one. */
+  muzzle(x: number, y: number, z: number, heading: number, size: number): void {
+    this.blasts.muzzle(x, y, z, heading, size, this.amount);
+  }
+
+  /** A shot landing at (x, y, z), flying (dx, dz) when it struck, in the color `css`; `big` for a heavy one. */
+  hit(x: number, y: number, z: number, dx: number, dz: number, css: string, big: boolean): void {
+    this.blasts.hit(x, y, z, dx, dz, css, big, this.amount);
+  }
+
+  /** Something picked up at (x, y, z), in the color `css`; `big` for a flag. */
+  pickup(x: number, y: number, z: number, css: string, big: boolean): void {
+    this.blasts.pickup(x, y, z, css, big, this.amount);
+  }
+
   /** Smoke behind a missile (see Blasts.trail). Call once a frame, with what it returned last time as `owed`. */
   trail(x: number, y: number, z: number, vx: number, vy: number, vz: number, dt: number, css: string, size: number, owed: number): number {
     return this.blasts.trail(x, y, z, vx, vy, vz, dt, css, size, this.amount, owed);
@@ -185,7 +200,7 @@ const PUFF_CAP = 192;
 const TRAIL_CAP = 256;
 /** Meters of a missile's flight per puff of its smoke. */
 const TRAIL_STEP = 0.55;
-const GLOW_CAP = 160;
+const GLOW_CAP = 384;
 /** Seconds a blast lights up what is around it. */
 const LIGHT_LIFE = 0.65;
 const MARK_CAP = 24;
@@ -197,6 +212,7 @@ const DUST = 2;
 const FLASH = 0;
 const HALO = 1;
 const SPARK = 2;
+const TWINKLE = 3;
 const RING = 0;
 const SCORCH = 1;
 const LIT = 2;
@@ -403,6 +419,8 @@ function puffMaterial(): THREE.ShaderMaterial {
           // Far off they'd be specks: the shapes go bold and simple instead.
           * (1.0 - 0.85 * smoothstep(9.0, 22.0, vDepth));
         if (shape > limit) discard;
+        // Old blast smoke turns see-through, so it never hides a rider for long.
+        float thin = vKind > 0.5 && vKind < 1.5 && vColor.a < 1.1 ? smoothstep(0.2, 0.6, vK) : 0.0;
         float rim = limit - shape;
         // Every puff is a ball of smaller lumps (cauliflower billows): N is its bumpy face, crest how proud the lump stands.
         vec2 q = vUv * 0.85;
@@ -439,7 +457,8 @@ function puffMaterial(): THREE.ShaderMaterial {
             }
             #pragma unroll_loop_end
           #endif
-          col = vColor.rgb * irr * RECIPROCAL_PI;
+          // Blast smoke frames the fire dark, then pales as it clears.
+          col = mix(vColor.rgb, vec3(0.5, 0.48, 0.5), thin * 0.7) * irr * RECIPROCAL_PI;
           // Shade goes cool, as in the toon world around it; the lit side stays warm.
           float lum = dot(col, vec3(0.3, 0.55, 0.15));
           col = mix(col * vec3(0.86, 0.9, 1.12), col, smoothstep(0.1, 0.45, lum));
@@ -449,7 +468,7 @@ function puffMaterial(): THREE.ShaderMaterial {
           col *= 0.84 + 0.2 * crest;
         }
         // Soft at the edge: flame feathers out, smoke more so.
-        gl_FragColor = vec4(col, smoothstep(0.0, (vKind < 0.5 ? 0.2 : 0.32) * (vColor.a > 1.1 ? 1.5 : 1.0 - 0.7 * smoothstep(9.0, 22.0, vDepth)), rim) * (vColor.a > 1.1 ? 0.8 : 1.0));
+        gl_FragColor = vec4(col, smoothstep(0.0, (vKind < 0.5 ? 0.2 : 0.32) * (vColor.a > 1.1 ? 1.5 : 1.0 - 0.7 * smoothstep(9.0, 22.0, vDepth)), rim) * (vColor.a > 1.1 ? 0.8 : 1.0 - 0.75 * thin));
         #include <colorspace_fragment>
         #include <fog_fragment>
       }`,
@@ -477,7 +496,14 @@ function glowMaterial(): THREE.ShaderMaterial {
         float kind = aShape.z;
         vec4 mvPosition;
         vec2 corner = position.xy;
-        if (kind > 1.5) {
+        if (kind > 2.5) {
+          // A twinkle: tossed up, slows and hangs, popping in and shrinking away.
+          mvPosition = toView(aStart.xyz + aVel.xyz * (1.0 - exp(-4.0 * age)) / 4.0);
+          float size = mix(aShape.x, aShape.y, smoothstep(0.0, 0.2, k)) * (1.0 - smoothstep(0.55, 1.0, k));
+          // From far off it's drawn bigger, so it still reads on a phone.
+          size *= 1.0 + 0.6 * smoothstep(9.0, 26.0, -mvPosition.z);
+          mvPosition.xy += corner * size;
+        } else if (kind > 1.5) {
           // A spark: thrown, slowed and falling, drawn as a streak along its flight on screen.
           float drag = 1.6;
           float e = exp(-drag * age);
@@ -519,6 +545,14 @@ function glowMaterial(): THREE.ShaderMaterial {
       varying float vKind;
       varying float vFade;
       void main() {
+        if (vKind > 2.5) {
+          // A solid four-point star, white at heart. It covers what's behind it, as light added to a bright field only turns white.
+          float star = sqrt(abs(vUv.x)) + sqrt(abs(vUv.y));
+          float cover = (1.0 - smoothstep(0.9, 1.0, star)) * vFade;
+          vec3 c = mix(vec3(1.0), vColor.rgb, smoothstep(0.45, 0.65, star));
+          gl_FragColor = linearToOutputTexel(vec4(c, 1.0)) * cover;
+          return;
+        }
         float d = length(vUv);
         float v;
         if (vKind < 0.5) {
@@ -541,11 +575,12 @@ function glowMaterial(): THREE.ShaderMaterial {
         vec3 col = mix(vColor.rgb, vColor.rgb * vec3(1.0, 0.55, 0.3), vK * vColor.a);
         // Not turned to screen colors, on purpose: Low and Normal add this straight onto the finished picture, where
         // that step would lift the faint edges into a solid white slab. High adds it to linear light either way.
-        gl_FragColor = vec4(col * v * vFade, 1.0);
+        // Alpha 0 with this blending: only adds, covers nothing.
+        gl_FragColor = vec4(col * v * vFade, 0.0);
       }`,
     transparent: true,
     depthWrite: false,
-    blending: THREE.AdditiveBlending,
+    premultipliedAlpha: true,
     fog: true,
   });
 }
@@ -685,7 +720,7 @@ class Blasts {
       const lift = r();
       this.puffs.add(
         [x + Math.cos(a) * out * 0.5 * s, y + (0.9 + lift * 1.2) * s, z + Math.sin(a) * out * 0.5 * s, t + 0.03 + r() * 0.1],
-        [Math.cos(a) * out * 2.4 * s + leanX * 0.6, (1.6 + lift * 3) * s, Math.sin(a) * out * 2.4 * s + leanZ * 0.6, 1.1 + r() * 0.9],
+        [Math.cos(a) * out * 2.4 * s + leanX * 0.6, (1.6 + lift * 3) * s, Math.sin(a) * out * 2.4 * s + leanZ * 0.6, 0.8 + r() * 0.6],
         [(0.9 + r() * 0.4) * s, (1.7 + r() * 1.2) * s, SMOKE, r()],
         [SMOKE_TINT[0], SMOKE_TINT[1], SMOKE_TINT[2], 1],
       );
@@ -747,6 +782,82 @@ class Blasts {
       this.marks.add([x, ground, z, t], [nx, 1, nz, 0.6], [(small ? 6 : 8), 0, LIT, r()], [1.6, 0.62, 0.12, 0.85]);
       this.marks.add([x, ground, z, t], [nx, 1, nz, 0.34], [0.6, (small ? 5 : 6) * 1.05, RING, r()], [1, 0.9, 0.62, 0.9]);
       this.marks.add([x, ground, z, t], [nx, 1, nz, 7], [small ? 2.8 : 3.6, 0, SCORCH, r()], [0.07, 0.05, 0.055, 0.72]);
+    }
+  }
+
+  muzzle(x: number, y: number, z: number, heading: number, size: number, amount: number): void {
+    const t = this.time;
+    const r = Math.random;
+    const fx = Math.sin(heading);
+    const fz = Math.cos(heading);
+    // A white-hot star at the barrel, gone in a blink, never the same twice.
+    this.glow.add([x + fx * 0.3 * size, y, z + fz * 0.3 * size, t], [0, 0, 0, 0.075], [0.8 * size, (1.5 + r() * 0.4) * size, FLASH, r()], [1.9, 0.75, 0.12, 0.4]);
+    // A tongue of flame out ahead of it, longest in the middle.
+    const tongues = size > 0.6 ? 1 : 0;
+    for (let i = -tongues; i <= tongues; i++) {
+      const a = heading + i * 0.3 + (r() - 0.5) * 0.12;
+      const sp = (i === 0 ? 7 : 4.5) * size;
+      this.glow.add([x, y, z, t], [Math.sin(a) * sp, 0, Math.cos(a) * sp, 0.09], [(i === 0 ? 1.7 : 1.1) * size, 0.75 * size, SPARK, r()], [2.2, 0.85, 0.12, 0.4]);
+    }
+    // Streaks thrown out ahead of it in a narrow cone.
+    const n = Math.max(2, Math.round((3 + 5 * size) * amount));
+    for (let i = 0; i < n; i++) {
+      const a = heading + (r() - 0.5) * 0.75;
+      const sp = (12 + r() * 12) * (0.6 + 0.4 * size);
+      this.glow.add([x, y, z, t], [Math.sin(a) * sp, (r() - 0.35) * 5, Math.cos(a) * sp, 0.09 + r() * 0.1], [0.3 * size, 0.16 * size, SPARK, r()], [2.4, 1.2, 0.25, 1]);
+    }
+    // And a little smoke, for the bigger guns.
+    if (size > 0.6) {
+      for (let i = 0; i < 3; i++) {
+        const sp = 2 + r() * 3;
+        this.trails.add([x + fx * 0.4, y, z + fz * 0.4, t + 0.03], [fx * sp + r() - 0.5, 0.5 + r(), fz * sp + r() - 0.5, 0.35 + r() * 0.3], [0.3 * size, (0.8 + r() * 0.4) * size, SMOKE, r()], [0.75, 0.73, 0.7, 1.2]);
+      }
+    }
+  }
+
+  /** Unlike a shot or a hit, it doesn't burst: a ring spreads on the ground and solid stars float up and hang. */
+  pickup(x: number, y: number, z: number, css: string, big: boolean, amount: number): void {
+    const t = this.time;
+    const r = Math.random;
+    const s = big ? 1.3 : 1;
+    const [cr, cg, cb] = lin(css);
+    this.glow.add([x, y + 0.9, z, t], [0, 0, 0, 0.45], [1.5 * s, 3 * s, HALO, r()], [cr * 0.9 + 0.1, cg * 0.9 + 0.1, cb * 0.9 + 0.1, 0]);
+    const n = Math.max(4, Math.round((big ? 12 : 10) * amount));
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + r() * 0.4;
+      const out = 1.1 + r() * 1.1;
+      this.glow.add(
+        [x + Math.cos(a) * 0.7 * s, y + 0.3 + r() * 0.5, z + Math.sin(a) * 0.7 * s, t + r() * 0.15],
+        [Math.cos(a) * out, (5 + r() * 5) * s, Math.sin(a) * out, 0.55 + r() * 0.3],
+        [0.2 * s, (0.6 + r() * 0.35) * s, TWINKLE, r()],
+        i % 2 ? [1, 0.64, 0.1, 0] : [cr, cg, cb, 0],
+      );
+    }
+    const ground = surfaceHeight(x, z);
+    if (Math.abs(y - ground) < 1.5) this.marks.add([x, ground, z, t], [0, 1, 0, 0.6], [0.6, 2.8 * s, RING, r()], [cr, cg, cb, 1]);
+  }
+
+  hit(x: number, y: number, z: number, dx: number, dz: number, css: string, big: boolean, amount: number): void {
+    const t = this.time;
+    const r = Math.random;
+    const s = big ? 1.4 : 1;
+    const l = Math.hypot(dx, dz) || 1;
+    const [cr, cg, cb] = lin(css);
+    this.glow.add([x, y, z, t], [0, 0, 0, 0.075], [0.6 * s, 1.35 * s, FLASH, r()], [0.6 + cr, 0.6 + cg, 0.6 + cb, 0]);
+    // Sparks burst off it, most of them on along the shot's way.
+    const n = Math.max(3, Math.round((big ? 14 : 9) * amount));
+    for (let i = 0; i < n; i++) {
+      const a = r() * Math.PI * 2;
+      const up = -0.2 + r() * 1.1;
+      const out = Math.sqrt(Math.max(0, 1 - up * up));
+      const sp = (6 + r() * 8) * s;
+      const white = i % 3 === 0;
+      this.glow.add(
+        [x, y, z, t],
+        [Math.cos(a) * out * sp + (dx / l) * 5, up * sp, Math.sin(a) * out * sp + (dz / l) * 5, 0.16 + r() * 0.18],
+        [0.22 * s, 0.17 * s, SPARK, r()],
+        white ? [2, 1.8, 1.4, 0] : [cr * 2 + 0.15, cg * 2 + 0.15, cb * 2 + 0.15, 0],
+      );
     }
   }
 

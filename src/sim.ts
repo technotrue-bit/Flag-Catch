@@ -3,6 +3,7 @@
  * 60 Hz, so a seed replays the same match and the tests can run it headless.
  */
 import { ANIMALS, type AnimalDef, type Style, canBoost, flies, isHeli, isMedicAnimal } from "./animals";
+import { DOGFIGHT, type ShakeHow, lostTrack, prey, shakeOff, stepDogfights } from "./dogfight";
 import { mulberry32, type RNG } from "./rng";
 import {
   BASE_Z,
@@ -917,6 +918,17 @@ export interface Player {
   rollT: number;
   rollDir: number;
   rollCd: number;
+  /**
+   * Dogfights (dogfight.ts). CPU flyers: the person it has lost track of and for how long, and how long it has chased one
+   * who isn't firing back. People: seconds left of a fight they've picked by firing, who with, and the height a
+   * helicopter's quick climb or drop is measured from.
+   */
+  offId: number;
+  offT: number;
+  chaseT: number;
+  engageT: number;
+  engageId: number;
+  tailAlt: number;
   /** Flyers: seconds left of a loop, and until the next one. */
   loopT: number;
   loopCd: number;
@@ -1237,6 +1249,8 @@ export type SimEvent =
   | { kind: "boom"; x: number; y: number; z: number; player: number; small?: boolean }
   | { kind: "dive"; x: number; z: number; player: number }
   /** A flyer's barrel roll (dir 1 right, -1 left) or loop. */
+  /** A person's flyer lost whoever was chasing it: by a stunt (or flares), by boosting clear, or they gave up. */
+  | { kind: "shake"; x: number; y: number; z: number; player: number; how: ShakeHow }
   | { kind: "stunt"; x: number; y: number; z: number; player: number; move: "roll" | "loop"; dir: number }
   | { kind: "surface"; x: number; z: number; player: number }
   | { kind: "splash"; x: number; z: number; player: number }
@@ -2170,6 +2184,12 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     rollT: 0,
     rollDir: 1,
     rollCd: 0,
+    offId: -1,
+    offT: 0,
+    chaseT: 0,
+    engageT: 0,
+    engageId: -1,
+    tailAlt: tune.flyHeight,
     loopT: 0,
     loopCd: 0,
     boostFuel: tune.boostTime,
@@ -2603,6 +2623,7 @@ export function step(m: Match, human: Input, others?: (p: Player) => Input): voi
     movePlayer(m, p, input);
     if (!p.cpu) trackLead(p);
   }
+  stepDogfights(m, people, STEP);
   stepFires(m);
   stepMiniFish(m);
   stepHealFlags(m);
@@ -2740,8 +2761,9 @@ export function predict(m: Match, p: Player, input: Input): boolean {
   walls = m.players.filter((o) => o.bladeOn);
   const kept = m.events.length;
   const fires = m.fires.length;
-  // A Tank Turtle's FIRE stays in: held, it brakes and turns slowly to aim, and the guess has to know.
-  const fire = p.def.weapon === "sniper" ? input.fire : false;
+  // A Tank Turtle's FIRE stays in: held, it brakes and turns slowly to aim, and the guess has to know. So does a
+  // flyer's: held on a rival flyer, it stays on them.
+  const fire = p.def.weapon === "sniper" || flies(p.def) ? input.fire : false;
   movePlayer(m, p, { ...input, throwPressed: false, useItem: false, plant: false, fire, special: false, tower: false, bomb: false }, false);
   let jumped = false;
   for (let i = kept; i < m.events.length; i++) if (m.events[i].kind === "jump") jumped = true;
@@ -2786,6 +2808,8 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   p.rollT = Math.max(0, p.rollT - STEP);
   p.rollCd = Math.max(0, p.rollCd - STEP);
   p.loopT = Math.max(0, p.loopT - STEP);
+  p.offT = Math.max(0, p.offT - STEP);
+  p.chaseT = Math.max(0, p.chaseT - STEP);
   p.loopCd = Math.max(0, p.loopCd - STEP);
   p.flareT = Math.max(0, p.flareT - STEP);
   p.crownBuffT = Math.max(0, p.crownBuffT - STEP);
@@ -2828,6 +2852,14 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   const coverRush = !stunned && !flies(p.def) && (p.coverGoT > 0 || (p.cpu && p.coverBy >= 0 && !coverIn(walls, p)));
   const coverBoost = coverRush ? tune.coverSpeed : 1;
   const heli = isHeli(p.def);
+  // A person holding Fire on a rival flyer ahead stays on them: helped round after them, up or down to their height,
+  // and held back from sailing past (the stick still wins).
+  const hunted = !p.cpu && flies(p.def) && !stunned && !back && (!!input.fire || input.throwPressed) && p.loopT <= 0 && p.rollT <= 0 ? prey(m, p) : undefined;
+  if (hunted) {
+    p.engageT = DOGFIGHT.engageTime;
+    p.engageId = hunted.id;
+  }
+  const headed = p.heading;
   if (heli) steerHeli(m, p, input, mag, back);
   else if (mag > 0.05) {
     const want = wrapAngle(Math.atan2(input.dirX, input.dirZ) + flip);
@@ -2837,6 +2869,14 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     const stuntTurn = p.rollT > 0 ? 1.8 : p.loopT > 0 ? 1.65 : 1;
     const maxTurn = p.def.turnRate * control * stuntTurn * coverBoost * STEP * (flies(p.def) ? 1 : 0.5 + 0.5 * mag) * (scoping ? tune.sniperAimTurn : 1);
     p.heading = wrapAngle(p.heading + clamp(diff, -maxTurn, maxTurn));
+  }
+  if (hunted) {
+    const turned = wrapAngle(p.heading - headed);
+    const off = wrapAngle(Math.atan2(hunted.x - p.x, hunted.z - p.z) - p.heading);
+    if (Math.abs(turned) < 0.004 || turned * off > 0) {
+      const help = p.def.turnRate * DOGFIGHT.preySteer * STEP;
+      p.heading = wrapAngle(p.heading + clamp(off, -help, help));
+    }
   }
   const facing = mag > 0.05 ? Math.cos(wrapAngle(Math.atan2(input.dirX, input.dirZ) + flip - p.heading)) : 0;
   const push = back ? (mag > 0.05 ? mag * Math.max(0.35, facing) : 1) : mag * Math.max(0.35, facing);
@@ -2852,13 +2892,17 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   }
   stepBlade(p, !stunned && !!input.dive && p.out <= 0);
   const swoop = (p.boostOn ? 1 + tune.boostSpeed : p.swoopT > 0 ? 1 + tune.swoopBoost : 1) * (p.bladeOn ? tune.bladeCrawl : 1) * coverBoost;
-  const target = heli
+  let target = heli
     ? p.speed
     : scoping
     ? 0
     : back
     ? -speedFor(m, p) * boost * push * (flies(p.def) ? tune.flyReverse : tune.reverseSpeed)
     : speedFor(m, p) * boost * swoop * (p.boostOn ? 1 : flies(p.def) ? tune.flyMinSpeed + (1 - tune.flyMinSpeed) * push : push);
+  if (hunted && !heli && !p.boostOn && Math.cos(wrapAngle(hunted.heading - p.heading)) > 0.5) {
+    const gap = Math.hypot(hunted.x - p.x, hunted.z - p.z) - DOGFIGHT.preyGap;
+    target = Math.min(target, Math.max(p.def.airSpeed * tune.flyMinSpeed, hunted.speed + gap * 1.5));
+  }
 
   // v0.5 Full stop: crisp quick stop on land, preserving Frost Floe ice slide, flyers' air cruise, and smooth water glide.
   const onIce = m.world.ice && p.medium === "land" && p.onSurface;
@@ -2970,15 +3014,18 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
         p.rollDir = input.roll < 0 ? -1 : 1;
         p.rollCd = tune.rollCooldown;
         m.events.push({ kind: "stunt", x: p.x, y: p.y, z: p.z, player: p.id, move: "roll", dir: p.rollDir });
+        shakeOff(m, p);
       } else if (input.loop && p.loopCd <= 0) {
         p.loopT = tune.loopTime;
         p.loopCd = tune.loopCooldown;
         m.events.push({ kind: "stunt", x: p.x, y: p.y, z: p.z, player: p.id, move: "loop", dir: 1 });
+        shakeOff(m, p);
       }
     }
     let climb = stunned ? 0 : clamp(input.climb ?? 0, -1, 1);
     // A helicopter set down (or flying under its cruising height) lifts back up to it when the stick is pushed.
     if (heli && !stunned && mag > 0.06 && p.alt < tune.flyHeight && climb <= 0) climb = 1;
+    if (hunted && Math.abs(climb) < 0.25) climb = clamp((hunted.y + 0.3 - p.y) / 1.5, -0.5, 0.8);
     fly(m, p, climb);
     if (act) {
       if (p.def.special === "glidedive") {
@@ -4194,6 +4241,7 @@ function threatenedByMissile(m: Match, p: Player): boolean {
  */
 function deployFlares(m: Match, p: Player): void {
   p.flareT = tune.flareTime;
+  shakeOff(m, p);
   p.specialCd = tune.flareCooldown;
   // Shake off every hostile homing missile / net currently chasing this helicopter and decoy it off-axis.
   for (const f of m.fires) {
@@ -4637,7 +4685,7 @@ export function evading(p: Player): boolean {
 
 /** Can the Jet Raven `p` keep (or take) a lock on `o`, within `cone` radians of its nose? */
 function lockable(m: Match, p: Player, o: Player, cone: number, range: number): boolean {
-  if (o.team === p.team || o.out > 0 || o.diving || inSmoke(m, o) || evading(o)) return false;
+  if (o.team === p.team || o.out > 0 || o.diving || inSmoke(m, o) || evading(o) || lostTrack(p, o.id)) return false;
   const ox = o.x - p.x;
   const oz = o.z - p.z;
   if (ox * ox + oz * oz > range * range) return false;
@@ -6310,6 +6358,9 @@ function respawn(m: Match, p: Player): void {
   p.alt = tune.flyHeight;
   p.swoopT = 0;
   p.rollT = p.loopT = p.flareT = 0;
+  p.offT = p.chaseT = p.engageT = 0;
+  p.offId = p.engageId = -1;
+  p.tailAlt = tune.flyHeight;
   p.heat = p.overheat = p.gunCd = 0;
   p.stings = 0;
   p.stingT = 0;
@@ -9194,7 +9245,7 @@ function cpuGun(m: Match, p: Player, sk: Skill): boolean {
   const range = mini ? 26 : 15;
   const below = mini ? clamp(p.alt + 1, 4, 12) : clamp(p.alt, 3, 8);
   m.spatial.forEachNear(m.players, p.x, p.z, range + 1, (o) => {
-    if (o.team === p.team || o.stun > 0 || o.diving || o.out > 0) return;
+    if (o.team === p.team || o.stun > 0 || o.diving || o.out > 0 || lostTrack(p, o.id)) return;
     if (Math.abs(o.x - p.x) > range || Math.abs(o.z - p.z) > range) return;
     const od = Math.hypot(o.x - p.x, o.z - p.z);
     if (od > range || od < 0.8 || o.y > p.y + 1.5 || o.y < p.y - below) return;
@@ -9250,7 +9301,7 @@ function cpuGroundMissile(m: Match, p: Player, sk: Skill): boolean {
   }
   let found = false;
   m.spatial.forEachNear(m.players, p.x, p.z, 34, (o) => {
-    if (o.team === p.team || o.stun > 0 || o.diving || o.out > 0 || o.y > p.y + 1.5) return;
+    if (o.team === p.team || o.stun > 0 || o.diving || o.out > 0 || o.y > p.y + 1.5 || lostTrack(p, o.id)) return;
     const od = Math.hypot(o.x - p.x, o.z - p.z);
     if (od < 5 || od > 34) return;
     if (Math.abs(wrapAngle(Math.atan2(o.x - p.x, o.z - p.z) - p.heading)) > (sk.itemSmart ? 0.32 : 0.42)) return;
@@ -9268,7 +9319,7 @@ function cpuMissiles(m: Match, p: Player, sk: Skill): boolean {
   let n = 0;
   let prize = false;
   m.spatial.forEachNear(m.players, p.x, p.z, 33, (o) => {
-    if (o.team === p.team || o.stun > 0 || o.diving || o.out > 0) return;
+    if (o.team === p.team || o.stun > 0 || o.diving || o.out > 0 || lostTrack(p, o.id)) return;
     if (Math.abs(o.x - p.x) > 32 || Math.abs(o.z - p.z) > 32) return;
     const d = Math.hypot(o.x - p.x, o.z - p.z);
     if (d > 32) return;
@@ -10269,7 +10320,7 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
   const enemyPool = m.spatial.active ? queryPlayers(m, p.x, p.z, 55 * s) : m.players;
   const around = enemyPool.filter((o) => o.team !== p.team && (m.mode === "deathmatch" ? o.stun < 2 : o.stun <= 0) && o.out <= 0);
   // Only the rivals it knows are there: seen, heard, been hit by or told about. (Horde waves just come on.)
-  const enemies = m.mode === "horde" && p.team === 1 ? around : noticeRivals(m, p, sk, around);
+  const enemies = m.mode === "horde" && p.team === 1 ? around.filter((o) => !lostTrack(p, o.id)) : noticeRivals(m, p, sk, around);
 
   // Independent per-bot tactical re-evaluation on its own staggered timer
   if (p.mind.intentTimer <= 0) {
@@ -10701,7 +10752,7 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
       rival &&
       !wet(m, rival.x, rival.z) &&
       !waterNear(m, rival.x, rival.z, 14);
-    if (rival && !drySwimmerSkip && rival.team !== p.team && rival.out <= 0 && rival.stun <= 0 && near(rival) < vendettaRange && shared(rival, 2)) {
+    if (rival && !lostTrack(p, rival.id) && !drySwimmerSkip && rival.team !== p.team && rival.out <= 0 && rival.stun <= 0 && near(rival) < vendettaRange && shared(rival, 2)) {
       const vScore = (m.mode === "conquest" ? 78 : 66) + p.mind.aggression * 10 - far(rival) * 1.6;
       add("vendetta", vScore, ...fightAt(rival), rival.id);
     }
@@ -10710,7 +10761,7 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
   // A person it has history with: for a minute or so it goes looking for them, further afield than a plain grudge.
   if (p.mind.nemesisT > 0 && !p.medic) {
     const o = m.players[p.mind.beefId];
-    if (o && o.team !== p.team && o.out <= 0 && near(o) < 90 * s) {
+    if (o && !lostTrack(p, o.id) && o.team !== p.team && o.out <= 0 && near(o) < 90 * s) {
       const seen = enemies.includes(o);
       // In sight it squares up to them; otherwise it heads over their way, each from its own side.
       const [x, z] = seen ? fightAt(o) : [o.x + Math.sin(p.mind.wanderAngle) * 8, o.z + Math.cos(p.mind.wanderAngle) * 8];
@@ -10997,6 +11048,7 @@ function noticeRivals(m: Match, p: Player, sk: Skill, rivals: Player[]): Player[
   const seenD: number[] = [];
   const known: Player[] = [];
   for (const o of rivals) {
+    if (lostTrack(p, o.id)) continue;
     const dx = o.x - p.x;
     const dz = o.z - p.z;
     const d = Math.hypot(dx, dz) || 0.01;
