@@ -164,6 +164,16 @@ export function chaseTurn(lag: number): number {
   return t * t * (3 - 2 * t);
 }
 export const CHASE_TURN = { back: 2.2, up: 1.9 };
+/**
+ * The camera's kick as Turbo starts: the view bursts open while the camera comes in, so the world rushes away at the
+ * edges and you stay as big, then it settles a little wider than usual until Turbo ends. `s` is the kick's spring (0 none, about 1 at its height); returns it.
+ */
+export const SURGE = { back: -1.7, up: -0.45, fov: 17 };
+export function surgeStep(s: Spring, dt: number, turbo: boolean, starting: boolean): number {
+  if (starting) s.v = Math.max(s.v, 10);
+  springTo(s, turbo ? 0.25 : 0, dt, 42, 0.62);
+  return (s.x = Math.max(0, s.x));
+}
 /** Metres the camera slides toward the inside of a hard turn, so you swing out wide in the view. */
 export const CHASE_SWING = 2.2;
 /** Degrees the view widens flat out: a rush at the edges, while the camera coming in closer keeps you as big. */

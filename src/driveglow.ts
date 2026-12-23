@@ -115,16 +115,16 @@ export class DriveGlow {
     }
   }
 
-  /** A Turbo flame at (x, y, z) blowing back along (dx, dz), `len` metres: white hot, then gold, then the team's color. */
-  flame(x: number, y: number, z: number, dx: number, dz: number, len: number, team: THREE.Color): void {
+  /** A Turbo flame at (x, y, z) blowing back along (dx, dz), `len` metres, `size` thick: white hot, then gold, then the team's color. */
+  flame(x: number, y: number, z: number, dx: number, dz: number, len: number, team: THREE.Color, size = 1): void {
     const flick = 0.85 + Math.random() * 0.3;
     // Coolest first, so the white-hot middle lies on top. Seen from right behind the flame points at the camera, so a
     // round glow at each layer's root carries it.
     const layer = (out: number, w: number, r: number, c: THREE.Color, end: THREE.Color, tail: number) => {
-      this.blob(x + dx * 0.2, y, z + dz * 0.2, r * flick, c, 1);
+      this.blob(x + dx * 0.2, y, z + dz * 0.2, r * flick * size, c, 1);
       this.a.set(x, y, z);
       this.b.set(x + dx * len * out * flick, y + 0.06 * out, z + dz * len * out * flick);
-      this.streak(w, c, 1, w * 0.2, end, tail);
+      this.streak(w * size, c, 1, w * 0.2, end, tail);
     };
     layer(1, 0.6, 0.8, team, team, 0);
     layer(0.75, 0.42, 0.56, EMBER, EMBER, 0);
