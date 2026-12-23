@@ -451,7 +451,9 @@ function puffMaterial(): THREE.ShaderMaterial {
         if (vKind < 0.5) {
           // Fire: white hot only at its heart and only at first. The crests of its billows burn yellow, their sides
           // orange and the creases and tops cool to soot, so it has a body rather than a flat fill.
-          float heat = 0.92 - vK * 0.95 - d * d * 0.34 + (crest - 0.5) * 0.42 + (N.z - 0.75) * 0.35 - max(N.y, 0.0) * 0.16;
+          float heat = 0.92 - vK * 0.95 - d * d * 0.34 + (crest - 0.5) * 0.24 + (N.z - 0.75) * 0.35 - max(N.y, 0.0) * 0.16
+            // One hot heart to the whole blast, not one to each puff: the farther out it was thrown (vColor.r), the cooler.
+            + 0.1 - vColor.r * 0.42;
           // (Not far past white: on High anything brighter blooms, and up close the shapes drown in it.)
           col = vec3(0.16, 0.07, 0.06);
           col = mix(col, vec3(0.75, 0.13, 0.04), smoothstep(0.02, 0.14, heat));
@@ -813,14 +815,15 @@ class Blasts {
       const up = 0.08 + r() * 0.87;
       const out = Math.sqrt(1 - up * up);
       // Uneven on purpose: most stay in the ball, a few smaller ones shoot well out of it.
-      const wild = r() * r();
+      // The farthest first, so the hot heart is drawn over them.
+      const wild = (1 - (i + r()) / fire) ** 2;
       const sp = (6 + wild * 24) * s;
       const big = 1 - wild * 0.45;
       this.puffs.add(
         [x + Math.cos(a) * out * 0.3 * s, y + (0.45 + up * 0.35) * s, z + Math.sin(a) * out * 0.3 * s, t + r() * 0.04],
         [Math.cos(a) * out * sp + leanX, up * sp * 0.9, Math.sin(a) * out * sp + leanZ, 0.36 + r() * 0.24],
         [(0.7 + r() * 0.4) * big * s, (1.7 + r() * 0.8) * big * s, FIRE, r()],
-        [0, 0, 0, 0],
+        [Math.sqrt(wild), 0, 0, 0],
       );
     }
     // Sparks, streaking out and falling.
