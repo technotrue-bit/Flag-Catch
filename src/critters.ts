@@ -280,7 +280,7 @@ function setFace(g: THREE.Group, more: Partial<Face>): void {
   g.userData.face = { ...(g.userData.face as Face | undefined), ...more };
 }
 
-/** The color of the head's own ball whose surface passes nearest a point (not a team-colored hat or trim). */
+/** The color of the head's own ball whose surface passes nearest a point. (Its eyes go in before any hat goes on.) */
 function nearestBall(g: THREE.Group, x: number, y: number, z: number): string | null {
   let best: string | null = null;
   let nearest = 1.6;
@@ -310,7 +310,7 @@ function wheel(x: number, y: number, z: number, r: number, w: number, hub = META
 /** A neck scarf in the team color, a soft padded roll with a tail hanging down behind. */
 function scarf(g: THREE.Group, team: string, y: number, z: number, w: number, d = w): void {
   const knot = part(scarfGeo, team);
-  // The roll's own half thickness is 0.16 of its width.
+  // Round the outside it's 1.14 times `w` across, resting on the shoulders.
   knot.scale.set(w / 1.16, 0.78, d / 1.16);
   knot.position.set(0, y, z);
   const tail = ball(team, 0.22, 0.32, 0.12, w * 0.22, y - 0.16, z - d * 0.42);
@@ -1792,8 +1792,7 @@ function bake(group: THREE.Group, keep: Set<THREE.Object3D>, furFor: string | nu
     let furry = 0;
     for (let i = 0; i < soft.count; i++) furry += soft.getX(i) >= 0.95 ? 1 : 0;
     const hair = furFor !== null && furry > soft.count / 2 ? withFurLength(geo, furLen as THREE.BufferAttribute) : null;
-    if (hair) pelt.push(hair);
-    if (hair) faced(hair, spot);
+    if (hair) pelt.push(faced(hair, spot));
     const near = faced(coated(inked(geo.clone(), 0), hair), spot);
     if (face) faceMorphs(near);
     parts.push(near);
