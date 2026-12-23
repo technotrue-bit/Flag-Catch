@@ -94,3 +94,16 @@ Bar: Overwatch (Steam 2357570). Judges are fresh, blind, and pick one of two fra
 - Bar gate (1 judge, against the gunner in Steam screenshot 4): lost, about 85% sure. Named gap in ours: even, leaf-like spikes, each with its own outline and inner streaks. Wanted: one near-white core over the inner third, and 3 to 5 jagged shards of very different sizes.
 - Worth knowing: the two versions that followed the bar judge's advice both lost to the live one. What won was where the flash sits, not its shape.
 - Next: KO pop, helicopter over sand and the smoke screen, none of which has had a round yet.
+
+## Round 10: the fireball bursts outward
+
+- Shots: the volley at play distance (Normal, phone-sized canvas, Home Isle) and nearer (High, dunes), against what is live. A staged 10-a-side fight, and Low, checked by eye.
+- Changed, with no pieces added but two more puffs of fire in a blast: fire is drawn out along its throw while it flies, bursts faster and slows harder, a few smaller puffs shoot well out of the ball, and the ground no longer slices the underside off flat.
+- Ship gate (1 judge): won both, about 65% at play distance and 70% nearer. An earlier version was dropped by eye: up close it was a round ball floating off the ground.
+- Bar gate, twice, because the first was not a fair match:
+  - against the gunner in Steam screenshot 4: won, about 70% sure. A large explosion against a small muzzle flash, so this does not count as beating the bar.
+  - against the water burst in Steam screenshot 5, a full-size showpiece: lost, about 85% sure. Named gap in ours: roundish clumps with evenly scattered yellow, orange and dark blotches, like marbled lava. Wanted: 5 to 7 large tapered tongues of uneven length from one origin at ground level, one clear hot core, orange kept together, dark only at the tips, and more warm light on the ground.
+- Flaws named in the winner: at distance the lobes look like glossy petals and merge sideways, with little smoke; up close the dark blotches look marbled.
+- Cost in the 10-a-side fight: 350 ms a frame before, 337 ms after, on a software renderer. No difference could be measured; no real phone has been tried.
+- The Steam screenshots hold no explosion in play, so the water burst is the reference for explosions from here on.
+- Next: fewer, calmer color patches with one hot core, then the KO pop.
