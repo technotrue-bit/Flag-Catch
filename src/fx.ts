@@ -370,11 +370,11 @@ function puffMaterial(): THREE.ShaderMaterial {
         if (age < 0.0 || k >= 1.0) HIDE
         float kind = aShape.z;
         // Thrown out hard and slowed by the air: fire most, dust less, smoke least (it drifts and rises).
-        float drag = kind < 0.5 ? 6.5 : (kind < 1.5 ? 1.8 : 3.6);
+        float drag = kind < 0.5 ? 9.0 : (kind < 1.5 ? 1.8 : 3.6);
         vec3 pos = aStart.xyz + aVel.xyz * (1.0 - exp(-drag * age)) / drag;
         if (kind > 0.5 && kind < 1.5) pos.y += 0.55 * age;
         // Swells out fast, then slows.
-        float grow = 1.0 - pow(1.0 - min(1.0, k * (kind < 0.5 ? 2.2 : 1.4)), 3.0);
+        float grow = 1.0 - pow(1.0 - min(1.0, k * (kind < 0.5 ? 3.0 : 1.4)), 3.0);
         float size = mix(aShape.x, aShape.y, grow);
         if (kind < 0.5) size *= 1.0 - 0.35 * smoothstep(0.6, 1.0, k);
         float ang = aShape.w * 6.2832 + age * (fract(aShape.w * 7.13) - 0.5) * 1.6;
@@ -385,7 +385,18 @@ function puffMaterial(): THREE.ShaderMaterial {
         // The quad is a quarter bigger than the puff, for the lumps that stick out.
         // From far off it's drawn bigger, so on a phone a blast still reads as one.
         size *= 1.0 + 0.45 * smoothstep(9.0, 26.0, -mvPosition.z);
-        mvPosition.xy += corner * size * 1.25;
+        vec2 off = corner * size * 1.25;
+        if (kind < 0.5) {
+          // Fire is drawn out along its throw while it still flies, so the ball bursts outward instead of swelling.
+          vec2 fly = (mat3(viewMatrix) * aVel.xyz).xy;
+          float len = length(fly);
+          if (len > 0.01) off += fly / len * dot(off, fly / len) * min(0.8, len * 0.05) * (1.0 - smoothstep(0.35, 1.0, k) * 0.7);
+          // Nearer the eye, but the same spot on screen: the ground doesn't slice its underside off flat.
+          float near = 1.0 - min(0.3, size * 0.32 / max(0.5, -mvPosition.z));
+          mvPosition.xyz *= near;
+          off *= near;
+        }
+        mvPosition.xy += off;
         gl_Position = projectionMatrix * mvPosition;
         vUv = corner * 2.5;
         vK = k;
@@ -592,6 +603,8 @@ function glowMaterial(): THREE.ShaderMaterial {
           float in_ = 1.0 - abs(y) / max(wide, 0.001);
           float px = max(fwidth(in_), 0.02);
           float cover = smoothstep(0.0, px, in_);
+          // The tips thin out to nothing, like flame does, rather than ending in a solid point.
+          cover *= 1.0 - 0.8 * smoothstep(0.5, 1.0, u);
           if (cover < 0.01) discard;
           float heat = in_ * 0.75 + (1.0 - u) * 0.45 - vK * 0.7;
           vec3 c = vec3(0.62, 0.07, 0.02);
@@ -794,16 +807,19 @@ class Blasts {
       );
     }
     // The fireball: hot puffs thrown out and up from the middle.
-    const fire = many(small ? 10 : 13);
+    const fire = many(small ? 11 : 15);
     for (let i = 0; i < fire; i++) {
       const a = r() * Math.PI * 2;
-      const up = 0.25 + r() * 0.75;
+      const up = 0.08 + r() * 0.87;
       const out = Math.sqrt(1 - up * up);
-      const sp = (4 + r() * 5) * s;
+      // Uneven on purpose: most stay in the ball, a few smaller ones shoot well out of it.
+      const wild = r() * r();
+      const sp = (6 + wild * 24) * s;
+      const big = 1 - wild * 0.45;
       this.puffs.add(
         [x + Math.cos(a) * out * 0.3 * s, y + (0.45 + up * 0.35) * s, z + Math.sin(a) * out * 0.3 * s, t + r() * 0.04],
         [Math.cos(a) * out * sp + leanX, up * sp * 0.9, Math.sin(a) * out * sp + leanZ, 0.36 + r() * 0.24],
-        [(0.7 + r() * 0.4) * s, (1.7 + r() * 0.8) * s, FIRE, r()],
+        [(0.7 + r() * 0.4) * big * s, (1.7 + r() * 0.8) * big * s, FIRE, r()],
         [0, 0, 0, 0],
       );
     }
@@ -846,8 +862,11 @@ class Blasts {
     const r = Math.random;
     const fx = Math.sin(heading);
     const fz = Math.cos(heading);
+    // Set back a little from where the shot starts, so it comes out of the shooter rather than hanging in front.
+    x -= fx * 0.6 * size;
+    z -= fz * 0.6 * size;
     // A white-hot star at the barrel, gone in a blink, never the same twice.
-    this.glow.add([x + fx * 0.3 * size, y, z + fz * 0.3 * size, t], [0, 0, 0, 0.075], [0.6 * size, (1.2 + r() * 0.3) * size, FLASH, r()], [1.1, 0.4, 0.06, 0.4]);
+    this.glow.add([x + fx * 0.3 * size, y, z + fz * 0.3 * size, t], [0, 0, 0, 0.075], [0.7 * size, (1.5 + r() * 0.3) * size, FLASH, r()], [1.1, 0.4, 0.06, 0.4]);
     // Licks of flame: a long one down the barrel, shorter ones splayed round it, so it's a shape from every side.
     const n0 = Math.round((size > 0.6 ? 6 : 3) * (0.5 + 0.5 * amount));
     for (let i = 0; i <= n0; i++) {

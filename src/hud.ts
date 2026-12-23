@@ -105,9 +105,9 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-team,.fc-timer{transition:transform .2s}
 .bump{animation:fcbump .45s cubic-bezier(.3,1.8,.5,1)}
 @keyframes fcbump{0%{transform:scale(1)}35%{transform:scale(1.28)}100%{transform:scale(1)}}
-.fc-map{position:absolute;top:max(10px,var(--fc-sa-top));right:max(10px,var(--fc-sa-right));width:${MAP_W}px;height:${MAP_H}px;border-radius:14px;background:rgba(255,255,255,.55);box-shadow:0 0 0 3px ${PALETTE.ink},0 7px 0 ${PALETTE.ink}}
-.fc-map-mag{position:absolute;top:max(12px,var(--fc-sa-top));right:calc(max(10px,var(--fc-sa-right)) + ${MAP_W}px + 8px);pointer-events:auto;display:inline-flex;align-items:center;gap:4px;height:34px;padding:0 10px 0 8px;border-radius:12px;background:#fffaf0;color:${PALETTE.ink};font-family:inherit;font-weight:900;font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap;cursor:pointer;border:3px solid ${PALETTE.ink};box-shadow:0 4px 0 ${PALETTE.ink};z-index:3;transition:transform .1s ease,background .15s ease}
-.fc-map-mag:hover{background:#fff}
+.fc-map{position:absolute;top:max(10px,var(--fc-sa-top));right:max(10px,var(--fc-sa-right));width:${MAP_W}px;height:${MAP_H}px;border-radius:14px;background:rgba(255,255,255,.55);box-shadow:0 0 0 2.5px ${PALETTE.ink}}
+.fc-map-mag{position:absolute;top:max(12px,var(--fc-sa-top));right:calc(max(10px,var(--fc-sa-right)) + ${MAP_W}px + 8px);pointer-events:auto;display:inline-flex;align-items:center;gap:4px;height:34px;padding:0 10px 0 8px;border-radius:12px;background:rgba(43,35,64,.86);color:#fff;font-family:inherit;font-weight:800;font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap;cursor:pointer;border:0;z-index:3;transition:transform .1s ease,background .15s ease}
+.fc-map-mag:hover{background:${PALETTE.ink}}
 .fc-map-mag:active{transform:scale(.93)}
 .fc-map-mag svg{width:14px;height:14px;flex:none;stroke:currentColor;fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
 @media (max-width:760px){.fc-map-mag{top:calc(max(10px,var(--fc-sa-top)) + 44px);right:calc(max(10px,var(--fc-sa-right)) + ${MAP_W}px + 6px);height:30px;padding:0 8px 0 7px;font-size:11px}}
@@ -158,6 +158,10 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-sb.wide .r .f{color:#ffd166}
 .fc-sb.wide .r.me .f{color:#d9640a}
 .fc-btn{position:absolute;pointer-events:auto;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:800;color:#fff;letter-spacing:.4px;white-space:nowrap;user-select:none;-webkit-user-select:none;touch-action:none;flex-direction:column;isolation:isolate;line-height:1;-webkit-text-stroke:4px ${PALETTE.ink};paint-order:stroke fill;--gloss:inset 0 4px 0 rgba(255,255,255,.4),inset 0 -7px 0 rgba(43,35,64,.2);box-shadow:var(--gloss),0 5px 0 ${PALETTE.ink};border:3px solid ${PALETTE.ink}}
+/* The attack is the loudest: the rest have a finer outline and a lower lip, and an empty ITEM is barely there. */
+html:not(.fc-ds) .fc-pad .fc-btn:not(.fc-throw,.fc-sprint,.fc-toss,.fc-coverbtn,.salvo){border-width:2.5px;-webkit-text-stroke-width:3.5px;--gloss:inset 0 3px 0 rgba(255,255,255,.3),inset 0 -5px 0 rgba(43,35,64,.16)}
+html:not(.fc-ds) .fc-pad .fc-btn:not(.fc-throw,.fc-sprint,.fc-toss,.fc-coverbtn,.salvo,.has,.on,.down){box-shadow:var(--gloss),0 3px 0 ${PALETTE.ink}}
+html:not(.fc-ds) .fc-pad .fc-item:not(.has){opacity:.5;box-shadow:none;background:rgba(43,35,64,.55)}
 /* The picture fills the middle and the words sit on the rim under it. While it counts down, the number takes over. */
 .fc-pad .fc-btn{justify-content:flex-end;padding:0 0 5px}
 .fc-pad .fc-btn::before{content:"";position:absolute;z-index:-1;left:50%;top:41%;width:62%;height:62%;transform:translate(-50%,-50%);background:var(--art) center/contain no-repeat;pointer-events:none}
@@ -175,7 +179,6 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-tower{width:64px;height:64px;right:max(226px,calc(var(--fc-sa-right) + 216px));bottom:max(188px,calc(var(--fc-sa-bottom) + 178px));background:#5b6ee1;font-size:11px;flex-direction:column;line-height:1.05;display:none}
 .fc-dive{width:64px;height:64px;right:max(226px,calc(var(--fc-sa-right) + 216px));bottom:max(116px,calc(var(--fc-sa-bottom) + 106px));background:#2fb5b0;font-size:13px;display:none}
 .fc-item{width:64px;height:64px;right:max(38px,calc(var(--fc-sa-right) + 28px));bottom:max(138px,calc(var(--fc-sa-bottom) + 128px));background:rgba(43,35,64,.42);font-size:11px;text-align:center}
-.fc-item:not(.has)::before{opacity:.55}
 .fc-item.has{background:linear-gradient(135deg,#ff6b9a,#ffb347);opacity:1;animation:fcglow 1.2s ease-in-out infinite}
 @keyframes fcglow{50%{box-shadow:var(--gloss),0 5px 0 ${PALETTE.ink},0 0 18px 4px rgba(255,209,102,.9)}}
 .fc-medic{width:64px;height:64px;right:max(226px,calc(var(--fc-sa-right) + 216px));bottom:max(32px,calc(var(--fc-sa-bottom) + 22px));background:#3cbf7a;font-size:11px;text-align:center;line-height:1.05;flex-direction:column;display:none}
@@ -225,7 +228,7 @@ html:not(.fc-ds) .fc-big .fc-pad.air .fc-special{width:72px;height:72px;right:ma
 .fc-btn.fly{flex-direction:column;line-height:1;text-align:center}
 .fc-btn.fly small{font-size:.62em;letter-spacing:.5px;opacity:.9}
 .fc-btn.fly b{font-size:1.35em}
-.fc-hearts{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 48px);left:max(10px,var(--fc-sa-left));display:flex;flex-wrap:wrap;max-width:170px;gap:2px;font-size:25px;line-height:1;-webkit-text-stroke:5px ${PALETTE.ink};paint-order:stroke fill;filter:drop-shadow(0 2px 0 ${PALETTE.ink})}
+.fc-hearts{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 48px);left:max(10px,var(--fc-sa-left));display:flex;flex-wrap:wrap;max-width:170px;gap:2px;font-size:23px;line-height:1;-webkit-text-stroke:4px ${PALETTE.ink};paint-order:stroke fill;filter:drop-shadow(0 2px 0 ${PALETTE.ink})}
 .fc-hearts.many{font-size:16px;-webkit-text-stroke-width:4px;gap:2px;max-width:190px}
 .fc-hearts i{position:relative;font-style:normal;color:#ff4b5f;transition:transform .15s}
 .fc-hearts i.half{color:#8d86a6}
@@ -297,10 +300,10 @@ html:not(.fc-ds) .fc-big .fc-pad.air .fc-special{width:72px;height:72px;right:ma
 @keyframes fccomms{0%{opacity:0;transform:translateY(6px)}6%{opacity:1;transform:none}86%{opacity:1}100%{opacity:0}}
 @media (prefers-reduced-motion:reduce){.fc-comms .line{animation-duration:4.8s;transform:none!important}}
 .fc-qwrap{position:relative;display:flex;align-items:center;gap:6px}
-.fc-qbtn{appearance:none;height:40px;min-width:44px;padding:0 12px;border-radius:12px;background:#fffaf0;border:3px solid ${PALETTE.ink};color:${PALETTE.ink};font:inherit;font-size:12px;font-weight:800;letter-spacing:.4px;box-shadow:0 4px 0 ${PALETTE.ink};cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:5px;white-space:nowrap;flex-shrink:0;transition:transform .14s,background .14s}
+.fc-qbtn{appearance:none;height:40px;min-width:44px;padding:0 12px;border-radius:12px;background:rgba(43,35,64,.86);border:0;color:#fff;font:inherit;font-size:12px;font-weight:800;letter-spacing:.4px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:5px;white-space:nowrap;flex-shrink:0;transition:transform .14s,background .14s}
 .fc-qbtn.ping::before{content:"";flex:none;width:20px;height:20px;margin-left:-4px;background:${hudArt("ping")} center/contain no-repeat}
-.fc-qbtn:hover{background:#fff}
-.fc-qbtn.on{background:#ffd166}
+.fc-qbtn:hover{background:${PALETTE.ink}}
+.fc-qbtn.on{background:#ffd166;color:${PALETTE.ink}}
 .fc-qbtn:focus-visible,.fc-qbar button:focus-visible{outline:2px solid #ffd166;outline-offset:2px}
 .fc-qbar{display:none;align-items:center;gap:4px;padding:4px;border-radius:12px;background:rgba(22,24,38,.86);border:1px solid rgba(255,255,255,.16);box-shadow:0 4px 12px rgba(16,14,28,.28)}
 .fc-qbar.on{display:flex}
@@ -314,7 +317,7 @@ html:not(.fc-ds) .fc-big .fc-pad.air .fc-special{width:72px;height:72px;right:ma
 .fc-power{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 108px);left:50%;transform:translateX(-50%);padding:3px 12px;border-radius:999px;font-weight:900;font-size:13px;letter-spacing:1px;color:#fff;background:#ff6b9a;display:none;white-space:nowrap}
 .fc-stick{position:absolute;width:128px;height:128px;margin:-64px 0 0 -64px;border-radius:50%;border:4px solid #fff;background:rgba(43,35,64,.22);box-shadow:0 0 0 3px ${PALETTE.ink},inset 0 0 0 3px rgba(43,35,64,.5);display:none}
 .fc-knob{position:absolute;width:56px;height:56px;margin:-28px 0 0 -28px;border-radius:50%;background:#fffaf0;box-shadow:inset 0 0 0 3px ${PALETTE.ink},inset 0 -8px 0 3px rgba(43,35,64,.16),0 4px 0 ${PALETTE.ink};display:none}
-.fc-coach{position:absolute;left:50%;top:max(118px,calc(var(--fc-sa-top,0px) + 112px));transform:translateX(-50%);width:max-content;box-sizing:border-box;max-width:min(86vw,520px);padding:10px 16px;border-radius:14px;background:rgba(255,250,240,.96);color:${PALETTE.ink};font-weight:900;font-size:15px;text-align:center;box-shadow:0 0 0 3px ${PALETTE.ink},0 7px 0 ${PALETTE.ink};border:3px solid #ffd166;display:none;pointer-events:none;z-index:3}
+.fc-coach{position:absolute;left:50%;top:max(118px,calc(var(--fc-sa-top,0px) + 112px));transform:translateX(-50%);width:max-content;box-sizing:border-box;max-width:min(86vw,520px);padding:10px 16px;border-radius:14px;background:rgba(43,35,64,.86);color:#fff;font-weight:800;font-size:15px;text-align:center;border:0 solid transparent;display:none;pointer-events:none;z-index:3}
 .fc-coach.on{display:block}
 /* On a wide enough view a tip takes the spot of the land's name, right under the score, so the middle stays clear.
    News still shows: the tip steps down for it. */
@@ -326,7 +329,7 @@ html:not(.fc-ds) .fc-goal:not([hidden])~.fc-coach{top:calc(max(10px,var(--fc-sa-
 }
 @media (min-width:760px){html:not(.fc-ds) .fc-hearts:not(.many){left:calc(max(10px,var(--fc-sa-left)) + 140px);top:calc(max(10px,var(--fc-sa-top)) + 8px)}}
 .fc-coach.pop{animation:fcin .35s cubic-bezier(.3,1.5,.5,1)}
-.fc-coach.praise{border-color:#7ee36b;color:#2f8a3a}
+.fc-coach.praise{color:#a9f59a}
 .fc-menu .fc-coach{display:none!important}
 .fc-threat{position:absolute;left:0;top:0;width:34px;height:34px;margin:-17px 0 0 -17px;pointer-events:none;z-index:2;display:none}
 .fc-threat i{position:absolute;inset:0;background:#ff4f5e;clip-path:polygon(100% 50%,15% 8%,32% 50%,15% 92%);filter:drop-shadow(0 0 3px rgba(0,0,0,.5));animation:fc-threat .35s ease-in-out infinite alternate}
@@ -365,7 +368,7 @@ html:not(.fc-ds) .fc-goal:not([hidden])~.fc-coach{top:calc(max(10px,var(--fc-sa-
 .fc-hold>*:not(.fc-keep):not(.fc-chal-host){display:none!important}
 .fc-mastery{margin:6px auto 0;font-weight:900;font-size:13px;letter-spacing:.4px;color:${PALETTE.ink};opacity:.8}
 .fc-mastery.up{color:#e0a000;opacity:1}
-.fc-hint{position:absolute;left:max(18px,var(--fc-sa-left));bottom:max(18px,var(--fc-sa-bottom));display:flex;align-items:center;gap:9px;padding:5px 14px 5px 6px;border-radius:999px;background:rgba(43,35,64,.72);font-weight:800;font-size:13px;color:#fff}
+.fc-hint{position:absolute;left:max(18px,var(--fc-sa-left));bottom:max(18px,var(--fc-sa-bottom));display:flex;align-items:center;gap:9px;padding:5px 14px 5px 6px;border-radius:999px;background:rgba(43,35,64,.86);font-weight:800;font-size:13px;color:#fff}
 .fc-hint::before{content:"";flex:none;width:28px;height:28px;border-radius:50%;box-sizing:border-box;border:3px solid #fff;background:radial-gradient(circle at 62% 40%,#ffd166 0 6px,${PALETTE.ink} 6.5px 8.5px,rgba(255,255,255,.2) 9px)}
 .fc-way{position:absolute;left:0;top:0;width:0;height:0;pointer-events:none;display:none;z-index:2;will-change:transform}
 .fc-way.on{display:block}
@@ -452,8 +455,8 @@ html:not(.fc-ds) .riders .fc-mk-detail .kit em{color:#ffd166}
 .fc-mk-detail .stats .bar u{display:block;height:100%;border-radius:3px}
 html:not(.fc-ds) .riders .fc-mk-dock{grid-column:1/-1;grid-row:2;border:3px solid ${PALETTE.ink};box-shadow:0 4px 0 ${PALETTE.ink};background:#fffaf0}
 html:not(.fc-ds) .riders .fc-sum{border:3px solid ${PALETTE.ink};border-radius:14px;padding:4px 14px;background:#fff;box-shadow:0 3px 0 ${PALETTE.ink}}
-@media (max-height:460px){html:not(.fc-ds) .riders .fc-mk-detail .kit>*{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}html:not(.fc-ds) .riders .fc-mk-detail .kit{font-size:min(12px,1.36vw)}html:not(.fc-ds) .riders .fc-mk-detail{min-width:0}html:not(.fc-ds) .riders .fc-mk-detail .hd b{font-size:min(32px,3.4vw)}html:not(.fc-ds) .riders .fc-mk-grid{gap:7px 8px;padding:8px 9px 11px}html:not(.fc-ds) .riders .fc-rider{aspect-ratio:1/.95}}
-/* The smallest phones: name and class only, and one row of settings. */
+@media (max-height:460px){html:not(.fc-ds) .riders .fc-mk-detail .kit{font-size:min(12px,1.36vw)}html:not(.fc-ds) .riders .fc-mk-detail{min-width:0}html:not(.fc-ds) .riders .fc-mk-detail .hd b{font-size:min(32px,3.4vw)}html:not(.fc-ds) .riders .fc-mk-grid{gap:7px 8px;padding:8px 9px 11px}html:not(.fc-ds) .riders .fc-rider{aspect-ratio:1/.95}}
+/* The smallest phones: name and abilities only, and one row of settings. */
 @media (max-height:350px),(max-width:700px){
 html:not(.fc-ds) .fc-sel.riders{padding-top:max(8px,var(--fc-sa-top))}
 html:not(.fc-ds) .riders .fc-mk-wrap{grid-template-columns:minmax(0,32fr) minmax(0,68fr);gap:8px}
@@ -462,7 +465,8 @@ html:not(.fc-ds) .riders .fc-rider{aspect-ratio:1/.98;border-width:2.5px;border-
 html:not(.fc-ds) .riders .fc-rider b{font-size:9.5px;-webkit-text-stroke-width:3px;letter-spacing:-.35px}
 html:not(.fc-ds) .riders .fc-rider .lock{font-size:8.5px;padding:2px 4px}
 html:not(.fc-ds) .riders .fc-rider .star{width:15px;height:15px;font-size:8px;left:2px;top:2px}
-html:not(.fc-ds) .riders .fc-mk-detail :is(.stats,.kit,.chip:not(.lock)){display:none}
+html:not(.fc-ds) .riders .fc-mk-detail :is(.stats,.chip:not(.lock)){display:none}
+html:not(.fc-ds) .riders .fc-mk-detail .kit{font-size:10px;line-height:1.2;margin-top:3px}
 html:not(.fc-ds) .riders .fc-mk-detail .hd b{font-size:20px;-webkit-text-stroke-width:5px}
 html:not(.fc-ds) .riders .fc-mk-dock{flex-wrap:nowrap;padding:4px 8px;gap:8px;border-radius:15px}
 html:not(.fc-ds) .riders .fc-mk-dock .fc-group>label,html:not(.fc-ds) .riders .fc-sum{display:none}
@@ -532,6 +536,49 @@ html:not(.fc-ds) .riders .fc-play{padding:7px 16px;font-size:15px;letter-spacing
 .fc-count.show{animation:fcpop .8s cubic-bezier(.3,1.6,.5,1) forwards}
 @keyframes fcpop{0%{transform:translate(-50%,-50%) scale(.4);opacity:0}25%{transform:translate(-50%,-50%) scale(1.08);opacity:1}70%{transform:translate(-50%,-50%) scale(1);opacity:1}100%{transform:translate(-50%,-50%) scale(1.25);opacity:0}}
 .fc-card .row2{display:flex;gap:10px;justify-content:center}
+/* The results card: the outcome in big letters over the card's top edge, your rider's picture beside your numbers. */
+.fc-results{background:radial-gradient(ellipse at 50% 40%,rgba(54,120,246,.94),rgba(24,34,110,.97))}
+.fc-results .box{border:3.5px solid ${PALETTE.ink};box-shadow:0 7px 0 ${PALETTE.ink};width:min(620px,92vw);max-width:none;padding:14px 22px 18px}
+.fc-results h1{font-family:"Bricolage Grotesque","Plus Jakarta Sans",system-ui,sans-serif;font-size:46px;line-height:1.05;letter-spacing:.5px;-webkit-text-stroke:9px ${PALETTE.ink};text-shadow:0 5px 0 ${PALETTE.ink};margin-bottom:10px}
+.fc-results .fc-board{gap:0;margin:6px 0 12px}
+.fc-results .fc-pill{display:flex;align-items:center;gap:10px;min-width:150px;padding:5px 26px 6px 14px;border:3px solid ${PALETTE.ink};border-radius:18px 8px 8px 18px;margin-right:-10px;box-shadow:inset 0 3px 0 rgba(255,255,255,.35),inset 0 -5px 0 rgba(43,35,64,.18),0 4px 0 ${PALETTE.ink}}
+.fc-results .fc-vs~.fc-pill{flex-direction:row-reverse;border-radius:8px 18px 18px 8px;padding:5px 14px 6px 26px;margin:0 0 0 -10px}
+.fc-results .fc-pill small{flex:1;font-size:12px;letter-spacing:.4px;text-align:center}
+.fc-results .fc-pill b{font-family:"Bricolage Grotesque","Plus Jakarta Sans",system-ui,sans-serif;font-size:36px;-webkit-text-stroke:6px ${PALETTE.ink};paint-order:stroke fill}
+.fc-results .fc-vs{position:relative;z-index:1;padding:11px 12px;border:3px solid ${PALETTE.ink};border-radius:13px;background:#fffaf0;color:${PALETTE.ink};font-size:12px;box-shadow:0 4px 0 ${PALETTE.ink}}
+.fc-results .fc-mine{display:flex;align-items:center;gap:14px;text-align:left}
+.fc-results .fc-mine .pic{flex:none;width:104px;height:104px;border-radius:20px;border:3px solid ${PALETTE.ink};box-shadow:0 4px 0 ${PALETTE.ink};background:radial-gradient(circle at 50% 38%,rgba(255,255,255,.7),rgba(255,255,255,0) 66%),var(--c);background-size:cover}
+.fc-results .fc-mine .pic i{display:block;width:100%;height:100%;background:center/cover no-repeat;border-radius:16px}
+.fc-results .fc-mine .side{flex:1;min-width:0}
+.fc-results .fc-mine p{margin:0 0 6px;color:${PALETTE.ink};font-weight:900;font-size:16px}
+.fc-results .fc-stats{margin:0;gap:7px}
+.fc-results .fc-stats div{flex:1;min-width:0;padding:6px 3px 7px;border-radius:13px;text-align:center;background:rgba(61,139,255,.14)}
+.fc-results .fc-stats div:last-child{background:#ffd166}
+.fc-results .fc-stats b{font-family:"Bricolage Grotesque","Plus Jakarta Sans",system-ui,sans-serif;font-size:26px}
+.fc-results .fc-stats small{letter-spacing:.2px;color:rgba(43,35,64,.72)}
+.fc-results .fc-earn{margin-top:10px;font-size:17px}
+.fc-results .fc-next{max-width:none}
+.fc-results .fc-next i{height:16px;border:2.5px solid ${PALETTE.ink};border-radius:9px;background:#fff}
+.fc-results .fc-next small{font-size:12px;letter-spacing:.2px;color:rgba(43,35,64,.78)}
+.fc-results .go{border:3.5px solid ${PALETTE.ink};color:${PALETTE.ink};letter-spacing:.5px;padding:9px 28px 10px;background:repeating-linear-gradient(-55deg,rgba(255,255,255,.17) 0 10px,rgba(255,255,255,0) 10px 22px),linear-gradient(180deg,#ffe46b 0%,#ffc61f 58%,#ffad0f 100%);box-shadow:inset 0 3px 0 rgba(255,255,255,.6),0 5px 0 ${PALETTE.ink}}
+.fc-results.fc-card .go.alt{background:#fff}
+@media (max-height:460px){
+.fc-results .box{width:min(700px,90vw);padding:6px 18px 12px}
+.fc-results h1{font-size:32px;-webkit-text-stroke-width:7px;text-shadow:0 4px 0 ${PALETTE.ink};margin-bottom:4px}
+.fc-results .fc-board{margin:3px 0 9px}
+.fc-results .fc-pill b{font-size:25px;-webkit-text-stroke-width:5px}
+.fc-results .fc-board .fc-pill{padding-top:2px;padding-bottom:3px}
+.fc-results .fc-vs{padding:7px 10px;font-size:11px}
+.fc-results .fc-mine .pic{width:78px;height:78px;border-radius:16px}
+.fc-results .fc-mine p{font-size:13px;margin-bottom:4px}
+.fc-results .fc-stats b{font-size:20px}
+.fc-results .fc-stats div{padding:3px 2px 4px;border-radius:10px}
+.fc-results .fc-earn{margin-top:6px;font-size:14px}
+.fc-results .fc-next{margin-top:3px}
+.fc-results .fc-next i{height:12px}
+.fc-results .fc-next small{font-size:10.5px}
+.fc-results .go{margin-top:8px;padding:6px 22px 7px;font-size:16px}
+}
 .fc-results .box{animation:fcin .45s cubic-bezier(.3,1.5,.5,1)}
 @keyframes fcin{0%{transform:scale(.7) translateY(30px);opacity:0}100%{transform:none;opacity:1}}
 .fc-board{display:flex;align-items:center;justify-content:center;gap:10px;margin:8px 0 6px}
@@ -619,8 +666,8 @@ html:not(.fc-ds) .riders .fc-play{padding:7px 16px;font-size:15px;letter-spacing
 .fc-big .fc-medic{width:74px;height:74px;right:max(248px,calc(var(--fc-sa-right) + 238px));bottom:max(30px,calc(var(--fc-sa-bottom) + 20px))}
 .fc-left .fc-hint{left:auto;right:max(18px,var(--fc-sa-right))}
 .fc-menu .fc-pause,.fc-pause.hide{display:none!important}
-.fc-pause{width:44px;height:40px;display:flex;align-items:center;justify-content:center;gap:5px;padding:0!important;background:#fffaf0;border:3px solid ${PALETTE.ink};box-shadow:0 4px 0 ${PALETTE.ink}}
-.fc-pause i{width:6px;height:16px;border-radius:2px;background:${PALETTE.ink}}
+.fc-pause{width:44px;height:40px;display:flex;align-items:center;justify-content:center;gap:5px;padding:0!important;background:rgba(43,35,64,.86);border:0;box-shadow:none}
+.fc-pause i{width:6px;height:16px;border-radius:2px;background:#fff}
 .fc-top-left{z-index:2}
 .fc-hearts{top:calc(max(10px,var(--fc-sa-top)) + 47px)}
 .fc-card .box{max-height:calc(100% - 16px);overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y}
@@ -2820,6 +2867,9 @@ export function createHud(controls: Controls): Hud {
       const pad = { top: wayPad.top + hh * 2 + 14, right: wayPad.right + hw, bottom: wayPad.bottom + hh + 12, left: wayPad.left + hw };
       const orbit = Math.min(115, v.height * 0.3);
       const spot = placeMarker(w.ndcX, w.ndcY, w.behind, w.turn, { x: w.meX, y: w.meY }, v, pad, orbit);
+      // Straight past your animal's head it stands higher, so it never covers it.
+      const clearY = w.meY - Math.min(118, v.height * 0.31);
+      if (spot.over && Math.abs(spot.x - w.meX) < hw + 34 && spot.y > clearY && spot.y < w.meY) spot.y = Math.max(pad.top + v.top, clearY);
       // Over the goal it sticks to it; beside you it glides, and it glides between the two.
       const k = !wayAt || (spot.over && wayOver) ? 1 : 1 - Math.exp(-dt * 14);
       const x = wayAt ? wayAt.x + (spot.x - wayAt.x) * k : spot.x;
@@ -4430,7 +4480,16 @@ export function createHud(controls: Controls): Hud {
       if (m.mode === "conquest" && m.dominance.team >= 0 && m.dominance.timer <= 0) {
         el("p", "", box).textContent = m.dominance.team === myTeam ? "Won by 60-second Dominance!" : "Rivals won by Dominance!";
       }
-      const row = el("div", "fc-stats", box);
+      // Your rider's picture, and beside it who led the match and what you did.
+      const mine = el("div", "fc-mine", box);
+      const pic = el("div", "pic", mine);
+      pic.style.setProperty("--c", me.def.medic ? "#2fbf86" : CLASS_COLORS[me.def.cls]);
+      showPortrait(me.def.id, el("i", "", pic));
+      const side = el("div", "side", mine);
+      const mvp = m.players.reduce((best, p) => (p.score > best.score ? p : best), me);
+      el("p", "", side).textContent =
+        mvp.id === myId ? "You were the MVP!" : `MVP: ${mvp.def.name} on ${TEAMS[visTeam(mvp.team)].name}, ${mvp.score} points`;
+      const row = el("div", "fc-stats", side);
       const stat = (n: number, label: string) => {
         const c = el("div", "", row);
         countUp(el("b", "", c), n);
@@ -4442,9 +4501,6 @@ export function createHud(controls: Controls): Hud {
       stat(me.assists, "ASSISTS");
       if (stats.bestStreak >= 2) stat(stats.bestStreak, "STREAK");
       stat(me.score, "POINTS");
-      const mvp = m.players.reduce((best, p) => (p.score > best.score ? p : best), me);
-      el("p", "", box).textContent =
-        mvp.id === myId ? "You were the MVP!" : `MVP: ${mvp.def.name} on ${TEAMS[visTeam(mvp.team)].name}, ${mvp.score} points`;
       // Online: every real player's points, best first, in their team's color.
       if (onl && onl.players.length > 1) {
         const list = el("div", "fc-players", box);

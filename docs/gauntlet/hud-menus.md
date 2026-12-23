@@ -137,3 +137,38 @@ to share the usage limit with the other lanes.
   not a character pick, so it isn't a like for like win.
 - **Not measured:** what taking the 17 portraits costs on a real phone. They are taken one at a time while idle on a menu.
 - **Next:** the match HUD again, for restraint.
+
+## Round 8: a calmer match HUD
+
+- **Aim:** the gap named in round 6, restraint. The attack button, the flag marker and the score lead; the rest steps back.
+- **Changed:** pause, PING, zoom, tips and the steering hint are flat ink instead of outlined cream. The other thumb
+  buttons keep their colors with a finer outline and a lower lip. An empty ITEM is faint. The flag marker stands clear of
+  your animal's head, and the pin it stands on is hidden while it shows. An unfinished tip leaves after 5.5 seconds, not 9.
+  Every button is the same size as before.
+- **Ship gate (phone sideways at Normal, 1 judge a try):** lost, then won.
+  1. Lost with every button but the attack as dark glass with a colored rim: "the secondary actions look disabled".
+  2. Won with their colors back. Gap named for the old HUD: its marker "stabs into the player's own head, while the equally
+     loud cream pause, ping and zoom buttons compete with the score and timer instead of receding".
+- **Bar gate (vs Overwatch's ping wheel, 1 judge a try):** lost twice, on earlier versions of this round: "no single visual
+  system or clear hierarchy", then "several UI kits competing". The version that shipped has no bar judge of its own.
+- **Also, on the rider pick:** the ability lines are reworded to fit one line each on a phone sideways (measured for all 17
+  riders at 852x393 and 740x360), and wrap instead of ending in "...". The smallest phones show them too.
+- **Key caps on touch:** a touch-only player never sees them. They need a real key press, a gamepad or a mouse device.
+- **Next:** results and podium, then the map step, which is still text cards.
+
+## Round 9: podium and results
+
+- **Before:** near-black stat cards under a pale pink DEFEAT, then a small flat card over the live HUD, with a blue and an
+  orange button equally loud and no character on it.
+- **Changed:** the podium's cards are in their team's color with an ink outline, big points, and medals on the top edge;
+  1st wears a crown and a gold ring. VICTORY is gold and DEFEAT the rivals' red. The results card has your rider's
+  portrait beside your numbers, the score as one joined bar like the match HUD's, a yellow PLAY AGAIN and a white
+  CHANGE SETUP, on solid blue.
+- **Fixed on the way:** held upright (DS mode), the five podium cards overlapped. They now stand three and two.
+- **Ship gate (phone sideways at Normal, both screens in one picture, 1 judge):** won. Gap named for the old screens: "buries
+  the celebration in near-black, web-dashboard-style stat cards under a washed-out pink DEFEAT".
+- **After the judge:** the upright layout, and wider ASSISTS columns so the word fits on small phones.
+- **Bar gate: not run.** No official picture of Overwatch's or Fall Guys' end-of-match screens turned up, and a level editor
+  isn't a fair bar for a podium.
+- **Not seen:** a win. The test match, with nobody at the controls, always ended in a defeat.
+- **Next:** the map step, which is still text cards, and the loading screen.
