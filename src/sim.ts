@@ -3,7 +3,7 @@
  * 60 Hz, so a seed replays the same match and the tests can run it headless.
  */
 import { ANIMALS, type AnimalDef, type Style, canBoost, flies, isHeli, isMedicAnimal } from "./animals";
-import { DOGFIGHT, type ShakeHow, lostTrack, prey, shakeOff, stepDogfights } from "./dogfight";
+import { DOGFIGHT, type ShakeHow, duelAim, lostTrack, pilotTurn, prey, shakeOff, stepDogfights, tailPace } from "./dogfight";
 import { mulberry32, type RNG } from "./rng";
 import {
   BASE_Z,
@@ -8374,6 +8374,14 @@ function cpuInput(m: Match, p: Player): Input {
     m.world.liquid === "water" &&
     !m.field.isWater(p.x, p.z);
 
+  // A plane on a rival flyer's tail sits back and matches their speed, and meeting one it breaks past, rather than
+  // flying on through them (see dogfight.ts).
+  const quarry = duelWith(m, p);
+  if (quarry) {
+    throttle = Math.min(throttle, tailPace(p, quarry));
+    [dx, dz] = duelAim(p, quarry, dx, dz);
+  }
+
   // Squaring up to a rival in range: ease off to turn and throw rather than ram in, back off when they're on top of
   // you, and curve along your own ground instead of freezing at the shoreline.
   const squares = p.foe >= 0 && p.carrying < 0 && !flies(p.def) && (!holdWaterEdge || wet(m, p.x, p.z));
@@ -8881,6 +8889,13 @@ function cpuInput(m: Match, p: Player): Input {
       }
     }
   }
+  // In a dogfight it sweeps round after its rival rather than spinning on the spot (see pilotTurn).
+  if (quarry && !back) {
+    const h = pilotTurn(p, Math.atan2(dx, dz), sk.tactics, STEP);
+    const l = Math.hypot(dx, dz) || 1;
+    dx = Math.sin(h) * l;
+    dz = Math.cos(h) * l;
+  }
   // Smart bot usage of Carrier Sprint-Burst & Clutch Flag Toss (enabled for all neural bots).
   const neuralOn = isTeamNeuralEnabled(p.team);
   const carrierSprint = neuralOn && p.carrying >= 0 && p.carrierSprintCd <= 0 && (p.pressed || p.hp <= 2 || d < 28);
@@ -8908,6 +8923,19 @@ function cpuInput(m: Match, p: Player): Input {
     return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, bomb, useItem, plant, fire, special, tower, back, aimPitch, carrierSprint, flagToss };
   }
   return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, bomb, useItem, plant, fire, special, tower, climb, roll, loop, boost, aimPitch, carrierSprint, flagToss };
+}
+
+/**
+ * The person a CPU plane is in a dogfight with: the rival flyer it's after, close by, when that's where it's headed.
+ * CPUs fighting each other fly as they always have, so matches between them come out the same.
+ */
+function duelWith(m: Match, p: Player): Player | undefined {
+  if (!flies(p.def) || isHeli(p.def) || p.foe < 0 || p.carrying >= 0) return undefined;
+  const o = m.players[p.foe];
+  if (!o || o.cpu || o.team === p.team || o.out > 0 || !flies(o.def)) return undefined;
+  if (Math.hypot(o.x - p.x, o.z - p.z) > DOGFIGHT.duelRange) return undefined;
+  // It noticed them on its way somewhere else (to a flag, say): it flies on there.
+  return Math.hypot(p.goalX - o.x, p.goalZ - o.z) < 12 ? o : undefined;
 }
 
 /** How far up (or down) the sniper barrel has to point to look at `t`'s chest, within how far it can tilt. */

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DOGFIGHT, lostTrack, onTail, wayOut } from "./dogfight";
 import { eventOk } from "./net/room";
-import { type Input, type Match, NO_INPUT, STEP, createMatch, setAnimal, step } from "./sim";
+import { type Input, type Match, NO_INPUT, SKILLS, STEP, createMatch, setAnimal, step } from "./sim";
 
 type P = Match["players"][number];
 
@@ -144,5 +144,68 @@ describe("staying in a dogfight", () => {
   it("goes over the wire", () => {
     expect(eventOk({ kind: "shake", player: 2, how: "stunt", x: 0, y: 0, z: 0 }, 16)).toBe(true);
     expect(eventOk({ kind: "shake", player: 99, how: "stunt", x: 0, y: 0, z: 0 }, 16)).toBe(false);
+  });
+});
+
+describe("how a CPU pilot fights", () => {
+  /** Meters between two flyers, up and down counted. */
+  const apart = (a: P, b: P) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+
+  it("sits back on your tail instead of flying on through you", () => {
+    // The Bat is the faster of the two, and you fly dead straight.
+    const { m, me, foe } = chased("eagle", "bat");
+    let nearest = Infinity;
+    fly(m, 4, () => {
+      nearest = Math.min(nearest, apart(me, foe));
+      return AHEAD;
+    });
+    expect(nearest).toBeGreaterThan(5);
+    expect(apart(me, foe)).toBeLessThan(12);
+    expect(onTail(m, me)).toBe(foe);
+  });
+
+  it("meeting you nose to nose, breaks past and comes round onto your tail", () => {
+    const { m, me, foe } = chased("eagle", "bat");
+    Object.assign(foe, { z: me.z + 24, heading: Math.PI });
+    let nearest = Infinity;
+    fly(m, 1.6, () => {
+      nearest = Math.min(nearest, apart(me, foe));
+      return AHEAD;
+    });
+    expect(nearest).toBeGreaterThan(2.5);
+    fly(m, 2.4);
+    expect(foe.z).toBeLessThan(me.z);
+    expect(onTail(m, me)).toBe(foe);
+  });
+
+  it("the better the pilot, the tighter it turns, and none turns as tight as you can", () => {
+    /** The hardest it hauls round after you while you fly circles (rad/s), stunts aside. */
+    const hardest = (skill: (typeof SKILLS)["easy"]) => {
+      const { m, me, foe } = chased("eagle", "bat");
+      foe.skill = skill;
+      let most = 0;
+      let was = foe.heading;
+      fly(m, 6, () => {
+        const turned = Math.abs(Math.atan2(Math.sin(foe.heading - was), Math.cos(foe.heading - was))) / STEP;
+        if (foe.rollT <= 0 && foe.loopT <= 0 && foe.stun <= 0) most = Math.max(most, turned);
+        was = foe.heading;
+        return { ...NO_INPUT, dirX: Math.sin(me.heading + 0.6), dirZ: Math.cos(me.heading + 0.6) };
+      });
+      return { most, can: foe.def.turnRate };
+    };
+    const easy = hardest(SKILLS.easy);
+    const hard = hardest(SKILLS.hard);
+    expect(easy.most).toBeLessThan(hard.most - 0.5);
+    expect(hard.most).toBeLessThan(hard.can * 0.9);
+  });
+
+  it("on its way to a flag it flies on, whoever it passes", () => {
+    const { m, me, foe } = chased("eagle", "eagle");
+    // It has noticed you just ahead, but it's off to a spot far beyond you and won't think again for a while.
+    Object.assign(me, { z: foe.z + 7, speed: 5 });
+    Object.assign(foe, { goalTag: "steal", goalX: 0, goalZ: 60, thinkCd: 60 });
+    fly(m, 2, { ...AHEAD, dirZ: 0.1 });
+    expect(foe.speed).toBeGreaterThan(foe.def.airSpeed * 0.9);
+    expect(foe.z).toBeGreaterThan(me.z);
   });
 });

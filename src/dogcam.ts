@@ -1,0 +1,185 @@
+/**
+ * The camera in a dogfight. Flying about, the view hangs far back and high, so the island lies open below you; in a
+ * fight that made two specks over a map of you and your rival. So a fight gets a camera of its own, with two views:
+ *
+ * - Hunting (you're firing at a rival flyer, or locking on to one), it's tight behind you: you fill the lower middle of
+ *   the picture and they sit clear above your head. As they break to one side the view swings after them, so you see
+ *   which way to turn.
+ * - Hunted (one is on your tail), it drops back past them: they're big up front, with you off ahead of them, so you see
+ *   who it is and how close. They sit low in the middle, in the gap between the stick and the buttons. Shake them off
+ *   and you see them sail past.
+ *
+ * In both the horizon tips over as you turn. Your steering in the air doesn't go by the camera (see flyStick), so it's
+ * exactly as it was. With Reduce motion it isn't used: the view stays where it always is. Kept free of three.js, so the
+ * tests can drive it.
+ */
+import { flies, isHeli } from "./animals";
+import { onTail } from "./dogfight";
+import { type Match, type Player, tune } from "./sim";
+
+export const DOGCAM = {
+  /** Hunting: how far behind you it flies, how far over you, how far ahead of you it looks and how high (m). */
+  back: 5.6,
+  up: 4.3,
+  ahead: 8,
+  look: 2.2,
+  /** With the rival right on top of you it stands back by this much more, to keep you both in the picture. */
+  crowd: 2.6,
+  /** Hunted: how far behind the one on your tail it flies, how far over you, and how far out toward the buttons (m). */
+  shoulder: 6.6,
+  over: 4,
+  side: 1.4,
+  /** Flying lower than this it goes up by this much more for each meter, to see over the trees. */
+  low: 6,
+  lowUp: 0.35,
+  /** One further back than tailMax isn't in the picture yet: until it is, the view waits this far behind you (m). */
+  tailMax: 9.5,
+  wait: 9.5,
+  /** A helicopter is bigger: it stands back and up by this much more for one. */
+  heliBack: 1.8,
+  heliUp: 0.6,
+  /** Over the top of a loop you come back past where it flies, so it goes back out by this share: hunting, and hunted. */
+  loop: 0.85,
+  loopHunted: 0.5,
+  /** Hunting, it swings by this share of the rival's bearing off your nose, up to this far (rad). */
+  swing: 0.72,
+  swingMax: 0.95,
+  /** The horizon tips by this much for each rad/s of turn, up to this far (rad); a helicopter's a good deal less. */
+  tip: 0.085,
+  tipMax: 0.3,
+  tipHeli: 0.035,
+  /** It leans this much further through a barrel roll (rad). */
+  tipRoll: 0.3,
+  /** It comes in this quickly, and waits this long after the fight before it goes back out this slowly. */
+  inRate: 3.2,
+  outRate: 1.3,
+  hold: 1.2,
+  /** It follows the rival you were firing at out to this far (m). */
+  reach: 42,
+} as const;
+
+const wrap = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
+const clamp = (v: number, a: number, b: number): number => Math.max(a, Math.min(b, v));
+const mix = (a: number, b: number, k: number): number => a + (b - a) * k;
+const smooth = (a: number, b: number, v: number): number => {
+  const t = clamp((v - a) / (b - a), 0, 1);
+  return t * t * (3 - 2 * t);
+};
+
+/** The rival flyer you're after: the one you're locking a missile or net on to, or were last firing at. */
+export function quarry(m: Match, me: Player): Player | undefined {
+  const near = (id: number): Player | undefined => {
+    const o = id >= 0 ? m.players[id] : undefined;
+    return o && o.team !== me.team && o.out <= 0 && flies(o.def) && Math.hypot(o.x - me.x, o.z - me.z) < DOGCAM.reach ? o : undefined;
+  };
+  return (me.lockHoldT > 0 ? near(me.lockTarget) : undefined) ?? (me.engageT > 0 ? near(me.engageId) : undefined);
+}
+
+export class DogCam {
+  /** How far in it is, 0 (the view as ever) to 1. */
+  k = 0;
+  /** How far the view is swung round from your heading (rad), and how far the horizon is tipped. */
+  yaw = 0;
+  roll = 0;
+  /** How tight behind you it is: 1 hunting, 0 when it's anywhere further out. */
+  get tight(): number {
+    return this.k * this.hunt;
+  }
+  /** Where it flies and what it looks at, as `place` last had them. */
+  readonly eye = { x: 0, y: 0, z: 0 };
+  readonly at = { x: 0, y: 0, z: 0 };
+  /** How far in it has come, before it goes back out for a loop. */
+  private near = 0;
+  private loop = 0;
+  /** 1 hunting, 0 hunted. */
+  private hunt = 1;
+  /** Hunting: how much higher (above 0) or lower the rival is than you (m), and how close they are, 0 to 1. */
+  private lift = 0;
+  private crowd = 0;
+  /** Hunted: how far behind you it flies, how much higher than you the chaser is, and how far out it has slid (above 0 to your left). */
+  private tail: number = DOGCAM.wait;
+  private rise = 0;
+  private slid = 0;
+  private extra = 0;
+  private heli = false;
+  private wait = 0;
+  private turn = 0;
+  private lastH = Number.NaN;
+
+  reset(): void {
+    this.k = this.near = this.loop = this.yaw = this.roll = this.lift = this.crowd = this.rise = this.slid = this.extra = this.wait = this.turn = 0;
+    this.tail = DOGCAM.wait;
+    this.lastH = Number.NaN;
+  }
+
+  /** One drawn frame, with your heading as it's drawn. The buttons are on the right, or on the left for `leftHanded` play. */
+  update(dt: number, m: Match, me: Player, heading: number, leftHanded = false): void {
+    const up = flies(me.def) && me.out <= 0 && !me.onSurface;
+    const rival = up ? quarry(m, me) : undefined;
+    const chaser = up ? onTail(m, me) : undefined;
+    const ease = (rate: number): number => Math.min(1, dt * rate);
+    this.heli = isHeli(me.def);
+    this.wait = up && (rival || chaser || m.missileLock) ? DOGCAM.hold : Math.max(0, this.wait - dt);
+    const inn = this.wait > 0 && up;
+
+    let yaw = 0;
+    let lift = 0;
+    let crowd = 0;
+    let after = false;
+    if (rival) {
+      const dx = rival.x - me.x;
+      const dz = rival.z - me.z;
+      const d = Math.hypot(dx, dz);
+      const off = wrap(Math.atan2(dx, dz) - heading);
+      after = Math.abs(off) < 1.9 || !chaser;
+      // Eyes on them while they're ahead or to the side; once they're round behind you it looks where you're going.
+      const see = (1 - smooth(1.7, 2.5, Math.abs(off))) * smooth(1.5, 6, d);
+      yaw = clamp(off * DOGCAM.swing, -DOGCAM.swingMax, DOGCAM.swingMax) * see;
+      lift = clamp(rival.y - me.y, -6, 6) * see;
+      crowd = 1 - smooth(3, 9, d);
+    }
+    // One view or the other; with neither (you've just shaken them off, say) it stays as it is.
+    if (after || chaser || m.missileLock) this.hunt += ((after ? 1 : 0) - this.hunt) * (this.near < 0.05 ? 1 : ease(3));
+    if (chaser) {
+      const d = Math.hypot(chaser.x - me.x, chaser.z - me.z);
+      const seen = d < DOGCAM.tailMax;
+      this.tail += ((seen ? Math.max(3, d) + DOGCAM.shoulder : DOGCAM.wait) - this.tail) * ease(3);
+      this.rise += (clamp(chaser.y - me.y, 0, 5) - this.rise) * ease(4);
+      this.slid += ((seen ? (leftHanded ? DOGCAM.side : -DOGCAM.side) : 0) - this.slid) * ease(3);
+    }
+    this.extra += (Math.max(0, DOGCAM.low - me.alt) * DOGCAM.lowUp - this.extra) * ease(3);
+
+    this.near += ((inn ? 1 : 0) - this.near) * ease(inn ? DOGCAM.inRate : DOGCAM.outRate);
+    if (!inn && this.near < 0.002) this.near = 0;
+    const over = me.loopT > 0 ? Math.min(1, 1.6 * Math.sin(Math.PI * (1 - me.loopT / tune.loopTime))) : 0;
+    this.loop += (over - this.loop) * ease(9);
+    this.k = this.near * (1 - mix(DOGCAM.loopHunted, DOGCAM.loop, this.hunt) * this.loop);
+
+    // How fast you're turning, off the heading as drawn.
+    const spun = Number.isNaN(this.lastH) || dt <= 0 ? 0 : wrap(heading - this.lastH) / dt;
+    this.lastH = heading;
+    this.turn += (clamp(spun, -6, 6) - this.turn) * ease(7);
+    this.yaw += (yaw - this.yaw) * ease(5);
+    this.lift += (lift - this.lift) * ease(5);
+    this.crowd += (crowd - this.crowd) * ease(3);
+    let tip = clamp(this.turn * (this.heli ? DOGCAM.tipHeli : DOGCAM.tip), -DOGCAM.tipMax, DOGCAM.tipMax);
+    if (me.rollT > 0) tip -= me.rollDir * Math.sin(Math.PI * (1 - me.rollT / tune.rollTime)) * DOGCAM.tipRoll;
+    this.roll += ((up ? tip : 0) - this.roll) * ease(9);
+  }
+
+  /** Works out `eye` and `at` for you at x, y, z with the view facing `yaw`, `zoom` times as far out as usual. */
+  place(x: number, y: number, z: number, yaw: number, zoom: number): void {
+    const fx = Math.sin(yaw);
+    const fz = Math.cos(yaw);
+    const h = this.hunt;
+    const back = (mix(this.tail, DOGCAM.back + DOGCAM.crowd * this.crowd, h) + (this.heli ? DOGCAM.heliBack : 0)) * zoom;
+    const up = (mix(DOGCAM.over + this.rise, DOGCAM.up - this.lift * 0.35, h) + this.extra + (this.heli ? DOGCAM.heliUp : 0)) * zoom;
+    const side = this.slid * (1 - h) * zoom;
+    this.eye.x = x - fx * back + fz * side;
+    this.eye.y = y + up;
+    this.eye.z = z - fz * back - fx * side;
+    this.at.x = x + fx * DOGCAM.ahead + fz * side * 0.4;
+    this.at.y = y + DOGCAM.look + this.lift * 0.45 * h;
+    this.at.z = z + fz * DOGCAM.ahead - fx * side * 0.4;
+  }
+}
