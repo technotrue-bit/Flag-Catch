@@ -8926,13 +8926,15 @@ function cpuInput(m: Match, p: Player): Input {
 }
 
 /**
- * The person a CPU plane is in a dogfight with: the rival flyer it's after, close by, when that's where it's headed.
- * CPUs fighting each other fly as they always have, so matches between them come out the same.
+ * The person a CPU plane is in a dogfight with: the rival plane it's after, close by, when that's where it's headed.
+ * CPUs fighting each other fly as they always have, so matches between them come out the same, and so does any fight
+ * with a helicopter in it: a plane that swept round one at a distance could hardly be hit by it.
  */
 function duelWith(m: Match, p: Player): Player | undefined {
-  if (!flies(p.def) || isHeli(p.def) || p.foe < 0 || p.carrying >= 0) return undefined;
+  const plane = (o: Player) => flies(o.def) && !isHeli(o.def);
+  if (!plane(p) || p.foe < 0 || p.carrying >= 0) return undefined;
   const o = m.players[p.foe];
-  if (!o || o.cpu || o.team === p.team || o.out > 0 || !flies(o.def)) return undefined;
+  if (!o || o.cpu || o.team === p.team || o.out > 0 || !plane(o)) return undefined;
   if (Math.hypot(o.x - p.x, o.z - p.z) > DOGFIGHT.duelRange) return undefined;
   // It noticed them on its way somewhere else (to a flag, say): it flies on there.
   return Math.hypot(p.goalX - o.x, p.goalZ - o.z) < 12 ? o : undefined;

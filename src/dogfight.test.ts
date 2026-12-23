@@ -199,6 +199,27 @@ describe("how a CPU pilot fights", () => {
     expect(hard.most).toBeLessThan(hard.can * 0.9);
   });
 
+  it("a helicopter that stays in a fight with a plane still gets its shots in", () => {
+    // Slower than most planes, it can't run one down: one that kept sweeping round it at a distance would never be hit.
+    let hits = 0;
+    const fights = 9;
+    for (let seed = 1; seed <= fights; seed++) {
+      const { m, me, foe } = chased("parrot", ["bat", "raven", "eagle"][seed % 3], seed);
+      foe.hp = foe.maxHp = 1000;
+      // Steered as a thumb does it: 0.2 s late and never quite straight.
+      const seen: [number, number][] = [];
+      let t = 0;
+      fly(m, 15, () => {
+        seen.push([foe.x, foe.z]);
+        const [x, z] = seen[Math.max(0, seen.length - 1 - Math.round(0.2 / STEP))];
+        const want = Math.atan2(x - me.x, z - me.z) + Math.sin((t += STEP) * 1.7 + seed) * 0.08;
+        return { ...NO_INPUT, dirX: Math.sin(want), dirZ: Math.cos(want), climb: Math.max(-1, Math.min(1, (foe.y - me.y) / 1.5)), fire: true };
+      });
+      hits += foe.maxHp - foe.hp;
+    }
+    expect(hits / fights).toBeGreaterThan(1.5);
+  });
+
   it("on its way to a flag it flies on, whoever it passes", () => {
     const { m, me, foe } = chased("eagle", "eagle");
     // It has noticed you just ahead, but it's off to a spot far beyond you and won't think again for a while.

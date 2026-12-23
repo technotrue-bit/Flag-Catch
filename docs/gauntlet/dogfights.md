@@ -23,3 +23,50 @@ Bar gate, "on their tail" against a chase in Ace Combat 7: lost.
 - "The camera never holds the pursuit. The rival leads for about three frames, then drops below the player, nearer the lens and larger, and overlaps the player by frames 11-12. It reads as two characters hovering together, or the rival doing the chasing. Build a target-locked chase camera: low and close behind the player ... rival always ahead in the upper centre and visibly smaller. Keep a minimum trailing gap ..."
 
 Measured: a chasing CPU flew at a spot 3 m in front of your nose, flat out, so it flew into you and stayed there. Staying in a fight on Medium, the two of you spent 7 of 20 seconds within 3 m of each other, and 8% of fights ended with you knocking it out.
+
+## Round 1: a camera for the chase, and rivals who chase you like pilots
+
+What changed:
+
+- **The view on a rival's tail** comes in low and close behind you, with the rival above your head. As they break away it swings after them.
+- **The view with a rival on yours** drops back past them, so you see who it is and how close they've got. They sit low in the middle, clear of the stick and the buttons, and it's mirrored for left-handed play.
+- **The horizon tips over** as you turn and roll, and planes bank about twice as hard, so you can see which way a rival is breaking.
+- **CPU planes after a person in a plane fly like pilots.** On your tail they sit about 8 m back and match your speed. Nose to nose they break past and come round for your tail. They turn at 40% (clumsiest) to 80% (sharpest) of what their ride can do, so turning tighter than them is how you get behind them.
+
+Unchanged: the controls, the escapes, damage, your own flying, any fight with a helicopter in it (it gets the new view only), and CPUs fighting each other. Reduce motion keeps the view it always had.
+
+Ship gate, blind against main, "on your tail" and "on their tail": **won both scenes.**
+
+- "B wins both scenes. Its lower, closer camera makes the rival loom behind the player and the eagle dominate the hunt, with shots, hit flashes and a tilting horizon adding drama."
+- On main: "A's camera is too high and far: birds span about a tenth of the frame's width and merge into one dark blob by mid-scene, both times."
+- Still wrong with ours: "The chaser still partly hides its prey at the payoff ... Offset the camera sideways so both stay visible."
+
+Bar gate, blind against Ace Combat 7, "on their tail" against its F-16 chase and "shaking them off" against its hard roll: **lost.** The chase went to us, "narrowly ... where you see the rival ahead taking hits". The roll went to them.
+
+- "B's camera reacts too late to the roll. For the first five frames the horizon stays level and the background barely moves, while the player, about half its chase-scene size, tumbles on the spot. Bank and push in from the first frame, keeping the player at least a third of the frame high."
+
+Play gate, planes, main then ours. Knocked out: how many of 60 people were, in 20 seconds. Kills: how many knocked the rival out.
+
+| What the person does | Easy: knocked out | kills | Medium: knocked out | kills | Hard: knocked out | kills |
+|---|---|---|---|---|---|---|
+| Nothing | 100% → 100% | 0 | 100% → 100% | 0 | 100% → 100% | 0 |
+| Boost away | 55% → 37% | 0 | 68% → 63% | 0 | 82% → 73% | 0 |
+| Loop | 17% → 13% | 0 | 15% → 10% | 0 | 13% → 10% | 0 |
+| Barrel roll | 10% → 10% | 0 | 23% → 17% | 0 | 18% → 13% | 0 |
+| Every escape in turn | 15% → 10% | 0 | 25% → 15% | 0 | 15% → 13% | 0 |
+| Stay in, holding FIRE | 17% → 5% | 12% → 70% | 7% → 5% | 8% → 35% | 7% → 12% | 17% → 23% |
+| Stay in, and loop or roll when warned | 5% → 0% | 17% → 75% | 7% → 2% | 8% → 35% | 3% → 0% | 17% → 32% |
+
+| Staying in, main then ours | Easy | Medium | Hard |
+|---|---|---|---|
+| Seconds to your kill | 13.9 → 12.1 | 16.2 → 12.8 | 15.7 → 13.3 |
+| Seconds you spend on their tail | 1.1 → 7.4 | 1.5 → 6.2 | 2.4 → 4.5 |
+| Seconds tangled within 3 m | 4.8 → 0.4 | 7.3 → 0.8 | 5.8 → 0.6 |
+| Fights you reverse | 87% → 95% | 95% → 97% | 98% → 80% |
+
+- Doing nothing still gets you knocked out in 3 to 3.5 seconds at every level.
+- Helicopter fights come out the same as on main, to the last digit. A first try had CPU planes flying this way against helicopters too: the slower helicopter could no longer hit them (28% kills down to 2% on Medium), so it was dropped, and a test keeps it that way.
+- All-CPU matches play out identically (8 of 8, 10 a side).
+- 60 matches, 10 a side at Medium for 4 minutes, with a scripted person flying an Eagle: flags banked 4.4 → 4.6 (± 0.5), flags grabbed 18.9 → 18.6 (± 1.1), rival flyers the person knocks out 7.3 → 8.3 (± 0.9), and never more than three rivals after them at once on either.
+
+Next: the roll. The camera has to tip and push in from its first frame.

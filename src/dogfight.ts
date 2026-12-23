@@ -37,16 +37,16 @@ export const DOGFIGHT = {
   /** Staying on them, the share of its turn rate a flyer helps with, and the gap it settles at behind them (m). */
   preySteer: 0.45,
   preyGap: 7,
-  /** How far back a CPU flyer sits on a rival flyer's tail (m). */
+  /** A CPU plane after a person flies by these rules within this many meters of them (see tailPace, duelAim, pilotTurn). */
+  duelRange: 30,
+  /** How far back it sits on their tail (m). */
   sit: 8,
-  /** Not on their tail, it breaks past a rival closer than passRange, this wide of them (m), and comes round behind. */
+  /** Not on their tail, it breaks past them once closer than passRange, this wide of them (m), and comes round behind. */
   passRange: 9,
   pass: 4.5,
-  /** In a dogfight a CPU flyer turns at this share of what its ride can do: the clumsiest pilot, up to the sharpest. */
+  /** It turns at this share of what its ride can do: the clumsiest pilot, up to the sharpest. */
   turnMin: 0.4,
   turnMax: 0.8,
-  /** That goes for rivals within this many meters. */
-  duelRange: 30,
 } as const;
 
 export type ShakeHow = "stunt" | "outrun" | "gaveup";
@@ -104,9 +104,9 @@ function said(m: Match, p: Player, how: ShakeHow): void {
 }
 
 /**
- * How fast a CPU flyer goes after rival flyer `o`, as a share of its top speed. On their tail it sits back at `sit` and
- * matches their speed, so there's room to see the chase and to answer it; without this it flew on through whoever it
- * was after and hung there on top of them. Coming at them head on or crossing their path it doesn't ease off.
+ * How fast CPU plane `p` goes after `o`, as a share of its top speed. On their tail it sits back and matches their
+ * speed, so there's room to see the chase and to answer it; it used to fly on through whoever it was after and hang
+ * there on top of them. Coming at them head on or crossing their path it doesn't ease off.
  */
 export function tailPace(p: Player, o: Player): number {
   const dx = o.x - p.x;
@@ -119,9 +119,9 @@ export function tailPace(p: Player, o: Player): number {
 }
 
 /**
- * Where a CPU plane points in a dogfight, given the way its job would have it go (a unit vector). On its rival's tail it
- * goes after them, and with them ahead a way off it goes at them, trading shots; but up close it breaks past to one side,
- * then sweeps round for the spot behind them. (It used to fly straight at them, and the two hung there on top of each other.)
+ * Where CPU plane `p` points in a dogfight with `o`, given the way its job would have it go (a unit vector). On their
+ * tail it goes after them, and with them ahead a way off it goes at them, trading shots; but up close it breaks past to
+ * one side, then sweeps round for the spot behind them.
  */
 export function duelAim(p: Player, o: Player, dx: number, dz: number): [number, number] {
   const rx = o.x - p.x;
@@ -148,9 +148,9 @@ export function duelAim(p: Player, o: Player, dx: number, dz: number): [number, 
 }
 
 /**
- * Which way (rad) a CPU flyer in a dogfight points next when it wants to head `want`. It hauls round less hard than its
- * ride could, by how good a pilot it is, so a fight is fought in wide sweeping turns you can follow, and turning
- * tighter than them is how you get round onto their tail.
+ * Which way (rad) CPU plane `p` points next in a dogfight when it wants to head `want`. It hauls round less hard than its
+ * ride could, by how good a pilot it is, so a fight is fought in wide sweeping turns you can follow, and turning tighter
+ * than them is how you get round onto their tail.
  */
 export function pilotTurn(p: Player, want: number, tactics: number, dt: number): number {
   const share = DOGFIGHT.turnMin + (DOGFIGHT.turnMax - DOGFIGHT.turnMin) * Math.max(0, Math.min(1, tactics));
