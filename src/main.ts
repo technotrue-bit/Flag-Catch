@@ -35,7 +35,7 @@ import { CapsuleShadows, SHADOW_RUN, SHADOW_X, SHADOW_Z } from "./capsule";
 import type { Shade } from "./bake";
 import { mergeStatic } from "./merge";
 import { bentCull, cullTheBend, curveTheWorld, dip, overHorizon, pinDip } from "./globe";
-import { pickGoal } from "./wayfind";
+import { NEAR, pickGoal } from "./wayfind";
 import { installAtmosphere } from "./atmos";
 import { installShade, type ShadeUniform, shadeFor, shadeToon } from "./shade";
 import { Sharpness } from "./quality";
@@ -5549,9 +5549,12 @@ function updateWaypoint(): void {
   const goal = phase === "play" && !hud.paused && !match.over && me.out <= 0 ? pickGoal(match, me) : null;
   if (!goal) {
     hud.waypoint(null);
+    for (const f of flagViews) f.marker.layers.set(0);
     return;
   }
   const pin = goal.flag >= 0 ? flagViews[goal.flag]?.marker : undefined;
+  // The HUD's marker speaks for this flag, so its pin steps off the camera's layer (it still says where to stand).
+  flagViews.forEach((f, i) => f.marker.layers.set(i === goal.flag && goal.dist > NEAR ? 31 : 0));
   let lift = 0;
   if (pin?.visible) {
     pin.getWorldPosition(goalAt);
