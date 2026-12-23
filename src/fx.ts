@@ -419,6 +419,8 @@ function puffMaterial(): THREE.ShaderMaterial {
           // Far off they'd be specks: the shapes go bold and simple instead.
           * (1.0 - 0.85 * smoothstep(9.0, 22.0, vDepth));
         if (shape > limit) discard;
+        // Old blast smoke turns see-through, so it never hides a rider for long.
+        float thin = vKind > 0.5 && vKind < 1.5 && vColor.a < 1.1 ? smoothstep(0.2, 0.6, vK) : 0.0;
         float rim = limit - shape;
         // Every puff is a ball of smaller lumps (cauliflower billows): N is its bumpy face, crest how proud the lump stands.
         vec2 q = vUv * 0.85;
@@ -455,7 +457,8 @@ function puffMaterial(): THREE.ShaderMaterial {
             }
             #pragma unroll_loop_end
           #endif
-          col = vColor.rgb * irr * RECIPROCAL_PI;
+          // Blast smoke frames the fire dark, then pales as it clears.
+          col = mix(vColor.rgb, vec3(0.5, 0.48, 0.5), thin * 0.7) * irr * RECIPROCAL_PI;
           // Shade goes cool, as in the toon world around it; the lit side stays warm.
           float lum = dot(col, vec3(0.3, 0.55, 0.15));
           col = mix(col * vec3(0.86, 0.9, 1.12), col, smoothstep(0.1, 0.45, lum));
@@ -465,7 +468,7 @@ function puffMaterial(): THREE.ShaderMaterial {
           col *= 0.84 + 0.2 * crest;
         }
         // Soft at the edge: flame feathers out, smoke more so.
-        gl_FragColor = vec4(col, smoothstep(0.0, (vKind < 0.5 ? 0.2 : 0.32) * (vColor.a > 1.1 ? 1.5 : 1.0 - 0.7 * smoothstep(9.0, 22.0, vDepth)), rim) * (vColor.a > 1.1 ? 0.8 : 1.0));
+        gl_FragColor = vec4(col, smoothstep(0.0, (vKind < 0.5 ? 0.2 : 0.32) * (vColor.a > 1.1 ? 1.5 : 1.0 - 0.7 * smoothstep(9.0, 22.0, vDepth)), rim) * (vColor.a > 1.1 ? 0.8 : 1.0 - 0.75 * thin));
         #include <colorspace_fragment>
         #include <fog_fragment>
       }`,
@@ -717,7 +720,7 @@ class Blasts {
       const lift = r();
       this.puffs.add(
         [x + Math.cos(a) * out * 0.5 * s, y + (0.9 + lift * 1.2) * s, z + Math.sin(a) * out * 0.5 * s, t + 0.03 + r() * 0.1],
-        [Math.cos(a) * out * 2.4 * s + leanX * 0.6, (1.6 + lift * 3) * s, Math.sin(a) * out * 2.4 * s + leanZ * 0.6, 1.1 + r() * 0.9],
+        [Math.cos(a) * out * 2.4 * s + leanX * 0.6, (1.6 + lift * 3) * s, Math.sin(a) * out * 2.4 * s + leanZ * 0.6, 0.8 + r() * 0.6],
         [(0.9 + r() * 0.4) * s, (1.7 + r() * 1.2) * s, SMOKE, r()],
         [SMOKE_TINT[0], SMOKE_TINT[1], SMOKE_TINT[2], 1],
       );
