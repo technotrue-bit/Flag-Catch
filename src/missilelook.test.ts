@@ -15,6 +15,8 @@ describe("missiles: whose they look like", () => {
     expect(missileSide(1, 5, 0, 3)).toBe("theirs");
     expect(MISSILE_COLORS.ours.body).toBe(TEAMS[0].color);
     expect(MISSILE_COLORS.theirs.body).toBe(TEAMS[1].color);
+    // The one after you leaves smoke of its own color, not the enemy team's.
+    expect(new Set([MISSILE_COLORS.ours.trail, MISSILE_COLORS.theirs.trail, MISSILE_COLORS.me.trail]).size).toBe(3);
   });
 
   it("marks an enemy missile chasing you apart from the rest", () => {
