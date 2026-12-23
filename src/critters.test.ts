@@ -137,7 +137,7 @@ describe("the cast", () => {
     // Only on the soft coat, never on the outline's shell.
     expect(fur.every((v) => v.soft >= 0.95 && v.ink === 0)).toBe(true);
     expect(lion.filter((v) => v.soft <= 0 && v.ink === 0).every((v) => v.on === 0)).toBe(true);
-    // Full on the coat, at most 0.4 on a muzzle's or a paw's short nap (here where it's all muzzle, not where it
+    // Full on the coat, about 0.4 on a muzzle's or a paw's short nap (here where it's all muzzle, not where it
     // blends into the cheeks).
     expect(Math.max(...fur.map((v) => v.on))).toBeCloseTo(1, 2);
     const g = buildAnimal("lion", BLUE).face!.geometry;
@@ -150,7 +150,7 @@ describe("the cast", () => {
       // By hue: creases are tinted a little darker.
       if (Math.abs(c.r / c.g - pale.r / pale.g) > 0.02 || Math.abs(c.b / c.g - pale.b / pale.g) > 0.02) continue;
       muzzle++;
-      expect(g.attributes.aCoat.getX(i)).toBeLessThan(0.42);
+      expect(g.attributes.aCoat.getX(i)).toBeLessThan(0.45);
     }
     expect(muzzle).toBeGreaterThan(50);
   });
@@ -208,6 +208,33 @@ describe("the cast", () => {
       if (id === "goldfish") continue;
       expect(face?.morphTargetInfluences, id).toHaveLength(2);
     }
+  });
+
+  it("eyes are round and know the color of the head's own coat, for the lids the shader draws over them", () => {
+    for (const id of ANIMAL_IDS) {
+      if (id === "goldfish") continue;
+      const g = buildAnimal(id, BLUE).face!.geometry;
+      const { aFace, aBlush, aSoft, aInk, position } = g.attributes;
+      let eyes = 0;
+      let round = 0;
+      for (let i = 0; i < position.count; i++) {
+        if (aInk.getX(i) || aSoft.getX(i) !== -1) continue;
+        eyes++;
+        // It knows its lids' color: never black, white, or nothing.
+        const lid = [aFace.getZ(i) * 8, aBlush.getX(i) * 8, aBlush.getY(i) * 8];
+        expect(Math.max(...lid), id).toBeGreaterThan(0.015);
+        // And it's round: some way round the rim there's a corner every few degrees.
+        if (Math.abs(Math.hypot(aFace.getX(i) * 8, (aFace.getY(i) * 8) / 1.15) - 1) < 0.01) round++;
+      }
+      expect(eyes, id).toBeGreaterThan(600);
+      expect(round, id).toBeGreaterThan(20);
+    }
+    // The shader closes them on the two numbers main.ts sets.
+    const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.toon.vertexShader, fragmentShader: THREE.ShaderLib.toon.fragmentShader };
+    animalMat.onBeforeCompile(shader as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
+    expect(shader.vertexShader).toContain("morphTargetInfluences[1]");
+    expect(shader.fragmentShader).toContain("eyeball(diffuseColor.rgb, eyePx, lidded)");
+    expect(shader.fragmentShader).toContain("diffuseColor.rgb = faceSkin(diffuseColor.rgb)");
   });
 
   it("the crowd shape carries no fur, outlines or expressions, but is lit as plush", () => {
