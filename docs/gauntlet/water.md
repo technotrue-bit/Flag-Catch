@@ -309,3 +309,43 @@ Frames are kept out of git; each round says what they showed.
 - **Remaining gaps named:** the breaking wave is "a hazy, half-transparent foam smear lying flat on the surface with no
   raised crest or curl"; on the phone it "reads as a flat beige cut-out… no volume". The wash on the sand ends "in a
   thin, broken dashed line".
+
+## Round 14: the breaking wave stands up
+
+- **Gaps (round 13's ship judge):** the breaking wave was "a hazy, half-transparent foam smear lying flat on the surface
+  with no raised crest or curl"; on the phone it "reads as a flat beige cut-out… no volume".
+- **Change (`src/breakers.ts`, High and Normal):** the waves on the beaches are real shapes.
+  - A ribbon follows every beach, a row of cross-sections of one wave side by side. As it rolls in it turns from a smooth
+    swell to a lip thrown forward over a dark hollow, then to a tumbling heap of whitewater that runs up to the sand.
+    It keeps round 13's swash beat, so the shape, the foam drawn on the sea under it and the water washing up the sand
+    are one wave.
+  - Each wave has its own peaks, which stand taller and break sooner than the shoulders between them, so it peels along
+    the beach instead of falling all at once. It is a little over a meter tall at its peaks, a fifth more in storms.
+  - It has the sea's own colour for its depth, its ripples, mirrored sky and glints (High), and thins to a turquoise the
+    sun comes through at the lip. Its foam is a new image of heaped-up bubbles, and spray blows off the crest.
+  - Shores that drop away steeply, ponds, pools and narrow channels stay calm. Far waves sink into the sea before the
+    horizon.
+  - The sea itself stays level. Animals in the water are drawn riding up and over the wave (drawing only: the match
+    knows nothing of it), so nobody disappears inside one.
+  - The sea's painted foam now starts where the wave falls, and spreads as lace over the shallows ahead of it.
+- **Found on the way:** foam tinted with the sun's light came out sand-coloured by day; it takes the hour's colour from sun
+  and sky together, which is white at noon, blue at night and rosy at sunset. Froth scrolling at two speeds on the
+  wave's front and back smeared into lines between them; they are now two readings, faded into each other. Holes cut in
+  the lip to roughen its edge showed the sea behind as blue notches; its edge now breaks up in the foam alone. A test
+  showed gently shelving beaches got waves a third too small.
+- **Ship gate (vs main, 1 judge, both frames Normal at phone size: lagoon shore from above, and from the beach):** won
+  both. The judge: "an actual breaking wave, a lit turquoise body with a bright white crest that gives the shore depth
+  and a focal point", against "a wide milky foam pattern lying flat on the water"; "stands up with real height and light
+  glowing through its cyan face", against "a flat lagoon with smeared, greyish foam and no wave at all".
+- **Fixed after the gate, checked by eye and not judged again:** the flaws the judge named in the winning frames. The
+  foam was cut off cleanly along the lip, a straight edge ran over the fallen crest, and the far shore's wave drew a
+  dashed line on the horizon. The face was one even cyan with "only a crease where a dark hollow should be", and no foam
+  spread into the shallows ahead.
+- **Checked by eye:** Lagoon, Reef, Home, Harbor, Frost and Timberlands, Storm in rain, one sunset and one night, a
+  swimmer as two waves pass, and Dunes, which has no sea to break.
+- **Cost:** one more draw. On Normal at phone size a frame takes 4% longer to draw in the software renderer from the usual
+  shoreline camera, and 10% longer with the wave filling the view (measured before the fixes above, which add no image
+  reads). Only the ratio means anything, and it isn't timed on a real phone. Building an island's waves takes about
+  40 ms on this machine, once.
+- **Remaining gaps named:** foam on the fallen wave is "flat white cut-outs", and next to Sea of Thieves the wave still
+  "looks laid on top of the water".

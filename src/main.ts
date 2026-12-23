@@ -27,7 +27,7 @@ import { leaveGame } from "./leave";
 import { reportReady } from "./ready";
 import { createControls, flyStick, heliStick, keyBinds, padBinds, reverseStick, scopeStick } from "./input";
 import { type Action, keyLabel, padLabel } from "./binds";
-import { ActionBuffer, SpeculativeDedup, latencyProfile } from "./latency";
+import { frameGap, ActionBuffer, SpeculativeDedup, latencyProfile } from "./latency";
 import { GrenadeTrigger, type GrenadeShot } from "./grenadetrigger";
 import { type AnimalRig, buildAnimal, FACE_BLINK, FACE_HAPPY, keepAnimalLook, prepareAnimal, setCoat, setInkScale, TIRE_COLOR, TREAD_GAP } from "./critters";
 import { Exhaust } from "./exhaust";
@@ -2354,7 +2354,7 @@ function handleEvents(silent = false): void {
       case "grab": {
         if (near > 0.01) sfx.grab(pan, near);
         const thief = match.players[e.player];
-        if (thief) fx.pickup(e.x, e.y, e.z, TEAMS[visTeam(thief.team === 0 ? 1 : 0)].color, true);
+        if (thief) fx.flagGrab(e.x, e.y, e.z, TEAMS[visTeam(thief.team === 0 ? 1 : 0)].color);
         talk(e.player, "happy");
         if (mine) {
           hud.call("GOT ONE! RUN HOME!", FLAG_FREE);
@@ -2544,7 +2544,7 @@ function handleEvents(silent = false): void {
           hud.call(`GOT ${ITEMS[e.item].name}!`, "#ff6b9a");
           cue("powerUp");
         }
-        if (near > 0.01 || mine) fx.pickup(e.x, match.players[e.player]?.y ?? surfaceHeight(e.x, e.z), e.z, "#ff6b9a", false);
+        if (near > 0.01 || mine) fx.pickup(e.x, match.players[e.player]?.y ?? surfaceHeight(e.x, e.z), e.z, "#ff6b9a");
         break;
       case "use":
         if (near > 0.01) sfx.use(pan, near);
@@ -4706,9 +4706,9 @@ function drawFrame(now: number): void {
   loading.drew();
   const work0 = performance.now();
   clock?.begin();
-  const gap = now - last;
+  const gap = frameGap(last, now);
   const dt = Math.min(0.1, gap / 1000);
-  last = now;
+  last = Math.max(last, now);
   // On TrueAIGaming.com the game's frame can take its new size after the
   // phone's turn events have fired, so check the size every frame too.
   if (window.innerWidth !== laidW || window.innerHeight !== laidH) resize();

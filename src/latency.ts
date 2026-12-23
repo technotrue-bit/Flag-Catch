@@ -195,3 +195,12 @@ export class SpeculativeDedup {
     this.entries.length = 0;
   }
 }
+
+/**
+ * Milliseconds from the last drawn frame to this one, never below 0. A frame's timestamp is when the browser began it,
+ * which on a slow start can be before the clock was read as the game loaded. A step back in time threw the camera far
+ * off and held the match still for as long.
+ */
+export function frameGap(last: number, now: number): number {
+  return Math.max(0, now - last);
+}
