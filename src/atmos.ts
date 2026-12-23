@@ -18,12 +18,14 @@ import { BEND } from "./globe";
 import { WATER_Y } from "./terrain";
 
 /**
- * Where the sun (or the moon, at night) shines from: about 33 degrees up, so
+ * Where the sun (or the moon, at night) shines from: about 32 degrees up, so
  * trees, walls and animals cast long shadows (a tree's runs about 1.6 times
  * its height) and slopes take on light and shade, rather than a noon sun
- * straight overhead that leaves only small pools under everything.
+ * straight overhead that leaves only small pools under everything. It stands
+ * to the side of the line between the two bases, so both teams see everything
+ * modeled by the same side light and neither attacks into the sun.
  */
-export const SUN_DIR = new THREE.Vector3(-40, 32, 30).normalize();
+export const SUN_DIR = new THREE.Vector3(-48, 30, 5).normalize();
 
 /**
  * High's split tone for the hour (see look.ts): how far the light parts of
@@ -33,8 +35,8 @@ export const GRADE = { warm: 0.012, cool: 0 };
 
 /** x: mist strength, y: how high the mist reaches (meters), z: warmth toward the sun, w: time (seconds). */
 export const ATMO = { x: 0, y: 1.8, z: 0.08, w: 0 };
-/** x: how far color drains out with distance (aerial perspective that keeps light and shade), y, z, w: unused. */
-export const ATMO3 = { x: 0, y: 0, z: 0, w: 0 };
+/** x: how far things turn the air's own hue with distance, y, z and w: that hue (see airHue). */
+export const ATMO3 = { x: 0, y: 1, z: 1, w: 1 };
 /** An explosion's light on everything around it: where it is, and how strong now (0: none). Set by fx.ts. */
 export const BLAST = { x: 0, y: 0, z: 0, w: 0 };
 /** How far an explosion's light reaches, in meters. */
@@ -51,17 +53,17 @@ export interface Atmosphere {
   haze?: number;
   /** High's split tone: gold in the light parts and blue in the shade (see GRADE). */
   grade?: { warm: number; cool: number };
-  /** How much color drains out of the distance (0 for none), keeping its light and shade: things read farther off. */
+  /** How far things turn toward the air's own hue with distance (0 for none), keeping their light and shade. */
   drain?: number;
 }
 
 /** The air for a match: the time of day, how rainy, and whether it's a lava world or Low graphics. */
 export function atmosphereFor(time: Daytime, rain: number, storm: boolean, lava: boolean, low: boolean): Atmosphere {
   const base: Record<Daytime, Atmosphere> = {
-    morning: { mist: 0.4, mistTop: 2.6, warm: 0.18, cloudShadow: 0.18, haze: 0.4, grade: { warm: 0.04, cool: 0.05 }, drain: 0.3 },
-    day: { mist: 0.2, mistTop: 2.2, warm: 0.1, cloudShadow: 0.42, haze: 0.36, grade: { warm: 0.08, cool: 0.1 }, drain: 0.5 },
-    sunset: { mist: 0.24, mistTop: 1.8, warm: 0.28, cloudShadow: 0.12, haze: 0.36, grade: { warm: 0.06, cool: 0.04 } },
-    night: { mist: 0.26, mistTop: 2, warm: 0, cloudShadow: 0, grade: { warm: 0, cool: 0.03 } },
+    morning: { mist: 0.4, mistTop: 2.6, warm: 0.18, cloudShadow: 0.18, haze: 0.4, grade: { warm: 0.04, cool: 0.05 }, drain: 0.5 },
+    day: { mist: 0.2, mistTop: 2.2, warm: 0.1, cloudShadow: 0.42, haze: 0.45, grade: { warm: 0.08, cool: 0.1 }, drain: 0.66 },
+    sunset: { mist: 0.24, mistTop: 1.8, warm: 0.28, cloudShadow: 0.12, haze: 0.36, grade: { warm: 0.06, cool: 0.04 }, drain: 0.35 },
+    night: { mist: 0.26, mistTop: 2, warm: 0, cloudShadow: 0, grade: { warm: 0, cool: 0.03 }, drain: 0.4 },
   };
   const a = { ...base[time] };
   const wet = Math.max(rain, storm ? 0.7 : 0);
@@ -82,13 +84,31 @@ export function atmosphereFor(time: Daytime, rain: number, storm: boolean, lava:
   return a;
 }
 
+/**
+ * The air's own hue at even brightness (linear), from a color between the
+ * world's fog and its sky, made fuller: blue under a blue sky, mauve at
+ * sunset, sand in the desert. Held back where that would be garish (a lava
+ * world's air is nearly red).
+ */
+export function airHue(air: string): THREE.Color {
+  const c = new THREE.Color(air);
+  c.setRGB(c.r * c.r, c.g * c.g, c.b * c.b);
+  c.multiplyScalar(1 / Math.max(1e-4, c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722));
+  const full = Math.min(1, 0.6 / Math.max(1e-4, Math.max(c.r, c.g, c.b) - 1));
+  return new THREE.Color(1, 1, 1).lerp(c, full);
+}
+
 /** Set the air for the island being built. */
-export function setAtmosphere(a: Atmosphere, windX = 1.2, windZ = 0.3): void {
+export function setAtmosphere(a: Atmosphere, windX = 1.2, windZ = 0.3, air = "#ffffff"): void {
   ATMO.x = a.mist;
   ATMO.y = a.mistTop;
   ATMO.z = a.warm;
   ATMO2.x = a.haze ?? 0;
   ATMO3.x = a.drain ?? 0;
+  const hue = airHue(air);
+  ATMO3.y = hue.r;
+  ATMO3.z = hue.g;
+  ATMO3.w = hue.b;
   GRADE.warm = a.grade?.warm ?? 0.012;
   GRADE.cool = a.grade?.cool ?? 0;
   ATMO2.y = a.cloudShadow;
@@ -169,12 +189,24 @@ export function installAtmosphere(): void {
 	#endif
 	// Mist low over the water and the low ground, from a few meters out.
 	float fogMist = fogAtmo.x * exp( - max( vFogWorld.y - ${WATER_Y.toFixed(2)}, 0.0 ) / max( fogAtmo.y, 0.1 ) ) * smoothstep( 4.0, fogEnd * 0.55, vFogDepth );
-	// Color drains out with distance, light and shade kept, so the treeline and the hills beyond read as layers.
-	float fogDrain = fogAtmo3.x * ( 1.0 - exp( - max( vFogDepth - 15.0, 0.0 ) / 70.0 ) );
-	gl_FragColor.rgb = mix( gl_FragColor.rgb, vec3( dot( gl_FragColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) ) ), fogDrain );
-	// Haze: past a few meters the land melts into the air's color, more the farther it is.
-	float fogHaze = fogAtmo2.x * ( 1.0 - exp( - max( vFogDepth - 6.0, 0.0 ) / 85.0 ) );
-	fogFactor = 1.0 - ( 1.0 - fogFactor ) * ( 1.0 - fogMist ) * ( 1.0 - fogHaze );
+	// Things turn the air's own hue (see airHue) with distance, light and shade kept, so the meadow, the treeline and the
+	// hills beyond step back one behind the other: green, then blue green, then blue. It starts close, since this
+	// little globe curves away within some 40 m, and farther out the higher you are, so from the air the island under
+	// you keeps its color.
+	float fogUp = max( cameraPosition.y - ${(WATER_Y + 10).toFixed(2)}, 0.0 );
+	float fogDrain = fogAtmo3.x * ( 1.0 - exp( - max( vFogDepth - 10.0 - 1.3 * fogUp, 0.0 ) / ( 28.0 + fogUp ) ) );
+	// Haze: the air itself shows in front of the land, a clear blue before it is a pale one.
+	float fogHaze = fogAtmo2.x * ( 1.0 - exp( - max( vFogDepth - 12.0 - 1.3 * fogUp, 0.0 ) / ( 50.0 + fogUp ) ) );
+	// Warm things (a dirt path, sand, trunks) keep their warmth longer: gold against blue green is what the eye follows.
+	fogDrain *= 1.0 - 0.6 * smoothstep( 0.0, 0.25, ( gl_FragColor.r - gl_FragColor.g ) / max( gl_FragColor.r, 0.001 ) );
+	#ifdef FC_ACTOR
+		// Animals and their rides stand out against it, so a rival across the meadow is easy to see.
+		fogDrain *= 0.25;
+		fogHaze *= 0.4;
+	#endif
+	gl_FragColor.rgb = mix( gl_FragColor.rgb, dot( gl_FragColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) ) * fogAtmo3.yzw, fogDrain );
+	gl_FragColor.rgb = mix( gl_FragColor.rgb, dot( fogColor, vec3( 0.2126, 0.7152, 0.0722 ) ) * 0.8 * fogAtmo3.yzw, fogHaze );
+	fogFactor = 1.0 - ( 1.0 - fogFactor ) * ( 1.0 - fogMist );
 	// Aerial perspective: warmer toward the sun, a touch cooler away from it.
 	vec3 fogDir = normalize( vFogWorld - cameraPosition );
 	float fogSun = pow( max( dot( fogDir, ${S} ), 0.0 ), 3.0 );

@@ -164,12 +164,14 @@ export function chaseTurn(lag: number): number {
   return t * t * (3 - 2 * t);
 }
 export const CHASE_TURN = { back: 2.2, up: 1.9 };
+/** Metres the camera slides toward the inside of a hard turn, so you swing out wide in the view. */
+export const CHASE_SWING = 2.2;
 /** Degrees the view widens flat out: a rush at the edges, while the camera coming in closer keeps you as big. */
 export const CHASE_FOV = 12;
-/** Streaks of air past the camera, 0 to 1: from three quarters of `top` speed up, and all out on Turbo. */
+/** Streaks of air past the camera, 0 to 1: from three quarters of `top` speed up, and stronger on Turbo (kept faint: close to the lens they are wide). */
 export function groundRush(speed: number, top: number, turbo: boolean): number {
   const t = Math.min(1, Math.max(0, (speed / Math.max(1, top) - 0.7) / 0.3));
-  return t * (turbo ? 0.9 : 0.18);
+  return t * (turbo ? 0.4 : 0.18);
 }
 
 /** The furthest a ride rocks back on its wheels as it pulls away, or dips its nose braking (radians). */
