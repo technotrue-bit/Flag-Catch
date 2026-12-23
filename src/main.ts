@@ -2062,15 +2062,12 @@ function handleEvents(silent = false): void {
           const fxDir = Math.sin(shooter.heading);
           const fzDir = Math.cos(shooter.heading);
           for (const side of [-1, 1]) {
-            fx.burst(
+            fx.muzzle(
               shooter.x + fxDir * 1.2 + fzDir * side * tune.dualMgOffset,
               shooter.y + 0.58,
               shooter.z + fzDir * 1.2 - fxDir * side * tune.dualMgOffset,
-              ["#fff27a", "#ffb347", "#ffffff"],
-              2,
-              4,
-              2,
-              0.1,
+              shooter.heading,
+              0.35,
             );
           }
         }
@@ -2308,7 +2305,7 @@ function handleEvents(silent = false): void {
       case "grab": {
         if (near > 0.01) sfx.grab(pan, near);
         const thief = match.players[e.player];
-        if (thief) fx.burst(e.x, e.y + 2, e.z, [TEAMS[visTeam(thief.team === 0 ? 1 : 0)].color, "#ffffff"], 10, 4, 10, 0.2);
+        if (thief) fx.pickup(e.x, e.y, e.z, TEAMS[visTeam(thief.team === 0 ? 1 : 0)].color, true);
         talk(e.player, "happy");
         if (mine) {
           hud.call("GOT ONE! RUN HOME!", FLAG_FREE);
@@ -2490,7 +2487,7 @@ function handleEvents(silent = false): void {
           hud.call(`GOT ${ITEMS[e.item].name}!`, "#ff6b9a");
           cue("powerUp");
         }
-        fx.burst(e.x, 2, e.z, ["#ff6b9a", "#ffd166", "#ffffff"], mine ? 24 : 10, 5, 10, 0.2);
+        if (near > 0.01 || mine) fx.pickup(e.x, match.players[e.player]?.y ?? surfaceHeight(e.x, e.z), e.z, "#ff6b9a", false);
         break;
       case "use":
         if (near > 0.01) sfx.use(pan, near);

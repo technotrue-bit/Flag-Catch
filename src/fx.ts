@@ -104,6 +104,11 @@ export class Fx {
     this.blasts.hit(x, y, z, dx, dz, css, big, this.amount);
   }
 
+  /** Something picked up at (x, y, z), in the color `css`; `big` for a flag. */
+  pickup(x: number, y: number, z: number, css: string, big: boolean): void {
+    this.blasts.pickup(x, y, z, css, big, this.amount);
+  }
+
   /** Smoke behind a missile (see Blasts.trail). Call once a frame, with what it returned last time as `owed`. */
   trail(x: number, y: number, z: number, vx: number, vy: number, vz: number, dt: number, css: string, size: number, owed: number): number {
     return this.blasts.trail(x, y, z, vx, vy, vz, dt, css, size, this.amount, owed);
@@ -195,7 +200,7 @@ const PUFF_CAP = 192;
 const TRAIL_CAP = 256;
 /** Meters of a missile's flight per puff of its smoke. */
 const TRAIL_STEP = 0.55;
-const GLOW_CAP = 160;
+const GLOW_CAP = 384;
 /** Seconds a blast lights up what is around it. */
 const LIGHT_LIFE = 0.65;
 const MARK_CAP = 24;
@@ -207,6 +212,7 @@ const DUST = 2;
 const FLASH = 0;
 const HALO = 1;
 const SPARK = 2;
+const TWINKLE = 3;
 const RING = 0;
 const SCORCH = 1;
 const LIT = 2;
@@ -487,7 +493,14 @@ function glowMaterial(): THREE.ShaderMaterial {
         float kind = aShape.z;
         vec4 mvPosition;
         vec2 corner = position.xy;
-        if (kind > 1.5) {
+        if (kind > 2.5) {
+          // A twinkle: tossed up, slows and hangs, popping in and shrinking away.
+          mvPosition = toView(aStart.xyz + aVel.xyz * (1.0 - exp(-4.0 * age)) / 4.0);
+          float size = mix(aShape.x, aShape.y, smoothstep(0.0, 0.2, k)) * (1.0 - smoothstep(0.55, 1.0, k));
+          // From far off it's drawn bigger, so it still reads on a phone.
+          size *= 1.0 + 0.6 * smoothstep(9.0, 26.0, -mvPosition.z);
+          mvPosition.xy += corner * size;
+        } else if (kind > 1.5) {
           // A spark: thrown, slowed and falling, drawn as a streak along its flight on screen.
           float drag = 1.6;
           float e = exp(-drag * age);
@@ -529,6 +542,14 @@ function glowMaterial(): THREE.ShaderMaterial {
       varying float vKind;
       varying float vFade;
       void main() {
+        if (vKind > 2.5) {
+          // A solid four-point star, white at heart. It covers what's behind it, as light added to a bright field only turns white.
+          float star = sqrt(abs(vUv.x)) + sqrt(abs(vUv.y));
+          float cover = (1.0 - smoothstep(0.9, 1.0, star)) * vFade;
+          vec3 c = mix(vec3(1.0), vColor.rgb, smoothstep(0.45, 0.65, star));
+          gl_FragColor = linearToOutputTexel(vec4(c, 1.0)) * cover;
+          return;
+        }
         float d = length(vUv);
         float v;
         if (vKind < 0.5) {
@@ -551,11 +572,12 @@ function glowMaterial(): THREE.ShaderMaterial {
         vec3 col = mix(vColor.rgb, vColor.rgb * vec3(1.0, 0.55, 0.3), vK * vColor.a);
         // Not turned to screen colors, on purpose: Low and Normal add this straight onto the finished picture, where
         // that step would lift the faint edges into a solid white slab. High adds it to linear light either way.
-        gl_FragColor = vec4(col * v * vFade, 1.0);
+        // Alpha 0 with this blending: only adds, covers nothing.
+        gl_FragColor = vec4(col * v * vFade, 0.0);
       }`,
     transparent: true,
     depthWrite: false,
-    blending: THREE.AdditiveBlending,
+    premultipliedAlpha: true,
     fog: true,
   });
 }
@@ -768,7 +790,8 @@ class Blasts {
     // A white-hot star at the barrel, gone in a blink, never the same twice.
     this.glow.add([x + fx * 0.3 * size, y, z + fz * 0.3 * size, t], [0, 0, 0, 0.075], [0.8 * size, (1.5 + r() * 0.4) * size, FLASH, r()], [1.9, 0.75, 0.12, 0.4]);
     // A tongue of flame out ahead of it, longest in the middle.
-    for (let i = -1; i <= 1; i++) {
+    const tongues = size > 0.6 ? 1 : 0;
+    for (let i = -tongues; i <= tongues; i++) {
       const a = heading + i * 0.3 + (r() - 0.5) * 0.12;
       const sp = (i === 0 ? 7 : 4.5) * size;
       this.glow.add([x, y, z, t], [Math.sin(a) * sp, 0, Math.cos(a) * sp, 0.09], [(i === 0 ? 1.7 : 1.1) * size, 0.75 * size, SPARK, r()], [2.2, 0.85, 0.12, 0.4]);
@@ -787,6 +810,28 @@ class Blasts {
         this.trails.add([x + fx * 0.4, y, z + fz * 0.4, t + 0.03], [fx * sp + r() - 0.5, 0.5 + r(), fz * sp + r() - 0.5, 0.35 + r() * 0.3], [0.3 * size, (0.8 + r() * 0.4) * size, SMOKE, r()], [0.75, 0.73, 0.7, 1.2]);
       }
     }
+  }
+
+  /** Unlike a shot or a hit, it doesn't burst: a ring spreads on the ground and solid stars float up and hang. */
+  pickup(x: number, y: number, z: number, css: string, big: boolean, amount: number): void {
+    const t = this.time;
+    const r = Math.random;
+    const s = big ? 1.3 : 1;
+    const [cr, cg, cb] = lin(css);
+    this.glow.add([x, y + 0.9, z, t], [0, 0, 0, 0.45], [1.5 * s, 3 * s, HALO, r()], [cr * 0.9 + 0.1, cg * 0.9 + 0.1, cb * 0.9 + 0.1, 0]);
+    const n = Math.max(4, Math.round((big ? 12 : 10) * amount));
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + r() * 0.4;
+      const out = 1.1 + r() * 1.1;
+      this.glow.add(
+        [x + Math.cos(a) * 0.7 * s, y + 0.3 + r() * 0.5, z + Math.sin(a) * 0.7 * s, t + r() * 0.15],
+        [Math.cos(a) * out, (5 + r() * 5) * s, Math.sin(a) * out, 0.55 + r() * 0.3],
+        [0.2 * s, (0.6 + r() * 0.35) * s, TWINKLE, r()],
+        i % 2 ? [1, 0.64, 0.1, 0] : [cr, cg, cb, 0],
+      );
+    }
+    const ground = surfaceHeight(x, z);
+    if (Math.abs(y - ground) < 1.5) this.marks.add([x, ground, z, t], [0, 1, 0, 0.6], [0.6, 2.8 * s, RING, r()], [cr, cg, cb, 1]);
   }
 
   hit(x: number, y: number, z: number, dx: number, dz: number, css: string, big: boolean, amount: number): void {
