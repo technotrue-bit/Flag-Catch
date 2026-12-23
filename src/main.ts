@@ -123,7 +123,7 @@ import { type ButtonNames, COACH_KEY, type Coach, type CoachView, loadCoach, sav
 import { pickDaytime } from "./daytime";
 import { acornSpot, reaches, type Spot } from "./secret";
 import { STAR, wornLook } from "./mastery";
-import { buildHat, danceAt, spinHat, TRAILS } from "./cosmetics";
+import { buildHat, danceAt, seatHat, spinHat, TRAILS } from "./cosmetics";
 import { openBook } from "./book";
 import { openDailyChallenges } from "./challenges-ui";
 import { openPhoto, type PhotoMode } from "./photo";
@@ -1086,11 +1086,7 @@ function makeView(animal: string, team: number, me: boolean): PlayerView {
     // Your hat, from the wardrobe (see mastery.ts), on top of your head.
     const hat = buildHat(myLook().hat);
     if (hat) {
-      rig.root.updateMatrixWorld(true);
-      const top = new THREE.Box3().setFromObject(rig.head).max.y;
-      rig.head.updateMatrixWorld(true);
-      hat.position.y += rig.head.worldToLocal(new THREE.Vector3(0, top, 0)).y - 0.06;
-      rig.head.add(hat);
+      seatHat(hat, rig.head);
       view.hat = hat;
       view.mats.push(...ownShade(hat, shade));
     }
