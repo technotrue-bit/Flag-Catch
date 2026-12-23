@@ -9,7 +9,8 @@
  *   who it is and how close. They sit low in the middle, in the gap between the stick and the buttons. Shake them off
  *   and you see them sail past.
  *
- * In both the horizon tips over as you turn. Your steering in the air doesn't go by the camera (see flyStick), so it's
+ * In both the horizon tips over as you turn. A barrel roll punches it in close behind you and throws the horizon hard
+ * over with you, then draws back out to show you who flew wide. Your steering in the air doesn't go by the camera (see flyStick), so it's
  * exactly as it was. With Reduce motion it isn't used: the view stays where it always is. Kept free of three.js, so the
  * tests can drive it.
  */
@@ -48,8 +49,18 @@ export const DOGCAM = {
   tip: 0.085,
   tipMax: 0.3,
   tipHeli: 0.035,
-  /** It leans this much further through a barrel roll (rad). */
-  tipRoll: 0.3,
+  /** A barrel roll: it punches in to this far behind you and over you, and looks out this high ahead of you (m). */
+  rollBack: 4,
+  rollUp: 1.7,
+  rollLook: 1.4,
+  /** It's there almost at once, and takes its time drawing back out. */
+  rollIn: 18,
+  rollOut: 3.5,
+  /** The horizon goes this far over with you (rad), and from this far through the roll (0 to 1) it levels off again. */
+  rollTip: 0.8,
+  rollLevel: 0.5,
+  /** You slide up to this far across the picture before it catches up with you (m), on top of its usual lag. */
+  rollSlide: 0.3,
   /** It comes in this quickly, and waits this long after the fight before it goes back out this slowly. */
   inRate: 3.2,
   outRate: 1.3,
@@ -81,6 +92,8 @@ export class DogCam {
   /** How far the view is swung round from your heading (rad), and how far the horizon is tipped. */
   yaw = 0;
   roll = 0;
+  /** How far it has punched in for a barrel roll, 0 to 1. */
+  punch = 0;
   /** How tight behind you it is: 1 hunting, 0 when it's anywhere further out. */
   get tight(): number {
     return this.k * this.hunt;
@@ -101,13 +114,15 @@ export class DogCam {
   private rise = 0;
   private slid = 0;
   private extra = 0;
+  /** In a roll: how far to your left it trails you as you flick aside (m). */
+  private trail = 0;
   private heli = false;
   private wait = 0;
   private turn = 0;
   private lastH = Number.NaN;
 
   reset(): void {
-    this.k = this.near = this.loop = this.yaw = this.roll = this.lift = this.crowd = this.rise = this.slid = this.extra = this.wait = this.turn = 0;
+    this.k = this.near = this.loop = this.yaw = this.roll = this.punch = this.trail = this.lift = this.crowd = this.rise = this.slid = this.extra = this.wait = this.turn = 0;
     this.tail = DOGCAM.wait;
     this.lastH = Number.NaN;
   }
@@ -163,8 +178,15 @@ export class DogCam {
     this.lift += (lift - this.lift) * ease(5);
     this.crowd += (crowd - this.crowd) * ease(3);
     let tip = clamp(this.turn * (this.heli ? DOGCAM.tipHeli : DOGCAM.tip), -DOGCAM.tipMax, DOGCAM.tipMax);
-    if (me.rollT > 0) tip -= me.rollDir * Math.sin(Math.PI * (1 - me.rollT / tune.rollTime)) * DOGCAM.tipRoll;
-    this.roll += ((up ? tip : 0) - this.roll) * ease(9);
+    const rolling = up && me.rollT > 0;
+    this.trail = 0;
+    if (rolling) {
+      const u = 1 - me.rollT / tune.rollTime;
+      tip -= me.rollDir * DOGCAM.rollTip * (1 - smooth(DOGCAM.rollLevel, 1, u));
+      this.trail = me.rollDir * DOGCAM.rollSlide * Math.sin(Math.PI * u);
+    }
+    this.punch += ((rolling ? 1 : 0) - this.punch) * ease(rolling ? DOGCAM.rollIn : DOGCAM.rollOut);
+    this.roll += ((up ? tip : 0) - this.roll) * ease(rolling ? 16 : 9);
   }
 
   /** Works out `eye` and `at` for you at x, y, z with the view facing `yaw`, `zoom` times as far out as usual. */
@@ -172,14 +194,15 @@ export class DogCam {
     const fx = Math.sin(yaw);
     const fz = Math.cos(yaw);
     const h = this.hunt;
-    const back = (mix(this.tail, DOGCAM.back + DOGCAM.crowd * this.crowd, h) + (this.heli ? DOGCAM.heliBack : 0)) * zoom;
-    const up = (mix(DOGCAM.over + this.rise, DOGCAM.up - this.lift * 0.35, h) + this.extra + (this.heli ? DOGCAM.heliUp : 0)) * zoom;
-    const side = this.slid * (1 - h) * zoom;
+    const p = this.punch;
+    const back = (mix(mix(this.tail, DOGCAM.back + DOGCAM.crowd * this.crowd, h), DOGCAM.rollBack, p) + (this.heli ? DOGCAM.heliBack : 0)) * zoom;
+    const up = (mix(mix(DOGCAM.over + this.rise, DOGCAM.up - this.lift * 0.35, h), DOGCAM.rollUp, p) + this.extra * (1 - p) + (this.heli ? DOGCAM.heliUp : 0)) * zoom;
+    const side = mix(this.slid * (1 - h), this.trail, p) * zoom;
     this.eye.x = x - fx * back + fz * side;
     this.eye.y = y + up;
     this.eye.z = z - fz * back - fx * side;
     this.at.x = x + fx * DOGCAM.ahead + fz * side * 0.4;
-    this.at.y = y + DOGCAM.look + this.lift * 0.45 * h;
+    this.at.y = y + mix(DOGCAM.look + this.lift * 0.45 * h, DOGCAM.rollLook, p);
     this.at.z = z + fz * DOGCAM.ahead - fx * side * 0.4;
   }
 }

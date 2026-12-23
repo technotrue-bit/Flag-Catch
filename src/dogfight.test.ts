@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DOGFIGHT, lostTrack, onTail, wayOut } from "./dogfight";
+import { DOGFIGHT, StuntPress, lostTrack, onTail, wayOut } from "./dogfight";
 import { eventOk } from "./net/room";
 import { type Input, type Match, NO_INPUT, SKILLS, STEP, createMatch, setAnimal, step } from "./sim";
 
@@ -100,6 +100,38 @@ describe("leaving a dogfight", () => {
     fly(m, 0.3);
     expect(wayOut(me)).toBe("flares");
     expect(fly(m, STEP * 2, { ...AHEAD, special: true })).toContain("stunt");
+  });
+});
+
+describe("a ROLL or LOOP pressed as you're hit", () => {
+  const press = (wait: StuntPress, flinching: boolean, roll = 0, loop = false) => wait.step(STEP, flinching, roll, loop);
+  it("goes straight through when you can fly", () => {
+    const wait = new StuntPress();
+    expect(press(wait, false, 2)).toEqual({ roll: 2, loop: false });
+    expect(press(wait, false, 0, true)).toEqual({ roll: 0, loop: true });
+    expect(press(wait, false)).toEqual({ roll: 0, loop: false });
+  });
+
+  it("waits out the flinch from a hit, then goes the moment you can fly again", () => {
+    const wait = new StuntPress();
+    expect(press(wait, true, -1)).toEqual({ roll: 0, loop: false });
+    for (let t = STEP; t < 0.35; t += STEP) expect(press(wait, true).roll).toBe(0);
+    expect(press(wait, false).roll).toBe(-1);
+    expect(press(wait, false).roll).toBe(0);
+  });
+
+  it("is forgotten if you're out of it for longer", () => {
+    const wait = new StuntPress();
+    press(wait, true, 0, true);
+    for (let t = 0; t < 1; t += STEP) press(wait, true);
+    expect(press(wait, false)).toEqual({ roll: 0, loop: false });
+  });
+
+  it("the last press is the one that counts", () => {
+    const wait = new StuntPress();
+    press(wait, true, 1);
+    press(wait, true, 0, true);
+    expect(press(wait, false)).toEqual({ roll: 0, loop: true });
   });
 });
 
