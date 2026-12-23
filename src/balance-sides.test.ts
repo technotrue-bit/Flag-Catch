@@ -1,0 +1,34 @@
+/**
+ * Whether the two sides are even, over 96 full matches. In a file of its own because Vitest runs files side by side, and
+ * one file with every long test in it held up the whole run.
+ */
+import { describe, expect, it } from "vitest";
+import { NO_INPUT, createMatch, step } from "./sim";
+
+/** One turn of the event loop between matches, or Vitest reports "Timeout calling onTaskUpdate" (see test-setup.ts). */
+const breathe = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+describe("team plans and specialties", () => {
+  /** A full 8v8 Capture match, one big flag a side, all CPUs. */
+  function capture(seed: number, extra: Partial<Parameters<typeof createMatch>[0]> = {}) {
+    const m = createMatch({ seed, humanAnimal: "lion", perTeam: 8, duration: 180, flagsPerTeam: 1, mode: "capture", ...extra });
+    m.players[0].cpu = true;
+    return m;
+  }
+
+  it("both sides win about as often when the teams are the same", async () => {
+    // 96 matches with a gap of at most 12 (an eighth). It played 16 (gap 6), 32 (gap 8, Devin's call in PR #59) and
+    // 64 (gap 8, PR #80); with the Mammoth's three-grenade volley seeds 1-64 split 25-39 and 65-96 19-13, 44-52 in all
+    // (Devin's call, PR #82).
+    let a = 0;
+    let b = 0;
+    for (let seed = 1; seed <= 96; seed++) {
+      const m = capture(seed, { world: ["home", "reef", "bluffs", "frost", "lagoon", "storm", "dunes", "lava"][seed % 8], evenBots: true });
+      while (!m.over) step(m, NO_INPUT);
+      if (m.scores[0] > m.scores[1]) a++;
+      if (m.scores[1] > m.scores[0]) b++;
+      await breathe();
+    }
+    expect(Math.abs(a - b)).toBeLessThanOrEqual(12);
+  }, 600_000);
+});

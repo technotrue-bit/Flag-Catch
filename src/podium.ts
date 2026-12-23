@@ -6,7 +6,7 @@
  * the animals and moves the camera.
  */
 import { navigable } from "./nav";
-import { TEAMS } from "./palette";
+import { PALETTE, TEAMS } from "./palette";
 import type { Match, Player } from "./sim";
 import { isWater, surfaceHeight } from "./terrain";
 
@@ -122,50 +122,61 @@ export interface PodiumOverlay {
 }
 
 const CSS = `
-.fc-podium{position:absolute;inset:0;pointer-events:auto;touch-action:none;color:#fff;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
-.fc-podium .shade{position:absolute;left:0;right:0;bottom:0;height:46%;background:linear-gradient(to top,rgba(20,16,34,.78),rgba(20,16,34,0));pointer-events:none}
-.fc-podium .top{position:absolute;left:0;right:0;top:max(12px,env(safe-area-inset-top));text-align:center;pointer-events:none;opacity:0;transform:translateY(-14px);transition:opacity .4s,transform .4s}
+.fc-podium{position:absolute;inset:0;pointer-events:auto;touch-action:none;color:#fff;font-family:"Plus Jakarta Sans",system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden;--ink:${PALETTE.ink}}
+.fc-podium .big{font-family:"Bricolage Grotesque","Plus Jakarta Sans",system-ui,sans-serif;font-weight:900;color:#fff;-webkit-text-stroke:5px var(--ink);paint-order:stroke fill}
+.fc-podium .shade{position:absolute;left:0;right:0;bottom:0;height:40%;background:linear-gradient(to top,rgba(28,38,120,.72),rgba(28,38,120,0));pointer-events:none}
+.fc-podium .top{position:absolute;left:0;right:0;top:max(8px,env(safe-area-inset-top));display:flex;flex-direction:column;align-items:center;pointer-events:none;opacity:0;transform:translateY(-14px) scale(.9);transition:opacity .3s,transform .5s cubic-bezier(.3,1.7,.5,1)}
 .fc-podium .top.on{opacity:1;transform:none}
-.fc-podium .top small{display:inline-block;font-weight:900;font-size:clamp(11px,1.6vw,15px);letter-spacing:.32em;color:#ffd166;background:rgba(20,16,34,.62);padding:5px 12px 5px 16px;border-radius:999px}
-.fc-podium .top b{display:block;font-weight:900;font-size:clamp(26px,5vw,50px);line-height:1.05;letter-spacing:.04em;text-shadow:0 3px 0 rgba(20,16,34,.55),0 0 24px rgba(20,16,34,.35);margin-top:4px}
-.fc-podium .top span{display:inline-block;font-weight:900;font-size:clamp(12px,1.9vw,17px);background:rgba(20,16,34,.62);padding:4px 12px;border-radius:999px;margin-top:2px}
-.fc-podium .card{position:absolute;left:0;top:0;width:var(--w);box-sizing:border-box;padding:8px 8px 9px;border-radius:12px;background:rgba(20,16,34,.84);border-top:4px solid var(--team);box-shadow:0 6px 18px rgba(0,0,0,.28);text-align:center;opacity:0;transition:opacity .35s;pointer-events:none}
+.fc-podium .top b{font-size:clamp(34px,6vw,68px);line-height:1;letter-spacing:.02em;-webkit-text-stroke-width:clamp(9px,1.1vw,13px);text-shadow:0 clamp(4px,.5vw,7px) 0 var(--ink)}
+.fc-podium .top span{margin-top:8px;padding:4px 16px 5px;border-radius:999px;background:var(--ink);font-weight:800;font-size:clamp(12px,1.5vw,17px)}
+.fc-podium .card{position:absolute;left:0;top:0;width:var(--w);box-sizing:border-box;padding:10px 8px 8px;border-radius:18px;border:3px solid var(--ink);background:linear-gradient(180deg,rgba(255,255,255,.22),rgba(255,255,255,0) 45%,rgba(43,35,64,.2)),var(--team);box-shadow:inset 0 3px 0 rgba(255,255,255,.35),0 5px 0 var(--ink);text-align:center;opacity:0;transition:opacity .2s;pointer-events:none}
 .fc-podium .card.on{opacity:1}
-.fc-podium .card .in{transform:translateY(16px);transition:transform .45s cubic-bezier(.2,1.4,.4,1)}
+.fc-podium .card .in{transform:translateY(16px);transition:transform .45s cubic-bezier(.2,1.6,.4,1)}
 .fc-podium .card.on .in{transform:none}
-.fc-podium .card .rank{position:absolute;left:50%;top:-15px;transform:translateX(-50%);min-width:42px;padding:3px 9px;border-radius:999px;font-weight:900;font-size:13px;color:#2b2340;background:var(--medal);box-shadow:0 2px 0 rgba(0,0,0,.25)}
-.fc-podium .card.first{border-top-width:5px;box-shadow:0 0 0 2px #ffd166,0 8px 22px rgba(0,0,0,.32)}
-.fc-podium .card .name{margin-top:7px;font-weight:900;font-size:clamp(11px,1.5vw,15px);text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.fc-podium .card .you{display:inline-block;margin-left:4px;padding:1px 6px;border-radius:6px;background:#ffd166;color:#2b2340;font-size:10px;vertical-align:2px}
-.fc-podium .card .kind{font-weight:700;font-size:clamp(9px,1.1vw,12px);opacity:.75;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.fc-podium .card .score{margin:4px 0 2px;font-weight:900;font-size:clamp(20px,3.3vw,32px);line-height:1;color:var(--teamLight)}
-.fc-podium .card .score small{display:block;font-size:9px;letter-spacing:.2em;color:#fff;opacity:.7;margin-top:2px}
-.fc-podium .card .stats{display:flex;justify-content:space-between;gap:2px;margin-top:5px;padding-top:5px;border-top:1px solid rgba(255,255,255,.14)}
-.fc-podium .card .stats div{flex:1}
-.fc-podium .card .stats b{display:block;font-weight:900;font-size:clamp(12px,1.7vw,16px)}
-.fc-podium .card .stats small{display:block;font-size:8px;letter-spacing:.08em;opacity:.7}
-.fc-podium .go{position:absolute;right:max(16px,env(safe-area-inset-right));bottom:max(14px,env(safe-area-inset-bottom));padding:11px 20px 12px;border-radius:999px;background:#ffd166;color:#2b2340;font-weight:900;font-size:15px;cursor:pointer;box-shadow:0 4px 0 rgba(20,16,34,.35);overflow:hidden;opacity:0;transition:opacity .4s}
+.fc-podium .card .rank{position:absolute;left:50%;top:-20px;transform:translateX(-50%);min-width:48px;height:32px;padding:0 10px;display:flex;align-items:center;justify-content:center;border-radius:999px;border:3px solid var(--ink);font-family:"Bricolage Grotesque","Plus Jakarta Sans",system-ui,sans-serif;font-weight:900;font-size:16px;color:var(--ink);background:linear-gradient(180deg,rgba(255,255,255,.55),rgba(255,255,255,0) 55%),var(--medal);box-shadow:0 3px 0 var(--ink)}
+.fc-podium .card.first{outline:4px solid #ffe46b;outline-offset:0}
+.fc-podium .card.first .rank{top:-26px;min-width:62px;height:40px;font-size:21px}
+.fc-podium .card.first .rank::before{content:"";position:absolute;left:50%;top:-23px;width:36px;height:26px;transform:translateX(-50%);background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 34'%3E%3Cpath d='M6 31 3 9l12 9L24 3l9 15 12-9-3 22z' fill='%23ffd166' stroke='%232b2340' stroke-width='4' stroke-linejoin='round'/%3E%3Ccircle cx='24' cy='23' r='4' fill='%23ff4b5f'/%3E%3C/svg%3E") center/contain no-repeat}
+.fc-podium .card .name{margin-top:9px;font-size:clamp(13px,1.5vw,18px);line-height:1.15;-webkit-text-stroke-width:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fc-podium .card .you{display:inline-block;margin-left:5px;padding:2px 7px;border-radius:999px;background:#ffd166;color:var(--ink);font-size:10px;line-height:1;vertical-align:3px;-webkit-text-stroke:0}
+.fc-podium .card .kind{font-weight:700;font-size:clamp(10px,1vw,12px);opacity:.92;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fc-podium .card .score{margin:5px 0 7px;font-size:clamp(26px,3.4vw,44px);line-height:1;-webkit-text-stroke-width:6px}
+.fc-podium .card .score small{margin-left:5px;font-size:.36em;letter-spacing:.04em;-webkit-text-stroke-width:3px}
+.fc-podium .card .stats{display:flex;border-radius:11px;background:#fffaf0;color:var(--ink);padding:4px 2px 5px}
+.fc-podium .card .stats div{flex:1 1 auto;min-width:0;padding:0 2px}
+.fc-podium .card .stats div+div{border-left:2px solid rgba(43,35,64,.12)}
+.fc-podium .card .stats b{display:block;font-weight:900;font-size:clamp(14px,1.6vw,19px);line-height:1.1}
+.fc-podium .card .stats small{display:block;font-size:9px;font-weight:800;opacity:.66}
+.fc-podium .go{position:absolute;right:max(16px,env(safe-area-inset-right));bottom:max(14px,env(safe-area-inset-bottom));padding:10px 24px 11px;border-radius:999px;border:3.5px solid var(--ink);background:repeating-linear-gradient(-55deg,rgba(255,255,255,.17) 0 10px,rgba(255,255,255,0) 10px 22px),linear-gradient(180deg,#ffe46b 0%,#ffc61f 58%,#ffad0f 100%);color:var(--ink);font-family:"Bricolage Grotesque","Plus Jakarta Sans",system-ui,sans-serif;font-weight:900;font-size:19px;letter-spacing:1px;cursor:pointer;box-shadow:inset 0 3px 0 rgba(255,255,255,.6),0 5px 0 var(--ink);overflow:hidden;opacity:0;transition:opacity .4s}
 .fc-podium .go.on{opacity:1}
-.fc-podium .go i{position:absolute;left:0;bottom:0;height:4px;background:#2b2340;opacity:.35;width:0}
-@media (max-height:520px){
-.fc-podium .top small{font-size:10px;padding:3px 10px 3px 13px}
-.fc-podium .top b{font-size:clamp(22px,4vw,34px);margin-top:2px}
-.fc-podium .top span{font-size:11px;padding:3px 10px}
-.fc-podium .card{padding:5px 6px 6px;border-radius:10px}
-.fc-podium .card .rank{top:-12px;font-size:11px;padding:2px 8px;min-width:34px}
-.fc-podium .card .name{margin-top:5px;font-size:11px}
+.fc-podium .go i{position:absolute;left:0;bottom:0;height:5px;background:var(--ink);opacity:.4;width:0}
+@media (max-width:539px){
+.fc-podium .top{top:max(18px,env(safe-area-inset-top))}
+.fc-podium .card{padding:7px 6px 6px}
 .fc-podium .card .kind{display:none}
-.fc-podium .card .score{margin:2px 0 0;font-size:20px}
-.fc-podium .card .score small{font-size:8px;margin-top:1px}
-.fc-podium .card .stats{margin-top:3px;padding-top:3px}
+.fc-podium .go{right:50%;transform:translateX(50%);bottom:max(8px,env(safe-area-inset-bottom));padding:7px 22px 8px;font-size:17px}
+}
+@media (max-height:520px){
+.fc-podium .top span{margin-top:6px;padding:3px 12px 4px}
+.fc-podium .card{padding:6px 5px 5px;border-radius:14px}
+.fc-podium .card .rank{top:-17px;height:26px;min-width:40px;font-size:13px}
+.fc-podium .card.first .rank{top:-22px;height:32px;min-width:50px;font-size:17px}
+.fc-podium .card.first .rank::before{top:-19px;width:30px;height:21px}
+.fc-podium .card .name{margin-top:5px;font-size:12px;-webkit-text-stroke-width:3px}
+.fc-podium .card .kind{display:none}
+.fc-podium .card .score{margin:1px 0 4px;font-size:23px;-webkit-text-stroke-width:4.5px}
+.fc-podium .card .score small{font-size:9px}
+.fc-podium .card .stats{padding:2px 1px 3px;border-radius:9px}
 .fc-podium .card .stats b{font-size:12px}
-.fc-podium .card .stats small{font-size:7px}
-.fc-podium .go{padding:8px 15px 9px;font-size:13px}
+.fc-podium .card .stats small{font-size:7.5px}
+.fc-podium .go{padding:6px 18px 7px;font-size:15px}
 }
 `;
 let styled = false;
 
 const MEDALS = ["#ffd166", "#dfe4ee", "#e8a86b", "#b9c4d6", "#b9c4d6"];
+/** Held upright: how many cards left or right of the middle each place sits. */
+const UPRIGHT = [0, -1, 1, -0.5, 0.5];
 const PLACES = ["1ST", "2ND", "3RD", "4TH", "5TH"];
 
 /**
@@ -196,8 +207,7 @@ export function buildPodiumOverlay(
   };
   add("div", "shade", el);
   const top = add("div", "top", el);
-  add("small", "", top).textContent = "TOP PLAYERS";
-  const title = add("b", "", top);
+  const title = add("b", "big", top);
   title.textContent = head.title;
   title.style.color = head.color;
   add("span", "", top).textContent = head.line;
@@ -210,13 +220,13 @@ export function buildPodiumOverlay(
     card.style.setProperty("--medal", MEDALS[rank]);
     add("div", "rank", card).textContent = PLACES[rank];
     const inner = add("div", "in", card);
-    const name = add("div", "name", inner);
+    const name = add("div", "name big", inner);
     name.textContent = c.name;
     if (c.you && c.name !== "YOU") add("span", "you", name).textContent = "YOU";
     add("div", "kind", inner).textContent = `${c.animal}${c.medic ? " · MEDIC" : ""} · ${TEAMS[c.team].name.split(" ")[0].toUpperCase()}`;
-    const score = add("div", "score", inner);
+    const score = add("div", "score big", inner);
     score.textContent = String(Math.round(c.score));
-    add("small", "", score).textContent = "SCORE";
+    add("small", "", score).textContent = "PTS";
     const stats = add("div", "stats", inner);
     for (const [n, label] of [
       [c.kos, "KOS"],
@@ -253,12 +263,17 @@ export function buildPodiumOverlay(
     place(rank, x, y) {
       const n = nodes[rank];
       if (!n) return;
-      const w = Math.round(Math.min(196, Math.max(104, window.innerWidth * 0.175)));
+      // Held upright there's no room for five side by side: the top three in a row, 4th and 5th in a row under them.
+      const upright = window.innerWidth < 540;
+      const w = Math.round(upright ? (window.innerWidth - 40) / 3 : Math.min(196, Math.max(104, window.innerWidth * 0.175)));
       const h = n.card.offsetHeight || 120;
+      if (upright) x = window.innerWidth / 2 + UPRIGHT[rank] * (w + 8);
       const left = Math.round(Math.min(window.innerWidth - w - 4, Math.max(4, x - w / 2)));
       // Under its feet, but kept on screen and clear of the CONTINUE button's row.
       const clear = window.innerHeight <= 520 ? 50 : 62;
-      const top = Math.round(Math.min(window.innerHeight - h - clear, Math.max(window.innerHeight * 0.5, y + 14)));
+      const top = Math.round(
+        upright ? window.innerHeight * 0.5 + 40 + (rank > 2 ? h + 30 : 0) : Math.min(window.innerHeight - h - clear, Math.max(window.innerHeight * 0.5, y + 14)),
+      );
       if (left === n.x && top === n.y) return;
       n.x = left;
       n.y = top;

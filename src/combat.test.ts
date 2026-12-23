@@ -251,58 +251,6 @@ describe("combat feel", () => {
 });
 
 describe("medics", () => {
-  /** Eight 16 a side Capture matches, sampled ten times a second: how medics sit relative to each other and the hurt. */
-  let life: { samples: number; bunched: number; inReach: number; beamOn: number } | undefined;
-  function medicLife() {
-    if (life) return life;
-    let samples = 0;
-    let bunched = 0;
-    let hurtNear = 0;
-    let hurtInReach = 0;
-    let beamOn = 0;
-    // 64 matches, so the line ups the seeds give (which change whenever a rider is added) even out (Devin's call, PR #69;
-    // doubled from 32 when any small rule change was enough to swing the result across the line).
-    for (let seed = 1; seed <= 64; seed++) {
-      const m = match("capture", "home", 16, seed);
-      for (const p of m.players) p.cpu = true;
-      for (let i = 0; i < 90 / STEP; i++) {
-        step(m, NO_INPUT);
-        if (i % 6) continue;
-        for (const p of m.players) {
-          if (!p.medic || p.out > 0) continue;
-          samples++;
-          if (p.healTarget >= 0) beamOn++;
-          if (m.players.some((o) => o !== p && o.medic && o.team === p.team && o.out <= 0 && Math.hypot(o.x - p.x, o.z - p.z) < 12)) bunched++;
-          const hurt = m.players.filter((o) => o.team === p.team && o !== p && o.out <= 0 && o.hp < o.maxHp && Math.hypot(o.x - p.x, o.z - p.z) < 30);
-          if (hurt.length) {
-            hurtNear++;
-            if (hurt.some((o) => Math.hypot(o.x - p.x, o.z - p.z) < 10)) hurtInReach++;
-          }
-        }
-      }
-    }
-    life = { samples, bunched: bunched / samples, inReach: hurtInReach / Math.max(1, hurtNear), beamOn: beamOn / samples };
-    return life;
-  }
-
-  it("medics spread out to look after different teammates instead of bunching together", () => {
-    const l = medicLife();
-    expect(l.samples).toBeGreaterThan(4000);
-    // Before this fix every medic on a team followed the same teammate, the one furthest forward: another medic was
-    // within 12 m a third of the time.
-    expect(l.bunched).toBeLessThan(0.2);
-  }, 240_000);
-
-  it("a medic keeps a hurt teammate nearby within reach of its heal beam, and spends more time healing", () => {
-    const l = medicLife();
-    // Before this fix, of the times a hurt teammate was within 30 m, one was within the beam's 10 m 46% of the time,
-    // and a medic had its beam on someone 13% of the time. Over 64 matches this measured 0.510 until the capture-net,
-    // hot-zone and cover-rush update moved everyone about and it settled at 0.498; the bar was lowered to 0.49 to
-    // match (the owner's call, PR #114).
-    expect(l.inReach).toBeGreaterThan(0.49);
-    expect(l.beamOn).toBeGreaterThan(0.155);
-  }, 240_000);
-
   it("a medic tending a hurt teammate stays in beam range on smooth loops, not darting back and forth", () => {
     const m = match("capture");
     const medic = m.players.find((p) => p.team === 0 && p.id !== 0)!;

@@ -13,6 +13,7 @@ import { GAME_NAME } from "./brand";
 import { type Mood, buzz, distanceGain, moodTone, music, setRushWind, setWeatherAmbience, sfx, unlockAudio } from "./audio";
 import { Contrails, Rush, WINGTIPS, coldness, contrailStrength, diveRush, smooth } from "./contrail";
 import { Fx } from "./fx";
+import { DogCam } from "./dogcam";
 import { DriveGlow, groundStreak, sparkRate } from "./driveglow";
 import { DriveTrails, trailHeat } from "./drivetrail";
 import { Surface, TireCoat, Tracks, sprayStyle, wheelThrow } from "./spray";
@@ -104,7 +105,7 @@ import {
   wrapAngle,
 } from "./sim";
 import { base64ToBytes, bytesToBase64, decodeCheckpoint, encodeCheckpoint } from "./codec";
-import { CHASE_FAST, CHASE_FOV, CHASE_REST, CHASE_SWING, CHASE_TURN, HIT_FREEZE, HIT_STOP, HIT_STOP_BIG, Kick, LEAN_MAX, type ShakeOffset, type Spring, TRAUMA_DECAY, chaseRun, chaseTurn, groundRush, shakeAt, springTo, wheelDust } from "./feel";
+import { CHASE_FAST, CHASE_FOV, CHASE_REST, CHASE_SWING, CHASE_TURN, HIT_FREEZE, HIT_STOP, HIT_STOP_BIG, Kick, LEAN_MAX, SURGE, type ShakeOffset, type Spring, TRAUMA_DECAY, chaseRun, chaseTurn, groundRush, shakeAt, springTo, surgeStep, wheelDust } from "./feel";
 import * as progressStore from "./progress";
 import { type ChallengeMode, type Daily, dailyFor, goalProgress, goalText } from "./daily";
 import { type OnlineInfo, startCloud } from "./cloud";
@@ -123,7 +124,7 @@ import { type ButtonNames, COACH_KEY, type Coach, type CoachView, loadCoach, sav
 import { pickDaytime } from "./daytime";
 import { acornSpot, reaches, type Spot } from "./secret";
 import { STAR, wornLook } from "./mastery";
-import { buildHat, danceAt, spinHat, TRAILS } from "./cosmetics";
+import { buildHat, danceAt, seatHat, spinHat, TRAILS } from "./cosmetics";
 import { openBook } from "./book";
 import { openDailyChallenges } from "./challenges-ui";
 import { openPhoto, type PhotoMode } from "./photo";
@@ -141,7 +142,7 @@ import { detectHoliday } from "./holiday";
 import { loading } from "./loading";
 import { IdleQueue } from "./preload";
 import { TitleCast, type TitleHost, type TitleStage, titleStage } from "./titlecast";
-import { setPortrait } from "./portraits";
+import { hasPortrait, setPortrait } from "./portraits";
 import { shootPortrait } from "./portraitshot";
 import { restore as restoreWarm, warmUp } from "./warm";
 
@@ -1086,11 +1087,7 @@ function makeView(animal: string, team: number, me: boolean): PlayerView {
     // Your hat, from the wardrobe (see mastery.ts), on top of your head.
     const hat = buildHat(myLook().hat);
     if (hat) {
-      rig.root.updateMatrixWorld(true);
-      const top = new THREE.Box3().setFromObject(rig.head).max.y;
-      rig.head.updateMatrixWorld(true);
-      hat.position.y += rig.head.worldToLocal(new THREE.Vector3(0, top, 0)).y - 0.06;
-      rig.head.add(hat);
+      seatHat(hat, rig.head);
       view.hat = hat;
       view.mats.push(...ownShade(hat, shade));
     }
@@ -1378,6 +1375,11 @@ const camLook = new THREE.Vector3();
 let chase = 0;
 /** How far the camera has slid over in a hard turn, in metres (above 0 to its left). */
 let swing = 0;
+/** The low, close view of a dogfight, which keeps its eyes on your rival (see dogcam.ts). */
+const dogCam = new DogCam();
+/** The camera's kick as Turbo starts (see surgeStep). */
+const surge: Spring = { x: 0, v: 0 };
+let wasTurbo = false;
 let shake = 0;
 let hitStop = 0;
 /** Seconds of slow motion left after your knockout (offline only; the match runs at a third of the speed). */
@@ -1413,14 +1415,22 @@ function placeCamera(blend: number): void {
   chase += (runTo - chase) * (blend >= 1 ? 1 : blend * 0.35);
   const mix = (k: keyof typeof CHASE_REST) => CHASE_REST[k] + (CHASE_FAST[k] - CHASE_REST[k]) * chase;
   const curve = chase * chaseTurn(wrapAngle(p.h - camYaw));
-  const dist = (mix("back") + CHASE_TURN.back * curve + Math.min(5, air * 0.4)) * z;
-  const height = (mix("up") + CHASE_TURN.up * curve + Math.min(7, air * 0.5)) * z;
+  const dist = (mix("back") + CHASE_TURN.back * curve + SURGE.back * surge.x + Math.min(5, air * 0.4)) * z;
+  const height = (mix("up") + CHASE_TURN.up * curve + SURGE.up * surge.x + Math.min(7, air * 0.5)) * z;
   const fx = Math.sin(camYaw);
   const fz = Math.cos(camYaw);
   camWant.set(p.x - fx * dist, p.y + height, p.z - fz * dist);
+  // A dogfight has its own view, which it eases over to.
+  const duel = dogCam.k;
+  if (duel > 0) {
+    dogCam.place(p.x, p.y, p.z, camYaw + dogCam.yaw, z);
+    camWant.lerp(dogCam.eye, duel);
+  }
   // Never dip under the ground or the sea.
   camWant.y = Math.max(camWant.y, surfaceHeight(camWant.x, camWant.z) + 1.5);
   camPos.lerp(camWant, blend);
+  // Climbing and diving in a dogfight, the lag would let you slide up over your rival or out of the bottom of the view.
+  if (duel > 0) camPos.y += (camWant.y - camPos.y) * Math.min(1, blend * 2) * duel;
   // Look ahead: lead toward where you're heading, further the faster you go,
   // so a turn shows what's round it before the camera swings after you.
   const reach = 4 + Math.min(3, Math.max(0, p.speed) * 0.2);
@@ -1437,7 +1447,9 @@ function placeCamera(blend: number): void {
   // High up, look down a little more, so what's on the ground below stays in view for a swoop.
   const ahead = mix("ahead");
   camTarget.set(p.x + lead.x + fx * ahead, p.y + mix("look") - Math.min(3, Math.max(0, air - 3) * 0.3), p.z + lead.y + fz * ahead);
+  if (duel > 0) camTarget.lerp(dogCam.at, duel);
   camLook.lerp(camTarget, Math.min(1, blend * 1.6));
+  if (duel > 0) camLook.y += (camTarget.y - camLook.y) * Math.min(1, blend * 2) * duel;
   camera.position.copy(camPos);
   scopeLook.copy(camLook);
   // In a hard turn you swing out toward the outside of the view and ease back as you straighten up. The camera slides
@@ -1468,7 +1480,13 @@ function placeCamera(blend: number): void {
   camera.position.y += shakeOut.y + kick.y.x * sway;
   camera.position.z += fx * shakeOut.x + kick.z.x * sway;
   camera.lookAt(scopeLook);
-  if (shakeOut.roll && sway) camera.rotateZ(shakeOut.roll);
+  const tip = shakeOut.roll * sway + dogCam.roll * duel;
+  if (tip) camera.rotateZ(tip);
+}
+
+/** The way the view faces: behind you, and swung round after your rival in a dogfight. */
+function viewYaw(): number {
+  return camYaw + dogCam.yaw * dogCam.k;
 }
 
 function humanInput(): Input {
@@ -2579,7 +2597,7 @@ function handleEvents(silent = false): void {
           hud.call(e.hp <= 1 ? "LOW HEALTH!" : "HIT!", "#ff6b5b");
           hud.flash("rgba(255,79,94,.6)", e.hp <= 1 ? 0.9 : 0.5);
           if (e.fromX !== undefined && e.fromZ !== undefined) {
-            const ang = Math.atan2(e.fromX - e.x, e.fromZ - e.z) - camYaw;
+            const ang = Math.atan2(e.fromX - e.x, e.fromZ - e.z) - viewYaw();
             hud.damageDir(-ang);
           }
           buzz(50);
@@ -3138,7 +3156,8 @@ function syncViews(t: number, dt: number): void {
       const pulse = 0.5 + 0.5 * Math.sin(t * 4);
       v.me.halo.scale.setScalar(1 + pulse * 0.12);
       haloMat.opacity = 0.55 + pulse * 0.4;
-      v.me.arrow.visible = phase !== "select";
+      // Hunting a rival flyer you're big in the view, and the arrow would stand right where they are.
+      v.me.arrow.visible = phase !== "select" && dogCam.tight < 0.5;
       v.me.arrow.position.y = 3.4 + pulse * 0.35;
       v.me.arrow.rotation.y = t * 2;
       for (const mat of v.me.mats) mat.emissiveIntensity = ME_WARMTH + pulse * ME_WARMTH;
@@ -3671,7 +3690,7 @@ function airFx(dt: number, me: Match["players"][number]): void {
     // The ground close by rushes past too. Not with Reduce motion, and half as strong with Calm effects.
     const ground = run && me.onSurface && me.medium !== "water" && !settings.reduceMotion && me.speed > 0 ? groundStreak(me.speed, me.def.landSpeed, me.turboT > 0) : 0;
     driveGlow.rushGround(at.x, at.z, Math.sin(at.h) * me.speed, Math.cos(at.h) * me.speed, ground * (settings.calm ? 0.5 : 1), surfaceHeight);
-    rush.update(dt, camera, fast, Math.sin(at.h) * me.speed, 0, Math.cos(at.h) * me.speed, settings.calm || settings.reduceMotion);
+    rush.update(dt, camera, Math.min(1, fast * (1 + surge.x)), Math.sin(at.h) * me.speed, 0, Math.cos(at.h) * me.speed, settings.calm || settings.reduceMotion);
   }
   setRushWind(wind);
 }
@@ -3774,8 +3793,9 @@ function wheelSpray(v: PlayerView, p: Match["players"][number], at: { x: number;
     }
   }
   if (turbo && tail < 0 && dist < 60 && speed > 0) {
-    // Two flames out of the back.
-    for (const sx of [-0.3, 0.3]) driveGlow.flame(at.x + sinH * tail + cosH * sx, at.y + 0.78, at.z + cosH * tail - sinH * sx, -sinH, -cosH, 1.15, TRAIL_COLORS[p.team]);
+    // Two flames out of the back, bursting out as Turbo catches.
+    const burst = 1 + 0.9 * Math.min(1, Math.max(0, 1 - (tune.turboTime - p.turboT) / 0.45));
+    for (const sx of [-0.3, 0.3]) driveGlow.flame(at.x + sinH * tail + cosH * sx, at.y + 0.78, at.z + cosH * tail - sinH * sx, -sinH, -cosH, 1.15 * burst, TRAIL_COLORS[p.team], burst);
   }
   if (v.coat && r.root.visible) v.coat.paint();
 }
@@ -4117,8 +4137,9 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   // Bank and lean ride springs: they swing a touch past and settle (overshoot).
   spr.x = v.bank;
   spr.v = v.bankV ?? 0;
-  // The jet banks hard into its turns, like a plane.
+  // The jet banks hard into its turns, and so does every plane: you see at a glance which way a rival is breaking.
   const jetBank = p.def.id === "raven" && !p.onSurface;
+  const plane = flies(p.def) && !p.onSurface;
   // A helicopter rolls a little into its turns and toward wherever it's drifting sideways.
   const heli = isHeli(p.def) && !p.onSurface;
   const slide = heli ? -Math.cos(p.heading) * p.sx + Math.sin(p.heading) * p.sz : 0;
@@ -4126,7 +4147,9 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
     ? Math.max(-1.05, Math.min(1.05, -turn * 0.32))
     : heli
       ? Math.max(-0.42, Math.min(0.42, -turn * 0.05 + slide * 0.05))
-      : Math.max(-0.45, Math.min(0.45, -turn * 0.15));
+      : plane
+        ? Math.max(-0.85, Math.min(0.85, -turn * 0.26))
+        : Math.max(-0.45, Math.min(0.45, -turn * 0.15));
   springTo(spr, bankTo, dt, heli ? 30 : 70, 0.55);
   v.bank = spr.x;
   v.bankV = spr.v;
@@ -4773,6 +4796,8 @@ function drawFrame(now: number): void {
   else if (!me.snipeQueued) guestScopeT = 0;
   const stuntCam = me.rollT > 0 || me.loopT > 0;
   if (me.stun <= 0) camYaw += wrapAngle(me.heading - camYaw) * Math.min(1, dt * (scoped ? 12 : stuntCam ? Math.max(camTurnRate(settings), 8) : camTurnRate(settings)));
+  if (phase === "play" && !settings.reduceMotion) dogCam.update(dt, match, me, drawn(me).h, settings.leftHanded);
+  else dogCam.reset();
   shake = Math.max(0, shake - dt * TRAUMA_DECAY);
   kick.update(dt);
   const t = now / 1000;
@@ -4818,15 +4843,22 @@ function drawFrame(now: number): void {
   if (photo) photo.place(camera, focus);
   else if (podium) placePodiumCamera(podium);
   else if (phase === "select" || phase === "title") placeSelectCamera(t);
-  else placeCamera(Math.min(1, dt * latencyProfile(settings.responsiveness).camFollowRate));
+  else {
+    // Turbo's kick, for your own ride. None with Reduce motion.
+    const turbo = me.turboT > 0 && me.out <= 0 && phase === "play" && !settings.reduceMotion;
+    if (phase === "play" && !hud.paused) surgeStep(surge, dt, turbo, turbo && !wasTurbo);
+    if (settings.reduceMotion || phase !== "play") surge.x = surge.v = 0;
+    wasTurbo = turbo;
+    placeCamera(Math.min(1, dt * latencyProfile(settings.responsiveness).camFollowRate));
+  }
   // The view widens a little with speed and more on Turbo, for a rush.
   fovKick = Math.max(0, fovKick - dt * 14);
   // The view widens with speed and kicks on big moments, unless Reduce motion holds it steady.
-  const runFov = phase === "play" && !settings.reduceMotion ? baseFov + Math.max(chase * CHASE_FOV, Math.min(6, Math.max(0, me.speed) * 0.3)) + (me.turboT > 0 ? 5 : 0) + (me.boostOn ? 7 : 0) + (flies(me.def) ? rush.strength * 5 : 0) + fovKick * (settings.calm ? 0.4 : 1) : baseFov;
+  const runFov = phase === "play" && !settings.reduceMotion ? baseFov + Math.max(chase * CHASE_FOV, Math.min(6, Math.max(0, me.speed) * 0.3)) + (me.turboT > 0 ? 3 : 0) + SURGE.fov * surge.x * (settings.calm ? 0.5 : 1) + (me.boostOn ? 7 : 0) + (flies(me.def) ? rush.strength * 5 : 0) + fovKick * (settings.calm ? 0.4 : 1) : baseFov;
   // The sniper view zooms in to well under half the usual width.
   const wantFov = runFov + (baseFov * 0.42 - runFov) * scopeK;
   if (Math.abs(wantFov - camera.fov) > 0.05) {
-    camera.fov += (wantFov - camera.fov) * Math.min(1, dt * 4);
+    camera.fov += (wantFov - camera.fov) * Math.min(1, dt * (4 + 10 * Math.min(1, surge.x)));
     camera.updateProjectionMatrix();
     setInkScale(camera.fov, viewRect.height);
   }
@@ -4853,7 +4885,7 @@ function drawFrame(now: number): void {
   updateAim(t);
   updateThreats(t);
   updateWaypoint();
-  hud.update(match, controls, camYaw, deathMarks);
+  hud.update(match, controls, viewYaw(), deathMarks);
   controls.nav?.frame();
   clock?.lap("update");
   const resized = sizer.apply(renderer, (_w, _h, ratio) => look.setPixelRatio(ratio));
@@ -4961,6 +4993,9 @@ function drawFrame(now: number): void {
       if (award.opened.length) window.setTimeout(() => phase === "results" && cue("unlock"), 2600);
       else if (award.record) window.setTimeout(() => phase === "results" && cue("best"), 2200);
     }
+    // The results card shows your rider's picture: take it now if no menu had the time to.
+    const mineIs = myPlayer().def.id;
+    if (!hasPortrait(mineIs)) setPortrait(mineIs, shootPortrait(renderer, mineIs, TEAMS[0].color));
     // First the five best line up on the island (see startPodium), then the results card.
     let results: () => void;
     if (net) {
@@ -5001,7 +5036,7 @@ function drawFrame(now: number): void {
       b > a ? ((1 - mt) as 0 | 1) : mt,
       {
         title: horde ? (won ? "WAVES CLEARED" : "FLAG LOST") : won ? "VICTORY" : draw ? "DRAW" : "DEFEAT",
-        color: won ? TEAMS[0].light : draw ? "#ffd166" : TEAMS[1].light,
+        color: won ? "#ffe066" : draw ? "#fffaf0" : TEAMS[1].color,
         line: horde && match.horde ? `WAVE ${match.horde.wave} OF ${match.horde.maxWaves}` : `YOUR TEAM ${a}  –  ${b} RIVALS`,
       },
       results,
@@ -5584,7 +5619,7 @@ function updateWaypoint(): void {
     ndcX: goalAt.x,
     ndcY: goalAt.y + lift,
     behind: goalAt.z > 1,
-    turn: -(Math.atan2(goal.x - me.x, goal.z - me.z) - camYaw),
+    turn: -(Math.atan2(goal.x - me.x, goal.z - me.z) - viewYaw()),
     meX: viewRect.left + (meAt.x * 0.5 + 0.5) * viewRect.width,
     meY: viewRect.top + (-meAt.y * 0.5 + 0.5) * viewRect.height,
     view: viewRect,

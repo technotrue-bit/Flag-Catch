@@ -95,3 +95,19 @@ What changed (src/driveglow.ts, all one mesh and one draw):
 Ship gate: won the turn, Turbo and a phone-size frame of the turn at Normal graphics. The old lost for "faint, soft tan haze and clean blue ribbons, so the turn reads as gliding" and "no visible thrust source ... red cubes dribble out behind it".
 
 Bar gate, against Rocket League (Turbo down the straight): lost. "Pinned to the same screen spot at the same size and dead-on rear angle for about ten straight frames ... Add spring-damped camera lag with a boost FOV kick and pull-back ... and replace the flat, opaque blue ribbon trails with tapering, emissive ones that break up with speed."
+
+## Round 6: Turbo's kick, and ribbons with body
+
+Gap: no camera kick as Turbo starts, and "flat, opaque blue ribbon trails".
+
+Ship gate, first try: lost all three. The camera fell 3 m back as Turbo started and the ribbons had soft, see-through edges. "Lets the kart shrink to a tiny figure in the mid-distance, so the exhaust flare loses its impact" and "the blue ribbons sink into brown dust and shadow". Not shipped.
+
+What changed, second try:
+
+- As Turbo starts the view bursts about 17 degrees wider while the camera comes in, so the world rushes away at the edges and you stay as big; then it settles a little wider until Turbo ends (src/feel.ts `surgeStep`). None with Reduce motion, and half as wide with Calm effects. The camera never turns for it, so steering is as it was.
+- Turbo's flames burst out at nearly twice their size for the first half second.
+- Ribbons are rounded, with a raised, brighter middle that is white hot at the wheel. They narrow, lift and break up as they fade, and draw over the dust instead of under it.
+
+Ship gate: won the turn, Turbo and a phone-size frame of Turbo at Normal graphics. The old lost for "only one rear wheel lays a solid blue ribbon while the other is a washed-out dust smear" and "no ignition hit ... it reads as cruising rather than a launch".
+
+Bar gate, against Rocket League (Turbo): lost. "Rigidly upright and locked to screen centre ... no body pitch, squat, roll or camera lag ... keep tree canopies out of the camera path instead of screen-door dithering them across the driver."
