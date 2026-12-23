@@ -46,6 +46,7 @@ const ART = {
   plane: art(`<path d="M58 6 5 30l15 8 5 19 10-12 13 7z" fill="#fffaf0"/><path d="M58 6 20 38M58 6 35 45"/>`),
   flare: art(`<path d="M32 60C30 44 24 34 12 24M32 60c0-18 0-28 0-38M32 60c2-16 8-26 20-36" stroke="#fff3c4" stroke-width="5"/><g fill="#ffe066" stroke-width="3"><path d="m12 8 3 9 9 3-9 3-3 9-3-9-6-3 6-3zM32 3l4 9 9 4-9 3-4 9-4-9-9-3 9-4zM52 8l3 9 6 3-6 3-3 9-3-9-9-3 9-3z"/></g>`),
   ping: art(`<path d="M8 25h12l24-15v44L20 39H8z" fill="#ffd166"/><path d="m14 40 4 16h10l-4-14" fill="#fffaf0"/><path d="M52 22c5 6 5 14 0 20"/>`),
+  lock: art(`<path d="M20 30V20a12 12 0 0 1 24 0v10" stroke="#ffd166" stroke-width="7"/><path d="M12 28h40v30H12z" fill="#ffd166" stroke="none"/><path d="M32 38v10" stroke-width="6"/>`),
   sun: art(`<path d="m32 2 6 9 10-4 1 11 11 1-4 10 7 7-10 5 2 11-11-1-4 10-8-7-8 7-4-10-11 1 2-11-10-5 7-7-4-10 11-1 1-11 10 4z" fill="#ffd166"/><circle cx="32" cy="32" r="12" fill="#fff3c4"/>`),
   moon: art(`<path d="M42 6a27 27 0 1 0 16 36A22 22 0 0 1 42 6z" fill="#fff3c4"/>`),
 };
