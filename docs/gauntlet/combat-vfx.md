@@ -62,4 +62,15 @@ Bar: Overwatch (Steam 2357570). Judges are fresh, blind, and pick one of two fra
 - Changed: a muzzle flash with a star, a tongue of flame, streaks down the barrel and a puff of smoke, for the shotgun, SMG, minigun, sniper and close-in gun; a hit bursts in sparks of the victim's team color, thrown on along the shot.
 - Ship gate (1 judge per shot): won both, first try.
 - Bar gate (1 judge, against the gunner in Steam screenshot 4): lost. Named gap in ours: a soft yellow-white glow floating in the air with no gun behind it, no hard-edged flame shapes or orange-to-dark steps, no readable sparks or smoke. (A first try was thrown out: the frame was cut before the gun fired.)
-- Next: hard-edged flame shapes for the flash, licks of flame for the explosions, then pickups.
+- Next: hard-edged flame shapes for the flash, licks of flame for the explosions.
+
+### Round 7, second half: pickups, a crowded fight, the gold trail from the side
+
+- Shots (Normal, phone-sized canvas, Home Isle): two riders each picking something up (an item, a flag); a staged 10-a-side pile-up; a volley at play distance. High and Low checked by eye.
+- Changed: a pickup or a flag grab floats up in solid four-point stars, colored gold and pink (or the flag's team), instead of a few cubes; the Apache Parrot's twin guns flash like the other guns; blast smoke stays dark while the fire burns, then pales, turns see-through and clears sooner.
+- Ship gate, first try (1 judge): pickups won (about 90% sure); the fight lost (about 60%), for smoke merging riders and fire into one clump. That smoke was the same code in both versions, but the complaint was fair to both, so it was fixed.
+- Ship gate, second try (1 fresh judge): the fight won (about 85%), the volley won (about 60%). Pickups were not judged again; they did not change.
+- Named flaws left: a flag grab's stars crowd the rider's face; a flag and an item look alike; the middle of a pile-up still overlaps; a volley's fireballs merge into one band.
+- Cost in the 10-a-side fight: 281 ms a frame before, 272 ms after (first version), and 568 ms each with four captures running (final), on a software renderer. No difference could be measured; no real phone has been tried.
+- The gold trail of a missile after you, seen side-on: clearly gold beside a rival's red one. By eye only.
+- Next: licks of flame, hard-edged, for muzzle flashes and explosions.
