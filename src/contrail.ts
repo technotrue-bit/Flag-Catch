@@ -85,16 +85,17 @@ export function diveRush(vy: number, speed: number): number {
 
 /** Ribbons, points per ribbon and how long trails last, by Graphics setting. */
 const LEVELS = {
-  low: { trails: 6, points: 14, life: 1.5 },
-  normal: { trails: 14, points: 22, life: 2.2 },
-  high: { trails: 24, points: 30, life: 2.8 },
+  low: { trails: 6, points: 16, life: 1.5 },
+  normal: { trails: 14, points: 36, life: 2.2 },
+  high: { trails: 24, points: 44, life: 2.8 },
 } as const;
 export type TrailLevel = keyof typeof LEVELS;
 const MAX_TRAILS = LEVELS.high.trails;
 const MAX_POINTS = LEVELS.high.points;
-/** A new point drops after this far or this long. */
+/** A new point drops after this far or this long, or once the trail has bent this far (rad) off its last piece. */
 const STEP_M = 0.9;
 const STEP_S = 0.09;
+const STEP_BEND = 0.2;
 /** Width (m) as a trail is born, and how far it spreads by the time it's gone. */
 const W0 = 0.16;
 const W1 = 0.55;
@@ -142,6 +143,23 @@ function puffTexture(): THREE.DataTexture {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
   return tex;
+}
+
+/** Whether a trail's tip at x, y, z has swung well off the way its last piece runs, as round a barrel roll. */
+function bent(tr: Trail, x: number, y: number, z: number): boolean {
+  if (tr.n < 2) return false;
+  const b = (tr.n - 1) * S;
+  const a = b - S;
+  const ux = tr.pts[b] - tr.pts[a];
+  const uy = tr.pts[b + 1] - tr.pts[a + 1];
+  const uz = tr.pts[b + 2] - tr.pts[a + 2];
+  const vx = x - tr.pts[b];
+  const vy = y - tr.pts[b + 1];
+  const vz = z - tr.pts[b + 2];
+  const v2 = vx * vx + vy * vy + vz * vz;
+  // Too short a piece says nothing about which way it's going.
+  if (v2 < 0.04) return false;
+  return ux * vx + uy * vy + uz * vz < Math.cos(STEP_BEND) * Math.sqrt((ux * ux + uy * uy + uz * uz) * v2);
 }
 
 interface Trail {
@@ -300,7 +318,7 @@ export class Contrails {
       tr.hs = strength;
       const last = tr.n > 0 ? (tr.n - 1) * S : -1;
       const far = last < 0 || (x - tr.pts[last]) ** 2 + (y - tr.pts[last + 1]) ** 2 + (z - tr.pts[last + 2]) ** 2 > STEP_M * STEP_M;
-      if (far || this.now - tr.pts[last + 3] > STEP_S) {
+      if (far || bent(tr, x, y, z) || this.now - tr.pts[last + 3] > STEP_S) {
         // Nothing to show and nothing left: hand the ribbon back.
         if (strength <= 0.01 && (last < 0 || tr.pts[last + 4] <= 0.01)) {
           if (this.alive(tr) === 0) {

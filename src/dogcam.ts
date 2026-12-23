@@ -10,9 +10,9 @@
  *   and you see them sail past.
  *
  * In both the horizon tips over as you turn. A barrel roll punches it in close behind you and throws the horizon hard
- * over with you, then draws back out to show you who flew wide. Your steering in the air doesn't go by the camera (see flyStick), so it's
- * exactly as it was. With Reduce motion it isn't used: the view stays where it always is. Kept free of three.js, so the
- * tests can drive it.
+ * over with you, then draws back out to show you who flew wide. Your steering in the air doesn't go by the camera (see
+ * flyStick), so it's exactly as it was. With Reduce motion it isn't used: the view stays where it always is. Kept free
+ * of three.js, so the tests can drive it.
  */
 import { flies, isHeli } from "./animals";
 import { onTail } from "./dogfight";
@@ -34,8 +34,12 @@ export const DOGCAM = {
   low: 6,
   lowUp: 0.35,
   /** One further back than tailMax isn't in the picture yet: until it is, the view waits this far behind you (m). */
-  tailMax: 9.5,
+  tailMax: 14,
   wait: 9.5,
+  /** Past 8 m back it flies this much lower over you for each meter, so they stay up in the picture. */
+  overFar: 0.16,
+  /** It keeps this far from whoever is on your tail, or was a moment ago, however close they come by (m). */
+  clear: 4.6,
   /** A helicopter is bigger: it stands back and up by this much more for one. */
   heliBack: 1.8,
   heliUp: 0.6,
@@ -49,18 +53,18 @@ export const DOGCAM = {
   tip: 0.085,
   tipMax: 0.3,
   tipHeli: 0.035,
-  /** A barrel roll: it punches in to this far behind you and over you, and looks out this high ahead of you (m). */
-  rollBack: 4,
-  rollUp: 1.7,
-  rollLook: 1.4,
-  /** It's there almost at once, and takes its time drawing back out. */
+  /** A barrel roll: it punches in to this far behind you and over you, looking right at you: this far past you and this high (m). */
+  rollBack: 5,
+  rollUp: 2,
+  rollAhead: 1.5,
+  rollLook: 1.1,
+  /** It's there almost at once, stays till this far through the roll (0 to 1), and is back out as you come round. */
   rollIn: 18,
-  rollOut: 3.5,
+  rollStay: 0.45,
+  rollOut: 7,
   /** The horizon goes this far over with you (rad), and from this far through the roll (0 to 1) it levels off again. */
   rollTip: 0.8,
   rollLevel: 0.5,
-  /** You slide up to this far across the picture before it catches up with you (m), on top of its usual lag. */
-  rollSlide: 0.3,
   /** It comes in this quickly, and waits this long after the fight before it goes back out this slowly. */
   inRate: 3.2,
   outRate: 1.3,
@@ -114,16 +118,18 @@ export class DogCam {
   private rise = 0;
   private slid = 0;
   private extra = 0;
-  /** In a roll: how far to your left it trails you as you flick aside (m). */
-  private trail = 0;
+  /** Whoever is on your tail, or was in the last `foeT` seconds. */
+  private foe: Player | undefined;
+  private foeT = 0;
   private heli = false;
   private wait = 0;
   private turn = 0;
   private lastH = Number.NaN;
 
   reset(): void {
-    this.k = this.near = this.loop = this.yaw = this.roll = this.punch = this.trail = this.lift = this.crowd = this.rise = this.slid = this.extra = this.wait = this.turn = 0;
+    this.k = this.near = this.loop = this.yaw = this.roll = this.punch = this.foeT = this.lift = this.crowd = this.rise = this.slid = this.extra = this.wait = this.turn = 0;
     this.tail = DOGCAM.wait;
+    this.foe = undefined;
     this.lastH = Number.NaN;
   }
 
@@ -136,6 +142,8 @@ export class DogCam {
     this.heli = isHeli(me.def);
     this.wait = up && (rival || chaser || m.missileLock) ? DOGCAM.hold : Math.max(0, this.wait - dt);
     const inn = this.wait > 0 && up;
+    this.foeT = chaser ? 3 : this.foeT - dt;
+    this.foe = chaser ?? (this.foeT > 0 && this.foe && this.foe.out <= 0 ? this.foe : undefined);
 
     let yaw = 0;
     let lift = 0;
@@ -159,7 +167,8 @@ export class DogCam {
       const d = Math.hypot(chaser.x - me.x, chaser.z - me.z);
       const seen = d < DOGCAM.tailMax;
       this.tail += ((seen ? Math.max(3, d) + DOGCAM.shoulder : DOGCAM.wait) - this.tail) * ease(3);
-      this.rise += (clamp(chaser.y - me.y, 0, 5) - this.rise) * ease(4);
+      const low = seen ? Math.max(0, d - 8) * DOGCAM.overFar : 0;
+      this.rise += (clamp(chaser.y - me.y, 0, 5) - low - this.rise) * ease(4);
       this.slid += ((seen ? (leftHanded ? DOGCAM.side : -DOGCAM.side) : 0) - this.slid) * ease(3);
     }
     this.extra += (Math.max(0, DOGCAM.low - me.alt) * DOGCAM.lowUp - this.extra) * ease(3);
@@ -179,13 +188,10 @@ export class DogCam {
     this.crowd += (crowd - this.crowd) * ease(3);
     let tip = clamp(this.turn * (this.heli ? DOGCAM.tipHeli : DOGCAM.tip), -DOGCAM.tipMax, DOGCAM.tipMax);
     const rolling = up && me.rollT > 0;
-    this.trail = 0;
-    if (rolling) {
-      const u = 1 - me.rollT / tune.rollTime;
-      tip -= me.rollDir * DOGCAM.rollTip * (1 - smooth(DOGCAM.rollLevel, 1, u));
-      this.trail = me.rollDir * DOGCAM.rollSlide * Math.sin(Math.PI * u);
-    }
-    this.punch += ((rolling ? 1 : 0) - this.punch) * ease(rolling ? DOGCAM.rollIn : DOGCAM.rollOut);
+    const u = rolling ? 1 - me.rollT / tune.rollTime : 1;
+    if (rolling) tip -= me.rollDir * DOGCAM.rollTip * (1 - smooth(DOGCAM.rollLevel, 1, u));
+    const tight = u < DOGCAM.rollStay;
+    this.punch += ((tight ? 1 : 0) - this.punch) * ease(tight ? DOGCAM.rollIn : DOGCAM.rollOut);
     this.roll += ((up ? tip : 0) - this.roll) * ease(rolling ? 16 : 9);
   }
 
@@ -197,12 +203,24 @@ export class DogCam {
     const p = this.punch;
     const back = (mix(mix(this.tail, DOGCAM.back + DOGCAM.crowd * this.crowd, h), DOGCAM.rollBack, p) + (this.heli ? DOGCAM.heliBack : 0)) * zoom;
     const up = (mix(mix(DOGCAM.over + this.rise, DOGCAM.up - this.lift * 0.35, h), DOGCAM.rollUp, p) + this.extra * (1 - p) + (this.heli ? DOGCAM.heliUp : 0)) * zoom;
-    const side = mix(this.slid * (1 - h), this.trail, p) * zoom;
+    const side = this.slid * (1 - h) * (1 - p) * zoom;
     this.eye.x = x - fx * back + fz * side;
     this.eye.y = y + up;
     this.eye.z = z - fz * back - fx * side;
-    this.at.x = x + fx * DOGCAM.ahead + fz * side * 0.4;
+    // Never in the way of a rival coming by, or they'd fill the picture and hide you. One still behind it isn't in the picture.
+    if (this.foe) {
+      const dx = this.eye.x - this.foe.x;
+      const dy = this.eye.y - this.foe.y - 0.9;
+      const dz = this.eye.z - this.foe.z;
+      const d = Math.hypot(dx, dy, dz) || 1;
+      const off = (Math.max(0, DOGCAM.clear - d) / d) * smooth(-0.5, 1, -dx * fx - dz * fz);
+      this.eye.x += dx * off;
+      this.eye.y += dy * off;
+      this.eye.z += dz * off;
+    }
+    const ahead = mix(DOGCAM.ahead, DOGCAM.rollAhead, p);
+    this.at.x = x + fx * ahead + fz * side * 0.4;
     this.at.y = y + mix(DOGCAM.look + this.lift * 0.45 * h, DOGCAM.rollLook, p);
-    this.at.z = z + fz * DOGCAM.ahead - fx * side * 0.4;
+    this.at.z = z + fz * ahead - fx * side * 0.4;
   }
 }

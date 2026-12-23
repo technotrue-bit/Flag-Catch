@@ -1,6 +1,6 @@
 import { PerspectiveCamera, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
-import { DogCam } from "./dogcam";
+import { DOGCAM, DogCam } from "./dogcam";
 import { type Match, NO_INPUT, createMatch, setAnimal, step, tune } from "./sim";
 
 type P = Match["players"][number];
@@ -115,9 +115,10 @@ describe("the dogfight camera", () => {
     }
   };
 
-  it("a barrel roll brings it in close and tips the horizon hard over, from the first frames", () => {
-    for (const dir of [1, -1]) {
-      const { m, me } = meet({ y: 0.8, z: -8 });
+  it("a barrel roll brings it in close and tips the horizon hard over, from the first frames, with you in the middle", () => {
+    // The one on your tail may be right behind where it punches in to.
+    for (const [dir, z] of [[1, -8], [-1, -6]]) {
+      const { m, me } = meet({ y: 0.8, z });
       const cam = settle(m, me);
       const far = seen(cam, me, me).far;
       me.rollDir = dir;
@@ -125,26 +126,53 @@ describe("the dogfight camera", () => {
       // Rolling to your right leans the view to the right, which is below 0.
       expect(-cam.roll * dir).toBeGreaterThan(0.3);
       expect(seen(cam, me, me).far).toBeLessThan(far * 0.6);
-      roll(cam, m, me, 0.1, 0.3);
-      expect(-cam.roll * dir).toBeGreaterThan(0.6);
-      // A flyer stands about 1.8 m tall with its wings going: a third of the frame or more.
-      const you = seen(cam, me, me, 0.9);
-      expect(1.8 / (2 * you.far * Math.tan((31 * Math.PI) / 180))).toBeGreaterThan(0.33);
-      expect(inside(you)).toBe(true);
+      let big = 0;
+      for (let t = 0.1; t < tune.rollTime; t += 1 / 60) {
+        roll(cam, m, me, t, t + 1 / 60);
+        const you = seen(cam, me, me, 0.9);
+        // Near enough the middle that however far the view tips, you're never at its edge: nearest of all while you're big.
+        const tight = t > 0.13 && t < DOGCAM.rollStay * tune.rollTime;
+        expect(Math.hypot((you.x - 0.5) * (932 / 430), you.y - 0.5)).toBeLessThan(tight ? 0.12 : 0.2);
+        if (tight) expect(-cam.roll * dir).toBeGreaterThan(0.5);
+        // A flyer stands about 1.8 m tall.
+        big = Math.max(big, 1.8 / (2 * you.far * Math.tan((31 * Math.PI) / 180)));
+      }
+      expect(big).toBeGreaterThan(0.25);
     }
   });
 
-  it("out of the roll it levels off and draws back, so you see the one you shook fly wide", () => {
+  it("out of the roll it levels off and draws back at once, so you see the one you shook fly wide", () => {
     const { m, me, foe } = meet({ y: 0.8, z: -8 });
     const cam = settle(m, me);
     me.rollDir = 1;
+    // They lose you as you flick aside, and fly on where they were going: off to your left, a little behind.
+    Object.assign(foe, { foe: -1, offId: me.id, offT: 4, x: me.x + tune.rollShift, z: me.z - 5 });
     roll(cam, m, me, 0, tune.rollTime);
     me.rollT = 0;
-    // They've lost you, and fly on where they were going: off to your left now, a little behind.
-    Object.assign(foe, { foe: -1, offId: me.id, offT: 4, x: me.x + tune.rollShift, z: me.z - 5 });
-    for (let i = 0; i < 50; i++) cam.update(1 / 60, m, me, me.heading);
-    expect(Math.abs(cam.roll)).toBeLessThan(0.08);
+    for (let i = 0; i < 12; i++) cam.update(1 / 60, m, me, me.heading);
     expect(inside(seen(cam, me, me)) && inside(seen(cam, me, foe))).toBe(true);
+    for (let i = 0; i < 30; i++) cam.update(1 / 60, m, me, me.heading);
+    expect(Math.abs(cam.roll)).toBeLessThan(0.08);
+  });
+
+  it("has someone further back on your tail in the picture too, as soon as they're near enough to make out", () => {
+    for (const z of [-11, -13.5]) {
+      const { m, me, foe } = meet({ y: 0.8, z });
+      const cam = settle(m, me);
+      const you = seen(cam, me, me);
+      expect(inside(you) && inside(seen(cam, me, foe))).toBe(true);
+      expect(seen(cam, me, foe, 1.8).y).toBeGreaterThan(you.y);
+    }
+  });
+
+  it("keeps clear of a rival who comes right by it", () => {
+    const { m, me, foe } = meet({ y: 0.8, z: -8 });
+    const cam = settle(m, me);
+    seen(cam, me, me);
+    // They swing round and come straight at the lens.
+    Object.assign(foe, { x: cam.eye.x + 0.8, y: cam.eye.y - 1, z: cam.eye.z + 1.5 });
+    cam.update(1 / 60, m, me, me.heading);
+    expect(seen(cam, me, foe).far).toBeGreaterThan(4);
   });
 
   it("stands off over the top of a loop, so you stay in the picture", () => {
