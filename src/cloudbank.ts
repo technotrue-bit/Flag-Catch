@@ -14,6 +14,10 @@
  * After that the sky dome (sky.ts) only reads the finished picture, once a
  * pixel. It keeps how lit each part is, not its color, so the same strip takes
  * the light of any hour or weather.
+ *
+ * The clouds that drift over the island are sculpted the same way, a few side
+ * by side on a small strip of their own. They are seen from every side, so
+ * theirs keeps which way each part faces, and they are lit as they are drawn.
  */
 import * as THREE from "three";
 import { SUN_DIR } from "./atmos";
@@ -42,11 +46,11 @@ export interface Puff {
   far: number;
 }
 
-/**
- * Heaps the puffs. `amount` is how much cloud there is (1 on a fair day). In a
- * storm the heaps stand taller and the sky above them fills in.
- */
-export function cloudPuffs(rng: () => number, amount = 1, storm = false): Puff[] {
+/** How many different clouds drift over the island, side by side round their own strip. */
+export const CARD_KINDS = 4;
+
+/** Heaps puffs into clouds. `heap` adds one: towers side by side, tallest near the middle, over a skirt of low puffs. */
+function heaper(rng: () => number) {
   const puffs: Puff[] = [];
   const span = (a: number, b: number) => a + (b - a) * rng();
   const add = (p: Puff) => {
@@ -73,7 +77,6 @@ export function cloudPuffs(rng: () => number, amount = 1, storm = false): Puff[]
       }
     }
   };
-  /** Towers side by side, tallest near the middle, over a skirt of low puffs. */
   const heap = (x: number, base: number, tall: number, wide: number, towers: number, z: number, far: number, spread = 1) => {
     const peak = span(-0.35, 0.35);
     const top = base + tall;
@@ -89,13 +92,33 @@ export function cloudPuffs(rng: () => number, amount = 1, storm = false): Puff[]
       add({ x: (((x + u * wide * spread * 0.6) % TAU) + TAU) % TAU, y: base + r * 0.3, r, z: z + 0.05 + span(0, 0.03), base, top, far });
     }
   };
+  return { puffs, span, heap };
+}
+
+/** The clouds that drift over the island: fair weather heaps, each alone in its own quarter of the strip. */
+export function cardPuffs(rng: () => number): Puff[] {
+  const { puffs, span, heap } = heaper(rng);
+  for (let i = 0; i < CARD_KINDS; i++) heap(((i + 0.5) / CARD_KINDS) * TAU, 0.05, span(0.34, 0.46), span(0.84, 0.98), 4 + (i % 2), 0.1, 0);
+  return puffs;
+}
+
+/**
+ * The far clouds. `amount` is how much cloud there is (1 on a fair day). In a
+ * storm the heaps stand taller and the sky above them fills in.
+ */
+export function cloudPuffs(rng: () => number, amount = 1, storm = false): Puff[] {
+  const { puffs, span, heap } = heaper(rng);
   const k = (0.55 + 0.45 * Math.min(1, amount)) * (storm ? 1.45 : 1);
   // A match opens looking along the island (toward -z or +z, a quarter turn either way from +x), so the tallest
   // heaps stand to each side of those two lines.
   const heroes = [-68, -122, 112, 58].map((deg) => ((deg + 360) % 360) * (Math.PI / 180));
-  for (const x of heroes) heap(x + span(-0.05, 0.05), -0.03, span(0.34, 0.41) * k, span(0.95, 1.15), 5, 0.08, 0.8);
-  // One bank runs all the way round behind them, rolling higher and lower, so they rise out of something.
-  for (let i = 0; i < 22; i++) heap(((i + span(0.2, 0.8)) / 22) * TAU, -0.03, (0.18 + 0.05 * Math.sin(i * 1.7) + span(-0.02, 0.02)) * k, span(0.42, 0.56), 4, 0, 1);
+  for (const x of heroes) heap(x + span(-0.05, 0.05), -0.03, span(0.34, 0.41) * k, span(0.95, 1.15), 4, 0.08, 0.8);
+  // One bank runs all the way round behind them, rolling higher and lower, so they rise out of something. It swells
+  // toward the ends of the island, so land and trees stand dark against one bright mass there.
+  for (let i = 0; i < 22; i++) {
+    const x = ((i + span(0.2, 0.8)) / 22) * TAU;
+    heap(x, -0.03, (0.18 + 0.04 * Math.sin(i * 1.7) + span(-0.02, 0.02) + 0.1 * Math.sin(x) ** 6) * k, span(0.56, 0.72), 3, 0, 1);
+  }
   // Middling ones stand in front.
   for (let i = 0; i < 6; i++) heap((i / 6) * TAU + span(0.1, 0.5), -0.03, span(0.12, 0.18) * k, span(0.5, 0.75), 5, 0.24, 0.5);
   // The nearest row, low along the horizon.
@@ -170,19 +193,24 @@ function reliefMaterial(width: number): THREE.ShaderMaterial {
         }
         return 1.0 - min(near, 1.0);
       }
+      // Bumps on bumps, the finer ones only where the puff is big enough to show them (vBig: its radius in texels).
+      float lumps(vec2 on) {
+        return 0.66 * bumps(on * 1.45) + 0.24 * bumps(on * 3.3 + 7.7) * smoothstep(5.0, 14.0, vBig) + 0.1 * bumps(on * 7.0 + 3.1) * smoothstep(14.0, 34.0, vBig);
+      }
       void main() {
         // Bumps crowd together toward the ball's edge, as on a real one.
         float l = min(length(vQ), 1.0);
         vec2 on = vQ * (l > 0.001 ? asin(l) / l : 1.0) + vCloud.w;
-        // Finer bumps only where the puff is big enough to show them (vBig: its radius in texels).
-        float b = 0.66 * bumps(on * 1.45) + 0.24 * bumps(on * 3.3 + 7.7) * smoothstep(5.0, 14.0, vBig) + 0.1 * bumps(on * 7.0 + 3.1) * smoothstep(14.0, 34.0, vBig);
-        float r = 0.84 + 0.28 * b;
+        float b = lumps(on);
+        // The outline is the bumps along the ball's edge alone, so none of them break off as specks.
+        float edge = 0.89 + 0.19 * lumps(vQ / max(length(vQ), 0.001) * 1.5708 + vCloud.w);
         float d2 = dot(vQ, vQ);
-        if (d2 > r * r) discard;
+        if (d2 > edge * edge) discard;
+        float r = mix(0.87 + 0.22 * b, edge, smoothstep(0.5, 1.0, length(vQ) / edge));
         // The flat base, a little uneven.
         float y = vPuff.y + vQ.y * vPuff.z;
         if (y < vCloud.x + 0.35 * vPuff.z * (0.5 - b)) discard;
-        float h = vPuff.w + vPuff.z * (sqrt(r * r - d2) * 0.85 + 0.16 * b);
+        float h = vPuff.w + vPuff.z * (sqrt(max(r * r - d2, 0.0)) * 0.85 + 0.16 * b);
         gl_FragDepth = 1.0 - clamp(h, 0.0, 0.9999);
         float up = clamp((y - vCloud.x) / max(vCloud.y - vCloud.x, 0.001), 0.0, 1.0);
         // Alpha 0 is open sky; the rest holds how far off the cloud is.
@@ -191,9 +219,14 @@ function reliefMaterial(width: number): THREE.ShaderMaterial {
   });
 }
 
-/** The second pass: the sun on the relief. Red how sunlit, green how open to the sky, blue how thin the edge is, alpha cloud or not. */
-function lightMaterial(relief: THREE.Texture, w: number, h: number, storm: boolean): THREE.ShaderMaterial {
+/**
+ * The second pass: the sun on the relief. Red how sunlit, green how open to the sky, blue how thin the edge is, alpha
+ * cloud or not. With `form`, red and green are which way it faces (right and up, a half for straight at you) and blue
+ * how open it is.
+ */
+function lightMaterial(relief: THREE.Texture, w: number, h: number, storm: boolean, form: boolean): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
+    defines: form ? { FORM: "" } : {},
     depthTest: false,
     depthWrite: false,
     uniforms: { tRelief: { value: relief }, uTexel: { value: new THREE.Vector2(1 / w, 1 / h) }, uSun: { value: SUN_DIR.clone() }, uHeavy: { value: storm ? 1 : 0 } },
@@ -243,8 +276,9 @@ function lightMaterial(relief: THREE.Texture, w: number, h: number, storm: boole
         float up = t.b;
         float far = (1.0 - t.a) / 0.6;
         // Mostly the big form, then the billows, with only a hint of the small bumps: a cloud is vapor, not rock.
-        vec2 g = slope(at, h, 1.5) * 0.08 + slope(at, h, 5.0) * 0.27 + slope(at, h, 15.0) * 0.4 + slope(at, h, 32.0) * 0.4;
+        vec2 g = slope(at, h, 1.5) * 0.04 + slope(at, h, 5.0) * 0.16 + slope(at, h, 15.0) * 0.4 + slope(at, h, 32.0) * 0.52;
         vec3 n = normalize(vec3(-g, 1.0));
+        #ifndef FORM
         // The sun as seen from here: how far to the right, up, and behind you it is. Leaned to the side and up a
         // little, so clouds straight across from the sun keep their form.
         float a = at.x * ${TAU.toFixed(8)};
@@ -260,6 +294,7 @@ function lightMaterial(relief: THREE.Texture, w: number, h: number, storm: boole
           s *= 1.22;
         }
         lit *= 1.0 - mix(0.45, 0.8, uHeavy) * shadow;
+        #endif
         // Creases and undersides see less of the sky.
         float shut = 0.0;
         for (int i = 0; i < 12; i++) {
@@ -270,12 +305,16 @@ function lightMaterial(relief: THREE.Texture, w: number, h: number, storm: boole
         }
         float open = 1.0 - min(0.8, shut / mix(10.0, 7.0, uHeavy));
         open *= mix(0.35, 1.0, smoothstep(-0.75, 0.35, n.y)) * mix(mix(0.8, 0.45, uHeavy), 1.0, smoothstep(0.0, 0.5, up));
+        #ifdef FORM
+        gl_FragColor = vec4(vec3(n.xy * 0.5 + 0.5, open) * cover, cover);
+        #else
         lit *= mix(mix(0.62, 0.3, uHeavy), 1.0, smoothstep(0.05, 0.7, up));
         // The air pales the farthest row a little.
         lit = mix(lit, 0.62, 0.12 * far);
         open = mix(open, 0.75, 0.15 * far);
         float thin = pow(1.0 - n.z, 2.0);
         gl_FragColor = vec4(vec3(lit, open, thin) * cover, cover);
+        #endif
       }`,
   });
 }
@@ -289,7 +328,7 @@ function softenMaterial(light: THREE.Texture, w: number, h: number): THREE.Shade
     depthTest: false,
     depthWrite: false,
     // Blurred over the same stretch of sky whatever the strip's size.
-    uniforms: { tLight: { value: light }, uTexel: { value: new THREE.Vector2(1 / w, 1 / h) }, uWide: { value: w / 4096 } },
+    uniforms: { tLight: { value: light }, uTexel: { value: new THREE.Vector2(1 / w, 1 / h) }, uWide: { value: w / 2700 } },
     vertexShader: FULL_VERTEX,
     fragmentShader: /* glsl */ `
       uniform sampler2D tLight;
@@ -313,7 +352,7 @@ function softenMaterial(light: THREE.Texture, w: number, h: number): THREE.Shade
         // The outline wanders a little...
         vec2 push = vec2(noise(vUv, 420.0), noise(vUv + 0.37, 420.0)) - 0.5;
         push += 0.3 * (vec2(noise(vUv + 0.71, 1100.0), noise(vUv + 0.13, 1100.0)) - 0.5);
-        vec2 at = vUv + push * vec2(0.0042, 0.0336);
+        vec2 at = vUv + push * vec2(0.0026, 0.0208);
         vec4 sum = vec4(0.0);
         float all = 0.0;
         for (int y = -4; y <= 4; y++) for (int x = -4; x <= 4; x++) {
@@ -324,7 +363,7 @@ function softenMaterial(light: THREE.Texture, w: number, h: number): THREE.Shade
         }
         // ...and thins out unevenly.
         float fray = noise(vUv + 0.53, 700.0) * 0.6 + noise(vUv + 0.29, 1700.0) * 0.4 - 0.5;
-        float a = smoothstep(0.06, 0.95, sum.a / all + fray * 0.45 * (1.0 - sum.a / all));
+        float a = smoothstep(0.14, 0.82, sum.a / all + fray * 0.3 * (1.0 - sum.a / all));
         gl_FragColor = vec4(sum.rgb / max(sum.a, 0.001) * a, a);
       }`,
   });
@@ -338,10 +377,12 @@ export interface CloudStrip {
   dispose(): void;
 }
 
-/** A strip for these puffs, `width` texels round (an eighth of that tall). */
-export function cloudStrip(puffs: Puff[], width: number, storm = false): CloudStrip {
+/** A strip for these puffs, `width` texels round (an eighth of that tall). `form` keeps the clouds' shape, to be lit as they are drawn. */
+export function cloudStrip(puffs: Puff[], width: number, storm = false, form = false): CloudStrip {
   const h = width / 8;
-  const target = new THREE.WebGLRenderTarget(width, h, { depthBuffer: false, wrapS: THREE.RepeatWrapping, magFilter: THREE.LinearFilter, minFilter: THREE.LinearFilter });
+  // Drifting clouds are seen from near and far, so theirs has smaller copies for the far ones.
+  const min = form ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
+  const target = new THREE.WebGLRenderTarget(width, h, { depthBuffer: false, wrapS: THREE.RepeatWrapping, magFilter: THREE.LinearFilter, minFilter: min, generateMipmaps: form });
   return {
     texture: target.texture,
     bake(renderer) {
@@ -358,7 +399,7 @@ export function cloudStrip(puffs: Puff[], width: number, storm = false): CloudSt
       geo.instanceCount = puffs.length;
       const passes = [
         { mesh: new THREE.Mesh(geo, reliefMaterial(width)), into: relief },
-        { mesh: new THREE.Mesh(quad, lightMaterial(relief.texture, width, h, storm)), into: light },
+        { mesh: new THREE.Mesh(quad, lightMaterial(relief.texture, width, h, storm, form)), into: light },
         { mesh: new THREE.Mesh(quad, softenMaterial(light.texture, width, h)), into: target },
       ];
       const camera = new THREE.Camera();

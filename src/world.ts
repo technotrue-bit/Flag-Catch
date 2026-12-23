@@ -11,7 +11,7 @@ import { ATMO, SUN_DIR, atmosphereFor, setAtmosphere } from "./atmos";
 import { type Splashes, rainSplashes, rainStreaks } from "./rain";
 import { bakeDepth, depthNorm, lavaMaterial, seaMaterial, swellLift, wetGround } from "./sea";
 import { buildTiles } from "./tiles";
-import { type Motes, type Sunbeams, buildClouds, buildMotes, buildSkyDome, buildSunbeams, skyLookFor } from "./sky";
+import { type Motes, type Sunbeams, buildClouds, buildMotes, buildSkyDome, buildSunbeams, cloudGlow, skyLookFor } from "./sky";
 import { buildBackdrop } from "./backdrop";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { addBulbs, bulbMaterial, bulbsAlike, fuseParts, mergeStatic } from "./merge";
@@ -127,7 +127,7 @@ export function buildWorld(
   const isLava = def.liquid === "lava";
   // The air (see atmos.ts): mist, warmth toward the sun and cloud shadows drifting with the wind.
   const drift = (stormy ? 3.8 : 1 + match.weather.windVisual * 1.4) * 1.1;
-  setAtmosphere(atmosphereFor(time, match.weather.rain, stormy, isLava, !look.atmosphere), drift, drift * 0.2, mixHex(P.fog, P.skyTop, 0.5));
+  setAtmosphere(atmosphereFor(time, match.weather.rain, stormy, isLava, !look.atmosphere), drift, drift * 0.2, mixHex(P.fog, P.skyTop, 0.5), cloudGlow(P, time));
   const skyLook = skyLookFor(time, match.weather.rain + (stormy ? 0.7 : 0), isLava);
   const group = new THREE.Group();
   scene.add(group);
@@ -441,8 +441,9 @@ export function buildWorld(
   // Flowers, rocks, props, clouds and grass each draw from their own stream, so moving a tree never moves them.
   group.add(buildFlowersAndRocks(match, mulberry32(31), def, look, smalls, trails));
   group.add(buildProps(match, mulberry32(37), def, look, smalls, spawnKeep));
-  const clouds = buildClouds(mulberry32(41), def, match.weather, P, time, look.level === "high");
+  const clouds = buildClouds(mulberry32(41), def, match.weather, P, time);
   group.add(clouds.mesh);
+  owned.push(clouds);
   const weathers = buildWeather(def, match.weather, look, holiday, time);
   for (const w of weathers) {
     group.add(w.points);

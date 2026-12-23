@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { ATMO3, SUN_DIR, airHue, atmosphereFor, installAtmosphere, setAtmosphere } from "./atmos";
+import { ATMO3, ATMO4, SUN_DIR, airHue, atmosphereFor, installAtmosphere, setAtmosphere } from "./atmos";
 import { lightFor, mixHex } from "./daytime";
 import { groundRamp } from "./groundpaint";
 import { mulberry32 } from "./rng";
@@ -40,13 +40,25 @@ describe("the far air", () => {
     expect(ATMO3.x).toBeGreaterThan(0);
   });
 
+  it("glows with the bright clouds' light on a fair day, and not at night, in rain, in storms or over lava", () => {
+    for (const time of ["morning", "day", "sunset"] as const) expect(atmosphereFor(time, 0, false, false, false).glow, time).toBeGreaterThan(0);
+    expect(atmosphereFor("night", 0, false, false, false).glow ?? 0).toBe(0);
+    expect(atmosphereFor("day", 0.6, false, false, false).glow).toBe(0);
+    expect(atmosphereFor("day", 0, true, false, false).glow).toBe(0);
+    expect(atmosphereFor("day", 0, false, true, false).glow).toBe(0);
+    setAtmosphere(atmosphereFor("day", 0, false, false, false), 1, 0, "#7cc4f2", "#fff4e0");
+    const c = new THREE.Color("#fff4e0");
+    expect([ATMO4.y, ATMO4.z, ATMO4.w]).toEqual([c.r, c.g, c.b]);
+    expect(ATMO4.x).toBeGreaterThan(0);
+  });
+
   it("holds back from animals and their rides, so a rival across the meadow stands out", () => {
     installAtmosphere();
     const mat = new THREE.MeshToonMaterial();
     shadeToon(mat, null);
     expect(mat.defines).toHaveProperty("FC_ACTOR");
     const fog = THREE.ShaderChunk.fog_fragment;
-    expect(fog).toMatch(/#ifdef FC_ACTOR[\s\S]*fogDrain \*= 0\.\d+;[\s\S]*fogHaze \*= 0\.\d+;[\s\S]*#endif/);
+    expect(fog).toMatch(/#ifdef FC_ACTOR[\s\S]*fogDrain \*= 0\.\d+;[\s\S]*fogVeil \*= 0\.\d+;[\s\S]*#endif/);
   });
 });
 

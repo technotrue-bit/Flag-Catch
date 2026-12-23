@@ -41,6 +41,8 @@ export const ATMO3 = { x: 0, y: 1, z: 1, w: 1 };
 export const BLAST = { x: 0, y: 0, z: 0, w: 0 };
 /** How far an explosion's light reaches, in meters. */
 export const BLAST_REACH = 11;
+/** x: how strongly sunlit haze glows over the distance, y, z and w: its color (linear). */
+export const ATMO4 = { x: 0, y: 1, z: 1, w: 1 };
 /** x: distance haze strength, y: cloud shadow strength, z and w: how the shadows drift (meters a second). */
 export const ATMO2 = { x: 0, y: 0, z: 1.2, w: 0.3 };
 
@@ -55,14 +57,16 @@ export interface Atmosphere {
   grade?: { warm: number; cool: number };
   /** How far things turn toward the air's own hue with distance (0 for none), keeping their light and shade. */
   drain?: number;
+  /** How strongly the bright clouds' light spills over the far treeline and hilltops (0 for none). */
+  glow?: number;
 }
 
 /** The air for a match: the time of day, how rainy, and whether it's a lava world or Low graphics. */
 export function atmosphereFor(time: Daytime, rain: number, storm: boolean, lava: boolean, low: boolean): Atmosphere {
   const base: Record<Daytime, Atmosphere> = {
-    morning: { mist: 0.4, mistTop: 2.6, warm: 0.18, cloudShadow: 0.18, haze: 0.4, grade: { warm: 0.04, cool: 0.05 }, drain: 0.5 },
-    day: { mist: 0.2, mistTop: 2.2, warm: 0.1, cloudShadow: 0.42, haze: 0.45, grade: { warm: 0.08, cool: 0.1 }, drain: 0.66 },
-    sunset: { mist: 0.24, mistTop: 1.8, warm: 0.28, cloudShadow: 0.12, haze: 0.36, grade: { warm: 0.06, cool: 0.04 }, drain: 0.35 },
+    morning: { mist: 0.4, mistTop: 2.6, warm: 0.18, cloudShadow: 0.18, haze: 0.4, grade: { warm: 0.04, cool: 0.05 }, drain: 0.5, glow: 0.3 },
+    day: { mist: 0.2, mistTop: 2.2, warm: 0.1, cloudShadow: 0.42, haze: 0.45, grade: { warm: 0.08, cool: 0.1 }, drain: 0.66, glow: 0.34 },
+    sunset: { mist: 0.24, mistTop: 1.8, warm: 0.28, cloudShadow: 0.12, haze: 0.36, grade: { warm: 0.06, cool: 0.04 }, drain: 0.35, glow: 0.3 },
     night: { mist: 0.26, mistTop: 2, warm: 0, cloudShadow: 0, grade: { warm: 0, cool: 0.03 }, drain: 0.4 },
   };
   const a = { ...base[time] };
@@ -74,8 +78,10 @@ export function atmosphereFor(time: Daytime, rain: number, storm: boolean, lava:
     a.warm *= 0.4;
     a.cloudShadow *= 0.35;
     if (a.grade) a.grade = { warm: a.grade.warm * 0.3, cool: a.grade.cool * 0.6 };
+    a.glow = 0;
   }
   if (lava) {
+    a.glow = 0;
     a.mist = Math.max(a.mist, 0.2);
     a.cloudShadow = Math.min(a.cloudShadow, 0.12);
   }
@@ -98,8 +104,8 @@ export function airHue(air: string): THREE.Color {
   return new THREE.Color(1, 1, 1).lerp(c, full);
 }
 
-/** Set the air for the island being built. */
-export function setAtmosphere(a: Atmosphere, windX = 1.2, windZ = 0.3, air = "#ffffff"): void {
+/** Set the air for the island being built: its settings, the wind, the air's color and the color its sunlit haze glows. */
+export function setAtmosphere(a: Atmosphere, windX = 1.2, windZ = 0.3, air = "#ffffff", glow = "#ffffff"): void {
   ATMO.x = a.mist;
   ATMO.y = a.mistTop;
   ATMO.z = a.warm;
@@ -109,6 +115,11 @@ export function setAtmosphere(a: Atmosphere, windX = 1.2, windZ = 0.3, air = "#f
   ATMO3.y = hue.r;
   ATMO3.z = hue.g;
   ATMO3.w = hue.b;
+  const light = new THREE.Color(glow);
+  ATMO4.x = a.glow ?? 0;
+  ATMO4.y = light.r;
+  ATMO4.z = light.g;
+  ATMO4.w = light.b;
   GRADE.warm = a.grade?.warm ?? 0.012;
   GRADE.cool = a.grade?.cool ?? 0;
   ATMO2.y = a.cloudShadow;
@@ -159,6 +170,7 @@ export function installAtmosphere(): void {
 	uniform vec4 fogAtmo2;
 	uniform vec4 fogAtmo3;
 	uniform vec4 fogBlast;
+	uniform vec4 fogAtmo4;
 	#ifdef FOG_EXP2
 		uniform float fogDensity;
 	#else
@@ -195,21 +207,25 @@ export function installAtmosphere(): void {
 	// you keeps its color.
 	float fogUp = max( cameraPosition.y - ${(WATER_Y + 10).toFixed(2)}, 0.0 );
 	float fogDrain = fogAtmo3.x * ( 1.0 - exp( - max( vFogDepth - 10.0 - 1.3 * fogUp, 0.0 ) / ( 28.0 + fogUp ) ) );
-	// Haze: the air itself shows in front of the land, a clear blue before it is a pale one.
-	float fogHaze = fogAtmo2.x * ( 1.0 - exp( - max( vFogDepth - 12.0 - 1.3 * fogUp, 0.0 ) / ( 50.0 + fogUp ) ) );
+	// How much air there is in front of things.
+	float fogVeil = 1.0 - exp( - max( vFogDepth - 12.0 - 1.3 * fogUp, 0.0 ) / ( 50.0 + fogUp ) );
 	// Warm things (a dirt path, sand, trunks) keep their warmth longer: gold against blue green is what the eye follows.
 	fogDrain *= 1.0 - 0.6 * smoothstep( 0.0, 0.25, ( gl_FragColor.r - gl_FragColor.g ) / max( gl_FragColor.r, 0.001 ) );
 	#ifdef FC_ACTOR
 		// Animals and their rides stand out against it, so a rival across the meadow is easy to see.
 		fogDrain *= 0.25;
-		fogHaze *= 0.4;
+		fogVeil *= 0.4;
 	#endif
 	gl_FragColor.rgb = mix( gl_FragColor.rgb, dot( gl_FragColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) ) * fogAtmo3.yzw, fogDrain );
-	gl_FragColor.rgb = mix( gl_FragColor.rgb, dot( fogColor, vec3( 0.2126, 0.7152, 0.0722 ) ) * 0.8 * fogAtmo3.yzw, fogHaze );
-	fogFactor = 1.0 - ( 1.0 - fogFactor ) * ( 1.0 - fogMist );
-	// Aerial perspective: warmer toward the sun, a touch cooler away from it.
+	// Haze: the air itself shows in front of the land, a clear blue before it is a pale one.
+	gl_FragColor.rgb = mix( gl_FragColor.rgb, dot( fogColor, vec3( 0.2126, 0.7152, 0.0722 ) ) * 0.8 * fogAtmo3.yzw, fogAtmo2.x * fogVeil );
+	// The bright clouds' light spills over the far treeline and the tops of the hills, most toward the sun. The sea keeps
+	// its own color.
 	vec3 fogDir = normalize( vFogWorld - cameraPosition );
 	float fogSun = pow( max( dot( fogDir, ${S} ), 0.0 ), 3.0 );
+	gl_FragColor.rgb = mix( gl_FragColor.rgb, fogAtmo4.yzw, fogAtmo4.x * ( 0.8 + 0.5 * fogSun ) * fogVeil * smoothstep( ${(WATER_Y + 0.4).toFixed(2)}, ${(WATER_Y + 1.6).toFixed(2)}, vFogWorld.y ) );
+	fogFactor = 1.0 - ( 1.0 - fogFactor ) * ( 1.0 - fogMist );
+	// Aerial perspective: warmer toward the sun, a touch cooler away from it.
 	vec3 fogTint = mix( vec3( 1.0 - fogAtmo.z * 0.25, 1.0 - fogAtmo.z * 0.08, 1.0 + fogAtmo.z * 0.3 ), vec3( 1.0 + fogAtmo.z, 1.0 + fogAtmo.z * 0.35, 1.0 - fogAtmo.z * 0.7 ), fogSun );
 	gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor * fogTint, fogFactor );
 #endif`;
@@ -220,5 +236,6 @@ export function installAtmosphere(): void {
     shader.uniforms.fogAtmo2 = { value: ATMO2 };
     shader.uniforms.fogAtmo3 = { value: ATMO3 };
     shader.uniforms.fogBlast = { value: BLAST };
+    shader.uniforms.fogAtmo4 = { value: ATMO4 };
   }
 }
