@@ -26,7 +26,7 @@ import { leaveGame } from "./leave";
 import { reportReady } from "./ready";
 import { createControls, flyStick, heliStick, keyBinds, padBinds, reverseStick, scopeStick } from "./input";
 import { type Action, keyLabel, padLabel } from "./binds";
-import { ActionBuffer, SpeculativeDedup, latencyProfile } from "./latency";
+import { frameGap, ActionBuffer, SpeculativeDedup, latencyProfile } from "./latency";
 import { GrenadeTrigger, type GrenadeShot } from "./grenadetrigger";
 import { type AnimalRig, buildAnimal, FACE_BLINK, FACE_HAPPY, keepAnimalLook, prepareAnimal, setInkScale, TIRE_COLOR, TREAD_GAP } from "./critters";
 import { Exhaust } from "./exhaust";
@@ -4682,9 +4682,9 @@ function drawFrame(now: number): void {
   loading.drew();
   const work0 = performance.now();
   clock?.begin();
-  const gap = now - last;
+  const gap = frameGap(last, now);
   const dt = Math.min(0.1, gap / 1000);
-  last = now;
+  last = Math.max(last, now);
   // On TrueAIGaming.com the game's frame can take its new size after the
   // phone's turn events have fired, so check the size every frame too.
   if (window.innerWidth !== laidW || window.innerHeight !== laidH) resize();
