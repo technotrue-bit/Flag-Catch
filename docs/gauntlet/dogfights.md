@@ -70,3 +70,43 @@ Play gate, planes, main then ours. Knocked out: how many of 60 people were, in 2
 - 60 matches, 10 a side at Medium for 4 minutes, with a scripted person flying an Eagle: flags banked 4.4 → 4.6 (± 0.5), flags grabbed 18.9 → 18.6 (± 1.1), rival flyers the person knocks out 7.3 → 8.3 (± 0.9), and never more than three rivals after them at once on either.
 
 Next: the roll. The camera has to tip and push in from its first frame.
+
+## Round 2: a barrel roll throws the whole view over with you
+
+The gap, from round 1's bar gate: the camera reacted too late to the roll, with a level horizon for its first five frames and you small in the middle of it.
+
+What changed:
+
+- **A barrel roll punches the view in** close behind you and throws the horizon hard over the way you roll, both from its first frames. You stay near the middle of the picture, more than twice the size you were.
+- **It draws back out while you're still coming round**, in time to show the rival you shook, and it keeps clear of them if they come right by.
+- **A rival further back on your tail is in the picture too:** up to 14 m, where it was 9.5 m.
+- **Wingtip trails bend smoothly** round a roll. They used to turn in straight pieces.
+- **A ROLL or LOOP pressed as you're hit isn't lost.** A hit makes you flinch for about a third of a second and used to swallow the press. Now it goes off the moment you can fly again.
+
+Unchanged: how a roll or a loop flies, what it shakes off, how long it takes to come back, and every CPU. Reduce motion keeps the view it always had.
+
+Ship gate, blind against round 1, a roll to the right on Home Isle and one to the left on the Reef: **lost the first try, won the second.**
+
+- First try: "The player also gets cut off at the bottom edge mid-roll", and no pursuer to be seen in the first scene. It did hit harder: "A's close, violent roll hits much harder." So the view now looks right at you, and draws back sooner.
+- Second try: "The roll hits instantly: within 100 ms the horizon whips roughly 40 degrees and debris flies past the lens. In the top scene the pursuer bursts in at the right edge, sweeps over the player and exits through the top." The second scene went to round 1, "which stages a cleaner overshoot".
+- Round 1's gap: "No punch: it eases into a gentle bank."
+- Still wrong with ours: "The pursuer largely covers the player for about 300 ms mid-roll. In the bottom scene both end up tiny and he never leaves, so the escape has no payoff."
+
+Bar gate, blind against Ace Combat 7, the same two scenes as round 1: **lost both tries.** The first try took the chase, "narrowly", and the second lost both scenes.
+
+- First try, on the roll: "In frames 4 to 6 the owl slides into the bottom and right edges, partly out of view. Its trail then kinks into straight-sided shapes." Both are fixed in the second try.
+- Second try: "A's roll starts well (frames 2-5: hard horizon tilt, trees close), then falls apart." And the gap: "A's camera loses the fight. In the chase, the rival drops from ahead to between lens and player by frame 6, so pursuit reads as hovering. In the roll it crowds the lens again (frames 6-10), and the player ends up tiny."
+
+Play gate. The only thing that plays differently is the press that isn't lost, so this is someone pressing the button once when they're warned, and again if the rival is still there. The same 60 fights a row, round 1 then ours:
+
+| Knocked out in 20 seconds | Easy | Medium | Hard |
+|---|---|---|---|
+| Barrel roll, one press at a time | 12% → 10% | 17% → 17% | 20% → 13% |
+| Loop, one press at a time | 15% → 13% | 18% → 10% | 13% → 10% |
+| Presses that came mid-flinch, roll and loop | 1%, 1% | 1%, 6% | 6%, 1% |
+
+- That's 57 knock-outs in 360 fights down to 44, all from the few presses that came mid-flinch.
+- Fights reversed didn't move: 22%, 27% and 35% → 37% with a roll, 78%, 95% and 92% with a loop.
+- Round 1's table above still holds as it is. It presses the button at every step, so it never lost one.
+
+Next: keep the rival and you apart in the picture, and show who's after you from the moment you're warned.
