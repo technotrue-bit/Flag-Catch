@@ -592,6 +592,8 @@ function glowMaterial(): THREE.ShaderMaterial {
           float in_ = 1.0 - abs(y) / max(wide, 0.001);
           float px = max(fwidth(in_), 0.02);
           float cover = smoothstep(0.0, px, in_);
+          // The tips thin out to nothing, like flame does, rather than ending in a solid point.
+          cover *= 1.0 - 0.8 * smoothstep(0.5, 1.0, u);
           if (cover < 0.01) discard;
           float heat = in_ * 0.75 + (1.0 - u) * 0.45 - vK * 0.7;
           vec3 c = vec3(0.62, 0.07, 0.02);
@@ -846,8 +848,11 @@ class Blasts {
     const r = Math.random;
     const fx = Math.sin(heading);
     const fz = Math.cos(heading);
+    // Set back a little from where the shot starts, so it comes out of the shooter rather than hanging in front.
+    x -= fx * 0.6 * size;
+    z -= fz * 0.6 * size;
     // A white-hot star at the barrel, gone in a blink, never the same twice.
-    this.glow.add([x + fx * 0.3 * size, y, z + fz * 0.3 * size, t], [0, 0, 0, 0.075], [0.6 * size, (1.2 + r() * 0.3) * size, FLASH, r()], [1.1, 0.4, 0.06, 0.4]);
+    this.glow.add([x + fx * 0.3 * size, y, z + fz * 0.3 * size, t], [0, 0, 0, 0.075], [0.7 * size, (1.5 + r() * 0.3) * size, FLASH, r()], [1.1, 0.4, 0.06, 0.4]);
     // Licks of flame: a long one down the barrel, shorter ones splayed round it, so it's a shape from every side.
     const n0 = Math.round((size > 0.6 ? 6 : 3) * (0.5 + 0.5 * amount));
     for (let i = 0; i <= n0; i++) {
