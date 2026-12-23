@@ -94,6 +94,16 @@ export class Fx {
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
   }
 
+  /** A gun going off at (x, y, z), pointing `heading`; `size` 1 for a big gun, less for a small quick one. */
+  muzzle(x: number, y: number, z: number, heading: number, size: number): void {
+    this.blasts.muzzle(x, y, z, heading, size, this.amount);
+  }
+
+  /** A shot landing at (x, y, z), flying (dx, dz) when it struck, in the color `css`; `big` for a heavy one. */
+  hit(x: number, y: number, z: number, dx: number, dz: number, css: string, big: boolean): void {
+    this.blasts.hit(x, y, z, dx, dz, css, big, this.amount);
+  }
+
   /** Smoke behind a missile (see Blasts.trail). Call once a frame, with what it returned last time as `owed`. */
   trail(x: number, y: number, z: number, vx: number, vy: number, vz: number, dt: number, css: string, size: number, owed: number): number {
     return this.blasts.trail(x, y, z, vx, vy, vz, dt, css, size, this.amount, owed);
@@ -747,6 +757,59 @@ class Blasts {
       this.marks.add([x, ground, z, t], [nx, 1, nz, 0.6], [(small ? 6 : 8), 0, LIT, r()], [1.6, 0.62, 0.12, 0.85]);
       this.marks.add([x, ground, z, t], [nx, 1, nz, 0.34], [0.6, (small ? 5 : 6) * 1.05, RING, r()], [1, 0.9, 0.62, 0.9]);
       this.marks.add([x, ground, z, t], [nx, 1, nz, 7], [small ? 2.8 : 3.6, 0, SCORCH, r()], [0.07, 0.05, 0.055, 0.72]);
+    }
+  }
+
+  muzzle(x: number, y: number, z: number, heading: number, size: number, amount: number): void {
+    const t = this.time;
+    const r = Math.random;
+    const fx = Math.sin(heading);
+    const fz = Math.cos(heading);
+    // A white-hot star at the barrel, gone in a blink, never the same twice.
+    this.glow.add([x + fx * 0.3 * size, y, z + fz * 0.3 * size, t], [0, 0, 0, 0.075], [0.8 * size, (1.5 + r() * 0.4) * size, FLASH, r()], [1.9, 0.75, 0.12, 0.4]);
+    // A tongue of flame out ahead of it, longest in the middle.
+    for (let i = -1; i <= 1; i++) {
+      const a = heading + i * 0.3 + (r() - 0.5) * 0.12;
+      const sp = (i === 0 ? 7 : 4.5) * size;
+      this.glow.add([x, y, z, t], [Math.sin(a) * sp, 0, Math.cos(a) * sp, 0.09], [(i === 0 ? 1.7 : 1.1) * size, 0.75 * size, SPARK, r()], [2.2, 0.85, 0.12, 0.4]);
+    }
+    // Streaks thrown out ahead of it in a narrow cone.
+    const n = Math.max(2, Math.round((3 + 5 * size) * amount));
+    for (let i = 0; i < n; i++) {
+      const a = heading + (r() - 0.5) * 0.75;
+      const sp = (12 + r() * 12) * (0.6 + 0.4 * size);
+      this.glow.add([x, y, z, t], [Math.sin(a) * sp, (r() - 0.35) * 5, Math.cos(a) * sp, 0.09 + r() * 0.1], [0.3 * size, 0.16 * size, SPARK, r()], [2.4, 1.2, 0.25, 1]);
+    }
+    // And a little smoke, for the bigger guns.
+    if (size > 0.6) {
+      for (let i = 0; i < 3; i++) {
+        const sp = 2 + r() * 3;
+        this.trails.add([x + fx * 0.4, y, z + fz * 0.4, t + 0.03], [fx * sp + r() - 0.5, 0.5 + r(), fz * sp + r() - 0.5, 0.35 + r() * 0.3], [0.3 * size, (0.8 + r() * 0.4) * size, SMOKE, r()], [0.75, 0.73, 0.7, 1.2]);
+      }
+    }
+  }
+
+  hit(x: number, y: number, z: number, dx: number, dz: number, css: string, big: boolean, amount: number): void {
+    const t = this.time;
+    const r = Math.random;
+    const s = big ? 1.4 : 1;
+    const l = Math.hypot(dx, dz) || 1;
+    const [cr, cg, cb] = lin(css);
+    this.glow.add([x, y, z, t], [0, 0, 0, 0.075], [0.6 * s, 1.35 * s, FLASH, r()], [0.6 + cr, 0.6 + cg, 0.6 + cb, 0]);
+    // Sparks burst off it, most of them on along the shot's way.
+    const n = Math.max(3, Math.round((big ? 14 : 9) * amount));
+    for (let i = 0; i < n; i++) {
+      const a = r() * Math.PI * 2;
+      const up = -0.2 + r() * 1.1;
+      const out = Math.sqrt(Math.max(0, 1 - up * up));
+      const sp = (6 + r() * 8) * s;
+      const white = i % 3 === 0;
+      this.glow.add(
+        [x, y, z, t],
+        [Math.cos(a) * out * sp + (dx / l) * 5, up * sp, Math.sin(a) * out * sp + (dz / l) * 5, 0.16 + r() * 0.18],
+        [0.22 * s, 0.17 * s, SPARK, r()],
+        white ? [2, 1.8, 1.4, 0] : [cr * 2 + 0.15, cg * 2 + 0.15, cb * 2 + 0.15, 0],
+      );
     }
   }
 

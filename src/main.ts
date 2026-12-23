@@ -2039,7 +2039,8 @@ function handleEvents(silent = false): void {
       case "shotgun":
         if (near > 0.01) sfx.shotgun(pan, mine ? 1 : near);
         recoil(e.player, 4.5);
-        fx.burst(e.x, e.y + 0.6, e.z, CONFETTI, 14, 9, 8, 0.22);
+        fx.muzzle(e.x, e.y, e.z, e.heading, 1);
+        fx.burst(e.x, e.y + 0.2, e.z, CONFETTI, 8, 7, 8, 0.16);
         break;
       case "roar":
         if (near > 0.01) sfx.roar(pan, mine ? 1 : near);
@@ -2052,7 +2053,7 @@ function handleEvents(silent = false): void {
         break;
       case "minigun":
         if (near > 0.01) sfx.minigun(pan, mine ? 0.9 : near);
-        if (Math.random() < 0.35) fx.burst(e.x, e.y, e.z, ["#ffd166", "#ffffff", "#ff9f1c"], 1, 3, 4, 0.14);
+        if (near > 0.01) fx.muzzle(e.x, e.y, e.z, match.players[e.player]?.heading ?? 0, 0.4);
         break;
       case "dualMg": {
         if (near > 0.01) sfx.dualMg(pan, mine ? 0.9 : near);
@@ -2115,8 +2116,8 @@ function handleEvents(silent = false): void {
         if (near > 0.01) sfx.closeGun(pan, mine ? 0.85 : near);
         if (near > 0.01 || mine) {
           // A hot flash out of the muzzle, a puff, and a spent case flicked out of the side.
-          fx.burst(e.x, e.y, e.z, ["#fff27a", "#ffb347", "#ffffff"], 6, 6, 1, 0.1);
-          fx.burst(e.x, e.y, e.z, SMOKE, 2, 1.5, 1, 0.2);
+          const at = match.players[e.target];
+          fx.muzzle(e.x, e.y, e.z, at ? Math.atan2(at.x - e.x, at.z - e.z) : (match.players[e.player]?.heading ?? 0), 0.7);
           fx.burst(e.x, e.y - 0.1, e.z, ["#e0b13c", "#c9962a"], 1, 3, 5, 0.3);
         }
         const gunner = views[e.player];
@@ -2125,8 +2126,7 @@ function handleEvents(silent = false): void {
       }
       case "sniper":
         if (near > 0.01) sfx.sniper(pan, mine ? 1 : near);
-        fx.burst(e.x, e.y, e.z, ["#fff27a", "#ffffff", "#ffb347"], 8, 7, 1, 0.22);
-        fx.burst(e.x, e.y, e.z, SMOKE, mine ? 12 : 6, 4, 2, 0.3);
+        fx.muzzle(e.x, e.y, e.z, match.players[e.player]?.heading ?? 0, 1.4);
         recoil(e.player, 5);
         if (mine) {
           shake = Math.max(shake, 0.3);
@@ -2156,7 +2156,7 @@ function handleEvents(silent = false): void {
       case "smg":
         if (near > 0.01) sfx.smg(pan, mine ? 0.95 : near);
         recoil(e.player, 1.2);
-        fx.burst(e.x, e.y + 0.4, e.z, CONFETTI, 3, 5, 5, 0.16);
+        fx.muzzle(e.x, e.y, e.z, match.players[e.player]?.heading ?? 0, 0.55);
         break;
       case "bash":
         if (near > 0.01) sfx.bash(pan, mine ? 1 : near);
@@ -2532,7 +2532,11 @@ function handleEvents(silent = false): void {
         if (near > 0.01) sfx.block(pan, near);
         if (!silent) hitLanded(e, pan, (e.dmg ?? 1) >= 2);
         const p = match.players[e.player];
-        if (p) fx.burst(e.x, e.y, e.z, ["#ffd166", "#ffffff", TEAMS[visTeam(p.team)].color], 10, 5, 8, 0.2);
+        if (p) {
+          const by = e.by >= 0 ? match.players[e.by] : undefined;
+          fx.hit(e.x, e.y + 0.8, e.z, by ? e.x - by.x : 0, by ? e.z - by.z : 0, TEAMS[visTeam(p.team)].color, (e.dmg ?? 1) >= 2);
+          fx.burst(e.x, e.y + 0.4, e.z, ["#ffd166", "#ffffff", TEAMS[visTeam(p.team)].color], 5, 5, 8, 0.14);
+        }
         if (views[e.player]) views[e.player].squash = Math.max(views[e.player].squash, 0.7);
         talk(e.player, "ouch");
         if (mine) {
