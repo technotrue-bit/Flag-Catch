@@ -11,6 +11,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
+import { EYE_SHAPE, type Face, FACE_PARS_FRAGMENT, FACE_PARS_VERTEX, FACE_VERTEX, faced } from "./face";
 import { RAMP } from "./models";
 import { PILE_CELLS, pileTexture } from "./pile";
 import { type Blob, blobOf, contactShade, INK_FAR, INK_NEAR, PLUSH_LIGHTS } from "./plush";
@@ -147,9 +148,14 @@ const METAL = "#c9ced8";
 // Shared unit shapes. A ball is a unit sphere scaled to its size (diameters).
 const sphereHi = new THREE.SphereGeometry(0.5, 12, 8);
 const sphereLo = new THREE.SphereGeometry(0.5, 8, 6);
+/** Smoother ones for a face, which is looked at up close: an eyeball, and a nose, a hat or a bobble. */
+const sphereEye = new THREE.SphereGeometry(0.5, 24, 16);
+const sphereFine = new THREE.SphereGeometry(0.5, 16, 12);
 const coneGeo = new THREE.ConeGeometry(0.5, 1, 10);
 const cylGeo = new THREE.CylinderGeometry(0.5, 0.5, 1, 12);
 const torusGeo = new THREE.TorusGeometry(0.5, 0.12, 6, 16);
+/** A scarf's roll, lying flat, a meter across the middle of it. */
+const scarfGeo = new THREE.TorusGeometry(0.5, 0.16, 10, 28).rotateX(Math.PI / 2);
 
 const capCache = new Map<string, THREE.BufferGeometry>();
 const rboxCache = new Map<string, THREE.BufferGeometry>();
@@ -162,7 +168,7 @@ function part(geo: THREE.BufferGeometry, color: string, ink = true): THREE.Mesh 
   m.userData.color = color;
   m.userData.ink = ink;
   // Balls, capsules and cones can be an animal's soft body; boxes, wheels and rings never are.
-  m.userData.round = geo === sphereHi || geo === sphereLo || geo === coneGeo || geo instanceof THREE.CapsuleGeometry;
+  m.userData.round = geo === sphereHi || geo === sphereLo || geo === sphereEye || geo === coneGeo || geo instanceof THREE.CapsuleGeometry;
   return m;
 }
 
@@ -235,23 +241,59 @@ function ring(color: string, r: number, x: number, y: number, z: number, rx = Ma
   return m;
 }
 
-/** Two big friendly eyes looking forward from the face at depth `z`. */
+/**
+ * Two big friendly eyes looking forward from the face at depth `z`: smooth
+ * glassy balls (their pupils and catchlights are drawn on, see face.ts), each
+ * under a soft lid of the head's own coat, so it sits in the head and not on it.
+ */
 function eyes(g: THREE.Group, sep: number, y: number, z: number, r = 0.13, iris = PUPIL): void {
+  setFace(g, { eyes: [sep, y, z, r] });
   for (const s of [-1, 1]) {
-    const parts = [
+    const eye = part(sphereEye, WHITE);
+    eye.scale.set(r * 2 * EYE_SHAPE[0], r * 2 * EYE_SHAPE[1], r * 2 * EYE_SHAPE[2]);
+    eye.position.set(s * sep, y, z);
+    eye.userData.iris = iris;
+    eye.userData.lid = nearestBall(g, s * sep, y + r * 1.1, z - r * 0.3) ?? iris;
+    // Its middle and size.
+    eye.userData.eye = [s * sep, y, z, r];
+    // Far off, a few plain balls do.
+    eye.userData.far = [
       ball(WHITE, r * 2, r * 2.3, r * 1.4, s * sep, y, z),
-      ball(iris, r * 1.25, r * 1.5, r * 0.8, s * sep, y - r * 0.1, z + r * 0.42, false),
-      ...(iris !== PUPIL ? [ball(PUPIL, r * 0.7, r * 1.1, r * 0.5, s * sep, y - r * 0.1, z + r * 0.6, false)] : []),
-      ball(WHITE, r * 0.5, r * 0.5, r * 0.3, s * sep + r * 0.28, y + r * 0.35, z + r * 0.72, false),
+      ball(iris, r * 1.25, r * 1.5, r * 0.8, s * sep, y - r * 0.1, z + r * 0.42),
+      ...(iris !== PUPIL ? [ball(PUPIL, r * 0.7, r * 1.1, r * 0.5, s * sep, y - r * 0.1, z + r * 0.6)] : []),
+      ball(WHITE, r * 0.5, r * 0.5, r * 0.3, s * sep + r * 0.28, y + r * 0.35, z + r * 0.72),
     ];
-    // Every piece of the eye closes about the eye's middle (see faceMorphs).
-    for (const m of parts) m.userData.eye = [s * sep, y, z, r];
-    g.add(...parts);
+    // Its lids: a soft rim just over the top of it, and a lower one under it.
+    const under = nearestBall(g, s * sep, y - r * 1.1, z - r * 0.3);
+    if (eye.userData.lid !== iris) g.add(ball(eye.userData.lid as string, r * 2, r * 1.1, r * 1.6, s * sep, y + r * 1.16, z - r * 0.55));
+    if (under) g.add(ball(under, r * 2.1, r * 1.1, r * 1.6, s * sep, y - r * 1.12, z - r * 0.46));
+    g.add(eye);
   }
 }
 
+/** Pink cheeks, breathed onto the coat (see face.ts); far off, a flat pink ball. */
 function blush(g: THREE.Group, sep: number, y: number, z: number): void {
-  for (const s of [-1, 1]) g.add(ball(BLUSH, 0.2, 0.11, 0.06, s * sep, y, z, false));
+  setFace(g, { blush: [sep, y, z] });
+  g.userData.far = [-1, 1].map((s) => ball(BLUSH, 0.2, 0.11, 0.06, s * sep, y, z, false));
+}
+
+/** Note where a head's eyes or blush are, for its bake. */
+function setFace(g: THREE.Group, more: Partial<Face>): void {
+  g.userData.face = { ...(g.userData.face as Face | undefined), ...more };
+}
+
+/** The color of the head's own ball whose surface passes nearest a point (not a team-colored hat or trim). */
+function nearestBall(g: THREE.Group, x: number, y: number, z: number): string | null {
+  let best: string | null = null;
+  let nearest = 1.6;
+  for (const c of g.children) {
+    const mesh = c as THREE.Mesh;
+    if ((mesh.geometry !== sphereHi && mesh.geometry !== sphereLo) || !mesh.userData.ink || mesh.userData.color === WHITE) continue;
+    const { position: p, scale: k } = mesh;
+    const out = Math.hypot((x - p.x) / k.x, (y - p.y) / k.y, (z - p.z) / k.z) * 2;
+    if (out < nearest) [best, nearest] = [mesh.userData.color as string, out];
+  }
+  return best;
 }
 
 /** A spinning wheel: tire, hub cap and one bright spoke so the spin shows. */
@@ -267,9 +309,12 @@ function wheel(x: number, y: number, z: number, r: number, w: number, hub = META
   return g;
 }
 
-/** A neck scarf in the team color: every animal wears one. */
+/** A neck scarf in the team color, a soft padded roll with a tail hanging down behind. */
 function scarf(g: THREE.Group, team: string, y: number, z: number, w: number, d = w): void {
-  const knot = ball(team, w, 0.24, d, 0, y, z);
+  const knot = part(scarfGeo, team);
+  // The roll's own half thickness is 0.16 of its width.
+  knot.scale.set(w / 1.16, 0.78, d / 1.16);
+  knot.position.set(0, y, z);
   const tail = ball(team, 0.22, 0.32, 0.12, w * 0.22, y - 0.16, z - d * 0.42);
   knot.userData.soft = tail.userData.soft = KNIT;
   g.add(knot, tail);
@@ -478,7 +523,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
         head.add(ball("#4f9d5a", 0.3, 0.3, 0.3, s * 0.2, 0.24, 0.12));
       }
       eyes(head, 0.2, 0.3, 0.24, 0.11);
-      for (const s of [-1, 1]) head.add(ball(BLUSH, 0.15, 0.09, 0.06, s * 0.28, 0.04, 0.33, false));
+      blush(head, 0.28, 0.04, 0.33);
       head.add(ball(team, 0.84, 0.15, 0.8, 0, 0.1, -0.02));
       flagMount.position.set(0, 1.6, -0.6);
       style = "swim";
@@ -1549,6 +1594,7 @@ export function setCoat(level: Graphics): void {
 export const animalMat = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP });
 animalMat.onBeforeCompile = (shader) => {
   if (painted) paintPile(shader);
+  paintFace(shader);
   shader.uniforms.uInkGrow = INK_WIDTH.uGrow;
   shader.vertexShader = shader.vertexShader
     .replace(
@@ -1575,6 +1621,35 @@ animalMat.onBeforeCompile = (shader) => {
   shader.fragmentShader = shader.fragmentShader.replace("#include <lights_toon_pars_fragment>", PLUSH_LIGHTS);
 };
 animalMat.customProgramCacheKey = () => (painted ? "animal-plush-pile" : "animal-plush");
+
+/** The animals' faces, drawn on by the shader (see face.ts). Far off, the crowd's have eyes and cheeks of their own. */
+function paintFace(shader: { vertexShader: string; fragmentShader: string }): void {
+  shader.vertexShader = shader.vertexShader
+    .replace("#include <common>", `#include <common>\n#ifndef CROWD${FACE_PARS_VERTEX}\n#endif`)
+    .replace("#include <begin_vertex>", `#include <begin_vertex>\n#ifndef CROWD${FACE_VERTEX}\n#endif`);
+  shader.fragmentShader = shader.fragmentShader
+    // After the light's own declarations, which it needs.
+    .replace("void main() {", `#ifndef CROWD${FACE_PARS_FRAGMENT}\n#endif\nvoid main() {`)
+    .replace(
+      "#include <color_fragment>",
+      `#include <color_fragment>
+      plushSoft = vSoft;
+      #ifndef CROWD
+      float eyePx = length(vec2(dFdx(vFace.y), dFdy(vFace.y)));
+      if (vFace.w > 0.5) {
+        if (vSoft > 0.0) diffuseColor.rgb = faceSkin(diffuseColor.rgb);
+        else if (vSoft < -0.95) {
+          float lidded;
+          vec4 eye = eyeball(diffuseColor.rgb, eyePx, lidded);
+          diffuseColor.rgb = eye.rgb;
+          eyeShine = eye.w;
+          // A lid is felt, not glass.
+          plushSoft = mix(vSoft, 0.6, lidded);
+        }
+      }
+      #endif`,
+    );
+}
 
 /** How many of the biggest of Normal's painted strands there are to a meter across the comb. */
 const STRANDS = 12;
@@ -1667,26 +1742,13 @@ export function keepAnimalLook(copy: THREE.Material, from: THREE.Material): void
 const OUTLINE = 0.035;
 
 /**
- * The two expressions for a part as morph deltas: blink flattens every eye
- * piece into a line through the eye's middle; happy bends them into an
- * upturned arc. Pieces that aren't an eye don't move.
+ * Give a part the face's two expressions, FACE_BLINK and FACE_HAPPY. Nothing
+ * moves: the shader reads how far each is on and draws the lids over the eyes
+ * (see face.ts). Every part of a head needs them, or it won't merge.
  */
-function faceMorphs(geo: THREE.BufferGeometry, eye: [number, number, number, number] | undefined): void {
-  const pos = geo.attributes.position as THREE.BufferAttribute;
-  const n = pos.count;
-  const blink = new Float32Array(n * 3);
-  const happy = new Float32Array(n * 3);
-  if (eye) {
-    const [cx, cy, , r] = eye;
-    for (let i = 0; i < n; i++) {
-      const dx = pos.getX(i) - cx;
-      const dy = pos.getY(i) - cy;
-      blink[i * 3 + 1] = cy + dy * 0.1 - r * 0.2 - pos.getY(i);
-      const u = Math.min(1, Math.abs(dx) / (r * 1.1));
-      happy[i * 3 + 1] = cy + dy * 0.14 + r * 0.9 * (1 - u * u) - r * 0.3 - pos.getY(i);
-    }
-  }
-  geo.morphAttributes.position = [new THREE.BufferAttribute(blink, 3), new THREE.BufferAttribute(happy, 3)];
+function faceMorphs(geo: THREE.BufferGeometry): void {
+  const still = new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count * 3), 3);
+  geo.morphAttributes.position = [still, still.clone()];
   geo.morphTargetsRelative = true;
 }
 
@@ -1713,6 +1775,8 @@ function bake(group: THREE.Group, keep: Set<THREE.Object3D>, furFor: string | nu
     return mesh.isMesh && !keep.has(mesh) && !mesh.userData.keep && mesh.userData.color !== undefined;
   }) as THREE.Mesh[];
   const face = own.some((m) => m.userData.eye);
+  /** Where its eyes and blush are, for the shader to paint round (see face.ts). */
+  const spot = (group.userData.face as Face | undefined) ?? null;
   /** The parts that grow fur: outlined, not eyes, not the white/dark/pink trim. */
   const pelt: THREE.BufferGeometry[] = [];
   group.updateMatrixWorld(true);
@@ -1731,42 +1795,52 @@ function bake(group: THREE.Group, keep: Set<THREE.Object3D>, furFor: string | nu
     for (let i = 0; i < soft.count; i++) furry += soft.getX(i) >= 0.95 ? 1 : 0;
     const hair = furFor !== null && furry > soft.count / 2 ? withFurLength(geo, furLen as THREE.BufferAttribute) : null;
     if (hair) pelt.push(hair);
-    const near = coated(inked(geo.clone(), 0), hair);
-    if (face) faceMorphs(near, undefined);
+    if (hair) faced(hair, spot);
+    const near = faced(coated(inked(geo.clone(), 0), hair), spot);
+    if (face) faceMorphs(near);
     parts.push(near);
-    const line = coated(inked(shell(geo, null), 1), null);
-    if (face) faceMorphs(line, undefined);
+    const line = faced(coated(inked(shell(geo, null), 1), null), null);
+    if (face) faceMorphs(line);
     parts.push(line);
     for (const m of joined) group.remove(m);
     own = own.filter((m) => !joined.includes(m));
   }
-  for (const mesh of own) {
+  /** A part (or `mesh` standing in for `whose`) as one shape in the group's space, with how soft it is, its shade and its color. */
+  const dress = (mesh: THREE.Mesh, shape: THREE.BufferGeometry, col: string, soft: number, whose = mesh): THREE.BufferGeometry => {
     mesh.updateMatrix();
-    const g = mesh.geometry.clone().applyMatrix4(mesh.matrix);
+    const g = shape.clone().applyMatrix4(mesh.matrix);
     for (const name of Object.keys(g.attributes)) if (name !== "position" && name !== "normal") g.deleteAttribute(name);
-    const soft = plush?.soft.get(mesh) ?? 0;
     // The shade of the other parts, worked out on the shared corners before they're split per face.
-    const self = plush?.blobs.get(mesh);
+    const self = plush?.blobs.get(whose);
     plushed(g, soft, plush && toBody ? contactShade(g, toBody, self ? plush.all.filter((b) => b !== self) : plush.all) : null);
-    const geo = g.index ? g : indexed(g);
-    color.set(mesh.userData.color as string);
-    paint(geo, color);
-    plain.push(geo);
-    const eye = mesh.userData.eye as [number, number, number, number] | undefined;
-    // Fur on the animal's own soft coat: not its eyes, blush, team-colored hat or scarf, or its ride.
+    return paint(g.index ? g : indexed(g), color.set(col));
+  };
+  for (const mesh of own) {
+    const soft = plush?.soft.get(mesh) ?? 0;
     const col = mesh.userData.color as string;
-    const hair = furFor !== null && soft >= 0.95 && col !== BLUSH ? withFurLength(geo, new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count).fill(FUR_LONG[col] ?? 1), 1)) : null;
-    if (hair) pelt.push(hair);
-    const near = coated(inked(geo.clone(), 0), hair);
-    if (face) faceMorphs(near, eye);
+    const eye = mesh.userData.eye as [number, number, number, number] | undefined;
+    // What stays its own part on a face (a nose, a hat, a bobble) is rounder near than far.
+    const rounder = face && !eye && (mesh.geometry === sphereLo || mesh.geometry === sphereHi);
+    const geo = dress(mesh, rounder ? sphereFine : mesh.geometry, eye ? (mesh.userData.iris as string) : col, soft);
+    if (eye) for (const m of mesh.userData.far as THREE.Mesh[]) plain.push(dress(m, m.geometry, m.userData.color as string, soft, mesh));
+    else plain.push(rounder ? dress(mesh, mesh.geometry, col, soft) : geo);
+    // Fur on the animal's own soft coat: not its eyes, team-colored hat or scarf, or its ride.
+    const hair = furFor !== null && soft >= 0.95 ? withFurLength(geo, new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count).fill(FUR_LONG[col] ?? 1), 1)) : null;
+    if (hair) pelt.push(faced(hair, spot));
+    const near = faced(coated(inked(geo.clone(), 0), hair), soft === KNIT ? null : spot, eye && { side: Math.sign(eye[0]), lid: new THREE.Color(mesh.userData.lid as string) });
+    if (face) faceMorphs(near);
     parts.push(near);
     if (mesh.userData.ink) {
-      const line = coated(inked(shell(geo, color), 1), null);
-      if (face) faceMorphs(line, eye);
+      const line = faced(coated(inked(shell(geo, new THREE.Color(col)), 1), null), null);
+      if (face) faceMorphs(line);
       parts.push(line);
     }
     group.remove(mesh);
   }
+  // The blush is painted on near; far off, it's a part of its own.
+  for (const m of (group.userData.far as THREE.Mesh[] | undefined) ?? []) plain.push(dress(m, m.geometry, m.userData.color as string, plush?.coat ?? 0));
+  delete group.userData.far;
+  delete group.userData.face;
   if (!parts.length) return;
   const merged = mergeGeometries(parts);
   if (!merged) return;
@@ -1881,11 +1955,12 @@ furMat.onBeforeCompile = (shader) => {
   shader.vertexShader = shader.vertexShader
     .replace(
       "#include <common>",
-      "#include <common>\nattribute float aLayer;\nattribute float aOcc;\nattribute float aFurLen;\nattribute vec3 aComb;\nvarying float vLayer;\nvarying vec3 vFur;\nvarying vec3 vComb;\nvarying vec3 vCombV;\nvarying vec3 vSkinN;\nvarying float vLen;\nvarying float vSoft;\nvarying float vOcc;\nvarying float vInk;",
+      `#include <common>${FACE_PARS_VERTEX}\nattribute float aLayer;\nattribute float aOcc;\nattribute float aFurLen;\nattribute vec3 aComb;\nvarying float vLayer;\nvarying vec3 vFur;\nvarying vec3 vComb;\nvarying vec3 vCombV;\nvarying vec3 vSkinN;\nvarying float vLen;\nvarying float vSoft;\nvarying float vOcc;\nvarying float vInk;`,
     )
     .replace(
       "#include <begin_vertex>",
       `#include <begin_vertex>
+      ${FACE_VERTEX}
       vLayer = aLayer;
       vLen = aFurLen;
       vSoft = 0.62;
@@ -1912,7 +1987,7 @@ furMat.onBeforeCompile = (shader) => {
       varying vec3 vComb;
       varying vec3 vCombV;
       varying vec3 vSkinN;
-      varying float vLen;
+      varying float vLen;${FACE_PARS_FRAGMENT}
       // How the lock here leans: x across it, y up along the comb.
       vec2 pileLean = vec2(0.0);`,
     )
@@ -1920,6 +1995,7 @@ furMat.onBeforeCompile = (shader) => {
     .replace(
       "#include <color_fragment>",
       `#include <color_fragment>
+      plushSoft = vSoft;
       {
         vec3 comb = normalize(vComb);
         vec3 side = normalize(cross(vSkinN, comb));
@@ -1956,6 +2032,8 @@ furMat.onBeforeCompile = (shader) => {
         lit = mix(lit, 0.6, far);
         diffuseColor.rgb *= mix(1.0, (0.74 + 0.42 * smoothstep(0.1, 0.85, lit)) * (0.95 + 0.1 * own), mix(1.0, 0.4, nap));
         pileLean = vec2(dot(off, side) * 0.6, (0.5 - tip) * 0.35) * mix(1.0, 0.35, nap) * (1.0 - far);
+        // The fur round the eyes and on the cheeks, like the skin under it.
+        if (vFace.w > 0.5) diffuseColor.rgb = faceSkin(diffuseColor.rgb);
       }`,
     )
     .replace(
@@ -1973,7 +2051,7 @@ furMat.transparent = true;
 function furCoat(pelt: THREE.BufferGeometry[]): THREE.Mesh | null {
   const skin = mergeGeometries(pelt.map((g) => {
     const c = new THREE.BufferGeometry();
-    for (const name of ["position", "normal", "color", "aOcc", "aFurLen", "aComb"]) c.setAttribute(name, g.attributes[name]);
+    for (const name of ["position", "normal", "color", "aOcc", "aFurLen", "aComb", "aFace", "aBlush"]) c.setAttribute(name, g.attributes[name]);
     c.setIndex(g.index);
     return c;
   }));
@@ -2169,6 +2247,8 @@ function plushed(geo: THREE.BufferGeometry, soft: number, occ: Float32Array | nu
 /** While an animal is being baked: how soft each part is, and the parts as occluders (see plush.ts). */
 interface Plush {
   soft: Map<THREE.Object3D, number>;
+  /** How soft the animal's own coat is. */
+  coat: number;
   blobs: Map<THREE.Object3D, Blob>;
   all: Blob[];
   /** World to the animal's body space. */
@@ -2193,7 +2273,7 @@ function plushFor(id: string, team: string, root: THREE.Object3D, body: THREE.Ob
     }
   }
   const coat = coatOf(id);
-  const out: Plush = { soft: new Map(), blobs: new Map(), all: [], toBody };
+  const out: Plush = { soft: new Map(), coat, blobs: new Map(), all: [], toBody };
   const at = new THREE.Matrix4();
   root.traverse((o) => {
     const mesh = o as THREE.Mesh;
