@@ -47,3 +47,19 @@ Bar: Overwatch (Steam 2357570). Judges are fresh, blind, and pick one of two fra
 - Bar gate (1 judge, nearer shot): lost. Named gap in ours: smooth, marbled blobs with hard cut-out edges, no shaped flame licks, few sparks, and one white starburst that hazes over the rider.
 - Cost, three blasts overlapping, Normal: 172 and 180 ms a frame before, 211 and 171 ms after, on a software renderer whose quiet frames alone swing from 147 to 211 ms. No difference could be measured (the first version of this round); a real phone has not been tried.
 - Next: hits, muzzle flashes and pickups, which are seen far more often.
+
+## Round 6: the missile after you
+
+- Why: round 4 gave a missile chasing you the red team's own trail color. Head-on it shows no trail at all, only one more red dot.
+- Changed: a gold ring that never blinks off and gold smoke for the one after you; a white-hot core and closer-laid smoke for every missile.
+- Shots at phone size: one chasing you beside three that aren't (Normal on Home Isle and the dunes, Low on Home Isle), and four of your own fired together. Its smoke covers small patches; the rival placed there was behind a tree, so hiding a rival was not really tested.
+- Ship gate (1 judge): won. No bar gate asked for.
+
+## Round 7: gunshots and hits
+
+- Shots: a rider side-on fires a shotgun, and another takes a heavy hit, on Home Isle (Normal, phone-sized canvas). The shot and hit were placed by the test, so both versions show the same moment. Dunes on High and Home Isle on Low checked by eye.
+- Before: a few flat cubes for a shot; for a hit, a grey-white star pasted over the rider and more cubes.
+- Changed: a muzzle flash with a star, a tongue of flame, streaks down the barrel and a puff of smoke, for the shotgun, SMG, minigun, sniper and close-in gun; a hit bursts in sparks of the victim's team color, thrown on along the shot.
+- Ship gate (1 judge per shot): won both, first try.
+- Bar gate (1 judge, against the gunner in Steam screenshot 4): lost. Named gap in ours: a soft yellow-white glow floating in the air with no gun behind it, no hard-edged flame shapes or orange-to-dark steps, no readable sparks or smoke. (A first try was thrown out: the frame was cut before the gun fired.)
+- Next: hard-edged flame shapes for the flash, licks of flame for the explosions, then pickups.
