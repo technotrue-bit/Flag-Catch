@@ -45,11 +45,11 @@ export const MISSILE_LOOK = {
   streakMax: 4.5,
 } as const;
 
-/** Each side's colors: the body and streak, and a lighter puff for its smoke. */
-export const MISSILE_COLORS: Record<MissileSide, { body: string; streak: string; puff: readonly string[] }> = {
-  ours: { body: TEAMS[0].color, streak: TEAMS[0].color, puff: [TEAMS[0].light, "#ffffff"] },
-  theirs: { body: TEAMS[1].color, streak: TEAMS[1].color, puff: [TEAMS[1].light, "#ffffff"] },
-  me: { body: TEAMS[1].color, streak: MISSILE_LOOK.me, puff: [MISSILE_LOOK.meFlash, "#ff6b5b"] },
+/** Each side's colors: the body and streak, and its smoke trail. One after you trails gold: red is any enemy's. */
+export const MISSILE_COLORS: Record<MissileSide, { body: string; streak: string; trail: string }> = {
+  ours: { body: TEAMS[0].color, streak: TEAMS[0].color, trail: TEAMS[0].color },
+  theirs: { body: TEAMS[1].color, streak: TEAMS[1].color, trail: TEAMS[1].color },
+  me: { body: TEAMS[1].color, streak: MISSILE_LOOK.me, trail: "#ffc21f" },
 };
 
 /** Whose this missile is, seen by the player `myId` on team `myTeam`. */
@@ -136,6 +136,14 @@ function glowTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+/**
+ * GLSL: a gold band round the glow of a missile after you, there even while the glow blinks red. Coming straight at
+ * you it hides its own trail, and red alone is any enemy missile's.
+ */
+const ME_RING = `
+	float ring = smoothstep( 0.08, 0.13, sampledDiffuseColor.a ) * ( 1.0 - smoothstep( 0.26, 0.32, sampledDiffuseColor.a ) );
+	diffuseColor = mix( diffuseColor, vec4( 1.0, 0.62, 0.02, 1.0 ), ring );`;
+
 /** three.js's sprite vertex shader, dipping with the globe. Throws if three.js changed the shader. */
 export function bendSprite(src: string): string {
   const at = "vec4 mvPosition = modelViewMatrix[ 3 ];";
@@ -146,6 +154,8 @@ export function bendSprite(src: string): string {
 	{
 		vec2 globeD = modelMatrix[ 3 ].xz - cameraPosition.xz;
 		mvPosition.xyz -= ( viewMatrix * vec4( 0.0, ${BEND.toFixed(6)} * dot( globeD, globeD ), 0.0, 0.0 ) ).xyz;
+		// Toward the eye, just in front of the missile's own body, so its white heart shows.
+		mvPosition.xyz *= max( 0.5, 1.0 - 0.8 * length( modelMatrix[ 0 ].xyz ) / length( mvPosition.xyz ) );
 	}`,
   );
 }
@@ -171,7 +181,15 @@ function make(): Looks {
     // its missile: lower it the same way.
     glow[s].onBeforeCompile = (shader) => {
       shader.vertexShader = bendSprite(shader.vertexShader);
+      // White hot at its heart, whatever its color, so it's a hard bright point and not a smudge.
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "#include <map_fragment>",
+        `#include <map_fragment>
+	diffuseColor = mix( diffuseColor, vec4( 1.0 ), smoothstep( 0.86, 0.95, sampledDiffuseColor.a ) );${s === "me" ? ME_RING : ""}`,
+      );
     };
+    // Its shader differs from the others', so three.js must not reuse one for the other.
+    if (s === "me") glow[s].customProgramCacheKey = () => "missile-glow-me";
     streak[s] = new THREE.MeshBasicMaterial({ color: c.streak, transparent: true, opacity: 0.78, depthWrite: false, fog: false });
   }
   // The streak: a cone lying back along the missile's flight from its tail, fat at the missile, thin at the end.
