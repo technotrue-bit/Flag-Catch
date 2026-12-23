@@ -344,11 +344,12 @@ void main() {
   float wave = floor(beat);
   float ph = beat - wave;
   float s = ph * 6.2832 / (0.5 + dot(aOut, drift));
-  // Each wave has its own peaks along the shore. They stand higher and break sooner than the shoulders between them.
+  // Each wave has its own peaks along the shore. They stand high and break sooner; between them it sinks to low shoulders,
+  // so it never runs along the beach as one even roll.
   float peak = 0.5 + 0.3 * sin(dot(base, vec2(0.17, 0.21)) + wave * 2.4) + 0.2 * sin(dot(base, vec2(-0.26, 0.19)) + wave * 4.1);
   float uneven = sin(dot(base, vec2(0.23, 0.17)) + 1.3 + wave) + 0.6 * sin(dot(base, vec2(-0.31, 0.42)) + wave * 1.4);
   float stage = s + 0.9 * uneven - 3.0 * (peak - 0.5);
-  float size = aAt.x * (0.4 + 0.6 * swashSet(base + aOut * s, uTime)) * (0.55 + 0.6 * peak) * (1.0 - smoothstep(0.5, 1.0, ph)) * smoothstep(0.2, 2.2, s);
+  float size = aAt.x * (0.4 + 0.6 * swashSet(base + aOut * s, uTime)) * (0.3 + 0.85 * smoothstep(0.1, 0.8, peak)) * (1.0 - smoothstep(0.5, 1.0, ph)) * smoothstep(0.2, 2.2, s);
   vFall = 1.0 - smoothstep(1.4, 4.2, stage);
   vCurl = (1.0 - smoothstep(4.8, 8.5, stage)) * smoothstep(0.15, 0.5, size);
   float tall = size * (1.15 + 0.35 * uRough) * (1.0 - 0.42 * vFall);
@@ -364,7 +365,7 @@ void main() {
   tall *= 1.0 + 0.11 * vFall * heap;
   a.x += 0.16 * vFall * heap * step(${CREST}.0, float(j));
   // The lip reaches further here, less there.
-  if (j > ${CREST} && j < ${CREST + 4}) a.xy += vCurl * (1.0 - vFall) * vec2(0.09, -0.05) * (sin(aAt.z * ${cycles(30)}) + sin(aAt.z * ${cycles(49)} + 1.0));
+  if (j > ${CREST} && j < ${CREST + 4}) a.xy += vCurl * (1.0 - vFall) * vec2(0.09, -0.05) * (sin(aAt.z * ${cycles(9)}) + sin(aAt.z * ${cycles(14)} + 1.0));
   // Spray torn off the lip hangs over the crest and blows back.
   a.xy += vSpray < 0.0 ? vec2(0.0) : vec2(0.45 - 1.1 * vSpray, 0.62 * vSpray - 0.12);
   vec2 at = crest - aOut * a.x * wide;
@@ -431,18 +432,20 @@ void main() {
   float rough = clamp((uRough - 0.3) / 0.7, 0.0, 1.0);
   float front = smoothstep(6.0, 7.6, vJ);
   float face = smoothstep(8.8, 9.8, vJ);
-  vec3 day = uSunLight * 0.65 + uSkyLight;
+  // What white is lit to here: white at noon, and the hour's colour after it, blue under the moon, rosy at sunset.
+  vec3 hour = uSunLight * 0.4 + uSkyLight * 1.6;
+  hour = dot(uSunLight * 0.65 + uSkyLight, vec3(0.3, 0.59, 0.11)) * 1.18 * mix(vec3(1.0), hour / max(dot(hour, vec3(0.3, 0.59, 0.11)), 0.001), 0.75);
   // The froth tumbles down its front as it goes; behind the crest it's left lying on the water.
   vec2 roll = vec2(vOn.x, vOn.y - uTime * 1.3);
-  vec4 ride = texture2D(uFroth, roll * vec2(0.42, 0.3));
+  vec4 ride = texture2D(uFroth, roll * vec2(0.26, 0.2));
   if (vSpray > -0.5) {
     // Spray: a mist of droplets, thickest where the lip is thrown over; once it has fallen, a ragged brim of froth.
     float mist = texture2D(uFroth, vec2(vOn.x * 0.31 + uTime * 0.09, vSpray * 0.35 - uTime * 0.35)).a * 0.6 + ride.a * 0.4;
     float blown = 0.6 * vCurl * smoothstep(0.35, 0.8, vTall) * (1.0 - vSpray) * smoothstep(0.35 + 0.5 * vSpray, 1.0, mist) * smoothstep(0.0, 0.25, vSpray + 0.05);
-    float brim = vFall * smoothstep(0.12, 0.3, vTall) * smoothstep(0.0, 0.12, ride.a * 0.75 + 0.1 * vHeap - 0.22 - 1.3 * vSpray);
-    float a = max(blown, 0.95 * brim);
+    float brim = vFall * smoothstep(0.12, 0.3, vTall) * smoothstep(0.0, 0.35, ride.a * 0.8 + 0.1 * vHeap - 0.25 - 1.3 * vSpray) * smoothstep(0.02, 0.22, vSpray);
+    float a = max(blown, 0.85 * brim);
     if (a < 0.02) discard;
-    gl_FragColor = vec4(min(vec3(dot(day, vec3(0.3, 0.59, 0.11)) * 1.1), vec3(0.95)), a);
+    gl_FragColor = vec4(min(mix(vec3(0.8, 0.9, 0.96), vec3(1.0), ride.a) * hour, vec3(0.95)), a);
     #include <fog_fragment>
     #include <colorspace_fragment>
     return;
@@ -450,28 +453,34 @@ void main() {
   vec4 trail = texture2D(uFroth, vec2(vOn.x, vOn.y + uTime * 1.6) * vec2(0.37, 0.24));
   // Foam: along the lip as it curls, then all down the front as it falls, and lace left lying on its back.
   // (It breaks up into strands before the lip's own edge, which is clear water.)
-  float lip = vCurl * smoothstep(mix(6.4, 3.2, vHeap), 8.0, vJ) * (1.0 - smoothstep(7.9, 9.3, vJ)) * (0.68 + 0.5 * vHeap);
-  float fallen = vFall * mix(0.72 * smoothstep(0.8, 6.0, vJ), 0.95 + 0.3 * vHeap, front);
-  float cover = max(lip, fallen) * (1.0 - smoothstep(12.0, 14.0, vJ));
+  float lip = vCurl * smoothstep(mix(6.4, 3.2, vHeap), 8.0, vJ) * (1.0 - smoothstep(7.8, 9.2, vJ)) * (0.8 + 0.45 * vHeap);
+  // Falling, the lip pours down the face, and churns the water white where it lands.
+  float pour = mix(8.6, 14.6, smoothstep(0.0, 0.7, vFall));
+  float poured = smoothstep(0.0, 0.18, vFall) * (1.0 - smoothstep(pour - 1.4, pour + 0.4, vJ)) * (0.95 + 0.3 * vHeap);
+  float fallen = mix(vFall * 0.72 * smoothstep(0.8, 6.0, vJ), poured, front);
+  float churn = smoothstep(0.7, 1.0, vCurl) * smoothstep(11.0, 12.7, vJ) * (1.0 - smoothstep(13.1, 14.0, vJ)) * (0.45 + 0.45 * vHeap);
+  float cover = max(max(lip, fallen) * (1.0 - smoothstep(12.0, 14.0, vJ)), churn);
   float grain = ride.a;
   vec2 bump = ride.rg - 0.5;
+  // The sea's own ripples run on over it.
+  vec2 ripple = (texture2D(uWaves, mat2(0.8, -0.6, 0.6, 0.8) * vW.xz * 0.29 + vec2(-0.021, 0.026) * uTime).rg * 2.0 - 1.0) * mat2(0.8, -0.6, 0.6, 0.8);
 #ifdef RICH
-  // The sea's own ripples run on over it, and its froth has a finer grain.
-  vec2 r1 = texture2D(uWaves, vW.xz * 0.11 + vec2(0.013, 0.008) * uTime).rg * 2.0 - 1.0;
-  vec2 r2 = (texture2D(uWaves, mat2(0.8, -0.6, 0.6, 0.8) * vW.xz * 0.29 + vec2(-0.021, 0.026) * uTime).rg * 2.0 - 1.0) * mat2(0.8, -0.6, 0.6, 0.8);
-  vec2 ripple = r1 * 0.55 + r2 * 0.4;
+  ripple = ripple * 0.4 + (texture2D(uWaves, vW.xz * 0.11 + vec2(0.013, 0.008) * uTime).rg * 2.0 - 1.0) * 0.55;
+  // Its froth has a finer grain.
   vec4 fine = texture2D(uFroth, roll * vec2(1.13, 0.9) + 0.37);
   grain = ride.a * 0.6 + fine.a * 0.4;
   bump = bump * 0.7 + (fine.rg - 0.5) * 0.5;
 #else
-  vec2 ripple = vec2(0.0);
+  ripple *= 0.7;
+  // (Normal borrows the finer grain from the froth behind the crest.)
+  grain = ride.a * 0.6 + trail.a * 0.4;
 #endif
   grain = mix(trail.a, grain, front);
   bump = mix(trail.rg - 0.5, bump, front);
   // Thin lace at its edges, thickening to solid froth.
   float over = cover + grain - 1.0;
-  float thick = smoothstep(0.0, 0.32, over);
-  float foam = (0.45 * smoothstep(-0.18, 0.04, over) + 0.55 * thick) * smoothstep(0.02, 0.12, cover);
+  float thick = smoothstep(-0.05, 0.45, over);
+  float foam = (0.4 * smoothstep(-0.3, 0.05, over) + 0.6 * thick) * smoothstep(0.02, 0.12, cover);
   vec3 n = normalize(side - vec3(ripple.x, 0.0, ripple.y) * 0.8);
   // The lip's underside is lit through from above and off the water below: it never goes dark.
   n = normalize(vec3(n.x, max(n.y, -0.1), n.z));
@@ -485,38 +494,40 @@ void main() {
   body *= 1.0 - 0.34 * face * (1.0 - smoothstep(0.0, 0.25, vUp));
   body *= 1.0 - 0.5 * vCurl * (1.0 - vFall) * smoothstep(9.2, 10.2, vJ) * (1.0 - smoothstep(11.0, 12.8, vJ));
   // Where it's thin the sun comes through it, whichever way it faces.
-  // (Its back is lit nearly as the level sea it rises from, or it would stand out as a dark line.)
-  vec3 col = body * (lightOn(normalize(mix(vec3(0.0, 1.0, 0.0), n, 0.35 + 0.65 * front))) * BODY + 0.22 * thin * vCurl * dot(uSunLight, vec3(0.3, 0.59, 0.11)));
-  // Water drawn up the face in long, soft streaks.
-#ifdef RICH
-  float streak = texture2D(uFroth, vec2(vOn.x * 0.23, vOn.y * 0.07 + uTime * 0.13)).a * 0.6 + ride.a * 0.4;
-#else
-  float streak = ride.a;
-#endif
-  col *= 1.0 + 0.3 * face * vCurl * (smoothstep(0.35, 0.9, streak) - 0.4);
-  // With the sun behind it, it glows.
-  col += uSunLight * vec3(0.09, 0.5, 0.41) * thin * pow(max(dot(-v, uSun), 0.0), 3.0);
-  // The sky mirrored in it, as in the sea.
-  float glance = min(0.02 + 0.98 * pow(1.0 - clamp(dot(n, v), 0.14, 1.0), 5.0), 0.8) * (1.0 - 0.7 * smoothstep(7.4, 9.0, vJ));
+  // (Water is lit from inside as much as from outside: but for its curling face, it's lit nearly as the level sea it
+  // rises from, or it would stand out as a dark band against the sun.)
+  vec3 col = body * (lightOn(normalize(mix(vec3(0.0, 1.0, 0.0), n, 0.3 + 0.5 * front * vCurl))) * BODY + 0.22 * thin * vCurl * dot(uSunLight, vec3(0.3, 0.59, 0.11)));
+  // Water drawn up the face in long, soft streaks, and strands of it falling from the lip over the hollow.
+  float strand = texture2D(uFroth, vec2(vOn.x * 0.43, vOn.y * 0.09 + uTime * 0.2)).a;
+  col *= 1.0 + 0.3 * face * vCurl * (smoothstep(0.3, 0.9, strand) - 0.4);
+  float falls = smoothstep(0.5, 1.0, strand) * vCurl * smoothstep(9.0, 9.5, vJ) * (1.0 - smoothstep(10.0, 11.8, vJ));
+  col = mix(col, mix(waterAqua(uShallow), vec3(1.0), 0.5) * hour, 0.6 * falls);
+  // With the sun behind it, it glows, most where it's thin.
+  col += uSunLight * vec3(0.05, 0.3, 0.26) * (0.45 * smoothstep(0.15, 0.9, vUp) + 0.8 * thin) * pow(max(dot(-v, uSun), 0.0), 2.0);
+  // The sky mirrored in it, as in the sea; less on its front once it curls, which looks down at the water.
+  float glance = min(0.02 + 0.98 * pow(1.0 - clamp(dot(n, v), 0.14, 1.0), 5.0), 0.8) * (1.0 - 0.7 * vCurl * smoothstep(7.4, 9.0, vJ));
+  // (A swell shows as much sky in its front as the water round it does.)
+  glance = max(glance, 0.22 * (1.0 - vCurl) * face);
 #ifndef RICH
-  // Without the ripples to break it up, the mirrored sky would lie along its back as a pale smear.
-  glance *= 0.3;
+  // With fewer ripples to break it up, the mirrored sky would lie along its back as a pale smear.
+  glance *= 0.6;
 #endif
   col = mix(col, waterSky(reflect(-v, n), uSky, uZenith), glance);
-  // The froth is white, heaped up in little domes: bright on top and toward the sun, a soft blue in the hollows
-  // between them and down at its foot, where its own bulk shades it.
-  vec3 dome = normalize(side - vec3(bump.x, 0.0, bump.y) * 1.6);
-  float lit = mix(0.3, 1.0, smoothstep(-0.05, 0.75, vUp)) * (0.5 + 0.5 * smoothstep(0.05, 0.7, grain)) * (0.7 + 0.3 * smoothstep(-0.4, 0.7, dot(dome, uSun)));
-  // White at noon, and the hour's colour after it: blue under the moon, rosy at sunset.
-  float white = dot(day, vec3(0.3, 0.59, 0.11)) * 1.18;
-  vec3 hour = uSunLight * 0.4 + uSkyLight * 1.6;
-  hour /= max(dot(hour, vec3(0.3, 0.59, 0.11)), 0.001);
-  vec3 froth = mix(vec3(0.36, 0.58, 0.75), vec3(1.0), lit) * mix(vec3(1.0), uFoam, 0.1) * white * mix(vec3(1.0), hour, 0.75);
+  // The froth is white, heaped up in billows: bright on top and toward the sun, a soft blue in the hollows between them
+  // and down at its foot, where its own bulk shades it.
+  vec3 dome = normalize(side * 0.8 - vec3(bump.x, 0.0, bump.y) * 3.2);
+  float lit = mix(0.25, 1.0, smoothstep(-0.05, 0.8, vUp)) * (0.3 + 0.7 * smoothstep(0.0, 0.8, grain)) * (0.55 + 0.45 * smoothstep(-0.5, 0.7, dot(dome, uSun)));
+  vec3 froth = mix(vec3(0.42, 0.66, 0.8), vec3(1.0), lit) * mix(vec3(1.0), uFoam, 0.1) * hour;
+  // Under and round it the water is full of air: a milky turquoise, so the white has something to thin out into.
+  col = mix(col, mix(waterAqua(uShallow), vec3(1.0), 0.42) * hour * (0.7 + 0.3 * vUp), 0.72 * smoothstep(0.1, 0.8, cover) * smoothstep(-0.9, -0.1, over));
   col = min(mix(col, froth, foam), vec3(0.95));
-#ifdef RICH
-  // The sun's glints, as on the sea round it.
+  // The sun's glints, as on the sea round it. (Not on its hollow face, where they'd line up in a row.)
   float ray = max(dot(reflect(-v, n), uSun), 0.0);
-  col += uSunLight * 3.1416 * uGlint * (1.0 - foam) * (pow(ray, 900.0) * 6.0 + pow(ray, 90.0) * 0.25) * smoothstep(0.4, 1.0, vJ);
+  float bare = uGlint * (1.0 - foam) * (1.0 - smoothstep(0.05, 0.35, cover)) * smoothstep(0.4, 1.0, vJ) * (1.0 - smoothstep(8.4, 9.4, vJ));
+#ifdef RICH
+  col += uSunLight * 3.1416 * bare * (pow(ray, 900.0) * 2.5 + pow(ray, 90.0) * 0.25);
+#else
+  col += vec3(dot(uSunLight, vec3(0.3, 0.59, 0.11)) * 3.0) * bare * uGlint * smoothstep(0.988, 0.997, ray);
 #endif
   // Its feet melt into the sea it rises from, and thin water over sand stays clear.
   float solid = max(max(face * (1.0 - 0.85 * vFall * smoothstep(11.0, 12.6, vJ)), foam), 1.0 - 0.8 * exp(-1.3 * dm));
@@ -644,7 +655,7 @@ export class Breakers {
     ]);
     uniforms.uDepth = { value: depth.texture };
     uniforms.uBox = { value: depth.box };
-    uniforms.uWaves = { value: look.rich ? waveTexture() : null };
+    uniforms.uWaves = { value: waveTexture(look.rich ? 256 : 128) };
     uniforms.uFroth = { value: frothTexture() };
     this.uniforms = uniforms;
     const mat = new THREE.ShaderMaterial({
@@ -690,7 +701,7 @@ export class Breakers {
     const cx = p.x + p.dx * s;
     const cz = p.z + p.dz * s;
     const set = 0.55 + 0.45 * Math.sin((t * 0.8 + cx * 0.11 + cz * 0.07) * 0.37 + cx * 0.013 - cz * 0.017);
-    const size = p.size * (0.4 + 0.6 * set) * (0.55 + 0.6 * peak) * (1 - smooth(0.5, 1, ph)) * smooth(0.2, 2.2, s);
+    const size = p.size * (0.4 + 0.6 * set) * (0.3 + 0.85 * smooth(0.1, 0.8, peak)) * (1 - smooth(0.5, 1, ph)) * smooth(0.2, 2.2, s);
     const tall = size * (1.15 + 0.35 * this.rough) * (1 - 0.42 * fall);
     const u = (s + 0.25 * uneven - d) / (0.5 + 0.55 * tall);
     return 0.75 * tall * (heightAt(SWELL, u) * (1 - fall) + heightAt(BORE, u) * fall);
