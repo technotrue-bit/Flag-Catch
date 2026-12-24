@@ -50,6 +50,8 @@ const CFLAG_STRIP_ORDER = [3, 0, 1, 2, 4];
 const MAP_W = 164;
 /** The islands on the map cards, in pixels: the shape of the world, sharp enough for the biggest card. */
 const MAP_PIC_W = typeof matchMedia === "function" && matchMedia("(min-height:561px) and (min-width:900px)").matches ? 700 : 400;
+/** What only helps over the match sits on this: a quiet indigo that leaves color to the teams and the buttons. */
+const QUIET = "linear-gradient(180deg,#554b88,#3e3568)";
 /** The one on the loading screen, which fills it. */
 const LOAD_PIC_W = 1100;
 const MAP_H = Math.round((MAP_W * WORLD_HALF_X) / WORLD_HALF_Z);
@@ -77,7 +79,7 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-cflag{display:flex;flex-direction:column;align-items:center;gap:2px;white-space:nowrap}
 .fc-cflag .row{display:flex;align-items:center;gap:5px}
 .fc-cflag i{width:16px;height:16px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;font-style:normal;font-size:11px;font-weight:900;background:rgba(255,255,255,.22);border:2px solid rgba(255,255,255,.65);color:#fff}
-@media (max-width:760px){html:not(.fc-ds) .fc-cflag .row span{display:none}html:not(.fc-ds) .fc-cflags{gap:7px;padding:4px 9px}}
+@media (max-width:760px){html:not(.fc-ds) .fc-cflag .row span{display:none}html:not(.fc-ds) .fc-cflags{left:calc(50% - 26px);gap:7px;padding:4px 9px}html:not(.fc-ds) .fc-tick.conq{left:calc(50% - 26px)}}
 @media (max-width:620px){html:not(.fc-ds) .fc-cflags{left:186px;gap:5px;padding:4px 8px}html:not(.fc-ds) .fc-cflag .bar{min-width:26px}html:not(.fc-ds) .fc-tick .face,html:not(.fc-ds) .fc-tick-m{font-size:11px;letter-spacing:.3px;padding:0 9px}html:not(.fc-ds) .fc-tick.conq{left:186px}html:not(.fc-ds) .fc-left .fc-cflags{left:calc(100% - 188px);top:calc(max(10px,var(--fc-sa-top)) + 58px)}html:not(.fc-ds) .fc-left .fc-tick.conq{left:calc(100% - 188px);top:calc(max(10px,var(--fc-sa-top)) + 84px)}}
 .fc-cflag.c0 i{background:${TEAMS[0].color};border-color:#fff}
 .fc-cflag.c1 i{background:${TEAMS[1].color};border-color:#fff}
@@ -127,16 +129,31 @@ html:not(.fc-ds) .fc-hud:not(.fc-conq) .fc-alert{top:calc(max(10px,var(--fc-sa-t
 .fc-cover.in{background:#3d8bff;color:#fff;border-color:#fff}
 .fc-ds .fc-cover{bottom:auto;top:calc(var(--dst) + var(--dsh) * .62);font-size:11px;padding:3px 9px}
 .fc-team,.fc-timer{transition:transform .2s}
+/* One kit for everything over the match: an ink outline, a solid lip under it and a light along the top, like the score
+   and the thumb buttons. What only helps is this quiet indigo; color is for the teams, the time and what you press.
+   Drawn with shadows, so nothing changes size. */
+.fc-hud{--kit:inset 0 2px 0 rgba(255,255,255,.22),0 0 0 2.5px ${PALETTE.ink},0 3px 0 2.5px ${PALETTE.ink}}
+.fc-hud :is(.fc-pause,.fc-qbtn:not(.on),.fc-map-mag,.fc-coach,.fc-hint,.fc-cflags,.fc-stryker,.fc-combo,.fc-out,.fc-qbar,.fc-capbar,.fc-revbar){background:${QUIET};border-color:transparent;background-origin:border-box;box-shadow:var(--kit)}
+.fc-hud :is(.fc-pause,.fc-qbtn:not(.on),.fc-map-mag):hover{background:linear-gradient(180deg,#665b9e,#4a4079)}
+.fc-hud :is(.fc-qbtn.on,.fc-goal,.fc-dom,.fc-alert,.fc-streak,.fc-cover,.fc-scope .al),.fc-hud .fc-special[data-tip]::after{box-shadow:var(--kit)}
+.fc-hud .fc-special[data-tip]:not(.bashready)::after{background:${QUIET}}
+html:not(.fc-ds) .fc-hud .fc-top-left{gap:10px}
+.fc-hud .fc-map{box-shadow:0 0 0 2.5px ${PALETTE.ink},0 3px 0 2.5px ${PALETTE.ink}}
+.fc-hud .fc-tick .face{box-shadow:inset 0 2px 0 rgba(255,255,255,.2),0 0 0 2px ${PALETTE.ink},0 2px 0 2px ${PALETTE.ink}}
+.fc-hud :is(.fc-feed div,.fc-comms .line:not(.mine)){background:#463c76;border-color:transparent;box-shadow:0 0 0 2px ${PALETTE.ink}}
+html:not(.fc-ds) .fc-hud:not(.fc-tipping) .fc-sb.wide{opacity:1}
+html:not(.fc-ds) .fc-hud .fc-sb.wide .col{background:linear-gradient(180deg,rgba(85,75,136,.9),rgba(62,53,104,.9));box-shadow:0 0 0 2px ${PALETTE.ink},0 2px 0 2px ${PALETTE.ink}}
+html:not(.fc-ds) .fc-hud .fc-sb.wide::after{bottom:-10px;border-top-color:${PALETTE.ink}}
 .bump{animation:fcbump .45s cubic-bezier(.3,1.8,.5,1)}
 @keyframes fcbump{0%{transform:scale(1)}35%{transform:scale(1.28)}100%{transform:scale(1)}}
 .fc-map{position:absolute;top:max(10px,var(--fc-sa-top));right:max(10px,var(--fc-sa-right));width:${MAP_W}px;height:${MAP_H}px;border-radius:14px;background:rgba(255,255,255,.55);box-shadow:0 0 0 2.5px ${PALETTE.ink}}
-.fc-map-mag{position:absolute;top:max(12px,var(--fc-sa-top));right:calc(max(10px,var(--fc-sa-right)) + ${MAP_W}px + 8px);pointer-events:auto;display:inline-flex;align-items:center;gap:4px;height:34px;padding:0 10px 0 8px;border-radius:12px;background:rgba(43,35,64,.86);color:#fff;font-family:inherit;font-weight:800;font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap;cursor:pointer;border:0;z-index:3;transition:transform .1s ease,background .15s ease}
+.fc-map-mag{position:absolute;top:max(12px,var(--fc-sa-top));right:calc(max(10px,var(--fc-sa-right)) + ${MAP_W}px + 11px);pointer-events:auto;display:inline-flex;align-items:center;gap:4px;height:34px;padding:0 10px 0 8px;border-radius:12px;background:rgba(43,35,64,.86);color:#fff;font-family:inherit;font-weight:800;font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap;cursor:pointer;border:0;z-index:3;transition:transform .1s ease,background .15s ease}
 .fc-map-mag:hover{background:${PALETTE.ink}}
 .fc-map-mag:active{transform:scale(.93)}
 .fc-map-mag svg{width:14px;height:14px;flex:none;stroke:currentColor;fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
 @media (max-width:760px){.fc-map-mag{top:calc(max(10px,var(--fc-sa-top)) + 44px);right:calc(max(10px,var(--fc-sa-right)) + ${MAP_W}px + 6px);height:30px;padding:0 8px 0 7px;font-size:11px}}
 /* The smallest phones: a smaller map leaves the score whole, and the zoom button goes under it, clear of LOOP and the land's name. */
-@media (max-width:620px){html:not(.fc-ds) .fc-map{width:${MAP_SMALL_W}px;height:${MAP_SMALL_H}px}html:not(.fc-ds) .fc-map-mag{top:calc(max(10px,var(--fc-sa-top)) + ${MAP_SMALL_H + 6}px);right:max(10px,var(--fc-sa-right))}
+@media (max-width:620px){html:not(.fc-ds) .fc-map{width:${MAP_SMALL_W}px;height:${MAP_SMALL_H}px}html:not(.fc-ds) .fc-map-mag{top:calc(max(10px,var(--fc-sa-top)) + ${MAP_SMALL_H + 10}px);right:max(10px,var(--fc-sa-right))}
 /* A medic who flies has a button more, right under the map (Settings still has the zoom). */
 html:not(.fc-ds) .fc-crowded .fc-map{width:100px;height:${Math.round((100 * MAP_H) / MAP_W)}px}html:not(.fc-ds) .fc-crowded .fc-map-mag{display:none}}
 .fc-tick{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 48px);left:50%;transform:translateX(-50%);width:120px;height:24px;perspective:260px;transition:width .25s ease;pointer-events:none}
@@ -190,7 +207,7 @@ html:not(.fc-ds) .fc-crowded .fc-map{width:100px;height:${Math.round((100 * MAP_
 /* The attack is the loudest: the rest have a finer outline and a lower lip, and an empty ITEM is barely there. */
 html:not(.fc-ds) .fc-pad .fc-btn:not(.fc-throw,.fc-sprint,.fc-toss,.fc-coverbtn,.salvo){border-width:2.5px;-webkit-text-stroke-width:3.5px;--gloss:inset 0 3px 0 rgba(255,255,255,.3),inset 0 -5px 0 rgba(43,35,64,.16)}
 html:not(.fc-ds) .fc-pad .fc-btn:not(.fc-throw,.fc-sprint,.fc-toss,.fc-coverbtn,.salvo,.has,.on,.down){box-shadow:var(--gloss),0 3px 0 ${PALETTE.ink}}
-html:not(.fc-ds) .fc-pad .fc-item:not(.has){opacity:.5;box-shadow:none;background:rgba(43,35,64,.55)}
+html:not(.fc-ds) .fc-pad .fc-item:not(.has){opacity:.78;filter:saturate(.45);background:${QUIET}}
 /* The picture fills the middle and the words sit on the rim under it. While it counts down, the number takes over. */
 .fc-pad .fc-btn{justify-content:flex-end;padding:0 0 5px}
 .fc-pad .fc-btn::before{content:"";position:absolute;z-index:-1;left:50%;top:41%;width:62%;height:62%;transform:translate(-50%,-50%);background:var(--art) center/contain no-repeat;pointer-events:none}
@@ -274,7 +291,7 @@ html:not(.fc-ds) .fc-big .fc-pad.air .fc-special{width:72px;height:72px;right:ma
 .fc-capbar{position:absolute;left:50%;bottom:max(22px,var(--fc-sa-bottom));transform:translateX(-50%);display:none;flex-direction:column;align-items:center;gap:4px;min-width:210px;padding:7px 14px;border-radius:12px;background:rgba(22,18,36,.84);color:#fff;font-size:11px;font-weight:800;letter-spacing:.45px;box-shadow:0 3px 0 rgba(18,14,30,.35);border:1.5px solid rgba(255,255,255,.22)}
 /* On a small phone the zone's bar stands left of the thumb buttons, and over the steering hint. */
 @media (max-width:760px){html:not(.fc-ds) .fc-capbar{left:auto;right:calc(max(226px,var(--fc-sa-right) + 216px) + 74px);transform:none}}
-@media (max-width:620px){html:not(.fc-ds) .fc-capbar{bottom:max(64px,calc(var(--fc-sa-bottom) + 54px))}}
+@media (max-width:760px){html:not(.fc-ds) .fc-capbar{bottom:max(64px,calc(var(--fc-sa-bottom) + 54px))}}
 @media (max-width:760px){html:not(.fc-ds) .fc-big .fc-capbar{right:calc(max(248px,var(--fc-sa-right) + 238px) + 84px);bottom:max(64px,calc(var(--fc-sa-bottom) + 54px))}}
 @media (max-width:760px){html:not(.fc-ds) .fc-left .fc-capbar{right:auto;left:calc(max(226px,var(--fc-sa-left) + 216px) + 74px)}html:not(.fc-ds) .fc-left.fc-big .fc-capbar{left:calc(max(248px,var(--fc-sa-left) + 238px) + 84px)}}
 .fc-capbar.on{display:flex}
@@ -363,7 +380,8 @@ html:not(.fc-ds) .fc-tip .fc-tick.rest:not(.conq){opacity:0}
 html:not(.fc-ds) .fc-tick:not(.conq)~.fc-coach{top:calc(max(10px,var(--fc-sa-top,0px)) + 80px);padding:6px 14px;font-size:14px}
 html:not(.fc-ds) .fc-tick.rest:not(.conq)~.fc-coach{top:calc(max(10px,var(--fc-sa-top,0px)) + 53px)}
 html:not(.fc-ds) .fc-goal:not([hidden])~.fc-coach{top:calc(max(10px,var(--fc-sa-top,0px)) + 80px)!important}
-@media (min-width:760px){html:not(.fc-ds) .fc-hearts:not(.many){left:calc(max(10px,var(--fc-sa-left)) + 140px);top:calc(max(10px,var(--fc-sa-top)) + 8px)}}
+html:not(.fc-ds) .fc-conq .fc-coach{max-width:min(60vw,360px);font-size:14px;padding:8px 14px}
+@media (min-width:760px){html:not(.fc-ds) .fc-hearts:not(.many){left:calc(max(10px,var(--fc-sa-left)) + 146px);top:calc(max(10px,var(--fc-sa-top)) + 8px)}}
 .fc-coach.pop{animation:fcin .35s cubic-bezier(.3,1.5,.5,1)}
 .fc-coach.praise{color:#a9f59a}
 .fc-menu .fc-coach{display:none!important}
@@ -620,6 +638,10 @@ html:not(.fc-ds) .fc-mappick .fc-mapgrid.few{grid-template-columns:minmax(0,1fr)
 .fc-play{pointer-events:auto;flex:0 0 auto;align-self:center;padding:13px 26px;border-radius:999px;background:linear-gradient(180deg,#4bc0f4,#2c95d6);color:#fff;font-weight:900;font-size:22px;letter-spacing:.8px;white-space:nowrap;cursor:pointer;box-shadow:0 5px 0 rgba(43,35,64,.28);border:3px solid rgba(255,255,255,.85)}
 .fc-play:active{transform:translateY(2px);box-shadow:0 3px 0 rgba(43,35,64,.28)}
 .fc-count{position:absolute;left:50%;top:42%;transform:translate(-50%,-50%) scale(.4);font-weight:900;font-size:120px;color:#fff;-webkit-text-stroke:4px ${PALETTE.ink};paint-order:stroke fill;opacity:0;pointer-events:none}
+/* In Conquest the count stands under the zones and the land's name, and on a small phone beside TOWER, not on it. */
+html:not(.fc-ds) .fc-conq .fc-count{top:54%}
+@media (max-width:760px){html:not(.fc-ds) .fc-conq .fc-count{left:36%;font-size:84px}html:not(.fc-ds) .fc-conq.fc-left .fc-count{left:64%}}
+@media (max-width:620px){html:not(.fc-ds) :is(.fc-tip,.fc-counting) .fc-capbar{display:none}}
 .fc-count.show{animation:fcpop .8s cubic-bezier(.3,1.6,.5,1) forwards}
 @keyframes fcpop{0%{transform:translate(-50%,-50%) scale(.4);opacity:0}25%{transform:translate(-50%,-50%) scale(1.08);opacity:1}70%{transform:translate(-50%,-50%) scale(1);opacity:1}100%{transform:translate(-50%,-50%) scale(1.25);opacity:0}}
 .fc-card .row2{display:flex;gap:10px;justify-content:center}
@@ -791,14 +813,18 @@ html:not(.fc-ds) .fc-mappick .fc-mapgrid.few{grid-template-columns:minmax(0,1fr)
 .fc-ring{position:fixed;display:none;z-index:2147483000;pointer-events:none;box-sizing:border-box;border:3px solid #ffd166;box-shadow:0 0 0 2px ${PALETTE.ink},inset 0 0 0 2px ${PALETTE.ink};border-radius:14px;animation:fcring 1.1s ease-in-out infinite alternate}
 .fc-ring.still{animation:none}
 @keyframes fcring{from{border-color:#ffd166}to{border-color:#fff3c4}}
-.fc-kh{-webkit-text-stroke:0;position:absolute;top:-7px;right:-7px;display:none;min-width:22px;height:22px;padding:0 5px;box-sizing:border-box;border-radius:7px;background:#fffaf0;color:${PALETTE.ink};font-family:inherit;font-weight:900;font-size:11px;line-height:22px;letter-spacing:0;text-align:center;white-space:nowrap;pointer-events:none;box-shadow:0 2px 0 rgba(43,35,64,.3)}
+/* The key for a button: a small cap on its lower rim, made like the rest of the kit. */
+.fc-kh{-webkit-text-stroke:0;position:absolute;left:50%;bottom:-16px;transform:translateX(-50%);display:none;min-width:22px;height:18px;padding:0 6px;box-sizing:border-box;border-radius:7px;background:${QUIET};color:#fff;font-family:inherit;font-weight:900;font-size:11px;line-height:18px;letter-spacing:.2px;text-align:center;white-space:nowrap;pointer-events:none;box-shadow:inset 0 1.5px 0 rgba(255,255,255,.22),0 0 0 2px ${PALETTE.ink}}
+/* With keys or a pad no thumb needs a bigger target: the helpers are one size, so the attack stands out. */
+html:not(.fc-ds) :is(.fc-dev-keys,.fc-dev-pad) :is(.fc-special,.fc-jump,.fc-item){width:74px;height:74px}
+@media (min-height:500px){html:not(.fc-ds) :is(.fc-dev-keys,.fc-dev-pad) .fc-special{bottom:max(122px,calc(var(--fc-sa-bottom) + 112px))}html:not(.fc-ds) :is(.fc-dev-keys,.fc-dev-pad) .fc-item{bottom:max(146px,calc(var(--fc-sa-bottom) + 136px))}}
+.fc-top-left .fc-pause{position:relative;z-index:1}
 .fc-dev-keys .fc-kh,.fc-dev-pad .fc-kh{display:block}
 .fc-kh.pad{border-radius:999px}
 .fc-kh.b0{background:#3cbf7a;color:#fff}
 .fc-kh.b1{background:#e8455b;color:#fff}
 .fc-kh.b2{background:#46b4e8;color:#fff}
-.fc-kh.b3{background:#ffd166}
-.fc-pause .fc-kh{right:auto;left:-7px}
+.fc-kh.b3{background:#ffd166;color:${PALETTE.ink}}
 .fc-menu .fc-kh{display:none!important}
 .fc-card .foot{display:flex;flex-direction:column;align-items:center}
 @media (max-height:440px){.fc-card .foot{flex-direction:row;justify-content:center;gap:14px;margin-top:6px}.fc-card .foot .small,.fc-card .foot .go{margin-top:0}}
@@ -929,11 +955,11 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-team .ic{width:12px;height:12px}
 .fc-ds .fc-timer{font-size:13px;min-width:48px;padding:3px 7px;border-radius:10px}
 .fc-ds .fc-timer.goal{font-size:11px;padding:2px 7px}
-.fc-ds .fc-top-left{top:calc(var(--dst) + 6px);left:calc(var(--dsx) + 6px);gap:4px}
+.fc-ds .fc-top-left{top:calc(var(--dst) + 6px);left:calc(var(--dsx) + 6px);gap:8px}
 .fc-ds .fc-chip{padding:4px 8px;border-radius:9px;font-size:11px}
 .fc-ds .fc-pause{width:32px;height:28px;gap:4px}
 .fc-ds .fc-pause i{width:4px;height:12px}
-.fc-ds .fc-cflags{top:calc(var(--dst) + 33px);gap:6px;padding:3px 8px;font-size:11px;max-width:calc(var(--dsw) - 16px)}
+.fc-ds .fc-cflags{top:calc(var(--dst) + 41px);gap:6px;padding:3px 8px;font-size:11px;max-width:calc(var(--dsw) - 16px)}
 .fc-ds .fc-cflag{gap:1.5px}
 .fc-ds .fc-cflag .row{gap:3px}
 .fc-ds .fc-cflag i{width:17px;height:17px;font-size:11px;border-width:1.5px}
@@ -958,7 +984,7 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-qbtn{height:30px;min-width:34px;padding:0 8px;font-size:11px;border-radius:9px}
 .fc-ds .fc-qbar button{min-height:26px;padding:3px 7px;font-size:11px}
 .fc-ds .fc-tick{top:calc(var(--dst) + 36px);height:19px;max-width:calc(var(--dsw) - 16px)}
-.fc-ds .fc-tick.conq{top:calc(var(--dst) + 58px)}
+.fc-ds .fc-tick.conq{top:calc(var(--dst) + 69px)}
 .fc-ds .fc-tick .cube{transform:translateZ(-9.5px)}
 .fc-ds .fc-tick .cube.roll{transform:translateZ(-9.5px) rotateX(-90deg)}
 .fc-ds .fc-tick .front{transform:translateZ(9.5px)}
@@ -1714,7 +1740,7 @@ export function createHud(controls: Controls): Hud {
     bg: string;
     news: boolean;
   }
-  let restFace: TickFace = { text: "", bg: "rgba(43,35,64,.55)", news: false };
+  let restFace: TickFace = { text: "", bg: QUIET, news: false };
   let tickW = 120;
   let rolling = false;
   let rollNext: TickFace | null = null;
@@ -1796,6 +1822,8 @@ export function createHud(controls: Controls): Hud {
   /** Fit the scoreboard to the layout: where it goes and how many rows it has room for. */
   /** You fly: LOOP and ROLL are on the pad. */
   let flyerPad = false;
+  /** Conquest: TOWER is on the pad. */
+  let towerPad = false;
   /** A flying medic: its BOMB is on the pad too, over ITEM. */
   let crowdedPad = false;
   const placeBoard = () => {
@@ -1820,9 +1848,9 @@ export function createHud(controls: Controls): Hud {
       const top = Math.max(10, sa.top) + MAP_H + 8;
       const buttons = (crowdedPad ? (settings.bigButtons ? 228 + 66 : 204 + 60) : settings.bigButtons ? 142 + 76 : 130 + 64) + 10;
       h = window.innerHeight - top - (boardOpen ? Math.max(10, sa.bottom) : Math.max(buttons, sa.bottom + buttons - 10));
-      // A flyer's LOOP reaches up into it on a phone: there it shows your team only, in the room to LOOP's right.
+      // A flyer's LOOP, or TOWER beside it, reaches up into it on a phone: there it shows your team only, to their right.
       const loopTop = window.innerHeight - (settings.bigButtons ? 284 : 254) - sa.bottom;
-      const slim = !boardOpen && flyerPad && loopTop - 4 < top + Math.min(h, CHROME + ROW * Math.min(BOARD_SMALL_ROWS, teamSize));
+      const slim = !boardOpen && (flyerPad || towerPad) && loopTop - 4 < top + Math.min(h, CHROME + ROW * Math.min(BOARD_SMALL_ROWS, teamSize));
       board.classList.toggle("slim", slim);
       Object.assign(board.style, { left: "", top: `${top}px`, right: `${Math.max(10, sa.right)}px`, width: boardOpen ? "360px" : slim ? "124px" : "264px", height: "" });
       board.classList.add("wide");
@@ -4029,7 +4057,7 @@ export function createHud(controls: Controls): Hud {
       if (land !== lastLand) {
         restFace = {
           text: land === -1 ? "MIDDLE LAND" : land === me.team ? "YOUR LAND" : "ENEMY LAND",
-          bg: "rgba(43,35,64,.62)",
+          bg: QUIET,
           news: false,
         };
         if (!news.showing) roll(restFace);
@@ -4041,7 +4069,9 @@ export function createHud(controls: Controls): Hud {
       pad.classList.toggle("medic", me.medic);
       pad.classList.toggle("air", flyer);
       const crowded = flyer && me.medic;
-      if (flyer !== flyerPad || crowded !== crowdedPad) {
+      const tower = m.mode === "conquest";
+      if (flyer !== flyerPad || crowded !== crowdedPad || tower !== towerPad) {
+        towerPad = tower;
         flyerPad = flyer;
         crowdedPad = crowded;
         root.classList.toggle("fc-crowded", crowded);
@@ -4793,6 +4823,9 @@ export function createHud(controls: Controls): Hud {
         count.classList.remove("show");
         void count.offsetWidth;
         count.classList.add("show");
+        // On a small phone the zone panel makes room for it.
+        root.classList.add("fc-counting");
+        if (last) setTimeout(() => root.classList.remove("fc-counting"), 800);
         i++;
         if (last) {
           // GO! hands over control at once; its pop finishes on its own.

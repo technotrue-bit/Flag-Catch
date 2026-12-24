@@ -258,3 +258,22 @@ to share the usage limit with the other lanes.
   spread over 190 to 290 frames; its worst single frame was 28 ms. A map card now takes 190 to 365 ms in all (80 to 300 before),
   still about 5 ms a frame. Not measured on a real phone.
 - **Next:** more kinds of tree on one island; the match HUD, which still loses to Overwatch for want of "a single visual system".
+
+## Round 14: one kit for the match HUD
+
+- **Aim:** the bar gap of rounds 6 and 8: "no single visual system", "several UI kits competing".
+- **Changed:** every piece over the match is built one way: an ink outline, a solid lip, a light along the top. What only helps
+  (pause, PING, zoom, tips, the steering hint, the land's name, the board, Conquest's zones and zone panel, the shield's tip) sits on one
+  quiet indigo (`QUIET` in `src/hud.ts`), so color is left to the teams, the time and the buttons. It's drawn with shadows, so nothing
+  changes size on a phone.
+- **With keys or a pad:** the key's name is a small cap under its button, not a white tag over its corner (Esc covered the pause
+  sign), and the helper buttons are one size.
+- **Nothing on TOWER:** in Conquest the 3-2-1 count stands under the zones and beside TOWER, and the zone panel waits for it on
+  the smallest phones. The board shows only your team there if TOWER would cover it. At 667 px wide the zones no longer touch the zoom button. In
+  DS mode the zones no longer cut into the score.
+- **Ship gate (phone sideways, 1 judge):** won. Gap named for the old one: "flat, translucent, outline-less dark boxes that read as
+  placeholder web UI next to the chunky outlined, bevelled scoreboard and action buttons".
+- **Bar gate (desktop at High, vs Overwatch's ping wheel, both frames whole, 1 judge a try):** lost twice. First: key tags "stuck over button
+  corners", buttons that "differ in size", which the caps and the one size answer. Then: "a scatter of separate, heavy
+  navy-outlined stickers with no clear hierarchy. The bottom-right buttons are the worst of it".
+- **Next:** the button cluster on desktop, where no thumb decides the layout: a tidy row with even gaps.
