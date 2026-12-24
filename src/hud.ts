@@ -261,7 +261,6 @@ html:not(.fc-ds) .fc-big .fc-pad.air .fc-special{width:72px;height:72px;right:ma
 .fc-ds .fc-roll,.fc-ds .fc-loop,.fc-ds .fc-big .fc-roll,.fc-ds .fc-big .fc-loop{width:48px;height:48px;right:180px;font-size:11px}
 .fc-ds .fc-roll,.fc-ds .fc-big .fc-roll{bottom:14px}
 .fc-ds .fc-loop,.fc-ds .fc-big .fc-loop{bottom:68px}
-.fc-ds .fc-pad.air .fc-dive,.fc-ds .fc-big .fc-pad.air .fc-dive{right:232px;top:auto;left:auto;bottom:14px;width:48px;height:48px}
 /* Planes' BOOST: hold it. It sits left of FIRE on the same row, for the right thumb; its fill is the meter, filling up
    from the bottom as it recharges and draining as you hold it. (The Axolotl, which can't boost, keeps this spot for
    its medic flag.) */
@@ -273,7 +272,7 @@ html:not(.fc-ds) .fc-big .fc-pad.air .fc-special{width:72px;height:72px;right:ma
 .fc-big .fc-boost{width:76px;height:76px;right:max(248px,calc(var(--fc-sa-right) + 238px));bottom:max(30px,calc(var(--fc-sa-bottom) + 20px))}
 /* DS mode: in the right hand column, straight over FIRE (the map's zoom chip sits by ROLL). */
 .fc-ds .fc-boost{width:54px;height:54px;right:20px;bottom:176px;font-size:10px}
-.fc-ds .fc-big .fc-boost{width:58px;height:58px;right:18px;bottom:188px}
+.fc-ds .fc-big .fc-boost{width:56px;height:56px;right:19px;bottom:179px}
 .fc-ds .fc-boost b{font-size:14px}
 .fc-btn.fly{flex-direction:column;line-height:1;text-align:center}
 .fc-btn.fly small{font-size:.62em;letter-spacing:.5px;opacity:.9}
@@ -1053,7 +1052,7 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 /* The medic's FLAG button sits in the right hand column, under Item; a medic who can dive gets Dive in the top corner instead. */
 .fc-ds .fc-medic{width:54px;height:54px;right:20px;top:70px;left:auto;bottom:auto;font-size:11px}
 .fc-ds .fc-medic b{font-size:15px}
-.fc-ds .fc-pad.medic .fc-dive{left:10px;top:10px;right:auto}
+.fc-ds .fc-pad.medic .fc-dive{left:10px;top:var(--under);right:auto;width:50px;height:50px}
 .fc-ds .fc-big .fc-throw{width:96px;height:96px;right:4px;bottom:6px;font-size:14px}
 .fc-ds .fc-big .fc-special{width:78px;height:78px;right:108px;bottom:8px;font-size:12px}
 .fc-ds .fc-big .fc-jump{width:66px;height:66px;right:14px;bottom:110px;font-size:12.5px}
@@ -1061,14 +1060,25 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-big .fc-item{width:58px;height:58px;right:16px;top:8px;font-size:11px}
 .fc-ds .fc-big .fc-dive{width:58px;height:58px;right:16px;top:72px;font-size:11px}
 .fc-ds .fc-big .fc-medic{width:58px;height:58px;right:16px;top:72px;font-size:11px}
-.fc-ds .fc-big .fc-pad.medic .fc-dive{left:8px;top:8px}
+.fc-ds .fc-big .fc-pad.medic .fc-dive{left:10px;top:var(--under);width:52px;height:52px}
 .fc-ds .fc-hitmark,.fc-ds .fc-dmglayer{top:calc(var(--dst) + var(--dsh) * .5)}
 .fc-ds .fc-combo{top:calc(var(--dst) + 80px);left:calc(var(--dsx) + 8px);min-width:82px;padding:3px 7px}
 .fc-ds .fc-combo .hd b{font-size:13px}
 .fc-ds .fc-toss{width:50px;height:50px;right:108px;bottom:150px;font-size:10px;background:rgba(39,199,133,.6)}
 .fc-ds .fc-sprint{width:50px;height:50px;right:108px;bottom:92px;font-size:10px;background:rgba(255,159,28,.6)}
 .fc-ds .fc-toss b,.fc-ds .fc-sprint b{font-size:14px}
-.fc-ds .fc-hint{left:calc(var(--dsx) + 8px);bottom:calc(var(--dsbb) + 44px);width:calc(var(--dsw) * .28);text-align:center;font-size:11px;line-height:1.15}
+/* On all but the tallest phones the map is short, and its middle, where you are, reaches down to those buttons. There ROLL,
+   LOOP and TOWER stand in a second column by the thumb instead, and what a flyer needs less often goes under the board. */
+@media (max-height:860px){
+.fc-ds .fc-hud :is(.fc-roll,.fc-loop,.fc-tower){width:49px;height:49px;right:83px;bottom:98px}
+.fc-ds .fc-hud .fc-loop{bottom:152px}
+.fc-ds .fc-hud.fc-big :is(.fc-roll,.fc-tower){bottom:106px}
+.fc-ds .fc-hud.fc-big .fc-loop{bottom:159px}
+.fc-ds .fc-hud .fc-pad.air :is(.fc-tower,.fc-sprint){left:10px;right:auto;top:var(--under);bottom:auto}
+.fc-ds .fc-hud .fc-pad.air .fc-toss,.fc-ds .fc-hud .fc-pad.air.medic .fc-tower{left:66px;right:auto;top:var(--under);bottom:auto}
+.fc-ds .fc-hud .fc-pad.air.medic .fc-sprint{top:calc(var(--under) + 56px)}
+}
+.fc-ds .fc-hint{left:calc(var(--dsx) + 8px);bottom:calc(var(--dsbb) + 44px);width:max(114px,calc(var(--dsw) * .28));text-align:center;font-size:11px;line-height:1.15}
 .fc-ds .fc-left .fc-hint{left:auto;right:calc(var(--dsx) + 8px)}
 .fc-ds .fc-rotate{display:none!important}
 .fc-ds .fc-title{justify-content:flex-start;gap:6px;padding-left:16px;padding-right:16px;padding-top:calc(var(--dst) + var(--dsh) - 52px);padding-bottom:calc(var(--dsbb) + 28px)}
@@ -1708,10 +1718,11 @@ export function createHud(controls: Controls): Hud {
       map.height = Math.round(r.h * dpr);
       Object.assign(map.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` });
       Object.assign(mapZoomBtn.style, {
-        left: `${r.x + 6}px`,
+        // On the steering side, away from FIRE.
+        left: `${settings.leftHanded ? r.x + r.w - 6 : r.x + 6}px`,
         top: `${r.y + r.h - 6}px`,
         right: "auto",
-        transform: "translate(0, -100%)",
+        transform: `translate(${settings.leftHanded ? "-100%" : "0"}, -100%)`,
       });
       lens.place(r, dpr);
     } else {
@@ -1841,6 +1852,7 @@ export function createHud(controls: Controls): Hud {
       h = boardOpen ? b.h - 16 : boardReserve(b, Math.min(BOARD_SMALL_ROWS, teamSize)) - 16;
       Object.assign(board.style, { left: `${b.x + left}px`, top: `${top}px`, width: `${Math.max(0, b.w - left - right)}px`, height: "", right: "" });
       board.classList.remove("wide", "slim");
+      pad.style.setProperty("--under", `${settings.scoreboard ? boardReserve(b, Math.min(BOARD_SMALL_ROWS, teamSize)) + 4 : 10}px`);
     } else {
       // Under the minimap: down to just above the item button, or, open, to the
       // bottom of the screen for the few seconds it stays open.
@@ -2844,8 +2856,9 @@ export function createHud(controls: Controls): Hud {
     root.classList.toggle("fc-big", settings.bigButtons);
     hint.textContent = steerText();
     // The scoreboard switched on or off: the map takes back its room or gives it up.
-    if (settings.scoreboard !== boardSetting) {
+    if (settings.scoreboard !== boardSetting || settings.leftHanded !== handSetting) {
       boardSetting = settings.scoreboard;
+      handSetting = settings.leftHanded;
       if (split) placeMap();
     }
     if (!settings.comms) commsBox.replaceChildren();
@@ -2853,6 +2866,7 @@ export function createHud(controls: Controls): Hud {
     placeBoard();
   };
   let boardSetting = settings.scoreboard;
+  let handSetting = settings.leftHanded;
   onSettings(applyLayout);
   applyLayout();
 
@@ -3057,6 +3071,8 @@ export function createHud(controls: Controls): Hud {
       const alarm = [missileAlert, tailAlert].find((n) => n.classList.contains("on"));
       root.classList.toggle("fc-alarm", !!alarm);
       const key = `${alarm ? "!" : ""}${v.left},${v.top},${v.width},${v.height},${tipOn ? coachTip.textContent?.length : 0},${tick.className},${capBar.classList.contains("on")},${padKey()}`;
+      // Something came or went: the marker goes straight to its new place, not gliding over what just showed.
+      if (key !== wayPadKey) wayAt = null;
       if (key !== wayPadKey || --wayPadAge <= 0) {
         wayPadKey = key;
         wayPadAge = 90;
@@ -3068,7 +3084,7 @@ export function createHud(controls: Controls): Hud {
         // A coach tip up top counts as part of the top bar while it shows.
         if (tipOn) {
           const cr = coachTip.getBoundingClientRect();
-          if (cr.bottom > v.top && cr.bottom < v.top + v.height * 0.6) top = Math.max(top, cr.bottom - v.top + 6);
+          if (cr.bottom > v.top && cr.bottom < v.top + v.height * 0.8) top = Math.max(top, cr.bottom - v.top + 6);
         }
         if (alarm) {
           const ar = alarm.getBoundingClientRect();
@@ -3098,7 +3114,8 @@ export function createHud(controls: Controls): Hud {
       // Never on a thumb button: it steps to the middle's side of it and points at the goal from there.
       const goalX = spot.x;
       const goalY = spot.y;
-      for (const q of wayBtns) {
+      // Twice, as stepping off one can put it on the next.
+      for (const q of [...wayBtns, ...wayBtns]) {
         const cy = spot.over ? spot.y - hh - 12 : spot.y;
         if (spot.x + hw + 6 <= q.left || spot.x - hw - 6 >= q.right || cy + hh + 6 <= q.top || cy - hh - 6 >= q.bottom) continue;
         const inward = settings.leftHanded ? q.right + hw + 10 : q.left - hw - 10;
@@ -5662,7 +5679,8 @@ function drawMap(
     }
   }
   if (me && me.out <= 0) {
-    drawMe(ctx, at, me, w, h, s, name);
+    // Upright, the bottom of the map is under the thumb buttons: near it, your name goes over your mark.
+    drawMe(ctx, at, me, w, upright ? h - 92 * Math.min(2, window.devicePixelRatio || 1) : h, s, name);
     // The enemies closest to you again, over your marker and name, so none hides under them.
     if (near.length) {
       ctx.beginPath();
@@ -5687,14 +5705,14 @@ function drawMap(
 /**
  * Your marker, so you find yourself in a crowd of team dots: a gold view cone the way you face, a dark halo, a gold
  * ring that pulses out, a bigger gold dot (blue at its heart) with a white edge, a gold arrow the way you face, and your
- * name in a pill under it (over it near the bottom edge, and kept inside the map).
+ * name in a pill under it (over it when it would go below `floor`, and kept inside the map).
  */
 function drawMe(
   ctx: CanvasRenderingContext2D,
   at: (x: number, z: number) => [number, number],
   me: Match["players"][number],
   w: number,
-  h: number,
+  floor: number,
   s: number,
   name: string,
 ): void {
@@ -5776,7 +5794,7 @@ function drawMe(
   const pw = tw + 7 * s;
   const ph = font + 5 * s;
   const gap = r + 4 * s;
-  const below = y + gap + ph <= h - 2 * s;
+  const below = y + gap + ph <= floor - 2 * s;
   const px = Math.max(2 * s, Math.min(w - 2 * s - pw, x - pw / 2));
   const py = below ? y + gap : y - gap - ph;
   ctx.beginPath();
