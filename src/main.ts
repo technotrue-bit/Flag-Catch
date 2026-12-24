@@ -15,6 +15,7 @@ import { Contrails, Rush, WINGTIPS, coldness, contrailStrength, diveRush, smooth
 import { Fx, noiseTexture } from "./fx";
 import { DogCam } from "./dogcam";
 import { type BlastEye, BlastView } from "./blastview";
+import { UnderFire } from "./underfire";
 import { DriveGlow, groundStreak, sparkRate } from "./driveglow";
 import { DriveTrails, trailHeat } from "./drivetrail";
 import { Surface, TireCoat, Tracks, sprayStyle, wheelThrow } from "./spray";
@@ -99,6 +100,8 @@ import {
   specialReady,
   muzzle,
   snipeMuzzle,
+  snipeSeek,
+  snipeSights,
   snipeTarget,
   sniperCone,
   sniperTarget,
@@ -1434,6 +1437,15 @@ const camWant = new THREE.Vector3();
 const camTarget = new THREE.Vector3();
 /** How far into the Tank Turtle's sniper view the camera is, 0 to 1. */
 let scopeK = 0;
+/**
+ * How far below the barrel's line whoever the Night Bat's sights are on is drawn, as a slope: the ground curves away
+ * with distance (see dip), so without this a rival 60 m off sat well under the crosshair.
+ */
+let scopeSag = 0;
+/** Who has been hitting you while you look down the Night Bat's scope (see underfire.ts). */
+const underFire = new UnderFire();
+/** Looking down the Night Bat's scope, where the view holds still and hits show as arrows round the rim. */
+const inBomberScope = () => scopeK > 0.3 && myPlayer().def.weapon === "belly";
 /** How far up (or down) the sniper barrel is shown pointing, eased after the sim's aimPitch. */
 let scopePitch = 0;
 const scopePos = new THREE.Vector3();
@@ -1506,7 +1518,8 @@ function placeCamera(blend: number): void {
     camera.position.lerp(scopePos, scopeK);
     // On the way in it swings up over the turtle's helmet rather than through it.
     camera.position.y += Math.sin(Math.PI * scopeK) * 1.4;
-    scopeLook.lerp(camTarget.set(scopePos.x + ux * 60, scopePos.y + uy * 60, scopePos.z + uz * 60), scopeK);
+    const sag = me.def.weapon === "belly" ? scopeSag : 0;
+    scopeLook.lerp(camTarget.set(scopePos.x + ux * 60, scopePos.y + (uy - sag) * 60, scopePos.z + uz * 60), scopeK);
   }
   if (blastView.k > 0) {
     const e = blastEye;
@@ -1524,6 +1537,14 @@ function placeCamera(blend: number): void {
   shakeAt(Math.min(1, shake * 1.25) * settings.shake, performance.now() / 1000, shakeOut);
   // Reduce motion keeps the shake you chose but drops the springy kick and the roll.
   const sway = settings.reduceMotion ? 0 : 1;
+  // Down the Night Bat's scope, zoomed in and still flying, a shake loses you what you're aiming at: hardly any.
+  if (me.def.weapon === "belly" && scopeK > 0) {
+    const still = 1 - 0.88 * scopeK;
+    shakeOut.x *= still;
+    shakeOut.y *= still;
+    shakeOut.roll *= still;
+    for (const s of [kick.x, kick.y, kick.z]) s.x *= still;
+  }
   camera.position.x += -fz * shakeOut.x + kick.x.x * sway;
   camera.position.y += shakeOut.y + kick.y.x * sway;
   camera.position.z += fx * shakeOut.x + kick.z.x * sway;
@@ -2260,7 +2281,9 @@ function handleEvents(silent = false): void {
       case "snipe": {
         const big = e.n >= 4;
         if (near > 0.01) sfx.snipe(pan, mine ? 1 : near, e.n);
-        fx.muzzle(e.x, e.y, e.z, match.players[e.player]?.heading ?? 0, big ? 2 : 1);
+        // (Your own, down the scope, is right at the lens: only a flicker of it.)
+        if (!(mine && inBomberScope())) fx.muzzle(e.x, e.y, e.z, match.players[e.player]?.heading ?? 0, big ? 2 : 1);
+        else if (big) fx.muzzle(e.x, e.y, e.z, match.players[e.player]?.heading ?? 0, 0.6);
         recoil(e.player, big ? 6 : 2);
         if (big && !mine) fx.burst(e.x, e.y, e.z, SMOKE, 7, 4, 4, 0.3);
         if (mine) {
@@ -2723,6 +2746,16 @@ function handleEvents(silent = false): void {
         break;
       case "hit": {
         if (near > 0.01) sfx.block(pan, near);
+        // Down the scope the lens is at your own muzzle: the star and scraps of a hit on you would only blind you, so
+        // the arrows round the rim tell you instead.
+        if (mine && inBomberScope()) {
+          if (e.by >= 0) underFire.note(e.by, match.time);
+          if (!silent) {
+            hud.flash("rgba(255,79,94,.6)", e.hp <= 1 ? 0.6 : 0.3);
+            buzz(50);
+          }
+          break;
+        }
         if (!silent) hitLanded(e, pan, (e.dmg ?? 1) >= 2);
         const p = match.players[e.player];
         if (p) {
@@ -3171,7 +3204,8 @@ function syncViews(t: number, dt: number): void {
     const full = tumbling || p.id === mineId || dist <= nearReach || (p.carrying >= 0 && dist < LOD_RANGE) || tags.has(p.id);
     const token = !full && dist > TOKEN_RANGE && p.carrying < 0;
     v.shown = !far;
-    r.root.visible = !far && full;
+    // The view goes down into the Night Bat's sights through its own cockpit: the plane steps aside for it.
+    r.root.visible = !far && full && !(p.id === mineId && p.def.weapon === "belly" && scopeK > 0.45);
     v.ring.visible = !far && !tumbling;
     if (v.badge) v.badge.visible = p.medic;
     // Shield bubble or Star glow while one runs.
@@ -5025,6 +5059,11 @@ function drawFrame(now: number): void {
   scopeK += ((scoped ? 1 : 0) - scopeK) * Math.min(1, dt * 7);
   if (scopeK < 0.002) scopeK = 0;
   scopePitch += (me.aimPitch - scopePitch) * Math.min(1, dt * 30);
+  if (batSnipes && scopeK > 0) {
+    const on = snipeTarget(match, me) ?? snipeSeek(match, me);
+    const flat = on ? Math.max(3, Math.hypot(on.x - me.x, on.z - me.z)) : 42;
+    scopeSag += (dip(flat, 0) / flat - scopeSag) * Math.min(1, dt * 8);
+  }
   // On another phone this one times its own aim for the sights (see showScope).
   if (controls.fire && me.stun <= 0 && me.def.weapon === "sniper") guestScopeT += dt;
   else if (!me.snipeQueued) guestScopeT = 0;
@@ -5730,14 +5769,29 @@ function showScope(me: Player, live: boolean): void {
 /** The Night Bat's sniping sights: the same scope, counting 1, 2, 3 and the big one. It aims itself up and down. */
 function showBomberScope(me: Player, live: boolean): void {
   if (scopeK <= 0 || !live || me.gunMode !== 1) {
+    underFire.clear();
     hud.scope(null);
     return;
   }
   const aim = snipeTarget(match, me);
-  const at = drawn(me);
+  // The one the sights are homing in on, until it's in them.
+  const seek = aim ? undefined : snipeSeek(match, me);
+  const at = { ...drawn(me) };
+  // Every rival you could pick out gets a mark over its head, small so it never hides them.
+  const spots: Array<{ x: number; y: number; on: boolean }> = [];
+  for (const o of snipeSights(match, me, 0.75).slice(0, 8)) {
+    if (o === aim?.target || o === seek) continue;
+    const s = drawn(o);
+    const spot = onView(s.x, s.y + 2.1, s.z);
+    if (spot) spots.push({ ...spot, on: false });
+  }
+  const danger = underFire.read(match.time, at, me.hp, at.h, (id) => {
+    const o = match.players[id];
+    return o && o.out <= 0 ? { x: o.x, y: o.y, z: o.z, flying: flies(o.def) } : undefined;
+  });
   const [ux, uy, uz] = barrelDir(at.h, scopePitch);
   const [mx, my, mz] = snipeMuzzle(at, at.h, scopePitch);
-  projected.set(mx + ux * 60, my + uy * 60, mz + uz * 60).project(camera);
+  projected.set(mx + ux * 60, my + (uy - scopeSag) * 60, mz + uz * 60).project(camera);
   const deg = Math.round((scopePitch * 180) / Math.PI);
   const big = me.snipeN >= 3;
   hud.scope({
@@ -5752,20 +5806,29 @@ function showBomberScope(me: Player, live: boolean): void {
     tilt: deg > 0 ? `UP ${deg}°` : deg < 0 ? `DOWN ${-deg}°` : "LEVEL",
     turret: "",
     text: big ? (me.throwCd > 0 ? `BIG SHOT IN ${me.throwCd.toFixed(1)}` : "BIG SHOT") : me.snipeN === 0 && me.throwCd > tune.snipeGap ? `RELOADING ${me.throwCd.toFixed(1)}` : `SHOT ${me.snipeN + 1} OF 3, THEN THE BIG ONE`,
+    spots,
+    hits: danger.arrows,
+    warning: danger.warning,
   });
-  if (!aim) return;
-  const to = aim.target;
-  projected.set(to ? to.x : aim.x, to ? to.y + 0.9 : aim.y, to ? to.z : aim.z);
-  projected.y -= dip(projected.x - camera.position.x, projected.z - camera.position.z);
-  projected.project(camera);
-  if (projected.z > 1) return;
+  const to = aim ? aim.target : seek;
+  if (!aim && !to) return;
+  const seen = to ? drawn(to) : undefined;
+  const box = seen ? onView(seen.x, seen.y + 0.9, seen.z) : onView(aim!.x, aim!.y, aim!.z);
+  if (!box) return;
+  // The brackets start wide round whoever it's homing in on and close as the sights come onto them.
+  const off = seen && !aim ? Math.abs(wrapAngle(Math.atan2(seen.x - at.x, seen.z - at.z) - at.h)) : 0;
   hud.lockOn({
-    x: viewRect.left + (projected.x * 0.5 + 0.5) * viewRect.width,
-    y: viewRect.top + (-projected.y * 0.5 + 0.5) * viewRect.height,
-    progress: 1,
-    locked: big,
-    label: big ? "BIG SHOT" : "ON TARGET",
+    ...box,
+    progress: aim ? 1 : Math.max(0, 0.6 * (1 - off / tune.snipeSeek)),
+    locked: !!aim && big,
+    label: aim ? (big ? "BIG SHOT" : "ON TARGET") : "HOMING IN",
   });
+}
+/** Where a point in the world is on the page, or null behind the camera. */
+function onView(x: number, y: number, z: number): { x: number; y: number } | null {
+  projected.set(x, y - dip(x - camera.position.x, z - camera.position.z), z).project(camera);
+  if (projected.z > 1) return null;
+  return { x: viewRect.left + (projected.x * 0.5 + 0.5) * viewRect.width, y: viewRect.top + (-projected.y * 0.5 + 0.5) * viewRect.height };
 }
 /** On another phone: how long FIRE has been held on the Tank Turtle's cannon (the host keeps the real count). */
 let guestScopeT = 0;

@@ -28,6 +28,7 @@ import { GlassLens } from "./lens";
 import { PORTAL, UPRIGHT_NAME } from "./portal";
 import { type BoardEntry, boardColumns, boardKey, formatKos } from "./board";
 import { TickerQueue, type TickerNews, inkOn } from "./ticker";
+import type { HitArrow, Warning } from "./underfire";
 import { shortName } from "./streaks";
 import { artFor, countsDown, hudArt } from "./hudart";
 import { HOLIDAY_OPTIONS } from "./holiday";
@@ -352,6 +353,15 @@ html:not(.fc-ds) .fc-goal:not([hidden])~.fc-coach{top:calc(max(10px,var(--fc-sa-
 @keyframes fc-tupulse{from{transform:translate(-50%,-50%) scale(1)}to{transform:translate(-50%,-50%) scale(1.08)}}
 .fc-scope .t{position:absolute;transform:translate(-50%,-50%);padding:3px 9px;border-radius:7px;background:rgba(43,35,64,.82);color:#fff;font-weight:900;font-size:13px;letter-spacing:1px;white-space:nowrap}
 .fc-scope.on .t{background:#e8455b}
+.fc-scope .hits g{display:none}
+.fc-scope .hits path{fill:#ff3b4e;stroke:rgba(20,6,10,.75);stroke-width:1.2;stroke-linejoin:round}
+.fc-scope .hits .fighter path{fill:#ffb020}
+.fc-scope .sp{position:absolute;left:0;top:0;width:0;height:0;display:none}
+.fc-scope .sp::before{content:"";position:absolute;left:-8px;top:-19px;width:16px;height:12px;background:#ff4f5e;clip-path:polygon(0 0,50% 42%,100% 0,50% 100%);filter:drop-shadow(0 0 2px #000)}
+.fc-scope .sp.on::before{left:-11px;top:-24px;width:22px;height:16px;background:#ffd166}
+.fc-scope .al{position:absolute;transform:translate(-50%,-50%);display:none;text-align:center;white-space:nowrap;font-weight:900;letter-spacing:1px;color:#fff;font-size:16px;padding:5px 13px 6px;border-radius:10px;background:rgba(196,28,48,.92);box-shadow:0 2px 8px rgba(0,0,0,.45)}
+.fc-scope .al small{display:block;font-size:11.5px;letter-spacing:.7px;color:#ffe3a8;margin-top:1px}
+.fc-scope .al small:empty{display:none}
 .fc-special.gren small.fc-gpips{font-size:10px;letter-spacing:1px;margin-top:2px;order:2}
 .fc-special.gren.down{animation:fc-gcharge .28s ease-out forwards}
 @keyframes fc-gcharge{from{box-shadow:0 0 0 0 rgba(255,209,102,0)}to{box-shadow:0 0 0 5px rgba(255,209,102,.95),0 0 18px 4px rgba(255,159,28,.75)}}
@@ -1222,6 +1232,11 @@ export interface ScopeView {
   turret: string;
   /** What to do now. */
   text: string;
+  /** Rivals in view to pick out, in page pixels at the tops of their heads; `on` for the one it's homing in on. */
+  spots?: ReadonlyArray<{ x: number; y: number; on: boolean }>;
+  /** Who is hitting you, from which way, and what to do about it (see underfire.ts). */
+  hits?: readonly HitArrow[];
+  warning?: Warning | null;
 }
 
 export interface WaypointView {
@@ -2783,13 +2798,60 @@ export function createHud(controls: Controls): Hud {
     `<path class="post" d="M-100 0H-30M30 0H100M0 -100V-30M0 30V100"/>` +
     `<path class="hair" d="M-30 0H30M0 -30V30"/>` +
     `<g class="mil">${mils}</g>` +
-    `<circle class="c" r="10"/><circle class="d" r="1.3"/>`;
+    `<circle class="c" r="10"/><circle class="d" r="1.3"/>` +
+    // Who is hitting you: a wedge inside the rim with its point toward them, up to four at once.
+    `<g class="hits">${'<g><path d="M-23 -78.5A82 82 0 0 1 23 -78.5L20.5 -70A73 73 0 0 0 -20.5 -70Z"/><path d="M0 -98L11 -84.5H-11Z"/></g>'.repeat(4)}</g>`;
   scopeEl.append(scopeSvg);
   const scopeRing = scopeSvg.querySelector(".c") as SVGCircleElement;
   const scopeRange = el("div", "rg", scopeEl);
   const scopeTilt = el("div", "tl", scopeEl);
   const scopeTurret = el("div", "tu", scopeEl);
   const scopeText = el("div", "t", scopeEl);
+  const scopeHits = [...scopeSvg.querySelectorAll<SVGGElement>(".hits g")];
+  const scopeSpots: HTMLElement[] = [];
+  const scopeAlert = el("div", "al", scopeEl);
+  const scopeTitle = el("span", "", scopeAlert);
+  const scopeTip = el("small", "", scopeAlert);
+  let alertShown = "";
+  /** The parts of the scope that move every frame: marks over rivals, and who is hitting you. */
+  const scopeWatch = (v: ScopeView, x: number, y: number, r: number) => {
+    const spots = v.spots ?? [];
+    while (scopeSpots.length < spots.length) {
+      const mark = el("div", "sp", scopeEl);
+      // Under the words.
+      scopeEl.insertBefore(mark, scopeRange);
+      scopeSpots.push(mark);
+    }
+    scopeSpots.forEach((mark, i) => {
+      const s = spots[i];
+      // Only through the glass, not over the black round it.
+      const seen = !!s && Math.hypot(s.x - v.x, s.y - v.y) < r * 0.92;
+      mark.style.display = seen ? "block" : "none";
+      if (!seen) return;
+      mark.style.transform = `translate(${(s.x - v.rect.left).toFixed(1)}px,${(s.y - v.rect.top).toFixed(1)}px)`;
+      mark.classList.toggle("on", s.on);
+    });
+    // The newest four.
+    const hits = (v.hits ?? []).slice(-scopeHits.length);
+    scopeHits.forEach((g, i) => {
+      const h = hits[i];
+      g.style.display = h ? "block" : "none";
+      if (!h) return;
+      g.setAttribute("transform", `rotate(${((h.angle * 180) / Math.PI).toFixed(1)})`);
+      g.style.opacity = h.k.toFixed(2);
+      g.classList.toggle("fighter", h.fighter);
+    });
+    const w = v.warning;
+    const words = w ? `${w.title}|${w.tip}|${x}|${y}` : "";
+    if (words === alertShown) return;
+    alertShown = words;
+    scopeAlert.style.display = w ? "block" : "none";
+    if (!w) return;
+    scopeTitle.textContent = w.title;
+    scopeTip.textContent = w.tip;
+    scopeAlert.style.left = `${x}px`;
+    scopeAlert.style.top = `${Math.round(y - r * 0.47)}px`;
+  };
   let scopeShown = "";
   const lockEl = el("div", "fc-lock", root);
   el("div", "box", lockEl);
@@ -2903,6 +2965,7 @@ export function createHud(controls: Controls): Hud {
       const x = Math.round(v.x - rect.left);
       const y = Math.round(v.y - rect.top);
       const ring = Math.max(2, Math.min(90, (v.ring / r) * 100));
+      scopeWatch(v, x, y, r);
       const look = `${Math.round(v.k * 20)}|${rect.left},${rect.top},${rect.width},${rect.height}|${x},${y}|${ring.toFixed(1)}|${v.steady}|${v.onTarget}|${v.range}|${v.tilt}|${v.turret}|${v.text}`;
       if (look === scopeShown) return;
       scopeShown = look;

@@ -240,6 +240,14 @@ export const tune = {
   snipeCharge: 1.0,
   snipeRest: 1.1,
   snipeKeep: 1.5,
+  /**
+   * For a person, the sights home in on the rival nearest the middle of them, within snipeSeek (radians) either side:
+   * the bomber comes round by itself, up to snipeHome radians a second and slower as it settles. The stick wins.
+   * A hit in the sniping position costs the gun a beat but doesn't throw the bomber about: snipeBrace of the shove.
+   */
+  snipeSeek: 0.5,
+  snipeHome: 1.3,
+  snipeBrace: 0.25,
   snipeDamage: 0.5,
   bigShotDamage: 2,
   bigShotRadius: 2,
@@ -2971,6 +2979,16 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
       p.heading = wrapAngle(p.heading + clamp(off, -help, help));
     }
   }
+  // Sniping, the sights home in on whoever is nearest the middle of them, unless the stick is taking them elsewhere.
+  const spotted = sniping && !p.cpu && !back ? snipeSeek(m, p) : undefined;
+  if (spotted) {
+    const turned = wrapAngle(p.heading - headed);
+    const off = wrapAngle(Math.atan2(spotted.x - p.x, spotted.z - p.z) - p.heading);
+    if (Math.abs(turned) < 0.004 || turned * off > 0) {
+      const most = tune.snipeHome * STEP;
+      p.heading = wrapAngle(p.heading + clamp(off * 6 * STEP, -most, most));
+    }
+  }
   const facing = mag > 0.05 ? Math.cos(wrapAngle(Math.atan2(input.dirX, input.dirZ) + flip - p.heading)) : 0;
   const push = back ? (mag > 0.05 ? mag * Math.max(0.35, facing) : 1) : mag * Math.max(0.35, facing);
   const boost = p.cpu ? Math.max(1, (p.skill ?? m.tierSkills[p.team][p.mind.tier]).pace) : 1;
@@ -4587,6 +4605,30 @@ export function snipeTarget(m: Match, p: Player): { target: Player | null; x: nu
 const SNIPE_DOWN = 1.25;
 const SNIPE_UP = 0.4;
 
+/**
+ * The rivals a Night Bat could pick out from its sniping position, within `cone` radians either side of its nose and in
+ * the gun's range and reach, nearest the middle first: not one in smoke, under water, or over a hill.
+ */
+export function snipeSights(m: Match, p: Player, cone: number): Player[] {
+  const seen: Array<{ o: Player; off: number }> = [];
+  for (const o of queryPlayers(m, p.x, p.z, tune.snipeRange)) {
+    if (o.team === p.team || o.out > 0 || o.diving) continue;
+    const flat = Math.hypot(o.x - p.x, o.z - p.z);
+    if (flat < 3 || flat > tune.snipeRange) continue;
+    const off = Math.abs(wrapAngle(Math.atan2(o.x - p.x, o.z - p.z) - p.heading));
+    const tilt = Math.atan2(o.y + 0.4 - p.y, flat);
+    if (off > cone || tilt < -SNIPE_DOWN || tilt > SNIPE_UP || inSmoke(m, o) || hillBetween(p, o)) continue;
+    // A little toward the nearer of two side by side.
+    seen.push({ o, off: off + (flat / tune.snipeRange) * 0.12 });
+  }
+  return seen.sort((a, b) => a.off - b.off || a.o.id - b.o.id).map((s) => s.o);
+}
+
+/** Who a person's sights are homing in on, if anyone. */
+export function snipeSeek(m: Match, p: Player): Player | undefined {
+  return snipeSights(m, p, tune.snipeSeek)[0];
+}
+
 /** The sniping position, each step: 1, 2, 3, a longer wait, and the big one (see tune.snipePace on). */
 function stepSnipe(m: Match, p: Player, held: boolean): void {
   p.closeYaw = 0;
@@ -4601,12 +4643,18 @@ function stepSnipe(m: Match, p: Player, held: boolean): void {
   const [mx, my, mz] = snipeMuzzle(p, p.heading, p.aimPitch);
   const aim = snipeTarget(m, p);
   // Onto them, or with nobody in its sights down at the ground out ahead.
+  // (A person's comes up or down to whoever it's homing in on while the nose is still coming round.)
   const far = 42;
+  const seek = aim || p.cpu ? undefined : snipeSeek(m, p);
   const want = aim
     ? Math.atan2(aim.y - my, Math.hypot(aim.x - mx, aim.z - mz))
+    : seek
+    ? Math.atan2(seek.y + 0.9 - my, Math.hypot(seek.x - mx, seek.z - mz))
     : Math.atan2(m.field.surfaceAt(p.x + Math.sin(p.heading) * far, p.z + Math.cos(p.heading) * far) + 0.8 - my, far - 2);
   const most = tune.snipeTilt * STEP;
-  p.aimPitch = clamp(p.aimPitch + clamp(want - p.aimPitch, -most, most), -SNIPE_DOWN, SNIPE_UP);
+  // Eased for a person, who is looking down it.
+  const tip = (want - p.aimPitch) * (p.cpu ? 1 : 9 * STEP);
+  p.aimPitch = clamp(p.aimPitch + clamp(tip, -most, most), -SNIPE_DOWN, SNIPE_UP);
   if (p.throwCd > 0 || p.scopeT < 0.25) return;
   const fireMult = p.crownBuffT > 0 ? tune.crownFireMult : 1;
   const big = p.snipeN >= 3;
@@ -6622,16 +6670,19 @@ function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number, power 
   const len = Math.hypot(dirX, dirZ) || 1;
   const t = p.def.toughness;
   if (p.hp > 0) {
-    if (flinch) {
+    // Sniping, the Night Bat rides it out: the gun loses the same beat, but it isn't thrown out of its sights.
+    const braced = flinch && p.def.weapon === "belly" && p.gunMode === 1 && p.scopeT > 0;
+    if (braced) p.throwCd = Math.max(p.throwCd, 0) + tune.flinchTime * t * (dmg < 1 ? 0.55 : 1);
+    else if (flinch) {
       p.stun = tune.flinchTime * t * (dmg < 1 ? 0.55 : 1);
       p.vy = tune.popLift * (dmg < 1 ? 0.18 : 0.3);
       p.jumpArc = false;
       p.onSurface = false;
     }
-    const push = tune.popPush * 0.5 * (0.5 + 0.5 * t) * Math.min(2, power);
+    const push = tune.popPush * 0.5 * (0.5 + 0.5 * t) * Math.min(2, power) * (braced ? tune.snipeBrace : 1);
     p.kx = (dirX / len) * push;
     p.kz = (dirZ / len) * push;
-    p.speed *= flinch ? 0.5 : 0.9;
+    p.speed *= flinch && !braced ? 0.5 : 0.9;
     if (owner) {
       owner.score += 2;
       if (owner.team !== p.team) bumpCombo(owner);

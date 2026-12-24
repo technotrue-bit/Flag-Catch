@@ -3,7 +3,7 @@ import { ANIMALS, flies } from "./animals";
 import { type CheckpointMeta, PeerDeltaState, decodeBinarySnap, decodeCheckpoint, encodeBinarySnap, encodeCheckpoint } from "./codec";
 import { eventOk } from "./net/room";
 import { applyMe, applySnap, encodeSnap } from "./net/snap";
-import { type Match, NO_INPUT, type Player, STEP, type SimEvent, createMatch, nukeReady, setAnimal, step, tune } from "./sim";
+import { type Match, NO_INPUT, type Player, STEP, type SimEvent, createMatch, nukeReady, setAnimal, snipeSeek, snipeSights, snipeTarget, step, tune } from "./sim";
 
 /** A two-a-side match with the Night Bat in it at (0, z) facing the middle, everyone else parked out of the way. */
 function battle(seed = 5) {
@@ -164,6 +164,91 @@ describe("the Night Bat's bomber", () => {
     expect(sideLoss).toBeCloseTo(tune.bigShotDamage, 5);
     expect(tune.bigShotDamage).toBe(2);
     expect(tune.bigShotRadius).toBe(2);
+  });
+
+  it("homes its sights in on the rival nearest the middle, and lets the stick take them elsewhere", () => {
+    const { m, me, foe } = battle();
+    const other = m.players.find((p) => p.team !== me.team && p !== foe)!;
+    me.gunMode = 1;
+    const off = () => Math.abs(Math.atan2(foe.x - me.x, foe.z - me.z) - me.heading);
+    const place = () => {
+      // One 17 degrees round to the side, and another further off the middle the other way.
+      stand(m, foe, 14, 46);
+      stand(m, other, -22, 46);
+      me.x = me.z = 0;
+      foe.hp = foe.maxHp;
+    };
+    place();
+    expect(snipeSeek(m, me)).toBe(foe);
+    expect(off()).toBeGreaterThan(0.25);
+    let last = me.heading;
+    let fastest = 0;
+    for (let i = 0; i < 60; i++) {
+      place();
+      step(m, { ...NO_INPUT, fire: true });
+      fastest = Math.max(fastest, Math.abs(me.heading - last) / STEP);
+      last = me.heading;
+    }
+    // Onto them within a second, never faster than a gentle turn, and the gun has come down to them too.
+    expect(off()).toBeLessThan(0.03);
+    expect(fastest).toBeLessThanOrEqual(tune.snipeHome + 0.001);
+    expect(snipeTarget(m, me)?.target).toBe(foe);
+    // Steered hard the other way it goes, homing or not.
+    run(m, 1, { fire: true, dirX: -1, dirZ: 0.2 }, place);
+    expect(off()).toBeGreaterThan(0.6);
+  });
+
+  it("only picks out rivals it could see from there", () => {
+    const { m, me, foe } = battle();
+    me.gunMode = 1;
+    stand(m, foe, 0, 40);
+    expect(snipeSights(m, me, 0.5)).toEqual([foe]);
+    m.smokes.push(0, 40);
+    expect(snipeSights(m, me, 0.5)).toEqual([]);
+    m.smokes.length = 0;
+    stand(m, foe, 0, -40);
+    expect(snipeSights(m, me, 0.5)).toEqual([]);
+    stand(m, foe, 0, 40);
+    foe.team = me.team;
+    expect(snipeSights(m, me, 0.5)).toEqual([]);
+  });
+
+  it("rides out a hit while sniping: no stun, no hop and hardly a shove, just a beat off the gun", () => {
+    const fly = (sniping: boolean, shot: boolean) => {
+      const { m, me, foe } = battle();
+      me.gunMode = 1;
+      stand(m, foe, -30, 0);
+      run(m, 0.5, { fire: sniping }, () => (me.throwCd = 5));
+      me.throwCd = 0.05;
+      if (shot) m.fires.push({ id: m.nextFireId++, owner: foe.id, team: foe.team, x: me.x - 2, y: me.y + 0.8, z: me.z, vx: 60, vy: 0, vz: 0, skidding: false, life: 1, bomb: false, confetti: true, damage: 1, style: "sniper" });
+      const path: { x: number; y: number }[] = [];
+      let stun = 0;
+      let fired = 0;
+      for (let i = 0; i < 40; i++) {
+        step(m, { ...NO_INPUT, fire: sniping });
+        path.push({ x: me.x, y: me.y });
+        stun = Math.max(stun, me.stun);
+        if (!fired && m.events.some((e) => e.kind === "snipe")) fired = i * STEP;
+      }
+      return { path, stun, fired, hp: me.hp };
+    };
+    // How far the hit knocked it off the way it would have flown.
+    const thrown = (sniping: boolean) => {
+      const a = fly(sniping, true);
+      const b = fly(sniping, false);
+      expect(a.hp).toBe(b.hp - 1);
+      return { stun: a.stun, late: a.fired - b.fired, up: Math.max(...a.path.map((p, i) => Math.abs(p.y - b.path[i].y))), side: Math.max(...a.path.map((p, i) => Math.abs(p.x - b.path[i].x))) };
+    };
+    const steady = thrown(true);
+    const loose = thrown(false);
+    expect(loose.stun).toBeGreaterThan(0.2);
+    expect(steady.stun).toBe(0);
+    expect(loose.up).toBeGreaterThan(0.2);
+    expect(steady.up).toBeLessThan(0.05);
+    expect(steady.side).toBeLessThan(loose.side * 0.4);
+    // The gun loses the time the stun would have cost it.
+    expect(steady.late).toBeGreaterThan(0.2);
+    expect(steady.late).toBeLessThan(0.5);
   });
 
   it("starts the count over once FIRE has been let go a while", () => {
