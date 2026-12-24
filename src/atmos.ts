@@ -75,7 +75,7 @@ export interface Atmosphere {
 export function atmosphereFor(time: Daytime, rain: number, storm: boolean, lava: boolean, low: boolean): Atmosphere {
   const base: Record<Daytime, Atmosphere> = {
     morning: { mist: 0.4, mistTop: 2.6, warm: 0.18, cloudShadow: 0.3, haze: 0.4, grade: { warm: 0.04, cool: 0.05 }, drain: 0.5, glow: 0.3 },
-    day: { mist: 0.2, mistTop: 2.2, warm: 0.1, cloudShadow: 0.85, haze: 0.45, grade: { warm: 0.08, cool: 0.1 }, drain: 0.66, glow: 0.34 },
+    day: { mist: 0.2, mistTop: 2.2, warm: 0.1, cloudShadow: 0.55, haze: 0.45, grade: { warm: 0.08, cool: 0.1 }, drain: 0.66, glow: 0.34 },
     sunset: { mist: 0.24, mistTop: 1.8, warm: 0.28, cloudShadow: 0.25, haze: 0.36, grade: { warm: 0.06, cool: 0.04 }, drain: 0.35, glow: 0.3 },
     night: { mist: 0.26, mistTop: 2, warm: 0, cloudShadow: 0, grade: { warm: 0, cool: 0.03 }, drain: 0.4 },
   };
@@ -182,11 +182,10 @@ export function cloudPattern(seed: number): Uint8Array {
       }
     }
   }
-  // Open sun over nearly half the land, full shade over a fifth, and an edge a few meters wide between: softer than that,
-  // it reads as murk on the ground and not as a cloud's shadow.
+  // Open sun over half the land, clear shade over a third, and a soft edge several meters wide between them.
   const sorted = Float32Array.from(sum).sort();
-  const from = sorted[Math.floor(sorted.length * 0.46)];
-  const to = sorted[Math.floor(sorted.length * 0.8)];
+  const from = sorted[Math.floor(sorted.length * 0.36)];
+  const to = sorted[Math.floor(sorted.length * 0.88)];
   return Uint8Array.from(sum, (v) => {
     const k = Math.min(1, Math.max(0, (v - from) / (to - from)));
     return Math.round(255 * k * k * (3 - 2 * k));

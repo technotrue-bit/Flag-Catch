@@ -449,3 +449,29 @@ That verdict was one too many decided by chance, so the shots changed before rou
   sun direction ... replace them with a clear warm sun key and a few soft, readable cloud-shadow shapes in lifted cool
   values, then fade the ridge and treeline into pale horizon haze".
 - Next: shadows shaped like the clouds that cast them, with sun all round each, and lighter, less teal shade.
+
+## Round 20b: Home Isle's opening view at midday, at phone size on Normal
+
+- Why: the orchestrator held round 20 back. In a phone's opening view its shade turned the right half of the lawn a dark,
+  muddy teal, gloomier than the live game, and both bar judges had said "murky" too. The same patch of grass, measured,
+  agrees: the darkest cloud shade left it 35% as bright as in the sun, which is darker than a cast shadow (43%), and nearly
+  blue green (156° on the color wheel, against 97° in the sun).
+- Change: lighter, greener, softer shade.
+  - A cloud takes 55% of the sunlight at most, where it took 85%, and no longer dims the sky's own light. Its shade
+    hardly turns blue. Grass there is now 61% as bright as in the sun, against 40% in a cast shadow, and still green (109°,
+    against 93°).
+  - The edges are wider: where they're steepest, the shade now changes a third more slowly.
+  - The ground's slopes lean up to three times further over for the light, not four. In the opening view that darkened the
+    lawn nearly as much as the lighter clouds do.
+  - The midday sun is a little stronger (1.95, from 1.68), which makes up for the shade and lets the pools glow.
+- Kept: the same shadows in the same places, so the opening is as fair as it was (the tests for that are unchanged and
+  pass), with sun and clear shade together in 52% of views from the ground (it was 57%; 22% in the live game).
+- Ship gate against the live game (1 judge, one phone-size frame of the opening view): **won**. "Sunlight is warm against
+  cool shade, so the grass rolls from gold to deep green and the pad reads as sunlit white", while the live build's "ground
+  is one flat candy green under neutral light".
+- Easy to spot, measured the same way as in round 20: rivals stand out 3 to 9% more than in the live game in all six
+  readings, and gift boxes 5 to 84% more.
+- Checked by eye, not judged: every world at phone size, morning, sunset and night, and Home Isle on High and on Low.
+- Cost: level with the live game. Timed against it frame by frame on the software renderer, the difference (2%) is smaller
+  than the one between two runs of the live game itself (7%). It isn't timed on a real phone.
+- Next: shadows shaped like the clouds that cast them. A first try read only as bands from the ground.

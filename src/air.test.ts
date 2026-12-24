@@ -4,7 +4,7 @@ import { ATMO3, ATMO4, SUN_DIR, airHue, atmosphereFor, cloudShade, installAtmosp
 import { lightFor, mixHex } from "./daytime";
 import { groundRamp } from "./groundpaint";
 import { mulberry32 } from "./rng";
-import { GROUND_LEVEL, GROUND_RELIEF, RAMP_DARK, SHADE_SIDE, SHADE_SIDE_ACTOR, installShade, shadeToon, standOut } from "./shade";
+import { CLOUD_COOL, GROUND_LEVEL, GROUND_RELIEF, RAMP_DARK, SHADE_SIDE, SHADE_SIDE_ACTOR, installShade, shadeToon, standOut } from "./shade";
 import { buildSunbeams } from "./sky";
 import { WORLDS } from "./worlds";
 
@@ -118,8 +118,8 @@ describe("cloud shadows", () => {
   it("joins up with itself, so there is no seam", () => {
     for (let i = 0; i < 50; i++) {
       expect(cloudShade(i * 3.7 + 190, i * 5.3 - 380, 0)).toBeCloseTo(cloudShade(i * 3.7, i * 5.3, 0), 6);
-      // Soft everywhere, across the edges of the tile too: from sun to full shade takes a couple of meters or more.
-      expect(Math.abs(cloudShade(i * 7.7 + 0.5, 135, 0) - cloudShade(i * 7.7, 135, 0))).toBeLessThan(0.25);
+      // Soft everywhere, across the edges of the tile too: from sun to full shade takes several meters.
+      expect(Math.abs(cloudShade(i * 7.7 + 0.5, 135, 0) - cloudShade(i * 7.7, 135, 0))).toBeLessThan(0.18);
     }
   });
 
@@ -129,12 +129,19 @@ describe("cloud shadows", () => {
     expect(THREE.UniformsUtils.clone(toon).fogCloudMap.value).toBe(toon.fogCloudMap.value);
   });
 
-  it("takes the sunlight itself, before shadows are counted, so its shade is as cool as any other", () => {
+  it("takes only some of the sunlight, and cools its shade only part of the way, so grass under a cloud stays green", () => {
     installShade();
     const begin = THREE.ShaderChunk.lights_fragment_begin;
     const at = begin.indexOf("directLight.color *= 1.0 - fcCloud;");
     expect(at).toBeGreaterThan(begin.indexOf("getDirectionalLightInfo"));
-    expect(at).toBeLessThan(begin.indexOf("fcSunPart( directLight.direction )"));
+    // After the shade's color is worked out from cast shadows, and before the light is added up.
+    expect(at).toBeGreaterThan(begin.lastIndexOf("fcLit = "));
+    expect(at).toBeLessThan(begin.indexOf("RE_Direct(", at));
+    expect(CLOUD_COOL).toBeLessThan(0.5);
+    // At its darkest it leaves well over a cast shadow's light, and still takes enough for the sun to pool between clouds.
+    const day = atmosphereFor("day", 0, false, false, false).cloudShadow;
+    expect(day).toBeGreaterThan(0.4);
+    expect(day).toBeLessThan(0.65);
     // Not in the fog step, where Normal and High would darken by different amounts.
     expect(THREE.ShaderChunk.fog_fragment).not.toContain("fogCloud(");
   });
@@ -174,7 +181,7 @@ describe("the light", () => {
       return (Math.atan2((tilt * GROUND_RELIEF) / (1 + (GROUND_RELIEF - 1) * tilt), Math.cos((deg * Math.PI) / 180)) * 180) / Math.PI;
     };
     expect(lean(0)).toBe(0);
-    expect(lean(3)).toBeGreaterThan(9);
+    expect(lean(3)).toBeGreaterThan(2 * 3);
     expect(lean(35) / 35).toBeLessThan(lean(3) / 3 / 1.6);
     for (let d = 1; d <= 60; d++) expect(lean(d)).toBeGreaterThan(lean(d - 1));
     installShade();

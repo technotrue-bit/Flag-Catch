@@ -54,6 +54,9 @@ export const SHADE_SIDE_ACTOR = 0.4;
 /** How sunlit level ground is: what the ramp gives it, so shaping the slopes leaves the island as bright as it was. */
 export const GROUND_LEVEL = 0.9;
 
+/** How far a cloud's shade cools, against a cast shadow's: it is wide and thin, and as blue as those, grass under it goes a murky teal. */
+export const CLOUD_COOL = 0.3;
+
 /** How much of a cloud's shade falls on animals, their rides and flags. */
 export const CLOUD_ON_ACTORS = 0.5;
 
@@ -61,7 +64,7 @@ export const CLOUD_ON_ACTORS = 0.5;
  * How much further over the land's gentle slopes lean, for the light alone: most are only a few degrees, too little for
  * the sun to shape. The steeper a slope is, the less is added, so hillsides never go black.
  */
-export const GROUND_RELIEF = 4;
+export const GROUND_RELIEF = 3;
 
 /** The sun's view, as three.js's shadow camera builds it (looking down the sun's direction, up as up). */
 export const SUN_RIGHT = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), SUN_DIR).normalize();
@@ -194,24 +197,24 @@ bool fcIsSun( const in vec3 dir ) {
   const dirAt = b.indexOf("getDirectionalLightInfo( directionalLight, directLight );");
   const reAt = b.indexOf("RE_Direct(", dirAt);
   if (dirAt < 0 || reAt < 0) throw new Error("shade: lights_fragment_begin has changed");
-  b = `${b.slice(0, reAt)}// Clouds drifting over take the sunlight and leave the sky's, so their shade is as cool as any other.
-		if ( fcIsSun( directLight.direction ) ) directLight.color *= 1.0 - fcCloud;
-		#ifdef FC_SHADE
+  b = `${b.slice(0, reAt)}#ifdef FC_SHADE
 		directLight.color *= fcSunPart( directLight.direction );
 		if ( fcIsSun( directLight.direction ) ) {
 			// What's left of the sun after its shadow and the baked shade, and none on sides turned from it.
 			float fcGot = dot( directLight.color, vec3( 1.0 ) ) / max( dot( directionalLight.color, vec3( 1.0 ) ), 1e-4 );
 			#ifdef FC_GROUND
 				// Flanks cool as they turn from the sun, well before they're in the dark.
-				fcLit = clamp( fcGot, 0.0, 1.0 ) * smoothstep( 0.1, ${(SUN_DIR.y * 0.96).toFixed(4)}, dot( fcGroundN, directLight.direction ) );
+				fcLit = clamp( fcGot, 0.0, 1.0 ) * ( 1.0 - ${CLOUD_COOL.toFixed(2)} * fcCloud ) * smoothstep( 0.1, ${(SUN_DIR.y * 0.96).toFixed(4)}, dot( fcGroundN, directLight.direction ) );
 			#else
-				fcLit = clamp( fcGot, 0.0, 1.0 ) * smoothstep( 0.0, 0.25, dot( geometryNormal, directLight.direction ) );
+				fcLit = clamp( fcGot, 0.0, 1.0 ) * ( 1.0 - ${CLOUD_COOL.toFixed(2)} * fcCloud ) * smoothstep( 0.0, 0.25, dot( geometryNormal, directLight.direction ) );
 			#endif
 		} else {
 			// The rim light from the far side is a highlight: it doesn't fill the shade.
 			directLight.color *= mix( 0.45, 1.0, fcLit );
 		}
 		#endif
+		// Clouds drifting over (see atmos.ts) take the sunlight and leave the sky's.
+		if ( fcIsSun( directLight.direction ) ) directLight.color *= 1.0 - fcCloud;
 
 		${b.slice(reAt)}`;
   C.lights_fragment_begin = `fcSunView = normalize( ( viewMatrix * vec4( ${glslVec(SUN_DIR)}, 0.0 ) ).xyz );
@@ -232,8 +235,6 @@ float fcCloud = 0.0;
 #endif
 ${b}`;
   C.lights_fragment_end = `${C.lights_fragment_end}
-// A cloud overhead hides a little of the sky as well as the sun.
-reflectedLight.indirectDiffuse *= 1.0 - 0.3 * fcCloud;
 #ifdef FC_SHADE
 	reflectedLight.indirectDiffuse *= fcAO;
 	// Shade is lit by the blue sky alone (no warm light bounced from sunlit ground): where the sun doesn't reach, the fill cools.
