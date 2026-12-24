@@ -44,6 +44,7 @@ export function riderFacts(a: AnimalDef): RiderFacts {
   else if (a.weapon === "shotgun") attack = "Confetti shotgun, best up close";
   else if (a.weapon === "smg") attack = "Confetti SMG in rapid bursts";
   else if (a.weapon === "bash") attack = a.blade ? "Ram that stuns, and a BLADE shield" : "Bash that sends rivals flying";
+  else if (a.weapon === "sword") attack = "Sword: half a heart a swing";
   else attack = "Confetti throw with a long arc";
   let special: string;
   if (a.ability === "grenade") special = "GRENADE: lobbed at a rival ahead";
@@ -51,6 +52,7 @@ export function riderFacts(a: AnimalDef): RiderFacts {
   else if (a.ability === "escort") special = "ESCORT: 3 mini-fish rocket escorts";
   else if (a.ability === "healflag") special = "HEAL FLAG: plants a 16 m healing flag";
   else if (a.ability === "aaturret") special = "TURRET: 3 anti-air missiles, SMOKE";
+  else if (a.ability === "shieldbash") special = "BASH: a heart. HOP: frog form to flee";
   else if (a.dive) special = "DIVE: slips under, out of reach";
   else if (a.cls === "water") special = "HOP: timed hops cross dry land";
   else if (a.special === "jetmissile") special = "MISSILE: hold to lock, tap to fire";

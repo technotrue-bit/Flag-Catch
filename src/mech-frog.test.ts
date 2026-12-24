@@ -1,0 +1,256 @@
+import { describe, expect, it } from "vitest";
+import { ANIMALS, flies } from "./animals";
+import { PeerDeltaState, decodeBinarySnap, encodeBinarySnap } from "./codec";
+import { applySnap, encodeMe, encodeSnap } from "./net/snap";
+import { type Input, type Match, NO_INPUT, STEP, createMatch, predict, setAnimal, step as stepAll, tune } from "./sim";
+import { riderFacts } from "./rider";
+import { isWater, surfaceHeight } from "./terrain";
+
+type P = Match["players"][number];
+
+/** You on the Mech Frog at home, everyone else parked far off and harmless but for one rival. */
+function setup(foeAnimal = "lion"): { m: Match; me: P; foe: P } {
+  const m = createMatch({ seed: 7, humanAnimal: "frog", perTeam: 4, duration: 300, flagsPerTeam: 1, mode: "deathmatch", world: "home" });
+  for (const p of m.players) {
+    p.cpu = p.id !== 0;
+    p.stun = 999;
+    p.x = p.team === 0 ? -70 : 70;
+    p.z = 0;
+  }
+  const me = m.players[0];
+  me.stun = 0;
+  me.cpu = false;
+  const foe = m.players.find((p) => p.team === 1)!;
+  setAnimal(foe, foeAnimal);
+  foe.cpu = false;
+  foe.stun = 0;
+  return { m, me, foe };
+}
+
+/** A spot with `len` meters of level, dry (or wet) ground north of it. */
+function runway(len: number, wet = false): [number, number] {
+  for (let x = -40; x <= 40; x += 2) {
+    for (let z = -60; z <= 60 - len; z += 2) {
+      const h = surfaceHeight(x, z);
+      let ok = true;
+      for (let d = -2; d <= len && ok; d++) if (isWater(x, z + d) !== wet || Math.abs(surfaceHeight(x, z + d) - h) > 0.8) ok = false;
+      if (ok) return [x, z];
+    }
+  }
+  throw new Error("no runway");
+}
+
+function put(p: P, x: number, z: number): void {
+  p.x = x;
+  p.z = z;
+  p.y = surfaceHeight(x, z) + (flies(p.def) ? tune.flyHeight : 0);
+  p.vy = p.speed = p.heading = p.kx = p.kz = p.shieldT = 0;
+  p.onSurface = !flies(p.def);
+  p.medium = isWater(x, z) ? "water" : "land";
+}
+
+/** One step: `input` is yours, and the others sit still. */
+const step = (m: Match, input: Input) => stepAll(m, input, () => NO_INPUT);
+const hold = (extra: Partial<Input>): Input => ({ ...NO_INPUT, ...extra });
+const run = (m: Match, input: Input, seconds: number) => {
+  for (let i = 0; i < seconds / STEP - 1e-6; i++) step(m, input);
+};
+const change = (m: Match) => {
+  step(m, hold({ dive: true }));
+  run(m, NO_INPUT, tune.morphTime + STEP);
+};
+
+describe("the Mech Frog", () => {
+  it("is a sword and shield mech with a frog form, and its picker lines say so", () => {
+    const def = ANIMALS.frog;
+    expect([def.name, def.weapon, def.ability, def.leapForm]).toEqual(["Mech Frog", "sword", "shieldbash", true]);
+    const facts = riderFacts(def);
+    expect(facts.attack).toMatch(/sword/i);
+    expect(facts.special).toMatch(/bash/i);
+  });
+
+  it("a sword swing takes half a heart, and only from rivals in front within reach", () => {
+    const { m, me, foe } = setup();
+    const [x, z] = runway(8);
+    put(me, x, z);
+    put(foe, x, z + 2.5);
+    step(m, hold({ throwPressed: true }));
+    expect(foe.hp).toBe(foe.maxHp - 0.5);
+    expect(m.events.some((e) => e.kind === "slash")).toBe(true);
+    // Not again until it has swung back.
+    step(m, hold({ throwPressed: true }));
+    expect(foe.hp).toBe(foe.maxHp - 0.5);
+    for (const [dx, dz] of [[0, -2], [0, tune.slashRange + 1]]) {
+      foe.hp = foe.maxHp;
+      me.throwCd = 0;
+      put(me, x, z);
+      put(foe, x + dx, z + dz);
+      step(m, hold({ throwPressed: true }));
+      expect(foe.hp).toBe(foe.maxHp);
+    }
+  });
+
+  it("the shield bash charges forward and takes one whole heart, once", () => {
+    const { m, me, foe } = setup();
+    const [x, z] = runway(12);
+    put(me, x, z);
+    put(foe, x, z + 5);
+    step(m, hold({ special: true }));
+    expect(foe.hp).toBe(foe.maxHp);
+    run(m, NO_INPUT, 0.8);
+    expect(foe.hp).toBe(foe.maxHp - 1);
+    expect(me.z - z).toBeGreaterThan(1.5);
+    expect(me.specialCd).toBeGreaterThan(2);
+    // Nobody there: it still charges, a good few meters.
+    put(foe, 70, 0);
+    put(me, x, z);
+    me.specialCd = 0;
+    step(m, hold({ special: true }));
+    run(m, NO_INPUT, 0.8);
+    expect(me.z - z).toBeGreaterThan(3);
+    expect(me.z - z).toBeLessThan(6);
+  });
+
+  it("a hit that makes it flinch breaks off the charge", () => {
+    const { m, me, foe } = setup();
+    const [x, z] = runway(12);
+    put(me, x, z);
+    put(foe, x, z + 5.5);
+    step(m, hold({ special: true }));
+    me.stun = 0.2;
+    me.kx = me.kz = 0;
+    run(m, NO_INPUT, 0.6);
+    expect(foe.hp).toBe(foe.maxHp);
+  });
+
+  it("HOP folds it down into a frog that bounds along 5% slower than the karts, and stands it back up", () => {
+    const { m, me } = setup();
+    const [x, z] = runway(40);
+    put(me, x, z);
+    const go = hold({ dirZ: 1 });
+    run(m, go, 1);
+    expect(me.speed).toBeCloseTo(ANIMALS.frog.landSpeed, 1);
+    put(me, x, z);
+    change(m);
+    expect(me.leaping).toBe(true);
+    let bounds = 0;
+    let air = 0;
+    let was = true;
+    for (let i = 0; i < 90; i++) {
+      step(m, go);
+      if (was && !me.onSurface) bounds++;
+      if (!me.onSurface) air++;
+      was = me.onSurface;
+    }
+    // 15 m/s is what the land riders average.
+    expect(me.speed).toBeCloseTo(15 * 0.95, 1);
+    expect(me.speed).toBeGreaterThan(ANIMALS.frog.landSpeed);
+    expect(bounds).toBeGreaterThanOrEqual(2);
+    expect(air).toBeGreaterThan(60);
+    // Holding the button doesn't flap it back and forth.
+    run(m, hold({ dive: true }), 1.5);
+    expect(me.leaping).toBe(false);
+  });
+
+  it("Jump is a big leap in the frog form, from mid-bound too", () => {
+    const peak = (frog: boolean) => {
+      const { m, me } = setup();
+      const [x, z] = runway(30);
+      put(me, x, z);
+      if (frog) change(m);
+      const y = me.y;
+      let top = 0;
+      for (let i = 0; i < 90; i++) {
+        step(m, hold({ dirZ: frog ? 1 : 0, jump: i >= 22, jumpHeld: i >= 22 }));
+        top = Math.max(top, me.y - y);
+      }
+      return top;
+    };
+    expect(peak(false)).toBeLessThan(3);
+    expect(peak(true)).toBeGreaterThan(3.3);
+  });
+
+  it("can't fight as a frog: FIRE stands it up and the swing follows; so does the bash", () => {
+    const { m, me, foe } = setup();
+    const [x, z] = runway(8);
+    put(me, x, z);
+    change(m);
+    put(foe, x, z + 2.5);
+    step(m, hold({ throwPressed: true }));
+    expect(me.leaping).toBe(false);
+    expect(foe.hp).toBe(foe.maxHp);
+    run(m, NO_INPUT, tune.morphTime + 0.05);
+    expect(foe.hp).toBe(foe.maxHp - 0.5);
+    change(m);
+    expect(me.leaping).toBe(true);
+    put(foe, x, z + 4);
+    put(me, x, z);
+    step(m, hold({ special: true }));
+    run(m, NO_INPUT, 0.6);
+    expect(me.leaping).toBe(false);
+    expect(foe.hp).toBe(foe.maxHp - 1.5);
+  });
+
+  it("in the water the button dives as it always did", () => {
+    const { m, me } = setup();
+    const [x, z] = runway(4, true);
+    put(me, x, z);
+    run(m, hold({ dive: true }), 0.3);
+    expect(me.diving).toBe(true);
+    expect(me.leaping).toBe(false);
+  });
+
+  it("comes back from a knockout standing, and swapping rides drops the frog form", () => {
+    const { m, me } = setup();
+    put(me, ...runway(4));
+    change(m);
+    me.out = STEP / 2;
+    step(m, NO_INPUT);
+    expect(me.leaping).toBe(false);
+    me.leaping = true;
+    setAnimal(me, "lion");
+    expect(me.leaping).toBe(false);
+  });
+
+  it("online: guests see the form, and a guest's own guess changes with its button", () => {
+    const { m, me } = setup();
+    const [x, z] = runway(20);
+    put(me, x, z);
+    change(m);
+    const snap = { ...encodeSnap(m), me: encodeMe(me) };
+    const wire = decodeBinarySnap(encodeBinarySnap(m, m.players[1], new PeerDeltaState(), 1, true), null);
+    for (const s of [snap, wire!]) {
+      const { m: guest } = setup();
+      applySnap(guest, s, s, 1);
+      expect(guest.players[0].leaping).toBe(true);
+    }
+    predict(m, me, hold({ dive: true }));
+    expect(me.leaping).toBe(false);
+  });
+
+  it("CPUs ride it well: they fight up close, land hits and use the frog form to get about", () => {
+    let hits = 0;
+    let bashes = 0;
+    let frogT = 0;
+    let fightT = 0;
+    for (const seed of [3, 4, 5]) {
+      const m = createMatch({ seed, humanAnimal: "frog", perTeam: 4, duration: 120, flagsPerTeam: 1, mode: "capture", world: "home" });
+      for (const p of m.players) {
+        p.cpu = true;
+        if (p.team === 0) setAnimal(p, "frog");
+      }
+      for (let i = 0; i < 90 / STEP && !m.over; i++) {
+        step(m, NO_INPUT);
+        for (const e of m.events) {
+          if (e.kind === "shieldBash") bashes++;
+          if ((e.kind === "hit" || e.kind === "ko") && e.by >= 0 && m.players[e.by].team === 0) hits++;
+        }
+        for (const p of m.players) if (p.team === 0 && p.out <= 0 && p.medium === "land") p.leaping ? frogT++ : fightT++;
+      }
+    }
+    expect(hits).toBeGreaterThan(20);
+    expect(bashes).toBeGreaterThan(3);
+    expect(frogT / (frogT + fightT)).toBeGreaterThan(0.1);
+    expect(fightT / (frogT + fightT)).toBeGreaterThan(0.1);
+  });
+});

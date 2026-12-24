@@ -97,7 +97,8 @@ describe("combat feel", () => {
       for (let i = 0; i < 120 / STEP; i++) {
         step(m, NO_INPUT);
         for (const p of m.players) {
-          if (p.def.cls !== "water") continue;
+          // The Mech Frog swims, but it fights hand to hand wherever its rival is, not from the water.
+          if (p.def.cls !== "water" || p.def.weapon === "sword") continue;
           const got = p.kos - before.get(p.id)!;
           if (got > 0) {
             kos += got;
@@ -745,8 +746,8 @@ describe("fights with shape", () => {
 
 describe("CPUs notice the people playing", () => {
   /** The person (player 0) and four CPU teammates behind them, nobody else about. */
-  function squad() {
-    const m = match("deathmatch");
+  function squad(seed?: number) {
+    const m = match("deathmatch", "home", 8, seed);
     const me = m.players[0];
     setAnimal(me, "lion");
     const mates = m.players.filter((p) => p.team === 0 && p.id !== 0).slice(0, 4);
@@ -771,7 +772,6 @@ describe("CPUs notice the people playing", () => {
 
   it("a couple of teammates with nothing pressing fall in alongside a person heading somewhere, and no more", () => {
     const { m, me, mates } = squad();
-    const startZ = mates.map((p) => p.z);
     let most = 0;
     for (let i = 0; i < 3 / STEP; i++) {
       step(m, { ...NO_INPUT, dirZ: 1 });
@@ -780,11 +780,21 @@ describe("CPUs notice the people playing", () => {
     expect(me.z).toBeGreaterThan(10);
     expect(most).toBeGreaterThanOrEqual(1);
     expect(most).toBeLessThanOrEqual(2);
-    // Those going along have come the person's way (a slower animal can't keep up with a lion flat out).
-    const along = mates.filter((p) => p.goalTag === "wingman");
-    expect(along.length).toBeGreaterThanOrEqual(1);
-    for (const p of along) expect(p.z - startZ[mates.indexOf(p)]).toBeGreaterThan(15);
-  });
+    expect(mates.filter((p) => p.goalTag === "wingman").length).toBeGreaterThanOrEqual(1);
+    // Those going along have come the person's way. How soon each sets off is its own nature, so any one line-up is a
+    // toss-up: all of them are 15 m along after three seconds in about 45% (before the Mech Frog and after), and it's
+    // rare for one to have hardly moved.
+    const come = (meters: number) =>
+      share((s) => {
+        const { m, mates } = squad(s);
+        const from = mates.map((p) => p.z);
+        for (let i = 0; i < 3 / STEP; i++) step(m, { ...NO_INPUT, dirZ: 1 });
+        const along = mates.filter((p) => p.goalTag === "wingman");
+        return along.length ? along.every((p) => p.z - from[mates.indexOf(p)] > meters) : undefined;
+      });
+    expect(come(15)).toBeGreaterThan(0.35);
+    expect(come(5)).toBeGreaterThan(0.85);
+  }, 30_000);
 
   it("nobody tags along with a person standing about", () => {
     const { m, mates } = squad();

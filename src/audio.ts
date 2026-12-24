@@ -391,6 +391,26 @@ export const sfx = {
     tone("sine", 145, 42, 0.26, pan, 0.42 * near, 0, "pop");
     hiss(0.22, 520, pan, 0.36 * near, "pop");
   },
+  /** The Mech Frog's sword: a quick bright swish. */
+  slash(pan: number, near: number) {
+    if (!allowSfx("slash", near, 0.05)) return;
+    hiss(0.13, 5200, pan, 0.2 * near, "pop");
+    tone("triangle", 1500, 620, 0.1, pan, 0.07 * near, 0, "pop");
+  },
+  /** The Mech Frog charging behind its shield: a rush of air and a ringing clank. */
+  shieldBash(pan: number, near: number) {
+    hiss(0.3, 1400, pan, 0.26 * near, "pop");
+    tone("sine", 190, 70, 0.22, pan, 0.32 * near, 0, "pop");
+    tone("square", 880, 700, 0.09, pan, 0.06 * near, 0.03, "pop");
+  },
+  /** The Mech Frog changing form: a ratchet of clicks, running down as it folds into a frog and up as it stands. */
+  morph(frog: boolean, pan: number, near: number) {
+    for (let i = 0; i < 3; i++) {
+      const hz = frog ? 760 - i * 170 : 420 + i * 170;
+      tone("square", hz, hz * 0.8, 0.05, pan, 0.07 * near, i * 0.07, "pop");
+    }
+    tone("sine", frog ? 240 : 150, frog ? 110 : 300, 0.2, pan, 0.2 * near, 0.08, "pop");
+  },
   /** The Mammoth's grenade launcher: a hollow thoonk as the grenade leaves the tube. */
   grenade(pan: number, near: number) {
     tone("sine", 180, 70, 0.16, pan, 0.4 * near, 0, "pop");

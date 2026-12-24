@@ -6,7 +6,7 @@
  *
  * The rig gives the animator something to move: the body leans and bounces,
  * the head looks about, wings and flippers flap, wheels spin and the frog's
- * pogo stick springs.
+ * mech walks, swings its sword and folds down into a frog.
  */
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
@@ -17,6 +17,13 @@ import { PILE_CELLS, pileTexture } from "./pile";
 import { type Blob, blobOf, contactShade, INK_FAR, INK_NEAR, PLUSH_LIGHTS } from "./plush";
 import { sculpt, SCULPT_BLEND, SCULPT_BLEND_HEAD, SCULPT_CELL, SCULPT_MIN_RADIUS, type SculptPart } from "./sculpt";
 import type { Graphics } from "./settings";
+
+/** The Mech Frog's limbs: its fighter's, then its frog form's. */
+export const MECH_FIGHT = ["legL", "legR", "sword", "shield"] as const;
+export const MECH_FROG = ["hindL", "hindR", "pack"] as const;
+export type MechPart = (typeof MECH_FIGHT)[number] | (typeof MECH_FROG)[number] | "blade";
+/** How much lower (m) the Mech Frog sits in its frog form. */
+export const MECH_DROP = 0.62;
 
 export interface AnimalRig {
   root: THREE.Group;
@@ -30,8 +37,12 @@ export interface AnimalRig {
   rotors?: THREE.Object3D[];
   /** Spinning tail helicopter rotor, rotated around X. */
   tailRotor?: THREE.Object3D;
-  /** The frog's spring: squashes as it lands. */
-  pogo?: THREE.Object3D;
+  /**
+   * The Mech Frog's limbs, each a group turning at its joint: the fighter's legs, sword arm (with
+   * the blade on its wrist) and shield arm, and its frog form's haunches and pack (front legs, and the sword and shield on its back). Only one form's limbs show at a
+   * time: the other's are scaled away and hidden (see mechpose.ts).
+   */
+  mech?: Record<MechPart, THREE.Object3D>;
   /** The Tank Turtle's anti-air pod: rises out of the shell and turns about while its turret is up. */
   turret?: THREE.Object3D;
   /** The Tank Turtle's sniper barrel: tilts up and down about its root as it aims. */
@@ -51,7 +62,7 @@ export interface AnimalRig {
   treads?: THREE.Object3D[];
   exhaust?: THREE.Object3D;
   /** How it moves, for the animator. */
-  style: "ride" | "fly" | "hop" | "swim";
+  style: "ride" | "fly" | "swim";
   /** Where a carried flag rides. */
   flagMount: THREE.Object3D;
   /**
@@ -101,7 +112,6 @@ const COAT_EXTRA: Record<string, readonly string[]> = {
   goldfish: ["#ff5f3a"],
   flyfish: ["#dff4ff"],
   bat: ["#4a3d63", "#9a8ab8"],
-  frog: ["#4fb84f", "#d8f5a0"],
   axolotl: ["#ffb6cf", "#ffdce8"],
   turtle: ["#8fca6a", "#b9e08f"],
   parrot: ["#e63946", "#ffd166", "#1d84e8"],
@@ -123,7 +133,7 @@ const FUR_LONG: Record<string, number> = {
 /** Knitted hats and scarves in the team color: soft, but less than fur. */
 const KNIT = 0.6;
 /** Animals whose team-colored headgear is a hard helmet, not a knit. */
-const HARD_HATS = new Set(["mammoth", "turtle", "raven"]);
+const HARD_HATS = new Set(["mammoth", "turtle", "raven", "frog"]);
 /** Eyes, and the small wet bits on a face (noses, goggle lenses): glossy. */
 const GLOSSY = -1;
 
@@ -344,7 +354,7 @@ export function buildAnimal(id: string, team: string): AnimalRig {
     wheels: count("wheel", master.wheels.length),
     rotors: master.rotors?.length ? count("rotor", master.rotors.length) : undefined,
     tailRotor: master.tailRotor ? find("tailRotor") : undefined,
-    pogo: master.pogo ? find("pogo") : undefined,
+    mech: master.mech ? (Object.fromEntries([...MECH_FIGHT, "blade", ...MECH_FROG].map((n) => [n, find(`mech_${n}`)])) as AnimalRig["mech"]) : undefined,
     turret: master.turret ? find("turret") : undefined,
     gun: master.gun ? find("gun") : undefined,
     closeGun: master.closeGun ? find("closeGun") : undefined,
@@ -383,7 +393,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
   const rotors: THREE.Object3D[] = [];
   let tailRotor: THREE.Group | undefined;
   const flagMount = new THREE.Object3D();
-  let pogo: THREE.Group | undefined;
+  let mech: Record<MechPart, THREE.Group> | undefined;
   let turret: THREE.Group | undefined;
   let gun: THREE.Group | undefined;
   let closeGun: THREE.Group | undefined;
@@ -944,41 +954,148 @@ function makeAnimal(id: string, team: string): AnimalRig {
       break;
     }
     case "frog": {
-      // Pogo stick standing up in front of the frog: its feet on the pegs,
-      // its hands on the bar, and the spring (which squashes on each bounce)
-      // below the pegs.
-      const POLE_Z = 0.5;
-      pogo = new THREE.Group();
-      pogo.add(limb(METAL, 0.045, [0, 0.04, POLE_Z], [0, 0.58, POLE_Z]));
-      for (let k = 0; k < 4; k++) pogo.add(ring("#e8455b", 0.11, 0, 0.12 + k * 0.11, POLE_Z, Math.PI / 2, true));
-      pogo.add(ball(TIRE, 0.14, 0.1, 0.14, 0, 0.04, POLE_Z));
-      body.add(pogo);
-      add(limb("#e8455b", 0.06, [0, 0.6, POLE_Z], [0, 1.42, POLE_Z]));
-      add(limb(METAL, 0.04, [-0.34, 1.45, POLE_Z], [0.34, 1.45, POLE_Z]));
-      for (const s of [-1, 1]) add(limb(TIRE, 0.06, [s * 0.22, 1.45, POLE_Z], [s * 0.4, 1.45, POLE_Z]));
-      add(rbox(TIRE, 0.78, 0.07, 0.22, 0, 0.62, POLE_Z, 0.03));
-      add(ball("#5fcf5a", 0.92, 0.86, 0.8, 0, 1.12, -0.05));
-      add(ball("#d8f5a0", 0.6, 0.6, 0.34, 0, 1.06, 0.24));
+      // A walking mech with the frog in its open cockpit, hands on the rim: a boxy green hull with a frog's own face
+      // (headlight eyes up on its corners, a wide grille for a mouth) on two springy frog legs, a sword in its right
+      // hand and a shield held out in front on its left arm. Folded down (see mechpose.ts) those limbs tuck away and
+      // it's a frog itself: big haunches, front legs, and the sword and shield stowed on its back.
+      const HULL = "#3f9e57";
+      const HULL_DARK = "#2f7a45";
+      const PLATE = "#cfe8a8";
+      const STEEL = "#dfe6f0";
+      const DARK = "#3b3550";
+      const GOLD = "#ffc94d";
+      add(rbox(HULL, 1.16, 0.84, 0.98, 0, 1.3, -0.04, 0.3));
+      add(ball(PLATE, 0.9, 0.6, 0.4, 0, 1.18, 0.32));
+      // The grille mouth, curling up at the ends, and the headlight eyes.
+      add(limb(DARK, 0.03, [-0.24, 1.3, 0.51], [0.24, 1.3, 0.51], false));
+      for (let k = -1; k <= 1; k++) add(rbox(HULL_DARK, 0.03, 0.18, 0.03, k * 0.15, 1.18, 0.52, 0.01));
       for (const s of [-1, 1]) {
-        // Bent legs: a round thigh, a shin down to a big flat foot on the peg.
-        add(ball("#4fb84f", 0.42, 0.5, 0.56, s * 0.38, 0.86, 0.02));
-        add(limb("#4fb84f", 0.1, [s * 0.4, 0.92, 0.26], [s * 0.28, 0.7, POLE_Z]));
-        add(ball("#4fb84f", 0.3, 0.1, 0.36, s * 0.27, 0.68, POLE_Z + 0.04));
-        // Arms reach forward to the bar.
-        add(limb("#5fcf5a", 0.1, [s * 0.38, 1.3, 0.12], [s * 0.3, 1.45, POLE_Z - 0.02]));
-        add(ball("#5fcf5a", 0.2, 0.17, 0.2, s * 0.3, 1.46, POLE_Z));
+        add(limb(DARK, 0.03, [s * 0.24, 1.3, 0.51], [s * 0.35, 1.37, 0.46], false));
+        add(cyl(HULL_DARK, 0.19, 0.24, s * 0.4, 1.64, 0.32, Math.PI / 2));
+        add(ball("#fff3b8", 0.3, 0.3, 0.14, s * 0.4, 1.64, 0.44));
+        // Shoulder housings with a team stripe, and an exhaust pipe either side at the back.
+        add(rbox(STEEL, 0.36, 0.42, 0.46, s * 0.68, 1.5, 0, 0.12));
+        add(rbox(team, 0.38, 0.1, 0.48, s * 0.68, 1.58, 0, 0.03));
+        add(limb(DARK, 0.065, [s * 0.26, 1.42, -0.48], [s * 0.3, 1.68, -0.6]));
+        // The pilot's hands on the cockpit's rim.
+        add(ball("#5fcf5a", 0.2, 0.13, 0.2, s * 0.2, 1.8, 0.36));
       }
-      head.position.set(0, 1.8, 0.0);
-      head.add(ball("#5fcf5a", 0.98, 0.62, 0.82));
-      head.add(ball("#2b2340", 0.56, 0.05, 0.1, 0, -0.12, 0.38, false));
-      head.add(rbox(WHITE, 0.1, 0.09, 0.04, 0, -0.17, 0.39, 0.02));
-      for (const s of [-1, 1]) head.add(ball("#5fcf5a", 0.36, 0.36, 0.34, s * 0.26, 0.26, 0.1));
-      eyes(head, 0.26, 0.3, 0.22, 0.13);
-      blush(head, 0.33, -0.05, 0.34);
-      // Headband across the brow, under the eyes' bumps.
-      head.add(ball(team, 1.02, 0.12, 0.88, 0, 0.12, -0.02));
-      flagMount.position.set(0, 1.55, -0.55);
-      style = "hop";
+      add(rbox(DARK, 0.66, 0.24, 0.46, 0, 0.86, -0.04, 0.09));
+      // The cockpit's rim in the team color, and a roll bar behind the pilot.
+      add(ball(team, 0.98, 0.22, 0.86, 0, 1.7, -0.04));
+      add(ball(DARK, 0.76, 0.16, 0.66, 0, 1.76, -0.04));
+      for (const s of [-1, 1]) add(limb(STEEL, 0.05, [s * 0.36, 1.72, -0.34], [s * 0.3, 2.2, -0.4]));
+      add(limb(STEEL, 0.05, [-0.3, 2.2, -0.4], [0.3, 2.2, -0.4]));
+      head.position.set(0, 2.04, 0.02);
+      head.add(ball("#5fcf5a", 0.76, 0.52, 0.66));
+      head.add(ball("#2b2340", 0.42, 0.045, 0.1, 0, -0.1, 0.3, false));
+      head.add(rbox(WHITE, 0.08, 0.075, 0.04, 0, -0.14, 0.31, 0.02));
+      for (const s of [-1, 1]) head.add(ball("#5fcf5a", 0.31, 0.31, 0.29, s * 0.21, 0.21, 0.08));
+      eyes(head, 0.21, 0.245, 0.175, 0.12);
+      blush(head, 0.26, -0.04, 0.27);
+      // A knight's open helm behind the eyes, with a crest in the team color.
+      head.add(ball(METAL, 0.68, 0.54, 0.56, 0, 0.13, -0.14));
+      head.add(rbox(GOLD, 0.7, 0.06, 0.1, 0, 0.09, 0.1, 0.03));
+      for (let k = 0; k < 4; k++) head.add(ball(team, 0.12, 0.24 - k * 0.025, 0.23, 0, 0.44 - k * k * 0.032, -0.04 - k * 0.13));
+      const limbs = (name: MechPart, x: number, y: number, z: number, ...parts: THREE.Object3D[]) => {
+        const g = new THREE.Group();
+        g.name = `mech_${name}`;
+        g.position.set(x, y, z);
+        g.add(...parts);
+        body.add(g);
+        (mech ??= {} as Record<MechPart, THREE.Group>)[name] = g;
+        return g;
+      };
+      for (const s of [-1, 1]) {
+        // The fighter's leg, from the hip: a fat thigh, a shin that bends back, and a big flat foot with three toes.
+        limbs(
+          s > 0 ? "legL" : "legR", s * 0.36, 0.88, 0,
+          ball(HULL, 0.42, 0.56, 0.52, s * 0.04, -0.12, 0.06),
+          rbox(STEEL, 0.2, 0.46, 0.2, s * 0.05, -0.5, 0.04, 0.06),
+          limb(DARK, 0.04, [s * 0.05, -0.2, -0.16], [s * 0.05, -0.7, -0.08]),
+          ball(team, 0.2, 0.2, 0.16, s * 0.05, -0.28, 0.24),
+          rbox(HULL_DARK, 0.4, 0.14, 0.52, s * 0.05, -0.79, 0.08, 0.06),
+          ...[-1, 0, 1].map((f) => ball(PLATE, 0.16, 0.13, 0.26, s * 0.05 + f * 0.14, -0.81, 0.4)),
+        );
+      }
+      // The sword arm (its right, -x), and the sword turning at its wrist: the blade stands up out of its fist at rest.
+      const blade = new THREE.Group();
+      blade.name = "mech_blade";
+      blade.position.set(-0.08, -0.46, 0.46);
+      blade.add(
+        limb(team, 0.055, [0, -0.17, 0], [0, 0.18, 0]),
+        ball(GOLD, 0.15, 0.15, 0.15, 0, -0.23, 0),
+        rbox(GOLD, 0.52, 0.1, 0.16, 0, 0.21, 0, 0.04),
+        rbox(STEEL, 0.21, 1.16, 0.075, 0, 0.82, 0, 0.03),
+        rbox("#ffffff", 0.05, 1.05, 0.09, 0, 0.79, 0, 0.02),
+        cone(STEEL, 0.105, 0.24, 0, 1.5, 0),
+      );
+      limbs(
+        "sword", -0.76, 1.44, 0.02,
+        limb(HULL, 0.13, [0, 0, 0], [-0.08, -0.34, 0.08]),
+        rbox(STEEL, 0.2, 0.2, 0.4, -0.08, -0.42, 0.24, 0.06),
+        ball(DARK, 0.28, 0.26, 0.28, -0.08, -0.46, 0.46),
+        blade,
+      );
+      mech!.blade = blade;
+      // The shield arm: a kite shield held out in front, in the team color with a gold boss and a steel rim.
+      const kite = (color: string, w: number, h: number, d: number, x: number, y: number, z: number) => {
+        const tip = rbox(color, w * 0.7, w * 0.7, d, x, y - h * 0.5, z, 0.05);
+        tip.rotation.z = Math.PI / 4;
+        return [rbox(color, w, h, d, x, y, z, 0.12), tip];
+      };
+      const shieldAt = (x: number, y: number, z: number) => [
+        ...kite(STEEL, 0.98, 0.8, 0.1, x, y, z),
+        ...kite(team, 0.8, 0.68, 0.08, x, y + 0.01, z + 0.05),
+        rbox(WHITE, 0.13, 0.86, 0.03, x, y - 0.08, z + 0.095, 0.02),
+        rbox(WHITE, 0.66, 0.13, 0.03, x, y + 0.06, z + 0.095, 0.02),
+        ball(GOLD, 0.3, 0.3, 0.18, x, y + 0.06, z + 0.09),
+      ];
+      limbs(
+        "shield", 0.76, 1.44, 0.02,
+        limb(HULL, 0.13, [0, 0, 0], [0.04, -0.32, 0.16]),
+        limb(STEEL, 0.1, [0.04, -0.32, 0.16], [-0.28, -0.3, 0.68]),
+        ...shieldAt(-0.4, -0.26, 0.8),
+      );
+      // The frog form's limbs, hidden while it stands (grown from their joints as it folds down). MECH_DROP lower than
+      // it stands, so the ground is at y = MECH_DROP here.
+      for (const s of [-1, 1]) {
+        // A haunch: a great round thigh, a long shin folded under it, and a webbed foot.
+        limbs(
+          s > 0 ? "hindL" : "hindR", s * 0.52, 1.22, -0.24,
+          ball(HULL, 0.5, 0.62, 0.98, s * 0.16, -0.12, 0.06),
+          ball(team, 0.16, 0.26, 0.42, s * 0.38, -0.08, 0.06),
+          limb(STEEL, 0.09, [s * 0.24, -0.2, 0.46], [s * 0.26, -0.5, -0.12]),
+          rbox(HULL_DARK, 0.34, 0.11, 0.6, s * 0.28, -0.54, 0.16, 0.05),
+          ...[-1, 0, 1].map((f) => ball(PLATE, 0.15, 0.11, 0.3, s * 0.28 + f * 0.14, -0.55, 0.5)),
+        );
+      }
+      const stowed = new THREE.Group();
+      stowed.add(...shieldAt(0, 0, 0));
+      // Flat on its back like a shell, the boss up.
+      stowed.position.set(0, 0.4, -0.62);
+      stowed.rotation.set(-1.3, 0, Math.PI, "XYZ");
+      stowed.updateMatrix();
+      const packed = stowed.children.slice().map((c) => {
+        c.updateMatrix();
+        c.applyMatrix4(stowed.matrix);
+        return c;
+      });
+      limbs(
+        "pack", 0, 1.3, 0,
+        ...packed,
+        // The sword slung along its right side, blade back.
+        limb(team, 0.055, [-0.6, 0.1, 0.42], [-0.6, 0.12, 0.12]),
+        rbox(GOLD, 0.16, 0.44, 0.1, -0.6, 0.12, 0.08, 0.04),
+        rbox(STEEL, 0.075, 0.2, 1.15, -0.6, 0.12, -0.52, 0.03),
+        // Front legs planted ahead of it, hands turned in.
+        ...[-1, 1].flatMap((s) => [
+          limb(HULL, 0.12, [s * 0.5, -0.02, 0.26], [s * 0.6, -0.34, 0.46]),
+          limb(STEEL, 0.09, [s * 0.6, -0.34, 0.46], [s * 0.54, -0.58, 0.58]),
+          ...[-1, 0, 1].map((f) => ball(PLATE, 0.13, 0.11, 0.24, s * 0.54 + f * 0.12, -0.62, 0.68)),
+        ]),
+      );
+      flagMount.position.set(0, 1.7, -0.6);
       break;
     }
     case "axolotl": {
@@ -1417,7 +1534,6 @@ function makeAnimal(id: string, team: string): AnimalRig {
   body.name = "body";
   head.name = "head";
   flagMount.name = "flagMount";
-  if (pogo) pogo.name = "pogo";
   if (turret) turret.name = "turret";
   if (gun) gun.name = "gun";
   if (closeGun) closeGun.name = "closeGun";
@@ -1435,6 +1551,12 @@ function makeAnimal(id: string, team: string): AnimalRig {
   wheels.forEach((w, i) => (w.name = `wheel${i}`));
   rotors.forEach((r, i) => (r.name = `rotor${i}`));
   if (FURRY.has(id)) tuft(head, team);
+  if (mech) {
+    for (const n of MECH_FROG) {
+      mech[n].scale.setScalar(0.01);
+      mech[n].visible = false;
+    }
+  }
   // How soft each part is and the shade the parts cast on each other, worked out over the whole animal at rest
   // before its groups are baked down (see plush.ts).
   plush = plushFor(id, team, root, body, head, wings);
@@ -1445,7 +1567,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
     ...wings,
     ...wheels,
     ...rotors,
-    ...(pogo ? [pogo] : []),
+    ...(mech ? Object.values(mech) : []),
     ...(tailRotor ? [tailRotor] : []),
     ...(turret ? [turret] : []),
     ...(gun ? [gun] : []),
@@ -1456,7 +1578,15 @@ function makeAnimal(id: string, team: string): AnimalRig {
   bake(body, keepSet, FURRY.has(id) ? team : null);
   bake(head, new Set(wings), FURRY.has(id) ? team : null);
   for (const w of [...wings, ...wheels, ...rotors]) bake(w as THREE.Group, new Set());
-  if (pogo) bake(pogo, new Set());
+  if (mech) {
+    for (const n of MECH_FIGHT) bake(mech[n], new Set([mech.blade]));
+    bake(mech.blade, new Set());
+    // The frog form's limbs are lit in the open: at rest they're hidden, all in among the others.
+    const kept = plush;
+    plush = null;
+    for (const n of MECH_FROG) bake(mech[n], new Set());
+    plush = kept;
+  }
   if (turret) {
     bake(turret, new Set());
     // Folded away, it's not drawn at all.
@@ -1486,7 +1616,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
     wheels,
     rotors: rotors.length ? rotors : undefined,
     tailRotor,
-    pogo,
+    mech,
     turret,
     gun,
     closeGun,

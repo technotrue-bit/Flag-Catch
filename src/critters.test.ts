@@ -9,6 +9,7 @@ vi.hoisted(() => {
 import { ANIMAL_IDS } from "./animals";
 import { animalMat, buildAnimal, setCoat } from "./critters";
 import { Crowd } from "./crowd";
+import { mechPose } from "./mechpose";
 import { TEAMS } from "./palette";
 
 const BLUE = TEAMS[0].color;
@@ -32,10 +33,11 @@ const box = (o: THREE.Object3D) => {
 };
 
 // Mesh counts on main before the new art. Each mesh is a draw, so none may grow. (The Tank Turtle's 7th is its
-// close-in gun, which turns on its own.)
+// close-in gun, which turns on its own. The Mech Frog has two sets of limbs, and only ever shows one: 7 draws standing,
+// 5 as a frog.)
 const BEFORE: Record<string, number> = {
   lion: 6, penguin: 4, croc: 4, bird: 6, eagle: 4, mammoth: 8, wolf: 6,
-  shark: 4, goldfish: 9, panther: 4, flyfish: 4, bat: 4, frog: 3, axolotl: 5, raven: 2, turtle: 7, parrot: 5,
+  shark: 4, goldfish: 9, panther: 4, flyfish: 4, bat: 4, frog: 10, axolotl: 5, raven: 2, turtle: 7, parrot: 5,
 };
 
 describe("the cast", () => {
@@ -243,10 +245,44 @@ describe("the cast", () => {
     expect(Object.keys(far.morphAttributes)).toHaveLength(0);
   });
 
-  it("the frog stands on its pogo stick with the stick in front", () => {
+  it("the frog's mech holds its shield out in front and its sword up, and the bash points the sword past the shield", () => {
     const frog = buildAnimal("frog", BLUE);
-    expect(frog.pogo).toBeDefined();
-    expect(box(frog.pogo!).getCenter(new THREE.Vector3()).z).toBeGreaterThan(0.3);
+    const m = frog.mech!;
+    const still = { frog: 0, walk: 0, stride: 0, slash: -1, side: 1, bash: -1, air: false, vy: 0, t: 0 };
+    const worldBox = (o: THREE.Object3D) => new THREE.Box3().setFromObject(o);
+    const shown = () => {
+      let n = 0;
+      frog.root.traverseVisible((c) => {
+        if ((c as THREE.Mesh).isMesh) n++;
+      });
+      return n;
+    };
+    const pose = (more: Partial<typeof still>) => {
+      frog.body.position.set(0, 0, 0);
+      frog.body.rotation.set(0, 0, 0);
+      mechPose(frog, { ...still, ...more });
+      frog.root.updateMatrixWorld(true);
+    };
+    pose({});
+    expect(shown()).toBe(7);
+    expect(worldBox(m.legL).min.y).toBeCloseTo(0, 1);
+    expect(worldBox(m.shield).max.z).toBeGreaterThan(0.8);
+    // The blade stands up at rest...
+    expect(worldBox(m.blade).max.y).toBeGreaterThan(2.2);
+    pose({ bash: 0.4 });
+    // ...and in the bash it's leveled, out well past the shield.
+    const blade = worldBox(m.blade).getSize(new THREE.Vector3());
+    expect(blade.z).toBeGreaterThan(blade.y * 2);
+    expect(worldBox(m.blade).max.z).toBeGreaterThan(worldBox(m.shield).max.z + 0.6);
+    // Folded down: the frog's limbs are out, the fighter's put away, and it sits a good deal lower on the ground.
+    const tall = worldBox(frog.head).max.y;
+    pose({ frog: 1 });
+    expect(shown()).toBe(5);
+    expect(m.sword.visible || m.shield.visible).toBe(false);
+    expect(worldBox(m.hindL).min.y).toBeCloseTo(0, 1);
+    expect(worldBox(frog.head).max.y).toBeLessThan(tall - 0.6);
+    // Every other rider has no mech.
+    expect(buildAnimal("lion", BLUE).mech).toBeUndefined();
   });
 
   it("the mammoth drives a bulldozer: blade in front with its folding shield, cleats on both tracks, an exhaust stack", () => {

@@ -112,7 +112,8 @@ export function playerBits(p: Player): number {
     (p.scopeT > 0 || p.snipeQueued ? 16384 : 0) |
     (p.aaShots > 0 ? 32768 : 0) |
     (p.smokeT > 0 ? 65536 : 0) |
-    (p.flareT > 0 ? 131072 : 0)
+    (p.flareT > 0 ? 131072 : 0) |
+    (p.leaping ? 262144 : 0)
   );
 }
 
@@ -318,6 +319,8 @@ export const ME_KEYS = [
   "specialCd",
   "buffT",
   "bashT",
+  "leaping",
+  "morphT",
   "smgBurst",
   "smgTick",
   "celebrateT",
@@ -431,6 +434,7 @@ export function applySnap(local: Match, a: Snap, b: Snap, k: number, skip = -1):
       p.smokeT = Math.max(p.smokeT, 0.3);
     } else p.smokeT = 0;
     p.flareT = (bits & 131072) !== 0 ? Math.max(p.flareT, 0.3) : 0;
+    p.leaping = (bits & 262144) !== 0;
     p.healTarget = -1;
     p.carrying = B[o + 7];
     p.stun = B[o + 8];

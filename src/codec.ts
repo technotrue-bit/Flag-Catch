@@ -55,7 +55,7 @@ export const DELTA_BASES = 48;
 
 const SNAP_MAGIC = 0x4650; // "FP"
 /** v2: v1.1 bigger maps (5 Conquest points, Horde center base); older peers reject cleanly. */
-const SNAP_VER = 5;
+const SNAP_VER = 6;
 const CKPT_MAGIC = 0x4643; // "FC"
 /** v3: v1.1 bigger maps. A v2 save holds positions on the old islands, so it is refused (fresh match) rather than loaded. */
 const CKPT_VER = 3;
@@ -486,6 +486,9 @@ function writeMeRecord(w: BinWriter, p: Player): void {
   w.u8(p.aaShots);
   w.u8(Math.round(p.aaUp * 100));
   w.u16(Math.round(Math.min(600, p.aaGap) * 100));
+  // The Mech Frog (v6).
+  w.u8(p.leaping ? 1 : 0);
+  w.u8(Math.round(p.morphT * 100));
 }
 
 function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
@@ -563,6 +566,8 @@ function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
   const aaShots = r.u8();
   const aaUp = r.u8() / 100;
   const aaGap = r.u16() / 100;
+  const leaping = r.u8() !== 0;
+  const morphT = r.u8() / 100;
   return {
     x,
     y,
@@ -638,6 +643,8 @@ function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
     smokeX,
     smokeZ,
     flareT,
+    leaping,
+    morphT,
     rocketShots,
     aaShots,
     aaUp,
@@ -2028,7 +2035,9 @@ export function encodeCheckpoint(m: Match, meta: CheckpointMeta): Uint8Array {
       (hasAi ? 1024 : 0) |
       (hasSpawn ? 2048 : 0) |
       (hasDmgLog ? 4096 : 0) |
-      (hasV10 ? 8192 : 0);
+      (hasV10 ? 8192 : 0) |
+      // The Mech Frog in its frog form: the bit says it all.
+      (p.leaping ? 16384 : 0);
     w.u16(mask);
 
     if (hasKnock) {
@@ -2473,6 +2482,7 @@ export function decodeCheckpoint(buf: Uint8Array): DecodedCheckpoint | null {
     healTarget: number;
     healTick: number;
     diveWasHeld: boolean;
+    leaping: boolean;
   }
 
   const players: SavedPlayer[] = [];
@@ -2762,6 +2772,7 @@ export function decodeCheckpoint(buf: Uint8Array): DecodedCheckpoint | null {
       healTarget,
       healTick,
       diveWasHeld,
+      leaping: (mask & 16384) !== 0,
     });
   }
 
@@ -3115,6 +3126,7 @@ export function decodeCheckpoint(buf: Uint8Array): DecodedCheckpoint | null {
         p.healTarget = s.healTarget;
         p.healTick = s.healTick;
         p.diveWasHeld = s.diveWasHeld;
+        p.leaping = s.leaping;
         // Reconstruct stable personality traits deterministically from match seed, then overlay live state.
         const teamSlot = p.team === 0 ? p.id : Math.max(0, p.id - Math.floor(m.players.length / 2));
         const mind = createBotMind(seed, p.id, def.style, teamSlot, p.team);

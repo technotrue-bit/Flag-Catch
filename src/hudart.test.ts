@@ -10,6 +10,7 @@ describe("thumb button pictures", () => {
       ["TURRET3 LEFT", "tower"], ["TOWER", "tower"], ["HEALFLAG", "medflag"], ["HOLD TOHEAL", "heal"], ["HEALINGHOLD", "heal"], ["WATERDIVE", "dive"],
       ["BOOST3", "dive"], ["»BOOST", "turbo"], ["TURBO", "turbo"], ["CHAFFFLARES", "flare"], ["GRENADE●●○", "grenade"], ["BLADE", "shield"],
       ["🛡︎COVER", "shield"], ["▲UP", "up"], ["▼DOWN", "down"], ["⚡BURST", "bolt"], ["⚡SHIFT", "bolt"], ["➦TOSS [G]", "toss"], ["➦TOSS", "toss"],
+      ["SWORD", "sword"], ["FIGHT", "sword"], ["HOP", "frog"], ["SHIELDBASH", "shield"], ["BASH", "bash"],
     ];
     for (const [label, id] of cases) expect([label, artFor(label)]).toEqual([label, id]);
   });
