@@ -214,12 +214,13 @@ describe("the Night Bat's bomber", () => {
   });
 
   it("rides out a hit while sniping: no stun, no hop and hardly a shove, just a beat off the gun", () => {
-    const fly = (sniping: boolean, shot: boolean) => {
+    const fly = (sniping: boolean, shot: boolean, cpu = false) => {
       const { m, me, foe } = battle();
       me.gunMode = 1;
       stand(m, foe, -30, 0);
       run(m, 0.5, { fire: sniping }, () => (me.throwCd = 5));
       me.throwCd = 0.05;
+      me.cpu = cpu;
       if (shot) m.fires.push({ id: m.nextFireId++, owner: foe.id, team: foe.team, x: me.x - 2, y: me.y + 0.8, z: me.z, vx: 60, vy: 0, vz: 0, skidding: false, life: 1, bomb: false, confetti: true, damage: 1, style: "sniper" });
       const path: { x: number; y: number }[] = [];
       let stun = 0;
@@ -249,6 +250,8 @@ describe("the Night Bat's bomber", () => {
     // The gun loses the time the stun would have cost it.
     expect(steady.late).toBeGreaterThan(0.2);
     expect(steady.late).toBeLessThan(0.5);
+    // Only for a person: a CPU's bomber flinches as it always has.
+    expect(fly(true, true, true).stun).toBeGreaterThan(0.2);
   });
 
   it("starts the count over once FIRE has been let go a while", () => {

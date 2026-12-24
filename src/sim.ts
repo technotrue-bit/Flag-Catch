@@ -243,7 +243,8 @@ export const tune = {
   /**
    * For a person, the sights home in on the rival nearest the middle of them, within snipeSeek (radians) either side:
    * the bomber comes round by itself, up to snipeHome radians a second and slower as it settles. The stick wins.
-   * A hit in the sniping position costs the gun a beat but doesn't throw the bomber about: snipeBrace of the shove.
+   * A hit in the sniping position costs their gun a beat but doesn't throw the bomber about: snipeBrace of the shove.
+   * CPU bombers have no sights to lose, and are thrown about as ever.
    */
   snipeSeek: 0.5,
   snipeHome: 1.3,
@@ -6878,8 +6879,8 @@ function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number, power 
   const len = Math.hypot(dirX, dirZ) || 1;
   const t = p.def.toughness;
   if (p.hp > 0) {
-    // Sniping, the Night Bat rides it out: the gun loses the same beat, but it isn't thrown out of its sights.
-    const braced = flinch && p.def.weapon === "belly" && p.gunMode === 1 && p.scopeT > 0;
+    // A person sniping with the Night Bat rides it out: the gun loses the same beat, but it isn't thrown out of its sights.
+    const braced = flinch && !p.cpu && p.def.weapon === "belly" && p.gunMode === 1 && p.scopeT > 0;
     if (braced) p.throwCd = Math.max(p.throwCd, 0) + tune.flinchTime * t * (dmg < 1 ? 0.55 : 1);
     else if (flinch) {
       p.stun = tune.flinchTime * t * (dmg < 1 ? 0.55 : 1);
