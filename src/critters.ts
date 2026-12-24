@@ -135,6 +135,8 @@ const FUR_LONG: Record<string, number> = {
   "#ffe3a3": 0.55,
   "#f4f1e8": 0.55,
   "#f4e6cf": 0.55,
+  "#e6cfd3": 0.55,
+  "#7a5f78": 0.55,
 };
 
 /** Knitted hats and scarves in the team color: soft, but less than fur. */
@@ -185,7 +187,7 @@ function part(geo: THREE.BufferGeometry, color: string, ink = true): THREE.Mesh 
   m.userData.color = color;
   m.userData.ink = ink;
   // Balls, capsules and cones can be an animal's soft body; boxes, wheels and rings never are.
-  m.userData.round = geo === sphereHi || geo === sphereLo || geo === sphereEye || geo === coneGeo || geo instanceof THREE.CapsuleGeometry;
+  m.userData.round = geo === sphereHi || geo === sphereLo || geo === sphereEye || geo === sphereFine || geo === coneGeo || geo instanceof THREE.CapsuleGeometry;
   return m;
 }
 
@@ -255,6 +257,39 @@ function limb(color: string, r: number, a: V3, b: V3, ink = true): THREE.Mesh {
   return m;
 }
 
+/**
+ * A lock of long fur from `a` to `b`: thick at its root, narrowing to a round
+ * tip, its color lightening from `color` to `tip` along it as if by the sun.
+ */
+function lock(color: string, tip: string, r: number, rTip: number, a: V3, b: V3): THREE.Mesh {
+  const dir = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+  const len = dir.length();
+  const key = `lock|${r.toFixed(3)}|${rTip.toFixed(3)}|${len.toFixed(3)}`;
+  let g = capCache.get(key);
+  if (!g) {
+    // Its outline from the bottom up: round the root, straight to the tip, round that.
+    const lean = Math.asin((r - rTip) / len);
+    const line: THREE.Vector2[] = [];
+    for (let i = 0; i <= 3; i++) {
+      const t = -Math.PI / 2 + ((lean + Math.PI / 2) * i) / 3;
+      line.push(new THREE.Vector2(Math.max(0, Math.cos(t)) * r, Math.sin(t) * r - len / 2));
+    }
+    for (let i = 0; i <= 2; i++) {
+      const t = lean + ((Math.PI / 2 - lean) * i) / 2;
+      line.push(new THREE.Vector2(Math.max(0, Math.cos(t)) * rTip, Math.sin(t) * rTip + len / 2));
+    }
+    g = new THREE.LatheGeometry(line, 8);
+    g.userData.lock = { r, rTip, len };
+    capCache.set(key, g);
+  }
+  const m = part(g, color);
+  m.userData.round = true;
+  m.userData.tip = tip;
+  m.position.set((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2);
+  m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+  return m;
+}
+
 /** A cone with its tip along +y, then turned by (rx, ry, rz). */
 function cone(color: string, r: number, h: number, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, ink = true): THREE.Mesh {
   const m = part(coneGeo, color, ink);
@@ -281,26 +316,32 @@ function ring(color: string, r: number, x: number, y: number, z: number, rx = Ma
 }
 
 /**
- * Two big friendly eyes looking forward from the face at depth `z`: smooth
- * glassy balls, their pupils, lids and catchlights drawn on (see face.ts).
+ * Two big friendly eyes looking forward from the face at depth `z`, or `out`
+ * to its sides (radians): smooth glassy balls, their pupils, lids and
+ * catchlights drawn on (see face.ts).
  */
-function eyes(g: THREE.Group, sep: number, y: number, z: number, r = 0.13, iris = PUPIL): void {
-  setFace(g, { eyes: [sep, y, z, r] });
+function eyes(g: THREE.Group, sep: number, y: number, z: number, r = 0.13, iris = PUPIL, out = 0): void {
+  setFace(g, { eyes: [sep, y, z, r], out });
   for (const s of [-1, 1]) {
     const eye = part(sphereEye, WHITE);
     eye.scale.set(r * 2 * EYE_SHAPE[0], r * 2 * EYE_SHAPE[1], r * 2 * EYE_SHAPE[2]);
     eye.position.set(s * sep, y, z);
+    eye.rotation.y = s * out;
+    eye.userData.eye = true;
     eye.userData.iris = iris;
     eye.userData.lid = nearestBall(g, s * sep, y + r * 1.1, z - r * 0.3) ?? iris;
-    // Its middle and size.
-    eye.userData.eye = [s * sep, y, z, r];
     // Far off, a few plain balls do.
-    eye.userData.far = [
-      ball(WHITE, r * 2, r * 2.3, r * 1.4, s * sep, y, z),
-      ball(iris, r * 1.25, r * 1.5, r * 0.8, s * sep, y - r * 0.1, z + r * 0.42),
-      ...(iris !== PUPIL ? [ball(PUPIL, r * 0.7, r * 1.1, r * 0.5, s * sep, y - r * 0.1, z + r * 0.6)] : []),
-      ball(WHITE, r * 0.5, r * 0.5, r * 0.3, s * sep + r * 0.28, y + r * 0.35, z + r * 0.72),
+    const far = [
+      ball(WHITE, r * 2, r * 2.3, r * 1.4),
+      ball(iris, r * 1.25, r * 1.5, r * 0.8, 0, -r * 0.1, r * 0.42),
+      ...(iris !== PUPIL ? [ball(PUPIL, r * 0.7, r * 1.1, r * 0.5, 0, -r * 0.1, r * 0.6)] : []),
+      ball(WHITE, r * 0.5, r * 0.5, r * 0.3, r * 0.28, r * 0.35, r * 0.72),
     ];
+    for (const m of far) {
+      m.position.applyQuaternion(eye.quaternion).add(eye.position);
+      m.quaternion.copy(eye.quaternion);
+    }
+    eye.userData.far = far;
     // The cheek swells up under it, so it sits in the head and not on it.
     const under = nearestBall(g, s * sep, y - r * 1.1, z - r * 0.3);
     if (under) g.add(ball(under, r * 2.1, r * 1.1, r * 1.6, s * sep, y - r * 1.12, z - r * 0.46));
@@ -476,7 +517,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
         add(ball("#ffe3a3", 0.26, 0.18, 0.3, s * 0.52, 0.9, 0.42));
       }
       add(limb("#f2b33d", 0.06, [0, 1.15, -0.55], [0, 1.55, -1.0]));
-      add(ball("#b4622d", 0.26, 0.26, 0.26, 0, 1.6, -1.05));
+      add(lock("#a8562a", "#dd8f45", 0.14, 0.055, [0, 1.56, -1.0], [0, 1.79, -1.17]));
       // The head sits up clear of the shoulders, so the chest, shoulders and scarf read under it.
       head.position.set(0, 2.14, 0.05);
       // The mane: a full back, then a ring of fat, overlapping clumps in two shades, the lower ones curling forward
@@ -705,7 +746,16 @@ function makeAnimal(id: string, team: string): AnimalRig {
       }
       // The Mammoth itself, sitting in the seat.
       add(ball("#8a5a3b", 1.3, 1.2, 1.4, 0, 1.62, -0.4));
-      for (let k = 0; k < 4; k++) add(ball("#9d6b48", 0.5, 0.36, 0.5, Math.sin(k * 2.1) * 0.3, 2.14, -0.75 + k * 0.26));
+      // A shaggy saddle of wool: a lumpy ridge along its back, and a ragged fringe hanging round the rim.
+      add(ball("#9d6b48", 1.3, 0.72, 1.36, 0, 1.92, -0.42));
+      for (let k = 0; k < 4; k++) add(ball("#9d6b48", 0.5, 0.36, 0.5, Math.sin(k * 2.1) * 0.26, 2.14, -0.75 + k * 0.26));
+      for (let k = 0; k <= 8; k++) {
+        // From one flank round the back to the other, no two as long.
+        const a = Math.PI * (1 + k / 8);
+        const v = (k * 0.618034) % 1;
+        const [c, d] = [Math.cos(a), Math.sin(a)];
+        add(lock("#9d6b48", "#c08c60", 0.17, 0.05, [c * 0.54, 1.86, -0.42 + d * 0.56], [c * (0.72 + v * 0.05), 1.6 - v * 0.14, -0.42 + d * (0.76 + v * 0.05)]));
+      }
       for (const s of [-1, 1]) {
         add(limb("#7a4d33", 0.17, [s * 0.5, 1.6, -0.15], [s * 0.36, 1.36, 0.12]));
         add(ball("#f4e6cf", 0.16, 0.08, 0.1, s * 0.36, 1.32, 0.24, false));
@@ -793,11 +843,20 @@ function makeAnimal(id: string, team: string): AnimalRig {
       add(ball("#8d8fa3", 0.85, 0.8, 0.75, 0, 1.25, -0.35));
       add(ball("#f4f1e8", 0.5, 0.5, 0.3, 0, 1.25, -0.05));
       for (const s of [-1, 1]) add(limb("#8d8fa3", 0.11, [s * 0.35, 1.38, -0.3], [s * 0.18, 1.3, 0.15]));
+      // A pale bib of fur under the scarf.
+      for (const k of [-1, 0, 1]) add(lock("#f4f1e8", "#fffaf0", 0.13, 0.055, [k * 0.13, 1.4, -0.06], [k * 0.2, 1.17 - (k ? 0 : 0.05), 0.12]));
       head.position.set(0, 1.85, -0.25);
       head.add(ball("#8d8fa3", 0.76, 0.7, 0.7));
       head.add(ball("#f4f1e8", 0.42, 0.3, 0.46, 0, -0.13, 0.38));
       head.add(ball("#2b2340", 0.14, 0.1, 0.1, 0, -0.05, 0.62, false));
-      for (const s of [-1, 1]) head.add(cone("#6e7086", 0.14, 0.34, s * 0.22, 0.4, -0.02, 0, 0, -s * 0.25));
+      // Soft pointed ears, dark at the tips, and a husky's ruff: thick tufts sweeping back off the cheeks.
+      for (const s of [-1, 1]) {
+        head.add(lock("#7b7d92", "#4f5166", 0.17, 0.036, [s * 0.2, 0.17, -0.02], [s * 0.33, 0.56, -0.05]));
+        head.add(lock("#e6cfd3", "#e6cfd3", 0.1, 0.03, [s * 0.215, 0.24, 0.065], [s * 0.3, 0.46, 0.012]));
+        head.add(lock("#8d8fa3", "#c4c6d4", 0.16, 0.065, [s * 0.24, -0.02, 0.0], [s * 0.5, -0.08, -0.12]));
+        head.add(lock("#8d8fa3", "#dcdde6", 0.17, 0.07, [s * 0.22, -0.14, 0.05], [s * 0.49, -0.29, -0.04]));
+        head.add(lock("#f4f1e8", "#fffaf0", 0.13, 0.06, [s * 0.14, -0.22, 0.14], [s * 0.32, -0.42, 0.08]));
+      }
       eyes(head, 0.16, 0.08, 0.33, 0.11);
       blush(head, 0.3, -0.02, 0.27);
       scarf(body, team, 1.58, -0.33, 0.78, 0.7);
@@ -860,13 +919,14 @@ function makeAnimal(id: string, team: string): AnimalRig {
       add(glass);
       add(ball("#3fa86a", 0.12, 0.4, 0.12, -0.35, 1.0, -0.3, false));
       add(ball("#3fa86a", 0.12, 0.3, 0.12, -0.25, 0.95, -0.38, false));
-      // Side-on fish swimming forward: long body, big eye on each side, a tall
+      // Side-on fish swimming forward: a plump body, a big glassy eye on each side, a round little mouth, a tall
       // back fin and a wide flowing tail that fans out behind.
       head.position.set(0, 1.08, 0.1);
       const fish0 = head.children.length;
-      head.add(ball("#ff8a2a", 0.56, 0.6, 0.98, 0, 0, -0.08));
-      head.add(ball("#ffb366", 0.4, 0.3, 0.6, 0, -0.17, 0.08, false));
-      head.add(ball("#ff6b9a", 0.12, 0.1, 0.1, 0, -0.06, 0.43, false));
+      head.add(ball("#ff8a2a", 0.6, 0.62, 0.94, 0, 0, -0.08));
+      head.add(ball("#ffb366", 0.46, 0.34, 0.66, 0, -0.16, 0.06));
+      head.add(ball("#ff6a3d", 0.18, 0.13, 0.1, 0, -0.07, 0.36, false));
+      head.add(ball("#7a2430", 0.09, 0.06, 0.07, 0, -0.07, 0.382, false));
       const fan = (c: string, sx: number, sy: number, sz: number, y: number, z: number, rx: number, ink = false) => {
         const m = ball(c, sx, sy, sz, 0, y, z, ink);
         m.rotation.x = rx;
@@ -876,24 +936,27 @@ function makeAnimal(id: string, team: string): AnimalRig {
       fan("#ff5f3a", 0.05, 0.5, 0.42, 0.2, -0.5, 0.6); // tail, upper lobe
       fan("#ff5f3a", 0.05, 0.48, 0.4, -0.2, -0.5, -0.6); // tail, lower lobe
       fan("#ff8a5a", 0.04, 0.3, 0.3, 0.0, -0.46, 0); // tail root
+      eyes(head, 0.2, 0.08, 0.21, 0.13, PUPIL, 1.05);
+      blush(head, 0.26, -0.09, 0.2);
       for (const s of [-1, 1]) {
-        // An eye on each side of the head, looking out and a little forward.
-        head.add(ball(WHITE, 0.14, 0.27, 0.27, s * 0.22, 0.1, 0.25));
-        head.add(ball(PUPIL, 0.1, 0.19, 0.19, s * 0.28, 0.09, 0.27, false));
-        head.add(ball(WHITE, 0.05, 0.08, 0.08, s * 0.32, 0.15, 0.31, false));
-        head.add(ball(BLUSH, 0.06, 0.12, 0.14, s * 0.27, -0.1, 0.18, false));
         const fin = new THREE.Group();
         fin.position.set(s * 0.26, -0.1, 0.0);
-        fin.add(ball("#ff5f3a", 0.05, 0.26, 0.32, s * 0.03, -0.08, -0.04, false));
+        const paddle = part(sphereFine, "#ff5f3a", false);
+        paddle.scale.set(0.05, 0.26, 0.32);
+        paddle.position.set(s * 0.03, -0.08, -0.04);
+        fin.add(paddle);
         head.add(fin);
         wings.push(fin);
       }
       // Turn the whole fish a little, so the camera sees it more from the side.
-      const turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -0.8);
-      for (const o of head.children.slice(fish0)) {
-        o.position.applyQuaternion(turn);
-        o.quaternion.premultiply(turn);
+      const turn = -0.8;
+      const turned = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), turn);
+      const fish = head.children.slice(fish0);
+      for (const o of [...fish, ...fish.flatMap((c) => (c.userData.far as THREE.Mesh[] | undefined) ?? []), ...(head.userData.far as THREE.Mesh[])]) {
+        o.position.applyQuaternion(turned);
+        o.quaternion.premultiply(turned);
       }
+      setFace(head, { turn });
       add(ball(team, 0.32, 0.32, 0.32, 0, 1.9, -0.45));
       add(limb(METAL, 0.03, [0, 1.6, -0.45], [0, 1.9, -0.45], false));
       flagMount.position.set(0, 1.55, -0.75);
@@ -910,6 +973,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
       for (const s of [-1, 1]) add(limb("#2b2a3a", 0.13, [s * 0.18, 1.0, -0.1], [s * 0.14, 0.4, 0.0]));
       add(ball("#2b2a3a", 0.75, 0.82, 0.95, 0, 1.3, 0));
       add(ball("#4a4860", 0.46, 0.55, 0.3, 0, 1.3, 0.38));
+      for (const k of [-1, 0, 1]) add(lock("#4a4860", "#6a6884", 0.11, 0.05, [k * 0.11, 1.55, 0.36], [k * 0.17, 1.36 - (k ? 0 : 0.05), 0.53]));
       for (const s of [-1, 1]) add(limb("#2b2a3a", 0.11, [s * 0.32, 1.5, 0.2], [s * 0.36, 1.45, 0.6]));
       add(limb("#2b2a3a", 0.07, [0, 1.15, -0.45], [0, 1.25, -0.95]));
       add(limb("#2b2a3a", 0.07, [0, 1.25, -0.95], [0, 1.6, -1.15]));
@@ -920,7 +984,13 @@ function makeAnimal(id: string, team: string): AnimalRig {
       head.add(ball("#2b2a3a", 0.76, 0.68, 0.72));
       head.add(ball("#4a4860", 0.38, 0.26, 0.3, 0, -0.14, 0.3));
       head.add(ball("#ff8fb1", 0.12, 0.08, 0.08, 0, -0.06, 0.44, false));
-      for (const s of [-1, 1]) head.add(cone("#2b2a3a", 0.13, 0.28, s * 0.25, 0.36, -0.02, 0, 0, -s * 0.3));
+      // Sleek: neat ears, and two short tufts swept back off each cheek.
+      for (const s of [-1, 1]) {
+        head.add(lock("#2b2a3a", "#3d3b50", 0.15, 0.036, [s * 0.22, 0.2, -0.02], [s * 0.35, 0.55, -0.05]));
+        head.add(lock("#7a5f78", "#7a5f78", 0.09, 0.03, [s * 0.235, 0.26, 0.055], [s * 0.32, 0.46, 0.01]));
+        head.add(lock("#2b2a3a", "#4a4860", 0.12, 0.05, [s * 0.26, -0.05, 0.0], [s * 0.46, -0.12, -0.14]));
+        head.add(lock("#2b2a3a", "#4a4860", 0.11, 0.05, [s * 0.23, -0.17, 0.04], [s * 0.4, -0.3, -0.08]));
+      }
       eyes(head, 0.17, 0.08, 0.31, 0.12, "#c9f25c");
       blush(head, 0.28, -0.1, 0.3);
       // Sly brows, low at the middle.
@@ -1772,7 +1842,8 @@ function makeAnimal(id: string, team: string): AnimalRig {
   wheels.forEach((w, i) => (w.name = `wheel${i}`));
   rotors.forEach((r, i) => (r.name = `rotor${i}`));
   props.forEach((r, i) => (r.name = `prop${i}`));
-  if (FURRY.has(id)) tuft(head, team);
+  // (Not up through a hard helmet.)
+  if (FURRY.has(id) && !HARD_HATS.has(id)) tuft(head, team);
   // How soft each part is and the shade the parts cast on each other, worked out over the whole animal at rest
   // before its groups are baked down (see plush.ts).
   plush = plushFor(id, team, root, body, head, wings);
@@ -2005,23 +2076,24 @@ const STRANDS = 12;
  * game's own camera as well as close up, with next to no shimmer.
  *
  * A strand is laid out by how far along the comb it is, so the comb has to
- * run one way over the whole animal: down and back, on a mane too (one that
- * fans out from the middle would draw rings round it).
+ * run one way over each part: down and back, or along a tuft (one that fans
+ * out from the middle of a mane would draw rings round it).
  */
 function paintPile(shader: { vertexShader: string; fragmentShader: string; uniforms: Record<string, THREE.IUniform> }): void {
   shader.uniforms.uPile = { value: pileTexture() };
   shader.uniforms.uStrandGrow = STRAND_WIDTH.uStrandGrow;
   shader.vertexShader = shader.vertexShader
-    .replace("#include <common>", "#include <common>\n#ifndef CROWD\nuniform float uStrandGrow;\nattribute float aCoat;\nvarying vec4 vCoat;\nvarying float vStrand;\n#endif")
+    .replace("#include <common>", "#include <common>\n#ifndef CROWD\nuniform float uStrandGrow;\nattribute vec4 aCoat;\nvarying vec4 vCoat;\nvarying vec4 vStrand;\n#endif")
     .replace(
       "#include <project_vertex>",
       `#include <project_vertex>
       #ifndef CROWD
       // Where on the coat this is, and how strongly its pile shows: less seen edge-on, where the strands would crowd
-      // into each other.
-      vCoat = vec4(position, aCoat * smoothstep(0.1, 0.45, abs(dot(normalize(transformedNormal), normalize(mvPosition.xyz)))));
-      // Which size of strand is wide enough to see from here, in halvings of the biggest.
-      vStrand = max(0.0, -log2(${STRANDS.toFixed(1)} * max(1e-5, -mvPosition.z * uStrandGrow)));
+      // into each other, and not at all on something with no coat.
+      float coat = dot(aCoat.xyz, aCoat.xyz) > 0.25 ? aCoat.w : 0.0;
+      vCoat = vec4(position, coat * smoothstep(0.1, 0.45, abs(dot(normalize(transformedNormal), normalize(mvPosition.xyz)))));
+      // The comb, and which size of strand is wide enough to see from here, in halvings of the biggest.
+      vStrand = vec4(aCoat.xyz, max(0.0, -log2(${STRANDS.toFixed(1)} * max(1e-5, -mvPosition.z * uStrandGrow))));
       #endif`,
     );
   shader.fragmentShader = shader.fragmentShader
@@ -2032,7 +2104,7 @@ function paintPile(shader: { vertexShader: string; fragmentShader: string; unifo
       uniform sampler3D uPile;
       uniform mat3 normalMatrix;
       varying vec4 vCoat;
-      varying float vStrand;
+      varying vec4 vStrand;
       // How the strand here leans, in the coat's own space.
       vec3 pileLean = vec3(0.0);
       #endif`,
@@ -2042,9 +2114,9 @@ function paintPile(shader: { vertexShader: string; fragmentShader: string; unifo
       `#include <color_fragment>
       #ifndef CROWD
       if (vCoat.w > 0.01) {
-        const vec3 comb = vec3(${COMB.toArray().map((v) => v.toFixed(3)).join(", ")});
-        float size = floor(vStrand);
-        float f = smoothstep(0.0, 1.0, vStrand - size);
+        vec3 comb = normalize(vStrand.xyz);
+        float size = floor(vStrand.w);
+        float f = smoothstep(0.0, 1.0, vStrand.w - size);
         // Laid out several times as long along the comb as across it.
         vec3 laid = (vCoat.xyz - comb * dot(vCoat.xyz, comb) * 0.78) * exp2(size) * ${(STRANDS / PILE_CELLS).toFixed(3)};
         vec4 fine = textureLod(uPile, laid * 2.0, 0.0);
@@ -2130,14 +2202,16 @@ function bake(group: THREE.Group, keep: Set<THREE.Object3D>, furFor: string | nu
     // A head keeps its clumps and features distinct (a tight fillet); a body melts its limbs in (a wide one).
     const geo = skinOf(joined, toBody, face ? SCULPT_BLEND_HEAD : SCULPT_BLEND);
     const furLen = geo.attributes.aFurLen;
+    const flow = geo.attributes.aFlow as THREE.BufferAttribute;
     geo.deleteAttribute("aFurLen");
+    geo.deleteAttribute("aFlow");
     plain.push(geo);
     const soft = geo.attributes.aSoft as THREE.BufferAttribute;
     let furry = 0;
     for (let i = 0; i < soft.count; i++) furry += soft.getX(i) >= 0.95 ? 1 : 0;
-    const hair = furFor !== null && furry > soft.count / 2 ? withFurLength(geo, furLen as THREE.BufferAttribute) : null;
+    const hair = furFor !== null && furry > soft.count / 2 ? withFurLength(geo, furLen as THREE.BufferAttribute, flow) : null;
     if (hair) pelt.push(faced(hair, spot));
-    const near = faced(coated(inked(geo.clone(), 0), hair), spot);
+    const near = faced(coated(inked(geo.clone(), 0), hair, flow), spot);
     if (face) faceMorphs(near);
     parts.push(near);
     const line = faced(coated(inked(shell(geo, null), 1), null), null);
@@ -2159,7 +2233,7 @@ function bake(group: THREE.Group, keep: Set<THREE.Object3D>, furFor: string | nu
   for (const mesh of own) {
     const soft = plush?.soft.get(mesh) ?? 0;
     const col = mesh.userData.color as string;
-    const eye = mesh.userData.eye as [number, number, number, number] | undefined;
+    const eye = mesh.userData.eye as true | undefined;
     // What stays its own part on a face (a nose, a hat, a bobble) is rounder near than far.
     const rounder = face && !eye && (mesh.geometry === sphereLo || mesh.geometry === sphereHi);
     const geo = dress(mesh, rounder ? sphereFine : mesh.geometry, eye ? (mesh.userData.iris as string) : col, soft);
@@ -2168,7 +2242,7 @@ function bake(group: THREE.Group, keep: Set<THREE.Object3D>, furFor: string | nu
     // Fur on the animal's own soft coat: not its eyes, team-colored hat or scarf, or its ride.
     const hair = furFor !== null && soft >= 0.95 ? withFurLength(geo, new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count).fill(FUR_LONG[col] ?? 1), 1)) : null;
     if (hair) pelt.push(faced(hair, spot));
-    const near = faced(coated(inked(geo.clone(), 0), hair), soft === KNIT ? null : spot, eye && { side: Math.sign(eye[0]), lid: new THREE.Color(mesh.userData.lid as string) });
+    const near = faced(coated(inked(geo.clone(), 0), hair), soft === KNIT ? null : spot, eye && { ball: sphereEye.attributes.position as THREE.BufferAttribute, lid: new THREE.Color(mesh.userData.lid as string) });
     if (face) faceMorphs(near);
     parts.push(near);
     if (mesh.userData.ink) {
@@ -2198,31 +2272,39 @@ function bake(group: THREE.Group, keep: Set<THREE.Object3D>, furFor: string | nu
 }
 
 /**
- * Mark a part with how strongly Normal's painted pile shows on it (aCoat, see paintPile). `hair` is its fur (see
- * withFurLength), or null for a part that grows none.
+ * Mark a part with its coat for Normal's painted pile (aCoat, see paintPile), in four bytes a corner: which way the
+ * strands lie (down and back, or along the lock it's on: `flow`, from the sculpt) and how strongly they show. `hair` is
+ * its fur (see withFurLength), or null for a part that grows none.
  */
-function coated(geo: THREE.BufferGeometry, hair: THREE.BufferGeometry | null): THREE.BufferGeometry {
-  const out = new Float32Array(geo.attributes.position.count);
+function coated(geo: THREE.BufferGeometry, hair: THREE.BufferGeometry | null, flow?: THREE.BufferAttribute): THREE.BufferGeometry {
+  const n = geo.attributes.position.count;
+  const out = new Int8Array(n * 4);
   if (hair) {
     const { aFurLen, normal } = hair.attributes;
-    for (let i = 0; i < out.length; i++) {
+    const c = new THREE.Vector3();
+    const up = new THREE.Vector3();
+    for (let i = 0; i < n; i++) {
+      alongLock(c.copy(COMB), flow, i);
       // A muzzle's or a paw's short nap is quieter than a coat, and so are strands seen end-on, combed into the skin
       // (a brow): only their ends show there, as grain.
       const nap = 0.4 + 0.6 * THREE.MathUtils.clamp((aFurLen.getX(i) - 0.55) / 0.45, 0, 1);
-      const into = Math.abs(normal.getX(i) * COMB.x + normal.getY(i) * COMB.y + normal.getZ(i) * COMB.z);
-      out[i] = nap * (1 - 0.9 * THREE.MathUtils.smoothstep(into, 0.6, 0.9));
+      const into = Math.abs(up.fromBufferAttribute(normal as THREE.BufferAttribute, i).dot(c));
+      out[i * 4] = Math.round(c.x * 127);
+      out[i * 4 + 1] = Math.round(c.y * 127);
+      out[i * 4 + 2] = Math.round(c.z * 127);
+      out[i * 4 + 3] = Math.round(nap * (1 - 0.9 * THREE.MathUtils.smoothstep(into, 0.6, 0.9)) * 127);
     }
   }
-  geo.setAttribute("aCoat", new THREE.BufferAttribute(out, 1));
+  geo.setAttribute("aCoat", new THREE.BufferAttribute(out, 4, true));
   return geo;
 }
 
 /** A copy of a part for its fur coat, with how long its fur grows at each vertex. */
-function withFurLength(geo: THREE.BufferGeometry, len: THREE.BufferAttribute): THREE.BufferGeometry {
+function withFurLength(geo: THREE.BufferGeometry, len: THREE.BufferAttribute, flow?: THREE.BufferAttribute): THREE.BufferGeometry {
   const coat = new THREE.BufferGeometry();
   for (const name of ["position", "normal", "color", "aOcc"]) coat.setAttribute(name, geo.attributes[name]);
   coat.setAttribute("aFurLen", len);
-  coat.setAttribute("aComb", combOf(geo, len));
+  coat.setAttribute("aComb", combOf(geo, len, flow));
   coat.setIndex(geo.index);
   return coat;
 }
@@ -2233,11 +2315,11 @@ const COMB = new THREE.Vector3(0, -0.8, -0.6).normalize();
 const SWEEP = new THREE.Vector3(0, -0.25, -0.45);
 
 /**
- * Which way the fur is combed at each vertex: down and back, but long locks
- * (a mane) comb out from the middle of the part group they grow on (its
- * head) along each lobe, swept back, so the mane radiates like a lion's.
+ * Which way the fur is combed at each vertex: down and back, or along the
+ * lock it's on (`flow`, from the sculpt). Other long fur combs out from the
+ * middle of the part group it grows on (its head), swept back.
  */
-function combOf(geo: THREE.BufferGeometry, len: THREE.BufferAttribute): THREE.BufferAttribute {
+function combOf(geo: THREE.BufferGeometry, len: THREE.BufferAttribute, flow?: THREE.BufferAttribute): THREE.BufferAttribute {
   const pos = geo.attributes.position as THREE.BufferAttribute;
   const nor = geo.attributes.normal as THREE.BufferAttribute;
   const out = new Float32Array(pos.count * 3);
@@ -2254,9 +2336,16 @@ function combOf(geo: THREE.BufferGeometry, len: THREE.BufferAttribute): THREE.Bu
       p.addScaledVector(n, -p.dot(n)).normalize().add(SWEEP);
       if (p.lengthSq() > 1e-6) c.lerp(p.normalize(), long).normalize();
     }
-    c.toArray(out, i * 3);
+    alongLock(c, flow, i).toArray(out, i * 3);
   }
   return new THREE.BufferAttribute(out, 3);
+}
+
+const _flow = new THREE.Vector3();
+/** Turn the comb `c` along the lock corner `i` is on, as far as it's on one (`flow`: see Sculpted). */
+function alongLock(c: THREE.Vector3, flow: THREE.BufferAttribute | undefined, i: number): THREE.Vector3 {
+  const on = flow ? _flow.fromBufferAttribute(flow, i).length() : 0;
+  return on > 0.05 ? c.lerp(_flow.divideScalar(on), Math.min(1, on)).normalize() : c;
 }
 
 /** Colors that never grow fur: eye whites, pupils, blush, outline ink. */
@@ -2366,13 +2455,15 @@ furMat.onBeforeCompile = (shader) => {
         // Softer and thinner toward the tips, so the fringe fades out instead of ending in dots.
         float edge = min(fwidth(up) * 0.5, 0.12) + 0.05 + 0.1 * vLayer;
         float cov = vLayer < 0.25 ? 1.0 : smoothstep(vLayer - edge, vLayer + edge, up) * (1.0 - 0.6 * smoothstep(0.4, 1.0, vLayer));
+        // Turning edge-on, where the shells would show as separate dashes, they melt into a soft fringe.
+        cov *= vLayer < 0.25 ? 1.0 : mix(0.3, 1.0, smoothstep(0.05, 0.45, abs(dot(normalize(vNormal), normalize(vViewPosition)))));
         if (cov < 0.04) discard;
         diffuseColor.a = cov;
         // Dark down at the roots and in the partings, light on the tips.
         float lit = mix(mix(shape, up, 0.35), vLayer, 0.3);
         lit = mix(lit, 0.6, far);
-        diffuseColor.rgb *= mix(1.0, (0.74 + 0.42 * smoothstep(0.1, 0.85, lit)) * (0.95 + 0.1 * own), mix(1.0, 0.4, nap));
-        pileLean = vec2(dot(off, side) * 0.6, (0.5 - tip) * 0.35) * mix(1.0, 0.35, nap) * (1.0 - far);
+        diffuseColor.rgb *= mix(1.0, (0.82 + 0.3 * smoothstep(0.1, 0.85, lit)) * (0.96 + 0.08 * own), mix(1.0, 0.5, nap));
+        pileLean = vec2(dot(off, side) * 0.42, (0.5 - tip) * 0.25) * mix(1.0, 0.45, nap) * (1.0 - far);
         // The fur round the eyes and on the cheeks, like the skin under it.
         if (vFace.w > 0.5) diffuseColor.rgb = faceSkin(diffuseColor.rgb);
       }`,
@@ -2415,9 +2506,9 @@ function furCoat(pelt: THREE.BufferGeometry[]): THREE.Mesh | null {
 }
 
 /**
- * A little tuft of three spikes on top of a furry head, in the color of the
- * head's topmost part: the cowlick a soft toy has. Plain geometry, baked
- * with the head, so it costs nothing to draw.
+ * A little tuft on top of a furry head, in the color of the head's topmost
+ * part: the cowlick a soft toy has. Sculpted into the head, so it costs
+ * nothing to draw.
  */
 function tuft(head: THREE.Group, team: string): void {
   // It grows from the crown: the highest furry part on the head's middle
@@ -2440,9 +2531,12 @@ function tuft(head: THREE.Group, team: string): void {
   }
   if (!best) return;
   const mid = best.getCenter(new THREE.Vector3());
-  for (const [dx, h, lean] of [[-0.07, 0.2, -0.45], [0, 0.26, 0], [0.07, 0.2, 0.45]] as const) {
-    head.add(cone(color, 0.05, h, mid.x + dx, best.max.y + h * 0.3, mid.z, 0, 0, -lean));
-  }
+  const tip = "#" + new THREE.Color(color).lerp(new THREE.Color("#ffffff"), 0.18).getHexString();
+  // One soft swirl leaning back, with a little one tucked in at each side; smaller on a smaller head.
+  const top = best.max.y;
+  const k = THREE.MathUtils.clamp((best.max.x - best.min.x) / 1.36, 0.6, 1);
+  head.add(lock(color, tip, 0.12 * k, 0.05, [mid.x, top - 0.07, mid.z + 0.02], [mid.x + 0.03, top + 0.32 * k - 0.13, mid.z - 0.1]));
+  for (const s of [-1, 1]) head.add(lock(color, tip, 0.1 * k, 0.045, [mid.x + s * 0.05 * k, top - 0.07, mid.z], [mid.x + s * 0.17 * k, top + 0.21 * k - 0.13, mid.z - 0.08]));
 }
 
 function paint(geo: THREE.BufferGeometry, c: THREE.Color): THREE.BufferGeometry {
@@ -2470,7 +2564,8 @@ function sculptable(mesh: THREE.Mesh): boolean {
     return r[2] >= SCULPT_MIN_RADIUS && r[0] >= SCULPT_MIN_RADIUS * 0.6;
   }
   if (mesh.geometry instanceof THREE.CapsuleGeometry) return mesh.geometry.parameters.radius >= SCULPT_MIN_RADIUS;
-  return false;
+  // A lock's tip can be finer than a cell: it only rounds off a little.
+  return mesh.geometry.userData.lock !== undefined;
 }
 
 /**
@@ -2481,7 +2576,7 @@ function sculptable(mesh: THREE.Mesh): boolean {
 function skinOf(joined: THREE.Mesh[], toBody: THREE.Matrix4, blend: number): THREE.BufferGeometry {
   // The same kind for the other team has the same skin (team colors are never part of it): sculpt it once.
   const key = `${blend}|${[...toBody.elements].map((e) => e.toFixed(4)).join(",")}|${joined
-    .map((m) => `${m.userData.color}:${plush?.soft.get(m)}:${[...m.matrix.elements].map((e) => e.toFixed(4)).join(",")}:${m.geometry.uuid}`)
+    .map((m) => `${m.userData.color}:${m.userData.tip}:${plush?.soft.get(m)}:${[...m.matrix.elements].map((e) => e.toFixed(4)).join(",")}:${m.geometry.uuid}`)
     .join(";")}`;
   const kept = skins.get(key);
   if (kept) return kept.clone();
@@ -2496,12 +2591,14 @@ const skins = new Map<string, THREE.BufferGeometry>();
 function sculptSkin(joined: THREE.Mesh[], toBody: THREE.Matrix4, blend: number): THREE.BufferGeometry {
   const one = new THREE.Vector3(1, 1, 1);
   const spec: SculptPart[] = joined.map((m) => {
-    const capsule = m.geometry instanceof THREE.CapsuleGeometry;
-    const prm = capsule ? (m.geometry as THREE.CapsuleGeometry).parameters : null;
+    const long = m.geometry.userData.lock as { r: number; rTip: number; len: number } | undefined;
+    const capsule = m.geometry instanceof THREE.CapsuleGeometry || long !== undefined;
+    const prm = long ? { radius: long.r, height: long.len } : capsule ? (m.geometry as THREE.CapsuleGeometry).parameters : null;
     return {
       matrix: new THREE.Matrix4().compose(m.position, m.quaternion, one),
       radii: prm ? new THREE.Vector3(prm.radius, prm.height, prm.radius) : m.scale.clone().multiplyScalar(0.5),
       capsule,
+      tip: long && { radius: long.rTip, color: new THREE.Color(m.userData.tip as string) },
       color: new THREE.Color(m.userData.color as string),
       soft: plush?.soft.get(m) ?? 0,
       fur: FUR_LONG[m.userData.color as string] ?? 1,
@@ -2521,6 +2618,8 @@ function sculptSkin(joined: THREE.Mesh[], toBody: THREE.Matrix4, blend: number):
   geo.setAttribute("aSoft", new THREE.BufferAttribute(out.soft, 1));
   // How long the fur grows here: only the coat (see coatOf) wears it; bake() takes it off the skin itself.
   geo.setAttribute("aFurLen", new THREE.BufferAttribute(out.fur, 1));
+  // And which way: along the lock it's on, where it's on one.
+  geo.setAttribute("aFlow", new THREE.BufferAttribute(out.flow, 3));
   geo.setAttribute("aOcc", new THREE.BufferAttribute(others, 1));
   geo.setAttribute("color", new THREE.BufferAttribute(out.color, 3));
   return geo;
