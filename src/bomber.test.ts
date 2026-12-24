@@ -3,12 +3,12 @@ import { ANIMALS, flies } from "./animals";
 import { type CheckpointMeta, PeerDeltaState, decodeBinarySnap, decodeCheckpoint, encodeBinarySnap, encodeCheckpoint } from "./codec";
 import { eventOk } from "./net/room";
 import { applyMe, applySnap, encodeSnap } from "./net/snap";
-import { type Match, NO_INPUT, type Player, STEP, type SimEvent, createMatch, nukeReady, predict, setAnimal, snipeMount, snipeSights, step, tune } from "./sim";
+import { type Match, NO_INPUT, type Player, STEP, type SimEvent, createMatch, isShell, nukeReady, predict, setAnimal, snipeMount, snipeSights, step, tune } from "./sim";
 import { WORLD_HALF_X, WORLD_HALF_Z } from "./terrain";
 
-/** A two-a-side match with the Night Bat in it at (0, z) facing the middle, everyone else parked out of the way. */
-function battle(seed = 5) {
-  const m = createMatch({ seed, humanAnimal: "bat", perTeam: 2, duration: 600, flagsPerTeam: 2 });
+/** A match (two a side unless told) with the Night Bat in it at (0, z) facing the middle, everyone else parked out of the way. */
+function battle(seed = 5, perTeam = 2) {
+  const m = createMatch({ seed, humanAnimal: "bat", perTeam, duration: 600, flagsPerTeam: 2 });
   const me = m.players[0];
   me.x = 0;
   me.z = 0;
@@ -153,34 +153,30 @@ describe("the Night Bat's bomber", () => {
     expect(me.y - m.field.surfaceAt(me.x, me.z)).toBeLessThan(8);
   });
 
-  it("fires its first round a second after the sights come up, then 2, 3 and after a longer wait one big one that bursts 2 meters round", () => {
-    const { m, me, foe } = battle();
-    const other = m.players.find((p) => p.team !== me.team && p !== foe)!;
+  it("fires its first round a second after the sights come up, then 2, 3 and after a longer wait the big one, and every one bursts", () => {
+    const { m, me, foe } = battle(5, 3);
+    const [near, far] = m.players.filter((p) => p.team !== me.team && p !== foe);
     me.gunMode = 1;
     const fired: { n: number; at: number }[] = [];
-    let firstThree = 0;
-    let bigLoss = 0;
-    let sideLoss = 0;
-    let boom: SimEvent | undefined;
+    const lost: { reach?: number; on: number; near: number; far: number }[] = [];
     const start = m.time;
-    for (let i = 0; i < 60 * 5; i++) {
+    for (let i = 0; i < 60 * 5 && lost.length < 4; i++) {
       me.x = 0;
       me.z = 0;
-      // Off to one side, inside the big one's burst but clear of the plain rounds.
+      // One right where it's aimed, and two off to one side: for the first three in and out of their burst, then wider.
+      const big = lost.length === 3;
       stand(m, foe, 24, 0);
-      stand(m, other, 23, 1.6);
-      const [a, b] = [foe.hp, other.hp];
+      stand(m, near, 24, big ? 3.6 : 2.1);
+      stand(m, far, 24, big ? -4.8 : -3.2);
+      for (const p of [foe, near, far]) p.hp = p.maxHp = 9;
       step(m, { ...NO_INPUT, fire: true, ...aimAt(me, foe.x, foe.y + 0.6, foe.z) });
       for (const e of m.events) {
         if (e.kind === "snipe" && e.player === me.id) fired.push({ n: e.n, at: m.time - start });
-        if (e.kind === "boom" && e.player === me.id) boom = e;
+        if (e.kind !== "boom" || e.player !== me.id) continue;
+        expect(eventOk(e, m.players.length)).toBe(true);
+        expect(e.small).toBe(true);
+        lost.push({ reach: e.reach, on: 9 - foe.hp, near: 9 - near.hp, far: 9 - far.hp });
       }
-      if (boom) {
-        bigLoss = a - foe.hp;
-        sideLoss = b - other.hp;
-        break;
-      }
-      firstThree += Math.max(0, a - foe.hp);
     }
     expect(fired.map((f) => f.n)).toEqual([1, 2, 3, 4]);
     expect(tune.snipeAim).toBe(1);
@@ -188,14 +184,19 @@ describe("the Night Bat's bomber", () => {
     expect(fired[1].at - fired[0].at).toBeCloseTo(tune.snipeGap, 1);
     expect(fired[2].at - fired[1].at).toBeCloseTo(tune.snipeGap, 1);
     expect(fired[3].at - fired[2].at).toBeCloseTo(tune.snipeCharge, 1);
-    expect(firstThree).toBeCloseTo(tune.snipeDamage * 3, 5);
-    expect(boom).toMatchObject({ reach: 2, small: true });
-    expect(eventOk(boom, m.players.length)).toBe(true);
-    // Two hearts to whoever it lands on and to anyone within two meters.
-    expect(bigLoss).toBeGreaterThan(0);
-    expect(sideLoss).toBeCloseTo(tune.bigShotDamage, 5);
-    expect(tune.bigShotDamage).toBe(2);
-    expect(tune.bigShotRadius).toBe(2);
+    // A heart each to everyone within two and a half meters, then two to everyone within four; nothing past that.
+    const small = { reach: 2.5, on: 1, near: 1, far: 0 };
+    expect(lost).toEqual([small, small, small, { reach: 4, on: 2, near: 2, far: 0 }]);
+  });
+
+  it("only its own rounds burst: the Tank Turtle's still hits just the one it strikes", () => {
+    const { m, me, foe: turtle } = battle();
+    setAnimal(turtle, Object.values(ANIMALS).find((a) => a.weapon === "sniper")!.id);
+    const round = { id: 1, owner: me.id, team: me.team, x: 0, y: 5, z: 0, vx: 0, vy: 0, vz: 0, skidding: false, life: 1, bomb: false, style: "sniper" as const };
+    expect(isShell(m, round)).toBe(true);
+    expect(isShell(m, { ...round, style: "bigshot" })).toBe(true);
+    expect(isShell(m, { ...round, owner: turtle.id })).toBe(false);
+    expect(isShell(m, { ...round, style: "tracer" })).toBe(false);
   });
 
   it("never locks on: every round goes just where it's pointed, past a rival standing close by", () => {
@@ -205,8 +206,8 @@ describe("the Night Bat's bomber", () => {
     let rounds = 0;
     for (let i = 0; i < 60 * 4; i++) {
       me.x = me.z = 0;
-      // Four meters from where it's aimed.
-      stand(m, foe, spot.x, spot.z + 4);
+      // Six meters from where it's aimed: just clear of the biggest burst.
+      stand(m, foe, spot.x, spot.z + 6);
       const [x, y, z] = snipeMount(me, me.heading, 1);
       const aim = aimAt(me, spot.x, m.field.surfaceAt(spot.x, spot.z), spot.z);
       step(m, { ...NO_INPUT, fire: true, ...aim });
