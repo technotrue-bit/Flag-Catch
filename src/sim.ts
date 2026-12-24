@@ -494,6 +494,41 @@ export const tune = {
   /** Seconds a rival the bash hits (and doesn't knock out) stays dazed. */
   bashStun: 1.1,
   /**
+   * The Mech Frog. Its sword (FIRE) swings every slashCooldown seconds and cuts every rival within slashRange in front
+   * for slashDamage hearts. Two swings one after the other (each within comboTime of the last) set up a third: a spin
+   * in the air that comes down smashTime seconds later as a smash, for smashDamage to every rival within smashRange,
+   * whichever side they're on, knocking them well back; then smashCooldown to the next swing. Its SHIELD BASH (special) charges forward at shieldBashRush m/s (easing off) behind the
+   * shield with the sword pointed out ahead: for shieldBashTime seconds, whoever it runs into within shieldBashReach
+   * of its nose is hit once for shieldBashDamage hearts, which ends the charge. shieldBashCooldown to the next.
+   */
+  slashDamage: 0.5,
+  slashRange: 3.4,
+  slashCooldown: 0.5,
+  comboTime: 1.1,
+  smashDamage: 0.5,
+  smashRange: 3.9,
+  smashTime: 0.43,
+  smashCooldown: 0.95,
+  /** How much faster the Mech Frog (standing) comes about when it's told to go the other way. */
+  pivotBoost: 1.3,
+  shieldBashDamage: 1,
+  shieldBashRush: 14,
+  shieldBashTime: 0.4,
+  shieldBashReach: 2.6,
+  shieldBashCooldown: 3.5,
+  /** What's left of the bash's timer after its charge ends, for its follow-through (no hits). */
+  shieldBashTail: 0.15,
+  /**
+   * The Mech Frog's frog form (HOP, the Dive button on land): it bounds along at leapSpeed, 5% slower than the karts
+   * (they average about 15 m/s), leaving the ground at leapHop m/s each bound, and Jump is a big leap at leapJump. It
+   * can't fight like that: FIRE or the bash stands it back up first. Changing over takes morphTime seconds, before
+   * which it can't change again or swing.
+   */
+  leapSpeed: 14.25,
+  leapHop: 6.8,
+  leapJump: 13.5,
+  morphTime: 0.35,
+  /**
    * The Mammoth's grenade launcher (its special): grenadeVolley grenades at once, lobbed on high arcs and fanned
    * grenadeSpread meters apart, grenadeCooldown seconds to reload. They come down around the nearest rival ahead within
    * grenadeRange (where they're headed), or grenadeFar meters out if there's none, about grenadeFlight seconds after
@@ -932,7 +967,20 @@ export interface Player {
   buffT: number;
   /** Active Mammoth forward bash animation timer. */
   bashT: number;
-  /** Wolf SMG remaining rounds in current burst & interval timer. */
+  /** The Mech Frog: folded down into its hopping frog form, and seconds left changing over (see tune.morphTime). */
+  leaping: boolean;
+  morphT: number;
+  /**
+   * Its sword combo: swings made so far (0 to 2; the third is the smash), seconds left to carry it on, and seconds
+   * until a smash under way comes down (0 for none).
+   */
+  swings: number;
+  swingT: number;
+  smashT: number;
+  /**
+   * Wolf SMG remaining rounds in current burst & interval timer. (The Mech Frog: 1 while a swing asked for in its
+   * frog form waits for it to stand up.)
+   */
   smgBurst: number;
   smgTick: number;
   /** Active kill celebration timer (Mario Kart 8 style trick on ground or air). */
@@ -1339,6 +1387,14 @@ export type SimEvent =
   /** The Glide Fish fired its missiles. */
   | { kind: "missiles"; x: number; y: number; z: number; player: number; n: number }
   | { kind: "bash"; x: number; y: number; z: number; player: number }
+  /** The Mech Frog swung its sword: `n` 0 and 1 across and back, 2 the start of the spin into its smash. */
+  | { kind: "slash"; x: number; y: number; z: number; player: number; n: number }
+  /** That smash came down. */
+  | { kind: "smash"; x: number; y: number; z: number; player: number }
+  /** The Mech Frog charged with its shield. */
+  | { kind: "shieldBash"; x: number; y: number; z: number; player: number }
+  /** The Mech Frog folded down into its frog form (`frog`), or stood back up. */
+  | { kind: "morph"; x: number; y: number; z: number; player: number; frog: boolean }
   /** The Mammoth's grenade launcher fired. */
   | { kind: "grenade"; x: number; y: number; z: number; player: number; heading: number }
   | { kind: "shotgun"; x: number; y: number; z: number; player: number; heading: number }
@@ -2242,6 +2298,11 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     specialCd: 0,
     buffT: 0,
     bashT: 0,
+    leaping: false,
+    morphT: 0,
+    swings: 0,
+    swingT: 0,
+    smashT: 0,
     smgBurst: 0,
     smgTick: 0,
     celebrateT: 0,
@@ -2419,6 +2480,9 @@ export function setAnimal(p: Player, animalId: string): void {
     p.smgTick = 0;
     p.glideDiveT = 0;
     p.bashT = 0;
+    p.leaping = false;
+    p.morphT = 0;
+    p.swings = p.swingT = p.smashT = 0;
     p.heat = 0;
     p.overheat = 0;
     p.bladeOn = false;
@@ -2837,6 +2901,7 @@ function speedFor(m: Match, p: Player): number {
   const carrierSprint = p.carrierSprintT > 0 ? 1.42 : 1;
   const horde = m.mode === "horde" && p.team === 1 ? tune.hordeEnemySpeed : 1;
   const boost = (p.turboT > 0 ? tune.turboBoost : 1) * (p.starT > 0 ? tune.starBoost : 1) * hop * glideDive * crown * carrierSprint * horde;
+  if (p.leaping && p.medium !== "water") return tune.leapSpeed * boost;
   if (p.medium === "air" || flies(p.def)) return p.def.airSpeed * boost;
   if (p.medium === "water") {
     const depth = Math.max(0, WATER_Y - m.field.heightAt(p.x, p.z));
@@ -2891,6 +2956,8 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   p.specialCd = Math.max(0, p.specialCd - STEP);
   p.buffT = Math.max(0, p.buffT - STEP);
   p.bashT = Math.max(0, p.bashT - STEP);
+  p.morphT = Math.max(0, p.morphT - STEP);
+  p.swingT = Math.max(0, p.swingT - STEP);
   p.celebrateT = Math.max(0, p.celebrateT - STEP);
   p.towerCd = Math.max(0, p.towerCd - STEP);
   p.hopBoostT = Math.max(0, p.hopBoostT - STEP);
@@ -2957,10 +3024,12 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   else if (mag > 0.05) {
     const want = wrapAngle(Math.atan2(input.dirX, input.dirZ) + flip);
     const diff = wrapAngle(want - p.heading);
-    const control = p.onSurface || p.def.cls === "air" ? 1 : 0.6;
+    const control = p.onSurface || p.def.cls === "air" || p.leaping ? 1 : 0.6;
     // Interactive roll & loop steering: agile aerobatic turn rate lets you carve out in any direction.
     const stuntTurn = p.rollT > 0 ? 1.8 : p.loopT > 0 ? 1.65 : 1;
-    const maxTurn = p.def.turnRate * control * stuntTurn * coverBoost * STEP * (flies(p.def) ? 1 : 0.5 + 0.5 * mag) * (scoping ? tune.sniperAimTurn : sniping ? tune.snipeTurn : 1);
+    // The Mech Frog, on its feet, plants one and swings round on it when it's to go back the way it came.
+    const pivot = p.def.leapForm && !p.leaping && p.onSurface && p.medium !== "water" ? 1 + tune.pivotBoost * clamp((Math.abs(diff) - 1.1) / 0.9, 0, 1) : 1;
+    const maxTurn = p.def.turnRate * control * pivot * stuntTurn * coverBoost * STEP * (flies(p.def) ? 1 : 0.5 + 0.5 * mag) * (scoping ? tune.sniperAimTurn : sniping ? tune.snipeTurn : 1);
     p.heading = wrapAngle(p.heading + clamp(diff, -maxTurn, maxTurn));
   }
   if (hunted) {
@@ -3155,6 +3224,9 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
       else stepGun(m, p, !stunned && (!!input.fire || input.throwPressed));
     }
   } else {
+    // The Mech Frog's Dive button dives in the water and changes its form on land.
+    if (p.def.leapForm && diveDown && !p.diveWasHeld && !p.diving && p.morphT <= 0 && (m.field.lava || !m.field.isWater(p.x, p.z))) morph(m, p, !p.leaping);
+    if (p.leaping && !stunned && !jumpEdge) bound(m, p);
     landJump(m, p, jumpDown, input.coyoteTime ?? 0, stunned ? false : input.jumpHeld);
     p.diveWasHeld = diveDown;
   }
@@ -3173,13 +3245,15 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   stepDive(m, p, !stunned && !!input.dive && water && !lava && p.onSurface);
 
   // Wolf Confetti SMG follow-up burst rounds
-  if (p.smgBurst > 0) stepSmgBurst(m, p);
+  if (p.def.weapon === "sword") stepMech(m, p, stunned);
+  else if (p.smgBurst > 0) stepSmgBurst(m, p);
 
   if (p.def.weapon === "sniper") stepTurtle(m, p, input, stunned);
   if (p.def.closeGun) stepCloseGun(m, p, stunned);
   // Primary weapon routing
   if (!flyer && !stunned && !p.diving && p.def.weapon !== "sniper" && (input.throwPressed || (p.def.weapon === "smg" && input.fire)) && p.throwCd <= 0) {
     if (p.def.weapon === "bash") doMammothBash(m, p);
+    else if (p.def.weapon === "sword") swingSword(m, p);
     else if (p.def.weapon === "shotgun") doLionShotgun(m, p);
     else if (p.def.weapon === "smg") startSmgBurst(m, p);
     else throwFire(m, p);
@@ -3187,6 +3261,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   // Character special ability (Grenade launcher / Lion Roar / Glide Fish Escort / Axolotl Healing Flag / AA Turret / Flares & Chaff)
   if (!stunned && !p.diving && input.special && specialReady(p)) {
     if (p.def.ability === "grenade") fireGrenade(m, p, input.specialOne ? 1 : grenadesLeft(p));
+    else if (p.def.ability === "shieldbash") startShieldBash(m, p);
     else if (p.def.ability === "roar") doLionRoar(m, p);
     else if (p.def.ability === "escort") doGlideEscort(m, p);
     else if (p.def.ability === "healflag") doHealFlag(m, p);
@@ -3239,7 +3314,7 @@ function landJump(m: Match, p: Player, jumpDown: boolean, coyoteMax = 0, held?: 
       p.speed = Math.max(p.speed, boostSpeed);
       m.events.push({ kind: "hopBoost", x: p.x, y: p.y, z: p.z, player: p.id, chain: p.hopChain });
     }
-    p.vy = p.def.jumpSpeed;
+    p.vy = jumpSpeedOf(p);
     p.onSurface = false;
     // People get the shaped arc; CPUs keep the plain one their jumping is tuned for.
     p.jumpArc = held !== undefined;
@@ -3249,7 +3324,7 @@ function landJump(m: Match, p: Player, jumpDown: boolean, coyoteMax = 0, held?: 
   if (p.jumpCut) {
     if (p.vy <= 0 || !p.jumpArc) p.jumpCut = false;
     else if (held === false) {
-      p.vy = Math.min(p.vy, p.def.jumpSpeed * tune.jumpCut);
+      p.vy = Math.min(p.vy, jumpSpeedOf(p) * tune.jumpCut);
       p.jumpCut = false;
     }
   }
@@ -3267,12 +3342,31 @@ function landJump(m: Match, p: Player, jumpDown: boolean, coyoteMax = 0, held?: 
   p.y += p.vy * STEP;
 }
 
+/** How fast it leaves the ground on Jump: the Mech Frog's frog form leaps far higher than the fighter hops. */
+function jumpSpeedOf(p: Player): number {
+  return p.leaping ? tune.leapJump : p.def.jumpSpeed;
+}
+
+/**
+ * The Mech Frog's frog form gets along by bounding: on the move on land it leaves the ground again each time it comes
+ * down. The bound leaves Jump open the whole way (coyoteT), so a press mid-bound kicks off into the big leap at once.
+ */
+function bound(m: Match, p: Player): void {
+  if (!p.onSurface || Math.abs(p.speed) < 2 || (!m.field.lava && m.field.isWater(p.x, p.z))) return;
+  p.vy = tune.leapHop;
+  p.onSurface = false;
+  p.jumpArc = true;
+  p.jumpCut = false;
+  p.coyoteT = 1;
+}
+
 /** Land on the ground or the water, opening a timed hop-tap window for water animals on land. */
 function settle(m: Match, p: Player, surf: number, water: boolean): void {
   if (p.y <= surf) {
     if (!p.onSurface) {
       if (water && p.vy < -4) m.events.push({ kind: "splash", x: p.x, z: p.z, player: p.id });
-      if (!water && p.def.cls === "water") p.hopWindowT = tune.hopWindow;
+      // The Mech Frog has its own way over land.
+      if (!water && p.def.cls === "water" && !p.def.leapForm) p.hopWindowT = tune.hopWindow;
     }
     p.y = surf;
     p.vy = 0;
@@ -5556,6 +5650,120 @@ function doMammothBash(m: Match, p: Player): void {
   damageStrykerAt(m, bx, bz, tune.bashRange, p.team, tune.bashDamage, p.id);
 }
 
+/** The Mech Frog folds down into its frog form, or stands back up. */
+function morph(m: Match, p: Player, frog: boolean): void {
+  p.leaping = frog;
+  p.morphT = tune.morphTime;
+  if (frog) p.bashT = p.smgBurst = p.swings = p.smashT = 0;
+  m.events.push({ kind: "morph", x: p.x, y: p.y + 0.8, z: p.z, player: p.id, frog });
+}
+
+/** Rivals of the Mech Frog out within `reach` of it and roughly in front (`cone`: the cosine of how far off its nose). */
+function inFront(m: Match, p: Player, reach: number, cone: number): Player[] {
+  const fx = Math.sin(p.heading);
+  const fz = Math.cos(p.heading);
+  return queryPlayers(m, p.x, p.z, reach + 1).filter((o) => {
+    if (o.team === p.team || o.out > 0 || o.diving) return false;
+    const dx = o.x - p.x;
+    const dz = o.z - p.z;
+    const d = Math.hypot(dx, dz);
+    if (d > reach || Math.abs(o.y - p.y) > 2.6) return false;
+    return d < 0.6 || (dx * fx + dz * fz) / d >= cone;
+  });
+}
+
+/** What isn't a player that a Mech Frog's blow lands on: `reach` out from (x, z), for `dmg` hearts. */
+function strikeThings(m: Match, p: Player, x: number, z: number, reach: number, dmg: number): void {
+  hitMiniFish(m, x, p.y + 1.2, z, p.team, reach, dmg);
+  hitHealFlag(m, x, z, p.team, reach);
+  damageBuildingsAt(m, x, z, reach, dmg);
+  damageTowersAt(m, x, z, reach, p.team, dmg);
+  damageStrykerAt(m, x, z, reach, p.team, dmg, p.id);
+}
+
+/** FIRE on the Mech Frog: a sword swing. In its frog form it stands up first, and the swing follows by itself. */
+function swingSword(m: Match, p: Player): void {
+  if (p.leaping || p.morphT > 0) {
+    if (p.leaping) morph(m, p, false);
+    p.smgBurst = 1;
+    p.throwCd = p.morphT;
+    return;
+  }
+  slash(m, p);
+}
+
+/** The sword comes round: half a heart to every rival in front within reach. The third in a row is the spinning smash. */
+function slash(m: Match, p: Player): void {
+  const quick = p.crownBuffT > 0 ? tune.crownFireMult : 1;
+  const n = p.swingT > 0 ? p.swings : 0;
+  const fx = Math.sin(p.heading);
+  const fz = Math.cos(p.heading);
+  m.events.push({ kind: "slash", x: p.x + fx * 1.6, y: p.y + 1.1, z: p.z + fz * 1.6, player: p.id, n });
+  if (n >= 2) {
+    p.swings = 0;
+    p.swingT = 0;
+    p.smashT = tune.smashTime;
+    p.throwCd = Math.max(tune.smashTime + 0.2, tune.smashCooldown * quick);
+    // It steps into it.
+    p.kx += fx * 4;
+    p.kz += fz * 4;
+    return;
+  }
+  p.swings = n + 1;
+  p.swingT = tune.comboTime;
+  p.throwCd = tune.slashCooldown * quick;
+  for (const o of inFront(m, p, tune.slashRange, 0.2)) pop(m, o, p.id, fx, fz, 1, tune.slashDamage);
+  strikeThings(m, p, p.x + fx * 1.7, p.z + fz * 1.7, tune.slashRange - 1.7, tune.slashDamage);
+}
+
+/** The smash comes down out of its spin: half a heart to every rival round about, thrown back from where it lands. */
+function smash(m: Match, p: Player): void {
+  const x = p.x + Math.sin(p.heading) * 1.2;
+  const z = p.z + Math.cos(p.heading) * 1.2;
+  m.events.push({ kind: "smash", x, y: p.y, z, player: p.id });
+  for (const o of inFront(m, p, tune.smashRange, -1)) pop(m, o, p.id, o.x - p.x, o.z - p.z, 2, tune.smashDamage);
+  strikeThings(m, p, x, z, tune.smashRange - 1.2, tune.smashDamage);
+}
+
+/** The special on the Mech Frog: it charges behind its shield (standing up as it goes, if it was a frog). */
+function startShieldBash(m: Match, p: Player): void {
+  if (p.leaping) morph(m, p, false);
+  p.specialCd = tune.shieldBashCooldown;
+  p.bashT = tune.shieldBashTime + tune.shieldBashTail;
+  p.throwCd = Math.max(p.throwCd, p.bashT);
+  p.smgBurst = 0;
+  p.swings = p.smashT = 0;
+  const fx = Math.sin(p.heading);
+  const fz = Math.cos(p.heading);
+  p.kx += fx * tune.shieldBashRush;
+  p.kz += fz * tune.shieldBashRush;
+  m.events.push({ kind: "shieldBash", x: p.x + fx, y: p.y + 0.9, z: p.z + fz, player: p.id });
+}
+
+/** Each step for the Mech Frog: a swing that waited for it to stand up, and the bash's charge running into someone. */
+function stepMech(m: Match, p: Player, stunned: boolean): void {
+  // A hit that makes it flinch breaks off the charge and the swing.
+  if (stunned) p.bashT = p.smgBurst = p.swings = p.smashT = 0;
+  if (p.smashT > 0) {
+    p.smashT = Math.max(0, p.smashT - STEP);
+    if (p.smashT <= 0 && !p.diving) smash(m, p);
+  }
+  if (p.smgBurst > 0 && p.morphT <= 0) {
+    p.smgBurst = 0;
+    if (!p.diving) slash(m, p);
+  }
+  if (p.bashT <= tune.shieldBashTail || p.diving) return;
+  const fx = Math.sin(p.heading);
+  const fz = Math.cos(p.heading);
+  const hit = inFront(m, p, tune.shieldBashReach, 0.35);
+  const last = p.bashT - STEP <= tune.shieldBashTail;
+  if (!hit.length && !last) return;
+  for (const o of hit) pop(m, o, p.id, fx, fz, 2, tune.shieldBashDamage);
+  // Towers, buildings and the boss take it once too, where the charge ends.
+  strikeThings(m, p, p.x + fx * 1.4, p.z + fz * 1.4, tune.shieldBashReach - 1, tune.shieldBashDamage);
+  p.bashT = tune.shieldBashTail;
+}
+
 /** Where the Mammoth's grenade launcher would drop a grenade now: on the nearest rival ahead in range, else out front. */
 export function grenadeAim(m: Match, p: Player): [number, number, number] {
   const fx = Math.sin(p.heading);
@@ -6882,6 +7090,9 @@ function respawn(m: Match, p: Player): void {
   p.smgTick = 0;
   p.glideDiveT = 0;
   p.bashT = 0;
+  p.leaping = false;
+  p.morphT = 0;
+  p.swings = p.swingT = p.smashT = 0;
   p.smokeT = 0;
   p.healTarget = -1;
   p.healTick = 0;
@@ -8783,7 +8994,7 @@ function cpuInput(m: Match, p: Player): Input {
       _tSensors.hasItem = p.item !== null;
       _tSensors.isFlyer = flies(p.def);
       _tSensors.isWater = p.def.cls === "water";
-      _tSensors.weaponKind = p.def.weapon === "bash" || p.def.weapon === "shotgun" ? "short" : p.def.weapon === "sniper" ? "long" : "mid";
+      _tSensors.weaponKind = p.def.weapon === "bash" || p.def.weapon === "sword" || p.def.weapon === "shotgun" ? "short" : p.def.weapon === "sniper" ? "long" : "mid";
       _tSensors.momentum = p.mind.momentum;
       evalTacticalNet(net, _tSensors, p.team);
       net.lodCd = lodInterval * (0.85 + mindRand(p.mind) * 0.3);
@@ -8901,7 +9112,15 @@ function cpuInput(m: Match, p: Player): Input {
   const squares = p.foe >= 0 && p.carrying < 0 && !flies(p.def) && (!holdWaterEdge || wet(m, p.x, p.z));
   const foe = squares ? m.players[p.foe] : undefined;
   let aimingAcrossEdge = false;
-  if (foe && foe.team !== p.team && foe.out <= 0) {
+  if (foe && foe.team !== p.team && foe.out <= 0 && p.def.weapon === "sword") {
+    // A swordsman wants to be right up against them: straight in at where they'll be, then toe to toe.
+    const [ax, az] = aimPoint(p, foe, sk);
+    const fx = ax - p.x;
+    const fz = az - p.z;
+    const fd = Math.hypot(fx, fz) || 1;
+    [dx, dz] = [fx / fd, fz / fd];
+    throttle = fd < tune.slashRange * 0.6 ? 0.2 : sk.pace;
+  } else if (foe && foe.team !== p.team && foe.out <= 0) {
     const fx = foe.x - p.x;
     const fz = foe.z - p.z;
     const fd = Math.hypot(fx, fz) || 1;
@@ -9232,7 +9451,7 @@ function cpuInput(m: Match, p: Player): Input {
     }
   }
   if (!flyer && !p.diving && p.def.weapon !== "sniper") {
-    const attackRange = p.def.weapon === "bash" ? tune.bashRange + 0.5 : p.def.weapon === "shotgun" ? tune.shotgunFar - 2 : 16;
+    const attackRange = p.def.weapon === "bash" ? tune.bashRange + 0.5 : p.def.weapon === "sword" ? tune.slashRange : p.def.weapon === "shotgun" ? tune.shotgunFar - 2 : 16;
     const scanR = Math.max(attackRange, 16) + 2;
     if (p.throwCd <= 0) {
       m.spatial.forEachNear(m.players, p.x, p.z, scanR, (o) => {
@@ -9241,7 +9460,7 @@ function cpuInput(m: Match, p: Player): Input {
         const oz = o.z - p.z;
         const od = Math.hypot(ox, oz);
         if (od > attackRange || od < 0.6) return;
-        if (p.def.weapon === "bash") {
+        if (p.def.weapon === "bash" || p.def.weapon === "sword") {
           const [ax, az] = aimPoint(p, o, sk);
           if (Math.abs(wrapAngle(Math.atan2(ax - p.x, az - p.z) - p.heading)) > 0.65) return;
         } else {
@@ -9278,6 +9497,14 @@ function cpuInput(m: Match, p: Player): Input {
           // A rival out ahead in lobbing range: one over the top at them.
           const off = Math.abs(wrapAngle(Math.atan2(o.x - p.x, o.z - p.z) - p.heading));
           if (off < 0.6 && m.rng() < clamp(0.25 + specUrge * 0.18, 0.08, 0.52)) {
+            special = true;
+            return false;
+          }
+        } else if (p.def.ability === "shieldbash" && od > 2.2 && od < 6.5 && !p.leaping && Math.abs(o.y - p.y) < 2.4) {
+          // A rival a short run ahead: charge them.
+          const [ax, az] = aimPoint(p, o, sk);
+          const off = Math.abs(wrapAngle(Math.atan2(ax - p.x, az - p.z) - p.heading));
+          if (off < 0.25 && m.rng() < clamp(0.12 + specUrge * 0.1, 0.04, 0.3)) {
             special = true;
             return false;
           }
@@ -9336,7 +9563,7 @@ function cpuInput(m: Match, p: Player): Input {
   }
   // Only divers duck, and never stay underwater while actively exiting water onto dry land.
   // The Mammoth's BLADE shares the Dive slot.
-  const dive = !flyer && (p.def.dive ? cpuDive(m, p, sk, shot, thought, !wantsLand || wet(m, p.x + dx * 3, p.z + dz * 3)) : !!p.def.blade && cpuBlade(m, p, sk));
+  const dive = !flyer && (p.def.leapForm && !m.field.isWater(p.x, p.z) ? cpuMorph(m, p, d, thought) : p.def.dive ? cpuDive(m, p, sk, shot, thought, !wantsLand || wet(m, p.x + dx * 3, p.z + dz * 3)) : !!p.def.blade && cpuBlade(m, p, sk));
   // After two or three throws from the water, or a few seconds on one spot, a swimmer in a fight moves to a new spot.
   if (holdWaterEdge && p.foe >= 0 && wet(m, p.x, p.z) && p.mind.shiftT <= 0) {
     if (throwPressed) p.mind.volley++;
@@ -9716,6 +9943,18 @@ function cpuCover(m: Match, p: Player, sk: Skill): [number, number] | null {
   p.coverSlot = slot;
   p.coverBy = best.id;
   return wallSpot(best, -1.3, COVER_SLOTS[slot]);
+}
+
+/**
+ * A CPU Mech Frog's change button on land. It hops: running a flag home, backing off hurt, and with no rival about,
+ * on a long way somewhere or keeping up with a teammate. It stands up to fight when one comes close (or there's a rival it's after).
+ */
+function cpuMorph(m: Match, p: Player, d: number, thought: boolean): boolean {
+  if (!thought || p.morphT > 0 || p.stun > 0 || p.diveWasHeld) return false;
+  const away = p.carrying >= 0 || p.goalTag === "retreat" || p.goalTag === "regroup";
+  const near = countEnemies(m, p, p.leaping ? 9 : 13) > 0;
+  const want = away || (!near && (d > 22 || p.goalTag === "wingman" || p.goalTag === "escort"));
+  return want !== p.leaping;
 }
 
 /**
@@ -10659,10 +10898,11 @@ function wet(m: Match, x: number, z: number): boolean {
 
 /**
  * How much this animal wants to fight from the water, 0 to 1: none for land animals and flyers, and on worlds without
- * water; the swimmers that crawl on land (shark, penguin, croc) most, the quicker on land (goldfish, frog) a bit less.
+ * water; the swimmers that crawl on land (shark, penguin, croc) most, the quicker on land (goldfish) a bit less.
  */
 function wetBias(m: Match, p: Player): number {
-  if (p.def.cls !== "water" || m.world.liquid !== "water" || m.world.ground === "land") return 0;
+  // A swordsman has nothing to throw from the water.
+  if (p.def.cls !== "water" || p.def.weapon === "sword" || m.world.liquid !== "water" || m.world.ground === "land") return 0;
   return clamp(0.5 + (p.def.waterSpeed / p.def.landSpeed - 1), 0.5, 1);
 }
 
@@ -10671,6 +10911,7 @@ function wetBias(m: Match, p: Player): number {
  * rival instead of piling onto it. Close enough already, it just faces them (cpuInput slows it to aim).
  */
 function standoff(p: Player, o: Player, range: number): [number, number] {
+  if (p.def.weapon === "sword") return lead(o);
   const pref = botStandoffRange(p.mind, range);
   const d = Math.hypot(o.x - p.x, o.z - p.z);
   if (d < pref + 4) return lead(o);
@@ -12276,10 +12517,10 @@ function fewCloser(m: Match, p: Player, o: { x: number; z: number }, max: number
 
 /**
  * Where a throw at `o` has to go to meet them: where they'll be once it gets there, or just where they are for CPUs
- * that don't lead and for a bash. Both the aim a CPU turns to and the check that it's lined up use this.
+ * that don't lead and for a bash or a sword. Both the aim a CPU turns to and the check that it's lined up use this.
  */
 function aimPoint(p: Player, o: Player, sk: Skill): [number, number] {
-  if (!sk.leads || p.def.weapon === "bash") return [o.x, o.z];
+  if (!sk.leads || p.def.weapon === "bash" || p.def.weapon === "sword") return [o.x, o.z];
   // Each has its own habit of leading a moving rival a bit too little or too much.
   const t = (Math.hypot(o.x - p.x, o.z - p.z) / tune.throwSpeed) * p.mind.leadBias;
   return [o.x + (Math.sin(o.heading) * o.speed + o.kx) * t, o.z + (Math.cos(o.heading) * o.speed + o.kz) * t];

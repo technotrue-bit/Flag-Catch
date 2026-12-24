@@ -391,6 +391,43 @@ export const sfx = {
     tone("sine", 145, 42, 0.26, pan, 0.42 * near, 0, "pop");
     hiss(0.22, 520, pan, 0.36 * near, "pop");
   },
+  /** The Mech Frog's sword: a quick bright swish. */
+  slash(pan: number, near: number) {
+    if (!allowSfx("slash", near, 0.05)) return;
+    hiss(0.13, 5200, pan, 0.2 * near, "pop");
+    tone("triangle", 1500, 620, 0.1, pan, 0.07 * near, 0, "pop");
+  },
+  /** The Mech Frog's third hit: its servos wind up through the spin... */
+  smashSpin(pan: number, near: number) {
+    tone("sawtooth", 220, 900, 0.36, pan, 0.06 * near, 0, "pop");
+    hiss(0.3, 3600, pan, 0.2 * near, "pop");
+  },
+  /** ...and the sword comes down: a heavy thud with a ring of steel. */
+  smash(pan: number, near: number) {
+    tone("sine", 150, 42, 0.3, pan, 0.5 * near, 0, "pop");
+    hiss(0.2, 700, pan, 0.34 * near, "pop");
+    tone("square", 640, 420, 0.12, pan, 0.07 * near, 0.01, "pop");
+    tone("triangle", 1900, 1500, 0.22, pan, 0.06 * near, 0.02, "pop");
+  },
+  /** The Mech Frog charging behind its shield: a rush of air and a ringing clank. */
+  shieldBash(pan: number, near: number) {
+    hiss(0.3, 1400, pan, 0.26 * near, "pop");
+    tone("sine", 190, 70, 0.22, pan, 0.32 * near, 0, "pop");
+    tone("square", 880, 700, 0.09, pan, 0.06 * near, 0.03, "pop");
+  },
+  /**
+   * The Mech Frog changing form: motors whirring down as it folds into a frog and up as it stands, a rattle of plates
+   * and a clunk as they lock.
+   */
+  morph(frog: boolean, pan: number, near: number) {
+    tone("sawtooth", frog ? 620 : 180, frog ? 160 : 680, 0.26, pan, 0.07 * near, 0, "pop");
+    for (let i = 0; i < 5; i++) {
+      const hz = frog ? 900 - i * 120 : 420 + i * 120;
+      tone("square", hz, hz * 0.7, 0.03, pan, 0.06 * near, 0.02 + i * 0.05, "pop");
+    }
+    tone("sine", 170, 60, 0.16, pan, 0.3 * near, 0.28, "pop");
+    hiss(0.06, 2400, pan, 0.16 * near, "pop");
+  },
   /** The Mammoth's grenade launcher: a hollow thoonk as the grenade leaves the tube. */
   grenade(pan: number, near: number) {
     tone("sine", 180, 70, 0.16, pan, 0.4 * near, 0, "pop");

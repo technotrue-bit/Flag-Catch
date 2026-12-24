@@ -16,6 +16,7 @@ import {
   type Match,
   type Mode,
   type Player,
+  STEP,
   type Team,
   tune,
 } from "./sim";
@@ -55,7 +56,7 @@ export const DELTA_BASES = 48;
 
 const SNAP_MAGIC = 0x4650; // "FP"
 /** v2: v1.1 bigger maps (5 Conquest points, Horde center base); older peers reject cleanly. */
-const SNAP_VER = 6;
+const SNAP_VER = 7;
 const CKPT_MAGIC = 0x4643; // "FC"
 /** v3: v1.1 bigger maps. A v2 save holds positions on the old islands, so it is refused (fresh match) rather than loaded. */
 const CKPT_VER = 3;
@@ -494,6 +495,10 @@ function writeMeRecord(w: BinWriter, p: Player): void {
   w.u16(Math.round(p.nukeT * 100));
   w.i16(Math.round(p.closeYaw * 1000));
   w.i16(Math.round(p.closePitch * 1000));
+  // The Mech Frog, in two bytes (v7): its form, swings so far (3 while a smash is coming down) and its change of form in
+  // steps; then the one clock that's running, the combo's or the smash's.
+  w.u8((p.leaping ? 1 : 0) | ((p.smashT > 0 ? 3 : p.swings) << 1) | (Math.min(31, Math.round(p.morphT / STEP)) << 3));
+  w.u8(Math.round((p.smashT > 0 ? p.smashT : p.swingT) / STEP));
 }
 
 function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
@@ -578,6 +583,14 @@ function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
   const nukeT = r.u16() / 100;
   const closeYaw = r.i16() / 1000;
   const closePitch = r.i16() / 1000;
+  const mech = r.u8();
+  const mechT = r.u8() * STEP;
+  const leaping = (mech & 1) !== 0;
+  const smashing = ((mech >> 1) & 3) === 3;
+  const swings = smashing ? 0 : (mech >> 1) & 3;
+  const morphT = (mech >> 3) * STEP;
+  const swingT = smashing ? 0 : mechT;
+  const smashT = smashing ? mechT : 0;
   return {
     x,
     y,
@@ -653,6 +666,11 @@ function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
     smokeX,
     smokeZ,
     flareT,
+    leaping,
+    morphT,
+    swings,
+    swingT,
+    smashT,
     rocketShots,
     aaShots,
     aaUp,
@@ -2054,7 +2072,9 @@ export function encodeCheckpoint(m: Match, meta: CheckpointMeta): Uint8Array {
       (hasSpawn ? 2048 : 0) |
       (hasDmgLog ? 4096 : 0) |
       (hasV10 ? 8192 : 0) |
-      (hasBomber ? 32768 : 0);
+      (hasBomber ? 32768 : 0) |
+      // The Mech Frog in its frog form: the bit says it all.
+      (p.leaping ? 16384 : 0);
     w.u16(mask);
 
     if (hasKnock) {
@@ -2504,6 +2524,7 @@ export function decodeCheckpoint(buf: Uint8Array): DecodedCheckpoint | null {
     healTarget: number;
     healTick: number;
     diveWasHeld: boolean;
+    leaping: boolean;
     gunMode: number;
     nukeKills: number;
     nukeT: number;
@@ -2804,6 +2825,7 @@ export function decodeCheckpoint(buf: Uint8Array): DecodedCheckpoint | null {
       healTarget,
       healTick,
       diveWasHeld,
+      leaping: (mask & 16384) !== 0,
       gunMode,
       nukeKills,
       nukeT,
@@ -3160,6 +3182,7 @@ export function decodeCheckpoint(buf: Uint8Array): DecodedCheckpoint | null {
         p.healTarget = s.healTarget;
         p.healTick = s.healTick;
         p.diveWasHeld = s.diveWasHeld;
+        p.leaping = s.leaping;
         p.gunMode = s.gunMode;
         p.nukeKills = s.nukeKills;
         p.nukeT = s.nukeT;

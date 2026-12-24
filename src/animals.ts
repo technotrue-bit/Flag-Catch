@@ -23,10 +23,10 @@ export const STYLE_NAMES: Record<Style, string> = {
 };
 
 /** Signature primary weapon kit (defaults to classic firecracker if omitted). */
-export type PrimaryWeapon = "firecracker" | "bash" | "shotgun" | "smg" | "minigun" | "sniper" | "net" | "dualmg" | "belly";
+export type PrimaryWeapon = "firecracker" | "bash" | "shotgun" | "smg" | "minigun" | "sniper" | "net" | "dualmg" | "sword" | "belly";
 
 /** Signature secondary ability on Special button (Q / F / HUD button). */
-export type KitAbility = "grenade" | "roar" | "escort" | "healflag" | "aaturret" | "flares" | "gunswap";
+export type KitAbility = "grenade" | "roar" | "escort" | "healflag" | "aaturret" | "flares" | "shieldbash" | "gunswap";
 
 export interface AnimalDef {
   id: string;
@@ -88,6 +88,11 @@ export interface AnimalDef {
    * Turtle's; see tune.closeGun* in sim.ts).
    */
   closeGun?: boolean;
+  /**
+   * A mech that folds down into a second form (the Mech Frog): its Dive button on land switches between the standing
+   * fighter and a low frog that hops along nearly as fast as the karts (see tune.leap* in sim.ts).
+   */
+  leapForm?: boolean;
 }
 
 const BASE = {
@@ -297,19 +302,22 @@ export const ANIMALS: Record<string, AnimalDef> = {
   frog: animal({
     id: "frog",
     style: "hunter",
-    name: "Pogo Frog",
+    name: "Mech Frog",
+    // Still a strong swimmer. On land the fighter strides along slower than the karts; its frog form keeps up with
+    // them (tune.leapSpeed).
     cls: "water",
-    landSpeed: 7.0,
+    landSpeed: 11.5,
     waterSpeed: 15.2,
-    airSpeed: 10,
-    turnRate: 3.6,
-    jumpSpeed: 14,
-    floatTime: 0.9,
-    shotSpeed: 1.15,
-    shotCooldown: 0.78,
-    toughness: 0.85,
+    airSpeed: 11.5,
+    turnRate: 4.0,
+    jumpSpeed: 9.5,
+    floatTime: 0.6,
+    toughness: 0.7,
     dive: true,
-    perk: "Giant pogo jumps, dives, huge timed hop boosts",
+    weapon: "sword",
+    ability: "shieldbash",
+    leapForm: true,
+    perk: "Sword (half a heart), shield bash (a heart) & a hopping frog form to get away",
   }),
   axolotl: animal({
     id: "axolotl",

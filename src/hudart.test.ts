@@ -10,6 +10,7 @@ describe("thumb button pictures", () => {
       ["TURRET3 LEFT", "tower"], ["TOWER", "tower"], ["HEALFLAG", "medflag"], ["HOLD TOHEAL", "heal"], ["HEALINGHOLD", "heal"], ["WATERDIVE", "dive"],
       ["BOOST3", "dive"], ["»BOOST", "turbo"], ["TURBO", "turbo"], ["CHAFFFLARES", "flare"], ["GRENADE●●○", "grenade"], ["BLADE", "shield"],
       ["🛡︎COVER", "shield"], ["▲UP", "up"], ["▼DOWN", "down"], ["⚡BURST", "bolt"], ["⚡SHIFT", "bolt"], ["➦TOSS [G]", "toss"], ["➦TOSS", "toss"],
+      ["SWORD", "sword"], ["FIGHT", "sword"], ["HOP", "frog"], ["SHIELDBASH", "shield"], ["BASH", "bash"],
       ["BELLYGUN", "bullets"], ["SWITCH TOTURRET", "bullets"], ["SWITCH TOSNIPER", "scope"], ["HOLD: SNIPE○○○", "scope"], ["SNIPING●●○", "scope"], ["BIG SHOT●●●", "scope"],
       ["BOMBNUKE 12/30", "bomb"], ["DROP THENUKE", "nuke"], ["CLIMBINGNUKE", "nuke"], ["NUKEAWAY!", "nuke"],
     ];
