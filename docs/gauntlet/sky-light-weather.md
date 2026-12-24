@@ -426,6 +426,7 @@ That verdict was one too many decided by chance, so the shots changed before rou
 - Fair to both teams: the shadows follow the match's clock, so every match opens the same way and everyone in it sees the
   same ones. Both sides start with sun round them, about half shade over the hill ahead and mostly sun beyond. The first
   placement gave one team about twice the shade on its hill (0.55 against 0.28); a test now holds both ends to the same.
+  (Corrected in round 24: the test only looked along one line, and the two sides weren't equal. They are since then.)
 - Easy to spot, measured at phone size by how far things stand out in color from what they cover, with 15 animals lined up
   across sun and shade: rivals stand out 3 to 11% more than in the live game in all six readings, since the far haze now
   mostly holds back from animals, rides and flags. Gift boxes get the same treatment and stand out 9 to 85% more.
@@ -466,6 +467,8 @@ That verdict was one too many decided by chance, so the shots changed before rou
   - The midday sun is a little stronger (1.95, from 1.68), which makes up for the shade and lets the pools glow.
 - Kept: the same shadows in the same places, so the opening is as fair as it was (the tests for that are unchanged and
   pass), with sun and clear shade together in 52% of views from the ground (it was 57%; 22% in the live game).
+  (Corrected in round 24: those shares, and the fairness, were measured along one line in each view. Measured all over,
+  it's 62%, and the opening wasn't fair.)
 - Ship gate against the live game (1 judge, one phone-size frame of the opening view): **won**. "Sunlight is warm against
   cool shade, so the grass rolls from gold to deep green and the pad reads as sunlit white", while the live build's "ground
   is one flat candy green under neutral light".
@@ -579,3 +582,43 @@ That verdict was one too many decided by chance, so the shots changed before rou
   camera, yet the grass stays one bright, even lime from foreground to tree line, so the hills need warm sunlit crests
   rolling off into deep, cool blue-green shaded slopes, where now there are only a few soft grey-olive shadow smudges".
 - The smudges were the animals' shadows, fixed above. Next: hills that roll from sunlit crests into cool shade.
+
+## Round 24: Home Isle at midday, at phone size on Normal (the opening view, and toward the sun)
+
+- Change: hills that roll from sunlit crests into deep, cool shade.
+  - An island is one smooth dome, and one smooth dome takes one even light. The land now has soft swells, 8 to 26 m from crest
+    to crest, for the light alone: the ground itself and what drives on it are as smooth as ever. They're worked into the
+    ground's normals once, when the island is built (20 ms here), so they cost nothing to draw. They fade out where the land
+    is steep enough to be painted as rock.
+  - A crest turned to the sun gets up to 60% more light than level ground (it was 40%). Snow gets 10%: it's nearly white
+    already, and its drifts take their shape from their blue side.
+  - Close by you look down between the blades of grass, into their own shade, and round 23's glow comes only from their tips.
+    It had brightened all the grass toward the sun into one even lime. It stops 20 m from the camera, so rivals further off
+    keep a bright lawn behind them.
+  - High's real tufts take the light of the ground they grow from. Left bright on a shaded flank, they looked like specks.
+- The green land now runs 3.6 to 4.9 times from its darkest to its brightest fifth in three phone views (it was 2.5 to 3.1).
+  Sky's runs about 13.
+- Ship gate against the live game, with round 23 (1 judge, two phone-size frames): **won on both**. "The warm
+  sunlit foreground breaks against cool teal shade on the right-hand slope, so the hill has form and depth", and "the sun
+  makes a bright yellow-green pool around the character that falls off to a cool dark foreground", while the live build's
+  "meadow is a flat lime sheet that ignores the sun in front of it".
+- A better test for rivals. The one used since round 20 lines them up in front of the base, and most of them turn out to
+  stand against sky, trees and dust, not grass: when the lawn changed a lot, the ground behind them changed by less than 2
+  levels of 255. The new one puts ground rides on open grass below the ridge, trees hidden, and looks three ways, from three
+  spots (44 rivals). Run over every round since 20, it bears the old readings out: averaged by view, rivals stand out as well
+  as before round 20, or better.
+- Easy to spot, on that test: against the live game rivals stand out 4% more across the light, 5% more away from the sun and
+  6% less into it, where they still stand out most; level on average. Gift boxes: within 1%.
+- Fair to both teams, which wasn't true before.
+  - The test that held both teams to the same cloud shade, added in round 20, checked points that all lay on one diagonal
+    line. Checked all over, the red team's hill opened with 58% cloud shade and the blue team's with 25%, evening out after
+    about 6 seconds.
+  - The clouds now start where both teams see the same, within 6 points in each part of the opening over the first 8 seconds.
+    The test checks the whole area, and fails on the old placement. Sun and clear shade share 59% of views from the ground.
+  - The swells were placed with the same check: both teams set out on land as bright as before or brighter, and closer to each
+    other than it was.
+- Checked by eye, not judged: every world at phone size, Home Isle in the morning, at sunset and at night, and on High.
+- After the gate: the new sums were written more cheaply and the swells faded out on steep land, which changes the judged
+  frames by less than half a level of 255 on average.
+- Cost: level with the live game (0.3% less; two runs of the live game differ by 3.8%), on the software renderer. It isn't
+  timed on a real phone.

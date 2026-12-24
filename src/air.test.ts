@@ -4,10 +4,37 @@ import { ATMO3, ATMO4, SUN_DIR, airHue, atmosphereFor, cloudShade, installAtmosp
 import { lightFor, mixHex } from "./daytime";
 import { groundRamp } from "./groundpaint";
 import { mulberry32 } from "./rng";
-import { CLOUD_COOL, GRASS_THROUGH, GROUND_LEVEL, GROUND_RELIEF, LEAF_DEEP, LEAF_SIDE, LEAF_THROUGH, LEAF_TOP, RAMP_DARK, SHADE_SIDE, SHADE_SIDE_ACTOR, installShade, leafLit, shadeToon, standOut } from "./shade";
+import {
+  BLADES_NEAR,
+  CLOUD_COOL,
+  GRASS_THROUGH,
+  GROUND_CREST,
+  GROUND_LEVEL,
+  GROUND_RELIEF,
+  LEAF_DEEP,
+  LEAF_SIDE,
+  LEAF_THROUGH,
+  LEAF_TOP,
+  RAMP_DARK,
+  SHADE_SIDE,
+  SHADE_SIDE_ACTOR,
+  SNOW_CREST,
+  SWELL_TILT,
+  installShade,
+  landLight,
+  leafLit,
+  rollGround,
+  shadeToon,
+  standOut,
+  swellSlope,
+  tuftTint,
+} from "./shade";
 import { buildSkyDome, buildSunbeams, skyLookFor } from "./sky";
+import { groundHeight, setWorld } from "./terrain";
 import { WORLDS } from "./worlds";
 
+/** Points spread evenly over a square, 0 to 1 each way. (Steps that add up to 1, like 0.618 and 0.382, all fall on one line.) */
+const spread = (n: number): Array<[number, number]> => Array.from({ length: n }, (_, i) => [(i * 0.7548776662) % 1, (i * 0.569840291) % 1]);
 const bright = (c: THREE.Color) => c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722;
 const air = (world: number, time: "morning" | "day" | "sunset" | "night") => {
   const P = lightFor(WORLDS[world].palette, time).palette;
@@ -69,9 +96,9 @@ describe("the far air", () => {
 describe("cloud shadows", () => {
   /** Shade at spots spread over what a ground-level view shows: 4 to 38 m ahead, more of them near. */
   const view = (x: number, z: number, facing: number, t = 0) =>
-    Array.from({ length: 140 }, (_, i) => {
-      const r = 4 * (38 / 4) ** ((i * 0.618034) % 1);
-      const a = facing + 1.5 * (((i * 0.381966) % 1) - 0.5);
+    spread(140).map(([u, v]) => {
+      const r = 4 * (38 / 4) ** u;
+      const a = facing + 1.5 * (v - 0.5);
       return cloudShade(x + r * Math.cos(a), z + r * Math.sin(a), t, 1.5, 0.3);
     });
   const share = (v: number[], of: (s: number) => boolean) => v.filter(of).length / v.length;
@@ -90,10 +117,10 @@ describe("cloud shadows", () => {
     expect(none / 400).toBeLessThan(0.2);
   });
 
-  it("opens a match in the same light for both teams: sun round them, half shade over the hill ahead, mostly sun beyond", () => {
+  it("opens a match in the same light for both teams: sun round them, more shade over the hill ahead, mostly sun beyond", () => {
     const mean = (v: number[]) => v.reduce((a, b) => a + b, 0) / v.length;
     // Spots round a base (0, 126 or -126), over the hill in front of it, and beyond.
-    const spots = (at: (a: number, b: number) => [number, number]) => Array.from({ length: 160 }, (_, i) => at((i * 0.618034) % 1, (i * 0.381966) % 1));
+    const spots = (at: (a: number, b: number) => [number, number]) => spread(160).map(([a, b]) => at(a, b));
     const zones: Array<[string, Array<[number, number]>, number, number]> = [
       ["base", spots((a, b) => [12 * Math.sqrt(a) * Math.cos(b * 6.2832), 12 * Math.sqrt(a) * Math.sin(b * 6.2832)]), 0, 0.3],
       ["hill", spots((a, b) => [28 * (a - 0.5), -11 - 15 * b]), 0.25, 0.65],
@@ -107,11 +134,11 @@ describe("cloud shadows", () => {
           expect(s, `${name}, ${t} s`).toBeGreaterThanOrEqual(least);
           expect(s, `${name}, ${t} s`).toBeLessThan(most);
         }
-        expect(Math.abs(blue - red), `${name}, ${t} s`).toBeLessThan(0.16);
+        expect(Math.abs(blue - red), `${name}, ${t} s`).toBeLessThan(0.1);
         apart += (blue - red) / 5;
       }
       // And over the opening as a whole, neither side has more shade than the other.
-      expect(Math.abs(apart), name).toBeLessThan(0.1);
+      expect(Math.abs(apart), name).toBeLessThan(0.05);
     }
   });
 
@@ -186,6 +213,84 @@ describe("the light", () => {
     for (let d = 1; d <= 60; d++) expect(lean(d)).toBeGreaterThan(lean(d - 1));
     installShade();
     expect(THREE.ShaderChunk.lights_fragment_begin).toContain(GROUND_RELIEF.toFixed(2));
+  });
+
+  it("rolls the land in soft swells, for the light alone, and leaves what is built flat", () => {
+    const geo = new THREE.PlaneGeometry(120, 120, 60, 60).rotateX(-Math.PI / 2);
+    const { position, normal } = geo.attributes;
+    const before = Array.from(position.array);
+    rollGround(geo, (i) => i >= 600);
+    expect(Array.from(position.array)).toEqual(before);
+    let tilt = 0;
+    for (let i = 0; i < normal.count; i++) {
+      const slope = Math.hypot(normal.getX(i), normal.getZ(i)) / normal.getY(i);
+      if (i < 600) expect(slope).toBeCloseTo(0, 6);
+      else tilt += slope ** 2 / (normal.count - 600);
+      expect(Math.hypot(normal.getX(i), normal.getY(i), normal.getZ(i))).toBeCloseTo(1, 5);
+    }
+    expect(Math.sqrt(tilt)).toBeCloseTo(SWELL_TILT, 1);
+    // Nor what is steep enough to be painted as rock: rolled, a cliff would come out in grassy patches.
+    const cliff = new THREE.PlaneGeometry(40, 40, 10, 10).rotateX(-0.9);
+    const steep = Array.from(cliff.attributes.normal.array);
+    rollGround(cliff, () => true);
+    expect(Array.from(cliff.attributes.normal.array)).toEqual(steep);
+  });
+
+  it("starts both teams on land as sunlit as it was before it rolled, below a hill with sun and shade on it", () => {
+    setWorld(WORLDS[0]);
+    const swell = { x: 0, y: 0 };
+    // Spots round where a team sets out, and over the hill in front of its base; the other team's are the same, turned about.
+    const at = (x0: number, x1: number, z0: number, z1: number) => spread(300).map(([a, b]) => [x0 + (x1 - x0) * a, z0 + (z1 - z0) * b]);
+    const light = (side: number, spots: number[][], rolled: boolean) =>
+      spots.map(([sx, sz]) => {
+        const [x, z] = [side * sx, side * sz];
+        const h = groundHeight(x, z);
+        if (rolled) swell.x = swell.y = 0;
+        else swellSlope(x, z, swell);
+        return landLight(x, z, (groundHeight(x + 0.6, z) - h) / 0.6 - swell.x, (groundHeight(x, z + 0.6) - h) / 0.6 - swell.y);
+      });
+    const mean = (v: number[]) => v.reduce((a, b) => a + b, 0) / v.length;
+    const range = (v: number[]) => Math.sqrt(mean(v.map((l) => (l - mean(v)) ** 2)));
+    const start = at(1.6, 15.6, 117, 134);
+    const hill = at(-14, 14, 100, 115);
+    const more = [1, -1].map((side) => mean(light(side, start, true)) - mean(light(side, start, false)));
+    for (const m of more) expect(m).toBeGreaterThan(-0.03);
+    expect(Math.abs(more[0] - more[1])).toBeLessThan(0.1);
+    for (const side of [1, -1]) {
+      expect(mean(light(side, hill, true)), `${side}`).toBeGreaterThan(mean(light(side, hill, false)) - 0.07);
+      expect(range(light(side, hill, true)), `${side}`).toBeGreaterThan(0.25);
+    }
+  });
+
+  it("lights a tuft of grass as it lights the ground under it", () => {
+    installShade();
+    // The same sum as the shader's.
+    const ramp = THREE.ShaderChunk.gradientmap_pars_fragment;
+    expect(ramp).toContain("pow( fcSlope, 1.6 ) : 1.0 + fcCrest * ( 1.0 - exp( 2.0 * ( 1.0 - fcSlope ) ) )");
+    const slope = { x: 0, y: 0 };
+    swellSlope(5, 9, slope);
+    expect(landLight(5, 9, -slope.x, -slope.y)).toBeCloseTo(GROUND_LEVEL, 5);
+    expect(landLight(5, 9, 0.4 - slope.x, -slope.y)).toBeGreaterThan(GROUND_LEVEL * 1.2);
+    expect(landLight(5, 9, -0.4 - slope.x, -slope.y)).toBeLessThan(GROUND_LEVEL * 0.4);
+    const tint: number[] = [];
+    tuftTint(GROUND_LEVEL, tint);
+    expect(tint).toEqual([255, 255, 255]);
+    tuftTint(0.3, tint);
+    expect(tint[3]).toBeLessThan(tint[4]);
+    expect(tint[4]).toBeLessThan(tint[5]);
+  });
+
+  it("brightens a sunlit crest of grass, and hardly one of snow, which is nearly white already", () => {
+    installShade();
+    expect(GROUND_CREST).toBeGreaterThan(0.4);
+    expect(SNOW_CREST).toBeLessThan(GROUND_CREST / 3);
+    expect(THREE.ShaderChunk.lights_fragment_begin).toMatch(new RegExp(`fcCrest = clamp\\(.*, ${SNOW_CREST.toFixed(2)}, ${GROUND_CREST.toFixed(2)} \\);`));
+  });
+
+  it("looks down between the blades only close by, so a rival further off has bright grass behind it", () => {
+    installShade();
+    expect(BLADES_NEAR[1]).toBeLessThanOrEqual(20);
+    expect(THREE.ShaderChunk.lights_fragment_end).toContain(`clamp( ( ${BLADES_NEAR[1].toFixed(1)} - dot( vViewPosition, geometryViewDir ) ) * ${(1 / (BLADES_NEAR[1] - BLADES_NEAR[0])).toFixed(4)}, 0.0, 1.0 )`);
   });
 
   it("rolls a tree's crown softly from a sunlit top to a deep underside", () => {
