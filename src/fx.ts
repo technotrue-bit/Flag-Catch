@@ -114,6 +114,11 @@ export class Fx {
     this.blasts.flagGrab(x, y, z, css, this.amount);
   }
 
+  /** A rider knocked out at (x, y, z), in their team's color `css`. */
+  knockout(x: number, y: number, z: number, css: string): void {
+    this.blasts.knockout(x, y, z, css, this.amount);
+  }
+
   /** Smoke behind a missile (see Blasts.trail). Call once a frame, with what it returned last time as `owed`. */
   trail(x: number, y: number, z: number, vx: number, vy: number, vz: number, dt: number, css: string, size: number, owed: number): number {
     return this.blasts.trail(x, y, z, vx, vy, vz, dt, css, size, this.amount, owed);
@@ -221,6 +226,7 @@ const SPARK = 2;
 const TWINKLE = 3;
 const LICK = 4;
 const BEAM = 5;
+const POP = 6;
 const RING = 0;
 const SCORCH = 1;
 const LIT = 2;
@@ -515,7 +521,14 @@ function glowMaterial(): THREE.ShaderMaterial {
         float kind = aShape.z;
         vec4 mvPosition;
         vec2 corner = position.xy;
-        if (kind > 4.5) {
+        if (kind > 5.5) {
+          // A knockout's starburst: snaps open, a little behind the rider, so they tumble in front of it.
+          mvPosition = toView(aStart.xyz);
+          mvPosition.xyz += normalize(mvPosition.xyz) * 1.4;
+          float size = mix(aShape.x, aShape.y, 1.0 - pow(1.0 - min(1.0, k * 1.6), 4.0));
+          size *= 1.0 + 0.6 * smoothstep(9.0, 26.0, -mvPosition.z);
+          mvPosition.xy += corner * size;
+        } else if (kind > 4.5) {
           // A beam: stands on the ground, shoots up, then narrows away. Set behind the rider, so it never covers them.
           mvPosition = toView(aStart.xyz);
           mvPosition.xyz += normalize(mvPosition.xyz) * 1.2;
@@ -585,6 +598,24 @@ function glowMaterial(): THREE.ShaderMaterial {
       varying float vKind;
       varying float vFade;
       void main() {
+        if (vKind > 5.5) {
+          // A jagged comic-book star, no two points the same length: white, then gold, then the team's color at the tips.
+          // It hollows out from the middle and is gone.
+          float turn = atan(vUv.y, vUv.x) / 6.2832 + vSeed;
+          float p = turn * 11.0;
+          float tip = 1.0 - abs(fract(p) * 2.0 - 1.0);
+          float reach = 0.72 + 0.28 * fract(sin(mod(floor(p), 11.0) * 12.99 + floor(vSeed * 50.0)) * 437.5);
+          float edge = mix(0.5, reach, tip);
+          float s = length(vUv) / edge;
+          float px = max(fwidth(length(vUv)) / edge, 0.01) * 1.5;
+          float hole = smoothstep(0.3, 1.0, vK) * 1.05;
+          float cover = (1.0 - smoothstep(1.0 - px, 1.0, s)) * smoothstep(hole - px, hole, s + (hole < 0.001 ? 1.0 : 0.0));
+          if (cover < 0.01) discard;
+          vec3 c = mix(vec3(1.0), vec3(1.0, 0.64, 0.1), smoothstep(0.46 - px, 0.46, s));
+          c = mix(c, vColor.rgb, smoothstep(0.7 - px, 0.7, s));
+          gl_FragColor = linearToOutputTexel(vec4(c, 1.0)) * cover * vFade;
+          return;
+        }
         if (vKind > 4.5) {
           // Hard-edged, bright down the sides, with arrowheads streaming up it, thinning out toward the top.
           float h = vUv.y * 0.5 + 0.5;
@@ -920,6 +951,27 @@ class Blasts {
     }
     const ground = surfaceHeight(x, z);
     if (Math.abs(y - ground) < 1.5) this.marks.add([x, ground, z, t], [0, 1, 0, 0.6], [0.6, 2.8, RING, r()], [cr, cg, cb, 1]);
+  }
+
+  /** A rider popped: one big starburst behind them, and stars thrown out all round. */
+  knockout(x: number, y: number, z: number, css: string, amount: number): void {
+    const t = this.time;
+    const r = Math.random;
+    const [cr, cg, cb] = lin(css);
+    this.glow.add([x, y + 0.7, z, t], [0, 0, 0, 0.42], [1.2, 6, POP, r()], [cr, cg, cb, 0]);
+    const n = Math.max(5, Math.round(10 * amount));
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + r() * 0.5;
+      const sp = 9 + r() * 7;
+      this.glow.add(
+        [x + Math.cos(a) * 0.8, y + 0.7, z + Math.sin(a) * 0.8, t + 0.05],
+        [Math.cos(a) * sp, 3 + r() * 9, Math.sin(a) * sp, 0.55 + r() * 0.35],
+        [0.3, 0.7 + r() * 0.45, TWINKLE, r()],
+        i % 2 ? [1, 0.64, 0.1, 0] : [cr, cg, cb, 0],
+      );
+    }
+    const ground = surfaceHeight(x, z);
+    if (Math.abs(y - ground) < 2) this.marks.add([x, ground, z, t], [0, 1, 0, 0.45], [0.8, 4, RING, r()], [cr, cg, cb, 1]);
   }
 
   /** The biggest moment there is, so it's like nothing else: a tall beam in the flag's color, and stars climbing round it, wide of the rider's face. */

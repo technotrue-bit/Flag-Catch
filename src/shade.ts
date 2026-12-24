@@ -54,6 +54,23 @@ export const SHADE_SIDE_ACTOR = 0.4;
 /** How sunlit level ground is: what the ramp gives it, so shaping the slopes leaves the island as bright as it was. */
 export const GROUND_LEVEL = 0.9;
 
+/** How far a cloud's shade cools, against a cast shadow's: it is wide and thin, and as blue as those, grass under it goes a murky teal. */
+export const CLOUD_COOL = 0.3;
+
+/** How much sun the crown of a tree gets on the side turned from it, and where it faces the sun: it rolls smoothly between. */
+export const LEAF_SIDE = 0.1;
+export const LEAF_TOP = 1.3;
+/** How much of the sun gets down to a crown's underside and into its creases. */
+export const LEAF_DEEP = 0.25;
+/** How much brighter its sunlit edges are, where the light comes through the outermost leaves. */
+export const LEAF_EDGE = 1;
+
+/**
+ * How much further over the land's gentle slopes lean, for the light alone: most are only a few degrees, too little for
+ * the sun to shape. The steeper a slope is, the less is added, so hillsides never go black.
+ */
+export const GROUND_RELIEF = 3;
+
 /** The sun's view, as three.js's shadow camera builds it (looking down the sun's direction, up as up). */
 export const SUN_RIGHT = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), SUN_DIR).normalize();
 export const SUN_UP = new THREE.Vector3().crossVectors(SUN_DIR, SUN_RIGHT);
@@ -133,6 +150,12 @@ ${s.slice(at + open.length)}`;
   C.gradientmap_pars_fragment = `#ifdef FC_GROUND
 	// How warm the ground's own color is here (sand, dirt), set before the lights are added up.
 	float fcWarmth = 0.0;
+	// Which way the ground faces, its slopes leaned over by GROUND_RELIEF (set with the lights).
+	vec3 fcGroundN;
+#endif
+#if defined( FC_GROUND ) || defined( FC_LEAF )
+	// Where the sun stands, as the camera sees it (set with the lights).
+	vec3 fcSunView;
 #endif
 ${C.gradientmap_pars_fragment}`.replace(
     ramp,
@@ -141,14 +164,20 @@ ${C.gradientmap_pars_fragment}`.replace(
 		#if defined( DOUBLE_SIDED )
 			// Thin things (grass blades, petals, flags) let the light through, so their far side stays soft.
 			return vec3( fcRamp );
+		#elif defined( FC_LEAF )
+			// A crown takes the sun's real angle too: one soft roll from a sunlit top to a deep underside, not flat steps.
+			if ( dot( lightDirection, fcSunView ) > 0.999 ) return vec3( mix( ${LEAF_SIDE.toFixed(3)}, ${LEAF_TOP.toFixed(3)}, smoothstep( 0.22, 0.95, coord.x ) ) );
+			return vec3( mix( ${SHADE_SIDE.toFixed(3)}, 1.0, fcStep ) );
 		#elif defined( FC_ACTOR )
 			return vec3( mix( ${SHADE_SIDE_ACTOR.toFixed(3)}, 1.0, fcStep ) );
 		#elif defined( FC_GROUND )
 			// The land takes the sun's real angle, not the ramp's steps: just as bright as before where it lies level,
 			// brighter on crests turned to the sun, falling off down the flanks turned from it (sand and dirt less far, so
 			// a beach on the far side of an island still looks sunny).
-			if ( dot( lightDirection, normalize( ( viewMatrix * vec4( ${glslVec(SUN_DIR)}, 0.0 ) ).xyz ) ) > 0.999 ) {
-				return vec3( min( ${GROUND_LEVEL.toFixed(2)} * mix( pow( max( dotNL, 0.0 ) / ${SUN_DIR.y.toFixed(4)}, 1.6 ), 1.0, mix( 0.22, 0.55, fcWarmth ) ), 1.3 ) );
+			if ( dot( lightDirection, fcSunView ) > 0.999 ) {
+				float fcSlope = max( dot( fcGroundN, lightDirection ), 0.0 ) / ${SUN_DIR.y.toFixed(4)};
+				fcSlope = fcSlope < 1.0 ? pow( fcSlope, 1.6 ) : 1.0 + 0.4 * ( 1.0 - exp( 1.8 * ( 1.0 - fcSlope ) ) );
+				return vec3( ${GROUND_LEVEL.toFixed(2)} * mix( fcSlope, 1.0, mix( 0.22, 0.55, fcWarmth ) ) );
 			}
 			return vec3( mix( ${SHADE_SIDE.toFixed(3)}, 1.0, fcStep ) );
 		#else
@@ -158,15 +187,19 @@ ${C.gradientmap_pars_fragment}`.replace(
 
   // The hooks a shaded material sets: how much sun and how much sky reach this point.
   C.lights_pars_begin = `${C.lights_pars_begin}
+#if !defined( FC_GROUND ) && !defined( FC_LEAF )
+	// Where the sun stands, as the camera sees it: worked out once a pixel, before the lights are added up.
+	vec3 fcSunView;
+#endif
+// The sun is the one light along the sun's direction (the rim light comes from elsewhere).
+bool fcIsSun( const in vec3 dir ) {
+	return dot( dir, fcSunView ) > 0.999;
+}
 #ifdef FC_SHADE
 	float fcSun = 1.0;
 	float fcAO = 1.0;
 	// How much of the sun this point really gets, once shadows and its own facing are counted (set as lights are added).
 	float fcLit = 1.0;
-	// The sun is the one light along the sun's direction (the rim light comes from elsewhere).
-	bool fcIsSun( const in vec3 dir ) {
-		return dot( dir, normalize( ( viewMatrix * vec4( ${glslVec(SUN_DIR)}, 0.0 ) ).xyz ) ) > 0.999;
-	}
 	float fcSunPart( const in vec3 dir ) {
 		return fcIsSun( dir ) ? fcSun : 1.0;
 	}
@@ -183,22 +216,42 @@ ${C.gradientmap_pars_fragment}`.replace(
 			float fcGot = dot( directLight.color, vec3( 1.0 ) ) / max( dot( directionalLight.color, vec3( 1.0 ) ), 1e-4 );
 			#ifdef FC_GROUND
 				// Flanks cool as they turn from the sun, well before they're in the dark.
-				fcLit = clamp( fcGot, 0.0, 1.0 ) * smoothstep( 0.1, ${(SUN_DIR.y * 0.96).toFixed(4)}, dot( geometryNormal, directLight.direction ) );
+				fcLit = clamp( fcGot, 0.0, 1.0 ) * ( 1.0 - ${CLOUD_COOL.toFixed(2)} * fcCloud ) * smoothstep( 0.1, ${(SUN_DIR.y * 0.96).toFixed(4)}, dot( fcGroundN, directLight.direction ) );
 			#else
-				fcLit = clamp( fcGot, 0.0, 1.0 ) * smoothstep( 0.0, 0.25, dot( geometryNormal, directLight.direction ) );
+				fcLit = clamp( fcGot, 0.0, 1.0 ) * ( 1.0 - ${CLOUD_COOL.toFixed(2)} * fcCloud ) * smoothstep( 0.0, 0.25, dot( geometryNormal, directLight.direction ) );
 			#endif
 		} else {
 			// The rim light from the far side is a highlight: it doesn't fill the shade.
 			directLight.color *= mix( 0.45, 1.0, fcLit );
 		}
 		#endif
+		// Clouds drifting over (see atmos.ts) take the sunlight and leave the sky's.
+		if ( fcIsSun( directLight.direction ) ) directLight.color *= 1.0 - fcCloud;
 
 		${b.slice(reAt)}`;
-  C.lights_fragment_begin = `#ifdef FC_GROUND
+  C.lights_fragment_begin = `fcSunView = normalize( ( viewMatrix * vec4( ${glslVec(SUN_DIR)}, 0.0 ) ).xyz );
+#ifdef FC_GROUND
 	fcWarmth = smoothstep( 0.0, 0.25, ( diffuseColor.r - diffuseColor.g ) / max( diffuseColor.r, 0.001 ) );
+	vec3 fcUp = normalize( ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz );
+	vec3 fcTilt = normal - fcUp * dot( normal, fcUp );
+	fcGroundN = normalize( normal + fcTilt * ( ${GROUND_RELIEF.toFixed(2)} / ( 1.0 + ${(GROUND_RELIEF - 1).toFixed(2)} * length( fcTilt ) ) - 1.0 ) );
+#endif
+// How much cloud shade falls here (see atmos.ts), as much on animals and their rides as on the ground. (Measured: with
+// less they're harder to spot. Most rides are dark, and stand out by being darker than what's behind them.) Gifts are
+// bright, and stand out by staying in the sun.
+float fcCloud = 0.0;
+#if defined( USE_FOG ) && !defined( FC_GIFT )
+	if ( fogAtmo2.y > 0.0 ) fcCloud = fogAtmo2.y * fogCloud( vFogWorld.xz );
+#endif
+#ifdef FC_LEAF
+	fcSun *= mix( ${LEAF_DEEP.toFixed(2)}, 1.0, smoothstep( 0.45, 0.95, fcAO ) );
 #endif
 ${b}`;
   C.lights_fragment_end = `${C.lights_fragment_end}
+#ifdef FC_LEAF
+	float fcEdge = 1.0 - saturate( dot( geometryNormal, geometryViewDir ) );
+	reflectedLight.directDiffuse *= 1.0 + ${LEAF_EDGE.toFixed(2)} * fcEdge * fcEdge * fcEdge;
+#endif
 #ifdef FC_SHADE
 	reflectedLight.indirectDiffuse *= fcAO;
 	// Shade is lit by the blue sky alone (no warm light bounced from sunlit ground): where the sun doesn't reach, the fill cools.
@@ -211,6 +264,12 @@ ${b}`;
 	#endif
 #endif
 `;
+}
+
+/** Light a tree's crown softly, by the sun's real angle (see LEAF_SIDE). */
+export function leafLit<T extends THREE.Material>(mat: T): T {
+  mat.defines = { ...(mat.defines ?? {}), FC_LEAF: "" };
+  return mat;
 }
 
 /** How much sun (x) and sky (y) reach something that moves about: set each frame from the baked shade. */
@@ -270,6 +329,29 @@ export function shadeToon(mat: THREE.Material, shade: ShadeUniform | null, insta
     return `${ownKey ? beforeKey.call(this) : before.toString()}|shade${instanced ? "-i" : ""}`;
   };
   mat.needsUpdate = true;
+}
+
+/** The stand-out twin of each material, made once (see standOut). */
+const twins = new WeakMap<THREE.Material, THREE.Material>();
+
+/**
+ * Keep everything under `root` easy to spot, like a gift: a softer dark side
+ * and little of the far air, as the animals have (FC_ACTOR), and no cloud
+ * shade (FC_GIFT). Its materials may be shared with other things, so it gets
+ * twins of its own.
+ */
+export function standOut(root: THREE.Object3D): void {
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh || Array.isArray(mesh.material)) return;
+    let twin = twins.get(mesh.material);
+    if (!twin) {
+      twin = mesh.material.clone();
+      twin.defines = { ...(twin.defines ?? {}), FC_ACTOR: "", FC_GIFT: "" };
+      twins.set(mesh.material, twin);
+    }
+    mesh.material = twin;
+  });
 }
 
 /**

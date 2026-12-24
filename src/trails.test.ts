@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { trailGap, trailWeight, trailsFor } from "./trails";
-import { noiseData } from "./groundpaint";
+import { bladeData, noiseData, paintFor } from "./groundpaint";
 
 describe("worn trails", () => {
   const bases = [
@@ -72,6 +72,45 @@ describe("ground paint noise", () => {
         hi = Math.max(hi, d[i]);
       }
       expect(hi - lo).toBeGreaterThan(120);
+    }
+  });
+});
+
+describe("painted grass", () => {
+  const n = 128;
+  const d = bladeData(n);
+
+  it("leaves the lawn as bright as it was: its strokes average out to the middle", () => {
+    expect(d.reduce((a, b) => a + b, 0) / d.length).toBeCloseTo(127.5, 0);
+  });
+
+  it("has dark roots and sunlit tips, not an even gray", () => {
+    const sorted = Uint8Array.from(d).sort();
+    expect(sorted[Math.floor(sorted.length * 0.02)]).toBeLessThan(90);
+    expect(sorted[Math.floor(sorted.length * 0.98)]).toBeGreaterThan(170);
+  });
+
+  it("tiles: strokes that cross an edge carry on at the other side", () => {
+    // Neighbors across the seam differ about as much as neighbors anywhere else.
+    let seam = 0;
+    let inside = 0;
+    for (let y = 0; y < n; y++) {
+      seam += Math.abs(d[y * n] - d[y * n + n - 1]);
+      inside += Math.abs(d[y * n + 40] - d[y * n + 41]);
+    }
+    expect(seam / inside).toBeLessThan(1.6);
+  });
+
+  it("grows on the green worlds only, never on snow, sand dunes or lava", () => {
+    for (const id of ["home", "reef", "lagoon", "storm", "harbor", "timberlands", "bluffs"]) expect(paintFor(id, "#ffe0a0").blades, id).toBeGreaterThan(0.3);
+    for (const id of ["frost", "snowpeak", "dunes", "lava"]) expect(paintFor(id, "#ffe0a0").blades, id).toBe(0);
+  });
+
+  it("leaves light and dark to the sun: the painted patches hardly change how bright the grass is", () => {
+    const bright = (c: { r: number; g: number; b: number }) => c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722;
+    for (const id of ["home", "bluffs"]) {
+      const { cool, warm } = paintFor(id, "#ffe0a0");
+      for (const c of [cool, warm]) expect(Math.abs(bright(c) - 1), id).toBeLessThan(0.1);
     }
   });
 });

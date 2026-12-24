@@ -109,4 +109,4 @@ export function artFor(label: string): HudArt | null {
 }
 
 /** Is this button's label a countdown ("7s", "MISSILE4"), rather than ammo ("2/4") or a name? */
-export const countsDown = (label: string): boolean => /^\d+s|(^|[A-Z+])\d+s?$/.test(label);
+export const countsDown = (label: string): boolean => /^\d+(s|[A-Z])|(^|[A-Z+])\d+s?$/.test(label);

@@ -46,6 +46,9 @@ const CFLAG_STRIP_ORDER = [3, 0, 1, 2, 4];
 
 const MAP_W = 164;
 const MAP_H = Math.round((MAP_W * WORLD_HALF_X) / WORLD_HALF_Z);
+/** The corner map on the smallest phones. */
+const MAP_SMALL_W = 120;
+const MAP_SMALL_H = Math.round((MAP_SMALL_W * MAP_H) / MAP_W);
 
 const CSS = `
 /* The notch margins. Framed on TrueAIGaming.com the page already keeps the frame clear of the notch,
@@ -67,6 +70,8 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-cflag{display:flex;flex-direction:column;align-items:center;gap:2px;white-space:nowrap}
 .fc-cflag .row{display:flex;align-items:center;gap:5px}
 .fc-cflag i{width:16px;height:16px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;font-style:normal;font-size:11px;font-weight:900;background:rgba(255,255,255,.22);border:2px solid rgba(255,255,255,.65);color:#fff}
+@media (max-width:760px){html:not(.fc-ds) .fc-cflag .row span{display:none}html:not(.fc-ds) .fc-cflags{gap:7px;padding:4px 9px}}
+@media (max-width:620px){html:not(.fc-ds) .fc-cflags{left:186px;gap:5px;padding:4px 8px}html:not(.fc-ds) .fc-cflag .bar{min-width:26px}html:not(.fc-ds) .fc-tick .face,html:not(.fc-ds) .fc-tick-m{font-size:11px;letter-spacing:.3px;padding:0 9px}html:not(.fc-ds) .fc-tick.conq{left:186px}html:not(.fc-ds) .fc-left .fc-cflags{left:calc(100% - 188px);top:calc(max(10px,var(--fc-sa-top)) + 58px)}html:not(.fc-ds) .fc-left .fc-tick.conq{left:calc(100% - 188px);top:calc(max(10px,var(--fc-sa-top)) + 84px)}}
 .fc-cflag.c0 i{background:${TEAMS[0].color};border-color:#fff}
 .fc-cflag.c1 i{background:${TEAMS[1].color};border-color:#fff}
 .fc-cflag.hot i{animation:fcbreath .6s ease-in-out infinite}
@@ -87,6 +92,10 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-stryker .sub{font-size:10px;font-weight:800;letter-spacing:.45px;color:#cbd5e1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .fc-alert{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 106px);left:50%;transform:translateX(-50%);display:none;align-items:center;gap:7px;padding:5px 12px;border-radius:8px;background:rgba(218,38,56,.94);color:#fff;font-weight:900;font-size:12px;letter-spacing:.9px;white-space:nowrap;border:2px solid #ffd166;box-shadow:0 0 16px rgba(232,69,91,.7),0 3px 0 rgba(43,35,64,.3);animation:fcalert .45s ease-in-out infinite}
 .fc-alert.on{display:flex}
+/* A warning comes right under the score and the news, over any tip, and clear of a flyer's LOOP and ROLL. */
+html:not(.fc-ds) .fc-hud:not(.fc-conq) .fc-alert{top:calc(max(10px,var(--fc-sa-top)) + 78px)}
+.fc-alarm .fc-coach{visibility:hidden}
+@media (max-width:620px){html:not(.fc-ds) .fc-alert{left:calc(50% - 28px);padding:4px 9px;gap:5px;font-size:11px;letter-spacing:.4px}html:not(.fc-ds) .fc-conq .fc-alert{left:calc(50% - 116px)}}
 /* A rival flyer on your tail: the missile alert's shape in amber, and a glow on the button that shakes it off. */
 .fc-alert.tail{top:calc(max(10px,var(--fc-sa-top)) + 138px);background:rgba(196,96,12,.94);border-color:#fff3d6;box-shadow:0 0 12px rgba(255,159,28,.6),0 3px 0 rgba(43,35,64,.3);animation:none}
 .fc-btn.shake{outline:3px solid #ffd166;outline-offset:2px;animation:fcshake .5s ease-in-out infinite alternate}
@@ -120,6 +129,10 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-map-mag:active{transform:scale(.93)}
 .fc-map-mag svg{width:14px;height:14px;flex:none;stroke:currentColor;fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
 @media (max-width:760px){.fc-map-mag{top:calc(max(10px,var(--fc-sa-top)) + 44px);right:calc(max(10px,var(--fc-sa-right)) + ${MAP_W}px + 6px);height:30px;padding:0 8px 0 7px;font-size:11px}}
+/* The smallest phones: a smaller map leaves the score whole, and the zoom button goes under it, clear of LOOP and the land's name. */
+@media (max-width:620px){html:not(.fc-ds) .fc-map{width:${MAP_SMALL_W}px;height:${MAP_SMALL_H}px}html:not(.fc-ds) .fc-map-mag{top:calc(max(10px,var(--fc-sa-top)) + ${MAP_SMALL_H + 6}px);right:max(10px,var(--fc-sa-right))}
+/* A medic who flies has a button more, right under the map (Settings still has the zoom). */
+html:not(.fc-ds) .fc-crowded .fc-map{width:100px;height:${Math.round((100 * MAP_H) / MAP_W)}px}html:not(.fc-ds) .fc-crowded .fc-map-mag{display:none}}
 .fc-tick{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 48px);left:50%;transform:translateX(-50%);width:120px;height:24px;perspective:260px;transition:width .25s ease;pointer-events:none}
 .fc-tick.conq{top:calc(max(10px,var(--fc-sa-top)) + 72px)}
 .fc-tick .cube{position:absolute;inset:0;transform-style:preserve-3d;transform:translateZ(-12px)}
@@ -140,6 +153,7 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-still .fc-count.show{animation:fcfadeonly .8s linear forwards!important;transform:translate(-50%,-50%)}
 .fc-sb{position:absolute;display:none;gap:5px;pointer-events:none;font-weight:900;font-size:12px;line-height:1;color:${PALETTE.ink};opacity:.88;cursor:pointer}
 .fc-sb.on{display:flex;pointer-events:auto}
+.fc-sb.slim .col+.col{display:none}
 .fc-sb .col{flex:1 1 0;min-width:0;display:flex;flex-direction:column;padding:4px 6px 5px;border-radius:9px;background:rgba(255,255,255,.45);box-shadow:inset 0 0 0 1.5px rgba(43,35,64,.07)}
 .fc-sb .hd,.fc-sb .r{display:grid;grid-template-columns:minmax(0,1fr) 26px;align-items:center;column-gap:2px;height:16px;padding:0 3px}
 .fc-sb.open .hd,.fc-sb.open .r{grid-template-columns:minmax(0,1fr) 26px 20px 30px 20px}
@@ -216,6 +230,10 @@ html:not(.fc-ds) .fc-big .fc-pad.air .fc-special{width:72px;height:72px;right:ma
 .fc-big .fc-roll,.fc-big .fc-loop{width:72px;height:72px;right:max(152px,calc(var(--fc-sa-right) + 142px))}
 .fc-big .fc-roll{bottom:max(130px,calc(var(--fc-sa-bottom) + 120px))}
 .fc-big .fc-loop{bottom:max(212px,calc(var(--fc-sa-bottom) + 202px))}
+/* Big Buttons on a short screen: ROLL and LOOP sit closer, so LOOP stays under the score, the map and its zoom. */
+@media (max-height:380px){html:not(.fc-ds) .fc-big .fc-roll{bottom:max(124px,calc(var(--fc-sa-bottom) + 114px))}html:not(.fc-ds) .fc-big .fc-loop{bottom:max(200px,calc(var(--fc-sa-bottom) + 190px))}}
+@media (max-height:380px){html:not(.fc-ds) .fc-big.fc-crowded .fc-map{width:100px;height:${Math.round((100 * MAP_H) / MAP_W)}px}}
+@media (max-height:340px){html:not(.fc-ds) .fc-big .fc-loop{width:62px;height:62px}}
 .fc-big .fc-pad.air .fc-dive{right:max(44px,calc(var(--fc-sa-right) + 34px));bottom:max(228px,calc(var(--fc-sa-bottom) + 218px));width:66px;height:66px}
 .fc-ds .fc-roll,.fc-ds .fc-loop,.fc-ds .fc-big .fc-roll,.fc-ds .fc-big .fc-loop{width:48px;height:48px;right:180px;font-size:11px}
 .fc-ds .fc-roll,.fc-ds .fc-big .fc-roll{bottom:14px}
@@ -248,6 +266,11 @@ html:not(.fc-ds) .fc-big .fc-pad.air .fc-special{width:72px;height:72px;right:ma
 .fc-revbar i{width:150px;height:8px;border-radius:4px;background:rgba(255,255,255,.22);overflow:hidden}
 .fc-revbar u{display:block;height:100%;background:#3cbf7a;width:0%}
 .fc-capbar{position:absolute;left:50%;bottom:max(22px,var(--fc-sa-bottom));transform:translateX(-50%);display:none;flex-direction:column;align-items:center;gap:4px;min-width:210px;padding:7px 14px;border-radius:12px;background:rgba(22,18,36,.84);color:#fff;font-size:11px;font-weight:800;letter-spacing:.45px;box-shadow:0 3px 0 rgba(18,14,30,.35);border:1.5px solid rgba(255,255,255,.22)}
+/* On a small phone the zone's bar stands left of the thumb buttons, and over the steering hint. */
+@media (max-width:760px){html:not(.fc-ds) .fc-capbar{left:auto;right:calc(max(226px,var(--fc-sa-right) + 216px) + 74px);transform:none}}
+@media (max-width:620px){html:not(.fc-ds) .fc-capbar{bottom:max(64px,calc(var(--fc-sa-bottom) + 54px))}}
+@media (max-width:760px){html:not(.fc-ds) .fc-big .fc-capbar{right:calc(max(248px,var(--fc-sa-right) + 238px) + 84px);bottom:max(64px,calc(var(--fc-sa-bottom) + 54px))}}
+@media (max-width:760px){html:not(.fc-ds) .fc-left .fc-capbar{right:auto;left:calc(max(226px,var(--fc-sa-left) + 216px) + 74px)}html:not(.fc-ds) .fc-left.fc-big .fc-capbar{left:calc(max(248px,var(--fc-sa-left) + 238px) + 84px)}}
 .fc-capbar.on{display:flex}
 .fc-capbar .hd{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%}
 .fc-capbar .hd b{font-size:12px;letter-spacing:.6px}
@@ -328,14 +351,12 @@ html:not(.fc-ds) .fc-big .fc-pad.air .fc-special{width:72px;height:72px;right:ma
 .fc-knob{position:absolute;width:56px;height:56px;margin:-28px 0 0 -28px;border-radius:50%;background:#fffaf0;box-shadow:inset 0 0 0 3px ${PALETTE.ink},inset 0 -8px 0 3px rgba(43,35,64,.16),0 4px 0 ${PALETTE.ink};display:none}
 .fc-coach{position:absolute;left:50%;top:max(118px,calc(var(--fc-sa-top,0px) + 112px));transform:translateX(-50%);width:max-content;box-sizing:border-box;max-width:min(86vw,520px);padding:10px 16px;border-radius:14px;background:rgba(43,35,64,.86);color:#fff;font-weight:800;font-size:15px;text-align:center;border:0 solid transparent;display:none;pointer-events:none;z-index:3}
 .fc-coach.on{display:block}
-/* On a wide enough view a tip takes the spot of the land's name, right under the score, so the middle stays clear.
+/* Sideways, a tip takes the spot of the land's name, right under the score, so the middle stays clear.
    News still shows: the tip steps down for it. */
-@media (min-width:761px){
 html:not(.fc-ds) .fc-tip .fc-tick.rest:not(.conq){opacity:0}
 html:not(.fc-ds) .fc-tick:not(.conq)~.fc-coach{top:calc(max(10px,var(--fc-sa-top,0px)) + 80px);padding:6px 14px;font-size:14px}
 html:not(.fc-ds) .fc-tick.rest:not(.conq)~.fc-coach{top:calc(max(10px,var(--fc-sa-top,0px)) + 53px)}
 html:not(.fc-ds) .fc-goal:not([hidden])~.fc-coach{top:calc(max(10px,var(--fc-sa-top,0px)) + 80px)!important}
-}
 @media (min-width:760px){html:not(.fc-ds) .fc-hearts:not(.many){left:calc(max(10px,var(--fc-sa-left)) + 140px);top:calc(max(10px,var(--fc-sa-top)) + 8px)}}
 .fc-coach.pop{animation:fcin .35s cubic-bezier(.3,1.5,.5,1)}
 .fc-coach.praise{color:#a9f59a}
@@ -386,7 +407,7 @@ html:not(.fc-ds) .fc-goal:not([hidden])~.fc-coach{top:calc(max(10px,var(--fc-sa-
 .fc-way .chip.ink{color:${PALETTE.ink}}
 .fc-way .chip span{font-weight:800;font-variant-numeric:tabular-nums;opacity:.92}
 .fc-way i{position:absolute;left:0;top:0;width:0;height:0;margin:-7px 0 0 -8px;border-left:8px solid transparent;border-right:8px solid transparent;border-bottom:13px solid #fff;filter:drop-shadow(0 2px 0 rgba(43,35,64,.35))}
-.fc-way.near .chip,.fc-way.near i{opacity:0}
+.fc-way:is(.near,.cramped) .chip,.fc-way:is(.near,.cramped) i{opacity:0}
 .fc-call{position:absolute;left:50%;top:30%;transform:translate(-50%,-50%) scale(.6);font-weight:900;font-size:44px;color:#fff;-webkit-text-stroke:2px ${PALETTE.ink};paint-order:stroke fill;opacity:0;transition:transform .18s cubic-bezier(.3,1.6,.5,1),opacity .18s;white-space:nowrap}
 .fc-call.show{transform:translate(-50%,-50%) scale(1);opacity:1}
 .fc-top-left{position:absolute;top:max(10px,var(--fc-sa-top));left:max(10px,var(--fc-sa-left));display:flex;align-items:center;gap:6px;pointer-events:auto;z-index:2}
@@ -588,6 +609,17 @@ html:not(.fc-ds) .riders .fc-play{padding:7px 16px;font-size:15px;letter-spacing
 .fc-results .fc-next i{height:12px}
 .fc-results .fc-next small{font-size:10.5px}
 .fc-results .go{margin-top:8px;padding:6px 22px 7px;font-size:16px}
+}
+/* PLAY AGAIN and CHANGE SETUP stay on screen however much a match paid: the rest scrolls under them. */
+.fc-results .row2{position:sticky;bottom:-18px;z-index:2;margin:0 -22px -18px;padding:0 22px 18px;background:linear-gradient(180deg,rgba(255,250,240,0),#fffaf0 14px)}
+@media (max-height:460px){.fc-results .row2{padding-top:10px!important;background:linear-gradient(180deg,rgba(255,250,240,0),rgba(255,250,240,.85) 14px,#fffaf0 26px)}}
+.fc-ds .fc-results .row2{bottom:-12px;margin:0 -14px -12px;padding:0 14px 12px}
+@media (max-height:460px){
+.fc-results .row2{bottom:-12px;margin:0 -18px -12px;padding:0 18px 12px}
+.fc-results .fc-rewards{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:3px 14px;margin-top:5px}
+.fc-results .fc-rewards>*{margin:0}
+.fc-results .fc-rewards .fc-next{flex:1 1 100%}
+.fc-results .fc-rewards .fc-new{margin:0 2px}
 }
 .fc-results .box{animation:fcin .45s cubic-bezier(.3,1.5,.5,1)}
 @keyframes fcin{0%{transform:scale(.7) translateY(30px);opacity:0}100%{transform:none;opacity:1}}
@@ -1702,6 +1734,10 @@ export function createHud(controls: Controls): Hud {
     sfx.pick();
   });
   /** Fit the scoreboard to the layout: where it goes and how many rows it has room for. */
+  /** You fly: LOOP and ROLL are on the pad. */
+  let flyerPad = false;
+  /** A flying medic: its BOMB is on the pad too, over ITEM. */
+  let crowdedPad = false;
   const placeBoard = () => {
     const ROW = (split ? BOARD_ROW_DS : BOARD_ROW) * TEXT_SCALE[settings.textSize];
     const CHROME = ROW + 12;
@@ -1716,15 +1752,19 @@ export function createHud(controls: Controls): Hud {
       const top = b.y + 8;
       h = boardOpen ? b.h - 16 : boardReserve(b, Math.min(BOARD_SMALL_ROWS, teamSize)) - 16;
       Object.assign(board.style, { left: `${b.x + left}px`, top: `${top}px`, width: `${Math.max(0, b.w - left - right)}px`, height: "", right: "" });
-      board.classList.remove("wide");
+      board.classList.remove("wide", "slim");
     } else {
       // Under the minimap: down to just above the item button, or, open, to the
       // bottom of the screen for the few seconds it stays open.
       const sa = readInsets();
       const top = Math.max(10, sa.top) + MAP_H + 8;
-      const buttons = (settings.bigButtons ? 142 + 76 : 130 + 64) + 10;
+      const buttons = (crowdedPad ? (settings.bigButtons ? 228 + 66 : 204 + 60) : settings.bigButtons ? 142 + 76 : 130 + 64) + 10;
       h = window.innerHeight - top - (boardOpen ? Math.max(10, sa.bottom) : Math.max(buttons, sa.bottom + buttons - 10));
-      Object.assign(board.style, { left: "", top: `${top}px`, right: `${Math.max(10, sa.right)}px`, width: boardOpen ? "360px" : "264px", height: "" });
+      // A flyer's LOOP reaches up into it on a phone: there it shows your team only, in the room to LOOP's right.
+      const loopTop = window.innerHeight - (settings.bigButtons ? 284 : 254) - sa.bottom;
+      const slim = !boardOpen && flyerPad && loopTop - 4 < top + Math.min(h, CHROME + ROW * Math.min(BOARD_SMALL_ROWS, teamSize));
+      board.classList.toggle("slim", slim);
+      Object.assign(board.style, { left: "", top: `${top}px`, right: `${Math.max(10, sa.right)}px`, width: boardOpen ? "360px" : slim ? "124px" : "264px", height: "" });
       board.classList.add("wide");
     }
     const fits = Math.floor((h - CHROME) / ROW);
@@ -1795,6 +1835,8 @@ export function createHud(controls: Controls): Hud {
   let wayPad: Pad = { top: 90, right: 50, bottom: 30, left: 50 };
   let wayPadKey = "";
   let wayPadAge = 0;
+  /** The thumb buttons on show, measured with wayPad. */
+  let wayBtns: DOMRect[] = [];
   let wayLast = 0;
 
   const stick = el("div", "fc-stick", root);
@@ -2749,29 +2791,35 @@ export function createHud(controls: Controls): Hud {
 
   const coachTip = el("div", "fc-coach", root);
   let nudgeAge = 0;
+  /** Which thumb buttons are up, without measuring anything: when this changes, the tip and the marker look again. */
+  const padKey = () => padBtns.map((n) => n.style.display[0] ?? "").join() + pad.className + root.className;
+  let tipPadKey = "";
   /** Keep a tip clear of the thumb buttons: slide it sideways, and narrow it if it has to. */
   const nudgeTip = () => {
+    tipPadKey = padKey();
     coachTip.style.marginLeft = "0px";
     coachTip.style.maxWidth = "";
     if (!coachTip.classList.contains("on")) return;
     const base = root.getBoundingClientRect();
-    const buttons = [...pad.querySelectorAll<HTMLElement>(".fc-btn")].map((n) => n.getBoundingClientRect()).filter((q) => q.width > 0);
+    // The thumb buttons are all on one side, by hand, though on the smallest phones some reach past the middle.
+    const buttons = [...padBtns, hearts, mapZoomBtn, map]
+      .map((n) => ({ q: n.getBoundingClientRect(), right: n === hearts ? false : n === map || n === mapZoomBtn ? true : !settings.leftHanded }))
+      .filter(({ q }) => q.width > 0);
     for (let pass = 0; pass < 2; pass++) {
       // Layout boxes, not the screen's: the pop-in scales the tip as it lands.
       const w = coachTip.offsetWidth;
       const left = base.left + coachTip.offsetLeft - w / 2;
       const top = base.top + coachTip.offsetTop;
       const bottom = top + coachTip.offsetHeight;
-      const mid = left + w / 2;
       let from = 8;
       let to = window.innerWidth - 8;
-      for (const q of buttons) {
+      for (const { q, right } of buttons) {
         if (q.bottom <= top || q.top >= bottom) continue;
-        if ((q.left + q.right) / 2 > mid) to = Math.min(to, q.left - 10);
+        if (right) to = Math.min(to, q.left - 10);
         else from = Math.max(from, q.right + 10);
       }
       const room = to - from;
-      if (room < 200) return;
+      if (room < 150) return;
       if (w > room) {
         coachTip.style.maxWidth = `${Math.floor(room)}px`;
         continue;
@@ -2856,7 +2904,9 @@ export function createHud(controls: Controls): Hud {
       // now and then, not every frame, as reading the layout costs.
       const v = w.view;
       const tipOn = coachTip.classList.contains("on");
-      const key = `${v.left},${v.top},${v.width},${v.height},${tipOn ? coachTip.textContent?.length : 0},${tick.className}`;
+      const alarm = [missileAlert, tailAlert].find((n) => n.classList.contains("on"));
+      root.classList.toggle("fc-alarm", !!alarm);
+      const key = `${alarm ? "!" : ""}${v.left},${v.top},${v.width},${v.height},${tipOn ? coachTip.textContent?.length : 0},${tick.className},${capBar.classList.contains("on")},${padKey()}`;
       if (key !== wayPadKey || --wayPadAge <= 0) {
         wayPadKey = key;
         wayPadAge = 90;
@@ -2870,21 +2920,45 @@ export function createHud(controls: Controls): Hud {
           const cr = coachTip.getBoundingClientRect();
           if (cr.bottom > v.top && cr.bottom < v.top + v.height * 0.6) top = Math.max(top, cr.bottom - v.top + 6);
         }
+        if (alarm) {
+          const ar = alarm.getBoundingClientRect();
+          if (ar.bottom > v.top && ar.bottom < v.top + v.height * 0.6) top = Math.max(top, ar.bottom - v.top + 4);
+        }
+        // Under it, the zone's bar.
+        const zone = capBar.classList.contains("on") ? capBar.getBoundingClientRect() : null;
+        const over = zone && zone.top > v.top + v.height * 0.45 ? v.top + v.height - zone.top : 0;
+        wayBtns = padBtns.map((n) => n.getBoundingClientRect()).filter((q) => q.width > 0);
         wayPad = {
           top,
           right: Math.max(0, v.left + v.width - ir.right) + 12,
-          bottom: Math.max(0, v.top + v.height - ir.bottom) + 14,
+          bottom: Math.max(over, v.top + v.height - ir.bottom) + 14,
           left: Math.max(0, ir.left - v.left) + 12,
         };
       }
       const { w: hw, h: hh } = wayHalf;
       // Over the goal the chip stands on its arrow, so it needs its whole height above the point.
       const pad = { top: wayPad.top + hh * 2 + 14, right: wayPad.right + hw, bottom: wayPad.bottom + hh + 12, left: wayPad.left + hw };
+      // No room between the tip and the zone's bar on the smallest phones: it waits for the tip to go.
+      way.classList.toggle("cramped", pad.top + pad.bottom > v.height);
       const orbit = Math.min(115, v.height * 0.3);
       const spot = placeMarker(w.ndcX, w.ndcY, w.behind, w.turn, { x: w.meX, y: w.meY }, v, pad, orbit);
       // Straight past your animal's head it stands higher, so it never covers it.
       const clearY = w.meY - Math.min(118, v.height * 0.31);
       if (spot.over && Math.abs(spot.x - w.meX) < hw + 34 && spot.y > clearY && spot.y < w.meY) spot.y = Math.max(pad.top + v.top, clearY);
+      // Never on a thumb button: it steps to the middle's side of it and points at the goal from there.
+      const goalX = spot.x;
+      const goalY = spot.y;
+      for (const q of wayBtns) {
+        const cy = spot.over ? spot.y - hh - 12 : spot.y;
+        if (spot.x + hw + 6 <= q.left || spot.x - hw - 6 >= q.right || cy + hh + 6 <= q.top || cy - hh - 6 >= q.bottom) continue;
+        const inward = settings.leftHanded ? q.right + hw + 10 : q.left - hw - 10;
+        if (Math.abs(inward - goalX) < v.width * 0.5) spot.x = inward;
+        if (spot.over) {
+          spot.over = false;
+          spot.y = cy;
+          spot.angle = Math.atan2(goalX - spot.x, spot.y - goalY);
+        }
+      }
       // Over the goal it sticks to it; beside you it glides, and it glides between the two.
       const k = !wayAt || (spot.over && wayOver) ? 1 : 1 - Math.exp(-dt * 14);
       const x = wayAt ? wayAt.x + (spot.x - wayAt.x) * k : spot.x;
@@ -2998,7 +3072,7 @@ export function createHud(controls: Controls): Hud {
         void coachTip.offsetWidth;
         coachTip.classList.add("pop");
         nudgeTip();
-      } else if (text && ++nudgeAge % 20 === 0) {
+      } else if (text && (++nudgeAge % 20 === 0 || padKey() !== tipPadKey)) {
         // Buttons come and go (a special, a tower): check again now and then.
         nudgeTip();
       }
@@ -3237,6 +3311,7 @@ export function createHud(controls: Controls): Hud {
       const isConquest = m.mode === "conquest";
       cflagsBar.classList.toggle("on", isConquest);
       tick.classList.toggle("conq", isConquest);
+      root.classList.toggle("fc-conq", isConquest);
       if (isConquest) {
         m.controlFlags.forEach((cf, idx) => {
           const ui = cflagEls[idx];
@@ -3832,6 +3907,13 @@ export function createHud(controls: Controls): Hud {
       else if (told) roll(newsFace(told));
       pad.classList.toggle("medic", me.medic);
       pad.classList.toggle("air", flyer);
+      const crowded = flyer && me.medic;
+      if (flyer !== flyerPad || crowded !== crowdedPad) {
+        flyerPad = flyer;
+        crowdedPad = crowded;
+        root.classList.toggle("fc-crowded", crowded);
+        placeBoard();
+      }
       if (flyer) {
         // Each fills back up round the edge while it reloads.
         const ring = (node: HTMLElement, left: number, full: number, col: string, label: string, shown: string): string => {
@@ -4585,12 +4667,14 @@ export function createHud(controls: Controls): Hud {
           if (pl.you) r.classList.add("you");
         }
       }
+      // The rewards: on a short screen they pack side by side, and scroll under the buttons if they still don't fit.
+      const rewards = el("div", "fc-rewards", box);
       // What this match paid, a new best and anything it opened.
       if (award) {
-        const earn = el("div", "fc-earn", box);
+        const earn = el("div", "fc-earn", rewards);
         earn.innerHTML = `<b>+${fmt(award.gained)}</b> POINTS` + (award.record ? ` · NEW BEST ON ${worldById(m.world.id).name.toUpperCase()}!` : "");
         if (award.opened.length) {
-          const opened = el("div", "", box);
+          const opened = el("div", "", rewards);
           for (const id of award.opened) el("span", "fc-new", opened).textContent = `NEW: ${unlockName(id).toUpperCase()}`;
           sfx.bank(0, 1);
         }
@@ -4599,7 +4683,7 @@ export function createHud(controls: Controls): Hud {
         if (progress && next) {
           const prevAt = [...UNLOCKS].reverse().find((u) => u.at <= progress.points)?.at ?? 0;
           const span = next.at - prevAt;
-          const bar = el("div", "fc-next", box);
+          const bar = el("div", "fc-next", rewards);
           const ids = [...(next.animals ?? []), ...(next.worlds ?? []), ...(next.modes ?? [])];
           el("small", "", bar).textContent = `NEXT: ${ids.map(unlockName).join(", ").toUpperCase()} · ${fmt(next.at - progress.points)} TO GO`;
           const fill = el("u", "", el("i", "", bar));
@@ -4611,7 +4695,7 @@ export function createHud(controls: Controls): Hud {
       if (award?.mastery) {
         const mx = award.mastery;
         const up = mx.to > mx.from;
-        const line = el("div", `fc-mastery${up ? " up" : ""}`, box);
+        const line = el("div", `fc-mastery${up ? " up" : ""}`, rewards);
         line.textContent = up
           ? `${me.def.name.toUpperCase()} MASTERY LEVEL ${mx.to}${mx.to >= MAX_LEVEL ? " · MAX!" : "!"}`
           : `+${fmt(mx.gained)} ${me.def.name.toUpperCase()} MASTERY · LEVEL ${mx.to}`;
@@ -4619,15 +4703,15 @@ export function createHud(controls: Controls): Hud {
       if (award?.stars) {
         const st = award.stars;
         const what = [st & 1 ? "WIN" : "", st & 2 ? "WIN ON HARD" : ""].filter(Boolean).join(" + ");
-        el("div", "fc-mastery up", box).textContent = `★ NEW STAR${st & 1 && st & 2 ? "S" : ""} ON ${worldById(m.world.id).name.toUpperCase()}: ${what}`;
+        el("div", "fc-mastery up", rewards).textContent = `★ NEW STAR${st & 1 && st & 2 ? "S" : ""} ON ${worldById(m.world.id).name.toUpperCase()}: ${what}`;
       }
       if (award?.gifts?.length) {
-        const opened = el("div", "", box);
+        const opened = el("div", "", rewards);
         for (const id of award.gifts) el("span", "fc-new", opened).textContent = `NEW LOOK: ${(cosmetic(id)?.name ?? id).toUpperCase()}`;
       }
       // Today's Flag: the goal, and the bonus and streak when it's cleared.
       if (daily) {
-        const line = el("div", `fc-daily${daily.done ? " done" : ""}`, box);
+        const line = el("div", `fc-daily${daily.done ? " done" : ""}`, rewards);
         const streak = daily.streak > 1 ? ` · ${daily.streak} DAYS IN A ROW` : "";
         line.textContent = daily.done
           ? daily.bonus
