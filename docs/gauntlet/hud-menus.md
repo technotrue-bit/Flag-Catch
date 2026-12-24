@@ -254,6 +254,7 @@ to share the usage limit with the other lanes.
   shoreline halos don't line up". The shore and cliffs are fixed since, with no judge after that. There is no loading screen of
   either bar game to compare with.
 - **Speed:** the first paint is level with the old screen on a processor slowed four times (92 to 160 ms before, 108 to 156 ms now):
-  the name and bar are painted first and the scenery a frame later. Building the match card takes under 2 ms. The big picture takes 1.3 to 2.7 s of work in all at that slowdown,
-  spread over 160 to 300 frames; its worst single frame was 25 ms. Not measured on a real phone.
+  the name and bar are painted first and the scenery a frame later. Building the match card takes under 2 ms. The big picture takes 1.5 to 2.6 s of work in all at that slowdown,
+  spread over 190 to 290 frames; its worst single frame was 28 ms. A map card now takes 190 to 365 ms in all (80 to 300 before),
+  still about 5 ms a frame. Not measured on a real phone.
 - **Next:** more kinds of tree on one island; the match HUD, which still loses to Overwatch for want of "a single visual system".
