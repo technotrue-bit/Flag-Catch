@@ -360,6 +360,7 @@ html:not(.fc-ds) .fc-goal:not([hidden])~.fc-coach{top:calc(max(10px,var(--fc-sa-
 .fc-special.gren.down{animation:fc-gcharge .28s ease-out forwards}
 @keyframes fc-gcharge{from{box-shadow:0 0 0 0 rgba(255,209,102,0)}to{box-shadow:0 0 0 5px rgba(255,209,102,.95),0 0 18px 4px rgba(255,159,28,.75)}}
 .fc-special.salvo{background:#ff2d55!important;animation:fc-salvo .32s ease-in-out infinite alternate}
+.fc-jump.nuke{animation:fc-salvo .32s ease-in-out infinite alternate}
 @keyframes fc-salvo{from{box-shadow:var(--gloss),0 5px 0 ${PALETTE.ink},0 0 0 0 rgba(255,45,85,0)}to{box-shadow:var(--gloss),0 5px 0 ${PALETTE.ink},0 0 16px 6px rgba(255,79,94,.85)}}
 .fc-menu .fc-scope,.fc-hold .fc-scope{display:none!important}
 .fc-lock{position:absolute;left:0;top:0;width:0;height:0;pointer-events:none;z-index:2;display:none}
@@ -2564,6 +2565,7 @@ export function createHud(controls: Controls): Hud {
           ["JUMP & HOP", "#46b4e8", "Water riders crawl on land: tap JUMP just as you land to hop along faster, twice for a big burst. Land riders are slow in deep water."],
           ["SPECIALS", "#f0820f", "Mammoth's TRUNK, Lion's ROAR, Glide Fish's ESCORT and Axolotl's HEAL FLAG fill up as they recharge: use them when rivals are close."],
           ["BLADE", "#e89a1a", "The Dozer Mammoth is the toughest tank: 4 hearts. Hold BLADE to raise the bulldozer blade into a wide wall that stops every hit from the front, for him and teammates behind it (not the sides or back). It takes 3 hearts before it breaks and mends 10s after the last hit. BASH rams with it and leaves rivals dazed."],
+          ["MECH FROG", "#3f9e57", "SWORD cuts for half a heart, and the third hit in a row spins up and smashes down on everyone round it. SHIELD BASH charges with the shield up and the sword pointed out, for a whole heart. HOP folds the robot down into a frog that bounds away almost as fast as the karts (JUMP is a huge leap); FIGHT, SWORD or BASH stands it back up. In the water the same button dives."],
           ["MEDIC", "#3cbf7a", "Axolotl is the only medic: a heal beam, a Heal Flag and a heal cluster bomb. Glide Fish dives under water and brings mini fish."],
           ["HEARTS & CROWN", "#ff9f1c", "Hearts grow back over time and each knockout heals ½ heart. Knock out the crown leader for 4s of speed and faster fire."],
           ["REVERSE & FLY", "#8a74d6", "Pull the stick straight back to reverse, still facing ahead. Flyers never stop: stick up climbs, down dives (a swoop!), left and right turn. ROLL dodges shots, LOOP shakes a chaser. The Heli Axolotl flies like a helicopter: stick up flies forward, down backs up, left and right spin it round, let go to hover; hold UP and DOWN to rise and sink, and stop and hold DOWN to land (push the stick to lift off)."],
@@ -3532,7 +3534,11 @@ export function createHud(controls: Controls): Hud {
                   ? tune.aaReload
                   : ability === "flares"
                     ? tune.flareCooldown
-                    : tune.healFlagCooldown;
+                    : ability === "shieldbash"
+                      ? tune.shieldBashCooldown
+                    : ability === "gunswap"
+                      ? tune.gunSwapTime
+                      : tune.healFlagCooldown;
         const left = Math.max(0, me.specialCd);
         // The grenade launcher loads one at a time: usable with any loaded, its ring fills toward the next one.
         const loaded = ability === "grenade" ? grenadesLeft(me) : 0;
@@ -3549,7 +3555,11 @@ export function createHud(controls: Controls): Hud {
                   ? "#5d7f3e"
                   : ability === "flares"
                     ? "#ff9f1c"
-                    : "#2fd48c";
+                    : ability === "shieldbash"
+                      ? "#3f7fe0"
+                    : ability === "gunswap"
+                      ? "#8e2f4a"
+                      : "#2fd48c";
         const label =
           ability === "grenade"
             ? `GRENADE<small class="fc-gpips">${"●".repeat(loaded)}${"○".repeat(Math.max(0, tune.grenadeVolley - loaded))}</small>`
@@ -3567,7 +3577,11 @@ export function createHud(controls: Controls): Hud {
                     ? flaresOn
                       ? `<small>FLARES</small>${Math.ceil(me.flareT)}s`
                       : "<small>CHAFF</small>FLARES"
-                    : "<small>HEAL</small>FLAG";
+                    : ability === "shieldbash"
+                      ? "<small>SHIELD</small>BASH"
+                    : ability === "gunswap"
+                      ? `<small>SWITCH TO</small>${me.gunMode === 1 ? "TURRET" : "SNIPER"}`
+                      : "<small>HEAL</small>FLAG";
         const each = tune.grenadeCooldown / tune.grenadeVolley;
         const fill =
           ability === "grenade"
@@ -3577,7 +3591,7 @@ export function createHud(controls: Controls): Hud {
         // Turret up and LOCKED on (or active flares): pulse the button.
         specialBtn.classList.toggle("salvo", salvoReady || flaresOn);
         specialBtn.classList.toggle("gren", ability === "grenade");
-        const html = ready || loaded > 0 || flaresOn ? label : ability === "grenade" ? `<small>RELOAD</small>${Math.ceil(left)}s` : `${Math.ceil(left)}s`;
+        const html = ready || loaded > 0 || flaresOn || ability === "gunswap" ? label : ability === "grenade" ? `<small>RELOAD</small>${Math.ceil(left)}s` : `${Math.ceil(left)}s`;
         if (specialBtn.dataset.lbl !== html) {
           specialBtn.dataset.lbl = html;
           specialBtn.innerHTML = html;
@@ -3641,6 +3655,20 @@ export function createHud(controls: Controls): Hud {
             ? `<small>ROCKETS</small><b>${Math.ceil(left)}</b>`
             : `<small>ROCKETS</small>${me.rocketShots}/${tune.groundMissileShots}`;
           jumpBg = recharging ? `conic-gradient(#d9532f ${loaded}deg, #8fa3b8 ${loaded}deg)` : "#d9532f";
+        } else if (me.def.special === "nuke") {
+          // The Night Bat's bomb, with its knockouts toward the nuke; earned, the button is the nuke.
+          const left = Math.max(0, me.bombCd);
+          const loaded = Math.round((1 - left / tune.bombReload) * 36) * 10;
+          if (me.nukeT > 0) {
+            jumpLook = me.nukeT > tune.nukeRun - tune.nukeDropAt ? "<small>CLIMBING</small>NUKE" : "<small>NUKE</small>AWAY!";
+            jumpBg = "#ff2d55";
+          } else if (me.nukeKills >= tune.nukeKills) {
+            jumpLook = "<small>DROP THE</small>NUKE";
+            jumpBg = "#ff2d55";
+          } else {
+            jumpLook = `${left > 0 ? `<b>${Math.ceil(left)}</b>` : "BOMB"}<small>NUKE ${me.nukeKills}/${tune.nukeKills}</small>`;
+            jumpBg = left > 0 ? `conic-gradient(#7a5cc4 ${loaded}deg, #8fa3b8 ${loaded}deg)` : "#7a5cc4";
+          }
         } else {
           const fish = me.def.special === "missiles";
           const name = fish ? "MISSILE" : "BOMB";
@@ -3667,6 +3695,19 @@ export function createHud(controls: Controls): Hud {
             thrLook = "<small>HOLD: LOCK</small>NET";
             thrBg = "#1ea896";
           }
+        } else if (me.def.weapon === "belly" && me.gunMode === 1) {
+          // The sniping position: 1, 2, 3, then the big one, filling as it charges.
+          const wait = Math.max(0, me.throwCd);
+          const big = me.snipeN >= 3;
+          const total = big ? tune.snipeCharge : me.snipeN > 0 ? tune.snipeGap : tune.snipeRest;
+          const done = Math.round((1 - Math.min(1, wait / total)) * 36) * 10;
+          thrLook = big ? "<small>BIG SHOT</small>●●●" : `<small>${me.scopeT > 0 ? "SNIPING" : "HOLD: SNIPE"}</small>${"●".repeat(me.snipeN)}${"○".repeat(3 - me.snipeN)}`;
+          const color = big ? "#ff2d55" : "#8e2f4a";
+          thrBg = wait > 0 ? `conic-gradient(${color} ${done}deg, #8fa3b8 ${done}deg)` : color;
+        } else if (me.def.weapon === "belly") {
+          const heat = Math.round(me.heat * 36) * 10;
+          thrLook = me.overheat > 0 ? `<small>COOL</small><b>${Math.ceil(me.overheat)}</b>` : "<small>BELLY</small>GUN";
+          thrBg = me.overheat > 0 ? `conic-gradient(#e8455b ${heat}deg, #8fa3b8 ${heat}deg)` : heat > 0 ? `conic-gradient(#ffb347 ${heat}deg, #a8323f ${heat}deg)` : "#a8323f";
         } else if (me.def.weapon === "dualmg") {
           const heat = Math.round(me.heat * 36) * 10;
           thrLook = me.overheat > 0 ? `<small>COOL</small><b>${Math.ceil(me.overheat)}</b>` : "<small>DUAL</small>MG";
@@ -3681,6 +3722,9 @@ export function createHud(controls: Controls): Hud {
         const loaded = Math.round((1 - Math.min(1, left / tune.bashCooldown)) * 36) * 10;
         thrLook = left > 0 ? `<small>BASH</small><b>${Math.ceil(left)}</b>` : "BASH";
         thrBg = left > 0 ? `conic-gradient(#c96838 ${loaded}deg, #8fa3b8 ${loaded}deg)` : "#c96838";
+      } else if (me.def.weapon === "sword") {
+        thrLook = "SWORD";
+        thrBg = "#3f9e57";
       } else if (me.def.weapon === "sniper") {
         const left = Math.max(0, me.throwCd);
         const loaded = Math.round((1 - Math.min(1, left / tune.sniperReload)) * 36) * 10;
@@ -3700,6 +3744,7 @@ export function createHud(controls: Controls): Hud {
         badge(jump);
         jump.classList.toggle("fly", flyer);
       }
+      jump.classList.toggle("nuke", me.def.special === "nuke" && me.out <= 0 && (me.nukeKills >= tune.nukeKills || me.nukeT > 0));
       if (thrLook !== shownThrow) {
         shownThrow = thrLook;
         thr.innerHTML = thrLook;
@@ -3728,7 +3773,9 @@ export function createHud(controls: Controls): Hud {
       const isAxo = me.def.id === "axolotl";
       const blade = !!me.def.blade;
       const smoker = !!me.def.smoke;
-      const canDive = isAxo || blade || smoker || (me.def.dive && (me.medium === "water" || me.diving));
+      // On land the Mech Frog's Dive button changes its form; in the water it dives like any other diver.
+      const changer = !!me.def.leapForm && me.medium !== "water" && !me.diving;
+      const canDive = isAxo || blade || smoker || changer || (me.def.dive && (me.medium === "water" || me.diving));
       dive.style.display = canDive ? "flex" : "none";
       if (blade) {
         // The Mammoth's BLADE: held, it raises the bulldozer blade as a wall; the ring is the wall's health, and a
@@ -3744,6 +3791,10 @@ export function createHud(controls: Controls): Hud {
         paintBtn(dive, ready ? "#7d8794" : `conic-gradient(#7d8794 ${fill}deg, #b9c3cf ${fill}deg)`);
         dive.style.opacity = ready ? "1" : "0.78";
         setText(dive, ready ? "SMOKE" : `${Math.ceil(left)}s`);
+      } else if (changer) {
+        paintBtn(dive, me.leaping ? "#3f7fe0" : "#5fcf5a");
+        dive.style.opacity = "";
+        setText(dive, me.leaping ? "FIGHT" : "HOP");
       } else if (isAxo) {
         const left = Math.max(0, me.bombCd);
         const ready = left <= 0;

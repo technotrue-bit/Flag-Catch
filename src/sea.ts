@@ -587,11 +587,11 @@ float seaRow( vec2 p, vec2 dir, float k, float q, out vec2 g ) {
 	g = dir * ( k * q * cos( th ) * e );
 	return e;
 }
-#ifdef SEA_RICH
-uniform sampler2D uSeaLace;
 uniform vec3 uSeaSun;
 uniform vec3 uSeaSunCol;
 uniform float uSeaGlint;
+#ifdef SEA_RICH
+uniform sampler2D uSeaLace;
 // The three sizes of wave here: slope in rg, height in a.
 vec4 seaW1;
 // The water's normal with only the long waves (view space): the sky mirrors in it, so the ripples don't fleck it white.
@@ -600,6 +600,9 @@ vec3 seaNSoft;
 vec2 seaSurfG;
 vec4 seaW2;
 vec4 seaW3;
+#else
+// The slope of the ripples here (Normal reads them with its foam's noise).
+vec2 seaRip;
 #endif`,
       )
       .replace(
@@ -646,8 +649,11 @@ vec4 seaW3;
 		float seaFroth = texture2D( uSeaWaves, vSeaW.xz * 0.55 + vec2( 0.03, -0.02 ) * uSeaTime ).a;
 #else
 		// Normal draws the same sea with less, for phones: three small noise reads and the two tall swells alone.
-		float seaN1 = texture2D( uSeaWaves, vSeaW.xz * 0.11 + vec2( 0.013, 0.008 ) * uSeaTime ).a;
-		float seaN2 = texture2D( uSeaWaves, mat2( 0.8, -0.6, 0.6, 0.8 ) * vSeaW.xz * 0.29 + vec2( -0.021, 0.026 ) * uSeaTime ).a;
+		vec4 seaR1 = texture2D( uSeaWaves, vSeaW.xz * 0.11 + vec2( 0.013, 0.008 ) * uSeaTime );
+		vec4 seaR2 = texture2D( uSeaWaves, mat2( 0.8, -0.6, 0.6, 0.8 ) * vSeaW.xz * 0.29 + vec2( -0.021, 0.026 ) * uSeaTime );
+		float seaN1 = seaR1.a;
+		float seaN2 = seaR2.a;
+		seaRip = ( seaR1.rg * 2.0 - 1.0 ) * 0.55 + ( ( seaR2.rg * 2.0 - 1.0 ) * mat2( 0.8, -0.6, 0.6, 0.8 ) ) * 0.4;
 		float seaClear = 0.32;
 		// Foam on the far crests in soft patches: the noise image, seen far off, would show as a lattice there.
 		float seaCapN = 0.5 + 0.25 * ( sin( vSeaW.x * 0.35 + uSeaTime * 0.6 ) + sin( vSeaW.z * 0.27 - uSeaTime * 0.4 ) );
@@ -766,7 +772,13 @@ vec4 seaW3;
 		}
 #endif
 		seaFoamK = clamp( max( seaEdge, max( seaLace * 0.6, seaLap * 0.7 ) ) + seaCap, 0.0, 1.0 );
-		diffuseColor.rgb = mix( seaCol, uSeaFoam, seaFoamK );
+#ifdef SEA_RICH
+		vec3 seaWhiteC = uSeaFoam;
+#else
+		// Toon foam is lit by the sun's colour alone, a gold that would stain it cream: its own colour leans the other way.
+		vec3 seaWhiteC = uSeaFoam * mix( vec3( 1.0 ), dot( uSeaSunCol, vec3( 0.3, 0.59, 0.11 ) ) / max( uSeaSunCol, vec3( 0.05 ) ), 0.45 );
+#endif
+		diffuseColor.rgb = mix( seaCol, seaWhiteC, seaFoamK );
 		diffuseColor.a = mix( seaA, 1.0, seaFoamK * 0.95 );
 	}`,
       )
@@ -804,7 +816,7 @@ vec4 seaW3;
 		float seaRL = max( dot( reflect( - seaV, normal ), seaL ), 0.0 );
 		// Glints only along the sun's path on the water, not scattered over the whole sea.
 		float seaPath = pow( max( dot( reflect( - seaV, seaNSoft ), seaL ), 0.0 ), 6.0 );
-		vec3 seaGlint = uSeaSunCol * ( pow( seaRL, 1800.0 ) * 24.0 * seaPath + pow( seaRL, 90.0 ) * 0.25 ) * ( 1.0 - seaFoamK ) * uSeaGlint;
+		vec3 seaGlint = uSeaSunCol * ( pow( seaRL, 1300.0 ) * 6.0 * seaPath + pow( seaRL, 90.0 ) * 0.22 ) * ( 1.0 - seaFoamK ) * uSeaGlint;
 		vec3 seaSky = waterSky( normalize( ( vec4( reflect( - seaV, seaNR ), 0.0 ) * viewMatrix ).xyz ), uSeaSky, uSeaZenith );
 		// Back-lit by the sun, the wave tops glow turquoise through.
 		float seaBack = pow( max( dot( - seaV, seaL ), 0.0 ), 3.0 ) * max( smoothstep( 0.45, 0.85, mix( seaW3.a, seaRowsH, seaOpen ) ), seaSurfH );
@@ -836,19 +848,26 @@ vec4 seaW3;
 	}
 #else
 	{
-		// Toon water mirrors the sky too, more at a glance across it; the reflection covers what's under it.
-		vec3 seaV = normalize( vViewPosition );
-		vec3 seaN = normalize( ( viewMatrix * vec4( seaOnGlobe( ( vec4( normal, 0.0 ) * viewMatrix ).xyz ), 0.0 ) ).xyz );
-		float seaF = ( 0.02 + 0.98 * pow( 1.0 - clamp( dot( seaN, seaV ), 0.0, 1.0 ), 5.0 ) ) * ( 1.0 - seaFoamK );
+		// Toon water mirrors the sky too, more at a glance across it; the reflection covers what's under it. Its ripples
+		// tip the mirror, close by; far off they grow too small to see and the water softens.
+		vec3 seaV = normalize( cameraPosition - vSeaW );
+		vec2 seaTip = seaRowsG + seaRip * mix( 1.0, 0.07, smoothstep( 6.0, 48.0, length( vViewPosition ) ) );
+		vec3 seaN = seaOnGlobe( normalize( ( vec4( normal, 0.0 ) * viewMatrix ).xyz - vec3( seaTip.x, 0.0, seaTip.y ) ) );
+		float seaF = ( 0.02 + 0.98 * pow( 1.0 - clamp( max( dot( seaN, seaV ), 0.1 ), 0.0, 1.0 ), 5.0 ) ) * ( 1.0 - seaFoamK );
 		seaF = min( seaF, 0.85 );
-		vec3 seaSky = waterSky( normalize( ( vec4( reflect( - seaV, seaN ), 0.0 ) * viewMatrix ).xyz ), uSeaSky, uSeaZenith );
-		outgoingLight = mix( outgoingLight, seaSky, seaF );
+		vec3 seaR = reflect( - seaV, seaN );
+		outgoingLight = mix( outgoingLight, waterSky( seaR, uSeaSky, uSeaZenith ), seaF );
 		diffuseColor.a += ( 1.0 - diffuseColor.a ) * seaF;
 		// The swells' faces toward you darker, their backs lighter (see the rich water's).
 		float seaFace = clamp( - dot( seaRowsG, normalize( cameraPosition.xz - vSeaW.xz ) ) * 6.0, -1.0, 1.0 ) * ( 1.0 - seaFoamK );
 		outgoingLight *= 1.0 - 0.3 * max( seaFace, 0.0 ) + 0.15 * max( - seaFace, 0.0 );
-		// Foam is white even in a gold sun.
-		outgoingLight = mix( outgoingLight, vec3( dot( outgoingLight, vec3( 0.3, 0.59, 0.11 ) ) ) * vec3( 1.0, 1.02, 1.05 ), 0.65 * seaFoamK );
+		// The sun on it: a soft shine along its path over the water, and sharp sparkles in it, most along the crests.
+		float seaRL = max( dot( seaR, uSeaSun ), 0.0 );
+		float seaShine = pow( seaRL, 28.0 ) * 0.08;
+		// (Under clouds the sun is too soft to spark: they go faster than the shine.)
+		float seaSpark = uSeaGlint * smoothstep( 0.988, 0.997, seaRL ) * ( 0.4 + 0.6 * smoothstep( 0.15, 0.6, seaRowsH ) );
+		outgoingLight += ( uSeaSunCol * seaShine + mix( vec3( dot( uSeaSunCol, vec3( 0.3, 0.59, 0.11 ) ) ), uSeaSunCol, 0.4 ) * seaSpark ) * uSeaGlint * ( 1.0 - seaFoamK );
+		diffuseColor.a = max( diffuseColor.a, seaSpark * uSeaGlint );
 		// Toward its far edge the sea melts into the air's haze (see the rich water's).
 		outgoingLight = mix( outgoingLight, uSeaHaze, vSeaHaze * ${HAZE_AMOUNT.toFixed(2)} );
 	}
@@ -1006,7 +1025,8 @@ export function wetGround(mat: THREE.MeshToonMaterial, wet: number, sun: THREE.C
 	diffuseColor.rgb *= 1.0 - 0.18 * uGWet;
 	// Only the strip of beach the surf can reach pays for it.
 	if ( vGWorld.y > -0.5 && vGWorld.y < 0.6 ) {
-		float gY = vGWorld.y;
+		// Height over the water, which bobs a little (see World.update).
+		float gY = vGWorld.y - 0.05 * sin( uGTime * 0.9 );
 		float gU = swashAt( vGWorld.xz, uGTime );
 		float gRun = swashRun( gU );
 		// The run-up reaches in uneven tongues along the beach, higher with the bigger sets.
@@ -1024,10 +1044,20 @@ export function wetGround(mat: THREE.MeshToonMaterial, wet: number, sun: THREE.C
 		float gRush = 1.0 - smoothstep( 0.12, 0.3, gU );
 		float gEdge = gTop - gY + ( gCell - 0.4 ) * 0.02;
 		float gFoam = smoothstep( -0.012, 0.004, gEdge ) * ( 1.0 - smoothstep( 0.015 + 0.035 * gRush, 0.035 + 0.075 * gRush, gEdge ) ) * smoothstep( 0.2, 0.4, gCell + 0.3 * gRush );
-		float gFroth = gSheet * smoothstep( 0.5, 0.68, gCell + 0.3 * gRush ) * ( 1.0 - smoothstep( 0.4, 0.75, gU ) ) * 0.8;
+		float gFroth = gSheet * smoothstep( 0.45, 0.75, gCell + 0.3 * gRush ) * ( 1.0 - smoothstep( 0.22, 0.5, gU ) ) * 0.8;
 		diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * ( 0.7 + 0.35 * uGWater ), gSheet * 0.7 );
-		// White against the gold of the sun on the sand.
-		diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.98, 1.03, 1.08 ), clamp( gFoam * ( 0.55 + 0.45 * gRush ) + gFroth, 0.0, 1.0 ) * gIs * step( -0.02, gY ) * 0.9 );
+		// White against the gold of the sun on the sand. It's gone by the time the water has half drained away: what's left
+		// is wet sand, not scraps of white.
+		// The foam at the water's edge laps a hand or two up the sand in lobes, so the sea doesn't end in a clean arc.
+		float gRim = smoothstep( 0.0, 0.012, 0.062 * ( gCell - 0.22 ) - gY );
+		diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.98, 1.03, 1.08 ), clamp( gFoam * ( 1.0 - smoothstep( 0.18, 0.48, gU ) ) + gFroth, 0.0, 1.0 ) * gIs * step( -0.02, gY ) * 0.9 );
+		// (As white as the foam on the water beside it, which lies level and catches more of the sun than a beach in shade.)
+#ifdef G_CAUSTICS
+		vec3 gRimC = vec3( 1.04, 1.06, 1.08 );
+#else
+		vec3 gRimC = vec3( 1.4, 1.36, 1.3 );
+#endif
+		diffuseColor.rgb = mix( diffuseColor.rgb, gRimC, gRim * step( -0.06, gY ) * 0.92 );
 		gSheen = gSheet;
 	}
 #ifdef G_WATER

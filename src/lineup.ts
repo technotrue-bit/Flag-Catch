@@ -46,7 +46,7 @@ export function worldFit(def: AnimalDef, world: string): number {
   const ice = world === "frost" ? (def.iceGrip ? 1.25 : 0.85) : 1;
   const onLand = g.land * ice;
   if (def.cls === "land") return onLand;
-  // A swimmer is as good as the water lets it be, or as its legs carry it on land: the bowl and the pogo do well,
+  // A swimmer is as good as the water lets it be, or as its legs carry it on land: the bowl and the mech do well,
   // a slow waddle hardly counts.
   const legs = Math.min(1, def.landSpeed / TOP_LAND);
   return Math.max(g.water, onLand * legs * legs);
@@ -96,7 +96,7 @@ const MIX: Record<Style, number> = { raider: 0.32, hunter: 0.24, guardian: 0.2, 
 
 /**
  * The part a ride's kit plays that a team only needs so many of: "healer" for the medic, or the name of its
- * signature ability (the Lion's roar, the Mammoth's grenade launcher, the Glide Fish's escorts, the Raven's lock-on
+ * signature ability (the Lion's roar, the Mammoth's grenade launcher, the Mech Frog's shield bash, the Glide Fish's escorts, the Raven's lock-on
  * missile). Plain rides have none and may fill a team.
  */
 export function roleOf(def: AnimalDef | undefined): string | null {

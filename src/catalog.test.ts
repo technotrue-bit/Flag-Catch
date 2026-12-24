@@ -84,7 +84,7 @@ describe("catalog pinned in code (replaces README rules)", () => {
 
   it("who may play the extreme worlds", () => {
     expect(whoPlays("lagoon")).toBe("SWIMMERS & FLYERS");
-    expect(whoPlays("dunes")).toBe("LAND & FLYERS");
+    expect(whoPlays("dunes")).toBe("LAND & FLYERS + FROG");
     expect(allowedOn("lion", "lagoon")).toBe(false);
     expect(allowedOn("shark", "lava")).toBe(false);
     expect(allowedOn("shark", "dunes")).toBe(false);

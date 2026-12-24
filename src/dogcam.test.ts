@@ -41,13 +41,15 @@ function seen(cam: DogCam, me: P, o: P, up = 1): { x: number; y: number; ahead: 
   return { x: v.x / 2 + 0.5, y: 0.5 - v.y / 2, ahead: v.z < 1, far };
 }
 
-/** How far apart the two of you look on the phone: 1 where your outlines just touch, less where one hides the other. */
-function apart(cam: DogCam, me: P, foe: P): number {
+/**
+ * How far apart the two of you look on the phone: 1 where your outlines just touch, less where one hides the other. A
+ * flyer is about 1.1 m from its middle to its edge; `mine` is yours.
+ */
+function apart(cam: DogCam, me: P, foe: P, mine = 1.1): number {
   const a = seen(cam, me, me, 0.9);
   const b = seen(cam, me, foe, 0.9);
-  // A flyer is about 1.1 m from its middle to its edge.
-  const half = (far: number): number => 1.1 / (2 * far * Math.tan((31 * Math.PI) / 180));
-  return Math.hypot((a.x - b.x) * (932 / 430), a.y - b.y) / (half(a.far) + half(b.far));
+  const half = (r: number, far: number): number => r / (2 * far * Math.tan((31 * Math.PI) / 180));
+  return Math.hypot((a.x - b.x) * (932 / 430), a.y - b.y) / (half(mine, a.far) + half(1.1, b.far));
 }
 
 const inside = (s: { x: number; y: number; ahead: boolean }): boolean => s.ahead && s.x > 0.08 && s.x < 0.92 && s.y > 0.08 && s.y < 0.92;
@@ -97,6 +99,17 @@ describe("the dogfight camera", () => {
       after(me, foe);
       const cam = settle(m, me);
       expect(apart(cam, me, foe)).toBeGreaterThan(1);
+      expect(inside(seen(cam, me, me)) && inside(seen(cam, me, foe))).toBe(true);
+    }
+  });
+
+  it("sees over the bomber to the rival below it, which it hunts from above", () => {
+    for (const z of [6, 7, 10, 14]) {
+      const { m, me, foe } = meet({ y: -2.4, z, ride: "eagle" }, "bat");
+      after(me, foe);
+      const cam = settle(m, me);
+      // A wide plane, tilted over its belly gun.
+      expect(apart(cam, me, foe, 1.6)).toBeGreaterThan(1);
       expect(inside(seen(cam, me, me)) && inside(seen(cam, me, foe))).toBe(true);
     }
   });

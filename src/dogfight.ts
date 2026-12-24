@@ -232,6 +232,11 @@ export function wayOut(p: Player): "loop" | "roll" | "flares" | "height" | "boos
   return p.boostFuel > 1 && !p.boostDry ? "boost" : "";
 }
 
+/** Whether a belly turret can point at something `up` meters above it and `flat` meters off: down and level, never up. */
+export function bellyBears(up: number, flat: number): boolean {
+  return up <= 0.12 * flat + 0.6;
+}
+
 /**
  * The nearest rival flyer on `p`'s tail, for the warning. It goes by where they are and which way they point, as that's
  * all another phone knows of them online; where this phone runs the CPUs, one that has lost `p` doesn't count.
@@ -249,6 +254,8 @@ export function onTail(m: Match, p: Player): Player | undefined {
     const behind = (dx * Math.sin(p.heading) + dz * Math.cos(p.heading)) / d > 0.3;
     const aimed = (dx * Math.sin(o.heading) + dz * Math.cos(o.heading)) / d > 0.8;
     if (!behind || !aimed) continue;
+    // The Night Bat's belly turret sits .3 m up and aims for your chest.
+    if (o.def.weapon === "belly" && o.gunMode === 0 && !bellyBears(p.y + 0.9 - (o.y + 0.3), d)) continue;
     best = o;
     bestD = d;
   }
