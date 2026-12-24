@@ -41,6 +41,14 @@ describe("loading screen", () => {
     expect(html).toMatch(/body \{[\s\S]*?background: #7cc4f2/);
   });
 
+  it("covers the game at once and fades only on the way out, so a match being built never shows", () => {
+    const up = html.match(/#fc-loading \{[^}]*\}/)?.[0] ?? "";
+    const out = html.match(/#fc-loading\.out \{[^}]*\}/)?.[0] ?? "";
+    expect(up).toContain("opacity: 1");
+    expect(up).not.toMatch(/transition|animation/);
+    expect(out).toMatch(/transition: opacity/);
+  });
+
   it("says when it is putting a kept match back", () => {
     expect(bootText(true)).toMatch(/match back/);
     expect(bootText(false)).toBe("Loading…");
