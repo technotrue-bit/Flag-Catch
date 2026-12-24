@@ -26,6 +26,13 @@ export const DOGCAM = {
   look: 2.2,
   /** With the rival right on top of you it stands back by this much more, to keep you both in the picture. */
   crowd: 2.6,
+  /**
+   * A rival below you would be hidden behind you, so for each meter they are it climbs this much and looks down this
+   * much. The Night Bat's bomber always hunts from above, and it's a wide plane: this much higher again.
+   */
+  under: 1.6,
+  underLook: 1.2,
+  wide: 2.1,
   /** Hunted: how far behind the one on your tail it flies, how far over you, and how far out toward the buttons (m). */
   shoulder: 6.6,
   over: 4,
@@ -102,6 +109,10 @@ export class DogCam {
   get tight(): number {
     return this.k * this.hunt;
   }
+  /** How much higher than usual it flies to hunt a rival above (it drops a little) or below you (m). */
+  private get climb(): number {
+    return -this.lift * (this.lift < 0 ? DOGCAM.under : 0.35) + (this.wide ? DOGCAM.wide : 0);
+  }
   /** Where it flies and what it looks at, as `place` last had them. */
   readonly eye = { x: 0, y: 0, z: 0 };
   readonly at = { x: 0, y: 0, z: 0 };
@@ -122,6 +133,7 @@ export class DogCam {
   private foe: Player | undefined;
   private foeT = 0;
   private heli = false;
+  private wide = false;
   private wait = 0;
   private turn = 0;
   private lastH = Number.NaN;
@@ -140,6 +152,7 @@ export class DogCam {
     const chaser = up ? onTail(m, me) : undefined;
     const ease = (rate: number): number => Math.min(1, dt * rate);
     this.heli = isHeli(me.def);
+    this.wide = !!me.def.highFlyer;
     this.wait = up && (rival || chaser || m.missileLock) ? DOGCAM.hold : Math.max(0, this.wait - dt);
     const inn = this.wait > 0 && up;
     this.foeT = chaser ? 3 : this.foeT - dt;
@@ -202,7 +215,7 @@ export class DogCam {
     const h = this.hunt;
     const p = this.punch;
     const back = (mix(mix(this.tail, DOGCAM.back + DOGCAM.crowd * this.crowd, h), DOGCAM.rollBack, p) + (this.heli ? DOGCAM.heliBack : 0)) * zoom;
-    const up = (mix(mix(DOGCAM.over + this.rise, DOGCAM.up - this.lift * 0.35, h), DOGCAM.rollUp, p) + this.extra * (1 - p) + (this.heli ? DOGCAM.heliUp : 0)) * zoom;
+    const up = (mix(mix(DOGCAM.over + this.rise, DOGCAM.up + this.climb, h), DOGCAM.rollUp, p) + this.extra * (1 - p) + (this.heli ? DOGCAM.heliUp : 0)) * zoom;
     const side = this.slid * (1 - h) * (1 - p) * zoom;
     this.eye.x = x - fx * back + fz * side;
     this.eye.y = y + up;
@@ -220,7 +233,7 @@ export class DogCam {
     }
     const ahead = mix(DOGCAM.ahead, DOGCAM.rollAhead, p);
     this.at.x = x + fx * ahead + fz * side * 0.4;
-    this.at.y = y + mix(DOGCAM.look + this.lift * 0.45 * h, DOGCAM.rollLook, p);
+    this.at.y = y + mix(DOGCAM.look + this.lift * (this.lift < 0 ? DOGCAM.underLook : 0.45) * h, DOGCAM.rollLook, p);
     this.at.z = z + fz * ahead - fx * side * 0.4;
   }
 }

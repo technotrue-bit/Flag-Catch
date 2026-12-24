@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DOGFIGHT, StuntPress, lostTrack, onTail, wayOut } from "./dogfight";
 import { eventOk } from "./net/room";
-import { type Input, type Match, NO_INPUT, SKILLS, STEP, createMatch, setAnimal, step } from "./sim";
+import { type Input, type Match, NO_INPUT, SKILLS, STEP, bellyTarget, createMatch, setAnimal, step } from "./sim";
 
 type P = Match["players"][number];
 
@@ -65,6 +65,24 @@ describe("leaving a dogfight", () => {
       fly(m, DOGFIGHT.offMax);
       expect(foe.offT).toBe(0);
     });
+
+  it("the Night Bat isn't on your tail from below you: its belly gun can't fire up", () => {
+    const { m, me, foe } = chased("eagle", "bat");
+    /** Whether the warning shows with it 10 m behind and `up` meters above you, and whether its turret has you. */
+    const from = (up: number, gunMode = 0): [boolean, boolean] => {
+      Object.assign(foe, { x: 0, z: me.z - 10, heading: me.heading, y: me.y + up, stun: 0, offT: 0, gunMode });
+      m.spatial.rebuild(m.players);
+      return [onTail(m, me) === foe, bellyTarget(m, foe) !== null];
+    };
+    expect(from(1.6)).toEqual([true, true]);
+    expect(from(0)).toEqual([true, true]);
+    expect(from(-3)).toEqual([false, false]);
+    // Sniping, its nose gun does tip up at you.
+    expect(from(-3, 1)[0]).toBe(true);
+    // Any other flyer's gun bears wherever you are.
+    setAnimal(foe, "raven");
+    expect(from(-3)[0]).toBe(true);
+  });
 
   it("a stunt with nobody after you shakes nobody", () => {
     const { m, foe } = chased("eagle");

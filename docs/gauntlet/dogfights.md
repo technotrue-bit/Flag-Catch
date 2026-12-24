@@ -109,4 +109,23 @@ Play gate. The only thing that plays differently is the press that isn't lost, s
 - Fights reversed didn't move: 22%, 27% and 35% → 37% with a roll, 78%, 95% and 92% with a loop.
 - Round 1's table above still holds as it is. It presses the button at every step, so it never lost one.
 
+### With the Night Bat's bomber
+
+The Bat got a bomber (#165) while this was waiting to go in: a wide plane that hunts from 2.4 m above its prey, with a belly gun that points down and level. Merging the two, by test and by eye (not judged again):
+
+- **Hunting something below you, the view climbs** to see it over your own back, and looks down more; for the bomber it climbs a little more again. Before this your own wings hid the rival 5 to 10 m ahead completely.
+- **A bomber below you isn't on your tail.** Its belly gun can't reach up at you, so climbing over one really does end the chase, and the warning now says so. Sniping, its nose gun does tip up, so that still counts.
+- **Down the sniping sights, and looking back at your nuke,** the horizon stays level and the view doesn't swing after a rival.
+- A roll, a loop and a press held through a flinch work the same on the bomber as on any plane.
+
+With the bomber about, a hit is more likely to land just as you press, so holding the press counts for more. The same 60 fights a row as above, main then ours:
+
+| Knocked out in 20 seconds | Easy | Medium | Hard |
+|---|---|---|---|
+| Barrel roll, one press at a time | 18% → 12% | 32% → 25% | 33% → 18% |
+| Loop, one press at a time | 28% → 23% | 33% → 18% | 32% → 28% |
+
+- That's 106 knock-outs in 360 fights down to 75. Before the bomber it was 57 down to 44.
+- Fights reversed moved by 5 points at most: 23%, 28% and 27% → 32% with a roll, 82%, 93% → 95% and 90% → 92% with a loop.
+- Seen on main, and not touched here: a person flying the bomber who stays in a fight nearly always wins it (100% against an Eagle at every level, 83% to 98% against a Raven). That's a sure win, so it needs a round of its own.
 Next: keep the rival and you apart in the picture, and show who's after you from the moment you're warned.
