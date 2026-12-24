@@ -454,12 +454,12 @@ That verdict was one too many decided by chance, so the shots changed before rou
 
 - Why: the orchestrator held round 20 back. In a phone's opening view its shade turned the right half of the lawn a dark,
   muddy teal, gloomier than the live game, and both bar judges had said "murky" too. The same patch of grass, measured,
-  agrees: the darkest cloud shade left it 35% as bright as in the sun, which is darker than a cast shadow (43%), and nearly
-  blue green (156° on the color wheel, against 97° in the sun).
+  agrees: the darkest cloud shade left it 35% as bright as in the sun, and nearly blue green (156° on the color wheel, against
+  97° in the sun).
 - Change: lighter, greener, softer shade.
   - A cloud takes 55% of the sunlight at most, where it took 85%, and no longer dims the sky's own light. Its shade
-    hardly turns blue. Grass there is now 61% as bright as in the sun, against 40% in a cast shadow, and still green (109°,
-    against 93°).
+    hardly turns blue. Grass there is now 61% as bright as in the sun, against 17% in a cast shadow, and still green (109°,
+    against 93°). (Corrected in round 21: this said 40%, measured by mistake on a tire track.)
   - The edges are wider: where they're steepest, the shade now changes a third more slowly.
   - The ground's slopes lean up to three times further over for the light, not four. In the opening view that darkened the
     lawn nearly as much as the lighter clouds do.
