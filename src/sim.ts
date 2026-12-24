@@ -531,7 +531,19 @@ export const tune = {
   shieldBashRush: 14,
   shieldBashTime: 0.4,
   shieldBashReach: 2.6,
-  shieldBashCooldown: 3.5,
+  shieldBashCooldown: 5,
+  /**
+   * The Mech Frog's raised shield (SHIELD held): a barrier all round it that takes guardHits hits, whatever their size
+   * (a burst counts as one: everything within guardGrace seconds of the hit before), then goes down. guardRegen seconds
+   * after the last hit it's whole again. Behind it the frog walks at guardPace of its speed; with the stick let go it
+   * turns to the nearest rival ahead within guardSeek meters and edges up on them (guardCreep of that pace).
+   */
+  guardHits: 2,
+  guardGrace: 0.4,
+  guardRegen: 5,
+  guardPace: 0.45,
+  guardCreep: 0.6,
+  guardSeek: 14,
   /** What's left of the bash's timer after its charge ends, for its follow-through (no hits). */
   shieldBashTail: 0.15,
   /**
@@ -783,6 +795,8 @@ export interface Input {
   throwPressed: boolean;
   /** Held: water animals stay under while in water. */
   dive?: boolean;
+  /** Held: the Mech Frog keeps its shield up (its `special` is then the bash). */
+  guard?: boolean;
   /** Pressed: Axolotl drops a Heal Cluster Bomb (mapped to unused Dive slot Shift/L). */
   bomb?: boolean;
   /** Pressed: use the held power up. */
@@ -1061,12 +1075,15 @@ export interface Player {
   boostDry: boolean;
   /**
    * The Mammoth: hearts left in its blade wall (full is tune.bladeHp), raised this step, broken (down till it mends),
-   * and seconds till it mends (counting down from the last hit).
+   * and seconds till it mends (counting down from the last hit). The Mech Frog's raised shield keeps its hits left, and
+   * whether it's broken and when it mends, in the same places (full is tune.guardHits: see wallHp).
    */
   bladeHp: number;
   bladeOn: boolean;
   bladeBroken: boolean;
   bladeMendT: number;
+  /** The Mech Frog's shield is up this step (see tune.guardHits). */
+  guardOn: boolean;
   /** CPUs: the teammate Mammoth whose raised blade it's taking cover behind, or -1. */
   coverBy: number;
   /** And which of the spots behind it (COVER_SLOTS). */
@@ -2353,8 +2370,9 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     boostFuel: tune.boostTime,
     boostOn: false,
     boostDry: false,
-    bladeHp: tune.bladeHp,
+    bladeHp: wallHp(def),
     bladeOn: false,
+    guardOn: false,
     bladeBroken: false,
     bladeMendT: 0,
     coverBy: -1,
@@ -2502,9 +2520,9 @@ export function setAnimal(p: Player, animalId: string): void {
     p.swings = p.swingT = p.smashT = 0;
     p.heat = 0;
     p.overheat = 0;
-    p.bladeOn = false;
+    p.bladeOn = p.guardOn = false;
     p.bladeBroken = false;
-    p.bladeHp = tune.bladeHp;
+    p.bladeHp = wallHp(p.def);
     p.bladeMendT = 0;
   }
 }
@@ -3018,6 +3036,10 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     if (input.roll && !stunned) callCover(p);
     if (p.coverGoT > 0) input = goToCover(m, p, input, stunned);
   }
+  if (p.def.leapForm) {
+    stepGuard(m, p, !stunned && !!input.guard);
+    if (p.guardOn) input = guardWalk(m, p, input);
+  }
 
   // Steering: turn toward the pointed direction, throttle by how far you point. Backing up, the animal turns to face
   // away from the pointed direction and moves that way tail first; with nothing pointed it backs straight up.
@@ -3076,7 +3098,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     p.boostFuel = Math.min(tune.boostTime, p.boostFuel + (STEP * tune.boostTime) / tune.boostRecharge);
   }
   stepBlade(p, !stunned && !!input.dive && p.out <= 0);
-  const swoop = (p.boostOn ? 1 + tune.boostSpeed : p.swoopT > 0 ? 1 + tune.swoopBoost : 1) * (p.bladeOn ? tune.bladeCrawl : 1) * coverBoost;
+  const swoop = (p.boostOn ? 1 + tune.boostSpeed : p.swoopT > 0 ? 1 + tune.swoopBoost : 1) * (p.bladeOn ? tune.bladeCrawl : p.guardOn ? tune.guardPace : 1) * coverBoost;
   let target = heli
     ? p.speed
     : scoping
@@ -3250,7 +3272,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     }
   } else {
     // The Mech Frog's Dive button dives in the water and changes its form on land.
-    if (p.def.leapForm && diveDown && !p.diveWasHeld && !p.diving && p.morphT <= 0 && (m.field.lava || !m.field.isWater(p.x, p.z))) morph(m, p, !p.leaping);
+    if (p.def.leapForm && diveDown && !p.diveWasHeld && !p.diving && !input.guard && p.morphT <= 0 && (m.field.lava || !m.field.isWater(p.x, p.z))) morph(m, p, !p.leaping);
     if (p.leaping && !stunned && !jumpEdge) bound(m, p);
     landJump(m, p, jumpDown, input.coyoteTime ?? 0, stunned ? false : input.jumpHeld);
     p.diveWasHeld = diveDown;
@@ -5743,8 +5765,15 @@ function strikeThings(m: Match, p: Player, x: number, z: number, reach: number, 
   damageStrykerAt(m, x, z, reach, p.team, dmg, p.id);
 }
 
-/** FIRE on the Mech Frog: a sword swing. In its frog form it stands up first, and the swing follows by itself. */
+/**
+ * FIRE on the Mech Frog: a sword swing. In its frog form it stands up first, and the swing follows by itself. Behind its
+ * raised shield it's the bash, if that's ready (what sliding up on the SHIELD button does on a touch screen).
+ */
 function swingSword(m: Match, p: Player): void {
+  if (p.guardOn) {
+    if (specialReady(p)) startShieldBash(m, p);
+    return;
+  }
   if (p.leaping || p.morphT > 0) {
     if (p.leaping) morph(m, p, false);
     p.smgBurst = 1;
@@ -5824,6 +5853,53 @@ function stepMech(m: Match, p: Player, stunned: boolean): void {
   // Towers, buildings and the boss take it once too, where the charge ends.
   strikeThings(m, p, p.x + fx * 1.4, p.z + fz * 1.4, tune.shieldBashReach - 1, tune.shieldBashDamage);
   p.bashT = tune.shieldBashTail;
+}
+
+/** The Mech Frog's shield: up while it's held on its feet on land, unless it's broken; and mending (see tune.guardHits). */
+function stepGuard(m: Match, p: Player, want: boolean): void {
+  mendWall(p);
+  const dry = !p.diving && (m.field.lava || !m.field.isWater(p.x, p.z));
+  // As a frog it stands up first.
+  if (want && dry && p.leaping && p.morphT <= 0 && !p.bladeBroken) morph(m, p, false);
+  p.guardOn = want && dry && !p.leaping && p.morphT <= 0 && p.smashT <= 0 && !p.bladeBroken;
+}
+
+/** Behind its raised shield with the stick let go, it turns to the nearest rival ahead and edges up on them. */
+function guardWalk(m: Match, p: Player, input: Input): Input {
+  if (input.back || Math.hypot(input.dirX, input.dirZ) > 0.05) return input;
+  const foe = inFront(m, p, tune.guardSeek, 0.1).reduce<Player | null>((a, o) => (!a || Math.hypot(o.x - p.x, o.z - p.z) < Math.hypot(a.x - p.x, a.z - p.z) ? o : a), null);
+  if (!foe) return input;
+  const dx = foe.x - p.x;
+  const dz = foe.z - p.z;
+  const d = Math.hypot(dx, dz);
+  if (d < 0.5) return input;
+  // Up to a sword's length off, and never off the land: there it only turns to them.
+  const near = d < tune.slashRange - 0.4 || (!m.field.lava && m.field.isWater(p.x + (dx / d) * 1.5, p.z + (dz / d) * 1.5)) || (m.field.lava && m.field.heightAt(p.x + (dx / d) * 1.5, p.z + (dz / d) * 1.5) <= 0);
+  if (near) {
+    const turn = p.def.turnRate * 0.6 * STEP;
+    p.heading = wrapAngle(p.heading + clamp(wrapAngle(Math.atan2(dx, dz) - p.heading), -turn, turn));
+    return input;
+  }
+  return { ...input, dirX: (dx / d) * tune.guardCreep, dirZ: (dz / d) * tune.guardCreep };
+}
+
+/**
+ * Whether the Mech Frog's raised shield takes something coming at it, from any side. It counts one hit, and breaks on
+ * the last; the rest of a burst (within tune.guardGrace) is part of the same hit, the one that broke it included.
+ */
+function guardTakes(m: Match, p: Player): boolean {
+  if (!p.def.leapForm || (!p.guardOn && !p.bladeBroken)) return false;
+  if (p.bladeMendT > tune.guardRegen - tune.guardGrace) return true;
+  if (!p.guardOn) return false;
+  p.bladeHp = Math.max(0, p.bladeHp - 1);
+  p.bladeMendT = tune.guardRegen;
+  m.events.push({ kind: "block", x: p.x, y: p.y + 1.1, z: p.z, player: p.id });
+  if (p.bladeHp <= 0) {
+    p.bladeBroken = true;
+    p.guardOn = false;
+    m.events.push({ kind: "bladeBreak", x: p.x, y: p.y + 1.2, z: p.z, player: p.id });
+  }
+  return true;
 }
 
 /** Where the Mammoth's grenade launcher would drop a grenade now: on the nearest rival ahead in range, else out front. */
@@ -6000,7 +6076,7 @@ function doLionRoar(m: Match, p: Player): void {
     const d = Math.hypot(o.x - p.x, o.z - p.z);
     if (o.team === p.team) {
       if (d <= tune.roarBuffRange) o.buffT = Math.max(o.buffT, tune.roarBuffTime);
-    } else if (!o.diving && !protectedFrom(o) && d <= tune.roarStunRange && !walledOff(m, o, p.x, p.y, p.z, tune.bladeStunCost)) {
+    } else if (!o.diving && !protectedFrom(o) && d <= tune.roarStunRange && !walledOff(m, o, p.x, p.y, p.z, tune.bladeStunCost) && !guardTakes(m, o)) {
       o.stun = Math.max(o.stun, tune.roarStunTime);
       o.speed *= 0.3;
     }
@@ -6518,6 +6594,7 @@ function catchNet(m: Match, f: Firecracker): boolean {
       return true;
     }
     if (owner && walledOff(m, p, owner.x, owner.y, owner.z, tune.bladeStunCost)) return true;
+    if (guardTakes(m, p)) return true;
     p.stun = Math.max(p.stun, tune.netStun);
     p.netT = Math.max(p.netT, tune.netStun);
     p.speed = 0;
@@ -6599,14 +6676,22 @@ function stepBlade(p: Player, want: boolean): void {
     p.bladeOn = false;
     return;
   }
-  if (p.bladeMendT > 0) {
-    p.bladeMendT = Math.max(0, p.bladeMendT - STEP);
-    if (p.bladeMendT <= 0) {
-      p.bladeHp = tune.bladeHp;
-      p.bladeBroken = false;
-    }
-  }
+  mendWall(p);
   p.bladeOn = want && !p.bladeBroken && p.bladeHp > 0;
+}
+
+/** What a whole wall takes: hearts for the Mammoth's blade, hits for the Mech Frog's shield. */
+export function wallHp(def: AnimalDef): number {
+  return def.leapForm ? tune.guardHits : tune.bladeHp;
+}
+
+/** A blade or shield that's been hit counts down to being whole again. */
+function mendWall(p: Player): void {
+  if (p.bladeMendT <= 0) return;
+  p.bladeMendT = Math.max(0, p.bladeMendT - STEP);
+  if (p.bladeMendT > 0) return;
+  p.bladeHp = wallHp(p.def);
+  p.bladeBroken = false;
 }
 
 /** Raised blades this step, read once at its start (see step). */
@@ -6874,6 +6959,7 @@ function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number, power 
   dmg = Math.max(0.5, Math.round(dmg * 2) / 2);
   // A rival's blade wall standing between them takes it instead.
   if (owner && owner.team !== p.team && walledOff(m, p, owner.x, owner.y, owner.z, dmg)) return false;
+  if (guardTakes(m, p)) return false;
 
   if (owner && owner.team !== p.team) {
     p.damageLog.push({ by: owner.id, at: m.time });
@@ -6972,7 +7058,7 @@ function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number, power 
   p.kx = p.kz = p.vy = 0;
   p.diving = false;
   p.shieldT = p.starT = p.turboT = 0;
-  p.bladeOn = false;
+  p.bladeOn = p.guardOn = false;
   if (m.mode === "conquest") {
     // Enter broken-down ride state for 7s (friendly medics can revive in 2.5s).
     p.downed = true;
@@ -7170,8 +7256,8 @@ function respawn(m: Match, p: Player): void {
   }
   p.boostFuel = tune.boostTime;
   p.boostOn = p.boostDry = false;
-  p.bladeHp = tune.bladeHp;
-  p.bladeOn = p.bladeBroken = false;
+  p.bladeHp = wallHp(p.def);
+  p.bladeOn = p.guardOn = p.bladeBroken = false;
   p.bladeMendT = 0;
   p.coverBy = -1;
   p.coverGoT = 0;
@@ -9629,6 +9715,7 @@ function cpuInput(m: Match, p: Player): Input {
   // Only divers duck, and never stay underwater while actively exiting water onto dry land.
   // The Mammoth's BLADE shares the Dive slot.
   const dive = !flyer && (p.def.leapForm && !m.field.isWater(p.x, p.z) ? cpuMorph(m, p, d, thought) : p.def.dive ? cpuDive(m, p, sk, shot, thought, !wantsLand || wet(m, p.x + dx * 3, p.z + dz * 3)) : !!p.def.blade && cpuBlade(m, p, sk));
+  const guard = !flyer && cpuGuard(m, p, sk);
   // After two or three throws from the water, or a few seconds on one spot, a swimmer in a fight moves to a new spot.
   if (holdWaterEdge && p.foe >= 0 && wet(m, p.x, p.z) && p.mind.shiftT <= 0) {
     if (throwPressed) p.mind.volley++;
@@ -9732,9 +9819,9 @@ function cpuInput(m: Match, p: Player): Input {
     );
   if (back) {
     // Backing up: point where to go tail first; the animal turns to face the other way, toward the rival.
-    return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, bomb, useItem, plant, fire, special, tower, back, aimPitch, carrierSprint, flagToss };
+    return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, guard, bomb, useItem, plant, fire, special, tower, back, aimPitch, carrierSprint, flagToss };
   }
-  return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, bomb, useItem, plant, fire, special, tower, climb, roll, loop, boost, aimPitch, carrierSprint, flagToss };
+  return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, guard, bomb, useItem, plant, fire, special, tower, climb, roll, loop, boost, aimPitch, carrierSprint, flagToss };
 }
 
 /**
@@ -10025,6 +10112,36 @@ function cpuMorph(m: Match, p: Player, d: number, thought: boolean): boolean {
   const near = countEnemies(m, p, p.leaping ? 9 : 13) > 0;
   const want = away || (!near && (d > 22 || p.goalTag === "wingman" || p.goalTag === "escort"));
   return want !== p.leaping;
+}
+
+/**
+ * Whether a CPU Mech Frog holds its shield up: when a shot's coming at it, or walking in on a rival out of its sword's
+ * reach while its bash recharges. Once up it keeps it up a moment (mind.diveT, as cpuBlade does).
+ */
+function cpuGuard(m: Match, p: Player, sk: Skill): boolean {
+  const mind = p.mind;
+  if (!p.def.leapForm || p.leaping || p.diving || p.bladeBroken || p.stun > 0 || p.carrying >= 0 || m.field.isWater(p.x, p.z)) return false;
+  if (p.guardOn && mind.diveT > 0) return true;
+  if (sk.tactics < 0.1) return false;
+  for (const f of m.fires) {
+    if (f.team === p.team || f.damage === 0) continue;
+    const dx = p.x - f.x;
+    const dz = p.z - f.z;
+    if (Math.abs(dx) > 12 || Math.abs(dz) > 12) continue;
+    // How near it passes, if it gets to it within the next half second.
+    const v2 = f.vx * f.vx + f.vz * f.vz || 1;
+    const at = (dx * f.vx + dz * f.vz) / v2;
+    if (at < 0 || at > 0.5 || Math.hypot(dx - f.vx * at, dz - f.vz * at) > 1.6) continue;
+    if (mindRand(mind) >= 0.08 + sk.dodge * 0.2) continue;
+    mind.diveT = 0.5 + mindRand(mind) * 0.6;
+    return true;
+  }
+  const o = p.foe >= 0 ? m.players[p.foe] : undefined;
+  if (!o || o.out > 0 || p.specialCd <= 0.5) return false;
+  const d = Math.hypot(o.x - p.x, o.z - p.z);
+  if (d < tune.slashRange + 1 || d > 12 || mindRand(mind) >= 0.01) return false;
+  mind.diveT = 0.7 + mindRand(mind) * 0.8;
+  return true;
 }
 
 /**

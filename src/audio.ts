@@ -397,6 +397,11 @@ export const sfx = {
     hiss(0.13, 5200, pan, 0.2 * near, "pop");
     tone("triangle", 1500, 620, 0.1, pan, 0.07 * near, 0, "pop");
   },
+  /** The Mech Frog's shield opening out: a clack of plates and a rising hum. */
+  guard(pan: number, near: number) {
+    tone("square", 520, 760, 0.05, pan, 0.06 * near, 0, "pop");
+    tone("sine", 210, 420, 0.24, pan, 0.2 * near, 0.03, "pop");
+  },
   /** The Mech Frog's third hit: its servos wind up through the spin... */
   smashSpin(pan: number, near: number) {
     tone("sawtooth", 220, 900, 0.36, pan, 0.06 * near, 0, "pop");

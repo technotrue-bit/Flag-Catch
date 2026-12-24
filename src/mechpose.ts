@@ -39,12 +39,14 @@ export interface MechPose {
   surge: number;
   dip: number;
   trail: number;
+  /** Its shield up: 0 not, 1 braced behind it with the sword leveled past it (it may spring a touch past). */
+  guard: number;
   /** Clock for its idle breathing. */
   t: number;
 }
 
 /** A Mech Frog standing still. */
-export const MECH_STILL: MechPose = { frog: 0, walk: 0, stride: 0, slash: -1, side: 1, smash: -1, bash: -1, air: 0, vy: 0, twist: 0, hips: 0, surge: 0, dip: 0, trail: 0, t: 0 };
+export const MECH_STILL: MechPose = { frog: 0, walk: 0, stride: 0, slash: -1, side: 1, smash: -1, bash: -1, air: 0, vy: 0, twist: 0, hips: 0, surge: 0, dip: 0, trail: 0, guard: 0, t: 0 };
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 const ease = (a: number, b: number, v: number) => {
@@ -61,6 +63,7 @@ export class MechBody {
   private readonly surge: Spring = { x: 0, v: 0 };
   private readonly dip: Spring = { x: 0, v: 0 };
   private readonly trail: Spring = { x: 0, v: 0 };
+  private readonly guard: Spring = { x: 0, v: 0 };
   private air = 0;
   private vy = 0;
   private walk = 0;
@@ -69,10 +72,11 @@ export class MechBody {
    * Move on by `dt`: turning at `turn` rad/s (+ is left), going at `speed` and speeding up by `accel`, rising at `vy`
    * if it's off the ground. Fills in `out` (not its swings).
    */
-  step(m: { turn: number; speed: number; accel: number; vy: number; ground: boolean; frog: boolean }, dt: number, out: MechPose): MechPose {
+  step(m: { turn: number; speed: number; accel: number; vy: number; ground: boolean; frog: boolean; guard?: boolean }, dt: number, out: MechPose): MechPose {
     // (A frame of no time at all has no rates: NaN there.)
     const [turn, accel] = [m.turn || 0, m.accel || 0];
     springTo(this.fold, m.frog ? 1 : 0, dt, 210, 0.62);
+    springTo(this.guard, m.guard ? 1 : 0, dt, 260, 0.55);
     // Head and chest lead the turn; the hips hang back and then swing through it; the sword arm is flung wide.
     springTo(this.twist, clamp(turn * 0.15, -0.75, 0.75), dt, 95, 0.42);
     springTo(this.hips, clamp(-turn * 0.1, -0.5, 0.5), dt, 60, 0.38);
@@ -95,6 +99,7 @@ export class MechBody {
     out.surge = this.surge.x;
     out.dip = clamp(this.dip.x, -0.25, 1);
     out.trail = this.trail.x;
+    out.guard = this.guard.x;
     return out;
   }
 }
@@ -150,11 +155,13 @@ export function mechPose(r: AnimalRig, s: MechPose): void {
   const sweep = (s.slash < 0.2 ? mix(0, -1, ease(0, 0.2, s.slash)) : mix(-1, 1, ease(0.2, 0.56, s.slash))) * s.side;
 
   const busy = Math.max(lunge, slam);
+  /** Braced behind the shield (a bash or a smash takes over from it). */
+  const guard = clamp(s.guard, 0, 1.1) * (1 - k) * (1 - busy);
   const stride = s.stride * (1 - busy) * (1 - s.air);
   const sin = Math.sin(s.walk);
   const breathe = Math.sin(s.t * 2.1) * (1 - s.stride);
   const sway = Math.sin(s.t * 1.05) * (1 - s.stride) * (1 - busy);
-  const knees = 0.16 + 0.05 * breathe + Math.max(-0.12, s.dip) * 0.75 + crouch * 0.6 + down * 0.65 + swing * 0.18 + lunge * 0.2;
+  const knees = 0.16 + 0.05 * breathe + Math.max(-0.12, s.dip) * 0.75 + crouch * 0.6 + down * 0.65 + swing * 0.18 + lunge * 0.2 + guard * 0.24;
 
   // The legs. Standing, they stride from the hip with the knee folding as the foot comes through, planted a step apart
   // when it's still; as a frog the thigh folds up beside it with the shin under.
@@ -199,6 +206,8 @@ export function mechPose(r: AnimalRig, s: MechPose): void {
   let roll = -s.twist * 0.22;
   yaw = mix(yaw, sweep * 0.72, swing);
   pitch += swing * 0.16;
+  yaw = mix(yaw, -0.12 + sin * 0.1 * stride + s.twist * 0.5, guard);
+  pitch += guard * 0.1;
   yaw = mix(yaw, 0.34, lunge);
   pitch = mix(pitch, 0.34, lunge);
   pitch = mix(pitch, -0.28, rise);
@@ -238,6 +247,15 @@ export function mechPose(r: AnimalRig, s: MechPose): void {
     tip = mix(tip, 1.62, swing);
     tipY = mix(tipY, whip * 0.75, swing);
   }
+  if (guard > 0) {
+    // The sword leveled out in front, past the shield's edge, jabbing a little with each step.
+    aX = mix(aX, -0.95 - Math.abs(sin) * 0.12 * stride, guard);
+    aY = mix(aY, 0.05, guard);
+    aZ = mix(aZ, -0.05, guard);
+    eX = mix(eX, -0.62, guard);
+    tip = mix(tip, 1.5 + breathe * 0.02, guard);
+    tipY = mix(tipY, -yaw + 0.06, guard);
+  }
   if (lunge > 0) {
     aX = mix(aX, -1.62, lunge);
     aY = mix(aY, 0.02, lunge);
@@ -261,6 +279,9 @@ export function mechPose(r: AnimalRig, s: MechPose): void {
   let lY = -0.4 - s.trail * 0.2;
   let lZ = 0.16 + 0.2 * spread;
   let fX = -0.95 + breathe * 0.04 + s.dip * 0.2;
+  lX = mix(lX, -1.12, guard);
+  lY = mix(lY, -0.62, guard);
+  fX = mix(fX, -0.5, guard);
   lX = mix(lX, -0.2, swing * 0.7);
   lX = mix(mix(lX, -1.75, lunge), -0.4, rise + down * 0.8);
   lY = mix(lY, -0.75, lunge);
@@ -288,6 +309,8 @@ export function mechPose(r: AnimalRig, s: MechPose): void {
   const [hx, hy, hz] = [hand.x - 0.12 - 0.14 * lunge, hand.y - 0.1, hand.z + 0.2];
   const round = Math.sin(Math.PI * stow);
   shield.position.set(mix(hx, 0, stow) + round * 0.75, mix(hy, 0.42, stow) + round * 0.1, mix(hz, -0.66, stow));
+  // Raised, its wings open out: bigger, and squarer to the front.
+  shield.scale.set(1 + 0.32 * guard, 1 + 0.22 * guard, 1);
   // It faces ahead whatever the chest is doing under it.
   shield.rotation.set(mix(-pitch * 0.75 - 0.25 * lunge, 0.1, stow), mix(-yaw * 0.6, Math.PI, stow), mix(0.04, 0, stow));
 }
