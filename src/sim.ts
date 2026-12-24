@@ -2513,6 +2513,8 @@ export function setAnimal(p: Player, animalId: string): void {
 export interface MatchState {
   v: 1;
   rng: number;
+  /** The match's seed, which its events (what a sleigh brings, where a storm goes) are drawn from. */
+  seed?: number;
   players: Array<Omit<Player, "def"> & { def: string }>;
   match: Pick<
     Match,
@@ -2606,6 +2608,7 @@ export function liveMatchState(m: Match): MatchState {
   const state: MatchState = {
     v: 1,
     rng: m.rng.state?.a ?? 1,
+    seed: m.seed,
     players: m.players.map((p) => ({ ...p, def: p.def.id, mind: cloneBotMind(p.mind) })),
     match: {
       wind,
@@ -2728,6 +2731,7 @@ export function restoreMatch(m: Match, raw: unknown): boolean {
   if (typeof calloutCd === "number") m.calloutCd = calloutCd;
   if (humanPing !== undefined) m.humanPing = humanPing;
   if (m.rng.state) m.rng.state.a = s.rng | 0;
+  if (typeof s.seed === "number" && Number.isFinite(s.seed)) m.seed = s.seed;
   m.turn = [];
   m.turnBack = [...m.players].reverse();
   m.events = [];
@@ -10124,6 +10128,8 @@ function cpuGun(m: Match, p: Player, sk: Skill): boolean {
 /** A CPU Night Bat's trigger: on whichever gun it has out, it opens up once that gun has somebody, and stays on them. */
 function cpuBomberGun(m: Match, p: Player, sk: Skill): boolean {
   if (p.gunMode === 0 && (p.overheat > 0 || (sk.itemSmart && p.heat > 0.8) || (sk.itemSmart && !p.firing && p.heat > 0.35))) return (p.firing = false);
+  // Down to its last heart it doesn't start (or stay on) a straight, slow run for everyone to shoot at. Easy ones do.
+  if (p.gunMode === 1 && p.hp <= 1 && sk.itemSmart) return (p.firing = false);
   const seen = p.gunMode === 1 ? cpuSnipes(m, p) !== undefined : bellyTarget(m, p) !== null;
   if (!seen) {
     // Mid count, it holds on a moment for them to come back into its sights.

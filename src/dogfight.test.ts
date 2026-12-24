@@ -77,9 +77,11 @@ describe("leaving a dogfight", () => {
     expect(from(1.6)).toEqual([true, true]);
     expect(from(0)).toEqual([true, true]);
     expect(from(-3)).toEqual([false, false]);
-    // Sniping, its gun is out of its side and points down: no threat from behind, at any height.
-    expect(from(-3, 1)[0]).toBe(false);
+    // On its sniping gun it can still change back; flying its sniping run, that gun is out of its side and points down.
+    expect(from(-3, 1)[0]).toBe(true);
+    foe.scopeT = 0.5;
     expect(from(1.6, 1)[0]).toBe(false);
+    foe.scopeT = 0;
     // Any other flyer's gun bears wherever you are.
     setAnimal(foe, "raven");
     expect(from(-3)[0]).toBe(true);
