@@ -53,7 +53,7 @@ export function riderFacts(a: AnimalDef): RiderFacts {
   else if (a.ability === "escort") special = "ESCORT: 3 mini-fish rocket escorts";
   else if (a.ability === "healflag") special = "HEAL FLAG: plants a 16 m healing flag";
   else if (a.ability === "aaturret") special = "TURRET: 3 anti-air missiles, SMOKE";
-  else if (a.ability === "shieldbash") special = "BASH: a heart. HOP: frog form to flee";
+  else if (a.ability === "shieldbash") special = "SHIELD: 2 hits, slide up to BASH. HOP";
   else if (a.dive) special = "DIVE: slips under, out of reach";
   else if (a.cls === "water") special = "HOP: timed hops cross dry land";
   else if (a.special === "nuke") special = "BOMB, and a NUKE at 30 knockouts";

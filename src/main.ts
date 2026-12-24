@@ -455,6 +455,11 @@ interface PlayerView {
   mech?: { body: MechBody; pose: MechPose };
   slash?: { t: number; n: number };
   bashAt?: number;
+  /** Its raised shield: the barrier, how far out it is (0 to 1, sprung), a hit's flash, and how long it shows it was hit. */
+  dome?: THREE.Mesh;
+  domeUp?: Spring;
+  domeHit?: number;
+  domeHurt?: number;
   swoosh?: THREE.Mesh;
   treadL?: number;
   treadR?: number;
@@ -849,6 +854,37 @@ const swooshGeo = (() => {
   return g;
 })();
 const swooshMat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, side: THREE.DoubleSide, depthWrite: false });
+/** The Mech Frog's barrier: a ball of flat panels with gaps between, clearer in front of it than to the sides and top. */
+const guardGeo = (() => {
+  const ball = new THREE.IcosahedronGeometry(1.85, 2);
+  const at = ball.getAttribute("position");
+  const pos: number[] = [];
+  const col: number[] = [];
+  const mid = new THREE.Vector3();
+  const c = new THREE.Vector3();
+  for (let i = 0; i < at.count; i += 3) {
+    mid.set(0, 0, 0);
+    for (let k = 0; k < 3; k++) mid.add(c.fromBufferAttribute(at, i + k));
+    mid.multiplyScalar(1 / 3);
+    if (mid.y < -1.15) continue;
+    for (let k = 0; k < 3; k++) {
+      c.fromBufferAttribute(at, i + k).sub(mid).multiplyScalar(0.88).add(mid);
+      pos.push(c.x, c.y, c.z);
+      // Each panel's brighter toward one corner, so they catch the eye as plates.
+      col.push(1, 1, 1, k === 0 ? 0.55 : 0.16);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute("color", new THREE.Float32BufferAttribute(col, 4));
+  ball.dispose();
+  return g;
+})();
+const guardLook = (color: string, opacity: number) => new THREE.MeshBasicMaterial({ color, opacity, vertexColors: true, transparent: true, depthWrite: false });
+const guardMat = guardLook("#c4fff0", 0.8);
+const guardLowMat = guardLook("#ffb52e", 0.8);
+const guardHitMat = guardLook("#ffffff", 1);
+const GUARD_BITS = ["#8ff7c8", "#d6ff4f", "#c3ccd9", "#ffffff"];
 /** Where each plane's boost shows, in its body's space: flame nozzles, and the points its trails stream from. */
 const BOOST_LOOK: Record<string, { flames?: Array<[number, number, number]>; jet?: boolean; flameLen?: number; trails: Array<[number, number, number]>; colors: THREE.Color[] }> = {
   raven: { flames: [[-0.18, 0.705, -1.5], [0.18, 0.705, -1.5]], flameLen: 2, trails: [[-1.78, 0.69, -0.85], [1.78, 0.69, -0.85]], colors: [new THREE.Color("#ffffff"), new THREE.Color("#e6eefc")] },
@@ -926,6 +962,7 @@ function swapPlayerView(id: number): void {
   scene.remove(old.rig.root);
   scene.remove(old.ring);
   if (old.aura) scene.remove(old.aura);
+  if (old.dome) scene.remove(old.dome);
   for (const m of old.mats) m.dispose();
   const next = makeView(p.def.id, visTeam(p.team), id === mineId);
   if (existingTag) next.rig.root.add(existingTag);
@@ -947,6 +984,7 @@ function rebuildViews(): void {
     scene.remove(v.rig.root);
     scene.remove(v.ring);
     if (v.aura) scene.remove(v.aura);
+    if (v.dome) scene.remove(v.dome);
     for (const m of v.mats) m.dispose();
   }
   const mineId = myId();
@@ -1088,6 +1126,7 @@ function warmShaders(): void {
     // A plane's boost flame first shows mid match.
     warmers.add(new THREE.Mesh(flameGeo, flameMat));
     warmers.add(new THREE.Mesh(swooshGeo, swooshMat));
+    warmers.add(new THREE.Mesh(guardGeo, guardMat));
     // A medic's healing beam (instanced pieces) first shows mid match.
     warmers.add(buildHealBeam().group);
     // The name tags over animals and the impact star are sprites that first show mid match.
@@ -1596,7 +1635,9 @@ function humanInput(): Input {
   const grenadeShot = me.def.ability === "grenade" ? grenadeTrigger.step(controls.specialQueued, controls.specialDown, STEP) : null;
   if (me.def.ability !== "grenade") grenadeTrigger.reset();
   if (grenadeShot) lastGrenadeShot = grenadeShot;
-  const rawSpecial = me.def.ability === "grenade" ? grenadeShot !== null : controls.specialQueued;
+  // The Mech Frog's SHIELD goes up while it's held; the bash is a slide up from there (or FIRE, see sim.ts swingSword).
+  const shielder = me.def.ability === "shieldbash";
+  const rawSpecial = me.def.ability === "grenade" ? grenadeShot !== null : shielder ? controls.bashQueued : controls.specialQueued;
   const rawTower = controls.towerQueued;
   const rawDiveEdge = controls.diveQueued;
   const rawFlagToss = controls.flagTossQueued;
@@ -1606,6 +1647,7 @@ function humanInput(): Input {
   controls.itemQueued = false;
   controls.plantQueued = false;
   controls.specialQueued = false;
+  controls.bashQueued = false;
   controls.towerQueued = false;
   controls.diveQueued = false;
   controls.flagTossQueued = false;
@@ -1729,6 +1771,7 @@ function humanInput(): Input {
     // A plane has nothing to dive with: the Dive key and button boost it (and so does its own BOOST button).
     // The Mech Frog changes form on a press, however short.
     dive: !diveBomb && !planeBoost && (controls.dive || (!!me.def.leapForm && rawDiveEdge)),
+    guard: shielder && controls.specialDown,
     bomb,
     useItem,
     plant,
@@ -2854,6 +2897,10 @@ function handleEvents(silent = false): void {
         if (near > 0.01) sfx.block(pan, near);
         fx.burst(e.x, e.y, e.z, ["#7fd8ff", "#ffffff", "#ffd166"], 12, 5, 8, 0.18);
         if (mine) hud.call("BLOCKED!", "#7fd8ff");
+        if (views[e.player] && match.players[e.player].def.leapForm) {
+          views[e.player].domeHit = 1;
+          views[e.player].domeHurt = tune.guardRegen;
+        }
         break;
       case "bladeBreak":
         // The blade wall gives way: a clang and a shower of yellow and steel bits.
@@ -2861,9 +2908,9 @@ function handleEvents(silent = false): void {
           sfx.block(pan, near);
           sfx.bash(pan, near * 0.7);
         }
-        fx.burst(e.x, e.y, e.z, ["#f2b42c", "#c9ced8", "#5a5370", "#ffffff"], 26, 7, 14, 0.24);
+        fx.burst(e.x, e.y, e.z, match.players[e.player]?.def.leapForm ? GUARD_BITS : ["#f2b42c", "#c9ced8", "#5a5370", "#ffffff"], 26, 7, 14, 0.24);
         if (mine) {
-          hud.call("BLADE BROKEN!", "#ff9f1c");
+          hud.call(myPlayer().def.leapForm ? "SHIELD DOWN!" : "BLADE BROKEN!", "#ff9f1c");
           shake = Math.max(shake, 0.2);
         }
         break;
@@ -3266,6 +3313,7 @@ function syncViews(t: number, dt: number): void {
         v.aura.scale.setScalar(blink ? 0.01 : 1 + Math.sin(t * 8 + p.id) * 0.05);
       }
     }
+    if (v.dome || p.guardOn) guardDome(v, p, !far && !tumbling, dt, mineId);
     if (far) continue;
     if (tumbling) {
       if (v.aura) v.aura.visible = false;
@@ -4333,10 +4381,35 @@ function dozer(v: PlayerView, p: Match["players"][number], t: number, dt: number
   r.body.position.y += Math.sin(t * 47 + p.id) * 0.008 * (idle + k * 0.5);
 }
 
+/** The Mech Frog's barrier round it while its shield's up: it springs open, flashes white at a hit and glows amber on its last. */
+function guardDome(v: PlayerView, p: Match["players"][number], show: boolean, dt: number, mineId: number): void {
+  if (!v.dome) {
+    v.dome = new THREE.Mesh(guardGeo, guardMat);
+    v.dome.renderOrder = 6;
+    v.domeUp = { x: 0, v: 0 };
+    scene.add(v.dome);
+  }
+  const up = v.domeUp!;
+  if (p.guardOn && up.x < 0.02 && up.v <= 0) {
+    const near = p.id === mineId ? 1 : Math.max(0, 1 - Math.hypot(p.x - camera.position.x, p.z - camera.position.z) / 45);
+    if (near > 0.01) sfx.guard(0, near);
+  }
+  springTo(up, p.guardOn && p.out <= 0 ? 1 : 0, dt, p.guardOn ? 320 : 420, p.guardOn ? 0.5 : 1);
+  v.domeHit = Math.max(0, (v.domeHit ?? 0) - dt * 5);
+  v.domeHurt = Math.max(0, (v.domeHurt ?? 0) - dt);
+  v.dome.visible = show && up.x > 0.03;
+  if (!v.dome.visible) return;
+  const at = drawn(p);
+  v.dome.material = v.domeHit > 0.35 ? guardHitMat : v.domeHurt > 0 ? guardLowMat : guardMat;
+  v.dome.position.set(at.x, at.y + 1.05, at.z);
+  v.dome.rotation.y = at.h;
+  v.dome.scale.setScalar(Math.max(0.03, up.x) * (1 + v.domeHit * 0.07));
+}
+
 /** The Mech Frog's joints: its weight, stride, swings and charge, and folding between its two forms (see mechpose.ts). */
 function mechFrog(v: PlayerView, p: Match["players"][number], t: number, dt: number): void {
   const mech = (v.mech ??= { body: new MechBody(), pose: { ...MECH_STILL } });
-  const pose = mech.body.step({ turn: v.turn, speed: p.speed, accel: v.accel, vy: p.vy, ground: p.onSurface, frog: p.leaping && p.out <= 0 }, dt, mech.pose);
+  const pose = mech.body.step({ turn: v.turn, speed: p.speed, accel: v.accel, vy: p.vy, ground: p.onSurface, frog: p.leaping && p.out <= 0, guard: p.guardOn && p.out <= 0 }, dt, mech.pose);
   if (v.slash) v.slash.t += dt;
   // A hit that makes it flinch breaks off the spin.
   if (v.slash?.n === 2 && (p.stun > 0 || p.leaping) && v.slash.t < SMASH_LOOK * SMASH_AT) v.slash = undefined;
@@ -6076,7 +6149,7 @@ function updateCoach(): void {
 /** Your buttons' names for the tips, with the key or pad button when you're using one. */
 function coachNames(me: Player): ButtonNames {
   const ability = me.def.ability;
-  const special = ability === "grenade" ? "GRENADE" : ability === "roar" ? "ROAR" : ability === "escort" ? "ESCORT" : ability === "healflag" ? "HEAL FLAG" : ability === "aaturret" ? "TURRET" : ability === "flares" ? "FLARES" : ability === "shieldbash" ? "SHIELD BASH" : ability === "gunswap" ? "SNIPER" : "Your special";
+  const special = ability === "grenade" ? "GRENADE" : ability === "roar" ? "ROAR" : ability === "escort" ? "ESCORT" : ability === "healflag" ? "HEAL FLAG" : ability === "aaturret" ? "TURRET" : ability === "flares" ? "FLARES" : ability === "shieldbash" ? "SHIELD (hold it, slide up to bash)" : ability === "gunswap" ? "SNIPER" : "Your special";
   const tag = (a: Action, name: string) => {
     const d = controls.device;
     const code = d === "pad" ? padBinds()[a][0] : d === "keys" ? keyBinds()[a][0] : undefined;

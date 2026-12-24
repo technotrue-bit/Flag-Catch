@@ -271,13 +271,26 @@ describe("the cast", () => {
       expect(buildAnimal("lion", BLUE).mech).toBeUndefined();
     });
 
+    it("braced behind its raised shield, the shield opens out in front and the sword points past it", () => {
+      pose();
+      const wide = worldBox(m.shield).getSize(new THREE.Vector3()).x;
+      pose({ guard: 1 });
+      const shield = worldBox(m.shield);
+      const blade = worldBox(m.blade);
+      expect(shield.getSize(new THREE.Vector3()).x).toBeGreaterThan(wide * 1.15);
+      expect(blade.max.z).toBeGreaterThan(shield.max.z + 0.6);
+      expect(blade.getSize(new THREE.Vector3()).z).toBeGreaterThan(blade.getSize(new THREE.Vector3()).y * 2);
+      // Its tip stays clear of the shield: off to its right.
+      expect(blade.min.x).toBeLessThan(shield.getCenter(new THREE.Vector3()).x);
+    });
+
     it("keeps a foot on the ground standing, all through its stride, landing, bashing and folded up", () => {
       for (let walk = 0; walk < Math.PI * 2; walk += 0.3) {
         pose({ walk, stride: 1 });
         expect(feet(), `stride ${walk.toFixed(1)}`).toBeGreaterThan(-0.12);
         expect(feet(), `stride ${walk.toFixed(1)}`).toBeLessThan(0.1);
       }
-      for (const more of [{}, { dip: 0.8 }, { bash: 0.4 }, { slash: 0.4 }, { smash: 0.6 }, { frog: 1 }, { frog: 0.5 }]) {
+      for (const more of [{}, { dip: 0.8 }, { bash: 0.4 }, { slash: 0.4 }, { smash: 0.6 }, { frog: 1 }, { frog: 0.5 }, { guard: 1 }, { guard: 1, stride: 0.5, walk: 1 }]) {
         pose(more);
         expect(feet(), JSON.stringify(more)).toBeGreaterThan(-0.12);
         expect(feet(), JSON.stringify(more)).toBeLessThan(0.1);
@@ -317,7 +330,7 @@ describe("the cast", () => {
 
     it("no joint jumps from one frame to the next, folding, swinging or smashing", () => {
       const at = () => [frog.head, ...Object.values(m)].map((o) => o.getWorldPosition(new THREE.Vector3()));
-      for (const [key, step] of [["frog", 0.04], ["slash", 0.04], ["smash", 0.02], ["bash", 0.03]] as const) {
+      for (const [key, step] of [["frog", 0.04], ["slash", 0.04], ["smash", 0.02], ["bash", 0.03], ["guard", 0.05]] as const) {
         pose({ [key]: 0 });
         let was = at();
         for (let u = step; u <= 1.0001; u += step) {
