@@ -172,3 +172,47 @@ to share the usage limit with the other lanes.
   isn't a fair bar for a podium.
 - **Not seen:** a win. The test match, with nobody at the controls, always ended in a defeat.
 - **Next:** the map step, which is still text cards, and the loading screen.
+
+## Round 10: picking a map
+
+- **Before:** see-through cards full of small text, with a near-identical color strip for art. On a phone the bottom row was
+  cut off.
+- **Changed:** every card shows its own island from above, in its own colors, with the bases pinned on it, a big inked name
+  and one short line. All eight fit on a phone without scrolling. Locked maps keep their colors, with a padlock and
+  their price. The step gets the mode picker's deep blue. The pictures are drawn by the game (`drawMapPreview`), one at a
+  time once the cards are up, so nothing downloads and the step opens at once.
+- **Moved:** the list of best riders is off the card; the rider pick stars them. Who can play shows only where it isn't
+  everyone, and only on tall screens; the rider pick marks the rest NOT HERE.
+- **Ship gate (phone sideways at Normal, 1 judge a try):** won twice. Gap named for the old screen: "A never shows the maps:
+  it's a wall of small text on washed-out, see-through cards".
+- **Bar gate (desktop at High, vs Fall Guys' level editor, 1 judge a try):** lost twice. First: "a tiny, near-identical
+  top-down map thumbnail with a dead gradient gap beneath it", so the cards got shorter and wider and lost two lines of
+  text. Then: "near-identical flat, top-down three blobs and bridges thumbnails", against "chunky, saturated 3D item
+  renders".
+- **Not measured:** how long the eight pictures take on a real phone. Under software rendering here they took 2 to 7 s.
+- **Next:** what the last judge named: a 3D picture of each island, shot by the game like the rider portraits.
+
+## Round 11: small phones
+
+- **Asked for:** on an iPhone SE (568x320) with a flyer, the opening tip covered LOOP and ROLL, the flag marker sat on BOOST,
+  and the map covered the end of the score. After a win with new unlocks, PLAY AGAIN was off the screen on every phone.
+- **Measured, not eyeballed:** a script lists every pair of HUD pieces that cover each other. A Conquest match on an SE with
+  the Parrot had 16 such pairs on main and has none now. Also run at 740x360 and 852x393, with the Eagle, Raven, Axolotl and
+  Lion.
+- **Changed, up to 620 wide:** a smaller map, with the zoom button under it. A medic who flies has a button more, so there
+  the zoom button is hidden and Settings has it. The point strip and the land's name move left of TOWER.
+- **Changed, up to 760 wide:** Conquest's point strip shows badges without words, as in DS mode, and the zone's bar stands
+  left of the thumb buttons.
+- **Changed, every size:** tips and the marker look again the moment the thumb buttons change; before, a tip that came up
+  first could sit on them. Warnings (MISSILE LOCK, ON YOUR TAIL) come right under the score, over any tip, and the marker
+  keeps clear of them. A flyer's small scoreboard shows only their own team where LOOP would cover it.
+- **Results card:** PLAY AGAIN and CHANGE SETUP stay on screen at every size, and the rewards scroll above them.
+- **Also:** the Night Bat's bomb shows its seconds while it reloads; they were hidden.
+- **Ship gate (568x320, a match and the results card in one picture, 1 judge):** won. Gap named for the old one: "core controls
+  can't be read or safely tapped, and its results card shows no visible Play Again button". No bar gate: this is a fix, not
+  a new look.
+- **Left-handed play and Big Buttons:** checked at 568x320 and 740x360 too. The tip and the marker now go by which hand you
+  play with; they went by the middle of the screen, and on an SE some buttons reach past it. On short screens the big LOOP
+  sits lower, and at 340 tall and under it is 62 wide instead of 72, so it no longer covers the score.
+- **Still overlapping:** a medic who flies, on an SE, with Big Buttons (BOMB on the map, the tip on the zone's bar) or
+  left-handed (BOMB on the hearts). That is ten controls on the smallest screen.

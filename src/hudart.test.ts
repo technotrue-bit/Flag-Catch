@@ -22,8 +22,8 @@ describe("thumb button pictures", () => {
   });
 
   it("tells a countdown from ammo and names", () => {
-    for (const label of ["7s", "12", "MISSILE4", "7sBURST", "RELOAD5s", "NET3", "+12", "FLARES6s"]) expect([label, countsDown(label)]).toEqual([label, true]);
-    for (const label of ["JUMP", "ROCKETS2/4", "TURRET3 LEFT", "GRENADE●●○", "SHOTGUN"]) expect([label, countsDown(label)]).toEqual([label, false]);
+    for (const label of ["7s", "12", "MISSILE4", "7sBURST", "RELOAD5s", "NET3", "+12", "FLARES6s", "7NUKE 3/30"]) expect([label, countsDown(label)]).toEqual([label, true]);
+    for (const label of ["JUMP", "ROCKETS2/4", "TURRET3 LEFT", "GRENADE●●○", "SHOTGUN", "BOMBNUKE 12/30", "SNIPING●●○"]) expect([label, countsDown(label)]).toEqual([label, false]);
   });
 
   it("draws every picture as an inline image, so nothing downloads", () => {

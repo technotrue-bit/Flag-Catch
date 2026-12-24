@@ -7,7 +7,7 @@ import { groundTexture, worldTexture } from "./texfilter";
 import { DITHER_GLSL, ditherByOpacity } from "./dither";
 import { type Daytime, lightFor, matteLight } from "./daytime";
 import { buildWildlife } from "./wildlife";
-import { ATMO, SUN_DIR, atmosphereFor, setAtmosphere } from "./atmos";
+import { ATMO, SUN_DIR, atmosphereFor, setAtmosphere, warmUngraded } from "./atmos";
 import { type Splashes, rainSplashes, rainStreaks } from "./rain";
 import { Breakers, shores } from "./breakers";
 import { bakeDepth, depthNorm, lavaMaterial, seaMaterial, swellLift, wetGround } from "./sea";
@@ -43,7 +43,7 @@ import type { WorldDef, WorldPalette } from "./worlds";
 import { BRIDGES, WATER_Y, WORLD_HALF_X, WORLD_HALF_Z, ZONE_EDGE, groundHeight, isWater, landOf, mapScale, onBridge, roadStrength, worldCaveSpots } from "./terrain";
 import { type Scenery, sceneryFor } from "./look";
 import { BEND, overHorizon } from "./globe";
-import { SHADOW_REACH, SUN_BACK, shadowBoxCenter, shadowWeight } from "./shade";
+import { SHADOW_REACH, SUN_BACK, leafLit, shadowBoxCenter, shadowWeight, standOut } from "./shade";
 import { type Bake, BAKE_LAYER, bakeShade, bakedGround, groundAt, heightGridOf, markCasters } from "./bake";
 import { footOpen, readsOpenness, setOpenness, standingShade } from "./occlusion";
 import { type BiomeChristmasProfile, type HolidayTheme, christmasProfileFor } from "./holiday";
@@ -128,7 +128,7 @@ export function buildWorld(
   const isLava = def.liquid === "lava";
   // The air (see atmos.ts): mist, warmth toward the sun and cloud shadows drifting with the wind.
   const drift = (stormy ? 3.8 : 1 + match.weather.windVisual * 1.4) * 1.1;
-  setAtmosphere(atmosphereFor(time, match.weather.rain, stormy, isLava, !look.atmosphere), drift, drift * 0.2, mixHex(P.fog, P.skyTop, 0.5), cloudGlow(P, time));
+  setAtmosphere(atmosphereFor(time, match.weather.rain, stormy, isLava, !look.atmosphere), drift, drift * 0.2, mixHex(P.fog, P.skyTop, 0.5), cloudGlow(P, time), look.level !== "high");
   const skyLook = skyLookFor(time, match.weather.rain + (stormy ? 0.7 : 0), isLava);
   const group = new THREE.Group();
   scene.add(group);
@@ -149,6 +149,7 @@ export function buildWorld(
   const hemi = new THREE.HemisphereLight(P.hemiSky, P.hemiGround, (shaded ? 1.45 : 1.85) * day.fillPower);
   group.add(hemi);
   const sun = new THREE.DirectionalLight(P.sun, (shaded ? 2.5 : 1.9) * (rainy ? 0.82 : 1) * day.sunPower);
+  if (look.level !== "high") warmUngraded(sun.color);
   sun.position.copy(SUN_DIR).multiplyScalar(100);
   group.add(sun);
   group.add(sun.target);
@@ -827,6 +828,7 @@ export function buildWorld(
     shade(v.root, look);
     // The gift box spins as one piece: one draw for it, not four.
     mergeStatic(v.box);
+    standOut(v.box);
     group.add(v.root);
     return v;
   });
@@ -944,7 +946,8 @@ export function buildWorld(
       FOLIAGE.uTime.value = t;
       FOLIAGE.uWind.value = 0.7 + m.weather.windVisual * 1.1;
       water.position.y = WATER_Y + Math.sin(t * 0.9) * 0.05;
-      ATMO.w = t;
+      // The cloud shadows drift by the match's clock, so they start where they should and everyone in a match sees the same.
+      ATMO.w = m.time;
       if (sea) sea.time.value = t;
       breakers?.update(t, hemi, sun);
       if (groundWet) groundWet.time.value = t;
@@ -2274,7 +2277,7 @@ function seeThrough(base: THREE.Material, ghost: boolean, sway = false, widePad 
   };
   mat.customProgramCacheKey = () => `${ghost ? "see-ghost" : "see-solid"}${sway ? "-sway" : ""}${widePad > 0 ? "-wide" : ""}`;
   // Every toon tree part carries its own shade (see treeParts).
-  return base instanceof THREE.MeshToonMaterial ? readsOpenness(mat) : mat;
+  return base instanceof THREE.MeshToonMaterial ? leafLit(readsOpenness(mat)) : mat;
 }
 
 /** Worlds green/lush enough for dynamic bending grass tufts on High. */

@@ -107,3 +107,15 @@ Bar: Overwatch (Steam 2357570). Judges are fresh, blind, and pick one of two fra
 - Cost in the 10-a-side fight: 350 ms a frame before, 337 ms after, on a software renderer. No difference could be measured; no real phone has been tried.
 - The Steam screenshots hold no explosion in play, so the water burst is the reference for explosions from here on.
 - Next: fewer, calmer color patches with one hot core, then the KO pop.
+
+## Round 11: a knockout that pops
+
+- Shot: a rival knocked out at play distance, at two moments (Normal, phone-sized canvas, Home Isle). High (dunes), Low and a staged 10-a-side fight checked by eye. The rider was pinned in place by the test, so these frames don't show the tumble a real knockout has.
+- Before: a pile of small cubes at the rider's feet.
+- Changed: a jagged starburst snaps open behind the rider, white to gold to their team's color, then hollows out and is gone in under half a second, with solid stars thrown out all round and a ring on the ground.
+- Ship gate (1 judge): won both moments, about 88% and 85%.
+- Tried and dropped: one hot heart to an explosion, cooler the farther out. Two versions, one judge each: both won at play distance (about 65% and 60%) and lost nearer (about 60% each): muddy with soot, then broken into chunks. Explosions are as they were.
+- Bar gate (1 judge, the knockout against the water burst in Steam screenshot 5): lost, about 93% sure. Named gap in ours: a flat, near-even fan on one plane, like a sticker, cut off hard at the ground. Wanted: 2 or 3 layers of curved, uneven tongues, some in front of the rider and along the ground, one side clearly longer, tips breaking into shards, and light spilled on the ground.
+- Flaws named in the winner: busy behind the rider, and the name loses contrast over it.
+- Cost in the 10-a-side fight, with the dropped fire still in: 356 ms a frame before, 325 ms after, on a software renderer. No difference could be measured; no real phone has been tried.
+- Next: depth in the knockout burst, then the helicopter over sand and the smoke screen.

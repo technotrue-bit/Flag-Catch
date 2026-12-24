@@ -70,6 +70,38 @@ describe("wingtip trails", () => {
     expect(trails.trails).toBe(0);
   });
 
+  it("bend smoothly round a barrel roll instead of in straight pieces", () => {
+    const air = new Contrails(new THREE.Scene());
+    const camera = new THREE.PerspectiveCamera();
+    let x = 0;
+    let z = 0;
+    // An Eagle's wingtip, flown at 12.5 m/s through a 0.72 s roll that flicks it 7.5 m aside.
+    for (let t = 0; t < 0.72; t += 1 / 60) {
+      const u = t / 0.72;
+      const turn = -u * u * (3 - 2 * u) * Math.PI * 2;
+      z += 12.5 / 60;
+      x -= (Math.sin(Math.PI * u) * 16.4) / 60;
+      const tip = (side: number) => [x + 1.55 * side * Math.cos(turn) - 2 * Math.sin(turn), 8 + 1.55 * side * Math.sin(turn) + 2 * Math.cos(turn), z];
+      air.feed(0, [...tip(1), ...tip(-1)], 1);
+      air.update(1 / 60, camera);
+    }
+    // The middle of the first ribbon, piece by piece, as it's drawn.
+    const pos = air.mesh.geometry.getAttribute("position") as THREE.BufferAttribute;
+    const col = air.mesh.geometry.getAttribute("color") as THREE.BufferAttribute;
+    const mid = (i: number) => new THREE.Vector3().fromBufferAttribute(pos, i * 2).add(new THREE.Vector3().fromBufferAttribute(pos, i * 2 + 1)).multiplyScalar(0.5);
+    let sharpest = 0;
+    let pieces = 0;
+    for (let i = 2; col.getW(i * 2) > 0; i++) {
+      const a = mid(i - 1).sub(mid(i - 2));
+      const b = mid(i).sub(mid(i - 1));
+      if (a.length() < 0.05 || b.length() < 0.05) continue;
+      pieces++;
+      sharpest = Math.max(sharpest, a.angleTo(b));
+    }
+    expect(pieces).toBeGreaterThan(10);
+    expect((sharpest * 180) / Math.PI).toBeLessThan(24);
+  });
+
   it("never draw more ribbons than the Graphics setting allows", () => {
     const trails = new Contrails(new THREE.Scene());
     trails.setLevel("low");

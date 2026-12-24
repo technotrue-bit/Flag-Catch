@@ -3,7 +3,7 @@
  * 60 Hz, so a seed replays the same match and the tests can run it headless.
  */
 import { ANIMALS, type AnimalDef, type Style, canBoost, ceilingOf, cruiseOf, flies, isHeli, isMedicAnimal } from "./animals";
-import { DOGFIGHT, type ShakeHow, duelAim, lostTrack, pilotTurn, prey, shakeOff, stepDogfights, tailPace } from "./dogfight";
+import { DOGFIGHT, type ShakeHow, bellyBears, duelAim, lostTrack, pilotTurn, prey, shakeOff, stepDogfights, tailPace } from "./dogfight";
 import { mulberry32, type RNG } from "./rng";
 import {
   BASE_Z,
@@ -4644,7 +4644,7 @@ export function bellyTarget(m: Match, p: Player): [number, number, number] | nul
     const dz = z - z0;
     const flat = Math.hypot(dx, dz);
     const d = Math.hypot(flat, dy);
-    if (d > reach || dy > 0.12 * flat + 0.6) return;
+    if (d > reach || !bellyBears(dy, flat)) return;
     const off = flat < 4 ? 0 : Math.abs(wrapAngle(Math.atan2(dx, dz) - p.heading));
     if (off > arc) return;
     const score = (off + d / reach) * bias;

@@ -46,7 +46,13 @@ const CFLAG_BADGES = ["1", "C", "3", "W", "E"];
 const CFLAG_STRIP_ORDER = [3, 0, 1, 2, 4];
 
 const MAP_W = 164;
+/** The islands on the map cards, in pixels: the shape of the world, sharp enough for the biggest card. */
+const MAP_PIC_W = 340;
+const MAP_PIC_H = Math.round((MAP_PIC_W * WORLD_HALF_X) / WORLD_HALF_Z);
 const MAP_H = Math.round((MAP_W * WORLD_HALF_X) / WORLD_HALF_Z);
+/** The corner map on the smallest phones. */
+const MAP_SMALL_W = 120;
+const MAP_SMALL_H = Math.round((MAP_SMALL_W * MAP_H) / MAP_W);
 
 const CSS = `
 /* The notch margins. Framed on TrueAIGaming.com the page already keeps the frame clear of the notch,
@@ -68,6 +74,8 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-cflag{display:flex;flex-direction:column;align-items:center;gap:2px;white-space:nowrap}
 .fc-cflag .row{display:flex;align-items:center;gap:5px}
 .fc-cflag i{width:16px;height:16px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;font-style:normal;font-size:11px;font-weight:900;background:rgba(255,255,255,.22);border:2px solid rgba(255,255,255,.65);color:#fff}
+@media (max-width:760px){html:not(.fc-ds) .fc-cflag .row span{display:none}html:not(.fc-ds) .fc-cflags{gap:7px;padding:4px 9px}}
+@media (max-width:620px){html:not(.fc-ds) .fc-cflags{left:186px;gap:5px;padding:4px 8px}html:not(.fc-ds) .fc-cflag .bar{min-width:26px}html:not(.fc-ds) .fc-tick .face,html:not(.fc-ds) .fc-tick-m{font-size:11px;letter-spacing:.3px;padding:0 9px}html:not(.fc-ds) .fc-tick.conq{left:186px}html:not(.fc-ds) .fc-left .fc-cflags{left:calc(100% - 188px);top:calc(max(10px,var(--fc-sa-top)) + 58px)}html:not(.fc-ds) .fc-left .fc-tick.conq{left:calc(100% - 188px);top:calc(max(10px,var(--fc-sa-top)) + 84px)}}
 .fc-cflag.c0 i{background:${TEAMS[0].color};border-color:#fff}
 .fc-cflag.c1 i{background:${TEAMS[1].color};border-color:#fff}
 .fc-cflag.hot i{animation:fcbreath .6s ease-in-out infinite}
@@ -88,6 +96,10 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-stryker .sub{font-size:10px;font-weight:800;letter-spacing:.45px;color:#cbd5e1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .fc-alert{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 106px);left:50%;transform:translateX(-50%);display:none;align-items:center;gap:7px;padding:5px 12px;border-radius:8px;background:rgba(218,38,56,.94);color:#fff;font-weight:900;font-size:12px;letter-spacing:.9px;white-space:nowrap;border:2px solid #ffd166;box-shadow:0 0 16px rgba(232,69,91,.7),0 3px 0 rgba(43,35,64,.3);animation:fcalert .45s ease-in-out infinite}
 .fc-alert.on{display:flex}
+/* A warning comes right under the score and the news, over any tip, and clear of a flyer's LOOP and ROLL. */
+html:not(.fc-ds) .fc-hud:not(.fc-conq) .fc-alert{top:calc(max(10px,var(--fc-sa-top)) + 78px)}
+.fc-alarm .fc-coach{visibility:hidden}
+@media (max-width:620px){html:not(.fc-ds) .fc-alert{left:calc(50% - 28px);padding:4px 9px;gap:5px;font-size:11px;letter-spacing:.4px}html:not(.fc-ds) .fc-conq .fc-alert{left:calc(50% - 116px)}}
 /* A rival flyer on your tail: the missile alert's shape in amber, and a glow on the button that shakes it off. */
 .fc-alert.tail{top:calc(max(10px,var(--fc-sa-top)) + 138px);background:rgba(196,96,12,.94);border-color:#fff3d6;box-shadow:0 0 12px rgba(255,159,28,.6),0 3px 0 rgba(43,35,64,.3);animation:none}
 .fc-btn.shake{outline:3px solid #ffd166;outline-offset:2px;animation:fcshake .5s ease-in-out infinite alternate}
@@ -112,6 +124,10 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-map-mag:active{transform:scale(.93)}
 .fc-map-mag svg{width:14px;height:14px;flex:none;stroke:currentColor;fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
 @media (max-width:760px){.fc-map-mag{top:calc(max(10px,var(--fc-sa-top)) + 44px);right:calc(max(10px,var(--fc-sa-right)) + ${MAP_W}px + 6px);height:30px;padding:0 8px 0 7px;font-size:11px}}
+/* The smallest phones: a smaller map leaves the score whole, and the zoom button goes under it, clear of LOOP and the land's name. */
+@media (max-width:620px){html:not(.fc-ds) .fc-map{width:${MAP_SMALL_W}px;height:${MAP_SMALL_H}px}html:not(.fc-ds) .fc-map-mag{top:calc(max(10px,var(--fc-sa-top)) + ${MAP_SMALL_H + 6}px);right:max(10px,var(--fc-sa-right))}
+/* A medic who flies has a button more, right under the map (Settings still has the zoom). */
+html:not(.fc-ds) .fc-crowded .fc-map{width:100px;height:${Math.round((100 * MAP_H) / MAP_W)}px}html:not(.fc-ds) .fc-crowded .fc-map-mag{display:none}}
 .fc-tick{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 48px);left:50%;transform:translateX(-50%);width:120px;height:24px;perspective:260px;transition:width .25s ease;pointer-events:none}
 .fc-tick.conq{top:calc(max(10px,var(--fc-sa-top)) + 72px)}
 .fc-tick .cube{position:absolute;inset:0;transform-style:preserve-3d;transform:translateZ(-12px)}
@@ -132,6 +148,7 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-still .fc-count.show{animation:fcfadeonly .8s linear forwards!important;transform:translate(-50%,-50%)}
 .fc-sb{position:absolute;display:none;gap:5px;pointer-events:none;font-weight:900;font-size:12px;line-height:1;color:${PALETTE.ink};opacity:.88;cursor:pointer}
 .fc-sb.on{display:flex;pointer-events:auto}
+.fc-sb.slim .col+.col{display:none}
 .fc-sb .col{flex:1 1 0;min-width:0;display:flex;flex-direction:column;padding:4px 6px 5px;border-radius:9px;background:rgba(255,255,255,.45);box-shadow:inset 0 0 0 1.5px rgba(43,35,64,.07)}
 .fc-sb .hd,.fc-sb .r{display:grid;grid-template-columns:minmax(0,1fr) 26px;align-items:center;column-gap:2px;height:16px;padding:0 3px}
 .fc-sb.open .hd,.fc-sb.open .r{grid-template-columns:minmax(0,1fr) 26px 20px 30px 20px}
@@ -208,6 +225,10 @@ html:not(.fc-ds) .fc-big .fc-pad.air .fc-special{width:72px;height:72px;right:ma
 .fc-big .fc-roll,.fc-big .fc-loop{width:72px;height:72px;right:max(152px,calc(var(--fc-sa-right) + 142px))}
 .fc-big .fc-roll{bottom:max(130px,calc(var(--fc-sa-bottom) + 120px))}
 .fc-big .fc-loop{bottom:max(212px,calc(var(--fc-sa-bottom) + 202px))}
+/* Big Buttons on a short screen: ROLL and LOOP sit closer, so LOOP stays under the score, the map and its zoom. */
+@media (max-height:380px){html:not(.fc-ds) .fc-big .fc-roll{bottom:max(124px,calc(var(--fc-sa-bottom) + 114px))}html:not(.fc-ds) .fc-big .fc-loop{bottom:max(200px,calc(var(--fc-sa-bottom) + 190px))}}
+@media (max-height:380px){html:not(.fc-ds) .fc-big.fc-crowded .fc-map{width:100px;height:${Math.round((100 * MAP_H) / MAP_W)}px}}
+@media (max-height:340px){html:not(.fc-ds) .fc-big .fc-loop{width:62px;height:62px}}
 .fc-big .fc-pad.air .fc-dive{right:max(44px,calc(var(--fc-sa-right) + 34px));bottom:max(228px,calc(var(--fc-sa-bottom) + 218px));width:66px;height:66px}
 .fc-ds .fc-roll,.fc-ds .fc-loop,.fc-ds .fc-big .fc-roll,.fc-ds .fc-big .fc-loop{width:48px;height:48px;right:180px;font-size:11px}
 .fc-ds .fc-roll,.fc-ds .fc-big .fc-roll{bottom:14px}
@@ -240,6 +261,11 @@ html:not(.fc-ds) .fc-big .fc-pad.air .fc-special{width:72px;height:72px;right:ma
 .fc-revbar i{width:150px;height:8px;border-radius:4px;background:rgba(255,255,255,.22);overflow:hidden}
 .fc-revbar u{display:block;height:100%;background:#3cbf7a;width:0%}
 .fc-capbar{position:absolute;left:50%;bottom:max(22px,var(--fc-sa-bottom));transform:translateX(-50%);display:none;flex-direction:column;align-items:center;gap:4px;min-width:210px;padding:7px 14px;border-radius:12px;background:rgba(22,18,36,.84);color:#fff;font-size:11px;font-weight:800;letter-spacing:.45px;box-shadow:0 3px 0 rgba(18,14,30,.35);border:1.5px solid rgba(255,255,255,.22)}
+/* On a small phone the zone's bar stands left of the thumb buttons, and over the steering hint. */
+@media (max-width:760px){html:not(.fc-ds) .fc-capbar{left:auto;right:calc(max(226px,var(--fc-sa-right) + 216px) + 74px);transform:none}}
+@media (max-width:620px){html:not(.fc-ds) .fc-capbar{bottom:max(64px,calc(var(--fc-sa-bottom) + 54px))}}
+@media (max-width:760px){html:not(.fc-ds) .fc-big .fc-capbar{right:calc(max(248px,var(--fc-sa-right) + 238px) + 84px);bottom:max(64px,calc(var(--fc-sa-bottom) + 54px))}}
+@media (max-width:760px){html:not(.fc-ds) .fc-left .fc-capbar{right:auto;left:calc(max(226px,var(--fc-sa-left) + 216px) + 74px)}html:not(.fc-ds) .fc-left.fc-big .fc-capbar{left:calc(max(248px,var(--fc-sa-left) + 238px) + 84px)}}
 .fc-capbar.on{display:flex}
 .fc-capbar .hd{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%}
 .fc-capbar .hd b{font-size:12px;letter-spacing:.6px}
@@ -320,14 +346,12 @@ html:not(.fc-ds) .fc-big .fc-pad.air .fc-special{width:72px;height:72px;right:ma
 .fc-knob{position:absolute;width:56px;height:56px;margin:-28px 0 0 -28px;border-radius:50%;background:#fffaf0;box-shadow:inset 0 0 0 3px ${PALETTE.ink},inset 0 -8px 0 3px rgba(43,35,64,.16),0 4px 0 ${PALETTE.ink};display:none}
 .fc-coach{position:absolute;left:50%;top:max(118px,calc(var(--fc-sa-top,0px) + 112px));transform:translateX(-50%);width:max-content;box-sizing:border-box;max-width:min(86vw,520px);padding:10px 16px;border-radius:14px;background:rgba(43,35,64,.86);color:#fff;font-weight:800;font-size:15px;text-align:center;border:0 solid transparent;display:none;pointer-events:none;z-index:3}
 .fc-coach.on{display:block}
-/* On a wide enough view a tip takes the spot of the land's name, right under the score, so the middle stays clear.
+/* Sideways, a tip takes the spot of the land's name, right under the score, so the middle stays clear.
    News still shows: the tip steps down for it. */
-@media (min-width:761px){
 html:not(.fc-ds) .fc-tip .fc-tick.rest:not(.conq){opacity:0}
 html:not(.fc-ds) .fc-tick:not(.conq)~.fc-coach{top:calc(max(10px,var(--fc-sa-top,0px)) + 80px);padding:6px 14px;font-size:14px}
 html:not(.fc-ds) .fc-tick.rest:not(.conq)~.fc-coach{top:calc(max(10px,var(--fc-sa-top,0px)) + 53px)}
 html:not(.fc-ds) .fc-goal:not([hidden])~.fc-coach{top:calc(max(10px,var(--fc-sa-top,0px)) + 80px)!important}
-}
 @media (min-width:760px){html:not(.fc-ds) .fc-hearts:not(.many){left:calc(max(10px,var(--fc-sa-left)) + 140px);top:calc(max(10px,var(--fc-sa-top)) + 8px)}}
 .fc-coach.pop{animation:fcin .35s cubic-bezier(.3,1.5,.5,1)}
 .fc-coach.praise{color:#a9f59a}
@@ -387,7 +411,7 @@ html:not(.fc-ds) .fc-goal:not([hidden])~.fc-coach{top:calc(max(10px,var(--fc-sa-
 .fc-way .chip.ink{color:${PALETTE.ink}}
 .fc-way .chip span{font-weight:800;font-variant-numeric:tabular-nums;opacity:.92}
 .fc-way i{position:absolute;left:0;top:0;width:0;height:0;margin:-7px 0 0 -8px;border-left:8px solid transparent;border-right:8px solid transparent;border-bottom:13px solid #fff;filter:drop-shadow(0 2px 0 rgba(43,35,64,.35))}
-.fc-way.near .chip,.fc-way.near i{opacity:0}
+.fc-way:is(.near,.cramped) .chip,.fc-way:is(.near,.cramped) i{opacity:0}
 .fc-call{position:absolute;left:50%;top:30%;transform:translate(-50%,-50%) scale(.6);font-weight:900;font-size:44px;color:#fff;-webkit-text-stroke:2px ${PALETTE.ink};paint-order:stroke fill;opacity:0;transition:transform .18s cubic-bezier(.3,1.6,.5,1),opacity .18s;white-space:nowrap}
 .fc-call.show{transform:translate(-50%,-50%) scale(1);opacity:1}
 .fc-top-left{position:absolute;top:max(10px,var(--fc-sa-top));left:max(10px,var(--fc-sa-left));display:flex;align-items:center;gap:6px;pointer-events:auto;z-index:2}
@@ -415,7 +439,7 @@ html:not(.fc-ds) .fc-goal:not([hidden])~.fc-coach{top:calc(max(10px,var(--fc-sa-
 .fc-sel h2 small{display:block;margin-top:2px;font-size:13px;letter-spacing:0;-webkit-text-stroke:0;color:#fff;text-shadow:0 1px 4px rgba(24,20,38,.7)}
 /* Picking a mode: six big color cards, all on screen at once, each with its picture breaking out of the top. The island
    behind steps back into deep blue. */
-.fc-sel.modes::before{content:"";position:absolute;inset:0;z-index:-1;background:radial-gradient(ellipse at 50% 40%,rgba(38,74,180,.62),rgba(20,24,84,.9))}
+.fc-sel:is(.modes,.maps)::before{content:"";position:absolute;inset:0;z-index:-1;background:radial-gradient(ellipse at 50% 40%,rgba(38,74,180,.62),rgba(20,24,84,.9))}
 .fc-sel.modes .fc-step{justify-content:center}
 .fc-modegrid{pointer-events:auto;width:min(980px,100%);flex:0 1 auto;min-height:0;overflow-y:auto;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:minmax(0,190px);gap:22px 14px;padding:20px 8px 12px;-webkit-overflow-scrolling:touch;touch-action:pan-y;scrollbar-width:none}
 .fc-modecard{position:relative;display:flex;flex-direction:column;justify-content:flex-end;gap:3px;min-height:112px;padding:10px 14px 15px;border-radius:22px;background:radial-gradient(circle at 80% 34%,rgba(255,255,255,.62),rgba(255,255,255,0) 46%),linear-gradient(172deg,rgba(255,255,255,.14),rgba(43,35,64,.14)),var(--c);border:3px solid ${PALETTE.ink};box-shadow:inset 0 3px 0 rgba(255,255,255,.5),inset 0 -6px 0 rgba(43,35,64,.2),0 5px 0 ${PALETTE.ink},0 12px 20px rgba(12,12,48,.35);cursor:pointer;text-align:left;color:#fff;transition:transform .14s cubic-bezier(.3,1.6,.5,1)}
@@ -489,20 +513,30 @@ html:not(.fc-ds) .riders .fc-play{padding:7px 16px;font-size:15px;letter-spacing
 .fc-modechip{pointer-events:auto;flex:none;display:inline-flex;align-items:center;gap:8px;padding:5px 12px;border-radius:999px;background:rgba(255,250,240,.94);border:2.5px solid ${PALETTE.ink};box-shadow:0 3px 0 rgba(43,35,64,.2);font-size:12px;font-weight:900;color:${PALETTE.ink};cursor:pointer;white-space:nowrap}
 .fc-modechip i{display:inline-block;width:10px;height:10px;border-radius:3px;flex:none}
 .fc-modechip small{font-size:10px;font-weight:800;color:rgba(43,35,64,.6);margin-left:2px}
-.fc-mapgrid{pointer-events:auto;width:min(940px,100%);flex:1 1 auto;min-height:0;overflow-y:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px;padding:4px 4px 10px;align-content:start;-webkit-overflow-scrolling:touch;touch-action:pan-y}
-.fc-mcard{position:relative;display:flex;flex-direction:column;gap:4px;padding:10px 12px 11px;border-radius:16px;background:rgba(255,250,240,.94);border:3px solid rgba(43,35,64,.14);box-shadow:0 4px 0 rgba(43,35,64,.22);cursor:pointer;text-align:left;transition:transform .14s,border-color .14s,box-shadow .14s}
-.fc-mcard:hover{transform:translateY(-2px);border-color:${PALETTE.ink};box-shadow:0 6px 0 rgba(43,35,64,.24)}
-.fc-mcard:active{transform:translateY(1px);box-shadow:0 2px 0 rgba(43,35,64,.22)}
-.fc-mcard.on{border-color:${PALETTE.ink};box-shadow:0 4px 0 ${PALETTE.ink}}
-.fc-mcard.locked{background:rgba(232,228,238,.9);opacity:.78}
-.fc-mcard .bar{height:8px;border-radius:5px;margin-bottom:4px}
-.fc-mcard .head{display:flex;align-items:baseline;justify-content:space-between;gap:6px}
-.fc-mcard b{font-family:"Bricolage Grotesque","Plus Jakarta Sans",system-ui,sans-serif;font-size:15px;font-weight:900;line-height:1.15;color:${PALETTE.ink}}
-.fc-mcard .tag{font-size:10px;font-weight:900;letter-spacing:.5px;color:#e8455b;white-space:nowrap}
-.fc-mcard .tag.rec{color:#2b8a57}
-.fc-mcard .blurb{font-size:12px;font-weight:600;color:rgba(43,35,64,.76);line-height:1.25}
-.fc-mcard .meta{margin-top:auto;padding-top:5px;border-top:1px solid rgba(43,35,64,.1);font-size:11px;font-weight:700;color:rgba(43,35,64,.68);line-height:1.32}
-.fc-mcard .meta strong{font-weight:800;color:${PALETTE.ink}}
+/* Picking a map: each card is that island from above, in its own colors, with its name over its sea. */
+.fc-mapgrid{pointer-events:auto;width:min(1240px,100%);flex:1 1 auto;min-height:0;display:grid;align-content:center;grid-template-columns:repeat(var(--cols,4),minmax(0,1fr));grid-auto-rows:minmax(0,1fr);gap:18px 16px;padding:6px 6px 10px}
+.fc-mcard{position:relative;display:flex;flex-direction:column;justify-content:flex-end;min-width:0;min-height:0;overflow:hidden;padding:8px 11px 10px;border-radius:18px;border:3px solid ${PALETTE.ink};background:linear-gradient(180deg,var(--deep) 30%,var(--shallow) 48%,var(--deep));box-shadow:0 5px 0 ${PALETTE.ink};color:#fff;cursor:pointer;text-align:left;transition:transform .14s cubic-bezier(.3,1.6,.5,1)}
+@media (min-height:561px){html:not(.fc-ds) .fc-mapgrid{grid-auto-rows:minmax(0,var(--row,200px))}}
+.fc-mapgrid.few{grid-auto-rows:minmax(0,230px);--row:270px}
+.fc-mcard .map{position:absolute;inset:0 0 auto;pointer-events:none}
+.fc-mcard .map canvas{display:block;width:100%;height:auto;-webkit-mask-image:linear-gradient(#000 70%,transparent);mask-image:linear-gradient(#000 70%,transparent);animation:fcsnap .28s ease-out}
+.fc-mcard::before{content:"";position:absolute;inset:38% 0 0;z-index:0;background:linear-gradient(180deg,transparent,var(--deep) 62%)}
+.fc-mcard::after{content:"";position:absolute;inset:auto 0 0;height:62%;background:linear-gradient(180deg,rgba(43,35,64,0),rgba(43,35,64,.5));pointer-events:none}
+.fc-mcard>*:not(.map){position:relative;z-index:1}
+.fc-mcard:hover{transform:translateY(-3px)}
+.fc-mcard:active{transform:translateY(2px);box-shadow:0 3px 0 ${PALETTE.ink}}
+.fc-mcard.on{outline:4px solid #ffe46b;outline-offset:0}
+.fc-mcard.locked .map{filter:brightness(.92)}
+.fc-mcard b{font-family:"Bricolage Grotesque","Plus Jakarta Sans",system-ui,sans-serif;font-size:27px;font-weight:900;line-height:1.05;-webkit-text-stroke:6px ${PALETTE.ink};paint-order:stroke fill}
+.fc-mcard .tag{position:absolute!important;left:8px;top:8px;display:flex;align-items:center;gap:4px;padding:4px 9px;border-radius:999px;background:${PALETTE.ink};color:#fff;font-size:11px;font-weight:900;line-height:1;white-space:nowrap}
+.fc-mcard .tag.rec{background:#2fae6c}
+.fc-mcard .tag.lock{color:#ffd166}
+.fc-mcard .tag.lock::before{content:"";width:1em;height:1.1em;background:${hudArt("lock")} center/contain no-repeat}
+.fc-mcard .blurb{margin-top:4px;font-size:13px;font-weight:700;line-height:1.22;text-shadow:0 1px 2px rgba(20,16,50,.9)}
+.fc-mcard .tag.who{left:auto;right:8px}
+@media (max-height:560px){.fc-mapgrid{gap:11px 10px}.fc-mcard{padding:5px 8px 6px;border-radius:15px}.fc-mcard b{font-size:min(17px,2vw);-webkit-text-stroke-width:4px}.fc-mcard .blurb{margin-top:2px;font-size:min(11px,1.32vw);line-height:1.15}.fc-mcard .tag{left:5px;top:5px;font-size:10px;padding:3px 7px}.fc-mcard .tag.who{display:none}}
+@media (max-height:350px){html:not(.fc-ds) .fc-sel.maps .fc-modechip{align-self:flex-end}}
+@media (max-width:620px){html:not(.fc-ds) .fc-mcard .blurb{display:none}html:not(.fc-ds) .fc-mcard b{font-size:13px}}
 .fc-mk-wrap{flex:0 1 auto;min-height:0;margin-top:auto;width:min(980px,100%);display:flex;flex-direction:column;gap:8px;pointer-events:none}
 .fc-mk-wrap>*{flex:none}
 .fc-mk-wrap>.fc-mk-grid{flex:0 1 auto;min-height:0;overflow-y:auto;scrollbar-width:none}
@@ -522,7 +556,7 @@ html:not(.fc-ds) .riders .fc-play{padding:7px 16px;font-size:15px;letter-spacing
 .fc-size.big small{color:#e8455b}
 .fc-mode.on,.fc-size.on{background:#fffaf0;border-color:${PALETTE.ink};box-shadow:0 2px 0 rgba(43,35,64,.2)}
 .fc-setup{max-width:min(760px,100%)}
-@media (max-height:460px){.fc-mk-dock .fc-size small{display:none}.fc-mk-detail .perk,.fc-mk-detail .kit{font-size:11px}.fc-mk-wrap{gap:6px}.fc-sel{gap:5px}.fc-sel h2{font-size:20px}.fc-sel h2 small{display:none}.fc-mode,.fc-size{min-height:30px;padding:2px 8px;font-size:11px}.fc-mk-dock{padding:6px 10px}.fc-modegrid{gap:18px 11px;padding-top:16px}.fc-modecard{min-height:96px;padding:8px 11px 12px;gap:2px}.fc-modecard .ic{top:-15px;right:7px;width:70px;height:70px}.fc-modecard .tag{left:8px;top:8px;font-size:10.5px}.fc-modecard b{font-size:20px;-webkit-text-stroke-width:4px}.fc-modecard .blurb{font-size:min(12.5px,1.55vw)}.fc-modecard .meta{display:none}.fc-mcard{padding:8px 10px}}
+@media (max-height:460px){.fc-mk-dock .fc-size small{display:none}.fc-mk-detail .perk,.fc-mk-detail .kit{font-size:11px}.fc-mk-wrap{gap:6px}.fc-sel{gap:5px}.fc-sel h2{font-size:20px}.fc-sel h2 small{display:none}.fc-mode,.fc-size{min-height:30px;padding:2px 8px;font-size:11px}.fc-mk-dock{padding:6px 10px}.fc-modegrid{gap:18px 11px;padding-top:16px}.fc-modecard{min-height:96px;padding:8px 11px 12px;gap:2px}.fc-modecard .ic{top:-15px;right:7px;width:70px;height:70px}.fc-modecard .tag{left:8px;top:8px;font-size:10.5px}.fc-modecard b{font-size:20px;-webkit-text-stroke-width:4px}.fc-modecard .blurb{font-size:min(12.5px,1.55vw)}.fc-modecard .meta{display:none}}
 @media (max-height:350px){.fc-sel h2{display:none}.fc-sel.modes .fc-pts{display:none}.fc-sel.modes .fc-today-row{align-self:flex-end;flex-wrap:nowrap;max-width:calc(100% - 160px)}.fc-sel.modes .fc-today b{font-size:10.5px}.fc-sel.modes .fc-today em{font-size:10px}.fc-modecard .ic{width:46px;height:46px;top:-12px}.fc-modecard .tag{font-size:9px;padding:3px 7px}.fc-modecard b{font-size:17px}}
 @media (max-height:520px){.fc-tile .perk{display:none}}
 .fc-timer.goal{min-width:0;font-size:15px;line-height:1;padding:4px 10px 5px;white-space:nowrap}
@@ -589,6 +623,17 @@ html:not(.fc-ds) .riders .fc-play{padding:7px 16px;font-size:15px;letter-spacing
 .fc-results .fc-next i{height:12px}
 .fc-results .fc-next small{font-size:10.5px}
 .fc-results .go{margin-top:8px;padding:6px 22px 7px;font-size:16px}
+}
+/* PLAY AGAIN and CHANGE SETUP stay on screen however much a match paid: the rest scrolls under them. */
+.fc-results .row2{position:sticky;bottom:-18px;z-index:2;margin:0 -22px -18px;padding:0 22px 18px;background:linear-gradient(180deg,rgba(255,250,240,0),#fffaf0 14px)}
+@media (max-height:460px){.fc-results .row2{padding-top:10px!important;background:linear-gradient(180deg,rgba(255,250,240,0),rgba(255,250,240,.85) 14px,#fffaf0 26px)}}
+.fc-ds .fc-results .row2{bottom:-12px;margin:0 -14px -12px;padding:0 14px 12px}
+@media (max-height:460px){
+.fc-results .row2{bottom:-12px;margin:0 -18px -12px;padding:0 18px 12px}
+.fc-results .fc-rewards{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:3px 14px;margin-top:5px}
+.fc-results .fc-rewards>*{margin:0}
+.fc-results .fc-rewards .fc-next{flex:1 1 100%}
+.fc-results .fc-rewards .fc-new{margin:0 2px}
 }
 .fc-results .box{animation:fcin .45s cubic-bezier(.3,1.5,.5,1)}
 @keyframes fcin{0%{transform:scale(.7) translateY(30px);opacity:0}100%{transform:none;opacity:1}}
@@ -986,8 +1031,12 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-modechip{font-size:10px;padding:3px 9px;gap:5px;max-width:100%;border-width:2px}
 .fc-ds .fc-modechip i{width:8px;height:8px}
 .fc-ds .fc-modechip small{font-size:9.5px}
-.fc-ds .fc-mapgrid{grid-template-columns:1fr;gap:5px;padding:2px}
-.fc-ds .fc-sel.modes::before{display:none}
+.fc-ds .fc-mcard{padding:5px 7px 6px;border-radius:13px;border-width:2.5px;box-shadow:0 3px 0 ${PALETTE.ink}}
+.fc-ds .fc-mcard b{font-size:14px;-webkit-text-stroke-width:4px}
+.fc-ds .fc-mcard .tag{left:5px;top:5px;font-size:9.5px;padding:3px 6px}
+.fc-ds .fc-mcard :is(.blurb,.who){display:none}
+.fc-ds .fc-mapgrid{grid-template-columns:1fr 1fr;grid-auto-rows:104px;gap:9px 8px;padding:4px 4px 8px;overflow-y:auto;align-content:start;-webkit-overflow-scrolling:touch;touch-action:pan-y}
+.fc-ds .fc-sel:is(.modes,.maps)::before{display:none}
 .fc-ds .fc-modegrid{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 9px;padding:13px 5px 8px}
 .fc-ds .fc-modecard{min-height:80px;padding:6px 8px 10px;border-radius:15px;gap:2px}
 .fc-ds .fc-modecard .ic{top:-12px;right:4px;width:54px;height:54px}
@@ -995,12 +1044,6 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-modecard .blurb{font-size:min(10.5px,2.4vw);letter-spacing:-.1px}
 .fc-ds .fc-modecard .meta{display:none}
 .fc-ds .fc-modecard .tag{left:7px;top:7px;padding:3px 6px;font-size:9px}
-.fc-ds .fc-mcard{padding:6px 8px 7px;gap:2px;border-radius:12px;border-width:2px;box-shadow:0 2px 0 rgba(43,35,64,.2)}
-.fc-ds .fc-mcard .bar{height:5px;margin-bottom:2px}
-.fc-ds .fc-mcard b{font-size:12.5px}
-.fc-ds .fc-mcard .tag{font-size:9.5px}
-.fc-ds .fc-mcard .blurb{font-size:10px;line-height:1.2}
-.fc-ds .fc-mcard .meta{font-size:9.5px;padding-top:3px;line-height:1.2;flex-wrap:wrap;white-space:normal}
 .fc-ds .fc-mapview i{font-size:9.5px;padding:2px 7px}
 .fc-ds .fc-mapview b{font-size:9.5px;padding:2px 6px}
 .fc-ds .fc-mk-detail .stats{display:none}
@@ -1704,6 +1747,10 @@ export function createHud(controls: Controls): Hud {
     sfx.pick();
   });
   /** Fit the scoreboard to the layout: where it goes and how many rows it has room for. */
+  /** You fly: LOOP and ROLL are on the pad. */
+  let flyerPad = false;
+  /** A flying medic: its BOMB is on the pad too, over ITEM. */
+  let crowdedPad = false;
   const placeBoard = () => {
     const ROW = (split ? BOARD_ROW_DS : BOARD_ROW) * TEXT_SCALE[settings.textSize];
     const CHROME = ROW + 12;
@@ -1718,15 +1765,19 @@ export function createHud(controls: Controls): Hud {
       const top = b.y + 8;
       h = boardOpen ? b.h - 16 : boardReserve(b, Math.min(BOARD_SMALL_ROWS, teamSize)) - 16;
       Object.assign(board.style, { left: `${b.x + left}px`, top: `${top}px`, width: `${Math.max(0, b.w - left - right)}px`, height: "", right: "" });
-      board.classList.remove("wide");
+      board.classList.remove("wide", "slim");
     } else {
       // Under the minimap: down to just above the item button, or, open, to the
       // bottom of the screen for the few seconds it stays open.
       const sa = readInsets();
       const top = Math.max(10, sa.top) + MAP_H + 8;
-      const buttons = (settings.bigButtons ? 142 + 76 : 130 + 64) + 10;
+      const buttons = (crowdedPad ? (settings.bigButtons ? 228 + 66 : 204 + 60) : settings.bigButtons ? 142 + 76 : 130 + 64) + 10;
       h = window.innerHeight - top - (boardOpen ? Math.max(10, sa.bottom) : Math.max(buttons, sa.bottom + buttons - 10));
-      Object.assign(board.style, { left: "", top: `${top}px`, right: `${Math.max(10, sa.right)}px`, width: boardOpen ? "360px" : "264px", height: "" });
+      // A flyer's LOOP reaches up into it on a phone: there it shows your team only, in the room to LOOP's right.
+      const loopTop = window.innerHeight - (settings.bigButtons ? 284 : 254) - sa.bottom;
+      const slim = !boardOpen && flyerPad && loopTop - 4 < top + Math.min(h, CHROME + ROW * Math.min(BOARD_SMALL_ROWS, teamSize));
+      board.classList.toggle("slim", slim);
+      Object.assign(board.style, { left: "", top: `${top}px`, right: `${Math.max(10, sa.right)}px`, width: boardOpen ? "360px" : slim ? "124px" : "264px", height: "" });
       board.classList.add("wide");
     }
     const fits = Math.floor((h - CHROME) / ROW);
@@ -1797,6 +1848,8 @@ export function createHud(controls: Controls): Hud {
   let wayPad: Pad = { top: 90, right: 50, bottom: 30, left: 50 };
   let wayPadKey = "";
   let wayPadAge = 0;
+  /** The thumb buttons on show, measured with wayPad. */
+  let wayBtns: DOMRect[] = [];
   let wayLast = 0;
 
   const stick = el("div", "fc-stick", root);
@@ -2751,29 +2804,35 @@ export function createHud(controls: Controls): Hud {
 
   const coachTip = el("div", "fc-coach", root);
   let nudgeAge = 0;
+  /** Which thumb buttons are up, without measuring anything: when this changes, the tip and the marker look again. */
+  const padKey = () => padBtns.map((n) => n.style.display[0] ?? "").join() + pad.className + root.className;
+  let tipPadKey = "";
   /** Keep a tip clear of the thumb buttons: slide it sideways, and narrow it if it has to. */
   const nudgeTip = () => {
+    tipPadKey = padKey();
     coachTip.style.marginLeft = "0px";
     coachTip.style.maxWidth = "";
     if (!coachTip.classList.contains("on")) return;
     const base = root.getBoundingClientRect();
-    const buttons = [...pad.querySelectorAll<HTMLElement>(".fc-btn")].map((n) => n.getBoundingClientRect()).filter((q) => q.width > 0);
+    // The thumb buttons are all on one side, by hand, though on the smallest phones some reach past the middle.
+    const buttons = [...padBtns, hearts, mapZoomBtn, map]
+      .map((n) => ({ q: n.getBoundingClientRect(), right: n === hearts ? false : n === map || n === mapZoomBtn ? true : !settings.leftHanded }))
+      .filter(({ q }) => q.width > 0);
     for (let pass = 0; pass < 2; pass++) {
       // Layout boxes, not the screen's: the pop-in scales the tip as it lands.
       const w = coachTip.offsetWidth;
       const left = base.left + coachTip.offsetLeft - w / 2;
       const top = base.top + coachTip.offsetTop;
       const bottom = top + coachTip.offsetHeight;
-      const mid = left + w / 2;
       let from = 8;
       let to = window.innerWidth - 8;
-      for (const q of buttons) {
+      for (const { q, right } of buttons) {
         if (q.bottom <= top || q.top >= bottom) continue;
-        if ((q.left + q.right) / 2 > mid) to = Math.min(to, q.left - 10);
+        if (right) to = Math.min(to, q.left - 10);
         else from = Math.max(from, q.right + 10);
       }
       const room = to - from;
-      if (room < 200) return;
+      if (room < 150) return;
       if (w > room) {
         coachTip.style.maxWidth = `${Math.floor(room)}px`;
         continue;
@@ -2905,7 +2964,9 @@ export function createHud(controls: Controls): Hud {
       // now and then, not every frame, as reading the layout costs.
       const v = w.view;
       const tipOn = coachTip.classList.contains("on");
-      const key = `${v.left},${v.top},${v.width},${v.height},${tipOn ? coachTip.textContent?.length : 0},${tick.className}`;
+      const alarm = [missileAlert, tailAlert].find((n) => n.classList.contains("on"));
+      root.classList.toggle("fc-alarm", !!alarm);
+      const key = `${alarm ? "!" : ""}${v.left},${v.top},${v.width},${v.height},${tipOn ? coachTip.textContent?.length : 0},${tick.className},${capBar.classList.contains("on")},${padKey()}`;
       if (key !== wayPadKey || --wayPadAge <= 0) {
         wayPadKey = key;
         wayPadAge = 90;
@@ -2919,21 +2980,45 @@ export function createHud(controls: Controls): Hud {
           const cr = coachTip.getBoundingClientRect();
           if (cr.bottom > v.top && cr.bottom < v.top + v.height * 0.6) top = Math.max(top, cr.bottom - v.top + 6);
         }
+        if (alarm) {
+          const ar = alarm.getBoundingClientRect();
+          if (ar.bottom > v.top && ar.bottom < v.top + v.height * 0.6) top = Math.max(top, ar.bottom - v.top + 4);
+        }
+        // Under it, the zone's bar.
+        const zone = capBar.classList.contains("on") ? capBar.getBoundingClientRect() : null;
+        const over = zone && zone.top > v.top + v.height * 0.45 ? v.top + v.height - zone.top : 0;
+        wayBtns = padBtns.map((n) => n.getBoundingClientRect()).filter((q) => q.width > 0);
         wayPad = {
           top,
           right: Math.max(0, v.left + v.width - ir.right) + 12,
-          bottom: Math.max(0, v.top + v.height - ir.bottom) + 14,
+          bottom: Math.max(over, v.top + v.height - ir.bottom) + 14,
           left: Math.max(0, ir.left - v.left) + 12,
         };
       }
       const { w: hw, h: hh } = wayHalf;
       // Over the goal the chip stands on its arrow, so it needs its whole height above the point.
       const pad = { top: wayPad.top + hh * 2 + 14, right: wayPad.right + hw, bottom: wayPad.bottom + hh + 12, left: wayPad.left + hw };
+      // No room between the tip and the zone's bar on the smallest phones: it waits for the tip to go.
+      way.classList.toggle("cramped", pad.top + pad.bottom > v.height);
       const orbit = Math.min(115, v.height * 0.3);
       const spot = placeMarker(w.ndcX, w.ndcY, w.behind, w.turn, { x: w.meX, y: w.meY }, v, pad, orbit);
       // Straight past your animal's head it stands higher, so it never covers it.
       const clearY = w.meY - Math.min(118, v.height * 0.31);
       if (spot.over && Math.abs(spot.x - w.meX) < hw + 34 && spot.y > clearY && spot.y < w.meY) spot.y = Math.max(pad.top + v.top, clearY);
+      // Never on a thumb button: it steps to the middle's side of it and points at the goal from there.
+      const goalX = spot.x;
+      const goalY = spot.y;
+      for (const q of wayBtns) {
+        const cy = spot.over ? spot.y - hh - 12 : spot.y;
+        if (spot.x + hw + 6 <= q.left || spot.x - hw - 6 >= q.right || cy + hh + 6 <= q.top || cy - hh - 6 >= q.bottom) continue;
+        const inward = settings.leftHanded ? q.right + hw + 10 : q.left - hw - 10;
+        if (Math.abs(inward - goalX) < v.width * 0.5) spot.x = inward;
+        if (spot.over) {
+          spot.over = false;
+          spot.y = cy;
+          spot.angle = Math.atan2(goalX - spot.x, spot.y - goalY);
+        }
+      }
       // Over the goal it sticks to it; beside you it glides, and it glides between the two.
       const k = !wayAt || (spot.over && wayOver) ? 1 : 1 - Math.exp(-dt * 14);
       const x = wayAt ? wayAt.x + (spot.x - wayAt.x) * k : spot.x;
@@ -3048,7 +3133,7 @@ export function createHud(controls: Controls): Hud {
         void coachTip.offsetWidth;
         coachTip.classList.add("pop");
         nudgeTip();
-      } else if (text && ++nudgeAge % 20 === 0) {
+      } else if (text && (++nudgeAge % 20 === 0 || padKey() !== tipPadKey)) {
         // Buttons come and go (a special, a tower): check again now and then.
         nudgeTip();
       }
@@ -3287,6 +3372,7 @@ export function createHud(controls: Controls): Hud {
       const isConquest = m.mode === "conquest";
       cflagsBar.classList.toggle("on", isConquest);
       tick.classList.toggle("conq", isConquest);
+      root.classList.toggle("fc-conq", isConquest);
       if (isConquest) {
         m.controlFlags.forEach((cf, idx) => {
           const ui = cflagEls[idx];
@@ -3872,6 +3958,13 @@ export function createHud(controls: Controls): Hud {
       else if (told) roll(newsFace(told));
       pad.classList.toggle("medic", me.medic);
       pad.classList.toggle("air", flyer);
+      const crowded = flyer && me.medic;
+      if (flyer !== flyerPad || crowded !== crowdedPad) {
+        flyerPad = flyer;
+        crowdedPad = crowded;
+        root.classList.toggle("fc-crowded", crowded);
+        placeBoard();
+      }
       if (flyer) {
         // Each fills back up round the edge while it reloads.
         const ring = (node: HTMLElement, left: number, full: number, col: string, label: string, shown: string): string => {
@@ -4215,6 +4308,8 @@ export function createHud(controls: Controls): Hud {
       const mapGrid = el("div", "fc-mapgrid", step2);
       mapGrid.addEventListener("pointerdown", (e) => e.stopPropagation());
 
+      /** Counts the times the cards were laid out, so an old run of pictures stops. */
+      let picRun = 0;
       function renderMapGrid(): void {
         const mInfo = modeMeta(mode);
         const maps = worldsForMode(mode);
@@ -4225,28 +4320,32 @@ export function createHud(controls: Controls): Hud {
         el("small", "", modeChip).textContent = "CHANGE MODE ›";
 
         mapGrid.replaceChildren();
+        mapGrid.classList.toggle("few", maps.length <= 3);
+        const pics: Array<() => void> = [];
+        const mapSize = mode === "conquest" ? 128 : mode === "horde" ? Math.max(4, Math.min(32, hordeTeamSize)) : size;
+        const n = maps.length;
+        mapGrid.style.setProperty("--cols", String(n <= 3 ? n : n <= 8 ? Math.ceil(n / 2) : Math.ceil(n / 3)));
         for (const w of maps) {
           const locked = !open.has(w.id);
           const rec = !locked && w.bestModes.includes(mInfo.matchTag);
           const best = progress.best[w.id];
           const card = navigable(el("div", `fc-mcard${locked ? " locked" : ""}${w.id === world ? " on" : ""}`, mapGrid));
-          const bar = el("div", "bar", card);
-          bar.style.background = `linear-gradient(90deg, ${w.palette.grassLow} 0%, ${w.palette.sand} 52%, ${w.palette.waterShallow} 100%)`;
-          const head = el("div", "head", card);
-          el("b", "", head).textContent = w.name;
-          if (locked) {
-            el("span", "tag", head).textContent = `LOCKED · ${fmt(costOf(w.id))} PTS`;
-          } else if (w.conquest && mode === "conquest") {
-            el("span", "tag", head).textContent = "CONQUEST";
-          } else if (rec) {
-            el("span", "tag rec", head).textContent = "BEST FIT";
-          } else if (best) {
-            el("span", "tag rec", head).textContent = `BEST ${fmt(best)}`;
-          }
+          // The card is the sea round the island, or the ground where there's no sea.
+          const dry = w.ground === "land";
+          card.style.setProperty("--shallow", dry ? w.palette.grassLow : w.palette.waterShallow);
+          card.style.setProperty("--deep", dry ? w.palette.rock : w.palette.waterDeep);
+          const pic = el("div", "map", card);
+          // Drawn one at a time once the cards are up, so the step opens at once.
+          pics.push(() => pic.replaceChildren(drawMapPreview(w.id, mapSize, MAP_PIC_W, MAP_PIC_H, mode)));
+          if (locked) el("span", "tag lock", card).textContent = fmt(costOf(w.id));
+          else if (w.conquest && mode === "conquest") el("span", "tag", card).textContent = "CONQUEST";
+          else if (rec) el("span", "tag rec", card).textContent = "BEST FIT";
+          else if (best) el("span", "tag rec", card).textContent = `BEST ${fmt(best)}`;
+          el("b", "", card).textContent = w.name;
           el("div", "blurb", card).textContent = w.blurb;
-          const meta = el("div", "meta", card);
-          const extra = best && !locked && (rec || (w.conquest && mode === "conquest")) ? ` · Best: ${fmt(best)}` : "";
-          meta.innerHTML = `<strong>Best:</strong> ${w.bestAnimals.join(", ")}<br><strong>Plays:</strong> ${whoPlays(w.id)}${extra}`;
+          // Who can play here, when it isn't everyone.
+          const plays = whoPlays(w.id);
+          if (plays !== "EVERYONE") el("span", "tag who", card).textContent = plays;
 
           card.addEventListener("click", () => {
             if (locked) {
@@ -4261,6 +4360,13 @@ export function createHud(controls: Controls): Hud {
             showStep(3);
           });
         }
+        const run = ++picRun;
+        const draw = () => {
+          if (run !== picRun || !mapGrid.isConnected) return;
+          pics.shift()?.();
+          if (pics.length) window.setTimeout(draw, 16);
+        };
+        window.setTimeout(draw, 30);
       }
 
       // ── STEP 3: MARIO KART CHARACTER SELECT & MATCH DOCK ──────────────────
@@ -4503,6 +4609,7 @@ export function createHud(controls: Controls): Hud {
         step2.hidden = n !== 2;
         step3.hidden = n !== 3;
         sel.classList.toggle("modes", n === 1);
+        sel.classList.toggle("maps", n === 2);
         sel.classList.toggle("riders", n === 3);
         pickingRider = n === 3;
         if (n === 1) {
@@ -4625,12 +4732,14 @@ export function createHud(controls: Controls): Hud {
           if (pl.you) r.classList.add("you");
         }
       }
+      // The rewards: on a short screen they pack side by side, and scroll under the buttons if they still don't fit.
+      const rewards = el("div", "fc-rewards", box);
       // What this match paid, a new best and anything it opened.
       if (award) {
-        const earn = el("div", "fc-earn", box);
+        const earn = el("div", "fc-earn", rewards);
         earn.innerHTML = `<b>+${fmt(award.gained)}</b> POINTS` + (award.record ? ` · NEW BEST ON ${worldById(m.world.id).name.toUpperCase()}!` : "");
         if (award.opened.length) {
-          const opened = el("div", "", box);
+          const opened = el("div", "", rewards);
           for (const id of award.opened) el("span", "fc-new", opened).textContent = `NEW: ${unlockName(id).toUpperCase()}`;
           sfx.bank(0, 1);
         }
@@ -4639,7 +4748,7 @@ export function createHud(controls: Controls): Hud {
         if (progress && next) {
           const prevAt = [...UNLOCKS].reverse().find((u) => u.at <= progress.points)?.at ?? 0;
           const span = next.at - prevAt;
-          const bar = el("div", "fc-next", box);
+          const bar = el("div", "fc-next", rewards);
           const ids = [...(next.animals ?? []), ...(next.worlds ?? []), ...(next.modes ?? [])];
           el("small", "", bar).textContent = `NEXT: ${ids.map(unlockName).join(", ").toUpperCase()} · ${fmt(next.at - progress.points)} TO GO`;
           const fill = el("u", "", el("i", "", bar));
@@ -4651,7 +4760,7 @@ export function createHud(controls: Controls): Hud {
       if (award?.mastery) {
         const mx = award.mastery;
         const up = mx.to > mx.from;
-        const line = el("div", `fc-mastery${up ? " up" : ""}`, box);
+        const line = el("div", `fc-mastery${up ? " up" : ""}`, rewards);
         line.textContent = up
           ? `${me.def.name.toUpperCase()} MASTERY LEVEL ${mx.to}${mx.to >= MAX_LEVEL ? " · MAX!" : "!"}`
           : `+${fmt(mx.gained)} ${me.def.name.toUpperCase()} MASTERY · LEVEL ${mx.to}`;
@@ -4659,15 +4768,15 @@ export function createHud(controls: Controls): Hud {
       if (award?.stars) {
         const st = award.stars;
         const what = [st & 1 ? "WIN" : "", st & 2 ? "WIN ON HARD" : ""].filter(Boolean).join(" + ");
-        el("div", "fc-mastery up", box).textContent = `★ NEW STAR${st & 1 && st & 2 ? "S" : ""} ON ${worldById(m.world.id).name.toUpperCase()}: ${what}`;
+        el("div", "fc-mastery up", rewards).textContent = `★ NEW STAR${st & 1 && st & 2 ? "S" : ""} ON ${worldById(m.world.id).name.toUpperCase()}: ${what}`;
       }
       if (award?.gifts?.length) {
-        const opened = el("div", "", box);
+        const opened = el("div", "", rewards);
         for (const id of award.gifts) el("span", "fc-new", opened).textContent = `NEW LOOK: ${(cosmetic(id)?.name ?? id).toUpperCase()}`;
       }
       // Today's Flag: the goal, and the bonus and streak when it's cleared.
       if (daily) {
-        const line = el("div", `fc-daily${daily.done ? " done" : ""}`, box);
+        const line = el("div", `fc-daily${daily.done ? " done" : ""}`, rewards);
         const streak = daily.streak > 1 ? ` · ${daily.streak} DAYS IN A ROW` : "";
         line.textContent = daily.done
           ? daily.bonus

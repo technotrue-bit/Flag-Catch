@@ -5,7 +5,9 @@
  *   from it, so far hills read far.
  * - Height fog: a thin mist hugs the water and the low ground, out past a few
  *   meters, thicker in the morning and in rain.
- * - Cloud shadows: soft patches of shade drift across everything with the wind.
+ * - Cloud shadows: soft patches of shade drift across everything with the wind (where they fall; shade.ts takes the
+ *   sunlight away there).
+ * - Sunlit haze: the bright clouds' light spills over the far trees and hilltops.
  *
  * The settings live in two small objects that every fogged material shares
  * (three.js copies uniform values that are vectors or colors, but shares plain
@@ -15,6 +17,7 @@
 import * as THREE from "three";
 import type { Daytime } from "./daytime";
 import { BEND } from "./globe";
+import { mulberry32 } from "./rng";
 import { WATER_Y } from "./terrain";
 
 /**
@@ -33,7 +36,14 @@ export const SUN_DIR = new THREE.Vector3(-48, 30, 5).normalize();
  */
 export const GRADE = { warm: 0.012, cool: 0 };
 
-/** x: mist strength, y: how high the mist reaches (meters), z: warmth toward the sun, w: time (seconds). */
+/** Below High there is no last pass to warm the sunlit parts of the frame, so there the sun itself takes that warmth. */
+export function warmUngraded(sun: THREE.Color): THREE.Color {
+  sun.r *= 1 + 0.6 * GRADE.warm;
+  sun.b *= 1 - 2 * GRADE.warm;
+  return sun;
+}
+
+/** x: mist strength, y: how high the mist reaches (meters), z: warmth toward the sun, w: the match's clock (seconds), which the cloud shadows drift by. */
 export const ATMO = { x: 0, y: 1.8, z: 0.08, w: 0 };
 /** x: how far things turn the air's own hue with distance, y, z and w: that hue (see airHue). */
 export const ATMO3 = { x: 0, y: 1, z: 1, w: 1 };
@@ -41,7 +51,7 @@ export const ATMO3 = { x: 0, y: 1, z: 1, w: 1 };
 export const BLAST = { x: 0, y: 0, z: 0, w: 0 };
 /** How far an explosion's light reaches, in meters. */
 export const BLAST_REACH = 11;
-/** x: how strongly sunlit haze glows over the distance, y, z and w: its color (linear). */
+/** x: how strongly sunlit haze glows over the distance, y, z and w: its color (see setAtmosphere). */
 export const ATMO4 = { x: 0, y: 1, z: 1, w: 1 };
 /** x: distance haze strength, y: cloud shadow strength, z and w: how the shadows drift (meters a second). */
 export const ATMO2 = { x: 0, y: 0, z: 1.2, w: 0.3 };
@@ -64,9 +74,9 @@ export interface Atmosphere {
 /** The air for a match: the time of day, how rainy, and whether it's a lava world or Low graphics. */
 export function atmosphereFor(time: Daytime, rain: number, storm: boolean, lava: boolean, low: boolean): Atmosphere {
   const base: Record<Daytime, Atmosphere> = {
-    morning: { mist: 0.4, mistTop: 2.6, warm: 0.18, cloudShadow: 0.18, haze: 0.4, grade: { warm: 0.04, cool: 0.05 }, drain: 0.5, glow: 0.3 },
-    day: { mist: 0.2, mistTop: 2.2, warm: 0.1, cloudShadow: 0.42, haze: 0.45, grade: { warm: 0.08, cool: 0.1 }, drain: 0.66, glow: 0.34 },
-    sunset: { mist: 0.24, mistTop: 1.8, warm: 0.28, cloudShadow: 0.12, haze: 0.36, grade: { warm: 0.06, cool: 0.04 }, drain: 0.35, glow: 0.3 },
+    morning: { mist: 0.4, mistTop: 2.6, warm: 0.18, cloudShadow: 0.3, haze: 0.4, grade: { warm: 0.04, cool: 0.05 }, drain: 0.5, glow: 0.3 },
+    day: { mist: 0.2, mistTop: 2.2, warm: 0.1, cloudShadow: 0.55, haze: 0.45, grade: { warm: 0.08, cool: 0.1 }, drain: 0.66, glow: 0.34 },
+    sunset: { mist: 0.24, mistTop: 1.8, warm: 0.28, cloudShadow: 0.25, haze: 0.36, grade: { warm: 0.06, cool: 0.04 }, drain: 0.35, glow: 0.3 },
     night: { mist: 0.26, mistTop: 2, warm: 0, cloudShadow: 0, grade: { warm: 0, cool: 0.03 }, drain: 0.4 },
   };
   const a = { ...base[time] };
@@ -104,8 +114,12 @@ export function airHue(air: string): THREE.Color {
   return new THREE.Color(1, 1, 1).lerp(c, full);
 }
 
-/** Set the air for the island being built: its settings, the wind, the air's color and the color its sunlit haze glows. */
-export function setAtmosphere(a: Atmosphere, windX = 1.2, windZ = 0.3, air = "#ffffff", glow = "#ffffff"): void {
+/**
+ * Set the air for the island being built: its settings, the wind, the air's color and the color its sunlit haze glows.
+ * `onScreen`: drawn straight to the screen (every level but High), where three.js adds the fog after it has turned the
+ * colors into the screen's own, so the haze needs its color the same way.
+ */
+export function setAtmosphere(a: Atmosphere, windX = 1.2, windZ = 0.3, air = "#ffffff", glow = "#ffffff", onScreen = false): void {
   ATMO.x = a.mist;
   ATMO.y = a.mistTop;
   ATMO.z = a.warm;
@@ -115,7 +129,7 @@ export function setAtmosphere(a: Atmosphere, windX = 1.2, windZ = 0.3, air = "#f
   ATMO3.y = hue.r;
   ATMO3.z = hue.g;
   ATMO3.w = hue.b;
-  const light = new THREE.Color(glow);
+  const light = new THREE.Color(glow).getRGB({ r: 0, g: 0, b: 0 }, onScreen ? THREE.SRGBColorSpace : THREE.LinearSRGBColorSpace);
   ATMO4.x = a.glow ?? 0;
   ATMO4.y = light.r;
   ATMO4.z = light.g;
@@ -127,18 +141,81 @@ export function setAtmosphere(a: Atmosphere, windX = 1.2, windZ = 0.3, air = "#f
   ATMO2.w = windZ;
 }
 
-/** How finely the cloud shadows are patterned (per meter): patches a few tens of meters across, so several cross a field at once. */
-export const CLOUD_SCALE = 0.032;
+/** The cloud shadows' pattern: how wide its tile is, in meters, and how many texels across. */
+const CLOUD_TILE = 190;
+const CLOUD_TEXELS = 128;
 
-/** Cloud shade at a point, 0 to 1 (the same sums as the shader, for the tests). */
+/**
+ * Broken cloud as its shade falls on the land, from 0 (open sun) to 255: soft
+ * uneven patches some 15 m across, on a tile that joins up with itself. The
+ * little globe curves away within about 40 m, so patches much wider than that
+ * leave most views all sun or all shade, and even rows of them (as waves
+ * make) look like camouflage from the air.
+ */
+export function cloudPattern(seed: number): Uint8Array {
+  const n = CLOUD_TEXELS;
+  const sum = new Float32Array(n * n);
+  const rng = mulberry32(seed);
+  // Smooth noise in two sizes: slopes picked at the corners of a grid, blended between them.
+  for (const [cells, weight] of [
+    [10, 1],
+    [21, 0.45],
+  ]) {
+    const slopes = Array.from({ length: cells * cells }, () => rng() * Math.PI * 2);
+    const corner = (cx: number, cy: number, dx: number, dy: number) => {
+      const a = slopes[(cy % cells) * cells + (cx % cells)];
+      return Math.cos(a) * dx + Math.sin(a) * dy;
+    };
+    const ease = (f: number) => f * f * f * (f * (f * 6 - 15) + 10);
+    for (let y = 0; y < n; y++) {
+      for (let x = 0; x < n; x++) {
+        const u = (x / n) * cells;
+        const v = (y / n) * cells;
+        const cx = Math.floor(u);
+        const cy = Math.floor(v);
+        const dx = u - cx;
+        const dy = v - cy;
+        const wx = ease(dx);
+        const low = corner(cx, cy, dx, dy) * (1 - wx) + corner(cx + 1, cy, dx - 1, dy) * wx;
+        const high = corner(cx, cy + 1, dx, dy - 1) * (1 - wx) + corner(cx + 1, cy + 1, dx - 1, dy - 1) * wx;
+        sum[y * n + x] += weight * (low + (high - low) * ease(dy));
+      }
+    }
+  }
+  // Open sun over half the land, clear shade over a third, and a soft edge several meters wide between them.
+  const sorted = Float32Array.from(sum).sort();
+  const from = sorted[Math.floor(sorted.length * 0.36)];
+  const to = sorted[Math.floor(sorted.length * 0.88)];
+  return Uint8Array.from(sum, (v) => {
+    const k = Math.min(1, Math.max(0, (v - from) / (to - from)));
+    return Math.round(255 * k * k * (3 - 2 * k));
+  });
+}
+
+/**
+ * Which pattern, and where it lies when a match starts: picked so both teams open with sun round them, about half shade
+ * over the hill ahead and mostly sun beyond, in equal shares (held to that in air.test.ts).
+ */
+const CLOUD_SEED = 1;
+export const CLOUD_START = { x: 70, z: 65 } as const;
+const CLOUD_DATA = cloudPattern(CLOUD_SEED);
+const CLOUD_MAP = new THREE.DataTexture(CLOUD_DATA, CLOUD_TEXELS, CLOUD_TEXELS, THREE.RedFormat);
+CLOUD_MAP.wrapS = CLOUD_MAP.wrapT = THREE.RepeatWrapping;
+CLOUD_MAP.magFilter = CLOUD_MAP.minFilter = THREE.LinearFilter;
+CLOUD_MAP.needsUpdate = true;
+// Every material shares the one map: three.js would copy it for each of them, and send every copy to the GPU.
+CLOUD_MAP.clone = () => CLOUD_MAP;
+
+/** Cloud shade at a point, 0 to 1 (as the shader reads it, for the tests). */
 export function cloudShade(x: number, z: number, t: number, driftX = ATMO2.z, driftZ = ATMO2.w): number {
-  const qx = (x - driftX * t) * CLOUD_SCALE;
-  const qz = (z - driftZ * t) * CLOUD_SCALE;
-  const n = Math.sin(qx * 1.7 + Math.sin(qz * 1.3)) * Math.sin(qz * 1.9 - Math.sin(qx * 0.8)) + 0.35 * Math.sin(qx * 3.1 + qz * 2.3);
-  const e0 = 0.25;
-  const e1 = 0.75;
-  const k = Math.min(1, Math.max(0, (n - e0) / (e1 - e0)));
-  return k * k * (3 - 2 * k);
+  const u = ((x + CLOUD_START.x - driftX * t) / CLOUD_TILE) * CLOUD_TEXELS - 0.5;
+  const v = ((z + CLOUD_START.z - driftZ * t) / CLOUD_TILE) * CLOUD_TEXELS - 0.5;
+  const i = Math.floor(u);
+  const j = Math.floor(v);
+  const at = (a: number, b: number) => CLOUD_DATA[(((b % CLOUD_TEXELS) + CLOUD_TEXELS) % CLOUD_TEXELS) * CLOUD_TEXELS + (((a % CLOUD_TEXELS) + CLOUD_TEXELS) % CLOUD_TEXELS)] / 255;
+  const fu = u - i;
+  const fv = v - j;
+  return (at(i, j) * (1 - fu) + at(i + 1, j) * fu) * (1 - fv) + (at(i, j + 1) * (1 - fu) + at(i + 1, j + 1) * fu) * fv;
 }
 
 let patched = false;
@@ -171,6 +248,11 @@ export function installAtmosphere(): void {
 	uniform vec4 fogAtmo3;
 	uniform vec4 fogBlast;
 	uniform vec4 fogAtmo4;
+	uniform sampler2D fogCloudMap;
+	// Cloud shade over a spot, 0 to 1, drifting with the wind. It takes the sunlight there (see shade.ts).
+	float fogCloud( vec2 p ) {
+		return texture2D( fogCloudMap, ( p + vec2( ${CLOUD_START.x.toFixed(1)}, ${CLOUD_START.z.toFixed(1)} ) - fogAtmo2.zw * fogAtmo.w ) * ${(1 / CLOUD_TILE).toFixed(8)} ).r;
+	}
 	#ifdef FOG_EXP2
 		uniform float fogDensity;
 	#else
@@ -185,12 +267,6 @@ export function installAtmosphere(): void {
 		float bl = max( 0.0, 1.0 - distance( vFogWorld, fogBlast.xyz ) / ${BLAST_REACH.toFixed(1)} );
 		bl *= bl * fogBlast.w;
 		gl_FragColor.rgb = gl_FragColor.rgb * ( 1.0 + bl * vec3( 1.15, 0.3, -0.25 ) ) + bl * vec3( 0.2, 0.05, 0.0 );
-	}
-	if ( fogAtmo2.y > 0.0 ) {
-		// Cloud shadows drifting with the wind: cool blue shade, lit by the sky alone (the warm sun takes the most light away).
-		vec2 cq = ( vFogWorld.xz - fogAtmo2.zw * fogAtmo.w ) * ${CLOUD_SCALE.toFixed(4)};
-		float cn = sin( cq.x * 1.7 + sin( cq.y * 1.3 ) ) * sin( cq.y * 1.9 - sin( cq.x * 0.8 ) ) + 0.35 * sin( cq.x * 3.1 + cq.y * 2.3 );
-		gl_FragColor.rgb *= 1.0 - fogAtmo2.y * smoothstep( 0.25, 0.75, cn ) * vec3( 1.0, 0.9, 0.62 );
 	}
 	#ifdef FOG_EXP2
 		float fogFactor = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );
@@ -213,8 +289,8 @@ export function installAtmosphere(): void {
 	fogDrain *= 1.0 - 0.6 * smoothstep( 0.0, 0.25, ( gl_FragColor.r - gl_FragColor.g ) / max( gl_FragColor.r, 0.001 ) );
 	#ifdef FC_ACTOR
 		// Animals and their rides stand out against it, so a rival across the meadow is easy to see.
-		fogDrain *= 0.25;
-		fogVeil *= 0.4;
+		fogDrain *= 0.15;
+		fogVeil *= 0.15;
 	#endif
 	gl_FragColor.rgb = mix( gl_FragColor.rgb, dot( gl_FragColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) ) * fogAtmo3.yzw, fogDrain );
 	// Haze: the air itself shows in front of the land, a clear blue before it is a pale one.
@@ -237,5 +313,6 @@ export function installAtmosphere(): void {
     shader.uniforms.fogAtmo3 = { value: ATMO3 };
     shader.uniforms.fogBlast = { value: BLAST };
     shader.uniforms.fogAtmo4 = { value: ATMO4 };
+    shader.uniforms.fogCloudMap = { value: CLOUD_MAP };
   }
 }
