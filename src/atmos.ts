@@ -225,6 +225,8 @@ export function installAtmosphere(): void {
   patched = true;
   const sun = SUN_DIR;
   const S = `vec3(${sun.x.toFixed(5)}, ${sun.y.toFixed(5)}, ${sun.z.toFixed(5)})`;
+  const along = Math.hypot(sun.x, sun.z);
+  const flat = `vec2(${(sun.x / along).toFixed(5)}, ${(sun.z / along).toFixed(5)})`;
   THREE.ShaderChunk.fog_pars_vertex = /* glsl */ `
 #ifdef USE_FOG
 	varying float vFogDepth;
@@ -299,7 +301,9 @@ export function installAtmosphere(): void {
 	// its own color.
 	vec3 fogDir = normalize( vFogWorld - cameraPosition );
 	float fogSun = pow( max( dot( fogDir, ${S} ), 0.0 ), 3.0 );
-	gl_FragColor.rgb = mix( gl_FragColor.rgb, fogAtmo4.yzw, fogAtmo4.x * ( 0.8 + 0.5 * fogSun ) * fogVeil * smoothstep( ${(WATER_Y + 0.4).toFixed(2)}, ${(WATER_Y + 1.6).toFixed(2)}, vFogWorld.y ) );
+	// By the compass alone, so the haze is as bright under the sun as the sky is there (see buildSkyDome).
+	float fogInto = pow( max( dot( normalize( fogDir.xz ), ${flat} ), 0.0 ), 3.0 );
+	gl_FragColor.rgb = mix( gl_FragColor.rgb, fogAtmo4.yzw * mix( vec3( 1.0 ), vec3( 1.03, 1.0, 0.9 ), fogInto ), fogAtmo4.x * ( 0.75 + 1.1 * fogInto ) * fogVeil * smoothstep( ${(WATER_Y + 0.4).toFixed(2)}, ${(WATER_Y + 1.6).toFixed(2)}, vFogWorld.y ) );
 	fogFactor = 1.0 - ( 1.0 - fogFactor ) * ( 1.0 - fogMist );
 	// Aerial perspective: warmer toward the sun, a touch cooler away from it.
 	vec3 fogTint = mix( vec3( 1.0 - fogAtmo.z * 0.25, 1.0 - fogAtmo.z * 0.08, 1.0 + fogAtmo.z * 0.3 ), vec3( 1.0 + fogAtmo.z, 1.0 + fogAtmo.z * 0.35, 1.0 - fogAtmo.z * 0.7 ), fogSun );

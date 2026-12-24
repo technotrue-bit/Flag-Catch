@@ -35,7 +35,7 @@ import { GrenadeTrigger, type GrenadeShot } from "./grenadetrigger";
 import { type AnimalRig, buildAnimal, FACE_BLINK, FACE_HAPPY, keepAnimalLook, prepareAnimal, setCoat, setInkScale, TIRE_COLOR, TREAD_GAP } from "./critters";
 import { Exhaust } from "./exhaust";
 import { Crowd, TOKEN_RANGE } from "./crowd";
-import { CapsuleShadows, SHADOW_RUN, SHADOW_X, SHADOW_Z } from "./capsule";
+import { CapsuleShadows, FLAG_DARK, SHADOW_RUN, SHADOW_X, SHADOW_Z } from "./capsule";
 import type { Shade } from "./bake";
 import { mergeStatic } from "./merge";
 import { bentCull, cullTheBend, curveTheWorld, dip, overHorizon, pinDip } from "./globe";
@@ -726,6 +726,7 @@ const ringBatches = TEAMS.map((_, team) =>
 // A soft shadow under every animal and every flag on the ground, at every level, in one draw (see capsule.ts).
 const capsules = new CapsuleShadows(MAX_RING_SLOTS * 2 + 64);
 scene.add(capsules.mesh);
+capsules.groundAt = floorAt;
 const shadeHere: Shade = { sun: 1, sky: 1 };
 /**
  * What a shadow lies on at (x, z): the ground, or the top of a base's pad
@@ -3464,7 +3465,7 @@ function syncViews(t: number, dt: number): void {
       const ground = floorAt(f.x, f.z);
       const tall = 3.4 * size;
       const reach = tall * 0.55 * SHADOW_RUN * 0.5;
-      capsules.add(f.x, ground, f.z, UP, v.root.rotation.y, tall, 0.8 * size, 0.8 * size, v.root.position.y - ground, sunAt(f.x + SHADOW_X * reach, f.z + SHADOW_Z * reach), world.realShadow(f.x, ground + 1, f.z));
+      capsules.add(f.x, ground, f.z, UP, v.root.rotation.y, tall, 0.8 * size, 0.8 * size, v.root.position.y - ground, FLAG_DARK * sunAt(f.x + SHADOW_X * reach, f.z + SHADOW_Z * reach), world.realShadow(f.x, ground + 1, f.z));
     }
     // On the title a flag by the cast would stand in the picture.
     if (titleCast?.crowds(v.root.position.x, v.root.position.z)) v.root.visible = false;

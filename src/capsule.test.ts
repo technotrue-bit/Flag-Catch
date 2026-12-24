@@ -1,5 +1,6 @@
+import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { CONTACT_DARK, type CapsuleShape, SHADOW_RUN, SHADOW_X, SHADOW_Z, SUN_DARK, capsuleShape } from "./capsule";
+import { CONTACT_DARK, type CapsuleShape, CapsuleShadows, FLAG_DARK, SHADOW_RUN, SHADOW_TINT, SHADOW_X, SHADOW_Z, SUN_DARK, capsuleShape } from "./capsule";
 import { SUN_DIR } from "./atmos";
 
 const shape = (): CapsuleShape => ({ footX: 0, footZ: 0, contact: 0, run: 0, radius: 0, sun: 0 });
@@ -43,5 +44,55 @@ describe("capsule shadows", () => {
     expect(real.contact).toBeCloseTo(CONTACT_DARK);
     // At the shadow box's edge, half and half.
     expect(capsuleShape(1.6, 1.2, 1.2, 0, 1, 0.5, shape()).sun).toBeCloseTo(SUN_DARK / 2);
+  });
+
+  /** A shadow on the ground given, from an animal at the middle: a point of it, `along` the way it falls and `across`. */
+  const laid = (groundAt: ((x: number, z: number) => number) | null, slope: THREE.Vector3) => {
+    const shadows = new CapsuleShadows(1);
+    shadows.groundAt = groundAt;
+    shadows.begin();
+    shadows.add(0, groundAt?.(0, 0) ?? 0, 0, slope, 0.4, 1.6, 1.2, 2, 0, 1, 0);
+    shadows.end();
+    const m = new THREE.Matrix4();
+    shadows.mesh.getMatrixAt(0, m);
+    return (along: number, across: number) => new THREE.Vector3(along, 0, across).applyMatrix4(m);
+  };
+  const run = 1.6 * 0.55 * SHADOW_RUN;
+  const flat = new THREE.Vector3(0, 1, 0);
+
+  it("lie down the slope at the feet, along the way the sun's shadows fall", () => {
+    const at = laid(null, flat);
+    expect(at(1, 0).x).toBeCloseTo(SHADOW_X);
+    expect(at(1, 0).z).toBeCloseTo(SHADOW_Z);
+    const hill = new THREE.Vector3(-0.3, 1, 0.2).normalize();
+    const on = laid(null, hill);
+    // Every point the same 6 cm or so off the hillside, along it and across.
+    for (const [a, b] of [[0, 0], [2, 0], [2, 1], [1, -1]]) expect(on(a, b).dot(hill)).toBeCloseTo(0.06 * hill.y, 5);
+  });
+
+  it("reach the ground at their tip, and ride over a rise between rather than sink into it", () => {
+    // Level at the feet, then climbing: laid by the feet's slope alone, the tip was buried.
+    const climbing = (x: number, z: number) => 0.12 * Math.max(0, x * SHADOW_X + z * SHADOW_Z) ** 2;
+    const up = laid(climbing, flat);
+    const tip = up(Math.hypot(run, climbing(run * SHADOW_X, run * SHADOW_Z)), 0);
+    expect(tip.y).toBeGreaterThan(climbing(tip.x, tip.z));
+    expect(tip.y).toBeLessThan(climbing(tip.x, tip.z) + 0.1);
+    const bump = (x: number, z: number) => 0.4 * Math.exp(-((x * SHADOW_X + z * SHADOW_Z - run / 2) ** 2));
+    const over = laid(bump, flat)(run / 2, 0);
+    expect(over.y).toBeGreaterThan(bump(over.x, over.z));
+    // Past a cliff's edge it keeps to the ground the animal stands on.
+    const cliff = laid((x, z) => (x * SHADOW_X + z * SHADOW_Z > 0.5 ? -20 : 0), flat);
+    expect(cliff(run, 0).y).toBeCloseTo(0.06);
+  });
+
+  it("take the sun's warm light and leave the sky's cool one, as dark as a tree's, and a flag's lighter", () => {
+    const left = SHADOW_TINT.map((v) => 1 - SUN_DARK * (1 - v));
+    expect(left[0]).toBeLessThan(left[1]);
+    expect(left[1]).toBeLessThan(left[2] / 2);
+    // In a tree's shadow, grass keeps 17 to 20% of its light.
+    const bright = 0.2126 * left[0] + 0.7152 * left[1] + 0.0722 * left[2];
+    expect(bright).toBeGreaterThan(0.12);
+    expect(bright).toBeLessThan(0.22);
+    expect(FLAG_DARK).toBeLessThan(0.8);
   });
 });
