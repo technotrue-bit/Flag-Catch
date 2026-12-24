@@ -277,3 +277,18 @@ to share the usage limit with the other lanes.
   corners", buttons that "differ in size", which the caps and the one size answer. Then: "a scatter of separate, heavy
   navy-outlined stickers with no clear hierarchy. The bottom-right buttons are the worst of it".
 - **Next:** the button cluster on desktop, where no thumb decides the layout: a tidy row with even gaps.
+
+## Round 15: your own spot stays clear
+
+- **Aim:** in DS mode as a flyer in Conquest, LOOP covered your name on the map and TOWER stood in the fight beside it.
+- **Changed in DS mode, on all but the tallest phones (860 px and under):** ROLL and LOOP stand in a second column by the right thumb. A flyer's TOWER
+  goes under the board on the other side. Taller phones keep the old cluster, which was already clear of you there.
+- **Also in DS mode:** near the bottom of the map your name goes over your mark, not under a button. A medic's BOMB no longer covers
+  your own row on the board. Left-handed, the zoom chip no longer sits on FIRE.
+- **Sideways on the smallest phones:** in Conquest the flag marker sat on the first tip for as long as the tip was up (14 of 14 seconds
+  measured), on both hands. Now it touches no button or tip at 568, 667 and 852 px, measured every frame in Conquest and Capture.
+- **Ship gate (DS mode, night bat in Conquest at 430x740, 1 judge a try):** won. The first try doesn't count: by mistake the old frame
+  was from a taller phone, and it lost to that one. That is why tall phones keep their layout. Gap named for the old one in the fair pair: "the LOOP button sits
+  on top of the player's own You label".
+- **Bar gate: not run.** Neither bar game has a two-screen layout.
+- **Next:** the row of buttons for keyboard and gamepad.
