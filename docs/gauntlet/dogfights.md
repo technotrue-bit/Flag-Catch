@@ -176,3 +176,23 @@ Bar gate, blind against Ace Combat 7, the same two scenes as rounds 1 and 2: **l
 Play gate: nothing plays differently. This round is the view and the warning's words, and leaves how anyone flies, shoots or gets away alone.
 
 Next: CPU pilots who take on the Night Bat's bomber from above, where its belly gun can't reach. After that, a chase that travels: speed you can feel.
+
+### Held for one fix: their shots filled the lens
+
+Playing it before it went in turned this up: with a rival 14 to 29 m back, too far to frame, their shots went right by the camera as big slabs that could cover you and most of the picture. Round 3 had the view wait lower over you there, and as you fly down a slope their stream passes 2 to 3 m over you, just where the view was.
+
+- **It waits higher,** at least 4.8 m over you, and goes up when they're above you, so it stands well off the line between their gun and you.
+- **A shot going by within 7 m of the lens is drawn thinner,** the closer the thinner, in every view and for everyone's shots but your own. Only how it looks: where it goes and what it hits are the same.
+
+The bomber held behind you, 1 m higher and firing for 15 seconds at each distance. The widest shot on screen, as a share of the picture's height, on average and at worst:
+
+| How far back | Before round 3 | Round 3 as first sent in | Now |
+|---|---|---|---|
+| 10 m, in the picture | 3%, 7% | 4%, 6% | 4%, 5% |
+| 14 m, in the picture since round 3 | 5%, 8% | 5%, 9% | 5%, 6% |
+| 18 m | 5%, 13% | 7%, 51% | 3%, 5% |
+| 20 m | 5%, 20% | 13%, all of it | 3%, 6% |
+| 24 m | 5%, 14% | 13%, all of it | 3%, 6% |
+| 28 m | 5%, 31% | 12%, all of it | 3%, 8% |
+
+The Raven's and the Eagle's shots come out the same way, and so does weaving. The close view, with them in the picture, is as it was judged.

@@ -13,7 +13,7 @@ import { GAME_NAME } from "./brand";
 import { type Mood, buzz, distanceGain, moodTone, music, setRushWind, setWeatherAmbience, sfx, unlockAudio } from "./audio";
 import { Contrails, Rush, WINGTIPS, coldness, contrailStrength, diveRush, smooth } from "./contrail";
 import { Fx, noiseTexture } from "./fx";
-import { DogCam } from "./dogcam";
+import { DogCam, slimShot } from "./dogcam";
 import { StuntPress } from "./dogfight";
 import { type BlastEye, BlastView } from "./blastview";
 import { DriveGlow, groundStreak, sparkRate } from "./driveglow";
@@ -3812,6 +3812,8 @@ function syncViews(t: number, dt: number): void {
         // (No longer than it has flown, so a fresh one doesn't poke back through the jet.)
         const flown = (bigShot || (sniper && bomber) ? tune.snipeLife : sniper ? tune.sniperLife : heavy ? HEAVY_LIFE : bomber ? tune.bellyLife : tune.minigunLife) - f.life;
         mesh.scale.z = Math.max(0.3, Math.min(bigShot ? 13 : sniper ? 9 : heavy ? 2.2 : 6, Math.hypot(f.vx, f.vy, f.vz) * Math.min(heavy ? 0.05 : bigShot ? 0.16 : 0.1, flown)));
+        // Someone else's, going by close to the lens, is drawn thinner, so it's a streak and not a slab over the picture.
+        if (f.owner !== meId) mesh.scale.x = mesh.scale.y = (mesh.userData.wide ??= mesh.scale.x) * slimShot(camera.position, f.x, f.y, f.z, f.vx, f.vy, f.vz, mesh.scale.z);
         // Your own, down the scope: its tail stops short of the lens rather than filling the view.
         if (bomber && scopeK > 0.3 && f.owner === meId) mesh.scale.z = Math.max(0.3, Math.min(mesh.scale.z, mesh.position.distanceTo(camera.position) - 7));
         if (bigShot) {
@@ -3831,6 +3833,7 @@ function syncViews(t: number, dt: number): void {
     }
     if (f.confetti) {
       // Confetti tumbles as it flies.
+      if (f.owner !== meId) mesh.scale.setScalar(slimShot(camera.position, f.x, f.y, f.z, f.vx, f.vy, f.vz, 0));
       mesh.rotation.x += dt * 17;
       mesh.rotation.z += dt * 11;
       if (Math.random() < 0.5) fx.burst(f.x, f.y, f.z, CONFETTI, 1, 1.2, 3, 0.2);

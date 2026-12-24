@@ -72,6 +72,15 @@ export const DOGCAM = {
   tailMax: 14,
   keep: 4,
   wait: 9.5,
+  /**
+   * There it's right by their line of fire, so it waits at least this far over you, and goes up by `waitRise` for each
+   * meter they're above you, as far as `waitHigh` of them (m).
+   */
+  waitUp: 4.8,
+  waitRise: 0.5,
+  waitHigh: 3,
+  /** A shot going by closer to the lens than this is drawn thinner, the closer the thinner: a streak, not a slab over the picture (m). */
+  slim: 7,
   /** Past 8 m back it flies this much lower over you for each meter, so they stay up in the picture. */
   overFar: 0.16,
   /** It keeps this far from whoever is on your tail, or was a moment ago, however close they come by (m). */
@@ -127,6 +136,19 @@ export function quarry(m: Match, me: Player): Player | undefined {
   return (me.lockHoldT > 0 ? near(me.lockTarget) : undefined) ?? (me.engageT > 0 ? near(me.engageId) : undefined);
 }
 
+/**
+ * How thick to draw a shot, as a share of its usual self, so one going right by the `lens` doesn't cover the picture.
+ * It's at x, y, z, flying at vx, vy, vz, and its tail trails `long` meters behind it. Only how it looks: where it goes
+ * and what it hits are the sim's.
+ */
+export function slimShot(lens: { x: number; y: number; z: number }, x: number, y: number, z: number, vx: number, vy: number, vz: number, long: number): number {
+  const v = Math.hypot(vx, vy, vz) || 1;
+  // The nearest of it to the lens, this far back from its head.
+  const back = clamp(((x - lens.x) * vx + (y - lens.y) * vy + (z - lens.z) * vz) / v, 0, long) / v;
+  const near = Math.hypot(x - vx * back - lens.x, y - vy * back - lens.y, z - vz * back - lens.z);
+  return clamp((near / DOGCAM.slim) ** 2, 0.002, 1);
+}
+
 export class DogCam {
   /** How far in it is, 0 (the view as ever) to 1. */
   k = 0;
@@ -164,7 +186,7 @@ export class DogCam {
   private crowd = 0;
   /** Hunted: how far behind you it flies, how much higher than you the chaser is, and how far out it has slid (above 0 to your left). */
   private tail: number = DOGCAM.wait;
-  private rise = 0;
+  private rise: number = DOGCAM.waitUp - DOGCAM.over;
   private slid = 0;
   /** How far to the side the point it looks at is (above 0 to your left). */
   private aim = 0;
@@ -192,8 +214,9 @@ export class DogCam {
 
   /** Back to the usual view, not yet turned to anyone. */
   private settle(): void {
-    this.near = this.rise = this.slid = this.aim = this.long = this.out = 0;
+    this.near = this.slid = this.aim = this.long = this.out = 0;
     this.tail = DOGCAM.wait;
+    this.rise = DOGCAM.waitUp - DOGCAM.over;
     this.facing = Number.NaN;
   }
 
@@ -232,9 +255,11 @@ export class DogCam {
     if (chaser) {
       const d = Math.hypot(chaser.x - me.x, chaser.z - me.z);
       const seen = d < DOGCAM.tailMax + (this.long > 0.5 ? DOGCAM.keep : 0);
-      const low = seen ? Math.max(0, d - 8) * DOGCAM.overFar : 0;
-      const above = seen ? clamp(chaser.y - me.y, DOGCAM.sink, 5) : 0;
-      this.rise += (above * (above > 0 ? DOGCAM.climb : 1) - low - this.rise) * ease(4);
+      const above = clamp(chaser.y - me.y, DOGCAM.sink, 5);
+      const rise = seen
+        ? above * (above > 0 ? DOGCAM.climb : 1) - Math.max(0, d - 8) * DOGCAM.overFar
+        : Math.max(0, DOGCAM.waitUp + clamp(above, 0, DOGCAM.waitHigh) * DOGCAM.waitRise - DOGCAM.over - this.extra);
+      this.rise += (rise - this.rise) * ease(4);
       const to = seen ? this.round(me, chaser, Number.isNaN(this.facing) ? heading : this.facing, leftHanded) : { tail: DOGCAM.wait, side: 0, aim: 0 };
       this.tail += (to.tail - this.tail) * ease(3);
       this.slid += (to.side - this.slid) * ease(4);

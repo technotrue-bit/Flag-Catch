@@ -1,6 +1,6 @@
 import { PerspectiveCamera, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
-import { DOGCAM, DogCam } from "./dogcam";
+import { DOGCAM, DogCam, slimShot } from "./dogcam";
 import { onTail } from "./dogfight";
 import { type Match, NO_INPUT, createMatch, setAnimal, step, tune } from "./sim";
 
@@ -248,6 +248,22 @@ describe("the dogfight camera", () => {
       }
   });
 
+  it("and stands well off their line of fire, so their shots don't come by the lens", () => {
+    for (const z of [-14.5, -18, -22, -27])
+      for (const y of [0, 1, 3])
+        for (const alt of [2.2, 8]) {
+          const { m, me, foe } = meet({ y, z });
+          me.alt = alt;
+          foe.alt = alt + y;
+          const cam = settle(m, me);
+          expect(cam.k).toBeGreaterThan(0.95);
+          cam.place(me.x, me.y, me.z, me.heading, 1);
+          // The line from their gun to you, where it goes by under the lens.
+          const line = me.y + 0.9 + (y * cam.eye.z) / z;
+          expect(cam.eye.y - line).toBeGreaterThan(3.2);
+        }
+  });
+
   it("and stays off the line between you as they drift about behind you", () => {
     const { m, me, foe } = meet({ y: 1.6, z: -8 });
     const cam = settle(m, me);
@@ -372,5 +388,34 @@ describe("the dogfight camera", () => {
     expect(cam.k).toBeGreaterThan(0.9);
     for (let i = 0; i < 480; i++) cam.update(1 / 60, m, me, 0);
     expect(cam.k).toBeLessThan(0.02);
+  });
+});
+
+describe("a shot going by the lens", () => {
+  const lens = { x: 0, y: 5, z: 0 };
+  /** How thick a shot flying along +z looks, for its real thickness, with its head `off` to the side of the lens and `z` ahead of it, and its tail `long` behind. */
+  const looks = (off: number, z: number, long: number): number => {
+    let near = Infinity;
+    for (let back = 0; back <= long; back += 0.05) near = Math.min(near, Math.hypot(off, z - back));
+    return slimShot(lens, off, 5, z, 0, 0, 46, long) / near;
+  };
+
+  it("is drawn as it always was from `slim` meters off", () => {
+    expect(slimShot(lens, DOGCAM.slim + 0.01, 5, 3, 0, 0, 46, 5)).toBe(1);
+    expect(slimShot(lens, 0, 5, DOGCAM.slim + 5.01, 0, 0, 46, 5)).toBe(1);
+  });
+
+  it("gets thinner the closer it comes, by any part of it, so it's a streak and never a slab over the picture", () => {
+    for (const long of [0, 4.6, 6])
+      for (const off of [0.3, 0.6, 1, 2, 3, 5]) {
+        // It never looks thicker than it does from there, and the closer it comes the thinner it looks.
+        for (let z = -10; z < 20; z += 0.25) expect(looks(off, z, long)).toBeLessThan(1.05 / DOGCAM.slim);
+        expect(looks(off, long / 2, long)).toBeLessThan(looks(off + 1, long / 2, long));
+      }
+  });
+
+  it("still has some thickness when it goes right through the lens", () => {
+    expect(slimShot(lens, 0, 5, 2, 0, 0, 46, 5)).toBeGreaterThan(0);
+    expect(slimShot(lens, 0, 5, 0, 0, 0, 0, 0)).toBeGreaterThan(0);
   });
 });
