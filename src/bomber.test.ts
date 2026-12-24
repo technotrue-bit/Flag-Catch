@@ -63,6 +63,30 @@ describe("the Night Bat's bomber", () => {
     expect(me.alt).toBeLessThanOrEqual(def.highFlyer!.ceiling + 1e-6);
   });
 
+  it("dips by itself over a flag it can take, and goes back up", () => {
+    const { m, me } = battle();
+    const flag = m.flags.find((f) => f.team !== me.team)!;
+    me.x = flag.x;
+    me.z = flag.z - Math.sign(flag.z) * 40;
+    me.heading = flag.z > 0 ? 0 : Math.PI;
+    me.y = m.field.surfaceAt(me.x, me.z) + 6;
+    const high = () => me.y - m.field.surfaceAt(me.x, me.z);
+    expect(high()).toBeGreaterThan(5);
+    run(m, 5, { dirZ: Math.sign(flag.z) }, () => (me.item = null));
+    expect(me.carrying).toBe(flag.id);
+    // Up where it was put by hand it stays, over a flag or not.
+    const { m: n, me: up } = battle();
+    const f = n.flags.find((g) => g.team !== up.team)!;
+    up.alt = 14;
+    up.x = f.x;
+    up.z = f.z - Math.sign(f.z) * 20;
+    up.y = n.field.surfaceAt(up.x, up.z) + 14;
+    up.heading = f.z > 0 ? 0 : Math.PI;
+    run(n, 2, { dirZ: Math.sign(f.z) });
+    expect(up.carrying).toBe(-1);
+    expect(up.y - n.field.surfaceAt(up.x, up.z)).toBeGreaterThan(9);
+  });
+
   it("tilts over and pours rounds down on a rival below it", () => {
     const { m, me, foe } = battle();
     const hold = () => {

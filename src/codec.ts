@@ -2054,7 +2054,7 @@ export function encodeCheckpoint(m: Match, meta: CheckpointMeta): Uint8Array {
       (hasSpawn ? 2048 : 0) |
       (hasDmgLog ? 4096 : 0) |
       (hasV10 ? 8192 : 0) |
-      (hasBomber ? 16384 : 0);
+      (hasBomber ? 32768 : 0);
     w.u16(mask);
 
     if (hasKnock) {
@@ -2703,7 +2703,7 @@ export function decodeCheckpoint(buf: Uint8Array): DecodedCheckpoint | null {
       healTick = r.u16() / 100;
       diveWasHeld = r.u8() !== 0;
     }
-    if (mask & 16384) {
+    if (mask & 32768) {
       gunMode = r.u8() === 1 ? 1 : 0;
       nukeKills = r.u8();
       nukeT = r.u16() / 100;

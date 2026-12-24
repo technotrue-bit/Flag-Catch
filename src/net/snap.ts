@@ -114,9 +114,9 @@ export function playerBits(p: Player): number {
     (p.smokeT > 0 ? 65536 : 0) |
     (p.flareT > 0 ? 131072 : 0) |
     // The Night Bat's bomber: on its nose gun, on a nuke run, tilted over its belly turret.
-    (p.gunMode === 1 ? 262144 : 0) |
-    (p.nukeT > 0 ? 524288 : 0) |
-    (p.tiltT > 0 && p.gunMode === 0 ? 1048576 : 0)
+    (p.gunMode === 1 ? 524288 : 0) |
+    (p.nukeT > 0 ? 1048576 : 0) |
+    (p.tiltT > 0 && p.gunMode === 0 ? 2097152 : 0)
   );
 }
 
@@ -442,9 +442,9 @@ export function applySnap(local: Match, a: Snap, b: Snap, k: number, skip = -1):
       p.smokeT = Math.max(p.smokeT, 0.3);
     } else p.smokeT = 0;
     p.flareT = (bits & 131072) !== 0 ? Math.max(p.flareT, 0.3) : 0;
-    p.gunMode = (bits & 262144) !== 0 ? 1 : 0;
-    p.nukeT = (bits & 524288) !== 0 ? Math.max(p.nukeT, 0.3) : 0;
-    p.tiltT = (bits & 1048576) !== 0 ? Math.max(p.tiltT, 0.3) : 0;
+    p.gunMode = (bits & 524288) !== 0 ? 1 : 0;
+    p.nukeT = (bits & 1048576) !== 0 ? Math.max(p.nukeT, 0.3) : 0;
+    p.tiltT = (bits & 2097152) !== 0 ? Math.max(p.tiltT, 0.3) : 0;
     p.healTarget = -1;
     p.carrying = B[o + 7];
     p.stun = B[o + 8];

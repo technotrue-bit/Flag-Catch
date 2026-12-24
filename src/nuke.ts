@@ -177,7 +177,8 @@ function cloudMaterial(noise: THREE.Texture): THREE.ShaderMaterial {
         fire = mix(fire, vec3(1.35, 0.9, 0.14), smoothstep(0.62, 0.74, heat));
         fire = mix(fire, vec3(1.7, 1.55, 1.05), smoothstep(0.95, 1.08, heat));
         col = mix(col, fire, smoothstep(0.08, 0.26, heat));
-        gl_FragColor = vec4(col, smoothstep(0.02, 0.16, rim));
+        // Barely soft at the edge: each puff hides those behind it, so a wide soft rim would show the sky as a pale line.
+        gl_FragColor = vec4(col, smoothstep(0.02, 0.07, rim));
         #include <colorspace_fragment>
       }`,
     lights: true,
