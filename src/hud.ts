@@ -48,7 +48,8 @@ const CFLAG_STRIP_ORDER = [3, 0, 1, 2, 4];
 const MAP_W = 164;
 /** The islands on the map cards, in pixels: the shape of the world, sharp enough for the biggest card. */
 const MAP_PIC_W = typeof matchMedia === "function" && matchMedia("(min-height:561px) and (min-width:900px)").matches ? 700 : 400;
-const MAP_PIC_H = Math.round(MAP_PIC_W * 0.535);
+/** The one on the loading screen, which fills it. */
+const LOAD_PIC_W = 1100;
 const MAP_H = Math.round((MAP_W * WORLD_HALF_X) / WORLD_HALF_Z);
 /** The corner map on the smallest phones. */
 const MAP_SMALL_W = 120;
@@ -414,7 +415,11 @@ html:not(.fc-ds) .fc-goal:not([hidden])~.fc-coach{top:calc(max(10px,var(--fc-sa-
 .fc-card p{margin:6px 0;font-size:15px;font-weight:700;color:rgba(43,35,64,.75)}
 .fc-card .go{margin-top:12px;display:inline-block;padding:12px 30px;border-radius:999px;background:#46b4e8;color:#fff;font-weight:900;font-size:20px;box-shadow:0 5px 0 rgba(43,35,64,.28)}
 .fc-rotate{position:absolute;inset:0;z-index:5;display:none;align-items:center;justify-content:center;flex-direction:column;gap:12px;background:#7cc4f2;pointer-events:auto;font-weight:800;font-size:20px;color:#fff;text-align:center;padding:24px}
-.fc-rotate .phone{width:46px;height:78px;border:5px solid #fff;border-radius:10px;animation:fcrot 1.6s ease-in-out infinite}
+.fc-rotate .phone{position:relative;box-sizing:border-box;width:92px;height:156px;margin-bottom:14px;border:4px solid ${PALETTE.ink};border-radius:20px;background:#fffaf0;box-shadow:inset 0 0 0 7px #fffaf0,inset 0 0 0 10px ${PALETTE.ink},0 6px 0 ${PALETTE.ink};animation:fcrot 2.2s cubic-bezier(.5,0,.2,1) infinite}
+.fc-rotate .phone::before{content:"";position:absolute;inset:10px;border-radius:9px;background:linear-gradient(90deg,#5dbb54 0 34%,#ffe2a0 34% 40%,#4fd0ee 40% 100%)}
+.fc-rotate .phone::after{content:"";position:absolute;left:22px;top:50%;width:34px;height:34px;margin-top:-17px;transform:rotate(90deg);background:${hudArt("flag")} center/contain no-repeat}
+.fc-rotate>:not(.fc-load-scene){position:relative;z-index:1}
+.fc-rotate .say{max-width:9.5em;font:900 34px/1.05 "Bricolage Grotesque","Plus Jakarta Sans",system-ui,sans-serif;-webkit-text-stroke:7px ${PALETTE.ink};paint-order:stroke fill;text-shadow:0 4px 0 ${PALETTE.ink}}
 @keyframes fcrot{0%,20%{transform:rotate(0)}50%,80%{transform:rotate(-90deg)}100%{transform:rotate(0)}}
 @media (orientation:portrait){.fc-rotate{display:flex}}
 .fc-menu .fc-stick,.fc-menu .fc-knob{display:none!important}
@@ -1136,9 +1141,9 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-how b{min-width:36px;height:20px;font-size:9.5px}
 .fc-ds .fc-steps{font-size:12px;line-height:1.45}
 @media (max-height:760px){.fc-ds .fc-tile .perk{display:none}}
-.fc-rotate .ds{pointer-events:auto;margin-top:8px;padding:12px 22px;border-radius:999px;background:#fffaf0;color:${PALETTE.ink};font-size:16px;font-weight:900;box-shadow:0 4px 0 rgba(43,35,64,.25);cursor:pointer}
-.fc-rotate small{display:block;font-size:13px;font-weight:700;opacity:.9}
-.fc-rotate .or{font-size:13px;font-weight:800;opacity:.85}
+.fc-rotate .ds{pointer-events:auto;margin-top:2px;padding:14px 24px;border:3px solid ${PALETTE.ink};border-radius:999px;background:repeating-linear-gradient(-55deg,rgba(255,255,255,.17) 0 10px,rgba(255,255,255,0) 10px 22px),linear-gradient(180deg,#ffe46b 0%,#ffc61f 58%,#ffad0f 100%);color:${PALETTE.ink};font-size:17px;font-weight:900;box-shadow:inset 0 3px 0 rgba(255,255,255,.6),0 5px 0 ${PALETTE.ink};cursor:pointer}
+.fc-rotate small{display:block;font-size:13.5px;font-weight:800;opacity:.85}
+.fc-rotate .or{font-size:15px;font-weight:900;text-shadow:0 1px 4px rgba(20,16,80,.8)}
 `;
 
 export interface DeathMark {
@@ -2793,8 +2798,11 @@ export function createHud(controls: Controls): Hud {
   // The card covers the game, so a touch on it is never steering: without this the stick grabs any touch on the left
   // half and the DS button there never gets its click.
   rotate.addEventListener("pointerdown", (e) => e.stopPropagation());
+  // The loading screen's sky and islands.
+  const scenery = document.querySelector("#fc-loading .fc-load-scene")?.cloneNode(true);
+  if (scenery) rotate.append(scenery);
   el("div", "phone", rotate);
-  el("div", "", rotate).textContent = "Turn your phone sideways to play";
+  el("div", "say", rotate).textContent = "Turn your phone sideways to play";
   // Or keep it upright and play on two screens.
   el("div", "or", rotate).textContent = "or";
   const dsBtn = button(rotate, `PLAY UPRIGHT IN ${UPRIGHT_NAME}`, "ds", () => setSetting("dsMode", true));
@@ -4635,6 +4643,20 @@ export function createHud(controls: Controls): Hud {
           refreshTiles();
           refreshDock();
           tiles.get(current)?.scrollIntoView({ inline: "center", block: "nearest" });
+          // The loading screen's picture of the island, painted a little each frame while you choose.
+          for (const k of models.keys()) if (k.endsWith(`:${LOAD_PIC_W}`) && !k.startsWith(`${world}:${mode}:`)) models.delete(k);
+          let last = performance.now();
+          const paint = () => {
+            // About 6 ms of each frame, or a quarter of a long one, so a slow device gets it in time too.
+            const now = performance.now();
+            const ms = Math.max(6, Math.min(40, (now - last) / 4));
+            last = now;
+            if (step === 3 && sel.isConnected && !warmLoadPic(world, mapSizeNow(), mode, ms)) requestAnimationFrame(paint);
+          };
+          window.setTimeout(() => {
+            last = performance.now();
+            paint();
+          }, 400);
         }
         drawView();
       };
@@ -5061,17 +5083,17 @@ function drawMapPreview(worldId: string, size: number, w: number, h: number, mod
 }
 
 /** The islands on the map cards, painted so far or being painted. */
-const models = new Map<string, { canvas: HTMLCanvasElement | null; run: Generator<void, Diorama>; def: WorldDef; mode: string; size: number }>();
+const models = new Map<string, { canvas: HTMLCanvasElement | null; run: Generator<void, Diorama>; def: WorldDef }>();
 /**
  * Go on painting an island for the map cards, a tilted model of it (see diorama.ts) with each base pinned in its color,
  * for about `ms`. Returns it once it's done. The terrain is on that world only while this runs.
  */
-function paintMapModel(worldId: string, size: number, mode: string, ms = Infinity): HTMLCanvasElement | null {
-  const key = `${worldId}:${mode}:${size}`;
+function paintMapModel(worldId: string, size: number, mode: string, ms = Infinity, w = MAP_PIC_W): HTMLCanvasElement | null {
+  const key = `${worldId}:${mode}:${size}:${w}`;
   let job = models.get(key);
   if (!job) {
     const def = worldById(worldId);
-    models.set(key, (job = { canvas: null, run: paintDiorama(def, MAP_PIC_W, MAP_PIC_H), def, mode, size }));
+    models.set(key, (job = { canvas: null, run: paintDiorama(def, w, Math.round(w * 0.535)), def }));
   }
   if (job.canvas) return job.canvas;
   const was = { world: currentWorld(), map: currentMap() };
@@ -5085,7 +5107,7 @@ function paintMapModel(worldId: string, size: number, mode: string, ms = Infinit
       const { canvas, at } = step.value;
       const ctx = canvas.getContext("2d")!;
       const pins = (mode === "horde" ? [[0, 0, 0], [0, -BASE_Z, 1]] : [[0, BASE_Z, 0], [0, -BASE_Z, 1], ...outposts()]) as Array<[number, number, 0 | 1]>;
-      for (const [bx, bz, team] of pins) mapPin(ctx, ...at(bx, bz), TEAMS[team].color, MAP_PIC_W / (pins.length > 2 ? 150 : 115));
+      for (const [bx, bz, team] of pins) mapPin(ctx, ...at(bx, bz), TEAMS[team].color, w / (pins.length > 2 ? 150 : 115));
       return (job.canvas = canvas);
     } while (performance.now() < until);
     return null;
@@ -5093,6 +5115,17 @@ function paintMapModel(worldId: string, size: number, mode: string, ms = Infinit
     setWorld(was.world);
     setMap(was.map);
   }
+}
+
+/** Paint the loading screen's picture of an island for about `ms`; true once it's ready. */
+export function warmLoadPic(worldId: string, size: number, mode: string, ms = Infinity): boolean {
+  return !!paintMapModel(worldId, size, mode, ms, LOAD_PIC_W);
+}
+
+/** An island's model for the loading screen: the big one if it's ready, else a map card's. Never painted on the spot. */
+export function mapModel(worldId: string, mode: string): HTMLCanvasElement | null {
+  const ready = [...models].filter(([k, j]) => j.canvas && k.startsWith(`${worldId}:${mode}:`)).map(([, j]) => j.canvas!);
+  return ready.sort((a, b) => b.width - a.width)[0] ?? null;
 }
 
 /** A little flag pin whose point sits on (x, y). */
