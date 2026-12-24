@@ -75,7 +75,7 @@ export interface Atmosphere {
 export function atmosphereFor(time: Daytime, rain: number, storm: boolean, lava: boolean, low: boolean): Atmosphere {
   const base: Record<Daytime, Atmosphere> = {
     morning: { mist: 0.4, mistTop: 2.6, warm: 0.18, cloudShadow: 0.3, haze: 0.4, grade: { warm: 0.04, cool: 0.05 }, drain: 0.5, glow: 0.3 },
-    day: { mist: 0.2, mistTop: 2.2, warm: 0.1, cloudShadow: 0.55, haze: 0.45, grade: { warm: 0.08, cool: 0.1 }, drain: 0.66, glow: 0.34 },
+    day: { mist: 0.2, mistTop: 2.2, warm: 0.1, cloudShadow: 0.5, haze: 0.45, grade: { warm: 0.08, cool: 0.1 }, drain: 0.66, glow: 0.34 },
     sunset: { mist: 0.24, mistTop: 1.8, warm: 0.28, cloudShadow: 0.25, haze: 0.36, grade: { warm: 0.06, cool: 0.04 }, drain: 0.35, glow: 0.3 },
     night: { mist: 0.26, mistTop: 2, warm: 0, cloudShadow: 0, grade: { warm: 0, cool: 0.03 }, drain: 0.4 },
   };
