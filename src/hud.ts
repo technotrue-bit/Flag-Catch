@@ -110,6 +110,14 @@ html:not(.fc-ds) .fc-hud:not(.fc-conq) .fc-alert{top:calc(max(10px,var(--fc-sa-t
 .fc-still .fc-btn.shake{animation:none}
 .fc-alert .tip{color:#ffd166}
 .fc-alert .tip:empty{display:none}
+.fc-alert .face{display:contents}
+.fc-alert .face i{display:none;width:26px;height:26px;margin:-5px 0;border-radius:50%;background:#e8455b center 30%/150%;border:2px solid #fff3d6}
+.fc-alert .face i.ready{display:block}
+.fc-alert .far{min-width:30px;text-align:right}
+/* On a narrower screen it stands beside LOOP, however long it gets. On the smallest, and held upright, their face alone says who. */
+@media (max-width:760px){html:not(.fc-ds) .fc-hud .fc-alert.tail{left:auto;right:max(232px,calc(var(--fc-sa-right) + 222px));transform:none}html:not(.fc-ds) .fc-hud.fc-left .fc-alert.tail{right:auto;left:max(232px,calc(var(--fc-sa-left) + 222px))}}
+@media (max-width:620px){.fc-alert .who,.fc-alert .far{display:none}}
+.fc-ds .fc-alert .who{display:none}
 .fc-alert .dir{display:inline-block;width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;border-bottom:12px solid #ffd166}
 @keyframes fcalert{50%{transform:translateX(-50%) scale(1.06);background:rgba(245,62,74,.98)}}
 .fc-goal{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 46px);left:50%;transform:translateX(-50%);padding:4px 12px;border-radius:999px;background:rgba(255,209,102,.95);font-weight:900;font-size:13px;white-space:nowrap;box-shadow:0 3px 0 rgba(43,35,64,.18)}
@@ -1556,8 +1564,13 @@ export function createHud(controls: Controls): Hud {
   // A rival flyer on your tail, which way it is, and the quickest way to lose it.
   const tailAlert = el("div", "fc-alert tail", root);
   const tailDir = el("span", "dir", tailAlert);
+  // Their face, so you know who it is before they're near enough to see.
+  const tailFace = el("span", "face", tailAlert);
+  const tailWho = el("span", "who", tailAlert);
   el("span", "", tailAlert).textContent = "ON YOUR TAIL";
+  const tailFar = el("span", "far", tailAlert);
   const tailTip = el("span", "tip", tailAlert);
+  let tailId = "";
   let tailLeft = 0;
 
   const map = el("canvas", "fc-map", root) as HTMLCanvasElement;
@@ -3503,10 +3516,20 @@ export function createHud(controls: Controls): Hud {
       const chaser = flyMe && !m.over ? onTail(m, flyMe) : undefined;
       tailLeft = chaser ? 0.5 : Math.max(0, tailLeft - (dt ?? 0));
       if (!flyMe || flyMe.out > 0 || !flies(flyMe.def) || evading(flyMe)) tailLeft = 0;
-      if (chaser) tailDir.style.transform = `rotate(${-(Math.atan2(chaser.x - flyMe.x, chaser.z - flyMe.z) - camYaw)}rad)`;
+      if (chaser) {
+        tailDir.style.transform = `rotate(${-(Math.atan2(chaser.x - flyMe.x, chaser.z - flyMe.z) - camYaw)}rad)`;
+        setText(tailFar, distanceText(Math.hypot(chaser.x - flyMe.x, chaser.z - flyMe.z)));
+        if (chaser.def.id !== tailId) {
+          tailId = chaser.def.id;
+          setText(tailWho, shortName(chaser.def.name));
+          tailFace.replaceChildren();
+          showPortrait(tailId, el("i", "", tailFace));
+        }
+      }
       const out = tailLeft > 0 ? wayOut(flyMe) : "";
       setText(tailTip, TAIL_TIPS[out]);
-      tailAlert.classList.toggle("on", tailLeft > 0 && !m.missileLock);
+      // Down the Night Bat's scope, a hit brings up the scope's own words for it, in the same place.
+      tailAlert.classList.toggle("on", tailLeft > 0 && !m.missileLock && !(scopeShown && alertShown));
       rollBtn.classList.toggle("shake", out === "roll" || out === "height");
       loopBtn.classList.toggle("shake", out === "loop" || out === "height");
       boostBtn.classList.toggle("shake", out === "boost");

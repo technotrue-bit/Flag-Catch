@@ -13,7 +13,7 @@ import { GAME_NAME } from "./brand";
 import { type Mood, buzz, distanceGain, moodTone, music, setRushWind, setWeatherAmbience, sfx, unlockAudio } from "./audio";
 import { Contrails, Rush, WINGTIPS, coldness, contrailStrength, diveRush, smooth } from "./contrail";
 import { Fx, noiseTexture } from "./fx";
-import { DogCam } from "./dogcam";
+import { DogCam, slimShot } from "./dogcam";
 import { StuntPress } from "./dogfight";
 import { type BlastEye, BlastView } from "./blastview";
 import { SideAim } from "./sideaim";
@@ -1651,11 +1651,11 @@ function placeCamera(blend: number): void {
   if (tip) camera.rotateZ(tip);
 }
 
-/** The way the view faces: behind you, and swung round after your rival in a dogfight (not down the sniper's sights). */
+/** The way the view faces: behind you, and turned to show you and your rival in a dogfight (not down the sniper's sights). */
 function viewYaw(): number {
   // Out of the Night Bat's side it faces the way its gun does.
   const aside = scopeK > 0 && myPlayer().def.weapon === "belly" ? wrapAngle(sightDir(drawn(myPlayer())).yaw - camYaw) * scopeK : 0;
-  return camYaw + dogCam.yaw * dogCam.k * (1 - scopeK) + aside;
+  return camYaw + wrapAngle(dogCam.looks - camYaw) * dogCam.k * (1 - scopeK) + aside;
 }
 
 /** Which way your Night Bat's side gun looks from where the bomber is drawn at `at`: to the place it's aimed at. */
@@ -3946,6 +3946,8 @@ function syncViews(t: number, dt: number): void {
         // (No longer than it has flown, so a fresh one doesn't poke back through the jet.)
         const flown = (bigShot || (sniper && bomber) ? tune.snipeLife : sniper ? tune.sniperLife : heavy ? HEAVY_LIFE : bomber ? tune.bellyLife : tune.minigunLife) - f.life;
         mesh.scale.z = Math.max(0.3, Math.min(bigShot ? 13 : sniper ? 9 : heavy ? 2.2 : 6, Math.hypot(f.vx, f.vy, f.vz) * Math.min(heavy ? 0.05 : bigShot ? 0.16 : 0.1, flown)));
+        // Someone else's, going by close to the lens, is drawn thinner, so it's a streak and not a slab over the picture.
+        if (f.owner !== meId) mesh.scale.x = mesh.scale.y = (mesh.userData.wide ??= mesh.scale.x) * slimShot(camera.position, f.x, f.y, f.z, f.vx, f.vy, f.vz, mesh.scale.z);
         // Your own, down the scope: its tail stops short of the lens rather than filling the view.
         if (bomber && scopeK > 0.3 && f.owner === meId) {
           mesh.scale.z = Math.max(0.3, Math.min(mesh.scale.z, mesh.position.distanceTo(camera.position) - 7));
@@ -3968,6 +3970,7 @@ function syncViews(t: number, dt: number): void {
     }
     if (f.confetti) {
       // Confetti tumbles as it flies.
+      if (f.owner !== meId) mesh.scale.setScalar(slimShot(camera.position, f.x, f.y, f.z, f.vx, f.vy, f.vz, 0));
       mesh.rotation.x += dt * 17;
       mesh.rotation.z += dt * 11;
       if (Math.random() < 0.5) fx.burst(f.x, f.y, f.z, CONFETTI, 1, 1.2, 3, 0.2);
@@ -5401,9 +5404,10 @@ function drawFrame(now: number): void {
   // The view widens with speed and kicks on big moments, unless Reduce motion holds it steady.
   const runFov = phase === "play" && !settings.reduceMotion ? baseFov + Math.max(chase * CHASE_FOV, Math.min(6, Math.max(0, me.speed) * 0.3)) + (me.turboT > 0 ? 3 : 0) + SURGE.fov * surge.x * (settings.calm ? 0.5 : 1) + (me.boostOn ? 7 : 0) + (flies(me.def) ? rush.strength * 5 : 0) + fovKick * (settings.calm ? 0.4 : 1) : baseFov;
   // The sniper view zooms in to well under half the usual width.
-  const wantFov = runFov + (baseFov * (me.def.weapon === "belly" ? 0.72 : 0.42) - runFov) * scopeK;
+  const flyFov = runFov * dogCam.lens;
+  const wantFov = flyFov + (baseFov * (me.def.weapon === "belly" ? 0.72 : 0.42) - flyFov) * scopeK;
   if (Math.abs(wantFov - camera.fov) > 0.05) {
-    camera.fov += (wantFov - camera.fov) * Math.min(1, dt * (4 + 10 * Math.min(1, surge.x)));
+    camera.fov += (wantFov - camera.fov) * Math.min(1, dt * (4 + 10 * Math.min(1, surge.x) + 14 * dogCam.punch));
     camera.updateProjectionMatrix();
     setInkScale(camera.fov, viewRect.height);
   }
