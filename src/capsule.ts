@@ -29,9 +29,16 @@ export const SHADOW_RUN = FLAT / SUN_DIR.y;
 /** The shadows' heading (the way three.js measures a yaw, +x for -z = 0, so rotation.y). */
 const SHADOW_YAW = Math.atan2(SHADOW_X, SHADOW_Z) - Math.PI / 2;
 
-/** How dark the contact patch is at its middle, and the sun's shadow, on open ground in full sun. */
+/** How dark the contact patch is at its middle, and the sun's shadow, on open ground in full sun (1: as dark as a tree's). */
 export const CONTACT_DARK = 0.5;
-export const SUN_DARK = 0.34;
+export const SUN_DARK = 0.95;
+/** A flag is a thin pole and a strip of cloth, so its shadow is lighter: this share of a ride's. */
+export const FLAG_DARK = 0.6;
+/**
+ * What a full shadow leaves of the ground's light, red, green and blue (linear): the sky's share. Measured in the gate's own
+ * shadow on grass, sand and snow (see shade.ts), so a ride's shadow is the same cool dark as the tree's beside it.
+ */
+export const SHADOW_TINT: readonly [number, number, number] = [0.055, 0.125, 0.4];
 
 /** A capsule shadow's shape (meters), worked out from the caster's size and how high it is off the ground. */
 export interface CapsuleShape {
@@ -92,7 +99,7 @@ void main() {
 }
 `;
 const FRAG = /* glsl */ `
-uniform vec3 uColor;
+uniform vec3 uTint;
 uniform float uStrength;
 varying vec2 vP;
 varying vec4 vFoot;
@@ -106,9 +113,11 @@ void main() {
 	// The sun's shadow: a capsule from the feet to the shadow of the body's middle.
 	float t = clamp( vP.x / max( vSun.x, 1e-3 ), 0.0, 1.0 );
 	float d = length( vP - vec2( t * vSun.x, 0.0 ) );
-	float sun = 1.0 - smoothstep( vSun.y * 0.35, vSun.y, d );
+	float sun = 1.0 - smoothstep( vSun.y * 0.68, vSun.y, d );
 	float a = 1.0 - ( 1.0 - vSun.z * contact ) * ( 1.0 - vSun.w * sun );
-	gl_FragColor = vec4( uColor, a * uStrength * vNear );
+	// It takes away light rather than laying color on, so what lies in it keeps its own.
+	gl_FragColor = vec4( mix( vec3( 1.0 ), uTint, a * uStrength * vNear ), 1.0 );
+	#include <colorspace_fragment>
 }
 `;
 
@@ -121,10 +130,11 @@ export class CapsuleShadows {
   private n = 0;
   private readonly shape: CapsuleShape = { footX: 0, footZ: 0, contact: 0, run: 0, radius: 0, sun: 0 };
   private readonly m = new THREE.Matrix4();
-  private readonly q = new THREE.Quaternion();
-  private readonly turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), SHADOW_YAW);
-  private readonly at = new THREE.Vector3();
-  private readonly one = new THREE.Vector3(1, 1, 1);
+  private readonly along = new THREE.Vector3();
+  private readonly up = new THREE.Vector3();
+  private readonly across = new THREE.Vector3();
+  /** How high the ground is at (x, z), so a shadow lies along it from the feet to its tip and doesn't sink into a rise. */
+  groundAt: ((x: number, z: number) => number) | null = null;
 
   constructor(readonly max: number) {
     const geo = new THREE.PlaneGeometry(1, 1);
@@ -140,8 +150,10 @@ export class CapsuleShadows {
       new THREE.ShaderMaterial({
         vertexShader: VERT,
         fragmentShader: FRAG,
-        uniforms: { uColor: { value: new THREE.Color("#141a2c") }, uStrength: { value: 1 } },
+        uniforms: { uTint: { value: new THREE.Vector3(...SHADOW_TINT) }, uStrength: { value: 1 } },
         transparent: true,
+        blending: THREE.MultiplyBlending,
+        premultipliedAlpha: true,
         depthWrite: false,
       }),
     );
@@ -172,9 +184,21 @@ export class CapsuleShadows {
     const s = capsuleShape(height, width, depth, air, sunLeft, real, this.shape);
     if (s.contact <= 0.005 && s.sun <= 0.005) return;
     const k = this.n++;
-    this.q.setFromUnitVectors(UP, slope).multiply(this.turn);
-    this.m.compose(this.at.set(x, surf + 0.06, z), this.q, this.one);
-    this.mesh.setMatrixAt(k, this.m);
+    // Along the way it falls: down the slope at the feet, or, where the ground is known, straight to the ground at its tip,
+    // lifted over any rise between. (Past an edge there is no such line, so it keeps to the slope.)
+    let climb = -(slope.x * SHADOW_X + slope.z * SHADOW_Z) / slope.y;
+    let lift = 0.06;
+    if (this.groundAt && s.sun > 0.005) {
+      const rise = this.groundAt(x + SHADOW_X * s.run, z + SHADOW_Z * s.run) - surf;
+      if (Math.abs(rise) < s.run * 0.8) {
+        climb = rise / s.run;
+        lift += Math.max(0, this.groundAt(x + SHADOW_X * s.run * 0.5, z + SHADOW_Z * s.run * 0.5) - surf - rise * 0.5);
+      }
+    }
+    this.along.set(SHADOW_X, climb, SHADOW_Z).normalize();
+    this.up.copy(slope).addScaledVector(this.along, -slope.dot(this.along)).normalize();
+    this.across.crossVectors(this.along, this.up);
+    this.mesh.setMatrixAt(k, this.m.makeBasis(this.along, this.up, this.across).setPosition(x, surf + lift, z));
     // Turns the square's frame into the caster's, for its footprint.
     const rel = SHADOW_YAW - heading;
     this.foot.setXYZW(k, s.footX, s.footZ, Math.cos(rel), Math.sin(rel));
@@ -193,5 +217,3 @@ export class CapsuleShadows {
     this.material.dispose();
   }
 }
-
-const UP = new THREE.Vector3(0, 1, 0);

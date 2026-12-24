@@ -29,6 +29,8 @@ export interface SkyLook {
   glowAmount: number;
   /** 1 at night: stars come out and the sun is a moon. */
   night: number;
+  /** How bright the haze is in the sun's quarter of the sky, all the way down to the horizon (0 for none). */
+  sunward: number;
   /** How bright the sunbeams are (0 for none). */
   beams: number;
   /** How much cloud is heaped along the horizon (0 for none, 1 on a fair day, more in rain). */
@@ -42,14 +44,15 @@ export interface SkyLook {
 export function skyLookFor(time: Daytime, rain: number, lava: boolean): SkyLook {
   const overcast = rain > 0 || lava;
   const base: Record<Daytime, Omit<SkyLook, "time" | "stormy" | "lava">> = {
-    morning: { glow: "#ffc49a", glowAmount: 0.6, night: 0, beams: 0.11, bank: 0.9 },
-    day: { glow: "#fff4dc", glowAmount: 0.12, night: 0, beams: 0.045, bank: 1 },
-    sunset: { glow: "#ffb054", glowAmount: 0.85, night: 0, beams: 0.13, bank: 1 },
-    night: { glow: "#3b4a7a", glowAmount: 0.25, night: 1, beams: 0, bank: 0.6 },
+    morning: { glow: "#ffc49a", glowAmount: 0.6, night: 0, sunward: 0.6, beams: 0.11, bank: 0.9 },
+    day: { glow: "#fff4dc", glowAmount: 0.12, night: 0, sunward: 0.92, beams: 0.045, bank: 1 },
+    sunset: { glow: "#ffb054", glowAmount: 0.85, night: 0, sunward: 0.5, beams: 0.13, bank: 1 },
+    night: { glow: "#3b4a7a", glowAmount: 0.25, night: 1, sunward: 0, beams: 0, bank: 0.6 },
   };
   const k = { ...base[time], time, stormy: rain > 0, lava };
   if (overcast) {
     k.glowAmount *= 0.4;
+    k.sunward = 0;
     k.beams = 0;
     k.bank = lava ? 0.45 : k.bank * 1.25;
   }
@@ -217,9 +220,10 @@ const CLOUD_COLOR = /* glsl */ `
       uniform vec2 uCloudDeep;
       vec3 cloudColor(vec3 k, float behind) {
         vec3 cloud = uCloudShade * mix(uCloudDeep.x, uCloudDeep.y, k.g);
-        // Curved, so there are as many soft middle tones to the eye as there are in the light.
+        // Curved, so there are as many soft middle tones to the eye as there are in the light. With the sun behind it a
+        // cloud turns its shaded side to you, which leaves its edges room to burn.
         float lit = min(k.r * 1.3, 1.0);
-        cloud = mix(cloud, uCloudLit, lit * lit);
+        cloud = mix(cloud, uCloudLit, lit * lit * (1.0 - 0.7 * pow(behind, 4.0) * uCloudRim));
         // A bright rim where an edge catches the sun, and light through thin edges with the sun behind them.
         return cloud + uCloudLit * (0.32 * k.b * k.b * k.b * k.r + k.b * (0.02 + 0.9 * pow(behind, 3.0))) * uCloudRim;
       }`;
@@ -339,7 +343,7 @@ export function buildClouds(rng: () => number, def: WorldDef, weather: WeatherSt
 }
 
 /** The sky as seen from a dome with no glow, bank or night: what reflections (the rich water's sky map) are baked from. */
-const PLAIN_SKY: SkyLook = { glow: "#ffffff", glowAmount: 0, night: 0, beams: 0, bank: 0, time: "day", stormy: false, lava: false };
+const PLAIN_SKY: SkyLook = { glow: "#ffffff", glowAmount: 0, night: 0, sunward: 0, beams: 0, bank: 0, time: "day", stormy: false, lava: false };
 
 /** The world's sky color, deeper and more its own hue: what the pale horizon rises into. */
 function fuller(hex: string): THREE.Color {
@@ -366,12 +370,14 @@ export function buildSkyDome(P: WorldPalette, look: SkyLook = PLAIN_SKY): THREE.
       uTop: { value: fuller(P.skyTop) },
       uHorizon: { value: new THREE.Color(P.skyHorizon) },
       uFog: { value: new THREE.Color(P.fog) },
-      uSun: { value: new THREE.Color(P.sun) },
+      // Behind rain clouds the sun is a pale patch: its own gold added over dark grey is brown.
+      uSun: { value: new THREE.Color(look.stormy ? mixHex(P.sun, P.skyHorizon, 0.8) : P.sun) },
       uSunDir: { value: SUN_DIR.clone() },
       uGlow: { value: new THREE.Color(look.glow) },
       uGlowAmt: { value: look.glowAmount },
       uNight: { value: look.night },
       uBank: { value: look.bank },
+      uSunward: { value: look.sunward },
       tClouds: { value: null as THREE.Texture | null },
       ...cloudUniforms(light),
       // What their feet melt into: the horizon's haze, bright with sunlight on a fair day.
@@ -395,6 +401,7 @@ export function buildSkyDome(P: WorldPalette, look: SkyLook = PLAIN_SKY): THREE.
       uniform float uGlowAmt;
       uniform float uNight;
       uniform float uBank;
+      uniform float uSunward;
       uniform sampler2D tClouds;
       uniform vec3 uCloudFeet;
       uniform float uTime;
@@ -417,6 +424,13 @@ export function buildSkyDome(P: WorldPalette, look: SkyLook = PLAIN_SKY): THREE.
         // A broad warm glow over the sun's side of the sky, and the haze round the sun, brighter low down.
         col += uSun * (pow(s, 4.0) * 0.1 + pow(s, 16.0) * 0.1) * (1.0 - uNight);
         col += uSun * pow(s, 8.0) * 0.16 * (1.0 - smoothstep(0.0, 0.7, y)) * (1.0 - uNight);
+        // Under the sun the haze is bright and warm right down to the horizon, so you can tell where it stands without it
+        // being in view: first white (or the hour's own glow, morning and sunset), then gold in the middle. (Gold straight
+        // over blue is lavender, or grey.)
+        float sunward = uSunward * pow(az, 6.0);
+        vec3 sunHaze = mix(vec3(1.0, 0.92, 0.72), uSun, 0.5) * 1.35;
+        col = mix(col, mix(vec3(1.04, 1.06, 1.08), uGlow * 1.25, uGlowAmt), uSunward * az * az * az * exp(-max(y, 0.0) * 1.5));
+        col = mix(col, sunHaze, sunward * exp(-max(y, 0.0) * 3.2));
         // The heaped clouds (see cloudbank.ts): how sunlit each part is, how open to the sky, how thin its edge.
         float cloudy = 0.0;
         if (uBank > 0.0) {
@@ -427,6 +441,7 @@ export function buildSkyDome(P: WorldPalette, look: SkyLook = PLAIN_SKY): THREE.
             vec3 cloud = cloudColor(c.rgb / max(c.a, 0.004), s);
             // Their feet melt into the bright haze, so the whole bank glows behind the hills.
             cloud = mix(cloud, uCloudFeet, 0.85 * exp(-max(y, 0.0) * 11.0));
+            cloud = mix(cloud, sunHaze, 0.5 * sunward * exp(-max(y, 0.0) * 5.0));
             cloudy = c.a * (1.0 - smoothstep(0.95, 1.0, at.y));
             col = mix(col, cloud, cloudy);
           }
