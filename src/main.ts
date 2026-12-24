@@ -2359,7 +2359,7 @@ function startTumble(e: { x: number; y: number; z: number; player: number; by: n
     const away = Math.hypot(e.x - camera.position.x, e.z - camera.position.z);
     if (away < 160) {
       v.sink = { t: 0, x: p.x, z: p.z, h: p.heading };
-      sfx.sinking(0, e.player === mineId ? 1 : Math.max(0, 1 - away / 90));
+      sfx.sinking(0, e.player === myId() ? 1 : Math.max(0, 1 - away / 90));
     }
     return;
   }
