@@ -56,7 +56,7 @@ export const DELTA_BASES = 48;
 
 const SNAP_MAGIC = 0x4650; // "FP"
 /** v2: v1.1 bigger maps (5 Conquest points, Horde center base); older peers reject cleanly. */
-const SNAP_VER = 7;
+const SNAP_VER = 8;
 const CKPT_MAGIC = 0x4643; // "FC"
 /** v3: v1.1 bigger maps. A v2 save holds positions on the old islands, so it is refused (fresh match) rather than loaded. */
 const CKPT_VER = 3;
@@ -498,7 +498,13 @@ function writeMeRecord(w: BinWriter, p: Player): void {
   // The Mech Frog, in two bytes (v7): its form, swings so far (3 while a smash is coming down) and its change of form in
   // steps; then the one clock that's running, the combo's or the smash's.
   w.u8((p.leaping ? 1 : 0) | ((p.smashT > 0 ? 3 : p.swings) << 1) | (Math.min(31, Math.round(p.morphT / STEP)) << 3));
-  w.u8(Math.round((p.smashT > 0 ? p.smashT : p.swingT) / STEP));
+  // (Top bit: its shield, or the Mammoth's blade, has been hit, and what's left of it follows (v8).)
+  const hurt = p.bladeMendT > 0;
+  w.u8(Math.min(127, Math.round((p.smashT > 0 ? p.smashT : p.swingT) / STEP)) | (hurt ? 128 : 0));
+  if (hurt) {
+    w.u8(Math.round(p.bladeHp * 2) | (p.bladeBroken ? 128 : 0));
+    w.u16(Math.round(p.bladeMendT * 100));
+  }
 }
 
 function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
@@ -584,7 +590,10 @@ function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
   const closeYaw = r.i16() / 1000;
   const closePitch = r.i16() / 1000;
   const mech = r.u8();
-  const mechT = r.u8() * STEP;
+  const clock = r.u8();
+  const mechT = (clock & 127) * STEP;
+  const wall = clock & 128 ? r.u8() : null;
+  const bladeMendT = wall === null ? 0 : r.u16() / 100;
   const leaping = (mech & 1) !== 0;
   const smashing = ((mech >> 1) & 3) === 3;
   const swings = smashing ? 0 : (mech >> 1) & 3;
@@ -671,6 +680,10 @@ function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
     swings,
     swingT,
     smashT,
+    // Left out while it's whole: how much that is depends on the ride (see applyMe).
+    ...(wall === null ? {} : { bladeHp: (wall & 127) / 2 }),
+    bladeBroken: wall !== null && (wall & 128) !== 0,
+    bladeMendT,
     rocketShots,
     aaShots,
     aaUp,

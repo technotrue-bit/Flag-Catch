@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { ANIMALS, flies } from "./animals";
 import { PeerDeltaState, decodeBinarySnap, encodeBinarySnap } from "./codec";
-import { applySnap, encodeMe, encodeSnap } from "./net/snap";
+import { InputQueue, InputSender } from "./net/inputs";
+import { applyMe, applySnap, encodeMe, encodeSnap } from "./net/snap";
 import { type Input, type Match, NO_INPUT, STEP, createMatch, predict, setAnimal, step as stepAll, tune } from "./sim";
 import { riderFacts } from "./rider";
 import { isWater, surfaceHeight } from "./terrain";
@@ -245,6 +246,137 @@ describe("the Mech Frog", () => {
     expect(foe.hp).toBe(foe.maxHp - 1.5);
   });
 
+  it("SHIELD, held, takes two hits from any side; then it's down, and whole again five seconds after the last", () => {
+    const { m, me, foe } = setup("frog");
+    const [x, z] = runway(8);
+    put(me, x, z);
+    const guard = hold({ guard: true });
+    step(m, guard);
+    expect(me.guardOn).toBe(true);
+    const seen: string[] = [];
+    const cut = (dz: number) => {
+      put(foe, x, z + dz);
+      foe.heading = dz > 0 ? Math.PI : 0;
+      Object.assign(foe, { throwCd: 0, swings: 0, swingT: 0 });
+      Object.assign(me, { x, z, kx: 0, kz: 0 });
+      stepAll(m, guard, (p) => (p === foe ? hold({ throwPressed: true }) : NO_INPUT));
+      for (const e of m.events) if (e.kind === "block" || e.kind === "bladeBreak") seen.push(e.kind);
+    };
+    cut(2.4);
+    expect([me.hp, me.bladeHp, me.stun]).toEqual([me.maxHp, 1, 0]);
+    run(m, guard, 0.6);
+    // From behind too.
+    cut(-2.4);
+    expect(seen).toEqual(["block", "block", "bladeBreak"]);
+    expect([me.hp, me.guardOn, me.bladeBroken]).toEqual([me.maxHp, false, true]);
+    put(foe, x, z + 30);
+    run(m, guard, tune.guardGrace + 0.1);
+    cut(2.4);
+    expect(me.hp).toBe(me.maxHp - 0.5);
+    put(foe, x, z + 30);
+    run(m, guard, tune.guardRegen - tune.guardGrace - 0.4);
+    expect(me.guardOn).toBe(false);
+    run(m, guard, 0.6);
+    expect([me.guardOn, me.bladeHp]).toEqual([true, 2]);
+  });
+
+  it("a burst of bullets counts as one hit on the shield", () => {
+    const { m, me, foe } = setup("wolf");
+    const [x, z] = runway(12);
+    put(me, x, z);
+    put(foe, x, z + 6);
+    foe.heading = Math.PI;
+    let hits = 0;
+    for (let i = 0; i < 0.7 / STEP; i++) {
+      Object.assign(me, { x, z });
+      stepAll(m, hold({ guard: true }), (p) => (p === foe && i === 3 ? hold({ throwPressed: true, dirZ: -0.06 }) : NO_INPUT));
+      hits += m.events.filter((e) => e.kind === "block").length;
+    }
+    expect(hits).toBe(1);
+    expect([me.hp, me.bladeHp]).toEqual([me.maxHp, 1]);
+  });
+
+  it("walks slowly behind its shield, and with the stick let go turns to a rival ahead and edges up on them", () => {
+    const { m, me, foe } = setup();
+    const [x, z] = runway(12);
+    put(me, x, z);
+    put(foe, x + 40, z);
+    run(m, hold({ guard: true, dirZ: 1 }), 1);
+    expect(me.speed).toBeCloseTo(ANIMALS.frog.landSpeed * tune.guardPace, 1);
+    // Nobody ahead: it stands its ground.
+    put(me, x, z);
+    run(m, hold({ guard: true }), 1);
+    expect(me.z).toBeCloseTo(z, 1);
+    put(foe, x + 3, z + 9);
+    foe.stun = 99;
+    run(m, hold({ guard: true }), 1);
+    expect(me.z).toBeGreaterThan(z + 1);
+    expect(me.z).toBeLessThan(z + 4);
+    expect(Math.abs(Math.atan2(foe.x - me.x, foe.z - me.z) - me.heading)).toBeLessThan(0.15);
+    run(m, hold({ guard: true }), 6);
+    expect(Math.hypot(foe.x - me.x, foe.z - me.z)).toBeGreaterThan(2);
+  });
+
+  it("bashes from behind its shield, which stays up; the bash recharges on its own five seconds", () => {
+    for (const press of [{ special: true }, { throwPressed: true }]) {
+      const { m, me, foe } = setup();
+      const [x, z] = runway(10);
+      put(me, x, z);
+      run(m, hold({ guard: true }), 0.1);
+      put(foe, x, z + 4);
+      step(m, hold({ guard: true, ...press }));
+      expect(m.events.some((e) => e.kind === "shieldBash")).toBe(true);
+      expect(me.specialCd).toBeCloseTo(5, 1);
+      run(m, hold({ guard: true }), 0.6);
+      expect(foe.hp).toBe(foe.maxHp - 1);
+      expect([me.guardOn, me.bladeHp]).toEqual([true, 2]);
+      // Not ready: no bash and no swing from behind the shield.
+      const cd = me.specialCd;
+      me.throwCd = 0;
+      step(m, hold({ guard: true, ...press }));
+      expect(m.events.some((e) => e.kind === "shieldBash" || e.kind === "slash")).toBe(false);
+      expect(me.specialCd).toBeLessThan(cd);
+    }
+  });
+
+  it("raising the shield stands it up from the frog form, and it can't hop or swim off behind it", () => {
+    const { m, me } = setup();
+    const [x, z] = runway(8);
+    put(me, x, z);
+    change(m);
+    run(m, hold({ guard: true }), tune.morphTime + 0.1);
+    expect([me.leaping, me.guardOn]).toEqual([false, true]);
+    step(m, hold({ guard: true, dive: true }));
+    expect(me.leaping).toBe(false);
+    put(me, ...runway(4, true));
+    run(m, hold({ guard: true }), 0.2);
+    expect(me.guardOn).toBe(false);
+  });
+
+  it("online: the held shield goes to the host, everyone sees it up, and its hits left and mending come back", () => {
+    const sender = new InputSender();
+    sender.add(hold({ guard: true }));
+    const queue = new InputQueue();
+    queue.push(sender.frames());
+    expect(queue.next().guard).toBe(true);
+    const { m, me } = setup();
+    put(me, ...runway(8));
+    step(m, hold({ guard: true }));
+    Object.assign(me, { bladeHp: 1, bladeMendT: 3.2 });
+    const back = () => decodeBinarySnap(encodeBinarySnap(m, me, new PeerDeltaState(), 1, true), null)!;
+    const { m: guest } = setup();
+    let s = back();
+    applySnap(guest, s, s, 1);
+    applyMe(guest, s.me!);
+    const mine = guest.players[0];
+    expect([mine.guardOn, mine.bladeOn, mine.bladeHp, mine.bladeBroken]).toEqual([true, false, 1, false]);
+    expect(mine.bladeMendT).toBeCloseTo(3.2, 1);
+    Object.assign(me, { bladeHp: 2, bladeMendT: 0 });
+    s = back();
+    applyMe(guest, s.me!);
+    expect([mine.bladeHp, mine.bladeMendT]).toEqual([2, 0]);
+  });
+
   it("in the water the button dives as it always did", () => {
     const { m, me } = setup();
     const [x, z] = runway(4, true);
@@ -299,6 +431,7 @@ describe("the Mech Frog", () => {
   it("CPUs ride it well: they fight up close, land hits and use the frog form to get about", () => {
     let hits = 0;
     let bashes = 0;
+    let guards = 0;
     let frogT = 0;
     let fightT = 0;
     for (const seed of [3, 4, 5]) {
@@ -313,9 +446,11 @@ describe("the Mech Frog", () => {
           if (e.kind === "shieldBash") bashes++;
           if ((e.kind === "hit" || e.kind === "ko") && e.by >= 0 && m.players[e.by].team === 0) hits++;
         }
+        guards += m.players.filter((p) => p.guardOn).length * STEP;
         for (const p of m.players) if (p.team === 0 && p.out <= 0 && p.medium === "land") p.leaping ? frogT++ : fightT++;
       }
     }
+    expect(guards).toBeGreaterThan(10);
     expect(hits).toBeGreaterThan(20);
     expect(bashes).toBeGreaterThan(3);
     expect(frogT / (frogT + fightT)).toBeGreaterThan(0.1);

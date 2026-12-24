@@ -317,7 +317,7 @@ export const ANIMALS: Record<string, AnimalDef> = {
     weapon: "sword",
     ability: "shieldbash",
     leapForm: true,
-    perk: "Sword (half a heart), shield bash (a heart) & a hopping frog form to get away",
+    perk: "Sword, a raised shield that takes 2 hits, a shield bash (a heart) & a hopping frog form",
   }),
   axolotl: animal({
     id: "axolotl",

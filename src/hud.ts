@@ -37,6 +37,7 @@ import { cosmetic, MAX_LEVEL } from "./mastery";
 import { RESPONSIVENESS_OPTIONS, latencyProfile } from "./latency";
 import { type Box, type Goal, NEAR, type Pad, distanceText, placeMarker } from "./wayfind";
 import { bestOn, pointsToGo, riderFacts } from "./rider";
+import { SlideUp } from "./slideup";
 import { showPortrait } from "./portraits";
 
 /** Conquest point labels by control-flag index (0-2 are the v1.0 diagonal, 3-4 the v1.1 flanks). */
@@ -379,6 +380,11 @@ html:not(.fc-ds) .fc-goal:not([hidden])~.fc-coach{top:calc(max(10px,var(--fc-sa-
 .fc-scope .t{position:absolute;transform:translate(-50%,-50%);padding:3px 9px;border-radius:7px;background:rgba(43,35,64,.82);color:#fff;font-weight:900;font-size:13px;letter-spacing:1px;white-space:nowrap}
 .fc-scope.on .t{background:#e8455b}
 .fc-special.gren small.fc-gpips{font-size:10px;letter-spacing:1px;margin-top:2px;order:2}
+/* The Mech Frog's SHIELD: its hits left as pips, and over the thumb while it's up, how to bash (or how long till you can). */
+.fc-special.guard .fc-gpips{font-size:11px;letter-spacing:2px;margin-top:1px}
+.fc-special[data-tip]::after{content:attr(data-tip);position:absolute;left:50%;bottom:calc(100% + 8px);transform:translateX(-50%);padding:4px 9px;border-radius:9px;background:rgba(43,35,64,.86);color:#fff;font-size:13px;letter-spacing:.6px;white-space:nowrap;-webkit-text-stroke:0;pointer-events:none}
+.fc-special[data-tip].bashready::after{background:#3f7fe0;animation:fc-tipup .5s ease-in-out infinite alternate}
+@keyframes fc-tipup{to{transform:translate(-50%,-5px)}}
 .fc-special.gren.down{animation:fc-gcharge .28s ease-out forwards}
 @keyframes fc-gcharge{from{box-shadow:0 0 0 0 rgba(255,209,102,0)}to{box-shadow:0 0 0 5px rgba(255,209,102,.95),0 0 18px 4px rgba(255,159,28,.75)}}
 .fc-special.salvo{background:#ff2d55!important;animation:fc-salvo .32s ease-in-out infinite alternate}
@@ -2004,7 +2010,8 @@ export function createHud(controls: Controls): Hud {
     node.classList.toggle("cd", countsDown(label));
   };
 
-  const press = (node: HTMLElement, down: () => void, up: () => void) => {
+  const press = (node: HTMLElement, down: (y: number) => void, up: () => void, move?: (y: number) => void) => {
+    if (move) node.addEventListener("pointermove", (e) => node.classList.contains("down") && move(e.clientY));
     node.addEventListener("pointerdown", (e) => {
       e.stopPropagation();
       try {
@@ -2013,7 +2020,7 @@ export function createHud(controls: Controls): Hud {
         // A pointer the browser has already let go of; the press still counts.
       }
       node.classList.add("down");
-      down();
+      down(e.clientY);
     });
     const release = () => {
       node.classList.remove("down");
@@ -2031,13 +2038,19 @@ export function createHud(controls: Controls): Hud {
     },
     () => controls.setButtonFire(false),
   );
+  // The Mech Frog's SHIELD: held it's up, and a slide up from there is the bash.
+  const slide = new SlideUp();
   press(
     specialBtn,
-    () => {
+    (y) => {
+      slide.press(y);
       controls.specialQueued = true;
       controls.setButtonSpecial(true);
     },
     () => controls.setButtonSpecial(false),
+    (y) => {
+      if (slide.move(y)) controls.bashQueued = true;
+    },
   );
   press(towerBtn, () => (controls.towerQueued = true), () => {});
   press(dive, () => controls.setButtonDive(true), () => controls.setButtonDive(false));
@@ -2638,7 +2651,7 @@ export function createHud(controls: Controls): Hud {
           ["JUMP & HOP", "#46b4e8", "Water riders crawl on land: tap JUMP just as you land to hop along faster, twice for a big burst. Land riders are slow in deep water."],
           ["SPECIALS", "#f0820f", "Mammoth's TRUNK, Lion's ROAR, Glide Fish's ESCORT and Axolotl's HEAL FLAG fill up as they recharge: use them when rivals are close."],
           ["BLADE", "#e89a1a", "The Dozer Mammoth is the toughest tank: 4 hearts. Hold BLADE to raise the bulldozer blade into a wide wall that stops every hit from the front, for him and teammates behind it (not the sides or back). It takes 3 hearts before it breaks and mends 10s after the last hit. BASH rams with it and leaves rivals dazed."],
-          ["MECH FROG", "#3f9e57", "SWORD cuts for half a heart, and the third hit in a row spins up and smashes down on everyone round it. SHIELD BASH charges with the shield up and the sword pointed out, for a whole heart. HOP folds the robot down into a frog that bounds away almost as fast as the karts (JUMP is a huge leap); FIGHT, SWORD or BASH stands it back up. In the water the same button dives."],
+          ["MECH FROG", "#3f9e57", "SWORD cuts for half a heart, and the third hit in a row spins up and smashes down on everyone round it. Hold SHIELD for a barrier all round it that takes 2 hits (whole again 5 s after the last), and it walks in slowly behind it with the sword out; slide up while you hold it (or press FIRE) to BASH for a whole heart. HOP folds the robot down into a frog that bounds away almost as fast as the karts (JUMP is a huge leap); FIGHT, SWORD or SHIELD stands it back up. In the water the same button dives."],
           ["MEDIC", "#3cbf7a", "Axolotl is the only medic: a heal beam, a Heal Flag and a heal cluster bomb. Glide Fish dives under water and brings mini fish."],
           ["HEARTS & CROWN", "#ff9f1c", "Hearts grow back over time and each knockout heals ½ heart. Knock out the crown leader for 4s of speed and faster fire."],
           ["REVERSE & FLY", "#8a74d6", "Pull the stick straight back to reverse, still facing ahead. Flyers never stop: stick up climbs, down dives (a swoop!), left and right turn. ROLL dodges shots, LOOP shakes a chaser. The Heli Axolotl flies like a helicopter: stick up flies forward, down backs up, left and right spin it round, let go to hover; hold UP and DOWN to rise and sink, and stop and hold DOWN to land (push the stick to lift off)."],
@@ -3643,7 +3656,9 @@ export function createHud(controls: Controls): Hud {
         // The grenade launcher loads one at a time: usable with any loaded, its ring fills toward the next one.
         const loaded = ability === "grenade" ? grenadesLeft(me) : 0;
         const flaresOn = ability === "flares" && me.flareT > 0;
-        const ready = ability === "grenade" ? loaded >= tune.grenadeVolley : left <= 0;
+        // The Mech Frog's shield: its ring is the hits it has left (or, broken, how nearly it's back).
+        const guard = ability === "shieldbash";
+        const ready = ability === "grenade" ? loaded >= tune.grenadeVolley : guard ? !me.bladeBroken : left <= 0;
         const col =
           ability === "grenade"
             ? "#5f6b3a"
@@ -3678,7 +3693,7 @@ export function createHud(controls: Controls): Hud {
                       ? `<small>FLARES</small>${Math.ceil(me.flareT)}s`
                       : "<small>CHAFF</small>FLARES"
                     : ability === "shieldbash"
-                      ? "<small>SHIELD</small>BASH"
+                      ? `<small>HOLD</small>SHIELD<small class="fc-gpips">${"●".repeat(me.bladeHp)}${"○".repeat(Math.max(0, tune.guardHits - me.bladeHp))}</small>`
                     : ability === "gunswap"
                       ? `<small>SWITCH TO</small>${me.gunMode === 1 ? "TURRET" : "SNIPER"}`
                       : "<small>HEAL</small>FLAG";
@@ -3686,12 +3701,20 @@ export function createHud(controls: Controls): Hud {
         const fill =
           ability === "grenade"
             ? Math.round((1 - Math.min(1, (left - (tune.grenadeVolley - 1 - loaded) * each) / each)) * 360)
-            : Math.round((1 - Math.min(1, left / cdMax)) * 360);
+            : Math.round((1 - Math.min(1, guard ? me.bladeMendT / tune.guardRegen : left / cdMax)) * 360);
         paintBtn(specialBtn, me.aaShots > 0 ? "#e8455b" : flaresOn ? "#ffb347" : ready ? col : `conic-gradient(${col} ${fill}deg, #8fa3b8 ${fill}deg)`);
         // Turret up and LOCKED on (or active flares): pulse the button.
         specialBtn.classList.toggle("salvo", salvoReady || flaresOn);
         specialBtn.classList.toggle("gren", ability === "grenade");
-        const html = ready || loaded > 0 || flaresOn || ability === "gunswap" ? label : ability === "grenade" ? `<small>RELOAD</small>${Math.ceil(left)}s` : `${Math.ceil(left)}s`;
+        specialBtn.classList.toggle("guard", guard);
+        const bash = left <= 0;
+        const tip = guard && me.out <= 0 && !me.leaping && (me.guardOn || specialBtn.classList.contains("down")) ? (!bash ? `BASH ${Math.ceil(left)}s` : hintDev === "touch" || !hintDev ? "▲ SLIDE UP: BASH" : "FIRE: BASH") : "";
+        if ((specialBtn.dataset.tip ?? "") !== tip) {
+          if (tip) specialBtn.dataset.tip = tip;
+          else delete specialBtn.dataset.tip;
+        }
+        specialBtn.classList.toggle("bashready", bash);
+        const html = ready || loaded > 0 || flaresOn || ability === "gunswap" ? label : ability === "grenade" ? `<small>RELOAD</small>${Math.ceil(left)}s` : `${Math.ceil(guard ? me.bladeMendT : left)}s`;
         if (specialBtn.dataset.lbl !== html) {
           specialBtn.dataset.lbl = html;
           specialBtn.innerHTML = html;
