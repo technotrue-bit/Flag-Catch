@@ -156,7 +156,7 @@ export const KEYFRAME_GAP_MS = 250;
 /** Fewest milliseconds between room lists sent out because a guest changed its pick. */
 export const PICK_GAP_MS = 150;
 
-const COSMETIC_AOI = new Set<SimEvent["kind"]>(["spray", "netThrow", "sting", "smg", "throw", "fizzle", "splash", "hopBoost", "hit", "minigun", "dualMg", "strykerMg"]);
+const COSMETIC_AOI = new Set<SimEvent["kind"]>(["spray", "netThrow", "sting", "smg", "throw", "fizzle", "splash", "hopBoost", "slash", "smash", "hit", "minigun", "dualMg", "strykerMg", "belly", "snipe"]);
 const EVENT_AOI_R2 = 120 * 120;
 
 /** Every kind of match event; TypeScript checks the list against SimEvent, so a new kind can't be left out here. */
@@ -164,12 +164,13 @@ const EVENT_KINDS: ReadonlySet<string> = new Set(
   Object.keys({
     throw: 1, spray: 1, netThrow: 1, netCatch: 1, sting: 1, bombReady: 1, overheat: 1, pop: 1, fizzle: 1, grab: 1, drop: 1, bank: 1, return: 1,
     jump: 1, hopBoost: 1, boom: 1, dive: 1, stunt: 1, shake: 1, surface: 1, splash: 1, item: 1, use: 1, block: 1, bladeBreak: 1,
-    zap: 1, hit: 1, ko: 1, assist: 1, streak: 1, shutdown: 1, missiles: 1, bash: 1, grenade: 1, shotgun: 1, roar: 1,
+    zap: 1, hit: 1, ko: 1, assist: 1, streak: 1, shutdown: 1, missiles: 1, bash: 1, slash: 1, smash: 1, shieldBash: 1, morph: 1, grenade: 1, shotgun: 1, roar: 1,
     smg: 1, minigun: 1, dualMg: 1, groundMissile: 1, flares: 1, jetMissile: 1, lockOn: 1, sniper: 1, closeGun: 1, smoke: 1, turret: 1, respawn: 1, revive: 1,
     plant: 1, unplant: 1, towerPlant: 1, towerFire: 1, towerDestroy: 1, buildingHit: 1, buildingDestroy: 1, flagCap: 1,
     wave: 1, dominance: 1, crater: 1, strike_warn: 1, strike: 1, escortSpawn: 1, escortFire: 1, escortDown: 1,
     healBeam: 1, healFlagPlant: 1, healFlagBreak: 1, healBombBoom: 1, healPickup: 1, crownSlay: 1, burn: 1, swap: 1,
     callout: 1, carrierSprint: 1, flagToss: 1, flagPass: 1,
+    belly: 1, snipe: 1, gunSwap: 1, nukeReady: 1, nukeRun: 1, nuke: 1,
     hotZoneWarn: 1, hotZoneStart: 1, hotZoneClaim: 1, clutch: 1,
     strykerSpawn: 1, strykerDeploy: 1, strykerSalvo: 1, strykerMg: 1, strykerHit: 1, strykerFlip: 1,
     overtime: 1, end: 1,
@@ -180,7 +181,7 @@ const WHO_KEYS = ["player", "victim", "passer", "catcher"] as const;
 /** Players an event may name or not: -1 is nobody (a fall, a missile fired straight). */
 const MAYBE_KEYS = ["by", "target", "owner"] as const;
 /** Spots, counts and lookups the drawing does sums with: a number, whenever an event has one. */
-const NUMBER_KEYS = ["x", "y", "z", "fromX", "fromZ", "heading", "t", "timer", "n", "wave", "maxWaves", "multi", "hp", "dmg", "bonus", "chain", "dir", "flag", "flagIdx", "tower", "building", "station", "id", "flips"] as const;
+const NUMBER_KEYS = ["x", "y", "z", "fromX", "fromZ", "heading", "t", "timer", "n", "wave", "maxWaves", "multi", "hp", "dmg", "bonus", "chain", "dir", "flag", "flagIdx", "tower", "building", "station", "id", "flips", "reach"] as const;
 const isItem = (v: unknown): boolean => typeof v === "string" && Object.prototype.hasOwnProperty.call(ITEMS, v);
 const isWhole = (v: unknown, lo: number, hi: number): boolean => typeof v === "number" && Number.isInteger(v) && v >= lo && v < hi;
 

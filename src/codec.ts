@@ -16,6 +16,7 @@ import {
   type Match,
   type Mode,
   type Player,
+  STEP,
   type Team,
   tune,
 } from "./sim";
@@ -55,7 +56,7 @@ export const DELTA_BASES = 48;
 
 const SNAP_MAGIC = 0x4650; // "FP"
 /** v2: v1.1 bigger maps (5 Conquest points, Horde center base); older peers reject cleanly. */
-const SNAP_VER = 5;
+const SNAP_VER = 7;
 const CKPT_MAGIC = 0x4643; // "FC"
 /** v3: v1.1 bigger maps. A v2 save holds positions on the old islands, so it is refused (fresh match) rather than loaded. */
 const CKPT_VER = 3;
@@ -69,7 +70,7 @@ const INTENTS: readonly BotIntent[] = ["auto", "push", "flank", "defend", "hunt"
 const JOBS = ["raid", "guard", "hunt", "escort", "save", "support"] as const;
 const ROLES = ["attack", "defend", "medic"] as const;
 const CONQUEST_ROLES = ["defender", "pusher", "flanker", "medic"] as const;
-const FIRE_STYLES = ["", "smg", "pellet", "shotgun", "grenade", "tower", "minirocket", "healbomb", "tracer", "jetmissile", "sniper", "heavy", "net", "groundmissile"] as const;
+const FIRE_STYLES = ["", "smg", "pellet", "shotgun", "grenade", "tower", "minirocket", "healbomb", "tracer", "jetmissile", "sniper", "heavy", "net", "groundmissile", "bigshot", "nuke"] as const;
 
 const clampI16 = (v: number): number => (v < -32768 ? -32768 : v > 32767 ? 32767 : v | 0);
 const clampU16 = (v: number): number => (v < 0 ? 0 : v > 65535 ? 65535 : v | 0);
@@ -486,6 +487,18 @@ function writeMeRecord(w: BinWriter, p: Player): void {
   w.u8(p.aaShots);
   w.u8(Math.round(p.aaUp * 100));
   w.u16(Math.round(Math.min(600, p.aaGap) * 100));
+  // The Night Bat's bomber: which gun, its count, the nuke, and where the belly turret points (v6).
+  w.u8(p.gunMode);
+  w.u8(p.snipeN);
+  w.u16(Math.round(p.tiltT * 100));
+  w.u8(p.nukeKills);
+  w.u16(Math.round(p.nukeT * 100));
+  w.i16(Math.round(p.closeYaw * 1000));
+  w.i16(Math.round(p.closePitch * 1000));
+  // The Mech Frog, in two bytes (v7): its form, swings so far (3 while a smash is coming down) and its change of form in
+  // steps; then the one clock that's running, the combo's or the smash's.
+  w.u8((p.leaping ? 1 : 0) | ((p.smashT > 0 ? 3 : p.swings) << 1) | (Math.min(31, Math.round(p.morphT / STEP)) << 3));
+  w.u8(Math.round((p.smashT > 0 ? p.smashT : p.swingT) / STEP));
 }
 
 function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
@@ -563,6 +576,21 @@ function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
   const aaShots = r.u8();
   const aaUp = r.u8() / 100;
   const aaGap = r.u16() / 100;
+  const gunMode = r.u8();
+  const snipeN = r.u8();
+  const tiltT = r.u16() / 100;
+  const nukeKills = r.u8();
+  const nukeT = r.u16() / 100;
+  const closeYaw = r.i16() / 1000;
+  const closePitch = r.i16() / 1000;
+  const mech = r.u8();
+  const mechT = r.u8() * STEP;
+  const leaping = (mech & 1) !== 0;
+  const smashing = ((mech >> 1) & 3) === 3;
+  const swings = smashing ? 0 : (mech >> 1) & 3;
+  const morphT = (mech >> 3) * STEP;
+  const swingT = smashing ? 0 : mechT;
+  const smashT = smashing ? mechT : 0;
   return {
     x,
     y,
@@ -638,10 +666,22 @@ function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
     smokeX,
     smokeZ,
     flareT,
+    leaping,
+    morphT,
+    swings,
+    swingT,
+    smashT,
     rocketShots,
     aaShots,
     aaUp,
     aaGap,
+    gunMode,
+    snipeN,
+    tiltT,
+    nukeKills,
+    nukeT,
+    closeYaw,
+    closePitch,
   };
 }
 
@@ -990,14 +1030,15 @@ export function encodeBinarySnap(
     w.i16(f.owner);
     w.u8(
       (f.team & 1) |
-        (f.bomb ? 2 : 0) |
+        (f.bomb || f.style === "bigshot" ? 2 : 0) |
         (f.confetti ? 4 : 0) |
         (f.skidding ? 8 : 0) |
         (f.healCluster ? 16 : 0) |
-        // Paired bits: sniper (32|64), heavy (64|128), helicopter net (32|128), groundmissile (32|64|128).
-        (f.style === "minirocket" || f.style === "sniper" || f.style === "grenade" || f.style === "net" || f.style === "groundmissile" ? 32 : 0) |
-        (f.style === "tracer" || f.style === "sniper" || f.style === "heavy" || f.style === "groundmissile" ? 64 : 0) |
-        (f.style === "jetmissile" || f.style === "heavy" || f.style === "net" || f.style === "groundmissile" ? 128 : 0),
+        // Paired bits: sniper (32|64), heavy (64|128), helicopter net (32|128), groundmissile (32|64|128); and with
+        // the bomb bit, the Night Bat's big shell (2|32|64) and nuke (2|128).
+        (f.style === "minirocket" || f.style === "sniper" || f.style === "grenade" || f.style === "net" || f.style === "groundmissile" || f.style === "bigshot" ? 32 : 0) |
+        (f.style === "tracer" || f.style === "sniper" || f.style === "heavy" || f.style === "groundmissile" || f.style === "bigshot" ? 64 : 0) |
+        (f.style === "jetmissile" || f.style === "heavy" || f.style === "net" || f.style === "groundmissile" || f.style === "nuke" ? 128 : 0),
     );
     w.i16(Math.round(f.x * 32));
     w.i16(Math.round(f.y * 64));
@@ -2013,6 +2054,8 @@ export function encodeCheckpoint(m: Match, meta: CheckpointMeta): Uint8Array {
     const hasSpawn = p.spawnTarget !== -1;
     const hasDmgLog = p.damageLog.length > 0;
     const hasV10 = p.glideDiveT > 0 || p.crownBuffT > 0 || p.healTarget >= 0 || p.healTick > 0 || p.diveWasHeld;
+    // The Night Bat's gun and its count toward the nuke. Checkpoints from before the bomber have no such group.
+    const hasBomber = p.gunMode > 0 || p.nukeKills > 0 || p.nukeT > 0;
 
     const mask =
       (hasKnock ? 1 : 0) |
@@ -2028,7 +2071,10 @@ export function encodeCheckpoint(m: Match, meta: CheckpointMeta): Uint8Array {
       (hasAi ? 1024 : 0) |
       (hasSpawn ? 2048 : 0) |
       (hasDmgLog ? 4096 : 0) |
-      (hasV10 ? 8192 : 0);
+      (hasV10 ? 8192 : 0) |
+      (hasBomber ? 32768 : 0) |
+      // The Mech Frog in its frog form: the bit says it all.
+      (p.leaping ? 16384 : 0);
     w.u16(mask);
 
     if (hasKnock) {
@@ -2122,6 +2168,11 @@ export function encodeCheckpoint(m: Match, meta: CheckpointMeta): Uint8Array {
       w.i16(p.healTarget);
       w.u16(Math.round(p.healTick * 100));
       w.u8(p.diveWasHeld ? 1 : 0);
+    }
+    if (hasBomber) {
+      w.u8(p.gunMode);
+      w.u8(p.nukeKills);
+      w.u16(Math.round(p.nukeT * 100));
     }
   }
 
@@ -2473,6 +2524,10 @@ export function decodeCheckpoint(buf: Uint8Array): DecodedCheckpoint | null {
     healTarget: number;
     healTick: number;
     diveWasHeld: boolean;
+    leaping: boolean;
+    gunMode: number;
+    nukeKills: number;
+    nukeT: number;
   }
 
   const players: SavedPlayer[] = [];
@@ -2574,6 +2629,9 @@ export function decodeCheckpoint(buf: Uint8Array): DecodedCheckpoint | null {
     let healTarget = -1;
     let healTick = 0;
     let diveWasHeld = false;
+    let gunMode = 0;
+    let nukeKills = 0;
+    let nukeT = 0;
 
     if (mask & 1) {
       kx = r.i16() / 64;
@@ -2665,6 +2723,11 @@ export function decodeCheckpoint(buf: Uint8Array): DecodedCheckpoint | null {
       healTarget = r.i16();
       healTick = r.u16() / 100;
       diveWasHeld = r.u8() !== 0;
+    }
+    if (mask & 32768) {
+      gunMode = r.u8() === 1 ? 1 : 0;
+      nukeKills = r.u8();
+      nukeT = r.u16() / 100;
     }
     if (r.failed) return null;
 
@@ -2762,6 +2825,10 @@ export function decodeCheckpoint(buf: Uint8Array): DecodedCheckpoint | null {
       healTarget,
       healTick,
       diveWasHeld,
+      leaping: (mask & 16384) !== 0,
+      gunMode,
+      nukeKills,
+      nukeT,
     });
   }
 
@@ -3115,6 +3182,10 @@ export function decodeCheckpoint(buf: Uint8Array): DecodedCheckpoint | null {
         p.healTarget = s.healTarget;
         p.healTick = s.healTick;
         p.diveWasHeld = s.diveWasHeld;
+        p.leaping = s.leaping;
+        p.gunMode = s.gunMode;
+        p.nukeKills = s.nukeKills;
+        p.nukeT = s.nukeT;
         // Reconstruct stable personality traits deterministically from match seed, then overlay live state.
         const teamSlot = p.team === 0 ? p.id : Math.max(0, p.id - Math.floor(m.players.length / 2));
         const mind = createBotMind(seed, p.id, def.style, teamSlot, p.team);

@@ -951,7 +951,9 @@ describe("team plans and specialties", () => {
   it("in Conquest one or two hold a point nobody is attacking, and the rest move on to where the fight is", () => {
     let onPoint = 0;
     let idle = 0;
-    for (const seed of [1, 2, 3]) {
+    // One match lands anywhere from 3% to 41%, so take enough for the share to mean something: 16 (it was 3 till the
+    // Mech Frog, whose line-ups put seeds 1-3 at 21%; 1-16 make 17%, and frogs less than the rest).
+    for (let seed = 1; seed <= 16; seed++) {
       const m = createMatch({ seed, humanAnimal: "lion", perTeam: 16, duration: 900, flagsPerTeam: 0, mode: "conquest", world: "home" });
       for (const p of m.players) p.cpu = true;
       for (let i = 0; i < 90 / STEP; i++) {
@@ -969,7 +971,7 @@ describe("team plans and specialties", () => {
     }
     // Before, a third of the time an animal spent on a point was on one of its own that nobody was attacking.
     expect(idle / onPoint).toBeLessThan(0.2);
-  }, 30_000);
+  }, 180_000);
 
   it("in Conquest, pushers meet short of the point they're after and go in on it together", () => {
     let attacks = 0;

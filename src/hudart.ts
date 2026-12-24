@@ -36,6 +36,8 @@ const ART = {
   net: art(`<circle cx="32" cy="32" r="25" fill="#fffaf0"/><path d="M20 10c-5 14-5 30 0 44M32 7v50M44 10c5 14 5 30 0 44M10 20c14 5 30 5 44 0M7 32h50M10 44c14-5 30-5 44 0" stroke-width="3"/>`),
   scope: art(`<circle cx="32" cy="32" r="20" stroke-width="13"/><circle cx="32" cy="32" r="20" stroke="#fffaf0" stroke-width="6"/><path d="M32 4v18M32 42v18M4 32h18M42 32h18" stroke-width="9"/><path d="M32 5v16M32 43v16M5 32h16M43 32h16" stroke="#fffaf0" stroke-width="4"/><circle cx="32" cy="32" r="4" fill="#ff4b55" stroke-width="2"/>`),
   bash: art(`<path d="M4 20 14 24M8 6l8 9M4 38l9-3" stroke="#ffe066" stroke-width="6"/><path d="M22 14h26c7 0 11 4 11 11v14c0 8-5 13-13 13H32c-9 0-12-5-12-12z" fill="#fffaf0"/><path d="M20 24h16M20 33h16M22 42h14M36 16v18c0 5 3 8 9 8"/>`),
+  sword: art(`<path d="M56 6 24 38l-6-6L50 4z" fill="#fffaf0"/><path d="M53 7 21 35" stroke="#8fd3ff" stroke-width="3"/><path d="m10 28 26 26" stroke-width="11"/><path d="m10 28 26 26" stroke="#ffc94d" stroke-width="5"/><path d="M20 44 8 56" stroke-width="11"/><path d="M20 44 9 55" stroke="#ff5b7b" stroke-width="5"/>`),
+  frog: art(`<path d="M8 38c0-14 10-20 24-20s24 6 24 20-10 18-24 18S8 52 8 38z" fill="#a4e08a"/><circle cx="18" cy="17" r="10" fill="#fffaf0"/><circle cx="46" cy="17" r="10" fill="#fffaf0"/><circle cx="19" cy="17" r="2.5" fill="${INK}"/><circle cx="45" cy="17" r="2.5" fill="${INK}"/><path d="M17 38c8 9 22 9 30 0"/>`),
   heal: art(`<path d="M23 6h18v17h17v18H41v17H23V41H6V23h17z" fill="#fffaf0"/><path d="M30 14h4M14 30v4" stroke="#8ff0bf" stroke-width="5"/>`),
   medflag: art(`<path d="M14 6v54" stroke-width="11"/><path d="M14 7v52" stroke="#ffd166" stroke-width="4"/><path d="M20 10h38l-7 14 7 14H20z" fill="#fffaf0"/><path d="M35 15v18M26 24h18" stroke="#2fae6c" stroke-width="7"/>`),
   roll: art(`<path d="M54 32a22 22 0 1 1-8-17" stroke-width="13"/><path d="M54 32a22 22 0 1 1-8-17" stroke="#fffaf0" stroke-width="6"/><path d="m36 20 20 4 2-20z" fill="#fffaf0"/>`),
@@ -49,6 +51,7 @@ const ART = {
   lock: art(`<path d="M20 30V20a12 12 0 0 1 24 0v10" stroke="#ffd166" stroke-width="7"/><path d="M12 28h40v30H12z" fill="#ffd166" stroke="none"/><path d="M32 38v10" stroke-width="6"/>`),
   sun: art(`<path d="m32 2 6 9 10-4 1 11 11 1-4 10 7 7-10 5 2 11-11-1-4 10-8-7-8 7-4-10-11 1 2-11-10-5 7-7-4-10 11-1 1-11 10 4z" fill="#ffd166"/><circle cx="32" cy="32" r="12" fill="#fff3c4"/>`),
   moon: art(`<path d="M42 6a27 27 0 1 0 16 36A22 22 0 0 1 42 6z" fill="#fff3c4"/>`),
+  nuke: art(`<circle cx="32" cy="32" r="27" fill="#ffd23d"/><g fill="${INK}" stroke-width="2"><path d="M27 23 18 8a28 28 0 0 1 28 0l-9 15a10 10 0 0 0-10 0z"/><path d="M42 32h17a28 28 0 0 1-14 24l-8-15a10 10 0 0 0 5-9z"/><path d="M22 32H5a28 28 0 0 0 14 24l8-15a10 10 0 0 1-5-9z"/></g><circle cx="32" cy="32" r="5" fill="${INK}"/>`),
 };
 export type HudArt = keyof typeof ART;
 
@@ -57,6 +60,10 @@ export const hudArt = (id: HudArt): string => ART[id];
 
 /** What each button's words mean in pictures; the first match wins. */
 const BY_WORD: Array<[RegExp, HudArt | null]> = [
+  // The Night Bat's bomber: its nuke, and its two guns.
+  [/NUKE$|NUKEAWAY/, "nuke"],
+  [/BELLY|TOTURRET/, "bullets"],
+  [/SNIP(E|ING)|BIG SHOT/, "scope"],
   [/^ITEM/, "gift"],
   [/SALVO/, "rocket"],
   [/LOCKED|LOCKING|TARGET|^COOL/, null],
@@ -78,6 +85,9 @@ const BY_WORD: Array<[RegExp, HudArt | null]> = [
   [/TURRET|TOWER| LEFT/, "tower"],
   [/SNIPE|FIRE$/, "scope"],
   [/SMG|MG$|MINIGUN/, "bullets"],
+  [/SWORD|FIGHT/, "sword"],
+  [/^HOP/, "frog"],
+  [/SHIELDBASH/, "shield"],
   [/BASH/, "bash"],
   [/BLADE|COVER|SHIELD/, "shield"],
   [/DIVE|BOOST/, "dive"],
