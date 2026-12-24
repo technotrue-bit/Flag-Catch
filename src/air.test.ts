@@ -4,8 +4,8 @@ import { ATMO3, ATMO4, SUN_DIR, airHue, atmosphereFor, cloudShade, installAtmosp
 import { lightFor, mixHex } from "./daytime";
 import { groundRamp } from "./groundpaint";
 import { mulberry32 } from "./rng";
-import { CLOUD_COOL, GROUND_LEVEL, GROUND_RELIEF, LEAF_DEEP, LEAF_SIDE, LEAF_TOP, RAMP_DARK, SHADE_SIDE, SHADE_SIDE_ACTOR, installShade, leafLit, shadeToon, standOut } from "./shade";
-import { buildSunbeams } from "./sky";
+import { CLOUD_COOL, GRASS_THROUGH, GROUND_LEVEL, GROUND_RELIEF, LEAF_DEEP, LEAF_SIDE, LEAF_THROUGH, LEAF_TOP, RAMP_DARK, SHADE_SIDE, SHADE_SIDE_ACTOR, installShade, leafLit, shadeToon, standOut } from "./shade";
+import { buildSkyDome, buildSunbeams, skyLookFor } from "./sky";
 import { WORLDS } from "./worlds";
 
 const bright = (c: THREE.Color) => c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722;
@@ -235,6 +235,35 @@ describe("the light", () => {
 
   it("comes from the side of the line between the bases, so neither team attacks into the sun", () => {
     expect(Math.abs(SUN_DIR.z / Math.hypot(SUN_DIR.x, SUN_DIR.z))).toBeLessThan(0.2);
+  });
+
+  it("glows under the sun by day, and not at night, in rain or over lava", () => {
+    for (const time of ["morning", "day", "sunset"] as const) expect(skyLookFor(time, 0, false).sunward, time).toBeGreaterThan(0.3);
+    expect(skyLookFor("night", 0, false).sunward).toBe(0);
+    expect(skyLookFor("day", 0.6, false).sunward).toBe(0);
+    expect(skyLookFor("day", 0, true).sunward).toBe(0);
+  });
+
+  it("is a pale patch behind rain clouds, not gold over grey, which is brown", () => {
+    const P = lightFor(WORLDS[0].palette, "day").palette;
+    const spread = (rain: number) => {
+      const c = ((buildSkyDome(P, skyLookFor("day", rain, false)).material as THREE.ShaderMaterial).uniforms.uSun.value as THREE.Color).clone();
+      return (Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b)) / Math.max(c.r, c.g, c.b);
+    };
+    expect(spread(0.6)).toBeLessThan(0.6 * spread(0));
+  });
+
+  it("comes through leaves and grass when you look toward it, and as little for either team on the way to the other's base", () => {
+    installShade();
+    const end = THREE.ShaderChunk.lights_fragment_end;
+    // Leaves and grass alone: an animal lit from behind would sink into a bright sky.
+    expect(end).toMatch(/#if defined\( FC_LEAF \) \|\| defined\( FC_GROUND \)[\s\S]*fcSunHere \* BRDF_Lambert/);
+    expect(GRASS_THROUGH).toBeLessThan(LEAF_THROUGH);
+    // The same sum as the shader's, at an edge seen side on.
+    const through = (x: number, z: number) => Math.max(0, (x * SUN_DIR.x + z * SUN_DIR.z) / Math.hypot(x, z)) ** 2 * LEAF_THROUGH;
+    expect(through(-1, 0)).toBeGreaterThan(1);
+    expect(through(0, -1)).toBeLessThan(0.03);
+    expect(through(0, 1)).toBeLessThan(0.03);
   });
 
   it("puts every sunbeam in its own place, leaning toward the sun", () => {

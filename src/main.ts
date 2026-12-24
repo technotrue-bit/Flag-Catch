@@ -24,6 +24,7 @@ import { WAKE_WRAP, Wakes } from "./wake";
 import { BASH_LOOK, MECH_STILL, MechBody, type MechPose, SLASH_TIME, SMASH_AT, SMASH_LOOK, mechPose, smashPath } from "./mechpose";
 import { type SmokeCloud, SmokeScreens } from "./smoke";
 import { type CoverSpot, CoverPads } from "./cover";
+import { matchCard } from "./loadcard";
 import { type DailyResult, type DeathMark, type FeedLine, type MatchStats, type TitleDaily, createHud } from "./hud";
 import { shortName, streakTitle } from "./streaks";
 import { leaveGame } from "./leave";
@@ -35,7 +36,7 @@ import { GrenadeTrigger, type GrenadeShot } from "./grenadetrigger";
 import { type AnimalRig, buildAnimal, FACE_BLINK, FACE_HAPPY, keepAnimalLook, prepareAnimal, setCoat, setInkScale, TIRE_COLOR, TREAD_GAP } from "./critters";
 import { Exhaust } from "./exhaust";
 import { Crowd, TOKEN_RANGE } from "./crowd";
-import { CapsuleShadows, SHADOW_RUN, SHADOW_X, SHADOW_Z } from "./capsule";
+import { CapsuleShadows, FLAG_DARK, SHADOW_RUN, SHADOW_X, SHADOW_Z } from "./capsule";
 import type { Shade } from "./bake";
 import { mergeStatic } from "./merge";
 import { bentCull, cullTheBend, curveTheWorld, dip, overHorizon, pinDip } from "./globe";
@@ -731,6 +732,7 @@ const ringBatches = TEAMS.map((_, team) =>
 // A soft shadow under every animal and every flag on the ground, at every level, in one draw (see capsule.ts).
 const capsules = new CapsuleShadows(MAX_RING_SLOTS * 2 + 64);
 scene.add(capsules.mesh);
+capsules.groundAt = floorAt;
 const shadeHere: Shade = { sun: 1, sky: 1 };
 /**
  * What a shadow lies on at (x, z): the ground, or the top of a base's pad
@@ -3512,7 +3514,7 @@ function syncViews(t: number, dt: number): void {
       const ground = floorAt(f.x, f.z);
       const tall = 3.4 * size;
       const reach = tall * 0.55 * SHADOW_RUN * 0.5;
-      capsules.add(f.x, ground, f.z, UP, v.root.rotation.y, tall, 0.8 * size, 0.8 * size, v.root.position.y - ground, sunAt(f.x + SHADOW_X * reach, f.z + SHADOW_Z * reach), world.realShadow(f.x, ground + 1, f.z));
+      capsules.add(f.x, ground, f.z, UP, v.root.rotation.y, tall, 0.8 * size, 0.8 * size, v.root.position.y - ground, FLAG_DARK * sunAt(f.x + SHADOW_X * reach, f.z + SHADOW_Z * reach), world.realShadow(f.x, ground + 1, f.z));
     }
     // On the title a flag by the cast would stand in the picture.
     if (titleCast?.crowds(v.root.position.x, v.root.position.z)) v.root.visible = false;
@@ -5505,8 +5507,8 @@ function applyGraphics(): void {
  * Starting a match or going back to a menu builds a new island, which stalls a phone for a moment: show the loading
  * screen first, then do it (see loading.ts). A second tap while one is waiting to start does nothing.
  */
-function loadMatch(work: () => void): void {
-  loading.loadThen("Loading match…", work);
+function loadMatch(work: () => void, d: Daily | null = dailyRun): void {
+  loading.loadThen("Loading match…", work, () => matchCard(d?.world ?? worldId, d?.mode ?? mode));
 }
 function loadMenu(work: () => void): void {
   loading.loadThen("Loading…", work);
@@ -5713,7 +5715,7 @@ function todayLine(): TitleDaily {
     hot: dailyAsked,
     onPlay: () => {
       unlockAudio();
-      loadMatch(() => startDaily(dailyFor(new Date()), false));
+      loadMatch(() => startDaily(dailyFor(new Date()), false), dailyFor(new Date()));
     },
     challengesCount: `${chSnap.completedCount}/${chSnap.totalCount}`,
     challengesDone: chSnap.completedCount >= chSnap.totalCount,

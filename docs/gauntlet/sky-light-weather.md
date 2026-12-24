@@ -539,3 +539,43 @@ That verdict was one too many decided by chance, so the shots changed before rou
   the camera, which puts the sun ahead of us just left of centre, yet the sky has no warm glow there and the clouds, tree
   canopies and hill crest catch no bright backlit rim, so the whole frame sits in flat, sourceless light".
 - Next: a sun you can feel when you look toward it.
+
+## Round 23: Home Isle at midday, at phone size on Normal (toward the sun, and looking back at the base)
+
+- Change: a sun you can feel when you look toward it.
+  - The sky falls from blue to a warm cream toward the sun, right down to the horizon, and the haze over the hills brightens
+    with it. It's strongest at midday, softer in the morning and at sunset, and gone at night, in rain and over lava. It has
+    to pass through bright white on its way to gold: gold laid straight over blue comes out lavender or grey.
+  - Looking toward the sun, its light comes through leaves and through the grass along a hill's crest, so crowns burn at
+    their edges. Snow, sand and rock are solid and don't.
+  - A cloud with the sun behind it turns its shaded side to you, which leaves its edges room to burn.
+  - Behind rain clouds the sun is a pale patch. Its own gold over dark grey was brown.
+- Ship gate against the live game, with round 22 (1 judge, two phone-size frames): **won on both**. "The sky falls from blue
+  to warm cream toward the sun, so the shadows running at camera have a visible source", while the live build's "sky stays
+  almost the same even blue on the sun side".
+- With it, the animals' own shadows (`capsule.ts`, lent while the characters lane is paused). They were soft olive smudges
+  beside the crisp, cool ones of the trees and the gate.
+  - They now take away light instead of laying a dark color on, and leave what a real shadow leaves. Measured in the gate's
+    own shadow, that is about 4 to 15% of the red, 10 to 15% of the green and 27 to 49% of the blue. One tint serves grass, snow
+    and sand.
+  - Their edge is crisper, and they lie along the ground to their tip. On curved ground they used to sink in, and were cut
+    off along a straight line.
+  - A flag is a thin pole and a strip of cloth, so its shadow is lighter than a ride's (the judge found it too strong an
+    indigo on the white pad; lightened after the gate).
+- Ship gate for the shadows, against round 23 without them (1 judge, two phone-size frames): **won on both**. "The kart throws
+  a dense, defined shadow toward camera that matches the gate and dirt-ramp shadows, so the backlight reads as real sun";
+  without them "the kart floats".
+- Easy to spot, against the live game at the same moments: rivals from 0.3% less to 1.6% more over six readings, gift boxes
+  from 0.3 to 0.5% more. (Only compare readings taken on the same version of main: smoke from a hit drifts across the middle
+  animals, and moved their reading by 10% between two versions with the same light.)
+- Checked by eye, not judged: every world at phone size looking toward the sun, and Home Isle in the morning, at sunset, at
+  night and on High.
+- Cost: level with the live game (0.5% less; two runs of the live game differ by 2.3%), on the software renderer. It isn't
+  timed on a real phone.
+
+## Bar gate 21: Home Isle at midday at phone size on Normal (toward the sun), with round 23, vs Sky: Children of the Light (village)
+
+- **Lost** (1 judge). The sky is no longer the gap; the land is: "the light never shapes the land: the sun is ahead of the
+  camera, yet the grass stays one bright, even lime from foreground to tree line, so the hills need warm sunlit crests
+  rolling off into deep, cool blue-green shaded slopes, where now there are only a few soft grey-olive shadow smudges".
+- The smudges were the animals' shadows, fixed above. Next: hills that roll from sunlit crests into cool shade.
