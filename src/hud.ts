@@ -45,6 +45,9 @@ const CFLAG_BADGES = ["1", "C", "3", "W", "E"];
 const CFLAG_STRIP_ORDER = [3, 0, 1, 2, 4];
 
 const MAP_W = 164;
+/** The islands on the map cards, in pixels: the shape of the world, sharp enough for the biggest card. */
+const MAP_PIC_W = 340;
+const MAP_PIC_H = Math.round((MAP_PIC_W * WORLD_HALF_X) / WORLD_HALF_Z);
 const MAP_H = Math.round((MAP_W * WORLD_HALF_X) / WORLD_HALF_Z);
 /** The corner map on the smallest phones. */
 const MAP_SMALL_W = 120;
@@ -426,7 +429,7 @@ html:not(.fc-ds) .fc-goal:not([hidden])~.fc-coach{top:calc(max(10px,var(--fc-sa-
 .fc-sel h2 small{display:block;margin-top:2px;font-size:13px;letter-spacing:0;-webkit-text-stroke:0;color:#fff;text-shadow:0 1px 4px rgba(24,20,38,.7)}
 /* Picking a mode: six big color cards, all on screen at once, each with its picture breaking out of the top. The island
    behind steps back into deep blue. */
-.fc-sel.modes::before{content:"";position:absolute;inset:0;z-index:-1;background:radial-gradient(ellipse at 50% 40%,rgba(38,74,180,.62),rgba(20,24,84,.9))}
+.fc-sel:is(.modes,.maps)::before{content:"";position:absolute;inset:0;z-index:-1;background:radial-gradient(ellipse at 50% 40%,rgba(38,74,180,.62),rgba(20,24,84,.9))}
 .fc-sel.modes .fc-step{justify-content:center}
 .fc-modegrid{pointer-events:auto;width:min(980px,100%);flex:0 1 auto;min-height:0;overflow-y:auto;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:minmax(0,190px);gap:22px 14px;padding:20px 8px 12px;-webkit-overflow-scrolling:touch;touch-action:pan-y;scrollbar-width:none}
 .fc-modecard{position:relative;display:flex;flex-direction:column;justify-content:flex-end;gap:3px;min-height:112px;padding:10px 14px 15px;border-radius:22px;background:radial-gradient(circle at 80% 34%,rgba(255,255,255,.62),rgba(255,255,255,0) 46%),linear-gradient(172deg,rgba(255,255,255,.14),rgba(43,35,64,.14)),var(--c);border:3px solid ${PALETTE.ink};box-shadow:inset 0 3px 0 rgba(255,255,255,.5),inset 0 -6px 0 rgba(43,35,64,.2),0 5px 0 ${PALETTE.ink},0 12px 20px rgba(12,12,48,.35);cursor:pointer;text-align:left;color:#fff;transition:transform .14s cubic-bezier(.3,1.6,.5,1)}
@@ -500,20 +503,30 @@ html:not(.fc-ds) .riders .fc-play{padding:7px 16px;font-size:15px;letter-spacing
 .fc-modechip{pointer-events:auto;flex:none;display:inline-flex;align-items:center;gap:8px;padding:5px 12px;border-radius:999px;background:rgba(255,250,240,.94);border:2.5px solid ${PALETTE.ink};box-shadow:0 3px 0 rgba(43,35,64,.2);font-size:12px;font-weight:900;color:${PALETTE.ink};cursor:pointer;white-space:nowrap}
 .fc-modechip i{display:inline-block;width:10px;height:10px;border-radius:3px;flex:none}
 .fc-modechip small{font-size:10px;font-weight:800;color:rgba(43,35,64,.6);margin-left:2px}
-.fc-mapgrid{pointer-events:auto;width:min(940px,100%);flex:1 1 auto;min-height:0;overflow-y:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px;padding:4px 4px 10px;align-content:start;-webkit-overflow-scrolling:touch;touch-action:pan-y}
-.fc-mcard{position:relative;display:flex;flex-direction:column;gap:4px;padding:10px 12px 11px;border-radius:16px;background:rgba(255,250,240,.94);border:3px solid rgba(43,35,64,.14);box-shadow:0 4px 0 rgba(43,35,64,.22);cursor:pointer;text-align:left;transition:transform .14s,border-color .14s,box-shadow .14s}
-.fc-mcard:hover{transform:translateY(-2px);border-color:${PALETTE.ink};box-shadow:0 6px 0 rgba(43,35,64,.24)}
-.fc-mcard:active{transform:translateY(1px);box-shadow:0 2px 0 rgba(43,35,64,.22)}
-.fc-mcard.on{border-color:${PALETTE.ink};box-shadow:0 4px 0 ${PALETTE.ink}}
-.fc-mcard.locked{background:rgba(232,228,238,.9);opacity:.78}
-.fc-mcard .bar{height:8px;border-radius:5px;margin-bottom:4px}
-.fc-mcard .head{display:flex;align-items:baseline;justify-content:space-between;gap:6px}
-.fc-mcard b{font-family:"Bricolage Grotesque","Plus Jakarta Sans",system-ui,sans-serif;font-size:15px;font-weight:900;line-height:1.15;color:${PALETTE.ink}}
-.fc-mcard .tag{font-size:10px;font-weight:900;letter-spacing:.5px;color:#e8455b;white-space:nowrap}
-.fc-mcard .tag.rec{color:#2b8a57}
-.fc-mcard .blurb{font-size:12px;font-weight:600;color:rgba(43,35,64,.76);line-height:1.25}
-.fc-mcard .meta{margin-top:auto;padding-top:5px;border-top:1px solid rgba(43,35,64,.1);font-size:11px;font-weight:700;color:rgba(43,35,64,.68);line-height:1.32}
-.fc-mcard .meta strong{font-weight:800;color:${PALETTE.ink}}
+/* Picking a map: each card is that island from above, in its own colors, with its name over its sea. */
+.fc-mapgrid{pointer-events:auto;width:min(1240px,100%);flex:1 1 auto;min-height:0;display:grid;align-content:center;grid-template-columns:repeat(var(--cols,4),minmax(0,1fr));grid-auto-rows:minmax(0,1fr);gap:18px 16px;padding:6px 6px 10px}
+.fc-mcard{position:relative;display:flex;flex-direction:column;justify-content:flex-end;min-width:0;min-height:0;overflow:hidden;padding:8px 11px 10px;border-radius:18px;border:3px solid ${PALETTE.ink};background:linear-gradient(180deg,var(--deep) 30%,var(--shallow) 48%,var(--deep));box-shadow:0 5px 0 ${PALETTE.ink};color:#fff;cursor:pointer;text-align:left;transition:transform .14s cubic-bezier(.3,1.6,.5,1)}
+@media (min-height:561px){html:not(.fc-ds) .fc-mapgrid{grid-auto-rows:minmax(0,var(--row,200px))}}
+.fc-mapgrid.few{grid-auto-rows:minmax(0,230px);--row:270px}
+.fc-mcard .map{position:absolute;inset:0 0 auto;pointer-events:none}
+.fc-mcard .map canvas{display:block;width:100%;height:auto;-webkit-mask-image:linear-gradient(#000 70%,transparent);mask-image:linear-gradient(#000 70%,transparent);animation:fcsnap .28s ease-out}
+.fc-mcard::before{content:"";position:absolute;inset:38% 0 0;z-index:0;background:linear-gradient(180deg,transparent,var(--deep) 62%)}
+.fc-mcard::after{content:"";position:absolute;inset:auto 0 0;height:62%;background:linear-gradient(180deg,rgba(43,35,64,0),rgba(43,35,64,.5));pointer-events:none}
+.fc-mcard>*:not(.map){position:relative;z-index:1}
+.fc-mcard:hover{transform:translateY(-3px)}
+.fc-mcard:active{transform:translateY(2px);box-shadow:0 3px 0 ${PALETTE.ink}}
+.fc-mcard.on{outline:4px solid #ffe46b;outline-offset:0}
+.fc-mcard.locked .map{filter:brightness(.92)}
+.fc-mcard b{font-family:"Bricolage Grotesque","Plus Jakarta Sans",system-ui,sans-serif;font-size:27px;font-weight:900;line-height:1.05;-webkit-text-stroke:6px ${PALETTE.ink};paint-order:stroke fill}
+.fc-mcard .tag{position:absolute!important;left:8px;top:8px;display:flex;align-items:center;gap:4px;padding:4px 9px;border-radius:999px;background:${PALETTE.ink};color:#fff;font-size:11px;font-weight:900;line-height:1;white-space:nowrap}
+.fc-mcard .tag.rec{background:#2fae6c}
+.fc-mcard .tag.lock{color:#ffd166}
+.fc-mcard .tag.lock::before{content:"";width:1em;height:1.1em;background:${hudArt("lock")} center/contain no-repeat}
+.fc-mcard .blurb{margin-top:4px;font-size:13px;font-weight:700;line-height:1.22;text-shadow:0 1px 2px rgba(20,16,50,.9)}
+.fc-mcard .tag.who{left:auto;right:8px}
+@media (max-height:560px){.fc-mapgrid{gap:11px 10px}.fc-mcard{padding:5px 8px 6px;border-radius:15px}.fc-mcard b{font-size:min(17px,2vw);-webkit-text-stroke-width:4px}.fc-mcard .blurb{margin-top:2px;font-size:min(11px,1.32vw);line-height:1.15}.fc-mcard .tag{left:5px;top:5px;font-size:10px;padding:3px 7px}.fc-mcard .tag.who{display:none}}
+@media (max-height:350px){html:not(.fc-ds) .fc-sel.maps .fc-modechip{align-self:flex-end}}
+@media (max-width:620px){html:not(.fc-ds) .fc-mcard .blurb{display:none}html:not(.fc-ds) .fc-mcard b{font-size:13px}}
 .fc-mk-wrap{flex:0 1 auto;min-height:0;margin-top:auto;width:min(980px,100%);display:flex;flex-direction:column;gap:8px;pointer-events:none}
 .fc-mk-wrap>*{flex:none}
 .fc-mk-wrap>.fc-mk-grid{flex:0 1 auto;min-height:0;overflow-y:auto;scrollbar-width:none}
@@ -533,7 +546,7 @@ html:not(.fc-ds) .riders .fc-play{padding:7px 16px;font-size:15px;letter-spacing
 .fc-size.big small{color:#e8455b}
 .fc-mode.on,.fc-size.on{background:#fffaf0;border-color:${PALETTE.ink};box-shadow:0 2px 0 rgba(43,35,64,.2)}
 .fc-setup{max-width:min(760px,100%)}
-@media (max-height:460px){.fc-mk-dock .fc-size small{display:none}.fc-mk-detail .perk,.fc-mk-detail .kit{font-size:11px}.fc-mk-wrap{gap:6px}.fc-sel{gap:5px}.fc-sel h2{font-size:20px}.fc-sel h2 small{display:none}.fc-mode,.fc-size{min-height:30px;padding:2px 8px;font-size:11px}.fc-mk-dock{padding:6px 10px}.fc-modegrid{gap:18px 11px;padding-top:16px}.fc-modecard{min-height:96px;padding:8px 11px 12px;gap:2px}.fc-modecard .ic{top:-15px;right:7px;width:70px;height:70px}.fc-modecard .tag{left:8px;top:8px;font-size:10.5px}.fc-modecard b{font-size:20px;-webkit-text-stroke-width:4px}.fc-modecard .blurb{font-size:min(12.5px,1.55vw)}.fc-modecard .meta{display:none}.fc-mcard{padding:8px 10px}}
+@media (max-height:460px){.fc-mk-dock .fc-size small{display:none}.fc-mk-detail .perk,.fc-mk-detail .kit{font-size:11px}.fc-mk-wrap{gap:6px}.fc-sel{gap:5px}.fc-sel h2{font-size:20px}.fc-sel h2 small{display:none}.fc-mode,.fc-size{min-height:30px;padding:2px 8px;font-size:11px}.fc-mk-dock{padding:6px 10px}.fc-modegrid{gap:18px 11px;padding-top:16px}.fc-modecard{min-height:96px;padding:8px 11px 12px;gap:2px}.fc-modecard .ic{top:-15px;right:7px;width:70px;height:70px}.fc-modecard .tag{left:8px;top:8px;font-size:10.5px}.fc-modecard b{font-size:20px;-webkit-text-stroke-width:4px}.fc-modecard .blurb{font-size:min(12.5px,1.55vw)}.fc-modecard .meta{display:none}}
 @media (max-height:350px){.fc-sel h2{display:none}.fc-sel.modes .fc-pts{display:none}.fc-sel.modes .fc-today-row{align-self:flex-end;flex-wrap:nowrap;max-width:calc(100% - 160px)}.fc-sel.modes .fc-today b{font-size:10.5px}.fc-sel.modes .fc-today em{font-size:10px}.fc-modecard .ic{width:46px;height:46px;top:-12px}.fc-modecard .tag{font-size:9px;padding:3px 7px}.fc-modecard b{font-size:17px}}
 @media (max-height:520px){.fc-tile .perk{display:none}}
 .fc-timer.goal{min-width:0;font-size:15px;line-height:1;padding:4px 10px 5px;white-space:nowrap}
@@ -1008,8 +1021,12 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-modechip{font-size:10px;padding:3px 9px;gap:5px;max-width:100%;border-width:2px}
 .fc-ds .fc-modechip i{width:8px;height:8px}
 .fc-ds .fc-modechip small{font-size:9.5px}
-.fc-ds .fc-mapgrid{grid-template-columns:1fr;gap:5px;padding:2px}
-.fc-ds .fc-sel.modes::before{display:none}
+.fc-ds .fc-mcard{padding:5px 7px 6px;border-radius:13px;border-width:2.5px;box-shadow:0 3px 0 ${PALETTE.ink}}
+.fc-ds .fc-mcard b{font-size:14px;-webkit-text-stroke-width:4px}
+.fc-ds .fc-mcard .tag{left:5px;top:5px;font-size:9.5px;padding:3px 6px}
+.fc-ds .fc-mcard :is(.blurb,.who){display:none}
+.fc-ds .fc-mapgrid{grid-template-columns:1fr 1fr;grid-auto-rows:104px;gap:9px 8px;padding:4px 4px 8px;overflow-y:auto;align-content:start;-webkit-overflow-scrolling:touch;touch-action:pan-y}
+.fc-ds .fc-sel:is(.modes,.maps)::before{display:none}
 .fc-ds .fc-modegrid{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 9px;padding:13px 5px 8px}
 .fc-ds .fc-modecard{min-height:80px;padding:6px 8px 10px;border-radius:15px;gap:2px}
 .fc-ds .fc-modecard .ic{top:-12px;right:4px;width:54px;height:54px}
@@ -1017,12 +1034,6 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-modecard .blurb{font-size:min(10.5px,2.4vw);letter-spacing:-.1px}
 .fc-ds .fc-modecard .meta{display:none}
 .fc-ds .fc-modecard .tag{left:7px;top:7px;padding:3px 6px;font-size:9px}
-.fc-ds .fc-mcard{padding:6px 8px 7px;gap:2px;border-radius:12px;border-width:2px;box-shadow:0 2px 0 rgba(43,35,64,.2)}
-.fc-ds .fc-mcard .bar{height:5px;margin-bottom:2px}
-.fc-ds .fc-mcard b{font-size:12.5px}
-.fc-ds .fc-mcard .tag{font-size:9.5px}
-.fc-ds .fc-mcard .blurb{font-size:10px;line-height:1.2}
-.fc-ds .fc-mcard .meta{font-size:9.5px;padding-top:3px;line-height:1.2;flex-wrap:wrap;white-space:normal}
 .fc-ds .fc-mapview i{font-size:9.5px;padding:2px 7px}
 .fc-ds .fc-mapview b{font-size:9.5px;padding:2px 6px}
 .fc-ds .fc-mk-detail .stats{display:none}
@@ -4234,6 +4245,8 @@ export function createHud(controls: Controls): Hud {
       const mapGrid = el("div", "fc-mapgrid", step2);
       mapGrid.addEventListener("pointerdown", (e) => e.stopPropagation());
 
+      /** Counts the times the cards were laid out, so an old run of pictures stops. */
+      let picRun = 0;
       function renderMapGrid(): void {
         const mInfo = modeMeta(mode);
         const maps = worldsForMode(mode);
@@ -4244,28 +4257,32 @@ export function createHud(controls: Controls): Hud {
         el("small", "", modeChip).textContent = "CHANGE MODE ›";
 
         mapGrid.replaceChildren();
+        mapGrid.classList.toggle("few", maps.length <= 3);
+        const pics: Array<() => void> = [];
+        const mapSize = mode === "conquest" ? 128 : mode === "horde" ? Math.max(4, Math.min(32, hordeTeamSize)) : size;
+        const n = maps.length;
+        mapGrid.style.setProperty("--cols", String(n <= 3 ? n : n <= 8 ? Math.ceil(n / 2) : Math.ceil(n / 3)));
         for (const w of maps) {
           const locked = !open.has(w.id);
           const rec = !locked && w.bestModes.includes(mInfo.matchTag);
           const best = progress.best[w.id];
           const card = navigable(el("div", `fc-mcard${locked ? " locked" : ""}${w.id === world ? " on" : ""}`, mapGrid));
-          const bar = el("div", "bar", card);
-          bar.style.background = `linear-gradient(90deg, ${w.palette.grassLow} 0%, ${w.palette.sand} 52%, ${w.palette.waterShallow} 100%)`;
-          const head = el("div", "head", card);
-          el("b", "", head).textContent = w.name;
-          if (locked) {
-            el("span", "tag", head).textContent = `LOCKED · ${fmt(costOf(w.id))} PTS`;
-          } else if (w.conquest && mode === "conquest") {
-            el("span", "tag", head).textContent = "CONQUEST";
-          } else if (rec) {
-            el("span", "tag rec", head).textContent = "BEST FIT";
-          } else if (best) {
-            el("span", "tag rec", head).textContent = `BEST ${fmt(best)}`;
-          }
+          // The card is the sea round the island, or the ground where there's no sea.
+          const dry = w.ground === "land";
+          card.style.setProperty("--shallow", dry ? w.palette.grassLow : w.palette.waterShallow);
+          card.style.setProperty("--deep", dry ? w.palette.rock : w.palette.waterDeep);
+          const pic = el("div", "map", card);
+          // Drawn one at a time once the cards are up, so the step opens at once.
+          pics.push(() => pic.replaceChildren(drawMapPreview(w.id, mapSize, MAP_PIC_W, MAP_PIC_H, mode)));
+          if (locked) el("span", "tag lock", card).textContent = fmt(costOf(w.id));
+          else if (w.conquest && mode === "conquest") el("span", "tag", card).textContent = "CONQUEST";
+          else if (rec) el("span", "tag rec", card).textContent = "BEST FIT";
+          else if (best) el("span", "tag rec", card).textContent = `BEST ${fmt(best)}`;
+          el("b", "", card).textContent = w.name;
           el("div", "blurb", card).textContent = w.blurb;
-          const meta = el("div", "meta", card);
-          const extra = best && !locked && (rec || (w.conquest && mode === "conquest")) ? ` · Best: ${fmt(best)}` : "";
-          meta.innerHTML = `<strong>Best:</strong> ${w.bestAnimals.join(", ")}<br><strong>Plays:</strong> ${whoPlays(w.id)}${extra}`;
+          // Who can play here, when it isn't everyone.
+          const plays = whoPlays(w.id);
+          if (plays !== "EVERYONE") el("span", "tag who", card).textContent = plays;
 
           card.addEventListener("click", () => {
             if (locked) {
@@ -4280,6 +4297,13 @@ export function createHud(controls: Controls): Hud {
             showStep(3);
           });
         }
+        const run = ++picRun;
+        const draw = () => {
+          if (run !== picRun || !mapGrid.isConnected) return;
+          pics.shift()?.();
+          if (pics.length) window.setTimeout(draw, 16);
+        };
+        window.setTimeout(draw, 30);
       }
 
       // ── STEP 3: MARIO KART CHARACTER SELECT & MATCH DOCK ──────────────────
@@ -4522,6 +4546,7 @@ export function createHud(controls: Controls): Hud {
         step2.hidden = n !== 2;
         step3.hidden = n !== 3;
         sel.classList.toggle("modes", n === 1);
+        sel.classList.toggle("maps", n === 2);
         sel.classList.toggle("riders", n === 3);
         pickingRider = n === 3;
         if (n === 1) {
