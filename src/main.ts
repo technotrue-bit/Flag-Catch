@@ -21,6 +21,7 @@ import { DriveTrails, trailHeat } from "./drivetrail";
 import { Surface, TireCoat, Tracks, sprayStyle, wheelThrow } from "./spray";
 import { DustPuffs, DustRings, RingKind, SPIN_WRAP } from "./wash";
 import { WAKE_WRAP, Wakes } from "./wake";
+import { BASH_LOOK, MECH_STILL, MechBody, type MechPose, SLASH_TIME, SMASH_AT, SMASH_LOOK, mechPose, smashPath } from "./mechpose";
 import { type SmokeCloud, SmokeScreens } from "./smoke";
 import { type CoverSpot, CoverPads } from "./cover";
 import { type DailyResult, type DeathMark, type FeedLine, type MatchStats, type TitleDaily, createHud } from "./hud";
@@ -452,6 +453,11 @@ interface PlayerView {
   /** The Dozer Mammoth: how far its blade shield is up (0 to 1, sprung), each track's travel (m), and smoke owed. */
   bladeK?: number;
   bladeV?: number;
+  /** The Mech Frog: its weight (springs) and pose, and the swing (n 2 is the spinning smash) or bash under way. */
+  mech?: { body: MechBody; pose: MechPose };
+  slash?: { t: number; n: number };
+  bashAt?: number;
+  swoosh?: THREE.Mesh;
   treadL?: number;
   treadR?: number;
   smoke?: number;
@@ -820,6 +826,31 @@ function flameGeometry(base: string, mid: string, tip: string, radius: number): 
 const flameGeo = flameGeometry("#ffe08a", "#ff6a10", "#1a0300", 0.2);
 const jetGeo = flameGeometry("#c8f6ff", "#2fa4e7", "#00070c", 0.16);
 const flameMat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false });
+/** The streak a sword swing leaves: a flat crescent, brightest at the blade and fading out behind it. */
+const swooshGeo = (() => {
+  const N = 18;
+  const [arc, inner, outer] = [1.5, 1.2, 3.1];
+  const pos: number[] = [];
+  const col: number[] = [];
+  const index: number[] = [];
+  for (let i = 0; i <= N; i++) {
+    const u = i / N;
+    // It starts at the blade (straight ahead, +z) and trails off to its right (-x), narrowing.
+    const a = -u * arc;
+    const thin = 1 - u;
+    for (const rad of [outer - (outer - inner) * thin, outer]) {
+      pos.push(Math.sin(a) * rad, 0, Math.cos(a) * rad);
+      col.push(1, 1, 1, 0.8 * thin * thin);
+    }
+    if (i < N) index.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute("color", new THREE.Float32BufferAttribute(col, 4));
+  g.setIndex(index);
+  return g;
+})();
+const swooshMat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, side: THREE.DoubleSide, depthWrite: false });
 /** Where each plane's boost shows, in its body's space: flame nozzles, and the points its trails stream from. */
 const BOOST_LOOK: Record<string, { flames?: Array<[number, number, number]>; jet?: boolean; flameLen?: number; trails: Array<[number, number, number]>; colors: THREE.Color[] }> = {
   raven: { flames: [[-0.18, 0.705, -1.5], [0.18, 0.705, -1.5]], flameLen: 2, trails: [[-1.78, 0.69, -0.85], [1.78, 0.69, -0.85]], colors: [new THREE.Color("#ffffff"), new THREE.Color("#e6eefc")] },
@@ -1058,6 +1089,7 @@ function warmShaders(): void {
     warmers.add(buildRespawnFlag(TEAMS[0].color));
     // A plane's boost flame first shows mid match.
     warmers.add(new THREE.Mesh(flameGeo, flameMat));
+    warmers.add(new THREE.Mesh(swooshGeo, swooshMat));
     // A medic's healing beam (instanced pieces) first shows mid match.
     warmers.add(buildHealBeam().group);
     // The name tags over animals and the impact star are sprites that first show mid match.
@@ -1455,7 +1487,15 @@ placeCamera(1);
 function placeCamera(blend: number): void {
   const me = myPlayer();
   const p = { ...drawn(me), speed: me.speed };
-  const air = Math.max(0, p.y - surfaceHeight(p.x, p.z));
+  let air = Math.max(0, p.y - surfaceHeight(p.x, p.z));
+  if (me.leaping && air > 0) {
+    // The frog form's bounds would bob the whole view twice a second: it rides nearly level over them, and follows
+    // you up only in a real leap.
+    const u = Math.max(0, Math.min(1, (air - 1) / 1.5));
+    const up = air * (0.15 + 0.85 * u * u * (3 - 2 * u));
+    p.y += up - air;
+    air = up;
+  }
   const z = hud.camScale;
   // Driving, it comes in low and close and looks up the road (see chaseRun); it eases there, so a bump can't jerk it.
   // Reduce motion keeps it at its standing distance throughout.
@@ -1704,7 +1744,8 @@ function humanInput(): Input {
     aim: settings.aimAssist,
     throwPressed,
     // A plane has nothing to dive with: the Dive key and button boost it (and so does its own BOOST button).
-    dive: !diveBomb && !planeBoost && controls.dive,
+    // The Mech Frog changes form on a press, however short.
+    dive: !diveBomb && !planeBoost && (controls.dive || (!!me.def.leapForm && rawDiveEdge)),
     bomb,
     useItem,
     plant,
@@ -2370,6 +2411,31 @@ function handleEvents(silent = false): void {
         if (near > 0.01) sfx.bash(pan, mine ? 1 : near);
         fx.burst(e.x, e.y + 0.5, e.z, ["#e6d4b3", "#ffd166", "#ffffff"], 22, 9, 10, 0.26);
         if (mine) shake = Math.max(shake, 0.22);
+        break;
+      case "slash": {
+        // One swing comes across from its right, the next back the other way, and the third spins up into a smash.
+        if (near > 0.01) e.n === 2 ? sfx.smashSpin(pan, mine ? 1 : near) : sfx.slash(pan, mine ? 1 : near);
+        if (views[e.player]) views[e.player].slash = { t: 0, n: e.n };
+        break;
+      }
+      case "smash":
+        if (near > 0.01) sfx.smash(pan, mine ? 1 : near);
+        fx.burst(e.x, e.y + 0.15, e.z, DUST, 18, 8, 5, 0.3);
+        fx.burst(e.x, e.y + 0.3, e.z, ["#d6ff4f", "#ffffff"], 12, 7, 8, 0.18);
+        if (near > 0.1) shake = Math.max(shake, mine ? 0.3 : 0.14 * near);
+        break;
+      case "shieldBash":
+        if (near > 0.01) sfx.shieldBash(pan, mine ? 1 : near);
+        if (views[e.player]) views[e.player].bashAt = 0;
+        fx.burst(e.x, e.y - 0.5, e.z, ["#e6d4b3", "#ffffff"], 12, 6, 4, 0.24);
+        if (mine) {
+          shake = Math.max(shake, 0.18);
+          fovKick = Math.max(fovKick, 4);
+        }
+        break;
+      case "morph":
+        if (near > 0.01) sfx.morph(e.frog, pan, mine ? 1 : near);
+        fx.burst(e.x, e.y, e.z, ["#ffffff", "#d6ff4f", "#ffc94d"], 12, 4, 6, 0.16);
         break;
       case "grenade":
         // Out of the launcher on the dozer's roof: a puff of smoke and a kick.
@@ -4289,6 +4355,49 @@ function dozer(v: PlayerView, p: Match["players"][number], t: number, dt: number
   r.body.position.y += Math.sin(t * 47 + p.id) * 0.008 * (idle + k * 0.5);
 }
 
+/** The Mech Frog's joints: its weight, stride, swings and charge, and folding between its two forms (see mechpose.ts). */
+function mechFrog(v: PlayerView, p: Match["players"][number], t: number, dt: number): void {
+  const mech = (v.mech ??= { body: new MechBody(), pose: { ...MECH_STILL } });
+  const pose = mech.body.step({ turn: v.turn, speed: p.speed, accel: v.accel, vy: p.vy, ground: p.onSurface, frog: p.leaping && p.out <= 0 }, dt, mech.pose);
+  if (v.slash) v.slash.t += dt;
+  // A hit that makes it flinch breaks off the spin.
+  if (v.slash?.n === 2 && (p.stun > 0 || p.leaping) && v.slash.t < SMASH_LOOK * SMASH_AT) v.slash = undefined;
+  const spin = v.slash?.n === 2;
+  const slash = v.slash && !spin && v.slash.t < SLASH_TIME ? v.slash.t / SLASH_TIME : -1;
+  if (v.bashAt !== undefined && (v.bashAt += dt) >= BASH_LOOK) v.bashAt = undefined;
+  pose.slash = slash;
+  pose.side = v.slash?.n === 1 ? -1 : 1;
+  pose.smash = v.slash && spin && v.slash.t < SMASH_LOOK ? v.slash.t / SMASH_LOOK : -1;
+  pose.bash = v.bashAt === undefined ? -1 : v.bashAt / BASH_LOOK;
+  pose.t = t + p.id;
+  // It's steel: its knees and chest take the landings and the leans, so its body squashes and tips far less than a toy's.
+  const b = v.rig.body;
+  b.scale.set(1 + (b.scale.x - 1) * 0.25, 1 + (b.scale.y - 1) * 0.25, 1 + (b.scale.z - 1) * 0.25);
+  if (p.stun <= 0 && p.celebrateT <= 0) b.rotation.x *= 0.35;
+  mechPose(v.rig, pose);
+  // Up off its feet and once round, then down.
+  const { up, spin: round } = smashPath(pose.smash);
+  b.position.y += up;
+  b.rotation.y += round;
+  // The blade's streak, sweeping round with it.
+  const whirl = pose.smash > 0.1 && pose.smash < SMASH_AT;
+  const on = (whirl || (slash > 0.2 && slash < 0.85)) && !p.leaping;
+  if (on && !v.swoosh) {
+    v.swoosh = new THREE.Mesh(swooshGeo, swooshMat);
+    v.swoosh.position.y = 1.35;
+    v.swoosh.renderOrder = 7;
+    v.rig.root.add(v.swoosh);
+  }
+  if (!v.swoosh) return;
+  v.swoosh.visible = on;
+  if (!on || !v.slash) return;
+  // (In the spin it goes round with the body, up where the blade is.)
+  v.swoosh.position.y = whirl ? 1.9 + up : 1.35;
+  v.swoosh.rotation.y = whirl ? round : pose.side * (-1.15 + 2.3 * Math.min(1, (slash - 0.2) / 0.4));
+  const fade = whirl ? 0.7 : 1 - Math.max(0, (slash - 0.6) / 0.25);
+  v.swoosh.scale.set(pose.side * (0.75 + 0.25 * fade), 1, 0.75 + 0.25 * fade);
+}
+
 /**
  * The Dozer Mammoth's exhaust: little grey puffs out of its stack while it drives, thicker as it pulls away or pushes
  * with the blade up, left hanging behind it to rise and thin out (see exhaust.ts). None while it sits still.
@@ -4378,7 +4487,7 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
     v.squash = Math.min(1, -v.fallVy / 14);
     v.squashV = 0;
     // Your own hard landings dip the camera a little.
-    if (v.me && v.fallVy < -6) kick.push(0, -1, 0, v.squash * 2 * settings.shake);
+    if (v.me && v.fallVy < (p.leaping ? -11 : -6)) kick.push(0, -1, 0, v.squash * 2 * settings.shake);
     if (v.fallVy < -7 && p.medium !== "water" && Math.hypot(p.x - camera.position.x, p.z - camera.position.z) < 40) {
       fx.burst(p.x, surfaceHeight(p.x, p.z) + 0.1, p.z, DUST, Math.round(6 + v.squash * 8), 3.5, 5, 0.26);
     }
@@ -4446,10 +4555,9 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
 
   let y = 0;
   let roll = 0;
-  if (r.style === "hop") {
-    const h = Math.abs(Math.sin(t * 9 + id));
-    if (p.onSurface) y = h * 0.45 * moving;
-    if (r.pogo) r.pogo.scale.y = p.onSurface ? 1 - (1 - h) * 0.4 * moving - 0.3 * v.squash : 1.1;
+  if (r.mech) {
+    // On its own legs: they do the bobbing (see mechpose.ts), but for a float on the water.
+    if (p.medium === "water") y = Math.sin(t * 3 + id) * 0.07;
   } else if (r.style === "swim" && p.medium === "water") {
     y = Math.sin(t * 3 + id) * 0.07;
     roll = Math.sin(t * 2.1 + id) * 0.06;
@@ -4619,6 +4727,7 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
     if (face[FACE_HAPPY] > 0.5) face[FACE_BLINK] = 0;
   }
 
+  if (r.mech) mechFrog(v, p, t, dt);
   if (r.blade) dozer(v, p, t, dt);
   else for (const w of r.wheels) w.rotation.x += p.speed * dt * 2.5;
   if (r.rotors) {
@@ -5578,10 +5687,10 @@ try {
   // No store: the coach just runs.
 }
 /** Attacks of every kind, so the "fire" tip knows you've found your button. */
-const ATTACKS = new Set(["throw", "spray", "shotgun", "smg", "bash", "missiles", "grenade", "roar", "boom", "healBeam", "minigun", "dualMg", "groundMissile", "jetMissile", "sniper", "belly", "snipe"]);
+const ATTACKS = new Set(["throw", "spray", "shotgun", "smg", "bash", "slash", "missiles", "grenade", "roar", "boom", "healBeam", "minigun", "dualMg", "groundMissile", "jetMissile", "sniper", "belly", "snipe"]);
 
 /** Specials of every kind, so the "special" tip knows you've used yours. */
-const SPECIALS = new Set(["grenade", "roar", "escortSpawn", "healFlagPlant", "turret", "flares", "gunSwap"]);
+const SPECIALS = new Set(["grenade", "roar", "escortSpawn", "healFlagPlant", "turret", "flares", "gunSwap", "shieldBash"]);
 
 /** Something happened in the match: did it do what a tip asks? */
 function coachSaw(e: Match["events"][number], mineId: number, mt: 0 | 1): void {
@@ -5642,7 +5751,7 @@ const aimMark = new THREE.Group();
 function updateAim(t: number): void {
   const me = myPlayer();
   const w = me.def.weapon;
-  const can = phase === "play" && !hud.paused && settings.aimAssist && me.out <= 0 && me.def.cls !== "air" && w !== "bash" && w !== "shotgun";
+  const can = phase === "play" && !hud.paused && settings.aimAssist && me.out <= 0 && me.def.cls !== "air" && w !== "bash" && w !== "sword" && w !== "shotgun";
   const a = can ? aimTarget(match, me) : null;
   aimMark.visible = !!a;
   if (!a) return;
@@ -5991,7 +6100,8 @@ function updateCoach(): void {
   // A land rider wading, or a water rider crawling on land: a moment after it starts.
   wetSince = up && me.def.cls === "land" && me.medium === "water" && !match.field.lava ? (wetSince < 0 ? t : wetSince) : -1;
   coachView.deepWater = wetSince >= 0 && t - wetSince > 1.2;
-  drySince = up && me.def.cls === "water" && me.medium === "land" && me.speed > 1 ? (drySince < 0 ? t : drySince) : -1;
+  // The Mech Frog gets over land well enough on its own legs.
+  drySince = up && me.def.cls === "water" && !me.def.leapForm && me.medium === "land" && me.speed > 1 ? (drySince < 0 ? t : drySince) : -1;
   coachView.slowOnLand = drySince >= 0 && t - drySince > 1.5;
   swimSince = up && !!me.def.dive && me.def.id !== "axolotl" && me.medium === "water" && !me.diving ? (swimSince < 0 ? t : swimSince) : -1;
   coachView.canDive = swimSince >= 0 && t - swimSince > 2;
@@ -6017,7 +6127,7 @@ function updateCoach(): void {
 /** Your buttons' names for the tips, with the key or pad button when you're using one. */
 function coachNames(me: Player): ButtonNames {
   const ability = me.def.ability;
-  const special = ability === "grenade" ? "GRENADE" : ability === "roar" ? "ROAR" : ability === "escort" ? "ESCORT" : ability === "healflag" ? "HEAL FLAG" : ability === "aaturret" ? "TURRET" : ability === "flares" ? "FLARES" : ability === "gunswap" ? "SNIPER" : "Your special";
+  const special = ability === "grenade" ? "GRENADE" : ability === "roar" ? "ROAR" : ability === "escort" ? "ESCORT" : ability === "healflag" ? "HEAL FLAG" : ability === "aaturret" ? "TURRET" : ability === "flares" ? "FLARES" : ability === "shieldbash" ? "SHIELD BASH" : ability === "gunswap" ? "SNIPER" : "Your special";
   const tag = (a: Action, name: string) => {
     const d = controls.device;
     const code = d === "pad" ? padBinds()[a][0] : d === "keys" ? keyBinds()[a][0] : undefined;
@@ -6033,7 +6143,7 @@ function coachNames(me: Player): ButtonNames {
 }
 /** What your attack button says, for the "fire" tip. */
 function fireName(animal: string): string {
-  return animal === "lion" ? "SHOTGUN" : animal === "wolf" ? "SMG" : animal === "mammoth" ? "BASH" : animal === "raven" ? "MINIGUN" : animal === "parrot" ? "DUAL MG" : animal === "turtle" ? "SNIPE" : animal === "axolotl" ? "NET" : animal === "bat" ? "BELLY GUN" : "FIRE";
+  return animal === "lion" ? "SHOTGUN" : animal === "wolf" ? "SMG" : animal === "mammoth" ? "BASH" : animal === "raven" ? "MINIGUN" : animal === "parrot" ? "DUAL MG" : animal === "turtle" ? "SNIPE" : animal === "axolotl" ? "NET" : animal === "frog" ? "SWORD" : animal === "bat" ? "BELLY GUN" : "FIRE";
 }
 
 // ---- The golden acorn: each world's secret (see secret.ts). ----

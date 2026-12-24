@@ -2572,6 +2572,7 @@ export function createHud(controls: Controls): Hud {
           ["JUMP & HOP", "#46b4e8", "Water riders crawl on land: tap JUMP just as you land to hop along faster, twice for a big burst. Land riders are slow in deep water."],
           ["SPECIALS", "#f0820f", "Mammoth's TRUNK, Lion's ROAR, Glide Fish's ESCORT and Axolotl's HEAL FLAG fill up as they recharge: use them when rivals are close."],
           ["BLADE", "#e89a1a", "The Dozer Mammoth is the toughest tank: 4 hearts. Hold BLADE to raise the bulldozer blade into a wide wall that stops every hit from the front, for him and teammates behind it (not the sides or back). It takes 3 hearts before it breaks and mends 10s after the last hit. BASH rams with it and leaves rivals dazed."],
+          ["MECH FROG", "#3f9e57", "SWORD cuts for half a heart, and the third hit in a row spins up and smashes down on everyone round it. SHIELD BASH charges with the shield up and the sword pointed out, for a whole heart. HOP folds the robot down into a frog that bounds away almost as fast as the karts (JUMP is a huge leap); FIGHT, SWORD or BASH stands it back up. In the water the same button dives."],
           ["MEDIC", "#3cbf7a", "Axolotl is the only medic: a heal beam, a Heal Flag and a heal cluster bomb. Glide Fish dives under water and brings mini fish."],
           ["HEARTS & CROWN", "#ff9f1c", "Hearts grow back over time and each knockout heals ½ heart. Knock out the crown leader for 4s of speed and faster fire."],
           ["REVERSE & FLY", "#8a74d6", "Pull the stick straight back to reverse, still facing ahead. Flyers never stop: stick up climbs, down dives (a swoop!), left and right turn. ROLL dodges shots, LOOP shakes a chaser. The Heli Axolotl flies like a helicopter: stick up flies forward, down backs up, left and right spin it round, let go to hover; hold UP and DOWN to rise and sink, and stop and hold DOWN to land (push the stick to lift off)."],
@@ -3579,6 +3580,8 @@ export function createHud(controls: Controls): Hud {
                   ? tune.aaReload
                   : ability === "flares"
                     ? tune.flareCooldown
+                    : ability === "shieldbash"
+                      ? tune.shieldBashCooldown
                     : ability === "gunswap"
                       ? tune.gunSwapTime
                       : tune.healFlagCooldown;
@@ -3598,6 +3601,8 @@ export function createHud(controls: Controls): Hud {
                   ? "#5d7f3e"
                   : ability === "flares"
                     ? "#ff9f1c"
+                    : ability === "shieldbash"
+                      ? "#3f7fe0"
                     : ability === "gunswap"
                       ? "#8e2f4a"
                       : "#2fd48c";
@@ -3618,6 +3623,8 @@ export function createHud(controls: Controls): Hud {
                     ? flaresOn
                       ? `<small>FLARES</small>${Math.ceil(me.flareT)}s`
                       : "<small>CHAFF</small>FLARES"
+                    : ability === "shieldbash"
+                      ? "<small>SHIELD</small>BASH"
                     : ability === "gunswap"
                       ? `<small>SWITCH TO</small>${me.gunMode === 1 ? "TURRET" : "SNIPER"}`
                       : "<small>HEAL</small>FLAG";
@@ -3761,6 +3768,9 @@ export function createHud(controls: Controls): Hud {
         const loaded = Math.round((1 - Math.min(1, left / tune.bashCooldown)) * 36) * 10;
         thrLook = left > 0 ? `<small>BASH</small><b>${Math.ceil(left)}</b>` : "BASH";
         thrBg = left > 0 ? `conic-gradient(#c96838 ${loaded}deg, #8fa3b8 ${loaded}deg)` : "#c96838";
+      } else if (me.def.weapon === "sword") {
+        thrLook = "SWORD";
+        thrBg = "#3f9e57";
       } else if (me.def.weapon === "sniper") {
         const left = Math.max(0, me.throwCd);
         const loaded = Math.round((1 - Math.min(1, left / tune.sniperReload)) * 36) * 10;
@@ -3809,7 +3819,9 @@ export function createHud(controls: Controls): Hud {
       const isAxo = me.def.id === "axolotl";
       const blade = !!me.def.blade;
       const smoker = !!me.def.smoke;
-      const canDive = isAxo || blade || smoker || (me.def.dive && (me.medium === "water" || me.diving));
+      // On land the Mech Frog's Dive button changes its form; in the water it dives like any other diver.
+      const changer = !!me.def.leapForm && me.medium !== "water" && !me.diving;
+      const canDive = isAxo || blade || smoker || changer || (me.def.dive && (me.medium === "water" || me.diving));
       dive.style.display = canDive ? "flex" : "none";
       if (blade) {
         // The Mammoth's BLADE: held, it raises the bulldozer blade as a wall; the ring is the wall's health, and a
@@ -3825,6 +3837,10 @@ export function createHud(controls: Controls): Hud {
         paintBtn(dive, ready ? "#7d8794" : `conic-gradient(#7d8794 ${fill}deg, #b9c3cf ${fill}deg)`);
         dive.style.opacity = ready ? "1" : "0.78";
         setText(dive, ready ? "SMOKE" : `${Math.ceil(left)}s`);
+      } else if (changer) {
+        paintBtn(dive, me.leaping ? "#3f7fe0" : "#5fcf5a");
+        dive.style.opacity = "";
+        setText(dive, me.leaping ? "FIGHT" : "HOP");
       } else if (isAxo) {
         const left = Math.max(0, me.bombCd);
         const ready = left <= 0;

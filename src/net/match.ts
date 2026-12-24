@@ -22,8 +22,9 @@ export const ONLINE_MAX = 8;
  * Bumped to 4 for deltas built on the snapshot each guest says it holds (codec.ts PeerDeltaState.ack): an older
  * phone sends no such word and reads deltas the old way, so the two can't share a room.
  * Bumped to 5 for the Night Bat's bomber: its guns and nuke ride in snapshots and events an older phone can't read.
+ * Bumped to 6 for the Mech Frog: the two phones have to agree on how it moves and which form it's in.
  */
-export const SETUP_VERSION = 5;
+export const SETUP_VERSION = 6;
 
 export interface Seat {
   team: Team;
