@@ -622,3 +622,33 @@ That verdict was one too many decided by chance, so the shots changed before rou
   frames by less than half a level of 255 on average.
 - Cost: level with the live game (0.3% less; two runs of the live game differ by 3.8%), on the software renderer. It isn't
   timed on a real phone.
+
+## Bar gate 22: Home Isle at midday at phone size on Normal (looking back at the base), with round 24, vs Sky: Children of the Light (village)
+
+- **Lost** (1 judge). The land is no longer the gap; the sky by the sun is: "exactly where its long cast shadows place the sun,
+  [the sky] is a bleached cream sheet with almost no gradient, sun glow or cloud forms, so the light has no visible source and the
+  mountains read as hard-edged blue-grey cutouts pasted on top".
+- Next: a warm-to-blue gradient, rim-lit cumulus round the sun, and warm haze at the mountains' feet.
+
+## Round 25: Home Isle at midday, at phone size on Normal (toward the sun, from two sides)
+
+- Change: a sky worth looking at by the sun.
+  - Round 23's glow was a wide veil that bleached a third of the sky. Now it's a pool of warm gold low under the sun, falling off
+    in every direction through cream into blue within about 40 degrees.
+  - A tall heap of cumulus stands to each side of it, with the glow open between them. There was nothing there but the low bank.
+    The rest of the sky's clouds are the ones it always had.
+  - A big cloud with the sun behind it shades to a cool blue body with burning edges. The small thin ones higher up stay light:
+    shaded as deeply, they looked dirty.
+  - The far mountains there stand up out of warm haze, in the same color as the sky's, with their feet lost in it. They pass
+    through cream first: gold straight over their blue is grey.
+- Ship gate against the live game, with round 24 (1 judge, two phone-size frames): **won on both**. "A warm gold sun glow sits
+  against real blue and is framed by cumulus", while the live build "bleaches the right half of the sky to blank grey-cream".
+- With it, a fix to round 23's shadows under the animals. That round said they lie whole along a slope. They did from the feet to
+  the tip, but where the land rose to one side they were still cut off along a straight line (seen in Reef, Bluffs and
+  Timberlands). Their far end is now drawn a little nearer the camera, in depth alone, so the ground can't cut into it.
+- Easy to spot: flying rivals against the sky, 17 of them seen three ways. Toward the sun they stand out 5% less than in the live
+  game, which puts them level with the other two directions, where nothing changed. The ground is as it was.
+- Checked by eye, not judged: every world at phone size toward the sun, and Home Isle in the morning, at sunset, at night and
+  on High. Rain, storms, lava and night have no such glow, as before.
+- Cost: level with the live game (0.3% less; two runs of the live game differ by 0.4%), on the software renderer. It isn't
+  timed on a real phone.

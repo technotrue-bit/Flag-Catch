@@ -40,6 +40,9 @@ export const FLAG_DARK = 0.6;
  */
 export const SHADOW_TINT: readonly [number, number, number] = [0.055, 0.125, 0.4];
 
+/** How far (meters) a shadow's tip is pulled toward the camera, in depth alone, so a rise beside it doesn't hide it. */
+export const SHADOW_PULL = 0.8;
+
 /** A capsule shadow's shape (meters), worked out from the caster's size and how high it is off the ground. */
 export interface CapsuleShape {
   /** The contact patch's half-sizes across and along the caster. */
@@ -93,6 +96,10 @@ void main() {
 	vFoot = aFoot;
 	vSun = aSun;
 	#include <project_vertex>
+	// In depth alone, its far end is drawn a little nearer the camera, so land that rises to one side of it doesn't cut it
+	// off. Not at the feet, where it would show over the wheels.
+	vec4 fcNearer = projectionMatrix * vec4( mvPosition.xyz * ( 1.0 - ${SHADOW_PULL.toFixed(1)} * ( position.x + 0.5 ) / max( length( mvPosition.xyz ), 3.0 ) ), 1.0 );
+	gl_Position.z = fcNearer.z / fcNearer.w * gl_Position.w;
 	vec4 fcAt = modelMatrix * instanceMatrix * vec4( transformed, 1.0 );
 	// Far away a shadow is a speck: it fades out before the fog would turn it into a smudge.
 	vNear = 1.0 - smoothstep( 70.0, 120.0, distance( fcAt.xz, cameraPosition.xz ) );

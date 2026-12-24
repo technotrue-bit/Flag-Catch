@@ -1387,6 +1387,9 @@ export interface BackdropLook {
   time: Daytime;
   /** Extra haze (rain, storms). */
   haze: number;
+  /** How bright the haze under the sun is (see SkyLook), and its color. */
+  sunward: number;
+  sunHaze: THREE.Color;
 }
 
 /** How each light of day tints the far world, and how much its lights are on. */
@@ -1422,6 +1425,8 @@ export function backdropMesh(geo: THREE.BufferGeometry, look: BackdropLook, wate
       uSunDir: { value: SUN_DIR.clone() },
       uLights: { value: l.lights },
       uHazeAdd: { value: look.haze },
+      uSunward: { value: look.sunward },
+      uSunHaze: { value: look.sunHaze },
       // The air's own hue (see airHue), shared with the land's haze.
       uAir: { value: ATMO3 },
       uFlash: { value: 0 },
@@ -1437,6 +1442,8 @@ export function backdropMesh(geo: THREE.BufferGeometry, look: BackdropLook, wate
       uniform vec3 uSunDir;
       uniform float uLights;
       uniform float uHazeAdd;
+      uniform float uSunward;
+      uniform vec3 uSunHaze;
       uniform vec4 uAir;
       uniform float uFlash;
       uniform float uWaterY;
@@ -1497,6 +1504,10 @@ export function backdropMesh(geo: THREE.BufferGeometry, look: BackdropLook, wate
         vec3 sky = mix( mix( uSky, uAir.yzw * 0.55, 0.6 ), uGlow, clamp( ( 0.3 + 0.7 * sunAz * sunAz ) * uGlowAmt, 0.0, 1.0 ) );
         float haze = clamp( aAnchor.w + uHazeAdd + life * 0.5, 0.0, 1.0 );
         col = mix( col, sky, haze );
+        // Under the sun the haze is bright and warm, as the sky is there: mountains stand up out of it, their feet lost in it.
+        // (Through cream first: gold straight over blue is grey.)
+        float into = uSunward * exp( -7.0 * ( 1.0 - sunAz ) ) * ( 0.3 + 0.6 * exp( -16.0 * max( off.y, 0.0 ) ) );
+        col = mix( mix( col, vec3( 1.0, 1.0, 0.96 ), into ), uSunHaze, into * into );
         // Misty at the waterline.
         float low = 1.0 - smoothstep( -0.004, 0.02, off.y );
         col = mix( col, uFog, low * ( 0.3 + 0.5 * haze ) );

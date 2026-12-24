@@ -1,9 +1,11 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
+import { SUN_DIR } from "./atmos";
+import { backdropMesh } from "./backdrop";
 import { CARD_KINDS, type Puff, STRIP_LOW, STRIP_TALL, cardPuffs, cloudPuffs } from "./cloudbank";
 import { mulberry32 } from "./rng";
 import { lightFor } from "./daytime";
-import { buildClouds, buildSkyDome, cloudLightFor, skyLookFor } from "./sky";
+import { buildClouds, buildSkyDome, cloudLightFor, skyLookFor, sunHaze } from "./sky";
 import { WORLDS, type WorldPalette } from "./worlds";
 
 const TAU = Math.PI * 2;
@@ -56,6 +58,40 @@ describe("the far cumulus", () => {
       expect(highest(fair, ahead - 50, ahead - 12)).toBeGreaterThan(0.24);
       expect(highest(fair, ahead + 12, ahead + 50)).toBeGreaterThan(0.24);
     }
+  });
+});
+
+describe("the clouds by the sun", () => {
+  const sun = (Math.atan2(SUN_DIR.z, SUN_DIR.x) * 180) / Math.PI;
+  const inside = (off: number, from: number, to: number) => {
+    const turn = ((off + 540) % 360) - 180;
+    return turn >= from && turn <= to;
+  };
+  /** The highest cloud on the horizon between two bearings from the sun (degrees). */
+  const by = (puffs: Puff[], from: number, to: number) => Math.max(0, ...puffs.filter((p) => p.y < 0.35 && inside((p.x * 180) / Math.PI - sun, from, to)).map((p) => p.y + p.r));
+
+  it("stand tall on both sides of it, and leave its glow open between them", () => {
+    const gap = by(fair, -12, 12);
+    expect(gap).toBeLessThan(0.17);
+    for (const side of [by(fair, -40, -15), by(fair, 15, 40)]) expect(side).toBeGreaterThan(1.6 * gap);
+  });
+
+  it("melt into the same warm haze as the sky and the mountains there: gold, and never lemon", () => {
+    for (const world of WORLDS)
+      for (const time of ["morning", "day", "sunset"] as const) {
+        const haze = sunHaze(lightFor(world.palette, time).palette, time);
+        expect(haze.r, world.id).toBeGreaterThan(haze.g);
+        expect(haze.g, world.id).toBeGreaterThan(haze.b);
+        expect(haze.g, world.id).toBeLessThan(1);
+      }
+    const P = lightFor(WORLDS[0].palette, "day").palette;
+    const look = skyLookFor("day", 0, false);
+    const dome = buildSkyDome(P, look).material as THREE.ShaderMaterial;
+    const far = backdropMesh(new THREE.BufferGeometry(), { sky: P.skyHorizon, fog: P.fog, glow: look.glow, glowAmount: look.glowAmount, time: "day", haze: 0, sunward: look.sunward, sunHaze: sunHaze(P, "day") }, 0).mesh.material as THREE.ShaderMaterial;
+    expect(far.uniforms.uSunHaze.value).toEqual(dome.uniforms.uSunHaze.value);
+    expect(far.uniforms.uSunward.value).toBe(dome.uniforms.uSunward.value);
+    // Through cream first: gold straight over the mountains' blue is grey.
+    expect(far.vertexShader).toMatch(/mix\( mix\( col, vec3\( 1\.0, 1\.0, 0\.96 \), into \), uSunHaze, into \* into \)/);
   });
 });
 

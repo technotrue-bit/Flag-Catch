@@ -200,6 +200,12 @@ export function cloudGlow(P: WorldPalette, time: Daytime): string {
   return mixHex(P.skyHorizon, cloudLightFor(P, time, false, false).lit, 0.55);
 }
 
+/** The warm haze under the sun (linear), shared by the sky, the clouds' feet and the far mountains' (see backdrop.ts), so they melt into one another. */
+export function sunHaze(P: WorldPalette, time: Daytime): THREE.Color {
+  // Kept under full white in green: brighter, gold turns lemon. Morning and evening it's nearer the sun's own color.
+  return new THREE.Color(1.15, 0.97, 0.66).lerp(new THREE.Color(P.sun), time === "day" ? 0.2 : 0.6);
+}
+
 function cloudUniforms(light: CloudLight) {
   return {
     uCloudLit: { value: new THREE.Color(light.lit) },
@@ -211,21 +217,23 @@ function cloudUniforms(light: CloudLight) {
 
 /**
  * A cloud's color, the same for the far ones and those overhead, from `k` (how sunlit it is, how open to the sky, how
- * thin its edge) and `behind` (how nearly the sun is right behind it).
+ * thin its edge), `behind` (how nearly the sun is right behind it) and `solid` (how much its body shades with the sun
+ * there: the far heaps in full, the small thin ones higher up hardly at all).
  */
 const CLOUD_COLOR = /* glsl */ `
       uniform vec3 uCloudLit;
       uniform vec3 uCloudShade;
       uniform float uCloudRim;
       uniform vec2 uCloudDeep;
-      vec3 cloudColor(vec3 k, float behind) {
-        vec3 cloud = uCloudShade * mix(uCloudDeep.x, uCloudDeep.y, k.g);
-        // Curved, so there are as many soft middle tones to the eye as there are in the light. With the sun behind it a
-        // cloud turns its shaded side to you, which leaves its edges room to burn.
+      vec3 cloudColor(vec3 k, float behind, float solid) {
+        // With the sun behind it a cloud turns its shaded side to you, cooler and deeper, and its edges burn.
+        float back = smoothstep(0.55, 0.9, behind) * solid * uCloudRim;
+        vec3 cloud = uCloudShade * mix(uCloudDeep.x - 0.2 * back, uCloudDeep.y, k.g) * mix(vec3(1.0), vec3(0.6, 0.69, 0.88), back);
+        // Curved, so there are as many soft middle tones to the eye as there are in the light.
         float lit = min(k.r * 1.3, 1.0);
-        cloud = mix(cloud, uCloudLit, lit * lit * (1.0 - 0.7 * pow(behind, 4.0) * uCloudRim));
+        cloud = mix(cloud, uCloudLit, lit * lit * (1.0 - 0.72 * back));
         // A bright rim where an edge catches the sun, and light through thin edges with the sun behind them.
-        return cloud + uCloudLit * (0.32 * k.b * k.b * k.b * k.r + k.b * (0.02 + 0.9 * pow(behind, 3.0))) * uCloudRim;
+        return cloud + uCloudLit * (0.32 * k.b * k.b * k.b * k.r + k.b * (0.02 + 0.9 * pow(behind, 3.0) + 0.9 * back * k.b)) * uCloudRim;
       }`;
 
 /**
@@ -313,7 +321,7 @@ export function buildClouds(rng: () => number, def: WorldDef, weather: WeatherSt
         vec3 n = vec3( k.xy * 2.0 - 1.0, 0.0 );
         n.z = sqrt( max( 1.0 - dot( n.xy, n.xy ), 0.0 ) );
         float lit = smoothstep( -0.05, 0.92, dot( n, vSun ) ) * mix( 0.62, 1.0, vCard.x ) * ( 1.0 - 0.45 * vCard.y );
-        vec3 col = cloudColor( vec3( lit, k.b, pow( 1.0 - n.z, 2.0 ) ), vCard.w );
+        vec3 col = cloudColor( vec3( lit, k.b, pow( 1.0 - n.z, 2.0 ) ), vCard.w, 0.12 );
         // Far ones melt into the horizon's haze.
         gl_FragColor = vec4( mix( col, uHorizon, 0.5 * vCard.z ), c.a );
         #include <colorspace_fragment>
@@ -378,6 +386,7 @@ export function buildSkyDome(P: WorldPalette, look: SkyLook = PLAIN_SKY): THREE.
       uNight: { value: look.night },
       uBank: { value: look.bank },
       uSunward: { value: look.sunward },
+      uSunHaze: { value: sunHaze(P, look.time) },
       tClouds: { value: null as THREE.Texture | null },
       ...cloudUniforms(light),
       // What their feet melt into: the horizon's haze, bright with sunlight on a fair day.
@@ -402,6 +411,7 @@ export function buildSkyDome(P: WorldPalette, look: SkyLook = PLAIN_SKY): THREE.
       uniform float uNight;
       uniform float uBank;
       uniform float uSunward;
+      uniform vec3 uSunHaze;
       uniform sampler2D tClouds;
       uniform vec3 uCloudFeet;
       uniform float uTime;
@@ -427,10 +437,11 @@ export function buildSkyDome(P: WorldPalette, look: SkyLook = PLAIN_SKY): THREE.
         // Under the sun the haze is bright and warm right down to the horizon, so you can tell where it stands without it
         // being in view: first white (or the hour's own glow, morning and sunset), then gold in the middle. (Gold straight
         // over blue is lavender, or grey.)
-        float sunward = uSunward * pow(az, 6.0);
-        vec3 sunHaze = mix(vec3(1.0, 0.92, 0.72), uSun, 0.5) * 1.35;
-        col = mix(col, mix(vec3(1.04, 1.06, 1.08), uGlow * 1.25, uGlowAmt), uSunward * az * az * az * exp(-max(y, 0.0) * 1.5));
-        col = mix(col, sunHaze, sunward * exp(-max(y, 0.0) * 3.2));
+        float up = max(y - 0.08, 0.0);
+        float off = 2.0 * (1.0 - az) + 1.7 * up * up;
+        float sunward = uSunward * exp(-off * 9.0);
+        col = mix(col, mix(vec3(1.0, 1.0, 0.98), uGlow * 1.25, uGlowAmt), uSunward * exp(-off * 3.4));
+        col = mix(col, uSunHaze, sunward * 0.92);
         // The heaped clouds (see cloudbank.ts): how sunlit each part is, how open to the sky, how thin its edge.
         float cloudy = 0.0;
         if (uBank > 0.0) {
@@ -438,10 +449,10 @@ export function buildSkyDome(P: WorldPalette, look: SkyLook = PLAIN_SKY): THREE.
           vec2 at = vec2(atan(d.z, d.x) * 0.15915494 + 0.012 * sin(uTime * 0.012), (0.5 * log((1.0 + yc) / (1.0 - yc)) - (${STRIP_LOW.toFixed(4)})) / ${STRIP_TALL.toFixed(8)});
           if (at.y > 0.0 && at.y < 1.0) {
             vec4 c = texture2D(tClouds, at);
-            vec3 cloud = cloudColor(c.rgb / max(c.a, 0.004), s);
+            vec3 cloud = cloudColor(c.rgb / max(c.a, 0.004), s, 1.0 - 0.85 * smoothstep(0.16, 0.3, y));
             // Their feet melt into the bright haze, so the whole bank glows behind the hills.
             cloud = mix(cloud, uCloudFeet, 0.85 * exp(-max(y, 0.0) * 11.0));
-            cloud = mix(cloud, sunHaze, 0.5 * sunward * exp(-max(y, 0.0) * 5.0));
+            cloud = mix(cloud, uSunHaze, 0.75 * sunward * exp(-max(y, 0.0) * 8.0));
             cloudy = c.a * (1.0 - smoothstep(0.95, 1.0, at.y));
             col = mix(col, cloud, cloudy);
           }
