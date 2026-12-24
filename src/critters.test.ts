@@ -463,4 +463,24 @@ describe("the cast", () => {
       expect(has(red, BLUE), id).toBe(false);
     }
   });
+
+  it("wheels are round and detailed up close, and plain drums in the crowd", () => {
+    const tris = (o: THREE.Object3D) => {
+      let n = 0;
+      o.traverse((c) => ((c as THREE.Mesh).isMesh ? (n += (c as THREE.Mesh).geometry.index!.count / 3) : 0));
+      return n;
+    };
+    const wolf = buildAnimal("wolf", BLUE);
+    const wheels = wolf.wheels.reduce((n, w) => n + tris(w), 0);
+    expect(wheels).toBeGreaterThan(4000);
+    // The whole far wolf, wheels and all, stays a fraction of the near one.
+    expect(wolf.far.index!.count / 3).toBeLessThan(12000);
+    for (const w of wolf.wheels) {
+      expect(meshes(w)).toBe(1);
+      // It stands on the ground, whichever way it's turned (its tread may dig in a little).
+      const b = box(w);
+      expect(b.min.y).toBeGreaterThan(-0.03);
+      expect(b.min.y).toBeLessThan(0.03);
+    }
+  });
 });

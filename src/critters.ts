@@ -9,7 +9,7 @@
  * robot, walks, swings its sword and folds itself up into a hopping frog.
  */
 import * as THREE from "three";
-import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { mergeGeometries, toCreasedNormals } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { WING_BONES, type Ring, type WingEnd, barGeo, hullGeo, panelGeo, skinGeo } from "./bomber";
 import { EYE_SHAPE, type Face, FACE_PARS_FRAGMENT, FACE_PARS_VERTEX, FACE_VERTEX, faced } from "./face";
@@ -333,17 +333,169 @@ function nearestBall(g: THREE.Group, x: number, y: number, z: number): string | 
   return best;
 }
 
-/** A spinning wheel: tire, hub cap and one bright spoke so the spin shows. */
-function wheel(x: number, y: number, z: number, r: number, w: number, hub = METAL): THREE.Group {
+/** Mark a part as fine detail: drawn up close, left out of the crowd shape far off. */
+function fine<T extends THREE.Object3D>(o: T): T {
+  o.userData.fine = true;
+  return o;
+}
+
+/** Mark a part as the crowd shape's plain stand-in for fine detail: never drawn up close. */
+function farOnly<T extends THREE.Object3D>(o: T): T {
+  o.userData.farOnly = true;
+  return o;
+}
+
+/** How a ride's bare metal takes the light (see plush.ts): hard, with some of an eye's shine. */
+const STEEL = -0.4;
+/** Rubber: hard plastic with its highlight taken off. */
+const RUBBER = 0.35;
+function finish<T extends THREE.Mesh>(m: T, soft: number): T {
+  m.userData.soft = soft;
+  return m;
+}
+
+/** A tire's cross-section, as shares of the wheel's radius and half its width: a bulging sidewall and a rolled shoulder. */
+const TIRE_PROFILE = [[0.6, -0.74], [0.66, -0.92], [0.78, -1], [0.88, -0.95], [0.945, -0.8], [0.96, -0.55], [0.96, 0.55], [0.945, 0.8], [0.88, 0.95], [0.78, 1], [0.66, 0.92], [0.6, 0.74]] as const;
+/** The rim's rolled lip and the barrel behind it, then the dish sunk inside, on the wheel's outer face. */
+const RIM_LIP = [[0.66, 0.78], [0.645, 0.93], [0.6, 0.97], [0.555, 0.9], [0.53, 0.4]] as const;
+const RIM_DISH = [[0.54, 0.4], [0.25, 0.46], [0, 0.5]] as const;
+const RIM = "#aeb6c4";
+const RIM_DARK = "#3c3f4d";
+/** The dark frame slung under a kart's bodywork, which its suspension hangs from. */
+const CHASSIS = "#3a3d4b";
+
+/** A profile (see TIRE_PROFILE) turned round a wheel's axle, the x axis. */
+function turned(profile: ReadonlyArray<readonly [number, number]>, r: number, w: number, segments: number): THREE.BufferGeometry {
+  return new THREE.LatheGeometry(profile.map(([a, b]) => new THREE.Vector2(a * r, (b * w) / 2)), segments).rotateZ(-Math.PI / 2);
+}
+
+interface WheelShapes {
+  tire: THREE.BufferGeometry;
+  tread: THREE.BufferGeometry;
+  lip: THREE.BufferGeometry;
+  dish: THREE.BufferGeometry;
+  spokes: THREE.BufferGeometry;
+  nuts: THREE.BufferGeometry;
+}
+const wheelShapes = new Map<string, WheelShapes>();
+/** The shapes of a wheel this size, made once. */
+function shapesOf(r: number, w: number): WheelShapes {
+  const key = `${r}|${w}`;
+  let s = wheelShapes.get(key);
+  if (s) return s;
+  const h = w / 2;
+  const segments = r > 0.3 ? 28 : 20;
+  /** `n` copies of a box round the axle, each `out` from it and `across` along it (by turns, left and right, if `stagger`). */
+  const round = (n: number, size: V3, out: number, across: number, stagger = false, twist = 0): THREE.BufferGeometry => {
+    const m = new THREE.Matrix4();
+    const e = new THREE.Euler();
+    return mergeGeometries(Array.from({ length: n }, (_, k) => {
+      const side = stagger && k % 2 ? -1 : 1;
+      m.makeTranslation(side * across, out, 0).multiply(new THREE.Matrix4().makeRotationFromEuler(e.set(0, side * twist, 0)));
+      return new THREE.BoxGeometry(...size).applyMatrix4(m).applyMatrix4(new THREE.Matrix4().makeRotationX((k / n) * Math.PI * 2));
+    }))!;
+  };
+  const lugs = r > 0.3 ? 26 : 18;
+  s = {
+    tire: turned(TIRE_PROFILE, r, w, segments),
+    // Two staggered rows of chunky blocks, slanted into arrows, meeting in the middle.
+    tread: round(lugs, [h * 1.02, r * 0.09, ((Math.PI * 2 * r) / lugs) * 0.92], r * 0.955, h * 0.47, true, 0.3),
+    lip: turned(RIM_LIP, r, w, segments),
+    dish: turned(RIM_DISH, r, w, segments),
+    spokes: round(5, [h * 0.3, r * 0.44, r * 0.13], r * 0.33, h * 0.62),
+    nuts: round(5, [h * 0.14, r * 0.06, r * 0.06], r * 0.17, h * 0.8),
+  };
+  wheelShapes.set(key, s);
+  return s;
+}
+
+/**
+ * A spinning wheel: a round rubber tire with a rolled shoulder and chunky tread, round a sunk rim with five spokes, a
+ * hub and its nuts on the outer face (both faces of a wheel in the middle, a bike's). The crowd far off gets a plain
+ * drum of the same size.
+ */
+function wheel(x: number, y: number, z: number, r: number, w: number, rim = RIM): THREE.Group {
   const g = new THREE.Group();
   g.position.set(x, y, z);
   // Its size, for the spray and tracks it leaves (see spray.ts).
   g.userData.radius = r;
   g.userData.tread = w;
-  g.add(cyl(TIRE, r, w, 0, 0, 0, 0, 0, Math.PI / 2));
-  g.add(cyl(hub, r * 0.55, w + 0.04, 0, 0, 0, 0, 0, Math.PI / 2, false));
-  g.add(rbox("#fffdf6", w + 0.06, r * 1.3, r * 0.22, 0, 0, 0, 0.02));
+  const s = shapesOf(r, w);
+  g.add(finish(part(s.tire, TIRE), RUBBER), finish(part(s.tread, TIRE, false), RUBBER));
+  for (const side of x === 0 ? [1, -1] : [Math.sign(x)]) {
+    const face = [
+      finish(part(s.lip, rim, false), STEEL),
+      finish(part(s.dish, RIM_DARK, false), 0),
+      finish(part(s.spokes, rim, false), STEEL),
+      finish(part(s.nuts, METAL, false), STEEL),
+      finish(cyl(rim, r * 0.23, w * 0.13, (side * w * 0.68) / 2, 0, 0, 0, 0, Math.PI / 2, false), STEEL),
+    ];
+    // Made for the right side: turned about for the left.
+    if (side < 0) for (const m of face.slice(0, 4)) m.rotation.y = Math.PI;
+    g.add(...face);
+  }
+  // The brake drum closing its inner face.
+  if (x !== 0) g.add(cyl(RIM_DARK, r * 0.64, w * 0.2, -Math.sign(x) * w * 0.3, 0, 0, 0, 0, Math.PI / 2, false));
+  g.children.forEach(fine);
+  g.add(farOnly(cyl(TIRE, r, w, 0, 0, 0, 0, 0, Math.PI / 2)), farOnly(cyl(rim, r * 0.58, w + 0.03, 0, 0, 0, 0, 0, Math.PI / 2)));
   return g;
+}
+
+/** A straight eight-sided rod from `a` to `b`: suspension arms and struts, cheaper than a limb. */
+const rodGeo = new THREE.CylinderGeometry(0.5, 0.5, 1, 8);
+function rod(color: string, r: number, a: V3, b: V3): THREE.Mesh {
+  const dir = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+  const m = part(rodGeo, color, false);
+  m.scale.set(r * 2, Math.max(0.01, dir.length()), r * 2);
+  m.position.set((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2);
+  m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+  return m;
+}
+
+/**
+ * What holds a wheel out from the chassis: a hub on a stub axle, two wishbones from the chassis side (at x = `inner`)
+ * and a coil spring over its damper, leaning in. They're the body's, so they don't spin, and only drawn up close.
+ */
+function suspension(x: number, y: number, z: number, w: number, inner: number, spring: string): THREE.Mesh[] {
+  const s = Math.sign(x);
+  const hub = x - s * (w * 0.36);
+  const base = s * (inner - 0.06);
+  const top: V3 = [s * (inner + 0.02), y + 0.42, z];
+  const foot: V3 = [hub - s * 0.08, y - 0.04, z];
+  const at = (t: number): V3 => [top[0] + (foot[0] - top[0]) * t, top[1] + (foot[1] - top[1]) * t, z];
+  const parts = [cyl("#5a5f6e", y * 0.3, 0.1, hub, y, z, 0, 0, Math.PI / 2, false), rod(METAL, 0.045, [base, y, z], [hub, y, z]), rod(METAL, 0.035, top, foot)];
+  for (const d of [-1, 1]) {
+    parts.push(rod("#4a4f5e", 0.034, [base, y + 0.13, z + d * 0.2], [hub, y + 0.1, z]));
+    parts.push(rod("#4a4f5e", 0.034, [base, y - 0.1, z + d * 0.2], [hub, y - 0.09, z]));
+  }
+  // The spring's turns.
+  for (let k = 0; k < 5; k++) parts.push(rod(spring, 0.075, at(0.14 + k * 0.15), at(0.22 + k * 0.15)));
+  return parts.map((m) => fine(finish(m, m.userData.color === spring ? 0 : STEEL)));
+}
+
+const archShapes = new Map<string, THREE.BufferGeometry>();
+/**
+ * A fender arching over a wheel at (x, y, z): `w` wide, `r` from the axle to its underside, from `from` to `to`
+ * (radians up from straight ahead).
+ */
+function fender(color: string, x: number, y: number, z: number, r: number, w: number, from = 0.25, to = 2.9): THREE.Mesh {
+  const key = `${r}|${w}|${from}|${to}`;
+  let g = archShapes.get(key);
+  if (!g) {
+    const t = 0.045;
+    const bevel = 0.022;
+    const shape = new THREE.Shape();
+    shape.absarc(0, 0, r + t, from, to, false);
+    shape.absarc(0, 0, r, to, from, true);
+    shape.closePath();
+    g = new THREE.ExtrudeGeometry(shape, { depth: w - bevel * 2, curveSegments: 14, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 2 });
+    // Drawn facing +z; its width goes along x, and its start to the front (+z).
+    g = toCreasedNormals(g.translate(0, 0, -w / 2 + bevel).rotateY(-Math.PI / 2), 0.7);
+    archShapes.set(key, g);
+  }
+  const m = part(g, color);
+  m.position.set(x, y, z);
+  return m;
 }
 
 /** A neck scarf in the team color, a soft padded roll with a tail hanging down behind. */
@@ -451,10 +603,12 @@ function makeAnimal(id: string, team: string): AnimalRig {
   switch (id) {
     case "lion": {
       // Quad bike.
-      add(rbox("#e84d5b", 1.35, 0.42, 1.95, 0, 0.62, 0, 0.16));
+      add(rbox("#e84d5b", 1.0, 0.42, 1.95, 0, 0.66, 0, 0.16));
+      add(rbox(CHASSIS, 0.86, 0.26, 1.8, 0, 0.42, 0, 0.06));
       add(rbox(team, 0.3, 0.06, 1.97, 0, 0.85, 0, 0.02));
-      for (const [x, z] of [[-0.78, 0.66], [0.78, 0.66], [-0.78, -0.66], [0.78, -0.66]] as const) {
-        add(rbox("#c23a48", 0.48, 0.12, 0.72, x, 0.95, z, 0.05));
+      for (const [x, z] of [[-0.86, 0.7], [0.86, 0.7], [-0.86, -0.7], [0.86, -0.7]] as const) {
+        add(fender("#c23a48", x * 0.96, 0.42, z, 0.47, 0.46, z > 0 ? 0.55 : 0.4, z > 0 ? 2.75 : 2.6));
+        add(...suspension(x, 0.4, z, 0.34, 0.48, "#ffd166"));
         wheelAt(wheel(x, 0.4, z, 0.4, 0.34));
       }
       add(rbox(TIRE, 0.7, 0.16, 0.7, 0, 0.92, -0.3, 0.07));
@@ -775,18 +929,23 @@ function makeAnimal(id: string, team: string): AnimalRig {
     }
     case "wolf": {
       // Buggy with a launcher on the hood and a roll cage.
-      add(rbox("#2fb59a", 1.55, 0.46, 2.3, 0, 0.66, 0, 0.16));
-      add(rbox("#23917b", 1.3, 0.28, 0.9, 0, 0.96, 0.62, 0.1));
+      add(rbox("#2fb59a", 1.26, 0.46, 2.3, 0, 0.7, 0, 0.16));
+      add(rbox(CHASSIS, 1.1, 0.26, 2.16, 0, 0.44, 0, 0.06));
+      add(rbox("#23917b", 1.08, 0.28, 0.9, 0, 0.98, 0.62, 0.1));
       add(rbox(team, 0.32, 0.06, 2.32, 0, 0.9, 0, 0.02));
-      for (const [x, z] of [[-0.86, 0.8], [0.86, 0.8], [-0.86, -0.8], [0.86, -0.8]] as const) wheelAt(wheel(x, 0.44, z, 0.44, 0.38));
+      for (const [x, z] of [[-1.02, 0.8], [1.02, 0.8], [-1.02, -0.8], [1.02, -0.8]] as const) {
+        add(fender("#23917b", x * 0.95, 0.47, z, 0.52, 0.5, 0.6, 2.75));
+        add(...suspension(x, 0.44, z, 0.38, 0.6, "#ffd166"));
+        wheelAt(wheel(x, 0.44, z, 0.44, 0.38));
+      }
       // A long barrel on the hood, poking out past the front, with a red muzzle.
       add(rbox(TIRE, 0.34, 0.2, 0.46, 0, 1.12, 0.5, 0.06));
       add(cyl("#2b2a3a", 0.15, 1.75, 0, 1.24, 1.05, Math.PI / 2));
       add(cyl("#ff6b5b", 0.19, 0.16, 0, 1.24, 1.95, Math.PI / 2));
       add(ball("#1a1524", 0.2, 0.2, 0.04, 0, 1.24, 2.03, false));
       for (const s of [-1, 1]) {
-        add(limb(METAL, 0.05, [s * 0.65, 0.9, -0.85], [s * 0.6, 2.2, -0.65]));
-        add(limb(METAL, 0.05, [s * 0.6, 2.2, -0.65], [s * 0.6, 1.0, 0.1]));
+        add(limb(METAL, 0.05, [s * 0.55, 0.9, -0.95], [s * 0.6, 2.2, -0.65]));
+        add(limb(METAL, 0.05, [s * 0.6, 2.2, -0.65], [s * 0.55, 0.9, 0.12]));
       }
       add(limb(METAL, 0.05, [-0.6, 2.2, -0.65], [0.6, 2.2, -0.65]));
       add(ring(TIRE, 0.22, 0, 1.25, 0.2, -0.5, true));
@@ -846,9 +1005,14 @@ function makeAnimal(id: string, team: string): AnimalRig {
     }
     case "goldfish": {
       // A fishbowl on a little cart.
-      add(rbox("#6c7bd9", 1.3, 0.28, 1.4, 0, 0.45, 0, 0.1));
-      add(rbox(team, 1.32, 0.08, 0.3, 0, 0.5, 0, 0.03));
-      for (const [x, z] of [[-0.62, 0.55], [0.62, 0.55], [-0.62, -0.55], [0.62, -0.55]] as const) wheelAt(wheel(x, 0.3, z, 0.3, 0.22));
+      add(rbox("#6c7bd9", 0.96, 0.28, 1.4, 0, 0.47, 0, 0.1));
+      add(rbox(CHASSIS, 0.8, 0.2, 1.26, 0, 0.29, 0, 0.05));
+      add(rbox(team, 0.98, 0.08, 0.3, 0, 0.52, 0, 0.03));
+      for (const [x, z] of [[-0.72, 0.55], [0.72, 0.55], [-0.72, -0.55], [0.72, -0.55]] as const) {
+        add(fender("#5565c4", x * 0.94, 0.32, z, 0.36, 0.32, 0.5, 2.7));
+        add(...suspension(x, 0.3, z, 0.22, 0.46, "#ffd166"));
+        wheelAt(wheel(x, 0.3, z, 0.3, 0.22));
+      }
       add(ball("#f2cf8a", 1.15, 0.32, 1.15, 0, 0.68, 0, false));
       add(ring(WHITE, 0.6, 0, 1.75, 0, Math.PI / 2, true));
       const glass = new THREE.Mesh(
@@ -2159,12 +2323,17 @@ function bake(group: THREE.Group, keep: Set<THREE.Object3D>, furFor: string | nu
   for (const mesh of own) {
     const soft = plush?.soft.get(mesh) ?? 0;
     const col = mesh.userData.color as string;
+    if (mesh.userData.farOnly) {
+      plain.push(dress(mesh, mesh.geometry, col, soft));
+      group.remove(mesh);
+      continue;
+    }
     const eye = mesh.userData.eye as [number, number, number, number] | undefined;
     // What stays its own part on a face (a nose, a hat, a bobble) is rounder near than far.
     const rounder = face && !eye && (mesh.geometry === sphereLo || mesh.geometry === sphereHi);
     const geo = dress(mesh, rounder ? sphereFine : mesh.geometry, eye ? (mesh.userData.iris as string) : col, soft);
     if (eye) for (const m of mesh.userData.far as THREE.Mesh[]) plain.push(dress(m, m.geometry, m.userData.color as string, soft, mesh));
-    else plain.push(rounder ? dress(mesh, mesh.geometry, col, soft) : geo);
+    else if (!mesh.userData.fine) plain.push(rounder ? dress(mesh, mesh.geometry, col, soft) : geo);
     // Fur on the animal's own soft coat: not its eyes, team-colored hat or scarf, or its ride.
     const hair = furFor !== null && soft >= 0.95 ? withFurLength(geo, new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count).fill(FUR_LONG[col] ?? 1), 1)) : null;
     if (hair) pelt.push(faced(hair, spot));
@@ -2188,7 +2357,7 @@ function bake(group: THREE.Group, keep: Set<THREE.Object3D>, furFor: string | nu
   // mergeGeometries keeps the morphs but not that they're deltas.
   merged.morphTargetsRelative = face;
   const baked = new THREE.Mesh(merged, animalMat);
-  baked.userData.plain = mergeGeometries(plain);
+  if (plain.length) baked.userData.plain = mergeGeometries(plain);
   if (face) baked.name = "face";
   group.add(baked);
   if (pelt.length) {
@@ -2620,6 +2789,19 @@ function plushFor(id: string, team: string, root: THREE.Object3D, body: THREE.Ob
     const mesh = o as THREE.Mesh;
     if (!mesh.isMesh || mesh.userData.color === undefined) return;
     out.soft.set(mesh, softness(mesh, pelt, team, coat, HARD_HATS.has(id), mesh.parent === head));
+    // A wheel casts shade as one drum, never on its own tire and rim; other fine detail casts none.
+    const wheel = mesh.parent?.userData.radius === undefined ? null : mesh.parent;
+    if (mesh.userData.fine) {
+      const drum = wheel?.children.find((c) => c.userData.farOnly) as THREE.Mesh | undefined;
+      if (!drum) return;
+      if (!out.blobs.has(drum)) {
+        const b = blobOf(drum.geometry, at.multiplyMatrices(toBody, drum.matrixWorld));
+        for (const c of wheel!.children) out.blobs.set(c, b);
+        out.all.push(b);
+      }
+      return;
+    }
+    if (out.blobs.has(mesh)) return;
     const blob = blobOf(mesh.geometry, at.multiplyMatrices(toBody, mesh.matrixWorld));
     if (blob.radius < 0.06) return;
     out.blobs.set(mesh, blob);
