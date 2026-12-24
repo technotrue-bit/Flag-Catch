@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as THREE from "three";
-import { BAKE_SQUARES, bakeGrid, blurTwice, groundAt, heightGridOf, sampleShade, skyOpen, terrainSun, unpackDepth } from "./bake";
+import { BAKE_SQUARES, SHADE_EDGE, bakeGrid, blurTwice, groundAt, heightGridOf, sampleShade, skyOpen, terrainSun, unpackDepth } from "./bake";
 import { SUN_DIR } from "./atmos";
 
 /** A ground grid built the way buildGround builds it: a PlaneGeometry laid flat, heights from `f`. */
@@ -178,5 +178,14 @@ describe("reading the bake", () => {
     // Off the grid: the nearest square's.
     sampleShade(data, grid, -100, -100, s);
     expect(s.sun).toBeCloseTo(0);
+  });
+
+  it("cuts a shadow's edge closer than its squares, and never so close that it shows them", () => {
+    const [from, to] = SHADE_EDGE;
+    // Evenly about the middle, near enough, so a shadow stays the size of what casts it.
+    expect((from + to) / 2).toBeGreaterThan(0.45);
+    expect((from + to) / 2).toBeLessThan(0.6);
+    expect(to - from).toBeLessThan(0.8);
+    expect(to - from).toBeGreaterThan(0.4);
   });
 });

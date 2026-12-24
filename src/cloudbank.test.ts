@@ -76,6 +76,28 @@ describe("the clouds over the island", () => {
     }
   });
 
+  it("heaps each of them round one broad head, not into chimneys", () => {
+    const wide = TAU / CARD_KINDS;
+    for (let i = 0; i < CARD_KINDS; i++) {
+      const mine = cards.filter((p) => p.x >= i * wide && p.x < (i + 1) * wide);
+      // The outline: how high the cloud stands over its base at each step along it.
+      const step = 0.01;
+      const line = Array.from({ length: Math.floor(wide / step) }, (_, k) => {
+        const x = i * wide + k * step;
+        return Math.max(0, ...mine.map((p) => (Math.abs(x - p.x) < p.r ? p.y + Math.sqrt(p.r * p.r - (x - p.x) ** 2) - p.base : 0)));
+      });
+      const top = Math.max(...line);
+      // Well up toward its top it is one lump, about as broad as it is high. (Two towers side by side make two.)
+      const lumps = line
+        .map((h) => (h > top * 0.7 ? "#" : " "))
+        .join("")
+        .split(/ +/)
+        .filter(Boolean);
+      expect(lumps, `cloud ${i}`).toHaveLength(1);
+      expect(lumps[0].length * step, `cloud ${i}`).toBeGreaterThan(top * 0.6);
+    }
+  });
+
   it("is one draw, placed on the GPU: nothing is worked out again each frame but the time", () => {
     const clouds = buildClouds(mulberry32(41), WORLDS[0], { rain: 0, windX: 0, windZ: 0, windVisual: 0.2 } as never, WORLDS[0].palette, "day");
     const places = (clouds.mesh.geometry.attributes.aPlace as THREE.InstancedBufferAttribute).array.slice();

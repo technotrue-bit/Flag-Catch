@@ -510,3 +510,32 @@ That verdict was one too many decided by chance, so the shots changed before rou
   barely any readable shadow onto it; it needs a warm golden key on the sun-facing slope and canopy tops, deep cool teal
   shade on the far sides, and long clean tree shadows raking across the grass".
 - Next: tree shadows that read on a phone, where they come from a baked map and end up as soft blots.
+
+## Round 22: Home Isle at midday, at phone size on Normal (the opening view, and looking back at the base)
+
+- Change: shadows you can read on a phone, and a calmer lawn for them to fall on.
+  - Phones and the far ground on High get their shadows from a baked map with half-meter squares. It was blurred twice, so
+    trees left soft blots and the gate's shadow died at the edge of its pad. Now it isn't blurred, and the ground cuts each
+    edge closer about its middle (all shade at 20% sun, all sun at 90%), which gives a crown its shape and a post its long,
+    thin shadow out of the same squares. It's no bigger and needs no more lookups.
+  - The warm and cool patches painted into the grass are about half as strong, so the lawn is one green that the light
+    shapes, not a blotchy one.
+  - Clouds take half the sun at most, not 55%, and the midday sun is a little stronger (2.05, from 1.95).
+  - The small clouds over the island have a new shape: one broad round head with a lower one each side. One of the four
+    had two thin towers on a flat shelf, like chimneys. A test now holds them to a single head.
+- Ship gate against the live game, with round 21 (1 judge, two phone-size frames): **won on both**. "Crisp tree and gate
+  shadows pin everything to the hill and give the sun a direction", while the live build's "tree shadows [are] blurred into
+  formless dark smears and the gate cast[s] nothing on the grass past the pad rim".
+- Easy to spot, measured as before against round 20b: rivals stand out as well on average (within 2% either way in all six
+  readings), and gift boxes too (from 0.3% less to 3% more).
+- Checked by eye, not judged: every world at phone size, sunset and night, and Home Isle on High.
+- Cost: level with the live game (1% less; two runs of the live game differ by 0.3%), on the software renderer. It isn't
+  timed on a real phone.
+- Seen, not mine to change: animals' own soft shadows (`capsule.ts`) are olive smudges next to the crisp blue green ones.
+
+## Bar gate 20: Home Isle at midday at phone size on Normal (looking back at the base, toward the sun), with round 22, vs Sky: Children of the Light (village)
+
+- **Lost** (1 judge). The shadows now tell the judge where the sun is, and the sky doesn't back them up: "shadows fall toward
+  the camera, which puts the sun ahead of us just left of centre, yet the sky has no warm glow there and the clouds, tree
+  canopies and hill crest catch no bright backlit rim, so the whole frame sits in flat, sourceless light".
+- Next: a sun you can feel when you look toward it.

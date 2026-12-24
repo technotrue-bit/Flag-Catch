@@ -124,16 +124,30 @@ export function wheelThrow(out: { x: number; y: number; z: number }, lx: number,
   return side === 0 ? 1 : Math.max(0.25, 1 + side * outward * share * 0.8);
 }
 
+const UP = new THREE.Vector3(0, 1, 0);
+
 /** How many track marks each graphics setting keeps, and for how many seconds. */
 export const TRACK_KEEP = { low: { cap: 160, life: 2.2 }, normal: { cap: 380, life: 3.5 }, high: { cap: 760, life: 5 } } as const;
 const TRACK_MAX = TRACK_KEEP.high.cap;
 
+/** A strip of track fades into the next over this many meters round the point where they meet, or over all of a shorter strip. */
+export const TRACK_BLEND = 0.7;
+
 /**
- * Tire tracks: flat dark strips under the wheels that fade back into the ground.
- * One instanced batch drawn with multiply blending, so a mark darkens whatever
- * ground it lies on, lit or shaded, and fades by easing its tint to white. It
- * is made with the game and stays in the scene, so the shader warm-up builds
- * its shader before any match.
+ * How dark a strip `long` meters from end to end is (0 to 1) `along` meters from its middle: the same sum as the shader's.
+ * It fades out exactly as the next one fades in, so however many strips make up a trail, they add up to one.
+ */
+export function trackShare(along: number, long: number): number {
+  return Math.min(1, Math.max(0, (long / 2 - Math.abs(along)) / Math.min(long / 2, TRACK_BLEND)));
+}
+
+/**
+ * Tracks: dark strips under the wheels, and wide ones where a helicopter blows
+ * the ground about, that fade back into the ground. One instanced batch drawn
+ * with multiply blending, so a mark darkens whatever ground it lies on, lit or
+ * shaded, and fades by easing its tint to white. Each strip has soft sides and
+ * blends into the next (see trackShare). It is made with the game and stays in
+ * the scene, so the shader warm-up builds its shader before any match.
  */
 export class Tracks {
   readonly mesh: THREE.InstancedMesh;
@@ -142,7 +156,10 @@ export class Tracks {
   private next = 0;
   private used = 0;
   private alive = 0;
-  private dummy = new THREE.Object3D();
+  private at = new THREE.Matrix4();
+  private across = new THREE.Vector3();
+  private up = new THREE.Vector3();
+  private ahead = new THREE.Vector3();
   private color = new THREE.Color();
   private now = 0;
   cap: number = TRACK_KEEP.normal.cap;
@@ -164,6 +181,21 @@ export class Tracks {
         fog: false,
       }),
     );
+    mat.onBeforeCompile = (shader) => {
+      // Where on the strip this is (from its middle, -0.5 to 0.5 each way), and how wide and long the strip is.
+      shader.vertexShader = shader.vertexShader
+        .replace("#include <common>", "#include <common>\nvarying vec4 vTrack;")
+        .replace("#include <begin_vertex>", "#include <begin_vertex>\n\tvTrack = vec4( position.xz, length( instanceMatrix[ 0 ].xyz ), length( instanceMatrix[ 2 ].xyz ) );");
+      shader.fragmentShader = shader.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec4 vTrack;").replace(
+        "#include <color_fragment>",
+        `#include <color_fragment>
+	float along = clamp( ( 0.5 - abs( vTrack.y ) ) * vTrack.w / min( vTrack.w * 0.5, ${TRACK_BLEND.toFixed(2)} ), 0.0, 1.0 );
+	// Crisp sides on a tire's track, soft ones on a trail of blown ground, meters wide.
+	float across = 1.0 - smoothstep( mix( 0.7, 0.15, smoothstep( 0.6, 2.0, vTrack.z ) ), 1.0, abs( vTrack.x ) * 2.0 );
+	diffuseColor.rgb = mix( vec3( 1.0 ), diffuseColor.rgb, along * across );`,
+      );
+    };
+    mat.customProgramCacheKey = () => "tracks";
     this.mesh = new THREE.InstancedMesh(geo, mat, TRACK_MAX);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.mesh.setColorAt(0, this.color.set(0xffffff));
@@ -183,8 +215,11 @@ export class Tracks {
     if (this.next >= this.cap) this.next = 0;
   }
 
-  /** A strip `width` wide from (x0, y0, z0) to (x1, y1, z1), tinted `tint` (multiply), fading from now. */
-  stamp(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, width: number, tint: number): void {
+  /**
+   * A strip `width` wide from (x0, y0, z0) to (x1, y1, z1), tinted `tint` (multiply), fading from now. A wide one needs the
+   * ground's `slope` (which way is up off it), to lie flat along a hillside and not sink into it on one side.
+   */
+  stamp(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, width: number, tint: number, slope: THREE.Vector3 = UP): void {
     const dx = x1 - x0;
     const dz = z1 - z0;
     const flat = Math.sqrt(dx * dx + dz * dz);
@@ -192,13 +227,15 @@ export class Tracks {
     const i = this.next;
     this.next = (this.next + 1) % this.cap;
     this.used = Math.max(this.used, i + 1);
-    const d = this.dummy;
-    d.position.set((x0 + x1) * 0.5, (y0 + y1) * 0.5 + 0.04, (z0 + z1) * 0.5);
-    d.rotation.set(-Math.atan2(y1 - y0, flat), Math.atan2(dx, dz), 0, "YXZ");
-    // A touch longer than the step, so strips overlap into one line.
-    d.scale.set(width, 1, Math.sqrt(flat * flat + (y1 - y0) * (y1 - y0)) + width * 0.3);
-    d.updateMatrix();
-    this.mesh.setMatrixAt(i, d.matrix);
+    const step = Math.sqrt(flat * flat + (y1 - y0) * (y1 - y0));
+    this.ahead.set(dx, y1 - y0, dz).divideScalar(step);
+    this.across.crossVectors(slope, this.ahead).normalize();
+    this.up.crossVectors(this.ahead, this.across);
+    // Longer than the step by what it blends into the strips before and after it.
+    this.at
+      .makeBasis(this.across.multiplyScalar(width), this.up, this.ahead.multiplyScalar(step + Math.min(step, TRACK_BLEND)))
+      .setPosition((x0 + x1) * 0.5, (y0 + y1) * 0.5 + 0.04, (z0 + z1) * 0.5);
+    this.mesh.setMatrixAt(i, this.at);
     this.mesh.instanceMatrix.needsUpdate = true;
     // Linear on purpose: it scales the ground's light, so 0x80 halves it.
     this.color.setHex(tint, THREE.LinearSRGBColorSpace);

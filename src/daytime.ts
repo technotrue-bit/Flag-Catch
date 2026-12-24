@@ -127,7 +127,7 @@ export function lightFor(palette: WorldPalette, time: Daytime): DayLight {
   if (time === "day") {
     return {
       palette: { ...palette, sun: mixHex(palette.sun, MIDDAY_SUN, 0.8), hemiSky: mixHex(palette.hemiSky, palette.skyTop, 0.7) },
-      sunPower: 1.95,
+      sunPower: 2.05,
       fillPower: 0.75,
     };
   }
