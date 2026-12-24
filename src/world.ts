@@ -43,7 +43,7 @@ import type { WorldDef, WorldPalette } from "./worlds";
 import { BRIDGES, WATER_Y, WORLD_HALF_X, WORLD_HALF_Z, ZONE_EDGE, groundHeight, isWater, landOf, mapScale, onBridge, roadStrength, worldCaveSpots } from "./terrain";
 import { type Scenery, sceneryFor } from "./look";
 import { BEND, overHorizon } from "./globe";
-import { SHADOW_REACH, SUN_BACK, shadowBoxCenter, shadowWeight, standOut } from "./shade";
+import { SHADOW_REACH, SUN_BACK, leafLit, shadowBoxCenter, shadowWeight, standOut } from "./shade";
 import { type Bake, BAKE_LAYER, bakeShade, bakedGround, groundAt, heightGridOf, markCasters } from "./bake";
 import { footOpen, readsOpenness, setOpenness, standingShade } from "./occlusion";
 import { type BiomeChristmasProfile, type HolidayTheme, christmasProfileFor } from "./holiday";
@@ -2277,7 +2277,7 @@ function seeThrough(base: THREE.Material, ghost: boolean, sway = false, widePad 
   };
   mat.customProgramCacheKey = () => `${ghost ? "see-ghost" : "see-solid"}${sway ? "-sway" : ""}${widePad > 0 ? "-wide" : ""}`;
   // Every toon tree part carries its own shade (see treeParts).
-  return base instanceof THREE.MeshToonMaterial ? readsOpenness(mat) : mat;
+  return base instanceof THREE.MeshToonMaterial ? leafLit(readsOpenness(mat)) : mat;
 }
 
 /** Worlds green/lush enough for dynamic bending grass tufts on High. */
