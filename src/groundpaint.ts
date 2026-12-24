@@ -60,7 +60,7 @@ export function paintFor(id: string, sand: string, petals: readonly string[] = [
   const dirt = new THREE.Color(sand).lerp(new THREE.Color("#a98559"), 0.46);
   if (id === "timberlands" || id === "bluffs" || id === "dunes")
     return { cool: new THREE.Color(0.9, 0.94, 0.84), warm: new THREE.Color(1.14, 1.04, 0.78), dirt, grain: 0.14, blades: id === "dunes" ? 0 : 0.6, petals, rock };
-  return { cool: new THREE.Color(0.84, 0.97, 0.86), warm: new THREE.Color(1.16, 1.05, 0.7), dirt, grain: 0.16, blades: 0.75, petals, rock };
+  return { cool: new THREE.Color(0.92, 0.98, 0.92), warm: new THREE.Color(1.08, 1.03, 0.84), dirt, grain: 0.16, blades: 0.75, petals, rock };
 }
 
 /**

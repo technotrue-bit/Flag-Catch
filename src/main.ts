@@ -4205,7 +4205,7 @@ function rotorWash(v: PlayerView, p: Match["players"][number], at: { x: number; 
         if (d2 < 16) {
           // Toward the ground's own color as it climbs, so the trail thins out where it rose away.
           sprayColor.setHex(style.track, THREE.LinearSRGBColorSpace).lerp(WHITE_LINEAR, 1 - s * 0.85);
-          tracks.stamp(v.treads[0], v.treads[1], v.treads[2], at.x, gy, at.z, radius * 0.9, sprayColor.getHex(THREE.LinearSRGBColorSpace));
+          tracks.stamp(v.treads[0], v.treads[1], v.treads[2], at.x, gy, at.z, radius * 0.9, sprayColor.getHex(THREE.LinearSRGBColorSpace), washNormal);
         }
         v.treads[0] = at.x;
         v.treads[1] = gy;

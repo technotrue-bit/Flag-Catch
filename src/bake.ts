@@ -26,6 +26,13 @@ import { SUN_RIGHT, SUN_UP } from "./shade";
 /** The layer the bake's views see: everything that stands still and casts a shadow, nothing else. */
 export const BAKE_LAYER = 7;
 
+/**
+ * Where a shadow's edge falls on the ground, out of the share of a square that's in the sun: from all shade to all sun. The
+ * bake's squares are half a meter wide and read smoothly between, so taken as they are every shadow is a soft blot; cut
+ * closer about the middle, the same squares give a tree's shadow the shape of its crown.
+ */
+export const SHADE_EDGE: readonly [number, number] = [0.2, 0.9];
+
 /** The squares of the bake: corner, size of a square, and how many across and along. */
 export interface BakeGrid {
   x0: number;
@@ -524,7 +531,6 @@ export function bakeShade(renderer: THREE.WebGLRenderer, scene: THREE.Scene, gro
           objSun[j * bw + i] = sunPix[s] / 255;
         }
       }
-      blurTwice(objSun, bw, bl, 1);
       const sky = skyOpen(h, g, bw, bl, texel);
       for (let j = j0; j < j1; j++)
         for (let i = i0; i < i1; i++) {
@@ -609,6 +615,7 @@ export function bakedGround(mat: THREE.Material, bake: Bake): void {
       .replace(
         "#include <lights_fragment_begin>",
         `vec2 fcShade = texture2D( uFcBake, ( vFcBake - uFcBakeRect.xy ) * uFcBakeRect.zw ).rg;
+fcShade.r = smoothstep( ${SHADE_EDGE[0].toFixed(2)}, ${SHADE_EDGE[1].toFixed(2)}, fcShade.r );
 #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
 	// The real shadows near you, the baked ones past them.
 	fcShadowFar = fcShade.r;
