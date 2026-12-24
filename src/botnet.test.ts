@@ -294,9 +294,9 @@ describe("Proximity-tiered LOD scaling & real-match neural lift", () => {
     let neuralKos = 0;
     let baseKos = 0;
 
-    // Five seeds, each played from both sides, so one match's luck (or any small rule change) can't decide it.
+    // Two dozen seeds, each played from both sides, so one match's luck (or a change to any one animal) can't decide it.
     try {
-      for (const seed of [1011, 1012, 1013, 1014, 1015]) {
+      for (let seed = 1011; seed < 1035; seed++) {
         for (const side of [0, 1] as const) {
           const opp: 0 | 1 = side === 0 ? 1 : 0;
           setTeamNeuralEnabled(side, true);

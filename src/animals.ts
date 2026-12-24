@@ -23,10 +23,10 @@ export const STYLE_NAMES: Record<Style, string> = {
 };
 
 /** Signature primary weapon kit (defaults to classic firecracker if omitted). */
-export type PrimaryWeapon = "firecracker" | "bash" | "shotgun" | "smg" | "minigun" | "sniper" | "net" | "dualmg";
+export type PrimaryWeapon = "firecracker" | "bash" | "shotgun" | "smg" | "minigun" | "sniper" | "net" | "dualmg" | "sword" | "belly";
 
 /** Signature secondary ability on Special button (Q / F / HUD button). */
-export type KitAbility = "grenade" | "roar" | "escort" | "healflag" | "aaturret" | "flares";
+export type KitAbility = "grenade" | "roar" | "escort" | "healflag" | "aaturret" | "flares" | "shieldbash" | "gunswap";
 
 export interface AnimalDef {
   id: string;
@@ -56,9 +56,10 @@ export interface AnimalDef {
   iceGrip?: number;
   /**
    * A flyer's special on Jump: standard bomb if omitted, or Glide Fish water-dive / Axolotl heal beam / the Raven's
-   * jet missile (hold to lock on, let go to fire; a tap fires it straight) / Apache Parrot's ground-attack missiles.
+   * jet missile (hold to lock on, let go to fire; a tap fires it straight) / Apache Parrot's ground-attack missiles /
+   * the Night Bat's bomb, which is a nuke once it has earned one (tune.nukeKills knockouts).
    */
-  special?: "missiles" | "glidedive" | "healbeam" | "jetmissile" | "groundmissile";
+  special?: "missiles" | "glidedive" | "healbeam" | "jetmissile" | "groundmissile" | "nuke";
   /** Signature primary weapon kit (v0.5). */
   weapon?: PrimaryWeapon;
   /** Signature active ability (v0.5/v1.0). */
@@ -71,6 +72,8 @@ export interface AnimalDef {
    * told to rise or sink (see isHeli).
    */
   heli?: boolean;
+  /** Flies higher than the other flyers: the height it comes out at, and the highest it can climb (the Night Bat's bomber). */
+  highFlyer?: { cruise: number; ceiling: number };
   /** Extra hearts over everyone's (the Mammoth's and the Tank Turtle's armor). */
   armor?: number;
   /**
@@ -85,6 +88,11 @@ export interface AnimalDef {
    * Turtle's; see tune.closeGun* in sim.ts).
    */
   closeGun?: boolean;
+  /**
+   * A mech that folds down into a second form (the Mech Frog): its Dive button on land switches between the standing
+   * fighter and a low frog that hops along nearly as fast as the karts (see tune.leap* in sim.ts).
+   */
+  leapForm?: boolean;
 }
 
 const BASE = {
@@ -275,7 +283,7 @@ export const ANIMALS: Record<string, AnimalDef> = {
   }),
   bat: animal({
     id: "bat",
-    style: "raider",
+    style: "bomber",
     name: "Night Bat",
     cls: "air",
     landSpeed: 9,
@@ -285,24 +293,31 @@ export const ANIMALS: Record<string, AnimalDef> = {
     jumpSpeed: 8.5,
     floatTime: 3.6,
     toughness: 0.95,
-    perk: "Fastest flyer, but fragile",
+    weapon: "belly",
+    special: "nuke",
+    ability: "gunswap",
+    highFlyer: { cruise: 6, ceiling: 18 },
+    perk: "Bat-winged bomber: belly gun, 1-2-3-BIG sniper & a nuke at 30 KOs",
   }),
   frog: animal({
     id: "frog",
     style: "hunter",
-    name: "Pogo Frog",
+    name: "Mech Frog",
+    // Still a strong swimmer. On land the fighter strides along slower than the karts; its frog form keeps up with
+    // them (tune.leapSpeed).
     cls: "water",
-    landSpeed: 7.0,
+    landSpeed: 11.5,
     waterSpeed: 15.2,
-    airSpeed: 10,
-    turnRate: 3.6,
-    jumpSpeed: 14,
-    floatTime: 0.9,
-    shotSpeed: 1.15,
-    shotCooldown: 0.78,
-    toughness: 0.85,
+    airSpeed: 11.5,
+    turnRate: 4.0,
+    jumpSpeed: 9.5,
+    floatTime: 0.6,
+    toughness: 0.7,
     dive: true,
-    perk: "Giant pogo jumps, dives, huge timed hop boosts",
+    weapon: "sword",
+    ability: "shieldbash",
+    leapForm: true,
+    perk: "Sword (half a heart), shield bash (a heart) & a hopping frog form to get away",
   }),
   axolotl: animal({
     id: "axolotl",
@@ -393,6 +408,16 @@ export function isMedicAnimal(id: string): boolean {
 /** Flyers are always in the air: the stick steers and sets the speed, Jump drops a bomb and Throw fires the confetti gun. */
 export function flies(def: AnimalDef): boolean {
   return def.cls === "air";
+}
+
+/** The highest a flyer climbs on its own: tune.flyCeiling for most, more for one that flies high (see highFlyer). */
+export function ceilingOf(def: AnimalDef, usual: number): number {
+  return def.highFlyer?.ceiling ?? usual;
+}
+
+/** The height a flyer comes out at: tune.flyHeight for most. */
+export function cruiseOf(def: AnimalDef, usual: number): number {
+  return def.highFlyer?.cruise ?? usual;
 }
 
 /** Helicopters: flyers that hover, turn on the spot and fly forward or back as asked, rather than always onward. */
