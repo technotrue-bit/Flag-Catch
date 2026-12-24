@@ -74,6 +74,96 @@ export const GRASS_THROUGH = 1.8;
  */
 export const GROUND_RELIEF = 3;
 
+/** How far from the camera (meters) you still look down between the blades of grass, into their own shade: all of it, and none. */
+export const BLADES_NEAR: readonly [number, number] = [9, 20];
+
+/** How much brighter than level ground a crest turned to the sun gets, at most: on grass, and on snow, which is nearly white already. */
+export const GROUND_CREST = 0.6;
+export const SNOW_CREST = 0.1;
+
+/**
+ * Soft swells in the land, for the light alone. An island is one smooth dome, and one smooth dome takes one even light;
+ * a meadow rolls, and the sun finds a crest and a hollow every dozen meters. The ground itself, and what drives on it, is
+ * as smooth as ever. Several waves crossing, each: meters from crest to crest, which way it runs (radians from x, all
+ * within 50 degrees of the sun's, or the light would hardly show them), its share, and where it starts. The starts are
+ * picked so that both teams set out in the light they had before, over a hill that rolls (see air.test.ts).
+ */
+const SWELLS: ReadonlyArray<readonly [number, number, number, number]> = [
+  [26, 0.25, 1, 3.4],
+  [19, -0.65, 1, 4.93],
+  [15.5, 0.8, 0.9, 2.28],
+  [12, -0.2, 0.8, 2.92],
+  [9.5, 0.5, 0.6, 4.74],
+  [7.5, -0.85, 0.4, 3.54],
+];
+/** How steep the swells are on average (rise over run), before GROUND_RELIEF leans them further. */
+export const SWELL_TILT = 0.16;
+/** The same waves as the sums want them: how fast each goes round along x and z, how far it climbs along each, and its start. */
+const WAVES = SWELLS.map(([long, way, share, start]) => {
+  const climb = (SWELL_TILT * share) / Math.sqrt(SWELLS.reduce((sum, wave) => sum + wave[2] ** 2, 0) / 2);
+  const round = (Math.PI * 2) / long;
+  return [Math.cos(way) * round, Math.sin(way) * round, Math.cos(way) * climb, Math.sin(way) * climb, start];
+});
+
+/** How steeply the swells climb at (x, z), along x and along z. */
+export function swellSlope(x: number, z: number, out: { x: number; y: number }): void {
+  let sx = 0;
+  let sz = 0;
+  for (let i = 0; i < WAVES.length; i++) {
+    const w = WAVES[i];
+    const c = Math.cos(x * w[0] + z * w[1] + w[4]);
+    sx += c * w[2];
+    sz += c * w[3];
+  }
+  out.x = sx;
+  out.y = sz;
+}
+
+/** How much the swells count on ground this upright (its normal's y): in full on a meadow, not at all on what is steep enough to be rock. */
+const swellShare = (up: number) => Math.min(1, Math.max(0, (up - 0.87) / 0.09));
+
+const swell = new THREE.Vector2();
+const lean = new THREE.Vector3();
+/**
+ * How sunlit grass is at (x, z), where the land climbs by `climbX` along x and `climbZ` along z, swells and all: the same
+ * sum as the shader's (GROUND_LEVEL where it lies level).
+ */
+export function landLight(x: number, z: number, climbX: number, climbZ: number): number {
+  swellSlope(x, z, swell);
+  const k = swellShare(1 / Math.hypot(climbX, 1, climbZ));
+  lean.set(-climbX - swell.x * k, 1, -climbZ - swell.y * k).normalize();
+  const further = GROUND_RELIEF / (1 + (GROUND_RELIEF - 1) * Math.hypot(lean.x, lean.z));
+  const facing = Math.max(0, lean.set(lean.x * further, lean.y, lean.z * further).normalize().dot(SUN_DIR)) / SUN_DIR.y;
+  const light = facing < 1 ? facing ** 1.6 : 1 + GROUND_CREST * (1 - Math.exp(2 * (1 - facing)));
+  return GROUND_LEVEL * (light + (1 - light) * 0.22);
+}
+
+/**
+ * A tuft's tint (0 to 255, added to `out`) for the light where it grows: as it is on level ground, darker and cooler on a
+ * flank (a little less so than the ground there: its roots are dark already).
+ */
+export function tuftTint(light: number, out: number[]): void {
+  const k = Math.min(1, 0.2 + (0.8 * light) / GROUND_LEVEL);
+  for (const sky of [0.05, 0.16, 0.55]) out.push(Math.round(255 * (sky + (1 - sky) * k)));
+}
+
+/** Roll the ground's normals with the swells, where `rolls` says so (not what is built flat). */
+export function rollGround(geo: THREE.BufferGeometry, rolls: (i: number) => boolean): void {
+  const pos = geo.attributes.position;
+  const normal = geo.attributes.normal;
+  const n = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    if (!rolls(i)) continue;
+    n.fromBufferAttribute(normal, i);
+    const k = swellShare(n.y);
+    if (k <= 0) continue;
+    swellSlope(pos.getX(i), pos.getZ(i), swell);
+    // As if the ground's own slope and the swell's were added up.
+    n.set(n.x - swell.x * k * n.y, n.y, n.z - swell.y * k * n.y).normalize();
+    normal.setXYZ(i, n.x, n.y, n.z);
+  }
+}
+
 /** The sun's view, as three.js's shadow camera builds it (looking down the sun's direction, up as up). */
 export const SUN_RIGHT = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), SUN_DIR).normalize();
 export const SUN_UP = new THREE.Vector3().crossVectors(SUN_DIR, SUN_RIGHT);
@@ -155,6 +245,10 @@ ${s.slice(at + open.length)}`;
 	float fcWarmth = 0.0;
 	// Which way the ground faces, its slopes leaned over by GROUND_RELIEF (set with the lights).
 	vec3 fcGroundN;
+	// How much brighter than level a crest can get here (set with the lights).
+	float fcCrest = 0.0;
+	// Where between a grass blade's root and its tip (about -0.4 to 0.4, set by the paint, see groundpaint.ts).
+	float fcBladeAt = 0.0;
 #endif
 #if defined( FC_GROUND ) || defined( FC_LEAF )
 	// Where the sun stands, as the camera sees it (set with the lights).
@@ -179,7 +273,7 @@ ${C.gradientmap_pars_fragment}`.replace(
 			// a beach on the far side of an island still looks sunny).
 			if ( dot( lightDirection, fcSunView ) > 0.999 ) {
 				float fcSlope = max( dot( fcGroundN, lightDirection ), 0.0 ) / ${SUN_DIR.y.toFixed(4)};
-				fcSlope = fcSlope < 1.0 ? pow( fcSlope, 1.6 ) : 1.0 + 0.4 * ( 1.0 - exp( 1.8 * ( 1.0 - fcSlope ) ) );
+				fcSlope = fcSlope < 1.0 ? pow( fcSlope, 1.6 ) : 1.0 + fcCrest * ( 1.0 - exp( 2.0 * ( 1.0 - fcSlope ) ) );
 				return vec3( ${GROUND_LEVEL.toFixed(2)} * mix( fcSlope, 1.0, mix( 0.22, 0.55, fcWarmth ) ) );
 			}
 			return vec3( mix( ${SHADE_SIDE.toFixed(3)}, 1.0, fcStep ) );
@@ -238,6 +332,7 @@ bool fcIsSun( const in vec3 dir ) {
   C.lights_fragment_begin = `fcSunView = normalize( ( viewMatrix * vec4( ${glslVec(SUN_DIR)}, 0.0 ) ).xyz );
 #ifdef FC_GROUND
 	fcWarmth = smoothstep( 0.0, 0.25, ( diffuseColor.r - diffuseColor.g ) / max( diffuseColor.r, 0.001 ) );
+	fcCrest = clamp( ${(GROUND_CREST + 0.25).toFixed(2)} - 1.25 * min( diffuseColor.g, diffuseColor.b ), ${SNOW_CREST.toFixed(2)}, ${GROUND_CREST.toFixed(2)} );
 	vec3 fcUp = normalize( ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz );
 	vec3 fcTilt = normal - fcUp * dot( normal, fcUp );
 	fcGroundN = normalize( normal + fcTilt * ( ${GROUND_RELIEF.toFixed(2)} / ( 1.0 + ${(GROUND_RELIEF - 1).toFixed(2)} * length( fcTilt ) ) - 1.0 ) );
@@ -268,7 +363,13 @@ ${b}`;
 	float fcThin = 1.0 - saturate( dot( geometryNormal, geometryViewDir ) );
 	#ifdef FC_GROUND
 		// Grass only: snow, sand and rock are solid.
-		float fcThrough = ${GRASS_THROUGH.toFixed(2)} * smoothstep( 0.1, 0.35, ( diffuseColor.g - max( diffuseColor.r, diffuseColor.b ) ) / max( diffuseColor.g, 0.001 ) );
+		float fcGreen = smoothstep( 0.1, 0.35, ( diffuseColor.g - max( diffuseColor.r, diffuseColor.b ) ) / max( diffuseColor.g, 0.001 ) );
+		// Close by you look down between the blades, into their own shade, deepest against the light, where their shaded
+		// sides face you. Toward a crest, and further off, you see only their sunlit tips.
+		float fcDown = fcGreen * clamp( ( 0.95 - fcThin ) * 2.9, 0.0, 1.0 ) * clamp( ( ${BLADES_NEAR[1].toFixed(1)} - dot( vViewPosition, geometryViewDir ) ) * ${(1 / (BLADES_NEAR[1] - BLADES_NEAR[0])).toFixed(4)}, 0.0, 1.0 );
+		float fcRoots = clamp( 0.58 - 2.63 * fcBladeAt, 0.0, 1.0 );
+		reflectedLight.directDiffuse *= 1.0 - vec3( 0.7, 0.58, 0.4 ) * ( fcDown * ( 0.35 + 0.65 * fcInto ) * ( 0.25 + 0.75 * fcRoots ) );
+		float fcThrough = ${GRASS_THROUGH.toFixed(2)} * fcGreen * ( 1.0 - fcDown * ( 0.35 + 0.65 * fcRoots ) );
 	#else
 		float fcThrough = ${LEAF_THROUGH.toFixed(2)};
 	#endif
