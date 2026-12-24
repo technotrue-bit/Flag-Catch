@@ -172,3 +172,28 @@ to share the usage limit with the other lanes.
   isn't a fair bar for a podium.
 - **Not seen:** a win. The test match, with nobody at the controls, always ended in a defeat.
 - **Next:** the map step, which is still text cards, and the loading screen.
+
+## Round 11: small phones
+
+- **Asked for:** on an iPhone SE (568x320) with a flyer, the opening tip covered LOOP and ROLL, the flag marker sat on BOOST,
+  and the map covered the end of the score. After a win with new unlocks, PLAY AGAIN was off the screen on every phone.
+- **Measured, not eyeballed:** a script lists every pair of HUD pieces that cover each other. A Conquest match on an SE with
+  the Parrot had 16 such pairs on main and has none now. Also run at 740x360 and 852x393, with the Eagle, Raven, Axolotl and
+  Lion.
+- **Changed, up to 620 wide:** a smaller map, with the zoom button under it. A medic who flies has a button more, so there
+  the zoom button is hidden and Settings has it. The point strip and the land's name move left of TOWER.
+- **Changed, up to 760 wide:** Conquest's point strip shows badges without words, as in DS mode, and the zone's bar stands
+  left of the thumb buttons.
+- **Changed, every size:** tips and the marker look again the moment the thumb buttons change; before, a tip that came up
+  first could sit on them. Warnings (MISSILE LOCK, ON YOUR TAIL) come right under the score, over any tip, and the marker
+  keeps clear of them. A flyer's small scoreboard shows only their own team where LOOP would cover it.
+- **Results card:** PLAY AGAIN and CHANGE SETUP stay on screen at every size, and the rewards scroll above them.
+- **Also:** the Night Bat's bomb shows its seconds while it reloads; they were hidden.
+- **Ship gate (568x320, a match and the results card in one picture, 1 judge):** won. Gap named for the old one: "core controls
+  can't be read or safely tapped, and its results card shows no visible Play Again button". No bar gate: this is a fix, not
+  a new look.
+- **Left-handed play and Big Buttons:** checked at 568x320 and 740x360 too. The tip and the marker now go by which hand you
+  play with; they went by the middle of the screen, and on an SE some buttons reach past it. On short screens the big LOOP
+  sits lower, and at 340 tall and under it is 62 wide instead of 72, so it no longer covers the score.
+- **Still overlapping:** a medic who flies, on an SE, with Big Buttons (BOMB on the map, the tip on the zone's bar) or
+  left-handed (BOMB on the hearts). That is ten controls on the smallest screen.
