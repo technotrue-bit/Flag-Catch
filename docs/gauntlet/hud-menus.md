@@ -173,6 +173,25 @@ to share the usage limit with the other lanes.
 - **Not seen:** a win. The test match, with nobody at the controls, always ended in a defeat.
 - **Next:** the map step, which is still text cards, and the loading screen.
 
+## Round 10: picking a map
+
+- **Before:** see-through cards full of small text, with a near-identical color strip for art. On a phone the bottom row was
+  cut off.
+- **Changed:** every card shows its own island from above, in its own colors, with the bases pinned on it, a big inked name
+  and one short line. All eight fit on a phone without scrolling. Locked maps keep their colors, with a padlock and
+  their price. The step gets the mode picker's deep blue. The pictures are drawn by the game (`drawMapPreview`), one at a
+  time once the cards are up, so nothing downloads and the step opens at once.
+- **Moved:** the list of best riders is off the card; the rider pick stars them. Who can play shows only where it isn't
+  everyone, and only on tall screens; the rider pick marks the rest NOT HERE.
+- **Ship gate (phone sideways at Normal, 1 judge a try):** won twice. Gap named for the old screen: "A never shows the maps:
+  it's a wall of small text on washed-out, see-through cards".
+- **Bar gate (desktop at High, vs Fall Guys' level editor, 1 judge a try):** lost twice. First: "a tiny, near-identical
+  top-down map thumbnail with a dead gradient gap beneath it", so the cards got shorter and wider and lost two lines of
+  text. Then: "near-identical flat, top-down three blobs and bridges thumbnails", against "chunky, saturated 3D item
+  renders".
+- **Not measured:** how long the eight pictures take on a real phone. Under software rendering here they took 2 to 7 s.
+- **Next:** what the last judge named: a 3D picture of each island, shot by the game like the rider portraits.
+
 ## Round 11: small phones
 
 - **Asked for:** on an iPhone SE (568x320) with a flyer, the opening tip covered LOOP and ROLL, the flag marker sat on BOOST,

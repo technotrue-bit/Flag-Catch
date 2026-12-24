@@ -95,10 +95,44 @@ function heaper(rng: () => number) {
   return { puffs, span, heap };
 }
 
-/** The clouds that drift over the island: fair weather heaps, each alone in its own quarter of the strip. */
+/**
+ * The clouds that drift over the island: fair weather heaps, each alone in its own quarter of the strip. One big round head,
+ * a lower one to each side and billows over them, flat underneath. (Heaped in towers like the far ones, a cloud this small
+ * came out as chimneys on a shelf.)
+ */
 export function cardPuffs(rng: () => number): Puff[] {
-  const { puffs, span, heap } = heaper(rng);
-  for (let i = 0; i < CARD_KINDS; i++) heap(((i + 0.5) / CARD_KINDS) * TAU, 0.05, span(0.34, 0.46), span(0.84, 0.98), 4 + (i % 2), 0.1, 0);
+  const puffs: Puff[] = [];
+  const span = (a: number, b: number) => a + (b - a) * rng();
+  const base = 0.05;
+  for (let i = 0; i < CARD_KINDS; i++) {
+    const at = ((i + 0.5) / CARD_KINDS) * TAU;
+    const half = span(0.54, 0.6);
+    const tall = span(0.35, 0.41);
+    const side = i % 2 ? 1 : -1;
+    const add = (x: number, y: number, r: number, z: number) => puffs.push({ x: at + x * half, y: base + y * tall, r: r * tall, z, base, top: base + tall, far: 0 });
+    const head = (x: number, y: number, r: number, z: number) => {
+      add(x, y, r, z);
+      for (let k = 0; k < 9; k++) {
+        const a = Math.PI * (((k + span(0, 1)) / 9) * 1.1 - 0.05);
+        const d = r * span(0.62, 0.86);
+        add(x + (Math.cos(a) * d * tall) / half, y + Math.sin(a) * d, r * span(0.32, 0.54), z + r * tall * span(0.1, 0.6));
+      }
+    };
+    const mid = side * span(0.02, 0.2);
+    const big = span(0.44, 0.5);
+    head(mid, 0.9 - big, big, 0.1);
+    const left = span(0.3, 0.38);
+    head(mid - span(0.44, 0.54), left * span(0.7, 1), left, 0.12);
+    const right = span(0.26, 0.34);
+    head(mid + span(0.46, 0.56), right * span(0.5, 0.85), right, 0.13);
+    // Low puffs along the foot, smaller toward the ends, and a few billows over the front.
+    for (let k = 0; k < 11; k++) {
+      const u = ((k + 0.5) / 11) * 2 - 1;
+      const r = span(0.17, 0.24) * (1 - 0.35 * u * u);
+      add(u * 0.86, r * 0.3, r, 0.15 + span(0, 0.03));
+    }
+    for (let k = 0; k < 7; k++) add(mid + span(-0.5, 0.5), span(0.14, 0.42), span(0.13, 0.21), 0.2 + span(0, 0.04));
+  }
   return puffs;
 }
 
