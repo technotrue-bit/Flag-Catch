@@ -43,7 +43,7 @@ import type { WorldDef, WorldPalette } from "./worlds";
 import { BRIDGES, WATER_Y, WORLD_HALF_X, WORLD_HALF_Z, ZONE_EDGE, groundHeight, isWater, landOf, mapScale, onBridge, roadStrength, worldCaveSpots } from "./terrain";
 import { type Scenery, sceneryFor } from "./look";
 import { BEND, overHorizon } from "./globe";
-import { SHADOW_REACH, SUN_BACK, leafLit, shadowBoxCenter, shadowWeight, standOut } from "./shade";
+import { SHADOW_REACH, SUN_BACK, landLight, leafLit, rollGround, shadowBoxCenter, shadowWeight, standOut, tuftTint } from "./shade";
 import { type Bake, BAKE_LAYER, bakeShade, bakedGround, groundAt, heightGridOf, markCasters } from "./bake";
 import { footOpen, readsOpenness, setOpenness, standingShade } from "./occlusion";
 import { type BiomeChristmasProfile, type HolidayTheme, christmasProfileFor } from "./holiday";
@@ -1177,6 +1177,8 @@ function buildGround(P: WorldPalette, def: WorldDef, look: Scenery, xmas: BiomeC
   geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
   geo.setAttribute(PAINT_ATTR, new THREE.BufferAttribute(paint, 2));
   geo.computeVertexNormals();
+  // Soft swells, for the light alone (see shade.ts). What is built stays flat.
+  rollGround(geo, (i) => kinds[i] !== Surface.Plank && kinds[i] !== Surface.Paved);
   // Tiles need no texture coordinates.
   geo.deleteAttribute("uv");
   return { geo, kinds, cols: segX + 1, rows: segZ + 1, material: new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: groundRamp() }) };
@@ -2417,7 +2419,7 @@ function buildGrass(match: Match, rng: () => number, P: WorldPalette, def: World
   const area = WORLD_HALF_X * WORLD_HALF_Z * 4;
   // About one tuft every 0.46 square meters on Home Isle, thinner on the giant maps.
   const spacing = Math.max(0.68, Math.sqrt(area / 110000));
-  const chunks = new Map<string, THREE.Matrix4[]>();
+  const chunks = new Map<string, { at: THREE.Matrix4[]; tints: number[] }>();
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
   const clear = (x: number, z: number) =>
@@ -2432,21 +2434,25 @@ function buildGrass(match: Match, rng: () => number, P: WorldPalette, def: World
       const pz = z + (rng() - 0.5) * spacing;
       const h = groundHeight(px, pz);
       if (h < 1.0) continue;
-      const slope = Math.abs(groundHeight(px + 0.6, pz) - h) + Math.abs(groundHeight(px, pz + 0.6) - h);
-      if (slope > 0.75 || !clear(px, pz)) continue;
+      const climbX = groundHeight(px + 0.6, pz) - h;
+      const climbZ = groundHeight(px, pz + 0.6) - h;
+      if (Math.abs(climbX) + Math.abs(climbZ) > 0.75 || !clear(px, pz)) continue;
       const s = 0.32 + rng() * 0.36;
       q.setFromAxisAngle(up, rng() * Math.PI * 2);
       const key = `${Math.floor(px / GRASS_CHUNK)},${Math.floor(pz / GRASS_CHUNK)}`;
       let list = chunks.get(key);
-      if (!list) chunks.set(key, (list = []));
-      list.push(new THREE.Matrix4().compose(new THREE.Vector3(px, h - 0.04, pz), q, new THREE.Vector3(s * 1.4, s, s * 1.4)));
+      if (!list) chunks.set(key, (list = { at: [], tints: [] }));
+      list.at.push(new THREE.Matrix4().compose(new THREE.Vector3(px, h - 0.04, pz), q, new THREE.Vector3(s * 1.4, s, s * 1.4)));
+      // As sunlit as the ground it grows from, crest or hollow.
+      tuftTint(landLight(px, pz, climbX / 0.6, climbZ / 0.6), list.tints);
     }
   }
   const batches: Array<{ mesh: THREE.InstancedMesh; x: number; z: number }> = [];
   for (const [key, list] of chunks) {
     const [cx, cz] = key.split(",").map(Number);
-    const mesh = new THREE.InstancedMesh(geo, mat, list.length);
-    list.forEach((m, i) => mesh.setMatrixAt(i, m));
+    const mesh = new THREE.InstancedMesh(geo, mat, list.at.length);
+    list.at.forEach((m, i) => mesh.setMatrixAt(i, m));
+    mesh.instanceColor = new THREE.InstancedBufferAttribute(new Uint8Array(list.tints), 3, true);
     mesh.computeBoundingSphere();
     mesh.receiveShadow = true;
     group.add(mesh);

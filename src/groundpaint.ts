@@ -304,6 +304,7 @@ export function paintGround(mat: THREE.Material, look: PaintLook, aniso: number)
 		// Painted grass, thicker in some places than others so its tile doesn't show, its tips sunnier than its roots.
 		float fcTip = ( texture2D( uFcBlade, mat2( 0.94, 0.34, -0.34, 0.94 ) * vFcPaintAt * 0.19 ).r - 0.5 ) * uFcBlades * fcGrass * ( 0.55 + 0.9 * fcMid.r );
 		fcC *= 1.0 + fcTip * vec3( 1.15, 1.0, 0.6 );
+		fcBladeAt = fcTip;
 		// Trails: a crisp edge that wanders, packed earth inside, a trodden rim outside.
 		float fcT = vFcPaint.y + ( fcFine.r - 0.5 ) * 0.46 + ( fcMid.a - 0.5 ) * 0.3;
 		float fcPath = smoothstep( 0.47, 0.53, fcT );

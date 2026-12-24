@@ -193,11 +193,11 @@ export function cloudPattern(seed: number): Uint8Array {
 }
 
 /**
- * Which pattern, and where it lies when a match starts: picked so both teams open with sun round them, about half shade
- * over the hill ahead and mostly sun beyond, in equal shares (held to that in air.test.ts).
+ * Which pattern, and where it lies when a match starts: picked so both teams open with sun round them, more shade over
+ * the hill ahead and mostly sun beyond, in equal shares (held to that in air.test.ts).
  */
-const CLOUD_SEED = 1;
-export const CLOUD_START = { x: 70, z: 65 } as const;
+const CLOUD_SEED = 4;
+export const CLOUD_START = { x: 40, z: 125 } as const;
 const CLOUD_DATA = cloudPattern(CLOUD_SEED);
 const CLOUD_MAP = new THREE.DataTexture(CLOUD_DATA, CLOUD_TEXELS, CLOUD_TEXELS, THREE.RedFormat);
 CLOUD_MAP.wrapS = CLOUD_MAP.wrapT = THREE.RepeatWrapping;
