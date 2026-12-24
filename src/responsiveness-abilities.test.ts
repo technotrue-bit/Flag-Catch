@@ -14,7 +14,7 @@
  *      AND Axolotl), while other flyers (Eagle, Bat) keep their normal bombs.
  *   4. Kill-leader crown KO payoff (4s speed boost + faster firing, stacking with 0.5 kill heal).
  *   5. Sea-creature shore-exit navigation (leaves water cleanly for land objectives without bobbing;
- *      keeps 2x land-speed floor and timed hop-tap boosts for Goldfish & Frog).
+ *      keeps 2x land-speed floor and timed hop-tap boosts for Goldfish).
  *   6. Rainy-round lightning (ground-targeted, does NOT lock onto players, keeps crater/item/1-HP hit)
  *      vs untouched Storm Spire strikes.
  *   7. Binary delta snapshot & checkpoint round-trips preserving v1.0 state + <1.2 KB 128v128 deltas.
@@ -584,9 +584,9 @@ describe("Part B: Flag Pop v1.0 Update Note", () => {
     expect(killer.throwCd).toBeLessThan(tune.shotgunCooldown);
   });
 
-  it("5. Sea creatures exit water onto land for objectives without bobbing, and Goldfish/Frog keep 2x floor & hop-taps", () => {
-    // 2x land-speed floor preserved for Goldfish & Frog
-    for (const id of ["goldfish", "frog"] as const) {
+  it("5. Sea creatures exit water onto land for objectives without bobbing, and Goldfish keeps 2x floor & hop-taps", () => {
+    // 2x land-speed floor preserved for Goldfish (the Mech Frog walks)
+    for (const id of ["goldfish"] as const) {
       const def = ANIMALS[id];
       expect(def.waterSpeed / def.landSpeed).toBeGreaterThanOrEqual(2);
     }

@@ -67,7 +67,7 @@ function freezeAllExcept(m: ReturnType<typeof createMatch>, keepIds: number[]) {
 }
 
 describe("Flag Pop v0.5 mechanics", () => {
-  it("water animals (including goldfish and frog) are at least 2x slower on land and chain 2-stage hop-tap boosts", () => {
+  it("water animals (including goldfish, but not the Mech Frog, which walks) are at least 2x slower on land and chain 2-stage hop-tap boosts", () => {
     const landMin = Math.min(
       ...Object.values(ANIMALS)
         .filter((a) => a.cls === "land")
@@ -77,12 +77,14 @@ describe("Flag Pop v0.5 mechanics", () => {
       Object.values(ANIMALS)
         .filter((a) => a.cls === "land")
         .reduce((s, a) => s + a.landSpeed, 0) / Object.values(ANIMALS).filter((a) => a.cls === "land").length;
-    for (const a of Object.values(ANIMALS).filter((x) => x.cls === "water")) {
+    for (const a of Object.values(ANIMALS).filter((x) => x.cls === "water" && !x.leapForm)) {
       expect(a.landSpeed, a.id).toBeLessThanOrEqual(7.0);
       expect(a.landSpeed * 2, a.id).toBeLessThanOrEqual(landAvg);
     }
     expect(ANIMALS.goldfish.landSpeed).toBeLessThanOrEqual(7.0);
-    expect(ANIMALS.frog.landSpeed).toBeLessThanOrEqual(7.0);
+    // Devin asked for the frog's frog form to go about 5% slower than the karts, and the fighter is slower still.
+    expect(tune.leapSpeed / 15).toBeCloseTo(0.95, 2);
+    expect(ANIMALS.frog.landSpeed).toBeLessThan(landMin);
     // Every land rider keeps a quick pace, but for the Tank Turtle: Devin asked for it to be slower than the rest.
     expect(landMin).toBe(ANIMALS.turtle.landSpeed);
     const quickMin = Math.min(...Object.values(ANIMALS).filter((a) => a.cls === "land" && a.id !== "turtle").map((a) => a.landSpeed));
@@ -90,7 +92,7 @@ describe("Flag Pop v0.5 mechanics", () => {
     expect(ANIMALS.turtle.landSpeed).toBeLessThan(quickMin);
 
     // Timed jump-taps on landing chain a 1st and bigger 2nd hop boost.
-    const m = createMatch({ ...BASE_OPTS, humanAnimal: "frog", perTeam: 1 });
+    const m = createMatch({ ...BASE_OPTS, humanAnimal: "goldfish", perTeam: 1 });
     freezeAllExcept(m, [0]);
     const p = m.players[0];
     p.cpu = false;

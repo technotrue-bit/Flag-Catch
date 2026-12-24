@@ -2,7 +2,7 @@
  * The match simulation. No Three.js here: plain numbers stepped at a fixed
  * 60 Hz, so a seed replays the same match and the tests can run it headless.
  */
-import { ANIMALS, type AnimalDef, type Style, canBoost, flies, isHeli, isMedicAnimal } from "./animals";
+import { ANIMALS, type AnimalDef, type Style, canBoost, ceilingOf, cruiseOf, flies, isHeli, isMedicAnimal } from "./animals";
 import { DOGFIGHT, type ShakeHow, duelAim, lostTrack, pilotTurn, prey, shakeOff, stepDogfights, tailPace } from "./dogfight";
 import { mulberry32, type RNG } from "./rng";
 import {
@@ -202,6 +202,65 @@ export const tune = {
   groundMissileCoreDamage: 1.0,
   flareTime: 3.5,
   flareCooldown: 14,
+  /**
+   * The Night Bat's bomber has two guns, and SPECIAL switches between them (gunSwapTime seconds a switch).
+   *
+   * The belly turret: hold FIRE and the bomber tilts over while the turret under it swings (bellyTurn radians a second)
+   * onto the rival below or ahead most nearly in front, within bellyArc radians of the nose, and pours rounds down on
+   * them: bellyRate a second, plain confetti stings that fly straight at bellySpeed for bellyLife seconds. It points
+   * down and level, never up. Holding it heats it, as for the other guns. It stays tilted bellyTilt seconds after the
+   * last round.
+   */
+  gunSwapTime: 0.35,
+  bellyRate: 10,
+  bellySpeed: 46,
+  bellyLife: 0.72,
+  bellySpread: 0.045,
+  bellyHeat: 4.5,
+  bellyCool: 2.8,
+  bellyArc: 1.0,
+  bellyTurn: 5,
+  bellyTilt: 0.35,
+  /**
+   * The sniping position: hold FIRE and the bomber slows to snipePace of its speed and turns at snipeTurn of its rate,
+   * while the nose gun tips up or down (snipeTilt radians a second) onto the rival most nearly ahead, within snipeCone
+   * radians to the side and snipeRange meters. It fires by itself: three quick rounds snipeGap seconds apart, each
+   * worth snipeDamage hearts, then after snipeCharge seconds one big shell that bursts where it lands for bigShotDamage
+   * hearts to everyone within bigShotRadius meters. Then snipeRest seconds, and round again. Let go for snipeKeep
+   * seconds and the count starts over.
+   */
+  snipePace: 0.45,
+  snipeTurn: 0.5,
+  snipeTilt: 2.4,
+  snipeCone: 0.13,
+  snipeRange: 85,
+  snipeSpeed: 85,
+  snipeLife: 1.1,
+  snipeGap: 0.5,
+  snipeCharge: 1.0,
+  snipeRest: 1.1,
+  snipeKeep: 1.5,
+  snipeDamage: 0.5,
+  bigShotDamage: 2,
+  bigShotRadius: 2,
+  /**
+   * The nuke: nukeKills knockouts made in the bomber earn one, and the BOMB button drops it. The bomber climbs at
+   * nukeClimb m/s to nukeHeight, lets it go nukeDropAt seconds in, and may stay up there till nukeRun seconds are out.
+   * The nuke falls slowly (nukeFall of gravity) and goes off nukeRadius across from the middle to the edge: six of a
+   * flyer's bombs wide (bombRadius is one's reach). It does nukeCoreDamage hearts within nukeCore and nukeDamage
+   * beyond, to anyone up to nukeTall above the ground. Its own knockouts don't count toward the next one.
+   */
+  nukeKills: 30,
+  nukeClimb: 18,
+  nukeHeight: 30,
+  nukeDropAt: 1.6,
+  nukeRun: 7,
+  nukeFall: 0.36,
+  nukeRadius: 36,
+  nukeCore: 20,
+  nukeTall: 14,
+  nukeCoreDamage: 5,
+  nukeDamage: 2,
   /**
    * The Tank Turtle's sniper cannon (hold FIRE: it stops to aim, let go to shoot). The round flies straight and fast
    * (sniperSpeed for sniperLife seconds, so about 100 m), for sniperDamage hearts; then sniperReload seconds to load
@@ -434,6 +493,41 @@ export const tune = {
   bashRange: 4.8,
   /** Seconds a rival the bash hits (and doesn't knock out) stays dazed. */
   bashStun: 1.1,
+  /**
+   * The Mech Frog. Its sword (FIRE) swings every slashCooldown seconds and cuts every rival within slashRange in front
+   * for slashDamage hearts. Two swings one after the other (each within comboTime of the last) set up a third: a spin
+   * in the air that comes down smashTime seconds later as a smash, for smashDamage to every rival within smashRange,
+   * whichever side they're on, knocking them well back; then smashCooldown to the next swing. Its SHIELD BASH (special) charges forward at shieldBashRush m/s (easing off) behind the
+   * shield with the sword pointed out ahead: for shieldBashTime seconds, whoever it runs into within shieldBashReach
+   * of its nose is hit once for shieldBashDamage hearts, which ends the charge. shieldBashCooldown to the next.
+   */
+  slashDamage: 0.5,
+  slashRange: 3.4,
+  slashCooldown: 0.5,
+  comboTime: 1.1,
+  smashDamage: 0.5,
+  smashRange: 3.9,
+  smashTime: 0.43,
+  smashCooldown: 0.95,
+  /** How much faster the Mech Frog (standing) comes about when it's told to go the other way. */
+  pivotBoost: 1.3,
+  shieldBashDamage: 1,
+  shieldBashRush: 14,
+  shieldBashTime: 0.4,
+  shieldBashReach: 2.6,
+  shieldBashCooldown: 3.5,
+  /** What's left of the bash's timer after its charge ends, for its follow-through (no hits). */
+  shieldBashTail: 0.15,
+  /**
+   * The Mech Frog's frog form (HOP, the Dive button on land): it bounds along at leapSpeed, 5% slower than the karts
+   * (they average about 15 m/s), leaving the ground at leapHop m/s each bound, and Jump is a big leap at leapJump. It
+   * can't fight like that: FIRE or the bash stands it back up first. Changing over takes morphTime seconds, before
+   * which it can't change again or swing.
+   */
+  leapSpeed: 14.25,
+  leapHop: 6.8,
+  leapJump: 13.5,
+  morphTime: 0.35,
   /**
    * The Mammoth's grenade launcher (its special): grenadeVolley grenades at once, lobbed on high arcs and fanned
    * grenadeSpread meters apart, grenadeCooldown seconds to reload. They come down around the nearest rival ahead within
@@ -873,7 +967,20 @@ export interface Player {
   buffT: number;
   /** Active Mammoth forward bash animation timer. */
   bashT: number;
-  /** Wolf SMG remaining rounds in current burst & interval timer. */
+  /** The Mech Frog: folded down into its hopping frog form, and seconds left changing over (see tune.morphTime). */
+  leaping: boolean;
+  morphT: number;
+  /**
+   * Its sword combo: swings made so far (0 to 2; the third is the smash), seconds left to carry it on, and seconds
+   * until a smash under way comes down (0 for none).
+   */
+  swings: number;
+  swingT: number;
+  smashT: number;
+  /**
+   * Wolf SMG remaining rounds in current burst & interval timer. (The Mech Frog: 1 while a swing asked for in its
+   * frog form waits for it to stand up.)
+   */
   smgBurst: number;
   smgTick: number;
   /** Active kill celebration timer (Mario Kart 8 style trick on ground or air). */
@@ -988,6 +1095,17 @@ export interface Player {
   /** Apache Parrot ground-attack missiles left before the 5s recharge (starts at 2). */
   rocketShots: number;
   /**
+   * The Night Bat's bomber. Which gun it's on (0 the belly turret, 1 the sniping position); rounds fired of the three
+   * before the big one; seconds left tilted over its belly turret (or, sniping, before the count starts over);
+   * knockouts toward its next nuke (at tune.nukeKills it's ready); and seconds left of a nuke run. Where the belly
+   * turret points rides on closeYaw and closePitch, the nose gun on aimPitch, and how long it's held on scopeT.
+   */
+  gunMode: number;
+  snipeN: number;
+  tiltT: number;
+  nukeKills: number;
+  nukeT: number;
+  /**
    * Tank Turtle anti-air turret: missiles left while it's up (0 when folded away), how far it has risen (0 to 1),
    * and seconds until it may fire again. Its lock rides on lockTarget/lockT, so the sights and warnings show it.
    */
@@ -1089,7 +1207,7 @@ export interface Firecracker {
   /** Axolotl heal cluster bomb (0.5 blast dmg + splits into 3 heal pickups). */
   healCluster?: boolean;
   /** Visual style hint for special projectiles. */
-  style?: "smg" | "pellet" | "shotgun" | "grenade" | "tower" | "minirocket" | "healbomb" | "tracer" | "jetmissile" | "sniper" | "heavy" | "net" | "groundmissile";
+  style?: "smg" | "pellet" | "shotgun" | "grenade" | "tower" | "minirocket" | "healbomb" | "tracer" | "jetmissile" | "sniper" | "heavy" | "net" | "groundmissile" | "bigshot" | "nuke";
   /** A Mammoth grenade: the id of the first grenade of its volley (a rival takes one hit a volley). */
   volley?: number;
   /** One of a Tank Turtle turret's SALVO: it hits even a rival still flinching from the one before. */
@@ -1245,8 +1363,8 @@ export type SimEvent =
   | { kind: "return"; x: number; y: number; z: number; player: number; team: Team }
   | { kind: "jump"; player: number }
   | { kind: "hopBoost"; x: number; y: number; z: number; player: number; chain: number }
-  /** A bomb (or, `small`, a grenade) going off. */
-  | { kind: "boom"; x: number; y: number; z: number; player: number; small?: boolean }
+  /** A bomb (or, `small`, a grenade) going off; `reach` is how far it hits, when that isn't one of theirs. */
+  | { kind: "boom"; x: number; y: number; z: number; player: number; small?: boolean; reach?: number }
   | { kind: "dive"; x: number; z: number; player: number }
   /** A flyer's barrel roll (dir 1 right, -1 left) or loop. */
   /** A person's flyer lost whoever was chasing it: by a stunt (or flares), by boosting clear, or they gave up. */
@@ -1269,6 +1387,14 @@ export type SimEvent =
   /** The Glide Fish fired its missiles. */
   | { kind: "missiles"; x: number; y: number; z: number; player: number; n: number }
   | { kind: "bash"; x: number; y: number; z: number; player: number }
+  /** The Mech Frog swung its sword: `n` 0 and 1 across and back, 2 the start of the spin into its smash. */
+  | { kind: "slash"; x: number; y: number; z: number; player: number; n: number }
+  /** That smash came down. */
+  | { kind: "smash"; x: number; y: number; z: number; player: number }
+  /** The Mech Frog charged with its shield. */
+  | { kind: "shieldBash"; x: number; y: number; z: number; player: number }
+  /** The Mech Frog folded down into its frog form (`frog`), or stood back up. */
+  | { kind: "morph"; x: number; y: number; z: number; player: number; frog: boolean }
   /** The Mammoth's grenade launcher fired. */
   | { kind: "grenade"; x: number; y: number; z: number; player: number; heading: number }
   | { kind: "shotgun"; x: number; y: number; z: number; player: number; heading: number }
@@ -1282,6 +1408,16 @@ export type SimEvent =
   | { kind: "groundMissile"; x: number; y: number; z: number; player: number }
   /** The Apache Parrot deployed flares and chaff countermeasures. */
   | { kind: "flares"; x: number; y: number; z: number; player: number }
+  /** A round from the Night Bat's belly turret, from its muzzle. */
+  | { kind: "belly"; x: number; y: number; z: number; player: number }
+  /** The Night Bat's nose gun fired round `n` of its count: 1, 2, 3, and 4 the big one. */
+  | { kind: "snipe"; x: number; y: number; z: number; player: number; n: number }
+  /** The Night Bat switched guns: `n` 0 to the belly turret, 1 to the sniping position. */
+  | { kind: "gunSwap"; x: number; y: number; z: number; player: number; n: number }
+  /** `player`'s bomber has the knockouts for a nuke; starts its climb to drop it; and the nuke goes off. */
+  | { kind: "nukeReady"; player: number }
+  | { kind: "nukeRun"; x: number; y: number; z: number; player: number }
+  | { kind: "nuke"; x: number; y: number; z: number; player: number }
   /** The Jet Raven fired its missile, homing on `target` (-1: fired straight). */
   | { kind: "jetMissile"; x: number; y: number; z: number; player: number; target: number; salvo?: boolean }
   /** The Jet Raven's missile has locked on to `target`. */
@@ -2162,6 +2298,11 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     specialCd: 0,
     buffT: 0,
     bashT: 0,
+    leaping: false,
+    morphT: 0,
+    swings: 0,
+    swingT: 0,
+    smashT: 0,
     smgBurst: 0,
     smgTick: 0,
     celebrateT: 0,
@@ -2179,7 +2320,7 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     carrierSprintT: 0,
     carrierSprintCd: 0,
     glideDiveT: 0,
-    alt: tune.flyHeight,
+    alt: cruiseOf(def, tune.flyHeight),
     swoopT: 0,
     rollT: 0,
     rollDir: 1,
@@ -2221,6 +2362,11 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     smokeZ: 0,
     flareT: 0,
     rocketShots: def.special === "groundmissile" ? tune.groundMissileShots : 0,
+    gunMode: 0,
+    snipeN: 0,
+    tiltT: 0,
+    nukeKills: 0,
+    nukeT: 0,
     aaShots: 0,
     aaUp: 0,
     aaGap: 0,
@@ -2314,6 +2460,11 @@ export function setAnimal(p: Player, animalId: string): void {
     p.healTarget = -1;
     p.healTick = 0;
     p.rocketShots = def.special === "groundmissile" ? tune.groundMissileShots : 0;
+    p.gunMode = 0;
+    p.snipeN = 0;
+    p.tiltT = 0;
+    p.nukeT = 0;
+    p.alt = Math.max(p.alt, cruiseOf(def, 0));
     p.lockTarget = -1;
     p.lockT = 0;
     p.lockHoldT = 0;
@@ -2329,6 +2480,9 @@ export function setAnimal(p: Player, animalId: string): void {
     p.smgTick = 0;
     p.glideDiveT = 0;
     p.bashT = 0;
+    p.leaping = false;
+    p.morphT = 0;
+    p.swings = p.swingT = p.smashT = 0;
     p.heat = 0;
     p.overheat = 0;
     p.bladeOn = false;
@@ -2747,6 +2901,7 @@ function speedFor(m: Match, p: Player): number {
   const carrierSprint = p.carrierSprintT > 0 ? 1.42 : 1;
   const horde = m.mode === "horde" && p.team === 1 ? tune.hordeEnemySpeed : 1;
   const boost = (p.turboT > 0 ? tune.turboBoost : 1) * (p.starT > 0 ? tune.starBoost : 1) * hop * glideDive * crown * carrierSprint * horde;
+  if (p.leaping && p.medium !== "water") return tune.leapSpeed * boost;
   if (p.medium === "air" || flies(p.def)) return p.def.airSpeed * boost;
   if (p.medium === "water") {
     const depth = Math.max(0, WATER_Y - m.field.heightAt(p.x, p.z));
@@ -2801,6 +2956,8 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   p.specialCd = Math.max(0, p.specialCd - STEP);
   p.buffT = Math.max(0, p.buffT - STEP);
   p.bashT = Math.max(0, p.bashT - STEP);
+  p.morphT = Math.max(0, p.morphT - STEP);
+  p.swingT = Math.max(0, p.swingT - STEP);
   p.celebrateT = Math.max(0, p.celebrateT - STEP);
   p.towerCd = Math.max(0, p.towerCd - STEP);
   p.hopBoostT = Math.max(0, p.hopBoostT - STEP);
@@ -2812,6 +2969,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   p.chaseT = Math.max(0, p.chaseT - STEP);
   p.loopCd = Math.max(0, p.loopCd - STEP);
   p.flareT = Math.max(0, p.flareT - STEP);
+  p.nukeT = Math.max(0, p.nukeT - STEP);
   p.crownBuffT = Math.max(0, p.crownBuffT - STEP);
   p.carrierSprintT = Math.max(0, p.carrierSprintT - STEP);
   p.carrierSprintCd = Math.max(0, p.carrierSprintCd - STEP);
@@ -2846,6 +3004,8 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   const scoping = p.def.weapon === "sniper" && !stunned && !p.diving && (!!input.fire || p.snipeQueued);
   if (p.def.weapon === "sniper") aimBarrel(p, input, scoping);
   const back = !stunned && !!input.back && !scoping;
+  // The Night Bat in its sniping position (FIRE held on that gun): it slows and steadies.
+  const sniping = p.def.weapon === "belly" && p.gunMode === 1 && !stunned && !!input.fire;
   p.reversing = back;
   const mag = stunned ? 0 : Math.min(1, Math.hypot(input.dirX, input.dirZ));
   const flip = back ? Math.PI : 0;
@@ -2854,7 +3014,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   const heli = isHeli(p.def);
   // A person holding Fire on a rival flyer ahead stays on them: helped round after them, up or down to their height,
   // and held back from sailing past (the stick still wins).
-  const hunted = !p.cpu && flies(p.def) && !stunned && !back && (!!input.fire || input.throwPressed) && p.loopT <= 0 && p.rollT <= 0 ? prey(m, p) : undefined;
+  const hunted = !p.cpu && flies(p.def) && !stunned && !back && !sniping && (!!input.fire || input.throwPressed) && p.loopT <= 0 && p.rollT <= 0 ? prey(m, p) : undefined;
   if (hunted) {
     p.engageT = DOGFIGHT.engageTime;
     p.engageId = hunted.id;
@@ -2864,10 +3024,12 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   else if (mag > 0.05) {
     const want = wrapAngle(Math.atan2(input.dirX, input.dirZ) + flip);
     const diff = wrapAngle(want - p.heading);
-    const control = p.onSurface || p.def.cls === "air" ? 1 : 0.6;
+    const control = p.onSurface || p.def.cls === "air" || p.leaping ? 1 : 0.6;
     // Interactive roll & loop steering: agile aerobatic turn rate lets you carve out in any direction.
     const stuntTurn = p.rollT > 0 ? 1.8 : p.loopT > 0 ? 1.65 : 1;
-    const maxTurn = p.def.turnRate * control * stuntTurn * coverBoost * STEP * (flies(p.def) ? 1 : 0.5 + 0.5 * mag) * (scoping ? tune.sniperAimTurn : 1);
+    // The Mech Frog, on its feet, plants one and swings round on it when it's to go back the way it came.
+    const pivot = p.def.leapForm && !p.leaping && p.onSurface && p.medium !== "water" ? 1 + tune.pivotBoost * clamp((Math.abs(diff) - 1.1) / 0.9, 0, 1) : 1;
+    const maxTurn = p.def.turnRate * control * pivot * stuntTurn * coverBoost * STEP * (flies(p.def) ? 1 : 0.5 + 0.5 * mag) * (scoping ? tune.sniperAimTurn : sniping ? tune.snipeTurn : 1);
     p.heading = wrapAngle(p.heading + clamp(diff, -maxTurn, maxTurn));
   }
   if (hunted) {
@@ -2891,7 +3053,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     p.boostFuel = Math.min(tune.boostTime, p.boostFuel + (STEP * tune.boostTime) / tune.boostRecharge);
   }
   stepBlade(p, !stunned && !!input.dive && p.out <= 0);
-  const swoop = (p.boostOn ? 1 + tune.boostSpeed : p.swoopT > 0 ? 1 + tune.swoopBoost : 1) * (p.bladeOn ? tune.bladeCrawl : 1) * coverBoost;
+  const swoop = (p.boostOn ? 1 + tune.boostSpeed : p.swoopT > 0 ? 1 + tune.swoopBoost : 1) * (p.bladeOn ? tune.bladeCrawl : 1) * coverBoost * (sniping ? tune.snipePace : 1);
   let target = heli
     ? p.speed
     : scoping
@@ -3025,7 +3187,9 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     let climb = stunned ? 0 : clamp(input.climb ?? 0, -1, 1);
     // A helicopter set down (or flying under its cruising height) lifts back up to it when the stick is pushed.
     if (heli && !stunned && mag > 0.06 && p.alt < tune.flyHeight && climb <= 0) climb = 1;
-    if (hunted && Math.abs(climb) < 0.25) climb = clamp((hunted.y + 0.3 - p.y) / 1.5, -0.5, 0.8);
+    // The bomber's turret hangs underneath, so it stays a little above whoever it's on.
+    const over = p.def.highFlyer ? 2.4 : 0.3;
+    if (hunted && Math.abs(climb) < 0.25) climb = clamp((hunted.y + over - p.y) / 1.5, -0.5, 0.8);
     fly(m, p, climb);
     if (act) {
       if (p.def.special === "glidedive") {
@@ -3045,8 +3209,9 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
         // Apache Parrot: shoot explosive ground-attack missiles downward toward the ground ahead.
         if (jumpEdge) fireGroundMissile(m, p, clamp(input.climb ?? 0, -1, 1));
       } else if (jumpEdge) {
-        // Other flyers (Eagle, Bat) keep their bombs unchanged.
-        dropBomb(m, p);
+        // Other flyers (Eagle, Bat) keep their bombs unchanged; the Bat's is a nuke once it has earned one.
+        if (nukeReady(m, p)) startNuke(m, p);
+        else dropBomb(m, p);
       }
     }
     p.jumpWasHeld = jumpDown;
@@ -3055,9 +3220,13 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
       if (p.def.weapon === "net") stepNet(m, p, !stunned && !!input.fire, !stunned && input.throwPressed, stunned);
       else if (p.def.weapon === "minigun") stepMinigun(m, p, !stunned && (!!input.fire || input.throwPressed), clamp(input.climb ?? 0, -1, 1));
       else if (p.def.weapon === "dualmg") stepDualMg(m, p, !stunned && (!!input.fire || input.throwPressed), clamp(input.climb ?? 0, -1, 1));
+      else if (p.def.weapon === "belly") stepBomber(m, p, !stunned && !!input.fire, !stunned && input.throwPressed);
       else stepGun(m, p, !stunned && (!!input.fire || input.throwPressed));
     }
   } else {
+    // The Mech Frog's Dive button dives in the water and changes its form on land.
+    if (p.def.leapForm && diveDown && !p.diveWasHeld && !p.diving && p.morphT <= 0 && (m.field.lava || !m.field.isWater(p.x, p.z))) morph(m, p, !p.leaping);
+    if (p.leaping && !stunned && !jumpEdge) bound(m, p);
     landJump(m, p, jumpDown, input.coyoteTime ?? 0, stunned ? false : input.jumpHeld);
     p.diveWasHeld = diveDown;
   }
@@ -3076,13 +3245,15 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   stepDive(m, p, !stunned && !!input.dive && water && !lava && p.onSurface);
 
   // Wolf Confetti SMG follow-up burst rounds
-  if (p.smgBurst > 0) stepSmgBurst(m, p);
+  if (p.def.weapon === "sword") stepMech(m, p, stunned);
+  else if (p.smgBurst > 0) stepSmgBurst(m, p);
 
   if (p.def.weapon === "sniper") stepTurtle(m, p, input, stunned);
   if (p.def.closeGun) stepCloseGun(m, p, stunned);
   // Primary weapon routing
   if (!flyer && !stunned && !p.diving && p.def.weapon !== "sniper" && (input.throwPressed || (p.def.weapon === "smg" && input.fire)) && p.throwCd <= 0) {
     if (p.def.weapon === "bash") doMammothBash(m, p);
+    else if (p.def.weapon === "sword") swingSword(m, p);
     else if (p.def.weapon === "shotgun") doLionShotgun(m, p);
     else if (p.def.weapon === "smg") startSmgBurst(m, p);
     else throwFire(m, p);
@@ -3090,11 +3261,13 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   // Character special ability (Grenade launcher / Lion Roar / Glide Fish Escort / Axolotl Healing Flag / AA Turret / Flares & Chaff)
   if (!stunned && !p.diving && input.special && specialReady(p)) {
     if (p.def.ability === "grenade") fireGrenade(m, p, input.specialOne ? 1 : grenadesLeft(p));
+    else if (p.def.ability === "shieldbash") startShieldBash(m, p);
     else if (p.def.ability === "roar") doLionRoar(m, p);
     else if (p.def.ability === "escort") doGlideEscort(m, p);
     else if (p.def.ability === "healflag") doHealFlag(m, p);
     else if (p.def.ability === "aaturret") turretButton(m, p);
     else if (p.def.ability === "flares") deployFlares(m, p);
+    else if (p.def.ability === "gunswap") swapGun(m, p);
   }
   // Apache Parrot auto-countermeasure: automatically fires flares & chaff when a missile tries to lock on or chase it.
   if (!stunned && p.def.ability === "flares" && p.specialCd <= 0 && p.flareT <= 0 && threatenedByMissile(m, p)) {
@@ -3141,7 +3314,7 @@ function landJump(m: Match, p: Player, jumpDown: boolean, coyoteMax = 0, held?: 
       p.speed = Math.max(p.speed, boostSpeed);
       m.events.push({ kind: "hopBoost", x: p.x, y: p.y, z: p.z, player: p.id, chain: p.hopChain });
     }
-    p.vy = p.def.jumpSpeed;
+    p.vy = jumpSpeedOf(p);
     p.onSurface = false;
     // People get the shaped arc; CPUs keep the plain one their jumping is tuned for.
     p.jumpArc = held !== undefined;
@@ -3151,7 +3324,7 @@ function landJump(m: Match, p: Player, jumpDown: boolean, coyoteMax = 0, held?: 
   if (p.jumpCut) {
     if (p.vy <= 0 || !p.jumpArc) p.jumpCut = false;
     else if (held === false) {
-      p.vy = Math.min(p.vy, p.def.jumpSpeed * tune.jumpCut);
+      p.vy = Math.min(p.vy, jumpSpeedOf(p) * tune.jumpCut);
       p.jumpCut = false;
     }
   }
@@ -3169,12 +3342,31 @@ function landJump(m: Match, p: Player, jumpDown: boolean, coyoteMax = 0, held?: 
   p.y += p.vy * STEP;
 }
 
+/** How fast it leaves the ground on Jump: the Mech Frog's frog form leaps far higher than the fighter hops. */
+function jumpSpeedOf(p: Player): number {
+  return p.leaping ? tune.leapJump : p.def.jumpSpeed;
+}
+
+/**
+ * The Mech Frog's frog form gets along by bounding: on the move on land it leaves the ground again each time it comes
+ * down. The bound leaves Jump open the whole way (coyoteT), so a press mid-bound kicks off into the big leap at once.
+ */
+function bound(m: Match, p: Player): void {
+  if (!p.onSurface || Math.abs(p.speed) < 2 || (!m.field.lava && m.field.isWater(p.x, p.z))) return;
+  p.vy = tune.leapHop;
+  p.onSurface = false;
+  p.jumpArc = true;
+  p.jumpCut = false;
+  p.coyoteT = 1;
+}
+
 /** Land on the ground or the water, opening a timed hop-tap window for water animals on land. */
 function settle(m: Match, p: Player, surf: number, water: boolean): void {
   if (p.y <= surf) {
     if (!p.onSurface) {
       if (water && p.vy < -4) m.events.push({ kind: "splash", x: p.x, z: p.z, player: p.id });
-      if (!water && p.def.cls === "water") p.hopWindowT = tune.hopWindow;
+      // The Mech Frog has its own way over land.
+      if (!water && p.def.cls === "water" && !p.def.leapForm) p.hopWindowT = tune.hopWindow;
     }
     p.y = surf;
     p.vy = 0;
@@ -3227,10 +3419,39 @@ function steerHeli(m: Match, p: Player, input: Input, mag: number, back: boolean
   p.speed += clamp(target - p.speed, -rate * STEP, rate * STEP);
 }
 
+/** Whether there's a flag to grab (or a fallen one of ours to save) or an item to pick up close by, about where `p` is flying. */
+function takesBelow(m: Match, p: Player): boolean {
+  const fx = Math.sin(p.heading);
+  const fz = Math.cos(p.heading);
+  const near = (x: number, z: number): boolean => {
+    const dx = x - p.x;
+    const dz = z - p.z;
+    const d2 = dx * dx + dz * dz;
+    // On its way over it (or right on top of it): not one it's passing or has left behind.
+    return d2 < 13 * 13 && (d2 < 9 || dx * fx + dz * fz > 0.8 * Math.sqrt(d2));
+  };
+  for (const f of m.flags) {
+    const mine = f.team === p.team ? f.state === "dropped" : f.state !== "carried" && p.carrying < 0 && p.grabCd <= 0;
+    if (mine && near(f.x, f.z)) return true;
+  }
+  if (p.item === null) {
+    for (const s of m.stations) if (s.cd <= 0 && near(s.x, s.z)) return true;
+    for (const c of m.craters) if (c.item && near(c.x, c.z)) return true;
+  }
+  return false;
+}
+
 function fly(m: Match, p: Player, climb: number): void {
   const surf = m.field.surfaceAt(p.x, p.z);
   const skimming = p.def.special === "glidedive" && p.glideDiveT > 0 && m.field.isWater(p.x, p.z) && !m.field.lava;
-  const top = p.carrying >= 0 ? tune.flyCarryCeiling : tune.flyCeiling;
+  // A nuke run takes the bomber up past its usual ceiling (never with a flag, which has to stay in reach).
+  const nuking = p.nukeT > 0 && p.carrying < 0;
+  const top = p.carrying >= 0 ? tune.flyCarryCeiling : nuking ? tune.nukeHeight : ceilingOf(p.def, tune.flyCeiling);
+  const climbing = nuking && p.nukeT > tune.nukeRun - tune.nukeDropAt;
+  if (climbing) {
+    p.alt = Math.min(top, p.alt + tune.nukeClimb * STEP);
+    climb = 0;
+  }
   const heli = isHeli(p.def);
   const agile = heli && p.def.weapon === "dualmg" ? 1.35 : 1;
   const stuntClimb = !heli && (p.rollT > 0 || p.loopT > 0) ? 1.35 : 1;
@@ -3241,7 +3462,9 @@ function fly(m: Match, p: Player, climb: number): void {
   p.alt = clamp(skimming ? tune.flyHeight : p.alt, landable ? 0 : tune.flyHeight, Math.max(tune.flyHeight, top));
   // Up and over in a loop: it rises to loopHeight at the top and comes back down to where it started.
   const rise = p.loopT > 0 ? tune.loopHeight * Math.sin(Math.PI * (1 - p.loopT / tune.loopTime)) : 0;
-  const cruise = (skimming ? 0.85 : p.alt) + rise;
+  // Cruising high, the bomber dips by itself over a flag or an item it can take, and climbs back after.
+  const dips = !!p.def.highFlyer && !nuking && climb <= 0.05 && p.alt > tune.flyHeight && p.alt <= p.def.highFlyer.cruise + 1.5 && takesBelow(m, p);
+  const cruise = (skimming ? 0.85 : dips ? tune.flyHeight : p.alt) + rise;
   const gap = surf + cruise - p.y;
   if (p.loopT > 0) {
     // The loop flies its own path; nothing eases it.
@@ -3255,7 +3478,7 @@ function fly(m: Match, p: Player, climb: number): void {
   const diving = climb < -0.05 && !heli;
   const fall = diving ? tune.diveRate * 1.25 : heli ? tune.heliSink : 6;
   if (gap < -0.5 && p.vy > -fall && !diving) p.vy = Math.max(-fall, p.vy - tune.gravity * 0.5 * STEP);
-  else p.vy += (clamp(gap * 6, -fall, 9) - p.vy) * Math.min(1, 12 * STEP);
+  else p.vy += (clamp(gap * 6, -fall, climbing ? tune.nukeClimb * 1.1 : 9) - p.vy) * Math.min(1, 12 * STEP);
   if (p.vy < -7) p.swoopT = tune.swoopTime;
   else p.swoopT = Math.max(0, p.swoopT - STEP);
   p.y += p.vy * STEP;
@@ -3294,6 +3517,11 @@ function countStreak(m: Match, p: Player, owner: Player | undefined): void {
   p.outs++;
   if (!owner || owner.team === p.team) return;
   owner.kos += 1;
+  // Toward the Night Bat's next nuke: only what it knocks out from the bomber, and not with a nuke.
+  if (owner.def.special === "nuke" && !nukeGoingOff && owner.nukeKills < tune.nukeKills) {
+    owner.nukeKills++;
+    if (owner.nukeKills >= tune.nukeKills) m.events.push({ kind: "nukeReady", player: owner.id });
+  }
   // Kill restores half a heart and triggers a celebratory trick.
   owner.hp = Math.min(owner.maxHp, owner.hp + tune.killHeal);
   owner.celebrateT = 0.85;
@@ -4272,6 +4500,375 @@ function deployFlares(m: Match, p: Player): void {
   m.events.push({ kind: "flares", x: p.x, y: p.y + 0.5, z: p.z, player: p.id });
 }
 
+/**
+ * The Night Bat's bomber: its bomb loading, and whichever gun it's on. `fire` is FIRE held, `tap` a press of it.
+ * Everything here is what it does each step it can act.
+ */
+function stepBomber(m: Match, p: Player, fire: boolean, tap: boolean): void {
+  const wasLoading = p.bombCd > 0;
+  p.bombCd = Math.max(-60, p.bombCd - STEP);
+  if (wasLoading && p.bombCd <= 0) m.events.push({ kind: "bombReady", player: p.id });
+  p.gunCd = Math.max(-STEP, p.gunCd - STEP);
+  p.tiltT = Math.max(0, p.tiltT - STEP);
+  // Up at the top of its climb, it lets the nuke go.
+  const drop = tune.nukeRun - tune.nukeDropAt;
+  if (p.nukeT > 0 && p.nukeT <= drop && p.nukeT + STEP > drop) dropNuke(m, p);
+  if (p.gunMode === 1) {
+    p.heat = p.overheat > 0 ? (p.overheat = Math.max(0, p.overheat - STEP)) / tune.bellyCool : Math.max(0, p.heat - STEP / tune.bellyCool);
+    stepSnipe(m, p, fire);
+  } else stepBelly(m, p, fire || tap);
+}
+
+/** SPECIAL: from the belly turret to the sniping position, or back. */
+function swapGun(m: Match, p: Player): void {
+  p.gunMode = p.gunMode === 1 ? 0 : 1;
+  p.specialCd = tune.gunSwapTime;
+  p.snipeN = 0;
+  p.tiltT = 0;
+  p.scopeT = 0;
+  m.events.push({ kind: "gunSwap", x: p.x, y: p.y, z: p.z, player: p.id, n: p.gunMode });
+}
+
+/** Where the belly turret turns, under the bomber's nose. */
+export function bellyMount(p: { x: number; y: number; z: number; heading: number }): [number, number, number] {
+  return [p.x + Math.sin(p.heading) * 0.55, p.y + 0.3, p.z + Math.cos(p.heading) * 0.55];
+}
+
+/**
+ * The belly turret, each step: it swings onto its target (see bellyTarget) while FIRE is held and fires down its
+ * barrels, wherever they point by then; with nobody there it rakes the ground ahead. Let go and it swings back.
+ */
+function stepBelly(m: Match, p: Player, trigger: boolean): void {
+  if (p.scopeT > 0) p.scopeT = 0;
+  if (p.aimPitch !== 0) p.aimPitch = 0;
+  const [x0, y0, z0] = bellyMount(p);
+  const live = trigger && p.out <= 0;
+  const aim = live ? bellyTarget(m, p) : null;
+  let yaw = 0;
+  let pitch = -0.35;
+  if (aim) {
+    const dx = aim[0] - x0;
+    const dz = aim[2] - z0;
+    const flat = Math.hypot(dx, dz);
+    // Right underneath, which way it faces hardly matters: it keeps the turn it has.
+    yaw = flat < 1 ? p.closeYaw : wrapAngle(Math.atan2(dx, dz) - p.heading);
+    pitch = clamp(Math.atan2(aim[1] - y0, flat), -1.5, 0.12);
+  } else if (live) {
+    const ahead = clamp(6 + p.alt, 9, 22);
+    const tx = p.x + Math.sin(p.heading) * ahead;
+    const tz = p.z + Math.cos(p.heading) * ahead;
+    pitch = clamp(Math.atan2(m.field.surfaceAt(tx, tz) + 0.6 - y0, ahead - 0.55), -1.2, 0);
+  }
+  const most = tune.bellyTurn * STEP;
+  p.closeYaw = wrapAngle(p.closeYaw + clamp(wrapAngle(yaw - p.closeYaw), -most, most));
+  p.closePitch += clamp(pitch - p.closePitch, -most, most);
+  if (p.overheat > 0) {
+    p.overheat = Math.max(0, p.overheat - STEP);
+    p.heat = p.overheat / tune.bellyCool;
+    return;
+  }
+  if (!live) {
+    p.heat = Math.max(0, p.heat - STEP / tune.bellyCool);
+    return;
+  }
+  const fireMult = p.crownBuffT > 0 ? tune.crownFireMult : 1;
+  p.tiltT = tune.bellyTilt;
+  p.heat += (STEP / tune.bellyHeat) * fireMult;
+  if (p.heat >= 1) {
+    p.heat = 1;
+    p.overheat = tune.bellyCool;
+    m.events.push({ kind: "overheat", player: p.id });
+    return;
+  }
+  if (p.gunCd > 1e-9) return;
+  p.gunCd += (1 / tune.bellyRate) * fireMult;
+  const a = p.heading + p.closeYaw + (m.rng() - 0.5) * 2 * tune.bellySpread;
+  const b = p.closePitch + (m.rng() - 0.5) * 2 * tune.bellySpread;
+  const ux = Math.sin(a) * Math.cos(b);
+  const uy = Math.sin(b);
+  const uz = Math.cos(a) * Math.cos(b);
+  const shot: Firecracker = {
+    id: m.nextFireId++,
+    owner: p.id,
+    team: p.team,
+    x: x0 + ux * 0.8,
+    y: y0 + uy * 0.8,
+    z: z0 + uz * 0.8,
+    vx: ux * tune.bellySpeed,
+    vy: uy * tune.bellySpeed,
+    vz: uz * tune.bellySpeed,
+    skidding: false,
+    life: tune.bellyLife,
+    bomb: false,
+    confetti: true,
+    style: "tracer",
+  };
+  m.fires.push(shot);
+  m.events.push({ kind: "belly", x: shot.x, y: shot.y, z: shot.z, player: p.id });
+}
+
+/**
+ * Where the belly turret aims: the chest of the rival (or hostile Stryker) most nearly in front of the bomber and
+ * closest, led by its motion. It reaches as far as its rounds fly, round to tune.bellyArc either side of the nose (and
+ * all the way round straight below), down to the ground and up to level, never above.
+ */
+export function bellyTarget(m: Match, p: Player): [number, number, number] | null {
+  const [x0, y0, z0] = bellyMount(p);
+  const reach = tune.bellySpeed * tune.bellyLife * 0.95;
+  // A CPU's eye is on what's in front of it.
+  const arc = tune.bellyArc * (p.cpu ? 0.55 : 1);
+  let best: [number, number, number] | null = null;
+  let bestScore = Infinity;
+  const look = (x: number, y: number, z: number, vx: number, vz: number, bias: number) => {
+    const dx = x - x0;
+    const dy = y - y0;
+    const dz = z - z0;
+    const flat = Math.hypot(dx, dz);
+    const d = Math.hypot(flat, dy);
+    if (d > reach || dy > 0.12 * flat + 0.6) return;
+    const off = flat < 4 ? 0 : Math.abs(wrapAngle(Math.atan2(dx, dz) - p.heading));
+    if (off > arc) return;
+    const score = (off + d / reach) * bias;
+    if (score >= bestScore) return;
+    bestScore = score;
+    const t = d / tune.bellySpeed;
+    best = [x + vx * t, y, z + vz * t];
+  };
+  m.spatial.forEachNear(m.players, p.x, p.z, reach + 2, (o) => {
+    if (o.team === p.team || o.out > 0 || o.diving || protectedFrom(o)) return;
+    look(o.x, o.y + 0.9, o.z, o.sx + o.kx, o.sz + o.kz, o.carrying >= 0 ? 0.6 : 1);
+  });
+  if (m.stryker && m.stryker.active && m.stryker.team !== p.team) look(m.stryker.x, m.stryker.y + 1.6, m.stryker.z, 0, 0, 1.3);
+  return best;
+}
+
+/** The nose gun's muzzle in the sniping position, tipped `pitch` from level. */
+export function snipeMuzzle(p: { x: number; y: number; z: number }, heading: number, pitch: number): [number, number, number] {
+  const [ux, uy, uz] = barrelDir(heading, pitch);
+  return [p.x + Math.sin(heading) * 1.2 + ux * 0.9, p.y + 0.52 + uy * 0.9, p.z + Math.cos(heading) * 1.2 + uz * 0.9];
+}
+
+/**
+ * What the sniping position is on: the rival (or hostile Stryker) most nearly straight ahead within tune.snipeCone and
+ * tune.snipeRange, at any height the gun can tip to, and where to aim to hit them as they move. Not one hidden in smoke.
+ */
+export function snipeTarget(m: Match, p: Player): { target: Player | null; x: number; y: number; z: number; d: number } | undefined {
+  const [mx, my, mz] = snipeMuzzle(p, p.heading, p.aimPitch);
+  let best: { target: Player | null; x: number; y: number; z: number; d: number } | undefined;
+  let bestScore = Infinity;
+  const cone = tune.snipeCone * (p.cpu ? 0.8 : 1);
+  const look = (target: Player | null, x: number, y: number, z: number, vx: number, vy: number, vz: number) => {
+    const flat = Math.hypot(x - mx, z - mz);
+    const d = Math.hypot(flat, y - my);
+    if (d > tune.snipeRange || flat < 2) return;
+    const off = Math.abs(wrapAngle(Math.atan2(x - mx, z - mz) - p.heading));
+    const tilt = Math.atan2(y - my, flat);
+    if (off > cone || tilt < -SNIPE_DOWN || tilt > SNIPE_UP) return;
+    const score = off / cone + (d / tune.snipeRange) * 0.6;
+    if (score >= bestScore) return;
+    bestScore = score;
+    const t = d / tune.snipeSpeed;
+    best = { target, x: x + vx * t, y: y + vy * t, z: z + vz * t, d };
+  };
+  for (const o of queryPlayers(m, p.x, p.z, tune.snipeRange)) {
+    if (o.team === p.team || o.out > 0 || o.diving || inSmoke(m, o)) continue;
+    look(o, o.x, o.y + 0.9, o.z, o.sx + o.kx, o.onSurface ? 0 : o.vy, o.sz + o.kz);
+  }
+  if (m.stryker && m.stryker.active && m.stryker.team !== p.team) look(null, m.stryker.x, m.stryker.y + 1.6, m.stryker.z, 0, 0, 0);
+  return best;
+}
+/** How far down and up from level the nose gun tips, in radians. */
+const SNIPE_DOWN = 1.25;
+const SNIPE_UP = 0.4;
+
+/** The sniping position, each step: 1, 2, 3, a longer wait, and the big one (see tune.snipePace on). */
+function stepSnipe(m: Match, p: Player, held: boolean): void {
+  p.closeYaw = 0;
+  p.closePitch = 0;
+  if (!held || p.out > 0) {
+    p.scopeT = 0;
+    if (p.tiltT <= 0) p.snipeN = 0;
+    return;
+  }
+  p.scopeT += STEP;
+  p.tiltT = tune.snipeKeep;
+  const [mx, my, mz] = snipeMuzzle(p, p.heading, p.aimPitch);
+  const aim = snipeTarget(m, p);
+  // Onto them, or with nobody in its sights down at the ground out ahead.
+  const far = 42;
+  const want = aim
+    ? Math.atan2(aim.y - my, Math.hypot(aim.x - mx, aim.z - mz))
+    : Math.atan2(m.field.surfaceAt(p.x + Math.sin(p.heading) * far, p.z + Math.cos(p.heading) * far) + 0.8 - my, far - 2);
+  const most = tune.snipeTilt * STEP;
+  p.aimPitch = clamp(p.aimPitch + clamp(want - p.aimPitch, -most, most), -SNIPE_DOWN, SNIPE_UP);
+  if (p.throwCd > 0 || p.scopeT < 0.25) return;
+  const fireMult = p.crownBuffT > 0 ? tune.crownFireMult : 1;
+  const big = p.snipeN >= 3;
+  let [dx, dy, dz] = barrelDir(p.heading, p.aimPitch);
+  if (aim && Math.abs(want - p.aimPitch) < 0.12) {
+    dx = aim.x - mx;
+    dy = aim.y - my;
+    dz = aim.z - mz;
+    const d = Math.hypot(dx, dy, dz) || 1;
+    dx /= d;
+    dy /= d;
+    dz /= d;
+  }
+  m.fires.push({
+    id: m.nextFireId++,
+    owner: p.id,
+    team: p.team,
+    x: mx,
+    y: my,
+    z: mz,
+    vx: dx * tune.snipeSpeed,
+    vy: dy * tune.snipeSpeed,
+    vz: dz * tune.snipeSpeed,
+    skidding: false,
+    life: tune.snipeLife,
+    bomb: false,
+    confetti: true,
+    damage: big ? tune.bigShotDamage : tune.snipeDamage,
+    style: big ? "bigshot" : "sniper",
+  });
+  p.snipeN = big ? 0 : p.snipeN + 1;
+  p.throwCd = (big ? tune.snipeRest : p.snipeN >= 3 ? tune.snipeCharge : tune.snipeGap) * fireMult;
+  m.events.push({ kind: "snipe", x: mx, y: my, z: mz, player: p.id, n: big ? 4 : p.snipeN });
+}
+
+/** Fly the big shell one step: it goes off on a rival, the ground, a building, a blade wall, or at the end of its flight. */
+function stepBigShot(m: Match, f: Firecracker): boolean {
+  const ox = f.x;
+  const oy = f.y;
+  const oz = f.z;
+  // In two halves: it covers more ground in a step than its burst is wide.
+  for (let i = 1; i <= 2; i++) {
+    f.x = ox + (f.vx * STEP * i) / 2;
+    f.y = oy + (f.vy * STEP * i) / 2;
+    f.z = oz + (f.vz * STEP * i) / 2;
+    if (!inWorld(f.x, f.z)) {
+      m.events.push({ kind: "fizzle", x: f.x, y: f.y, z: f.z });
+      return false;
+    }
+    if (walls.length) {
+      const hit = wallAcross(f.team === 0 ? 1 : 0, ox, oy, oz, f.x, f.y, f.z);
+      if (hit) {
+        const x = ox + (f.x - ox) * hit.t;
+        const z = oz + (f.z - oz) * hit.t;
+        wallTakes(m, hit.w, tune.bigShotDamage, x, f.y, z);
+        m.events.push({ kind: "boom", x, y: f.y, z, player: f.owner, small: true, reach: tune.bigShotRadius });
+        return false;
+      }
+    }
+    const surf = surfaceHeight(f.x, f.z);
+    let burst = f.y <= surf + 0.15 || (f.life <= 0 && i === 2) || hitBuilding(m, f.x, f.z, f.y, 0);
+    if (!burst && m.stryker && m.stryker.active && m.stryker.team !== f.team) {
+      const s = m.stryker;
+      burst = Math.hypot(s.x - f.x, s.z - f.z) < tune.strykerRadius + 0.5 && f.y >= s.y - 0.5 && f.y <= s.y + 4.3;
+    }
+    if (!burst) {
+      for (const o of queryPlayers(m, f.x, f.z, 3)) {
+        if (o.team === f.team || o.out > 0 || o.diving) continue;
+        if ((o.x - f.x) ** 2 + (o.y + 0.8 - f.y) ** 2 + (o.z - f.z) ** 2 < 1.5 * 1.5) {
+          burst = true;
+          break;
+        }
+      }
+    }
+    if (burst) {
+      bigShotBurst(m, f, f.x, Math.max(surf, f.y), f.z);
+      return false;
+    }
+  }
+  return true;
+}
+
+/** The big shell bursts: tune.bigShotDamage hearts to every rival within tune.bigShotRadius of it. */
+function bigShotBurst(m: Match, f: Firecracker, x: number, y: number, z: number): void {
+  const r = tune.bigShotRadius;
+  m.events.push({ kind: "boom", x, y, z, player: f.owner, small: true, reach: r });
+  for (const p of queryPlayers(m, x, z, r + 2)) {
+    if (p.team === f.team || p.out > 0 || p.diving) continue;
+    const dx = p.x - x;
+    const dz = p.z - z;
+    if (dx * dx + dz * dz < r * r && Math.abs(p.y + 0.8 - y) < r + 0.8) pop(m, p, f.owner, dx || f.vx, dz || f.vz, 1.5, tune.bigShotDamage);
+  }
+  hitMiniFish(m, x, y, z, f.team, r, tune.bigShotDamage);
+  hitHealFlag(m, x, z, f.team, r);
+  damageBuildingsAt(m, x, z, r + 1, 2);
+  damageTowersAt(m, x, z, r + 0.5, f.team, 2);
+  damageStrykerAt(m, x, z, r + 0.5, f.team, tune.bigShotDamage, f.owner);
+}
+
+/** Whether `p`'s BOMB button would drop a nuke: earned, not already on a run, and not in the blink after the last KO. */
+export function nukeReady(m: Match, p: Player): boolean {
+  if (p.def.special !== "nuke" || p.nukeKills < tune.nukeKills || p.nukeT > 0 || p.out > 0) return false;
+  // Someone tapping BOMB as the last knockout lands shouldn't spend it by mistake.
+  return m.time - p.multiT > 0.8;
+}
+
+/** The nuke run: up it goes (see fly), and stepBomber lets the nuke go near the top. */
+function startNuke(m: Match, p: Player): void {
+  p.nukeKills = 0;
+  p.nukeT = tune.nukeRun;
+  m.events.push({ kind: "nukeRun", x: p.x, y: p.y, z: p.z, player: p.id });
+}
+
+function dropNuke(m: Match, p: Player): void {
+  m.fires.push({
+    id: m.nextFireId++,
+    owner: p.id,
+    team: p.team,
+    x: p.x,
+    y: p.y - 0.6,
+    z: p.z,
+    vx: Math.sin(p.heading) * Math.max(0, p.speed) * 0.35,
+    vy: -2,
+    vz: Math.cos(p.heading) * Math.max(0, p.speed) * 0.35,
+    skidding: false,
+    life: 12,
+    bomb: true,
+    style: "nuke",
+  });
+}
+
+/** The nuke falls, slow and heavy, and always goes off: on the ground, or over the edge of the world where it left it. */
+function stepNuke(m: Match, f: Firecracker): boolean {
+  f.vy -= tune.gravity * tune.nukeFall * STEP;
+  f.x = clamp(f.x + f.vx * STEP, 1 - WORLD_HALF_X, WORLD_HALF_X - 1);
+  f.y += f.vy * STEP;
+  f.z = clamp(f.z + f.vz * STEP, 1 - WORLD_HALF_Z, WORLD_HALF_Z - 1);
+  const surf = surfaceHeight(f.x, f.z);
+  if (f.y > surf + 0.4 && f.life > 0) return true;
+  nukeBlast(m, f, surf);
+  return false;
+}
+
+/** A nuke is going off: what it knocks out doesn't count toward the next one. */
+let nukeGoingOff = false;
+
+function nukeBlast(m: Match, f: Firecracker, surf: number): void {
+  m.events.push({ kind: "nuke", x: f.x, y: surf, z: f.z, player: f.owner });
+  const r = tune.nukeRadius;
+  nukeGoingOff = true;
+  // A copy: a knockout can change who's where.
+  for (const p of [...queryPlayers(m, f.x, f.z, r + 2)]) {
+    if (p.team === f.team || p.out > 0 || p.diving) continue;
+    const dx = p.x - f.x;
+    const dz = p.z - f.z;
+    const d2 = dx * dx + dz * dz;
+    if (d2 >= r * r || p.y - surf > tune.nukeTall) continue;
+    const core = d2 < tune.nukeCore * tune.nukeCore;
+    pop(m, p, f.owner, dx || 1, dz, 2, core ? tune.nukeCoreDamage : tune.nukeDamage);
+  }
+  nukeGoingOff = false;
+  hitMiniFish(m, f.x, surf + 2, f.z, f.team, r, 3);
+  hitHealFlag(m, f.x, f.z, f.team, r);
+  damageBuildingsAt(m, f.x, f.z, tune.nukeCore, 8);
+  damageTowersAt(m, f.x, f.z, r, f.team, 5);
+  damageStrykerAt(m, f.x, f.z, r, f.team, 12, f.owner);
+}
+
 /** Is `o` inside a smoke screen (see tune.smokeTime)? Nothing can lock on to it there. */
 export function inSmoke(m: Match, o: { x: number; z: number }): boolean {
   const s = m.smokes;
@@ -5053,6 +5650,120 @@ function doMammothBash(m: Match, p: Player): void {
   damageStrykerAt(m, bx, bz, tune.bashRange, p.team, tune.bashDamage, p.id);
 }
 
+/** The Mech Frog folds down into its frog form, or stands back up. */
+function morph(m: Match, p: Player, frog: boolean): void {
+  p.leaping = frog;
+  p.morphT = tune.morphTime;
+  if (frog) p.bashT = p.smgBurst = p.swings = p.smashT = 0;
+  m.events.push({ kind: "morph", x: p.x, y: p.y + 0.8, z: p.z, player: p.id, frog });
+}
+
+/** Rivals of the Mech Frog out within `reach` of it and roughly in front (`cone`: the cosine of how far off its nose). */
+function inFront(m: Match, p: Player, reach: number, cone: number): Player[] {
+  const fx = Math.sin(p.heading);
+  const fz = Math.cos(p.heading);
+  return queryPlayers(m, p.x, p.z, reach + 1).filter((o) => {
+    if (o.team === p.team || o.out > 0 || o.diving) return false;
+    const dx = o.x - p.x;
+    const dz = o.z - p.z;
+    const d = Math.hypot(dx, dz);
+    if (d > reach || Math.abs(o.y - p.y) > 2.6) return false;
+    return d < 0.6 || (dx * fx + dz * fz) / d >= cone;
+  });
+}
+
+/** What isn't a player that a Mech Frog's blow lands on: `reach` out from (x, z), for `dmg` hearts. */
+function strikeThings(m: Match, p: Player, x: number, z: number, reach: number, dmg: number): void {
+  hitMiniFish(m, x, p.y + 1.2, z, p.team, reach, dmg);
+  hitHealFlag(m, x, z, p.team, reach);
+  damageBuildingsAt(m, x, z, reach, dmg);
+  damageTowersAt(m, x, z, reach, p.team, dmg);
+  damageStrykerAt(m, x, z, reach, p.team, dmg, p.id);
+}
+
+/** FIRE on the Mech Frog: a sword swing. In its frog form it stands up first, and the swing follows by itself. */
+function swingSword(m: Match, p: Player): void {
+  if (p.leaping || p.morphT > 0) {
+    if (p.leaping) morph(m, p, false);
+    p.smgBurst = 1;
+    p.throwCd = p.morphT;
+    return;
+  }
+  slash(m, p);
+}
+
+/** The sword comes round: half a heart to every rival in front within reach. The third in a row is the spinning smash. */
+function slash(m: Match, p: Player): void {
+  const quick = p.crownBuffT > 0 ? tune.crownFireMult : 1;
+  const n = p.swingT > 0 ? p.swings : 0;
+  const fx = Math.sin(p.heading);
+  const fz = Math.cos(p.heading);
+  m.events.push({ kind: "slash", x: p.x + fx * 1.6, y: p.y + 1.1, z: p.z + fz * 1.6, player: p.id, n });
+  if (n >= 2) {
+    p.swings = 0;
+    p.swingT = 0;
+    p.smashT = tune.smashTime;
+    p.throwCd = Math.max(tune.smashTime + 0.2, tune.smashCooldown * quick);
+    // It steps into it.
+    p.kx += fx * 4;
+    p.kz += fz * 4;
+    return;
+  }
+  p.swings = n + 1;
+  p.swingT = tune.comboTime;
+  p.throwCd = tune.slashCooldown * quick;
+  for (const o of inFront(m, p, tune.slashRange, 0.2)) pop(m, o, p.id, fx, fz, 1, tune.slashDamage);
+  strikeThings(m, p, p.x + fx * 1.7, p.z + fz * 1.7, tune.slashRange - 1.7, tune.slashDamage);
+}
+
+/** The smash comes down out of its spin: half a heart to every rival round about, thrown back from where it lands. */
+function smash(m: Match, p: Player): void {
+  const x = p.x + Math.sin(p.heading) * 1.2;
+  const z = p.z + Math.cos(p.heading) * 1.2;
+  m.events.push({ kind: "smash", x, y: p.y, z, player: p.id });
+  for (const o of inFront(m, p, tune.smashRange, -1)) pop(m, o, p.id, o.x - p.x, o.z - p.z, 2, tune.smashDamage);
+  strikeThings(m, p, x, z, tune.smashRange - 1.2, tune.smashDamage);
+}
+
+/** The special on the Mech Frog: it charges behind its shield (standing up as it goes, if it was a frog). */
+function startShieldBash(m: Match, p: Player): void {
+  if (p.leaping) morph(m, p, false);
+  p.specialCd = tune.shieldBashCooldown;
+  p.bashT = tune.shieldBashTime + tune.shieldBashTail;
+  p.throwCd = Math.max(p.throwCd, p.bashT);
+  p.smgBurst = 0;
+  p.swings = p.smashT = 0;
+  const fx = Math.sin(p.heading);
+  const fz = Math.cos(p.heading);
+  p.kx += fx * tune.shieldBashRush;
+  p.kz += fz * tune.shieldBashRush;
+  m.events.push({ kind: "shieldBash", x: p.x + fx, y: p.y + 0.9, z: p.z + fz, player: p.id });
+}
+
+/** Each step for the Mech Frog: a swing that waited for it to stand up, and the bash's charge running into someone. */
+function stepMech(m: Match, p: Player, stunned: boolean): void {
+  // A hit that makes it flinch breaks off the charge and the swing.
+  if (stunned) p.bashT = p.smgBurst = p.swings = p.smashT = 0;
+  if (p.smashT > 0) {
+    p.smashT = Math.max(0, p.smashT - STEP);
+    if (p.smashT <= 0 && !p.diving) smash(m, p);
+  }
+  if (p.smgBurst > 0 && p.morphT <= 0) {
+    p.smgBurst = 0;
+    if (!p.diving) slash(m, p);
+  }
+  if (p.bashT <= tune.shieldBashTail || p.diving) return;
+  const fx = Math.sin(p.heading);
+  const fz = Math.cos(p.heading);
+  const hit = inFront(m, p, tune.shieldBashReach, 0.35);
+  const last = p.bashT - STEP <= tune.shieldBashTail;
+  if (!hit.length && !last) return;
+  for (const o of hit) pop(m, o, p.id, fx, fz, 2, tune.shieldBashDamage);
+  // Towers, buildings and the boss take it once too, where the charge ends.
+  strikeThings(m, p, p.x + fx * 1.4, p.z + fz * 1.4, tune.shieldBashReach - 1, tune.shieldBashDamage);
+  p.bashT = tune.shieldBashTail;
+}
+
 /** Where the Mammoth's grenade launcher would drop a grenade now: on the nearest rival ahead in range, else out front. */
 export function grenadeAim(m: Match, p: Player): [number, number, number] {
   const fx = Math.sin(p.heading);
@@ -5394,6 +6105,14 @@ function stepFires(m: Match): void {
     }
     if (f.style === "net") {
       if (stepNetProjectile(m, f)) keep.push(f);
+      continue;
+    }
+    if (f.style === "bigshot") {
+      if (stepBigShot(m, f)) keep.push(f);
+      continue;
+    }
+    if (f.style === "nuke") {
+      if (stepNuke(m, f)) keep.push(f);
       continue;
     }
     if (!f.skidding) {
@@ -6355,19 +7074,25 @@ function respawn(m: Match, p: Player): void {
   p.vy = 0;
   p.kx = p.kz = 0;
   p.speed = 0;
-  p.alt = tune.flyHeight;
+  p.alt = cruiseOf(p.def, tune.flyHeight);
   p.swoopT = 0;
   p.rollT = p.loopT = p.flareT = 0;
   p.offT = p.chaseT = p.engageT = 0;
   p.offId = p.engageId = -1;
   p.tailAlt = tune.flyHeight;
   p.heat = p.overheat = p.gunCd = 0;
+  // Knocked out on the way up with its nuke still aboard, it gets it back.
+  if (p.nukeT > tune.nukeRun - tune.nukeDropAt) p.nukeKills = tune.nukeKills;
+  p.nukeT = p.tiltT = p.snipeN = 0;
   p.stings = 0;
   p.stingT = 0;
   p.smgBurst = 0;
   p.smgTick = 0;
   p.glideDiveT = 0;
   p.bashT = 0;
+  p.leaping = false;
+  p.morphT = 0;
+  p.swings = p.swingT = p.smashT = 0;
   p.smokeT = 0;
   p.healTarget = -1;
   p.healTick = 0;
@@ -8269,7 +8994,7 @@ function cpuInput(m: Match, p: Player): Input {
       _tSensors.hasItem = p.item !== null;
       _tSensors.isFlyer = flies(p.def);
       _tSensors.isWater = p.def.cls === "water";
-      _tSensors.weaponKind = p.def.weapon === "bash" || p.def.weapon === "shotgun" ? "short" : p.def.weapon === "sniper" ? "long" : "mid";
+      _tSensors.weaponKind = p.def.weapon === "bash" || p.def.weapon === "sword" || p.def.weapon === "shotgun" ? "short" : p.def.weapon === "sniper" ? "long" : "mid";
       _tSensors.momentum = p.mind.momentum;
       evalTacticalNet(net, _tSensors, p.team);
       net.lodCd = lodInterval * (0.85 + mindRand(p.mind) * 0.3);
@@ -8387,7 +9112,15 @@ function cpuInput(m: Match, p: Player): Input {
   const squares = p.foe >= 0 && p.carrying < 0 && !flies(p.def) && (!holdWaterEdge || wet(m, p.x, p.z));
   const foe = squares ? m.players[p.foe] : undefined;
   let aimingAcrossEdge = false;
-  if (foe && foe.team !== p.team && foe.out <= 0) {
+  if (foe && foe.team !== p.team && foe.out <= 0 && p.def.weapon === "sword") {
+    // A swordsman wants to be right up against them: straight in at where they'll be, then toe to toe.
+    const [ax, az] = aimPoint(p, foe, sk);
+    const fx = ax - p.x;
+    const fz = az - p.z;
+    const fd = Math.hypot(fx, fz) || 1;
+    [dx, dz] = [fx / fd, fz / fd];
+    throttle = fd < tune.slashRange * 0.6 ? 0.2 : sk.pace;
+  } else if (foe && foe.team !== p.team && foe.out <= 0) {
     const fx = foe.x - p.x;
     const fz = foe.z - p.z;
     const fd = Math.hypot(fx, fz) || 1;
@@ -8718,7 +9451,7 @@ function cpuInput(m: Match, p: Player): Input {
     }
   }
   if (!flyer && !p.diving && p.def.weapon !== "sniper") {
-    const attackRange = p.def.weapon === "bash" ? tune.bashRange + 0.5 : p.def.weapon === "shotgun" ? tune.shotgunFar - 2 : 16;
+    const attackRange = p.def.weapon === "bash" ? tune.bashRange + 0.5 : p.def.weapon === "sword" ? tune.slashRange : p.def.weapon === "shotgun" ? tune.shotgunFar - 2 : 16;
     const scanR = Math.max(attackRange, 16) + 2;
     if (p.throwCd <= 0) {
       m.spatial.forEachNear(m.players, p.x, p.z, scanR, (o) => {
@@ -8727,7 +9460,7 @@ function cpuInput(m: Match, p: Player): Input {
         const oz = o.z - p.z;
         const od = Math.hypot(ox, oz);
         if (od > attackRange || od < 0.6) return;
-        if (p.def.weapon === "bash") {
+        if (p.def.weapon === "bash" || p.def.weapon === "sword") {
           const [ax, az] = aimPoint(p, o, sk);
           if (Math.abs(wrapAngle(Math.atan2(ax - p.x, az - p.z) - p.heading)) > 0.65) return;
         } else {
@@ -8764,6 +9497,14 @@ function cpuInput(m: Match, p: Player): Input {
           // A rival out ahead in lobbing range: one over the top at them.
           const off = Math.abs(wrapAngle(Math.atan2(o.x - p.x, o.z - p.z) - p.heading));
           if (off < 0.6 && m.rng() < clamp(0.25 + specUrge * 0.18, 0.08, 0.52)) {
+            special = true;
+            return false;
+          }
+        } else if (p.def.ability === "shieldbash" && od > 2.2 && od < 6.5 && !p.leaping && Math.abs(o.y - p.y) < 2.4) {
+          // A rival a short run ahead: charge them.
+          const [ax, az] = aimPoint(p, o, sk);
+          const off = Math.abs(wrapAngle(Math.atan2(ax - p.x, az - p.z) - p.heading));
+          if (off < 0.25 && m.rng() < clamp(0.12 + specUrge * 0.1, 0.04, 0.3)) {
             special = true;
             return false;
           }
@@ -8807,8 +9548,9 @@ function cpuInput(m: Match, p: Player): Input {
     } else if (p.def.special === "groundmissile") {
       jump = cpuGroundMissile(m, p, sk);
     } else {
-      jump = cpuBomb(m, p, sk);
+      jump = (p.def.special === "nuke" && cpuNuke(m, p)) || cpuBomb(m, p, sk);
     }
+    if (p.def.ability === "gunswap" && cpuSwapsGun(m, p, sk)) special = true;
   } else if (!jump) {
     // Water animals chain timed hop-taps on land; others hop rises ONLY when actively moving forward (prevents stationary shore bobbing).
     if (p.def.cls === "water" && p.medium === "land" && p.onSurface && p.hopWindowT > 0 && throttle > 0.4) {
@@ -8821,7 +9563,7 @@ function cpuInput(m: Match, p: Player): Input {
   }
   // Only divers duck, and never stay underwater while actively exiting water onto dry land.
   // The Mammoth's BLADE shares the Dive slot.
-  const dive = !flyer && (p.def.dive ? cpuDive(m, p, sk, shot, thought, !wantsLand || wet(m, p.x + dx * 3, p.z + dz * 3)) : !!p.def.blade && cpuBlade(m, p, sk));
+  const dive = !flyer && (p.def.leapForm && !m.field.isWater(p.x, p.z) ? cpuMorph(m, p, d, thought) : p.def.dive ? cpuDive(m, p, sk, shot, thought, !wantsLand || wet(m, p.x + dx * 3, p.z + dz * 3)) : !!p.def.blade && cpuBlade(m, p, sk));
   // After two or three throws from the water, or a few seconds on one spot, a swimmer in a fight moves to a new spot.
   if (holdWaterEdge && p.foe >= 0 && wet(m, p.x, p.z) && p.mind.shiftT <= 0) {
     if (throwPressed) p.mind.volley++;
@@ -9068,12 +9810,16 @@ function cpuLoop(m: Match, p: Player, sk: Skill): boolean {
 function cpuAlt(m: Match, p: Player, sk: Skill): number {
   const low = tune.flyHeight;
   if (p.carrying >= 0) return low;
+  const high = p.def.highFlyer;
+  const ceiling = ceilingOf(p.def, tune.flyCeiling);
   // Each flyer its own cruising height, so a team's flyers don't stack at one level.
-  const cruise = 5.5 + ((p.id * 2.3) % 4) + sk.tactics * 1.5;
+  const cruise = (high ? high.cruise + 3 : 5.5) + ((p.id * 2.3) % 4) + sk.tactics * 1.5;
   const foe = p.foe >= 0 ? m.players[p.foe] : undefined;
   if (foe && foe.out <= 0 && foe.team !== p.team) {
     const fd = Math.hypot(foe.x - p.x, foe.z - p.z);
-    if (flies(foe.def)) return clamp(foe.alt + 0.8, low, tune.flyCeiling);
+    if (flies(foe.def)) return clamp(foe.alt + (high ? 1.6 : 0.8), low, ceiling);
+    // The bomber's guns point down: it works from up there rather than swooping in.
+    if (high) return fd < 30 ? high.cruise + 1 : cruise;
     // A ground rival: hang back high, then swoop in to strafe it once close.
     return fd < 16 ? low : fd < 30 ? Math.min(cruise, 6) : cruise;
   }
@@ -9084,7 +9830,7 @@ function cpuAlt(m: Match, p: Player, sk: Skill): number {
     g === "steal" || g === "bank" || g === "save" || g === "prize" || g === "revive" || g === "tend" || g === "escort" || g === "cap" || g.startsWith("cap_") || g === "bombrun" || g === "station";
   if (groundJob) return gd < 14 ? low : cruise;
   if (p.medic) return gd < 18 ? low + 1 : cruise;
-  if ((g === "retreat" || g === "regroup") && p.hp <= 1) return tune.flyCeiling;
+  if ((g === "retreat" || g === "regroup") && p.hp <= 1) return ceiling;
   return cruise;
 }
 
@@ -9200,6 +9946,18 @@ function cpuCover(m: Match, p: Player, sk: Skill): [number, number] | null {
 }
 
 /**
+ * A CPU Mech Frog's change button on land. It hops: running a flag home, backing off hurt, and with no rival about,
+ * on a long way somewhere or keeping up with a teammate. It stands up to fight when one comes close (or there's a rival it's after).
+ */
+function cpuMorph(m: Match, p: Player, d: number, thought: boolean): boolean {
+  if (!thought || p.morphT > 0 || p.stun > 0 || p.diveWasHeld) return false;
+  const away = p.carrying >= 0 || p.goalTag === "retreat" || p.goalTag === "regroup";
+  const near = countEnemies(m, p, p.leaping ? 9 : 13) > 0;
+  const want = away || (!near && (d > 22 || p.goalTag === "wingman" || p.goalTag === "escort"));
+  return want !== p.leaping;
+}
+
+/**
  * Whether a CPU Mammoth holds its blade up: when shots are coming at its wall (at it, or at teammates behind it), or
  * carrying a flag with a rival in front.
  * Once up it keeps it up a moment (mind.diveT, which only divers use otherwise).
@@ -9267,6 +10025,7 @@ function cpuGun(m: Match, p: Player, sk: Skill): boolean {
     p.firing = m.rng() < sk.throwRate * keen * m.aggro * 2.5;
     return p.firing;
   }
+  if (p.def.weapon === "belly") return cpuBomberGun(m, p, sk);
   if (p.overheat > 0 || (sk.itemSmart && p.heat > 0.8)) return (p.firing = false);
   if (sk.itemSmart && !p.firing && p.heat > 0.35) return false;
   let keen = 0;
@@ -9294,6 +10053,40 @@ function cpuGun(m: Match, p: Player, sk: Skill): boolean {
   if (keen === 0) return (p.firing = false);
   if (!p.firing) p.firing = m.rng() < sk.throwRate * keen * m.aggro * 2;
   return p.firing;
+}
+
+/** A CPU Night Bat's trigger: on whichever gun it has out, it opens up once that gun has somebody, and stays on them. */
+function cpuBomberGun(m: Match, p: Player, sk: Skill): boolean {
+  if (p.gunMode === 0 && (p.overheat > 0 || (sk.itemSmart && p.heat > 0.8) || (sk.itemSmart && !p.firing && p.heat > 0.35))) return (p.firing = false);
+  const seen = p.gunMode === 1 ? snipeTarget(m, p) !== undefined : bellyTarget(m, p) !== null;
+  if (!seen) {
+    // Mid count, it holds on a moment for them to come back into its sights.
+    if (p.gunMode === 1 && p.firing && p.snipeN > 0 && mindRand(p.mind) > 0.03) return true;
+    return (p.firing = false);
+  }
+  if (!p.firing) p.firing = m.rng() < sk.throwRate * m.aggro * 2;
+  return p.firing;
+}
+
+/** Whether a CPU Night Bat changes guns: the turret for a rival close by or with a flag aboard, the sniping position as it crosses the map. */
+function cpuSwapsGun(m: Match, p: Player, sk: Skill): boolean {
+  if (p.specialCd > 0 || p.stun > 0) return false;
+  const foe = p.foe >= 0 ? m.players[p.foe] : undefined;
+  const d = foe && foe.out <= 0 ? Math.hypot(foe.x - p.x, foe.z - p.z) : 99;
+  // Easy ones stay on the turret.
+  const want = p.carrying >= 0 || sk.tactics <= 0.3 || d < 27 ? 0 : d > 34 ? 1 : p.gunMode;
+  return want !== p.gunMode && mindRand(p.mind) < 0.05;
+}
+
+/** When a CPU Night Bat drops its nuke: on a crowd round where it would come down, or on anyone once it has waited. */
+function cpuNuke(m: Match, p: Player): boolean {
+  if (!nukeReady(m, p) || p.carrying >= 0) return false;
+  const ahead = p.speed * (tune.nukeDropAt + 0.7);
+  const x = p.x + Math.sin(p.heading) * ahead;
+  const z = p.z + Math.cos(p.heading) * ahead;
+  let n = 0;
+  for (const o of m.players) if (o.team !== p.team && o.out <= 0 && !o.diving && Math.hypot(o.x - x, o.z - z) < tune.nukeRadius * 0.8) n++;
+  return (n >= 3 || (n >= 1 && m.time - p.multiT > 12)) && mindRand(p.mind) < 0.06;
 }
 
 /**
@@ -10105,10 +10898,11 @@ function wet(m: Match, x: number, z: number): boolean {
 
 /**
  * How much this animal wants to fight from the water, 0 to 1: none for land animals and flyers, and on worlds without
- * water; the swimmers that crawl on land (shark, penguin, croc) most, the quicker on land (goldfish, frog) a bit less.
+ * water; the swimmers that crawl on land (shark, penguin, croc) most, the quicker on land (goldfish) a bit less.
  */
 function wetBias(m: Match, p: Player): number {
-  if (p.def.cls !== "water" || m.world.liquid !== "water" || m.world.ground === "land") return 0;
+  // A swordsman has nothing to throw from the water.
+  if (p.def.cls !== "water" || p.def.weapon === "sword" || m.world.liquid !== "water" || m.world.ground === "land") return 0;
   return clamp(0.5 + (p.def.waterSpeed / p.def.landSpeed - 1), 0.5, 1);
 }
 
@@ -10117,6 +10911,7 @@ function wetBias(m: Match, p: Player): number {
  * rival instead of piling onto it. Close enough already, it just faces them (cpuInput slows it to aim).
  */
 function standoff(p: Player, o: Player, range: number): [number, number] {
+  if (p.def.weapon === "sword") return lead(o);
   const pref = botStandoffRange(p.mind, range);
   const d = Math.hypot(o.x - p.x, o.z - p.z);
   if (d < pref + 4) return lead(o);
@@ -11722,10 +12517,10 @@ function fewCloser(m: Match, p: Player, o: { x: number; z: number }, max: number
 
 /**
  * Where a throw at `o` has to go to meet them: where they'll be once it gets there, or just where they are for CPUs
- * that don't lead and for a bash. Both the aim a CPU turns to and the check that it's lined up use this.
+ * that don't lead and for a bash or a sword. Both the aim a CPU turns to and the check that it's lined up use this.
  */
 function aimPoint(p: Player, o: Player, sk: Skill): [number, number] {
-  if (!sk.leads || p.def.weapon === "bash") return [o.x, o.z];
+  if (!sk.leads || p.def.weapon === "bash" || p.def.weapon === "sword") return [o.x, o.z];
   // Each has its own habit of leading a moving rival a bit too little or too much.
   const t = (Math.hypot(o.x - p.x, o.z - p.z) / tune.throwSpeed) * p.mind.leadBias;
   return [o.x + (Math.sin(o.heading) * o.speed + o.kx) * t, o.z + (Math.cos(o.heading) * o.speed + o.kz) * t];
