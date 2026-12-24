@@ -349,3 +349,43 @@ Frames are kept out of git; each round says what they showed.
   40 ms on this machine, once.
 - **Remaining gaps named:** foam on the fallen wave is "flat white cut-outs", and next to Sea of Thieves the wave still
   "looks laid on top of the water".
+
+## Round 15: whitewater with body, and phones get a sea that sparkles
+
+- **Gaps:** round 14's ship judge called the fallen wave's foam "flat white cut-outs" on "two stacked tubes". Round 13's
+  bar judge asked for "a path of sharp sun sparkles breaking along the crests" and detail that softens with distance.
+  Normal's open sea was still a smooth gradient.
+- **Change:**
+  - Normal's sea has ripples: they tip the sky it mirrors, sharply close by and hardly at all far off. They cost no new
+    image reads, since the noise its foam already reads carries their slope. In them, along the sun's path, sit a soft
+    shine and small sharp sparkles, most on the crests. Rain dims them and storm clouds put them out.
+  - The ripples and sparkles run on over the breaking waves, which looked like plastic beside a rippled sea.
+  - Whitewater has something to thin out into: milky, air-filled water under and round the froth. The froth is heaped
+    in bigger billows with lit tops and blue undersides, and its edges are soft.
+  - The lip pours down the wave's face instead of breaking out in puffs all over it, strands of water fall from it over
+    the hollow, and the water churns white where it lands.
+  - Each wave has high peaks and low shoulders, so it no longer runs along the beach as an even roll. A wave with the sun
+    behind it glows instead of standing up as a dark band.
+  - High's glints on the water are smaller and no longer bloom into white blobs.
+  - On the beach, the foam laps up the sand in lobes instead of ending in a clean arc, and the last of the wash drains
+    away as wet sand, without scraps of white. It follows the water's slow bob.
+- **Ship gate (vs main, 1 judge, both frames Normal at phone size: open sea toward the sun on Home, and Lagoon's beach):**
+  won both. The judge: "alive with ripples and a real sun-glitter path over a crest lit through in turquoise", against
+  "bare airbrushed gradients that read as smooth plastic"; "reads as real moving water", against "white patches stuck on a
+  cyan tube".
+- **Bar gate (vs Sea of Thieves, 1 judge, High):** won the beach, the first win against the bar; lost the open sea.
+  - Beach (Lagoon, cropped to water and sand like the reference): "The sea actually arrives at the beach: a translucent
+    teal breaker foams along its crest, caustics play over the sandy bottom, and a lacy wash draws the waterline." The
+    judge still found the reference's ripples "finer, more natural". The reference is the calm Season 21 beach used since
+    round 1, which has no breaking wave in it, so this is a win over that frame, not over every beach in that game.
+  - Open sea toward the sun (Home): ours "bleaches to flat pale blue between the horizon and the green band… so it reads
+    as a snowfield with almost no chop or foam to give it scale"; the incoming wave is "an even stripe from edge to edge,
+    like a plastic tube"; "the sun sparkle stops short of the horizon". Theirs has "layered swells and chop in a deep
+    green sea that break the sun's reflection into one long glitter path".
+- **Fixed after the gates, checked by eye and not judged again:** the pouring lip, falling strands and churned foot; the
+  peaks and shoulders; far ripples that showed as thin dark scratches on Normal; the foam's clean arc on the sand; and an
+  incoming swell that mirrored less sky than the sea round it. All were named by the two judges.
+- **Cost:** no new draws. On Normal at phone size a frame takes 2 to 5% longer to draw in the software renderer than
+  live main, over two runs in two views. It isn't timed on a real phone.
+- **Remaining gaps named:** the far open sea, as above: bleached, without chop, foam or layered swells to give it scale,
+  and a glitter path that should reach the horizon.
