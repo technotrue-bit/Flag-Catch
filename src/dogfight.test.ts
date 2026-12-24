@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { DOGFIGHT, lostTrack, onTail, wayOut } from "./dogfight";
+import { DOGFIGHT, StuntPress, lostTrack, onTail, wayOut } from "./dogfight";
 import { eventOk } from "./net/room";
-import { type Input, type Match, NO_INPUT, SKILLS, STEP, createMatch, setAnimal, step } from "./sim";
+import { type Input, type Match, NO_INPUT, SKILLS, STEP, bellyTarget, createMatch, setAnimal, step } from "./sim";
 
 type P = Match["players"][number];
 
@@ -66,6 +66,24 @@ describe("leaving a dogfight", () => {
       expect(foe.offT).toBe(0);
     });
 
+  it("the Night Bat isn't on your tail from below you: its belly gun can't fire up", () => {
+    const { m, me, foe } = chased("eagle", "bat");
+    /** Whether the warning shows with it 10 m behind and `up` meters above you, and whether its turret has you. */
+    const from = (up: number, gunMode = 0): [boolean, boolean] => {
+      Object.assign(foe, { x: 0, z: me.z - 10, heading: me.heading, y: me.y + up, stun: 0, offT: 0, gunMode });
+      m.spatial.rebuild(m.players);
+      return [onTail(m, me) === foe, bellyTarget(m, foe) !== null];
+    };
+    expect(from(1.6)).toEqual([true, true]);
+    expect(from(0)).toEqual([true, true]);
+    expect(from(-3)).toEqual([false, false]);
+    // Sniping, its nose gun does tip up at you.
+    expect(from(-3, 1)[0]).toBe(true);
+    // Any other flyer's gun bears wherever you are.
+    setAnimal(foe, "raven");
+    expect(from(-3)[0]).toBe(true);
+  });
+
   it("a stunt with nobody after you shakes nobody", () => {
     const { m, foe } = chased("eagle");
     foe.x = 80;
@@ -100,6 +118,38 @@ describe("leaving a dogfight", () => {
     fly(m, 0.3);
     expect(wayOut(me)).toBe("flares");
     expect(fly(m, STEP * 2, { ...AHEAD, special: true })).toContain("stunt");
+  });
+});
+
+describe("a ROLL or LOOP pressed as you're hit", () => {
+  const press = (wait: StuntPress, flinching: boolean, roll = 0, loop = false) => wait.step(STEP, flinching, roll, loop);
+  it("goes straight through when you can fly", () => {
+    const wait = new StuntPress();
+    expect(press(wait, false, 2)).toEqual({ roll: 2, loop: false });
+    expect(press(wait, false, 0, true)).toEqual({ roll: 0, loop: true });
+    expect(press(wait, false)).toEqual({ roll: 0, loop: false });
+  });
+
+  it("waits out the flinch from a hit, then goes the moment you can fly again", () => {
+    const wait = new StuntPress();
+    expect(press(wait, true, -1)).toEqual({ roll: 0, loop: false });
+    for (let t = STEP; t < 0.35; t += STEP) expect(press(wait, true).roll).toBe(0);
+    expect(press(wait, false).roll).toBe(-1);
+    expect(press(wait, false).roll).toBe(0);
+  });
+
+  it("is forgotten if you're out of it for longer", () => {
+    const wait = new StuntPress();
+    press(wait, true, 0, true);
+    for (let t = 0; t < 1; t += STEP) press(wait, true);
+    expect(press(wait, false)).toEqual({ roll: 0, loop: false });
+  });
+
+  it("the last press is the one that counts", () => {
+    const wait = new StuntPress();
+    press(wait, true, 1);
+    press(wait, true, 0, true);
+    expect(press(wait, false)).toEqual({ roll: 0, loop: true });
   });
 });
 
