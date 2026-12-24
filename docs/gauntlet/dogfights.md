@@ -128,4 +128,51 @@ With the bomber about, a hit is more likely to land just as you press, so holdin
 - That's 106 knock-outs in 360 fights down to 75. Before the bomber it was 57 down to 44.
 - Fights reversed moved by 5 points at most: 23%, 28% and 27% → 32% with a roll, 82%, 93% → 95% and 90% → 92% with a loop.
 - Seen on main, and not touched here: a person flying the bomber who stays in a fight nearly always wins it (100% against an Eagle at every level, 83% to 98% against a Raven). That's a sure win, so it needs a round of its own.
-Next: keep the rival and you apart in the picture, and show who's after you from the moment you're warned.
+
+## Round 3: hunted, you can see them and you
+
+Two gaps. From round 2's bar gate: "the rival drops from ahead to between lens and player by frame 6, so pursuit reads as hovering." And from playing it on a phone: ON YOUR TAIL shows from about 29 m, but nothing said who it was until they were close.
+
+What changed:
+
+- **The view circles to the side they aren't on,** just far enough to show a gap between the two of you, and stays as near to them. It only changes sides once they've clearly drifted over.
+- **You're both bigger.** The view takes in a little less while it's back there, and opens wide again the moment you roll or loop.
+- **Neither of you is cut off at the bottom.** It looks down more, and it goes down with one who's below you.
+- **Shake them off and it turns to them** as they fly on past, because now you can go after them.
+- **The warning says who it is:** their face, their name and how far back they are. Up to 14 m back they're in the picture. Further back than that they'd only be a speck, so the view waits where it always is.
+- **The arrows round the screen** go by where the view looks. The one to a rival on your tail used to go by your heading.
+
+One small change to the HUD, which is another lane's: with a face, a name and a distance in it the warning is longer, so on a narrow phone held sideways (760 px across or less) it stands beside LOOP and never under it, in either hand's layout. On the smallest phones, and held upright, the face alone says who. Measured at eight screen sizes, in a plane and in a helicopter: it covers no thumb button. In a helicopter it used to lie over one at 568 px across.
+
+How clearly you see it, over 1,080 fights a build (Easy, Medium and Hard, 7 m up and 2.2 m up, six ways of flying), played through the game's own camera. Round 2, then ours:
+
+| With one on your tail | Round 2 | Ours |
+|---|---|---|
+| The two of you clearly apart | 36% of the time | 80% |
+| One shape, one of you over the other | 34% | 5% |
+| How long each overlap lasts | 0.84 s | 0.43 s |
+| Your share of the picture's height | 13% | 21% |
+| Theirs | 23% | 37% |
+| Weaving hard, clearly apart | 33% | 72% |
+
+| Just after you shake them off | Round 2 | Ours |
+|---|---|---|
+| They're in the picture | 25% of the time | 37% |
+| Your share of the picture's height | 14% | 22% |
+
+The view changes sides about 14 times a minute with someone on your tail, and turns a little more: 40 degrees a second, where it was 32.
+
+Ship gate, blind against round 2, the Bat on an Eagle's tail and an Eagle on a Raven's: **won both, first try.**
+
+- "The camera is close enough to read the chase on a phone. In scene 1, frames 7-12, the rival looms larger, its tracers point straight at the player, and the two nearly touch by the hit flash in frame 12. In scene 2, frames 4-8, the player is lifted clear against the sky with the rival big in the foreground, so who is hunting whom is obvious."
+- Round 2's gap: "You lose the player. They are mostly hidden behind the rival in scene 1, frames 9-12, and a speck among the trees throughout scene 2."
+- Still wrong with ours: "Weak speed. In scene 1, frames 3-10, the trees and landing pad barely shift behind flyers holding almost fixed screen positions, so they seem to hover."
+
+Bar gate, blind against Ace Combat 7, the same two scenes as rounds 1 and 2: **lost, "a narrow win on speed and force".** The barrel roll went to us for the first time, and the chase to them.
+
+- "B keeps both flyers readable, and its overshoot (bottom, frames 5-7) is the best beat in either sheet. But tracer slabs cover the bird just before it (2-4) and the exit goes slack (8-12)."
+- "B's chase doesn't travel. The same tree and landing pad stay under the pair through frame 10 and the gap barely changes, so it reads as hovering. Put the camera behind them, make ground objects sweep past in a few frames, and visibly close the gap."
+
+Play gate: nothing plays differently. This round is the view and the warning's words, and leaves how anyone flies, shoots or gets away alone.
+
+Next: CPU pilots who take on the Night Bat's bomber from above, where its belly gun can't reach. After that, a chase that travels: speed you can feel.
