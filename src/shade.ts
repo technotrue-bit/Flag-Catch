@@ -64,6 +64,9 @@ export const LEAF_TOP = 1.3;
 export const LEAF_DEEP = 0.25;
 /** How much brighter its sunlit edges are, where the light comes through the outermost leaves. */
 export const LEAF_EDGE = 1;
+/** How much sun comes through leaves, and through the grass along a hill's crest, when you look toward it. */
+export const LEAF_THROUGH = 2.6;
+export const GRASS_THROUGH = 1.8;
 
 /**
  * How much further over the land's gentle slopes lean, for the light alone: most are only a few degrees, too little for
@@ -227,6 +230,9 @@ bool fcIsSun( const in vec3 dir ) {
 		#endif
 		// Clouds drifting over (see atmos.ts) take the sunlight and leave the sky's.
 		if ( fcIsSun( directLight.direction ) ) directLight.color *= 1.0 - fcCloud;
+		#if defined( FC_LEAF ) || defined( FC_GROUND )
+			if ( fcIsSun( directLight.direction ) ) fcSunHere = directLight.color;
+		#endif
 
 		${b.slice(reAt)}`;
   C.lights_fragment_begin = `fcSunView = normalize( ( viewMatrix * vec4( ${glslVec(SUN_DIR)}, 0.0 ) ).xyz );
@@ -246,11 +252,27 @@ float fcCloud = 0.0;
 #ifdef FC_LEAF
 	fcSun *= mix( ${LEAF_DEEP.toFixed(2)}, 1.0, smoothstep( 0.45, 0.95, fcAO ) );
 #endif
+#if defined( FC_LEAF ) || defined( FC_GROUND )
+	// The sunlight that reaches this point, before which way it faces is counted.
+	vec3 fcSunHere = vec3( 0.0 );
+#endif
 ${b}`;
   C.lights_fragment_end = `${C.lights_fragment_end}
 #ifdef FC_LEAF
 	float fcEdge = 1.0 - saturate( dot( geometryNormal, geometryViewDir ) );
 	reflectedLight.directDiffuse *= 1.0 + ${LEAF_EDGE.toFixed(2)} * fcEdge * fcEdge * fcEdge;
+#endif
+#if defined( FC_LEAF ) || defined( FC_GROUND )
+	// Looking toward the sun, its light comes through what is thin: crowns burn at their edges, and grass along a crest.
+	float fcInto = max( dot( - geometryViewDir, fcSunView ), 0.0 );
+	float fcThin = 1.0 - saturate( dot( geometryNormal, geometryViewDir ) );
+	#ifdef FC_GROUND
+		// Grass only: snow, sand and rock are solid.
+		float fcThrough = ${GRASS_THROUGH.toFixed(2)} * smoothstep( 0.1, 0.35, ( diffuseColor.g - max( diffuseColor.r, diffuseColor.b ) ) / max( diffuseColor.g, 0.001 ) );
+	#else
+		float fcThrough = ${LEAF_THROUGH.toFixed(2)};
+	#endif
+	reflectedLight.directDiffuse += fcSunHere * BRDF_Lambert( diffuseColor.rgb ) * vec3( 1.1, 1.1, 0.6 ) * fcThrough * fcInto * fcInto * fcThin * fcThin;
 #endif
 #ifdef FC_SHADE
 	reflectedLight.indirectDiffuse *= fcAO;
