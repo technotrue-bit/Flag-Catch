@@ -24,8 +24,11 @@ export const DOGCAM = {
   up: 4.3,
   ahead: 8,
   look: 2.2,
-  /** With the rival right on top of you it stands back by this much more, to keep you both in the picture. */
+  /** With the rival right on top of you it stands back by this much more, and climbs by this much, to show two of you and not one. */
   crowd: 2.6,
+  climb: 4,
+  /** One you're after who gets round behind you (looping over you, say) is seen like one on your tail, this close by (m). */
+  round: 8,
   /** Hunted: how far behind the one on your tail it flies, how far over you, and how far out toward the buttons (m). */
   shoulder: 6.6,
   over: 4,
@@ -113,12 +116,14 @@ export class DogCam {
   /** Hunting: how much higher (above 0) or lower the rival is than you (m), and how close they are, 0 to 1. */
   private lift = 0;
   private crowd = 0;
+  /** How far it has climbed for one close by, ahead or behind, 0 to 1. */
+  private high = 0;
   /** Hunted: how far behind you it flies, how much higher than you the chaser is, and how far out it has slid (above 0 to your left). */
   private tail: number = DOGCAM.wait;
   private rise = 0;
   private slid = 0;
   private extra = 0;
-  /** Whoever is on your tail, or was in the last `foeT` seconds. */
+  /** Whoever is behind you, on your tail or just past you, or was in the last `foeT` seconds. */
   private foe: Player | undefined;
   private foeT = 0;
   private heli = false;
@@ -127,7 +132,7 @@ export class DogCam {
   private lastH = Number.NaN;
 
   reset(): void {
-    this.k = this.near = this.loop = this.yaw = this.roll = this.punch = this.foeT = this.lift = this.crowd = this.rise = this.slid = this.extra = this.wait = this.turn = 0;
+    this.k = this.near = this.loop = this.yaw = this.roll = this.punch = this.foeT = this.lift = this.crowd = this.high = this.rise = this.slid = this.extra = this.wait = this.turn = 0;
     this.tail = DOGCAM.wait;
     this.foe = undefined;
     this.lastH = Number.NaN;
@@ -142,33 +147,41 @@ export class DogCam {
     this.heli = isHeli(me.def);
     this.wait = up && (rival || chaser || m.missileLock) ? DOGCAM.hold : Math.max(0, this.wait - dt);
     const inn = this.wait > 0 && up;
-    this.foeT = chaser ? 3 : this.foeT - dt;
-    this.foe = chaser ?? (this.foeT > 0 && this.foe && this.foe.out <= 0 ? this.foe : undefined);
 
+    /** Whoever it drops back past. */
+    let behind = chaser;
     let yaw = 0;
     let lift = 0;
     let crowd = 0;
+    let high = 0;
     let after = false;
     if (rival) {
       const dx = rival.x - me.x;
       const dz = rival.z - me.z;
       const d = Math.hypot(dx, dz);
       const off = wrap(Math.atan2(dx, dz) - heading);
-      after = Math.abs(off) < 1.9 || !chaser;
+      after = Math.abs(off) < 1.9 || (!chaser && d > DOGCAM.round);
+      if (!after) behind ??= rival;
+      high = 1 - smooth(2.5, 6.5, d);
       // Eyes on them while they're ahead or to the side; once they're round behind you it looks where you're going.
       const see = (1 - smooth(1.7, 2.5, Math.abs(off))) * smooth(1.5, 6, d);
       yaw = clamp(off * DOGCAM.swing, -DOGCAM.swingMax, DOGCAM.swingMax) * see;
       lift = clamp(rival.y - me.y, -6, 6) * see;
       crowd = 1 - smooth(3, 9, d);
     }
+    this.foeT = behind ? 3 : this.foeT - dt;
+    this.foe = behind ?? (this.foeT > 0 && this.foe && this.foe.out <= 0 ? this.foe : undefined);
+    // They can be past you in a tenth of a second, so it's quicker about it with them close by.
+    const swift = 3 + 6 * crowd;
     // One view or the other; with neither (you've just shaken them off, say) it stays as it is.
-    if (after || chaser || m.missileLock) this.hunt += ((after ? 1 : 0) - this.hunt) * (this.near < 0.05 ? 1 : ease(3));
-    if (chaser) {
-      const d = Math.hypot(chaser.x - me.x, chaser.z - me.z);
+    if (after || behind || m.missileLock) this.hunt += ((after ? 1 : 0) - this.hunt) * (this.near < 0.05 ? 1 : ease(swift));
+    if (behind) {
+      const d = Math.hypot(behind.x - me.x, behind.z - me.z);
+      high = 1 - smooth(2.5, 6.5, d);
       const seen = d < DOGCAM.tailMax;
-      this.tail += ((seen ? Math.max(3, d) + DOGCAM.shoulder : DOGCAM.wait) - this.tail) * ease(3);
+      this.tail += ((seen ? Math.max(3, d) + DOGCAM.shoulder : DOGCAM.wait) - this.tail) * ease(swift);
       const low = seen ? Math.max(0, d - 8) * DOGCAM.overFar : 0;
-      this.rise += (clamp(chaser.y - me.y, 0, 5) - low - this.rise) * ease(4);
+      this.rise += (clamp(behind.y - me.y, 0, 5) - low - this.rise) * ease(4);
       this.slid += ((seen ? (leftHanded ? DOGCAM.side : -DOGCAM.side) : 0) - this.slid) * ease(3);
     }
     this.extra += (Math.max(0, DOGCAM.low - me.alt) * DOGCAM.lowUp - this.extra) * ease(3);
@@ -185,7 +198,8 @@ export class DogCam {
     this.turn += (clamp(spun, -6, 6) - this.turn) * ease(7);
     this.yaw += (yaw - this.yaw) * ease(5);
     this.lift += (lift - this.lift) * ease(5);
-    this.crowd += (crowd - this.crowd) * ease(3);
+    this.crowd += (crowd - this.crowd) * ease(swift);
+    this.high += (high - this.high) * ease(3 + 6 * high);
     let tip = clamp(this.turn * (this.heli ? DOGCAM.tipHeli : DOGCAM.tip), -DOGCAM.tipMax, DOGCAM.tipMax);
     const rolling = up && me.rollT > 0;
     const u = rolling ? 1 - me.rollT / tune.rollTime : 1;
@@ -202,7 +216,7 @@ export class DogCam {
     const h = this.hunt;
     const p = this.punch;
     const back = (mix(mix(this.tail, DOGCAM.back + DOGCAM.crowd * this.crowd, h), DOGCAM.rollBack, p) + (this.heli ? DOGCAM.heliBack : 0)) * zoom;
-    const up = (mix(mix(DOGCAM.over + this.rise, DOGCAM.up - this.lift * 0.35, h), DOGCAM.rollUp, p) + this.extra * (1 - p) + (this.heli ? DOGCAM.heliUp : 0)) * zoom;
+    const up = (mix(mix(DOGCAM.over + this.rise + DOGCAM.climb * 0.3 * this.high, DOGCAM.up - this.lift * 0.35 + DOGCAM.climb * this.high, h), DOGCAM.rollUp, p) + this.extra * (1 - p) + (this.heli ? DOGCAM.heliUp : 0)) * zoom;
     const side = this.slid * (1 - h) * (1 - p) * zoom;
     this.eye.x = x - fx * back + fz * side;
     this.eye.y = y + up;

@@ -94,6 +94,10 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-still .fc-btn.shake{animation:none}
 .fc-alert .tip{color:#ffd166}
 .fc-alert .tip:empty{display:none}
+.fc-alert .face{display:contents}
+.fc-alert .face i{display:none;width:26px;height:26px;margin:-5px 0;border-radius:50%;background:#e8455b center 30%/150%;border:2px solid #fff3d6}
+.fc-alert .face i.ready{display:block}
+.fc-alert .far{min-width:30px;text-align:right}
 .fc-alert .dir{display:inline-block;width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;border-bottom:12px solid #ffd166}
 @keyframes fcalert{50%{transform:translateX(-50%) scale(1.06);background:rgba(245,62,74,.98)}}
 .fc-goal{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 46px);left:50%;transform:translateX(-50%);padding:4px 12px;border-radius:999px;background:rgba(255,209,102,.95);font-weight:900;font-size:13px;white-space:nowrap;box-shadow:0 3px 0 rgba(43,35,64,.18)}
@@ -1463,8 +1467,12 @@ export function createHud(controls: Controls): Hud {
   // A rival flyer on your tail, which way it is, and the quickest way to lose it.
   const tailAlert = el("div", "fc-alert tail", root);
   const tailDir = el("span", "dir", tailAlert);
-  el("span", "", tailAlert).textContent = "ON YOUR TAIL";
+  // Their face, so you know who it is before they're near enough to see.
+  const tailFace = el("span", "face", tailAlert);
+  const tailWho = el("span", "", tailAlert);
+  const tailFar = el("span", "far", tailAlert);
   const tailTip = el("span", "tip", tailAlert);
+  let tailId = "";
   let tailLeft = 0;
 
   const map = el("canvas", "fc-map", root) as HTMLCanvasElement;
@@ -3303,7 +3311,16 @@ export function createHud(controls: Controls): Hud {
       const chaser = flyMe && !m.over ? onTail(m, flyMe) : undefined;
       tailLeft = chaser ? 0.5 : Math.max(0, tailLeft - (dt ?? 0));
       if (!flyMe || flyMe.out > 0 || !flies(flyMe.def) || evading(flyMe)) tailLeft = 0;
-      if (chaser) tailDir.style.transform = `rotate(${-(Math.atan2(chaser.x - flyMe.x, chaser.z - flyMe.z) - camYaw)}rad)`;
+      if (chaser) {
+        tailDir.style.transform = `rotate(${-(Math.atan2(chaser.x - flyMe.x, chaser.z - flyMe.z) - camYaw)}rad)`;
+        setText(tailFar, distanceText(Math.hypot(chaser.x - flyMe.x, chaser.z - flyMe.z)));
+        if (chaser.def.id !== tailId) {
+          tailId = chaser.def.id;
+          setText(tailWho, `${shortName(chaser.def.name)} ON YOUR TAIL`);
+          tailFace.replaceChildren();
+          showPortrait(tailId, el("i", "", tailFace));
+        }
+      }
       const out = tailLeft > 0 ? wayOut(flyMe) : "";
       setText(tailTip, TAIL_TIPS[out]);
       tailAlert.classList.toggle("on", tailLeft > 0 && !m.missileLock);

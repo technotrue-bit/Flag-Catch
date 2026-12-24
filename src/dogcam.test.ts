@@ -41,6 +41,15 @@ function seen(cam: DogCam, me: P, o: P, up = 1): { x: number; y: number; ahead: 
   return { x: v.x / 2 + 0.5, y: 0.5 - v.y / 2, ahead: v.z < 1, far };
 }
 
+/** How far apart the two of you look on the phone: 1 where your outlines just touch, less where one hides the other. */
+function apart(cam: DogCam, me: P, foe: P): number {
+  const a = seen(cam, me, me, 0.9);
+  const b = seen(cam, me, foe, 0.9);
+  // A flyer is about 1.1 m from its middle to its edge.
+  const half = (far: number): number => 1.1 / (2 * far * Math.tan((31 * Math.PI) / 180));
+  return Math.hypot((a.x - b.x) * (932 / 430), a.y - b.y) / (half(a.far) + half(b.far));
+}
+
 const inside = (s: { x: number; y: number; ahead: boolean }): boolean => s.ahead && s.x > 0.08 && s.x < 0.92 && s.y > 0.08 && s.y < 0.92;
 
 describe("the dogfight camera", () => {
@@ -79,6 +88,36 @@ describe("the dogfight camera", () => {
     const { m, me, foe } = meet({ x: 2, z: -12, h: Math.PI });
     after(me, foe);
     expect(Math.abs(settle(m, me).yaw)).toBeLessThan(0.05);
+  });
+
+  it("with a rival right on top of you it climbs, so you're two shapes and not one", () => {
+    // Any nearer than this and two flyers overlap from every side but straight above.
+    for (const z of [3.5, 5]) {
+      const { m, me, foe } = meet({ z });
+      after(me, foe);
+      const cam = settle(m, me);
+      expect(apart(cam, me, foe)).toBeGreaterThan(1);
+      expect(inside(seen(cam, me, me)) && inside(seen(cam, me, foe))).toBe(true);
+    }
+  });
+
+  it("drops back past a rival you're after who loops over you, so they don't hide you", () => {
+    const { m, me, foe } = meet({ y: 0.2, z: 11 });
+    after(me, foe);
+    // Side on to you as they come down behind: not chasing you yet.
+    foe.heading = Math.PI / 2;
+    const cam = settle(m, me);
+    let hidden = 0;
+    for (let t = 0; t < 1.2; t += 1 / 60) {
+      foe.z = Math.max(-4.5, 11 - t * 28);
+      cam.update(1 / 60, m, me, me.heading);
+      if (apart(cam, me, foe) < 0.9) hidden += 1 / 60;
+      expect(seen(cam, me, foe).far).toBeGreaterThan(3.9);
+    }
+    // They pass right through where you are, so you can't be apart the whole time.
+    expect(hidden).toBeLessThan(0.3);
+    expect(apart(cam, me, foe)).toBeGreaterThan(1);
+    expect(inside(seen(cam, me, me)) && inside(seen(cam, me, foe))).toBe(true);
   });
 
   it("hunted, draws back until you and whoever is on your tail are both in the picture, apart", () => {
