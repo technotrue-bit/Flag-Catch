@@ -1,6 +1,7 @@
 import { PerspectiveCamera, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
-import { DOGCAM, DogCam } from "./dogcam";
+import { DOGCAM, DogCam, slimShot } from "./dogcam";
+import { onTail } from "./dogfight";
 import { type Match, NO_INPUT, createMatch, setAnimal, step, tune } from "./sim";
 
 type P = Match["players"][number];
@@ -28,10 +29,14 @@ function settle(m: Match, me: P, secs = 3, leftHanded = false): DogCam {
   return cam;
 }
 
-/** Where a flyer's middle, or `up` meters over its feet, lands on a phone held sideways: 0 to 1 from the top left. */
-function seen(cam: DogCam, me: P, o: P, up = 1): { x: number; y: number; ahead: boolean; far: number } {
+/** The view on a phone held sideways, and on the squarer top screen with it held upright: its width over its height, and the angle it takes in. */
+const SIDEWAYS = { shape: 932 / 430, fov: 62 };
+const UPRIGHT = { shape: 1.1, fov: 70 };
+
+/** Where a flyer's middle, or `up` meters over its feet, lands on the phone: 0 to 1 from the top left. */
+function seen(cam: DogCam, me: P, o: P, up = 1, held = SIDEWAYS): { x: number; y: number; ahead: boolean; far: number } {
   cam.place(me.x, me.y, me.z, me.heading + cam.yaw, 1);
-  const lens = new PerspectiveCamera(62, 932 / 430, 0.1, 500);
+  const lens = new PerspectiveCamera(held.fov * cam.lens, held.shape, 0.1, 500);
   lens.position.set(cam.eye.x, cam.eye.y, cam.eye.z);
   lens.lookAt(cam.at.x, cam.at.y, cam.at.z);
   lens.updateMatrixWorld();
@@ -48,7 +53,7 @@ function seen(cam: DogCam, me: P, o: P, up = 1): { x: number; y: number; ahead: 
 function apart(cam: DogCam, me: P, foe: P, mine = 1.1): number {
   const a = seen(cam, me, me, 0.9);
   const b = seen(cam, me, foe, 0.9);
-  const half = (r: number, far: number): number => r / (2 * far * Math.tan((31 * Math.PI) / 180));
+  const half = (r: number, far: number): number => r / (2 * far * Math.tan((31 * cam.lens * Math.PI) / 180));
   return Math.hypot((a.x - b.x) * (932 / 430), a.y - b.y) / (half(mine, a.far) + half(1.1, b.far));
 }
 
@@ -115,6 +120,162 @@ describe("the dogfight camera", () => {
       expect(them.far).toBeLessThan(you.far * 0.6);
       expect(seen(cam, me, foe, 1.8).y).toBeGreaterThan(you.y);
     }
+  });
+
+  it("hunted, looks past them from the side, so the two of you are never one shape", () => {
+    // A CPU flyer sits a little above you, right behind: seen from straight behind you both, it hides you.
+    for (const z of [-6, -8, -11])
+      for (const y of [0, 0.8, 1.6, 3])
+        for (const x of [-1.5, 0, 1.5]) {
+          const { m, me, foe } = meet({ x, y, z });
+          const cam = settle(m, me);
+          expect(apart(cam, me, foe)).toBeGreaterThan(1);
+          expect(inside(seen(cam, me, me)) && inside(seen(cam, me, foe))).toBe(true);
+        }
+  });
+
+  it("tells the arrows on screen which way it looks, so one to whoever is on your tail points at them", () => {
+    for (const leftHanded of [false, true])
+      for (const x of [-3, -1, 0, 1, 3]) {
+        const { m, me, foe } = meet({ x, z: -7, h: Math.atan2(-x, 7) });
+        const cam = settle(m, me, 3, leftHanded);
+        const right = seen(cam, me, foe).x - seen(cam, me, me).x;
+        // The arrow's turn, clockwise from straight up, as the HUD works it out.
+        const turn = cam.looks - Math.atan2(foe.x - me.x, foe.z - me.z);
+        expect(Math.abs(right)).toBeGreaterThan(0.05);
+        expect(Math.sign(Math.sin(turn))).toBe(Math.sign(right));
+        expect(Math.cos(turn)).toBeLessThan(0);
+      }
+  });
+
+  it("turns to one you've shaken off as they fly on past you, as you could be after them now", () => {
+    for (const x of [-6, 6]) {
+      const { m, me, foe } = meet({ x: 0, y: 0.8, z: -7 });
+      const cam = settle(m, me);
+      const before = seen(cam, me, me).far;
+      // They sail by to one side, looking for you.
+      foe.offId = me.id;
+      foe.offT = 9;
+      foe.x = x;
+      for (let t = 0; t < 1.5; t += 1 / 60) {
+        foe.z = -7 + 14 * t;
+        cam.update(1 / 60, m, me, me.heading);
+      }
+      expect(onTail(m, me)).toBeUndefined();
+      expect(inside(seen(cam, me, foe))).toBe(true);
+      expect(Math.sign(cam.yaw)).toBe(Math.sign(x));
+      expect(seen(cam, me, me).far).toBeLessThan(before * 0.7);
+    }
+  });
+
+  it("starts every fight afresh from the usual view", () => {
+    const { m, me, foe } = meet({ x: 3, y: 1, z: -8, h: Math.atan2(-3, 8) });
+    const run = (cam: DogCam, secs: number): void => {
+      for (let t = 0; t < secs; t += 1 / 60) {
+        cam.update(1 / 60, m, me, me.heading);
+        cam.place(me.x, me.y, me.z, me.heading + cam.yaw, 1);
+      }
+    };
+    const cam = new DogCam();
+    run(cam, 3);
+    foe.out = 60;
+    const fresh = new DogCam();
+    run(cam, 7);
+    run(fresh, 7);
+    expect(cam.k).toBe(0);
+    // Now a missile's after you, from nobody you can see.
+    m.missileLock = true;
+    run(cam, 0.5);
+    run(fresh, 0.5);
+    for (const at of ["x", "y", "z"] as const) {
+      expect(cam.eye[at]).toBeCloseTo(fresh.eye[at], 3);
+      expect(cam.at[at]).toBeCloseTo(fresh.at[at], 3);
+    }
+  });
+
+  it("held upright, still has the whole of you both", () => {
+    for (const z of [-6, -8, -11]) {
+      const { m, me, foe } = meet({ y: 0.8, z });
+      const cam = settle(m, me);
+      for (const o of [me, foe]) {
+        const at = seen(cam, me, o, 1, UPRIGHT);
+        // From its middle to the edge of its outline.
+        const half = DOGCAM.half / (2 * at.far * Math.tan((UPRIGHT.fov * cam.lens * Math.PI) / 360) * UPRIGHT.shape);
+        expect(Math.abs(at.x - 0.5) + half).toBeLessThan(0.42);
+      }
+    }
+  });
+
+  it("never turns so far after one who's swung wide that it loses you", () => {
+    for (const x of [-10, -6, 6, 10])
+      for (const z of [-4, -8, -12]) {
+        const { m, me, foe } = meet({ x, z, h: Math.atan2(-x, -z) });
+        const you = seen(settle(m, me), me, me).x;
+        expect(onTail(m, me)).toBe(foe);
+        expect(you).toBeGreaterThan(0.2);
+        expect(you).toBeLessThan(0.8);
+      }
+  });
+
+  it("goes down with one who's below you, over a hill say, so they aren't cut off at the bottom", () => {
+    for (const z of [-6, -8, -11])
+      for (const y of [-1, -3]) {
+        const { m, me, foe } = meet({ y, z });
+        me.alt = foe.alt = 8;
+        // Their feet.
+        expect(seen(settle(m, me), me, foe, 0).y).toBeLessThan(0.97);
+      }
+  });
+
+  it("keeps one who hangs back about there in the picture, and doesn't keep changing its mind", () => {
+    const { m, me, foe } = meet({ y: 1, z: -13 });
+    const cam = settle(m, me);
+    for (let t = 0; t < 12; t += 1 / 60) {
+      foe.z = -(14.5 + 1.8 * Math.sin(t * 1.3));
+      cam.update(1 / 60, m, me, me.heading);
+      expect(inside(seen(cam, me, foe))).toBe(true);
+    }
+  });
+
+  it("and until they're near enough to be in the picture, leaves you where you were, however high or low they are", () => {
+    for (const alt of [2.2, 8])
+      for (const y of [-6, 0, 6]) {
+        const { m, me } = meet({ y, z: -24 });
+        me.alt = alt;
+        const you = seen(settle(m, me), me, me);
+        expect(you.y).toBeGreaterThan(0.6);
+        expect(you.y).toBeLessThan(0.75);
+      }
+  });
+
+  it("and stands well off their line of fire, so their shots don't come by the lens", () => {
+    for (const z of [-14.5, -18, -22, -27])
+      for (const y of [0, 1, 3])
+        for (const alt of [2.2, 8]) {
+          const { m, me, foe } = meet({ y, z });
+          me.alt = alt;
+          foe.alt = alt + y;
+          const cam = settle(m, me);
+          expect(cam.k).toBeGreaterThan(0.95);
+          cam.place(me.x, me.y, me.z, me.heading, 1);
+          // The line from their gun to you, where it goes by under the lens.
+          const line = me.y + 0.9 + (y * cam.eye.z) / z;
+          expect(cam.eye.y - line).toBeGreaterThan(3.2);
+        }
+  });
+
+  it("and stays off the line between you as they drift about behind you", () => {
+    const { m, me, foe } = meet({ y: 1.6, z: -8 });
+    const cam = settle(m, me);
+    let one = 0;
+    const secs = 8;
+    for (let t = 0; t < secs; t += 1 / 60) {
+      foe.x = Math.sin(t * 1.9);
+      foe.y = me.y + 1.6 + Math.sin(t * 1.3) * 1.4;
+      cam.update(1 / 60, m, me, me.heading);
+      if (apart(cam, me, foe) < 0.8) one += 1 / 60;
+    }
+    expect(one / secs).toBeLessThan(0.1);
   });
 
   it("keeps whoever is on your tail clear of your thumbs: the buttons on one side, the stick on the other", () => {
@@ -227,5 +388,34 @@ describe("the dogfight camera", () => {
     expect(cam.k).toBeGreaterThan(0.9);
     for (let i = 0; i < 480; i++) cam.update(1 / 60, m, me, 0);
     expect(cam.k).toBeLessThan(0.02);
+  });
+});
+
+describe("a shot going by the lens", () => {
+  const lens = { x: 0, y: 5, z: 0 };
+  /** How thick a shot flying along +z looks, for its real thickness, with its head `off` to the side of the lens and `z` ahead of it, and its tail `long` behind. */
+  const looks = (off: number, z: number, long: number): number => {
+    let near = Infinity;
+    for (let back = 0; back <= long; back += 0.05) near = Math.min(near, Math.hypot(off, z - back));
+    return slimShot(lens, off, 5, z, 0, 0, 46, long) / near;
+  };
+
+  it("is drawn as it always was from `slim` meters off", () => {
+    expect(slimShot(lens, DOGCAM.slim + 0.01, 5, 3, 0, 0, 46, 5)).toBe(1);
+    expect(slimShot(lens, 0, 5, DOGCAM.slim + 5.01, 0, 0, 46, 5)).toBe(1);
+  });
+
+  it("gets thinner the closer it comes, by any part of it, so it's a streak and never a slab over the picture", () => {
+    for (const long of [0, 4.6, 6])
+      for (const off of [0.3, 0.6, 1, 2, 3, 5]) {
+        // It never looks thicker than it does from there, and the closer it comes the thinner it looks.
+        for (let z = -10; z < 20; z += 0.25) expect(looks(off, z, long)).toBeLessThan(1.05 / DOGCAM.slim);
+        expect(looks(off, long / 2, long)).toBeLessThan(looks(off + 1, long / 2, long));
+      }
+  });
+
+  it("still has some thickness when it goes right through the lens", () => {
+    expect(slimShot(lens, 0, 5, 2, 0, 0, 46, 5)).toBeGreaterThan(0);
+    expect(slimShot(lens, 0, 5, 0, 0, 0, 0, 0)).toBeGreaterThan(0);
   });
 });
