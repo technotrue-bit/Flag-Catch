@@ -33,11 +33,15 @@ const CREST = 7;
 const SPRAY = 3;
 /** How far out from the sand the waves need open water (m), and the shortest stretch of shore that gets them. */
 const REACH = 13;
+const OPEN = 40;
 const MIN_LENGTH = 24;
 
-/** A stretch of waterline, sampled evenly: points, the way out to sea at each, and how big the waves are there. */
+/**
+ * A stretch of waterline, sampled evenly: points, the way out to sea at each, how big the waves are there, and how far
+ * out they come from (m): from OPEN on open shores, from mid-channel where another shore faces this one.
+ */
 export interface Shore {
-  points: Array<{ x: number; z: number; dx: number; dz: number; size: number }>;
+  points: Array<{ x: number; z: number; dx: number; dz: number; size: number; reach: number }>;
   closed: boolean;
   length: number;
 }
@@ -171,7 +175,7 @@ export function shores(d: SeaDepth, step = 1.5): Shore[] {
       const gx = read(depth, x + 1.5, z) - read(depth, x - 1.5, z);
       const gz = read(depth, x, z + 1.5) - read(depth, x, z - 1.5);
       const g = Math.hypot(gx, gz) || 1;
-      pts.push({ x, z, dx: gx / g, dz: gz / g, size: 1 });
+      pts.push({ x, z, dx: gx / g, dz: gz / g, size: 1, reach: OPEN });
     }
     // The way out, evened along the shore so the crest bends smoothly round headlands and bays.
     const near = (i: number, o: number): number => (line.closed ? (i + o + count) % count : Math.min(count - 1, Math.max(0, i + o)));
@@ -204,7 +208,12 @@ export function shores(d: SeaDepth, step = 1.5): Shore[] {
       const at = (m: number): number => read(depth, p.x + p.dx * m, p.z + p.dz * m);
       // Gently shelving, and open water all the way out to where the waves start.
       const shelf = 1 - smooth(1.4, 3, at(4));
-      const open = smooth(0.05, 0.3, Math.min(at(3), at(6), at(9), at(REACH))) * smooth(0.6, 0.85, read(shore, p.x + p.dx * 10, p.z + p.dz * 10) / 10);
+      // Out past the middle of a channel the nearest shore is the other one: waves start short of there, so two shores'
+      // waves never cross.
+      let far = 2;
+      while (far < REACH + 4 && read(shore, p.x + p.dx * far, p.z + p.dz * far) > far * 0.86) far++;
+      p.reach = far < REACH + 4 ? far : OPEN;
+      const open = smooth(0.05, 0.3, Math.min(at(3), at(6), at(Math.min(9, far)), at(Math.min(REACH, far)))) * smooth(6, 10, far);
       // Inside a tight bay the crest would fold over itself out where it starts: none there.
       const a = pts[near(i, -1)];
       const b = pts[near(i, 1)];
@@ -213,6 +222,8 @@ export function shores(d: SeaDepth, step = 1.5): Shore[] {
       p.size = shelf * open * smooth(0.25, 0.6, 1 + spread * 9);
     });
     const sizes = even((p) => p.size, Math.max(1, Math.round(4.5 / step)));
+    const reaches = even((p) => Math.min(p.reach, REACH + 4), Math.max(1, Math.round(3 / step)));
+    pts.forEach((p, i) => (p.reach = reaches[i] > REACH + 3.5 ? OPEN : Math.min(p.reach, reaches[i])));
     pts.forEach((p, i) => (p.size = sizes[i] * (line.closed ? 1 : smooth(0, 4, Math.min(i, count - 1 - i) * step))));
     if (pts.some((p) => p.size > 0.05)) out.push({ points: pts, closed: line.closed, length });
   }
@@ -298,7 +309,8 @@ export function frothTexture(N = 128): THREE.DataTexture {
 
 const VERT = /* glsl */ `
 #include <fog_pars_vertex>
-attribute vec2 aOut;
+// The way out to sea, and how far out the waves come from (m).
+attribute vec3 aOut;
 // How big the waves are here (0 to 1), which point of the cross-section, and meters along the shore.
 attribute vec3 aAt;
 uniform float uTime;
@@ -343,20 +355,20 @@ void main() {
   float beat = (1.1708 - uTime * 0.8 - dot(base, drift)) / 6.2832;
   float wave = floor(beat);
   float ph = beat - wave;
-  float s = ph * 6.2832 / (0.5 + dot(aOut, drift));
+  float s = ph * 6.2832 / (0.5 + dot(aOut.xy, drift));
   // Each wave has its own peaks along the shore. They stand high and break sooner; between them it sinks to low shoulders,
   // so it never runs along the beach as one even roll.
   float peak = 0.5 + 0.3 * sin(dot(base, vec2(0.17, 0.21)) + wave * 2.4) + 0.2 * sin(dot(base, vec2(-0.26, 0.19)) + wave * 4.1);
   float uneven = sin(dot(base, vec2(0.23, 0.17)) + 1.3 + wave) + 0.6 * sin(dot(base, vec2(-0.31, 0.42)) + wave * 1.4);
   float stage = s + 0.9 * uneven - 3.0 * (peak - 0.5);
-  float size = aAt.x * (0.4 + 0.6 * swashSet(base + aOut * s, uTime)) * (0.3 + 0.85 * smoothstep(0.1, 0.8, peak)) * (1.0 - smoothstep(0.5, 1.0, ph)) * smoothstep(0.2, 2.2, s);
+  float size = aAt.x * (0.4 + 0.6 * swashSet(base + aOut.xy * s, uTime)) * (0.3 + 0.85 * smoothstep(0.1, 0.8, peak)) * (1.0 - smoothstep(0.5, 1.0, ph)) * smoothstep(0.2, 2.2, s) * (1.0 - smoothstep(aOut.z * 0.55, aOut.z * 0.9, s));
   vFall = 1.0 - smoothstep(1.4, 4.2, stage);
   vCurl = (1.0 - smoothstep(4.8, 8.5, stage)) * smoothstep(0.15, 0.5, size);
   float tall = size * (1.15 + 0.35 * uRough) * (1.0 - 0.42 * vFall);
   float wide = 0.5 + 0.55 * tall;
   // The sea counts its waves by the true distance to the waterline: the crest goes where the sea draws it.
-  vec2 crest = base + aOut * s;
-  crest += aOut * (clamp(s - bakedAt(crest).y, -2.0, 2.0) + 0.25 * uneven);
+  vec2 crest = base + aOut.xy * s;
+  crest += aOut.xy * (clamp(s - bakedAt(crest).y, -2.0, 2.0) + 0.25 * uneven);
   vec4 a = mix(mix(uSwell[j], uCurl[j], vCurl), uBore[j], vFall);
   // Toward the horizon (see swellFar in sea.ts) they sink into the sea: seen edge-on there, they'd be a dashed line.
   tall *= 1.0 - smoothstep(0.55, 0.9, length(crest - cameraPosition.xz) / sqrt(max(cameraPosition.y, 2.0) / ${BEND.toFixed(6)}));
@@ -368,7 +380,7 @@ void main() {
   if (j > ${CREST} && j < ${CREST + 4}) a.xy += vCurl * (1.0 - vFall) * vec2(0.09, -0.05) * (sin(aAt.z * ${cycles(9)}) + sin(aAt.z * ${cycles(14)} + 1.0));
   // Spray torn off the lip hangs over the crest and blows back.
   a.xy += vSpray < 0.0 ? vec2(0.0) : vec2(0.45 - 1.1 * vSpray, 0.62 * vSpray - 0.12);
-  vec2 at = crest - aOut * a.x * wide;
+  vec2 at = crest - aOut.xy * a.x * wide;
   vec4 world = modelMatrix * vec4(at.x, a.y * tall, at.y, 1.0);
   vN = vec3(aOut.x * a.w * tall, a.z * wide, aOut.y * a.w * tall);
   vJ = float(j);
@@ -614,7 +626,7 @@ export class Breakers {
         const along = (place.length * i * even) / (rows - 1);
         for (let j = 0; j < rowLen; j++) {
           pos.push(p.x, 0, p.z);
-          out.push(p.dx, p.dz);
+          out.push(p.dx, p.dz, p.reach);
           at.push(p.size, j, along);
         }
         if (i === rows - 1 || (p.size < 0.02 && place.points[(i + 1) % n].size < 0.02)) continue;
@@ -627,7 +639,7 @@ export class Breakers {
     for (const k of mist) index.push(k);
     const geo = new THREE.BufferGeometry();
     geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-    geo.setAttribute("aOut", new THREE.Float32BufferAttribute(out, 2));
+    geo.setAttribute("aOut", new THREE.Float32BufferAttribute(out, 3));
     geo.setAttribute("aAt", new THREE.Float32BufferAttribute(at, 3));
     geo.setIndex(index);
     const arc = [0];
@@ -701,7 +713,7 @@ export class Breakers {
     const cx = p.x + p.dx * s;
     const cz = p.z + p.dz * s;
     const set = 0.55 + 0.45 * Math.sin((t * 0.8 + cx * 0.11 + cz * 0.07) * 0.37 + cx * 0.013 - cz * 0.017);
-    const size = p.size * (0.4 + 0.6 * set) * (0.3 + 0.85 * smooth(0.1, 0.8, peak)) * (1 - smooth(0.5, 1, ph)) * smooth(0.2, 2.2, s);
+    const size = p.size * (0.4 + 0.6 * set) * (0.3 + 0.85 * smooth(0.1, 0.8, peak)) * (1 - smooth(0.5, 1, ph)) * smooth(0.2, 2.2, s) * (1 - smooth(p.reach * 0.55, p.reach * 0.9, s));
     const tall = size * (1.15 + 0.35 * this.rough) * (1 - 0.42 * fall);
     const u = (s + 0.25 * uneven - d) / (0.5 + 0.55 * tall);
     return 0.75 * tall * (heightAt(SWELL, u) * (1 - fall) + heightAt(BORE, u) * fall);
@@ -736,7 +748,7 @@ export class Breakers {
     const q = points[j];
     const k = Math.min(1, Math.max(0, ((x - p.x) * (q.x - p.x) + (z - p.z) * (q.z - p.z)) / ((q.x - p.x) ** 2 + (q.z - p.z) ** 2 || 1)));
     const mix = (u: number, v: number): number => u + (v - u) * k;
-    return { x: mix(p.x, q.x), z: mix(p.z, q.z), dx: mix(p.dx, q.dx), dz: mix(p.dz, q.dz), size: mix(p.size, q.size) };
+    return { x: mix(p.x, q.x), z: mix(p.z, q.z), dx: mix(p.dx, q.dx), dz: mix(p.dz, q.dz), size: mix(p.size, q.size), reach: mix(p.reach, q.reach) };
   }
 
   dispose(): void {

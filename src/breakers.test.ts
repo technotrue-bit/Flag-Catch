@@ -32,6 +32,32 @@ describe("where the waves break", () => {
   });
 });
 
+describe("waves from two facing shores", () => {
+  it("start short of the middle of the channel, so they never cross", () => {
+    // Beaches 24 m apart, the water 12 m wide to its middle.
+    const depth = bakeDepth((x) => (Math.abs(x) - 12) * 0.2, 0, 60, 60);
+    const places = shores(depth);
+    const points = places.flatMap((p) => p.points).filter((p) => p.size > 0.5);
+    expect(points.length).toBeGreaterThan(20);
+    for (const p of points) {
+      expect(p.reach).toBeGreaterThan(9);
+      expect(p.reach).toBeLessThan(15);
+    }
+    // Nothing lifts a swimmer at the middle, where both shores' waves would meet.
+    const waves = new Breakers(places, depth, look);
+    let nearShore = 0;
+    for (let t = 0; t < 40; t += 0.1) {
+      expect(waves.lift(0.1, 3, t)).toBeLessThan(0.03);
+      nearShore = Math.max(nearShore, waves.lift(8, 3, t));
+    }
+    expect(nearShore).toBeGreaterThan(0.2);
+  });
+
+  it("come from as far out as they like on an open shore", () => {
+    for (const p of shores(bakeDepth(round(40, 0.12), 0, 90, 90))[0].points) expect(p.reach).toBe(40);
+  });
+});
+
 describe("the breaking waves", () => {
   const depth = bakeDepth(round(40, 0.12), 0, 60, 60);
   const waves = new Breakers(shores(depth, 1), depth, look);

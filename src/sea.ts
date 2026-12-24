@@ -63,9 +63,9 @@ export function swellReach(x: number, z: number, halfX: number, halfZ: number): 
  * length) and its share of the height. The shader's seaSwell and swellLift below are built from the same numbers.
  */
 export const SWELL_WAVES = [
-  { kx: 0.11, kz: 0.05, speed: 1.1, share: 1 },
+  { kx: 0.11, kz: 0.05, speed: 1.1, share: 0.75 },
   { kx: -0.04, kz: 0.13, speed: 0.8, share: 0.6 },
-  { kx: 0.17, kz: 0.12, speed: 1.7, share: 0.3 },
+  { kx: 0.17, kz: 0.12, speed: 1.7, share: 0.5 },
 ] as const;
 /** How far each point of the sea is drawn toward the crest passing it, m per meter of swell (trochoidal waves). */
 export const SWELL_PULL = 2;
@@ -76,9 +76,9 @@ export const SWELL_FAR_TO = 0.9;
  * The sea takes the far air's haze from HAZE_FROM of the way to the horizon (see swellFar) to all of HAZE_AMOUNT a
  * little past it, so its far edge melts into the sky as a far-off sea does.
  */
-const HAZE_FROM = 0.3;
+const HAZE_FROM = 0.6;
 const HAZE_TO = 1.05;
-const HAZE_AMOUNT = 0.55;
+const HAZE_AMOUNT = 0.38;
 /** The far swell keeps to water at least this deep (m), all of it from SWELL_DEEP_TO. */
 export const SWELL_DEEP_FROM = 3;
 export const SWELL_DEEP_TO = 6;
@@ -575,8 +575,9 @@ uniform sampler2D uSeaWaves;
 float seaOpen;
 // The rows of swell's slope here.
 vec2 seaRowsG;
-// The rows of swell's height here, 0 to 1.
+// The rows of swell's height here, 0 to 1, and that of the mid-size waves alone (15 m from crest to crest).
 float seaRowsH;
+float seaMid;
 // A wave rolling in to the shore here: its height, 0 to 1 (see the surf in color_fragment).
 float seaSurfH;
 // One wave of the wind's swell along dir: its height (sharp crests over wide troughs, 0 to 1; the higher q, the
@@ -590,6 +591,24 @@ float seaRow( vec2 p, vec2 dir, float k, float q, out vec2 g ) {
 uniform vec3 uSeaSun;
 uniform vec3 uSeaSunCol;
 uniform float uSeaGlint;
+// How far off the water is, 0 (close by) to 1: there its ripples are too small to see one by one, but they still roughen
+// it. Rough water shows mostly the sides turned toward you: it mirrors less of the sky than glass would, and from higher
+// up, so the far sea stays deep blue instead of bleaching to the horizon's white.
+float seaFarOff( float d ) {
+	return smoothstep( 5.0, 34.0, d );
+}
+// The sun on that roughness: sparks strung out along its path to the horizon (r is the mirrored view, p the place), most
+// on the crests. Each comes and goes on its own in a scatter of small cells, with no image behind it to repeat.
+float seaSparks( vec3 r, vec2 p, float away ) {
+	float path = away * pow( max( dot( normalize( r.xz ), normalize( uSeaSun.xz ) ), 0.0 ), 150.0 );
+	if ( path < 0.02 ) return 0.0;
+	vec2 q = mat2( 0.8, -0.6, 0.6, 0.8 ) * p * 1.9 + 0.35 * sin( p.yx * 1.3 );
+	vec2 c = floor( q );
+	float h = fract( sin( dot( c, vec2( 12.9898, 78.233 ) ) ) * 43758.5453 );
+	float lit = smoothstep( 0.25, 0.9, 0.5 + 0.5 * sin( uSeaTime * ( 1.5 + 3.0 * h ) + h * 61.0 ) );
+	float spot = 1.0 - smoothstep( 0.12, 0.42, length( q - c - 0.5 ) );
+	return path * step( 0.55, h ) * lit * spot * ( 0.35 + 0.65 * smoothstep( 0.05, 0.5, seaRowsH ) );
+}
 #ifdef SEA_RICH
 uniform sampler2D uSeaLace;
 // The three sizes of wave here: slope in rg, height in a.
@@ -627,14 +646,15 @@ vec2 seaRip;
 			vec2 seaG3;
 			vec2 seaG4;
 			vec2 seaG5;
-			float seaShort = seaRow( vSeaW.xz, vec2( 0.8, 0.6 ), 0.35, 1.6, seaG1 ) * 0.5 + seaRow( vSeaW.xz, vec2( 0.55, 0.835 ), 0.57, 1.6, seaG2 ) * 0.3 + seaRow( vSeaW.xz, vec2( 0.955, 0.296 ), 0.9, 1.6, seaG3 ) * 0.2;
+			seaMid = seaRow( vSeaW.xz, vec2( 0.8, 0.6 ), 0.42, 2.4, seaG1 );
+			float seaShort = seaMid * 0.5 + seaRow( vSeaW.xz, vec2( 0.45, 0.893 ), 0.67, 2.0, seaG2 ) * 0.3 + seaRow( vSeaW.xz, vec2( 0.955, 0.296 ), 1.0, 1.8, seaG3 ) * 0.2;
 			// Long swells, 31 and 23 m from crest to crest, crossing at an angle so their faces show from any side and their
 			// crests run short, as at sea: narrow crests with a steep face to each side over long, flat troughs. Most of the
 			// sea's shape is theirs. (The water itself lies level: swimmers ride it.)
 			float seaLong = seaRow( vSeaW.xz, vec2( 0.42, 0.907 ), 0.2, 3.5, seaG4 ) * 0.6 + seaRow( vSeaW.xz, vec2( 0.95, 0.312 ), 0.27, 3.5, seaG5 ) * 0.4;
 			seaRowsH = seaLong * 0.55 + seaShort * 0.45;
 			// Under a clear sky the swell is a little lower; rain and storms raise it.
-			seaRowsG = ( ( seaG1 * 0.3 + seaG2 * 0.18 + seaG3 * 0.1 ) * mix( 0.8, 1.0, seaRoughK ) + ( seaG4 * 1.3 + seaG5 * 0.75 ) * mix( 0.9, 1.3, seaRoughK ) ) * seaOpen;
+			seaRowsG = ( ( seaG1 * 0.4 + seaG2 * 0.2 + seaG3 * 0.09 ) * mix( 0.9, 1.0, seaRoughK ) + ( seaG4 * 1.3 + seaG5 * 0.75 ) * mix( 0.9, 1.3, seaRoughK ) ) * seaOpen;
 		}
 		seaW1 = texture2D( uSeaWaves, vSeaW.xz * 0.11 + vec2( 0.013, 0.008 ) * uSeaTime );
 		seaW2 = texture2D( uSeaWaves, mat2( 0.8, -0.6, 0.6, 0.8 ) * vSeaW.xz * 0.29 + vec2( -0.021, 0.026 ) * uSeaTime );
@@ -660,10 +680,13 @@ vec2 seaRip;
 		float seaWeb = smoothstep( 0.45, 0.8, seaN2 * 0.6 + seaN1 * 0.4 );
 		float seaFroth = texture2D( uSeaWaves, vSeaW.xz * 0.55 + vec2( 0.03, -0.02 ) * uSeaTime ).a;
 		{
+			vec2 seaG1;
 			vec2 seaG4;
 			vec2 seaG5;
-			seaRowsH = seaRow( vSeaW.xz, vec2( 0.42, 0.907 ), 0.2, 3.5, seaG4 ) * 0.6 + seaRow( vSeaW.xz, vec2( 0.95, 0.312 ), 0.27, 3.5, seaG5 ) * 0.4;
-			seaRowsG = ( seaG4 * 1.3 + seaG5 * 0.75 ) * mix( 0.9, 1.3, seaRoughK ) * seaOpen;
+			// (And the largest of High's shorter waves, 15 m apart, to give the swells something to be big beside.)
+			seaMid = seaRow( vSeaW.xz, vec2( 0.8, 0.6 ), 0.42, 2.4, seaG1 );
+			seaRowsH = seaRow( vSeaW.xz, vec2( 0.42, 0.907 ), 0.2, 3.5, seaG4 ) * 0.5 + seaRow( vSeaW.xz, vec2( 0.95, 0.312 ), 0.27, 3.5, seaG5 ) * 0.3 + seaMid * 0.2;
+			seaRowsG = ( seaG1 * 0.42 + ( seaG4 * 1.3 + seaG5 * 0.75 ) * mix( 0.9, 1.3, seaRoughK ) ) * seaOpen;
 		}
 #endif
 		float seaSurfLip = 0.0;
@@ -711,9 +734,12 @@ vec2 seaRip;
 			float seaAway = seaFrom + ( seaN2 - 0.5 ) * 0.9 + ( seaN1 - 0.5 ) * 0.5;
 			// Broken once that crest is within a few meters of the sand (where breakers.ts drops it into whitewater).
 			float seaBroken = 1.0 - smoothstep( 2.5, 5.5, seaShore - seaFrom );
-			seaSurfFoam = smoothstep( -0.7, 0.35, seaAway ) * exp( - max( seaAway, 0.0 ) / 2.2 ) * seaBroken * seaNear * smoothstep( 0.3, 0.55, seaN2 * 0.55 + seaN1 * 0.45 + 0.35 * exp( - abs( seaAway ) / 0.8 ) );
+			// (From afar, as a flyer sees it, the lace blurs into a haze of white: sharp, its noise would show as a lattice.)
+			float seaSoft = 0.7 * seaFarOff( length( vViewPosition ) );
+			seaSurfFoam = smoothstep( -0.7, 0.35, seaAway ) * exp( - max( seaAway, 0.0 ) / 2.2 ) * seaBroken * seaNear * smoothstep( 0.3 - seaSoft, 0.55 + seaSoft, seaN2 * 0.55 + seaN1 * 0.45 + 0.35 * exp( - abs( seaAway ) / 0.8 ) );
 			// The whitewater spills ahead over the shallows in lace, thinning as it spreads.
-			seaSurfFoam = max( seaSurfFoam, 0.85 * seaBroken * seaNear * ( 1.0 - smoothstep( 0.6, 3.6, - seaFrom ) ) * step( seaFrom, 0.0 ) * smoothstep( 0.5, 0.72, seaFroth * 0.65 + seaN2 * 0.45 - 0.09 * max( - seaFrom - 1.0, 0.0 ) ) );
+			seaSurfFoam = max( seaSurfFoam, 0.85 * seaBroken * seaNear * ( 1.0 - smoothstep( 0.6, 3.6, - seaFrom ) ) * step( seaFrom, 0.0 ) * smoothstep( 0.5 - seaSoft, 0.72 + seaSoft, seaFroth * 0.65 + seaN2 * 0.45 - 0.09 * max( - seaFrom - 1.0, 0.0 ) ) );
+			seaSurfFoam *= 1.0 - 0.7 * seaSoft;
 			// The face standing up ahead of it: from its foot (dark) to its lip (1: thin, lit through).
 			float seaAhead = max( - seaAway, 0.0 );
 			float seaStand = step( 0.5, seaU ) * seaSet * ( 1.0 - smoothstep( 3.0, 10.0, seaShore ) );
@@ -766,11 +792,14 @@ vec2 seaRip;
 			float seaStreak = texture2D( uSeaWaves, vec2( dot( vSeaW.xz, seaWd ) * 0.02 - uSeaTime * 0.01, dot( vSeaW.xz, vec2( -seaWd.y, seaWd.x ) ) * 0.45 ) ).a;
 			seaStreak = smoothstep( 0.72, 0.9, seaStreak ) * smoothstep( 0.4, 0.8, seaRowsH );
 			seaCap = max( seaCap, ( seaWhite * 0.9 + seaStreak * 0.5 ) * seaRough * seaOpen );
-			// In fair weather only a few crests break, here and there where the waves run high together.
-			float seaGang = texture2D( uSeaWaves, vSeaW.xz * 0.0065 + vec2( 0.0011, -0.0007 ) * uSeaTime ).a;
-			seaCap = max( seaCap, smoothstep( 0.84, 0.97, seaRowsH ) * smoothstep( 0.6, 0.78, seaGang ) * smoothstep( 0.35, 0.7, seaN1 ) * 0.8 * seaOpen * ( 1.0 - seaRough ) );
 		}
 #endif
+		{
+			// In fair weather only a few crests break, short lines of white along the mid-size waves, here and there where they
+			// run high: they give the open sea its scale.
+			float seaGang = sin( vSeaW.x * 0.083 + vSeaW.z * 0.051 + uSeaTime * 0.11 ) * sin( vSeaW.z * 0.077 - vSeaW.x * 0.043 - uSeaTime * 0.09 );
+			seaCap = max( seaCap, smoothstep( 0.62, 0.95, seaMid ) * smoothstep( 0.4, 0.62, seaN1 * 0.65 + seaN2 * 0.35 ) * smoothstep( 0.0, 0.45, seaGang ) * 0.9 * smoothstep( 1.8, 3.2, seaDm ) * ( 1.0 - seaRough ) );
+		}
 		seaFoamK = clamp( max( seaEdge, max( seaLace * 0.6, seaLap * 0.7 ) ) + seaCap, 0.0, 1.0 );
 #ifdef SEA_RICH
 		vec3 seaWhiteC = uSeaFoam;
@@ -811,13 +840,16 @@ vec2 seaRip;
 		vec3 seaNR = normalize( mix( seaNSoft, normal, mix( mix( 0.75, 0.45, smoothstep( 8.0, 45.0, length( vViewPosition ) ) ), 0.55, seaRoughK ) ) );
 		// Seen at a glance, chop shows mostly its faces toward you, so the sea never mirrors as strongly as glass.
 		float seaF = 0.02 + 0.98 * pow( 1.0 - clamp( max( dot( seaNR, seaV ), 0.14 ), 0.0, 1.0 ), 5.0 );
-		seaF = min( seaF, 0.8 ) * ( 1.0 - seaFoamK );
+		float seaAwayK = seaFarOff( length( vViewPosition ) );
+		seaF = min( seaF, mix( 0.6, 0.22, seaAwayK ) ) * ( 1.0 - seaFoamK );
 		vec3 seaL = normalize( ( viewMatrix * vec4( uSeaSun, 0.0 ) ).xyz );
 		float seaRL = max( dot( reflect( - seaV, normal ), seaL ), 0.0 );
 		// Glints only along the sun's path on the water, not scattered over the whole sea.
 		float seaPath = pow( max( dot( reflect( - seaV, seaNSoft ), seaL ), 0.0 ), 6.0 );
-		vec3 seaGlint = uSeaSunCol * ( pow( seaRL, 1300.0 ) * 6.0 * seaPath + pow( seaRL, 90.0 ) * 0.22 ) * ( 1.0 - seaFoamK ) * uSeaGlint;
-		vec3 seaSky = waterSky( normalize( ( vec4( reflect( - seaV, seaNR ), 0.0 ) * viewMatrix ).xyz ), uSeaSky, uSeaZenith );
+		vec3 seaGlint = uSeaSunCol * ( pow( seaRL, 1300.0 ) * 5.0 * uSeaGlint * seaPath + pow( seaRL, 90.0 ) * 0.13 ) * ( 1.0 - seaFoamK ) * uSeaGlint;
+		vec3 seaUp = normalize( ( vec4( reflect( - seaV, seaNR ), 0.0 ) * viewMatrix ).xyz );
+		seaGlint += uSeaSunCol * uSeaGlint * uSeaGlint * 0.7 * seaSparks( seaUp, vSeaW.xz, seaAwayK ) * ( 1.0 - seaFoamK );
+		vec3 seaSky = waterSky( seaUp + vec3( 0.0, 0.4 * seaAwayK, 0.0 ), uSeaSky, uSeaZenith );
 		// Back-lit by the sun, the wave tops glow turquoise through.
 		float seaBack = pow( max( dot( - seaV, seaL ), 0.0 ), 3.0 ) * max( smoothstep( 0.45, 0.85, mix( seaW3.a, seaRowsH, seaOpen ) ), seaSurfH );
 #ifdef USE_ENVMAP
@@ -854,9 +886,10 @@ vec2 seaRip;
 		vec2 seaTip = seaRowsG + seaRip * mix( 1.0, 0.07, smoothstep( 6.0, 48.0, length( vViewPosition ) ) );
 		vec3 seaN = seaOnGlobe( normalize( ( vec4( normal, 0.0 ) * viewMatrix ).xyz - vec3( seaTip.x, 0.0, seaTip.y ) ) );
 		float seaF = ( 0.02 + 0.98 * pow( 1.0 - clamp( max( dot( seaN, seaV ), 0.1 ), 0.0, 1.0 ), 5.0 ) ) * ( 1.0 - seaFoamK );
-		seaF = min( seaF, 0.85 );
+		float seaAwayK = seaFarOff( length( vViewPosition ) );
+		seaF = min( seaF, mix( 0.7, 0.3, seaAwayK ) );
 		vec3 seaR = reflect( - seaV, seaN );
-		outgoingLight = mix( outgoingLight, waterSky( seaR, uSeaSky, uSeaZenith ), seaF );
+		outgoingLight = mix( outgoingLight, waterSky( seaR + vec3( 0.0, 0.4 * seaAwayK, 0.0 ), uSeaSky, uSeaZenith ), seaF );
 		diffuseColor.a += ( 1.0 - diffuseColor.a ) * seaF;
 		// The swells' faces toward you darker, their backs lighter (see the rich water's).
 		float seaFace = clamp( - dot( seaRowsG, normalize( cameraPosition.xz - vSeaW.xz ) ) * 6.0, -1.0, 1.0 ) * ( 1.0 - seaFoamK );
@@ -865,7 +898,7 @@ vec2 seaRip;
 		float seaRL = max( dot( seaR, uSeaSun ), 0.0 );
 		float seaShine = pow( seaRL, 28.0 ) * 0.08;
 		// (Under clouds the sun is too soft to spark: they go faster than the shine.)
-		float seaSpark = uSeaGlint * smoothstep( 0.988, 0.997, seaRL ) * ( 0.4 + 0.6 * smoothstep( 0.15, 0.6, seaRowsH ) );
+		float seaSpark = uSeaGlint * max( smoothstep( 0.988, 0.997, seaRL ) * ( 0.4 + 0.6 * smoothstep( 0.15, 0.6, seaRowsH ) ), seaSparks( seaR, vSeaW.xz, seaAwayK ) );
 		outgoingLight += ( uSeaSunCol * seaShine + mix( vec3( dot( uSeaSunCol, vec3( 0.3, 0.59, 0.11 ) ) ), uSeaSunCol, 0.4 ) * seaSpark ) * uSeaGlint * ( 1.0 - seaFoamK );
 		diffuseColor.a = max( diffuseColor.a, seaSpark * uSeaGlint );
 		// Toward its far edge the sea melts into the air's haze (see the rich water's).
