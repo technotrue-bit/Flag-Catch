@@ -14,6 +14,7 @@ import { type Mood, buzz, distanceGain, moodTone, music, setRushWind, setWeather
 import { Contrails, Rush, WINGTIPS, coldness, contrailStrength, diveRush, smooth } from "./contrail";
 import { Fx, noiseTexture } from "./fx";
 import { DogCam } from "./dogcam";
+import { type BlastEye, BlastView } from "./blastview";
 import { DriveGlow, groundStreak, sparkRate } from "./driveglow";
 import { DriveTrails, trailHeat } from "./drivetrail";
 import { Surface, TireCoat, Tracks, sprayStyle, wheelThrow } from "./spray";
@@ -633,7 +634,16 @@ const tracerMats = TRACERS.map((c) => new THREE.MeshBasicMaterial({ color: c }))
 const sniperMat = new THREE.MeshBasicMaterial({ color: "#fff6d8" });
 // The Night Bat's: its belly turret's tracers, hot red and orange, and the sniping gun's big shell.
 const bellyMats = ["#ff5a2e", "#ff8a2e", "#ffd23d"].map((c) => new THREE.MeshBasicMaterial({ color: c }));
-const bigShotMat = new THREE.MeshBasicMaterial({ color: "#ff4326" });
+const bigShotMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+// A white-hot round nose burning back to a thin red tail: down the scope you see it from right behind, end on, where a
+// box like the tracers' would be a square.
+const bigShotGeo = new THREE.LatheGeometry([[0, 0], [0.13, 0.008], [0.19, 0.03], [0.17, 0.18], [0.09, 0.6], [0, 1]].map(([r, back]) => new THREE.Vector2(r, back)), 12);
+bigShotGeo.rotateX(-Math.PI / 2);
+{
+  const heat = ["#fffbe0", "#ffe08a", "#ffb03a", "#ff4f26", "#d92a1e", "#a81616"].map((c) => new THREE.Color(c));
+  const at = bigShotGeo.getAttribute("position");
+  bigShotGeo.setAttribute("color", new THREE.Float32BufferAttribute(Array.from({ length: at.count }, (_, i) => heat[i % heat.length].toArray()).flat(), 3));
+}
 // Its close-in gun's heavy round: a short, fat, hot orange slug.
 const heavyMat = new THREE.MeshBasicMaterial({ color: "#ffa23a" });
 /** How long a close-in gun round flies (see stepCloseGun in sim.ts). */
@@ -757,6 +767,7 @@ function ownShade(root: THREE.Object3D, shade: ShadeUniform, glow?: THREE.ColorR
 const haloMat = decal(new THREE.MeshBasicMaterial({ color: ME_GLOW, transparent: true, opacity: 0.9, depthWrite: false }));
 /** How much your own animal glows gold at the low point of its pulse (twice this at the top). */
 const ME_WARMTH = 0.045;
+const BOMBER_GLOW = new THREE.Color(ME_GLOW).multiplyScalar(0.2);
 // Drawn over trees and hills, so you can always find yourself.
 const arrowMat = new THREE.MeshBasicMaterial({ color: ME_GLOW, depthTest: false, transparent: true });
 const shieldGeo = new THREE.SphereGeometry(1.7, 16, 12);
@@ -1090,7 +1101,8 @@ function makeView(animal: string, team: number, me: boolean): PlayerView {
   // Its own copies of the toon materials, so it steps into the shade on its
   // own, and so only your animal lights up.
   const shade: ShadeUniform = { value: new THREE.Vector2(1, 1) };
-  const mats = ownShade(rig.root, shade, me ? ME_GLOW : undefined);
+  // The bomber's paint is so dark that the usual warmth turned it from gunmetal to gold, so it gets a fifth of it.
+  const mats = ownShade(rig.root, shade, me ? (animal === "bat" ? BOMBER_GLOW : ME_GLOW) : undefined);
   const view: PlayerView = { rig, ring, animal, bank: 0, spin: 0, badge, squash: 0, cheer: 0, grounded: true, fallVy: 0, lastSpeed: 0, lean: 0, turn: 0, accel: 0, treads: new Float32Array((rig.wheels.length || (isHeli(ANIMALS[animal]) ? 1 : 0)) * 3).fill(NaN), coat: rig.wheels.length ? new TireCoat(rig.wheels, TIRE_COLOR) : null, casters, casting: false, key: `${animal}:${team}`, shown: true, shade, mats: [...mats] };
   if (me) {
     const halo = new THREE.Mesh(haloGeo, haloMat);
@@ -1398,6 +1410,9 @@ let chase = 0;
 let swing = 0;
 /** The low, close view of a dogfight, which keeps its eyes on your rival (see dogcam.ts). */
 const dogCam = new DogCam();
+/** The look back at your own nuke going off behind you (see blastview.ts). */
+const blastView = new BlastView();
+const blastEye: BlastEye = { x: 0, y: 0, z: 0, tx: 0, ty: 0, tz: 0 };
 /** The camera's kick as Turbo starts (see surgeStep). */
 const surge: Spring = { x: 0, v: 0 };
 let wasTurbo = false;
@@ -1492,6 +1507,18 @@ function placeCamera(blend: number): void {
     // On the way in it swings up over the turtle's helmet rather than through it.
     camera.position.y += Math.sin(Math.PI * scopeK) * 1.4;
     scopeLook.lerp(camTarget.set(scopePos.x + ux * 60, scopePos.y + uy * 60, scopePos.z + uz * 60), scopeK);
+  }
+  if (blastView.k > 0) {
+    const e = blastEye;
+    e.x = camera.position.x;
+    e.y = camera.position.y;
+    e.z = camera.position.z;
+    e.tx = scopeLook.x;
+    e.ty = scopeLook.y;
+    e.tz = scopeLook.z;
+    blastView.place(e, p.x, p.y, p.z);
+    camera.position.set(e.x, Math.max(e.y, surfaceHeight(e.x, e.z) + 1.5), e.z);
+    scopeLook.set(e.tx, e.ty, e.tz);
   }
   // Trauma shake (smooth, squared, with a little roll) and the springy kick from hits and landings.
   shakeAt(Math.min(1, shake * 1.25) * settings.shake, performance.now() / 1000, shakeOut);
@@ -2235,7 +2262,7 @@ function handleEvents(silent = false): void {
         if (near > 0.01) sfx.snipe(pan, mine ? 1 : near, e.n);
         fx.muzzle(e.x, e.y, e.z, match.players[e.player]?.heading ?? 0, big ? 2 : 1);
         recoil(e.player, big ? 6 : 2);
-        if (big) fx.burst(e.x, e.y, e.z, SMOKE, mine ? 12 : 7, 4, 4, 0.3);
+        if (big && !mine) fx.burst(e.x, e.y, e.z, SMOKE, 7, 4, 4, 0.3);
         if (mine) {
           shake = Math.max(shake, big ? 0.38 : 0.14);
           if (big) fovKick = Math.max(fovKick, 4);
@@ -2285,7 +2312,10 @@ function handleEvents(silent = false): void {
         shake = Math.max(shake, (settings.calm ? 0.3 : 0.55) + (settings.calm ? 0.2 : 0.45) * close);
         fovKick = Math.max(fovKick, 4 + 8 * close);
         buzz([200, 60, 160, 60, 120]);
-        if (mine) hud.call("DIRECT HIT!", "#ffd166");
+        if (mine) {
+          hud.call("KABOOM!", "#ffd166");
+          blastView.start(e.x, e.y, e.z);
+        }
         break;
       }
       case "smoke":
@@ -3638,7 +3668,7 @@ function syncViews(t: number, dt: number): void {
           : heavy
           ? new THREE.Mesh(tracerGeo, heavyMat)
           : bigShot
-          ? new THREE.Mesh(tracerGeo, bigShotMat)
+          ? new THREE.Mesh(bigShotGeo, bigShotMat)
           : bomber
           ? new THREE.Mesh(tracerGeo, bellyMats[f.id % bellyMats.length])
           : tracer
@@ -3704,14 +3734,17 @@ function syncViews(t: number, dt: number): void {
         // (No longer than it has flown, so a fresh one doesn't poke back through the jet.)
         const flown = (bigShot || (sniper && bomber) ? tune.snipeLife : sniper ? tune.sniperLife : heavy ? HEAVY_LIFE : bomber ? tune.bellyLife : tune.minigunLife) - f.life;
         mesh.scale.z = Math.max(0.3, Math.min(bigShot ? 13 : sniper ? 9 : heavy ? 2.2 : 6, Math.hypot(f.vx, f.vy, f.vz) * Math.min(heavy ? 0.05 : bigShot ? 0.16 : 0.1, flown)));
+        // Your own, down the scope: its tail stops short of the lens rather than filling the view.
+        if (bomber && scopeK > 0.3 && f.owner === meId) mesh.scale.z = Math.max(0.3, Math.min(mesh.scale.z, mesh.position.distanceTo(camera.position) - 7));
         if (bigShot) {
-          // The one long one: a hot red streak rolling smoke and embers off it.
-          fx.burst(f.x, f.y, f.z, SMOKE, 1, 0.7, -0.5, 0.34);
+          // The one long one: smoke rolls off it all the way, and embers.
+          mesh.userData.owed = fx.trail(f.x, f.y, f.z, f.vx, f.vy, f.vz, dt, "#ff7a4a", 0.55, mesh.userData.owed ?? 0);
           if (Math.random() < 0.6) fx.burst(f.x, f.y, f.z, ["#ffd166", "#ff6a2e"], 1, 1.6, 4, 0.16);
         } else if (bomber && !sniper) {
           if (Math.random() < 0.06) fx.burst(f.x, f.y, f.z, SMOKE, 1, 0.3, 0.4, 0.12);
         } else if (sniper) {
-          if (Math.random() < 0.5) fx.burst(f.x, f.y, f.z, SMOKE, 1, 0.4, 0.5, 0.18);
+          // Not off your own down the scope, where they'd hide what you're aiming at.
+          if (Math.random() < 0.5 && !(bomber && scopeK > 0.3 && f.owner === meId)) fx.burst(f.x, f.y, f.z, SMOKE, 1, 0.4, 0.5, 0.18);
         } else if (heavy) {
           if (Math.random() < 0.25) fx.burst(f.x, f.y, f.z, SMOKE, 1, 0.3, 0.6, 0.14);
         } else if (Math.random() < 0.12) fx.burst(f.x, f.y, f.z, CONFETTI, 1, 1, 3, 0.16);
@@ -4999,6 +5032,8 @@ function drawFrame(now: number): void {
   if (me.stun <= 0) camYaw += wrapAngle(me.heading - camYaw) * Math.min(1, dt * (scoped ? 12 : stuntCam ? Math.max(camTurnRate(settings), 8) : camTurnRate(settings)));
   if (phase === "play" && !settings.reduceMotion) dogCam.update(dt, match, me, drawn(me).h, settings.leftHanded);
   else dogCam.reset();
+  if (phase === "play" && !settings.reduceMotion) blastView.update(dt, me.out <= 0 && me.stun <= 0 && !controls.fire);
+  else blastView.reset();
   shake = Math.max(0, shake - dt * TRAUMA_DECAY);
   kick.update(dt);
   const t = now / 1000;
@@ -5033,7 +5068,8 @@ function drawFrame(now: number): void {
     tracksOn = world;
   }
   syncViews(t, Math.max(dt, 1 / 240));
-  fx.update(dt);
+  // Looking down a gun's barrel, scraps right at the lens would fill the view.
+  fx.update(dt, scopeK > 0.3 ? camera.position : undefined);
   nukes.update(dt, fx.amount, settings.calm);
   nukeWarning(t);
   dustPuffs.update(dt);

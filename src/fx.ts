@@ -150,7 +150,7 @@ export class Fx {
     return this.bits.length / SPRAY_ROOM;
   }
 
-  update(dt: number): void {
+  update(dt: number, lens?: THREE.Vector3): void {
     let n = 0;
     for (let i = 0; i < this.bits.length; i++) {
       const b = this.bits[i];
@@ -174,7 +174,8 @@ export class Fx {
       const k = b.life / b.max;
       this.dummy.position.set(b.x, b.y, b.z);
       this.dummy.rotation.set(b.spin * k, b.spin * k * 0.7, 0);
-      this.dummy.scale.setScalar(b.size * (0.4 + 0.6 * k));
+      const near = lens ? Math.hypot(b.x - lens.x, b.y - lens.y, b.z - lens.z) : Infinity;
+      this.dummy.scale.setScalar(b.size * (0.4 + 0.6 * k) * Math.max(0.001, Math.min(1, (near - 1.5) / 4)));
       this.dummy.updateMatrix();
       if (n !== i) {
         this.bits[n] = b;

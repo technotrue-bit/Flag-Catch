@@ -39,7 +39,7 @@ export function riderFacts(a: AnimalDef): RiderFacts {
   if (a.weapon === "net") attack = "Lock-on stun net, and a heal beam";
   else if (a.special === "healbeam") attack = "Hold-to-heal beam for teammates";
   else if (a.weapon === "minigun") attack = "Confetti minigun in heavy streams";
-  else if (a.weapon === "belly") attack = "Belly gun, or sniper shots: 1, 2, 3, BIG";
+  else if (a.weapon === "belly") attack = "Belly gun, or sniper: 1, 2, 3, BIG";
   else if (a.weapon === "sniper") attack = a.closeGun ? "Sniper, and an automatic close gun" : "Sniper: hold to aim, let go to fire";
   else if (a.cls === "air") attack = a.special === "glidedive" ? "Confetti spray, and a water boost" : "Confetti spray, and bombs on JUMP";
   else if (a.weapon === "shotgun") attack = "Confetti shotgun, best up close";

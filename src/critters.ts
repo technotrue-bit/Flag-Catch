@@ -929,9 +929,9 @@ function makeAnimal(id: string, team: string): AnimalRig {
       // A twin-engine night bomber in dark gunmetal, flown by the bat, who sits in its glazed nose: a tapered fuselage
       // with fangs painted on the chin, metal wings carrying the engines, and out past them wingtips of bat skin on
       // long fingers that flap (see bomber.ts). A ball turret hangs under it and a long gun sticks out of its chin.
-      const STEEL = "#4a505e";
-      const STEEL_DARK = "#2f333e";
-      const STEEL_PALE = "#666e7e";
+      const STEEL = "#5a6171";
+      const STEEL_DARK = "#393e4b";
+      const STEEL_PALE = "#77808f";
       const GUNMETAL = "#20222b";
       const BLOOD = "#c21f33";
       const SKIN = "#54294a";

@@ -214,7 +214,7 @@ function domeMaterial(): THREE.ShaderMaterial {
       varying vec3 vView;
       varying float vUp;
       void main() {
-        float edge = pow(1.0 - abs(dot(normalize(vN), normalize(vView))), 2.5);
+        float edge = pow(max(0.0, 1.0 - abs(dot(normalize(vN), normalize(vView)))), 2.5);
         // Brightest where it meets the ground, so its reach can be read off the grass.
         float foot = 1.0 - smoothstep(0.0, 0.09, vUp);
         float bands = uBands * step(0.5, fract(vUp * 9.0));
