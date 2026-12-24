@@ -70,12 +70,14 @@ export class MechBody {
    * if it's off the ground. Fills in `out` (not its swings).
    */
   step(m: { turn: number; speed: number; accel: number; vy: number; ground: boolean; frog: boolean }, dt: number, out: MechPose): MechPose {
+    // (A frame of no time at all has no rates: NaN there.)
+    const [turn, accel] = [m.turn || 0, m.accel || 0];
     springTo(this.fold, m.frog ? 1 : 0, dt, 210, 0.62);
     // Head and chest lead the turn; the hips hang back and then swing through it; the sword arm is flung wide.
-    springTo(this.twist, clamp(m.turn * 0.15, -0.75, 0.75), dt, 95, 0.42);
-    springTo(this.hips, clamp(-m.turn * 0.1, -0.5, 0.5), dt, 60, 0.38);
-    springTo(this.trail, clamp(-m.turn * 0.16 - this.twist.v * 0.05, -0.9, 0.9), dt, 38, 0.32);
-    springTo(this.surge, clamp(m.accel * 0.02, -0.42, 0.42) + Math.min(1, Math.abs(m.speed) / 11) * 0.16 * Math.sign(m.speed), dt, 58, 0.38);
+    springTo(this.twist, clamp(turn * 0.15, -0.75, 0.75), dt, 95, 0.42);
+    springTo(this.hips, clamp(-turn * 0.1, -0.5, 0.5), dt, 60, 0.38);
+    springTo(this.trail, clamp(-turn * 0.16 - this.twist.v * 0.05, -0.9, 0.9), dt, 38, 0.32);
+    springTo(this.surge, clamp(accel * 0.02, -0.42, 0.42) + Math.min(1, Math.abs(m.speed) / 11) * 0.16 * Math.sign(m.speed), dt, 58, 0.38);
     // It comes down on its knees: the harder it lands the deeper they give, then they push it back up.
     if (m.ground && this.vy < -2) this.dip.v += Math.min(11, -this.vy * 0.75);
     this.vy = m.ground ? 0 : m.vy;

@@ -12,8 +12,9 @@ import { allowedAnimals } from "./lineup";
 import { GAME_NAME } from "./brand";
 import { type Mood, buzz, distanceGain, moodTone, music, setRushWind, setWeatherAmbience, sfx, unlockAudio } from "./audio";
 import { Contrails, Rush, WINGTIPS, coldness, contrailStrength, diveRush, smooth } from "./contrail";
-import { Fx } from "./fx";
+import { Fx, noiseTexture } from "./fx";
 import { DogCam } from "./dogcam";
+import { type BlastEye, BlastView } from "./blastview";
 import { DriveGlow, groundStreak, sparkRate } from "./driveglow";
 import { DriveTrails, trailHeat } from "./drivetrail";
 import { Surface, TireCoat, Tracks, sprayStyle, wheelThrow } from "./spray";
@@ -91,11 +92,15 @@ import {
   queueCharacter,
   setAnimal,
   barrelDir,
+  bellyMount,
+  bellyTarget,
   closeGunMount,
   closeGunTarget,
   coverOf,
   specialReady,
   muzzle,
+  snipeMuzzle,
+  snipeTarget,
   sniperCone,
   sniperTarget,
   step,
@@ -146,6 +151,7 @@ import { TitleCast, type TitleHost, type TitleStage, titleStage } from "./titlec
 import { hasPortrait, setPortrait } from "./portraits";
 import { shootPortrait } from "./portraitshot";
 import { restore as restoreWarm, warmUp } from "./warm";
+import { Nukes, buildNuke, nukeMats } from "./nuke";
 
 const params = new URLSearchParams(location.search);
 const store = (() => {
@@ -188,6 +194,8 @@ let deathMarks: DeathMark[] = [];
 let lastDeathPos: { x: number; z: number } | null = null;
 let lastKoByMePos: { x: number; y: number; z: number } | null = null;
 let missileBeepCd = 0;
+/** Testing: ?nuke=1 keeps the Night Bat's nuke earned, on your own only, and pays no points. */
+const nukeParam = params.get("nuke") === "1";
 const timeParam = params.has("time") ? clampInt(Number(params.get("time")), 20, 900) : 0;
 let mode: Mode = isMode(params.get("mode")) ? (params.get("mode") as Mode) : loadMode();
 if (!isOpen(mode)) mode = "capture";
@@ -334,6 +342,8 @@ function makeWorld(): World {
   return buildWorld(scene, match, sceneryFor(settings.graphics), renderer, holiday, time);
 }
 const fx = new Fx(scene);
+/** The Night Bat's nukes going off, and the warning of where one will land (see nuke.ts). */
+const nukes = new Nukes(scene, noiseTexture(), tune.nukeRadius);
 // Wingtip trails and the rush of a dive (see contrail.ts); made now so the shader warm-up covers them.
 const contrails = new Contrails(scene);
 const rush = new Rush(scene);
@@ -395,6 +405,10 @@ interface PlayerView {
   closeYaw?: number;
   closePitch?: number;
   closeKick?: number;
+  /** The Night Bat: how far tilted over its belly turret it is and to which side, and where its wingtips are in a flap. */
+  tilt?: number;
+  tiltSide?: number;
+  flapAt?: number;
   /** The red cross a medic wears. */
   badge?: THREE.Group;
   animal: string;
@@ -624,6 +638,18 @@ const TRACERS = ["#ffd166", "#ff6b9a", "#7fe8ff", "#fff4c2"];
 const tracerMats = TRACERS.map((c) => new THREE.MeshBasicMaterial({ color: c }));
 // The Tank Turtle's sniper round: a thin white-hot streak, longer than a minigun round's.
 const sniperMat = new THREE.MeshBasicMaterial({ color: "#fff6d8" });
+// The Night Bat's: its belly turret's tracers, hot red and orange, and the sniping gun's big shell.
+const bellyMats = ["#ff5a2e", "#ff8a2e", "#ffd23d"].map((c) => new THREE.MeshBasicMaterial({ color: c }));
+const bigShotMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+// A white-hot round nose burning back to a thin red tail: down the scope you see it from right behind, end on, where a
+// box like the tracers' would be a square.
+const bigShotGeo = new THREE.LatheGeometry([[0, 0], [0.13, 0.008], [0.19, 0.03], [0.17, 0.18], [0.09, 0.6], [0, 1]].map(([r, back]) => new THREE.Vector2(r, back)), 12);
+bigShotGeo.rotateX(-Math.PI / 2);
+{
+  const heat = ["#fffbe0", "#ffe08a", "#ffb03a", "#ff4f26", "#d92a1e", "#a81616"].map((c) => new THREE.Color(c));
+  const at = bigShotGeo.getAttribute("position");
+  bigShotGeo.setAttribute("color", new THREE.Float32BufferAttribute(Array.from({ length: at.count }, (_, i) => heat[i % heat.length].toArray()).flat(), 3));
+}
 // Its close-in gun's heavy round: a short, fat, hot orange slug.
 const heavyMat = new THREE.MeshBasicMaterial({ color: "#ffa23a" });
 /** How long a close-in gun round flies (see stepCloseGun in sim.ts). */
@@ -747,6 +773,7 @@ function ownShade(root: THREE.Object3D, shade: ShadeUniform, glow?: THREE.ColorR
 const haloMat = decal(new THREE.MeshBasicMaterial({ color: ME_GLOW, transparent: true, opacity: 0.9, depthWrite: false }));
 /** How much your own animal glows gold at the low point of its pulse (twice this at the top). */
 const ME_WARMTH = 0.045;
+const BOMBER_GLOW = new THREE.Color(ME_GLOW).multiplyScalar(0.2);
 // Drawn over trees and hills, so you can always find yourself.
 const arrowMat = new THREE.MeshBasicMaterial({ color: ME_GLOW, depthTest: false, transparent: true });
 const shieldGeo = new THREE.SphereGeometry(1.7, 16, 12);
@@ -826,7 +853,7 @@ const BOOST_LOOK: Record<string, { flames?: Array<[number, number, number]>; jet
   raven: { flames: [[-0.18, 0.705, -1.5], [0.18, 0.705, -1.5]], flameLen: 2, trails: [[-1.78, 0.69, -0.85], [1.78, 0.69, -0.85]], colors: [new THREE.Color("#ffffff"), new THREE.Color("#e6eefc")] },
   flyfish: { flames: [[0, 1.1, -1.05]], jet: true, flameLen: 1.3, trails: [[0, 1.1, -1.0], [-1.55, 1.18, -0.1], [1.55, 1.18, -0.1]], colors: [new THREE.Color("#7fe3ff"), new THREE.Color("#ffffff"), new THREE.Color("#b8f1ff")] },
   eagle: { trails: [[-1.75, 1.75, -0.5], [1.75, 1.75, -0.5]], colors: [new THREE.Color("#ffffff"), new THREE.Color("#fff1d6")] },
-  bat: { trails: [[-1.6, 1.38, -0.1], [1.6, 1.38, -0.1]], colors: [new THREE.Color("#e7dcff"), new THREE.Color("#c4a8ff")] },
+  bat: { flames: [[-0.84, 0.9, -0.66], [0.84, 0.9, -0.66]], flameLen: 1.5, trails: [[-2.55, 1.0, 0], [2.55, 1.0, 0]], colors: [new THREE.Color("#ffd9d2"), new THREE.Color("#ff6a5a")] },
 };
 const trailAt = new THREE.Vector3();
 const slope = new THREE.Vector3();
@@ -1052,7 +1079,7 @@ let blankTex: THREE.DataTexture | null = null;
 function warmShaders(): void {
   if (!warmers) {
     warmers = new THREE.Group();
-    const mats = [fireMat, bombMat, grenadeMat, ...tracerMats, sniperMat, heavyMat, netRopeMat, netRimMat, netWeightMat, smokeScreens.material, ...coverPads.materials, ...confettiMats, shieldMat, starMat, boltMat, warnMat, dizzyMat, haloMat, arrowMat];
+    const mats = [fireMat, bombMat, grenadeMat, ...tracerMats, ...bellyMats, sniperMat, heavyMat, bigShotMat, ...Object.values(nukeMats), netRopeMat, netRimMat, netWeightMat, smokeScreens.material, ...coverPads.materials, ...confettiMats, shieldMat, starMat, boltMat, warnMat, dizzyMat, haloMat, arrowMat];
     for (const m of mats) warmers.add(new THREE.Mesh(starGeo, m));
     // Missiles: each side's paint, glow and streak.
     for (const o of missileWarmers(missileGeo, MISSILE_LEN)) warmers.add(o);
@@ -1106,7 +1133,8 @@ function makeView(animal: string, team: number, me: boolean): PlayerView {
   // Its own copies of the toon materials, so it steps into the shade on its
   // own, and so only your animal lights up.
   const shade: ShadeUniform = { value: new THREE.Vector2(1, 1) };
-  const mats = ownShade(rig.root, shade, me ? ME_GLOW : undefined);
+  // The bomber's paint is so dark that the usual warmth turned it from gunmetal to gold, so it gets a fifth of it.
+  const mats = ownShade(rig.root, shade, me ? (animal === "bat" ? BOMBER_GLOW : ME_GLOW) : undefined);
   const view: PlayerView = { rig, ring, animal, bank: 0, spin: 0, badge, squash: 0, cheer: 0, grounded: true, fallVy: 0, lastSpeed: 0, lean: 0, turn: 0, accel: 0, treads: new Float32Array((rig.wheels.length || (isHeli(ANIMALS[animal]) ? 1 : 0)) * 3).fill(NaN), coat: rig.wheels.length ? new TireCoat(rig.wheels, TIRE_COLOR) : null, casters, casting: false, key: `${animal}:${team}`, shown: true, shade, mats: [...mats] };
   if (me) {
     const halo = new THREE.Mesh(haloGeo, haloMat);
@@ -1119,7 +1147,12 @@ function makeView(animal: string, team: number, me: boolean): PlayerView {
     // Your hat, from the wardrobe (see mastery.ts), on top of your head.
     const hat = buildHat(myLook().hat);
     if (hat) {
-      seatHat(hat, rig.head);
+      // The bomber's bat sits under glass: its hat goes on top of the dome.
+      const dome = rig.body.getObjectByName("dome");
+      if (dome) {
+        hat.position.set(0, dome.position.y + dome.scale.y * 0.5 - 0.04, dome.position.z);
+        rig.body.add(hat);
+      } else seatHat(hat, rig.head);
       view.hat = hat;
       view.mats.push(...ownShade(hat, shade));
     }
@@ -1409,6 +1442,9 @@ let chase = 0;
 let swing = 0;
 /** The low, close view of a dogfight, which keeps its eyes on your rival (see dogcam.ts). */
 const dogCam = new DogCam();
+/** The look back at your own nuke going off behind you (see blastview.ts). */
+const blastView = new BlastView();
+const blastEye: BlastEye = { x: 0, y: 0, z: 0, tx: 0, ty: 0, tz: 0 };
 /** The camera's kick as Turbo starts (see surgeStep). */
 const surge: Spring = { x: 0, v: 0 };
 let wasTurbo = false;
@@ -1504,13 +1540,25 @@ function placeCamera(blend: number): void {
     // Out past the muzzle, looking straight down the barrel's line: round and up or down as it's aimed, so the
     // middle of the view is where the round goes.
     const [ux, uy, uz] = barrelDir(p.h, scopePitch);
-    const [mx, my, mz] = muzzle(p, p.h, scopePitch);
+    const [mx, my, mz] = me.def.weapon === "belly" ? snipeMuzzle(p, p.h, scopePitch) : muzzle(p, p.h, scopePitch);
     scopePos.set(mx + ux * 0.25, my + uy * 0.25, mz + uz * 0.25);
     scopePos.y = Math.max(scopePos.y, surfaceHeight(scopePos.x, scopePos.z) + 0.6);
     camera.position.lerp(scopePos, scopeK);
     // On the way in it swings up over the turtle's helmet rather than through it.
     camera.position.y += Math.sin(Math.PI * scopeK) * 1.4;
     scopeLook.lerp(camTarget.set(scopePos.x + ux * 60, scopePos.y + uy * 60, scopePos.z + uz * 60), scopeK);
+  }
+  if (blastView.k > 0) {
+    const e = blastEye;
+    e.x = camera.position.x;
+    e.y = camera.position.y;
+    e.z = camera.position.z;
+    e.tx = scopeLook.x;
+    e.ty = scopeLook.y;
+    e.tz = scopeLook.z;
+    blastView.place(e, p.x, p.y, p.z);
+    camera.position.set(e.x, Math.max(e.y, surfaceHeight(e.x, e.z) + 1.5), e.z);
+    scopeLook.set(e.tx, e.ty, e.tz);
   }
   // Trauma shake (smooth, squared, with a little roll) and the springy kick from hits and landings.
   shakeAt(Math.min(1, shake * 1.25) * settings.shake, performance.now() / 1000, shakeOut);
@@ -1696,6 +1744,24 @@ function humanInput(): Input {
   };
 }
 
+/** A nuke on its way down shows everyone how far it will hit: a red dome over the spot (yours in your team's color). */
+function nukeWarning(t: number): void {
+  const f = phase === "play" ? match.fires.find((x) => x.style === "nuke") : undefined;
+  if (!f) {
+    nukes.warn(null, t);
+    return;
+  }
+  let { x, y, z, vy } = f;
+  for (let i = 0; i < 400; i++) {
+    x += f.vx * STEP * 2;
+    z += f.vz * STEP * 2;
+    vy -= tune.gravity * tune.nukeFall * STEP * 2;
+    y += vy * STEP * 2;
+    if (y <= surfaceHeight(x, z)) break;
+  }
+  nukes.warn({ x, y: surfaceHeight(x, z), z }, t, f.team === myTeam() ? TEAMS[0].color : TEAMS[1].color);
+}
+
 /** Holding FIRE on the Tank Turtle: aiming, where the stick has the barrel pointing, and whether the tilt is live yet. */
 let scopeAiming = false;
 let aimWant = 0;
@@ -1731,7 +1797,7 @@ function celebrateChallengeInWorld(): void {
 function notifyDailyFlagLive(d: Daily): void {
   if (dailyRunNotified) return;
   dailyRunNotified = true;
-  if (!net && !timeParam && !params.has("per")) {
+  if (!net && !timeParam && !nukeParam && !params.has("per")) {
     dailyClearedLive = progressStore.clearDaily(progress, d.key, device);
     if (dailyClearedLive.first) {
       progressStore.save(store, progress);
@@ -2219,6 +2285,80 @@ function handleEvents(silent = false): void {
           buzz(40);
         }
         break;
+      case "belly": {
+        // Out of the turret under it, the way it's pointing, with the turret kicking and a spent case dropping away.
+        if (near > 0.01) sfx.belly(pan, mine ? 0.9 : near);
+        const bomber = match.players[e.player];
+        if (bomber && (mine || near > 0.05)) {
+          const [bx, , bz] = bellyMount(bomber);
+          fx.muzzle(e.x, e.y, e.z, Math.hypot(e.x - bx, e.z - bz) > 0.15 ? Math.atan2(e.x - bx, e.z - bz) : bomber.heading, 0.5);
+          if (Math.random() < 0.5) fx.burst(bx, bomber.y + 0.1, bz, ["#e0b13c", "#c9962a"], 1, 2.5, 14, 0.2);
+        }
+        const gunner = views[e.player];
+        if (gunner) gunner.closeKick = 1;
+        break;
+      }
+      case "snipe": {
+        const big = e.n >= 4;
+        if (near > 0.01) sfx.snipe(pan, mine ? 1 : near, e.n);
+        fx.muzzle(e.x, e.y, e.z, match.players[e.player]?.heading ?? 0, big ? 2 : 1);
+        recoil(e.player, big ? 6 : 2);
+        if (big && !mine) fx.burst(e.x, e.y, e.z, SMOKE, 7, 4, 4, 0.3);
+        if (mine) {
+          shake = Math.max(shake, big ? 0.38 : 0.14);
+          if (big) fovKick = Math.max(fovKick, 4);
+          buzz(big ? 70 : 20);
+        }
+        break;
+      }
+      case "gunSwap":
+        if (near > 0.01) sfx.gunSwap(pan, mine ? 1 : near * 0.6, e.n === 1);
+        if (mine) {
+          hud.call(e.n === 1 ? "SNIPER: 1, 2, 3, BIG SHOT" : "BELLY GUN", e.n === 1 ? "#ff8fa3" : "#ffb347");
+          buzz(20);
+        }
+        break;
+      case "nukeReady":
+        if (silent) break;
+        if (mine) {
+          sfx.nukeReady();
+          hud.call(`${tune.nukeKills} KNOCKOUTS! NUKE READY`, "#ff4f5e");
+          hud.flash("rgba(255,45,85,.7)", 1);
+          buzz([60, 40, 60, 40, 140]);
+        } else if (match.players[e.player]?.team !== mt) hud.call("A RIVAL BOMBER HAS A NUKE!", TEAMS[1].light);
+        break;
+      case "nukeRun":
+        if (silent) break;
+        // Everyone hears the siren: rivals to get clear, teammates to look up.
+        sfx.siren(mine ? 0.8 : 1);
+        if (mine) {
+          hud.call("CLIMBING! BOMB BAY OPEN", "#ff4f5e");
+          fovKick = Math.max(fovKick, 8);
+          buzz(60);
+        } else if (match.players[e.player]?.team !== mt) {
+          hud.call("NUKE INCOMING! GET CLEAR", TEAMS[1].color);
+          hud.flash("rgba(255,45,60,.75)", 1);
+          buzz([80, 50, 80, 50, 80]);
+        } else hud.call("FRIENDLY NUKE!", TEAMS[0].light);
+        break;
+      case "nuke": {
+        // Seen, heard and felt wherever you are on the map, most of all close by.
+        const close = Math.max(0, 1 - dist / 150);
+        nukes.spawn(e.x, e.y, e.z);
+        fx.blast(e.x, e.y, e.z, false);
+        fx.burst(e.x, e.y + 1, e.z, ["#4a3d3a", "#6b5646", "#ffb347", "#ffd166"], 60, 26, 16, 0.5);
+        if (silent) break;
+        sfx.nuke(pan * 0.5, 0.45 + 0.55 * close);
+        hud.flash("rgba(255,214,150,.95)", 0.5 + 0.5 * close);
+        shake = Math.max(shake, (settings.calm ? 0.3 : 0.55) + (settings.calm ? 0.2 : 0.45) * close);
+        fovKick = Math.max(fovKick, 4 + 8 * close);
+        buzz([200, 60, 160, 60, 120]);
+        if (mine) {
+          hud.call("KABOOM!", "#ffd166");
+          blastView.start(e.x, e.y, e.z);
+        }
+        break;
+      }
       case "smoke":
         if (near > 0.01) sfx.smoke(pan, mine ? 1 : near);
         fx.burst(e.x, e.y + 1, e.z, SMOKE, mine ? 10 : 5, 5, 2, 0.4);
@@ -2477,7 +2617,7 @@ function handleEvents(silent = false): void {
       case "boom":
         // A grenade's is a smaller bang than a bomb's.
         if (near > 0.01) sfx.boom(pan, near * (e.small ? 0.75 : 1));
-        fx.blast(e.x, e.y, e.z, !!e.small);
+        fx.blast(e.x, e.y, e.z, !!e.small, e.reach);
         if (!silent && near > 0.45) shake = Math.max(shake, (e.player === mineId ? 0.35 : 0.2) * (e.small ? 0.7 : 1));
         // A grenade's: a playful BOOM! pops up just over the blast, a different spot (and tilt) each time, and only
         // when it's close to you, so far-off fights don't fill the screen with words.
@@ -3568,7 +3708,11 @@ function syncViews(t: number, dt: number): void {
     const isMiniRocket = f.style === "minirocket";
     const sniper = f.style === "sniper";
     const heavy = f.style === "heavy";
-    const tracer = f.style === "tracer" || sniper || heavy;
+    const bigShot = f.style === "bigshot";
+    const nuke = f.style === "nuke";
+    const tracer = f.style === "tracer" || sniper || heavy || bigShot;
+    // From the Night Bat's bomber: its rounds look their own.
+    const bomber = tracer && match.players[f.owner]?.def.weapon === "belly";
     const jet = f.style === "jetmissile";
     const groundMissile = f.style === "groundmissile";
     const net = f.style === "net";
@@ -3581,11 +3725,18 @@ function syncViews(t: number, dt: number): void {
         mesh = rig.root;
       } else if (net) {
         mesh = buildThrownNet();
+      } else if (nuke) {
+        mesh = buildNuke();
+        if (!staged && f.vy > -12) sfx.nukeFall(0, 0.4 + 0.6 * distanceGain(Math.hypot(f.x - camera.position.x, f.z - camera.position.z)));
       } else {
         const m = sniper
           ? new THREE.Mesh(tracerGeo, sniperMat)
           : heavy
           ? new THREE.Mesh(tracerGeo, heavyMat)
+          : bigShot
+          ? new THREE.Mesh(bigShotGeo, bigShotMat)
+          : bomber
+          ? new THREE.Mesh(tracerGeo, bellyMats[f.id % bellyMats.length])
           : tracer
           ? new THREE.Mesh(tracerGeo, tracerMats[f.id % tracerMats.length])
           : f.confetti
@@ -3594,6 +3745,7 @@ function syncViews(t: number, dt: number): void {
         if (grenade) m.scale.set(0.7, 0.7, 0.85);
         if (sniper) m.scale.set(0.45, 0.45, 1);
         if (heavy) m.scale.set(0.75, 0.75, 1);
+        if (bigShot) m.scale.set(1.15, 1.15, 1);
         mesh = m;
       }
       scene.add(mesh);
@@ -3619,6 +3771,14 @@ function syncViews(t: number, dt: number): void {
       rig.owed = fx.trail(f.x, f.y, f.z, f.vx, f.vy, f.vz, dt, MISSILE_COLORS[rig.side].trail, rig.base * Math.min(grow, 2), rig.owed);
       continue;
     }
+    if (nuke) {
+      // Nose down, turning slowly, trailing smoke, its warning light blinking.
+      mesh.rotation.set(0, t * 0.7, 0);
+      const lamp = mesh.getObjectByName("lamp");
+      if (lamp) lamp.visible = Math.sin(t * 22) > 0;
+      if (Math.random() < 0.8) fx.burst(f.x, f.y + 1.6, f.z, SMOKE, 1, 0.8, -1, 0.5);
+      continue;
+    }
     if (net) {
       // Thrown capture net blooms open wide as it sails forward and spins gently on its flight axis.
       lookAhead.set(f.x + f.vx, f.y + f.vy, f.z + f.vz);
@@ -3638,10 +3798,19 @@ function syncViews(t: number, dt: number): void {
       if (tracer) {
         // A streak as long as the round goes in a tenth of a second, so the stream reads as lines of fire.
         // (No longer than it has flown, so a fresh one doesn't poke back through the jet.)
-        const flown = (sniper ? tune.sniperLife : heavy ? HEAVY_LIFE : tune.minigunLife) - f.life;
-        mesh.scale.z = Math.max(0.3, Math.min(sniper ? 9 : heavy ? 2.2 : 6, Math.hypot(f.vx, f.vy, f.vz) * Math.min(heavy ? 0.05 : 0.1, flown)));
-        if (sniper) {
-          if (Math.random() < 0.5) fx.burst(f.x, f.y, f.z, SMOKE, 1, 0.4, 0.5, 0.18);
+        const flown = (bigShot || (sniper && bomber) ? tune.snipeLife : sniper ? tune.sniperLife : heavy ? HEAVY_LIFE : bomber ? tune.bellyLife : tune.minigunLife) - f.life;
+        mesh.scale.z = Math.max(0.3, Math.min(bigShot ? 13 : sniper ? 9 : heavy ? 2.2 : 6, Math.hypot(f.vx, f.vy, f.vz) * Math.min(heavy ? 0.05 : bigShot ? 0.16 : 0.1, flown)));
+        // Your own, down the scope: its tail stops short of the lens rather than filling the view.
+        if (bomber && scopeK > 0.3 && f.owner === meId) mesh.scale.z = Math.max(0.3, Math.min(mesh.scale.z, mesh.position.distanceTo(camera.position) - 7));
+        if (bigShot) {
+          // The one long one: smoke rolls off it all the way, and embers.
+          mesh.userData.owed = fx.trail(f.x, f.y, f.z, f.vx, f.vy, f.vz, dt, "#ff7a4a", 0.55, mesh.userData.owed ?? 0);
+          if (Math.random() < 0.6) fx.burst(f.x, f.y, f.z, ["#ffd166", "#ff6a2e"], 1, 1.6, 4, 0.16);
+        } else if (bomber && !sniper) {
+          if (Math.random() < 0.06) fx.burst(f.x, f.y, f.z, SMOKE, 1, 0.3, 0.4, 0.12);
+        } else if (sniper) {
+          // Not off your own down the scope, where they'd hide what you're aiming at.
+          if (Math.random() < 0.5 && !(bomber && scopeK > 0.3 && f.owner === meId)) fx.burst(f.x, f.y, f.z, SMOKE, 1, 0.4, 0.5, 0.18);
         } else if (heavy) {
           if (Math.random() < 0.25) fx.burst(f.x, f.y, f.z, SMOKE, 1, 0.3, 0.6, 0.14);
         } else if (Math.random() < 0.12) fx.burst(f.x, f.y, f.z, CONFETTI, 1, 1, 3, 0.16);
@@ -4321,10 +4490,10 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   }
   if (r.gun) {
     // The sniper barrel tilts up and down as it's aimed.
-    v.gunPitch = (v.gunPitch ?? 0) + (p.aimPitch - (v.gunPitch ?? 0)) * Math.min(1, dt * 14);
+    v.gunPitch = (v.gunPitch ?? 0) + (gunTilt(p) - (v.gunPitch ?? 0)) * Math.min(1, dt * 14);
     r.gun.rotation.x = -v.gunPitch;
   }
-  if (r.closeGun) {
+  if (r.closeGun && p.def.closeGun) {
     // The close-in gun swings onto the rival it's on and kicks back with each round. Another phone isn't told where
     // it points, so it works that out the same way (sim.ts closeGunTarget).
     let yaw = p.closeYaw;
@@ -4542,7 +4711,69 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   else if (r.style === "fly") flap = p.onSurface ? 0.35 + Math.sin(t * 3 + id) * 0.08 : Math.sin(t * 13 + id) * 0.7;
   else if (!p.onSurface) flap = -0.6 + Math.sin(t * 18 + id) * 0.3;
   else flap = Math.sin(t * 10 + id) * 0.3 * moving + Math.sin(t * 2.5 + id) * 0.08;
+  if (p.def.weapon === "belly") flap = bomberPose(v, p, t, dt, flap);
   r.wings.forEach((w, i) => (w.rotation.z = (i % 2 === 0 ? 1 : -1) * flap));
+}
+
+/** How far up the gun in front points. Another phone isn't told a rival Night Bat's, so it works that out the same way. */
+function gunTilt(p: Player): number {
+  if (net?.role !== "guest" || p.def.weapon !== "belly" || p.id === myId()) return p.aimPitch;
+  const aim = p.gunMode === 1 && p.scopeT > 0 && p.out <= 0 ? snipeTarget(match, p) : undefined;
+  if (!aim) return 0;
+  const [mx, my, mz] = snipeMuzzle(p, p.heading, 0);
+  return Math.atan2(aim.y - my, Math.hypot(aim.x - mx, aim.z - mz));
+}
+
+const bellyWay = new THREE.Vector3();
+const bellyTurn = new THREE.Quaternion();
+/**
+ * The Night Bat's bomber, over the way every flyer moves: it tilts over toward whoever its belly turret is on, nose
+ * down, with the turret swinging onto them; holds level and steady to snipe; its propellers spin; and its bat wingtips
+ * beat slow and heavy (harder as it climbs with its nuke). Returns how far they're flapped.
+ */
+function bomberPose(v: PlayerView, p: Player, t: number, dt: number, flap: number): number {
+  const r = v.rig;
+  const flying = !p.onSurface && p.out <= 0;
+  const firing = flying && p.gunMode === 0 && p.tiltT > 0;
+  const sniping = flying && p.gunMode === 1 && p.scopeT > 0;
+  let yaw = p.closeYaw;
+  let pitch = p.closePitch;
+  if (net?.role === "guest" && p.id !== myId()) {
+    const aim = firing ? bellyTarget(match, p) : null;
+    const [bx, by, bz] = bellyMount(p);
+    yaw = aim ? wrapAngle(Math.atan2(aim[0] - bx, aim[2] - bz) - p.heading) : 0;
+    pitch = aim ? Math.max(-1.5, Math.min(0.12, Math.atan2(aim[1] - by, Math.hypot(aim[0] - bx, aim[2] - bz)))) : -0.35;
+  }
+  v.closeYaw = wrapAngle((v.closeYaw ?? 0) + wrapAngle(yaw - (v.closeYaw ?? 0)) * Math.min(1, dt * 16));
+  v.closePitch = (v.closePitch ?? 0) + (pitch - (v.closePitch ?? 0)) * Math.min(1, dt * 16);
+  v.tilt = (v.tilt ?? 0) + ((firing ? 1 : 0) - (v.tilt ?? 0)) * Math.min(1, dt * 7);
+  // Over onto the side they're on; with them dead ahead it keeps the side it has.
+  if (firing && Math.abs(v.closeYaw) > 0.12) v.tiltSide = (v.tiltSide ?? 1) + (Math.sign(v.closeYaw) - (v.tiltSide ?? 1)) * Math.min(1, dt * 6);
+  if (!v.stunt) {
+    r.body.rotation.z -= (v.tiltSide ?? 1) * v.tilt * 0.5;
+    r.body.rotation.x += v.tilt * 0.26;
+  }
+  if (sniping) r.body.rotation.x -= 0.1;
+  if (r.closeGun) {
+    // Where it points in the world, turned into the tilted bomber's own terms.
+    v.closeKick = Math.max(0, (v.closeKick ?? 0) - dt * 14);
+    const c = Math.cos(v.closePitch);
+    bellyWay.set(Math.sin(v.closeYaw) * c, Math.sin(v.closePitch), Math.cos(v.closeYaw) * c);
+    bellyWay.applyQuaternion(bellyTurn.setFromEuler(r.body.rotation).invert());
+    r.closeGun.rotation.set(-Math.asin(Math.max(-1, Math.min(1, bellyWay.y))), Math.atan2(bellyWay.x, bellyWay.z), 0);
+    const base = (r.closeGun.userData.base ??= r.closeGun.position.clone()) as THREE.Vector3;
+    r.closeGun.position.copy(base).addScaledVector(bellyWay, -v.closeKick * 0.07);
+  }
+  if (r.props) {
+    const spin = (p.onSurface ? 7 : 30 + Math.min(14, Math.abs(p.speed))) * dt;
+    r.props.forEach((o, i) => (o.rotation.z += i === 0 ? spin : -spin));
+  }
+  if (v.cheer > 0 || p.celebrateT > 0) return flap;
+  const climb = p.nukeT > tune.nukeRun - tune.nukeDropAt || p.vy > 4 ? 1 : 0;
+  v.flapAt = (v.flapAt ?? p.id) + dt * (p.onSurface ? 2.6 : p.boostOn ? 20 : 6.5 + climb * 6);
+  if (p.onSurface) return -0.16 + Math.sin(v.flapAt) * 0.12;
+  if (p.boostOn) return 0.1 + Math.sin(v.flapAt) * 0.06;
+  return -0.1 + Math.sin(v.flapAt) * (sniping ? 0.12 : firing ? 0.24 : 0.42 + climb * 0.16);
 }
 
 /**
@@ -4869,6 +5100,7 @@ function drawFrame(now: number): void {
         else {
           const input = humanInput();
           clock?.lap("input");
+          if (nukeParam && !dailyRun && myPlayer().def.special === "nuke") myPlayer().nukeKills = tune.nukeKills;
           step(match, input);
         }
         clock?.lap("physics");
@@ -4892,10 +5124,12 @@ function drawFrame(now: number): void {
   } else alpha = 1;
   const me = myPlayer();
   // Aiming the Tank Turtle's cannon, the view swings in behind the barrel and zooms in.
-  const scoped = phase === "play" && !hud.paused && me.out <= 0 && me.def.weapon === "sniper" && (me.scopeT > 0 || me.snipeQueued || (controls.fire && me.stun <= 0));
+  // (The Night Bat in its sniping position too, down its chin gun, zoomed in less: it's still flying.)
+  const batSnipes = me.def.weapon === "belly" && me.gunMode === 1;
+  const scoped = phase === "play" && !hud.paused && me.out <= 0 && (batSnipes ? me.stun <= 0 && controls.fire : me.def.weapon === "sniper" && (me.scopeT > 0 || me.snipeQueued || (controls.fire && me.stun <= 0)));
   if (scoped !== wasScoped) {
     wasScoped = scoped;
-    if (me.def.weapon === "sniper" && phase === "play") sfx.scope(scoped);
+    if ((me.def.weapon === "sniper" || batSnipes) && phase === "play") sfx.scope(scoped);
   }
   scopeK += ((scoped ? 1 : 0) - scopeK) * Math.min(1, dt * 7);
   if (scopeK < 0.002) scopeK = 0;
@@ -4907,6 +5141,8 @@ function drawFrame(now: number): void {
   if (me.stun <= 0) camYaw += wrapAngle(me.heading - camYaw) * Math.min(1, dt * (scoped ? 12 : stuntCam ? Math.max(camTurnRate(settings), 8) : camTurnRate(settings)));
   if (phase === "play" && !settings.reduceMotion) dogCam.update(dt, match, me, drawn(me).h, settings.leftHanded);
   else dogCam.reset();
+  if (phase === "play" && !settings.reduceMotion) blastView.update(dt, me.out <= 0 && me.stun <= 0 && !controls.fire);
+  else blastView.reset();
   shake = Math.max(0, shake - dt * TRAUMA_DECAY);
   kick.update(dt);
   const t = now / 1000;
@@ -4932,6 +5168,7 @@ function drawFrame(now: number): void {
   if (tracksOn !== world) {
     tracks.clear();
     contrails.clear();
+    nukes.clear();
     dustPuffs.clear();
     driveTrails.clear();
     driveGlow.clear();
@@ -4940,7 +5177,10 @@ function drawFrame(now: number): void {
     tracksOn = world;
   }
   syncViews(t, Math.max(dt, 1 / 240));
-  fx.update(dt);
+  // Looking down a gun's barrel, scraps right at the lens would fill the view.
+  fx.update(dt, scopeK > 0.3 ? camera.position : undefined);
+  nukes.update(dt, fx.amount, settings.calm);
+  nukeWarning(t);
   dustPuffs.update(dt);
   driveTrails.update(dt, settings.calm ? 0.5 : 1);
   wakes.update(dt);
@@ -4965,7 +5205,7 @@ function drawFrame(now: number): void {
   // The view widens with speed and kicks on big moments, unless Reduce motion holds it steady.
   const runFov = phase === "play" && !settings.reduceMotion ? baseFov + Math.max(chase * CHASE_FOV, Math.min(6, Math.max(0, me.speed) * 0.3)) + (me.turboT > 0 ? 3 : 0) + SURGE.fov * surge.x * (settings.calm ? 0.5 : 1) + (me.boostOn ? 7 : 0) + (flies(me.def) ? rush.strength * 5 : 0) + fovKick * (settings.calm ? 0.4 : 1) : baseFov;
   // The sniper view zooms in to well under half the usual width.
-  const wantFov = runFov + (baseFov * 0.42 - runFov) * scopeK;
+  const wantFov = runFov + (baseFov * (me.def.weapon === "belly" ? 0.58 : 0.42) - runFov) * scopeK;
   if (Math.abs(wantFov - camera.fov) > 0.05) {
     camera.fov += (wantFov - camera.fov) * Math.min(1, dt * (4 + 10 * Math.min(1, surge.x)));
     camera.updateProjectionMatrix();
@@ -5068,7 +5308,7 @@ function drawFrame(now: number): void {
     }, 500);
     // Pay out points (not for test games with a forced clock or team size).
     const award =
-      timeParam || params.has("per")
+      timeParam || nukeParam || params.has("per")
         ? null
         : progressStore.award(progress, match.world.id, myPlayer().score, a > b ? "win" : a === b ? "draw" : "loss", device, {
             animal: myPlayer().def.id,
@@ -5408,10 +5648,10 @@ try {
   // No store: the coach just runs.
 }
 /** Attacks of every kind, so the "fire" tip knows you've found your button. */
-const ATTACKS = new Set(["throw", "spray", "shotgun", "smg", "bash", "slash", "missiles", "grenade", "roar", "boom", "healBeam", "minigun", "dualMg", "groundMissile", "jetMissile", "sniper"]);
+const ATTACKS = new Set(["throw", "spray", "shotgun", "smg", "bash", "slash", "missiles", "grenade", "roar", "boom", "healBeam", "minigun", "dualMg", "groundMissile", "jetMissile", "sniper", "belly", "snipe"]);
 
 /** Specials of every kind, so the "special" tip knows you've used yours. */
-const SPECIALS = new Set(["grenade", "roar", "escortSpawn", "healFlagPlant", "turret", "flares", "shieldBash"]);
+const SPECIALS = new Set(["grenade", "roar", "escortSpawn", "healFlagPlant", "turret", "flares", "gunSwap", "shieldBash"]);
 
 /** Something happened in the match: did it do what a tip asks? */
 function coachSaw(e: Match["events"][number], mineId: number, mt: 0 | 1): void {
@@ -5530,6 +5770,7 @@ function showLock(me: Player): void {
  * on the enemy the shot will find (when the anti-air turret isn't showing its own).
  */
 function showScope(me: Player, live: boolean): void {
+  if (me.def.weapon === "belly") return showBomberScope(me, live);
   if (me.def.weapon !== "sniper" || scopeK <= 0 || !live) {
     hud.scope(null);
     return;
@@ -5595,6 +5836,46 @@ function showScope(me: Player, live: boolean): void {
     }
   }
 }
+/** The Night Bat's sniping sights: the same scope, counting 1, 2, 3 and the big one. It aims itself up and down. */
+function showBomberScope(me: Player, live: boolean): void {
+  if (scopeK <= 0 || !live || me.gunMode !== 1) {
+    hud.scope(null);
+    return;
+  }
+  const aim = snipeTarget(match, me);
+  const at = drawn(me);
+  const [ux, uy, uz] = barrelDir(at.h, scopePitch);
+  const [mx, my, mz] = snipeMuzzle(at, at.h, scopePitch);
+  projected.set(mx + ux * 60, my + uy * 60, mz + uz * 60).project(camera);
+  const deg = Math.round((scopePitch * 180) / Math.PI);
+  const big = me.snipeN >= 3;
+  hud.scope({
+    k: scopeK,
+    x: viewRect.left + (projected.x * 0.5 + 0.5) * viewRect.width,
+    y: viewRect.top + (-projected.y * 0.5 + 0.5) * viewRect.height,
+    rect: viewRect,
+    ring: (Math.tan(tune.snipeCone) / Math.tan((camera.fov * Math.PI) / 360)) * (viewRect.height / 2),
+    steady: big,
+    onTarget: !!aim,
+    range: aim ? `${Math.round(aim.d)} m` : "--- m",
+    tilt: deg > 0 ? `UP ${deg}°` : deg < 0 ? `DOWN ${-deg}°` : "LEVEL",
+    turret: "",
+    text: big ? (me.throwCd > 0 ? `BIG SHOT IN ${me.throwCd.toFixed(1)}` : "BIG SHOT") : me.snipeN === 0 && me.throwCd > tune.snipeGap ? `RELOADING ${me.throwCd.toFixed(1)}` : `SHOT ${me.snipeN + 1} OF 3, THEN THE BIG ONE`,
+  });
+  if (!aim) return;
+  const to = aim.target;
+  projected.set(to ? to.x : aim.x, to ? to.y + 0.9 : aim.y, to ? to.z : aim.z);
+  projected.y -= dip(projected.x - camera.position.x, projected.z - camera.position.z);
+  projected.project(camera);
+  if (projected.z > 1) return;
+  hud.lockOn({
+    x: viewRect.left + (projected.x * 0.5 + 0.5) * viewRect.width,
+    y: viewRect.top + (-projected.y * 0.5 + 0.5) * viewRect.height,
+    progress: 1,
+    locked: big,
+    label: big ? "BIG SHOT" : "ON TARGET",
+  });
+}
 /** On another phone: how long FIRE has been held on the Tank Turtle's cannon (the host keeps the real count). */
 let guestScopeT = 0;
 /** Whether the sniper view was up last frame (for the click in and out). */
@@ -5611,7 +5892,7 @@ function updateThreats(t: number): void {
   const me = myPlayer();
   if (phase === "play" && !hud.paused && me.out <= 0) {
     for (const f of match.fires) {
-      if (f.team === me.team) continue;
+      if (f.team === me.team || f.style === "nuke") continue;
       if (f.bomb || f.healCluster) {
         // Where it will come down.
         let x = f.x;
@@ -5783,7 +6064,7 @@ function updateCoach(): void {
 /** Your buttons' names for the tips, with the key or pad button when you're using one. */
 function coachNames(me: Player): ButtonNames {
   const ability = me.def.ability;
-  const special = ability === "grenade" ? "GRENADE" : ability === "roar" ? "ROAR" : ability === "escort" ? "ESCORT" : ability === "healflag" ? "HEAL FLAG" : ability === "aaturret" ? "TURRET" : ability === "flares" ? "FLARES" : ability === "shieldbash" ? "SHIELD BASH" : "Your special";
+  const special = ability === "grenade" ? "GRENADE" : ability === "roar" ? "ROAR" : ability === "escort" ? "ESCORT" : ability === "healflag" ? "HEAL FLAG" : ability === "aaturret" ? "TURRET" : ability === "flares" ? "FLARES" : ability === "shieldbash" ? "SHIELD BASH" : ability === "gunswap" ? "SNIPER" : "Your special";
   const tag = (a: Action, name: string) => {
     const d = controls.device;
     const code = d === "pad" ? padBinds()[a][0] : d === "keys" ? keyBinds()[a][0] : undefined;
@@ -5799,7 +6080,7 @@ function coachNames(me: Player): ButtonNames {
 }
 /** What your attack button says, for the "fire" tip. */
 function fireName(animal: string): string {
-  return animal === "lion" ? "SHOTGUN" : animal === "wolf" ? "SMG" : animal === "mammoth" ? "BASH" : animal === "raven" ? "MINIGUN" : animal === "parrot" ? "DUAL MG" : animal === "turtle" ? "SNIPE" : animal === "axolotl" ? "NET" : animal === "frog" ? "SWORD" : "FIRE";
+  return animal === "lion" ? "SHOTGUN" : animal === "wolf" ? "SMG" : animal === "mammoth" ? "BASH" : animal === "raven" ? "MINIGUN" : animal === "parrot" ? "DUAL MG" : animal === "turtle" ? "SNIPE" : animal === "axolotl" ? "NET" : animal === "frog" ? "SWORD" : animal === "bat" ? "BELLY GUN" : "FIRE";
 }
 
 // ---- The golden acorn: each world's secret (see secret.ts). ----
@@ -6502,7 +6783,7 @@ function guestStep(n: GuestNet): void {
 
   // Local speculative audio/VFX for instant online action feel (deduped when host echoes).
   if (prof.speculativeFx && p.out <= 0 && p.stun <= 0) {
-    if (input.throwPressed && p.throwCd <= 0) {
+    if (input.throwPressed && p.throwCd <= 0 && p.def.weapon !== "belly") {
       if (p.def.weapon === "shotgun") {
         sfx.shotgun(0, 1);
         fx.burst(p.x, p.y + 0.6, p.z, CONFETTI, 10, 8, 7, 0.2);
@@ -6525,6 +6806,8 @@ function guestStep(n: GuestNet): void {
       } else if (p.def.ability === "healflag") {
         sfx.healFlag(0, 1);
         specDedup.record("healFlagPlant", now);
+      } else if (p.def.ability === "gunswap") {
+        sfx.gunSwap(0, 0.6, p.gunMode === 0);
       }
     }
     if (input.useItem && p.item) {

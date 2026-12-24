@@ -113,7 +113,11 @@ export function playerBits(p: Player): number {
     (p.aaShots > 0 ? 32768 : 0) |
     (p.smokeT > 0 ? 65536 : 0) |
     (p.flareT > 0 ? 131072 : 0) |
-    (p.leaping ? 262144 : 0)
+    (p.leaping ? 262144 : 0) |
+    // The Night Bat's bomber: on its nose gun, on a nuke run, tilted over its belly turret.
+    (p.gunMode === 1 ? 524288 : 0) |
+    (p.nukeT > 0 ? 1048576 : 0) |
+    (p.tiltT > 0 && p.gunMode === 0 ? 2097152 : 0)
   );
 }
 
@@ -159,7 +163,7 @@ export function encodeSnap(m: Match): Snap {
       r2(f.vx),
       r2(f.vy),
       r2(f.vz),
-      (f.bomb ? 1 : 0) | (f.confetti ? 2 : 0) | (f.skidding ? 4 : 0) | (f.healCluster ? 8 : 0) | (f.style === "minirocket" || f.style === "sniper" || f.style === "grenade" || f.style === "net" || f.style === "groundmissile" ? 16 : 0) | (f.style === "tracer" || f.style === "sniper" || f.style === "heavy" || f.style === "groundmissile" ? 32 : 0) | (f.style === "jetmissile" || f.style === "heavy" || f.style === "net" || f.style === "groundmissile" ? 64 : 0),
+      (f.bomb || f.style === "bigshot" ? 1 : 0) | (f.confetti ? 2 : 0) | (f.skidding ? 4 : 0) | (f.healCluster ? 8 : 0) | (f.style === "minirocket" || f.style === "sniper" || f.style === "grenade" || f.style === "net" || f.style === "groundmissile" || f.style === "bigshot" ? 16 : 0) | (f.style === "tracer" || f.style === "sniper" || f.style === "heavy" || f.style === "groundmissile" || f.style === "bigshot" ? 32 : 0) | (f.style === "jetmissile" || f.style === "heavy" || f.style === "net" || f.style === "groundmissile" || f.style === "nuke" ? 64 : 0),
       f.homing ?? -1,
       f.seek ?? -1,
       r2(f.life),
@@ -351,6 +355,13 @@ export const ME_KEYS = [
   "aaShots",
   "aaUp",
   "aaGap",
+  "gunMode",
+  "snipeN",
+  "tiltT",
+  "nukeKills",
+  "nukeT",
+  "closeYaw",
+  "closePitch",
 ] as const satisfies ReadonlyArray<keyof Player>;
 export type MeKey = (typeof ME_KEYS)[number];
 
@@ -438,6 +449,9 @@ export function applySnap(local: Match, a: Snap, b: Snap, k: number, skip = -1):
     } else p.smokeT = 0;
     p.flareT = (bits & 131072) !== 0 ? Math.max(p.flareT, 0.3) : 0;
     p.leaping = (bits & 262144) !== 0;
+    p.gunMode = (bits & 524288) !== 0 ? 1 : 0;
+    p.nukeT = (bits & 1048576) !== 0 ? Math.max(p.nukeT, 0.3) : 0;
+    p.tiltT = (bits & 2097152) !== 0 ? Math.max(p.tiltT, 0.3) : 0;
     p.healTarget = -1;
     p.carrying = B[o + 7];
     p.stun = B[o + 8];
@@ -493,12 +507,12 @@ export function applySnap(local: Match, a: Snap, b: Snap, k: number, skip = -1):
       vx: B[o + 6],
       vy: B[o + 7],
       vz: B[o + 8],
-      bomb: (bits & 1) !== 0,
+      bomb: (bits & 1) !== 0 && (bits & 113) !== 49,
       confetti: (bits & 2) !== 0,
       skidding: (bits & 4) !== 0,
       healCluster: (bits & 8) !== 0,
-      // Paired bits distinguish special shots: groundmissile (16|32|64), sniper (16|32), heavy (32|64), helicopter net (16|64), grenade (1|16).
-      style: (bits & 8) !== 0 ? "healbomb" : (bits & 17) === 17 ? "grenade" : (bits & 112) === 112 ? "groundmissile" : (bits & 112) === 80 ? "net" : (bits & 48) === 48 ? "sniper" : (bits & 96) === 96 ? "heavy" : (bits & 16) !== 0 ? "minirocket" : (bits & 32) !== 0 ? "tracer" : (bits & 64) !== 0 ? "jetmissile" : undefined,
+      // Paired bits distinguish special shots: groundmissile (16|32|64), sniper (16|32), heavy (32|64), helicopter net (16|64), grenade (1|16), the big shell (1|16|32), nuke (1|64).
+      style: (bits & 8) !== 0 ? "healbomb" : (bits & 113) === 49 ? "bigshot" : (bits & 113) === 65 ? "nuke" : (bits & 17) === 17 ? "grenade" : (bits & 112) === 112 ? "groundmissile" : (bits & 112) === 80 ? "net" : (bits & 48) === 48 ? "sniper" : (bits & 96) === 96 ? "heavy" : (bits & 16) !== 0 ? "minirocket" : (bits & 32) !== 0 ? "tracer" : (bits & 64) !== 0 ? "jetmissile" : undefined,
       homing: B[o + 10] >= 0 ? B[o + 10] : -1,
       seek: B[o + 11] >= 0 ? B[o + 11] : undefined,
       life: B[o + 12],

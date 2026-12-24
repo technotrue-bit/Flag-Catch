@@ -23,10 +23,10 @@ export const STYLE_NAMES: Record<Style, string> = {
 };
 
 /** Signature primary weapon kit (defaults to classic firecracker if omitted). */
-export type PrimaryWeapon = "firecracker" | "bash" | "shotgun" | "smg" | "minigun" | "sniper" | "net" | "dualmg" | "sword";
+export type PrimaryWeapon = "firecracker" | "bash" | "shotgun" | "smg" | "minigun" | "sniper" | "net" | "dualmg" | "sword" | "belly";
 
 /** Signature secondary ability on Special button (Q / F / HUD button). */
-export type KitAbility = "grenade" | "roar" | "escort" | "healflag" | "aaturret" | "flares" | "shieldbash";
+export type KitAbility = "grenade" | "roar" | "escort" | "healflag" | "aaturret" | "flares" | "shieldbash" | "gunswap";
 
 export interface AnimalDef {
   id: string;
@@ -56,9 +56,10 @@ export interface AnimalDef {
   iceGrip?: number;
   /**
    * A flyer's special on Jump: standard bomb if omitted, or Glide Fish water-dive / Axolotl heal beam / the Raven's
-   * jet missile (hold to lock on, let go to fire; a tap fires it straight) / Apache Parrot's ground-attack missiles.
+   * jet missile (hold to lock on, let go to fire; a tap fires it straight) / Apache Parrot's ground-attack missiles /
+   * the Night Bat's bomb, which is a nuke once it has earned one (tune.nukeKills knockouts).
    */
-  special?: "missiles" | "glidedive" | "healbeam" | "jetmissile" | "groundmissile";
+  special?: "missiles" | "glidedive" | "healbeam" | "jetmissile" | "groundmissile" | "nuke";
   /** Signature primary weapon kit (v0.5). */
   weapon?: PrimaryWeapon;
   /** Signature active ability (v0.5/v1.0). */
@@ -71,6 +72,8 @@ export interface AnimalDef {
    * told to rise or sink (see isHeli).
    */
   heli?: boolean;
+  /** Flies higher than the other flyers: the height it comes out at, and the highest it can climb (the Night Bat's bomber). */
+  highFlyer?: { cruise: number; ceiling: number };
   /** Extra hearts over everyone's (the Mammoth's and the Tank Turtle's armor). */
   armor?: number;
   /**
@@ -280,7 +283,7 @@ export const ANIMALS: Record<string, AnimalDef> = {
   }),
   bat: animal({
     id: "bat",
-    style: "raider",
+    style: "bomber",
     name: "Night Bat",
     cls: "air",
     landSpeed: 9,
@@ -290,7 +293,11 @@ export const ANIMALS: Record<string, AnimalDef> = {
     jumpSpeed: 8.5,
     floatTime: 3.6,
     toughness: 0.95,
-    perk: "Fastest flyer, but fragile",
+    weapon: "belly",
+    special: "nuke",
+    ability: "gunswap",
+    highFlyer: { cruise: 6, ceiling: 18 },
+    perk: "Bat-winged bomber: belly gun, 1-2-3-BIG sniper & a nuke at 30 KOs",
   }),
   frog: animal({
     id: "frog",
@@ -401,6 +408,16 @@ export function isMedicAnimal(id: string): boolean {
 /** Flyers are always in the air: the stick steers and sets the speed, Jump drops a bomb and Throw fires the confetti gun. */
 export function flies(def: AnimalDef): boolean {
   return def.cls === "air";
+}
+
+/** The highest a flyer climbs on its own: tune.flyCeiling for most, more for one that flies high (see highFlyer). */
+export function ceilingOf(def: AnimalDef, usual: number): number {
+  return def.highFlyer?.ceiling ?? usual;
+}
+
+/** The height a flyer comes out at: tune.flyHeight for most. */
+export function cruiseOf(def: AnimalDef, usual: number): number {
+  return def.highFlyer?.cruise ?? usual;
 }
 
 /** Helicopters: flyers that hover, turn on the spot and fly forward or back as asked, rather than always onward. */

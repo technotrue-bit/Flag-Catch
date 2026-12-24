@@ -33,7 +33,7 @@ export function smooth(e0: number, e1: number, v: number): number {
 export const WINGTIPS: Readonly<Record<string, readonly [number, number, number]>> = {
   eagle: [1.55, 2.0, -1.05],
   flyfish: [1.92, 1.18, 0],
-  bat: [2.0, 1.38, 0.1],
+  bat: [2.62, 1.0, 0.02],
   raven: [2.22, 0.84, -0.95],
 };
 

@@ -282,6 +282,20 @@ describe("the Mech Frog", () => {
     expect(me.leaping).toBe(false);
   });
 
+  it("online: your own combo and smash come back from the host as they stood", () => {
+    const { m, me } = setup();
+    const back = () => decodeBinarySnap(encodeBinarySnap(m, me, new PeerDeltaState(), 1, true), null)!.me!;
+    Object.assign(me, { swings: 2, swingT: 0.8, smashT: 0, morphT: 0.2, leaping: true });
+    let got = back();
+    expect([got.swings, got.smashT, got.leaping]).toEqual([2, 0, true]);
+    expect(got.swingT).toBeCloseTo(0.8, 5);
+    expect(got.morphT).toBeCloseTo(0.2, 5);
+    Object.assign(me, { swings: 0, swingT: 0, smashT: 0.3, morphT: 0, leaping: false });
+    got = back();
+    expect([got.swings, got.swingT, got.leaping]).toEqual([0, 0, false]);
+    expect(got.smashT).toBeCloseTo(0.3, 5);
+  });
+
   it("CPUs ride it well: they fight up close, land hits and use the frog form to get about", () => {
     let hits = 0;
     let bashes = 0;
