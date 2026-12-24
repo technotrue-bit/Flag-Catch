@@ -216,3 +216,24 @@ to share the usage limit with the other lanes.
   sits lower, and at 340 tall and under it is 62 wide instead of 72, so it no longer covers the score.
 - **Still overlapping:** a medic who flies, on an SE, with Big Buttons (BOMB on the map, the tip on the zone's bar) or
   left-handed (BOMB on the hearts). That is ten controls on the smallest screen.
+
+## Round 12: islands you can picture
+
+- **Aim:** round 10's bar gap: "near-identical flat, top-down" pictures against "chunky, saturated 3D item renders".
+- **Changed:** each map card shows a tilted little model of its island: real hills, cliffs, bridges and roads, with its own
+  trees (palms on the reef, snowy pines, autumn trees, cacti, burnt stumps on the lava). `src/diorama.ts` paints it on a 2D
+  canvas from the height map; no 3D world is built and nothing downloads. The step's backdrop is a clear blue, so the island behind no
+  longer shows through as mud.
+- **Changed on tall screens, like desktop:** the map you point at stands large on the left, with its line, its best riders,
+  who can play it, and your best score or the points to go. The rest are slim cards with a name.
+- **Ship gate (phone sideways at Normal, against round 10's cards, 1 judge a try):** won twice. Gap named for the old cards:
+  "read like placeholder minimaps instead of distinct, desirable places worth unlocking".
+- **Bar gate (desktop at High, vs Fall Guys' level editor, 1 judge a try):** lost twice. First: "no map becomes a hero", which
+  the big panel answers. Then: "most share the same three-island silhouette, shrunk into dim strips with visible background
+  seams". The seams are fixed since, with no judge after that. The rest is the maps themselves: most are three islands in a row.
+- **Cost:** each picture is painted over many frames, about 5 ms at a time (worst slice 11 ms on a processor slowed four
+  times; 80 to 230 ms a map in all), and kept for the rest of the visit. On desktop, pointing at a map paints its picture at once if it
+  isn't ready. Not measured on a real phone.
+- **Fixed after the judging:** on small phones the BEST FIT and price badges covered the left base pin, so the pictures there sit
+  lower. The CONQUEST badge is gone in DS mode, where it covered a pin. Locked maps show in full color, with no seam round the picture.
+- **Next:** the loading screen and the "turn your phone sideways" screen.
