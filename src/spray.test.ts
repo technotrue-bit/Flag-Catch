@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { Surface, TRACK_KEEP, TireCoat, Tracks, coatStep, sprayStyle, wheelThrow } from "./spray";
+import { Surface, TRACK_KEEP, TireCoat, Tracks, coatStep, sprayStyle, trackShare, wheelThrow } from "./spray";
 import { shaderKey } from "./warm";
 
 const v = () => ({ x: 0, y: 0, z: 0 });
@@ -85,6 +85,46 @@ describe("tire tracks", () => {
     t.clear();
     t.update(0.01);
     expect(t.mesh.count).toBe(0);
+  });
+
+  it("run on as one even trail, however long or wide the strips, with no dark bands where they meet", () => {
+    // A tire's step and width, a helicopter's trail of blown ground, and a very short step.
+    for (const [step, width] of [[1.1, 0.25], [0.7, 5.8], [0.3, 0.25]]) {
+      const t = new Tracks(new THREE.Scene());
+      for (let i = 0; i < 12; i++) t.stamp(0, 0, i * step, 0, 0, (i + 1) * step, width, 0x606060);
+      const m = new THREE.Matrix4();
+      const at = new THREE.Vector3();
+      const size = new THREE.Vector3();
+      const strips = Array.from({ length: 12 }, (_, i) => {
+        t.mesh.getMatrixAt(i, m);
+        m.decompose(at, new THREE.Quaternion(), size);
+        return { z: at.z, long: size.z };
+      });
+      for (let z = 2 * step; z < 10 * step; z += 0.037) {
+        const dark = strips.reduce((sum, s) => sum + trackShare(z - s.z, s.long), 0);
+        expect(dark, `step ${step}, at ${z.toFixed(2)} m`).toBeCloseTo(1, 5);
+      }
+    }
+  });
+
+  it("lie along the ground they're given, on a hillside too, and as before without one", () => {
+    const t = new Tracks(new THREE.Scene());
+    const m = new THREE.Matrix4();
+    const corner = (i: number, x: number, z: number) => {
+      t.mesh.getMatrixAt(i, m);
+      return new THREE.Vector3(x, 0, z).applyMatrix4(m);
+    };
+    // Along a slope that rises 1 in 2 toward +x, straight ahead: both sides stay the same 4 cm or so off it.
+    const slope = new THREE.Vector3(-0.5, 1, 0).normalize();
+    t.stamp(0, 0, 0, 0, 0, 0.7, 5.8, 0x606060, slope);
+    for (const x of [-0.5, 0.5]) for (const z of [-0.5, 0.5]) {
+      const p = corner(0, x, z);
+      expect(p.y - p.x * 0.5).toBeCloseTo(0.04, 5);
+    }
+    // A wheel's: level from side to side, and as steep as the way it went.
+    t.stamp(0, 0, 0, 0, 0.5, 1, 0.25, 0x606060);
+    expect(corner(1, -0.5, 0).y).toBeCloseTo(corner(1, 0.5, 0).y, 6);
+    expect(corner(1, 0, 0.5).y - corner(1, 0, -0.5).y).toBeCloseTo(0.5 * (corner(1, 0, 0.5).z - corner(1, 0, -0.5).z), 6);
   });
 
   it("has a shader of its own kind, so the warm-up builds it", () => {
