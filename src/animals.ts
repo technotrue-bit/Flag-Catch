@@ -23,10 +23,10 @@ export const STYLE_NAMES: Record<Style, string> = {
 };
 
 /** Signature primary weapon kit (defaults to classic firecracker if omitted). */
-export type PrimaryWeapon = "firecracker" | "bash" | "shotgun" | "smg" | "minigun" | "sniper" | "net" | "dualmg" | "sword" | "belly";
+export type PrimaryWeapon = "firecracker" | "bash" | "shotgun" | "smg" | "minigun" | "sniper" | "net" | "dualmg" | "sword" | "belly" | "mortar" | "rockets";
 
 /** Signature secondary ability on Special button (Q / F / HUD button). */
-export type KitAbility = "grenade" | "roar" | "escort" | "healflag" | "aaturret" | "flares" | "shieldbash" | "gunswap";
+export type KitAbility = "grenade" | "roar" | "escort" | "healflag" | "aaturret" | "flares" | "shieldbash" | "gunswap" | "launch";
 
 export interface AnimalDef {
   id: string;
@@ -57,9 +57,10 @@ export interface AnimalDef {
   /**
    * A flyer's special on Jump: standard bomb if omitted, or Glide Fish water-dive / Axolotl heal beam / the Raven's
    * jet missile (hold to lock on, let go to fire; a tap fires it straight) / Apache Parrot's ground-attack missiles /
-   * the Night Bat's bomb, which is a nuke once it has earned one (tune.nukeKills knockouts).
+   * the Night Bat's bomb, which is a nuke once it has earned one (tune.nukeKills knockouts). The Shark Carrier's
+   * aircraft carry no bombs: held, Jump flies them home to their ship (see carrier.ts).
    */
-  special?: "missiles" | "glidedive" | "healbeam" | "jetmissile" | "groundmissile" | "nuke";
+  special?: "missiles" | "glidedive" | "healbeam" | "jetmissile" | "groundmissile" | "nuke" | "recall";
   /** Signature primary weapon kit (v0.5). */
   weapon?: PrimaryWeapon;
   /** Signature active ability (v0.5/v1.0). */
@@ -93,6 +94,15 @@ export interface AnimalDef {
    * fighter and a low frog that hops along nearly as fast as the karts (see tune.leap* in sim.ts).
    */
   leapForm?: boolean;
+  /**
+   * An aircraft carrier (the Shark Carrier): a ship that never leaves the water, with a mortar for a deck gun and
+   * aircraft to launch and fly (see carrier.ts).
+   */
+  ship?: boolean;
+  /** Exactly this many hearts, whatever the mode gives everyone (the Shark Carrier's little aircraft). */
+  hearts?: number;
+  /** Drawn as this model rather than as its own animal's (the Shark Carrier's aircraft: see critters.ts). */
+  look?: string;
 }
 
 const BASE = {
@@ -221,19 +231,20 @@ export const ANIMALS: Record<string, AnimalDef> = {
   }),
   shark: animal({
     id: "shark",
-    style: "raider",
-    name: "Jet Shark",
+    style: "bomber",
+    name: "Shark Carrier",
     cls: "water",
-    landSpeed: 6.2,
-    waterSpeed: 18,
-    airSpeed: 8.5,
-    turnRate: 3.2,
-    jumpSpeed: 9,
-    shotSpeed: 1.2,
-    shotCooldown: 0.75,
-    dive: true,
-    toughness: 0.75,
-    perk: "Fastest in water; hop-chain to cross land",
+    // Never on land at all (see carrier.ts), so its land speed only ever says so.
+    landSpeed: 1,
+    waterSpeed: 13,
+    turnRate: 1.15,
+    jumpSpeed: 0,
+    toughness: 0.2,
+    armor: 2,
+    ship: true,
+    weapon: "mortar",
+    ability: "launch",
+    perk: "Stays at sea: mortar deck gun, 3 fighter jets & a rocket heli to launch and fly",
   }),
   goldfish: animal({
     id: "goldfish",
@@ -399,6 +410,53 @@ export const ANIMALS: Record<string, AnimalDef> = {
 Object.setPrototypeOf(ANIMALS, null);
 
 export const ANIMAL_IDS = Object.keys(ANIMALS);
+
+/**
+ * What the Shark Carrier flies off its deck, by Player.craft: 1 its fighter jets, 2 its mini helicopter. They're the
+ * shark still (same id: same player, same pick), so they're not animals of their own on the pick screen.
+ */
+export const CRAFT: Readonly<Record<number, AnimalDef>> = {
+  1: animal({
+    id: "shark",
+    name: "Shark Jets",
+    look: "sharkjet",
+    style: "bomber",
+    cls: "air",
+    landSpeed: 10,
+    waterSpeed: 10,
+    airSpeed: 15,
+    turnRate: 3.6,
+    jumpSpeed: 8,
+    toughness: 0.6,
+    hearts: 1.5,
+    weapon: "minigun",
+    special: "recall",
+    perk: "",
+  }),
+  2: animal({
+    id: "shark",
+    name: "Shark Heli",
+    look: "sharkheli",
+    style: "bomber",
+    cls: "air",
+    landSpeed: 10,
+    waterSpeed: 10,
+    airSpeed: 12,
+    turnRate: 4,
+    jumpSpeed: 8,
+    toughness: 0.6,
+    hearts: 2,
+    heli: true,
+    weapon: "rockets",
+    special: "recall",
+    perk: "",
+  }),
+};
+
+/** The model `def` is drawn as: its own animal's, unless it says otherwise. */
+export function lookOf(def: AnimalDef): string {
+  return def.look ?? def.id;
+}
 
 /** True only for the Axolotl — the exclusive medic in Flag Pop v1.0. */
 export function isMedicAnimal(id: string): boolean {

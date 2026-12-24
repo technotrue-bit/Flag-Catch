@@ -25,8 +25,9 @@ export const ONLINE_MAX = 8;
  * Bumped to 6 for the Mech Frog: the two phones have to agree on how it moves and which form it's in.
  * Bumped to 7 for the Mech Frog's raised shield: a held button an older phone neither sends nor understands.
  * Bumped to 8 for the Night Bat's side gun: sniping, the two have to agree that it flies straight on and the stick aims.
+ * Bumped to 9 for the Shark Carrier: a ship that keeps to the sea, and aircraft of its own that snapshots tell apart.
  */
-export const SETUP_VERSION = 8;
+export const SETUP_VERSION = 9;
 
 export interface Seat {
   team: Team;

@@ -17,6 +17,7 @@ import { createMenuNav, navigable } from "./nav";
 import { cue } from "./cues";
 import { CONQUEST_TARGET, type Difficulty, HOARD_TARGET, ITEMS, type ItemKind, type Match, type Mode, type QuickChatKind, setSpawnTarget, tune, turretLocked, coverOf, evading, grenadesLeft } from "./sim";
 import { flies } from "./animals";
+import { FLEET, isCarrier, shipAt, shipHearts } from "./carrier";
 import { type Award, type ChallengeCompletion, type Progress, UNLOCKS, costOf, nextUnlock } from "./progress";
 import { DAILY_BONUS } from "./daily";
 import { createChallengeNotifier } from "./challenges-ui";
@@ -283,6 +284,15 @@ html:not(.fc-ds) .fc-big .fc-pad.air .fc-special{width:72px;height:72px;right:ma
 .fc-hearts i.half{color:#8d86a6}
 .fc-hearts i.half::after{content:"\\2665";position:absolute;left:0;top:0;width:52%;overflow:hidden;color:#e8455b}
 .fc-hearts i.gone{color:#8d86a6;transform:scale(.82)}
+.fc-myship{position:absolute;top:calc(max(10px,var(--fc-sa-top)) + 50px);left:calc(max(10px,var(--fc-sa-left)) + 62px);display:none;align-items:center;gap:6px;padding:3px 9px 3px 7px;border-radius:9px;background:rgba(43,35,64,.72);color:#fff;font-weight:900;font-size:11px;letter-spacing:.7px;white-space:nowrap}
+.fc-myship.on{display:flex}
+.fc-myship u{display:block;position:relative;width:56px;height:8px;border-radius:5px;background:rgba(255,255,255,.24);overflow:hidden;text-decoration:none}
+.fc-myship u b{position:absolute;inset:0 auto 0 0;background:#7ee36b;border-radius:5px;transition:width .2s}
+.fc-myship.low u b{background:#ff4b5f}
+.fc-myship.hit{background:rgba(218,38,56,.94);animation:fcalert .35s ease-in-out 4}
+.fc-menu .fc-myship{display:none!important}
+.fc-ds .fc-myship{top:calc(var(--dst) + 40px);left:calc(var(--dsx) + 46px)}
+@media (min-width:760px){html:not(.fc-ds) .fc-myship{left:calc(max(10px,var(--fc-sa-left)) + 208px);top:calc(max(10px,var(--fc-sa-top)) + 9px)}}
 .fc-revbar{position:absolute;left:50%;bottom:max(24px,var(--fc-sa-bottom));transform:translateX(-50%);display:none;flex-direction:column;align-items:center;gap:4px;padding:7px 14px;border-radius:12px;background:rgba(28,22,42,.82);color:#fff;font-size:12px;font-weight:800;letter-spacing:.4px}
 .fc-revbar.on{display:flex}
 .fc-revbar i{width:150px;height:8px;border-radius:4px;background:rgba(255,255,255,.22);overflow:hidden}
@@ -2002,6 +2012,11 @@ export function createHud(controls: Controls): Hud {
     });
   };
   syncHeartCount(tune.maxHits);
+  // Out flying from a Shark Carrier: how the ship you left at anchor is doing.
+  const myShip = el("div", "fc-myship", root);
+  el("span", "", myShip).textContent = "SHIP";
+  const myShipFill = el("b", "", el("u", "", myShip));
+  let shownShip = -1;
   const revBar = el("div", "fc-revbar", root);
   const revLabel = el("span", "", revBar);
   const revFill = el("u", "", el("i", "", revBar));
@@ -2721,6 +2736,7 @@ export function createHud(controls: Controls): Hud {
           ["BLADE", "#e89a1a", "The Dozer Mammoth is the toughest tank: 4 hearts. Hold BLADE to raise the bulldozer blade into a wide wall that stops every hit from the front, for him and teammates behind it (not the sides or back). It takes 3 hearts before it breaks and mends 10s after the last hit. BASH rams with it and leaves rivals dazed."],
           ["MECH FROG", "#3f9e57", "SWORD cuts for half a heart, and the third hit in a row spins up and smashes down on everyone round it. Hold SHIELD for a barrier all round it that takes 2 hits (whole again 5 s after the last), and it walks in slowly behind it with the sword out; slide up while you hold it (or press FIRE) to BASH for a whole heart. HOP folds the robot down into a frog that bounds away almost as fast as the karts (JUMP is a huge leap); FIGHT, SWORD or SHIELD stands it back up. In the water the same button dives."],
           ["MEDIC", "#3cbf7a", "Axolotl is the only medic: a heal beam, a Heal Flag and a heal cluster bomb. Glide Fish dives under water and brings mini fish."],
+          ["SHARK CARRIER", "#3f6fb0", "An aircraft carrier that never leaves the sea. Hold FIRE to aim its MORTAR and let go: it hits everyone within 7 m, then takes 5 s to load. JETS launches three little fighters that you lead (1½ hearts between them, machine guns); HELI a mini helicopter (2 hearts, 6 rockets off its left and right in turn, 4 s to load). Lose them, or hold SHIP to fly home, and you're back aboard. The ship can be hit while you're away: if it sinks, you're out."],
           ["HEARTS & CROWN", "#ff9f1c", "Hearts grow back over time and each knockout heals ½ heart. Knock out the crown leader for 4s of speed and faster fire."],
           ["REVERSE & FLY", "#8a74d6", "Pull the stick straight back to reverse, still facing ahead. Flyers never stop: stick up climbs, down dives (a swoop!), left and right turn. ROLL dodges shots, LOOP shakes a chaser. The Heli Axolotl flies like a helicopter: stick up flies forward, down backs up, left and right spin it round, let go to hover; hold UP and DOWN to rise and sink, and stop and hold DOWN to land (push the stick to lift off)."],
           [
@@ -3566,7 +3582,7 @@ export function createHud(controls: Controls): Hud {
         setText(tailFar, distanceText(Math.hypot(chaser.x - flyMe.x, chaser.z - flyMe.z)));
         if (chaser.def.id !== tailId) {
           tailId = chaser.def.id;
-          setText(tailWho, shortName(chaser.def.name));
+          setText(tailWho, shortName(ANIMALS[chaser.def.id].name));
           tailFace.replaceChildren();
           showPortrait(tailId, el("i", "", tailFace));
         }
@@ -3674,6 +3690,26 @@ export function createHud(controls: Controls): Hud {
         h.classList.toggle("gone", rem <= 0);
         h.classList.toggle("half", rem > 0 && rem < 1);
       });
+      const away = me.craft > 0 && me.out <= 0;
+      myShip.classList.toggle("on", away);
+      if (away) {
+        const { hp, max } = shipHearts(me);
+        const pct = Math.round((hp / Math.max(1, max)) * 100);
+        if (pct !== shownShip) {
+          myShipFill.style.width = `${pct}%`;
+          myShip.classList.toggle("low", pct <= 40);
+          if (pct < shownShip) {
+            // A hit on it: start the flash over.
+            myShip.classList.remove("hit");
+            void myShip.offsetWidth;
+            myShip.classList.add("hit");
+          }
+          shownShip = pct;
+        }
+      } else if (shownShip !== -1) {
+        shownShip = -1;
+        myShip.classList.remove("hit");
+      }
       if (me.streak !== shownStreak) {
         shownStreak = me.streak;
         streakBadge.hidden = me.streak < 2;
@@ -3787,7 +3823,9 @@ export function createHud(controls: Controls): Hud {
                       ? tune.shieldBashCooldown
                     : ability === "gunswap"
                       ? tune.gunSwapTime
-                      : tune.healFlagCooldown;
+                      : ability === "launch"
+                        ? FLEET.launchGap
+                        : tune.healFlagCooldown;
         const left = Math.max(0, me.specialCd);
         // The grenade launcher loads one at a time: usable with any loaded, its ring fills toward the next one.
         const loaded = ability === "grenade" ? grenadesLeft(me) : 0;
@@ -3810,7 +3848,9 @@ export function createHud(controls: Controls): Hud {
                       ? "#3f7fe0"
                     : ability === "gunswap"
                       ? "#8e2f4a"
-                      : "#2fd48c";
+                      : ability === "launch"
+                        ? "#2f86c9"
+                        : "#2fd48c";
         const label =
           ability === "grenade"
             ? `GRENADE<small class="fc-gpips">${"●".repeat(loaded)}${"○".repeat(Math.max(0, tune.grenadeVolley - loaded))}</small>`
@@ -3832,7 +3872,9 @@ export function createHud(controls: Controls): Hud {
                       ? `<small>HOLD</small>SHIELD<small class="fc-gpips">${"●".repeat(me.bladeHp)}${"○".repeat(Math.max(0, tune.guardHits - me.bladeHp))}</small>`
                     : ability === "gunswap"
                       ? `<small>SWITCH TO</small>${me.gunMode === 1 ? "TURRET" : "SNIPER"}`
-                      : "<small>HEAL</small>FLAG";
+                      : ability === "launch"
+                        ? "<small>LAUNCH</small>HELI"
+                        : "<small>HEAL</small>FLAG";
         const each = tune.grenadeCooldown / tune.grenadeVolley;
         const fill =
           ability === "grenade"
@@ -3850,7 +3892,7 @@ export function createHud(controls: Controls): Hud {
           else delete specialBtn.dataset.tip;
         }
         specialBtn.classList.toggle("bashready", bash);
-        const html = ready || loaded > 0 || flaresOn || ability === "gunswap" ? label : ability === "grenade" ? `<small>RELOAD</small>${Math.ceil(left)}s` : `${Math.ceil(guard ? me.bladeMendT : left)}s`;
+        const html = ready || loaded > 0 || flaresOn || ability === "gunswap" || ability === "launch" ? label : ability === "grenade" ? `<small>RELOAD</small>${Math.ceil(left)}s` : `${Math.ceil(guard ? me.bladeMendT : left)}s`;
         if (specialBtn.dataset.lbl !== html) {
           specialBtn.dataset.lbl = html;
           specialBtn.innerHTML = html;
@@ -3914,6 +3956,12 @@ export function createHud(controls: Controls): Hud {
             ? `<small>ROCKETS</small><b>${Math.ceil(left)}</b>`
             : `<small>ROCKETS</small>${me.rocketShots}/${tune.groundMissileShots}`;
           jumpBg = recharging ? `conic-gradient(#d9532f ${loaded}deg, #8fa3b8 ${loaded}deg)` : "#d9532f";
+        } else if (me.def.special === "recall") {
+          // The Shark Carrier's aircraft: held, home to the ship. Not with a flag in tow.
+          const towing = me.carrying >= 0;
+          const held = Math.round(Math.min(1, me.recallT / FLEET.recallTime) * 36) * 10;
+          jumpLook = towing ? "<small>BANK THE</small>FLAG" : "<small>HOLD: BACK TO</small>SHIP";
+          jumpBg = towing ? "#8fa3b8" : held > 0 ? `conic-gradient(#7ee36b ${held}deg, #3f6fb0 ${held}deg)` : "#3f6fb0";
         } else if (me.def.special === "nuke") {
           // The Night Bat's bomb, with its knockouts toward the nuke; earned, the button is the nuke.
           const left = Math.max(0, me.bombCd);
@@ -3967,15 +4015,32 @@ export function createHud(controls: Controls): Hud {
           const heat = Math.round(me.heat * 36) * 10;
           thrLook = me.overheat > 0 ? `<small>COOL</small><b>${Math.ceil(me.overheat)}</b>` : "<small>BELLY</small>GUN";
           thrBg = me.overheat > 0 ? `conic-gradient(#e8455b ${heat}deg, #8fa3b8 ${heat}deg)` : heat > 0 ? `conic-gradient(#ffb347 ${heat}deg, #a8323f ${heat}deg)` : "#a8323f";
+        } else if (me.def.weapon === "rockets") {
+          // The mini helicopter's: six, off its left and right in turn, then a reload.
+          const left = Math.max(0, me.bombCd);
+          const empty = me.rocketShots <= 0;
+          const loaded = Math.round((1 - Math.min(1, left / FLEET.rocketReload)) * 36) * 10;
+          thrLook = empty ? `<small>RELOAD</small><b>${Math.ceil(left)}</b>` : `<small>ROCKETS</small>${me.rocketShots}/${FLEET.rockets}`;
+          thrBg = empty ? `conic-gradient(#d9532f ${loaded}deg, #8fa3b8 ${loaded}deg)` : "#d9532f";
         } else if (me.def.weapon === "dualmg") {
           const heat = Math.round(me.heat * 36) * 10;
           thrLook = me.overheat > 0 ? `<small>COOL</small><b>${Math.ceil(me.overheat)}</b>` : "<small>DUAL</small>MG";
           thrBg = me.overheat > 0 ? `conic-gradient(#e8455b ${heat}deg, #8fa3b8 ${heat}deg)` : heat > 0 ? `conic-gradient(#ffb347 ${heat}deg, #d9532f ${heat}deg)` : "#e8632b";
         } else {
           const heat = Math.round(me.heat * 36) * 10;
-          thrLook = me.overheat > 0 ? `<small>COOL</small><b>${Math.ceil(me.overheat)}</b>` : me.def.weapon === "minigun" ? "<small>CONFETTI</small>MINIGUN" : "<small>CONFETTI</small>FIRE";
+          thrLook = me.overheat > 0 ? `<small>COOL</small><b>${Math.ceil(me.overheat)}</b>` : me.craft > 0 ? "<small>MACHINE</small>GUNS" : me.def.weapon === "minigun" ? "<small>CONFETTI</small>MINIGUN" : "<small>CONFETTI</small>FIRE";
           thrBg = me.overheat > 0 ? `conic-gradient(#e8455b ${heat}deg, #8fa3b8 ${heat}deg)` : heat > 0 ? `conic-gradient(#ffb347 ${heat}deg, #ff6b9a ${heat}deg)` : "#ff6b9a";
         }
+      } else if (me.def.ship) {
+        // The Shark Carrier: the deck gun, and JETS off its deck.
+        const left = Math.max(0, me.throwCd);
+        const loaded = Math.round((1 - Math.min(1, left / FLEET.gunReload)) * 36) * 10;
+        const aiming = me.scopeT > 0;
+        thrLook = left > 0 ? `<small>RELOAD</small><b>${Math.ceil(left)}</b>` : aiming ? "<small>LET GO TO</small>FIRE" : "<small>HOLD: AIM</small>MORTAR";
+        thrBg = left > 0 ? `conic-gradient(#c2452f ${loaded}deg, #8fa3b8 ${loaded}deg)` : aiming ? "#ff4f5e" : "#c2452f";
+        const wait = Math.round((1 - Math.min(1, Math.max(0, me.specialCd) / FLEET.launchGap)) * 36) * 10;
+        jumpLook = "<small>LAUNCH</small>JETS";
+        jumpBg = wait < 360 ? `conic-gradient(#3f6fb0 ${wait}deg, #8fa3b8 ${wait}deg)` : "#3f6fb0";
       } else if (me.def.id === "mammoth") {
         const left = Math.max(0, me.throwCd);
         const loaded = Math.round((1 - Math.min(1, left / tune.bashCooldown)) * 36) * 10;
@@ -4001,14 +4066,14 @@ export function createHud(controls: Controls): Hud {
         shownJump = jumpLook;
         jump.innerHTML = jumpLook;
         badge(jump);
-        jump.classList.toggle("fly", flyer);
+        jump.classList.toggle("fly", flyer || !!me.def.ship);
       }
       jump.classList.toggle("nuke", me.def.special === "nuke" && me.out <= 0 && (me.nukeKills >= tune.nukeKills || me.nukeT > 0));
       if (thrLook !== shownThrow) {
         shownThrow = thrLook;
         thr.innerHTML = thrLook;
         badge(thr);
-        thr.classList.toggle("fly", flyer || me.def.id === "mammoth" || me.def.weapon === "sniper");
+        thr.classList.toggle("fly", flyer || !!me.def.ship || me.def.id === "mammoth" || me.def.weapon === "sniper");
       }
       if (jumpBg !== shownJumpBg) paintBtn(jump, (shownJumpBg = jumpBg));
       if (thrBg !== shownThrowBg) paintBtn(thr, (shownThrowBg = thrBg));
@@ -5536,6 +5601,31 @@ function drawMap(
   ctx.strokeStyle = "rgba(255,255,255,.9)";
   ctx.lineWidth = Math.max(0.6, dot * 0.35) * s;
   ctx.stroke();
+  // Shark Carriers' ships, under way or lying at anchor: a hull in its team's color, the way it points. Yours, while
+  // you're off flying, has your gold round it.
+  for (const p of m.players) {
+    if (p.out > 0 || !isCarrier(p) || (p.id === myId && p.craft === 0)) continue;
+    const ship = shipAt(p);
+    const [x0, y0] = at(ship.x, ship.z);
+    const [x1, y1] = at(ship.x + Math.sin(ship.h) * 5, ship.z + Math.cos(ship.h) * 5);
+    const far = Math.hypot(x1 - x0, y1 - y0) || 1;
+    const half = Math.max(4.4 * s, Math.min(far * 1.1, 11 * s));
+    const [ux, uy] = [(x1 - x0) / far, (y1 - y0) / far];
+    const wide = half * 0.42;
+    const spot = (along: number, side: number): [number, number] => [x0 + ux * along - uy * side, y0 + uy * along + ux * side];
+    ctx.beginPath();
+    ctx.moveTo(...spot(half * 1.15, 0));
+    ctx.lineTo(...spot(half * 0.35, wide));
+    ctx.lineTo(...spot(-half, wide));
+    ctx.lineTo(...spot(-half, -wide));
+    ctx.lineTo(...spot(half * 0.35, -wide));
+    ctx.closePath();
+    ctx.fillStyle = TEAMS[p.team === myTeam ? 0 : 1].color;
+    ctx.fill();
+    ctx.strokeStyle = p.id === myId ? ME_GLOW : p.team === myTeam ? "#ffffff" : "#2b2340";
+    ctx.lineWidth = (p.id === myId ? 1.8 : 1) * s;
+    ctx.stroke();
+  }
   // Downed teammates in Conquest show as green revive crosses.
   ctx.fillStyle = "#3cbf7a";
   for (const p of m.players) {

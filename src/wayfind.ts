@@ -42,7 +42,7 @@ type GoalMatch = Pick<Match, "mode" | "flags" | "players" | "controlFlags" | "ba
 type GoalPlayer = Pick<Player, "id" | "team" | "x" | "z" | "carrying" | "out">;
 
 /** What to head for now, or null when nothing in particular. */
-export function pickGoal(m: GoalMatch, me: GoalPlayer): Goal | null {
+export function pickGoal(m: GoalMatch, me: GoalPlayer & { def?: { ship?: boolean } }): Goal | null {
   const mine: Team = me.team;
   const far = (x: number, z: number) => Math.hypot(x - me.x, z - me.z);
   let best: Goal | null = null;
@@ -84,7 +84,10 @@ export function pickGoal(m: GoalMatch, me: GoalPlayer): Goal | null {
   }
   // A flag belongs to the base it sits in or was taken from (`team`); its
   // color is whose it was first (`owner`), which differs in Hoard.
+  // A Shark Carrier's ship can't go and get one: all it can do about flags is shell whoever is running off with yours.
+  const ashore = !me.def?.ship;
   m.flags.forEach((f, i) => {
+    if (!ashore && f.state !== "carried") return;
     if (f.team === mine) {
       if (f.state === "dropped") offer({ kind: "save", x: f.x, z: f.z, label: "SAVE", color: TEAMS[0].color, ref: -1, flag: i });
       else if (f.state === "carried" && m.players[f.carrier]?.team !== mine) {

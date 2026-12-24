@@ -18,6 +18,7 @@ import { PILE_CELLS, pileTexture } from "./pile";
 import { type Blob, blobOf, contactShade, INK_FAR, INK_NEAR, PLUSH_LIGHTS } from "./plush";
 import { sculpt, SCULPT_BLEND, SCULPT_BLEND_HEAD, SCULPT_CELL, SCULPT_MIN_RADIUS, type SculptPart } from "./sculpt";
 import type { Graphics } from "./settings";
+import { backGeo, bellyGeo, deckGeo, finBandGeo, finGeo, mouthGeo, stripeGeo, teethGeo } from "./shipshape";
 
 /**
  * The Mech Frog's joints, outer ones after what they hang from. The same parts make both its forms: its legs fold up
@@ -27,6 +28,9 @@ export const MECH_PARTS = ["torso", "legL", "legR", "shinL", "shinR", "armL", "a
 export type MechPart = (typeof MECH_PARTS)[number];
 /** Its measures (m), which its joints are posed by: hip height, thigh, shin (to the sole), waist, shoulders, arms and neck. */
 export const MECH = { hipY: 0.98, hipX: 0.28, thigh: 0.4, shin: 0.58, waist: 1.06, shoulderX: 0.66, shoulderY: 0.6, arm: 0.36, fore: 0.38, neck: 0.98 };
+
+const SHIP_BITS = ["tail", "radar", "jets", "heli"] as const;
+type ShipBit = (typeof SHIP_BITS)[number];
 
 export interface AnimalRig {
   root: THREE.Group;
@@ -68,6 +72,11 @@ export interface AnimalRig {
   bladeWings?: THREE.Object3D[];
   treads?: THREE.Object3D[];
   exhaust?: THREE.Object3D;
+  /**
+   * The Shark Carrier's ship: its tail, which sways; its radar, which turns; and the flight of jets and the helicopter
+   * on its deck, hidden while they're out. (Its deck gun is `closeGun`.)
+   */
+  ship?: Record<ShipBit, THREE.Object3D>;
   /** How it moves, for the animator. */
   style: "ride" | "fly" | "swim";
   /** Where a carried flag rides. */
@@ -116,6 +125,7 @@ const COAT_EXTRA: Record<string, readonly string[]> = {
   eagle: ["#6b4430", "#8a5a3b", "#c99a68"],
   mammoth: ["#8a5a3b", "#9d6b48"],
   shark: ["#6a7c96"],
+  sharkship: ["#6a7c96"],
   goldfish: ["#ff5f3a"],
   flyfish: ["#dff4ff"],
   bat: ["#4d4166", "#8a7aa8"],
@@ -345,6 +355,12 @@ function farOnly<T extends THREE.Object3D>(o: T): T {
   return o;
 }
 
+/** Mark a part as out in the open: it neither casts shade on the parts round it nor takes any, which is quicker to bake. */
+function lit<T extends THREE.Object3D>(o: T): T {
+  o.userData.lit = true;
+  return o;
+}
+
 /** How a ride's bare metal takes the light (see plush.ts): hard, with some of an eye's shine. */
 const STEEL = -0.4;
 /** Rubber: hard plastic with its highlight taken off. */
@@ -509,6 +525,140 @@ function scarf(g: THREE.Group, team: string, y: number, z: number, w: number, d 
   g.add(knot, tail);
 }
 
+/** The Shark Carrier's colors, the ship's and its aircraft's. */
+const SHARK = { back: "#5f7fa3", dark: "#3f5876", belly: "#f1f4f8", deck: "#474d5e", steel: "#a9b7c9" } as const;
+/** How high its flight deck is over the water (FLEET.deckUp in carrier.ts, which the aircraft start from). */
+const FLEET_DECK = 1.75;
+/** The flat paint of its deck lines, a unit square laid down and scaled. */
+const lineGeo = new THREE.BoxGeometry(1, 1, 1);
+
+const once = (make: () => THREE.BufferGeometry): (() => THREE.BufferGeometry) => {
+  let g: THREE.BufferGeometry | undefined;
+  return () => (g ??= make());
+};
+/** Its shapes, each made the first time it's wanted (see shipshape.ts). */
+const SHIP = {
+  back: once(backGeo),
+  belly: once(bellyGeo),
+  stripe: once(() => stripeGeo(0.1, 0.3, 0.03)),
+  trim: once(() => stripeGeo(0.02, 0.07, 0.032)),
+  mouth: once(mouthGeo),
+  teeth: once(teethGeo),
+  deck: once(deckGeo),
+  fin: once(() => finGeo(2.9, 2.1, 0.34)),
+  flash: once(() => finBandGeo(2.9, 2.1, 0.34, 0.55, 0.5, 0.64)),
+  pectoral: once(() => finGeo(1.5, 1.35, 0.2, 0.7)),
+  pectoralTip: once(() => finBandGeo(1.5, 1.35, 0.2, 0.7, 0.55, 0.74)),
+  tailUp: once(() => finGeo(2.0, 1.15, 0.26, 1.0)),
+  tailDown: once(() => finGeo(1.0, 1.05, 0.26, 0.9)),
+  tailFlash: once(() => finBandGeo(2.0, 1.15, 0.26, 1.0, 0.5, 0.66)),
+  jetBody: once(() => hullGeo([[-1.0, 0.13, 0.13, 0.02], [-0.72, 0.21, 0.2, 0.01], [-0.1, 0.3, 0.27, 0], [0.45, 0.28, 0.24, 0], [0.82, 0.2, 0.17, 0.01], [1.08, 0.09, 0.08, 0.03], [1.16, 0.03, 0.03, 0.03]], 14)),
+  jetFin: once(() => finGeo(0.55, 0.6, 0.09, 0.6)),
+  heliBody: once(() => hullGeo([[-0.85, 0.1, 0.12, 0.08], [-0.6, 0.27, 0.28, 0.04], [-0.1, 0.42, 0.43, 0], [0.4, 0.4, 0.38, -0.02], [0.75, 0.27, 0.24, -0.05], [0.98, 0.1, 0.09, -0.06]], 16)),
+  heliFin: once(() => finGeo(0.62, 0.5, 0.08, 0.95)),
+};
+
+/** A share of its size, about its group's middle: parts, their places and everything hung from them. */
+function shrink(o: THREE.Object3D, k: number): void {
+  o.position.multiplyScalar(k);
+  if ((o as THREE.Mesh).isMesh) o.scale.multiplyScalar(k);
+  else for (const c of o.children) shrink(c, k);
+}
+
+const UP = new THREE.Vector3(0, 1, 0);
+/** `parts` made round the origin, set down at (x, y, z), turned by `yaw` and `k` times the size. */
+function place(parts: THREE.Mesh[], x: number, y: number, z: number, yaw: number, k: number): THREE.Mesh[] {
+  const q = new THREE.Quaternion().setFromAxisAngle(UP, yaw);
+  for (const m of parts) {
+    m.position.multiplyScalar(k).applyQuaternion(q);
+    m.position.x += x;
+    m.position.y += y;
+    m.position.z += z;
+    m.quaternion.premultiply(q);
+    m.scale.multiplyScalar(k);
+  }
+  return parts;
+}
+
+/** A flat wing panel, both sides of it: from its root to its tip, each a leading edge, a chord and a thickness. */
+function wingPair(color: string, root: WingEnd, tip: WingEnd, ink = true): THREE.Mesh[] {
+  return [1, -1].map((s) => part(panelGeo({ ...root, x: root.x * s }, { ...tip, x: tip.x * s }), color, ink));
+}
+
+/**
+ * The carrier's little fighter jet, two meters long: a shark's face, back fin and swept wings with team tips. `close`:
+ * every tooth of it. The ones parked on the deck, seen small and from above, go without what's under them.
+ */
+function sharkJet(team: string, close: boolean): THREE.Mesh[] {
+  const out = [
+    part(SHIP.jetBody(), SHARK.back),
+    ball("#ffd27a", 0.27, 0.24, 0.62, 0, 0.2, 0.28, close),
+    ...wingPair(SHARK.back, { x: 0.18, y: 0, z: 0.4, chord: 1.0, thick: 0.16 }, { x: 0.98, y: 0.03, z: -0.32, chord: 0.42, thick: 0.08 }),
+    ...wingPair(team, { x: 0.98, y: 0.03, z: -0.32, chord: 0.44, thick: 0.1 }, { x: 1.2, y: 0.05, z: -0.52, chord: 0.26, thick: 0.06 }),
+    ...wingPair(SHARK.dark, { x: 0.1, y: 0.03, z: -0.58, chord: 0.46, thick: 0.09 }, { x: 0.52, y: 0.05, z: -0.86, chord: 0.24, thick: 0.05 }),
+    cyl("#2a2d3a", 0.15, 0.2, 0, 0.02, -1.02, Math.PI / 2),
+  ];
+  if (close) out.push(ball(SHARK.belly, 0.44, 0.34, 1.7, 0, -0.085, 0.08, false), ball("#ff9a3c", 0.22, 0.22, 0.2, 0, 0.02, -1.1, false));
+  const fin = part(SHIP.jetFin(), SHARK.back);
+  fin.position.set(0, 0.17, -0.5);
+  out.push(fin);
+  const flash = rbox(team, 0.11, 0.13, 0.34, 0, 0.5, -0.68, 0.03);
+  out.push(flash);
+  for (const s of [-1, 1]) {
+    out.push(finish(ball(WHITE, 0.08, 0.17, 0.2, s * 0.215, 0.07, 0.68, false), GLOSSY));
+    if (close) out.push(finish(ball(PUPIL, 0.06, 0.12, 0.1, s * 0.245, 0.07, 0.71, false), GLOSSY), finish(limb("#3a4052", 0.045, [s * 0.36, -0.08, 0.1], [s * 0.36, -0.08, 0.72]), STEEL));
+  }
+  if (close) {
+    // The grin under its nose.
+    const grin = ball("#6d1a30", 0.42, 0.13, 0.5, 0, -0.06, 0.78, false);
+    grin.rotation.x = 0.1;
+    out.push(grin);
+    for (let k = 0; k < 7; k++) {
+      const a = (k - 3) * 0.44;
+      const [x, z] = [Math.sin(a) * 0.21, 0.78 + Math.cos(a) * 0.25];
+      out.push(cone(WHITE, 0.036, 0.1, x, -0.045, z, Math.PI, 0, 0, false));
+    }
+  }
+  return out;
+}
+
+/** The carrier's mini helicopter: a stubby shark with a rocket pod on each side. Its rotor comes apart from the rest, to spin on `mast`. */
+function sharkHeli(team: string): { still: THREE.Mesh[]; rotor: THREE.Mesh[]; mast: THREE.Vector3 } {
+  const still = [
+    part(SHIP.heliBody(), SHARK.back),
+    ball(SHARK.belly, 0.68, 0.52, 1.4, 0, -0.14, 0.08, false),
+    ball("#ffd27a", 0.56, 0.42, 0.72, 0, 0.17, 0.42),
+    limb(SHARK.back, 0.12, [0, 0.12, -0.7], [0, 0.26, -1.55]),
+    rbox(team, 0.62, 0.05, 0.22, 0, 0.24, -1.32, 0.02),
+    rbox(SHARK.dark, 0.34, 0.2, 0.6, 0, 0.46, -0.2, 0.07),
+    cyl(METAL, 0.06, 0.3, 0, 0.62, -0.15),
+  ];
+  const fin = part(SHIP.heliFin(), SHARK.back);
+  fin.position.set(0, 0.22, -1.42);
+  const band = rbox(team, 0.1, 0.12, 0.3, 0, 0.6, -1.6, 0.03);
+  still.push(fin, band);
+  const grin = ball("#6d1a30", 0.66, 0.2, 0.66, 0, -0.16, 0.66, false);
+  grin.rotation.x = -0.12;
+  still.push(grin);
+  for (let k = 0; k < 7; k++) {
+    const a = (k - 3) * 0.42;
+    still.push(cone(WHITE, 0.046, 0.12, Math.sin(a) * 0.33, -0.15, 0.66 + Math.cos(a) * 0.33, Math.PI, 0, 0, false));
+  }
+  for (const s of [-1, 1]) {
+    still.push(finish(ball(WHITE, 0.1, 0.2, 0.22, s * 0.335, 0.03, 0.62, false), GLOSSY), finish(ball(PUPIL, 0.07, 0.14, 0.12, s * 0.375, 0.03, 0.66, false), GLOSSY));
+    // Skids, and a pod of three rockets on a stub wing (sim.ts shootRocket fires from here).
+    still.push(limb(METAL, 0.04, [s * 0.36, -0.62, -0.5], [s * 0.36, -0.62, 0.55]), limb(TIRE, 0.035, [s * 0.36, -0.6, 0.25], [s * 0.24, -0.3, 0.2]), limb(TIRE, 0.035, [s * 0.36, -0.6, -0.25], [s * 0.24, -0.3, -0.2]));
+    still.push(rbox(SHARK.dark, 0.5, 0.07, 0.3, s * 0.58, 0.0, 0, 0.02), finish(cyl("#3a4052", 0.19, 0.8, s * 0.85, -0.06, 0.08, Math.PI / 2), STEEL), cyl(team, 0.2, 0.12, s * 0.85, -0.06, -0.1, Math.PI / 2));
+    for (let k = 0; k < 3; k++) {
+      const a = (k / 3) * Math.PI * 2 + Math.PI / 2;
+      still.push(cone("#e8455b", 0.06, 0.16, s * 0.85 + Math.cos(a) * 0.09, -0.06 + Math.sin(a) * 0.09, 0.54, Math.PI / 2, 0, 0, false));
+    }
+  }
+  const rotor = [cyl(team, 0.13, 0.12, 0, 0, 0), rbox(TIRE, 2.6, 0.045, 0.18, 0, 0.04, 0, 0.015), rbox(TIRE, 0.18, 0.045, 2.6, 0, 0.04, 0, 0.015)];
+  for (const s of [-1, 1]) rotor.push(rbox("#ffd166", 0.3, 0.05, 0.19, s * 1.18, 0.04, 0, 0.015), rbox("#ffd166", 0.19, 0.05, 0.3, 0, 0.04, s * 1.18, 0.015));
+  return { still, rotor, mast: new THREE.Vector3(0, 0.78, -0.15) };
+}
+
 const built = new Map<string, AnimalRig>();
 
 /**
@@ -545,6 +695,7 @@ export function buildAnimal(id: string, team: string): AnimalRig {
     bladeWings: master.bladeWings?.length ? count("bladeWing", master.bladeWings.length) : undefined,
     treads: master.treads?.length ? count("tread", master.treads.length) : undefined,
     exhaust: master.exhaust ? find("exhaust") : undefined,
+    ship: master.ship ? (Object.fromEntries(SHIP_BITS.map((n) => [n, find(`ship_${n}`)])) as AnimalRig["ship"]) : undefined,
     style: master.style,
     flagMount: find("flagMount"),
   };
@@ -585,6 +736,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
   const bladeWings: THREE.Group[] = [];
   const treads: THREE.Group[] = [];
   const exhaust = new THREE.Object3D();
+  let ship: Record<ShipBit, THREE.Group> | undefined;
   let style: AnimalRig["style"] = "ride";
   const add = (...m: THREE.Object3D[]) => body.add(...m);
   const flap = (x: number, y: number, z: number, ...parts: THREE.Object3D[]) => {
@@ -963,44 +1115,182 @@ function makeAnimal(id: string, team: string): AnimalRig {
       flagMount.position.set(0, 1.6, -0.95);
       break;
     }
-    case "shark": {
-      // Jet ski: dark keel, tall yellow hull with a chrome bumper, a console
-      // up front with a chunky steering post, a dark seat and an orange nozzle.
-      add(flat("#34304a", 0.8, 0.16, 2.3, 0, 0.1, -0.1));
-      add(rbox("#ffd166", 1.0, 0.46, 2.2, 0, 0.36, -0.1, 0.18));
-      add(ball("#ffd166", 0.96, 0.5, 1.15, 0, 0.4, 0.95));
-      add(flat(METAL, 1.0, 0.1, 1.15, 0, 0.18, 0.95));
-      const hood = part(sphereLo, "#ffd166");
-      hood.scale.set(0.74, 0.34, 0.78);
-      hood.position.set(0, 0.7, 0.62);
-      add(hood);
-      for (const s of [-1, 1]) add(flat(team, 0.07, 0.1, 1.7, s * 0.5, 0.42, -0.2));
-      add(rbox("#2b2a3a", 0.62, 0.22, 0.95, 0, 0.64, -0.55, 0.1));
-      add(cyl("#ff9f1c", 0.2, 0.34, 0, 0.42, -1.3, Math.PI / 2));
-      add(limb(TIRE, 0.08, [0, 0.74, 0.66], [0, 1.1, 0.5]));
-      add(limb(TIRE, 0.05, [-0.42, 1.12, 0.5], [0.42, 1.12, 0.5]));
-      add(ball("#7a8ca6", 0.92, 0.95, 1.4, 0, 1.12, -0.2));
-      add(ball("#eef2f7", 0.66, 0.72, 0.9, 0, 1.02, 0.07));
-      add(cone("#6a7c96", 0.22, 0.6, 0, 1.72, -0.45, -0.45));
-      add(cone("#6a7c96", 0.18, 0.55, 0, 1.05, -1.0, -1.9));
-      add(cone("#6a7c96", 0.14, 0.45, 0, 0.85, -0.95, -1.1));
-      // Flipper arms reach out to grip the bars.
-      for (const s of [-1, 1]) flap(s * 0.44, 1.1, 0.12, limb("#7a8ca6", 0.12, [0, 0, 0], [-s * 0.02, 0.02, 0.38]), ball("#7a8ca6", 0.24, 0.22, 0.26, -s * 0.02, 0.02, 0.4));
-      head.position.set(0, 1.64, 0.4);
-      head.add(ball("#7a8ca6", 0.82, 0.72, 0.82));
-      head.add(ball("#eef2f7", 0.58, 0.32, 0.55, 0, -0.2, 0.22));
-      head.add(ball("#2b2340", 0.46, 0.1, 0.12, 0, -0.18, 0.43, false));
-      for (let k = -2; k <= 2; k++) head.add(cone(WHITE, 0.035, 0.08, k * 0.08, -0.14, 0.47, Math.PI, 0, 0, false));
-      for (const s of [-1, 1]) for (let k = 0; k < 2; k++) head.add(rbox("#5a6a82", 0.02, 0.18, 0.04, s * 0.41, -0.05, -0.05 - k * 0.1, 0.01));
-      eyes(head, 0.2, 0.1, 0.33, 0.12);
-      blush(head, 0.32, -0.06, 0.3);
-      head.add(ball(team, 0.84, 0.16, 0.84, 0, 0.18, -0.04));
-      // Headset: ear cups on the band, and a mic reaching round to the mouth.
-      for (const s of [-1, 1]) head.add(cyl("#2b2a3a", 0.12, 0.1, s * 0.42, 0.08, -0.02, 0, 0, Math.PI / 2));
-      head.add(limb("#2b2a3a", 0.025, [0.44, 0.02, 0.04], [0.3, -0.18, 0.36], false));
-      head.add(ball("#2b2a3a", 0.08, 0.08, 0.08, 0.28, -0.19, 0.38, false));
-      flagMount.position.set(0, 1.55, -0.85);
+    case "shark":
+    case "sharkship": {
+      // An aircraft carrier that's a shark: the hull rises into a snout with a toothy grin, a tail sways behind it, a
+      // tall fin stands on its tower and a shark captain looks out of the top. "sharkship" is the ship as it sails,
+      // ten meters of it (see hullHalf in carrier.ts); "shark" is the same ship as a toy, for the pick screen, the
+      // podium and pictures, with the captain bigger on it so you can see who it is.
+      const toy = id === "shark";
+      const K = toy ? 0.27 : 1;
+      const shipshape: THREE.Object3D[] = [];
+      const put = (...m: THREE.Object3D[]) => {
+        shipshape.push(...m);
+        add(...m);
+      };
+      put(part(SHIP.back(), SHARK.back), part(SHIP.belly(), SHARK.belly));
+      put(part(SHIP.stripe(), team, false), part(SHIP.trim(), "#ffffff", false));
+      put(part(SHIP.mouth(), "#6d1a30", false), lit(finish(part(SHIP.teeth(), WHITE, false), GLOSSY * 0.4)));
+      for (const s of [-1, 1]) {
+        // A keen eye under a heavy brow, nostrils and gills.
+        const white = ball(WHITE, 0.38, 0.6, 0.76, s * 1.47, 1.12, 2.98);
+        white.rotation.set(0.1, s * 0.2, 0);
+        const iris = ball("#ffb52e", 0.2, 0.42, 0.44, s * 1.56, 1.1, 3.08, false);
+        iris.rotation.y = s * 0.2;
+        const pupil = ball(PUPIL, 0.14, 0.34, 0.18, s * 1.63, 1.1, 3.13, false);
+        const brow = rbox(SHARK.dark, 0.34, 0.15, 0.96, s * 1.5, 1.47, 2.94, 0.07);
+        brow.rotation.set(0.24, s * 0.2, 0);
+        put(finish(white, GLOSSY), finish(iris, GLOSSY), finish(pupil, GLOSSY), ball(WHITE, 0.07, 0.11, 0.11, s * 1.66, 1.22, 3.2, false), brow);
+        put(ball(PUPIL, 0.12, 0.1, 0.16, s * 0.3, 1.66, 5.3, false));
+        for (let k = 0; k < 4; k++) {
+          const gill = rbox(SHARK.dark, 0.08, 0.58 - k * 0.06, 0.09, s * (1.68 + k * 0.02), 1.02, 2.1 - k * 0.25, 0.03);
+          gill.rotation.x = -0.28;
+          put(fine(gill));
+        }
+        // Life rafts and a rail of lamps along the sides, under the edge of the deck.
+        for (let k = 0; k < 4; k++) put(lit(cyl("#ff8c42", 0.13, 0.42, s * 1.78, 1.24, 0.6 - k * 1.15, Math.PI / 2)));
+      }
+      // The flight deck, with its lines: a dashed middle, yellow edges, a launch track and stripes across the stern.
+      const D = FLEET_DECK;
+      const deck = part(SHIP.deck(), SHARK.deck);
+      deck.position.y = D;
+      put(deck);
+      const line = (color: string, w: number, l: number, x: number, z: number, yaw = 0) => {
+        const m = lit(finish(part(lineGeo, color, false), 0));
+        m.scale.set(w, 0.02, l);
+        m.position.set(x, D + 0.012, z);
+        m.rotation.y = yaw;
+        return m;
+      };
+      for (let k = 0; k < 7; k++) put(line("#ffffff", 0.1, 0.62, 0, -3.9 + k * 1.12));
+      for (const s of [-1, 1]) put(line("#ffd166", 0.07, 6.6, s * 0.72, -0.4));
+      for (const s of [-1, 1]) put(line("#cfd6e4", 0.05, 3.6, s * 0.16, 2.3));
+      for (let k = 0; k < 6; k++) put(line(k % 2 ? "#ffffff" : "#e8455b", 0.24, 0.42, -0.6 + k * 0.24, -4.42));
+      // A helicopter's spot, port side aft.
+      const spot = finish(cyl(team, 0.62, 0.02, 1.16, D + 0.012, -3.4, 0, 0, 0, false), 0);
+      put(spot, finish(cyl(SHARK.deck, 0.5, 0.02, 1.16, D + 0.018, -3.4, 0, 0, 0, false), 0));
+      put(line("#ffffff", 0.09, 0.5, 1.0, -3.4), line("#ffffff", 0.09, 0.5, 1.32, -3.4), line("#ffffff", 0.3, 0.09, 1.16, -3.4));
+      // The tower on the starboard side: decks stepped up to a glass bridge, lamps, aerials and a radar on its roof.
+      const T = -1.38;
+      put(rbox(SHARK.steel, 1.0, 0.95, 2.5, T, D + 0.46, -0.9, 0.12));
+      put(rbox(SHARK.back, 0.92, 0.34, 2.1, T, D + 1.08, -0.8, 0.1));
+      put(rbox(SHARK.steel, 0.98, 0.66, 1.5, T, D + 1.52, -0.62, 0.14));
+      put(finish(rbox("#8fe6ff", 1.02, 0.26, 1.3, T, D + 1.6, -0.5, 0.06), GLOSSY));
+      for (let k = 0; k < 4; k++) put(rbox(SHARK.steel, 1.05, 0.28, 0.07, T, D + 1.6, -1.0 + k * 0.33, 0.02));
+      put(rbox(team, 1.04, 0.12, 1.54, T, D + 1.3, -0.62, 0.04));
+      put(cyl(SHARK.dark, 0.5, 0.14, T, D + 1.9, -0.6));
+      for (let k = 0; k < 3; k++) put(ball("#ffe08a", 0.1, 0.14, 0.16, T + 0.5, D + 0.62, -1.7 + k * 0.62, false));
+      put(rbox(SHARK.dark, 0.06, 0.55, 0.34, T + 0.5, D + 0.32, -0.3, 0.02));
+      put(limb(METAL, 0.035, [T - 0.3, D + 1.8, -1.15], [T - 0.3, D + 2.7, -1.25]), limb(METAL, 0.03, [T + 0.3, D + 1.8, -1.2], [T + 0.3, D + 2.45, -1.3]));
+      // Its great fin, up from the back of the tower, with a band of team color.
+      const fin = part(SHIP.fin(), SHARK.back);
+      fin.position.set(T, D + 0.8, -2.05);
+      const flash = part(SHIP.flash(), team, false);
+      flash.position.set(T, D + 0.8, -2.05);
+      put(fin, flash);
+      // Side fins on the waterline, that paddle a little.
+      for (const s of [-1, 1]) {
+        const pec = part(SHIP.pectoral(), SHARK.back);
+        pec.rotation.set(0, 0, -s * 1.75);
+        const tip = part(SHIP.pectoralTip(), team, false);
+        tip.rotation.set(0, 0, -s * 1.75);
+        shipshape.push(flap(s * 1.34, 0.5, 0.9, pec, tip));
+      }
+      // What moves or comes and goes: the tail, the deck gun, the radar, and the aircraft it launches.
+      const tail = new THREE.Group();
+      tail.position.set(0, 0.55, -4.9);
+      const upper = part(SHIP.tailUp(), SHARK.back);
+      const lower = part(SHIP.tailDown(), SHARK.back);
+      lower.rotation.z = Math.PI;
+      const tailFlash = part(SHIP.tailFlash(), team, false);
+      tail.add(limb(SHARK.back, 0.42, [0, 0.1, 0.3], [0, 0.1, -0.5]), upper, lower, tailFlash);
+      for (const m of [upper, lower, tailFlash]) m.position.set(0, 0.1, -0.75);
+      const G = new THREE.Vector3(-1.0, D, 2.9);
+      put(cyl(SHARK.dark, 0.56, 0.16, G.x, G.y + 0.06, G.z), cyl(team, 0.6, 0.07, G.x, G.y + 0.05, G.z));
+      closeGun = new THREE.Group();
+      closeGun.rotation.order = "YXZ";
+      closeGun.position.set(G.x, G.y + 0.42, G.z);
+      // At rest it points up and out over the bow (main.ts lays it on what it's aimed at).
+      closeGun.rotation.x = -0.75;
+      for (const s of [-1, 1]) closeGun.add(rbox(SHARK.steel, 0.16, 0.6, 0.62, s * 0.36, -0.08, -0.04, 0.06));
+      closeGun.add(ball(SHARK.dark, 0.66, 0.66, 0.66));
+      closeGun.add(finish(cyl("#3a4052", 0.3, 0.95, 0, 0, 0.5, Math.PI / 2), STEEL), finish(cyl("#3a4052", 0.37, 0.3, 0, 0, 1.0, Math.PI / 2), STEEL));
+      closeGun.add(cyl(team, 0.33, 0.12, 0, 0, 0.62, Math.PI / 2), cyl("#14121d", 0.27, 0.05, 0, 0, 1.14, Math.PI / 2, 0, 0, false));
+      const radar = new THREE.Group();
+      radar.position.set(T, D + 2.0, -1.12);
+      radar.add(cyl(METAL, 0.05, 0.4, 0, 0.1, 0), rbox(SHARK.steel, 0.9, 0.26, 0.07, 0, 0.36, 0.04, 0.03), rbox(team, 0.92, 0.05, 0.09, 0, 0.36, 0.05, 0.01));
+      const jets = new THREE.Group();
+      const heliUp = new THREE.Group();
+      const small = 0.6;
+      const parked = (g: THREE.Group, x: number, z: number, yaw: number) => {
+        // Far off, a dart in the paint of one does.
+        const dart = [cone(SHARK.back, 0.2, 1.9, 0, 0, 0, Math.PI / 2), rbox(SHARK.back, 1.9, 0.05, 0.5, 0, 0, -0.2, 0.01), rbox(team, 0.05, 0.5, 0.4, 0, 0.28, -0.6, 0.01)];
+        for (const m of [...place(sharkJet(team, false), x, D + 0.26, z, yaw, small).map(fine), ...place(dart, x, D + 0.26, z, yaw, small).map(farOnly)].map(lit)) {
+          if (g === body) put(m);
+          else g.add(m);
+        }
+      };
+      // The flight that's up next, lined up on the launch track; and more jets waiting along the port side.
+      for (const [x, z] of [[0, -3.35], [0, -1.95], [0, -0.55]] as const) parked(jets, x, z, 0);
+      for (const [x, z] of [[1.42, -1.75], [1.46, -0.55], [1.34, 0.65]] as const) parked(body, x, z, -0.85);
+      const heli = sharkHeli(team);
+      for (const m of place([...heli.still, ...heli.rotor.map((r) => (r.position.add(heli.mast), r))], 1.16, D + 0.4, -3.4, 0.35, small)) heliUp.add(lit(fine(m)));
+      for (const m of place([ball(SHARK.back, 0.8, 0.7, 1.7, 0, 0, 0, false), rbox(TIRE, 2.6, 0.05, 0.18, 0, 0.82, -0.15, 0.01), rbox(TIRE, 0.18, 0.05, 2.6, 0, 0.82, -0.15, 0.01)], 1.16, D + 0.4, -3.4, 0.35, small)) heliUp.add(lit(farOnly(m)));
+      const bits = { tail, radar, jets, heli: heliUp };
+      for (const [name, g] of Object.entries(bits)) {
+        g.name = `ship_${name}`;
+        body.add(g);
+        shipshape.push(g);
+      }
+      body.add(closeGun);
+      shipshape.push(closeGun);
+      ship = bits;
+      if (K !== 1) for (const o of shipshape) shrink(o, K);
+      // The captain, up through the bridge roof: a shark in a skipper's cap.
+      const H = toy ? 0.52 : 1.35;
+      head.position.set(T * K, (D + 2.3) * K + (toy ? 0.1 : 0), -0.55 * K);
+      const captain = [
+        ball("#7a8ca6", 0.82, 0.72, 0.82),
+        ball("#eef2f7", 0.58, 0.32, 0.55, 0, -0.2, 0.22),
+        ball("#6d1a30", 0.42, 0.15, 0.12, 0, -0.2, 0.44, false),
+        cone("#6a7c96", 0.16, 0.42, 0, 0.02, -0.42, -1.0),
+        cyl(WHITE, 0.4, 0.13, 0, 0.42, -0.04),
+        cyl(team, 0.35, 0.14, 0, 0.32, -0.04),
+        ball("#2b2340", 0.6, 0.06, 0.36, 0, 0.26, 0.3),
+        ball("#ffd166", 0.12, 0.12, 0.06, 0, 0.34, 0.31, false),
+      ];
+      for (let k = -2; k <= 2; k++) captain.push(cone(WHITE, 0.036, 0.08, k * 0.072, -0.185 + Math.abs(k) * 0.008, 0.5 - Math.abs(k) * 0.012, Math.PI, 0, 0, false));
+      for (const m of captain) {
+        shrink(m, H);
+        head.add(m);
+      }
+      eyes(head, 0.2 * H, 0.08 * H, 0.33 * H, 0.12 * H);
+      blush(head, 0.32 * H, -0.08 * H, 0.3 * H);
+      flagMount.position.set(0, (D + 0.3) * K, -1.5 * K);
       style = "swim";
+      break;
+    }
+    case "sharkjet": {
+      // One of the carrier's little fighters: a shark with wings.
+      for (const m of place(sharkJet(team, true), 0, 0.85, 0, 0, 1)) add(m);
+      flagMount.position.set(0, 1.05, -0.75);
+      style = "fly";
+      break;
+    }
+    case "sharkheli": {
+      const heli = sharkHeli(team);
+      for (const m of place(heli.still, 0, 0.85, 0, 0, 1)) add(m);
+      const mainRotor = new THREE.Group();
+      mainRotor.position.copy(heli.mast).add(new THREE.Vector3(0, 0.85, 0));
+      mainRotor.add(...heli.rotor);
+      body.add(mainRotor);
+      rotors.push(mainRotor);
+      tailRotor = new THREE.Group();
+      tailRotor.position.set(0.13, 1.2, -1.62);
+      tailRotor.add(rbox(TIRE, 0.035, 0.6, 0.08, 0, 0, 0, 0.01), rbox(TIRE, 0.035, 0.08, 0.6, 0, 0, 0, 0.01), cyl(METAL, 0.06, 0.08, 0, 0, 0, 0, 0, Math.PI / 2));
+      body.add(tailRotor);
+      flagMount.position.set(0, 1.35, -0.8);
+      style = "fly";
       break;
     }
     case "goldfish": {
@@ -1955,6 +2245,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
     ...(closeGun ? [closeGun] : []),
     ...(blade ? [blade] : []),
     ...treads,
+    ...(ship ? Object.values(ship) : []),
   ]);
   bake(body, keepSet, FURRY.has(id) ? team : null);
   bake(head, new Set(wings), FURRY.has(id) ? team : null);
@@ -1970,6 +2261,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
   }
   if (gun) bake(gun, new Set());
   if (closeGun) bake(closeGun, new Set());
+  if (ship) for (const n of SHIP_BITS) bake(ship[n], new Set());
   if (tailRotor) bake(tailRotor, new Set());
   if (blade) bake(blade, new Set([...(bladeTop ? [bladeTop] : []), ...bladeWings]));
   if (bladeTop) bake(bladeTop, new Set());
@@ -2002,6 +2294,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
     bladeWings: bladeWings.length ? bladeWings : undefined,
     treads: treads.length ? treads : undefined,
     exhaust: smoky ? exhaust : undefined,
+    ship,
     style,
     flagMount,
     far,
@@ -2317,7 +2610,7 @@ function bake(group: THREE.Group, keep: Set<THREE.Object3D>, furFor: string | nu
     for (const name of Object.keys(g.attributes)) if (name !== "position" && name !== "normal") g.deleteAttribute(name);
     // The shade of the other parts, worked out on the shared corners before they're split per face.
     const self = plush?.blobs.get(whose);
-    plushed(g, soft, plush && toBody ? contactShade(g, toBody, self ? plush.all.filter((b) => b !== self) : plush.all) : null);
+    plushed(g, soft, plush && toBody && !mesh.userData.lit ? contactShade(g, toBody, self ? plush.all.filter((b) => b !== self) : plush.all) : null);
     return paint(g.index ? g : indexed(g), color.set(col));
   };
   for (const mesh of own) {
@@ -2801,7 +3094,7 @@ function plushFor(id: string, team: string, root: THREE.Object3D, body: THREE.Ob
       }
       return;
     }
-    if (out.blobs.has(mesh)) return;
+    if (out.blobs.has(mesh) || mesh.userData.lit) return;
     const blob = blobOf(mesh.geometry, at.multiplyMatrices(toBody, mesh.matrixWorld));
     if (blob.radius < 0.06) return;
     out.blobs.set(mesh, blob);
