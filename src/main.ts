@@ -14,6 +14,7 @@ import { type Mood, buzz, distanceGain, moodTone, music, setRushWind, setWeather
 import { Contrails, Rush, WINGTIPS, coldness, contrailStrength, diveRush, smooth } from "./contrail";
 import { Fx, noiseTexture } from "./fx";
 import { DogCam } from "./dogcam";
+import { StuntPress } from "./dogfight";
 import { type BlastEye, BlastView } from "./blastview";
 import { DriveGlow, groundStreak, sparkRate } from "./driveglow";
 import { DriveTrails, trailHeat } from "./drivetrail";
@@ -1504,7 +1505,9 @@ function placeCamera(blend: number): void {
   }
   // Never dip under the ground or the sea.
   camWant.y = Math.max(camWant.y, surfaceHeight(camWant.x, camWant.z) + 1.5);
-  camPos.lerp(camWant, blend);
+  // Punching in for a barrel roll it moves twice as fast again, to be there as you go over.
+  const quick = Math.min(1, blend * (1 + 2 * dogCam.punch * duel));
+  camPos.lerp(camWant, quick);
   // Climbing and diving in a dogfight, the lag would let you slide up over your rival or out of the bottom of the view.
   if (duel > 0) camPos.y += (camWant.y - camPos.y) * Math.min(1, blend * 2) * duel;
   // Look ahead: lead toward where you're heading, further the faster you go,
@@ -1524,7 +1527,7 @@ function placeCamera(blend: number): void {
   const ahead = mix("ahead");
   camTarget.set(p.x + lead.x + fx * ahead, p.y + mix("look") - Math.min(3, Math.max(0, air - 3) * 0.3), p.z + lead.y + fz * ahead);
   if (duel > 0) camTarget.lerp(dogCam.at, duel);
-  camLook.lerp(camTarget, Math.min(1, blend * 1.6));
+  camLook.lerp(camTarget, Math.min(1, quick * 1.6));
   if (duel > 0) camLook.y += (camTarget.y - camLook.y) * Math.min(1, blend * 2) * duel;
   camera.position.copy(camPos);
   scopeLook.copy(camLook);
@@ -1568,13 +1571,14 @@ function placeCamera(blend: number): void {
   camera.position.y += shakeOut.y + kick.y.x * sway;
   camera.position.z += fx * shakeOut.x + kick.z.x * sway;
   camera.lookAt(scopeLook);
-  const tip = shakeOut.roll * sway + dogCam.roll * duel;
+  // Down the sniper's sights the horizon stays level, as it does looking back at your nuke.
+  const tip = shakeOut.roll * sway + dogCam.roll * duel * (1 - scopeK) * (1 - blastView.k);
   if (tip) camera.rotateZ(tip);
 }
 
-/** The way the view faces: behind you, and swung round after your rival in a dogfight. */
+/** The way the view faces: behind you, and swung round after your rival in a dogfight (not down the sniper's sights). */
 function viewYaw(): number {
-  return camYaw + dogCam.yaw * dogCam.k;
+  return camYaw + dogCam.yaw * dogCam.k * (1 - scopeK);
 }
 
 function humanInput(): Input {
@@ -1667,8 +1671,8 @@ function humanInput(): Input {
   let climb = 0;
   let roll = 0;
   let loop = false;
-  const rollAsk = controls.rollQueued;
-  const loopAsk = controls.loopQueued;
+  // On your way out of a flinch, the stunt you asked for during it (see StuntPress).
+  const { roll: rollAsk, loop: loopAsk } = stuntPress.step(STEP, flyer && me.stun > 0, controls.rollQueued, controls.loopQueued);
   controls.rollQueued = 0;
   controls.loopQueued = false;
   // A helicopter flies like one: stick up forward, down back, left and right spin it round, let go and it hovers;
@@ -1766,6 +1770,9 @@ function nukeWarning(t: number): void {
 let scopeAiming = false;
 let aimWant = 0;
 let aimArmed = false;
+
+/** Holds on to a ROLL or LOOP pressed while a hit has you flinching. */
+const stuntPress = new StuntPress();
 
 /** Which way the last barrel roll went, so a roll with the stick level goes the other way. */
 let lastRoll = -1;
@@ -2481,7 +2488,11 @@ function handleEvents(silent = false): void {
           startTumble(e);
         }
         const p = match.players[e.player];
-        if (p) fx.burst(e.x, e.y, e.z, ["#ffd166", "#ff6b5b", "#ffffff", TEAMS[visTeam(p.team)].color], 26, 9);
+        if (p) {
+          const color = TEAMS[visTeam(p.team)].color;
+          fx.knockout(e.x, e.y, e.z, color);
+          fx.burst(e.x, e.y + 0.7, e.z, ["#ffd166", "#ffffff", color], 14, 9);
+        }
         talk(e.player, mine ? "sad" : "ouch");
         if (mine) {
           lastDeathPos = { x: e.x, z: e.z };
@@ -3362,8 +3373,9 @@ function syncViews(t: number, dt: number): void {
       const pulse = 0.5 + 0.5 * Math.sin(t * 4);
       v.me.halo.scale.setScalar(1 + pulse * 0.12);
       haloMat.opacity = 0.55 + pulse * 0.4;
-      // Hunting a rival flyer you're big in the view, and the arrow would stand right where they are.
-      v.me.arrow.visible = phase !== "select" && dogCam.tight < 0.5;
+      // Hunting a rival flyer you're big in the view, and the arrow would stand right where they are; in a barrel roll
+      // it's close enough to fill the corner of the picture.
+      v.me.arrow.visible = phase !== "select" && dogCam.tight < 0.5 && dogCam.punch < 0.2;
       v.me.arrow.position.y = 3.4 + pulse * 0.35;
       v.me.arrow.rotation.y = t * 2;
       for (const mat of v.me.mats) mat.emissiveIntensity = ME_WARMTH + pulse * ME_WARMTH;
