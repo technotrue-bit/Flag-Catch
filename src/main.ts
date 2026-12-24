@@ -19,7 +19,7 @@ import { DriveTrails, trailHeat } from "./drivetrail";
 import { Surface, TireCoat, Tracks, sprayStyle, wheelThrow } from "./spray";
 import { DustPuffs, DustRings, RingKind, SPIN_WRAP } from "./wash";
 import { WAKE_WRAP, Wakes } from "./wake";
-import { BASH_LOOK, SLASH_TIME, mechPose } from "./mechpose";
+import { BASH_LOOK, MECH_STILL, MechBody, type MechPose, SLASH_TIME, SMASH_AT, SMASH_LOOK, mechPose, smashPath } from "./mechpose";
 import { type SmokeCloud, SmokeScreens } from "./smoke";
 import { type CoverSpot, CoverPads } from "./cover";
 import { type DailyResult, type DeathMark, type FeedLine, type MatchStats, type TitleDaily, createHud } from "./hud";
@@ -436,11 +436,9 @@ interface PlayerView {
   /** The Dozer Mammoth: how far its blade shield is up (0 to 1, sprung), each track's travel (m), and smoke owed. */
   bladeK?: number;
   bladeV?: number;
-  /** The Mech Frog: how far it's folded down into a frog (0 to 1, sprung), its stride, and the swing or bash under way. */
-  frogK?: number;
-  frogV?: number;
-  walk?: number;
-  slash?: { t: number; side: 1 | -1 };
+  /** The Mech Frog: its weight (springs) and pose, and the swing (n 2 is the spinning smash) or bash under way. */
+  mech?: { body: MechBody; pose: MechPose };
+  slash?: { t: number; n: number };
   bashAt?: number;
   swoosh?: THREE.Mesh;
   treadL?: number;
@@ -2252,12 +2250,17 @@ function handleEvents(silent = false): void {
         if (mine) shake = Math.max(shake, 0.22);
         break;
       case "slash": {
-        if (near > 0.01) sfx.slash(pan, mine ? 1 : near);
-        const v = views[e.player];
-        // One swing comes across from its right, the next back the other way.
-        if (v) v.slash = { t: 0, side: v.slash?.side === 1 ? -1 : 1 };
+        // One swing comes across from its right, the next back the other way, and the third spins up into a smash.
+        if (near > 0.01) e.n === 2 ? sfx.smashSpin(pan, mine ? 1 : near) : sfx.slash(pan, mine ? 1 : near);
+        if (views[e.player]) views[e.player].slash = { t: 0, n: e.n };
         break;
       }
+      case "smash":
+        if (near > 0.01) sfx.smash(pan, mine ? 1 : near);
+        fx.burst(e.x, e.y + 0.15, e.z, DUST, 18, 8, 5, 0.3);
+        fx.burst(e.x, e.y + 0.3, e.z, ["#d6ff4f", "#ffffff"], 12, 7, 8, 0.18);
+        if (near > 0.1) shake = Math.max(shake, mine ? 0.3 : 0.14 * near);
+        break;
       case "shieldBash":
         if (near > 0.01) sfx.shieldBash(pan, mine ? 1 : near);
         if (views[e.player]) views[e.player].bashAt = 0;
@@ -2269,7 +2272,7 @@ function handleEvents(silent = false): void {
         break;
       case "morph":
         if (near > 0.01) sfx.morph(e.frog, pan, mine ? 1 : near);
-        fx.burst(e.x, e.y, e.z, ["#ffffff", "#cfe8a8", "#ffc94d"], 12, 4, 6, 0.18);
+        fx.burst(e.x, e.y, e.z, ["#ffffff", "#d6ff4f", "#ffc94d"], 12, 4, 6, 0.16);
         break;
       case "grenade":
         // Out of the launcher on the dozer's roof: a puff of smoke and a kick.
@@ -4149,30 +4152,33 @@ function dozer(v: PlayerView, p: Match["players"][number], t: number, dt: number
   r.body.position.y += Math.sin(t * 47 + p.id) * 0.008 * (idle + k * 0.5);
 }
 
-/** The Mech Frog's limbs: folding between its two forms on a spring, striding, swinging and charging (see mechpose.ts). */
+/** The Mech Frog's joints: its weight, stride, swings and charge, and folding between its two forms (see mechpose.ts). */
 function mechFrog(v: PlayerView, p: Match["players"][number], t: number, dt: number): void {
-  spr.x = v.frogK ?? 0;
-  spr.v = v.frogV ?? 0;
-  springTo(spr, p.leaping && p.out <= 0 ? 1 : 0, dt, 260, 0.6);
-  v.frogK = Math.max(-0.08, Math.min(1.1, spr.x));
-  v.frogV = spr.v;
-  v.walk = ((v.walk ?? 0) + p.speed * dt * 1.05) % (Math.PI * 2);
+  const mech = (v.mech ??= { body: new MechBody(), pose: { ...MECH_STILL } });
+  const pose = mech.body.step({ turn: v.turn, speed: p.speed, accel: v.accel, vy: p.vy, ground: p.onSurface, frog: p.leaping && p.out <= 0 }, dt, mech.pose);
   if (v.slash) v.slash.t += dt;
-  const slash = v.slash && v.slash.t < SLASH_TIME ? v.slash.t / SLASH_TIME : -1;
+  // A hit that makes it flinch breaks off the spin.
+  if (v.slash?.n === 2 && (p.stun > 0 || p.leaping) && v.slash.t < SMASH_LOOK * SMASH_AT) v.slash = undefined;
+  const spin = v.slash?.n === 2;
+  const slash = v.slash && !spin && v.slash.t < SLASH_TIME ? v.slash.t / SLASH_TIME : -1;
   if (v.bashAt !== undefined && (v.bashAt += dt) >= BASH_LOOK) v.bashAt = undefined;
-  mechPose(v.rig, {
-    frog: v.frogK,
-    walk: v.walk,
-    stride: Math.min(1, Math.abs(p.speed) / 9),
-    slash,
-    side: v.slash?.side ?? 1,
-    bash: v.bashAt === undefined ? -1 : v.bashAt / BASH_LOOK,
-    air: !p.onSurface,
-    vy: p.vy,
-    t: t + p.id,
-  });
+  pose.slash = slash;
+  pose.side = v.slash?.n === 1 ? -1 : 1;
+  pose.smash = v.slash && spin && v.slash.t < SMASH_LOOK ? v.slash.t / SMASH_LOOK : -1;
+  pose.bash = v.bashAt === undefined ? -1 : v.bashAt / BASH_LOOK;
+  pose.t = t + p.id;
+  // It's steel: its knees and chest take the landings and the leans, so its body squashes and tips far less than a toy's.
+  const b = v.rig.body;
+  b.scale.set(1 + (b.scale.x - 1) * 0.25, 1 + (b.scale.y - 1) * 0.25, 1 + (b.scale.z - 1) * 0.25);
+  if (p.stun <= 0 && p.celebrateT <= 0) b.rotation.x *= 0.35;
+  mechPose(v.rig, pose);
+  // Up off its feet and once round, then down.
+  const { up, spin: round } = smashPath(pose.smash);
+  b.position.y += up;
+  b.rotation.y += round;
   // The blade's streak, sweeping round with it.
-  const on = slash > 0.14 && slash < 0.85 && !p.leaping;
+  const whirl = pose.smash > 0.1 && pose.smash < SMASH_AT;
+  const on = (whirl || (slash > 0.2 && slash < 0.85)) && !p.leaping;
   if (on && !v.swoosh) {
     v.swoosh = new THREE.Mesh(swooshGeo, swooshMat);
     v.swoosh.position.y = 1.35;
@@ -4182,9 +4188,11 @@ function mechFrog(v: PlayerView, p: Match["players"][number], t: number, dt: num
   if (!v.swoosh) return;
   v.swoosh.visible = on;
   if (!on || !v.slash) return;
-  v.swoosh.rotation.y = v.slash.side * (-1.15 + 2.3 * Math.min(1, (slash - 0.1) / 0.55));
-  const fade = 1 - Math.max(0, (slash - 0.6) / 0.25);
-  v.swoosh.scale.set(v.slash.side * (0.75 + 0.25 * fade), 1, 0.75 + 0.25 * fade);
+  // (In the spin it goes round with the body, up where the blade is.)
+  v.swoosh.position.y = whirl ? 1.9 + up : 1.35;
+  v.swoosh.rotation.y = whirl ? round : pose.side * (-1.15 + 2.3 * Math.min(1, (slash - 0.2) / 0.4));
+  const fade = whirl ? 0.7 : 1 - Math.max(0, (slash - 0.6) / 0.25);
+  v.swoosh.scale.set(pose.side * (0.75 + 0.25 * fade), 1, 0.75 + 0.25 * fade);
 }
 
 /**

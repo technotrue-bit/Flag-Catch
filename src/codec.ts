@@ -489,6 +489,9 @@ function writeMeRecord(w: BinWriter, p: Player): void {
   // The Mech Frog (v6).
   w.u8(p.leaping ? 1 : 0);
   w.u8(Math.round(p.morphT * 100));
+  w.u8(p.swings);
+  w.u8(Math.round(p.swingT * 100));
+  w.u8(Math.round(p.smashT * 100));
 }
 
 function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
@@ -568,6 +571,9 @@ function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
   const aaGap = r.u16() / 100;
   const leaping = r.u8() !== 0;
   const morphT = r.u8() / 100;
+  const swings = r.u8();
+  const swingT = r.u8() / 100;
+  const smashT = r.u8() / 100;
   return {
     x,
     y,
@@ -645,6 +651,9 @@ function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
     flareT,
     leaping,
     morphT,
+    swings,
+    swingT,
+    smashT,
     rocketShots,
     aaShots,
     aaUp,

@@ -7,9 +7,9 @@ vi.hoisted(() => {
   (globalThis as Record<string, unknown>).document ??= { createElement: () => ({ width: 0, height: 0, getContext: () => ctx }) };
 });
 import { ANIMAL_IDS } from "./animals";
-import { animalMat, buildAnimal, setCoat } from "./critters";
+import { MECH, animalMat, buildAnimal, setCoat } from "./critters";
 import { Crowd } from "./crowd";
-import { mechPose } from "./mechpose";
+import { MECH_STILL, MechBody, type MechPose, SMASH_AT, mechPose, smashPath } from "./mechpose";
 import { TEAMS } from "./palette";
 
 const BLUE = TEAMS[0].color;
@@ -33,11 +33,11 @@ const box = (o: THREE.Object3D) => {
 };
 
 // Mesh counts on main before the new art. Each mesh is a draw, so none may grow. (The Tank Turtle's 7th is its
-// close-in gun, which turns on its own. The Mech Frog has two sets of limbs, and only ever shows one: 7 draws standing,
-// 5 as a frog.)
+// close-in gun, which turns on its own. The Mech Frog is a jointed robot: each of its 11 moving parts, its hips and its
+// head are one draw. Past the nearest few it's drawn in the crowd's one batch like the rest.)
 const BEFORE: Record<string, number> = {
   lion: 6, penguin: 4, croc: 4, bird: 6, eagle: 4, mammoth: 8, wolf: 6,
-  shark: 4, goldfish: 9, panther: 4, flyfish: 4, bat: 4, frog: 10, axolotl: 5, raven: 2, turtle: 7, parrot: 5,
+  shark: 4, goldfish: 9, panther: 4, flyfish: 4, bat: 4, frog: 13, axolotl: 5, raven: 2, turtle: 7, parrot: 5,
 };
 
 describe("the cast", () => {
@@ -245,44 +245,114 @@ describe("the cast", () => {
     expect(Object.keys(far.morphAttributes)).toHaveLength(0);
   });
 
-  it("the frog's mech holds its shield out in front and its sword up, and the bash points the sword past the shield", () => {
+  describe("the Mech Frog's joints", () => {
     const frog = buildAnimal("frog", BLUE);
     const m = frog.mech!;
-    const still = { frog: 0, walk: 0, stride: 0, slash: -1, side: 1, bash: -1, air: false, vy: 0, t: 0 };
-    const worldBox = (o: THREE.Object3D) => new THREE.Box3().setFromObject(o);
-    const shown = () => {
-      let n = 0;
-      frog.root.traverseVisible((c) => {
-        if ((c as THREE.Mesh).isMesh) n++;
-      });
-      return n;
-    };
-    const pose = (more: Partial<typeof still>) => {
+    const worldBox = (o: THREE.Object3D) => new THREE.Box3().setFromObject(o, true);
+    const pose = (more: Partial<MechPose> = {}) => {
       frog.body.position.set(0, 0, 0);
       frog.body.rotation.set(0, 0, 0);
-      mechPose(frog, { ...still, ...more });
+      frog.head.rotation.set(0, 0, 0);
+      mechPose(frog, { ...MECH_STILL, ...more });
       frog.root.updateMatrixWorld(true);
     };
-    pose({});
-    expect(shown()).toBe(7);
-    expect(worldBox(m.legL).min.y).toBeCloseTo(0, 1);
-    expect(worldBox(m.shield).max.z).toBeGreaterThan(0.8);
-    // The blade stands up at rest...
-    expect(worldBox(m.blade).max.y).toBeGreaterThan(2.2);
-    pose({ bash: 0.4 });
-    // ...and in the bash it's leveled, out well past the shield.
-    const blade = worldBox(m.blade).getSize(new THREE.Vector3());
-    expect(blade.z).toBeGreaterThan(blade.y * 2);
-    expect(worldBox(m.blade).max.z).toBeGreaterThan(worldBox(m.shield).max.z + 0.6);
-    // Folded down: the frog's limbs are out, the fighter's put away, and it sits a good deal lower on the ground.
-    const tall = worldBox(frog.head).max.y;
-    pose({ frog: 1 });
-    expect(shown()).toBe(5);
-    expect(m.sword.visible || m.shield.visible).toBe(false);
-    expect(worldBox(m.hindL).min.y).toBeCloseTo(0, 1);
-    expect(worldBox(frog.head).max.y).toBeLessThan(tall - 0.6);
-    // Every other rider has no mech.
-    expect(buildAnimal("lion", BLUE).mech).toBeUndefined();
+    const feet = () => Math.min(worldBox(m.shinL).min.y, worldBox(m.shinR).min.y);
+
+    it("holds its shield out in front and its sword up, and the bash points the sword out past the shield", () => {
+      pose();
+      expect(worldBox(m.shield).max.z).toBeGreaterThan(0.8);
+      expect(worldBox(m.blade).max.y).toBeGreaterThan(2);
+      pose({ bash: 0.4 });
+      const blade = worldBox(m.blade).getSize(new THREE.Vector3());
+      expect(blade.z).toBeGreaterThan(blade.y * 2);
+      expect(worldBox(m.blade).max.z).toBeGreaterThan(worldBox(m.shield).max.z + 0.6);
+      // Every other rider has no joints like these.
+      expect(buildAnimal("lion", BLUE).mech).toBeUndefined();
+    });
+
+    it("keeps a foot on the ground standing, all through its stride, landing, bashing and folded up", () => {
+      for (let walk = 0; walk < Math.PI * 2; walk += 0.3) {
+        pose({ walk, stride: 1 });
+        expect(feet(), `stride ${walk.toFixed(1)}`).toBeGreaterThan(-0.12);
+        expect(feet(), `stride ${walk.toFixed(1)}`).toBeLessThan(0.1);
+      }
+      for (const more of [{}, { dip: 0.8 }, { bash: 0.4 }, { slash: 0.4 }, { smash: 0.6 }, { frog: 1 }, { frog: 0.5 }]) {
+        pose(more);
+        expect(feet(), JSON.stringify(more)).toBeGreaterThan(-0.12);
+        expect(feet(), JSON.stringify(more)).toBeLessThan(0.1);
+      }
+    });
+
+    it("strides forward: the foot that's down goes back under it and the one coming through is lifted", () => {
+      let [downBack, upForward] = [0, 0];
+      for (let walk = 0; walk < Math.PI * 2; walk += 0.2) {
+        const foot = (shin: THREE.Object3D) => shin.localToWorld(new THREE.Vector3(0, -MECH.shin, 0));
+        pose({ walk, stride: 1 });
+        const was = [foot(m.shinL), foot(m.shinR)];
+        pose({ walk: walk + 0.05, stride: 1 });
+        const now = [foot(m.shinL), foot(m.shinR)];
+        const lower = was[0].y < was[1].y ? 0 : 1;
+        if (now[lower].z < was[lower].z) downBack++;
+        if (now[1 - lower].z > was[1 - lower].z) upForward++;
+      }
+      expect(downBack).toBeGreaterThan(20);
+      expect(upForward).toBeGreaterThan(20);
+    });
+
+    it("folds the same parts up into a frog: low, on all fours, its shield on its back and its blade put away", () => {
+      pose();
+      const tall = worldBox(frog.head).max.y;
+      pose({ frog: 1 });
+      expect(worldBox(frog.head).max.y).toBeLessThan(tall - 0.6);
+      expect(worldBox(m.foreL).min.y).toBeLessThan(0.15);
+      expect(worldBox(m.foreR).min.y).toBeLessThan(0.15);
+      expect(m.blade.visible).toBe(false);
+      const shield = worldBox(m.shield).getCenter(new THREE.Vector3());
+      expect(shield.y).toBeGreaterThan(worldBox(m.legL).max.y);
+      expect(shield.z).toBeLessThan(worldBox(frog.head).min.z);
+      pose({ frog: 1.1 });
+      expect(worldBox(frog.head).max.y).toBeLessThan(tall - 0.6);
+    });
+
+    it("no joint jumps from one frame to the next, folding, swinging or smashing", () => {
+      const at = () => [frog.head, ...Object.values(m)].map((o) => o.getWorldPosition(new THREE.Vector3()));
+      for (const [key, step] of [["frog", 0.04], ["slash", 0.04], ["smash", 0.02], ["bash", 0.03]] as const) {
+        pose({ [key]: 0 });
+        let was = at();
+        for (let u = step; u <= 1.0001; u += step) {
+          pose({ [key]: Math.min(1, u) });
+          const now = at();
+          now.forEach((p, i) => expect(p.distanceTo(was[i]), `${key} ${u.toFixed(2)} part ${i}`).toBeLessThan(0.5));
+          was = now;
+        }
+      }
+    });
+
+    it("the smash goes up, once round, and is down with the sword in front of it when the sim says it lands", () => {
+      expect(smashPath(SMASH_AT / 2).up).toBeGreaterThan(0.8);
+      expect(smashPath(SMASH_AT).up).toBe(0);
+      expect(smashPath(SMASH_AT).spin).toBeCloseTo(Math.PI * 2, 3);
+      pose({ smash: SMASH_AT + 0.02 });
+      expect(worldBox(m.blade).max.z).toBeGreaterThan(1.6);
+      expect(worldBox(m.blade).min.y).toBeLessThan(0.5);
+    });
+
+    it("has weight: its chest leads into a turn with its hips behind, they swing past and settle, and its knees take a landing", () => {
+      const body = new MechBody();
+      const out = { ...MECH_STILL };
+      const go = { turn: 0, speed: 0, accel: 0, vy: 0, ground: true, frog: false };
+      for (let i = 0; i < 12; i++) body.step({ ...go, turn: 4 }, 1 / 60, out);
+      expect(out.twist).toBeGreaterThan(0.3);
+      expect(out.hips).toBeLessThan(-0.1);
+      let past = 0;
+      for (let i = 0; i < 150; i++) past = Math.min(past, body.step(go, 1 / 60, out).twist);
+      expect(past).toBeLessThan(-0.03);
+      expect(Math.abs(out.twist)).toBeLessThan(0.01);
+      body.step({ ...go, vy: -12, ground: false }, 1 / 60, out);
+      let deep = 0;
+      for (let i = 0; i < 20; i++) deep = Math.max(deep, body.step(go, 1 / 60, out).dip);
+      expect(deep).toBeGreaterThan(0.25);
+    });
   });
 
   it("the mammoth drives a bulldozer: blade in front with its folding shield, cleats on both tracks, an exhaust stack", () => {

@@ -5,8 +5,8 @@
  * shell, and baked down to a few meshes per animal so 128 of them stay cheap.
  *
  * The rig gives the animator something to move: the body leans and bounces,
- * the head looks about, wings and flippers flap, wheels spin and the frog's
- * mech walks, swings its sword and folds down into a frog.
+ * the head looks about, wings and flippers flap, wheels spin and the frog, a
+ * robot, walks, swings its sword and folds itself up into a hopping frog.
  */
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
@@ -18,12 +18,14 @@ import { type Blob, blobOf, contactShade, INK_FAR, INK_NEAR, PLUSH_LIGHTS } from
 import { sculpt, SCULPT_BLEND, SCULPT_BLEND_HEAD, SCULPT_CELL, SCULPT_MIN_RADIUS, type SculptPart } from "./sculpt";
 import type { Graphics } from "./settings";
 
-/** The Mech Frog's limbs: its fighter's, then its frog form's. */
-export const MECH_FIGHT = ["legL", "legR", "sword", "shield"] as const;
-export const MECH_FROG = ["hindL", "hindR", "pack"] as const;
-export type MechPart = (typeof MECH_FIGHT)[number] | (typeof MECH_FROG)[number] | "blade";
-/** How much lower (m) the Mech Frog sits in its frog form. */
-export const MECH_DROP = 0.62;
+/**
+ * The Mech Frog's joints, outer ones after what they hang from. The same parts make both its forms: its legs fold up
+ * into haunches, its arms come down as front legs and the shield swings round onto its back (see mechpose.ts).
+ */
+export const MECH_PARTS = ["torso", "legL", "legR", "shinL", "shinR", "armL", "armR", "foreL", "foreR", "blade", "shield"] as const;
+export type MechPart = (typeof MECH_PARTS)[number];
+/** Its measures (m), which its joints are posed by: hip height, thigh, shin (to the sole), waist, shoulders, arms and neck. */
+export const MECH = { hipY: 0.98, hipX: 0.28, thigh: 0.4, shin: 0.58, waist: 1.06, shoulderX: 0.66, shoulderY: 0.6, arm: 0.36, fore: 0.38, neck: 0.98 };
 
 export interface AnimalRig {
   root: THREE.Group;
@@ -38,9 +40,8 @@ export interface AnimalRig {
   /** Spinning tail helicopter rotor, rotated around X. */
   tailRotor?: THREE.Object3D;
   /**
-   * The Mech Frog's limbs, each a group turning at its joint: the fighter's legs, sword arm (with
-   * the blade on its wrist) and shield arm, and its frog form's haunches and pack (front legs, and the sword and shield on its back). Only one form's limbs show at a
-   * time: the other's are scaled away and hidden (see mechpose.ts).
+   * The Mech Frog's joints (see MECH_PARTS): the torso turns at its waist and carries the arms and the shield; the
+   * shins hang from the thighs, the forearms from the upper arms and the blade from the right fist.
    */
   mech?: Record<MechPart, THREE.Object3D>;
   /** The Tank Turtle's anti-air pod: rises out of the shell and turns about while its turret is up. */
@@ -210,6 +211,28 @@ function rbox(color: string, sx: number, sy: number, sz: number, x = 0, y = 0, z
   return m;
 }
 
+/**
+ * An armor plate: a hard-edged box that narrows (or widens) to `topX` by `topZ` of its width and depth at the top, and
+ * leans `lean` meters forward there.
+ */
+function plate(color: string, sx: number, sy: number, sz: number, x: number, y: number, z: number, topX = 1, topZ = 1, lean = 0): THREE.Mesh {
+  const key = `plate|${sx}|${sy}|${sz}|${topX}|${topZ}|${lean}`;
+  let g = rboxCache.get(key);
+  if (!g) {
+    g = new RoundedBoxGeometry(sx, sy, sz, 1, Math.min(0.03, sx / 4, sy / 4, sz / 4));
+    const p = g.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < p.count; i++) {
+      const u = p.getY(i) / sy + 0.5;
+      p.setX(i, p.getX(i) * (1 + (topX - 1) * u));
+      p.setZ(i, p.getZ(i) * (1 + (topZ - 1) * u) + lean * u);
+    }
+    rboxCache.set(key, g);
+  }
+  const m = part(g, color);
+  m.position.set(x, y, z);
+  return m;
+}
+
 /** A rounded tube from `a` to `b`: arms, legs, tails, poles. */
 function limb(color: string, r: number, a: V3, b: V3, ink = true): THREE.Mesh {
   const dir = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
@@ -354,7 +377,7 @@ export function buildAnimal(id: string, team: string): AnimalRig {
     wheels: count("wheel", master.wheels.length),
     rotors: master.rotors?.length ? count("rotor", master.rotors.length) : undefined,
     tailRotor: master.tailRotor ? find("tailRotor") : undefined,
-    mech: master.mech ? (Object.fromEntries([...MECH_FIGHT, "blade", ...MECH_FROG].map((n) => [n, find(`mech_${n}`)])) as AnimalRig["mech"]) : undefined,
+    mech: master.mech ? (Object.fromEntries(MECH_PARTS.map((n) => [n, find(`mech_${n}`)])) as AnimalRig["mech"]) : undefined,
     turret: master.turret ? find("turret") : undefined,
     gun: master.gun ? find("gun") : undefined,
     closeGun: master.closeGun ? find("closeGun") : undefined,
@@ -954,147 +977,164 @@ function makeAnimal(id: string, team: string): AnimalRig {
       break;
     }
     case "frog": {
-      // A walking mech with the frog in its open cockpit, hands on the rim: a boxy green hull with a frog's own face
-      // (headlight eyes up on its corners, a wide grille for a mouth) on two springy frog legs, a sword in its right
-      // hand and a shield held out in front on its left arm. Folded down (see mechpose.ts) those limbs tuck away and
-      // it's a frog itself: big haunches, front legs, and the sword and shield stowed on its back.
-      const HULL = "#3f9e57";
-      const HULL_DARK = "#2f7a45";
-      const PLATE = "#cfe8a8";
-      const STEEL = "#dfe6f0";
-      const DARK = "#3b3550";
-      const GOLD = "#ffc94d";
-      add(rbox(HULL, 1.16, 0.84, 0.98, 0, 1.3, -0.04, 0.3));
-      add(ball(PLATE, 0.9, 0.6, 0.4, 0, 1.18, 0.32));
-      // The grille mouth, curling up at the ends, and the headlight eyes.
-      add(limb(DARK, 0.03, [-0.24, 1.3, 0.51], [0.24, 1.3, 0.51], false));
-      for (let k = -1; k <= 1; k++) add(rbox(HULL_DARK, 0.03, 0.18, 0.03, k * 0.15, 1.18, 0.52, 0.01));
-      for (const s of [-1, 1]) {
-        add(limb(DARK, 0.03, [s * 0.24, 1.3, 0.51], [s * 0.35, 1.37, 0.46], false));
-        add(cyl(HULL_DARK, 0.19, 0.24, s * 0.4, 1.64, 0.32, Math.PI / 2));
-        add(ball("#fff3b8", 0.3, 0.3, 0.14, s * 0.4, 1.64, 0.44));
-        // Shoulder housings with a team stripe, and an exhaust pipe either side at the back.
-        add(rbox(STEEL, 0.36, 0.42, 0.46, s * 0.68, 1.5, 0, 0.12));
-        add(rbox(team, 0.38, 0.1, 0.48, s * 0.68, 1.58, 0, 0.03));
-        add(limb(DARK, 0.065, [s * 0.26, 1.42, -0.48], [s * 0.3, 1.68, -0.6]));
-        // The pilot's hands on the cockpit's rim.
-        add(ball("#5fcf5a", 0.2, 0.13, 0.2, s * 0.2, 1.8, 0.36));
-      }
-      add(rbox(DARK, 0.66, 0.24, 0.46, 0, 0.86, -0.04, 0.09));
-      // The cockpit's rim in the team color, and a roll bar behind the pilot.
-      add(ball(team, 0.98, 0.22, 0.86, 0, 1.7, -0.04));
-      add(ball(DARK, 0.76, 0.16, 0.66, 0, 1.76, -0.04));
-      for (const s of [-1, 1]) add(limb(STEEL, 0.05, [s * 0.36, 1.72, -0.34], [s * 0.3, 2.2, -0.4]));
-      add(limb(STEEL, 0.05, [-0.3, 2.2, -0.4], [0.3, 2.2, -0.4]));
-      head.position.set(0, 2.04, 0.02);
-      head.add(ball("#5fcf5a", 0.76, 0.52, 0.66));
-      head.add(ball("#2b2340", 0.42, 0.045, 0.1, 0, -0.1, 0.3, false));
-      head.add(rbox(WHITE, 0.08, 0.075, 0.04, 0, -0.14, 0.31, 0.02));
-      for (const s of [-1, 1]) head.add(ball("#5fcf5a", 0.31, 0.31, 0.29, s * 0.21, 0.21, 0.08));
-      eyes(head, 0.21, 0.245, 0.175, 0.12);
-      blush(head, 0.26, -0.04, 0.27);
-      // A knight's open helm behind the eyes, with a crest in the team color.
-      head.add(ball(METAL, 0.68, 0.54, 0.56, 0, 0.13, -0.14));
-      head.add(rbox(GOLD, 0.7, 0.06, 0.1, 0, 0.09, 0.1, 0.03));
-      for (let k = 0; k < 4; k++) head.add(ball(team, 0.12, 0.24 - k * 0.025, 0.23, 0, 0.44 - k * k * 0.032, -0.04 - k * 0.13));
-      const limbs = (name: MechPart, x: number, y: number, z: number, ...parts: THREE.Object3D[]) => {
+      // A robot that changes its shape: standing, it's a fighter with a sword and a shield; folded down (see
+      // mechpose.ts) the same plates make a hopping frog. Green armor over a dark frame, bare steel at the joints,
+      // the team's color on its chest, shoulders, knees and shield, and a lime glow in its eyes, core and blade.
+      const HULL = "#4bc463";
+      const HULL_DARK = "#2a7d47";
+      const STEEL = "#c3ccd9";
+      const PALE = "#eef2f7";
+      const FRAME = "#39404f";
+      const GLOW = "#d6ff4f";
+      const tilt = (o: THREE.Mesh, rx: number, ry = 0, rz = 0) => {
+        o.rotation.set(rx, ry, rz);
+        return o;
+      };
+      /** A bare light: no outline, and it stays bright. */
+      const lamp = (sx: number, sy: number, sz: number, x: number, y: number, z: number) => {
+        const m = plate(GLOW, sx, sy, sz, x, y, z);
+        m.userData.ink = false;
+        return m;
+      };
+      const joint = (name: MechPart, on: THREE.Object3D, x: number, y: number, z: number, ...parts: THREE.Object3D[]) => {
         const g = new THREE.Group();
         g.name = `mech_${name}`;
         g.position.set(x, y, z);
+        // Turned about its own upright first, then up and down.
+        g.rotation.order = "YXZ";
         g.add(...parts);
-        body.add(g);
+        on.add(g);
         (mech ??= {} as Record<MechPart, THREE.Group>)[name] = g;
         return g;
       };
-      for (const s of [-1, 1]) {
-        // The fighter's leg, from the hip: a fat thigh, a shin that bends back, and a big flat foot with three toes.
-        limbs(
-          s > 0 ? "legL" : "legR", s * 0.36, 0.88, 0,
-          ball(HULL, 0.42, 0.56, 0.52, s * 0.04, -0.12, 0.06),
-          rbox(STEEL, 0.2, 0.46, 0.2, s * 0.05, -0.5, 0.04, 0.06),
-          limb(DARK, 0.04, [s * 0.05, -0.2, -0.16], [s * 0.05, -0.7, -0.08]),
-          ball(team, 0.2, 0.2, 0.16, s * 0.05, -0.28, 0.24),
-          rbox(HULL_DARK, 0.4, 0.14, 0.52, s * 0.05, -0.79, 0.08, 0.06),
-          ...[-1, 0, 1].map((f) => ball(PLATE, 0.16, 0.13, 0.26, s * 0.05 + f * 0.14, -0.81, 0.4)),
-        );
-      }
-      // The sword arm (its right, -x), and the sword turning at its wrist: the blade stands up out of its fist at rest.
-      const blade = new THREE.Group();
-      blade.name = "mech_blade";
-      blade.position.set(-0.08, -0.46, 0.46);
-      blade.add(
-        limb(team, 0.055, [0, -0.17, 0], [0, 0.18, 0]),
-        ball(GOLD, 0.15, 0.15, 0.15, 0, -0.23, 0),
-        rbox(GOLD, 0.52, 0.1, 0.16, 0, 0.21, 0, 0.04),
-        rbox(STEEL, 0.21, 1.16, 0.075, 0, 0.82, 0, 0.03),
-        rbox("#ffffff", 0.05, 1.05, 0.09, 0, 0.79, 0, 0.02),
-        cone(STEEL, 0.105, 0.24, 0, 1.5, 0),
-      );
-      limbs(
-        "sword", -0.76, 1.44, 0.02,
-        limb(HULL, 0.13, [0, 0, 0], [-0.08, -0.34, 0.08]),
-        rbox(STEEL, 0.2, 0.2, 0.4, -0.08, -0.42, 0.24, 0.06),
-        ball(DARK, 0.28, 0.26, 0.28, -0.08, -0.46, 0.46),
-        blade,
-      );
-      mech!.blade = blade;
-      // The shield arm: a kite shield held out in front, in the team color with a gold boss and a steel rim.
-      const kite = (color: string, w: number, h: number, d: number, x: number, y: number, z: number) => {
-        const tip = rbox(color, w * 0.7, w * 0.7, d, x, y - h * 0.5, z, 0.05);
-        tip.rotation.z = Math.PI / 4;
-        return [rbox(color, w, h, d, x, y, z, 0.12), tip];
-      };
-      const shieldAt = (x: number, y: number, z: number) => [
-        ...kite(STEEL, 0.98, 0.8, 0.1, x, y, z),
-        ...kite(team, 0.8, 0.68, 0.08, x, y + 0.01, z + 0.05),
-        rbox(WHITE, 0.13, 0.86, 0.03, x, y - 0.08, z + 0.095, 0.02),
-        rbox(WHITE, 0.66, 0.13, 0.03, x, y + 0.06, z + 0.095, 0.02),
-        ball(GOLD, 0.3, 0.3, 0.18, x, y + 0.06, z + 0.09),
-      ];
-      limbs(
-        "shield", 0.76, 1.44, 0.02,
-        limb(HULL, 0.13, [0, 0, 0], [0.04, -0.32, 0.16]),
-        limb(STEEL, 0.1, [0.04, -0.32, 0.16], [-0.28, -0.3, 0.68]),
-        ...shieldAt(-0.4, -0.26, 0.8),
-      );
-      // The frog form's limbs, hidden while it stands (grown from their joints as it folds down). MECH_DROP lower than
-      // it stands, so the ground is at y = MECH_DROP here.
-      for (const s of [-1, 1]) {
-        // A haunch: a great round thigh, a long shin folded under it, and a webbed foot.
-        limbs(
-          s > 0 ? "hindL" : "hindR", s * 0.52, 1.22, -0.24,
-          ball(HULL, 0.5, 0.62, 0.98, s * 0.16, -0.12, 0.06),
-          ball(team, 0.16, 0.26, 0.42, s * 0.38, -0.08, 0.06),
-          limb(STEEL, 0.09, [s * 0.24, -0.2, 0.46], [s * 0.26, -0.5, -0.12]),
-          rbox(HULL_DARK, 0.34, 0.11, 0.6, s * 0.28, -0.54, 0.16, 0.05),
-          ...[-1, 0, 1].map((f) => ball(PLATE, 0.15, 0.11, 0.3, s * 0.28 + f * 0.14, -0.55, 0.5)),
-        );
-      }
-      const stowed = new THREE.Group();
-      stowed.add(...shieldAt(0, 0, 0));
-      // Flat on its back like a shell, the boss up.
-      stowed.position.set(0, 0.4, -0.62);
-      stowed.rotation.set(-1.3, 0, Math.PI, "XYZ");
-      stowed.updateMatrix();
-      const packed = stowed.children.slice().map((c) => {
-        c.updateMatrix();
-        c.applyMatrix4(stowed.matrix);
-        return c;
-      });
-      limbs(
-        "pack", 0, 1.3, 0,
-        ...packed,
-        // The sword slung along its right side, blade back.
-        limb(team, 0.055, [-0.6, 0.1, 0.42], [-0.6, 0.12, 0.12]),
-        rbox(GOLD, 0.16, 0.44, 0.1, -0.6, 0.12, 0.08, 0.04),
-        rbox(STEEL, 0.075, 0.2, 1.15, -0.6, 0.12, -0.52, 0.03),
-        // Front legs planted ahead of it, hands turned in.
+      const { hipY, hipX, thigh, shin, waist, shoulderX, shoulderY, arm, fore, neck } = MECH;
+      // The hips: a block on a cross axle.
+      add(plate(FRAME, 0.4, 0.22, 0.36, 0, hipY - 0.01, 0, 1.15), plate(HULL_DARK, 0.24, 0.26, 0.12, 0, hipY - 0.03, 0.2, 1.4));
+      add(cyl(STEEL, 0.1, hipX * 2 + 0.12, 0, hipY, 0, 0, 0, Math.PI / 2));
+      const torso = joint(
+        "torso", body, 0, waist, 0,
+        // The waist: a steel spine with a ram either side.
+        cyl(FRAME, 0.17, 0.24, 0, 0.1, 0),
+        ...[-1, 1].map((s) => limb(STEEL, 0.045, [s * 0.2, 0, 0.08], [s * 0.26, 0.28, 0.1])),
+        // The chest, broad at the shoulders, with two hood plates in the team color over a vent and the core between.
+        plate(HULL, 0.74, 0.56, 0.52, 0, 0.5, 0, 1.36, 1.12),
+        plate(FRAME, 0.5, 0.2, 0.1, 0, 0.33, 0.27, 1.15),
+        ...[-1, 0, 1].map((k) => plate(STEEL, 0.38, 0.025, 0.05, 0, 0.33 + k * 0.055, 0.32)),
+        ...[-1, 1].map((s) => tilt(plate(team, 0.36, 0.32, 0.12, s * 0.24, 0.6, 0.3, 1.15), -0.16, s * 0.22)),
+        ...[-1, 1].map((s) => lamp(0.16, 0.05, 0.05, s * 0.29, 0.69, 0.355)),
+        tilt(plate(FRAME, 0.2, 0.2, 0.1, 0, 0.55, 0.34), 0, 0, Math.PI / 4),
+        tilt(lamp(0.12, 0.12, 0.06, 0, 0.55, 0.39), 0, 0, Math.PI / 4),
+        // The collar, and the shoulder axles.
+        plate(FRAME, 0.5, 0.14, 0.38, 0, 0.82, 0.02, 0.8),
+        cyl(FRAME, 0.12, shoulderX * 2, 0, shoulderY, 0, 0, 0, Math.PI / 2),
+        // The pack on its back: an engine with two thrusters, and a pair of folded fins.
+        plate(FRAME, 0.56, 0.46, 0.2, 0, 0.52, -0.34, 1.1),
+        plate(HULL_DARK, 0.3, 0.36, 0.1, 0, 0.54, -0.46),
         ...[-1, 1].flatMap((s) => [
-          limb(HULL, 0.12, [s * 0.5, -0.02, 0.26], [s * 0.6, -0.34, 0.46]),
-          limb(STEEL, 0.09, [s * 0.6, -0.34, 0.46], [s * 0.54, -0.58, 0.58]),
-          ...[-1, 0, 1].map((f) => ball(PLATE, 0.13, 0.11, 0.24, s * 0.54 + f * 0.12, -0.62, 0.68)),
+          tilt(cyl(STEEL, 0.1, 0.26, s * 0.22, 0.3, -0.44), 0.35),
+          tilt(cyl(GLOW, 0.07, 0.04, s * 0.22, 0.17, -0.49, 0, 0, 0, false), 0.35),
+          tilt(plate(HULL, 0.07, 0.5, 0.24, s * 0.4, 0.86, -0.4, 1, 0.4, -0.08), -0.25, 0, -s * 0.42),
+          tilt(plate(team, 0.085, 0.14, 0.2, s * 0.44, 0.94, -0.44, 1, 0.8), -0.25, 0, -s * 0.42),
         ]),
       );
+      for (const s of [-1, 1]) {
+        // The leg: a steel thigh on a drum of a hip with an armored haunch outside it, then a big boot of a shin with
+        // a knee guard, a vented calf and a wide split foot.
+        const leg = joint(
+          s > 0 ? "legL" : "legR", body, s * hipX, hipY, 0,
+          cyl(FRAME, 0.14, 0.2, s * 0.02, 0, 0, 0, 0, Math.PI / 2),
+          plate(STEEL, 0.17, thigh, 0.19, s * 0.02, -thigh / 2, 0),
+          plate(HULL, 0.17, 0.42, 0.42, s * 0.16, -0.14, 0.01, 1, 0.75),
+          plate(HULL_DARK, 0.06, 0.2, 0.22, s * 0.26, -0.14, 0.01),
+          limb(FRAME, 0.035, [s * 0.02, -0.06, -0.13], [s * 0.02, -thigh + 0.02, -0.11]),
+        );
+        joint(
+          s > 0 ? "shinL" : "shinR", leg, s * 0.02, -thigh, 0,
+          cyl(FRAME, 0.115, 0.26, 0, 0, 0, 0, 0, Math.PI / 2),
+          tilt(plate(team, 0.24, 0.2, 0.1, 0, 0.01, 0.16, 0.7), -0.2),
+          plate(HULL, 0.32, 0.36, 0.34, 0, -0.27, 0, 0.74, 0.72),
+          plate(FRAME, 0.18, 0.22, 0.08, 0, -0.26, -0.17),
+          plate(STEEL, 0.2, 0.05, 0.05, 0, -0.32, 0.17),
+          plate(STEEL, 0.2, 0.05, 0.05, 0, -0.24, 0.15),
+          plate(PALE, 0.34, 0.13, 0.36, 0, -shin + 0.075, -0.02, 0.85, 0.85),
+          ...[-1, 1].map((f) => tilt(plate(STEEL, 0.15, 0.1, 0.3, f * 0.1, -shin + 0.06, 0.28, 1, 0.55, -0.05), 0, f * 0.2)),
+        );
+      }
+      for (const s of [-1, 1]) {
+        // The arm: a big stepped shoulder with the team's stripe over a steel upper arm, then a boxy forearm and a fist.
+        const upper = joint(
+          s > 0 ? "armL" : "armR", torso, s * shoulderX, shoulderY, 0,
+          plate(HULL, 0.36, 0.34, 0.42, s * 0.05, 0.05, 0, 0.8, 0.85),
+          plate(team, 0.38, 0.09, 0.44, s * 0.05, 0.0, 0, 0.98, 0.98),
+          tilt(plate(HULL_DARK, 0.1, 0.24, 0.26, s * 0.24, 0.12, -0.02, 1, 0.6), 0, 0, -s * 0.25),
+          plate(STEEL, 0.15, arm - 0.02, 0.16, 0, -arm / 2 - 0.02, 0),
+        );
+        joint(
+          s > 0 ? "foreL" : "foreR", upper, 0, -arm, 0,
+          cyl(FRAME, 0.1, 0.22, 0, 0, 0, 0, 0, Math.PI / 2),
+          plate(PALE, 0.26, 0.28, 0.27, 0, -0.17, 0, 0.8, 0.85),
+          plate(HULL_DARK, 0.06, 0.2, 0.16, s * 0.14, -0.17, 0),
+          plate(FRAME, 0.18, 0.17, 0.2, 0, -fore, 0),
+          // Three steel fingers, which are its front toes as a frog.
+          ...[-1, 0, 1].map((f) => plate(STEEL, 0.055, 0.1, 0.1, f * 0.065, -fore - 0.05, 0.09)),
+        );
+      }
+      // The sword: a powered blade that slides up out of its guard: a dark spine with a lit edge down each side.
+      joint(
+        "blade", mech!.foreR, 0, -fore, 0,
+        limb(FRAME, 0.05, [0, -0.17, 0], [0, 0.14, 0]),
+        plate(STEEL, 0.12, 0.08, 0.12, 0, -0.2, 0),
+        plate(HULL_DARK, 0.34, 0.12, 0.16, 0, 0.19, 0, 1.5),
+        plate(team, 0.14, 0.14, 0.18, 0, 0.2, 0),
+        plate(STEEL, 0.15, 0.94, 0.07, 0, 0.72, 0, 0.9),
+        plate(FRAME, 0.05, 0.8, 0.09, 0, 0.7, 0),
+        ...[-1, 1].map((e) => {
+          const edge = plate(GLOW, 0.05, 0.96, 0.04, e * 0.095, 0.74, 0, 0.8);
+          return edge;
+        }),
+        plate(STEEL, 0.19, 0.24, 0.07, 0, 1.3, 0, 0.08),
+      );
+      // The shield: a tall hinged plate with a wing folded back either side, armored in the team color round a lit core.
+      joint(
+        "shield", torso, 0.28, 0.2, 0.72,
+        plate(FRAME, 0.5, 0.92, 0.08, 0, 0, 0, 0.9),
+        plate(team, 0.4, 0.44, 0.08, 0, 0.2, 0.05, 0.86),
+        plate(team, 0.3, 0.34, 0.08, 0, -0.24, 0.05, 1.3),
+        ...[-1, 1].flatMap((e) => [
+          tilt(plate(PALE, 0.24, 0.74, 0.08, e * 0.33, 0.02, -0.05, 1, 1), 0, e * 0.5),
+          tilt(plate(STEEL, 0.07, 0.8, 0.1, e * 0.44, 0.02, -0.11), 0, e * 0.5),
+          tilt(plate(FRAME, 0.05, 0.1, 0.1, e * 0.24, 0.26, 0.03), 0, e * 0.3),
+          tilt(plate(FRAME, 0.05, 0.1, 0.1, e * 0.24, -0.22, 0.03), 0, e * 0.3),
+        ]),
+        plate(STEEL, 0.36, 0.07, 0.1, 0, 0.45, 0.02),
+        tilt(plate(FRAME, 0.2, 0.2, 0.08, 0, 0.0, 0.08), 0, 0, Math.PI / 4),
+        tilt(lamp(0.12, 0.12, 0.06, 0, 0.0, 0.12), 0, 0, Math.PI / 4),
+      );
+      // Its head: a frog's, in plates. A wide snout over a grille of a jaw, lamps for eyes up in their own housings
+      // under slanted brows, a crest down the middle and an aerial at each ear.
+      head.position.set(0, waist + neck, 0.04);
+      head.add(cyl(FRAME, 0.14, 0.2, 0, -0.24, -0.02));
+      head.add(plate(HULL, 0.66, 0.3, 0.58, 0, 0.05, 0.02, 0.88, 0.8, -0.04));
+      head.add(plate(FRAME, 0.62, 0.07, 0.52, 0, -0.12, 0.05));
+      head.add(plate(PALE, 0.5, 0.13, 0.46, 0, -0.2, 0.05, 1.2, 1.15));
+      for (let k = -2; k <= 2; k++) head.add(plate(STEEL, 0.05, 0.07, 0.04, k * 0.1, -0.125, 0.31));
+      for (const s of [-1, 1]) {
+        // (A ball in each housing, for the eye to sit in and take its lid's color from.)
+        head.add(ball(HULL, 0.32, 0.32, 0.3, s * 0.21, 0.25, 0.08));
+        head.add(cyl(FRAME, 0.175, 0.16, s * 0.21, 0.25, 0.1, Math.PI / 2));
+        head.add(cyl(STEEL, 0.13, 0.12, s * 0.35, 0.02, -0.04, 0, 0, Math.PI / 2));
+        head.add(tilt(plate(STEEL, 0.045, 0.34, 0.12, s * 0.42, 0.18, -0.07, 1, 0.5, -0.04), -0.2, 0, -s * 0.12));
+      }
+      eyes(head, 0.21, 0.25, 0.165, 0.125, GLOW);
+      for (const s of [-1, 1]) head.add(tilt(plate(team, 0.34, 0.08, 0.3, s * 0.215, 0.405, 0.13, 0.9), 0.12, 0, s * 0.3));
+      head.add(plate(team, 0.09, 0.16, 0.5, 0, 0.27, -0.1, 0.6, 0.6, -0.06));
+      for (const m of head.children) if (m.userData.color === HULL && m.userData.round) m.userData.soft = 0;
+      // At rest: knees a little bent, the shield arm up across its front and the sword held ready.
+      mech!.armL.rotation.set(-0.5, -0.45, 0);
+      mech!.foreL.rotation.set(-1, 0, 0);
+      mech!.armR.rotation.set(0.2, 0.25, 0);
+      mech!.foreR.rotation.set(-1.3, 0, 0);
+      mech!.blade.rotation.set(1.5, 0, 0);
       flagMount.position.set(0, 1.7, -0.6);
       break;
     }
@@ -1551,12 +1591,6 @@ function makeAnimal(id: string, team: string): AnimalRig {
   wheels.forEach((w, i) => (w.name = `wheel${i}`));
   rotors.forEach((r, i) => (r.name = `rotor${i}`));
   if (FURRY.has(id)) tuft(head, team);
-  if (mech) {
-    for (const n of MECH_FROG) {
-      mech[n].scale.setScalar(0.01);
-      mech[n].visible = false;
-    }
-  }
   // How soft each part is and the shade the parts cast on each other, worked out over the whole animal at rest
   // before its groups are baked down (see plush.ts).
   plush = plushFor(id, team, root, body, head, wings);
@@ -1579,13 +1613,8 @@ function makeAnimal(id: string, team: string): AnimalRig {
   bake(head, new Set(wings), FURRY.has(id) ? team : null);
   for (const w of [...wings, ...wheels, ...rotors]) bake(w as THREE.Group, new Set());
   if (mech) {
-    for (const n of MECH_FIGHT) bake(mech[n], new Set([mech.blade]));
-    bake(mech.blade, new Set());
-    // The frog form's limbs are lit in the open: at rest they're hidden, all in among the others.
-    const kept = plush;
-    plush = null;
-    for (const n of MECH_FROG) bake(mech[n], new Set());
-    plush = kept;
+    const joints = new Set<THREE.Object3D>(Object.values(mech));
+    for (const n of MECH_PARTS) bake(mech[n], joints);
   }
   if (turret) {
     bake(turret, new Set());

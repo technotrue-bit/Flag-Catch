@@ -436,13 +436,22 @@ export const tune = {
   bashStun: 1.1,
   /**
    * The Mech Frog. Its sword (FIRE) swings every slashCooldown seconds and cuts every rival within slashRange in front
-   * for slashDamage hearts. Its SHIELD BASH (special) charges forward at shieldBashRush m/s (easing off) behind the
+   * for slashDamage hearts. Two swings one after the other (each within comboTime of the last) set up a third: a spin
+   * in the air that comes down smashTime seconds later as a smash, for smashDamage to every rival within smashRange,
+   * whichever side they're on, knocking them well back; then smashCooldown to the next swing. Its SHIELD BASH (special) charges forward at shieldBashRush m/s (easing off) behind the
    * shield with the sword pointed out ahead: for shieldBashTime seconds, whoever it runs into within shieldBashReach
    * of its nose is hit once for shieldBashDamage hearts, which ends the charge. shieldBashCooldown to the next.
    */
   slashDamage: 0.5,
   slashRange: 3.4,
   slashCooldown: 0.5,
+  comboTime: 1.1,
+  smashDamage: 0.5,
+  smashRange: 3.9,
+  smashTime: 0.43,
+  smashCooldown: 0.95,
+  /** How much faster the Mech Frog (standing) comes about when it's told to go the other way. */
+  pivotBoost: 1.3,
   shieldBashDamage: 1,
   shieldBashRush: 14,
   shieldBashTime: 0.4,
@@ -903,6 +912,13 @@ export interface Player {
   leaping: boolean;
   morphT: number;
   /**
+   * Its sword combo: swings made so far (0 to 2; the third is the smash), seconds left to carry it on, and seconds
+   * until a smash under way comes down (0 for none).
+   */
+  swings: number;
+  swingT: number;
+  smashT: number;
+  /**
    * Wolf SMG remaining rounds in current burst & interval timer. (The Mech Frog: 1 while a swing asked for in its
    * frog form waits for it to stand up.)
    */
@@ -1301,8 +1317,10 @@ export type SimEvent =
   /** The Glide Fish fired its missiles. */
   | { kind: "missiles"; x: number; y: number; z: number; player: number; n: number }
   | { kind: "bash"; x: number; y: number; z: number; player: number }
-  /** The Mech Frog swung its sword. */
-  | { kind: "slash"; x: number; y: number; z: number; player: number }
+  /** The Mech Frog swung its sword: `n` 0 and 1 across and back, 2 the start of the spin into its smash. */
+  | { kind: "slash"; x: number; y: number; z: number; player: number; n: number }
+  /** That smash came down. */
+  | { kind: "smash"; x: number; y: number; z: number; player: number }
   /** The Mech Frog charged with its shield. */
   | { kind: "shieldBash"; x: number; y: number; z: number; player: number }
   /** The Mech Frog folded down into its frog form (`frog`), or stood back up. */
@@ -2202,6 +2220,9 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     bashT: 0,
     leaping: false,
     morphT: 0,
+    swings: 0,
+    swingT: 0,
+    smashT: 0,
     smgBurst: 0,
     smgTick: 0,
     celebrateT: 0,
@@ -2371,6 +2392,7 @@ export function setAnimal(p: Player, animalId: string): void {
     p.bashT = 0;
     p.leaping = false;
     p.morphT = 0;
+    p.swings = p.swingT = p.smashT = 0;
     p.heat = 0;
     p.overheat = 0;
     p.bladeOn = false;
@@ -2845,6 +2867,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   p.buffT = Math.max(0, p.buffT - STEP);
   p.bashT = Math.max(0, p.bashT - STEP);
   p.morphT = Math.max(0, p.morphT - STEP);
+  p.swingT = Math.max(0, p.swingT - STEP);
   p.celebrateT = Math.max(0, p.celebrateT - STEP);
   p.towerCd = Math.max(0, p.towerCd - STEP);
   p.hopBoostT = Math.max(0, p.hopBoostT - STEP);
@@ -2911,7 +2934,9 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     const control = p.onSurface || p.def.cls === "air" || p.leaping ? 1 : 0.6;
     // Interactive roll & loop steering: agile aerobatic turn rate lets you carve out in any direction.
     const stuntTurn = p.rollT > 0 ? 1.8 : p.loopT > 0 ? 1.65 : 1;
-    const maxTurn = p.def.turnRate * control * stuntTurn * coverBoost * STEP * (flies(p.def) ? 1 : 0.5 + 0.5 * mag) * (scoping ? tune.sniperAimTurn : 1);
+    // The Mech Frog, on its feet, plants one and swings round on it when it's to go back the way it came.
+    const pivot = p.def.leapForm && !p.leaping && p.onSurface && p.medium !== "water" ? 1 + tune.pivotBoost * clamp((Math.abs(diff) - 1.1) / 0.9, 0, 1) : 1;
+    const maxTurn = p.def.turnRate * control * pivot * stuntTurn * coverBoost * STEP * (flies(p.def) ? 1 : 0.5 + 0.5 * mag) * (scoping ? tune.sniperAimTurn : 1);
     p.heading = wrapAngle(p.heading + clamp(diff, -maxTurn, maxTurn));
   }
   if (hunted) {
@@ -5126,7 +5151,7 @@ function doMammothBash(m: Match, p: Player): void {
 function morph(m: Match, p: Player, frog: boolean): void {
   p.leaping = frog;
   p.morphT = tune.morphTime;
-  if (frog) p.bashT = p.smgBurst = 0;
+  if (frog) p.bashT = p.smgBurst = p.swings = p.smashT = 0;
   m.events.push({ kind: "morph", x: p.x, y: p.y + 0.8, z: p.z, player: p.id, frog });
 }
 
@@ -5164,14 +5189,37 @@ function swingSword(m: Match, p: Player): void {
   slash(m, p);
 }
 
-/** The sword comes round: half a heart to every rival in front within reach. */
+/** The sword comes round: half a heart to every rival in front within reach. The third in a row is the spinning smash. */
 function slash(m: Match, p: Player): void {
-  p.throwCd = tune.slashCooldown * (p.crownBuffT > 0 ? tune.crownFireMult : 1);
+  const quick = p.crownBuffT > 0 ? tune.crownFireMult : 1;
+  const n = p.swingT > 0 ? p.swings : 0;
   const fx = Math.sin(p.heading);
   const fz = Math.cos(p.heading);
-  m.events.push({ kind: "slash", x: p.x + fx * 1.6, y: p.y + 1.1, z: p.z + fz * 1.6, player: p.id });
+  m.events.push({ kind: "slash", x: p.x + fx * 1.6, y: p.y + 1.1, z: p.z + fz * 1.6, player: p.id, n });
+  if (n >= 2) {
+    p.swings = 0;
+    p.swingT = 0;
+    p.smashT = tune.smashTime;
+    p.throwCd = Math.max(tune.smashTime + 0.2, tune.smashCooldown * quick);
+    // It steps into it.
+    p.kx += fx * 4;
+    p.kz += fz * 4;
+    return;
+  }
+  p.swings = n + 1;
+  p.swingT = tune.comboTime;
+  p.throwCd = tune.slashCooldown * quick;
   for (const o of inFront(m, p, tune.slashRange, 0.2)) pop(m, o, p.id, fx, fz, 1, tune.slashDamage);
   strikeThings(m, p, p.x + fx * 1.7, p.z + fz * 1.7, tune.slashRange - 1.7, tune.slashDamage);
+}
+
+/** The smash comes down out of its spin: half a heart to every rival round about, thrown back from where it lands. */
+function smash(m: Match, p: Player): void {
+  const x = p.x + Math.sin(p.heading) * 1.2;
+  const z = p.z + Math.cos(p.heading) * 1.2;
+  m.events.push({ kind: "smash", x, y: p.y, z, player: p.id });
+  for (const o of inFront(m, p, tune.smashRange, -1)) pop(m, o, p.id, o.x - p.x, o.z - p.z, 2, tune.smashDamage);
+  strikeThings(m, p, x, z, tune.smashRange - 1.2, tune.smashDamage);
 }
 
 /** The special on the Mech Frog: it charges behind its shield (standing up as it goes, if it was a frog). */
@@ -5181,6 +5229,7 @@ function startShieldBash(m: Match, p: Player): void {
   p.bashT = tune.shieldBashTime + tune.shieldBashTail;
   p.throwCd = Math.max(p.throwCd, p.bashT);
   p.smgBurst = 0;
+  p.swings = p.smashT = 0;
   const fx = Math.sin(p.heading);
   const fz = Math.cos(p.heading);
   p.kx += fx * tune.shieldBashRush;
@@ -5191,7 +5240,11 @@ function startShieldBash(m: Match, p: Player): void {
 /** Each step for the Mech Frog: a swing that waited for it to stand up, and the bash's charge running into someone. */
 function stepMech(m: Match, p: Player, stunned: boolean): void {
   // A hit that makes it flinch breaks off the charge and the swing.
-  if (stunned) p.bashT = p.smgBurst = 0;
+  if (stunned) p.bashT = p.smgBurst = p.swings = p.smashT = 0;
+  if (p.smashT > 0) {
+    p.smashT = Math.max(0, p.smashT - STEP);
+    if (p.smashT <= 0 && !p.diving) smash(m, p);
+  }
   if (p.smgBurst > 0 && p.morphT <= 0) {
     p.smgBurst = 0;
     if (!p.diving) slash(m, p);
@@ -6525,6 +6578,7 @@ function respawn(m: Match, p: Player): void {
   p.bashT = 0;
   p.leaping = false;
   p.morphT = 0;
+  p.swings = p.swingT = p.smashT = 0;
   p.smokeT = 0;
   p.healTarget = -1;
   p.healTick = 0;

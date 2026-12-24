@@ -90,6 +90,60 @@ describe("the Mech Frog", () => {
     }
   });
 
+  it("the third swing in a row spins and comes down as a smash: half a heart to rivals all round, thrown back", () => {
+    const { m, me, foe } = setup();
+    const [x, z] = runway(8);
+    put(me, x, z);
+    // Behind it, out of a swing's reach.
+    put(foe, x, z - 2.5);
+    const seen: string[] = [];
+    let down = -1;
+    let third = -1;
+    for (let i = 0; i < 2.2 / STEP; i++) {
+      step(m, hold({ throwPressed: true }));
+      for (const e of m.events) {
+        if (e.kind === "slash") {
+          seen.push(`slash${e.n}`);
+          if (e.n === 2) third = i;
+          expect(foe.hp).toBe(foe.maxHp);
+        }
+        if (e.kind === "smash") {
+          seen.push("smash");
+          down = i;
+        }
+      }
+      if (down >= 0) break;
+    }
+    expect(seen).toEqual(["slash0", "slash1", "slash2", "smash"]);
+    expect((down - third) * STEP).toBeCloseTo(tune.smashTime, 1);
+    expect(foe.hp).toBe(foe.maxHp - 0.5);
+    expect(foe.kz).toBeLessThan(-1);
+    // Left too long between swings, it starts over; and a flinch breaks off the spin.
+    const again = setup();
+    put(again.me, x, z);
+    const n = () => again.m.events.flatMap((e) => (e.kind === "slash" ? [e.n] : []));
+    step(again.m, hold({ throwPressed: true }));
+    expect(n()).toEqual([0]);
+    run(again.m, NO_INPUT, tune.comboTime + 0.1);
+    step(again.m, hold({ throwPressed: true }));
+    expect(n()).toEqual([0]);
+    again.me.smashT = 0.2;
+    again.me.stun = 0.3;
+    step(again.m, NO_INPUT);
+    expect(again.me.smashT).toBe(0);
+  });
+
+  it("turns right round on its feet quicker than it steers", () => {
+    const { m, me } = setup();
+    put(me, ...runway(8));
+    let i = 0;
+    while (Math.cos(me.heading) > -0.95 && i < 120) {
+      step(m, hold({ dirZ: -1, dirX: 0.02 }));
+      i++;
+    }
+    expect(i * STEP).toBeLessThan((Math.PI / ANIMALS.frog.turnRate) * 0.8);
+  });
+
   it("the shield bash charges forward and takes one whole heart, once", () => {
     const { m, me, foe } = setup();
     const [x, z] = runway(12);
