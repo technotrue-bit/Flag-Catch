@@ -114,7 +114,7 @@ Play gate. The only thing that plays differently is the press that isn't lost, s
 The Bat got a bomber (#165) while this was waiting to go in: a wide plane that hunts from 2.4 m above its prey, with a belly gun that points down and level. Merging the two, by test and by eye (not judged again):
 
 - **Hunting something below you, the view climbs** to see it over your own back, and looks down more; for the bomber it climbs a little more again. Before this your own wings hid the rival 5 to 10 m ahead completely.
-- **A bomber below you isn't on your tail.** Its belly gun can't reach up at you, so climbing over one really does end the chase, and the warning now says so. Sniping, its nose gun does tip up, so that still counts.
+- **A bomber below you isn't on your tail.** Its belly gun can't reach up at you, so climbing over one really does end the chase, and the warning now says so. Flying its sniping run, its gun points down out of its side, so then it isn't on your tail from anywhere.
 - **Down the sniping sights, and looking back at your nuke,** the horizon stays level and the view doesn't swing after a rival.
 - A roll, a loop and a press held through a flinch work the same on the bomber as on any plane.
 

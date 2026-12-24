@@ -24,8 +24,9 @@ export const ONLINE_MAX = 8;
  * Bumped to 5 for the Night Bat's bomber: its guns and nuke ride in snapshots and events an older phone can't read.
  * Bumped to 6 for the Mech Frog: the two phones have to agree on how it moves and which form it's in.
  * Bumped to 7 for the Mech Frog's raised shield: a held button an older phone neither sends nor understands.
+ * Bumped to 8 for the Night Bat's side gun: sniping, the two have to agree that it flies straight on and the stick aims.
  */
-export const SETUP_VERSION = 7;
+export const SETUP_VERSION = 8;
 
 export interface Seat {
   team: Team;

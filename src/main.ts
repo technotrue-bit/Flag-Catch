@@ -16,6 +16,8 @@ import { Fx, noiseTexture } from "./fx";
 import { DogCam } from "./dogcam";
 import { StuntPress } from "./dogfight";
 import { type BlastEye, BlastView } from "./blastview";
+import { SideAim } from "./sideaim";
+import { UnderFire } from "./underfire";
 import { DriveGlow, groundStreak, sparkRate } from "./driveglow";
 import { DriveTrails, trailHeat } from "./drivetrail";
 import { Surface, TireCoat, Tracks, sprayStyle, wheelThrow } from "./spray";
@@ -101,8 +103,10 @@ import {
   coverOf,
   specialReady,
   muzzle,
+  snipeMount,
   snipeMuzzle,
-  snipeTarget,
+  snipeSide,
+  snipeSights,
   sniperCone,
   sniperTarget,
   step,
@@ -401,7 +405,7 @@ interface PlayerView {
   smokeAt?: number;
   aaK?: number;
   aaYaw?: number;
-  /** How far the Tank Turtle's barrel is shown tilted up. */
+  /** How far the Tank Turtle's barrel (or the Night Bat's sniping gun) is shown tilted up. */
   gunPitch?: number;
   /** Where the Tank Turtle's close-in gun is shown pointing (turn and tilt), and its kick from the last round (1 to 0). */
   closeYaw?: number;
@@ -411,6 +415,11 @@ interface PlayerView {
   tilt?: number;
   tiltSide?: number;
   flapAt?: number;
+  /** Sniping: how far it's banked over (1 to its left); and that gun: which side it's out of (1 left, -1 right, 0 put away), how far round, and its kick from the last round. */
+  sideBank?: number;
+  gunOut?: number;
+  gunYaw?: number;
+  gunKick?: number;
   /** The red cross a medic wears. */
   badge?: THREE.Group;
   animal: string;
@@ -1508,6 +1517,13 @@ const camWant = new THREE.Vector3();
 const camTarget = new THREE.Vector3();
 /** How far into the Tank Turtle's sniper view the camera is, 0 to 1. */
 let scopeK = 0;
+/** Where your Night Bat's side gun is aimed (see sideaim.ts), and that place as shown, eased after it. */
+const sideAim = new SideAim();
+const sideSpot = new THREE.Vector3();
+/** Who has been hitting you while you look down the Night Bat's scope (see underfire.ts). */
+const underFire = new UnderFire();
+/** Looking down the Night Bat's scope, where the view holds still and hits show as arrows round the rim. */
+const inBomberScope = () => scopeK > 0.3 && myPlayer().def.weapon === "belly";
 /** How far up (or down) the sniper barrel is shown pointing, eased after the sim's aimPitch. */
 let scopePitch = 0;
 const scopePos = new THREE.Vector3();
@@ -1581,16 +1597,26 @@ function placeCamera(blend: number): void {
   scopeLook.x += fz * swing;
   scopeLook.z -= fx * swing;
   if (scopeK > 0) {
-    // Out past the muzzle, looking straight down the barrel's line: round and up or down as it's aimed, so the
-    // middle of the view is where the round goes.
-    const [ux, uy, uz] = barrelDir(p.h, scopePitch);
-    const [mx, my, mz] = me.def.weapon === "belly" ? snipeMuzzle(p, p.h, scopePitch) : muzzle(p, p.h, scopePitch);
-    scopePos.set(mx + ux * 0.25, my + uy * 0.25, mz + uz * 0.25);
-    scopePos.y = Math.max(scopePos.y, surfaceHeight(scopePos.x, scopePos.z) + 0.6);
-    camera.position.lerp(scopePos, scopeK);
-    // On the way in it swings up over the turtle's helmet rather than through it.
-    camera.position.y += Math.sin(Math.PI * scopeK) * 1.4;
-    scopeLook.lerp(camTarget.set(scopePos.x + ux * 60, scopePos.y + uy * 60, scopePos.z + uz * 60), scopeK);
+    if (me.def.weapon === "belly") {
+      // Out of the bomber's side, past the muzzle, looking down at the place on the ground it's aimed at (where that is
+      // drawn: the ground curves away with distance, see dip).
+      const at = sightDir(p);
+      const [mx, my, mz] = snipeMuzzle(p, p.h, wrapAngle(at.yaw - p.h), at.pitch);
+      scopePos.set(mx, Math.max(my, surfaceHeight(mx, mz) + 0.6), mz);
+      camera.position.lerp(scopePos, scopeK);
+      scopeLook.lerp(camTarget.set(sideSpot.x, sideSpot.y - dip(sideSpot.x - scopePos.x, sideSpot.z - scopePos.z), sideSpot.z), scopeK);
+    } else {
+      // Out past the muzzle, looking straight down the barrel's line: round and up or down as it's aimed, so the
+      // middle of the view is where the round goes.
+      const [ux, uy, uz] = barrelDir(p.h, scopePitch);
+      const [mx, my, mz] = muzzle(p, p.h, scopePitch);
+      scopePos.set(mx + ux * 0.25, my + uy * 0.25, mz + uz * 0.25);
+      scopePos.y = Math.max(scopePos.y, surfaceHeight(scopePos.x, scopePos.z) + 0.6);
+      camera.position.lerp(scopePos, scopeK);
+      // On the way in it swings up over the turtle's helmet rather than through it.
+      camera.position.y += Math.sin(Math.PI * scopeK) * 1.4;
+      scopeLook.lerp(camTarget.set(scopePos.x + ux * 60, scopePos.y + uy * 60, scopePos.z + uz * 60), scopeK);
+    }
   }
   if (blastView.k > 0) {
     const e = blastEye;
@@ -1608,6 +1634,14 @@ function placeCamera(blend: number): void {
   shakeAt(Math.min(1, shake * 1.25) * settings.shake, performance.now() / 1000, shakeOut);
   // Reduce motion keeps the shake you chose but drops the springy kick and the roll.
   const sway = settings.reduceMotion ? 0 : 1;
+  // Down the Night Bat's scope, zoomed in and still flying, a shake loses you what you're aiming at: hardly any.
+  if (me.def.weapon === "belly" && scopeK > 0) {
+    const still = 1 - 0.88 * scopeK;
+    shakeOut.x *= still;
+    shakeOut.y *= still;
+    shakeOut.roll *= still;
+    for (const s of [kick.x, kick.y, kick.z]) s.x *= still;
+  }
   camera.position.x += -fz * shakeOut.x + kick.x.x * sway;
   camera.position.y += shakeOut.y + kick.y.x * sway;
   camera.position.z += fx * shakeOut.x + kick.z.x * sway;
@@ -1619,7 +1653,28 @@ function placeCamera(blend: number): void {
 
 /** The way the view faces: behind you, and swung round after your rival in a dogfight (not down the sniper's sights). */
 function viewYaw(): number {
-  return camYaw + dogCam.yaw * dogCam.k * (1 - scopeK);
+  // Out of the Night Bat's side it faces the way its gun does.
+  const aside = scopeK > 0 && myPlayer().def.weapon === "belly" ? wrapAngle(sightDir(drawn(myPlayer())).yaw - camYaw) * scopeK : 0;
+  return camYaw + dogCam.yaw * dogCam.k * (1 - scopeK) + aside;
+}
+
+/** Which way your Night Bat's side gun looks from where the bomber is drawn at `at`: to the place it's aimed at. */
+function sightDir(at: { x: number; y: number; z: number; h: number }): { yaw: number; pitch: number; d: number } {
+  const [x, y, z] = snipeMount(at, at.h, sideAim.side || snipeSide(myPlayer()));
+  const flat = Math.hypot(sideSpot.x - x, sideSpot.z - z);
+  return { yaw: Math.atan2(sideSpot.x - x, sideSpot.z - z), pitch: Math.atan2(sideSpot.y - y, Math.max(0.1, flat)), d: Math.hypot(flat, sideSpot.y - y) };
+}
+
+/** Whether you're holding your Night Bat in its sniping position (as sim.ts has it, ahead of the host on another phone). */
+function holdingSide(me: Player): boolean {
+  return me.def.weapon === "belly" && me.gunMode === 1 && me.out <= 0 && me.stun <= 0 && controls.fire && !controls.boost && !controls.dive && me.rollT <= 0 && me.loopT <= 0;
+}
+
+/** The side to snipe out of: the way the stick leans, or with it level the side the nearest rival it could reach is on. */
+function pickSide(me: Player): 1 | -1 {
+  if (Math.abs(controls.steerX) > 0.3) return controls.steerX > 0 ? -1 : 1;
+  const near = snipeSights(match, me, 0)[0];
+  return near && wrapAngle(Math.atan2(near.x - me.x, near.z - me.z) - me.heading) < 0 ? -1 : 1;
 }
 
 function humanInput(): Input {
@@ -1738,9 +1793,21 @@ function humanInput(): Input {
     // On the ground the ROLL key and button are COVER: round behind a teammate's raised blade.
     roll = 1;
   }
+  // The Night Bat sniping (FIRE held on that gun): it flies itself, and the stick moves the sights over the ground.
+  let sidePitch: number | undefined;
+  if (holdingSide(me)) {
+    if (!sideAim.side) sideAim.start(me, pickSide(me), surfaceHeight);
+    // Not till the view is out of its side: the stick was still flying the bomber.
+    const live = me.scopeT >= tune.snipeSet;
+    const [yaw, pitch] = sideAim.step(me, live ? controls.steerX : 0, live ? controls.steerY : 0, STEP, surfaceHeight);
+    dirX = Math.sin(yaw);
+    dirZ = Math.cos(yaw);
+    sidePitch = pitch;
+    climb = 0;
+  } else sideAim.stop();
   // The Tank Turtle aiming its cannon (FIRE held): the stick looks round instead of driving. Left and right swing the
   // barrel round, up and down tilt it. Let go of FIRE and it holds still where it was aimed till the shot is off.
-  let aimPitch: number | undefined;
+  let aimPitch = sidePitch;
   if (me.def.weapon === "sniper" && me.out <= 0) {
     if (controls.fire && me.stun <= 0) {
       if (!scopeAiming) {
@@ -2353,7 +2420,13 @@ function handleEvents(silent = false): void {
       case "snipe": {
         const big = e.n >= 4;
         if (near > 0.01) sfx.snipe(pan, mine ? 1 : near, e.n);
-        fx.muzzle(e.x, e.y, e.z, match.players[e.player]?.heading ?? 0, big ? 2 : 1);
+        // (Your own, down the scope, is right at the lens: only a flicker of it.)
+        const by = match.players[e.player];
+        const way = by ? by.heading + by.closeYaw : 0;
+        if (!(mine && inBomberScope())) fx.muzzle(e.x, e.y, e.z, way, big ? 2 : 1);
+        else if (big) fx.muzzle(e.x, e.y, e.z, way, 0.6);
+        const gunner = views[e.player];
+        if (gunner) gunner.gunKick = 1;
         recoil(e.player, big ? 6 : 2);
         if (big && !mine) fx.burst(e.x, e.y, e.z, SMOKE, 7, 4, 4, 0.3);
         if (mine) {
@@ -2366,7 +2439,7 @@ function handleEvents(silent = false): void {
       case "gunSwap":
         if (near > 0.01) sfx.gunSwap(pan, mine ? 1 : near * 0.6, e.n === 1);
         if (mine) {
-          hud.call(e.n === 1 ? "SNIPER: 1, 2, 3, BIG SHOT" : "BELLY GUN", e.n === 1 ? "#ff8fa3" : "#ffb347");
+          hud.call(e.n === 1 ? "SNIPER: HOLD FIRE AND AIM" : "BELLY GUN", e.n === 1 ? "#ff8fa3" : "#ffb347");
           buzz(20);
         }
         break;
@@ -2845,6 +2918,16 @@ function handleEvents(silent = false): void {
         break;
       case "hit": {
         if (near > 0.01) sfx.block(pan, near);
+        // Down the scope the lens is at your own muzzle: the star and scraps of a hit on you would only blind you, so
+        // the arrows round the rim tell you instead.
+        if (mine && inBomberScope()) {
+          if (e.by >= 0) underFire.note(e.by, match.time);
+          if (!silent) {
+            hud.flash("rgba(255,79,94,.6)", e.hp <= 1 ? 0.6 : 0.3);
+            buzz(50);
+          }
+          break;
+        }
         if (!silent) hitLanded(e, pan, (e.dmg ?? 1) >= 2);
         const p = match.players[e.player];
         if (p) {
@@ -3297,7 +3380,8 @@ function syncViews(t: number, dt: number): void {
     const full = tumbling || p.id === mineId || dist <= nearReach || (p.carrying >= 0 && dist < LOD_RANGE) || tags.has(p.id);
     const token = !full && dist > TOKEN_RANGE && p.carrying < 0;
     v.shown = !far;
-    r.root.visible = !far && full;
+    // The view goes down into the Night Bat's sights through its own cockpit: the plane steps aside for it.
+    r.root.visible = !far && full && !(p.id === mineId && p.def.weapon === "belly" && scopeK > 0.45);
     v.ring.visible = !far && !tumbling;
     if (v.badge) v.badge.visible = p.medic;
     // Shield bubble or Star glow while one runs.
@@ -3863,7 +3947,10 @@ function syncViews(t: number, dt: number): void {
         const flown = (bigShot || (sniper && bomber) ? tune.snipeLife : sniper ? tune.sniperLife : heavy ? HEAVY_LIFE : bomber ? tune.bellyLife : tune.minigunLife) - f.life;
         mesh.scale.z = Math.max(0.3, Math.min(bigShot ? 13 : sniper ? 9 : heavy ? 2.2 : 6, Math.hypot(f.vx, f.vy, f.vz) * Math.min(heavy ? 0.05 : bigShot ? 0.16 : 0.1, flown)));
         // Your own, down the scope: its tail stops short of the lens rather than filling the view.
-        if (bomber && scopeK > 0.3 && f.owner === meId) mesh.scale.z = Math.max(0.3, Math.min(mesh.scale.z, mesh.position.distanceTo(camera.position) - 7));
+        if (bomber && scopeK > 0.3 && f.owner === meId) {
+          mesh.scale.z = Math.max(0.3, Math.min(mesh.scale.z, mesh.position.distanceTo(camera.position) - 7));
+          if (sniper) mesh.scale.x = mesh.scale.y = 0.25;
+        }
         if (bigShot) {
           // The one long one: smoke rolls off it all the way, and embers.
           mesh.userData.owed = fx.trail(f.x, f.y, f.z, f.vx, f.vy, f.vz, dt, "#ff7a4a", 0.55, mesh.userData.owed ?? 0);
@@ -4575,9 +4662,9 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
       r.turret.rotation.y = v.aaYaw;
     }
   }
-  if (r.gun) {
+  if (r.gun && p.def.weapon !== "belly") {
     // The sniper barrel tilts up and down as it's aimed.
-    v.gunPitch = (v.gunPitch ?? 0) + (gunTilt(p) - (v.gunPitch ?? 0)) * Math.min(1, dt * 14);
+    v.gunPitch = (v.gunPitch ?? 0) + (p.aimPitch - (v.gunPitch ?? 0)) * Math.min(1, dt * 14);
     r.gun.rotation.x = -v.gunPitch;
   }
   if (r.closeGun && p.def.closeGun) {
@@ -4802,20 +4889,11 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   r.wings.forEach((w, i) => (w.rotation.z = (i % 2 === 0 ? 1 : -1) * flap));
 }
 
-/** How far up the gun in front points. Another phone isn't told a rival Night Bat's, so it works that out the same way. */
-function gunTilt(p: Player): number {
-  if (net?.role !== "guest" || p.def.weapon !== "belly" || p.id === myId()) return p.aimPitch;
-  const aim = p.gunMode === 1 && p.scopeT > 0 && p.out <= 0 ? snipeTarget(match, p) : undefined;
-  if (!aim) return 0;
-  const [mx, my, mz] = snipeMuzzle(p, p.heading, 0);
-  return Math.atan2(aim.y - my, Math.hypot(aim.x - mx, aim.z - mz));
-}
-
 const bellyWay = new THREE.Vector3();
 const bellyTurn = new THREE.Quaternion();
 /**
  * The Night Bat's bomber, over the way every flyer moves: it tilts over toward whoever its belly turret is on, nose
- * down, with the turret swinging onto them; holds level and steady to snipe; its propellers spin; and its bat wingtips
+ * down, with the turret swinging onto them; banks over onto the side its sniping gun is out of; its propellers spin; and its bat wingtips
  * beat slow and heavy (harder as it climbs with its nuke). Returns how far they're flapped.
  */
 function bomberPose(v: PlayerView, p: Player, t: number, dt: number, flap: number): number {
@@ -4823,7 +4901,8 @@ function bomberPose(v: PlayerView, p: Player, t: number, dt: number, flap: numbe
   const flying = !p.onSurface && p.out <= 0;
   const firing = flying && p.gunMode === 0 && p.tiltT > 0;
   const sniping = flying && p.gunMode === 1 && p.scopeT > 0;
-  let yaw = p.closeYaw;
+  // (Sniping, closeYaw is the side gun's.)
+  let yaw = p.gunMode === 1 ? 0 : p.closeYaw;
   let pitch = p.closePitch;
   if (net?.role === "guest" && p.id !== myId()) {
     const aim = firing ? bellyTarget(match, p) : null;
@@ -4840,7 +4919,10 @@ function bomberPose(v: PlayerView, p: Player, t: number, dt: number, flap: numbe
     r.body.rotation.z -= (v.tiltSide ?? 1) * v.tilt * 0.5;
     r.body.rotation.x += v.tilt * 0.26;
   }
-  if (sniping) r.body.rotation.x -= 0.1;
+  const side = snipeSide(p);
+  v.sideBank = (v.sideBank ?? 0) + ((sniping ? side : 0) - (v.sideBank ?? 0)) * Math.min(1, dt * 6);
+  if (!v.stunt) r.body.rotation.z -= v.sideBank * 0.5;
+  if (r.gun) sideGun(v, r.gun, r.body, p, side, sniping, dt);
   if (r.closeGun) {
     // Where it points in the world, turned into the tilted bomber's own terms.
     v.closeKick = Math.max(0, (v.closeKick ?? 0) - dt * 14);
@@ -4861,6 +4943,28 @@ function bomberPose(v: PlayerView, p: Player, t: number, dt: number, flap: numbe
   if (p.onSurface) return -0.16 + Math.sin(v.flapAt) * 0.12;
   if (p.boostOn) return 0.1 + Math.sin(v.flapAt) * 0.06;
   return -0.1 + Math.sin(v.flapAt) * (sniping ? 0.12 : firing ? 0.24 : 0.42 + climb * 0.16);
+}
+
+/**
+ * The Night Bat's sniping gun: put away inside the bomber while it's on the belly turret; else out of the side it last
+ * fired from, lying along it, and swung out and down at what it's aimed at to snipe. It kicks back with each round.
+ */
+function sideGun(v: PlayerView, gun: THREE.Object3D, body: THREE.Object3D, p: Player, side: 1 | -1, sniping: boolean, dt: number): void {
+  const out = p.gunMode === 1 ? 1 : 0;
+  // Changing sides it slides through to the other.
+  v.gunOut = (v.gunOut ?? 0) + (out * side - (v.gunOut ?? 0)) * Math.min(1, dt * 12);
+  const ease = Math.min(1, dt * 14);
+  v.gunYaw = (v.gunYaw ?? 0) + ((sniping ? p.closeYaw : side * 0.22 * out) - (v.gunYaw ?? 0)) * ease;
+  v.gunPitch = (v.gunPitch ?? 0) + ((sniping ? p.aimPitch : 0) - (v.gunPitch ?? 0)) * ease;
+  v.gunKick = Math.max(0, (v.gunKick ?? 0) - dt * 5);
+  const c = Math.cos(v.gunPitch);
+  bellyWay.set(Math.sin(v.gunYaw) * c, Math.sin(v.gunPitch), Math.cos(v.gunYaw) * c);
+  // Where it points in the world, turned into the banked bomber's own terms.
+  if (sniping) bellyWay.applyQuaternion(bellyTurn.setFromEuler(body.rotation).invert());
+  gun.rotation.set(-Math.asin(Math.max(-1, Math.min(1, bellyWay.y))), Math.atan2(bellyWay.x, bellyWay.z), 0);
+  const base = (gun.userData.base ??= gun.position.clone()) as THREE.Vector3;
+  gun.position.set(base.x * v.gunOut, base.y, base.z).addScaledVector(bellyWay, -v.gunKick * 0.22);
+  gun.visible = Math.abs(v.gunOut) > 0.1;
 }
 
 /**
@@ -5211,9 +5315,9 @@ function drawFrame(now: number): void {
   } else alpha = 1;
   const me = myPlayer();
   // Aiming the Tank Turtle's cannon, the view swings in behind the barrel and zooms in.
-  // (The Night Bat in its sniping position too, down its chin gun, zoomed in less: it's still flying.)
+  // (The Night Bat in its sniping position too, out of its side, once it has banked over; zoomed in less: it's still flying.)
   const batSnipes = me.def.weapon === "belly" && me.gunMode === 1;
-  const scoped = phase === "play" && !hud.paused && me.out <= 0 && (batSnipes ? me.stun <= 0 && controls.fire : me.def.weapon === "sniper" && (me.scopeT > 0 || me.snipeQueued || (controls.fire && me.stun <= 0)));
+  const scoped = phase === "play" && !hud.paused && me.out <= 0 && (batSnipes ? holdingSide(me) && me.scopeT >= tune.snipeSet : me.def.weapon === "sniper" && (me.scopeT > 0 || me.snipeQueued || (controls.fire && me.stun <= 0)));
   if (scoped !== wasScoped) {
     wasScoped = scoped;
     if ((me.def.weapon === "sniper" || batSnipes) && phase === "play") sfx.scope(scoped);
@@ -5221,6 +5325,11 @@ function drawFrame(now: number): void {
   scopeK += ((scoped ? 1 : 0) - scopeK) * Math.min(1, dt * 7);
   if (scopeK < 0.002) scopeK = 0;
   scopePitch += (me.aimPitch - scopePitch) * Math.min(1, dt * 30);
+  if (sideAim.side) {
+    camTarget.set(sideAim.x, sideAim.y, sideAim.z);
+    if (scopeK <= 0) sideSpot.copy(camTarget);
+    else sideSpot.lerp(camTarget, Math.min(1, dt * 24));
+  }
   // On another phone this one times its own aim for the sights (see showScope).
   if (controls.fire && me.stun <= 0 && me.def.weapon === "sniper") guestScopeT += dt;
   else if (!me.snipeQueued) guestScopeT = 0;
@@ -5292,7 +5401,7 @@ function drawFrame(now: number): void {
   // The view widens with speed and kicks on big moments, unless Reduce motion holds it steady.
   const runFov = phase === "play" && !settings.reduceMotion ? baseFov + Math.max(chase * CHASE_FOV, Math.min(6, Math.max(0, me.speed) * 0.3)) + (me.turboT > 0 ? 3 : 0) + SURGE.fov * surge.x * (settings.calm ? 0.5 : 1) + (me.boostOn ? 7 : 0) + (flies(me.def) ? rush.strength * 5 : 0) + fovKick * (settings.calm ? 0.4 : 1) : baseFov;
   // The sniper view zooms in to well under half the usual width.
-  const wantFov = runFov + (baseFov * (me.def.weapon === "belly" ? 0.58 : 0.42) - runFov) * scopeK;
+  const wantFov = runFov + (baseFov * (me.def.weapon === "belly" ? 0.72 : 0.42) - runFov) * scopeK;
   if (Math.abs(wantFov - camera.fov) > 0.05) {
     camera.fov += (wantFov - camera.fov) * Math.min(1, dt * (4 + 10 * Math.min(1, surge.x)));
     camera.updateProjectionMatrix();
@@ -5923,45 +6032,59 @@ function showScope(me: Player, live: boolean): void {
     }
   }
 }
-/** The Night Bat's sniping sights: the same scope, counting 1, 2, 3 and the big one. It aims itself up and down. */
+/**
+ * The Night Bat's sniping sights, looking down out of its side: the same scope, on the place its rounds will go. They
+ * mark who is about, and never go to anyone by themselves.
+ */
 function showBomberScope(me: Player, live: boolean): void {
   if (scopeK <= 0 || !live || me.gunMode !== 1) {
+    underFire.clear();
     hud.scope(null);
     return;
   }
-  const aim = snipeTarget(match, me);
-  const at = drawn(me);
-  const [ux, uy, uz] = barrelDir(at.h, scopePitch);
-  const [mx, my, mz] = snipeMuzzle(at, at.h, scopePitch);
-  projected.set(mx + ux * 60, my + uy * 60, mz + uz * 60).project(camera);
-  const deg = Math.round((scopePitch * 180) / Math.PI);
+  const at = { ...drawn(me) };
+  const look = sightDir(at);
+  // Every rival the gun could reach out of this side gets a mark: over its head in the glass, or at the rim toward it.
+  const spots: Array<{ x: number; y: number }> = [];
+  for (const o of snipeSights(match, me, sideAim.side || snipeSide(me)).slice(0, 8)) {
+    const s = drawn(o);
+    const spot = onView(s.x, s.y + 2.1, s.z);
+    if (spot) spots.push(spot);
+  }
+  const danger = underFire.read(match.time, at, me.hp, look.yaw, (id) => {
+    const o = match.players[id];
+    return o && o.out <= 0 ? { x: o.x, y: o.y, z: o.z, flying: flies(o.def) } : undefined;
+  });
+  // The view looks straight at that place, once it has swung round to it.
+  const cross = scopeK > 0.98 ? onView(sideSpot.x, sideSpot.y, sideSpot.z) : null;
+  const deg = Math.round((look.pitch * 180) / Math.PI);
   const big = me.snipeN >= 3;
+  // What it's waiting on: time to aim, or the next round.
+  const wait = Math.max(me.throwCd, tune.snipeSet + tune.snipeAim - me.scopeT);
+  const secs = wait > 0.05 ? ` IN ${wait.toFixed(1)}` : "";
   hud.scope({
     k: scopeK,
-    x: viewRect.left + (projected.x * 0.5 + 0.5) * viewRect.width,
-    y: viewRect.top + (-projected.y * 0.5 + 0.5) * viewRect.height,
+    x: cross?.x ?? viewRect.left + viewRect.width / 2,
+    y: cross?.y ?? viewRect.top + viewRect.height / 2,
     rect: viewRect,
-    ring: (Math.tan(tune.snipeCone) / Math.tan((camera.fov * Math.PI) / 360)) * (viewRect.height / 2),
+    // As wide as what the round takes in when it lands.
+    ring: (((big ? tune.bigShotRadius : 1.1) / Math.max(4, look.d)) / Math.tan((camera.fov * Math.PI) / 360)) * (viewRect.height / 2),
     steady: big,
-    onTarget: !!aim,
-    range: aim ? `${Math.round(aim.d)} m` : "--- m",
-    tilt: deg > 0 ? `UP ${deg}°` : deg < 0 ? `DOWN ${-deg}°` : "LEVEL",
+    onTarget: false,
+    range: `${Math.round(look.d)} m`,
+    tilt: `DOWN ${-deg}°`,
     turret: "",
-    text: big ? (me.throwCd > 0 ? `BIG SHOT IN ${me.throwCd.toFixed(1)}` : "BIG SHOT") : me.snipeN === 0 && me.throwCd > tune.snipeGap ? `RELOADING ${me.throwCd.toFixed(1)}` : `SHOT ${me.snipeN + 1} OF 3, THEN THE BIG ONE`,
+    text: big ? `BIG SHOT${secs}` : `SHOT ${me.snipeN + 1} OF 3${secs}`,
+    spots,
+    hits: danger.arrows,
+    warning: danger.warning,
   });
-  if (!aim) return;
-  const to = aim.target;
-  projected.set(to ? to.x : aim.x, to ? to.y + 0.9 : aim.y, to ? to.z : aim.z);
-  projected.y -= dip(projected.x - camera.position.x, projected.z - camera.position.z);
-  projected.project(camera);
-  if (projected.z > 1) return;
-  hud.lockOn({
-    x: viewRect.left + (projected.x * 0.5 + 0.5) * viewRect.width,
-    y: viewRect.top + (-projected.y * 0.5 + 0.5) * viewRect.height,
-    progress: 1,
-    locked: big,
-    label: big ? "BIG SHOT" : "ON TARGET",
-  });
+}
+/** Where a point in the world is on the page, or null behind the camera. */
+function onView(x: number, y: number, z: number): { x: number; y: number } | null {
+  projected.set(x, y - dip(x - camera.position.x, z - camera.position.z), z).project(camera);
+  if (projected.z > 1) return null;
+  return { x: viewRect.left + (projected.x * 0.5 + 0.5) * viewRect.width, y: viewRect.top + (-projected.y * 0.5 + 0.5) * viewRect.height };
 }
 /** On another phone: how long FIRE has been held on the Tank Turtle's cannon (the host keeps the real count). */
 let guestScopeT = 0;
