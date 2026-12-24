@@ -39,6 +39,7 @@ export function riderFacts(a: AnimalDef): RiderFacts {
   if (a.weapon === "net") attack = "Lock-on stun net, and a heal beam";
   else if (a.special === "healbeam") attack = "Hold-to-heal beam for teammates";
   else if (a.weapon === "minigun") attack = "Confetti minigun in heavy streams";
+  else if (a.weapon === "belly") attack = "Belly gun, or sniper shots: 1, 2, 3, BIG";
   else if (a.weapon === "sniper") attack = a.closeGun ? "Sniper, and an automatic close gun" : "Sniper: hold to aim, let go to fire";
   else if (a.cls === "air") attack = a.special === "glidedive" ? "Confetti spray, and a water boost" : "Confetti spray, and bombs on JUMP";
   else if (a.weapon === "shotgun") attack = "Confetti shotgun, best up close";
@@ -53,6 +54,7 @@ export function riderFacts(a: AnimalDef): RiderFacts {
   else if (a.ability === "aaturret") special = "TURRET: 3 anti-air missiles, SMOKE";
   else if (a.dive) special = "DIVE: slips under, out of reach";
   else if (a.cls === "water") special = "HOP: timed hops cross dry land";
+  else if (a.special === "nuke") special = "BOMB, and a NUKE at 30 knockouts";
   else if (a.special === "jetmissile") special = "MISSILE: hold to lock, tap to fire";
   else if (a.cls === "air") special = "BOMB: drops bombs from the air";
   else special = "No special: it's all speed";

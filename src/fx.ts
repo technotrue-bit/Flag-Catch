@@ -62,8 +62,8 @@ export class Fx {
    * A bomb (or, `small`, a grenade) going off at (x, y, z): the flash, fireball, smoke, sparks, shock ring and scorch
    * of Blasts, and a few chunks of dirt and hot embers thrown out.
    */
-  blast(x: number, y: number, z: number, small: boolean): void {
-    this.blasts.spawn(x, y, z, small, this.amount);
+  blast(x: number, y: number, z: number, small: boolean, reach?: number): void {
+    this.blasts.spawn(x, y, z, small, this.amount, reach);
     this.burst(x, y + 0.4, z, ["#4a3d3a", "#6b5646", "#ffb347", "#ffd166"], small ? 10 : 16, small ? 9 : 11, 16, small ? 0.12 : 0.15);
   }
 
@@ -225,7 +225,7 @@ const SCORCH = 1;
 const LIT = 2;
 
 /** A small tiling cloud noise (two octaves of smooth value noise), for ragged edges that eat away. */
-function noiseTexture(): THREE.DataTexture {
+export function noiseTexture(): THREE.DataTexture {
   const n = 64;
   const lattice = (cells: number, seed: number) => {
     const v = new Float32Array(cells * cells);
@@ -766,13 +766,15 @@ class Blasts {
   }
 
   /** One explosion at (x, y, z); `small` for a grenade's. `amount` thins the pieces (Calm effects, Low graphics). */
-  spawn(x: number, y: number, z: number, small: boolean, amount: number): void {
+  spawn(x: number, y: number, z: number, small: boolean, amount: number, reach = small ? 5 : 6): void {
     const t = this.time;
+    // One that reaches less than the usual (the Night Bat's big shell) is a smaller, tighter burst.
+    const fit = Math.sqrt(reach / (small ? 5 : 6));
     // No two alike: each bursts out its own way, and ones going off together (a volley of grenades) take turns at big,
     // small and between, so they read as one uneven chain and not a row of copies. Looks only: the shock ring always
     // runs out to the real reach.
     this.chain = t - this.litAt < 0.4 ? this.chain + 1 : 0;
-    const s = (small ? 1 : 1.3) * [1.3, 0.72, 1][this.chain % 3] * (0.93 + Math.random() * 0.14);
+    const s = fit * (small ? 1 : 1.3) * [1.3, 0.72, 1][this.chain % 3] * (0.93 + Math.random() * 0.14);
     const lean = Math.random() * Math.PI * 2;
     const leanX = Math.cos(lean) * 2.6 * s;
     const leanZ = Math.sin(lean) * 2.6 * s;
@@ -851,9 +853,9 @@ class Blasts {
       const h = 1.2;
       const nx = -(surfaceHeight(x + h, z) - surfaceHeight(x - h, z)) / (2 * h);
       const nz = -(surfaceHeight(x, z + h) - surfaceHeight(x, z - h)) / (2 * h);
-      this.marks.add([x, ground, z, t], [nx, 1, nz, 0.6], [(small ? 6 : 8), 0, LIT, r()], [1.6, 0.62, 0.12, 0.85]);
-      this.marks.add([x, ground, z, t], [nx, 1, nz, 0.34], [0.6, (small ? 5 : 6) * 1.05, RING, r()], [1, 0.9, 0.62, 0.9]);
-      this.marks.add([x, ground, z, t], [nx, 1, nz, 7], [small ? 2.8 : 3.6, 0, SCORCH, r()], [0.07, 0.05, 0.055, 0.72]);
+      this.marks.add([x, ground, z, t], [nx, 1, nz, 0.6], [(small ? 6 : 8) * fit, 0, LIT, r()], [1.6, 0.62, 0.12, 0.85]);
+      this.marks.add([x, ground, z, t], [nx, 1, nz, 0.34], [0.6, reach * 1.05, RING, r()], [1, 0.9, 0.62, 0.9]);
+      this.marks.add([x, ground, z, t], [nx, 1, nz, 7], [(small ? 2.8 : 3.6) * fit, 0, SCORCH, r()], [0.07, 0.05, 0.055, 0.72]);
     }
   }
 

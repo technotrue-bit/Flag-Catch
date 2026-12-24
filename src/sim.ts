@@ -3325,6 +3325,28 @@ function steerHeli(m: Match, p: Player, input: Input, mag: number, back: boolean
   p.speed += clamp(target - p.speed, -rate * STEP, rate * STEP);
 }
 
+/** Whether there's a flag to grab (or a fallen one of ours to save) or an item to pick up close by, about where `p` is flying. */
+function takesBelow(m: Match, p: Player): boolean {
+  const fx = Math.sin(p.heading);
+  const fz = Math.cos(p.heading);
+  const near = (x: number, z: number): boolean => {
+    const dx = x - p.x;
+    const dz = z - p.z;
+    const d2 = dx * dx + dz * dz;
+    // On its way over it (or right on top of it): not one it's passing or has left behind.
+    return d2 < 13 * 13 && (d2 < 9 || dx * fx + dz * fz > 0.8 * Math.sqrt(d2));
+  };
+  for (const f of m.flags) {
+    const mine = f.team === p.team ? f.state === "dropped" : f.state !== "carried" && p.carrying < 0 && p.grabCd <= 0;
+    if (mine && near(f.x, f.z)) return true;
+  }
+  if (p.item === null) {
+    for (const s of m.stations) if (s.cd <= 0 && near(s.x, s.z)) return true;
+    for (const c of m.craters) if (c.item && near(c.x, c.z)) return true;
+  }
+  return false;
+}
+
 function fly(m: Match, p: Player, climb: number): void {
   const surf = m.field.surfaceAt(p.x, p.z);
   const skimming = p.def.special === "glidedive" && p.glideDiveT > 0 && m.field.isWater(p.x, p.z) && !m.field.lava;
@@ -3346,7 +3368,9 @@ function fly(m: Match, p: Player, climb: number): void {
   p.alt = clamp(skimming ? tune.flyHeight : p.alt, landable ? 0 : tune.flyHeight, Math.max(tune.flyHeight, top));
   // Up and over in a loop: it rises to loopHeight at the top and comes back down to where it started.
   const rise = p.loopT > 0 ? tune.loopHeight * Math.sin(Math.PI * (1 - p.loopT / tune.loopTime)) : 0;
-  const cruise = (skimming ? 0.85 : p.alt) + rise;
+  // Cruising high, the bomber dips by itself over a flag or an item it can take, and climbs back after.
+  const dips = !!p.def.highFlyer && !nuking && climb <= 0.05 && p.alt > tune.flyHeight && p.alt <= p.def.highFlyer.cruise + 1.5 && takesBelow(m, p);
+  const cruise = (skimming ? 0.85 : dips ? tune.flyHeight : p.alt) + rise;
   const gap = surf + cruise - p.y;
   if (p.loopT > 0) {
     // The loop flies its own path; nothing eases it.
@@ -4494,7 +4518,7 @@ function stepBelly(m: Match, p: Player, trigger: boolean): void {
  * closest, led by its motion. It reaches as far as its rounds fly, round to tune.bellyArc either side of the nose (and
  * all the way round straight below), down to the ground and up to level, never above.
  */
-function bellyTarget(m: Match, p: Player): [number, number, number] | null {
+export function bellyTarget(m: Match, p: Player): [number, number, number] | null {
   const [x0, y0, z0] = bellyMount(p);
   const reach = tune.bellySpeed * tune.bellyLife * 0.95;
   // A CPU's eye is on what's in front of it.
@@ -4527,7 +4551,7 @@ function bellyTarget(m: Match, p: Player): [number, number, number] | null {
 /** The nose gun's muzzle in the sniping position, tipped `pitch` from level. */
 export function snipeMuzzle(p: { x: number; y: number; z: number }, heading: number, pitch: number): [number, number, number] {
   const [ux, uy, uz] = barrelDir(heading, pitch);
-  return [p.x + Math.sin(heading) * 1.2 + ux * 0.9, p.y + 0.35 + uy * 0.9, p.z + Math.cos(heading) * 1.2 + uz * 0.9];
+  return [p.x + Math.sin(heading) * 1.2 + ux * 0.9, p.y + 0.52 + uy * 0.9, p.z + Math.cos(heading) * 1.2 + uz * 0.9];
 }
 
 /**
@@ -4538,7 +4562,7 @@ export function snipeTarget(m: Match, p: Player): { target: Player | null; x: nu
   const [mx, my, mz] = snipeMuzzle(p, p.heading, p.aimPitch);
   let best: { target: Player | null; x: number; y: number; z: number; d: number } | undefined;
   let bestScore = Infinity;
-  const cone = tune.snipeCone * (p.cpu ? 0.5 : 1);
+  const cone = tune.snipeCone * (p.cpu ? 0.8 : 1);
   const look = (target: Player | null, x: number, y: number, z: number, vx: number, vy: number, vz: number) => {
     const flat = Math.hypot(x - mx, z - mz);
     const d = Math.hypot(flat, y - my);
@@ -9805,15 +9829,13 @@ function cpuBomberGun(m: Match, p: Player, sk: Skill): boolean {
   return p.firing;
 }
 
-/** Whether a CPU Night Bat changes guns: the sniping position for a rival on the ground well off, the turret for the rest. */
+/** Whether a CPU Night Bat changes guns: the turret for a rival close by or with a flag aboard, the sniping position as it crosses the map. */
 function cpuSwapsGun(m: Match, p: Player, sk: Skill): boolean {
   if (p.specialCd > 0 || p.stun > 0) return false;
   const foe = p.foe >= 0 ? m.players[p.foe] : undefined;
-  let want = 0;
-  if (foe && foe.out <= 0 && !flies(foe.def) && p.carrying < 0 && sk.tactics > 0.3) {
-    const d = Math.hypot(foe.x - p.x, foe.z - p.z);
-    want = d > 36 && d < 75 ? 1 : d < 27 ? 0 : p.gunMode;
-  }
+  const d = foe && foe.out <= 0 ? Math.hypot(foe.x - p.x, foe.z - p.z) : 99;
+  // Easy ones stay on the turret.
+  const want = p.carrying >= 0 || sk.tactics <= 0.3 || d < 27 ? 0 : d > 34 ? 1 : p.gunMode;
   return want !== p.gunMode && mindRand(p.mind) < 0.05;
 }
 

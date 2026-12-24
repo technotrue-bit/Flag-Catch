@@ -356,6 +356,7 @@ html:not(.fc-ds) .fc-goal:not([hidden])~.fc-coach{top:calc(max(10px,var(--fc-sa-
 .fc-special.gren.down{animation:fc-gcharge .28s ease-out forwards}
 @keyframes fc-gcharge{from{box-shadow:0 0 0 0 rgba(255,209,102,0)}to{box-shadow:0 0 0 5px rgba(255,209,102,.95),0 0 18px 4px rgba(255,159,28,.75)}}
 .fc-special.salvo{background:#ff2d55!important;animation:fc-salvo .32s ease-in-out infinite alternate}
+.fc-jump.nuke{animation:fc-salvo .32s ease-in-out infinite alternate}
 @keyframes fc-salvo{from{box-shadow:var(--gloss),0 5px 0 ${PALETTE.ink},0 0 0 0 rgba(255,45,85,0)}to{box-shadow:var(--gloss),0 5px 0 ${PALETTE.ink},0 0 16px 6px rgba(255,79,94,.85)}}
 .fc-menu .fc-scope,.fc-hold .fc-scope{display:none!important}
 .fc-lock{position:absolute;left:0;top:0;width:0;height:0;pointer-events:none;z-index:2;display:none}
@@ -3515,7 +3516,9 @@ export function createHud(controls: Controls): Hud {
                   ? tune.aaReload
                   : ability === "flares"
                     ? tune.flareCooldown
-                    : tune.healFlagCooldown;
+                    : ability === "gunswap"
+                      ? tune.gunSwapTime
+                      : tune.healFlagCooldown;
         const left = Math.max(0, me.specialCd);
         // The grenade launcher loads one at a time: usable with any loaded, its ring fills toward the next one.
         const loaded = ability === "grenade" ? grenadesLeft(me) : 0;
@@ -3532,7 +3535,9 @@ export function createHud(controls: Controls): Hud {
                   ? "#5d7f3e"
                   : ability === "flares"
                     ? "#ff9f1c"
-                    : "#2fd48c";
+                    : ability === "gunswap"
+                      ? "#8e2f4a"
+                      : "#2fd48c";
         const label =
           ability === "grenade"
             ? `GRENADE<small class="fc-gpips">${"●".repeat(loaded)}${"○".repeat(Math.max(0, tune.grenadeVolley - loaded))}</small>`
@@ -3550,7 +3555,9 @@ export function createHud(controls: Controls): Hud {
                     ? flaresOn
                       ? `<small>FLARES</small>${Math.ceil(me.flareT)}s`
                       : "<small>CHAFF</small>FLARES"
-                    : "<small>HEAL</small>FLAG";
+                    : ability === "gunswap"
+                      ? `<small>SWITCH TO</small>${me.gunMode === 1 ? "TURRET" : "SNIPER"}`
+                      : "<small>HEAL</small>FLAG";
         const each = tune.grenadeCooldown / tune.grenadeVolley;
         const fill =
           ability === "grenade"
@@ -3560,7 +3567,7 @@ export function createHud(controls: Controls): Hud {
         // Turret up and LOCKED on (or active flares): pulse the button.
         specialBtn.classList.toggle("salvo", salvoReady || flaresOn);
         specialBtn.classList.toggle("gren", ability === "grenade");
-        const html = ready || loaded > 0 || flaresOn ? label : ability === "grenade" ? `<small>RELOAD</small>${Math.ceil(left)}s` : `${Math.ceil(left)}s`;
+        const html = ready || loaded > 0 || flaresOn || ability === "gunswap" ? label : ability === "grenade" ? `<small>RELOAD</small>${Math.ceil(left)}s` : `${Math.ceil(left)}s`;
         if (specialBtn.dataset.lbl !== html) {
           specialBtn.dataset.lbl = html;
           specialBtn.innerHTML = html;
@@ -3624,6 +3631,20 @@ export function createHud(controls: Controls): Hud {
             ? `<small>ROCKETS</small><b>${Math.ceil(left)}</b>`
             : `<small>ROCKETS</small>${me.rocketShots}/${tune.groundMissileShots}`;
           jumpBg = recharging ? `conic-gradient(#d9532f ${loaded}deg, #8fa3b8 ${loaded}deg)` : "#d9532f";
+        } else if (me.def.special === "nuke") {
+          // The Night Bat's bomb, with its knockouts toward the nuke; earned, the button is the nuke.
+          const left = Math.max(0, me.bombCd);
+          const loaded = Math.round((1 - left / tune.bombReload) * 36) * 10;
+          if (me.nukeT > 0) {
+            jumpLook = me.nukeT > tune.nukeRun - tune.nukeDropAt ? "<small>CLIMBING</small>NUKE" : "<small>NUKE</small>AWAY!";
+            jumpBg = "#ff2d55";
+          } else if (me.nukeKills >= tune.nukeKills) {
+            jumpLook = "<small>DROP THE</small>NUKE";
+            jumpBg = "#ff2d55";
+          } else {
+            jumpLook = `${left > 0 ? `<b>${Math.ceil(left)}</b>` : "BOMB"}<small>NUKE ${me.nukeKills}/${tune.nukeKills}</small>`;
+            jumpBg = left > 0 ? `conic-gradient(#7a5cc4 ${loaded}deg, #8fa3b8 ${loaded}deg)` : "#7a5cc4";
+          }
         } else {
           const fish = me.def.special === "missiles";
           const name = fish ? "MISSILE" : "BOMB";
@@ -3650,6 +3671,19 @@ export function createHud(controls: Controls): Hud {
             thrLook = "<small>HOLD: LOCK</small>NET";
             thrBg = "#1ea896";
           }
+        } else if (me.def.weapon === "belly" && me.gunMode === 1) {
+          // The sniping position: 1, 2, 3, then the big one, filling as it charges.
+          const wait = Math.max(0, me.throwCd);
+          const big = me.snipeN >= 3;
+          const total = big ? tune.snipeCharge : me.snipeN > 0 ? tune.snipeGap : tune.snipeRest;
+          const done = Math.round((1 - Math.min(1, wait / total)) * 36) * 10;
+          thrLook = big ? "<small>BIG SHOT</small>●●●" : `<small>${me.scopeT > 0 ? "SNIPING" : "HOLD: SNIPE"}</small>${"●".repeat(me.snipeN)}${"○".repeat(3 - me.snipeN)}`;
+          const color = big ? "#ff2d55" : "#8e2f4a";
+          thrBg = wait > 0 ? `conic-gradient(${color} ${done}deg, #8fa3b8 ${done}deg)` : color;
+        } else if (me.def.weapon === "belly") {
+          const heat = Math.round(me.heat * 36) * 10;
+          thrLook = me.overheat > 0 ? `<small>COOL</small><b>${Math.ceil(me.overheat)}</b>` : "<small>BELLY</small>GUN";
+          thrBg = me.overheat > 0 ? `conic-gradient(#e8455b ${heat}deg, #8fa3b8 ${heat}deg)` : heat > 0 ? `conic-gradient(#ffb347 ${heat}deg, #a8323f ${heat}deg)` : "#a8323f";
         } else if (me.def.weapon === "dualmg") {
           const heat = Math.round(me.heat * 36) * 10;
           thrLook = me.overheat > 0 ? `<small>COOL</small><b>${Math.ceil(me.overheat)}</b>` : "<small>DUAL</small>MG";
@@ -3683,6 +3717,7 @@ export function createHud(controls: Controls): Hud {
         badge(jump);
         jump.classList.toggle("fly", flyer);
       }
+      jump.classList.toggle("nuke", me.def.special === "nuke" && me.out <= 0 && (me.nukeKills >= tune.nukeKills || me.nukeT > 0));
       if (thrLook !== shownThrow) {
         shownThrow = thrLook;
         thr.innerHTML = thrLook;

@@ -421,6 +421,56 @@ export const sfx = {
     tone("square", 160, 55, 0.32, pan, 0.2 * near, 0, "pop");
     tone("triangle", 900, 300, 0.08, pan, 0.1 * near, 0, "pop");
   },
+  /** A round from the Night Bat's belly turret: heavier and slower than a minigun's, a hammering bark. */
+  belly(pan: number, near: number) {
+    if (!allowSfx("belly", near, 0.07)) return;
+    hiss(0.06, 1100, pan, 0.17 * near, "pop");
+    tone("square", 165, 78, 0.07, pan, 0.1 * near, 0, "pop");
+  },
+  /** The Night Bat's sniping gun: rounds 1, 2 and 3 crack a little higher each time; the big one (4) is a cannon. */
+  snipe(pan: number, near: number, n: number) {
+    if (n < 4) {
+      hiss(0.08, 3000 + n * 350, pan, 0.26 * near, "pop");
+      tone("square", 170 + n * 35, 60, 0.2, pan, 0.15 * near, 0, "pop");
+      return;
+    }
+    hiss(0.5, 700, pan, 0.5 * near, "pop");
+    hiss(0.12, 3400, pan, 0.3 * near, "pop");
+    tone("square", 130, 34, 0.55, pan, 0.26 * near, 0, "pop");
+    tone("sawtooth", 620, 90, 0.3, pan, 0.08 * near, 0, "pop");
+  },
+  /** The Night Bat switching guns: the old one folding away and the other locking in. */
+  gunSwap(pan: number, near: number, toSniper: boolean) {
+    tone("square", toSniper ? 300 : 460, toSniper ? 240 : 380, 0.05, pan, 0.07 * near, 0, "pop");
+    tone("square", toSniper ? 620 : 260, toSniper ? 780 : 200, 0.07, pan, 0.08 * near, 0.13, "pop");
+    hiss(0.14, toSniper ? 2200 : 1000, pan, 0.08 * near, "pop");
+  },
+  /** Its nuke earned: three brass-like steps up. */
+  nukeReady() {
+    [196, 262, 392].forEach((f, i) => tone("sawtooth", f, f, i === 2 ? 0.5 : 0.16, 0, 0.13, i * 0.15));
+    tone("square", 98, 98, 0.8, 0, 0.09);
+  },
+  /** The bomber climbing with it: an air raid siren, heard by everyone. */
+  siren(gain: number) {
+    [0, 0.9, 1.8].forEach((d) => {
+      tone("sawtooth", 330, 740, 0.48, 0, 0.1 * gain, d);
+      tone("sawtooth", 740, 330, 0.44, 0, 0.1 * gain, d + 0.46);
+    });
+  },
+  /** The nuke whistling down. */
+  nukeFall(pan: number, near: number) {
+    tone("sine", 1900, 420, 2.1, pan, 0.13 * near);
+    tone("triangle", 950, 210, 2.1, pan, 0.06 * near);
+  },
+  /** The nuke going off: a crack, then a boom that rolls on and on. */
+  nuke(pan: number, near: number) {
+    hiss(0.25, 2600, pan, 0.6 * near, "pop");
+    hiss(3.2, 260, pan, 1.1 * near, "pop");
+    hiss(1.6, 700, pan, 0.6 * near, "pop");
+    tone("sine", 96, 24, 2.8, pan, 0.6 * near, 0, "pop");
+    tone("square", 150, 28, 1.1, pan, 0.26 * near, 0, "pop");
+    tone("sine", 60, 30, 2.2, pan, 0.4 * near, 0.7, "pop");
+  },
   /** A heavy round from the Tank Turtle's close-in gun: a short, deep thump with a bark on top. */
   closeGun(pan: number, near: number) {
     if (!allowSfx("closeGun", near, 0.08)) return;

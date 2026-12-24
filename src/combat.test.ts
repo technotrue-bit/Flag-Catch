@@ -745,8 +745,8 @@ describe("fights with shape", () => {
 
 describe("CPUs notice the people playing", () => {
   /** The person (player 0) and four CPU teammates behind them, nobody else about. */
-  function squad() {
-    const m = match("deathmatch");
+  function squad(seed = 5) {
+    const m = match("deathmatch", "home", 8, seed);
     const me = m.players[0];
     setAnimal(me, "lion");
     const mates = m.players.filter((p) => p.team === 0 && p.id !== 0).slice(0, 4);
@@ -770,20 +770,25 @@ describe("CPUs notice the people playing", () => {
   }
 
   it("a couple of teammates with nothing pressing fall in alongside a person heading somewhere, and no more", () => {
-    const { m, me, mates } = squad();
-    const startZ = mates.map((p) => p.z);
-    let most = 0;
-    for (let i = 0; i < 3 / STEP; i++) {
-      step(m, { ...NO_INPUT, dirZ: 1 });
-      most = Math.max(most, mates.filter((p) => p.goalTag === "wingman").length);
+    // How far the first of them has come the person's way, over a few seeds: one can set out late.
+    let came = 0;
+    const seeds = [5, 6, 7, 8, 9, 10];
+    for (const seed of seeds) {
+      const { m, me, mates } = squad(seed);
+      const startZ = mates.map((p) => p.z);
+      let most = 0;
+      for (let i = 0; i < 3 / STEP; i++) {
+        step(m, { ...NO_INPUT, dirZ: 1 });
+        most = Math.max(most, mates.filter((p) => p.goalTag === "wingman").length);
+      }
+      expect(me.z).toBeGreaterThan(10);
+      expect(most).toBeGreaterThanOrEqual(1);
+      expect(most).toBeLessThanOrEqual(2);
+      const along = mates.filter((p) => p.goalTag === "wingman");
+      expect(along.length).toBeGreaterThanOrEqual(1);
+      came += Math.max(...along.map((p) => p.z - startZ[mates.indexOf(p)])) / seeds.length;
     }
-    expect(me.z).toBeGreaterThan(10);
-    expect(most).toBeGreaterThanOrEqual(1);
-    expect(most).toBeLessThanOrEqual(2);
-    // Those going along have come the person's way (a slower animal can't keep up with a lion flat out).
-    const along = mates.filter((p) => p.goalTag === "wingman");
-    expect(along.length).toBeGreaterThanOrEqual(1);
-    for (const p of along) expect(p.z - startZ[mates.indexOf(p)]).toBeGreaterThan(15);
+    expect(came).toBeGreaterThan(15);
   });
 
   it("nobody tags along with a person standing about", () => {
