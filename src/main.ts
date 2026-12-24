@@ -1576,9 +1576,9 @@ function placeCamera(blend: number): void {
   if (tip) camera.rotateZ(tip);
 }
 
-/** The way the view faces: behind you, and swung round after your rival in a dogfight (not down the sniper's sights). */
+/** The way the view faces: behind you, and turned to show you and your rival in a dogfight (not down the sniper's sights). */
 function viewYaw(): number {
-  return camYaw + dogCam.yaw * dogCam.k * (1 - scopeK);
+  return camYaw + wrapAngle(dogCam.looks - camYaw) * dogCam.k * (1 - scopeK);
 }
 
 function humanInput(): Input {
@@ -5213,9 +5213,10 @@ function drawFrame(now: number): void {
   // The view widens with speed and kicks on big moments, unless Reduce motion holds it steady.
   const runFov = phase === "play" && !settings.reduceMotion ? baseFov + Math.max(chase * CHASE_FOV, Math.min(6, Math.max(0, me.speed) * 0.3)) + (me.turboT > 0 ? 3 : 0) + SURGE.fov * surge.x * (settings.calm ? 0.5 : 1) + (me.boostOn ? 7 : 0) + (flies(me.def) ? rush.strength * 5 : 0) + fovKick * (settings.calm ? 0.4 : 1) : baseFov;
   // The sniper view zooms in to well under half the usual width.
-  const wantFov = runFov + (baseFov * (me.def.weapon === "belly" ? 0.58 : 0.42) - runFov) * scopeK;
+  const flyFov = runFov * dogCam.lens;
+  const wantFov = flyFov + (baseFov * (me.def.weapon === "belly" ? 0.58 : 0.42) - flyFov) * scopeK;
   if (Math.abs(wantFov - camera.fov) > 0.05) {
-    camera.fov += (wantFov - camera.fov) * Math.min(1, dt * (4 + 10 * Math.min(1, surge.x)));
+    camera.fov += (wantFov - camera.fov) * Math.min(1, dt * (4 + 10 * Math.min(1, surge.x) + 14 * dogCam.punch));
     camera.updateProjectionMatrix();
     setInkScale(camera.fov, viewRect.height);
   }

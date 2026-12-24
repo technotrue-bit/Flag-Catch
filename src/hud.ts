@@ -92,6 +92,11 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-btn.shake{outline:3px solid #ffd166;outline-offset:2px;animation:fcshake .5s ease-in-out infinite alternate}
 @keyframes fcshake{from{outline-color:rgba(255,209,102,.35)}to{outline-color:#ffd166}}
 .fc-still .fc-btn.shake{animation:none}
+/* It moves up clear of you in the dogfight view, unless a power-up's name or the Stryker's bar has that spot. */
+.fc-alert.tail.up{top:calc(max(10px,var(--fc-sa-top)) + 112px)}
+/* On a narrow or upright view a tip would lie right over a warning, so it steps aside for one. */
+@media (max-width:760px){.fc-alert.on~.fc-coach{visibility:hidden}}
+.fc-ds .fc-alert.on~.fc-coach{visibility:hidden}
 .fc-alert .tip{color:#ffd166}
 .fc-alert .tip:empty{display:none}
 .fc-alert .face{display:contents}
@@ -3326,6 +3331,7 @@ export function createHud(controls: Controls): Hud {
       const out = tailLeft > 0 ? wayOut(flyMe) : "";
       setText(tailTip, TAIL_TIPS[out]);
       tailAlert.classList.toggle("on", tailLeft > 0 && !m.missileLock);
+      tailAlert.classList.toggle("up", power.style.display !== "block" && !strykerBar.classList.contains("on"));
       rollBtn.classList.toggle("shake", out === "roll" || out === "height");
       loopBtn.classList.toggle("shake", out === "loop" || out === "height");
       boostBtn.classList.toggle("shake", out === "boost");

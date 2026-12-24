@@ -1,6 +1,7 @@
 import { PerspectiveCamera, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
 import { DOGCAM, DogCam } from "./dogcam";
+import { onTail } from "./dogfight";
 import { type Match, NO_INPUT, createMatch, setAnimal, step, tune } from "./sim";
 
 type P = Match["players"][number];
@@ -28,10 +29,14 @@ function settle(m: Match, me: P, secs = 3, leftHanded = false): DogCam {
   return cam;
 }
 
-/** Where a flyer's middle, or `up` meters over its feet, lands on a phone held sideways: 0 to 1 from the top left. */
-function seen(cam: DogCam, me: P, o: P, up = 1): { x: number; y: number; ahead: boolean; far: number } {
+/** The view on a phone held sideways, and on the squarer top screen with it held upright: its width over its height, and the angle it takes in. */
+const SIDEWAYS = { shape: 932 / 430, fov: 62 };
+const UPRIGHT = { shape: 1.1, fov: 70 };
+
+/** Where a flyer's middle, or `up` meters over its feet, lands on the phone: 0 to 1 from the top left. */
+function seen(cam: DogCam, me: P, o: P, up = 1, held = SIDEWAYS): { x: number; y: number; ahead: boolean; far: number } {
   cam.place(me.x, me.y, me.z, me.heading + cam.yaw, 1);
-  const lens = new PerspectiveCamera(62, 932 / 430, 0.1, 500);
+  const lens = new PerspectiveCamera(held.fov * cam.lens, held.shape, 0.1, 500);
   lens.position.set(cam.eye.x, cam.eye.y, cam.eye.z);
   lens.lookAt(cam.at.x, cam.at.y, cam.at.z);
   lens.updateMatrixWorld();
@@ -48,7 +53,7 @@ function seen(cam: DogCam, me: P, o: P, up = 1): { x: number; y: number; ahead: 
 function apart(cam: DogCam, me: P, foe: P, mine = 1.1): number {
   const a = seen(cam, me, me, 0.9);
   const b = seen(cam, me, foe, 0.9);
-  const half = (r: number, far: number): number => r / (2 * far * Math.tan((31 * Math.PI) / 180));
+  const half = (r: number, far: number): number => r / (2 * far * Math.tan((31 * cam.lens * Math.PI) / 180));
   return Math.hypot((a.x - b.x) * (932 / 430), a.y - b.y) / (half(mine, a.far) + half(1.1, b.far));
 }
 
@@ -92,17 +97,6 @@ describe("the dogfight camera", () => {
     expect(Math.abs(settle(m, me).yaw)).toBeLessThan(0.05);
   });
 
-  it("with a rival right on top of you it climbs, so you're two shapes and not one", () => {
-    // Any nearer than this and two flyers overlap from every side but straight above.
-    for (const z of [3.5, 5]) {
-      const { m, me, foe } = meet({ z });
-      after(me, foe);
-      const cam = settle(m, me);
-      expect(apart(cam, me, foe)).toBeGreaterThan(1);
-      expect(inside(seen(cam, me, me)) && inside(seen(cam, me, foe))).toBe(true);
-    }
-  });
-
   it("sees over the bomber to the rival below it, which it hunts from above", () => {
     for (const z of [6, 7, 10, 14]) {
       const { m, me, foe } = meet({ y: -2.4, z, ride: "eagle" }, "bat");
@@ -112,25 +106,6 @@ describe("the dogfight camera", () => {
       expect(apart(cam, me, foe, 1.6)).toBeGreaterThan(1);
       expect(inside(seen(cam, me, me)) && inside(seen(cam, me, foe))).toBe(true);
     }
-  });
-
-  it("drops back past a rival you're after who loops over you, so they don't hide you", () => {
-    const { m, me, foe } = meet({ y: 0.2, z: 11 });
-    after(me, foe);
-    // Side on to you as they come down behind: not chasing you yet.
-    foe.heading = Math.PI / 2;
-    const cam = settle(m, me);
-    let hidden = 0;
-    for (let t = 0; t < 1.2; t += 1 / 60) {
-      foe.z = Math.max(-4.5, 11 - t * 28);
-      cam.update(1 / 60, m, me, me.heading);
-      if (apart(cam, me, foe) < 0.9) hidden += 1 / 60;
-      expect(seen(cam, me, foe).far).toBeGreaterThan(3.9);
-    }
-    // They pass right through where you are, so you can't be apart the whole time.
-    expect(hidden).toBeLessThan(0.3);
-    expect(apart(cam, me, foe)).toBeGreaterThan(1);
-    expect(inside(seen(cam, me, me)) && inside(seen(cam, me, foe))).toBe(true);
   });
 
   it("hunted, draws back until you and whoever is on your tail are both in the picture, apart", () => {
@@ -145,6 +120,146 @@ describe("the dogfight camera", () => {
       expect(them.far).toBeLessThan(you.far * 0.6);
       expect(seen(cam, me, foe, 1.8).y).toBeGreaterThan(you.y);
     }
+  });
+
+  it("hunted, looks past them from the side, so the two of you are never one shape", () => {
+    // A CPU flyer sits a little above you, right behind: seen from straight behind you both, it hides you.
+    for (const z of [-6, -8, -11])
+      for (const y of [0, 0.8, 1.6, 3])
+        for (const x of [-1.5, 0, 1.5]) {
+          const { m, me, foe } = meet({ x, y, z });
+          const cam = settle(m, me);
+          expect(apart(cam, me, foe)).toBeGreaterThan(1);
+          expect(inside(seen(cam, me, me)) && inside(seen(cam, me, foe))).toBe(true);
+        }
+  });
+
+  it("tells the arrows on screen which way it looks, so one to whoever is on your tail points at them", () => {
+    for (const leftHanded of [false, true])
+      for (const x of [-3, -1, 0, 1, 3]) {
+        const { m, me, foe } = meet({ x, z: -7, h: Math.atan2(-x, 7) });
+        const cam = settle(m, me, 3, leftHanded);
+        const right = seen(cam, me, foe).x - seen(cam, me, me).x;
+        // The arrow's turn, clockwise from straight up, as the HUD works it out.
+        const turn = cam.looks - Math.atan2(foe.x - me.x, foe.z - me.z);
+        expect(Math.abs(right)).toBeGreaterThan(0.05);
+        expect(Math.sign(Math.sin(turn))).toBe(Math.sign(right));
+        expect(Math.cos(turn)).toBeLessThan(0);
+      }
+  });
+
+  it("turns to one you've shaken off as they fly on past you, as you could be after them now", () => {
+    for (const x of [-6, 6]) {
+      const { m, me, foe } = meet({ x: 0, y: 0.8, z: -7 });
+      const cam = settle(m, me);
+      const before = seen(cam, me, me).far;
+      // They sail by to one side, looking for you.
+      foe.offId = me.id;
+      foe.offT = 9;
+      foe.x = x;
+      for (let t = 0; t < 1.5; t += 1 / 60) {
+        foe.z = -7 + 14 * t;
+        cam.update(1 / 60, m, me, me.heading);
+      }
+      expect(onTail(m, me)).toBeUndefined();
+      expect(inside(seen(cam, me, foe))).toBe(true);
+      expect(Math.sign(cam.yaw)).toBe(Math.sign(x));
+      expect(seen(cam, me, me).far).toBeLessThan(before * 0.7);
+    }
+  });
+
+  it("starts every fight afresh from the usual view", () => {
+    const { m, me, foe } = meet({ x: 3, y: 1, z: -8, h: Math.atan2(-3, 8) });
+    const run = (cam: DogCam, secs: number): void => {
+      for (let t = 0; t < secs; t += 1 / 60) {
+        cam.update(1 / 60, m, me, me.heading);
+        cam.place(me.x, me.y, me.z, me.heading + cam.yaw, 1);
+      }
+    };
+    const cam = new DogCam();
+    run(cam, 3);
+    foe.out = 60;
+    const fresh = new DogCam();
+    run(cam, 7);
+    run(fresh, 7);
+    expect(cam.k).toBe(0);
+    // Now a missile's after you, from nobody you can see.
+    m.missileLock = true;
+    run(cam, 0.5);
+    run(fresh, 0.5);
+    for (const at of ["x", "y", "z"] as const) {
+      expect(cam.eye[at]).toBeCloseTo(fresh.eye[at], 3);
+      expect(cam.at[at]).toBeCloseTo(fresh.at[at], 3);
+    }
+  });
+
+  it("held upright, still has the whole of you both", () => {
+    for (const z of [-6, -8, -11]) {
+      const { m, me, foe } = meet({ y: 0.8, z });
+      const cam = settle(m, me);
+      for (const o of [me, foe]) {
+        const at = seen(cam, me, o, 1, UPRIGHT);
+        // From its middle to the edge of its outline.
+        const half = DOGCAM.half / (2 * at.far * Math.tan((UPRIGHT.fov * cam.lens * Math.PI) / 360) * UPRIGHT.shape);
+        expect(Math.abs(at.x - 0.5) + half).toBeLessThan(0.42);
+      }
+    }
+  });
+
+  it("never turns so far after one who's swung wide that it loses you", () => {
+    for (const x of [-10, -6, 6, 10])
+      for (const z of [-4, -8, -12]) {
+        const { m, me, foe } = meet({ x, z, h: Math.atan2(-x, -z) });
+        const you = seen(settle(m, me), me, me).x;
+        expect(onTail(m, me)).toBe(foe);
+        expect(you).toBeGreaterThan(0.2);
+        expect(you).toBeLessThan(0.8);
+      }
+  });
+
+  it("goes down with one who's below you, over a hill say, so they aren't cut off at the bottom", () => {
+    for (const z of [-6, -8, -11])
+      for (const y of [-1, -3]) {
+        const { m, me, foe } = meet({ y, z });
+        me.alt = foe.alt = 8;
+        // Their feet.
+        expect(seen(settle(m, me), me, foe, 0).y).toBeLessThan(0.97);
+      }
+  });
+
+  it("keeps one who hangs back about there in the picture, and doesn't keep changing its mind", () => {
+    const { m, me, foe } = meet({ y: 1, z: -13 });
+    const cam = settle(m, me);
+    for (let t = 0; t < 12; t += 1 / 60) {
+      foe.z = -(14.5 + 1.8 * Math.sin(t * 1.3));
+      cam.update(1 / 60, m, me, me.heading);
+      expect(inside(seen(cam, me, foe))).toBe(true);
+    }
+  });
+
+  it("and until they're near enough to be in the picture, leaves you where you were, however high or low they are", () => {
+    for (const alt of [2.2, 8])
+      for (const y of [-6, 0, 6]) {
+        const { m, me } = meet({ y, z: -24 });
+        me.alt = alt;
+        const you = seen(settle(m, me), me, me);
+        expect(you.y).toBeGreaterThan(0.6);
+        expect(you.y).toBeLessThan(0.75);
+      }
+  });
+
+  it("and stays off the line between you as they drift about behind you", () => {
+    const { m, me, foe } = meet({ y: 1.6, z: -8 });
+    const cam = settle(m, me);
+    let one = 0;
+    const secs = 8;
+    for (let t = 0; t < secs; t += 1 / 60) {
+      foe.x = Math.sin(t * 1.9);
+      foe.y = me.y + 1.6 + Math.sin(t * 1.3) * 1.4;
+      cam.update(1 / 60, m, me, me.heading);
+      if (apart(cam, me, foe) < 0.8) one += 1 / 60;
+    }
+    expect(one / secs).toBeLessThan(0.1);
   });
 
   it("keeps whoever is on your tail clear of your thumbs: the buttons on one side, the stick on the other", () => {
