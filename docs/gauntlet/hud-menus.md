@@ -292,3 +292,18 @@ to share the usage limit with the other lanes.
   on top of the player's own You label".
 - **Bar gate: not run.** Neither bar game has a two-screen layout.
 - **Next:** the row of buttons for keyboard and gamepad.
+
+## Round 16: a row of buttons for keyboard and gamepad
+
+- **Aim:** round 14's bar gap: the bottom-right buttons were "the worst of it", a thumb cluster on a screen no thumb touches.
+- **Changed, with keys or a gamepad on a screen of 1000x500 or more:** the buttons stand in one row, all one size but the attack, which is
+  last and largest. Icons sit clear of their labels. Conquest's zone panel and the cover prompt stand above the row. Left-handed, the
+  row mirrors. Touch keeps its clusters.
+- **Fixed:** TOWER, HOP, SMOKE and DIVE never showed their key: writing the label each frame wiped it. On smaller screens ROLL's
+  and LOOP's key caps hang on their left side, clear of the button below.
+- **Ship gate (desktop at High, 1 judge):** won. Gap named for the old one: "a loose, uneven 2x2 clump that reads like a leftover mobile
+  touch layout".
+- **Bar gate (desktop at High, vs Overwatch's ping wheel, 1 judge a try):** lost twice: "a scatter of heavy, same-weight outlined
+  purple pills and stickers in every corner", with labels over the icons (lifted since), then "a scatter of heavy, same-weight dark purple
+  pills and mismatched coloured buttons with no clear focal hierarchy".
+- **Next:** fewer pieces at rest: what can leave the screen when nothing needs it.

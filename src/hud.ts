@@ -814,9 +814,24 @@ html:not(.fc-ds) .fc-conq .fc-count{top:54%}
 @keyframes fcring{from{border-color:#ffd166}to{border-color:#fff3c4}}
 /* The key for a button: a small cap on its lower rim, made like the rest of the kit. */
 .fc-kh{-webkit-text-stroke:0;position:absolute;left:50%;bottom:-16px;transform:translateX(-50%);display:none;min-width:22px;height:18px;padding:0 6px;box-sizing:border-box;border-radius:7px;background:${QUIET};color:#fff;font-family:inherit;font-weight:900;font-size:11px;line-height:18px;letter-spacing:.2px;text-align:center;white-space:nowrap;pointer-events:none;box-shadow:inset 0 1.5px 0 rgba(255,255,255,.22),0 0 0 2px ${PALETTE.ink}}
-/* With keys or a pad no thumb needs a bigger target: the helpers are one size, so the attack stands out. */
-html:not(.fc-ds) :is(.fc-dev-keys,.fc-dev-pad) :is(.fc-special,.fc-jump,.fc-item){width:74px;height:74px}
-@media (min-height:500px){html:not(.fc-ds) :is(.fc-dev-keys,.fc-dev-pad) .fc-special{bottom:max(122px,calc(var(--fc-sa-bottom) + 112px))}html:not(.fc-ds) :is(.fc-dev-keys,.fc-dev-pad) .fc-item{bottom:max(146px,calc(var(--fc-sa-bottom) + 136px))}}
+/* Where the buttons keep their cluster, ROLL's and LOOP's caps hang on their left side, clear of the button under them. */
+:is(.fc-roll,.fc-loop)>.fc-kh{left:1px;bottom:50%;transform:translate(-50%,50%)}
+/* With keys or a gamepad on a big screen no thumb decides where the buttons go: they stand in one row, the attack last and
+   largest. What shows over the bottom middle moves up, clear of a long row. */
+@media (min-width:1000px) and (min-height:500px){
+html:not(.fc-ds) :is(.fc-dev-keys,.fc-dev-pad) .fc-pad{display:flex;justify-content:flex-end;align-items:flex-end;gap:13px;padding:0 max(20px,calc(var(--fc-sa-right) + 12px)) max(28px,calc(var(--fc-sa-bottom) + 20px))}
+html:not(.fc-ds) :is(.fc-dev-keys,.fc-dev-pad) .fc-pad .fc-btn{position:relative;inset:auto!important;flex:none;order:1;width:68px!important;height:68px!important}
+html:not(.fc-ds) :is(.fc-dev-keys,.fc-dev-pad) .fc-pad :is(.fc-tower,.fc-medic,.fc-toss,.fc-sprint){order:0}
+html:not(.fc-ds) :is(.fc-dev-keys,.fc-dev-pad) .fc-pad .fc-btn:not(.cd){padding-bottom:7px;font-size:11px}
+html:not(.fc-ds) :is(.fc-dev-keys,.fc-dev-pad) .fc-pad .fc-btn:not(.cd)::before{top:37%;width:54%;height:54%}
+html:not(.fc-ds) :is(.fc-dev-keys,.fc-dev-pad) .fc-pad .fc-throw:not(.cd){padding-bottom:12px;font-size:13px}
+html:not(.fc-ds) :is(.fc-dev-keys,.fc-dev-pad) .fc-pad .fc-item{order:2}
+html:not(.fc-ds) :is(.fc-dev-keys,.fc-dev-pad) .fc-pad .fc-kh{left:50%;bottom:-16px;transform:translateX(-50%)}
+html:not(.fc-ds) :is(.fc-dev-keys,.fc-dev-pad) .fc-pad .fc-jump{order:3}
+html:not(.fc-ds) :is(.fc-dev-keys,.fc-dev-pad) .fc-pad .fc-special{order:4}
+html:not(.fc-ds) :is(.fc-dev-keys,.fc-dev-pad) .fc-pad .fc-throw{order:5;width:94px!important;height:94px!important}
+html:not(.fc-ds) :is(.fc-dev-keys,.fc-dev-pad) :is(.fc-capbar,.fc-revbar,.fc-cover){bottom:max(146px,calc(var(--fc-sa-bottom) + 138px))}
+}
 .fc-top-left .fc-pause{position:relative;z-index:1}
 .fc-dev-keys .fc-kh,.fc-dev-pad .fc-kh{display:block}
 .fc-kh.pad{border-radius:999px}
@@ -2189,6 +2204,14 @@ export function createHud(controls: Controls): Hud {
     if (!k) k = el("kbd", "", node);
     k.className = `fc-kh${cls ? ` ${cls}` : ""}`;
     if (k.textContent !== text) k.textContent = text;
+  };
+  /** A button's words, with its key kept beside them. */
+  const labels = new Map<HTMLElement, string>();
+  const setLabel = (node: HTMLElement, text: string) => {
+    if (labels.get(node) === text) return;
+    labels.set(node, text);
+    node.textContent = text;
+    badge(node);
   };
   const steerText = () =>
     controls.device === "pad"
@@ -3865,7 +3888,7 @@ export function createHud(controls: Controls): Hud {
         const ready = left <= 0;
         const fill = Math.round((1 - Math.min(1, left / tune.towerCooldown)) * 360);
         paintBtn(towerBtn, ready ? "#5b6ee1" : `conic-gradient(#5b6ee1 ${fill}deg, #8fa3b8 ${fill}deg)`);
-        setText(towerBtn, ready ? "TOWER" : `${Math.ceil(left)}s`);
+        setLabel(towerBtn, ready ? "TOWER" : `${Math.ceil(left)}s`);
       }
 
       // Primary action button labels & reload rings.
@@ -4042,30 +4065,30 @@ export function createHud(controls: Controls): Hud {
         const left = Math.round((me.bladeHp / tune.bladeHp) * 36) * 10;
         paintBtn(dive, me.bladeOn ? `conic-gradient(#ffb21f ${left}deg, #c0563a ${left}deg)` : `conic-gradient(#e89a1a ${left}deg, #8fa3b8 ${left}deg)`);
         dive.style.opacity = me.bladeBroken ? "0.6" : "";
-        setText(dive, me.bladeBroken ? `${Math.ceil(me.bladeMendT)}s` : "BLADE");
+        setLabel(dive, me.bladeBroken ? `${Math.ceil(me.bladeMendT)}s` : "BLADE");
       } else if (smoker) {
         const left = Math.max(0, me.bombCd);
         const ready = left <= 0;
         const fill = Math.round((1 - Math.min(1, left / tune.smokeReload)) * 360);
         paintBtn(dive, ready ? "#7d8794" : `conic-gradient(#7d8794 ${fill}deg, #b9c3cf ${fill}deg)`);
         dive.style.opacity = ready ? "1" : "0.78";
-        setText(dive, ready ? "SMOKE" : `${Math.ceil(left)}s`);
+        setLabel(dive, ready ? "SMOKE" : `${Math.ceil(left)}s`);
       } else if (changer) {
         paintBtn(dive, me.leaping ? "#3f7fe0" : "#5fcf5a");
         dive.style.opacity = "";
-        setText(dive, me.leaping ? "FIGHT" : "HOP");
+        setLabel(dive, me.leaping ? "FIGHT" : "HOP");
       } else if (isAxo) {
         const left = Math.max(0, me.bombCd);
         const ready = left <= 0;
         const fill = Math.round((1 - Math.min(1, left / tune.healBombCooldown)) * 360);
         paintBtn(dive, ready ? "#2fd48c" : `conic-gradient(#2fd48c ${fill}deg, #8fa3b8 ${fill}deg)`);
         dive.style.opacity = ready ? "1" : "0.78";
-        setText(dive, ready ? "BOMB" : `${Math.ceil(left)}s`);
+        setLabel(dive, ready ? "BOMB" : `${Math.ceil(left)}s`);
       } else if (canDive) {
         const left = Math.round((me.breath / tune.diveBreath) * 360);
         paintBtn(dive, `conic-gradient(#2fb5b0 ${left}deg, #8fa3b8 ${left}deg)`);
         dive.style.opacity = me.diveCd > 0 ? "0.5" : "";
-        setText(dive, "DIVE");
+        setLabel(dive, "DIVE");
       } else if (controls.dive) {
         controls.setButtonDive(false);
         dive.classList.remove("down");
