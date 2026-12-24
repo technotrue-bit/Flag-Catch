@@ -32,10 +32,11 @@ const box = (o: THREE.Object3D) => {
 };
 
 // Mesh counts on main before the new art. Each mesh is a draw, so none may grow. (The Tank Turtle's 7th is its
-// close-in gun, which turns on its own.)
+// close-in gun, which turns on its own. The Night Bat rode nothing then: its bomber has two propellers, a belly
+// turret, a sniping gun and a glass dome that move or show through on their own.)
 const BEFORE: Record<string, number> = {
   lion: 6, penguin: 4, croc: 4, bird: 6, eagle: 4, mammoth: 8, wolf: 6,
-  shark: 4, goldfish: 9, panther: 4, flyfish: 4, bat: 4, frog: 3, axolotl: 5, raven: 2, turtle: 7, parrot: 5,
+  shark: 4, goldfish: 9, panther: 4, flyfish: 4, bat: 9, frog: 3, axolotl: 5, raven: 2, turtle: 7, parrot: 5,
 };
 
 describe("the cast", () => {
@@ -260,6 +261,30 @@ describe("the cast", () => {
     expect(dozer.wheels).toHaveLength(4);
     for (const w of dozer.wheels) expect(meshes(w)).toBe(0);
     expect(buildAnimal("lion", BLUE).blade).toBeUndefined();
+  });
+
+  it("the Night Bat sits inside a twin-engine bomber whose wingtips are a bat's", () => {
+    const bat = buildAnimal("bat", BLUE);
+    expect(bat.props).toHaveLength(2);
+    expect(bat.gun).toBeDefined();
+    expect(bat.closeGun).toBeDefined();
+    // Its face is under the glass, ears and all (give or take the tips).
+    const dome = bat.body.getObjectByName("dome")!;
+    const [glass, face] = [box(dome), box(bat.head)];
+    expect(face.min.y).toBeGreaterThan(glass.min.y);
+    expect(face.max.y).toBeLessThan(glass.max.y + 0.06);
+    expect(Math.max(-face.min.x, face.max.x)).toBeLessThan(glass.max.x + 0.06);
+    // The part that flaps starts out past the engines, and is more than a third of each wing.
+    expect(bat.wings).toHaveLength(2);
+    const span = Math.max(...bat.wings.map((w) => box(w).max.x));
+    const [left] = bat.wings.filter((w) => w.position.x > 0);
+    expect(left.position.x).toBeGreaterThan(bat.props![1].position.x);
+    expect(box(left).min.x).toBeGreaterThan(1.1);
+    expect(span - left.position.x).toBeGreaterThan(span * 0.35);
+    // Everything that moves gets its own copy, so two of them can point their guns different ways.
+    const other = buildAnimal("bat", BLUE);
+    expect(other.closeGun).not.toBe(bat.closeGun);
+    expect(other.closeGun!.rotation.order).toBe("YXZ");
   });
 
   it("the bird grips the bars instead of flapping", () => {

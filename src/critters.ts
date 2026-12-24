@@ -11,6 +11,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
+import { WING_BONES, type Ring, type WingEnd, barGeo, hullGeo, panelGeo, skinGeo } from "./bomber";
 import { EYE_SHAPE, type Face, FACE_PARS_FRAGMENT, FACE_PARS_VERTEX, FACE_VERTEX, faced } from "./face";
 import { RAMP } from "./models";
 import { PILE_CELLS, pileTexture } from "./pile";
@@ -30,13 +31,18 @@ export interface AnimalRig {
   rotors?: THREE.Object3D[];
   /** Spinning tail helicopter rotor, rotated around X. */
   tailRotor?: THREE.Object3D;
+  /** The Night Bat's two propellers, rotated around Z. */
+  props?: THREE.Object3D[];
   /** The frog's spring: squashes as it lands. */
   pogo?: THREE.Object3D;
   /** The Tank Turtle's anti-air pod: rises out of the shell and turns about while its turret is up. */
   turret?: THREE.Object3D;
-  /** The Tank Turtle's sniper barrel: tilts up and down about its root as it aims. */
+  /** The Tank Turtle's sniper barrel, or the Night Bat's chin gun: tilts up and down about its root as it aims. */
   gun?: THREE.Object3D;
-  /** The Tank Turtle's close-in gun: a little turret on a post that turns (y) and tilts (x) onto rivals close by. */
+  /**
+   * The Tank Turtle's close-in gun (a little turret on a post) or the Night Bat's belly turret: turns (y) and tilts (x)
+   * onto rivals.
+   */
   closeGun?: THREE.Object3D;
   /**
    * The Dozer Mammoth's bulldozer: the blade on its push arms (rotate x to raise it, move z to ram), the shield
@@ -100,7 +106,7 @@ const COAT_EXTRA: Record<string, readonly string[]> = {
   shark: ["#6a7c96"],
   goldfish: ["#ff5f3a"],
   flyfish: ["#dff4ff"],
-  bat: ["#4a3d63", "#9a8ab8"],
+  bat: ["#4d4166", "#8a7aa8"],
   frog: ["#4fb84f", "#d8f5a0"],
   axolotl: ["#ffb6cf", "#ffdce8"],
   turtle: ["#8fca6a", "#b9e08f"],
@@ -344,6 +350,7 @@ export function buildAnimal(id: string, team: string): AnimalRig {
     wheels: count("wheel", master.wheels.length),
     rotors: master.rotors?.length ? count("rotor", master.rotors.length) : undefined,
     tailRotor: master.tailRotor ? find("tailRotor") : undefined,
+    props: master.props?.length ? count("prop", master.props.length) : undefined,
     pogo: master.pogo ? find("pogo") : undefined,
     turret: master.turret ? find("turret") : undefined,
     gun: master.gun ? find("gun") : undefined,
@@ -382,6 +389,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
   const wheels: THREE.Object3D[] = [];
   const rotors: THREE.Object3D[] = [];
   let tailRotor: THREE.Group | undefined;
+  const props: THREE.Group[] = [];
   const flagMount = new THREE.Object3D();
   let pogo: THREE.Group | undefined;
   let turret: THREE.Group | undefined;
@@ -918,28 +926,194 @@ function makeAnimal(id: string, team: string): AnimalRig {
       break;
     }
     case "bat": {
-      add(ball("#6b5a8a", 0.78, 0.88, 0.75, 0, 1.2, 0));
-      add(ball("#9a8ab8", 0.5, 0.6, 0.32, 0, 1.15, 0.24));
-      for (const s of [-1, 1]) add(limb("#4a3d63", 0.06, [s * 0.15, 0.85, 0], [s * 0.18, 0.5, 0.05]));
-      for (const s of [-1, 1]) {
-        const parts: THREE.Object3D[] = [ball("#4a3d63", 1.45, 0.08, 0.85, s * 0.72, -0.05, -0.05)];
-        for (let k = 0; k < 3; k++) parts.push(ball("#4a3d63", 0.42, 0.08, 0.36, s * (0.35 + k * 0.42), -0.06, -0.42));
-        parts.push(limb("#2e2540", 0.035, [0, 0, 0], [s * 1.35, 0.05, 0.1], false));
-        parts.push(ball(team, 0.36, 0.1, 0.3, s * 1.4, 0, 0.1));
-        flap(s * 0.34, 1.38, 0, ...parts);
+      // A twin-engine night bomber in dark gunmetal, flown by the bat, who sits in its glazed nose: a tapered fuselage
+      // with fangs painted on the chin, metal wings carrying the engines, and out past them wingtips of bat skin on
+      // long fingers that flap (see bomber.ts). A ball turret hangs under it and a long gun sticks out of its chin.
+      const STEEL = "#5a6171";
+      const STEEL_DARK = "#393e4b";
+      const STEEL_PALE = "#77808f";
+      const GUNMETAL = "#20222b";
+      const BLOOD = "#c21f33";
+      const SKIN = "#54294a";
+      const BONE = "#241a2e";
+      const CLAW = "#efe6cf";
+      const FUR = "#4d4166";
+      const FUR_PALE = "#8a7aa8";
+
+      // The fuselage: slim at the tail, deep in the middle, cut off where the glass nose starts.
+      add(part(hullGeo([[-2.45, 0.05, 0.07, 1.16], [-2.3, 0.14, 0.16, 1.14], [-1.6, 0.24, 0.27, 1.08], [-0.7, 0.4, 0.42, 1.0], [0.1, 0.47, 0.47, 0.97], [0.75, 0.49, 0.45, 0.95], [1.15, 0.47, 0.38, 0.9], [1.5, 0.36, 0.27, 0.84], [1.7, 0.18, 0.14, 0.8]]), STEEL));
+      // Darker underneath, with the bomb bay's doors and the seams of its panels.
+      add(rbox(STEEL_DARK, 0.5, 0.1, 1.1, 0, 0.56, -0.35, 0.04));
+      add(rbox(GUNMETAL, 0.03, 0.03, 1.12, 0, 0.505, -0.35, 0.01));
+      for (const [z, w, h, y] of [[-1.55, 0.25, 0.28, 1.075], [-0.95, 0.36, 0.38, 1.025], [0.35, 0.485, 0.47, 0.96]] as const) {
+        const seam = part(hullGeo([[z - 0.02, w + 0.012, h + 0.012, y], [z + 0.02, w + 0.012, h + 0.012, y]]), STEEL_DARK, false);
+        add(seam);
       }
-      head.position.set(0, 1.85, 0.05);
-      head.add(ball("#6b5a8a", 0.76, 0.7, 0.7));
+      // A spine down its back with an aerial, and a gunner's blister.
+      add(rbox(STEEL_DARK, 0.14, 0.1, 1.7, 0, 1.38, -0.75, 0.04));
+      add(limb(GUNMETAL, 0.02, [0, 1.42, -0.55], [0, 1.72, -0.68], false));
+      add(ball(STEEL_PALE, 0.36, 0.3, 0.42, 0, 1.4, -0.12));
+
+      // The painted grin: a red mouth wrapped round the chin, ringed with fangs.
       for (const s of [-1, 1]) {
-        head.add(cone("#6b5a8a", 0.18, 0.55, s * 0.24, 0.48, -0.02, 0, 0, -s * 0.25));
-        head.add(cone("#ff9fc0", 0.1, 0.36, s * 0.24, 0.44, 0.05, 0, 0, -s * 0.25, false));
-        head.add(cone(WHITE, 0.03, 0.08, s * 0.06, -0.2, 0.32, Math.PI, 0, 0, false));
+        const mouth = ball(BLOOD, 0.07, 0.24, 0.86, s * 0.425, 0.84, 1.12, false);
+        mouth.rotation.set(0.1, -s * 0.24, s * 0.14);
+        add(mouth);
+        for (let k = 0; k < 5; k++) {
+          const u = k / 4;
+          const z = 0.84 + u * 0.62;
+          const x = s * (0.478 - u * u * 0.13);
+          const big = k === 3 ? 1.5 : 1;
+          add(cone(WHITE, 0.05, 0.13 * big, x, 0.92 - 0.02 * u - (big - 1) * 0.05, z, Math.PI, 0, 0, false));
+          if (k < 4) add(cone(WHITE, 0.042, 0.1, x - s * 0.01, 0.755 + 0.01 * u, z + 0.08, 0, 0, 0, false));
+        }
+        // Angry eyes above it.
+        const glare = ball("#ffd23d", 0.05, 0.1, 0.24, s * 0.462, 1.05, 1.05, false);
+        glare.rotation.set(-0.42, -s * 0.12, 0);
+        add(glare, ball(GUNMETAL, 0.06, 0.07, 0.07, s * 0.475, 1.035, 1.1, false));
       }
-      head.add(ball("#ff9fc0", 0.12, 0.08, 0.08, 0, -0.06, 0.36, false));
-      eyes(head, 0.16, 0.08, 0.3, 0.12, "#ffd166");
-      blush(head, 0.26, -0.08, 0.29);
-      scarf(body, team, 1.58, 0.0, 0.7, 0.66);
-      flagMount.position.set(0, 1.55, -0.5);
+
+      // Metal wings out to where the bat's own begin, each with its engine and a broad team-colored band.
+      for (const s of [-1, 1]) {
+        const root: WingEnd = { x: s * 0.3, y: 1.02, z: 0.72, chord: 1.34, thick: 0.26 };
+        const end: WingEnd = { x: s * 1.5, y: 1.1, z: 0.42, chord: 1.02, thick: 0.17 };
+        const at = (u: number, wide = 0): WingEnd => ({
+          x: root.x + (end.x - root.x) * u,
+          y: root.y + (end.y - root.y) * u,
+          z: root.z + (end.z - root.z) * u + wide,
+          chord: root.chord + (end.chord - root.chord) * u + wide * 2,
+          thick: root.thick + (end.thick - root.thick) * u + wide,
+        });
+        add(part(panelGeo(root, end), STEEL));
+        add(part(panelGeo(at(0.74, 0.012), at(0.94, 0.012)), team, false));
+        add(part(panelGeo(at(0.98, 0.02), at(1.02, 0.02)), STEEL_DARK, false));
+        // The engine: a round cowl with a dark mouth, a red lip, and exhaust stacks along its side.
+        const x = s * 0.93;
+        add(part(hullGeo([[-0.78, 0.05, 0.05, 1.0], [-0.45, 0.17, 0.18, 0.99], [0.1, 0.25, 0.26, 0.98], [0.7, 0.28, 0.28, 0.98], [0.93, 0.25, 0.25, 0.98]].map((r) => r as unknown as Ring), 14).translate(x, 0, 0), STEEL_DARK));
+        add(part(hullGeo([[0.86, 0.275, 0.275, 0.98], [0.96, 0.25, 0.25, 0.98]], 14).translate(x, 0, 0), team, false));
+        add(cyl(GUNMETAL, 0.2, 0.04, x, 0.98, 0.96, Math.PI / 2, 0, 0, false));
+        for (let k = 0; k < 3; k++) add(limb("#7a4a33", 0.03, [x + s * 0.25, 0.94, 0.42 - k * 0.14], [x + s * 0.3, 0.93, 0.32 - k * 0.14], false));
+        const prop = new THREE.Group();
+        prop.position.set(x, 0.98, 1.03);
+        prop.add(cone(BLOOD, 0.1, 0.22, 0, 0, 0.09, Math.PI / 2));
+        for (let k = 0; k < 3; k++) {
+          const a = (k / 3) * Math.PI * 2;
+          const blade = rbox(GUNMETAL, 0.1, 0.44, 0.03, -Math.sin(a) * 0.26, Math.cos(a) * 0.26, 0, 0.012);
+          blade.rotation.z = a;
+          const tip = rbox("#ffd23d", 0.102, 0.07, 0.032, -Math.sin(a) * 0.45, Math.cos(a) * 0.45, 0, 0.01);
+          tip.rotation.z = a;
+          prop.add(blade, tip);
+        }
+        body.add(prop);
+        props.push(prop);
+      }
+
+      // The tail: a broad tailplane with twin fins, their tips in the team color.
+      add(part(panelGeo({ x: -1.0, y: 1.2, z: -1.82, chord: 0.5, thick: 0.1 }, { x: 0, y: 1.2, z: -1.66, chord: 0.66, thick: 0.12 }), STEEL));
+      add(part(panelGeo({ x: 0, y: 1.2, z: -1.66, chord: 0.66, thick: 0.12 }, { x: 1.0, y: 1.2, z: -1.82, chord: 0.5, thick: 0.1 }), STEEL));
+      for (const s of [-1, 1]) {
+        const x = s * 1.0;
+        add(part(panelGeo({ x, y: 0.95, z: -1.78, chord: 0.6, thick: 0.1 }, { x, y: 1.52, z: -1.86, chord: 0.62, thick: 0.1 }, true), STEEL));
+        add(part(panelGeo({ x, y: 1.52, z: -1.86, chord: 0.62, thick: 0.1 }, { x, y: 1.88, z: -2.16, chord: 0.36, thick: 0.07 }, true), team));
+      }
+      add(ball(STEEL_PALE, 0.24, 0.24, 0.3, 0, 1.15, -2.38));
+      for (const s of [-1, 1]) add(limb(GUNMETAL, 0.025, [s * 0.05, 1.15, -2.45], [s * 0.05, 1.12, -2.78], false));
+
+      // Bat skin past the metal: the bones, the skin between them scooped out along the back, and a claw at the wrist.
+      for (const s of [-1, 1]) {
+        const m = ([x, y, z]: readonly [number, number, number]) => [x * s, y, z] as const;
+        const { front, wrist, tips } = WING_BONES;
+        const parts: THREE.Object3D[] = [part(skinGeo(s), SKIN)];
+        // The skin's outer edge in the team color, so a wingtip shows whose it is.
+        parts.push(part(skinGeo(s, 0.86, 1, 0.012), team, false));
+        parts.push(limb(BONE, 0.06, m(front), m(wrist)));
+        tips.forEach((tip, k) => parts.push(limb(BONE, 0.036 - k * 0.004, m(wrist), m(tip), k === 0)));
+        const claw = cone(CLAW, 0.055, 0.3, s * 0.64, 0.2, 0.54, 0.9, 0, -s * 0.2);
+        parts.push(claw);
+        flap(s * 1.5, 1.1, 0, ...parts);
+      }
+
+      // The ball turret under the nose, with its two guns; main.ts turns it onto whoever it's firing at (it hangs where
+      // sim.ts bellyMount says).
+      add(cyl(STEEL_DARK, 0.2, 0.1, 0, 0.5, 0.55));
+      closeGun = new THREE.Group();
+      closeGun.position.set(0, 0.36, 0.55);
+      closeGun.rotation.order = "YXZ";
+      closeGun.add(ball(STEEL_PALE, 0.42, 0.42, 0.42));
+      closeGun.add(ball("#8fe6ff", 0.2, 0.2, 0.1, 0, 0.02, 0.18, false));
+      for (const s of [-1, 1]) {
+        closeGun.add(limb(GUNMETAL, 0.035, [s * 0.13, -0.03, 0.12], [s * 0.13, -0.03, 0.66]));
+        closeGun.add(cyl(GUNMETAL, 0.05, 0.1, s * 0.13, -0.03, 0.68, Math.PI / 2));
+      }
+      body.add(closeGun);
+      // The sniping gun: long, out of the chin, tipping up and down as it aims (sim.ts snipeMuzzle).
+      gun = new THREE.Group();
+      gun.position.set(0, 0.6, 1.3);
+      gun.add(ball(STEEL_DARK, 0.26, 0.24, 0.3));
+      gun.add(limb(GUNMETAL, 0.04, [0, 0, 0.1], [0, 0, 1.0]));
+      gun.add(cyl(GUNMETAL, 0.06, 0.34, 0, 0, 0.3, Math.PI / 2));
+      gun.add(rbox(GUNMETAL, 0.13, 0.09, 0.16, 0, 0, 1.03, 0.03));
+      gun.add(cyl(BLOOD, 0.045, 0.05, 0, 0, 0.8, Math.PI / 2, 0, 0, false));
+      body.add(gun);
+
+      // The bat at the controls, under a glass dome with a metal frame.
+      add(ball(FUR, 0.56, 0.5, 0.5, 0, 1.22, 0.72));
+      add(ball(FUR_PALE, 0.38, 0.34, 0.24, 0, 1.24, 0.9));
+      add(rbox(GUNMETAL, 0.5, 0.06, 0.1, 0, 1.24, 1.16, 0.02));
+      for (const s of [-1, 1]) add(ball(FUR, 0.16, 0.14, 0.3, s * 0.24, 1.26, 1.0));
+      scarf(body, team, 1.42, 0.72, 0.5, 0.46);
+      head.position.set(0, 1.56, 0.8);
+      head.add(ball(FUR, 0.66, 0.6, 0.6));
+      head.add(ball(FUR_PALE, 0.34, 0.22, 0.2, 0, -0.12, 0.24));
+      for (const s of [-1, 1]) {
+        head.add(cone(FUR, 0.15, 0.42, s * 0.21, 0.35, -0.08, -0.3, 0, -s * 0.3));
+        head.add(cone("#c9476a", 0.085, 0.28, s * 0.21, 0.335, 0.0, -0.3, 0, -s * 0.3, false));
+        // Long fangs.
+        head.add(cone(WHITE, 0.036, 0.14, s * 0.07, -0.23, 0.32, Math.PI, 0, 0, false));
+      }
+      head.add(ball("#2b2034", 0.12, 0.07, 0.07, 0, -0.05, 0.345, false));
+      eyes(head, 0.145, 0.06, 0.25, 0.105, "#ff3b2a");
+      // A scowl.
+      for (const s of [-1, 1]) {
+        const brow = rbox("#2b2034", 0.21, 0.055, 0.07, s * 0.15, 0.175, 0.3, 0.02);
+        brow.rotation.z = s * 0.38;
+        head.add(brow);
+      }
+      const dome = new THREE.Mesh(
+        new THREE.SphereGeometry(0.5, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.62),
+        new THREE.MeshToonMaterial({ color: "#a9d4e6", gradientMap: RAMP, transparent: true, opacity: 0.2, depthWrite: false }),
+      );
+      dome.position.set(0, 1.3, 0.8);
+      dome.scale.set(0.98, 1.66, 1.24);
+      dome.userData.keep = true;
+      dome.userData.glass = true;
+      dome.name = "dome";
+      // Over the bat's fur, which blends too.
+      dome.renderOrder = 1;
+      add(dome);
+      for (const z of [-0.42, 0.0, 0.42]) {
+        const across = Math.sqrt(1 - (z / 0.62) ** 2);
+        const arch = Array.from({ length: 9 }, (_, k) => {
+          const a = (k / 8) * Math.PI;
+          return [Math.cos(a) * 0.49 * across, 1.3 + Math.sin(a) * 0.83 * across, 0.8 + z] as const;
+        });
+        add(part(barGeo(arch, 0.018), STEEL_DARK, false));
+      }
+      add(part(barGeo(Array.from({ length: 11 }, (_, k) => {
+        const a = (k / 10) * Math.PI;
+        return [0, 1.3 + Math.sin(a) * 0.83, 0.8 + Math.cos(a) * 0.62] as const;
+      }), 0.018), STEEL_DARK, false));
+      const sill = Array.from({ length: 16 }, (_, k) => {
+        const a = (k / 16) * Math.PI * 2;
+        return [Math.cos(a) * 0.49, 1.24, 0.8 + Math.sin(a) * 0.62] as const;
+      });
+      add(part(barGeo(sill, 0.032, true), STEEL_DARK, false));
+      flagMount.position.set(0, 1.62, -0.75);
+      // Model it big, fly it a little smaller, so it doesn't fill a phone's view from behind.
+      for (const o of [...body.children, flagMount]) {
+        o.position.multiplyScalar(0.9);
+        o.scale.multiplyScalar(0.9);
+      }
       style = "fly";
       break;
     }
@@ -1434,6 +1608,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
   wings.forEach((w, i) => (w.name = `wing${i}`));
   wheels.forEach((w, i) => (w.name = `wheel${i}`));
   rotors.forEach((r, i) => (r.name = `rotor${i}`));
+  props.forEach((r, i) => (r.name = `prop${i}`));
   if (FURRY.has(id)) tuft(head, team);
   // How soft each part is and the shade the parts cast on each other, worked out over the whole animal at rest
   // before its groups are baked down (see plush.ts).
@@ -1445,6 +1620,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
     ...wings,
     ...wheels,
     ...rotors,
+    ...props,
     ...(pogo ? [pogo] : []),
     ...(tailRotor ? [tailRotor] : []),
     ...(turret ? [turret] : []),
@@ -1455,7 +1631,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
   ]);
   bake(body, keepSet, FURRY.has(id) ? team : null);
   bake(head, new Set(wings), FURRY.has(id) ? team : null);
-  for (const w of [...wings, ...wheels, ...rotors]) bake(w as THREE.Group, new Set());
+  for (const w of [...wings, ...wheels, ...rotors, ...props]) bake(w as THREE.Group, new Set());
   if (pogo) bake(pogo, new Set());
   if (turret) {
     bake(turret, new Set());
@@ -1486,6 +1662,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
     wheels,
     rotors: rotors.length ? rotors : undefined,
     tailRotor,
+    props: props.length ? props : undefined,
     pogo,
     turret,
     gun,
@@ -1526,7 +1703,8 @@ function bakeWhole(root: THREE.Object3D, body: THREE.Object3D): THREE.BufferGeom
   const parts: THREE.BufferGeometry[] = [];
   body.traverse((o) => {
     const mesh = o as THREE.Mesh;
-    if (!mesh.isMesh || mesh.userData.fur) return;
+    // (Nor the bomber's glass dome: solid, it would hide the bat.)
+    if (!mesh.isMesh || mesh.userData.fur || mesh.userData.glass) return;
     const at = m.multiplyMatrices(toBody, mesh.matrixWorld);
     if (mesh.userData.plain) {
       parts.push((mesh.userData.plain as THREE.BufferGeometry).clone().applyMatrix4(at));
