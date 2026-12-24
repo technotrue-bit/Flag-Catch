@@ -4,7 +4,7 @@ import { ATMO3, ATMO4, SUN_DIR, airHue, atmosphereFor, cloudShade, installAtmosp
 import { lightFor, mixHex } from "./daytime";
 import { groundRamp } from "./groundpaint";
 import { mulberry32 } from "./rng";
-import { CLOUD_COOL, GROUND_LEVEL, GROUND_RELIEF, RAMP_DARK, SHADE_SIDE, SHADE_SIDE_ACTOR, installShade, shadeToon, standOut } from "./shade";
+import { CLOUD_COOL, GROUND_LEVEL, GROUND_RELIEF, LEAF_DEEP, LEAF_SIDE, LEAF_TOP, RAMP_DARK, SHADE_SIDE, SHADE_SIDE_ACTOR, installShade, leafLit, shadeToon, standOut } from "./shade";
 import { buildSunbeams } from "./sky";
 import { WORLDS } from "./worlds";
 
@@ -188,6 +188,35 @@ describe("the light", () => {
     expect(THREE.ShaderChunk.lights_fragment_begin).toContain(GROUND_RELIEF.toFixed(2));
   });
 
+  it("rolls a tree's crown softly from a sunlit top to a deep underside", () => {
+    const mat = new THREE.MeshToonMaterial();
+    mat.defines = { FC_SHADE: "" };
+    expect(leafLit(mat)).toBe(mat);
+    expect(mat.defines).toEqual({ FC_SHADE: "", FC_LEAF: "" });
+    // Brighter than flat ground where it faces the sun, and far darker beneath and on the far side.
+    expect(LEAF_TOP).toBeGreaterThan(1);
+    expect(LEAF_SIDE).toBeLessThan(0.3);
+    expect(LEAF_DEEP).toBeLessThan(0.3);
+    installShade();
+    // The sun's direction is worked out once, whatever kind of surface it is: declared by one of the two chunks, never both.
+    const declared = (defines: string[]) => {
+      let out = "";
+      const open: boolean[] = [];
+      for (const line of `${THREE.ShaderChunk.gradientmap_pars_fragment}\n${THREE.ShaderChunk.lights_pars_begin}`.split("\n")) {
+        const t = line.trim();
+        const is = (name: string) => defines.includes(name);
+        if (/^#if/.test(t)) {
+          const test = t.replace(/^#ifdef (\w+)/, "defined( $1 )").replace(/^#ifndef (\w+)/, "!defined( $1 )").replace(/^#if /, "");
+          const known = /^[!\s|&()]*(defined\( FC_\w+ \)[!\s|&()]*)+$/.test(test);
+          open.push(!known || test.split("||").some((any) => any.split("&&").every((one) => is(/FC_\w+/.exec(one)![0]) !== one.includes("!"))));
+        } else if (/^#endif/.test(t)) open.pop();
+        else if (open.every(Boolean)) out += `${t}\n`;
+      }
+      return out.split("vec3 fcSunView;").length - 1;
+    };
+    for (const kind of [[], ["FC_GROUND"], ["FC_LEAF"], ["FC_ACTOR"]]) expect(declared(kind), kind.join()).toBe(1);
+  });
+
   it("makes a gift stand out without changing what else is made of the same stuff", () => {
     const shared = new THREE.MeshToonMaterial({ color: "#ff6b9a" });
     const a = new THREE.Group().add(new THREE.Mesh(new THREE.BoxGeometry(), shared));
@@ -196,6 +225,9 @@ describe("the light", () => {
     standOut(b);
     const twin = (a.children[0] as THREE.Mesh).material as THREE.Material;
     expect(twin.defines).toHaveProperty("FC_ACTOR");
+    // It keeps the sun under a cloud.
+    expect(twin.defines).toHaveProperty("FC_GIFT");
+    expect(THREE.ShaderChunk.lights_fragment_begin).toContain("!defined( FC_GIFT )");
     expect(shared.defines ?? {}).not.toHaveProperty("FC_ACTOR");
     // Every gift shares the one twin, so they still draw alike.
     expect((b.children[0] as THREE.Mesh).material).toBe(twin);

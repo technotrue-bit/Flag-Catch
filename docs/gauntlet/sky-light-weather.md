@@ -454,12 +454,12 @@ That verdict was one too many decided by chance, so the shots changed before rou
 
 - Why: the orchestrator held round 20 back. In a phone's opening view its shade turned the right half of the lawn a dark,
   muddy teal, gloomier than the live game, and both bar judges had said "murky" too. The same patch of grass, measured,
-  agrees: the darkest cloud shade left it 35% as bright as in the sun, which is darker than a cast shadow (43%), and nearly
-  blue green (156° on the color wheel, against 97° in the sun).
+  agrees: the darkest cloud shade left it 35% as bright as in the sun, and nearly blue green (156° on the color wheel, against
+  97° in the sun).
 - Change: lighter, greener, softer shade.
   - A cloud takes 55% of the sunlight at most, where it took 85%, and no longer dims the sky's own light. Its shade
-    hardly turns blue. Grass there is now 61% as bright as in the sun, against 40% in a cast shadow, and still green (109°,
-    against 93°).
+    hardly turns blue. Grass there is now 61% as bright as in the sun, against 17% in a cast shadow, and still green (109°,
+    against 93°). (Corrected in round 21: this said 40%, measured by mistake on a tire track.)
   - The edges are wider: where they're steepest, the shade now changes a third more slowly.
   - The ground's slopes lean up to three times further over for the light, not four. In the opening view that darkened the
     lawn nearly as much as the lighter clouds do.
@@ -475,3 +475,38 @@ That verdict was one too many decided by chance, so the shots changed before rou
 - Cost: level with the live game. Timed against it frame by frame on the software renderer, the difference (2%) is smaller
   than the one between two runs of the live game itself (7%). It isn't timed on a real phone.
 - Next: shadows shaped like the clouds that cast them. A first try read only as bands from the ground.
+
+## Round 21: Home Isle at midday, at phone size on Normal (the opening view, and the lawn toward the sea)
+
+- Why: put beside Sky's village, our lawn was smooth, minty and pale, and our trees were two flat greens with hard edges.
+  Sky's lawn sits at 86 to 88° on the color wheel at 50 to 57% saturation; ours ran from 93 to 136° at 35 to 44%.
+- Change: the land has a surface, richer greens and rounder trees.
+  - Painted grass: a small texture of tufts and blades (64 KB) under everything green, its tips sunnier than its roots,
+    thicker in some places than others so the tile never shows. Phones have no real grass, so this is theirs. None on
+    snow, sand or lava.
+  - Tree crowns take the sun's real angle, as the ground does, instead of the toon ramp's two or three steps: one soft roll
+    from a sunlit top to a deep, cool underside. Little sun gets down into the creases, and light comes through the leaves
+    at the sunlit edges.
+  - The five green worlds' own grass and leaf colors are warmer and richer, so the lawn, the bushes, the tufts on High, the
+    far islands and the minimap change together. Bluffs and Timberlands already sat at Sky's hue and keep theirs.
+- Ship gate against the live game, with round 20b (1 judge, two phone-size frames): **won on both**. "The hill breaks into
+  sunlit and shaded grass with real value range and the canopies roll from bright tops into deep green undersides", while
+  the live build's "canopies are hard-edged pale-mint patches" and its near grass "one airbrushed gradient".
+- Easy to spot, measured as before against the live game: rivals stand out as well on average (up to 2% more in four
+  readings, 1 to 2% less in two), and gift boxes as well or up to 4% more. The first version of this round had rivals 1 to 2%
+  behind in five of six. Animals and rides take the whole of a cloud's shade now, not half: most are dark, and stand out by
+  being darker than what's behind them (a brighter rim of light on them made it worse). Gifts are bright, so they stay
+  sunlit under a cloud.
+- Checked by eye, not judged: every world at phone size, sunset and night, and Home Isle on High.
+- Cost: level with the live game (2% less, where two runs of the live game differ by 3%), on the software renderer. It isn't
+  timed on a real phone. Looking the grass up only where it shows, to save time, was slower: 11% more against 4%.
+- After the gate: that change to the animals and gifts, crowns a little less deep underneath (a dark ride in front of one was
+  harder to see), and main's new sea merged in. The two judged frames moved by less than one brightness level on average.
+
+## Bar gate 19: Home Isle at midday at phone size on Normal (the opening view), with round 21, vs Sky: Children of the Light (village)
+
+- **Lost** (1 judge), and for the first time in four gates not on "murky" shade. The gap is direction now: "sunlight has no
+  clear direction or warm/cool split, so the big hillside sits in one narrow band of blotchy mid-green and the trees throw
+  barely any readable shadow onto it; it needs a warm golden key on the sun-facing slope and canopy tops, deep cool teal
+  shade on the far sides, and long clean tree shadows raking across the grass".
+- Next: tree shadows that read on a phone, where they come from a baked map and end up as soft blots.
