@@ -2,8 +2,10 @@
  * The painted ground: what turns the island's flat colors into a meadow.
  * Over the ground's own colors (see world.ts), in its shader, at every level:
  *
- * - Big soft patches of darker, cooler clover and lighter, warmer dry grass,
- *   at two sizes turned against each other, so they never line up.
+ * - Big soft patches of cooler clover and warmer dry grass, at two sizes
+ *   turned against each other, so they never line up. They differ in hue and
+ *   hardly in brightness: light and dark are left to the sun and the clouds
+ *   (see atmos.ts), since darker patches read as faint, shapeless shadows.
  * - A fine grain close up, like the blades of a lawn or the grit of a beach.
  *   The noise texture's own mipmaps average it away with distance, so it
  *   never shimmers.
@@ -50,8 +52,8 @@ export function paintFor(id: string, sand: string, petals: readonly string[] = [
     return { cool: new THREE.Color(0.82, 0.82, 0.86), warm: new THREE.Color(1.1, 1.02, 0.94), dirt: new THREE.Color("#5c4b45"), grain: 0.12, petals: [], rock };
   const dirt = new THREE.Color(sand).lerp(new THREE.Color("#a98559"), 0.46);
   if (id === "timberlands" || id === "bluffs" || id === "dunes")
-    return { cool: new THREE.Color(0.78, 0.8, 0.74), warm: new THREE.Color(1.18, 1.08, 0.8), dirt, grain: 0.14, petals, rock };
-  return { cool: new THREE.Color(0.72, 0.83, 0.78), warm: new THREE.Color(1.17, 1.11, 0.74), dirt, grain: 0.16, petals, rock };
+    return { cool: new THREE.Color(0.9, 0.94, 0.84), warm: new THREE.Color(1.14, 1.04, 0.78), dirt, grain: 0.14, petals, rock };
+  return { cool: new THREE.Color(0.84, 0.97, 0.86), warm: new THREE.Color(1.16, 1.05, 0.7), dirt, grain: 0.16, petals, rock };
 }
 
 /**
