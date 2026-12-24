@@ -75,7 +75,7 @@ import {
   flyCloth,
 } from "./models";
 import { FLAG_ENEMY, FLAG_FREE, ME_GLOW, TEAMS } from "./palette";
-import { MISSILE_COLORS, buildMissileRig, missileFrame, missileGrow, missileSide, missileWarmers, setMissileSide, updateMissile, type MissileRig } from "./missilelook";
+import { MISSILE_COLORS, buildMissileRig, missileFrame, missileGrow, missileSide, missileWarmers, setMissileSide, shellGlow, updateMissile, type MissileRig } from "./missilelook";
 import { type StrykerRig, buildStrykerRig, setStrykerTeamColors, updateStrykerRig } from "./stryker";
 import {
   CONQUEST_TARGET,
@@ -704,6 +704,15 @@ bigShotGeo.rotateX(-Math.PI / 2);
   const at = bigShotGeo.getAttribute("position");
   bigShotGeo.setAttribute("color", new THREE.Float32BufferAttribute(Array.from({ length: at.count }, (_, i) => heat[i % heat.length].toArray()).flat(), 3));
 }
+const SHELL_EMBERS = ["#ffd166", "#ff6a2e", "#ffef9f"];
+/** One of the side gun's shells, burning in a glow of its own fire; the big one's glow is wider. */
+function buildShell(big: boolean): THREE.Mesh {
+  const shell = new THREE.Mesh(bigShotGeo, bigShotMat);
+  const glow = shellGlow();
+  glow.scale.setScalar(big ? 1.5 : 1.15);
+  shell.add(glow);
+  return shell;
+}
 // Its close-in gun's heavy round: a short, fat, hot orange slug.
 const heavyMat = new THREE.MeshBasicMaterial({ color: "#ffa23a" });
 /** How long a close-in gun round flies (see stepCloseGun in sim.ts). */
@@ -1261,6 +1270,7 @@ function warmShaders(): void {
     for (const m of mats) warmers.add(new THREE.Mesh(starGeo, m));
     // Missiles: each side's paint, glow and streak.
     for (const o of missileWarmers(missileGeo, MISSILE_LEN)) warmers.add(o);
+    warmers.add(buildShell(true));
     warmers.add(buildRespawnFlag(TEAMS[0].color));
     // A plane's boost flame first shows mid match.
     warmers.add(new THREE.Mesh(flameGeo, flameMat));
@@ -1645,6 +1655,8 @@ let hitStop = 0;
 let slowMo = 0;
 /** A quick widening of the view when you score. */
 let fovKick = 0;
+/** Your side gun's kick in the sights: 1 as the big shell goes, less for the others, gone in a moment. */
+let scopeKick = 0;
 /** The camera's springy push from hits and landings (see feel.ts). */
 const kick = new Kick();
 const shakeOut: ShakeOffset = { x: 0, y: 0, roll: 0 };
@@ -2344,7 +2356,11 @@ function startTumble(e: { x: number; y: number; z: number; player: number; by: n
   const p = match.players[e.player];
   if (v && p?.def.ship) {
     // Not off its feet: down with all hands.
-    if (Math.hypot(e.x - camera.position.x, e.z - camera.position.z) < 160) v.sink = { t: 0, x: p.x, z: p.z, h: p.heading };
+    const away = Math.hypot(e.x - camera.position.x, e.z - camera.position.z);
+    if (away < 160) {
+      v.sink = { t: 0, x: p.x, z: p.z, h: p.heading };
+      sfx.sinking(0, e.player === mineId ? 1 : Math.max(0, 1 - away / 90));
+    }
     return;
   }
   if (!v || !p || Math.hypot(e.x - camera.position.x, e.z - camera.position.z) > 45) return;
@@ -2686,19 +2702,21 @@ function handleEvents(silent = false): void {
       case "snipe": {
         const big = e.n >= 4;
         if (near > 0.01) sfx.snipe(pan, mine ? 1 : near, e.n);
-        // (Your own, down the scope, is right at the lens: only a flicker of it.)
         const by = match.players[e.player];
         const way = by ? by.heading + by.closeYaw : 0;
-        if (!(mine && inBomberScope())) fx.muzzle(e.x, e.y, e.z, way, big ? 2 : 1);
-        else if (big) fx.muzzle(e.x, e.y, e.z, way, 0.6);
+        const [wx, wy, wz] = barrelDir(way, by ? by.aimPitch : 0);
+        const down = mine && inBomberScope();
+        fx.cannon(e.x, e.y, e.z, wx, wy, wz, big ? 1.5 : 1, down);
         const gunner = views[e.player];
-        if (gunner) gunner.gunKick = 1;
-        recoil(e.player, big ? 6 : 2);
-        if (big && !mine) fx.burst(e.x, e.y, e.z, SMOKE, 7, 4, 4, 0.3);
+        if (gunner) gunner.gunKick = big ? 1.8 : 1.2;
+        recoil(e.player, big ? 9 : 4);
         if (mine) {
-          shake = Math.max(shake, big ? 0.38 : 0.14);
+          shake = Math.max(shake, big ? 0.45 : 0.22);
           if (big) fovKick = Math.max(fovKick, 4);
-          buzz(big ? 70 : 20);
+          // Down the sights the whole gun jumps back and settles: the view opens out from the middle, so what it's aimed
+          // at stays put.
+          scopeKick = big ? 1 : 0.5;
+          buzz(big ? [90, 30, 50] : 35);
         }
         break;
       }
@@ -3015,8 +3033,18 @@ function handleEvents(silent = false): void {
           break;
         }
         // A grenade's is a smaller bang than a bomb's.
-        if (near > 0.01) sfx.boom(pan, near * (e.small ? 0.75 : 1));
-        fx.blast(e.x, e.y, e.z, !!e.small, e.reach);
+        // Only the Night Bat's side gun says how far its shells reach.
+        if (e.reach) {
+          const big = e.reach >= tune.bigShotRadius;
+          fx.shell(e.x, e.y, e.z, e.reach, big);
+          // The gunner hears and feels each one land, however far down it is.
+          const heard = e.player === mineId ? Math.max(near, 0.6) : near;
+          if (heard > 0.01) sfx.shell(pan, heard, big);
+          if (e.player === mineId && !silent) buzz(big ? 60 : 15);
+        } else {
+          if (near > 0.01) sfx.boom(pan, near * (e.small ? 0.75 : 1));
+          fx.blast(e.x, e.y, e.z, !!e.small);
+        }
         if (!silent && near > 0.45) shake = Math.max(shake, (e.player === mineId ? 0.35 : 0.2) * (e.small ? 0.7 : 1));
         // A grenade's: a playful BOOM! pops up just over the blast, a different spot (and tilt) each time, and only
         // when it's close to you, so far-off fights don't fill the screen with words.
@@ -3448,7 +3476,7 @@ function feedOf(id: number): FeedLine {
 function shellBurst(x: number, y: number, z: number, pan: number, near: number, silent: boolean, mine: boolean): void {
   const wet = isWater(x, z);
   if (near > 0.01) sfx.shellBurst(pan, near, wet);
-  fx.blast(x, y, z, false, FLEET.gunRadius);
+  fx.mortar(x, y, z, FLEET.gunRadius);
   flash(x, surfaceHeight(x, z) + 0.3, z, "blast");
   const dist = Math.hypot(x - camera.position.x, z - camera.position.z);
   const amount = fx.amount * Math.max(0.25, 1 - dist / 140);
@@ -4204,12 +4232,14 @@ function syncViews(t: number, dt: number): void {
         mesh = buildNuke();
         if (!staged && f.vy > -12) sfx.nukeFall(0, 0.4 + 0.6 * distanceGain(Math.hypot(f.x - camera.position.x, f.z - camera.position.z)));
       } else {
-        const m = sniper
+        const m = sniper && bomber
+          ? buildShell(false)
+          : sniper
           ? new THREE.Mesh(tracerGeo, sniperMat)
           : heavy
           ? new THREE.Mesh(tracerGeo, heavyMat)
           : bigShot
-          ? new THREE.Mesh(bigShotGeo, bigShotMat)
+          ? buildShell(true)
           : bomber
           ? new THREE.Mesh(tracerGeo, bellyMats[f.id % bellyMats.length])
           : tracer
@@ -4222,9 +4252,8 @@ function syncViews(t: number, dt: number): void {
           m.scale.setScalar(1.45);
           m.add(new THREE.Mesh(shellBandGeo, shellGlowMat));
         }
-        if (sniper) m.scale.set(0.45, 0.45, 1);
+        if (sniper && !bomber) m.scale.set(0.45, 0.45, 1);
         if (heavy) m.scale.set(0.75, 0.75, 1);
-        if (bigShot) m.scale.set(1.15, 1.15, 1);
         mesh = m;
       }
       scene.add(mesh);
@@ -4292,23 +4321,33 @@ function syncViews(t: number, dt: number): void {
         // A streak as long as the round goes in a tenth of a second, so the stream reads as lines of fire.
         // (No longer than it has flown, so a fresh one doesn't poke back through the jet.)
         const flown = (bigShot || (sniper && bomber) ? tune.snipeLife : sniper ? tune.sniperLife : heavy ? HEAVY_LIFE : bomber ? tune.bellyLife : tune.minigunLife) - f.life;
+        const shell = bigShot || (sniper && bomber);
         mesh.scale.z = Math.max(0.3, Math.min(bigShot ? 13 : sniper ? 9 : heavy ? 2.2 : 6, Math.hypot(f.vx, f.vy, f.vz) * Math.min(heavy ? 0.05 : bigShot ? 0.16 : 0.1, flown)));
+        // A side gun's shell is a burning thing you can follow all the way down: never less than a few pixels across.
+        if (shell) {
+          const wide = bigShot ? 1.7 : 1.15;
+          mesh.userData.wide = wide * missileGrow(mesh.position.distanceTo(camera.position), camera.fov, viewRect.height, wide * 0.7, bigShot ? 13 : 9, 3);
+          // Your own leaves from right at your eye down the sights: it comes up to its size as it draws away.
+          const near = f.owner === meId && inBomberScope() ? Math.min(1, mesh.position.distanceTo(camera.position) / 14) : 1;
+          mesh.scale.x = mesh.scale.y = mesh.userData.wide * (0.25 + 0.75 * near);
+        }
         // Someone else's, going by close to the lens, is drawn thinner, so it's a streak and not a slab over the picture.
         if (f.owner !== meId) mesh.scale.x = mesh.scale.y = (mesh.userData.wide ??= mesh.scale.x) * slimShot(camera.position, f.x, f.y, f.z, f.vx, f.vy, f.vz, mesh.scale.z);
         // Your own, down the scope: its tail stops short of the lens rather than filling the view.
         if (bomber && scopeK > 0.3 && f.owner === meId) {
           mesh.scale.z = Math.max(0.3, Math.min(mesh.scale.z, mesh.position.distanceTo(camera.position) - 7));
-          if (sniper) mesh.scale.x = mesh.scale.y = 0.25;
         }
-        if (bigShot) {
-          // The one long one: smoke rolls off it all the way, and embers.
-          mesh.userData.owed = fx.trail(f.x, f.y, f.z, f.vx, f.vy, f.vz, dt, "#ff7a4a", 0.55, mesh.userData.owed ?? 0);
-          if (Math.random() < 0.6) fx.burst(f.x, f.y, f.z, ["#ffd166", "#ff6a2e"], 1, 1.6, 4, 0.16);
+        if (shell) {
+          // Smoke lit by its own fire rolls off it all the way, and embers: thicker behind the one long one.
+          // (Thin behind your own down the sights: it hangs right over what you're aiming at.)
+          const thin = f.owner === meId && inBomberScope() ? 0.45 : 1;
+          mesh.userData.owed = fx.trail(f.x, f.y, f.z, f.vx, f.vy, f.vz, dt, bigShot ? "#ff7a4a" : "#ffb070", (bigShot ? 0.8 : 0.45) * thin, mesh.userData.owed ?? 0);
+          // (Nor embers by your own eye, where each is a block across the view.)
+          if (thin === 1 && Math.random() < (bigShot ? 0.9 : 0.4)) fx.burst(f.x, f.y, f.z, SHELL_EMBERS, 1, bigShot ? 2.2 : 1.4, 5, bigShot ? 0.18 : 0.12);
         } else if (bomber && !sniper) {
           if (Math.random() < 0.06) fx.burst(f.x, f.y, f.z, SMOKE, 1, 0.3, 0.4, 0.12);
         } else if (sniper) {
-          // Not off your own down the scope, where they'd hide what you're aiming at.
-          if (Math.random() < 0.5 && !(bomber && scopeK > 0.3 && f.owner === meId)) fx.burst(f.x, f.y, f.z, SMOKE, 1, 0.4, 0.5, 0.18);
+          if (Math.random() < 0.5) fx.burst(f.x, f.y, f.z, SMOKE, 1, 0.4, 0.5, 0.18);
         } else if (heavy) {
           if (Math.random() < 0.25) fx.burst(f.x, f.y, f.z, SMOKE, 1, 0.3, 0.6, 0.14);
         } else if (Math.random() < 0.12) fx.burst(f.x, f.y, f.z, CONFETTI, 1, 1, 3, 0.16);
@@ -6080,13 +6119,15 @@ function drawFrame(now: number): void {
   }
   // The view widens a little with speed and more on Turbo, for a rush.
   fovKick = Math.max(0, fovKick - dt * 14);
+  scopeKick = Math.max(0, scopeKick - dt * 4.5);
   // The view widens with speed and kicks on big moments, unless Reduce motion holds it steady.
   const runFov = phase === "play" && !settings.reduceMotion ? baseFov + Math.max(chase * CHASE_FOV, Math.min(6, Math.max(0, me.speed) * 0.3)) + (me.turboT > 0 ? 3 : 0) + SURGE.fov * surge.x * (settings.calm ? 0.5 : 1) + (me.boostOn ? 7 : 0) + (flies(me.def) ? rush.strength * 5 : 0) + fovKick * (settings.calm ? 0.4 : 1) : baseFov;
   // The sniper view zooms in to well under half the usual width.
   const flyFov = runFov * dogCam.lens;
-  const wantFov = flyFov + (baseFov * (me.def.weapon === "belly" ? 0.72 : 0.42) - flyFov) * scopeK;
+  const jolt = settings.reduceMotion ? 0 : scopeKick * scopeKick * (settings.calm ? 3 : 7);
+  const wantFov = flyFov + (baseFov * (me.def.weapon === "belly" ? 0.72 : 0.42) + jolt - flyFov) * scopeK;
   if (Math.abs(wantFov - camera.fov) > 0.05) {
-    camera.fov += (wantFov - camera.fov) * Math.min(1, dt * (4 + 10 * Math.min(1, surge.x) + 14 * dogCam.punch));
+    camera.fov += (wantFov - camera.fov) * Math.min(1, dt * (4 + 10 * Math.min(1, surge.x) + 14 * dogCam.punch + 26 * scopeKick));
     camera.updateProjectionMatrix();
     setInkScale(camera.fov, viewRect.height);
   }
@@ -6754,7 +6795,7 @@ function showBomberScope(me: Player, live: boolean): void {
     y: cross?.y ?? viewRect.top + viewRect.height / 2,
     rect: viewRect,
     // As wide as what the round takes in when it lands.
-    ring: (((big ? tune.bigShotRadius : 1.1) / Math.max(4, look.d)) / Math.tan((camera.fov * Math.PI) / 360)) * (viewRect.height / 2),
+    ring: (((big ? tune.bigShotRadius : tune.snipeRadius) / Math.max(4, look.d)) / Math.tan((camera.fov * Math.PI) / 360)) * (viewRect.height / 2),
     steady: big,
     onTarget: false,
     range: `${Math.round(look.d)} m`,

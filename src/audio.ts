@@ -469,17 +469,27 @@ export const sfx = {
     hiss(0.06, 1100, pan, 0.17 * near, "pop");
     tone("square", 165, 78, 0.07, pan, 0.1 * near, 0, "pop");
   },
-  /** The Night Bat's sniping gun: rounds 1, 2 and 3 crack a little higher each time; the big one (4) is a cannon. */
+  /** The Night Bat's side gun, a cannon each time: rounds 1, 2 and 3 crack a little higher as they go; the big one (4) roars. */
   snipe(pan: number, near: number, n: number) {
     if (n < 4) {
-      hiss(0.08, 3000 + n * 350, pan, 0.26 * near, "pop");
-      tone("square", 170 + n * 35, 60, 0.2, pan, 0.15 * near, 0, "pop");
+      hiss(0.07, 3000 + n * 350, pan, 0.3 * near, "pop");
+      hiss(0.26, 620, pan, 0.42 * near, "pop");
+      tone("square", 150 + n * 25, 42, 0.26, pan, 0.2 * near, 0, "pop");
+      tone("sine", 95, 36, 0.34, pan, 0.34 * near, 0, "pop");
       return;
     }
-    hiss(0.5, 700, pan, 0.5 * near, "pop");
-    hiss(0.12, 3400, pan, 0.3 * near, "pop");
-    tone("square", 130, 34, 0.55, pan, 0.26 * near, 0, "pop");
+    hiss(0.12, 3400, pan, 0.36 * near, "pop");
+    hiss(0.8, 480, pan, 0.7 * near, "pop");
+    tone("square", 130, 28, 0.65, pan, 0.28 * near, 0, "pop");
+    tone("sine", 80, 26, 0.9, pan, 0.5 * near, 0, "pop");
     tone("sawtooth", 620, 90, 0.3, pan, 0.08 * near, 0, "pop");
+  },
+  /** One of its shells bursting: a crack and a deep thump that rolls, longer for the big one. */
+  shell(pan: number, near: number, big: boolean) {
+    hiss(0.1, 2600, pan, 0.3 * near, "pop");
+    hiss(big ? 1.1 : 0.5, big ? 360 : 520, pan, (big ? 0.95 : 0.65) * near, "pop");
+    tone("sine", big ? 88 : 110, big ? 24 : 38, big ? 1 : 0.45, pan, (big ? 0.5 : 0.34) * near, 0, "pop");
+    tone("square", big ? 170 : 210, 36, big ? 0.5 : 0.32, pan, 0.18 * near, 0, "pop");
   },
   /** The Night Bat switching guns: the old one folding away and the other locking in. */
   gunSwap(pan: number, near: number, toSniper: boolean) {

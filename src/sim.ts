@@ -249,9 +249,9 @@ export const tune = {
    * that gun: snipeArc radians forward or back of straight out, and always down, from snipeShallow to snipeSteep below
    * level (it starts at snipeDown), swinging at most snipeSwing radians a second. It finds nobody by itself: every round goes just where it
    * points. The sights come up after snipeSet seconds and the first round goes snipeAim seconds after that. Then it
-   * fires by itself: three rounds snipeGap seconds apart, each worth snipeDamage hearts, then after snipeCharge seconds
-   * one big shell that bursts where it lands for bigShotDamage hearts to everyone within bigShotRadius meters. Then
-   * snipeRest seconds, and round again. Let go for snipeKeep seconds and the count starts over. A roll, a loop or a
+   * fires by itself: three shells snipeGap seconds apart, then after snipeCharge seconds one big one. Every one bursts
+   * where it lands, on every rival within its reach: snipeDamage hearts within snipeRadius meters for the first three,
+   * bigShotDamage within bigShotRadius for the big one. Then snipeRest seconds, and round again. Let go for snipeKeep seconds and the count starts over. A roll, a loop or a
    * boost breaks it off. Near the edge of the map (snipeEdge meters) it comes round by itself, snipeRound radians a
    * second.
    */
@@ -278,9 +278,10 @@ export const tune = {
    * shove. CPU bombers have no sights to lose, and are thrown about as ever.
    */
   snipeBrace: 0.25,
-  snipeDamage: 0.5,
+  snipeDamage: 1,
+  snipeRadius: 2.5,
   bigShotDamage: 2,
-  bigShotRadius: 2,
+  bigShotRadius: 4,
   /**
    * The nuke: nukeKills knockouts made in the bomber earn one, and the BOMB button drops it. The bomber climbs at
    * nukeClimb m/s to nukeHeight, lets it go nukeDropAt seconds in, and may stay up there till nukeRun seconds are out.
@@ -4936,8 +4937,14 @@ function stepSnipe(m: Match, p: Player, sniping: boolean): void {
   m.events.push({ kind: "snipe", x: mx, y: my, z: mz, player: p.id, n: big ? 4 : p.snipeN });
 }
 
-/** Fly the big shell one step: it goes off on a rival, the ground, a building, a blade wall, or at the end of its flight. */
-function stepBigShot(m: Match, f: Firecracker): boolean {
+/** Whether `f` is one of the Night Bat's side gun's shells, which burst where they land (the Tank Turtle's round doesn't). */
+export function isShell(m: Match, f: Firecracker): boolean {
+  return f.style === "bigshot" || (f.style === "sniper" && m.players[f.owner]?.def.weapon === "belly");
+}
+
+/** Fly a side gun's shell one step: it goes off on a rival, the ground, a building, a blade wall, or at the end of its flight. */
+function stepShell(m: Match, f: Firecracker): boolean {
+  const big = f.style === "bigshot";
   const ox = f.x;
   const oy = f.y;
   const oz = f.z;
@@ -4955,8 +4962,8 @@ function stepBigShot(m: Match, f: Firecracker): boolean {
       if (hit) {
         const x = ox + (f.x - ox) * hit.t;
         const z = oz + (f.z - oz) * hit.t;
-        wallTakes(m, hit.w, tune.bigShotDamage, x, f.y, z);
-        m.events.push({ kind: "boom", x, y: f.y, z, player: f.owner, small: true, reach: tune.bigShotRadius });
+        wallTakes(m, hit.w, big ? tune.bigShotDamage : tune.snipeDamage, x, f.y, z);
+        m.events.push({ kind: "boom", x, y: f.y, z, player: f.owner, small: true, reach: big ? tune.bigShotRadius : tune.snipeRadius });
         return false;
       }
     }
@@ -4976,29 +4983,31 @@ function stepBigShot(m: Match, f: Firecracker): boolean {
       }
     }
     if (burst) {
-      bigShotBurst(m, f, f.x, Math.max(surf, f.y), f.z);
+      shellBurst(m, f, f.x, Math.max(surf, f.y), f.z);
       return false;
     }
   }
   return true;
 }
 
-/** The big shell bursts: tune.bigShotDamage hearts to every rival within tune.bigShotRadius of it. */
-function bigShotBurst(m: Match, f: Firecracker, x: number, y: number, z: number): void {
-  const r = tune.bigShotRadius;
+/** A side gun's shell bursts, on every rival within its reach: the big one wider and harder than the three before it. */
+function shellBurst(m: Match, f: Firecracker, x: number, y: number, z: number): void {
+  const big = f.style === "bigshot";
+  const r = big ? tune.bigShotRadius : tune.snipeRadius;
+  const hearts = big ? tune.bigShotDamage : tune.snipeDamage;
   m.events.push({ kind: "boom", x, y, z, player: f.owner, small: true, reach: r });
   for (const p of queryPlayers(m, x, z, r + 2)) {
     if (p.team === f.team || p.out > 0 || p.diving) continue;
     const dx = p.x - x;
     const dz = p.z - z;
-    if (dx * dx + dz * dz < r * r && Math.abs(p.y + 0.8 - y) < r + 0.8) pop(m, p, f.owner, dx || f.vx, dz || f.vz, 1.5, tune.bigShotDamage);
+    if (dx * dx + dz * dz < r * r && Math.abs(p.y + 0.8 - y) < r + 0.8) pop(m, p, f.owner, dx || f.vx, dz || f.vz, big ? 1.5 : 1, hearts);
   }
-  hitMiniFish(m, x, y, z, f.team, r, tune.bigShotDamage);
-  hitHull(m, x, y, z, r, f.team, tune.bigShotDamage, f.owner, "blast");
+  hitMiniFish(m, x, y, z, f.team, r, hearts);
+  hitHull(m, x, y, z, r, f.team, hearts, f.owner, "blast");
   hitHealFlag(m, x, z, f.team, r);
-  damageBuildingsAt(m, x, z, r + 1, 2);
-  damageTowersAt(m, x, z, r + 0.5, f.team, 2);
-  damageStrykerAt(m, x, z, r + 0.5, f.team, tune.bigShotDamage, f.owner);
+  damageBuildingsAt(m, x, z, r + 1, hearts);
+  damageTowersAt(m, x, z, r + 0.5, f.team, hearts);
+  damageStrykerAt(m, x, z, r + 0.5, f.team, hearts, f.owner);
 }
 
 /** Whether `p`'s BOMB button would drop a nuke: earned, not already on a run, and not in the blink after the last KO. */
@@ -6367,8 +6376,8 @@ function stepFires(m: Match): void {
       if (stepNetProjectile(m, f)) keep.push(f);
       continue;
     }
-    if (f.style === "bigshot") {
-      if (stepBigShot(m, f)) keep.push(f);
+    if (isShell(m, f)) {
+      if (stepShell(m, f)) keep.push(f);
       continue;
     }
     if (f.style === "nuke") {
