@@ -37,6 +37,8 @@ export const DOGFIGHT = {
   /** Staying on them, the share of its turn rate a flyer helps with, and the gap it settles at behind them (m). */
   preySteer: 0.45,
   preyGap: 7,
+  /** A ROLL or LOOP pressed as a hit makes you flinch waits for you this long (s): the flinch takes 0.35. */
+  pressWait: 0.4,
   /** A CPU plane after a person flies by these rules within this many meters of them (see tailPace, duelAim, pilotTurn). */
   duelRange: 30,
   /** How far back it sits on their tail (m). */
@@ -230,6 +232,11 @@ export function wayOut(p: Player): "loop" | "roll" | "flares" | "height" | "boos
   return p.boostFuel > 1 && !p.boostDry ? "boost" : "";
 }
 
+/** Whether a belly turret can point at something `up` meters above it and `flat` meters off: down and level, never up. */
+export function bellyBears(up: number, flat: number): boolean {
+  return up <= 0.12 * flat + 0.6;
+}
+
 /**
  * The nearest rival flyer on `p`'s tail, for the warning. It goes by where they are and which way they point, as that's
  * all another phone knows of them online; where this phone runs the CPUs, one that has lost `p` doesn't count.
@@ -247,8 +254,33 @@ export function onTail(m: Match, p: Player): Player | undefined {
     const behind = (dx * Math.sin(p.heading) + dz * Math.cos(p.heading)) / d > 0.3;
     const aimed = (dx * Math.sin(o.heading) + dz * Math.cos(o.heading)) / d > 0.8;
     if (!behind || !aimed) continue;
+    // The Night Bat's belly turret sits .3 m up and aims for your chest.
+    if (o.def.weapon === "belly" && o.gunMode === 0 && !bellyBears(p.y + 0.9 - (o.y + 0.3), d)) continue;
     best = o;
     bestD = d;
   }
   return best;
+}
+
+/**
+ * Keeps a ROLL or LOOP that you press while a hit has you flinching, and lets it go the moment you can fly again. With
+ * someone on your tail you're hit just when you reach for it, and the press used to be lost.
+ */
+export class StuntPress {
+  private roll = 0;
+  private loop = false;
+  private left = 0;
+
+  /** One step, with what was pressed in it. Returns the stunt to ask for now, if any. */
+  step(dt: number, flinching: boolean, roll: number, loop: boolean): { roll: number; loop: boolean } {
+    if (roll || loop) {
+      this.roll = roll;
+      this.loop = loop;
+      this.left = DOGFIGHT.pressWait;
+    } else if (this.left > 0) this.left -= dt;
+    const ask = !flinching && this.left > 0;
+    const out = { roll: ask ? this.roll : 0, loop: ask && this.loop };
+    if (ask) this.left = 0;
+    return out;
+  }
 }
