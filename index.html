@@ -107,40 +107,154 @@
         pointer-events: none;
         transition: opacity 0.28s ease-out, visibility 0s linear 0.28s;
       }
+      #fc-loading > :not(.fc-load-scene, .fc-load-card) { position: relative; z-index: 1; }
+      /* The sky, sun rays, clouds and islands; the "turn your phone" screen borrows them (src/hud.ts). */
+      .fc-load-scene {
+        position: absolute;
+        inset: 0;
+        overflow: hidden;
+        background:
+          radial-gradient(circle at 50% 46%, #b9ecff 0, rgba(124, 196, 242, 0) 26%, rgba(63, 147, 232, 0.85) 78%),
+          repeating-conic-gradient(from 0deg at 50% 46%, #a4dbfa 0 8deg, #7cc4f2 8deg 18deg);
+      }
+      .fc-load-scene svg { position: absolute; left: 0; bottom: 0; width: 100%; height: 100%; }
+      @media (orientation: portrait) { .fc-load-scene svg { height: 66vw; } }
       #fc-loading .fc-load-logo {
         margin: 0;
-        font-size: clamp(40px, 11vmin, 68px);
-        font-weight: 800;
+        font-size: clamp(58px, 19vmin, 132px);
+        font-weight: 900;
         line-height: 1;
-        letter-spacing: 1.5px;
-        -webkit-text-stroke: 3px #2b2340;
+        letter-spacing: 1px;
+        -webkit-text-stroke: 0.2em #2b2340;
         paint-order: stroke fill;
+        text-shadow: 0 0.09em 0 #2b2340, 0 0.2em 0.26em rgba(30, 22, 56, 0.35);
         white-space: nowrap;
+        transform: rotate(-3deg);
       }
       #fc-loading .fc-load-logo .a { color: #3d8bff; }
       #fc-loading .fc-load-logo .b { color: #ff4f5e; }
+      /* A candy-striped bar: it says "working", not how far along. */
       #fc-loading .fc-load-spin {
-        width: 54px;
-        height: 54px;
-        border-radius: 50%;
-        border: 7px solid rgba(255, 255, 255, 0.35);
-        border-top-color: #fff;
+        width: 220px;
+        height: 24px;
         box-sizing: border-box;
-        animation: fc-load-spin 0.9s linear infinite;
+        overflow: hidden;
+        border: 3px solid #2b2340;
+        border-radius: 999px;
+        background: #ffb70f;
+        box-shadow: 0 4px 0 #2b2340;
+      }
+      #fc-loading .fc-load-spin::before {
+        content: "";
+        display: block;
+        width: calc(100% + 40px);
+        height: 100%;
+        background: linear-gradient(rgba(255, 255, 255, 0.45) 0 34%, transparent 34%), repeating-linear-gradient(90deg, #ffe46b 0 20px, #ffb70f 20px 40px);
+        animation: fc-load-spin 0.7s linear infinite;
         will-change: transform;
       }
       #fc-loading .fc-load-text {
-        font: 800 16px "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+        font: 900 17px "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
         letter-spacing: 0.4px;
-        padding: 6px 16px;
-        border-radius: 999px;
-        background: rgba(43, 35, 64, 0.5);
+        -webkit-text-stroke: 5px #2b2340;
+        paint-order: stroke fill;
       }
       @keyframes fc-load-spin {
-        to { transform: rotate(360deg); }
+        from { transform: translateX(-40px); }
+        to { transform: translateX(0); }
+      }
+      /* Going to a match: the island, its name, what to do there and a tip (src/loadcard.ts). */
+      #fc-loading.place { flex-direction: row; align-items: flex-end; justify-content: flex-end; gap: 14px; }
+      #fc-loading.place .fc-load-logo { display: none; }
+      #fc-loading.place .fc-load-spin { order: 2; width: 128px; margin: 0 24px 20px 0; }
+      #fc-loading.place .fc-load-text { margin-bottom: 23px; }
+      .fc-load-card {
+        position: absolute;
+        inset: 0;
+        overflow: hidden;
+        background: var(--deep);
+      }
+      .fc-load-card.bare { background: none; }
+      .fc-load-card::after {
+        content: "";
+        position: absolute;
+        inset: 45% 0 0;
+        background: linear-gradient(rgba(24, 20, 60, 0), rgba(24, 20, 60, 0.72));
+      }
+      .fc-load-card canvas {
+        position: absolute;
+        left: 50%;
+        top: 40%;
+        width: min(104vw, 172vh);
+        height: auto;
+        transform: translate(-50%, -50%);
+        -webkit-mask: linear-gradient(90deg, transparent, #000 5% 95%, transparent), linear-gradient(transparent, #000 9% 86%, transparent);
+        -webkit-mask-composite: source-in;
+        mask: linear-gradient(90deg, transparent, #000 5% 95%, transparent), linear-gradient(transparent, #000 9% 86%, transparent);
+        mask-composite: intersect;
+      }
+      .fc-load-card .words, .fc-load-card .tip { position: absolute; z-index: 1; }
+      .fc-load-card .words {
+        left: max(26px, env(safe-area-inset-left));
+        bottom: 20px;
+        max-width: 56%;
+      }
+      .fc-load-card .mode {
+        display: inline-block;
+        padding: 5px 13px;
+        border: 3px solid #2b2340;
+        border-radius: 999px;
+        box-shadow: 0 3px 0 #2b2340;
+        font-size: clamp(13px, 3.8vmin, 20px);
+        font-weight: 900;
+        line-height: 1;
+      }
+      .fc-load-card .name {
+        margin: 8px 0 7px;
+        font-size: clamp(40px, 15vmin, 96px);
+        font-weight: 900;
+        line-height: 0.98;
+        -webkit-text-stroke: 0.18em #2b2340;
+        paint-order: stroke fill;
+        text-shadow: 0 0.08em 0 #2b2340;
+      }
+      .fc-load-card .name.long { font-size: clamp(24px, min(11vmin, 4.7vw), 76px); white-space: nowrap; }
+      .fc-load-card .goal, .fc-load-card .tip { font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif; font-weight: 800; }
+      .fc-load-card .goal { font-size: clamp(14px, 4.4vmin, 24px); line-height: 1.2; text-shadow: 0 2px 4px rgba(20, 16, 50, 0.9); }
+      .fc-load-card .tip {
+        right: max(24px, env(safe-area-inset-right));
+        bottom: 64px;
+        max-width: min(37%, 440px);
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        padding: 8px 14px 9px 9px;
+        border: 3px solid #2b2340;
+        border-radius: 16px;
+        background: #fffaf0;
+        box-shadow: 0 4px 0 #2b2340;
+        color: #2b2340;
+        font-size: clamp(12px, 3.5vmin, 18px);
+        line-height: 1.2;
+      }
+      .fc-load-card .tip .t { flex: none; padding: 4px 9px; border-radius: 9px; background: #ffc61f; font-size: 0.86em; font-weight: 900; }
+      @media (max-width: 620px) {
+        .fc-load-card .words { bottom: 12px; }
+        .fc-load-card .tip { bottom: 48px; right: 14px; }
+        #fc-loading.place .fc-load-spin { width: 84px; margin: 0 14px 12px 0; }
+      }
+      /* A small phone held sideways: the moving bar says it alone. */
+      @media (max-width: 620px) and (orientation: landscape) { #fc-loading.place .fc-load-text { position: absolute; opacity: 0; } }
+      @media (orientation: portrait) {
+        .fc-load-card .name.long { font-size: 9vw; }
+        #fc-loading.place .fc-load-text { margin-bottom: 13px; }
+        #fc-loading.place { justify-content: center; }
+        .fc-load-card canvas { top: 36%; }
+        .fc-load-card .words { left: 20px; right: 20px; bottom: 88px; max-width: none; }
+        .fc-load-card .tip { left: 16px; right: 16px; top: 16px; bottom: auto; max-width: none; }
       }
       @media (prefers-reduced-motion: reduce) {
-        #fc-loading .fc-load-spin { animation-duration: 2.4s; }
+        #fc-loading .fc-load-spin::before { animation-duration: 2.4s; }
       }
     </style>
   </head>
@@ -151,7 +265,47 @@
       <div class="fc-load-spin"></div>
       <div class="fc-load-text">Loading…</div>
     </div>
+    <template id="fc-scene">
+      <div class="fc-load-scene" aria-hidden="true">
+        <svg viewBox="0 0 1600 900" preserveAspectRatio="xMidYMax slice">
+          <defs>
+            <linearGradient id="fcl-sea" x2="0" y2="1"><stop stop-color="#5fe0f2" /><stop offset="1" stop-color="#1c7fd0" /></linearGradient>
+            <linearGradient id="fcl-hill" x2="0" y2="1"><stop stop-color="#a4e35c" /><stop offset="1" stop-color="#4fae4b" /></linearGradient>
+            <g id="fcl-cloud"><path fill="#c9e8fb" d="M20 92a46 46 0 0 1 40-68 74 74 0 0 1 138-6 58 58 0 0 1 74 74q0 12-14 12H34q-14 0-14-12z" /><path fill="#fff" d="M20 80a42 42 0 0 1 40-56 74 74 0 0 1 138-6 58 58 0 0 1 74 60q-22-14-46-2-40-24-78 2-40-22-72 4-28-14-56-2z" /></g>
+            <g id="fcl-tree"><path fill="#8a5a3a" d="M-9 0h18l-3-46H-6z" /><circle cy="-76" r="44" fill="#3f9b47" /><circle cx="-9" cy="-86" r="31" fill="#66c457" /></g>
+          </defs>
+          <use href="#fcl-cloud" x="250" y="196" />
+          <use href="#fcl-cloud" transform="translate(1010 176) scale(1.15)" />
+          <use href="#fcl-cloud" transform="translate(1440 262) scale(.6)" opacity=".8" />
+          <use href="#fcl-cloud" transform="translate(20 250) scale(.55)" opacity=".8" />
+          <path fill="url(#fcl-sea)" d="M0 690h1600v210H0z" />
+          <path fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round" opacity=".55" d="M640 800h90m40 0h30m120 46h110M700 858h70" />
+          <g>
+            <path fill="#b98a5a" d="M-60 770h560q40 60-20 96H-60z" />
+            <path fill="#ffe2a0" d="M-60 740q300-60 540 6 60 34 8 62-260 30-548 20z" />
+            <path fill="url(#fcl-hill)" d="M-60 610q110-60 230-20 90-24 170 40 110 20 122 96 6 44-60 50-250 20-462 8z" />
+            <use href="#fcl-tree" x="74" y="640" /><use href="#fcl-tree" transform="translate(292 680) scale(1.1)" /><use href="#fcl-tree" transform="translate(396 742) scale(.8)" />
+            <path fill="none" stroke="#2b2340" stroke-width="15" stroke-linecap="round" d="M196 660V400" />
+            <path fill="#3d8bff" stroke="#2b2340" stroke-width="10" stroke-linejoin="round" d="M200 404q52-26 92 0t92-2l-26 48 26 46q-52 24-92 0t-92 4z" />
+          </g>
+          <g>
+            <path fill="#b98a5a" d="M1660 770h-560q-40 60 20 96h540z" />
+            <path fill="#ffe2a0" d="M1660 740q-300-60-540 6-60 34-8 62 260 30 548 20z" />
+            <path fill="url(#fcl-hill)" d="M1660 610q-110-60-230-20-90-24-170 40-110 20-122 96-6 44 60 50 250 20 462 8z" />
+            <use href="#fcl-tree" x="1526" y="640" /><use href="#fcl-tree" transform="translate(1308 680) scale(1.1)" /><use href="#fcl-tree" transform="translate(1204 742) scale(.8)" />
+            <path fill="none" stroke="#2b2340" stroke-width="15" stroke-linecap="round" d="M1404 660V400" />
+            <path fill="#ff4f5e" stroke="#2b2340" stroke-width="10" stroke-linejoin="round" d="M1400 404q-52-26-92 0t-92-2l26 48-26 46q52 24 92 0t92 4z" />
+          </g>
+        </svg>
+      </div>
+    </template>
     <script>
+      // The name and the bar are painted first, on plain sky; the scenery comes a frame later, so it holds nothing up.
+      requestAnimationFrame(function () {
+        requestAnimationFrame(function () {
+          document.getElementById("fc-loading").prepend(document.getElementById("fc-scene").content.firstElementChild);
+        });
+      });
       // Putting a kept match back is the slow start: say so (src/loading.ts says the same once the save is synced).
       try {
         if ((localStorage.getItem("flagcatch.match") || "").indexOf("FC2:") === 0) {

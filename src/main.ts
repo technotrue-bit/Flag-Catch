@@ -24,6 +24,7 @@ import { WAKE_WRAP, Wakes } from "./wake";
 import { BASH_LOOK, MECH_STILL, MechBody, type MechPose, SLASH_TIME, SMASH_AT, SMASH_LOOK, mechPose, smashPath } from "./mechpose";
 import { type SmokeCloud, SmokeScreens } from "./smoke";
 import { type CoverSpot, CoverPads } from "./cover";
+import { matchCard } from "./loadcard";
 import { type DailyResult, type DeathMark, type FeedLine, type MatchStats, type TitleDaily, createHud } from "./hud";
 import { shortName, streakTitle } from "./streaks";
 import { leaveGame } from "./leave";
@@ -5432,8 +5433,8 @@ function applyGraphics(): void {
  * Starting a match or going back to a menu builds a new island, which stalls a phone for a moment: show the loading
  * screen first, then do it (see loading.ts). A second tap while one is waiting to start does nothing.
  */
-function loadMatch(work: () => void): void {
-  loading.loadThen("Loading match…", work);
+function loadMatch(work: () => void, d: Daily | null = dailyRun): void {
+  loading.loadThen("Loading match…", work, () => matchCard(d?.world ?? worldId, d?.mode ?? mode));
 }
 function loadMenu(work: () => void): void {
   loading.loadThen("Loading…", work);
@@ -5640,7 +5641,7 @@ function todayLine(): TitleDaily {
     hot: dailyAsked,
     onPlay: () => {
       unlockAudio();
-      loadMatch(() => startDaily(dailyFor(new Date()), false));
+      loadMatch(() => startDaily(dailyFor(new Date()), false), dailyFor(new Date()));
     },
     challengesCount: `${chSnap.completedCount}/${chSnap.totalCount}`,
     challengesDone: chSnap.completedCount >= chSnap.totalCount,
