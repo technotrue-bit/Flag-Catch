@@ -39,6 +39,7 @@ const ART = {
   sword: art(`<path d="M56 6 24 38l-6-6L50 4z" fill="#fffaf0"/><path d="M53 7 21 35" stroke="#8fd3ff" stroke-width="3"/><path d="m10 28 26 26" stroke-width="11"/><path d="m10 28 26 26" stroke="#ffc94d" stroke-width="5"/><path d="M20 44 8 56" stroke-width="11"/><path d="M20 44 9 55" stroke="#ff5b7b" stroke-width="5"/>`),
   frog: art(`<path d="M8 38c0-14 10-20 24-20s24 6 24 20-10 18-24 18S8 52 8 38z" fill="#a4e08a"/><circle cx="18" cy="17" r="10" fill="#fffaf0"/><circle cx="46" cy="17" r="10" fill="#fffaf0"/><circle cx="19" cy="17" r="2.5" fill="${INK}"/><circle cx="45" cy="17" r="2.5" fill="${INK}"/><path d="M17 38c8 9 22 9 30 0"/>`),
   heal: art(`<path d="M23 6h18v17h17v18H41v17H23V41H6V23h17z" fill="#fffaf0"/><path d="M30 14h4M14 30v4" stroke="#8ff0bf" stroke-width="5"/>`),
+  flag: art(`<path d="M14 6v54" stroke-width="11"/><path d="M14 7v52" stroke="#fffaf0" stroke-width="4"/><path d="M20 10h38l-7 14 7 14H20z" fill="#ff4f5e"/>`),
   medflag: art(`<path d="M14 6v54" stroke-width="11"/><path d="M14 7v52" stroke="#ffd166" stroke-width="4"/><path d="M20 10h38l-7 14 7 14H20z" fill="#fffaf0"/><path d="M35 15v18M26 24h18" stroke="#2fae6c" stroke-width="7"/>`),
   roll: art(`<path d="M54 32a22 22 0 1 1-8-17" stroke-width="13"/><path d="M54 32a22 22 0 1 1-8-17" stroke="#fffaf0" stroke-width="6"/><path d="m36 20 20 4 2-20z" fill="#fffaf0"/>`),
   loop: art(`<path d="M10 32a22 22 0 1 0 8-17" stroke-width="13"/><path d="M10 32a22 22 0 1 0 8-17" stroke="#fffaf0" stroke-width="6"/><path d="M28 20 8 24 6 4z" fill="#fffaf0"/>`),

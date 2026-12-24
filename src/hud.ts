@@ -28,6 +28,7 @@ import { GlassLens } from "./lens";
 import { PORTAL, UPRIGHT_NAME } from "./portal";
 import { type BoardEntry, boardColumns, boardKey, formatKos } from "./board";
 import { TickerQueue, type TickerNews, inkOn } from "./ticker";
+import type { HitArrow, Warning } from "./underfire";
 import { shortName } from "./streaks";
 import { artFor, countsDown, hudArt } from "./hudart";
 import { type Diorama, paintDiorama } from "./diorama";
@@ -37,6 +38,7 @@ import { cosmetic, MAX_LEVEL } from "./mastery";
 import { RESPONSIVENESS_OPTIONS, latencyProfile } from "./latency";
 import { type Box, type Goal, NEAR, type Pad, distanceText, placeMarker } from "./wayfind";
 import { bestOn, pointsToGo, riderFacts } from "./rider";
+import { SlideUp } from "./slideup";
 import { showPortrait } from "./portraits";
 
 /** Conquest point labels by control-flag index (0-2 are the v1.0 diagonal, 3-4 the v1.1 flanks). */
@@ -48,7 +50,8 @@ const CFLAG_STRIP_ORDER = [3, 0, 1, 2, 4];
 const MAP_W = 164;
 /** The islands on the map cards, in pixels: the shape of the world, sharp enough for the biggest card. */
 const MAP_PIC_W = typeof matchMedia === "function" && matchMedia("(min-height:561px) and (min-width:900px)").matches ? 700 : 400;
-const MAP_PIC_H = Math.round(MAP_PIC_W * 0.535);
+/** The one on the loading screen, which fills it. */
+const LOAD_PIC_W = 1100;
 const MAP_H = Math.round((MAP_W * WORLD_HALF_X) / WORLD_HALF_Z);
 /** The corner map on the smallest phones. */
 const MAP_SMALL_W = 120;
@@ -385,7 +388,21 @@ html:not(.fc-ds) .fc-goal:not([hidden])~.fc-coach{top:calc(max(10px,var(--fc-sa-
 @keyframes fc-tupulse{from{transform:translate(-50%,-50%) scale(1)}to{transform:translate(-50%,-50%) scale(1.08)}}
 .fc-scope .t{position:absolute;transform:translate(-50%,-50%);padding:3px 9px;border-radius:7px;background:rgba(43,35,64,.82);color:#fff;font-weight:900;font-size:13px;letter-spacing:1px;white-space:nowrap}
 .fc-scope.on .t{background:#e8455b}
+.fc-scope .hits g{display:none}
+.fc-scope .hits path{fill:#ff3b4e;stroke:rgba(20,6,10,.75);stroke-width:1.2;stroke-linejoin:round}
+.fc-scope .hits .fighter path{fill:#ffb020}
+.fc-scope .sp{position:absolute;left:0;top:0;width:0;height:0;display:none}
+.fc-scope .sp::before{content:"";position:absolute;left:-8px;top:-19px;width:16px;height:12px;background:#ff4f5e;clip-path:polygon(0 0,50% 42%,100% 0,50% 100%);filter:drop-shadow(0 0 2px #000)}
+.fc-scope .sp.off::before{top:-15px;opacity:.85}
+.fc-scope .al{position:absolute;transform:translate(-50%,-50%);display:none;text-align:center;white-space:nowrap;font-weight:900;letter-spacing:1px;color:#fff;font-size:16px;padding:5px 13px 6px;border-radius:10px;background:rgba(196,28,48,.92);box-shadow:0 2px 8px rgba(0,0,0,.45)}
+.fc-scope .al small{display:block;font-size:11.5px;letter-spacing:.7px;color:#ffe3a8;margin-top:1px}
+.fc-scope .al small:empty{display:none}
 .fc-special.gren small.fc-gpips{font-size:10px;letter-spacing:1px;margin-top:2px;order:2}
+/* The Mech Frog's SHIELD: its hits left as pips, and over the thumb while it's up, how to bash (or how long till you can). */
+.fc-special.guard .fc-gpips{font-size:11px;letter-spacing:2px;margin-top:1px}
+.fc-special[data-tip]::after{content:attr(data-tip);position:absolute;left:50%;bottom:calc(100% + 8px);transform:translateX(-50%);padding:4px 9px;border-radius:9px;background:rgba(43,35,64,.86);color:#fff;font-size:13px;letter-spacing:.6px;white-space:nowrap;-webkit-text-stroke:0;pointer-events:none}
+.fc-special[data-tip].bashready::after{background:#3f7fe0;animation:fc-tipup .5s ease-in-out infinite alternate}
+@keyframes fc-tipup{to{transform:translate(-50%,-5px)}}
 .fc-special.gren.down{animation:fc-gcharge .28s ease-out forwards}
 @keyframes fc-gcharge{from{box-shadow:0 0 0 0 rgba(255,209,102,0)}to{box-shadow:0 0 0 5px rgba(255,209,102,.95),0 0 18px 4px rgba(255,159,28,.75)}}
 .fc-special.salvo{background:#ff2d55!important;animation:fc-salvo .32s ease-in-out infinite alternate}
@@ -422,7 +439,11 @@ html:not(.fc-ds) .fc-goal:not([hidden])~.fc-coach{top:calc(max(10px,var(--fc-sa-
 .fc-card p{margin:6px 0;font-size:15px;font-weight:700;color:rgba(43,35,64,.75)}
 .fc-card .go{margin-top:12px;display:inline-block;padding:12px 30px;border-radius:999px;background:#46b4e8;color:#fff;font-weight:900;font-size:20px;box-shadow:0 5px 0 rgba(43,35,64,.28)}
 .fc-rotate{position:absolute;inset:0;z-index:5;display:none;align-items:center;justify-content:center;flex-direction:column;gap:12px;background:#7cc4f2;pointer-events:auto;font-weight:800;font-size:20px;color:#fff;text-align:center;padding:24px}
-.fc-rotate .phone{width:46px;height:78px;border:5px solid #fff;border-radius:10px;animation:fcrot 1.6s ease-in-out infinite}
+.fc-rotate .phone{position:relative;box-sizing:border-box;width:92px;height:156px;margin-bottom:14px;border:4px solid ${PALETTE.ink};border-radius:20px;background:#fffaf0;box-shadow:inset 0 0 0 7px #fffaf0,inset 0 0 0 10px ${PALETTE.ink},0 6px 0 ${PALETTE.ink};animation:fcrot 2.2s cubic-bezier(.5,0,.2,1) infinite}
+.fc-rotate .phone::before{content:"";position:absolute;inset:10px;border-radius:9px;background:linear-gradient(90deg,#5dbb54 0 34%,#ffe2a0 34% 40%,#4fd0ee 40% 100%)}
+.fc-rotate .phone::after{content:"";position:absolute;left:22px;top:50%;width:34px;height:34px;margin-top:-17px;transform:rotate(90deg);background:${hudArt("flag")} center/contain no-repeat}
+.fc-rotate>:not(.fc-load-scene){position:relative;z-index:1}
+.fc-rotate .say{max-width:9.5em;font:900 34px/1.05 "Bricolage Grotesque","Plus Jakarta Sans",system-ui,sans-serif;-webkit-text-stroke:7px ${PALETTE.ink};paint-order:stroke fill;text-shadow:0 4px 0 ${PALETTE.ink}}
 @keyframes fcrot{0%,20%{transform:rotate(0)}50%,80%{transform:rotate(-90deg)}100%{transform:rotate(0)}}
 @media (orientation:portrait){.fc-rotate{display:flex}}
 .fc-menu .fc-stick,.fc-menu .fc-knob{display:none!important}
@@ -1144,9 +1165,9 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-how b{min-width:36px;height:20px;font-size:9.5px}
 .fc-ds .fc-steps{font-size:12px;line-height:1.45}
 @media (max-height:760px){.fc-ds .fc-tile .perk{display:none}}
-.fc-rotate .ds{pointer-events:auto;margin-top:8px;padding:12px 22px;border-radius:999px;background:#fffaf0;color:${PALETTE.ink};font-size:16px;font-weight:900;box-shadow:0 4px 0 rgba(43,35,64,.25);cursor:pointer}
-.fc-rotate small{display:block;font-size:13px;font-weight:700;opacity:.9}
-.fc-rotate .or{font-size:13px;font-weight:800;opacity:.85}
+.fc-rotate .ds{pointer-events:auto;margin-top:2px;padding:14px 24px;border:3px solid ${PALETTE.ink};border-radius:999px;background:repeating-linear-gradient(-55deg,rgba(255,255,255,.17) 0 10px,rgba(255,255,255,0) 10px 22px),linear-gradient(180deg,#ffe46b 0%,#ffc61f 58%,#ffad0f 100%);color:${PALETTE.ink};font-size:17px;font-weight:900;box-shadow:inset 0 3px 0 rgba(255,255,255,.6),0 5px 0 ${PALETTE.ink};cursor:pointer}
+.fc-rotate small{display:block;font-size:13.5px;font-weight:800;opacity:.85}
+.fc-rotate .or{font-size:15px;font-weight:900;text-shadow:0 1px 4px rgba(20,16,80,.8)}
 `;
 
 export interface DeathMark {
@@ -1296,6 +1317,11 @@ export interface ScopeView {
   turret: string;
   /** What to do now. */
   text: string;
+  /** Rivals to pick out, in page pixels at the tops of their heads: one outside the glass is marked at its rim. */
+  spots?: ReadonlyArray<{ x: number; y: number }>;
+  /** Who is hitting you, from which way, and what to do about it (see underfire.ts). */
+  hits?: readonly HitArrow[];
+  warning?: Warning | null;
 }
 
 export interface WaypointView {
@@ -2012,7 +2038,8 @@ export function createHud(controls: Controls): Hud {
     node.classList.toggle("cd", countsDown(label));
   };
 
-  const press = (node: HTMLElement, down: () => void, up: () => void) => {
+  const press = (node: HTMLElement, down: (y: number) => void, up: () => void, move?: (y: number) => void) => {
+    if (move) node.addEventListener("pointermove", (e) => node.classList.contains("down") && move(e.clientY));
     node.addEventListener("pointerdown", (e) => {
       e.stopPropagation();
       try {
@@ -2021,7 +2048,7 @@ export function createHud(controls: Controls): Hud {
         // A pointer the browser has already let go of; the press still counts.
       }
       node.classList.add("down");
-      down();
+      down(e.clientY);
     });
     const release = () => {
       node.classList.remove("down");
@@ -2039,13 +2066,19 @@ export function createHud(controls: Controls): Hud {
     },
     () => controls.setButtonFire(false),
   );
+  // The Mech Frog's SHIELD: held it's up, and a slide up from there is the bash.
+  const slide = new SlideUp();
   press(
     specialBtn,
-    () => {
+    (y) => {
+      slide.press(y);
       controls.specialQueued = true;
       controls.setButtonSpecial(true);
     },
     () => controls.setButtonSpecial(false),
+    (y) => {
+      if (slide.move(y)) controls.bashQueued = true;
+    },
   );
   press(towerBtn, () => (controls.towerQueued = true), () => {});
   press(dive, () => controls.setButtonDive(true), () => controls.setButtonDive(false));
@@ -2646,7 +2679,7 @@ export function createHud(controls: Controls): Hud {
           ["JUMP & HOP", "#46b4e8", "Water riders crawl on land: tap JUMP just as you land to hop along faster, twice for a big burst. Land riders are slow in deep water."],
           ["SPECIALS", "#f0820f", "Mammoth's TRUNK, Lion's ROAR, Glide Fish's ESCORT and Axolotl's HEAL FLAG fill up as they recharge: use them when rivals are close."],
           ["BLADE", "#e89a1a", "The Dozer Mammoth is the toughest tank: 4 hearts. Hold BLADE to raise the bulldozer blade into a wide wall that stops every hit from the front, for him and teammates behind it (not the sides or back). It takes 3 hearts before it breaks and mends 10s after the last hit. BASH rams with it and leaves rivals dazed."],
-          ["MECH FROG", "#3f9e57", "SWORD cuts for half a heart, and the third hit in a row spins up and smashes down on everyone round it. SHIELD BASH charges with the shield up and the sword pointed out, for a whole heart. HOP folds the robot down into a frog that bounds away almost as fast as the karts (JUMP is a huge leap); FIGHT, SWORD or BASH stands it back up. In the water the same button dives."],
+          ["MECH FROG", "#3f9e57", "SWORD cuts for half a heart, and the third hit in a row spins up and smashes down on everyone round it. Hold SHIELD for a barrier all round it that takes 2 hits (whole again 5 s after the last), and it walks in slowly behind it with the sword out; slide up while you hold it (or press FIRE) to BASH for a whole heart. HOP folds the robot down into a frog that bounds away almost as fast as the karts (JUMP is a huge leap); FIGHT, SWORD or SHIELD stands it back up. In the water the same button dives."],
           ["MEDIC", "#3cbf7a", "Axolotl is the only medic: a heal beam, a Heal Flag and a heal cluster bomb. Glide Fish dives under water and brings mini fish."],
           ["HEARTS & CROWN", "#ff9f1c", "Hearts grow back over time and each knockout heals ½ heart. Knock out the crown leader for 4s of speed and faster fire."],
           ["REVERSE & FLY", "#8a74d6", "Pull the stick straight back to reverse, still facing ahead. Flyers never stop: stick up climbs, down dives (a swoop!), left and right turn. ROLL dodges shots, LOOP shakes a chaser. The Heli Axolotl flies like a helicopter: stick up flies forward, down backs up, left and right spin it round, let go to hover; hold UP and DOWN to rise and sink, and stop and hold DOWN to land (push the stick to lift off)."],
@@ -2806,8 +2839,11 @@ export function createHud(controls: Controls): Hud {
   // The card covers the game, so a touch on it is never steering: without this the stick grabs any touch on the left
   // half and the DS button there never gets its click.
   rotate.addEventListener("pointerdown", (e) => e.stopPropagation());
+  // The loading screen's sky and islands.
+  const scenery = document.querySelector("#fc-loading .fc-load-scene")?.cloneNode(true);
+  if (scenery) rotate.append(scenery);
   el("div", "phone", rotate);
-  el("div", "", rotate).textContent = "Turn your phone sideways to play";
+  el("div", "say", rotate).textContent = "Turn your phone sideways to play";
   // Or keep it upright and play on two screens.
   el("div", "or", rotate).textContent = "or";
   const dsBtn = button(rotate, `PLAY UPRIGHT IN ${UPRIGHT_NAME}`, "ds", () => setSetting("dsMode", true));
@@ -2879,13 +2915,65 @@ export function createHud(controls: Controls): Hud {
     `<path class="post" d="M-100 0H-30M30 0H100M0 -100V-30M0 30V100"/>` +
     `<path class="hair" d="M-30 0H30M0 -30V30"/>` +
     `<g class="mil">${mils}</g>` +
-    `<circle class="c" r="10"/><circle class="d" r="1.3"/>`;
+    `<circle class="c" r="10"/><circle class="d" r="1.3"/>` +
+    // Who is hitting you: a wedge inside the rim with its point toward them, up to four at once.
+    `<g class="hits">${'<g><path d="M-23 -78.5A82 82 0 0 1 23 -78.5L20.5 -70A73 73 0 0 0 -20.5 -70Z"/><path d="M0 -98L11 -84.5H-11Z"/></g>'.repeat(4)}</g>`;
   scopeEl.append(scopeSvg);
   const scopeRing = scopeSvg.querySelector(".c") as SVGCircleElement;
   const scopeRange = el("div", "rg", scopeEl);
   const scopeTilt = el("div", "tl", scopeEl);
   const scopeTurret = el("div", "tu", scopeEl);
   const scopeText = el("div", "t", scopeEl);
+  const scopeHits = [...scopeSvg.querySelectorAll<SVGGElement>(".hits g")];
+  const scopeSpots: HTMLElement[] = [];
+  const scopeAlert = el("div", "al", scopeEl);
+  const scopeTitle = el("span", "", scopeAlert);
+  const scopeTip = el("small", "", scopeAlert);
+  let alertShown = "";
+  /** The parts of the scope that move every frame: marks over rivals, and who is hitting you. */
+  const scopeWatch = (v: ScopeView, x: number, y: number, r: number) => {
+    const spots = v.spots ?? [];
+    while (scopeSpots.length < spots.length) {
+      const mark = el("div", "sp", scopeEl);
+      // Under the words.
+      scopeEl.insertBefore(mark, scopeRange);
+      scopeSpots.push(mark);
+    }
+    scopeSpots.forEach((mark, i) => {
+      const s = spots[i];
+      mark.style.display = s ? "block" : "none";
+      if (!s) return;
+      const dx = s.x - v.x;
+      const dy = s.y - v.y;
+      const d = Math.hypot(dx, dy);
+      // Outside the glass, at its rim, turned to point the way they are.
+      const off = d > r * 0.88;
+      const k = off ? (r * 0.88) / d : 1;
+      const turn = off ? ` rotate(${(Math.atan2(-dx, dy) * 180 / Math.PI).toFixed(1)}deg)` : "";
+      mark.style.transform = `translate(${(v.x - v.rect.left + dx * k).toFixed(1)}px,${(v.y - v.rect.top + dy * k).toFixed(1)}px)${turn}`;
+      mark.classList.toggle("off", off);
+    });
+    // The newest four.
+    const hits = (v.hits ?? []).slice(-scopeHits.length);
+    scopeHits.forEach((g, i) => {
+      const h = hits[i];
+      g.style.display = h ? "block" : "none";
+      if (!h) return;
+      g.setAttribute("transform", `rotate(${((h.angle * 180) / Math.PI).toFixed(1)})`);
+      g.style.opacity = h.k.toFixed(2);
+      g.classList.toggle("fighter", h.fighter);
+    });
+    const w = v.warning;
+    const words = w ? `${w.title}|${w.tip}|${x}|${y}` : "";
+    if (words === alertShown) return;
+    alertShown = words;
+    scopeAlert.style.display = w ? "block" : "none";
+    if (!w) return;
+    scopeTitle.textContent = w.title;
+    scopeTip.textContent = w.tip;
+    scopeAlert.style.left = `${x}px`;
+    scopeAlert.style.top = `${Math.round(y - r * 0.47)}px`;
+  };
   let scopeShown = "";
   const lockEl = el("div", "fc-lock", root);
   el("div", "box", lockEl);
@@ -3025,6 +3113,7 @@ export function createHud(controls: Controls): Hud {
       const x = Math.round(v.x - rect.left);
       const y = Math.round(v.y - rect.top);
       const ring = Math.max(2, Math.min(90, (v.ring / r) * 100));
+      scopeWatch(v, x, y, r);
       const look = `${Math.round(v.k * 20)}|${rect.left},${rect.top},${rect.width},${rect.height}|${x},${y}|${ring.toFixed(1)}|${v.steady}|${v.onTarget}|${v.range}|${v.tilt}|${v.turret}|${v.text}`;
       if (look === scopeShown) return;
       scopeShown = look;
@@ -3439,7 +3528,8 @@ export function createHud(controls: Controls): Hud {
       }
       const out = tailLeft > 0 ? wayOut(flyMe) : "";
       setText(tailTip, TAIL_TIPS[out]);
-      tailAlert.classList.toggle("on", tailLeft > 0 && !m.missileLock);
+      // Down the Night Bat's scope, a hit brings up the scope's own words for it, in the same place.
+      tailAlert.classList.toggle("on", tailLeft > 0 && !m.missileLock && !(scopeShown && alertShown));
       rollBtn.classList.toggle("shake", out === "roll" || out === "height");
       loopBtn.classList.toggle("shake", out === "loop" || out === "height");
       boostBtn.classList.toggle("shake", out === "boost");
@@ -3657,7 +3747,9 @@ export function createHud(controls: Controls): Hud {
         // The grenade launcher loads one at a time: usable with any loaded, its ring fills toward the next one.
         const loaded = ability === "grenade" ? grenadesLeft(me) : 0;
         const flaresOn = ability === "flares" && me.flareT > 0;
-        const ready = ability === "grenade" ? loaded >= tune.grenadeVolley : left <= 0;
+        // The Mech Frog's shield: its ring is the hits it has left (or, broken, how nearly it's back).
+        const guard = ability === "shieldbash";
+        const ready = ability === "grenade" ? loaded >= tune.grenadeVolley : guard ? !me.bladeBroken : left <= 0;
         const col =
           ability === "grenade"
             ? "#5f6b3a"
@@ -3692,7 +3784,7 @@ export function createHud(controls: Controls): Hud {
                       ? `<small>FLARES</small>${Math.ceil(me.flareT)}s`
                       : "<small>CHAFF</small>FLARES"
                     : ability === "shieldbash"
-                      ? "<small>SHIELD</small>BASH"
+                      ? `<small>HOLD</small>SHIELD<small class="fc-gpips">${"●".repeat(me.bladeHp)}${"○".repeat(Math.max(0, tune.guardHits - me.bladeHp))}</small>`
                     : ability === "gunswap"
                       ? `<small>SWITCH TO</small>${me.gunMode === 1 ? "TURRET" : "SNIPER"}`
                       : "<small>HEAL</small>FLAG";
@@ -3700,12 +3792,20 @@ export function createHud(controls: Controls): Hud {
         const fill =
           ability === "grenade"
             ? Math.round((1 - Math.min(1, (left - (tune.grenadeVolley - 1 - loaded) * each) / each)) * 360)
-            : Math.round((1 - Math.min(1, left / cdMax)) * 360);
+            : Math.round((1 - Math.min(1, guard ? me.bladeMendT / tune.guardRegen : left / cdMax)) * 360);
         paintBtn(specialBtn, me.aaShots > 0 ? "#e8455b" : flaresOn ? "#ffb347" : ready ? col : `conic-gradient(${col} ${fill}deg, #8fa3b8 ${fill}deg)`);
         // Turret up and LOCKED on (or active flares): pulse the button.
         specialBtn.classList.toggle("salvo", salvoReady || flaresOn);
         specialBtn.classList.toggle("gren", ability === "grenade");
-        const html = ready || loaded > 0 || flaresOn || ability === "gunswap" ? label : ability === "grenade" ? `<small>RELOAD</small>${Math.ceil(left)}s` : `${Math.ceil(left)}s`;
+        specialBtn.classList.toggle("guard", guard);
+        const bash = left <= 0;
+        const tip = guard && me.out <= 0 && !me.leaping && (me.guardOn || specialBtn.classList.contains("down")) ? (!bash ? `BASH ${Math.ceil(left)}s` : hintDev === "touch" || !hintDev ? "▲ SLIDE UP: BASH" : "FIRE: BASH") : "";
+        if ((specialBtn.dataset.tip ?? "") !== tip) {
+          if (tip) specialBtn.dataset.tip = tip;
+          else delete specialBtn.dataset.tip;
+        }
+        specialBtn.classList.toggle("bashready", bash);
+        const html = ready || loaded > 0 || flaresOn || ability === "gunswap" ? label : ability === "grenade" ? `<small>RELOAD</small>${Math.ceil(left)}s` : `${Math.ceil(guard ? me.bladeMendT : left)}s`;
         if (specialBtn.dataset.lbl !== html) {
           specialBtn.dataset.lbl = html;
           specialBtn.innerHTML = html;
@@ -4657,6 +4757,20 @@ export function createHud(controls: Controls): Hud {
           refreshTiles();
           refreshDock();
           tiles.get(current)?.scrollIntoView({ inline: "center", block: "nearest" });
+          // The loading screen's picture of the island, painted a little each frame while you choose.
+          for (const k of models.keys()) if (k.endsWith(`:${LOAD_PIC_W}`) && !k.startsWith(`${world}:${mode}:`)) models.delete(k);
+          let last = performance.now();
+          const paint = () => {
+            // About 6 ms of each frame, or a quarter of a long one, so a slow device gets it in time too.
+            const now = performance.now();
+            const ms = Math.max(6, Math.min(40, (now - last) / 4));
+            last = now;
+            if (step === 3 && sel.isConnected && !warmLoadPic(world, mapSizeNow(), mode, ms)) requestAnimationFrame(paint);
+          };
+          window.setTimeout(() => {
+            last = performance.now();
+            paint();
+          }, 400);
         }
         drawView();
       };
@@ -5083,17 +5197,17 @@ function drawMapPreview(worldId: string, size: number, w: number, h: number, mod
 }
 
 /** The islands on the map cards, painted so far or being painted. */
-const models = new Map<string, { canvas: HTMLCanvasElement | null; run: Generator<void, Diorama>; def: WorldDef; mode: string; size: number }>();
+const models = new Map<string, { canvas: HTMLCanvasElement | null; run: Generator<void, Diorama>; def: WorldDef }>();
 /**
  * Go on painting an island for the map cards, a tilted model of it (see diorama.ts) with each base pinned in its color,
  * for about `ms`. Returns it once it's done. The terrain is on that world only while this runs.
  */
-function paintMapModel(worldId: string, size: number, mode: string, ms = Infinity): HTMLCanvasElement | null {
-  const key = `${worldId}:${mode}:${size}`;
+function paintMapModel(worldId: string, size: number, mode: string, ms = Infinity, w = MAP_PIC_W): HTMLCanvasElement | null {
+  const key = `${worldId}:${mode}:${size}:${w}`;
   let job = models.get(key);
   if (!job) {
     const def = worldById(worldId);
-    models.set(key, (job = { canvas: null, run: paintDiorama(def, MAP_PIC_W, MAP_PIC_H), def, mode, size }));
+    models.set(key, (job = { canvas: null, run: paintDiorama(def, w, Math.round(w * 0.535)), def }));
   }
   if (job.canvas) return job.canvas;
   const was = { world: currentWorld(), map: currentMap() };
@@ -5107,7 +5221,7 @@ function paintMapModel(worldId: string, size: number, mode: string, ms = Infinit
       const { canvas, at } = step.value;
       const ctx = canvas.getContext("2d")!;
       const pins = (mode === "horde" ? [[0, 0, 0], [0, -BASE_Z, 1]] : [[0, BASE_Z, 0], [0, -BASE_Z, 1], ...outposts()]) as Array<[number, number, 0 | 1]>;
-      for (const [bx, bz, team] of pins) mapPin(ctx, ...at(bx, bz), TEAMS[team].color, MAP_PIC_W / (pins.length > 2 ? 150 : 115));
+      for (const [bx, bz, team] of pins) mapPin(ctx, ...at(bx, bz), TEAMS[team].color, w / (pins.length > 2 ? 150 : 115));
       return (job.canvas = canvas);
     } while (performance.now() < until);
     return null;
@@ -5115,6 +5229,17 @@ function paintMapModel(worldId: string, size: number, mode: string, ms = Infinit
     setWorld(was.world);
     setMap(was.map);
   }
+}
+
+/** Paint the loading screen's picture of an island for about `ms`; true once it's ready. */
+export function warmLoadPic(worldId: string, size: number, mode: string, ms = Infinity): boolean {
+  return !!paintMapModel(worldId, size, mode, ms, LOAD_PIC_W);
+}
+
+/** An island's model for the loading screen: the big one if it's ready, else a map card's. Never painted on the spot. */
+export function mapModel(worldId: string, mode: string): HTMLCanvasElement | null {
+  const ready = [...models].filter(([k, j]) => j.canvas && k.startsWith(`${worldId}:${mode}:`)).map(([, j]) => j.canvas!);
+  return ready.sort((a, b) => b.width - a.width)[0] ?? null;
 }
 
 /** A little flag pin whose point sits on (x, y). */

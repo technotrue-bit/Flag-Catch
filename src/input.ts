@@ -43,6 +43,8 @@ export interface Controls {
   /** Special held down (keys, the on-screen button and the pad combine): the Mammoth holds it to fire every grenade. */
   specialDown: boolean;
   setButtonSpecial(down: boolean): void;
+  /** Set by sliding up off the held SHIELD button (the Mech Frog's bash); cleared once used. */
+  bashQueued: boolean;
   /** Set by a tap on Conquest Mini Rocket Tower deploy (or T); cleared once used. */
   towerQueued: boolean;
   /** Set by a tap on Flag Toss HUD button or B/G (while carrying a flag); cleared once consumed. */
@@ -184,6 +186,7 @@ export function createControls(surface: HTMLElement): Controls {
       combine();
     },
     specialDown: false,
+    bashQueued: false,
     setButtonSpecial(down: boolean) {
       buttonSpecial = down;
       combine();

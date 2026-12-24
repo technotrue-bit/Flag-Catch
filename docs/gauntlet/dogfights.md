@@ -114,7 +114,7 @@ Play gate. The only thing that plays differently is the press that isn't lost, s
 The Bat got a bomber (#165) while this was waiting to go in: a wide plane that hunts from 2.4 m above its prey, with a belly gun that points down and level. Merging the two, by test and by eye (not judged again):
 
 - **Hunting something below you, the view climbs** to see it over your own back, and looks down more; for the bomber it climbs a little more again. Before this your own wings hid the rival 5 to 10 m ahead completely.
-- **A bomber below you isn't on your tail.** Its belly gun can't reach up at you, so climbing over one really does end the chase, and the warning now says so. Sniping, its nose gun does tip up, so that still counts.
+- **A bomber below you isn't on your tail.** Its belly gun can't reach up at you, so climbing over one really does end the chase, and the warning now says so. Flying its sniping run, its gun points down out of its side, so then it isn't on your tail from anywhere.
 - **Down the sniping sights, and looking back at your nuke,** the horizon stays level and the view doesn't swing after a rival.
 - A roll, a loop and a press held through a flinch work the same on the bomber as on any plane.
 
@@ -196,3 +196,5 @@ The bomber held behind you, 1 m higher and firing for 15 seconds at each distanc
 | 28 m | 5%, 31% | 12%, all of it | 3%, 8% |
 
 The Raven's and the Eagle's shots come out the same way, and so does weaving. The close view, with them in the picture, is as it was judged.
+
+With the Night Bat's side gun (#166), which went in while this was being fixed: the view goes from the chase into the sights and back out in about a third of a second, and one that's on its sniping run isn't on your tail, as it can only fire down. The sights bring up their own words when you're hit, right where the warning is, so the warning steps aside while they're up.

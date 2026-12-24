@@ -14,7 +14,8 @@
 export const SETTLE_FRAMES = 3;
 
 export interface LoadingView {
-  show(text: string): void;
+  /** `card` is a picture of where you're going; without one it's the plain screen. */
+  show(text: string, card?: HTMLElement | null): void;
   /** Starts the fade out; gone (and not catching taps) once it ends. */
   hide(): void;
   visible(): boolean;
@@ -43,9 +44,9 @@ export class Loading {
   }
 
   /** Puts the screen up (or changes its words). It stays until `done`. */
-  show(text: string): void {
+  show(text: string, card?: HTMLElement | null): void {
     this.settle = -1;
-    this.view.show(text);
+    this.view.show(text, card);
   }
 
   /** The work is done: lift the screen after the game has drawn a few frames. */
@@ -65,10 +66,16 @@ export class Loading {
    * Shows the screen, waits until it has been painted, then runs `work` and lifts the screen once the new scene has
    * drawn. Returns false (and does nothing) while another load is still waiting to start.
    */
-  loadThen(text: string, work: () => void): boolean {
+  loadThen(text: string, work: () => void, card?: () => HTMLElement): boolean {
     if (this.pending) return false;
     this.pending = true;
-    this.show(text);
+    let place: HTMLElement | null = null;
+    try {
+      place = card?.() ?? null;
+    } catch {
+      // The picture is a nicety: the match must load without it.
+    }
+    this.show(text, place);
     // One frame to lay it out, the next to be sure it's on the glass before the main thread goes quiet.
     this.raf(() =>
       this.raf(() => {
@@ -93,9 +100,12 @@ export class Loading {
 export function domLoadingView(doc?: Document): LoadingView {
   const el = () => (doc ?? document).getElementById("fc-loading");
   return {
-    show(text) {
+    show(text, card) {
       const root = el();
       if (!root) return;
+      root.querySelector(".fc-load-card")?.remove();
+      if (card) root.querySelector(".fc-load-logo")?.before(card);
+      root.classList.toggle("place", !!card);
       const words = root.querySelector(".fc-load-text");
       if (words) words.textContent = text;
       root.classList.remove("out");
