@@ -254,8 +254,8 @@ export function onTail(m: Match, p: Player): Player | undefined {
     const behind = (dx * Math.sin(p.heading) + dz * Math.cos(p.heading)) / d > 0.3;
     const aimed = (dx * Math.sin(o.heading) + dz * Math.cos(o.heading)) / d > 0.8;
     if (!behind || !aimed) continue;
-    // The Night Bat's belly turret sits .3 m up and aims for your chest.
-    if (o.def.weapon === "belly" && o.gunMode === 0 && !bellyBears(p.y + 0.9 - (o.y + 0.3), d)) continue;
+    // The Night Bat's belly turret sits .3 m up and aims for your chest; its sniping gun only points down out of its side.
+    if (o.def.weapon === "belly" && (o.gunMode === 1 || !bellyBears(p.y + 0.9 - (o.y + 0.3), d))) continue;
     best = o;
     bestD = d;
   }

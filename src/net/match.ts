@@ -23,7 +23,7 @@ export const ONLINE_MAX = 8;
  * phone sends no such word and reads deltas the old way, so the two can't share a room.
  * Bumped to 5 for the Night Bat's bomber: its guns and nuke ride in snapshots and events an older phone can't read.
  * Bumped to 6 for the Mech Frog: the two phones have to agree on how it moves and which form it's in.
- * Bumped to 7 for the Night Bat's sights homing in: the two have to agree on which way its nose comes round.
+ * Bumped to 7 for the Night Bat's side gun: sniping, the two have to agree that it flies straight on and the stick aims.
  */
 export const SETUP_VERSION = 7;
 

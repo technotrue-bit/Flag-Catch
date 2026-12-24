@@ -77,8 +77,9 @@ describe("leaving a dogfight", () => {
     expect(from(1.6)).toEqual([true, true]);
     expect(from(0)).toEqual([true, true]);
     expect(from(-3)).toEqual([false, false]);
-    // Sniping, its nose gun does tip up at you.
-    expect(from(-3, 1)[0]).toBe(true);
+    // Sniping, its gun is out of its side and points down: no threat from behind, at any height.
+    expect(from(-3, 1)[0]).toBe(false);
+    expect(from(1.6, 1)[0]).toBe(false);
     // Any other flyer's gun bears wherever you are.
     setAnimal(foe, "raven");
     expect(from(-3)[0]).toBe(true);

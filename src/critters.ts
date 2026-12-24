@@ -49,7 +49,7 @@ export interface AnimalRig {
   props?: THREE.Object3D[];
   /** The Tank Turtle's anti-air pod: rises out of the shell and turns about while its turret is up. */
   turret?: THREE.Object3D;
-  /** The Tank Turtle's sniper barrel, or the Night Bat's chin gun: tilts up and down about its root as it aims. */
+  /** The Tank Turtle's sniper barrel, tilting up and down about its root as it aims; or the Night Bat's side gun. */
   gun?: THREE.Object3D;
   /**
    * The Tank Turtle's close-in gun (a little turret on a post) or the Night Bat's belly turret: turns (y) and tilts (x)
@@ -961,7 +961,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
     case "bat": {
       // A twin-engine night bomber in dark gunmetal, flown by the bat, who sits in its glazed nose: a tapered fuselage
       // with fangs painted on the chin, metal wings carrying the engines, and out past them wingtips of bat skin on
-      // long fingers that flap (see bomber.ts). A ball turret hangs under it and a long gun sticks out of its chin.
+      // long fingers that flap (see bomber.ts). A ball turret hangs under it and a long gun comes out of its side.
       const STEEL = "#5a6171";
       const STEEL_DARK = "#393e4b";
       const STEEL_PALE = "#77808f";
@@ -1079,14 +1079,21 @@ function makeAnimal(id: string, team: string): AnimalRig {
         closeGun.add(cyl(GUNMETAL, 0.05, 0.1, s * 0.13, -0.03, 0.68, Math.PI / 2));
       }
       body.add(closeGun);
-      // The sniping gun: long, out of the chin, tipping up and down as it aims (sim.ts snipeMuzzle).
+      // The sniping gun: long, out of a port in its side behind the wing. It slides out of whichever side it's firing
+      // from and points down at the ground (main.ts sideGun; sim.ts snipeMount is the same spot).
+      for (const s of [-1, 1]) {
+        const port = ball(GUNMETAL, 0.07, 0.3, 0.46, s * 0.315, 1.02, -1.2);
+        port.rotation.y = -s * 0.17;
+        add(port);
+      }
       gun = new THREE.Group();
-      gun.position.set(0, 0.6, 1.3);
-      gun.add(ball(STEEL_DARK, 0.26, 0.24, 0.3));
-      gun.add(limb(GUNMETAL, 0.04, [0, 0, 0.1], [0, 0, 1.0]));
-      gun.add(cyl(GUNMETAL, 0.06, 0.34, 0, 0, 0.3, Math.PI / 2));
-      gun.add(rbox(GUNMETAL, 0.13, 0.09, 0.16, 0, 0, 1.03, 0.03));
-      gun.add(cyl(BLOOD, 0.045, 0.05, 0, 0, 0.8, Math.PI / 2, 0, 0, false));
+      gun.position.set(0.3, 1.0, -1.2);
+      gun.rotation.order = "YXZ";
+      gun.add(ball(STEEL_DARK, 0.24, 0.22, 0.26));
+      gun.add(limb(GUNMETAL, 0.045, [0, 0, 0.1], [0, 0, 1.1]));
+      gun.add(cyl(GUNMETAL, 0.07, 0.4, 0, 0, 0.34, Math.PI / 2));
+      gun.add(rbox(GUNMETAL, 0.14, 0.1, 0.18, 0, 0, 1.13, 0.03));
+      gun.add(cyl(BLOOD, 0.052, 0.06, 0, 0, 0.85, Math.PI / 2, 0, 0, false));
       body.add(gun);
 
       // The bat at the controls, under a glass dome with a metal frame.

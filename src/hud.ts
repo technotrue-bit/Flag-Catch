@@ -382,7 +382,7 @@ html:not(.fc-ds) .fc-goal:not([hidden])~.fc-coach{top:calc(max(10px,var(--fc-sa-
 .fc-scope .hits .fighter path{fill:#ffb020}
 .fc-scope .sp{position:absolute;left:0;top:0;width:0;height:0;display:none}
 .fc-scope .sp::before{content:"";position:absolute;left:-8px;top:-19px;width:16px;height:12px;background:#ff4f5e;clip-path:polygon(0 0,50% 42%,100% 0,50% 100%);filter:drop-shadow(0 0 2px #000)}
-.fc-scope .sp.on::before{left:-11px;top:-24px;width:22px;height:16px;background:#ffd166}
+.fc-scope .sp.off::before{top:-15px;opacity:.85}
 .fc-scope .al{position:absolute;transform:translate(-50%,-50%);display:none;text-align:center;white-space:nowrap;font-weight:900;letter-spacing:1px;color:#fff;font-size:16px;padding:5px 13px 6px;border-radius:10px;background:rgba(196,28,48,.92);box-shadow:0 2px 8px rgba(0,0,0,.45)}
 .fc-scope .al small{display:block;font-size:11.5px;letter-spacing:.7px;color:#ffe3a8;margin-top:1px}
 .fc-scope .al small:empty{display:none}
@@ -1275,8 +1275,8 @@ export interface ScopeView {
   turret: string;
   /** What to do now. */
   text: string;
-  /** Rivals in view to pick out, in page pixels at the tops of their heads; `on` for the one it's homing in on. */
-  spots?: ReadonlyArray<{ x: number; y: number; on: boolean }>;
+  /** Rivals to pick out, in page pixels at the tops of their heads: one outside the glass is marked at its rim. */
+  spots?: ReadonlyArray<{ x: number; y: number }>;
   /** Who is hitting you, from which way, and what to do about it (see underfire.ts). */
   hits?: readonly HitArrow[];
   warning?: Warning | null;
@@ -2884,12 +2884,17 @@ export function createHud(controls: Controls): Hud {
     }
     scopeSpots.forEach((mark, i) => {
       const s = spots[i];
-      // Only through the glass, not over the black round it.
-      const seen = !!s && Math.hypot(s.x - v.x, s.y - v.y) < r * 0.92;
-      mark.style.display = seen ? "block" : "none";
-      if (!seen) return;
-      mark.style.transform = `translate(${(s.x - v.rect.left).toFixed(1)}px,${(s.y - v.rect.top).toFixed(1)}px)`;
-      mark.classList.toggle("on", s.on);
+      mark.style.display = s ? "block" : "none";
+      if (!s) return;
+      const dx = s.x - v.x;
+      const dy = s.y - v.y;
+      const d = Math.hypot(dx, dy);
+      // Outside the glass, at its rim, turned to point the way they are.
+      const off = d > r * 0.88;
+      const k = off ? (r * 0.88) / d : 1;
+      const turn = off ? ` rotate(${(Math.atan2(-dx, dy) * 180 / Math.PI).toFixed(1)}deg)` : "";
+      mark.style.transform = `translate(${(v.x - v.rect.left + dx * k).toFixed(1)}px,${(v.y - v.rect.top + dy * k).toFixed(1)}px)${turn}`;
+      mark.classList.toggle("off", off);
     });
     // The newest four.
     const hits = (v.hits ?? []).slice(-scopeHits.length);
