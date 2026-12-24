@@ -31,6 +31,7 @@ import { TickerQueue, type TickerNews, inkOn } from "./ticker";
 import type { HitArrow, Warning } from "./underfire";
 import { shortName } from "./streaks";
 import { artFor, countsDown, hudArt } from "./hudart";
+import { type Diorama, paintDiorama } from "./diorama";
 import { HOLIDAY_OPTIONS } from "./holiday";
 import { DAYTIME_OPTIONS } from "./daytime";
 import { cosmetic, MAX_LEVEL } from "./mastery";
@@ -47,8 +48,9 @@ const CFLAG_STRIP_ORDER = [3, 0, 1, 2, 4];
 
 const MAP_W = 164;
 /** The islands on the map cards, in pixels: the shape of the world, sharp enough for the biggest card. */
-const MAP_PIC_W = 340;
-const MAP_PIC_H = Math.round((MAP_PIC_W * WORLD_HALF_X) / WORLD_HALF_Z);
+const MAP_PIC_W = typeof matchMedia === "function" && matchMedia("(min-height:561px) and (min-width:900px)").matches ? 700 : 400;
+/** The one on the loading screen, which fills it. */
+const LOAD_PIC_W = 1100;
 const MAP_H = Math.round((MAP_W * WORLD_HALF_X) / WORLD_HALF_Z);
 /** The corner map on the smallest phones. */
 const MAP_SMALL_W = 120;
@@ -423,7 +425,11 @@ html:not(.fc-ds) .fc-goal:not([hidden])~.fc-coach{top:calc(max(10px,var(--fc-sa-
 .fc-card p{margin:6px 0;font-size:15px;font-weight:700;color:rgba(43,35,64,.75)}
 .fc-card .go{margin-top:12px;display:inline-block;padding:12px 30px;border-radius:999px;background:#46b4e8;color:#fff;font-weight:900;font-size:20px;box-shadow:0 5px 0 rgba(43,35,64,.28)}
 .fc-rotate{position:absolute;inset:0;z-index:5;display:none;align-items:center;justify-content:center;flex-direction:column;gap:12px;background:#7cc4f2;pointer-events:auto;font-weight:800;font-size:20px;color:#fff;text-align:center;padding:24px}
-.fc-rotate .phone{width:46px;height:78px;border:5px solid #fff;border-radius:10px;animation:fcrot 1.6s ease-in-out infinite}
+.fc-rotate .phone{position:relative;box-sizing:border-box;width:92px;height:156px;margin-bottom:14px;border:4px solid ${PALETTE.ink};border-radius:20px;background:#fffaf0;box-shadow:inset 0 0 0 7px #fffaf0,inset 0 0 0 10px ${PALETTE.ink},0 6px 0 ${PALETTE.ink};animation:fcrot 2.2s cubic-bezier(.5,0,.2,1) infinite}
+.fc-rotate .phone::before{content:"";position:absolute;inset:10px;border-radius:9px;background:linear-gradient(90deg,#5dbb54 0 34%,#ffe2a0 34% 40%,#4fd0ee 40% 100%)}
+.fc-rotate .phone::after{content:"";position:absolute;left:22px;top:50%;width:34px;height:34px;margin-top:-17px;transform:rotate(90deg);background:${hudArt("flag")} center/contain no-repeat}
+.fc-rotate>:not(.fc-load-scene){position:relative;z-index:1}
+.fc-rotate .say{max-width:9.5em;font:900 34px/1.05 "Bricolage Grotesque","Plus Jakarta Sans",system-ui,sans-serif;-webkit-text-stroke:7px ${PALETTE.ink};paint-order:stroke fill;text-shadow:0 4px 0 ${PALETTE.ink}}
 @keyframes fcrot{0%,20%{transform:rotate(0)}50%,80%{transform:rotate(-90deg)}100%{transform:rotate(0)}}
 @media (orientation:portrait){.fc-rotate{display:flex}}
 .fc-menu .fc-stick,.fc-menu .fc-knob{display:none!important}
@@ -517,16 +523,38 @@ html:not(.fc-ds) .riders .fc-play{padding:7px 16px;font-size:15px;letter-spacing
 .fc-mapgrid{pointer-events:auto;width:min(1240px,100%);flex:1 1 auto;min-height:0;display:grid;align-content:center;grid-template-columns:repeat(var(--cols,4),minmax(0,1fr));grid-auto-rows:minmax(0,1fr);gap:18px 16px;padding:6px 6px 10px}
 .fc-mcard{position:relative;display:flex;flex-direction:column;justify-content:flex-end;min-width:0;min-height:0;overflow:hidden;padding:8px 11px 10px;border-radius:18px;border:3px solid ${PALETTE.ink};background:linear-gradient(180deg,var(--deep) 30%,var(--shallow) 48%,var(--deep));box-shadow:0 5px 0 ${PALETTE.ink};color:#fff;cursor:pointer;text-align:left;transition:transform .14s cubic-bezier(.3,1.6,.5,1)}
 @media (min-height:561px){html:not(.fc-ds) .fc-mapgrid{grid-auto-rows:minmax(0,var(--row,200px))}}
+.fc-mappick{flex:1 1 auto;min-height:0;width:min(1240px,100%);display:flex;flex-direction:column}
+.fc-maphero{display:none}
+@media (min-height:561px) and (min-width:900px){
+html:not(.fc-ds) .fc-mappick{display:grid;grid-template-columns:minmax(0,41fr) minmax(0,59fr);gap:18px;align-content:center;align-items:stretch}
+html:not(.fc-ds) .fc-maphero{pointer-events:auto;position:relative;display:flex;flex-direction:column;justify-content:flex-end;overflow:hidden;min-height:440px;margin:6px 0 10px;padding:18px 20px 20px;border-radius:26px;border:4px solid ${PALETTE.ink};background:linear-gradient(180deg,var(--deep) 26%,var(--shallow) 50%,var(--deep));box-shadow:0 0 0 5px #ffe46b,0 12px 0 ${PALETTE.ink};color:#fff}
+html:not(.fc-ds) .fc-maphero .map{position:absolute;inset:26px 0 auto}
+html:not(.fc-ds) .fc-maphero canvas{display:block;width:100%;-webkit-mask-image:linear-gradient(#000 82%,transparent);mask-image:linear-gradient(#000 82%,transparent);animation:fcsnap .28s ease-out}
+html:not(.fc-ds) .fc-maphero::after{content:"";position:absolute;inset:auto 0 0;height:46%;background:linear-gradient(180deg,rgba(43,35,64,0),rgba(43,35,64,.42))}
+html:not(.fc-ds) .fc-maphero>*:not(.map){position:relative;z-index:1}
+html:not(.fc-ds) .fc-maphero b{font-family:"Bricolage Grotesque","Plus Jakarta Sans",system-ui,sans-serif;font-size:min(46px,3vw);font-weight:900;line-height:1;-webkit-text-stroke:9px ${PALETTE.ink};paint-order:stroke fill;text-shadow:0 5px 0 ${PALETTE.ink}}
+html:not(.fc-ds) .fc-maphero .blurb{margin:10px 0 12px;font-size:17px;font-weight:800;line-height:1.25;text-shadow:0 1px 3px rgba(20,16,50,.9)}
+html:not(.fc-ds) .fc-maphero .facts{display:grid;gap:5px;padding:10px 14px 11px;border-radius:15px;background:rgba(43,35,64,.72);font-size:14px;font-weight:700}
+html:not(.fc-ds) .fc-maphero em{display:inline-block;width:102px;font-style:normal;font-size:11px;font-weight:900;letter-spacing:.4px;color:#ffd166}
+html:not(.fc-ds) .fc-mappick .fc-mapgrid{width:auto;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:minmax(0,1fr);gap:14px;--row:auto}
+html:not(.fc-ds) .fc-mappick .fc-mcard .blurb,html:not(.fc-ds) .fc-mappick .fc-mcard .who{display:none}
+html:not(.fc-ds) .fc-mappick .fc-mcard .map{inset:-10px 0 auto 16%}
+html:not(.fc-ds) .fc-mappick .few .map{inset:-22px 0 auto 54%}
+html:not(.fc-ds) .fc-mappick .fc-mcard canvas{-webkit-mask-image:linear-gradient(90deg,transparent,#000 16%);mask-image:linear-gradient(90deg,transparent,#000 16%)}
+html:not(.fc-ds) .fc-mappick .fc-mcard{background:linear-gradient(90deg,var(--deep),var(--shallow) 60%,var(--deep))}
+html:not(.fc-ds) .fc-mappick .fc-mcard b{font-size:22px}
+html:not(.fc-ds) .fc-mappick .fc-mapgrid.few{grid-template-columns:minmax(0,1fr)}
+}
+.fc-sel.maps::before{background:linear-gradient(180deg,rgba(47,107,240,.93),rgba(28,52,160,.96))!important}
 .fc-mapgrid.few{grid-auto-rows:minmax(0,230px);--row:270px}
 .fc-mcard .map{position:absolute;inset:0 0 auto;pointer-events:none}
-.fc-mcard .map canvas{display:block;width:100%;height:auto;-webkit-mask-image:linear-gradient(#000 70%,transparent);mask-image:linear-gradient(#000 70%,transparent);animation:fcsnap .28s ease-out}
+.fc-mcard .map canvas{display:block;width:100%;height:auto;-webkit-mask-image:linear-gradient(transparent,#000 12%,#000 70%,transparent);mask-image:linear-gradient(transparent,#000 12%,#000 70%,transparent);animation:fcsnap .28s ease-out}
 .fc-mcard::before{content:"";position:absolute;inset:38% 0 0;z-index:0;background:linear-gradient(180deg,transparent,var(--deep) 62%)}
 .fc-mcard::after{content:"";position:absolute;inset:auto 0 0;height:62%;background:linear-gradient(180deg,rgba(43,35,64,0),rgba(43,35,64,.5));pointer-events:none}
 .fc-mcard>*:not(.map){position:relative;z-index:1}
 .fc-mcard:hover{transform:translateY(-3px)}
 .fc-mcard:active{transform:translateY(2px);box-shadow:0 3px 0 ${PALETTE.ink}}
 .fc-mcard.on{outline:4px solid #ffe46b;outline-offset:0}
-.fc-mcard.locked .map{filter:brightness(.92)}
 .fc-mcard b{font-family:"Bricolage Grotesque","Plus Jakarta Sans",system-ui,sans-serif;font-size:27px;font-weight:900;line-height:1.05;-webkit-text-stroke:6px ${PALETTE.ink};paint-order:stroke fill}
 .fc-mcard .tag{position:absolute!important;left:8px;top:8px;display:flex;align-items:center;gap:4px;padding:4px 9px;border-radius:999px;background:${PALETTE.ink};color:#fff;font-size:11px;font-weight:900;line-height:1;white-space:nowrap}
 .fc-mcard .tag.rec{background:#2fae6c}
@@ -534,9 +562,9 @@ html:not(.fc-ds) .riders .fc-play{padding:7px 16px;font-size:15px;letter-spacing
 .fc-mcard .tag.lock::before{content:"";width:1em;height:1.1em;background:${hudArt("lock")} center/contain no-repeat}
 .fc-mcard .blurb{margin-top:4px;font-size:13px;font-weight:700;line-height:1.22;text-shadow:0 1px 2px rgba(20,16,50,.9)}
 .fc-mcard .tag.who{left:auto;right:8px}
-@media (max-height:560px){.fc-mapgrid{gap:11px 10px}.fc-mcard{padding:5px 8px 6px;border-radius:15px}.fc-mcard b{font-size:min(17px,2vw);-webkit-text-stroke-width:4px}.fc-mcard .blurb{margin-top:2px;font-size:min(11px,1.32vw);line-height:1.15}.fc-mcard .tag{left:5px;top:5px;font-size:10px;padding:3px 7px}.fc-mcard .tag.who{display:none}}
+@media (max-height:560px){.fc-mapgrid{gap:11px 10px}.fc-mcard .map{top:7px}html:not(.fc-ds) .fc-mapgrid.few .map{top:14%}.fc-mcard{padding:5px 8px 6px;border-radius:15px}.fc-mcard b{font-size:min(17px,2vw);-webkit-text-stroke-width:4px}.fc-mcard .blurb{margin-top:2px;font-size:min(11px,1.32vw);line-height:1.15}.fc-mcard .tag{left:5px;top:5px;font-size:10px;padding:3px 7px}.fc-mcard .tag.who{display:none}}
 @media (max-height:350px){html:not(.fc-ds) .fc-sel.maps .fc-modechip{align-self:flex-end}}
-@media (max-width:620px){html:not(.fc-ds) .fc-mcard .blurb{display:none}html:not(.fc-ds) .fc-mcard b{font-size:13px}}
+@media (max-width:620px){html:not(.fc-ds) .fc-mcard .map{top:32px}html:not(.fc-ds) .fc-mapgrid.few .map{top:24%}html:not(.fc-ds) .fc-mcard .blurb{display:none}html:not(.fc-ds) .fc-mcard b{font-size:13px}}
 .fc-mk-wrap{flex:0 1 auto;min-height:0;margin-top:auto;width:min(980px,100%);display:flex;flex-direction:column;gap:8px;pointer-events:none}
 .fc-mk-wrap>*{flex:none}
 .fc-mk-wrap>.fc-mk-grid{flex:0 1 auto;min-height:0;overflow-y:auto;scrollbar-width:none}
@@ -1034,7 +1062,7 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-mcard{padding:5px 7px 6px;border-radius:13px;border-width:2.5px;box-shadow:0 3px 0 ${PALETTE.ink}}
 .fc-ds .fc-mcard b{font-size:14px;-webkit-text-stroke-width:4px}
 .fc-ds .fc-mcard .tag{left:5px;top:5px;font-size:9.5px;padding:3px 6px}
-.fc-ds .fc-mcard :is(.blurb,.who){display:none}
+.fc-ds .fc-mcard :is(.blurb,.who),.fc-ds .few .tag:not(.rec,.lock){display:none}
 .fc-ds .fc-mapgrid{grid-template-columns:1fr 1fr;grid-auto-rows:104px;gap:9px 8px;padding:4px 4px 8px;overflow-y:auto;align-content:start;-webkit-overflow-scrolling:touch;touch-action:pan-y}
 .fc-ds .fc-sel:is(.modes,.maps)::before{display:none}
 .fc-ds .fc-modegrid{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 9px;padding:13px 5px 8px}
@@ -1123,9 +1151,9 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-how b{min-width:36px;height:20px;font-size:9.5px}
 .fc-ds .fc-steps{font-size:12px;line-height:1.45}
 @media (max-height:760px){.fc-ds .fc-tile .perk{display:none}}
-.fc-rotate .ds{pointer-events:auto;margin-top:8px;padding:12px 22px;border-radius:999px;background:#fffaf0;color:${PALETTE.ink};font-size:16px;font-weight:900;box-shadow:0 4px 0 rgba(43,35,64,.25);cursor:pointer}
-.fc-rotate small{display:block;font-size:13px;font-weight:700;opacity:.9}
-.fc-rotate .or{font-size:13px;font-weight:800;opacity:.85}
+.fc-rotate .ds{pointer-events:auto;margin-top:2px;padding:14px 24px;border:3px solid ${PALETTE.ink};border-radius:999px;background:repeating-linear-gradient(-55deg,rgba(255,255,255,.17) 0 10px,rgba(255,255,255,0) 10px 22px),linear-gradient(180deg,#ffe46b 0%,#ffc61f 58%,#ffad0f 100%);color:${PALETTE.ink};font-size:17px;font-weight:900;box-shadow:inset 0 3px 0 rgba(255,255,255,.6),0 5px 0 ${PALETTE.ink};cursor:pointer}
+.fc-rotate small{display:block;font-size:13.5px;font-weight:800;opacity:.85}
+.fc-rotate .or{font-size:15px;font-weight:900;text-shadow:0 1px 4px rgba(20,16,80,.8)}
 `;
 
 export interface DeathMark {
@@ -2785,8 +2813,11 @@ export function createHud(controls: Controls): Hud {
   // The card covers the game, so a touch on it is never steering: without this the stick grabs any touch on the left
   // half and the DS button there never gets its click.
   rotate.addEventListener("pointerdown", (e) => e.stopPropagation());
+  // The loading screen's sky and islands.
+  const scenery = document.querySelector("#fc-loading .fc-load-scene")?.cloneNode(true);
+  if (scenery) rotate.append(scenery);
   el("div", "phone", rotate);
-  el("div", "", rotate).textContent = "Turn your phone sideways to play";
+  el("div", "say", rotate).textContent = "Turn your phone sideways to play";
   // Or keep it upright and play on two screens.
   el("div", "or", rotate).textContent = "or";
   const dsBtn = button(rotate, `PLAY UPRIGHT IN ${UPRIGHT_NAME}`, "ds", () => setSetting("dsMode", true));
@@ -4228,7 +4259,7 @@ export function createHud(controls: Controls): Hud {
         const dpr = Math.min(2, window.devicePixelRatio || 1);
         view.replaceChildren(drawMapPreview(world, effSize, Math.round(r.width * dpr), Math.round(r.height * dpr), mode));
         view.classList.toggle("locked", !open.has(world));
-        el("i", "", view).textContent = `${worldById(world).name.toUpperCase()} · ${modeMeta(mode).short.toUpperCase()}${open.has(world) ? "" : " · LOCKED"}`;
+        el("i", "", view).textContent = `${worldById(world).name.toUpperCase()}${r.width < 220 ? "" : ` · ${modeMeta(mode).short.toUpperCase()}`}${open.has(world) ? "" : " · LOCKED"}`;
         const you = el("b", "", view);
         you.textContent = "YOUR BASE";
         you.style.left = "6px";
@@ -4310,7 +4341,42 @@ export function createHud(controls: Controls): Hud {
         showStep(1);
       });
 
-      const mapGrid = el("div", "fc-mapgrid", step2);
+      // On a tall screen the map you're looking at stands large on the left, with what there is to know about it.
+      const mapPick = el("div", "fc-mappick", step2);
+      const mapHero = el("div", "fc-maphero", mapPick);
+      const mapGrid = el("div", "fc-mapgrid", mapPick);
+      const seaColors = (w: WorldDef, n: HTMLElement) => {
+        // The sea round the island, or the ground where there's no sea.
+        const dry = w.ground === "land";
+        n.style.setProperty("--shallow", dry ? w.palette.grassLow : w.palette.waterShallow);
+        n.style.setProperty("--deep", dry ? w.palette.rock : w.palette.waterDeep);
+      };
+      const showMap = (id: string) => {
+        if (!mapHero.offsetWidth || mapHero.dataset.id === `${id}:${mode}`) return;
+        mapHero.dataset.id = `${id}:${mode}`;
+        const w = worldById(id);
+        mapHero.replaceChildren();
+        seaColors(w, mapHero);
+        // Its own copy: the card keeps the first.
+        const model = paintMapModel(w.id, mapSizeNow(), mode)!;
+        const c = el("canvas", "", el("div", "map", mapHero)) as HTMLCanvasElement;
+        c.width = model.width;
+        c.height = model.height;
+        c.getContext("2d")!.drawImage(model, 0, 0);
+        el("b", "", mapHero).textContent = w.name;
+        el("div", "blurb", mapHero).textContent = w.blurb;
+        const facts = el("div", "facts", mapHero);
+        const fact = (label: string, text: string) => {
+          const f = el("div", "", facts);
+          el("em", "", f).textContent = label;
+          f.append(text);
+        };
+        fact("BEST RIDERS", w.bestAnimals.join(", "));
+        fact("WHO PLAYS", whoPlays(w.id));
+        if (!open.has(w.id)) fact("LOCKED", `${fmt(pointsToGo(costOf(w.id), progress.points))} points to go`);
+        else if (progress.best[w.id]) fact("YOUR BEST", `${fmt(progress.best[w.id])} points`);
+      };
+      const mapSizeNow = () => (mode === "conquest" ? 128 : mode === "horde" ? Math.max(4, Math.min(32, hordeTeamSize)) : size);
       mapGrid.addEventListener("pointerdown", (e) => e.stopPropagation());
 
       /** Counts the times the cards were laid out, so an old run of pictures stops. */
@@ -4326,8 +4392,8 @@ export function createHud(controls: Controls): Hud {
 
         mapGrid.replaceChildren();
         mapGrid.classList.toggle("few", maps.length <= 3);
-        const pics: Array<() => void> = [];
-        const mapSize = mode === "conquest" ? 128 : mode === "horde" ? Math.max(4, Math.min(32, hordeTeamSize)) : size;
+        const pics: Array<() => boolean> = [];
+        const mapSize = mapSizeNow();
         const n = maps.length;
         mapGrid.style.setProperty("--cols", String(n <= 3 ? n : n <= 8 ? Math.ceil(n / 2) : Math.ceil(n / 3)));
         for (const w of maps) {
@@ -4335,13 +4401,14 @@ export function createHud(controls: Controls): Hud {
           const rec = !locked && w.bestModes.includes(mInfo.matchTag);
           const best = progress.best[w.id];
           const card = navigable(el("div", `fc-mcard${locked ? " locked" : ""}${w.id === world ? " on" : ""}`, mapGrid));
-          // The card is the sea round the island, or the ground where there's no sea.
-          const dry = w.ground === "land";
-          card.style.setProperty("--shallow", dry ? w.palette.grassLow : w.palette.waterShallow);
-          card.style.setProperty("--deep", dry ? w.palette.rock : w.palette.waterDeep);
+          seaColors(w, card);
           const pic = el("div", "map", card);
-          // Drawn one at a time once the cards are up, so the step opens at once.
-          pics.push(() => pic.replaceChildren(drawMapPreview(w.id, mapSize, MAP_PIC_W, MAP_PIC_H, mode)));
+          // Painted one after another once the cards are up, so the step opens at once.
+          pics.push(() => {
+            const model = paintMapModel(w.id, mapSize, mode, 5);
+            if (model) pic.replaceChildren(model);
+            return !!model;
+          });
           if (locked) el("span", "tag lock", card).textContent = fmt(costOf(w.id));
           else if (w.conquest && mode === "conquest") el("span", "tag", card).textContent = "CONQUEST";
           else if (rec) el("span", "tag rec", card).textContent = "BEST FIT";
@@ -4352,6 +4419,13 @@ export function createHud(controls: Controls): Hud {
           const plays = whoPlays(w.id);
           if (plays !== "EVERYONE") el("span", "tag who", card).textContent = plays;
 
+          card.addEventListener("pointerenter", (e) => {
+            if (e.pointerType === "mouse") showMap(w.id);
+          });
+          card.addEventListener("pointerleave", (e) => {
+            if (e.pointerType === "mouse") showMap(world);
+          });
+          card.addEventListener("fc-focus", () => showMap(w.id));
           card.addEventListener("click", () => {
             if (locked) {
               nope(card);
@@ -4368,10 +4442,13 @@ export function createHud(controls: Controls): Hud {
         const run = ++picRun;
         const draw = () => {
           if (run !== picRun || !mapGrid.isConnected) return;
-          pics.shift()?.();
-          if (pics.length) window.setTimeout(draw, 16);
+          // A few milliseconds a frame, so the menu never stutters.
+          if (pics[0]?.()) pics.shift();
+          if (pics.length) requestAnimationFrame(draw);
         };
         window.setTimeout(draw, 30);
+        delete mapHero.dataset.id;
+        showMap(world);
       }
 
       // ── STEP 3: MARIO KART CHARACTER SELECT & MATCH DOCK ──────────────────
@@ -4634,6 +4711,20 @@ export function createHud(controls: Controls): Hud {
           refreshTiles();
           refreshDock();
           tiles.get(current)?.scrollIntoView({ inline: "center", block: "nearest" });
+          // The loading screen's picture of the island, painted a little each frame while you choose.
+          for (const k of models.keys()) if (k.endsWith(`:${LOAD_PIC_W}`) && !k.startsWith(`${world}:${mode}:`)) models.delete(k);
+          let last = performance.now();
+          const paint = () => {
+            // About 6 ms of each frame, or a quarter of a long one, so a slow device gets it in time too.
+            const now = performance.now();
+            const ms = Math.max(6, Math.min(40, (now - last) / 4));
+            last = now;
+            if (step === 3 && sel.isConnected && !warmLoadPic(world, mapSizeNow(), mode, ms)) requestAnimationFrame(paint);
+          };
+          window.setTimeout(() => {
+            last = performance.now();
+            paint();
+          }, 400);
         }
         drawView();
       };
@@ -5057,6 +5148,52 @@ function drawMapPreview(worldId: string, size: number, w: number, h: number, mod
     setWorld(was.world);
     setMap(was.map);
   }
+}
+
+/** The islands on the map cards, painted so far or being painted. */
+const models = new Map<string, { canvas: HTMLCanvasElement | null; run: Generator<void, Diorama>; def: WorldDef }>();
+/**
+ * Go on painting an island for the map cards, a tilted model of it (see diorama.ts) with each base pinned in its color,
+ * for about `ms`. Returns it once it's done. The terrain is on that world only while this runs.
+ */
+function paintMapModel(worldId: string, size: number, mode: string, ms = Infinity, w = MAP_PIC_W): HTMLCanvasElement | null {
+  const key = `${worldId}:${mode}:${size}:${w}`;
+  let job = models.get(key);
+  if (!job) {
+    const def = worldById(worldId);
+    models.set(key, (job = { canvas: null, run: paintDiorama(def, w, Math.round(w * 0.535)), def }));
+  }
+  if (job.canvas) return job.canvas;
+  const was = { world: currentWorld(), map: currentMap() };
+  const until = performance.now() + ms;
+  setWorld(job.def);
+  setMap(presetFor(mode, size));
+  try {
+    do {
+      const step = job.run.next();
+      if (!step.done) continue;
+      const { canvas, at } = step.value;
+      const ctx = canvas.getContext("2d")!;
+      const pins = (mode === "horde" ? [[0, 0, 0], [0, -BASE_Z, 1]] : [[0, BASE_Z, 0], [0, -BASE_Z, 1], ...outposts()]) as Array<[number, number, 0 | 1]>;
+      for (const [bx, bz, team] of pins) mapPin(ctx, ...at(bx, bz), TEAMS[team].color, w / (pins.length > 2 ? 150 : 115));
+      return (job.canvas = canvas);
+    } while (performance.now() < until);
+    return null;
+  } finally {
+    setWorld(was.world);
+    setMap(was.map);
+  }
+}
+
+/** Paint the loading screen's picture of an island for about `ms`; true once it's ready. */
+export function warmLoadPic(worldId: string, size: number, mode: string, ms = Infinity): boolean {
+  return !!paintMapModel(worldId, size, mode, ms, LOAD_PIC_W);
+}
+
+/** An island's model for the loading screen: the big one if it's ready, else a map card's. Never painted on the spot. */
+export function mapModel(worldId: string, mode: string): HTMLCanvasElement | null {
+  const ready = [...models].filter(([k, j]) => j.canvas && k.startsWith(`${worldId}:${mode}:`)).map(([, j]) => j.canvas!);
+  return ready.sort((a, b) => b.width - a.width)[0] ?? null;
 }
 
 /** A little flag pin whose point sits on (x, y). */
