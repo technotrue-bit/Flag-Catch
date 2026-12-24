@@ -160,6 +160,33 @@ export function bendSprite(src: string): string {
   );
 }
 
+/** A shell's glow: hot orange round a white heart. Made once, and shared by every shell. */
+let shellGlowMat: THREE.SpriteMaterial | null = null;
+export function shellGlow(): THREE.Sprite {
+  shellGlowMat ??= hotGlow(glowTexture(), "#ff7a1c", 0.9, false);
+  const glow = new THREE.Sprite(shellGlowMat);
+  glow.renderOrder = 2;
+  return glow;
+}
+
+function hotGlow(map: THREE.Texture, color: string, opacity: number, ring: boolean): THREE.SpriteMaterial {
+  const mat = new THREE.SpriteMaterial({ map, color, transparent: true, opacity, depthWrite: false, fog: false });
+  // three.js's sprites skip the step that bends the world (see globe.ts), so far off the glow hung in the air above
+  // its missile: lower it the same way.
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = bendSprite(shader.vertexShader);
+    // White hot at its heart, whatever its color, so it's a hard bright point and not a smudge.
+    shader.fragmentShader = shader.fragmentShader.replace(
+      "#include <map_fragment>",
+      `#include <map_fragment>
+	diffuseColor = mix( diffuseColor, vec4( 1.0 ), smoothstep( 0.86, 0.95, sampledDiffuseColor.a ) );${ring ? ME_RING : ""}`,
+    );
+  };
+  // Its shader differs from the others', so three.js must not reuse one for the other.
+  if (ring) mat.customProgramCacheKey = () => "missile-glow-me";
+  return mat;
+}
+
 function make(): Looks {
   const sides: MissileSide[] = ["ours", "theirs", "me"];
   const tex = glowTexture();
@@ -169,27 +196,7 @@ function make(): Looks {
   for (const s of sides) {
     const c = MISSILE_COLORS[s];
     body[s] = new THREE.MeshToonMaterial({ color: c.body, emissive: c.body, emissiveIntensity: 0.45, gradientMap: RAMP });
-    glow[s] = new THREE.SpriteMaterial({
-      map: tex,
-      color: s === "me" ? MISSILE_LOOK.me : c.body,
-      transparent: true,
-      opacity: s === "me" ? 0.95 : 0.8,
-      depthWrite: false,
-      fog: false,
-    });
-    // three.js's sprites skip the step that bends the world (see globe.ts), so far off the glow hung in the air above
-    // its missile: lower it the same way.
-    glow[s].onBeforeCompile = (shader) => {
-      shader.vertexShader = bendSprite(shader.vertexShader);
-      // White hot at its heart, whatever its color, so it's a hard bright point and not a smudge.
-      shader.fragmentShader = shader.fragmentShader.replace(
-        "#include <map_fragment>",
-        `#include <map_fragment>
-	diffuseColor = mix( diffuseColor, vec4( 1.0 ), smoothstep( 0.86, 0.95, sampledDiffuseColor.a ) );${s === "me" ? ME_RING : ""}`,
-      );
-    };
-    // Its shader differs from the others', so three.js must not reuse one for the other.
-    if (s === "me") glow[s].customProgramCacheKey = () => "missile-glow-me";
+    glow[s] = hotGlow(tex, s === "me" ? MISSILE_LOOK.me : c.body, s === "me" ? 0.95 : 0.8, s === "me");
     streak[s] = new THREE.MeshBasicMaterial({ color: c.streak, transparent: true, opacity: 0.78, depthWrite: false, fog: false });
   }
   // The streak: a cone lying back along the missile's flight from its tail, fat at the missile, thin at the end.
