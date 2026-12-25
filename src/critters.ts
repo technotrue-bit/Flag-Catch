@@ -9,11 +9,12 @@
  * robot, walks, swings its sword and folds itself up into a hopping frog.
  */
 import * as THREE from "three";
-import { mergeGeometries, toCreasedNormals } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { WING_BONES, type Ring, type WingEnd, barGeo, hullGeo, panelGeo, skinGeo } from "./bomber";
 import { EYE_SHAPE, type Face, FACE_PARS_FRAGMENT, FACE_PARS_VERTEX, FACE_VERTEX, faced } from "./face";
 import { RAMP } from "./models";
+import { LAMP, PAINT, RIDE_LIGHTS, STEEL, type Slice, band, flare, hull } from "./ride";
 import { PILE_CELLS, pileTexture } from "./pile";
 import { type Blob, blobOf, contactShade, INK_FAR, INK_NEAR, PLUSH_LIGHTS } from "./plush";
 import { sculpt, SCULPT_BLEND, SCULPT_BLEND_HEAD, SCULPT_CELL, SCULPT_MIN_RADIUS, type SculptPart } from "./sculpt";
@@ -167,7 +168,7 @@ const INK = new THREE.Color("#2a2238");
 const PUPIL = "#231c33";
 const WHITE = "#fffdf6";
 const BLUSH = "#ff8fa3";
-const TIRE = "#3b3550";
+const TIRE = "#2b2d36";
 /** The tire color, as drawn (see TireCoat in spray.ts). */
 export const TIRE_COLOR = new THREE.Color(TIRE);
 const METAL = "#c9ced8";
@@ -180,6 +181,8 @@ const sphereEye = new THREE.SphereGeometry(0.5, 24, 16);
 const sphereFine = new THREE.SphereGeometry(0.5, 16, 12);
 const coneGeo = new THREE.ConeGeometry(0.5, 1, 10);
 const cylGeo = new THREE.CylinderGeometry(0.5, 0.5, 1, 12);
+/** A rounder one for a ride's lamps and barrels. */
+const cylFine = new THREE.CylinderGeometry(0.5, 0.5, 1, 24);
 const torusGeo = new THREE.TorusGeometry(0.5, 0.12, 6, 16);
 /** A scarf's roll, lying flat, a meter across the middle of it. */
 const scarfGeo = new THREE.TorusGeometry(0.5, 0.16, 10, 28).rotateX(Math.PI / 2);
@@ -361,10 +364,9 @@ function lit<T extends THREE.Object3D>(o: T): T {
   return o;
 }
 
-/** How a ride's bare metal takes the light (see plush.ts): hard, with some of an eye's shine. */
-const STEEL = -0.4;
 /** Rubber: hard plastic with its highlight taken off. */
 const RUBBER = 0.35;
+/** What a part is made of: RUBBER, or one of ride.ts's PAINT, STEEL and LAMP. */
 function finish<T extends THREE.Mesh>(m: T, soft: number): T {
   m.userData.soft = soft;
   return m;
@@ -375,10 +377,11 @@ const TIRE_PROFILE = [[0.6, -0.74], [0.66, -0.92], [0.78, -1], [0.88, -0.95], [0
 /** The rim's rolled lip and the barrel behind it, then the dish sunk inside, on the wheel's outer face. */
 const RIM_LIP = [[0.66, 0.78], [0.645, 0.93], [0.6, 0.97], [0.555, 0.9], [0.53, 0.4]] as const;
 const RIM_DISH = [[0.54, 0.4], [0.25, 0.46], [0, 0.5]] as const;
-const RIM = "#aeb6c4";
-const RIM_DARK = "#3c3f4d";
+const RIM = "#949cac";
+const RIM_DARK = "#23252e";
 /** The dark frame slung under a kart's bodywork, which its suspension hangs from. */
 const CHASSIS = "#3a3d4b";
+const DARK_STEEL = "#6a7080";
 
 /** A profile (see TIRE_PROFILE) turned round a wheel's axle, the x axis. */
 function turned(profile: ReadonlyArray<readonly [number, number]>, r: number, w: number, segments: number): THREE.BufferGeometry {
@@ -392,6 +395,10 @@ interface WheelShapes {
   dish: THREE.BufferGeometry;
   spokes: THREE.BufferGeometry;
   nuts: THREE.BufferGeometry;
+  /** A pale stripe round the outer sidewall. */
+  stripe: THREE.BufferGeometry;
+  /** A plainer tire, for its outline. */
+  outline: THREE.BufferGeometry;
 }
 const wheelShapes = new Map<string, WheelShapes>();
 /** The shapes of a wheel this size, made once. */
@@ -419,6 +426,8 @@ function shapesOf(r: number, w: number): WheelShapes {
     lip: turned(RIM_LIP, r, w, segments),
     dish: turned(RIM_DISH, r, w, segments),
     spokes: round(5, [h * 0.3, r * 0.44, r * 0.13], r * 0.33, h * 0.62),
+    stripe: turned([[0.86, 0.985], [0.845, 1.035], [0.8, 1.05], [0.785, 1.02]], r, w, segments),
+    outline: turned([[0.6, -0.8], [0.8, -1], [0.96, -0.7], [0.96, 0.7], [0.8, 1], [0.6, 0.8]], r, w, 14),
     nuts: round(5, [h * 0.14, r * 0.06, r * 0.06], r * 0.17, h * 0.8),
   };
   wheelShapes.set(key, s);
@@ -437,17 +446,20 @@ function wheel(x: number, y: number, z: number, r: number, w: number, rim = RIM)
   g.userData.radius = r;
   g.userData.tread = w;
   const s = shapesOf(r, w);
-  g.add(finish(part(s.tire, TIRE), RUBBER), finish(part(s.tread, TIRE, false), RUBBER));
+  const tire = finish(part(s.tire, TIRE), RUBBER);
+  tire.userData.outline = s.outline;
+  g.add(tire, finish(part(s.tread, TIRE, false), RUBBER));
   for (const side of x === 0 ? [1, -1] : [Math.sign(x)]) {
     const face = [
       finish(part(s.lip, rim, false), STEEL),
       finish(part(s.dish, RIM_DARK, false), 0),
       finish(part(s.spokes, rim, false), STEEL),
       finish(part(s.nuts, METAL, false), STEEL),
+      finish(part(s.stripe, "#c4c6cc", false), RUBBER),
       finish(cyl(rim, r * 0.23, w * 0.13, (side * w * 0.68) / 2, 0, 0, 0, 0, Math.PI / 2, false), STEEL),
     ];
     // Made for the right side: turned about for the left.
-    if (side < 0) for (const m of face.slice(0, 4)) m.rotation.y = Math.PI;
+    if (side < 0) for (const m of face.slice(0, 5)) m.rotation.y = Math.PI;
     g.add(...face);
   }
   // The brake drum closing its inner face.
@@ -455,6 +467,15 @@ function wheel(x: number, y: number, z: number, r: number, w: number, rim = RIM)
   g.children.forEach(fine);
   g.add(farOnly(cyl(TIRE, r, w, 0, 0, 0, 0, 0, Math.PI / 2)), farOnly(cyl(rim, r * 0.58, w + 0.03, 0, 0, 0, 0, 0, Math.PI / 2)));
   return g;
+}
+
+/** A little hard-edged block with no outline: a grille's slats, vents, louvers. Twelve triangles, up close only. */
+const blockGeo = new THREE.BoxGeometry(1, 1, 1);
+function block(color: string, sx: number, sy: number, sz: number, x: number, y: number, z: number): THREE.Mesh {
+  const m = fine(part(blockGeo, color, false));
+  m.scale.set(sx, sy, sz);
+  m.position.set(x, y, z);
+  return m;
 }
 
 /** A straight eight-sided rod from `a` to `b`: suspension arms and struts, cheaper than a limb. */
@@ -485,33 +506,40 @@ function suspension(x: number, y: number, z: number, w: number, inner: number, s
     parts.push(rod("#4a4f5e", 0.034, [base, y - 0.1, z + d * 0.2], [hub, y - 0.09, z]));
   }
   // The spring's turns.
-  for (let k = 0; k < 5; k++) parts.push(rod(spring, 0.075, at(0.14 + k * 0.15), at(0.22 + k * 0.15)));
+  for (let k = 0; k < 4; k++) parts.push(rod(spring, 0.075, at(0.16 + k * 0.18), at(0.26 + k * 0.18)));
   return parts.map((m) => fine(finish(m, m.userData.color === spring ? 0 : STEEL)));
 }
 
-const archShapes = new Map<string, THREE.BufferGeometry>();
-/**
- * A fender arching over a wheel at (x, y, z): `w` wide, `r` from the axle to its underside, from `from` to `to`
- * (radians up from straight ahead).
- */
-function fender(color: string, x: number, y: number, z: number, r: number, w: number, from = 0.25, to = 2.9): THREE.Mesh {
-  const key = `${r}|${w}|${from}|${to}`;
-  let g = archShapes.get(key);
-  if (!g) {
-    const t = 0.045;
-    const bevel = 0.022;
-    const shape = new THREE.Shape();
-    shape.absarc(0, 0, r + t, from, to, false);
-    shape.absarc(0, 0, r, to, from, true);
-    shape.closePath();
-    g = new THREE.ExtrudeGeometry(shape, { depth: w - bevel * 2, curveSegments: 14, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 2 });
-    // Drawn facing +z; its width goes along x, and its start to the front (+z).
-    g = toCreasedNormals(g.translate(0, 0, -w / 2 + bevel).rotateY(-Math.PI / 2), 0.7);
-    archShapes.set(key, g);
-  }
-  const m = part(g, color);
-  m.position.set(x, y, z);
+const flares = new Map<string, THREE.BufferGeometry>();
+/** A painted fender flared over the wheel at (x, y, z), from the chassis side (x = `inner`) out, with a dark rubber edge. */
+function fender(color: string, x: number, y: number, z: number, r: number, inner: number, w: number, from = 0.45, to = 2.75): THREE.Mesh[] {
+  const s = Math.sign(x);
+  return [false, true].map((trim) => {
+    const key = `${r}|${w}|${s}|${from}|${to}|${trim}`;
+    if (!flares.has(key)) flares.set(key, flare(r, w, s, from, to, trim));
+    const m = trim ? fine(finish(part(flares.get(key)!, "#2b2a35", false), RUBBER)) : finish(part(flares.get(key)!, color), PAINT);
+    m.position.set(s * inner, y, z);
+    return m;
+  });
+}
+
+/** The same part on a finer shape. */
+function smooth(m: THREE.Mesh, geo: THREE.BufferGeometry): THREE.Mesh {
+  m.geometry = geo;
   return m;
+}
+
+/** A lens: a shallow dome bulging along +y from its rim, a meter across. */
+const lensGeo = new THREE.LatheGeometry([[0.5, 0], [0.42, 0.12], [0.24, 0.2], [0, 0.23]].map(([a, b]) => new THREE.Vector2(a, b)), 16);
+/** A round headlight or tail light on the front (or back) of a ride: a steel housing and a lens that's lit. */
+function lamp(color: string, r: number, x: number, y: number, z: number, back = false): THREE.Mesh[] {
+  const d = back ? -1 : 1;
+  const lens = part(lensGeo, color, false);
+  lens.scale.setScalar(r * 2);
+  lens.position.set(x, y, z + d * r * 0.62);
+  lens.rotation.x = (d * Math.PI) / 2;
+  const turned = (m: THREE.Mesh) => finish(back ? m : smooth(m, cylFine), STEEL);
+  return [turned(cyl("#5a5f6e", r * 1.3, r * 1.1, x, y, z, Math.PI / 2, 0, 0, false)), fine(turned(cyl(METAL, r * 1.12, r * 0.2, x, y, z + d * r * 0.52, Math.PI / 2, 0, 0, false))), finish(lens, LAMP)];
 }
 
 /** A neck scarf in the team color, a soft padded roll with a tail hanging down behind. */
@@ -755,16 +783,31 @@ function makeAnimal(id: string, team: string): AnimalRig {
   switch (id) {
     case "lion": {
       // Quad bike.
-      add(rbox("#e84d5b", 1.0, 0.42, 1.95, 0, 0.66, 0, 0.16));
+      const RED = "#dc3044";
+      const frame: Slice[] = [
+        { z: 1.12, belly: 0.2, wide: 0.27, deck: 0.18, low: 0.52, line: 0.62, top: 0.7 },
+        { z: 0.98, belly: 0.3, wide: 0.38, deck: 0.27, low: 0.48, line: 0.66, top: 0.8, crown: 0.04 },
+        { z: 0.55, belly: 0.4, wide: 0.48, deck: 0.34, low: 0.46, line: 0.7, top: 0.88, crown: 0.05 },
+        { z: 0.1, belly: 0.4, wide: 0.48, deck: 0.34, low: 0.46, line: 0.7, top: 0.86, crown: 0.03 },
+        { z: -0.6, belly: 0.4, wide: 0.48, deck: 0.36, low: 0.46, line: 0.7, top: 0.86 },
+        { z: -0.98, belly: 0.32, wide: 0.42, deck: 0.32, low: 0.54, line: 0.74, top: 0.9 },
+      ];
+      add(finish(part(hull(frame), RED), PAINT));
+      add(finish(part(band(frame, 0.13, 0.012), team, false), PAINT));
       add(rbox(CHASSIS, 0.86, 0.26, 1.8, 0, 0.42, 0, 0.06));
-      add(rbox(team, 0.3, 0.06, 1.97, 0, 0.85, 0, 0.02));
       for (const [x, z] of [[-0.86, 0.7], [0.86, 0.7], [-0.86, -0.7], [0.86, -0.7]] as const) {
-        add(fender("#c23a48", x * 0.96, 0.42, z, 0.47, 0.46, z > 0 ? 0.55 : 0.4, z > 0 ? 2.75 : 2.6));
+        add(...fender(RED, x, 0.42, z, 0.47, 0.44, 0.62));
         add(...suspension(x, 0.4, z, 0.34, 0.48, "#ffd166"));
         wheelAt(wheel(x, 0.4, z, 0.4, 0.34));
       }
       add(rbox(TIRE, 0.7, 0.16, 0.7, 0, 0.92, -0.3, 0.07));
-      add(ball("#fff4c2", 0.28, 0.24, 0.12, 0, 0.72, 0.98));
+      for (const s of [-1, 1]) {
+        add(...lamp("#fff1c4", 0.1, s * 0.3, 0.8, 1.04), ...lamp("#ff3b3b", 0.06, s * 0.28, 0.76, -1.0, true));
+        // Bull bar up the nose, footrests between the wheels.
+        add(finish(limb(DARK_STEEL, 0.035, [s * 0.16, 0.42, 1.12], [s * 0.2, 0.78, 1.24]), STEEL));
+        add(fine(finish(limb(DARK_STEEL, 0.045, [s * 0.4, 0.44, 0.02], [s * 0.74, 0.44, 0.02], false), STEEL)));
+      }
+      for (const y of [0.52, 0.72]) add(fine(finish(limb(DARK_STEEL, 0.032, [-0.27, y, 1.14 + (y - 0.42) * 0.33], [0.27, y, 1.14 + (y - 0.42) * 0.33], false), STEEL)));
       add(limb(TIRE, 0.06, [0, 0.85, 0.75], [0, 1.3, 0.7]));
       add(limb(TIRE, 0.06, [-0.45, 1.3, 0.7], [0.45, 1.3, 0.7]));
       // The lion: a round, chubby body and belly; short fat arms, each a shoulder, a thick upper arm and a forearm
@@ -1081,25 +1124,62 @@ function makeAnimal(id: string, team: string): AnimalRig {
     }
     case "wolf": {
       // Buggy with a launcher on the hood and a roll cage.
-      add(rbox("#2fb59a", 1.26, 0.46, 2.3, 0, 0.7, 0, 0.16));
+      const GREEN = "#0f9f80";
+      const tub: Slice[] = [
+        { z: 1.3, belly: 0.3, wide: 0.42, deck: 0.32, low: 0.5, line: 0.62, top: 0.7, crown: 0.02 },
+        { z: 1.16, belly: 0.4, wide: 0.5, deck: 0.38, low: 0.47, line: 0.67, top: 0.79 },
+        { z: 0.7, belly: 0.5, wide: 0.57, deck: 0.42, low: 0.46, line: 0.74, top: 0.93 },
+        { z: 0.24, belly: 0.54, wide: 0.62, deck: 0.46, low: 0.46, line: 0.78, top: 1.02 },
+        { z: 0.12, belly: 0.54, wide: 0.62, deck: 0.5, low: 0.46, line: 0.78, top: 0.95, crown: 0 },
+        { z: -0.75, belly: 0.54, wide: 0.62, deck: 0.5, low: 0.46, line: 0.8, top: 0.94, crown: 0 },
+        { z: -1.0, belly: 0.46, wide: 0.58, deck: 0.46, low: 0.54, line: 0.84, top: 1.0 },
+        { z: -1.2, belly: 0.36, wide: 0.5, deck: 0.4, low: 0.66, line: 0.86, top: 0.97 },
+      ];
+      add(finish(part(hull(tub), GREEN), PAINT));
+      add(finish(part(band(tub, 0.15, 0.012), team, false), PAINT));
+      // A raised hood panel with a dark gap round it, and louvers beside the stripe.
+      const hood = (inset: number, lift: number): Slice[] =>
+        [[1.08, 0.33], [0.7, 0.4], [0.32, 0.43]].map(([z, half], k) => ({ z: z + (k === 0 ? -inset : k === 2 ? inset : 0), belly: half - inset, wide: half - inset, deck: half - inset - 0.03, low: 0.6, line: 0.7, top: 0.62 + 0.21 * (1.86 - z) + lift, crown: 0.035 }));
+      add(fine(finish(part(hull(hood(0, 0.0)), "#1c3a35", false), 0)), finish(part(hull(hood(0.025, 0.03)), GREEN, false), PAINT));
+      add(finish(part(band(hood(0.025, 0.03), 0.15, 0.012), team, false), PAINT));
+      for (const s of [-1, 1]) {
+        for (let k = 0; k < 4; k++) add(block("#0d2b26", 0.15, 0.03, 0.035, s * 0.28, 0.925 + k * 0.0168, 0.62 - k * 0.08));
+        // Headlights in steel housings, tail lights, side slots and a rock slider between the wheels.
+        add(...lamp("#fff1c4", 0.115, s * 0.4, 0.83, 1.17), ...lamp("#ff3b3b", 0.07, s * 0.36, 0.86, -1.2, true));
+        for (let k = 0; k < 3; k++) {
+          const slot = block("#0d2b26", 0.03, 0.12, 0.05, s * 0.61, 0.66, 0.16 - k * 0.11);
+          slot.rotation.x = -0.35;
+          add(slot);
+        }
+        add(finish(limb(DARK_STEEL, 0.05, [s * 0.68, 0.4, 0.27], [s * 0.68, 0.4, -0.27], false), STEEL));
+        for (const z of [0.2, -0.2]) add(fine(finish(rod(DARK_STEEL, 0.035, [s * 0.45, 0.44, z], [s * 0.68, 0.4, z]), STEEL)));
+        // Bull bar uprights and exhausts.
+        add(finish(limb(DARK_STEEL, 0.042, [s * 0.24, 0.42, 1.3], [s * 0.27, 0.86, 1.4], false), STEEL));
+        add(fine(finish(cyl(METAL, 0.06, 0.26, s * 0.2, 0.6, -1.24, Math.PI / 2 - 0.15, 0, 0, false), STEEL)), fine(cyl("#17161f", 0.045, 0.27, s * 0.2, 0.6, -1.245, Math.PI / 2 - 0.15, 0, 0, false)));
+        // Weld plates where the cage meets the body.
+        for (const z of [-0.95, 0.12]) add(fine(finish(cyl(DARK_STEEL, 0.1, 0.05, s * 0.5, 0.98, z, 0, 0, 0, false), STEEL)));
+      }
+      // The grille: a dark mouth in the nose with steel slats, behind the bull bar.
+      add(block("#17161f", 0.62, 0.17, 0.1, 0, 0.6, 1.28));
+      for (let k = 0; k < 7; k++) add(finish(block(METAL, 0.025, 0.14, 0.03, -0.24 + k * 0.08, 0.6, 1.335), STEEL));
+      for (const [y, half] of [[0.5, 0.46], [0.8, 0.27]] as const) add(finish(limb(DARK_STEEL, 0.042, [-half, y, 1.3 + (y - 0.42) * 0.23], [half, y, 1.3 + (y - 0.42) * 0.23], false), STEEL));
       add(rbox(CHASSIS, 1.1, 0.26, 2.16, 0, 0.44, 0, 0.06));
-      add(rbox("#23917b", 1.08, 0.28, 0.9, 0, 0.98, 0.62, 0.1));
-      add(rbox(team, 0.32, 0.06, 2.32, 0, 0.9, 0, 0.02));
       for (const [x, z] of [[-1.02, 0.8], [1.02, 0.8], [-1.02, -0.8], [1.02, -0.8]] as const) {
-        add(fender("#23917b", x * 0.95, 0.47, z, 0.52, 0.5, 0.6, 2.75));
+        add(...fender(GREEN, x, 0.47, z, 0.52, 0.54, 0.72));
         add(...suspension(x, 0.44, z, 0.38, 0.6, "#ffd166"));
         wheelAt(wheel(x, 0.44, z, 0.44, 0.38));
       }
       // A long barrel on the hood, poking out past the front, with a red muzzle.
       add(rbox(TIRE, 0.34, 0.2, 0.46, 0, 1.12, 0.5, 0.06));
-      add(cyl("#2b2a3a", 0.15, 1.75, 0, 1.24, 1.05, Math.PI / 2));
-      add(cyl("#ff6b5b", 0.19, 0.16, 0, 1.24, 1.95, Math.PI / 2));
-      add(ball("#1a1524", 0.2, 0.2, 0.04, 0, 1.24, 2.03, false));
+      add(finish(smooth(cyl("#474b5a", 0.14, 1.75, 0, 1.24, 1.05, Math.PI / 2), cylFine), STEEL));
+      for (const z of [0.55, 0.95, 1.35]) add(fine(finish(smooth(cyl("#2b2a3a", 0.165, 0.07, 0, 1.24, z, Math.PI / 2, 0, 0, false), cylFine), 0)));
+      add(finish(smooth(cyl("#ff6b5b", 0.19, 0.16, 0, 1.24, 1.95, Math.PI / 2), cylFine), PAINT));
+      add(smooth(ball("#1a1524", 0.22, 0.22, 0.04, 0, 1.24, 2.03, false), sphereFine));
       for (const s of [-1, 1]) {
-        add(limb(METAL, 0.05, [s * 0.55, 0.9, -0.95], [s * 0.6, 2.2, -0.65]));
-        add(limb(METAL, 0.05, [s * 0.6, 2.2, -0.65], [s * 0.55, 0.9, 0.12]));
+        add(finish(limb(DARK_STEEL, 0.05, [s * 0.5, 0.95, -0.95], [s * 0.6, 2.2, -0.65]), STEEL));
+        add(finish(limb(DARK_STEEL, 0.05, [s * 0.6, 2.2, -0.65], [s * 0.5, 0.95, 0.12]), STEEL));
       }
-      add(limb(METAL, 0.05, [-0.6, 2.2, -0.65], [0.6, 2.2, -0.65]));
+      add(finish(limb(DARK_STEEL, 0.05, [-0.6, 2.2, -0.65], [0.6, 2.2, -0.65]), STEEL));
       add(ring(TIRE, 0.22, 0, 1.25, 0.2, -0.5, true));
       add(ball("#8d8fa3", 0.85, 0.8, 0.75, 0, 1.25, -0.35));
       add(ball("#f4f1e8", 0.5, 0.5, 0.3, 0, 1.25, -0.05));
@@ -1130,7 +1210,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
       };
       put(part(SHIP.back(), SHARK.back), part(SHIP.belly(), SHARK.belly));
       put(part(SHIP.stripe(), team, false), part(SHIP.trim(), "#ffffff", false));
-      put(part(SHIP.mouth(), "#6d1a30", false), lit(finish(part(SHIP.teeth(), WHITE, false), GLOSSY * 0.4)));
+      put(part(SHIP.mouth(), "#6d1a30", false), lit(finish(part(SHIP.teeth(), WHITE, false), GLOSSY * 0.5)));
       for (const s of [-1, 1]) {
         // A keen eye under a heavy brow, nostrils and gills.
         const white = ball(WHITE, 0.38, 0.6, 0.76, s * 1.47, 1.12, 2.98);
@@ -1295,11 +1375,11 @@ function makeAnimal(id: string, team: string): AnimalRig {
     }
     case "goldfish": {
       // A fishbowl on a little cart.
-      add(rbox("#6c7bd9", 0.96, 0.28, 1.4, 0, 0.47, 0, 0.1));
+      add(finish(rbox("#6c7bd9", 0.96, 0.28, 1.4, 0, 0.47, 0, 0.1), PAINT));
       add(rbox(CHASSIS, 0.8, 0.2, 1.26, 0, 0.29, 0, 0.05));
       add(rbox(team, 0.98, 0.08, 0.3, 0, 0.52, 0, 0.03));
       for (const [x, z] of [[-0.72, 0.55], [0.72, 0.55], [-0.72, -0.55], [0.72, -0.55]] as const) {
-        add(fender("#5565c4", x * 0.94, 0.32, z, 0.36, 0.32, 0.5, 2.7));
+        add(...fender("#6c7bd9", x, 0.32, z, 0.36, 0.44, 0.42));
         add(...suspension(x, 0.3, z, 0.22, 0.46, "#ffd166"));
         wheelAt(wheel(x, 0.3, z, 0.3, 0.22));
       }
@@ -2417,7 +2497,7 @@ animalMat.onBeforeCompile = (shader) => {
       }
       #endif`,
     );
-  shader.fragmentShader = shader.fragmentShader.replace("#include <lights_toon_pars_fragment>", PLUSH_LIGHTS);
+  shader.fragmentShader = shader.fragmentShader.replace("#include <lights_toon_pars_fragment>", `${PLUSH_LIGHTS}\n${RIDE_LIGHTS}`);
 };
 animalMat.customProgramCacheKey = () => (painted ? "animal-plush-pile" : "animal-plush");
 
@@ -2634,7 +2714,8 @@ function bake(group: THREE.Group, keep: Set<THREE.Object3D>, furFor: string | nu
     if (face) faceMorphs(near);
     parts.push(near);
     if (mesh.userData.ink) {
-      const line = faced(coated(inked(shell(geo, new THREE.Color(col)), 1), null), null);
+      const drawn = mesh.userData.outline ? dress(mesh, mesh.userData.outline as THREE.BufferGeometry, col, soft) : geo;
+      const line = faced(coated(inked(shell(drawn, new THREE.Color(col)), 1), null), null);
       if (face) faceMorphs(line);
       parts.push(line);
     }
