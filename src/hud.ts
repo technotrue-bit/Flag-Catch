@@ -1167,11 +1167,14 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-hud.fc-tiny.fc-tiny .fc-pad .fc-btn.fc-item{right:var(--e);bottom:var(--r2)}
 .fc-hud.fc-tiny.fc-tiny .fc-pad .fc-btn:is(.fc-boost,.fc-medic,.fc-special){width:calc(var(--g) + 12px);height:calc(var(--g) + 12px);right:calc(var(--e) + 2*var(--gg) + 6px);bottom:112px;font-size:11px}
 .fc-hud.fc-tiny.fc-tiny .fc-pad.air .fc-btn.fc-special{width:var(--g);height:var(--g);right:var(--e);bottom:var(--r1);font-size:10px}
-.fc-hud.fc-tiny.fc-tiny .fc-pad.air .fc-btn.fc-toss{right:calc(var(--e) + 3*var(--gg))}
+/* The Axolotl's bomb goes left of ROLL, and a flyer's TOSS to the far corner, for the moment it carries a flag. */
+.fc-hud.fc-tiny.fc-tiny .fc-pad.air .fc-btn.fc-dive{right:calc(var(--e) + 3*var(--gg))}
+.fc-hud.fc-tiny.fc-tiny .fc-pad.air .fc-btn.fc-toss{right:auto;left:var(--e)}
 /* Upright, a short lower screen: the right hand column fits FIRE, JUMP, one more and ITEM, none over another. */
 .fc-ds .fc-hud.fc-short.fc-short .fc-pad .fc-btn.fc-throw{width:84px;height:84px;right:6px;bottom:6px}
 .fc-ds .fc-hud.fc-short.fc-short .fc-pad .fc-btn.fc-jump{width:56px;height:56px;right:18px;bottom:94px}
 .fc-ds .fc-hud.fc-short.fc-short .fc-pad .fc-btn:is(.fc-boost,.fc-dive,.fc-medic){width:48px;height:48px;left:auto;right:20px;top:auto;bottom:154px}
+.fc-ds .fc-hud.fc-short.fc-short .fc-pad.medic .fc-btn.fc-dive{left:10px;right:auto;top:var(--under);bottom:auto}
 .fc-ds .fc-hud.fc-short.fc-short .fc-pad .fc-btn.fc-item{width:46px;height:46px;right:20px;top:8px}
 .fc-ds .fc-hud.fc-short.fc-short .fc-pad .fc-btn.fc-coverbtn{width:48px;height:48px;right:83px;bottom:152px}
 .fc-ds .fc-hud.fc-short.fc-short .fc-pad:not(.air) .fc-btn.fc-toss{left:10px;right:auto;top:var(--under);bottom:auto}
