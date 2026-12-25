@@ -375,19 +375,6 @@ function eyes(g: THREE.Group, sep: number, y: number, z: number, r = 0.13, iris 
   }
 }
 
-/** Half a ring, hanging down: one side of a mouth. */
-const smileGeo = new THREE.TorusGeometry(0.5, 0.13, 6, 12, Math.PI).rotateZ(Math.PI);
-/** A stitched little mouth under the nose at (y, z): two soft curves meeting in the middle, each `w` wide. */
-function mouth(g: THREE.Group, y: number, z: number, w = 0.09): void {
-  for (const s of [-1, 1]) {
-    const side = part(smileGeo, "#4a2a2e", false);
-    side.scale.set(w, w * 0.8, w);
-    side.position.set((s * w) / 2, y, z - w * 0.12);
-    side.rotation.y = s * 0.3;
-    g.add(side);
-  }
-}
-
 /** Pink cheeks, breathed onto the coat (see face.ts); far off, a flat pink ball. */
 function blush(g: THREE.Group, sep: number, y: number, z: number): void {
   setFace(g, { blush: [sep, y, z] });
@@ -901,7 +888,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
       head.add(ball("#7a3d2a", 0.17, 0.12, 0.1, 0, -0.06, 0.63, false));
       // Round ears standing in front of the mane, so the head's outline reads.
       for (const s of [-1, 1]) head.add(ball("#f2b33d", 0.28, 0.28, 0.18, s * 0.35, 0.36, 0.34));
-      mouth(head, -0.155, 0.655);
+      setFace(head, { mouth: -0.155 });
       eyes(head, 0.18, 0.1, 0.46);
       blush(head, 0.3, -0.1, 0.44);
       scarf(body, team, 1.72, 0.0, 0.88, 0.78);
@@ -1274,7 +1261,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
         head.add(lock("#737a99", "#dcdde6", 0.17, 0.07, [s * 0.22, -0.14, 0.05], [s * 0.49, -0.29, -0.04]));
         head.add(lock("#d2d9ea", "#e2e7f3", 0.13, 0.06, [s * 0.14, -0.22, 0.14], [s * 0.32, -0.42, 0.08]));
       }
-      mouth(head, -0.14, 0.62, 0.08);
+      setFace(head, { mouth: -0.14 });
       eyes(head, 0.155, 0.075, 0.33, 0.11);
       blush(head, 0.3, -0.02, 0.27);
       scarf(body, team, 1.58, -0.33, 0.78, 0.7);
@@ -1560,7 +1547,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
         head.add(lock("#2a2d66", "#5259a6", 0.12, 0.05, [s * 0.26, -0.05, 0.0], [s * 0.46, -0.12, -0.14]));
         head.add(lock("#2a2d66", "#5259a6", 0.11, 0.05, [s * 0.23, -0.17, 0.04], [s * 0.4, -0.3, -0.08]));
       }
-      mouth(head, -0.13, 0.465, 0.075);
+      setFace(head, { mouth: -0.13 });
       eyes(head, 0.17, 0.08, 0.31, 0.12, "#c9f25c");
       blush(head, 0.28, -0.1, 0.3);
       // Sly brows, low at the middle.
@@ -2703,10 +2690,10 @@ function paintPile(shader: { vertexShader: string; fragmentShader: string; unifo
         vec2 tip = clamp(vec2(alongBig, alongFine) * 0.95 + 0.5, 0.0, 1.0);
         // Dark at the root and in the partings, light at the tip; on the whole as bright as the bare skin.
         vec2 lit = tip * mix(vec2(0.6), vec2(1.0), smoothstep(0.0, 0.4, vec2(big.a, fine.a)));
-        diffuseColor.rgb *= 1.0 + 0.55 * vCoat.w * (mix(lit.x, lit.y, f) - 0.45) * vec3(0.9, 1.05, 1.15);
+        diffuseColor.rgb *= 1.0 + 0.42 * vCoat.w * (mix(lit.x, lit.y, f) - 0.45) * vec3(0.9, 1.05, 1.15);
         // Each strand is its own little rounded shape in the light.
         vec3 across = mix(offBig - comb * alongBig, offFine - comb * alongFine, f);
-        pileLean = (across * 0.7 + comb * (0.5 - mix(tip.x, tip.y, f)) * 0.3) * vCoat.w;
+        pileLean = (across * 0.5 + comb * (0.5 - mix(tip.x, tip.y, f)) * 0.22) * vCoat.w;
       }
       #endif`,
     )
@@ -2937,10 +2924,10 @@ const BALD = new Set([WHITE, PUPIL, BLUSH, "#2a2238"]);
  */
 const FUR_SHELLS = [0.22, 0.38, 0.54, 0.69, 0.85, 1];
 /** How long (m) the usual fur is (see FUR_LONG). */
-const FUR_LENGTH = 0.026;
-/** Locks to a meter across the comb (they're 2.5 times as long along it), and hairs across a lock. */
-const LOCKS = 34;
-const HAIRS = 5;
+const FUR_LENGTH = 0.021;
+/** Locks to a meter across the comb (they're 1.7 times as long along it), and hairs across a lock. */
+const LOCKS = 58;
+const HAIRS = 3.5;
 
 /**
  * Shell fur: the coat drawn again once per shell (FUR_SHELLS), each pushed
@@ -3008,9 +2995,9 @@ furMat.onBeforeCompile = (shader) => {
       {
         vec3 comb = normalize(vComb);
         vec3 side = normalize(cross(vSkinN, comb));
-        // The lock here, 2.5 times as long along the comb as across it: which way to its middle, and how
+        // The lock here, 1.7 times as long along the comb as across it: which way to its middle, and how
         // near the parting with the next.
-        vec3 q = (vFur - comb * dot(vFur, comb) * 0.6) * ${LOCKS.toFixed(1)};
+        vec3 q = (vFur - comb * dot(vFur, comb) * 0.42) * ${LOCKS.toFixed(1)};
         vec4 lock = texture(uPile, q * ${(1 / PILE_CELLS).toFixed(4)});
         vec3 off = 1.0 - lock.rgb * 2.0;
         float along = dot(off, comb);
@@ -3041,8 +3028,8 @@ furMat.onBeforeCompile = (shader) => {
         // Dark down at the roots and in the partings, light on the tips.
         float lit = mix(mix(shape, up, 0.35), vLayer, 0.3);
         lit = mix(lit, 0.6, far);
-        diffuseColor.rgb *= mix(1.0, (0.82 + 0.3 * smoothstep(0.1, 0.85, lit)) * (0.96 + 0.08 * own), mix(1.0, 0.5, nap));
-        pileLean = vec2(dot(off, side) * 0.42, (0.5 - tip) * 0.25) * mix(1.0, 0.45, nap) * (1.0 - far);
+        diffuseColor.rgb *= mix(1.0, (0.86 + 0.24 * smoothstep(0.1, 0.85, lit)) * (0.97 + 0.06 * own), mix(1.0, 0.5, nap));
+        pileLean = vec2(dot(off, side) * 0.3, (0.5 - tip) * 0.18) * mix(1.0, 0.45, nap) * (1.0 - far);
         // The fur round the eyes and on the cheeks, like the skin under it.
         if (vFace.w > 0.5) diffuseColor.rgb = faceSkin(diffuseColor.rgb);
       }`,

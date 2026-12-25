@@ -231,3 +231,18 @@ How each round is judged: frames are shot headless at High graphics with the HUD
 - **Cost:** no extra draws. Triangles against round 22: wolf +5.9% (its tail), panther +0.1%, croc +1.7%. Drawing each alone at an iPhone's size in software on Normal is the same within the noise, from the game's camera: wolf 24.6 ms against 25.7 and croc 21.0 against 20.5 (one run each), panther 22.0 against 21.3 (three runs each). Not timed on a real phone.
 - **Checks:** `npm run check` passes on latest main (70a9c56): 119 files, 1,081 tests.
 - **For next time:** High's fur as a short, dense, even pile (now asked for four rounds running). Then feathers: a felt surface for the penguin and the birds, rounder flippers and beaks, and a clean edge to its white belly.
+
+## Round 24: a short, dense pile and stitched mouths
+
+- **Changed:**
+  - High's fur is a fifth shorter and made of finer, rounder locks (58 to a meter, was 34), with about a third less light and dark between them and less tilt in the light. It reads as velvet over smooth, round forms, where it was streaks and scales. Phones' painted pile is calmer too, by about a quarter.
+  - The lion's, wolf's and panther's mouths are a dark stitch in a soft crease, joined to the nose, where they were dark tubes stuck on the muzzle.
+- **How:** the mouth is drawn into the skin and the fur by the face shader (`mouthLine` in `src/face.ts`). The mark that says "this is a face" now also says how high the mouth is, so it needs no new data and two fewer parts a head.
+- **Ship gate (vs round 23, the wolf's face on a phone at Normal and the lion up close on High):** won both, mostly on the mouth. On the old lion: "a heavy, near-black, hard-edged w sitting on the muzzle ... like a stuck-on moustache ... also clean up the grainy, speckled fur edge around the mane and arms."
+- **Bar gate (the wolf against the corgi, the lion against the tiger, both on High):** lost both. The mouth isn't mentioned any more.
+  - The wolf: "The cream muzzle, cheeks, chest and arm merge into one hazy, lumpy mass with no clean colour blocking or contact shadow ... Pull back the key light and bloom, separate head, collar, arm and belly with crisp marking boundaries and soft occlusion."
+  - The lion: "a cluster of smooth, inflated orange lobes with a blurry, stretched fur texture and a thin halo at the edge ... layered, directional fur tufts that break the silhouette, add root-to-tip value variation and deeper occlusion between clumps, and cut the over-saturated yellow-orange glow."
+- **Cost:** draw calls the same as main (lion and wolf 7, mammoth 6, panther 5). Triangles on Normal: lion 41,470 (main 41,758), wolf 35,868 (36,156), panther 22,838 (23,126), mammoth 56,430 (the same). Drawing each alone at an iPhone's size in software, the times are within the noise on Normal and on High (one run each). Not timed on a real phone.
+- **Shimmer:** creeping the camera by fractions of a pixel on Normal, from the game's camera, the lion's pixels move by 2.6 levels of 255 on the body and 3.8 on the mane, against 3.2 and 3.4 on main. On High it's the same from there, and less close up.
+- **Checks:** `npm run check` passes on latest main (24e5755): 119 files, 1,082 tests.
+- **For next time:** the light on the animals, not the fur. Three judges running have said the warm key light and glow wash the forms together, so: less glow on pale fur, deeper contact shade under chins and arms, and crisper edges between markings. The sun and the glow belong to other lanes, so only the coat's own response to them.
