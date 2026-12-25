@@ -3960,7 +3960,7 @@ export function createHud(controls: Controls): Hud {
           // The Shark Carrier's aircraft: held, home to the ship. Not with a flag in tow.
           const towing = me.carrying >= 0;
           const held = Math.round(Math.min(1, me.recallT / FLEET.recallTime) * 36) * 10;
-          jumpLook = towing ? "<small>BANK THE</small>FLAG" : "<small>HOLD: BACK TO</small>SHIP";
+          jumpLook = towing ? "<small>BANK THE</small>FLAG" : "<small>HOLD FOR</small>SHIP";
           jumpBg = towing ? "#8fa3b8" : held > 0 ? `conic-gradient(#7ee36b ${held}deg, #3f6fb0 ${held}deg)` : "#3f6fb0";
         } else if (me.def.special === "nuke") {
           // The Night Bat's bomb, with its knockouts toward the nuke; earned, the button is the nuke.

@@ -1701,7 +1701,8 @@ function placeCamera(blend: number): void {
   const mix = (k: keyof typeof CHASE_REST) => CHASE_REST[k] + (CHASE_FAST[k] - CHASE_REST[k]) * chase;
   const curve = chase * chaseTurn(wrapAngle(p.h - camYaw));
   // The Shark Carrier: well back from the ship, and in close on the little aircraft it launches (see deckcam.ts).
-  const close = 1 - (1 - CRAFT_NEAR) * deckCam.near;
+  // (Held upright a phone is too narrow for that: back a little, so the whole flight is in the picture.)
+  const close = 1 - (1 - (camera.aspect < 1 ? 1.12 : CRAFT_NEAR)) * deckCam.near;
   const dist = ((mix("back") + CHASE_TURN.back * curve + SURGE.back * surge.x + Math.min(5, air * 0.4)) * close + SHIP_VIEW.back * deckCam.ship) * z;
   const height = ((mix("up") + CHASE_TURN.up * curve + SURGE.up * surge.x + Math.min(7, air * 0.5)) * close + SHIP_VIEW.up * deckCam.ship) * z;
   const fx = Math.sin(camYaw);
