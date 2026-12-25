@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { ANIMALS, CRAFT, flies } from "./animals";
-import { DeckAim, FLEET, HELI, JETS, gunRange, gunSpot, jetsLeft, shellPath, shipAt } from "./carrier";
+import { DeckAim, FLEET, HELI, JETS, gunRange, gunSpot, isCarrier, jetsLeft, launch, shellPath, shipAt } from "./carrier";
+import { channelMarks } from "./channels";
 import { PeerDeltaState, decodeBinarySnap, encodeBinarySnap } from "./codec";
 import { DeckCam } from "./deckcam";
 import { applySnap, encodeSnap } from "./net/snap";
 import { HULL_ROOM, seaRoom } from "./searoom";
 import { type Match, NO_INPUT, type Player, STEP, type SimEvent, createMatch, pop, predict, setAnimal, step, tune } from "./sim";
-import { WATER_Y, isWater } from "./terrain";
+import { CONQUEST_MAP, WATER_Y, isWater } from "./terrain";
 import { WORLDS } from "./worlds";
 
 type Pad = Partial<typeof NO_INPUT>;
@@ -400,5 +401,154 @@ describe("Shark Carrier: online and CPU", () => {
   it("is still the animal called shark, so what a player has unlocked stays theirs", () => {
     expect(ANIMALS.shark.name).toBe("Shark Carrier");
     expect(CRAFT[JETS].id).toBe("shark");
+  });
+});
+
+// ---- With a tide (Harbor City, see tide.ts and channels.ts) ----------------------------------------------------------
+
+/** Harbor City with `n` ships a side, nobody at their controls. */
+function harborShips(n: number, time: number): Match {
+  const m = createMatch({ seed: 3, humanAnimal: "shark", perTeam: n, duration: 900, flagsPerTeam: 0, mode: "conquest", world: "harbor" });
+  m.time = time;
+  for (const p of m.players) {
+    if (!p.def.ship) setAnimal(p, "shark");
+    p.cpu = false;
+    p.shieldT = 0;
+  }
+  return m;
+}
+const lay = (p: Player, x: number, z: number, h = 0): void => {
+  p.x = x;
+  p.z = z;
+  p.heading = h;
+  p.sx = p.sz = p.kx = p.kz = p.speed = 0;
+};
+const LANES = channelMarks(CONQUEST_MAP.scale * CONQUEST_MAP.wide, CONQUEST_MAP.scale).lanes;
+/** Up a channel, or in the coves the sea leaves at low tide. */
+const upChannel = (s: { x: number; z: number }): boolean => Math.abs(s.x) < 235 && Math.abs(s.z) < 150;
+const BASINS = LANES.map((l) => l[l.length - 1]);
+
+describe("Shark Carrier: the tide", () => {
+  it("can sail up either channel to its basin at high tide, and not at low", () => {
+    const m = harborShips(1, 200);
+    for (const [k, [bx, bz]] of BASINS.entries()) {
+      const mouth = LANES[k][0];
+      m.time = 200;
+      expect(seaRoom(m.field).open(bx, bz)).toBe(true);
+      const me = m.players[0];
+      lay(me, mouth[0], mouth[1]);
+      m.time = 142;
+      // Steered by the chart's own way there, as a CPU captain is.
+      for (let i = 0; i < 60 * 45 && Math.hypot(me.x - bx, me.z - bz) > 5; i++) {
+        const leg = seaRoom(m.field).course(me.x, me.z, bx, bz)!;
+        const d = Math.hypot(leg.x - me.x, leg.z - me.z) || 1;
+        step(m, { ...NO_INPUT, dirX: (leg.x - me.x) / d, dirZ: (leg.z - me.z) / d }, () => NO_INPUT);
+      }
+      expect(Math.hypot(me.x - bx, me.z - bz)).toBeLessThan(5);
+      expect(me.y).toBe(m.field.level);
+      // Room to come about: right round in the basin, never aground.
+      for (let i = 0; i < 60 * 8; i++) {
+        const a = (i / 60) * 1.1;
+        step(m, { ...NO_INPUT, dirX: Math.sin(a), dirZ: Math.cos(a) }, () => NO_INPUT);
+        expect(m.field.level - m.field.heightAt(me.x, me.z)).toBeGreaterThan(1.2);
+      }
+      m.time = 10;
+      expect(seaRoom(m.field).open(bx, bz)).toBe(false);
+      expect(seaRoom(m.field).open(...mouth)).toBe(true);
+    }
+  });
+
+  it("reaches the flank flag with its gun from the channel beside it, and the center flag from the basin; at low tide no farther than the edge of a flank", () => {
+    const m = harborShips(1, 200);
+    const near = (x: number, z: number): number => {
+      let best = Infinity;
+      for (const [sx, sz] of seaRoom(m.field).spots(3)) best = Math.min(best, Math.hypot(sx - x, sz - z));
+      return best;
+    };
+    for (const cf of [m.controlFlags[1], m.controlFlags[3], m.controlFlags[4]]) expect(near(cf.x, cf.z), cf.name).toBeLessThan(FLEET.gunMax - 5);
+    m.time = 10;
+    for (const cf of [m.controlFlags[3], m.controlFlags[4]]) expect(near(cf.x, cf.z), cf.name).toBeGreaterThan(FLEET.gunMax - 2);
+    expect(near(0, 0)).toBeGreaterThan(200);
+  });
+
+  it("is carried out to sea by the ebb and never touches bottom: left alone, flying its jets, steering inland, or eight to a channel", () => {
+    // Lying at anchor, under way with no hand on it, or held hard for the end of the channel.
+    for (const how of ["idle", "flying", "inland", "crowd"] as const) {
+      const m = harborShips(how === "crowd" ? 8 : 1, 244);
+      const ships = m.players;
+      ships.forEach((p, i) => {
+        const lane = LANES[i % 2];
+        const n = how === "crowd" ? Math.floor(i / 2) : 0;
+        // From the basin back down the channel, a ship's length and more apart.
+        let [x, z] = lane[lane.length - 1];
+        for (let k = lane.length - 1, left = n * 17; k > 0 && left > 0; k--) {
+          const d = Math.hypot(lane[k][0] - lane[k - 1][0], lane[k][1] - lane[k - 1][1]);
+          const s = Math.min(1, left / d);
+          [x, z] = [lane[k][0] + (lane[k - 1][0] - lane[k][0]) * s, lane[k][1] + (lane[k - 1][1] - lane[k][1]) * s];
+          left -= d;
+        }
+        lay(p, x, z, i % 2 ? 1 : -2);
+        if (how === "flying" || (how === "crowd" && i % 4 >= 2)) launch(m, p, JETS);
+      });
+      const inland = (p: Player): typeof NO_INPUT => {
+        const [bx, bz] = BASINS[p.id % 2];
+        const d = Math.hypot(bx - p.x, bz - p.z) || 1;
+        return how === "inland" ? { ...NO_INPUT, dirX: (bx - p.x) / d, dirZ: (bz - p.z) / d } : NO_INPUT;
+      };
+      let shut = false;
+      while (m.time < 300) {
+        const was = ships.map((p) => shipAt(p));
+        step(m, inland(ships[0]), inland);
+        for (const [i, p] of ships.entries()) {
+          const s = shipAt(p);
+          const water = m.field.level - m.field.heightAt(s.x, s.z);
+          if (water < 0.1) throw new Error(`${how}: ship ${i} aground at ${s.x.toFixed(0)}, ${s.z.toFixed(0)}, ${m.time.toFixed(1)} s, ${water.toFixed(2)} m of water`);
+          expect(Math.hypot(s.x - was[i].x, s.z - was[i].z), `${how}: ship ${i} at ${m.time.toFixed(1)} s`).toBeLessThan(0.35);
+        }
+        if (!shut && m.field.level < -0.31) {
+          shut = true;
+          for (const [i, p] of ships.entries()) {
+            const s = shipAt(p);
+            expect(upChannel(s), `${how}: ship ${i} still in at ${s.x.toFixed(0)}, ${s.z.toFixed(0)}`).toBe(false);
+            expect(seaRoom(m.field).room(s.x, s.z), `${how}: ship ${i} at ${s.x.toFixed(0)}, ${s.z.toFixed(0)}`).toBeGreaterThanOrEqual(HULL_ROOM - 0.6);
+          }
+        }
+      }
+      expect(shut).toBe(true);
+    }
+  });
+
+  it("lies still at high tide until the horn, and out at sea the ebb never moves it", () => {
+    const m = harborShips(1, 150);
+    const [a, b] = m.players;
+    lay(a, ...BASINS[0]);
+    const [bx, bz] = [b.x, b.z];
+    while (m.time < 244.9) step(m, NO_INPUT, () => NO_INPUT);
+    expect(Math.hypot(a.x - BASINS[0][0], a.z - BASINS[0][1])).toBeLessThan(0.5);
+    while (m.time < 285) step(m, NO_INPUT, () => NO_INPUT);
+    expect(Math.hypot(b.x - bx, b.z - bz)).toBeLessThan(0.5);
+  });
+
+  it("is brought out by a CPU captain in good time, and taken in by one while the sea stands high", () => {
+    const m = createMatch({ seed: 12, humanAnimal: "shark", perTeam: 4, duration: 900, flagsPerTeam: 0, mode: "conquest", world: "harbor", difficulty: "hard" });
+    for (const p of m.players) {
+      p.cpu = true;
+      if (!p.def.ship) setAnimal(p, "shark");
+    }
+    let inside = 0;
+    m.time = 100;
+    while (m.time < 290) {
+      step(m, NO_INPUT);
+      for (const p of m.players) {
+        // (One that was sunk may be back on another ride.)
+        if (p.out > 0 || !isCarrier(p)) continue;
+        const s = shipAt(p);
+        expect(m.field.level - m.field.heightAt(s.x, s.z)).toBeGreaterThan(0.1);
+        if (upChannel(s)) inside++;
+        if (m.field.level < -0.31) expect(upChannel(s)).toBe(false);
+      }
+    }
+    // Ship-seconds spent up the channels.
+    expect(inside / 60).toBeGreaterThan(100);
   });
 });

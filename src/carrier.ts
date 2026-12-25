@@ -15,12 +15,16 @@
  * hit there: its hearts are kept in Player.shipHp. If it sinks, its aircraft go with it. Shooting down an aircraft
  * isn't a knockout; sinking the ship is.
  *
+ * On a map with a tide (see tide.ts) a ship can sail up the channels while the sea stands high. From the horn on, the
+ * ebb carries it out as fast as it must to be back in deep water before they shut, at anchor or not.
+ *
  * `Player.craft` says which one the player is at the controls of (0 the ship), and `Player.def` follows it, so the rest
  * of the sim flies the aircraft as it flies any plane or helicopter.
  */
 import { ANIMALS, CRAFT, type AnimalDef } from "./animals";
-import { seaRoom, HULL_ROOM } from "./searoom";
+import { HULL_ROOM, lowRoom, seaRoom, untilShut } from "./searoom";
 import { WATER_Y, WORLD_HALF_X, WORLD_HALF_Z } from "./terrain";
+import { TIDE, nextTurn } from "./tide";
 import {
   type Firecracker,
   type Input,
@@ -58,6 +62,14 @@ export const FLEET = {
   hullTop: 3.6,
   /** Two ships keep this far apart, middle to middle. */
   berthGap: 10,
+  /**
+   * The ebb (see ride): how fast it carries a ship out from the far end of a channel, how much sooner the ones nearer
+   * the mouth go than they'd have to (so they aren't all there at once), and how long before the channels shut the last
+   * is out (m/s, share, s).
+   */
+  ebb: 9,
+  ebbSpread: 0.5,
+  ebbSpare: 1.5,
   /**
    * The deck gun: the nearest and farthest it lobs a shell, how wide it bursts, and what that does: gunCoreDamage
    * hearts within gunCore meters and gunDamage out to the edge. How long it takes to load the next, and how fast the
@@ -175,7 +187,7 @@ export function floatShip(m: Match, p: Player, x: number, z: number): void {
       }
     }
   }
-  p.y = WATER_Y;
+  p.y = m.field.level;
   p.vy = 0;
   p.sx = p.sz = 0;
   p.kx = p.kz = 0;
@@ -228,7 +240,7 @@ export function sailShip(m: Match, p: Player, input: Input, act: boolean, stunne
   const back = !stunned && !aiming && !!input.back;
   p.reversing = back;
   const boost = (p.turboT > 0 ? tune.turboBoost : 1) * (p.starT > 0 ? tune.starBoost : 1) * (p.crownBuffT > 0 ? tune.crownSpeedBoost : 1);
-  const top = p.def.waterSpeed * waterDepthFactor(Math.max(0, WATER_Y - m.field.heightAt(p.x, p.z))) * boost;
+  const top = p.def.waterSpeed * waterDepthFactor(Math.max(0, m.field.level - m.field.heightAt(p.x, p.z))) * boost;
   const way = Math.min(1, Math.abs(p.speed) / Math.max(1, top));
   let push = 0;
   if (mag > 0.05) {
@@ -253,17 +265,8 @@ export function sailShip(m: Match, p: Player, input: Input, act: boolean, stunne
   let nx = p.x + (p.sx + p.kx * FLEET.shove) * STEP;
   let nz = p.z + (p.sz + p.kz * FLEET.shove) * STEP;
 
-  for (const o of fleet) {
-    if (o === p || o.out > 0) continue;
-    const s = shipAt(o);
-    const dx = nx - s.x;
-    const dz = nz - s.z;
-    const d = Math.hypot(dx, dz);
-    if (d >= FLEET.berthGap) continue;
-    const out = Math.min(FLEET.berthGap - d, 5 * STEP);
-    nx += (d > 1e-3 ? dx / d : 1) * out;
-    nz += (d > 1e-3 ? dz / d : 0) * out;
-  }
+  [nx, nz] = apart(p, nx, nz);
+  [nx, nz] = ride(m, p.x, p.z, nx, nz);
   if (sea.sailable) {
     const room = sea.room(nx, nz);
     if (room < HULL_ROOM) {
@@ -284,7 +287,7 @@ export function sailShip(m: Match, p: Player, input: Input, act: boolean, stunne
   }
   p.x = clamp(nx, -WORLD_HALF_X, WORLD_HALF_X);
   p.z = clamp(nz, -WORLD_HALF_Z, WORLD_HALF_Z);
-  p.y = WATER_Y;
+  p.y = m.field.level;
   p.vy = 0;
   p.onSurface = true;
   p.medium = "water";
@@ -294,6 +297,63 @@ export function sailShip(m: Match, p: Player, input: Input, act: boolean, stunne
   if (!act || stunned || p.specialCd > 0) return;
   if (jets) launch(m, p, JETS);
   else if (input.special) launch(m, p, HELI);
+}
+
+/** A ship at (nx, nz), eased off any other it's too close to. */
+function apart(p: Player, nx: number, nz: number): [number, number] {
+  for (const o of fleet) {
+    if (o === p || o.out > 0) continue;
+    const s = shipAt(o);
+    const dx = nx - s.x;
+    const dz = nz - s.z;
+    const d = Math.hypot(dx, dz);
+    if (d >= FLEET.berthGap) continue;
+    const out = Math.min(FLEET.berthGap - d, 5 * STEP);
+    nx += (d > 1e-3 ? dx / d : 1) * out;
+    nz += (d > 1e-3 ? dz / d : 0) * out;
+  }
+  return [nx, nz];
+}
+
+/**
+ * Riding the ebb: a ship at (x, z) up a channel that's about to shut, on its way to (nx, nz) this step, gets out to sea
+ * at least as fast as it has to. Its own way out counts; any way it makes back in doesn't. Those far up go as the horn
+ * sounds, those near the mouth a little later. Nothing else moves with it.
+ */
+function ride(m: Match, x: number, z: number, nx: number, nz: number): [number, number] {
+  const tide = m.field.tide;
+  if (!tide) return [nx, nz];
+  const turn = nextTurn(m.time);
+  const shut = untilShut(tide, m.time);
+  if (shut > 0 && (turn.to !== "low" || turn.in > TIDE.warn)) return [nx, nz];
+  const way = seaRoom(m.field).wayOut(x, z);
+  if (!way) return [nx, nz];
+  const left = Math.max(0.3, shut - FLEET.ebbSpare);
+  // Everyone out by then at FLEET.ebb, the nearest first: the last to go are out only just in time.
+  const farthest = (TIDE.warn + 11) * FLEET.ebb;
+  const start = way.left / FLEET.ebb + (FLEET.ebbSpread * Math.max(0, farthest - way.left)) / FLEET.ebb;
+  if (left > start) return [nx, nz];
+  const pace = Math.min(20, Math.max(FLEET.ebb, way.left / left));
+  const d = Math.hypot(way.x - x, way.z - z) || 1;
+  const ux = (way.x - x) / d;
+  const uz = (way.z - z) / d;
+  const own = (nx - x) * ux + (nz - z) * uz;
+  const carry = pace * STEP - own;
+  return carry > 0 ? [nx + ux * carry, nz + uz * carry] : [nx, nz];
+}
+
+/** A ship at anchor with its crew away flying: with a tide, it makes room for the others and rides the ebb out too. */
+export function lieAtAnchor(m: Match, p: Player): void {
+  if (!m.field.tide) return;
+  const [ax, az] = apart(p, p.shipX, p.shipZ);
+  const [nx, nz] = ride(m, p.shipX, p.shipZ, ax, az);
+  if (nx === p.shipX && nz === p.shipZ) return;
+  const sea = seaRoom(m.field);
+  const room = sea.room(nx, nz);
+  const [ox, oz] = room < HULL_ROOM ? sea.offShore(nx, nz) : [0, 0];
+  const off = Math.min(HULL_ROOM - room, 0.35);
+  p.shipX = clamp(nx + ox * off, -WORLD_HALF_X, WORLD_HALF_X);
+  p.shipZ = clamp(nz + oz * off, -WORLD_HALF_Z, WORLD_HALF_Z);
 }
 
 /** Swimmers and anyone wading go round a ship's hull, not through it. */
@@ -478,7 +538,7 @@ export function launch(m: Match, p: Player, craft: number): void {
   // (A CPU stays out about this long.)
   p.helmT = p.cpu ? 16 + m.rng() * 14 : 0;
   p.jumpWasHeld = true;
-  runDeck(p);
+  runDeck(m, p);
   m.events.push({ kind: "craft", x: p.x, y: p.y, z: p.z, player: p.id, by: -1, craft, how: "launch" });
 }
 
@@ -505,7 +565,7 @@ function clearControls(p: Player): void {
 }
 
 /** Along the deck and off the bow (the jets), or straight up off the pad (the helicopter). */
-function runDeck(p: Player): void {
+function runDeck(m: Match, p: Player): void {
   const u = 1 - p.launchT / FLEET.launchTime;
   const fx = Math.sin(p.shipH);
   const fz = Math.cos(p.shipH);
@@ -524,7 +584,7 @@ function runDeck(p: Player): void {
   }
   p.x = clamp(p.shipX + fx * along + fz * left, -WORLD_HALF_X, WORLD_HALF_X);
   p.z = clamp(p.shipZ + fz * along - fx * left, -WORLD_HALF_Z, WORLD_HALF_Z);
-  p.y = WATER_Y + up;
+  p.y = m.field.level + up;
   p.sx = fx * p.speed;
   p.sz = fz * p.speed;
   p.heading = p.shipH;
@@ -534,10 +594,10 @@ function runDeck(p: Player): void {
 }
 
 /** A step of the launch run, if there's one under way: the aircraft fly themselves till they're clear of the bow. */
-export function stepLaunch(p: Player): boolean {
+export function stepLaunch(m: Match, p: Player): boolean {
   if (p.craft <= 0 || p.launchT <= 0) return false;
   p.launchT = Math.max(0, p.launchT - STEP);
-  runDeck(p);
+  runDeck(m, p);
   p.jumpWasHeld = true;
   return true;
 }
@@ -558,6 +618,7 @@ export function board(m: Match, p: Player, how: "home" | "lost", by = -1): void 
   const craft = p.craft;
   m.events.push({ kind: "craft", x: p.x, y: p.y, z: p.z, player: p.id, by, craft, how });
   stowCraft(p);
+  p.y = m.field.level;
   p.specialCd = FLEET.launchGap;
 }
 
@@ -621,7 +682,7 @@ export function hitHull(m: Match, x: number, y: number, z: number, r: number, te
     if (p.team === team || p.out > 0 || !isCarrier(p)) continue;
     const s = shipAt(p);
     const [cx, cz, d] = keelPoint(s, x, z);
-    if (d > r + FLEET.hullBeam || y < WATER_Y - 2 || y > WATER_Y + FLEET.hullTop + (kind === "blast" ? r * 0.4 : 0)) continue;
+    if (d > r + FLEET.hullBeam || y < m.field.level - 2 || y > m.field.level + FLEET.hullTop + (kind === "blast" ? r * 0.4 : 0)) continue;
     if (p.craft > 0) {
       hurtAnchored(m, p, by, kind === "sting" ? 1 / tune.confettiStings : dmg, x, y, z);
       hit = true;
@@ -686,6 +747,8 @@ export function cpuShip(m: Match, p: Player, sk: Skill): Input {
   const sea = seaRoom(m.field);
   p.foe = -1;
   p.helmT -= STEP;
+  // The tide's about to shut the way it came by: a new station, out at sea.
+  if (m.field.tide && !staysIn(m) && untilShut(m.field.tide, m.time) > 0 && !lowRoom(m.field).open(p.runX, p.runZ)) p.helmT = 0;
   if (p.helmT <= 0) {
     p.helmT = 9 + m.rng() * 7;
     [p.runX, p.runZ] = pickStation(m, p);
@@ -711,7 +774,9 @@ export function cpuShip(m: Match, p: Player, sk: Skill): Input {
   }
   p.goalTag = p.runOn ? "shell" : "station";
   // Off to fly, once the gun has had its say (or there's nobody for it).
-  const keen = (p.throwCd > 0 || !p.runOn ? 0.12 : 0.03) * STEP;
+  // (With a tide, a ship on its way up a channel gets there first: it lies where it is while its crew's away.)
+  const bound = !!m.field.tide && Math.hypot(p.runX - p.x, p.runZ - p.z) > 25;
+  const keen = (bound ? 0.01 : p.throwCd > 0 || !p.runOn ? 0.12 : 0.03) * STEP;
   if (p.specialCd <= 0 && p.stun <= 0 && m.rng() < keen) {
     const jets = m.rng() < 0.65;
     return { ...NO_INPUT, jump: jets && !p.jumpWasHeld, special: !jets };
@@ -745,6 +810,11 @@ export function cpuGoesHome(p: Player): boolean {
   return p.shipHp <= p.shipMax * 0.4 || (p.helmT <= 0 && p.foe < 0 && p.goalTag !== "steal" && p.goalTag !== "chase");
 }
 
+/** Whether the channels stay open long enough to be worth sailing up: not with the tide about to turn. */
+function staysIn(m: Match): boolean {
+  return !m.field.tide || untilShut(m.field.tide, m.time) > TIDE.warn + 25;
+}
+
 /** A spot at sea with the fight about in the middle of the gun's range, not too far off and with no rivals on top of it. */
 function pickStation(m: Match, p: Player): [number, number] {
   const foes = m.players.filter((o) => o.team !== p.team && o.out <= 0);
@@ -758,7 +828,9 @@ function pickStation(m: Match, p: Player): [number, number] {
   } else if (m.mode === "conquest" && m.controlFlags.length && roll < 0.75) {
     let best = Infinity;
     for (const cf of m.controlFlags) {
-      const d = Math.hypot(cf.x - p.x, cf.z - p.z) + (cf.contested ? -60 : cf.owner === p.team ? 40 : 0) + m.rng() * 60;
+      // Up a channel the next zone is a short sail on: it leaves one its team holds for one it doesn't.
+      const inland = !!m.field.tide && staysIn(m);
+      const d = Math.hypot(cf.x - p.x, cf.z - p.z) * (inland ? 0.5 : 1) + (cf.contested ? -60 : cf.owner === p.team ? (inland ? 90 : 40) : 0) + m.rng() * 60;
       if (d < best) {
         best = d;
         [ax, az] = [cf.x, cf.z];
@@ -775,7 +847,7 @@ function pickStation(m: Match, p: Player): [number, number] {
   let best: readonly [number, number] = [p.x, p.z];
   let bestCost = Infinity;
   const mid = FLEET.gunMin + SPREAD * 0.55;
-  for (const s of seaRoom(m.field).spots(8)) {
+  for (const s of (staysIn(m) ? seaRoom(m.field) : lowRoom(m.field)).spots(8)) {
     const d = Math.hypot(s[0] - ax, s[1] - az);
     let cost = Math.abs(d - mid) + Math.hypot(s[0] - p.x, s[1] - p.z) * 0.1;
     if (cost >= bestCost) continue;

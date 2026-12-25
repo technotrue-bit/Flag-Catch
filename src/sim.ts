@@ -13,6 +13,7 @@ import {
   craftDown,
   floatHome,
   floatShip,
+  lieAtAnchor,
   hitHull,
   homeWaters,
   isCarrier,
@@ -3076,7 +3077,10 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   }
   p.medicCd = Math.max(0, p.medicCd - STEP);
   // An aircraft doesn't mend in the air; the ship it left at anchor does.
-  if (p.craft > 0) mendShip(m, p);
+  if (p.craft > 0) {
+    mendShip(m, p);
+    lieAtAnchor(m, p);
+  }
   else if (p.hp < p.maxHp) {
     p.healCd -= STEP;
     if (p.healCd <= 0) {
@@ -3131,7 +3135,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   p.netT = p.stun > 0 ? Math.max(0, Math.min(p.stun, p.netT - STEP)) : 0;
   p.aimAssist = !!input.aim;
   // The Shark Carrier: a ship under way, or its aircraft on their run off the deck.
-  if (stepLaunch(p)) return;
+  if (stepLaunch(m, p)) return;
   if (p.def.ship) {
     sailShip(m, p, input, act, stunned);
     if (act && !stunned && p.craft === 0 && input.useItem && p.item) useItem(m, p);
