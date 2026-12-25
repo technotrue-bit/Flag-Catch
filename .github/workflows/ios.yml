@@ -103,7 +103,7 @@ jobs:
       ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
       ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
       ASC_PRIVATE_KEY_P8: ${{ secrets.ASC_PRIVATE_KEY_P8 }}
-      KEYCHAIN_PATH: ${{ runner.temp }}/flagpop-signing.keychain-db
+      # KEYCHAIN_PATH cannot live here: the runner context is not allowed in job-level env.
       KEYCHAIN_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}-flagpop
       BUILD_NUMBER: ${{ inputs.build_number != '' && inputs.build_number || github.run_number }}
     steps:
@@ -165,6 +165,7 @@ jobs:
       - name: Import signing certificate and provisioning profile
         run: |
           set -euo pipefail
+          KEYCHAIN_PATH="${RUNNER_TEMP}/flagpop-signing.keychain-db"
           CERT_P12="${RUNNER_TEMP}/dist.p12"
           PROFILE_PATH="${RUNNER_TEMP}/profile.mobileprovision"
           PROFILE_PLIST="${RUNNER_TEMP}/profile.plist"
@@ -286,6 +287,7 @@ jobs:
         if: always()
         run: |
           set +e
+          KEYCHAIN_PATH="${RUNNER_TEMP}/flagpop-signing.keychain-db"
           security delete-keychain "${KEYCHAIN_PATH}"
           rm -f "${RUNNER_TEMP}/dist.p12" \
             "${RUNNER_TEMP}/profile.mobileprovision" \
