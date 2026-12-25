@@ -44,9 +44,9 @@ export interface SkyLook {
 export function skyLookFor(time: Daytime, rain: number, lava: boolean): SkyLook {
   const overcast = rain > 0 || lava;
   const base: Record<Daytime, Omit<SkyLook, "time" | "stormy" | "lava">> = {
-    morning: { glow: "#ffc49a", glowAmount: 0.6, night: 0, sunward: 0.6, beams: 0.11, bank: 0.9 },
+    morning: { glow: "#ffc49a", glowAmount: 0.6, night: 0, sunward: 0.72, beams: 0.11, bank: 0.9 },
     day: { glow: "#fff4dc", glowAmount: 0.12, night: 0, sunward: 0.92, beams: 0.045, bank: 1 },
-    sunset: { glow: "#ffb054", glowAmount: 0.85, night: 0, sunward: 0.5, beams: 0.13, bank: 1 },
+    sunset: { glow: "#ffb054", glowAmount: 0.85, night: 0, sunward: 0.8, beams: 0.13, bank: 1 },
     night: { glow: "#3b4a7a", glowAmount: 0.25, night: 1, sunward: 0, beams: 0, bank: 0.6 },
   };
   const k = { ...base[time], time, stormy: rain > 0, lava };

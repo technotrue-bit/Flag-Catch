@@ -194,14 +194,17 @@ void RE_Direct_Toon( const in IncidentLight directLight, const in vec3 geometryP
 	float wrap = mix( 0.25, 0.38, plush );
 	float w = clamp( ( nl + wrap ) / ( 1.0 + wrap ), 0.0, 1.0 );
 	w = w * w * ( 3.0 - 2.0 * w );
-	vec3 irradiance = mix( mix( vec3( 0.44, 0.45, 0.58 ), vec3( 0.26, 0.26, 0.38 ), plush ), vec3( 1.0 ), w );
+	// Hardly any of it gets to the far side: what lights the shade there is the sky (see shade.ts). Any more of a yellow sun,
+	// and a grey wolf and a blue panther both turn the same brown.
+	vec3 irradiance = mix( vec3( mix( 0.14, 0.06, plush ) ), vec3( 1.0 ), w );
 	// Light that went into the felt comes back out warm, just past the edge.
 	irradiance += plush * vec3( 0.2, 0.07, 0.02 ) * w * ( 1.0 - w ) * 4.0;
 	// Each soft form has a bright, warm core where it faces the sun, falling off toward its edges.
 	irradiance += plush * vec3( 0.16, 0.13, 0.09 ) * w * w * w;
 	// Deeper toward the creases, so a chin, an armpit or a mane's edge sits in soft shade.
-	float occ = pow( vOcc, 1.5 );
-	irradiance *= mix( 1.0, occ, 0.85 );
+	// (The outline, which grows with distance, stays dark in any light, so an animal far off keeps its shape on bright grass.)
+	float occ = pow( vOcc, 1.5 ) * ( 1.0 - 0.75 * vInk );
+	irradiance *= mix( 1.0, occ, mix( 0.85, 1.0, vInk ) );
 	// Pale fur in full sun eases off before it burns out to plain white.
 	vec3 felt = irradiance * directLight.color * BRDF_Lambert( material.diffuseColor );
 	felt /= 1.0 + plush * 0.95 * max( max( felt.r, max( felt.g, felt.b ) ) - 0.45, 0.0 );
@@ -213,6 +216,9 @@ void RE_Direct_Toon( const in IncidentLight directLight, const in vec3 geometryP
 	// (Its own hue, lit up: a white sheen in a yellow sun would turn a dark coat brown.)
 	vec3 hue = material.diffuseColor / max( max( material.diffuseColor.r, max( material.diffuseColor.g, material.diffuseColor.b ) ), 0.02 );
 	reflectedLight.directDiffuse += plush * edge * ( 0.3 + 0.7 * w ) * vOcc * ( 1.0 - vInk ) * directLight.color * mix( material.diffuseColor, hue, 0.4 ) * 0.16;
+	// With the light behind it, its edges burn, the upper ones most: head, ears, arms and fenders part from one another.
+	float into = max( dot( - geometryViewDir, directLight.direction ), 0.0 );
+	reflectedLight.directDiffuse += pow( 1.0 - nv, 2.5 ) * into * into * smoothstep( - 0.4, 0.4, nl ) * vOcc * ( 1.0 - vInk ) * directLight.color * mix( material.diffuseColor, vec3( 0.6 ), 0.4 ) * 0.6;
 	// A soft highlight on plastic, a small wet one on eyes and noses.
 	vec3 h = normalize( directLight.direction + geometryViewDir );
 	float nh = max( dot( geometryNormal, h ), 0.0 );
@@ -223,7 +229,7 @@ void RE_Direct_Toon( const in IncidentLight directLight, const in vec3 geometryP
 }
 
 void RE_IndirectDiffuse_Toon( const in vec3 irradiance, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in ToonMaterial material, inout ReflectedLight reflectedLight ) {
-	reflectedLight.indirectDiffuse += irradiance * pow( vOcc, 1.5 ) * BRDF_Lambert( material.diffuseColor );
+	reflectedLight.indirectDiffuse += irradiance * pow( vOcc, 1.5 ) * ( 1.0 - 0.75 * vInk ) * BRDF_Lambert( material.diffuseColor );
 	reflectedLight.indirectDiffuse += eyeShine * 0.14 * irradiance;
 }
 

@@ -46,6 +46,21 @@ export const SHADE_COOL: readonly [number, number, number] = [0.7, 0.84, 1.16];
  */
 export const SHADE_TINT: readonly [number, number, number] = [0.0, 0.014, 0.05];
 
+/**
+ * The same for animals and their rides, whose shade the sky lights alone (see plush.ts): cool on a grey or a blue coat,
+ * and on a warm one warm, since orange in blue light is mud.
+ */
+export const SHADE_COOL_ACTOR: readonly [number, number, number] = [0.95, 1.18, 1.4];
+export const SHADE_WARM_ACTOR: readonly [number, number, number] = [2.3, 1.25, 0.9];
+/**
+ * How much less yellow the sun is on them than on the land, and just as bright: on a grey, blue or green coat, so a wolf
+ * stays grey and a blue ride blue; on a warm one, which a yellow sun suits (an orange lion fades in a white one); and on
+ * a white one, which needs the yellow to stand out from a pale sky.
+ */
+export const ACTOR_SUN_WHITE: readonly [number, number, number] = [0.6, 0.1, 0.15];
+/** How much sky light the underside of a form gets, and its top: what shapes the side of an animal the sun isn't on. */
+export const ACTOR_SKY: readonly [number, number] = [0.42, 1.2];
+
 /** The darkest step of the toon ramps (models.ts, groundpaint.ts): 0x94 of 255. */
 export const RAMP_DARK = 0.58;
 /** How much of the sun a side facing dead away from it still gets: a little, for softness. Animals and rides get more, so they stay easy to read. */
@@ -322,6 +337,9 @@ bool fcIsSun( const in vec3 dir ) {
 			directLight.color *= mix( 0.45, 1.0, fcLit );
 		}
 		#endif
+		#ifdef FC_ACTOR
+			directLight.color = mix( directLight.color, vec3( dot( directLight.color, vec3( 0.2126, 0.7152, 0.0722 ) ) ), mix( mix( ${ACTOR_SUN_WHITE[0].toFixed(2)}, ${ACTOR_SUN_WHITE[1].toFixed(2)}, smoothstep( 0.15, 0.6, ( diffuseColor.r - diffuseColor.b ) / max( diffuseColor.r, 0.01 ) ) ), ${ACTOR_SUN_WHITE[2].toFixed(2)}, smoothstep( 0.3, 0.65, min( diffuseColor.r, min( diffuseColor.g, diffuseColor.b ) ) ) ) );
+		#endif
 		// Clouds drifting over (see atmos.ts) take the sunlight and leave the sky's.
 		if ( fcIsSun( directLight.direction ) ) directLight.color *= 1.0 - fcCloud;
 		#if defined( FC_LEAF ) || defined( FC_GROUND )
@@ -381,8 +399,13 @@ ${b}`;
 	// Warm things (sand, dirt, bark, brown rock) keep most of their warmth there: cooled like grass, a beach on the far
 	// side of an island looked like asphalt.
 	float fcWarm = 0.75 * smoothstep( 0.0, 0.25, ( diffuseColor.r - diffuseColor.g ) / max( diffuseColor.r, 0.001 ) );
-	reflectedLight.indirectDiffuse *= mix( mix( vec3( ${SHADE_COOL.map((v) => v.toFixed(3)).join(", ")} ), vec3( 1.0 ), fcWarm ), vec3( 1.0 ), fcLit );
-	#ifndef FC_ACTOR
+	#ifdef FC_ACTOR
+		vec3 fcOwn = mix( vec3( ${SHADE_COOL_ACTOR.map((v) => v.toFixed(3)).join(", ")} ), vec3( ${SHADE_WARM_ACTOR.map((v) => v.toFixed(3)).join(", ")} ), fcWarm / 0.75 );
+		// From above: the top of a head, a back and a fender are bright, and what's under them isn't.
+		float fcUpward = dot( geometryNormal, viewMatrix[ 1 ].xyz ) * 0.5 + 0.5;
+		reflectedLight.indirectDiffuse *= mix( fcOwn, vec3( 1.0 ), fcLit ) * mix( ${ACTOR_SKY[0].toFixed(2)}, ${ACTOR_SKY[1].toFixed(2)}, fcUpward );
+	#else
+		reflectedLight.indirectDiffuse *= mix( mix( vec3( ${SHADE_COOL.map((v) => v.toFixed(3)).join(", ")} ), vec3( 1.0 ), fcWarm ), vec3( 1.0 ), fcLit );
 		reflectedLight.indirectDiffuse += vec3( ${SHADE_TINT.map((v) => v.toFixed(3)).join(", ")} ) * ( 1.0 - fcLit ) * ( 1.0 - fcWarm ) * fcAO;
 	#endif
 #endif
