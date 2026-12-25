@@ -213,3 +213,21 @@ How each round is judged: frames are shot headless at High graphics with the HUD
 - **Cost:** 0.7% more triangles on the lion, no extra draws. Drawing it alone at an iPhone's size in software on Normal is the same within the noise (36.3 ms both up close, 27.1 against 27.9 from the game's camera, two runs each). Not timed on a real phone.
 - **Checks:** `npm run check` passes on latest main (a2dc945): 119 files, 1,081 tests. The rest of the cast's faces were looked at up close too, and none broke.
 - **For next time:** High's fur as a short, dense, even pile with softer light-to-shadow, as three rounds of notes have asked. Then the mouth pressed into the muzzle as a crease, a softer nose, and mouths for more of the cast.
+
+## Round 23: markings you can see while driving
+
+- **Why:** players see their animal from behind, about 10 m back, nearly all match. Lined up from that camera, the wolf was a plain ball with no tail, the panther and penguin were dark blobs, and the croc was one flat green.
+- **Changed:**
+  - The wolf has a dark saddle down its back between paler sides, and a big bushy tail with a white tip, held to one side.
+  - The panther is midnight blue with pale spots over its back and pale backs to its ears.
+  - The penguin is navy with gold patches on the sides of its head.
+  - The croc has a row of yellow spikes from its nape down its tail, on a darker stripe. The old ones were half buried.
+- **Found on the way:** dark blue fur came out brown whatever its color. The soft sheen on every coat was mixed 40% toward white and then lit by the yellow sun, and on a dark coat that thin layer outshone the coat itself. It takes the coat's own hue now (`src/plush.ts`), on every soft animal.
+- **Ship gate (vs round 22, the wolf and the croc on a phone at Normal from the game's own camera):** won both. On the old wolf: "a tailless, uniformly brown egg with ears, so nothing says wolf". On the old croc: "a bare, smooth green back ... a shiny plastic frog". The panther and penguin weren't judged.
+- **Team colors:** the hats, scarves, bands and stripes didn't change. The four new animals were looked at from the driving camera in blue and in red, and both are as easy to spot as before.
+- **Bar gate (the wolf against the corgi, the penguin against the duck, both on High):** lost both.
+  - The wolf: "The shells break into noisy, dithered speckle at the ears, cheeks and collar, and blown-out warm light merges the head, arms and torso into a muddy beige mass."
+  - The penguin: "a smooth, plastic-looking egg with a ball head and faceted paddle flippers stuck on ... one continuous squashy body with flippers blended in at the shoulder, add a short felt/fuzz surface with soft rim falloff, and give the white belly and face a clean, deliberate edge."
+- **Cost:** no extra draws. Triangles against round 22: wolf +5.9% (its tail), panther +0.1%, croc +1.7%. Drawing each alone at an iPhone's size in software on Normal is the same within the noise, from the game's camera: wolf 24.6 ms against 25.7 and croc 21.0 against 20.5 (one run each), panther 22.0 against 21.3 (three runs each). Not timed on a real phone.
+- **Checks:** `npm run check` passes on latest main (70a9c56): 119 files, 1,081 tests.
+- **For next time:** High's fur as a short, dense, even pile (now asked for four rounds running). Then feathers: a felt surface for the penguin and the birds, rounder flippers and beaks, and a clean edge to its white belly.
