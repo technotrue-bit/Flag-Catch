@@ -429,27 +429,52 @@ describe("a CPU plane after a person's bomber", () => {
     expect(turned(SKILLS.easy, 0.6, { rollT: 0.72, rollDir: 1 })).toBeLessThan(1.5);
   });
 
-  it("with the bomber too high over it to climb past, runs for it down low, for it to follow", () => {
-    const run = (skill: (typeof SKILLS)["easy"]) => {
-      const { m, me, foe } = chased("bat", "eagle");
-      foe.skill = skill;
-      Object.assign(foe, { rollCd: 9, loopCd: 9, boostFuel: 5 });
-      Object.assign(me, { alt: 16, y: me.y + 9 });
-      const was = flat(foe, me);
+  it("with the bomber too high over it to climb past, dives right under it and out behind, where its gun can't point", () => {
+    const dive = (skill: (typeof SKILLS)["easy"], theirs: string) => {
+      const { m, me, foe } = at(16, theirs, { x: 6, z: 24, alt: 10, heading: Math.PI }, skill);
+      foe.boostFuel = 5;
+      let under = Infinity;
       let boosted = false;
-      for (let t = 0; t < 2.5; t += STEP) {
-        // You hang there over it with your gun on it.
-        const want = Math.atan2(foe.x - me.x, foe.z - me.z);
-        step(m, { ...NO_INPUT, dirX: Math.sin(want) * 0.35, dirZ: Math.cos(want) * 0.35, climb: 1 });
+      let t = 0;
+      // You fly straight on, with your gun on it.
+      while (t < 3 && foe.z > me.z - 3) {
+        step(m, AHEAD);
+        t += STEP;
         boosted ||= foe.boostOn;
+        if (foe.y < me.y - 4) under = Math.min(under, flat(foe, me));
       }
-      return { alt: foe.alt, further: flat(foe, me) - was, boosted };
+      return { t, under, boosted, alt: foe.alt };
     };
-    const hard = run(SKILLS.hard);
-    expect(hard.alt).toBeLessThan(DOGFIGHT.lure + 1.5);
-    expect(hard.further).toBeGreaterThan(5);
-    expect(hard.boosted).toBe(true);
-    expect(run(SKILLS.easy).alt).toBeGreaterThan(8);
+    for (const theirs of ["eagle", "raven"]) {
+      const hard = dive(SKILLS.hard, theirs);
+      expect(hard.t, theirs).toBeLessThan(1.2);
+      expect(hard.under, theirs).toBeLessThan(2.5);
+      expect(hard.alt, theirs).toBeLessThan(DOGFIGHT.under + 1.5);
+      expect(hard.boosted, theirs).toBe(true);
+      expect(dive(SKILLS.easy, theirs).alt, theirs).toBeGreaterThan(8);
+    }
+  });
+
+  it("never runs from you for long: once it starts to come round, it comes, however close you follow", () => {
+    let longest = 0;
+    let ran = 0;
+    let all = 0;
+    for (const theirs of ["eagle", "raven"])
+      for (let seed = 1; seed <= 6; seed++) {
+        let run = 0;
+        duel(SKILLS.hard, theirs, seed, 25, (_, me, foe) => {
+          me.hp = me.maxHp;
+          const d = flat(foe, me);
+          const pointedAway = (foe.x - me.x) * Math.sin(foe.heading) + (foe.z - me.z) * Math.cos(foe.heading) > 0;
+          const after = ((foe.x - me.x) * Math.sin(me.heading) + (foe.z - me.z) * Math.cos(me.heading)) / d > 0.5;
+          run = d > 12 && pointedAway && after ? run + STEP : 0;
+          longest = Math.max(longest, run);
+          all += STEP;
+          if (run > 0) ran += STEP;
+        });
+      }
+    expect(ran / all).toBeLessThan(0.4);
+    expect(longest).toBeLessThan(4.5);
   });
 
   it("turns away from the edge of the map rather than hang there against it", () => {

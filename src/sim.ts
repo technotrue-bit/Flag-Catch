@@ -9472,9 +9472,11 @@ function cpuInput(m: Match, p: Player): Input {
   // flying on through them (see dogfight.ts).
   const quarry = duelWith(m, p);
   const over = quarry && overBomber(m, p, quarry, sk);
-  if (quarry && over?.move === "away") {
+  const hurry = over?.move === "on" || over?.move === "under";
+  if (quarry && hurry) {
     throttle = 1;
-    [dx, dz] = awayFrom(p, quarry, WORLD_HALF_X, WORLD_HALF_Z);
+    const l = Math.hypot(quarry.x - p.x, quarry.z - p.z) || 1;
+    [dx, dz] = over.move === "on" ? awayFrom(p, quarry, WORLD_HALF_X, WORLD_HALF_Z) : [(quarry.x - p.x) / l, (quarry.z - p.z) / l];
   } else if (quarry) {
     throttle = Math.min(throttle, tailPace(p, quarry));
     if (over?.move === "strike") {
@@ -9996,7 +9998,7 @@ function cpuInput(m: Match, p: Player): Input {
   const heli = isHeli(p.def);
   const loop = flyer && !heli && (!quarry || !huntsBomber(p, quarry, sk) || roomToLoop(p, WORLD_HALF_X, WORLD_HALF_Z)) && cpuLoop(m, p, sk);
   const roll = flyer && !heli ? rollCmd : 0;
-  const boost = flyer && !(fire && p.gunMode === 1) && cpuBoost(m, p, sk, dx, dz, over?.move === "away");
+  const boost = flyer && !(fire && p.gunMode === 1) && cpuBoost(m, p, sk, dx, dz, hurry);
   // A helicopter eases off in time to stop at its spot (it has a helicopter's momentum), rather than sailing past it.
   if (heli) throttle = Math.min(throttle, Math.sqrt(2 * tune.heliBrake * 0.7 * d) / Math.max(1, p.def.airSpeed));
   if (heli && !back && d < 3) {
@@ -10101,7 +10103,7 @@ function huntsBomber(p: Player, o: Player, sk: Skill): boolean {
 
 /** What a CPU plane does about a person's bomber (see overBomber), and the height it wants to do it at. */
 interface OverBomber {
-  move: "strike" | "away" | "circle";
+  move: "strike" | "on" | "under" | "circle";
   alt: number;
 }
 
@@ -10109,8 +10111,8 @@ interface OverBomber {
  * How CPU plane `p` fights `quarry` in the Night Bat's bomber, if it has its wits about it. The bomber's belly gun points
  * down and level but never up, so it climbs over where that can point. With the gun off it, or in a roll or loop, it
  * turns in on the bomber to shoot (strike); once past, it flies on a way before it comes round again. With the gun on it,
- * it circles as in any dogfight, unless the bomber is too high over it to climb past: then it makes off down low, and
- * the bomber has to come down after it.
+ * it circles as in any dogfight, unless the bomber is too high over it to climb past: then it dives right under the
+ * bomber and comes up behind.
  */
 function overBomber(m: Match, p: Player, quarry: Player, sk: Skill): OverBomber | undefined {
   if (!huntsBomber(p, quarry, sk) || !hasWits(p.id, m.time, sk.tactics)) return undefined;
@@ -10118,10 +10120,10 @@ function overBomber(m: Match, p: Player, quarry: Player, sk: Skill): OverBomber 
   const ground = m.field.surfaceAt(p.x, p.z);
   const stunt = p.rollT > 0 || p.loopT > 0;
   const under = !stunt && outclimbed(p, quarry, ground, top);
-  const alt = clamp(under ? DOGFIGHT.lure : overGun(p, quarry, ground), tune.flyHeight, top);
+  const alt = clamp(under ? DOGFIGHT.under : overGun(p, quarry, ground), tune.flyHeight, top);
   if (stunt) return { move: "strike", alt };
-  if (bellyCovers(quarry, p)) return { move: under ? "away" : "circle", alt };
-  return { move: justPast(p, quarry) ? "away" : "strike", alt };
+  if (bellyCovers(quarry, p)) return { move: under ? "under" : "circle", alt };
+  return { move: justPast(p, quarry) ? "on" : "strike", alt };
 }
 
 /** How far up (or down) the sniper barrel has to point to look at `t`'s chest, within how far it can tilt. */
@@ -10173,18 +10175,18 @@ function cpuWantsSmoke(m: Match, p: Player): boolean {
 
 /**
  * Whether a CPU plane holds boost. Like a person it saves the meter for when speed counts: running a flag home,
- * running down an enemy carrier or getting to a dropped flag first, shaking a rival flyer off its tail, or getting
- * `away` from a person's bomber (see overBomber). Not on an ordinary trip: it would leave its team behind when they go
- * in together. It boosts only pointed about where it's steering (no burning it in a turn), and starts only with a good
- * part of the meter; once going it holds on till the reason's gone or the meter's dry.
+ * running down an enemy carrier or getting to a dropped flag first, shaking a rival flyer off its tail, or in a `hurry` to
+ * get past a person's bomber (see overBomber). Not on an ordinary trip: it would leave its team behind when they go in
+ * together. It boosts only pointed about where it's steering (no burning it in a turn), and starts only with a good part
+ * of the meter; once going it holds on till the reason's gone or the meter's dry.
  */
-function cpuBoost(m: Match, p: Player, sk: Skill, dx: number, dz: number, away = false): boolean {
+function cpuBoost(m: Match, p: Player, sk: Skill, dx: number, dz: number, hurry = false): boolean {
   if (!canBoost(p.def) || p.stun > 0 || p.boostDry || p.loopT > 0 || sk.tactics < 0.1) return false;
   const lined = (dx !== 0 || dz !== 0) && Math.cos(wrapAngle(Math.atan2(dx, dz) - p.heading)) > 0.9;
   const gd = Math.hypot(p.goalX - p.x, p.goalZ - p.z);
   const foe = p.foe >= 0 ? m.players[p.foe] : undefined;
   let want = false;
-  if (away || cpuTailed(m, p, 14)) want = true;
+  if (hurry || cpuTailed(m, p, 14)) want = true;
   else if (!lined) want = false;
   else if (p.carrying >= 0) want = gd > 8;
   else if (foe && foe.out <= 0 && foe.team !== p.team && foe.carrying >= 0) want = Math.hypot(foe.x - p.x, foe.z - p.z) > 12;

@@ -54,15 +54,15 @@ export const DOGFIGHT = {
   turnMax: 0.8,
   /** After a person's bomber, it wants to be this much higher than their belly gun can point (m). */
   over: 1.5,
-  /** With the bomber this much higher than it already (m), it makes off instead, down at this height, for the bomber to come after. */
+  /** With the bomber this much higher than it already (m), it dives under it instead, down at this height, and comes up behind. */
   outclimbed: 1,
-  lure: 4,
+  under: 4,
   /** Coming at the bomber, it keeps its nose on it till this long before they'd meet (s), then goes by this wide of it (m). */
   breakAt: 0.25,
   breakWide: 3.5,
-  /** Going past the bomber, it flies on till it's this far off (m) before it comes round for another go. */
-  flyOn: 28,
-  /** Making off, it leans in toward the middle of the map by this much of its heading, out at the edge. */
+  /** Past the bomber, it flies on till it's this far off (m) before it comes round for another go (see justPast). */
+  flyOn: 18,
+  /** Flying on, it leans in toward the middle of the map by this much of its heading, out at the edge. */
   lean: 0.8,
   /** It keeps this far in from the edge of the map, and a loop, which carries it on a way, takes this much more room (m). */
   edge: 4,
@@ -284,7 +284,7 @@ export function overGun(p: Player, o: Player, ground: number): number {
 
 /**
  * Whether bomber `o` is too high over CPU plane `p`, which can fly up to `top`, to climb past: the way up is through its
- * gun. Then `p` makes off down low instead (see awayFrom), and the bomber has to come down to keep its gun on it.
+ * gun. Then `p` dives right under it instead and out behind, where the gun can't point.
  */
 export function outclimbed(p: Player, o: Player, ground: number, top: number): boolean {
   const up = o.y - p.y;
@@ -306,16 +306,23 @@ export function strikeAim(p: Player, o: Player, dx: number, dz: number): [number
   return d > closing * DOGFIGHT.breakAt || Math.abs(off) > 1.6 ? [dx, dz] : goBy(p, to, off, d, DOGFIGHT.breakWide);
 }
 
-/** Whether CPU plane `p` has only just gone past bomber `o`, so that turning back would leave it too close to line up. */
+/**
+ * Whether CPU plane `p` has only just gone past bomber `o`, so that turning back would leave it too close to line up. The
+ * further round it has come already, the less room it needs: once it starts to come round it goes through with it,
+ * however close behind they follow.
+ */
 export function justPast(p: Player, o: Player): boolean {
-  const dx = o.x - p.x;
-  const dz = o.z - p.z;
-  return Math.hypot(dx, dz) < DOGFIGHT.flyOn && dx * Math.sin(p.heading) + dz * Math.cos(p.heading) < 0;
+  const dx = p.x - o.x;
+  const dz = p.z - o.z;
+  const d = Math.hypot(dx, dz) || 1;
+  /** How much of its heading points straight away from them. */
+  const away = (dx * Math.sin(p.heading) + dz * Math.cos(p.heading)) / d;
+  return d < DOGFIGHT.flyOn * away;
 }
 
 /**
- * Which way CPU plane `p` makes off from bomber `o` (a unit vector): straight away from it, leaning in toward the middle of
- * the map the further out it is, so the fight stays over the map. Its edge is `halfX` and `halfZ` from the middle.
+ * Which way CPU plane `p` flies on once past bomber `o` (a unit vector): straight away from it, leaning in toward the middle
+ * of the map the further out it is, so the fight stays over the map. Its edge is `halfX` and `halfZ` from the middle.
  */
 export function awayFrom(p: Player, o: Player, halfX: number, halfZ: number): [number, number] {
   const d = Math.hypot(p.x - o.x, p.z - o.z) || 1;
