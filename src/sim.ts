@@ -33,7 +33,6 @@ import {
   CONQUEST_CAP_RADIUS,
   CONQUEST_MAP,
   type MapDef,
-  WATER_Y,
   WORLD_HALF_X,
   WORLD_HALF_Z,
   ZONE_EDGE,
@@ -41,8 +40,6 @@ import {
   fromLayout,
   groundHeight,
   inWorld,
-  isLava,
-  isWater,
   landOf,
   presetFor,
   mapScale,
@@ -50,13 +47,12 @@ import {
   setMap,
   setWorld,
   sightHeight,
-  surfaceHeight,
   STATION_SPOTS,
   GIGANTIC_STATION_SPOTS,
   worldBuildingSpots,
 } from "./terrain";
 import { type WorldDef, worldById } from "./worlds";
-import { type TerrainField, getTerrainField } from "./field";
+import { type TerrainField, getTerrainField, matchField } from "./field";
 import { seaRoom } from "./searoom";
 import { PointGrid, SpatialGrid } from "./spatial";
 import { PLANS, type TeamBrain, newBrain, pickPlan, switchPlan } from "./plans";
@@ -1821,6 +1817,25 @@ export interface MatchOptions {
   localPlayerId?: number;
 }
 
+/** The match's ground, or its sea where that's higher: where an animal rests at (x, z). */
+function surfaceHeight(m: Pick<Match, "field">, x: number, z: number): number {
+  return Math.max(groundHeight(x, z), m.field.level);
+}
+
+/** Whether the match's sea (or its lava) covers (x, z) now. */
+function isWater(m: Pick<Match, "field">, x: number, z: number): boolean {
+  return groundHeight(x, z) <= m.field.level;
+}
+
+/** Whether (x, z) is dry now and at every tide to come. */
+function staysDry(m: Pick<Match, "field">, x: number, z: number): boolean {
+  return groundHeight(x, z) > (m.field.tide ? m.field.tide.high : m.field.level);
+}
+
+function isLava(m: Pick<Match, "field">, x: number, z: number): boolean {
+  return m.field.lava && isWater(m, x, z);
+}
+
 function waveTargetSize(wave: number, teamSize: number, cap: number): number {
   const raw = Math.round(teamSize * 1.4 + wave * (1.8 + teamSize * 0.22));
   return clamp(raw, Math.max(4, Math.min(cap, teamSize)), Math.min(cap * 2, 500));
@@ -1849,7 +1864,9 @@ export function createMatch(opts: MatchOptions): Match {
   const map = opts.map ?? presetFor(mode, mode === "horde" ? hordeTeamSize : opts.perTeam);
   setWorld(world);
   setMap(map);
-  const field = getTerrainField(world, map);
+  // The match's own sea, on a map with a tide: where its clock puts it (see tide.ts). It starts at low tide.
+  let made: Match | null = null;
+  const field = matchField(getTerrainField(world, map), world.tide, () => (made ? made.time : 0));
   const weather = getWeatherForMatch(world, mulberry32((opts.seed ^ 0x9e3779b9) >>> 0));
   // Playful mode plays for one flag a side; Team Deathmatch and Conquest use none (Conquest uses 5 control points).
   // Horde mode uses 1 defended flag for Team 0 only.
@@ -1890,7 +1907,7 @@ export function createMatch(opts: MatchOptions): Match {
   const buildings: Building[] = worldBuildingSpots().map((b, id) => ({
     id,
     x: b.x,
-    y: surfaceHeight(b.x, b.z),
+    y: surfaceHeight({ field }, b.x, b.z),
     z: b.z,
     w: b.w,
     d: b.d,
@@ -1934,7 +1951,7 @@ export function createMatch(opts: MatchOptions): Match {
       if (mode !== "conquest") {
         for (let tries = 0; tries < 48; tries++, turn++) {
           const [tx, tz] = startSpot(b, turn, map.baseRadius, flip);
-          if (isWater(tx, tz) || Math.abs(tx) > WORLD_HALF_X - 6 || Math.abs(tz) > WORLD_HALF_Z - 6) continue;
+          if (isWater({ field }, tx, tz) || Math.abs(tx) > WORLD_HALF_X - 6 || Math.abs(tz) > WORLD_HALF_Z - 6) continue;
           // Stay in your own homeland (Horde's base stands in the middle, on no homeland).
           if (mode !== "horde" && landOf(tz) !== team) continue;
           x = tx;
@@ -1978,7 +1995,7 @@ export function createMatch(opts: MatchOptions): Match {
           z = bz + Math.sin(a) * Math.min(r, 22) * flip;
         }
         // Keep dry if an outer flank jitter landed on a pond
-        if (isWater(x, z)) {
+        if (isWater({ field }, x, z)) {
           x = nearFlag.x + Math.cos(a) * 12;
           z = nearFlag.z + Math.sin(a) * 12;
         }
@@ -1986,7 +2003,7 @@ export function createMatch(opts: MatchOptions): Match {
       x = clamp(x, 4 - WORLD_HALF_X, WORLD_HALF_X - 4);
       z = clamp(z, 4 - WORLD_HALF_Z, WORLD_HALF_Z - 4);
       const heading = mode === "conquest" ? Math.atan2(-x, -z) : Math.atan2(-b.x, -b.z);
-      const p = makePlayer(players.length, team, def, !human, x, z, heading);
+      const p = makePlayer(field, players.length, team, def, !human, x, z, heading);
       p.mind = createBotMind(opts.seed, p.id, def.style, i, team);
       // v1.0 rule: Axolotl is the ONLY medic in the game.
       p.medic = isMedicAnimal(def.id) && !(mode === "horde" && team === 1);
@@ -2022,7 +2039,7 @@ export function createMatch(opts: MatchOptions): Match {
       const slot = used.get(b.id) ?? 0;
       used.set(b.id, slot + 1);
       const [x, z] = homeSpot(b, slot, map.baseRadius, flagsPerTeam);
-      flags.push({ id: flags.length, owner: team, team, state: "home", x, y: surfaceHeight(x, z), z, carrier: -1, slot, base: b.id, timer: 0 });
+      flags.push({ id: flags.length, owner: team, team, state: "home", x, y: surfaceHeight({ field }, x, z), z, carrier: -1, slot, base: b.id, timer: 0 });
     }
   }
   for (const p of players) p.weave = rng() * Math.PI * 2;
@@ -2154,6 +2171,7 @@ export function createMatch(opts: MatchOptions): Match {
     overtime: false,
     brains,
   };
+  made = match;
   // A carrier starts out at sea, off a flank of its own half (yours and your rival's across from each other).
   const ships: [number, number] = [0, 0];
   for (const p of players) {
@@ -2298,14 +2316,14 @@ export function sendHumanQuickChat(m: Match, kind: QuickChatKind): void {
   }
 }
 
-function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: number, z: number, heading: number): Player {
+function makePlayer(field: TerrainField, id: number, team: Team, def: AnimalDef, cpu: boolean, x: number, z: number, heading: number): Player {
   return {
     id,
     team,
     def,
     cpu,
     x,
-    y: surfaceHeight(x, z),
+    y: surfaceHeight({ field }, x, z),
     z,
     heading,
     speed: 0,
@@ -2313,7 +2331,7 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     kx: 0,
     kz: 0,
     onSurface: true,
-    medium: isWater(x, z) ? "water" : "land",
+    medium: isWater({ field }, x, z) ? "water" : "land",
     floatLeft: def.floatTime,
     jumpWasHeld: false,
     stun: 0,
@@ -3020,7 +3038,7 @@ function speedFor(m: Match, p: Player): number {
   if (p.leaping && p.medium !== "water") return tune.leapSpeed * boost;
   if (p.medium === "air" || flies(p.def)) return p.def.airSpeed * boost;
   if (p.medium === "water") {
-    const depth = Math.max(0, WATER_Y - m.field.heightAt(p.x, p.z));
+    const depth = Math.max(0, m.field.level - m.field.heightAt(p.x, p.z));
     return p.def.waterSpeed * waterDepthFactor(depth) * (p.diving ? tune.diveSpeed : 1) * boost;
   }
   return p.def.landSpeed * boost;
@@ -3373,8 +3391,9 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     p.diveWasHeld = diveDown;
   }
   const gh = m.field.heightAt(p.x, p.z);
-  const surf = gh > 0 ? gh : 0;
-  const water = gh <= 0;
+  const sea = m.field.level;
+  const surf = gh > sea ? gh : sea;
+  const water = gh <= sea;
   if (!flyer) settle(m, p, surf, water);
   p.medium = !p.onSurface && p.y - surf > 1.2 ? "air" : water ? "water" : "land";
   const lava = p.medium === "water" && p.onSurface && m.field.lava && water;
@@ -4077,7 +4096,7 @@ function stepGun(m: Match, p: Player, trigger: boolean): void {
   } else {
     tx = p.x + Math.sin(p.heading) * tune.gunAimDist;
     tz = p.z + Math.cos(p.heading) * tune.gunAimDist;
-    ty = surfaceHeight(tx, tz) + 1;
+    ty = surfaceHeight(m, tx, tz) + 1;
   }
   const a = Math.atan2(tx - x0, tz - z0) + (m.rng() - 0.5) * 0.05;
   const flat = Math.max(1, Math.hypot(tx - x0, tz - z0));
@@ -4175,7 +4194,7 @@ function fireCaptureNet(m: Match, p: Player, target: number): void {
   const speed = tune.netSpeed + Math.max(0, p.speed) * 0.4;
   const x0 = p.x + Math.sin(p.heading) * 1.3;
   const z0 = p.z + Math.cos(p.heading) * 1.3;
-  const y0 = Math.max(p.y + 0.65, surfaceHeight(x0, z0) + 0.7);
+  const y0 = Math.max(p.y + 0.65, surfaceHeight(m, x0, z0) + 0.7);
   const locked = target >= 0 ? m.players[target] : undefined;
   let tx: number;
   let ty: number;
@@ -4187,7 +4206,7 @@ function fireCaptureNet(m: Match, p: Player, target: number): void {
   } else {
     tx = p.x + Math.sin(p.heading) * 14;
     tz = p.z + Math.cos(p.heading) * 14;
-    ty = surfaceHeight(tx, tz) + 0.9;
+    ty = surfaceHeight(m, tx, tz) + 0.9;
   }
   const a = Math.atan2(tx - x0, tz - z0);
   const flat = Math.max(1, Math.hypot(tx - x0, tz - z0));
@@ -4577,7 +4596,7 @@ function stepGroundMissile(m: Match, f: Firecracker): boolean {
     m.events.push({ kind: "fizzle", x: f.x, y: f.y, z: f.z });
     return false;
   }
-  const surf = surfaceHeight(f.x, f.z);
+  const surf = surfaceHeight(m, f.x, f.z);
   if (f.y <= surf + 0.2) {
     groundMissileBlast(m, f, f.x, surf, f.z);
     return false;
@@ -4988,7 +5007,7 @@ function stepShell(m: Match, f: Firecracker): boolean {
         return false;
       }
     }
-    const surf = surfaceHeight(f.x, f.z);
+    const surf = surfaceHeight(m, f.x, f.z);
     let burst = f.y <= surf + 0.15 || (f.life <= 0 && i === 2) || hitBuilding(m, f.x, f.z, f.y, 0);
     if (!burst && m.stryker && m.stryker.active && m.stryker.team !== f.team) {
       const s = m.stryker;
@@ -5069,7 +5088,7 @@ function stepNuke(m: Match, f: Firecracker): boolean {
   f.x = clamp(f.x + f.vx * STEP, 1 - WORLD_HALF_X, WORLD_HALF_X - 1);
   f.y += f.vy * STEP;
   f.z = clamp(f.z + f.vz * STEP, 1 - WORLD_HALF_Z, WORLD_HALF_Z - 1);
-  const surf = surfaceHeight(f.x, f.z);
+  const surf = surfaceHeight(m, f.x, f.z);
   if (f.y > surf + 0.4 && f.life > 0) return true;
   nukeBlast(m, f, surf);
   return false;
@@ -5649,7 +5668,7 @@ function stepJetMissile(m: Match, f: Firecracker): boolean {
     m.events.push({ kind: "fizzle", x: f.x, y: f.y, z: f.z });
     return false;
   }
-  const surf = surfaceHeight(f.x, f.z);
+  const surf = surfaceHeight(m, f.x, f.z);
   if (f.y <= surf + 0.15) {
     jetBlast(m, f, f.x, surf, f.z);
     return false;
@@ -5787,7 +5806,7 @@ function stepStorm(m: Match): void {
     s.t -= STEP;
     if (s.t > 0) continue;
     m.strikes.splice(i, 1);
-    const sy = surfaceHeight(s.x, s.z);
+    const sy = surfaceHeight(m, s.x, s.z);
     m.events.push({ kind: "strike", x: s.x, y: sy, z: s.z });
     const nearby = queryPlayers(m, s.x, s.z, tune.strikeRadius + 2);
     for (const p of nearby) {
@@ -5798,7 +5817,7 @@ function stepStorm(m: Match): void {
     damageBuildingsAt(m, s.x, s.z, tune.strikeRadius + 2, 2);
     damageTowersAt(m, s.x, s.z, tune.strikeRadius + 1, -1, 1);
     // Lightning leaves small charred craters on dry ground that sometimes reveal power-ups.
-    if (!isWater(s.x, s.z)) {
+    if (!isWater(m, s.x, s.z)) {
       const item: ItemKind | null = m.rng() < tune.craterItemChance ? rollItem(m) : null;
       const crater: Crater = { id: m.nextCraterId++, x: s.x, y: sy, z: s.z, r: tune.craterRadius, item };
       m.craters.push(crater);
@@ -5840,7 +5859,7 @@ function stepDive(m: Match, p: Player, want: boolean): void {
   }
   if (p.diving) {
     p.breath = Math.max(0, p.breath - STEP);
-    p.y = surfaceHeight(p.x, p.z) - tune.diveDepth;
+    p.y = surfaceHeight(m, p.x, p.z) - tune.diveDepth;
   } else {
     p.breath = Math.min(tune.diveBreath, p.breath + STEP * 0.8);
   }
@@ -6420,7 +6439,7 @@ function stepFires(m: Match): void {
         continue;
       }
     }
-    const surf = surfaceHeight(f.x, f.z);
+    const surf = surfaceHeight(m, f.x, f.z);
     if (f.style === "grenade") {
       // Into a rival's raised blade: it goes off against the wall, which takes the worst of it.
       if (walls.length) {
@@ -6745,7 +6764,7 @@ function stepNetProjectile(m: Match, f: Firecracker): boolean {
     }
   }
   if (catchNet(m, f)) return false;
-  const surf = surfaceHeight(f.x, f.z);
+  const surf = surfaceHeight(m, f.x, f.z);
   if ((f.y <= surf + 0.15 && f.vy <= 0) || f.life <= 0 || !inWorld(f.x, f.z)) {
     m.events.push({ kind: "fizzle", x: f.x, y: Math.max(f.y, surf + 0.2), z: f.z });
     return false;
@@ -7387,7 +7406,7 @@ function respawn(m: Match, p: Player): void {
       const rad = best.r * (0.65 + 0.55 * m.rng());
       const tx = best.x + Math.cos(a) * rad;
       const tz = best.z + Math.sin(a) * rad + biasZ * 5;
-      if (isWater(tx, tz) || !inWorld(tx, tz)) continue;
+      if (isWater(m, tx, tz) || !inWorld(tx, tz)) continue;
       if (!foundSafe) {
         x = tx;
         z = tz;
@@ -7406,7 +7425,7 @@ function respawn(m: Match, p: Player): void {
       const a = m.rng() * Math.PI * 2;
       const tx = best.x + Math.cos(a) * best.r;
       const tz = best.z + Math.sin(a) * best.r;
-      if (!isWater(tx, tz) && inWorld(tx, tz)) {
+      if (!isWater(m, tx, tz) && inWorld(tx, tz)) {
         x = tx;
         z = tz;
         break;
@@ -7415,7 +7434,7 @@ function respawn(m: Match, p: Player): void {
   }
   p.x = x;
   p.z = z;
-  p.y = surfaceHeight(x, z);
+  p.y = surfaceHeight(m, x, z);
   p.vy = 0;
   p.kx = p.kz = 0;
   p.speed = 0;
@@ -7457,7 +7476,7 @@ function respawn(m: Match, p: Player): void {
   p.coverGoT = 0;
   p.coverGoId = -1;
   p.onSurface = true;
-  p.medium = isWater(x, z) ? "water" : "land";
+  p.medium = isWater(m, x, z) ? "water" : "land";
   p.heading = Math.atan2(-x, -z);
   p.hp = p.maxHp;
   p.healCd = 0;
@@ -7751,10 +7770,10 @@ function spreadFight(m: Match, winner: Team, x: number, z: number): void {
   }
 }
 
-/** True where a medic may plant: dry ground, outside the enemy's bases. */
+/** True where a medic may plant: ground that's dry at any tide, outside the enemy's bases. */
 export function canPlant(m: Match, p: Player): boolean {
   if (!p.medic || p.medicCd > 0 || p.out > 0) return false;
-  if (isWater(p.x, p.z) || (!p.onSurface && !flies(p.def))) return false;
+  if (!staysDry(m, p.x, p.z) || (!p.onSurface && !flies(p.def))) return false;
   return !m.bases.some((b) => b.team !== p.team && Math.hypot(b.x - p.x, b.z - p.z) < m.baseRadius + 6);
 }
 
@@ -7774,7 +7793,7 @@ function plantRespawn(m: Match, p: Player): void {
 function stepRespawns(m: Match): void {
   for (let i = m.respawns.length - 1; i >= 0; i--) {
     const f = m.respawns[i];
-    const surf = surfaceHeight(f.x, f.z);
+    const surf = surfaceHeight(m, f.x, f.z);
     const nearby = queryPlayers(m, f.x, f.z, tune.respawnRadius + 2);
     const by = nearby.find(
       (o) => o.team !== f.team && o.out <= 0 && o.stun <= 0 && Math.hypot(o.x - f.x, o.z - f.z) < tune.respawnRadius && o.y - surf < 2.5,
@@ -7789,7 +7808,7 @@ function stepRespawns(m: Match): void {
 /** True when a player can deploy a mini rocket tower in Conquest Control. */
 export function canDeployTower(m: Match, p: Player): boolean {
   if (m.mode !== "conquest" || p.towerCd > 0 || p.out > 0 || p.stun > 0) return false;
-  if (isWater(p.x, p.z) || (!p.onSurface && !flies(p.def))) return false;
+  if (!staysDry(m, p.x, p.z) || (!p.onSurface && !flies(p.def))) return false;
   return true;
 }
 
@@ -7802,7 +7821,7 @@ export function deployTower(m: Match, p: Player): boolean {
   }
   const tx = p.x + Math.sin(p.heading) * 2.2;
   const tz = p.z + Math.cos(p.heading) * 2.2;
-  const ty = surfaceHeight(tx, tz);
+  const ty = surfaceHeight(m, tx, tz);
   const tower: RocketTower = {
     id: m.nextTowerId++,
     team: p.team,
@@ -7897,10 +7916,10 @@ export function damageBuilding(m: Match, b: Building, dmg: number): void {
   b.hp = Math.max(0, b.hp - dmg);
   if (b.hp <= 0) {
     b.state = "destroyed";
-    m.events.push({ kind: "buildingDestroy", building: b.id, x: b.x, y: surfaceHeight(b.x, b.z), z: b.z });
+    m.events.push({ kind: "buildingDestroy", building: b.id, x: b.x, y: surfaceHeight(m, b.x, b.z), z: b.z });
   } else {
     if (b.hp <= b.maxHp * 0.5) b.state = "damaged";
-    m.events.push({ kind: "buildingHit", building: b.id, state: b.state, x: b.x, y: surfaceHeight(b.x, b.z) + b.h * 0.5, z: b.z });
+    m.events.push({ kind: "buildingHit", building: b.id, state: b.state, x: b.x, y: surfaceHeight(m, b.x, b.z) + b.h * 0.5, z: b.z });
   }
 }
 
@@ -7909,7 +7928,7 @@ function hitBuilding(m: Match, x: number, z: number, y: number, dmg: number): bo
   for (const b of m.buildings) {
     if (b.state === "destroyed") continue;
     const rad = Math.max(b.w, b.d) * 0.52;
-    if ((b.x - x) ** 2 + (b.z - z) ** 2 < rad * rad && y < surfaceHeight(b.x, b.z) + b.h + 1) {
+    if ((b.x - x) ** 2 + (b.z - z) ** 2 < rad * rad && y < surfaceHeight(m, b.x, b.z) + b.h + 1) {
       damageBuilding(m, b, dmg);
       return true;
     }
@@ -7974,7 +7993,7 @@ function stepConquest(m: Match): void {
       else if (cf.progress <= -1) cf.owner = 1;
       else if ((prev === 0 && cf.progress <= 0) || (prev === 1 && cf.progress >= 0)) cf.owner = -1;
       if (cf.owner !== prev && cf.owner !== -1) {
-        const capY = surfaceHeight(cf.x, cf.z);
+        const capY = surfaceHeight(m, cf.x, cf.z);
         m.events.push({ kind: "flagCap", flag: cf.id, name: cf.name, team: cf.owner, x: cf.x, y: capY, z: cf.z });
         let capperId = -1;
         m.spatial.forEachNear(m.players, cf.x, cf.z, capRadius + 4, (o) => {
@@ -8121,7 +8140,7 @@ export function hordeRingSpot(m: Match, cx: number, cz: number, angle?: number):
       const a = tries === 0 && angle !== undefined ? angle : m.rng() * Math.PI * 2;
       const x = clamp(cx + Math.cos(a) * rx * k, 6 - WORLD_HALF_X, WORLD_HALF_X - 6);
       const z = clamp(cz + Math.sin(a) * rz * k, 6 - WORLD_HALF_Z, WORLD_HALF_Z - 6);
-      if (!isWater(x, z)) {
+      if (!isWater(m, x, z)) {
         if (Math.hypot(x - cx, z - cz) >= tune.hordeRingMin) return [x, z];
         if (!near) near = [x, z];
       } else if (!fallback && !m.field.lava) fallback = [x, z];
@@ -8167,7 +8186,7 @@ function stepHorde(m: Match): void {
         const [sx, sz] = hordeRingSpot(m, cx, cz);
         e.x = sx;
         e.z = sz;
-        e.y = surfaceHeight(sx, sz);
+        e.y = surfaceHeight(m, sx, sz);
         e.heading = Math.atan2(cx - sx, cz - sz);
         e.speed = 0;
         e.vy = 0;
@@ -8175,7 +8194,7 @@ function stepHorde(m: Match): void {
         e.out = 0;
         e.stun = 0;
         e.onSurface = true;
-        e.medium = isWater(sx, sz) ? "water" : "land";
+        e.medium = isWater(m, sx, sz) ? "water" : "land";
         // Waves get tougher gradually (higher HP on later waves)
         e.maxHp = heartsFor(e.def, tune.maxHits + Math.floor((h.wave - 1) / 10));
         e.hp = e.maxHp;
@@ -8720,7 +8739,7 @@ function stepStations(m: Match): void {
       st.cd = Math.max(0, st.cd - STEP);
       continue;
     }
-    const surf = surfaceHeight(st.x, st.z);
+    const surf = surfaceHeight(m, st.x, st.z);
     const nearby = queryPlayers(m, st.x, st.z, tune.stationRadius + 1.5);
     for (const p of nearby) {
       if (p.out > 0 || p.item || p.stun > 0) continue;
@@ -8758,7 +8777,7 @@ function useItem(m: Match, p: Player): void {
   p.itemHeld = 0;
   if (p.diving && item !== "shield" && item !== "star") {
     p.diving = false;
-    p.y = surfaceHeight(p.x, p.z);
+    p.y = surfaceHeight(m, p.x, p.z);
   }
   m.events.push({ kind: "use", x: p.x, y: p.y, z: p.z, player: p.id, item });
   switch (item) {
@@ -8828,7 +8847,7 @@ export function dropFlag(m: Match, p: Player): void {
   flag.carrier = -1;
   flag.x = p.x;
   flag.z = p.z;
-  flag.y = surfaceHeight(p.x, p.z);
+  flag.y = surfaceHeight(m, p.x, p.z);
   flag.vx = 0;
   flag.vy = 0;
   flag.vz = 0;
@@ -8863,7 +8882,7 @@ function tossFlag(m: Match, p: Player): void {
   }
   const tx = bestAlly ? clamp(bestAlly.x + bestAlly.sx * 0.4, 6 - WORLD_HALF_X, WORLD_HALF_X - 6) : clamp(p.x + fwdX * 22, 6 - WORLD_HALF_X, WORLD_HALF_X - 6);
   const tz = bestAlly ? clamp(bestAlly.z + bestAlly.sz * 0.4, 6 - WORLD_HALF_Z, WORLD_HALF_Z - 6) : clamp(p.z + fwdZ * 22, 6 - WORLD_HALF_Z, WORLD_HALF_Z - 6);
-  const ty = bestAlly ? bestAlly.y + 0.6 : surfaceHeight(tx, tz);
+  const ty = bestAlly ? bestAlly.y + 0.6 : surfaceHeight(m, tx, tz);
   const dist = Math.hypot(tx - p.x, tz - p.z);
   const flightT = clamp(dist / 26, 0.45, 1.15);
   const g = 24;
@@ -8973,7 +8992,7 @@ function stepHotZone(m: Match): void {
           m.events.push({
             kind: "hotZoneClaim",
             x: hz.x,
-            y: surfaceHeight(hz.x, hz.z) + 1.0,
+            y: surfaceHeight(m, hz.x, hz.z) + 1.0,
             z: hz.z,
             player: p.id,
             team: p.team,
@@ -9045,7 +9064,7 @@ function placeHome(m: Match, flag: Flag, base: Base): void {
   flag.carrier = -1;
   flag.x = x;
   flag.z = z;
-  flag.y = surfaceHeight(x, z);
+  flag.y = surfaceHeight(m, x, z);
   flag.vx = 0;
   flag.vy = 0;
   flag.vz = 0;
@@ -9070,7 +9089,7 @@ function stepFlags(m: Match): void {
         if (m.mode !== "hoard") m.scores[c.team] += 1;
         const back = m.mode !== "hoard" && m.flagsPerTeam === 1;
         placeHome(m, flag, back ? m.bases[flag.owner] : base);
-        const by = surfaceHeight(base.x, base.z);
+        const by = surfaceHeight(m, base.x, base.z);
         m.events.push({ kind: "bank", x: base.x, y: by, z: base.z, player: c.id, team: c.team });
         if (trailingHard) {
           m.events.push({ kind: "clutch", tag: "comeback", x: base.x, y: by + 1.2, z: base.z, player: c.id, team: c.team });
@@ -9098,7 +9117,7 @@ function stepFlags(m: Match): void {
         flag.z = clamp(flag.z + (flag.vz ?? 0) * STEP, 4 - WORLD_HALF_Z, WORLD_HALF_Z - 4);
         flag.vy = (flag.vy ?? 0) - 24 * STEP;
         flag.y += flag.vy * STEP;
-        const gh = surfaceHeight(flag.x, flag.z);
+        const gh = surfaceHeight(m, flag.x, flag.z);
         if (flag.y <= gh) {
           flag.y = gh;
           flag.vx = 0;
@@ -10880,7 +10899,7 @@ function startGather(m: Match, team: Team, front: ControlFlag): void {
     const side = (m.rng() - 0.5) * 24;
     const x = front.x + ux * r + uz * side;
     const z = front.z + uz * r - ux * side;
-    if (inWorld(x, z) && !isWater(x, z) && !isLava(x, z)) {
+    if (inWorld(x, z) && !isWater(m, x, z) && !isLava(m, x, z)) {
       [b.stageX, b.stageZ] = [x, z];
       break;
     }
@@ -10893,7 +10912,7 @@ function stagePoint(m: Match, team: Team, lane: number): [number, number] {
   for (let i = 0; i < 4; i++) {
     const x = flip * (lane * 0.3 + (m.rng() - 0.5) * 0.4) * WORLD_HALF_X;
     const z = -flip * ZONE_EDGE * (0.35 + m.rng() * 0.35);
-    if (!isWater(x, z) && !isLava(x, z) && inWorld(x, z)) return [x, z];
+    if (!isWater(m, x, z) && !isLava(m, x, z) && inWorld(x, z)) return [x, z];
   }
   return [0, 0];
 }
@@ -11315,13 +11334,13 @@ function channelSpot(m: Match, p: Player): [number, number] | null {
 }
 
 /** Raiders on a side lane swing out wide and come at the flag from their flank, each run a little differently. */
-function raidSpot(p: Player, f: Flag): [number, number] {
+function raidSpot(m: Match, p: Player, f: Flag): [number, number] {
   const s = mapScale();
   if (Math.hypot(f.x - p.x, f.z - p.z) < 24 * s) return [f.x, f.z];
   const flip = p.team === 0 ? 1 : -1;
   const x = f.x + flip * (p.lane * 14 + p.approach * 5) * s;
   const z = f.z + flip * 12 * s;
-  if (p.def.cls !== "air" && (isWater(x, z) || isLava(x, z) || !inWorld(x, z))) return [f.x, f.z];
+  if (p.def.cls !== "air" && (isWater(m, x, z) || isLava(m, x, z) || !inWorld(x, z))) return [f.x, f.z];
   return [x, z];
 }
 
@@ -11412,18 +11431,18 @@ function elbowRoom(m: Match, p: Player): void {
 }
 
 /** Can this animal pass here (on foot, swimming or flying)? */
-function passable(p: Player, x: number, z: number): boolean {
+function passable(m: Match, p: Player, x: number, z: number): boolean {
   if (!inWorld(x, z)) return false;
   if (p.def.cls === "air") return true;
-  return !isLava(x, z) && (p.def.cls === "water" || !isWater(x, z));
+  return !isLava(m, x, z) && (p.def.cls === "water" || !isWater(m, x, z));
 }
 
 /** A spot this animal can stand on, pulled in towards (x0, z0) until it's passable; null if none. */
-function landing(p: Player, x0: number, z0: number, x: number, z: number): [number, number] | null {
+function landing(m: Match, p: Player, x0: number, z0: number, x: number, z: number): [number, number] | null {
   for (let k = 1; k >= 0.2; k *= 0.6) {
     const tx = x0 + (x - x0) * k;
     const tz = z0 + (z - z0) * k;
-    if (passable(p, tx, tz)) return [tx, tz];
+    if (passable(m, p, tx, tz)) return [tx, tz];
   }
   return null;
 }
@@ -11460,19 +11479,19 @@ function planRun(m: Match, p: Player, gx: number, gz: number, sk: Skill): void {
     let lean = sk.tactics > 0.3 && left !== right ? (left > right ? 1 : -1) : m.rng() < 0.5 ? -1 : 1;
     lean *= 0.5 + m.rng() * 0.8;
     const t = 0.35 + m.rng() * 0.35;
-    const spot = landing(p, p.x + dx * t, p.z + dz * t, p.x + dx * t + flip * lean * 14 * s * wide, p.z + dz * t);
+    const spot = landing(m, p, p.x + dx * t, p.z + dz * t, p.x + dx * t + flip * lean * 14 * s * wide, p.z + dz * t);
     if (spot) [p.runX, p.runZ, p.runOn] = [spot[0], spot[1], true];
     return;
   }
   const side = p.lane !== 0 ? p.lane : m.rng() * 2 - 1;
   // In front of the enemy base, out on the lane.
   const out = clamp(side * (0.6 + 0.4 * m.rng()) * 17 * s * wide, -26 * s, 26 * s);
-  const front = landing(p, gx, gz + flip * 22 * s, gx + flip * out, gz + flip * (18 + m.rng() * 10) * s);
+  const front = landing(m, p, gx, gz + flip * 22 * s, gx + flip * out, gz + flip * (18 + m.rng() * 10) * s);
   if (front) [p.run2X, p.run2Z] = front;
   else [p.run2X, p.run2Z] = [gx, gz];
   // Still at home: cross the middle somewhere new first.
   if (p.z * flip > ZONE_EDGE * 0.6) {
-    const mid = landing(p, 0, 0, flip * (side * 0.5 + (m.rng() - 0.5)) * 26 * s, (m.rng() - 0.5) * 16 * s);
+    const mid = landing(m, p, 0, 0, flip * (side * 0.5 + (m.rng() - 0.5)) * 26 * s, (m.rng() - 0.5) * 16 * s);
     if (mid) {
       [p.runX, p.runZ, p.runOn] = [mid[0], mid[1], true];
       return;
@@ -11928,7 +11947,7 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
         addPost("stage", 76, { key: "stage", cx: brain.stageX, cz: brain.stageZ, rMin: 1, rMax: 5 * s, tx, tz, hold: [4, 8] });
         p.runFor = "";
       } else {
-        const [x, z] = along(m, p, "raid", ...raidSpot(p, stealBest), sk);
+        const [x, z] = along(m, p, "raid", ...raidSpot(m, p, stealBest), sk);
         add("steal", 76 * (1 + 0.2 * push(m, p, sk)), x, z);
       }
       if (flies(p.def) && p.bombCd <= 0) {
@@ -12247,7 +12266,7 @@ function holdPost(m: Match, p: Player, spec: PostSpec, sk: Skill): [number, numb
       // Out on the side they'll come from.
       if (tl > 0) sc += ((Math.sin(a) * spec.tx + Math.cos(a) * spec.tz) / tl) * 3 * (0.3 + 0.7 * sk.tactics);
       if (!flyer) {
-        if (isLava(x, z) || (p.def.cls === "land" && isWater(x, z))) sc -= 50;
+        if (isLava(m, x, z) || (p.def.cls === "land" && isWater(m, x, z))) sc -= 50;
         if (swims && !wet(m, x, z)) sc -= 30;
         // A rise to see from.
         sc += clamp(groundHeight(x, z) - h0, -2, 2) * 0.6;
@@ -12285,7 +12304,7 @@ function holdPost(m: Match, p: Player, spec: PostSpec, sk: Skill): [number, numb
     const [fx, fz] = mind.postFX || mind.postFZ ? [mind.postFX, mind.postFZ] : [Math.sin(p.heading), Math.cos(p.heading)];
     mind.stepX = fz * side * len + fx * fwd;
     mind.stepZ = -fx * side * len + fz * fwd;
-    if (!flies(p.def) && (isLava(mind.postX + mind.stepX, mind.postZ + mind.stepZ) || (p.def.cls === "land" && isWater(mind.postX + mind.stepX, mind.postZ + mind.stepZ)))) {
+    if (!flies(p.def) && (isLava(m, mind.postX + mind.stepX, mind.postZ + mind.stepZ) || (p.def.cls === "land" && isWater(m, mind.postX + mind.stepX, mind.postZ + mind.stepZ)))) {
       mind.stepX = -mind.stepX;
       mind.stepZ = -mind.stepZ;
     }
@@ -12452,8 +12471,8 @@ function backOff(m: Match, p: Player, sk: Skill, enemies: Player[], job: string,
       const r = (14 + (k % 3) * 4) * s;
       const x = p.x + Math.sin(a) * r;
       const z = p.z + Math.cos(a) * r;
-      if (!inWorld(x, z) || (!air && (isLava(x, z) || (p.def.cls === "land" && isWater(x, z))))) continue;
-      const hidden = wallBetween(m, from.x, from.z, x, z) || groundHides(from.x, from.y + 4, from.z, x, surfaceHeight(x, z) + 1.2, z);
+      if (!inWorld(x, z) || (!air && (isLava(m, x, z) || (p.def.cls === "land" && isWater(m, x, z))))) continue;
+      const hidden = wallBetween(m, from.x, from.z, x, z) || groundHides(from.x, from.y + 4, from.z, x, surfaceHeight(m, x, z) + 1.2, z);
       consider(x, z, r * 0.4 + (hidden ? 6 : 24));
     }
   }

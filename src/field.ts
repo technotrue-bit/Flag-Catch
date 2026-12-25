@@ -5,8 +5,12 @@
  * decks/walls) while turning every moving-agent height/water/lava lookup into
  * a fast bilinear Float32Array read (~14x-28x faster than analytic evaluation).
  * Cached by (worldId, mapSize) so rematches and test suites pay bake cost once.
+ *
+ * On a map with a tide a match has its own view of the field (matchField): the same ground, with the sea where the
+ * match's clock puts it.
  */
 import { type MapDef, WATER_Y, evalBaseHeight, evalBridgeHeight } from "./terrain";
+import { type TideRange, tideLevel } from "./tide";
 import type { WorldDef } from "./worlds";
 
 const LAYOUT_HALF_X = 50;
@@ -15,6 +19,12 @@ const LAYOUT_EDGE = 35;
 const LAYOUT_BASE_Z = 84;
 const WET_CELL = 3;
 const NEAR_REACH = 36;
+
+/** Open water on a coarse grid: 1 by a shore, 2 out in it, and the nearest cell of the second kind to each. */
+export interface WetGrid {
+  readonly cells: Uint8Array;
+  readonly near: Int32Array;
+}
 
 export interface TerrainField {
   readonly key: string;
@@ -39,10 +49,14 @@ export interface TerrainField {
   readonly wetCells: Uint8Array;
   readonly wetNear: Int32Array;
   readonly wetReach: number;
+  /** The sea's level now (m): WATER_Y, or on a map with a tide where the match's clock puts it. */
+  readonly level: number;
+  /** The tide's range, on a match's view of a map with one. */
+  readonly tide: TideRange | null;
 
   /** Bilinear ground height at (x, z) with exact analytic bridge deck overlay. */
   heightAt(x: number, z: number): number;
-  /** Where an animal rests: max(ground, WATER_Y). */
+  /** Where an animal rests: the ground, or the sea where that's higher. */
   surfaceAt(x: number, z: number): number;
   /** True where ground sits at or below water/lava level. */
   isWater(x: number, z: number): boolean;
@@ -56,6 +70,12 @@ export interface TerrainField {
   wet(x: number, z: number): boolean;
   /** Nearest open swimmable water to (x, z) within r meters, or null. */
   waterNear(x: number, z: number, r: number): [number, number] | null;
+  /** The ground in the middle of the coarse grid's cell at (x, z); Infinity off the grid. */
+  cellGround(x: number, z: number): number;
+  /** The coarse grid with the sea at `level`, worked out the first time it's asked for. */
+  wetGrid(level: number): WetGrid;
+  /** `waterNear`, with the sea as `grid` has it. */
+  nearOn(grid: WetGrid, x: number, z: number, r: number): [number, number] | null;
 }
 
 const fieldCache = new Map<string, TerrainField>();
@@ -158,21 +178,22 @@ export function bakeTerrainField(world: WorldDef, map: MapDef, key = `${world.id
   const wetOriginX = -wetHalfX * WET_CELL;
   const wetOriginZ = -wetHalfZ * WET_CELL;
   const wetReach = NEAR_REACH * sz;
-  let wetCells: Uint8Array | null = null;
-  let wetNear: Int32Array | null = null;
+  const middleOf = (i: number, j: number): number => heightAt(wetOriginX + (i + 0.5) * WET_CELL, wetOriginZ + (j + 0.5) * WET_CELL);
+  let grounds: Float64Array | null = null;
+  /** The ground in the middle of each cell, kept for maps with a tide: they ask at any level. */
+  const cellGrounds = (): Float64Array => {
+    if (grounds) return grounds;
+    const g = new Float64Array(wetNx * wetNz);
+    for (let j = 0; j < wetNz; j++) for (let i = 0; i < wetNx; i++) g[j * wetNx + i] = middleOf(i, j);
+    return (grounds = g);
+  };
 
-  const ensureWet = (): { cells: Uint8Array; near: Int32Array } => {
-    if (wetCells && wetNear) return { cells: wetCells, near: wetNear };
+  const grids = new Map<number, WetGrid>();
+  const wetGrid = (level: number): WetGrid => {
+    const kept = grids.get(level);
+    if (kept) return kept;
     const raw = new Uint8Array(wetNx * wetNz);
-    if (hasWater) {
-      for (let j = 0; j < wetNz; j++) {
-        const wz = wetOriginZ + (j + 0.5) * WET_CELL;
-        for (let i = 0; i < wetNx; i++) {
-          const wx = wetOriginX + (i + 0.5) * WET_CELL;
-          raw[j * wetNx + i] = heightAt(wx, wz) <= WATER_Y ? 1 : 0;
-        }
-      }
-    }
+    if (hasWater) for (let j = 0; j < wetNz; j++) for (let i = 0; i < wetNx; i++) raw[j * wetNx + i] = (grounds ? grounds[j * wetNx + i] : middleOf(i, j)) <= level ? 1 : 0;
     const cells = new Uint8Array(wetNx * wetNz);
     for (let j = 0; j < wetNz; j++) {
       for (let i = 0; i < wetNx; i++) {
@@ -220,9 +241,44 @@ export function bakeTerrainField(world: WorldDef, map: MapDef, key = `${world.id
       }
       edge = next;
     }
-    wetCells = cells;
-    wetNear = near;
-    return { cells, near };
+    const grid: WetGrid = { cells, near };
+    grids.set(level, grid);
+    return grid;
+  };
+
+  const nearOn = ({ cells, near }: WetGrid, x: number, z: number, r: number): [number, number] | null => {
+    const ci = Math.floor((x - wetOriginX) / WET_CELL);
+    const cj = Math.floor((z - wetOriginZ) / WET_CELL);
+    if (r <= wetReach) {
+      if (ci < 0 || cj < 0 || ci >= wetNx || cj >= wetNz) return null;
+      const c = near[cj * wetNx + ci];
+      if (c < 0) return null;
+      const wx = wetOriginX + ((c % wetNx) + 0.5) * WET_CELL;
+      const wz = wetOriginZ + (Math.floor(c / wetNx) + 0.5) * WET_CELL;
+      return (wx - x) ** 2 + (wz - z) ** 2 <= r * r ? [wx, wz] : null;
+    }
+    const rings = Math.ceil(r / WET_CELL);
+    let best: [number, number] | null = null;
+    let bestD = r * r;
+    for (let k = 0; k <= rings; k++) {
+      for (let j = cj - k; j <= cj + k; j++) {
+        if (j < 0 || j >= wetNz) continue;
+        for (let i = ci - k; i <= ci + k; i++) {
+          if (i < 0 || i >= wetNx) continue;
+          if (Math.max(Math.abs(i - ci), Math.abs(j - cj)) !== k) continue;
+          if (cells[j * wetNx + i] !== 2) continue;
+          const wx = wetOriginX + (i + 0.5) * WET_CELL;
+          const wz = wetOriginZ + (j + 0.5) * WET_CELL;
+          const d = (wx - x) ** 2 + (wz - z) ** 2;
+          if (d < bestD) {
+            best = [wx, wz];
+            bestD = d;
+          }
+        }
+      }
+      if (best && k * WET_CELL > Math.sqrt(bestD) + WET_CELL) break;
+    }
+    return best;
   };
 
   return {
@@ -248,12 +304,14 @@ export function bakeTerrainField(world: WorldDef, map: MapDef, key = `${world.id
     wetNx,
     wetNz,
     get wetCells() {
-      return ensureWet().cells;
+      return wetGrid(WATER_Y).cells;
     },
     get wetNear() {
-      return ensureWet().near;
+      return wetGrid(WATER_Y).near;
     },
     wetReach,
+    level: WATER_Y,
+    tide: null,
     heightAt,
     surfaceAt(x, z) {
       const h = heightAt(x, z);
@@ -273,46 +331,98 @@ export function bakeTerrainField(world: WorldDef, map: MapDef, key = `${world.id
     },
     wet(x, z) {
       if (!hasWater) return false;
-      const { cells } = ensureWet();
+      const { cells } = wetGrid(WATER_Y);
       const i = Math.floor((x - wetOriginX) / WET_CELL);
       const j = Math.floor((z - wetOriginZ) / WET_CELL);
       return i >= 0 && j >= 0 && i < wetNx && j < wetNz && cells[j * wetNx + i] > 0;
     },
     waterNear(x, z, r) {
-      if (!hasWater) return null;
-      const { cells, near } = ensureWet();
-      const ci = Math.floor((x - wetOriginX) / WET_CELL);
-      const cj = Math.floor((z - wetOriginZ) / WET_CELL);
-      if (r <= wetReach) {
-        if (ci < 0 || cj < 0 || ci >= wetNx || cj >= wetNz) return null;
-        const c = near[cj * wetNx + ci];
-        if (c < 0) return null;
-        const wx = wetOriginX + ((c % wetNx) + 0.5) * WET_CELL;
-        const wz = wetOriginZ + (Math.floor(c / wetNx) + 0.5) * WET_CELL;
-        return (wx - x) ** 2 + (wz - z) ** 2 <= r * r ? [wx, wz] : null;
-      }
-      const rings = Math.ceil(r / WET_CELL);
-      let best: [number, number] | null = null;
-      let bestD = r * r;
-      for (let k = 0; k <= rings; k++) {
-        for (let j = cj - k; j <= cj + k; j++) {
-          if (j < 0 || j >= wetNz) continue;
-          for (let i = ci - k; i <= ci + k; i++) {
-            if (i < 0 || i >= wetNx) continue;
-            if (Math.max(Math.abs(i - ci), Math.abs(j - cj)) !== k) continue;
-            if (cells[j * wetNx + i] !== 2) continue;
-            const wx = wetOriginX + (i + 0.5) * WET_CELL;
-            const wz = wetOriginZ + (j + 0.5) * WET_CELL;
-            const d = (wx - x) ** 2 + (wz - z) ** 2;
-            if (d < bestD) {
-              best = [wx, wz];
-              bestD = d;
-            }
-          }
-        }
-        if (best && k * WET_CELL > Math.sqrt(bestD) + WET_CELL) break;
-      }
-      return best;
+      return hasWater ? nearOn(wetGrid(WATER_Y), x, z, r) : null;
     },
+    cellGround(x, z) {
+      const i = Math.floor((x - wetOriginX) / WET_CELL);
+      const j = Math.floor((z - wetOriginZ) / WET_CELL);
+      return i >= 0 && j >= 0 && i < wetNx && j < wetNz ? cellGrounds()[j * wetNx + i] : Infinity;
+    },
+    wetGrid,
+    nearOn,
+  };
+}
+
+/**
+ * A match's own view of the field. With no tide on the map that's the shared field itself. With one, the ground is the
+ * shared field's and the sea stands where the match's clock (`clock`, in seconds) puts it, so nothing has to be told
+ * when it moves: not a step, a snapshot from the host, nor a match opened again.
+ */
+export function matchField(base: TerrainField, tide: TideRange | undefined, clock: () => number): TerrainField {
+  if (!tide) return base;
+  let at = NaN;
+  let stands: number = tide.low;
+  const level = (): number => {
+    const t = clock();
+    if (t !== at) {
+      at = t;
+      stands = tideLevel(tide, t);
+    }
+    return stands;
+  };
+  // Low tide's open water is water at any tide; high tide's only while the sea stands there.
+  const grid = (): WetGrid => base.wetGrid(level() >= tide.high - 0.02 ? tide.high : tide.low);
+  return {
+    key: base.key,
+    worldId: base.worldId,
+    mapSize: base.mapSize,
+    sx: base.sx,
+    sz: base.sz,
+    halfX: base.halfX,
+    halfZ: base.halfZ,
+    zoneEdge: base.zoneEdge,
+    baseZ: base.baseZ,
+    bridges: base.bridges,
+    bridgeWidth: base.bridgeWidth,
+    lava: base.lava,
+    hasWater: base.hasWater,
+    cell: base.cell,
+    cols: base.cols,
+    rows: base.rows,
+    get heights() {
+      return base.heights;
+    },
+    wetNx: base.wetNx,
+    wetNz: base.wetNz,
+    get wetCells() {
+      return grid().cells;
+    },
+    get wetNear() {
+      return grid().near;
+    },
+    wetReach: base.wetReach,
+    get level() {
+      return level();
+    },
+    tide,
+    heightAt: base.heightAt,
+    surfaceAt(x, z) {
+      const h = base.heightAt(x, z);
+      const y = level();
+      return h > y ? h : y;
+    },
+    isWater(x, z) {
+      return base.heightAt(x, z) <= level();
+    },
+    isLava(x, z) {
+      return base.lava && base.heightAt(x, z) <= level();
+    },
+    inWorld: base.inWorld,
+    landOf: base.landOf,
+    wet(x, z) {
+      return base.hasWater && base.cellGround(x, z) <= level();
+    },
+    waterNear(x, z, r) {
+      return base.hasWater ? base.nearOn(grid(), x, z, r) : null;
+    },
+    cellGround: base.cellGround,
+    wetGrid: base.wetGrid,
+    nearOn: base.nearOn,
   };
 }
