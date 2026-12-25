@@ -4,7 +4,8 @@
  * glued together from balls.
  *
  * Each part is a shape with a signed distance: an ellipsoid for a ball, a
- * capsule for a limb. They're joined by a smooth minimum, so where two parts
+ * capsule for a limb, a capsule that narrows to a tip for a lock of mane.
+ * They're joined by a smooth minimum, so where two parts
  * meet, the surface swells into a soft fillet instead of a hard crease. The
  * joined shape is meshed once per kind with surface nets on a grid of
  * SCULPT_CELL meters, with smooth normals from the distance's gradient, each
@@ -32,6 +33,8 @@ export interface SculptPart {
   /** An ellipsoid's three radii, or for a capsule [r, length, r]. */
   radii: THREE.Vector3;
   capsule: boolean;
+  /** A lock: a capsule that narrows from its root (radii.x, its -y end) to a tip this wide, in this color. */
+  tip?: { radius: number; color: THREE.Color };
   color: THREE.Color;
   /** How soft (see plush.ts), carried to each vertex. */
   soft: number;
@@ -46,15 +49,21 @@ export interface Sculpted {
   color: Float32Array;
   soft: Float32Array;
   fur: Float32Array;
+  /** Which way the lock each vertex is on runs, root to tip (three numbers, all 0 away from any lock). */
+  flow: Float32Array;
   /** How open each vertex is to the sky, from the shape crowding round it (1 open). */
   occ: Float32Array;
   index: Uint32Array;
+  /** The same surface without the finer triangles at its locks' tips, for far off: its triangles use the first `corners` vertices only. */
+  coarse: { index: Uint32Array; corners: number };
 }
 
 interface Shape {
   inv: THREE.Matrix4;
   r: THREE.Vector3;
   capsule: boolean;
+  /** How wide a lock is at its tip, or null. */
+  tip: number | null;
   /** A sphere round it, for a quick bound on its distance. */
   center: THREE.Vector3;
   reach: number;
@@ -62,7 +71,7 @@ interface Shape {
 
 function shapeOf(s: SculptPart): Shape {
   const reach = s.capsule ? s.radii.y / 2 + s.radii.x : Math.max(s.radii.x, s.radii.y, s.radii.z);
-  return { inv: s.matrix.clone().invert(), r: s.radii.clone(), capsule: s.capsule, center: new THREE.Vector3().setFromMatrixPosition(s.matrix), reach };
+  return { inv: s.matrix.clone().invert(), r: s.radii.clone(), capsule: s.capsule, tip: s.tip?.radius ?? null, center: new THREE.Vector3().setFromMatrixPosition(s.matrix), reach };
 }
 
 const _q = new THREE.Vector3();
@@ -70,6 +79,17 @@ const _q = new THREE.Vector3();
 /** Signed distance (m, below 0 inside) from `p` to one shape. */
 function shapeDistance(s: Shape, p: THREE.Vector3): number {
   _q.copy(p).applyMatrix4(s.inv);
+  if (s.tip !== null) {
+    // A cone between two balls, one at each end, meeting both without a corner.
+    const slope = (s.r.x - s.tip) / s.r.y;
+    const run = Math.sqrt(1 - slope * slope);
+    const out = Math.hypot(_q.x, _q.z);
+    const up = _q.y + s.r.y / 2;
+    const k = up * run - out * slope;
+    if (k < 0) return Math.hypot(out, up) - s.r.x;
+    if (k > run * s.r.y) return Math.hypot(out, up - s.r.y) - s.tip;
+    return out * run + up * slope - s.r.x;
+  }
   if (s.capsule) {
     const half = s.r.y / 2;
     _q.y -= Math.max(-half, Math.min(half, _q.y));
@@ -126,6 +146,49 @@ const EDGES = [
   [2, 6],
   [3, 7],
 ] as const;
+
+/**
+ * Split every triangle that's wholly near one of `spots` into four, and those
+ * next to them in two, so the mesh stays closed. Adds to `verts` and `tris`.
+ */
+function splitNear(verts: number[], tris: number[], spots: ReadonlyArray<{ at: THREE.Vector3; reach: number }>): void {
+  if (!spots.length) return;
+  const n = verts.length / 3;
+  const p = new THREE.Vector3();
+  const near = Array.from({ length: n }, (_, i) => spots.some((s) => p.fromArray(verts, i * 3).distanceTo(s.at) < s.reach));
+  const halves = new Map<number, number>();
+  /** The new corner halfway along an edge, or -1 if the edge stays whole. */
+  const half = (a: number, b: number): number => {
+    if (!near[a] || !near[b]) return -1;
+    const key = Math.min(a, b) * n + Math.max(a, b);
+    let m = halves.get(key);
+    if (m === undefined) {
+      m = verts.length / 3;
+      for (let k = 0; k < 3; k++) verts.push((verts[a * 3 + k] + verts[b * 3 + k]) / 2);
+      halves.set(key, m);
+    }
+    return m;
+  };
+  const old = tris.splice(0);
+  for (let t = 0; t < old.length; t += 3) {
+    // Turned so that if only one edge is split, it's the first. (If two are, all three corners are near, so all are.)
+    let [a, b, c] = [old[t], old[t + 1], old[t + 2]];
+    if (near[b] && near[c] && !near[a]) [a, b, c] = [b, c, a];
+    else if (near[c] && near[a] && !near[b]) [a, b, c] = [c, a, b];
+    const ab = half(a, b);
+    if (ab < 0) {
+      tris.push(a, b, c);
+      continue;
+    }
+    const bc = half(b, c);
+    if (bc < 0) {
+      tris.push(a, ab, c, ab, b, c);
+      continue;
+    }
+    const ca = half(c, a);
+    tris.push(a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca);
+  }
+}
 
 /**
  * Join `parts` into one surface and mesh it (surface nets): one vertex in
@@ -189,6 +252,34 @@ export function sculpt(parts: readonly SculptPart[], cell = SCULPT_CELL, blend =
       }
     }
   }
+  // A quad across every grid edge the surface crosses, wound to face out.
+  const tris: number[] = [];
+  const quad = (a: number, b: number, c: number, d: number, out: boolean) => {
+    if (a < 0 || b < 0 || c < 0 || d < 0) return;
+    if (out) tris.push(a, b, c, a, c, d);
+    else tris.push(a, c, b, a, d, c);
+  };
+  for (let k = 1; k < nz - 1; k++) {
+    for (let j = 1; j < ny - 1; j++) {
+      for (let i = 1; i < nx - 1; i++) {
+        const here = f[at(i, j, k)] < 0;
+        if (here !== f[at(i + 1, j, k)] < 0) quad(vertOf[at(i, j - 1, k - 1)], vertOf[at(i, j, k - 1)], vertOf[at(i, j, k)], vertOf[at(i, j - 1, k)], here);
+        if (here !== f[at(i, j + 1, k)] < 0) quad(vertOf[at(i - 1, j, k - 1)], vertOf[at(i - 1, j, k)], vertOf[at(i, j, k)], vertOf[at(i, j, k - 1)], here);
+        if (here !== f[at(i, j, k + 1)] < 0) quad(vertOf[at(i - 1, j - 1, k)], vertOf[at(i, j - 1, k)], vertOf[at(i, j, k)], vertOf[at(i - 1, j, k)], here);
+      }
+    }
+  }
+  // A lock's tip can be as fine as the grid, which would leave it a flat-topped stump: finer triangles there.
+  const tips: Array<{ at: THREE.Vector3; reach: number }> = [];
+  for (const { tip, matrix, radii } of parts) {
+    if (!tip) continue;
+    const end = new THREE.Vector3(0, radii.y / 2 + tip.radius, 0).applyMatrix4(matrix);
+    // (Not one buried in the rest of the shape.)
+    if (field(end) > -cell / 2) tips.push({ at: end, reach: tip.radius * 1.2 + cell });
+  }
+  const whole = tris.slice();
+  const corners = verts.length / 3;
+  splitNear(verts, tris, tips);
   // Pull each vertex onto the surface along the gradient, and take its normal there.
   const nv = verts.length / 3;
   const pos = new Float32Array(verts);
@@ -209,7 +300,7 @@ export function sculpt(parts: readonly SculptPart[], cell = SCULPT_CELL, blend =
   const q = new THREE.Vector3();
   for (let i = 0; i < nv; i++) {
     q.fromArray(pos, i * 3);
-    for (let step = 0; step < 2; step++) {
+    for (let step = 0; step < 3; step++) {
       const d = field(p.copy(q));
       gradient(q, g);
       q.addScaledVector(g, -d);
@@ -217,42 +308,31 @@ export function sculpt(parts: readonly SculptPart[], cell = SCULPT_CELL, blend =
     q.toArray(pos, i * 3);
     gradient(q, g).toArray(nor, i * 3);
   }
-  // A quad across every grid edge the surface crosses, wound to face out.
-  const tris: number[] = [];
-  const quad = (a: number, b: number, c: number, d: number, out: boolean) => {
-    if (a < 0 || b < 0 || c < 0 || d < 0) return;
-    if (out) tris.push(a, b, c, a, c, d);
-    else tris.push(a, c, b, a, d, c);
-  };
-  for (let k = 1; k < nz - 1; k++) {
-    for (let j = 1; j < ny - 1; j++) {
-      for (let i = 1; i < nx - 1; i++) {
-        const here = f[at(i, j, k)] < 0;
-        if (here !== f[at(i + 1, j, k)] < 0) quad(vertOf[at(i, j - 1, k - 1)], vertOf[at(i, j, k - 1)], vertOf[at(i, j, k)], vertOf[at(i, j - 1, k)], here);
-        if (here !== f[at(i, j + 1, k)] < 0) quad(vertOf[at(i - 1, j, k - 1)], vertOf[at(i - 1, j, k)], vertOf[at(i, j, k)], vertOf[at(i, j, k - 1)], here);
-        if (here !== f[at(i, j, k + 1)] < 0) quad(vertOf[at(i - 1, j - 1, k)], vertOf[at(i, j - 1, k)], vertOf[at(i, j, k)], vertOf[at(i - 1, j, k)], here);
-      }
-    }
-  }
   // Every triangle faces the way the surface does (a safeguard for the winding above).
   const pa = new THREE.Vector3();
   const pb = new THREE.Vector3();
   const pc = new THREE.Vector3();
-  for (let t = 0; t < tris.length; t += 3) {
-    pa.fromArray(pos, tris[t] * 3);
-    pb.fromArray(pos, tris[t + 1] * 3);
-    pc.fromArray(pos, tris[t + 2] * 3);
-    pb.sub(pa);
-    pc.sub(pa);
-    const face = pb.cross(pc);
-    g.fromArray(nor, tris[t] * 3).add(q.fromArray(nor, tris[t + 1] * 3)).add(q.fromArray(nor, tris[t + 2] * 3));
-    if (face.dot(g) < 0) [tris[t + 1], tris[t + 2]] = [tris[t + 2], tris[t + 1]];
+  for (const list of [tris, whole]) {
+    for (let t = 0; t < list.length; t += 3) {
+      pa.fromArray(pos, list[t] * 3);
+      pb.fromArray(pos, list[t + 1] * 3);
+      pc.fromArray(pos, list[t + 2] * 3);
+      pb.sub(pa);
+      pc.sub(pa);
+      const face = pb.cross(pc);
+      g.fromArray(nor, list[t] * 3).add(q.fromArray(nor, list[t + 1] * 3)).add(q.fromArray(nor, list[t + 2] * 3));
+      if (face.dot(g) < 0) [list[t + 1], list[t + 2]] = [list[t + 2], list[t + 1]];
+    }
   }
   // Per vertex: color and softness blended from the nearest parts, and the shade of the shape crowding round.
   const col = new Float32Array(nv * 3);
   const soft = new Float32Array(nv);
   const fur = new Float32Array(nv);
+  const flow = new Float32Array(nv * 3);
   const occ = new Float32Array(nv);
+  // Each lock's direction, and where along it (0 root, 1 tip) a point is.
+  const runs = parts.map((s) => (s.tip ? new THREE.Vector3(0, 1, 0).transformDirection(s.matrix) : null));
+  const along = (s: number, at: THREE.Vector3) => Math.min(1, Math.max(0, p.copy(at).applyMatrix4(shapes[s].inv).y / shapes[s].r.y + 0.5));
   const dist = new Float32Array(parts.length);
   const step = 0.06;
   for (let i = 0; i < nv; i++) {
@@ -268,9 +348,17 @@ export function sculpt(parts: readonly SculptPart[], cell = SCULPT_CELL, blend =
     for (let s = 0; s < shapes.length; s++) {
       const w = Math.exp(-(dist[s] - near) / 0.02);
       wsum += w;
-      r += parts[s].color.r * w;
-      gr += parts[s].color.g * w;
-      b += parts[s].color.b * w;
+      const { color, tip } = parts[s];
+      const run = runs[s];
+      const t = tip && w > 1e-3 ? along(s, q) : 0;
+      r += (tip ? color.r + (tip.color.r - color.r) * t : color.r) * w;
+      gr += (tip ? color.g + (tip.color.g - color.g) * t : color.g) * w;
+      b += (tip ? color.b + (tip.color.b - color.b) * t : color.b) * w;
+      if (run) {
+        flow[i * 3] += run.x * w;
+        flow[i * 3 + 1] += run.y * w;
+        flow[i * 3 + 2] += run.z * w;
+      }
       sf += parts[s].soft * w;
       fl += parts[s].fur * w;
     }
@@ -279,6 +367,7 @@ export function sculpt(parts: readonly SculptPart[], cell = SCULPT_CELL, blend =
     col[i * 3 + 2] = b / wsum;
     soft[i] = sf / wsum;
     fur[i] = fl / wsum;
+    for (let k = 0; k < 3; k++) flow[i * 3 + k] /= wsum;
     // How far the shape keeps from points stepped out along the normal: closer than the step means a crease.
     g.fromArray(nor, i * 3);
     let hidden = 0;
@@ -290,5 +379,5 @@ export function sculpt(parts: readonly SculptPart[], cell = SCULPT_CELL, blend =
     col[i * 3 + 1] *= cavity;
     col[i * 3 + 2] *= cavity;
   }
-  return { position: pos, normal: nor, color: col, soft, fur, occ, index: new Uint32Array(tris) };
+  return { position: pos, normal: nor, color: col, soft, fur, flow, occ, index: new Uint32Array(tris), coarse: { index: new Uint32Array(whole), corners } };
 }

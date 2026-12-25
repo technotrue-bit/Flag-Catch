@@ -11,19 +11,19 @@ const at = (...points: Array<[number, number, number]>) => {
   return geo;
 };
 /** How far out from an eye's middle a point is: 1 on the eyeball. */
-const out = ({ eye }: { eye: [number, number, number] }) => Math.hypot(eye[0] / EYE_SHAPE[0], eye[1] / EYE_SHAPE[1], eye[2] / EYE_SHAPE[2]);
+const howFar = ({ eye }: { eye: [number, number, number] }) => Math.hypot(eye[0] / EYE_SHAPE[0], eye[1] / EYE_SHAPE[1], eye[2] / EYE_SHAPE[2]);
 
 describe("faces", () => {
   it("tell every corner of a head where it is from the nearer eye, in eye radii", () => {
     const [sep, y, z, r] = FACE.eyes;
     const geo = faced(at([sep, y, z], [-sep, y, z], [sep, y, z + r * EYE_SHAPE[2]], [-sep, y + r * EYE_SHAPE[1], z], [0, -0.3, 0.1]), FACE);
-    expect(out(readFace(geo, 0))).toBeCloseTo(0, 3);
-    expect(out(readFace(geo, 1))).toBeCloseTo(0, 3);
+    expect(howFar(readFace(geo, 0))).toBeCloseTo(0, 3);
+    expect(howFar(readFace(geo, 1))).toBeCloseTo(0, 3);
     // On the front and on the top of an eyeball.
-    expect(out(readFace(geo, 2))).toBeCloseTo(1, 2);
-    expect(out(readFace(geo, 3))).toBeCloseTo(1, 2);
+    expect(howFar(readFace(geo, 2))).toBeCloseTo(1, 2);
+    expect(howFar(readFace(geo, 3))).toBeCloseTo(1, 2);
     // Down on the chin.
-    expect(out(readFace(geo, 4))).toBeGreaterThan(2.5);
+    expect(howFar(readFace(geo, 4))).toBeGreaterThan(2.5);
   });
 
   it("put the blush at its own spot on each cheek, fading to nothing about its rim", () => {
@@ -45,15 +45,30 @@ describe("faces", () => {
     expect((a[0] + b[0]) / 2).toBeCloseTo(0, 2);
   });
 
-  it("mark an eyeball by its own middle, the same way round on both sides, and carry its lids' color", () => {
+  it("mark an eyeball by its own ball, the same way round on both sides, and carry its lids' color", () => {
     const [sep, y, z, r] = FACE.eyes;
     const lid = new THREE.Color("#f2b33d");
-    const mark = (side: number, x: number) => readFace(faced(at([x, y, z + r]), FACE, { side, lid }), 0);
-    // To the animal's left of each eye's middle, on either eye.
-    expect(mark(1, sep + r / 2).eye[0]).toBeCloseTo(0.5, 2);
-    expect(mark(-1, -sep + r / 2).eye[0]).toBeCloseTo(0.5, 2);
-    const { eye, blush } = mark(1, sep);
-    expect([eye[2], ...blush].map((v) => +v.toFixed(2))).toEqual([lid.r, lid.g, lid.b].map((v) => +v.toFixed(2)));
+    // A corner to the animal's left of each eye's middle, on either eye.
+    const ball = at([0.25, 0, 0.4]).attributes.position as THREE.BufferAttribute;
+    for (const side of [-1, 1]) {
+      const { eye, blush } = readFace(faced(at([side * sep + r / 2, y, z + r]), FACE, { ball, lid }), 0);
+      expect(eye[0]).toBeCloseTo(0.5, 2);
+      expect([eye[2], ...blush].map((v) => +v.toFixed(2))).toEqual([lid.r, lid.g, lid.b].map((v) => +v.toFixed(2)));
+    }
+  });
+
+  it("find the sockets of a head that's turned, with eyes looking out to its sides", () => {
+    const [sep, y, z, r] = FACE.eyes;
+    const [turn, out] = [-0.8, 1.2];
+    const up = new THREE.Vector3(0, 1, 0);
+    for (const side of [-1, 1]) {
+      // On the front of the eyeball, the way it looks.
+      const p = new THREE.Vector3(0, 0, r * EYE_SHAPE[2]).applyAxisAngle(up, side * out).add(new THREE.Vector3(side * sep, y, z)).applyAxisAngle(up, turn);
+      const { eye } = readFace(faced(at([p.x, p.y, p.z]), { ...FACE, turn, out }), 0);
+      expect(eye[0]).toBeCloseTo(0, 2);
+      expect(eye[1]).toBeCloseTo(0, 2);
+      expect(eye[2]).toBeCloseTo(EYE_SHAPE[2], 2);
+    }
   });
 
   it("say so where there's no face to paint, on a body or a wheel, and leave the blush off an animal with none", () => {
