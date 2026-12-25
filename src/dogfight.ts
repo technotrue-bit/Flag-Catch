@@ -9,6 +9,9 @@
  * - Fight on: hold Fire with a rival flyer ahead and your flyer stays on them (see `prey`), and any that had lost you
  *   turns back to face you.
  *
+ * In the Night Bat's bomber your belly gun points down and level but never up, so CPU planes that know what they're
+ * doing get up over it and come at you from there (see `overGun`).
+ *
  * Only a person's fights work this way: CPU flyers fight each other as before.
  */
 import { type AnimalDef, flies, isHeli } from "./animals";
@@ -49,6 +52,19 @@ export const DOGFIGHT = {
   /** It turns at this share of what its ride can do: the clumsiest pilot, up to the sharpest. */
   turnMin: 0.4,
   turnMax: 0.8,
+  /** After a person's bomber, it wants to be this much higher than their belly gun can point (m). */
+  over: 1.5,
+  /** With the bomber this much higher than it already (m), it makes off instead, down at this height, for the bomber to come after. */
+  outclimbed: 1,
+  lure: 4,
+  /** Going past the bomber, it flies on till it's this far off (m) before it comes round for another go. */
+  flyOn: 16,
+  /** It has its wits about it to do all that in spells this long (s), and never with no more tactics than this (Easy's, see SKILLS). */
+  wits: 5,
+  witless: 0.3,
+  /** And it opens fire only once they've had it ahead of them, this far off their nose at most (rad), or been warned of it, for this long (s). */
+  view: 0.75,
+  fair: 0.4,
 } as const;
 
 export type ShakeHow = "stunt" | "outrun" | "gaveup";
@@ -232,9 +248,97 @@ export function wayOut(p: Player): "loop" | "roll" | "flares" | "height" | "boos
   return p.boostFuel > 1 && !p.boostDry ? "boost" : "";
 }
 
+/** How far up a belly turret can point: this many meters for each meter off. */
+const BELLY_UP = 0.12;
+
 /** Whether a belly turret can point at something `up` meters above it and `flat` meters off: down and level, never up. */
 export function bellyBears(up: number, flat: number): boolean {
-  return up <= 0.12 * flat + 0.6;
+  return up <= BELLY_UP * flat + 0.6;
+}
+
+/**
+ * The height CPU plane `p` wants in a fight with bomber `o`: up over where its belly gun can point (m above the ground,
+ * which is at `ground` under `p`: it's flown to, so it runs ahead of where `p` is while it climbs).
+ */
+export function overGun(p: Player, o: Player, ground: number): number {
+  return o.y - ground + BELLY_UP * Math.hypot(o.x - p.x, o.z - p.z) + DOGFIGHT.over;
+}
+
+/**
+ * Whether bomber `o` is too high over CPU plane `p`, which can fly up to `top`, to climb past: the way up is through its
+ * gun. Then `p` makes off down low instead (see awayFrom), and the bomber has to come down to keep its gun on it.
+ */
+export function outclimbed(p: Player, o: Player, ground: number, top: number): boolean {
+  const up = o.y - p.y;
+  if (up < -BELLY_UP * Math.hypot(o.x - p.x, o.z - p.z)) return false;
+  return up > DOGFIGHT.outclimbed || overGun(p, o, ground) > top;
+}
+
+/** Whether CPU plane `p` has only just gone past bomber `o`, so that turning back would leave it too close to line up. */
+export function justPast(p: Player, o: Player): boolean {
+  const dx = o.x - p.x;
+  const dz = o.z - p.z;
+  return Math.hypot(dx, dz) < DOGFIGHT.flyOn && dx * Math.sin(p.heading) + dz * Math.cos(p.heading) < 0;
+}
+
+/** Which way CPU plane `p` makes off from bomber `o` (a unit vector): straight away from it, bending in before the edge of the map. */
+export function awayFrom(p: Player, o: Player, halfX: number, halfZ: number): [number, number] {
+  const d = Math.hypot(p.x - o.x, p.z - o.z) || 1;
+  let x = (p.x - o.x) / d;
+  let z = (p.z - o.z) / d;
+  if (Math.abs(p.x + x * 22) > halfX - 5 || Math.abs(p.z + z * 22) > halfZ - 5) {
+    const mid = Math.hypot(p.x, p.z) || 1;
+    x -= (p.x / mid) * 1.2;
+    z -= (p.z / mid) * 1.2;
+  }
+  const l = Math.hypot(x, z) || 1;
+  return [x / l, z / l];
+}
+
+/**
+ * Whether CPU pilot `id` has its wits about it at `time`, to fly a fight the clever way: the clumsiest never has, the
+ * sharpest always, and one in between has in spells, more of them the better it is. It goes by the clock rather than
+ * the match's dice, so nothing else in the match comes out differently for it.
+ */
+export function hasWits(id: number, time: number, tactics: number): boolean {
+  const share = Math.max(0, (tactics - DOGFIGHT.witless) / (1 - DOGFIGHT.witless)) ** 2;
+  const spell = Math.floor(time / DOGFIGHT.wits + id * 0.37);
+  let h = Math.imul(spell + 1, 0x9e3779b1) ^ Math.imul(id + 7, 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d);
+  return ((h ^ (h >>> 12)) >>> 0) / 2 ** 32 < share;
+}
+
+/** Which side of you a rival flyer has you in its sights from. */
+export type Side = "tail" | "left" | "right" | "ahead";
+
+/** Which side of `p` rival flyer `o` is on, if it's close by and pointed at them. */
+function bearsDown(o: Player, p: Player): { side: Side; d: number } | undefined {
+  if (o.team === p.team || o.out > 0 || o.stun > 0 || !flies(o.def) || lostTrack(o, p.id)) return undefined;
+  const dx = p.x - o.x;
+  const dz = p.z - o.z;
+  const d = Math.hypot(dx, dz);
+  if (d >= DOGFIGHT.tailRange * 0.8 || d < 0.5) return undefined;
+  if ((dx * Math.sin(o.heading) + dz * Math.cos(o.heading)) / d <= 0.8) return undefined;
+  // The Night Bat's belly turret sits .3 m up and aims for your chest; flying its straight
+  // sniping run it only fires down out of its side.
+  if (o.def.weapon === "belly" && (o.scopeT > 0 || (o.gunMode === 0 && !bellyBears(p.y + 0.9 - (o.y + 0.3), d)))) return undefined;
+  if ((dx * Math.sin(p.heading) + dz * Math.cos(p.heading)) / d > 0.3) return { side: "tail", d };
+  const round = wrap(Math.atan2(-dx, -dz) - p.heading);
+  return { side: Math.abs(round) < DOGFIGHT.view ? "ahead" : round > 0 ? "left" : "right", d };
+}
+
+/** The nearest rival flyer with `p` in its sights from any side that `counts`. */
+function nearestThreat(m: Match, p: Player, counts: (side: Side) => boolean): { who: Player; side: Side } | undefined {
+  if (!flies(p.def) || p.out > 0) return undefined;
+  let best: { who: Player; side: Side } | undefined;
+  let bestD = Infinity;
+  for (const o of m.players) {
+    const from = bearsDown(o, p);
+    if (!from || from.d >= bestD || !counts(from.side)) continue;
+    best = { who: o, side: from.side };
+    bestD = from.d;
+  }
+  return best;
 }
 
 /**
@@ -242,25 +346,24 @@ export function bellyBears(up: number, flat: number): boolean {
  * all another phone knows of them online; where this phone runs the CPUs, one that has lost `p` doesn't count.
  */
 export function onTail(m: Match, p: Player): Player | undefined {
-  if (!flies(p.def) || p.out > 0) return undefined;
-  let best: Player | undefined;
-  let bestD: number = DOGFIGHT.tailRange * 0.8;
-  for (const o of m.players) {
-    if (o.team === p.team || o.out > 0 || o.stun > 0 || !flies(o.def) || lostTrack(o, p.id)) continue;
-    const dx = p.x - o.x;
-    const dz = p.z - o.z;
-    const d = Math.hypot(dx, dz);
-    if (d >= bestD || d < 0.5) continue;
-    const behind = (dx * Math.sin(p.heading) + dz * Math.cos(p.heading)) / d > 0.3;
-    const aimed = (dx * Math.sin(o.heading) + dz * Math.cos(o.heading)) / d > 0.8;
-    if (!behind || !aimed) continue;
-    // The Night Bat's belly turret sits .3 m up and aims for your chest; flying its straight
-    // sniping run it only fires down out of its side.
-    if (o.def.weapon === "belly" && (o.scopeT > 0 || (o.gunMode === 0 && !bellyBears(p.y + 0.9 - (o.y + 0.3), d)))) continue;
-    best = o;
-    bestD = d;
-  }
-  return best;
+  return nearestThreat(m, p, (side) => side === "tail")?.who;
+}
+
+/**
+ * The rival flyer to warn `p` of, and where it is. For most flyers that's one on their tail. The Night Bat's bomber is
+ * fought from every side, so there it's one on the left or right too; one ahead you can see for yourself, except down
+ * the sniper's sights, which look out of the side.
+ */
+export function threat(m: Match, p: Player): { who: Player; side: Side } | undefined {
+  const bomber = p.def.weapon === "belly";
+  const sniping = p.scopeT > 0;
+  return nearestThreat(m, p, (side) => side === "tail" || (bomber && (side !== "ahead" || sniping)));
+}
+
+/** Whether the person in bomber `o` can tell `p` is coming: it's ahead of them, in the picture, or the warning is about it. */
+export function seesComing(m: Match, o: Player, p: Player): boolean {
+  if (o.scopeT <= 0 && Math.abs(wrap(Math.atan2(p.x - o.x, p.z - o.z) - o.heading)) < DOGFIGHT.view) return true;
+  return threat(m, o)?.who === p;
 }
 
 /**

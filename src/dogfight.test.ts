@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { DOGFIGHT, StuntPress, lostTrack, onTail, wayOut } from "./dogfight";
+import { JETS, launch } from "./carrier";
+import { DOGFIGHT, StuntPress, bellyBears, hasWits, lostTrack, onTail, threat, wayOut } from "./dogfight";
 import { eventOk } from "./net/room";
 import { type Input, type Match, NO_INPUT, SKILLS, STEP, bellyTarget, createMatch, setAnimal, step } from "./sim";
 
@@ -281,5 +282,225 @@ describe("how a CPU pilot fights", () => {
     fly(m, 2, { ...AHEAD, dirZ: 0.1 });
     expect(foe.speed).toBeGreaterThan(foe.def.airSpeed * 0.9);
     expect(foe.z).toBeGreaterThan(me.z);
+  });
+});
+
+describe("the warning in the Night Bat's bomber", () => {
+  /** What the warning says with the rival `dist` meters off, `round` radians round to the left of your nose, pointed at you. */
+  const says = (mine: string, round: number, dist = 10, setup: Partial<P> = {}, aim = 0) => {
+    const { m, me, foe } = chased(mine, "raven");
+    Object.assign(me, setup);
+    Object.assign(foe, { x: me.x + Math.sin(me.heading + round) * dist, z: me.z + Math.cos(me.heading + round) * dist, y: me.y + 2, stun: 0, offT: 0 });
+    foe.heading = me.heading + round + Math.PI + aim;
+    const t = threat(m, me);
+    expect(t === undefined || t.who === foe).toBe(true);
+    return t?.side;
+  };
+
+  it("names a rival lined up on you from either side as well as one on your tail", () => {
+    expect(says("bat", Math.PI)).toBe("tail");
+    expect(says("bat", 1.4)).toBe("left");
+    expect(says("bat", -1.4)).toBe("right");
+    // Not one flying by that isn't pointed at you, one a long way off, or one that has lost you.
+    expect(says("bat", 1.4, 10, {}, 1.2)).toBeUndefined();
+    expect(says("bat", 1.4, 40)).toBeUndefined();
+    const { m, me, foe } = chased("bat", "raven");
+    Object.assign(foe, { x: me.x + 10, z: me.z, y: me.y + 2, heading: -Math.PI / 2, offT: 3, offId: me.id });
+    expect(threat(m, me)).toBeUndefined();
+  });
+
+  it("leaves one ahead of you to your own eyes, except down the sniper's sights, where you're looking out of the side", () => {
+    expect(says("bat", 0.3)).toBeUndefined();
+    expect(says("bat", 0.3, 10, { gunMode: 1, scopeT: 1 })).toBe("ahead");
+  });
+
+  it("is about the nearest, and is only ever about your tail for the other flyers", () => {
+    const { m, me, foe } = chased("bat", "raven");
+    const other = m.players.find((o) => o.team === foe.team && o !== foe)!;
+    setAnimal(other, "eagle");
+    Object.assign(other, { x: me.x - 7, z: me.z, y: me.y, heading: Math.PI / 2, stun: 0, out: 0 });
+    expect(threat(m, me)).toEqual({ who: other, side: "right" });
+    expect(onTail(m, me)).toBe(foe);
+    for (const mine of ["eagle", "raven", "flyfish", "parrot"]) {
+      expect(says(mine, 1.4)).toBeUndefined();
+      expect(says(mine, Math.PI)).toBe("tail");
+    }
+  });
+});
+
+describe("a CPU plane after a person's bomber", () => {
+  /** You in the bomber, turning after the plane on you with FIRE held, the way a thumb does it: 0.2 s late and never quite straight. */
+  const duel = (skill: (typeof SKILLS)["easy"], theirs: string, seed: number, secs: number, each: (m: Match, me: P, foe: P) => void) => {
+    const { m, me, foe } = chased("bat", theirs, seed);
+    foe.skill = skill;
+    foe.hp = foe.maxHp = 1000;
+    foe.mind.seenT = 0;
+    const seen: [number, number][] = [];
+    for (let t = 0; t < secs; t += STEP) {
+      seen.push([foe.x, foe.z]);
+      const [x, z] = seen[Math.max(0, seen.length - 1 - Math.round(0.2 / STEP))];
+      const want = Math.atan2(x - me.x, z - me.z) + Math.sin(t * 1.7 + seed) * 0.08;
+      step(m, { ...NO_INPUT, dirX: Math.sin(want), dirZ: Math.cos(want), fire: true });
+      each(m, me, foe);
+    }
+  };
+  const flat = (a: P, b: P) => Math.hypot(a.x - b.x, a.z - b.z);
+
+  /** You and the plane flying at these heights over the ground, with it `x` and `z` meters off you. */
+  const at = (mine: number, theirs: string, off: { x: number; z: number; alt: number; heading?: number }, skill: (typeof SKILLS)["easy"]) => {
+    const { m, me, foe } = chased("bat", theirs);
+    Object.assign(me, { alt: mine, tailAlt: mine, y: m.field.surfaceAt(me.x, me.z) + mine });
+    Object.assign(foe, { x: me.x + off.x, z: me.z + off.z, alt: off.alt, heading: off.heading ?? 0, skill, rollCd: 9, loopCd: 9 });
+    foe.y = m.field.surfaceAt(foe.x, foe.z) + off.alt;
+    return { m, me, foe };
+  };
+
+  it("caught level with it, with its gun on them, climbs over where that can point; the clumsiest never think of it", () => {
+    /** The seconds it takes to get up there, out of 3, from either side of you. */
+    const climb = (skill: (typeof SKILLS)["easy"], theirs: string, side: 1 | -1) => {
+      const { m, me, foe } = at(7, theirs, { x: 12 * side, z: 0, alt: 7 }, skill);
+      let t = 0;
+      while (t < 3 && bellyBears(foe.y + 0.9 - (me.y + 0.3), flat(foe, me))) {
+        step(m, AHEAD);
+        t += STEP;
+      }
+      return t;
+    };
+    for (const theirs of ["eagle", "raven"])
+      for (const side of [1, -1] as const) {
+        expect(climb(SKILLS.hard, theirs, side)).toBeLessThan(1);
+        expect(climb(SKILLS.easy, theirs, side)).toBeGreaterThan(2);
+      }
+  });
+
+  it("the Shark Carrier's jets fight on as they always have", () => {
+    const { m, me, foe } = chased("bat", "shark");
+    foe.skill = SKILLS.hard;
+    launch(m, foe, JETS);
+    const y = m.field.surfaceAt(me.x, me.z) + 7;
+    Object.assign(me, { alt: 7, tailAlt: 7, y });
+    Object.assign(foe, { launchT: 0, x: me.x + 12, z: me.z, y, alt: 7, heading: 0, speed: foe.def.airSpeed, foe: me.id, thinkCd: 0, rollCd: 9, loopCd: 9 });
+    let t = 0;
+    while (t < 1.5 && bellyBears(foe.y + 0.9 - (me.y + 0.3), flat(foe, me))) {
+      step(m, AHEAD);
+      t += STEP;
+    }
+    expect(foe.craft).toBe(JETS);
+    expect(foe.foe).toBe(me.id);
+    expect(t).toBeGreaterThanOrEqual(1.5);
+    expect(foe.mind.seenT).toBe(0);
+  });
+
+  it("once past you, flies on a way before it comes round, and in a roll swings round as sharply as you could", () => {
+    /** How far it has turned (rad) a bit after going by over your head, the other way. */
+    const turned = (skill: (typeof SKILLS)["easy"], secs: number, setup: Partial<P> = {}) => {
+      const { m, foe } = at(7, "raven", { x: 0, z: -4, alt: 10, heading: Math.PI }, skill);
+      Object.assign(foe, setup);
+      let sum = 0;
+      for (let t = 0; t < secs; t += STEP) {
+        const was = foe.heading;
+        step(m, AHEAD);
+        sum += Math.abs(Math.atan2(Math.sin(foe.heading - was), Math.cos(foe.heading - was)));
+      }
+      return sum;
+    };
+    expect(turned(SKILLS.hard, 0.35)).toBeLessThan(0.15);
+    expect(turned(SKILLS.easy, 0.35)).toBeGreaterThan(0.25);
+    expect(turned(SKILLS.hard, 1.6)).toBeGreaterThan(1.5);
+    expect(turned(SKILLS.hard, 0.6, { rollT: 0.72, rollDir: 1 })).toBeGreaterThan(2.4);
+    expect(turned(SKILLS.easy, 0.6, { rollT: 0.72, rollDir: 1 })).toBeLessThan(1.5);
+  });
+
+  it("with the bomber too high over it to climb past, runs for it down low, for it to follow", () => {
+    const run = (skill: (typeof SKILLS)["easy"]) => {
+      const { m, me, foe } = chased("bat", "eagle");
+      foe.skill = skill;
+      Object.assign(foe, { rollCd: 9, loopCd: 9, boostFuel: 5 });
+      Object.assign(me, { alt: 16, y: me.y + 9 });
+      const was = flat(foe, me);
+      let boosted = false;
+      for (let t = 0; t < 2.5; t += STEP) {
+        // You hang there over it with your gun on it.
+        const want = Math.atan2(foe.x - me.x, foe.z - me.z);
+        step(m, { ...NO_INPUT, dirX: Math.sin(want) * 0.35, dirZ: Math.cos(want) * 0.35, climb: 1 });
+        boosted ||= foe.boostOn;
+      }
+      return { alt: foe.alt, further: flat(foe, me) - was, boosted };
+    };
+    const hard = run(SKILLS.hard);
+    expect(hard.alt).toBeLessThan(DOGFIGHT.lure + 1.5);
+    expect(hard.further).toBeGreaterThan(5);
+    expect(hard.boosted).toBe(true);
+    expect(run(SKILLS.easy).alt).toBeGreaterThan(8);
+  });
+
+  it("never opens fire till you've had it ahead of you, or been warned of it, for a moment", () => {
+    for (const skill of [SKILLS.medium, SKILLS.hard])
+      for (const theirs of ["eagle", "raven"]) {
+        let fired = 0;
+        for (let seed = 1; seed <= 4; seed++) {
+          let seen = 0;
+          let was = false;
+          duel(skill, theirs, seed, 10, (m, me, foe) => {
+            if (foe.firing && !was) {
+              fired++;
+              expect(seen).toBeGreaterThan(DOGFIGHT.fair - 0.05);
+            }
+            was = foe.firing;
+            const off = Math.abs(Math.atan2(Math.sin(Math.atan2(foe.x - me.x, foe.z - me.z) - me.heading), Math.cos(Math.atan2(foe.x - me.x, foe.z - me.z) - me.heading)));
+            // The warning lingers while a hit has the rival flinching.
+            if (foe.stun <= 0) seen = off < DOGFIGHT.view || threat(m, me)?.who === foe ? seen + STEP : 0;
+          });
+        }
+        expect(fired).toBeGreaterThan(4);
+      }
+  });
+
+  it("hurt, stays in the fight rather than fly off home along its gun's line, as it does from other planes", () => {
+    const flees = (mine: string) => {
+      const { m, me, foe } = chased(mine, "eagle");
+      foe.skill = SKILLS.hard;
+      let fled = false;
+      for (let t = 0; t < 4; t += STEP) {
+        if (t > 1) foe.hp = 1;
+        step(m, { ...NO_INPUT, dirX: Math.sin(me.heading + 0.6), dirZ: Math.cos(me.heading + 0.6) });
+        fled ||= foe.goalTag === "retreat";
+      }
+      return fled;
+    };
+    expect(flees("eagle")).toBe(true);
+    expect(flees("bat")).toBe(false);
+  });
+
+  it("facing away as it works its way round, holds on to its missile till it can lock on; from another plane it lets it go wide", () => {
+    const letsGo = (mine: string) => {
+      const { m, me, foe } = chased(mine, "raven");
+      Object.assign(foe, { skill: SKILLS.hard, x: me.x, z: me.z - 8, heading: Math.PI, bombCd: 0, lockHoldT: 3.4, jumpWasHeld: true });
+      let wide = false;
+      for (let t = 0; t < 0.3; t += STEP) {
+        step(m, AHEAD);
+        wide ||= m.events.some((e) => e.kind === "jetMissile" && e.player === foe.id && e.target < 0);
+      }
+      return wide;
+    };
+    expect(letsGo("eagle")).toBe(true);
+    expect(letsGo("bat")).toBe(false);
+  });
+
+  it("has its wits about it never, always or in spells, by how good a pilot it is", () => {
+    const share = (tactics: number) => {
+      let n = 0;
+      for (let id = 0; id < 40; id++) for (let i = 0; i < 50; i++) if (hasWits(id, (i + 0.5) * DOGFIGHT.wits, tactics)) n++;
+      return n / 2000;
+    };
+    expect(share(SKILLS.easy.tactics)).toBe(0);
+    expect(share(SKILLS.hard.tactics)).toBe(1);
+    const medium = share(SKILLS.medium.tactics);
+    expect(medium).toBeGreaterThan(0.5);
+    expect(medium).toBeLessThan(0.75);
+    // It doesn't change its mind from one step to the next.
+    let changes = 0;
+    for (let t = STEP; t < 60; t += STEP) if (hasWits(3, t, SKILLS.medium.tactics) !== hasWits(3, t - STEP, SKILLS.medium.tactics)) changes++;
+    expect(changes).toBeLessThanOrEqual(60 / DOGFIGHT.wits);
   });
 });

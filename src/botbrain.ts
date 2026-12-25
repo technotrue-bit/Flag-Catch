@@ -167,6 +167,8 @@ export interface BotMind {
   // Answering a teammate's call for help: who.
   helpId: number;
 
+  // After a person's bomber: how long (s) they've been able to see it coming.
+  seenT: number;
 
   // Backing off hurt: where it went to heal, and how much longer it lies low there if nothing comes after it.
   fleeT: number;
@@ -506,6 +508,7 @@ export function createBotMind(
     beef: 0,
     nemesisT: 0,
     helpId: -1,
+    seenT: 0,
     fleeT: 0,
     fleeX: 0,
     fleeZ: 0,
