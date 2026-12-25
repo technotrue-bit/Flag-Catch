@@ -61,9 +61,11 @@ export const DOGFIGHT = {
   breakAt: 0.33,
   breakWide: 6,
   /** Past the bomber, it flies on till it's this far off (m) before it comes round for another go (see justPast). */
-  flyOn: 22,
+  flyOn: 12,
   /** With its loop ready it needn't: this far off (m) it pulls up and over, straight back at them. */
-  loopBack: 16,
+  loopBack: 8,
+  /** This near (m), with them coming after it, it brakes rather than turn, and lets them fly by (see letsYouBy). */
+  brake: 18,
   /** It holds its fire in a loop till there's this little of it left (s), so they see it come over the top first. */
   loopHold: 0.3,
   /** Flying on, it leans in toward the middle of the map by this much of its heading, out at the edge. */
@@ -322,6 +324,20 @@ export function justPast(p: Player, o: Player): boolean {
   /** How much of its heading points straight away from them. */
   const away = (dx * Math.sin(p.heading) + dz * Math.cos(p.heading)) / d;
   return d < DOGFIGHT.flyOn * away;
+}
+
+/**
+ * Whether CPU plane `p`, near bomber `o` with its nose well off them and them coming after it, brakes and holds its
+ * line, so they fly by under it and it has them ahead again. Turning in on them instead, it would come round behind
+ * them, out of their sight.
+ */
+export function letsYouBy(p: Player, o: Player): boolean {
+  const dx = p.x - o.x;
+  const dz = p.z - o.z;
+  const d = Math.hypot(dx, dz) || 1;
+  const nose = -(dx * Math.sin(p.heading) + dz * Math.cos(p.heading)) / d;
+  const theirs = dx * Math.sin(o.heading) + dz * Math.cos(o.heading);
+  return d < DOGFIGHT.brake && nose < 0.7 && theirs > 0;
 }
 
 /** Whether CPU plane `p`, flying on past bomber `o`, has the distance to loop straight back at it, and its loop ready. */

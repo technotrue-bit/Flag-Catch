@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { applyTierToSkill } from "./botbrain";
 import { JETS, launch } from "./carrier";
-import { DOGFIGHT, StuntPress, bellyBears, hasWits, lostTrack, onTail, threat, wayOut } from "./dogfight";
+import { DOGFIGHT, StuntPress, bellyBears, hasWits, lostTrack, onTail, outclimbed, threat, wayOut } from "./dogfight";
 import { eventOk } from "./net/room";
-import { type Input, type Match, NO_INPUT, SKILLS, STEP, bellyTarget, createMatch, rivalSkill, setAnimal, step } from "./sim";
+import { type Input, type Match, NO_INPUT, SKILLS, STEP, bellyTarget, createMatch, rivalSkill, setAnimal, step, tune } from "./sim";
 import { WORLD_HALF_X, WORLD_HALF_Z } from "./terrain";
 
 type P = Match["players"][number];
@@ -429,9 +429,56 @@ describe("a CPU plane after a person's bomber", () => {
     expect(turned(SKILLS.easy, 0.6, { rollT: 0.72, rollDir: 1 })).toBeLessThan(1.5);
   });
 
-  it("well past you with its loop ready, comes straight back at you over the top", () => {
+  it("with you close and coming after it, its nose well off you, brakes and holds its line so you fly by", () => {
+    /** The plane going across in front of you, then 0.4 s: how far it has turned (rad), and its speed as a share of its best. */
+    const across = (skill: (typeof SKILLS)["easy"], z: number, setup: Partial<P> = {}) => {
+      const { m, foe } = at(7, "raven", { x: 0, z, alt: 10, heading: Math.PI / 2 }, skill);
+      Object.assign(foe, { speed: foe.def.airSpeed, ...setup });
+      for (let t = 0; t < 0.4; t += STEP) step(m, AHEAD);
+      return { turned: Math.abs(foe.heading - Math.PI / 2), pace: foe.speed / foe.def.airSpeed };
+    };
+    for (const setup of [{}, { rollT: 0.72, rollDir: 1 }] as Partial<P>[]) {
+      const { turned, pace } = across(SKILLS.hard, 12, setup);
+      expect(turned).toBeLessThan(0.1);
+      expect(pace).toBeLessThan(0.6);
+    }
+    // Not so an Easy one, nor with you a way off, or flying away from it: it turns in on you.
+    expect(across(SKILLS.easy, 12).turned).toBeGreaterThan(0.3);
+    expect(across(SKILLS.hard, 30).turned).toBeGreaterThan(0.3);
+    expect(across(SKILLS.hard, -12).turned).toBeGreaterThan(0.3);
+  });
+
+  it("stays near you between passes, saving its boost for a dive under you or to catch you with a flag", () => {
+    let near = 0;
+    let all = 0;
+    let boosts = 0;
+    let dives = 0;
+    for (const theirs of ["eagle", "raven"])
+      for (let seed = 1; seed <= 6; seed++) {
+        let was = false;
+        /** Whether you were too high over it to climb past, as it made up its mind. */
+        let low = false;
+        duel(SKILLS.hard, theirs, seed, 25, (m, me, foe) => {
+          me.hp = me.maxHp;
+          all++;
+          if (flat(foe, me) < 14) near++;
+          if (foe.boostOn && !was) {
+            boosts++;
+            if (low) dives++;
+          }
+          was = foe.boostOn;
+          low = outclimbed(foe, me, m.field.surfaceAt(foe.x, foe.z), tune.flyCeiling);
+        });
+      }
+    expect(near / all).toBeGreaterThan(0.6);
+    expect(boosts).toBeGreaterThan(5);
+    // (Right at the height where it counts as climbing past you, the two can differ by a step.)
+    expect(dives / boosts).toBeGreaterThan(0.9);
+  });
+
+  it("well past you with its loop ready, comes back over the top with its nose on you, even with you hot on its heels", () => {
     const back = (skill: (typeof SKILLS)["easy"], theirs: string, loopCd: number) => {
-      const { m, me, foe } = at(7, theirs, { x: 0, z: DOGFIGHT.loopBack - 3, alt: 10, heading: 0 }, skill);
+      const { m, me, foe } = at(7, theirs, { x: 0, z: DOGFIGHT.flyOn - 1, alt: 10, heading: 0 }, skill);
       Object.assign(foe, { loopCd, boostFuel: 5 });
       let looped = false;
       let t = 0;
@@ -441,14 +488,12 @@ describe("a CPU plane after a person's bomber", () => {
         looped ||= foe.loopT > 0;
         if (Math.cos(foe.heading - Math.atan2(me.x - foe.x, me.z - foe.z)) > 0.95) break;
       }
-      return { looped, t, off: flat(foe, me) };
+      return { looped, t };
     };
     for (const theirs of ["eagle", "raven"]) {
-      const { looped, t, off } = back(SKILLS.hard, theirs, 0);
+      const { looped, t } = back(SKILLS.hard, theirs, 0);
       expect(looped, theirs).toBe(true);
       expect(t, theirs).toBeLessThan(2);
-      // Nose on you with the room to line up and shoot.
-      expect(off, theirs).toBeGreaterThan(12);
       expect(back(SKILLS.hard, theirs, 9).looped, theirs).toBe(false);
       expect(back(SKILLS.easy, theirs, 0).looped, theirs).toBe(false);
     }
