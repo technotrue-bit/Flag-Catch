@@ -24,7 +24,7 @@ import { createChallengeNotifier } from "./challenges-ui";
 import { allowedAnimals, allowedOn, allowedPick, whoPlays } from "./lineup";
 import { BASE_Z, MAPS, type MapDef, presetFor, WORLD_HALF_X, WORLD_HALF_Z, currentMap, currentWorld, groundHeight, isWater, landOf, onBridge, outposts, roadStrength, setMap, setWorld } from "./terrain";
 import { WORLDS, type WorldDef, worldById, worldsForMode } from "./worlds";
-import { GOAL_SHOW, isPhone, isTiny, LAND_SHOW, type Line, pickLine, type ViewBoxes, viewBoxes } from "./clearview";
+import { DS_SHORT, GOAL_SHOW, isPhone, isTiny, LAND_SHOW, type Line, pickLine, type ViewBoxes, viewBoxes } from "./clearview";
 import { BOARD_ROW_DS, type DsLayout, boardReserve, mapSpan, readInsets } from "./ds";
 import { GlassLens } from "./lens";
 import { PORTAL, UPRIGHT_NAME } from "./portal";
@@ -327,7 +327,7 @@ html:not(.fc-ds) .fc-big .fc-pad.air .fc-special{width:72px;height:72px;right:ma
 .fc-lock.locked .tag{background:#e8455b;color:#fff}
 @keyframes fc-lockpulse{from{transform:scale(1)}to{transform:scale(1.12)}}
 .fc-menu .fc-lock,.fc-hold .fc-lock{display:none!important}
-.fc-hold>*:not(.fc-keep):not(.fc-chal-host){display:none!important}
+.fc-hud.fc-hold.fc-hold>*:not(.fc-keep):not(.fc-chal-host){display:none!important}
 .fc-mastery{margin:6px auto 0;font-weight:900;font-size:13px;letter-spacing:.4px;color:${PALETTE.ink};opacity:.8}
 .fc-mastery.up{color:#e0a000;opacity:1}
 .fc-hint{position:absolute;left:max(18px,var(--fc-sa-left));bottom:max(18px,var(--fc-sa-bottom));display:flex;align-items:center;gap:9px;padding:5px 14px 5px 6px;border-radius:999px;background:rgba(43,35,64,.86);font-weight:800;font-size:13px;color:#fff}
@@ -1140,6 +1140,12 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-hud:not(.fc-desk) .fc-spawnbar .row{gap:4px}
 .fc-hud:not(.fc-desk) .fc-spawnbar button{min-width:27px;height:27px;padding:0 6px;font-size:11px;border-width:1.5px}
 .fc-desk .fc-spawnbar .short,.fc-hud:not(.fc-desk) .fc-spawnbar .long{display:none}
+.fc-tiny .fc-spawnbar{padding:0;background:none}
+.fc-hud.fc-tiny .fc-spawnbar .row{gap:3px;flex-wrap:nowrap}
+.fc-hud.fc-tiny .fc-spawnbar button{position:relative;min-width:25px;height:25px;padding:0 5px;background:rgba(43,35,64,.62)}
+.fc-hud.fc-tiny .fc-spawnbar button.on{background:${TEAMS[0].color}}
+.fc-hud.fc-tiny .fc-spawnbar button::after{content:"";position:absolute;inset:-9px -2px}
+.fc-hud.fc-tiny.fc-spawning :is(.fc-cflags,.fc-hearts,.fc-out span){display:none}
 .fc-ds .fc-hud .fc-spawnbar{left:var(--v-tip-x);right:auto;top:var(--v-tip-y);bottom:auto;width:var(--v-tip-w);padding:5px 6px}
 /* A daily challenge cleared mid match: one line, its name. The full card is for the menus. */
 .fc-hud:not(.fc-menu) .fc-chal-host{left:calc(var(--v-line-x) + var(--v-line-w)/2);top:var(--v-line-y);width:max-content;max-width:var(--v-line-w);display:none}
@@ -1149,6 +1155,26 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-hud:not(.fc-menu) .fc-chal-body{padding:0 12px;height:var(--v-line-h)}
 .fc-hud:not(.fc-menu) .fc-chal-title{margin:0;font-size:12px}
 .fc-hud:not(.fc-menu) .fc-chal-title::before{content:"\\2713 "}
+/* The smallest phones sideways: every thumb button stands right of your animal, FIRE and JUMP in the corner and the rest
+   in rows over them. --g is how big those are, --gg their step, --e the edge. */
+.fc-tiny .fc-pad{--g:54px;--gg:60px;--e:max(10px,var(--fc-sa-right));--r1:208px;--r2:150px}
+.fc-tiny.fc-big .fc-pad{--g:60px;--gg:62px;--r1:204px;--r2:142px}
+.fc-hud.fc-tiny.fc-tiny .fc-pad .fc-btn:is(.fc-roll,.fc-loop,.fc-dive,.fc-coverbtn,.fc-toss,.fc-sprint,.fc-tower,.fc-item){width:var(--g);height:var(--g);bottom:var(--r1);font-size:11px}
+.fc-hud.fc-tiny.fc-tiny .fc-pad .fc-btn:is(.fc-roll,.fc-toss){right:calc(var(--e) + 2*var(--gg))}
+.fc-hud.fc-tiny.fc-tiny .fc-pad .fc-btn:is(.fc-loop,.fc-dive){right:calc(var(--e) + var(--gg))}
+.fc-hud.fc-tiny.fc-tiny .fc-pad .fc-btn.fc-coverbtn{right:var(--e)}
+.fc-hud.fc-tiny.fc-tiny .fc-pad .fc-btn:is(.fc-tower,.fc-sprint){right:calc(var(--e) + var(--gg));bottom:var(--r2)}
+.fc-hud.fc-tiny.fc-tiny .fc-pad .fc-btn.fc-item{right:var(--e);bottom:var(--r2)}
+.fc-hud.fc-tiny.fc-tiny .fc-pad .fc-btn:is(.fc-boost,.fc-medic,.fc-special){width:calc(var(--g) + 12px);height:calc(var(--g) + 12px);right:calc(var(--e) + 2*var(--gg) + 6px);bottom:112px;font-size:11px}
+.fc-hud.fc-tiny.fc-tiny .fc-pad.air .fc-btn.fc-special{width:var(--g);height:var(--g);right:var(--e);bottom:var(--r1);font-size:10px}
+.fc-hud.fc-tiny.fc-tiny .fc-pad.air .fc-btn.fc-toss{right:calc(var(--e) + 3*var(--gg))}
+/* Upright, a short lower screen: the right hand column fits FIRE, JUMP, one more and ITEM, none over another. */
+.fc-ds .fc-hud.fc-short.fc-short .fc-pad .fc-btn.fc-throw{width:84px;height:84px;right:6px;bottom:6px}
+.fc-ds .fc-hud.fc-short.fc-short .fc-pad .fc-btn.fc-jump{width:56px;height:56px;right:18px;bottom:94px}
+.fc-ds .fc-hud.fc-short.fc-short .fc-pad .fc-btn:is(.fc-boost,.fc-dive,.fc-medic){width:48px;height:48px;left:auto;right:20px;top:auto;bottom:154px}
+.fc-ds .fc-hud.fc-short.fc-short .fc-pad .fc-btn.fc-item{width:46px;height:46px;right:20px;top:8px}
+.fc-ds .fc-hud.fc-short.fc-short .fc-pad .fc-btn.fc-coverbtn{width:48px;height:48px;right:83px;bottom:152px}
+.fc-ds .fc-hud.fc-short.fc-short .fc-pad:not(.air) .fc-btn.fc-toss{left:10px;right:auto;top:var(--under);bottom:auto}
 /* None of the match shows behind the title, the pick screen or the results. */
 .fc-hud.fc-menu.fc-menu :is(.fc-line,.fc-top,.fc-hearts,.fc-cflags,.fc-streak,.fc-combo,.fc-myship,.fc-map,.fc-map-mag,.fc-sb,.fc-btn,.fc-way,.fc-spawnbar,.fc-qwrap,.fc-koban,.fc-hitmark,.fc-dmglayer,.fc-hint){display:none!important}
 /* Words over a rival's head, and a grenade's countdown, stay small. */
@@ -2882,6 +2908,7 @@ export function createHud(controls: Controls): Hud {
     root.classList.toggle("fc-desk", !split && !isPhone(w, h));
     root.classList.toggle("fc-phone", !split && isPhone(w, h));
     root.classList.toggle("fc-tiny", !split && isTiny(w, h));
+    root.classList.toggle("fc-short", !!split && split.bottom.h < DS_SHORT);
     const buttons = split
       ? []
       : padBtns.map((n) => n.getBoundingClientRect()).filter((q) => q.width > 0).map((q) => ({ x: q.left, y: q.top, w: q.width, h: q.height }));
@@ -3198,6 +3225,9 @@ export function createHud(controls: Controls): Hud {
     },
     floatText(x, y, text, color = "#ffd166", variant = "points", scale = 1) {
       if (pops.childElementCount > 16) pops.firstElementChild?.remove();
+      const word = variant === "ko" || variant === "streak" || variant === "shutdown";
+      // One word at a time over a rival on a phone: REVENGE! takes over from KNOCKOUT rather than stacking on it.
+      if (word && !root.classList.contains("fc-desk")) for (const old of pops.querySelectorAll(".fc-pop:is(.ko,.streak,.shutdown)")) old.remove();
       const n = el("div", `fc-pop${variant && variant !== "points" ? ` ${variant}` : ""}`, pops);
       n.textContent = text;
       n.style.left = `${x}px`;
@@ -3593,13 +3623,13 @@ export function createHud(controls: Controls): Hud {
           shownOut = secs;
           shownNext = me.nextAnimal;
           const as = me.nextAnimal && ANIMALS[me.nextAnimal] ? ` as ${ANIMALS[me.nextAnimal].name}` : "";
-          outCard.innerHTML = `BROKEN DOWN<small>Back in ${secs} s${as}</small>`;
+          outCard.innerHTML = `<span>BROKEN DOWN</span><small>Back in ${secs} s${as}</small>`;
         }
       } else if (Math.ceil(me.out) !== shownOut || me.nextAnimal !== shownNext) {
         shownOut = Math.ceil(me.out);
         shownNext = me.nextAnimal;
         const as = me.nextAnimal && ANIMALS[me.nextAnimal] ? ` as ${ANIMALS[me.nextAnimal].name}` : "";
-        outCard.innerHTML = `KNOCKED OUT<small>Back in ${shownOut} s${as}</small>`;
+        outCard.innerHTML = `<span>KNOCKED OUT</span><small>Back in ${shownOut} s${as}</small>`;
       }
 
       // Show revive progress bar when local player is fixing a downed teammate in Conquest.

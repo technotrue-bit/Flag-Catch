@@ -75,6 +75,9 @@ export interface ViewBoxes {
   board: Rect | null;
 }
 
+/** A lower screen under this height (DS mode, the shortest phones) has its thumb buttons closer together. */
+export const DS_SHORT = 306;
+
 /** The corner map's width over its height. */
 export const MAP_RATIO = 168 / 78;
 

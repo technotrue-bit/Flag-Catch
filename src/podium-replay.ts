@@ -863,9 +863,34 @@ const REPLAY_CSS = `
 .fc-potp .bug{top:6px}
 .fc-potp .skip{top:4px;padding:4px 12px;min-height:30px;font-size:11px}
 .fc-potp .lower{bottom:14px}
-.fc-potp .hname{font-size:20px;-webkit-text-stroke-width:3.5px}
-.fc-potp .sub{font-size:10px}
 }
+/* A phone sideways: no bars, so the play has the whole view. The words stand small along its edges. */
+@media (max-height:520px){
+.fc-potp .bar-t,.fc-potp .bar-b,.fc-potp .stripe,.fc-potp .sub{display:none}
+.fc-potp .pill{padding:3px 9px;font-size:11px;border-width:2px;background:rgba(27,23,48,.7);box-shadow:none}
+.fc-potp .slow{padding:2px 8px;font-size:10px;border-width:2px}
+.fc-potp .skip{border-width:2.5px}
+.fc-potp .meta{display:flex;align-items:center;gap:7px}
+.fc-potp .kicker{flex:none;font-size:10.5px;padding:1px 7px}
+.fc-potp .hname{margin:0;font-size:16px;-webkit-text-stroke-width:3.5px;max-width:34vw}
+.fc-potp .chip{padding:2px 8px;font-size:10.5px;border-width:2px;box-shadow:none}
+.fc-potp .chip:not(:last-child){display:none}
+.fc-potp .scrub{height:4px}
+.fc-potp .lower{bottom:calc(max(8px,env(safe-area-inset-bottom)) + 14px)}
+.fc-potp .scrub b{width:8px;height:8px}
+}
+/* Upright (DS mode) the play has the upper screen to itself, and everything about it is on the lower one. */
+.fc-ds .fc-potp .bar-t,.fc-ds .fc-potp .vignette{display:none}
+.fc-ds .fc-potp .flash{inset:auto;left:var(--dsx);top:var(--dst);width:var(--dsw);height:var(--dsh)}
+.fc-ds .fc-potp .bar-b{left:var(--dsx);top:var(--dsb);width:var(--dsw);height:var(--dsbh);bottom:auto;border:0;border-radius:14px;background:linear-gradient(180deg,#2b2450,#17132c);transform:none}
+.fc-ds .fc-potp .bug{left:calc(var(--dsx) + 14px);top:calc(var(--dsb) + 16px)}
+.fc-ds .fc-potp .skip{right:calc(var(--dsx) + 14px);top:calc(var(--dsb) + 12px)}
+.fc-ds .fc-potp .lower{left:calc(var(--dsx) + 14px);right:calc(var(--dsx) + 14px);top:calc(var(--dsb) + 66px);bottom:calc(var(--dsbb) + 40px);flex-direction:column;align-items:stretch;justify-content:center;gap:14px}
+.fc-ds .fc-potp .hname{font-size:clamp(26px,9vw,40px);max-width:100%}
+.fc-ds .fc-potp .sub{white-space:normal;font-size:12px}
+.fc-ds .fc-potp .feed{flex-direction:row;flex-wrap:wrap;justify-content:flex-start;max-width:100%;min-height:26px}
+.fc-ds .fc-potp .chip{font-size:12px}
+.fc-ds .fc-potp .scrub{left:calc(var(--dsx) + 16px);right:calc(var(--dsx) + 16px);bottom:calc(var(--dsbb) + 18px)}
 `;
 let replayStyled = false;
 
