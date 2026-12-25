@@ -5,6 +5,8 @@ import { lightFor, mixHex } from "./daytime";
 import { groundRamp } from "./groundpaint";
 import { mulberry32 } from "./rng";
 import {
+  ACTOR_SKY,
+  ACTOR_SUN_WHITE,
   BLADES_NEAR,
   CLOUD_COOL,
   GRASS_THROUGH,
@@ -16,8 +18,10 @@ import {
   LEAF_THROUGH,
   LEAF_TOP,
   RAMP_DARK,
+  SHADE_COOL_ACTOR,
   SHADE_SIDE,
   SHADE_SIDE_ACTOR,
+  SHADE_WARM_ACTOR,
   SNOW_CREST,
   SWELL_TILT,
   installShade,
@@ -30,6 +34,7 @@ import {
   tuftTint,
 } from "./shade";
 import { buildSkyDome, buildSunbeams, skyLookFor } from "./sky";
+import { PLUSH_LIGHTS } from "./plush";
 import { groundHeight, setWorld } from "./terrain";
 import { WORLDS } from "./worlds";
 
@@ -171,6 +176,47 @@ describe("cloud shadows", () => {
     expect(day).toBeLessThan(0.65);
     // Not in the fog step, where Normal and High would darken by different amounts.
     expect(THREE.ShaderChunk.fog_fragment).not.toContain("fogCloud(");
+  });
+});
+
+describe("the light on animals and rides", () => {
+  /** What lights the side of a coat that's turned from the sun, over its green: what gets round of the sun, and the sky's fill. */
+  const inShade = (world: (typeof WORLDS)[number], own: readonly number[]) => {
+    const day = lightFor(world.palette, "day");
+    const [sun, sky, land] = [day.palette.sun, day.palette.hemiSky, day.palette.hemiGround].map((c) => new THREE.Color(c).toArray());
+    const left = Number(/irradiance = mix\( vec3\( mix\( [\d.]+, ([\d.]+), plush \) \)/.exec(PLUSH_LIGHTS)![1]);
+    const [r, g, b] = [0, 1, 2].map((i) => sun[i] * 2.5 * day.sunPower * left + ((sky[i] + land[i]) / 2) * 1.45 * day.fillPower * own[i] * ((ACTOR_SKY[0] + ACTOR_SKY[1]) / 2));
+    return { r: r / g, b: b / g };
+  };
+
+  it("lights their shade with the sky, so a grey wolf's is cool and an orange lion's still warm", () => {
+    for (const world of WORLDS) {
+      const warm = inShade(world, SHADE_WARM_ACTOR);
+      expect(warm.r, world.id).toBeGreaterThan(1.05);
+      expect(warm.b, world.id).toBeLessThan(0.9);
+      // Under an orange or a lava-lit sky, shade is warm on everything.
+      if (["dunes", "lava", "bluffs", "timberlands"].includes(world.id)) continue;
+      const cool = inShade(world, SHADE_COOL_ACTOR);
+      expect(cool.r, world.id).toBeLessThan(0.95);
+      expect(cool.b, world.id).toBeGreaterThan(1);
+    }
+  });
+
+  it("shapes them from above: a back or a fender gets over twice the sky that what's under it does", () => {
+    expect(ACTOR_SKY[1]).toBeGreaterThan(2 * ACTOR_SKY[0]);
+  });
+
+  it("puts as bright a sun on them as on the land, less yellow where the coat isn't warm or white", () => {
+    installShade();
+    const [cool, warm, white] = ACTOR_SUN_WHITE;
+    expect(cool).toBeGreaterThan(3 * Math.max(warm, white));
+    expect(THREE.ShaderChunk.lights_fragment_begin).toContain("directLight.color = mix( directLight.color, vec3( dot( directLight.color, vec3( 0.2126, 0.7152, 0.0722 ) ) ),");
+  });
+
+  it("burns their edges when the light is behind them, and keeps the outline of one far off dark", () => {
+    expect(PLUSH_LIGHTS).toMatch(/pow\( 1\.0 - nv, [\d.]+ \) \* into \* into/);
+    // In the sun's light and in the sky's.
+    expect(PLUSH_LIGHTS.split("( 1.0 - 0.75 * vInk )")).toHaveLength(3);
   });
 });
 
