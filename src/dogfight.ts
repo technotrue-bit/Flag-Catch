@@ -58,12 +58,12 @@ export const DOGFIGHT = {
   outclimbed: 1,
   under: 4,
   /** Coming at the bomber, it keeps its nose on it till this long before they'd meet (s), then goes by this wide of it (m). */
-  breakAt: 0.25,
-  breakWide: 3.5,
+  breakAt: 0.33,
+  breakWide: 6,
   /** Past the bomber, it flies on till it's this far off (m) before it comes round for another go (see justPast). */
-  flyOn: 28,
+  flyOn: 22,
   /** With its loop ready it needn't: this far off (m) it pulls up and over, straight back at them. */
-  loopBack: 24,
+  loopBack: 16,
   /** It holds its fire in a loop till there's this little of it left (s), so they see it come over the top first. */
   loopHold: 0.3,
   /** Flying on, it leans in toward the middle of the map by this much of its heading, out at the edge. */
@@ -76,7 +76,7 @@ export const DOGFIGHT = {
   witless: 0.5,
   /** And it opens fire only once they've had it ahead of them, this far off their nose at most (rad), or been warned of it, for this long (s). */
   view: 0.75,
-  fair: 0.3,
+  fair: 0.2,
 } as const;
 
 export type ShakeHow = "stunt" | "outrun" | "gaveup";

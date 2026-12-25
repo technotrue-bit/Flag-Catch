@@ -401,8 +401,8 @@ describe("a CPU plane after a person's bomber", () => {
         for (let t = 0; t < 1.2; t += STEP) {
           step(m, AHEAD);
           nearest = Math.min(nearest, flat(foe, me));
-          // Coming nose to nose you close 27 m a second.
-          if (flat(foe, me) > 8 && foe.z > me.z) expect(Math.abs(Math.sin(foe.heading - Math.atan2(me.x - foe.x, me.z - foe.z)))).toBeLessThan(0.15);
+          // Coming nose to nose you close 27 m a second, and it goes by a third of a second before you'd meet.
+          if (flat(foe, me) > 10 && foe.z > me.z) expect(Math.abs(Math.sin(foe.heading - Math.atan2(me.x - foe.x, me.z - foe.z)))).toBeLessThan(0.15);
         }
         expect(nearest).toBeGreaterThan(1);
         expect(nearest).toBeLessThan(4);
