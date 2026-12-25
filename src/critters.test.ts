@@ -1,3 +1,4 @@
+import { FLEET } from "./carrier";
 import * as THREE from "three";
 import { describe, expect, it, vi } from "vitest";
 
@@ -35,10 +36,11 @@ const box = (o: THREE.Object3D) => {
 // Mesh counts on main before the new art. Each mesh is a draw, so none may grow. (The Tank Turtle's 7th is its
 // close-in gun, which turns on its own. The Night Bat rode nothing then: its bomber has two propellers, a belly
 // turret, a sniping gun and a glass dome that move or show through on their own. The Mech Frog is a jointed robot: each
-// of its 11 moving parts, its hips and its head are one draw.)
+// of its 11 moving parts, its hips and its head are one draw. The Shark Carrier's hull, captain, two side fins, tail,
+// radar and deck gun move on their own, and its jets and helicopter leave the deck.)
 const BEFORE: Record<string, number> = {
   lion: 6, penguin: 4, croc: 4, bird: 6, eagle: 4, mammoth: 8, wolf: 6,
-  shark: 4, goldfish: 9, panther: 4, flyfish: 4, bat: 9, frog: 13, axolotl: 5, raven: 2, turtle: 7, parrot: 5,
+  shark: 9, goldfish: 9, panther: 4, flyfish: 4, bat: 9, frog: 13, axolotl: 5, raven: 2, turtle: 7, parrot: 5,
 };
 
 describe("the cast", () => {
@@ -425,10 +427,29 @@ describe("the cast", () => {
     expect(fish.wings).toHaveLength(2);
   });
 
-  it("the shark's arms reach forward to the jet ski's bars", () => {
-    const shark = buildAnimal("shark", BLUE);
-    expect(shark.wings).toHaveLength(2);
-    for (const arm of shark.wings) expect(box(arm).max.z).toBeGreaterThan(0.45);
+  it("the Shark Carrier is ten meters of ship at sea, a toy of one to pick, and little aircraft the size of a rider", () => {
+    const ship = buildAnimal("sharkship", BLUE);
+    expect(ship.size.z).toBeGreaterThan(9);
+    // Its hull is as long and as wide as what a shot can hit (see hitHull in carrier.ts), give or take its fins.
+    expect(ship.size.z / 2).toBeGreaterThan(FLEET.hullHalf);
+    expect(ship.size.y).toBeGreaterThan(FLEET.hullTop);
+    // The deck gun stands where its shells come from, and the jets where they start their run.
+    expect(ship.closeGun!.position.x).toBeCloseTo(-FLEET.gunSide, 1);
+    expect(ship.closeGun!.position.z).toBeCloseTo(FLEET.gunAhead, 1);
+    expect(ship.closeGun!.rotation.order).toBe("YXZ");
+    const jets = box(ship.ship!.jets);
+    expect(jets.max.z).toBeGreaterThan(FLEET.jetSpot[0]);
+    expect(jets.min.z).toBeLessThan(FLEET.jetSpot[0] - 2);
+    expect(box(ship.ship!.heli).getCenter(new THREE.Vector3()).x).toBeCloseTo(FLEET.heliSpot[1], 0);
+    const toy = buildAnimal("shark", BLUE);
+    expect(toy.size.z).toBeLessThan(4);
+    expect(Object.keys(toy.ship!).sort()).toEqual(Object.keys(ship.ship!).sort());
+    for (const id of ["sharkjet", "sharkheli"]) {
+      const craft = buildAnimal(id, BLUE);
+      expect(craft.size.z, id).toBeLessThan(3.6);
+      expect(craft.style, id).toBe("fly");
+    }
+    expect(buildAnimal("sharkheli", BLUE).rotors).toHaveLength(1);
   });
 
   it("the eagle's wings are broad and spread wide", () => {

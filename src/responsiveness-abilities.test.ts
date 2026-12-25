@@ -382,6 +382,9 @@ describe("Part B: Flag Pop v1.0 Update Note", () => {
     const foe = m.players.find((p) => p.team === 1)!;
     const near = allies[0];
     const far = allies[1];
+    // (On their feet, whoever the line up drew: a Shark Carrier would be out at sea.)
+    setAnimal(near, "lion");
+    setAnimal(far, "lion");
     near.stun = 0;
     far.stun = 0;
     foe.stun = 0;
@@ -607,21 +610,21 @@ describe("Part B: Flag Pop v1.0 Update Note", () => {
     // Sea creature in Capture mode placed in water with a land objective exits onto dry land
     const exitMatch = createMatch({
       seed: 19,
-      humanAnimal: "shark",
+      humanAnimal: "penguin",
       perTeam: 5,
       duration: 300,
       flagsPerTeam: 1,
       mode: "capture",
       world: "home",
     });
-    const shark = exitMatch.players[0];
-    shark.cpu = true;
+    const penguin = exitMatch.players[0];
+    penguin.cpu = true;
     const [wx, wz] = findWaterPoint();
-    place(shark, wx, wz);
+    place(penguin, wx, wz);
     let reachedDryLand = false;
     for (let i = 0; i < Math.ceil(12 / STEP); i++) {
       step(exitMatch, NO_INPUT);
-      if (shark.out <= 0 && !isWater(shark.x, shark.z)) {
+      if (penguin.out <= 0 && !isWater(penguin.x, penguin.z)) {
         reachedDryLand = true;
         break;
       }

@@ -27,7 +27,9 @@ export type Tip =
   | "health"
   | "respawn"
   | "zone"
-  | "wave";
+  | "wave"
+  | "launch"
+  | "aboard";
 
 /** Every tip, most urgent first: when two apply, the earlier one shows. */
 export const TIPS: readonly Tip[] = [
@@ -50,7 +52,12 @@ export const TIPS: readonly Tip[] = [
   "goalKo",
   "goalZone",
   "goalHorde",
+  "launch",
+  "aboard",
 ];
+
+/** Tips only a Shark Carrier's captain ever needs: the rest of the coaching can be over without them. */
+const CAPTAIN: ReadonlySet<Tip> = new Set<Tip>(["launch", "aboard"]);
 
 /** The tip that opens a match of each mode. */
 export const GOAL_TIP: Record<string, Tip> = {
@@ -100,6 +107,10 @@ export interface CoachView {
   zoneNear: boolean;
   /** Horde: the break between waves. */
   waveBreak: boolean;
+  /** Aboard a Shark Carrier with its deck ready to launch. */
+  deckReady: boolean;
+  /** Out flying from one, with nothing in tow. */
+  flyingOut: boolean;
 }
 
 /** The words for each tip. `{fire}` and the like are your buttons' names. */
@@ -123,6 +134,8 @@ export const TIP_TEXT: Record<Tip, string> = {
   respawn: "Pick where you come back: a point below, or tap the map",
   zone: "Stand inside the ring to take this zone. Teammates make it faster",
   wave: "Wave cleared! Heal up and get back by your flag",
+  launch: "Tap {jump} to launch your jets and fly them, or {special} for the rocket helicopter",
+  aboard: "Hold {jump} to fly back to your ship. Shot down, you go back there too",
 };
 
 /** The names your buttons go by, for the tips' words. */
@@ -172,7 +185,7 @@ export class Coach {
 
   /** True once every tip has been done: the coach has nothing more to say. */
   get finished(): boolean {
-    return TIPS.every((t) => this.done.has(t));
+    return TIPS.every((t) => this.done.has(t) || CAPTAIN.has(t));
   }
 
   /** You did the thing a tip asks for (even before it showed). Returns true if it was new. */
@@ -223,6 +236,10 @@ export class Coach {
         return v.zoneNear;
       case "wave":
         return v.waveBreak;
+      case "launch":
+        return v.deckReady;
+      case "aboard":
+        return v.flyingOut;
     }
   }
 

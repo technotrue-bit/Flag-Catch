@@ -13,6 +13,7 @@ describe("thumb button pictures", () => {
       ["SWORD", "sword"], ["FIGHT", "sword"], ["HOP", "frog"], ["SHIELDBASH", "shield"], ["BASH", "bash"],
       ["BELLYGUN", "bullets"], ["SWITCH TOTURRET", "bullets"], ["SWITCH TOSNIPER", "scope"], ["HOLD: SNIPE○○○", "scope"], ["SNIPING●●○", "scope"], ["BIG SHOT●●●", "scope"],
       ["BOMBNUKE 12/30", "bomb"], ["DROP THENUKE", "nuke"], ["CLIMBINGNUKE", "nuke"], ["NUKEAWAY!", "nuke"],
+      ["LAUNCHJETS", "jet"], ["LAUNCHHELI", "heli"], ["HOLD FORSHIP", "ship"], ["BANK THEFLAG", "ship"], ["HOLD: AIMMORTAR", "mortar"], ["LET GO TOFIRE", "mortar"], ["MACHINEGUNS", "bullets"], ["ROCKETS6/6", "rocket"],
     ];
     for (const [label, id] of cases) expect([label, artFor(label)]).toEqual([label, id]);
   });

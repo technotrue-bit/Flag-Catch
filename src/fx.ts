@@ -62,8 +62,8 @@ export class Fx {
    * A bomb (or, `small`, a grenade) going off at (x, y, z): the flash, fireball, smoke, sparks, shock ring and scorch
    * of Blasts, and a few chunks of dirt and hot embers thrown out.
    */
-  blast(x: number, y: number, z: number, small: boolean): void {
-    this.blasts.spawn(x, y, z, small, this.amount);
+  blast(x: number, y: number, z: number, small: boolean, reach?: number): void {
+    this.blasts.spawn(x, y, z, small, this.amount, reach);
     this.burst(x, y + 0.4, z, ["#4a3d3a", "#6b5646", "#ffb347", "#ffd166"], small ? 10 : 16, small ? 9 : 11, 16, small ? 0.12 : 0.15);
   }
 
@@ -116,6 +116,12 @@ export class Fx {
     this.blasts.spawn(x, y, z, true, this.amount, reach);
     this.blasts.column(x, y, z, reach, big, this.amount);
     this.burst(x, y + 0.4, z, ["#4a3d3a", "#6b5646", "#3a302e", "#ffb347"], big ? 26 : 14, big ? 15 : 11, 20, big ? 0.24 : 0.17);
+  }
+
+  /** A Shark Carrier's deck gun shell: a bomb's fireball with a column of earth standing up out of it. */
+  mortar(x: number, y: number, z: number, reach: number): void {
+    this.blasts.spawn(x, y, z, false, this.amount, reach);
+    this.blasts.column(x, y, z, reach, true, this.amount);
   }
 
   /** A shot landing at (x, y, z), flying (dx, dz) when it struck, in the color `css`; `big` for a heavy one. */

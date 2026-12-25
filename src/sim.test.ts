@@ -108,7 +108,8 @@ describe("match sim", () => {
     expect(m.players).toHaveLength(128);
     // Everyone starts on dry land around their own base, not stacked up.
     for (const p of m.players) {
-      expect(isWater(p.x, p.z)).toBe(false);
+      // (A Shark Carrier starts out at sea, off its own half.)
+      expect(isWater(p.x, p.z)).toBe(!!p.def.ship);
       expect(landOf(p.z)).toBe(p.team);
     }
     // Every flag starts inside its base pad and every station is on land.
