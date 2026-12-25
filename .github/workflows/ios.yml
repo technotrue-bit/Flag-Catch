@@ -13,6 +13,10 @@ on:
       - "src/nativesave.ts"
       - "src/portal.ts"
       - "src/audio.ts"
+      - "src/hud.ts"
+      - "src/photo.ts"
+      - "src/photo-save.ts"
+      - "src/haptics-app.ts"
       - ".github/workflows/ios.yml"
   workflow_dispatch:
     inputs:
@@ -88,6 +92,51 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY=- \
             build
+
+      # Device build for sideloading. The step above compiles for the iOS
+      # Simulator, which cannot be installed on an iPhone, so this builds a
+      # separate unsigned iphoneos App.app and packs it as an .ipa.
+      - name: Build unsigned iphoneos app and package IPA
+        run: |
+          set -euo pipefail
+          PACKAGES="${RUNNER_TEMP}/SourcePackages"
+          DEVICE_DD="${RUNNER_TEMP}/DerivedData-iphoneos"
+          xcodebuild \
+            -project "${XCODE_PROJECT}" \
+            -scheme "${XCODE_SCHEME}" \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -sdk iphoneos \
+            -clonedSourcePackagesDirPath "${PACKAGES}" \
+            -derivedDataPath "${DEVICE_DD}" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+          APP="${DEVICE_DD}/Build/Products/Release-iphoneos/App.app"
+          if [ ! -d "${APP}" ]; then
+            echo "Expected device app not found at ${APP}"
+            find "${DEVICE_DD}/Build/Products" -maxdepth 2 -name '*.app' || true
+            exit 1
+          fi
+          STAGE="${RUNNER_TEMP}/ipa-stage"
+          rm -rf "${STAGE}"
+          mkdir -p "${STAGE}/Payload"
+          ditto "${APP}" "${STAGE}/Payload/App.app"
+          (cd "${STAGE}" && zip -qry FlagPop-unsigned.ipa Payload)
+          cp "${STAGE}/FlagPop-unsigned.ipa" "${GITHUB_WORKSPACE}/FlagPop-unsigned.ipa"
+          ls -lh "${GITHUB_WORKSPACE}/FlagPop-unsigned.ipa"
+          file "${APP}/App" || true
+          lipo -info "${APP}/App" || true
+          /usr/libexec/PlistBuddy -c 'Print CFBundleSupportedPlatforms' "${APP}/Info.plist" || true
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: FlagPop-unsigned-ipa
+          path: FlagPop-unsigned.ipa
+          retention-days: 14
+          if-no-files-found: error
 
   testflight:
     name: Archive and upload TestFlight

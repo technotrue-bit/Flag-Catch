@@ -138,8 +138,8 @@ const COAT_EXTRA: Record<string, readonly string[]> = {
 };
 /** A lion's mane: rust at the roots, which rim its face, lightening to a warm orange at the tips; its back a touch lighter. */
 const MANE_ROOT = "#84391a";
-const MANE_BACK = "#a64f1e";
-const MANE_TIP = "#d3782f";
+const MANE_BACK = "#94421a";
+const MANE_TIP = "#dc8638";
 /**
  * How long a coat's fur grows, by its color (1 the usual): a lion's mane (and
  * its tail tuft) in long locks, a mammoth's shaggy hair longer, and pale
