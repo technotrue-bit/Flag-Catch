@@ -5,12 +5,68 @@
  * it, where they stand and the cards live here; main.ts builds and animates
  * the animals and moves the camera.
  */
+import { COSMETICS, cosmetic } from "./mastery";
 import { navigable } from "./nav";
 import { PALETTE, TEAMS } from "./palette";
 import type { Match, Player } from "./sim";
 import { isWater, surfaceHeight } from "./terrain";
 
 export const PODIUM_SIZE = 5;
+/** Only the top 3 winners (ranks 0..2) trigger Daily Challenge dances & hats on the live 5-player podium. */
+export const PODIUM_TAUNT_LIMIT = 3;
+export const DAILY_PODIUM_HATS = ["flagcrown", "beret", "sunhalo"] as const;
+export const DAILY_PODIUM_DANCES = ["starjump", "victoryroll"] as const;
+
+export interface PodiumLoadout {
+  /** True only for ranks 0..2 (1st–3rd). Ranks 4 and 5 stay on normal happy spin. */
+  readonly eligible: boolean;
+  /** Hat id to wear on the podium (or null for no podium hat). */
+  readonly hat: string | null;
+  /** Active victory dance id on the podium. */
+  readonly dance: string;
+  /** Unlocked dances the human player can trigger/cycle live on the podium. */
+  readonly dances: readonly string[];
+}
+
+/**
+ * Resolve a podium spot's hat and dance loadout.
+ * - Ranks 4 & 5 (rank >= 3): normal behavior (happy spin, no top-3 taunt combo).
+ * - Human in top 3: wears equipped/unlocked hat (falling back to an unlocked Daily Challenge hat
+ *   if equipped is "none") and performs their equipped/unlocked dance, with all unlocked dances
+ *   available to trigger/cycle live.
+ * - Bots in top 3: showcase distinct Daily Challenge hats & dances without granting player unlocks.
+ */
+export function podiumLoadoutForRank(opts: {
+  rank: number;
+  you: boolean;
+  seed: number;
+  open: ReadonlySet<string>;
+  wornHat: string;
+  wornDance: string;
+}): PodiumLoadout {
+  if (opts.rank >= PODIUM_TAUNT_LIMIT) {
+    return { eligible: false, hat: null, dance: "spin", dances: [] };
+  }
+  if (opts.you) {
+    const dances = COSMETICS.filter((c) => c.kind === "dance" && opts.open.has(c.id)).map((c) => c.id);
+    if (!dances.length) dances.push("spin");
+    const dance =
+      opts.open.has(opts.wornDance) && cosmetic(opts.wornDance)?.kind === "dance"
+        ? opts.wornDance
+        : DAILY_PODIUM_DANCES.find((id) => opts.open.has(id)) ?? dances[0];
+    let hat: string | null = null;
+    if (opts.wornHat && opts.wornHat !== "none" && opts.open.has(opts.wornHat) && cosmetic(opts.wornHat)?.kind === "hat") {
+      hat = opts.wornHat;
+    } else {
+      hat = DAILY_PODIUM_HATS.find((id) => opts.open.has(id)) ?? null;
+    }
+    return { eligible: true, hat, dance, dances };
+  }
+  const s = Math.abs(Math.trunc(opts.seed));
+  const hat = DAILY_PODIUM_HATS[(s + opts.rank) % DAILY_PODIUM_HATS.length];
+  const dance = DAILY_PODIUM_DANCES[(s + opts.rank) % DAILY_PODIUM_DANCES.length];
+  return { eligible: true, hat, dance, dances: [dance] };
+}
 
 /**
  * The best players, best first: most points, then most knockouts, then
@@ -110,6 +166,12 @@ export interface PodiumCard {
   medic: boolean;
 }
 
+export interface PodiumTauntControl {
+  danceName: string;
+  canCycle: boolean;
+  onTrigger: () => { danceName: string; combo: number };
+}
+
 export interface PodiumOverlay {
   readonly el: HTMLElement;
   /** Show place `rank`'s card. */
@@ -141,7 +203,7 @@ const CSS = `
 .fc-podium .card .you{display:inline-block;margin-left:5px;padding:2px 7px;border-radius:999px;background:#ffd166;color:var(--ink);font-size:10px;line-height:1;vertical-align:3px;-webkit-text-stroke:0}
 .fc-podium .card .kind{font-weight:700;font-size:clamp(10px,1vw,12px);opacity:.92;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .fc-podium .card .score{margin:5px 0 7px;font-size:clamp(26px,3.4vw,44px);line-height:1;-webkit-text-stroke-width:6px}
-.fc-podium .card .score small{margin-left:5px;font-size:.36em;letter-spacing:.04em;-webkit-text-stroke-width:3px}
+.fc-podium .card .score small{font-size:clamp(10px,1vw,13px);letter-spacing:.08em;margin-left:3px;-webkit-text-stroke-width:3px}
 .fc-podium .card .stats{display:flex;border-radius:11px;background:#fffaf0;color:var(--ink);padding:4px 2px 5px}
 .fc-podium .card .stats div{flex:1 1 auto;min-width:0;padding:0 2px}
 .fc-podium .card .stats div+div{border-left:2px solid rgba(43,35,64,.12)}
@@ -150,11 +212,18 @@ const CSS = `
 .fc-podium .go{position:absolute;right:max(16px,env(safe-area-inset-right));bottom:max(14px,env(safe-area-inset-bottom));padding:10px 24px 11px;border-radius:999px;border:3.5px solid var(--ink);background:repeating-linear-gradient(-55deg,rgba(255,255,255,.17) 0 10px,rgba(255,255,255,0) 10px 22px),linear-gradient(180deg,#ffe46b 0%,#ffc61f 58%,#ffad0f 100%);color:var(--ink);font-family:"Bricolage Grotesque","Plus Jakarta Sans",system-ui,sans-serif;font-weight:900;font-size:19px;letter-spacing:1px;cursor:pointer;box-shadow:inset 0 3px 0 rgba(255,255,255,.6),0 5px 0 var(--ink);overflow:hidden;opacity:0;transition:opacity .4s}
 .fc-podium .go.on{opacity:1}
 .fc-podium .go i{position:absolute;left:0;bottom:0;height:5px;background:var(--ink);opacity:.4;width:0}
+.fc-podium .taunt{position:absolute;left:max(16px,env(safe-area-inset-left));bottom:max(14px,env(safe-area-inset-bottom));display:flex;align-items:center;gap:7px;padding:10px 18px 11px;border-radius:999px;border:3.5px solid var(--ink);background:linear-gradient(180deg,#7ee36b 0%,#3fd17c 58%,#22b568 100%);color:var(--ink);font-family:"Bricolage Grotesque","Plus Jakarta Sans",system-ui,sans-serif;font-weight:900;font-size:16px;letter-spacing:.4px;cursor:pointer;box-shadow:inset 0 3px 0 rgba(255,255,255,.55),0 5px 0 var(--ink);opacity:0;transition:opacity .4s,transform .12s;user-select:none}
+.fc-podium .taunt.on{opacity:1}
+.fc-podium .taunt.pop{transform:scale(1.07)}
+.fc-podium .taunt kbd{padding:1px 6px;border-radius:6px;background:var(--ink);color:#ffe46b;font-family:inherit;font-size:11px;line-height:1.3}
 @media (max-width:539px){
 .fc-podium .top{top:max(18px,env(safe-area-inset-top))}
 .fc-podium .card{padding:7px 6px 6px}
 .fc-podium .card .kind{display:none}
 .fc-podium .go{right:50%;transform:translateX(50%);bottom:max(8px,env(safe-area-inset-bottom));padding:7px 22px 8px;font-size:17px}
+.fc-podium.has-taunt .go{right:max(10px,env(safe-area-inset-right));transform:none;padding:7px 14px 8px;font-size:14px}
+.fc-podium .taunt{left:max(10px,env(safe-area-inset-left));bottom:max(8px,env(safe-area-inset-bottom));padding:7px 13px 8px;font-size:13px;gap:5px;max-width:54vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fc-podium .taunt kbd{display:none}
 }
 @media (max-height:520px){
 .fc-podium .top span{margin-top:6px;padding:3px 12px 4px}
@@ -170,6 +239,7 @@ const CSS = `
 .fc-podium .card .stats b{font-size:12px}
 .fc-podium .card .stats small{font-size:7.5px}
 .fc-podium .go{padding:6px 18px 7px;font-size:15px}
+.fc-podium .taunt{padding:6px 13px 7px;font-size:13px}
 }
 `;
 let styled = false;
@@ -189,6 +259,7 @@ export function buildPodiumOverlay(
   cards: readonly PodiumCard[],
   head: { title: string; color: string; line: string },
   onContinue: () => void,
+  taunt?: PodiumTauntControl,
 ): PodiumOverlay {
   if (!styled) {
     const st = document.createElement("style");
@@ -197,7 +268,7 @@ export function buildPodiumOverlay(
     styled = true;
   }
   const el = document.createElement("div");
-  el.className = "fc-podium";
+  el.className = `fc-podium${taunt ? " has-taunt" : ""}`;
   parent.appendChild(el);
   const add = (tag: string, cls: string, to: HTMLElement) => {
     const n = document.createElement(tag);
@@ -239,6 +310,35 @@ export function buildPodiumOverlay(
     }
     return { card, x: NaN, y: NaN };
   });
+
+  // Top-3 human player live taunt / dance trigger button (non-crowding bottom-left pill).
+  let onKey: ((e: KeyboardEvent) => void) | null = null;
+  if (taunt) {
+    const btn = add("div", "taunt", el);
+    const label = add("span", "", btn);
+    const kbd = add("kbd", "", btn);
+    kbd.textContent = "T";
+    const setLabel = (name: string, combo: number) => {
+      label.textContent = combo > 1 ? `TAUNT · ${name.toUpperCase()} ×${combo}` : `TAUNT · ${name.toUpperCase()}`;
+    };
+    setLabel(taunt.danceName, 0);
+    window.setTimeout(() => btn.classList.add("on"), 900);
+    const fire = (e?: Event) => {
+      e?.stopPropagation();
+      const res = taunt.onTrigger();
+      setLabel(res.danceName, res.combo);
+      btn.classList.add("pop");
+      window.setTimeout(() => btn.classList.remove("pop"), 150);
+    };
+    btn.addEventListener("pointerdown", fire);
+    onKey = (e: KeyboardEvent) => {
+      if (e.code === "KeyT" && !e.repeat) {
+        e.preventDefault();
+        fire();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+  }
 
   // A or Enter presses it, and so do B or Escape: there's nothing to go back to.
   const go = navigable(add("div", "go", el), { press: "down", primary: true, back: true });
@@ -284,6 +384,7 @@ export function buildPodiumOverlay(
       bar.style.width = `${Math.round(Math.min(1, Math.max(0, k)) * 100)}%`;
     },
     remove() {
+      if (onKey) window.removeEventListener("keydown", onKey);
       el.remove();
     },
   };

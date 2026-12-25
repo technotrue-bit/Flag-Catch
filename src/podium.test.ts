@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { PODIUM_SIZE, PODIUM_SLOTS, podiumDistance, podiumSpot, podiumStage, topPlayers } from "./podium";
+import { DAILY_PODIUM_DANCES, DAILY_PODIUM_HATS, PODIUM_SIZE, PODIUM_SLOTS, PODIUM_TAUNT_LIMIT, podiumDistance, podiumLoadoutForRank, podiumSpot, podiumStage, topPlayers } from "./podium";
 import { createMatch } from "./sim";
 import { isWater } from "./terrain";
 
@@ -82,5 +82,58 @@ describe("the end-of-match lineup", () => {
       for (let i = 0; i < spots.length; i++)
         for (let j = i + 1; j < spots.length; j++) expect(Math.hypot(spots[i][0] - spots[j][0], spots[i][1] - spots[j][1])).toBeGreaterThan(2.2);
     }
+  });
+});
+
+describe("top-3 podium taunt combos", () => {
+  it("limits Daily Challenge dances and hats to the top 3 winners only (ranks 4 & 5 stay on happy spin)", () => {
+    const open = new Set(["none", "spin", "flagcrown", "beret", "sunhalo", "starjump", "victoryroll"]);
+    for (let rank = 0; rank < PODIUM_SIZE; rank++) {
+      const bot = podiumLoadoutForRank({ rank, you: false, seed: 42, open, wornHat: "flagcrown", wornDance: "starjump" });
+      const human = podiumLoadoutForRank({ rank, you: true, seed: 42, open, wornHat: "flagcrown", wornDance: "starjump" });
+      if (rank < PODIUM_TAUNT_LIMIT) {
+        expect(bot.eligible).toBe(true);
+        expect(DAILY_PODIUM_HATS).toContain(bot.hat);
+        expect(DAILY_PODIUM_DANCES).toContain(bot.dance);
+        expect(human.eligible).toBe(true);
+        expect(human.hat).toBe("flagcrown");
+        expect(human.dance).toBe("starjump");
+        expect(human.dances).toEqual(expect.arrayContaining(["spin", "starjump", "victoryroll"]));
+      } else {
+        expect(bot.eligible).toBe(false);
+        expect(bot.hat).toBeNull();
+        expect(bot.dance).toBe("spin");
+        expect(human.eligible).toBe(false);
+        expect(human.hat).toBeNull();
+        expect(human.dance).toBe("spin");
+        expect(human.dances).toEqual([]);
+      }
+    }
+  });
+
+  it("uses unlocked Daily Challenge hat for human in top 3 if equipped is none, and never grants unearned unlocks", () => {
+    const withDaily = new Set(["none", "spin", "beret", "victoryroll"]);
+    const h1 = podiumLoadoutForRank({ rank: 1, you: true, seed: 7, open: withDaily, wornHat: "none", wornDance: "spin" });
+    expect(h1.hat).toBe("beret");
+    expect(h1.dance).toBe("spin");
+    expect(h1.dances).toEqual(["spin", "victoryroll"]);
+
+    const starterOnly = new Set(["none", "spin"]);
+    const h2 = podiumLoadoutForRank({ rank: 0, you: true, seed: 7, open: starterOnly, wornHat: "flagcrown", wornDance: "starjump" });
+    expect(h2.hat).toBeNull();
+    expect(h2.dance).toBe("spin");
+    expect(h2.dances).toEqual(["spin"]);
+    // Bot in top 3 showcases Daily Challenge cosmetics without mutating the player's open set.
+    const b2 = podiumLoadoutForRank({ rank: 2, you: false, seed: 7, open: starterOnly, wornHat: "none", wornDance: "spin" });
+    expect(b2.eligible).toBe(true);
+    expect(DAILY_PODIUM_HATS).toContain(b2.hat);
+    expect(DAILY_PODIUM_DANCES).toContain(b2.dance);
+    expect(starterOnly.has(b2.hat!)).toBe(false);
+  });
+
+  it("gives distinct Daily Challenge hats to bots across ranks 1-3", () => {
+    const open = new Set(["none", "spin"]);
+    const hats = [0, 1, 2].map((rank) => podiumLoadoutForRank({ rank, you: false, seed: 13, open, wornHat: "none", wornDance: "spin" }).hat);
+    expect(new Set(hats).size).toBe(3);
   });
 });
