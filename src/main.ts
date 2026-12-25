@@ -253,6 +253,11 @@ const look = createLook(renderer);
 /** An even 60 on fast screens, or 30 with battery saver (see perf.ts). */
 const pacer = new Pacer();
 pacer.target = settings.batterySaver ? 30 : 60;
+if (import.meta.env.VITE_APP === "1") {
+  void import("./appshell").then((m) => {
+    if (m.lowPowerVisit) pacer.target = 30;
+  });
+}
 /** Drops to an even 30 when a fight is more than the phone can draw at 60 (see perf.ts). */
 let steady = new Steady();
 /** Notices the phone slowing itself down as it warms, for the whole visit (see perf.ts). */
@@ -8449,6 +8454,11 @@ const applySettings = () => {
   rush.setLevel(settings.graphics);
   steady = new Steady();
   pacer.target = settings.batterySaver ? 30 : 60;
+  if (import.meta.env.VITE_APP === "1") {
+    void import("./appshell").then((m) => {
+      if (m.lowPowerVisit) pacer.target = 30;
+    });
+  }
   sharpness.slowMs = slowFrame();
   const regraph = settings.graphics !== look.level;
   const rebuild = regraph || detectHoliday(settings.holiday) !== holidayWas;

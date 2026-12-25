@@ -27,7 +27,8 @@ import { WORLDS, type WorldDef, worldById, worldsForMode } from "./worlds";
 import { DS_SHORT, GOAL_SHOW, isPhone, isTiny, LAND_SHOW, type Line, pickLine, type ViewBoxes, viewBoxes } from "./clearview";
 import { BOARD_ROW_DS, type DsLayout, boardReserve, mapSpan, readInsets } from "./ds";
 import { GlassLens } from "./lens";
-import { PORTAL, UPRIGHT_NAME } from "./portal";
+import { showVibrateSetting } from "./haptics-app";
+import { APP, PORTAL, UPRIGHT_NAME } from "./portal";
 import { type BoardEntry, boardColumns, boardKey, formatKos } from "./board";
 import { TickerQueue, type TickerNews, inkOn } from "./ticker";
 import type { HitArrow, Warning } from "./underfire";
@@ -2532,7 +2533,7 @@ export function createHud(controls: Controls): Hud {
           grid.appendChild(respNote);
           toggle("Aim assist", "aimAssist");
           toggle("Invert flying controls", "invertFly");
-          if (typeof navigator.vibrate === "function" || controls.padConnected) toggle("Vibration", "vibrate");
+          if (showVibrateSetting({ app: APP, vibrateApi: typeof navigator.vibrate === "function", padConnected: controls.padConnected })) toggle("Vibration", "vibrate");
           link("Keyboard & controller", "CHANGE KEYS", openKeys);
           wideRow();
           note("Plays with a keyboard or a game controller too: the arrows or the d-pad move round every menu.");
@@ -3341,7 +3342,7 @@ export function createHud(controls: Controls): Hud {
         at = i;
         items.forEach((b, k) => b.classList.toggle("sel", k === at));
       }
-      el("div", "foot", t).textContent = `${GAME_NAME.toUpperCase()} · v1.1`;
+      el("div", "foot", t).textContent = `${GAME_NAME.toUpperCase()} · v1.2`;
       t.addEventListener("pointerdown", (e) => e.stopPropagation());
     },
     setPlayerName(name) {

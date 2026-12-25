@@ -4,6 +4,8 @@
  * with smooth inverse-distance rolloff so distant pops and confetti naturally
  * get quieter as they get farther away.
  */
+import { Haptics, ImpactStyle } from "@capacitor/haptics";
+import { buzzLength, hapticImpact } from "./haptics-app";
 import { APP } from "./portal";
 import { onSettings, settings } from "./settings";
 
@@ -1095,8 +1097,16 @@ export function buzz(ms: number | number[]): void {
   } catch {
     // No vibration here.
   }
+  // iPhone has no Vibration API: the app uses the Taptic Engine instead.
+  if (APP) {
+    const style = hapticImpact(ms);
+    const impact = style === "HEAVY" ? ImpactStyle.Heavy : style === "MEDIUM" ? ImpactStyle.Medium : ImpactStyle.Light;
+    void Haptics.impact({ style: impact }).catch(() => {
+      // Simulator or a phone with haptics off: the game still plays.
+    });
+  }
   // A pad with rumble motors shakes too, for the buzz's total length.
-  const length = Array.isArray(ms) ? ms.reduce((sum, v, i) => (i % 2 === 0 ? sum + v : sum), 0) : ms;
+  const length = buzzLength(ms);
   try {
     for (const p of navigator.getGamepads?.() ?? []) {
       const motor = p?.vibrationActuator as { playEffect?: (kind: string, o: object) => Promise<unknown> } | null | undefined;
