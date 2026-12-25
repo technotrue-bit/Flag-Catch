@@ -127,11 +127,11 @@ vec4 eyeball(vec3 iris, float px, out float lidded) {
   // The white, warm, shaded round toward its edge.
   vec3 col = vec3(1.0, 0.975, 0.91) * mix(1.0, 0.6, smoothstep(0.6, 1.02, rim));
   // The iris: darker at its edge, and glowing at the bottom, where light that came in at the top comes out.
-  vec2 q = (p - vec2(0.0, -0.06)) / vec2(0.68, 0.84);
+  vec2 q = (p - vec2(0.0, -0.03)) / vec2(0.86, 1.02);
   float d = length(q);
   vec3 glass = iris * mix(1.0, 0.45, smoothstep(0.7, 1.0, d));
   glass += (iris * 1.3 + vec3(0.07, 0.045, 0.09)) * smoothstep(0.05, -0.95, q.y) * (1.0 - smoothstep(0.6, 0.98, d));
-  glass = mix(${vec3(PUPIL)}, glass, smoothstep(1.0 - px * 2.0, 1.0 + px * 2.0, length((p - vec2(0.0, -0.04)) / vec2(0.36, 0.56))));
+  glass = mix(${vec3(PUPIL)}, glass, smoothstep(1.0 - px * 2.0, 1.0 + px * 2.0, length((p - vec2(0.0, -0.02)) / vec2(0.5, 0.72))));
   col = mix(glass, col, smoothstep(1.0 - px * 1.4, 1.0 + px * 1.4, d));
   // The lid's soft shade across the top.
   col *= mix(0.45, 1.0, smoothstep(1.0, 0.3, p.y + 0.3 * p.x * p.x));

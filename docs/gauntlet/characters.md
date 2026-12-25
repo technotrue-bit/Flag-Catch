@@ -199,3 +199,17 @@ How each round is judged: frames are shot headless at High graphics with the HUD
 - **Cost:** the lion has 0.8% more triangles than main's. Drawing it alone at an iPhone's size in software on Normal takes the same within the noise (37.6 ms against 38.9 up close, 29.4 against 28.9 from the game's camera, two runs each). Not timed on a real phone, nor on High for the final version.
 - **Checks:** `npm run check` passes on latest main (9c647a2): 119 files, 1,081 tests.
 - **For next time:** both notes now ask for smaller, dark eyes set into the fur, so try that on the whole cast, with a mouth. Then a dark cap and a pale face for the wolf, and a short, even pile on High.
+
+## Round 22: button eyes and little mouths
+
+- **Changed:**
+  - Every animal with the standard eyes has smaller, darker ones, set further back into its fur. The dark pupil (or colored iris) fills all but a thin rim of white. The far-off crowd's simple eyes match. The goldfish keeps bigger ones.
+  - The lion, wolf and panther have a small stitched mouth under the nose.
+  - The wolf has a dark cap and ears over a pale muzzle and cheeks.
+- **Ship gate (vs round 21, the lion on a phone at Normal and the wolf up close on High):** won both. On the old lion: "no mouth at all ... the lion looks vacant and worried instead of charming." On the old wolf: "small pupils in wide cream eyeballs add a nervous, bug-eyed sideways stare, so the close-up has no personality."
+- **Bar gate (the wolf against the corgi, the lion against the tiger, both on High):** lost both.
+  - The wolf: "Blown-out warm light and noisy, streaky fur flatten the head, cheek tufts, arm and torso into one beige mass ... simple, rounded plush volumes with short, dense, even pile, crisp dark/cream colour blocking, and a soft key-to-shadow gradient with occlusion under the chin and arm."
+  - The lion: "stuck-on parts: oversized glossy black eyes with painted highlights and smudgy dark halos, a hard plastic nose, and a thin wire mouth floating on the muzzle ... sculpt the mouth into the muzzle as a soft crease."
+- **Cost:** 0.7% more triangles on the lion, no extra draws. Drawing it alone at an iPhone's size in software on Normal is the same within the noise (36.3 ms both up close, 27.1 against 27.9 from the game's camera, two runs each). Not timed on a real phone.
+- **Checks:** `npm run check` passes on latest main (a2dc945): 119 files, 1,081 tests. The rest of the cast's faces were looked at up close too, and none broke.
+- **For next time:** High's fur as a short, dense, even pile with softer light-to-shadow, as three rounds of notes have asked. Then the mouth pressed into the muzzle as a crease, a softer nose, and mouths for more of the cast.
