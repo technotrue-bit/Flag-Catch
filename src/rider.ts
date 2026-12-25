@@ -36,7 +36,8 @@ const ROLE_NAMES: Record<Style, string> = {
 export function riderFacts(a: AnimalDef): RiderFacts {
   const cls = a.cls === "land" ? "Land" : a.cls === "water" ? "Water" : "Air";
   let attack: string;
-  if (a.weapon === "net") attack = "Lock-on stun net, and a heal beam";
+  if (a.weapon === "mortar") attack = "Mortar: aim, let go, 7 m splash";
+  else if (a.weapon === "net") attack = "Lock-on stun net, and a heal beam";
   else if (a.special === "healbeam") attack = "Hold-to-heal beam for teammates";
   else if (a.weapon === "minigun") attack = "Confetti minigun in heavy streams";
   else if (a.weapon === "belly") attack = "Belly gun, or sniper: 1, 2, 3, BIG";
@@ -48,7 +49,8 @@ export function riderFacts(a: AnimalDef): RiderFacts {
   else if (a.weapon === "sword") attack = "Sword: half a heart a swing";
   else attack = "Confetti throw with a long arc";
   let special: string;
-  if (a.ability === "grenade") special = "GRENADE: lobbed at a rival ahead";
+  if (a.ability === "launch") special = "JETS or a rocket HELI, off your deck";
+  else if (a.ability === "grenade") special = "GRENADE: lobbed at a rival ahead";
   else if (a.ability === "roar") special = "ROAR: stuns rivals and lifts your team";
   else if (a.ability === "escort") special = "ESCORT: 3 mini-fish rocket escorts";
   else if (a.ability === "healflag") special = "HEAL FLAG: plants a 16 m healing flag";

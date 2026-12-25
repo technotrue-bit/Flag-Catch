@@ -99,6 +99,31 @@ export class Fx {
     this.blasts.muzzle(x, y, z, heading, size, this.amount);
   }
 
+  /**
+   * A cannon going off at (x, y, z), its shell flying (vx, vy, vz): a tongue of fire down the barrel, flame out of its
+   * sides, a smoke ring that opens round the shot and sparks. `size` 1 for a big gun; `open` seen down its own barrel,
+   * where everything is thrown out to the sides of what's aimed at.
+   */
+  cannon(x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, open: boolean): void {
+    this.blasts.cannon(x, y, z, vx, vy, vz, size, open, this.amount);
+  }
+
+  /**
+   * A cannon shell bursting at (x, y, z) on everyone within `reach` meters: a blast, and the ground thrown up in a
+   * column with it. A `big` one's crater burns on for a moment.
+   */
+  shell(x: number, y: number, z: number, reach: number, big: boolean): void {
+    this.blasts.spawn(x, y, z, true, this.amount, reach);
+    this.blasts.column(x, y, z, reach, big, this.amount);
+    this.burst(x, y + 0.4, z, ["#4a3d3a", "#6b5646", "#3a302e", "#ffb347"], big ? 26 : 14, big ? 15 : 11, 20, big ? 0.24 : 0.17);
+  }
+
+  /** A Shark Carrier's deck gun shell: a bomb's fireball with a column of earth standing up out of it. */
+  mortar(x: number, y: number, z: number, reach: number): void {
+    this.blasts.spawn(x, y, z, false, this.amount, reach);
+    this.blasts.column(x, y, z, reach, true, this.amount);
+  }
+
   /** A shot landing at (x, y, z), flying (dx, dz) when it struck, in the color `css`; `big` for a heavy one. */
   hit(x: number, y: number, z: number, dx: number, dz: number, css: string, big: boolean): void {
     this.blasts.hit(x, y, z, dx, dz, css, big, this.amount);
@@ -766,6 +791,7 @@ function lin(css: string, boost = 1): [number, number, number] {
 }
 const SMOKE_TINT = lin("#6f6675");
 const DUST_TINT = lin("#ecdcbc");
+const EARTH_TINT = lin("#6b5240");
 
 /** Explosions, drawn by the GPU from when and how each piece was thrown (see the note above Batch). */
 class Blasts {
@@ -800,7 +826,7 @@ class Blasts {
   /** One explosion at (x, y, z); `small` for a grenade's. `amount` thins the pieces (Calm effects, Low graphics). */
   spawn(x: number, y: number, z: number, small: boolean, amount: number, reach = small ? 5 : 6): void {
     const t = this.time;
-    // One that reaches less than the usual (the Night Bat's big shell) is a smaller, tighter burst.
+    // One that reaches less than the usual (the Night Bat's shells) is a smaller, tighter burst.
     const fit = Math.sqrt(reach / (small ? 5 : 6));
     // No two alike: each bursts out its own way, and ones going off together (a volley of grenades) take turns at big,
     // small and between, so they read as one uneven chain and not a row of copies. Looks only: the shock ring always
@@ -929,6 +955,100 @@ class Blasts {
         const sp = 2 + r() * 3;
         this.trails.add([x + fx * 0.4, y, z + fz * 0.4, t + 0.03], [fx * sp + r() - 0.5, 0.5 + r(), fz * sp + r() - 0.5, 0.35 + r() * 0.3], [0.3 * size, (0.8 + r() * 0.4) * size, SMOKE, r()], [0.75, 0.73, 0.7, 1.2]);
       }
+    }
+  }
+
+  cannon(x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, open: boolean, amount: number): void {
+    const t = this.time;
+    const r = Math.random;
+    const l = Math.hypot(vx, vy, vz) || 1;
+    const [ux, uy, uz] = [vx / l, vy / l, vz / l];
+    // Two ways square to the barrel: level, and up over it.
+    const flat = Math.hypot(ux, uz) || 1;
+    const [ax, az] = [uz / flat, -ux / flat];
+    const [bx, by, bz] = [uy * az, uz * ax - ux * az, -uy * ax];
+    // Down its own barrel it all starts a few meters out, clear of the eye.
+    const at = open ? 3.4 : 0;
+    const [ox, oy, oz] = [x + ux * at, y + uy * at, z + uz * at];
+    const round = (a: number): [number, number, number] => {
+      const [c, s] = [Math.cos(a), Math.sin(a)];
+      return [ax * c + bx * s, by * s, az * c + bz * s];
+    };
+    this.glow.add([ox, oy, oz, t], [0, 0, 0, open ? 0.05 : 0.09], [0.9 * size, (open ? 1.5 : 3) * size, FLASH, r()], [1.4, 0.7, 0.2, 0.4]);
+    this.glow.add([ox, oy, oz, t], [0, 0, 0, open ? 0.14 : 0.2], [1.6 * size, (open ? 3 : 5) * size, HALO, r()], [0.8, 0.3, 0.06, 0.6]);
+    // The tongue down the barrel (not at your own eye), a few licks end to end so it lies along the shot's own way; and
+    // jets of flame out round it.
+    for (let i = 0; i < 4 && !open; i++) {
+      const on = i * 1.15 * size;
+      this.glow.add([ox + ux * on, oy + uy * on, oz + uz * on, t + i * 0.012], [ux * 7 * size, uy * 7 * size, uz * 7 * size, 0.15 - i * 0.015], [2.3 * size, (1.3 - i * 0.2) * size, LICK, r()], [0, 0, 0, 0]);
+    }
+    // No two the same length, or it's a flower and not a blast.
+    const jets = Math.round((open ? 11 : 7) * (0.5 + 0.5 * amount));
+    const turn = r() * Math.PI * 2;
+    for (let i = 0; i < jets; i++) {
+      const [sx, sy, sz] = round(turn + ((i + r() * 1.1) / jets) * Math.PI * 2);
+      const [out, on] = open ? [6, 1] : [3.2, 3.4];
+      const long = open ? 0.35 + r() * r() * 1.5 : 0.75 + r() * 0.6;
+      const sp = size * (0.6 + long * 0.6);
+      const rim = (open ? 0.35 + r() * 0.35 : 0.1) * size;
+      this.glow.add(
+        [ox + sx * rim, oy + sy * rim, oz + sz * rim, t],
+        [(sx * out + ux * on) * sp, (sy * out + uy * on) * sp, (sz * out + uz * on) * sp, 0.1 + r() * 0.06],
+        [(open ? 1.3 : 1.9) * long * size, (open ? 0.3 + 0.2 * long : 0.7) * size, LICK, r()],
+        [0, 0, 0, 0],
+      );
+    }
+    // The smoke ring: opens outward round the shot, so it frames what's aimed at and never covers it.
+    const ring = Math.max(5, Math.round((open ? 14 : 11) * amount));
+    for (let i = 0; i < ring; i++) {
+      const [sx, sy, sz] = round(((i + r() * 0.5) / ring) * Math.PI * 2);
+      const out = (open ? 5.5 : 3.6) * size * (0.85 + r() * 0.3);
+      const on = open ? 0.5 : 2.4 * size;
+      const rim = (open ? 0.9 : 0.25) * size;
+      this.trails.add(
+        [ox + sx * rim, oy + sy * rim, oz + sz * rim, t + 0.02],
+        [sx * out + ux * on, sy * out + uy * on, sz * out + uz * on, (open ? 0.28 : 0.55) + r() * 0.2],
+        [0.35 * size, (0.8 + r() * 0.4) * size, SMOKE, r()],
+        [0.72, 0.66, 0.62, 1.2],
+      );
+    }
+    // Sparks, ahead of it in a cone.
+    const sparks = Math.max(3, Math.round(12 * size * amount));
+    for (let i = 0; i < sparks; i++) {
+      const [sx, sy, sz] = round(r() * Math.PI * 2);
+      const wide = open ? 7 + r() * 8 : r() * 7;
+      const sp = 14 + r() * 16;
+      this.glow.add([ox, oy, oz, t], [ux * sp + sx * wide, uy * sp + sy * wide, uz * sp + sz * wide, 0.14 + r() * 0.16], [0.3 * size, 0.1 * size, SPARK, r()], [2.4, 1.1, 0.25, 1]);
+    }
+  }
+
+  /** The ground a shell throws up: earth and smoke in a column, and for a `big` one flames left in its crater. */
+  column(x: number, y: number, z: number, reach: number, big: boolean, amount: number): void {
+    const t = this.time;
+    const r = Math.random;
+    const s = Math.sqrt(reach / 5);
+    if (isWater(x, z)) return;
+    const n = Math.max(4, Math.round((big ? 14 : 8) * amount));
+    for (let i = 0; i < n; i++) {
+      const a = r() * Math.PI * 2;
+      const lean = r() * 1.6 * s;
+      const up = (6 + (i / n) * (big ? 13 : 8)) * s;
+      this.puffs.add(
+        [x + Math.cos(a) * 0.3 * s, y + 0.3, z + Math.sin(a) * 0.3 * s, t + 0.02 + r() * 0.05],
+        [Math.cos(a) * lean, up, Math.sin(a) * lean, 0.6 + r() * 0.45],
+        [0.6 * s, (1.1 + r() * 0.7) * s, SMOKE, r()],
+        [EARTH_TINT[0], EARTH_TINT[1], EARTH_TINT[2], 0.6],
+      );
+    }
+    if (!big) return;
+    // Flames licking on round the crater, dying down.
+    const fires = Math.round(12 * amount);
+    for (let i = 0; i < fires; i++) {
+      const a = r() * Math.PI * 2;
+      const d = Math.sqrt(r()) * reach * 0.5;
+      const [fx, fz] = [x + Math.cos(a) * d, z + Math.sin(a) * d];
+      const late = r() * 0.8;
+      this.glow.add([fx, surfaceHeight(fx, fz) + 0.05, fz, t + 0.25 + late], [0, 0.8, 0, 0.35 + r() * 0.25], [(1.5 - late * 0.8) * s, 0.75 * s, LICK, r()], [0, 0, 0, 0]);
     }
   }
 

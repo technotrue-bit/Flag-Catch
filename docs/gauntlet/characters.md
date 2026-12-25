@@ -159,3 +159,75 @@ How each round is judged: frames are shot headless at High graphics with the HUD
   - The wolf: "fine, high-contrast speckle spread evenly over smooth balls and hard cone ears, with a gritty, pixelated edge, so it reads as static on plastic instead of soft plush. Group the strands into larger, softer tufts of varied length (especially on the ears, cheeks and outline) and cut the strand-to-strand contrast so smooth light-to-shadow gradients carry the form."
   - The lion: "the mane is a cluster of smooth, inflated lobes with thin streaky grooves and a speckled, pixelated edge."
 - **For next time:** High's fur itself: softer, bigger tufts and a soft edge, less strand contrast. Then Normal's outline, then the mane in fat, rounded clumps. The goldfish still has its old eyes: it builds its own, on the sides of its head.
+
+## Round 20: soft tufts
+
+- **Why:** round 19's bar judge wanted High's strands grouped "into larger, softer tufts of varied length (especially on the ears, cheeks and outline)" with less contrast between them, and Normal's outline was still a smooth line.
+- **Changed (the shapes, all graphics levels):**
+  - The wolf has soft pointed ears, pale inside and dark at the tips, a husky's ruff on its cheeks and a pale bib. The panther has soft ears, short cheek tufts and a tufted chest.
+  - The mammoth wears a woolly saddle with a ragged fringe hanging over its seat, where it had a row of lumps. That's the side players look at all match.
+  - The lion's tail ends in one full tuft, and the spiky crest on furry heads is a small soft cowlick.
+  - The goldfish has a plump sculpted body, a round mouth, and the same glassy eyes as everyone else, on the sides of its head. It blinks now.
+- **Changed (the fur, High):** about half the light and dark between strands, quieter muzzles, and the shells melt together where they turn edge-on instead of ending in dashes. Pale fur keeps its shading in full sun.
+- **How:** a tuft is a cone with round ends, joined into the sculpted skin like any other part (`lock` in `src/critters.ts`, `tip` in `src/sculpt.ts`), so it needs no extra draws and shows on Normal and Low too. It carries its direction, and the fur is combed along it. A tip can be finer than the sculpting grid, which left flat-topped stumps, so the triangles there are split once more.
+- **The bat:** its tufts were dropped. The bat became a bomber pilot on main while this was being built, and keeps that design as it is.
+- **Cost:** no extra draws. Drawing one animal alone at an iPhone's size in software (two runs each): the mammoth on Normal takes the same within the noise (44.2 ms against 43.4 up close, 34.2 against 34.1 from the game's camera, 4% more triangles). The wolf on High takes about 13% longer up close (80.4 ms against 70.9) and 8% from the game's camera (67.3 against 62.5), as there's more fur to grow. Not timed on a real phone.
+- **Ship gate (vs main: the mammoth on a phone at Normal from the game's own camera, the wolf up close on High):** won both. On main's mammoth: "a smooth, coconut-like ball with wood-grain fur streaks ... a cluster of hard, bun-like lumps, so at phone size it reads as a bear or monkey in a cap." On main's wolf: "a plain egg-shaped dome topped with three stiff spikes and two small, dark, scaly-textured ears ... thorns and horns instead of a soft wolf." Main got new lighting between this gate and the push. I reshot both pairs on it and the difference still holds, but they weren't judged again.
+- **Bar gate (the wolf against the corgi, the mammoth against the bison, both on High):** lost both.
+  - The wolf: "Hot yellow key and bloom clip the muzzle and flatten the cheeks and ears into the same beige, while oversized glossy eyeballs sit on the surface like stuck-on plastic. Pull exposure and bloom down, restore clear grey/white fur markings with soft shadow gradients, and use smaller, dark eyes seated into the fur."
+  - The mammoth: "coarse, clumped, scaly noise with harsh light/dark streaks, not short soft plush pile ... Replace it with fine, short, even fuzz with low-contrast albedo and smooth, wrapped shading over simpler rounded volumes, and rebuild the tusks, which are blown-out, disjointed straight capsules, as single smooth curves."
+- **For next time:** the lion's mane in fat, rounded clumps, as planned. Then a finer, quieter pile on the wide smooth parts of a coat (the mammoth still looks scaly), pale fur that doesn't clip in the sun, and the mammoth's tusks as one curve each.
+- **Checks:** `npm run check` passes with main (fd10d58) merged in: 113 files, 1,032 tests.
+
+## Round 21: the lion's mane
+
+- **Changed:**
+  - The mane is rebuilt from a few big, soft clumps with round tips, dark rust at the roots that rim the face and warm orange at the tips. A front ring wraps the whole face, a bigger one fans out behind it, and the back falls from the crown in two layers that end above the scarf. The nub on top is gone and the ears stand clear in front.
+  - Pale fur keeps its shape in full sun: the coat's light eases off sooner before it burns out (`src/plush.ts`). It shows on the wolf's muzzle and the lion's paws and belly.
+  - The wolf's eyes are smaller and its fur is a cooler grey. The panther loses its crest, which looked like spikes from behind.
+- **Ship gates (vs main, each with a new judge):**
+  1. The lion on a phone at Normal from the game's own camera, and up close on High: won from behind, lost up close. "Swept back off the head like a windblown hairdo ... Wrap full, rounded mane volume all the way around the face." The front ring got wider, fatter and further forward.
+  2. The same two shots: won both.
+  3. After easing the pale fur and moving to the latest main, the lion on a phone and the wolf up close: the wolf won ("the muzzle and lower face are blown out to a near-white cream" on main's), the lion lost. "A dull brown cap of small, hard, clay-like knobs ... hides the blue collar ... Merge the knobs into a few big, soft, rounded tufts with a brighter, saturated orange." So the clumps got fewer, bigger and brighter, and their lower edge went up.
+  4. The lion's two shots again: won both. On main's from behind: "one smooth, flat-bottomed dome with a small stray nub on top ... a mushroom cap or an afro wig". Up close: "a ring of smooth, inflated balloon lobes with only faint, noisy fur grain".
+- **Found on the way:**
+  - A tuft shorter than it narrows has no solution, and it turned the whole lion black. The tuft builder now stops that for every tuft, and a test checks that every corner of every animal is a real number.
+  - The finer triangles at tuft tips made the lion 38% heavier. Only tips about as fine as the sculpting grid need them, so fat ones now go without.
+- **Bar gate (the wolf against the corgi, the lion against the tiger, both on High):** lost both, on the first mane and again on the final version. The final notes:
+  - The wolf: "muzzle, cheeks, ear interiors and chest share nearly the same warm value ... Re-block it into clean, high-contrast colour masses (dark grey cap, crisp white muzzle and chest) on simple rounded volumes with short, even plush pile, and swap the hard, bulging ringed eyeballs for smaller, dark, inset button eyes."
+  - The lion: "oversized, glossy white eyeballs with hard plastic lids ... Shrink and inset the eyes into the fur with soft contact occlusion and add a sculpted mouth line; also break up the mane, which reads as smooth, over-saturated orange balloon lobes."
+- **Cost:** the lion has 0.8% more triangles than main's. Drawing it alone at an iPhone's size in software on Normal takes the same within the noise (37.6 ms against 38.9 up close, 29.4 against 28.9 from the game's camera, two runs each). Not timed on a real phone, nor on High for the final version.
+- **Checks:** `npm run check` passes on latest main (9c647a2): 119 files, 1,081 tests.
+- **For next time:** both notes now ask for smaller, dark eyes set into the fur, so try that on the whole cast, with a mouth. Then a dark cap and a pale face for the wolf, and a short, even pile on High.
+
+## Round 22: button eyes and little mouths
+
+- **Changed:**
+  - Every animal with the standard eyes has smaller, darker ones, set further back into its fur. The dark pupil (or colored iris) fills all but a thin rim of white. The far-off crowd's simple eyes match. The goldfish keeps bigger ones.
+  - The lion, wolf and panther have a small stitched mouth under the nose.
+  - The wolf has a dark cap and ears over a pale muzzle and cheeks.
+- **Ship gate (vs round 21, the lion on a phone at Normal and the wolf up close on High):** won both. On the old lion: "no mouth at all ... the lion looks vacant and worried instead of charming." On the old wolf: "small pupils in wide cream eyeballs add a nervous, bug-eyed sideways stare, so the close-up has no personality."
+- **Bar gate (the wolf against the corgi, the lion against the tiger, both on High):** lost both.
+  - The wolf: "Blown-out warm light and noisy, streaky fur flatten the head, cheek tufts, arm and torso into one beige mass ... simple, rounded plush volumes with short, dense, even pile, crisp dark/cream colour blocking, and a soft key-to-shadow gradient with occlusion under the chin and arm."
+  - The lion: "stuck-on parts: oversized glossy black eyes with painted highlights and smudgy dark halos, a hard plastic nose, and a thin wire mouth floating on the muzzle ... sculpt the mouth into the muzzle as a soft crease."
+- **Cost:** 0.7% more triangles on the lion, no extra draws. Drawing it alone at an iPhone's size in software on Normal is the same within the noise (36.3 ms both up close, 27.1 against 27.9 from the game's camera, two runs each). Not timed on a real phone.
+- **Checks:** `npm run check` passes on latest main (a2dc945): 119 files, 1,081 tests. The rest of the cast's faces were looked at up close too, and none broke.
+- **For next time:** High's fur as a short, dense, even pile with softer light-to-shadow, as three rounds of notes have asked. Then the mouth pressed into the muzzle as a crease, a softer nose, and mouths for more of the cast.
+
+## Round 23: markings you can see while driving
+
+- **Why:** players see their animal from behind, about 10 m back, nearly all match. Lined up from that camera, the wolf was a plain ball with no tail, the panther and penguin were dark blobs, and the croc was one flat green.
+- **Changed:**
+  - The wolf has a dark saddle down its back between paler sides, and a big bushy tail with a white tip, held to one side.
+  - The panther is midnight blue with pale spots over its back and pale backs to its ears.
+  - The penguin is navy with gold patches on the sides of its head.
+  - The croc has a row of yellow spikes from its nape down its tail, on a darker stripe. The old ones were half buried.
+- **Found on the way:** dark blue fur came out brown whatever its color. The soft sheen on every coat was mixed 40% toward white and then lit by the yellow sun, and on a dark coat that thin layer outshone the coat itself. It takes the coat's own hue now (`src/plush.ts`), on every soft animal.
+- **Ship gate (vs round 22, the wolf and the croc on a phone at Normal from the game's own camera):** won both. On the old wolf: "a tailless, uniformly brown egg with ears, so nothing says wolf". On the old croc: "a bare, smooth green back ... a shiny plastic frog". The panther and penguin weren't judged.
+- **Team colors:** the hats, scarves, bands and stripes didn't change. The four new animals were looked at from the driving camera in blue and in red, and both are as easy to spot as before.
+- **Bar gate (the wolf against the corgi, the penguin against the duck, both on High):** lost both.
+  - The wolf: "The shells break into noisy, dithered speckle at the ears, cheeks and collar, and blown-out warm light merges the head, arms and torso into a muddy beige mass."
+  - The penguin: "a smooth, plastic-looking egg with a ball head and faceted paddle flippers stuck on ... one continuous squashy body with flippers blended in at the shoulder, add a short felt/fuzz surface with soft rim falloff, and give the white belly and face a clean, deliberate edge."
+- **Cost:** no extra draws. Triangles against round 22: wolf +5.9% (its tail), panther +0.1%, croc +1.7%. Drawing each alone at an iPhone's size in software on Normal is the same within the noise, from the game's camera: wolf 24.6 ms against 25.7 and croc 21.0 against 20.5 (one run each), panther 22.0 against 21.3 (three runs each). Not timed on a real phone.
+- **Checks:** `npm run check` passes on latest main (70a9c56): 119 files, 1,081 tests.
+- **For next time:** High's fur as a short, dense, even pile (now asked for four rounds running). Then feathers: a felt surface for the penguin and the birds, rounder flippers and beaks, and a clean edge to its white belly.

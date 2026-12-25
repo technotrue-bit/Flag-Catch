@@ -52,6 +52,10 @@ const ART = {
   lock: art(`<path d="M20 30V20a12 12 0 0 1 24 0v10" stroke="#ffd166" stroke-width="7"/><path d="M12 28h40v30H12z" fill="#ffd166" stroke="none"/><path d="M32 38v10" stroke-width="6"/>`),
   sun: art(`<path d="m32 2 6 9 10-4 1 11 11 1-4 10 7 7-10 5 2 11-11-1-4 10-8-7-8 7-4-10-11 1 2-11-10-5 7-7-4-10 11-1 1-11 10 4z" fill="#ffd166"/><circle cx="32" cy="32" r="12" fill="#fff3c4"/>`),
   moon: art(`<path d="M42 6a27 27 0 1 0 16 36A22 22 0 0 1 42 6z" fill="#fff3c4"/>`),
+  jet: art(`<path d="M32 3c5 6 7 13 7 21l20 17v7l-20-5-2 9 7 6v4l-12-3-12 3v-4l7-6-2-9-20 5v-7l20-17c0-8 2-15 7-21z" fill="#fffaf0"/><path d="M32 12c2 4 3 7 3 11h-6c0-4 1-7 3-11z" fill="#8fd3ff" stroke-width="3"/><path d="M11 43 5 45v3l8-2M53 43l6 2v3l-8-2" stroke="#ff5b7b" stroke-width="4"/>`),
+  heli: art(`<path d="M6 12h52M32 12v8" stroke-width="9"/><path d="M6 12h52" stroke="#ffe066" stroke-width="4"/><path d="M40 28h20v6l-18 4M58 22v16" fill="#fffaf0"/><path d="M8 36c0-10 8-16 20-16h8c6 0 10 5 10 12 0 10-7 16-18 16H20C12 48 8 43 8 36z" fill="#fffaf0"/><path d="M10 34c1-6 6-9 14-9v11H10z" fill="#8fd3ff" stroke-width="3"/><path d="M10 57h34M20 48v8M34 47v9"/>`),
+  mortar: art(`<path d="M17 45 34 14l15 8-15 32z" fill="#7d8794"/><path d="m31 11 21 11-4 8-21-11z" fill="#cdd6f4"/><path d="M6 58c0-10 7-16 17-16s18 6 18 16z" fill="#fffaf0"/><circle cx="54" cy="8" r="5" fill="${INK}"/><path d="M46 12c-2-4-1-8 1-10M58 17c3 1 5 0 6-2" stroke="#ffb347"/>`),
+  ship: art(`<path d="M4 36h56l-8 18H14z" fill="#fffaf0"/><path d="M34 36V16h12v20M38 16V6" fill="#8fd3ff"/><path d="M10 36c2-9 9-15 17-17-2 6-1 12 1 17z" fill="#cdd6f4"/><path d="M4 60c6-5 10-5 14 0 6-5 10-5 14 0 6-5 10-5 14 0 6-5 10-5 14 0" stroke="#bff3ff" stroke-width="5"/>`),
   nuke: art(`<circle cx="32" cy="32" r="27" fill="#ffd23d"/><g fill="${INK}" stroke-width="2"><path d="M27 23 18 8a28 28 0 0 1 28 0l-9 15a10 10 0 0 0-10 0z"/><path d="M42 32h17a28 28 0 0 1-14 24l-8-15a10 10 0 0 0 5-9z"/><path d="M22 32H5a28 28 0 0 0 14 24l8-15a10 10 0 0 1-5-9z"/></g><circle cx="32" cy="32" r="5" fill="${INK}"/>`),
 };
 export type HudArt = keyof typeof ART;
@@ -65,6 +69,12 @@ const BY_WORD: Array<[RegExp, HudArt | null]> = [
   [/NUKE$|NUKEAWAY/, "nuke"],
   [/BELLY|TOTURRET/, "bullets"],
   [/SNIP(E|ING)|BIG SHOT/, "scope"],
+  // The Shark Carrier's ship, and the way back to it.
+  [/JETS$/, "jet"],
+  [/HELI$/, "heli"],
+  [/SHIP$|^BANK/, "ship"],
+  [/MORTAR|LET GO TO/, "mortar"],
+  [/MACHINE/, "bullets"],
   [/^ITEM/, "gift"],
   [/SALVO/, "rocket"],
   [/LOCKED|LOCKING|TARGET|^COOL/, null],

@@ -1,0 +1,195 @@
+/**
+ * What the rides are made of. The animals' own light (plush.ts) draws every
+ * hard part as the same matte toy plastic; this adds the materials a vehicle
+ * is told apart by, on top of it:
+ *
+ * - PAINT: clearcoat over color. A tight glint of the sun, and the sky and
+ *   ground mirrored in it, stronger toward the edges, with the horizon as a
+ *   line that slides over the bodywork as the ride turns.
+ * - STEEL: bare metal, mirroring the same sky in its own color.
+ * - LAMP: a light that's on.
+ *
+ * Which one a part is rides in aSoft, in the gap between plastic (0) and an
+ * eye's gloss (-1), so it costs no memory and no draws. The mirrored sky is
+ * the scene's own fill light, so it follows the time of day.
+ */
+import * as THREE from "three";
+
+export const PAINT = -0.2;
+export const STEEL = -0.4;
+export const LAMP = -0.6;
+
+const near = (code: number) => `step( abs( vSoft - (${code.toFixed(2)}) ), 0.05 )`;
+
+/** Goes after the plush light's own functions, which it calls. */
+export const RIDE_LIGHTS = /* glsl */ `
+void RE_Direct_Ride( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in ToonMaterial material, inout ReflectedLight reflectedLight ) {
+	RE_Direct_Toon( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+	float paint = ${near(PAINT)};
+	float steel = ${near(STEEL)};
+	if ( paint + steel > 0.5 ) {
+		float nh = max( dot( geometryNormal, normalize( directLight.direction + geometryViewDir ) ), 0.0 );
+		float lit = ( 1.0 - vInk ) * smoothstep( 0.0, 0.15, dot( geometryNormal, directLight.direction ) );
+		vec3 glint = paint * vec3( pow( nh, 260.0 ) * 0.9 + pow( nh, 40.0 ) * 0.1 ) + steel * mix( material.diffuseColor, vec3( 1.0 ), 0.3 ) * pow( nh, 60.0 ) * 0.5;
+		reflectedLight.directDiffuse += glint * lit * directLight.color;
+	}
+}
+
+void RE_IndirectDiffuse_Ride( const in vec3 irradiance, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in ToonMaterial material, inout ReflectedLight reflectedLight ) {
+	RE_IndirectDiffuse_Toon( irradiance, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+	float paint = ${near(PAINT)};
+	float steel = ${near(STEEL)};
+	#if NUM_HEMI_LIGHTS > 0
+	if ( paint + steel > 0.5 ) {
+		float up = dot( reflect( - geometryViewDir, geometryNormal ), hemisphereLights[ 0 ].direction );
+		// Brightest just over the horizon, deep blue overhead.
+		vec3 sky = hemisphereLights[ 0 ].skyColor * mix( vec3( 2.3 ), vec3( 0.35, 0.5, 0.8 ), smoothstep( 0.0, 0.85, up ) );
+		vec3 mirror = mix( hemisphereLights[ 0 ].groundColor * 0.35, sky, smoothstep( -0.04, 0.08, up ) ) * RECIPROCAL_PI;
+		float edge = pow( 1.0 - clamp( dot( geometryNormal, geometryViewDir ), 0.0, 1.0 ), 4.0 );
+		vec3 share = paint * vec3( 0.22 + 0.6 * edge ) + steel * mix( material.diffuseColor, vec3( 1.0 ), edge ) * 0.75;
+		reflectedLight.indirectDiffuse += share * mirror * ( 0.35 + 0.65 * vOcc ) * ( 1.0 - vInk );
+	}
+	#endif
+	reflectedLight.indirectDiffuse += ${near(LAMP)} * material.diffuseColor * 0.85 * ( 1.0 - vInk );
+}
+
+#undef RE_Direct
+#undef RE_IndirectDiffuse
+#define RE_Direct RE_Direct_Ride
+#define RE_IndirectDiffuse RE_IndirectDiffuse_Ride
+`;
+
+export type P3 = readonly [number, number, number];
+
+/**
+ * One solid through a row of rings (each the same number of corners, in the
+ * same order), closed at both ends: bodywork that tapers, swells and curves.
+ * Edges sharper than `crease` radians stay crisp; the rest are smooth.
+ */
+export function loft(rings: ReadonlyArray<ReadonlyArray<P3>>, crease = 0.6): THREE.BufferGeometry {
+  const n = rings[0].length;
+  const tris: P3[] = [];
+  for (let r = 0; r + 1 < rings.length; r++) {
+    for (let k = 0; k < n; k++) {
+      const a = rings[r][k];
+      const b = rings[r][(k + 1) % n];
+      const c = rings[r + 1][(k + 1) % n];
+      const d = rings[r + 1][k];
+      tris.push(a, b, c, a, c, d);
+    }
+  }
+  const mid = (ring: ReadonlyArray<P3>): P3 => [0, 1, 2].map((i) => ring.reduce((s, p) => s + p[i], 0) / n) as unknown as P3;
+  const [first, last] = [rings[0], rings[rings.length - 1]];
+  const [m0, m1] = [mid(first), mid(last)];
+  for (let k = 0; k < n; k++) {
+    tris.push(m0, first[(k + 1) % n], first[k]);
+    tris.push(m1, last[k], last[(k + 1) % n]);
+  }
+  // Rings may run either way: wind it so its faces look out.
+  let volume = 0;
+  for (let t = 0; t < tris.length; t += 3) {
+    const [a, b, c] = [tris[t], tris[t + 1], tris[t + 2]];
+    volume += a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0]);
+  }
+  if (volume < 0) for (let t = 0; t < tris.length; t += 3) [tris[t + 1], tris[t + 2]] = [tris[t + 2], tris[t + 1]];
+  return creased(tris, crease);
+}
+
+/** Triangles with a normal per corner: averaged with the faces round that corner that lean less than `crease` from its own. */
+function creased(tris: P3[], crease: number): THREE.BufferGeometry {
+  const face: THREE.Vector3[] = [];
+  const at = new Map<string, number[]>();
+  const key = (p: P3) => p.map((v) => Math.round(v * 1e4)).join(",");
+  const keep: P3[] = [];
+  const [a, b, c] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  for (let t = 0; t < tris.length; t += 3) {
+    a.set(...tris[t]);
+    b.set(...tris[t + 1]).sub(a);
+    c.set(...tris[t + 2]).sub(a);
+    // Its length is its area, so bigger faces count for more. Slivers with none are left out.
+    const nor = new THREE.Vector3().crossVectors(b, c);
+    if (nor.lengthSq() < 1e-14) continue;
+    for (let k = 0; k < 3; k++) {
+      const id = key(tris[t + k]);
+      if (!at.has(id)) at.set(id, []);
+      at.get(id)!.push(face.length);
+      keep.push(tris[t + k]);
+    }
+    face.push(nor);
+  }
+  const cos = Math.cos(crease);
+  const normal = new Float32Array(keep.length * 3);
+  for (let i = 0; i < keep.length; i++) {
+    const own = face[Math.floor(i / 3)];
+    a.set(0, 0, 0);
+    for (const f of at.get(key(keep[i]))!) if (face[f].dot(own) >= cos * face[f].length() * own.length()) a.add(face[f]);
+    a.normalize().toArray(normal, i * 3);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(keep.flat()), 3));
+  g.setAttribute("normal", new THREE.BufferAttribute(normal, 3));
+  return g;
+}
+
+/** A slice across a hull at `z`: half its width at the belly, at its widest and at the deck's edge, and the heights of each. */
+export interface Slice {
+  z: number;
+  belly: number;
+  wide: number;
+  deck: number;
+  low: number;
+  line: number;
+  top: number;
+  /** How much higher the middle of the deck is than its edge. */
+  crown?: number;
+}
+
+/** A symmetrical hull through `slices`, front to back, with a hard character line along its widest part. */
+export function hull(slices: readonly Slice[]): THREE.BufferGeometry {
+  return loft(
+    slices.map((s) => {
+      const crown = s.crown ?? 0.03;
+      const side: P3[] = [
+        [s.belly, s.low, s.z],
+        [s.wide * 0.97, s.low + (s.line - s.low) * 0.45, s.z],
+        [s.wide, s.line, s.z],
+        [s.wide * 0.965, s.line + 0.025, s.z],
+        [s.deck + (s.wide - s.deck) * 0.3, s.top - 0.035, s.z],
+        [s.deck, s.top, s.z],
+        [s.deck * 0.5, s.top + crown * 0.75, s.z],
+      ];
+      return [...side, [0, s.top + crown, s.z] as P3, ...side.map(([x, y, z]) => [-x, y, z] as P3).reverse()];
+    }),
+    0.35,
+  );
+}
+
+/** A band laid along the middle of a hull's deck, `half` wide each side and `lift` above it. */
+export function band(slices: readonly Slice[], half: number, lift: number): THREE.BufferGeometry {
+  return loft(slices.map(({ z, top, crown = 0.03, deck }) => {
+    const y = top + crown * (1 - 0.25 * Math.min(1, half / (deck * 0.5)));
+    return [[half, y - 0.04, z], [half, y + lift, z], [0, top + crown + lift, z], [-half, y + lift, z], [-half, y - 0.04, z]] as P3[];
+  }));
+}
+
+/**
+ * A fender flared out over a wheel, `r` from the axle to its underside, reaching `w` out to `side` (1 or -1). Its
+ * outer edge draws in toward its two ends and rolls down into a lip. `trim` gives just the dark edging round the lip.
+ */
+export function flare(r: number, w: number, side: number, from: number, to: number, trim = false): THREE.BufferGeometry {
+  const steps = 14;
+  const rings: P3[][] = [];
+  for (let k = 0; k <= steps; k++) {
+    const u = k / steps;
+    const a = from + (to - from) * u;
+    const taper = 0.6 + 0.4 * Math.sin(Math.PI * u) ** 0.55;
+    const reach = w * taper;
+    const at = (x: number, out: number): P3 => [side * x, Math.sin(a) * (r + out), Math.cos(a) * (r + out)];
+    rings.push(
+      trim
+        ? [at(reach - 0.035, -0.055), at(reach - 0.035, 0.0), at(reach + 0.02, 0.0), at(reach + 0.028, -0.03), at(reach + 0.015, -0.062)]
+        : [at(0, 0), at(0, 0.085), at(reach * 0.55, 0.075), at(reach * 0.86, 0.045), at(reach * 0.97, 0.01), at(reach, -0.03), at(reach - 0.03, -0.03), at(reach * 0.88, 0)],
+    );
+  }
+  return loft(rings, 0.7);
+}

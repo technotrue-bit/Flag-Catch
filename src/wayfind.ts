@@ -42,7 +42,7 @@ type GoalMatch = Pick<Match, "mode" | "flags" | "players" | "controlFlags" | "ba
 type GoalPlayer = Pick<Player, "id" | "team" | "x" | "z" | "carrying" | "out">;
 
 /** What to head for now, or null when nothing in particular. */
-export function pickGoal(m: GoalMatch, me: GoalPlayer): Goal | null {
+export function pickGoal(m: GoalMatch, me: GoalPlayer & { def?: { ship?: boolean } }): Goal | null {
   const mine: Team = me.team;
   const far = (x: number, z: number) => Math.hypot(x - me.x, z - me.z);
   let best: Goal | null = null;
@@ -84,7 +84,10 @@ export function pickGoal(m: GoalMatch, me: GoalPlayer): Goal | null {
   }
   // A flag belongs to the base it sits in or was taken from (`team`); its
   // color is whose it was first (`owner`), which differs in Hoard.
+  // A Shark Carrier's ship can't go and get one: all it can do about flags is shell whoever is running off with yours.
+  const ashore = !me.def?.ship;
   m.flags.forEach((f, i) => {
+    if (!ashore && f.state !== "carried") return;
     if (f.team === mine) {
       if (f.state === "dropped") offer({ kind: "save", x: f.x, z: f.z, label: "SAVE", color: TEAMS[0].color, ref: -1, flag: i });
       else if (f.state === "carried" && m.players[f.carrier]?.team !== mine) {
@@ -114,51 +117,35 @@ export interface Box {
   height: number;
 }
 
-export interface Pad {
-  top: number;
-  right: number;
-  bottom: number;
-  left: number;
-}
-
 export interface MarkerSpot {
+  /** The chip's middle. */
   x: number;
   y: number;
-  /** True when the marker sits over the goal itself. */
-  over: boolean;
   /** Which way its arrow points, radians clockwise from straight up the screen. */
   angle: number;
 }
 
 /**
- * Where the marker goes. `ndc` is the goal projected to the screen
- * (-1..1 each way, `behind` when it's behind the camera); `turn` is which way
- * it lies from where the camera looks, clockwise from straight ahead; `me` is
- * your animal on the screen. On screen and clear of the `pad` margins, the
- * marker sits over the goal. Otherwise it circles your animal at `orbit`
- * pixels, on the goal's side, kept inside the margins.
+ * Where the marker goes: always in a band along the top of the view, so it never stands over your animal or the ground
+ * ahead of it. `ndc` is the goal projected to the screen (-1..1 each way, `behind` when it's behind the camera);
+ * `turn` is which way it lies from where the camera looks, clockwise from straight ahead. While the goal is on screen
+ * the marker stands straight above it and points down at it; otherwise it slides toward the side the goal is on.
+ * `top` is the band's top edge, `half` and `tall` are half the chip's width and height.
  */
-export function placeMarker(
-  ndcX: number,
-  ndcY: number,
-  behind: boolean,
-  turn: number,
-  me: { x: number; y: number },
-  view: Box,
-  pad: Pad,
-  orbit: number,
-): MarkerSpot {
-  const minX = view.left + pad.left;
-  const maxX = view.left + view.width - pad.right;
-  const minY = view.top + pad.top;
-  const maxY = view.top + view.height - pad.bottom;
+export function markerBand(ndcX: number, ndcY: number, behind: boolean, turn: number, view: Box, chip: { top: number; half: number; tall: number }): MarkerSpot {
+  const y = chip.top + chip.tall;
+  const min = view.left + chip.half + 8;
+  const max = view.left + view.width - chip.half - 8;
+  const inside = (x: number) => Math.min(max, Math.max(min, x));
   const sx = view.left + (ndcX * 0.5 + 0.5) * view.width;
   const sy = view.top + (-ndcY * 0.5 + 0.5) * view.height;
-  if (!behind && sx >= minX && sx <= maxX && sy >= minY && sy <= maxY) return { x: sx, y: sy, over: true, angle: Math.PI };
+  if (!behind && Math.abs(ndcX) <= 1 && Math.abs(ndcY) <= 1) {
+    const x = inside(sx);
+    // Level with it or lower, it's still pointed at from above.
+    return { x, y, angle: Math.atan2(sx - x, Math.min(-1, y - sy)) };
+  }
   const a = wrap(turn);
-  const x = Math.min(maxX, Math.max(minX, me.x + Math.sin(a) * orbit));
-  const y = Math.min(maxY, Math.max(minY, me.y - Math.cos(a) * orbit));
-  return { x, y, over: false, angle: a };
+  return { x: inside(view.left + view.width / 2 + Math.sin(a) * view.width * 0.38), y, angle: a };
 }
 
 /** An angle brought into -PI..PI. */

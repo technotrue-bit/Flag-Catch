@@ -3,8 +3,30 @@
  * 60 Hz, so a seed replays the same match and the tests can run it headless.
  */
 import { ANIMALS, type AnimalDef, type Style, canBoost, ceilingOf, cruiseOf, flies, isHeli, isMedicAnimal } from "./animals";
+import {
+  FLEET,
+  HELI,
+  clearHulls,
+  cpuGoesHome,
+  cpuShip,
+  craftDef,
+  craftDown,
+  floatHome,
+  floatShip,
+  hitHull,
+  homeWaters,
+  isCarrier,
+  jetsLeft,
+  mendShip,
+  muster,
+  sailShip,
+  stepLaunch,
+  stepRecall,
+  stowCraft,
+} from "./carrier";
 import { DOGFIGHT, type ShakeHow, bellyBears, duelAim, lostTrack, pilotTurn, prey, shakeOff, stepDogfights, tailPace } from "./dogfight";
 import { mulberry32, type RNG } from "./rng";
+import { type NemesisState, REVENGE_BURST_MULT, REVENGE_BURST_TIME, createNemesisState, recordNemesisKo, resetNemesisState } from "./nemesis";
 import {
   BASE_Z,
   BRIDGES,
@@ -35,6 +57,7 @@ import {
 } from "./terrain";
 import { type WorldDef, worldById } from "./worlds";
 import { type TerrainField, getTerrainField } from "./field";
+import { seaRoom } from "./searoom";
 import { PointGrid, SpatialGrid } from "./spatial";
 import { PLANS, type TeamBrain, newBrain, pickPlan, switchPlan } from "./plans";
 import { allowedAnimals, allowedOn, allowedPick, healerEvery, healersFor, roleFull, roleOf, teamLineup, worldFit } from "./lineup";
@@ -227,9 +250,9 @@ export const tune = {
    * that gun: snipeArc radians forward or back of straight out, and always down, from snipeShallow to snipeSteep below
    * level (it starts at snipeDown), swinging at most snipeSwing radians a second. It finds nobody by itself: every round goes just where it
    * points. The sights come up after snipeSet seconds and the first round goes snipeAim seconds after that. Then it
-   * fires by itself: three rounds snipeGap seconds apart, each worth snipeDamage hearts, then after snipeCharge seconds
-   * one big shell that bursts where it lands for bigShotDamage hearts to everyone within bigShotRadius meters. Then
-   * snipeRest seconds, and round again. Let go for snipeKeep seconds and the count starts over. A roll, a loop or a
+   * fires by itself: three shells snipeGap seconds apart, then after snipeCharge seconds one big one. Every one bursts
+   * where it lands, on every rival within its reach: snipeDamage hearts within snipeRadius meters for the first three,
+   * bigShotDamage within bigShotRadius for the big one. Then snipeRest seconds, and round again. Let go for snipeKeep seconds and the count starts over. A roll, a loop or a
    * boost breaks it off. Near the edge of the map (snipeEdge meters) it comes round by itself, snipeRound radians a
    * second.
    */
@@ -256,9 +279,10 @@ export const tune = {
    * shove. CPU bombers have no sights to lose, and are thrown about as ever.
    */
   snipeBrace: 0.25,
-  snipeDamage: 0.5,
+  snipeDamage: 1,
+  snipeRadius: 2.5,
   bigShotDamage: 2,
-  bigShotRadius: 2,
+  bigShotRadius: 4,
   /**
    * The nuke: nukeKills knockouts made in the bomber earn one, and the BOMB button drops it. The bomber climbs at
    * nukeClimb m/s to nukeHeight, lets it go nukeDropAt seconds in, and may stay up there till nukeRun seconds are out.
@@ -1099,6 +1123,8 @@ export interface Player {
   reversing: boolean;
   /** Kill-leader crown KO payoff timer (4s speed + faster firing). */
   crownBuffT: number;
+  /** Rival Nemesis Revenge Pop speed burst timer (2.5s +28% speed). */
+  revengeBuffT: number;
   /** Axolotl Mercy-style lock-on heal beam target player id (-1 if none) & heal tick accumulator. */
   healTarget: number;
   healTick: number;
@@ -1155,6 +1181,23 @@ export interface Player {
   closePitch: number;
   closeCd: number;
   closeTarget: number;
+  /**
+   * The Shark Carrier (carrier.ts). What it's at the controls of: 0 its ship, 1 its flight of jets, 2 its helicopter;
+   * seconds left of a launch run off the deck, and seconds SHIP has been held to fly home. While its aircraft are out,
+   * where the ship lies at anchor, which way it points, its hearts and how many it has whole; `hp`, `x` and the rest
+   * are the aircraft's. A CPU captain's helmT counts down to its next look at where to station itself. Aboard ship the
+   * deck gun rides on closeYaw (its bearing off the bow), aimPitch (its range, 0 nearest to 1 farthest) and scopeT
+   * (seconds aiming), and loads on throwCd; specialCd is how long till the deck can launch.
+   */
+  craft: number;
+  launchT: number;
+  recallT: number;
+  shipX: number;
+  shipZ: number;
+  shipH: number;
+  shipHp: number;
+  shipMax: number;
+  helmT: number;
   /** When the other team's CPUs last had eyes on this animal, and where the one who saw it stood: teammates within earshot of that spot hear the callout. */
   spotT?: number;
   spotX?: number;
@@ -1241,7 +1284,7 @@ export interface Firecracker {
   /** Axolotl heal cluster bomb (0.5 blast dmg + splits into 3 heal pickups). */
   healCluster?: boolean;
   /** Visual style hint for special projectiles. */
-  style?: "smg" | "pellet" | "shotgun" | "grenade" | "tower" | "minirocket" | "healbomb" | "tracer" | "jetmissile" | "sniper" | "heavy" | "net" | "groundmissile" | "bigshot" | "nuke";
+  style?: "smg" | "pellet" | "shotgun" | "grenade" | "tower" | "minirocket" | "healbomb" | "tracer" | "jetmissile" | "sniper" | "heavy" | "net" | "groundmissile" | "bigshot" | "nuke" | "mortar";
   /** A Mammoth grenade: the id of the first grenade of its volley (a rival takes one hit a volley). */
   volley?: number;
   /** One of a Tank Turtle turret's SALVO: it hits even a rival still flinching from the one before. */
@@ -1399,6 +1442,12 @@ export type SimEvent =
   | { kind: "hopBoost"; x: number; y: number; z: number; player: number; chain: number }
   /** A bomb (or, `small`, a grenade) going off; `reach` is how far it hits, when that isn't one of theirs. */
   | { kind: "boom"; x: number; y: number; z: number; player: number; small?: boolean; reach?: number }
+  /** The Shark Carrier's deck gun goes off. */
+  | { kind: "mortar"; x: number; y: number; z: number; player: number }
+  /** Its aircraft (`craft` 1 the jets, 2 the helicopter) leave the deck, fly home, or are lost, from (x, y, z). */
+  | { kind: "craft"; x: number; y: number; z: number; player: number; by: number; craft: number; how: "launch" | "home" | "lost" }
+  /** Its ship, at anchor with the captain away flying, is hit: `hp` hearts left. */
+  | { kind: "hull"; x: number; y: number; z: number; player: number; by: number; hp: number }
   | { kind: "dive"; x: number; z: number; player: number }
   /** A flyer's barrel roll (dir 1 right, -1 left) or loop. */
   /** A person's flyer lost whoever was chasing it: by a stunt (or flares), by boosting clear, or they gave up. */
@@ -1489,6 +1538,7 @@ export type SimEvent =
   | { kind: "healBombBoom"; x: number; y: number; z: number; player: number }
   | { kind: "healPickup"; x: number; y: number; z: number; player: number }
   | { kind: "crownSlay"; x: number; y: number; z: number; player: number; victim: number }
+  | { kind: "revengePop"; x: number; y: number; z: number; player: number; victim: number }
   | { kind: "burn"; x: number; y: number; z: number; player: number }
   | { kind: "swap"; x: number; y: number; z: number; player: number; from: string; to: string }
   | { kind: "callout"; player: number; team: Team; kindTag: CalloutKind; text: string; x: number; z: number; ping?: boolean }
@@ -1709,6 +1759,8 @@ export interface Match {
   stryker: StrykerState | null;
   /** Current kill leader wearing the floating 3D crown (-1 for none). */
   crownHolder: number;
+  /** Private per-player Rival Nemesis tracker (cleared on Revenge Pop or match end/reset). */
+  nemesis: NemesisState;
   /** True while an enemy homing missile is locked onto player 0. */
   missileLock: boolean;
   /** This step's smoke screens, as x, z pairs (rebuilt each step from the players' smokeT/smokeX/smokeZ). */
@@ -2028,7 +2080,7 @@ export function createMatch(opts: MatchOptions): Match {
   ];
   const pockets = buildSkirmishPockets(field, stations, buildings, mode);
 
-  return {
+  const match: Match = {
     rng,
     seed: opts.seed,
     map,
@@ -2085,6 +2137,7 @@ export function createMatch(opts: MatchOptions): Match {
     horde,
     stryker: null,
     crownHolder: initialCrown,
+    nemesis: createNemesisState(),
     missileLock: false,
     smokes: [],
     missileLockAngle: 0,
@@ -2101,6 +2154,14 @@ export function createMatch(opts: MatchOptions): Match {
     overtime: false,
     brains,
   };
+  // A carrier starts out at sea, off a flank of its own half (yours and your rival's across from each other).
+  const ships: [number, number] = [0, 0];
+  for (const p of players) {
+    if (!p.def.ship || p.out > 0) continue;
+    const [sx, sz] = homeWaters(match, p.team, ships[p.team]++ % 2 === 0 ? 1 : -1);
+    floatShip(match, p, sx, sz);
+  }
+  return match;
 }
 
 /** Build spread-out battlefield skirmish pockets across flanks, ridges, bridges, stations, and buildings. */
@@ -2383,6 +2444,7 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     grenadeMag: -1,
     reversing: false,
     crownBuffT: 0,
+    revengeBuffT: 0,
     healTarget: -1,
     healTick: 0,
     diveWasHeld: false,
@@ -2409,6 +2471,15 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     closePitch: 0,
     closeCd: 0,
     closeTarget: -1,
+    craft: 0,
+    launchT: 0,
+    recallT: 0,
+    shipX: x,
+    shipZ: z,
+    shipH: heading,
+    shipHp: 0,
+    shipMax: 0,
+    helmT: 0,
     spotT: -1e9,
     spotX: 0,
     spotZ: 0,
@@ -2485,6 +2556,7 @@ export function rideFull(m: Match, playerId: number, animalId: string): boolean 
 export function setAnimal(p: Player, animalId: string): void {
   const def = ANIMALS[animalId];
   if (def) {
+    stowCraft(p);
     // Hearts follow the ride (the Mammoth and Tank Turtle carry an extra one), on whatever the mode gives everyone.
     const base = p.maxHp - heartsFor(p.def, 0);
     p.maxHp = heartsFor(def, base);
@@ -2687,6 +2759,7 @@ export function restoreMatch(m: Match, raw: unknown): boolean {
     const fresh = { ...p };
     const saved = s.players![i];
     Object.assign(p, saved, { def: ANIMALS[saved.def] });
+    if (p.def.ship && p.craft > 0) p.def = craftDef(p.craft);
     // v1.0 rule: enforce Axolotl-only medic even when restoring older checkpoints.
     p.medic = isMedicAnimal(p.def.id);
     if (saved.mind && typeof saved.mind === "object" && typeof saved.mind.seed === "number") {
@@ -2775,6 +2848,7 @@ function queryPlayers(m: Match, x: number, z: number, radius: number): Player[] 
 export function warmMatch(m: Match): void {
   if (m.field.hasWater) void m.field.wetCells;
   else void m.field.heights;
+  if (m.players.some(isCarrier) || allowedOn("shark", m.world.id)) seaRoom(m.field);
 }
 
 /**
@@ -2799,6 +2873,7 @@ export function step(m: Match, human: Input, others?: (p: Player) => Input): voi
   m.smokes.length = 0;
   for (const p of m.players) if (p.smokeT > 0) m.smokes.push(p.smokeX, p.smokeZ);
   walls = m.players.filter((p) => p.bladeOn);
+  muster(m);
 
   for (const team of [0, 1] as const) {
     m.planCd[team] -= STEP;
@@ -2868,6 +2943,7 @@ export function step(m: Match, human: Input, others?: (p: Player) => Input): voi
   if (m.timeLeft <= 0 && !m.over) {
     m.timeLeft = 0;
     m.over = true;
+    resetNemesisState(m.nemesis);
     const [a, b] = m.scores;
     const winner: Team | -1 = m.mode === "horde" ? (m.scores[1] > 0 ? 1 : 0) : a === b ? -1 : a > b ? 0 : 1;
     m.events.push({ kind: "end", winner });
@@ -2937,9 +3013,10 @@ function speedFor(m: Match, p: Player): number {
       ? 1 + p.glideDiveT / tune.glideDiveDuration
       : 1;
   const crown = p.crownBuffT > 0 ? tune.crownSpeedBoost : 1;
+  const revenge = p.revengeBuffT > 0 ? REVENGE_BURST_MULT : 1;
   const carrierSprint = p.carrierSprintT > 0 ? 1.42 : 1;
   const horde = m.mode === "horde" && p.team === 1 ? tune.hordeEnemySpeed : 1;
-  const boost = (p.turboT > 0 ? tune.turboBoost : 1) * (p.starT > 0 ? tune.starBoost : 1) * hop * glideDive * crown * carrierSprint * horde;
+  const boost = (p.turboT > 0 ? tune.turboBoost : 1) * (p.starT > 0 ? tune.starBoost : 1) * hop * glideDive * crown * revenge * carrierSprint * horde;
   if (p.leaping && p.medium !== "water") return tune.leapSpeed * boost;
   if (p.medium === "air" || flies(p.def)) return p.def.airSpeed * boost;
   if (p.medium === "water") {
@@ -2953,11 +3030,12 @@ export function predict(m: Match, p: Player, input: Input): boolean {
   if (p.out > 0) return false;
   // A guest's own guess (step never runs there): the walls standing now, for the cover's pull.
   walls = m.players.filter((o) => o.bladeOn);
+  muster(m);
   const kept = m.events.length;
   const fires = m.fires.length;
   // A Tank Turtle's FIRE stays in: held, it brakes and turns slowly to aim, and the guess has to know. So does a
-  // flyer's: held on a rival flyer, it stays on them.
-  const fire = p.def.weapon === "sniper" || flies(p.def) ? input.fire : false;
+  // flyer's: held on a rival flyer, it stays on them. And a ship's: held, it coasts to a stop while its gun aims.
+  const fire = p.def.weapon === "sniper" || p.def.ship || flies(p.def) ? input.fire : false;
   movePlayer(m, p, { ...input, throwPressed: false, useItem: false, plant: false, fire, special: false, tower: false, bomb: false }, false);
   let jumped = false;
   for (let i = kept; i < m.events.length; i++) if (m.events[i].kind === "jump") jumped = true;
@@ -2979,7 +3057,9 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     return;
   }
   p.medicCd = Math.max(0, p.medicCd - STEP);
-  if (p.hp < p.maxHp) {
+  // An aircraft doesn't mend in the air; the ship it left at anchor does.
+  if (p.craft > 0) mendShip(m, p);
+  else if (p.hp < p.maxHp) {
     p.healCd -= STEP;
     if (p.healCd <= 0) {
       p.hp = Math.min(p.maxHp, p.hp + 1);
@@ -3010,6 +3090,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   p.flareT = Math.max(0, p.flareT - STEP);
   p.nukeT = Math.max(0, p.nukeT - STEP);
   p.crownBuffT = Math.max(0, p.crownBuffT - STEP);
+  p.revengeBuffT = Math.max(0, p.revengeBuffT - STEP);
   p.carrierSprintT = Math.max(0, p.carrierSprintT - STEP);
   p.carrierSprintCd = Math.max(0, p.carrierSprintCd - STEP);
   if (p.comboT > 0) {
@@ -3031,6 +3112,13 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   if (stunned) p.stun = Math.max(0, p.stun - STEP);
   p.netT = p.stun > 0 ? Math.max(0, Math.min(p.stun, p.netT - STEP)) : 0;
   p.aimAssist = !!input.aim;
+  // The Shark Carrier: a ship under way, or its aircraft on their run off the deck.
+  if (stepLaunch(p)) return;
+  if (p.def.ship) {
+    sailShip(m, p, input, act, stunned);
+    if (act && !stunned && p.craft === 0 && input.useItem && p.item) useItem(m, p);
+    return;
+  }
   // On the ground, the ROLL slot is COVER: round behind a teammate's raised blade by itself.
   if (!flies(p.def)) {
     if (input.roll && !stunned) callCover(p);
@@ -3208,6 +3296,8 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
       nz = s.z + (sz / d) * rad;
     }
   }
+  // Round a ship's hull, not through it.
+  if (!flies(p.def)) [nx, nz] = clearHulls(p, nx, nz);
   p.x = nx;
   p.z = nz;
 
@@ -3255,6 +3345,10 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
       } else if (p.def.special === "groundmissile") {
         // Apache Parrot: shoot explosive ground-attack missiles downward toward the ground ahead.
         if (jumpEdge) fireGroundMissile(m, p, clamp(input.climb ?? 0, -1, 1));
+      } else if (p.def.special === "recall") {
+        // The Shark Carrier's aircraft: held, it flies them home.
+        stepRecall(m, p, jumpDown);
+        if (p.craft === 0) return;
       } else if (jumpEdge) {
         // Other flyers (Eagle, Bat) keep their bombs unchanged; the Bat's is a nuke once it has earned one.
         if (nukeReady(m, p)) startNuke(m, p);
@@ -3267,6 +3361,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
       if (p.def.weapon === "net") stepNet(m, p, !stunned && !!input.fire, !stunned && input.throwPressed, stunned);
       else if (p.def.weapon === "minigun") stepMinigun(m, p, !stunned && (!!input.fire || input.throwPressed), clamp(input.climb ?? 0, -1, 1));
       else if (p.def.weapon === "dualmg") stepDualMg(m, p, !stunned && (!!input.fire || input.throwPressed), clamp(input.climb ?? 0, -1, 1));
+      else if (p.def.weapon === "rockets") stepRockets(m, p, !stunned && (!!input.fire || input.throwPressed), clamp(input.climb ?? 0, -1, 1));
       else if (p.def.weapon === "belly") stepBomber(m, p, !stunned && !!input.fire, !stunned && input.throwPressed, sniping);
       else stepGun(m, p, !stunned && (!!input.fire || input.throwPressed));
     }
@@ -3334,7 +3429,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
 }
 
 /** Advance a player's live combat & objective Combo chain. */
-function bumpCombo(p: Player | undefined): void {
+export function bumpCombo(p: Player | undefined): void {
   if (!p || p.out > 0) return;
   p.combo = Math.min(99, p.combo + 1);
   p.comboT = 5.5;
@@ -3608,6 +3703,16 @@ function countStreak(m: Match, p: Player, owner: Player | undefined): void {
   if (m.crownHolder === p.id) {
     owner.crownBuffT = tune.crownBuffTime;
     m.events.push({ kind: "crownSlay", x: p.x, y: p.y + 1.2, z: p.z, player: owner.id, victim: p.id });
+  }
+  // Private Rival Nemesis & Revenge Pop: 2 unavenged KOs by the same rival marks them as your private Nemesis.
+  // Tracked only for non-CPU players so bot grudge/nemesis AI and bot balance stay untouched.
+  const nem = recordNemesisKo(m.nemesis, p.id, owner.id, {
+    trackVictim: !p.cpu,
+    trackKiller: !owner.cpu,
+  });
+  if (nem.revenge) {
+    owner.revengeBuffT = REVENGE_BURST_TIME;
+    m.events.push({ kind: "revengePop", x: p.x, y: p.y + 1.2, z: p.z, player: owner.id, victim: p.id });
   }
   updateCrownHolder(m);
 }
@@ -4173,14 +4278,19 @@ function stepMinigun(m: Match, p: Player, trigger: boolean, climb: number): void
     return;
   }
   if (p.gunCd > 1e-9) return;
-  p.gunCd += (1 / tune.minigunRate) * fireMult;
+  // The Shark Carrier's flight fires jet by jet, the more of them left the faster.
+  const flight = jetsLeft(p);
+  p.gunCd += (1 / (flight ? FLEET.jetRate[flight - 1] : tune.minigunRate)) * fireMult;
   const fx = Math.sin(p.heading);
   const fz = Math.cos(p.heading);
   // Barrels either side of the nose, taking turns.
   const side = (m.nextFireId & 1) === 0 ? 1 : -1;
-  const x0 = p.x + fx * 1.6 + fz * side * 0.35;
+  const wing = flight > 1 ? m.nextFireId % flight : 0;
+  const ahead = 1.6 - (wing ? FLEET.wingBack : 0);
+  const off = side * (flight ? 0.22 : 0.35) + (wing === 1 ? FLEET.wingSide : wing === 2 ? -FLEET.wingSide : 0);
+  const x0 = p.x + fx * ahead + fz * off;
   const y0 = p.y + 0.35;
-  const z0 = p.z + fz * 1.6 - fx * side * 0.35;
+  const z0 = p.z + fz * ahead - fx * off;
   const aim = ravenAim(m, p, tune.minigunSpeed + Math.max(0, p.speed));
   let pitch: number;
   let yaw = p.heading;
@@ -4355,10 +4465,37 @@ function fireGroundMissile(m: Match, p: Player, climb: number): void {
   const side = p.rocketShots % 2 === 0 ? 1 : -1;
   p.rocketShots--;
   p.bombCd = p.rocketShots > 0 ? tune.groundMissileGap : tune.groundMissileCooldown;
+  shootRocket(m, p, climb, side);
+}
+
+/**
+ * The Shark Carrier's mini helicopter: FIRE held ripples its rockets off, left side, right side, left, right, till the
+ * load is spent, then they're loaded again FLEET.rocketReload seconds later (or after that long without firing).
+ */
+function stepRockets(m: Match, p: Player, trigger: boolean, climb: number): void {
+  p.gunCd = Math.max(0, p.gunCd - STEP);
+  if (p.bombCd > 0) {
+    p.bombCd = Math.max(0, p.bombCd - STEP);
+    if (p.bombCd <= 0 && p.rocketShots < FLEET.rockets) {
+      p.rocketShots = FLEET.rockets;
+      m.events.push({ kind: "bombReady", player: p.id });
+    }
+  }
+  if (!trigger || p.rocketShots <= 0 || p.gunCd > 0 || p.out > 0) return;
+  const side = p.rocketShots % 2 === 0 ? 1 : -1;
+  p.rocketShots--;
+  p.gunCd = FLEET.rocketGap * (p.crownBuffT > 0 ? tune.crownFireMult : 1);
+  p.bombCd = FLEET.rocketReload;
+  shootRocket(m, p, climb, side);
+}
+
+/** A rocket off the left pod (`side` 1) or the right (-1), down at the rival ahead or the ground out in front. */
+function shootRocket(m: Match, p: Player, climb: number, side: number): void {
   const fx = Math.sin(p.heading);
   const fz = Math.cos(p.heading);
-  const x0 = p.x + fx * 0.9 + fz * side * 1.35;
-  const z0 = p.z + fz * 0.9 - fx * side * 1.35;
+  const pod = p.craft === HELI ? 0.85 : 1.35;
+  const x0 = p.x + fx * 0.9 + fz * side * pod;
+  const z0 = p.z + fz * 0.9 - fx * side * pod;
   const y0 = Math.max(p.y + 0.3, m.field.surfaceAt(x0, z0) + 0.6);
   const speed = tune.groundMissileSpeed;
   // Look for a ground foe or hostile Stryker ahead to angle the ground rocket right onto their spot.
@@ -4488,6 +4625,7 @@ function groundMissileBlast(m: Match, f: Firecracker, x: number, y: number, z: n
     }
   }
   hitMiniFish(m, x, y + 1, z, f.team, r, tune.groundMissileDamage);
+  hitHull(m, x, y, z, r, f.team, tune.groundMissileDamage, f.owner, "blast");
   hitHealFlag(m, x, z, f.team, r);
   damageBuildingsAt(m, x, z, r + 1.5, 2);
   damageTowersAt(m, x, z, r + 0.8, f.team, 2);
@@ -4820,8 +4958,14 @@ function stepSnipe(m: Match, p: Player, sniping: boolean): void {
   m.events.push({ kind: "snipe", x: mx, y: my, z: mz, player: p.id, n: big ? 4 : p.snipeN });
 }
 
-/** Fly the big shell one step: it goes off on a rival, the ground, a building, a blade wall, or at the end of its flight. */
-function stepBigShot(m: Match, f: Firecracker): boolean {
+/** Whether `f` is one of the Night Bat's side gun's shells, which burst where they land (the Tank Turtle's round doesn't). */
+export function isShell(m: Match, f: Firecracker): boolean {
+  return f.style === "bigshot" || (f.style === "sniper" && m.players[f.owner]?.def.weapon === "belly");
+}
+
+/** Fly a side gun's shell one step: it goes off on a rival, the ground, a building, a blade wall, or at the end of its flight. */
+function stepShell(m: Match, f: Firecracker): boolean {
+  const big = f.style === "bigshot";
   const ox = f.x;
   const oy = f.y;
   const oz = f.z;
@@ -4839,8 +4983,8 @@ function stepBigShot(m: Match, f: Firecracker): boolean {
       if (hit) {
         const x = ox + (f.x - ox) * hit.t;
         const z = oz + (f.z - oz) * hit.t;
-        wallTakes(m, hit.w, tune.bigShotDamage, x, f.y, z);
-        m.events.push({ kind: "boom", x, y: f.y, z, player: f.owner, small: true, reach: tune.bigShotRadius });
+        wallTakes(m, hit.w, big ? tune.bigShotDamage : tune.snipeDamage, x, f.y, z);
+        m.events.push({ kind: "boom", x, y: f.y, z, player: f.owner, small: true, reach: big ? tune.bigShotRadius : tune.snipeRadius });
         return false;
       }
     }
@@ -4860,28 +5004,31 @@ function stepBigShot(m: Match, f: Firecracker): boolean {
       }
     }
     if (burst) {
-      bigShotBurst(m, f, f.x, Math.max(surf, f.y), f.z);
+      shellBurst(m, f, f.x, Math.max(surf, f.y), f.z);
       return false;
     }
   }
   return true;
 }
 
-/** The big shell bursts: tune.bigShotDamage hearts to every rival within tune.bigShotRadius of it. */
-function bigShotBurst(m: Match, f: Firecracker, x: number, y: number, z: number): void {
-  const r = tune.bigShotRadius;
+/** A side gun's shell bursts, on every rival within its reach: the big one wider and harder than the three before it. */
+function shellBurst(m: Match, f: Firecracker, x: number, y: number, z: number): void {
+  const big = f.style === "bigshot";
+  const r = big ? tune.bigShotRadius : tune.snipeRadius;
+  const hearts = big ? tune.bigShotDamage : tune.snipeDamage;
   m.events.push({ kind: "boom", x, y, z, player: f.owner, small: true, reach: r });
   for (const p of queryPlayers(m, x, z, r + 2)) {
     if (p.team === f.team || p.out > 0 || p.diving) continue;
     const dx = p.x - x;
     const dz = p.z - z;
-    if (dx * dx + dz * dz < r * r && Math.abs(p.y + 0.8 - y) < r + 0.8) pop(m, p, f.owner, dx || f.vx, dz || f.vz, 1.5, tune.bigShotDamage);
+    if (dx * dx + dz * dz < r * r && Math.abs(p.y + 0.8 - y) < r + 0.8) pop(m, p, f.owner, dx || f.vx, dz || f.vz, big ? 1.5 : 1, hearts);
   }
-  hitMiniFish(m, x, y, z, f.team, r, tune.bigShotDamage);
+  hitMiniFish(m, x, y, z, f.team, r, hearts);
+  hitHull(m, x, y, z, r, f.team, hearts, f.owner, "blast");
   hitHealFlag(m, x, z, f.team, r);
-  damageBuildingsAt(m, x, z, r + 1, 2);
-  damageTowersAt(m, x, z, r + 0.5, f.team, 2);
-  damageStrykerAt(m, x, z, r + 0.5, f.team, tune.bigShotDamage, f.owner);
+  damageBuildingsAt(m, x, z, r + 1, hearts);
+  damageTowersAt(m, x, z, r + 0.5, f.team, hearts);
+  damageStrykerAt(m, x, z, r + 0.5, f.team, hearts, f.owner);
 }
 
 /** Whether `p`'s BOMB button would drop a nuke: earned, not already on a run, and not in the blink after the last KO. */
@@ -4947,6 +5094,7 @@ function nukeBlast(m: Match, f: Firecracker, surf: number): void {
   }
   nukeGoingOff = false;
   hitMiniFish(m, f.x, surf + 2, f.z, f.team, r, 3);
+  hitHull(m, f.x, surf, f.z, r, f.team, tune.nukeDamage, f.owner, "blast");
   hitHealFlag(m, f.x, f.z, f.team, r);
   damageBuildingsAt(m, f.x, f.z, tune.nukeCore, 8);
   damageTowersAt(m, f.x, f.z, r, f.team, 5);
@@ -5544,6 +5692,7 @@ function jetBlast(m: Match, f: Firecracker, x: number, y: number, z: number): vo
     if (d2 < r * r && Math.abs(p.y + 0.6 - y) < 3.5) pop(m, p, f.owner, dx || f.vx, dz || f.vz, d2 < tune.jetMissileCore * tune.jetMissileCore ? 2 : 1);
   }
   hitMiniFish(m, x, y + 1, z, f.team, r, 1);
+  hitHull(m, x, y, z, r, f.team, 1, f.owner, "blast");
   hitHealFlag(m, x, z, f.team, r);
   damageBuildingsAt(m, x, z, r + 1, 3);
   damageTowersAt(m, x, z, r, f.team, 2);
@@ -5728,6 +5877,7 @@ function doMammothBash(m: Match, p: Player): void {
     if (pop(m, o, p.id, fx, fz, 2, tune.bashDamage) && o.out <= 0) o.stun = Math.max(o.stun, tune.bashStun);
   }
   hitMiniFish(m, bx, p.y + 1.2, bz, p.team, tune.bashRange, tune.bashDamage);
+  hitHull(m, bx, p.y + 1.2, bz, tune.bashRange * 0.7, p.team, tune.bashDamage, p.id, "blast");
   hitHealFlag(m, bx, bz, p.team, tune.bashRange);
   damageBuildingsAt(m, bx, bz, tune.bashRange + 1, 2);
   damageTowersAt(m, bx, bz, tune.bashRange, p.team, 2);
@@ -5759,6 +5909,7 @@ function inFront(m: Match, p: Player, reach: number, cone: number): Player[] {
 /** What isn't a player that a Mech Frog's blow lands on: `reach` out from (x, z), for `dmg` hearts. */
 function strikeThings(m: Match, p: Player, x: number, z: number, reach: number, dmg: number): void {
   hitMiniFish(m, x, p.y + 1.2, z, p.team, reach, dmg);
+  hitHull(m, x, p.y + 1.2, z, reach * 0.8, p.team, dmg, p.id, "blast");
   hitHealFlag(m, x, z, p.team, reach);
   damageBuildingsAt(m, x, z, reach, dmg);
   damageTowersAt(m, x, z, reach, p.team, dmg);
@@ -6059,6 +6210,7 @@ function doLionShotgun(m: Match, p: Player): void {
     pop(m, o, p.id, dx || fx, dz || fz, kb, dmg);
   }
   hitMiniFish(m, p.x + fx * 6, p.y + 1.5, p.z + fz * 6, p.team, 7, 1);
+  hitHull(m, p.x + fx * 6, p.y + 1, p.z + fz * 6, 4.5, p.team, 1, p.id, "blast");
   hitHealFlag(m, p.x + fx * 8, p.z + fz * 8, p.team, 9);
   damageBuildingsAt(m, p.x + fx * 8, p.z + fz * 8, 9, 1);
   damageTowersAt(m, p.x + fx * 8, p.z + fz * 8, 9, p.team, 1);
@@ -6245,8 +6397,8 @@ function stepFires(m: Match): void {
       if (stepNetProjectile(m, f)) keep.push(f);
       continue;
     }
-    if (f.style === "bigshot") {
-      if (stepBigShot(m, f)) keep.push(f);
+    if (isShell(m, f)) {
+      if (stepShell(m, f)) keep.push(f);
       continue;
     }
     if (f.style === "nuke") {
@@ -6347,7 +6499,8 @@ function stepFires(m: Match): void {
       hitTower(m, f.x, f.z, f.team, 1) ||
       hitStryker(m, f.x, f.z, f.y, f.team, f.damage ?? (missile ? 2 : 1), f.owner) ||
       hitHealFlag(m, f.x, f.z, f.team, tune.hitRadius) ||
-      hitMiniFish(m, f.x, f.y, f.z, f.team, tune.hitRadius + 0.6, f.damage ?? 1)
+      hitMiniFish(m, f.x, f.y, f.z, f.team, tune.hitRadius + 0.6, f.damage ?? 1) ||
+      hitHull(m, f.x, f.y, f.z, 0.3, f.team, f.damage ?? 1, f.owner)
     ) {
       m.events.push({ kind: "fizzle", x: f.x, y: f.y, z: f.z });
       continue;
@@ -6439,6 +6592,7 @@ function explode(m: Match, f: Firecracker, surf: number): void {
       }
     }
     hitMiniFish(m, f.x, surf + 1.5, f.z, f.team, tune.bombRadius, tune.healBombBlastDamage);
+    hitHull(m, f.x, surf, f.z, tune.bombRadius, f.team, tune.healBombBlastDamage, f.owner, "blast");
     hitHealFlag(m, f.x, f.z, f.team, tune.bombRadius);
     const count = tune.healPickupCount;
     for (let i = 0; i < count; i++) {
@@ -6475,10 +6629,32 @@ function explode(m: Match, f: Firecracker, surf: number): void {
       }
     }
     hitMiniFish(m, f.x, surf + 1.5, f.z, f.team, r, tune.grenadeDamage);
+    hitHull(m, f.x, surf, f.z, r, f.team, tune.grenadeDamage, f.owner, "blast");
     hitHealFlag(m, f.x, f.z, f.team, r);
     damageBuildingsAt(m, f.x, f.z, r + 1.5, 2);
     damageTowersAt(m, f.x, f.z, r + 0.5, f.team, 2);
     damageStrykerAt(m, f.x, f.z, r + 0.5, f.team, tune.grenadeCoreDamage, f.owner);
+    return;
+  }
+  if (f.style === "mortar") {
+    // The Shark Carrier's shell: the widest burst there is, short of a nuke.
+    const r = FLEET.gunRadius;
+    m.events.push({ kind: "boom", x: f.x, y: surf, z: f.z, player: f.owner, reach: r });
+    for (const p of queryPlayers(m, f.x, f.z, r + 2)) {
+      if (p.team === f.team || p.out > 0 || p.stun > 0 || p.diving) continue;
+      const dx = p.x - f.x;
+      const dz = p.z - f.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 >= r * r || Math.abs(p.y - surf) > FLEET.gunTall) continue;
+      const core = d2 < FLEET.gunCore * FLEET.gunCore;
+      pop(m, p, f.owner, dx || 1, dz, 2, core ? FLEET.gunCoreDamage : FLEET.gunDamage);
+    }
+    hitMiniFish(m, f.x, surf + 1.5, f.z, f.team, r, 2);
+    hitHull(m, f.x, surf, f.z, r - 1.5, f.team, FLEET.gunCoreDamage, f.owner, "blast");
+    hitHealFlag(m, f.x, f.z, f.team, r);
+    damageBuildingsAt(m, f.x, f.z, r + 2, 4);
+    damageTowersAt(m, f.x, f.z, r + 1, f.team, 2);
+    damageStrykerAt(m, f.x, f.z, r + 1, f.team, 4, f.owner);
     return;
   }
   m.events.push({ kind: "boom", x: f.x, y: surf, z: f.z, player: f.owner });
@@ -6491,6 +6667,7 @@ function explode(m: Match, f: Firecracker, surf: number): void {
     if (d2 < tune.bombRadius * tune.bombRadius && Math.abs(p.y - surf) < 3) pop(m, p, f.owner, dx, dz, d2 < tune.bombCore * tune.bombCore ? 2 : 1);
   }
   hitMiniFish(m, f.x, surf + 1.5, f.z, f.team, tune.bombRadius, 1);
+  hitHull(m, f.x, surf, f.z, tune.bombRadius, f.team, 1, f.owner, "blast");
   hitHealFlag(m, f.x, f.z, f.team, tune.bombRadius);
   damageBuildingsAt(m, f.x, f.z, tune.bombRadius + 2, 3);
   damageTowersAt(m, f.x, f.z, tune.bombRadius + 1, f.team, 2);
@@ -6585,7 +6762,8 @@ function catchNet(m: Match, f: Firecracker): boolean {
   const owner = f.owner >= 0 ? m.players[f.owner] : undefined;
   const nearby = queryPlayers(m, f.x, f.z, tune.netRadius + 1.5);
   for (const p of nearby) {
-    if (p.team === f.team || p.out > 0 || p.diving || p.rollT > 0) continue;
+    // (No net is big enough for a ship.)
+    if (p.team === f.team || p.out > 0 || p.diving || p.rollT > 0 || p.def.ship) continue;
     const dx = p.x - f.x;
     const dz = p.z - f.z;
     if (dx * dx + dz * dz > tune.netRadius * tune.netRadius || Math.abs(f.y - (p.y + 0.9)) > 2.4) continue;
@@ -6624,7 +6802,8 @@ function stingAny(m: Match, f: Firecracker): boolean {
     hitTower(m, f.x, f.z, f.team, 0.5) ||
     hitStryker(m, f.x, f.z, f.y, f.team, f.damage && f.damage > 0 ? f.damage : 0.35, f.owner) ||
     hitHealFlag(m, f.x, f.z, f.team, tune.confettiReach) ||
-    hitMiniFish(m, f.x, f.y, f.z, f.team, tune.confettiReach + 0.5, f.damage ?? 0.5)
+    hitMiniFish(m, f.x, f.y, f.z, f.team, tune.confettiReach + 0.5, f.damage ?? 0.5) ||
+    hitHull(m, f.x, f.y, f.z, 0.2, f.team, f.damage ?? 0.2, f.owner, f.damage ? "shot" : "sting")
   ) {
     return true;
   }
@@ -6658,13 +6837,16 @@ function stingAny(m: Match, f: Firecracker): boolean {
   return false;
 }
 
-function protectedFrom(p: Player): boolean {
+export function protectedFrom(p: Player): boolean {
   return p.shieldT > 0 || p.starT > 0;
 }
 
-/** How many hearts `def` has where everyone gets `base`: the Mammoth's and the Tank Turtle's armor add their extra ones. */
+/**
+ * How many hearts `def` has where everyone gets `base`: the Mammoth's, the Tank Turtle's and the Shark Carrier's armor
+ * add their extra ones, and the carrier's aircraft have their own few whatever the mode.
+ */
 export function heartsFor(def: AnimalDef, base: number): number {
-  return base + (def.armor ?? 0);
+  return def.hearts ?? base + (def.armor ?? 0);
 }
 
 /**
@@ -6941,10 +7123,14 @@ function walledOff(m: Match, p: Player, ax: number, ay: number, az: number, dmg:
  * A hit on `p` from player `by` (-1: nobody's): `rawDamage` hearts, or by `power` 1 or 2. A hit that doesn't `flinch`
  * (the Tank Turtle's close-in gun) only stings: no stun, hop or lost aim, and a lighter push.
  */
-function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number, power = 1, rawDamage?: number, flinch = true): boolean {
+export function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number, power = 1, rawDamage?: number, flinch = true): boolean {
   if (p.out > 0) return false;
   // Mid barrel roll, shots and blasts slip past.
   if (p.rollT > 0 && by >= 0) return false;
+  // Nor on its run off a carrier's deck.
+  if (p.craft > 0 && p.launchT > 0) return false;
+  // A ship takes a hit without so much as a wobble.
+  if (p.def.ship) flinch = false;
   if (protectedFrom(p)) {
     m.events.push({ kind: "block", x: p.x, y: p.y + 0.8, z: p.z, player: p.id });
     return false;
@@ -6974,7 +7160,7 @@ function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number, power 
   }
 
   p.hp = Math.max(0, Math.round((p.hp - dmg) * 2) / 2);
-  p.healCd = m.mode === "horde" && p.team === 0 ? tune.healTime * tune.hordeHealSlow : tune.healTime;
+  if (p.craft <= 0) p.healCd = m.mode === "horde" && p.team === 0 ? tune.healTime * tune.hordeHealSlow : tune.healTime;
   const len = Math.hypot(dirX, dirZ) || 1;
   const t = p.def.toughness;
   if (p.hp > 0) {
@@ -7015,6 +7201,11 @@ function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number, power 
       dmg,
       ...(owner ? { fromX: owner.x, fromZ: owner.z } : {}),
     });
+    return true;
+  }
+  // A carrier's aircraft: they're lost, but not the one flying them.
+  if (p.craft > 0) {
+    craftDown(m, p, owner);
     return true;
   }
   // Knocked out
@@ -7152,6 +7343,9 @@ function chooseConquestSpawn(m: Match, p: Player): { x: number; z: number; r: nu
  * full health and a moment of shield.
  */
 function respawn(m: Match, p: Player): void {
+  stowCraft(p);
+  const fellX = p.x;
+  const fellZ = p.z;
   p.lockTarget = -1;
   p.lockT = 0;
   p.lockHoldT = 0;
@@ -7287,7 +7481,9 @@ function respawn(m: Match, p: Player): void {
   }
   // Each CPU reads the match, learns from the life it just had, and picks how to play the next one, and on what.
   else if (p.cpu && !(m.mode === "horde" && p.team === 1)) rethinkOnRespawn(m, p, x, z);
-  m.events.push({ kind: "respawn", x, y: p.y, z, player: p.id });
+  // A ship comes back at sea, wherever everyone else does.
+  if (p.def.ship) floatHome(m, p, fellX, fellZ);
+  m.events.push({ kind: "respawn", x: p.x, y: p.y, z: p.z, player: p.id });
 }
 
 /** Put `p` on a different ride, clearing what belonged to the old one, and tell everyone. */
@@ -7846,6 +8042,7 @@ function stepConquest(m: Match): void {
       if (dom.timer <= 0) {
         // Dominance victory!
         m.over = true;
+        resetNemesisState(m.nemesis);
         m.timeLeft = 0;
         m.events.push({ kind: "end", winner: dom.team });
       }
@@ -7998,6 +8195,7 @@ function stepHorde(m: Match): void {
     m.scores[0] = h.wave;
     if (h.wave >= h.maxWaves) {
       m.over = true;
+      resetNemesisState(m.nemesis);
       m.timeLeft = 0;
       m.events.push({ kind: "end", winner: 0 });
     } else {
@@ -8575,7 +8773,7 @@ function useItem(m: Match, p: Player): void {
       break;
     case "triple":
       for (const off of [-0.26, 0, 0.26]) launch(m, p, off);
-      p.throwCd = tune.throwCooldown * p.def.shotCooldown;
+      p.throwCd = Math.max(p.throwCd, tune.throwCooldown * p.def.shotCooldown);
       break;
     case "missile": {
       const t = missileTarget(m, p.team, p.x, p.z, p.heading);
@@ -8583,6 +8781,11 @@ function useItem(m: Match, p: Player): void {
       break;
     }
     case "superjump":
+      if (p.def.ship) {
+        // No leaping for ten meters of ship: it surges ahead instead.
+        p.turboT = tune.turboTime;
+        break;
+      }
       p.vy = tune.superJump;
       p.jumpArc = false;
       p.onSurface = false;
@@ -8615,7 +8818,7 @@ function useItem(m: Match, p: Player): void {
   }
 }
 
-function dropFlag(m: Match, p: Player): void {
+export function dropFlag(m: Match, p: Player): void {
   if (p.carrying < 0) return;
   const flag = m.flags[p.carrying];
   p.carrying = -1;
@@ -8880,6 +9083,7 @@ function stepFlags(m: Match): void {
         // Horde loss condition: if enemies steal and bank Team 0's flag, the Horde wins.
         if (m.mode === "horde" && c.team === 1) {
           m.over = true;
+          resetNemesisState(m.nemesis);
           m.timeLeft = 0;
           m.events.push({ kind: "end", winner: 1 });
           return;
@@ -8937,7 +9141,8 @@ function stepFlags(m: Match): void {
         sendHome(m, flag, p.id);
         break;
       }
-      if (p.carrying >= 0 || p.grabCd > 0) continue;
+      // A ship can't bring a flag ashore, so it leaves them for its aircraft (and everyone else).
+      if (p.carrying >= 0 || p.grabCd > 0 || p.def.ship) continue;
       const isPassCatch = tossActive && flag.tossTeam === p.team && flag.tossedBy !== undefined && flag.tossedBy >= 0 && flag.tossedBy !== p.id;
       const passerId = isPassCatch ? (flag.tossedBy as number) : -1;
       flag.state = "carried";
@@ -9006,6 +9211,7 @@ export function nearestBase(m: Match, team: Team, x: number, z: number): Base {
  */
 function cpuInput(m: Match, p: Player): Input {
   const sk = p.skill ?? m.tierSkills[p.team][p.mind.tier];
+  if (p.def.ship) return cpuShip(m, p, sk);
   p.thinkCd -= STEP;
   let thought = false;
   if (p.thinkCd <= 0) {
@@ -9698,6 +9904,8 @@ function cpuInput(m: Match, p: Player): Input {
       jump = cpuJetMissile(m, p, sk);
     } else if (p.def.special === "groundmissile") {
       jump = cpuGroundMissile(m, p, sk);
+    } else if (p.def.special === "recall") {
+      jump = cpuGoesHome(p);
     } else {
       jump = (p.def.special === "nuke" && cpuNuke(m, p)) || cpuBomb(m, p, sk);
     }
@@ -10213,6 +10421,11 @@ function cpuGun(m: Match, p: Player, sk: Skill): boolean {
     return p.firing;
   }
   if (p.def.weapon === "belly") return cpuBomberGun(m, p, sk);
+  // A salvo once it has somebody ahead, held till they're gone or the load is spent.
+  if (p.def.weapon === "rockets") {
+    const aimed = p.rocketShots > 0 && p.stun <= 0 && rocketMark(m, p, sk);
+    return (p.firing = aimed && (p.firing || m.rng() < sk.throwRate * m.aggro * 2.5));
+  }
   if (p.overheat > 0 || (sk.itemSmart && p.heat > 0.8)) return (p.firing = false);
   if (sk.itemSmart && !p.firing && p.heat > 0.35) return false;
   let keen = 0;
@@ -10339,6 +10552,11 @@ function cpuBomb(m: Match, p: Player, sk: Skill): boolean {
 /** When a CPU Apache Parrot fires a ground-attack missile: enemy or hostile Stryker ahead in its firing arc. */
 function cpuGroundMissile(m: Match, p: Player, sk: Skill): boolean {
   if (p.bombCd > 0 || p.rocketShots <= 0 || p.stun > 0) return false;
+  return rocketMark(m, p, sk);
+}
+
+/** Whether there's a rival on the ground (or a hostile Stryker) ahead of `p` where its rockets would go. */
+function rocketMark(m: Match, p: Player, sk: Skill): boolean {
   if (m.stryker && m.stryker.active && m.stryker.team !== p.team) {
     const od = Math.hypot(m.stryker.x - p.x, m.stryker.z - p.z);
     if (od >= 5 && od <= 34 && Math.abs(wrapAngle(Math.atan2(m.stryker.x - p.x, m.stryker.z - p.z) - p.heading)) <= 0.36) return true;

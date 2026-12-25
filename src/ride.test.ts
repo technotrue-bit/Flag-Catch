@@ -1,0 +1,54 @@
+import * as THREE from "three";
+import { describe, expect, it } from "vitest";
+import { LAMP, PAINT, RIDE_LIGHTS, STEEL, type Slice, band, flare, hull, loft } from "./ride";
+import { PLUSH_LIGHTS } from "./plush";
+
+/** The volume a closed shape holds: positive when its faces look out. */
+const volume = (g: THREE.BufferGeometry) => {
+  const p = g.attributes.position;
+  const v = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  let sum = 0;
+  for (let i = 0; i < p.count; i += 3) {
+    v.forEach((c, k) => c.fromBufferAttribute(p, i + k));
+    sum += v[0].dot(v[1].clone().cross(v[2])) / 6;
+  }
+  return sum;
+};
+const slices: Slice[] = [
+  { z: 1, belly: 0.3, wide: 0.4, deck: 0.3, low: 0.4, line: 0.6, top: 0.8 },
+  { z: -1, belly: 0.4, wide: 0.6, deck: 0.5, low: 0.4, line: 0.6, top: 0.9 },
+];
+
+describe("ride bodywork", () => {
+  it("lofts face outward whichever way their rings run", () => {
+    const square = (z: number) => [[1, 0, z], [1, 1, z], [0, 1, z], [0, 0, z]] as const;
+    expect(volume(loft([square(0), square(2)]))).toBeCloseTo(2);
+    expect(volume(loft([square(2), square(0)]))).toBeCloseTo(2);
+    // Square corners stay crisp: every normal is a face's own.
+    const n = loft([square(0), square(2)]).attributes.normal;
+    for (let i = 0; i < n.count; i++) expect(Math.max(Math.abs(n.getX(i)), Math.abs(n.getY(i)), Math.abs(n.getZ(i)))).toBeCloseTo(1);
+  });
+
+  it("hulls, stripes and fenders are solid, with no broken corners", () => {
+    for (const g of [hull(slices), band(slices, 0.1, 0.01), flare(0.5, 0.6, 1, 0.4, 2.7), flare(0.5, 0.6, -1, 0.4, 2.7), flare(0.5, 0.6, -1, 0.4, 2.7, true)]) {
+      expect(volume(g)).toBeGreaterThan(0);
+      for (const a of [g.attributes.position, g.attributes.normal]) expect([...a.array].every(Number.isFinite)).toBe(true);
+    }
+  });
+
+  it("a left fender mirrors a right one", () => {
+    const box = (side: number) => new THREE.Box3().setFromBufferAttribute(flare(0.5, 0.6, side, 0.4, 2.7).attributes.position as THREE.BufferAttribute);
+    expect(box(1).max.x).toBeCloseTo(-box(-1).min.x);
+    expect(volume(flare(0.5, 0.6, 1, 0.4, 2.7))).toBeCloseTo(volume(flare(0.5, 0.6, -1, 0.4, 2.7)));
+  });
+
+  it("materials sit in the gap between plastic and an eye's gloss, clear of each other", () => {
+    const codes = [0, PAINT, STEEL, LAMP, -0.95].sort((a, b) => b - a);
+    for (let i = 1; i < codes.length; i++) expect(codes[i - 1] - codes[i]).toBeGreaterThan(0.1);
+    // The functions it calls are the plush light's.
+    for (const f of ["RE_Direct_Toon", "RE_IndirectDiffuse_Toon"]) {
+      expect(PLUSH_LIGHTS).toContain(`void ${f}(`);
+      expect(RIDE_LIGHTS).toContain(f);
+    }
+  });
+});

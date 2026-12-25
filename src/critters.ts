@@ -14,10 +14,12 @@ import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeom
 import { WING_BONES, type Ring, type WingEnd, barGeo, hullGeo, panelGeo, skinGeo } from "./bomber";
 import { EYE_SHAPE, type Face, FACE_PARS_FRAGMENT, FACE_PARS_VERTEX, FACE_VERTEX, faced } from "./face";
 import { RAMP } from "./models";
+import { LAMP, PAINT, RIDE_LIGHTS, STEEL, type Slice, band, flare, hull } from "./ride";
 import { PILE_CELLS, pileTexture } from "./pile";
 import { type Blob, blobOf, contactShade, INK_FAR, INK_NEAR, PLUSH_LIGHTS } from "./plush";
-import { sculpt, SCULPT_BLEND, SCULPT_BLEND_HEAD, SCULPT_CELL, SCULPT_MIN_RADIUS, type SculptPart } from "./sculpt";
+import { sculpt, SCULPT_BLEND, SCULPT_BLEND_HEAD, SCULPT_CELL, SCULPT_MIN_RADIUS, type Sculpted, type SculptPart } from "./sculpt";
 import type { Graphics } from "./settings";
+import { backGeo, bellyGeo, deckGeo, finBandGeo, finGeo, mouthGeo, stripeGeo, teethGeo } from "./shipshape";
 
 /**
  * The Mech Frog's joints, outer ones after what they hang from. The same parts make both its forms: its legs fold up
@@ -27,6 +29,9 @@ export const MECH_PARTS = ["torso", "legL", "legR", "shinL", "shinR", "armL", "a
 export type MechPart = (typeof MECH_PARTS)[number];
 /** Its measures (m), which its joints are posed by: hip height, thigh, shin (to the sole), waist, shoulders, arms and neck. */
 export const MECH = { hipY: 0.98, hipX: 0.28, thigh: 0.4, shin: 0.58, waist: 1.06, shoulderX: 0.66, shoulderY: 0.6, arm: 0.36, fore: 0.38, neck: 0.98 };
+
+const SHIP_BITS = ["tail", "radar", "jets", "heli"] as const;
+type ShipBit = (typeof SHIP_BITS)[number];
 
 export interface AnimalRig {
   root: THREE.Group;
@@ -68,6 +73,11 @@ export interface AnimalRig {
   bladeWings?: THREE.Object3D[];
   treads?: THREE.Object3D[];
   exhaust?: THREE.Object3D;
+  /**
+   * The Shark Carrier's ship: its tail, which sways; its radar, which turns; and the flight of jets and the helicopter
+   * on its deck, hidden while they're out. (Its deck gun is `closeGun`.)
+   */
+  ship?: Record<ShipBit, THREE.Object3D>;
   /** How it moves, for the animator. */
   style: "ride" | "fly" | "swim";
   /** Where a carried flag rides. */
@@ -111,11 +121,14 @@ function coatOf(id: string): number {
  * color on the body is its ride, drawn as hard toy plastic.
  */
 const COAT_EXTRA: Record<string, readonly string[]> = {
-  croc: ["#3e8049"],
+  croc: ["#1f5a34", "#d8dd7a"],
   bird: ["#f2b33d", "#fff0b3"],
   eagle: ["#6b4430", "#8a5a3b", "#c99a68"],
   mammoth: ["#8a5a3b", "#9d6b48"],
   shark: ["#6a7c96"],
+  sharkship: ["#6a7c96"],
+  wolf: ["#a3aed2", "#eef1f8"],
+  panther: ["#8288d2"],
   goldfish: ["#ff5f3a"],
   flyfish: ["#dff4ff"],
   bat: ["#4d4166", "#8a7aa8"],
@@ -123,18 +136,26 @@ const COAT_EXTRA: Record<string, readonly string[]> = {
   turtle: ["#8fca6a", "#b9e08f"],
   parrot: ["#e63946", "#ffd166", "#1d84e8"],
 };
+/** A lion's mane: rust at the roots, which rim its face, lightening to a warm orange at the tips; its back a touch lighter. */
+const MANE_ROOT = "#84391a";
+const MANE_BACK = "#a64f1e";
+const MANE_TIP = "#d3782f";
 /**
  * How long a coat's fur grows, by its color (1 the usual): a lion's mane (and
  * its tail tuft) in long locks, a mammoth's shaggy hair longer, and pale
  * muzzles, paws and bellies short and tight.
  */
 const FUR_LONG: Record<string, number> = {
-  "#b4622d": 1.6,
-  "#a8562a": 1.6,
+  [MANE_ROOT]: 1.6,
+  [MANE_BACK]: 1.6,
   "#9d6b48": 1.5,
   "#ffe3a3": 0.55,
   "#f4f1e8": 0.55,
+  "#d2d9ea": 0.55,
+  "#8288d2": 0.55,
   "#f4e6cf": 0.55,
+  "#e6cfd3": 0.55,
+  "#7a5f78": 0.55,
 };
 
 /** Knitted hats and scarves in the team color: soft, but less than fur. */
@@ -157,7 +178,7 @@ const INK = new THREE.Color("#2a2238");
 const PUPIL = "#231c33";
 const WHITE = "#fffdf6";
 const BLUSH = "#ff8fa3";
-const TIRE = "#3b3550";
+const TIRE = "#2b2d36";
 /** The tire color, as drawn (see TireCoat in spray.ts). */
 export const TIRE_COLOR = new THREE.Color(TIRE);
 const METAL = "#c9ced8";
@@ -170,6 +191,8 @@ const sphereEye = new THREE.SphereGeometry(0.5, 24, 16);
 const sphereFine = new THREE.SphereGeometry(0.5, 16, 12);
 const coneGeo = new THREE.ConeGeometry(0.5, 1, 10);
 const cylGeo = new THREE.CylinderGeometry(0.5, 0.5, 1, 12);
+/** A rounder one for a ride's lamps and barrels. */
+const cylFine = new THREE.CylinderGeometry(0.5, 0.5, 1, 24);
 const torusGeo = new THREE.TorusGeometry(0.5, 0.12, 6, 16);
 /** A scarf's roll, lying flat, a meter across the middle of it. */
 const scarfGeo = new THREE.TorusGeometry(0.5, 0.16, 10, 28).rotateX(Math.PI / 2);
@@ -185,7 +208,7 @@ function part(geo: THREE.BufferGeometry, color: string, ink = true): THREE.Mesh 
   m.userData.color = color;
   m.userData.ink = ink;
   // Balls, capsules and cones can be an animal's soft body; boxes, wheels and rings never are.
-  m.userData.round = geo === sphereHi || geo === sphereLo || geo === sphereEye || geo === coneGeo || geo instanceof THREE.CapsuleGeometry;
+  m.userData.round = geo === sphereHi || geo === sphereLo || geo === sphereEye || geo === sphereFine || geo === coneGeo || geo instanceof THREE.CapsuleGeometry;
   return m;
 }
 
@@ -255,6 +278,41 @@ function limb(color: string, r: number, a: V3, b: V3, ink = true): THREE.Mesh {
   return m;
 }
 
+/**
+ * A lock of long fur from `a` to `b`: thick at its root, narrowing to a round
+ * tip, its color lightening from `color` to `tip` along it as if by the sun.
+ */
+function lock(color: string, tip: string, r: number, rTip: number, a: V3, b: V3): THREE.Mesh {
+  const dir = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+  const len = dir.length();
+  // It can't narrow faster than it runs: one ball would swallow the other, and there's no cone between them.
+  rTip = Math.max(rTip, r - len * 0.9);
+  const key = `lock|${r.toFixed(3)}|${rTip.toFixed(3)}|${len.toFixed(3)}`;
+  let g = capCache.get(key);
+  if (!g) {
+    // Its outline from the bottom up: round the root, straight to the tip, round that.
+    const lean = Math.asin((r - rTip) / len);
+    const line: THREE.Vector2[] = [];
+    for (let i = 0; i <= 3; i++) {
+      const t = -Math.PI / 2 + ((lean + Math.PI / 2) * i) / 3;
+      line.push(new THREE.Vector2(Math.max(0, Math.cos(t)) * r, Math.sin(t) * r - len / 2));
+    }
+    for (let i = 0; i <= 2; i++) {
+      const t = lean + ((Math.PI / 2 - lean) * i) / 2;
+      line.push(new THREE.Vector2(Math.max(0, Math.cos(t)) * rTip, Math.sin(t) * rTip + len / 2));
+    }
+    g = new THREE.LatheGeometry(line, 8);
+    g.userData.lock = { r, rTip, len };
+    capCache.set(key, g);
+  }
+  const m = part(g, color);
+  m.userData.round = true;
+  m.userData.tip = tip;
+  m.position.set((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2);
+  m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+  return m;
+}
+
 /** A cone with its tip along +y, then turned by (rx, ry, rz). */
 function cone(color: string, r: number, h: number, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, ink = true): THREE.Mesh {
   const m = part(coneGeo, color, ink);
@@ -281,30 +339,52 @@ function ring(color: string, r: number, x: number, y: number, z: number, rx = Ma
 }
 
 /**
- * Two big friendly eyes looking forward from the face at depth `z`: smooth
- * glassy balls, their pupils, lids and catchlights drawn on (see face.ts).
+ * Two big friendly eyes looking forward from the face at depth `z`, or `out`
+ * to its sides (radians): smooth glassy balls, their pupils, lids and
+ * catchlights drawn on (see face.ts).
  */
-function eyes(g: THREE.Group, sep: number, y: number, z: number, r = 0.13, iris = PUPIL): void {
-  setFace(g, { eyes: [sep, y, z, r] });
+function eyes(g: THREE.Group, sep: number, y: number, z: number, r = 0.13, iris = PUPIL, out = 0): void {
+  // Small and set back into the fur, like a soft toy's button eyes.
+  z -= r * 0.16;
+  r *= 0.86;
+  setFace(g, { eyes: [sep, y, z, r], out });
   for (const s of [-1, 1]) {
     const eye = part(sphereEye, WHITE);
     eye.scale.set(r * 2 * EYE_SHAPE[0], r * 2 * EYE_SHAPE[1], r * 2 * EYE_SHAPE[2]);
     eye.position.set(s * sep, y, z);
+    eye.rotation.y = s * out;
+    eye.userData.eye = true;
     eye.userData.iris = iris;
     eye.userData.lid = nearestBall(g, s * sep, y + r * 1.1, z - r * 0.3) ?? iris;
-    // Its middle and size.
-    eye.userData.eye = [s * sep, y, z, r];
     // Far off, a few plain balls do.
-    eye.userData.far = [
-      ball(WHITE, r * 2, r * 2.3, r * 1.4, s * sep, y, z),
-      ball(iris, r * 1.25, r * 1.5, r * 0.8, s * sep, y - r * 0.1, z + r * 0.42),
-      ...(iris !== PUPIL ? [ball(PUPIL, r * 0.7, r * 1.1, r * 0.5, s * sep, y - r * 0.1, z + r * 0.6)] : []),
-      ball(WHITE, r * 0.5, r * 0.5, r * 0.3, s * sep + r * 0.28, y + r * 0.35, z + r * 0.72),
+    const far = [
+      ball(WHITE, r * 2, r * 2.3, r * 1.4),
+      ball(iris, r * 1.66, r * 1.95, r * 1.1, 0, -r * 0.04, r * 0.3),
+      ...(iris !== PUPIL ? [ball(PUPIL, r * 1, r * 1.4, r * 0.7, 0, -r * 0.04, r * 0.54)] : []),
+      ball(WHITE, r * 0.5, r * 0.5, r * 0.3, r * 0.28, r * 0.35, r * 0.82),
     ];
+    for (const m of far) {
+      m.position.applyQuaternion(eye.quaternion).add(eye.position);
+      m.quaternion.copy(eye.quaternion);
+    }
+    eye.userData.far = far;
     // The cheek swells up under it, so it sits in the head and not on it.
     const under = nearestBall(g, s * sep, y - r * 1.1, z - r * 0.3);
     if (under) g.add(ball(under, r * 2.1, r * 1.1, r * 1.6, s * sep, y - r * 1.12, z - r * 0.46));
     g.add(eye);
+  }
+}
+
+/** Half a ring, hanging down: one side of a mouth. */
+const smileGeo = new THREE.TorusGeometry(0.5, 0.13, 6, 12, Math.PI).rotateZ(Math.PI);
+/** A stitched little mouth under the nose at (y, z): two soft curves meeting in the middle, each `w` wide. */
+function mouth(g: THREE.Group, y: number, z: number, w = 0.09): void {
+  for (const s of [-1, 1]) {
+    const side = part(smileGeo, "#4a2a2e", false);
+    side.scale.set(w, w * 0.8, w);
+    side.position.set((s * w) / 2, y, z - w * 0.12);
+    side.rotation.y = s * 0.3;
+    g.add(side);
   }
 }
 
@@ -333,17 +413,200 @@ function nearestBall(g: THREE.Group, x: number, y: number, z: number): string | 
   return best;
 }
 
-/** A spinning wheel: tire, hub cap and one bright spoke so the spin shows. */
-function wheel(x: number, y: number, z: number, r: number, w: number, hub = METAL): THREE.Group {
+/** Mark a part as fine detail: drawn up close, left out of the crowd shape far off. */
+function fine<T extends THREE.Object3D>(o: T): T {
+  o.userData.fine = true;
+  return o;
+}
+
+/** Mark a part as the crowd shape's plain stand-in for fine detail: never drawn up close. */
+function farOnly<T extends THREE.Object3D>(o: T): T {
+  o.userData.farOnly = true;
+  return o;
+}
+
+/** Mark a part as out in the open: it neither casts shade on the parts round it nor takes any, which is quicker to bake. */
+function lit<T extends THREE.Object3D>(o: T): T {
+  o.userData.lit = true;
+  return o;
+}
+
+/** Rubber: hard plastic with its highlight taken off. */
+const RUBBER = 0.35;
+/** What a part is made of: RUBBER, or one of ride.ts's PAINT, STEEL and LAMP. */
+function finish<T extends THREE.Mesh>(m: T, soft: number): T {
+  m.userData.soft = soft;
+  return m;
+}
+
+/** A tire's cross-section, as shares of the wheel's radius and half its width: a bulging sidewall and a rolled shoulder. */
+const TIRE_PROFILE = [[0.6, -0.74], [0.66, -0.92], [0.78, -1], [0.88, -0.95], [0.945, -0.8], [0.96, -0.55], [0.96, 0.55], [0.945, 0.8], [0.88, 0.95], [0.78, 1], [0.66, 0.92], [0.6, 0.74]] as const;
+/** The rim's rolled lip and the barrel behind it, then the dish sunk inside, on the wheel's outer face. */
+const RIM_LIP = [[0.66, 0.78], [0.645, 0.93], [0.6, 0.97], [0.555, 0.9], [0.53, 0.4]] as const;
+const RIM_DISH = [[0.54, 0.4], [0.25, 0.46], [0, 0.5]] as const;
+const RIM = "#949cac";
+const RIM_DARK = "#23252e";
+/** The dark frame slung under a kart's bodywork, which its suspension hangs from. */
+const CHASSIS = "#3a3d4b";
+const DARK_STEEL = "#6a7080";
+
+/** A profile (see TIRE_PROFILE) turned round a wheel's axle, the x axis. */
+function turned(profile: ReadonlyArray<readonly [number, number]>, r: number, w: number, segments: number): THREE.BufferGeometry {
+  return new THREE.LatheGeometry(profile.map(([a, b]) => new THREE.Vector2(a * r, (b * w) / 2)), segments).rotateZ(-Math.PI / 2);
+}
+
+interface WheelShapes {
+  tire: THREE.BufferGeometry;
+  tread: THREE.BufferGeometry;
+  lip: THREE.BufferGeometry;
+  dish: THREE.BufferGeometry;
+  spokes: THREE.BufferGeometry;
+  nuts: THREE.BufferGeometry;
+  /** A pale stripe round the outer sidewall. */
+  stripe: THREE.BufferGeometry;
+  /** A plainer tire, for its outline. */
+  outline: THREE.BufferGeometry;
+}
+const wheelShapes = new Map<string, WheelShapes>();
+/** The shapes of a wheel this size, made once. */
+function shapesOf(r: number, w: number): WheelShapes {
+  const key = `${r}|${w}`;
+  let s = wheelShapes.get(key);
+  if (s) return s;
+  const h = w / 2;
+  const segments = r > 0.3 ? 28 : 20;
+  /** `n` copies of a box round the axle, each `out` from it and `across` along it (by turns, left and right, if `stagger`). */
+  const round = (n: number, size: V3, out: number, across: number, stagger = false, twist = 0): THREE.BufferGeometry => {
+    const m = new THREE.Matrix4();
+    const e = new THREE.Euler();
+    return mergeGeometries(Array.from({ length: n }, (_, k) => {
+      const side = stagger && k % 2 ? -1 : 1;
+      m.makeTranslation(side * across, out, 0).multiply(new THREE.Matrix4().makeRotationFromEuler(e.set(0, side * twist, 0)));
+      return new THREE.BoxGeometry(...size).applyMatrix4(m).applyMatrix4(new THREE.Matrix4().makeRotationX((k / n) * Math.PI * 2));
+    }))!;
+  };
+  const lugs = r > 0.3 ? 26 : 18;
+  s = {
+    tire: turned(TIRE_PROFILE, r, w, segments),
+    // Two staggered rows of chunky blocks, slanted into arrows, meeting in the middle.
+    tread: round(lugs, [h * 1.02, r * 0.09, ((Math.PI * 2 * r) / lugs) * 0.92], r * 0.955, h * 0.47, true, 0.3),
+    lip: turned(RIM_LIP, r, w, segments),
+    dish: turned(RIM_DISH, r, w, segments),
+    spokes: round(5, [h * 0.3, r * 0.44, r * 0.13], r * 0.33, h * 0.62),
+    stripe: turned([[0.86, 0.985], [0.845, 1.035], [0.8, 1.05], [0.785, 1.02]], r, w, segments),
+    outline: turned([[0.6, -0.8], [0.8, -1], [0.96, -0.7], [0.96, 0.7], [0.8, 1], [0.6, 0.8]], r, w, 14),
+    nuts: round(5, [h * 0.14, r * 0.06, r * 0.06], r * 0.17, h * 0.8),
+  };
+  wheelShapes.set(key, s);
+  return s;
+}
+
+/**
+ * A spinning wheel: a round rubber tire with a rolled shoulder and chunky tread, round a sunk rim with five spokes, a
+ * hub and its nuts on the outer face (both faces of a wheel in the middle, a bike's). The crowd far off gets a plain
+ * drum of the same size.
+ */
+function wheel(x: number, y: number, z: number, r: number, w: number, rim = RIM): THREE.Group {
   const g = new THREE.Group();
   g.position.set(x, y, z);
   // Its size, for the spray and tracks it leaves (see spray.ts).
   g.userData.radius = r;
   g.userData.tread = w;
-  g.add(cyl(TIRE, r, w, 0, 0, 0, 0, 0, Math.PI / 2));
-  g.add(cyl(hub, r * 0.55, w + 0.04, 0, 0, 0, 0, 0, Math.PI / 2, false));
-  g.add(rbox("#fffdf6", w + 0.06, r * 1.3, r * 0.22, 0, 0, 0, 0.02));
+  const s = shapesOf(r, w);
+  const tire = finish(part(s.tire, TIRE), RUBBER);
+  tire.userData.outline = s.outline;
+  g.add(tire, finish(part(s.tread, TIRE, false), RUBBER));
+  for (const side of x === 0 ? [1, -1] : [Math.sign(x)]) {
+    const face = [
+      finish(part(s.lip, rim, false), STEEL),
+      finish(part(s.dish, RIM_DARK, false), 0),
+      finish(part(s.spokes, rim, false), STEEL),
+      finish(part(s.nuts, METAL, false), STEEL),
+      finish(part(s.stripe, "#c4c6cc", false), RUBBER),
+      finish(cyl(rim, r * 0.23, w * 0.13, (side * w * 0.68) / 2, 0, 0, 0, 0, Math.PI / 2, false), STEEL),
+    ];
+    // Made for the right side: turned about for the left.
+    if (side < 0) for (const m of face.slice(0, 5)) m.rotation.y = Math.PI;
+    g.add(...face);
+  }
+  // The brake drum closing its inner face.
+  if (x !== 0) g.add(cyl(RIM_DARK, r * 0.64, w * 0.2, -Math.sign(x) * w * 0.3, 0, 0, 0, 0, Math.PI / 2, false));
+  g.children.forEach(fine);
+  g.add(farOnly(cyl(TIRE, r, w, 0, 0, 0, 0, 0, Math.PI / 2)), farOnly(cyl(rim, r * 0.58, w + 0.03, 0, 0, 0, 0, 0, Math.PI / 2)));
   return g;
+}
+
+/** A little hard-edged block with no outline: a grille's slats, vents, louvers. Twelve triangles, up close only. */
+const blockGeo = new THREE.BoxGeometry(1, 1, 1);
+function block(color: string, sx: number, sy: number, sz: number, x: number, y: number, z: number): THREE.Mesh {
+  const m = fine(part(blockGeo, color, false));
+  m.scale.set(sx, sy, sz);
+  m.position.set(x, y, z);
+  return m;
+}
+
+/** A straight eight-sided rod from `a` to `b`: suspension arms and struts, cheaper than a limb. */
+const rodGeo = new THREE.CylinderGeometry(0.5, 0.5, 1, 8);
+function rod(color: string, r: number, a: V3, b: V3): THREE.Mesh {
+  const dir = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+  const m = part(rodGeo, color, false);
+  m.scale.set(r * 2, Math.max(0.01, dir.length()), r * 2);
+  m.position.set((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2);
+  m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+  return m;
+}
+
+/**
+ * What holds a wheel out from the chassis: a hub on a stub axle, two wishbones from the chassis side (at x = `inner`)
+ * and a coil spring over its damper, leaning in. They're the body's, so they don't spin, and only drawn up close.
+ */
+function suspension(x: number, y: number, z: number, w: number, inner: number, spring: string): THREE.Mesh[] {
+  const s = Math.sign(x);
+  const hub = x - s * (w * 0.36);
+  const base = s * (inner - 0.06);
+  const top: V3 = [s * (inner + 0.02), y + 0.42, z];
+  const foot: V3 = [hub - s * 0.08, y - 0.04, z];
+  const at = (t: number): V3 => [top[0] + (foot[0] - top[0]) * t, top[1] + (foot[1] - top[1]) * t, z];
+  const parts = [cyl("#5a5f6e", y * 0.3, 0.1, hub, y, z, 0, 0, Math.PI / 2, false), rod(METAL, 0.045, [base, y, z], [hub, y, z]), rod(METAL, 0.035, top, foot)];
+  for (const d of [-1, 1]) {
+    parts.push(rod("#4a4f5e", 0.034, [base, y + 0.13, z + d * 0.2], [hub, y + 0.1, z]));
+    parts.push(rod("#4a4f5e", 0.034, [base, y - 0.1, z + d * 0.2], [hub, y - 0.09, z]));
+  }
+  // The spring's turns.
+  for (let k = 0; k < 4; k++) parts.push(rod(spring, 0.075, at(0.16 + k * 0.18), at(0.26 + k * 0.18)));
+  return parts.map((m) => fine(finish(m, m.userData.color === spring ? 0 : STEEL)));
+}
+
+const flares = new Map<string, THREE.BufferGeometry>();
+/** A painted fender flared over the wheel at (x, y, z), from the chassis side (x = `inner`) out, with a dark rubber edge. */
+function fender(color: string, x: number, y: number, z: number, r: number, inner: number, w: number, from = 0.45, to = 2.75): THREE.Mesh[] {
+  const s = Math.sign(x);
+  return [false, true].map((trim) => {
+    const key = `${r}|${w}|${s}|${from}|${to}|${trim}`;
+    if (!flares.has(key)) flares.set(key, flare(r, w, s, from, to, trim));
+    const m = trim ? fine(finish(part(flares.get(key)!, "#2b2a35", false), RUBBER)) : finish(part(flares.get(key)!, color), PAINT);
+    m.position.set(s * inner, y, z);
+    return m;
+  });
+}
+
+/** The same part on a finer shape. */
+function smooth(m: THREE.Mesh, geo: THREE.BufferGeometry): THREE.Mesh {
+  m.geometry = geo;
+  return m;
+}
+
+/** A lens: a shallow dome bulging along +y from its rim, a meter across. */
+const lensGeo = new THREE.LatheGeometry([[0.5, 0], [0.42, 0.12], [0.24, 0.2], [0, 0.23]].map(([a, b]) => new THREE.Vector2(a, b)), 16);
+/** A round headlight or tail light on the front (or back) of a ride: a steel housing and a lens that's lit. */
+function lamp(color: string, r: number, x: number, y: number, z: number, back = false): THREE.Mesh[] {
+  const d = back ? -1 : 1;
+  const lens = part(lensGeo, color, false);
+  lens.scale.setScalar(r * 2);
+  lens.position.set(x, y, z + d * r * 0.62);
+  lens.rotation.x = (d * Math.PI) / 2;
+  const turned = (m: THREE.Mesh) => finish(back ? m : smooth(m, cylFine), STEEL);
+  return [turned(cyl("#5a5f6e", r * 1.3, r * 1.1, x, y, z, Math.PI / 2, 0, 0, false)), fine(turned(cyl(METAL, r * 1.12, r * 0.2, x, y, z + d * r * 0.52, Math.PI / 2, 0, 0, false))), finish(lens, LAMP)];
 }
 
 /** A neck scarf in the team color, a soft padded roll with a tail hanging down behind. */
@@ -355,6 +618,140 @@ function scarf(g: THREE.Group, team: string, y: number, z: number, w: number, d 
   const tail = ball(team, 0.22, 0.32, 0.12, w * 0.22, y - 0.16, z - d * 0.42);
   knot.userData.soft = tail.userData.soft = KNIT;
   g.add(knot, tail);
+}
+
+/** The Shark Carrier's colors, the ship's and its aircraft's. */
+const SHARK = { back: "#5f7fa3", dark: "#3f5876", belly: "#f1f4f8", deck: "#474d5e", steel: "#a9b7c9" } as const;
+/** How high its flight deck is over the water (FLEET.deckUp in carrier.ts, which the aircraft start from). */
+const FLEET_DECK = 1.75;
+/** The flat paint of its deck lines, a unit square laid down and scaled. */
+const lineGeo = new THREE.BoxGeometry(1, 1, 1);
+
+const once = (make: () => THREE.BufferGeometry): (() => THREE.BufferGeometry) => {
+  let g: THREE.BufferGeometry | undefined;
+  return () => (g ??= make());
+};
+/** Its shapes, each made the first time it's wanted (see shipshape.ts). */
+const SHIP = {
+  back: once(backGeo),
+  belly: once(bellyGeo),
+  stripe: once(() => stripeGeo(0.1, 0.3, 0.03)),
+  trim: once(() => stripeGeo(0.02, 0.07, 0.032)),
+  mouth: once(mouthGeo),
+  teeth: once(teethGeo),
+  deck: once(deckGeo),
+  fin: once(() => finGeo(2.9, 2.1, 0.34)),
+  flash: once(() => finBandGeo(2.9, 2.1, 0.34, 0.55, 0.5, 0.64)),
+  pectoral: once(() => finGeo(1.5, 1.35, 0.2, 0.7)),
+  pectoralTip: once(() => finBandGeo(1.5, 1.35, 0.2, 0.7, 0.55, 0.74)),
+  tailUp: once(() => finGeo(2.0, 1.15, 0.26, 1.0)),
+  tailDown: once(() => finGeo(1.0, 1.05, 0.26, 0.9)),
+  tailFlash: once(() => finBandGeo(2.0, 1.15, 0.26, 1.0, 0.5, 0.66)),
+  jetBody: once(() => hullGeo([[-1.0, 0.13, 0.13, 0.02], [-0.72, 0.21, 0.2, 0.01], [-0.1, 0.3, 0.27, 0], [0.45, 0.28, 0.24, 0], [0.82, 0.2, 0.17, 0.01], [1.08, 0.09, 0.08, 0.03], [1.16, 0.03, 0.03, 0.03]], 14)),
+  jetFin: once(() => finGeo(0.55, 0.6, 0.09, 0.6)),
+  heliBody: once(() => hullGeo([[-0.85, 0.1, 0.12, 0.08], [-0.6, 0.27, 0.28, 0.04], [-0.1, 0.42, 0.43, 0], [0.4, 0.4, 0.38, -0.02], [0.75, 0.27, 0.24, -0.05], [0.98, 0.1, 0.09, -0.06]], 16)),
+  heliFin: once(() => finGeo(0.62, 0.5, 0.08, 0.95)),
+};
+
+/** A share of its size, about its group's middle: parts, their places and everything hung from them. */
+function shrink(o: THREE.Object3D, k: number): void {
+  o.position.multiplyScalar(k);
+  if ((o as THREE.Mesh).isMesh) o.scale.multiplyScalar(k);
+  else for (const c of o.children) shrink(c, k);
+}
+
+const UP = new THREE.Vector3(0, 1, 0);
+/** `parts` made round the origin, set down at (x, y, z), turned by `yaw` and `k` times the size. */
+function place(parts: THREE.Mesh[], x: number, y: number, z: number, yaw: number, k: number): THREE.Mesh[] {
+  const q = new THREE.Quaternion().setFromAxisAngle(UP, yaw);
+  for (const m of parts) {
+    m.position.multiplyScalar(k).applyQuaternion(q);
+    m.position.x += x;
+    m.position.y += y;
+    m.position.z += z;
+    m.quaternion.premultiply(q);
+    m.scale.multiplyScalar(k);
+  }
+  return parts;
+}
+
+/** A flat wing panel, both sides of it: from its root to its tip, each a leading edge, a chord and a thickness. */
+function wingPair(color: string, root: WingEnd, tip: WingEnd, ink = true): THREE.Mesh[] {
+  return [1, -1].map((s) => part(panelGeo({ ...root, x: root.x * s }, { ...tip, x: tip.x * s }), color, ink));
+}
+
+/**
+ * The carrier's little fighter jet, two meters long: a shark's face, back fin and swept wings with team tips. `close`:
+ * every tooth of it. The ones parked on the deck, seen small and from above, go without what's under them.
+ */
+function sharkJet(team: string, close: boolean): THREE.Mesh[] {
+  const out = [
+    part(SHIP.jetBody(), SHARK.back),
+    ball("#ffd27a", 0.27, 0.24, 0.62, 0, 0.2, 0.28, close),
+    ...wingPair(SHARK.back, { x: 0.18, y: 0, z: 0.4, chord: 1.0, thick: 0.16 }, { x: 0.98, y: 0.03, z: -0.32, chord: 0.42, thick: 0.08 }),
+    ...wingPair(team, { x: 0.98, y: 0.03, z: -0.32, chord: 0.44, thick: 0.1 }, { x: 1.2, y: 0.05, z: -0.52, chord: 0.26, thick: 0.06 }),
+    ...wingPair(SHARK.dark, { x: 0.1, y: 0.03, z: -0.58, chord: 0.46, thick: 0.09 }, { x: 0.52, y: 0.05, z: -0.86, chord: 0.24, thick: 0.05 }),
+    cyl("#2a2d3a", 0.15, 0.2, 0, 0.02, -1.02, Math.PI / 2),
+  ];
+  if (close) out.push(ball(SHARK.belly, 0.44, 0.34, 1.7, 0, -0.085, 0.08, false), ball("#ff9a3c", 0.22, 0.22, 0.2, 0, 0.02, -1.1, false));
+  const fin = part(SHIP.jetFin(), SHARK.back);
+  fin.position.set(0, 0.17, -0.5);
+  out.push(fin);
+  const flash = rbox(team, 0.11, 0.13, 0.34, 0, 0.5, -0.68, 0.03);
+  out.push(flash);
+  for (const s of [-1, 1]) {
+    out.push(finish(ball(WHITE, 0.08, 0.17, 0.2, s * 0.215, 0.07, 0.68, false), GLOSSY));
+    if (close) out.push(finish(ball(PUPIL, 0.06, 0.12, 0.1, s * 0.245, 0.07, 0.71, false), GLOSSY), finish(limb("#3a4052", 0.045, [s * 0.36, -0.08, 0.1], [s * 0.36, -0.08, 0.72]), STEEL));
+  }
+  if (close) {
+    // The grin under its nose.
+    const grin = ball("#6d1a30", 0.42, 0.13, 0.5, 0, -0.06, 0.78, false);
+    grin.rotation.x = 0.1;
+    out.push(grin);
+    for (let k = 0; k < 7; k++) {
+      const a = (k - 3) * 0.44;
+      const [x, z] = [Math.sin(a) * 0.21, 0.78 + Math.cos(a) * 0.25];
+      out.push(cone(WHITE, 0.036, 0.1, x, -0.045, z, Math.PI, 0, 0, false));
+    }
+  }
+  return out;
+}
+
+/** The carrier's mini helicopter: a stubby shark with a rocket pod on each side. Its rotor comes apart from the rest, to spin on `mast`. */
+function sharkHeli(team: string): { still: THREE.Mesh[]; rotor: THREE.Mesh[]; mast: THREE.Vector3 } {
+  const still = [
+    part(SHIP.heliBody(), SHARK.back),
+    ball(SHARK.belly, 0.68, 0.52, 1.4, 0, -0.14, 0.08, false),
+    ball("#ffd27a", 0.56, 0.42, 0.72, 0, 0.17, 0.42),
+    limb(SHARK.back, 0.12, [0, 0.12, -0.7], [0, 0.26, -1.55]),
+    rbox(team, 0.62, 0.05, 0.22, 0, 0.24, -1.32, 0.02),
+    rbox(SHARK.dark, 0.34, 0.2, 0.6, 0, 0.46, -0.2, 0.07),
+    cyl(METAL, 0.06, 0.3, 0, 0.62, -0.15),
+  ];
+  const fin = part(SHIP.heliFin(), SHARK.back);
+  fin.position.set(0, 0.22, -1.42);
+  const band = rbox(team, 0.1, 0.12, 0.3, 0, 0.6, -1.6, 0.03);
+  still.push(fin, band);
+  const grin = ball("#6d1a30", 0.66, 0.2, 0.66, 0, -0.16, 0.66, false);
+  grin.rotation.x = -0.12;
+  still.push(grin);
+  for (let k = 0; k < 7; k++) {
+    const a = (k - 3) * 0.42;
+    still.push(cone(WHITE, 0.046, 0.12, Math.sin(a) * 0.33, -0.15, 0.66 + Math.cos(a) * 0.33, Math.PI, 0, 0, false));
+  }
+  for (const s of [-1, 1]) {
+    still.push(finish(ball(WHITE, 0.1, 0.2, 0.22, s * 0.335, 0.03, 0.62, false), GLOSSY), finish(ball(PUPIL, 0.07, 0.14, 0.12, s * 0.375, 0.03, 0.66, false), GLOSSY));
+    // Skids, and a pod of three rockets on a stub wing (sim.ts shootRocket fires from here).
+    still.push(limb(METAL, 0.04, [s * 0.36, -0.62, -0.5], [s * 0.36, -0.62, 0.55]), limb(TIRE, 0.035, [s * 0.36, -0.6, 0.25], [s * 0.24, -0.3, 0.2]), limb(TIRE, 0.035, [s * 0.36, -0.6, -0.25], [s * 0.24, -0.3, -0.2]));
+    still.push(rbox(SHARK.dark, 0.5, 0.07, 0.3, s * 0.58, 0.0, 0, 0.02), finish(cyl("#3a4052", 0.19, 0.8, s * 0.85, -0.06, 0.08, Math.PI / 2), STEEL), cyl(team, 0.2, 0.12, s * 0.85, -0.06, -0.1, Math.PI / 2));
+    for (let k = 0; k < 3; k++) {
+      const a = (k / 3) * Math.PI * 2 + Math.PI / 2;
+      still.push(cone("#e8455b", 0.06, 0.16, s * 0.85 + Math.cos(a) * 0.09, -0.06 + Math.sin(a) * 0.09, 0.54, Math.PI / 2, 0, 0, false));
+    }
+  }
+  const rotor = [cyl(team, 0.13, 0.12, 0, 0, 0), rbox(TIRE, 2.6, 0.045, 0.18, 0, 0.04, 0, 0.015), rbox(TIRE, 0.18, 0.045, 2.6, 0, 0.04, 0, 0.015)];
+  for (const s of [-1, 1]) rotor.push(rbox("#ffd166", 0.3, 0.05, 0.19, s * 1.18, 0.04, 0, 0.015), rbox("#ffd166", 0.19, 0.05, 0.3, 0, 0.04, s * 1.18, 0.015));
+  return { still, rotor, mast: new THREE.Vector3(0, 0.78, -0.15) };
 }
 
 const built = new Map<string, AnimalRig>();
@@ -393,6 +790,7 @@ export function buildAnimal(id: string, team: string): AnimalRig {
     bladeWings: master.bladeWings?.length ? count("bladeWing", master.bladeWings.length) : undefined,
     treads: master.treads?.length ? count("tread", master.treads.length) : undefined,
     exhaust: master.exhaust ? find("exhaust") : undefined,
+    ship: master.ship ? (Object.fromEntries(SHIP_BITS.map((n) => [n, find(`ship_${n}`)])) as AnimalRig["ship"]) : undefined,
     style: master.style,
     flagMount: find("flagMount"),
   };
@@ -433,6 +831,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
   const bladeWings: THREE.Group[] = [];
   const treads: THREE.Group[] = [];
   const exhaust = new THREE.Object3D();
+  let ship: Record<ShipBit, THREE.Group> | undefined;
   let style: AnimalRig["style"] = "ride";
   const add = (...m: THREE.Object3D[]) => body.add(...m);
   const flap = (x: number, y: number, z: number, ...parts: THREE.Object3D[]) => {
@@ -451,14 +850,31 @@ function makeAnimal(id: string, team: string): AnimalRig {
   switch (id) {
     case "lion": {
       // Quad bike.
-      add(rbox("#e84d5b", 1.35, 0.42, 1.95, 0, 0.62, 0, 0.16));
-      add(rbox(team, 0.3, 0.06, 1.97, 0, 0.85, 0, 0.02));
-      for (const [x, z] of [[-0.78, 0.66], [0.78, 0.66], [-0.78, -0.66], [0.78, -0.66]] as const) {
-        add(rbox("#c23a48", 0.48, 0.12, 0.72, x, 0.95, z, 0.05));
+      const RED = "#dc3044";
+      const frame: Slice[] = [
+        { z: 1.12, belly: 0.2, wide: 0.27, deck: 0.18, low: 0.52, line: 0.62, top: 0.7 },
+        { z: 0.98, belly: 0.3, wide: 0.38, deck: 0.27, low: 0.48, line: 0.66, top: 0.8, crown: 0.04 },
+        { z: 0.55, belly: 0.4, wide: 0.48, deck: 0.34, low: 0.46, line: 0.7, top: 0.88, crown: 0.05 },
+        { z: 0.1, belly: 0.4, wide: 0.48, deck: 0.34, low: 0.46, line: 0.7, top: 0.86, crown: 0.03 },
+        { z: -0.6, belly: 0.4, wide: 0.48, deck: 0.36, low: 0.46, line: 0.7, top: 0.86 },
+        { z: -0.98, belly: 0.32, wide: 0.42, deck: 0.32, low: 0.54, line: 0.74, top: 0.9 },
+      ];
+      add(finish(part(hull(frame), RED), PAINT));
+      add(finish(part(band(frame, 0.13, 0.012), team, false), PAINT));
+      add(rbox(CHASSIS, 0.86, 0.26, 1.8, 0, 0.42, 0, 0.06));
+      for (const [x, z] of [[-0.86, 0.7], [0.86, 0.7], [-0.86, -0.7], [0.86, -0.7]] as const) {
+        add(...fender(RED, x, 0.42, z, 0.47, 0.44, 0.62));
+        add(...suspension(x, 0.4, z, 0.34, 0.48, "#ffd166"));
         wheelAt(wheel(x, 0.4, z, 0.4, 0.34));
       }
       add(rbox(TIRE, 0.7, 0.16, 0.7, 0, 0.92, -0.3, 0.07));
-      add(ball("#fff4c2", 0.28, 0.24, 0.12, 0, 0.72, 0.98));
+      for (const s of [-1, 1]) {
+        add(...lamp("#fff1c4", 0.1, s * 0.3, 0.8, 1.04), ...lamp("#ff3b3b", 0.06, s * 0.28, 0.76, -1.0, true));
+        // Bull bar up the nose, footrests between the wheels.
+        add(finish(limb(DARK_STEEL, 0.035, [s * 0.16, 0.42, 1.12], [s * 0.2, 0.78, 1.24]), STEEL));
+        add(fine(finish(limb(DARK_STEEL, 0.045, [s * 0.4, 0.44, 0.02], [s * 0.74, 0.44, 0.02], false), STEEL)));
+      }
+      for (const y of [0.52, 0.72]) add(fine(finish(limb(DARK_STEEL, 0.032, [-0.27, y, 1.14 + (y - 0.42) * 0.33], [0.27, y, 1.14 + (y - 0.42) * 0.33], false), STEEL)));
       add(limb(TIRE, 0.06, [0, 0.85, 0.75], [0, 1.3, 0.7]));
       add(limb(TIRE, 0.06, [-0.45, 1.3, 0.7], [0.45, 1.3, 0.7]));
       // The lion: a round, chubby body and belly; short fat arms, each a shoulder, a thick upper arm and a forearm
@@ -476,29 +892,16 @@ function makeAnimal(id: string, team: string): AnimalRig {
         add(ball("#ffe3a3", 0.26, 0.18, 0.3, s * 0.52, 0.9, 0.42));
       }
       add(limb("#f2b33d", 0.06, [0, 1.15, -0.55], [0, 1.55, -1.0]));
-      add(ball("#b4622d", 0.26, 0.26, 0.26, 0, 1.6, -1.05));
+      add(lock(MANE_ROOT, MANE_TIP, 0.14, 0.055, [0, 1.56, -1.0], [0, 1.79, -1.17]));
       // The head sits up clear of the shoulders, so the chest, shoulders and scarf read under it.
       head.position.set(0, 2.14, 0.05);
-      // The mane: a full back, then a ring of fat, overlapping clumps in two shades, the lower ones curling forward
-      // round the cheeks, so it reads as one shaggy mass framing the face rather than a ring of balls. The lowest
-      // clumps are smaller and tucked up, so the mane frames the face without hiding the chest.
-      head.add(ball("#b4622d", 1.36, 1.2, 0.84, 0, 0.06, -0.1));
-      for (let k = 0; k < 11; k++) {
-        // Each clump a little different in size, reach and depth, so they read as locks, not a ring of balls.
-        const vary = (k * 0.618034) % 1;
-        const a = (k / 11) * Math.PI * 2 + Math.PI / 2 + (vary - 0.5) * 0.18;
-        const sa = Math.sin(a);
-        const low = sa < -0.25;
-        const size = (sa < -0.6 ? 0.4 : 0.54) * (0.86 + 0.28 * vary);
-        const reach = 0.56 + (vary - 0.5) * 0.08;
-        head.add(ball(k % 2 ? "#a8562a" : "#b4622d", size, size * 0.92, 0.48, Math.cos(a) * reach * 1.07, sa * (sa < 0 ? 0.48 : reach), (low ? 0.04 : -0.08) + (vary - 0.5) * 0.08));
-      }
-      for (const s of [-1, 1]) head.add(ball("#a8562a", 0.36, 0.32, 0.36, s * 0.42, -0.2, 0.2));
+      mane(head);
       head.add(ball("#f2b33d", 0.82, 0.76, 0.72, 0, 0, 0.16));
       head.add(ball("#ffe3a3", 0.46, 0.32, 0.32, 0, -0.15, 0.48));
       head.add(ball("#7a3d2a", 0.17, 0.12, 0.1, 0, -0.06, 0.63, false));
       // Round ears standing in front of the mane, so the head's outline reads.
-      for (const s of [-1, 1]) head.add(ball("#f2b33d", 0.26, 0.26, 0.16, s * 0.34, 0.35, 0.25));
+      for (const s of [-1, 1]) head.add(ball("#f2b33d", 0.28, 0.28, 0.18, s * 0.35, 0.36, 0.34));
+      mouth(head, -0.155, 0.655);
       eyes(head, 0.18, 0.1, 0.46);
       blush(head, 0.3, -0.1, 0.44);
       scarf(body, team, 1.72, 0.0, 0.88, 0.78);
@@ -510,13 +913,15 @@ function makeAnimal(id: string, team: string): AnimalRig {
       add(rbox("#ffd166", 0.95, 0.14, 2.3, 0, 0.12, -0.15, 0.06));
       add(ball("#ffd166", 0.95, 0.14, 0.9, 0, 0.12, 0.95));
       add(rbox(team, 0.2, 0.04, 2.3, 0, 0.2, -0.1, 0.015));
-      add(ball("#2f3448", 1.0, 1.35, 0.92, 0, 1.0, 0));
+      add(ball("#23377e", 1.0, 1.35, 0.92, 0, 1.0, 0));
       add(ball("#f4f1e8", 0.74, 1.05, 0.52, 0, 0.94, 0.22));
       for (const s of [-1, 1]) add(ball("#ff9f1c", 0.3, 0.13, 0.46, s * 0.22, 0.26, 0.15));
-      for (const s of [-1, 1]) flap(s * 0.48, 1.3, 0, ball("#2f3448", 0.16, 0.8, 0.4, s * 0.06, -0.32, 0));
+      for (const s of [-1, 1]) flap(s * 0.48, 1.3, 0, ball("#23377e", 0.16, 0.8, 0.4, s * 0.06, -0.32, 0));
       head.position.set(0, 1.85, 0.02);
-      head.add(ball("#2f3448", 0.84, 0.78, 0.78));
+      head.add(ball("#23377e", 0.84, 0.78, 0.78));
       head.add(ball("#f4f1e8", 0.58, 0.48, 0.32, 0, -0.04, 0.27));
+      // Gold patches on the sides of its head, which show from behind too.
+      for (const s of [-1, 1]) head.add(ball("#ffbe3d", 0.2, 0.36, 0.34, s * 0.355, -0.1, -0.03));
       head.add(cone("#ff9f1c", 0.11, 0.3, 0, -0.1, 0.5, Math.PI / 2));
       eyes(head, 0.16, 0.08, 0.38, 0.12);
       blush(head, 0.27, -0.1, 0.36);
@@ -535,7 +940,10 @@ function makeAnimal(id: string, team: string): AnimalRig {
       }
       add(ball("#4f9d5a", 0.95, 0.9, 1.3, 0, 0.85, -0.1));
       add(ball("#a6d98a", 0.66, 0.72, 0.42, 0, 0.8, 0.38));
-      for (let k = 0; k < 3; k++) add(cone("#3e8049", 0.1, 0.22, 0, 1.25 - k * 0.05, -0.1 - k * 0.32, -0.3));
+      // A dark back with a row of pale scutes, running on down the tail.
+      add(ball("#1f5a34", 0.5, 0.74, 1.16, 0, 0.98, -0.26));
+      for (const up of [1.35, 0.85, 0.35]) add(cone("#d8dd7a", 0.15, 0.32, 0, 0.94 + Math.sin(up) * 0.46, -0.2 - Math.cos(up) * 0.7, up - Math.PI / 2));
+      for (let k = 0; k < 3; k++) add(cone("#d8dd7a", 0.13 - k * 0.015, 0.25, 0, 0.74 - k * 0.1, -0.88 - k * 0.26, -0.35));
       add(limb("#4f9d5a", 0.2, [0, 0.62, -0.65], [0, 0.32, -1.45]));
       add(ball("#4f9d5a", 0.22, 0.22, 0.3, 0, 0.3, -1.55));
       for (const s of [-1, 1]) add(ball("#4f9d5a", 0.3, 0.3, 0.42, s * 0.3, 0.32, 0.1));
@@ -705,7 +1113,16 @@ function makeAnimal(id: string, team: string): AnimalRig {
       }
       // The Mammoth itself, sitting in the seat.
       add(ball("#8a5a3b", 1.3, 1.2, 1.4, 0, 1.62, -0.4));
-      for (let k = 0; k < 4; k++) add(ball("#9d6b48", 0.5, 0.36, 0.5, Math.sin(k * 2.1) * 0.3, 2.14, -0.75 + k * 0.26));
+      // A shaggy saddle of wool: a lumpy ridge along its back, and a ragged fringe hanging round the rim.
+      add(ball("#9d6b48", 1.3, 0.72, 1.36, 0, 1.92, -0.42));
+      for (let k = 0; k < 4; k++) add(ball("#9d6b48", 0.5, 0.36, 0.5, Math.sin(k * 2.1) * 0.26, 2.14, -0.75 + k * 0.26));
+      for (let k = 0; k <= 8; k++) {
+        // From one flank round the back to the other, no two as long.
+        const a = Math.PI * (1 + k / 8);
+        const v = (k * 0.618034) % 1;
+        const [c, d] = [Math.cos(a), Math.sin(a)];
+        add(lock("#9d6b48", "#c08c60", 0.17, 0.05, [c * 0.54, 1.86, -0.42 + d * 0.56], [c * (0.72 + v * 0.05), 1.6 - v * 0.14, -0.42 + d * (0.76 + v * 0.05)]));
+      }
       for (const s of [-1, 1]) {
         add(limb("#7a4d33", 0.17, [s * 0.5, 1.6, -0.15], [s * 0.36, 1.36, 0.12]));
         add(ball("#f4e6cf", 0.16, 0.08, 0.1, s * 0.36, 1.32, 0.24, false));
@@ -775,80 +1192,283 @@ function makeAnimal(id: string, team: string): AnimalRig {
     }
     case "wolf": {
       // Buggy with a launcher on the hood and a roll cage.
-      add(rbox("#2fb59a", 1.55, 0.46, 2.3, 0, 0.66, 0, 0.16));
-      add(rbox("#23917b", 1.3, 0.28, 0.9, 0, 0.96, 0.62, 0.1));
-      add(rbox(team, 0.32, 0.06, 2.32, 0, 0.9, 0, 0.02));
-      for (const [x, z] of [[-0.86, 0.8], [0.86, 0.8], [-0.86, -0.8], [0.86, -0.8]] as const) wheelAt(wheel(x, 0.44, z, 0.44, 0.38));
+      const GREEN = "#0f9f80";
+      const tub: Slice[] = [
+        { z: 1.3, belly: 0.3, wide: 0.42, deck: 0.32, low: 0.5, line: 0.62, top: 0.7, crown: 0.02 },
+        { z: 1.16, belly: 0.4, wide: 0.5, deck: 0.38, low: 0.47, line: 0.67, top: 0.79 },
+        { z: 0.7, belly: 0.5, wide: 0.57, deck: 0.42, low: 0.46, line: 0.74, top: 0.93 },
+        { z: 0.24, belly: 0.54, wide: 0.62, deck: 0.46, low: 0.46, line: 0.78, top: 1.02 },
+        { z: 0.12, belly: 0.54, wide: 0.62, deck: 0.5, low: 0.46, line: 0.78, top: 0.95, crown: 0 },
+        { z: -0.75, belly: 0.54, wide: 0.62, deck: 0.5, low: 0.46, line: 0.8, top: 0.94, crown: 0 },
+        { z: -1.0, belly: 0.46, wide: 0.58, deck: 0.46, low: 0.54, line: 0.84, top: 1.0 },
+        { z: -1.2, belly: 0.36, wide: 0.5, deck: 0.4, low: 0.66, line: 0.86, top: 0.97 },
+      ];
+      add(finish(part(hull(tub), GREEN), PAINT));
+      add(finish(part(band(tub, 0.15, 0.012), team, false), PAINT));
+      // A raised hood panel with a dark gap round it, and louvers beside the stripe.
+      const hood = (inset: number, lift: number): Slice[] =>
+        [[1.08, 0.33], [0.7, 0.4], [0.32, 0.43]].map(([z, half], k) => ({ z: z + (k === 0 ? -inset : k === 2 ? inset : 0), belly: half - inset, wide: half - inset, deck: half - inset - 0.03, low: 0.6, line: 0.7, top: 0.62 + 0.21 * (1.86 - z) + lift, crown: 0.035 }));
+      add(fine(finish(part(hull(hood(0, 0.0)), "#1c3a35", false), 0)), finish(part(hull(hood(0.025, 0.03)), GREEN, false), PAINT));
+      add(finish(part(band(hood(0.025, 0.03), 0.15, 0.012), team, false), PAINT));
+      for (const s of [-1, 1]) {
+        for (let k = 0; k < 4; k++) add(block("#0d2b26", 0.15, 0.03, 0.035, s * 0.28, 0.925 + k * 0.0168, 0.62 - k * 0.08));
+        // Headlights in steel housings, tail lights, side slots and a rock slider between the wheels.
+        add(...lamp("#fff1c4", 0.115, s * 0.4, 0.83, 1.17), ...lamp("#ff3b3b", 0.07, s * 0.36, 0.86, -1.2, true));
+        for (let k = 0; k < 3; k++) {
+          const slot = block("#0d2b26", 0.03, 0.12, 0.05, s * 0.61, 0.66, 0.16 - k * 0.11);
+          slot.rotation.x = -0.35;
+          add(slot);
+        }
+        add(finish(limb(DARK_STEEL, 0.05, [s * 0.68, 0.4, 0.27], [s * 0.68, 0.4, -0.27], false), STEEL));
+        for (const z of [0.2, -0.2]) add(fine(finish(rod(DARK_STEEL, 0.035, [s * 0.45, 0.44, z], [s * 0.68, 0.4, z]), STEEL)));
+        // Bull bar uprights and exhausts.
+        add(finish(limb(DARK_STEEL, 0.042, [s * 0.24, 0.42, 1.3], [s * 0.27, 0.86, 1.4], false), STEEL));
+        add(fine(finish(cyl(METAL, 0.06, 0.26, s * 0.2, 0.6, -1.24, Math.PI / 2 - 0.15, 0, 0, false), STEEL)), fine(cyl("#17161f", 0.045, 0.27, s * 0.2, 0.6, -1.245, Math.PI / 2 - 0.15, 0, 0, false)));
+        // Weld plates where the cage meets the body.
+        for (const z of [-0.95, 0.12]) add(fine(finish(cyl(DARK_STEEL, 0.1, 0.05, s * 0.5, 0.98, z, 0, 0, 0, false), STEEL)));
+      }
+      // The grille: a dark mouth in the nose with steel slats, behind the bull bar.
+      add(block("#17161f", 0.62, 0.17, 0.1, 0, 0.6, 1.28));
+      for (let k = 0; k < 7; k++) add(finish(block(METAL, 0.025, 0.14, 0.03, -0.24 + k * 0.08, 0.6, 1.335), STEEL));
+      for (const [y, half] of [[0.5, 0.46], [0.8, 0.27]] as const) add(finish(limb(DARK_STEEL, 0.042, [-half, y, 1.3 + (y - 0.42) * 0.23], [half, y, 1.3 + (y - 0.42) * 0.23], false), STEEL));
+      add(rbox(CHASSIS, 1.1, 0.26, 2.16, 0, 0.44, 0, 0.06));
+      for (const [x, z] of [[-1.02, 0.8], [1.02, 0.8], [-1.02, -0.8], [1.02, -0.8]] as const) {
+        add(...fender(GREEN, x, 0.47, z, 0.52, 0.54, 0.72));
+        add(...suspension(x, 0.44, z, 0.38, 0.6, "#ffd166"));
+        wheelAt(wheel(x, 0.44, z, 0.44, 0.38));
+      }
       // A long barrel on the hood, poking out past the front, with a red muzzle.
       add(rbox(TIRE, 0.34, 0.2, 0.46, 0, 1.12, 0.5, 0.06));
-      add(cyl("#2b2a3a", 0.15, 1.75, 0, 1.24, 1.05, Math.PI / 2));
-      add(cyl("#ff6b5b", 0.19, 0.16, 0, 1.24, 1.95, Math.PI / 2));
-      add(ball("#1a1524", 0.2, 0.2, 0.04, 0, 1.24, 2.03, false));
+      add(finish(smooth(cyl("#474b5a", 0.14, 1.75, 0, 1.24, 1.05, Math.PI / 2), cylFine), STEEL));
+      for (const z of [0.55, 0.95, 1.35]) add(fine(finish(smooth(cyl("#2b2a3a", 0.165, 0.07, 0, 1.24, z, Math.PI / 2, 0, 0, false), cylFine), 0)));
+      add(finish(smooth(cyl("#ff6b5b", 0.19, 0.16, 0, 1.24, 1.95, Math.PI / 2), cylFine), PAINT));
+      add(smooth(ball("#1a1524", 0.22, 0.22, 0.04, 0, 1.24, 2.03, false), sphereFine));
       for (const s of [-1, 1]) {
-        add(limb(METAL, 0.05, [s * 0.65, 0.9, -0.85], [s * 0.6, 2.2, -0.65]));
-        add(limb(METAL, 0.05, [s * 0.6, 2.2, -0.65], [s * 0.6, 1.0, 0.1]));
+        add(finish(limb(DARK_STEEL, 0.05, [s * 0.5, 0.95, -0.95], [s * 0.6, 2.2, -0.65]), STEEL));
+        add(finish(limb(DARK_STEEL, 0.05, [s * 0.6, 2.2, -0.65], [s * 0.5, 0.95, 0.12]), STEEL));
       }
-      add(limb(METAL, 0.05, [-0.6, 2.2, -0.65], [0.6, 2.2, -0.65]));
+      add(finish(limb(DARK_STEEL, 0.05, [-0.6, 2.2, -0.65], [0.6, 2.2, -0.65]), STEEL));
       add(ring(TIRE, 0.22, 0, 1.25, 0.2, -0.5, true));
-      add(ball("#8d8fa3", 0.85, 0.8, 0.75, 0, 1.25, -0.35));
-      add(ball("#f4f1e8", 0.5, 0.5, 0.3, 0, 1.25, -0.05));
-      for (const s of [-1, 1]) add(limb("#8d8fa3", 0.11, [s * 0.35, 1.38, -0.3], [s * 0.18, 1.3, 0.15]));
+      add(ball("#a3aed2", 0.85, 0.8, 0.75, 0, 1.25, -0.35));
+      // From behind: a dark saddle down its back between paler sides, and a bushy tail with a white tip, held to one side.
+      add(ball("#3a4268", 0.56, 0.84, 0.44, 0, 1.31, -0.56));
+      add(lock("#3a4268", "#3a4268", 0.11, 0.15, [0.08, 0.98, -0.66], [0.36, 1.12, -0.88]));
+      add(lock("#3a4268", "#3a4268", 0.16, 0.14, [0.36, 1.12, -0.88], [0.47, 1.4, -0.92]));
+      add(lock("#eef1f8", "#eef1f8", 0.15, 0.05, [0.48, 1.46, -0.92], [0.42, 1.72, -0.86]));
+      add(ball("#d2d9ea", 0.5, 0.5, 0.3, 0, 1.25, -0.05));
+      for (const s of [-1, 1]) add(limb("#737a99", 0.11, [s * 0.35, 1.38, -0.3], [s * 0.18, 1.3, 0.15]));
+      // A pale bib of fur under the scarf.
+      for (const k of [-1, 0, 1]) add(lock("#d2d9ea", "#e2e7f3", 0.13, 0.055, [k * 0.13, 1.4, -0.06], [k * 0.2, 1.17 - (k ? 0 : 0.05), 0.12]));
       head.position.set(0, 1.85, -0.25);
-      head.add(ball("#8d8fa3", 0.76, 0.7, 0.7));
-      head.add(ball("#f4f1e8", 0.42, 0.3, 0.46, 0, -0.13, 0.38));
+      head.add(ball("#737a99", 0.76, 0.7, 0.7));
+      // A dark cap over the crown and down the nape, and pale cheeks round the muzzle.
+      head.add(ball("#3a4268", 0.7, 0.56, 0.68, 0, 0.105, -0.05));
+      for (const s of [-1, 1]) head.add(ball("#d2d9ea", 0.36, 0.3, 0.32, s * 0.185, -0.165, 0.13));
+      head.add(ball("#d2d9ea", 0.42, 0.3, 0.46, 0, -0.13, 0.38));
       head.add(ball("#2b2340", 0.14, 0.1, 0.1, 0, -0.05, 0.62, false));
-      for (const s of [-1, 1]) head.add(cone("#6e7086", 0.14, 0.34, s * 0.22, 0.4, -0.02, 0, 0, -s * 0.25));
-      eyes(head, 0.16, 0.08, 0.33, 0.11);
+      // Soft pointed ears, dark at the tips, and a husky's ruff: thick tufts sweeping back off the cheeks.
+      for (const s of [-1, 1]) {
+        head.add(lock("#3a4268", "#2a3052", 0.17, 0.036, [s * 0.2, 0.17, -0.02], [s * 0.33, 0.56, -0.05]));
+        head.add(lock("#e6cfd3", "#e6cfd3", 0.1, 0.03, [s * 0.215, 0.24, 0.065], [s * 0.3, 0.46, 0.012]));
+        head.add(lock("#737a99", "#c4c6d4", 0.16, 0.065, [s * 0.24, -0.02, 0.0], [s * 0.5, -0.08, -0.12]));
+        head.add(lock("#737a99", "#dcdde6", 0.17, 0.07, [s * 0.22, -0.14, 0.05], [s * 0.49, -0.29, -0.04]));
+        head.add(lock("#d2d9ea", "#e2e7f3", 0.13, 0.06, [s * 0.14, -0.22, 0.14], [s * 0.32, -0.42, 0.08]));
+      }
+      mouth(head, -0.14, 0.62, 0.08);
+      eyes(head, 0.155, 0.075, 0.33, 0.11);
       blush(head, 0.3, -0.02, 0.27);
       scarf(body, team, 1.58, -0.33, 0.78, 0.7);
       flagMount.position.set(0, 1.6, -0.95);
       break;
     }
-    case "shark": {
-      // Jet ski: dark keel, tall yellow hull with a chrome bumper, a console
-      // up front with a chunky steering post, a dark seat and an orange nozzle.
-      add(flat("#34304a", 0.8, 0.16, 2.3, 0, 0.1, -0.1));
-      add(rbox("#ffd166", 1.0, 0.46, 2.2, 0, 0.36, -0.1, 0.18));
-      add(ball("#ffd166", 0.96, 0.5, 1.15, 0, 0.4, 0.95));
-      add(flat(METAL, 1.0, 0.1, 1.15, 0, 0.18, 0.95));
-      const hood = part(sphereLo, "#ffd166");
-      hood.scale.set(0.74, 0.34, 0.78);
-      hood.position.set(0, 0.7, 0.62);
-      add(hood);
-      for (const s of [-1, 1]) add(flat(team, 0.07, 0.1, 1.7, s * 0.5, 0.42, -0.2));
-      add(rbox("#2b2a3a", 0.62, 0.22, 0.95, 0, 0.64, -0.55, 0.1));
-      add(cyl("#ff9f1c", 0.2, 0.34, 0, 0.42, -1.3, Math.PI / 2));
-      add(limb(TIRE, 0.08, [0, 0.74, 0.66], [0, 1.1, 0.5]));
-      add(limb(TIRE, 0.05, [-0.42, 1.12, 0.5], [0.42, 1.12, 0.5]));
-      add(ball("#7a8ca6", 0.92, 0.95, 1.4, 0, 1.12, -0.2));
-      add(ball("#eef2f7", 0.66, 0.72, 0.9, 0, 1.02, 0.07));
-      add(cone("#6a7c96", 0.22, 0.6, 0, 1.72, -0.45, -0.45));
-      add(cone("#6a7c96", 0.18, 0.55, 0, 1.05, -1.0, -1.9));
-      add(cone("#6a7c96", 0.14, 0.45, 0, 0.85, -0.95, -1.1));
-      // Flipper arms reach out to grip the bars.
-      for (const s of [-1, 1]) flap(s * 0.44, 1.1, 0.12, limb("#7a8ca6", 0.12, [0, 0, 0], [-s * 0.02, 0.02, 0.38]), ball("#7a8ca6", 0.24, 0.22, 0.26, -s * 0.02, 0.02, 0.4));
-      head.position.set(0, 1.64, 0.4);
-      head.add(ball("#7a8ca6", 0.82, 0.72, 0.82));
-      head.add(ball("#eef2f7", 0.58, 0.32, 0.55, 0, -0.2, 0.22));
-      head.add(ball("#2b2340", 0.46, 0.1, 0.12, 0, -0.18, 0.43, false));
-      for (let k = -2; k <= 2; k++) head.add(cone(WHITE, 0.035, 0.08, k * 0.08, -0.14, 0.47, Math.PI, 0, 0, false));
-      for (const s of [-1, 1]) for (let k = 0; k < 2; k++) head.add(rbox("#5a6a82", 0.02, 0.18, 0.04, s * 0.41, -0.05, -0.05 - k * 0.1, 0.01));
-      eyes(head, 0.2, 0.1, 0.33, 0.12);
-      blush(head, 0.32, -0.06, 0.3);
-      head.add(ball(team, 0.84, 0.16, 0.84, 0, 0.18, -0.04));
-      // Headset: ear cups on the band, and a mic reaching round to the mouth.
-      for (const s of [-1, 1]) head.add(cyl("#2b2a3a", 0.12, 0.1, s * 0.42, 0.08, -0.02, 0, 0, Math.PI / 2));
-      head.add(limb("#2b2a3a", 0.025, [0.44, 0.02, 0.04], [0.3, -0.18, 0.36], false));
-      head.add(ball("#2b2a3a", 0.08, 0.08, 0.08, 0.28, -0.19, 0.38, false));
-      flagMount.position.set(0, 1.55, -0.85);
+    case "shark":
+    case "sharkship": {
+      // An aircraft carrier that's a shark: the hull rises into a snout with a toothy grin, a tail sways behind it, a
+      // tall fin stands on its tower and a shark captain looks out of the top. "sharkship" is the ship as it sails,
+      // ten meters of it (see hullHalf in carrier.ts); "shark" is the same ship as a toy, for the pick screen, the
+      // podium and pictures, with the captain bigger on it so you can see who it is.
+      const toy = id === "shark";
+      const K = toy ? 0.27 : 1;
+      const shipshape: THREE.Object3D[] = [];
+      const put = (...m: THREE.Object3D[]) => {
+        shipshape.push(...m);
+        add(...m);
+      };
+      put(part(SHIP.back(), SHARK.back), part(SHIP.belly(), SHARK.belly));
+      put(part(SHIP.stripe(), team, false), part(SHIP.trim(), "#ffffff", false));
+      put(part(SHIP.mouth(), "#6d1a30", false), lit(finish(part(SHIP.teeth(), WHITE, false), GLOSSY * 0.5)));
+      for (const s of [-1, 1]) {
+        // A keen eye under a heavy brow, nostrils and gills.
+        const white = ball(WHITE, 0.38, 0.6, 0.76, s * 1.47, 1.12, 2.98);
+        white.rotation.set(0.1, s * 0.2, 0);
+        const iris = ball("#ffb52e", 0.2, 0.42, 0.44, s * 1.56, 1.1, 3.08, false);
+        iris.rotation.y = s * 0.2;
+        const pupil = ball(PUPIL, 0.14, 0.34, 0.18, s * 1.63, 1.1, 3.13, false);
+        const brow = rbox(SHARK.dark, 0.34, 0.15, 0.96, s * 1.5, 1.47, 2.94, 0.07);
+        brow.rotation.set(0.24, s * 0.2, 0);
+        put(finish(white, GLOSSY), finish(iris, GLOSSY), finish(pupil, GLOSSY), ball(WHITE, 0.07, 0.11, 0.11, s * 1.66, 1.22, 3.2, false), brow);
+        put(ball(PUPIL, 0.12, 0.1, 0.16, s * 0.3, 1.66, 5.3, false));
+        for (let k = 0; k < 4; k++) {
+          const gill = rbox(SHARK.dark, 0.08, 0.58 - k * 0.06, 0.09, s * (1.68 + k * 0.02), 1.02, 2.1 - k * 0.25, 0.03);
+          gill.rotation.x = -0.28;
+          put(fine(gill));
+        }
+        // Life rafts and a rail of lamps along the sides, under the edge of the deck.
+        for (let k = 0; k < 4; k++) put(lit(cyl("#ff8c42", 0.13, 0.42, s * 1.78, 1.24, 0.6 - k * 1.15, Math.PI / 2)));
+      }
+      // The flight deck, with its lines: a dashed middle, yellow edges, a launch track and stripes across the stern.
+      const D = FLEET_DECK;
+      const deck = part(SHIP.deck(), SHARK.deck);
+      deck.position.y = D;
+      put(deck);
+      const line = (color: string, w: number, l: number, x: number, z: number, yaw = 0) => {
+        const m = lit(finish(part(lineGeo, color, false), 0));
+        m.scale.set(w, 0.02, l);
+        m.position.set(x, D + 0.012, z);
+        m.rotation.y = yaw;
+        return m;
+      };
+      for (let k = 0; k < 7; k++) put(line("#ffffff", 0.1, 0.62, 0, -3.9 + k * 1.12));
+      for (const s of [-1, 1]) put(line("#ffd166", 0.07, 6.6, s * 0.72, -0.4));
+      for (const s of [-1, 1]) put(line("#cfd6e4", 0.05, 3.6, s * 0.16, 2.3));
+      for (let k = 0; k < 6; k++) put(line(k % 2 ? "#ffffff" : "#e8455b", 0.24, 0.42, -0.6 + k * 0.24, -4.42));
+      // A helicopter's spot, port side aft.
+      const spot = finish(cyl(team, 0.62, 0.02, 1.16, D + 0.012, -3.4, 0, 0, 0, false), 0);
+      put(spot, finish(cyl(SHARK.deck, 0.5, 0.02, 1.16, D + 0.018, -3.4, 0, 0, 0, false), 0));
+      put(line("#ffffff", 0.09, 0.5, 1.0, -3.4), line("#ffffff", 0.09, 0.5, 1.32, -3.4), line("#ffffff", 0.3, 0.09, 1.16, -3.4));
+      // The tower on the starboard side: decks stepped up to a glass bridge, lamps, aerials and a radar on its roof.
+      const T = -1.38;
+      put(rbox(SHARK.steel, 1.0, 0.95, 2.5, T, D + 0.46, -0.9, 0.12));
+      put(rbox(SHARK.back, 0.92, 0.34, 2.1, T, D + 1.08, -0.8, 0.1));
+      put(rbox(SHARK.steel, 0.98, 0.66, 1.5, T, D + 1.52, -0.62, 0.14));
+      put(finish(rbox("#8fe6ff", 1.02, 0.26, 1.3, T, D + 1.6, -0.5, 0.06), GLOSSY));
+      for (let k = 0; k < 4; k++) put(rbox(SHARK.steel, 1.05, 0.28, 0.07, T, D + 1.6, -1.0 + k * 0.33, 0.02));
+      put(rbox(team, 1.04, 0.12, 1.54, T, D + 1.3, -0.62, 0.04));
+      put(cyl(SHARK.dark, 0.5, 0.14, T, D + 1.9, -0.6));
+      for (let k = 0; k < 3; k++) put(ball("#ffe08a", 0.1, 0.14, 0.16, T + 0.5, D + 0.62, -1.7 + k * 0.62, false));
+      put(rbox(SHARK.dark, 0.06, 0.55, 0.34, T + 0.5, D + 0.32, -0.3, 0.02));
+      put(limb(METAL, 0.035, [T - 0.3, D + 1.8, -1.15], [T - 0.3, D + 2.7, -1.25]), limb(METAL, 0.03, [T + 0.3, D + 1.8, -1.2], [T + 0.3, D + 2.45, -1.3]));
+      // Its great fin, up from the back of the tower, with a band of team color.
+      const fin = part(SHIP.fin(), SHARK.back);
+      fin.position.set(T, D + 0.8, -2.05);
+      const flash = part(SHIP.flash(), team, false);
+      flash.position.set(T, D + 0.8, -2.05);
+      put(fin, flash);
+      // Side fins on the waterline, that paddle a little.
+      for (const s of [-1, 1]) {
+        const pec = part(SHIP.pectoral(), SHARK.back);
+        pec.rotation.set(0, 0, -s * 1.75);
+        const tip = part(SHIP.pectoralTip(), team, false);
+        tip.rotation.set(0, 0, -s * 1.75);
+        shipshape.push(flap(s * 1.34, 0.5, 0.9, pec, tip));
+      }
+      // What moves or comes and goes: the tail, the deck gun, the radar, and the aircraft it launches.
+      const tail = new THREE.Group();
+      tail.position.set(0, 0.55, -4.9);
+      const upper = part(SHIP.tailUp(), SHARK.back);
+      const lower = part(SHIP.tailDown(), SHARK.back);
+      lower.rotation.z = Math.PI;
+      const tailFlash = part(SHIP.tailFlash(), team, false);
+      tail.add(limb(SHARK.back, 0.42, [0, 0.1, 0.3], [0, 0.1, -0.5]), upper, lower, tailFlash);
+      for (const m of [upper, lower, tailFlash]) m.position.set(0, 0.1, -0.75);
+      const G = new THREE.Vector3(-1.0, D, 2.9);
+      put(cyl(SHARK.dark, 0.56, 0.16, G.x, G.y + 0.06, G.z), cyl(team, 0.6, 0.07, G.x, G.y + 0.05, G.z));
+      closeGun = new THREE.Group();
+      closeGun.rotation.order = "YXZ";
+      closeGun.position.set(G.x, G.y + 0.42, G.z);
+      // At rest it points up and out over the bow (main.ts lays it on what it's aimed at).
+      closeGun.rotation.x = -0.75;
+      for (const s of [-1, 1]) closeGun.add(rbox(SHARK.steel, 0.16, 0.6, 0.62, s * 0.36, -0.08, -0.04, 0.06));
+      closeGun.add(ball(SHARK.dark, 0.66, 0.66, 0.66));
+      closeGun.add(finish(cyl("#3a4052", 0.3, 0.95, 0, 0, 0.5, Math.PI / 2), STEEL), finish(cyl("#3a4052", 0.37, 0.3, 0, 0, 1.0, Math.PI / 2), STEEL));
+      closeGun.add(cyl(team, 0.33, 0.12, 0, 0, 0.62, Math.PI / 2), cyl("#14121d", 0.27, 0.05, 0, 0, 1.14, Math.PI / 2, 0, 0, false));
+      const radar = new THREE.Group();
+      radar.position.set(T, D + 2.0, -1.12);
+      radar.add(cyl(METAL, 0.05, 0.4, 0, 0.1, 0), rbox(SHARK.steel, 0.9, 0.26, 0.07, 0, 0.36, 0.04, 0.03), rbox(team, 0.92, 0.05, 0.09, 0, 0.36, 0.05, 0.01));
+      const jets = new THREE.Group();
+      const heliUp = new THREE.Group();
+      const small = 0.6;
+      const parked = (g: THREE.Group, x: number, z: number, yaw: number) => {
+        // Far off, a dart in the paint of one does.
+        const dart = [cone(SHARK.back, 0.2, 1.9, 0, 0, 0, Math.PI / 2), rbox(SHARK.back, 1.9, 0.05, 0.5, 0, 0, -0.2, 0.01), rbox(team, 0.05, 0.5, 0.4, 0, 0.28, -0.6, 0.01)];
+        for (const m of [...place(sharkJet(team, false), x, D + 0.26, z, yaw, small).map(fine), ...place(dart, x, D + 0.26, z, yaw, small).map(farOnly)].map(lit)) {
+          if (g === body) put(m);
+          else g.add(m);
+        }
+      };
+      // The flight that's up next, lined up on the launch track; and more jets waiting along the port side.
+      for (const [x, z] of [[0, -3.35], [0, -1.95], [0, -0.55]] as const) parked(jets, x, z, 0);
+      for (const [x, z] of [[1.42, -1.75], [1.46, -0.55], [1.34, 0.65]] as const) parked(body, x, z, -0.85);
+      const heli = sharkHeli(team);
+      for (const m of place([...heli.still, ...heli.rotor.map((r) => (r.position.add(heli.mast), r))], 1.16, D + 0.4, -3.4, 0.35, small)) heliUp.add(lit(fine(m)));
+      for (const m of place([ball(SHARK.back, 0.8, 0.7, 1.7, 0, 0, 0, false), rbox(TIRE, 2.6, 0.05, 0.18, 0, 0.82, -0.15, 0.01), rbox(TIRE, 0.18, 0.05, 2.6, 0, 0.82, -0.15, 0.01)], 1.16, D + 0.4, -3.4, 0.35, small)) heliUp.add(lit(farOnly(m)));
+      const bits = { tail, radar, jets, heli: heliUp };
+      for (const [name, g] of Object.entries(bits)) {
+        g.name = `ship_${name}`;
+        body.add(g);
+        shipshape.push(g);
+      }
+      body.add(closeGun);
+      shipshape.push(closeGun);
+      ship = bits;
+      if (K !== 1) for (const o of shipshape) shrink(o, K);
+      // The captain, up through the bridge roof: a shark in a skipper's cap.
+      const H = toy ? 0.52 : 1.35;
+      head.position.set(T * K, (D + 2.3) * K + (toy ? 0.1 : 0), -0.55 * K);
+      const captain = [
+        ball("#7a8ca6", 0.82, 0.72, 0.82),
+        ball("#eef2f7", 0.58, 0.32, 0.55, 0, -0.2, 0.22),
+        ball("#6d1a30", 0.42, 0.15, 0.12, 0, -0.2, 0.44, false),
+        cone("#6a7c96", 0.16, 0.42, 0, 0.02, -0.42, -1.0),
+        cyl(WHITE, 0.4, 0.13, 0, 0.42, -0.04),
+        cyl(team, 0.35, 0.14, 0, 0.32, -0.04),
+        ball("#2b2340", 0.6, 0.06, 0.36, 0, 0.26, 0.3),
+        ball("#ffd166", 0.12, 0.12, 0.06, 0, 0.34, 0.31, false),
+      ];
+      for (let k = -2; k <= 2; k++) captain.push(cone(WHITE, 0.036, 0.08, k * 0.072, -0.185 + Math.abs(k) * 0.008, 0.5 - Math.abs(k) * 0.012, Math.PI, 0, 0, false));
+      for (const m of captain) {
+        shrink(m, H);
+        head.add(m);
+      }
+      eyes(head, 0.2 * H, 0.08 * H, 0.33 * H, 0.12 * H);
+      blush(head, 0.32 * H, -0.08 * H, 0.3 * H);
+      flagMount.position.set(0, (D + 0.3) * K, -1.5 * K);
       style = "swim";
+      break;
+    }
+    case "sharkjet": {
+      // One of the carrier's little fighters: a shark with wings.
+      for (const m of place(sharkJet(team, true), 0, 0.85, 0, 0, 1)) add(m);
+      flagMount.position.set(0, 1.05, -0.75);
+      style = "fly";
+      break;
+    }
+    case "sharkheli": {
+      const heli = sharkHeli(team);
+      for (const m of place(heli.still, 0, 0.85, 0, 0, 1)) add(m);
+      const mainRotor = new THREE.Group();
+      mainRotor.position.copy(heli.mast).add(new THREE.Vector3(0, 0.85, 0));
+      mainRotor.add(...heli.rotor);
+      body.add(mainRotor);
+      rotors.push(mainRotor);
+      tailRotor = new THREE.Group();
+      tailRotor.position.set(0.13, 1.2, -1.62);
+      tailRotor.add(rbox(TIRE, 0.035, 0.6, 0.08, 0, 0, 0, 0.01), rbox(TIRE, 0.035, 0.08, 0.6, 0, 0, 0, 0.01), cyl(METAL, 0.06, 0.08, 0, 0, 0, 0, 0, Math.PI / 2));
+      body.add(tailRotor);
+      flagMount.position.set(0, 1.35, -0.8);
+      style = "fly";
       break;
     }
     case "goldfish": {
       // A fishbowl on a little cart.
-      add(rbox("#6c7bd9", 1.3, 0.28, 1.4, 0, 0.45, 0, 0.1));
-      add(rbox(team, 1.32, 0.08, 0.3, 0, 0.5, 0, 0.03));
-      for (const [x, z] of [[-0.62, 0.55], [0.62, 0.55], [-0.62, -0.55], [0.62, -0.55]] as const) wheelAt(wheel(x, 0.3, z, 0.3, 0.22));
+      add(finish(rbox("#6c7bd9", 0.96, 0.28, 1.4, 0, 0.47, 0, 0.1), PAINT));
+      add(rbox(CHASSIS, 0.8, 0.2, 1.26, 0, 0.29, 0, 0.05));
+      add(rbox(team, 0.98, 0.08, 0.3, 0, 0.52, 0, 0.03));
+      for (const [x, z] of [[-0.72, 0.55], [0.72, 0.55], [-0.72, -0.55], [0.72, -0.55]] as const) {
+        add(...fender("#6c7bd9", x, 0.32, z, 0.36, 0.44, 0.42));
+        add(...suspension(x, 0.3, z, 0.22, 0.46, "#ffd166"));
+        wheelAt(wheel(x, 0.3, z, 0.3, 0.22));
+      }
       add(ball("#f2cf8a", 1.15, 0.32, 1.15, 0, 0.68, 0, false));
       add(ring(WHITE, 0.6, 0, 1.75, 0, Math.PI / 2, true));
       const glass = new THREE.Mesh(
@@ -860,13 +1480,14 @@ function makeAnimal(id: string, team: string): AnimalRig {
       add(glass);
       add(ball("#3fa86a", 0.12, 0.4, 0.12, -0.35, 1.0, -0.3, false));
       add(ball("#3fa86a", 0.12, 0.3, 0.12, -0.25, 0.95, -0.38, false));
-      // Side-on fish swimming forward: long body, big eye on each side, a tall
+      // Side-on fish swimming forward: a plump body, a big glassy eye on each side, a round little mouth, a tall
       // back fin and a wide flowing tail that fans out behind.
       head.position.set(0, 1.08, 0.1);
       const fish0 = head.children.length;
-      head.add(ball("#ff8a2a", 0.56, 0.6, 0.98, 0, 0, -0.08));
-      head.add(ball("#ffb366", 0.4, 0.3, 0.6, 0, -0.17, 0.08, false));
-      head.add(ball("#ff6b9a", 0.12, 0.1, 0.1, 0, -0.06, 0.43, false));
+      head.add(ball("#ff8a2a", 0.6, 0.62, 0.94, 0, 0, -0.08));
+      head.add(ball("#ffb366", 0.46, 0.34, 0.66, 0, -0.16, 0.06));
+      head.add(ball("#ff6a3d", 0.18, 0.13, 0.1, 0, -0.07, 0.36, false));
+      head.add(ball("#7a2430", 0.09, 0.06, 0.07, 0, -0.07, 0.382, false));
       const fan = (c: string, sx: number, sy: number, sz: number, y: number, z: number, rx: number, ink = false) => {
         const m = ball(c, sx, sy, sz, 0, y, z, ink);
         m.rotation.x = rx;
@@ -876,24 +1497,27 @@ function makeAnimal(id: string, team: string): AnimalRig {
       fan("#ff5f3a", 0.05, 0.5, 0.42, 0.2, -0.5, 0.6); // tail, upper lobe
       fan("#ff5f3a", 0.05, 0.48, 0.4, -0.2, -0.5, -0.6); // tail, lower lobe
       fan("#ff8a5a", 0.04, 0.3, 0.3, 0.0, -0.46, 0); // tail root
+      eyes(head, 0.215, 0.08, 0.22, 0.15, PUPIL, 1.05);
+      blush(head, 0.26, -0.09, 0.2);
       for (const s of [-1, 1]) {
-        // An eye on each side of the head, looking out and a little forward.
-        head.add(ball(WHITE, 0.14, 0.27, 0.27, s * 0.22, 0.1, 0.25));
-        head.add(ball(PUPIL, 0.1, 0.19, 0.19, s * 0.28, 0.09, 0.27, false));
-        head.add(ball(WHITE, 0.05, 0.08, 0.08, s * 0.32, 0.15, 0.31, false));
-        head.add(ball(BLUSH, 0.06, 0.12, 0.14, s * 0.27, -0.1, 0.18, false));
         const fin = new THREE.Group();
         fin.position.set(s * 0.26, -0.1, 0.0);
-        fin.add(ball("#ff5f3a", 0.05, 0.26, 0.32, s * 0.03, -0.08, -0.04, false));
+        const paddle = part(sphereFine, "#ff5f3a", false);
+        paddle.scale.set(0.05, 0.26, 0.32);
+        paddle.position.set(s * 0.03, -0.08, -0.04);
+        fin.add(paddle);
         head.add(fin);
         wings.push(fin);
       }
       // Turn the whole fish a little, so the camera sees it more from the side.
-      const turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -0.8);
-      for (const o of head.children.slice(fish0)) {
-        o.position.applyQuaternion(turn);
-        o.quaternion.premultiply(turn);
+      const turn = -0.8;
+      const turned = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), turn);
+      const fish = head.children.slice(fish0);
+      for (const o of [...fish, ...fish.flatMap((c) => (c.userData.far as THREE.Mesh[] | undefined) ?? []), ...(head.userData.far as THREE.Mesh[])]) {
+        o.position.applyQuaternion(turned);
+        o.quaternion.premultiply(turned);
       }
+      setFace(head, { turn });
       add(ball(team, 0.32, 0.32, 0.32, 0, 1.9, -0.45));
       add(limb(METAL, 0.03, [0, 1.6, -0.45], [0, 1.9, -0.45], false));
       flagMount.position.set(0, 1.55, -0.75);
@@ -907,25 +1531,41 @@ function makeAnimal(id: string, team: string): AnimalRig {
       for (const z of [0.72, -0.72]) wheelAt(wheel(0, 0.2, z, 0.2, 0.14));
       add(limb(METAL, 0.05, [0, 0.3, 0.72], [0, 1.45, 0.62]));
       add(limb(TIRE, 0.05, [-0.38, 1.45, 0.62], [0.38, 1.45, 0.62]));
-      for (const s of [-1, 1]) add(limb("#2b2a3a", 0.13, [s * 0.18, 1.0, -0.1], [s * 0.14, 0.4, 0.0]));
-      add(ball("#2b2a3a", 0.75, 0.82, 0.95, 0, 1.3, 0));
-      add(ball("#4a4860", 0.46, 0.55, 0.3, 0, 1.3, 0.38));
-      for (const s of [-1, 1]) add(limb("#2b2a3a", 0.11, [s * 0.32, 1.5, 0.2], [s * 0.36, 1.45, 0.6]));
-      add(limb("#2b2a3a", 0.07, [0, 1.15, -0.45], [0, 1.25, -0.95]));
-      add(limb("#2b2a3a", 0.07, [0, 1.25, -0.95], [0, 1.6, -1.15]));
-      add(limb("#2b2a3a", 0.07, [0, 1.6, -1.15], [0, 1.88, -1.08]));
+      for (const s of [-1, 1]) add(limb("#2a2d66", 0.13, [s * 0.18, 1.0, -0.1], [s * 0.14, 0.4, 0.0]));
+      add(ball("#2a2d66", 0.75, 0.82, 0.95, 0, 1.3, 0));
+      add(ball("#5259a6", 0.46, 0.55, 0.3, 0, 1.3, 0.38));
+      // Paler spots over its back and haunches, for the side players see.
+      for (const [a, h] of [[0.62, 0.23], [-0.3, 0.27], [0.18, 0.02], [-0.72, 0.03], [1.05, -0.02], [-0.25, -0.24], [0.62, -0.2], [-1.3, 0.2]] as const) {
+        const round = Math.sqrt(1 - (h / 0.41) ** 2);
+        const spot = ball("#8288d2", 0.172, 0.172, 0.104, Math.sin(a) * 0.323 * round, 1.3 + h, -Math.cos(a) * 0.423 * round);
+        spot.rotation.y = -a;
+        add(spot);
+      }
+      for (const k of [-1, 0, 1]) add(lock("#5259a6", "#8288d2", 0.11, 0.05, [k * 0.11, 1.55, 0.36], [k * 0.17, 1.36 - (k ? 0 : 0.05), 0.53]));
+      for (const s of [-1, 1]) add(limb("#2a2d66", 0.11, [s * 0.32, 1.5, 0.2], [s * 0.36, 1.45, 0.6]));
+      add(limb("#2a2d66", 0.07, [0, 1.15, -0.45], [0, 1.25, -0.95]));
+      add(limb("#2a2d66", 0.07, [0, 1.25, -0.95], [0, 1.6, -1.15]));
+      add(limb("#2a2d66", 0.07, [0, 1.6, -1.15], [0, 1.88, -1.08]));
       // The tail's tip in the team color.
       add(limb(team, 0.1, [0, 1.9, -1.07], [0, 2.08, -0.98]));
       head.position.set(0, 1.98, 0.28);
-      head.add(ball("#2b2a3a", 0.76, 0.68, 0.72));
-      head.add(ball("#4a4860", 0.38, 0.26, 0.3, 0, -0.14, 0.3));
+      head.add(ball("#2a2d66", 0.76, 0.68, 0.72));
+      head.add(ball("#5259a6", 0.38, 0.26, 0.3, 0, -0.14, 0.3));
       head.add(ball("#ff8fb1", 0.12, 0.08, 0.08, 0, -0.06, 0.44, false));
-      for (const s of [-1, 1]) head.add(cone("#2b2a3a", 0.13, 0.28, s * 0.25, 0.36, -0.02, 0, 0, -s * 0.3));
+      // Sleek: neat ears, and two short tufts swept back off each cheek.
+      for (const s of [-1, 1]) {
+        head.add(lock("#2a2d66", "#3c4288", 0.15, 0.036, [s * 0.22, 0.2, -0.02], [s * 0.35, 0.55, -0.05]));
+        head.add(lock("#8288d2", "#8288d2", 0.09, 0.04, [s * 0.235, 0.25, -0.1], [s * 0.3, 0.4, -0.08]));
+        head.add(lock("#7a5f78", "#7a5f78", 0.09, 0.03, [s * 0.235, 0.26, 0.055], [s * 0.32, 0.46, 0.01]));
+        head.add(lock("#2a2d66", "#5259a6", 0.12, 0.05, [s * 0.26, -0.05, 0.0], [s * 0.46, -0.12, -0.14]));
+        head.add(lock("#2a2d66", "#5259a6", 0.11, 0.05, [s * 0.23, -0.17, 0.04], [s * 0.4, -0.3, -0.08]));
+      }
+      mouth(head, -0.13, 0.465, 0.075);
       eyes(head, 0.17, 0.08, 0.31, 0.12, "#c9f25c");
       blush(head, 0.28, -0.1, 0.3);
       // Sly brows, low at the middle.
       for (const s of [-1, 1]) {
-        const brow = rbox("#4a4860", 0.2, 0.05, 0.06, s * 0.17, 0.22, 0.36, 0.02);
+        const brow = rbox("#5259a6", 0.2, 0.05, 0.06, s * 0.17, 0.22, 0.36, 0.02);
         brow.rotation.z = s * 0.3;
         head.add(brow);
       }
@@ -1772,7 +2412,8 @@ function makeAnimal(id: string, team: string): AnimalRig {
   wheels.forEach((w, i) => (w.name = `wheel${i}`));
   rotors.forEach((r, i) => (r.name = `rotor${i}`));
   props.forEach((r, i) => (r.name = `prop${i}`));
-  if (FURRY.has(id)) tuft(head, team);
+  // (Not up through a hard helmet, nor on top of a mane or a sleek panther.)
+  if (FURRY.has(id) && !HARD_HATS.has(id) && id !== "lion" && id !== "panther") tuft(head, team);
   // How soft each part is and the shade the parts cast on each other, worked out over the whole animal at rest
   // before its groups are baked down (see plush.ts).
   plush = plushFor(id, team, root, body, head, wings);
@@ -1791,6 +2432,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
     ...(closeGun ? [closeGun] : []),
     ...(blade ? [blade] : []),
     ...treads,
+    ...(ship ? Object.values(ship) : []),
   ]);
   bake(body, keepSet, FURRY.has(id) ? team : null);
   bake(head, new Set(wings), FURRY.has(id) ? team : null);
@@ -1806,6 +2448,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
   }
   if (gun) bake(gun, new Set());
   if (closeGun) bake(closeGun, new Set());
+  if (ship) for (const n of SHIP_BITS) bake(ship[n], new Set());
   if (tailRotor) bake(tailRotor, new Set());
   if (blade) bake(blade, new Set([...(bladeTop ? [bladeTop] : []), ...bladeWings]));
   if (bladeTop) bake(bladeTop, new Set());
@@ -1838,6 +2481,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
     bladeWings: bladeWings.length ? bladeWings : undefined,
     treads: treads.length ? treads : undefined,
     exhaust: smoky ? exhaust : undefined,
+    ship,
     style,
     flagMount,
     far,
@@ -1960,7 +2604,7 @@ animalMat.onBeforeCompile = (shader) => {
       }
       #endif`,
     );
-  shader.fragmentShader = shader.fragmentShader.replace("#include <lights_toon_pars_fragment>", PLUSH_LIGHTS);
+  shader.fragmentShader = shader.fragmentShader.replace("#include <lights_toon_pars_fragment>", `${PLUSH_LIGHTS}\n${RIDE_LIGHTS}`);
 };
 animalMat.customProgramCacheKey = () => (painted ? "animal-plush-pile" : "animal-plush");
 
@@ -2005,23 +2649,24 @@ const STRANDS = 12;
  * game's own camera as well as close up, with next to no shimmer.
  *
  * A strand is laid out by how far along the comb it is, so the comb has to
- * run one way over the whole animal: down and back, on a mane too (one that
- * fans out from the middle would draw rings round it).
+ * run one way over each part: down and back, or along a tuft (one that fans
+ * out from the middle of a mane would draw rings round it).
  */
 function paintPile(shader: { vertexShader: string; fragmentShader: string; uniforms: Record<string, THREE.IUniform> }): void {
   shader.uniforms.uPile = { value: pileTexture() };
   shader.uniforms.uStrandGrow = STRAND_WIDTH.uStrandGrow;
   shader.vertexShader = shader.vertexShader
-    .replace("#include <common>", "#include <common>\n#ifndef CROWD\nuniform float uStrandGrow;\nattribute float aCoat;\nvarying vec4 vCoat;\nvarying float vStrand;\n#endif")
+    .replace("#include <common>", "#include <common>\n#ifndef CROWD\nuniform float uStrandGrow;\nattribute vec4 aCoat;\nvarying vec4 vCoat;\nvarying vec4 vStrand;\n#endif")
     .replace(
       "#include <project_vertex>",
       `#include <project_vertex>
       #ifndef CROWD
       // Where on the coat this is, and how strongly its pile shows: less seen edge-on, where the strands would crowd
-      // into each other.
-      vCoat = vec4(position, aCoat * smoothstep(0.1, 0.45, abs(dot(normalize(transformedNormal), normalize(mvPosition.xyz)))));
-      // Which size of strand is wide enough to see from here, in halvings of the biggest.
-      vStrand = max(0.0, -log2(${STRANDS.toFixed(1)} * max(1e-5, -mvPosition.z * uStrandGrow)));
+      // into each other, and not at all on something with no coat.
+      float coat = dot(aCoat.xyz, aCoat.xyz) > 0.25 ? aCoat.w : 0.0;
+      vCoat = vec4(position, coat * smoothstep(0.1, 0.45, abs(dot(normalize(transformedNormal), normalize(mvPosition.xyz)))));
+      // The comb, and which size of strand is wide enough to see from here, in halvings of the biggest.
+      vStrand = vec4(aCoat.xyz, max(0.0, -log2(${STRANDS.toFixed(1)} * max(1e-5, -mvPosition.z * uStrandGrow))));
       #endif`,
     );
   shader.fragmentShader = shader.fragmentShader
@@ -2032,7 +2677,7 @@ function paintPile(shader: { vertexShader: string; fragmentShader: string; unifo
       uniform sampler3D uPile;
       uniform mat3 normalMatrix;
       varying vec4 vCoat;
-      varying float vStrand;
+      varying vec4 vStrand;
       // How the strand here leans, in the coat's own space.
       vec3 pileLean = vec3(0.0);
       #endif`,
@@ -2042,9 +2687,9 @@ function paintPile(shader: { vertexShader: string; fragmentShader: string; unifo
       `#include <color_fragment>
       #ifndef CROWD
       if (vCoat.w > 0.01) {
-        const vec3 comb = vec3(${COMB.toArray().map((v) => v.toFixed(3)).join(", ")});
-        float size = floor(vStrand);
-        float f = smoothstep(0.0, 1.0, vStrand - size);
+        vec3 comb = normalize(vStrand.xyz);
+        float size = floor(vStrand.w);
+        float f = smoothstep(0.0, 1.0, vStrand.w - size);
         // Laid out several times as long along the comb as across it.
         vec3 laid = (vCoat.xyz - comb * dot(vCoat.xyz, comb) * 0.78) * exp2(size) * ${(STRANDS / PILE_CELLS).toFixed(3)};
         vec4 fine = textureLod(uPile, laid * 2.0, 0.0);
@@ -2130,14 +2775,16 @@ function bake(group: THREE.Group, keep: Set<THREE.Object3D>, furFor: string | nu
     // A head keeps its clumps and features distinct (a tight fillet); a body melts its limbs in (a wide one).
     const geo = skinOf(joined, toBody, face ? SCULPT_BLEND_HEAD : SCULPT_BLEND);
     const furLen = geo.attributes.aFurLen;
+    const flow = geo.attributes.aFlow as THREE.BufferAttribute;
     geo.deleteAttribute("aFurLen");
-    plain.push(geo);
+    geo.deleteAttribute("aFlow");
+    plain.push(coarse(geo));
     const soft = geo.attributes.aSoft as THREE.BufferAttribute;
     let furry = 0;
     for (let i = 0; i < soft.count; i++) furry += soft.getX(i) >= 0.95 ? 1 : 0;
-    const hair = furFor !== null && furry > soft.count / 2 ? withFurLength(geo, furLen as THREE.BufferAttribute) : null;
+    const hair = furFor !== null && furry > soft.count / 2 ? withFurLength(geo, furLen as THREE.BufferAttribute, flow) : null;
     if (hair) pelt.push(faced(hair, spot));
-    const near = faced(coated(inked(geo.clone(), 0), hair), spot);
+    const near = faced(coated(inked(geo.clone(), 0), hair, flow), spot);
     if (face) faceMorphs(near);
     parts.push(near);
     const line = faced(coated(inked(shell(geo, null), 1), null), null);
@@ -2153,26 +2800,32 @@ function bake(group: THREE.Group, keep: Set<THREE.Object3D>, furFor: string | nu
     for (const name of Object.keys(g.attributes)) if (name !== "position" && name !== "normal") g.deleteAttribute(name);
     // The shade of the other parts, worked out on the shared corners before they're split per face.
     const self = plush?.blobs.get(whose);
-    plushed(g, soft, plush && toBody ? contactShade(g, toBody, self ? plush.all.filter((b) => b !== self) : plush.all) : null);
+    plushed(g, soft, plush && toBody && !mesh.userData.lit ? contactShade(g, toBody, self ? plush.all.filter((b) => b !== self) : plush.all) : null);
     return paint(g.index ? g : indexed(g), color.set(col));
   };
   for (const mesh of own) {
     const soft = plush?.soft.get(mesh) ?? 0;
     const col = mesh.userData.color as string;
-    const eye = mesh.userData.eye as [number, number, number, number] | undefined;
+    if (mesh.userData.farOnly) {
+      plain.push(dress(mesh, mesh.geometry, col, soft));
+      group.remove(mesh);
+      continue;
+    }
+    const eye = mesh.userData.eye as true | undefined;
     // What stays its own part on a face (a nose, a hat, a bobble) is rounder near than far.
     const rounder = face && !eye && (mesh.geometry === sphereLo || mesh.geometry === sphereHi);
     const geo = dress(mesh, rounder ? sphereFine : mesh.geometry, eye ? (mesh.userData.iris as string) : col, soft);
     if (eye) for (const m of mesh.userData.far as THREE.Mesh[]) plain.push(dress(m, m.geometry, m.userData.color as string, soft, mesh));
-    else plain.push(rounder ? dress(mesh, mesh.geometry, col, soft) : geo);
+    else if (!mesh.userData.fine) plain.push(rounder ? dress(mesh, mesh.geometry, col, soft) : geo);
     // Fur on the animal's own soft coat: not its eyes, team-colored hat or scarf, or its ride.
     const hair = furFor !== null && soft >= 0.95 ? withFurLength(geo, new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count).fill(FUR_LONG[col] ?? 1), 1)) : null;
     if (hair) pelt.push(faced(hair, spot));
-    const near = faced(coated(inked(geo.clone(), 0), hair), soft === KNIT ? null : spot, eye && { side: Math.sign(eye[0]), lid: new THREE.Color(mesh.userData.lid as string) });
+    const near = faced(coated(inked(geo.clone(), 0), hair), soft === KNIT ? null : spot, eye && { ball: sphereEye.attributes.position as THREE.BufferAttribute, lid: new THREE.Color(mesh.userData.lid as string) });
     if (face) faceMorphs(near);
     parts.push(near);
     if (mesh.userData.ink) {
-      const line = faced(coated(inked(shell(geo, new THREE.Color(col)), 1), null), null);
+      const drawn = mesh.userData.outline ? dress(mesh, mesh.userData.outline as THREE.BufferGeometry, col, soft) : geo;
+      const line = faced(coated(inked(shell(drawn, new THREE.Color(col)), 1), null), null);
       if (face) faceMorphs(line);
       parts.push(line);
     }
@@ -2188,7 +2841,7 @@ function bake(group: THREE.Group, keep: Set<THREE.Object3D>, furFor: string | nu
   // mergeGeometries keeps the morphs but not that they're deltas.
   merged.morphTargetsRelative = face;
   const baked = new THREE.Mesh(merged, animalMat);
-  baked.userData.plain = mergeGeometries(plain);
+  if (plain.length) baked.userData.plain = mergeGeometries(plain);
   if (face) baked.name = "face";
   group.add(baked);
   if (pelt.length) {
@@ -2198,31 +2851,39 @@ function bake(group: THREE.Group, keep: Set<THREE.Object3D>, furFor: string | nu
 }
 
 /**
- * Mark a part with how strongly Normal's painted pile shows on it (aCoat, see paintPile). `hair` is its fur (see
- * withFurLength), or null for a part that grows none.
+ * Mark a part with its coat for Normal's painted pile (aCoat, see paintPile), in four bytes a corner: which way the
+ * strands lie (down and back, or along the lock it's on: `flow`, from the sculpt) and how strongly they show. `hair` is
+ * its fur (see withFurLength), or null for a part that grows none.
  */
-function coated(geo: THREE.BufferGeometry, hair: THREE.BufferGeometry | null): THREE.BufferGeometry {
-  const out = new Float32Array(geo.attributes.position.count);
+function coated(geo: THREE.BufferGeometry, hair: THREE.BufferGeometry | null, flow?: THREE.BufferAttribute): THREE.BufferGeometry {
+  const n = geo.attributes.position.count;
+  const out = new Int8Array(n * 4);
   if (hair) {
     const { aFurLen, normal } = hair.attributes;
-    for (let i = 0; i < out.length; i++) {
+    const c = new THREE.Vector3();
+    const up = new THREE.Vector3();
+    for (let i = 0; i < n; i++) {
+      alongLock(c.copy(COMB), flow, i);
       // A muzzle's or a paw's short nap is quieter than a coat, and so are strands seen end-on, combed into the skin
       // (a brow): only their ends show there, as grain.
       const nap = 0.4 + 0.6 * THREE.MathUtils.clamp((aFurLen.getX(i) - 0.55) / 0.45, 0, 1);
-      const into = Math.abs(normal.getX(i) * COMB.x + normal.getY(i) * COMB.y + normal.getZ(i) * COMB.z);
-      out[i] = nap * (1 - 0.9 * THREE.MathUtils.smoothstep(into, 0.6, 0.9));
+      const into = Math.abs(up.fromBufferAttribute(normal as THREE.BufferAttribute, i).dot(c));
+      out[i * 4] = Math.round(c.x * 127);
+      out[i * 4 + 1] = Math.round(c.y * 127);
+      out[i * 4 + 2] = Math.round(c.z * 127);
+      out[i * 4 + 3] = Math.round(nap * (1 - 0.9 * THREE.MathUtils.smoothstep(into, 0.6, 0.9)) * 127);
     }
   }
-  geo.setAttribute("aCoat", new THREE.BufferAttribute(out, 1));
+  geo.setAttribute("aCoat", new THREE.BufferAttribute(out, 4, true));
   return geo;
 }
 
 /** A copy of a part for its fur coat, with how long its fur grows at each vertex. */
-function withFurLength(geo: THREE.BufferGeometry, len: THREE.BufferAttribute): THREE.BufferGeometry {
+function withFurLength(geo: THREE.BufferGeometry, len: THREE.BufferAttribute, flow?: THREE.BufferAttribute): THREE.BufferGeometry {
   const coat = new THREE.BufferGeometry();
   for (const name of ["position", "normal", "color", "aOcc"]) coat.setAttribute(name, geo.attributes[name]);
   coat.setAttribute("aFurLen", len);
-  coat.setAttribute("aComb", combOf(geo, len));
+  coat.setAttribute("aComb", combOf(geo, len, flow));
   coat.setIndex(geo.index);
   return coat;
 }
@@ -2233,11 +2894,11 @@ const COMB = new THREE.Vector3(0, -0.8, -0.6).normalize();
 const SWEEP = new THREE.Vector3(0, -0.25, -0.45);
 
 /**
- * Which way the fur is combed at each vertex: down and back, but long locks
- * (a mane) comb out from the middle of the part group they grow on (its
- * head) along each lobe, swept back, so the mane radiates like a lion's.
+ * Which way the fur is combed at each vertex: down and back, or along the
+ * lock it's on (`flow`, from the sculpt). Other long fur combs out from the
+ * middle of the part group it grows on (its head), swept back.
  */
-function combOf(geo: THREE.BufferGeometry, len: THREE.BufferAttribute): THREE.BufferAttribute {
+function combOf(geo: THREE.BufferGeometry, len: THREE.BufferAttribute, flow?: THREE.BufferAttribute): THREE.BufferAttribute {
   const pos = geo.attributes.position as THREE.BufferAttribute;
   const nor = geo.attributes.normal as THREE.BufferAttribute;
   const out = new Float32Array(pos.count * 3);
@@ -2254,9 +2915,16 @@ function combOf(geo: THREE.BufferGeometry, len: THREE.BufferAttribute): THREE.Bu
       p.addScaledVector(n, -p.dot(n)).normalize().add(SWEEP);
       if (p.lengthSq() > 1e-6) c.lerp(p.normalize(), long).normalize();
     }
-    c.toArray(out, i * 3);
+    alongLock(c, flow, i).toArray(out, i * 3);
   }
   return new THREE.BufferAttribute(out, 3);
+}
+
+const _flow = new THREE.Vector3();
+/** Turn the comb `c` along the lock corner `i` is on, as far as it's on one (`flow`: see Sculpted). */
+function alongLock(c: THREE.Vector3, flow: THREE.BufferAttribute | undefined, i: number): THREE.Vector3 {
+  const on = flow ? _flow.fromBufferAttribute(flow, i).length() : 0;
+  return on > 0.05 ? c.lerp(_flow.divideScalar(on), Math.min(1, on)).normalize() : c;
 }
 
 /** Colors that never grow fur: eye whites, pupils, blush, outline ink. */
@@ -2366,13 +3034,15 @@ furMat.onBeforeCompile = (shader) => {
         // Softer and thinner toward the tips, so the fringe fades out instead of ending in dots.
         float edge = min(fwidth(up) * 0.5, 0.12) + 0.05 + 0.1 * vLayer;
         float cov = vLayer < 0.25 ? 1.0 : smoothstep(vLayer - edge, vLayer + edge, up) * (1.0 - 0.6 * smoothstep(0.4, 1.0, vLayer));
+        // Turning edge-on, where the shells would show as separate dashes, they melt into a soft fringe.
+        cov *= vLayer < 0.25 ? 1.0 : mix(0.3, 1.0, smoothstep(0.05, 0.45, abs(dot(normalize(vNormal), normalize(vViewPosition)))));
         if (cov < 0.04) discard;
         diffuseColor.a = cov;
         // Dark down at the roots and in the partings, light on the tips.
         float lit = mix(mix(shape, up, 0.35), vLayer, 0.3);
         lit = mix(lit, 0.6, far);
-        diffuseColor.rgb *= mix(1.0, (0.74 + 0.42 * smoothstep(0.1, 0.85, lit)) * (0.95 + 0.1 * own), mix(1.0, 0.4, nap));
-        pileLean = vec2(dot(off, side) * 0.6, (0.5 - tip) * 0.35) * mix(1.0, 0.35, nap) * (1.0 - far);
+        diffuseColor.rgb *= mix(1.0, (0.82 + 0.3 * smoothstep(0.1, 0.85, lit)) * (0.96 + 0.08 * own), mix(1.0, 0.5, nap));
+        pileLean = vec2(dot(off, side) * 0.42, (0.5 - tip) * 0.25) * mix(1.0, 0.45, nap) * (1.0 - far);
         // The fur round the eyes and on the cheeks, like the skin under it.
         if (vFace.w > 0.5) diffuseColor.rgb = faceSkin(diffuseColor.rgb);
       }`,
@@ -2415,9 +3085,48 @@ function furCoat(pelt: THREE.BufferGeometry[]): THREE.Mesh | null {
 }
 
 /**
- * A little tuft of three spikes on top of a furry head, in the color of the
- * head's topmost part: the cowlick a soft toy has. Plain geometry, baked
- * with the head, so it costs nothing to draw.
+ * A lion's mane: a full round back under a few fat, soft clumps, each with a
+ * blunt round tip and lying over the roots of the next. A front ring wraps
+ * the face, its cheek and chin clumps curling forward; a bigger one fans out
+ * behind it, swept back; and the back, the side players see all match, falls
+ * from the crown in two layers.
+ */
+function mane(head: THREE.Group): void {
+  /** From -0.5 to 0.5: no two clumps quite the same. */
+  const vary = (k: number) => ((k * 0.618034) % 1) - 0.5;
+  head.add(ball(MANE_BACK, 1.3, 1.16, 0.84, 0, 0.04, -0.12));
+  const ring = (n: number, turn: number, from: number, to: number, z: number, back: number, r: number, color: string) => {
+    for (let k = 0; k < n; k++) {
+      const v = vary(k + n);
+      const a = ((k + turn) / n) * Math.PI * 2 + Math.PI / 2 + v * 0.1;
+      const [c, s] = [Math.cos(a), Math.sin(a)];
+      // Shorter and smaller toward the chin, so the scarf and chest show, and curling forward there; the rest lie back.
+      const low = Math.max(0, -s);
+      const out = Math.max(from + 0.1, to * (1 + v * 0.1) * (1 - low * 0.32 - Math.max(0, s) * 0.12));
+      const fat = r * (1 + v * 0.14) * (1 - low * 0.18);
+      head.add(lock(color, MANE_TIP, fat, fat * 0.55, [c * from, s * from, z], [c * out, s * out - 0.06 * Math.abs(c), z - back * (1 - low * 1.6)]));
+    }
+  };
+  // The front ring stands out wide all round, so the face sits deep in it from any side.
+  ring(10, 0.5, 0.42, 0.68, 0.1, 0.06, 0.225, MANE_ROOT);
+  ring(9, 0, 0.42, 0.74, -0.14, 0.12, 0.3, MANE_BACK);
+  // From the crown, fanning out over the back: the lower layer first, then the one that lies over it. Few and big, so
+  // each still reads on a phone, and ending above the scarf.
+  for (const [n, spread, crown, from, to, r, z, color] of [[4, 1.2, 0.32, 0.26, 0.48, 0.26, -0.34, MANE_BACK], [3, 1.0, 0.42, 0.04, 0.4, 0.3, -0.36, MANE_BACK]] as const) {
+    for (let k = 0; k < n; k++) {
+      const v = vary(k * 3 + n);
+      const a = (k / (n - 1) - 0.5) * 2 * spread + v * 0.12;
+      const [c, s] = [Math.sin(a), -Math.cos(a)];
+      const len = to * (1 + v * 0.16);
+      head.add(lock(color, MANE_TIP, r * (1 + v * 0.1), r * 0.58, [c * from, crown + s * from, z], [c * len, crown - 0.04 + s * len, z - 0.06]));
+    }
+  }
+}
+
+/**
+ * A little tuft on top of a furry head, in the color of the head's topmost
+ * part: the cowlick a soft toy has. Sculpted into the head, so it costs
+ * nothing to draw.
  */
 function tuft(head: THREE.Group, team: string): void {
   // It grows from the crown: the highest furry part on the head's middle
@@ -2440,9 +3149,12 @@ function tuft(head: THREE.Group, team: string): void {
   }
   if (!best) return;
   const mid = best.getCenter(new THREE.Vector3());
-  for (const [dx, h, lean] of [[-0.07, 0.2, -0.45], [0, 0.26, 0], [0.07, 0.2, 0.45]] as const) {
-    head.add(cone(color, 0.05, h, mid.x + dx, best.max.y + h * 0.3, mid.z, 0, 0, -lean));
-  }
+  const tip = "#" + new THREE.Color(color).lerp(new THREE.Color("#ffffff"), 0.18).getHexString();
+  // One soft swirl leaning back, with a little one tucked in at each side; smaller on a smaller head.
+  const top = best.max.y;
+  const k = THREE.MathUtils.clamp((best.max.x - best.min.x) / 1.36, 0.6, 1);
+  head.add(lock(color, tip, 0.12 * k, 0.05, [mid.x, top - 0.07, mid.z + 0.02], [mid.x + 0.03, top + 0.32 * k - 0.13, mid.z - 0.1]));
+  for (const s of [-1, 1]) head.add(lock(color, tip, 0.1 * k, 0.045, [mid.x + s * 0.05 * k, top - 0.07, mid.z], [mid.x + s * 0.17 * k, top + 0.21 * k - 0.13, mid.z - 0.08]));
 }
 
 function paint(geo: THREE.BufferGeometry, c: THREE.Color): THREE.BufferGeometry {
@@ -2470,7 +3182,8 @@ function sculptable(mesh: THREE.Mesh): boolean {
     return r[2] >= SCULPT_MIN_RADIUS && r[0] >= SCULPT_MIN_RADIUS * 0.6;
   }
   if (mesh.geometry instanceof THREE.CapsuleGeometry) return mesh.geometry.parameters.radius >= SCULPT_MIN_RADIUS;
-  return false;
+  // A lock's tip can be finer than a cell: it only rounds off a little.
+  return mesh.geometry.userData.lock !== undefined;
 }
 
 /**
@@ -2481,7 +3194,7 @@ function sculptable(mesh: THREE.Mesh): boolean {
 function skinOf(joined: THREE.Mesh[], toBody: THREE.Matrix4, blend: number): THREE.BufferGeometry {
   // The same kind for the other team has the same skin (team colors are never part of it): sculpt it once.
   const key = `${blend}|${[...toBody.elements].map((e) => e.toFixed(4)).join(",")}|${joined
-    .map((m) => `${m.userData.color}:${plush?.soft.get(m)}:${[...m.matrix.elements].map((e) => e.toFixed(4)).join(",")}:${m.geometry.uuid}`)
+    .map((m) => `${m.userData.color}:${m.userData.tip}:${plush?.soft.get(m)}:${[...m.matrix.elements].map((e) => e.toFixed(4)).join(",")}:${m.geometry.uuid}`)
     .join(";")}`;
   const kept = skins.get(key);
   if (kept) return kept.clone();
@@ -2490,18 +3203,28 @@ function skinOf(joined: THREE.Mesh[], toBody: THREE.Matrix4, blend: number): THR
   return geo.clone();
 }
 
+/** A sculpted skin without the finer triangles at its tufts' tips, for the crowd shape. */
+function coarse(skin: THREE.BufferGeometry): THREE.BufferGeometry {
+  const { index, corners } = skin.userData.coarse as Sculpted["coarse"];
+  const out = new THREE.BufferGeometry();
+  for (const [name, a] of Object.entries(skin.attributes)) out.setAttribute(name, new THREE.BufferAttribute(a.array.slice(0, corners * a.itemSize), a.itemSize));
+  return out.setIndex(new THREE.BufferAttribute(index, 1));
+}
+
 /** Sculpted skins already made, by their parts (see skinOf). */
 const skins = new Map<string, THREE.BufferGeometry>();
 
 function sculptSkin(joined: THREE.Mesh[], toBody: THREE.Matrix4, blend: number): THREE.BufferGeometry {
   const one = new THREE.Vector3(1, 1, 1);
   const spec: SculptPart[] = joined.map((m) => {
-    const capsule = m.geometry instanceof THREE.CapsuleGeometry;
-    const prm = capsule ? (m.geometry as THREE.CapsuleGeometry).parameters : null;
+    const long = m.geometry.userData.lock as { r: number; rTip: number; len: number } | undefined;
+    const capsule = m.geometry instanceof THREE.CapsuleGeometry || long !== undefined;
+    const prm = long ? { radius: long.r, height: long.len } : capsule ? (m.geometry as THREE.CapsuleGeometry).parameters : null;
     return {
       matrix: new THREE.Matrix4().compose(m.position, m.quaternion, one),
       radii: prm ? new THREE.Vector3(prm.radius, prm.height, prm.radius) : m.scale.clone().multiplyScalar(0.5),
       capsule,
+      tip: long && { radius: long.rTip, color: new THREE.Color(m.userData.tip as string) },
       color: new THREE.Color(m.userData.color as string),
       soft: plush?.soft.get(m) ?? 0,
       fur: FUR_LONG[m.userData.color as string] ?? 1,
@@ -2512,6 +3235,7 @@ function sculptSkin(joined: THREE.Mesh[], toBody: THREE.Matrix4, blend: number):
   geo.setAttribute("position", new THREE.BufferAttribute(out.position, 3));
   geo.setAttribute("normal", new THREE.BufferAttribute(out.normal, 3));
   geo.setIndex(new THREE.BufferAttribute(out.index, 1));
+  geo.userData.coarse = out.coarse;
   // The ride, eyes and trim shade it, and so do its own parts from outside (an arm the side of the body, a
   // mane the rim of the face), as well as the sculpt's own creases (out.occ), worked out once per shared corner.
   const mine = new Set(joined.map((m) => plush?.blobs.get(m)));
@@ -2521,6 +3245,8 @@ function sculptSkin(joined: THREE.Mesh[], toBody: THREE.Matrix4, blend: number):
   geo.setAttribute("aSoft", new THREE.BufferAttribute(out.soft, 1));
   // How long the fur grows here: only the coat (see coatOf) wears it; bake() takes it off the skin itself.
   geo.setAttribute("aFurLen", new THREE.BufferAttribute(out.fur, 1));
+  // And which way: along the lock it's on, where it's on one.
+  geo.setAttribute("aFlow", new THREE.BufferAttribute(out.flow, 3));
   geo.setAttribute("aOcc", new THREE.BufferAttribute(others, 1));
   geo.setAttribute("color", new THREE.BufferAttribute(out.color, 3));
   return geo;
@@ -2620,6 +3346,19 @@ function plushFor(id: string, team: string, root: THREE.Object3D, body: THREE.Ob
     const mesh = o as THREE.Mesh;
     if (!mesh.isMesh || mesh.userData.color === undefined) return;
     out.soft.set(mesh, softness(mesh, pelt, team, coat, HARD_HATS.has(id), mesh.parent === head));
+    // A wheel casts shade as one drum, never on its own tire and rim; other fine detail casts none.
+    const wheel = mesh.parent?.userData.radius === undefined ? null : mesh.parent;
+    if (mesh.userData.fine) {
+      const drum = wheel?.children.find((c) => c.userData.farOnly) as THREE.Mesh | undefined;
+      if (!drum) return;
+      if (!out.blobs.has(drum)) {
+        const b = blobOf(drum.geometry, at.multiplyMatrices(toBody, drum.matrixWorld));
+        for (const c of wheel!.children) out.blobs.set(c, b);
+        out.all.push(b);
+      }
+      return;
+    }
+    if (out.blobs.has(mesh) || mesh.userData.lit) return;
     const blob = blobOf(mesh.geometry, at.multiplyMatrices(toBody, mesh.matrixWorld));
     if (blob.radius < 0.06) return;
     out.blobs.set(mesh, blob);

@@ -61,21 +61,21 @@ describe("combat feel", () => {
   it("a swimmer fights a rival on the shore from the water, and a land animal won't wade in after a swimmer", () => {
     const m = match("deathmatch");
     const { water, land } = shore(8);
-    const shark = m.players.find((p) => p.team === 0 && p.id !== 0)!;
-    setAnimal(shark, "shark");
+    const penguin = m.players.find((p) => p.team === 0 && p.id !== 0)!;
+    setAnimal(penguin, "penguin");
     const lion = m.players.find((p) => p.team === 1)!;
     setAnimal(lion, "lion");
-    only(m, shark, lion);
-    place(shark, ...water);
+    only(m, penguin, lion);
+    place(penguin, ...water);
     place(lion, ...land);
     let wetTime = 0;
     let lionWet = 0;
     for (let i = 0; i < 5 / STEP; i++) {
       // Nobody gets knocked out here: this is about where they choose to fight from.
-      shark.hp = lion.hp = 3;
+      penguin.hp = lion.hp = 3;
       step(m, NO_INPUT);
       // It may cut over a spit of land on the way; once it has its spot, it stays in the water.
-      if (i * STEP >= 3 && isWater(shark.x, shark.z)) wetTime += STEP;
+      if (i * STEP >= 3 && isWater(penguin.x, penguin.z)) wetTime += STEP;
       if (isWater(lion.x, lion.z)) lionWet += STEP;
     }
     expect(wetTime).toBeGreaterThan(1.8);
@@ -145,23 +145,23 @@ describe("combat feel", () => {
     let throws = 0;
     let pairs = 0;
     let moved = 0;
-    // A one-on-one at the shore goes many ways (a Roar stuns the shark, the lion wanders off), so take plenty.
+    // A one-on-one at the shore goes many ways (a Roar stuns the penguin, the lion wanders off), so take plenty.
     for (let seed = 5; seed <= 44; seed++) {
       const m = match("deathmatch", "home", 8, seed);
       const { water, land } = shore(8);
-      const shark = m.players.find((p) => p.team === 0 && p.id !== 0)!;
-      setAnimal(shark, "shark");
+      const penguin = m.players.find((p) => p.team === 0 && p.id !== 0)!;
+      setAnimal(penguin, "penguin");
       const lion = m.players.find((p) => p.team === 1)!;
       setAnimal(lion, "lion");
-      only(m, shark, lion);
-      place(shark, ...water);
+      only(m, penguin, lion);
+      place(penguin, ...water);
       place(lion, ...land);
       const spots: Array<[number, number]> = [];
       for (let i = 0; i < 15 / STEP; i++) {
         // Nobody gets knocked out here: this is about where it throws from.
-        shark.hp = lion.hp = 3;
+        penguin.hp = lion.hp = 3;
         step(m, NO_INPUT);
-        for (const e of m.events) if (e.kind === "throw" && e.player === shark.id) spots.push([shark.x, shark.z]);
+        for (const e of m.events) if (e.kind === "throw" && e.player === penguin.id) spots.push([penguin.x, penguin.z]);
       }
       throws += spots.length;
       for (let k = 1; k < spots.length; k++) {
@@ -392,28 +392,28 @@ describe("what CPUs know about", () => {
   it("a diver under water stays hidden until it's close", () => {
     const { m, me } = lookout(25);
     const { water } = shore(8);
-    const shark = m.players.find((p) => p.team === 1 && p.id !== m.players.find((q) => q.team === 1)!.id)!;
-    setAnimal(shark, "shark");
-    shark.stun = 0;
-    shark.cpu = false;
+    const penguin = m.players.find((p) => p.team === 1 && p.id !== m.players.find((q) => q.team === 1)!.id)!;
+    setAnimal(penguin, "penguin");
+    penguin.stun = 0;
+    penguin.cpu = false;
     place(me, water[0], water[1] - 14);
     me.heading = 0;
-    place(shark, ...water);
+    place(penguin, ...water);
     // Kept under for the test.
-    const under = (p: P) => (p === shark ? { ...NO_INPUT, dive: true } : NO_INPUT);
+    const under = (p: P) => (p === penguin ? { ...NO_INPUT, dive: true } : NO_INPUT);
     let knew = false;
     for (let i = 0; i < 1 / STEP; i++) {
-      shark.breath = 4;
+      penguin.breath = 4;
       step(m, NO_INPUT, under);
-      if (me.mind.aware.includes(shark.id)) knew = true;
+      if (me.mind.aware.includes(penguin.id)) knew = true;
     }
     expect(knew).toBe(false);
     // Swimming up close, it's seen.
     place(me, water[0], water[1] - 3);
     for (let i = 0; i < 1 / STEP; i++) {
-      shark.breath = 4;
+      penguin.breath = 4;
       step(m, NO_INPUT, under);
-      if (me.mind.aware.includes(shark.id)) knew = true;
+      if (me.mind.aware.includes(penguin.id)) knew = true;
     }
     expect(knew).toBe(true);
   });

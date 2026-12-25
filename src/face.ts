@@ -21,6 +21,10 @@ import * as THREE from "three";
 export interface Face {
   eyes: readonly [sep: number, y: number, z: number, r: number];
   blush?: readonly [sep: number, y: number, z: number];
+  /** Which way the face looks in that space (radians about y), if not straight ahead. */
+  turn?: number;
+  /** How far each eye looks out to its own side (radians): a fish's. */
+  out?: number;
 }
 
 /** An eyeball's half width, height and depth, in eye radii. */
@@ -29,13 +33,14 @@ export const EYE_SHAPE = [1, 1.15, 0.7] as const;
 const BLUSH_SIZE = [0.12, 0.078] as const;
 /** The farthest from an eye or a blush that's told apart, in their own sizes; past it there's nothing to paint. */
 const SPAN = 8;
+const UP = new THREE.Vector3(0, 1, 0);
 /** Blush: "#ff8fa3" as the shader sees colors. */
 const PINK = new THREE.Color("#ff8fa3");
 const PUPIL = new THREE.Color("#231c33");
 
-/** An eyeball's own marks: which eye it is (1 or -1) and the color of its lids. */
+/** An eyeball's own marks: its corners as a ball half a unit in radius, looking along +z, and the color of its lids. */
 export interface EyeMark {
-  side: number;
+  ball: THREE.BufferAttribute;
   lid: THREE.Color;
 }
 
@@ -50,16 +55,22 @@ export function faced(geo: THREE.BufferGeometry, face: Face | null, eye?: EyeMar
   const at = new Int16Array(pos.count * 4);
   const spot = new Int16Array(pos.count * 2);
   const pack = (v: number) => Math.round(THREE.MathUtils.clamp(v / SPAN, -1, 1) * 32767);
-  if (face) {
-    const [sep, y, z, r] = face.eyes;
+  if (face && eye) {
     for (let i = 0; i < pos.count; i++) {
-      const [px, py, pz] = [pos.getX(i), pos.getY(i), pos.getZ(i)];
-      at[i * 4] = pack((eye ? px - eye.side * sep : Math.abs(px) - sep) / r);
-      at[i * 4 + 1] = pack((py - y) / r);
-      at[i * 4 + 2] = pack(eye ? eye.lid.r : (pz - z) / r);
-      at[i * 4 + 3] = 32767;
-      spot[i * 2] = pack(eye ? eye.lid.g : face.blush ? (Math.abs(px) - face.blush[0]) / BLUSH_SIZE[0] : SPAN);
-      spot[i * 2 + 1] = pack(eye ? eye.lid.b : face.blush ? (py - face.blush[1]) / BLUSH_SIZE[1] : SPAN);
+      at.set([pack(eye.ball.getX(i) * 2 * EYE_SHAPE[0]), pack(eye.ball.getY(i) * 2 * EYE_SHAPE[1]), pack(eye.lid.r), 32767], i * 4);
+      spot.set([pack(eye.lid.g), pack(eye.lid.b)], i * 2);
+    }
+  } else if (face) {
+    const [sep, y, z, r] = face.eyes;
+    const { blush, turn = 0, out = 0 } = face;
+    const p = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i++) {
+      // Seen from the way the face looks, its two sides folded onto one; then from the eye, the way it looks.
+      p.fromBufferAttribute(pos, i).applyAxisAngle(UP, -turn);
+      p.x = Math.abs(p.x);
+      spot.set(blush ? [pack((p.x - blush[0]) / BLUSH_SIZE[0]), pack((p.y - blush[1]) / BLUSH_SIZE[1])] : [32767, 32767], i * 2);
+      p.set(p.x - sep, p.y - y, p.z - z).applyAxisAngle(UP, -out);
+      at.set([pack(p.x / r), pack(p.y / r), pack(p.z / r), 32767], i * 4);
     }
   }
   geo.setAttribute("aFace", new THREE.BufferAttribute(at, 4, true));
@@ -116,11 +127,11 @@ vec4 eyeball(vec3 iris, float px, out float lidded) {
   // The white, warm, shaded round toward its edge.
   vec3 col = vec3(1.0, 0.975, 0.91) * mix(1.0, 0.6, smoothstep(0.6, 1.02, rim));
   // The iris: darker at its edge, and glowing at the bottom, where light that came in at the top comes out.
-  vec2 q = (p - vec2(0.0, -0.06)) / vec2(0.68, 0.84);
+  vec2 q = (p - vec2(0.0, -0.03)) / vec2(0.86, 1.02);
   float d = length(q);
   vec3 glass = iris * mix(1.0, 0.45, smoothstep(0.7, 1.0, d));
   glass += (iris * 1.3 + vec3(0.07, 0.045, 0.09)) * smoothstep(0.05, -0.95, q.y) * (1.0 - smoothstep(0.6, 0.98, d));
-  glass = mix(${vec3(PUPIL)}, glass, smoothstep(1.0 - px * 2.0, 1.0 + px * 2.0, length((p - vec2(0.0, -0.04)) / vec2(0.36, 0.56))));
+  glass = mix(${vec3(PUPIL)}, glass, smoothstep(1.0 - px * 2.0, 1.0 + px * 2.0, length((p - vec2(0.0, -0.02)) / vec2(0.5, 0.72))));
   col = mix(glass, col, smoothstep(1.0 - px * 1.4, 1.0 + px * 1.4, d));
   // The lid's soft shade across the top.
   col *= mix(0.45, 1.0, smoothstep(1.0, 0.3, p.y + 0.3 * p.x * p.x));

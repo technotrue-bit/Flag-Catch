@@ -1,3 +1,4 @@
+import { FLEET } from "./carrier";
 import * as THREE from "three";
 import { describe, expect, it, vi } from "vitest";
 
@@ -35,10 +36,11 @@ const box = (o: THREE.Object3D) => {
 // Mesh counts on main before the new art. Each mesh is a draw, so none may grow. (The Tank Turtle's 7th is its
 // close-in gun, which turns on its own. The Night Bat rode nothing then: its bomber has two propellers, a belly
 // turret, a sniping gun and a glass dome that move or show through on their own. The Mech Frog is a jointed robot: each
-// of its 11 moving parts, its hips and its head are one draw.)
+// of its 11 moving parts, its hips and its head are one draw. The Shark Carrier's hull, captain, two side fins, tail,
+// radar and deck gun move on their own, and its jets and helicopter leave the deck.)
 const BEFORE: Record<string, number> = {
   lion: 6, penguin: 4, croc: 4, bird: 6, eagle: 4, mammoth: 8, wolf: 6,
-  shark: 4, goldfish: 9, panther: 4, flyfish: 4, bat: 9, frog: 13, axolotl: 5, raven: 2, turtle: 7, parrot: 5,
+  shark: 9, goldfish: 9, panther: 4, flyfish: 4, bat: 9, frog: 13, axolotl: 5, raven: 2, turtle: 7, parrot: 5,
 };
 
 describe("the cast", () => {
@@ -129,7 +131,7 @@ describe("the cast", () => {
         if (!g?.attributes.aInk) return;
         // Every baked part says so itself: one left out would take whatever the GPU has lying about.
         expect(g.attributes.aCoat, `${id} ${o.name}`).toBeDefined();
-        for (let i = 0; i < g.attributes.aCoat.count; i++) near.push({ on: g.attributes.aCoat.getX(i), soft: g.attributes.aSoft.getX(i), ink: g.attributes.aInk.getX(i) });
+        for (let i = 0; i < g.attributes.aCoat.count; i++) near.push({ on: g.attributes.aCoat.getW(i), soft: g.attributes.aSoft.getX(i), ink: g.attributes.aInk.getX(i) });
       });
       return near;
     };
@@ -148,12 +150,12 @@ describe("the cast", () => {
     const c = new THREE.Color();
     let muzzle = 0;
     for (let i = 0; i < g.attributes.position.count; i++) {
-      if (g.attributes.aInk.getX(i) || g.attributes.aCoat.getX(i) === 0) continue;
+      if (g.attributes.aInk.getX(i) || g.attributes.aCoat.getW(i) === 0) continue;
       c.fromBufferAttribute(g.attributes.color as THREE.BufferAttribute, i);
       // By hue: creases are tinted a little darker.
       if (Math.abs(c.r / c.g - pale.r / pale.g) > 0.02 || Math.abs(c.b / c.g - pale.b / pale.g) > 0.02) continue;
       muzzle++;
-      expect(g.attributes.aCoat.getX(i)).toBeLessThan(0.45);
+      expect(g.attributes.aCoat.getW(i)).toBeLessThan(0.45);
     }
     expect(muzzle).toBeGreaterThan(50);
   });
@@ -425,10 +427,29 @@ describe("the cast", () => {
     expect(fish.wings).toHaveLength(2);
   });
 
-  it("the shark's arms reach forward to the jet ski's bars", () => {
-    const shark = buildAnimal("shark", BLUE);
-    expect(shark.wings).toHaveLength(2);
-    for (const arm of shark.wings) expect(box(arm).max.z).toBeGreaterThan(0.45);
+  it("the Shark Carrier is ten meters of ship at sea, a toy of one to pick, and little aircraft the size of a rider", () => {
+    const ship = buildAnimal("sharkship", BLUE);
+    expect(ship.size.z).toBeGreaterThan(9);
+    // Its hull is as long and as wide as what a shot can hit (see hitHull in carrier.ts), give or take its fins.
+    expect(ship.size.z / 2).toBeGreaterThan(FLEET.hullHalf);
+    expect(ship.size.y).toBeGreaterThan(FLEET.hullTop);
+    // The deck gun stands where its shells come from, and the jets where they start their run.
+    expect(ship.closeGun!.position.x).toBeCloseTo(-FLEET.gunSide, 1);
+    expect(ship.closeGun!.position.z).toBeCloseTo(FLEET.gunAhead, 1);
+    expect(ship.closeGun!.rotation.order).toBe("YXZ");
+    const jets = box(ship.ship!.jets);
+    expect(jets.max.z).toBeGreaterThan(FLEET.jetSpot[0]);
+    expect(jets.min.z).toBeLessThan(FLEET.jetSpot[0] - 2);
+    expect(box(ship.ship!.heli).getCenter(new THREE.Vector3()).x).toBeCloseTo(FLEET.heliSpot[1], 0);
+    const toy = buildAnimal("shark", BLUE);
+    expect(toy.size.z).toBeLessThan(4);
+    expect(Object.keys(toy.ship!).sort()).toEqual(Object.keys(ship.ship!).sort());
+    for (const id of ["sharkjet", "sharkheli"]) {
+      const craft = buildAnimal(id, BLUE);
+      expect(craft.size.z, id).toBeLessThan(3.6);
+      expect(craft.style, id).toBe("fly");
+    }
+    expect(buildAnimal("sharkheli", BLUE).rotors).toHaveLength(1);
   });
 
   it("the eagle's wings are broad and spread wide", () => {
@@ -461,6 +482,35 @@ describe("the cast", () => {
       const red = buildAnimal(id, RED).far;
       expect(has(red, RED), id).toBe(true);
       expect(has(red, BLUE), id).toBe(false);
+    }
+  });
+
+  it("has a real place, normal and color at every corner of every animal", () => {
+    for (const id of ANIMAL_IDS) {
+      const rig = buildAnimal(id, BLUE);
+      const geos = [rig.far];
+      rig.root.traverse((o) => ((o as THREE.Mesh).isMesh ? geos.push((o as THREE.Mesh).geometry) : 0));
+      for (const g of geos) for (const name of ["position", "normal", "color"]) if (g.attributes[name]) expect(g.attributes[name].array.every(Number.isFinite), `${id} ${name}`).toBe(true);
+    }
+  });
+
+  it("wheels are round and detailed up close, and plain drums in the crowd", () => {
+    const tris = (o: THREE.Object3D) => {
+      let n = 0;
+      o.traverse((c) => ((c as THREE.Mesh).isMesh ? (n += (c as THREE.Mesh).geometry.index!.count / 3) : 0));
+      return n;
+    };
+    const wolf = buildAnimal("wolf", BLUE);
+    const wheels = wolf.wheels.reduce((n, w) => n + tris(w), 0);
+    expect(wheels).toBeGreaterThan(4000);
+    // The whole far wolf, wheels and all, stays a fraction of the near one.
+    expect(wolf.far.index!.count / 3).toBeLessThan(12000);
+    for (const w of wolf.wheels) {
+      expect(meshes(w)).toBe(1);
+      // It stands on the ground, whichever way it's turned (its tread may dig in a little).
+      const b = box(w);
+      expect(b.min.y).toBeGreaterThan(-0.03);
+      expect(b.min.y).toBeLessThan(0.03);
     }
   });
 });
