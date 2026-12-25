@@ -168,7 +168,7 @@ const EVENT_KINDS: ReadonlySet<string> = new Set(
     smg: 1, minigun: 1, dualMg: 1, groundMissile: 1, flares: 1, jetMissile: 1, lockOn: 1, sniper: 1, closeGun: 1, smoke: 1, turret: 1, respawn: 1, revive: 1,
     plant: 1, unplant: 1, towerPlant: 1, towerFire: 1, towerDestroy: 1, buildingHit: 1, buildingDestroy: 1, flagCap: 1,
     wave: 1, dominance: 1, crater: 1, strike_warn: 1, strike: 1, escortSpawn: 1, escortFire: 1, escortDown: 1,
-    healBeam: 1, healFlagPlant: 1, healFlagBreak: 1, healBombBoom: 1, healPickup: 1, crownSlay: 1, burn: 1, swap: 1,
+    healBeam: 1, healFlagPlant: 1, healFlagBreak: 1, healBombBoom: 1, healPickup: 1, crownSlay: 1, revengePop: 1, burn: 1, swap: 1,
     callout: 1, carrierSprint: 1, flagToss: 1, flagPass: 1,
     belly: 1, snipe: 1, gunSwap: 1, nukeReady: 1, nukeRun: 1, nuke: 1,
     mortar: 1, craft: 1, hull: 1,
