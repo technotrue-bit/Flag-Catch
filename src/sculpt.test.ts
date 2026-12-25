@@ -121,16 +121,20 @@ describe("sculpt", () => {
       for (let i = 0; i < out.position.length / 3; i++) reach = Math.max(reach, p.fromArray(out.position, i * 3).sub(to).dot(along));
       expect(reach).toBeGreaterThan(0.063);
       expect(reach).toBeLessThan(0.068);
-      // Every edge is shared by just two triangles: no cracks where the finer mesh meets the rest.
-      const sides = new Map<string, number>();
-      for (let t = 0; t < out.index.length; t += 3) {
-        for (let k = 0; k < 3; k++) {
-          const [a, b] = [out.index[t + k], out.index[t + ((k + 1) % 3)]];
-          const key = a < b ? `${a}|${b}` : `${b}|${a}`;
-          sides.set(key, (sides.get(key) ?? 0) + 1);
+      // Every edge is shared by just two triangles: no cracks where the finer mesh meets the rest, nor in the coarse one.
+      for (const index of [out.index, out.coarse.index]) {
+        const sides = new Map<string, number>();
+        for (let t = 0; t < index.length; t += 3) {
+          for (let k = 0; k < 3; k++) {
+            const [a, b] = [index[t + k], index[t + ((k + 1) % 3)]];
+            const key = a < b ? `${a}|${b}` : `${b}|${a}`;
+            sides.set(key, (sides.get(key) ?? 0) + 1);
+          }
         }
+        expect([...sides.values()].every((count) => count === 2)).toBe(true);
       }
-      expect([...sides.values()].every((count) => count === 2)).toBe(true);
+      expect(out.coarse.index.length).toBeLessThan(out.index.length);
+      expect(out.coarse.index.every((i) => i < out.coarse.corners)).toBe(true);
     }
   });
 });

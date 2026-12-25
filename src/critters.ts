@@ -16,7 +16,7 @@ import { EYE_SHAPE, type Face, FACE_PARS_FRAGMENT, FACE_PARS_VERTEX, FACE_VERTEX
 import { RAMP } from "./models";
 import { PILE_CELLS, pileTexture } from "./pile";
 import { type Blob, blobOf, contactShade, INK_FAR, INK_NEAR, PLUSH_LIGHTS } from "./plush";
-import { sculpt, SCULPT_BLEND, SCULPT_BLEND_HEAD, SCULPT_CELL, SCULPT_MIN_RADIUS, type SculptPart } from "./sculpt";
+import { sculpt, SCULPT_BLEND, SCULPT_BLEND_HEAD, SCULPT_CELL, SCULPT_MIN_RADIUS, type Sculpted, type SculptPart } from "./sculpt";
 import type { Graphics } from "./settings";
 import { backGeo, bellyGeo, deckGeo, finBandGeo, finGeo, mouthGeo, stripeGeo, teethGeo } from "./shipshape";
 
@@ -2662,7 +2662,7 @@ function bake(group: THREE.Group, keep: Set<THREE.Object3D>, furFor: string | nu
     const flow = geo.attributes.aFlow as THREE.BufferAttribute;
     geo.deleteAttribute("aFurLen");
     geo.deleteAttribute("aFlow");
-    plain.push(geo);
+    plain.push(coarse(geo));
     const soft = geo.attributes.aSoft as THREE.BufferAttribute;
     let furry = 0;
     for (let i = 0; i < soft.count; i++) furry += soft.getX(i) >= 0.95 ? 1 : 0;
@@ -3047,6 +3047,14 @@ function skinOf(joined: THREE.Mesh[], toBody: THREE.Matrix4, blend: number): THR
   return geo.clone();
 }
 
+/** A sculpted skin without the finer triangles at its tufts' tips, for the crowd shape. */
+function coarse(skin: THREE.BufferGeometry): THREE.BufferGeometry {
+  const { index, corners } = skin.userData.coarse as Sculpted["coarse"];
+  const out = new THREE.BufferGeometry();
+  for (const [name, a] of Object.entries(skin.attributes)) out.setAttribute(name, new THREE.BufferAttribute(a.array.slice(0, corners * a.itemSize), a.itemSize));
+  return out.setIndex(new THREE.BufferAttribute(index, 1));
+}
+
 /** Sculpted skins already made, by their parts (see skinOf). */
 const skins = new Map<string, THREE.BufferGeometry>();
 
@@ -3071,6 +3079,7 @@ function sculptSkin(joined: THREE.Mesh[], toBody: THREE.Matrix4, blend: number):
   geo.setAttribute("position", new THREE.BufferAttribute(out.position, 3));
   geo.setAttribute("normal", new THREE.BufferAttribute(out.normal, 3));
   geo.setIndex(new THREE.BufferAttribute(out.index, 1));
+  geo.userData.coarse = out.coarse;
   // The ride, eyes and trim shade it, and so do its own parts from outside (an arm the side of the body, a
   // mane the rim of the face), as well as the sculpt's own creases (out.occ), worked out once per shared corner.
   const mine = new Set(joined.map((m) => plush?.blobs.get(m)));

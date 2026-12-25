@@ -54,6 +54,8 @@ export interface Sculpted {
   /** How open each vertex is to the sky, from the shape crowding round it (1 open). */
   occ: Float32Array;
   index: Uint32Array;
+  /** The same surface without the finer triangles at its locks' tips, for far off: its triangles use the first `corners` vertices only. */
+  coarse: { index: Uint32Array; corners: number };
 }
 
 interface Shape {
@@ -275,6 +277,8 @@ export function sculpt(parts: readonly SculptPart[], cell = SCULPT_CELL, blend =
     // (Not one buried in the rest of the shape.)
     if (field(end) > -cell / 2) tips.push({ at: end, reach: tip.radius * 1.2 + cell });
   }
+  const whole = tris.slice();
+  const corners = verts.length / 3;
   splitNear(verts, tris, tips);
   // Pull each vertex onto the surface along the gradient, and take its normal there.
   const nv = verts.length / 3;
@@ -308,15 +312,17 @@ export function sculpt(parts: readonly SculptPart[], cell = SCULPT_CELL, blend =
   const pa = new THREE.Vector3();
   const pb = new THREE.Vector3();
   const pc = new THREE.Vector3();
-  for (let t = 0; t < tris.length; t += 3) {
-    pa.fromArray(pos, tris[t] * 3);
-    pb.fromArray(pos, tris[t + 1] * 3);
-    pc.fromArray(pos, tris[t + 2] * 3);
-    pb.sub(pa);
-    pc.sub(pa);
-    const face = pb.cross(pc);
-    g.fromArray(nor, tris[t] * 3).add(q.fromArray(nor, tris[t + 1] * 3)).add(q.fromArray(nor, tris[t + 2] * 3));
-    if (face.dot(g) < 0) [tris[t + 1], tris[t + 2]] = [tris[t + 2], tris[t + 1]];
+  for (const list of [tris, whole]) {
+    for (let t = 0; t < list.length; t += 3) {
+      pa.fromArray(pos, list[t] * 3);
+      pb.fromArray(pos, list[t + 1] * 3);
+      pc.fromArray(pos, list[t + 2] * 3);
+      pb.sub(pa);
+      pc.sub(pa);
+      const face = pb.cross(pc);
+      g.fromArray(nor, list[t] * 3).add(q.fromArray(nor, list[t + 1] * 3)).add(q.fromArray(nor, list[t + 2] * 3));
+      if (face.dot(g) < 0) [list[t + 1], list[t + 2]] = [list[t + 2], list[t + 1]];
+    }
   }
   // Per vertex: color and softness blended from the nearest parts, and the shade of the shape crowding round.
   const col = new Float32Array(nv * 3);
@@ -373,5 +379,5 @@ export function sculpt(parts: readonly SculptPart[], cell = SCULPT_CELL, blend =
     col[i * 3 + 1] *= cavity;
     col[i * 3 + 2] *= cavity;
   }
-  return { position: pos, normal: nor, color: col, soft, fur, flow, occ, index: new Uint32Array(tris) };
+  return { position: pos, normal: nor, color: col, soft, fur, flow, occ, index: new Uint32Array(tris), coarse: { index: new Uint32Array(whole), corners } };
 }
