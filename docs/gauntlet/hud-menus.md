@@ -293,7 +293,7 @@ to share the usage limit with the other lanes.
 - **Bar gate: not run.** Neither bar game has a two-screen layout.
 - **Next:** the row of buttons for keyboard and gamepad.
 
-## Round 17: the game view belongs to the game (in progress, not judged yet)
+## Round 17: the game view belongs to the game
 
 The owner circled the whole upper screen on a small upright phone in Conquest: the words blocked the game. Where every
 piece stands now comes from `src/clearview.ts`, with a test that holds the layout to it. One message at a time, one line.
@@ -309,5 +309,20 @@ Share of the game view under words and panels, before → after, first with a ti
 | Hoard | 34 → 7.8 | 10.9 → 7.6 | 16.8 → 3.8 | 7.2 → 3.7 | 21.9 → 8.8 | 16.5 → 8.8 | 11.1 → 6.7 | 8.6 → 6.7 |
 | Playful | 32.4 → 7.5 | 9.3 → 7.5 | 14.3 → 3.7 | 6.4 → 3.7 | 21 → 8.6 | 16.5 → 8.6 | 10.7 → 6.6 | 8.7 → 6.6 |
 
-Nothing stands in the middle of the view in any of them. Over the line: knocked out in Conquest on 568x320, 14.6% while you
-choose where to come back. Left: the ship and bar gates, the full check, the PR.
+Nothing stands in the middle of the view in any of them. Small words tied to a spot in the world ("hit", REVENGE!, a grenade's
+countdown) still show where they happen, one word at a time over a rival on a phone.
+
+Also held to it:
+
+- **Knocked out in Conquest**, 568x320: 14.2% → 8.9%. The places to come back stand in for the zone row.
+- **The replay** (Play of the Pop): the small phone sideways 33.8% → 5.8%, 932x430 24.6% → 2.6%, upright 17.1% and 11.6% → 0. Upright its
+  words fill the lower screen, which was empty.
+- **The podium** on 320x568: small cards, so TAUNT and CONTINUE no longer cover 4th and 5th.
+- **Thumb buttons on the smallest phones**, all 17 animals: sideways, BOOST, TOWER and the rest stand right of your animal instead
+  of on it; upright, BOOST no longer covers ITEM, nor the dive button JUMP. Checked with Big Buttons, left handed, and with a flag.
+
+Ship gate (1 judge, small phone upright and sideways, "which lets you see and play the game"): new, 1/1. "B keeps the kart, rivals,
+turret and road visible in both orientations." Bar gate against Overwatch (1 judge, 932x430): lost, 0/1. "Cut and rank its
+information": the zone row, the steer hint, the board and the distance tag still compete with the score, health and buttons.
+
+Left: fewer pieces at rest; the see-through buttons over the map on the lower screen look muddy.
