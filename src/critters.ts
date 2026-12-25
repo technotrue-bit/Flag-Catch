@@ -341,6 +341,9 @@ function ring(color: string, r: number, x: number, y: number, z: number, rx = Ma
  * catchlights drawn on (see face.ts).
  */
 function eyes(g: THREE.Group, sep: number, y: number, z: number, r = 0.13, iris = PUPIL, out = 0): void {
+  // Small and set back into the fur, like a soft toy's button eyes.
+  z -= r * 0.16;
+  r *= 0.86;
   setFace(g, { eyes: [sep, y, z, r], out });
   for (const s of [-1, 1]) {
     const eye = part(sphereEye, WHITE);
@@ -353,9 +356,9 @@ function eyes(g: THREE.Group, sep: number, y: number, z: number, r = 0.13, iris 
     // Far off, a few plain balls do.
     const far = [
       ball(WHITE, r * 2, r * 2.3, r * 1.4),
-      ball(iris, r * 1.25, r * 1.5, r * 0.8, 0, -r * 0.1, r * 0.42),
-      ...(iris !== PUPIL ? [ball(PUPIL, r * 0.7, r * 1.1, r * 0.5, 0, -r * 0.1, r * 0.6)] : []),
-      ball(WHITE, r * 0.5, r * 0.5, r * 0.3, r * 0.28, r * 0.35, r * 0.72),
+      ball(iris, r * 1.66, r * 1.95, r * 1.1, 0, -r * 0.04, r * 0.3),
+      ...(iris !== PUPIL ? [ball(PUPIL, r * 1, r * 1.4, r * 0.7, 0, -r * 0.04, r * 0.54)] : []),
+      ball(WHITE, r * 0.5, r * 0.5, r * 0.3, r * 0.28, r * 0.35, r * 0.82),
     ];
     for (const m of far) {
       m.position.applyQuaternion(eye.quaternion).add(eye.position);
@@ -366,6 +369,19 @@ function eyes(g: THREE.Group, sep: number, y: number, z: number, r = 0.13, iris 
     const under = nearestBall(g, s * sep, y - r * 1.1, z - r * 0.3);
     if (under) g.add(ball(under, r * 2.1, r * 1.1, r * 1.6, s * sep, y - r * 1.12, z - r * 0.46));
     g.add(eye);
+  }
+}
+
+/** Half a ring, hanging down: one side of a mouth. */
+const smileGeo = new THREE.TorusGeometry(0.5, 0.13, 6, 12, Math.PI).rotateZ(Math.PI);
+/** A stitched little mouth under the nose at (y, z): two soft curves meeting in the middle, each `w` wide. */
+function mouth(g: THREE.Group, y: number, z: number, w = 0.09): void {
+  for (const s of [-1, 1]) {
+    const side = part(smileGeo, "#4a2a2e", false);
+    side.scale.set(w, w * 0.8, w);
+    side.position.set((s * w) / 2, y, z - w * 0.12);
+    side.rotation.y = s * 0.3;
+    g.add(side);
   }
 }
 
@@ -882,6 +898,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
       head.add(ball("#7a3d2a", 0.17, 0.12, 0.1, 0, -0.06, 0.63, false));
       // Round ears standing in front of the mane, so the head's outline reads.
       for (const s of [-1, 1]) head.add(ball("#f2b33d", 0.28, 0.28, 0.18, s * 0.35, 0.36, 0.34));
+      mouth(head, -0.155, 0.655);
       eyes(head, 0.18, 0.1, 0.46);
       blush(head, 0.3, -0.1, 0.44);
       scarf(body, team, 1.72, 0.0, 0.88, 0.78);
@@ -1231,17 +1248,21 @@ function makeAnimal(id: string, team: string): AnimalRig {
       for (const k of [-1, 0, 1]) add(lock("#d2d9ea", "#e2e7f3", 0.13, 0.055, [k * 0.13, 1.4, -0.06], [k * 0.2, 1.17 - (k ? 0 : 0.05), 0.12]));
       head.position.set(0, 1.85, -0.25);
       head.add(ball("#737a99", 0.76, 0.7, 0.7));
+      // A dark cap over the crown and down the nape, and pale cheeks round the muzzle.
+      head.add(ball("#4a506c", 0.7, 0.56, 0.68, 0, 0.105, -0.05));
+      for (const s of [-1, 1]) head.add(ball("#d2d9ea", 0.36, 0.3, 0.32, s * 0.185, -0.165, 0.13));
       head.add(ball("#d2d9ea", 0.42, 0.3, 0.46, 0, -0.13, 0.38));
       head.add(ball("#2b2340", 0.14, 0.1, 0.1, 0, -0.05, 0.62, false));
       // Soft pointed ears, dark at the tips, and a husky's ruff: thick tufts sweeping back off the cheeks.
       for (const s of [-1, 1]) {
-        head.add(lock("#7b7d92", "#4f5166", 0.17, 0.036, [s * 0.2, 0.17, -0.02], [s * 0.33, 0.56, -0.05]));
+        head.add(lock("#4a506c", "#343950", 0.17, 0.036, [s * 0.2, 0.17, -0.02], [s * 0.33, 0.56, -0.05]));
         head.add(lock("#e6cfd3", "#e6cfd3", 0.1, 0.03, [s * 0.215, 0.24, 0.065], [s * 0.3, 0.46, 0.012]));
         head.add(lock("#737a99", "#c4c6d4", 0.16, 0.065, [s * 0.24, -0.02, 0.0], [s * 0.5, -0.08, -0.12]));
         head.add(lock("#737a99", "#dcdde6", 0.17, 0.07, [s * 0.22, -0.14, 0.05], [s * 0.49, -0.29, -0.04]));
         head.add(lock("#d2d9ea", "#e2e7f3", 0.13, 0.06, [s * 0.14, -0.22, 0.14], [s * 0.32, -0.42, 0.08]));
       }
-      eyes(head, 0.155, 0.075, 0.325, 0.092);
+      mouth(head, -0.14, 0.62, 0.08);
+      eyes(head, 0.155, 0.075, 0.33, 0.11);
       blush(head, 0.3, -0.02, 0.27);
       scarf(body, team, 1.58, -0.33, 0.78, 0.7);
       flagMount.position.set(0, 1.6, -0.95);
@@ -1463,7 +1484,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
       fan("#ff5f3a", 0.05, 0.5, 0.42, 0.2, -0.5, 0.6); // tail, upper lobe
       fan("#ff5f3a", 0.05, 0.48, 0.4, -0.2, -0.5, -0.6); // tail, lower lobe
       fan("#ff8a5a", 0.04, 0.3, 0.3, 0.0, -0.46, 0); // tail root
-      eyes(head, 0.2, 0.08, 0.21, 0.13, PUPIL, 1.05);
+      eyes(head, 0.215, 0.08, 0.22, 0.15, PUPIL, 1.05);
       blush(head, 0.26, -0.09, 0.2);
       for (const s of [-1, 1]) {
         const fin = new THREE.Group();
@@ -1518,6 +1539,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
         head.add(lock("#2b2a3a", "#4a4860", 0.12, 0.05, [s * 0.26, -0.05, 0.0], [s * 0.46, -0.12, -0.14]));
         head.add(lock("#2b2a3a", "#4a4860", 0.11, 0.05, [s * 0.23, -0.17, 0.04], [s * 0.4, -0.3, -0.08]));
       }
+      mouth(head, -0.13, 0.465, 0.075);
       eyes(head, 0.17, 0.08, 0.31, 0.12, "#c9f25c");
       blush(head, 0.28, -0.1, 0.3);
       // Sly brows, low at the middle.
