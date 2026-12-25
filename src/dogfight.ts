@@ -60,6 +60,8 @@ export const DOGFIGHT = {
   /** Coming at the bomber, it keeps its nose on it till this long before they'd meet (s), then goes by this wide of it (m). */
   breakAt: 0.33,
   breakWide: 6,
+  /** With only a confetti gun, which is slow, it eases off to this share of its throttle as it lines up, for longer to shoot. */
+  ease: 0.5,
   /** Past the bomber, it flies on till it's this far off (m) before it comes round for another go (see justPast). */
   flyOn: 12,
   /** With its loop ready it needn't: this far off (m) it pulls up and over, straight back at them. */
@@ -73,12 +75,17 @@ export const DOGFIGHT = {
   /** It keeps this far in from the edge of the map, and a loop, which carries it on a way, takes this much more room (m). */
   edge: 4,
   edgeLoop: 12,
-  /** It has its wits about it to do all that in spells this long (s), and never with tactics this low, as every Easy pilot's are (see rivalSkill). */
+  /** It has its wits about it to do all that in spells this long (s), and never with tactics this low. */
   wits: 5,
   witless: 0.5,
   /** And it opens fire only once they've had it ahead of them, this far off their nose at most (rad), or been warned of it, for this long (s). */
   view: 0.75,
   fair: 0.2,
+  /**
+   * A pass over a bomber only has time for a few bits of confetti to land, and it takes five to cost a heart. So each bit
+   * of a CPU Eagle's that lands on a person's bomber costs this many, on Medium and Hard (see eagleStings).
+   */
+  eagleSting: 0.5,
 } as const;
 
 export type ShakeHow = "stunt" | "outrun" | "gaveup";
@@ -96,7 +103,7 @@ function hunting(o: Player, p: Player): boolean {
 }
 
 /** Whether `o` points about at `p`. */
-function aimedAt(o: Player, p: Player): boolean {
+export function aimedAt(o: Player, p: Player): boolean {
   return Math.abs(wrap(Math.atan2(p.x - o.x, p.z - o.z) - o.heading)) < 0.5;
 }
 

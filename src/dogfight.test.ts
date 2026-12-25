@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { ANIMALS, flies } from "./animals";
 import { applyTierToSkill } from "./botbrain";
 import { JETS, launch } from "./carrier";
 import { DOGFIGHT, StuntPress, bellyBears, hasWits, lostTrack, onTail, outclimbed, threat, wayOut } from "./dogfight";
 import { eventOk } from "./net/room";
-import { type Input, type Match, NO_INPUT, SKILLS, STEP, bellyTarget, createMatch, rivalSkill, setAnimal, step, tune } from "./sim";
+import { type Input, type Match, NO_INPUT, SKILLS, STEP, bellyTarget, createMatch, heartsFor, rivalSkill, setAnimal, step, tune } from "./sim";
 import { WORLD_HALF_X, WORLD_HALF_Z } from "./terrain";
 
 type P = Match["players"][number];
@@ -476,6 +477,31 @@ describe("a CPU plane after a person's bomber", () => {
     expect(dives / boosts).toBeGreaterThan(0.9);
   });
 
+  it("with only the slow confetti gun, eases off as it lines up on you, for longer to shoot", () => {
+    /** Its speed as a share of its best, a moment into coming at you from above. */
+    const pace = (skill: (typeof SKILLS)["easy"], theirs: string) => {
+      const { m, me, foe } = at(7, theirs, { x: 0, z: 18, alt: 10, heading: Math.PI }, skill);
+      Object.assign(foe, { speed: foe.def.airSpeed, thinkCd: 1, goalX: me.x, goalZ: me.z });
+      for (let t = 0; t < 0.25; t += STEP) step(m, AHEAD);
+      return foe.speed / foe.def.airSpeed;
+    };
+    expect(pace(SKILLS.hard, "eagle") / pace(SKILLS.hard, "raven")).toBeLessThan(0.75);
+    expect(pace(SKILLS.easy, "eagle") / pace(SKILLS.easy, "raven")).toBeGreaterThan(0.9);
+  });
+
+  it("does none of it on Easy, even in a big battle, where Easy's pilots are nearly as sharp as Medium's", () => {
+    expect(rivalSkill("easy", 64).tactics).toBeGreaterThan(DOGFIGHT.witless);
+    /** How far it has turned (rad) a moment after going by over your head: on Medium and Hard it flies straight on. */
+    const turned = (difficulty: Match["difficulty"]) => {
+      const { m, foe } = at(7, "raven", { x: 0, z: -4, alt: 10, heading: Math.PI }, { ...rivalSkill("easy", 64), tactics: 1 });
+      m.difficulty = difficulty;
+      for (let t = 0; t < 0.35; t += STEP) step(m, AHEAD);
+      return Math.abs(Math.atan2(Math.sin(foe.heading - Math.PI), Math.cos(foe.heading - Math.PI)));
+    };
+    expect(turned("hard")).toBeLessThan(0.15);
+    expect(turned("easy")).toBeGreaterThan(0.25);
+  });
+
   it("well past you with its loop ready, comes back over the top with its nose on you, even with you hot on its heels", () => {
     const back = (skill: (typeof SKILLS)["easy"], theirs: string, loopCd: number) => {
       const { m, me, foe } = at(7, theirs, { x: 0, z: DOGFIGHT.flyOn - 1, alt: 10, heading: 0 }, skill);
@@ -670,5 +696,102 @@ describe("a CPU plane after a person's bomber", () => {
     let changes = 0;
     for (let t = STEP; t < 60; t += STEP) if (hasWits(3, t, SKILLS.medium.tactics) !== hasWits(3, t - STEP, SKILLS.medium.tactics)) changes++;
     expect(changes).toBeLessThanOrEqual(60 / DOGFIGHT.wits);
+  });
+});
+
+describe("a computer Eagle's confetti against the Night Bat's bomber", () => {
+  /** You, and `by`'s rider with their confetti landing on you `n` times: what it costs you (hearts), and whether you flinch. */
+  const land = (mine: string, by: string, n: number, how: { difficulty?: Match["difficulty"]; person?: boolean; cpuBomber?: boolean } = {}) => {
+    const m = createMatch({ seed: 5, humanAnimal: mine, perTeam: 3, duration: 600, flagsPerTeam: 1, mode: "deathmatch", world: "home", difficulty: how.difficulty ?? "hard" });
+    const me = m.players[0];
+    const foe = m.players.find((o) => o.team !== me.team)!;
+    setAnimal(foe, by);
+    for (const p of m.players) {
+      if (p === me) continue;
+      p.cpu = p === foe && !how.person;
+      p.stun = 1e6;
+      p.x = p.team ? 90 : -90;
+      p.z = 90;
+    }
+    for (let i = 0; i < 30; i++) step(m, NO_INPUT);
+    Object.assign(me, { hp: 3, maxHp: 3, shieldT: 0, starT: 0, stings: 0, cpu: !!how.cpuBomber });
+    let flinched = false;
+    for (let i = 0; i < n; i++) {
+      me.stun = 0;
+      m.fires.push({ id: m.nextFireId++, owner: foe.id, team: foe.team, x: me.x, y: me.y + 0.5, z: me.z, vx: 0, vy: 0, vz: 0, skidding: false, life: 1, bomb: false, confetti: true });
+      step(m, NO_INPUT);
+      flinched ||= me.stun > 0;
+    }
+    return { lost: 3 - me.hp, flinched };
+  };
+  /** What everyone's confetti does: it takes five to cost a heart, and the fifth makes you flinch. */
+  const asEver = (mine: string, by: string, how?: Parameters<typeof land>[3]) => {
+    const what = `${by} on ${mine} ${JSON.stringify(how ?? {})}`;
+    expect(land(mine, by, 4, how), what).toEqual({ lost: 0, flinched: false });
+    expect(land(mine, by, 5, how).lost, what).toBe(1);
+  };
+
+  it("costs half a heart each time it lands, on Medium and Hard, and doesn't make you flinch", () => {
+    for (const difficulty of ["medium", "hard"] as const)
+      for (const n of [1, 2, 4]) expect(land("bat", "eagle", n, { difficulty }), difficulty).toEqual({ lost: n / 2, flinched: false });
+  });
+
+  it("does no more than it ever did on Easy, or from an Eagle a person flies, or to a computer's bomber", () => {
+    asEver("bat", "eagle", { difficulty: "easy" });
+    asEver("bat", "eagle", { person: true });
+    asEver("bat", "eagle", { cpuBomber: true });
+  });
+
+  it("does no more than it ever did to any other animal, and nor does any other flyer's to the bomber", () => {
+    const hearts = (id: string) => ANIMALS[id].hearts ?? 0;
+    for (const id of Object.keys(ANIMALS)) if (id !== "bat" && !ANIMALS[id].ship && !hearts(id)) asEver(id, "eagle");
+    for (const id of Object.keys(ANIMALS)) if (id !== "eagle" && flies(ANIMALS[id]) && !ANIMALS[id].ship) asEver("bat", id);
+  });
+
+  it("does no more than another flyer's to a tower, a carrier or the aircraft off one", () => {
+    /** What `n` bits of it cost each of them. */
+    const cost = (by: string) => {
+      const m = createMatch({ seed: 5, humanAnimal: "shark", perTeam: 3, duration: 600, flagsPerTeam: 1, mode: "deathmatch", world: "home", difficulty: "hard" });
+      const me = m.players[0];
+      const foe = m.players.find((o) => o.team !== me.team)!;
+      setAnimal(foe, by);
+      for (const p of m.players) if (p !== me) Object.assign(p, { cpu: p === foe, stun: 1e6, x: p.team ? 90 : -90, z: 90 });
+      const hit = (at: { x: number; y: number; z: number }) => {
+        for (let i = 0; i < 10; i++) {
+          me.stun = me.shieldT = me.starT = 0;
+          m.fires.push({ id: m.nextFireId++, owner: foe.id, team: foe.team, x: at.x, y: at.y + 0.5, z: at.z, vx: 0, vy: 0, vz: 0, skidding: false, life: 1, bomb: false, confetti: true });
+          step(m, NO_INPUT);
+        }
+      };
+      const ship = me.hp;
+      hit(me);
+      const hull = ship - me.hp;
+      launch(m, me, JETS);
+      expect(me.craft).toBe(JETS);
+      me.launchT = 0;
+      const jet = me.hp;
+      hit(me);
+      const tower = { id: 1, team: me.team, x: 40, y: 1, z: 0, hp: 50 };
+      m.towers.push(tower as Match["towers"][number]);
+      hit(tower);
+      return { hull, jet: jet - me.hp, tower: 50 - tower.hp };
+    };
+    const eagles = cost("eagle");
+    expect(eagles).toEqual(cost("flyfish"));
+    expect(eagles.hull + eagles.jet + eagles.tower).toBeGreaterThan(0);
+  });
+
+  it("is all that changes for the bomber: its guns, hearts, speed and nuke are as they were", () => {
+    const { airSpeed, turnRate, toughness, highFlyer } = ANIMALS.bat;
+    expect({ airSpeed, turnRate, toughness, highFlyer, hearts: heartsFor(ANIMALS.bat, 3) }).toEqual({ airSpeed: 14, turnRate: 4, toughness: 0.95, highFlyer: { cruise: 6, ceiling: 18 }, hearts: 3 });
+    const guns = Object.fromEntries(Object.entries(tune).filter(([k]) => /^(belly|nuke|snipe(?!r))/.test(k)));
+    expect(guns).toEqual({
+      ...{ bellyRate: 10, bellySpeed: 46, bellyLife: 0.72, bellySpread: 0.045, bellyHeat: 4.5, bellyCool: 2.8, bellyArc: 1, bellyTurn: 5, bellyTilt: 0.35 },
+      ...{ snipePace: 0.45, snipeRise: 7, snipeArc: 1, snipeShallow: 0.35, snipeSteep: 1.35, snipeDown: 0.75, snipeSwing: 3, snipeSet: 0.3, snipeAim: 1 },
+      ...{ snipeRange: 85, snipeSpeed: 85, snipeLife: 1.1, snipeGap: 0.5, snipeCharge: 1, snipeRest: 1.1, snipeKeep: 1.5, snipeEdge: 16, snipeRound: 1.1 },
+      ...{ snipeBrace: 0.25, snipeDamage: 1, snipeRadius: 2.5 },
+      ...{ nukeKills: 30, nukeClimb: 18, nukeHeight: 30, nukeDropAt: 1.6, nukeRun: 7, nukeFall: 0.36, nukeRadius: 36, nukeCore: 20, nukeTall: 14 },
+      ...{ nukeCoreDamage: 5, nukeDamage: 2 },
+    });
   });
 });
