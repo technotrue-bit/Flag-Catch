@@ -24,7 +24,7 @@ import {
   stepRecall,
   stowCraft,
 } from "./carrier";
-import { DOGFIGHT, type ShakeHow, awayFrom, bellyBears, duelAim, hasWits, justPast, lostTrack, outclimbed, overGun, pilotTurn, prey, seesComing, shakeOff, stepDogfights, tailPace } from "./dogfight";
+import { DOGFIGHT, type ShakeHow, awayFrom, bellyBears, clearOfEdge, duelAim, hasWits, justPast, lostTrack, outclimbed, overGun, pilotRate, pilotTurn, prey, roomToLoop, seesComing, shakeOff, stepDogfights, tailPace } from "./dogfight";
 import { mulberry32, type RNG } from "./rng";
 import { type NemesisState, REVENGE_BURST_MULT, REVENGE_BURST_TIME, createNemesisState, recordNemesisKo, resetNemesisState } from "./nemesis";
 import {
@@ -9474,7 +9474,7 @@ function cpuInput(m: Match, p: Player): Input {
   const over = quarry && overBomber(m, p, quarry, sk);
   if (quarry && over?.move === "away") {
     throttle = 1;
-    [dx, dz] = awayFrom(p, quarry, WORLD_HALF_X, WORLD_HALF_Z);
+    [dx, dz] = awayFrom(p, quarry);
   } else if (quarry) {
     throttle = Math.min(throttle, tailPace(p, quarry));
     if (over?.move === "strike") {
@@ -9994,7 +9994,7 @@ function cpuInput(m: Match, p: Player): Input {
     m.rng() < towerChance;
   const climb = flyer ? cpuClimb(m, p, sk, over?.alt) : 0;
   const heli = isHeli(p.def);
-  const loop = flyer && !heli && cpuLoop(m, p, sk);
+  const loop = flyer && !heli && (!over || roomToLoop(p, WORLD_HALF_X, WORLD_HALF_Z)) && cpuLoop(m, p, sk);
   const roll = flyer && !heli ? rollCmd : 0;
   const boost = flyer && !(fire && p.gunMode === 1) && cpuBoost(m, p, sk, dx, dz, over?.move === "away");
   // A helicopter eases off in time to stop at its spot (it has a helicopter's momentum), rather than sailing past it.
@@ -10019,8 +10019,10 @@ function cpuInput(m: Match, p: Player): Input {
   }
   // In a dogfight it sweeps round after its rival rather than spinning on the spot (see pilotTurn). Rolling or looping in
   // on a person's bomber it comes round as sharply as the stunt lets it, as you do.
-  if (quarry && !back && !(over && (p.rollT > 0 || p.loopT > 0))) {
-    const h = pilotTurn(p, Math.atan2(dx, dz), sk.tactics, STEP);
+  if (quarry && !back) {
+    let h = Math.atan2(dx, dz);
+    if (over) h = clearOfEdge(p, h, Math.max(p.speed, p.def.airSpeed) / pilotRate(p, sk.tactics), WORLD_HALF_X, WORLD_HALF_Z);
+    if (!over || (p.rollT <= 0 && p.loopT <= 0)) h = pilotTurn(p, h, sk.tactics, STEP);
     const l = Math.hypot(dx, dz) || 1;
     dx = Math.sin(h) * l;
     dz = Math.cos(h) * l;

@@ -59,6 +59,9 @@ export const DOGFIGHT = {
   lure: 4,
   /** Going past the bomber, it flies on till it's this far off (m) before it comes round for another go. */
   flyOn: 16,
+  /** It keeps this far in from the edge of the map, and a loop, which carries it on a way, takes this much more room (m). */
+  edge: 4,
+  edgeLoop: 12,
   /** It has its wits about it to do all that in spells this long (s), and never with no more tactics than this (Easy's, see SKILLS). */
   wits: 5,
   witless: 0.3,
@@ -171,9 +174,13 @@ export function duelAim(p: Player, o: Player, dx: number, dz: number): [number, 
  * than them is how you get round onto their tail.
  */
 export function pilotTurn(p: Player, want: number, tactics: number, dt: number): number {
-  const share = DOGFIGHT.turnMin + (DOGFIGHT.turnMax - DOGFIGHT.turnMin) * Math.max(0, Math.min(1, tactics));
-  const most = p.def.turnRate * share * dt;
+  const most = pilotRate(p, tactics) * dt;
   return p.heading + Math.max(-most, Math.min(most, wrap(want - p.heading)));
+}
+
+/** How fast it does that (rad/s). */
+export function pilotRate(p: Player, tactics: number): number {
+  return p.def.turnRate * (DOGFIGHT.turnMin + (DOGFIGHT.turnMax - DOGFIGHT.turnMin) * Math.max(0, Math.min(1, tactics)));
 }
 
 /** The rival flyer person `p` stays on while holding Fire: the one most nearly ahead, in reach. */
@@ -281,18 +288,45 @@ export function justPast(p: Player, o: Player): boolean {
   return Math.hypot(dx, dz) < DOGFIGHT.flyOn && dx * Math.sin(p.heading) + dz * Math.cos(p.heading) < 0;
 }
 
-/** Which way CPU plane `p` makes off from bomber `o` (a unit vector): straight away from it, bending in before the edge of the map. */
-export function awayFrom(p: Player, o: Player, halfX: number, halfZ: number): [number, number] {
+/** Which way CPU plane `p` makes off from bomber `o`: straight away from it (a unit vector). */
+export function awayFrom(p: Player, o: Player): [number, number] {
   const d = Math.hypot(p.x - o.x, p.z - o.z) || 1;
-  let x = (p.x - o.x) / d;
-  let z = (p.z - o.z) / d;
-  if (Math.abs(p.x + x * 22) > halfX - 5 || Math.abs(p.z + z * 22) > halfZ - 5) {
-    const mid = Math.hypot(p.x, p.z) || 1;
-    x -= (p.x / mid) * 1.2;
-    z -= (p.z / mid) * 1.2;
+  return [(p.x - o.x) / d, (p.z - o.z) / d];
+}
+
+/** How much room CPU plane `p` has before each edge of the map, off to its side and up or down it (m). */
+const roomX = (p: Player, halfX: number): number => halfX - Math.abs(p.x) - DOGFIGHT.edge;
+const roomZ = (p: Player, halfZ: number): number => halfZ - Math.abs(p.z) - DOGFIGHT.edge;
+
+/** Whether CPU plane `p` has the room to loop clear of the edges of the map. */
+export function roomToLoop(p: Player, halfX: number, halfZ: number): boolean {
+  return Math.min(roomX(p, halfX), roomZ(p, halfZ)) > DOGFIGHT.edgeLoop;
+}
+
+/**
+ * Which way (rad) CPU plane `p` can turn when it wants to head `want`, coming round no tighter than `radius` (m), so that
+ * it never runs up against an edge of the map (`halfX` and `halfZ` from the middle) and hangs there. With only just the
+ * room left to come round, it comes round to fly along it; and it doesn't turn back by way of an edge that's too near.
+ */
+export function clearOfEdge(p: Player, want: number, radius: number, halfX: number, halfZ: number): number {
+  const edges = [
+    { out: p.x < 0 ? -Math.PI / 2 : Math.PI / 2, room: roomX(p, halfX) },
+    { out: p.z < 0 ? Math.PI : 0, room: roomZ(p, halfZ) },
+  ];
+  const turn = wrap(want - p.heading);
+  for (const { out, room } of edges) {
+    const off = wrap(out - p.heading);
+    const across = Math.sin(Math.abs(off));
+    // Pointing out: the room it takes to come round to fly along the edge, the nearer way.
+    const late = Math.abs(off) < Math.PI / 2 && room < radius * (1 - across);
+    // Turning back by way of the edge: the room it takes to come all the way round.
+    const through = turn * off > 0 && Math.abs(off) < Math.abs(turn) && room < radius * (1 + across);
+    if (!late && !through) continue;
+    // In a corner there's only one way out.
+    if (edges.every((e) => e.room < radius * 2)) return Math.atan2(-p.x / halfX, -p.z / halfZ);
+    return p.heading - (Math.sign(off) || 1) * (Math.PI / 2);
   }
-  const l = Math.hypot(x, z) || 1;
-  return [x / l, z / l];
+  return want;
 }
 
 /**

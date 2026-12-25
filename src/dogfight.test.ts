@@ -3,6 +3,7 @@ import { JETS, launch } from "./carrier";
 import { DOGFIGHT, StuntPress, bellyBears, hasWits, lostTrack, onTail, threat, wayOut } from "./dogfight";
 import { eventOk } from "./net/room";
 import { type Input, type Match, NO_INPUT, SKILLS, STEP, bellyTarget, createMatch, setAnimal, step } from "./sim";
+import { WORLD_HALF_X, WORLD_HALF_Z } from "./terrain";
 
 type P = Match["players"][number];
 
@@ -432,6 +433,27 @@ describe("a CPU plane after a person's bomber", () => {
     expect(hard.further).toBeGreaterThan(5);
     expect(hard.boosted).toBe(true);
     expect(run(SKILLS.easy).alt).toBeGreaterThan(8);
+  });
+
+  it("turns away from the edge of the map rather than hang there against it", () => {
+    for (const theirs of ["eagle", "raven"])
+      for (const side of [1, -1])
+        for (const [x, z] of [[WORLD_HALF_X - 14, 0], [WORLD_HALF_X - 14, 60], [WORLD_HALF_X - 14, -100], [0, WORLD_HALF_Z - 14], [WORLD_HALF_X - 14, WORLD_HALF_Z - 14]]) {
+          const { m, me, foe } = chased("bat", theirs);
+          me.hp = me.maxHp = foe.hp = foe.maxHp = 1000;
+          // You come after it from the middle of the map, with it between you and the edge.
+          const out = Math.atan2(x > 0 ? x * side : 0, x > 0 ? 0 : z * side);
+          Object.assign(foe, { x: x * side, z: z * side, heading: out, skill: SKILLS.hard });
+          Object.assign(me, { x: foe.x - Math.sin(out) * 10, z: foe.z - Math.cos(out) * 10, heading: out });
+          for (const p of [me, foe]) p.y = m.field.surfaceAt(p.x, p.z) + p.alt;
+          let pinned = 0;
+          for (let t = 0; t < 6; t += STEP) {
+            const want = Math.atan2(foe.x - me.x, foe.z - me.z);
+            step(m, { ...NO_INPUT, dirX: Math.sin(want), dirZ: Math.cos(want), fire: true });
+            if (Math.abs(foe.x) > WORLD_HALF_X - 0.5 || Math.abs(foe.z) > WORLD_HALF_Z - 0.5) pinned += STEP;
+          }
+          expect(pinned, `${theirs} at ${Math.round(foe.x)}, ${Math.round(foe.z)}`).toBeLessThan(0.1);
+        }
   });
 
   it("never opens fire till you've had it ahead of you, or been warned of it, for a moment", () => {
