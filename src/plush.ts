@@ -210,7 +210,9 @@ void RE_Direct_Toon( const in IncidentLight directLight, const in vec3 geometryP
 	// Fuzz catches the light toward the silhouette, in the coat's own color, paler.
 	float nv = clamp( dot( geometryNormal, geometryViewDir ), 0.0, 1.0 );
 	float edge = pow( 1.0 - nv, 2.2 );
-	reflectedLight.directDiffuse += plush * edge * ( 0.3 + 0.7 * w ) * vOcc * ( 1.0 - vInk ) * directLight.color * mix( material.diffuseColor, vec3( 1.0 ), 0.4 ) * 0.16;
+	// (Its own hue, lit up: a white sheen in a yellow sun would turn a dark coat brown.)
+	vec3 hue = material.diffuseColor / max( max( material.diffuseColor.r, max( material.diffuseColor.g, material.diffuseColor.b ) ), 0.02 );
+	reflectedLight.directDiffuse += plush * edge * ( 0.3 + 0.7 * w ) * vOcc * ( 1.0 - vInk ) * directLight.color * mix( material.diffuseColor, hue, 0.4 ) * 0.16;
 	// A soft highlight on plastic, a small wet one on eyes and noses.
 	vec3 h = normalize( directLight.direction + geometryViewDir );
 	float nh = max( dot( geometryNormal, h ), 0.0 );

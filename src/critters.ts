@@ -121,12 +121,14 @@ function coatOf(id: string): number {
  * color on the body is its ride, drawn as hard toy plastic.
  */
 const COAT_EXTRA: Record<string, readonly string[]> = {
-  croc: ["#3e8049"],
+  croc: ["#1f5a34", "#d8dd7a"],
   bird: ["#f2b33d", "#fff0b3"],
   eagle: ["#6b4430", "#8a5a3b", "#c99a68"],
   mammoth: ["#8a5a3b", "#9d6b48"],
   shark: ["#6a7c96"],
   sharkship: ["#6a7c96"],
+  wolf: ["#a3aed2", "#eef1f8"],
+  panther: ["#8288d2"],
   goldfish: ["#ff5f3a"],
   flyfish: ["#dff4ff"],
   bat: ["#4d4166", "#8a7aa8"],
@@ -150,6 +152,7 @@ const FUR_LONG: Record<string, number> = {
   "#ffe3a3": 0.55,
   "#f4f1e8": 0.55,
   "#d2d9ea": 0.55,
+  "#8288d2": 0.55,
   "#f4e6cf": 0.55,
   "#e6cfd3": 0.55,
   "#7a5f78": 0.55,
@@ -910,13 +913,15 @@ function makeAnimal(id: string, team: string): AnimalRig {
       add(rbox("#ffd166", 0.95, 0.14, 2.3, 0, 0.12, -0.15, 0.06));
       add(ball("#ffd166", 0.95, 0.14, 0.9, 0, 0.12, 0.95));
       add(rbox(team, 0.2, 0.04, 2.3, 0, 0.2, -0.1, 0.015));
-      add(ball("#2f3448", 1.0, 1.35, 0.92, 0, 1.0, 0));
+      add(ball("#23377e", 1.0, 1.35, 0.92, 0, 1.0, 0));
       add(ball("#f4f1e8", 0.74, 1.05, 0.52, 0, 0.94, 0.22));
       for (const s of [-1, 1]) add(ball("#ff9f1c", 0.3, 0.13, 0.46, s * 0.22, 0.26, 0.15));
-      for (const s of [-1, 1]) flap(s * 0.48, 1.3, 0, ball("#2f3448", 0.16, 0.8, 0.4, s * 0.06, -0.32, 0));
+      for (const s of [-1, 1]) flap(s * 0.48, 1.3, 0, ball("#23377e", 0.16, 0.8, 0.4, s * 0.06, -0.32, 0));
       head.position.set(0, 1.85, 0.02);
-      head.add(ball("#2f3448", 0.84, 0.78, 0.78));
+      head.add(ball("#23377e", 0.84, 0.78, 0.78));
       head.add(ball("#f4f1e8", 0.58, 0.48, 0.32, 0, -0.04, 0.27));
+      // Gold patches on the sides of its head, which show from behind too.
+      for (const s of [-1, 1]) head.add(ball("#ffbe3d", 0.2, 0.36, 0.34, s * 0.355, -0.1, -0.03));
       head.add(cone("#ff9f1c", 0.11, 0.3, 0, -0.1, 0.5, Math.PI / 2));
       eyes(head, 0.16, 0.08, 0.38, 0.12);
       blush(head, 0.27, -0.1, 0.36);
@@ -935,7 +940,10 @@ function makeAnimal(id: string, team: string): AnimalRig {
       }
       add(ball("#4f9d5a", 0.95, 0.9, 1.3, 0, 0.85, -0.1));
       add(ball("#a6d98a", 0.66, 0.72, 0.42, 0, 0.8, 0.38));
-      for (let k = 0; k < 3; k++) add(cone("#3e8049", 0.1, 0.22, 0, 1.25 - k * 0.05, -0.1 - k * 0.32, -0.3));
+      // A dark back with a row of pale scutes, running on down the tail.
+      add(ball("#1f5a34", 0.5, 0.74, 1.16, 0, 0.98, -0.26));
+      for (const up of [1.35, 0.85, 0.35]) add(cone("#d8dd7a", 0.15, 0.32, 0, 0.94 + Math.sin(up) * 0.46, -0.2 - Math.cos(up) * 0.7, up - Math.PI / 2));
+      for (let k = 0; k < 3; k++) add(cone("#d8dd7a", 0.13 - k * 0.015, 0.25, 0, 0.74 - k * 0.1, -0.88 - k * 0.26, -0.35));
       add(limb("#4f9d5a", 0.2, [0, 0.62, -0.65], [0, 0.32, -1.45]));
       add(ball("#4f9d5a", 0.22, 0.22, 0.3, 0, 0.3, -1.55));
       for (const s of [-1, 1]) add(ball("#4f9d5a", 0.3, 0.3, 0.42, s * 0.3, 0.32, 0.1));
@@ -1241,7 +1249,12 @@ function makeAnimal(id: string, team: string): AnimalRig {
       }
       add(finish(limb(DARK_STEEL, 0.05, [-0.6, 2.2, -0.65], [0.6, 2.2, -0.65]), STEEL));
       add(ring(TIRE, 0.22, 0, 1.25, 0.2, -0.5, true));
-      add(ball("#737a99", 0.85, 0.8, 0.75, 0, 1.25, -0.35));
+      add(ball("#a3aed2", 0.85, 0.8, 0.75, 0, 1.25, -0.35));
+      // From behind: a dark saddle down its back between paler sides, and a bushy tail with a white tip, held to one side.
+      add(ball("#3a4268", 0.56, 0.84, 0.44, 0, 1.31, -0.56));
+      add(lock("#3a4268", "#3a4268", 0.11, 0.15, [0.08, 0.98, -0.66], [0.36, 1.12, -0.88]));
+      add(lock("#3a4268", "#3a4268", 0.16, 0.14, [0.36, 1.12, -0.88], [0.47, 1.4, -0.92]));
+      add(lock("#eef1f8", "#eef1f8", 0.15, 0.05, [0.48, 1.46, -0.92], [0.42, 1.72, -0.86]));
       add(ball("#d2d9ea", 0.5, 0.5, 0.3, 0, 1.25, -0.05));
       for (const s of [-1, 1]) add(limb("#737a99", 0.11, [s * 0.35, 1.38, -0.3], [s * 0.18, 1.3, 0.15]));
       // A pale bib of fur under the scarf.
@@ -1249,13 +1262,13 @@ function makeAnimal(id: string, team: string): AnimalRig {
       head.position.set(0, 1.85, -0.25);
       head.add(ball("#737a99", 0.76, 0.7, 0.7));
       // A dark cap over the crown and down the nape, and pale cheeks round the muzzle.
-      head.add(ball("#4a506c", 0.7, 0.56, 0.68, 0, 0.105, -0.05));
+      head.add(ball("#3a4268", 0.7, 0.56, 0.68, 0, 0.105, -0.05));
       for (const s of [-1, 1]) head.add(ball("#d2d9ea", 0.36, 0.3, 0.32, s * 0.185, -0.165, 0.13));
       head.add(ball("#d2d9ea", 0.42, 0.3, 0.46, 0, -0.13, 0.38));
       head.add(ball("#2b2340", 0.14, 0.1, 0.1, 0, -0.05, 0.62, false));
       // Soft pointed ears, dark at the tips, and a husky's ruff: thick tufts sweeping back off the cheeks.
       for (const s of [-1, 1]) {
-        head.add(lock("#4a506c", "#343950", 0.17, 0.036, [s * 0.2, 0.17, -0.02], [s * 0.33, 0.56, -0.05]));
+        head.add(lock("#3a4268", "#2a3052", 0.17, 0.036, [s * 0.2, 0.17, -0.02], [s * 0.33, 0.56, -0.05]));
         head.add(lock("#e6cfd3", "#e6cfd3", 0.1, 0.03, [s * 0.215, 0.24, 0.065], [s * 0.3, 0.46, 0.012]));
         head.add(lock("#737a99", "#c4c6d4", 0.16, 0.065, [s * 0.24, -0.02, 0.0], [s * 0.5, -0.08, -0.12]));
         head.add(lock("#737a99", "#dcdde6", 0.17, 0.07, [s * 0.22, -0.14, 0.05], [s * 0.49, -0.29, -0.04]));
@@ -1518,33 +1531,41 @@ function makeAnimal(id: string, team: string): AnimalRig {
       for (const z of [0.72, -0.72]) wheelAt(wheel(0, 0.2, z, 0.2, 0.14));
       add(limb(METAL, 0.05, [0, 0.3, 0.72], [0, 1.45, 0.62]));
       add(limb(TIRE, 0.05, [-0.38, 1.45, 0.62], [0.38, 1.45, 0.62]));
-      for (const s of [-1, 1]) add(limb("#2b2a3a", 0.13, [s * 0.18, 1.0, -0.1], [s * 0.14, 0.4, 0.0]));
-      add(ball("#2b2a3a", 0.75, 0.82, 0.95, 0, 1.3, 0));
-      add(ball("#4a4860", 0.46, 0.55, 0.3, 0, 1.3, 0.38));
-      for (const k of [-1, 0, 1]) add(lock("#4a4860", "#6a6884", 0.11, 0.05, [k * 0.11, 1.55, 0.36], [k * 0.17, 1.36 - (k ? 0 : 0.05), 0.53]));
-      for (const s of [-1, 1]) add(limb("#2b2a3a", 0.11, [s * 0.32, 1.5, 0.2], [s * 0.36, 1.45, 0.6]));
-      add(limb("#2b2a3a", 0.07, [0, 1.15, -0.45], [0, 1.25, -0.95]));
-      add(limb("#2b2a3a", 0.07, [0, 1.25, -0.95], [0, 1.6, -1.15]));
-      add(limb("#2b2a3a", 0.07, [0, 1.6, -1.15], [0, 1.88, -1.08]));
+      for (const s of [-1, 1]) add(limb("#2a2d66", 0.13, [s * 0.18, 1.0, -0.1], [s * 0.14, 0.4, 0.0]));
+      add(ball("#2a2d66", 0.75, 0.82, 0.95, 0, 1.3, 0));
+      add(ball("#5259a6", 0.46, 0.55, 0.3, 0, 1.3, 0.38));
+      // Paler spots over its back and haunches, for the side players see.
+      for (const [a, h] of [[0.62, 0.23], [-0.3, 0.27], [0.18, 0.02], [-0.72, 0.03], [1.05, -0.02], [-0.25, -0.24], [0.62, -0.2], [-1.3, 0.2]] as const) {
+        const round = Math.sqrt(1 - (h / 0.41) ** 2);
+        const spot = ball("#8288d2", 0.172, 0.172, 0.104, Math.sin(a) * 0.323 * round, 1.3 + h, -Math.cos(a) * 0.423 * round);
+        spot.rotation.y = -a;
+        add(spot);
+      }
+      for (const k of [-1, 0, 1]) add(lock("#5259a6", "#8288d2", 0.11, 0.05, [k * 0.11, 1.55, 0.36], [k * 0.17, 1.36 - (k ? 0 : 0.05), 0.53]));
+      for (const s of [-1, 1]) add(limb("#2a2d66", 0.11, [s * 0.32, 1.5, 0.2], [s * 0.36, 1.45, 0.6]));
+      add(limb("#2a2d66", 0.07, [0, 1.15, -0.45], [0, 1.25, -0.95]));
+      add(limb("#2a2d66", 0.07, [0, 1.25, -0.95], [0, 1.6, -1.15]));
+      add(limb("#2a2d66", 0.07, [0, 1.6, -1.15], [0, 1.88, -1.08]));
       // The tail's tip in the team color.
       add(limb(team, 0.1, [0, 1.9, -1.07], [0, 2.08, -0.98]));
       head.position.set(0, 1.98, 0.28);
-      head.add(ball("#2b2a3a", 0.76, 0.68, 0.72));
-      head.add(ball("#4a4860", 0.38, 0.26, 0.3, 0, -0.14, 0.3));
+      head.add(ball("#2a2d66", 0.76, 0.68, 0.72));
+      head.add(ball("#5259a6", 0.38, 0.26, 0.3, 0, -0.14, 0.3));
       head.add(ball("#ff8fb1", 0.12, 0.08, 0.08, 0, -0.06, 0.44, false));
       // Sleek: neat ears, and two short tufts swept back off each cheek.
       for (const s of [-1, 1]) {
-        head.add(lock("#2b2a3a", "#3d3b50", 0.15, 0.036, [s * 0.22, 0.2, -0.02], [s * 0.35, 0.55, -0.05]));
+        head.add(lock("#2a2d66", "#3c4288", 0.15, 0.036, [s * 0.22, 0.2, -0.02], [s * 0.35, 0.55, -0.05]));
+        head.add(lock("#8288d2", "#8288d2", 0.09, 0.04, [s * 0.235, 0.25, -0.1], [s * 0.3, 0.4, -0.08]));
         head.add(lock("#7a5f78", "#7a5f78", 0.09, 0.03, [s * 0.235, 0.26, 0.055], [s * 0.32, 0.46, 0.01]));
-        head.add(lock("#2b2a3a", "#4a4860", 0.12, 0.05, [s * 0.26, -0.05, 0.0], [s * 0.46, -0.12, -0.14]));
-        head.add(lock("#2b2a3a", "#4a4860", 0.11, 0.05, [s * 0.23, -0.17, 0.04], [s * 0.4, -0.3, -0.08]));
+        head.add(lock("#2a2d66", "#5259a6", 0.12, 0.05, [s * 0.26, -0.05, 0.0], [s * 0.46, -0.12, -0.14]));
+        head.add(lock("#2a2d66", "#5259a6", 0.11, 0.05, [s * 0.23, -0.17, 0.04], [s * 0.4, -0.3, -0.08]));
       }
       mouth(head, -0.13, 0.465, 0.075);
       eyes(head, 0.17, 0.08, 0.31, 0.12, "#c9f25c");
       blush(head, 0.28, -0.1, 0.3);
       // Sly brows, low at the middle.
       for (const s of [-1, 1]) {
-        const brow = rbox("#4a4860", 0.2, 0.05, 0.06, s * 0.17, 0.22, 0.36, 0.02);
+        const brow = rbox("#5259a6", 0.2, 0.05, 0.06, s * 0.17, 0.22, 0.36, 0.02);
         brow.rotation.z = s * 0.3;
         head.add(brow);
       }
