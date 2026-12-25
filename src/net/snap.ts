@@ -5,6 +5,7 @@
  * bottom of the minimap purely in UI/camera space.
  */
 import { ANIMAL_IDS, isMedicAnimal } from "../animals";
+import { craftDef, stowCraft } from "../carrier";
 import { ITEMS, type ItemKind, type Match, type Player, type StrykerPhase, type Team, setAnimal, tune, wallHp, wrapAngle } from "../sim";
 
 export const STRYKER_PHASES: readonly StrykerPhase[] = ["moving", "deploying", "scanning", "firing", "packing", "flipping"];
@@ -27,6 +28,8 @@ export const TWN = 8;
 export const CRN = 6;
 /** Numbers per mini fish escort in Snap.mf. */
 export const MFN = 9;
+/** Numbers per Shark Carrier out flying (see Snap.cv). */
+export const CVN = 8;
 /** Numbers per Axolotl healing flag in Snap.hf. */
 export const HFN = 10;
 /** Numbers per Axolotl heal pickup in Snap.hp. */
@@ -79,6 +82,8 @@ export interface Snap {
   st?: number[];
   /** Hot Zone while warning or live: [active, sector, warnT, timer, x, z, flagIdx]. */
   hz?: number[];
+  /** Shark Carriers out flying: [id, craft, shipX, shipZ, shipH, shipHp, shipMax, launchT] each. */
+  cv?: number[];
   /** Binary delta sequence id (set by binary codec). */
   seq?: number;
   /** Last input sequence acknowledged by the host for this recipient. */
@@ -166,7 +171,7 @@ export function encodeSnap(m: Match): Snap {
       r2(f.vx),
       r2(f.vy),
       r2(f.vz),
-      (f.bomb || f.style === "bigshot" ? 1 : 0) | (f.confetti ? 2 : 0) | (f.skidding ? 4 : 0) | (f.healCluster ? 8 : 0) | (f.style === "minirocket" || f.style === "sniper" || f.style === "grenade" || f.style === "net" || f.style === "groundmissile" || f.style === "bigshot" ? 16 : 0) | (f.style === "tracer" || f.style === "sniper" || f.style === "heavy" || f.style === "groundmissile" || f.style === "bigshot" ? 32 : 0) | (f.style === "jetmissile" || f.style === "heavy" || f.style === "net" || f.style === "groundmissile" || f.style === "nuke" ? 64 : 0),
+      (f.bomb || f.style === "bigshot" ? 1 : 0) | (f.confetti ? 2 : 0) | (f.skidding ? 4 : 0) | (f.healCluster ? 8 : 0) | (f.style === "minirocket" || f.style === "sniper" || f.style === "grenade" || f.style === "net" || f.style === "groundmissile" || f.style === "bigshot" ? 16 : 0) | (f.style === "tracer" || f.style === "sniper" || f.style === "heavy" || f.style === "groundmissile" || f.style === "bigshot" || f.style === "mortar" ? 32 : 0) | (f.style === "jetmissile" || f.style === "heavy" || f.style === "net" || f.style === "groundmissile" || f.style === "nuke" ? 64 : 0),
       f.homing ?? -1,
       f.seek ?? -1,
       r2(f.life),
@@ -270,6 +275,9 @@ export function encodeSnap(m: Match): Snap {
     for (let i = 0; i < nLocks; i++) stArr.push(r2(s.lockTs[i] ?? 0));
     snap.st = stArr;
   }
+  const cv: number[] = [];
+  for (const p of m.players) if (p.craft > 0) cv.push(p.id, p.craft, r2(p.shipX), r2(p.shipZ), r3(p.shipH), r1(p.shipHp), r1(p.shipMax), r2(p.launchT));
+  if (cv.length) snap.cv = cv;
   return snap;
 }
 
@@ -368,6 +376,14 @@ export const ME_KEYS = [
   "nukeT",
   "closeYaw",
   "closePitch",
+  "craft",
+  "launchT",
+  "recallT",
+  "shipX",
+  "shipZ",
+  "shipH",
+  "shipHp",
+  "shipMax",
 ] as const satisfies ReadonlyArray<keyof Player>;
 export type MeKey = (typeof ME_KEYS)[number];
 
@@ -387,6 +403,7 @@ export function applyMe(local: Match, me: Partial<Record<MeKey, unknown>>): void
     if (typeof v === "number" && !Number.isFinite(v)) continue;
     (p as unknown as Record<string, unknown>)[k] = v;
   }
+  if (p.def.id === "shark") p.def = craftDef(p.craft);
   // A whole blade or shield is sent as just that.
   if (me.bladeHp === undefined && me.bladeMendT === 0) p.bladeHp = wallHp(p.def);
   p.medic = isMedicAnimal(p.def.id);
@@ -404,6 +421,8 @@ function lerpAngle(a: number, b: number, k: number): number {
 export function applySnap(local: Match, a: Snap, b: Snap, k: number, skip = -1): void {
   const n = local.players.length;
   if (b.P.length !== n * PN || a.P.length !== b.P.length) return;
+  const out = new Map<number, number>();
+  if (b.cv) for (let o = 0; o + CVN <= b.cv.length; o += CVN) out.set(b.cv[o], o);
   const bStride = b.B ? (b.B.length === n * 4 ? 4 : b.B.length === n * 3 ? 3 : 0) : 0;
   for (let h = 0; h < n; h++) {
     const p = local.players[h];
@@ -425,6 +444,21 @@ export function applySnap(local: Match, a: Snap, b: Snap, k: number, skip = -1):
       if (bStride === 4) p.assists = b.B[h * 4 + 3];
     }
     if (p.id === skip) continue;
+    // A Shark Carrier: what it has out flying, and its ship at anchor (your own comes with your own state).
+    if (p.def.id === "shark") {
+      const at = out.get(h);
+      if (at !== undefined && b.cv) {
+        p.craft = b.cv[at + 1];
+        p.shipX = b.cv[at + 2];
+        p.shipZ = b.cv[at + 3];
+        p.shipH = b.cv[at + 4];
+        p.shipHp = b.cv[at + 5];
+        p.shipMax = b.cv[at + 6];
+        p.launchT = b.cv[at + 7];
+        p.def = craftDef(p.craft);
+        p.maxHp = p.def.hearts ?? p.shipMax;
+      } else if (p.craft > 0) stowCraft(p);
+    }
     // A jump across the island (a respawn) snaps instead of sliding.
     const far = Math.abs(A[o] - B[o]) + Math.abs(A[o + 2] - B[o + 2]) > 6;
     const kk = far ? 1 : k;
@@ -525,8 +559,8 @@ export function applySnap(local: Match, a: Snap, b: Snap, k: number, skip = -1):
       confetti: (bits & 2) !== 0,
       skidding: (bits & 4) !== 0,
       healCluster: (bits & 8) !== 0,
-      // Paired bits distinguish special shots: groundmissile (16|32|64), sniper (16|32), heavy (32|64), helicopter net (16|64), grenade (1|16), the big shell (1|16|32), nuke (1|64).
-      style: (bits & 8) !== 0 ? "healbomb" : (bits & 113) === 49 ? "bigshot" : (bits & 113) === 65 ? "nuke" : (bits & 17) === 17 ? "grenade" : (bits & 112) === 112 ? "groundmissile" : (bits & 112) === 80 ? "net" : (bits & 48) === 48 ? "sniper" : (bits & 96) === 96 ? "heavy" : (bits & 16) !== 0 ? "minirocket" : (bits & 32) !== 0 ? "tracer" : (bits & 64) !== 0 ? "jetmissile" : undefined,
+      // Paired bits distinguish special shots: groundmissile (16|32|64), sniper (16|32), heavy (32|64), helicopter net (16|64), grenade (1|16), the big shell (1|16|32), nuke (1|64), the Shark Carrier's shell (1|32).
+      style: (bits & 8) !== 0 ? "healbomb" : (bits & 113) === 33 ? "mortar" : (bits & 113) === 49 ? "bigshot" : (bits & 113) === 65 ? "nuke" : (bits & 17) === 17 ? "grenade" : (bits & 112) === 112 ? "groundmissile" : (bits & 112) === 80 ? "net" : (bits & 48) === 48 ? "sniper" : (bits & 96) === 96 ? "heavy" : (bits & 16) !== 0 ? "minirocket" : (bits & 32) !== 0 ? "tracer" : (bits & 64) !== 0 ? "jetmissile" : undefined,
       homing: B[o + 10] >= 0 ? B[o + 10] : -1,
       seek: B[o + 11] >= 0 ? B[o + 11] : undefined,
       life: B[o + 12],

@@ -469,17 +469,27 @@ export const sfx = {
     hiss(0.06, 1100, pan, 0.17 * near, "pop");
     tone("square", 165, 78, 0.07, pan, 0.1 * near, 0, "pop");
   },
-  /** The Night Bat's sniping gun: rounds 1, 2 and 3 crack a little higher each time; the big one (4) is a cannon. */
+  /** The Night Bat's side gun, a cannon each time: rounds 1, 2 and 3 crack a little higher as they go; the big one (4) roars. */
   snipe(pan: number, near: number, n: number) {
     if (n < 4) {
-      hiss(0.08, 3000 + n * 350, pan, 0.26 * near, "pop");
-      tone("square", 170 + n * 35, 60, 0.2, pan, 0.15 * near, 0, "pop");
+      hiss(0.07, 3000 + n * 350, pan, 0.3 * near, "pop");
+      hiss(0.26, 620, pan, 0.42 * near, "pop");
+      tone("square", 150 + n * 25, 42, 0.26, pan, 0.2 * near, 0, "pop");
+      tone("sine", 95, 36, 0.34, pan, 0.34 * near, 0, "pop");
       return;
     }
-    hiss(0.5, 700, pan, 0.5 * near, "pop");
-    hiss(0.12, 3400, pan, 0.3 * near, "pop");
-    tone("square", 130, 34, 0.55, pan, 0.26 * near, 0, "pop");
+    hiss(0.12, 3400, pan, 0.36 * near, "pop");
+    hiss(0.8, 480, pan, 0.7 * near, "pop");
+    tone("square", 130, 28, 0.65, pan, 0.28 * near, 0, "pop");
+    tone("sine", 80, 26, 0.9, pan, 0.5 * near, 0, "pop");
     tone("sawtooth", 620, 90, 0.3, pan, 0.08 * near, 0, "pop");
+  },
+  /** One of its shells bursting: a crack and a deep thump that rolls, longer for the big one. */
+  shell(pan: number, near: number, big: boolean) {
+    hiss(0.1, 2600, pan, 0.3 * near, "pop");
+    hiss(big ? 1.1 : 0.5, big ? 360 : 520, pan, (big ? 0.95 : 0.65) * near, "pop");
+    tone("sine", big ? 88 : 110, big ? 24 : 38, big ? 1 : 0.45, pan, (big ? 0.5 : 0.34) * near, 0, "pop");
+    tone("square", big ? 170 : 210, 36, big ? 0.5 : 0.32, pan, 0.18 * near, 0, "pop");
   },
   /** The Night Bat switching guns: the old one folding away and the other locking in. */
   gunSwap(pan: number, near: number, toSniper: boolean) {
@@ -512,6 +522,56 @@ export const sfx = {
     tone("sine", 96, 24, 2.8, pan, 0.6 * near, 0, "pop");
     tone("square", 150, 28, 1.1, pan, 0.26 * near, 0, "pop");
     tone("sine", 60, 30, 2.2, pan, 0.4 * near, 0.7, "pop");
+  },
+  /** The Shark Carrier's deck gun: a hollow thump you feel, and the shell whistling away up. */
+  mortar(pan: number, near: number) {
+    if (!allowSfx("mortar", near, 0.1)) return;
+    tone("sine", 150, 38, 0.42, pan, 0.5 * near, 0, "pop");
+    tone("square", 92, 44, 0.2, pan, 0.16 * near, 0, "pop");
+    hiss(0.3, 900, pan, 0.5 * near, "pop");
+    tone("sine", 620, 1500, 0.55, pan, 0.045 * near, 0.08);
+  },
+  /** Its shell coming down: a whistle that falls for `t` seconds till it lands. */
+  shellFall(pan: number, near: number, t: number) {
+    tone("sine", 2100, 520, t, pan, 0.1 * near);
+    tone("triangle", 1050, 260, t, pan, 0.05 * near);
+  },
+  /** And bursting: a crack, then a heavy boom that rolls on. `wet` out at sea, with the water coming down after it. */
+  shellBurst(pan: number, near: number, wet: boolean) {
+    if (!allowSfx("shellBurst", near, 0.08)) return;
+    hiss(0.16, 2300, pan, 0.6 * near, "pop");
+    hiss(1.25, wet ? 480 : 330, pan, 1.0 * near, "pop");
+    tone("sine", 120, 27, 1.15, pan, 0.6 * near, 0, "pop");
+    tone("square", 180, 34, 0.5, pan, 0.22 * near, 0, "pop");
+    if (wet) hiss(1.1, 1500, pan, 0.3 * near, "sfx");
+  },
+  /** Off its deck: the catapult's steam and slam, and engines winding up (or, `heli`, blades coming up to speed). */
+  catapult(pan: number, near: number, heli: boolean) {
+    if (heli) {
+      [0, 0.16, 0.3, 0.42, 0.52, 0.61, 0.69, 0.76].forEach((d, i) => tone("triangle", 120 + i * 12, 70, 0.1, pan, 0.2 * near, d, "pop"));
+      hiss(0.9, 900, pan, 0.22 * near, "pop");
+      return;
+    }
+    hiss(0.35, 3200, pan, 0.36 * near, "pop");
+    tone("square", 110, 60, 0.12, pan, 0.2 * near, 0, "pop");
+    tone("sawtooth", 130, 720, 1.05, pan, 0.12 * near, 0.04, "pop");
+    hiss(1.0, 1500, pan, 0.3 * near, "pop");
+  },
+  /** The ship's horn: its captain's back aboard. */
+  horn(pan: number, near: number) {
+    for (const f of [110, 138.6, 165]) tone("sawtooth", f, f * 0.995, 0.75, pan, 0.07 * near);
+  },
+  /** The ship you left at anchor is being hit: two quick klaxon notes. */
+  klaxon() {
+    if (!allowSfx("klaxon", 0.5, 1.4)) return;
+    tone("sawtooth", 440, 330, 0.18, 0, 0.09);
+    tone("sawtooth", 440, 330, 0.18, 0, 0.09, 0.24);
+  },
+  /** A ship going down: a long groan of steel and the sea closing over it. */
+  sinking(pan: number, near: number) {
+    tone("sawtooth", 96, 36, 1.7, pan, 0.16 * near, 0.1, "pop");
+    tone("triangle", 210, 70, 1.4, pan, 0.12 * near, 0.35, "pop");
+    hiss(2.2, 420, pan, 0.4 * near, "sfx");
   },
   /** A heavy round from the Tank Turtle's close-in gun: a short, deep thump with a bark on top. */
   closeGun(pan: number, near: number) {

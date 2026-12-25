@@ -40,6 +40,8 @@ const view = (over: Partial<CoachView> = {}): CoachView => ({
   pickSpawn: false,
   zoneNear: false,
   waveBreak: false,
+  deckReady: false,
+  flyingOut: false,
   ...over,
 });
 

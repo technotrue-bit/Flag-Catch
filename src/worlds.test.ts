@@ -21,7 +21,9 @@ describe("worlds", () => {
         expect(worst, `${w.id} ${map.name}`).toBeLessThan(1e-9);
         expect(m.flags.filter((f) => isWater(f.x, f.z)), `${w.id} flags`).toEqual([]);
         expect(m.stations.filter((s) => isWater(s.x, s.z)), `${w.id} stations`).toEqual([]);
-        expect(m.players.filter((p) => isWater(p.x, p.z)), `${w.id} spawns`).toEqual([]);
+        expect(m.players.filter((p) => !p.def.ship && isWater(p.x, p.z)), `${w.id} spawns`).toEqual([]);
+        // (But for a Shark Carrier, which starts out on the sea.)
+        expect(m.players.filter((p) => p.def.ship && !isWater(p.x, p.z)), `${w.id} ships`).toEqual([]);
       }
     }
   });

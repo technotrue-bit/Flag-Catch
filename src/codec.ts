@@ -38,6 +38,7 @@ import {
   XN,
   playerBits,
 } from "./net/snap";
+import { atMoorings } from "./carrier";
 import { WORLD_HALF_X, WORLD_HALF_Z } from "./terrain";
 import type { WeatherKind, WeatherState } from "./weather";
 import { WORLDS } from "./worlds";
@@ -56,7 +57,7 @@ export const DELTA_BASES = 48;
 
 const SNAP_MAGIC = 0x4650; // "FP"
 /** v2: v1.1 bigger maps (5 Conquest points, Horde center base); older peers reject cleanly. */
-const SNAP_VER = 8;
+const SNAP_VER = 9;
 const CKPT_MAGIC = 0x4643; // "FC"
 /** v3: v1.1 bigger maps. A v2 save holds positions on the old islands, so it is refused (fresh match) rather than loaded. */
 const CKPT_VER = 3;
@@ -70,7 +71,7 @@ const INTENTS: readonly BotIntent[] = ["auto", "push", "flank", "defend", "hunt"
 const JOBS = ["raid", "guard", "hunt", "escort", "save", "support"] as const;
 const ROLES = ["attack", "defend", "medic"] as const;
 const CONQUEST_ROLES = ["defender", "pusher", "flanker", "medic"] as const;
-const FIRE_STYLES = ["", "smg", "pellet", "shotgun", "grenade", "tower", "minirocket", "healbomb", "tracer", "jetmissile", "sniper", "heavy", "net", "groundmissile", "bigshot", "nuke"] as const;
+const FIRE_STYLES = ["", "smg", "pellet", "shotgun", "grenade", "tower", "minirocket", "healbomb", "tracer", "jetmissile", "sniper", "heavy", "net", "groundmissile", "bigshot", "nuke", "mortar"] as const;
 
 const clampI16 = (v: number): number => (v < -32768 ? -32768 : v > 32767 ? 32767 : v | 0);
 const clampU16 = (v: number): number => (v < 0 ? 0 : v > 65535 ? 65535 : v | 0);
@@ -505,6 +506,18 @@ function writeMeRecord(w: BinWriter, p: Player): void {
     w.u8(Math.round(p.bladeHp * 2) | (p.bladeBroken ? 128 : 0));
     w.u16(Math.round(p.bladeMendT * 100));
   }
+  // The Shark Carrier (v9): what it's flying (0 its ship, or not a carrier at all), and if that, its launch run, how
+  // long it has held SHIP, and its ship at anchor.
+  w.u8(p.craft);
+  if (p.craft > 0) {
+    w.u16(Math.round(p.launchT * 1000));
+    w.u16(Math.round(Math.min(60, p.recallT) * 1000));
+    w.f32(p.shipX);
+    w.f32(p.shipZ);
+    w.f32(p.shipH);
+    w.u16(Math.round(p.shipHp * 100));
+    w.u16(Math.round(p.shipMax * 100));
+  }
 }
 
 function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
@@ -600,6 +613,19 @@ function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
   const morphT = (mech >> 3) * STEP;
   const swingT = smashing ? 0 : mechT;
   const smashT = smashing ? mechT : 0;
+  const craft = r.u8();
+  const ship =
+    craft > 0
+      ? {
+          launchT: r.u16() / 1000,
+          recallT: r.u16() / 1000,
+          shipX: r.f32(),
+          shipZ: r.f32(),
+          shipH: r.f32(),
+          shipHp: r.u16() / 100,
+          shipMax: r.u16() / 100,
+        }
+      : { launchT: 0, recallT: 0 };
   return {
     x,
     y,
@@ -695,6 +721,8 @@ function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
     nukeT,
     closeYaw,
     closePitch,
+    craft,
+    ...ship,
   };
 }
 
@@ -1048,9 +1076,9 @@ export function encodeBinarySnap(
         (f.skidding ? 8 : 0) |
         (f.healCluster ? 16 : 0) |
         // Paired bits: sniper (32|64), heavy (64|128), helicopter net (32|128), groundmissile (32|64|128); and with
-        // the bomb bit, the Night Bat's big shell (2|32|64) and nuke (2|128).
+        // the bomb bit, the Night Bat's big shell (2|32|64) and nuke (2|128), and the Shark Carrier's shell (2|64).
         (f.style === "minirocket" || f.style === "sniper" || f.style === "grenade" || f.style === "net" || f.style === "groundmissile" || f.style === "bigshot" ? 32 : 0) |
-        (f.style === "tracer" || f.style === "sniper" || f.style === "heavy" || f.style === "groundmissile" || f.style === "bigshot" ? 64 : 0) |
+        (f.style === "tracer" || f.style === "sniper" || f.style === "heavy" || f.style === "groundmissile" || f.style === "bigshot" || f.style === "mortar" ? 64 : 0) |
         (f.style === "jetmissile" || f.style === "heavy" || f.style === "net" || f.style === "groundmissile" || f.style === "nuke" ? 128 : 0),
     );
     w.i16(Math.round(f.x * 32));
@@ -1312,6 +1340,20 @@ export function encodeBinarySnap(
     w.i16(Math.round(hz.x * 32));
     w.i16(Math.round(hz.z * 32));
     w.i16(hz.flagIdx);
+  }
+
+  // Shark Carriers out flying (v9): which aircraft each has out, and its ship at anchor. All of them, near or far.
+  const out = m.players.filter((p) => p.craft > 0);
+  w.u8(Math.min(255, out.length));
+  for (const p of out.slice(0, 255)) {
+    w.u16(p.id);
+    w.u8(p.craft);
+    w.i16(Math.round(p.shipX * 32));
+    w.i16(Math.round(p.shipZ * 32));
+    w.i16(Math.round(p.shipH * 1000));
+    w.u8(Math.round(p.shipHp * 10));
+    w.u8(Math.round(p.shipMax * 10));
+    w.u8(Math.round(p.launchT * 100));
   }
 
   state.save(seq);
@@ -1783,6 +1825,11 @@ export function decodeBinarySnap(buf: Uint8Array, prev: Snap | null): Snap | nul
     const flagIdx = r.i16();
     hz = [bits & 1, (bits >> 1) & 1, warnT, timer, hx, hzz, flagIdx];
   }
+  const cv: number[] = [];
+  const ships = r.left > 0 ? r.u8() : 0;
+  for (let k = 0; k < ships; k++) {
+    cv.push(r.u16(), r.u8(), r.i16() / 32, r.i16() / 32, r.i16() / 1000, r.u8() / 10, r.u8() / 10, r.u8() / 100);
+  }
 
   if (r.failed) return null;
 
@@ -1815,6 +1862,7 @@ export function decodeBinarySnap(buf: Uint8Array, prev: Snap | null): Snap | nul
     hb,
     st,
     hz,
+    cv,
     seq,
     a: ack,
     me,
@@ -2008,7 +2056,9 @@ export function encodeCheckpoint(m: Match, meta: CheckpointMeta): Uint8Array {
 
   // Players: bitmask-compressed compact binary (~75–85 bytes/player on 128v128 Conquest).
   w.u16(m.players.length);
-  for (const p of m.players) {
+  for (const live of m.players) {
+    // (A carrier's aircraft aren't kept: it comes back aboard its ship.)
+    const p = atMoorings(live);
     w.u8(Math.max(0, ANIMAL_IDS.indexOf(p.def.id)));
     const mCode = p.medium === "water" ? 1 : p.medium === "air" ? 2 : 0;
     const rCode = Math.max(0, ROLES.indexOf(p.role));

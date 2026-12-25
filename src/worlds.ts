@@ -210,7 +210,7 @@ export const WORLDS: readonly WorldDef[] = [
     id: "reef",
     name: "Ring Reef",
     blurb: "Coral water rings carve fast lanes through the islands",
-    bestAnimals: ["Jet Shark", "Surf Penguin", "Mech Frog"],
+    bestAnimals: ["Shark Carrier", "Surf Penguin", "Mech Frog"],
     bestModes: ["Capture", "Hoard"],
     palette: {
       ...HOME_PALETTE,
@@ -352,7 +352,7 @@ export const WORLDS: readonly WorldDef[] = [
     id: "lagoon",
     name: "Deep Lagoon",
     blurb: "Wide open turquoise sea with sandbars; swimmers & flyers shine",
-    bestAnimals: ["Jet Shark", "Glide Fish", "Sky Eagle"],
+    bestAnimals: ["Shark Carrier", "Glide Fish", "Sky Eagle"],
     bestModes: ["Capture", "Hoard"],
     palette: {
       ...HOME_PALETTE,
@@ -664,7 +664,7 @@ export const WORLDS: readonly WorldDef[] = [
     id: "harbor",
     name: "Coastal Harbor City",
     blurb: "Wide seaside port districts, waterfront avenues, sea caves & destructible warehouses",
-    bestAnimals: ["Jet Shark", "Turbo Wolf", "Glide Fish"],
+    bestAnimals: ["Shark Carrier", "Turbo Wolf", "Glide Fish"],
     bestModes: ["Conquest", "Capture"],
     conquest: true,
     buildingTheme: "warehouse",

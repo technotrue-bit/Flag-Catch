@@ -115,8 +115,12 @@ export function healersFor(size: number, every = 8): number {
   return size < 4 ? 0 : 1 + Math.floor((size - 4) / every);
 }
 
-/** The most riders of one role a team of `size` may have: its healers, or one in five for an ability (at least 1). */
+/**
+ * The most riders of one role a team of `size` may have: its healers, one in five for an ability (at least 1), or one
+ * in sixteen for a Shark Carrier: ships ten meters long need the sea to themselves, and each brings jets of its own.
+ */
 export function roleCap(role: string, size: number, every = 8): number {
+  if (role === "launch") return Math.max(1, Math.ceil(size / 16));
   return role === "healer" ? Math.max(1, healersFor(size, every)) : Math.max(1, Math.ceil(size / 5));
 }
 

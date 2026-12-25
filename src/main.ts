@@ -7,7 +7,10 @@
  */
 import * as THREE from "three";
 import { flatTexture, readTextureLimits, worldTexture } from "./texfilter";
-import { ANIMALS, ANIMAL_IDS, canBoost, flies, isHeli, isMedicAnimal } from "./animals";
+import { ANIMALS, ANIMAL_IDS, canBoost, flies, isHeli, isMedicAnimal, lookOf } from "./animals";
+import { DeckAim, FLEET, HELI, JETS, gunRange, gunSpot, isCarrier, jetsLeft, shellPath, shellTime, shipHearts } from "./carrier";
+import { CRAFT_NEAR, DeckCam, type DeckEye, SHIP_VIEW, WATCH } from "./deckcam";
+import { LandRing, ShellDots, ringPaint } from "./landring";
 import { allowedAnimals } from "./lineup";
 import { GAME_NAME } from "./brand";
 import { type Mood, buzz, distanceGain, moodTone, music, setRushWind, setWeatherAmbience, sfx, unlockAudio } from "./audio";
@@ -72,7 +75,7 @@ import {
   flyCloth,
 } from "./models";
 import { FLAG_ENEMY, FLAG_FREE, ME_GLOW, TEAMS } from "./palette";
-import { MISSILE_COLORS, buildMissileRig, missileFrame, missileGrow, missileSide, missileWarmers, setMissileSide, updateMissile, type MissileRig } from "./missilelook";
+import { MISSILE_COLORS, buildMissileRig, missileFrame, missileGrow, missileSide, missileWarmers, setMissileSide, shellGlow, updateMissile, type MissileRig } from "./missilelook";
 import { type StrykerRig, buildStrykerRig, setStrykerTeamColors, updateStrykerRig } from "./stryker";
 import {
   CONQUEST_TARGET,
@@ -389,6 +392,9 @@ const hud = createHud(controls);
 controls.menu = () =>
   phase === "title" || phase === "select" || phase === "results" || hud.paused || match.over || !!photo || (phase === "play" && match.mode === "conquest" && myPlayer().out > 0);
 
+type Phase = "title" | "select" | "countdown" | "play" | "results";
+let phase: Phase = "title";
+
 interface PlayerView {
   rig: AnimalRig;
   /** Where its ground ring sits; the rings themselves are drawn in batches (ringBatches). */
@@ -474,6 +480,11 @@ interface PlayerView {
   treadL?: number;
   treadR?: number;
   smoke?: number;
+  /** A Shark Carrier's ship going down: seconds since, and where. */
+  sink?: { t: number; x: number; z: number; h: number };
+  /** Its deck gun as shown: turned and raised, and its kick from the last shell. */
+  deckYaw?: number;
+  deckTilt?: number;
   /** A knocked-out animal's tumble off the field before it bursts. */
   tumble?: { t: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; spin: number; bounced: boolean };
   /** Little stars that circle the head of a stunned animal. */
@@ -497,6 +508,30 @@ interface PlayerView {
   hat?: THREE.Object3D;
 }
 let views: PlayerView[] = [];
+/**
+ * A Shark Carrier has three views, one of which is in `views` at a time: its ship, its flight of jets and its
+ * helicopter. The others wait here by `id:model`, made as they're first needed. The ship is still drawn from here,
+ * lying at anchor, while its captain flies (see shipAtAnchor).
+ */
+const FLEET_MODELS: ReadonlySet<string> = new Set(["sharkship", "sharkjet", "sharkheli"]);
+const hangar = new Map<string, PlayerView>();
+/** The two jets that fly with each flight's leader, how many of them showed last frame, and where. */
+interface Wingmen {
+  rigs: AnimalRig[];
+  mats: THREE.Material[];
+  shade: ShadeUniform;
+  up: number;
+  at: THREE.Vector3[];
+}
+const wingmen = new Map<number, Wingmen>();
+/** Which model a player is drawn with: a carrier is the whole ship in a match, and a toy of it on the pick screen. */
+function modelOf(p: Player): string {
+  if (p.def.ship) return phase === "select" && p.id === myId() ? p.def.id : "sharkship";
+  return lookOf(p.def);
+}
+/** How much taller a ship stands than everyone else, for what hangs over its head. */
+const SHIP_TALL = 3.8;
+const tallOf = (p: Player): number => (p.def.ship ? SHIP_TALL : 0);
 /**
  * Where each animal was one sim step ago. The sim ticks at 60 Hz but phones
  * draw at 60 or 120, so animals and the camera are drawn part way between
@@ -628,6 +663,9 @@ const fireMat = toon("#e8455b");
 const bombGeo = new THREE.SphereGeometry(0.38, 12, 8);
 const bombMat = toon("#3b3550");
 const healBombMat = toon("#3ee09c");
+/** The red hot band round a Shark Carrier's shell. */
+const shellBandGeo = new THREE.TorusGeometry(0.36, 0.07, 6, 18);
+const shellGlowMat = new THREE.MeshBasicMaterial({ color: "#ff7a2f" });
 /** Rolling grenades' fuse countdowns this frame (see hud.fuses). */
 const fuseList: { x: number; y: number; left: number; near: number }[] = [];
 /** A rolling grenade's fizzing fuse. */
@@ -665,6 +703,15 @@ bigShotGeo.rotateX(-Math.PI / 2);
   const heat = ["#fffbe0", "#ffe08a", "#ffb03a", "#ff4f26", "#d92a1e", "#a81616"].map((c) => new THREE.Color(c));
   const at = bigShotGeo.getAttribute("position");
   bigShotGeo.setAttribute("color", new THREE.Float32BufferAttribute(Array.from({ length: at.count }, (_, i) => heat[i % heat.length].toArray()).flat(), 3));
+}
+const SHELL_EMBERS = ["#ffd166", "#ff6a2e", "#ffef9f"];
+/** One of the side gun's shells, burning in a glow of its own fire; the big one's glow is wider. */
+function buildShell(big: boolean): THREE.Mesh {
+  const shell = new THREE.Mesh(bigShotGeo, bigShotMat);
+  const glow = shellGlow();
+  glow.scale.setScalar(big ? 1.5 : 1.15);
+  shell.add(glow);
+  return shell;
 }
 // Its close-in gun's heavy round: a short, fat, hot orange slug.
 const heavyMat = new THREE.MeshBasicMaterial({ color: "#ffa23a" });
@@ -901,8 +948,27 @@ const BOOST_LOOK: Record<string, { flames?: Array<[number, number, number]>; jet
   raven: { flames: [[-0.18, 0.705, -1.5], [0.18, 0.705, -1.5]], flameLen: 2, trails: [[-1.78, 0.69, -0.85], [1.78, 0.69, -0.85]], colors: [new THREE.Color("#ffffff"), new THREE.Color("#e6eefc")] },
   flyfish: { flames: [[0, 1.1, -1.05]], jet: true, flameLen: 1.3, trails: [[0, 1.1, -1.0], [-1.55, 1.18, -0.1], [1.55, 1.18, -0.1]], colors: [new THREE.Color("#7fe3ff"), new THREE.Color("#ffffff"), new THREE.Color("#b8f1ff")] },
   eagle: { trails: [[-1.75, 1.75, -0.5], [1.75, 1.75, -0.5]], colors: [new THREE.Color("#ffffff"), new THREE.Color("#fff1d6")] },
+  sharkjet: { flames: [[0, 0.87, -1.1]], flameLen: 1.2, trails: [[-1.18, 0.9, -0.55], [1.18, 0.9, -0.55]], colors: [new THREE.Color("#ffffff"), new THREE.Color("#bfe6ff")] },
   bat: { flames: [[-0.84, 0.9, -0.66], [0.84, 0.9, -0.66]], flameLen: 1.5, trails: [[-2.55, 1.0, 0], [2.55, 1.0, 0]], colors: [new THREE.Color("#ffd9d2"), new THREE.Color("#ff6a5a")] },
 };
+/** The ring where a Shark Carrier's shell will land: your side's and theirs, and your gun's aim while it's loaded and while it isn't. */
+const shellPaint = [ringPaint("#ffd166"), ringPaint("#ff4f5e")];
+const aimPaint = ringPaint("#ffe28a", true);
+const aimWaitPaint = ringPaint("#c3ccd9", true);
+const shellRings: LandRing[] = [];
+let aimRing: LandRing | null = null;
+let aimDots: ShellDots | null = null;
+/** Where each shell in the air comes down, worked out once. */
+const shellLands = new Map<number, { x: number; z: number }>();
+/** The view's work aboard and round a carrier (see deckcam.ts), its gun's aim off the stick, and that spot as shown, eased. */
+const deckCam = new DeckCam();
+const deckEye: DeckEye = { x: 0, y: 0, z: 0, tx: 0, ty: 0, tz: 0 };
+const deckAim = new DeckAim();
+const deckSpot = new THREE.Vector3();
+/** Seconds left of watching your own shell come down, from up over the spot (see WATCH in deckcam.ts). */
+let watchShell = 0;
+/** Whether the last of your aircraft was shot down, rather than flown home. */
+let craftLost = false;
 const trailAt = new THREE.Vector3();
 const slope = new THREE.Vector3();
 const mount = new THREE.Vector3();
@@ -951,13 +1017,23 @@ function rebuildCrowdKinds(): void {
   const mineId = myId();
   // A batch for each kind and team among the others; you are always drawn in full.
   const kinds = new Map<string, { rig: AnimalRig; count: number }>();
+  const add = (key: string, rig: AnimalRig, count: number) => {
+    const k = kinds.get(key);
+    if (k) k.count += count;
+    else kinds.set(key, { rig, count });
+  };
   for (let i = 0; i < views.length; i++) {
+    const p = match.players[i];
+    if (p && isCarrier(p)) {
+      // Room for its ship and all it can have in the air, so launching never rebuilds the batches. (Yours too: from the
+      // air your own ship is far off.)
+      const team = visTeam(p.team);
+      for (const model of FLEET_MODELS) add(`${model}:${team}`, prepareAnimal(model, TEAMS[team].color), model === "sharkjet" ? 3 : 1);
+    }
     if (i === mineId) continue;
     const v = views[i];
-    if (!v) continue;
-    const k = kinds.get(v.key);
-    if (k) k.count++;
-    else kinds.set(v.key, { rig: v.rig, count: 1 });
+    if (!v || FLEET_MODELS.has(v.animal)) continue;
+    add(v.key, v.rig, 1);
   }
   crowd.rebuild(kinds);
 }
@@ -966,20 +1042,80 @@ function rebuildCrowdKinds(): void {
 function swapPlayerView(id: number): void {
   const p = match.players[id];
   const old = views[id];
-  if (!p || !old || old.animal === p.def.id) return;
+  if (!p || !old || old.animal === modelOf(p)) return;
   const mineId = myId();
   const existingTag = tags.get(id);
   if (existingTag) old.rig.root.remove(existingTag);
+  if (FLEET_MODELS.has(old.animal) && FLEET_MODELS.has(modelOf(p))) {
+    // From a carrier's ship to its aircraft or back: the one laid by for the other, nothing built or freed.
+    const next = fleetView(p, modelOf(p));
+    hangar.delete(`${id}:${next.animal}`);
+    old.rig.root.visible = false;
+    old.ring.visible = false;
+    if (old.aura) old.aura.visible = false;
+    hangar.set(`${id}:${old.animal}`, old);
+    // It starts out from rest where it is now, rather than from where it was put away.
+    next.bank = next.lean = next.squash = next.spin = next.boostK = 0;
+    next.bankV = next.leanV = next.squashV = 0;
+    next.stunt = next.tumble = next.sink = undefined;
+    next.lastSpeed = p.speed;
+    next.rig.root.userData.lastHeading = p.heading;
+    next.treads.fill(NaN);
+    next.wakeAt?.fill(NaN);
+    if (existingTag) {
+      existingTag.position.y = 3.3 + tallOf(p);
+      next.rig.root.add(existingTag);
+    }
+    views[id] = next;
+    return;
+  }
   scene.remove(old.rig.root);
   scene.remove(old.ring);
   if (old.aura) scene.remove(old.aura);
   if (old.dome) scene.remove(old.dome);
   for (const m of old.mats) m.dispose();
-  const next = makeView(p.def.id, visTeam(p.team), id === mineId);
-  if (existingTag) next.rig.root.add(existingTag);
+  const laidBy = clearHangar(id);
+  const next = makeView(modelOf(p), visTeam(p.team), id === mineId);
+  if (existingTag) {
+    existingTag.position.y = 3.3 + tallOf(p);
+    next.rig.root.add(existingTag);
+  }
   views[id] = next;
   rebuildCrowdKinds();
-  freeUnused(old.aura ? [old.rig.root, old.ring, old.aura] : [old.rig.root, old.ring], [old.rig.far]);
+  freeUnused(old.aura ? [old.rig.root, old.ring, old.aura, ...laidBy] : [old.rig.root, old.ring, ...laidBy], [old.rig.far]);
+}
+
+/** A carrier's ship, jets or helicopter, from where it's laid by, or new. */
+function fleetView(p: Player, model: string): PlayerView {
+  const key = `${p.id}:${model}`;
+  let v = hangar.get(key);
+  if (!v) hangar.set(key, (v = makeView(model, visTeam(p.team), p.id === myId())));
+  return v;
+}
+
+/** Takes everything laid by for player `id` (or everyone) off the island; returns it, to be freed (see freeUnused). */
+function clearHangar(id?: number): THREE.Object3D[] {
+  const out: THREE.Object3D[] = [];
+  for (const [key, v] of hangar) {
+    if (id !== undefined && !key.startsWith(`${id}:`)) continue;
+    for (const o of [v.rig.root, v.ring, v.aura]) {
+      if (!o) continue;
+      scene.remove(o);
+      out.push(o);
+    }
+    for (const m of v.mats) m.dispose();
+    hangar.delete(key);
+  }
+  for (const [who, w] of wingmen) {
+    if (id !== undefined && who !== id) continue;
+    for (const rig of w.rigs) {
+      scene.remove(rig.root);
+      out.push(rig.root);
+    }
+    for (const m of w.mats) m.dispose();
+    wingmen.delete(who);
+  }
+  return out;
 }
 
 function rebuildViews(): void {
@@ -998,8 +1134,9 @@ function rebuildViews(): void {
     if (v.dome) scene.remove(v.dome);
     for (const m of v.mats) m.dispose();
   }
+  dropped.push(...clearHangar());
   const mineId = myId();
-  views = match.players.map((p) => makeView(p.def.id, visTeam(p.team), p.id === mineId));
+  views = match.players.map((p) => makeView(modelOf(p), visTeam(p.team), p.id === mineId));
   for (const t of tags.values()) {
     t.material.map?.dispose();
     t.material.dispose();
@@ -1133,10 +1270,15 @@ function warmShaders(): void {
     for (const m of mats) warmers.add(new THREE.Mesh(starGeo, m));
     // Missiles: each side's paint, glow and streak.
     for (const o of missileWarmers(missileGeo, MISSILE_LEN)) warmers.add(o);
+    warmers.add(buildShell(true));
     warmers.add(buildRespawnFlag(TEAMS[0].color));
     // A plane's boost flame first shows mid match.
     warmers.add(new THREE.Mesh(flameGeo, flameMat));
     warmers.add(new THREE.Mesh(swooshGeo, swooshMat));
+    // Where a carrier's shells come down.
+    const ring = new LandRing(shellPaint[0]);
+    ring.lay(0, 0, 1, () => 0);
+    warmers.add(ring.mesh, new THREE.Mesh(ring.mesh.geometry, aimPaint));
     warmers.add(new THREE.Mesh(guardGeo, guardMat));
     // A medic's healing beam (instanced pieces) first shows mid match.
     warmers.add(buildHealBeam().group);
@@ -1147,6 +1289,11 @@ function warmShaders(): void {
     // animal nobody else is playing would otherwise build its shaders mid match.
     const shade: ShadeUniform = { value: new THREE.Vector2(1, 1) };
     for (const id of ANIMAL_IDS) {
+      const rig = buildAnimal(id, TEAMS[0].color);
+      ownShade(rig.root, shade);
+      warmers.add(rig.root);
+    }
+    for (const id of FLEET_MODELS) {
       const rig = buildAnimal(id, TEAMS[0].color);
       ownShade(rig.root, shade);
       warmers.add(rig.root);
@@ -1184,9 +1331,10 @@ function makeView(animal: string, team: number, me: boolean): PlayerView {
   // Its own copies of the toon materials, so it steps into the shade on its
   // own, and so only your animal lights up.
   const shade: ShadeUniform = { value: new THREE.Vector2(1, 1) };
-  // The bomber's paint is so dark that the usual warmth turned it from gunmetal to gold, so it gets a fifth of it.
-  const mats = ownShade(rig.root, shade, me ? (animal === "bat" ? BOMBER_GLOW : ME_GLOW) : undefined);
-  const view: PlayerView = { rig, ring, animal, bank: 0, spin: 0, badge, squash: 0, cheer: 0, grounded: true, fallVy: 0, lastSpeed: 0, lean: 0, turn: 0, accel: 0, treads: new Float32Array((rig.wheels.length || (isHeli(ANIMALS[animal]) ? 1 : 0)) * 3).fill(NaN), coat: rig.wheels.length ? new TireCoat(rig.wheels, TIRE_COLOR) : null, casters, casting: false, key: `${animal}:${team}`, shown: true, shade, mats: [...mats] };
+  // The bomber's paint is so dark that the usual warmth turned it from gunmetal to gold, so it gets a fifth of it (as
+  // does the Shark Carrier's gray).
+  const mats = ownShade(rig.root, shade, me ? (animal === "bat" || FLEET_MODELS.has(animal) ? BOMBER_GLOW : ME_GLOW) : undefined);
+  const view: PlayerView = { rig, ring, animal, bank: 0, spin: 0, badge, squash: 0, cheer: 0, grounded: true, fallVy: 0, lastSpeed: 0, lean: 0, turn: 0, accel: 0, treads: new Float32Array((rig.wheels.length || (animal === "sharkheli" || (ANIMALS[animal] && isHeli(ANIMALS[animal])) ? 1 : 0)) * 3).fill(NaN), coat: rig.wheels.length ? new TireCoat(rig.wheels, TIRE_COLOR) : null, casters, casting: false, key: `${animal}:${team}`, shown: true, shade, mats: [...mats] };
   if (me) {
     const halo = new THREE.Mesh(haloGeo, haloMat);
     ring.add(halo);
@@ -1196,7 +1344,8 @@ function makeView(animal: string, team: number, me: boolean): PlayerView {
     rig.root.add(arrow);
     view.me = { halo, arrow, mats };
     // Your hat, from the wardrobe (see mastery.ts), on top of your head.
-    const hat = buildHat(myLook().hat);
+    // (There's nobody's head on the Shark Carrier's little aircraft.)
+    const hat = animal === "sharkjet" || animal === "sharkheli" ? null : buildHat(myLook().hat);
     if (hat) {
       // The bomber's bat sits under glass: its hat goes on top of the dome.
       const dome = rig.body.getObjectByName("dome");
@@ -1250,7 +1399,7 @@ function addTag(id: number, name: string): void {
   tag.center.set(0.5, 0);
   tag.renderOrder = 19;
   tag.scale.set((0.05 * w) / 64, 0.05, 1);
-  tag.position.y = 3.3;
+  tag.position.y = 3.3 + tallOf(match.players[id]);
   v.rig.root.add(tag);
   tags.set(id, tag);
 }
@@ -1407,7 +1556,8 @@ function updateOverheadTags(cx: number, cz: number): void {
       (flies(p.def) ? 3.25 : 2.55) +
       (p.carrying >= 0 ? 0.45 : 0) +
       (p.medic ? 0.35 : 0) +
-      (p.id === match.crownHolder ? 0.48 : 0);
+      (p.id === match.crownHolder ? 0.48 : 0) +
+      tallOf(p) * 1.2;
     const wy = at.y + headY - dip(dx, dz);
     const vx = at.x - cx;
     const vy = wy - cy;
@@ -1503,10 +1653,10 @@ let shake = 0;
 let hitStop = 0;
 /** Seconds of slow motion left after your knockout (offline only; the match runs at a third of the speed). */
 let slowMo = 0;
-type Phase = "title" | "select" | "countdown" | "play" | "results";
-let phase: Phase = "title";
 /** A quick widening of the view when you score. */
 let fovKick = 0;
+/** Your side gun's kick in the sights: 1 as the big shell goes, less for the others, gone in a moment. */
+let scopeKick = 0;
 /** The camera's springy push from hits and landings (see feel.ts). */
 const kick = new Kick();
 const shakeOut: ShakeOffset = { x: 0, y: 0, roll: 0 };
@@ -1545,12 +1695,16 @@ function placeCamera(blend: number): void {
   const z = hud.camScale;
   // Driving, it comes in low and close and looks up the road (see chaseRun); it eases there, so a bump can't jerk it.
   // Reduce motion keeps it at its standing distance throughout.
-  const runTo = settings.reduceMotion ? 0 : chaseRun(p.speed, air);
+  // (Not aboard a ship: there's ten meters of it to see round.)
+  const runTo = settings.reduceMotion || me.def.ship ? 0 : chaseRun(p.speed, air);
   chase += (runTo - chase) * (blend >= 1 ? 1 : blend * 0.35);
   const mix = (k: keyof typeof CHASE_REST) => CHASE_REST[k] + (CHASE_FAST[k] - CHASE_REST[k]) * chase;
   const curve = chase * chaseTurn(wrapAngle(p.h - camYaw));
-  const dist = (mix("back") + CHASE_TURN.back * curve + SURGE.back * surge.x + Math.min(5, air * 0.4)) * z;
-  const height = (mix("up") + CHASE_TURN.up * curve + SURGE.up * surge.x + Math.min(7, air * 0.5)) * z;
+  // The Shark Carrier: well back from the ship, and in close on the little aircraft it launches (see deckcam.ts).
+  // (Held upright a phone is too narrow for that: back a little, so the whole flight is in the picture.)
+  const close = 1 - (1 - (camera.aspect < 1 ? 1.12 : CRAFT_NEAR)) * deckCam.near;
+  const dist = ((mix("back") + CHASE_TURN.back * curve + SURGE.back * surge.x + Math.min(5, air * 0.4)) * close + SHIP_VIEW.back * deckCam.ship) * z;
+  const height = ((mix("up") + CHASE_TURN.up * curve + SURGE.up * surge.x + Math.min(7, air * 0.5)) * close + SHIP_VIEW.up * deckCam.ship) * z;
   const fx = Math.sin(camYaw);
   const fz = Math.cos(camYaw);
   camWant.set(p.x - fx * dist, p.y + height, p.z - fz * dist);
@@ -1582,7 +1736,7 @@ function placeCamera(blend: number): void {
   }
   // High up, look down a little more, so what's on the ground below stays in view for a swoop.
   const ahead = mix("ahead");
-  camTarget.set(p.x + lead.x + fx * ahead, p.y + mix("look") - Math.min(3, Math.max(0, air - 3) * 0.3), p.z + lead.y + fz * ahead);
+  camTarget.set(p.x + lead.x + fx * ahead, p.y + mix("look") + SHIP_VIEW.look * deckCam.ship - Math.min(3, Math.max(0, air - 3) * 0.3), p.z + lead.y + fz * ahead);
   if (duel > 0) camTarget.lerp(dogCam.at, duel);
   camLook.lerp(camTarget, Math.min(1, quick * 1.6));
   if (duel > 0) camLook.y += (camTarget.y - camLook.y) * Math.min(1, blend * 2) * duel;
@@ -1617,6 +1771,20 @@ function placeCamera(blend: number): void {
       camera.position.y += Math.sin(Math.PI * scopeK) * 1.4;
       scopeLook.lerp(camTarget.set(scopePos.x + ux * 60, scopePos.y + uy * 60, scopePos.z + uz * 60), scopeK);
     }
+  }
+  if (deckCam.gun > 0 || deckCam.sweeping) {
+    const e = deckEye;
+    e.x = camera.position.x;
+    e.y = camera.position.y;
+    e.z = camera.position.z;
+    e.tx = scopeLook.x;
+    e.ty = scopeLook.y;
+    e.tz = scopeLook.z;
+    // (Where the ring is drawn: the ground curves away with distance, see dip.)
+    deckCam.aim(e, p.x, p.z, deckSpot.x, deckSpot.y - dip(deckSpot.x - e.x, deckSpot.z - e.z), deckSpot.z, z);
+    deckCam.sweep(e);
+    camera.position.set(e.x, Math.max(e.y, surfaceHeight(e.x, e.z) + 1.5), e.z);
+    scopeLook.set(e.tx, e.ty, e.tz);
   }
   if (blastView.k > 0) {
     const e = blastEye;
@@ -1655,6 +1823,8 @@ function placeCamera(blend: number): void {
 function viewYaw(): number {
   // Out of the Night Bat's side it faces the way its gun does.
   const aside = scopeK > 0 && myPlayer().def.weapon === "belly" ? wrapAngle(sightDir(drawn(myPlayer())).yaw - camYaw) * scopeK : 0;
+  // Over a carrier's deck gun it faces the way the gun does.
+  if (deckCam.gun > 0) return camYaw + wrapAngle(Math.atan2(deckSpot.x - myPlayer().x, deckSpot.z - myPlayer().z) - camYaw) * deckCam.gun;
   return camYaw + wrapAngle(dogCam.looks - camYaw) * dogCam.k * (1 - scopeK) + aside;
 }
 
@@ -1805,6 +1975,20 @@ function humanInput(): Input {
     sidePitch = pitch;
     climb = 0;
   } else sideAim.stop();
+  // The Shark Carrier's deck gun (FIRE held): the ship coasts, and the stick moves the ring where its shell will land.
+  // Let go and it fires, if it's loaded.
+  if (me.def.ship && me.out <= 0 && me.stun <= 0 && controls.fire) {
+    if (!deckAim.on) {
+      deckAim.start(match, me);
+      deckSpot.set(deckAim.x, surfaceHeight(deckAim.x, deckAim.z), deckAim.z);
+    }
+    // Not till the view is up over it: the stick was still steering the ship.
+    const live = deckCam.gun > 0.5;
+    const [yaw, far] = deckAim.step(me, live ? controls.steerX : 0, live ? controls.steerY : 0, STEP);
+    dirX = Math.sin(yaw);
+    dirZ = Math.cos(yaw);
+    sidePitch = far;
+  } else deckAim.stop();
   // The Tank Turtle aiming its cannon (FIRE held): the stick looks round instead of driving. Left and right swing the
   // barrel round, up and down tilt it. Let go of FIRE and it holds still where it was aimed till the shot is off.
   let aimPitch = sidePitch;
@@ -1849,7 +2033,7 @@ function humanInput(): Input {
     specialOne: special && me.def.ability === "grenade" && lastGrenadeShot === "one" ? true : undefined,
     tower,
     coyoteTime: prof.coyoteTime,
-    back: heli ? heliBack : (reversing = !flyer && !scopeAiming && reverseStick(controls.steerX, controls.steerY, reversing)),
+    back: deckAim.on ? false : heli ? heliBack : (reversing = !flyer && !scopeAiming && reverseStick(controls.steerX, controls.steerY, reversing)),
     climb,
     roll,
     loop,
@@ -2171,6 +2355,15 @@ function stepImpacts(dt: number): void {
 function startTumble(e: { x: number; y: number; z: number; player: number; by: number }): void {
   const v = views[e.player];
   const p = match.players[e.player];
+  if (v && p?.def.ship) {
+    // Not off its feet: down with all hands.
+    const away = Math.hypot(e.x - camera.position.x, e.z - camera.position.z);
+    if (away < 160) {
+      v.sink = { t: 0, x: p.x, z: p.z, h: p.heading };
+      sfx.sinking(0, e.player === myId() ? 1 : Math.max(0, 1 - away / 90));
+    }
+    return;
+  }
   if (!v || !p || Math.hypot(e.x - camera.position.x, e.z - camera.position.z) > 45) return;
   const by = e.by >= 0 ? match.players[e.by] : undefined;
   let dx = by ? e.x - by.x : -Math.sin(p.heading);
@@ -2325,6 +2518,96 @@ function handleEvents(silent = false): void {
           hud.call("ROAR! TEAM +50% DMG", "#ffd166");
         }
         break;
+      case "mortar": {
+        if (near > 0.01) sfx.mortar(pan, mine ? 1 : near);
+        const ship = views[e.player];
+        // The way it went, off the shell itself: another phone isn't told how the gun is laid.
+        const shell = match.fires.filter((f) => f.style === "mortar" && f.owner === e.player).pop();
+        const by = match.players[e.player];
+        const way = shell ? Math.atan2(shell.vx, shell.vz) : (by?.heading ?? 0);
+        if (ship && by) {
+          ship.closeKick = 1;
+          if (shell) {
+            ship.deckYaw = wrapAngle(way - by.heading);
+            ship.deckTilt = Math.atan2(shell.vy, Math.hypot(shell.vx, shell.vz));
+          }
+        }
+        recoil(e.player, 9);
+        const mx = e.x + Math.sin(way) * 0.9;
+        const mz = e.z + Math.cos(way) * 0.9;
+        fx.muzzle(mx, e.y + 0.9, mz, way, 2.2);
+        fx.burst(mx, e.y + 0.9, mz, ["#ffd166", "#ff8a2e", "#ffffff"], 14, 7, 6, 0.24);
+        for (let i = 0; i < 7; i++) {
+          puffColor.set(i % 2 ? "#d9d4cc" : "#a9a4a6");
+          dustPuffs.add(mx, e.y + 1, mz, Math.sin(way) * (2 + i * 0.6) + (Math.random() - 0.5) * 2.4, 1.6 + Math.random() * 1.6, Math.cos(way) * (2 + i * 0.6) + (Math.random() - 0.5) * 2.4, 0.8, 3 + Math.random(), 1.3, 0.6, puffColor);
+        }
+        if (mine) {
+          if (shell) watchShell = shellTime(Math.hypot(deckSpot.x - e.x, deckSpot.z - e.z)) + WATCH;
+          shake = Math.max(shake, 0.34);
+          kick.push(-Math.sin(way), 0.2, -Math.cos(way), 2.2 * settings.shake);
+          buzz(60);
+        } else if (near > 0.4) shake = Math.max(shake, 0.12);
+        break;
+      }
+      case "craft": {
+        const by = match.players[e.player];
+        if (e.how === "launch") {
+          if (near > 0.01) sfx.catapult(pan, mine ? 1 : near, e.craft === HELI);
+          // Steam off the catapult, blown back along the deck.
+          const h = by?.shipH ?? 0;
+          for (let i = 0; i < 9; i++) {
+            const back = Math.random() * 3;
+            puffColor.set("#f4f7fb");
+            dustPuffs.add(e.x - Math.sin(h) * back, e.y + 0.4, e.z - Math.cos(h) * back, -Math.sin(h) * 2 + (Math.random() - 0.5) * 2, 0.7 + Math.random(), -Math.cos(h) * 2 + (Math.random() - 0.5) * 2, 0.5, 2.4, 1, 0.5, puffColor);
+          }
+          if (mine) {
+            hud.call(e.craft === JETS ? "JETS AWAY!" : "HELI AWAY!", "#7fd8ff");
+            if (!settings.reduceMotion) fovKick = Math.max(fovKick, 6);
+            buzz([20, 30, 50]);
+          }
+        } else if (e.how === "home") {
+          if (near > 0.01) sfx.jetMissile(pan, (mine ? 1 : near) * 0.5);
+          fx.burst(e.x, e.y + 0.8, e.z, ["#ffffff", "#7fd8ff"], 12, 5, 4, 0.18);
+          if (mine) {
+            sfx.horn(0, 1);
+            hud.call("BACK ABOARD", "#7fd8ff");
+          }
+        } else {
+          // Shot down: it goes up in the air where it was.
+          if (near > 0.01) sfx.pop(pan, near);
+          if (near > 0.01) sfx.boom(pan, near * 0.8);
+          fx.blast(e.x, e.y + 0.4, e.z, false, 3);
+          fx.burst(e.x, e.y + 0.7, e.z, ["#4a3d3a", "#ffb347", "#ff6a2e", "#6a7c96", "#ffffff"], 34, 10, 13, 0.3);
+          if (mine) {
+            craftLost = true;
+            shake = Math.max(shake, 0.5);
+            hud.call(e.craft === JETS ? "JETS DOWN! BACK TO THE SHIP" : "HELI DOWN! BACK TO THE SHIP", "#ff6b5b");
+            hud.flash("rgba(255,79,94,.7)", 0.8);
+            buzz(120);
+          } else if (!silent && e.by === mineId) {
+            hud.hitMarker("ko");
+            sfx.koPunch(myPlayer().combo, pan);
+            floatAt(e.x, e.y + 1.6, e.z, "SHOT DOWN!", "#ffd166", "ko");
+            buzz([20, 20, 40]);
+          }
+        }
+        break;
+      }
+      case "hull":
+        // A ship at anchor hit with its captain away flying.
+        if (near > 0.01) sfx.block(pan, near);
+        fx.blast(e.x, e.y, e.z, true);
+        fx.burst(e.x, e.y + 0.4, e.z, ["#ffb347", "#6a7c96", "#c3ccd9", "#ff6a2e"], 12, 7, 11, 0.22);
+        if (mine) {
+          sfx.klaxon();
+          hud.call(e.hp <= 1.5 ? "YOUR SHIP IS SINKING! GO BACK" : "YOUR SHIP IS UNDER FIRE!", "#ff6b5b");
+          buzz([40, 40, 40]);
+        } else if (!silent && e.by === mineId) {
+          hud.hitMarker("hit");
+          sfx.hitConfirm(myPlayer().combo, pan);
+          floatAt(e.x, e.y + 1.4, e.z, "hit", "#fff6d6", "hit");
+        }
+        break;
       case "minigun":
         if (near > 0.01) sfx.minigun(pan, mine ? 0.9 : near);
         if (near > 0.01) fx.muzzle(e.x, e.y, e.z, match.players[e.player]?.heading ?? 0, 0.4);
@@ -2420,19 +2703,21 @@ function handleEvents(silent = false): void {
       case "snipe": {
         const big = e.n >= 4;
         if (near > 0.01) sfx.snipe(pan, mine ? 1 : near, e.n);
-        // (Your own, down the scope, is right at the lens: only a flicker of it.)
         const by = match.players[e.player];
         const way = by ? by.heading + by.closeYaw : 0;
-        if (!(mine && inBomberScope())) fx.muzzle(e.x, e.y, e.z, way, big ? 2 : 1);
-        else if (big) fx.muzzle(e.x, e.y, e.z, way, 0.6);
+        const [wx, wy, wz] = barrelDir(way, by ? by.aimPitch : 0);
+        const down = mine && inBomberScope();
+        fx.cannon(e.x, e.y, e.z, wx, wy, wz, big ? 1.5 : 1, down);
         const gunner = views[e.player];
-        if (gunner) gunner.gunKick = 1;
-        recoil(e.player, big ? 6 : 2);
-        if (big && !mine) fx.burst(e.x, e.y, e.z, SMOKE, 7, 4, 4, 0.3);
+        if (gunner) gunner.gunKick = big ? 1.8 : 1.2;
+        recoil(e.player, big ? 9 : 4);
         if (mine) {
-          shake = Math.max(shake, big ? 0.38 : 0.14);
+          shake = Math.max(shake, big ? 0.45 : 0.22);
           if (big) fovKick = Math.max(fovKick, 4);
-          buzz(big ? 70 : 20);
+          // Down the sights the whole gun jumps back and settles: the view opens out from the middle, so what it's aimed
+          // at stays put.
+          scopeKick = big ? 1 : 0.5;
+          buzz(big ? [90, 30, 50] : 35);
         }
         break;
       }
@@ -2744,9 +3029,23 @@ function handleEvents(silent = false): void {
         fx.burst(e.x, 0.2, e.z, ["#ffffff", "#bff0f5"], 10, 3.5, 14, 0.18);
         break;
       case "boom":
+        if (e.reach === FLEET.gunRadius) {
+          shellBurst(e.x, e.y, e.z, pan, near, silent, mine);
+          break;
+        }
         // A grenade's is a smaller bang than a bomb's.
-        if (near > 0.01) sfx.boom(pan, near * (e.small ? 0.75 : 1));
-        fx.blast(e.x, e.y, e.z, !!e.small, e.reach);
+        // Only the Night Bat's side gun says how far its shells reach.
+        if (e.reach) {
+          const big = e.reach >= tune.bigShotRadius;
+          fx.shell(e.x, e.y, e.z, e.reach, big);
+          // The gunner hears and feels each one land, however far down it is.
+          const heard = e.player === mineId ? Math.max(near, 0.6) : near;
+          if (heard > 0.01) sfx.shell(pan, heard, big);
+          if (e.player === mineId && !silent) buzz(big ? 60 : 15);
+        } else {
+          if (near > 0.01) sfx.boom(pan, near * (e.small ? 0.75 : 1));
+          fx.blast(e.x, e.y, e.z, !!e.small);
+        }
         if (!silent && near > 0.45) shake = Math.max(shake, (e.player === mineId ? 0.35 : 0.2) * (e.small ? 0.7 : 1));
         // A grenade's: a playful BOOM! pops up just over the blast, a different spot (and tilt) each time, and only
         // when it's close to you, so far-off fights don't fill the screen with words.
@@ -3171,6 +3470,43 @@ function feedOf(id: number): FeedLine {
 }
 
 /** Storm Spire: a glowing ring where lightning is about to land. */
+/**
+ * A Shark Carrier's shell going off: the biggest bang there is short of a nuke. On land a fountain of earth and fire; at
+ * sea a column of white water thrown up and coming down again. A ring rolls out over everything it reached.
+ */
+function shellBurst(x: number, y: number, z: number, pan: number, near: number, silent: boolean, mine: boolean): void {
+  const wet = isWater(x, z);
+  if (near > 0.01) sfx.shellBurst(pan, near, wet);
+  fx.mortar(x, y, z, FLEET.gunRadius);
+  flash(x, surfaceHeight(x, z) + 0.3, z, "blast");
+  const dist = Math.hypot(x - camera.position.x, z - camera.position.z);
+  const amount = fx.amount * Math.max(0.25, 1 - dist / 140);
+  // Thrown straight up in the middle, and lower and wider toward the edge.
+  const dirt = wet ? ["#ffffff", "#dff7fb", "#a8e2ee"] : ["#5b4636", "#7c6552", "#3d322d", "#ffb347", "#ff6a2e"];
+  for (let i = Math.round(46 * amount); i > 0; i--) {
+    const a = Math.random() * Math.PI * 2;
+    const r = Math.random();
+    const out = 2 + 7.5 * r;
+    const up = (wet ? 21 : 17) * (1 - 0.7 * r) * (0.7 + Math.random() * 0.5);
+    sprayColor.set(dirt[(Math.random() * dirt.length) | 0]);
+    fx.spray(x + Math.cos(a) * r * 2, y + 0.2, z + Math.sin(a) * r * 2, Math.cos(a) * out, up, Math.sin(a) * out, 1, sprayColor, wet ? 0.34 : 0.3, 19, 0.35, 1.7, surfaceHeight(x + Math.cos(a) * r * 6, z + Math.sin(a) * r * 6) - (wet ? 0.4 : 0));
+  }
+  for (let i = Math.round(20 * amount); i > 0; i--) {
+    const a = (i / 20) * Math.PI * 2 + Math.random();
+    const out = 5 + Math.random() * 4;
+    if (wet) puffColor.copy(WAKE_COLOR);
+    else puffColor.set(i % 3 ? "#6f6158" : "#40383a");
+    // A skirt of it rolling out along the ground, and a pillar standing over the middle.
+    if (i % 3) dustPuffs.add(x + Math.cos(a) * 1.5, y + 0.4, z + Math.sin(a) * 1.5, Math.cos(a) * out, 0.6 + Math.random(), Math.sin(a) * out, 1.4, 4.4, 1.5 + Math.random() * 0.6, 0.62, puffColor);
+    else dustPuffs.add(x + (Math.random() - 0.5) * 1.6, y + 1 + Math.random() * 3, z + (Math.random() - 0.5) * 1.6, (Math.random() - 0.5) * 1.5, 4 + Math.random() * 4, (Math.random() - 0.5) * 1.5, 2, 5.5, 2 + Math.random(), 0.6, puffColor);
+  }
+  if (silent) return;
+  const close = Math.max(0, 1 - dist / 90);
+  shake = Math.max(shake, (settings.calm ? 0.45 : 0.75) * close * close + (mine ? 0.12 : 0));
+  if (close > 0.5) fovKick = Math.max(fovKick, 4 * close);
+  if (mine || close > 0.6) buzz([50, 30, 70]);
+}
+
 function warnRing(x: number, z: number, life: number): void {
   const mesh = flashPool.warn.pop() ?? new THREE.Mesh(ringGeo, warnMat.clone());
   (mesh.material as THREE.MeshBasicMaterial).opacity = 0.2;
@@ -3328,9 +3664,10 @@ function syncViews(t: number, dt: number): void {
   const meNow = match.players[mineId];
   const myCover = meNow ? coverOf(match, meNow) : null;
   for (const p of match.players) {
-    if (views[p.id] && views[p.id].animal !== p.def.id) swapPlayerView(p.id);
+    if (views[p.id] && views[p.id].animal !== modelOf(p)) swapPlayerView(p.id);
     const v = views[p.id];
     const r = v.rig;
+    if (p.craft > 0) shipAtAnchor(p, t, dt, eyeY);
     if (p.smokeT > 0) {
       // A guest hears only that the smoke is up, so it times the cloud itself from when it first saw it.
       v.smokeAt ??= t;
@@ -3371,14 +3708,15 @@ function syncViews(t: number, dt: number): void {
     const brokenDown = p.out > 0 && p.downed;
     const hiddenOut = p.out > 0 && !brokenDown;
     // Just knocked out: it tumbles away before it's gone.
-    if (v.tumble && !hiddenOut) v.tumble = undefined;
-    const tumbling = !!v.tumble;
+    if (!hiddenOut) v.tumble = v.sink = undefined;
+    const tumbling = !!v.tumble || !!v.sink;
     const far = staged || titleCast?.crowds(p.x, p.z) || (spot && p.id !== mineId && Math.hypot(p.x - spot.x, p.z - spot.z) < 13) || (!tumbling && (dist > DRAW_RANGE || hiddenOut || atLens || overHorizon(eyeY, dist, p.y + r.size.y + 0.5)));
     // A broken-down ride waiting for a medic is drawn in its kind's batch like
     // any other (its tilt is in its body's pose), unless it's one of the nearest:
     // a crowd of them round a flag each cost a full rig's dozen draws.
     const full = tumbling || p.id === mineId || dist <= nearReach || (p.carrying >= 0 && dist < LOD_RANGE) || tags.has(p.id);
-    const token = !full && dist > TOKEN_RANGE && p.carrying < 0;
+    // (A ship is too big for a stand-in till it's a long way off.)
+    const token = !full && dist > (p.def.ship ? SHIP_DRAWN : TOKEN_RANGE) && p.carrying < 0;
     v.shown = !far;
     // The view goes down into the Night Bat's sights through its own cockpit: the plane steps aside for it.
     r.root.visible = !far && full && !(p.id === mineId && p.def.weapon === "belly" && scopeK > 0.45);
@@ -3394,16 +3732,18 @@ function syncViews(t: number, dt: number): void {
       v.aura.visible = powered && !far;
       if (powered) {
         v.aura.material = p.starT > 0 ? starMat : shieldMat;
+        const wide = p.def.ship ? 3.3 : p.craft === JETS ? 1.7 : 1;
         v.aura.position.set(p.x, p.y + 1.1, p.z);
         const blink = Math.min(p.shieldT, p.starT > 0 ? p.starT : Infinity) < 1.5 && Math.sin(t * 30) > 0;
-        v.aura.scale.setScalar(blink ? 0.01 : 1 + Math.sin(t * 8 + p.id) * 0.05);
+        v.aura.scale.setScalar(blink ? 0.01 : wide * (1 + Math.sin(t * 8 + p.id) * 0.05));
       }
     }
     if (v.dome || p.guardOn) guardDome(v, p, !far && !tumbling, dt, mineId);
     if (far) continue;
     if (tumbling) {
       if (v.aura) v.aura.visible = false;
-      stepTumble(v, dt);
+      if (v.sink) stepSink(v, dt);
+      else stepTumble(v, dt);
       continue;
     }
     const at = drawn(p);
@@ -3414,6 +3754,7 @@ function syncViews(t: number, dt: number): void {
       const ground = surfaceHeight(at.x, at.z);
       v.ring.position.set(at.x, ground + 0.1, at.z);
       v.ring.quaternion.identity();
+      if (p.craft === JETS) flyWingmen(p, v, at, dist, false, t, dt);
       capsules.add(at.x, floorAt(at.x, at.z), at.z, UP, at.h, r.size.y, r.size.x, r.size.z, at.y - ground, sunAt(at.x + SHADOW_X * r.size.y * 0.3, at.z + SHADOW_Z * r.size.y * 0.3), 0);
       continue;
     }
@@ -3452,6 +3793,11 @@ function syncViews(t: number, dt: number): void {
     } else if (!frozen) {
       animate(v, p, t, dt);
     }
+    if (p.craft > 0) {
+      // Off the deck at the size they stand there, and full size by the time they're clear of it.
+      r.root.scale.setScalar(craftSize(p));
+      if (p.craft === JETS) flyWingmen(p, v, at, dist, full, t, dt);
+    }
     boostLook(v, p, t, dt, dist);
     // Into the shade under a tree or a cliff, and out into the sun again,
     // over a tenth of a second or so, as a body passes through a shadow's soft edge.
@@ -3481,7 +3827,7 @@ function syncViews(t: number, dt: number): void {
       if (near && !brokenDown) wheelSpray(v, p, at, dist, dt);
       else v.treads.fill(NaN);
       if (r.exhaust && dist < 60 && !brokenDown && p.out <= 0) dozerSmoke(v, p, at, dist, dt);
-    } else if (near && !brokenDown && p.onSurface && p.speed > 6 && p.y > WATER_Y - 0.3 && Math.random() < dt * p.speed * 1.4) {
+    } else if (near && !brokenDown && !p.def.ship && p.onSurface && p.speed > 6 && p.y > WATER_Y - 0.3 && Math.random() < dt * p.speed * 1.4) {
       const bx = p.x - Math.sin(p.heading) * 1.1 + (Math.random() - 0.5) * 0.8;
       const bz = p.z - Math.cos(p.heading) * 1.1 + (Math.random() - 0.5) * 0.8;
       const ground = groundHeight(bx, bz);
@@ -3491,11 +3837,19 @@ function syncViews(t: number, dt: number): void {
     }
     if (!isHeli(p.def) && !flies(p.def)) {
       // On the water a rider leaves a wake behind it, as a boat does (see swimWake).
-      if (near && !brokenDown && p.out <= 0 && p.medium === "water" && match.world.liquid !== "lava") swimWake(v, p, at);
+      if (p.def.ship) {
+        if (dist < 90 && !brokenDown && p.out <= 0) shipWake(v, p, at, dist, dt);
+        else v.wakeAt?.fill(NaN);
+      } else if (near && !brokenDown && p.out <= 0 && p.medium === "water" && match.world.liquid !== "lava") swimWake(v, p, at);
       else v.wakeAt?.fill(NaN);
     }
     const air = p.y - surf;
     v.ring.scale.setScalar(Math.max(0.4, 1 - air * 0.06));
+    if (p.def.ship) {
+      // A rim round the whole hull.
+      v.ring.quaternion.setFromAxisAngle(UP, at.h);
+      v.ring.scale.set(1.75, 1, 4.25);
+    }
     // Its soft shadow: just the contact patch if it casts a real one (High, close by).
     const reach = (r.size.y * 0.55 + Math.max(0, air)) * SHADOW_RUN * 0.5;
     const ground = floorAt(at.x, at.z);
@@ -3506,11 +3860,13 @@ function syncViews(t: number, dt: number): void {
       // glow washed your animal gold, worst at night when all else is dim.
       const pulse = 0.5 + 0.5 * Math.sin(t * 4);
       v.me.halo.scale.setScalar(1 + pulse * 0.12);
+      // (Stretched round a ship it would be a road.)
+      v.me.halo.visible = !p.def.ship;
       haloMat.opacity = 0.55 + pulse * 0.4;
       // Hunting a rival flyer you're big in the view, and the arrow would stand right where they are; in a barrel roll
       // it's close enough to fill the corner of the picture.
       v.me.arrow.visible = phase !== "select" && dogCam.tight < 0.5 && dogCam.punch < 0.2;
-      v.me.arrow.position.y = 3.4 + pulse * 0.35;
+      v.me.arrow.position.y = 3.4 + tallOf(p) + pulse * 0.35;
       v.me.arrow.rotation.y = t * 2;
       for (const mat of v.me.mats) mat.emissiveIntensity = ME_WARMTH + pulse * ME_WARMTH;
     }
@@ -3525,12 +3881,14 @@ function syncViews(t: number, dt: number): void {
   if (leader && leader.out <= 0 && views[leader.id]?.shown) {
     const at = drawn(leader);
     crownMesh.visible = true;
-    crownMesh.position.set(at.x, at.y + (leader.id === mineId ? 4.1 : 3.2) + Math.sin(t * 3.5) * 0.18, at.z);
+    crownMesh.position.set(at.x, at.y + (leader.id === mineId ? 4.1 : 3.2) + tallOf(leader) + Math.sin(t * 3.5) * 0.18, at.z);
     crownMesh.rotation.y = t * 1.8;
   } else {
     crownMesh.visible = false;
   }
 
+  groundWingmen();
+  shellMarks(t);
   crowd.end();
   dustRings.end();
   smokeScreens.update(smokeList, camera);
@@ -3875,12 +4233,14 @@ function syncViews(t: number, dt: number): void {
         mesh = buildNuke();
         if (!staged && f.vy > -12) sfx.nukeFall(0, 0.4 + 0.6 * distanceGain(Math.hypot(f.x - camera.position.x, f.z - camera.position.z)));
       } else {
-        const m = sniper
+        const m = sniper && bomber
+          ? buildShell(false)
+          : sniper
           ? new THREE.Mesh(tracerGeo, sniperMat)
           : heavy
           ? new THREE.Mesh(tracerGeo, heavyMat)
           : bigShot
-          ? new THREE.Mesh(bigShotGeo, bigShotMat)
+          ? buildShell(true)
           : bomber
           ? new THREE.Mesh(tracerGeo, bellyMats[f.id % bellyMats.length])
           : tracer
@@ -3889,9 +4249,12 @@ function syncViews(t: number, dt: number): void {
           ? new THREE.Mesh(confettiGeo, confettiMats[f.id % confettiMats.length])
           : new THREE.Mesh(f.bomb ? bombGeo : fireGeo, f.healCluster ? healBombMat : grenade ? grenadeMat : f.bomb ? bombMat : fireMat);
         if (grenade) m.scale.set(0.7, 0.7, 0.85);
-        if (sniper) m.scale.set(0.45, 0.45, 1);
+        if (f.style === "mortar") {
+          m.scale.setScalar(1.45);
+          m.add(new THREE.Mesh(shellBandGeo, shellGlowMat));
+        }
+        if (sniper && !bomber) m.scale.set(0.45, 0.45, 1);
         if (heavy) m.scale.set(0.75, 0.75, 1);
-        if (bigShot) m.scale.set(1.15, 1.15, 1);
         mesh = m;
       }
       scene.add(mesh);
@@ -3915,6 +4278,20 @@ function syncViews(t: number, dt: number): void {
       updateMissile(rig, f.x, f.y, f.z, f.vx, f.vy, f.vz, grow, t, dt);
       // Smoke of its color all along its path, lingering a moment.
       rig.owed = fx.trail(f.x, f.y, f.z, f.vx, f.vy, f.vz, dt, MISSILE_COLORS[rig.side].trail, rig.base * Math.min(grow, 2), rig.owed);
+      continue;
+    }
+    if (f.style === "mortar") {
+      // A great black shell tumbling over, red hot at one end, dragging a thick rope of smoke.
+      mesh.rotation.x += dt * 5;
+      mesh.rotation.z += dt * 3;
+      mesh.userData.owed = fx.trail(f.x, f.y, f.z, f.vx, f.vy, f.vz, dt, "#8d8791", 0.8, mesh.userData.owed ?? 0);
+      if (Math.random() < 0.7) fx.burst(f.x, f.y, f.z, ["#ffd166", "#ff7a2f"], 1, 1.4, 3, 0.2);
+      // Its whistle, over the last of its way down.
+      if (!mesh.userData.heard && f.vy < -4) {
+        mesh.userData.heard = true;
+        const near = distanceGain(Math.hypot(f.x - camera.position.x, f.z - camera.position.z));
+        if (near > 0.02) sfx.shellFall(0, near, 0.75);
+      }
       continue;
     }
     if (nuke) {
@@ -3945,23 +4322,33 @@ function syncViews(t: number, dt: number): void {
         // A streak as long as the round goes in a tenth of a second, so the stream reads as lines of fire.
         // (No longer than it has flown, so a fresh one doesn't poke back through the jet.)
         const flown = (bigShot || (sniper && bomber) ? tune.snipeLife : sniper ? tune.sniperLife : heavy ? HEAVY_LIFE : bomber ? tune.bellyLife : tune.minigunLife) - f.life;
+        const shell = bigShot || (sniper && bomber);
         mesh.scale.z = Math.max(0.3, Math.min(bigShot ? 13 : sniper ? 9 : heavy ? 2.2 : 6, Math.hypot(f.vx, f.vy, f.vz) * Math.min(heavy ? 0.05 : bigShot ? 0.16 : 0.1, flown)));
+        // A side gun's shell is a burning thing you can follow all the way down: never less than a few pixels across.
+        if (shell) {
+          const wide = bigShot ? 1.7 : 1.15;
+          mesh.userData.wide = wide * missileGrow(mesh.position.distanceTo(camera.position), camera.fov, viewRect.height, wide * 0.7, bigShot ? 13 : 9, 3);
+          // Your own leaves from right at your eye down the sights: it comes up to its size as it draws away.
+          const near = f.owner === meId && inBomberScope() ? Math.min(1, mesh.position.distanceTo(camera.position) / 14) : 1;
+          mesh.scale.x = mesh.scale.y = mesh.userData.wide * (0.25 + 0.75 * near);
+        }
         // Someone else's, going by close to the lens, is drawn thinner, so it's a streak and not a slab over the picture.
         if (f.owner !== meId) mesh.scale.x = mesh.scale.y = (mesh.userData.wide ??= mesh.scale.x) * slimShot(camera.position, f.x, f.y, f.z, f.vx, f.vy, f.vz, mesh.scale.z);
         // Your own, down the scope: its tail stops short of the lens rather than filling the view.
         if (bomber && scopeK > 0.3 && f.owner === meId) {
           mesh.scale.z = Math.max(0.3, Math.min(mesh.scale.z, mesh.position.distanceTo(camera.position) - 7));
-          if (sniper) mesh.scale.x = mesh.scale.y = 0.25;
         }
-        if (bigShot) {
-          // The one long one: smoke rolls off it all the way, and embers.
-          mesh.userData.owed = fx.trail(f.x, f.y, f.z, f.vx, f.vy, f.vz, dt, "#ff7a4a", 0.55, mesh.userData.owed ?? 0);
-          if (Math.random() < 0.6) fx.burst(f.x, f.y, f.z, ["#ffd166", "#ff6a2e"], 1, 1.6, 4, 0.16);
+        if (shell) {
+          // Smoke lit by its own fire rolls off it all the way, and embers: thicker behind the one long one.
+          // (Thin behind your own down the sights: it hangs right over what you're aiming at.)
+          const thin = f.owner === meId && inBomberScope() ? 0.45 : 1;
+          mesh.userData.owed = fx.trail(f.x, f.y, f.z, f.vx, f.vy, f.vz, dt, bigShot ? "#ff7a4a" : "#ffb070", (bigShot ? 0.8 : 0.45) * thin, mesh.userData.owed ?? 0);
+          // (Nor embers by your own eye, where each is a block across the view.)
+          if (thin === 1 && Math.random() < (bigShot ? 0.9 : 0.4)) fx.burst(f.x, f.y, f.z, SHELL_EMBERS, 1, bigShot ? 2.2 : 1.4, 5, bigShot ? 0.18 : 0.12);
         } else if (bomber && !sniper) {
           if (Math.random() < 0.06) fx.burst(f.x, f.y, f.z, SMOKE, 1, 0.3, 0.4, 0.12);
         } else if (sniper) {
-          // Not off your own down the scope, where they'd hide what you're aiming at.
-          if (Math.random() < 0.5 && !(bomber && scopeK > 0.3 && f.owner === meId)) fx.burst(f.x, f.y, f.z, SMOKE, 1, 0.4, 0.5, 0.18);
+          if (Math.random() < 0.5) fx.burst(f.x, f.y, f.z, SMOKE, 1, 0.4, 0.5, 0.18);
         } else if (heavy) {
           if (Math.random() < 0.25) fx.burst(f.x, f.y, f.z, SMOKE, 1, 0.3, 0.6, 0.14);
         } else if (Math.random() < 0.12) fx.burst(f.x, f.y, f.z, CONFETTI, 1, 1, 3, 0.16);
@@ -4022,7 +4409,7 @@ const tipRot = new THREE.Euler();
  */
 function trailTips(v: PlayerView, p: Match["players"][number], at: { x: number; y: number; z: number; h: number }, full: boolean, dt: number): void {
   const f = contrails.flight(p.id, at.y, at.h, dt);
-  const tip = WINGTIPS[p.def.id];
+  const tip = WINGTIPS[lookOf(p.def)];
   if (!tip) return;
   const height = at.y - surfaceHeight(at.x, at.z);
   const up = p.out <= 0 && !p.onSurface;
@@ -4587,13 +4974,14 @@ const lookAhead = new THREE.Vector3();
 function animate(v: PlayerView, p: Match["players"][number], t: number, dt: number): void {
   const r = v.rig;
   const id = p.id;
+  if (r.ship) return poseShip(v, p, p.heading, p.speed, p.craft, t, dt);
   const turn = wrapAngle(p.heading - (r.root.userData.lastHeading ?? p.heading)) / dt;
   r.root.userData.lastHeading = p.heading;
   // Bank and lean ride springs: they swing a touch past and settle (overshoot).
   spr.x = v.bank;
   spr.v = v.bankV ?? 0;
   // The jet banks hard into its turns, and so does every plane: you see at a glance which way a rival is breaking.
-  const jetBank = p.def.id === "raven" && !p.onSurface;
+  const jetBank = (p.def.id === "raven" || p.craft === JETS) && !p.onSurface;
   const plane = flies(p.def) && !p.onSurface;
   // A helicopter rolls a little into its turns and toward wherever it's drifting sideways.
   const heli = isHeli(p.def) && !p.onSurface;
@@ -4970,6 +5358,319 @@ function sideGun(v: PlayerView, gun: THREE.Object3D, body: THREE.Object3D, p: Pl
   gun.visible = Math.abs(v.gunOut) > 0.1;
 }
 
+/** How far off a ship is still drawn as a ship, rather than a stand-in in its color. */
+const SHIP_DRAWN = 150;
+/** The size of an aircraft on its run off a carrier's deck: as parked there, growing to its own. */
+function craftSize(p: Player): number {
+  const u = p.launchT > 0 ? 1 - p.launchT / FLEET.launchTime : 1;
+  return 0.6 + 0.4 * u * (2 - u);
+}
+
+/**
+ * A Shark Carrier's ship (or the toy of one, on the podium): heavy and slow. It rides the swell, heels out of its turns
+ * and lifts its bow as it gathers way; its tail sculls behind it and its radar goes round; the captain keeps a lookout,
+ * and the deck gun swings and rises to what it's aimed at. The jets or the helicopter `craft` says are out aren't on
+ * its deck.
+ */
+function poseShip(v: PlayerView, p: Player, heading: number, speed: number, craft: number, t: number, dt: number): void {
+  const r = v.rig;
+  const ship = r.ship!;
+  const id = p.id;
+  const turn = wrapAngle(heading - (r.root.userData.lastHeading ?? heading)) / dt;
+  r.root.userData.lastHeading = heading;
+  const accel = (speed - v.lastSpeed) / dt;
+  v.lastSpeed = speed;
+  v.turn = turn;
+  v.accel += (accel - v.accel) * Math.min(1, dt * 4);
+  const way = Math.min(1, Math.abs(speed) / 13);
+  spr.x = v.bank;
+  spr.v = v.bankV ?? 0;
+  springTo(spr, Math.max(-0.13, Math.min(0.13, turn * 0.09)), dt, 9, 0.45);
+  v.bank = spr.x;
+  v.bankV = spr.v;
+  spr.x = v.lean;
+  spr.v = v.leanV ?? 0;
+  springTo(spr, Math.max(-0.06, Math.min(0.05, -v.accel * 0.008 - way * 0.018)), dt, 8, 0.5);
+  v.lean = spr.x;
+  v.leanV = spr.v;
+  spr.x = v.squash;
+  spr.v = v.squashV ?? 0;
+  springTo(spr, 0, dt, 120, 0.4);
+  v.squash = spr.x;
+  v.squashV = spr.v;
+  v.cheer = Math.max(0, v.cheer - dt);
+  let kickBack = 0;
+  if (v.recoil) {
+    springTo(v.recoil, 0, dt, 60, 0.35);
+    kickBack = Math.max(-0.08, Math.min(0.08, v.recoil.x * 0.12));
+  }
+  // Glad (a win, the podium): it bucks up and down on the water with its horn going.
+  const glad = v.cheer > 0 ? Math.sin((1 - v.cheer / 1.1) * Math.PI * 4) : p.celebrateT > 0 ? Math.sin((1 - p.celebrateT / 0.85) * Math.PI * 2) : 0;
+  const afloat = p.medium === "water" || craft > 0;
+  const swell = afloat ? 1 : 0;
+  r.body.position.y = swell * (Math.sin(t * 1.1 + id) * 0.07 + Math.sin(t * 0.63 + id * 2) * 0.05) + Math.abs(glad) * 0.2 - Math.max(0, v.squash) * 0.18;
+  r.body.rotation.set(v.lean + kickBack + swell * Math.sin(t * 0.8 + id) * 0.013 - glad * 0.09, 0, v.bank + swell * Math.sin(t * 0.95 + id * 1.7) * 0.018);
+  r.body.scale.setScalar(1);
+  ship.tail.rotation.y = Math.sin(t * (1.6 + 4.6 * way) + id) * (0.16 + 0.22 * way) - Math.max(-0.4, Math.min(0.4, turn * 0.5));
+  ship.radar.rotation.y = (ship.radar.rotation.y + dt * 1.7) % (Math.PI * 2);
+  ship.jets.visible = craft !== JETS;
+  ship.heli.visible = craft !== HELI;
+  r.wings.forEach((w, i) => (w.rotation.z = (i % 2 === 0 ? 1 : -1) * (Math.sin(t * (1.2 + 2 * way) + id) * 0.09 - way * 0.12)));
+  // The gun: laid on the aim while it's held up, and back to rest a while after.
+  const aiming = craft === 0 && p.out <= 0 && p.scopeT > 0;
+  const range = gunRange(p.aimPitch);
+  const s = shellTime(range);
+  const yawTo = aiming ? p.closeYaw : (v.closeKick ?? 0) > 0 ? (v.deckYaw ?? 0) : 0;
+  const tiltTo = aiming ? Math.atan2((tune.gravity * s) / 2, range / s) : (v.closeKick ?? 0) > 0 ? (v.deckTilt ?? 0.75) : 0.75;
+  v.deckYaw = wrapAngle((v.deckYaw ?? 0) + wrapAngle(yawTo - (v.deckYaw ?? 0)) * Math.min(1, dt * (aiming ? 14 : 2.5)));
+  v.deckTilt = (v.deckTilt ?? 0.75) + (tiltTo - (v.deckTilt ?? 0.75)) * Math.min(1, dt * (aiming ? 14 : 2.5));
+  // (closeKick runs down from 1 over most of a second: the barrel slams back and slides out again.)
+  v.closeKick = Math.max(0, (v.closeKick ?? 0) - dt * 1.4);
+  const gun = r.closeGun!;
+  gun.rotation.set(-v.deckTilt, v.deckYaw, 0);
+  const base = (gun.userData.base ??= gun.position.clone()) as THREE.Vector3;
+  const slam = Math.max(0, v.closeKick - 0.4) * 0.75 * (r.size.z / 12);
+  const flat = Math.cos(v.deckTilt) * slam;
+  gun.position.set(base.x - Math.sin(v.deckYaw) * flat, base.y - Math.sin(v.deckTilt) * slam, base.z - Math.cos(v.deckYaw) * flat);
+  // The captain looks where the gun does, or about.
+  const lookTo = aiming ? Math.max(-1.3, Math.min(1.3, p.closeYaw)) : Math.sin(t * 0.5 + id * 1.7) * 0.6;
+  r.head.rotation.y += (lookTo - r.head.rotation.y) * Math.min(1, dt * 5);
+  r.head.rotation.x = Math.sin(t * 1.3 + id) * 0.04 - Math.abs(glad) * 0.2;
+  r.head.rotation.z = 0;
+  const face = r.face?.morphTargetInfluences;
+  if (face) {
+    const beat = 2.6 + (id % 5) * 0.45;
+    const at = (t + id * 1.37) % beat;
+    face[FACE_BLINK] = at < 0.14 ? Math.sin((at / 0.14) * Math.PI) : 0;
+    face[FACE_HAPPY] += ((v.cheer > 0 || p.celebrateT > 0 ? 1 : 0) - face[FACE_HAPPY]) * Math.min(1, dt * 12);
+    if (face[FACE_HAPPY] > 0.5) face[FACE_BLINK] = 0;
+  }
+  if (v.hat) spinHat(v.hat, dt, speed);
+}
+
+const shipWay = new THREE.Vector3();
+/** Smoke off a ship that has taken a beating, thicker the worse it is, with flames in it near the end. */
+function shipSmoke(v: PlayerView, p: Player, dist: number, dt: number): void {
+  const { hp, max } = shipHearts(p);
+  const hurt = max > 0 ? 1 - hp / max : 0;
+  if (hurt < 0.35 || dist > 110 || Math.random() > dt * (6 + 16 * hurt) * Math.min(1, 60 / Math.max(20, dist))) return;
+  v.rig.body.localToWorld(shipWay.set(-1.3 + Math.random() * 0.8, 2.1, -1.9 - Math.random() * 1.6));
+  puffColor.set(hurt > 0.7 ? "#3d3a44" : "#77757f");
+  dustPuffs.add(shipWay.x, shipWay.y, shipWay.z, (Math.random() - 0.5) * 0.8, 2.2 + Math.random(), (Math.random() - 0.5) * 0.8, 0.8, 2.6 + 1.5 * hurt, 2.2, 0.55, puffColor);
+  if (hurt > 0.55) fx.burst(shipWay.x, shipWay.y - 0.2, shipWay.z, ["#ff7a2f", "#ffd166", "#ff4f26"], 2, 1.4, -3, 0.26);
+}
+
+/** A carrier's ship while its captain's off flying: at anchor where they left it, shown and hit like any other. */
+function shipAtAnchor(p: Player, t: number, dt: number, eyeY: number): void {
+  const v = fleetView(p, "sharkship");
+  const r = v.rig;
+  const dist = Math.hypot(p.shipX - camera.position.x, p.shipZ - camera.position.z);
+  v.ring.visible = false;
+  const gone = staged || titleCast?.crowds(p.shipX, p.shipZ) || dist > DRAW_RANGE || overHorizon(eyeY, dist, r.size.y);
+  const full = dist < LOD_RANGE + 12;
+  r.root.visible = !gone && full;
+  v.shown = !gone;
+  if (gone) return;
+  const y = WATER_Y + world.swellAt(p.shipX, p.shipZ, camera.position);
+  r.root.position.set(p.shipX, y, p.shipZ);
+  r.root.rotation.y = p.shipH;
+  if (v.me) v.me.arrow.visible = false;
+  poseShip(v, p, p.shipH, 0, p.craft, t, dt);
+  const cast = dist < SHADOW_RANGE + 8;
+  if (cast !== v.casting) {
+    v.casting = cast;
+    for (const o of v.casters) o.castShadow = cast;
+  }
+  const lit = v.shade.value.lerp(shadeOf(p.shipX, p.shipZ, r.size.y, tokenLight), 1 - Math.exp(-dt * 14));
+  if (!full) {
+    if (dist > SHIP_DRAWN) crowd.token(r, p.shipX, y, p.shipZ, p.shipH, lit.x, lit.y);
+    else crowd.body(v.key, r, lit.x, lit.y);
+  }
+  capsules.add(p.shipX, WATER_Y, p.shipZ, UP, p.shipH, r.size.y, r.size.x, r.size.z, 0, sunAt(p.shipX, p.shipZ), v.casting ? world.realShadow(p.shipX, y, p.shipZ) : 0);
+  shipSmoke(v, p, dist, dt);
+}
+
+/**
+ * A ship under way: a broad wake off its stern, the bow wave curling away on both sides, and spray thrown up at the stem
+ * when it's going flat out.
+ */
+function shipWake(v: PlayerView, p: Player, at: { x: number; z: number; h: number }, dist: number, dt: number): void {
+  const pace = Math.min(1, Math.abs(p.speed) / Math.max(1, p.def.waterSpeed));
+  const sinH = Math.sin(at.h);
+  const cosH = Math.cos(at.h);
+  const s = Math.max(0, (pace - 0.12) / 0.88);
+  waterWake(v, at.x - sinH * 4.4, at.z - cosH * 4.4, 6 + 18 * s, Math.min(1, s * 1.2), true);
+  shipSmoke(v, p, dist, dt);
+  if (s <= 0.05 || dist > 70) return;
+  const fore = p.speed >= 0 ? 1 : -1;
+  const want = 26 * s * fx.amount * Math.max(0, 1 - dist / 80) * dt;
+  let n = Math.floor(want) + (Math.random() < want % 1 ? 1 : 0);
+  for (; n > 0; n--) {
+    const side = Math.random() < 0.5 ? -1 : 1;
+    const along = (5 - Math.random() * 1.6) * fore;
+    const out = 0.35 + (5 - Math.abs(along)) * 0.55;
+    const x = at.x + sinH * along + cosH * side * out;
+    const z = at.z + cosH * along - sinH * side * out;
+    const fling = (2.2 + 3.2 * s) * (0.7 + Math.random() * 0.6);
+    puffColor.copy(WAKE_COLOR).multiplyScalar(0.95 + Math.random() * 0.08);
+    dustPuffs.add(x, WATER_Y + 0.1, z, cosH * side * fling + p.sx * 0.35, 0.8 + 1.6 * s * Math.random(), -sinH * side * fling + p.sz * 0.35, 0.5, 1.4 + 1.2 * s, 0.9 + Math.random() * 0.5, 0.6 * s, puffColor);
+    sprayColor.copy(WAKE_COLOR).multiply(dustLight);
+    fx.spray(x, WATER_Y + 0.15, z, cosH * side * fling, 2.5 + 3 * s * Math.random(), -sinH * side * fling, 0.6, sprayColor, 0.2, 9, 1.2, 0.7, WATER_Y - 0.3);
+  }
+}
+
+const wingAt = new THREE.Vector3();
+/** The other jets of a flight, off their leader's wings and a little behind; each one lost goes up where it was. */
+function flyWingmen(p: Player, v: PlayerView, at: { x: number; y: number; z: number; h: number }, dist: number, full: boolean, t: number, dt: number): void {
+  let w = wingmen.get(p.id);
+  if (!w) {
+    const shade: ShadeUniform = { value: new THREE.Vector2(1, 1) };
+    const rigs = [0, 1].map(() => buildAnimal("sharkjet", TEAMS[visTeam(p.team)].color));
+    w = { rigs, mats: rigs.flatMap((rig) => ownShade(rig.root, shade)), shade, up: 0, at: [new THREE.Vector3(), new THREE.Vector3()] };
+    for (const rig of rigs) scene.add(rig.root);
+    wingmen.set(p.id, w);
+  }
+  const up = Math.max(0, jetsLeft(p) - 1);
+  const u = p.launchT > 0 ? 1 - p.launchT / FLEET.launchTime : 1;
+  const form = u * u * (3 - 2 * u);
+  const sinH = Math.sin(at.h);
+  const cosH = Math.cos(at.h);
+  const bank = v.rig.body.rotation.z;
+  const size = craftSize(p);
+  w.shade.value.copy(v.shade.value);
+  for (let i = 0; i < 2; i++) {
+    const rig = w.rigs[i];
+    if (i >= up) {
+      rig.root.visible = false;
+      if (i < w.up && dist < 120) {
+        // Shot out of the formation.
+        const c = w.at[i];
+        fx.blast(c.x, c.y + 0.6, c.z, true);
+        fx.burst(c.x, c.y + 0.7, c.z, ["#4a3d3a", "#ffb347", "#6a7c96", "#ff6a2e"], 22, 8, 12, 0.26);
+      }
+      continue;
+    }
+    const side = i === 0 ? 1 : -1;
+    const back = 1.4 * (i + 1) * (1 - form) + FLEET.wingBack * form + Math.sin(t * 0.9 + i * 2 + p.id) * 0.12 * form;
+    const out = side * (FLEET.wingSide + Math.sin(t * 0.7 + i * 3 + p.id) * 0.1) * form;
+    // Banked over, the wing on the inside of the turn drops and the other rises.
+    const lift = Math.sin(bank) * out * 0.7;
+    wingAt.set(at.x - sinH * back + cosH * out, at.y + lift + Math.sin(t * 2.3 + i * 2.1 + p.id) * 0.08 * form, at.z - cosH * back - sinH * out);
+    // Each lags the leader by a hair, so the flight breathes instead of moving as one.
+    if (u < 1 || w.at[i].distanceToSquared(wingAt) > 16) w.at[i].copy(wingAt);
+    else w.at[i].lerp(wingAt, Math.min(1, dt * 26));
+    rig.root.position.copy(w.at[i]);
+    rig.root.rotation.y = at.h;
+    rig.root.scale.setScalar(size);
+    rig.body.rotation.copy(v.rig.body.rotation);
+    rig.body.position.y = v.rig.body.position.y;
+    rig.root.visible = full && v.rig.root.visible;
+    if (!full) {
+      if (dist > TOKEN_RANGE) crowd.token(rig, w.at[i].x, w.at[i].y, w.at[i].z, at.h, w.shade.value.x, w.shade.value.y);
+      else crowd.body(v.key, rig, w.shade.value.x, w.shade.value.y);
+    }
+  }
+  w.up = up;
+}
+
+/** Keeps anything of a flight that isn't up this frame out of the picture. */
+function groundWingmen(): void {
+  for (const [id, w] of wingmen) {
+    const p = match.players[id];
+    if (p && p.craft === JETS && p.out <= 0 && views[id]?.shown && !staged) continue;
+    w.up = 0;
+    for (const rig of w.rigs) rig.root.visible = false;
+  }
+}
+
+/** A sunk ship: fires all along it, over on its side and down by the bow, and the sea closes over it. */
+function stepSink(v: PlayerView, dt: number): void {
+  const k = v.sink;
+  if (!k) return;
+  const r = v.rig;
+  k.t += dt;
+  const u = Math.min(1, k.t / 3);
+  const down = u * u;
+  r.root.position.set(k.x, WATER_Y - down * 7.5, k.z);
+  r.root.rotation.y = k.h;
+  r.body.position.y = 0;
+  r.body.rotation.set(0.5 * u, 0, -0.42 * u * (2 - u));
+  const sinH = Math.sin(k.h);
+  const cosH = Math.cos(k.h);
+  if (Math.random() < dt * 9 * (1.2 - u)) {
+    const along = (Math.random() - 0.5) * 8;
+    const [x, z] = [k.x + sinH * along, k.z + cosH * along];
+    fx.blast(x, WATER_Y + 1.4 - down * 2, z, true);
+    if (Math.hypot(x - camera.position.x, z - camera.position.z) < 60) shake = Math.max(shake, 0.14);
+  }
+  if (Math.random() < dt * 40) {
+    const along = (Math.random() - 0.5) * 9;
+    const side = (Math.random() - 0.5) * 3.4;
+    fx.burst(k.x + sinH * along + cosH * side, WATER_Y + 0.2, k.z + cosH * along - sinH * side, ["#ffffff", "#d8f6f7", "#9fe3f0"], 2, 2 + 3 * u, 9, 0.3);
+  }
+  if (k.t > 3) {
+    for (let i = 0; i < 3; i++) fx.burst(k.x, WATER_Y + 0.2, k.z, ["#ffffff", "#d8f6f7", "#9fe3f0"], 14, 5 + i * 2, 12, 0.34);
+    v.sink = undefined;
+    r.root.visible = false;
+  }
+}
+
+/** Where every shell in the air will come down, and your own deck gun's aim. */
+function shellMarks(t: number): void {
+  let n = 0;
+  if (!staged && phase === "play") {
+    for (const f of match.fires) {
+      if (f.style !== "mortar" || n >= 8) continue;
+      let to = shellLands.get(f.id);
+      if (!to) {
+        let { x, y, z, vy } = f;
+        for (let i = 0; i < 400 && (vy > 0 || y > surfaceHeight(x, z)); i++) {
+          x += f.vx * STEP;
+          z += f.vz * STEP;
+          vy -= tune.gravity * STEP;
+          y += vy * STEP;
+        }
+        shellLands.set(f.id, (to = { x, z }));
+        if (shellLands.size > 80) shellLands.delete(shellLands.keys().next().value!);
+        // Told as it's fired: whoever is under it has a second or two to move.
+        const me = myPlayer();
+        const under = me.out <= 0 && f.team !== me.team && Math.hypot(to.x - me.x, to.z - me.z) < FLEET.gunRadius + (me.def.ship ? FLEET.hullHalf : 1);
+        if (under && (me.craft === 0 || me.y - surfaceHeight(me.x, me.z) < FLEET.gunTall)) {
+          hud.call("SHELL INCOMING!", TEAMS[1].light);
+          sfx.incoming(0);
+        }
+      }
+      if (Math.hypot(to.x - camera.position.x, to.z - camera.position.z) > 110) continue;
+      const ring = (shellRings[n] ??= new LandRing(shellPaint[0]));
+      if (!ring.mesh.parent) scene.add(ring.mesh);
+      ring.mesh.material = shellPaint[f.team === myTeam() ? 0 : 1];
+      ring.lay(to.x, to.z, FLEET.gunRadius, surfaceHeight);
+      n++;
+    }
+  }
+  shellPaint[1].opacity = 0.65 + Math.sin(t * 13) * 0.3;
+  for (let i = n; i < shellRings.length; i++) shellRings[i].mesh.visible = false;
+  const me = myPlayer();
+  const aiming = phase === "play" && !staged && !hud.paused && me.out <= 0 && !!me.def.ship && deckAim.on;
+  if (!aiming) {
+    if (aimRing) aimRing.mesh.visible = false;
+    if (aimDots) aimDots.mesh.visible = false;
+    return;
+  }
+  if (!aimRing || !aimDots) {
+    aimRing = new LandRing(aimPaint);
+    aimDots = new ShellDots("#ffe28a");
+    scene.add(aimRing.mesh, aimDots.mesh);
+  }
+  const loaded = me.throwCd <= 0;
+  aimRing.mesh.material = loaded ? aimPaint : aimWaitPaint;
+  aimPaint.opacity = 0.82 + Math.sin(t * 9) * 0.16;
+  aimRing.lay(deckSpot.x, deckSpot.z, FLEET.gunRadius, surfaceHeight);
+  const at = { ...drawn(me) };
+  (aimDots.mesh.material as THREE.MeshBasicMaterial).color.set(loaded ? "#ffe28a" : "#c3ccd9");
+  aimDots.lay(shellPath({ x: at.x, y: at.y, z: at.z, heading: at.h }, deckSpot), tune.gravity, (t * 1.6) % 1);
+}
+
 /**
  * A plane boosting: the Jet Raven's afterburners light, the Glide Fish shoots a water jet and streams little trails
  * from its tail and fin tips, the Eagle and the Bat stream wind off their wing tips (and hold their wings out, see
@@ -4977,7 +5678,7 @@ function sideGun(v: PlayerView, gun: THREE.Object3D, body: THREE.Object3D, p: Pl
  */
 function boostLook(v: PlayerView, p: Match["players"][number], t: number, dt: number, dist: number): void {
   const on = p.boostOn && p.out <= 0;
-  const look = BOOST_LOOK[p.def.id];
+  const look = BOOST_LOOK[lookOf(p.def)];
   const k = (v.boostK = Math.max(0, Math.min(1, (v.boostK ?? 0) + (on ? dt * 6 : -dt * 4))));
   if (on && !v.boosting) {
     const dx = p.x - camera.position.x;
@@ -5342,6 +6043,24 @@ function drawFrame(now: number): void {
   else dogCam.reset();
   if (phase === "play" && !settings.reduceMotion) blastView.update(dt, me.out <= 0 && me.stun <= 0 && !controls.fire);
   else blastView.reset();
+  if (phase === "title" || phase === "select") deckCam.reset();
+  else if (!podium) {
+    deckSpot.lerp(camTarget.set(deckAim.x, surfaceHeight(deckAim.x, deckAim.z), deckAim.z), deckAim.on ? Math.min(1, dt * 22) : 0);
+    const e = deckEye;
+    camera.getWorldDirection(camFwd);
+    // What it was looking at, a fair way out in front.
+    const reach = Math.max(8, Math.min(40, camera.position.distanceTo(camLook)));
+    [e.x, e.y, e.z] = [camera.position.x, camera.position.y, camera.position.z];
+    [e.tx, e.ty, e.tz] = [e.x + camFwd.x * reach, e.y + camFwd.y * reach, e.z + camFwd.z * reach];
+    // Pushing off, launching or a hit that knocks you out ends the watching.
+    watchShell = me.def.ship && me.out <= 0 && !settings.reduceMotion && Math.hypot(controls.steerX, controls.steerY) < 0.35 ? Math.max(0, watchShell - dt) : 0;
+    if (deckCam.update(dt, me, e, me.x, me.z, (deckAim.on || watchShell > 0) && !hud.paused, craftLost, settings.reduceMotion)) {
+      // Back aboard: the usual view starts over from behind the ship, and the picture sweeps there from where it was.
+      camYaw = me.heading;
+      placeCamera(1);
+      craftLost = false;
+    }
+  }
   shake = Math.max(0, shake - dt * TRAUMA_DECAY);
   kick.update(dt);
   const t = now / 1000;
@@ -5401,13 +6120,15 @@ function drawFrame(now: number): void {
   }
   // The view widens a little with speed and more on Turbo, for a rush.
   fovKick = Math.max(0, fovKick - dt * 14);
+  scopeKick = Math.max(0, scopeKick - dt * 4.5);
   // The view widens with speed and kicks on big moments, unless Reduce motion holds it steady.
   const runFov = phase === "play" && !settings.reduceMotion ? baseFov + Math.max(chase * CHASE_FOV, Math.min(6, Math.max(0, me.speed) * 0.3)) + (me.turboT > 0 ? 3 : 0) + SURGE.fov * surge.x * (settings.calm ? 0.5 : 1) + (me.boostOn ? 7 : 0) + (flies(me.def) ? rush.strength * 5 : 0) + fovKick * (settings.calm ? 0.4 : 1) : baseFov;
   // The sniper view zooms in to well under half the usual width.
   const flyFov = runFov * dogCam.lens;
-  const wantFov = flyFov + (baseFov * (me.def.weapon === "belly" ? 0.72 : 0.42) - flyFov) * scopeK;
+  const jolt = settings.reduceMotion ? 0 : scopeKick * scopeKick * (settings.calm ? 3 : 7);
+  const wantFov = flyFov + (baseFov * (me.def.weapon === "belly" ? 0.72 : 0.42) + jolt - flyFov) * scopeK;
   if (Math.abs(wantFov - camera.fov) > 0.05) {
-    camera.fov += (wantFov - camera.fov) * Math.min(1, dt * (4 + 10 * Math.min(1, surge.x) + 14 * dogCam.punch));
+    camera.fov += (wantFov - camera.fov) * Math.min(1, dt * (4 + 10 * Math.min(1, surge.x) + 14 * dogCam.punch + 26 * scopeKick));
     camera.updateProjectionMatrix();
     setInkScale(camera.fov, viewRect.height);
   }
@@ -5855,7 +6576,7 @@ const SPECIALS = new Set(["grenade", "roar", "escortSpawn", "healFlagPlant", "tu
 
 /** Something happened in the match: did it do what a tip asks? */
 function coachSaw(e: Match["events"][number], mineId: number, mt: 0 | 1): void {
-  if (net || coach.finished) return;
+  if (net || (coach.finished && e.kind !== "craft")) return;
   const p = (e as { player?: number }).player;
   const tips: Tip[] = [];
   if (e.kind === "grab" && p === mineId) tips.push("grab");
@@ -5864,6 +6585,7 @@ function coachSaw(e: Match["events"][number], mineId: number, mt: 0 | 1): void {
   else if (e.kind === "return" && e.team === mt) tips.push("save");
   else if (e.kind === "hopBoost" && p === mineId) tips.push("hop");
   else if (e.kind === "dive" && p === mineId) tips.push("dive");
+  else if (e.kind === "craft" && p === mineId) tips.push(e.how === "launch" ? "launch" : "aboard");
   if (SPECIALS.has(e.kind) && p === mineId) tips.push("special");
   if (ATTACKS.has(e.kind) && p === mineId) tips.push("fire");
   let learned = false;
@@ -5887,6 +6609,8 @@ const coachView: CoachView = {
   pickSpawn: false,
   zoneNear: false,
   waveBreak: false,
+  deckReady: false,
+  flyingOut: false,
 };
 /** When you went into deep water (a land rider) or onto land (a water rider), or -1. */
 let wetSince = -1;
@@ -5912,7 +6636,7 @@ const aimMark = new THREE.Group();
 function updateAim(t: number): void {
   const me = myPlayer();
   const w = me.def.weapon;
-  const can = phase === "play" && !hud.paused && settings.aimAssist && me.out <= 0 && me.def.cls !== "air" && w !== "bash" && w !== "sword" && w !== "shotgun";
+  const can = phase === "play" && !hud.paused && settings.aimAssist && me.out <= 0 && me.def.cls !== "air" && w !== "bash" && w !== "sword" && w !== "shotgun" && w !== "mortar";
   const a = can ? aimTarget(match, me) : null;
   aimMark.visible = !!a;
   if (!a) return;
@@ -6072,7 +6796,7 @@ function showBomberScope(me: Player, live: boolean): void {
     y: cross?.y ?? viewRect.top + viewRect.height / 2,
     rect: viewRect,
     // As wide as what the round takes in when it lands.
-    ring: (((big ? tune.bigShotRadius : 1.1) / Math.max(4, look.d)) / Math.tan((camera.fov * Math.PI) / 360)) * (viewRect.height / 2),
+    ring: (((big ? tune.bigShotRadius : tune.snipeRadius) / Math.max(4, look.d)) / Math.tan((camera.fov * Math.PI) / 360)) * (viewRect.height / 2),
     steady: big,
     onTarget: false,
     range: `${Math.round(look.d)} m`,
@@ -6106,7 +6830,7 @@ function updateThreats(t: number): void {
   const me = myPlayer();
   if (phase === "play" && !hud.paused && me.out <= 0) {
     for (const f of match.fires) {
-      if (f.team === me.team || f.style === "nuke") continue;
+      if (f.team === me.team || f.style === "nuke" || f.style === "mortar") continue;
       if (f.bomb || f.healCluster) {
         // Where it will come down.
         let x = f.x;
@@ -6231,7 +6955,7 @@ function updateWaypoint(): void {
 }
 
 function updateCoach(): void {
-  if (net || coach.finished || match.over || hud.paused) {
+  if (net || (coach.finished && !isCarrier(myPlayer())) || match.over || hud.paused) {
     hud.coach(null);
     return;
   }
@@ -6243,11 +6967,13 @@ function updateCoach(): void {
   coachView.time = t;
   coachView.mode = match.mode;
   coachView.carrying = me.carrying >= 0;
-  coachView.theirFlagNear = match.flags.some((f) => f.owner !== mt && f.state !== "carried" && Math.hypot(f.x - me.x, f.z - me.z) < 35);
+  coachView.theirFlagNear = !me.def.ship && match.flags.some((f) => f.owner !== mt && f.state !== "carried" && Math.hypot(f.x - me.x, f.z - me.z) < 35);
   coachView.rivalNear = up && rivalWithin(16);
   coachView.hasItem = me.item !== null;
   coachView.ourFlagTaken = match.flags.some((f) => f.owner === mt && f.state === "carried");
-  coachView.specialReady = up && !!me.def.ability && me.specialCd <= 0 && t > 6 && rivalWithin(22);
+  coachView.deckReady = up && !!me.def.ship && me.specialCd <= 0 && t > 7 && me.scopeT <= 0;
+  coachView.flyingOut = up && me.craft > 0 && me.launchT <= 0 && me.carrying < 0;
+  coachView.specialReady = up && !!me.def.ability && !me.def.ship && me.specialCd <= 0 && t > 6 && rivalWithin(22);
   // A land rider wading, or a water rider crawling on land: a moment after it starts.
   wetSince = up && me.def.cls === "land" && me.medium === "water" && !match.field.lava ? (wetSince < 0 ? t : wetSince) : -1;
   coachView.deepWater = wetSince >= 0 && t - wetSince > 1.2;
@@ -6278,17 +7004,17 @@ function updateCoach(): void {
 /** Your buttons' names for the tips, with the key or pad button when you're using one. */
 function coachNames(me: Player): ButtonNames {
   const ability = me.def.ability;
-  const special = ability === "grenade" ? "GRENADE" : ability === "roar" ? "ROAR" : ability === "escort" ? "ESCORT" : ability === "healflag" ? "HEAL FLAG" : ability === "aaturret" ? "TURRET" : ability === "flares" ? "FLARES" : ability === "shieldbash" ? "SHIELD (hold it, slide up to bash)" : ability === "gunswap" ? "SNIPER" : "Your special";
+  const special = ability === "grenade" ? "GRENADE" : ability === "roar" ? "ROAR" : ability === "escort" ? "ESCORT" : ability === "healflag" ? "HEAL FLAG" : ability === "aaturret" ? "TURRET" : ability === "flares" ? "FLARES" : ability === "shieldbash" ? "SHIELD (hold it, slide up to bash)" : ability === "gunswap" ? "SNIPER" : ability === "launch" ? "HELI" : "Your special";
   const tag = (a: Action, name: string) => {
     const d = controls.device;
     const code = d === "pad" ? padBinds()[a][0] : d === "keys" ? keyBinds()[a][0] : undefined;
     return code === undefined ? name : `${name} (${typeof code === "number" ? padLabel(code) : keyLabel(code)})`;
   };
   return {
-    fire: tag("fire", fireName(me.def.id)),
+    fire: tag("fire", me.def.ship ? "MORTAR (hold to aim, let go to fire)" : me.craft === HELI ? "ROCKETS" : me.craft === JETS ? "GUNS" : fireName(me.def.id)),
     item: tag("item", "ITEM"),
     special: tag("special", special),
-    jump: tag("jump", me.def.special === "jetmissile" ? "MISSILE" : me.def.special === "groundmissile" ? "ROCKETS" : me.def.cls === "air" ? "BOMB" : "JUMP"),
+    jump: tag("jump", me.def.ship ? "JETS" : me.def.special === "recall" ? "SHIP" : me.def.special === "jetmissile" ? "MISSILE" : me.def.special === "groundmissile" ? "ROCKETS" : me.def.cls === "air" ? "BOMB" : "JUMP"),
     dive: tag("dive", me.def.smoke ? "SMOKE" : me.def.blade ? "BLADE" : "DIVE"),
   };
 }
@@ -6395,11 +7121,12 @@ function startPodium(winner: 0 | 1, head: { title: string; color: string; line: 
     for (const o of v.casters) o.castShadow = true;
     v.casting = true;
     v.rig.root.visible = false;
-    return { p, v, pose: { ...p }, landed: false, winner: p.team === winner };
+    // (A carrier's captain takes the stand with the ship, whatever they were flying at the whistle.)
+    return { p, v, pose: { ...p, def: ANIMALS[p.def.id], craft: 0 }, landed: false, winner: p.team === winner };
   });
   const cards = top.map((p) => ({
     name: p.id === mineId ? (mine === "You" ? "YOU" : mine) : nameOf(p.id),
-    animal: p.def.name,
+    animal: ANIMALS[p.def.id].name,
     team: visTeam(p.team),
     score: p.score,
     kos: p.kos,
@@ -6484,7 +7211,7 @@ function posePodium(run: PodiumRun, t: number, dt: number): void {
     if (since < 0) return;
     const [x, z] = podiumSpot(stage, rank, dist, camera.fov, camera.aspect);
     const ground = podiumGround(x, z);
-    const fly = flies(c.p.def);
+    const fly = flies(pose.def);
     const k = Math.min(1, since / PODIUM_DROP);
     pose.x = x;
     pose.z = z;
@@ -7105,7 +7832,7 @@ function guestDraw(n: GuestNet, now: number, dt: number): void {
   if (at) applySnap(match, at.a, at.b, at.k, id);
   for (const p of match.players) if (p.id !== id) pin(p);
   // Anyone the host put on a new ride gets its model here too (a no-op for everyone else).
-  for (const p of match.players) if (views[p.id] && views[p.id].animal !== p.def.id) swapPlayerView(p.id);
+  for (const p of match.players) if (views[p.id] && views[p.id].animal !== modelOf(p)) swapPlayerView(p.id);
   updateMissileLock(match);
   const due = n.queue.due(t);
   if (due.length) {
@@ -7546,7 +8273,7 @@ const preload = new IdleQueue(
 );
 // The riders' pictures for the pick screen first (which builds them in your colors on the way).
 preload.add(...ANIMAL_IDS.map((id) => () => setPortrait(id, shootPortrait(renderer, id, TEAMS[0].color))));
-preload.add(...ANIMAL_IDS.map((id) => () => void prepareAnimal(id, TEAMS[1].color)));
+preload.add(...[...ANIMAL_IDS, ...FLEET_MODELS].map((id) => () => void prepareAnimal(id, TEAMS[1].color)));
 // The first screen is up and drawn: tell the play page how long the start took (a number only; see ready.ts).
 requestAnimationFrame(() => requestAnimationFrame(() => void reportReady("flag-catch")));
 
