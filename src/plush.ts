@@ -198,13 +198,18 @@ void RE_Direct_Toon( const in IncidentLight directLight, const in vec3 geometryP
 	// Light that went into the felt comes back out warm, just past the edge.
 	irradiance += plush * vec3( 0.2, 0.07, 0.02 ) * w * ( 1.0 - w ) * 4.0;
 	// Each soft form has a bright, warm core where it faces the sun, falling off toward its edges.
-	irradiance += plush * vec3( 0.16, 0.13, 0.09 ) * w * w * w;
+	irradiance += plush * vec3( 0.07, 0.06, 0.05 ) * w * w * w;
 	// Deeper toward the creases, so a chin, an armpit or a mane's edge sits in soft shade.
+	// The shade there is cool, against the warm sun, so a pale chin and a pale chest stay two shapes.
 	float occ = pow( vOcc, 1.5 );
-	irradiance *= mix( 1.0, occ, 0.85 );
+	irradiance *= mix( vec3( 1.0 ), mix( vec3( occ ), occ * vec3( 0.8, 0.88, 1.08 ), plush * ( 1.0 - occ ) ), mix( 0.85, 1.0, plush ) );
 	// Pale fur in full sun eases off before it burns out to plain white.
-	vec3 felt = irradiance * directLight.color * BRDF_Lambert( material.diffuseColor );
-	felt /= 1.0 + plush * 0.95 * max( max( felt.r, max( felt.g, felt.b ) ) - 0.45, 0.0 );
+	// Its color shows through the yellow of the sun: soft coats take a third of that tint off.
+	vec3 sun = mix( directLight.color, vec3( dot( directLight.color, vec3( 0.3, 0.59, 0.11 ) ) ), plush * 0.35 );
+	vec3 felt = irradiance * sun * BRDF_Lambert( material.diffuseColor );
+	// (Pale fur only: a strong color, with one channel low, keeps its full glow.)
+	float pale = 0.35 * max( felt.r, max( felt.g, felt.b ) ) + 0.65 * min( felt.r, min( felt.g, felt.b ) );
+	felt /= 1.0 + plush * 1.5 * max( pale - 0.3, 0.0 );
 	reflectedLight.directDiffuse += felt;
 	float lit = ( 1.0 - vInk ) * step( 0.0, nl + 0.2 );
 	// Fuzz catches the light toward the silhouette, in the coat's own color, paler.
@@ -212,7 +217,7 @@ void RE_Direct_Toon( const in IncidentLight directLight, const in vec3 geometryP
 	float edge = pow( 1.0 - nv, 2.2 );
 	// (Its own hue, lit up: a white sheen in a yellow sun would turn a dark coat brown.)
 	vec3 hue = material.diffuseColor / max( max( material.diffuseColor.r, max( material.diffuseColor.g, material.diffuseColor.b ) ), 0.02 );
-	reflectedLight.directDiffuse += plush * edge * ( 0.3 + 0.7 * w ) * vOcc * ( 1.0 - vInk ) * directLight.color * mix( material.diffuseColor, hue, 0.4 ) * 0.16;
+	reflectedLight.directDiffuse += plush * edge * ( 0.3 + 0.7 * w ) * vOcc * ( 1.0 - vInk ) * directLight.color * mix( material.diffuseColor, hue, 0.4 ) * 0.13;
 	// A soft highlight on plastic, a small wet one on eyes and noses.
 	vec3 h = normalize( directLight.direction + geometryViewDir );
 	float nh = max( dot( geometryNormal, h ), 0.0 );

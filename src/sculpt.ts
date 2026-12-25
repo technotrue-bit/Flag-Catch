@@ -347,7 +347,7 @@ export function sculpt(parts: readonly SculptPart[], cell = SCULPT_CELL, blend =
     let sf = 0;
     let fl = 0;
     for (let s = 0; s < shapes.length; s++) {
-      const w = Math.exp(-(dist[s] - near) / 0.02);
+      const w = Math.exp(-(dist[s] - near) / 0.012);
       wsum += w;
       const { color, tip } = parts[s];
       const run = runs[s];

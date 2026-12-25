@@ -231,3 +231,36 @@ How each round is judged: frames are shot headless at High graphics with the HUD
 - **Cost:** no extra draws. Triangles against round 22: wolf +5.9% (its tail), panther +0.1%, croc +1.7%. Drawing each alone at an iPhone's size in software on Normal is the same within the noise, from the game's camera: wolf 24.6 ms against 25.7 and croc 21.0 against 20.5 (one run each), panther 22.0 against 21.3 (three runs each). Not timed on a real phone.
 - **Checks:** `npm run check` passes on latest main (70a9c56): 119 files, 1,081 tests.
 - **For next time:** High's fur as a short, dense, even pile (now asked for four rounds running). Then feathers: a felt surface for the penguin and the birds, rounder flippers and beaks, and a clean edge to its white belly.
+
+## Round 24: a short, dense pile and stitched mouths
+
+- **Changed:**
+  - High's fur is a fifth shorter and made of finer, rounder locks (58 to a meter, was 34), with about a third less light and dark between them and less tilt in the light. It reads as velvet over smooth, round forms, where it was streaks and scales. Phones' painted pile is calmer too, by about a quarter.
+  - The lion's, wolf's and panther's mouths are a dark stitch in a soft crease, joined to the nose, where they were dark tubes stuck on the muzzle.
+- **How:** the mouth is drawn into the skin and the fur by the face shader (`mouthLine` in `src/face.ts`). The mark that says "this is a face" now also says how high the mouth is, so it needs no new data and two fewer parts a head.
+- **Ship gate (vs round 23, the wolf's face on a phone at Normal and the lion up close on High):** won both, mostly on the mouth. On the old lion: "a heavy, near-black, hard-edged w sitting on the muzzle ... like a stuck-on moustache ... also clean up the grainy, speckled fur edge around the mane and arms."
+- **Bar gate (the wolf against the corgi, the lion against the tiger, both on High):** lost both. The mouth isn't mentioned any more.
+  - The wolf: "The cream muzzle, cheeks, chest and arm merge into one hazy, lumpy mass with no clean colour blocking or contact shadow ... Pull back the key light and bloom, separate head, collar, arm and belly with crisp marking boundaries and soft occlusion."
+  - The lion: "a cluster of smooth, inflated orange lobes with a blurry, stretched fur texture and a thin halo at the edge ... layered, directional fur tufts that break the silhouette, add root-to-tip value variation and deeper occlusion between clumps, and cut the over-saturated yellow-orange glow."
+- **Cost:** draw calls the same as main (lion and wolf 7, mammoth 6, panther 5). Triangles on Normal: lion 41,470 (main 41,758), wolf 35,868 (36,156), panther 22,838 (23,126), mammoth 56,430 (the same). Drawing each alone at an iPhone's size in software, the times are within the noise on Normal and on High (one run each). Not timed on a real phone.
+- **Shimmer:** creeping the camera by fractions of a pixel on Normal, from the game's camera, the lion's pixels move by 2.6 levels of 255 on the body and 3.8 on the mane, against 3.2 and 3.4 on main. On High it's the same from there, and less close up.
+- **Checks:** `npm run check` passes on latest main (24e5755): 119 files, 1,082 tests.
+- **For next time:** the light on the animals, not the fur. Three judges running have said the warm key light and glow wash the forms together, so: less glow on pale fur, deeper contact shade under chins and arms, and crisper edges between markings. The sun and the glow belong to other lanes, so only the coat's own response to them.
+
+## Round 25: coats that keep their own color in the sun
+
+- **Why:** three bar judges running said the warm light washes the animals' shapes into one mass.
+- **Changed (every soft animal, every graphics level, in `src/plush.ts`):**
+  - A coat takes a third of the sun's yellow tint off, so grey fur is grey again.
+  - The shade under chins and arms and between tufts is a little deeper, and cool against the warm light.
+  - Pale fur eases off sooner in full sun, but a strong color keeps its full glow. The first try eased both and turned the lion ochre.
+  - The warm bright spot in the middle of each round form is half as strong.
+  - Markings meet at a crisper edge, and the lion's mane runs from a deeper rust to a lighter orange tip.
+- **Ship gate (vs round 24, the lion on a phone at Normal and the wolf up close on High):** won both. On the old lion: "one flat, oversaturated orange mass. The lobes merge into each other ... like moulded vinyl." On the old wolf: "washed into a muddy warm beige-brown, so the grey crown, cream cheeks, body and dark ear tips run together."
+- **The rest of the cast** (penguin, croc, bird, eagle, panther, mammoth, axolotl, raven) was looked at on Normal by day, and the lion at sunset. None looked wrong.
+- **Bar gate (the wolf against the corgi, the lion against the tiger, both on High):** lost both.
+  - The wolf: "The cheek ruffs, scarf, arms and torso melt into one lumpy grey-cream mass ... Rebuild it as one big, simple head shape over a bean body, with crisp fur-colour boundaries, clear occlusion under the chin and arms, and smaller eyes seated in the fur."
+  - The lion: "a cluster of smooth, inflated orange balloons with a thin blurry fuzz on the edge ... Replace the lobes with layered, directional tufts that have visible clumping, a broken silhouette and root-to-tip value change."
+- **Cost:** the same triangles and draw calls as main on Normal (lion 41,470 and 7, wolf 35,868 and 7); High wears the same shapes. Drawing each alone at an iPhone's size in software from the game's camera: on Normal, lion 25.7 ms against 25.3 (one run each) and wolf 26.4 against 25.5 (three each); on High, lion 80.5 against 81.3 and wolf 67.7 against 66.1. The wolf's runs overlap, so that's within the noise. Not timed on a real phone.
+- **Checks:** `npm run check` passes on latest main (1487030): 119 files, 1,082 tests.
+- **For next time:** shape, not surface. The wolf's head is busy with parts: fewer, bigger tufts on one simple head over a bean-shaped body. Then smaller tufts at the ends of the lion's big clumps, to break their round outlines.

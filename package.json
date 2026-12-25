@@ -1,14 +1,14 @@
 {
   "name": "flag-pop",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.2.0",
   "type": "module",
   "description": "FLAG POP: fast, colorful 3D capture the flag, Horde defense, and 128v128 Conquest Control.",
   "scripts": {
     "dev": "vite --port 3000",
     "build": "tsc --noEmit && vite build && node scripts/make-bundle.mjs",
     "build:portal": "tsc --noEmit && VITE_PORTAL=1 vite build --outDir dist-portal",
-    "build:app": "tsc --noEmit && VITE_PORTAL=1 VITE_APP=1 vite build --outDir dist-app",
+    "build:app": "tsc --noEmit && VITE_PORTAL=1 VITE_APP=1 vite build --outDir dist-app && rm -rf dist-app/assets/aistudio",
     "ios:sync": "npm run build:app && cap sync ios",
     "ios:open": "cap open ios",
     "typecheck": "tsc --noEmit",
@@ -19,7 +19,10 @@
   },
   "dependencies": {
     "@capacitor/core": "^9.2.0",
+    "@capacitor/filesystem": "^9.0.0",
+    "@capacitor/haptics": "^9.0.0",
     "@capacitor/preferences": "^9.0.2",
+    "@capacitor/share": "^9.0.3",
     "@supabase/realtime-js": "2.118.0",
     "three": "^0.182.0"
   },
