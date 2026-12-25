@@ -110,6 +110,15 @@ export interface PodiumCard {
   medic: boolean;
 }
 
+export interface PodiumTauntOption {
+  label: string;
+  onTaunt: () => string | void;
+}
+
+export interface PodiumOverlayOpts {
+  taunt?: PodiumTauntOption;
+}
+
 export interface PodiumOverlay {
   readonly el: HTMLElement;
   /** Show place `rank`'s card. */
@@ -118,6 +127,8 @@ export interface PodiumOverlay {
   place(rank: number, x: number, y: number): void;
   /** How long until it moves on by itself, 0 to 1 of the wait gone. */
   wait(k: number): void;
+  /** Update the Top-3 taunt button label if present. */
+  setTauntLabel?(label: string): void;
   remove(): void;
 }
 
@@ -147,14 +158,21 @@ const CSS = `
 .fc-podium .card .stats div+div{border-left:2px solid rgba(43,35,64,.12)}
 .fc-podium .card .stats b{display:block;font-weight:900;font-size:clamp(14px,1.6vw,19px);line-height:1.1}
 .fc-podium .card .stats small{display:block;font-size:9px;font-weight:800;opacity:.66}
-.fc-podium .go{position:absolute;right:max(16px,env(safe-area-inset-right));bottom:max(14px,env(safe-area-inset-bottom));padding:10px 24px 11px;border-radius:999px;border:3.5px solid var(--ink);background:repeating-linear-gradient(-55deg,rgba(255,255,255,.17) 0 10px,rgba(255,255,255,0) 10px 22px),linear-gradient(180deg,#ffe46b 0%,#ffc61f 58%,#ffad0f 100%);color:var(--ink);font-family:"Bricolage Grotesque","Plus Jakarta Sans",system-ui,sans-serif;font-weight:900;font-size:19px;letter-spacing:1px;cursor:pointer;box-shadow:inset 0 3px 0 rgba(255,255,255,.6),0 5px 0 var(--ink);overflow:hidden;opacity:0;transition:opacity .4s}
-.fc-podium .go.on{opacity:1}
+.fc-podium .actions{position:absolute;right:max(16px,env(safe-area-inset-right));bottom:max(14px,env(safe-area-inset-bottom));display:flex;align-items:center;gap:10px;opacity:0;transition:opacity .4s}
+.fc-podium .actions.on{opacity:1}
+.fc-podium .taunt{display:inline-flex;align-items:center;gap:8px;padding:10px 18px 11px;border-radius:999px;border:3.5px solid var(--ink);background:linear-gradient(180deg,#9b8cff 0%,#6f5bf6 100%);color:#fff;font-family:"Bricolage Grotesque","Plus Jakarta Sans",system-ui,sans-serif;font-weight:900;font-size:17px;letter-spacing:.6px;cursor:pointer;box-shadow:inset 0 3px 0 rgba(255,255,255,.35),0 5px 0 var(--ink);white-space:nowrap}
+.fc-podium .taunt:active{transform:translateY(2px)}
+.fc-podium .taunt kbd{display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:22px;padding:0 5px;border-radius:6px;background:var(--ink);color:#ffe46b;font-family:inherit;font-size:12px;line-height:1}
+.fc-podium .go{position:relative;padding:10px 24px 11px;border-radius:999px;border:3.5px solid var(--ink);background:repeating-linear-gradient(-55deg,rgba(255,255,255,.17) 0 10px,rgba(255,255,255,0) 10px 22px),linear-gradient(180deg,#ffe46b 0%,#ffc61f 58%,#ffad0f 100%);color:var(--ink);font-family:"Bricolage Grotesque","Plus Jakarta Sans",system-ui,sans-serif;font-weight:900;font-size:19px;letter-spacing:1px;cursor:pointer;box-shadow:inset 0 3px 0 rgba(255,255,255,.6),0 5px 0 var(--ink);overflow:hidden;white-space:nowrap}
 .fc-podium .go i{position:absolute;left:0;bottom:0;height:5px;background:var(--ink);opacity:.4;width:0}
 @media (max-width:539px){
 .fc-podium .top{top:max(18px,env(safe-area-inset-top))}
 .fc-podium .card{padding:7px 6px 6px}
 .fc-podium .card .kind{display:none}
-.fc-podium .go{right:50%;transform:translateX(50%);bottom:max(8px,env(safe-area-inset-bottom));padding:7px 22px 8px;font-size:17px}
+.fc-podium .actions{right:auto;left:50%;transform:translateX(-50%);bottom:max(8px,env(safe-area-inset-bottom));gap:8px;max-width:calc(100vw - 16px)}
+.fc-podium .taunt{padding:7px 14px 8px;font-size:14px}
+.fc-podium .taunt kbd{display:none}
+.fc-podium .go{padding:7px 18px 8px;font-size:16px}
 }
 @media (max-height:520px){
 .fc-podium .top span{margin-top:6px;padding:3px 12px 4px}
@@ -169,6 +187,8 @@ const CSS = `
 .fc-podium .card .stats{padding:2px 1px 3px;border-radius:9px}
 .fc-podium .card .stats b{font-size:12px}
 .fc-podium .card .stats small{font-size:7.5px}
+.fc-podium .actions{bottom:max(8px,env(safe-area-inset-bottom));gap:8px}
+.fc-podium .taunt{padding:6px 13px 7px;font-size:13px}
 .fc-podium .go{padding:6px 18px 7px;font-size:15px}
 }
 `;
@@ -189,6 +209,7 @@ export function buildPodiumOverlay(
   cards: readonly PodiumCard[],
   head: { title: string; color: string; line: string },
   onContinue: () => void,
+  opts?: PodiumOverlayOpts,
 ): PodiumOverlay {
   if (!styled) {
     const st = document.createElement("style");
@@ -240,11 +261,35 @@ export function buildPodiumOverlay(
     return { card, x: NaN, y: NaN };
   });
 
+  const actions = add("div", "actions", el);
+  let tauntSpan: HTMLElement | null = null;
+  let onKeyDown: ((e: KeyboardEvent) => void) | null = null;
+  if (opts?.taunt) {
+    const tauntOpt = opts.taunt;
+    const tauntBtn = navigable(add("div", "taunt", actions), { press: "down" });
+    tauntSpan = add("span", "", tauntBtn);
+    tauntSpan.textContent = tauntOpt.label;
+    add("kbd", "", tauntBtn).textContent = "T";
+    const fireTaunt = (e?: Event) => {
+      e?.stopPropagation();
+      const nextLabel = tauntOpt.onTaunt();
+      if (typeof nextLabel === "string" && tauntSpan) tauntSpan.textContent = nextLabel;
+    };
+    tauntBtn.addEventListener("pointerdown", fireTaunt);
+    onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "t" || e.key === "T") {
+        e.preventDefault();
+        fireTaunt();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+  }
+
   // A or Enter presses it, and so do B or Escape: there's nothing to go back to.
-  const go = navigable(add("div", "go", el), { press: "down", primary: true, back: true });
+  const go = navigable(add("div", "go", actions), { press: "down", primary: true, back: true });
   go.textContent = "CONTINUE ▸";
   const bar = add("i", "", go);
-  window.setTimeout(() => go.classList.add("on"), 900);
+  window.setTimeout(() => actions.classList.add("on"), 900);
   let done = false;
   const finish = (e?: Event) => {
     e?.stopPropagation();
@@ -283,7 +328,11 @@ export function buildPodiumOverlay(
     wait(k) {
       bar.style.width = `${Math.round(Math.min(1, Math.max(0, k)) * 100)}%`;
     },
+    setTauntLabel(label) {
+      if (tauntSpan) tauntSpan.textContent = label;
+    },
     remove() {
+      if (onKeyDown) window.removeEventListener("keydown", onKeyDown);
       el.remove();
     },
   };

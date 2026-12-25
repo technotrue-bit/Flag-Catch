@@ -143,7 +143,25 @@ import { buildHat, danceAt, seatHat, spinHat, TRAILS } from "./cosmetics";
 import { openBook } from "./book";
 import { openDailyChallenges } from "./challenges-ui";
 import { openPhoto, type PhotoMode } from "./photo";
-import { PODIUM_SLOTS, buildPodiumOverlay, podiumDistance, podiumGround, podiumSpot, podiumStage, topPlayers, type PodiumOverlay, type PodiumStage } from "./podium";
+import { PODIUM_SLOTS, buildPodiumOverlay, podiumDistance, podiumGround, podiumSpot, podiumStage, topPlayers, type PodiumOverlay, type PodiumStage , type PodiumCard } from "./podium";
+import {
+  MatchReplayRecorder,
+  PlayOfThePopRunner,
+  PodiumBurstPool,
+  REPLAY_EVT_CAPTURE,
+  REPLAY_EVT_FLAG_BURST,
+  REPLAY_EVT_KO,
+  TAUNT_DANCE_LABELS,
+  applyPodiumTaunt,
+  attachPodiumHat,
+  disposePodiumHat,
+  resolveTop3Cosmetics,
+  type PodiumTauntSlot,
+  type ReplayActorSample,
+  type ReplayFlagSample,
+  type ReplayPoseInput,
+  type ReplaySceneHost,
+} from "./podium-replay";
 import { setSetting } from "./settings";
 import { WORLDS, worldById } from "./worlds";
 import { type World, buildWorld } from "./world";
@@ -641,16 +659,104 @@ const beamLinks = new Map<number, { target: number; age: number; snapT: number; 
  * (`staged`), so only the five stand on the field.
  */
 interface PodiumRun {
+  phase: "replay" | "podium";
+  replay: PlayOfThePopRunner<PlayerView> | null;
+  bursts: PodiumBurstPool;
   stage: PodiumStage;
   /** Each place's player, its animal and a stand-in for it that animate() poses, best first. */
-  cast: Array<{ p: Match["players"][number]; v: PlayerView; pose: Match["players"][number]; landed: boolean; winner: boolean }>;
-  overlay: PodiumOverlay;
-  /** Seconds it's been up. */
+  cast: Array<{
+    p: Match["players"][number];
+    v: PlayerView;
+    pose: Match["players"][number];
+    landed: boolean;
+    winner: boolean;
+    taunt: PodiumTauntSlot | null;
+  }>;
+  overlay: PodiumOverlay | null;
+  head: { title: string; color: string; line: string };
+  cards: PodiumCard[];
+  humanTop3Idx: number;
+  /** Seconds the podium lineup has been up. */
   age: number;
+  /** Extra wait seconds granted when the player fires live Top-3 taunts. */
+  bonusWait: number;
   /** What comes after it: the results card. */
   next: () => void;
 }
 let podium: PodiumRun | null = null;
+const ANIMAL_INDEX = new Map<string, number>(ANIMAL_IDS.map((id, i) => [id, i]));
+const replayRecorder = new MatchReplayRecorder();
+const replayActorPool: Array<{
+  id: number;
+  animalIdx: number;
+  team: number;
+  x: number;
+  y: number;
+  z: number;
+  heading: number;
+  speed: number;
+  steer: number;
+  alive: boolean;
+  hasFlag: boolean;
+  boost: boolean;
+  medic: boolean;
+  craft: number;
+}> = [];
+const replayFlagPool: Array<{
+  x: number;
+  y: number;
+  z: number;
+  carrierId: number;
+  team: 0 | 1;
+  active: boolean;
+}> = [];
+function sampleReplayFrame(): void {
+  const players = match.players;
+  const n = Math.min(players.length, 24);
+  while (replayActorPool.length < n) {
+    replayActorPool.push({
+      id: 0, animalIdx: 0, team: 0, x: 0, y: 0, z: 0,
+      heading: 0, speed: 0, steer: 0, alive: false,
+      hasFlag: false, boost: false, medic: false, craft: 0,
+    });
+  }
+  replayActorPool.length = n;
+  for (let i = 0; i < n; i++) {
+    const p = players[i];
+    const s = replayActorPool[i];
+    s.id = p.id;
+    s.animalIdx = ANIMAL_INDEX.get(p.def.id) ?? 0;
+    s.team = visTeam(p.team);
+    s.x = p.x;
+    s.y = p.y;
+    s.z = p.z;
+    s.heading = p.heading;
+    s.speed = p.speed;
+    s.steer = 0;
+    s.alive = p.out <= 0;
+    s.hasFlag = p.carrying >= 0;
+    s.boost = p.turboT > 0 || p.boostOn;
+    s.medic = p.medic;
+    s.craft = p.craft;
+  }
+  const flags = match.flags;
+  const fn = Math.min(flags.length, 4);
+  while (replayFlagPool.length < fn) {
+    replayFlagPool.push({ x: 0, y: 0, z: 0, carrierId: -1, team: 0, active: false });
+  }
+  replayFlagPool.length = fn;
+  for (let i = 0; i < fn; i++) {
+    const f = flags[i];
+    const s = replayFlagPool[i];
+    s.x = f.x;
+    s.y = f.y;
+    s.z = f.z;
+    s.carrierId = f.state === "carried" ? f.carrier : -1;
+    s.team = visTeam(f.owner);
+    s.active = true;
+  }
+  replayRecorder.sample(match.time, replayActorPool as readonly ReplayActorSample[], replayFlagPool as readonly ReplayFlagSample[]);
+}
 /** The animals up close on the title screen (see titlecast.ts); made on its first frame. */
 let titleCast: TitleCast<PlayerView> | null = null;
 let staged = false;
@@ -2913,9 +3019,26 @@ function handleEvents(silent = false): void {
         break;
       }
       case "ko": {
-        if (silent) break;
         const by = e.by >= 0 ? match.players[e.by] : undefined;
         const victim = match.players[e.player];
+        if (by && !match.over) {
+          replayRecorder.recordEvent(
+            match.time,
+            REPLAY_EVT_KO,
+            by.id,
+            victim ? victim.id : -1,
+            e.x,
+            e.y,
+            e.z,
+            visTeam(by.team),
+            {
+              carrierPop: victim ? victim.carrying >= 0 : false,
+              buzzer: match.timeLeft <= 10 || match.overtime,
+              isHuman: by.id === mineId,
+            },
+          );
+        }
+        if (silent) break;
         const big = match.players.length <= 16;
         if (by && victim && (big || e.player === mineId || e.by === mineId)) {
           feedLines.set(e.by, { a: nameOf(e.by), aTeam: visTeam(by.team), b: nameOf(e.player), bTeam: visTeam(victim.team), mine: e.player === mineId || e.by === mineId });
@@ -2994,11 +3117,44 @@ function handleEvents(silent = false): void {
           cue("save");
         } else if (!silent && e.team === mt && e.player >= 0) hud.call("FLAG SAVED", TEAMS[0].light);
         break;
-      case "drop":
+      case "drop": {
+        if (e.player >= 0 && !match.over) {
+          const dropper = match.players[e.player];
+          if (dropper) {
+            replayRecorder.recordEvent(
+              match.time,
+              REPLAY_EVT_FLAG_BURST,
+              dropper.id,
+              -1,
+              e.x,
+              e.y,
+              e.z,
+              visTeam(dropper.team),
+              { buzzer: match.timeLeft <= 10 || match.overtime, isHuman: dropper.id === mineId },
+            );
+          }
+        }
         if (near > 0.01) sfx.drop(pan, near);
         break;
+      }
       case "bank": {
         if (views[e.player]) views[e.player].cheer = 1.1;
+        if (e.player >= 0) {
+          const scorer = match.players[e.player];
+          if (scorer) {
+            replayRecorder.recordEvent(
+              match.time,
+              REPLAY_EVT_CAPTURE,
+              scorer.id,
+              -1,
+              e.x,
+              e.y,
+              e.z,
+              visTeam(scorer.team),
+              { buzzer: match.timeLeft <= 10 || match.overtime || match.over, isHuman: scorer.id === mineId },
+            );
+          }
+        }
         if (near > 0.01) sfx.bank(pan, near);
         fx.burst(e.x, e.y + 1, e.z, ["#ffd166", "#ff6b5b", "#46b4e8", "#7ee36b", "#b3a9ff"], 60, 12, 14, 0.3);
         const hoard = match.mode === "hoard";
@@ -3872,7 +4028,10 @@ function syncViews(t: number, dt: number): void {
     }
   }
 
-  if (podium) posePodium(podium, t, dt);
+  if (podium) {
+    if (podium.phase === "replay") podium.replay?.update(dt, t);
+    else posePodium(podium, t, dt);
+  }
   if (phase !== "title") endTitleCast();
   else (titleCast ??= new TitleCast(titleHost, match, humanAnimal)).update(t, dt, camera.fov, camera.aspect, ds !== null, settings.reduceMotion);
 
@@ -6009,6 +6168,7 @@ function drawFrame(now: number): void {
             }
           }
         }
+        sampleReplayFrame();
         handleEvents(false);
         clock?.lap("update");
       }
@@ -6066,13 +6226,18 @@ function drawFrame(now: number): void {
   const t = now / 1000;
   let clear = 0;
   if (podium) {
-    // Trees between the camera and the whole lineup, back row and ends too, make way.
-    podium.age += dt;
-    const { stage } = podium;
-    const back = PODIUM_SLOTS[PODIUM_SLOTS.length - 1].back;
-    focus.set(stage.x - stage.dx * back, podiumGround(stage.x, stage.z) + 1, stage.z - stage.dz * back);
-    const [ex, ez] = podiumSpot(stage, PODIUM_SLOTS.length - 1, podiumDist(), camera.fov, camera.aspect);
-    clear = Math.hypot(ex - focus.x, ez - focus.z) + 1.5;
+    if (podium.phase === "podium") {
+      // Trees between the camera and the whole lineup, back row and ends too, make way.
+      podium.age += dt;
+      const { stage } = podium;
+      const back = PODIUM_SLOTS[PODIUM_SLOTS.length - 1].back;
+      focus.set(stage.x - stage.dx * back, podiumGround(stage.x, stage.z) + 1, stage.z - stage.dz * back);
+      const [ex, ez] = podiumSpot(stage, PODIUM_SLOTS.length - 1, podiumDist(), camera.fov, camera.aspect);
+      clear = Math.hypot(ex - focus.x, ez - focus.z) + 1.5;
+    } else {
+      focus.copy(camera.position);
+      clear = 3.5;
+    }
   } else if (titleCast) {
     clear = titleCast.focus(focus);
   } else {
@@ -6108,7 +6273,9 @@ function drawFrame(now: number): void {
   exhaust.amount = fx.amount;
   exhaust.update(dt, camera);
   if (photo) photo.place(camera, focus);
-  else if (podium) placePodiumCamera(podium);
+  else if (podium) {
+    if (podium.phase === "podium") placePodiumCamera(podium);
+  }
   else if (phase === "select" || phase === "title") placeSelectCamera(t);
   else {
     // Turbo's kick, for your own ride. None with Reduce motion.
@@ -6127,7 +6294,7 @@ function drawFrame(now: number): void {
   const flyFov = runFov * dogCam.lens;
   const jolt = settings.reduceMotion ? 0 : scopeKick * scopeKick * (settings.calm ? 3 : 7);
   const wantFov = flyFov + (baseFov * (me.def.weapon === "belly" ? 0.72 : 0.42) + jolt - flyFov) * scopeK;
-  if (Math.abs(wantFov - camera.fov) > 0.05) {
+  if (podium?.phase !== "replay" && Math.abs(wantFov - camera.fov) > 0.05) {
     camera.fov += (wantFov - camera.fov) * Math.min(1, dt * (4 + 10 * Math.min(1, surge.x) + 14 * dogCam.punch + 26 * scopeKick));
     camera.updateProjectionMatrix();
     setInkScale(camera.fov, viewRect.height);
@@ -6350,6 +6517,7 @@ function loadMenu(work: () => void): void {
 
 function freshMatch(carryCrown = false): void {
   endPodium();
+  replayRecorder.reset();
   clearSession();
   const lastMap = match.map;
   const lastWorld = match.world;
@@ -7103,13 +7271,61 @@ const podiumAt = new THREE.Vector3();
  * base, facing the camera, each with a card of their stats, then `next`
  * (the results card) when the player moves on or after a while.
  */
+/** Derive unlocked Daily Challenge dances & 3D hats for Top-3 podium rewards. */
+function unlockedTop3Rewards(): { dances: string[]; hats: string[] } {
+  const doneCount = progress.challenges.done.length;
+  const dances: string[] = ["starjump", "victoryroll"];
+  if (doneCount >= 1 || progress.wins >= 1) dances.push("spinflip");
+  if (doneCount >= 2 || progress.challenges.sweep || progress.wins >= 3) dances.push("hopclap");
+  const hats: string[] = [];
+  if (doneCount >= 1 || progress.wins >= 1) hats.push("beret");
+  if (doneCount >= 2 || progress.wins >= 2) hats.push("flagcrown");
+  if (progress.challenges.sweep || doneCount >= 3 || progress.wins >= 4) hats.push("sunhalo");
+  return { dances, hats };
+}
+
+function enterPodiumLineup(run: PodiumRun): void {
+  if (podium !== run || run.phase === "podium") return;
+  if (run.replay) {
+    run.replay.dispose();
+    run.replay = null;
+  }
+  run.phase = "podium";
+  run.age = 0;
+  staged = true;
+
+  const humanSlot = run.humanTop3Idx >= 0 ? run.cast[run.humanTop3Idx] : undefined;
+  const humanTaunt = humanSlot?.taunt ?? null;
+  const tauntOpt =
+    humanSlot && humanTaunt && humanTaunt.dances.length > 0
+      ? {
+          label: `TAUNT · ${TAUNT_DANCE_LABELS[humanTaunt.dances[humanTaunt.danceIdx]]}`,
+          onTaunt: () => {
+            humanTaunt.danceIdx = (humanTaunt.danceIdx + 1) % humanTaunt.dances.length;
+            humanTaunt.phase = 0;
+            humanTaunt.combo++;
+            run.bonusWait = Math.min(6, run.bonusWait + 2);
+            const pos = humanSlot.v.rig.root.position;
+            run.bursts.emit(pos.x, pos.y + humanSlot.v.rig.size.y * 0.7, pos.z, TEAMS[visTeam(humanSlot.p.team)].color, 18, true);
+            sfx.pop(0, 0.65);
+            return `TAUNT · ${TAUNT_DANCE_LABELS[humanTaunt.dances[humanTaunt.danceIdx]]}`;
+          },
+        }
+      : undefined;
+
+  const overlay = buildPodiumOverlay(hud.root, run.cards, run.head, () => endPodium(true), tauntOpt ? { taunt: tauntOpt } : undefined);
+  run.overlay = overlay;
+  hud.hold(true, overlay.el, false);
+}
+
 function startPodium(winner: 0 | 1, head: { title: string; color: string; line: string }, next: () => void): void {
   endPodium();
   const top = topPlayers(match);
   if (!top.length) return next();
   const mineId = myId();
   const mine = myName();
-  const cast = top.map((p) => {
+  const rewards = unlockedTop3Rewards();
+  const cast = top.map((p, rank) => {
     const v = makeView(p.def.id, visTeam(p.team), p.id === mineId);
     if (v.me) {
       // Your hat and your glow, but not the arrow and halo that find you in a crowd.
@@ -7121,8 +7337,21 @@ function startPodium(winner: 0 | 1, head: { title: string; color: string; line: 
     for (const o of v.casters) o.castShadow = true;
     v.casting = true;
     v.rig.root.visible = false;
+    const cos = resolveTop3Cosmetics(rank, p.id, p.id === mineId, rewards.dances, rewards.hats);
+    const hatGroup = cos.hat ? attachPodiumHat(v.rig.root, v.rig.size.y, cos.hat) : null;
+    const taunt: PodiumTauntSlot | null =
+      rank < 3 && cos.dances.length > 0
+        ? {
+            dances: cos.dances,
+            danceIdx: (p.id + rank) % cos.dances.length,
+            phase: 0,
+            combo: 0,
+            autoCooldown: 1.8 + rank * 0.7,
+            hatGroup,
+          }
+        : null;
     // (A carrier's captain takes the stand with the ship, whatever they were flying at the whistle.)
-    return { p, v, pose: { ...p, def: ANIMALS[p.def.id], craft: 0 }, landed: false, winner: p.team === winner };
+    return { p, v, pose: { ...p, def: ANIMALS[p.def.id], craft: 0 }, landed: false, winner: p.team === winner, taunt };
   });
   const cards = top.map((p) => ({
     name: p.id === mineId ? (mine === "You" ? "YOU" : mine) : nameOf(p.id),
@@ -7135,11 +7364,39 @@ function startPodium(winner: 0 | 1, head: { title: string; color: string; line: 
     you: p.id === mineId,
     medic: p.medic,
   }));
-  const overlay = buildPodiumOverlay(hud.root, cards, head, () => endPodium(true));
-  podium = { stage: podiumStage(match, winner), cast, overlay, age: 0, next };
+  const humanTop3Idx = top.findIndex((p, idx) => idx < 3 && p.id === mineId);
+  const meta = replayRecorder.finalize(
+    match.time,
+    top[0].id,
+    (id) => (id === mineId ? (mine === "You" ? "YOU" : mine) : nameOf(id)),
+    (animalIdx) => ANIMALS[ANIMAL_IDS[animalIdx]]?.name ?? "RIDER",
+    (t) => (t === 0 ? 0 : 1),
+  );
+  const run: PodiumRun = {
+    phase: meta ? "replay" : "podium",
+    replay: null,
+    bursts: new PodiumBurstPool(scene),
+    stage: podiumStage(match, winner),
+    cast,
+    overlay: null,
+    head,
+    cards,
+    humanTop3Idx,
+    age: 0,
+    bonusWait: 0,
+    next,
+  };
+  podium = run;
   staged = true;
-  // Everything else on the HUD steps aside; the music plays on.
-  hud.hold(true, overlay.el, false);
+
+  if (meta) {
+    const replay = new PlayOfThePopRunner(replayHost, replayRecorder, meta, hud.root, () => enterPodiumLineup(run));
+    run.replay = replay;
+    hud.hold(true, replay.el, false);
+  } else {
+    run.phase = "replay";
+    enterPodiumLineup(run);
+  }
 }
 
 /** Take the lineup down, and with `go`, move on to what comes after it. */
@@ -7148,19 +7405,97 @@ function endPodium(go = false): void {
   if (!run) return;
   podium = null;
   staged = false;
-  for (const { v } of run.cast) {
+  if (run.replay) {
+    run.replay.dispose();
+    run.replay = null;
+  }
+  run.bursts.dispose();
+  for (const { v, taunt } of run.cast) {
+    disposePodiumHat(taunt?.hatGroup ?? null);
     scene.remove(v.rig.root);
     scene.remove(v.ring);
     for (const mat of v.mats) mat.dispose();
   }
   // Their own shapes (medic badges, painted wheels) go too, as when any other animal leaves.
   freeUnused(run.cast.flatMap(({ v }) => [v.rig.root, v.ring]));
-  run.overlay.remove();
+  run.overlay?.remove();
   hud.hold(false);
   if (go) run.next();
 }
 
 /** What the title screen's cast borrows from here (see titlecast.ts). */
+const replayPoseScratch = {} as Match["players"][number];
+/** What the 3D Play of the Pop replay borrows from here (mirrors titleHost). */
+const replayHost: ReplaySceneHost<PlayerView> = {
+  scene,
+  camera,
+  view(animalIdx, team, isHero, medic) {
+    const id = ANIMAL_IDS[animalIdx] ?? ANIMAL_IDS[0];
+    const v = makeView(id, team, isHero);
+    if (v.me) {
+      v.me.arrow.visible = false;
+      scene.remove(v.ring);
+      for (const mat of v.me.mats) mat.emissiveIntensity = ME_WARMTH * 1.4;
+    }
+    if (v.badge) v.badge.visible = medic;
+    for (const o of v.casters) o.castShadow = true;
+    v.casting = true;
+    return v;
+  },
+  flag(team) {
+    const t = TEAMS[team];
+    return buildFlag(t.color, t.light, t.shape);
+  },
+  wave(flag, t, speed) {
+    waveFlag(flag as FlagRig, t, speed);
+  },
+  setVisible(v, visible) {
+    v.rig.root.visible = visible;
+  },
+  animate(v, p: ReplayPoseInput, ground, t, dt) {
+    const id = ANIMAL_IDS[p.animalIdx] ?? ANIMAL_IDS[0];
+    const def = ANIMALS[id] ?? ANIMALS[ANIMAL_IDS[0]];
+    const pose = replayPoseScratch;
+    pose.def = def;
+    pose.x = p.x;
+    pose.y = p.y;
+    pose.z = p.z;
+    pose.heading = p.heading;
+    pose.speed = p.speed;
+    pose.vy = 0;
+    pose.onSurface = p.y <= ground + 0.25 && !flies(def);
+    pose.medium = isWater(p.x, p.z) ? "water" : "land";
+    pose.stun = 0;
+    pose.out = 0;
+    pose.carrying = p.hasFlag ? 0 : -1;
+    pose.turboT = p.boost ? 0.5 : 0;
+    pose.boostOn = p.boost;
+    pose.medic = p.medic;
+    pose.craft = p.craft;
+    pose.celebrateT = 0;
+    const r = v.rig;
+    r.root.position.set(p.x, p.y, p.z);
+    r.root.rotation.set(0, p.heading, 0);
+    r.root.scale.set(1, 1, 1);
+    animate(v, pose, t, dt);
+    v.shade.value.lerp(shadeOf(p.x, p.z, r.size.y, tokenLight), 1 - Math.exp(-dt * 14));
+    const reach = (r.size.y * 0.55 + Math.max(0, p.y - ground)) * SHADOW_RUN * 0.5;
+    capsules.add(p.x, ground, p.z, UP, p.heading, r.size.y, r.size.x, r.size.z, p.y - ground, sunAt(p.x + SHADOW_X * reach, p.z + SHADOW_Z * reach), world.realShadow(p.x, p.y, p.z));
+  },
+  drop(cast, flags) {
+    for (const v of cast) {
+      scene.remove(v.rig.root);
+      scene.remove(v.ring);
+      for (const mat of v.mats) mat.dispose();
+    }
+    for (const f of flags) scene.remove(f.root);
+    freeUnused([...cast.flatMap((v) => [v.rig.root, v.ring]), ...flags.map((f) => f.root)]);
+  },
+  setLiveVisible(visible) {
+    staged = !visible;
+  },
+};
+
 const titleHost: TitleHost<PlayerView> = {
   scene,
   view(animal) {
@@ -7244,8 +7579,21 @@ function posePodium(run: PodiumRun, t: number, dt: number): void {
     } else pose.celebrateT = 0;
     if (rank > 0 && c.winner && on > 0 && v.cheer <= 0 && (on + rank * 0.9) % 3.6 < dt) v.cheer = 1.1;
     r.root.position.set(x, pose.y, z);
-    r.root.rotation.y = pose.heading;
+    r.root.rotation.set(0, pose.heading, 0);
+    r.root.scale.set(1, 1, 1);
     animate(v, pose, t, dt);
+    if (rank < 3 && c.taunt && k >= 1 && on > 0) {
+      c.taunt.phase += dt;
+      if (rank !== run.humanTop3Idx) {
+        c.taunt.autoCooldown -= dt;
+        if (c.taunt.autoCooldown <= 0) {
+          c.taunt.autoCooldown = 2.6 + rank * 0.55;
+          c.taunt.danceIdx = (c.taunt.danceIdx + 1) % c.taunt.dances.length;
+          c.taunt.phase = 0;
+        }
+      }
+      applyPodiumTaunt(r.root, pose.y, pose.heading, r.size.y, c.taunt.dances[c.taunt.danceIdx], c.taunt.phase, c.taunt.hatGroup);
+    }
     v.shade.value.lerp(shadeOf(x, z, r.size.y, tokenLight), 1 - Math.exp(-dt * 14));
     if (v.badge) v.badge.visible = c.p.medic;
     const air = pose.y - ground;
@@ -7253,6 +7601,7 @@ function posePodium(run: PodiumRun, t: number, dt: number): void {
     const floor = floorAt(x, z);
     capsules.add(x, floor, z, UP, pose.heading, r.size.y, r.size.x, r.size.z, pose.y - floor, sunAt(x + SHADOW_X * reach, z + SHADOW_Z * reach), world.realShadow(x, pose.y, z));
   });
+  run.bursts.update(dt);
 }
 
 /**
@@ -7272,14 +7621,17 @@ function placePodiumCamera(run: PodiumRun): void {
   podiumAt.set(stage.x - stage.dx * 1.1, g + 1.2, stage.z - stage.dz * 1.1);
   camera.lookAt(podiumAt);
   camera.updateMatrixWorld();
+  const ov = run.overlay;
+  if (!ov) return;
   run.cast.forEach((c, rank) => {
     const [x, z] = podiumSpot(stage, rank, dist, camera.fov, camera.aspect);
     podiumAt.set(x, podiumGround(x, z), z).project(camera);
-    run.overlay.place(rank, viewRect.left + (podiumAt.x * 0.5 + 0.5) * viewRect.width, viewRect.top + (-podiumAt.y * 0.5 + 0.5) * viewRect.height);
-    if (run.age >= PODIUM_REVEAL[rank] + PODIUM_DROP * 0.7) run.overlay.reveal(rank);
+    ov.place(rank, viewRect.left + (podiumAt.x * 0.5 + 0.5) * viewRect.width, viewRect.top + (-podiumAt.y * 0.5 + 0.5) * viewRect.height);
+    if (run.age >= PODIUM_REVEAL[rank] + PODIUM_DROP * 0.7) ov.reveal(rank);
   });
-  run.overlay.wait(run.age / PODIUM_WAIT);
-  if (run.age >= PODIUM_WAIT) endPodium(true);
+  const totalWait = PODIUM_WAIT + run.bonusWait;
+  ov.wait(run.age / totalWait);
+  if (run.age >= totalWait) endPodium(true);
 }
 
 /** The main menu: live game playing in the background behind Flag Pop. */
@@ -8400,6 +8752,29 @@ function clampInt(v: number, lo: number, hi: number): number {
     for (let i = 0; i < Math.round(seconds / STEP) && !match.over; i++) {
       snapshot();
       step(match, NO_INPUT);
+      sampleReplayFrame();
+      for (const e of match.events) {
+        if (e.kind === "ko" && e.by >= 0) {
+          const by = match.players[e.by];
+          const victim = match.players[e.player];
+          if (by) {
+            replayRecorder.recordEvent(match.time, REPLAY_EVT_KO, by.id, victim ? victim.id : -1, e.x, e.y, e.z, visTeam(by.team), {
+              carrierPop: victim ? victim.carrying >= 0 : false,
+              buzzer: match.timeLeft <= 10 || match.overtime,
+              isHuman: by.id === myId(),
+            });
+          }
+        } else if (e.kind === "bank" && e.player >= 0) {
+          const scorer = match.players[e.player];
+          if (scorer) {
+            replayRecorder.recordEvent(match.time, REPLAY_EVT_CAPTURE, scorer.id, -1, e.x, e.y, e.z, visTeam(scorer.team), {
+              buzzer: match.timeLeft <= 10 || match.overtime || match.over,
+              isHuman: scorer.id === myId(),
+            });
+          }
+        }
+      }
+      match.events.length = 0;
     }
   },
 };
