@@ -292,3 +292,22 @@ to share the usage limit with the other lanes.
   on top of the player's own You label".
 - **Bar gate: not run.** Neither bar game has a two-screen layout.
 - **Next:** the row of buttons for keyboard and gamepad.
+
+## Round 17: the game view belongs to the game (in progress, not judged yet)
+
+The owner circled the whole upper screen on a small upright phone in Conquest: the words blocked the game. Where every
+piece stands now comes from `src/clearview.ts`, with a test that holds the layout to it. One message at a time, one line.
+
+Share of the game view under words and panels, before → after, first with a tip up, then without. Thumb buttons are not counted.
+
+| Mode | 320x568 tip | no tip | 430x932 tip | no tip | 568x320 tip | no tip | 932x430 tip | no tip |
+|---|---|---|---|---|---|---|---|---|
+| Capture | 32.4 → 7.7 | 9.3 → 7.5 | 14.3 → 3.7 | 6.4 → 3.7 | 21 → 8.6 | 16.5 → 8.5 | 10.7 → 6.6 | 8.7 → 6.6 |
+| Conquest | 59.3 → 11.7 | 32.6 → 11.7 | 31.6 → 5.7 | 16.3 → 5.7 | 29.8 → 9.9 | 26.4 → 9.9 | 19.6 → 7.3 | 14.7 → 9.5 |
+| Horde | 37.8 → 7.5 | 14.7 → 7.5 | 22.7 → 3.7 | 7.6 → 3.7 | 25.5 → 8.1 | 17.9 → 8 | 13.1 → 6.2 | 10 → 6.2 |
+| Deathmatch | 32.8 → 7.7 | 9.3 → 7.5 | 22 → 3.8 | 6.7 → 3.7 | 27 → 8.5 | 16.3 → 8.5 | 11.9 → 6.5 | 8.7 → 6.5 |
+| Hoard | 34 → 7.8 | 10.9 → 7.6 | 16.8 → 3.8 | 7.2 → 3.7 | 21.9 → 8.8 | 16.5 → 8.8 | 11.1 → 6.7 | 8.6 → 6.7 |
+| Playful | 32.4 → 7.5 | 9.3 → 7.5 | 14.3 → 3.7 | 6.4 → 3.7 | 21 → 8.6 | 16.5 → 8.6 | 10.7 → 6.6 | 8.7 → 6.6 |
+
+Nothing stands in the middle of the view in any of them. Over the line: knocked out in Conquest on 568x320, 14.6% while you
+choose where to come back. Left: the ship and bar gates, the full check, the PR.
