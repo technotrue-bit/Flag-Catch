@@ -53,6 +53,39 @@ In Xcode:
 
 Run `npm run ios:sync` again after every change to the game. Xcode only shows what was last synced.
 
+## GitHub Actions: macOS build and TestFlight
+
+`.github/workflows/ios.yml` is **iOS Build & TestFlight**. It does not replace `.github/workflows/check.yml` (web typecheck and tests).
+
+### Unsigned `build-ios` check
+
+On a GitHub `macos-latest` runner (macOS 26 as of late 2026) the job selects the newest `/Applications/Xcode_*.app`, logs `xcodebuild -version`, installs Node 24, runs `npm ci` and `npm run ios:sync`, resolves Swift packages, and compiles `ios/App/App.xcodeproj` scheme **App** unsigned (`CODE_SIGNING_ALLOWED=NO`, `generic/platform=iOS Simulator`). No Apple secrets.
+
+It runs on:
+
+- **pull_request** when the change touches `ios/**`, `capacitor.config.ts`, `package.json`, `package-lock.json`, `src/appshell.ts`, `src/nativesave.ts`, `src/portal.ts`, `src/audio.ts`, or `.github/workflows/ios.yml`
+- **Actions > iOS Build & TestFlight > Run workflow** (`workflow_dispatch`), with or without a TestFlight upload
+
+That is the compile proof that the Swift + Capacitor 9 project builds on macOS.
+
+### One-click TestFlight (`testflight`)
+
+The signed **Archive + TestFlight** job runs only from **Run workflow** when **upload_testflight** is **true** (default is false). Optional **build_number** becomes `CURRENT_PROJECT_VERSION` / `CFBundleVersion`; leave it blank to use the GitHub run number. The job fails immediately if any of the seven secrets below are missing, then creates a temporary keychain, imports the Apple Distribution certificate, installs the provisioning profile for `com.trueaigaming.flagpop`, archives, exports an `.ipa` (`app-store-connect`, manual signing), and uploads with `xcrun altool --upload-app` using the App Store Connect API key. Cleanup of the keychain, profile, and `.p8` always runs. Secret values are never printed.
+
+Set these repository secrets (**Settings > Secrets and variables > Actions**). Do not commit certificates, profiles, or keys.
+
+| Secret | What it is | Where to get it |
+| --- | --- | --- |
+| `APPLE_CERTIFICATE_P12_BASE64` | Apple Distribution certificate as a `.p12`, standard base64 | [Apple Developer > Certificates](https://developer.apple.com/account/resources/certificates/list): create **Apple Distribution**, export from Keychain Access as `.p12`. Encode with `base64 -i dist.p12 \| pbcopy` (macOS). |
+| `APPLE_CERTIFICATE_PASSWORD` | Password you set on that `.p12` | The password from the export dialog. |
+| `APPLE_PROVISIONING_PROFILE_BASE64` | App Store provisioning profile for `com.trueaigaming.flagpop`, standard base64 | [Apple Developer > Profiles](https://developer.apple.com/account/resources/profiles/list): **App Store** profile, App ID Flag Pop / `com.trueaigaming.flagpop`, the Distribution cert above. Download `.mobileprovision`. Encode with `base64 -i profile.mobileprovision \| pbcopy`. |
+| `APPLE_TEAM_ID` | 10-character Team ID | Apple Developer membership, or Xcode signing team. |
+| `ASC_KEY_ID` | App Store Connect API key id | [App Store Connect > Users and Access > Integrations > App Store Connect API](https://appstoreconnect.apple.com/access/integrations/api): create a key with **App Manager** (or Admin). The key id is shown on that page. |
+| `ASC_ISSUER_ID` | Issuer ID for that API key | Same App Store Connect API page (Issuer ID at the top). |
+| `ASC_PRIVATE_KEY_P8` | Contents of the `.p8` private key file | Download the `.p8` once when you create the key. Paste the file body (including `BEGIN PRIVATE KEY` / `END PRIVATE KEY`). |
+
+Then: **Actions > iOS Build & TestFlight > Run workflow** > set **upload_testflight** to **true** > **Run workflow**. App Store uploads still need Xcode 26+ (the job selects the newest Xcode on the runner and refuses older than 26). Internal TestFlight testers do not need a beta review; external testers do.
+
 ## Test on a real iPhone before TestFlight
 
 None of these could be checked here, because there is no Mac or Xcode in this environment:
@@ -103,7 +136,6 @@ Things only you can do, in App Store Connect unless noted:
 - Photo mode saving to Photos (the `<a download>` fallback does nothing in the app; on iOS the share sheet path
   should work, but this is untested).
 - Dropping the unused `public/assets/aistudio/` images (3.3 MB) from the app.
-- An iOS build in CI (`cap sync` plus `xcodebuild` on a macOS runner).
 - iPadOS 26 resizable windows: `UIRequiresFullScreen` is deprecated there, so iPad windows may be resized anyway.
   Test the layout on an iPad, or drop iPad from the target (`TARGETED_DEVICE_FAMILY = 1`) for v1.
 - Online play, which needs sign-in, Sign in with Apple, account deletion and report/block (see the audit).
