@@ -177,5 +177,25 @@ How each round is judged: frames are shot headless at High graphics with the HUD
   - The wolf: "Hot yellow key and bloom clip the muzzle and flatten the cheeks and ears into the same beige, while oversized glossy eyeballs sit on the surface like stuck-on plastic. Pull exposure and bloom down, restore clear grey/white fur markings with soft shadow gradients, and use smaller, dark eyes seated into the fur."
   - The mammoth: "coarse, clumped, scaly noise with harsh light/dark streaks, not short soft plush pile ... Replace it with fine, short, even fuzz with low-contrast albedo and smooth, wrapped shading over simpler rounded volumes, and rebuild the tusks, which are blown-out, disjointed straight capsules, as single smooth curves."
 - **For next time:** the lion's mane in fat, rounded clumps, as planned. Then a finer, quieter pile on the wide smooth parts of a coat (the mammoth still looks scaly), pale fur that doesn't clip in the sun, and the mammoth's tusks as one curve each.
-- **The crowd:** the finer triangles at the tufts' tips are left out of the far-off crowd shapes, where they can't be seen. The new wheels' budget test on main caught them: the far wolf had 12,618 triangles against a limit of 12,000, and is back to about 11,250.
-- **Checks:** `npm run check` passes with main (e888593: the new wheels, the bat's side gun and the shark carrier) merged in: 114 files, 1,054 tests. The shark, bat, wolf, lion and goldfish were each looked at next to main's; nothing was lost.
+- **Checks:** `npm run check` passes with main (fd10d58) merged in: 113 files, 1,032 tests.
+
+## Round 21: the lion's mane
+
+- **Changed:**
+  - The mane is rebuilt from a few big, soft clumps with round tips, dark rust at the roots that rim the face and warm orange at the tips. A front ring wraps the whole face, a bigger one fans out behind it, and the back falls from the crown in two layers that end above the scarf. The nub on top is gone and the ears stand clear in front.
+  - Pale fur keeps its shape in full sun: the coat's light eases off sooner before it burns out (`src/plush.ts`). It shows on the wolf's muzzle and the lion's paws and belly.
+  - The wolf's eyes are smaller and its fur is a cooler grey. The panther loses its crest, which looked like spikes from behind.
+- **Ship gates (vs main, each with a new judge):**
+  1. The lion on a phone at Normal from the game's own camera, and up close on High: won from behind, lost up close. "Swept back off the head like a windblown hairdo ... Wrap full, rounded mane volume all the way around the face." The front ring got wider, fatter and further forward.
+  2. The same two shots: won both.
+  3. After easing the pale fur and moving to the latest main, the lion on a phone and the wolf up close: the wolf won ("the muzzle and lower face are blown out to a near-white cream" on main's), the lion lost. "A dull brown cap of small, hard, clay-like knobs ... hides the blue collar ... Merge the knobs into a few big, soft, rounded tufts with a brighter, saturated orange." So the clumps got fewer, bigger and brighter, and their lower edge went up.
+  4. The lion's two shots again: won both. On main's from behind: "one smooth, flat-bottomed dome with a small stray nub on top ... a mushroom cap or an afro wig". Up close: "a ring of smooth, inflated balloon lobes with only faint, noisy fur grain".
+- **Found on the way:**
+  - A tuft shorter than it narrows has no solution, and it turned the whole lion black. The tuft builder now stops that for every tuft, and a test checks that every corner of every animal is a real number.
+  - The finer triangles at tuft tips made the lion 38% heavier. Only tips about as fine as the sculpting grid need them, so fat ones now go without.
+- **Bar gate (the wolf against the corgi, the lion against the tiger, both on High):** lost both, on the first mane and again on the final version. The final notes:
+  - The wolf: "muzzle, cheeks, ear interiors and chest share nearly the same warm value ... Re-block it into clean, high-contrast colour masses (dark grey cap, crisp white muzzle and chest) on simple rounded volumes with short, even plush pile, and swap the hard, bulging ringed eyeballs for smaller, dark, inset button eyes."
+  - The lion: "oversized, glossy white eyeballs with hard plastic lids ... Shrink and inset the eyes into the fur with soft contact occlusion and add a sculpted mouth line; also break up the mane, which reads as smooth, over-saturated orange balloon lobes."
+- **Cost:** the lion has 0.8% more triangles than main's. Drawing it alone at an iPhone's size in software on Normal takes the same within the noise (37.6 ms against 38.9 up close, 29.4 against 28.9 from the game's camera, two runs each). Not timed on a real phone, nor on High for the final version.
+- **Checks:** `npm run check` passes on latest main (9c647a2): 119 files, 1,081 tests.
+- **For next time:** both notes now ask for smaller, dark eyes set into the fur, so try that on the whole cast, with a mouth. Then a dark cap and a pale face for the wolf, and a short, even pile on High.
