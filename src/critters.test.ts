@@ -131,7 +131,7 @@ describe("the cast", () => {
         if (!g?.attributes.aInk) return;
         // Every baked part says so itself: one left out would take whatever the GPU has lying about.
         expect(g.attributes.aCoat, `${id} ${o.name}`).toBeDefined();
-        for (let i = 0; i < g.attributes.aCoat.count; i++) near.push({ on: g.attributes.aCoat.getX(i), soft: g.attributes.aSoft.getX(i), ink: g.attributes.aInk.getX(i) });
+        for (let i = 0; i < g.attributes.aCoat.count; i++) near.push({ on: g.attributes.aCoat.getW(i), soft: g.attributes.aSoft.getX(i), ink: g.attributes.aInk.getX(i) });
       });
       return near;
     };
@@ -150,12 +150,12 @@ describe("the cast", () => {
     const c = new THREE.Color();
     let muzzle = 0;
     for (let i = 0; i < g.attributes.position.count; i++) {
-      if (g.attributes.aInk.getX(i) || g.attributes.aCoat.getX(i) === 0) continue;
+      if (g.attributes.aInk.getX(i) || g.attributes.aCoat.getW(i) === 0) continue;
       c.fromBufferAttribute(g.attributes.color as THREE.BufferAttribute, i);
       // By hue: creases are tinted a little darker.
       if (Math.abs(c.r / c.g - pale.r / pale.g) > 0.02 || Math.abs(c.b / c.g - pale.b / pale.g) > 0.02) continue;
       muzzle++;
-      expect(g.attributes.aCoat.getX(i)).toBeLessThan(0.45);
+      expect(g.attributes.aCoat.getW(i)).toBeLessThan(0.45);
     }
     expect(muzzle).toBeGreaterThan(50);
   });

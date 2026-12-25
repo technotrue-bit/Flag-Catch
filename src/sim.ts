@@ -26,6 +26,7 @@ import {
 } from "./carrier";
 import { DOGFIGHT, type ShakeHow, awayFrom, bellyBears, duelAim, hasWits, justPast, lostTrack, outclimbed, overGun, pilotTurn, prey, seesComing, shakeOff, stepDogfights, tailPace } from "./dogfight";
 import { mulberry32, type RNG } from "./rng";
+import { type NemesisState, REVENGE_BURST_MULT, REVENGE_BURST_TIME, createNemesisState, recordNemesisKo, resetNemesisState } from "./nemesis";
 import {
   BASE_Z,
   BRIDGES,
@@ -1122,6 +1123,8 @@ export interface Player {
   reversing: boolean;
   /** Kill-leader crown KO payoff timer (4s speed + faster firing). */
   crownBuffT: number;
+  /** Rival Nemesis Revenge Pop speed burst timer (2.5s +28% speed). */
+  revengeBuffT: number;
   /** Axolotl Mercy-style lock-on heal beam target player id (-1 if none) & heal tick accumulator. */
   healTarget: number;
   healTick: number;
@@ -1535,6 +1538,7 @@ export type SimEvent =
   | { kind: "healBombBoom"; x: number; y: number; z: number; player: number }
   | { kind: "healPickup"; x: number; y: number; z: number; player: number }
   | { kind: "crownSlay"; x: number; y: number; z: number; player: number; victim: number }
+  | { kind: "revengePop"; x: number; y: number; z: number; player: number; victim: number }
   | { kind: "burn"; x: number; y: number; z: number; player: number }
   | { kind: "swap"; x: number; y: number; z: number; player: number; from: string; to: string }
   | { kind: "callout"; player: number; team: Team; kindTag: CalloutKind; text: string; x: number; z: number; ping?: boolean }
@@ -1755,6 +1759,8 @@ export interface Match {
   stryker: StrykerState | null;
   /** Current kill leader wearing the floating 3D crown (-1 for none). */
   crownHolder: number;
+  /** Private per-player Rival Nemesis tracker (cleared on Revenge Pop or match end/reset). */
+  nemesis: NemesisState;
   /** True while an enemy homing missile is locked onto player 0. */
   missileLock: boolean;
   /** This step's smoke screens, as x, z pairs (rebuilt each step from the players' smokeT/smokeX/smokeZ). */
@@ -2131,6 +2137,7 @@ export function createMatch(opts: MatchOptions): Match {
     horde,
     stryker: null,
     crownHolder: initialCrown,
+    nemesis: createNemesisState(),
     missileLock: false,
     smokes: [],
     missileLockAngle: 0,
@@ -2437,6 +2444,7 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     grenadeMag: -1,
     reversing: false,
     crownBuffT: 0,
+    revengeBuffT: 0,
     healTarget: -1,
     healTick: 0,
     diveWasHeld: false,
@@ -2935,6 +2943,7 @@ export function step(m: Match, human: Input, others?: (p: Player) => Input): voi
   if (m.timeLeft <= 0 && !m.over) {
     m.timeLeft = 0;
     m.over = true;
+    resetNemesisState(m.nemesis);
     const [a, b] = m.scores;
     const winner: Team | -1 = m.mode === "horde" ? (m.scores[1] > 0 ? 1 : 0) : a === b ? -1 : a > b ? 0 : 1;
     m.events.push({ kind: "end", winner });
@@ -3004,9 +3013,10 @@ function speedFor(m: Match, p: Player): number {
       ? 1 + p.glideDiveT / tune.glideDiveDuration
       : 1;
   const crown = p.crownBuffT > 0 ? tune.crownSpeedBoost : 1;
+  const revenge = p.revengeBuffT > 0 ? REVENGE_BURST_MULT : 1;
   const carrierSprint = p.carrierSprintT > 0 ? 1.42 : 1;
   const horde = m.mode === "horde" && p.team === 1 ? tune.hordeEnemySpeed : 1;
-  const boost = (p.turboT > 0 ? tune.turboBoost : 1) * (p.starT > 0 ? tune.starBoost : 1) * hop * glideDive * crown * carrierSprint * horde;
+  const boost = (p.turboT > 0 ? tune.turboBoost : 1) * (p.starT > 0 ? tune.starBoost : 1) * hop * glideDive * crown * revenge * carrierSprint * horde;
   if (p.leaping && p.medium !== "water") return tune.leapSpeed * boost;
   if (p.medium === "air" || flies(p.def)) return p.def.airSpeed * boost;
   if (p.medium === "water") {
@@ -3080,6 +3090,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   p.flareT = Math.max(0, p.flareT - STEP);
   p.nukeT = Math.max(0, p.nukeT - STEP);
   p.crownBuffT = Math.max(0, p.crownBuffT - STEP);
+  p.revengeBuffT = Math.max(0, p.revengeBuffT - STEP);
   p.carrierSprintT = Math.max(0, p.carrierSprintT - STEP);
   p.carrierSprintCd = Math.max(0, p.carrierSprintCd - STEP);
   if (p.comboT > 0) {
@@ -3692,6 +3703,16 @@ function countStreak(m: Match, p: Player, owner: Player | undefined): void {
   if (m.crownHolder === p.id) {
     owner.crownBuffT = tune.crownBuffTime;
     m.events.push({ kind: "crownSlay", x: p.x, y: p.y + 1.2, z: p.z, player: owner.id, victim: p.id });
+  }
+  // Private Rival Nemesis & Revenge Pop: 2 unavenged KOs by the same rival marks them as your private Nemesis.
+  // Tracked only for non-CPU players so bot grudge/nemesis AI and bot balance stay untouched.
+  const nem = recordNemesisKo(m.nemesis, p.id, owner.id, {
+    trackVictim: !p.cpu,
+    trackKiller: !owner.cpu,
+  });
+  if (nem.revenge) {
+    owner.revengeBuffT = REVENGE_BURST_TIME;
+    m.events.push({ kind: "revengePop", x: p.x, y: p.y + 1.2, z: p.z, player: owner.id, victim: p.id });
   }
   updateCrownHolder(m);
 }
@@ -8033,6 +8054,7 @@ function stepConquest(m: Match): void {
       if (dom.timer <= 0) {
         // Dominance victory!
         m.over = true;
+        resetNemesisState(m.nemesis);
         m.timeLeft = 0;
         m.events.push({ kind: "end", winner: dom.team });
       }
@@ -8185,6 +8207,7 @@ function stepHorde(m: Match): void {
     m.scores[0] = h.wave;
     if (h.wave >= h.maxWaves) {
       m.over = true;
+      resetNemesisState(m.nemesis);
       m.timeLeft = 0;
       m.events.push({ kind: "end", winner: 0 });
     } else {
@@ -9072,6 +9095,7 @@ function stepFlags(m: Match): void {
         // Horde loss condition: if enemies steal and bank Team 0's flag, the Horde wins.
         if (m.mode === "horde" && c.team === 1) {
           m.over = true;
+          resetNemesisState(m.nemesis);
           m.timeLeft = 0;
           m.events.push({ kind: "end", winner: 1 });
           return;

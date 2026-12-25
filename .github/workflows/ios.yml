@@ -1,0 +1,303 @@
+# Unsigned macOS compile check for Flag Pop iOS, plus optional TestFlight upload.
+# Secrets are only required for the testflight job. Never echo secret values.
+name: iOS Build & TestFlight
+
+on:
+  pull_request:
+    paths:
+      - "ios/**"
+      - "capacitor.config.ts"
+      - "package.json"
+      - "package-lock.json"
+      - "src/appshell.ts"
+      - "src/nativesave.ts"
+      - "src/portal.ts"
+      - "src/audio.ts"
+      - ".github/workflows/ios.yml"
+  workflow_dispatch:
+    inputs:
+      upload_testflight:
+        description: Archive and upload to TestFlight (requires Apple secrets)
+        type: boolean
+        default: false
+      build_number:
+        description: CFBundleVersion / CURRENT_PROJECT_VERSION (empty = GitHub run number)
+        type: string
+        default: ""
+
+env:
+  BUNDLE_ID: com.trueaigaming.flagpop
+  XCODE_PROJECT: ios/App/App.xcodeproj
+  XCODE_SCHEME: App
+
+jobs:
+  build-ios:
+    name: Unsigned Xcode compile
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select newest installed Xcode
+        run: |
+          set -euo pipefail
+          echo "Installed Xcode apps:"
+          ls -1d /Applications/Xcode*.app 2>/dev/null || true
+          newest="$(ls -1d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -1 || true)"
+          if [ -z "$newest" ]; then
+            newest="$(ls -1d /Applications/Xcode.app 2>/dev/null | head -1 || true)"
+          fi
+          if [ -z "$newest" ]; then
+            echo "No Xcode.app found under /Applications"
+            exit 1
+          fi
+          echo "Selecting $newest"
+          sudo xcode-select -s "$newest"
+          echo "xcode-select -p: $(xcode-select -p)"
+          xcodebuild -version
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Sync Capacitor iOS (build:app + cap sync ios)
+        run: npm run ios:sync
+
+      - name: Resolve Swift packages and compile unsigned
+        run: |
+          set -euo pipefail
+          PACKAGES="${RUNNER_TEMP}/SourcePackages"
+          xcodebuild -resolvePackageDependencies \
+            -project "${XCODE_PROJECT}" \
+            -scheme "${XCODE_SCHEME}" \
+            -clonedSourcePackagesDirPath "${PACKAGES}"
+          xcodebuild \
+            -project "${XCODE_PROJECT}" \
+            -scheme "${XCODE_SCHEME}" \
+            -configuration Debug \
+            -destination "generic/platform=iOS Simulator" \
+            -clonedSourcePackagesDirPath "${PACKAGES}" \
+            -derivedDataPath "${RUNNER_TEMP}/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=- \
+            build
+
+  testflight:
+    name: Archive and upload TestFlight
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.upload_testflight }}
+    needs: build-ios
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      APPLE_PROVISIONING_PROFILE_BASE64: ${{ secrets.APPLE_PROVISIONING_PROFILE_BASE64 }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_PRIVATE_KEY_P8: ${{ secrets.ASC_PRIVATE_KEY_P8 }}
+      # KEYCHAIN_PATH cannot live here: the runner context is not allowed in job-level env.
+      KEYCHAIN_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}-flagpop
+      BUILD_NUMBER: ${{ inputs.build_number != '' && inputs.build_number || github.run_number }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select newest installed Xcode
+        run: |
+          set -euo pipefail
+          echo "Installed Xcode apps:"
+          ls -1d /Applications/Xcode*.app 2>/dev/null || true
+          newest="$(ls -1d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -1 || true)"
+          if [ -z "$newest" ]; then
+            newest="$(ls -1d /Applications/Xcode.app 2>/dev/null | head -1 || true)"
+          fi
+          if [ -z "$newest" ]; then
+            echo "No Xcode.app found under /Applications"
+            exit 1
+          fi
+          echo "Selecting $newest"
+          sudo xcode-select -s "$newest"
+          echo "xcode-select -p: $(xcode-select -p)"
+          xcodebuild -version
+          xcode_major="$(xcodebuild -version | awk 'NR==1 { print $2 }' | cut -d. -f1)"
+          if [ "${xcode_major}" -lt 26 ]; then
+            echo "App Store uploads require Xcode 26 or later (iOS 26 SDK). Selected Xcode is too old."
+            exit 1
+          fi
+
+      - name: Check required secrets
+        run: |
+          set -euo pipefail
+          missing=()
+          check() {
+            local name="$1"
+            local value="$2"
+            if [ -z "$value" ]; then
+              missing+=("$name")
+            fi
+          }
+          check APPLE_CERTIFICATE_P12_BASE64 "${APPLE_CERTIFICATE_P12_BASE64:-}"
+          check APPLE_CERTIFICATE_PASSWORD "${APPLE_CERTIFICATE_PASSWORD:-}"
+          check APPLE_PROVISIONING_PROFILE_BASE64 "${APPLE_PROVISIONING_PROFILE_BASE64:-}"
+          check APPLE_TEAM_ID "${APPLE_TEAM_ID:-}"
+          check ASC_KEY_ID "${ASC_KEY_ID:-}"
+          check ASC_ISSUER_ID "${ASC_ISSUER_ID:-}"
+          check ASC_PRIVATE_KEY_P8 "${ASC_PRIVATE_KEY_P8:-}"
+          if [ "${#missing[@]}" -ne 0 ]; then
+            echo "Missing GitHub Actions secrets required for TestFlight upload:"
+            for name in "${missing[@]}"; do
+              echo "  - $name"
+            done
+            echo "Add them under Settings > Secrets and variables > Actions. See docs/ios.md."
+            exit 1
+          fi
+          echo "All 7 TestFlight secrets are present."
+          echo "Using CURRENT_PROJECT_VERSION=${BUILD_NUMBER}"
+
+      - name: Import signing certificate and provisioning profile
+        run: |
+          set -euo pipefail
+          KEYCHAIN_PATH="${RUNNER_TEMP}/flagpop-signing.keychain-db"
+          CERT_P12="${RUNNER_TEMP}/dist.p12"
+          PROFILE_PATH="${RUNNER_TEMP}/profile.mobileprovision"
+          PROFILE_PLIST="${RUNNER_TEMP}/profile.plist"
+          EXPORT_PLIST="${RUNNER_TEMP}/ExportOptions.plist"
+          API_KEY_DIR="${HOME}/.appstoreconnect/private_keys"
+          mkdir -p "${API_KEY_DIR}"
+          mkdir -p "${HOME}/Library/MobileDevice/Provisioning Profiles"
+          mkdir -p "${HOME}/Library/Developer/Xcode/UserData/Provisioning Profiles"
+
+          printf '%s' "${APPLE_CERTIFICATE_P12_BASE64}" | tr -d '\n\r ' | base64 -D -o "${CERT_P12}"
+          printf '%s' "${APPLE_PROVISIONING_PROFILE_BASE64}" | tr -d '\n\r ' | base64 -D -o "${PROFILE_PATH}"
+          printf '%s\n' "${ASC_PRIVATE_KEY_P8}" > "${API_KEY_DIR}/AuthKey_${ASC_KEY_ID}.p8"
+          chmod 600 "${API_KEY_DIR}/AuthKey_${ASC_KEY_ID}.p8"
+
+          security create-keychain -p "${KEYCHAIN_PASSWORD}" "${KEYCHAIN_PATH}"
+          security set-keychain-settings -lut 21600 "${KEYCHAIN_PATH}"
+          security unlock-keychain -p "${KEYCHAIN_PASSWORD}" "${KEYCHAIN_PATH}"
+          security import "${CERT_P12}" \
+            -k "${KEYCHAIN_PATH}" \
+            -P "${APPLE_CERTIFICATE_PASSWORD}" \
+            -A \
+            -t cert \
+            -f pkcs12 \
+            -T /usr/bin/codesign \
+            -T /usr/bin/security \
+            -T /usr/bin/xcodebuild
+          security list-keychains -d user -s "${KEYCHAIN_PATH}" "${HOME}/Library/Keychains/login.keychain-db"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "${KEYCHAIN_PASSWORD}" "${KEYCHAIN_PATH}" >/dev/null
+          if ! security find-identity -v -p codesigning "${KEYCHAIN_PATH}" | grep -q "Apple Distribution"; then
+            echo "Imported .p12 does not contain an Apple Distribution identity."
+            exit 1
+          fi
+          echo "Apple Distribution identity is in the temporary keychain."
+
+          security cms -D -i "${PROFILE_PATH}" > "${PROFILE_PLIST}"
+          PROFILE_UUID="$(/usr/libexec/PlistBuddy -c 'Print UUID' "${PROFILE_PLIST}")"
+          PROFILE_NAME="$(/usr/libexec/PlistBuddy -c 'Print Name' "${PROFILE_PLIST}")"
+          echo "Installed provisioning profile UUID=${PROFILE_UUID}"
+          echo "PROFILE_UUID=${PROFILE_UUID}" >> "${GITHUB_ENV}"
+          echo "PROFILE_NAME=${PROFILE_NAME}" >> "${GITHUB_ENV}"
+          cp "${PROFILE_PATH}" "${HOME}/Library/MobileDevice/Provisioning Profiles/${PROFILE_UUID}.mobileprovision"
+          cp "${PROFILE_PATH}" "${HOME}/Library/Developer/Xcode/UserData/Provisioning Profiles/${PROFILE_UUID}.mobileprovision"
+          export EXPORT_PLIST PROFILE_NAME
+
+          python3 - <<'PY'
+          import os
+          import plistlib
+
+          path = os.environ["EXPORT_PLIST"]
+          data = {
+              "method": "app-store-connect",
+              "signingStyle": "manual",
+              "teamID": os.environ["APPLE_TEAM_ID"],
+              "signingCertificate": "Apple Distribution",
+              "destination": "export",
+              "provisioningProfiles": {
+                  os.environ["BUNDLE_ID"]: os.environ["PROFILE_NAME"],
+              },
+          }
+          with open(path, "wb") as handle:
+              plistlib.dump(data, handle)
+          PY
+          echo "Wrote ExportOptions.plist for ${BUNDLE_ID} (app-store-connect, manual signing)."
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Sync Capacitor iOS (build:app + cap sync ios)
+        run: npm run ios:sync
+
+      - name: Archive, export IPA, and upload to TestFlight
+        run: |
+          set -euo pipefail
+          PACKAGES="${RUNNER_TEMP}/SourcePackages"
+          ARCHIVE_PATH="${RUNNER_TEMP}/FlagPop.xcarchive"
+          EXPORT_PATH="${RUNNER_TEMP}/export"
+          EXPORT_PLIST="${RUNNER_TEMP}/ExportOptions.plist"
+          xcodebuild -resolvePackageDependencies \
+            -project "${XCODE_PROJECT}" \
+            -scheme "${XCODE_SCHEME}" \
+            -clonedSourcePackagesDirPath "${PACKAGES}"
+          xcodebuild archive \
+            -project "${XCODE_PROJECT}" \
+            -scheme "${XCODE_SCHEME}" \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath "${ARCHIVE_PATH}" \
+            -clonedSourcePackagesDirPath "${PACKAGES}" \
+            -derivedDataPath "${RUNNER_TEMP}/DerivedData" \
+            CURRENT_PROJECT_VERSION="${BUILD_NUMBER}" \
+            DEVELOPMENT_TEAM="${APPLE_TEAM_ID}" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="Apple Distribution" \
+            PROVISIONING_PROFILE_SPECIFIER="${PROFILE_NAME}"
+          xcodebuild -exportArchive \
+            -archivePath "${ARCHIVE_PATH}" \
+            -exportPath "${EXPORT_PATH}" \
+            -exportOptionsPlist "${EXPORT_PLIST}"
+          IPA="$(find "${EXPORT_PATH}" -name '*.ipa' | head -1)"
+          if [ -z "${IPA}" ]; then
+            echo "No .ipa produced by -exportArchive"
+            ls -la "${EXPORT_PATH}" || true
+            exit 1
+          fi
+          echo "Uploading $(basename "${IPA}") to App Store Connect / TestFlight"
+          xcrun altool --upload-app \
+            --type ios \
+            --file "${IPA}" \
+            --apiKey "${ASC_KEY_ID}" \
+            --apiIssuer "${ASC_ISSUER_ID}"
+
+      - name: Clean up signing materials
+        if: always()
+        run: |
+          set +e
+          KEYCHAIN_PATH="${RUNNER_TEMP}/flagpop-signing.keychain-db"
+          security delete-keychain "${KEYCHAIN_PATH}"
+          rm -f "${RUNNER_TEMP}/dist.p12" \
+            "${RUNNER_TEMP}/profile.mobileprovision" \
+            "${RUNNER_TEMP}/profile.plist" \
+            "${RUNNER_TEMP}/ExportOptions.plist"
+          if [ -n "${PROFILE_UUID:-}" ]; then
+            rm -f "${HOME}/Library/MobileDevice/Provisioning Profiles/${PROFILE_UUID}.mobileprovision"
+            rm -f "${HOME}/Library/Developer/Xcode/UserData/Provisioning Profiles/${PROFILE_UUID}.mobileprovision"
+          fi
+          if [ -n "${ASC_KEY_ID:-}" ]; then
+            rm -f "${HOME}/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+          fi
+          echo "Temporary keychain, provisioning profile, and API key file removed."

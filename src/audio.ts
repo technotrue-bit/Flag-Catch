@@ -4,6 +4,7 @@
  * with smooth inverse-distance rolloff so distant pops and confetti naturally
  * get quieter as they get farther away.
  */
+import { APP } from "./portal";
 import { onSettings, settings } from "./settings";
 
 let ctx: AudioContext | null = null;
@@ -37,12 +38,56 @@ export function distanceGain(dist: number, refDist = 14, maxDist = 125): number 
   return Math.max(0, Math.min(1, roll * Math.pow(fade, 0.65)));
 }
 
+/**
+ * Starts sound again wherever the phone stopped it. iPhone WebKit leaves the context "interrupted" after a phone
+ * call, Siri, an alarm or another app taking the speaker, and "suspended" after the page was hidden; resuming only
+ * from "suspended" left the game silent until it was opened afresh. Called on every touch and key, and when the
+ * game is seen again. Not on a timer: while a call or another app's music has the speaker, the game must not grab
+ * it back on its own.
+ */
+function wakeAudio(): void {
+  if (!ctx || ctx.state === "running" || ctx.state === "closed" || document.hidden) return;
+  ctx.resume().catch(() => {
+    // Still interrupted (the call goes on): the next touch tries again.
+  });
+}
+
+if (typeof document !== "undefined") {
+  document.addEventListener("visibilitychange", wakeAudio);
+  window.addEventListener("pageshow", wakeAudio);
+  window.addEventListener("focus", wakeAudio);
+}
+
+/**
+ * How the iPhone app shares the speaker (WebKit's Audio Session API, iOS 17 and later). "playback" keeps the game
+ * audible with the ring/silent switch on silent, which players otherwise take for broken sound; the in-game Mute and
+ * volume sliders are the way to quiet it. If the player was already listening to music or a podcast when the app
+ * opened (the native shell sets __fcOtherAudio, see ios/App/App/GameViewController.swift), "ambient" plays the game
+ * over it without stopping it, and then the silent switch does mute the game, as iOS players expect of a game played
+ * over their music. The web builds keep the browser's own default.
+ */
+export function audioSessionType(otherAudio: boolean): "playback" | "ambient" {
+  return otherAudio ? "ambient" : "playback";
+}
+
+function setAudioSession(): void {
+  if (!APP) return;
+  const nav = navigator as Navigator & { audioSession?: { type: string } };
+  if (!nav.audioSession) return;
+  try {
+    nav.audioSession.type = audioSessionType(!!(window as { __fcOtherAudio?: boolean }).__fcOtherAudio);
+  } catch {
+    // An older WebKit without the setter: iOS's default (muted by the silent switch) stays.
+  }
+}
+
 export function unlockAudio(): void {
   if (ctx) {
-    if (ctx.state === "suspended") void ctx.resume();
+    wakeAudio();
     return;
   }
   try {
+    setAudioSession();
     ctx = new AudioContext();
     master = ctx.createGain();
     master.gain.value = masterLevel();
@@ -659,6 +704,16 @@ export const sfx = {
   crownSlay() {
     [587, 740, 880, 1175].forEach((f, i) => tone("triangle", f, f * 1.02, 0.16, 0, 0.18, i * 0.05));
     tone("sawtooth", 440, 880, 0.22, 0, 0.08, 0.08);
+  },
+  /** Rival Nemesis Revenge Pop: bright, unmistakable rising arcade bell-chime fanfare (clean mix, zero clipping). */
+  revengePop() {
+    const notes = [659.25, 830.61, 987.77, 1318.51, 1661.22];
+    notes.forEach((f, i) => {
+      const d = i * 0.042;
+      tone("triangle", f, f * 1.012, 0.17, 0, 0.13, d);
+      tone("sine", f * 2, f * 2.008, 0.13, 0, 0.055, d + 0.01);
+    });
+    tone("sine", 329.63, 659.25, 0.14, 0, 0.09, 0);
   },
   /** Cow-Piloted Stryker arrives: heavy armored rumble + playful cow-horn brass fanfare. */
   strykerSpawn() {
