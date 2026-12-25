@@ -24,7 +24,7 @@ import {
   stepRecall,
   stowCraft,
 } from "./carrier";
-import { DOGFIGHT, type ShakeHow, awayFrom, bellyBears, clearOfEdge, duelAim, hasWits, justPast, lostTrack, outclimbed, overGun, pilotRate, pilotTurn, prey, roomToLoop, seesComing, shakeOff, stepDogfights, tailPace } from "./dogfight";
+import { DOGFIGHT, type ShakeHow, awayFrom, bellyBears, clearOfEdge, duelAim, hasWits, justPast, lostTrack, outclimbed, overGun, pilotRate, pilotTurn, prey, roomToLoop, seesComing, shakeOff, stepDogfights, strikeAim, tailPace } from "./dogfight";
 import { mulberry32, type RNG } from "./rng";
 import { type NemesisState, REVENGE_BURST_MULT, REVENGE_BURST_TIME, createNemesisState, recordNemesisKo, resetNemesisState } from "./nemesis";
 import {
@@ -9474,18 +9474,18 @@ function cpuInput(m: Match, p: Player): Input {
   const over = quarry && overBomber(m, p, quarry, sk);
   if (quarry && over?.move === "away") {
     throttle = 1;
-    [dx, dz] = awayFrom(p, quarry);
+    [dx, dz] = awayFrom(p, quarry, WORLD_HALF_X, WORLD_HALF_Z);
   } else if (quarry) {
     throttle = Math.min(throttle, tailPace(p, quarry));
     if (over?.move === "strike") {
       const [ax, az] = gunLead(p, quarry, Math.hypot(quarry.x - p.x, quarry.z - p.z));
       const l = Math.hypot(ax - p.x, az - p.z) || 1;
-      [dx, dz] = [(ax - p.x) / l, (az - p.z) / l];
+      [dx, dz] = strikeAim(p, quarry, (ax - p.x) / l, (az - p.z) / l);
     } else [dx, dz] = duelAim(p, quarry, dx, dz);
   }
   // It doesn't open fire on a person's bomber till they've had a moment to see it coming. (While a hit has it flinching
   // it can't shoot anyway, and the warning about it stays up.)
-  const bomber = bomberNear(m, p);
+  const bomber = bomberNear(m, p, sk);
   if (!bomber) p.mind.seenT = 0;
   else if (p.stun <= 0) p.mind.seenT = seesComing(m, bomber, p) ? p.mind.seenT + STEP : 0;
   const early = !!bomber && p.mind.seenT < DOGFIGHT.fair;
@@ -9994,7 +9994,7 @@ function cpuInput(m: Match, p: Player): Input {
     m.rng() < towerChance;
   const climb = flyer ? cpuClimb(m, p, sk, over?.alt) : 0;
   const heli = isHeli(p.def);
-  const loop = flyer && !heli && (!over || roomToLoop(p, WORLD_HALF_X, WORLD_HALF_Z)) && cpuLoop(m, p, sk);
+  const loop = flyer && !heli && (!quarry || !huntsBomber(p, quarry, sk) || roomToLoop(p, WORLD_HALF_X, WORLD_HALF_Z)) && cpuLoop(m, p, sk);
   const roll = flyer && !heli ? rollCmd : 0;
   const boost = flyer && !(fire && p.gunMode === 1) && cpuBoost(m, p, sk, dx, dz, over?.move === "away");
   // A helicopter eases off in time to stop at its spot (it has a helicopter's momentum), rather than sailing past it.
@@ -10021,7 +10021,7 @@ function cpuInput(m: Match, p: Player): Input {
   // on a person's bomber it comes round as sharply as the stunt lets it, as you do.
   if (quarry && !back) {
     let h = Math.atan2(dx, dz);
-    if (over) h = clearOfEdge(p, h, Math.max(p.speed, p.def.airSpeed) / pilotRate(p, sk.tactics), WORLD_HALF_X, WORLD_HALF_Z);
+    if (huntsBomber(p, quarry, sk)) h = clearOfEdge(p, h, Math.max(p.speed, p.def.airSpeed) / pilotRate(p, sk.tactics), WORLD_HALF_X, WORLD_HALF_Z);
     if (!over || (p.rollT <= 0 && p.loopT <= 0)) h = pilotTurn(p, h, sk.tactics, STEP);
     const l = Math.hypot(dx, dz) || 1;
     dx = Math.sin(h) * l;
@@ -10076,19 +10076,27 @@ function duelWith(m: Match, p: Player): Player | undefined {
   return Math.hypot(p.goalX - o.x, p.goalZ - o.z) < 12 ? o : undefined;
 }
 
-/** The nearest rival bomber with a person in it that CPU plane `p` could have in its sights any moment, whoever it's after. */
-function bomberNear(m: Match, p: Player): Player | undefined {
-  if (!flies(p.def) || isHeli(p.def) || p.craft > 0) return undefined;
+/** The nearest person's bomber that CPU plane `p` could have in its sights any moment, whoever it's after (see huntsBomber). */
+function bomberNear(m: Match, p: Player, sk: Skill): Player | undefined {
+  if (!flies(p.def) || isHeli(p.def)) return undefined;
   let best: Player | undefined;
   let bestD: number = DOGFIGHT.duelRange;
   for (const o of m.players) {
-    if (o.cpu || o.def.weapon !== "belly" || o.team === p.team || o.out > 0) continue;
+    if (o.cpu || o.team === p.team || o.out > 0 || !huntsBomber(p, o, sk)) continue;
     const d = Math.hypot(o.x - p.x, o.z - p.z);
     if (d >= bestD) continue;
     best = o;
     bestD = d;
   }
   return best;
+}
+
+/**
+ * Whether CPU plane `p` fights `o` as a bomber: not from another bomber, and the Shark Carrier's little jets fight their
+ * own way. The clumsiest pilots fight it as they would any plane.
+ */
+function huntsBomber(p: Player, o: Player, sk: Skill): boolean {
+  return o.def.weapon === "belly" && p.def.weapon !== "belly" && p.craft <= 0 && sk.tactics > DOGFIGHT.witless;
 }
 
 /** What a CPU plane does about a person's bomber (see overBomber), and the height it wants to do it at. */
@@ -10105,8 +10113,7 @@ interface OverBomber {
  * the bomber has to come down after it.
  */
 function overBomber(m: Match, p: Player, quarry: Player, sk: Skill): OverBomber | undefined {
-  // (The Shark Carrier's little jets fight their own way.)
-  if (quarry.def.weapon !== "belly" || p.def.weapon === "belly" || p.craft > 0 || !hasWits(p.id, m.time, sk.tactics)) return undefined;
+  if (!huntsBomber(p, quarry, sk) || !hasWits(p.id, m.time, sk.tactics)) return undefined;
   const top = ceilingOf(p.def, tune.flyCeiling);
   const ground = m.field.surfaceAt(p.x, p.z);
   const stunt = p.rollT > 0 || p.loopT > 0;

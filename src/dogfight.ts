@@ -57,17 +57,22 @@ export const DOGFIGHT = {
   /** With the bomber this much higher than it already (m), it makes off instead, down at this height, for the bomber to come after. */
   outclimbed: 1,
   lure: 4,
+  /** Coming at the bomber, it keeps its nose on it till this long before they'd meet (s), then goes by this wide of it (m). */
+  breakAt: 0.25,
+  breakWide: 3.5,
   /** Going past the bomber, it flies on till it's this far off (m) before it comes round for another go. */
-  flyOn: 16,
+  flyOn: 28,
+  /** Making off, it leans in toward the middle of the map by this much of its heading, out at the edge. */
+  lean: 0.8,
   /** It keeps this far in from the edge of the map, and a loop, which carries it on a way, takes this much more room (m). */
   edge: 4,
   edgeLoop: 12,
-  /** It has its wits about it to do all that in spells this long (s), and never with no more tactics than this (Easy's, see SKILLS). */
+  /** It has its wits about it to do all that in spells this long (s), and never with no more tactics than this, which is above any Easy pilot's (see rivalSkill). */
   wits: 5,
-  witless: 0.3,
+  witless: 0.5,
   /** And it opens fire only once they've had it ahead of them, this far off their nose at most (rad), or been warned of it, for this long (s). */
   view: 0.75,
-  fair: 0.4,
+  fair: 0.2,
 } as const;
 
 export type ShakeHow = "stunt" | "outrun" | "gaveup";
@@ -155,17 +160,23 @@ export function duelAim(p: Player, o: Player, dx: number, dz: number): [number, 
   const to = Math.atan2(rx, rz);
   const off = wrap(p.heading - to);
   if (Math.abs(off) < 1.6) {
-    if (d > DOGFIGHT.passRange) return [dx, dz];
-    const clear = Math.asin(Math.min(1, DOGFIGHT.pass / d));
-    const side = Math.abs(off) > 0.02 ? Math.sign(off) : p.id % 2 ? 1 : -1;
-    const want = to + side * clear;
-    return [Math.sin(want), Math.cos(want)];
+    return d > DOGFIGHT.passRange ? [dx, dz] : goBy(p, to, off, d, DOGFIGHT.pass);
   }
   // They're past: round after them, for the spot behind them.
   const bx = rx - fx * DOGFIGHT.sit;
   const bz = rz - fz * DOGFIGHT.sit;
   const l = Math.hypot(bx, bz) || 1;
   return [bx / l, bz / l];
+}
+
+/**
+ * Which way CPU plane `p` turns to go by someone `wide` meters to one side of them: whichever side its nose is on. They're
+ * `d` meters off, its nose is `off` them and they're `to` that way (rad).
+ */
+function goBy(p: Player, to: number, off: number, d: number, wide: number): [number, number] {
+  const side = Math.abs(off) > 0.02 ? Math.sign(off) : p.id % 2 ? 1 : -1;
+  const want = to + side * Math.asin(Math.min(1, wide / d));
+  return [Math.sin(want), Math.cos(want)];
 }
 
 /**
@@ -281,6 +292,20 @@ export function outclimbed(p: Player, o: Player, ground: number, top: number): b
   return up > DOGFIGHT.outclimbed || overGun(p, o, ground) > top;
 }
 
+/**
+ * Where CPU plane `p` points as it comes at bomber `o` with its gun, given the way that lines it up (a unit vector): there
+ * till the last moment, then close by to one side, so the two of you flash past each other.
+ */
+export function strikeAim(p: Player, o: Player, dx: number, dz: number): [number, number] {
+  const rx = o.x - p.x;
+  const rz = o.z - p.z;
+  const d = Math.hypot(rx, rz) || 1;
+  const to = Math.atan2(rx, rz);
+  const off = wrap(p.heading - to);
+  const closing = ((p.sx - o.sx) * rx + (p.sz - o.sz) * rz) / d;
+  return d > closing * DOGFIGHT.breakAt || Math.abs(off) > 1.6 ? [dx, dz] : goBy(p, to, off, d, DOGFIGHT.breakWide);
+}
+
 /** Whether CPU plane `p` has only just gone past bomber `o`, so that turning back would leave it too close to line up. */
 export function justPast(p: Player, o: Player): boolean {
   const dx = o.x - p.x;
@@ -288,45 +313,44 @@ export function justPast(p: Player, o: Player): boolean {
   return Math.hypot(dx, dz) < DOGFIGHT.flyOn && dx * Math.sin(p.heading) + dz * Math.cos(p.heading) < 0;
 }
 
-/** Which way CPU plane `p` makes off from bomber `o`: straight away from it (a unit vector). */
-export function awayFrom(p: Player, o: Player): [number, number] {
+/**
+ * Which way CPU plane `p` makes off from bomber `o` (a unit vector): straight away from it, leaning in toward the middle of
+ * the map the further out it is, so the fight stays over the map. Its edge is `halfX` and `halfZ` from the middle.
+ */
+export function awayFrom(p: Player, o: Player, halfX: number, halfZ: number): [number, number] {
   const d = Math.hypot(p.x - o.x, p.z - o.z) || 1;
-  return [(p.x - o.x) / d, (p.z - o.z) / d];
-}
-
-/** How much room CPU plane `p` has before each edge of the map, off to its side and up or down it (m). */
-const roomX = (p: Player, halfX: number): number => halfX - Math.abs(p.x) - DOGFIGHT.edge;
-const roomZ = (p: Player, halfZ: number): number => halfZ - Math.abs(p.z) - DOGFIGHT.edge;
-
-/** Whether CPU plane `p` has the room to loop clear of the edges of the map. */
-export function roomToLoop(p: Player, halfX: number, halfZ: number): boolean {
-  return Math.min(roomX(p, halfX), roomZ(p, halfZ)) > DOGFIGHT.edgeLoop;
+  const x = (p.x - o.x) / d - (DOGFIGHT.lean * p.x) / halfX;
+  const z = (p.z - o.z) / d - (DOGFIGHT.lean * p.z) / halfZ;
+  const l = Math.hypot(x, z) || 1;
+  return [x / l, z / l];
 }
 
 /**
- * Which way (rad) CPU plane `p` can turn when it wants to head `want`, coming round no tighter than `radius` (m), so that
- * it never runs up against an edge of the map (`halfX` and `halfZ` from the middle) and hangs there. With only just the
- * room left to come round, it comes round to fly along it; and it doesn't turn back by way of an edge that's too near.
+ * How far past the edge of the map (m) CPU plane `p` would go if it turned right round, `side` 1 for left or -1 for right,
+ * no tighter than `radius`; below 0 it's clear of it. The edge is `halfX` and `halfZ` from the middle, less a margin.
+ */
+function overrun(p: Player, side: number, radius: number, halfX: number, halfZ: number): number {
+  const x = p.x + Math.cos(p.heading) * side * radius;
+  const z = p.z - Math.sin(p.heading) * side * radius;
+  return Math.max(Math.abs(x) - halfX, Math.abs(z) - halfZ) + radius + DOGFIGHT.edge;
+}
+
+/**
+ * Which way (rad) CPU plane `p` turns when it wants to head `want`, coming round no tighter than `radius` (m), so that it
+ * never runs up against the edge of the map and hangs there. It always keeps the room to turn right round one way or the
+ * other, and it doesn't go back the way it came by the side there's no room on.
  */
 export function clearOfEdge(p: Player, want: number, radius: number, halfX: number, halfZ: number): number {
-  const edges = [
-    { out: p.x < 0 ? -Math.PI / 2 : Math.PI / 2, room: roomX(p, halfX) },
-    { out: p.z < 0 ? Math.PI : 0, room: roomZ(p, halfZ) },
-  ];
+  const over = (side: number): number => overrun(p, side, radius, halfX, halfZ);
+  const best = over(1) < over(-1) ? 1 : -1;
   const turn = wrap(want - p.heading);
-  for (const { out, room } of edges) {
-    const off = wrap(out - p.heading);
-    const across = Math.sin(Math.abs(off));
-    // Pointing out: the room it takes to come round to fly along the edge, the nearer way.
-    const late = Math.abs(off) < Math.PI / 2 && room < radius * (1 - across);
-    // Turning back by way of the edge: the room it takes to come all the way round.
-    const through = turn * off > 0 && Math.abs(off) < Math.abs(turn) && room < radius * (1 + across);
-    if (!late && !through) continue;
-    // In a corner there's only one way out.
-    if (edges.every((e) => e.room < radius * 2)) return Math.atan2(-p.x / halfX, -p.z / halfZ);
-    return p.heading - (Math.sign(off) || 1) * (Math.PI / 2);
-  }
-  return want;
+  const wrongWay = Math.abs(turn) > Math.PI / 2 && turn * best < 0 && over(-best) > 0;
+  return wrongWay || over(best) > -1 ? p.heading + (best * Math.PI) / 2 : want;
+}
+
+/** Whether CPU plane `p` has the room to loop, which carries it on a way, clear of the edge of the map. */
+export function roomToLoop(p: Player, halfX: number, halfZ: number): boolean {
+  return Math.min(halfX - Math.abs(p.x), halfZ - Math.abs(p.z)) > DOGFIGHT.edge + DOGFIGHT.edgeLoop;
 }
 
 /**
@@ -335,7 +359,7 @@ export function clearOfEdge(p: Player, want: number, radius: number, halfX: numb
  * the match's dice, so nothing else in the match comes out differently for it.
  */
 export function hasWits(id: number, time: number, tactics: number): boolean {
-  const share = Math.max(0, (tactics - DOGFIGHT.witless) / (1 - DOGFIGHT.witless)) ** 2;
+  const share = Math.max(0, (tactics - DOGFIGHT.witless) / (1 - DOGFIGHT.witless)) ** 1.5;
   const spell = Math.floor(time / DOGFIGHT.wits + id * 0.37);
   let h = Math.imul(spell + 1, 0x9e3779b1) ^ Math.imul(id + 7, 0x85ebca6b);
   h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d);

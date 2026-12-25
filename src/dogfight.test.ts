@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { applyTierToSkill } from "./botbrain";
 import { JETS, launch } from "./carrier";
 import { DOGFIGHT, StuntPress, bellyBears, hasWits, lostTrack, onTail, threat, wayOut } from "./dogfight";
 import { eventOk } from "./net/room";
-import { type Input, type Match, NO_INPUT, SKILLS, STEP, bellyTarget, createMatch, setAnimal, step } from "./sim";
+import { type Input, type Match, NO_INPUT, SKILLS, STEP, bellyTarget, createMatch, rivalSkill, setAnimal, step } from "./sim";
 import { WORLD_HALF_X, WORLD_HALF_Z } from "./terrain";
 
 type P = Match["players"][number];
@@ -392,6 +393,22 @@ describe("a CPU plane after a person's bomber", () => {
     expect(foe.mind.seenT).toBe(0);
   });
 
+  it("goes by close to one side of you, rather than through you, with its nose on you till the last moment", () => {
+    for (const theirs of ["eagle", "raven"])
+      for (const x of [-1, 0, 1]) {
+        const { m, me, foe } = at(7, theirs, { x, z: 18, alt: 10, heading: Math.PI }, SKILLS.hard);
+        let nearest = Infinity;
+        for (let t = 0; t < 1.2; t += STEP) {
+          step(m, AHEAD);
+          nearest = Math.min(nearest, flat(foe, me));
+          // Coming nose to nose you close 27 m a second.
+          if (flat(foe, me) > 8 && foe.z > me.z) expect(Math.abs(Math.sin(foe.heading - Math.atan2(me.x - foe.x, me.z - foe.z)))).toBeLessThan(0.15);
+        }
+        expect(nearest).toBeGreaterThan(1);
+        expect(nearest).toBeLessThan(4);
+      }
+  });
+
   it("once past you, flies on a way before it comes round, and in a roll swings round as sharply as you could", () => {
     /** How far it has turned (rad) a bit after going by over your head, the other way. */
     const turned = (skill: (typeof SKILLS)["easy"], secs: number, setup: Partial<P> = {}) => {
@@ -456,12 +473,27 @@ describe("a CPU plane after a person's bomber", () => {
         }
   });
 
+  it("brings the fight back over the middle of the map rather than out along the edges", () => {
+    let near = 0;
+    let all = 0;
+    for (const theirs of ["eagle", "raven"])
+      for (let seed = 1; seed <= 6; seed++)
+        duel(SKILLS.hard, theirs, seed, 25, (_, me, foe) => {
+          me.hp = me.maxHp;
+          foe.hp = foe.maxHp;
+          all++;
+          if (Math.abs(foe.x) > WORLD_HALF_X - 8 || Math.abs(foe.z) > WORLD_HALF_Z - 8) near++;
+        });
+    expect(near / all).toBeLessThan(0.03);
+  });
+
   it("never opens fire till you've had it ahead of you, or been warned of it, for a moment", () => {
     for (const skill of [SKILLS.medium, SKILLS.hard])
       for (const theirs of ["eagle", "raven"]) {
         let fired = 0;
-        for (let seed = 1; seed <= 4; seed++) {
+        for (let seed = 1; seed <= 8; seed++) {
           let seen = 0;
+          let gone = 0;
           let was = false;
           duel(skill, theirs, seed, 10, (m, me, foe) => {
             if (foe.firing && !was) {
@@ -470,8 +502,11 @@ describe("a CPU plane after a person's bomber", () => {
             }
             was = foe.firing;
             const off = Math.abs(Math.atan2(Math.sin(Math.atan2(foe.x - me.x, foe.z - me.z) - me.heading), Math.cos(Math.atan2(foe.x - me.x, foe.z - me.z) - me.heading)));
-            // The warning lingers while a hit has the rival flinching.
-            if (foe.stun <= 0) seen = off < DOGFIGHT.view || threat(m, me)?.who === foe ? seen + STEP : 0;
+            // The warning lingers while a hit has the rival flinching, and you don't lose sight of it for a frame or two.
+            if (foe.stun > 0) return;
+            const there = off < DOGFIGHT.view || threat(m, me)?.who === foe;
+            gone = there ? 0 : gone + 1;
+            seen = there ? seen + STEP : gone > 2 ? 0 : seen;
           });
         }
         expect(fired).toBeGreaterThan(4);
@@ -515,7 +550,8 @@ describe("a CPU plane after a person's bomber", () => {
       for (let id = 0; id < 40; id++) for (let i = 0; i < 50; i++) if (hasWits(id, (i + 0.5) * DOGFIGHT.wits, tactics)) n++;
       return n / 2000;
     };
-    expect(share(SKILLS.easy.tactics)).toBe(0);
+    // Not even the sharpest of ten Easy rivals has.
+    expect(share(applyTierToSkill(rivalSkill("easy", 10), "ace").tactics)).toBe(0);
     expect(share(SKILLS.hard.tactics)).toBe(1);
     const medium = share(SKILLS.medium.tactics);
     expect(medium).toBeGreaterThan(0.5);
