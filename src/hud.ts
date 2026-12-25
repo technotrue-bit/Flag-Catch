@@ -3420,7 +3420,7 @@ export function createHud(controls: Controls): Hud {
         at = i;
         items.forEach((b, k) => b.classList.toggle("sel", k === at));
       }
-      el("div", "foot", t).textContent = `${GAME_NAME.toUpperCase()} · v1.0`;
+      el("div", "foot", t).textContent = `${GAME_NAME.toUpperCase()} · v1.1`;
       t.addEventListener("pointerdown", (e) => e.stopPropagation());
     },
     setPlayerName(name) {
