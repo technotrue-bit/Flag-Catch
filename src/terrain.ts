@@ -287,7 +287,8 @@ function footingsFor(w: WorldDef, m: MapDef, scaleX: number, scaleZ: number, bXs
     let h = rawBaseHeight(w, m, scaleX, scaleZ, bXs, bWidth, x, z);
     // Pads out in the water float on it; nothing to level. One on the shoreline gets a little beach to stand on.
     if (h < WATER_Y - 0.5) return;
-    h = Math.max(h, WATER_Y + 0.05);
+    // (With a tide, dry at high water too.)
+    h = Math.max(h, w.tide ? w.tide.high + 0.5 : WATER_Y + 0.05);
     const r0 = radius + Math.max(0.8, cell * 1.5);
     out!.push({ x, z, h, r0, r1: r0 + Math.max(5, radius * 0.9) });
   };
@@ -384,6 +385,7 @@ function rawBaseHeight(
     if (cPad > 0.01) h = Math.max(h, h * (1 - cPad) + 2.4 * cPad);
   }
   if (allLand) h = Math.max(h, 0.5 * inside - 4 * (1 - inside));
+  if (w.cut) h = w.cut(x, z, scaleX, scaleZ, h);
   return Math.max(h, -6);
 }
 

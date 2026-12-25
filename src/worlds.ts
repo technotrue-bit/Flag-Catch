@@ -8,6 +8,8 @@
  * Every terrain shape is point symmetric at (u, v) and (-u, -v) so neither
  * team gets the better ground. Pure data and math: safe in node.
  */
+import { cutChannels } from "./channels";
+
 export type WorldId =
   | "home"
   | "reef"
@@ -122,6 +124,10 @@ export interface WorldDef {
   fill?: (u: number, v: number) => number;
   /** Extra height in layout units, already masked off the bases and bridges. */
   shape: (u: number, v: number, land: number) => number;
+  /** The sea's level at low and at high tide, in meters, on a map with a tide (see tide.ts). */
+  tide?: { low: number; high: number };
+  /** Cuts into the finished ground, in world meters (see channels.ts): the height at (x, z) where it was `h`, on a map scaled sx by sz. */
+  cut?: (x: number, z: number, sx: number, sz: number, h: number) => number;
 }
 
 const HOME_PALETTE: WorldPalette = {
@@ -183,6 +189,9 @@ function roadSeg(u: number, v: number, u1: number, v1: number, u2: number, v2: n
 function symRoad(u: number, v: number, u1: number, v1: number, u2: number, v2: number, spread = 12): number {
   return Math.max(roadSeg(u, v, u1, v1, u2, v2, spread), roadSeg(-u, -v, u1, v1, u2, v2, spread));
 }
+
+/** Harbor City's low and high water (m). */
+const HARBOR_TIDE = { low: -1, high: 1 };
 
 export const WORLDS: readonly WorldDef[] = [
   {
@@ -675,7 +684,8 @@ export const WORLDS: readonly WorldDef[] = [
       [13, 10, Math.PI * 0.5, 9.0, 6.0, 5.2, 6],
       [-13, 10, Math.PI * 0.5, 9.0, 6.0, 5.2, 6],
       [22, 34, 0, 9.4, 6.2, 5.4, 6],
-      [28, 16, 0, 8.4, 5.6, 4.8, 5],
+      // On the quay by the flank, clear of the channel.
+      [29.5, 9, 0, 8.4, 5.6, 4.8, 5],
     ]),
     caves: symCaves([
       [-35, 14, 0.2, 11.5, 7.2],
@@ -723,10 +733,13 @@ export const WORLDS: readonly WorldDef[] = [
     ground: "isles",
     shape(u, v, land) {
       // Open port terraces with symmetric harbor coves well off roads and stations.
-      const coves = -5.2 * (pair(u, v, 20, -40, 28) + pair(u, v, 14, 68, 22));
+      // The first pair lies on the main road, so it's only a dip there: that road stays dry at high tide.
+      const coves = -2.4 * pair(u, v, 20, -40, 28) - 5.2 * pair(u, v, 14, 68, 22);
       const docks = 1.5 * (pair(u, v, 26, 22, 44) + pair(u, v, -28, 46, 44));
       return land * (docks + coves);
     },
+    tide: HARBOR_TIDE,
+    cut: (x, z, sx, sz, h) => cutChannels(x, z, sx, sz, h, HARBOR_TIDE.low, HARBOR_TIDE.high),
   },
 ];
 
