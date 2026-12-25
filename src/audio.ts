@@ -660,6 +660,16 @@ export const sfx = {
     [587, 740, 880, 1175].forEach((f, i) => tone("triangle", f, f * 1.02, 0.16, 0, 0.18, i * 0.05));
     tone("sawtooth", 440, 880, 0.22, 0, 0.08, 0.08);
   },
+  /** Rival Nemesis Revenge Pop: bright, unmistakable rising arcade bell-chime fanfare (clean mix, zero clipping). */
+  revengePop() {
+    const notes = [659.25, 830.61, 987.77, 1318.51, 1661.22];
+    notes.forEach((f, i) => {
+      const d = i * 0.042;
+      tone("triangle", f, f * 1.012, 0.17, 0, 0.13, d);
+      tone("sine", f * 2, f * 2.008, 0.13, 0, 0.055, d + 0.01);
+    });
+    tone("sine", 329.63, 659.25, 0.14, 0, 0.09, 0);
+  },
   /** Cow-Piloted Stryker arrives: heavy armored rumble + playful cow-horn brass fanfare. */
   strykerSpawn() {
     tone("sawtooth", 145, 112, 0.42, 0, 0.14);

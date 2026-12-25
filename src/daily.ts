@@ -132,6 +132,7 @@ export type ChallengeMetric =
   | "support"
   | "assists"
   | "hits"
+  | "revengePops"
   | "win";
 
 export interface DailyChallengeReward {
@@ -246,6 +247,15 @@ const CAPTURE_COMBAT_POOL: readonly DailyChallenge[] = [
     target: 3,
     reward: { points: 95, mastery: 65, cosmeticId: "starlight", ownedBonusPoints: 75 },
   },
+  {
+    id: "ctfrevenge1",
+    mode: "capture",
+    title: "Sweet Revenge",
+    description: "Score a Revenge Pop on your Nemesis in Capture-the-Flag",
+    metric: "revengePops",
+    target: 1,
+    reward: { points: 130, mastery: 85, cosmeticId: "starjump", ownedBonusPoints: 90 },
+  },
 ];
 
 /** Conquest Control sector-objective daily challenges (1 picked each day). */
@@ -325,6 +335,15 @@ const CONQUEST_COMBAT_POOL: readonly DailyChallenge[] = [
     metric: "hits",
     target: 20,
     reward: { points: 100, mastery: 70, cosmeticId: "beret", ownedBonusPoints: 75 },
+  },
+  {
+    id: "cnqrevenge1",
+    mode: "conquest",
+    title: "Payback Time",
+    description: "Score a Revenge Pop on your Nemesis in Conquest Control",
+    metric: "revengePops",
+    target: 1,
+    reward: { points: 140, mastery: 90, cosmeticId: "victoryroll", ownedBonusPoints: 95 },
   },
 ];
 

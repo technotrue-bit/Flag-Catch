@@ -13,6 +13,8 @@ import { CRAFT_NEAR, DeckCam, type DeckEye, SHIP_VIEW, WATCH } from "./deckcam";
 import { LandRing, ShellDots, ringPaint } from "./landring";
 import { allowedAnimals } from "./lineup";
 import { GAME_NAME } from "./brand";
+import { fillActiveNemeses, nemesisBadgeLayout } from "./nemesis";
+import { NemesisBadgePool } from "./nemesis-badge";
 import { type Mood, buzz, distanceGain, moodTone, music, setRushWind, setWeatherAmbience, sfx, unlockAudio } from "./audio";
 import { Contrails, Rush, WINGTIPS, coldness, contrailStrength, diveRush, smooth } from "./contrail";
 import { Fx, noiseTexture } from "./fx";
@@ -1413,6 +1415,8 @@ function addTag(id: number, name: string): void {
  */
 const OVERHEAD_MAX = 10;
 const overheadPool: THREE.Sprite[] = [];
+const nemesisBadges = new NemesisBadgePool();
+const activeNemesisIds: number[] = [];
 const overheadTexCache = new Map<string, { tex: THREE.CanvasTexture; aspect: number }>();
 /**
  * Name pictures kept for reuse. Only 10 show at once; each kept one stays on the graphics chip, and with fresh bot
@@ -1447,6 +1451,44 @@ function hideOverheadTags(): void {
     sp.visible = false;
     sp.material.opacity = 0;
   }
+  nemesisBadges.hideAll();
+}
+
+function updateNemesisBadges(cx: number, cz: number, t: number): void {
+  nemesisBadges.ensure(scene);
+  if (phase !== "play" || match.over) {
+    nemesisBadges.hideAll();
+    return;
+  }
+  const mineId = myId();
+  const count = fillActiveNemeses(match.nemesis, mineId, activeNemesisIds);
+  if (count === 0) {
+    nemesisBadges.hideAll();
+    return;
+  }
+  nemesisBadges.beginFrame();
+  for (let i = 0; i < count; i++) {
+    const p = match.players[activeNemesisIds[i]];
+    if (!p || p.id === mineId || (p.out > 0 && !p.downed)) continue;
+    const v = views[p.id];
+    if (!v || !v.shown) continue;
+    const at = drawn(p);
+    const dx = at.x - cx;
+    const dz = at.z - cz;
+    const dist = Math.hypot(dx, dz);
+    if (dist > 52) continue;
+    const headY =
+      (flies(p.def) ? 3.25 : 2.55) +
+      (p.carrying >= 0 ? 0.45 : 0) +
+      (p.medic ? 0.35 : 0) +
+      (p.id === match.crownHolder ? 0.48 : 0) +
+      tallOf(p) * 1.2;
+    const hasNametag = tags.has(p.id) || (settings.overheadNames && dist >= 4.2 && dist <= 28);
+    const { extraY, size } = nemesisBadgeLayout(dist, hasNametag, t, p.id);
+    const wy = at.y + headY + extraY - dip(dx, dz);
+    nemesisBadges.place(at.x, wy, at.z, size);
+  }
+  nemesisBadges.endFrame();
 }
 
 function getOverheadTex(label: string, team: 0 | 1, crowned: boolean): { tex: THREE.CanvasTexture; aspect: number } | null {
@@ -2190,6 +2232,10 @@ function trackLiveDailyChallenges(): void {
     else if (e.kind === "bank" && e.player === id) bump("banks");
     else if (e.kind === "return" && e.player === id) bump("saves");
     else if (e.kind === "pop" && e.by === id) {
+      bump("knockouts");
+      bump("takedowns");
+    } else if (e.kind === "revengePop" && e.player === id) {
+      bump("revengePops");
       bump("knockouts");
       bump("takedowns");
     } else if (e.kind === "assist" && e.player === id) {
@@ -3347,6 +3393,18 @@ function handleEvents(silent = false): void {
           fovKick = Math.max(fovKick, 5);
         }
         break;
+      case "revengePop":
+        if (!silent && e.player === mineId) {
+          const line = feedLines.get(e.player);
+          if (line) line.tag = "REVENGE";
+          sfx.revengePop();
+          fx.burst(e.x, e.y + 1.1, e.z, ["#ff2e4c", "#ffd166", "#fff4b8", "#ffffff"], settings.calm ? 16 : 34, 9, 13, 0.28);
+          floatAt(e.x, e.y + 3.05, e.z, "REVENGE!", "#ff4f5e", "streak");
+          fovKick = Math.max(fovKick, 4.5);
+          hud.flash("rgba(255,46,76,.48)", 0.45);
+          buzz([20, 20, 45]);
+        }
+        break;
       case "swap":
         swapPlayerView(e.player);
         // Your own "Change character" ride, taken on respawn: it's your pick from now on.
@@ -3769,6 +3827,7 @@ function syncViews(t: number, dt: number): void {
     if (p.turboT > 0 && p.speed > 4 && !views[p.id]?.rig.wheels.length && Math.random() < 0.6) fx.burst(p.x, p.y + 0.4, p.z, ["#ff6b5b", "#ffd166"], 1, 1.5, 3, 0.14);
     if (p.buffT > 0 && Math.random() < 0.25) fx.burst(p.x, p.y + 1.2, p.z, ["#ffd166", "#ff9f1c"], 1, 2, 3, 0.14);
     if (p.crownBuffT > 0 && Math.random() < 0.45) fx.burst(p.x, p.y + 1.0, p.z, ["#ffd166", "#fff8c4", "#ff9f1c"], 1, 2.5, 4, 0.16);
+    if (p.revengeBuffT > 0 && Math.random() < 0.55) fx.burst(p.x, p.y + 0.85, p.z, ["#ff2e4c", "#ffd166", "#fff4b8"], 1, 2.6, 4.2, 0.17);
     if (p.carrierSprintT > 0 && Math.random() < 0.6) fx.burst(p.x, p.y + 0.45, p.z, ["#27c785", "#ffd166", "#ffffff"], 1, 2.4, 3.5, 0.16);
     if (p.glideDiveT > 0 && Math.random() < 0.55) fx.burst(p.x, WATER_Y + 0.25, p.z, ["#68e1fd", "#ffffff", "#bff0f5"], 1, 2.2, 4, 0.18);
     r.root.position.set(at.x, at.y, at.z);
@@ -3894,6 +3953,7 @@ function syncViews(t: number, dt: number): void {
   smokeScreens.update(smokeList, camera);
   coverPads.update(coverList, surfaceHeight, dt);
   updateOverheadTags(cx, cz);
+  updateNemesisBadges(cx, cz, t);
 
   const rings = [0, 0];
   for (const p of match.players) {

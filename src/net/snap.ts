@@ -352,6 +352,7 @@ export const ME_KEYS = [
   "spawnTarget",
   "glideDiveT",
   "crownBuffT",
+  "revengeBuffT",
   "healTarget",
   "healTick",
   "diveWasHeld",
