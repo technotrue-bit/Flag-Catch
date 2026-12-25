@@ -84,7 +84,7 @@ describe("coach", () => {
 
   it("names your attack button", () => {
     expect(new Coach(["goal"]).update(view({ rivalNear: true }), { fire: "SHOTGUN" }).text).toContain("SHOTGUN");
-    expect(new Coach(["goal"]).update(view({ specialReady: true }), { special: "ROAR (Q)" }).text).toBe("ROAR (Q) is ready! Use it while rivals are close");
+    expect(new Coach(["goal"]).update(view({ specialReady: true }), { special: "ROAR (Q)" }).text).toBe("ROAR (Q) is ready: use it!");
   });
 
   it("rests a tip you ignore instead of nagging", () => {
@@ -97,7 +97,7 @@ describe("coach", () => {
 
   it("teaches each rider its own moves", () => {
     const c = new Coach(["goal"]);
-    expect(c.update(view({ slowOnLand: true }), { jump: "JUMP" }).text).toContain("Tap JUMP just as you land");
+    expect(c.update(view({ slowOnLand: true }), { jump: "JUMP" }).text).toContain("Tap JUMP as you land");
     c.did("hop", 11);
     expect(c.update(view({ time: 13, canDive: true }), { dive: "DIVE (LB)" }).text).toContain("Hold DIVE (LB)");
     c.did("dive", 14);

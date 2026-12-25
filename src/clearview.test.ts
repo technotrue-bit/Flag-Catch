@@ -1,0 +1,82 @@
+import { describe, expect, it } from "vitest";
+import { GOAL_TIP, TIPS, TIP_TEXT } from "./coach";
+import { covered, isTiny, LINES, middle, overlaps, pickLine, TIP_LETTERS, type ViewBoxes, viewBoxes } from "./clearview";
+import { dsLayout } from "./ds";
+import hud from "./hud.ts?raw";
+
+const NO = { top: 0, right: 0, bottom: 0, left: 0 };
+const NOTCH_UP = { top: 59, right: 0, bottom: 34, left: 0 };
+const NOTCH_SIDE = { top: 0, right: 59, bottom: 21, left: 59 };
+/** Phones held upright and sideways, the smallest first, some with a notch. */
+const UPRIGHT = [[320, 568, NO], [360, 640, NO], [390, 664, NO], [430, 932, NO], [430, 932, NOTCH_UP]] as const;
+const SIDEWAYS = [[568, 320, NO], [667, 375, NO], [740, 360, NO], [852, 393, NOTCH_SIDE], [932, 430, NO]] as const;
+const MODES = Object.keys(GOAL_TIP);
+/** Horde has ten hearts, everyone else three; both ways of holding the phone. */
+const cases = MODES.flatMap((mode) => [false, true].map((leftHanded) => ({ mode, leftHanded, conquest: mode === "conquest", hearts: mode === "horde" ? 10 : 3 })));
+
+/** What stands over the view, with a tip up and without. */
+const over = (b: ViewBoxes, tip: boolean) => [b.score, b.hearts, b.chip, b.zones, b.map, tip ? b.tip : b.line, tip ? null : b.board];
+
+describe("the game view belongs to the game", () => {
+  it("upright, under 15% of it is covered, and the message and the tip are off it altogether", () => {
+    for (const [w, h, inset] of UPRIGHT)
+      for (const c of cases) {
+        const b = viewBoxes({ w, h, inset, split: dsLayout(w, h, inset), ...c });
+        for (const tip of [true, false]) expect([w, h, c.mode, covered(b.view, over(b, tip)) < 0.15]).toEqual([w, h, c.mode, true]);
+        expect(overlaps(b.line, b.view)).toBe(false);
+        expect(overlaps(b.tip, b.view)).toBe(false);
+      }
+  });
+
+  it("sideways, under 10% of it is covered with a tip up", () => {
+    for (const [w, h, inset] of SIDEWAYS)
+      for (const c of cases) {
+        const b = viewBoxes({ w, h, inset, split: null, ...c });
+        expect([w, h, c.mode, covered(b.view, over(b, true)) < 0.1]).toEqual([w, h, c.mode, true]);
+      }
+  });
+
+  it("nothing stands over your animal or the ground ahead, and no piece covers another", () => {
+    for (const [sizes, up] of [[UPRIGHT, true], [SIDEWAYS, false]] as const)
+      for (const [w, h, inset] of sizes)
+        for (const c of cases)
+          for (const tip of [true, false]) {
+            const b = viewBoxes({ w, h, inset, split: up ? dsLayout(w, h, inset) : null, ...c });
+            const list = over(b, tip).filter((q) => !!q);
+            for (const q of list) {
+              expect([w, h, c.mode, overlaps(q, middle(b.view))]).toEqual([w, h, c.mode, false]);
+              expect(q.x >= 0 && q.y >= 0 && q.x + q.w <= w && q.y + q.h <= h).toBe(true);
+            }
+            for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) expect([w, h, c.mode, i, j, overlaps(list[i], list[j])]).toEqual([w, h, c.mode, i, j, false]);
+          }
+  });
+
+  it("the line steps off thumb buttons that reach past the middle, on either hand", () => {
+    const tower = { x: 278, y: 68, w: 64, h: 64 };
+    for (const leftHanded of [false, true]) {
+      const b = viewBoxes({ w: 568, h: 320, inset: NO, split: null, conquest: true, hearts: 3, leftHanded, buttons: [leftHanded ? { ...tower, x: 568 - tower.x - tower.w } : tower] });
+      expect(overlaps(b.line, leftHanded ? { ...tower, x: 568 - tower.x - tower.w } : tower)).toBe(false);
+      expect(b.line.w).toBeGreaterThan(190);
+      expect(overlaps(b.line, middle(b.view))).toBe(false);
+    }
+  });
+
+  it("says one thing at a time, the most pressing first", () => {
+    expect(pickLine({})).toBe("");
+    expect(pickLine({ land: true })).toBe("land");
+    expect(pickLine({ land: true, news: true, tip: true })).toBe("tip");
+    expect(pickLine(Object.fromEntries(LINES.map((l) => [l, true])))).toBe("alert");
+  });
+
+  it("a tip is one short line", () => {
+    // The words a button goes by on touch.
+    const name = { fire: "SHOTGUN", item: "ITEM", special: "GRENADE", jump: "MISSILE", dive: "SMOKE" } as Record<string, string>;
+    for (const tip of TIPS) expect([tip, TIP_TEXT[tip].replace(/\{(\w+)\}/g, (_, k: string) => name[k]).length <= TIP_LETTERS]).toEqual([tip, true]);
+    expect(isTiny(568, 320)).toBe(true);
+  });
+
+  it("none of it shows behind the menus", () => {
+    const rule = hud.match(/\.fc-hud\.fc-menu\.fc-menu :is\(([^)]+)\)\{display:none!important\}/)?.[1].split(",") ?? [];
+    for (const piece of ["line", "top", "hearts", "cflags", "streak", "combo", "myship", "map", "map-mag", "sb", "btn", "way", "spawnbar"]) expect(rule).toContain(`.fc-${piece}`);
+  });
+});

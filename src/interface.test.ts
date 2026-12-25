@@ -7,7 +7,7 @@ import { bestOn, pointsToGo, riderFacts } from "./rider";
 import { WORLDS } from "./worlds";
 import { TEAMS } from "./palette";
 import type { Match } from "./sim";
-import { NEAR, NEUTRAL, distanceText, pickGoal, placeMarker, wrap } from "./wayfind";
+import { NEAR, NEUTRAL, distanceText, pickGoal, markerBand, wrap } from "./wayfind";
 
 type FakeFlag = { id: number; owner: 0 | 1; team: 0 | 1; state: "home" | "carried" | "dropped"; x: number; z: number; carrier: number };
 const flag = (f: Partial<FakeFlag> & Pick<FakeFlag, "owner" | "x" | "z">): FakeFlag => ({ id: 0, team: f.owner, state: "home", carrier: -1, ...f });
@@ -99,34 +99,32 @@ describe("the goal", () => {
 
 describe("the marker", () => {
   const view = { left: 0, top: 0, width: 800, height: 400 };
-  const pad = { top: 80, right: 20, bottom: 30, left: 20 };
-  const me = { x: 400, y: 260 };
+  const chip = { top: 60, half: 40, tall: 10 };
 
-  it("sits over the goal while it's on screen and clear of the margins", () => {
-    const s = placeMarker(0.5, 0.2, false, 0.3, me, view, pad, 100);
-    expect(s.over).toBe(true);
+  it("stands straight above the goal while it's on screen, and points down at it", () => {
+    const s = markerBand(0.5, -0.2, false, 0.3, view, chip);
     expect(s.x).toBeCloseTo(600);
-    expect(s.y).toBeCloseTo(160);
-    expect(s.angle).toBeCloseTo(Math.PI);
+    expect(Math.abs(s.angle)).toBeCloseTo(Math.PI);
   });
 
-  it("circles your animal, on the goal's side, when it's off screen or behind", () => {
-    const right = placeMarker(1.4, 0, false, Math.PI / 2, me, view, pad, 100);
-    expect(right.over).toBe(false);
-    expect(right.x).toBeCloseTo(500);
-    expect(right.y).toBeCloseTo(260);
-    const back = placeMarker(0, 0, true, Math.PI, me, view, pad, 100);
+  it("slides toward the goal's side when it's off screen or behind, and points that way", () => {
+    const right = markerBand(1.4, 0, false, Math.PI / 2, view, chip);
+    expect(right.x).toBeGreaterThan(650);
+    expect(right.angle).toBeCloseTo(Math.PI / 2);
+    const back = markerBand(0, 0, true, Math.PI, view, chip);
     expect(back.x).toBeCloseTo(400);
-    expect(back.y).toBeCloseTo(360);
-    // Under the top bar counts as off screen too.
-    expect(placeMarker(0, 0.9, false, 0, me, view, pad, 100).over).toBe(false);
+    expect(Math.abs(back.angle)).toBeCloseTo(Math.PI);
+    expect(markerBand(-3, 0, false, -Math.PI / 2, view, chip).x).toBeLessThan(150);
   });
 
-  it("stays inside the margins", () => {
-    const s = placeMarker(0, 0, true, Math.PI, { x: 400, y: 380 }, view, pad, 100);
-    expect(s.y).toBe(400 - 30);
-    const l = placeMarker(-3, 0, false, -Math.PI / 2, { x: 50, y: 200 }, view, pad, 100);
-    expect(l.x).toBe(20);
+  it("never leaves its band along the top, nor the sides", () => {
+    for (let x = -2; x <= 2; x += 0.25)
+      for (let y = -2; y <= 2; y += 0.25)
+        for (const behind of [false, true]) {
+          const s = markerBand(x, y, behind, Math.atan2(x, y), view, chip);
+          expect(s.y).toBe(70);
+          expect(s.x - chip.half >= 0 && s.x + chip.half <= 800).toBe(true);
+        }
   });
 
   it("reads distance to the meter close up and to five meters further out", () => {
