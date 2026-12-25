@@ -204,7 +204,7 @@ void RE_Direct_Toon( const in IncidentLight directLight, const in vec3 geometryP
 	irradiance *= mix( 1.0, occ, 0.85 );
 	// Pale fur in full sun eases off before it burns out to plain white.
 	vec3 felt = irradiance * directLight.color * BRDF_Lambert( material.diffuseColor );
-	felt /= 1.0 + plush * 0.35 * max( max( felt.r, max( felt.g, felt.b ) ) - 0.55, 0.0 );
+	felt /= 1.0 + plush * 0.95 * max( max( felt.r, max( felt.g, felt.b ) ) - 0.45, 0.0 );
 	reflectedLight.directDiffuse += felt;
 	float lit = ( 1.0 - vInk ) * step( 0.0, nl + 0.2 );
 	// Fuzz catches the light toward the silhouette, in the coat's own color, paler.

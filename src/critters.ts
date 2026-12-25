@@ -134,17 +134,22 @@ const COAT_EXTRA: Record<string, readonly string[]> = {
   turtle: ["#8fca6a", "#b9e08f"],
   parrot: ["#e63946", "#ffd166", "#1d84e8"],
 };
+/** A lion's mane: rust at the roots, which rim its face, lightening to a warm orange at the tips; its back a touch lighter. */
+const MANE_ROOT = "#84391a";
+const MANE_BACK = "#a64f1e";
+const MANE_TIP = "#d3782f";
 /**
  * How long a coat's fur grows, by its color (1 the usual): a lion's mane (and
  * its tail tuft) in long locks, a mammoth's shaggy hair longer, and pale
  * muzzles, paws and bellies short and tight.
  */
 const FUR_LONG: Record<string, number> = {
-  "#b4622d": 1.6,
-  "#a8562a": 1.6,
+  [MANE_ROOT]: 1.6,
+  [MANE_BACK]: 1.6,
   "#9d6b48": 1.5,
   "#ffe3a3": 0.55,
   "#f4f1e8": 0.55,
+  "#d2d9ea": 0.55,
   "#f4e6cf": 0.55,
   "#e6cfd3": 0.55,
   "#7a5f78": 0.55,
@@ -277,6 +282,8 @@ function limb(color: string, r: number, a: V3, b: V3, ink = true): THREE.Mesh {
 function lock(color: string, tip: string, r: number, rTip: number, a: V3, b: V3): THREE.Mesh {
   const dir = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
   const len = dir.length();
+  // It can't narrow faster than it runs: one ball would swallow the other, and there's no cone between them.
+  rTip = Math.max(rTip, r - len * 0.9);
   const key = `lock|${r.toFixed(3)}|${rTip.toFixed(3)}|${len.toFixed(3)}`;
   let g = capCache.get(key);
   if (!g) {
@@ -866,29 +873,15 @@ function makeAnimal(id: string, team: string): AnimalRig {
         add(ball("#ffe3a3", 0.26, 0.18, 0.3, s * 0.52, 0.9, 0.42));
       }
       add(limb("#f2b33d", 0.06, [0, 1.15, -0.55], [0, 1.55, -1.0]));
-      add(lock("#a8562a", "#dd8f45", 0.14, 0.055, [0, 1.56, -1.0], [0, 1.79, -1.17]));
+      add(lock(MANE_ROOT, MANE_TIP, 0.14, 0.055, [0, 1.56, -1.0], [0, 1.79, -1.17]));
       // The head sits up clear of the shoulders, so the chest, shoulders and scarf read under it.
       head.position.set(0, 2.14, 0.05);
-      // The mane: a full back, then a ring of fat, overlapping clumps in two shades, the lower ones curling forward
-      // round the cheeks, so it reads as one shaggy mass framing the face rather than a ring of balls. The lowest
-      // clumps are smaller and tucked up, so the mane frames the face without hiding the chest.
-      head.add(ball("#b4622d", 1.36, 1.2, 0.84, 0, 0.06, -0.1));
-      for (let k = 0; k < 11; k++) {
-        // Each clump a little different in size, reach and depth, so they read as locks, not a ring of balls.
-        const vary = (k * 0.618034) % 1;
-        const a = (k / 11) * Math.PI * 2 + Math.PI / 2 + (vary - 0.5) * 0.18;
-        const sa = Math.sin(a);
-        const low = sa < -0.25;
-        const size = (sa < -0.6 ? 0.4 : 0.54) * (0.86 + 0.28 * vary);
-        const reach = 0.56 + (vary - 0.5) * 0.08;
-        head.add(ball(k % 2 ? "#a8562a" : "#b4622d", size, size * 0.92, 0.48, Math.cos(a) * reach * 1.07, sa * (sa < 0 ? 0.48 : reach), (low ? 0.04 : -0.08) + (vary - 0.5) * 0.08));
-      }
-      for (const s of [-1, 1]) head.add(ball("#a8562a", 0.36, 0.32, 0.36, s * 0.42, -0.2, 0.2));
+      mane(head);
       head.add(ball("#f2b33d", 0.82, 0.76, 0.72, 0, 0, 0.16));
       head.add(ball("#ffe3a3", 0.46, 0.32, 0.32, 0, -0.15, 0.48));
       head.add(ball("#7a3d2a", 0.17, 0.12, 0.1, 0, -0.06, 0.63, false));
       // Round ears standing in front of the mane, so the head's outline reads.
-      for (const s of [-1, 1]) head.add(ball("#f2b33d", 0.26, 0.26, 0.16, s * 0.34, 0.35, 0.25));
+      for (const s of [-1, 1]) head.add(ball("#f2b33d", 0.28, 0.28, 0.18, s * 0.35, 0.36, 0.34));
       eyes(head, 0.18, 0.1, 0.46);
       blush(head, 0.3, -0.1, 0.44);
       scarf(body, team, 1.72, 0.0, 0.88, 0.78);
@@ -1231,24 +1224,24 @@ function makeAnimal(id: string, team: string): AnimalRig {
       }
       add(finish(limb(DARK_STEEL, 0.05, [-0.6, 2.2, -0.65], [0.6, 2.2, -0.65]), STEEL));
       add(ring(TIRE, 0.22, 0, 1.25, 0.2, -0.5, true));
-      add(ball("#8d8fa3", 0.85, 0.8, 0.75, 0, 1.25, -0.35));
-      add(ball("#f4f1e8", 0.5, 0.5, 0.3, 0, 1.25, -0.05));
-      for (const s of [-1, 1]) add(limb("#8d8fa3", 0.11, [s * 0.35, 1.38, -0.3], [s * 0.18, 1.3, 0.15]));
+      add(ball("#737a99", 0.85, 0.8, 0.75, 0, 1.25, -0.35));
+      add(ball("#d2d9ea", 0.5, 0.5, 0.3, 0, 1.25, -0.05));
+      for (const s of [-1, 1]) add(limb("#737a99", 0.11, [s * 0.35, 1.38, -0.3], [s * 0.18, 1.3, 0.15]));
       // A pale bib of fur under the scarf.
-      for (const k of [-1, 0, 1]) add(lock("#f4f1e8", "#fffaf0", 0.13, 0.055, [k * 0.13, 1.4, -0.06], [k * 0.2, 1.17 - (k ? 0 : 0.05), 0.12]));
+      for (const k of [-1, 0, 1]) add(lock("#d2d9ea", "#e2e7f3", 0.13, 0.055, [k * 0.13, 1.4, -0.06], [k * 0.2, 1.17 - (k ? 0 : 0.05), 0.12]));
       head.position.set(0, 1.85, -0.25);
-      head.add(ball("#8d8fa3", 0.76, 0.7, 0.7));
-      head.add(ball("#f4f1e8", 0.42, 0.3, 0.46, 0, -0.13, 0.38));
+      head.add(ball("#737a99", 0.76, 0.7, 0.7));
+      head.add(ball("#d2d9ea", 0.42, 0.3, 0.46, 0, -0.13, 0.38));
       head.add(ball("#2b2340", 0.14, 0.1, 0.1, 0, -0.05, 0.62, false));
       // Soft pointed ears, dark at the tips, and a husky's ruff: thick tufts sweeping back off the cheeks.
       for (const s of [-1, 1]) {
         head.add(lock("#7b7d92", "#4f5166", 0.17, 0.036, [s * 0.2, 0.17, -0.02], [s * 0.33, 0.56, -0.05]));
         head.add(lock("#e6cfd3", "#e6cfd3", 0.1, 0.03, [s * 0.215, 0.24, 0.065], [s * 0.3, 0.46, 0.012]));
-        head.add(lock("#8d8fa3", "#c4c6d4", 0.16, 0.065, [s * 0.24, -0.02, 0.0], [s * 0.5, -0.08, -0.12]));
-        head.add(lock("#8d8fa3", "#dcdde6", 0.17, 0.07, [s * 0.22, -0.14, 0.05], [s * 0.49, -0.29, -0.04]));
-        head.add(lock("#f4f1e8", "#fffaf0", 0.13, 0.06, [s * 0.14, -0.22, 0.14], [s * 0.32, -0.42, 0.08]));
+        head.add(lock("#737a99", "#c4c6d4", 0.16, 0.065, [s * 0.24, -0.02, 0.0], [s * 0.5, -0.08, -0.12]));
+        head.add(lock("#737a99", "#dcdde6", 0.17, 0.07, [s * 0.22, -0.14, 0.05], [s * 0.49, -0.29, -0.04]));
+        head.add(lock("#d2d9ea", "#e2e7f3", 0.13, 0.06, [s * 0.14, -0.22, 0.14], [s * 0.32, -0.42, 0.08]));
       }
-      eyes(head, 0.16, 0.08, 0.33, 0.11);
+      eyes(head, 0.155, 0.075, 0.325, 0.092);
       blush(head, 0.3, -0.02, 0.27);
       scarf(body, team, 1.58, -0.33, 0.78, 0.7);
       flagMount.position.set(0, 1.6, -0.95);
@@ -2376,8 +2369,8 @@ function makeAnimal(id: string, team: string): AnimalRig {
   wheels.forEach((w, i) => (w.name = `wheel${i}`));
   rotors.forEach((r, i) => (r.name = `rotor${i}`));
   props.forEach((r, i) => (r.name = `prop${i}`));
-  // (Not up through a hard helmet.)
-  if (FURRY.has(id) && !HARD_HATS.has(id)) tuft(head, team);
+  // (Not up through a hard helmet, nor on top of a mane or a sleek panther.)
+  if (FURRY.has(id) && !HARD_HATS.has(id) && id !== "lion" && id !== "panther") tuft(head, team);
   // How soft each part is and the shade the parts cast on each other, worked out over the whole animal at rest
   // before its groups are baked down (see plush.ts).
   plush = plushFor(id, team, root, body, head, wings);
@@ -3046,6 +3039,45 @@ function furCoat(pelt: THREE.BufferGeometry[]): THREE.Mesh | null {
   coat.castShadow = false;
   coat.visible = false;
   return coat;
+}
+
+/**
+ * A lion's mane: a full round back under a few fat, soft clumps, each with a
+ * blunt round tip and lying over the roots of the next. A front ring wraps
+ * the face, its cheek and chin clumps curling forward; a bigger one fans out
+ * behind it, swept back; and the back, the side players see all match, falls
+ * from the crown in two layers.
+ */
+function mane(head: THREE.Group): void {
+  /** From -0.5 to 0.5: no two clumps quite the same. */
+  const vary = (k: number) => ((k * 0.618034) % 1) - 0.5;
+  head.add(ball(MANE_BACK, 1.3, 1.16, 0.84, 0, 0.04, -0.12));
+  const ring = (n: number, turn: number, from: number, to: number, z: number, back: number, r: number, color: string) => {
+    for (let k = 0; k < n; k++) {
+      const v = vary(k + n);
+      const a = ((k + turn) / n) * Math.PI * 2 + Math.PI / 2 + v * 0.1;
+      const [c, s] = [Math.cos(a), Math.sin(a)];
+      // Shorter and smaller toward the chin, so the scarf and chest show, and curling forward there; the rest lie back.
+      const low = Math.max(0, -s);
+      const out = Math.max(from + 0.1, to * (1 + v * 0.1) * (1 - low * 0.32 - Math.max(0, s) * 0.12));
+      const fat = r * (1 + v * 0.14) * (1 - low * 0.18);
+      head.add(lock(color, MANE_TIP, fat, fat * 0.55, [c * from, s * from, z], [c * out, s * out - 0.06 * Math.abs(c), z - back * (1 - low * 1.6)]));
+    }
+  };
+  // The front ring stands out wide all round, so the face sits deep in it from any side.
+  ring(10, 0.5, 0.42, 0.68, 0.1, 0.06, 0.225, MANE_ROOT);
+  ring(9, 0, 0.42, 0.74, -0.14, 0.12, 0.3, MANE_BACK);
+  // From the crown, fanning out over the back: the lower layer first, then the one that lies over it. Few and big, so
+  // each still reads on a phone, and ending above the scarf.
+  for (const [n, spread, crown, from, to, r, z, color] of [[4, 1.2, 0.32, 0.26, 0.48, 0.26, -0.34, MANE_BACK], [3, 1.0, 0.42, 0.04, 0.4, 0.3, -0.36, MANE_BACK]] as const) {
+    for (let k = 0; k < n; k++) {
+      const v = vary(k * 3 + n);
+      const a = (k / (n - 1) - 0.5) * 2 * spread + v * 0.12;
+      const [c, s] = [Math.sin(a), -Math.cos(a)];
+      const len = to * (1 + v * 0.16);
+      head.add(lock(color, MANE_TIP, r * (1 + v * 0.1), r * 0.58, [c * from, crown + s * from, z], [c * len, crown - 0.04 + s * len, z - 0.06]));
+    }
+  }
 }
 
 /**

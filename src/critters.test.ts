@@ -485,6 +485,15 @@ describe("the cast", () => {
     }
   });
 
+  it("has a real place, normal and color at every corner of every animal", () => {
+    for (const id of ANIMAL_IDS) {
+      const rig = buildAnimal(id, BLUE);
+      const geos = [rig.far];
+      rig.root.traverse((o) => ((o as THREE.Mesh).isMesh ? geos.push((o as THREE.Mesh).geometry) : 0));
+      for (const g of geos) for (const name of ["position", "normal", "color"]) if (g.attributes[name]) expect(g.attributes[name].array.every(Number.isFinite), `${id} ${name}`).toBe(true);
+    }
+  });
+
   it("wheels are round and detailed up close, and plain drums in the crowd", () => {
     const tris = (o: THREE.Object3D) => {
       let n = 0;

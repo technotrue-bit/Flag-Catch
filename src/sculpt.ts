@@ -269,10 +269,11 @@ export function sculpt(parts: readonly SculptPart[], cell = SCULPT_CELL, blend =
       }
     }
   }
-  // A lock's tip can be as fine as the grid, which would leave it a flat-topped stump: finer triangles there.
+  // A lock's tip can be as fine as the grid, which would leave it a flat-topped stump: finer triangles there. (A fat
+  // one comes out round as it is.)
   const tips: Array<{ at: THREE.Vector3; reach: number }> = [];
   for (const { tip, matrix, radii } of parts) {
-    if (!tip) continue;
+    if (!tip || tip.radius > cell * 1.25) continue;
     const end = new THREE.Vector3(0, radii.y / 2 + tip.radius, 0).applyMatrix4(matrix);
     // (Not one buried in the rest of the shape.)
     if (field(end) > -cell / 2) tips.push({ at: end, reach: tip.radius * 1.2 + cell });
