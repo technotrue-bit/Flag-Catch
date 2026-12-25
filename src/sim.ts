@@ -53,6 +53,7 @@ import {
   worldBuildingSpots,
 } from "./terrain";
 import { type WorldDef, worldById } from "./worlds";
+import { wayThrough } from "./crossing";
 import { type TerrainField, getTerrainField, matchField } from "./field";
 import { seaRoom } from "./searoom";
 import { PointGrid, SpatialGrid } from "./spatial";
@@ -9271,7 +9272,7 @@ function cpuInput(m: Match, p: Player): Input {
     const bridges = p.def.cls === "land" || (m.world.liquid === "lava" && p.def.cls !== "air");
     // Never aim past the edge of the world.
     const [cx, cz] = [clamp(gx, 3 - WORLD_HALF_X, WORLD_HALF_X - 3), clamp(gz, 3 - WORLD_HALF_Z, WORLD_HALF_Z - 3)];
-    [p.goalX, p.goalZ] = bridges ? viaBridge(p, cx, cz) : [cx, cz];
+    [p.goalX, p.goalZ] = m.field.tide && !flies(p.def) ? overChannels(m, p, cx, cz) : bridges ? viaBridge(p, cx, cz) : [cx, cz];
   }
   let targetX = p.goalX;
   let targetZ = p.goalZ;
@@ -11717,7 +11718,8 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
     }
     const pk = m.pockets[p.mind.pocketId];
     const swimmer = wetBias(m, p) > 0;
-    if (pk && (!swimmer || wet(m, pk.x, pk.z))) {
+    const under = !!m.field.tide && p.def.cls === "land" && isWater(m, pk?.x ?? 0, pk?.z ?? 0);
+    if (pk && !under && (!swimmer || wet(m, pk.x, pk.z))) {
       // Use elbowRoom crowding signal instead of an extra spatial query every cpuGoal
       const crowdedHere = p.sepX * p.sepX + p.sepZ * p.sepZ > 0.32;
       const crowdBonus = crowdedHere ? 9 : 0;
@@ -13011,6 +13013,30 @@ function botAim(p: Player, o: Player, sk: Skill): [number, number] {
 
 function lead(o: Player): [number, number] {
   return [o.x + Math.sin(o.heading) * 3, o.z + Math.cos(o.heading) * 3];
+}
+
+/**
+ * Where to head for now to get to (gx, gz) on a map with a tide: the quickest way over the channels as the sea stands
+ * (see crossing.ts). A land animal sent to a spot in the water makes for dry ground by it instead.
+ */
+function overChannels(m: Match, p: Player, gx: number, gz: number): [number, number] {
+  if (p.def.cls === "land" && isWater(m, gx, gz)) [gx, gz] = dryBy(m, p, gx, gz);
+  return wayThrough(m.field, m.time, p.def.landSpeed, p.def.waterSpeed, p.x, p.z, gx, gz);
+}
+
+/** The dry ground near (x, z) that's the shortest way from `p`; (x, z) itself with none in reach. */
+function dryBy(m: Match, p: Player, x: number, z: number): [number, number] {
+  let best: [number, number] = [x, z];
+  let bestD = Infinity;
+  for (let r = 6; r <= 36 && bestD === Infinity; r += 6) {
+    for (let k = 0; k < 12; k++) {
+      const tx = x + Math.sin((k / 12) * Math.PI * 2) * r;
+      const tz = z + Math.cos((k / 12) * Math.PI * 2) * r;
+      const d = Math.hypot(tx - p.x, tz - p.z);
+      if (d < bestD && inWorld(tx, tz) && !isWater(m, tx, tz)) [best, bestD] = [[tx, tz], d];
+    }
+  }
+  return best;
 }
 
 /** Route a land animal over the best bridge when its goal is across a channel. */
