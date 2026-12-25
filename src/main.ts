@@ -7424,7 +7424,7 @@ function endPodium(go = false): void {
 }
 
 /** What the title screen's cast borrows from here (see titlecast.ts). */
-const replayPoseScratch = {} as Match["players"][number];
+let replayPoseScratch: Match["players"][number] | null = null;
 /** What the 3D Play of the Pop replay borrows from here (mirrors titleHost). */
 const replayHost: ReplaySceneHost<PlayerView> = {
   scene,
@@ -7444,7 +7444,9 @@ const replayHost: ReplaySceneHost<PlayerView> = {
   },
   flag(team) {
     const t = TEAMS[team];
-    return buildFlag(t.color, t.light, t.shape);
+    const f = buildFlag(t.color, t.light, t.shape);
+    scene.add(f.root);
+    return f;
   },
   wave(flag, t, speed) {
     waveFlag(flag as FlagRig, t, speed);
@@ -7455,6 +7457,9 @@ const replayHost: ReplaySceneHost<PlayerView> = {
   animate(v, p: ReplayPoseInput, ground, t, dt) {
     const id = ANIMAL_IDS[p.animalIdx] ?? ANIMAL_IDS[0];
     const def = ANIMALS[id] ?? ANIMALS[ANIMAL_IDS[0]];
+    if (!replayPoseScratch) {
+      replayPoseScratch = { ...match.players[0], def, craft: 0 };
+    }
     const pose = replayPoseScratch;
     pose.def = def;
     pose.x = p.x;
