@@ -94,16 +94,10 @@ export function channelMarks(sx: number, sz: number): ChannelMarks {
   return { bars, lanes, heads };
 }
 
-/** The ground at (x, z) with the channels cut into it, where it was `h` without them. `low` and `high` are the tide's levels. */
-export function cutChannels(x: number, z: number, sx: number, sz: number, h: number, low: number, high: number): number {
-  const u = x / sx;
-  const v = z / sz;
-  const pond = Math.min(Math.hypot((u - POND[0]) / 1.4, v - POND[1]), Math.hypot((u + POND[0]) / 1.4, v + POND[1]));
-  const inland = ease((39.5 - Math.abs(u)) / 3) * ease((104 - Math.abs(v)) / 6) * ease((pond - 4) / 4);
-  if (inland > 0) h = mix(h, over(h, high + INLAND, 0.7), inland);
-
+/** Meters from the middle of the nearer channel (its basin's edge pulled in), as the Conquest map has them. */
+function fromMiddle(u: number, v: number): number {
   // The west channel serves for both: the east one is asked about turned round the middle. Each stays on its own half.
-  const side = x < 0 ? 1 : -1;
+  const side = u < 0 ? 1 : -1;
   // On a smaller map the channel is drawn smaller, like the rest of it: these are the Conquest map's meters.
   const qx = u * side * FULL_X;
   const qz = v * side * FULL_Z;
@@ -117,7 +111,23 @@ export function cutChannels(x: number, z: number, sx: number, sz: number, h: num
     d = Math.min(d, Math.hypot(qx - x0 - dx * t, qz - z0 - dz * t));
   }
   const end = CHANNEL[CHANNEL.length - 1];
-  d = Math.min(d, Math.max(0, Math.hypot(qx - end[0] * FULL_X, qz - end[1] * FULL_Z) - BASIN));
+  return Math.min(d, Math.max(0, Math.hypot(qx - end[0] * FULL_X, qz - end[1] * FULL_Z) - BASIN));
+}
+
+/** 0 in the shelter of a channel, 1 out on the open coast. */
+export function offChannel(x: number, z: number, sx: number, sz: number): number {
+  return ease((fromMiddle(x / sx, z / sz) - REACH.bank) / 22);
+}
+
+/** The ground at (x, z) with the channels cut into it, where it was `h` without them. `low` and `high` are the tide's levels. */
+export function cutChannels(x: number, z: number, sx: number, sz: number, h: number, low: number, high: number): number {
+  const u = x / sx;
+  const v = z / sz;
+  const pond = Math.min(Math.hypot((u - POND[0]) / 1.4, v - POND[1]), Math.hypot((u + POND[0]) / 1.4, v + POND[1]));
+  const inland = ease((39.5 - Math.abs(u)) / 3) * ease((104 - Math.abs(v)) / 6) * ease((pond - 4) / 4);
+  if (inland > 0) h = mix(h, over(h, high + INLAND, 0.7), inland);
+
+  const d = fromMiddle(u, v);
   if (d >= REACH.bank) return h;
 
   let bed: number;
@@ -125,6 +135,8 @@ export function cutChannels(x: number, z: number, sx: number, sz: number, h: num
   else if (d <= REACH.high) bed = mix(low, high, (d - REACH.low) / (REACH.high - REACH.low));
   else bed = mix(high, Math.max(h, high), ease((d - REACH.high) / (REACH.bank - REACH.high)));
   // The bars and the station's rise keep more of their size than the map does, so on a small one they aren't walls.
+  const side = u < 0 ? 1 : -1;
+  const qz = v * side * FULL_Z;
   const long = Math.max(0.45, sx / FULL_X);
   for (const bar of BARS) {
     // A little bend along it, so it isn't a ruled line.

@@ -1,11 +1,12 @@
 /** The tide (tide.ts): the sea's level from the match's clock, and the rules that follow it. */
 import { describe, expect, it } from "vitest";
 import { PeerDeltaState, decodeBinarySnap, decodeCheckpoint, encodeBinarySnap, encodeCheckpoint } from "./codec";
+import { TIP_LETTERS } from "./clearview";
 import { getTerrainField } from "./field";
 import { guestMatch, hostMatch, newSetup } from "./net/match";
 import { applySnap } from "./net/snap";
 import { type Match, NO_INPUT, type Player, canDeployTower, canPlant, createMatch, step } from "./sim";
-import { TIDE, TIDE_CYCLE, nextTurn, tideLevel, tideShare, turnCalled, untilLevel } from "./tide";
+import { TIDE, TIDE_CYCLE, nextTurn, tideLevel, tideLine, tideShare, turnCalled, untilLevel } from "./tide";
 
 const RANGE = { low: -1, high: 1 };
 
@@ -74,6 +75,11 @@ describe("the tide's clock", () => {
     expect(turnCalled(90, 107)).toBeNull();
     expect(turnCalled(300, 0)).toBeNull();
     expect(turnCalled(104.9, 105.4)).toBe("high");
+  });
+
+  it("says it in one short line, short enough for the smallest phone", () => {
+    for (const to of ["high", "low"] as const) for (const up of [true, false]) expect(tideLine(to, up).length).toBeLessThanOrEqual(TIP_LETTERS);
+    expect(tideLine("low", true)).not.toBe(tideLine("low", false));
   });
 });
 

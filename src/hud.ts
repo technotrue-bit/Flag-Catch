@@ -24,7 +24,7 @@ import { createChallengeNotifier } from "./challenges-ui";
 import { allowedAnimals, allowedOn, allowedPick, whoPlays } from "./lineup";
 import { BASE_Z, MAPS, type MapDef, presetFor, WORLD_HALF_X, WORLD_HALF_Z, currentMap, currentWorld, groundHeight, isWater, landOf, onBridge, outposts, roadStrength, setMap, setWorld } from "./terrain";
 import { WORLDS, type WorldDef, worldById, worldsForMode } from "./worlds";
-import { DS_SHORT, GOAL_SHOW, isPhone, isTiny, LAND_SHOW, type Line, pickLine, type ViewBoxes, viewBoxes } from "./clearview";
+import { DS_SHORT, GOAL_SHOW, isPhone, isTiny, LAND_SHOW, type Line, pickLine, TIDE_SHOW, TIDE_WAIT, type ViewBoxes, viewBoxes } from "./clearview";
 import { BOARD_ROW_DS, type DsLayout, boardReserve, mapSpan, readInsets } from "./ds";
 import { GlassLens } from "./lens";
 import { showVibrateSetting } from "./haptics-app";
@@ -1078,10 +1078,14 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-cflag.here span{display:flex}
 /* The one message: a short see-through line. Which one shows is data-line (pickLine in clearview.ts). */
 .fc-hud .fc-line{position:absolute;left:calc(var(--v-line-x) + var(--v-line-w)/2);top:var(--v-line-y);right:auto;bottom:auto;width:max-content;max-width:var(--v-line-w);height:var(--v-line-h);margin:0;transform:translateX(-50%);display:none!important;flex-direction:row;align-items:center;justify-content:center;gap:6px;padding:0 10px;border:0;border-radius:999px;background:rgba(43,35,64,.6);color:#fff;font-weight:800;font-size:12px;line-height:1;letter-spacing:.2px;text-align:center;white-space:nowrap;overflow:hidden;box-shadow:none;opacity:1;pointer-events:none;z-index:3}
-.fc-hud[data-line="alert"] .fc-alert.on,.fc-hud[data-line="out"] .fc-out,.fc-hud[data-line="work"] .fc-revbar,.fc-hud[data-line="tip"] .fc-coach,.fc-hud[data-line="steer"] .fc-hint,.fc-hud[data-line="chat"] .fc-comms,.fc-hud[data-line="goal"] .fc-goal,.fc-hud[data-line="power"] .fc-power,.fc-hud[data-line="boss"] .fc-stryker,.fc-hud[data-line="cover"] .fc-cover,.fc-hud[data-line="feed"] .fc-feed{display:flex!important}
+.fc-hud[data-line="alert"] .fc-alert.on,.fc-hud[data-line="out"] .fc-out,.fc-hud[data-line="tide"] .fc-tide,.fc-hud[data-line="work"] .fc-revbar,.fc-hud[data-line="tip"] .fc-coach,.fc-hud[data-line="steer"] .fc-hint,.fc-hud[data-line="chat"] .fc-comms,.fc-hud[data-line="goal"] .fc-goal,.fc-hud[data-line="power"] .fc-power,.fc-hud[data-line="boss"] .fc-stryker,.fc-hud[data-line="cover"] .fc-cover,.fc-hud[data-line="feed"] .fc-feed{display:flex!important}
 .fc-hud:is([data-line="news"],[data-line="land"]) .fc-tick{display:block!important}
 .fc-hud .fc-alert{background:rgba(218,38,56,.9);animation:fcalert .35s ease-in-out infinite}
 .fc-hud .fc-alert.tail{background:rgba(196,96,12,.9);animation:none}
+.fc-hud .fc-tide{background:rgba(22,98,146,.92);font-weight:900}
+.fc-hud .fc-tide::before{content:"\\25B2";font-size:9px}
+.fc-hud .fc-tide.out::before{content:"\\25BC"}
+.fc-hud .fc-tide.go{background:rgba(196,96,12,.92)}
 .fc-hud .fc-goal{background:rgba(255,209,102,.9);color:${PALETTE.ink}}
 .fc-hud .fc-goal.done{background:#7ee36b}
 .fc-line small{font-size:11px;font-weight:700;opacity:.85}
@@ -1107,6 +1111,8 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-hud .fc-alert{background:#da2638}
 .fc-ds .fc-hud .fc-alert.tail{background:#c4600c}
 .fc-ds .fc-hud .fc-goal{background:#ffd166}
+.fc-ds .fc-hud .fc-tide{background:#166292}
+.fc-ds .fc-hud .fc-tide.go{background:#c4600c}
 .fc-ds .fc-hud .fc-tick{background:none}
 .fc-ds .fc-hud .fc-coach{left:var(--v-tip-x);top:var(--v-tip-y);width:var(--v-tip-w);max-width:none;height:auto;min-height:34px;max-height:var(--v-tip-h);transform:none;padding:8px 12px;border-radius:12px;background:rgba(43,35,64,.88);font-size:14px;line-height:1.2;white-space:normal}
 .fc-ds .fc-hud:is(.fc-tipping,.fc-spawning) .fc-sb:not(.open){opacity:0;pointer-events:none}
@@ -1246,6 +1252,8 @@ export interface Hud {
   showTitle(points: number, actions: TitleActions): void;
   /** Today's Flag goal under the score while a daily match plays, or null to hide it. */
   setGoal(text: string | null, done?: boolean): void;
+  /** The tide's about to turn: one line says so, before the coach or any news. `urgent`: you have to move. */
+  tide(text: string, comingIn: boolean, urgent: boolean): void;
   /** New points total for a title screen already showing (an account save arrived). */
   titlePoints(points: number): void;
   /** Your site username, shown by your marker on the minimap ("You" until it comes). */
@@ -1666,7 +1674,7 @@ export function createHud(controls: Controls): Hud {
   });
   // Redrawn whenever a match on another map or perspective starts.
   let mapFlip = false;
-  let mapBg = drawMapBackground(MAP_W * dpr, MAP_H * dpr, false, false);
+  let mapBg = drawMapGround(MAP_W * dpr, MAP_H * dpr, false, false);
   let mapFor: MapDef | null = null;
   let mapWorld: WorldDef | null = null;
   /** DS mode's two screens, or null for the normal layout. */
@@ -1723,7 +1731,7 @@ export function createHud(controls: Controls): Hud {
     // The full screen map's ground is painted at 1.25 pixels a point and stretched smooth: sharp enough under the
     // markers (which draw at full detail), and about as quick to build at a match's start as the old small map.
     const bgScale = split ? Math.min(1, 1.25 / dpr) : 1;
-    mapBg = drawMapBackground(Math.round(map.width * bgScale), Math.round(map.height * bgScale), !!split, mapFlip);
+    mapBg = drawMapGround(Math.round(map.width * bgScale), Math.round(map.height * bgScale), !!split, mapFlip);
   };
 
   // The ticker under the score: it rests on which land you're in, and news rolls in over it like a block turning.
@@ -2138,6 +2146,7 @@ export function createHud(controls: Controls): Hud {
 
   const call = el("div", "fc-call", root);
   const goalPill = el("div", "fc-goal", root);
+  const tidePill = el("div", "fc-tide", root);
   // Behind a teammate's raised Mammoth blade (or one close by to get behind).
   const coverPill = el("div", "fc-cover", root);
   goalPill.hidden = true;
@@ -2928,13 +2937,16 @@ export function createHud(controls: Controls): Hud {
     placedFor = `${w}x${h}/${split?.top.h ?? 0}/${conquest}/${heartsInAll}/${padKey()}`;
   };
   /** The pieces that share the one message line, and whose turn it is (pickLine). */
-  for (const n of [missileAlert, tailAlert, outCard, revBar, coachTip, hint, tick, commsBox, goalPill, power, strykerBar, coverPill, feedBox]) n.classList.add("fc-line");
+  for (const n of [missileAlert, tailAlert, outCard, revBar, coachTip, hint, tick, commsBox, goalPill, tidePill, power, strykerBar, coverPill, feedBox]) n.classList.add("fc-line");
   let lineNow = "" as Line | "";
   /** Seconds left of showing whose land you came into, and the daily goal after it moved on. */
   let landLeft = 0;
   /** Seconds news has waited while something more pressing had the line. */
   let newsHeld = 0;
   let goalLeft = 0;
+  /** Seconds left of showing the tide's warning, and of it being any use. */
+  let tideLeft = 0;
+  let tideWait = 0;
   const threatEls: HTMLElement[] = [];
   const scopeEl = el("div", "fc-scope", root);
   // Under the buttons and the rest of the HUD: only the view itself goes dark round the scope.
@@ -3347,6 +3359,13 @@ export function createHud(controls: Controls): Hud {
     },
     setPlayerName(name) {
       myName = name;
+    },
+    tide(text, comingIn, urgent) {
+      tidePill.textContent = text;
+      tidePill.classList.toggle("out", !comingIn);
+      tidePill.classList.toggle("go", urgent);
+      tideLeft = TIDE_SHOW;
+      tideWait = TIDE_WAIT;
     },
     setGoal(text, done = false) {
       goalPill.hidden = text === null;
@@ -4036,6 +4055,7 @@ export function createHud(controls: Controls): Hud {
       const wants: Partial<Record<Line, boolean>> = {
         alert: missileAlert.classList.contains("on") || tailAlert.classList.contains("on"),
         out: me.out > 0,
+        tide: tideLeft > 0 && tideWait > 0 && !!m.field.tide,
         work: !!fixing,
         tip: coachTip.classList.contains("on"),
         steer: !split && hintTimer > 0,
@@ -4064,6 +4084,8 @@ export function createHud(controls: Controls): Hud {
       lineNow = root.classList.contains("fc-menu") || holding ? "" : pickLine(wants);
       if (lineNow === "land") landLeft -= dt;
       if (lineNow === "goal") goalLeft -= dt;
+      if (lineNow === "tide") tideLeft -= dt;
+      tideWait -= dt;
       if (root.dataset.line !== lineNow) root.dataset.line = lineNow;
       placeView(isConquest, me.maxHp);
       pad.classList.toggle("medic", me.medic);
@@ -5101,7 +5123,22 @@ function mapAt(x: number, z: number, w: number, h: number, upright: boolean, fli
   return upright ? [(0.5 + u) * w, (0.5 + v) * h] : [(0.5 - v) * w, (0.5 + u) * h];
 }
 
-function drawMapBackground(w: number, h: number, upright: boolean, flip = false): HTMLCanvasElement {
+/**
+ * The corner map's ground: one drawing, or on a map with a tide one for each level of the sea, which the map fades
+ * between as the sea moves.
+ */
+interface MapGround {
+  ground: HTMLCanvasElement;
+  /** The same with the sea in, on a map with a tide. */
+  high: HTMLCanvasElement | null;
+}
+
+function drawMapGround(w: number, h: number, upright: boolean, flip = false): MapGround {
+  const tide = currentWorld().tide;
+  return { ground: drawMapBackground(w, h, upright, flip, tide?.low), high: tide ? drawMapBackground(w, h, upright, flip, tide.high) : null };
+}
+
+function drawMapBackground(w: number, h: number, upright: boolean, flip = false, level = 0): HTMLCanvasElement {
   const c = document.createElement("canvas");
   c.width = w;
   c.height = h;
@@ -5121,8 +5158,10 @@ function drawMapBackground(w: number, h: number, upright: boolean, flip = false)
       const z = (upright ? py / h - 0.5 : 0.5 - px / w) * 2 * WORLD_HALF_Z * kz * sign;
       const x = (upright ? px / w - 0.5 : py / h - 0.5) * 2 * WORLD_HALF_X * kx * sign;
       const i = (py * w + px) * 4;
-      const g = groundHeight(x, z);
-      let [r, gr, b] = onBridge(x, z) ? [201, 154, 104] : g > 0.9 ? grass : g > 0 ? sand : sea;
+      const tide = currentWorld().tide;
+      // Over the sea as it stands on this drawing. Grass starts a little over high water, wherever the sea is now.
+      const g = groundHeight(x, z) - level;
+      let [r, gr, b] = onBridge(x, z) ? [201, 154, 104] : g > (tide ? tide.high + 0.5 - level : 0.9) ? grass : g > 0 ? sand : sea;
       // The open sea round the island on the full screen map darkens with depth, so the coast reads at a glance.
       if (g <= 0 && (kx > 1 || kz > 1)) {
         const k = Math.min(0.7, -g / 6);
@@ -5296,7 +5335,7 @@ function mapPin(ctx: CanvasRenderingContext2D, x: number, y: number, color: stri
 
 function drawMap(
   ctx: CanvasRenderingContext2D,
-  bg: HTMLCanvasElement,
+  bg: MapGround,
   m: Match,
   w: number,
   h: number,
@@ -5328,7 +5367,20 @@ function drawMap(
     ox = Math.max(w - w * zScale, Math.min(0, w * 0.5 - mx * zScale));
     oy = Math.max(h - h * zScale, Math.min(0, h * 0.5 - my * zScale));
   }
-  ctx.drawImage(bg, ox, oy, w * zScale, h * zScale);
+  const tide = m.field.tide;
+  const inShare = bg.high && tide ? (m.field.level - tide.low) / (tide.high - tide.low) : 0;
+  if (inShare <= 0 || !bg.high) ctx.drawImage(bg.ground, ox, oy, w * zScale, h * zScale);
+  else if (inShare >= 1) ctx.drawImage(bg.high, ox, oy, w * zScale, h * zScale);
+  else {
+    // The two add up to one drawing, as see-through as either.
+    ctx.globalAlpha = 1 - inShare;
+    ctx.drawImage(bg.ground, ox, oy, w * zScale, h * zScale);
+    ctx.globalCompositeOperation = "lighter";
+    ctx.globalAlpha = inShare;
+    ctx.drawImage(bg.high, ox, oy, w * zScale, h * zScale);
+    ctx.globalCompositeOperation = "source-over";
+    ctx.globalAlpha = 1;
+  }
   const at = (x: number, z: number): [number, number] => {
     const [px, py] = mapAt(x, z, w, h, upright, flip);
     return [px * zScale + ox, py * zScale + oy];

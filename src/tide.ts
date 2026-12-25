@@ -63,3 +63,8 @@ export function turnCalled(before: number, now: number): "high" | "low" | null {
   const is = nextTurn(now);
   return was.to === is.to && was.in > TIDE.warn && is.in <= TIDE.warn ? is.to : null;
 }
+
+/** What the message line says as the horn sounds; `upChannel` to a captain whose ship has to leave a channel. */
+export function tideLine(to: "high" | "low", upChannel: boolean): string {
+  return to === "high" ? "TIDE COMING IN" : upChannel ? "TIDE GOING OUT: TO SEA!" : "TIDE GOING OUT";
+}

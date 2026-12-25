@@ -8,7 +8,7 @@
 import * as THREE from "three";
 import { flatTexture, readTextureLimits, worldTexture } from "./texfilter";
 import { ANIMALS, ANIMAL_IDS, canBoost, flies, isHeli, isMedicAnimal, lookOf } from "./animals";
-import { DeckAim, FLEET, HELI, JETS, gunRange, gunSpot, isCarrier, jetsLeft, shellPath, shellTime, shipHearts } from "./carrier";
+import { DeckAim, FLEET, HELI, JETS, gunRange, gunSpot, isCarrier, jetsLeft, shellPath, shellTime, shipAt, shipHearts } from "./carrier";
 import { CRAFT_NEAR, DeckCam, type DeckEye, SHIP_VIEW, WATCH } from "./deckcam";
 import { LandRing, ShellDots, ringPaint } from "./landring";
 import { allowedAnimals } from "./lineup";
@@ -136,7 +136,9 @@ import { InputSender } from "./net/inputs";
 import { idKey } from "./net/seal";
 import { type Who, checkTicket } from "./net/ticket";
 import { type RoomScreen, showBusy, showMessage, showOnlineMenu, showRoom } from "./onlineui";
-import { MAPS, WATER_Y, WORLD_HALF_X, WORLD_HALF_Z, groundHeight, isWater, landOf, mapFor, onBridge, presetFor, surfaceHeight } from "./terrain";
+import { MAPS, SEA_Y, WORLD_HALF_X, WORLD_HALF_Z, groundHeight, isWater, landOf, mapFor, onBridge, presetFor, setSeaLevel, surfaceHeight } from "./terrain";
+import { tideLevel, tideLine, turnCalled } from "./tide";
+import { seaRoom } from "./searoom";
 import { type ButtonNames, COACH_KEY, type Coach, type CoachView, loadCoach, saveCoach, type Tip, TIPS } from "./coach";
 import { pickDaytime } from "./daytime";
 import { acornSpot, reaches, type Spot } from "./secret";
@@ -373,6 +375,7 @@ function makeWorld(): World {
   airCold = coldness(match.world.id, match.weather.kind, holiday, time);
   camera.far = viewFar(match.world.fogFar);
   camera.updateProjectionMatrix();
+  setSeaLevel(match.field.level);
   return buildWorld(scene, match, sceneryFor(settings.graphics), renderer, holiday, time);
 }
 const fx = new Fx(scene);
@@ -1286,7 +1289,7 @@ function rebuildViews(): void {
     const rig = buildConquestFlag(cf.capRadius);
     // The plinth and pole never change: one draw for them, not three.
     mergeStatic(rig.root);
-    rig.root.position.set(cf.x, Math.max(groundHeight(cf.x, cf.z), WATER_Y), cf.z);
+    rig.root.position.set(cf.x, Math.max(groundHeight(cf.x, cf.z), SEA_Y), cf.z);
     scene.add(rig.root);
     controlFlagViews.push(rig);
   }
@@ -3782,7 +3785,7 @@ function treeNews(focus: THREE.Vector3): void {
       if (near > 0.01) sfx.treeCrack(pan, near);
     } else if (e.kind === "land") {
       if (near > 0.01) sfx.treeThud(pan, near);
-      const ground = Math.max(WATER_Y, surfaceHeight(e.x, e.z));
+      const ground = Math.max(SEA_Y, surfaceHeight(e.x, e.z));
       if (dist < 70) fx.burst(e.x, ground + 0.3, e.z, ["#c9a77a", "#a98b63", "#e6d3b1"], settings.calm ? 8 : 16, 4, 6, 0.3);
       const fromYou = Math.hypot(e.x - focus.x, e.z - focus.z);
       if (fromYou < 16 && !settings.reduceMotion) shake = Math.max(shake, (settings.calm ? 0.12 : 0.28) * (1 - fromYou / 16));
@@ -3990,7 +3993,7 @@ function syncViews(t: number, dt: number): void {
     if (p.crownBuffT > 0 && Math.random() < 0.45) fx.burst(p.x, p.y + 1.0, p.z, ["#ffd166", "#fff8c4", "#ff9f1c"], 1, 2.5, 4, 0.16);
     if (p.revengeBuffT > 0 && Math.random() < 0.55) fx.burst(p.x, p.y + 0.85, p.z, ["#ff2e4c", "#ffd166", "#fff4b8"], 1, 2.6, 4.2, 0.17);
     if (p.carrierSprintT > 0 && Math.random() < 0.6) fx.burst(p.x, p.y + 0.45, p.z, ["#27c785", "#ffd166", "#ffffff"], 1, 2.4, 3.5, 0.16);
-    if (p.glideDiveT > 0 && Math.random() < 0.55) fx.burst(p.x, WATER_Y + 0.25, p.z, ["#68e1fd", "#ffffff", "#bff0f5"], 1, 2.2, 4, 0.18);
+    if (p.glideDiveT > 0 && Math.random() < 0.55) fx.burst(p.x, SEA_Y + 0.25, p.z, ["#68e1fd", "#ffffff", "#bff0f5"], 1, 2.2, 4, 0.18);
     r.root.position.set(at.x, at.y, at.z);
     r.root.rotation.y = at.h;
     // A landed hit holds the pose a beat, shaking in place (hit stop you see, online too).
@@ -4047,12 +4050,12 @@ function syncViews(t: number, dt: number): void {
       if (near && !brokenDown) wheelSpray(v, p, at, dist, dt);
       else v.treads.fill(NaN);
       if (r.exhaust && dist < 60 && !brokenDown && p.out <= 0) dozerSmoke(v, p, at, dist, dt);
-    } else if (near && !brokenDown && !p.def.ship && p.onSurface && p.speed > 6 && p.y > WATER_Y - 0.3 && Math.random() < dt * p.speed * 1.4) {
+    } else if (near && !brokenDown && !p.def.ship && p.onSurface && p.speed > 6 && p.y > SEA_Y - 0.3 && Math.random() < dt * p.speed * 1.4) {
       const bx = p.x - Math.sin(p.heading) * 1.1 + (Math.random() - 0.5) * 0.8;
       const bz = p.z - Math.cos(p.heading) * 1.1 + (Math.random() - 0.5) * 0.8;
       const ground = groundHeight(bx, bz);
       const P = match.world.palette;
-      const colors = ground <= WATER_Y ? (match.world.liquid === "lava" ? EMBERS : WAKE) : ground < 0.9 ? [P.sand, P.foam] : [P.grassLow, P.sand];
+      const colors = ground <= SEA_Y ? (match.world.liquid === "lava" ? EMBERS : WAKE) : ground < 0.9 ? [P.sand, P.foam] : [P.grassLow, P.sand];
       fx.burst(bx, surf + 0.15, bz, colors, 1, 1.6, 3, 0.24);
     }
     if (!isHeli(p.def) && !flies(p.def)) {
@@ -4243,7 +4246,7 @@ function syncViews(t: number, dt: number): void {
       // Nine pieces, two draws: the launcher swivels as one, the stand never moves.
       mergeStatic(rig.turret);
       mergeStatic(rig.root, new Set([rig.turret]));
-      rig.root.position.set(tw.x, Math.max(groundHeight(tw.x, tw.z), WATER_Y), tw.z);
+      rig.root.position.set(tw.x, Math.max(groundHeight(tw.x, tw.z), SEA_Y), tw.z);
       scene.add(rig.root);
       towerViews.set(tw.id, rig);
     }
@@ -4281,7 +4284,7 @@ function syncViews(t: number, dt: number): void {
     let rig = craterViews.get(cr.id);
     if (!rig) {
       rig = buildCrater(cr.r);
-      rig.root.position.set(cr.x, Math.max(groundHeight(cr.x, cr.z), WATER_Y) + 0.03, cr.z);
+      rig.root.position.set(cr.x, Math.max(groundHeight(cr.x, cr.z), SEA_Y) + 0.03, cr.z);
       scene.add(rig.root);
       craterViews.set(cr.id, rig);
     }
@@ -4330,7 +4333,7 @@ function syncViews(t: number, dt: number): void {
     let rig = healFlagViews.get(hf.id);
     if (!rig) {
       rig = buildHealFlag(TEAMS[visTeam(hf.team)].color, hf.radius);
-      rig.root.position.set(hf.x, Math.max(groundHeight(hf.x, hf.z), WATER_Y), hf.z);
+      rig.root.position.set(hf.x, Math.max(groundHeight(hf.x, hf.z), SEA_Y), hf.z);
       scene.add(rig.root);
       healFlagViews.set(hf.id, rig);
     }
@@ -4353,7 +4356,7 @@ function syncViews(t: number, dt: number): void {
       scene.add(rig.root);
       healPickupViews.set(pk.id, rig);
     }
-    rig.root.position.set(pk.x, Math.max(groundHeight(pk.x, pk.z), WATER_Y), pk.z);
+    rig.root.position.set(pk.x, Math.max(groundHeight(pk.x, pk.z), SEA_Y), pk.z);
     rig.spin.rotation.y = t * 2.2 + pk.id;
     rig.spin.position.y = 0.45 + Math.sin(t * 4.2 + pk.id) * 0.1;
   }
@@ -4815,7 +4818,7 @@ const WASH_STEP = 0.7;
  */
 function rotorWash(v: PlayerView, p: Match["players"][number], at: { x: number; y: number; z: number; h: number }, dist: number, dt: number): void {
   const water = isWater(at.x, at.z);
-  const gy = water ? WATER_Y : surfaceHeight(at.x, at.z);
+  const gy = water ? SEA_Y : surfaceHeight(at.x, at.z);
   const over = at.y - gy;
   // 1 at the lowest a flyer cruises, 0 at the wash's reach, a little more still coming in to land; all of it scaled
   // by how hard the rotor is turning (an idling rotor on the ground barely stirs the dust).
@@ -4942,7 +4945,7 @@ function waterWake(v: PlayerView, x: number, z: number, width: number, strength:
     if (strength > 0.02) w.set([x, z, wakes.time, strength, Math.random() * WAKE_WRAP]);
     return;
   }
-  const along = wakes.stamp(w[0], w[1], w[2], w[3], x, z, WATER_Y, width, strength, w[4], fan);
+  const along = wakes.stamp(w[0], w[1], w[2], w[3], x, z, SEA_Y, width, strength, w[4], fan);
   w.set([x, z, wakes.time, strength, along]);
 }
 
@@ -4964,7 +4967,7 @@ function jetWash(v: PlayerView, p: Match["players"][number], at: { x: number; y:
     v.wakeAt?.fill(NaN);
     return;
   }
-  const over = at.y - WATER_Y;
+  const over = at.y - SEA_Y;
   const pace = Math.min(1, Math.abs(p.speed) / p.def.airSpeed);
   const s = Math.max(0, Math.min(1, (JET_REACH - over) / (JET_REACH - tune.flyHeight))) * (0.35 + 0.65 * pace);
   if (s <= 0.03) {
@@ -4976,7 +4979,7 @@ function jetWash(v: PlayerView, p: Match["players"][number], at: { x: number; y:
   // The blown patch sits just behind it, longer the faster it goes, its ripples rolling out.
   const radius = 1 + 2.2 * s;
   v.washSpin = ((v.washSpin ?? 0) + dt * (3 + 5 * s)) % SPIN_WRAP;
-  dustRings.add(at.x - sinH * radius * 0.2, WATER_Y, at.z - cosH * radius * 0.2, UP, radius, s * 0.9, v.washSpin, WAKE_COLOR, RingKind.Water, at.h, 1 + 0.8 * pace);
+  dustRings.add(at.x - sinH * radius * 0.2, SEA_Y, at.z - cosH * radius * 0.2, UP, radius, s * 0.9, v.washSpin, WAKE_COLOR, RingKind.Water, at.h, 1 + 0.8 * pace);
   waterWake(v, at.x - sinH * 0.5, at.z - cosH * 0.5, 1.4 + 3 * s, s);
   const cloud = fx.amount * Math.max(0, 1 - dist / 60) * Math.max(0, 1 - dustPuffs.load * 0.7);
   // A stream of mist left hanging over the wake: soft clouds laid behind it that barely move, swelling and slowly
@@ -4987,7 +4990,7 @@ function jetWash(v: PlayerView, p: Match["players"][number], at: { x: number; y:
     const back = 0.5 + Math.random() * 2;
     const side = (Math.random() - 0.5) * radius;
     puffColor.copy(WAKE_COLOR).multiplyScalar(0.94 + Math.random() * 0.12);
-    dustPuffs.add(at.x - sinH * back + cosH * side, WATER_Y + 0.05, at.z - cosH * back - sinH * side, p.sx * 0.2 + cosH * side * 0.6, 0.25 + Math.random() * 0.35, p.sz * 0.2 - sinH * side * 0.6, 0.8, 2.2 + 2.6 * s, 1.8 + Math.random(), 0.42 * s, puffColor);
+    dustPuffs.add(at.x - sinH * back + cosH * side, SEA_Y + 0.05, at.z - cosH * back - sinH * side, p.sx * 0.2 + cosH * side * 0.6, 0.25 + Math.random() * 0.35, p.sz * 0.2 - sinH * side * 0.6, 0.8, 2.2 + 2.6 * s, 1.8 + Math.random(), 0.42 * s, puffColor);
   }
   // Two plumes of spray thrown out to either side and streaming away behind it, like a speedboat's.
   const wantPlume = (6 + 8 * s) * s * pace * cloud * dt;
@@ -4997,7 +5000,7 @@ function jetWash(v: PlayerView, p: Match["players"][number], at: { x: number; y:
     const out = (2 + 2 * s) * (0.8 + Math.random() * 0.4) * side;
     const r0 = radius * 0.5 * side;
     puffColor.copy(WAKE_COLOR).multiplyScalar(0.96 + Math.random() * 0.08);
-    dustPuffs.add(at.x - sinH * 0.8 + cosH * r0, WATER_Y + 0.1, at.z - cosH * 0.8 - sinH * r0, p.sx * 0.3 + cosH * out, 1.2 + s * Math.random(), p.sz * 0.3 - sinH * out, 0.5, 1.6 + 1.4 * s, 1 + Math.random() * 0.5, 0.55 * s, puffColor);
+    dustPuffs.add(at.x - sinH * 0.8 + cosH * r0, SEA_Y + 0.1, at.z - cosH * 0.8 - sinH * r0, p.sx * 0.3 + cosH * out, 1.2 + s * Math.random(), p.sz * 0.3 - sinH * out, 0.5, 1.6 + 1.4 * s, 1 + Math.random() * 0.5, 0.55 * s, puffColor);
   }
   // Droplets kicked up behind and out to the sides.
   const amount = fx.amount * Math.max(0, 1 - dist / 45) * Math.max(0, 1 - fx.load * 0.8);
@@ -5008,7 +5011,7 @@ function jetWash(v: PlayerView, p: Match["players"][number], at: { x: number; y:
     const side = (Math.random() < 0.5 ? -1 : 1) * (0.5 + Math.random() * 0.5);
     const out = (1.2 + 2 * s) * side;
     sprayColor.copy(WAKE_COLOR).multiply(dustLight).multiplyScalar(0.9 + Math.random() * 0.2);
-    fx.spray(at.x - sinH * 1.2 + cosH * side * 0.6, WATER_Y + 0.1, at.z - cosH * 1.2 - sinH * side * 0.6, p.sx * 0.45 + cosH * out, 2.5 + 3.5 * s * Math.random(), p.sz * 0.45 - sinH * out, 0.5, sprayColor, 0.16 + 0.1 * s, 6, 1.6, 0.7, WATER_Y - 0.4);
+    fx.spray(at.x - sinH * 1.2 + cosH * side * 0.6, SEA_Y + 0.1, at.z - cosH * 1.2 - sinH * side * 0.6, p.sx * 0.45 + cosH * out, 2.5 + 3.5 * s * Math.random(), p.sz * 0.45 - sinH * out, 0.5, sprayColor, 0.16 + 0.1 * s, 6, 1.6, 0.7, SEA_Y - 0.4);
   }
 }
 
@@ -5695,7 +5698,7 @@ function shipAtAnchor(p: Player, t: number, dt: number, eyeY: number): void {
   r.root.visible = !gone && full;
   v.shown = !gone;
   if (gone) return;
-  const y = WATER_Y + world.swellAt(p.shipX, p.shipZ, camera.position);
+  const y = SEA_Y + world.swellAt(p.shipX, p.shipZ, camera.position);
   r.root.position.set(p.shipX, y, p.shipZ);
   r.root.rotation.y = p.shipH;
   if (v.me) v.me.arrow.visible = false;
@@ -5710,7 +5713,7 @@ function shipAtAnchor(p: Player, t: number, dt: number, eyeY: number): void {
     if (dist > SHIP_DRAWN) crowd.token(r, p.shipX, y, p.shipZ, p.shipH, lit.x, lit.y);
     else crowd.body(v.key, r, lit.x, lit.y);
   }
-  capsules.add(p.shipX, WATER_Y, p.shipZ, UP, p.shipH, r.size.y, r.size.x, r.size.z, 0, sunAt(p.shipX, p.shipZ), v.casting ? world.realShadow(p.shipX, y, p.shipZ) : 0);
+  capsules.add(p.shipX, SEA_Y, p.shipZ, UP, p.shipH, r.size.y, r.size.x, r.size.z, 0, sunAt(p.shipX, p.shipZ), v.casting ? world.realShadow(p.shipX, y, p.shipZ) : 0);
   shipSmoke(v, p, dist, dt);
 }
 
@@ -5737,9 +5740,9 @@ function shipWake(v: PlayerView, p: Player, at: { x: number; z: number; h: numbe
     const z = at.z + cosH * along - sinH * side * out;
     const fling = (2.2 + 3.2 * s) * (0.7 + Math.random() * 0.6);
     puffColor.copy(WAKE_COLOR).multiplyScalar(0.95 + Math.random() * 0.08);
-    dustPuffs.add(x, WATER_Y + 0.1, z, cosH * side * fling + p.sx * 0.35, 0.8 + 1.6 * s * Math.random(), -sinH * side * fling + p.sz * 0.35, 0.5, 1.4 + 1.2 * s, 0.9 + Math.random() * 0.5, 0.6 * s, puffColor);
+    dustPuffs.add(x, SEA_Y + 0.1, z, cosH * side * fling + p.sx * 0.35, 0.8 + 1.6 * s * Math.random(), -sinH * side * fling + p.sz * 0.35, 0.5, 1.4 + 1.2 * s, 0.9 + Math.random() * 0.5, 0.6 * s, puffColor);
     sprayColor.copy(WAKE_COLOR).multiply(dustLight);
-    fx.spray(x, WATER_Y + 0.15, z, cosH * side * fling, 2.5 + 3 * s * Math.random(), -sinH * side * fling, 0.6, sprayColor, 0.2, 9, 1.2, 0.7, WATER_Y - 0.3);
+    fx.spray(x, SEA_Y + 0.15, z, cosH * side * fling, 2.5 + 3 * s * Math.random(), -sinH * side * fling, 0.6, sprayColor, 0.2, 9, 1.2, 0.7, SEA_Y - 0.3);
   }
 }
 
@@ -5815,7 +5818,7 @@ function stepSink(v: PlayerView, dt: number): void {
   k.t += dt;
   const u = Math.min(1, k.t / 3);
   const down = u * u;
-  r.root.position.set(k.x, WATER_Y - down * 7.5, k.z);
+  r.root.position.set(k.x, SEA_Y - down * 7.5, k.z);
   r.root.rotation.y = k.h;
   r.body.position.y = 0;
   r.body.rotation.set(0.5 * u, 0, -0.42 * u * (2 - u));
@@ -5824,16 +5827,16 @@ function stepSink(v: PlayerView, dt: number): void {
   if (Math.random() < dt * 9 * (1.2 - u)) {
     const along = (Math.random() - 0.5) * 8;
     const [x, z] = [k.x + sinH * along, k.z + cosH * along];
-    fx.blast(x, WATER_Y + 1.4 - down * 2, z, true);
+    fx.blast(x, SEA_Y + 1.4 - down * 2, z, true);
     if (Math.hypot(x - camera.position.x, z - camera.position.z) < 60) shake = Math.max(shake, 0.14);
   }
   if (Math.random() < dt * 40) {
     const along = (Math.random() - 0.5) * 9;
     const side = (Math.random() - 0.5) * 3.4;
-    fx.burst(k.x + sinH * along + cosH * side, WATER_Y + 0.2, k.z + cosH * along - sinH * side, ["#ffffff", "#d8f6f7", "#9fe3f0"], 2, 2 + 3 * u, 9, 0.3);
+    fx.burst(k.x + sinH * along + cosH * side, SEA_Y + 0.2, k.z + cosH * along - sinH * side, ["#ffffff", "#d8f6f7", "#9fe3f0"], 2, 2 + 3 * u, 9, 0.3);
   }
   if (k.t > 3) {
-    for (let i = 0; i < 3; i++) fx.burst(k.x, WATER_Y + 0.2, k.z, ["#ffffff", "#d8f6f7", "#9fe3f0"], 14, 5 + i * 2, 12, 0.34);
+    for (let i = 0; i < 3; i++) fx.burst(k.x, SEA_Y + 0.2, k.z, ["#ffffff", "#d8f6f7", "#9fe3f0"], 14, 5 + i * 2, 12, 0.34);
     v.sink = undefined;
     r.root.visible = false;
   }
@@ -6146,6 +6149,28 @@ function frame(now: number): void {
   }
 }
 
+/** Everything drawn goes by where the sea stands in this match now, and in the replay after it, by where it stood then. */
+function placeSea(): void {
+  const { tide } = match.field;
+  const shown = tide && podium?.phase === "replay" ? podium.replay : null;
+  setSeaLevel(shown && tide ? tideLevel(tide, shown.matchTime) : match.field.level);
+}
+
+/** The match's clock when the tide was last looked at. */
+let tideSeen = 0;
+/** The harbor's horn and one short line, 15 seconds before the tide turns (see tide.ts). */
+function callTide(): void {
+  const before = tideSeen;
+  tideSeen = match.time;
+  const to = match.field.tide && phase === "play" && !match.over ? turnCalled(before, match.time) : null;
+  if (!to) return;
+  const me = myPlayer();
+  const ship = me.out <= 0 && isCarrier(me) ? shipAt(me) : null;
+  const upChannel = to === "low" && !!ship && !!seaRoom(match.field).wayOut(ship.x, ship.z);
+  sfx.tideHorn(to === "high");
+  hud.tide(tideLine(to, upChannel), to === "high", upChannel);
+}
+
 function drawFrame(now: number): void {
   // Safari can take the 3D view away without telling the page (no webglcontextlost): the HUD went on over a bare
   // sky. Ask every frame, and put it back the same way.
@@ -6161,6 +6186,7 @@ function drawFrame(now: number): void {
     requestAnimationFrame(frame);
     return;
   }
+  placeSea();
   // The frame before this one is on the glass: the loading screen lifts after a few (see loading.ts).
   loading.drew();
   const work0 = performance.now();
@@ -6241,7 +6267,9 @@ function drawFrame(now: number): void {
     }
     alpha = acc / STEP;
     if (net?.role === "guest") guestDraw(net, now / 1000, dt);
+    callTide();
   } else alpha = 1;
+  placeSea();
   const me = myPlayer();
   // Aiming the Tank Turtle's cannon, the view swings in behind the barrel and zooms in.
   // (The Night Bat in its sniping position too, out of its side, once it has banked over; zoomed in less: it's still flying.)
@@ -7269,7 +7297,7 @@ function placeAcorn(): void {
   // Not in the title screen's demo game, online, or once this world's acorn is found.
   if (match.players[match.localPlayerId]?.cpu || net || (progress.stars[match.world.id] ?? 0) & STAR.secret) return;
   const avoid = [...match.bases, ...match.flags].map((o) => ({ x: o.x, z: o.z }));
-  const spot = acornSpot(match.world.id, WORLD_HALF_X, WORLD_HALF_Z, groundHeight, WATER_Y, avoid, (x, z) => onBridge(x, z));
+  const spot = acornSpot(match.world.id, WORLD_HALF_X, WORLD_HALF_Z, groundHeight, match.field.tide?.high ?? SEA_Y, avoid, (x, z) => onBridge(x, z));
   if (!spot) return;
   const root = new THREE.Group();
   const nut = new THREE.Mesh(acornNut, acornMat);

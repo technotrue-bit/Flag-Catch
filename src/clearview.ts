@@ -13,6 +13,7 @@ import type { DsLayout, Insets, Rect } from "./ds";
 export const LINES = [
   "alert", // a missile locked on you, or a rival on your tail
   "out", // knocked out: when you're back
+  "tide", // the sea's about to come in, or go out
   "work", // you're fixing a ride
   "tip", // the coach
   "steer", // how to steer, till you do
@@ -36,6 +37,9 @@ export function pickLine(wants: Partial<Record<Line, boolean>>): Line | "" {
 /** Seconds whose land you're in stays up after it changes, and the daily goal after it moves on. */
 export const LAND_SHOW = 1.8;
 export const GOAL_SHOW = 3;
+/** Seconds the tide's warning shows, and how long it may wait for the line before it's no use any more. */
+export const TIDE_SHOW = 4;
+export const TIDE_WAIT = 14;
 
 /** The most letters a tip may have, so it stays one short line on the smallest phone. */
 export const TIP_LETTERS = 34;

@@ -9,8 +9,9 @@ import { type Daytime, lightFor, matteLight } from "./daytime";
 import { buildWildlife } from "./wildlife";
 import { ATMO, SUN_DIR, atmosphereFor, setAtmosphere, warmUngraded } from "./atmos";
 import { type Splashes, rainSplashes, rainStreaks } from "./rain";
-import { Breakers, shores } from "./breakers";
-import { bakeDepth, depthNorm, lavaMaterial, seaMaterial, swellLift, wetGround } from "./sea";
+import { Breakers, atTide, shores } from "./breakers";
+import { offChannel } from "./channels";
+import { type SeaUniforms, bakeDepth, depthNorm, lavaMaterial, seaMaterial, swellLift, tideNow, wetGround } from "./sea";
 import { buildTiles } from "./tiles";
 import { type Motes, type Sunbeams, buildClouds, buildMotes, buildSkyDome, buildSunbeams, cloudGlow, skyLookFor } from "./sky";
 import { buildBackdrop } from "./backdrop";
@@ -40,7 +41,7 @@ import { mulberry32 } from "./rng";
 import type { Match } from "./sim";
 import { HERO_TREE_CLEAR, type Keepout, clearOfSpawns, heroBaseTreeSpots, spawnKeepouts } from "./spawnclear";
 import type { WorldDef, WorldPalette } from "./worlds";
-import { BRIDGES, WATER_Y, WORLD_HALF_X, WORLD_HALF_Z, ZONE_EDGE, groundHeight, isWater, landOf, mapScale, onBridge, roadStrength, worldCaveSpots } from "./terrain";
+import { BRIDGES, SEA_Y, WATER_Y, WORLD_HALF_X, WORLD_HALF_Z, ZONE_EDGE, currentMap, groundHeight, isWater, landOf, mapScale, onBridge, roadStrength, worldCaveSpots } from "./terrain";
 import { type Scenery, sceneryFor } from "./look";
 import { BEND, overHorizon } from "./globe";
 import { SHADOW_REACH, SUN_BACK, landLight, leafLit, rollGround, shadowBoxCenter, shadowWeight, standOut, tuftTint } from "./shade";
@@ -226,8 +227,11 @@ export function buildWorld(
         new THREE.MeshToonMaterial({ color: P.waterShallow, gradientMap: RAMP, emissive: look.atmosphere ? "#ffffff" : P.waterDeep, emissiveIntensity: look.atmosphere ? 1 : 0.7 })
       : new THREE.MeshToonMaterial({ color: P.waterShallow, gradientMap: RAMP, transparent: true, opacity: 0.74 });
   // The shoreline (see sea.ts): clear shallows, deep water, lapping foam, swell and whitecaps out past the island.
-  let sea: { time: THREE.IUniform<number> } | null = null;
+  let sea: SeaUniforms | null = null;
   let breakers: Breakers | null = null;
+  // With a tide the sea is baked at high water, and there's a set of breaking waves for each level (see tide.ts).
+  const tide = def.tide && !lava ? def.tide : null;
+  let lowBreakers: Breakers | null = null;
   /** The swell as the sea draws it, for what rides it (see World.swellAt). */
   let swell: ReturnType<typeof swellLift> | null = null;
   /** Open deep water, drawn solid: nothing shows through it, so it needn't be blended over what's behind. */
@@ -239,7 +243,7 @@ export function buildWorld(
     const g = groundHeights;
     const gx1 = g.x0 + g.dx * (g.cols - 1);
     const gz1 = g.z0 + g.dz * (g.rows - 1);
-    const depth = bakeDepth((x, z) => (x >= g.x0 && x <= gx1 && z >= g.z0 && z <= gz1 ? groundAt(g, x, z) : groundHeight(x, z)), WATER_Y, WORLD_HALF_X, WORLD_HALF_Z);
+    const depth = bakeDepth((x, z) => (x >= g.x0 && x <= gx1 && z >= g.z0 && z <= gz1 ? groundAt(g, x, z) : groundHeight(x, z)), tide ? tide.high : WATER_Y, WORLD_HALF_X, WORLD_HALF_Z, tide ? 384 : undefined, tide?.low);
     groundTexture(depth.texture, look.groundAniso);
     owned.push(depth.texture);
     if (lava) {
@@ -253,10 +257,20 @@ export function buildWorld(
       sea = seaMaterial(waterMat, depth, seaLook, WORLD_HALF_X, WORLD_HALF_Z, [deepMat]);
       swell = swellLift(depth, seaLook, WORLD_HALF_X, WORLD_HALF_Z, WATER_Y);
       // The waves breaking on the beaches (see breakers.ts), coarser along the shore below High.
-      const surf = shores(depth, look.richWater ? 0.9 : 1.8);
+      // Not up Harbor City's channels: they're sheltered.
+      const sheltered = tide ? (x: number, z: number) => offChannel(x, z, mapScale() * currentMap().wide, mapScale()) : null;
+      const surf = shores(depth, look.richWater ? 0.9 : 1.8, sheltered);
+      const waves = { shallow: P.waterShallow, deep: P.waterDeep, foam: P.foam, sky: P.skyHorizon, zenith: P.skyTop, rough, glint: seaLook.glint, rich: !!rich };
       if (surf.length) {
-        breakers = new Breakers(surf, depth, { shallow: P.waterShallow, deep: P.waterDeep, foam: P.foam, sky: P.skyHorizon, zenith: P.skyTop, rough, glint: seaLook.glint, rich: !!rich });
+        breakers = new Breakers(surf, depth, waves, tide ? "high" : null);
         owned.push(breakers);
+      }
+      if (tide) {
+        const out = shores(atTide(depth, true), look.richWater ? 0.9 : 1.8, sheltered);
+        if (out.length) {
+          lowBreakers = new Breakers(out, depth, waves, "low");
+          owned.push(lowBreakers);
+        }
       }
     }
   }
@@ -273,12 +287,13 @@ export function buildWorld(
     receiveShadow: look.shadows && !lava,
   });
   const water = waterTiles.group;
-  water.position.y = WATER_Y;
+  water.position.y = SEA_Y;
   if (breakers) water.add(breakers.mesh);
+  if (lowBreakers) water.add(lowBreakers.mesh);
   group.add(water);
   // Wet sand along the waterline, and a wet sheen in rain.
   const snowy = def.id === "frost" || def.id === "snowpeak" || !!xmas;
-  const groundWet = look.atmosphere && !lava ? wetGround(groundMat, rainy && !snowy ? Math.min(1, match.weather.rain + 0.25) : stormy && !snowy ? 0.6 : 0, look.richWater ? sunLight : null, P.waterShallow, P.skyHorizon) : null;
+  const groundWet = look.atmosphere && !lava ? wetGround(groundMat, rainy && !snowy ? Math.min(1, match.weather.rain + 0.25) : stormy && !snowy ? 0.6 : 0, look.richWater ? sunLight : null, P.waterShallow, P.skyHorizon, !!tide) : null;
   // Patches of clover and dry grass, a fine grain close up and the trails' edges (see groundpaint.ts).
   owned.push(paintGround(groundMat, paintFor(def.id, P.sand, def.petals, P.rock), look.groundAniso));
 
@@ -467,7 +482,7 @@ export function buildWorld(
   const grass = look.grass && GRASSY.has(def.id) ? buildGrass(match, mulberry32(43), P, def, trails) : null;
   if (grass) group.add(grass.group);
   // Birds and leaping fish, on High.
-  const life = look.grass ? buildWildlife(def.id, time, groundHeight, WATER_Y, WORLD_HALF_X, WORLD_HALF_Z, def.liquid !== "lava") : null;
+  const life = look.grass ? buildWildlife(def.id, time, groundHeight, () => SEA_Y, WORLD_HALF_X, WORLD_HALF_Z, def.liquid !== "lava") : null;
   if (life) {
     group.add(life.group);
     owned.push(life);
@@ -876,7 +891,7 @@ export function buildWorld(
   const buildingState = match.buildings.map((b) => b.state);
 
   // Rain splashes and ripples round the camera, and soft sunbeams: placed each frame, so added after the freeze.
-  const splashes: Splashes | null = weathers.some((w) => w.rain) && !snowy && !lava ? rainSplashes(groundHeight, isWater, WATER_Y, look.level === "low" ? 40 : look.level === "high" ? 110 : 75) : null;
+  const splashes: Splashes | null = weathers.some((w) => w.rain) && !snowy && !lava ? rainSplashes(groundHeight, isWater, () => SEA_Y, look.level === "low" ? 40 : look.level === "high" ? 110 : 75) : null;
   if (splashes) {
     group.add(splashes.mesh);
     owned.push(splashes);
@@ -915,7 +930,7 @@ export function buildWorld(
       return out;
     },
     swellAt(x, z, cam) {
-      return (swell ? swell(x, z, lastT, cam) : 0) + (breakers ? breakers.lift(x, z, lastT) : 0);
+      return (swell ? swell(x, z, lastT, cam) : 0) + (breakers ? breakers.lift(x, z, lastT) : 0) + (lowBreakers ? lowBreakers.lift(x, z, lastT) : 0);
     },
     realShadow(x, y, z) {
       if (!look.shadows) return 0;
@@ -945,11 +960,19 @@ export function buildWorld(
       lastT = t;
       FOLIAGE.uTime.value = t;
       FOLIAGE.uWind.value = 0.7 + m.weather.windVisual * 1.1;
-      water.position.y = WATER_Y + Math.sin(t * 0.9) * 0.05;
+      water.position.y = SEA_Y + Math.sin(t * 0.9) * 0.05;
       // The cloud shadows drift by the match's clock, so they start where they should and everyone in a match sees the same.
       ATMO.w = m.time;
       if (sea) sea.time.value = t;
-      breakers?.update(t, hemi, sun);
+      if (tide) {
+        // How far up the sea stands, for its shader and the wet sand; the waves of the tide that's leaving sink away.
+        const now = tideNow(SEA_Y, tide, sea?.tide?.value);
+        breakers?.update(t, hemi, sun, Math.max(0, 1 - (1 - now.y) * 20));
+        lowBreakers?.update(t, hemi, sun, Math.max(0, 1 - now.y * 20));
+        if (groundWet?.level) groundWet.level.value = SEA_Y;
+        // The boats and islands out there float on it too.
+        backdrop.mesh.position.y = SEA_Y;
+      } else breakers?.update(t, hemi, sun);
       if (groundWet) groundWet.time.value = t;
       if (sky) (sky.material as THREE.ShaderMaterial).uniforms.uTime.value = t;
       if (splashes && cam) splashes.update(dt, cam);
@@ -1104,12 +1127,18 @@ function buildGround(P: WorldPalette, def: WorldDef, look: Scenery, xmas: BiomeC
   const roadColor = new THREE.Color(def.id === "snowpeak" ? "#d0e1f0" : def.id === "harbor" ? "#8c96a4" : "#9c7a54");
   const tints = TEAMS.map((t) => new THREE.Color(t.light));
   const c = new THREE.Color();
+  // Where a tide comes and goes the ground is damp sand up to high water, and everything drier starts from there.
+  const up = def.tide ? def.tide.high : 0;
+  /** Grass starts this far over the sea (m): sooner over a high water mark, which few waves reach. */
+  const green = def.tide ? 0.5 : 0.9;
+  const damp = sand.clone().multiplyScalar(0.6).lerp(seabed, 0.16);
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
     const z = pos.getZ(i);
-    const h = groundHeight(x, z);
-    pos.setY(i, h);
-    const slope = Math.abs(groundHeight(x + 0.6, z) - h) + Math.abs(groundHeight(x, z + 0.6) - h);
+    const g = groundHeight(x, z);
+    pos.setY(i, g);
+    const h = g - up;
+    const slope = Math.abs(groundHeight(x + 0.6, z) - g) + Math.abs(groundHeight(x, z + 0.6) - g);
     if (onBridge(x, z)) {
       // Planks across the channel, with a dark gap every meter and gentle snow dusting on edges in Christmas mode.
       c.copy(plank);
@@ -1132,17 +1161,23 @@ function buildGround(P: WorldPalette, def: WorldDef, look: Scenery, xmas: BiomeC
       colors[i * 3 + 2] = c.b;
       continue;
     }
-    if (h < -0.2) {
+    if (def.tide && g < def.tide.high + 0.12 && g > def.tide.low - 0.3) {
+      // Damp to the high water mark, darker the lower it lies.
+      c.copy(sand).lerp(damp, Math.min(1, (def.tide.high + 0.12 - g) / 0.3) * (0.75 + (0.25 * (def.tide.high - g)) / (def.tide.high - def.tide.low)));
+    } else if (h < -0.2) {
       // The sea floor darkens with depth, so the water reads deep or shallow.
-      c.copy(sand).lerp(seabed, Math.min(1, (-h - 0.2) / 2.5));
+      c.copy(def.tide ? damp : sand).lerp(seabed, Math.min(1, (-h - 0.2 - (def.tide ? def.tide.high - def.tide.low : 0)) / 2.5));
     } else if (h < 0.22) c.copy(sand).lerp(foam, 0.55 * (1 - Math.abs(h) / 0.22));
-    else if (h < 0.9) c.copy(sand);
-    else if (slope > 0.75) c.copy(rock);
-    else c.copy(grassLow).lerp(grassHigh, Math.min(1, (h - 0.9) / 5));
-    let kind: Surface = h < 0.9 ? Surface.Sand : slope > 0.75 ? Surface.Rock : Surface.Grass;
+    else if (h < green) {
+      c.copy(sand);
+      // (Along a channel the grass comes in by degrees, not in steps from one square of ground to the next.)
+      if (def.tide) c.lerp(grassLow, Math.max(0, (h - green) / 0.3 + 1) * 0.85);
+    } else if (slope > 0.75) c.copy(rock);
+    else c.copy(grassLow).lerp(grassHigh, Math.min(1, (h - green) / 5));
+    let kind: Surface = h < green ? Surface.Sand : slope > 0.75 ? Surface.Rock : Surface.Grass;
     // Dirt paths, alpine lanes or harbor quays on Conquest worlds.
     let rs = 0;
-    if (def.road && h >= 0.75 && slope <= 0.75) {
+    if (def.road && h >= Math.min(0.75, green) && slope <= 0.75) {
       rs = roadStrength(x, z);
       if (rs > 0.02) c.lerp(roadColor, rs * 0.82);
       if (rs > 0.45) kind = def.id === "harbor" ? Surface.Paved : Surface.Dirt;
@@ -1164,7 +1199,7 @@ function buildGround(P: WorldPalette, def: WorldDef, look: Scenery, xmas: BiomeC
     // Trails run on the land, fading out where it drops to the beach.
     if (trails.length && h > 0.4) paint[i * 2 + 1] = trailWeight(trailGap(trails, x, z), trails[0].half) * Math.min(1, (h - 0.4) / 0.5);
     // A soft checker on the grass gives a sense of speed, like a lawn.
-    if (h >= 0.9 && slope <= 0.75 && (Math.floor(x / 4) + Math.floor(z / 4)) % 2 === 0) c.multiplyScalar(0.94);
+    if (h >= green && slope <= 0.75 && (Math.floor(x / 4) + Math.floor(z / 4)) % 2 === 0) c.multiplyScalar(0.94);
     // Each homeland's ground leans a little toward its team's color (own homeland always Blue).
     const land = landOf(z);
     if (land >= 0 && h > 0) c.lerp(tints[land === myTeam ? 0 : 1], 0.14);
@@ -1342,12 +1377,12 @@ function buildFlowersAndRocks(match: Match, rng: () => number, def: WorldDef, lo
   for (let i = 0; i < wantRocks * 12 && rockSpots.length < wantRocks; i++) {
     const x = (rng() - 0.5) * 2 * WORLD_HALF_X;
     const z = (rng() - 0.5) * 2 * WORLD_HALF_Z;
-    const h = groundHeight(x, z);
+    const h = groundHeight(x, z) - (def.tide ? def.tide.high : 0);
     // Mostly on the sand and the shallows, some on the hills.
     if (h < -0.6 || (h > 1.1 && rng() > 0.25) || !clear(x, z)) continue;
     const sc = 0.4 + rng() * 0.8;
     q.setFromEuler(e.set(rng() * 0.6, rng() * Math.PI * 2, rng() * 0.6));
-    rockSpots.push(new THREE.Matrix4().compose(new THREE.Vector3(x, h - 0.08, z), q, new THREE.Vector3(sc * 1.2, sc * 0.6, sc)));
+    rockSpots.push(new THREE.Matrix4().compose(new THREE.Vector3(x, groundHeight(x, z) - 0.08, z), q, new THREE.Vector3(sc * 1.2, sc * 0.6, sc)));
   }
   // Darker at the foot, where they sit in the ground (see occlusion.ts).
   standingShade(rockGeo, 0.4);
@@ -2433,7 +2468,7 @@ function buildGrass(match: Match, rng: () => number, P: WorldPalette, def: World
       const px = x + (rng() - 0.5) * spacing;
       const pz = z + (rng() - 0.5) * spacing;
       const h = groundHeight(px, pz);
-      if (h < 1.0) continue;
+      if (h < (def.tide ? def.tide.high + 0.4 : 1.0)) continue;
       const climbX = groundHeight(px + 0.6, pz) - h;
       const climbZ = groundHeight(px, pz + 0.6) - h;
       if (Math.abs(climbX) + Math.abs(climbZ) > 0.75 || !clear(px, pz)) continue;

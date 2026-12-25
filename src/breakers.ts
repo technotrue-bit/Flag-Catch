@@ -9,6 +9,9 @@
  * is too close for a wave to run in, there is none.
  *
  * All of an island's breakers are one mesh and one draw. The CPU only builds it; nothing moves it but the clock.
+ *
+ * On a map with a tide there's a set for each, on its own waterline: one sinks away as the sea starts to move, and the
+ * other rises once it stands (see `up`).
  */
 import * as THREE from "three";
 import { SUN_DIR } from "./atmos";
@@ -42,8 +45,13 @@ export interface Shore {
   length: number;
 }
 
+/** The sea's depth and shores at one tide: high's are the image's own, low's beside them (see SeaDepth.tide). */
+export function atTide(d: SeaDepth, low: boolean): Pick<SeaDepth, "box" | "grid"> {
+  return low && d.tide ? { box: d.box, grid: d.tide.low } : d;
+}
+
 /** The baked depth and shore distance at a point, between samples as the GPU reads them. */
-function sampler(d: SeaDepth): (data: Float32Array, x: number, z: number) => number {
+function sampler(d: Pick<SeaDepth, "box" | "grid">): (data: Float32Array, x: number, z: number) => number {
   const { cols, rows } = d.grid;
   const { x: x0, y: z0, z: w, w: l } = d.box;
   return (data, x, z) => {
@@ -62,7 +70,7 @@ function sampler(d: SeaDepth): (data: Float32Array, x: number, z: number) => num
 }
 
 /** The waterlines in the baked depth, as chains of points where it crosses zero (marching squares). */
-function waterlines(d: SeaDepth): Array<{ pts: Array<[number, number]>; closed: boolean }> {
+function waterlines(d: Pick<SeaDepth, "box" | "grid">): Array<{ pts: Array<[number, number]>; closed: boolean }> {
   const { cols, rows, depth } = d.grid;
   const { x: x0, y: z0, z: w, w: l } = d.box;
   const at = (i: number, j: number): number => depth[j * cols + i];
@@ -146,8 +154,11 @@ const smooth = (a: number, b: number, x: number): number => {
   return k * k * (3 - 2 * k);
 };
 
-/** The stretches of shore the waves break on, sampled about every `step` meters. */
-export function shores(d: SeaDepth, step = 1.5): Shore[] {
+/**
+ * The stretches of shore the waves break on, sampled about every `step` meters. `sheltered` says where they don't come
+ * at all (0) and where they do (1): not up a channel.
+ */
+export function shores(d: Pick<SeaDepth, "box" | "grid">, step = 1.5, sheltered: ((x: number, z: number) => number) | null = null): Shore[] {
   const read = sampler(d);
   const { depth, shore } = d.grid;
   const out: Shore[] = [];
@@ -210,7 +221,7 @@ export function shores(d: SeaDepth, step = 1.5): Shore[] {
       const b = pts[near(i, 1)];
       const along = Math.hypot(b.x - a.x, b.z - a.z) || 1;
       const spread = ((b.dx - a.dx) * (b.x - a.x) + (b.dz - a.dz) * (b.z - a.z)) / (along * along);
-      p.size = shelf * open * smooth(0.25, 0.6, 1 + spread * 9);
+      p.size = shelf * open * smooth(0.25, 0.6, 1 + spread * 9) * (sheltered ? sheltered(p.x, p.z) : 1);
     });
     const sizes = even((p) => p.size, Math.max(1, Math.round(4.5 / step)));
     pts.forEach((p, i) => (p.size = sizes[i] * (line.closed ? 1 : smooth(0, 4, Math.min(i, count - 1 - i) * step))));
@@ -296,13 +307,14 @@ export function frothTexture(N = 128): THREE.DataTexture {
   return tex;
 }
 
-const VERT = /* glsl */ `
+/** The wave's vertex shader. `at` is which tide its set belongs to, on a map with one; without, its text has nothing of the tide in it. */
+const vertexShader = (at: "low" | "high" | null): string => /* glsl */ `
 #include <fog_pars_vertex>
 attribute vec2 aOut;
 // How big the waves are here (0 to 1), which point of the cross-section, and meters along the shore.
 attribute vec3 aAt;
 uniform float uTime;
-uniform float uRough;
+uniform float uRough;${at ? "\n// How far up the waves stand: they sink away as the tide starts to run.\nuniform float uUp;" : ""}
 uniform sampler2D uDepth;
 uniform vec4 uBox;
 // The three stages of the wave from the side: forward, up, and which way its side runs there.
@@ -330,7 +342,7 @@ varying float vHeap;
 ${SWASH}
 // Meters of water at p, and meters from it to the waterline (see bakeDepth).
 vec2 bakedAt(vec2 p) {
-  return texture2D(uDepth, (p - uBox.xy) / uBox.zw).rg * vec2(${(FAR_DEEP + SHORE_UP).toFixed(1)}, ${SHORE_FAR.toFixed(1)}) - vec2(${SHORE_UP.toFixed(1)}, 0.0);
+  return texture2D(uDepth, (p - uBox.xy) / uBox.zw).${at === "low" ? "rb" : "rg"} * vec2(${(FAR_DEEP + SHORE_UP).toFixed(1)}, ${SHORE_FAR.toFixed(1)}) - vec2(${SHORE_UP.toFixed(1)}${at === "low" ? " + DROP" : ""}, 0.0);
 }
 void main() {
   // The spray's rows stand on the crest.
@@ -349,7 +361,7 @@ void main() {
   float peak = 0.5 + 0.3 * sin(dot(base, vec2(0.17, 0.21)) + wave * 2.4) + 0.2 * sin(dot(base, vec2(-0.26, 0.19)) + wave * 4.1);
   float uneven = sin(dot(base, vec2(0.23, 0.17)) + 1.3 + wave) + 0.6 * sin(dot(base, vec2(-0.31, 0.42)) + wave * 1.4);
   float stage = s + 0.9 * uneven - 3.0 * (peak - 0.5);
-  float size = aAt.x * (0.4 + 0.6 * swashSet(base + aOut * s, uTime)) * (0.3 + 0.85 * smoothstep(0.1, 0.8, peak)) * (1.0 - smoothstep(0.5, 1.0, ph)) * smoothstep(0.2, 2.2, s);
+  float size = ${at ? "uUp * " : ""}aAt.x * (0.4 + 0.6 * swashSet(base + aOut * s, uTime)) * (0.3 + 0.85 * smoothstep(0.1, 0.8, peak)) * (1.0 - smoothstep(0.5, 1.0, ph)) * smoothstep(0.2, 2.2, s);
   vFall = 1.0 - smoothstep(1.4, 4.2, stage);
   vCurl = (1.0 - smoothstep(4.8, 8.5, stage)) * smoothstep(0.15, 0.5, size);
   float tall = size * (1.15 + 0.35 * uRough) * (1.0 - 0.42 * vFall);
@@ -583,8 +595,11 @@ export class Breakers {
   private readonly nearest = new Map<number, number>();
   private readonly off: (x: number, z: number) => number;
   private readonly rough: number;
+  /** How far up its waves stand now, 0 to 1. */
+  private up = 1;
 
-  constructor(places: Shore[], depth: SeaDepth, look: BreakerLook) {
+  /** `tide`: which of the two this set is, on a map with one. */
+  constructor(places: Shore[], depth: SeaDepth, look: BreakerLook, tide: "low" | "high" | null = null) {
     this.points = places.flatMap((p) => p.points);
     this.beside = places.flatMap((p, k) => {
       const first = places.slice(0, k).reduce((n, q) => n + q.points.length, 0);
@@ -594,8 +609,9 @@ export class Breakers {
         i < n - 1 ? first + i + 1 : p.closed ? first : -1,
       ]);
     });
-    const read = sampler(depth);
-    this.off = (x, z) => read(depth.grid.shore, x, z);
+    const here = atTide(depth, tide === "low");
+    const read = sampler(here);
+    this.off = (x, z) => read(here.grid.shore, x, z);
     this.rough = look.rough;
     const pos: number[] = [];
     const out: number[] = [];
@@ -653,16 +669,17 @@ export class Breakers {
         uZenith: { value: new THREE.Color(look.zenith) },
       },
     ]);
+    if (tide) uniforms.uUp = { value: 1 };
     uniforms.uDepth = { value: depth.texture };
     uniforms.uBox = { value: depth.box };
     uniforms.uWaves = { value: waveTexture(look.rich ? 256 : 128) };
     uniforms.uFroth = { value: frothTexture() };
     this.uniforms = uniforms;
     const mat = new THREE.ShaderMaterial({
-      vertexShader: VERT,
+      vertexShader: vertexShader(tide),
       fragmentShader: FRAG,
       uniforms,
-      defines: look.rich ? { RICH: "", BODY: "1.15" } : { BODY: "0.95" },
+      defines: { ...(look.rich ? { RICH: "", BODY: "1.15" } : { BODY: "0.95" }), ...(tide === "low" && depth.tide ? { DROP: depth.tide.drop.toFixed(3) } : {}) },
       fog: true,
       transparent: true,
       side: THREE.DoubleSide,
@@ -673,9 +690,13 @@ export class Breakers {
     this.mesh.name = "breakers";
   }
 
-  /** The surf's clock (the same as the sea's) and the lights on it this moment, as a matte surface takes them. */
-  update(t: number, sky: THREE.HemisphereLight, sun: THREE.DirectionalLight): void {
+  /** The surf's clock (the same as the sea's) and the lights on it this moment, as a matte surface takes them. `up`: see the class. */
+  update(t: number, sky: THREE.HemisphereLight, sun: THREE.DirectionalLight, up = 1): void {
     const u = this.uniforms;
+    this.up = up;
+    this.mesh.visible = up > 0.01;
+    if (!this.mesh.visible) return;
+    if (u.uUp) u.uUp.value = up;
     u.uTime.value = t;
     u.uSunLight.value.copy(sun.color).multiplyScalar(sun.intensity / Math.PI);
     u.uSkyLight.value.copy(sky.color).multiplyScalar(sky.intensity / Math.PI);
@@ -686,6 +707,7 @@ export class Breakers {
    * place of the overhanging lip. A swimmer rides a little into the wave, not perched on its top.
    */
   lift(x: number, z: number, t: number): number {
+    if (this.up <= 0.01) return 0;
     const d = this.off(x, z);
     if (!(d > 0 && d < REACH + 6)) return 0;
     const p = this.shoreAt(x, z);
@@ -701,7 +723,7 @@ export class Breakers {
     const cx = p.x + p.dx * s;
     const cz = p.z + p.dz * s;
     const set = 0.55 + 0.45 * Math.sin((t * 0.8 + cx * 0.11 + cz * 0.07) * 0.37 + cx * 0.013 - cz * 0.017);
-    const size = p.size * (0.4 + 0.6 * set) * (0.3 + 0.85 * smooth(0.1, 0.8, peak)) * (1 - smooth(0.5, 1, ph)) * smooth(0.2, 2.2, s);
+    const size = this.up * p.size * (0.4 + 0.6 * set) * (0.3 + 0.85 * smooth(0.1, 0.8, peak)) * (1 - smooth(0.5, 1, ph)) * smooth(0.2, 2.2, s);
     const tall = size * (1.15 + 0.35 * this.rough) * (1 - 0.42 * fall);
     const u = (s + 0.25 * uneven - d) / (0.5 + 0.55 * tall);
     return 0.75 * tall * (heightAt(SWELL, u) * (1 - fall) + heightAt(BORE, u) * fall);

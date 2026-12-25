@@ -608,6 +608,23 @@ export const sfx = {
   horn(pan: number, near: number) {
     for (const f of [110, 138.6, 165]) tone("sawtooth", f, f * 0.995, 0.75, pan, 0.07 * near);
   },
+  /**
+   * The harbor's horn, before the tide turns: two long, low blasts from across the water, the second higher when the
+   * sea's coming in and lower when it's going out.
+   */
+  tideHorn(comingIn: boolean) {
+    const blast = (k: number, dur: number, at: number) => {
+      for (const [f, g] of [
+        [73.4, 0.1],
+        [110, 0.07],
+        [146.8, 0.05],
+      ])
+        tone("sawtooth", f * k, f * k * 0.992, dur, 0, g, at);
+      hiss(dur * 0.9, 380, 0, 0.05);
+    };
+    blast(1, 1, 0);
+    blast(comingIn ? 1.189 : 0.841, 1.5, 1.15);
+  },
   /** The ship you left at anchor is being hit: two quick klaxon notes. */
   klaxon() {
     if (!allowSfx("klaxon", 0.5, 1.4)) return;

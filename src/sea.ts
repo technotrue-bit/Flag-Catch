@@ -160,7 +160,15 @@ export interface SeaDepth {
   box: THREE.Vector4;
   /** The same numbers unrounded, for the CPU: meters of water (below zero over dry ground) and to the waterline. */
   grid: { cols: number; rows: number; depth: Float32Array; shore: Float32Array };
+  /**
+   * On a map with a tide the image is baked at high water: this is how far below that low water lies (m), and the grid
+   * there. The image's blue is then the distance to low tide's shore, and its alpha how steep the ground is.
+   */
+  tide?: { drop: number; low: SeaDepth["grid"] };
 }
+
+/** The steepest ground the image's alpha tells apart, m per m. */
+const STEEP = 1;
 
 /**
  * How far each sample of a grid of water depths (m, below zero over dry ground) lies from the waterline, across the
@@ -221,9 +229,10 @@ export function shoreDistance(depth: Float32Array, cols: number, rows: number, d
 /**
  * Bake the water's depth round the island into a small image, `size` samples across and as many along as keep them
  * about square (up to twice as many): red is the depth (see depthCode), green how far the water there lies from the
- * shore (0 to SHORE_FAR meters), so the foam can keep its width in meters however gently the beach slopes.
+ * shore (0 to SHORE_FAR meters), so the foam can keep its width in meters however gently the beach slopes. On a map with
+ * a tide `water` is high water and `low` the other: one image serves for both and everything between (see SeaDepth.tide).
  */
-export function bakeDepth(ground: (x: number, z: number) => number, water: number, halfX: number, halfZ: number, size = 256): SeaDepth {
+export function bakeDepth(ground: (x: number, z: number) => number, water: number, halfX: number, halfZ: number, size = 256, low?: number): SeaDepth {
   const margin = 40;
   const x0 = -halfX - margin;
   const z0 = -halfZ - margin;
@@ -245,13 +254,29 @@ export function bakeDepth(ground: (x: number, z: number) => number, water: numbe
   }
   const shore = shoreDistance(depth, cols, rows, w / cols, l / rows);
   for (let k = 0; k < shore.length; k++) data[k * 4 + 1] = Math.round(Math.min(1, shore[k] / SHORE_FAR) * 255);
+  let tide: SeaDepth["tide"];
+  if (low !== undefined) {
+    const drop = water - low;
+    const at = depth.map((d) => d - drop);
+    const far = shoreDistance(at, cols, rows, w / cols, l / rows);
+    for (let j = 0; j < rows; j++) {
+      for (let i = 0; i < cols; i++) {
+        const k = j * cols + i;
+        const gx = (depth[j * cols + Math.min(cols - 1, i + 1)] - depth[j * cols + Math.max(0, i - 1)]) / ((2 * w) / cols);
+        const gz = (depth[Math.min(rows - 1, j + 1) * cols + i] - depth[Math.max(0, j - 1) * cols + i]) / ((2 * l) / rows);
+        data[k * 4 + 2] = Math.round(Math.min(1, far[k] / SHORE_FAR) * 255);
+        data[k * 4 + 3] = Math.round(Math.min(1, Math.hypot(gx, gz) / STEEP) * 255);
+      }
+    }
+    tide = { drop, low: { cols, rows, depth: at, shore: far } };
+  }
   const texture = new THREE.DataTexture(data, cols, rows, THREE.RGBAFormat);
   texture.magFilter = THREE.LinearFilter;
   texture.minFilter = THREE.LinearFilter;
   texture.wrapS = texture.wrapT = THREE.ClampToEdgeWrapping;
   // Past the edge of the image the sea is deep: the edge texels are open water.
   texture.needsUpdate = true;
-  return { texture, box: new THREE.Vector4(x0, z0, w, l), grid: { cols, rows, depth, shore } };
+  return { texture, box: new THREE.Vector4(x0, z0, w, l), grid: { cols, rows, depth, shore }, ...(tide ? { tide } : {}) };
 }
 
 /** Waves across the wave image: cycles across x, cycles across y (whole numbers, so it tiles), phase, height. */
@@ -406,8 +431,27 @@ export interface SeaLook {
 }
 
 /** The uniforms the sea's shader reads; `time` moves on each frame. */
+/**
+ * How the tide stands, for the shaders: meters below high water, the share of the way up from low (0 to 1), and how
+ * much the sea is on the move (0 standing, 1 moving), when the shore is wherever the ground's slope puts it.
+ */
+export function tideNow(level: number, tide: { low: number; high: number }, out = new THREE.Vector3()): THREE.Vector3 {
+  const share = Math.min(1, Math.max(0, (level - tide.low) / (tide.high - tide.low)));
+  const from = Math.min(share, 1 - share);
+  return out.set(tide.high - level, share, smooth(0, 0.04, from));
+}
+
+/** Meters across the water to the shore as the tide stands, from the depth image at one spot and the depth there. */
+const TIDE_SHORE = /* glsl */ `
+uniform vec3 uSeaTide;
+float seaShoreOf( vec4 b, float dm ) {
+	return mix( mix( b.b, b.g, uSeaTide.y ) * ${SHORE_FAR.toFixed(1)}, min( max( dm, 0.0 ) / max( b.a * ${STEEP.toFixed(1)}, 0.04 ), ${SHORE_FAR.toFixed(1)} ), uSeaTide.z );
+}`;
+
 export interface SeaUniforms {
   time: THREE.IUniform<number>;
+  /** On a map with a tide, how it stands (see tideNow). */
+  tide?: THREE.IUniform<THREE.Vector3>;
 }
 
 /**
@@ -459,7 +503,9 @@ vec3 waterSky( vec3 r, vec3 horizon, vec3 zenith ) {
  */
 export function seaMaterial(mat: THREE.MeshToonMaterial | THREE.MeshStandardMaterial, depth: SeaDepth, look: SeaLook, halfX: number, halfZ: number, also: Array<THREE.MeshToonMaterial | THREE.MeshStandardMaterial> = []): SeaUniforms {
   const rich = mat instanceof THREE.MeshStandardMaterial;
-  const u = {
+  // (With no tide the shader's text is exactly what it was before there was one.)
+  const tide = !!depth.tide;
+  const u: Record<string, THREE.IUniform> & { uSeaTime: THREE.IUniform<number> } = {
     uSeaTime: { value: 0 },
     uSeaDepth: { value: depth.texture },
     uSeaBox: { value: depth.box },
@@ -479,6 +525,8 @@ export function seaMaterial(mat: THREE.MeshToonMaterial | THREE.MeshStandardMate
     uSeaZenith: { value: new THREE.Color(look.zenith ?? "#7cc4f2") },
     uSeaHaze: { value: new THREE.Color(look.haze ?? look.sky ?? "#cbe9fa") },
   };
+  const stands: THREE.IUniform<THREE.Vector3> = { value: new THREE.Vector3(0, 1, 0) };
+  if (tide) u.uSeaTide = stands;
   mat.transparent = true;
   const span = (FAR_DEEP + SHORE_UP).toFixed(1);
   const patch = (shader: THREE.WebGLProgramParametersWithUniforms): void => {
@@ -490,7 +538,7 @@ uniform float uSeaSwell;
 uniform float uSeaFar;
 uniform sampler2D uSeaDepth;
 uniform vec4 uSeaBox;
-uniform float uSeaCaps;
+uniform float uSeaCaps;${tide ? "\nuniform vec3 uSeaTide;" : ""}
 varying vec3 vSeaW;
 varying float vSeaCrest;
 varying float vSeaHaze;
@@ -518,7 +566,7 @@ float seaReach( vec2 p ) {
 // against the land beyond while the water near the camera, where the riders swim, lies level. Only over deep water.
 float seaFarK( vec2 p, float y ) {
 	float horizon = sqrt( max( cameraPosition.y - y, 1.5 ) / ${BEND.toFixed(6)} );
-	float deep = smoothstep( ${SWELL_DEEP_FROM.toFixed(1)}, ${SWELL_DEEP_TO.toFixed(1)}, texture2D( uSeaDepth, ( p - uSeaBox.xy ) / uSeaBox.zw ).r * ${span} - ${SHORE_UP.toFixed(1)} );
+	float deep = smoothstep( ${SWELL_DEEP_FROM.toFixed(1)}, ${SWELL_DEEP_TO.toFixed(1)}, texture2D( uSeaDepth, ( p - uSeaBox.xy ) / uSeaBox.zw ).r * ${span} - ${SHORE_UP.toFixed(1)}${tide ? " - uSeaTide.x" : ""} );
 	return smoothstep( ${SWELL_FAR_FROM.toFixed(2)} * horizon, ${SWELL_FAR_TO.toFixed(2)} * horizon, length( p - cameraPosition.xz ) ) * deep;
 }`;
     shader.vertexShader = shader.vertexShader
@@ -556,7 +604,7 @@ uniform vec3 uSeaDeep;
 uniform vec3 uSeaFoam;
 uniform vec3 uSeaSky;
 uniform vec3 uSeaZenith;
-uniform float uSeaCaps;
+uniform float uSeaCaps;${tide ? TIDE_SHORE : ""}
 varying vec3 vSeaW;
 varying float vSeaHaze;
 uniform vec3 uSeaHaze;
@@ -610,10 +658,10 @@ vec2 seaRip;
         /* glsl */ `#include <color_fragment>
 	{
 		// Meters of water here (below zero over dry ground), and how deep that reads.
-		vec2 seaBake = texture2D( uSeaDepth, ( vSeaW.xz - uSeaBox.xy ) / uSeaBox.zw ).rg;
-		float seaDm = seaBake.r * ${span} - ${SHORE_UP.toFixed(1)};
+		${tide ? "vec4" : "vec2"} seaBake = texture2D( uSeaDepth, ( vSeaW.xz - uSeaBox.xy ) / uSeaBox.zw )${tide ? "" : ".rg"};
+		float seaDm = seaBake.r * ${span} - ${SHORE_UP.toFixed(1)}${tide ? " - uSeaTide.x" : ""};
 		// Meters across the water from the waterline.
-		float seaShore = seaBake.g * ${SHORE_FAR.toFixed(1)};
+		float seaShore = ${tide ? "seaShoreOf( seaBake, seaDm )" : `seaBake.g * ${SHORE_FAR.toFixed(1)}`};
 		float seaD = clamp( seaDm / ${DEEP.toFixed(1)}, 0.0, 1.0 );
 		float seaFar = smoothstep( ${DEEP.toFixed(1)}, ${FAR_DEEP.toFixed(1)}, seaDm );
 		seaRoughK = clamp( ( uSeaCaps - 0.3 ) / 0.7, 0.0, 1.0 );
@@ -683,7 +731,16 @@ vec2 seaRip;
 			vec2 seaUV = ( vSeaW.xz - uSeaBox.xy ) / uSeaBox.zw;
 			vec2 seaEx = vec2( 1.0 / uSeaBox.z, 0.0 );
 			vec2 seaEz = vec2( 0.0, 1.0 / uSeaBox.w );
-			vec2 seaOut = vec2( texture2D( uSeaDepth, seaUV + seaEx ).g - texture2D( uSeaDepth, seaUV - seaEx ).g, texture2D( uSeaDepth, seaUV + seaEz ).g - texture2D( uSeaDepth, seaUV - seaEz ).g ) * ${(SHORE_FAR / 2).toFixed(1)};
+			${
+        tide
+          ? // The same at either tide, and by the ground's fall while the sea moves between them.
+            `vec4 seaTa = texture2D( uSeaDepth, seaUV + seaEx );
+			vec4 seaTb = texture2D( uSeaDepth, seaUV - seaEx );
+			vec4 seaTc = texture2D( uSeaDepth, seaUV + seaEz );
+			vec4 seaTd = texture2D( uSeaDepth, seaUV - seaEz );
+			vec2 seaOut = mix( vec2( mix( seaTa.b - seaTb.b, seaTa.g - seaTb.g, uSeaTide.y ), mix( seaTc.b - seaTd.b, seaTc.g - seaTd.g, uSeaTide.y ) ) * ${(SHORE_FAR / 2).toFixed(1)}, vec2( seaTa.r - seaTb.r, seaTc.r - seaTd.r ) * ${((FAR_DEEP + SHORE_UP) / 2).toFixed(1)} / max( seaBake.a, 0.04 ), uSeaTide.z );`
+          : `vec2 seaOut = vec2( texture2D( uSeaDepth, seaUV + seaEx ).g - texture2D( uSeaDepth, seaUV - seaEx ).g, texture2D( uSeaDepth, seaUV + seaEz ).g - texture2D( uSeaDepth, seaUV - seaEz ).g ) * ${(SHORE_FAR / 2).toFixed(1)};`
+      }
 			float seaOutL = length( seaOut );
 			seaIn *= smoothstep( 0.3, 0.6, seaOutL );
 #endif
@@ -878,10 +935,10 @@ vec2 seaRip;
   for (const m of [mat, ...also]) {
     if (rich) m.defines = { ...(m.defines ?? {}), SEA_RICH: "" };
     m.onBeforeCompile = patch;
-    m.customProgramCacheKey = () => (rich ? "sea-rich" : "sea");
+    m.customProgramCacheKey = () => (rich ? "sea-rich" : "sea") + (tide ? "-tide" : "");
     m.needsUpdate = true;
   }
-  return { time: u.uSeaTime };
+  return { time: u.uSeaTime, ...(tide ? { tide: stands } : {}) };
 }
 
 export interface LavaLook {
@@ -987,14 +1044,20 @@ float lavaHeat;`,
 export interface GroundUniforms {
   time: THREE.IUniform<number>;
   wet: THREE.IUniform<number>;
+  /** The sea's level (m), on a map with a tide. */
+  level?: THREE.IUniform<number>;
 }
 
 /**
  * Wet sand above the waterline that comes and goes with the lapping, and a wet sheen in rain. With `sun` (the sun's
  * linear light, High), the sun's light also ripples over the sea floor under the shallows.
  */
-export function wetGround(mat: THREE.MeshToonMaterial, wet: number, sun: THREE.Color | null = null, water: string | null = null, sky: string | null = null): GroundUniforms {
+export function wetGround(mat: THREE.MeshToonMaterial, wet: number, sun: THREE.Color | null = null, water: string | null = null, sky: string | null = null, tide = false): GroundUniforms {
+  // Heights over the sea: with no tide it always stands at 0.
+  const Y = tide ? "( vGWorld.y - uGLevel )" : "vGWorld.y";
+  const level: THREE.IUniform<number> = { value: 0 };
   const u = {
+    ...(tide ? { uGLevel: level } : {}),
     uGWater: { value: new THREE.Color(water ?? "#5fd3d6") },
     uGSky: { value: new THREE.Color(sky ?? "#d9f1ff") },
     uGTime: { value: 0 },
@@ -1013,7 +1076,7 @@ export function wetGround(mat: THREE.MeshToonMaterial, wet: number, sun: THREE.C
     shader.fragmentShader = shader.fragmentShader
       .replace(
         "#include <common>",
-        "#include <common>\nvarying vec3 vGWorld;\nuniform float uGTime;\nuniform float uGWet;\nuniform vec3 uGSun;\nuniform vec3 uGWater;\nuniform vec3 uGSky;\n" + SWASH + "\n#ifdef G_CAUSTICS\nuniform vec3 uGSunCol;\nuniform sampler2D uGCaustic;\n#endif",
+        "#include <common>\nvarying vec3 vGWorld;\nuniform float uGTime;\nuniform float uGWet;\nuniform vec3 uGSun;\nuniform vec3 uGWater;\nuniform vec3 uGSky;\n" + (tide ? "uniform float uGLevel;\n" : "") + SWASH + "\n#ifdef G_CAUSTICS\nuniform vec3 uGSunCol;\nuniform sampler2D uGCaustic;\n#endif",
       )
       .replace(
         "#include <color_fragment>",
@@ -1024,9 +1087,9 @@ export function wetGround(mat: THREE.MeshToonMaterial, wet: number, sun: THREE.C
 	float gShore = 0.0;
 	diffuseColor.rgb *= 1.0 - 0.18 * uGWet;
 	// Only the strip of beach the surf can reach pays for it.
-	if ( vGWorld.y > -0.5 && vGWorld.y < 0.6 ) {
+	if ( ${Y} > -0.5 && ${Y} < 0.6 ) {
 		// Height over the water, which bobs a little (see World.update).
-		float gY = vGWorld.y - 0.05 * sin( uGTime * 0.9 );
+		float gY = ${Y} - 0.05 * sin( uGTime * 0.9 );
 		float gU = swashAt( vGWorld.xz, uGTime );
 		float gRun = swashRun( gU );
 		// The run-up reaches in uneven tongues along the beach, higher with the bigger sets.
@@ -1063,7 +1126,7 @@ export function wetGround(mat: THREE.MeshToonMaterial, wet: number, sun: THREE.C
 #ifdef G_WATER
 	{
 		// Seen through the water, the sea floor takes on its colour and darkens the deeper it lies.
-		float gA = smoothstep( 0.0, 2.2, - vGWorld.y );
+		float gA = smoothstep( 0.0, 2.2, - ${Y} );
 		diffuseColor.rgb *= mix( vec3( 1.0 ), uGWater * 1.1, gA * 0.65 ) * ( 1.0 - 0.18 * gA );
 	}
 #endif`,
@@ -1084,7 +1147,7 @@ export function wetGround(mat: THREE.MeshToonMaterial, wet: number, sun: THREE.C
 	{
 		// The sun's light, focused by the waves, rippling over the sand under the shallows: two drifting webs, bright
 		// only where they cross, fading out with depth.
-		float gUnder = - vGWorld.y;
+		float gUnder = - ${Y};
 		float gK = smoothstep( 0.04, 0.3, gUnder ) * ( 1.0 - smoothstep( 1.2, 4.5, gUnder ) );
 		float gC1 = texture2D( uGCaustic, vGWorld.xz * 0.21 + vec2( 0.021, 0.013 ) * uGTime ).r;
 		float gC2 = texture2D( uGCaustic, mat2( 0.83, -0.56, 0.56, 0.83 ) * vGWorld.xz * 0.17 - vec2( 0.017, -0.024 ) * uGTime ).r;
@@ -1094,7 +1157,7 @@ export function wetGround(mat: THREE.MeshToonMaterial, wet: number, sun: THREE.C
 	#include <opaque_fragment>`,
       );
   };
-  mat.customProgramCacheKey = () => `wetground${sun ? "-caustics" : ""}${water ? "-tint" : ""}`;
+  mat.customProgramCacheKey = () => `wetground${sun ? "-caustics" : ""}${water ? "-tint" : ""}${tide ? "-tide" : ""}`;
   mat.needsUpdate = true;
-  return { time: u.uGTime, wet: u.uGWet };
+  return { time: u.uGTime, wet: u.uGWet, ...(tide ? { level } : {}) };
 }

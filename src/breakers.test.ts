@@ -1,7 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import * as THREE from "three";
-import { Breakers, frothTexture, shores } from "./breakers";
-import { bakeDepth } from "./sea";
+import { atTide, Breakers, frothTexture, shores } from "./breakers";
+import { offChannel } from "./channels";
+import { bakeDepth, FAR_DEEP, seaMaterial, SHORE_UP, tideNow, wetGround } from "./sea";
+import { CONQUEST_MAP, groundHeight, MAPS, setMap, setWorld, WORLD_HALF_X, WORLD_HALF_Z } from "./terrain";
+import { worldById, WORLDS } from "./worlds";
 
 /** An island (or, turned inside out, a pond) `r` meters across its middle, its shore falling `slope` meters a meter. */
 const round = (r: number, slope: number) => (x: number, z: number) => (r - Math.hypot(x, z)) * slope;
@@ -142,5 +145,86 @@ describe("the froth", () => {
     let most = 0;
     for (let x = 0; x < N - 1; x++) most = Math.max(most, step(x));
     expect(step(N - 1)).toBeLessThanOrEqual(most * 1.1);
+  });
+});
+
+describe("the sea's picture with a tide (Harbor City)", () => {
+  const { low, high } = worldById("harbor").tide!;
+  const sx = CONQUEST_MAP.scale * CONQUEST_MAP.wide;
+  const sz = CONQUEST_MAP.scale;
+  const harbor = () => {
+    setWorld(worldById("harbor"));
+    setMap(CONQUEST_MAP);
+    return bakeDepth(groundHeight, high, WORLD_HALF_X, WORLD_HALF_Z, 384, low);
+  };
+  afterAll(() => {
+    setWorld(WORLDS[0]);
+    setMap(MAPS[0]);
+  });
+  /** Meters of water at a sample, read out of the image as the shader reads it. */
+  const drawn = (d: ReturnType<typeof bakeDepth>, k: number, now: ReturnType<typeof tideNow>) => ((d.texture.image.data as Uint8Array)[k * 4] / 255) * (FAR_DEEP + SHORE_UP) - SHORE_UP - now.x;
+
+  it("draws the water as deep as the rules have it, at low tide, high tide and between, from one image", () => {
+    const d = harbor();
+    const { cols, rows } = d.grid;
+    for (const level of [low, -0.4, 0.3, high]) {
+      const now = tideNow(level, { low, high });
+      let checked = 0;
+      for (let j = 0; j < rows; j += 7)
+        for (let i = 0; i < cols; i += 5) {
+          const x = d.box.x + ((i + 0.5) / cols) * d.box.z;
+          const z = d.box.y + ((j + 0.5) / rows) * d.box.w;
+          const real = level - groundHeight(x, z);
+          // (Ground far over high water is kept only as "dry".)
+          if (real < level - high - 0.9) continue;
+          expect(drawn(d, j * cols + i, now)).toBeCloseTo(real, 1);
+          checked++;
+        }
+      expect(checked).toBeGreaterThan(500);
+    }
+  });
+
+  it("says how the tide stands: the way up, and whether it's running", () => {
+    expect(tideNow(low, { low, high }).toArray()).toEqual([2, 0, 0]);
+    expect(tideNow(high, { low, high }).toArray()).toEqual([0, 1, 0]);
+    expect(tideNow(0, { low, high }).toArray()).toEqual([1, 0.5, 1]);
+  });
+
+  it("breaks the waves of each tide on its own waterline, on the open coast and never up a channel", () => {
+    const d = harbor();
+    const open = (x: number, z: number) => offChannel(x, z, sx, sz);
+    for (const [name, level, at] of [["low", low, atTide(d, true)], ["high", high, atTide(d, false)]] as const) {
+      const waves = shores(at, 1.8, open).flatMap((s) => s.points.filter((p) => p.size > 0.05));
+      expect(waves.length, name).toBeGreaterThan(100);
+      for (const p of waves) {
+        expect(Math.abs(groundHeight(p.x, p.z) - level), `${name} at ${p.x.toFixed(0)}, ${p.z.toFixed(0)}`).toBeLessThan(0.35);
+        expect(Math.abs(p.x) > 225 || Math.abs(p.z) > 260, `${name} at ${p.x.toFixed(0)}, ${p.z.toFixed(0)}`).toBe(true);
+      }
+      // Both teams' coasts alike.
+      const west = waves.filter((p) => p.x < 0).length;
+      expect(Math.abs(west - (waves.length - west))).toBeLessThan(waves.length * 0.1);
+    }
+  });
+
+  it("leaves nothing of the tide in the shaders of a map without one", () => {
+    const flat = bakeDepth(() => -5, 0, 40, 40, 32);
+    const text = (depth: ReturnType<typeof bakeDepth>) => {
+      const out: string[] = [];
+      const grab = (m: { onBeforeCompile: unknown }) => {
+        const shader = { uniforms: {}, vertexShader: "#include <common>\n#include <beginnormal_vertex>\n#include <begin_vertex>", fragmentShader: "#include <common>\n#include <color_fragment>\n#include <opaque_fragment>" };
+        (m.onBeforeCompile as (s: typeof shader, r: null) => void)(shader, null);
+        out.push(shader.vertexShader, shader.fragmentShader);
+      };
+      for (const mat of [new THREE.MeshToonMaterial(), new THREE.MeshStandardMaterial()]) {
+        seaMaterial(mat, depth, { deep: "#1b78a8", foam: "#ffffff", swell: 0.4, caps: 0.3 }, 40, 40);
+        grab(mat);
+      }
+      const ground = new THREE.MeshToonMaterial();
+      wetGround(ground, 0, new THREE.Color(1, 1, 1), "#3bbcd0", "#d6eeff", !!depth.tide);
+      grab(ground);
+      return out.join("\n");
+    };
+    expect(text(flat)).not.toMatch(/uSeaTide|uGLevel/);
+    expect(text(bakeDepth(() => -5, 1, 40, 40, 32, -1))).toMatch(/uSeaTide/);
   });
 });

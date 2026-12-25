@@ -710,7 +710,7 @@ export class PodiumBurstPool {
       const rIdx = this.ringCursor;
       this.ringCursor = (this.ringCursor + 1) % SHOCK_POOL;
       const ring = this.rings[rIdx];
-      ring.position.set(x, Math.max(0.08, surfaceHeight(x, z) + 0.14), z);
+      ring.position.set(x, surfaceHeight(x, z) + 0.14, z);
       ring.scale.set(0.4, 1, 0.4);
       ring.visible = true;
       (ring.material as THREE.MeshBasicMaterial).color.set(colorHex);
@@ -1092,6 +1092,11 @@ export class PlayOfThePopRunner<V> {
   /**
    * Advances 3D replay actors, VFX, camera, and HUD. Returns `false` when done.
    */
+  /** The match's clock at the moment on show: the tide stands where it stood then. */
+  get matchTime(): number {
+    return this.clipTime;
+  }
+
   update(rawDt: number, realTime: number): boolean {
     if (this.finished || this.disposed) return false;
     const dt = Math.min(rawDt, 0.05);
@@ -1183,7 +1188,7 @@ export class PlayOfThePopRunner<V> {
       p.medic = (st & ST_MEDIC) !== 0;
       p.craft = (st >> ST_CRAFT_SHIFT) & 7;
 
-      const ground = Math.max(0, surfaceHeight(p.x, p.z));
+      const ground = surfaceHeight(p.x, p.z);
       this.host.animate(a.view, p, ground, realTime, Math.max(0.001, simDt));
 
       if (a.slot === meta.heroSlot) {
@@ -1278,7 +1283,7 @@ export class PlayOfThePopRunner<V> {
 
     const wantX = hx - fwdX * back + rightX * side;
     const wantZ = hz - fwdZ * back + rightZ * side;
-    const groundAtCam = Math.max(0, surfaceHeight(wantX, wantZ));
+    const groundAtCam = surfaceHeight(wantX, wantZ);
     const wantY = Math.max(groundAtCam + 1.45, hy + up);
 
     // Frame hero + target/peak midpoint so the actual pop/collision is front-and-center
