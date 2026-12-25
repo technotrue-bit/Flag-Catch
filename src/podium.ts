@@ -174,7 +174,23 @@ const CSS = `
 .fc-podium .taunt kbd{display:none}
 .fc-podium .go{padding:7px 18px 8px;font-size:16px}
 }
+/* A short phone held upright: small cards, so all five stand clear of the buttons. */
+@media (max-width:539px) and (max-height:700px){
+.fc-podium .card{padding:6px 5px 5px;border-radius:14px}
+.fc-podium .card .rank{top:-15px;height:24px;min-width:38px;font-size:12px;border-width:2.5px}
+.fc-podium .card.first .rank{top:-18px;height:27px;min-width:46px;font-size:14px}
+.fc-podium .card.first .rank::before{top:-17px;width:27px;height:19px}
+.fc-podium .card .name{margin-top:4px;font-size:12px;-webkit-text-stroke-width:3px}
+.fc-podium .card .score{margin:1px 0 3px;font-size:21px;-webkit-text-stroke-width:4.5px}
+.fc-podium .card .stats{padding:2px 1px 3px;border-radius:9px}
+.fc-podium .card .stats b{font-size:12px}
+.fc-podium .card .stats small{font-size:7px;letter-spacing:-.2px}
+.fc-podium .card .stats div{padding:0 1px}
+.fc-podium .taunt{font-size:13px;padding:6px 11px 7px}
+.fc-podium .go{font-size:15px;padding:6px 14px 7px}
+}
 @media (max-height:520px){
+.fc-podium .taunt kbd{display:none}
 .fc-podium .top span{margin-top:6px;padding:3px 12px 4px}
 .fc-podium .card{padding:6px 5px 5px;border-radius:14px}
 .fc-podium .card .rank{top:-17px;height:26px;min-width:40px;font-size:13px}
@@ -316,8 +332,9 @@ export function buildPodiumOverlay(
       const left = Math.round(Math.min(window.innerWidth - w - 4, Math.max(4, x - w / 2)));
       // Under its feet, but kept on screen and clear of the CONTINUE button's row.
       const clear = window.innerHeight <= 520 ? 50 : 62;
+      const [first, step] = window.innerHeight <= 700 ? [28, 22] : [40, 30];
       const top = Math.round(
-        upright ? window.innerHeight * 0.5 + 40 + (rank > 2 ? h + 30 : 0) : Math.min(window.innerHeight - h - clear, Math.max(window.innerHeight * 0.5, y + 14)),
+        upright ? window.innerHeight * 0.5 + first + (rank > 2 ? h + step : 0) : Math.min(window.innerHeight - h - clear, Math.max(window.innerHeight * 0.5, y + 14)),
       );
       if (left === n.x && top === n.y) return;
       n.x = left;

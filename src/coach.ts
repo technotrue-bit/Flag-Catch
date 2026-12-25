@@ -113,29 +113,29 @@ export interface CoachView {
   flyingOut: boolean;
 }
 
-/** The words for each tip. `{fire}` and the like are your buttons' names. */
+/** The words for each tip: one short line, as they show during play (see TIP_LETTERS in clearview.ts). `{fire}` and the like are your buttons' names. */
 export const TIP_TEXT: Record<Tip, string> = {
-  goal: "Grab the rival flag and bring it home!",
-  goalHoard: "Steal their flags and stack them at your base!",
-  goalChase: "One flag for everyone: grab it and race it to your base!",
-  goalKo: "Knock out rivals: the team with the most knockouts wins!",
-  goalZone: "Stand in a zone to capture it. The more zones you hold, the faster your points climb!",
-  goalHorde: "Waves are coming! Stop them before they reach your flag",
-  grab: "Their flag is right there: drive into it to grab it!",
-  home: "Got it! Now bring it back to your base",
-  save: "They took your flag! Knock out the carrier to send it home",
-  fire: "Rival close! Tap {fire} to pop them",
-  item: "You got an item! Tap {item} to use it",
-  special: "{special} is ready! Use it while rivals are close",
-  swim: "Land riders are slow in deep water: head for the shore or a bridge",
-  hop: "Slow on land? Tap {jump} just as you land to hop along faster",
-  dive: "Hold {dive} to swim under the water, out of reach",
-  health: "Last heart! Back off for a moment: hearts grow back",
-  respawn: "Pick where you come back: a point below, or tap the map",
-  zone: "Stand inside the ring to take this zone. Teammates make it faster",
-  wave: "Wave cleared! Heal up and get back by your flag",
-  launch: "Tap {jump} to launch your jets and fly them, or {special} for the rocket helicopter",
-  aboard: "Hold {jump} to fly back to your ship. Shot down, you go back there too",
+  goal: "Grab their flag, bring it home!",
+  goalHoard: "Steal flags, stack them at base!",
+  goalChase: "Grab the flag, race it to base!",
+  goalKo: "The most knockouts wins!",
+  goalZone: "Stand in a zone to capture it",
+  goalHorde: "Keep the waves off your flag!",
+  grab: "Drive into their flag to grab it",
+  home: "Got it! Bring it to your base",
+  save: "Stop the thief: save your flag!",
+  fire: "Rival close! Tap {fire}",
+  item: "Tap {item} to use what you got",
+  special: "{special} is ready: use it!",
+  swim: "Slow in deep water: head for land",
+  hop: "Tap {jump} as you land for speed",
+  dive: "Hold {dive} to swim under water",
+  health: "Last heart! Back off to heal",
+  respawn: "Pick a spot, or tap the map",
+  zone: "Stay in the ring to take it",
+  wave: "Wave cleared! Heal up",
+  launch: "Tap {jump} or {special} to fly",
+  aboard: "Hold {jump} to fly home",
 };
 
 /** The names your buttons go by, for the tips' words. */
@@ -150,9 +150,9 @@ export interface ButtonNames {
 const DEFAULT_NAMES: ButtonNames = { fire: "FIRE", item: "ITEM", special: "Your special", jump: "JUMP", dive: "DIVE" };
 
 /** A tip stays up at least this long once shown, so it can be read. */
-const MIN_SHOW = 2.5;
+const MIN_SHOW = 1.8;
 /** A tip that isn't done is let go after this long, and rests before it can come back: long enough to read, no more. */
-const MAX_SHOW = 5.5;
+const MAX_SHOW = 3.8;
 const REST = 25;
 /** "Nice!" after a tip is done, for this long. */
 const PRAISE = 1.4;
