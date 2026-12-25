@@ -117,9 +117,8 @@ Things only you can do, in App Store Connect unless noted:
 4. **Age rating** questionnaire: cartoon or fantasy violence, infrequent or mild. Expect 9+. Answer "No" to
    user-generated content, chat, gambling and web access.
 5. **Export compliance**: already answered in Info.plist (`ITSAppUsesNonExemptEncryption = NO`).
-6. **App icon**: the project has a 1024 × 1024 placeholder scaled up from `public/icon-512.png`, so it's soft.
-   Replace `ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png` with crisp 1024 × 1024 art (PNG, no
-   transparency, square corners, because iOS rounds them). Optional: dark and tinted versions for iOS 18+.
+6. **App icon**: `ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png` is the 1024 × 1024 App Store
+   icon (opaque RGB PNG, square corners; iOS rounds them). Optional: dark and tinted versions for iOS 18+.
 7. **Screenshots**: iPhone 6.9" (1320 × 2868 or 2868 × 1320; landscape is fine for this game) is the one required
    set; 3 to 10 images. If you keep iPad support, also 13" iPad (2064 × 2752 or 2752 × 2064). Optional: an app preview
    video.
