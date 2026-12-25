@@ -13,6 +13,10 @@ on:
       - "src/nativesave.ts"
       - "src/portal.ts"
       - "src/audio.ts"
+      - "src/hud.ts"
+      - "src/photo.ts"
+      - "src/photo-save.ts"
+      - "src/haptics-app.ts"
       - ".github/workflows/ios.yml"
   workflow_dispatch:
     inputs:
