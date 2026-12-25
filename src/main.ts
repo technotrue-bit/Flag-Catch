@@ -8051,6 +8051,8 @@ const applySettings = () => {
 };
 onSettings(applySettings);
 applySettings();
+// The iPhone app has no full screen step to lock the screen from, so it holds it from the start.
+if (import.meta.env.VITE_APP === "1") lockOrientation();
 settingsBooted = true;
 // The site's game page asks for DS mode while the game plays on an upright phone after a swipe: only the layout
 // changes, so it swaps straight into the two screens with nothing rebuilt.
@@ -8293,6 +8295,11 @@ function tryLandscape(): void {
  * phone may turn freely: upright for the two screens, sideways for the wide view.
  */
 function lockOrientation(): void {
+  if (import.meta.env.VITE_APP === "1") {
+    // The iPhone app holds the screen natively, with no full screen needed (appshell.ts).
+    void import("./appshell").then((m) => m.lockAppOrientation(settings.dsMode));
+    return;
+  }
   const o = screen.orientation as (ScreenOrientation & { lock?: (o: string) => Promise<void>; unlock?: () => void }) | undefined;
   if (!o || !document.fullscreenElement) return;
   try {
