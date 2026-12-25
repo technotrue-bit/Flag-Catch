@@ -1086,7 +1086,7 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-hud .fc-goal.done{background:#7ee36b}
 .fc-line small{font-size:11px;font-weight:700;opacity:.85}
 .fc-line .fc-face,.fc-alert .face i{width:18px;height:18px;margin:0;border-width:1.5px}
-.fc-phone .fc-alert .who,.fc-tiny .fc-alert .far,.fc-ds .fc-alert .who{display:none}
+.fc-phone .fc-alert .who,.fc-tiny .fc-alert .far,.fc-ds .fc-alert .who,.fc-phone .fc-alert.side .far{display:none}
 .fc-stryker .hdr{display:flex;align-items:center;gap:7px}
 .fc-stryker .bar,.fc-revbar i{flex:none;display:block;width:56px;height:6px;border-radius:3px;background:rgba(255,255,255,.25);overflow:hidden}
 .fc-stryker .bar u{border-radius:3px}
@@ -3487,6 +3487,7 @@ export function createHud(controls: Controls): Hud {
       if (!flyMe || flyMe.out > 0 || !flies(flyMe.def) || evading(flyMe)) tailLeft = 0;
       if (danger && chaser) {
         setText(tailSide, SIDE_WORDS[danger.side]);
+        tailAlert.classList.toggle("side", danger.side === "left" || danger.side === "right");
         tailDir.style.transform = `rotate(${-(Math.atan2(chaser.x - flyMe.x, chaser.z - flyMe.z) - camYaw)}rad)`;
         setText(tailFar, distanceText(Math.hypot(chaser.x - flyMe.x, chaser.z - flyMe.z)));
         if (chaser.def.id !== tailId) {
