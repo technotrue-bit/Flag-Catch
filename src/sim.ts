@@ -24,7 +24,7 @@ import {
   stepRecall,
   stowCraft,
 } from "./carrier";
-import { DOGFIGHT, type ShakeHow, awayFrom, bellyBears, clearOfEdge, duelAim, hasWits, justPast, lostTrack, outclimbed, overGun, pilotRate, pilotTurn, prey, roomToLoop, seesComing, shakeOff, stepDogfights, strikeAim, tailPace } from "./dogfight";
+import { DOGFIGHT, type ShakeHow, awayFrom, bellyBears, clearOfEdge, duelAim, hasWits, justPast, loopsBack, lostTrack, outclimbed, overGun, pilotRate, pilotTurn, prey, roomToLoop, seesComing, shakeOff, stepDogfights, strikeAim, tailPace } from "./dogfight";
 import { mulberry32, type RNG } from "./rng";
 import { type NemesisState, REVENGE_BURST_MULT, REVENGE_BURST_TIME, createNemesisState, recordNemesisKo, resetNemesisState } from "./nemesis";
 import {
@@ -9485,12 +9485,12 @@ function cpuInput(m: Match, p: Player): Input {
       [dx, dz] = strikeAim(p, quarry, (ax - p.x) / l, (az - p.z) / l);
     } else [dx, dz] = duelAim(p, quarry, dx, dz);
   }
-  // It doesn't open fire on a person's bomber till they've had a moment to see it coming. (While a hit has it flinching
-  // it can't shoot anyway, and the warning about it stays up.)
+  // It doesn't open fire on a person's bomber till they've had a moment to see it coming, and in a loop have seen it come
+  // over the top. (While a hit has it flinching it can't shoot anyway, and the warning about it stays up.)
   const bomber = bomberNear(m, p, sk);
   if (!bomber) p.mind.seenT = 0;
   else if (p.stun <= 0) p.mind.seenT = seesComing(m, bomber, p) ? p.mind.seenT + STEP : 0;
-  const early = !!bomber && p.mind.seenT < DOGFIGHT.fair;
+  const early = !!bomber && (p.mind.seenT < DOGFIGHT.fair || p.loopT > DOGFIGHT.loopHold);
 
   // Squaring up to a rival in range: ease off to turn and throw rather than ram in, back off when they're on top of
   // you, and curve along your own ground instead of freezing at the shoreline.
@@ -9996,7 +9996,8 @@ function cpuInput(m: Match, p: Player): Input {
     m.rng() < towerChance;
   const climb = flyer ? cpuClimb(m, p, sk, over?.alt) : 0;
   const heli = isHeli(p.def);
-  const loop = flyer && !heli && (!quarry || !huntsBomber(p, quarry, sk) || roomToLoop(p, WORLD_HALF_X, WORLD_HALF_Z)) && cpuLoop(m, p, sk);
+  const room = !quarry || !huntsBomber(p, quarry, sk) || roomToLoop(p, WORLD_HALF_X, WORLD_HALF_Z);
+  const loop = flyer && !heli && room && ((quarry && over?.move === "on" && loopsBack(p, quarry)) || cpuLoop(m, p, sk));
   const roll = flyer && !heli ? rollCmd : 0;
   const boost = flyer && !(fire && p.gunMode === 1) && cpuBoost(m, p, sk, dx, dz, hurry);
   // A helicopter eases off in time to stop at its spot (it has a helicopter's momentum), rather than sailing past it.
@@ -10110,9 +10111,9 @@ interface OverBomber {
 /**
  * How CPU plane `p` fights `quarry` in the Night Bat's bomber, if it has its wits about it. The bomber's belly gun points
  * down and level but never up, so it climbs over where that can point. With the gun off it, or in a roll or loop, it
- * turns in on the bomber to shoot (strike); once past, it flies on a way before it comes round again. With the gun on it,
- * it circles as in any dogfight, unless the bomber is too high over it to climb past: then it dives right under the
- * bomber and comes up behind.
+ * turns in on the bomber to shoot (strike); once past, it flies on a way (on) before it loops back or comes round again.
+ * With the gun on it, it circles as in any dogfight, unless the bomber is too high over it to climb past: then it dives
+ * right under the bomber and comes up behind (under).
  */
 function overBomber(m: Match, p: Player, quarry: Player, sk: Skill): OverBomber | undefined {
   if (!huntsBomber(p, quarry, sk) || !hasWits(p.id, m.time, sk.tactics)) return undefined;

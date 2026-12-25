@@ -429,6 +429,46 @@ describe("a CPU plane after a person's bomber", () => {
     expect(turned(SKILLS.easy, 0.6, { rollT: 0.72, rollDir: 1 })).toBeLessThan(1.5);
   });
 
+  it("well past you with its loop ready, comes straight back at you over the top", () => {
+    const back = (skill: (typeof SKILLS)["easy"], theirs: string, loopCd: number) => {
+      const { m, me, foe } = at(7, theirs, { x: 0, z: DOGFIGHT.loopBack - 3, alt: 10, heading: 0 }, skill);
+      Object.assign(foe, { loopCd, boostFuel: 5 });
+      let looped = false;
+      let t = 0;
+      // You come after it.
+      for (; t < 3; t += STEP) {
+        step(m, AHEAD);
+        looped ||= foe.loopT > 0;
+        if (Math.cos(foe.heading - Math.atan2(me.x - foe.x, me.z - foe.z)) > 0.95) break;
+      }
+      return { looped, t, off: flat(foe, me) };
+    };
+    for (const theirs of ["eagle", "raven"]) {
+      const { looped, t, off } = back(SKILLS.hard, theirs, 0);
+      expect(looped, theirs).toBe(true);
+      expect(t, theirs).toBeLessThan(2);
+      // Nose on you with the room to line up and shoot.
+      expect(off, theirs).toBeGreaterThan(12);
+      expect(back(SKILLS.hard, theirs, 9).looped, theirs).toBe(false);
+      expect(back(SKILLS.easy, theirs, 0).looped, theirs).toBe(false);
+    }
+  });
+
+  it("holds its fire in a loop till it has come over the top", () => {
+    let loops = 0;
+    for (const theirs of ["eagle", "raven"])
+      for (let seed = 1; seed <= 6; seed++) {
+        let was = 0;
+        duel(SKILLS.hard, theirs, seed, 20, (_, me, foe) => {
+          me.hp = me.maxHp;
+          if (foe.loopT > was) loops++;
+          was = foe.loopT;
+          if (foe.loopT > DOGFIGHT.loopHold) expect(foe.firing).toBe(false);
+        });
+      }
+    expect(loops).toBeGreaterThan(12);
+  });
+
   it("with the bomber too high over it to climb past, dives right under it and out behind, where its gun can't point", () => {
     const dive = (skill: (typeof SKILLS)["easy"], theirs: string) => {
       const { m, me, foe } = at(16, theirs, { x: 6, z: 24, alt: 10, heading: Math.PI }, skill);

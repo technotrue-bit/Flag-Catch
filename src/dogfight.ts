@@ -61,18 +61,22 @@ export const DOGFIGHT = {
   breakAt: 0.25,
   breakWide: 3.5,
   /** Past the bomber, it flies on till it's this far off (m) before it comes round for another go (see justPast). */
-  flyOn: 18,
+  flyOn: 28,
+  /** With its loop ready it needn't: this far off (m) it pulls up and over, straight back at them. */
+  loopBack: 24,
+  /** It holds its fire in a loop till there's this little of it left (s), so they see it come over the top first. */
+  loopHold: 0.3,
   /** Flying on, it leans in toward the middle of the map by this much of its heading, out at the edge. */
   lean: 0.8,
   /** It keeps this far in from the edge of the map, and a loop, which carries it on a way, takes this much more room (m). */
   edge: 4,
   edgeLoop: 12,
-  /** It has its wits about it to do all that in spells this long (s), and never with no more tactics than this, which is above any Easy pilot's (see rivalSkill). */
+  /** It has its wits about it to do all that in spells this long (s), and never with tactics this low, as every Easy pilot's are (see rivalSkill). */
   wits: 5,
   witless: 0.5,
   /** And it opens fire only once they've had it ahead of them, this far off their nose at most (rad), or been warned of it, for this long (s). */
   view: 0.75,
-  fair: 0.2,
+  fair: 0.3,
 } as const;
 
 export type ShakeHow = "stunt" | "outrun" | "gaveup";
@@ -318,6 +322,14 @@ export function justPast(p: Player, o: Player): boolean {
   /** How much of its heading points straight away from them. */
   const away = (dx * Math.sin(p.heading) + dz * Math.cos(p.heading)) / d;
   return d < DOGFIGHT.flyOn * away;
+}
+
+/** Whether CPU plane `p`, flying on past bomber `o`, has the distance to loop straight back at it, and its loop ready. */
+export function loopsBack(p: Player, o: Player): boolean {
+  const dx = p.x - o.x;
+  const dz = p.z - o.z;
+  const d = Math.hypot(dx, dz);
+  return p.loopCd <= 0 && d > DOGFIGHT.loopBack && dx * Math.sin(p.heading) + dz * Math.cos(p.heading) > 0.7 * d;
 }
 
 /**
