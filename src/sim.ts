@@ -27,6 +27,27 @@ import {
 import { burstBomblet, cpuRig, rigCharges, startRigBash, stepRig, stepRigRocket } from "./bigrig";
 import { DOGFIGHT, type ShakeHow, aimedAt, awayFrom, bellyBears, clearOfEdge, duelAim, hasWits, justPast, letsYouBy, loopsBack, lostTrack, outclimbed, overGun, pilotRate, pilotTurn, prey, roomToLoop, seesComing, shakeOff, stepDogfights, strikeAim, tailPace } from "./dogfight";
 import { mulberry32, type RNG } from "./rng";
+import {
+  type BurnLine,
+  STEALTH,
+  burnEscape,
+  cpuDodgesLaser,
+  cpuGatling,
+  cpuGunClimb,
+  cpuLaser,
+  cpuRain,
+  gatherLasers,
+  heliEvades,
+  jink,
+  markEvade,
+  rainBlast,
+  raining,
+  startRain,
+  stepBurns,
+  stepGatling,
+  stepLaser,
+  stepRain,
+} from "./stealth";
 import { type NemesisState, REVENGE_BURST_MULT, REVENGE_BURST_TIME, createNemesisState, recordNemesisKo, resetNemesisState } from "./nemesis";
 import {
   BASE_Z,
@@ -971,8 +992,15 @@ export interface Player {
   /** The way the body is actually moving; lags the heading on ice. */
   sx: number;
   sz: number;
-  /** Lava burns at most this often. */
+  /** Lava burns at most this often, and so do the flames a Stealth Eagle's laser leaves. */
   burnCd: number;
+  /**
+   * When it last began an evasive move (match time), and which way a helicopter was last climbing hard; and for a CPU
+   * with a laser lock on it, how far into the lock it means to dodge (0 undecided). See stealth.ts.
+   */
+  evadeAt: number;
+  climbWay: number;
+  laserPlan: number;
   /** Flyers: seconds until the bomb (the Glide Fish: its missiles) is loaded; below 0, how long it has sat ready. */
   bombCd: number;
   /** Knockouts in a row without being knocked out, the best run this match, and the run of quick ones (multi KO). */
@@ -1305,7 +1333,9 @@ export interface Firecracker {
   /** Axolotl heal cluster bomb (0.5 blast dmg + splits into 3 heal pickups). */
   healCluster?: boolean;
   /** Visual style hint for special projectiles. */
-  style?: "smg" | "pellet" | "shotgun" | "grenade" | "tower" | "minirocket" | "healbomb" | "tracer" | "jetmissile" | "sniper" | "heavy" | "net" | "groundmissile" | "bigshot" | "nuke" | "mortar" | "rigrocket" | "bomblet";
+  style?: "smg" | "pellet" | "shotgun" | "grenade" | "tower" | "minirocket" | "healbomb" | "tracer" | "jetmissile" | "sniper" | "heavy" | "net" | "groundmissile" | "bigshot" | "nuke" | "mortar" | "rigrocket" | "bomblet" | "rain";
+  /** How wide it bursts, where that differs from one to the next (the Stealth Eagle's line of bombs). */
+  reach?: number;
   /**
    * A Mammoth grenade: the id of the first grenade of its volley (a rival takes one hit a volley). A Big Rig Duck's
    * rocket and its bomblets: the rocket's own id, the same way.
@@ -1465,7 +1495,7 @@ export type SimEvent =
   | { kind: "jump"; player: number }
   | { kind: "hopBoost"; x: number; y: number; z: number; player: number; chain: number }
   /** A bomb (or, `small`, a grenade) going off; `reach` is how far it hits, when that isn't one of theirs. */
-  | { kind: "boom"; x: number; y: number; z: number; player: number; small?: boolean; reach?: number }
+  | { kind: "boom"; x: number; y: number; z: number; player: number; small?: boolean; reach?: number; mini?: boolean }
   /** The Shark Carrier's deck gun goes off. */
   | { kind: "mortar"; x: number; y: number; z: number; player: number }
   /** Its aircraft (`craft` 1 the jets, 2 the helicopter) leave the deck, fly home, or are lost, from (x, y, z). */
@@ -1536,6 +1566,15 @@ export type SimEvent =
   /** `player`'s bomber has the knockouts for a nuke; starts its climb to drop it; and the nuke goes off. */
   | { kind: "nukeReady"; player: number }
   | { kind: "nukeRun"; x: number; y: number; z: number; player: number }
+  // The Stealth Eagle (see stealth.ts): its laser starts on a rival, loses them or lets go, and fires (at x, y, z; not
+  // hit: they dodged it); the line it burns along the ground from (x, z) to (tx, tz); and Brings the Rain, along
+  // heading h, with each bomb as it goes.
+  | { kind: "laserLock"; player: number; target: number }
+  | { kind: "laserDrop"; player: number; target: number }
+  | { kind: "laser"; x: number; y: number; z: number; player: number; target: number; hit: boolean }
+  | { kind: "laserLine"; x: number; z: number; tx: number; tz: number; player: number }
+  | { kind: "rain"; x: number; y: number; z: number; player: number; h: number }
+  | { kind: "rainDrop"; x: number; y: number; z: number; player: number; n: number }
   | { kind: "nuke"; x: number; y: number; z: number; player: number }
   /** The Jet Raven fired its missile, homing on `target` (-1: fired straight). */
   | { kind: "jetMissile"; x: number; y: number; z: number; player: number; target: number; salvo?: boolean }
@@ -1752,6 +1791,8 @@ export interface Match {
   strikeTeam: Team;
   /** Persistent lightning craters that can reveal power-ups. */
   craters: Crater[];
+  /** Lines the Stealth Eagles' lasers have set burning on the ground. */
+  burns: BurnLine[];
   nextCraterId: number;
   /** Carry a flag within this of your base center to bank it. */
   baseRadius: number;
@@ -2144,6 +2185,7 @@ export function createMatch(opts: MatchOptions): Match {
     nextStrike: 7,
     strikeTeam: 0,
     craters: [],
+    burns: [],
     nextCraterId: 0,
     baseRadius: map.baseRadius,
     hoardRate: (HOARD_RATE * 5) / Math.max(1, flagsPerTeam),
@@ -2411,6 +2453,9 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     sx: 0,
     sz: 0,
     burnCd: 0,
+    evadeAt: -99,
+    climbWay: 0,
+    laserPlan: 0,
     bombCd: 0,
     streak: 0,
     bestStreak: 0,
@@ -2691,6 +2736,7 @@ export interface MatchState {
   > & {
     weather?: WeatherState;
     craters?: Crater[];
+    burns?: BurnLine[];
     nextCraterId?: number;
     controlFlags?: ControlFlag[];
     towers?: RocketTower[];
@@ -2738,6 +2784,7 @@ export function liveMatchState(m: Match): MatchState {
     brains,
     weather,
     craters,
+    burns,
     nextCraterId,
     controlFlags,
     towers,
@@ -2783,6 +2830,7 @@ export function liveMatchState(m: Match): MatchState {
       brains,
       weather,
       craters,
+      burns,
       nextCraterId,
       controlFlags,
       towers,
@@ -2840,6 +2888,7 @@ export function restoreMatch(m: Match, raw: unknown): boolean {
     brains,
     weather,
     craters,
+    burns,
     nextCraterId,
     controlFlags,
     towers,
@@ -2865,6 +2914,7 @@ export function restoreMatch(m: Match, raw: unknown): boolean {
   if (Array.isArray(brains) && brains.length === 2 && known(brains[0]) && known(brains[1])) m.brains = brains;
   if (weather) m.weather = weather;
   if (Array.isArray(craters)) m.craters = craters;
+  if (Array.isArray(burns)) m.burns = burns;
   if (typeof nextCraterId === "number") m.nextCraterId = nextCraterId;
   if (Array.isArray(controlFlags) && controlFlags.length === m.controlFlags.length) m.controlFlags = controlFlags;
   if (Array.isArray(towers)) m.towers = towers;
@@ -2935,6 +2985,7 @@ export function step(m: Match, human: Input, others?: (p: Player) => Input): voi
   m.smokes.length = 0;
   for (const p of m.players) if (p.smokeT > 0) m.smokes.push(p.smokeX, p.smokeZ);
   walls = m.players.filter((p) => p.bladeOn);
+  gatherLasers(m);
   muster(m);
 
   for (const team of [0, 1] as const) {
@@ -2955,6 +3006,7 @@ export function step(m: Match, human: Input, others?: (p: Player) => Input): voi
   }
   stepDogfights(m, people, STEP);
   stepFires(m);
+  stepBurns(m);
   stepMiniFish(m);
   stepHealFlags(m);
   stepHealPickups(m);
@@ -3189,6 +3241,9 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   p.netT = p.stun > 0 ? Math.max(0, Math.min(p.stun, p.netT - STEP)) : 0;
   p.tipT = p.stun > 0 ? Math.max(0, Math.min(p.stun, p.tipT - STEP)) : 0;
   p.aimAssist = !!input.aim;
+  // The Stealth Eagle on its bombing run flies dead straight by itself till the last bomb is away.
+  const onRun = raining(p);
+  if (onRun) input = { ...input, dirX: Math.sin(p.heading), dirZ: Math.cos(p.heading), climb: 0, back: false, boost: false, roll: 0, loop: false };
   // The Shark Carrier: a ship under way, or its aircraft on their run off the deck.
   if (stepLaunch(p)) return;
   if (p.def.ship) {
@@ -3228,6 +3283,8 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     p.engageT = DOGFIGHT.engageTime;
     p.engageId = hunted.id;
   }
+  // The Stealth Eagle's mini gun marks them but doesn't fly for you: no help onto them, up to them or slowing for them.
+  const helped = p.def.weapon === "gatling" ? undefined : hunted;
   const headed = p.heading;
   if (heli) steerHeli(m, p, input, mag, back);
   else if (sniping) roundFromEdge(p);
@@ -3242,9 +3299,9 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     const maxTurn = p.def.turnRate * control * pivot * stuntTurn * coverBoost * STEP * (flies(p.def) ? 1 : 0.5 + 0.5 * mag) * (scoping ? tune.sniperAimTurn : 1);
     p.heading = wrapAngle(p.heading + clamp(diff, -maxTurn, maxTurn));
   }
-  if (hunted) {
+  if (helped) {
     const turned = wrapAngle(p.heading - headed);
-    const off = wrapAngle(Math.atan2(hunted.x - p.x, hunted.z - p.z) - p.heading);
+    const off = wrapAngle(Math.atan2(helped.x - p.x, helped.z - p.z) - p.heading);
     if (Math.abs(turned) < 0.004 || turned * off > 0) {
       const help = p.def.turnRate * DOGFIGHT.preySteer * STEP;
       p.heading = wrapAngle(p.heading + clamp(off, -help, help));
@@ -3273,10 +3330,11 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     : back
     ? -speedFor(m, p) * boost * push * (flies(p.def) ? tune.flyReverse : tune.reverseSpeed)
     : speedFor(m, p) * boost * swoop * (p.boostOn ? 1 : flies(p.def) ? tune.flyMinSpeed + (1 - tune.flyMinSpeed) * push : push);
-  if (hunted && !heli && !p.boostOn && Math.cos(wrapAngle(hunted.heading - p.heading)) > 0.5) {
-    const gap = Math.hypot(hunted.x - p.x, hunted.z - p.z) - DOGFIGHT.preyGap;
-    target = Math.min(target, Math.max(p.def.airSpeed * tune.flyMinSpeed, hunted.speed + gap * 1.5));
+  if (helped && !heli && !p.boostOn && Math.cos(wrapAngle(helped.heading - p.heading)) > 0.5) {
+    const gap = Math.hypot(helped.x - p.x, helped.z - p.z) - DOGFIGHT.preyGap;
+    target = Math.min(target, Math.max(p.def.airSpeed * tune.flyMinSpeed, helped.speed + gap * 1.5));
   }
+  if (onRun) target *= STEALTH.rainPace;
 
   // v0.5 Full stop: crisp quick stop on land, preserving Frost Floe ice slide, flyers' air cruise, and smooth water glide.
   const onIce = m.world.ice && p.medium === "land" && p.onSurface;
@@ -3384,17 +3442,19 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   const bombEdge = !stunned && (!!input.bomb || (diveDown && !p.diveWasHeld));
   const flyer = flies(p.def);
   if (flyer) {
-    if (act && !stunned && !heli && p.loopT <= 0 && p.rollT <= 0) {
+    if (act && !stunned && !heli && !onRun && p.loopT <= 0 && p.rollT <= 0) {
       if (input.roll && p.rollCd <= 0) {
         p.rollT = tune.rollTime;
         p.rollDir = input.roll < 0 ? -1 : 1;
         p.rollCd = tune.rollCooldown;
         m.events.push({ kind: "stunt", x: p.x, y: p.y, z: p.z, player: p.id, move: "roll", dir: p.rollDir });
+        markEvade(m, p);
         shakeOff(m, p);
       } else if (input.loop && p.loopCd <= 0) {
         p.loopT = tune.loopTime;
         p.loopCd = tune.loopCooldown;
         m.events.push({ kind: "stunt", x: p.x, y: p.y, z: p.z, player: p.id, move: "loop", dir: 1 });
+        markEvade(m, p);
         shakeOff(m, p);
       }
     }
@@ -3403,7 +3463,8 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     if (heli && !stunned && mag > 0.06 && p.alt < tune.flyHeight && climb <= 0) climb = 1;
     // The bomber's turret hangs underneath, so it stays a little above whoever it's on.
     const over = p.def.highFlyer ? 2.4 : 0.3;
-    if (hunted && Math.abs(climb) < 0.25) climb = clamp((hunted.y + over - p.y) / 1.5, -0.5, 0.8);
+    if (helped && Math.abs(climb) < 0.25) climb = clamp((helped.y + over - p.y) / 1.5, -0.5, 0.8);
+    if (heli) heliEvades(m, p, climb);
     fly(m, p, climb);
     if (act) {
       if (p.def.special === "glidedive") {
@@ -3426,8 +3487,12 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
         // The Shark Carrier's aircraft: held, it flies them home.
         stepRecall(m, p, jumpDown);
         if (p.craft === 0) return;
+      } else if (p.def.special === "rain") {
+        // Stealth Eagle: a press Brings the Rain, and each bomb goes when it's due.
+        if (jumpEdge) startRain(m, p);
+        stepRain(m, p);
       } else if (jumpEdge) {
-        // Other flyers (Eagle, Bat) keep their bombs unchanged; the Bat's is a nuke once it has earned one.
+        // Any other flyer has a plain bomb; the Bat's is a nuke once it has earned one.
         if (nukeReady(m, p)) startNuke(m, p);
         else dropBomb(m, p);
       }
@@ -3436,6 +3501,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     p.diveWasHeld = diveDown;
     if (act) {
       if (p.def.weapon === "net") stepNet(m, p, !stunned && !!input.fire, !stunned && input.throwPressed, stunned);
+      else if (p.def.weapon === "gatling") stepGatling(m, p, !stunned && (!!input.fire || input.throwPressed));
       else if (p.def.weapon === "minigun") stepMinigun(m, p, !stunned && (!!input.fire || input.throwPressed), clamp(input.climb ?? 0, -1, 1));
       else if (p.def.weapon === "dualmg") stepDualMg(m, p, !stunned && (!!input.fire || input.throwPressed), clamp(input.climb ?? 0, -1, 1));
       else if (p.def.weapon === "rockets") stepRockets(m, p, !stunned && (!!input.fire || input.throwPressed), clamp(input.climb ?? 0, -1, 1));
@@ -3480,6 +3546,8 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     else throwFire(m, p);
   }
   // Character special ability (Grenade launcher / Lion Roar / Glide Fish Escort / Axolotl Healing Flag / AA Turret / Flares & Chaff)
+  // Stealth Eagle: LASER held locks on, tapped burns the ground. A hit that stuns it holds the lock where it was.
+  if (p.def.ability === "laser" && !stunned) stepLaser(m, p, !!input.guard);
   if (!stunned && !p.diving && input.special && specialReady(p)) {
     if (p.def.ability === "grenade") fireGrenade(m, p, input.specialOne ? 1 : grenadesLeft(p));
     else if (p.def.ability === "shieldbash") startShieldBash(m, p);
@@ -3538,6 +3606,7 @@ function landJump(m: Match, p: Player, jumpDown: boolean, coyoteMax = 0, held?: 
     }
     p.vy = jumpSpeedOf(p);
     p.onSurface = false;
+    markEvade(m, p);
     // People get the shaped arc; CPUs keep the plain one their jumping is tuned for.
     p.jumpArc = held !== undefined;
     p.jumpCut = held === true;
@@ -3667,7 +3736,10 @@ function fly(m: Match, p: Player, climb: number): void {
   const surf = m.field.surfaceAt(p.x, p.z);
   const skimming = p.def.special === "glidedive" && p.glideDiveT > 0 && m.field.isWater(p.x, p.z) && !m.field.lava;
   // A nuke run takes the bomber up past its usual ceiling (never with a flag, which has to stay in reach).
-  const nuking = p.nukeT > 0 && p.carrying < 0;
+  const run = raining(p);
+  const nuking = p.nukeT > 0 && p.carrying < 0 && !run;
+  // The Stealth Eagle's bombing run: up to where its bombs have room to fall, and level.
+  if (run && p.carrying < 0 && p.alt < STEALTH.rainHeight) p.alt = Math.min(STEALTH.rainHeight, p.alt + STEALTH.rainClimb * STEP);
   const top = p.carrying >= 0 ? tune.flyCarryCeiling : nuking ? tune.nukeHeight : ceilingOf(p.def, tune.flyCeiling);
   const climbing = nuking && p.nukeT > tune.nukeRun - tune.nukeDropAt;
   if (climbing) {
@@ -4720,7 +4792,8 @@ function threatenedByMissile(m: Match, p: Player): boolean {
   }
   for (const o of m.players) {
     if (o.team === p.team || o.out > 0) continue;
-    if (o.lockTarget === p.id && o.lockT >= 0.25) return true;
+    // Not a laser's: flares only beat that at the right moment, and choosing it is up to whoever flies.
+    if (o.lockTarget === p.id && o.lockT >= 0.25 && o.def.ability !== "laser") return true;
   }
   if (m.stryker && m.stryker.active && m.stryker.team !== p.team && m.stryker.phase !== "flipping") {
     const idx = m.stryker.lockIds.indexOf(p.id);
@@ -4735,6 +4808,7 @@ function threatenedByMissile(m: Match, p: Player): boolean {
  */
 function deployFlares(m: Match, p: Player): void {
   p.flareT = tune.flareTime;
+  markEvade(m, p);
   shakeOff(m, p);
   p.specialCd = tune.flareCooldown;
   // Shake off every hostile homing missile / net currently chasing this helicopter and decoy it off-axis.
@@ -4750,7 +4824,7 @@ function deployFlares(m: Match, p: Player): void {
   }
   // Break active locks held by enemy Ravens, Tank Turtle AA turrets, or Heli Axolotls.
   for (const o of m.players) {
-    if (o.team !== p.team && o.lockTarget === p.id) {
+    if (o.team !== p.team && o.lockTarget === p.id && o.def.ability !== "laser") {
       o.lockTarget = -1;
       o.lockT = 0;
     }
@@ -5231,6 +5305,7 @@ function stepTurtle(m: Match, p: Player, input: Input, stunned: boolean): void {
   }
   if (!stunned && input.bomb && p.bombCd <= 0) {
     p.bombCd = tune.smokeReload;
+    markEvade(m, p);
     p.smokeT = tune.smokeTime;
     p.smokeX = p.x;
     p.smokeZ = p.z;
@@ -5924,6 +5999,7 @@ function stepDive(m: Match, p: Player, want: boolean): void {
   const can = p.def.dive && p.diveCd <= 0 && p.breath > 0;
   if (want && can && !p.diving) {
     p.diving = true;
+    markEvade(m, p);
     m.events.push({ kind: "dive", x: p.x, z: p.z, player: p.id });
   } else if (p.diving && !(want && can)) {
     p.diving = false;
@@ -6732,6 +6808,7 @@ function explode(m: Match, f: Firecracker, surf: number): void {
     damageStrykerAt(m, f.x, f.z, r + 0.5, f.team, tune.grenadeCoreDamage, f.owner);
     return;
   }
+  if (f.style === "rain") return rainBlast(m, f, surf);
   if (f.style === "bomblet") return burstBomblet(m, f, surf);
   if (f.style === "mortar") {
     // The Shark Carrier's shell: the widest burst there is, short of a nuke.
@@ -6922,25 +6999,30 @@ function stingAny(m: Match, f: Firecracker): boolean {
       pop(m, p, f.owner, f.vx, f.vz, smg ? 0.45 : rapid ? 0.35 : 0.7, f.damage, !rapid);
       return true;
     }
-    m.events.push({ kind: "sting", x: f.x, y: f.y, z: f.z, player: p.id, by: f.owner });
-    if (eagleStings(m, m.players[f.owner], p)) {
-      pop(m, p, f.owner, f.vx, f.vz, 1, DOGFIGHT.eagleSting, false);
-      return true;
-    }
     p.stings++;
     p.stingT = 2;
-    if (p.stings >= tune.confettiStings) {
+    m.events.push({ kind: "sting", x: f.x, y: f.y, z: f.z, player: p.id, by: f.owner });
+    const bomber = gatlingOnBomber(m, f.owner, p);
+    if (p.stings >= (bomber ? STEALTH.gunBomberRounds : tune.confettiStings)) {
       p.stings = 0;
-      pop(m, p, f.owner, f.vx, f.vz);
+      const hearts = bomber ? 1 : stingHearts(m, f.owner);
+      if (m.players[f.owner]?.def.weapon === "gatling") pop(m, p, f.owner, f.vx, f.vz, 0.35, hearts, false);
+      else pop(m, p, f.owner, f.vx, f.vz);
     }
     return true;
   }
   return false;
 }
 
-/** Whether `by`'s confetti hurts `p` more than it does anyone else: a CPU Eagle's on a person's bomber, on Medium and Hard. */
-function eagleStings(m: Match, by: Player | undefined, p: Player): boolean {
-  return !!by && by.cpu && by.def.id === "eagle" && !p.cpu && p.def.weapon === "belly" && m.difficulty !== "easy";
+/** What it costs (hearts) when enough stings from `by`'s gun have added up: a heart, or less from the Stealth Eagle's mini gun. */
+export function stingHearts(m: Match, by: number): number {
+  return m.players[by]?.def.weapon === "gatling" ? STEALTH.gunHearts : 1;
+}
+
+/** Whether `by`'s mini gun is on a person's bomber, `p`, with a CPU flying it, on Medium or Hard (see gunBomberRounds). */
+function gatlingOnBomber(m: Match, by: number, p: Player): boolean {
+  const o = m.players[by];
+  return !!o && o.cpu && o.def.weapon === "gatling" && !p.cpu && p.def.weapon === "belly" && m.difficulty !== "easy";
 }
 
 export function protectedFrom(p: Player): boolean {
@@ -9579,7 +9661,7 @@ function cpuInput(m: Match, p: Player): Input {
       const [ax, az] = gunLead(p, quarry, Math.hypot(quarry.x - p.x, quarry.z - p.z));
       const l = Math.hypot(ax - p.x, az - p.z) || 1;
       [dx, dz] = strikeAim(p, quarry, (ax - p.x) / l, (az - p.z) / l);
-      if (!p.def.weapon && aimedAt(p, quarry)) throttle = Math.min(throttle, DOGFIGHT.ease);
+      if ((!p.def.weapon || p.def.weapon === "gatling") && aimedAt(p, quarry)) throttle = Math.min(throttle, DOGFIGHT.ease);
     } else [dx, dz] = duelAim(p, quarry, dx, dz);
   }
   // It doesn't open fire on a person's bomber till they've had a moment to see it coming, and in a loop have seen it come
@@ -9852,6 +9934,14 @@ function cpuInput(m: Match, p: Player): Input {
     p.dodgeJump -= STEP;
     jump = true;
   }
+  // Standing in a rival's flames: straight out of them.
+  if (m.burns.length > 0 && p.dodgeT <= 0 && !flies(p.def)) {
+    const out = burnEscape(m, p);
+    if (out) {
+      [p.dodgeX, p.dodgeZ] = out;
+      p.dodgeT = 0.4;
+    }
+  }
   // Stuck on a slope, a shore or a crowd: back out at an angle and hop (swimmers exit water cleanly instead of turning back).
   const activeFoe = p.foe >= 0 ? m.players[p.foe] : undefined;
   const holdingGround =
@@ -10042,6 +10132,8 @@ function cpuInput(m: Match, p: Player): Input {
       jump = cpuGroundMissile(m, p, sk);
     } else if (p.def.special === "recall") {
       jump = cpuGoesHome(p);
+    } else if (p.def.special === "rain") {
+      jump = cpuRain(m, p, sk);
     } else {
       jump = (p.def.special === "nuke" && cpuNuke(m, p)) || cpuBomb(m, p, sk);
     }
@@ -10059,7 +10151,7 @@ function cpuInput(m: Match, p: Player): Input {
   // Only divers duck, and never stay underwater while actively exiting water onto dry land.
   // The Mammoth's BLADE shares the Dive slot.
   const dive = !flyer && (p.def.leapForm && !m.field.isWater(p.x, p.z) ? cpuMorph(m, p, d, thought) : p.def.dive ? cpuDive(m, p, sk, shot, thought, !wantsLand || wet(m, p.x + dx * 3, p.z + dz * 3)) : !!p.def.blade && cpuBlade(m, p, sk));
-  const guard = !flyer && (isMoto(p) ? cpuSticks(m, p, sk) : cpuGuard(m, p, sk));
+  const guard = p.def.ability === "laser" ? cpuLaser(m, p, sk) : !flyer && (isMoto(p) ? cpuSticks(m, p, sk) : cpuGuard(m, p, sk));
   // After two or three throws from the water, or a few seconds on one spot, a swimmer in a fight moves to a new spot.
   if (holdWaterEdge && p.foe >= 0 && wet(m, p.x, p.z) && p.mind.shiftT <= 0) {
     if (throwPressed) p.mind.volley++;
@@ -10102,8 +10194,17 @@ function cpuInput(m: Match, p: Player): Input {
     // Last of the free checks: it asks the ground whether this is water, the dearest of them.
     canDeployTower(m, p) &&
     m.rng() < towerChance;
-  const climb = flyer ? cpuClimb(m, p, sk, over?.alt) : 0;
+  let climb = flyer ? ((p.def.weapon === "gatling" && sk.itemSmart && (!over || over.move === "strike") ? cpuGunClimb(m, p) : undefined) ?? cpuClimb(m, p, sk, over?.alt)) : 0;
   const heli = isHeli(p.def);
+  // A laser lock about to go off: out of the way, at the right moment, if it's quick enough to see it.
+  if (cpuDodgesLaser(p, sk)) {
+    if (p.def.ability === "flares" && p.specialCd <= 0) special = true;
+    else if (heli) {
+      climb = jink(p);
+      p.climbWay = 0;
+    } else if (flyer) rollCmd = mindRand(p.mind) < 0.5 ? -1 : 1;
+    else p.dodgeJump = 0.15;
+  }
   const room = !quarry || !huntsBomber(m, p, quarry, sk) || roomToLoop(p, WORLD_HALF_X, WORLD_HALF_Z);
   // (The Loop slot is the Big Rig Duck's horn.)
   const loop = horn || (flyer && !heli && room && ((quarry && over?.move === "on" && loopsBack(p, quarry)) || cpuLoop(m, p, sk)));
@@ -10615,6 +10716,7 @@ function cpuGun(m: Match, p: Player, sk: Skill, early = false): boolean {
     return p.firing;
   }
   if (p.def.weapon === "belly") return cpuBomberGun(m, p, sk);
+  if (p.def.weapon === "gatling") return cpuGatling(m, p, sk, early);
   // A salvo once it has somebody ahead, held till they're gone or the load is spent.
   if (p.def.weapon === "rockets") {
     const aimed = p.rocketShots > 0 && p.stun <= 0 && rocketMark(m, p, sk);
@@ -10646,7 +10748,7 @@ function cpuGun(m: Match, p: Player, sk: Skill, early = false): boolean {
 
 /** Where flyer `p` has to point its gun to hit `o`, `d` meters off, as they fly on. */
 function gunLead(p: Player, o: Player, d: number): [number, number] {
-  const t = d / (p.def.weapon === "dualmg" ? tune.dualMgSpeed + p.speed * 0.5 : p.def.weapon === "minigun" ? tune.minigunSpeed + p.speed : tune.confettiSpeed);
+  const t = d / (p.def.weapon === "dualmg" ? tune.dualMgSpeed + p.speed * 0.5 : p.def.weapon === "minigun" ? tune.minigunSpeed + p.speed : p.def.weapon === "gatling" ? STEALTH.gunSpeed + p.speed : tune.confettiSpeed);
   return [o.x + (Math.sin(o.heading) * o.speed + o.kx) * t, o.z + (Math.cos(o.heading) * o.speed + o.kz) * t];
 }
 

@@ -18,6 +18,7 @@ import { cue } from "./cues";
 import { CONQUEST_TARGET, type Difficulty, HOARD_TARGET, ITEMS, type ItemKind, type Match, type Mode, type QuickChatKind, setSpawnTarget, tune, turretLocked, coverOf, evading, grenadesLeft } from "./sim";
 import { flies } from "./animals";
 import { FLEET, isCarrier, shipAt, shipHearts } from "./carrier";
+import { RAIN_TIME, STEALTH, dodgeWord } from "./stealth";
 import { MOTO, dualWielding, isMoto } from "./moto";
 import { RIG } from "./bigrig";
 import { type Award, type ChallengeCompletion, type Progress, UNLOCKS, costOf, nextUnlock } from "./progress";
@@ -336,6 +337,21 @@ html:not(.fc-ds) .fc-big .fc-pad.air .fc-special{width:72px;height:72px;right:ma
 .fc-lock.locked .tag{background:#e8455b;color:#fff}
 @keyframes fc-lockpulse{from{transform:scale(1)}to{transform:scale(1.12)}}
 .fc-menu .fc-lock,.fc-hold .fc-lock{display:none!important}
+.fc-gs{position:absolute;inset:0;pointer-events:none;z-index:2;display:none;--gc:#ffd166}
+.fc-gs.on{--gc:#ff3b4e}
+.fc-gs>i{position:absolute;left:0;top:0;width:0;height:0;will-change:transform}
+.fc-gs .pip::before{content:"";position:absolute;left:-13px;top:-13px;width:26px;height:26px;box-sizing:border-box;border:2.5px solid var(--gc);border-radius:50%;filter:drop-shadow(0 0 1.5px rgba(0,0,0,.75))}
+.fc-gs .pip::after{content:"";position:absolute;left:-2.5px;top:-2.5px;width:5px;height:5px;border-radius:50%;background:var(--gc);box-shadow:0 -17px 0 -1px var(--gc),0 17px 0 -1px var(--gc),-17px 0 0 -1px var(--gc),17px 0 0 -1px var(--gc),0 0 2px rgba(0,0,0,.8)}
+.fc-gs.idle .pip{opacity:.6}
+.fc-gs.on .pip::before{animation:fc-lockpulse .16s ease-in-out infinite alternate}
+.fc-gs .lead::before{content:"";position:absolute;left:-7px;top:-7px;width:14px;height:14px;box-sizing:border-box;border:3px solid var(--gc);transform:rotate(45deg);filter:drop-shadow(0 0 1.5px rgba(0,0,0,.75))}
+.fc-gs .box::before{content:"";position:absolute;left:calc(var(--s) * -1);top:calc(var(--s) * -1);width:calc(var(--s) * 2);height:calc(var(--s) * 2);box-sizing:border-box;border:2.5px solid var(--gc);border-radius:4px;clip-path:polygon(0 0,30% 0,30% 100%,70% 100%,70% 0,100% 0,100% 100%,0 100%);filter:drop-shadow(0 0 1.5px rgba(0,0,0,.6))}
+.fc-gs .box::after{content:"MARKED";position:absolute;left:0;top:calc(var(--s) + 4px);transform:translateX(-50%);padding:1px 6px;border-radius:6px;background:rgba(43,35,64,.82);color:var(--gc);font:900 10.5px/1.35 inherit;letter-spacing:1px;white-space:nowrap}
+.fc-gs.on .box::after{content:"ON TARGET";background:#e8455b;color:#fff}
+.fc-menu .fc-gs,.fc-hold .fc-gs{display:none!important}
+.fc-alert.laser .tip{color:#fff}
+.fc-alert.laser.now{background:#fff27a!important;color:#2b2340;font-size:19px;animation-duration:.14s!important}
+.fc-alert.laser.now .tip{color:#c4122a}
 .fc-hud.fc-hold.fc-hold>*:not(.fc-keep):not(.fc-chal-host){display:none!important}
 .fc-mastery{margin:6px auto 0;font-weight:900;font-size:13px;letter-spacing:.4px;color:${PALETTE.ink};opacity:.8}
 .fc-mastery.up{color:#e0a000;opacity:1}
@@ -1313,6 +1329,8 @@ export interface Hud {
   threats(list: ReadonlyArray<{ x: number; y: number; angle: number }>): void;
   /** The Jet Raven's missile sights on screen at (x, y), `progress` of the way to a lock, or null to hide them. */
   lockOn(sight: { x: number; y: number; progress: number; locked: boolean; label?: string } | null): void;
+  /** The Stealth Eagle's mini gun sights (see GunSight), or null to put them away. */
+  gunSight(view: GunSight | null): void;
   /** The Tank Turtle's sniper view (see ScopeView), or null to put it away. */
   scope(view: ScopeView | null): void;
   /** The goal marker for this frame (see wayfind.ts), or null for none. */
@@ -1355,6 +1373,18 @@ export interface ScopeView {
   /** Who is hitting you, from which way, and what to do about it (see underfire.ts). */
   hits?: readonly HitArrow[];
   warning?: Warning | null;
+}
+
+/**
+ * The Stealth Eagle's gun sights, in page pixels: where its rounds are going (`pip`), and with a rival marked, a box
+ * round them ([x, y, half its size]) and the spot to put the pip on (`lead`). `on` says that a round fired now would hit.
+ */
+export interface GunSight {
+  pip: [number, number];
+  lead?: [number, number];
+  box?: [number, number, number];
+  on: boolean;
+  firing: boolean;
 }
 
 export interface WaypointView {
@@ -3031,6 +3061,11 @@ export function createHud(controls: Controls): Hud {
   const lockEl = el("div", "fc-lock", root);
   el("div", "box", lockEl);
   const lockTag = el("div", "tag", lockEl);
+  const gsEl = el("div", "fc-gs", root);
+  const gsBox = el("i", "box", gsEl);
+  const gsLead = el("i", "lead", gsEl);
+  const gsPip = el("i", "pip", gsEl);
+  let gsShown = false;
   let lockShown = "";
   let holding = false;
   return {
@@ -3157,6 +3192,25 @@ export function createHud(controls: Controls): Hud {
       scopeText.style.left = `${x}px`;
       scopeText.style.top = `${y + r * 0.7}px`;
       scopeText.textContent = v.text;
+    },
+    gunSight(view) {
+      if (!view) {
+        if (gsShown) gsEl.style.display = "none";
+        gsShown = false;
+        return;
+      }
+      if (!gsShown) gsEl.style.display = "block";
+      gsShown = true;
+      const put = (n: HTMLElement, at: readonly number[] | undefined) => {
+        n.style.display = at ? "block" : "none";
+        if (at) n.style.transform = `translate(${at[0].toFixed(1)}px,${at[1].toFixed(1)}px)`;
+      };
+      put(gsPip, view.pip);
+      put(gsLead, view.lead);
+      put(gsBox, view.box);
+      if (view.box) gsBox.style.setProperty("--s", `${Math.round(view.box[2])}px`);
+      gsEl.classList.toggle("on", view.on);
+      gsEl.classList.toggle("idle", !view.box && !view.firing);
     },
     lockOn(sight) {
       if (!sight) {
@@ -3481,20 +3535,27 @@ export function createHud(controls: Controls): Hud {
       }
 
       // Homing missile lock alert.
-      // (A motorcycle getting a sticky bomb onto you, or one that's on, says so on the same line: it's the more pressing.)
-      const bombed = m.bombLock > 0;
+      // (A motorcycle getting a sticky bomb onto you, or one that's on, says so on the same line: it's the more pressing.
+      // Only a Stealth Eagle's laser is more so: it takes three hearts, and it's a second and a half away at most.)
+      const lp = m.players[m.localPlayerId];
+      const beam = m.missileLock ? m.players.find((o) => o.def.ability === "laser" && o.lockTarget === m.localPlayerId && o.lockT > 0 && o.out <= 0 && o.team !== lp?.team) : undefined;
+      const now = !!beam && beam.lockT >= STEALTH.laserLock - STEALTH.laserWindow;
+      const bombed = m.bombLock > 0 && !beam;
+      missileAlert.classList.toggle("laser", !!beam);
+      missileAlert.classList.toggle("now", now);
       missileAlert.classList.toggle("on", m.missileLock || bombed);
-      setText(missileWord, m.bombLock === 2 ? "BOMB ON YOU" : bombed ? "STICKY BOMB" : "MISSILE LOCK");
-      missileDir.style.display = m.bombLock === 2 ? "none" : "";
+      setText(missileWord, beam ? "LASER LOCK" : m.bombLock === 2 ? "BOMB ON YOU" : bombed ? "STICKY BOMB" : "MISSILE LOCK");
+      missileDir.style.display = bombed && m.bombLock === 2 ? "none" : "";
       if (bombed) {
         missileDir.style.transform = `rotate(${-(m.bombLockAngle - camYaw)}rad)`;
         setText(missileTip, m.bombLock === 2 ? "" : "GET AWAY!");
       } else if (m.missileLock) {
         const ang = m.missileLockAngle - camYaw;
         missileDir.style.transform = `rotate(${-ang}rad)`;
-        const lp = m.players[m.localPlayerId];
         let tip = "";
-        if (lp && lp.def.ability === "flares") tip = lp.flareT > 0 ? "FLARES ON" : lp.specialCd <= 0 ? "FLARES!" : "";
+        // A Stealth Eagle's laser: nothing helps until the last moment, and then it's now.
+        if (beam && lp) tip = now ? (dodgeWord(lp) ? `${dodgeWord(lp)} NOW!` : "BRACE!") : "WAIT FOR IT...";
+        else if (lp && lp.def.ability === "flares") tip = lp.flareT > 0 ? "FLARES ON" : lp.specialCd <= 0 ? "FLARES!" : "";
         else if (lp && flies(lp.def) && !isHeli(lp.def)) tip = lp.rollCd <= 0 ? "ROLL!" : lp.loopCd <= 0 ? "LOOP!" : "";
         setText(missileTip, tip);
       }
@@ -3740,6 +3801,8 @@ export function createHud(controls: Controls): Hud {
                       ? tune.gunSwapTime
                       : ability === "launch"
                         ? FLEET.launchGap
+                        : ability === "laser"
+                          ? STEALTH.laserReload
                         : ability === "stickybomb"
                           ? MOTO.stickCooldown
                           : tune.healFlagCooldown;
@@ -3769,6 +3832,8 @@ export function createHud(controls: Controls): Hud {
                       ? "#8e2f4a"
                       : ability === "launch"
                         ? "#2f86c9"
+                        : ability === "laser"
+                          ? "#e8203a"
                         : ability === "stickybomb"
                           ? "#d93a80"
                           : "#2fd48c";
@@ -3806,7 +3871,13 @@ export function createHud(controls: Controls): Hud {
                       ? `<small>SWITCH TO</small>${me.gunMode === 1 ? "TURRET" : "SNIPER"}`
                       : ability === "launch"
                         ? "<small>LAUNCH</small>HELI"
-                        : "<small>HEAL</small>FLAG";
+                        : ability === "laser"
+                          ? me.lockHoldT > STEALTH.laserTap
+                            ? me.lockTarget >= 0
+                              ? "<small>LASER</small>LOCKING"
+                              : "<small>LASER</small>SEEKING"
+                            : "<small>HOLD: LOCK</small>LASER"
+                          : "<small>HEAL</small>FLAG";
         const each = tune.grenadeCooldown / tune.grenadeVolley;
         const fill =
           ability === "grenade"
@@ -3815,16 +3886,17 @@ export function createHud(controls: Controls): Hud {
         const stickFill = Math.round(Math.min(1, me.lockT / MOTO.stickTime) * 36) * 10;
         paintBtn(specialBtn, stuckOn ? `conic-gradient(#a6d62e ${stickFill}deg, ${col} ${stickFill}deg)` : me.aaShots > 0 ? "#e8455b" : flaresOn ? "#ffb347" : ready ? col : `conic-gradient(${col} ${fill}deg, #8fa3b8 ${fill}deg)`);
         // Turret up and LOCKED on (or active flares): pulse the button.
-        specialBtn.classList.toggle("salvo", salvoReady || flaresOn || stuckOn);
+        const lasing = ability === "laser" && me.out <= 0 && me.lockHoldT > STEALTH.laserTap;
+        specialBtn.classList.toggle("salvo", salvoReady || flaresOn || stuckOn || (lasing && me.lockTarget >= 0));
         specialBtn.classList.toggle("gren", ability === "grenade");
         specialBtn.classList.toggle("guard", guard);
         const bash = left <= 0;
-        const tip = guard && me.out <= 0 && !me.leaping && (me.guardOn || specialBtn.classList.contains("down")) ? (!bash ? `BASH ${Math.ceil(left)}s` : hintDev === "touch" || !hintDev ? "▲ SLIDE UP: BASH" : "FIRE: BASH") : "";
+        const tip = guard && me.out <= 0 && !me.leaping && (me.guardOn || specialBtn.classList.contains("down")) ? (!bash ? `BASH ${Math.ceil(left)}s` : hintDev === "touch" || !hintDev ? "▲ SLIDE UP: BASH" : "FIRE: BASH") : lasing ? (me.lockTarget >= 0 ? "KEEP HOLDING" : "LET GO: BURN THE GROUND") : "";
         if ((specialBtn.dataset.tip ?? "") !== tip) {
           if (tip) specialBtn.dataset.tip = tip;
           else delete specialBtn.dataset.tip;
         }
-        specialBtn.classList.toggle("bashready", bash);
+        specialBtn.classList.toggle("bashready", guard && bash);
         const html = ready || loaded > 0 || flaresOn || ability === "gunswap" || ability === "launch" ? label : ability === "grenade" ? `<small>RELOAD</small>${Math.ceil(left)}s` : `${Math.ceil(guard ? me.bladeMendT : left)}s`;
         if (specialBtn.dataset.lbl !== html) {
           specialBtn.dataset.lbl = html;
@@ -3896,6 +3968,18 @@ export function createHud(controls: Controls): Hud {
           const held = Math.round(Math.min(1, me.recallT / FLEET.recallTime) * 36) * 10;
           jumpLook = towing ? "<small>BANK THE</small>FLAG" : "<small>HOLD FOR</small>SHIP";
           jumpBg = towing ? "#8fa3b8" : held > 0 ? `conic-gradient(#7ee36b ${held}deg, #3f6fb0 ${held}deg)` : "#3f6fb0";
+        } else if (me.def.special === "rain") {
+          // The Stealth Eagle's line of bombs: ready, how many are still aboard, or how long till the bay is full.
+          const left = Math.max(0, me.bombCd);
+          const loaded = Math.round((1 - left / STEALTH.rainReload) * 36) * 10;
+          if (me.nukeT > 0) {
+            const gone = Math.max(0, Math.min(STEALTH.rainBombs, Math.floor((RAIN_TIME - me.nukeT - STEALTH.rainDoors) / STEALTH.rainGap) + 1));
+            jumpLook = `<small>BOMBS</small>${STEALTH.rainBombs - gone} LEFT`;
+            jumpBg = "#ff7a1a";
+          } else {
+            jumpLook = left > 0 ? `<small>RAIN</small><b>${Math.ceil(left)}</b>` : "<small>BRING THE</small>RAIN";
+            jumpBg = left > 0 ? `conic-gradient(#e0601a ${loaded}deg, #8fa3b8 ${loaded}deg)` : "#e0601a";
+          }
         } else if (me.def.special === "nuke") {
           // The Night Bat's bomb, with its knockouts toward the nuke; earned, the button is the nuke.
           const left = Math.max(0, me.bombCd);
@@ -3956,6 +4040,10 @@ export function createHud(controls: Controls): Hud {
           const loaded = Math.round((1 - Math.min(1, left / FLEET.rocketReload)) * 36) * 10;
           thrLook = empty ? `<small>RELOAD</small><b>${Math.ceil(left)}</b>` : `<small>ROCKETS</small>${me.rocketShots}/${FLEET.rockets}`;
           thrBg = empty ? `conic-gradient(#d9532f ${loaded}deg, #8fa3b8 ${loaded}deg)` : "#d9532f";
+        } else if (me.def.weapon === "gatling") {
+          const heat = Math.round(me.heat * 36) * 10;
+          thrLook = me.overheat > 0 ? `<small>COOL</small><b>${Math.ceil(me.overheat)}</b>` : "<small>MINI</small>GUN";
+          thrBg = me.overheat > 0 ? `conic-gradient(#e8455b ${heat}deg, #8fa3b8 ${heat}deg)` : heat > 0 ? `conic-gradient(#ffb347 ${heat}deg, #4a5468 ${heat}deg)` : "#4a5468";
         } else if (me.def.weapon === "dualmg") {
           const heat = Math.round(me.heat * 36) * 10;
           thrLook = me.overheat > 0 ? `<small>COOL</small><b>${Math.ceil(me.overheat)}</b>` : "<small>DUAL</small>MG";

@@ -41,9 +41,10 @@ const box = (o: THREE.Object3D) => {
 // radar and deck gun move on their own, and its jets and helicopter leave the deck. The Big Rig Duck's truck has three
 // axles, and a bash grill, two machine guns, a trailer and a rocket that move on their own. The Dash Panther's
 // motorcycle, its two wheels, the cat's upper body, head, tail and arms move on their own; its two pistols, bomb and
-// hover glow are only drawn while they're out.)
+// hover glow are only drawn while they're out. The Stealth Eagle's mini
+// gun barrels spin and its two bay doors swing open.)
 const BEFORE: Record<string, number> = {
-  lion: 6, penguin: 4, croc: 4, bird: 9, eagle: 4, mammoth: 8, wolf: 6,
+  lion: 6, penguin: 4, croc: 4, bird: 9, eagle: 7, mammoth: 8, wolf: 6,
   shark: 9, goldfish: 9, panther: 12, flyfish: 4, bat: 9, frog: 13, axolotl: 5, raven: 2, turtle: 7, parrot: 5,
 };
 
@@ -479,6 +480,20 @@ describe("the cast", () => {
       expect(craft.style, id).toBe("fly");
     }
     expect(buildAnimal("sharkheli", BLUE).rotors).toHaveLength(1);
+  });
+
+  it("every Stealth Eagle has bay doors that swing down and open, and a mini gun that spins", () => {
+    const eagle = buildAnimal("eagle", BLUE);
+    expect(eagle.props).toHaveLength(1);
+    expect(eagle.doors).toHaveLength(2);
+    eagle.doors!.forEach((door, i) => {
+      const shut = box(door);
+      door.rotation.z = i ? 1.75 : -1.75;
+      const open = box(door);
+      // Open, it hangs well below where it sat, and out of the way of the bombs.
+      expect(open.min.y).toBeLessThan(shut.min.y - 0.2);
+      expect(Math.min(Math.abs(open.min.x), Math.abs(open.max.x))).toBeGreaterThan(0.2);
+    });
   });
 
   it("the eagle's wings are broad and spread wide", () => {

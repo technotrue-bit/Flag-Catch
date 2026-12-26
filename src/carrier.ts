@@ -33,7 +33,7 @@ import {
   bumpCombo,
   dropFlag,
   pop,
-  protectedFrom,
+  protectedFrom, stingHearts,
   tune,
   waterDepthFactor,
 } from "./sim";
@@ -628,7 +628,7 @@ export function hitHull(m: Match, x: number, y: number, z: number, r: number, te
     const [cx, cz, d] = keelPoint(s, x, z);
     if (d > r + FLEET.hullBeam || y < WATER_Y - 2 || y > WATER_Y + FLEET.hullTop + (kind === "blast" ? r * 0.4 : 0)) continue;
     if (p.craft > 0) {
-      hurtAnchored(m, p, by, kind === "sting" ? 1 / tune.confettiStings : dmg, x, y, z);
+      hurtAnchored(m, p, by, kind === "sting" ? stingHearts(m, by) / tune.confettiStings : dmg, x, y, z);
       hit = true;
       continue;
     }
@@ -642,7 +642,7 @@ export function hitHull(m: Match, x: number, y: number, z: number, r: number, te
       m.events.push({ kind: "sting", x, y, z, player: p.id, by });
       if (p.stings >= tune.confettiStings) {
         p.stings = 0;
-        pop(m, p, by, cx - x, cz - z);
+        pop(m, p, by, cx - x, cz - z, 1, stingHearts(m, by));
       }
     } else pop(m, p, by, cx - x || 1, cz - z, 1, dmg);
   }

@@ -60,7 +60,7 @@ export const DOGFIGHT = {
   /** Coming at the bomber, it keeps its nose on it till this long before they'd meet (s), then goes by this wide of it (m). */
   breakAt: 0.33,
   breakWide: 6,
-  /** With only a confetti gun, which is slow, it eases off to this share of its throttle as it lines up, for longer to shoot. */
+  /** With only a confetti gun, which is slow, or the Stealth Eagle's, fixed along its nose, it eases off to this share of its throttle as it lines up, for longer to shoot. */
   ease: 0.5,
   /** Past the bomber, it flies on till it's this far off (m) before it comes round for another go (see justPast). */
   flyOn: 12,
@@ -81,11 +81,6 @@ export const DOGFIGHT = {
   /** And it opens fire only once they've had it ahead of them, this far off their nose at most (rad), or been warned of it, for this long (s). */
   view: 0.75,
   fair: 0.2,
-  /**
-   * A pass over a bomber only has time for a few bits of confetti to land, and it takes five to cost a heart. So each bit
-   * of a CPU Eagle's that lands on a person's bomber costs this many, on Medium and Hard (see eagleStings).
-   */
-  eagleSting: 0.5,
 } as const;
 
 export type ShakeHow = "stunt" | "outrun" | "gaveup";
@@ -116,7 +111,8 @@ function lose(o: Player, p: Player, tactics: number): void {
   o.foe = -1;
   o.firing = false;
   o.thinkCd = 0;
-  if (o.lockTarget === p.id) {
+  // The Stealth Eagle's laser rides a dodge out: only one at the right moment beats it (see stealth.ts).
+  if (o.lockTarget === p.id && o.def.ability !== "laser") {
     o.lockTarget = -1;
     o.lockT = 0;
     o.lockHoldT = 0;
