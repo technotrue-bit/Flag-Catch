@@ -398,16 +398,19 @@ describe("a CPU plane with you on its tail", () => {
   it("lets you close in on it as it goes, clear of the trees and above you", () => {
     const { m, me, foe, onIt } = chasing("raven", "eagle", "medium");
     const gaps: number[] = [];
+    const over: number[] = [];
     let low = Infinity;
     for (let t = 0; t < 4 && (t < 0.1 || foe.mind.runEnd > 0); t += STEP) {
       fly(m, STEP, onIt(true));
       gaps.push(gap(foe, me));
-      if (t > 1) low = Math.min(low, foe.alt);
+      if (t < 0.7) continue;
+      over.push(foe.y - me.y);
+      low = Math.min(low, foe.alt);
     }
     expect(gaps.length * STEP).toBeGreaterThan(1.5);
     expect(gaps[gaps.length - 1]).toBeLessThan(gaps[0] - 1.5);
     expect(low).toBeGreaterThan(7);
-    expect(foe.y - me.y).toBeGreaterThan(1.5);
+    expect(over.reduce((a, b) => a + b, 0) / over.length).toBeGreaterThan(1.8);
   });
 
   it("then breaks: a sharp pilot over the top of you onto your tail, a clumsy one round in a turn", () => {
