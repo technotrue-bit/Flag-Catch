@@ -8478,8 +8478,11 @@ const applySettings = () => {
 };
 onSettings(applySettings);
 applySettings();
-// The iPhone app has no full screen step to lock the screen from, so it holds it from the start.
-if (import.meta.env.VITE_APP === "1") lockOrientation();
+// The native app has no full screen step to lock the screen from, so it holds it from the start.
+if (import.meta.env.VITE_APP === "1") {
+  lockOrientation();
+  void import("./appshell").then((m) => m.watchAndroidBack(controls));
+}
 settingsBooted = true;
 // The site's game page asks for DS mode while the game plays on an upright phone after a swipe: only the layout
 // changes, so it swaps straight into the two screens with nothing rebuilt.

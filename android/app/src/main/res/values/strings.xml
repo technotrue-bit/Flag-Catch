@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Flag Pop</string>
+    <string name="title_activity_main">Flag Pop</string>
+    <string name="package_name">com.trueaigaming.flagpop</string>
+    <string name="custom_url_scheme">com.trueaigaming.flagpop</string>
+</resources>
