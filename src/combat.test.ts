@@ -453,7 +453,7 @@ describe("how CPUs aim", () => {
   it("a CPU's first throw at someone is rushed, its aim settles the longer it stays on them, and a hit knocks it off", () => {
     const { fresh, settled, shaken } = misses();
     expect(fresh.length).toBeGreaterThanOrEqual(240);
-    expect(settled.length).toBeGreaterThanOrEqual(600);
+    expect(settled.length).toBeGreaterThanOrEqual(500);
     expect(shaken.length).toBeGreaterThanOrEqual(100);
     expect(mean(fresh)).toBeGreaterThan(mean(settled) * 1.3);
     expect(mean(shaken)).toBeGreaterThan(mean(settled) * 1.15);

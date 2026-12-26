@@ -156,7 +156,7 @@ export const KEYFRAME_GAP_MS = 250;
 /** Fewest milliseconds between room lists sent out because a guest changed its pick. */
 export const PICK_GAP_MS = 150;
 
-const COSMETIC_AOI = new Set<SimEvent["kind"]>(["spray", "netThrow", "sting", "smg", "throw", "fizzle", "splash", "hopBoost", "slash", "smash", "hit", "minigun", "dualMg", "strykerMg", "belly", "snipe"]);
+const COSMETIC_AOI = new Set<SimEvent["kind"]>(["spray", "netThrow", "sting", "smg", "throw", "fizzle", "splash", "hopBoost", "slash", "smash", "hit", "minigun", "dualMg", "strykerMg", "belly", "snipe", "pistol", "reload"]);
 const EVENT_AOI_R2 = 120 * 120;
 
 /** Every kind of match event; TypeScript checks the list against SimEvent, so a new kind can't be left out here. */
@@ -172,6 +172,7 @@ const EVENT_KINDS: ReadonlySet<string> = new Set(
     callout: 1, carrierSprint: 1, flagToss: 1, flagPass: 1,
     belly: 1, snipe: 1, gunSwap: 1, nukeReady: 1, nukeRun: 1, nuke: 1,
     mortar: 1, craft: 1, hull: 1,
+    pistol: 1, reload: 1, stick: 1, stickBoom: 1,
     hotZoneWarn: 1, hotZoneStart: 1, hotZoneClaim: 1, clutch: 1,
     strykerSpawn: 1, strykerDeploy: 1, strykerSalvo: 1, strykerMg: 1, strykerHit: 1, strykerFlip: 1,
     overtime: 1, end: 1,
@@ -182,7 +183,7 @@ const WHO_KEYS = ["player", "victim", "passer", "catcher"] as const;
 /** Players an event may name or not: -1 is nobody (a fall, a missile fired straight). */
 const MAYBE_KEYS = ["by", "target", "owner"] as const;
 /** Spots, counts and lookups the drawing does sums with: a number, whenever an event has one. */
-const NUMBER_KEYS = ["x", "y", "z", "fromX", "fromZ", "heading", "t", "timer", "n", "wave", "maxWaves", "multi", "hp", "dmg", "bonus", "chain", "dir", "flag", "flagIdx", "tower", "building", "station", "id", "flips", "reach"] as const;
+const NUMBER_KEYS = ["x", "y", "z", "fromX", "fromZ", "heading", "t", "timer", "n", "wave", "maxWaves", "multi", "hp", "dmg", "bonus", "chain", "dir", "flag", "flagIdx", "tower", "building", "station", "id", "flips", "reach", "hand", "yaw"] as const;
 const isItem = (v: unknown): boolean => typeof v === "string" && Object.prototype.hasOwnProperty.call(ITEMS, v);
 const isWhole = (v: unknown, lo: number, hi: number): boolean => typeof v === "number" && Number.isInteger(v) && v >= lo && v < hi;
 

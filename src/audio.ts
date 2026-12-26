@@ -365,11 +365,11 @@ function tone(type: OscillatorType, from: number, to: number, dur: number, pan: 
   o.stop(t + dur + 0.02);
 }
 
-function hiss(dur: number, freq: number, pan: number, gain: number, bus: "sfx" | "pop" = "sfx"): void {
+function hiss(dur: number, freq: number, pan: number, gain: number, bus: "sfx" | "pop" = "sfx", delay = 0): void {
   const dest = out(pan, gain, bus);
   if (!ctx || !dest || !noise || activeVoices >= MAX_VOICES) return;
   activeVoices++;
-  const t = ctx.currentTime;
+  const t = ctx.currentTime + delay;
   const s = ctx.createBufferSource();
   s.buffer = noise;
   const f = ctx.createBiquadFilter();
@@ -432,6 +432,47 @@ export const sfx = {
     if (!allowSfx("smg", near, 0.045)) return;
     hiss(0.045, 3400, pan, 0.14 * near, "pop");
     tone("square", 950, 520, 0.045, pan, 0.08 * near, 0, "pop");
+  },
+  /** The Dash Panther's pistols: a dry crack with a snap of the slide after it, the left one pitched a touch higher. */
+  pistol(pan: number, near: number, left: boolean) {
+    if (!allowSfx("pistol", near, 0.06)) return;
+    const k = left ? 1.12 : 1;
+    hiss(0.06, 4200 * k, pan, 0.22 * near, "pop");
+    tone("square", 620 * k, 170 * k, 0.07, pan, 0.13 * near, 0, "pop");
+    tone("sine", 190, 70, 0.09, pan, 0.2 * near, 0, "pop");
+    tone("square", 2300 * k, 1700 * k, 0.018, pan, 0.035 * near, 0.075, "pop");
+  },
+  /** Loading them both again: two empties away, a twirl, and two clicks home at the end of the second. */
+  pistolLoad(pan: number, near: number) {
+    [0, 0.07].forEach((d) => tone("square", 760, 420, 0.03, pan, 0.07 * near, d, "pop"));
+    [0.2, 0.4, 0.6].forEach((d) => hiss(0.09, 2600, pan, 0.06 * near, "pop", d));
+    [0.84, 0.94].forEach((d, i) => {
+      tone("square", 520 + i * 160, 900 + i * 160, 0.035, pan, 0.09 * near, d, "pop");
+      hiss(0.03, 5200, pan, 0.08 * near, "pop", d);
+    });
+  },
+  /** Its sticky bomb: a tick as it's lined up, quicker and higher the closer it is to on (`k` 0 to 1)... */
+  bombTick(pan: number, near: number, k: number) {
+    tone("square", 700 + 700 * k, 700 + 700 * k, 0.035, pan, 0.075 * near);
+  },
+  /** ...a wet slap as it goes on, and the fuse's rising chirps... */
+  bombStick(pan: number, near: number) {
+    tone("sine", 420, 130, 0.09, pan, 0.34 * near, 0, "pop");
+    hiss(0.07, 900, pan, 0.3 * near, "pop");
+    [0.14, 0.27, 0.38, 0.47, 0.55, 0.62].forEach((d, i) => tone("square", 1250 + i * 130, 1250 + i * 130, 0.035, pan, 0.09 * near, d));
+  },
+  /** ...and going off: a sharp crack over a fat, close thump. */
+  bombBlow(pan: number, near: number) {
+    tone("sine", 165, 36, 0.42, pan, 0.55 * near, 0, "pop");
+    hiss(0.3, 1500, pan, 0.44 * near, "pop");
+    tone("square", 900, 180, 0.09, pan, 0.12 * near, 0, "pop");
+    hiss(0.5, 420, pan, 0.2 * near, "pop", 0.05);
+  },
+  /** Its wheels folding flat over the water and blowing (`on`), or coming down onto land again. */
+  hoverFold(on: boolean, pan: number, near: number) {
+    tone("sawtooth", on ? 170 : 520, on ? 560 : 150, 0.3, pan, 0.055 * near, 0, "pop");
+    tone("square", on ? 520 : 300, on ? 700 : 240, 0.04, pan, 0.05 * near, 0.05, "pop");
+    hiss(0.34, on ? 1900 : 900, pan, 0.13 * near, "pop");
   },
   /** Mammoth Forward Bash: heavy stampede thud. */
   bash(pan: number, near: number) {

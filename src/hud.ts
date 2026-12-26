@@ -18,6 +18,7 @@ import { cue } from "./cues";
 import { CONQUEST_TARGET, type Difficulty, HOARD_TARGET, ITEMS, type ItemKind, type Match, type Mode, type QuickChatKind, setSpawnTarget, tune, turretLocked, coverOf, evading, grenadesLeft } from "./sim";
 import { flies } from "./animals";
 import { FLEET, isCarrier, shipAt, shipHearts } from "./carrier";
+import { MOTO, dualWielding, isMoto } from "./moto";
 import { type Award, type ChallengeCompletion, type Progress, UNLOCKS, costOf, nextUnlock } from "./progress";
 import { DAILY_BONUS } from "./daily";
 import { createChallengeNotifier } from "./challenges-ui";
@@ -1572,7 +1573,8 @@ export function createHud(controls: Controls): Hud {
   // Homing missile lock alert with directional chevron.
   const missileAlert = el("div", "fc-alert", root);
   const missileDir = el("span", "dir", missileAlert);
-  el("span", "", missileAlert).textContent = "MISSILE LOCK";
+  const missileWord = el("span", "", missileAlert);
+  missileWord.textContent = "MISSILE LOCK";
   // A plane with its ROLL or LOOP ready can shake the missile off: say so.
   const missileTip = el("span", "tip", missileAlert);
   // A rival flyer on your tail, which way it is, and the quickest way to lose it.
@@ -3464,8 +3466,15 @@ export function createHud(controls: Controls): Hud {
       }
 
       // Homing missile lock alert.
-      missileAlert.classList.toggle("on", m.missileLock);
-      if (m.missileLock) {
+      // (A motorcycle getting a sticky bomb onto you, or one that's on, says so on the same line: it's the more pressing.)
+      const bombed = m.bombLock > 0;
+      missileAlert.classList.toggle("on", m.missileLock || bombed);
+      setText(missileWord, m.bombLock === 2 ? "BOMB ON YOU" : bombed ? "STICKY BOMB" : "MISSILE LOCK");
+      missileDir.style.display = m.bombLock === 2 ? "none" : "";
+      if (bombed) {
+        missileDir.style.transform = `rotate(${-(m.bombLockAngle - camYaw)}rad)`;
+        setText(missileTip, m.bombLock === 2 ? "" : "GET AWAY!");
+      } else if (m.missileLock) {
         const ang = m.missileLockAngle - camYaw;
         missileDir.style.transform = `rotate(${-ang}rad)`;
         const lp = m.players[m.localPlayerId];
@@ -3710,7 +3719,9 @@ export function createHud(controls: Controls): Hud {
                       ? tune.gunSwapTime
                       : ability === "launch"
                         ? FLEET.launchGap
-                        : tune.healFlagCooldown;
+                        : ability === "stickybomb"
+                          ? MOTO.stickCooldown
+                          : tune.healFlagCooldown;
         const left = Math.max(0, me.specialCd);
         // The grenade launcher loads one at a time: usable with any loaded, its ring fills toward the next one.
         const loaded = ability === "grenade" ? grenadesLeft(me) : 0;
@@ -3735,9 +3746,20 @@ export function createHud(controls: Controls): Hud {
                       ? "#8e2f4a"
                       : ability === "launch"
                         ? "#2f86c9"
-                        : "#2fd48c";
+                        : ability === "stickybomb"
+                          ? "#d93a80"
+                          : "#2fd48c";
+        // The Dash Panther's sticky bomb, while its button's held: getting it onto somebody, or nobody close enough.
+        const sticking = ability === "stickybomb" && me.out <= 0 && me.lockHoldT > 0 && left <= 0;
+        const stuckOn = sticking && me.lockTarget >= 0;
         const label =
-          ability === "grenade"
+          ability === "stickybomb"
+            ? stuckOn
+              ? "<small>STAY</small>CLOSE"
+              : sticking
+                ? "<small>GET</small>CLOSER"
+                : "<small>HOLD: STICK</small>BOMB"
+            : ability === "grenade"
             ? `GRENADE<small class="fc-gpips">${"●".repeat(loaded)}${"○".repeat(Math.max(0, tune.grenadeVolley - loaded))}</small>`
             : ability === "roar"
               ? "ROAR"
@@ -3765,9 +3787,10 @@ export function createHud(controls: Controls): Hud {
           ability === "grenade"
             ? Math.round((1 - Math.min(1, (left - (tune.grenadeVolley - 1 - loaded) * each) / each)) * 360)
             : Math.round((1 - Math.min(1, guard ? me.bladeMendT / tune.guardRegen : left / cdMax)) * 360);
-        paintBtn(specialBtn, me.aaShots > 0 ? "#e8455b" : flaresOn ? "#ffb347" : ready ? col : `conic-gradient(${col} ${fill}deg, #8fa3b8 ${fill}deg)`);
+        const stickFill = Math.round(Math.min(1, me.lockT / MOTO.stickTime) * 36) * 10;
+        paintBtn(specialBtn, stuckOn ? `conic-gradient(#a6d62e ${stickFill}deg, ${col} ${stickFill}deg)` : me.aaShots > 0 ? "#e8455b" : flaresOn ? "#ffb347" : ready ? col : `conic-gradient(${col} ${fill}deg, #8fa3b8 ${fill}deg)`);
         // Turret up and LOCKED on (or active flares): pulse the button.
-        specialBtn.classList.toggle("salvo", salvoReady || flaresOn);
+        specialBtn.classList.toggle("salvo", salvoReady || flaresOn || stuckOn);
         specialBtn.classList.toggle("gren", ability === "grenade");
         specialBtn.classList.toggle("guard", guard);
         const bash = left <= 0;
@@ -3931,6 +3954,17 @@ export function createHud(controls: Controls): Hud {
         const loaded = Math.round((1 - Math.min(1, left / tune.bashCooldown)) * 36) * 10;
         thrLook = left > 0 ? `<small>BASH</small><b>${Math.ceil(left)}</b>` : "BASH";
         thrBg = left > 0 ? `conic-gradient(#c96838 ${loaded}deg, #8fa3b8 ${loaded}deg)` : "#c96838";
+      } else if (isMoto(me)) {
+        // The motorcycle's: the rounds in the pistol it rides with, or in both when it stands still.
+        const dual = dualWielding(me);
+        if (me.reloadT > 0) {
+          const loaded = Math.round((1 - me.reloadT / MOTO.reload) * 36) * 10;
+          thrLook = "<small>PISTOLS</small>RELOAD";
+          thrBg = `conic-gradient(#6a48e0 ${loaded}deg, #8fa3b8 ${loaded}deg)`;
+        } else {
+          thrLook = dual ? `<small>PISTOLS</small>${me.clipB} | ${me.clipA}` : `<small>PISTOL</small>${me.clipA}/${MOTO.clip}`;
+          thrBg = "#6a48e0";
+        }
       } else if (me.def.weapon === "sword") {
         thrLook = "SWORD";
         thrBg = "#3f9e57";
@@ -3958,7 +3992,7 @@ export function createHud(controls: Controls): Hud {
         shownThrow = thrLook;
         thr.innerHTML = thrLook;
         badge(thr);
-        thr.classList.toggle("fly", flyer || !!me.def.ship || me.def.id === "mammoth" || me.def.weapon === "sniper");
+        thr.classList.toggle("fly", flyer || !!me.def.ship || me.def.id === "mammoth" || me.def.weapon === "sniper" || isMoto(me));
       }
       if (jumpBg !== shownJumpBg) paintBtn(jump, (shownJumpBg = jumpBg));
       if (thrBg !== shownThrowBg) paintBtn(thr, (shownThrowBg = thrBg));

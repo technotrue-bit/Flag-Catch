@@ -301,7 +301,8 @@ describe("the jump's arc", () => {
 
 describe("aim assist", () => {
   function setup(angle: number, dist = 10): { m: Match; me: P; foe: P } {
-    const m = quiet();
+    // (A rider that throws: the panther's pistols aim themselves.)
+    const m = quiet("croc");
     const me = m.players[0];
     const [x, z] = flatSpot();
     place(me, x, z);

@@ -57,7 +57,7 @@ export const DELTA_BASES = 48;
 
 const SNAP_MAGIC = 0x4650; // "FP"
 /** v2: v1.1 bigger maps (5 Conquest points, Horde center base); older peers reject cleanly. */
-const SNAP_VER = 9;
+const SNAP_VER = 10;
 const CKPT_MAGIC = 0x4643; // "FC"
 /** v3: v1.1 bigger maps. A v2 save holds positions on the old islands, so it is refused (fresh match) rather than loaded. */
 const CKPT_VER = 3;
@@ -518,6 +518,9 @@ function writeMeRecord(w: BinWriter, p: Player): void {
     w.u16(Math.round(p.shipHp * 100));
     w.u16(Math.round(p.shipMax * 100));
   }
+  // The Dash Panther's pistols (v10): rounds in each, and how long till they're loaded, in steps.
+  w.u8(p.clipA | (p.clipB << 4));
+  w.u8(Math.round(p.reloadT / STEP));
 }
 
 function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
@@ -626,6 +629,8 @@ function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
           shipMax: r.u16() / 100,
         }
       : { launchT: 0, recallT: 0 };
+  const clips = r.u8();
+  const reloadT = r.u8() * STEP;
   return {
     x,
     y,
@@ -723,6 +728,9 @@ function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
     closePitch,
     craft,
     ...ship,
+    clipA: clips & 15,
+    clipB: clips >> 4,
+    reloadT,
   };
 }
 

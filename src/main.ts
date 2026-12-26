@@ -7,7 +7,7 @@
  */
 import * as THREE from "three";
 import { flatTexture, readTextureLimits, worldTexture } from "./texfilter";
-import { ANIMALS, ANIMAL_IDS, canBoost, flies, isHeli, isMedicAnimal, lookOf } from "./animals";
+import { ANIMALS, ANIMAL_IDS, canBoost, flies, isHeli, isMedicAnimal, lookOf, shunsWater } from "./animals";
 import { DeckAim, FLEET, HELI, JETS, gunRange, gunSpot, isCarrier, jetsLeft, shellPath, shellTime, shipHearts } from "./carrier";
 import { CRAFT_NEAR, DeckCam, type DeckEye, SHIP_VIEW, WATCH } from "./deckcam";
 import { LandRing, ShellDots, ringPaint } from "./landring";
@@ -29,6 +29,8 @@ import { Surface, TireCoat, Tracks, sprayStyle, wheelThrow } from "./spray";
 import { DustPuffs, DustRings, RingKind, SPIN_WRAP } from "./wash";
 import { WAKE_WRAP, Wakes } from "./wake";
 import { BASH_LOOK, MECH_STILL, MechBody, type MechPose, SLASH_TIME, SMASH_AT, SMASH_LOOK, mechPose, smashPath } from "./mechpose";
+import { MOTO, dualWielding, isMoto, pistolTargets } from "./moto";
+import { MotoBody, motoPose } from "./motopose";
 import { type SmokeCloud, SmokeScreens } from "./smoke";
 import { type CoverSpot, CoverPads } from "./cover";
 import { matchCard } from "./loadcard";
@@ -40,7 +42,7 @@ import { createControls, flyStick, heliStick, keyBinds, padBinds, reverseStick, 
 import { type Action, keyLabel, padLabel } from "./binds";
 import { frameGap, ActionBuffer, SpeculativeDedup, latencyProfile } from "./latency";
 import { GrenadeTrigger, type GrenadeShot } from "./grenadetrigger";
-import { type AnimalRig, buildAnimal, FACE_BLINK, FACE_HAPPY, keepAnimalLook, prepareAnimal, setCoat, setInkScale, TIRE_COLOR, TREAD_GAP } from "./critters";
+import { type AnimalRig, BIKE, buildAnimal, FACE_BLINK, FACE_HAPPY, keepAnimalLook, prepareAnimal, setCoat, setInkScale, TIRE_COLOR, TREAD_GAP } from "./critters";
 import { Exhaust } from "./exhaust";
 import { Crowd, TOKEN_RANGE } from "./crowd";
 import { CapsuleShadows, FLAG_DARK, SHADOW_RUN, SHADOW_X, SHADOW_Z } from "./capsule";
@@ -494,6 +496,12 @@ interface PlayerView {
   bladeV?: number;
   /** The Mech Frog: its weight (springs) and pose, and the swing (n 2 is the spinning smash) or bash under way. */
   mech?: { body: MechBody; pose: MechPose };
+  /** The Dash Panther: what its rider and its wheels are in the middle of, and whether it was hovering last frame. */
+  moto?: MotoBody;
+  hovering?: boolean;
+  /** Somebody's sticky bomb on it, and seconds to its light's next blink. */
+  stuck?: THREE.Object3D;
+  stuckBlink?: number;
   slash?: { t: number; n: number };
   bashAt?: number;
   /** Its raised shield: the barrier, how far out it is (0 to 1, sprung), a hit's flash, and how long it shows it was hit. */
@@ -807,6 +815,8 @@ const tracerMats = TRACERS.map((c) => new THREE.MeshBasicMaterial({ color: c }))
 const sniperMat = new THREE.MeshBasicMaterial({ color: "#fff6d8" });
 // The Night Bat's: its belly turret's tracers, hot red and orange, and the sniping gun's big shell.
 const bellyMats = ["#ff5a2e", "#ff8a2e", "#ffd23d"].map((c) => new THREE.MeshBasicMaterial({ color: c }));
+// The Dash Panther's pistols': lime from one, pink from the other.
+const pistolMats = ["#d8ff5a", "#ff86bd"].map((c) => new THREE.MeshBasicMaterial({ color: c }));
 const bigShotMat = new THREE.MeshBasicMaterial({ vertexColors: true });
 // A white-hot round nose burning back to a thin red tail: down the scope you see it from right behind, end on, where a
 // box like the tracers' would be a square.
@@ -1379,7 +1389,7 @@ let blankTex: THREE.DataTexture | null = null;
 function warmShaders(): void {
   if (!warmers) {
     warmers = new THREE.Group();
-    const mats = [fireMat, bombMat, grenadeMat, ...tracerMats, ...bellyMats, sniperMat, heavyMat, bigShotMat, ...Object.values(nukeMats), netRopeMat, netRimMat, netWeightMat, smokeScreens.material, ...coverPads.materials, ...confettiMats, shieldMat, starMat, boltMat, warnMat, dizzyMat, haloMat, arrowMat];
+    const mats = [fireMat, bombMat, grenadeMat, ...tracerMats, ...bellyMats, ...pistolMats, sniperMat, heavyMat, bigShotMat, ...Object.values(nukeMats), netRopeMat, netRimMat, netWeightMat, smokeScreens.material, ...coverPads.materials, ...confettiMats, shieldMat, starMat, boltMat, warnMat, dizzyMat, haloMat, arrowMat];
     for (const m of mats) warmers.add(new THREE.Mesh(starGeo, m));
     // Missiles: each side's paint, glow and streak.
     for (const o of missileWarmers(missileGeo, MISSILE_LEN)) warmers.add(o);
@@ -1445,8 +1455,8 @@ function makeView(animal: string, team: number, me: boolean): PlayerView {
   // own, and so only your animal lights up.
   const shade: ShadeUniform = { value: new THREE.Vector2(1, 1) };
   // The bomber's paint is so dark that the usual warmth turned it from gunmetal to gold, so it gets a fifth of it (as
-  // does the Shark Carrier's gray).
-  const mats = ownShade(rig.root, shade, me ? (animal === "bat" || FLEET_MODELS.has(animal) ? BOMBER_GLOW : ME_GLOW) : undefined);
+  // does the Shark Carrier's gray, and the Dash Panther's motorcycle).
+  const mats = ownShade(rig.root, shade, me ? (animal === "bat" || animal === "panther" || FLEET_MODELS.has(animal) ? BOMBER_GLOW : ME_GLOW) : undefined);
   const view: PlayerView = { rig, ring, animal, bank: 0, spin: 0, badge, squash: 0, cheer: 0, grounded: true, fallVy: 0, lastSpeed: 0, lean: 0, turn: 0, accel: 0, treads: new Float32Array((rig.wheels.length || (animal === "sharkheli" || (ANIMALS[animal] && isHeli(ANIMALS[animal])) ? 1 : 0)) * 3).fill(NaN), coat: rig.wheels.length ? new TireCoat(rig.wheels, TIRE_COLOR) : null, casters, casting: false, key: `${animal}:${team}`, shown: true, shade, mats: [...mats] };
   if (me) {
     const halo = new THREE.Mesh(haloGeo, haloMat);
@@ -2017,7 +2027,9 @@ function humanInput(): Input {
   if (grenadeShot) lastGrenadeShot = grenadeShot;
   // The Mech Frog's SHIELD goes up while it's held; the bash is a slide up from there (or FIRE, see sim.ts swingSword).
   const shielder = me.def.ability === "shieldbash";
-  const rawSpecial = me.def.ability === "grenade" ? grenadeShot !== null : shielder ? controls.bashQueued : controls.specialQueued;
+  // The Dash Panther's sticky BOMB goes on while it's held, beside a rival (moto.ts): there's no press to it.
+  const sticker = me.def.ability === "stickybomb";
+  const rawSpecial = me.def.ability === "grenade" ? grenadeShot !== null : shielder ? controls.bashQueued : !sticker && controls.specialQueued;
   const rawTower = controls.towerQueued;
   const rawDiveEdge = controls.diveQueued;
   const rawFlagToss = controls.flagTossQueued;
@@ -2177,7 +2189,7 @@ function humanInput(): Input {
     // A plane has nothing to dive with: the Dive key and button boost it (and so does its own BOOST button).
     // The Mech Frog changes form on a press, however short.
     dive: !diveBomb && !planeBoost && (controls.dive || (!!me.def.leapForm && rawDiveEdge)),
-    guard: shielder && controls.specialDown,
+    guard: (shielder || sticker) && controls.specialDown,
     bomb,
     useItem,
     plant,
@@ -2951,6 +2963,55 @@ function handleEvents(silent = false): void {
         recoil(e.player, 1.2);
         fx.muzzle(e.x, e.y, e.z, match.players[e.player]?.heading ?? 0, 0.55);
         break;
+      case "pistol": {
+        // The Dash Panther's pistols: a flash at the muzzle, the arm kicked up, and a spent case flicked out.
+        if (near > 0.01) sfx.pistol(pan, mine ? 0.8 : near, e.hand > 0);
+        const rider = views[e.player];
+        if (rider?.rig.moto) (rider.moto ??= new MotoBody()).shot(e.hand, e.yaw, 0.02);
+        if (near > 0.01 || mine) {
+          fx.muzzle(e.x, e.y, e.z, e.yaw, 0.6);
+          if (Math.random() < 0.6) fx.burst(e.x - Math.sin(e.yaw) * 0.4, e.y + 0.1, e.z - Math.cos(e.yaw) * 0.4, ["#e0b13c", "#c9962a"], 1, 2.5, 6, 0.16);
+        }
+        break;
+      }
+      case "reload":
+        if (near > 0.01) sfx.pistolLoad(pan, mine ? 1 : near * 0.7);
+        // Two empty clips drop away.
+        if (near > 0.05 || mine) fx.burst(e.x, e.y, e.z, ["#343a4c", "#8d96aa"], 2, 1.6, 9, 0.24);
+        break;
+      case "stick": {
+        const foe = match.players[e.player];
+        // (Another phone isn't told how long it has to burn: it starts its own count.)
+        if (net?.role === "guest" && foe) foe.stickyT = MOTO.stickFuse;
+        if (near > 0.01) sfx.bombStick(pan, mine || e.by === mineId ? 1 : near);
+        fx.burst(e.x, e.y + 0.3, e.z, ["#ff5fa2", "#c9f25c", "#ffffff"], 12, 5, 6, 0.18);
+        if (silent) break;
+        if (e.by === mineId) {
+          hud.call("BOMB'S ON! GET CLEAR", "#c9f25c");
+          buzz([25, 25, 40]);
+        } else if (mine) {
+          hud.call("STICKY BOMB ON YOU!", "#ff4f5e");
+          hud.flash("rgba(255,79,94,.6)", 0.6);
+          buzz([60, 40, 60]);
+        }
+        break;
+      }
+      case "stickBoom": {
+        const foe = match.players[e.player];
+        if (net?.role === "guest" && foe) foe.stickyT = 0;
+        if (near > 0.01) sfx.bombBlow(pan, mine || e.by === mineId ? 1 : near);
+        fx.blast(e.x, e.y, e.z, false, 2.2);
+        fx.burst(e.x, e.y + 0.3, e.z, ["#ff5fa2", "#c9f25c", "#ffd166", "#ff6a2e", "#ffffff"], 30, 10, 11, 0.28);
+        if (mine) {
+          shake = Math.max(shake, 0.5);
+          buzz(140);
+        } else if (!silent && e.by === mineId) {
+          shake = Math.max(shake, 0.22);
+          floatAt(e.x, e.y + 1.7, e.z, foe?.def.ship ? "BOOM!" : "STUNNED!", "#c9f25c", "ko");
+          buzz([20, 20, 50]);
+        } else if (near > 0.4) shake = Math.max(shake, 0.12);
+        break;
+      }
       case "bash":
         if (near > 0.01) sfx.bash(pan, mine ? 1 : near);
         fx.burst(e.x, e.y + 0.5, e.z, ["#e6d4b3", "#ffd166", "#ffffff"], 22, 9, 10, 0.26);
@@ -3958,6 +4019,7 @@ function syncViews(t: number, dt: number): void {
       }
     }
     if (v.dome || p.guardOn) guardDome(v, p, !far && !tumbling, dt, mineId);
+    if (v.stuck || p.stickyT > 0) stuckBomb(v, p, !far && !tumbling, dt);
     if (far) continue;
     if (tumbling) {
       if (v.aura) v.aura.visible = false;
@@ -4043,6 +4105,10 @@ function syncViews(t: number, dt: number): void {
       // A plane skimming the sea roughs it up under it and leaves a wake (see jetWash).
       if (near && !brokenDown && p.out <= 0) jetWash(v, p, at, dist, dt);
       else v.wakeAt?.fill(NaN);
+    } else if (p.def.hover && p.medium === "water" && match.world.liquid !== "lava") {
+      // On its folded wheels, the motorcycle blows the water flat under it (see hoverWash).
+      v.treads.fill(NaN);
+      if (near && !brokenDown && p.out <= 0) hoverWash(v, p, at, dist, dt);
     } else if (r.wheels.length) {
       if (near && !brokenDown) wheelSpray(v, p, at, dist, dt);
       else v.treads.fill(NaN);
@@ -4441,6 +4507,8 @@ function syncViews(t: number, dt: number): void {
     const tracer = f.style === "tracer" || sniper || heavy || bigShot;
     // From the Night Bat's bomber: its rounds look their own.
     const bomber = tracer && match.players[f.owner]?.def.weapon === "belly";
+    // From the Dash Panther's pistols: short bright slugs.
+    const pistol = tracer && match.players[f.owner]?.def.weapon === "pistols";
     const jet = f.style === "jetmissile";
     const groundMissile = f.style === "groundmissile";
     const net = f.style === "net";
@@ -4467,6 +4535,8 @@ function syncViews(t: number, dt: number): void {
           ? buildShell(true)
           : bomber
           ? new THREE.Mesh(tracerGeo, bellyMats[f.id % bellyMats.length])
+          : pistol
+          ? new THREE.Mesh(tracerGeo, pistolMats[f.id % pistolMats.length])
           : tracer
           ? new THREE.Mesh(tracerGeo, tracerMats[f.id % tracerMats.length])
           : f.confetti
@@ -4479,6 +4549,10 @@ function syncViews(t: number, dt: number): void {
         }
         if (sniper && !bomber) m.scale.set(0.45, 0.45, 1);
         if (heavy) m.scale.set(0.75, 0.75, 1);
+        if (pistol) {
+          m.scale.set(0.6, 0.6, 1);
+          m.userData.life = f.life;
+        }
         mesh = m;
       }
       scene.add(mesh);
@@ -4545,9 +4619,9 @@ function syncViews(t: number, dt: number): void {
       if (tracer) {
         // A streak as long as the round goes in a tenth of a second, so the stream reads as lines of fire.
         // (No longer than it has flown, so a fresh one doesn't poke back through the jet.)
-        const flown = (bigShot || (sniper && bomber) ? tune.snipeLife : sniper ? tune.sniperLife : heavy ? HEAVY_LIFE : bomber ? tune.bellyLife : tune.minigunLife) - f.life;
+        const flown = (bigShot || (sniper && bomber) ? tune.snipeLife : sniper ? tune.sniperLife : heavy ? HEAVY_LIFE : bomber ? tune.bellyLife : pistol ? (mesh.userData.life as number) + 0.02 : tune.minigunLife) - f.life;
         const shell = bigShot || (sniper && bomber);
-        mesh.scale.z = Math.max(0.3, Math.min(bigShot ? 13 : sniper ? 9 : heavy ? 2.2 : 6, Math.hypot(f.vx, f.vy, f.vz) * Math.min(heavy ? 0.05 : bigShot ? 0.16 : 0.1, flown)));
+        mesh.scale.z = Math.max(0.3, Math.min(bigShot ? 13 : sniper ? 9 : heavy ? 2.2 : pistol ? 2.6 : 6, Math.hypot(f.vx, f.vy, f.vz) * Math.min(heavy ? 0.05 : bigShot ? 0.16 : 0.1, flown)));
         // A side gun's shell is a burning thing you can follow all the way down: never less than a few pixels across.
         if (shell) {
           const wide = bigShot ? 1.7 : 1.15;
@@ -4954,6 +5028,35 @@ function swimWake(v: PlayerView, p: Match["players"][number], at: { x: number; z
 }
 
 /**
+ * The Dash Panther's motorcycle hovering: a rippling patch of blown water under it, a curtain of fine spray thrown out
+ * from under both wheels, and droplets fanning out behind as it gets going.
+ */
+function hoverWash(v: PlayerView, p: Match["players"][number], at: { x: number; y: number; z: number; h: number }, dist: number, dt: number): void {
+  if (at.y - WATER_Y > 1.2) return;
+  const pace = Math.min(1, Math.abs(p.speed) / p.def.waterSpeed);
+  const sinH = Math.sin(at.h);
+  const cosH = Math.cos(at.h);
+  v.washSpin = ((v.washSpin ?? 0) + dt * (4 + 5 * pace)) % SPIN_WRAP;
+  dustRings.add(at.x, WATER_Y, at.z, UP, 1.7 + 0.5 * pace, 0.6 + 0.25 * pace, v.washSpin, WAKE_COLOR, RingKind.Water, at.h, 1 + 0.55 * pace);
+  const cloud = fx.amount * Math.max(0, 1 - dist / 50) * Math.max(0, 1 - dustPuffs.load * 0.7);
+  const wantMist = (7 + 15 * pace) * cloud * dt;
+  for (let n = Math.floor(wantMist) + (Math.random() < wantMist % 1 ? 1 : 0); n > 0; n--) {
+    const [side, wheel] = [Math.random() < 0.5 ? -1 : 1, Math.random() < 0.5 ? BIKE.front : BIKE.rear];
+    const out = (1.8 + 1.6 * pace) * (0.8 + Math.random() * 0.5) * side;
+    puffColor.copy(WAKE_COLOR).multiplyScalar(0.95 + Math.random() * 0.1);
+    dustPuffs.add(at.x + sinH * wheel + cosH * side * 0.5, WATER_Y + 0.08, at.z + cosH * wheel - sinH * side * 0.5, p.sx * 0.3 + cosH * out, 0.5 + Math.random() * 0.6, p.sz * 0.3 - sinH * out, 0.4, 1.1 + 0.9 * pace, 0.7 + Math.random() * 0.4, 0.42, puffColor);
+  }
+  const amount = fx.amount * Math.max(0, 1 - dist / 45) * Math.max(0, 1 - fx.load * 0.8);
+  const want = (6 + 34 * pace) * amount * dt;
+  for (let n = Math.floor(want) + (Math.random() < want % 1 ? 1 : 0); n > 0; n--) {
+    const side = (Math.random() < 0.5 ? -1 : 1) * (0.5 + Math.random() * 0.5);
+    const out = (1.4 + 2.2 * pace) * side;
+    sprayColor.copy(WAKE_COLOR).multiply(dustLight).multiplyScalar(0.9 + Math.random() * 0.2);
+    fx.spray(at.x - sinH * 1.1 + cosH * side * 0.55, WATER_Y + 0.1, at.z - cosH * 1.1 - sinH * side * 0.55, p.sx * 0.4 + cosH * out, 1.6 + 2.6 * pace * Math.random(), p.sz * 0.4 - sinH * out, 0.5, sprayColor, 0.17, 6, 1.6, 0.6, WATER_Y - 0.4);
+  }
+}
+
+/**
  * A plane's jet wash on the sea as it skims low: a frothy, rippling patch blown out behind it, a long streaky wake of
  * churned white water along its path, a stream of mist hanging over it, two plumes of spray thrown out to the sides
  * and droplets kicked up behind. All of it stronger the lower and faster it
@@ -5153,6 +5256,65 @@ function mechFrog(v: PlayerView, p: Match["players"][number], t: number, dt: num
 }
 
 /**
+ * The Dash Panther on its motorcycle: which pistols are out and where they point, how it leans out to shoot, the bomb
+ * held out at whoever it's beside, and its wheels folding flat over water (see motopose.ts).
+ */
+function motorcycle(v: PlayerView, p: Match["players"][number], t: number, dt: number): void {
+  const body = (v.moto ??= new MotoBody());
+  const up = p.out <= 0;
+  // Over water, and on through a hop off it, till it comes down on land. (Lava it only ever falls in.)
+  if (p.medium === "water") v.hovering = match.world.liquid !== "lava" && up;
+  else if (p.medium === "land" && p.onSurface) v.hovering = false;
+  const hover = !!v.hovering;
+  if (hover !== body.hover) {
+    body.hover = hover;
+    const near = distanceGain(Math.hypot(p.x - camera.position.x, p.z - camera.position.z));
+    if (phase === "play" && near > 0.05) sfx.hoverFold(hover, 0, v.me ? 1 : near);
+  }
+  const foe = p.lockTarget >= 0 && p.lockHoldT > 0 ? match.players[p.lockTarget] : undefined;
+  body.step({
+    heading: p.heading,
+    speed: p.speed,
+    dual: phase === "play" && up && dualWielding(p),
+    reloadT: p.reloadT,
+    reload: MOTO.reload,
+    hover,
+    bomb: foe && foe.out <= 0 ? Math.atan2(foe.x - p.x, foe.z - p.z) : null,
+    bombed: Math.min(1, p.lockT / MOTO.stickTime),
+    limp: !up || p.stun > 0,
+    t,
+  }, dt);
+  motoPose(v.rig, body, p.heading, t);
+  // Folded flat, the wheels whirl like fans, moving or not.
+  if (body.fold.x > 0.05) for (const w of v.rig.wheels) w.rotation.x += body.fold.x * 16 * dt;
+}
+
+/** A sticky bomb riding on somebody: on their back where they (and whoever put it there) can see it, blinking faster and faster. */
+function stuckBomb(v: PlayerView, p: Match["players"][number], show: boolean, dt: number): void {
+  if (net?.role === "guest" && p.stickyT > 0) p.stickyT = Math.max(0, p.stickyT - dt);
+  if (p.stickyT <= 0 || p.out > 0 || !show) {
+    if (v.stuck) v.stuck.visible = false;
+    return;
+  }
+  if (!v.stuck) {
+    const by = match.players[p.stickyBy];
+    v.stuck = prepareAnimal("panther", TEAMS[visTeam(by ? by.team : ((1 - p.team) as 0 | 1))].color).moto!.bomb.clone(true);
+    v.stuck.position.set(0, p.def.ship ? 2.6 : Math.min(1.5, v.rig.size.y * 0.52), p.def.ship ? -1.2 : -Math.min(0.85, v.rig.size.z * 0.42));
+    v.stuck.rotation.set(-0.5, Math.PI, 0);
+    v.rig.body.add(v.stuck);
+  }
+  const k = 1 - p.stickyT / MOTO.stickFuse;
+  v.stuckBlink = (v.stuckBlink ?? 0) - dt;
+  if (v.stuckBlink <= 0) {
+    v.stuckBlink = 0.15 - 0.09 * k;
+    const at = drawn(p);
+    fx.burst(at.x, at.y + 1.3, at.z, ["#ff3b3b", "#ffd166"], 1, 1.5, 4, 0.16);
+  }
+  v.stuck.visible = true;
+  v.stuck.scale.setScalar(1.25 + k * 0.35 + Math.max(0, Math.sin(k * k * 45)) * 0.25);
+}
+
+/**
  * The Dozer Mammoth's exhaust: little grey puffs out of its stack while it drives, thicker as it pulls away or pushes
  * with the blade up, left hanging behind it to rise and thin out (see exhaust.ts). None while it sits still.
  */
@@ -5216,7 +5378,10 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
       ? Math.max(-0.42, Math.min(0.42, -turn * 0.05 + slide * 0.05))
       : plane
         ? Math.max(-0.85, Math.min(0.85, -turn * 0.26))
-        : Math.max(-0.45, Math.min(0.45, -turn * 0.15));
+        : r.moto
+          ? // A race bike goes right over into its turns.
+            Math.max(-0.75, Math.min(0.75, -turn * 0.24))
+          : Math.max(-0.45, Math.min(0.45, -turn * 0.15));
   springTo(spr, bankTo, dt, heli ? 30 : 70, 0.55);
   v.bank = spr.x;
   v.bankV = spr.v;
@@ -5322,6 +5487,9 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
     roll = (Math.sin(t * 1.3 + id) * 0.045 + Math.sin(t * 2.3 + id * 3) * 0.02) * still;
   } else if (r.style === "fly" && !p.onSurface) {
     y = Math.sin(t * 3 + id) * 0.15;
+  } else if (r.moto) {
+    // Its tires and forks soak up the bumps; hovering, it bobs on its cushion of air.
+    y = p.medium === "water" ? Math.sin(t * 3.1 + id) * 0.06 : Math.abs(Math.sin(t * 17 + id)) * 0.025 * moving;
   } else if (p.onSurface) {
     y = Math.abs(Math.sin(t * 14 + id)) * 0.07 * moving;
   }
@@ -5370,8 +5538,9 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
         celRz = arc * 0.28;
         break;
       case "panther":
-        celY = arc * 0.85;
-        celRz = c * Math.PI * 2;
+        // Up on the back wheel and once round on it.
+        celRx = -Math.min(1, arc * 1.5) * 0.85;
+        celRy = c * Math.PI * 2;
         break;
       case "bunny":
         celY = arc * 1.35;
@@ -5483,6 +5652,7 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   }
 
   if (r.mech) mechFrog(v, p, t, dt);
+  if (r.moto) motorcycle(v, p, t, dt);
   if (r.blade) dozer(v, p, t, dt);
   else for (const w of r.wheels) w.rotation.x += p.speed * dt * 2.5;
   if (r.rotors) {
@@ -6372,6 +6542,10 @@ function drawFrame(now: number): void {
   if (phase === "play" && !hud.paused && match.missileLock && missileBeepCd <= 0) {
     sfx.missileAlert();
     missileBeepCd = 0.42;
+  } else if (phase === "play" && !hud.paused && match.bombLock === 1 && missileBeepCd <= 0) {
+    // A motorcycle alongside, getting a sticky bomb onto you.
+    sfx.bombTick(0, 1.3, 0.2);
+    missileBeepCd = 0.3;
   }
   if (phase === "play") {
     watchLands();
@@ -6802,14 +6976,14 @@ try {
   // No store: the coach just runs.
 }
 /** Attacks of every kind, so the "fire" tip knows you've found your button. */
-const ATTACKS = new Set(["throw", "spray", "shotgun", "smg", "bash", "slash", "missiles", "grenade", "roar", "boom", "healBeam", "minigun", "dualMg", "groundMissile", "jetMissile", "sniper", "belly", "snipe"]);
+const ATTACKS = new Set(["throw", "spray", "shotgun", "smg", "bash", "slash", "missiles", "grenade", "roar", "boom", "healBeam", "minigun", "dualMg", "groundMissile", "jetMissile", "sniper", "belly", "snipe", "pistol"]);
 
 /** Specials of every kind, so the "special" tip knows you've used yours. */
 const SPECIALS = new Set(["grenade", "roar", "escortSpawn", "healFlagPlant", "turret", "flares", "gunSwap", "shieldBash"]);
 
 /** Something happened in the match: did it do what a tip asks? */
 function coachSaw(e: Match["events"][number], mineId: number, mt: 0 | 1): void {
-  if (net || (coach.finished && e.kind !== "craft")) return;
+  if (net || (coach.finished && e.kind !== "craft" && e.kind !== "stick")) return;
   const p = (e as { player?: number }).player;
   const tips: Tip[] = [];
   if (e.kind === "grab" && p === mineId) tips.push("grab");
@@ -6819,6 +6993,7 @@ function coachSaw(e: Match["events"][number], mineId: number, mt: 0 | 1): void {
   else if (e.kind === "hopBoost" && p === mineId) tips.push("hop");
   else if (e.kind === "dive" && p === mineId) tips.push("dive");
   else if (e.kind === "craft" && p === mineId) tips.push(e.how === "launch" ? "launch" : "aboard");
+  else if (e.kind === "stick" && e.by === mineId) tips.push("stick", "special");
   if (SPECIALS.has(e.kind) && p === mineId) tips.push("special");
   if (ATTACKS.has(e.kind) && p === mineId) tips.push("fire");
   let learned = false;
@@ -6870,7 +7045,9 @@ function updateAim(t: number): void {
   const me = myPlayer();
   const w = me.def.weapon;
   const can = phase === "play" && !hud.paused && settings.aimAssist && me.out <= 0 && me.def.cls !== "air" && w !== "bash" && w !== "sword" && w !== "shotgun" && w !== "mortar";
-  const a = can ? aimTarget(match, me) : null;
+  // The motorcycle's pistols pick their own rival, off to the side too.
+  const shotAt = can && w === "pistols" ? pistolTargets(match, me)[0] : undefined;
+  const a = w === "pistols" ? (shotAt ? { target: shotAt } : null) : can ? aimTarget(match, me) : null;
   aimMark.visible = !!a;
   if (!a) return;
   const at = drawn(a.target);
@@ -6908,17 +7085,19 @@ function showLock(me: Player): void {
     return;
   }
   const isNet = me.def.weapon === "net";
-  const progress = Math.min(1, me.lockT / (isNet ? tune.netLockTime : tune.jetLockTime));
+  const isBomb = isMoto(me);
+  const progress = Math.min(1, me.lockT / (isBomb ? MOTO.stickTime : isNet ? tune.netLockTime : tune.jetLockTime));
   hud.lockOn({
     x: viewRect.left + (projected.x * 0.5 + 0.5) * viewRect.width,
     y: viewRect.top + (-projected.y * 0.5 + 0.5) * viewRect.height,
     progress,
     locked: progress >= 1,
-    label: isNet ? (progress >= 1 ? "NET LOCKED" : "NET LOCK...") : undefined,
+    label: isBomb ? "STAY CLOSE" : isNet ? (progress >= 1 ? "NET LOCKED" : "NET LOCK...") : undefined,
   });
   if (progress < 1 && lockBeepCd <= 0) {
-    sfx.lockBeep(false);
-    lockBeepCd = isNet ? 0.26 : 0.2;
+    if (isBomb) sfx.bombTick(0, 1, progress);
+    else sfx.lockBeep(false);
+    lockBeepCd = isBomb ? 0.24 - 0.15 * progress : isNet ? 0.26 : 0.2;
   }
 }
 /**
@@ -7206,9 +7385,10 @@ function updateCoach(): void {
   coachView.ourFlagTaken = match.flags.some((f) => f.owner === mt && f.state === "carried");
   coachView.deckReady = up && !!me.def.ship && me.specialCd <= 0 && t > 7 && me.scopeT <= 0;
   coachView.flyingOut = up && me.craft > 0 && me.launchT <= 0 && me.carrying < 0;
-  coachView.specialReady = up && !!me.def.ability && !me.def.ship && me.specialCd <= 0 && t > 6 && rivalWithin(22);
+  coachView.specialReady = up && !!me.def.ability && !me.def.ship && !isMoto(me) && me.specialCd <= 0 && t > 6 && rivalWithin(22);
+  coachView.bombNear = up && isMoto(me) && me.specialCd <= 0 && t > 6 && rivalWithin(11);
   // A land rider wading, or a water rider crawling on land: a moment after it starts.
-  wetSince = up && me.def.cls === "land" && me.medium === "water" && !match.field.lava ? (wetSince < 0 ? t : wetSince) : -1;
+  wetSince = up && shunsWater(me.def) && me.medium === "water" && !match.field.lava ? (wetSince < 0 ? t : wetSince) : -1;
   coachView.deepWater = wetSince >= 0 && t - wetSince > 1.2;
   // The Mech Frog gets over land well enough on its own legs.
   drySince = up && me.def.cls === "water" && !me.def.leapForm && me.medium === "land" && me.speed > 1 ? (drySince < 0 ? t : drySince) : -1;
@@ -7237,7 +7417,7 @@ function updateCoach(): void {
 /** Your buttons' names for the tips, with the key or pad button when you're using one. */
 function coachNames(me: Player): ButtonNames {
   const ability = me.def.ability;
-  const special = ability === "grenade" ? "GRENADE" : ability === "roar" ? "ROAR" : ability === "escort" ? "ESCORT" : ability === "healflag" ? "HEAL FLAG" : ability === "aaturret" ? "TURRET" : ability === "flares" ? "FLARES" : ability === "shieldbash" ? "SHIELD" : ability === "gunswap" ? "SNIPER" : ability === "launch" ? "HELI" : "Your special";
+  const special = ability === "grenade" ? "GRENADE" : ability === "roar" ? "ROAR" : ability === "escort" ? "ESCORT" : ability === "healflag" ? "HEAL FLAG" : ability === "aaturret" ? "TURRET" : ability === "flares" ? "FLARES" : ability === "shieldbash" ? "SHIELD" : ability === "gunswap" ? "SNIPER" : ability === "launch" ? "HELI" : ability === "stickybomb" ? "BOMB" : "Your special";
   const tag = (a: Action, name: string) => {
     const d = controls.device;
     const code = d === "pad" ? padBinds()[a][0] : d === "keys" ? keyBinds()[a][0] : undefined;
@@ -7253,7 +7433,7 @@ function coachNames(me: Player): ButtonNames {
 }
 /** What your attack button says, for the "fire" tip. */
 function fireName(animal: string): string {
-  return animal === "lion" ? "SHOTGUN" : animal === "wolf" ? "SMG" : animal === "mammoth" ? "BASH" : animal === "raven" ? "MINIGUN" : animal === "parrot" ? "DUAL MG" : animal === "turtle" ? "SNIPE" : animal === "axolotl" ? "NET" : animal === "frog" ? "SWORD" : animal === "bat" ? "BELLY GUN" : "FIRE";
+  return animal === "lion" ? "SHOTGUN" : animal === "wolf" ? "SMG" : animal === "mammoth" ? "BASH" : animal === "raven" ? "MINIGUN" : animal === "parrot" ? "DUAL MG" : animal === "turtle" ? "SNIPE" : animal === "axolotl" ? "NET" : animal === "frog" ? "SWORD" : animal === "bat" ? "BELLY GUN" : animal === "panther" ? "PISTOLS" : "FIRE";
 }
 
 // ---- The golden acorn: each world's secret (see secret.ts). ----
@@ -8146,7 +8326,7 @@ function guestStep(n: GuestNet): void {
 
   // Local speculative audio/VFX for instant online action feel (deduped when host echoes).
   if (prof.speculativeFx && p.out <= 0 && p.stun <= 0) {
-    if (input.throwPressed && p.throwCd <= 0 && p.def.weapon !== "belly") {
+    if (input.throwPressed && p.throwCd <= 0 && p.def.weapon !== "belly" && !isMoto(p)) {
       if (p.def.weapon === "shotgun") {
         sfx.shotgun(0, 1);
         fx.burst(p.x, p.y + 0.6, p.z, CONFETTI, 10, 8, 7, 0.2);

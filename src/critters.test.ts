@@ -37,10 +37,12 @@ const box = (o: THREE.Object3D) => {
 // close-in gun, which turns on its own. The Night Bat rode nothing then: its bomber has two propellers, a belly
 // turret, a sniping gun and a glass dome that move or show through on their own. The Mech Frog is a jointed robot: each
 // of its 11 moving parts, its hips and its head are one draw. The Shark Carrier's hull, captain, two side fins, tail,
-// radar and deck gun move on their own, and its jets and helicopter leave the deck.)
+// radar and deck gun move on their own, and its jets and helicopter leave the deck. The Dash Panther's motorcycle, its
+// two wheels, the cat's upper body, head, tail and arms move on their own; its two pistols, bomb and hover glow are only
+// drawn while they're out.)
 const BEFORE: Record<string, number> = {
   lion: 6, penguin: 4, croc: 4, bird: 6, eagle: 4, mammoth: 8, wolf: 6,
-  shark: 9, goldfish: 9, panther: 4, flyfish: 4, bat: 9, frog: 13, axolotl: 5, raven: 2, turtle: 7, parrot: 5,
+  shark: 9, goldfish: 9, panther: 12, flyfish: 4, bat: 9, frog: 13, axolotl: 5, raven: 2, turtle: 7, parrot: 5,
 };
 
 describe("the cast", () => {

@@ -1010,8 +1010,9 @@ describe("team plans and specialties", () => {
       }
     }
     expect(waves).toBeGreaterThan(100);
-    // Before, three in four went in on their own.
-    expect(alone / attacks).toBeLessThan(0.68);
+    // Before, three in four went in on their own. (Some 0.68 over 80 matches since the Dash Panther's motorcycle, which
+    // hovers straight over the water the others go round.)
+    expect(alone / attacks).toBeLessThan(0.71);
   }, 600_000);
 
   it("a tie at the buzzer goes to overtime, and the next capture wins it", () => {
