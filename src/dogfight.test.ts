@@ -489,7 +489,7 @@ describe("a CPU plane after a person's bomber", () => {
     expect(pace(SKILLS.easy, "eagle") / pace(SKILLS.easy, "raven")).toBeGreaterThan(0.9);
   });
 
-  it("does none of it on Easy, even in a big battle, where Easy's pilots are nearly as sharp as Medium's", () => {
+  it("does none of it on Easy, even in a big battle, where Easy's pilots are sharper", () => {
     expect(rivalSkill("easy", 64).tactics).toBeGreaterThan(DOGFIGHT.witless);
     /** How far it has turned (rad) a moment after going by over your head: on Medium and Hard it flies straight on. */
     const turned = (difficulty: Match["difficulty"]) => {
