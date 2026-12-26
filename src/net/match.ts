@@ -26,10 +26,11 @@ export const ONLINE_MAX = 8;
  * Bumped to 7 for the Mech Frog's raised shield: a held button an older phone neither sends nor understands.
  * Bumped to 8 for the Night Bat's side gun: sniping, the two have to agree that it flies straight on and the stick aims.
  * Bumped to 9 for the Shark Carrier: a ship that keeps to the sea, and aircraft of its own that snapshots tell apart.
- * Bumped to 10 for the Dash Panther's motorcycle: the two have to agree on how fast it crosses water, and its pistols
+ * Bumped to 10 for the Big Rig Duck: its rocket, its horn and the riders it knocks over ride in snapshots and events.
+ * Bumped to 11 for the Dash Panther's motorcycle: the two have to agree on how fast it crosses water, and its pistols
  * and sticky bomb come in events an older phone would drop.
  */
-export const SETUP_VERSION = 10;
+export const SETUP_VERSION = 11;
 
 export interface Seat {
   team: Team;

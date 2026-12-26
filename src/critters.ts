@@ -47,6 +47,12 @@ export const BIKE = {
   wheel: 0.47, front: 0.95, rear: -0.93, frontWide: 0.46, rearWide: 0.58,
 } as const;
 
+/** The Big Rig Duck's truck: what moves on it (see AnimalRig.semi). */
+const SEMI_BITS = ["grill", "guns", "trailer", "rocket"] as const;
+type SemiBit = (typeof SEMI_BITS)[number];
+/** How far behind its middle the trailer is hitched, which it swings round. */
+const SEMI_HITCH = -0.72;
+
 const SHIP_BITS = ["tail", "radar", "jets", "heli"] as const;
 type ShipBit = (typeof SHIP_BITS)[number];
 
@@ -97,6 +103,14 @@ export interface AnimalRig {
    * on its deck, hidden while they're out. (Its deck gun is `closeGun`.)
    */
   ship?: Record<ShipBit, THREE.Object3D>;
+  /**
+   * The Big Rig Duck's truck: its bash grill, which punches out along z; its two machine guns, which kick back along z;
+   * its trailer, which swings round its hitch (rotate y) in turns; and the rocket in its tube on that, hidden while the
+   * next one loads.
+   */
+  semi?: Record<SemiBit, THREE.Object3D>;
+  /** Its axles, each both wheels in one: rotate x as it rolls (its `wheels` only mark where they meet the ground). */
+  axles?: THREE.Object3D[];
   /** How it moves, for the animator. */
   style: "ride" | "fly" | "swim";
   /** Where a carried flag rides. */
@@ -1055,6 +1069,8 @@ export function buildAnimal(id: string, team: string): AnimalRig {
     treads: master.treads?.length ? count("tread", master.treads.length) : undefined,
     exhaust: master.exhaust ? find("exhaust") : undefined,
     ship: master.ship ? (Object.fromEntries(SHIP_BITS.map((n) => [n, find(`ship_${n}`)])) as AnimalRig["ship"]) : undefined,
+    semi: master.semi ? (Object.fromEntries(SEMI_BITS.map((n) => [n, find(`semi_${n}`)])) as AnimalRig["semi"]) : undefined,
+    axles: master.axles?.length ? count("axle", master.axles.length) : undefined,
     style: master.style,
     flagMount: find("flagMount"),
   };
@@ -1097,6 +1113,8 @@ function makeAnimal(id: string, team: string): AnimalRig {
   const treads: THREE.Group[] = [];
   const exhaust = new THREE.Object3D();
   let ship: Record<ShipBit, THREE.Group> | undefined;
+  let semi: Record<SemiBit, THREE.Group> | undefined;
+  const axles: THREE.Group[] = [];
   let style: AnimalRig["style"] = "ride";
   const add = (...m: THREE.Object3D[]) => body.add(...m);
   const flap = (x: number, y: number, z: number, ...parts: THREE.Object3D[]) => {
@@ -1242,40 +1260,235 @@ function makeAnimal(id: string, team: string): AnimalRig {
       break;
     }
     case "bird": {
-      // Motorbike.
-      add(rbox("#3a6ea5", 0.46, 0.4, 1.55, 0, 0.75, 0, 0.12));
-      add(ball("#3a6ea5", 0.52, 0.36, 0.62, 0, 1.02, 0.32));
-      add(rbox(team, 0.12, 0.05, 0.6, 0, 1.2, 0.32, 0.02));
-      add(rbox(TIRE, 0.36, 0.14, 0.6, 0, 1.0, -0.35, 0.06));
-      add(limb(METAL, 0.05, [0.2, 0.6, -0.6], [0.24, 0.7, -1.0]));
-      add(limb(METAL, 0.05, [0, 0.6, 0.75], [0, 1.25, 0.62]));
-      add(limb(TIRE, 0.05, [-0.42, 1.27, 0.62], [0.42, 1.27, 0.62]));
-      add(ball("#fff4c2", 0.22, 0.2, 0.1, 0, 1.08, 0.72));
-      for (const z of [0.85, -0.85]) wheelAt(wheel(0, 0.45, z, 0.45, 0.26));
-      add(ball("#ffcf56", 0.92, 0.88, 0.88, 0, 1.45, -0.2));
-      add(ball("#fff0b3", 0.6, 0.56, 0.42, 0, 1.38, 0.1));
+      // A war semi, front to back: a spiked V of a ram plate for a bash grill, a machine gun over each front wheel, a
+      // long armored hood with a blower sticking out of it, a cab with a visor and a row of amber lights and the duck
+      // up through its roof, two tall chrome stacks, and behind a gap a short armored trailer, which swings round
+      // after the truck, with a rocket standing in its tube and a spare wheel on the back.
+      const BODY = "#5b6272";
+      const PLATE = "#3b3f4c";
+      const EDGE = "#7c8495";
+      const HAZARD = "#ffc23a";
+      const RUST = "#a2592f";
+      const DUCK = "#ffcf56";
+      const WING = "#f2b33d";
+      const BILL = "#ff9f1c";
+      const trailer = new THREE.Group();
+      trailer.position.set(0, 0, SEMI_HITCH);
+      /** Onto the trailer, given where on the whole truck. */
+      const tow = (...ms: THREE.Object3D[]) => {
+        for (const m of ms) {
+          m.position.z -= SEMI_HITCH;
+          trailer.add(m);
+        }
+      };
+
+      // Three axles, each both of its wheels as one draw, spinning together; empty wheels mark where each one meets the
+      // ground, for the spray and tracks it leaves (see spray.ts).
+      const axle = (z: number, x: number, r: number, w: number, towed = false) => {
+        const g = new THREE.Group();
+        g.position.set(0, r, z);
+        for (const s of [-1, 1]) {
+          for (const m of [...wheel(s * x, 0, 0, r, w, METAL).children] as THREE.Mesh[]) {
+            m.position.x += s * x;
+            g.add(lit(m));
+          }
+          // A spike on each hub.
+          g.add(lit(fine(finish(cone(DARK_STEEL, r * 0.2, 0.2, s * (x + w / 2 + 0.1), 0, 0, 0, 0, (-s * Math.PI) / 2, false), STEEL))));
+          const mark = new THREE.Group();
+          mark.position.set(s * x, r, z);
+          mark.userData.radius = r;
+          mark.userData.tread = w;
+          wheelAt(mark);
+        }
+        if (towed) tow(g);
+        else add(g);
+        axles.push(g);
+      };
+      axle(1.2, 0.7, 0.42, 0.32);
+      axle(-0.72, 0.68, 0.42, 0.42);
+      axle(-1.86, 0.68, 0.42, 0.42, true);
+
+      // The frame, and steps and a strapped-down fuel tank along each side.
+      add(rbox(CHASSIS, 0.8, 0.24, 2.9, 0, 0.58, 0.2, 0.05));
       for (const s of [-1, 1]) {
-        add(limb("#ff9f1c", 0.06, [s * 0.2, 1.1, -0.2], [s * 0.25, 0.85, 0.05]));
-        // Wings reach forward and wrap the grips, so they hold still.
-        add(ball("#f2b33d", 0.2, 0.46, 0.5, s * 0.44, 1.46, -0.12));
-        add(limb("#f2b33d", 0.1, [s * 0.44, 1.42, -0.02], [s * 0.4, 1.3, 0.52]));
-        add(ball("#f2b33d", 0.24, 0.22, 0.26, s * 0.4, 1.28, 0.62));
+        add(finish(rbox(DARK_STEEL, 0.26, 0.09, 0.98, s * 0.62, 0.44, 0.22, 0.03), STEEL));
+        add(finish(cyl(METAL, 0.19, 0.74, s * 0.62, 0.68, 0.22, Math.PI / 2), STEEL));
+        for (const z of [0.0, 0.44]) add(fine(cyl(PLATE, 0.2, 0.06, s * 0.62, 0.68, z, Math.PI / 2, 0, 0, false)));
+        add(...fender(BODY, s * 0.7, 0.42, 1.2, 0.5, 0.5, 0.44));
+        // Quarter fenders over the drive wheels.
+        add(...fender(PLATE, s * 0.68, 0.42, -0.72, 0.52, 0.46, 0.46, 0.7, 2.45));
       }
-      for (let k = -1; k <= 1; k++) add(ball("#f2b33d", 0.14, 0.12, 0.5, k * 0.12, 1.45, -0.72));
-      head.position.set(0, 1.98, -0.05);
-      head.add(ball("#ffcf56", 0.78, 0.72, 0.72));
-      head.add(cone("#ff9f1c", 0.11, 0.26, 0, -0.06, 0.42, Math.PI / 2));
-      eyes(head, 0.17, 0.06, 0.3, 0.12);
-      blush(head, 0.28, -0.1, 0.28);
-      head.add(ball(team, 0.82, 0.5, 0.82, 0, 0.17, -0.04));
-      // Goggles pushed up on the beanie: a navy frame and two blue lenses.
-      head.add(rbox("#2b3a55", 0.66, 0.08, 0.08, 0, 0.22, 0.32, 0.03));
+
+      // The hood, narrowing toward the top, with a tall chrome-framed grille, louvers down each side and a team stripe.
+      add(finish(plate(BODY, 1.02, 0.76, 1.12, 0, 1.06, 1.08, 0.84, 0.95), PAINT));
+      add(finish(rbox(METAL, 0.84, 0.66, 0.08, 0, 1.06, 1.63, 0.05), STEEL), rbox(PLATE, 0.72, 0.54, 0.05, 0, 1.06, 1.665, 0.03));
+      for (let k = -3; k <= 3; k++) add(block(METAL, 0.045, 0.5, 0.03, k * 0.1, 1.06, 1.7));
       for (const s of [-1, 1]) {
-        head.add(rbox("#2b3a55", 0.28, 0.2, 0.1, s * 0.15, 0.24, 0.38, 0.06));
-        head.add(ball("#7cc8ff", 0.22, 0.14, 0.04, s * 0.15, 0.24, 0.43, false));
+        for (let k = 0; k < 4; k++) {
+          const slat = block(PLATE, 0.03, 0.3, 0.09, s * 0.49, 1.08, 0.8 + k * 0.16);
+          slat.rotation.z = s * 0.12;
+          add(slat);
+        }
+        add(rbox(team, 0.13, 0.03, 1.0, s * 0.29, 1.45, 1.08, 0.01));
+        add(...lamp("#fff1c4", 0.1, s * 0.36, 1.4, 1.62));
       }
-      for (let k = 0; k < 3; k++) head.add(ball("#ff7a3d", 0.1, 0.24, 0.1, 0, 0.45 + k * 0.02, -0.08 - k * 0.11));
-      flagMount.position.set(0, 1.75, -0.85);
+      // The blower: a chrome box with a scoop, and pulleys in front.
+      add(finish(rbox(METAL, 0.32, 0.18, 0.42, 0, 1.52, 1.06, 0.04), STEEL));
+      add(finish(plate(PLATE, 0.36, 0.16, 0.34, 0, 1.67, 1.08, 1.15, 0.8, 0.06), 0));
+      add(fine(cyl("#14121d", 0.05, 0.04, -0.08, 1.69, 1.26, Math.PI / 2, 0, 0, false)), fine(cyl("#14121d", 0.05, 0.04, 0.08, 1.69, 1.26, Math.PI / 2, 0, 0, false)));
+      add(fine(finish(cyl(DARK_STEEL, 0.09, 0.05, 0, 1.5, 1.3, Math.PI / 2, 0, 0, false), STEEL)));
+
+      // The cab: doors with riveted plates, a windshield under a visor, amber lights along the roof's edge, open windows
+      // and a hatch the size of a duck.
+      add(finish(rbox(BODY, 1.32, 0.8, 1.02, 0, 1.08, 0.04, 0.08), PAINT));
+      add(finish(rbox(BODY, 1.26, 0.86, 0.16, 0, 1.64, -0.42, 0.06), PAINT));
+      for (const s of [-1, 1]) {
+        add(plate(PLATE, 0.08, 0.52, 0.8, s * 0.67, 1.06, 0.04, 1, 0.86));
+        add(rbox(team, 0.1, 0.13, 0.84, s * 0.665, 1.4, 0.04, 0.02));
+        for (const [y, z] of [[0.9, -0.26], [0.9, 0.34], [1.22, -0.24], [1.22, 0.32]] as const) add(fine(finish(ball(METAL, 0.05, 0.06, 0.06, s * 0.72, y, z, false), STEEL)));
+        add(limb(BODY, 0.055, [s * 0.58, 1.46, 0.52], [s * 0.54, 2.0, 0.36]));
+        add(rbox(BODY, 0.16, 0.12, 0.86, s * 0.53, 2.02, -0.02, 0.05));
+        add(fine(limb(DARK_STEEL, 0.02, [s * 0.62, 1.7, 0.5], [s * 0.86, 1.72, 0.54], false)));
+        add(finish(rbox(METAL, 0.06, 0.34, 0.15, s * 0.89, 1.7, 0.54, 0.03), STEEL));
+      }
+      const glass = rbox("#8fd0e8", 1.06, 0.48, 0.05, 0, 1.72, 0.45, 0.02);
+      glass.rotation.x = -0.28;
+      add(glass);
+      add(fine(rod(PLATE, 0.03, [0, 1.5, 0.54], [0, 1.94, 0.42])));
+      const visor = rbox(PLATE, 1.24, 0.07, 0.34, 0, 1.99, 0.54, 0.03);
+      visor.rotation.x = 0.3;
+      add(visor, rbox(BODY, 1.2, 0.12, 0.2, 0, 2.03, 0.36, 0.05));
+      for (const x of [-0.46, -0.23, 0, 0.23, 0.46]) add(finish(ball("#ffa62b", 0.11, 0.1, 0.12, x, 2.12, 0.4, false), LAMP));
+
+      // The stacks, cut off at a slant, with heat shields.
+      for (const s of [-1, 1]) {
+        add(finish(cyl(METAL, 0.08, 1.9, s * 0.6, 1.72, -0.62), STEEL));
+        add(finish(cyl(DARK_STEEL, 0.11, 0.86, s * 0.6, 1.5, -0.62), STEEL));
+        add(finish(cyl(METAL, 0.09, 0.18, s * 0.6, 2.7, -0.65, -0.4), STEEL), fine(cyl("#14121d", 0.065, 0.03, s * 0.6, 2.78, -0.69, -0.4, 0, 0, false)));
+      }
+      exhaust.position.set(0.6, 2.84, -0.69);
+      // The hitch, and the hoses to the trailer, red and yellow.
+      add(finish(cyl(DARK_STEEL, 0.36, 0.08, 0, 0.78, SEMI_HITCH), STEEL));
+      for (const s of [-1, 1]) add(fine(limb(s < 0 ? "#e8455b" : HAZARD, 0.025, [s * 0.16, 1.5, -0.5], [s * 0.2, 1.12, -0.86], false)), fine(limb(s < 0 ? "#e8455b" : HAZARD, 0.025, [s * 0.2, 1.12, -0.86], [s * 0.16, 1.24, -1.12], false)));
+
+      // The trailer: a low armored box with rust-colored plates, a team band round its top and spikes along its sides.
+      tow(rbox(CHASSIS, 0.7, 0.16, 1.9, 0, 0.8, -1.5, 0.04));
+      tow(rbox(PLATE, 1.4, 0.6, 1.36, 0, 1.12, -1.84, 0.06));
+      tow(rbox(team, 1.46, 0.15, 1.42, 0, 1.38, -1.84, 0.04));
+      for (const s of [-1, 1]) {
+        for (const [z, c] of [[-1.5, BODY], [-2.17, RUST]] as const) {
+          tow(plate(c, 0.08, 0.4, 0.6, s * 0.72, 1.08, z, 1, 0.92));
+          for (const [dy, dz] of [[-0.12, -0.21], [-0.12, 0.21], [0.1, -0.21], [0.1, 0.21]] as const) tow(fine(finish(ball(METAL, 0.05, 0.05, 0.05, s * 0.77, 1.08 + dy, z + dz, false), STEEL)));
+        }
+        for (const z of [-1.34, -1.68, -2.02, -2.36]) tow(finish(cone(METAL, 0.05, 0.22, s * 0.82, 1.38, z, 0, 0, (-s * Math.PI) / 2), STEEL));
+        tow(...lamp("#ff3b3b", 0.07, s * 0.52, 0.96, -2.55, true));
+        // The landing legs behind the hitch, folded up.
+        tow(fine(rod(DARK_STEEL, 0.05, [s * 0.5, 0.84, -1.22], [s * 0.5, 0.5, -1.22])), fine(cyl(DARK_STEEL, 0.1, 0.04, s * 0.5, 0.47, -1.22)));
+        // Mud flaps, striped like a hazard sign.
+        tow(rbox(TIRE, 0.42, 0.38, 0.04, s * 0.66, 0.42, -2.42, 0.02));
+        for (const k of [-1, 0, 1]) {
+          const stripe = block(HAZARD, 0.07, 0.32, 0.02, s * 0.66 + k * 0.13, 0.43, -2.45);
+          stripe.rotation.z = 0.5;
+          tow(stripe);
+        }
+      }
+      // The rocket's tube, ringed in yellow, with braces; and an ammo crate and a drum strapped down behind it.
+      const T = -1.5;
+      tow(finish(cyl(DARK_STEEL, 0.31, 0.34, 0, 1.58, T), STEEL), cyl(HAZARD, 0.325, 0.09, 0, 1.72, T), cyl("#14121d", 0.26, 0.02, 0, 1.765, T, 0, 0, 0, false));
+      for (const a of [0.8, 2.35, 3.95, 5.5]) tow(fine(rod(PLATE, 0.04, [Math.sin(a) * 0.3, 1.66, T + Math.cos(a) * 0.3], [Math.sin(a) * 0.52, 1.44, T + Math.cos(a) * 0.44])));
+      tow(rbox(RUST, 0.52, 0.28, 0.38, -0.36, 1.58, -2.24, 0.04), fine(rbox(HAZARD, 0.54, 0.05, 0.4, -0.36, 1.62, -2.24, 0.02)));
+      tow(finish(cyl(BODY, 0.19, 0.5, 0.36, 1.63, -2.22, 0, 0, Math.PI / 2), PAINT));
+      for (const x of [0.22, 0.5]) tow(fine(cyl(EDGE, 0.2, 0.04, x, 1.63, -2.22, 0, 0, Math.PI / 2, false)));
+      // The spare, hung on the back.
+      for (const m of [...wheel(0.0001, 0, 0, 0.31, 0.2, METAL).children] as THREE.Mesh[]) {
+        m.position.applyAxisAngle(UP, Math.PI / 2);
+        m.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(UP, Math.PI / 2));
+        m.position.add(new THREE.Vector3(0, 1.08, -2.6));
+        tow(lit(m));
+      }
+
+      // The bash grill: two thick plates in a V, hazard-striped along the bottom, spikes, a bar across the top. It
+      // punches out as the truck bashes (main.ts).
+      const grill = new THREE.Group();
+      grill.position.set(0, 0, 1.8);
+      for (const s of [-1, 1]) {
+        const wing = plate(EDGE, 0.98, 0.8, 0.14, s * 0.43, 0.7, 0.08, 1, 1, -0.1);
+        wing.rotation.y = s * 0.4;
+        finish(wing, STEEL);
+        const lip = finish(rbox(PLATE, 1.0, 0.12, 0.2, s * 0.43, 0.3, 0.11, 0.03), 0);
+        lip.rotation.y = s * 0.4;
+        grill.add(wing, lip);
+        for (let k = 0; k < 3; k++) {
+          const x = 0.16 + k * 0.27;
+          const band = block(HAZARD, 0.1, 0.3, 0.02, s * x, 0.52, 0.32 - x * 0.42);
+          band.rotation.set(0, s * 0.4, 0.55);
+          grill.add(band);
+        }
+        for (const [x, y] of [[0.3, 0.88], [0.7, 0.88], [0.5, 0.62]] as const) grill.add(finish(cone(METAL, 0.08, 0.34, s * x, y, 0.38 - x * 0.42, Math.PI / 2, 0, -s * 0.2), STEEL));
+        grill.add(finish(limb(DARK_STEEL, 0.05, [s * 0.04, 1.14, 0.2], [s * 0.86, 1.14, -0.13]), STEEL));
+        for (const x of [0.2, 0.5, 0.8]) grill.add(fine(finish(limb(DARK_STEEL, 0.03, [s * x, 1.14, 0.16 - x * 0.36], [s * x, 0.94, 0.2 - x * 0.42], false), STEEL)));
+        // The arms it slides on.
+        grill.add(finish(limb(DARK_STEEL, 0.07, [s * 0.34, 0.56, -0.62], [s * 0.34, 0.6, 0.04]), STEEL));
+      }
+      grill.add(finish(cone(METAL, 0.11, 0.46, 0, 0.74, 0.5, Math.PI / 2), STEEL));
+
+      // The two machine guns, side by side over the front wheels, with their ammo boxes; they kick back as they fire.
+      const guns = new THREE.Group();
+      guns.position.set(0, 1.24, 1.26);
+      for (const s of [-1, 1]) {
+        add(cyl(PLATE, 0.09, 0.26, s * 0.7, 1.06, 1.18));
+        guns.add(rbox(PLATE, 0.22, 0.22, 0.52, s * 0.7, 0.02, -0.04, 0.04));
+        guns.add(finish(cyl(DARK_STEEL, 0.085, 0.44, s * 0.7, 0.03, 0.4, Math.PI / 2), STEEL));
+        guns.add(finish(limb("#2f3340", 0.048, [s * 0.7, 0.03, 0.5], [s * 0.7, 0.03, 0.92]), STEEL));
+        guns.add(finish(cyl("#2f3340", 0.072, 0.12, s * 0.7, 0.03, 0.98, Math.PI / 2), STEEL));
+        guns.add(rbox(team, 0.13, 0.2, 0.28, s * 0.88, 0.0, -0.06, 0.03));
+        for (let k = 0; k < 3; k++) guns.add(block(HAZARD, 0.05, 0.05, 0.05, s * 0.8, 0.12 + (k === 1 ? 0.03 : 0), -0.12 + k * 0.07));
+      }
+
+      // The rocket standing in its tube (main.ts hides it while the next one loads).
+      const missile = new THREE.Group();
+      missile.position.set(0, 1.72, T - SEMI_HITCH);
+      missile.add(cyl(WHITE, 0.2, 0.5, 0, 0.12, 0), cyl("#e8455b", 0.21, 0.08, 0, 0.26, 0), cone("#e8455b", 0.2, 0.36, 0, 0.55, 0));
+      for (let k = 0; k < 4; k++) {
+        const fin = rbox("#e8455b", 0.04, 0.2, 0.16, 0, -0.04, 0, 0.015);
+        fin.position.add(new THREE.Vector3(Math.sin((k * Math.PI) / 2) * 0.23, 0, Math.cos((k * Math.PI) / 2) * 0.23));
+        fin.rotation.y = (k * Math.PI) / 2;
+        missile.add(fin);
+      }
+      semi = { grill, guns, trailer, rocket: missile };
+      for (const [name, g] of Object.entries(semi)) {
+        g.name = `semi_${name}`;
+        (g === missile ? trailer : body).add(g);
+      }
+
+      // The duck: a plump yellow body in the cab, wings on a big wheel, and a trucker's cap in its team's color.
+      add(ball(DUCK, 0.84, 0.86, 0.74, 0, 1.7, -0.06));
+      add(ball("#fff0b3", 0.54, 0.56, 0.32, 0, 1.66, 0.18));
+      add(ring(TIRE, 0.25, 0, 1.66, 0.3, 1.05, true));
+      for (const s of [-1, 1]) {
+        add(ball(WING, 0.2, 0.44, 0.42, s * 0.42, 1.74, -0.06));
+        add(limb(WING, 0.1, [s * 0.42, 1.72, 0.02], [s * 0.3, 1.7, 0.24]));
+        add(ball(WING, 0.2, 0.18, 0.2, s * 0.25, 1.72, 0.28));
+      }
+      head.position.set(0, 2.36, 0.02);
+      head.add(ball(DUCK, 0.84, 0.78, 0.78));
+      // A broad flat bill, the lower half a shade darker.
+      head.add(ball(BILL, 0.54, 0.12, 0.48, 0, -0.07, 0.5));
+      head.add(ball(BILL, 0.3, 0.18, 0.26, 0, -0.01, 0.38));
+      head.add(ball("#e8820f", 0.44, 0.09, 0.36, 0, -0.155, 0.46));
+      for (const s of [-1, 1]) head.add(ball("#8a4a10", 0.035, 0.03, 0.05, s * 0.07, 0.005, 0.56, false));
+      setFace(head, { mouth: -0.2 });
+      eyes(head, 0.2, 0.09, 0.33, 0.13);
+      blush(head, 0.31, -0.1, 0.28);
+      head.add(ball(team, 0.9, 0.5, 0.88, 0, 0.23, -0.05));
+      head.add(ball(WHITE, 0.52, 0.36, 0.24, 0, 0.35, 0.27));
+      const brim = ball(team, 0.64, 0.07, 0.5, 0, 0.31, 0.5);
+      brim.rotation.x = -0.18;
+      head.add(brim);
+      head.add(ball(HAZARD, 0.17, 0.15, 0.05, 0, 0.42, 0.38, false));
+      head.add(ball(WHITE, 0.09, 0.07, 0.09, 0, 0.49, -0.05, false));
+      flagMount.position.set(0, 1.75, -2.2 - SEMI_HITCH);
+      trailer.add(flagMount);
       break;
     }
     case "eagle": {
@@ -2612,7 +2825,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
     default:
       return makeAnimal("lion", team);
   }
-  body.add(flagMount);
+  if (!flagMount.parent) body.add(flagMount);
   body.name = "body";
   head.name = "head";
   flagMount.name = "flagMount";
@@ -2633,6 +2846,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
   wheels.forEach((w, i) => (w.name = `wheel${i}`));
   rotors.forEach((r, i) => (r.name = `rotor${i}`));
   props.forEach((r, i) => (r.name = `prop${i}`));
+  axles.forEach((g, i) => (g.name = `axle${i}`));
   // (Not up through a hard helmet, nor on top of a mane or a sleek panther.)
   if (FURRY.has(id) && !HARD_HATS.has(id) && id !== "lion" && id !== "panther") tuft(head, team);
   // How soft each part is and the shade the parts cast on each other, worked out over the whole animal at rest
@@ -2655,6 +2869,8 @@ function makeAnimal(id: string, team: string): AnimalRig {
     ...(blade ? [blade] : []),
     ...treads,
     ...(ship ? Object.values(ship) : []),
+    ...(semi ? Object.values(semi) : []),
+    ...axles,
   ]);
   bake(body, keepSet, FURRY.has(id) ? team : null);
   bake(head, new Set(wings), FURRY.has(id) ? team : null);
@@ -2681,6 +2897,8 @@ function makeAnimal(id: string, team: string): AnimalRig {
   if (gun) bake(gun, new Set());
   if (closeGun) bake(closeGun, new Set());
   if (ship) for (const n of SHIP_BITS) bake(ship[n], new Set());
+  if (semi) for (const n of SEMI_BITS) bake(semi[n], new Set());
+  for (const g of axles) bake(g, new Set());
   if (tailRotor) bake(tailRotor, new Set());
   if (blade) bake(blade, new Set([...(bladeTop ? [bladeTop] : []), ...bladeWings]));
   if (bladeTop) bake(bladeTop, new Set());
@@ -2715,6 +2933,8 @@ function makeAnimal(id: string, team: string): AnimalRig {
     treads: treads.length ? treads : undefined,
     exhaust: smoky ? exhaust : undefined,
     ship,
+    semi,
+    axles: axles.length ? axles : undefined,
     style,
     flagMount,
     far,

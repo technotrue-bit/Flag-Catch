@@ -57,6 +57,7 @@ const ART = {
   heli: art(`<path d="M6 12h52M32 12v8" stroke-width="9"/><path d="M6 12h52" stroke="#ffe066" stroke-width="4"/><path d="M40 28h20v6l-18 4M58 22v16" fill="#fffaf0"/><path d="M8 36c0-10 8-16 20-16h8c6 0 10 5 10 12 0 10-7 16-18 16H20C12 48 8 43 8 36z" fill="#fffaf0"/><path d="M10 34c1-6 6-9 14-9v11H10z" fill="#8fd3ff" stroke-width="3"/><path d="M10 57h34M20 48v8M34 47v9"/>`),
   mortar: art(`<path d="M17 45 34 14l15 8-15 32z" fill="#7d8794"/><path d="m31 11 21 11-4 8-21-11z" fill="#cdd6f4"/><path d="M6 58c0-10 7-16 17-16s18 6 18 16z" fill="#fffaf0"/><circle cx="54" cy="8" r="5" fill="${INK}"/><path d="M46 12c-2-4-1-8 1-10M58 17c3 1 5 0 6-2" stroke="#ffb347"/>`),
   ship: art(`<path d="M4 36h56l-8 18H14z" fill="#fffaf0"/><path d="M34 36V16h12v20M38 16V6" fill="#8fd3ff"/><path d="M10 36c2-9 9-15 17-17-2 6-1 12 1 17z" fill="#cdd6f4"/><path d="M4 60c6-5 10-5 14 0 6-5 10-5 14 0 6-5 10-5 14 0 6-5 10-5 14 0" stroke="#bff3ff" stroke-width="5"/>`),
+  horn: art(`<path d="M6 26h8c10 0 18-5 25-14h5v38h-5c-7-9-15-14-25-14H6z" fill="#ffd166"/><path d="M44 12v38" stroke-width="5"/><path d="M14 36v14M10 50h10" /><path d="M51 22c3 5 3 13 0 18M57 16c5 8 5 22 0 30" stroke="#fffaf0"/>`),
   nuke: art(`<circle cx="32" cy="32" r="27" fill="#ffd23d"/><g fill="${INK}" stroke-width="2"><path d="M27 23 18 8a28 28 0 0 1 28 0l-9 15a10 10 0 0 0-10 0z"/><path d="M42 32h17a28 28 0 0 1-14 24l-8-15a10 10 0 0 0 5-9z"/><path d="M22 32H5a28 28 0 0 0 14 24l8-15a10 10 0 0 1-5-9z"/></g><circle cx="32" cy="32" r="5" fill="${INK}"/>`),
 };
 export type HudArt = keyof typeof ART;
@@ -104,6 +105,7 @@ const BY_WORD: Array<[RegExp, HudArt | null]> = [
   [/^HOP/, "frog"],
   [/SHIELDBASH/, "shield"],
   [/BASH/, "bash"],
+  [/HORN/, "horn"],
   [/BLADE|COVER|SHIELD/, "shield"],
   [/DIVE|BOOST/, "dive"],
   [/FLAG/, "medflag"],

@@ -57,7 +57,7 @@ export const DELTA_BASES = 48;
 
 const SNAP_MAGIC = 0x4650; // "FP"
 /** v2: v1.1 bigger maps (5 Conquest points, Horde center base); older peers reject cleanly. */
-const SNAP_VER = 10;
+const SNAP_VER = 11;
 const CKPT_MAGIC = 0x4643; // "FC"
 /** v3: v1.1 bigger maps. A v2 save holds positions on the old islands, so it is refused (fresh match) rather than loaded. */
 const CKPT_VER = 3;
@@ -71,7 +71,7 @@ const INTENTS: readonly BotIntent[] = ["auto", "push", "flank", "defend", "hunt"
 const JOBS = ["raid", "guard", "hunt", "escort", "save", "support"] as const;
 const ROLES = ["attack", "defend", "medic"] as const;
 const CONQUEST_ROLES = ["defender", "pusher", "flanker", "medic"] as const;
-const FIRE_STYLES = ["", "smg", "pellet", "shotgun", "grenade", "tower", "minirocket", "healbomb", "tracer", "jetmissile", "sniper", "heavy", "net", "groundmissile", "bigshot", "nuke", "mortar"] as const;
+const FIRE_STYLES = ["", "smg", "pellet", "shotgun", "grenade", "tower", "minirocket", "healbomb", "tracer", "jetmissile", "sniper", "heavy", "net", "groundmissile", "bigshot", "nuke", "mortar", "rigrocket", "bomblet"] as const;
 
 const clampI16 = (v: number): number => (v < -32768 ? -32768 : v > 32767 ? 32767 : v | 0);
 const clampU16 = (v: number): number => (v < 0 ? 0 : v > 65535 ? 65535 : v | 0);
@@ -518,7 +518,10 @@ function writeMeRecord(w: BinWriter, p: Player): void {
     w.u16(Math.round(p.shipHp * 100));
     w.u16(Math.round(p.shipMax * 100));
   }
-  // The Dash Panther's pistols (v10): rounds in each, and how long till they're loaded, in steps.
+  // The Big Rig Duck's horn, and lying on its side after one's grill (v10).
+  w.u8(Math.round(Math.min(15.9, p.hornCd) * 16));
+  w.u8(Math.round(Math.min(2.5, p.tipT) * 100));
+  // The Dash Panther's pistols (v11): rounds in each, and how long till they're loaded, in steps.
   w.u8(p.clipA | (p.clipB << 4));
   w.u8(Math.round(p.reloadT / STEP));
 }
@@ -629,6 +632,8 @@ function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
           shipMax: r.u16() / 100,
         }
       : { launchT: 0, recallT: 0 };
+  const hornCd = r.u8() / 16;
+  const tipT = r.u8() / 100;
   const clips = r.u8();
   const reloadT = r.u8() * STEP;
   return {
@@ -728,6 +733,8 @@ function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
     closePitch,
     craft,
     ...ship,
+    hornCd,
+    tipT,
     clipA: clips & 15,
     clipB: clips >> 4,
     reloadT,
@@ -1084,10 +1091,11 @@ export function encodeBinarySnap(
         (f.skidding ? 8 : 0) |
         (f.healCluster ? 16 : 0) |
         // Paired bits: sniper (32|64), heavy (64|128), helicopter net (32|128), groundmissile (32|64|128); and with
-        // the bomb bit, the Night Bat's big shell (2|32|64) and nuke (2|128), and the Shark Carrier's shell (2|64).
-        (f.style === "minirocket" || f.style === "sniper" || f.style === "grenade" || f.style === "net" || f.style === "groundmissile" || f.style === "bigshot" ? 32 : 0) |
-        (f.style === "tracer" || f.style === "sniper" || f.style === "heavy" || f.style === "groundmissile" || f.style === "bigshot" || f.style === "mortar" ? 64 : 0) |
-        (f.style === "jetmissile" || f.style === "heavy" || f.style === "net" || f.style === "groundmissile" || f.style === "nuke" ? 128 : 0),
+        // the bomb bit, the Night Bat's big shell (2|32|64) and nuke (2|128), the Shark Carrier's shell (2|64), and the
+        // Big Rig Duck's rocket (2|64|128) and its bomblets (2|32|128).
+        (f.style === "minirocket" || f.style === "sniper" || f.style === "grenade" || f.style === "net" || f.style === "groundmissile" || f.style === "bigshot" || f.style === "bomblet" ? 32 : 0) |
+        (f.style === "tracer" || f.style === "sniper" || f.style === "heavy" || f.style === "groundmissile" || f.style === "bigshot" || f.style === "mortar" || f.style === "rigrocket" ? 64 : 0) |
+        (f.style === "jetmissile" || f.style === "heavy" || f.style === "net" || f.style === "groundmissile" || f.style === "nuke" || f.style === "rigrocket" || f.style === "bomblet" ? 128 : 0),
     );
     w.i16(Math.round(f.x * 32));
     w.i16(Math.round(f.y * 64));
