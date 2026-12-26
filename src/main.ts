@@ -4675,7 +4675,7 @@ function airFx(dt: number, me: Match["players"][number]): void {
   if (flying && f) {
     const at = drawn(me);
     const speed = Math.abs(me.speed) / me.def.airSpeed;
-    dive = diveRush(f.vy, speed);
+    dive = Math.max(diveRush(f.vy, speed), 0.55 * dogCam.chase * smooth(1, 1.3, speed));
     const height = at.y - surfaceHeight(at.x, at.z);
     wind = Math.max(dive, 0.16 * smooth(8, 14, height) * speed);
     const fwd = me.speed;

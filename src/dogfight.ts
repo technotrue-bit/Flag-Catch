@@ -40,8 +40,41 @@ export const DOGFIGHT = {
   /** Staying on them, the share of its turn rate a flyer helps with, and the gap it settles at behind them (m). */
   preySteer: 0.45,
   preyGap: 7,
+  /** In a plane after a plane (see tucksUnder), their wake pulls you along: up to this much faster than you'd fly. */
+  slip: 0.4,
+  /** You sit this far under them (m), so they're clear above you in the picture, and your confetti gun points up at them as far as this (m). */
+  preyUnder: 2.8,
+  preyArc: 4,
   /** A ROLL or LOOP pressed as a hit makes you flinch waits for you this long (s): the flinch takes 0.35. */
   pressWait: 0.4,
+  /** A CPU plane runs from a person this close on its tail (m; see chasedBy), for this long (s): the clumsiest pilot, down to the sharpest. */
+  runReach: 24,
+  runMax: 4,
+  runMin: 2.6,
+  /** With them closer than this it breaks at once (m), and then it fights them for this long before it would run again (s). */
+  runNear: 5,
+  runRest: 4,
+  /** A pilot sharper than this also breaks when they hit it, this soon after (s): the flinch comes first. */
+  runSharp: 0.5,
+  hitBreak: 0.4,
+  /**
+   * It runs this low (m), just over the trees, so the ground rushes by, weaving this far off its line (rad), the clumsiest
+   * pilot and the sharpest, for this long to each side (s). The line itself bends by up to `bend` (rad/s; see runLine).
+   */
+  deck: 8.6,
+  weaveMin: 0.5,
+  weaveMax: 1.1,
+  weaveT: 1.2,
+  bend: 1.3,
+  /**
+   * It lets them close in: to `runLead` by the end of its run, and `runClose` more for each second still to go (m). From
+   * further back than that it eases off for them, down to this share of its throttle; closer, a sharp one boosts away,
+   * though not in the last `boltTill` seconds.
+   */
+  runLead: 6,
+  runClose: 2.4,
+  runWait: 0.55,
+  boltTill: 0.8,
   /** A CPU plane after a person flies by these rules within this many meters of them (see tailPace, duelAim, pilotTurn). */
   duelRange: 30,
   /** How far back it sits on their tail (m). */
@@ -205,6 +238,67 @@ export function pilotTurn(p: Player, want: number, tactics: number, dt: number):
 /** How fast it does that (rad/s). */
 export function pilotRate(p: Player, tactics: number): number {
   return p.def.turnRate * (DOGFIGHT.turnMin + (DOGFIGHT.turnMax - DOGFIGHT.turnMin) * Math.max(0, Math.min(1, tactics)));
+}
+
+/**
+ * Whether `p` chases `o` from just under them: both in planes, and neither in the Night Bat's bomber, whose gun points
+ * down. That gun, and a helicopter's, fight as they always have.
+ */
+export function tucksUnder(p: Player, o: Player): boolean {
+  const plane = (d: Player["def"]): boolean => flies(d) && !isHeli(d) && d.weapon !== "belly";
+  return plane(p.def) && plane(o.def);
+}
+
+/** Whether `o` is on CPU plane `p`'s tail: close behind it and pointed at it. Once it's `running` they have to lose it by a good way. */
+export function chasedBy(p: Player, o: Player, running: boolean): boolean {
+  const dx = p.x - o.x;
+  const dz = p.z - o.z;
+  const d = Math.hypot(dx, dz) || 1;
+  if (d > DOGFIGHT.runReach * (running ? 1.4 : 1)) return false;
+  const ahead = (dx * Math.sin(p.heading) + dz * Math.cos(p.heading)) / d;
+  const aimed = (dx * Math.sin(o.heading) + dz * Math.cos(o.heading)) / d;
+  return ahead > (running ? -0.2 : 0.3) && aimed > (running ? 0.3 : 0.8);
+}
+
+/** The ways CPU plane `p` looks as it runs, off its line (rad), and how far ahead (m). */
+const RUN_LOOKS = [0, 0.45, -0.45, 0.9, -0.9, 1.4, -1.4, 2.1, -2.1] as const;
+const RUN_AHEAD = [10, 20, 30, 42] as const;
+
+/**
+ * The line (rad) CPU plane `p` runs along, a step after `line`: it bends to stay over land, so there's something to fly
+ * past, and off the edge of the map. `dry` says whether a point is land, and nothing at all for one off the map.
+ */
+export function runLine(p: Player, line: number, dry: (x: number, z: number) => boolean | undefined, dt: number): number {
+  let best = 0;
+  let most = -Infinity;
+  for (const off of RUN_LOOKS) {
+    let score = -Math.abs(off) * 0.8;
+    for (const far of RUN_AHEAD) {
+      const land = dry(p.x + Math.sin(line + off) * far, p.z + Math.cos(line + off) * far);
+      score += land === undefined ? -3 : land ? 1 : 0;
+    }
+    if (score > most) {
+      most = score;
+      best = off;
+    }
+  }
+  const bend = DOGFIGHT.bend * dt;
+  return wrap(line + Math.max(-bend, Math.min(bend, best)));
+}
+
+/**
+ * How CPU plane `p` runs from `o` along `line` with `left` seconds to go: the way it points (a unit vector), weaving, the
+ * sharper the pilot the harder; its share of the throttle; and whether it boosts away.
+ */
+export function runFrom(p: Player, o: Player, line: number, tactics: number, time: number, left: number): { dir: [number, number]; pace: number; bolt: boolean } {
+  const sharp = Math.max(0, Math.min(1, tactics));
+  const weave = (DOGFIGHT.weaveMin + (DOGFIGHT.weaveMax - DOGFIGHT.weaveMin) * sharp) * Math.sin(Math.PI * (time / DOGFIGHT.weaveT + p.id * 0.37));
+  const over = Math.hypot(p.x - o.x, p.z - o.z) - DOGFIGHT.runLead - DOGFIGHT.runClose * left;
+  return {
+    dir: [Math.sin(line + weave), Math.cos(line + weave)],
+    pace: Math.max(DOGFIGHT.runWait, Math.min(1, 1 - over * 0.12)),
+    bolt: over < 0 && left > DOGFIGHT.boltTill && sharp > DOGFIGHT.runSharp,
+  };
 }
 
 /** The rival flyer person `p` stays on while holding Fire: the one most nearly ahead, in reach. */
@@ -458,6 +552,12 @@ export function threat(m: Match, p: Player): { who: Player; side: Side } | undef
   const bomber = p.def.weapon === "belly";
   const sniping = p.scopeT > 0;
   return nearestThreat(m, p, (side) => side === "tail" || (bomber && (side !== "ahead" || sniping)));
+}
+
+/** Whether rival `o` is still where the warning about it said, `side`: not once it has crossed from your left to your right, say. */
+export function stillThere(p: Player, o: Player, side: Side): boolean {
+  const round = wrap(Math.atan2(o.x - p.x, o.z - p.z) - p.heading);
+  return side === "left" ? round > 0 : side === "right" ? round < 0 : true;
 }
 
 /** Whether the person in bomber `o` can tell `p` is coming: it's ahead of them, in the picture, or the warning is about it. */
