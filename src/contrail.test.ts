@@ -70,6 +70,27 @@ describe("wingtip trails", () => {
     expect(trails.trails).toBe(0);
   });
 
+  it("in a chase, clear away twice as fast, so the loops you've flown don't hang over the fight", () => {
+    /** How long a trail is with you flying straight on at 15 m/s, how `brisk` the air is (m). */
+    const long = (brisk: number) => {
+      const trails = new Contrails(new THREE.Scene());
+      const cam = new THREE.PerspectiveCamera();
+      cam.position.set(0, 20, -20);
+      for (let i = 0; i < 150; i++) {
+        trails.feed(7, new Float32Array([-2, 12, i * 0.5, 2, 12, i * 0.5]), 0.8);
+        trails.update(1 / 30, cam, brisk);
+      }
+      const col = trails.mesh.geometry.getAttribute("color") as THREE.BufferAttribute;
+      const pos = trails.mesh.geometry.getAttribute("position") as THREE.BufferAttribute;
+      let from = Infinity;
+      for (let i = 0; i < col.count; i++) if (col.getW(i) > 0.01) from = Math.min(from, pos.getZ(i));
+      return 149 * 0.5 - from;
+    };
+    expect(long(0)).toBeGreaterThan(25);
+    expect(long(1)).toBeGreaterThan(long(0) * 0.4);
+    expect(long(1)).toBeLessThan(long(0) * 0.6);
+  });
+
   it("bend smoothly round a barrel roll instead of in straight pieces", () => {
     const air = new Contrails(new THREE.Scene());
     const camera = new THREE.PerspectiveCamera();

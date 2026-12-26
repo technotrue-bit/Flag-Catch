@@ -277,3 +277,80 @@ A rival attacking from above, and one coming round nose-on, against two attacks 
 - The gap: "The rival shrinks as it attacks: roughly 20% of frame width in frame 2, about 10% when it hits. Reverse that: start far, close fast, fire when it spans a third of the frame, clear of the player's silhouette."
 
 Next: an attack that grows. The rival starts further off, comes in fast and is at its biggest as it goes by, and the chase travels. Also seen this round and left for later: a rival with the bomber close on its tail can fly straight on in front of the belly gun instead of breaking away, because it's waiting to get clear and never does.
+
+
+## Round 5: a chase that goes somewhere
+
+The gap came out of round 3's bar gate: "B's chase doesn't travel. The same tree and landing pad stay under the pair through frame 10 and the gap barely changes, so it reads as hovering. Put the camera behind them, make ground objects sweep past in a few frames, and visibly close the gap."
+
+**With you on its tail in a plane, a CPU plane runs for it.** It goes low, just over the trees, weaving, the better the pilot the harder, and bends its line to stay over the island and off the map's edge. It eases off for you if you're far back, so you do close in. After about 2.6 seconds (the best pilots) to 4 (the clumsiest) it breaks. It breaks at once if you get within 5 m, and a good pilot does if you hit it. Good ones loop back over you, onto your tail. Then it fights you for 4 seconds before it would run again. It never runs while either of you has a flag, or from the Night Bat's bomber.
+
+**Hold FIRE behind a rival plane and you fly in its wake,** up to 40% faster than your top speed, till you're 7 m behind it. If it boosts it breaks out of the wake. There's none for whoever has a flag, or is after one. You settle 2.8 m under it, where you were level with it before, so it's clear above you in the picture, and your guns reach up that far (4 m, from 2) at the plane you're on. This goes for people chasing people too, so online play has a new version number: a phone with the old one can't join a room with the new.
+
+**The chase has a view of its own.** It's low behind you on a longer lens, and the lens gets longer as you close in, from 16 m behind them to 6. As they loop back over you it opens up again and stands back, so you see them go. In a fast chase the air streaks past, and trails fade twice as soon, so they don't knot up the picture. With Reduce motion there's none of this: the view stays where it always is.
+
+**A rival far below your bomber stays in the picture.** With one on your tail and 9 m under you, the view swung up at your own bomber, which went behind the score, and the rival was off the bottom. Now it goes up and back and looks down between you both.
+
+**The warning's arrow points where the words say.** It's a proper arrowhead now, a triangle being hard to read. It follows the rival to the end, and when they cross to your other side the warning goes at once.
+
+### Play gate
+
+One-on-one in the planes without the bomber: 9 pairings, 60 fights each, so 540 a row, up to 40 seconds each, from starts drawn at random. "Quick hands" turns after the rival a fifth of a second late, never quite straight, with FIRE held. "Slow hands" is two fifths late, swings about, holds FIRE throughout and never dodges.
+
+| Before → now | Easy | Medium | Hard |
+|---|---|---|---|
+| Staying in, quick hands: you're knocked out | 7 → 4% | 17 → 17% | 19 → 19% |
+| ...you knock it out | 70 → 91% | 50 → 61% | 42 → 55% |
+| ...which takes you | 13.4 → 11.0 s | 17.4 → 17.3 s | 19.8 → 19.9 s |
+| Staying in, slow hands: you're knocked out | 22 → 9% | 31 → 32% | 32 → 34% |
+| ...you knock it out | 31 → 65% | 3 → 16% | 0 → 8% |
+| The hunter becomes the hunted, or back again, in: quick | 35 → 37% | 49 → 53% | 54 → 59% |
+| ...slow | 67 → 66% | 74 → 79% | 70 → 77% |
+| Doing nothing: knocked out | 90 → 90% | 99 → 99% | 100 → 100% |
+| Only ever rolling | 32 → 32% | 45 → 45% | 41 → 42% |
+| Only ever looping | 46 → 47% | 55 → 55% | 53 → 53% |
+| Only ever boosting | 44 → 45% | 79 → 79% | 93 → 92% |
+
+- **Slow hands lose more to a CPU Raven, and win more too.** Against one on Medium in a Raven you're knocked out 18 → 52% of the time and win 0 → 5%; on Hard 17 → 52% and 0 → 17%. In an Eagle or a Glide Fish it was 15% to 23% and is now 23% to 30%, and you win 0% to 10% then, 8% to 42% now. All of the extra is its missile, let go about a second after it loops over you, at somebody who never dodges. Two Glide Fish go the other way: 70 → 30% on Medium, 88 → 47% on Hard.
+- **One and two rivals at once,** 60 fights a row on Medium and Hard, in an Eagle, a Raven and a Glide Fish. Against one Raven, a player who dodges when warned is still never knocked out, and in a Raven wins far more often: 20 → 80% on Medium, 7 → 68% on Hard. A Raven and an Eagle together stay as dangerous as they were: staying in gets you knocked out 57% to 98% of the time (67% to 97% before), dodging 3% to 8% (0% to 8%).
+- **People against people.** Someone chased by a person who holds FIRE, 5 pairings, 60 fights each, 20 seconds. Doing nothing, weaving or only rolling: always knocked out, as before. Only looping: 100, 78, 100, 75, 100% before, now 100, 43, 100, 57, 100%. Only boosting: 100, 100, 78, 92, 98% before, now always, after about as long (3 to 8 seconds). All of them in turn: 52, 43, 63, 20, 62% before, now 20, 0, 23, 8, 37%. Turning on them: 3, 3, 62, 12, 100% before, now 0, 0, 37, 0, 100%. (Eagle after Eagle, Raven after Eagle, Eagle after Raven, Raven after Raven, Glide Fish after Raven.) Without the rule that a boost breaks the wake, boosting got people caught a second or two sooner, which is why it's there.
+- **Pilots still play the flag.** Ten a side for 3 minutes, a person who stays in fights, main → now. Medium, in an Eagle, 192 matches each: captures 3.19 → 3.14 a match (give or take 0.12), flags taken by flyers 5.64 → 5.38 (0.20), your knock-outs 5.71 → 6.26 (0.20), times you're knocked out 2.97 → 2.69 (0.16). Hard, in a Raven, 96 each: 3.71 → 3.73 (0.19), 5.83 → 5.68 (0.27), 6.36 → 6.14 (0.31), 2.84 → 3.19 (0.28). The most rivals after you at once stays at 1.4 and 1.5. On Hard somebody is on your tail for longer, 37 → 44 seconds of the 3 minutes (give or take 3).
+- **The bomber and the helicopters fight as they did,** one-on-one and two at once. All 81 pairings with either in them, at every level, come out exactly the same as on main, and so do six rows of a Raven and an Eagle together against the bomber. So do 42 whole matches with no person in them, or with one in the bomber or a helicopter.
+
+How the chase looks, through the game's own camera, sideways on a phone: 4 pairings (Eagle and Raven, Medium and Hard), 30 fights each, whenever you've been on its tail for half a second.
+
+| On a rival's tail | Main | Now |
+|---|---|---|
+| How tall it is in the picture | 11% to 13% of its height | 17% |
+| How much it grows in 1.1 seconds | not at all | by 21% to 24% |
+| The gap between you, 1.1 seconds later | about the same, in one pairing 1.6 m wider | 1.1 to 1.7 m shorter |
+| How tall you are | 24% to 25% | 34% |
+| It's up against the sky, clear of the trees | 6% to 17% of the time | 76% to 85% |
+| You cover it | 0% to 1% | 1% to 3% |
+| How long you're on its tail, all told | 1 | 1.5 to 4.6 times as long |
+| How far the ground sweeps by in 0.1 seconds | 15% to 27% of the height | 13% to 15% |
+
+The last line is a loss: the view looks up at the sky more, so there's less ground going by near you. As it loops over you, you see it 72% to 97% of the time, in every part of the loop (77% to 100% with the old, wider view).
+
+### Ship gate, blind against main: won, both scenes
+
+An Eagle on a Raven's tail (Medium) and a Raven on an Eagle's (Hard), 12 frames each. The clips came from a rule set beforehand: three starts drawn by number, the same for both builds, from the first moment you've been on its tail for half a second, and each build's middle one of the three.
+
+- Ours: "a complete fight in 1.2 seconds. The jet loops over the eagle, its round trail showing the move (frames 1-7), hits it point-blank (8), then emerges as the eagle burns (12). The rival looks lethal." And in the other, "A's eagle corkscrews in a smooth ring (7-12) and never overlaps the player's jet."
+- Main's "is clear but has no fight: the jet holds a gentle turn for all 12 frames."
+
+Still wrong with ours: "The fireball swallows both flyers for 300 ms just as the hit lands." That's the look of the explosion, so it goes to that lane.
+
+### Bar gate, blind against Ace Combat 7: won, both scenes
+
+The first bar gate we've won. The same two clips of ours, against the two scenes of theirs used since round 1: the F-16 chase, which beat ours in round 3, and the hard roll, 12 frames each. The roll ends in a missile launch at somebody far off, so it's less of a chase than ours is, and that half of the win counts for less.
+
+- "A's top tells a full story. The rival jet loops over the player (frames 1–5), levels out beside it (6–7) and fires point-blank (8). Its trail draws the reversal: hunter becomes hunted, though the fireball hides the hit (9–11). In A's bottom, the rival rolls past the player's wing (5–7) and loops overhead (8–12), with both planes always in frame."
+- Theirs: "B's rival never reads as a plane", "a speck beside the player's tail fin". Its bottom scene "has the most force, with a hard roll, vapour and a launch flash (5–9), but it shows one plane, not a chase."
+- Still wrong with ours: "The player's plane looks parked. The ground barely moves beneath it (top 1–5), and the camera stays level as it banks (bottom 4–10). Raise its speed and roll the camera with each bank."
+
+That's the chase. A rival's attack on you is still theirs: round 4's bar gate, lost in both scenes.
+
+Two older tests changed, because what they pin changed on purpose: holding FIRE behind a rival now puts you just under it (it said "up at their height"), and the online version number is 11.
+
+Next: an attack that grows, from round 4's bar gate. A rival that comes at you should start far off and be at its biggest as it goes by. It's not done here.

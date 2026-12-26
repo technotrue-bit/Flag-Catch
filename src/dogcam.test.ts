@@ -83,6 +83,55 @@ describe("the dogfight camera", () => {
     }
   });
 
+  it("on a rival's tail, comes down behind you on a longer lens, so they grow as you close in on them", () => {
+    /** The view on the tail of a rival `gap` meters ahead of you, and how tall they are in the picture, as a share of it. */
+    const chase = (gap: number, set: Parameters<typeof meet>[0] | object = {}, mine = "eagle") => {
+      const { m, me, foe } = meet({ y: 2.8, z: gap, ride: "raven", ...set }, mine);
+      after(me, foe);
+      const cam = settle(m, me);
+      const them = seen(cam, me, foe, 0.9);
+      return { cam, me, foe, them, tall: 1.1 / (them.far * Math.tan((31 * cam.lens * Math.PI) / 180)) };
+    };
+    for (const gap of [6, 8, 11, 15]) {
+      const { cam, me, foe, them } = chase(gap);
+      expect(cam.chase, `${gap} m behind them`).toBeGreaterThan(0.9);
+      // Clear above you against the sky, and all of you in the picture.
+      expect(inside(them) && inside(seen(cam, me, me, 0.9)), `${gap} m behind them`).toBe(true);
+      expect(them.y, `${gap} m behind them`).toBeLessThan(0.48);
+      expect(apart(cam, me, foe), `${gap} m behind them`).toBeGreaterThan(1.2);
+    }
+    // Level with them, before you've got under them, it looks over your head at them.
+    for (const gap of [7, 10, 14]) {
+      const { cam, me, foe } = chase(gap, { y: 0 });
+      expect(apart(cam, me, foe), `level, ${gap} m behind them`).toBeGreaterThan(1.1);
+    }
+    // From 15 m to 7 m behind them, they come up to nearly twice the size.
+    expect(chase(7).tall / chase(15).tall).toBeGreaterThan(1.7);
+    expect(chase(7).tall).toBeGreaterThan(0.18);
+    // One coming at you, or out to your side, isn't a chase yet; nor is it one from the bomber or a helicopter.
+    expect(chase(12, { h: Math.PI }).cam.chase).toBeLessThan(0.05);
+    expect(chase(4, { x: 9, h: Math.PI / 2 }).cam.chase).toBeLessThan(0.1);
+    for (const mine of ["bat", "parrot"]) expect(chase(10, {}, mine).cam.chase).toBe(0);
+  });
+
+  it("and widens again as they loop up over you, so you see them go", () => {
+    for (const held of [SIDEWAYS, UPRIGHT]) {
+      const { m, me, foe } = meet({ y: 2.8, z: 7, ride: "raven" });
+      after(me, foe);
+      const cam = settle(m, me);
+      // Up over the top of it, coming back over your head: the first half of it is out ahead of you.
+      for (let t = 0; t < 0.55; t += 1 / 60) {
+        const u = t / tune.loopTime;
+        foe.y = me.y + 2.8 + 5 * Math.sin(Math.PI * u);
+        foe.z = 7 - 6 * u;
+        cam.update(1 / 60, m, me, me.heading);
+        const them = seen(cam, me, foe, 0.9, held);
+        expect(them.ahead && them.y > 0.06, `${t.toFixed(2)} s in: ${them.y.toFixed(2)} down`).toBe(true);
+        expect(seen(cam, me, me, 0.9, held).y).toBeLessThan(0.95);
+      }
+    }
+  });
+
   it("swings after a rival breaking away to either side, but not round to one behind you", () => {
     for (const side of [1, -1]) {
       const { m, me, foe } = meet({ x: 9 * side, z: 6 });
@@ -241,6 +290,28 @@ describe("the dogfight camera", () => {
         // Their feet.
         expect(seen(settle(m, me), me, foe, 0).y).toBeLessThan(0.97);
       }
+  });
+
+  it("goes up and looks down on you both when they're well below you, with neither of you off the edge of the picture", () => {
+    let tried = 0;
+    for (const mine of ["bat", "eagle", "raven"])
+      for (const y of [-3, -4, -5, -6, -7.5, -9])
+        for (const z of [-3, -4.5, -6, -8, -11])
+          for (const x of [-2, 0, 2]) {
+            const { m, me, foe } = meet({ x, y, z, ride: "raven" }, mine);
+            if (onTail(m, me) !== foe) continue;
+            tried++;
+            const cam = settle(m, me);
+            const at = `${mine}: ${-y} m below, ${-z} behind, ${x} across`;
+            const you = seen(cam, me, me, 0.9);
+            const them = seen(cam, me, foe, 0.9);
+            // Clear of the score at the top, and of the phone's edge at the bottom.
+            expect(you.y, `${at}: you`).toBeGreaterThan(0.22);
+            expect(inside(them), `${at}: them, at ${them.x.toFixed(2)}, ${them.y.toFixed(2)}`).toBe(true);
+            expect(them.y, at).toBeGreaterThan(you.y);
+            expect(apart(cam, me, foe, mine === "bat" ? 1.6 : 1.1), `${at}: apart`).toBeGreaterThan(1);
+          }
+    expect(tried).toBeGreaterThan(150);
   });
 
   it("keeps one who hangs back about there in the picture, and doesn't keep changing its mind", () => {

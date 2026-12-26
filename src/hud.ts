@@ -5,7 +5,7 @@
  * Settings, How to play and the results card.
  * Big, soft and tucked into the corners so the middle stays clear.
  */
-import { type Side, threat, wayOut } from "./dogfight";
+import { type Side, stillThere, threat, wayOut } from "./dogfight";
 import { ANIMALS, ANIMAL_IDS, type AnimalDef, STYLE_NAMES, canBoost, isHeli, isMedicAnimal } from "./animals";
 import { GAME_NAME } from "./brand";
 import { type Controls, type Device, keyBinds, padBinds } from "./input";
@@ -85,7 +85,7 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-alert .face i{display:none;width:26px;height:26px;margin:-5px 0;border-radius:50%;background:#e8455b center 30%/150%;border:2px solid #fff3d6}
 .fc-alert .face i.ready{display:block}
 .fc-alert .far{min-width:30px;text-align:right}
-.fc-alert .dir{display:inline-block;width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;border-bottom:12px solid #ffd166}
+.fc-alert .dir{display:inline-block;width:14px;height:15px;background:#ffd166;clip-path:polygon(50% 0,100% 100%,50% 72%,0 100%)}
 @keyframes fcalert{50%{background:rgba(245,62,74,.98)}}
 .fc-goal.done{background:#7ee36b;color:#fff}
 .fc-cover.in{background:#3d8bff;color:#fff;border-color:#fff}
@@ -1600,6 +1600,7 @@ export function createHud(controls: Controls): Hud {
   const tailTip = el("span", "tip", tailAlert);
   let tailId = "";
   let tailLeft = 0;
+  let tailed: ReturnType<typeof threat>;
 
   const map = el("canvas", "fc-map", root) as HTMLCanvasElement;
   let liveMatch: Match | null = null;
@@ -3491,15 +3492,17 @@ export function createHud(controls: Controls): Hud {
       }
 
       // A rival flyer on your tail, or coming at your bomber from the side. It stays up a beat after, so it doesn't
-      // flicker as they weave.
+      // flicker as they weave, but not once they've crossed over from the side it says.
       const flyMe = m.players[m.localPlayerId];
       const danger = flyMe && !m.over ? threat(m, flyMe) : undefined;
-      const chaser = danger?.who;
-      tailLeft = chaser ? 0.5 : Math.max(0, tailLeft - (dt ?? 0));
-      if (!flyMe || flyMe.out > 0 || !flies(flyMe.def) || evading(flyMe)) tailLeft = 0;
-      if (danger && chaser) {
-        setText(tailSide, SIDE_WORDS[danger.side]);
-        tailAlert.classList.toggle("side", danger.side === "left" || danger.side === "right");
+      tailed = danger ?? tailed;
+      tailLeft = danger ? 0.5 : Math.max(0, tailLeft - (dt ?? 0));
+      if (!flyMe || flyMe.out > 0 || !flies(flyMe.def) || evading(flyMe) || (tailed && !stillThere(flyMe, tailed.who, tailed.side))) tailLeft = 0;
+      if (tailLeft <= 0) tailed = undefined;
+      if (tailed) {
+        const chaser = tailed.who;
+        setText(tailSide, SIDE_WORDS[tailed.side]);
+        tailAlert.classList.toggle("side", tailed.side === "left" || tailed.side === "right");
         tailDir.style.transform = `rotate(${-(Math.atan2(chaser.x - flyMe.x, chaser.z - flyMe.z) - camYaw)}rad)`;
         setText(tailFar, distanceText(Math.hypot(chaser.x - flyMe.x, chaser.z - flyMe.z)));
         if (chaser.def.id !== tailId) {

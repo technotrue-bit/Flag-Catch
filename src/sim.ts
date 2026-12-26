@@ -25,7 +25,7 @@ import {
   stowCraft,
 } from "./carrier";
 import { burstBomblet, cpuRig, rigCharges, startRigBash, stepRig, stepRigRocket } from "./bigrig";
-import { DOGFIGHT, type ShakeHow, aimedAt, awayFrom, bellyBears, clearOfEdge, duelAim, hasWits, justPast, letsYouBy, loopsBack, lostTrack, outclimbed, overGun, pilotRate, pilotTurn, prey, roomToLoop, seesComing, shakeOff, stepDogfights, strikeAim, tailPace } from "./dogfight";
+import { DOGFIGHT, type ShakeHow, aimedAt, awayFrom, bellyBears, chasedBy, clearOfEdge, duelAim, hasWits, justPast, letsYouBy, loopsBack, lostTrack, outclimbed, overGun, pilotRate, pilotTurn, prey, roomToLoop, runFrom, runLine, seesComing, shakeOff, stepDogfights, strikeAim, tailPace, tucksUnder } from "./dogfight";
 import { mulberry32, type RNG } from "./rng";
 import { type NemesisState, REVENGE_BURST_MULT, REVENGE_BURST_TIME, createNemesisState, recordNemesisKo, resetNemesisState } from "./nemesis";
 import {
@@ -3222,7 +3222,9 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     : speedFor(m, p) * boost * swoop * (p.boostOn ? 1 : flies(p.def) ? tune.flyMinSpeed + (1 - tune.flyMinSpeed) * push : push);
   if (hunted && !heli && !p.boostOn && Math.cos(wrapAngle(hunted.heading - p.heading)) > 0.5) {
     const gap = Math.hypot(hunted.x - p.x, hunted.z - p.z) - DOGFIGHT.preyGap;
-    target = Math.min(target, Math.max(p.def.airSpeed * tune.flyMinSpeed, hunted.speed + gap * 1.5));
+    // Their wake pulls you in until they boost out of it, though never to help a flag along, or catch one.
+    const wake = tucksUnder(p, hunted) && !hunted.boostOn && p.carrying < 0 && hunted.carrying < 0 ? 1 + DOGFIGHT.slip : 1;
+    target = Math.min(target * wake, Math.max(p.def.airSpeed * tune.flyMinSpeed, hunted.speed + gap * 1.5));
   }
 
   // v0.5 Full stop: crisp quick stop on land, preserving Frost Floe ice slide, flyers' air cruise, and smooth water glide.
@@ -3348,9 +3350,9 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     let climb = stunned || sniping ? 0 : clamp(input.climb ?? 0, -1, 1);
     // A helicopter set down (or flying under its cruising height) lifts back up to it when the stick is pushed.
     if (heli && !stunned && mag > 0.06 && p.alt < tune.flyHeight && climb <= 0) climb = 1;
-    // The bomber's turret hangs underneath, so it stays a little above whoever it's on.
+    // The bomber's turret hangs underneath, so it stays a little above whoever it's on. A plane after a plane tucks in under them.
     const over = p.def.highFlyer ? 2.4 : 0.3;
-    if (hunted && Math.abs(climb) < 0.25) climb = clamp((hunted.y + over - p.y) / 1.5, -0.5, 0.8);
+    if (hunted && Math.abs(climb) < 0.25) climb = clamp((hunted.y + (tucksUnder(p, hunted) ? -DOGFIGHT.preyUnder : over) - p.y) / 1.5, -0.5, 0.8);
     fly(m, p, climb);
     if (act) {
       if (p.def.special === "glidedive") {
@@ -4257,8 +4259,9 @@ function gunTarget(m: Match, p: Player, speed: number): [number, number, number,
     const oz = o.z - p.z;
     const od = Math.hypot(ox, oz);
     // Level or below (down to the ground from part way up; from the very top it has to swoop in first). One flying
-    // above is out of the gun's arc.
-    if (od > reach || od < 0.5 || o.y > p.y + 2 || o.y < p.y - clamp(p.alt + 1, 4, 9)) return;
+    // above is out of the gun's arc, but for the plane a person is chasing from just under it.
+    const arc = !p.cpu && o.id === p.engageId && tucksUnder(p, o) ? DOGFIGHT.preyArc : 2;
+    if (od > reach || od < 0.5 || o.y > p.y + arc || o.y < p.y - clamp(p.alt + 1, 4, 9)) return;
     const off = Math.abs(wrapAngle(Math.atan2(ox, oz) - p.heading));
     if (off > tune.gunLockCone) return;
     const score = off + od / reach;
@@ -9512,7 +9515,11 @@ function cpuInput(m: Match, p: Player): Input {
   // flying on through them (see dogfight.ts).
   const quarry = duelWith(m, p);
   const over = quarry && overBomber(m, p, quarry, sk);
-  if (quarry && (over?.move === "on" || over?.move === "under")) {
+  const run = quarry && !over ? cpuRun(m, p, quarry, sk) : undefined;
+  if (run) {
+    throttle = run.pace;
+    [dx, dz] = run.dir;
+  } else if (quarry && (over?.move === "on" || over?.move === "under")) {
     throttle = 1;
     const l = Math.hypot(quarry.x - p.x, quarry.z - p.z) || 1;
     [dx, dz] = over.move === "on" ? awayFrom(p, quarry, WORLD_HALF_X, WORLD_HALF_Z) : [(quarry.x - p.x) / l, (quarry.z - p.z) / l];
@@ -10043,16 +10050,16 @@ function cpuInput(m: Match, p: Player): Input {
     // Last of the free checks: it asks the ground whether this is water, the dearest of them.
     canDeployTower(m, p) &&
     m.rng() < towerChance;
-  const climb = flyer ? cpuClimb(m, p, sk, over?.alt) : 0;
+  const climb = flyer ? cpuClimb(m, p, sk, run ? DOGFIGHT.deck : over?.alt) : 0;
   const heli = isHeli(p.def);
   const room = !quarry || !huntsBomber(m, p, quarry, sk) || roomToLoop(p, WORLD_HALF_X, WORLD_HALF_Z);
   // (The Loop slot is the Big Rig Duck's horn.)
-  const loop = horn || (flyer && !heli && room && ((quarry && over?.move === "on" && loopsBack(p, quarry)) || cpuLoop(m, p, sk)));
+  const loop = horn || (flyer && !heli && (run ? run.over : room && ((quarry && over?.move === "on" && loopsBack(p, quarry)) || cpuLoop(m, p, sk))));
   const roll = flyer && !heli ? rollCmd : 0;
   // Fighting a person's bomber it stays near them, saving its boost for a dive under them or to catch them with a flag.
   const under = over?.move === "under";
   const near = !!over && !under && !!quarry && quarry.carrying < 0;
-  const boost = flyer && !near && !(fire && p.gunMode === 1) && cpuBoost(m, p, sk, dx, dz, under);
+  const boost = flyer && !near && !(fire && p.gunMode === 1) && (run ? run.bolt : cpuBoost(m, p, sk, dx, dz, under));
   // A helicopter eases off in time to stop at its spot (it has a helicopter's momentum), rather than sailing past it.
   if (heli) throttle = Math.min(throttle, Math.sqrt(2 * tune.heliBrake * 0.7 * d) / Math.max(1, p.def.airSpeed));
   if (heli && !back && d < 3) {
@@ -10130,6 +10137,37 @@ function duelWith(m: Match, p: Player): Player | undefined {
   if (Math.hypot(o.x - p.x, o.z - p.z) > DOGFIGHT.duelRange) return undefined;
   // It noticed them on its way somewhere else (to a flag, say): it flies on there.
   return Math.hypot(p.goalX - o.x, p.goalZ - o.z) < 12 ? o : undefined;
+}
+
+/**
+ * How CPU plane `p` flies with person `quarry` on its tail in a plane: it runs for it, letting them close in (see
+ * runFrom), then breaks, the sharper ones with a loop `over` them onto their tail, and fights them for a while.
+ */
+function cpuRun(m: Match, p: Player, quarry: Player, sk: Skill): { dir: [number, number]; pace: number; bolt: boolean; over: boolean } | undefined {
+  const mind = p.mind;
+  const running = mind.runEnd > 0;
+  if (!running && m.time < mind.runNext) return undefined;
+  if (!tucksUnder(quarry, p) || p.carrying >= 0 || quarry.carrying >= 0 || !chasedBy(p, quarry, running)) {
+    mind.runEnd = 0;
+    return undefined;
+  }
+  if (!running) {
+    mind.runEnd = m.time + (DOGFIGHT.runMax + (DOGFIGHT.runMin - DOGFIGHT.runMax) * sk.tactics) * (0.8 + 0.4 * mindRand(mind));
+    mind.runDir = Math.atan2(p.x - quarry.x, p.z - quarry.z);
+  }
+  const hurt = p.damageLog[p.damageLog.length - 1];
+  if (sk.tactics > DOGFIGHT.runSharp && hurt?.by === quarry.id && m.time - hurt.at < STEP * 2) mind.runEnd = Math.min(mind.runEnd, hurt.at + DOGFIGHT.hitBreak);
+  const left = mind.runEnd - m.time;
+  const d = Math.hypot(p.x - quarry.x, p.z - quarry.z);
+  if (left <= 0 || d < DOGFIGHT.runNear) {
+    mind.runEnd = 0;
+    mind.runNext = m.time + DOGFIGHT.runRest;
+    const over = p.loopCd <= 0 && p.stun <= 0 && p.rollT <= 0 && d < 12 && mindRand(mind) < sk.tactics;
+    return over ? { dir: [Math.sin(p.heading), Math.cos(p.heading)], pace: 1, bolt: false, over } : undefined;
+  }
+  mind.runDir = runLine(p, mind.runDir, (x, z) => (Math.abs(x) > WORLD_HALF_X - 6 || Math.abs(z) > WORLD_HALF_Z - 6 ? undefined : !m.field.isWater(x, z)), STEP);
+  const run = runFrom(p, quarry, mind.runDir, sk.tactics, m.time, left);
+  return { ...run, bolt: run.bolt && p.stun <= 0 && !p.boostDry && p.boostFuel > 0.2, over: false };
 }
 
 /** The nearest person's bomber that CPU plane `p` could have in its sights any moment, whoever it's after (see huntsBomber). */

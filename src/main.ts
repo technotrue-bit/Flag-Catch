@@ -4835,7 +4835,7 @@ function airFx(dt: number, me: Match["players"][number]): void {
   const dim = 0.25 + 0.75 * world.sunPower;
   exhaust.tint.setRGB(dim, dim, Math.min(1, dim * 1.05));
   rush.tint.setRGB(lit, lit, Math.min(1, lit * 1.04));
-  contrails.update(dt, camera);
+  contrails.update(dt, camera, dogCam.chase);
   const f = contrails.peek(me.id);
   const flying = phase === "play" && !hud.paused && !photo && flies(me.def) && me.out <= 0 && !me.onSurface && !!f;
   let dive = 0;
@@ -4843,7 +4843,8 @@ function airFx(dt: number, me: Match["players"][number]): void {
   if (flying && f) {
     const at = drawn(me);
     const speed = Math.abs(me.speed) / me.def.airSpeed;
-    dive = diveRush(f.vy, speed);
+    // Pulled along on a rival's tail it streaks past too, if not so thickly.
+    dive = Math.max(diveRush(f.vy, speed), 0.55 * dogCam.chase * smooth(1, 1.3, speed));
     const height = at.y - surfaceHeight(at.x, at.z);
     wind = Math.max(dive, 0.16 * smooth(8, 14, height) * speed);
     const fwd = me.speed;
@@ -6608,7 +6609,7 @@ function drawFrame(now: number): void {
   const jolt = settings.reduceMotion ? 0 : scopeKick * scopeKick * (settings.calm ? 3 : 7);
   const wantFov = flyFov + (baseFov * (me.def.weapon === "belly" ? 0.72 : 0.42) + jolt - flyFov) * scopeK;
   if (podium?.phase !== "replay" && Math.abs(wantFov - camera.fov) > 0.05) {
-    camera.fov += (wantFov - camera.fov) * Math.min(1, dt * (4 + 10 * Math.min(1, surge.x) + 14 * dogCam.punch + 26 * scopeKick));
+    camera.fov += (wantFov - camera.fov) * Math.min(1, dt * (4 + 10 * Math.min(1, surge.x) + 14 * dogCam.punch + 8 * dogCam.chase + 26 * scopeKick));
     camera.updateProjectionMatrix();
     setInkScale(camera.fov, viewRect.height);
   }
