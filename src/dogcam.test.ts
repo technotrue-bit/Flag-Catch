@@ -109,6 +109,24 @@ describe("the dogfight camera", () => {
     for (const mine of ["bat", "parrot"]) expect(chase(10, {}, mine).cam.chase).toBe(0);
   });
 
+  it("and widens again as they loop up over you, so you see them go", () => {
+    for (const held of [SIDEWAYS, UPRIGHT]) {
+      const { m, me, foe } = meet({ y: 2.8, z: 7, ride: "raven" });
+      after(me, foe);
+      const cam = settle(m, me);
+      // Up over the top of it, coming back over your head: the first half of it is out ahead of you.
+      for (let t = 0; t < 0.55; t += 1 / 60) {
+        const u = t / tune.loopTime;
+        foe.y = me.y + 2.8 + 5 * Math.sin(Math.PI * u);
+        foe.z = 7 - 6 * u;
+        cam.update(1 / 60, m, me, me.heading);
+        const them = seen(cam, me, foe, 0.9, held);
+        expect(them.ahead && them.y > 0.06, `${t.toFixed(2)} s in: ${them.y.toFixed(2)} down`).toBe(true);
+        expect(seen(cam, me, me, 0.9, held).y).toBeLessThan(0.95);
+      }
+    }
+  });
+
   it("swings after a rival breaking away to either side, but not round to one behind you", () => {
     for (const side of [1, -1]) {
       const { m, me, foe } = meet({ x: 9 * side, z: 6 });

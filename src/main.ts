@@ -6361,7 +6361,7 @@ function drawFrame(now: number): void {
   const jolt = settings.reduceMotion ? 0 : scopeKick * scopeKick * (settings.calm ? 3 : 7);
   const wantFov = flyFov + (baseFov * (me.def.weapon === "belly" ? 0.72 : 0.42) + jolt - flyFov) * scopeK;
   if (podium?.phase !== "replay" && Math.abs(wantFov - camera.fov) > 0.05) {
-    camera.fov += (wantFov - camera.fov) * Math.min(1, dt * (4 + 10 * Math.min(1, surge.x) + 14 * dogCam.punch + 26 * scopeKick));
+    camera.fov += (wantFov - camera.fov) * Math.min(1, dt * (4 + 10 * Math.min(1, surge.x) + 14 * dogCam.punch + 8 * dogCam.chase + 26 * scopeKick));
     camera.updateProjectionMatrix();
     setInkScale(camera.fov, viewRect.height);
   }
