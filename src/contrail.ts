@@ -199,6 +199,8 @@ export class Contrails {
   private orphans = 0;
   private now = 0;
   private level: TrailLevel = "normal";
+  /** How long a trail hangs just now (s). */
+  private life: number = LEVELS.normal.life;
   private side = new THREE.Vector3();
   private tan = new THREE.Vector3();
   private eye = new THREE.Vector3();
@@ -348,16 +350,17 @@ export class Contrails {
 
   /** How many of `tr`'s points still show. */
   private alive(tr: Trail): number {
-    const life = LEVELS[this.level].life;
+    const life = this.life;
     let k = 0;
     for (let i = 0; i < tr.n; i++) if (this.now - tr.pts[i * S + 3] < life && tr.pts[i * S + 4] > 0.01) k++;
     return k;
   }
 
-  /** Age the trails and rebuild the ribbons to face `camera`. */
-  update(dt: number, camera: THREE.Camera): void {
+  /** Age the trails and rebuild the ribbons to face `camera`. The more `brisk` the air (0 to 1), the sooner they fade: twice as fast at 1. */
+  update(dt: number, camera: THREE.Camera, brisk = 0): void {
     this.now += dt;
-    const life = LEVELS[this.level].life;
+    const life = LEVELS[this.level].life * (1 - 0.5 * brisk);
+    this.life = life;
     const P = MAX_POINTS;
     camera.getWorldPosition(this.eye);
     let slot = 0;

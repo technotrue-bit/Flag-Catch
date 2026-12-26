@@ -4667,7 +4667,7 @@ function airFx(dt: number, me: Match["players"][number]): void {
   const dim = 0.25 + 0.75 * world.sunPower;
   exhaust.tint.setRGB(dim, dim, Math.min(1, dim * 1.05));
   rush.tint.setRGB(lit, lit, Math.min(1, lit * 1.04));
-  contrails.update(dt, camera);
+  contrails.update(dt, camera, dogCam.chase);
   const f = contrails.peek(me.id);
   const flying = phase === "play" && !hud.paused && !photo && flies(me.def) && me.out <= 0 && !me.onSurface && !!f;
   let dive = 0;
@@ -4675,6 +4675,7 @@ function airFx(dt: number, me: Match["players"][number]): void {
   if (flying && f) {
     const at = drawn(me);
     const speed = Math.abs(me.speed) / me.def.airSpeed;
+    // Pulled along on a rival's tail it streaks past too, if not so thickly.
     dive = Math.max(diveRush(f.vy, speed), 0.55 * dogCam.chase * smooth(1, 1.3, speed));
     const height = at.y - surfaceHeight(at.x, at.z);
     wind = Math.max(dive, 0.16 * smooth(8, 14, height) * speed);

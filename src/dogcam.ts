@@ -83,6 +83,16 @@ export const DOGCAM = {
   /** It goes up this much for each meter they are above you (they'd hide you), and down with one below you as far as `sink` (m). */
   climb: 1.35,
   sink: -2.5,
+  /**
+   * One further below you than that would be off the bottom of the picture, and you up under the score. So from `deepFrom`
+   * below you, all of it by `deepTo` (m), it goes up to this far over you instead, this much further back, and looks
+   * down between you, this share of the way from you to them, with the whole width of its lens.
+   */
+  deepFrom: 1.5,
+  deepTo: 4.5,
+  deepUp: 6.5,
+  deepBack: 3,
+  deepAim: 0.42,
   /** Flying lower than this it goes up by this much more for each meter, to see over the trees. */
   low: 6,
   lowUp: 0.35,
@@ -188,7 +198,7 @@ export class DogCam {
   }
   /** How much of the usual width of view it takes in, 1 or a little less. In a roll or loop it's all of it, to see them go by. */
   get lens(): number {
-    const hunted = DOGCAM.zoom * this.long * (1 - this.hunt);
+    const hunted = DOGCAM.zoom * this.long * (1 - this.under) * (1 - this.hunt);
     const chasing = this.on * mix(DOGCAM.zoomFar, DOGCAM.zoomNear, this.closing) * this.hunt;
     return 1 - (hunted + chasing) * this.k * (1 - this.punch) * (1 - this.loop);
   }
@@ -222,6 +232,8 @@ export class DogCam {
   private tail: number = DOGCAM.wait;
   private rise: number = DOGCAM.waitUp - DOGCAM.over;
   private slid = 0;
+  /** How far down under you they've got, 0 to 1 (see deepFrom). */
+  private under = 0;
   /** How far to the side the point it looks at is (above 0 to your left). */
   private aim = 0;
   /** How far it has dropped back past them, looking down more and with its lens longer, 0 to 1. */
@@ -248,7 +260,7 @@ export class DogCam {
 
   /** Back to the usual view, not yet turned to anyone. */
   private settle(): void {
-    this.near = this.slid = this.aim = this.long = this.out = 0;
+    this.near = this.slid = this.under = this.aim = this.long = this.out = 0;
     this.tail = DOGCAM.wait;
     this.rise = DOGCAM.waitUp - DOGCAM.over;
     this.facing = Number.NaN;
@@ -301,6 +313,7 @@ export class DogCam {
         ? above * (above > 0 ? DOGCAM.climb : 1) - Math.max(0, d - 8) * DOGCAM.overFar
         : Math.max(0, DOGCAM.waitUp + clamp(above, 0, DOGCAM.waitHigh) * DOGCAM.waitRise - DOGCAM.over - this.extra);
       this.rise += (rise - this.rise) * ease(4);
+      this.under += ((seen ? smooth(DOGCAM.deepFrom, DOGCAM.deepTo, me.y - chaser.y) : 0) - this.under) * ease(4);
       const to = seen ? this.round(me, chaser, Number.isNaN(this.facing) ? heading : this.facing, leftHanded) : { tail: DOGCAM.wait, side: 0, aim: 0 };
       this.tail += (to.tail - this.tail) * ease(3);
       this.slid += (to.side - this.slid) * ease(4);
@@ -368,8 +381,8 @@ export class DogCam {
     const h = this.hunt;
     const p = this.punch;
     const tight = mix(DOGCAM.back, DOGCAM.chaseBack, this.on) + DOGCAM.crowd * this.crowd + (this.wide ? DOGCAM.wideBack * this.beneath : 0);
-    const back = (mix(mix(this.tail, tight, h), DOGCAM.rollBack, p) + (this.heli ? DOGCAM.heliBack : 0)) * zoom;
-    const up = (mix(mix(DOGCAM.over + this.rise, mix(DOGCAM.up, DOGCAM.chaseUp, this.on) + this.climb, h), DOGCAM.rollUp, p) + this.extra * (1 - p) + (this.heli ? DOGCAM.heliUp : 0)) * zoom;
+    const back = (mix(mix(this.tail + DOGCAM.deepBack * this.under, tight, h), DOGCAM.rollBack, p) + (this.heli ? DOGCAM.heliBack : 0)) * zoom;
+    const up = (mix(mix(mix(DOGCAM.over + this.rise, DOGCAM.deepUp, this.under), mix(DOGCAM.up, DOGCAM.chaseUp, this.on) + this.climb, h), DOGCAM.rollUp, p) + this.extra * (1 - p) + (this.heli ? DOGCAM.heliUp : 0)) * zoom;
     const side = this.slid * (1 - h) * (1 - p) * zoom;
     this.eye.x = x - fx * back + fz * side;
     this.eye.y = y + up;
@@ -393,6 +406,13 @@ export class DogCam {
     const look = mix(past, DOGCAM.look + this.lift * (this.lift < 0 ? DOGCAM.underLook : 0.45), h);
     this.at.y = y + mix(look, DOGCAM.rollLook, p);
     this.at.z = z + fz * ahead - fx * aim;
+    // With one well below you, it looks down between you.
+    if (this.under > 0 && this.foe) {
+      const down = (ox: number, oy: number, oz: number): number => Math.atan2(this.eye.y - oy - 0.9, Math.hypot(ox - this.eye.x, oz - this.eye.z));
+      const mid = mix(down(x, y, z), down(this.foe.x, this.foe.y, this.foe.z), DOGCAM.deepAim);
+      const to = this.eye.y - Math.tan(Math.min(mid, 1.2)) * Math.hypot(this.at.x - this.eye.x, this.at.z - this.eye.z);
+      this.at.y = mix(this.at.y, to, this.under * (1 - h) * (1 - p));
+    }
     // Hunting, you stay whole at the bottom of the picture, whoever is up there.
     const over = this.eye.y - y - 0.9;
     const off = Math.hypot(this.eye.x - x, this.eye.z - z);
