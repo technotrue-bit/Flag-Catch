@@ -23,10 +23,10 @@ export const STYLE_NAMES: Record<Style, string> = {
 };
 
 /** Signature primary weapon kit (defaults to classic firecracker if omitted). */
-export type PrimaryWeapon = "firecracker" | "bash" | "shotgun" | "smg" | "minigun" | "sniper" | "net" | "dualmg" | "sword" | "belly" | "mortar" | "rockets";
+export type PrimaryWeapon = "firecracker" | "bash" | "shotgun" | "smg" | "minigun" | "sniper" | "net" | "dualmg" | "sword" | "belly" | "mortar" | "rockets" | "rigguns";
 
 /** Signature secondary ability on Special button (Q / F / HUD button). */
-export type KitAbility = "grenade" | "roar" | "escort" | "healflag" | "aaturret" | "flares" | "shieldbash" | "gunswap" | "launch";
+export type KitAbility = "grenade" | "roar" | "escort" | "healflag" | "aaturret" | "flares" | "shieldbash" | "gunswap" | "launch" | "ram";
 
 export interface AnimalDef {
   id: string;
@@ -99,6 +99,11 @@ export interface AnimalDef {
    * aircraft to launch and fly (see carrier.ts).
    */
   ship?: boolean;
+  /**
+   * A war semi (the Big Rig Duck): two machine guns on the bumper, a grill to bash with, a rocket on the Dive slot and
+   * a horn on the Loop slot (see bigrig.ts).
+   */
+  bigRig?: boolean;
   /** Exactly this many hearts, whatever the mode gives everyone (the Shark Carrier's little aircraft). */
   hearts?: number;
   /** Drawn as this model rather than as its own animal's (the Shark Carrier's aircraft: see critters.ts). */
@@ -170,17 +175,21 @@ export const ANIMALS: Record<string, AnimalDef> = {
   bird: animal({
     id: "bird",
     style: "hunter",
-    name: "Moto Bird",
+    name: "Big Rig Duck",
     cls: "land",
-    landSpeed: 14.8,
-    waterSpeed: 5.5,
+    landSpeed: 14,
+    waterSpeed: 4.6,
     airSpeed: 11,
-    turnRate: 4.2,
-    jumpSpeed: 11,
-    floatTime: 0.95,
-    shotSpeed: 1.15,
-    shotCooldown: 0.78,
-    perk: "Sharp turns and big hops",
+    turnRate: 2.8,
+    jumpSpeed: 7.6,
+    floatTime: 0.3,
+    toughness: 0.45,
+    iceGrip: 5,
+    weapon: "rigguns",
+    ability: "ram",
+    armor: 1,
+    bigRig: true,
+    perk: "War semi: twin guns, a grill that bashes, a cluster rocket & a horn that lifts your team",
   }),
   eagle: animal({
     id: "eagle",

@@ -24,6 +24,7 @@ import {
   stepRecall,
   stowCraft,
 } from "./carrier";
+import { burstBomblet, cpuRig, rigCharges, startRigBash, stepRig, stepRigRocket } from "./bigrig";
 import { DOGFIGHT, type ShakeHow, bellyBears, duelAim, lostTrack, pilotTurn, prey, shakeOff, stepDogfights, tailPace } from "./dogfight";
 import { mulberry32, type RNG } from "./rng";
 import { type NemesisState, REVENGE_BURST_MULT, REVENGE_BURST_TIME, createNemesisState, recordNemesisKo, resetNemesisState } from "./nemesis";
@@ -908,6 +909,8 @@ export interface Player {
   stun: number;
   /** Seconds left trapped inside a helicopter capture net (drives the wrapped-net visual). */
   netT: number;
+  /** Seconds left lying on its side, knocked over by the Big Rig Duck's grill (it's stunned that long too). */
+  tipT: number;
   throwCd: number;
   /** Seconds before this player may grab again after dropping a flag. */
   grabCd: number;
@@ -1017,7 +1020,9 @@ export interface Player {
   hopBoostT: number;
   /** Kit special ability cooldown (Mammoth grenade launcher / Lion Roar). */
   specialCd: number;
-  /** Active Lion Roar damage buff remaining (1.5x damage). */
+  /** The Big Rig Duck: seconds until its horn can sound again. */
+  hornCd: number;
+  /** Seconds left hitting harder (tune.roarBuffMult times), from a Lion's roar or a Big Rig Duck's horn. */
   buffT: number;
   /** Active Mammoth forward bash animation timer. */
   bashT: number;
@@ -1284,8 +1289,11 @@ export interface Firecracker {
   /** Axolotl heal cluster bomb (0.5 blast dmg + splits into 3 heal pickups). */
   healCluster?: boolean;
   /** Visual style hint for special projectiles. */
-  style?: "smg" | "pellet" | "shotgun" | "grenade" | "tower" | "minirocket" | "healbomb" | "tracer" | "jetmissile" | "sniper" | "heavy" | "net" | "groundmissile" | "bigshot" | "nuke" | "mortar";
-  /** A Mammoth grenade: the id of the first grenade of its volley (a rival takes one hit a volley). */
+  style?: "smg" | "pellet" | "shotgun" | "grenade" | "tower" | "minirocket" | "healbomb" | "tracer" | "jetmissile" | "sniper" | "heavy" | "net" | "groundmissile" | "bigshot" | "nuke" | "mortar" | "rigrocket" | "bomblet";
+  /**
+   * A Mammoth grenade: the id of the first grenade of its volley (a rival takes one hit a volley). A Big Rig Duck's
+   * rocket and its bomblets: the rocket's own id, the same way.
+   */
   volley?: number;
   /** One of a Tank Turtle turret's SALVO: it hits even a rival still flinching from the one before. */
   salvo?: boolean;
@@ -1478,6 +1486,18 @@ export type SimEvent =
   | { kind: "shieldBash"; x: number; y: number; z: number; player: number }
   /** The Mech Frog folded down into its frog form (`frog`), or stood back up. */
   | { kind: "morph"; x: number; y: number; z: number; player: number; frog: boolean }
+  /** A pair of rounds from the Big Rig Duck's machine guns, from between their muzzles. */
+  | { kind: "rigGun"; x: number; y: number; z: number; player: number }
+  /** The Big Rig Duck lunges with its bash grill. */
+  | { kind: "ram"; x: number; y: number; z: number; player: number }
+  /** `by`'s grill hit `player` and knocked them over. */
+  | { kind: "tip"; x: number; y: number; z: number; player: number; by: number }
+  /** The Big Rig Duck's rocket goes up; comes apart on its way down; and one of its bomblets goes off. */
+  | { kind: "rigRocket"; x: number; y: number; z: number; player: number }
+  | { kind: "cluster"; x: number; y: number; z: number; player: number }
+  | { kind: "bomblet"; x: number; y: number; z: number; player: number }
+  /** The Big Rig Duck sounded its horn: `n` riders, itself among them, hit harder for a while. */
+  | { kind: "rigHorn"; x: number; y: number; z: number; player: number; n: number }
   /** The Mammoth's grenade launcher fired. */
   | { kind: "grenade"; x: number; y: number; z: number; player: number; heading: number }
   | { kind: "shotgun"; x: number; y: number; z: number; player: number; heading: number }
@@ -2318,6 +2338,7 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     jumpWasHeld: false,
     stun: 0,
     netT: 0,
+    tipT: 0,
     throwCd: 0,
     grabCd: 0,
     carrying: -1,
@@ -2391,6 +2412,7 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     hopChain: 0,
     hopBoostT: 0,
     specialCd: 0,
+    hornCd: 0,
     buffT: 0,
     bashT: 0,
     leaping: false,
@@ -2590,6 +2612,7 @@ export function setAnimal(p: Player, animalId: string): void {
     p.leaping = false;
     p.morphT = 0;
     p.swings = p.swingT = p.smashT = 0;
+    p.hornCd = 0;
     p.heat = 0;
     p.overheat = 0;
     p.bladeOn = p.guardOn = false;
@@ -2834,7 +2857,7 @@ function buildSpatialGrid(m: Match): void {
   m.spatial.rebuild(m.players);
 }
 
-function queryPlayers(m: Match, x: number, z: number, radius: number): Player[] {
+export function queryPlayers(m: Match, x: number, z: number, radius: number): Player[] {
   if (!m.spatial.active) return m.players;
   return m.spatial.query(m.players, x, z, radius);
 }
@@ -3111,6 +3134,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   const stunned = p.stun > 0;
   if (stunned) p.stun = Math.max(0, p.stun - STEP);
   p.netT = p.stun > 0 ? Math.max(0, Math.min(p.stun, p.netT - STEP)) : 0;
+  p.tipT = p.stun > 0 ? Math.max(0, Math.min(p.stun, p.tipT - STEP)) : 0;
   p.aimAssist = !!input.aim;
   // The Shark Carrier: a ship under way, or its aircraft on their run off the deck.
   if (stepLaunch(p)) return;
@@ -3392,8 +3416,9 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
 
   if (p.def.weapon === "sniper") stepTurtle(m, p, input, stunned);
   if (p.def.closeGun) stepCloseGun(m, p, stunned);
+  if (p.def.bigRig) stepRig(m, p, input, stunned);
   // Primary weapon routing
-  if (!flyer && !stunned && !p.diving && p.def.weapon !== "sniper" && (input.throwPressed || (p.def.weapon === "smg" && input.fire)) && p.throwCd <= 0) {
+  if (!flyer && !stunned && !p.diving && p.def.weapon !== "sniper" && p.def.weapon !== "rigguns" && (input.throwPressed || (p.def.weapon === "smg" && input.fire)) && p.throwCd <= 0) {
     if (p.def.weapon === "bash") doMammothBash(m, p);
     else if (p.def.weapon === "sword") swingSword(m, p);
     else if (p.def.weapon === "shotgun") doLionShotgun(m, p);
@@ -3404,6 +3429,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   if (!stunned && !p.diving && input.special && specialReady(p)) {
     if (p.def.ability === "grenade") fireGrenade(m, p, input.specialOne ? 1 : grenadesLeft(p));
     else if (p.def.ability === "shieldbash") startShieldBash(m, p);
+    else if (p.def.ability === "ram") startRigBash(m, p);
     else if (p.def.ability === "roar") doLionRoar(m, p);
     else if (p.def.ability === "escort") doGlideEscort(m, p);
     else if (p.def.ability === "healflag") doHealFlag(m, p);
@@ -3944,7 +3970,7 @@ function stepMiniFish(m: Match): void {
 }
 
 /** Enemy attack hits an orbiting mini fish: 1 HP each, falling away one by one. */
-function hitMiniFish(m: Match, x: number, y: number, z: number, attackerTeam: Team, radius: number, dmg = 1): boolean {
+export function hitMiniFish(m: Match, x: number, y: number, z: number, attackerTeam: Team, radius: number, dmg = 1): boolean {
   for (let i = m.miniFish.length - 1; i >= 0; i--) {
     const mf = m.miniFish[i];
     if (mf.team === attackerTeam) continue;
@@ -3989,7 +4015,7 @@ function stepHealFlags(m: Match): void {
 }
 
 /** Enemy hit on a Healing Flag: ignored during 2s invulnerability, then breaks after 3 hits. */
-function hitHealFlag(m: Match, x: number, z: number, attackerTeam: Team, radius: number): boolean {
+export function hitHealFlag(m: Match, x: number, z: number, attackerTeam: Team, radius: number): boolean {
   for (let i = m.healFlags.length - 1; i >= 0; i--) {
     const hf = m.healFlags[i];
     if (hf.team === attackerTeam) continue;
@@ -5892,8 +5918,8 @@ function morph(m: Match, p: Player, frog: boolean): void {
   m.events.push({ kind: "morph", x: p.x, y: p.y + 0.8, z: p.z, player: p.id, frog });
 }
 
-/** Rivals of the Mech Frog out within `reach` of it and roughly in front (`cone`: the cosine of how far off its nose). */
-function inFront(m: Match, p: Player, reach: number, cone: number): Player[] {
+/** Rivals of `p` (the Mech Frog, or the Big Rig Duck's grill) out within `reach` of it and roughly in front (`cone`: the cosine of how far off its nose). */
+export function inFront(m: Match, p: Player, reach: number, cone: number): Player[] {
   const fx = Math.sin(p.heading);
   const fz = Math.cos(p.heading);
   return queryPlayers(m, p.x, p.z, reach + 1).filter((o) => {
@@ -5906,8 +5932,8 @@ function inFront(m: Match, p: Player, reach: number, cone: number): Player[] {
   });
 }
 
-/** What isn't a player that a Mech Frog's blow lands on: `reach` out from (x, z), for `dmg` hearts. */
-function strikeThings(m: Match, p: Player, x: number, z: number, reach: number, dmg: number): void {
+/** What isn't a player that such a blow lands on: `reach` out from (x, z), for `dmg` hearts. */
+export function strikeThings(m: Match, p: Player, x: number, z: number, reach: number, dmg: number): void {
   hitMiniFish(m, x, p.y + 1.2, z, p.team, reach, dmg);
   hitHull(m, x, p.y + 1.2, z, reach * 0.8, p.team, dmg, p.id, "blast");
   hitHealFlag(m, x, z, p.team, reach);
@@ -6405,6 +6431,10 @@ function stepFires(m: Match): void {
       if (stepNuke(m, f)) keep.push(f);
       continue;
     }
+    if (f.style === "rigrocket") {
+      if (stepRigRocket(m, f)) keep.push(f);
+      continue;
+    }
     if (!f.skidding) {
       if (!f.confetti) f.vy -= tune.gravity * STEP;
       f.y += f.vy * STEP;
@@ -6636,6 +6666,7 @@ function explode(m: Match, f: Firecracker, surf: number): void {
     damageStrykerAt(m, f.x, f.z, r + 0.5, f.team, tune.grenadeCoreDamage, f.owner);
     return;
   }
+  if (f.style === "bomblet") return burstBomblet(m, f, surf);
   if (f.style === "mortar") {
     // The Shark Carrier's shell: the widest burst there is, short of a nuke.
     const r = FLEET.gunRadius;
@@ -7463,7 +7494,7 @@ function respawn(m: Match, p: Player): void {
   p.healCd = 0;
   p.out = 0;
   p.stun = 0;
-  p.netT = 0;
+  p.netT = p.tipT = 0;
   p.downed = false;
   p.reviveT = 0;
   p.reviver = -1;
@@ -7876,7 +7907,7 @@ function hitTower(m: Match, x: number, z: number, byTeam: Team, dmg: number): bo
   return false;
 }
 
-function damageTowersAt(m: Match, x: number, z: number, r: number, byTeam: Team | -1, dmg: number): void {
+export function damageTowersAt(m: Match, x: number, z: number, r: number, byTeam: Team | -1, dmg: number): void {
   const r2 = r * r;
   for (let i = m.towers.length - 1; i >= 0; i--) {
     const tw = m.towers[i];
@@ -7917,7 +7948,7 @@ function hitBuilding(m: Match, x: number, z: number, y: number, dmg: number): bo
   return false;
 }
 
-function damageBuildingsAt(m: Match, x: number, z: number, r: number, dmg: number): void {
+export function damageBuildingsAt(m: Match, x: number, z: number, r: number, dmg: number): void {
   if (m.buildings.length === 0) return;
   for (const b of m.buildings) {
     if (b.state === "destroyed") continue;
@@ -9477,6 +9508,11 @@ function cpuInput(m: Match, p: Player): Input {
     const fd = Math.hypot(fx, fz) || 1;
     [dx, dz] = [fx / fd, fz / fd];
     throttle = fd < tune.slashRange * 0.6 ? 0.2 : sk.pace;
+  } else if (foe && foe.team !== p.team && foe.out <= 0 && p.def.bigRig && !holdWaterEdge && rigCharges(p, foe)) {
+    // The truck with its bash loaded goes straight at them.
+    const fd = Math.hypot(foe.x - p.x, foe.z - p.z) || 1;
+    [dx, dz] = [(foe.x - p.x) / fd, (foe.z - p.z) / fd];
+    throttle = sk.pace;
   } else if (foe && foe.team !== p.team && foe.out <= 0) {
     const fx = foe.x - p.x;
     const fz = foe.z - p.z;
@@ -9807,7 +9843,10 @@ function cpuInput(m: Match, p: Player): Input {
       }
     }
   }
-  if (!flyer && !p.diving && p.def.weapon !== "sniper") {
+  let horn = false;
+  if (p.def.bigRig) {
+    if (!p.diving) ({ fire, special, bomb, horn } = cpuRig(m, p, sk));
+  } else if (!flyer && !p.diving && p.def.weapon !== "sniper") {
     const attackRange = p.def.weapon === "bash" ? tune.bashRange + 0.5 : p.def.weapon === "sword" ? tune.slashRange : p.def.weapon === "shotgun" ? tune.shotgunFar - 2 : 16;
     const scanR = Math.max(attackRange, 16) + 2;
     if (p.throwCd <= 0) {
@@ -9968,7 +10007,8 @@ function cpuInput(m: Match, p: Player): Input {
     m.rng() < towerChance;
   const climb = flyer ? cpuClimb(m, p, sk) : 0;
   const heli = isHeli(p.def);
-  const loop = flyer && !heli && cpuLoop(m, p, sk);
+  // (The Loop slot is the Big Rig Duck's horn.)
+  const loop = horn || (flyer && !heli && cpuLoop(m, p, sk));
   const roll = flyer && !heli ? rollCmd : 0;
   const boost = flyer && !(fire && p.gunMode === 1) && cpuBoost(m, p, sk, dx, dz);
   // A helicopter eases off in time to stop at its spot (it has a helicopter's momentum), rather than sailing past it.
@@ -10027,7 +10067,7 @@ function cpuInput(m: Match, p: Player): Input {
     );
   if (back) {
     // Backing up: point where to go tail first; the animal turns to face the other way, toward the rival.
-    return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, guard, bomb, useItem, plant, fire, special, tower, back, aimPitch, carrierSprint, flagToss };
+    return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, guard, bomb, useItem, plant, fire, special, tower, back, loop, aimPitch, carrierSprint, flagToss };
   }
   return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, guard, bomb, useItem, plant, fire, special, tower, climb, roll, loop, boost, aimPitch, carrierSprint, flagToss };
 }
