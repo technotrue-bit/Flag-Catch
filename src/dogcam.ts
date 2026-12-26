@@ -31,6 +31,12 @@ export const DOGCAM = {
    */
   chaseBack: 7.5,
   chaseUp: 3,
+  /**
+   * Level with them you'd hide them. So it stays as high as ever and goes only this share of the way back, till you've got
+   * under them: all of it by `chaseUnder` below them (m).
+   */
+  chaseLevel: 0.25,
+  chaseUnder: 2.8,
   zoomFar: 0.22,
   zoomNear: 0.42,
   chaseFar: 16,
@@ -392,9 +398,10 @@ export class DogCam {
     const fz = Math.cos(yaw);
     const h = this.hunt;
     const p = this.punch;
-    const tight = mix(DOGCAM.back, DOGCAM.chaseBack, this.on) + DOGCAM.crowd * this.crowd + (this.wide ? DOGCAM.wideBack * this.beneath : 0);
+    const tucked = clamp(this.lift / DOGCAM.chaseUnder, 0, 1);
+    const tight = mix(DOGCAM.back, DOGCAM.chaseBack, this.on * mix(DOGCAM.chaseLevel, 1, tucked)) + DOGCAM.crowd * this.crowd + (this.wide ? DOGCAM.wideBack * this.beneath : 0);
     const back = (mix(mix(this.tail + DOGCAM.deepBack * this.under, tight, h), DOGCAM.rollBack, p) + (this.heli ? DOGCAM.heliBack : 0)) * zoom;
-    const up = (mix(mix(mix(DOGCAM.over + this.rise, DOGCAM.deepUp, this.under), mix(DOGCAM.up, DOGCAM.chaseUp, this.on) + this.climb, h), DOGCAM.rollUp, p) + this.extra * (1 - p) + (this.heli ? DOGCAM.heliUp : 0)) * zoom;
+    const up = (mix(mix(mix(DOGCAM.over + this.rise, DOGCAM.deepUp, this.under), mix(DOGCAM.up, DOGCAM.chaseUp, this.on * tucked) + this.climb, h), DOGCAM.rollUp, p) + this.extra * (1 - p) + (this.heli ? DOGCAM.heliUp : 0)) * zoom;
     const side = this.slid * (1 - h) * (1 - p) * zoom;
     this.eye.x = x - fx * back + fz * side;
     this.eye.y = y + up;

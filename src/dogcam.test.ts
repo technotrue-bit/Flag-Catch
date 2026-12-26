@@ -100,6 +100,11 @@ describe("the dogfight camera", () => {
       expect(them.y, `${gap} m behind them`).toBeLessThan(0.48);
       expect(apart(cam, me, foe), `${gap} m behind them`).toBeGreaterThan(1.2);
     }
+    // Level with them, before you've got under them, it looks over your head at them.
+    for (const gap of [7, 10, 14]) {
+      const { cam, me, foe } = chase(gap, { y: 0 });
+      expect(apart(cam, me, foe), `level, ${gap} m behind them`).toBeGreaterThan(1.1);
+    }
     // From 15 m to 7 m behind them, they come up to nearly twice the size.
     expect(chase(7).tall / chase(15).tall).toBeGreaterThan(1.7);
     expect(chase(7).tall).toBeGreaterThan(0.18);
