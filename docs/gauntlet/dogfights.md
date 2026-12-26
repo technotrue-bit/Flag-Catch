@@ -198,3 +198,82 @@ The bomber held behind you, 1 m higher and firing for 15 seconds at each distanc
 The Raven's and the Eagle's shots come out the same way, and so does weaving. The close view, with them in the picture, is as it was judged.
 
 With the Night Bat's side gun (#166), which went in while this was being fixed: the view goes from the chase into the sights and back out in about a third of a second, and one that's on its sniping run isn't on your tail, as it can only fire down. The sights bring up their own words when you're hit, right where the warning is, so the warning steps aside while they're up.
+
+## Round 4: rivals take on your bomber from above
+
+The gap came out of round 2's play gate. Flying the Night Bat's bomber and staying in the fight was a sure win: a Hard Raven lost 92% of those fights, and an Eagle never won one at any level. The bomber's gun points down and level, and CPU pilots flew straight into it. The game's owner asked for pilots who come at it from above, where it can't point, with the bomber itself left alone; and later for the Eagle's confetti, which is slow, to do it more harm.
+
+**How a CPU plane fights a bomber that a person flies, on Medium and Hard:**
+
+- **It gets above you,** up where your belly gun can't point, and comes down at you guns going. If you're too high to climb past, it dives under you and comes up behind.
+- **It flies in passes.** It breaks off a third of a second before you'd meet and goes by wide, then loops straight back over the top or comes round again. If it's about to end up behind you, it brakes and lets you fly by, so the next pass comes from in front.
+- **It stays near you** between passes, and saves its boost for the dive under you.
+- **It fights fair.** It holds its fire till you've had it in front of you, or been warned of it, for a fifth of a second, and while it's upside down in a loop.
+- **It keeps the fight over the map,** and never hangs at the edge.
+- Hard pilots do this all the time, Medium ones in spells. **Easy ones never do, however big the battle.** (That goes by the match's level. The bigger the teams, the closer an Easy pilot's skill gets to a Medium one's, so going by skill would have let them.)
+
+**The Eagle's confetti:** a pass only has time for a few bits to land, and it takes five to cost a heart. So each bit of a CPU Eagle's that lands on a person's bomber costs half a heart: two and a half times as much. It doesn't make you flinch. Smaller boosts did next to nothing (an Eagle won 3% at most). By itself it would have taken five times; what made the rest was the Eagle easing off as it lines up, for longer to shoot. Only the Eagle, only flown by the computer, only against the bomber, only if a person flies it, only on Medium and Hard.
+
+**The bomber's guns, hearts, speed and nuke are as they were.** Tests hold all of this in place, the bomber's numbers included.
+
+**You're warned from the side too.** ON YOUR TAIL now says ON YOUR LEFT or ON YOUR RIGHT for one bearing down on your bomber from there, and HEAD ON down the sniper's sights, which look out of the side. It's the one message line of #193, checked at six phone sizes, upright and sideways: clear of the thumb buttons, of your animal and of the ground ahead. On a phone the side warnings leave the distance off, so they fit.
+
+**The view keeps the whole of your bomber in the picture.** Looking up at a rival above, it dropped you out of the bottom: just a wing at the edge. It never looks up that far now, and it drops back and comes down lower behind the bomber as a rival gets over it. From every other plane and helicopter the view is as it was.
+
+### Play gate
+
+240 one-on-one fights a row, up to 40 seconds each, from starts drawn at random. You're knocked out / you win / neither. "Quick hands" turns after the rival a fifth of a second late with FIRE held, "casual" two fifths and looser, and "dodges" gets away when it's warned.
+
+| Rival | You | Before | New flying | And the Eagle's confetti |
+|---|---|---|---|---|
+| Hard Raven | stay, quick hands | 8 / 92 / 0% | 9 / 54 / 37% | the same |
+| | stay, casual | 6 / 93 / 0% | 25 / 22 / 52% | the same |
+| | dodge | 0 / 100 / 0% | 0 / 94 / 6% | the same |
+| Medium Raven | stay, quick hands | 11 / 89 / 0% | 5 / 92 / 3% | the same |
+| | stay, casual | 9 / 91 / 0% | 12 / 78 / 10% | the same |
+| | dodge | 0 / 100 / 0% | 0 / 100 / 0% | the same |
+| Hard Eagle | stay, quick hands | 0 / 100 / 0% | 0 / 92 / 8% | 5 / 88 / 6% |
+| | stay, casual | 0 / 100 / 0% | 0 / 35 / 64% | 22 / 28 / 50% |
+| | dodge | 0 / 100 / 0% | 0 / 100 / 0% | 2 / 98 / 0% |
+| Medium Eagle | stay, quick hands | 0 / 100 / 0% | 0 / 99 / 1% | 2 / 97 / 1% |
+| | stay, casual | 0 / 100 / 0% | 0 / 88 / 12% | 5 / 88 / 7% |
+| | dodge | 0 / 100 / 0% | 0 / 100 / 0% | 1 / 99 / 0% |
+| Easy, either | any | Raven 10 / 90, 7 / 93, 0 / 100; Eagle 0 / 100 | the same | the same |
+
+Staying in with any other plane, a Hard Raven knocks you out 14% to 18% of the time.
+
+- **Seen or warned of before it hits you:** 98% to 100% of attacks, by 0.3 seconds at least, through the game's own camera.
+- **The ways out still work.** Knocked out in 20 seconds by a Hard Raven, before → now: doing nothing 100 → 94%, boost 75 → 73%, loop 37 → 33%, roll 28 → 29%, all of them in turn 0 → 0%, staying in 6 → 8%. Easy Ravens fly as they did, but as you're warned from the side too, a boost gets you away from one a little more often (knocked out 18 → 16%).
+- **Two at once is a real risk now,** as it is in other planes. A Hard Raven and Eagle together knock out a bomber that stays in 88% to 90% of the time (29% to 34% before; 78% to 96% for the other planes), and one that dodges 13% (0% before; 0% to 9%). On Medium it's 61% to 70% staying in (30% to 33% before) and 3% dodging, where the other planes get 68% to 89% and 4% to 6%.
+- **Everyone else's fights are as they were.** Of 108 pairings of planes, helicopters and levels, 102 come out exactly the same; the six that don't are this bomber against an Eagle, a Glide Fish and a Raven on Medium and Hard. So do all 24 matches with no person in a bomber, carriers included.
+- **Pilots still play the flag.** 10 a side with a person in the bomber: captures a match 3.08 → 3.07 on Hard and 3.33 → 3.24 on Medium (96 matches each, give or take 0.14), and flags taken by flyers 5.77 → 5.42 and 5.67 → 5.68 (give or take 0.2). All 32 Easy matches come out the same.
+
+### Ship gate, blind against main: won, on the fourth try
+
+1. **Thrown out.** Ours won, but main's Raven had missed its attack in the clip, so it wasn't a fair pair.
+2. **Lost.** "The eagle is off screen for five straight frames, leaving the bomber alone in a tangle of white trails."
+3. **Lost.** "No fight on screen. The bomber is just a wing at the bottom edge; the jet is missing (1), clipped (2-3), then a dark speck on grey cloud (4)."
+4. **Won.** "B keeps both fighters readable and shows real attacks. Its eagle breaks away, swings wide on the right, turns nose-in and charges back into the bomber, and the smoke trail draws the whole path. Its jet circles overhead, then drops onto the player from above without leaving the screen."
+
+After the second, rivals fought closer in. After the third came the view: my own measure of a good picture had the bomber a third smaller than it's drawn, so it never saw it cut off. Counted at its true size, these are the attacks where you can both be seen clearly in at least 8 of 12 frames (80 fights a row, on Hard):
+
+| | Main | New flying, old view | New flying, new view |
+|---|---|---|---|
+| Raven, quick hands | 44% | 51% | 89% |
+| Raven, casual | 60% | 22% | 75% |
+| Eagle, quick hands | 73% | 60% | 94% |
+| Eagle, casual | 71% | 25% | 80% |
+
+For the fourth the clips were picked by a rule set beforehand: three starts drawn by number, the same for both builds, the first attack in each (if somebody was knocked out before there was one, the next number), and each build's middle one of the three.
+
+Still wrong with ours: "Top scene, frames 5-8: the jet hangs in one spot on screen, small, first veiled by smoke and then edge-on, so it looks parked instead of dangerous." And main's jet "swells to fill the right of the screen and fires a glowing red bolt past the bomber", the most forceful moment on either sheet.
+
+### Bar gate, blind against Ace Combat 7: lost, both scenes
+
+A rival attacking from above, and one coming round nose-on, against two attacks from the second official trailer; 8 frames each. Ours are the same starts the ship gate's rule picked.
+
+- "B's rival grows with the threat. Top: a speck among the rocks (frame 1), it fills the upper frame by 7 as a missile slashes past both planes, then sweeps overhead as the camera rolls (8)."
+- Ours "shows the attack more plainly (tracer in top 4, hit spark in bottom 6), but top 6-8 fuses two dark planes into one shape, bottom 3-4 crops the rival at the frame edge, and looping white trails clutter every frame."
+- The gap: "The rival shrinks as it attacks: roughly 20% of frame width in frame 2, about 10% when it hits. Reverse that: start far, close fast, fire when it spans a third of the frame, clear of the player's silhouette."
+
+Next: an attack that grows. The rival starts further off, comes in fast and is at its biggest as it goes by, and the chase travels. Also seen this round and left for later: a rival with the bomber close on its tail can fly straight on in front of the belly gun instead of breaking away, because it's waiting to get clear and never does.
