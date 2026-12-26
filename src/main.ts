@@ -520,6 +520,8 @@ interface PlayerView {
   tumble?: { t: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; spin: number; bounced: boolean };
   /** Little stars that circle the head of a stunned animal. */
   stars?: THREE.Group;
+  /** How high over it they circle. */
+  starsUp?: number;
   /** Woven capture net draped over an enemy stunned by a helicopter's net. */
   netWrap?: THREE.Group;
   /** Remaining visual net-wrap timer (synced via netCatch events for online guests too). */
@@ -1451,8 +1453,8 @@ function makeView(animal: string, team: number, me: boolean): PlayerView {
   // own, and so only your animal lights up.
   const shade: ShadeUniform = { value: new THREE.Vector2(1, 1) };
   // The bomber's paint is so dark that the usual warmth turned it from gunmetal to gold, so it gets a fifth of it (as
-  // does the Shark Carrier's gray).
-  const mats = ownShade(rig.root, shade, me ? (animal === "bat" || FLEET_MODELS.has(animal) ? BOMBER_GLOW : ME_GLOW) : undefined);
+  // do the Shark Carrier's gray and the Big Rig Duck's armor).
+  const mats = ownShade(rig.root, shade, me ? (animal === "bat" || animal === "bird" || FLEET_MODELS.has(animal) ? BOMBER_GLOW : ME_GLOW) : undefined);
   const view: PlayerView = { rig, ring, animal, bank: 0, spin: 0, badge, squash: 0, cheer: 0, grounded: true, fallVy: 0, lastSpeed: 0, lean: 0, turn: 0, accel: 0, treads: new Float32Array((rig.wheels.length || (animal === "sharkheli" || (ANIMALS[animal] && isHeli(ANIMALS[animal])) ? 1 : 0)) * 3).fill(NaN), coat: rig.wheels.length ? new TireCoat([...rig.wheels, ...(rig.axles ?? [])], TIRE_COLOR) : null, casters, casting: false, key: `${animal}:${team}`, shown: true, shade, mats: [...mats] };
   if (me) {
     const halo = new THREE.Mesh(haloGeo, haloMat);
@@ -2886,7 +2888,7 @@ function handleEvents(silent = false): void {
       case "bomblet": {
         const wet = isWater(e.x, e.z);
         if (near > 0.01) sfx.bomblet(pan, mine ? Math.max(near, 0.5) : near);
-        fx.shell(e.x, e.y, e.z, RIG.bombletRadius, false);
+        fx.bomblet(e.x, e.y, e.z, RIG.bombletRadius);
         if (wet) fx.burst(e.x, e.y + 0.2, e.z, ["#ffffff", "#bff0f5"], 14, 5, 16, 0.24);
         if (silent) break;
         const close = Math.max(0, 1 - dist / 60);
@@ -4620,6 +4622,7 @@ function syncViews(t: number, dt: number): void {
         }
         if (sniper && !bomber) m.scale.set(0.45, 0.45, 1);
         if (heavy) m.scale.set(0.75, 0.75, 1);
+        if (truckGun) m.scale.set(0.28, 0.28, 1);
         mesh = m;
       }
       scene.add(mesh);
@@ -6219,6 +6222,9 @@ function dizzy(v: PlayerView, p: Match["players"][number], t: number, dt: number
     v.rig.root.add(v.stars);
   }
   v.stars.visible = true;
+  // Over on their side, their stars come down with them.
+  v.starsUp ??= v.stars.position.y;
+  v.stars.position.y = v.starsUp * (1 - 0.35 * Math.min(1, v.tip?.k ?? 0));
   v.stars.rotation.y = t * 6;
   v.stars.children.forEach((c, i) => {
     c.position.y = Math.sin(t * 8 + i * 2) * 0.08;
