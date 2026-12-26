@@ -57,7 +57,7 @@ import {
 } from "./terrain";
 import { type WorldDef, worldById } from "./worlds";
 import { type TerrainField, getTerrainField } from "./field";
-import { MOTO, cpuPistols, cpuRide, cpuSticks, freshMoto, isMoto, stepMoto, stepStuck } from "./moto";
+import { MOTO, cpuConvoy, cpuPistols, cpuRide, cpuSticks, freshMoto, isMoto, stepMoto, stepStuck } from "./moto";
 import { seaRoom } from "./searoom";
 import { PointGrid, SpatialGrid } from "./spatial";
 import { PLANS, type TeamBrain, newBrain, pickPlan, switchPlan } from "./plans";
@@ -9500,6 +9500,7 @@ function cpuInput(m: Match, p: Player): Input {
     [dx, dz] = [dx * cs - dz * sn, dx * sn + dz * cs];
     throttle *= 0.55;
   }
+  if (isMoto(p)) throttle *= cpuConvoy(m, p);
   const fwdX = Math.sin(p.heading);
   const fwdZ = Math.cos(p.heading);
   // Sea-creature shore-exit awareness: swimmers leave water cleanly whenever their objective is on dry land,

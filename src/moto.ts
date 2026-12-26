@@ -50,6 +50,9 @@ export const MOTO = {
   stickDamage: 1.5,
   stickStun: 2,
   stickCooldown: 8,
+  /** How far out from a point a CPU starts to ease off for its teammates, and how far back they can be (see cpuConvoy). */
+  convoy: 45,
+  mates: 90,
 } as const;
 
 const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
@@ -318,6 +321,28 @@ export function cpuRide(m: Match, p: Player, foe: Player, sk: Skill): { dx: numb
   const dz = (-fx / d) * side + (fz / d) * keep;
   const l = Math.hypot(dx, dz) || 1;
   return { dx: dx / l, dz: dz / l, throttle: 0.9 * sk.pace };
+}
+
+/**
+ * How hard a CPU rides on its way to take a point, 1 flat out. Straight over the water it gets there well ahead of
+ * everyone going round, and one on its own is soon knocked out: near the point, with a teammate not far behind going for
+ * the same one, it eases off till they're up with it, and they go in together.
+ */
+export function cpuConvoy(m: Match, p: Player): number {
+  if (p.foe >= 0 || p.carrying >= 0) return 1;
+  const cf = m.controlFlags.find((c) => p.goalTag.endsWith(`_${c.id}`));
+  if (!cf || cf.owner === p.team || p.goalTag.startsWith("defend") || p.goalTag.startsWith("stage")) return 1;
+  const d = Math.hypot(p.x - cf.x, p.z - cf.z);
+  if (d < cf.capRadius || d > cf.capRadius + MOTO.convoy) return 1;
+  let behind = false;
+  for (const o of queryPlayers(m, p.x, p.z, MOTO.mates)) {
+    if (o === p || o.team !== p.team || o.out > 0) continue;
+    const gap = Math.hypot(o.x - p.x, o.z - p.z);
+    if (gap < 12) return 1;
+    if (gap > MOTO.mates) continue;
+    if (o.goalTag === p.goalTag || o.goalTag.endsWith(`_${cf.id}`)) behind ||= Math.hypot(o.x - cf.x, o.z - cf.z) > d;
+  }
+  return behind ? 0.35 : 1;
 }
 
 /** Whether a CPU has the trigger down: a rival it's after, or one close enough to notice, is in reach. */

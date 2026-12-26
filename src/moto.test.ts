@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ANIMALS, flies, shunsWater } from "./animals";
 import { PeerDeltaState, decodeBinarySnap, encodeBinarySnap } from "./codec";
-import { MOTO, dualWielding, pistolTargets, roundsLeft, stickCandidate } from "./moto";
+import { MOTO, cpuConvoy, dualWielding, pistolTargets, roundsLeft, stickCandidate } from "./moto";
 import { applyMe, applySnap, encodeMe, encodeSnap } from "./net/snap";
 import { type Input, type Match, NO_INPUT, STEP, type SimEvent, createMatch, setAnimal, step as stepAll, tune, updateMissileLock } from "./sim";
 import { isWater, surfaceHeight } from "./terrain";
@@ -288,8 +288,35 @@ describe("the Dash Panther's motorcycle", () => {
     expect(got.boom).toBeGreaterThan(1);
     expect(got.reload).toBeGreaterThan(3);
     expect(got.wet / got.steps).toBeGreaterThan(0.02);
-    console.log(got);
   }, 60000);
+
+  it("CPUs going in on a point ease off for a teammate not far behind, rather than race in over the water alone", () => {
+    const m = createMatch({ seed: 7, humanAnimal: "panther", perTeam: 4, duration: 300, flagsPerTeam: 0, mode: "conquest", world: "home" });
+    const cf = m.controlFlags.find((c) => c.owner !== 0)!;
+    const [me, mate] = m.players.filter((p) => p.team === 0);
+    /** Me `mine` meters south of the point and my teammate `theirs`, both going for it. */
+    const pace = (mine: number, theirs: number, tag = `cap_${cf.id}`) => {
+      for (const p of m.players) {
+        p.stun = 999;
+        put(p, -75, p.id * 3);
+      }
+      put(me, cf.x, cf.z - mine);
+      put(mate, cf.x, cf.z - theirs);
+      stepAll(m, NO_INPUT);
+      for (const p of m.players) p.goalTag = "";
+      me.goalTag = `cap_${cf.id}`;
+      mate.goalTag = tag;
+      me.foe = -1;
+      return cpuConvoy(m, me);
+    };
+    const near = cf.capRadius + 10;
+    expect(pace(near, near + 25)).toBeLessThan(0.5);
+    // With them now, or nobody coming, or the teammate off to somewhere else, or still a long way out: flat out.
+    expect(pace(near, near + 8)).toBe(1);
+    expect(pace(near, near + MOTO.mates + 5)).toBe(1);
+    expect(pace(near, near + 25, "defend_9")).toBe(1);
+    expect(pace(cf.capRadius + MOTO.convoy + 10, cf.capRadius + MOTO.convoy + 35)).toBe(1);
+  });
 
   it("goes over the wire: rounds, loading and the lock", () => {
     const { m, me } = setup();
