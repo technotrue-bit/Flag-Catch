@@ -206,9 +206,9 @@ describe("staying in a dogfight", () => {
     }
   });
 
-  it("their wake pulls you in faster than you can fly, but not with a flag, nor after one", () => {
+  it("their wake pulls you in faster than you can fly, till they boost, but not with a flag, nor after one", () => {
     /** The gap after 3 s behind a rival who flies straight on as fast as you can, and your top speed as a share of your usual. */
-    const after = (set: (me: P, foe: P) => void, fire = true) => {
+    const after = (set: (me: P, foe: P) => void, fire = true, theirs = AHEAD) => {
       const { m, me, foe } = chased("eagle", "eagle");
       foe.cpu = false;
       // Already just under them: diving there would speed you up as any dive does.
@@ -216,8 +216,8 @@ describe("staying in a dogfight", () => {
       set(me, foe);
       let top = 0;
       for (let i = 0; i < 3 / STEP; i++) {
-        step(m, { ...AHEAD, fire }, () => AHEAD);
-        top = Math.max(top, me.speed / foe.speed);
+        step(m, { ...AHEAD, fire }, () => theirs);
+        top = Math.max(top, me.speed / foe.def.airSpeed);
       }
       return { gap: foe.z - me.z, top };
     };
@@ -225,6 +225,9 @@ describe("staying in a dogfight", () => {
     expect(chase.gap).toBeLessThan(14);
     expect(chase.top).toBeGreaterThan(1.3);
     expect(after(() => {}, false).gap).toBeGreaterThan(22);
+    const boosting = after(() => {}, true, { ...AHEAD, boost: true });
+    expect(boosting.gap).toBeGreaterThan(40);
+    expect(boosting.top).toBeLessThan(1.05);
     expect(after((me) => (me.carrying = 0)).top).toBeLessThan(1.05);
     expect(after((_, foe) => (foe.carrying = 1)).gap).toBeGreaterThan(20);
   });

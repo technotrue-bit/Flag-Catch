@@ -3198,8 +3198,8 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     : speedFor(m, p) * boost * swoop * (p.boostOn ? 1 : flies(p.def) ? tune.flyMinSpeed + (1 - tune.flyMinSpeed) * push : push);
   if (hunted && !heli && !p.boostOn && Math.cos(wrapAngle(hunted.heading - p.heading)) > 0.5) {
     const gap = Math.hypot(hunted.x - p.x, hunted.z - p.z) - DOGFIGHT.preyGap;
-    // Their wake pulls you in, though never to help a flag along, or catch one.
-    const wake = tucksUnder(p, hunted) && p.carrying < 0 && hunted.carrying < 0 ? 1 + DOGFIGHT.slip : 1;
+    // Their wake pulls you in until they boost out of it, though never to help a flag along, or catch one.
+    const wake = tucksUnder(p, hunted) && !hunted.boostOn && p.carrying < 0 && hunted.carrying < 0 ? 1 + DOGFIGHT.slip : 1;
     target = Math.min(target * wake, Math.max(p.def.airSpeed * tune.flyMinSpeed, hunted.speed + gap * 1.5));
   }
 

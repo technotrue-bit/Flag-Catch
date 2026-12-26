@@ -40,7 +40,7 @@ export const DOGFIGHT = {
   /** Staying on them, the share of its turn rate a flyer helps with, and the gap it settles at behind them (m). */
   preySteer: 0.45,
   preyGap: 7,
-  /** In a plane after a plane (see tucksUnder), their wake pulls you along: up to this much faster than you'd fly. */
+  /** In a plane after a plane (see tucksUnder), their wake pulls you along until they boost out of it: up to this much faster than you'd fly. */
   slip: 0.4,
   /** You sit this far under them (m), so they're clear above you in the picture, and your confetti gun points up at them as far as this (m). */
   preyUnder: 2.8,
