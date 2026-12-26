@@ -19,6 +19,7 @@
  * of the sim flies the aircraft as it flies any plane or helicopter.
  */
 import { ANIMALS, CRAFT, type AnimalDef } from "./animals";
+import { sheltered } from "./lift";
 import { seaRoom, HULL_ROOM } from "./searoom";
 import { WATER_Y, WORLD_HALF_X, WORLD_HALF_Z } from "./terrain";
 import {
@@ -369,7 +370,7 @@ export function gunStart(m: Match, p: Player): { x: number; z: number; id: numbe
   for (const o of m.players) {
     if (o.team === p.team || o.out > 0) continue;
     const hull = isCarrier(o) ? shipAt(o) : null;
-    if (!hull && (o.diving || o.y - m.field.surfaceAt(o.x, o.z) > FLEET.gunTall - 1)) continue;
+    if (!hull && (sheltered(o) || o.y - m.field.surfaceAt(o.x, o.z) > FLEET.gunTall - 1)) continue;
     const at = hull ?? o;
     const d = Math.hypot(at.x - p.x, at.z - p.z);
     if (d > reach || d < FLEET.gunMin - 3) continue;

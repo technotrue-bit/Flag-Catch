@@ -102,3 +102,14 @@ export function wingGeo(a: WingEnd, b: WingEnd): THREE.BufferGeometry {
 export const GATLING = { y: 0.74, z: 1.12, reach: 0.78 };
 /** Where its eyes are, for the laser that comes out of them: either side of the middle, up and forward (m). */
 export const LASER_EYE = { x: 0.17, y: 1.36, z: 1.56 };
+/** Its hips, either side of the bay (m): each talon swings from one. */
+export const TALON = { x: 0.46, y: 0.88, z: 0.34 };
+/**
+ * Taking hold, a talon reaches down this many times its size, and swings this far (radians): out to the side with a
+ * teammate in each, or in to the middle with both on one.
+ */
+export const TALON_REACH = 1.9;
+export const TALON_OUT = 0.7;
+export const TALON_IN = -0.36;
+/** Where they hold on then, on the plane (m): how far up, and how far forward. */
+export const TALON_HOLD = { y: 0.3, z: 0.5 };

@@ -18,6 +18,7 @@ import { cue } from "./cues";
 import { CONQUEST_TARGET, type Difficulty, HOARD_TARGET, ITEMS, type ItemKind, type Match, type Mode, type QuickChatKind, setSpawnTarget, tune, turretLocked, coverOf, evading, grenadesLeft } from "./sim";
 import { flies } from "./animals";
 import { FLEET, isCarrier, shipAt, shipHearts } from "./carrier";
+import { LIFT, lifted, liftable, underCloak } from "./lift";
 import { RAIN_TIME, STEALTH, cloaked, dodgeWord } from "./stealth";
 import { MOTO, dualWielding, isMoto } from "./moto";
 import { RIG } from "./bigrig";
@@ -197,6 +198,9 @@ html:not(.fc-ds) .fc-pad .fc-item:not(.has){opacity:.78;filter:saturate(.45);bac
 html:not(.fc-ds) .fc-pad.rig .fc-loop{width:64px;height:64px;right:max(226px,calc(var(--fc-sa-right) + 216px));bottom:max(32px,calc(var(--fc-sa-bottom) + 22px))}
 html:not(.fc-ds) .fc-big .fc-pad.rig .fc-loop{width:74px;height:74px;right:max(248px,calc(var(--fc-sa-right) + 238px));bottom:max(30px,calc(var(--fc-sa-bottom) + 20px))}
 .fc-ds .fc-hud .fc-pad.rig.flag .fc-loop{width:50px;height:50px;left:10px;right:auto;top:var(--under);bottom:auto}
+.fc-grab.near{animation:fcglow 1s ease-in-out infinite}
+/* Riding in a Stealth Eagle's talons, only the button that lets go works. */
+.fc-pad.riding .fc-btn:not(.fc-jump){opacity:.28!important;pointer-events:none}
 .fc-pad.air .fc-dive{right:max(48px,calc(var(--fc-sa-right) + 38px));bottom:max(204px,calc(var(--fc-sa-bottom) + 194px));width:60px;height:60px}
 html:not(.fc-ds) .fc-pad.air .fc-special:not(.cd){font-size:11px}
 /* A flyer's special sits left of ROLL, between TOWER and the bottom row: in its usual spot ROLL would cover it. */
@@ -263,6 +267,9 @@ html:not(.fc-ds) .fc-big .fc-pad.air .fc-special{width:72px;height:72px;right:ma
 .fc-toss,.fc-sprint{width:64px;height:64px;font-size:11px;flex-direction:column;line-height:1.05;display:none}
 .fc-toss b,.fc-sprint b{font-size:17px;line-height:.95}
 .fc-toss{right:max(136px,calc(var(--fc-sa-right) + 126px));bottom:max(204px,calc(var(--fc-sa-bottom) + 194px));background:linear-gradient(135deg,#27c785,#149e6b)}
+/* A flyer's LOOP and UP sit where TOSS goes, so theirs stands above the special button. */
+html:not(.fc-ds) .fc-hud:not(.fc-tiny) .fc-pad.air .fc-toss{right:max(227px,calc(var(--fc-sa-right) + 217px));bottom:max(190px,calc(var(--fc-sa-bottom) + 180px))}
+html:not(.fc-ds) .fc-hud.fc-big:not(.fc-tiny) .fc-pad.air .fc-toss{right:max(248px,calc(var(--fc-sa-right) + 238px));bottom:max(212px,calc(var(--fc-sa-bottom) + 202px))}
 .fc-sprint{right:max(46px,calc(var(--fc-sa-right) + 36px));bottom:max(204px,calc(var(--fc-sa-bottom) + 194px));background:linear-gradient(135deg,#ff9f1c,#ff6b5b)}
 .fc-sprint.on{box-shadow:var(--gloss),0 5px 0 ${PALETTE.ink},0 0 18px 3px rgba(255,209,102,.95)}
 .fc-feed i{font-style:normal;margin:0 5px;color:#ffd166}
@@ -1211,6 +1218,8 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-hud.fc-short.fc-short .fc-pad:not(.air) .fc-btn.fc-toss{left:10px;right:auto;top:var(--under);bottom:auto}
 .fc-ds .fc-hud.fc-short.fc-short .fc-pad.rig .fc-btn.fc-loop{width:48px;height:48px;left:auto;right:83px;top:auto;bottom:152px}
 .fc-ds .fc-hud.fc-short.fc-short .fc-pad.rig .fc-btn.fc-coverbtn{left:66px;right:auto;top:var(--under);bottom:auto}
+/* Upright, the Stealth Eagle's GRAB goes where TOSS does: it has no use for it with a flag. */
+.fc-ds .fc-hud.fc-hud.fc-hud .fc-pad.air .fc-btn.fc-grab{width:50px;height:50px;left:66px;right:auto;top:var(--under);bottom:auto;font-size:10px}
 /* None of the match shows behind the title, the pick screen or the results. */
 .fc-hud.fc-menu.fc-menu :is(.fc-line,.fc-top,.fc-hearts,.fc-cflags,.fc-streak,.fc-combo,.fc-myship,.fc-map,.fc-map-mag,.fc-sb,.fc-btn,.fc-way,.fc-spawnbar,.fc-qwrap,.fc-koban,.fc-hitmark,.fc-dmglayer,.fc-hint){display:none!important}
 /* Words over a rival's head, and a grenade's countdown, stay small. */
@@ -2109,6 +2118,9 @@ export function createHud(controls: Controls): Hud {
   const sprintBtn = el("div", "fc-btn fc-sprint", pad);
   sprintBtn.innerHTML = `<b>&#9889;</b><span>BURST</span>`;
   let shownCarrierSprint = "";
+  // The Stealth Eagle's talons: GRAB takes hold of teammates, and with somebody in them it says DROP (see lift.ts).
+  const grabBtn = el("div", "fc-btn fc-dive fc-grab", pad);
+  let shownGrab = "";
   const feedBox = el("div", "fc-feed", root);
   const commsBox = el("div", "fc-comms", root);
   const mapPings: MapPing[] = [];
@@ -2188,6 +2200,7 @@ export function createHud(controls: Controls): Hud {
   press(boostBtn, () => controls.setButtonBoost(true), () => controls.setButtonBoost(false));
   press(medicBtn, () => (controls.plantQueued = true), () => {});
   press(tossBtn, () => (controls.flagTossQueued = true), () => {});
+  press(grabBtn, () => (controls.plantQueued = true), () => {});
   press(sprintBtn, () => (controls.carrierSprintQueued = true), () => {});
 
   const call = el("div", "fc-call", root);
@@ -2223,6 +2236,7 @@ export function createHud(controls: Controls): Hud {
     [loopBtn, "loop"],
     [boostBtn, "dive"],
     [medicBtn, "plant"],
+    [grabBtn, "plant"],
     [pauseChip, "pause"],
   ];
   const hintFor = new Map<HTMLElement, [string, string]>();
@@ -3784,6 +3798,29 @@ export function createHud(controls: Controls): Hud {
         medicBtn.style.opacity = ready ? "1" : "0.75";
       }
 
+      // The Stealth Eagle's GRAB: lit up with a teammate in reach, DROP while it's carrying them, and then the wait. Its
+      // talons are no use with a flag, and TOSS and BURST need the room.
+      const talons = me.def.weapon === "gatling" && me.carrying < 0;
+      grabBtn.style.display = talons ? "flex" : "none";
+      if (talons) {
+        const aboard = lifted(m, me).length;
+        const inReach = aboard === 0 && me.liftCd <= 0 && me.out <= 0 && liftable(m, me).length > 0;
+        const fill = Math.round((1 - Math.min(1, me.liftCd / LIFT.reload)) * 36) * 10;
+        const look = aboard > 0 ? (aboard > 1 ? "<small>DROP</small>BOTH" : "DROP") : me.liftCd > 0 ? `<small>GRAB</small><b>${Math.ceil(me.liftCd)}</b>` : "GRAB";
+        const bg = aboard > 0 ? "#3cbf7a" : me.liftCd > 0 ? `conic-gradient(#e0a100 ${fill}deg, #8fa3b8 ${fill}deg)` : "#e0a100";
+        if (look + bg !== shownGrab) {
+          shownGrab = look + bg;
+          grabBtn.innerHTML = look;
+          paintBtn(grabBtn, bg);
+          badge(grabBtn);
+        }
+        grabBtn.classList.toggle("near", inReach);
+        grabBtn.style.opacity = aboard > 0 || inReach ? "1" : "0.72";
+      }
+      // Up in somebody's talons there's one thing to do: let go.
+      const riding = me.liftBy >= 0 && me.out <= 0;
+      pad.classList.toggle("riding", riding);
+
       // Special ability button (Mammoth Grenade / Lion Roar / Glide Fish Escort / Axolotl Healing Flag).
       const ability = me.def.ability;
       // The Stealth Eagle showing itself, its cloak just off: each weapon that's loaded counts down to when it can fire.
@@ -4130,6 +4167,10 @@ export function createHud(controls: Controls): Hud {
         thrLook = "SMG";
         thrBg = "#ff5b7b";
       }
+      if (riding) {
+        jumpLook = "<small>LET</small>GO";
+        jumpBg = "#3cbf7a";
+      }
       if (jumpLook !== shownJump) {
         shownJump = jumpLook;
         jump.innerHTML = jumpLook;
@@ -4260,7 +4301,7 @@ export function createHud(controls: Controls): Hud {
       pad.classList.toggle("air", flyer);
       pad.classList.toggle("rig", rig);
       pad.classList.toggle("flag", carrying);
-      const crowded = flyer && me.medic;
+      const crowded = flyer && (me.medic || me.def.weapon === "gatling");
       const tower = m.mode === "conquest";
       if (flyer !== flyerPad || crowded !== crowdedPad || tower !== towerPad) {
         towerPad = tower;
@@ -5773,8 +5814,8 @@ function drawMap(
   const off: Array<{ x: number; y: number; d: number }> = [];
   ctx.beginPath();
   for (const p of m.players) {
-    // (A cloaked rival isn't on it.)
-    if (p.team === myTeam || p.out > 0 || cloaked(p)) continue;
+    // (A cloaked rival isn't on it, nor anyone in its talons.)
+    if (p.team === myTeam || p.out > 0 || cloaked(p) || underCloak(m, p)) continue;
     const [px, py] = at(p.x, p.z);
     const d = me ? Math.hypot(p.x - me.x, p.z - me.z) : Infinity;
     if (px < -2 || py < -2 || px > w + 2 || py > h + 2) {

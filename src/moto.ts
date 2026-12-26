@@ -14,6 +14,7 @@
  * snapshots carry it. A bomb that's on somebody is theirs to carry (Player.stickyT, stickyBy).
  */
 import { FLEET, keelGap } from "./carrier";
+import { sheltered } from "./lift";
 import { hidden } from "./stealth";
 import { type Firecracker, type Match, type Player, type Skill, STEP, botAim, pop, protectedFrom, queryPlayers, tune, wrapAngle } from "./sim";
 
@@ -88,7 +89,7 @@ export function pistolTargets(m: Match, p: Player, dual = dualWielding(p)): Play
   const arc = dual ? Math.PI : MOTO.rideArc;
   const out: Array<{ o: Player; score: number }> = [];
   for (const o of queryPlayers(m, p.x, p.z, range + 2)) {
-    if (o.team === p.team || o.out > 0 || o.diving || o.stun > 0.3 || protectedFrom(o) || Math.abs(o.y - p.y) > MOTO.tall) continue;
+    if (o.team === p.team || o.out > 0 || sheltered(o) || o.stun > 0.3 || protectedFrom(o) || Math.abs(o.y - p.y) > MOTO.tall) continue;
     const d = Math.hypot(o.x - p.x, o.z - p.z);
     if (d > range || hidden(m, o)) continue;
     const off = Math.abs(wrapAngle(Math.atan2(o.x - p.x, o.z - p.z) - p.heading));
@@ -217,7 +218,7 @@ function shootStryker(m: Match, p: Player, dual: boolean): boolean {
 
 /** Whether `p` could be putting a sticky bomb on `o` from where it is, within `reach` meters. */
 export function canStick(m: Match, p: Player, o: Player, reach: number = MOTO.stickRange): boolean {
-  if (o.team === p.team || o.out > 0 || o.diving || o.stickyT > 0 || o.rollT > 0 || o.loopT > 0 || (o.craft > 0 && o.launchT > 0) || protectedFrom(o)) return false;
+  if (o.team === p.team || o.out > 0 || sheltered(o) || o.stickyT > 0 || o.rollT > 0 || o.loopT > 0 || (o.craft > 0 && o.launchT > 0) || protectedFrom(o)) return false;
   if (Math.abs(o.y - p.y) > MOTO.stickTall || hidden(m, o)) return false;
   // A ship is long: what counts is how far off its side is.
   const d = o.def.ship ? keelGap(o, p.x, p.z) : Math.hypot(o.x - p.x, o.z - p.z);

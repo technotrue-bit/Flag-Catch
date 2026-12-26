@@ -30,8 +30,9 @@ export const ONLINE_MAX = 8;
  * Bumped to 11 for the Dash Panther's motorcycle: the two have to agree on how fast it crosses water, and its pistols
  * and sticky bomb come in events an older phone would drop.
  * Bumped to 12 for the Stealth Eagle: a laser held down to lock on, and a bombing run the two agree flies dead straight.
+ * Bumped to 13 for its lift: who is in whose talons rides in snapshots, and the two have to agree where they hang.
  */
-export const SETUP_VERSION = 12;
+export const SETUP_VERSION = 13;
 
 export interface Seat {
   team: Team;

@@ -13,6 +13,7 @@ import { MECH, animalMat, buildAnimal, setCoat } from "./critters";
 import { Crowd } from "./crowd";
 import { MECH_STILL, MechBody, type MechPose, SMASH_AT, mechPose, smashPath } from "./mechpose";
 import { TEAMS } from "./palette";
+import { TALON_REACH } from "./stealthshape";
 
 const BLUE = TEAMS[0].color;
 const RED = TEAMS[1].color;
@@ -42,9 +43,9 @@ const box = (o: THREE.Object3D) => {
 // axles, and a bash grill, two machine guns, a trailer and a rocket that move on their own. The Dash Panther's
 // motorcycle, its two wheels, the cat's upper body, head, tail and arms move on their own; its two pistols, bomb and
 // hover glow are only drawn while they're out. The Stealth Eagle's mini
-// gun barrels spin and its two bay doors swing open.)
+// gun barrels spin, its two bay doors swing open and its two talons reach down for a teammate.)
 const BEFORE: Record<string, number> = {
-  lion: 6, penguin: 4, croc: 4, bird: 9, eagle: 7, mammoth: 8, wolf: 6,
+  lion: 6, penguin: 4, croc: 4, bird: 9, eagle: 9, mammoth: 8, wolf: 6,
   shark: 9, goldfish: 9, panther: 12, flyfish: 4, bat: 9, frog: 13, axolotl: 5, raven: 2, turtle: 7, parrot: 5,
 };
 
@@ -494,6 +495,19 @@ describe("the cast", () => {
       expect(open.min.y).toBeLessThan(shut.min.y - 0.2);
       expect(Math.min(Math.abs(open.min.x), Math.abs(open.max.x))).toBeGreaterThan(0.2);
     });
+  });
+
+  it("every Stealth Eagle has two gold talons that reach well below it, one either side", () => {
+    const eagle = buildAnimal("eagle", BLUE);
+    expect(eagle.talons).toHaveLength(2);
+    const at = eagle.talons!.map((t) => box(t).getCenter(new THREE.Vector3()).x);
+    expect(at[0]).toBeLessThan(0);
+    expect(at[1]).toBeCloseTo(-at[0], 2);
+    for (const t of eagle.talons!) {
+      const tucked = box(t).min.y;
+      t.scale.setScalar(TALON_REACH);
+      expect(box(t).min.y).toBeLessThan(tucked - 0.2);
+    }
   });
 
   it("the eagle's wings are broad and spread wide", () => {

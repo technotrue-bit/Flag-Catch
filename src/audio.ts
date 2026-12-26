@@ -593,6 +593,19 @@ export const sfx = {
     tone("sawtooth", 90, 210, 0.4, pan, 0.08 * near);
     tone("square", 130, 60, 0.12, pan, 0.18 * near, 0.4, "pop");
   },
+  /** Its talons: a cry and a clamp as they take hold, or springing open to let go. */
+  talons(pan: number, near: number, hold: boolean) {
+    if (!allowSfx("talons", near, 0.08)) return;
+    if (hold) {
+      tone("sawtooth", 1750, 2500, 0.1, pan, 0.045 * near);
+      tone("sawtooth", 2450, 1150, 0.34, pan, 0.055 * near, 0.09);
+      tone("square", 210, 95, 0.1, pan, 0.24 * near, 0.03, "pop");
+      hiss(0.22, 1300, pan, 0.2 * near, "pop");
+    } else {
+      tone("square", 150, 330, 0.09, pan, 0.18 * near, 0, "pop");
+      hiss(0.34, 700, pan, 0.2 * near, "pop");
+    }
+  },
   /** A bomb off its rack: a click and a drop. */
   bombAway(pan: number, near: number) {
     if (!allowSfx("bombAway", near, 0.08)) return;

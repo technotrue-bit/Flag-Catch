@@ -13,7 +13,7 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { type Rib, bladeGeo, clawGeo, flankGeo, huggerGeo, shellGeo } from "./bikeshape";
 import { WING_BONES, type Ring, type WingEnd, barGeo, hullGeo, panelGeo, skinGeo } from "./bomber";
-import { GATLING, LASER_EYE, beakGeo, featherGeo, wingGeo } from "./stealthshape";
+import { GATLING, LASER_EYE, TALON, beakGeo, featherGeo, wingGeo } from "./stealthshape";
 import { EYE_SHAPE, type Face, FACE_PARS_FRAGMENT, FACE_PARS_VERTEX, FACE_VERTEX, faced } from "./face";
 import { RAMP } from "./models";
 import { LAMP, PAINT, RIDE_LIGHTS, STEEL, type Slice, band, flare, hull } from "./ride";
@@ -80,6 +80,8 @@ export interface AnimalRig {
   props?: THREE.Object3D[];
   /** The Stealth Eagle's bay doors, right (-x) then left: swung open about their outer edges (rotate z). */
   doors?: THREE.Object3D[];
+  /** Its talons, right (-x) then left: each hangs from its hip, and grows and swings out to take hold (see lift.ts). */
+  talons?: THREE.Object3D[];
   /** The Tank Turtle's anti-air pod: rises out of the shell and turns about while its turret is up. */
   turret?: THREE.Object3D;
   /** The Tank Turtle's sniper barrel, tilting up and down about its root as it aims; or the Night Bat's side gun. */
@@ -1064,6 +1066,7 @@ export function buildAnimal(id: string, team: string): AnimalRig {
     moto: master.moto ? (Object.fromEntries(MOTO_PARTS.map((n) => [n, find(`moto_${n}`)])) as AnimalRig["moto"]) : undefined,
     props: master.props?.length ? count("prop", master.props.length) : undefined,
     doors: master.doors?.length ? count("door", master.doors.length) : undefined,
+    talons: master.talons?.length ? count("talon", master.talons.length) : undefined,
     turret: master.turret ? find("turret") : undefined,
     gun: master.gun ? find("gun") : undefined,
     closeGun: master.closeGun ? find("closeGun") : undefined,
@@ -1106,6 +1109,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
   let tailRotor: THREE.Group | undefined;
   const props: THREE.Group[] = [];
   const doors: THREE.Group[] = [];
+  const talons: THREE.Group[] = [];
   const flagMount = new THREE.Object3D();
   let mech: Record<MechPart, THREE.Group> | undefined;
   let moto: Record<MotoPart, THREE.Group> | undefined;
@@ -1581,15 +1585,21 @@ function makeAnimal(id: string, team: string): AnimalRig {
         body.add(door);
         doors.push(door);
         // A leg in white feathers, then a gold foot with its claws curled under.
-        add(limb(SNOW, 0.12, [s * 0.46, 0.88, 0.34], [s * 0.5, 0.72, 0.3]));
-        add(limb(GOLD, 0.065, [s * 0.5, 0.7, 0.3], [s * 0.5, 0.58, 0.4]));
+        // (Its hip is where it swings from, to take hold of a teammate.)
+        const leg = new THREE.Group();
+        leg.position.set(s * TALON.x, TALON.y, TALON.z);
+        const x0 = s * 0.04;
+        leg.add(limb(SNOW, 0.12, [0, 0, 0], [x0, -0.16, -0.04]));
+        leg.add(limb(GOLD, 0.065, [x0, -0.18, -0.04], [x0, -0.3, 0.06]));
         for (const k of [-1, 0, 1]) {
-          const x = s * 0.5 + k * 0.1;
-          add(limb(GOLD, 0.045, [s * 0.5, 0.57, 0.42], [x + k * 0.03, 0.54, 0.62]));
-          add(cone(QUILL, 0.045, 0.17, x + k * 0.045, 0.47, 0.69, Math.PI * 0.86, 0, 0, false));
+          const x = x0 + k * 0.1;
+          leg.add(limb(GOLD, 0.045, [x0, -0.31, 0.08], [x + k * 0.03, -0.34, 0.28]));
+          leg.add(cone(QUILL, 0.045, 0.17, x + k * 0.045, -0.41, 0.35, Math.PI * 0.86, 0, 0, false));
         }
-        add(limb(GOLD, 0.042, [s * 0.5, 0.57, 0.4], [s * 0.5, 0.55, 0.24]));
-        add(cone(QUILL, 0.04, 0.14, s * 0.5, 0.49, 0.19, -Math.PI * 0.86, 0, 0, false));
+        leg.add(limb(GOLD, 0.042, [x0, -0.31, 0.06], [x0, -0.33, -0.1]));
+        leg.add(cone(QUILL, 0.04, 0.14, x0, -0.39, -0.15, -Math.PI * 0.86, 0, 0, false));
+        body.add(leg);
+        talons.push(leg);
       }
 
       // The wingtips, which flex: a last panel with a broad team-colored band, and five long feathers spread like fingers.
@@ -2971,6 +2981,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
   rotors.forEach((r, i) => (r.name = `rotor${i}`));
   props.forEach((r, i) => (r.name = `prop${i}`));
   doors.forEach((d, i) => (d.name = `door${i}`));
+  talons.forEach((d, i) => (d.name = `talon${i}`));
   axles.forEach((g, i) => (g.name = `axle${i}`));
   // (Not up through a hard helmet, nor on top of a mane or a sleek panther.)
   if (FURRY.has(id) && !HARD_HATS.has(id) && id !== "lion" && id !== "panther") tuft(head, team);
@@ -2988,6 +2999,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
     ...(moto ? Object.values(moto) : []),
     ...props,
     ...doors,
+    ...talons,
     ...(tailRotor ? [tailRotor] : []),
     ...(turret ? [turret] : []),
     ...(gun ? [gun] : []),
@@ -3000,7 +3012,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
   ]);
   bake(body, keepSet, FURRY.has(id) ? team : null);
   bake(head, new Set(wings), FURRY.has(id) ? team : null);
-  for (const w of [...wings, ...wheels, ...rotors, ...props, ...doors]) bake(w as THREE.Group, new Set());
+  for (const w of [...wings, ...wheels, ...rotors, ...props, ...doors, ...talons]) bake(w as THREE.Group, new Set());
   if (mech) {
     const joints = new Set<THREE.Object3D>(Object.values(mech));
     for (const n of MECH_PARTS) bake(mech[n], joints);
@@ -3051,6 +3063,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
     moto,
     props: props.length ? props : undefined,
     doors: doors.length ? doors : undefined,
+    talons: talons.length ? talons : undefined,
     turret,
     gun,
     closeGun,
