@@ -1,0 +1,151 @@
+# Unsigned Linux compile check for Flag Pop Android, plus optional Play-signed AAB.
+# Secrets are only required for a signed bundle. Never echo secret values.
+name: Android Build
+
+on:
+  pull_request:
+    paths:
+      - "android/**"
+      - "capacitor.config.ts"
+      - "package.json"
+      - "package-lock.json"
+      - "src/appshell.ts"
+      - "src/appback.ts"
+      - "src/nativesave.ts"
+      - "src/portal.ts"
+      - "src/audio.ts"
+      - "src/hud.ts"
+      - "src/photo.ts"
+      - "src/photo-save.ts"
+      - "src/haptics-app.ts"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+    inputs:
+      signed_bundle:
+        description: Sign the release AAB with GitHub Secrets (upload keystore)
+        type: boolean
+        default: false
+
+env:
+  APPLICATION_ID: com.trueaigaming.flagpop
+
+jobs:
+  build-android:
+    name: Release AAB (and debug APK)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK platform
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-37.0" "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          if [ -d "${SDK_ROOT}/platforms/android-37.0" ] && [ ! -e "${SDK_ROOT}/platforms/android-37" ]; then
+            ln -s android-37.0 "${SDK_ROOT}/platforms/android-37"
+          fi
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Sync Capacitor Android (build:app + cap sync android)
+        run: npm run android:sync
+
+      - name: Optional release signing
+        run: |
+          set -euo pipefail
+          missing=()
+          check() {
+            local name="$1"
+            local value="$2"
+            if [ -z "$value" ]; then
+              missing+=("$name")
+            fi
+          }
+          check ANDROID_KEYSTORE_BASE64 "${ANDROID_KEYSTORE_BASE64:-}"
+          check ANDROID_KEYSTORE_PASSWORD "${ANDROID_KEYSTORE_PASSWORD:-}"
+          check ANDROID_KEY_ALIAS "${ANDROID_KEY_ALIAS:-}"
+          check ANDROID_KEY_PASSWORD "${ANDROID_KEY_PASSWORD:-}"
+          want_signed="${{ github.event_name == 'workflow_dispatch' && inputs.signed_bundle }}"
+          if [ "${#missing[@]}" -eq 0 ]; then
+            KEYSTORE="${RUNNER_TEMP}/upload.jks"
+            printf '%s' "${ANDROID_KEYSTORE_BASE64}" | tr -d '\n\r ' | base64 -d > "${KEYSTORE}"
+            echo "ANDROID_KEYSTORE_FILE=${KEYSTORE}" >> "${GITHUB_ENV}"
+            echo "Upload keystore decoded; Gradle will sign the release AAB."
+          else
+            if [ "${want_signed}" = "true" ]; then
+              echo "signed_bundle was requested but these GitHub Actions secrets are missing:"
+              for name in "${missing[@]}"; do
+                echo "  - $name"
+              done
+              echo "Add them under Settings > Secrets and variables > Actions. See docs/android.md."
+              exit 1
+            fi
+            echo "No complete Android signing secrets; building an unsigned AAB."
+          fi
+
+      - name: Build release AAB and debug APK
+        working-directory: android
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          ./gradlew --no-daemon bundleRelease assembleDebug -PVERSION_CODE="${{ github.run_number }}"
+          AAB="$(find app/build/outputs/bundle -name '*.aab' | head -1)"
+          APK="$(find app/build/outputs/apk/debug -name '*.apk' | head -1)"
+          if [ -z "${AAB}" ]; then
+            echo "No .aab produced by bundleRelease"
+            find app/build/outputs -type f | head -50 || true
+            exit 1
+          fi
+          cp "${AAB}" "${GITHUB_WORKSPACE}/FlagPop.aab"
+          ls -lh "${GITHUB_WORKSPACE}/FlagPop.aab"
+          if [ -n "${APK}" ]; then
+            cp "${APK}" "${GITHUB_WORKSPACE}/FlagPop-debug.apk"
+            ls -lh "${GITHUB_WORKSPACE}/FlagPop-debug.apk"
+          fi
+
+      - name: Upload release AAB
+        uses: actions/upload-artifact@v4
+        with:
+          name: FlagPop-aab
+          path: FlagPop.aab
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: FlagPop-debug-apk
+          path: FlagPop-debug.apk
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Remove upload keystore
+        if: always()
+        run: |
+          set +e
+          rm -f "${ANDROID_KEYSTORE_FILE:-}"
+          echo "Temporary keystore file removed (if it was created)."
