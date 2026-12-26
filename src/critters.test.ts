@@ -453,6 +453,20 @@ describe("the cast", () => {
     expect(buildAnimal("sharkheli", BLUE).rotors).toHaveLength(1);
   });
 
+  it("every Stealth Eagle has bay doors that swing down and open, and a mini gun that spins", () => {
+    const eagle = buildAnimal("eagle", BLUE);
+    expect(eagle.props).toHaveLength(1);
+    expect(eagle.doors).toHaveLength(2);
+    eagle.doors!.forEach((door, i) => {
+      const shut = box(door);
+      door.rotation.z = i ? 1.75 : -1.75;
+      const open = box(door);
+      // Open, it hangs well below where it sat, and out of the way of the bombs.
+      expect(open.min.y).toBeLessThan(shut.min.y - 0.2);
+      expect(Math.min(Math.abs(open.min.x), Math.abs(open.max.x))).toBeGreaterThan(0.2);
+    });
+  });
+
   it("the eagle's wings are broad and spread wide", () => {
     const eagle = buildAnimal("eagle", BLUE);
     expect(eagle.wings).toHaveLength(2);

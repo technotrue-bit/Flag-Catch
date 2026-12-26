@@ -53,7 +53,7 @@ export interface AnimalRig {
   mech?: Record<MechPart, THREE.Object3D>;
   /** The Night Bat's two propellers, or the Stealth Eagle's mini gun barrels, rotated around Z. */
   props?: THREE.Object3D[];
-  /** The Stealth Eagle's bay doors, left (+x) then right: swung open about their outer edges (rotate z). */
+  /** The Stealth Eagle's bay doors, right (-x) then left: swung open about their outer edges (rotate z). */
   doors?: THREE.Object3D[];
   /** The Tank Turtle's anti-air pod: rises out of the shell and turns about while its turret is up. */
   turret?: THREE.Object3D;
@@ -772,6 +772,7 @@ export function buildAnimal(id: string, team: string): AnimalRig {
     tailRotor: master.tailRotor ? find("tailRotor") : undefined,
     mech: master.mech ? (Object.fromEntries(MECH_PARTS.map((n) => [n, find(`mech_${n}`)])) as AnimalRig["mech"]) : undefined,
     props: master.props?.length ? count("prop", master.props.length) : undefined,
+    doors: master.doors?.length ? count("door", master.doors.length) : undefined,
     turret: master.turret ? find("turret") : undefined,
     gun: master.gun ? find("gun") : undefined,
     closeGun: master.closeGun ? find("closeGun") : undefined,
@@ -1083,7 +1084,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
       }
       for (const s of [-1, 1]) {
         const door = new THREE.Group();
-        door.position.set(s * 0.3, 0.728, -0.1);
+        door.position.set(s * 0.3, 0.698, -0.1);
         door.add(rbox(HULL_DARK, 0.3, 0.05, 1.12, -s * 0.15, 0, 0, 0.02));
         door.add(rbox("#ffd23d", 0.03, 0.055, 0.9, -s * 0.27, -0.002, 0, 0.01));
         body.add(door);
