@@ -4,8 +4,8 @@ import { ANIMALS } from "./animals";
 import { wayThrough } from "./crossing";
 import { type Match, NO_INPUT, createMatch, setAnimal, step } from "./sim";
 
-function harbor(time: number): Match {
-  const m = createMatch({ seed: 5, humanAnimal: "wolf", perTeam: 1, duration: 900, flagsPerTeam: 0, mode: "conquest", world: "harbor" });
+function harbor(time: number, perTeam = 1): Match {
+  const m = createMatch({ seed: 5, humanAnimal: "wolf", perTeam, duration: 900, flagsPerTeam: 0, mode: "conquest", world: "harbor" });
   m.time = time;
   return m;
 }
@@ -48,16 +48,16 @@ describe("crossing the channels", () => {
 
   it("at high tide wheels take the dry way round the basin when that's quicker, and swim when it isn't", () => {
     // From just north of the middle, round the end of the channel to the flank.
-    const round = travel(160, "wolf", [-40, -140], [-90, 0]);
+    const round = travel(80, "wolf", [-40, -140], [-90, 0]);
     expect(round.swum).toBeLessThan(2);
     // Straight across from the flank zone: far too long a way round.
-    const over = travel(160, "wolf", [-215, -100], [-215, -10]);
+    const over = travel(80, "wolf", [-215, -100], [-215, -10]);
     expect(over.swum).toBeGreaterThan(30);
     expect(over.secs).toBeLessThan(25);
   });
 
   it("swimmers go by the channel at high tide, and get there sooner than by land", () => {
-    const wet = travel(160, "penguin", [-205, -28], [-20, -20]);
+    const wet = travel(80, "penguin", [-205, -28], [-20, -20]);
     expect(wet.swum).toBeGreaterThan(110);
     const dry = Math.hypot(185, 8) / ANIMALS.penguin.landSpeed;
     expect(wet.secs).toBeLessThan(dry * 0.85);
@@ -70,18 +70,18 @@ describe("crossing the channels", () => {
     expect(before.swum).toBeLessThan(8);
     expect(before.secs).toBeLessThan(24);
     expect(before.path.some(([x, z]) => x < -140 && z > -70 && z < -50)).toBe(true);
-    const late = travel(119, "wolf", far, WEST_FLANK);
+    const late = travel(59, "wolf", far, WEST_FLANK);
     expect(late.swum).toBeLessThan(2);
     expect(late.secs).toBeLessThan(30);
     expect(late.path.some(([x, z]) => x > -60 && z > -40 && z < 10)).toBe(true);
     // The other way about: the bars still under but the sea going out, and dry in time.
-    const soon = travel(266, "wolf", [-160, -250], [-190, -5]);
+    const soon = travel(140, "wolf", [-160, -250], [-190, -5]);
     expect(soon.swum).toBeLessThan(6);
     expect(soon.secs).toBeLessThan(19);
   });
 
   it("knows its mind: it doesn't turn back and forth at the water's edge", () => {
-    for (const time of [20, 124, 160, 266])
+    for (const time of [20, 64, 80, 140])
       for (const [animal, from, to] of [["wolf", [-215, -100], [-215, -10]], ["wolf", [-160, -200], [-100, 5]], ["penguin", [-205, -28], [-20, -20]], ["wolf", [10, -200], [-200, 30]]] as const) {
         const { path } = travel(time, animal, [...from], [...to]);
         let turns = 0;
@@ -103,7 +103,7 @@ describe("crossing the channels", () => {
   });
 
   it("both teams go the same ways, turned round the middle", () => {
-    for (const time of [20, 126, 160, 266]) {
+    for (const time of [20, 66, 80, 140]) {
       const { field } = harbor(time);
       for (const [x, z, gx, gz] of [[-150, -120, -209, 0], [-40, -140, -90, 0], [-205, -28, -20, -20], [10, -200, -200, 30], [-300, -60, -20, -30]]) {
         for (const [land, water] of [[17, 4.5], [6.8, 16.5]]) {
@@ -117,17 +117,18 @@ describe("crossing the channels", () => {
   });
 
   it("goes straight there when nothing's in the way", () => {
-    const { field } = harbor(160);
-    expect(wayThrough(field, 160, 17, 4.5, 0, 200, -100, 150)).toEqual([-100, 150]);
-    expect(wayThrough(field, 160, 6.8, 16.5, 60, 200, 100, 150)).toEqual([100, 150]);
+    const { field } = harbor(80);
+    expect(wayThrough(field, 80, 17, 4.5, 0, 200, -100, 150)).toEqual([-100, 150]);
+    expect(wayThrough(field, 80, 6.8, 16.5, 60, 200, 100, 150)).toEqual([100, 150]);
   });
 });
 
 describe("CPU riders and the tide", () => {
-  /** One CPU rider sent from a spot to hold the West Flank, everyone else out of it; seconds till it's in the zone. */
-  function send(animal: string, time: number, from: [number, number], team: 0 | 1): { secs: number; swum: number } {
-    const m = harbor(time);
-    const p = m.players[team];
+  /** One of the north's CPU riders, sent from a spot to take the West Flank, everyone else out of it; seconds till it's in the zone. */
+  function send(animal: string, time: number, from: [number, number]): { secs: number; swum: number } {
+    const m = harbor(time, 8);
+    // (One whose job is to push for zones: see planTeam in sim.ts.)
+    const p = m.players[13];
     for (const o of m.players) {
       o.cpu = o === p;
       if (o !== p) o.out = 9999;
@@ -136,7 +137,7 @@ describe("CPU riders and the tide", () => {
     p.x = from[0];
     p.z = from[1];
     p.y = m.field.surfaceAt(p.x, p.z);
-    for (const cf of m.controlFlags) if (cf.id !== 3) [cf.owner, cf.progress] = [team, team === 0 ? 1 : -1];
+    for (const cf of m.controlFlags) if (cf.id !== 3) [cf.owner, cf.progress] = [1, -1];
     const t0 = m.time;
     let swum = 0;
     while (m.time - t0 < 60) {
@@ -148,16 +149,17 @@ describe("CPU riders and the tide", () => {
   }
 
   it("a wolf from the north gets to the West Flank over the bars at low tide, hardly wet", () => {
-    const { secs, swum } = send("wolf", 20, [-150, -130], 1);
+    // (It waits a few seconds on the bank for a pack to go over with: see tideplan.ts.)
+    const { secs, swum } = send("wolf", 20, [-150, -130]);
     expect(secs).toBeLessThan(20);
     expect(swum).toBeLessThan(1.5);
   });
 
   it("a penguin at sea off the west coast swims up to the flank at high tide, and out of a pool at low", () => {
-    const high = send("penguin", 160, [-285, -60], 1);
+    const high = send("penguin", 80, [-285, -60]);
     expect(high.secs).toBeLessThan(18);
-    expect(high.swum).toBeGreaterThan(3);
-    const pool = send("penguin", 20, [-192, -62], 1);
+    expect(high.swum).toBeGreaterThan(2);
+    const pool = send("penguin", 20, [-192, -62]);
     expect(pool.secs).toBeLessThan(20);
   });
 });

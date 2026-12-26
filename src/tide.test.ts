@@ -11,43 +11,43 @@ import { TIDE, TIDE_CYCLE, nextTurn, tideLevel, tideLine, tideShare, turnCalled,
 const RANGE = { low: -1, high: 1 };
 
 describe("the tide's clock", () => {
-  it("stands two minutes at low tide, takes 20 seconds to come in, stands two minutes high, and goes out again", () => {
-    expect(TIDE).toEqual({ hold: 120, move: 20, warn: 15 });
-    expect(TIDE_CYCLE).toBe(280);
-    for (const t of [0, 60, 119.9, 280, 330]) expect(tideShare(t), `${t} s`).toBe(0);
-    for (const t of [140, 200, 259.9, 420]) expect(tideShare(t), `${t} s`).toBe(1);
-    expect(tideShare(130)).toBeCloseTo(0.5, 6);
-    expect(tideShare(270)).toBeCloseTo(0.5, 6);
+  it("stands a minute at low tide, takes 15 seconds to come in, stands a minute high, and goes out again", () => {
+    expect(TIDE).toEqual({ hold: 60, move: 15, warn: 15 });
+    expect(TIDE_CYCLE).toBe(150);
+    for (const t of [0, 30, 59.9, 150, 200]) expect(tideShare(t), `${t} s`).toBe(0);
+    for (const t of [75, 100, 134.9, 230]) expect(tideShare(t), `${t} s`).toBe(1);
+    expect(tideShare(67.5)).toBeCloseTo(0.5, 6);
+    expect(tideShare(142.5)).toBeCloseTo(0.5, 6);
     expect(tideLevel(RANGE, 0)).toBe(-1);
-    expect(tideLevel(RANGE, 130)).toBeCloseTo(0, 6);
-    expect(tideLevel(RANGE, 200)).toBe(1);
+    expect(tideLevel(RANGE, 67.5)).toBeCloseTo(0, 6);
+    expect(tideLevel(RANGE, 100)).toBe(1);
   });
 
-  it("moves smoothly: never more than 3 mm a step", () => {
+  it("moves smoothly: never more than 3.4 mm a step", () => {
     let was = tideLevel(RANGE, 0);
     for (let i = 1; i < TIDE_CYCLE * 60 * 2; i++) {
       const now = tideLevel(RANGE, i / 60);
-      expect(Math.abs(now - was)).toBeLessThan(0.003);
+      expect(Math.abs(now - was)).toBeLessThan(0.0034);
       was = now;
     }
   });
 
   it("knows the next turn, and when the ebb takes the sea below a level", () => {
-    expect(nextTurn(0)).toEqual({ to: "high", in: 120 });
-    expect(nextTurn(200)).toEqual({ to: "low", in: 60 });
-    expect(nextTurn(125)).toEqual({ to: "high", in: 0 });
-    expect(nextTurn(265)).toEqual({ to: "low", in: 0 });
-    expect(nextTurn(281).in).toBeCloseTo(119, 6);
+    expect(nextTurn(0)).toEqual({ to: "high", in: 60 });
+    expect(nextTurn(100)).toEqual({ to: "low", in: 35 });
+    expect(nextTurn(65)).toEqual({ to: "high", in: 0 });
+    expect(nextTurn(140)).toEqual({ to: "low", in: 0 });
+    expect(nextTurn(151).in).toBeCloseTo(59, 6);
     // Half way down, half way through the ebb.
-    expect(untilLevel(RANGE, 0, 200)).toBeCloseTo(70, 3);
-    expect(untilLevel(RANGE, 0, 265)).toBeCloseTo(5, 3);
+    expect(untilLevel(RANGE, 0, 100)).toBeCloseTo(42.5, 3);
+    expect(untilLevel(RANGE, 0, 140)).toBeCloseTo(2.5, 3);
     // Below it already, at low tide and on the way in and out.
     expect(untilLevel(RANGE, 0, 10)).toBe(0);
-    expect(untilLevel(RANGE, 0, 125)).toBe(0);
-    expect(untilLevel(RANGE, 0, 275)).toBe(0);
+    expect(untilLevel(RANGE, 0, 65)).toBe(0);
+    expect(untilLevel(RANGE, 0, 145)).toBe(0);
     // Over it on the way in, it has the whole of high tide to come.
-    expect(untilLevel(RANGE, 0, 135)).toBeCloseTo(135, 3);
-    for (const t of [140, 200, 262, 266]) expect(tideLevel(RANGE, t + untilLevel(RANGE, -0.3, t))).toBeCloseTo(-0.3, 4);
+    expect(untilLevel(RANGE, 0, 70)).toBeCloseTo(72.5, 3);
+    for (const t of [75, 100, 136, 139]) expect(tideLevel(RANGE, t + untilLevel(RANGE, -0.3, t))).toBeCloseTo(-0.3, 4);
   });
 
   it("reads a broken clock as low tide", () => {
@@ -65,16 +65,16 @@ describe("the tide's clock", () => {
       if (to) calls.push([Math.round(i / 60), to]);
     }
     expect(calls).toEqual([
-      [105, "high"],
-      [245, "low"],
-      [385, "high"],
-      [525, "low"],
+      [45, "high"],
+      [120, "low"],
+      [195, "high"],
+      [270, "low"],
     ]);
     // A new match, a match opened again, a phone catching up after a while away.
     expect(turnCalled(0, 0)).toBeNull();
-    expect(turnCalled(90, 107)).toBeNull();
-    expect(turnCalled(300, 0)).toBeNull();
-    expect(turnCalled(104.9, 105.4)).toBe("high");
+    expect(turnCalled(30, 47)).toBeNull();
+    expect(turnCalled(160, 0)).toBeNull();
+    expect(turnCalled(44.9, 45.4)).toBe("high");
   });
 
   it("says it in one short line, short enough for the smallest phone", () => {
@@ -103,9 +103,9 @@ const put = (m: Match, x: number, z: number): Player => {
   return p;
 };
 const LOW = 10;
-const COMING_IN = 130;
-const HIGH = 200;
-const GOING_OUT = 270;
+const COMING_IN = 67.5;
+const HIGH = 100;
+const GOING_OUT = 142.5;
 
 describe("a match's own sea", () => {
   it("leaves maps without a tide on the shared ground, the sea where it always was", () => {
@@ -157,7 +157,7 @@ describe("a match's own sea", () => {
 
   it("floats a rider left on a sandbar up and down again, unhurt", () => {
     const m = harbor("wolf");
-    m.time = 118;
+    m.time = 58;
     const p = put(m, ...BAR_AT);
     expect(p.medium).toBe("land");
     const hearts = p.hp;
@@ -167,11 +167,11 @@ describe("a match's own sea", () => {
         expect(p.y).toBeCloseTo(Math.max(m.field.heightAt(p.x, p.z), m.field.level), 1);
       }
     };
-    ride(142);
+    ride(77);
     expect(p.medium).toBe("water");
     expect(p.y).toBeCloseTo(1, 2);
-    m.time = 258;
-    ride(282);
+    m.time = 133;
+    ride(152);
     expect(p.medium).toBe("land");
     expect(p.y).toBeCloseTo(m.field.heightAt(p.x, p.z), 2);
     expect(p.hp).toBe(hearts);
@@ -215,7 +215,7 @@ describe("a match's own sea", () => {
     const setup = newSetup(7, "conquest", "harbor", "medium", seats);
     const host = hostMatch(setup);
     const guest = guestMatch(setup, 128);
-    for (const t of [LOW, 127.4, HIGH, 266.6]) {
+    for (const t of [LOW, 65.4, HIGH, 139.6]) {
       host.time = t;
       const snap = decodeBinarySnap(encodeBinarySnap(host, host.players[128], new PeerDeltaState(), 1, true), null)!;
       applySnap(guest, snap, snap, 1);
@@ -234,7 +234,7 @@ describe("a match's own sea", () => {
 
   it("takes in a match kept from before there was a tide: riders where the channel is now swim", () => {
     const m = harbor();
-    m.time = 500;
+    m.time = 400;
     // Where the old map had solid ground 4 m up.
     const p = put(m, -190, -62);
     p.y = 4;

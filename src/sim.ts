@@ -54,6 +54,7 @@ import {
 } from "./terrain";
 import { type WorldDef, worldById } from "./worlds";
 import { wayThrough } from "./crossing";
+import { forRide, keepsFlank, lurkSpot, packSpot, raids, seaIn, tideSpawn, tideZone, waterBy, zonesFrom } from "./tideplan";
 import { type TerrainField, getTerrainField, matchField } from "./field";
 import { seaRoom } from "./searoom";
 import { PointGrid, SpatialGrid } from "./spatial";
@@ -7305,7 +7306,7 @@ function chooseConquestSpawn(m: Match, p: Player): { x: number; z: number; r: nu
   const homeSpot = homeFlag
     ? { x: homeBase.x * 0.45 + homeFlag.x * 0.55, z: homeBase.z * 0.45 + homeFlag.z * 0.55, r: 16, biasZ: flip }
     : { x: homeBase.x, z: homeBase.z, r: 14, biasZ: flip };
-  const owned = m.controlFlags.filter((cf) => cf.owner === p.team);
+  const owned = (m.field.tide ? zonesFrom(m, p.team) : m.controlFlags).filter((cf) => cf.owner === p.team && (!p.cpu || forRide(m, p, cf)));
   const enemyTeam: Team = p.team === 0 ? 1 : 0;
 
   // Score how "forward" a flag is for this team (smaller z for team 0, larger z for team 1).
@@ -7326,6 +7327,8 @@ function chooseConquestSpawn(m: Match, p: Player): { x: number; z: number; r: nu
     return homeSpot;
   }
 
+  const wing = tideSpawn(m, p, WORLD_HALF_X);
+  if (wing) return { x: wing[0], z: wing[1], r: 18, biasZ: flip };
   // Bot distribution: defenders spawn at their assigned owned flag, pushers/medics at forward owned flags or medic flags, flankers split across flanks & home.
   const teamRespawns = m.respawns.filter((f) => f.team === p.team);
   if (p.conquestRole === "defender") {
@@ -9929,7 +9932,7 @@ function cpuInput(m: Match, p: Player): Input {
     } else if (p.def.special === "groundmissile") {
       jump = cpuGroundMissile(m, p, sk);
     } else if (p.def.special === "recall") {
-      jump = cpuGoesHome(p);
+      jump = cpuGoesHome(m, p);
     } else {
       jump = (p.def.special === "nuke" && cpuNuke(m, p)) || cpuBomb(m, p, sk);
     }
@@ -10980,15 +10983,19 @@ function planTeam(m: Match, team: Team): void {
     return;
   }
   if (m.mode === "conquest") {
-    const flags = m.controlFlags;
+    // With a tide each team reads the zones from its own end, as its far flank lies across the channel. (Elsewhere both
+    // read them in the one order, the south's.)
+    const turned = !!m.field.tide && team === 1;
+    const flags = turned ? zonesFrom(m, team) : m.controlFlags;
+    const [ownHome, foeHome] = turned || team === 0 ? [flags[0], flags[2]] : [flags[2], flags[0]];
+    const hand = turned ? -1 : 1;
     const owned = flags.filter((cf) => cf.owner === team);
     const threatenedOwned = owned.filter(
       (cf) => cf.contested || (team === 0 ? cf.progress < 0.88 : cf.progress > -0.88) || cf.capCount[enemy] > 0,
     );
     const needCap = flags.filter((cf) => cf.owner !== team);
-    const rearEnemy =
-      (team === 0 ? flags[2] : flags[0]) ?? needCap[needCap.length - 1] ?? flags[1] ?? flags[0];
-    const homeFlag = (team === 0 ? flags[0] : flags[2]) ?? flags[0];
+    const rearEnemy = foeHome ?? needCap[needCap.length - 1] ?? flags[1] ?? flags[0];
+    const homeFlag = ownHome ?? flags[0];
     const frontlineFlag =
       threatenedOwned[0] ??
       needCap.find((cf) => cf.id === 1) ??
@@ -11022,7 +11029,7 @@ function planTeam(m: Match, team: Team): void {
         } else {
           p.jobTarget = homeFlag ? homeFlag.id : -1;
         }
-        p.lane = (defIdx % 3) - 1;
+        p.lane = ((defIdx % 3) - 1) * hand;
         defIdx++;
       } else if (role === "flanker") {
         p.job = "raid";
@@ -11037,13 +11044,13 @@ function planTeam(m: Match, team: Team): void {
               ? needCap[flankIdx % needCap.length]
               : rearEnemy;
         p.jobTarget = backTarget ? backTarget.id : -1;
-        p.lane = flankIdx % 2 === 0 ? 1 : -1;
+        p.lane = flankIdx % 2 === 0 ? hand : -hand;
         flankIdx++;
       } else if (role === "medic") {
         p.job = "support";
         const medTarget = threatenedOwned[0] ?? frontlineFlag ?? owned[0];
         p.jobTarget = medTarget ? medTarget.id : -1;
-        p.lane = (i % 3) - 1;
+        p.lane = ((i % 3) - 1) * hand;
       } else {
         // Frontline Pushers: split across all enemy/neutral flags along West, Center, and East lanes
         p.job = "raid";
@@ -11056,10 +11063,10 @@ function planTeam(m: Match, team: Team): void {
           p.jobTarget = pick.id;
         } else {
           // Every point held: push forward and patrol between Center and the enemy's home sector
-          p.jobTarget = flags[(pushIdx % 2) === 0 ? 1 : team === 0 ? 2 : 0]?.id ?? 1;
+          p.jobTarget = (pushIdx % 2 === 0 ? flags[1] : foeHome)?.id ?? 1;
         }
         // Keep groups of 3 pushers together in the same West/Center/East lane
-        p.lane = (Math.floor(pushIdx / 3) % 3) - 1;
+        p.lane = ((Math.floor(pushIdx / 3) % 3) - 1) * hand;
         pushIdx++;
       }
     }
@@ -11247,7 +11254,7 @@ function conquestFront(m: Match, p: Player): ControlFlag | undefined {
   let best: ControlFlag | undefined;
   let bestD = Infinity;
   for (const cf of m.controlFlags) {
-    if (quietPoint(m, p.team, cf)) continue;
+    if (quietPoint(m, p.team, cf) || !forRide(m, p, cf)) continue;
     const d = Math.hypot(cf.x - p.x, cf.z - p.z);
     if (d < bestD) [best, bestD] = [cf, d];
   }
@@ -11761,7 +11768,7 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
     }
 
     // 2. Role & personal-intent sector navigation (each bot picks its own line, perimeter, or ambush)
-    const homeCfId = p.team === 0 ? 0 : m.controlFlags.length - 1;
+    const homeCfId = p.team === 0 ? 0 : m.field.tide ? 2 : m.controlFlags.length - 1;
     const personalCf =
       p.mind.independence >= 0.45 &&
       p.mind.intentTarget >= 0 &&
@@ -11776,9 +11783,11 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
       m.controlFlags[p.jobTarget] ??
       m.controlFlags[1] ??
       m.controlFlags[0];
+    if (m.field.tide && targetCf) targetCf = tideZone(m, p, targetCf);
     // A point nobody is attacking needs one or two to hold it; the rest move on to where the fight is.
     let role = effRole;
-    if (targetCf && quietPoint(m, p.team, targetCf)) {
+    const quiet = !!targetCf && quietPoint(m, p.team, targetCf);
+    if (targetCf && quiet && !(m.field.tide && keepsFlank(m, p, targetCf))) {
       const stays = role === "defender" && holdersAhead(m, p, targetCf) < 2;
       const front = stays ? undefined : conquestFront(m, p);
       if (front) {
@@ -11786,6 +11795,7 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
         if (role === "defender") role = "pusher";
       }
     }
+    const lurk = m.field.tide && targetCf ? lurkSpot(m, p, targetCf) : null;
     if (targetCf) {
       const distToTarget = near(targetCf);
       const [tx, tz] = pointThreat(m, p.team, targetCf);
@@ -11799,7 +11809,15 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
         }
       }
 
-      if (role === "defender") {
+      const raid = m.field.tide && raids(m, p, targetCf);
+      const pack = raid ? packSpot(m, p, targetCf) : null;
+      if (pack) {
+        // Over the sandbars together, as one pack (see tideplan.ts).
+        addPost(`stage_${targetCf.id}`, 95, { key: `pack_${targetCf.id}`, cx: pack[0], cz: pack[1], rMin: 1, rMax: 12, tx, tz, hold: [3, 6] });
+      } else if (lurk) {
+        // With the sea in, swimmers keep to the water off a zone and fight from there.
+        addPost("shore", 95, { key: `shore_${targetCf.id}`, cx: lurk[0], cz: lurk[1], rMin: 0, rMax: 22, tx, tz, hold: [6, 12], swim: true });
+      } else if (role === "defender" && !raid) {
         // Hold a spot of its own out at its own range (11-26m), on the side trouble comes from and by cover where there's
         // some; collapse in when contested.
         const guardR = targetCf.contested ? 8 + p.mind.boldness * 3 : 13 + p.mind.preferredRange * 1.25;
@@ -11813,7 +11831,7 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
           tz,
           hold: [6, 12],
         });
-      } else if (role === "flanker") {
+      } else if (role === "flanker" && !raid) {
         // Swing wide along the bot's own flank side & corridor width through caves & outer hamlets before cutting in
         const flankSide = p.mind.independence >= 0.4 ? p.mind.flankSide : p.lane !== 0 ? p.lane : p.mind.flankSide;
         const flankX = flankSide * WORLD_HALF_X * p.mind.laneWidth;
@@ -11829,7 +11847,7 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
         }
       } else {
         // Pushers & Medics: advance along personalized curve toward chosen flag, then fan around the 16m ring
-        if (distToTarget > 66) {
+        if (distToTarget > 66 && !raid) {
           const laneDir = p.mind.independence > 0.6 ? p.mind.flankSide * 0.75 : p.lane;
           const laneShift = laneDir * WORLD_HALF_X * (0.28 + p.mind.flankDrive * 0.2);
           const wpX = clamp(p.x * 0.45 + targetCf.x * 0.55 + laneShift * 0.65, 18 - WORLD_HALF_X, WORLD_HALF_X - 18);
@@ -11873,7 +11891,7 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
 
     // 3. Opportunistic nearby unowned flag capture (within 55m, capped on opening home flag so teams deploy forward)
     for (const cf of m.controlFlags) {
-      if (cf.owner === p.team) continue;
+      if (cf.owner === p.team || lurk || !forRide(m, p, cf)) continue;
       if (m.time < 18 && cf.id === homeCfId && p.conquestRole !== "defender" && p.id % 4 !== 0) continue;
       const d = near(cf);
       if (d < 55) {
@@ -12163,9 +12181,10 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
 
   if (flyer) flyerRoles(m, p, sk, enemies, add, far, shared);
   // Swimmers look for rivals in reach of the water: in it, or on the shore within a throw of it.
-  if (wetBias(m, p) > 0 && (job === "support" || m.mode === "deathmatch")) {
+  const tideUp = wetBias(m, p) > 0 && m.mode === "conquest" && seaIn(m);
+  if (wetBias(m, p) > 0 && (job === "support" || m.mode === "deathmatch" || tideUp)) {
     let prey: Player | undefined;
-    let preyD = 45 * s;
+    let preyD = tideUp ? 50 : 45 * s;
     let spot: [number, number] | null = null;
     for (const o of enemies) {
       const d = near(o);
@@ -12176,7 +12195,7 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
     if (prey && spot && shared(prey, 2)) {
       const finishBonus = prey.hp <= 1 ? 14 : prey.hp <= 2 ? 6 : 0;
       const stickyBonus = prey.id === p.foe ? 5 : 0;
-      add("shore", (m.mode === "deathmatch" ? 78 : 68) + finishBonus + stickyBonus - 1.5 * far(prey), spot[0], spot[1], prey.id);
+      add("shore", (m.mode === "deathmatch" ? 78 : tideUp ? 86 : 68) + finishBonus + stickyBonus - 1.5 * far(prey), spot[0], spot[1], prey.id);
     }
   }
   preferOwnGround(m, p, opts);
@@ -12262,6 +12281,8 @@ function holdPost(m: Match, p: Player, spec: PostSpec, sk: Skill): [number, numb
     }
     const ahead = tl > 0 ? Math.atan2(spec.tx, spec.tz) : mindRand(mind) * Math.PI * 2;
     const h0 = groundHeight(spec.cx, spec.cz);
+    // With the sea in, a swimmer keeps the water at its back.
+    const water = !swims && m.field.tide ? waterBy(m, p, spec.cx, spec.cz) : null;
     let best = -Infinity;
     for (let k = 0; k < 10; k++) {
       const a = ahead + (mindRand(mind) - 0.5) * (tl > 0 ? 2.6 : Math.PI * 2);
@@ -12274,6 +12295,7 @@ function holdPost(m: Match, p: Player, spec: PostSpec, sk: Skill): [number, numb
       if (!flyer) {
         if (isLava(m, x, z) || (p.def.cls === "land" && isWater(m, x, z))) sc -= 50;
         if (swims && !wet(m, x, z)) sc -= 30;
+        if (water) sc -= 0.15 * Math.hypot(water[0] - x, water[1] - z);
         // A rise to see from.
         sc += clamp(groundHeight(x, z) - h0, -2, 2) * 0.6;
         // Tucked in by a wall, not inside one.
@@ -12466,6 +12488,11 @@ function backOff(m: Match, p: Player, sk: Skill, enemies: Player[], job: string,
     if (d > range || d < 4) continue;
     if (t.medic && !p.medic) consider(t.x - ux * 3, t.z - uz * 3, d * 0.8 - 6, true);
     else if (t.stun <= 0 && t.hp >= 2) consider(t.x - (dx / d) * 3, t.z - (dz / d) * 3, d + 4);
+  }
+  // With the sea in, a swimmer's way out is the channel: a diver can't be hit.
+  if (!swimmer && m.mode === "conquest" && wetBias(m, p) > 0 && seaIn(m)) {
+    const w = waterNear(m, p.x, p.z, 40);
+    if (w) consider(w[0], w[1], Math.hypot(w[0] - p.x, w[1] - p.z) * 0.6 - 4);
   }
   // Out of their sight, close by.
   const from = nearest ?? hitBy;

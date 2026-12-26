@@ -22,6 +22,7 @@
  * of the sim flies the aircraft as it flies any plane or helicopter.
  */
 import { ANIMALS, CRAFT, type AnimalDef } from "./animals";
+import { channelMarks } from "./channels";
 import { HULL_ROOM, lowRoom, seaRoom, untilShut } from "./searoom";
 import { WATER_Y, WORLD_HALF_X, WORLD_HALF_Z } from "./terrain";
 import { TIDE, nextTurn } from "./tide";
@@ -747,8 +748,10 @@ export function cpuShip(m: Match, p: Player, sk: Skill): Input {
   const sea = seaRoom(m.field);
   p.foe = -1;
   p.helmT -= STEP;
-  // The tide's about to shut the way it came by: a new station, out at sea.
-  if (m.field.tide && !staysIn(m) && untilShut(m.field.tide, m.time) > 0 && !lowRoom(m.field).open(p.runX, p.runZ)) p.helmT = 0;
+  // The horn's gone for high tide, the channels have just let it in, or they're about to shut the way it came by: a new
+  // station, off a channel's mouth, up it, or out at sea.
+  const due = floodDue(m);
+  if (due ? !floodDue(m, STEP) : m.field.tide && (staysIn(m) ? !staysIn(m, STEP) : untilShut(m.field.tide, m.time) > 0 && !lowRoom(m.field).open(p.runX, p.runZ))) p.helmT = 0;
   if (p.helmT <= 0) {
     p.helmT = 9 + m.rng() * 7;
     [p.runX, p.runZ] = pickStation(m, p);
@@ -776,7 +779,9 @@ export function cpuShip(m: Match, p: Player, sk: Skill): Input {
   // Off to fly, once the gun has had its say (or there's nobody for it).
   // (With a tide, a ship on its way up a channel gets there first: it lies where it is while its crew's away.)
   const bound = !!m.field.tide && Math.hypot(p.runX - p.x, p.runZ - p.z) > 25;
-  const keen = (bound ? 0.01 : p.throwCd > 0 || !p.runOn ? 0.12 : 0.03) * STEP;
+  // (And up a channel with rivals in range it stays at the gun: that's what it came in for.)
+  const inland = !!m.field.tide && p.runOn && !lowRoom(m.field).open(p.x, p.z);
+  const keen = due ? 0 : (bound ? 0.01 : inland ? 0.02 : p.throwCd > 0 || !p.runOn ? 0.12 : 0.03) * STEP;
   if (p.specialCd <= 0 && p.stun <= 0 && m.rng() < keen) {
     const jets = m.rng() < 0.65;
     return { ...NO_INPUT, jump: jets && !p.jumpWasHeld, special: !jets };
@@ -801,22 +806,36 @@ export function cpuShip(m: Match, p: Player, sk: Skill): Input {
 }
 
 /**
- * Whether a CPU flying from its ship should go home: the ship's in trouble, or it's been out a good while with nothing
- * on its hands, and it has no flag to bring in.
+ * Whether a CPU flying from its ship should go home: the ship's in trouble, the horn has gone for high tide and there's
+ * a channel to sail up, or it's been out a good while with nothing on its hands; and it has no flag to bring in.
  */
-export function cpuGoesHome(p: Player): boolean {
+export function cpuGoesHome(m: Match, p: Player): boolean {
   p.helmT = Math.max(0, p.helmT - STEP);
   if (p.carrying >= 0) return false;
+  if (floodDue(m)) return true;
   return p.shipHp <= p.shipMax * 0.4 || (p.helmT <= 0 && p.foe < 0 && p.goalTag !== "steal" && p.goalTag !== "chase");
 }
 
-/** Whether the channels stay open long enough to be worth sailing up: not with the tide about to turn. */
-function staysIn(m: Match): boolean {
-  return !m.field.tide || untilShut(m.field.tide, m.time) > TIDE.warn + 25;
+/** Whether the channels stay open long enough to be worth sailing up: till about the horn. `ago` seconds back, if given. */
+function staysIn(m: Match, ago = 0): boolean {
+  return !m.field.tide || untilShut(m.field.tide, m.time - ago) > TIDE.warn + 13;
+}
+
+/** Whether the channels are about to open to ships (`ago` seconds back, if given): from the horn till they do. */
+function floodDue(m: Match, ago = 0): boolean {
+  if (!m.field.tide || m.mode !== "conquest") return false;
+  const turn = nextTurn(m.time - ago);
+  return turn.to === "high" && turn.in <= TIDE.warn && !staysIn(m, ago);
 }
 
 /** A spot at sea with the fight about in the middle of the gun's range, not too far off and with no rivals on top of it. */
 function pickStation(m: Match, p: Player): [number, number] {
+  // Off the nearer channel's mouth, to go in as soon as the sea lets it.
+  if (floodDue(m)) {
+    const mouth = channelMarks(m.field.sx, m.field.sz).lanes[p.x < 0 ? 0 : 1][0];
+    const [x, z] = lowRoom(m.field).spots(4).reduce((b, s) => (Math.hypot(s[0] - mouth[0], s[1] - mouth[1]) < Math.hypot(b[0] - mouth[0], b[1] - mouth[1]) ? s : b));
+    return [x, z];
+  }
   const foes = m.players.filter((o) => o.team !== p.team && o.out <= 0);
   let ax = 0;
   let az = 0;
@@ -828,9 +847,10 @@ function pickStation(m: Match, p: Player): [number, number] {
   } else if (m.mode === "conquest" && m.controlFlags.length && roll < 0.75) {
     let best = Infinity;
     for (const cf of m.controlFlags) {
-      // Up a channel the next zone is a short sail on: it leaves one its team holds for one it doesn't.
+      // Up a channel the next zone is a short sail on: it goes where the rivals are thickest.
       const inland = !!m.field.tide && staysIn(m);
-      const d = Math.hypot(cf.x - p.x, cf.z - p.z) * (inland ? 0.5 : 1) + (cf.contested ? -60 : cf.owner === p.team ? (inland ? 90 : 40) : 0) + m.rng() * 60;
+      const crowd = inland ? cf.capCount[1 - p.team] * 12 : 0;
+      const d = Math.hypot(cf.x - p.x, cf.z - p.z) * (inland ? 0.4 : 1) - crowd + (cf.contested ? -60 : cf.owner === p.team ? (inland ? 90 : 40) : 0) + m.rng() * 60;
       if (d < best) {
         best = d;
         [ax, az] = [cf.x, cf.z];

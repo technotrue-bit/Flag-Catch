@@ -430,14 +430,14 @@ const BASINS = LANES.map((l) => l[l.length - 1]);
 
 describe("Shark Carrier: the tide", () => {
   it("can sail up either channel to its basin at high tide, and not at low", () => {
-    const m = harborShips(1, 200);
+    const m = harborShips(1, 100);
     for (const [k, [bx, bz]] of BASINS.entries()) {
       const mouth = LANES[k][0];
-      m.time = 200;
+      m.time = 100;
       expect(seaRoom(m.field).open(bx, bz)).toBe(true);
       const me = m.players[0];
       lay(me, mouth[0], mouth[1]);
-      m.time = 142;
+      m.time = 76;
       // Steered by the chart's own way there, as a CPU captain is.
       for (let i = 0; i < 60 * 45 && Math.hypot(me.x - bx, me.z - bz) > 5; i++) {
         const leg = seaRoom(m.field).course(me.x, me.z, bx, bz)!;
@@ -459,7 +459,7 @@ describe("Shark Carrier: the tide", () => {
   });
 
   it("reaches the flank flag with its gun from the channel beside it, and the center flag from the basin; at low tide no farther than the edge of a flank", () => {
-    const m = harborShips(1, 200);
+    const m = harborShips(1, 100);
     const near = (x: number, z: number): number => {
       let best = Infinity;
       for (const [sx, sz] of seaRoom(m.field).spots(3)) best = Math.min(best, Math.hypot(sx - x, sz - z));
@@ -474,7 +474,7 @@ describe("Shark Carrier: the tide", () => {
   it("is carried out to sea by the ebb and never touches bottom: left alone, flying its jets, steering inland, or eight to a channel", () => {
     // Lying at anchor, under way with no hand on it, or held hard for the end of the channel.
     for (const how of ["idle", "flying", "inland", "crowd"] as const) {
-      const m = harborShips(how === "crowd" ? 8 : 1, 244);
+      const m = harborShips(how === "crowd" ? 8 : 1, 119);
       const ships = m.players;
       ships.forEach((p, i) => {
         const lane = LANES[i % 2];
@@ -496,7 +496,7 @@ describe("Shark Carrier: the tide", () => {
         return how === "inland" ? { ...NO_INPUT, dirX: (bx - p.x) / d, dirZ: (bz - p.z) / d } : NO_INPUT;
       };
       let shut = false;
-      while (m.time < 300) {
+      while (m.time < 160) {
         const was = ships.map((p) => shipAt(p));
         step(m, inland(ships[0]), inland);
         for (const [i, p] of ships.entries()) {
@@ -519,13 +519,13 @@ describe("Shark Carrier: the tide", () => {
   });
 
   it("lies still at high tide until the horn, and out at sea the ebb never moves it", () => {
-    const m = harborShips(1, 150);
+    const m = harborShips(1, 80);
     const [a, b] = m.players;
     lay(a, ...BASINS[0]);
     const [bx, bz] = [b.x, b.z];
-    while (m.time < 244.9) step(m, NO_INPUT, () => NO_INPUT);
+    while (m.time < 119.9) step(m, NO_INPUT, () => NO_INPUT);
     expect(Math.hypot(a.x - BASINS[0][0], a.z - BASINS[0][1])).toBeLessThan(0.5);
-    while (m.time < 285) step(m, NO_INPUT, () => NO_INPUT);
+    while (m.time < 152) step(m, NO_INPUT, () => NO_INPUT);
     expect(Math.hypot(b.x - bx, b.z - bz)).toBeLessThan(0.5);
   });
 
@@ -536,8 +536,8 @@ describe("Shark Carrier: the tide", () => {
       if (!p.def.ship) setAnimal(p, "shark");
     }
     let inside = 0;
-    m.time = 100;
-    while (m.time < 290) {
+    m.time = 50;
+    while (m.time < 152) {
       step(m, NO_INPUT);
       for (const p of m.players) {
         // (One that was sunk may be back on another ride.)

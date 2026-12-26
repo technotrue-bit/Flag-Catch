@@ -255,7 +255,7 @@ export function buildWorld(
       deepMat.transparent = false;
       const seaLook = { deep: P.waterDeep, foam: P.foam, swell: 0.25 + 0.4 * rough, far: 1 + 0.5 * rough, caps: rough, sun: sunLight, glint: stormy ? 0.15 : rainy ? 0.35 : 1, sky: P.skyHorizon, zenith: P.skyTop, haze: P.fog };
       sea = seaMaterial(waterMat, depth, seaLook, WORLD_HALF_X, WORLD_HALF_Z, [deepMat]);
-      swell = swellLift(depth, seaLook, WORLD_HALF_X, WORLD_HALF_Z, WATER_Y);
+      swell = swellLift(depth, seaLook, WORLD_HALF_X, WORLD_HALF_Z, tide ? tide.high : WATER_Y, tide ? () => SEA_Y : undefined);
       // The waves breaking on the beaches (see breakers.ts), coarser along the shore below High.
       // Not up Harbor City's channels: they're sheltered.
       const sheltered = tide ? (x: number, z: number) => offChannel(x, z, mapScale() * currentMap().wide, mapScale()) : null;
@@ -283,7 +283,7 @@ export function buildWorld(
     sea: WATER_Y,
     // The swell lifts far water a little over its resting height (toward the horizon up to 2.9 m, see seaFarK).
     lift: 3,
-    material: (x0, z0, x1, z1) => (deepMat && allDeep(x0, z0, x1, z1) ? deepMat : waterMat),
+    material: (x0, z0, x1, z1) => (deepMat && allDeep(x0, z0, x1, z1, tide ? tide.low : WATER_Y) ? deepMat : waterMat),
     receiveShadow: look.shadows && !lava,
   });
   const water = waterTiles.group;
@@ -1219,9 +1219,9 @@ function buildGround(P: WorldPalette, def: WorldDef, look: Scenery, xmas: BiomeC
   return { geo, kinds, cols: segX + 1, rows: segZ + 1, material: new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: groundRamp() }) };
 }
 
-/** True when the sea over this box is all deep (DEEP meters or more), checked every 4 m. */
-function allDeep(x0: number, z0: number, x1: number, z1: number): boolean {
-  for (let x = x0 - 2; x <= x1 + 2; x += 4) for (let z = z0 - 2; z <= z1 + 2; z += 4) if (depthNorm(groundHeight(x, z), WATER_Y) < 1) return false;
+/** True when the sea over this box is all deep (DEEP meters or more) with its surface at `sea`, checked every 4 m. */
+function allDeep(x0: number, z0: number, x1: number, z1: number, sea: number): boolean {
+  for (let x = x0 - 2; x <= x1 + 2; x += 4) for (let z = z0 - 2; z <= z1 + 2; z += 4) if (depthNorm(groundHeight(x, z), sea) < 1) return false;
   return true;
 }
 
@@ -1684,7 +1684,7 @@ function buildFallingLeaves(def: WorldDef, weather: WeatherState, look: Scenery)
     group,
     update(dt, t, cam) {
       // They fall from the treetops round the camera, never from the open sky above a high one.
-      ambient.position.set(cam.x, Math.max(WATER_Y + 0.5, Math.min(cam.y - 6, groundHeight(cam.x, cam.z) + 2)), cam.z);
+      ambient.position.set(cam.x, Math.max(SEA_Y + 0.5, Math.min(cam.y - 6, groundHeight(cam.x, cam.z) + 2)), cam.z);
       for (let i = 0; i < count; i++) {
         const l = items[i];
         l.y -= l.speed * dt;
@@ -1904,7 +1904,7 @@ function buildForest(def: WorldDef, look: Scenery, spots: readonly THREE.Matrix4
         phase: Math.random() * Math.PI * 2,
         spin: 2.2 + Math.random() * 3.4,
         life: 3.4 + Math.random() * 1.8,
-        groundY: Math.max(WATER_Y + 0.08, groundHeight(lx, lz) + 0.08),
+        groundY: Math.max(SEA_Y + 0.08, groundHeight(lx, lz) + 0.08),
       });
     }
   };

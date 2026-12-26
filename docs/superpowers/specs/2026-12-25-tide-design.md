@@ -23,7 +23,7 @@ Agreed with the owner:
 - **Channels.** Two wide sea channels cut into Harbor City, running in from the west and east coasts, past the flank zones, toward the middle. Point-symmetric, so neither team gains.
 - **Low tide.** Sandbars rise across the channels: shortcuts to the flanks for wheeled rides. Carriers have to stay in deep water.
 - **High tide.** The sandbars flood. Carriers and swimmers can push inland. Wheeled rides can still cross, much more slowly.
-- **Timing.** About two minutes at each level, 20 seconds for the water to move. A horn and one short line warn everyone 15 seconds ahead, out of the player's view.
+- **Timing.** One minute at each level, 15 seconds for the water to move. (It was two minutes and 20 seconds until we measured how long a Conquest match lasts here: about two and a half minutes, so most would have ended as the first high tide came in. The owner agreed to this instead.) A horn and one short line warn everyone 15 seconds ahead, out of the player's view.
 - **Always fair.** Every zone and one main road between the two homes stay dry at every level. The tide never hurts anyone. Carriers drift back to deep water as it falls and never get stranded.
 - **Online and CPU players.** Everyone sees the same tide at the same moment. CPU players plan around it.
 - **Order.** Harbor City first, in its own pull request. Ring Reef and Deep Lagoon later, once it plays well.

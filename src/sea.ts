@@ -101,9 +101,10 @@ export function swellFar(x: number, z: number, eye: { x: number; y: number; z: n
 /**
  * The swell as the sea is drawn, for things that ride it (an animal swimming far off): a function giving how far the
  * swell lifts the sea's surface at (x, z) at time `t`, seen from `eye`. It solves for the point of the sea that the
- * trochoidal waves draw over (x, z), so a rider sits on the surface the shader draws there.
+ * trochoidal waves draw over (x, z), so a rider sits on the surface the shader draws there. `water` is the level the
+ * depth was baked at, and `now` gives where the sea stands, on a map with a tide.
  */
-export function swellLift(depth: SeaDepth, look: SeaLook, halfX: number, halfZ: number, water: number): (x: number, z: number, t: number, eye: { x: number; y: number; z: number }) => number {
+export function swellLift(depth: SeaDepth, look: SeaLook, halfX: number, halfZ: number, water: number, now: () => number = () => water): (x: number, z: number, t: number, eye: { x: number; y: number; z: number }) => number {
   const data = depth.texture.image.data as Uint8Array;
   const cols = depth.texture.image.width;
   const rows = depth.texture.image.height;
@@ -119,11 +120,11 @@ export function swellLift(depth: SeaDepth, look: SeaLook, halfX: number, halfZ: 
     const fu = u - i;
     const fv = v - j;
     const r = (texel(i, j) * (1 - fu) + texel(i + 1, j) * fu) * (1 - fv) + (texel(i, j + 1) * (1 - fu) + texel(i + 1, j + 1) * fu) * fv;
-    return smooth(SWELL_DEEP_FROM, SWELL_DEEP_TO, r * span - SHORE_UP);
+    return smooth(SWELL_DEEP_FROM, SWELL_DEEP_TO, r * span - SHORE_UP - (water - now()));
   };
   const far = look.far ?? 0;
   const height = (x: number, z: number, eye: { x: number; y: number; z: number }): number =>
-    Math.max(swellReach(x, z, halfX, halfZ) * look.swell, far > 0 ? swellFar(x, z, eye, water) * far * deep(x, z) : 0);
+    Math.max(swellReach(x, z, halfX, halfZ) * look.swell, far > 0 ? swellFar(x, z, eye, now()) * far * deep(x, z) : 0);
   return (x, z, t, eye) => {
     // The point of the sea drawn over (x, z): where the pull toward the crests from there lands on (x, z).
     let px = x;

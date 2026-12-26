@@ -4284,7 +4284,8 @@ function syncViews(t: number, dt: number): void {
     let rig = craterViews.get(cr.id);
     if (!rig) {
       rig = buildCrater(cr.r);
-      rig.root.position.set(cr.x, Math.max(groundHeight(cr.x, cr.z), SEA_Y) + 0.03, cr.z);
+      // (Lightning only scorches dry ground; the tide may cover it later.)
+      rig.root.position.set(cr.x, groundHeight(cr.x, cr.z) + 0.03, cr.z);
       scene.add(rig.root);
       craterViews.set(cr.id, rig);
     }
@@ -4333,10 +4334,11 @@ function syncViews(t: number, dt: number): void {
     let rig = healFlagViews.get(hf.id);
     if (!rig) {
       rig = buildHealFlag(TEAMS[visTeam(hf.team)].color, hf.radius);
-      rig.root.position.set(hf.x, Math.max(groundHeight(hf.x, hf.z), SEA_Y), hf.z);
       scene.add(rig.root);
       healFlagViews.set(hf.id, rig);
     }
+    // Planted on the water, it floats on the tide.
+    rig.root.position.set(hf.x, Math.max(groundHeight(hf.x, hf.z), SEA_Y), hf.z);
     rig.update(t, hf.shieldT, hf.hitsLeft, hf.life);
   }
   for (const [id, rig] of healFlagViews) {

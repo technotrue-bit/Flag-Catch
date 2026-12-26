@@ -1,6 +1,6 @@
 /**
- * The tide on a map that has one (Harbor City, see WorldDef.tide): the sea stands low for two minutes, comes in, stands
- * high for two minutes and goes out again. Where it stands comes from the match's clock and nothing else, so every phone
+ * The tide on a map that has one (Harbor City, see WorldDef.tide): the sea stands low for a minute, comes in, stands high
+ * for a minute and goes out again. Where it stands comes from the match's clock and nothing else, so every phone
  * in a match, and a match opened again from a save, has the same sea. Pure math, safe in node.
  */
 
@@ -11,7 +11,7 @@ export interface TideRange {
 }
 
 /** Seconds: how long the sea stands at each level, how long it takes to move, and how far ahead the horn sounds. */
-export const TIDE = { hold: 120, move: 20, warn: 15 } as const;
+export const TIDE = { hold: 60, move: 15, warn: 15 } as const;
 /** From one low tide to the next (s). A match starts as low tide does. */
 export const TIDE_CYCLE = 2 * (TIDE.hold + TIDE.move);
 /** Into the cycle, when the sea starts to come in, and when it starts to go out. */
