@@ -327,6 +327,11 @@ function keelPoint(s: { x: number; z: number; h: number }, x: number, z: number)
   return [cx, cz, Math.hypot(x - cx, z - cz)];
 }
 
+/** How far (x, z) is off `p`'s ship's side: 0 against it. */
+export function keelGap(p: Player, x: number, z: number): number {
+  return Math.max(0, keelPoint(shipAt(p), x, z)[2] - FLEET.hullBeam);
+}
+
 // ---- The deck gun ----------------------------------------------------------------------------------------------------
 
 /** The range (m) `Player.aimPitch` stands for while a ship aims. */

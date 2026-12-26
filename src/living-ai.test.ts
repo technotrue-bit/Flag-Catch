@@ -268,7 +268,7 @@ describe("Living Offline AI — quick-chat pings, teammate replies & settings", 
 
   it("keeps bots moving along shorelines in Deathmatch without freezing at water edges", () => {
     // (A seed without an Axolotl hovering at its post, which about one seed in five has: that isn't a stuck animal.)
-    const m = makeMatch({ seed: 8, perTeam: 32, mode: "deathmatch", world: "meadow" });
+    const m = makeMatch({ seed: 17, perTeam: 32, mode: "deathmatch", world: "meadow" });
     for (let i = 0; i < 25 * 60; i++) step(m, NO_INPUT);
     const start = m.players.map((p) => ({ x: p.x, z: p.z, out: p.out }));
     const lowSpd = new Int32Array(m.players.length);

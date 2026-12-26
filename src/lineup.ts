@@ -35,6 +35,9 @@ const GROUND: Record<WorldId, { land: number; water: number; air: number }> = {
 /** Fastest land speed among the land animals; a swimmer on land is measured against it. */
 const TOP_LAND = 15;
 
+/** The Dash Panther hovering, against a swimmer born to it: about as fast, but it can't dive out of trouble. */
+const HOVER = 0.85;
+
 /** Below this an animal is a poor pick for the world, and CPUs leave it alone when anything else will do. */
 export const POOR_FIT = 0.35;
 
@@ -45,6 +48,8 @@ export function worldFit(def: AnimalDef, world: string): number {
   // On ice only the grippy ones hold the road; the rest slide wide on every turn.
   const ice = world === "frost" ? (def.iceGrip ? 1.25 : 0.85) : 1;
   const onLand = g.land * ice;
+  // The motorcycle rides the land and hovers over the water, whichever there's more of.
+  if (def.hover) return Math.max(onLand, g.water * HOVER);
   if (def.cls === "land") return onLand;
   // A swimmer is as good as the water lets it be, or as its legs carry it on land: the bowl and the mech do well,
   // a slow waddle hardly counts.
@@ -97,7 +102,7 @@ const MIX: Record<Style, number> = { raider: 0.32, hunter: 0.24, guardian: 0.2, 
 /**
  * The part a ride's kit plays that a team only needs so many of: "healer" for the medic, or the name of its
  * signature ability (the Lion's roar, the Mammoth's grenade launcher, the Mech Frog's shield bash, the Glide Fish's escorts, the Raven's lock-on
- * missile). Plain rides have none and may fill a team.
+ * missile, the Dash Panther's sticky bomb). Plain rides have none and may fill a team.
  */
 export function roleOf(def: AnimalDef | undefined): string | null {
   if (!def) return null;
