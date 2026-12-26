@@ -95,11 +95,11 @@ export function pistolTargets(m: Match, p: Player, dual = dualWielding(p)): Play
   return out.sort((a, b) => a.score - b.score || a.o.id - b.o.id).map((e) => e.o);
 }
 
-/** Where a pistol's muzzle is, held out along `yaw`: `hand` 1 the left, -1 the right. */
-export function pistolMuzzle(p: { x: number; y: number; z: number; heading: number }, hand: number, yaw: number): [number, number, number] {
+/** Where a pistol's muzzle is, held out along `yaw`: `hand` 1 the left, -1 the right. Sat up with both out, it's higher (`dual`). */
+export function pistolMuzzle(p: { x: number; y: number; z: number; heading: number }, hand: number, yaw: number, dual = false): [number, number, number] {
   // The rig's +x is the rider's left.
   const side = hand * 0.3;
-  return [p.x + Math.cos(p.heading) * side + Math.sin(yaw) * 0.95, p.y + 1.55, p.z - Math.sin(p.heading) * side + Math.cos(yaw) * 0.95];
+  return [p.x + Math.cos(p.heading) * side + Math.sin(yaw) * 0.95, p.y + (dual ? 1.85 : 1.55), p.z - Math.sin(p.heading) * side + Math.cos(yaw) * 0.95];
 }
 
 /** One round from the pistol in `hand`, at `o`, or straight along `yaw` with nobody to shoot at. */
@@ -111,12 +111,12 @@ function shoot(m: Match, p: Player, hand: number, o: Player | undefined, yaw: nu
     const [ax, az] = [o.x + (o.sx + o.kx) * t, o.z + (o.sz + o.kz) * t];
     // A CPU aims as well as it can; for a person the cat does the aiming, and a rival who jinks can still slip it.
     yaw = p.cpu && sk ? botAim(p, o, sk)[0] : Math.atan2(ax - p.x, az - p.z);
-    const [, my] = pistolMuzzle(p, hand, yaw);
+    const [, my] = pistolMuzzle(p, hand, yaw, dual);
     pitch = clamp(Math.atan2(o.y + 0.9 - my, Math.max(1, d - 1)), -0.7, 1.1);
   }
   yaw += (m.rng() - 0.5) * 2 * MOTO.spread;
   pitch += (m.rng() - 0.5) * MOTO.spread;
-  const [x, y, z] = pistolMuzzle(p, hand, yaw);
+  const [x, y, z] = pistolMuzzle(p, hand, yaw, dual);
   const range = dual ? MOTO.dualRange : MOTO.rideRange;
   const f: Firecracker = {
     id: m.nextFireId++,

@@ -2969,7 +2969,8 @@ function handleEvents(silent = false): void {
         const rider = views[e.player];
         if (rider?.rig.moto) (rider.moto ??= new MotoBody()).shot(e.hand, e.yaw, 0.02);
         if (near > 0.01 || mine) {
-          fx.muzzle(e.x, e.y, e.z, e.yaw, 0.6);
+          // (Shown at the end of the barrel, a little further out than the round starts.)
+          fx.muzzle(e.x + Math.sin(e.yaw) * 0.45, e.y, e.z + Math.cos(e.yaw) * 0.45, e.yaw, 0.55);
           if (Math.random() < 0.6) fx.burst(e.x - Math.sin(e.yaw) * 0.4, e.y + 0.1, e.z - Math.cos(e.yaw) * 0.4, ["#e0b13c", "#c9962a"], 1, 2.5, 6, 0.16);
         }
         break;
