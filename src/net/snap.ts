@@ -125,7 +125,9 @@ export function playerBits(p: Player): number {
     (p.nukeT > 0 ? 1048576 : 0) |
     (p.tiltT > 0 && p.gunMode === 0 ? 2097152 : 0) |
     // Its sniping gun is out of its right side.
-    (p.gunMode === 1 && p.closeYaw < 0 ? 4194304 : 0)
+    (p.gunMode === 1 && p.closeYaw < 0 ? 4194304 : 0) |
+    // Knocked over onto its side by the Big Rig Duck's grill. (The last of the 24 bits these travel in: see codec.ts.)
+    (p.tipT > 0 ? 8388608 : 0)
   );
 }
 
@@ -171,7 +173,7 @@ export function encodeSnap(m: Match): Snap {
       r2(f.vx),
       r2(f.vy),
       r2(f.vz),
-      (f.bomb || f.style === "bigshot" ? 1 : 0) | (f.confetti ? 2 : 0) | (f.skidding ? 4 : 0) | (f.healCluster ? 8 : 0) | (f.style === "minirocket" || f.style === "sniper" || f.style === "grenade" || f.style === "net" || f.style === "groundmissile" || f.style === "bigshot" ? 16 : 0) | (f.style === "tracer" || f.style === "sniper" || f.style === "heavy" || f.style === "groundmissile" || f.style === "bigshot" || f.style === "mortar" || f.style === "rain" ? 32 : 0) | (f.style === "jetmissile" || f.style === "heavy" || f.style === "net" || f.style === "groundmissile" || f.style === "nuke" || f.style === "rain" ? 64 : 0),
+      (f.bomb || f.style === "bigshot" ? 1 : 0) | (f.confetti ? 2 : 0) | (f.skidding ? 4 : 0) | (f.healCluster ? 8 : 0) | (f.style === "minirocket" || f.style === "sniper" || f.style === "grenade" || f.style === "net" || f.style === "groundmissile" || f.style === "bigshot" || f.style === "bomblet" || f.style === "rain" ? 16 : 0) | (f.style === "tracer" || f.style === "sniper" || f.style === "heavy" || f.style === "groundmissile" || f.style === "bigshot" || f.style === "mortar" || f.style === "rigrocket" || f.style === "rain" ? 32 : 0) | (f.style === "jetmissile" || f.style === "heavy" || f.style === "net" || f.style === "groundmissile" || f.style === "nuke" || f.style === "rigrocket" || f.style === "bomblet" || f.style === "rain" ? 64 : 0),
       f.homing ?? -1,
       f.seek ?? -1,
       r2(f.life),
@@ -385,6 +387,8 @@ export const ME_KEYS = [
   "shipH",
   "shipHp",
   "shipMax",
+  "hornCd",
+  "tipT",
 ] as const satisfies ReadonlyArray<keyof Player>;
 export type MeKey = (typeof ME_KEYS)[number];
 
@@ -504,6 +508,7 @@ export function applySnap(local: Match, a: Snap, b: Snap, k: number, skip = -1):
     p.healTarget = -1;
     p.carrying = B[o + 7];
     p.stun = B[o + 8];
+    p.tipT = (bits & 8388608) !== 0 ? Math.max(p.stun, 0.1) : 0;
     p.out = B[o + 9];
     p.hp = B[o + 10];
     p.shieldT = B[o + 12];
@@ -560,8 +565,8 @@ export function applySnap(local: Match, a: Snap, b: Snap, k: number, skip = -1):
       confetti: (bits & 2) !== 0,
       skidding: (bits & 4) !== 0,
       healCluster: (bits & 8) !== 0,
-      // Paired bits distinguish special shots: groundmissile (16|32|64), sniper (16|32), heavy (32|64), helicopter net (16|64), grenade (1|16), the big shell (1|16|32), nuke (1|64), the Shark Carrier's shell (1|32), the Stealth Eagle's little bombs (1|32|64).
-      style: (bits & 8) !== 0 ? "healbomb" : (bits & 113) === 33 ? "mortar" : (bits & 113) === 49 ? "bigshot" : (bits & 113) === 65 ? "nuke" : (bits & 113) === 97 ? "rain" : (bits & 17) === 17 ? "grenade" : (bits & 112) === 112 ? "groundmissile" : (bits & 112) === 80 ? "net" : (bits & 48) === 48 ? "sniper" : (bits & 96) === 96 ? "heavy" : (bits & 16) !== 0 ? "minirocket" : (bits & 32) !== 0 ? "tracer" : (bits & 64) !== 0 ? "jetmissile" : undefined,
+      // Paired bits distinguish special shots: groundmissile (16|32|64), sniper (16|32), heavy (32|64), helicopter net (16|64), grenade (1|16), the big shell (1|16|32), nuke (1|64), the Shark Carrier's shell (1|32), the Big Rig Duck's rocket (1|32|64) and its bomblets (1|16|64), the Stealth Eagle's little bombs (1|16|32|64).
+      style: (bits & 8) !== 0 ? "healbomb" : (bits & 113) === 33 ? "mortar" : (bits & 113) === 49 ? "bigshot" : (bits & 113) === 65 ? "nuke" : (bits & 113) === 97 ? "rigrocket" : (bits & 113) === 81 ? "bomblet" : (bits & 113) === 113 ? "rain" : (bits & 17) === 17 ? "grenade" : (bits & 112) === 112 ? "groundmissile" : (bits & 112) === 80 ? "net" : (bits & 48) === 48 ? "sniper" : (bits & 96) === 96 ? "heavy" : (bits & 16) !== 0 ? "minirocket" : (bits & 32) !== 0 ? "tracer" : (bits & 64) !== 0 ? "jetmissile" : undefined,
       homing: B[o + 10] >= 0 ? B[o + 10] : -1,
       seek: B[o + 11] >= 0 ? B[o + 11] : undefined,
       life: B[o + 12],

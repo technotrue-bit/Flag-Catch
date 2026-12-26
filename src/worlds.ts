@@ -257,7 +257,7 @@ export const WORLDS: readonly WorldDef[] = [
     id: "bluffs",
     name: "Bumpy Bluffs",
     blurb: "Rolling golden hills, lookout bluffs, and flank land necks",
-    bestAnimals: ["Dash Panther", "Moto Bird", "Turbo Wolf"],
+    bestAnimals: ["Dash Panther", "Big Rig Duck", "Turbo Wolf"],
     bestModes: ["Deathmatch", "Horde", "Capture"],
     palette: {
       ...HOME_PALETTE,
@@ -476,7 +476,7 @@ export const WORLDS: readonly WorldDef[] = [
     id: "lava",
     name: "Lava Loop",
     blurb: "Molten channels and narrow bridges; high-stakes traversal",
-    bestAnimals: ["Night Bat", "Stealth Eagle", "Moto Bird"],
+    bestAnimals: ["Night Bat", "Stealth Eagle", "Big Rig Duck"],
     bestModes: ["Capture", "Deathmatch"],
     palette: {
       ...HOME_PALETTE,

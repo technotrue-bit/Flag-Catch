@@ -1,4 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { PeerDeltaState, decodeBinarySnap, encodeBinarySnap } from "./codec";
+import { eventOk } from "./net/room";
+import { applySnap, encodeSnap } from "./net/snap";
 import { type Input, type Match, type SimEvent, NO_INPUT, STEP, createMatch, setAnimal, step, tune } from "./sim";
 import { RAIN_TIME, STEALTH, gunMark, gunReach, gunSights, laserOn, rainReach } from "./stealth";
 import { surfaceHeight } from "./terrain";
@@ -387,4 +390,41 @@ describe("CPU Stealth Eagles", () => {
     expect(n.rain).toBeGreaterThan(3);
     expect(n.dodged).toBeLessThan(n.laser * 0.6);
   }, 60_000);
+});
+
+describe("on the other phones in a room", () => {
+  /** The match as two guests see it: from a whole snapshot, and from one packed small. */
+  const guests = (m: Match, to: P): Match[] => {
+    const snap = encodeSnap(m);
+    const wire = decodeBinarySnap(encodeBinarySnap(m, to, new PeerDeltaState(), 0, true), null)!;
+    return [snap, wire].map((s) => {
+      const g = createMatch({ seed: 5, humanAnimal: "wolf", perTeam: 3, duration: 300, flagsPerTeam: 1 });
+      applySnap(g, s, s, 1);
+      return g;
+    });
+  };
+
+  it("the little bombs come down as themselves", () => {
+    const { m, me, foe } = hangar();
+    stand(foe, 12, 0);
+    run(m, 0.1, { ...ahead, jump: true });
+    run(m, STEALTH.rainDoors + STEALTH.rainGap * 2, ahead);
+    const falling = m.fires.filter((f) => f.style === "rain").length;
+    expect(falling).toBeGreaterThan(0);
+    for (const g of guests(m, foe)) {
+      expect(g.fires.map((f) => f.style)).toEqual(new Array(falling).fill("rain"));
+      expect(g.players[me.id].nukeT).toBeGreaterThan(0);
+    }
+  });
+
+  it("the lock, the shot, the burning line and the run each reach them", () => {
+    const { m, me, foe } = hangar();
+    const seen = run(m, 1.8, { ...ahead, guard: true, special: true }, undefined, () => stand(foe, me.x, me.z + 25));
+    me.specialCd = 0;
+    seen.push(...run(m, 0.1, { ...ahead, guard: true, special: true }), ...run(m, 0.2, ahead), ...run(m, 2, { ...ahead, jump: true }));
+    for (const kind of ["laserLock", "laser", "laserLine", "rain", "rainDrop"] as const) {
+      expect(of(seen, kind).length, kind).toBeGreaterThan(0);
+      for (const e of of(seen, kind)) expect(eventOk(JSON.parse(JSON.stringify(e)), m.players.length), kind).toBe(true);
+    }
+  });
 });

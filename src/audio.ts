@@ -657,6 +657,51 @@ export const sfx = {
   horn(pan: number, near: number) {
     for (const f of [110, 138.6, 165]) tone("sawtooth", f, f * 0.995, 0.75, pan, 0.07 * near);
   },
+  /** The Big Rig Duck's two machine guns: a pair of heavy thuds, one a hair after the other. */
+  rigGun(pan: number, near: number) {
+    if (!allowSfx("rigGun", near, 0.09)) return;
+    hiss(0.07, 1900, pan, 0.22 * near, "pop");
+    tone("square", 190, 62, 0.085, pan, 0.15 * near, 0, "pop");
+    tone("square", 230, 74, 0.07, pan, 0.1 * near, 0.035, "pop");
+  },
+  /** Its bash: the engine howls and the grill slams out. */
+  ram(pan: number, near: number) {
+    tone("sawtooth", 70, 210, 0.34, pan, 0.16 * near, 0, "pop");
+    hiss(0.3, 700, pan, 0.3 * near, "pop");
+    tone("square", 520, 190, 0.07, pan, 0.12 * near, 0.08, "pop");
+  },
+  /** And somebody going over in front of it: a great clang of steel, and a crunch as they land on their side. */
+  tip(pan: number, near: number) {
+    tone("sine", 130, 34, 0.4, pan, 0.5 * near, 0, "pop");
+    hiss(0.26, 480, pan, 0.55 * near, "pop");
+    for (const f of [410, 617, 988]) tone("triangle", f, f * 0.96, 0.32, pan, 0.08 * near, 0, "pop");
+    tone("square", 160, 60, 0.14, pan, 0.14 * near, 0.22, "pop");
+  },
+  /** Its rocket leaving the tube: a cough, then a roar that climbs away and thins out. */
+  rigRocket(pan: number, near: number) {
+    tone("sine", 140, 44, 0.24, pan, 0.4 * near, 0, "pop");
+    hiss(0.95, 1500, pan, 0.42 * near, "pop");
+    tone("sawtooth", 170, 1150, 1.1, pan, 0.09 * near, 0.05, "pop");
+  },
+  /** The rocket coming apart: a crack and a patter of little bombs let go. */
+  cluster(pan: number, near: number) {
+    hiss(0.12, 3000, pan, 0.4 * near, "pop");
+    tone("square", 340, 120, 0.1, pan, 0.14 * near, 0, "pop");
+    [0.06, 0.11, 0.15, 0.2, 0.24].forEach((d, i) => tone("triangle", 1500 - i * 140, 620, 0.16, pan, 0.06 * near, d, "pop"));
+  },
+  /** One of its bomblets going off: a boom with a snap to it, short enough for eight in a row. */
+  bomblet(pan: number, near: number) {
+    if (!allowSfx("bomblet", near, 0.03)) return;
+    hiss(0.3, 760, pan, 0.55 * near, "pop");
+    tone("square", 240, 48, 0.24, pan, 0.18 * near, 0, "pop");
+  },
+  /** The semi's air horn: two long blasts of a big, brassy chord. */
+  rigHorn(pan: number, near: number) {
+    for (const [d, len] of [[0, 0.24], [0.3, 0.85]] as const) {
+      for (const f of [185, 233, 277, 370]) tone("sawtooth", f * 0.985, f, len, pan, 0.075 * near, d, "pop");
+      tone("square", 92.5, 92.5, len, pan, 0.07 * near, d, "pop");
+    }
+  },
   /** The ship you left at anchor is being hit: two quick klaxon notes. */
   klaxon() {
     if (!allowSfx("klaxon", 0.5, 1.4)) return;

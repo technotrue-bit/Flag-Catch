@@ -13,7 +13,7 @@ describe("thumb button pictures", () => {
       ["SWORD", "sword"], ["FIGHT", "sword"], ["HOP", "frog"], ["SHIELDBASH", "shield"], ["BASH", "bash"],
       ["BELLYGUN", "bullets"], ["SWITCH TOTURRET", "bullets"], ["SWITCH TOSNIPER", "scope"], ["HOLD: SNIPE○○○", "scope"], ["SNIPING●●○", "scope"], ["BIG SHOT●●●", "scope"],
       ["BOMBNUKE 12/30", "bomb"], ["DROP THENUKE", "nuke"], ["CLIMBINGNUKE", "nuke"], ["NUKEAWAY!", "nuke"],
-      ["LAUNCHJETS", "jet"], ["LAUNCHHELI", "heli"], ["HOLD FORSHIP", "ship"], ["BANK THEFLAG", "ship"], ["HOLD: AIMMORTAR", "mortar"], ["LET GO TOFIRE", "mortar"], ["MACHINEGUNS", "bullets"], ["ROCKETS6/6", "rocket"],
+      ["LAUNCHJETS", "jet"], ["LAUNCHHELI", "heli"], ["HOLD FORSHIP", "ship"], ["BANK THEFLAG", "ship"], ["HOLD: AIMMORTAR", "mortar"], ["LET GO TOFIRE", "mortar"], ["MACHINEGUNS", "bullets"], ["ROCKETS6/6", "rocket"], ["ROCKET", "rocket"], ["HORN", "horn"], ["HORN12", "horn"],
       ["HOLD: LOCKLASER", "laser"], ["LASERLOCKING", "laser"], ["BRING THERAIN", "rain"], ["BOMBS7 LEFT", "rain"], ["RAIN42", "rain"], ["MINIGUN", "bullets"],
     ];
     for (const [label, id] of cases) expect([label, artFor(label)]).toEqual([label, id]);
