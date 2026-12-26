@@ -331,8 +331,9 @@ function ride(m: Match, x: number, z: number, nx: number, nz: number): [number, 
   const way = seaRoom(m.field).wayOut(x, z);
   if (!way) return [nx, nz];
   const left = Math.max(0.3, shut - FLEET.ebbSpare);
-  // Everyone out by then at FLEET.ebb, the nearest first: the last to go are out only just in time.
-  const farthest = (TIDE.warn + 11) * FLEET.ebb;
+  // Everyone out by then at FLEET.ebb, the nearest first: the last to go are out only just in time. (The channels shut
+  // about six tenths of the way into the ebb.)
+  const farthest = (TIDE.warn + 0.6 * TIDE.move) * FLEET.ebb;
   const start = way.left / FLEET.ebb + (FLEET.ebbSpread * Math.max(0, farthest - way.left)) / FLEET.ebb;
   if (left > start) return [nx, nz];
   const pace = Math.min(20, Math.max(FLEET.ebb, way.left / left));
@@ -417,9 +418,10 @@ export function shellTime(range: number): number {
 
 /**
  * Where the gun looks as FIRE goes down: at the rival in range a shell would do best on (near the middle of others,
- * running a flag, or a ship), where they'll be when it lands. With nobody in range, out ahead.
+ * running a flag, or a ship), where they'll be when it lands. With nobody in range, out ahead. `finish`: sooner at one
+ * a shell would knock out.
  */
-export function gunStart(m: Match, p: Player): { x: number; z: number; id: number } {
+export function gunStart(m: Match, p: Player, finish = false): { x: number; z: number; id: number } {
   let best: { x: number; z: number; id: number } | null = null;
   let bestScore = -Infinity;
   const reach = FLEET.gunMax + 3;
@@ -435,7 +437,7 @@ export function gunStart(m: Match, p: Player): { x: number; z: number; id: numbe
     const z = hull && o.craft > 0 ? at.z : at.z + o.sz * t;
     let near = 0;
     for (const q of m.players) if (q !== o && q.team === o.team && q.out <= 0 && (q.x - x) ** 2 + (q.z - z) ** 2 < 36) near++;
-    const score = Math.min(3, near) * 0.5 + (o.carrying >= 0 ? 1 : 0) + (hull ? 0.8 : 0) - d / FLEET.gunMax;
+    const score = Math.min(3, near) * 0.5 + (o.carrying >= 0 ? 1 : 0) + (hull ? 0.8 : 0) + (finish && o.hp <= FLEET.gunDamage ? 1 : 0) - d / FLEET.gunMax;
     if (score > bestScore) {
       bestScore = score;
       best = { x, z, id: o.id };
@@ -753,7 +755,13 @@ export function cpuShip(m: Match, p: Player, sk: Skill): Input {
   // station, off a channel's mouth, up it, or out at sea.
   const due = floodDue(m);
   if (due ? !floodDue(m, STEP) : m.field.tide && (staysIn(m) ? !staysIn(m, STEP) : untilShut(m.field.tide, m.time) > 0 && !lowRoom(m.field).open(p.runX, p.runZ))) p.helmT = 0;
-  if (p.helmT <= 0) {
+  // Half shot up in a channel, it pulls back to where the rivals are thinnest till it has mended.
+  const hurt = !!m.field.tide && staysIn(m) && p.hp <= p.maxHp * 0.5;
+  if (hurt && p.helmT > MEND) p.helmT = 0;
+  if (p.helmT <= 0 && hurt) {
+    p.helmT = MEND;
+    [p.runX, p.runZ] = quietWater(m, p);
+  } else if (p.helmT <= 0) {
     p.helmT = 9 + m.rng() * 7;
     // (Up a channel with rivals in range, it stays where it is.)
     if (!(m.field.tide && staysIn(m) && p.runOn && !lowRoom(m.field).open(p.runX, p.runZ) && Math.hypot(p.runX - p.x, p.runZ - p.z) < 12)) [p.runX, p.runZ] = pickStation(m, p);
@@ -766,7 +774,7 @@ export function cpuShip(m: Match, p: Player, sk: Skill): Input {
       p.goalX = leg.x;
       p.goalZ = leg.z;
     }
-    const t = gunStart(m, p);
+    const t = gunStart(m, p, !!m.field.tide);
     p.runOn = t.id >= 0;
     if (t.id >= 0) {
       // Its shells land about where it means them to: a few meters out for the clumsiest, more the farther off.
@@ -817,6 +825,28 @@ export function cpuGoesHome(m: Match, p: Player): boolean {
   if (p.carrying >= 0) return false;
   if (floodDue(m)) return true;
   return p.shipHp <= p.shipMax * 0.4 || (p.helmT <= 0 && p.foe < 0 && p.goalTag !== "steal" && p.goalTag !== "chase");
+}
+
+/** How long a captain keeps to the spot it pulled back to before looking again (s). */
+const MEND = 5;
+
+/** The water within a short sail with the fewest rivals round it, on this side of the map. */
+function quietWater(m: Match, p: Player): [number, number] {
+  let best: readonly [number, number] = [p.x, p.z];
+  let least = Infinity;
+  for (const s of seaRoom(m.field).spots(8)) {
+    const sail = Math.hypot(s[0] - p.x, s[1] - p.z);
+    if (sail > 130 || s[0] * p.x < 0) continue;
+    let cost = sail * 0.12;
+    for (const o of m.players) if (o.team !== p.team && o.out <= 0 && Math.abs(o.x - s[0]) < 30 && Math.abs(o.z - s[1]) < 30) cost += 4;
+    if (cost < least) [least, best] = [cost, s];
+  }
+  return [best[0], best[1]];
+}
+
+/** Whether one of `team`'s ships lies within `r` meters of (x, z). */
+export function shipNear(team: Team, x: number, z: number, r: number): boolean {
+  return fleet.some((o) => o.team === team && o.out <= 0 && Math.hypot(shipAt(o).x - x, shipAt(o).z - z) < r);
 }
 
 /** Whether the channels stay open long enough to be worth sailing up: till about the horn. `ago` seconds back, if given. */
@@ -874,7 +904,8 @@ function pickStation(m: Match, p: Player): [number, number] {
   }
   let best: readonly [number, number] = [p.x, p.z];
   let bestCost = Infinity;
-  const mid = FLEET.gunMin + SPREAD * 0.55;
+  // (Up a channel, as far off as it still reaches: the banks are close.)
+  const mid = flood ? FLEET.gunMax - 7 : FLEET.gunMin + SPREAD * 0.55;
   for (const s of (staysIn(m) ? seaRoom(m.field) : lowRoom(m.field)).spots(8)) {
     const d = Math.hypot(s[0] - ax, s[1] - az);
     let cost = Math.abs(d - mid) + Math.hypot(s[0] - p.x, s[1] - p.z) * 0.1;

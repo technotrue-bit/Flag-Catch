@@ -14,6 +14,7 @@ import {
   floatHome,
   floatShip,
   lieAtAnchor,
+  shipNear,
   hitHull,
   homeWaters,
   isCarrier,
@@ -12284,7 +12285,8 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
     let preyD = tideUp ? 50 : 45 * s;
     let spot: [number, number] | null = null;
     for (const o of enemies) {
-      const d = near(o);
+      // (They look after their own ships up the channels: a rival by one of those comes first.)
+      const d = near(o) - (tideUp && shipNear(p.team, o.x, o.z, 22) ? 20 : 0);
       if (d >= preyD) continue;
       const w = wet(m, o.x, o.z) ? ([o.x, o.z] as [number, number]) : waterNear(m, o.x, o.z, 14);
       if (w) [prey, preyD, spot] = [o, d, w];

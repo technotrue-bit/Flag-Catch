@@ -65,13 +65,13 @@ export function raids(m: Match, p: Player, cf: ControlFlag): boolean {
   return called(m, p) && goes(m, p) && cf.owner !== p.team && cf === zonesFrom(m, p.team)[4];
 }
 
-/** Where CPU `p` comes back in for what the tide has it do: out on the wing by the channel, or at the flank its team holds. */
+/** Where CPU `p` comes back in for what the tide has it do: out on the wing by the channel, or at the flank its team holds; null for the usual places. */
 export function tideSpawn(m: Match, p: Player, halfX: number): [number, number] | null {
   if (!called(m, p)) return null;
   const [, , , near, far] = zonesFrom(m, p.team);
   if (goes(m, p) && far.owner !== p.team) return [Math.sign(far.x) * halfX * 0.48, m.bases[p.team].z * 0.72];
   if (p.def.cls !== "water") return null;
-  // (Whichever flank it goes for, it's a swim from the one its team holds.)
+  // The flank it's bound for, if its team holds it and isn't being run out of it.
   const held = goes(m, p) ? far : near;
   return held.owner === p.team && held.capCount[1 - p.team] <= held.capCount[p.team] + 2 ? [held.x, held.z] : null;
 }
