@@ -81,7 +81,10 @@ export interface Cosmetic {
   need: { stars?: number; levels?: number; secrets?: number; gift?: true; daily?: true };
 }
 
-/** Every cosmetic. Ids are short so they fit the save's id rules. "none" and "spin" are always yours. */
+/**
+ * Every cosmetic. Ids are short so they fit the save's id rules. "none" and "spin" are always yours: "spin" is each
+ * animal's own celebration (see celebrate.ts), and an earned dance is done in its place while you wear it.
+ */
 export const COSMETICS: readonly Cosmetic[] = [
   { id: "none", kind: "hat", name: "No hat", need: {} },
   { id: "party", kind: "hat", name: "Party hat", need: { stars: 1 } },
@@ -106,7 +109,7 @@ export const COSMETICS: readonly Cosmetic[] = [
   { id: "starlight", kind: "trail", name: "Starlight Ribbon", need: { daily: true } },
   { id: "aurora", kind: "trail", name: "Aurora Pulse", need: { daily: true } },
 
-  { id: "spin", kind: "dance", name: "Happy spin", need: {} },
+  { id: "spin", kind: "dance", name: "Their own move", need: {} },
   { id: "flip", kind: "dance", name: "Backflip", need: { levels: 4 } },
   { id: "wiggle", kind: "dance", name: "Wiggle", need: { stars: 9 } },
   { id: "bounce", kind: "dance", name: "Bounce bounce", need: { levels: 12 } },

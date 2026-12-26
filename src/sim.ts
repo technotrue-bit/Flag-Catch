@@ -1084,7 +1084,7 @@ export interface Player {
    */
   smgBurst: number;
   smgTick: number;
-  /** Active kill celebration timer (Mario Kart 8 style trick on ground or air). */
+  /** Seconds left of its happy face after a knockout. (Its celebration is for bigger things: see celebrate.ts.) */
   celebrateT: number;
   /** Conquest Control: mini rocket tower cooldown (20s). */
   towerCd: number;
@@ -3815,7 +3815,7 @@ function conquestKillPoints(m: Match, team: Team): number {
 }
 
 /**
- * Kill streaks, assists, +0.5 kill heal, kill celebrations, Conquest kill multiplier, and floating crown leadership.
+ * Kill streaks, assists, +0.5 kill heal, a glad face, Conquest kill multiplier, and floating crown leadership.
  */
 function countStreak(m: Match, p: Player, owner: Player | undefined): void {
   const ended = p.streak;
@@ -3829,7 +3829,7 @@ function countStreak(m: Match, p: Player, owner: Player | undefined): void {
     owner.nukeKills++;
     if (owner.nukeKills >= tune.nukeKills) m.events.push({ kind: "nukeReady", player: owner.id });
   }
-  // Kill restores half a heart and triggers a celebratory trick.
+  // Kill restores half a heart, and it's glad of it.
   owner.hp = Math.min(owner.maxHp, owner.hp + tune.killHeal);
   owner.celebrateT = 0.85;
   // Credit assists to teammates who damaged victim within assistWindow.
@@ -9610,7 +9610,7 @@ function cpuInput(m: Match, p: Player): Input {
     dz = p.mind.postFZ;
     throttle = off > 0.3 ? 0.1 : 0;
   }
-  // Apply active human micro-quirks (brief tactical horizon scan, scenic pace, or celebratory victory hops)
+  // Apply active human micro-quirks (brief tactical horizon scan, scenic pace, or a breath after a knockout)
   if (p.mind.quirk === "scan" && p.mind.quirkT > 0 && p.carrying < 0) {
     const pan = Math.sin(m.time * 4.2 + p.mind.wanderAngle) * p.mind.quirkAngle;
     const cs = Math.cos(pan);
@@ -9620,11 +9620,6 @@ function cpuInput(m: Match, p: Player): Input {
   } else if (p.mind.quirk === "sightsee" && p.mind.quirkT > 0 && p.carrying < 0) {
     throttle *= 0.86;
   } else if (p.mind.quirk === "celebrate" && p.mind.quirkT > 0 && p.carrying < 0 && !flies(p.def)) {
-    if (p.onSurface && (Math.floor(m.time * 5.2) + p.id) % 2 === 0) jump = true;
-    const wig = Math.sin(m.time * 10 + p.id) * 0.45;
-    const cs = Math.cos(wig);
-    const sn = Math.sin(wig);
-    [dx, dz] = [dx * cs - dz * sn, dx * sn + dz * cs];
     throttle *= 0.55;
   }
   if (isMoto(p)) throttle *= cpuConvoy(m, p);

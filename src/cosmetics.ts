@@ -1,12 +1,14 @@
 /**
  * Drawing the cosmetics you've earned (see mastery.ts): a hat on your
  * animal's head, a trail of little sparks behind it, and the dance it does
- * when it banks a flag.
+ * for a big moment in place of its own celebration (see celebrate.ts).
  *
  * They're for your own animal only, so they cost a draw or two for one animal,
  * never for the crowd.
  */
 import * as THREE from "three";
+import type { Celebration } from "./celebrate";
+import { COSMETICS, DEFAULT_LOOK } from "./mastery";
 import { toon } from "./models";
 
 const cone = new THREE.ConeGeometry(0.5, 1, 14);
@@ -178,7 +180,7 @@ export const TRAILS: Record<string, { colors: string[]; rate: number; size: numb
   aurora: { colors: ["#4bf2a7", "#54d2ff", "#a78bfa", "#e0f9ff"], rate: 19, size: 0.2, rise: 2.8 },
 };
 
-/** The bank-a-flag dance's offsets at `joy` (0 to 1 through it): lift, and turns about x, y and z. */
+/** An earned dance's offsets at `joy` (0 to 1 through it): lift, and turns about x, y and z. */
 export function danceAt(dance: string, joy: number): { y: number; rx: number; ry: number; rz: number } {
   const hop = Math.sin(joy * Math.PI);
   switch (dance) {
@@ -198,4 +200,34 @@ export function danceAt(dance: string, joy: number): { y: number; rx: number; ry
       // The happy spin every animal starts with.
       return { y: hop * 1.1, rx: 0, ry: joy * Math.PI * 2, rz: 0 };
   }
+}
+
+/** Seconds a worn dance takes. */
+const DANCE_TIME = 1.3;
+const worn = new Map<string, Celebration>();
+/**
+ * An earned dance as a celebration, to do in place of your animal's own (see celebrate.ts). Null for "spin", which every
+ * save starts with: that's the animal's own. Turned about its middle, so it clears the ground.
+ */
+export function wornDance(id: string): Celebration | null {
+  const c = COSMETICS.find((x) => x.id === id && x.kind === "dance");
+  if (!c || c.id === DEFAULT_LOOK.dance) return null;
+  let d = worn.get(id);
+  if (!d) {
+    d = {
+      name: c.name,
+      time: DANCE_TIME,
+      cues: [[DANCE_TIME * 0.5, "confetti"]],
+      pose(s, o) {
+        const at = danceAt(id, Math.min(1, s / DANCE_TIME));
+        o.py = 0.95;
+        o.y = at.y;
+        o.rx = at.rx;
+        o.ry = at.ry;
+        o.rz = at.rz;
+      },
+    };
+    worn.set(id, d);
+  }
+  return d;
 }

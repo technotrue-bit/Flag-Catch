@@ -77,8 +77,15 @@ export interface TitleHost<V extends CastView> {
   wave(flag: FlagRig, dt: number, strength: number): void;
   /** Pose one for this frame: its sway, blinks and shade, and the shadow under it. */
   animate(v: V, pose: Player, ground: number, t: number, dt: number): void;
+  /** Have one do its celebration (see celebrate.ts), and whether it's in the middle of it. */
+  celebrate(v: V): void;
+  celebrating(v: V): boolean;
   drop(views: V[], flag: FlagRig): void;
 }
+
+/** When yours celebrates (seconds after the title comes up), and how long till it does again. */
+const PARTY_FIRST = 2.2;
+const PARTY_AGAIN = 26;
 
 export class TitleCast<V extends CastView> {
   readonly stage: TitleStage;
@@ -148,16 +155,15 @@ export class TitleCast<V extends CastView> {
       pose.onSurface = k >= 1 && !air;
       // Facing the lens, wherever on screen they stand; yours a touch aside so its ride shows.
       pose.heading = Math.atan2(stage.x + stage.dx * DIST - x, stage.z + stage.dz * DIST - z) + (i === 0 ? 0.08 : 0);
-      const beat = this.age % 5.2;
-      pose.celebrateT = !still && i === 0 && this.age > 1 && beat < 0.85 ? 0.85 - beat : 0;
+      pose.celebrateT = 0;
+      const since = this.age - PARTY_FIRST;
+      if (!still && i === 0 && since >= 0 && since % PARTY_AGAIN < dt) this.host.celebrate(v);
       v.rig.root.visible = k > 0;
       v.rig.root.position.set(x, pose.y, z);
       v.rig.root.rotation.y = pose.heading;
       this.host.animate(v, pose, ground, t, dt);
-      // Yours hops for joy without the spin: its face stays toward you.
-      v.rig.body.rotation.y *= 0.12;
       // Glances round stay small: their eyes keep coming back to you.
-      v.rig.head.rotation.y *= 0.3;
+      if (!this.host.celebrating(v)) v.rig.head.rotation.y *= 0.3;
     });
     const lead = this.cast[0];
     lead.v.rig.root.updateMatrixWorld(true);
