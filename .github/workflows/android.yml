@@ -49,17 +49,27 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
+      # ubuntu-latest already has an Android SDK. Do not use android-actions/setup-android:
+      # its default package list still includes the removed `tools` package, which fails sdkmanager.
       - name: Install Android SDK platform
         run: |
           set -euo pipefail
+          : "${ANDROID_HOME:=/usr/local/lib/android/sdk}"
+          export ANDROID_HOME
+          export ANDROID_SDK_ROOT="${ANDROID_HOME}"
+          echo "ANDROID_HOME=${ANDROID_HOME}" >> "${GITHUB_ENV}"
+          echo "ANDROID_SDK_ROOT=${ANDROID_HOME}" >> "${GITHUB_ENV}"
+          for d in "${ANDROID_HOME}/cmdline-tools/latest/bin" "${ANDROID_HOME}/cmdline-tools/"*/bin; do
+            if [ -x "${d}/sdkmanager" ]; then
+              PATH="${d}:${PATH}"
+              break
+            fi
+          done
+          echo "Using sdkmanager=$(command -v sdkmanager)"
           yes | sdkmanager --licenses >/dev/null || true
           sdkmanager "platforms;android-37.0" "platforms;android-36" "build-tools;36.0.0" "platform-tools"
-          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
-          if [ -d "${SDK_ROOT}/platforms/android-37.0" ] && [ ! -e "${SDK_ROOT}/platforms/android-37" ]; then
-            ln -s android-37.0 "${SDK_ROOT}/platforms/android-37"
+          if [ -d "${ANDROID_HOME}/platforms/android-37.0" ] && [ ! -e "${ANDROID_HOME}/platforms/android-37" ]; then
+            ln -s android-37.0 "${ANDROID_HOME}/platforms/android-37"
           fi
 
       - name: Set up Node
