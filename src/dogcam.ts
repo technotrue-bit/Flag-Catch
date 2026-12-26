@@ -28,11 +28,21 @@ export const DOGCAM = {
   crowd: 2.6,
   /**
    * A rival below you would be hidden behind you, so for each meter they are it climbs this much and looks down this
-   * much. The Night Bat's bomber always hunts from above, and it's a wide plane: this much higher again.
+   * much. The Night Bat's bomber hunts from above, and it's a wide plane: this much higher again. As a rival gets over
+   * it that turns into this much further back, for its wings, all of it by `wideTo` above (m).
    */
   under: 1.6,
   underLook: 1.2,
   wide: 2.1,
+  wideTo: 3,
+  wideBack: 1.6,
+  /**
+   * However high over you a rival is, it never looks up so far that you drop out of the bottom of the picture: half the
+   * height of the view, as a share of how far off it looks, and how far you reach below your middle, banked right over (m).
+   */
+  sees: 0.6,
+  reachDown: 1.1,
+  reachWide: 2.2,
   /** Hunted: how far from the one on your tail it flies, never less than `behind` back from them, and how far over you (m). */
   shoulder: 6.6,
   behind: 5,
@@ -167,7 +177,11 @@ export class DogCam {
   }
   /** How much higher than usual it flies to hunt a rival above (it drops a little) or below you (m). */
   private get climb(): number {
-    return -this.lift * (this.lift < 0 ? DOGCAM.under : 0.35) + (this.wide ? DOGCAM.wide : 0);
+    return -this.lift * (this.lift < 0 ? DOGCAM.under : 0.35) + (this.wide ? DOGCAM.wide * (1 - this.beneath) : 0);
+  }
+  /** How far the rival you're hunting has got over you, 0 (level, or below) to 1. */
+  private get beneath(): number {
+    return smooth(0, DOGCAM.wideTo, this.lift);
   }
   /** Where it flies and what it looks at, as `place` last had them. */
   readonly eye = { x: 0, y: 0, z: 0 };
@@ -324,7 +338,8 @@ export class DogCam {
     const fz = Math.cos(yaw);
     const h = this.hunt;
     const p = this.punch;
-    const back = (mix(mix(this.tail, DOGCAM.back + DOGCAM.crowd * this.crowd, h), DOGCAM.rollBack, p) + (this.heli ? DOGCAM.heliBack : 0)) * zoom;
+    const tight = DOGCAM.back + DOGCAM.crowd * this.crowd + (this.wide ? DOGCAM.wideBack * this.beneath : 0);
+    const back = (mix(mix(this.tail, tight, h), DOGCAM.rollBack, p) + (this.heli ? DOGCAM.heliBack : 0)) * zoom;
     const up = (mix(mix(DOGCAM.over + this.rise, DOGCAM.up + this.climb, h), DOGCAM.rollUp, p) + this.extra * (1 - p) + (this.heli ? DOGCAM.heliUp : 0)) * zoom;
     const side = this.slid * (1 - h) * (1 - p) * zoom;
     this.eye.x = x - fx * back + fz * side;
@@ -349,5 +364,11 @@ export class DogCam {
     const look = mix(past, DOGCAM.look + this.lift * (this.lift < 0 ? DOGCAM.underLook : 0.45), h);
     this.at.y = y + mix(look, DOGCAM.rollLook, p);
     this.at.z = z + fz * ahead - fx * aim;
+    // Hunting, you stay whole at the bottom of the picture, whoever is up there.
+    const over = this.eye.y - y - 0.9;
+    const off = Math.hypot(this.eye.x - x, this.eye.z - z);
+    const low = Math.atan(DOGCAM.sees - (this.wide ? DOGCAM.reachWide : DOGCAM.reachDown) / Math.hypot(off, over));
+    const most = this.eye.y + Math.tan(low - Math.atan2(over, off)) * Math.hypot(this.at.x - this.eye.x, this.at.z - this.eye.z);
+    this.at.y += Math.min(0, most - this.at.y) * h * (1 - p);
   }
 }
