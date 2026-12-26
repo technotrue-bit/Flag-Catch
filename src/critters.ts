@@ -11,6 +11,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
+import { type Rib, bladeGeo, clawGeo, flankGeo, huggerGeo, shellGeo } from "./bikeshape";
 import { WING_BONES, type Ring, type WingEnd, barGeo, hullGeo, panelGeo, skinGeo } from "./bomber";
 import { EYE_SHAPE, type Face, FACE_PARS_FRAGMENT, FACE_PARS_VERTEX, FACE_VERTEX, faced } from "./face";
 import { RAMP } from "./models";
@@ -29,6 +30,22 @@ export const MECH_PARTS = ["torso", "legL", "legR", "shinL", "shinR", "armL", "a
 export type MechPart = (typeof MECH_PARTS)[number];
 /** Its measures (m), which its joints are posed by: hip height, thigh, shin (to the sole), waist, shoulders, arms and neck. */
 export const MECH = { hipY: 0.98, hipX: 0.28, thigh: 0.4, shin: 0.58, waist: 1.06, shoulderX: 0.66, shoulderY: 0.6, arm: 0.36, fore: 0.38, neck: 0.98 };
+
+/**
+ * The Dash Panther's joints on its race motorcycle: the cat from the hips up, its tail, its two arms (each reaching along
+ * its own +z from the shoulder), the pistol in each paw, the sticky bomb in its left one, and the glow under the wheels
+ * when it hovers (see motopose.ts).
+ */
+export const MOTO_PARTS = ["rider", "tail", "armL", "armR", "gunL", "gunR", "bomb", "glow"] as const;
+export type MotoPart = (typeof MOTO_PARTS)[number];
+/**
+ * Its measures (m), which its joints are posed by: the seat; the shoulders and neck, from the seat; the grips; an arm's
+ * reach; and each wheel's size, place and width.
+ */
+export const BIKE = {
+  hip: [0, 1.12, -0.46], shoulder: [0.33, 0.52, 0.12], neck: [0, 0.88, 0.12], grip: [0.45, 1.3, 0.52], reach: 0.72,
+  wheel: 0.47, front: 0.95, rear: -0.93, frontWide: 0.46, rearWide: 0.58,
+} as const;
 
 /** The Big Rig Duck's truck: what moves on it (see AnimalRig.semi). */
 const SEMI_BITS = ["grill", "guns", "trailer", "rocket"] as const;
@@ -56,6 +73,8 @@ export interface AnimalRig {
    * shins hang from the thighs, the forearms from the upper arms and the blade from the right fist.
    */
   mech?: Record<MechPart, THREE.Object3D>;
+  /** The Dash Panther's joints (see MOTO_PARTS). The pistols, the bomb and the glow are hidden until they're wanted. */
+  moto?: Record<MotoPart, THREE.Object3D>;
   /** The Night Bat's two propellers, rotated around Z. */
   props?: THREE.Object3D[];
   /** The Tank Turtle's anti-air pod: rises out of the shell and turns about while its turret is up. */
@@ -442,6 +461,8 @@ function finish<T extends THREE.Mesh>(m: T, soft: number): T {
 
 /** A tire's cross-section, as shares of the wheel's radius and half its width: a bulging sidewall and a rolled shoulder. */
 const TIRE_PROFILE = [[0.6, -0.74], [0.66, -0.92], [0.78, -1], [0.88, -0.95], [0.945, -0.8], [0.96, -0.55], [0.96, 0.55], [0.945, 0.8], [0.88, 0.95], [0.78, 1], [0.66, 0.92], [0.6, 0.74]] as const;
+/** A racing slick's, round from one sidewall over to the other. */
+const SLICK_PROFILE = [[0.6, -0.74], [0.66, -0.92], [0.76, -1], [0.86, -0.93], [0.93, -0.74], [0.98, -0.42], [1, 0], [0.98, 0.42], [0.93, 0.74], [0.86, 0.93], [0.76, 1], [0.66, 0.92], [0.6, 0.74]] as const;
 /** The rim's rolled lip and the barrel behind it, then the dish sunk inside, on the wheel's outer face. */
 const RIM_LIP = [[0.66, 0.78], [0.645, 0.93], [0.6, 0.97], [0.555, 0.9], [0.53, 0.4]] as const;
 const RIM_DISH = [[0.54, 0.4], [0.25, 0.46], [0, 0.5]] as const;
@@ -462,6 +483,8 @@ interface WheelShapes {
   lip: THREE.BufferGeometry;
   dish: THREE.BufferGeometry;
   spokes: THREE.BufferGeometry;
+  /** A racer's tire, bare of tread. */
+  slick: THREE.BufferGeometry;
   nuts: THREE.BufferGeometry;
   /** A pale stripe round the outer sidewall. */
   stripe: THREE.BufferGeometry;
@@ -493,6 +516,7 @@ function shapesOf(r: number, w: number): WheelShapes {
     tread: round(lugs, [h * 1.02, r * 0.09, ((Math.PI * 2 * r) / lugs) * 0.92], r * 0.955, h * 0.47, true, 0.3),
     lip: turned(RIM_LIP, r, w, segments),
     dish: turned(RIM_DISH, r, w, segments),
+    slick: turned(SLICK_PROFILE, r, w, segments),
     spokes: round(5, [h * 0.3, r * 0.44, r * 0.13], r * 0.33, h * 0.62),
     stripe: turned([[0.86, 0.985], [0.845, 1.035], [0.8, 1.05], [0.785, 1.02]], r, w, segments),
     outline: turned([[0.6, -0.8], [0.8, -1], [0.96, -0.7], [0.96, 0.7], [0.8, 1], [0.6, 0.8]], r, w, 14),
@@ -505,18 +529,19 @@ function shapesOf(r: number, w: number): WheelShapes {
 /**
  * A spinning wheel: a round rubber tire with a rolled shoulder and chunky tread, round a sunk rim with five spokes, a
  * hub and its nuts on the outer face (both faces of a wheel in the middle, a bike's). The crowd far off gets a plain
- * drum of the same size.
+ * drum of the same size. A racer's `slick` tire is round across and has no tread.
  */
-function wheel(x: number, y: number, z: number, r: number, w: number, rim = RIM): THREE.Group {
+function wheel(x: number, y: number, z: number, r: number, w: number, rim = RIM, slick = false): THREE.Group {
   const g = new THREE.Group();
   g.position.set(x, y, z);
   // Its size, for the spray and tracks it leaves (see spray.ts).
   g.userData.radius = r;
   g.userData.tread = w;
   const s = shapesOf(r, w);
-  const tire = finish(part(s.tire, TIRE), RUBBER);
+  const tire = finish(part(slick ? s.slick : s.tire, TIRE), RUBBER);
   tire.userData.outline = s.outline;
-  g.add(tire, finish(part(s.tread, TIRE, false), RUBBER));
+  g.add(tire);
+  if (!slick) g.add(finish(part(s.tread, TIRE, false), RUBBER));
   for (const side of x === 0 ? [1, -1] : [Math.sign(x)]) {
     const face = [
       finish(part(s.lip, rim, false), STEEL),
@@ -755,6 +780,257 @@ function sharkHeli(team: string): { still: THREE.Mesh[]; rotor: THREE.Mesh[]; ma
   return { still, rotor, mast: new THREE.Vector3(0, 0.78, -0.15) };
 }
 
+/** The race motorcycle's colors, and the panther's own. */
+const BIKE_COLOR = { shell: "#3b23a6", dark: "#1c1a33", frame: "#4b4f63", gold: "#e0a83c", pink: "#ff5fa2", lime: "#c9f25c", fang: WHITE } as const;
+const PANTHER = { coat: "#2a2d66", mid: "#5259a6", pale: "#8288d2", ear: "#7a5f78" } as const;
+/** Its bodywork, front to back: the cat's face of a nose, the fairing and the tank; the belly pan; and the tail. */
+const FAIRING: readonly Rib[] = [
+  [1.42, 0.05, 0.1, 0.05, 1.02, 1.08, 1.13, 1.15],
+  [1.3, 0.16, 0.25, 0.14, 1.0, 1.08, 1.2, 1.24],
+  [1.08, 0.26, 0.4, 0.25, 0.99, 1.1, 1.33, 1.39],
+  [0.8, 0.3, 0.47, 0.3, 0.98, 1.13, 1.38, 1.45],
+  [0.56, 0.3, 0.48, 0.28, 0.93, 1.12, 1.33, 1.4],
+  [0.4, 0.33, 0.49, 0.28, 0.6, 1.02, 1.3, 1.4],
+  [0.14, 0.33, 0.46, 0.27, 0.54, 0.96, 1.27, 1.37],
+  [-0.12, 0.27, 0.37, 0.22, 0.6, 0.92, 1.15, 1.23],
+  [-0.3, 0.2, 0.28, 0.18, 0.72, 0.92, 1.02, 1.06],
+];
+const BELLY: readonly Rib[] = [
+  [0.5, 0.12, 0.26, 0.24, 0.52, 0.62, 0.72, 0.72],
+  [0.38, 0.24, 0.43, 0.38, 0.28, 0.5, 0.7, 0.7],
+  [0.0, 0.29, 0.46, 0.38, 0.22, 0.46, 0.68, 0.68],
+  [-0.34, 0.22, 0.35, 0.28, 0.28, 0.46, 0.64, 0.64],
+  [-0.5, 0.12, 0.2, 0.16, 0.36, 0.48, 0.6, 0.6],
+];
+const TAIL: readonly Rib[] = [
+  [-0.24, 0.17, 0.25, 0.2, 0.84, 0.95, 1.03, 1.05],
+  [-0.6, 0.2, 0.31, 0.25, 0.92, 1.03, 1.1, 1.12],
+  [-0.95, 0.15, 0.26, 0.19, 1.06, 1.16, 1.25, 1.29],
+  [-1.3, 0.06, 0.13, 0.09, 1.24, 1.31, 1.38, 1.41],
+  [-1.46, 0.02, 0.05, 0.03, 1.35, 1.38, 1.42, 1.43],
+];
+
+/** A paw print, `r` across its pad, laid flat on a side facing `s` along x. */
+function pawPrint(color: string, r: number, s: number, x: number, y: number, z: number, tilt = 0): THREE.Mesh[] {
+  const [c, k] = [Math.cos(tilt), Math.sin(tilt)];
+  const at = (up: number, fwd: number, w: number, h: number) => {
+    const m = flat(color, 0.035, h, w, s * x, y + up * c - fwd * k, z + up * k + fwd * c);
+    m.rotation.x = tilt;
+    return fine(m);
+  };
+  return [at(-r * 0.25, 0, r * 1.15, r * 0.95), at(r * 0.45, -r * 0.62, r * 0.42, r * 0.56), at(r * 0.72, -r * 0.22, r * 0.42, r * 0.6), at(r * 0.72, r * 0.22, r * 0.42, r * 0.6), at(r * 0.45, r * 0.62, r * 0.42, r * 0.56)];
+}
+
+/** The sticky bomb: a round black charge with a cat's ears and a light, on a pink sticky pad (its +z is up). */
+export function stickyBombParts(team: string): THREE.Mesh[] {
+  const parts = [
+    ball(BIKE_COLOR.dark, 0.36, 0.36, 0.36),
+    finish(ring(BIKE_COLOR.pink, 0.175, 0, 0, 0, 0), 0),
+    finish(cyl(team, 0.15, 0.08, 0, 0, -0.16, Math.PI / 2), 0),
+    finish(ball("#ff3b3b", 0.12, 0.12, 0.12, 0, 0, 0.18, false), LAMP),
+  ];
+  for (const s of [-1, 1]) parts.push(cone(BIKE_COLOR.dark, 0.07, 0.14, s * 0.11, 0.17, 0, 0, 0, -s * 0.4), finish(ball(BIKE_COLOR.lime, 0.075, 0.095, 0.05, s * 0.075, 0.03, 0.155, false), LAMP));
+  return parts;
+}
+
+/**
+ * The Dash Panther's race motorcycle: a thick superbike whose nose is a panther's face (slit headlights for eyes, ears,
+ * whiskers for winglets, a fanged intake), fat tires, gold forks and claw marks down its flanks. The cat sits up on it
+ * in leathers of the team's color.
+ */
+function raceBike(team: string, body: THREE.Group, head: THREE.Group, wheelAt: (w: THREE.Group) => void): Record<MotoPart, THREE.Group> {
+  const C = BIKE_COLOR;
+  const add = (...m: THREE.Object3D[]) => body.add(...m);
+  const turn = <T extends THREE.Object3D>(o: T, rx: number, ry = 0, rz = 0): T => {
+    o.rotation.set(rx, ry, rz);
+    return o;
+  };
+  const { hip, shoulder, neck, grip, reach, wheel: R, front, rear, frontWide, rearWide } = BIKE;
+
+  // The bodywork: a glossy shell over a dark belly pan, and a tail kicked up behind.
+  add(finish(part(shellGeo(FAIRING), C.shell), PAINT), finish(part(shellGeo(BELLY), C.dark), PAINT), finish(part(shellGeo(TAIL), C.shell), PAINT));
+  for (const s of [-1, 1]) {
+    // The team's color runs along its flank and up the tail.
+    add(finish(part(flankGeo(FAIRING.slice(2, 8), s, 0.12, 0.5), team, false), PAINT));
+    add(finish(part(flankGeo(TAIL.slice(0, 4), s, 0.05, 0.75), team, false), PAINT));
+    add(finish(part(flankGeo(BELLY.slice(1, 4), s, 0.1, 0.55), C.pink, false), PAINT));
+  }
+  // The frame, and the engine showing between shell and belly pan.
+  add(rbox(C.frame, 0.6, 0.34, 0.74, 0, 0.64, -0.02, 0.08));
+  for (const s of [-1, 1]) {
+    for (let k = 0; k < 3; k++) add(block(C.dark, 0.03, 0.03, 0.5, s * 0.315, 0.6 + k * 0.07, -0.05));
+    // The swing arm to the back wheel, and the fat exhaust can high on each side of the tail.
+    add(finish(limb(C.frame, 0.075, [s * 0.32, 0.56, -0.25], [s * 0.34, R, rear]), STEEL));
+    add(finish(cyl(METAL, 0.11, 0.07, s * 0.35, R, rear, 0, 0, Math.PI / 2, false), STEEL));
+    const can = (color: string, r: number, len: number, along: number, ink = true) => turn(cyl(color, r, len, s * 0.35, 0.86 + along * 0.34, -0.72 - along * 0.94, 0, 0, 0, ink), -1.22);
+    add(finish(can("#7b8296", 0.135, 0.6, 0.24), STEEL), finish(can(C.dark, 0.15, 0.12, 0.56), STEEL), fine(finish(can("#ff8a3c", 0.1, 0.02, 0.625, false), LAMP)));
+    add(finish(limb("#7b8296", 0.06, [s * 0.3, 0.62, -0.2], [s * 0.34, 0.86, -0.7], false), STEEL));
+    // Gold forks.
+    add(finish(limb(C.gold, 0.065, [s * 0.285, R, front], [s * 0.24, 1.12, 0.66]), STEEL));
+    add(finish(cyl(METAL, 0.1, 0.09, s * 0.28, R, front, 0, 0, Math.PI / 2, false), STEEL));
+    add(fine(finish(limb("#c8322f", 0.05, [s * 0.27, R + 0.16, front - 0.14], [s * 0.27, R + 0.02, front - 0.18], false), PAINT)));
+  }
+  // Fat tires on pink rims, a hugger over each.
+  wheelAt(wheel(0, R, front, R, frontWide, C.pink, true));
+  wheelAt(wheel(0, R, rear, R, rearWide, C.pink, true));
+  const hugger = (z: number, w: number, from: number, to: number) => {
+    const m = finish(part(huggerGeo(R + 0.035, w, from, to), team), PAINT);
+    m.position.set(0, R, z);
+    add(m);
+  };
+  hugger(front, frontWide * 0.86, 0.85, 2.5);
+  hugger(rear, rearWide * 0.8, 1.0, 2.4);
+
+  // The face: slanted eyes that are its headlights, a pink nose over a fanged intake, whiskers, and its ears.
+  for (const s of [-1, 1]) {
+    const eye = finish(ball(C.lime, 0.24, 0.15, 0.1, s * 0.215, 1.18, 1.22, false), LAMP);
+    turn(eye, -0.5, s * 0.62, s * 0.42);
+    const slit = turn(finish(ball(PUPIL, 0.045, 0.14, 0.06, s * 0.225, 1.183, 1.255, false), GLOSSY), -0.4, s * 0.62, s * 0.2);
+    const brow = turn(rbox(C.dark, 0.3, 0.05, 0.1, s * 0.215, 1.265, 1.17, 0.02), -0.5, s * 0.62, s * 0.42);
+    add(eye, slit, brow);
+    // Ears of folded metal, pink inside.
+    const ear = part(bladeGeo([[0, -0.2], [0, 0.16], [0.36, -0.06], [0.33, -0.12]], 0.13), C.shell);
+    ear.position.set(s * 0.29, 1.34, 0.72);
+    turn(ear, -0.2, 0, -s * 0.24);
+    const inner = part(bladeGeo([[0.03, -0.1], [0.03, 0.1], [0.27, -0.05]], 0.16), C.pink, false);
+    inner.position.copy(ear.position);
+    inner.quaternion.copy(ear.quaternion);
+    add(finish(ear, PAINT), inner);
+    // Whiskers: three thin winglets a side.
+    for (let k = 0; k < 3; k++) {
+      const w = finish(rbox(k === 1 ? C.pink : WHITE, 0.32, 0.022, 0.07 - k * 0.01, s * (0.46 - k * 0.035), 1.13 - k * 0.06, 1.08 + k * 0.05, 0.01), PAINT);
+      add(turn(w, 0, s * 0.55, s * (0.22 - k * 0.2)));
+    }
+    // Fangs either side of the intake.
+    add(cone(C.fang, 0.045, 0.17, s * 0.1, 0.915, 1.27, Math.PI, 0, 0));
+    // Claw marks slashed down the flank, and its paw print on the tank.
+    for (let k = 0; k < 3; k++) add(fine(finish(part(clawGeo(FAIRING, s, 0.5 - k * 0.13, 0.34), C.lime, false), LAMP)));
+    add(...pawPrint(C.pink, 0.11, s, 0.31, 1.2, 0.12, -0.3));
+    // Bars, with a rubber grip each side.
+    add(finish(limb(C.frame, 0.04, [s * 0.14, 1.36, 0.62], [s * (grip[0] - 0.08), grip[1], grip[2]], false), STEEL), finish(limb(TIRE, 0.055, [s * (grip[0] - 0.08), grip[1], grip[2]], [s * (grip[0] + 0.1), grip[1] - 0.01, grip[2] - 0.03]), RUBBER));
+    add(...lamp("#ff3b5c", 0.055, s * 0.07, 1.34, -1.36, true));
+  }
+  add(finish(ball(C.pink, 0.15, 0.1, 0.1, 0, 1.1, 1.42, false), GLOSSY));
+  add(rbox(C.dark, 0.3, 0.12, 0.2, 0, 0.98, 1.24, 0.05));
+  // A smoked screen over the dials, and the seat.
+  const screen = finish(ball("#3b3560", 0.5, 0.34, 0.6, 0, 1.4, 0.82), GLOSSY);
+  add(turn(screen, 0.35));
+  add(rbox(C.dark, 0.42, 0.1, 0.62, 0, 1.1, -0.45, 0.05));
+
+  // The legs, tucked in against the tank: racing leathers, knee sliders and boots on the pegs.
+  for (const s of [-1, 1]) {
+    add(ball(team, 0.36, 0.36, 0.4, s * 0.17, hip[1] + 0.02, hip[2]));
+    add(limb(team, 0.155, [s * 0.22, hip[1], hip[2] + 0.02], [s * 0.42, 1.02, 0.06]));
+    add(finish(ball(WHITE, 0.24, 0.26, 0.2, s * 0.47, 1.01, 0.1), PAINT));
+    add(limb(C.dark, 0.125, [s * 0.43, 0.98, 0.04], [s * 0.42, 0.6, -0.3]));
+    add(limb(C.dark, 0.12, [s * 0.42, 0.54, -0.34], [s * 0.42, 0.5, -0.08]));
+    add(fine(finish(limb(METAL, 0.035, [s * 0.3, 0.44, -0.2], [s * 0.52, 0.44, -0.2], false), STEEL)));
+  }
+
+  const joints = {} as Record<MotoPart, THREE.Group>;
+  const joint = (name: MotoPart, on: THREE.Object3D, x: number, y: number, z: number, ...parts: THREE.Object3D[]) => {
+    const g = new THREE.Group();
+    g.name = `moto_${name}`;
+    g.position.set(x, y, z);
+    // Turned about its own upright first, then up and down.
+    g.rotation.order = "YXZ";
+    if (parts.length) g.add(...parts);
+    on.add(g);
+    return (joints[name] = g);
+  };
+  // The cat from the hips up, leaning over the tank: leathers in the team's color with a dark back, its spots across
+  // the shoulders, and a speed hump.
+  const rider = joint(
+    "rider", body, hip[0], hip[1], hip[2],
+    ball(team, 0.62, 0.6, 0.58, 0, 0.16, 0.02),
+    turn(ball(team, 0.74, 0.7, 0.62, 0, 0.44, 0.1), 0.3),
+    turn(ball(C.dark, 0.5, 0.62, 0.34, 0, 0.38, -0.12), 0.3),
+    ball(PANTHER.mid, 0.38, 0.26, 0.3, 0, 0.6, 0.3),
+    ...[-1, 1].map((s) => ball(team, 0.36, 0.34, 0.36, s * shoulder[0], shoulder[1], shoulder[2])),
+  );
+  for (const m of rider.children) if (m.userData.color === team) m.userData.soft = 0;
+  // Its paw print on the back.
+  for (const [x, y, d] of [[0, 0.33, 0.2], [-0.13, 0.5, 0.095], [-0.045, 0.56, 0.1], [0.045, 0.56, 0.1], [0.13, 0.5, 0.095]] as const) {
+    rider.add(turn(flat(C.lime, d, d * 0.95, 0.06, x, y, -0.275 + (y - 0.38) * 0.3), 0.3));
+  }
+  // Its tail streams out behind over the seat, tipped in the team's color.
+  joint(
+    "tail", body, 0, hip[1] + 0.16, hip[2] - 0.24,
+    limb(PANTHER.coat, 0.08, [0, 0, 0.05], [0, 0.06, -0.36]),
+    limb(PANTHER.coat, 0.08, [0, 0.06, -0.36], [0, 0.3, -0.66]),
+    limb(PANTHER.coat, 0.08, [0, 0.3, -0.66], [0, 0.6, -0.76]),
+    limb(team, 0.105, [0, 0.62, -0.765], [0, 0.8, -0.74]),
+  );
+  for (const s of [-1, 1]) {
+    // An arm along +z: a leather sleeve, elbow out, to a furry paw.
+    const arm = joint(
+      s > 0 ? "armL" : "armR", rider, s * shoulder[0], shoulder[1], shoulder[2],
+      limb(team, 0.13, [0, 0, 0.02], [s * 0.07, -0.03, 0.34]),
+      limb(team, 0.115, [s * 0.07, -0.03, 0.34], [s * 0.01, 0, 0.56]),
+      finish(cyl(C.dark, 0.135, 0.09, s * 0.012, 0, 0.55, Math.PI / 2), 0),
+      ball(PANTHER.coat, 0.27, 0.25, 0.27, 0, 0, reach),
+      ...[-1, 0, 1].map((f) => ball(PANTHER.pale, 0.09, 0.1, 0.1, f * 0.075, -0.05, reach + 0.12)),
+    );
+    for (const m of arm.children) if (m.userData.color === team) m.userData.soft = 0;
+    // The pistol in it: a chunky slide with a cat's ears for a back sight.
+    joint(
+      s > 0 ? "gunL" : "gunR", arm, 0, 0.04, reach + 0.02,
+      finish(rbox("#343a4c", 0.15, 0.17, 0.56, 0, 0.13, 0.16, 0.035), PAINT),
+      finish(rbox("#8d96aa", 0.1, 0.07, 0.6, 0, 0.13, 0.17, 0.02), STEEL),
+      rbox(team, 0.16, 0.06, 0.3, 0, 0.17, 0.1, 0.02),
+      turn(rbox(C.pink, 0.115, 0.26, 0.14, 0, -0.03, -0.02, 0.04), 0.22),
+      cyl("#14121d", 0.05, 0.05, 0, 0.13, 0.46, Math.PI / 2, 0, 0, false),
+      ...[-1, 1].map((e) => cone("#343a4c", 0.045, 0.1, e * 0.05, 0.255, -0.06, 0, 0, -e * 0.2)),
+      finish(ball(C.lime, 0.05, 0.05, 0.05, 0, 0.225, 0.4, false), LAMP),
+    );
+  }
+  joint("bomb", joints.armL, 0, 0.02, reach + 0.2, ...stickyBombParts(team));
+
+  // What's under the wheels when they fold flat over water: a ring of light each.
+  const glow = joint("glow", body, 0, 0, 0);
+  const light = new THREE.MeshBasicMaterial({ color: C.lime, transparent: true, opacity: 0.8, depthWrite: false });
+  const rings = mergeGeometries([front, rear].flatMap((z) => [
+    new THREE.TorusGeometry(R * 0.72, 0.06, 6, 28).rotateX(Math.PI / 2).translate(0, 0, z),
+    new THREE.CircleGeometry(R * 0.6, 24).rotateX(Math.PI / 2).translate(0, 0.02, z),
+  ].map((g) => g.toNonIndexed())))!;
+  const lit = new THREE.Mesh(rings, light);
+  lit.userData.keep = true;
+  glow.add(lit);
+
+  // The head: sleek, with neat ears, two short tufts swept back off each cheek and sly brows.
+  // At rest the cat leans on the bars.
+  rider.rotation.x = 0.2;
+  head.position.set(...neck).applyEuler(rider.rotation).add(rider.position);
+  head.add(ball(PANTHER.coat, 0.76, 0.68, 0.72));
+  head.add(ball(PANTHER.mid, 0.38, 0.26, 0.3, 0, -0.14, 0.3));
+  head.add(ball("#ff8fb1", 0.12, 0.08, 0.08, 0, -0.06, 0.44, false));
+  for (const s of [-1, 1]) {
+    head.add(lock(PANTHER.coat, "#3c4288", 0.15, 0.036, [s * 0.22, 0.2, -0.02], [s * 0.35, 0.55, -0.05]));
+    head.add(lock(PANTHER.pale, PANTHER.pale, 0.09, 0.04, [s * 0.235, 0.25, -0.1], [s * 0.3, 0.4, -0.08]));
+    head.add(lock(PANTHER.ear, PANTHER.ear, 0.09, 0.03, [s * 0.235, 0.26, 0.055], [s * 0.32, 0.46, 0.01]));
+    head.add(lock(PANTHER.coat, PANTHER.mid, 0.12, 0.05, [s * 0.26, -0.05, 0.0], [s * 0.46, -0.12, -0.14]));
+    head.add(lock(PANTHER.coat, PANTHER.mid, 0.11, 0.05, [s * 0.23, -0.17, 0.04], [s * 0.4, -0.3, -0.08]));
+  }
+  setFace(head, { mouth: -0.13 });
+  eyes(head, 0.17, 0.08, 0.31, 0.12, C.lime);
+  blush(head, 0.28, -0.1, 0.3);
+  for (const s of [-1, 1]) {
+    const brow = rbox(PANTHER.mid, 0.2, 0.05, 0.06, s * 0.17, 0.22, 0.36, 0.02);
+    brow.rotation.z = s * 0.3;
+    head.add(brow);
+  }
+  head.add(ball(team, 0.78, 0.13, 0.75, 0, 0.17, -0.02));
+
+  // Its paws on the grips.
+  body.updateMatrixWorld(true);
+  for (const s of [1, -1]) {
+    const arm = s > 0 ? joints.armL : joints.armR;
+    const to = rider.worldToLocal(body.localToWorld(new THREE.Vector3(s * grip[0], grip[1] + 0.06, grip[2]))).sub(arm.position);
+    arm.rotation.set(-Math.atan2(to.y, Math.hypot(to.x, to.z)), Math.atan2(to.x, to.z), 0);
+  }
+  return joints;
+}
+
 const built = new Map<string, AnimalRig>();
 
 /**
@@ -782,6 +1058,7 @@ export function buildAnimal(id: string, team: string): AnimalRig {
     rotors: master.rotors?.length ? count("rotor", master.rotors.length) : undefined,
     tailRotor: master.tailRotor ? find("tailRotor") : undefined,
     mech: master.mech ? (Object.fromEntries(MECH_PARTS.map((n) => [n, find(`mech_${n}`)])) as AnimalRig["mech"]) : undefined,
+    moto: master.moto ? (Object.fromEntries(MOTO_PARTS.map((n) => [n, find(`moto_${n}`)])) as AnimalRig["moto"]) : undefined,
     props: master.props?.length ? count("prop", master.props.length) : undefined,
     turret: master.turret ? find("turret") : undefined,
     gun: master.gun ? find("gun") : undefined,
@@ -826,6 +1103,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
   const props: THREE.Group[] = [];
   const flagMount = new THREE.Object3D();
   let mech: Record<MechPart, THREE.Group> | undefined;
+  let moto: Record<MotoPart, THREE.Group> | undefined;
   let turret: THREE.Group | undefined;
   let gun: THREE.Group | undefined;
   let closeGun: THREE.Group | undefined;
@@ -1725,52 +2003,8 @@ function makeAnimal(id: string, team: string): AnimalRig {
       break;
     }
     case "panther": {
-      // Kick scooter.
-      add(rbox("#ff5fa2", 0.46, 0.1, 1.45, 0, 0.3, 0, 0.04));
-      add(rbox(team, 0.2, 0.03, 1.4, 0, 0.36, 0, 0.01));
-      for (const z of [0.72, -0.72]) wheelAt(wheel(0, 0.2, z, 0.2, 0.14));
-      add(limb(METAL, 0.05, [0, 0.3, 0.72], [0, 1.45, 0.62]));
-      add(limb(TIRE, 0.05, [-0.38, 1.45, 0.62], [0.38, 1.45, 0.62]));
-      for (const s of [-1, 1]) add(limb("#2a2d66", 0.13, [s * 0.18, 1.0, -0.1], [s * 0.14, 0.4, 0.0]));
-      add(ball("#2a2d66", 0.75, 0.82, 0.95, 0, 1.3, 0));
-      add(ball("#5259a6", 0.46, 0.55, 0.3, 0, 1.3, 0.38));
-      // Paler spots over its back and haunches, for the side players see.
-      for (const [a, h] of [[0.62, 0.23], [-0.3, 0.27], [0.18, 0.02], [-0.72, 0.03], [1.05, -0.02], [-0.25, -0.24], [0.62, -0.2], [-1.3, 0.2]] as const) {
-        const round = Math.sqrt(1 - (h / 0.41) ** 2);
-        const spot = ball("#8288d2", 0.172, 0.172, 0.104, Math.sin(a) * 0.323 * round, 1.3 + h, -Math.cos(a) * 0.423 * round);
-        spot.rotation.y = -a;
-        add(spot);
-      }
-      for (const k of [-1, 0, 1]) add(lock("#5259a6", "#8288d2", 0.11, 0.05, [k * 0.11, 1.55, 0.36], [k * 0.17, 1.36 - (k ? 0 : 0.05), 0.53]));
-      for (const s of [-1, 1]) add(limb("#2a2d66", 0.11, [s * 0.32, 1.5, 0.2], [s * 0.36, 1.45, 0.6]));
-      add(limb("#2a2d66", 0.07, [0, 1.15, -0.45], [0, 1.25, -0.95]));
-      add(limb("#2a2d66", 0.07, [0, 1.25, -0.95], [0, 1.6, -1.15]));
-      add(limb("#2a2d66", 0.07, [0, 1.6, -1.15], [0, 1.88, -1.08]));
-      // The tail's tip in the team color.
-      add(limb(team, 0.1, [0, 1.9, -1.07], [0, 2.08, -0.98]));
-      head.position.set(0, 1.98, 0.28);
-      head.add(ball("#2a2d66", 0.76, 0.68, 0.72));
-      head.add(ball("#5259a6", 0.38, 0.26, 0.3, 0, -0.14, 0.3));
-      head.add(ball("#ff8fb1", 0.12, 0.08, 0.08, 0, -0.06, 0.44, false));
-      // Sleek: neat ears, and two short tufts swept back off each cheek.
-      for (const s of [-1, 1]) {
-        head.add(lock("#2a2d66", "#3c4288", 0.15, 0.036, [s * 0.22, 0.2, -0.02], [s * 0.35, 0.55, -0.05]));
-        head.add(lock("#8288d2", "#8288d2", 0.09, 0.04, [s * 0.235, 0.25, -0.1], [s * 0.3, 0.4, -0.08]));
-        head.add(lock("#7a5f78", "#7a5f78", 0.09, 0.03, [s * 0.235, 0.26, 0.055], [s * 0.32, 0.46, 0.01]));
-        head.add(lock("#2a2d66", "#5259a6", 0.12, 0.05, [s * 0.26, -0.05, 0.0], [s * 0.46, -0.12, -0.14]));
-        head.add(lock("#2a2d66", "#5259a6", 0.11, 0.05, [s * 0.23, -0.17, 0.04], [s * 0.4, -0.3, -0.08]));
-      }
-      setFace(head, { mouth: -0.13 });
-      eyes(head, 0.17, 0.08, 0.31, 0.12, "#c9f25c");
-      blush(head, 0.28, -0.1, 0.3);
-      // Sly brows, low at the middle.
-      for (const s of [-1, 1]) {
-        const brow = rbox("#5259a6", 0.2, 0.05, 0.06, s * 0.17, 0.22, 0.36, 0.02);
-        brow.rotation.z = s * 0.3;
-        head.add(brow);
-      }
-      head.add(ball(team, 0.78, 0.13, 0.75, 0, 0.17, -0.02));
-      flagMount.position.set(0, 1.75, -0.6);
+      moto = raceBike(team, body, head, wheelAt);
+      flagMount.position.set(0, 1.75, -1.0);
       break;
     }
     case "flyfish": {
@@ -2626,6 +2860,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
     ...wheels,
     ...rotors,
     ...(mech ? Object.values(mech) : []),
+    ...(moto ? Object.values(moto) : []),
     ...props,
     ...(tailRotor ? [tailRotor] : []),
     ...(turret ? [turret] : []),
@@ -2643,6 +2878,16 @@ function makeAnimal(id: string, team: string): AnimalRig {
   if (mech) {
     const joints = new Set<THREE.Object3D>(Object.values(mech));
     for (const n of MECH_PARTS) bake(mech[n], joints);
+  }
+  if (moto) {
+    const joints = new Set<THREE.Object3D>(Object.values(moto));
+    // (Only its tail has fur of its own to grow: the rest of it is in its racing leathers.)
+    for (const n of MOTO_PARTS) bake(moto[n], joints, n === "tail" ? team : null);
+    // Put away, they aren't drawn, nor part of the crowd's shape.
+    for (const n of ["gunL", "gunR", "bomb", "glow"] as const) {
+      moto[n].visible = false;
+      moto[n].traverse((o) => (o.userData.glass = true));
+    }
   }
   if (turret) {
     bake(turret, new Set());
@@ -2677,6 +2922,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
     rotors: rotors.length ? rotors : undefined,
     tailRotor,
     mech,
+    moto,
     props: props.length ? props : undefined,
     turret,
     gun,

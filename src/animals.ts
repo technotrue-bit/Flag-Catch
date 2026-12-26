@@ -23,10 +23,10 @@ export const STYLE_NAMES: Record<Style, string> = {
 };
 
 /** Signature primary weapon kit (defaults to classic firecracker if omitted). */
-export type PrimaryWeapon = "firecracker" | "bash" | "shotgun" | "smg" | "minigun" | "sniper" | "net" | "dualmg" | "sword" | "belly" | "mortar" | "rockets" | "rigguns";
+export type PrimaryWeapon = "firecracker" | "bash" | "shotgun" | "smg" | "minigun" | "sniper" | "net" | "dualmg" | "sword" | "belly" | "mortar" | "rockets" | "rigguns" | "pistols";
 
 /** Signature secondary ability on Special button (Q / F / HUD button). */
-export type KitAbility = "grenade" | "roar" | "escort" | "healflag" | "aaturret" | "flares" | "shieldbash" | "gunswap" | "launch" | "ram";
+export type KitAbility = "grenade" | "roar" | "escort" | "healflag" | "aaturret" | "flares" | "shieldbash" | "gunswap" | "launch" | "ram" | "stickybomb";
 
 export interface AnimalDef {
   id: string;
@@ -104,6 +104,11 @@ export interface AnimalDef {
    * a horn on the Loop slot (see bigrig.ts).
    */
   bigRig?: boolean;
+  /**
+   * A race motorcycle whose wheels fold flat to hover over water (the Dash Panther's): it goes over water nearly as
+   * fast as over land, so water is no obstacle to it (see shunsWater). Its guns and bomb are in moto.ts.
+   */
+  hover?: boolean;
   /** Exactly this many hearts, whatever the mode gives everyone (the Shark Carrier's little aircraft). */
   hearts?: number;
   /** Drawn as this model rather than as its own animal's (the Shark Carrier's aircraft: see critters.ts). */
@@ -277,13 +282,15 @@ export const ANIMALS: Record<string, AnimalDef> = {
     name: "Dash Panther",
     cls: "land",
     landSpeed: 16.4,
-    waterSpeed: 4.5,
+    // Hovering, it keeps up with the swimmers (they run from 15 to 16.5).
+    waterSpeed: 15.8,
     turnRate: 4.5,
     jumpSpeed: 9.5,
-    shotSpeed: 1.22,
-    shotCooldown: 0.62,
     toughness: 0.78,
-    perk: "Fast on land with razor sharp turns",
+    hover: true,
+    weapon: "pistols",
+    ability: "stickybomb",
+    perk: "Race bike that hovers over water: lean & shoot, twin pistols at a stop, sticky bomb",
   }),
   flyfish: animal({
     id: "flyfish",
@@ -485,6 +492,11 @@ export function ceilingOf(def: AnimalDef, usual: number): number {
 /** The height a flyer comes out at: tune.flyHeight for most. */
 export function cruiseOf(def: AnimalDef, usual: number): number {
   return def.highFlyer?.cruise ?? usual;
+}
+
+/** Whether water is somewhere this ride would rather not go: land animals crawl in it, all but one that hovers. */
+export function shunsWater(def: AnimalDef): boolean {
+  return def.cls === "land" && !def.hover;
 }
 
 /** Helicopters: flyers that hover, turn on the spot and fly forward or back as asked, rather than always onward. */
