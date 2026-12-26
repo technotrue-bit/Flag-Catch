@@ -171,7 +171,7 @@ export function encodeSnap(m: Match): Snap {
       r2(f.vx),
       r2(f.vy),
       r2(f.vz),
-      (f.bomb || f.style === "bigshot" ? 1 : 0) | (f.confetti ? 2 : 0) | (f.skidding ? 4 : 0) | (f.healCluster ? 8 : 0) | (f.style === "minirocket" || f.style === "sniper" || f.style === "grenade" || f.style === "net" || f.style === "groundmissile" || f.style === "bigshot" ? 16 : 0) | (f.style === "tracer" || f.style === "sniper" || f.style === "heavy" || f.style === "groundmissile" || f.style === "bigshot" || f.style === "mortar" ? 32 : 0) | (f.style === "jetmissile" || f.style === "heavy" || f.style === "net" || f.style === "groundmissile" || f.style === "nuke" ? 64 : 0),
+      (f.bomb || f.style === "bigshot" ? 1 : 0) | (f.confetti ? 2 : 0) | (f.skidding ? 4 : 0) | (f.healCluster ? 8 : 0) | (f.style === "minirocket" || f.style === "sniper" || f.style === "grenade" || f.style === "net" || f.style === "groundmissile" || f.style === "bigshot" ? 16 : 0) | (f.style === "tracer" || f.style === "sniper" || f.style === "heavy" || f.style === "groundmissile" || f.style === "bigshot" || f.style === "mortar" || f.style === "rain" ? 32 : 0) | (f.style === "jetmissile" || f.style === "heavy" || f.style === "net" || f.style === "groundmissile" || f.style === "nuke" || f.style === "rain" ? 64 : 0),
       f.homing ?? -1,
       f.seek ?? -1,
       r2(f.life),
@@ -560,8 +560,8 @@ export function applySnap(local: Match, a: Snap, b: Snap, k: number, skip = -1):
       confetti: (bits & 2) !== 0,
       skidding: (bits & 4) !== 0,
       healCluster: (bits & 8) !== 0,
-      // Paired bits distinguish special shots: groundmissile (16|32|64), sniper (16|32), heavy (32|64), helicopter net (16|64), grenade (1|16), the big shell (1|16|32), nuke (1|64), the Shark Carrier's shell (1|32).
-      style: (bits & 8) !== 0 ? "healbomb" : (bits & 113) === 33 ? "mortar" : (bits & 113) === 49 ? "bigshot" : (bits & 113) === 65 ? "nuke" : (bits & 17) === 17 ? "grenade" : (bits & 112) === 112 ? "groundmissile" : (bits & 112) === 80 ? "net" : (bits & 48) === 48 ? "sniper" : (bits & 96) === 96 ? "heavy" : (bits & 16) !== 0 ? "minirocket" : (bits & 32) !== 0 ? "tracer" : (bits & 64) !== 0 ? "jetmissile" : undefined,
+      // Paired bits distinguish special shots: groundmissile (16|32|64), sniper (16|32), heavy (32|64), helicopter net (16|64), grenade (1|16), the big shell (1|16|32), nuke (1|64), the Shark Carrier's shell (1|32), the Stealth Eagle's little bombs (1|32|64).
+      style: (bits & 8) !== 0 ? "healbomb" : (bits & 113) === 33 ? "mortar" : (bits & 113) === 49 ? "bigshot" : (bits & 113) === 65 ? "nuke" : (bits & 113) === 97 ? "rain" : (bits & 17) === 17 ? "grenade" : (bits & 112) === 112 ? "groundmissile" : (bits & 112) === 80 ? "net" : (bits & 48) === 48 ? "sniper" : (bits & 96) === 96 ? "heavy" : (bits & 16) !== 0 ? "minirocket" : (bits & 32) !== 0 ? "tracer" : (bits & 64) !== 0 ? "jetmissile" : undefined,
       homing: B[o + 10] >= 0 ? B[o + 10] : -1,
       seek: B[o + 11] >= 0 ? B[o + 11] : undefined,
       life: B[o + 12],

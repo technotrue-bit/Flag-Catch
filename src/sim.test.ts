@@ -624,7 +624,7 @@ describe("health, knockouts and medics", () => {
   });
 
   it("the confetti gun sprays while held, overheats after 7 seconds and cools down", () => {
-    const m = quiet({ humanAnimal: "eagle" });
+    const m = quiet({ humanAnimal: "flyfish" });
     const me = m.players[0];
     const shots: number[] = [];
     let overheated = -1;
@@ -648,7 +648,7 @@ describe("health, knockouts and medics", () => {
   });
 
   it("confetti stings, and enough stings make a hit", () => {
-    const m = createMatch({ ...opts, humanAnimal: "eagle", perTeam: 8 });
+    const m = createMatch({ ...opts, humanAnimal: "flyfish", perTeam: 8 });
     const me = m.players[0];
     const foe = m.players.find((o) => o.team !== me.team)!;
     freezeOthers(m, [0, foe.id]);
@@ -677,7 +677,7 @@ describe("health, knockouts and medics", () => {
   });
 
   it("confetti locks on, so it reaches a moving target that isn't dead ahead", () => {
-    const m = createMatch({ ...opts, humanAnimal: "eagle", perTeam: 8 });
+    const m = createMatch({ ...opts, humanAnimal: "flyfish", perTeam: 8 });
     const me = m.players[0];
     const foe = m.players.find((o) => o.team !== me.team && !o.def.dive && o.def.cls !== "air")!;
     freezeOthers(m, [0, foe.id]);
@@ -703,7 +703,7 @@ describe("health, knockouts and medics", () => {
   });
 
   it("confetti flies straight instead of dropping like a firecracker", () => {
-    const m = createMatch({ ...opts, humanAnimal: "eagle", perTeam: 8 });
+    const m = createMatch({ ...opts, humanAnimal: "flyfish", perTeam: 8 });
     const me = m.players[0];
     freezeOthers(m, [0]);
     for (const p of m.players) if (p.team !== me.team) p.out = 999;

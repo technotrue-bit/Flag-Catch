@@ -170,7 +170,7 @@ describe("staying in a dogfight", () => {
 
   it("holding Fire keeps you on them: turned toward them, up at their height, and not flying past", () => {
     const run = (fire: boolean) => {
-      const { m, me, foe } = chased("eagle", "eagle");
+      const { m, me, foe } = chased("raven", "eagle");
       foe.cpu = false;
       Object.assign(foe, { x: 3, z: me.z + 14, alt: 11, y: me.y + 4 });
       // The rival flies straight on at part throttle; the player only holds the stick ahead.
@@ -186,8 +186,22 @@ describe("staying in a dogfight", () => {
     expect(Math.abs(on.foe.x - on.me.x)).toBeLessThan(Math.abs(off.foe.x - off.me.x));
   });
 
+  it("but not in the Stealth Eagle: its mini gun marks them, and the flying is up to you", () => {
+    const run = (fire: boolean) => {
+      const { m, me, foe } = chased("eagle", "raven");
+      foe.cpu = false;
+      Object.assign(foe, { x: 3, z: me.z + 14, alt: 11, y: me.y + 4 });
+      for (let i = 0; i < 3 / STEP; i++) step(m, { ...NO_INPUT, dirX: Math.sin(me.heading), dirZ: Math.cos(me.heading), fire }, () => ({ ...AHEAD, dirZ: 0.5 }));
+      return me;
+    };
+    const [on, off] = [run(true), run(false)];
+    expect(on.heading).toBeCloseTo(off.heading, 5);
+    expect(on.y).toBeCloseTo(off.y, 5);
+    expect(on.z).toBeCloseTo(off.z, 5);
+  });
+
   it("the stick still wins: steering away breaks off", () => {
-    const { m, me, foe } = chased("eagle", "eagle");
+    const { m, me, foe } = chased("raven", "eagle");
     foe.cpu = false;
     Object.assign(foe, { x: -4, z: me.z + 14, y: me.y });
     fly(m, 1, () => ({ ...NO_INPUT, dirX: Math.sin(me.heading + 0.5), dirZ: Math.cos(me.heading + 0.5), fire: true }));

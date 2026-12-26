@@ -504,6 +504,55 @@ export const sfx = {
     hiss(0.05, 1400, pan, 0.16 * near, "pop");
     tone("square", 210, 120, 0.05, pan, 0.07 * near, 0, "pop");
   },
+  /** The Stealth Eagle's mini gun: a tearing growl, deeper and denser than the Jet Raven's (throttled the same way). */
+  gatling(pan: number, near: number) {
+    if (!allowSfx("minigun", near, 0.045)) return;
+    hiss(0.06, 950, pan, 0.2 * near, "pop");
+    tone("sawtooth", 150, 84, 0.055, pan, 0.09 * near, 0, "pop");
+    tone("square", 420, 190, 0.03, pan, 0.035 * near, 0, "pop");
+  },
+  /** Its laser taking hold of someone: a whine that climbs for as long as the lock takes. */
+  laserCharge(gain: number) {
+    tone("sawtooth", 180, 1500, 1.5, 0, 0.05 * gain);
+    tone("sine", 360, 3000, 1.5, 0, 0.045 * gain);
+  },
+  /** And firing: a crack, a scream falling away, and the thump of what it hit. */
+  laser(pan: number, near: number) {
+    hiss(0.3, 4200, pan, 0.4 * near, "pop");
+    tone("sawtooth", 2600, 190, 0.42, pan, 0.2 * near, 0, "pop");
+    tone("square", 1300, 90, 0.36, pan, 0.12 * near, 0.01, "pop");
+    tone("sine", 110, 30, 0.7, pan, 0.42 * near, 0.05, "pop");
+  },
+  /** Run along the ground: the same beam sizzling as it goes, then the fire catching behind it. */
+  laserLine(pan: number, near: number) {
+    tone("sawtooth", 1900, 620, 0.55, pan, 0.15 * near, 0, "pop");
+    hiss(0.6, 3200, pan, 0.34 * near, "pop");
+    hiss(1.9, 520, pan, 0.4 * near, "pop");
+    tone("sine", 90, 34, 0.8, pan, 0.3 * near, 0, "pop");
+  },
+  /** Now is the moment to dodge it: two hard high notes. */
+  dodgeNow() {
+    tone("square", 2100, 2100, 0.09, 0, 0.15);
+    tone("square", 2800, 2800, 0.22, 0, 0.15, 0.1);
+  },
+  /** Its bay doors: a hydraulic whirr and a clunk. */
+  bayDoors(pan: number, near: number) {
+    tone("sawtooth", 90, 210, 0.4, pan, 0.08 * near);
+    tone("square", 130, 60, 0.12, pan, 0.18 * near, 0.4, "pop");
+  },
+  /** A bomb off its rack: a click and a drop. */
+  bombAway(pan: number, near: number) {
+    if (!allowSfx("bombAway", near, 0.08)) return;
+    tone("square", 260, 110, 0.07, pan, 0.12 * near, 0, "pop");
+  },
+  /** One of its little fat bombs going off: a deep, round boom with a crackle over it. */
+  miniNuke(pan: number, near: number) {
+    if (!allowSfx("miniNuke", near, 0.07)) return;
+    hiss(0.14, 2600, pan, 0.42 * near, "pop");
+    hiss(0.95, 300, pan, 0.85 * near, "pop");
+    tone("sine", 118, 26, 0.95, pan, 0.55 * near, 0, "pop");
+    tone("square", 170, 36, 0.34, pan, 0.16 * near, 0, "pop");
+  },
   /** The Tank Turtle's sniper cannon: a sharp crack with a deep boom under it. */
   sniper(pan: number, near: number) {
     hiss(0.09, 3600, pan, 0.3 * near, "pop");

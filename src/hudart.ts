@@ -56,6 +56,8 @@ const ART = {
   heli: art(`<path d="M6 12h52M32 12v8" stroke-width="9"/><path d="M6 12h52" stroke="#ffe066" stroke-width="4"/><path d="M40 28h20v6l-18 4M58 22v16" fill="#fffaf0"/><path d="M8 36c0-10 8-16 20-16h8c6 0 10 5 10 12 0 10-7 16-18 16H20C12 48 8 43 8 36z" fill="#fffaf0"/><path d="M10 34c1-6 6-9 14-9v11H10z" fill="#8fd3ff" stroke-width="3"/><path d="M10 57h34M20 48v8M34 47v9"/>`),
   mortar: art(`<path d="M17 45 34 14l15 8-15 32z" fill="#7d8794"/><path d="m31 11 21 11-4 8-21-11z" fill="#cdd6f4"/><path d="M6 58c0-10 7-16 17-16s18 6 18 16z" fill="#fffaf0"/><circle cx="54" cy="8" r="5" fill="${INK}"/><path d="M46 12c-2-4-1-8 1-10M58 17c3 1 5 0 6-2" stroke="#ffb347"/>`),
   ship: art(`<path d="M4 36h56l-8 18H14z" fill="#fffaf0"/><path d="M34 36V16h12v20M38 16V6" fill="#8fd3ff"/><path d="M10 36c2-9 9-15 17-17-2 6-1 12 1 17z" fill="#cdd6f4"/><path d="M4 60c6-5 10-5 14 0 6-5 10-5 14 0 6-5 10-5 14 0 6-5 10-5 14 0" stroke="#bff3ff" stroke-width="5"/>`),
+  laser: art(`<path d="M4 50 38 27" stroke-width="15"/><path d="M4 50 38 27" stroke="#ff4b55" stroke-width="8"/><path d="M4 50 38 27" stroke="#fff3c4" stroke-width="3"/><path d="M22 26c8-14 26-16 38-8-4 16-22 24-34 16z" fill="#fffaf0"/><circle cx="43" cy="22" r="7.5" fill="#ffb627"/><circle cx="43" cy="22" r="3" fill="${INK}" stroke="none"/><path d="M18 20 46 7l13 5" stroke-width="6"/>`),
+  rain: art(`<g fill="#5a4f86"><path d="M13 14c5 0 8 6 8 13s-3 13-8 13-8-6-8-13 3-13 8-13zM32 28c5 0 8 6 8 13s-3 13-8 13-8-6-8-13 3-13 8-13zM51 14c5 0 8 6 8 13s-3 13-8 13-8-6-8-13 3-13 8-13z"/></g><path d="M7 5h12l-3 10h-6zM26 19h12l-3 10h-6zM45 5h12l-3 10h-6z" fill="#ffd23d"/><path d="M5 27h16M24 41h16M43 27h16" stroke="#ffd23d" stroke-width="4.5"/><path d="M13 48v8M51 48v8" stroke="#fffaf0"/>`),
   nuke: art(`<circle cx="32" cy="32" r="27" fill="#ffd23d"/><g fill="${INK}" stroke-width="2"><path d="M27 23 18 8a28 28 0 0 1 28 0l-9 15a10 10 0 0 0-10 0z"/><path d="M42 32h17a28 28 0 0 1-14 24l-8-15a10 10 0 0 0 5-9z"/><path d="M22 32H5a28 28 0 0 0 14 24l8-15a10 10 0 0 1-5-9z"/></g><circle cx="32" cy="32" r="5" fill="${INK}"/>`),
 };
 export type HudArt = keyof typeof ART;
@@ -65,6 +67,10 @@ export const hudArt = (id: HudArt): string => ART[id];
 
 /** What each button's words mean in pictures; the first match wins. */
 const BY_WORD: Array<[RegExp, HudArt | null]> = [
+  // The Stealth Eagle: its laser (whatever it's saying), its line of bombs and its mini gun.
+  [/LASER/, "laser"],
+  [/RAIN|BOMBS\d/, "rain"],
+  [/^MINIGUN/, "bullets"],
   // The Night Bat's bomber: its nuke, and its two guns.
   [/NUKE$|NUKEAWAY/, "nuke"],
   [/BELLY|TOTURRET/, "bullets"],

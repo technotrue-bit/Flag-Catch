@@ -23,10 +23,10 @@ export const STYLE_NAMES: Record<Style, string> = {
 };
 
 /** Signature primary weapon kit (defaults to classic firecracker if omitted). */
-export type PrimaryWeapon = "firecracker" | "bash" | "shotgun" | "smg" | "minigun" | "sniper" | "net" | "dualmg" | "sword" | "belly" | "mortar" | "rockets";
+export type PrimaryWeapon = "firecracker" | "bash" | "shotgun" | "smg" | "minigun" | "sniper" | "net" | "dualmg" | "sword" | "belly" | "mortar" | "rockets" | "gatling";
 
 /** Signature secondary ability on Special button (Q / F / HUD button). */
-export type KitAbility = "grenade" | "roar" | "escort" | "healflag" | "aaturret" | "flares" | "shieldbash" | "gunswap" | "launch";
+export type KitAbility = "grenade" | "roar" | "escort" | "healflag" | "aaturret" | "flares" | "shieldbash" | "gunswap" | "launch" | "laser";
 
 export interface AnimalDef {
   id: string;
@@ -58,9 +58,10 @@ export interface AnimalDef {
    * A flyer's special on Jump: standard bomb if omitted, or Glide Fish water-dive / Axolotl heal beam / the Raven's
    * jet missile (hold to lock on, let go to fire; a tap fires it straight) / Apache Parrot's ground-attack missiles /
    * the Night Bat's bomb, which is a nuke once it has earned one (tune.nukeKills knockouts). The Shark Carrier's
-   * aircraft carry no bombs: held, Jump flies them home to their ship (see carrier.ts).
+   * aircraft carry no bombs: held, Jump flies them home to their ship (see carrier.ts). The Stealth Eagle's is a
+   * whole line of little fat bombs (see stealth.ts).
    */
-  special?: "missiles" | "glidedive" | "healbeam" | "jetmissile" | "groundmissile" | "nuke" | "recall";
+  special?: "missiles" | "glidedive" | "healbeam" | "jetmissile" | "groundmissile" | "nuke" | "recall" | "rain";
   /** Signature primary weapon kit (v0.5). */
   weapon?: PrimaryWeapon;
   /** Signature active ability (v0.5/v1.0). */
@@ -185,7 +186,7 @@ export const ANIMALS: Record<string, AnimalDef> = {
   eagle: animal({
     id: "eagle",
     style: "bomber",
-    name: "Sky Eagle",
+    name: "Stealth Eagle",
     cls: "air",
     landSpeed: 10.5,
     waterSpeed: 10,
@@ -193,7 +194,10 @@ export const ANIMALS: Record<string, AnimalDef> = {
     turnRate: 3.0,
     jumpSpeed: 8,
     floatTime: 3.2,
-    perk: "Flies itself; drops bombs, sprays confetti",
+    weapon: "gatling",
+    ability: "laser",
+    special: "rain",
+    perk: "Stealth bomber: mini gun, lock-on laser, ten-bomb run",
   }),
   mammoth: animal({
     id: "mammoth",

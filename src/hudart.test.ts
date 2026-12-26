@@ -14,6 +14,7 @@ describe("thumb button pictures", () => {
       ["BELLYGUN", "bullets"], ["SWITCH TOTURRET", "bullets"], ["SWITCH TOSNIPER", "scope"], ["HOLD: SNIPE○○○", "scope"], ["SNIPING●●○", "scope"], ["BIG SHOT●●●", "scope"],
       ["BOMBNUKE 12/30", "bomb"], ["DROP THENUKE", "nuke"], ["CLIMBINGNUKE", "nuke"], ["NUKEAWAY!", "nuke"],
       ["LAUNCHJETS", "jet"], ["LAUNCHHELI", "heli"], ["HOLD FORSHIP", "ship"], ["BANK THEFLAG", "ship"], ["HOLD: AIMMORTAR", "mortar"], ["LET GO TOFIRE", "mortar"], ["MACHINEGUNS", "bullets"], ["ROCKETS6/6", "rocket"],
+      ["HOLD: LOCKLASER", "laser"], ["LASERLOCKING", "laser"], ["BRING THERAIN", "rain"], ["BOMBS7 LEFT", "rain"], ["RAIN42", "rain"], ["MINIGUN", "bullets"],
     ];
     for (const [label, id] of cases) expect([label, artFor(label)]).toEqual([label, id]);
   });
@@ -23,8 +24,8 @@ describe("thumb button pictures", () => {
   });
 
   it("tells a countdown from ammo and names", () => {
-    for (const label of ["7s", "12", "MISSILE4", "7sBURST", "RELOAD5s", "NET3", "+12", "FLARES6s", "7NUKE 3/30"]) expect([label, countsDown(label)]).toEqual([label, true]);
-    for (const label of ["JUMP", "ROCKETS2/4", "TURRET3 LEFT", "GRENADE●●○", "SHOTGUN", "BOMBNUKE 12/30", "SNIPING●●○"]) expect([label, countsDown(label)]).toEqual([label, false]);
+    for (const label of ["7s", "12", "MISSILE4", "7sBURST", "RELOAD5s", "NET3", "+12", "RAIN42", "FLARES6s", "7NUKE 3/30"]) expect([label, countsDown(label)]).toEqual([label, true]);
+    for (const label of ["JUMP", "ROCKETS2/4", "TURRET3 LEFT", "GRENADE●●○", "SHOTGUN", "BOMBS7 LEFT", "BOMBNUKE 12/30", "SNIPING●●○"]) expect([label, countsDown(label)]).toEqual([label, false]);
   });
 
   it("draws every picture as an inline image, so nothing downloads", () => {

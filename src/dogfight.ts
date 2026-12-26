@@ -79,7 +79,8 @@ function lose(o: Player, p: Player, tactics: number): void {
   o.foe = -1;
   o.firing = false;
   o.thinkCd = 0;
-  if (o.lockTarget === p.id) {
+  // The Stealth Eagle's laser rides a dodge out: only one at the right moment beats it (see stealth.ts).
+  if (o.lockTarget === p.id && o.def.ability !== "laser") {
     o.lockTarget = -1;
     o.lockT = 0;
     o.lockHoldT = 0;
