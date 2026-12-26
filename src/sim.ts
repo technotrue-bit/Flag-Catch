@@ -11108,7 +11108,8 @@ function planTeam(m: Match, team: Team): void {
     for (let i = 0; i < free.length; i++) {
       const p = free[i];
       // Assign cohesive squad role (30% defenders, 40% pushers, 20% flankers, 10% medics)
-      const mod10 = p.id % 10;
+      // (With a tide, riders in the same place on both teams get the same job.)
+      const mod10 = (m.field.tide ? p.id % n : p.id) % 10;
       const role: Player["conquestRole"] = p.medic
         ? "medic"
         : mod10 < 3 || (mod10 === 9 && owned.length >= 2)

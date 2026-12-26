@@ -100,6 +100,39 @@ describe("who goes where", () => {
   });
 });
 
+describe("both teams alike", () => {
+  it("riders in the same place on both teams get the same job", () => {
+    const m = harbor();
+    for (const p of m.players) p.cpu = true;
+    for (let i = 0; i < 90; i++) step(m, NO_INPUT);
+    const [ours, theirs] = [m.players.slice(0, 128), m.players.slice(128)];
+    // (Losing or taking a zone can turn a guard into a pusher, so all but a few.)
+    expect(ours.filter((p, i) => p.conquestRole !== theirs[i].conquestRole).length).toBeLessThan(16);
+  });
+
+  it("the water is as near on one side of the map as on the other, and it's the nearest there is", () => {
+    const m = harbor(8);
+    for (const time of [LOW, HIGH]) {
+      m.time = time;
+      const f = m.field;
+      for (let x = -290; x < 0; x += 23) {
+        for (let z = -290; z < 290; z += 17) {
+          const [a, b] = [f.waterNear(x, z, 45), f.waterNear(-x, -z, 45)];
+          expect(!a, `${x}, ${z}`).toBe(!b);
+          if (!a || !b) continue;
+          const d = Math.hypot(a[0] - x, a[1] - z);
+          expect(Math.abs(d - Math.hypot(b[0] + x, b[1] + z)), `${x}, ${z}`).toBeLessThan(3);
+          // Nothing open is more than a cell nearer.
+          for (let k = 0; k < 16; k++) {
+            const [dx, dz] = [Math.sin((k / 8) * Math.PI) * (d - 4.3), Math.cos((k / 8) * Math.PI) * (d - 4.3)];
+            if (d > 6) expect(f.heightAt(x + dx, z + dz), `${x}, ${z} toward ${k}`).toBeGreaterThan(f.level - 1.2);
+          }
+        }
+      }
+    }
+  });
+});
+
 describe("the spots they use", () => {
   const m = harbor();
 

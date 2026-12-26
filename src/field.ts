@@ -241,6 +241,7 @@ export function bakeTerrainField(world: WorldDef, map: MapDef, key = `${world.id
       }
       edge = next;
     }
+    if (world.tide) nearest(near, wetNx, wetNz);
     const grid: WetGrid = { cells, near };
     grids.set(level, grid);
     return grid;
@@ -350,12 +351,46 @@ export function bakeTerrainField(world: WorldDef, map: MapDef, key = `${world.id
 }
 
 /**
+ * Makes `near` (each cell's open water: some of the nearest, favoring one corner of the map) the nearest there is, and
+ * between two as near the one nearer the middle, so it's the same turned round the middle. With a tide the teams fight
+ * from the water on either side, and neither may be sent farther for it.
+ */
+function nearest(near: Int32Array, nx: number, nz: number): void {
+  const far = (c: number, i: number, j: number): number => ((c % nx) - i) ** 2 + (Math.floor(c / nx) - j) ** 2;
+  const out = (c: number): number => Math.abs(2 * (c % nx) - nx + 1) + Math.abs(2 * Math.floor(c / nx) - nz + 1);
+  for (let pass = 0; pass < 4; pass++) {
+    const back = pass % 2 === 1;
+    for (let k = 0; k < near.length; k++) {
+      const c = back ? near.length - 1 - k : k;
+      if (near[c] < 0) continue;
+      const i = c % nx;
+      const j = Math.floor(c / nx);
+      let best = near[c];
+      let d = far(best, i, j);
+      for (let dj = -1; dj <= 1; dj++) {
+        for (let di = -1; di <= 1; di++) {
+          if (i + di < 0 || i + di >= nx || j + dj < 0 || j + dj >= nz) continue;
+          const o = near[c + dj * nx + di];
+          if (o < 0 || o === best) continue;
+          const e = far(o, i, j);
+          if (e < d || (e === d && out(o) < out(best))) [best, d] = [o, e];
+        }
+      }
+      near[c] = best;
+    }
+  }
+}
+
+/**
  * A match's own view of the field. With no tide on the map that's the shared field itself. With one, the ground is the
  * shared field's and the sea stands where the match's clock (`clock`, in seconds) puts it, so nothing has to be told
  * when it moves: not a step, a snapshot from the host, nor a match opened again.
  */
 export function matchField(base: TerrainField, tide: TideRange | undefined, clock: () => number): TerrainField {
   if (!tide) return base;
+  // Both tides' water, worked out now rather than as the sea gets there mid-match.
+  base.wetGrid(tide.low);
+  base.wetGrid(tide.high);
   let at = NaN;
   let stands: number = tide.low;
   const level = (): number => {
