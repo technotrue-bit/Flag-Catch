@@ -45,6 +45,8 @@ export const STEALTH = {
   gunRate: 20,
   gunSpeed: 52,
   gunLife: 0.62,
+  /** What every five rounds that land cost (hearts). They don't make anyone flinch, so whoever they're on can still fly out of them. */
+  gunHearts: 0.5,
   /** How far a round strays (radians): with nobody marked, and with a rival marked. */
   gunSpread: 0.03,
   gunSteady: 0.012,
@@ -552,11 +554,11 @@ function along(m: Match, p: Player, near: number, far: number, half: number): Pl
 }
 
 /** Whether a CPU pilot fires the mini gun: only once the stream would meet somebody, near enough to where it's led. */
-export function cpuGatling(m: Match, p: Player, sk: Skill): boolean {
+export function cpuGatling(m: Match, p: Player, sk: Skill, early = false): boolean {
   if (p.overheat > 0 || (sk.itemSmart && p.heat > 0.8) || raining(p)) return (p.firing = false);
   if (sk.itemSmart && !p.firing && p.heat > 0.35) return false;
   const o = gunMark(m, p, p.foe);
-  if (!o || o.stun > 0) return (p.firing = false);
+  if (!o || o.stun > 0 || (early && !o.cpu && o.def.weapon === "belly")) return (p.firing = false);
   const s = gunSights(m, p, o);
   const d = Math.hypot(o.x - p.x, o.z - p.z);
   if (d > gunReach(p) - 6) return (p.firing = false);
@@ -567,6 +569,23 @@ export function cpuGatling(m: Match, p: Player, sk: Skill): boolean {
   if (off > sk.aimTol * (p.firing ? 2.4 : 1.3)) return (p.firing = false);
   if (!p.firing) p.firing = m.rng() < sk.throwRate * (o.carrying >= 0 ? 2 : 1.2) * m.aggro * 2;
   return p.firing;
+}
+
+/**
+ * Its guns are fixed along its nose, and its nose tips as it climbs or dives: how a CPU pilot climbs (1) or dives (-1) to
+ * lay the stream on the flyer it has marked, or undefined with nobody to lay it on.
+ */
+export function cpuGunClimb(m: Match, p: Player): number | undefined {
+  if (raining(p) || p.loopT > 0 || p.carrying >= 0) return undefined;
+  const o = gunMark(m, p, p.foe);
+  if (!o || !flies(o.def)) return undefined;
+  const d = Math.hypot(o.x - p.x, o.z - p.z);
+  if (d < 5 || d > gunReach(p) || Math.abs(wrapAngle(Math.atan2(o.x - p.x, o.z - p.z) - p.heading)) > 0.5) return undefined;
+  const { lead, pip } = gunSights(m, p, o);
+  // Each meter a second up or down moves the stream about a twentieth of a meter for every meter out.
+  const vy = p.vy + (lead[1] - pip[1]) / (0.048 * d);
+  // (Gently down: a hard dive would send it swooping on past.)
+  return clamp(vy > 0 ? vy / tune.climbRate : vy / tune.diveRate, -0.5, 1);
 }
 
 /** Whether a CPU pilot holds LASER this step: down for a rival worth it, up again quickly for a row of them. */
