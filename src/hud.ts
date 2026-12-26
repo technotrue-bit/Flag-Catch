@@ -2947,9 +2947,9 @@ export function createHud(controls: Controls): Hud {
   /** Seconds news has waited while something more pressing had the line. */
   let newsHeld = 0;
   let goalLeft = 0;
-  /** Seconds left of showing the tide's warning, and of it being any use. */
+  /** Seconds left of showing the tide's warning, and when it came on the match's clock (NaN till the next frame). */
   let tideLeft = 0;
-  let tideWait = 0;
+  let tideCame = NaN;
   const threatEls: HTMLElement[] = [];
   const scopeEl = el("div", "fc-scope", root);
   // Under the buttons and the rest of the HUD: only the view itself goes dark round the scope.
@@ -3368,7 +3368,7 @@ export function createHud(controls: Controls): Hud {
       tidePill.classList.toggle("out", !comingIn);
       tidePill.classList.toggle("go", urgent);
       tideLeft = TIDE_SHOW;
-      tideWait = TIDE_WAIT;
+      tideCame = NaN;
     },
     setGoal(text, done = false) {
       goalPill.hidden = text === null;
@@ -4059,10 +4059,12 @@ export function createHud(controls: Controls): Hud {
         lastLand = land;
       }
       // One message at a time. News waits while something more pressing has the line.
+      if (Number.isNaN(tideCame)) tideCame = m.time;
       const wants: Partial<Record<Line, boolean>> = {
         alert: missileAlert.classList.contains("on") || tailAlert.classList.contains("on"),
         out: me.out > 0,
-        tide: tideLeft > 0 && tideWait > 0 && !!m.field.tide,
+        // (By the match's clock: not in the next match, nor on a phone that was away while the sea came in.)
+        tide: tideLeft > 0 && !!m.field.tide && m.time >= tideCame && m.time < tideCame + TIDE_WAIT,
         work: !!fixing,
         tip: coachTip.classList.contains("on"),
         steer: !split && hintTimer > 0,
@@ -4092,7 +4094,6 @@ export function createHud(controls: Controls): Hud {
       if (lineNow === "land") landLeft -= dt;
       if (lineNow === "goal") goalLeft -= dt;
       if (lineNow === "tide") tideLeft -= dt;
-      tideWait -= dt;
       if (root.dataset.line !== lineNow) root.dataset.line = lineNow;
       placeView(isConquest, me.maxHp);
       pad.classList.toggle("medic", me.medic);

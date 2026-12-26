@@ -672,7 +672,7 @@ export const WORLDS: readonly WorldDef[] = [
   {
     id: "harbor",
     name: "Coastal Harbor City",
-    blurb: "Wide seaside port districts, waterfront avenues, sea caves & destructible warehouses",
+    blurb: "A seaside port with a tide: sandbars for wheels, then channels for ships & swimmers",
     bestAnimals: ["Shark Carrier", "Turbo Wolf", "Glide Fish"],
     bestModes: ["Conquest", "Capture"],
     conquest: true,
