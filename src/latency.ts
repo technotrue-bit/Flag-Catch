@@ -118,7 +118,7 @@ export function applyStickDeadzone(dx: number, dy: number, range: number, deadzo
   return [(dx / len) * scaled || 0, (-dy / len) * scaled || 0];
 }
 
-export type BufferedAction = "jump" | "throwPressed" | "useItem" | "plant" | "special" | "tower" | "bomb";
+export type BufferedAction = "jump" | "throwPressed" | "useItem" | "plant" | "special" | "tower" | "bomb" | "horn";
 
 /**
  * Rolling per-action input buffer: retains an edge press for a short window so a
@@ -134,6 +134,7 @@ export class ActionBuffer {
     special: 0,
     tower: 0,
     bomb: 0,
+    horn: 0,
   };
 
   record(action: BufferedAction, windowSec: number): void {
