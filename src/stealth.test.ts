@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { PeerDeltaState, decodeBinarySnap, encodeBinarySnap } from "./codec";
 import { eventOk } from "./net/room";
-import { applySnap, encodeSnap } from "./net/snap";
-import { type Input, type Match, type SimEvent, NO_INPUT, STEP, createMatch, setAnimal, step, tune } from "./sim";
-import { RAIN_TIME, STEALTH, gunMark, gunReach, gunSights, laserOn, rainReach } from "./stealth";
+import { applyMe, applySnap, encodeMe, encodeSnap } from "./net/snap";
+import { type Input, type Match, type SimEvent, NO_INPUT, STEP, createMatch, pop, predict, setAnimal, step, tune } from "./sim";
+import { RAIN_TIME, STEALTH, cloaked, gunMark, gunReach, gunSights, laserCandidate, laserOn, rainReach } from "./stealth";
 import { surfaceHeight } from "./terrain";
 
 type P = Match["players"][number];
@@ -392,6 +392,203 @@ describe("CPU Stealth Eagles", () => {
   }, 60_000);
 });
 
+describe("the cloak", () => {
+  /** Round and round over the middle of the island, bothering nobody. */
+  const round = (me: P): Input => ({ ...NO_INPUT, dirX: Math.sin(me.heading + 0.5), dirZ: Math.cos(me.heading + 0.5) });
+  /** You, cloaked, and the rival parked a long way off. */
+  function quiet(rival = "lion") {
+    const h = hangar(rival);
+    const seen = run(h.m, STEALTH.cloakAfter + 0.1, () => round(h.me));
+    expect(cloaked(h.me)).toBe(true);
+    return { ...h, seen };
+  }
+
+  it("comes on after ten seconds without fighting, not before, and it flies a bit faster", () => {
+    const { m, me } = hangar();
+    let seen = run(m, 9.9, () => round(me));
+    const pace = me.speed;
+    expect(cloaked(me)).toBe(false);
+    expect(of(seen, "cloak")).toHaveLength(0);
+    seen = run(m, 2, () => round(me));
+    expect(of(seen, "cloak")).toMatchObject([{ player: me.id, on: true }]);
+    expect(cloaked(me)).toBe(true);
+    expect(me.speed / pace).toBeCloseTo(STEALTH.cloakPace, 2);
+    // And it stays on for as long as it's left in peace.
+    run(m, 15, () => round(me));
+    expect(cloaked(me)).toBe(true);
+  });
+
+  it("firing or being hit starts the ten seconds over", () => {
+    const { m, me, foe } = hangar();
+    run(m, 8, () => round(me));
+    run(m, 0.1, () => ({ ...round(me), fire: true }));
+    run(m, 9.5, () => round(me));
+    expect(cloaked(me)).toBe(false);
+    pop(m, me, foe.id, 0, 1, 1, 0.5);
+    run(m, 9.5, () => round(me));
+    expect(cloaked(me)).toBe(false);
+    run(m, 1.5, () => round(me));
+    expect(cloaked(me)).toBe(true);
+  });
+
+  it("FIRE shows it at once, and the guns open 1.2 seconds later", () => {
+    const { m, me } = quiet();
+    const first = run(m, STEP, () => ({ ...round(me), fire: true }));
+    expect(of(first, "cloak")).toMatchObject([{ player: me.id, on: false }]);
+    expect(cloaked(me)).toBe(false);
+    expect(of(run(m, STEALTH.cloakShow - 2 * STEP, () => ({ ...round(me), fire: true })), "minigun")).toHaveLength(0);
+    expect(of(run(m, 0.2, () => ({ ...round(me), fire: true })), "minigun").length).toBeGreaterThan(1);
+  });
+
+  it("a press of BOMB is kept: the rain starts by itself once it has shown", () => {
+    const { m, me } = quiet();
+    const seen = run(m, STEP, () => ({ ...round(me), jump: true }));
+    seen.push(...run(m, STEALTH.cloakShow - 3 * STEP, () => round(me)));
+    expect(of(seen, "cloak")).toHaveLength(1);
+    expect(of(seen, "rain")).toHaveLength(0);
+    expect(of(run(m, 5 * STEP, () => round(me)), "rain")).toHaveLength(1);
+  });
+
+  it("a tap of LASER is kept too, and one held down starts its lock only then", () => {
+    const tap = quiet();
+    expect(of(run(tap.m, 0.1, () => ({ ...round(tap.me), guard: true })), "cloak")).toHaveLength(1);
+    expect(of(run(tap.m, STEALTH.cloakShow - 0.15, () => round(tap.me)), "laserLine")).toHaveLength(0);
+    expect(of(run(tap.m, 0.1, () => round(tap.me)), "laserLine")).toHaveLength(1);
+
+    const held = quiet();
+    const front = () => stand(held.foe, held.me.x + Math.sin(held.me.heading) * 30, held.me.z + Math.cos(held.me.heading) * 30);
+    const on = () => ({ ...NO_INPUT, dirX: Math.sin(held.me.heading), dirZ: Math.cos(held.me.heading), guard: true });
+    expect(of(run(held.m, STEALTH.cloakShow - STEP, on, undefined, front), "laserLock")).toHaveLength(0);
+    const seen = run(held.m, STEALTH.laserLock + 0.4, on, undefined, front);
+    expect(of(seen, "laserLock")).toHaveLength(1);
+    expect(of(seen, "laser")).toHaveLength(1);
+  });
+
+  it("an item that's an attack waits its turn, and one that isn't leaves the cloak on", () => {
+    const { m, me } = quiet();
+    me.item = "turbo";
+    run(m, STEP, () => ({ ...round(me), useItem: true }));
+    expect(me.item).toBeNull();
+    expect(cloaked(me)).toBe(true);
+    me.item = "missile";
+    run(m, STEP, () => ({ ...round(me), useItem: true }));
+    expect(cloaked(me)).toBe(false);
+    run(m, STEALTH.cloakShow - 3 * STEP, () => round(me));
+    expect(me.item).toBe("missile");
+    run(m, 5 * STEP, () => round(me));
+    expect(me.item).toBeNull();
+  });
+
+  it("a weapon that isn't ready leaves the cloak on", () => {
+    const { m, me } = quiet();
+    me.bombCd = 30;
+    me.specialCd = 15;
+    run(m, 0.3, () => ({ ...round(me), jump: true, guard: true }));
+    expect(cloaked(me)).toBe(true);
+  });
+
+  it("a hit knocks it off", () => {
+    const { m, me, foe } = quiet();
+    pop(m, me, foe.id, 0, 1, 1, 0.5);
+    expect(cloaked(me)).toBe(false);
+    expect(me.showT).toBe(STEALTH.cloakShow);
+  });
+
+  it("never comes on with a flag", () => {
+    const { m, me } = quiet();
+    const flag = m.flags.find((f) => f.team !== me.team)!;
+    flag.state = "carried";
+    flag.carrier = me.id;
+    me.carrying = m.flags.indexOf(flag);
+    run(m, STEP, () => round(me));
+    expect(cloaked(me)).toBe(false);
+    run(m, 1, () => round(me));
+    expect(me.quietT).toBe(0);
+  });
+
+  it("nobody can lock on to it, and a missile already after it loses it", () => {
+    const { m, me } = hangar("raven");
+    const foe = m.players.find((o) => o.team !== me.team && o.def.id === "raven")!;
+    // A rival Jet Raven kept right behind it, holding MISSILE; and a rival Stealth Eagle's mark and laser from there.
+    const behind = () => {
+      foe.x = me.x - Math.sin(me.heading) * 14;
+      foe.z = me.z - Math.cos(me.heading) * 14;
+      foe.y = me.y;
+      foe.alt = me.alt;
+      foe.heading = me.heading;
+    };
+    const hold = (p: P): Input => (p === foe ? { ...round(me), jump: true } : NO_INPUT);
+    expect(of(run(m, 2, () => round(me), hold, behind), "lockOn").length).toBeGreaterThan(0);
+    foe.jumpWasHeld = false;
+    foe.lockTarget = -1;
+    foe.lockT = foe.lockHoldT = 0;
+    me.quietT = STEALTH.cloakAfter - STEP;
+    expect(of(run(m, 0.1, () => round(me), undefined, behind), "cloak")).toHaveLength(1);
+    expect(of(run(m, 2, () => round(me), hold, behind), "lockOn")).toHaveLength(0);
+    expect(foe.lockTarget).toBe(-1);
+    // One that was already on its way.
+    me.quietT = 0;
+    me.maxHp = me.hp = 9;
+    run(m, 1.6, () => round(me), hold, behind);
+    const shot = of(run(m, 3 * STEP, () => round(me), undefined, behind), "jetMissile");
+    expect(shot).toMatchObject([{ target: me.id }]);
+    const missile = m.fires.find((f) => f.style === "jetmissile")!;
+    expect(missile.homing).toBe(me.id);
+    me.quietT = STEALTH.cloakAfter - STEP;
+    run(m, 2 * STEP, () => round(me), undefined, behind);
+    expect(missile.homing).toBe(-2);
+    me.quietT = STEALTH.cloakAfter;
+    setAnimal(foe, "eagle");
+    behind();
+    expect(gunMark(m, foe)).toBeUndefined();
+    expect(laserCandidate(m, foe)).toBeUndefined();
+    me.quietT = 0;
+    expect(gunMark(m, foe)).toBe(me);
+    expect(laserCandidate(m, foe)).toBe(me);
+  });
+
+  it("CPU rivals don't notice it until they're right by it", () => {
+    const { m, me, foe } = hangar("raven");
+    foe.cpu = true;
+    const knows = (far: number, cloak: boolean): boolean => {
+      let known = false;
+      foe.foe = -1;
+      foe.thinkCd = 0;
+      foe.mind.aware.length = foe.mind.awareT.length = 0;
+      foe.spotT = me.spotT = undefined;
+      run(m, 3, () => round(me), undefined, () => {
+        me.quietT = cloak ? STEALTH.cloakAfter : 0;
+        me.hp = me.maxHp;
+        foe.hp = foe.maxHp;
+        foe.stun = 0;
+        foe.x = me.x - Math.sin(me.heading) * far;
+        foe.z = me.z - Math.cos(me.heading) * far;
+        foe.y = me.y;
+        foe.heading = me.heading;
+        if (foe.mind.aware.includes(me.id)) known = true;
+      });
+      return known;
+    };
+    expect(knows(20, false)).toBe(true);
+    expect(knows(20, true)).toBe(false);
+    expect(knows(6, true)).toBe(true);
+  });
+
+  it("a guest sees its own plane do all this without waiting for the host", () => {
+    const { m, me } = hangar();
+    run(m, 9.95, () => round(me));
+    const g = createMatch({ seed: 5, humanAnimal: "eagle", perTeam: 3, duration: 300, flagsPerTeam: 1, mode: "capture", world: "home" });
+    applyMe(g, JSON.parse(JSON.stringify(encodeMe(me))));
+    const mine = g.players[g.localPlayerId];
+    expect(mine.quietT).toBeCloseTo(me.quietT, 5);
+    for (let i = 0; i < 6; i++) predict(g, mine, round(mine));
+    expect(cloaked(mine)).toBe(true);
+    predict(g, mine, { ...round(mine), fire: true });
+    expect(cloaked(mine)).toBe(false);
+    expect(mine.showT).toBeGreaterThan(1);
+  });
+});
+
 describe("on the other phones in a room", () => {
   /** The match as two guests see it: from a whole snapshot, and from one packed small. */
   const guests = (m: Match, to: P): Match[] => {
@@ -426,5 +623,28 @@ describe("on the other phones in a room", () => {
       expect(of(seen, kind).length, kind).toBeGreaterThan(0);
       for (const e of of(seen, kind)) expect(eventOk(JSON.parse(JSON.stringify(e)), m.players.length), kind).toBe(true);
     }
+  });
+
+  it("the cloak shows on all of them, and so does your own clock on yours", () => {
+    const { m, me, foe } = hangar();
+    me.quietT = STEALTH.cloakAfter - STEP;
+    const seen = run(m, 0.05, ahead);
+    expect(of(seen, "cloak")).toHaveLength(1);
+    for (const e of of(seen, "cloak")) expect(eventOk(JSON.parse(JSON.stringify(e)), m.players.length)).toBe(true);
+    for (const g of guests(m, foe)) {
+      setAnimal(g.players[me.id], "eagle");
+      const s = encodeSnap(m);
+      applySnap(g, s, s, 1);
+      expect(cloaked(g.players[me.id])).toBe(true);
+      expect(g.players[me.id].leaping).toBe(false);
+      expect(cloaked(g.players[foe.id])).toBe(false);
+    }
+    // Your own state, packed small.
+    const own = decodeBinarySnap(encodeBinarySnap(m, me, new PeerDeltaState(), 0, true), null)!.me!;
+    expect(own.quietT).toBe(STEALTH.cloakAfter);
+    run(m, 0.3, { ...ahead, fire: true });
+    const shown = decodeBinarySnap(encodeBinarySnap(m, me, new PeerDeltaState(), 0, true), null)!.me!;
+    expect(shown.quietT).toBe(0);
+    expect(shown.showT).toBeCloseTo(me.showT, 5);
   });
 });

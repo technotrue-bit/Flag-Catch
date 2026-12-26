@@ -7,6 +7,7 @@
 import { ANIMAL_IDS, isMedicAnimal } from "../animals";
 import { craftDef, stowCraft } from "../carrier";
 import { ITEMS, type ItemKind, type Match, type Player, type StrykerPhase, type Team, setAnimal, tune, wallHp, wrapAngle } from "../sim";
+import { STEALTH, cloaked } from "../stealth";
 
 export const STRYKER_PHASES: readonly StrykerPhase[] = ["moving", "deploying", "scanning", "firing", "packing", "flipping"];
 
@@ -119,7 +120,8 @@ export function playerBits(p: Player): number {
     (p.aaShots > 0 ? 32768 : 0) |
     (p.smokeT > 0 ? 65536 : 0) |
     (p.flareT > 0 ? 131072 : 0) |
-    (p.leaping ? 262144 : 0) |
+    // The Mech Frog in its frog form; and on a Stealth Eagle, which has no such thing, its cloak.
+    (p.leaping || cloaked(p) ? 262144 : 0) |
     // The Night Bat's bomber: on its sniping gun, on a nuke run, tilted over its belly turret.
     (p.gunMode === 1 ? 524288 : 0) |
     (p.nukeT > 0 ? 1048576 : 0) |
@@ -392,6 +394,8 @@ export const ME_KEYS = [
   "clipA",
   "clipB",
   "reloadT",
+  "quietT",
+  "showT",
 ] as const satisfies ReadonlyArray<keyof Player>;
 export type MeKey = (typeof ME_KEYS)[number];
 
@@ -499,7 +503,8 @@ export function applySnap(local: Match, a: Snap, b: Snap, k: number, skip = -1):
       p.smokeT = Math.max(p.smokeT, 0.3);
     } else p.smokeT = 0;
     p.flareT = (bits & 131072) !== 0 ? Math.max(p.flareT, 0.3) : 0;
-    p.leaping = (bits & 262144) !== 0;
+    p.leaping = (bits & 262144) !== 0 && !!p.def.leapForm;
+    if (p.def.weapon === "gatling") p.quietT = (bits & 262144) !== 0 ? STEALTH.cloakAfter : 0;
     p.gunMode = (bits & 524288) !== 0 ? 1 : 0;
     if (p.gunMode === 1) {
       // Which side it's sniping out of, and about where that gun points.

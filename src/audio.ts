@@ -576,6 +576,18 @@ export const sfx = {
     tone("square", 2100, 2100, 0.09, 0, 0.15);
     tone("square", 2800, 2800, 0.22, 0, 0.15, 0.1);
   },
+  /** Its cloak: on, a shimmer sinking away to nothing; off, the same rising back, with a snap as the last of it goes. */
+  cloak(pan: number, near: number, on: boolean) {
+    if (on) {
+      tone("sine", 1500, 240, 0.9, pan, 0.09 * near);
+      tone("triangle", 2300, 420, 0.75, pan, 0.05 * near, 0.06);
+      hiss(0.9, 900, pan, 0.09 * near);
+    } else {
+      tone("sine", 300, 1700, 0.34, pan, 0.12 * near);
+      tone("triangle", 520, 2600, 0.3, pan, 0.07 * near, 0.05);
+      hiss(0.12, 3800, pan, 0.2 * near, "pop");
+    }
+  },
   /** Its bay doors: a hydraulic whirr and a clunk. */
   bayDoors(pan: number, near: number) {
     tone("sawtooth", 90, 210, 0.4, pan, 0.08 * near);

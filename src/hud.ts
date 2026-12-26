@@ -18,7 +18,7 @@ import { cue } from "./cues";
 import { CONQUEST_TARGET, type Difficulty, HOARD_TARGET, ITEMS, type ItemKind, type Match, type Mode, type QuickChatKind, setSpawnTarget, tune, turretLocked, coverOf, evading, grenadesLeft } from "./sim";
 import { flies } from "./animals";
 import { FLEET, isCarrier, shipAt, shipHearts } from "./carrier";
-import { RAIN_TIME, STEALTH, dodgeWord } from "./stealth";
+import { RAIN_TIME, STEALTH, cloaked, dodgeWord } from "./stealth";
 import { MOTO, dualWielding, isMoto } from "./moto";
 import { RIG } from "./bigrig";
 import { type Award, type ChallengeCompletion, type Progress, UNLOCKS, costOf, nextUnlock } from "./progress";
@@ -3778,6 +3778,17 @@ export function createHud(controls: Controls): Hud {
 
       // Special ability button (Mammoth Grenade / Lion Roar / Glide Fish Escort / Axolotl Healing Flag).
       const ability = me.def.ability;
+      // The Stealth Eagle showing itself, its cloak just off: each weapon that's loaded counts down to when it can fire.
+      const showing =
+        me.def.weapon === "gatling" && me.showT > 0 && me.out <= 0
+          ? {
+              look: `<small>READY IN</small><b>${(Math.ceil(me.showT * 10 - 1e-6) / 10).toFixed(1)}</b>`,
+              fill: (color: string) => {
+                const deg = Math.round((1 - me.showT / STEALTH.cloakShow) * 36) * 10;
+                return `conic-gradient(${color} ${deg}deg, #8fa3b8 ${deg}deg)`;
+              },
+            }
+          : undefined;
       const hasSpecial = Boolean(ability);
       const salvoReady = me.out <= 0 && turretLocked(me);
       specialBtn.style.display = hasSpecial ? "flex" : "none";
@@ -3872,7 +3883,9 @@ export function createHud(controls: Controls): Hud {
                       : ability === "launch"
                         ? "<small>LAUNCH</small>HELI"
                         : ability === "laser"
-                          ? me.lockHoldT > STEALTH.laserTap
+                          ? showing
+                            ? showing.look
+                            : me.lockHoldT > STEALTH.laserTap
                             ? me.lockTarget >= 0
                               ? "<small>LASER</small>LOCKING"
                               : "<small>LASER</small>SEEKING"
@@ -3884,7 +3897,8 @@ export function createHud(controls: Controls): Hud {
             ? Math.round((1 - Math.min(1, (left - (tune.grenadeVolley - 1 - loaded) * each) / each)) * 360)
             : Math.round((1 - Math.min(1, guard ? me.bladeMendT / tune.guardRegen : left / cdMax)) * 360);
         const stickFill = Math.round(Math.min(1, me.lockT / MOTO.stickTime) * 36) * 10;
-        paintBtn(specialBtn, stuckOn ? `conic-gradient(#a6d62e ${stickFill}deg, ${col} ${stickFill}deg)` : me.aaShots > 0 ? "#e8455b" : flaresOn ? "#ffb347" : ready ? col : `conic-gradient(${col} ${fill}deg, #8fa3b8 ${fill}deg)`);
+        const opening = ability === "laser" && ready ? showing?.fill(col) : undefined;
+        paintBtn(specialBtn, opening ? opening : stuckOn ? `conic-gradient(#a6d62e ${stickFill}deg, ${col} ${stickFill}deg)` : me.aaShots > 0 ? "#e8455b" : flaresOn ? "#ffb347" : ready ? col : `conic-gradient(${col} ${fill}deg, #8fa3b8 ${fill}deg)`);
         // Turret up and LOCKED on (or active flares): pulse the button.
         const lasing = ability === "laser" && me.out <= 0 && me.lockHoldT > STEALTH.laserTap;
         specialBtn.classList.toggle("salvo", salvoReady || flaresOn || stuckOn || (lasing && me.lockTarget >= 0));
@@ -3977,8 +3991,8 @@ export function createHud(controls: Controls): Hud {
             jumpLook = `<small>BOMBS</small>${STEALTH.rainBombs - gone} LEFT`;
             jumpBg = "#ff7a1a";
           } else {
-            jumpLook = left > 0 ? `<small>RAIN</small><b>${Math.ceil(left)}</b>` : "<small>BRING THE</small>RAIN";
-            jumpBg = left > 0 ? `conic-gradient(#e0601a ${loaded}deg, #8fa3b8 ${loaded}deg)` : "#e0601a";
+            jumpLook = left > 0 ? `<small>RAIN</small><b>${Math.ceil(left)}</b>` : (showing?.look ?? "<small>BRING THE</small>RAIN");
+            jumpBg = left > 0 ? `conic-gradient(#e0601a ${loaded}deg, #8fa3b8 ${loaded}deg)` : (showing?.fill("#e0601a") ?? "#e0601a");
           }
         } else if (me.def.special === "nuke") {
           // The Night Bat's bomb, with its knockouts toward the nuke; earned, the button is the nuke.
@@ -4044,6 +4058,15 @@ export function createHud(controls: Controls): Hud {
           const heat = Math.round(me.heat * 36) * 10;
           thrLook = me.overheat > 0 ? `<small>COOL</small><b>${Math.ceil(me.overheat)}</b>` : "<small>MINI</small>GUN";
           thrBg = me.overheat > 0 ? `conic-gradient(#e8455b ${heat}deg, #8fa3b8 ${heat}deg)` : heat > 0 ? `conic-gradient(#ffb347 ${heat}deg, #4a5468 ${heat}deg)` : "#4a5468";
+          // Its cloak, on the button that would end it: the last few seconds to it, on, and how long till the guns open.
+          const veil = me.out > 0 ? 0 : STEALTH.cloakAfter - me.quietT;
+          if (showing) {
+            thrLook = showing.look;
+            thrBg = showing.fill("#4a5468");
+          } else if (cloaked(me)) {
+            thrLook = "<small>CLOAKED</small>GUN";
+            thrBg = "#4f9fc4";
+          } else if (veil > 0 && veil <= 5 && heat <= 0) thrLook = `<small>CLOAK IN ${Math.ceil(veil)}</small>GUN`;
         } else if (me.def.weapon === "dualmg") {
           const heat = Math.round(me.heat * 36) * 10;
           thrLook = me.overheat > 0 ? `<small>COOL</small><b>${Math.ceil(me.overheat)}</b>` : "<small>DUAL</small>MG";
@@ -5728,7 +5751,8 @@ function drawMap(
   const off: Array<{ x: number; y: number; d: number }> = [];
   ctx.beginPath();
   for (const p of m.players) {
-    if (p.team === myTeam || p.out > 0) continue;
+    // (A cloaked rival isn't on it.)
+    if (p.team === myTeam || p.out > 0 || cloaked(p)) continue;
     const [px, py] = at(p.x, p.z);
     const d = me ? Math.hypot(p.x - me.x, p.z - me.z) : Infinity;
     if (px < -2 || py < -2 || px > w + 2 || py > h + 2) {

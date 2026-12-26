@@ -13,6 +13,11 @@
  * - BOMB is "Brings the Rain": the plane climbs, holds dead straight and walks ten little fat bombs down a line, each
  *   with a wider burst than the last. Then it's a minute before the bay is full again.
  *
+ * And it cloaks: after STEALTH.cloakAfter seconds in the air without fighting (firing, or being hit) it takes on the look
+ * of whatever is behind it and flies a little faster. Rivals can't lock on to it, mark it or be helped to aim at it, and
+ * CPU rivals only notice it right up close; what hits it still hurts. Reaching for a weapon drops the cloak, and for
+ * STEALTH.cloakShow seconds it's there to be seen before anything fires. So does a hit, or picking up a flag.
+ *
  * The run counts down on Player.nukeT, and the laser's lock rides on lockTarget, lockT and lockHoldT, so the online
  * messages, the sights and the warnings carry them as they do the other planes'.
  */
@@ -21,6 +26,7 @@ import { inWorld, surfaceHeight } from "./terrain";
 import { hitHull } from "./carrier";
 import {
   type Firecracker,
+  type Input,
   type Match,
   type Player,
   type Skill,
@@ -32,6 +38,7 @@ import {
   hitHealFlag,
   hitMiniFish,
   inSmoke,
+  useItem,
   pop,
   tune,
   wrapAngle,
@@ -108,6 +115,12 @@ export const STEALTH = {
   rainCoreDamage: 2,
   rainDamage: 1,
   rainTall: 4,
+  /** The cloak: how long it has to fly without fighting, how much faster it is then, and how long it shows before it can fire. */
+  cloakAfter: 10,
+  cloakPace: 1.15,
+  cloakShow: 1.2,
+  /** A CPU rival notices a cloaked one only this close (meters). */
+  cloakSpot: 9,
 };
 
 /** How long a run lasts from the doors opening to the doors shut. */
@@ -137,6 +150,116 @@ export function rainReach(k: number): number {
 /** Whether it's on a bombing run: it holds its heading and its height by itself until the last bomb is away. */
 export function raining(p: Player): boolean {
   return p.def.special === "rain" && p.nukeT > 0;
+}
+
+/* ------------------------------------------------- The cloak --------------------------------------------------- */
+
+/** Whether it's cloaked now. */
+export function cloaked(p: Player): boolean {
+  return p.quietT >= STEALTH.cloakAfter && p.out <= 0;
+}
+
+/** Nothing can lock on to `o` or help anyone aim at it: it's in a smoke screen, or cloaked. */
+export function hidden(m: Match, o: Player): boolean {
+  return cloaked(o) || inSmoke(m, o);
+}
+
+/** Whether CPU `p` can't tell where rival `o` is: it lost it in a dogfight, or it's cloaked and not right by it. */
+export function unseen(p: Player, o: Player): boolean {
+  return lostTrack(p, o.id) || (cloaked(o) && (o.x - p.x) ** 2 + (o.z - p.z) ** 2 > STEALTH.cloakSpot ** 2);
+}
+
+/** Reached for while it was cloaked, to go off once it has shown itself: LASER still held, LASER tapped, the rain, an item. */
+const WANT = { hold: 1, line: 2, rain: 4, item: 8 };
+
+/** Items that are an attack, so the cloak has to come off first. */
+const attacks = (item: Player["item"]): boolean => item === "triple" || item === "missile" || item === "lightning" || item === "blast";
+
+/** It's in a fight: the quiet starts over, and if it was cloaked it shows, with its weapons shut for cloakShow seconds. */
+export function breakCloak(m: Match, p: Player): void {
+  if (cloaked(p)) {
+    p.showT = STEALTH.cloakShow;
+    p.cloakWant = 0;
+    m.events.push({ kind: "cloak", x: p.x, y: p.y, z: p.z, player: p.id, on: false });
+  }
+  p.quietT = 0;
+}
+
+/** The cloak comes on: every CPU rival that wasn't right by it loses it. */
+function cloak(m: Match, p: Player): void {
+  p.quietT = STEALTH.cloakAfter;
+  p.spotT = -1e9;
+  for (const o of m.players) {
+    if (!o.cpu || o.team === p.team || !unseen(o, p)) continue;
+    const i = o.mind.aware.indexOf(p.id);
+    if (i >= 0) {
+      o.mind.aware.splice(i, 1);
+      o.mind.awareT.splice(i, 1);
+    }
+    if (o.foe === p.id) {
+      o.foe = -1;
+      o.firing = false;
+      o.thinkCd = 0;
+    }
+  }
+  m.events.push({ kind: "cloak", x: p.x, y: p.y, z: p.z, player: p.id, on: true });
+}
+
+/**
+ * One step of the cloak, before it moves and before anything fires. A guest runs this for its own plane too, so it speeds
+ * up and shows itself without waiting to hear from the host.
+ */
+export function stepCloak(m: Match, p: Player, input: Input, stunned: boolean): void {
+  p.showT = Math.max(0, p.showT - STEP);
+  if (p.showT < 1e-6) p.showT = 0;
+  const reaches =
+    !stunned &&
+    (((!!input.fire || input.throwPressed) && p.overheat <= 0) ||
+      (!!input.guard && p.specialCd <= 0) ||
+      (input.jump && !p.jumpWasHeld && p.bombCd <= 0) ||
+      (input.useItem && attacks(p.item)));
+  if (reaches || stunned || p.carrying >= 0 || p.lockHoldT > 0 || raining(p)) breakCloak(m, p);
+  else if (!cloaked(p)) {
+    p.quietT += STEP;
+    if (p.quietT >= STEALTH.cloakAfter - 1e-6) cloak(m, p);
+  }
+}
+
+/**
+ * Its weapons, once a step (`act`, so never in a guest's own guess). While it's showing itself they're shut: what was
+ * pressed is kept, and goes the moment they open.
+ */
+export function stepArms(m: Match, p: Player, input: Input, stunned: boolean, jumpEdge: boolean): void {
+  const guard = !stunned && !!input.guard;
+  if (p.showT > 0) {
+    if (guard) p.cloakWant |= WANT.hold;
+    else if (p.cloakWant & WANT.hold && !stunned) p.cloakWant = (p.cloakWant & ~WANT.hold) | WANT.line;
+    if (jumpEdge) p.cloakWant |= WANT.rain;
+    if (!stunned && input.useItem && attacks(p.item)) p.cloakWant |= WANT.item;
+    stepRain(m, p);
+    stepGatling(m, p, false);
+    return;
+  }
+  if (stunned) {
+    // A hit that stuns it holds the lock where it was, and whatever it was reaching for.
+    stepRain(m, p);
+    stepGatling(m, p, false);
+    return;
+  }
+  const want = p.cloakWant;
+  p.cloakWant = 0;
+  if (jumpEdge || want & WANT.rain) startRain(m, p);
+  stepRain(m, p);
+  stepGatling(m, p, !!input.fire || input.throwPressed);
+  // (Let go just as it finished showing, or before: that was a tap.)
+  if (want & (WANT.line | WANT.hold) && !guard && p.specialCd <= 0 && !raining(p)) burnGround(m, p);
+  else stepLaser(m, p, guard);
+  if (want & WANT.item && attacks(p.item)) useItem(m, p);
+}
+
+/** Whether an item it's pressing for has to wait for it to show itself first. */
+export function itemWaits(p: Player): boolean {
+  return p.showT > 0 && attacks(p.item);
 }
 
 /* ------------------------------------------------ The mini gun ------------------------------------------------- */
@@ -177,7 +300,7 @@ export function gunMark(m: Match, p: Player, kept = -1): Player | undefined {
   let best: Player | undefined;
   let bestScore = Infinity;
   for (const o of m.players) {
-    if (o.team === p.team || o.out > 0 || o.diving || lostTrack(p, o.id)) continue;
+    if (o.team === p.team || o.out > 0 || o.diving || cloaked(o) || lostTrack(p, o.id)) continue;
     const ox = o.x - p.x;
     const oz = o.z - p.z;
     const d = Math.hypot(ox, oz);
@@ -314,7 +437,7 @@ export function laserCandidate(m: Match, p: Player): Player | undefined {
   let best: Player | undefined;
   let bestScore = Infinity;
   for (const o of m.players) {
-    if (!canLase(p, o, STEALTH.laserCone, STEALTH.laserRange) || o.diving || inSmoke(m, o) || lostTrack(p, o.id)) continue;
+    if (!canLase(p, o, STEALTH.laserCone, STEALTH.laserRange) || o.diving || hidden(m, o) || lostTrack(p, o.id)) continue;
     const off = Math.abs(wrapAngle(Math.atan2(o.x - p.x, o.z - p.z) - p.heading));
     const score = (off / STEALTH.laserCone + Math.hypot(o.x - p.x, o.z - p.z) / STEALTH.laserRange) * (o.carrying >= 0 ? 0.6 : 1);
     if (score < bestScore) {
@@ -562,6 +685,13 @@ function along(m: Match, p: Player, near: number, far: number, half: number): Pl
 export function cpuGatling(m: Match, p: Player, sk: Skill, early = false): boolean {
   if (p.overheat > 0 || (sk.itemSmart && p.heat > 0.8) || raining(p)) return (p.firing = false);
   if (sk.itemSmart && !p.firing && p.heat > 0.35) return false;
+  // Cloaked, it has to show itself before it can fire: it does that on the way in, so it's ready as it comes into reach.
+  if (cloaked(p)) {
+    const foe = p.foe >= 0 ? m.players[p.foe] : undefined;
+    if (!foe || foe.team === p.team || foe.out > 0 || foe.diving || unseen(p, foe) || hidden(m, foe)) return (p.firing = false);
+    const off = Math.abs(wrapAngle(Math.atan2(foe.x - p.x, foe.z - p.z) - p.heading));
+    return off < 0.5 && Math.hypot(foe.x - p.x, foe.z - p.z) < gunReach(p) + p.speed * STEALTH.cloakShow * 0.6;
+  }
   const o = gunMark(m, p, p.foe);
   if (!o || o.stun > 0 || (early && !o.cpu && o.def.weapon === "belly")) return (p.firing = false);
   const s = gunSights(m, p, o);
@@ -596,6 +726,8 @@ export function cpuGunClimb(m: Match, p: Player): number | undefined {
 /** Whether a CPU pilot holds LASER this step: down for a rival worth it, up again quickly for a row of them. */
 export function cpuLaser(m: Match, p: Player, sk: Skill): boolean {
   if (p.specialCd > 0 || raining(p) || p.stun > 0) return false;
+  // Showing itself, with LASER down: it keeps it down.
+  if (p.cloakWant & WANT.hold) return true;
   if (p.lockHoldT > 0) {
     if (p.lockTarget >= 0) return true;
     if (p.lockHoldT <= STEALTH.laserTap) return along(m, p, STEALTH.lineNear, STEALTH.lineNear + STEALTH.lineLength, STEALTH.lineHalf + 0.6).length < 2;
@@ -614,7 +746,9 @@ export function cpuLaser(m: Match, p: Player, sk: Skill): boolean {
 /** Whether a CPU pilot brings the rain now: several rivals down the strip ahead, or one with a flag when it's had it a while. */
 export function cpuRain(m: Match, p: Player, sk: Skill): boolean {
   if (p.bombCd > 0 || p.stun > 0 || p.nukeT > 0) return false;
-  const under = along(m, p, 6, 48, 4.5);
+  // Cloaked, the doors only open once it has shown itself, that much further on.
+  const on = cloaked(p) ? p.speed * STEALTH.cloakShow : 0;
+  const under = along(m, p, 6 + on, 48 + on, 4.5);
   let worth = under.length;
   for (const o of under) if (o.carrying >= 0) worth += 1;
   if (m.stryker && m.stryker.active && m.stryker.team !== p.team) {

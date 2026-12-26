@@ -16,6 +16,7 @@
  */
 import { type AnimalDef, flies, isHeli } from "./animals";
 import type { Match, Player } from "./sim";
+import { cloaked } from "./stealth";
 
 export const DOGFIGHT = {
   /** A CPU flyer after you within this many meters is on your tail, and close enough for a stunt to shake it. */
@@ -208,7 +209,7 @@ export function prey(m: Match, p: Player): Player | undefined {
   let best: Player | undefined;
   let bestScore = Infinity;
   m.spatial.forEachNear(m.players, p.x, p.z, DOGFIGHT.preyRange + 1, (o) => {
-    if (o.team === p.team || o.out > 0 || !flies(o.def)) return;
+    if (o.team === p.team || o.out > 0 || !flies(o.def) || cloaked(o)) return;
     const d = Math.hypot(o.x - p.x, o.z - p.z);
     if (d > DOGFIGHT.preyRange || d < 0.5) return;
     const off = Math.abs(wrap(Math.atan2(o.x - p.x, o.z - p.z) - p.heading));
@@ -409,7 +410,7 @@ export type Side = "tail" | "left" | "right" | "ahead";
 
 /** Which side of `p` rival flyer `o` is on, if it's close by and pointed at them. */
 function bearsDown(o: Player, p: Player): { side: Side; d: number } | undefined {
-  if (o.team === p.team || o.out > 0 || o.stun > 0 || !flies(o.def) || lostTrack(o, p.id)) return undefined;
+  if (o.team === p.team || o.out > 0 || o.stun > 0 || !flies(o.def) || cloaked(o) || lostTrack(o, p.id)) return undefined;
   const dx = p.x - o.x;
   const dz = p.z - o.z;
   const d = Math.hypot(dx, dz);

@@ -30,7 +30,9 @@ import { mulberry32, type RNG } from "./rng";
 import {
   type BurnLine,
   STEALTH,
+  breakCloak,
   burnEscape,
+  cloaked,
   cpuDodgesLaser,
   cpuGatling,
   cpuGunClimb,
@@ -38,15 +40,16 @@ import {
   cpuRain,
   gatherLasers,
   heliEvades,
+  hidden,
+  itemWaits,
   jink,
   markEvade,
   rainBlast,
   raining,
-  startRain,
+  stepArms,
   stepBurns,
-  stepGatling,
-  stepLaser,
-  stepRain,
+  stepCloak,
+  unseen,
 } from "./stealth";
 import { type NemesisState, REVENGE_BURST_MULT, REVENGE_BURST_TIME, createNemesisState, recordNemesisKo, resetNemesisState } from "./nemesis";
 import {
@@ -1001,6 +1004,13 @@ export interface Player {
   evadeAt: number;
   climbWay: number;
   laserPlan: number;
+  /**
+   * The Stealth Eagle's cloak (see stealth.ts): how long it has flown without fighting (cloaked from cloakAfter seconds
+   * on), how long it still has to show itself before it can fire, and what was pressed for meanwhile.
+   */
+  quietT: number;
+  showT: number;
+  cloakWant: number;
   /** Flyers: seconds until the bomb (the Glide Fish: its missiles) is loaded; below 0, how long it has sat ready. */
   bombCd: number;
   /** Knockouts in a row without being knocked out, the best run this match, and the run of quick ones (multi KO). */
@@ -1575,6 +1585,8 @@ export type SimEvent =
   | { kind: "laserLine"; x: number; z: number; tx: number; tz: number; player: number }
   | { kind: "rain"; x: number; y: number; z: number; player: number; h: number }
   | { kind: "rainDrop"; x: number; y: number; z: number; player: number; n: number }
+  /** The Stealth Eagle's cloak comes on, or off. */
+  | { kind: "cloak"; x: number; y: number; z: number; player: number; on: boolean }
   | { kind: "nuke"; x: number; y: number; z: number; player: number }
   /** The Jet Raven fired its missile, homing on `target` (-1: fired straight). */
   | { kind: "jetMissile"; x: number; y: number; z: number; player: number; target: number; salvo?: boolean }
@@ -2456,6 +2468,9 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     evadeAt: -99,
     climbWay: 0,
     laserPlan: 0,
+    quietT: 0,
+    showT: 0,
+    cloakWant: 0,
     bombCd: 0,
     streak: 0,
     bestStreak: 0,
@@ -2676,6 +2691,7 @@ export function setAnimal(p: Player, animalId: string): void {
     p.snipeN = 0;
     p.tiltT = 0;
     p.nukeT = 0;
+    p.quietT = p.showT = p.cloakWant = 0;
     p.alt = Math.max(p.alt, cruiseOf(def, 0));
     p.lockTarget = -1;
     p.lockT = 0;
@@ -3140,7 +3156,8 @@ function speedFor(m: Match, p: Player): number {
   const revenge = p.revengeBuffT > 0 ? REVENGE_BURST_MULT : 1;
   const carrierSprint = p.carrierSprintT > 0 ? 1.42 : 1;
   const horde = m.mode === "horde" && p.team === 1 ? tune.hordeEnemySpeed : 1;
-  const boost = (p.turboT > 0 ? tune.turboBoost : 1) * (p.starT > 0 ? tune.starBoost : 1) * hop * glideDive * crown * revenge * carrierSprint * horde;
+  const quiet = cloaked(p) ? STEALTH.cloakPace : 1;
+  const boost = (p.turboT > 0 ? tune.turboBoost : 1) * (p.starT > 0 ? tune.starBoost : 1) * hop * glideDive * crown * revenge * carrierSprint * horde * quiet;
   if (p.leaping && p.medium !== "water") return tune.leapSpeed * boost;
   if (p.medium === "air" || flies(p.def)) return p.def.airSpeed * boost;
   if (p.medium === "water") {
@@ -3241,6 +3258,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   p.netT = p.stun > 0 ? Math.max(0, Math.min(p.stun, p.netT - STEP)) : 0;
   p.tipT = p.stun > 0 ? Math.max(0, Math.min(p.stun, p.tipT - STEP)) : 0;
   p.aimAssist = !!input.aim;
+  if (p.def.weapon === "gatling") stepCloak(m, p, input, stunned);
   // The Stealth Eagle on its bombing run flies dead straight by itself till the last bomb is away.
   const onRun = raining(p);
   if (onRun) input = { ...input, dirX: Math.sin(p.heading), dirZ: Math.cos(p.heading), climb: 0, back: false, boost: false, roll: 0, loop: false };
@@ -3487,12 +3505,8 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
         // The Shark Carrier's aircraft: held, it flies them home.
         stepRecall(m, p, jumpDown);
         if (p.craft === 0) return;
-      } else if (p.def.special === "rain") {
-        // Stealth Eagle: a press Brings the Rain, and each bomb goes when it's due.
-        if (jumpEdge) startRain(m, p);
-        stepRain(m, p);
-      } else if (jumpEdge) {
-        // Any other flyer has a plain bomb; the Bat's is a nuke once it has earned one.
+      } else if (jumpEdge && p.def.special !== "rain") {
+        // Any other flyer has a plain bomb; the Bat's is a nuke once it has earned one. (The Eagle's: see stepArms.)
         if (nukeReady(m, p)) startNuke(m, p);
         else dropBomb(m, p);
       }
@@ -3501,7 +3515,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     p.diveWasHeld = diveDown;
     if (act) {
       if (p.def.weapon === "net") stepNet(m, p, !stunned && !!input.fire, !stunned && input.throwPressed, stunned);
-      else if (p.def.weapon === "gatling") stepGatling(m, p, !stunned && (!!input.fire || input.throwPressed));
+      else if (p.def.weapon === "gatling") stepArms(m, p, input, stunned, jumpEdge);
       else if (p.def.weapon === "minigun") stepMinigun(m, p, !stunned && (!!input.fire || input.throwPressed), clamp(input.climb ?? 0, -1, 1));
       else if (p.def.weapon === "dualmg") stepDualMg(m, p, !stunned && (!!input.fire || input.throwPressed), clamp(input.climb ?? 0, -1, 1));
       else if (p.def.weapon === "rockets") stepRockets(m, p, !stunned && (!!input.fire || input.throwPressed), clamp(input.climb ?? 0, -1, 1));
@@ -3546,8 +3560,6 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     else throwFire(m, p);
   }
   // Character special ability (Grenade launcher / Lion Roar / Glide Fish Escort / Axolotl Healing Flag / AA Turret / Flares & Chaff)
-  // Stealth Eagle: LASER held locks on, tapped burns the ground. A hit that stuns it holds the lock where it was.
-  if (p.def.ability === "laser" && !stunned) stepLaser(m, p, !!input.guard);
   if (!stunned && !p.diving && input.special && specialReady(p)) {
     if (p.def.ability === "grenade") fireGrenade(m, p, input.specialOne ? 1 : grenadesLeft(p));
     else if (p.def.ability === "shieldbash") startShieldBash(m, p);
@@ -3563,7 +3575,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   if (!stunned && p.def.ability === "flares" && p.specialCd <= 0 && p.flareT <= 0 && threatenedByMissile(m, p)) {
     deployFlares(m, p);
   }
-  if (!stunned && input.useItem && p.item) useItem(m, p);
+  if (!stunned && input.useItem && p.item && !itemWaits(p)) useItem(m, p);
   if (!stunned && input.plant && p.medic) plantRespawn(m, p);
   if (!stunned && input.tower && m.mode === "conquest") deployTower(m, p);
   if (!stunned && input.carrierSprint && p.carrying >= 0 && p.carrierSprintCd <= 0) {
@@ -4378,7 +4390,7 @@ function gunTarget(m: Match, p: Player, speed: number): [number, number, number,
   let bestScore = Infinity;
   m.spatial.forEachNear(m.players, p.x, p.z, reach + 2, (o) => {
     // Skip anyone the confetti would only bounce off.
-    if (o.team === p.team || o.out > 0 || o.diving || o.stun > 0 || protectedFrom(o)) return;
+    if (o.team === p.team || o.out > 0 || o.diving || o.stun > 0 || cloaked(o) || protectedFrom(o)) return;
     const ox = o.x - p.x;
     const oz = o.z - p.z;
     const od = Math.hypot(ox, oz);
@@ -4487,7 +4499,7 @@ function ravenAim(m: Match, p: Player, speed: number): [number, number, number] 
   let best: [number, number, number] | null = null;
   let bestScore = Infinity;
   m.spatial.forEachNear(m.players, p.x, p.z, reach + 2, (o) => {
-    if (o.team === p.team || o.out > 0 || o.diving) return;
+    if (o.team === p.team || o.out > 0 || o.diving || cloaked(o)) return;
     const ox = o.x - p.x;
     const oz = o.z - p.z;
     const od = Math.hypot(ox, oz);
@@ -4584,7 +4596,7 @@ function dualMgAim(m: Match, p: Player, speed: number): [number, number, number]
   let best: [number, number, number] | null = null;
   let bestScore = Infinity;
   m.spatial.forEachNear(m.players, p.x, p.z, reach + 2, (o) => {
-    if (o.team === p.team || o.out > 0 || o.diving) return;
+    if (o.team === p.team || o.out > 0 || o.diving || cloaked(o)) return;
     const ox = o.x - p.x;
     const oz = o.z - p.z;
     const od = Math.hypot(ox, oz);
@@ -4657,7 +4669,7 @@ function shootRocket(m: Match, p: Player, climb: number, side: number): void {
   let bestScore = Infinity;
   const reach = 38;
   for (const o of queryPlayers(m, p.x, p.z, reach)) {
-    if (o.team === p.team || o.out > 0 || o.diving) continue;
+    if (o.team === p.team || o.out > 0 || o.diving || cloaked(o)) continue;
     const ox = o.x - p.x;
     const oz = o.z - p.z;
     const od = Math.hypot(ox, oz);
@@ -4977,7 +4989,7 @@ export function bellyTarget(m: Match, p: Player): [number, number, number] | nul
     best = [x + vx * t, y, z + vz * t];
   };
   m.spatial.forEachNear(m.players, p.x, p.z, reach + 2, (o) => {
-    if (o.team === p.team || o.out > 0 || o.diving || protectedFrom(o)) return;
+    if (o.team === p.team || o.out > 0 || o.diving || cloaked(o) || protectedFrom(o)) return;
     look(o.x, o.y + 0.9, o.z, o.sx + o.kx, o.sz + o.kz, o.carrying >= 0 ? 0.6 : 1);
   });
   if (m.stryker && m.stryker.active && m.stryker.team !== p.team) look(m.stryker.x, m.stryker.y + 1.6, m.stryker.z, 0, 0, 1.3);
@@ -5083,7 +5095,7 @@ export function snipeSights(m: Match, p: Player, side: number): Player[] {
     const s = side || (yaw < 0 ? -1 : 1);
     const pitch = Math.atan2(o.y + 0.9 - y, d);
     if (Math.abs(wrapAngle(yaw - (s * Math.PI) / 2)) > tune.snipeArc || pitch < -tune.snipeSteep || pitch > -tune.snipeShallow) continue;
-    if (inSmoke(m, o) || hillBetween(p, o)) continue;
+    if (hidden(m, o) || hillBetween(p, o)) continue;
     seen.push({ o, d });
   }
   return seen.sort((a, b) => a.d - b.d || a.o.id - b.o.id).map((s) => s.o);
@@ -5374,7 +5386,7 @@ export function sniperTarget(m: Match, p: Player): { target: Player; x: number; 
     const od = Math.hypot(ox, oz);
     if (od > tune.sniperRange || od < 1) continue;
     const off = sniperOff(p, mx, my, mz, o.x, o.y + 0.9, o.z);
-    if (off >= bestOff || inSmoke(m, o)) continue;
+    if (off >= bestOff || hidden(m, o)) continue;
     bestOff = off;
     const t = Math.hypot(o.x - mx, o.y + 0.9 - my, o.z - mz) / tune.sniperSpeed;
     best = { target: o, x: o.x + (o.sx + o.kx) * t, y: o.y + 0.9 + (o.onSurface ? 0 : o.vy * t), z: o.z + (o.sz + o.kz) * t };
@@ -5510,7 +5522,7 @@ export function closeGunTarget(m: Match, p: Player): Player | undefined {
     const dy = o.y - p.y;
     if (dy < -tune.closeGunDown || dy > tune.closeGunUp) continue;
     const d = Math.hypot(o.x - p.x, o.z - p.z);
-    if (d > range || inSmoke(m, o)) continue;
+    if (d > range || hidden(m, o)) continue;
     if (tune.closeGunArc < Math.PI && Math.abs(wrapAngle(Math.atan2(o.x - p.x, o.z - p.z) - p.heading)) > tune.closeGunArc) continue;
     const score = d * (o.carrying >= 0 ? 0.5 : 1) * (o.id === p.closeTarget ? 0.7 : 1);
     if (score < bestScore) {
@@ -5552,7 +5564,7 @@ function airTarget(m: Match, p: Player, o: Player, range: number): boolean {
   if (o.medium !== "air" && !flies(o.def)) return false;
   const dx = o.x - p.x;
   const dz = o.z - p.z;
-  return dx * dx + dz * dz <= range * range && !inSmoke(m, o);
+  return dx * dx + dz * dz <= range * range && !hidden(m, o);
 }
 
 /**
@@ -5681,7 +5693,7 @@ export function evading(p: Player): boolean {
 
 /** Can the Jet Raven `p` keep (or take) a lock on `o`, within `cone` radians of its nose? */
 function lockable(m: Match, p: Player, o: Player, cone: number, range: number): boolean {
-  if (o.team === p.team || o.out > 0 || o.diving || inSmoke(m, o) || evading(o) || lostTrack(p, o.id)) return false;
+  if (o.team === p.team || o.out > 0 || o.diving || hidden(m, o) || evading(o) || unseen(p, o)) return false;
   const ox = o.x - p.x;
   const oz = o.z - p.z;
   if (ox * ox + oz * oz > range * range) return false;
@@ -5775,7 +5787,7 @@ function fireJetMissile(m: Match, p: Player, target: number, pitch: number): voi
 function stepJetMissile(m: Match, f: Firecracker): boolean {
   const t = f.homing !== undefined && f.homing >= 0 ? m.players[f.homing] : undefined;
   // Smoke (or a knock out, a dive, a barrel roll or a loop) shakes it off: it flies on straight.
-  if (t && (t.out > 0 || t.diving || inSmoke(m, t) || evading(t))) {
+  if (t && (t.out > 0 || t.diving || hidden(m, t) || evading(t))) {
     if (evading(t)) f.dodged = t.id;
     f.homing = -2;
   }
@@ -6228,7 +6240,7 @@ export function grenadeAim(m: Match, p: Player): [number, number, number] {
   let best: Player | undefined;
   let bestD = tune.grenadeRange;
   for (const o of queryPlayers(m, p.x, p.z, tune.grenadeRange + 1)) {
-    if (o.team === p.team || o.out > 0 || o.diving || inSmoke(m, o)) continue;
+    if (o.team === p.team || o.out > 0 || o.diving || hidden(m, o)) continue;
     // Flyers up high are out of reach of a lob.
     if (o.y - p.y > 4) continue;
     const dx = o.x - p.x;
@@ -6475,7 +6487,7 @@ export function aimTarget(m: Match, p: Player): { target: Player; heading: numbe
   let best: { target: Player; heading: number } | null = null;
   let bestScore = Infinity;
   for (const o of queryPlayers(m, p.x, p.z, tune.aimRange)) {
-    if (o.team === p.team || o.out > 0 || o.diving || o.id === p.id) continue;
+    if (o.team === p.team || o.out > 0 || o.diving || cloaked(o) || o.id === p.id) continue;
     const d = Math.hypot(o.x - p.x, o.z - p.z);
     if (d > tune.aimRange || d < 0.5 || Math.abs(o.y - p.y) > 5) continue;
     // Lead: where they'll be when the throw arrives.
@@ -6717,7 +6729,7 @@ function steerMissile(m: Match, f: Firecracker): void {
     f.homing = -2;
     return;
   }
-  if (!t || t.out > 0 || t.stun > 0 || t.diving || inSmoke(m, t)) {
+  if (!t || t.out > 0 || t.stun > 0 || t.diving || hidden(m, t)) {
     t = missileTarget(m, f.team, f.x, f.z, Math.atan2(f.vx, f.vz), [], f.maxRange ?? 45);
     f.homing = t ? t.id : -2;
   }
@@ -6738,7 +6750,7 @@ function missileTarget(m: Match, team: Team, x: number, z: number, heading: numb
   for (const o of pool) {
     if (o.team === team || o.out > 0 || o.stun > 0 || o.diving || evading(o) || skip.includes(o.id)) continue;
     const d = Math.hypot(o.x - x, o.z - z);
-    if (d > range || inSmoke(m, o)) continue;
+    if (d > range || hidden(m, o)) continue;
     const ahead = Math.cos(wrapAngle(Math.atan2(o.x - x, o.z - z) - heading));
     const score = d * (1.6 - ahead * 0.6) * (o.carrying >= 0 ? 0.4 : 1);
     if (score < bestScore) {
@@ -6871,7 +6883,7 @@ function seekConfetti(m: Match, f: Firecracker, rate = tune.confettiSeek): void 
 /** Fly a helicopter capture net one step: locked nets home in 3D (shaken by smoke/dive/roll/loop); unlocked nets arc gently. */
 function stepNetProjectile(m: Match, f: Firecracker): boolean {
   const t = f.homing !== undefined && f.homing >= 0 ? m.players[f.homing] : undefined;
-  if (t && (t.out > 0 || t.diving || inSmoke(m, t) || evading(t))) {
+  if (t && (t.out > 0 || t.diving || hidden(m, t) || evading(t))) {
     if (evading(t)) f.dodged = t.id;
     f.homing = -2;
   } else if (t) {
@@ -7348,6 +7360,7 @@ export function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number,
   }
 
   p.hp = Math.max(0, Math.round((p.hp - dmg) * 2) / 2);
+  if (p.def.weapon === "gatling") breakCloak(m, p);
   if (p.craft <= 0) p.healCd = m.mode === "horde" && p.team === 0 ? tune.healTime * tune.hordeHealSlow : tune.healTime;
   const len = Math.hypot(dirX, dirZ) || 1;
   const t = p.def.toughness;
@@ -7617,6 +7630,7 @@ function respawn(m: Match, p: Player): void {
   // Knocked out on the way up with its nuke still aboard, it gets it back.
   if (p.nukeT > tune.nukeRun - tune.nukeDropAt) p.nukeKills = tune.nukeKills;
   p.nukeT = p.tiltT = p.snipeN = 0;
+  p.quietT = p.showT = p.cloakWant = 0;
   p.stings = 0;
   p.stingT = 0;
   p.smgBurst = 0;
@@ -8485,7 +8499,7 @@ function strykerGoal(m: Match, s: StrykerState): [number, number, number] {
   let nearFoe: Player | undefined;
   let nearD = Infinity;
   for (const p of m.players) {
-    if (p.team === s.team || p.out > 0 || p.diving) continue;
+    if (p.team === s.team || p.out > 0 || p.diving || cloaked(p)) continue;
     const d = Math.hypot(p.x - s.x, p.z - s.z);
     if (d < nearD) {
       nearD = d;
@@ -8555,7 +8569,7 @@ export function damageStrykerAt(m: Match, x: number, z: number, r: number, byTea
 
 /** Check if a player is a valid target for the Stryker's lock-on scanner. */
 function strykerCanSee(m: Match, s: StrykerState, p: Player | undefined, range: number): p is Player {
-  if (!p || p.team === s.team || p.out > 0 || p.diving || inSmoke(m, p)) return false;
+  if (!p || p.team === s.team || p.out > 0 || p.diving || hidden(m, p)) return false;
   const dx = p.x - s.x;
   const dz = p.z - s.z;
   return dx * dx + dz * dz <= range * range;
@@ -8941,7 +8955,7 @@ export function giveItem(p: Player, item: ItemKind): void {
   p.itemHeld = 0;
 }
 
-function useItem(m: Match, p: Player): void {
+export function useItem(m: Match, p: Player): void {
   const item = p.item!;
   p.item = null;
   p.itemHeld = 0;
@@ -10038,7 +10052,7 @@ function cpuInput(m: Match, p: Player): Input {
     const scanR = Math.max(attackRange, 16) + 2;
     if (p.throwCd <= 0) {
       m.spatial.forEachNear(m.players, p.x, p.z, scanR, (o) => {
-        if (o.team === p.team || o.out > 0 || o.stun > 0 || o.diving) return;
+        if (o.team === p.team || o.out > 0 || o.stun > 0 || o.diving || unseen(p, o)) return;
         const ox = o.x - p.x;
         const oz = o.z - p.z;
         const od = Math.hypot(ox, oz);
@@ -10074,7 +10088,7 @@ function cpuInput(m: Match, p: Player): Input {
     const specUrge = useNet ? tOut[TOUT.SPECIAL_URGE] * netScale : 0;
     if (p.specialCd <= 0 && p.def.ability) {
       m.spatial.forEachNear(m.players, p.x, p.z, scanR, (o) => {
-        if (o.team === p.team || o.out > 0 || o.stun > 0 || o.diving) return;
+        if (o.team === p.team || o.out > 0 || o.stun > 0 || o.diving || unseen(p, o)) return;
         const od = Math.hypot(o.x - p.x, o.z - p.z);
         if (p.def.ability === "grenade" && od <= tune.grenadeRange - 1 && od > 3 && o.y - p.y < 4) {
           // A rival out ahead in lobbing range: one over the top at them.
@@ -10168,7 +10182,7 @@ function cpuInput(m: Match, p: Player): Input {
   }
   if (p.def.smoke && p.bombCd <= 0 && cpuWantsSmoke(m, p) && m.rng() < clamp(0.2 + specUrgeFly * 0.14, 0.06, 0.42)) bomb = true;
   if (p.def.ability === "aaturret" && p.specialCd <= 0 && p.aaShots <= 0 && m.rng() < clamp(0.08 + specUrgeFly * 0.06, 0.03, 0.18)) {
-    special = queryPlayers(m, p.x, p.z, tune.aaRange * 0.85).some((o) => o.team !== p.team && o.out <= 0 && (o.medium === "air" || flies(o.def)));
+    special = queryPlayers(m, p.x, p.z, tune.aaRange * 0.85).some((o) => o.team !== p.team && o.out <= 0 && !cloaked(o) && (o.medium === "air" || flies(o.def)));
   }
   // Locked on to a flyer running a flag (and now and then to any), it lets the whole SALVO go.
   if (turretLocked(p) && (m.players[p.lockTarget].carrying >= 0 || (p.aaShots >= 2 && mindRand(p.mind) < 0.004))) special = true;
@@ -10361,7 +10375,7 @@ function cpuSnipeTarget(m: Match, p: Player): Player | undefined {
   if (m.mode === "conquest" && brain.pushCf !== undefined && brain.pushCf >= 0 && p.goalTag.endsWith(`_${brain.pushCf}`)) return undefined;
   const reach = tune.sniperRange * 0.55;
   const ok = (o: Player | undefined): o is Player =>
-    !!o && o.team !== p.team && o.out <= 0 && !o.diving && Math.hypot(o.x - p.x, o.z - p.z) < reach && !inSmoke(m, o);
+    !!o && o.team !== p.team && o.out <= 0 && !o.diving && Math.hypot(o.x - p.x, o.z - p.z) < reach && !hidden(m, o);
   const foe = p.foe >= 0 ? m.players[p.foe] : undefined;
   if (ok(foe)) return foe;
   let best: Player | undefined;
@@ -10415,7 +10429,7 @@ function cpuBoost(m: Match, p: Player, sk: Skill, dx: number, dz: number, hurry 
 function cpuTailed(m: Match, p: Player, reach: number): boolean {
   let tail = false;
   m.spatial.forEachNear(m.players, p.x, p.z, reach + 1, (o) => {
-    if (o.team === p.team || o.out > 0 || !flies(o.def) || Math.abs(o.y - p.y) > 3) return;
+    if (o.team === p.team || o.out > 0 || !flies(o.def) || unseen(p, o) || Math.abs(o.y - p.y) > 3) return;
     const rx = p.x - o.x;
     const rz = p.z - o.z;
     const d = Math.hypot(rx, rz);
@@ -10439,7 +10453,7 @@ function cpuLoop(m: Match, p: Player, sk: Skill): boolean {
   let tail = false;
   let chaser = -1;
   m.spatial.forEachNear(m.players, p.x, p.z, 12, (o) => {
-    if (o.team === p.team || o.out > 0 || !flies(o.def) || Math.abs(o.y - p.y) > 3) return;
+    if (o.team === p.team || o.out > 0 || !flies(o.def) || unseen(p, o) || Math.abs(o.y - p.y) > 3) return;
     const rx = p.x - o.x;
     const rz = p.z - o.z;
     const d = Math.hypot(rx, rz);
@@ -10730,7 +10744,7 @@ function cpuGun(m: Match, p: Player, sk: Skill, early = false): boolean {
   const range = mini ? 26 : 15;
   const below = mini ? clamp(p.alt + 1, 4, 12) : clamp(p.alt, 3, 8);
   m.spatial.forEachNear(m.players, p.x, p.z, range + 1, (o) => {
-    if (o.team === p.team || o.stun > 0 || o.diving || o.out > 0 || lostTrack(p, o.id)) return;
+    if (o.team === p.team || o.stun > 0 || o.diving || o.out > 0 || unseen(p, o)) return;
     if (Math.abs(o.x - p.x) > range || Math.abs(o.z - p.z) > range) return;
     const od = Math.hypot(o.x - p.x, o.z - p.z);
     if (od > range || od < 0.8 || o.y > p.y + 1.5 || o.y < p.y - below) return;
@@ -10860,7 +10874,7 @@ function rocketMark(m: Match, p: Player, sk: Skill): boolean {
   }
   let found = false;
   m.spatial.forEachNear(m.players, p.x, p.z, 34, (o) => {
-    if (o.team === p.team || o.stun > 0 || o.diving || o.out > 0 || o.y > p.y + 1.5 || lostTrack(p, o.id)) return;
+    if (o.team === p.team || o.stun > 0 || o.diving || o.out > 0 || o.y > p.y + 1.5 || unseen(p, o)) return;
     const od = Math.hypot(o.x - p.x, o.z - p.z);
     if (od < 5 || od > 34) return;
     if (Math.abs(wrapAngle(Math.atan2(o.x - p.x, o.z - p.z) - p.heading)) > (sk.itemSmart ? 0.32 : 0.42)) return;
@@ -10878,7 +10892,7 @@ function cpuMissiles(m: Match, p: Player, sk: Skill): boolean {
   let n = 0;
   let prize = false;
   m.spatial.forEachNear(m.players, p.x, p.z, 33, (o) => {
-    if (o.team === p.team || o.stun > 0 || o.diving || o.out > 0 || lostTrack(p, o.id)) return;
+    if (o.team === p.team || o.stun > 0 || o.diving || o.out > 0 || unseen(p, o)) return;
     if (Math.abs(o.x - p.x) > 32 || Math.abs(o.z - p.z) > 32) return;
     const d = Math.hypot(o.x - p.x, o.z - p.z);
     if (d > 32) return;
@@ -11047,7 +11061,7 @@ function cpuWantsItem(m: Match, p: Player, goalDist: number): boolean {
 function countEnemies(m: Match, p: Player, r: number): number {
   let n = 0;
   m.spatial.forEachNear(m.players, p.x, p.z, r + 1, (o) => {
-    if (o.team === p.team || o.out > 0 || o.stun > 0 || o.diving || Math.abs(o.x - p.x) >= r || Math.abs(o.z - p.z) >= r) return;
+    if (o.team === p.team || o.out > 0 || o.stun > 0 || o.diving || unseen(p, o) || Math.abs(o.x - p.x) >= r || Math.abs(o.z - p.z) >= r) return;
     if (Math.hypot(o.x - p.x, o.z - p.z) < r) n++;
   });
   return n;
@@ -11882,7 +11896,7 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
   const enemyPool = m.spatial.active ? queryPlayers(m, p.x, p.z, 55 * s) : m.players;
   const around = enemyPool.filter((o) => o.team !== p.team && (m.mode === "deathmatch" ? o.stun < 2 : o.stun <= 0) && o.out <= 0);
   // Only the rivals it knows are there: seen, heard, been hit by or told about. (Horde waves just come on.)
-  const enemies = m.mode === "horde" && p.team === 1 ? around.filter((o) => !lostTrack(p, o.id)) : noticeRivals(m, p, sk, around);
+  const enemies = m.mode === "horde" && p.team === 1 ? around.filter((o) => !unseen(p, o)) : noticeRivals(m, p, sk, around);
 
   // Independent per-bot tactical re-evaluation on its own staggered timer
   if (p.mind.intentTimer <= 0) {
@@ -12314,7 +12328,7 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
       rival &&
       !wet(m, rival.x, rival.z) &&
       !waterNear(m, rival.x, rival.z, 14);
-    if (rival && !lostTrack(p, rival.id) && !drySwimmerSkip && rival.team !== p.team && rival.out <= 0 && rival.stun <= 0 && near(rival) < vendettaRange && shared(rival, 2)) {
+    if (rival && !unseen(p, rival) && !drySwimmerSkip && rival.team !== p.team && rival.out <= 0 && rival.stun <= 0 && near(rival) < vendettaRange && shared(rival, 2)) {
       const vScore = (m.mode === "conquest" ? 78 : 66) + p.mind.aggression * 10 - far(rival) * 1.6;
       add("vendetta", vScore, ...fightAt(rival), rival.id);
     }
@@ -12323,7 +12337,7 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
   // A person it has history with: for a minute or so it goes looking for them, further afield than a plain grudge.
   if (p.mind.nemesisT > 0 && !p.medic) {
     const o = m.players[p.mind.beefId];
-    if (o && !lostTrack(p, o.id) && o.team !== p.team && o.out <= 0 && near(o) < 90 * s) {
+    if (o && !unseen(p, o) && o.team !== p.team && o.out <= 0 && near(o) < 90 * s) {
       const seen = enemies.includes(o);
       // In sight it squares up to them; otherwise it heads over their way, each from its own side.
       const [x, z] = seen ? fightAt(o) : [o.x + Math.sin(p.mind.wanderAngle) * 8, o.z + Math.cos(p.mind.wanderAngle) * 8];
@@ -12610,7 +12624,7 @@ function noticeRivals(m: Match, p: Player, sk: Skill, rivals: Player[]): Player[
   const seenD: number[] = [];
   const known: Player[] = [];
   for (const o of rivals) {
-    if (lostTrack(p, o.id)) continue;
+    if (unseen(p, o)) continue;
     const dx = o.x - p.x;
     const dz = o.z - p.z;
     const d = Math.hypot(dx, dz) || 0.01;

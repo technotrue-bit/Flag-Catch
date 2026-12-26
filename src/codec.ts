@@ -39,6 +39,7 @@ import {
   playerBits,
 } from "./net/snap";
 import { atMoorings } from "./carrier";
+import { STEALTH } from "./stealth";
 import { WORLD_HALF_X, WORLD_HALF_Z } from "./terrain";
 import type { WeatherKind, WeatherState } from "./weather";
 import { WORLDS } from "./worlds";
@@ -524,6 +525,9 @@ function writeMeRecord(w: BinWriter, p: Player): void {
   // The Dash Panther's pistols (v11): rounds in each, and how long till they're loaded, in steps.
   w.u8(p.clipA | (p.clipB << 4));
   w.u8(Math.round(p.reloadT / STEP));
+  // The Stealth Eagle's cloak (v12): how long it has flown quietly (a full cloakAfter is cloaked), and how long it still shows itself.
+  w.u16(Math.round(p.quietT / STEP));
+  w.u8(Math.round(p.showT / STEP));
 }
 
 function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
@@ -636,6 +640,9 @@ function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
   const tipT = r.u8() / 100;
   const clips = r.u8();
   const reloadT = r.u8() * STEP;
+  const quiet = r.u16();
+  const quietT = quiet >= Math.round(STEALTH.cloakAfter / STEP) ? STEALTH.cloakAfter : quiet * STEP;
+  const showT = r.u8() * STEP;
   return {
     x,
     y,
@@ -738,6 +745,8 @@ function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
     clipA: clips & 15,
     clipB: clips >> 4,
     reloadT,
+    quietT,
+    showT,
   };
 }
 

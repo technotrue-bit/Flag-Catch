@@ -22,7 +22,6 @@ import {
   hitHealFlag,
   hitMiniFish,
   inFront,
-  inSmoke,
   pop,
   queryPlayers,
   strikeThings,
@@ -31,6 +30,7 @@ import {
 } from "./sim";
 import { mindRand } from "./botbrain";
 import { hitHull } from "./carrier";
+import { hidden } from "./stealth";
 
 /** The truck's knobs, the way `tune` holds everyone else's. Meters and seconds. */
 export const RIG = {
@@ -177,7 +177,7 @@ function gunAim(m: Match, p: Player): [number, number, number] | null {
   let best: [number, number, number] | null = null;
   let bestScore = Infinity;
   for (const o of queryPlayers(m, p.x, p.z, reach + 2)) {
-    if (o.team === p.team || o.out > 0 || o.diving || inSmoke(m, o)) continue;
+    if (o.team === p.team || o.out > 0 || o.diving || hidden(m, o)) continue;
     const dx = o.x - p.x;
     const dz = o.z - p.z;
     const d = Math.hypot(dx, dz);
@@ -397,7 +397,7 @@ export function cpuRig(m: Match, p: Player, sk: Skill): { fire: boolean; special
       if (d < RIG.hornRadius - 0.3) friends++;
       continue;
     }
-    if (o.diving || inSmoke(m, o)) continue;
+    if (o.diving || hidden(m, o)) continue;
     if (d < 16) foes++;
     if (d < CLUSTER_REACH - 0.7 && o.y - p.y < 3) {
       close++;

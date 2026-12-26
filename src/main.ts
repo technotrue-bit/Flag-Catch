@@ -21,7 +21,8 @@ import { type Mood, buzz, distanceGain, moodTone, music, setRushWind, setWeather
 import { Contrails, Rush, WINGTIPS, coldness, contrailStrength, diveRush, smooth } from "./contrail";
 import { Fx, noiseTexture } from "./fx";
 import { type Eyes, Lasers } from "./laser";
-import { STEALTH, dodgeWord, gunLine, gunMark, gunSights, raining } from "./stealth";
+import { STEALTH, cloaked, dodgeWord, gunLine, gunMark, gunSights, raining } from "./stealth";
+import { VEIL_OFF, VEIL_ON, VEIL_SEEN, Veil } from "./veil";
 import { LASER_EYE } from "./stealthshape";
 import { DogCam, slimShot } from "./dogcam";
 import { StuntPress } from "./dogfight";
@@ -463,6 +464,9 @@ interface PlayerView {
   closeKick?: number;
   /** The Stealth Eagle: how fast its barrels still spin (0 to 1), how far its bay is open, and where it's looking. */
   gunSpin?: number;
+  /** Stealth Eagle: its cloak, and how far that has come on (0 to 1). */
+  veil?: Veil;
+  veiled?: number;
   bay?: number;
   lookYaw?: number;
   lookNod?: number;
@@ -1446,6 +1450,7 @@ function warmShaders(): void {
     for (const id of ANIMAL_IDS) {
       const rig = buildAnimal(id, TEAMS[0].color);
       ownShade(rig.root, shade);
+      if (id === "eagle") new Veil(rig.root).warm();
       warmers.add(rig.root);
     }
     for (const id of FLEET_MODELS) {
@@ -1512,7 +1517,13 @@ function makeView(animal: string, team: number, me: boolean): PlayerView {
       view.mats.push(...ownShade(hat, shade));
     }
   }
+  if (animal === "eagle") view.veil = new Veil(rig.root);
   return view;
+}
+
+/** Whether `p` is a rival whose cloak hides it from you: no name over it, no ring under it, no dot on the map. */
+function veiledFromYou(p: Player): boolean {
+  return (views[p.id]?.veiled ?? 0) > 0.5 && p.team !== myTeam();
 }
 
 /** The look you wear: your picks, each falling back to the default if it isn't open on this save. */
@@ -1624,7 +1635,7 @@ function updateNemesisBadges(cx: number, cz: number, t: number): void {
     const p = match.players[activeNemesisIds[i]];
     if (!p || p.id === mineId || (p.out > 0 && !p.downed)) continue;
     const v = views[p.id];
-    if (!v || !v.shown) continue;
+    if (!v || !v.shown || veiledFromYou(p)) continue;
     const at = drawn(p);
     const dx = at.x - cx;
     const dz = at.z - cz;
@@ -1739,7 +1750,7 @@ function updateOverheadTags(cx: number, cz: number): void {
   for (const p of match.players) {
     if (p.id === mineId || tags.has(p.id)) continue;
     const v = views[p.id];
-    if (!v || !v.shown) continue;
+    if (!v || !v.shown || veiledFromYou(p)) continue;
     if (p.out > 0 && !p.downed) continue;
     const at = drawn(p);
     const dx = at.x - cx;
@@ -3135,6 +3146,19 @@ function handleEvents(silent = false): void {
           } else hud.call("FRIENDLY BOMB RUN!", TEAMS[0].light);
         }
         break;
+      case "cloak": {
+        if (silent) break;
+        const rival = match.players[e.player]?.team !== mt;
+        // A rival going is a whisper; one coming back is the warning that it's about to fire.
+        const heard = mine ? 1 : near * (rival && e.on ? 0.35 : 1);
+        if (heard > 0.01) sfx.cloak(pan, heard, e.on);
+        if (mine) {
+          if (e.on) hud.call("CLOAKED", "#a5e4ff");
+          buzz(e.on ? [15, 40, 15] : 30);
+        } else if (rival && !e.on && dist < 40) hud.call("STEALTH EAGLE UNCLOAKING!", TEAMS[1].light);
+        if (!e.on && dist < 60) fx.burst(e.x, e.y + 1, e.z, ["#ffffff", "#a5e4ff", "#54c8ff"], mine ? 10 : 22, 6, 1, 0.16);
+        break;
+      }
       case "rainDrop":
         if (near > 0.01) sfx.bombAway(pan, mine ? 1 : near);
         if (mine) {
@@ -4241,6 +4265,10 @@ function syncViews(t: number, dt: number): void {
       coverList.push({ id: p.id, x: at.x, z: at.z, heading: at.h, ahead: tune.bladeAhead, half: COVER_HALF, deep: tune.coverDeep, mine: myCover === p });
     }
     const dist = Math.hypot(p.x - cx, p.z - cz);
+    // A Stealth Eagle's cloak coming on, or off. A rival's leaves a shimmer to be seen close up, and nothing beyond.
+    if (v.veil) v.veiled = Math.max(0, Math.min(1, p.out > 0 ? 0 : (v.veiled ?? 0) + (cloaked(p) ? dt / VEIL_ON : -dt / VEIL_OFF)));
+    const veiled = v.veiled ?? 0;
+    const unseen = veiled > 0.5 && p.team !== mt;
     // Another animal right at the lens is just a blur of fur: leave it out
     // (and on the pick screen, those near you, so your animal has the stage).
     const atLens = p.id !== mineId && dist < (phase === "select" ? 9 : 1.7);
@@ -4250,18 +4278,20 @@ function syncViews(t: number, dt: number): void {
     // Just knocked out: it tumbles away before it's gone.
     if (!hiddenOut) v.tumble = v.sink = undefined;
     const tumbling = !!v.tumble || !!v.sink;
-    const far = staged || titleCast?.crowds(p.x, p.z) || (spot && p.id !== mineId && Math.hypot(p.x - spot.x, p.z - spot.z) < 13) || (!tumbling && (dist > DRAW_RANGE || hiddenOut || atLens || overHorizon(eyeY, dist, p.y + r.size.y + 0.5)));
+    const far = staged || (veiled >= 1 && unseen && dist > VEIL_SEEN) || titleCast?.crowds(p.x, p.z) || (spot && p.id !== mineId && Math.hypot(p.x - spot.x, p.z - spot.z) < 13) || (!tumbling && (dist > DRAW_RANGE || hiddenOut || atLens || overHorizon(eyeY, dist, p.y + r.size.y + 0.5)));
     // A broken-down ride waiting for a medic is drawn in its kind's batch like
     // any other (its tilt is in its body's pose), unless it's one of the nearest:
     // a crowd of them round a flag each cost a full rig's dozen draws.
-    const full = tumbling || p.id === mineId || dist <= nearReach || (p.carrying >= 0 && dist < LOD_RANGE) || tags.has(p.id);
+    const full = tumbling || p.id === mineId || veiled > 0 || dist <= nearReach || (p.carrying >= 0 && dist < LOD_RANGE) || tags.has(p.id);
     // (A ship is too big for a stand-in till it's a long way off.)
     const token = !full && dist > (p.def.ship ? SHIP_DRAWN : TOKEN_RANGE) && p.carrying < 0;
     v.shown = !far;
     // The view goes down into the Night Bat's sights through its own cockpit: the plane steps aside for it.
     r.root.visible = !far && full && !(p.id === mineId && p.def.weapon === "belly" && scopeK > 0.45);
-    v.ring.visible = !far && !tumbling;
-    if (v.badge) v.badge.visible = p.medic;
+    v.ring.visible = !far && !tumbling && !unseen;
+    if (v.badge) v.badge.visible = p.medic && !unseen;
+    if (v.veil && v.hat) v.hat.visible = veiled < 0.5;
+    if (v.veil && tags.has(p.id)) tags.get(p.id)!.visible = !unseen;
     // Shield bubble or Star glow while one runs.
     const powered = p.shieldT > 0 || p.starT > 0;
     if (powered && !v.aura) {
@@ -4300,7 +4330,7 @@ function syncViews(t: number, dt: number): void {
       continue;
     }
     // Shadows from the animals round you; farther ones are too small to miss.
-    const cast = full && dist <= castReach;
+    const cast = full && dist <= castReach && veiled < 0.5;
     if (cast !== v.casting) {
       v.casting = cast;
       for (const o of v.casters) o.castShadow = cast;
@@ -4340,7 +4370,9 @@ function syncViews(t: number, dt: number): void {
       r.root.scale.setScalar(craftSize(p));
       if (p.craft === JETS) flyWingmen(p, v, at, dist, full, t, dt);
     }
-    boostLook(v, p, t, dt, dist);
+    boostLook(v, p, t, dt, dist, unseen);
+    // (Best seen from half as far off as it's seen at all.)
+    v.veil?.set(veiled, at.x, at.y, at.z, at.h, t, p.team === mt, Math.max(0, Math.min(1, 2 - (2 * Math.hypot(at.x - camera.position.x, at.y - camera.position.y, at.z - camera.position.z)) / VEIL_SEEN)), world.sunPower);
     // Into the shade under a tree or a cliff, and out into the sun again,
     // over a tenth of a second or so, as a body passes through a shadow's soft edge.
     const lit = v.shade.value.lerp(shadeOf(at.x, at.z, r.size.y, tokenLight), 1 - Math.exp(-dt * 14));
@@ -4363,7 +4395,7 @@ function syncViews(t: number, dt: number): void {
       }
     } else if (flies(p.def)) {
       // A plane skimming the sea roughs it up under it and leaves a wake (see jetWash).
-      if (near && !brokenDown && p.out <= 0) jetWash(v, p, at, dist, dt);
+      if (near && !brokenDown && p.out <= 0 && !unseen) jetWash(v, p, at, dist, dt);
       else v.wakeAt?.fill(NaN);
     } else if (p.def.hover && p.medium === "water" && match.world.liquid !== "lava") {
       // On its folded wheels, the motorcycle blows the water flat under it (see hoverWash).
@@ -4399,7 +4431,7 @@ function syncViews(t: number, dt: number): void {
     // Its soft shadow: just the contact patch if it casts a real one (High, close by).
     const reach = (r.size.y * 0.55 + Math.max(0, air)) * SHADOW_RUN * 0.5;
     const ground = floorAt(at.x, at.z);
-    capsules.add(at.x, ground, at.z, slope, at.h, r.size.y, r.size.x, r.size.z, at.y - ground, sunAt(at.x + SHADOW_X * reach, at.z + SHADOW_Z * reach), v.casting ? world.realShadow(at.x, at.y, at.z) : 0);
+    if (veiled < 0.5) capsules.add(at.x, ground, at.z, slope, at.h, r.size.y, r.size.x, r.size.z, at.y - ground, sunAt(at.x + SHADOW_X * reach, at.z + SHADOW_Z * reach), v.casting ? world.realShadow(at.x, at.y, at.z) : 0);
     if (v.me) {
       // A gentle pulse: the halo breathes, the arrow bobs, the animal warms a
       // touch. Only a touch: the halo and arrow already find you, and a strong
@@ -4427,7 +4459,7 @@ function syncViews(t: number, dt: number): void {
 
   // Floating golden crown above the kill leader (carries into the next round).
   const leader = match.crownHolder >= 0 ? match.players[match.crownHolder] : undefined;
-  if (leader && leader.out <= 0 && views[leader.id]?.shown) {
+  if (leader && leader.out <= 0 && views[leader.id]?.shown && !veiledFromYou(leader)) {
     const at = drawn(leader);
     crownMesh.visible = true;
     crownMesh.position.set(at.x, at.y + (leader.id === mineId ? 4.1 : 3.2) + tallOf(leader) + Math.sin(t * 3.5) * 0.18, at.z);
@@ -5027,7 +5059,7 @@ function trailTips(v: PlayerView, p: Match["players"][number], at: { x: number; 
   if (!tip) return;
   const height = at.y - surfaceHeight(at.x, at.z);
   const up = p.out <= 0 && !p.onSurface;
-  const strength = up ? contrailStrength(height, Math.abs(p.speed) / p.def.airSpeed, f.turn, f.pull, airCold) * (settings.calm ? 0.7 : 1) : 0;
+  const strength = up ? contrailStrength(height, Math.abs(p.speed) / p.def.airSpeed, f.turn, f.pull, airCold) * (settings.calm ? 0.7 : 1) * (1 - (v.veiled ?? 0)) : 0;
   const body = v.rig.body;
   // A crowd stand-in far off isn't posed: level wings.
   if (full) tipRot.copy(body.rotation);
@@ -6506,8 +6538,8 @@ function shellMarks(t: number): void {
  * from its tail and fin tips, the Eagle and the Bat stream wind off their wing tips (and hold their wings out, see
  * animate). It kicks off with a whoosh and a puff, and your own boost widens the view.
  */
-function boostLook(v: PlayerView, p: Match["players"][number], t: number, dt: number, dist: number): void {
-  const on = p.boostOn && p.out <= 0;
+function boostLook(v: PlayerView, p: Match["players"][number], t: number, dt: number, dist: number, unseen = false): void {
+  const on = p.boostOn && p.out <= 0 && !unseen;
   const look = BOOST_LOOK[lookOf(p.def)];
   const k = (v.boostK = Math.max(0, Math.min(1, (v.boostK ?? 0) + (on ? dt * 6 : -dt * 4))));
   if (on && !v.boosting) {
