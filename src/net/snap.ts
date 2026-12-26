@@ -389,6 +389,9 @@ export const ME_KEYS = [
   "shipMax",
   "hornCd",
   "tipT",
+  "clipA",
+  "clipB",
+  "reloadT",
 ] as const satisfies ReadonlyArray<keyof Player>;
 export type MeKey = (typeof ME_KEYS)[number];
 

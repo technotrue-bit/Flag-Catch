@@ -750,13 +750,19 @@ describe("a flyer's bullets and confetti on the Night Bat's bomber", () => {
     for (const id of Object.keys(ANIMALS)) if (id !== "eagle" && flies(ANIMALS[id]) && !ANIMALS[id].ship) asEver("bat", id);
   });
 
-  it("five from the Stealth Eagle's mini gun cost half a heart and never make you flinch, whoever flies it and whoever it hits", () => {
-    for (const difficulty of ["easy", "medium", "hard"] as const)
-      for (const how of [{}, { person: true }, { cpuBomber: true }]) {
-        expect(land("bat", "eagle", 4, { difficulty, ...how })).toEqual({ lost: 0, flinched: false });
-        expect(land("bat", "eagle", 10, { difficulty, ...how })).toEqual({ lost: 1, flinched: false });
-      }
-    for (const id of Object.keys(ANIMALS)) if (!ANIMALS[id].ship && !(ANIMALS[id].hearts ?? 0)) expect(land(id, "eagle", 5), id).toEqual({ lost: 0.5, flinched: false });
+  it("five from the Stealth Eagle's mini gun cost half a heart and never make you flinch, whoever it hits", () => {
+    for (const how of [{ difficulty: "easy" }, { person: true }, { cpuBomber: true }] as const) {
+      expect(land("bat", "eagle", 4, how)).toEqual({ lost: 0, flinched: false });
+      expect(land("bat", "eagle", 10, how)).toEqual({ lost: 1, flinched: false });
+    }
+    for (const id of Object.keys(ANIMALS)) if (id !== "bat" && !ANIMALS[id].ship && !(ANIMALS[id].hearts ?? 0)) expect(land(id, "eagle", 5), id).toEqual({ lost: 0.5, flinched: false });
+  });
+
+  it("but six cost a whole heart on a person's bomber when a computer flies it, on Medium and Hard, still with no flinch", () => {
+    for (const difficulty of ["medium", "hard"] as const) {
+      expect(land("bat", "eagle", 5, { difficulty })).toEqual({ lost: 0, flinched: false });
+      expect(land("bat", "eagle", 6, { difficulty })).toEqual({ lost: 1, flinched: false });
+    }
   });
 
   it("the mini gun does no more than another flyer's gun to a tower, a carrier or the aircraft off one", () => {

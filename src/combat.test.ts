@@ -426,8 +426,9 @@ describe("how CPUs aim", () => {
    */
   function misses(): { fresh: number[]; settled: number[]; shaken: number[] } {
     const out = { fresh: [] as number[], settled: [] as number[], shaken: [] as number[] };
-    // 40 matches: ten give only some 60 throws while shaken, too few for a steady average.
-    for (let seed = 1; seed <= 40; seed++) {
+    // 72 matches: ten give only some 60 throws while shaken, too few for a steady average, and there are fewer of the
+    // riders who throw firecrackers in each since the Dash Panther got pistols and the Moto Bird a truck.
+    for (let seed = 1; seed <= 72; seed++) {
       const m = match("deathmatch", "home", 8, seed);
       m.players[0].cpu = true;
       for (let i = 0; i < 60 / STEP; i++) {

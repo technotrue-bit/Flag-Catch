@@ -210,7 +210,7 @@ export const WORLDS: readonly WorldDef[] = [
     id: "reef",
     name: "Ring Reef",
     blurb: "Coral water rings carve fast lanes through the islands",
-    bestAnimals: ["Shark Carrier", "Surf Penguin", "Mech Frog"],
+    bestAnimals: ["Shark Carrier", "Dash Panther", "Mech Frog"],
     bestModes: ["Capture", "Hoard"],
     palette: {
       ...HOME_PALETTE,

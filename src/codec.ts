@@ -57,7 +57,7 @@ export const DELTA_BASES = 48;
 
 const SNAP_MAGIC = 0x4650; // "FP"
 /** v2: v1.1 bigger maps (5 Conquest points, Horde center base); older peers reject cleanly. */
-const SNAP_VER = 11;
+const SNAP_VER = 12;
 const CKPT_MAGIC = 0x4643; // "FC"
 /** v3: v1.1 bigger maps. A v2 save holds positions on the old islands, so it is refused (fresh match) rather than loaded. */
 const CKPT_VER = 3;
@@ -521,6 +521,9 @@ function writeMeRecord(w: BinWriter, p: Player): void {
   // The Big Rig Duck's horn, and lying on its side after one's grill (v10).
   w.u8(Math.round(Math.min(15.9, p.hornCd) * 16));
   w.u8(Math.round(Math.min(2.5, p.tipT) * 100));
+  // The Dash Panther's pistols (v11): rounds in each, and how long till they're loaded, in steps.
+  w.u8(p.clipA | (p.clipB << 4));
+  w.u8(Math.round(p.reloadT / STEP));
 }
 
 function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
@@ -631,6 +634,8 @@ function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
       : { launchT: 0, recallT: 0 };
   const hornCd = r.u8() / 16;
   const tipT = r.u8() / 100;
+  const clips = r.u8();
+  const reloadT = r.u8() * STEP;
   return {
     x,
     y,
@@ -730,6 +735,9 @@ function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
     ...ship,
     hornCd,
     tipT,
+    clipA: clips & 15,
+    clipB: clips >> 4,
+    reloadT,
   };
 }
 
@@ -912,11 +920,14 @@ export function encodeBinarySnap(
   }
 
   // Write near player updates (bitmask-compressed: ~8 B for typical moving ground player).
+  // (v11: a rider's number is one byte in matches of up to 256, some 100 bytes less a snapshot in 128v128.)
+  const wideIds = n > 256;
   w.u16(nearIds.length);
   for (let idx = 0; idx < nearIds.length; idx++) {
     const o = idx * P_STATE_STRIDE;
     const mask = nearMasks[idx];
-    w.u16(nearIds[idx]);
+    if (wideIds) w.u16(nearIds[idx]);
+    else w.u8(nearIds[idx]);
     w.u8(mask);
     if (mask & 1) {
       w.i16(nearData[o]); // x*32
@@ -954,10 +965,11 @@ export function encodeBinarySnap(
     }
   }
 
-  // Write far minimap player updates (7 bytes each).
+  // Write far minimap player updates (6 bytes each, or 7 past 256 riders).
   w.u16(farIds.length);
   for (let idx = 0; idx < farIds.length; idx++) {
-    w.u16(farIds[idx]);
+    if (wideIds) w.u16(farIds[idx]);
+    else w.u8(farIds[idx]);
     w.i16(farData[idx * 3]);
     w.i16(farData[idx * 3 + 1]);
     w.u8(farData[idx * 3 + 2]);
@@ -1416,9 +1428,10 @@ export function decodeBinarySnap(buf: Uint8Array, prev: Snap | null): Snap | nul
   }
 
   // Near player updates (bitmask-compressed).
+  const wideIds = n > 256;
   const nearCount = r.u16();
   for (let k = 0; k < nearCount; k++) {
-    const id = r.u16();
+    const id = wideIds ? r.u16() : r.u8();
     const mask = r.u8();
     const valid = id < n;
     const o = id * PN;
@@ -1492,7 +1505,7 @@ export function decodeBinarySnap(buf: Uint8Array, prev: Snap | null): Snap | nul
   // Far minimap updates.
   const farCount = r.u16();
   for (let k = 0; k < farCount; k++) {
-    const id = r.u16();
+    const id = wideIds ? r.u16() : r.u8();
     const x = r.i16() / 32;
     const z = r.i16() / 32;
     const fbits = r.u8();

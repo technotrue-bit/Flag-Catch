@@ -47,6 +47,11 @@ export const STEALTH = {
   gunLife: 0.62,
   /** What every five rounds that land cost (hearts). They don't make anyone flinch, so whoever they're on can still fly out of them. */
   gunHearts: 0.5,
+  /**
+   * A pass over a bomber only has time for a few of them to land. So on Medium and Hard, with a CPU flying the Eagle and a
+   * person the Night Bat, this many cost a whole heart: as hard on the bomber as the old Eagle's confetti (see #201).
+   */
+  gunBomberRounds: 6,
   /** How far a round strays (radians): with nobody marked, and with a rival marked. */
   gunSpread: 0.03,
   gunSteady: 0.012,

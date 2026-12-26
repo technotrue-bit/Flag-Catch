@@ -230,7 +230,7 @@ describe("v1.1 codec: 5 points round-trip, older versions are refused cleanly", 
     ];
     const setup = newSetup(7, "conquest", "harbor", "medium", seats);
     expect(setup.v).toBe(SETUP_VERSION);
-    expect(SETUP_VERSION).toBe(11); // 2: five-point conquest; 3: signed room links (src/net/seal.ts); 4: deltas on acked snapshots; 5: the Night Bat's bomber; 6: the Mech Frog; 7: its raised shield; 8: the Night Bat's side gun; 9: the Shark Carrier; 10: the Big Rig Duck; 11: the Stealth Eagle
+    expect(SETUP_VERSION).toBe(12); // 2: five-point conquest; 3: signed room links (src/net/seal.ts); 4: deltas on acked snapshots; 5: the Night Bat's bomber; 6: the Mech Frog; 7: its raised shield; 8: the Night Bat's side gun; 9: the Shark Carrier; 10: the Big Rig Duck; 11: the Dash Panther's motorcycle; 12: the Stealth Eagle
     const host = hostMatch(setup);
     const guest = guestMatch(setup, 128);
     expect(guest.controlFlags.map((c) => [c.x, c.z])).toEqual(host.controlFlags.map((c) => [c.x, c.z]));
