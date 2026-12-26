@@ -111,17 +111,17 @@ describe("Living Offline AI — anti-crowding & roaming skirmish pockets", () =>
 });
 
 describe("Living Offline AI — human micro-quirks", () => {
-  it("starts celebration hops on KO and cancels active quirks when downed or unsafe", () => {
+  it("may ease off after a KO, and cancels active quirks when downed or unsafe", () => {
     const mind = createBotMind(55, 7, "raider", 2, 0);
-    let celebrated = false;
+    let eased = false;
     for (let i = 0; i < 25; i++) {
       onBotKo(mind, 10 + i);
       if (mind.quirk === "celebrate" && mind.quirkT > 0) {
-        celebrated = true;
+        eased = true;
         break;
       }
     }
-    expect(celebrated).toBe(true);
+    expect(eased).toBe(true);
     onBotDowned(mind, 12);
     expect(mind.quirk).toBe("none");
     expect(mind.quirkT).toBe(0);

@@ -149,7 +149,8 @@ import { type ButtonNames, COACH_KEY, type Coach, type CoachView, loadCoach, sav
 import { pickDaytime } from "./daytime";
 import { acornSpot, reaches, type Spot } from "./secret";
 import { STAR, wornLook } from "./mastery";
-import { buildHat, danceAt, seatHat, spinHat, TRAILS } from "./cosmetics";
+import { buildHat, seatHat, spinHat, TRAILS, wornDance } from "./cosmetics";
+import { type Celebration, CELEBRATIONS, PARTY_REST, type Party, type PartyCue, celebrateBody, cornersOf, newParty, partyPose, poseOf, stepParty, under } from "./celebrate";
 import { openBook } from "./book";
 import { openDailyChallenges } from "./challenges-ui";
 import { openPhoto, type PhotoMode } from "./photo";
@@ -162,6 +163,7 @@ import {
   REPLAY_EVT_FLAG_BURST,
   REPLAY_EVT_KO,
   TAUNT_DANCE_LABELS,
+  TAUNT_TIME,
   applyPodiumTaunt,
   attachPodiumHat,
   disposePodiumHat,
@@ -233,6 +235,8 @@ let lastKoByMePos: { x: number; y: number; z: number } | null = null;
 let missileBeepCd = 0;
 /** Testing: ?nuke=1 keeps the Night Bat's nuke earned, on your own only, and pays no points. */
 const nukeParam = params.get("nuke") === "1";
+/** ?moves=1 opens the riders at once, and each does its celebration as you pick it. */
+const movesParam = params.get("moves") === "1";
 const timeParam = params.has("time") ? clampInt(Number(params.get("time")), 20, 900) : 0;
 let mode: Mode = isMode(params.get("mode")) ? (params.get("mode") as Mode) : loadMode();
 if (!isOpen(mode)) mode = "capture";
@@ -486,8 +490,13 @@ interface PlayerView {
   spin: number;
   /** Landing squash, 1 just after touchdown. */
   squash: number;
-  /** Seconds left of a happy spin after banking a flag. */
+  /** Seconds left of a happy face after banking a flag. */
   cheer: number;
+  /** Its celebration, under way or waiting for a quiet moment (see celebrate.ts), and whether that has moved it off its spot. */
+  party?: Party;
+  moved?: boolean;
+  /** Seconds since it last fired, hit out or was hit: it only celebrates once that's over. */
+  peace?: number;
   grounded: boolean;
   fallVy: number;
   lastSpeed: number;
@@ -716,6 +725,8 @@ interface PodiumRun {
     v: PlayerView;
     pose: Match["players"][number];
     landed: boolean;
+    /** Whether the winner has done its celebration. */
+    cheered: boolean;
     winner: boolean;
     taunt: PodiumTauntSlot | null;
   }>;
@@ -725,7 +736,7 @@ interface PodiumRun {
   humanTop3Idx: number;
   /** Seconds the podium lineup has been up. */
   age: number;
-  /** Extra wait seconds granted when the player fires live Top-3 taunts. */
+  /** Extra wait seconds granted when the player celebrates on the stand. */
   bonusWait: number;
   /** What comes after it: the results card. */
   next: () => void;
@@ -1477,6 +1488,8 @@ function warmShaders(): void {
   scene.remove(warmers);
 }
 
+/** How high over its feet a medic's red cross floats. */
+const BADGE_UP = 2.95;
 function makeView(animal: string, team: number, me: boolean): PlayerView {
   const rig = buildAnimal(animal, TEAMS[team].color);
   const casters: THREE.Object3D[] = [];
@@ -1486,7 +1499,7 @@ function makeView(animal: string, team: number, me: boolean): PlayerView {
   // Only your ring carries anything (its halo); the others just hold a place for ringBatches.
   if (me) scene.add(ring);
   const badge = buildMedicBadge();
-  badge.position.y = 2.95;
+  badge.position.y = BADGE_UP;
   rig.root.add(badge);
   // Its own copies of the toon materials, so it steps into the shade on its
   // own, and so only your animal lights up.
@@ -2474,6 +2487,37 @@ function floatAt(x: number, y: number, z: number, text: string, color: string, v
   hud.floatText(viewRect.left + (popAt.x * 0.5 + 0.5) * viewRect.width, viewRect.top + (-popAt.y * 0.5 + 0.5) * viewRect.height, text, color, variant, scale);
 }
 
+/** What an animal does, or has done to it, that means it's in a fight. */
+const FIGHTS: ReadonlySet<string> = new Set([
+  "throw", "spray", "netThrow", "netCatch", "sting", "hit", "pop", "zap", "block", "stunt", "use", "dive", "morph", "bash", "slash", "smash", "shieldBash", "rigGun", "ram", "tip", "rigRocket",
+  "grenade", "shotgun", "roar", "smg", "minigun", "dualMg", "groundMissile", "flares", "belly", "snipe", "nukeRun", "laserLock", "laser", "rain", "jetMissile", "sniper", "closeGun", "pistol", "stick",
+  "missiles", "mortar", "craft", "towerPlant",
+]);
+/** When each player last celebrated, in match time. */
+const partied = new Map<number, number>();
+/**
+ * Something big for `id`: a flag brought home, five or eight knockouts in a row, three in quick succession, the boss
+ * truck turned. It celebrates its own way (see celebrate.ts), unless it did a little while ago, so it stays rare.
+ */
+function bigMoment(id: number): void {
+  const v = views[id];
+  if (!v || v.party || staged || phase !== "play" || match.time - (partied.get(id) ?? -Infinity) < PARTY_REST) return;
+  v.party = newParty(celebrationOf(v));
+}
+/** Its own celebration; or on your animal, an earned dance you've put on from the wardrobe. */
+function celebrationOf(v: PlayerView): Celebration {
+  return (v.me && wornDance(myLook().dance)) || CELEBRATIONS[v.animal] || CELEBRATIONS.lion;
+}
+/** Whether a rival is close enough (m) to be about to fight `p`: no time to celebrate. */
+const PARTY_ROOM = 16;
+function rivalNear(p: Player): boolean {
+  return match.players.some((o) => o.team !== p.team && o.out <= 0 && Math.abs(o.x - p.x) < PARTY_ROOM && Math.hypot(o.x - p.x, o.z - p.z) < PARTY_ROOM);
+}
+/** Whether `p` has nothing else on: no fight, no flag on its back, nothing that takes its whole body. */
+function atPeace(v: PlayerView, p: Player): boolean {
+  return (v.peace ?? 9) > 0.5 && p.out <= 0 && p.stun <= 0 && p.tipT <= 0 && !v.stunt && !v.tip && p.carrying < 0 && !p.guardOn && !p.bladeOn && p.bashT <= 0 && !p.boostOn && !p.leaping && !p.diving && p.launchT <= 0 && p.nukeT <= 0 && p.scopeT <= 0 && !cloaked(p) && !raining(p);
+}
+
 /** A throw's kick back on the thrower's body, springing forward again. */
 function recoil(id: number, power: number): void {
   const v = views[id];
@@ -2656,6 +2700,7 @@ function handleEvents(silent = false): void {
   const right = new THREE.Vector3(-Math.cos(camYaw), 0, Math.sin(camYaw));
   for (const e of match.events) {
     if (!silent && phase === "play") coachSaw(e, mineId, mt);
+    if ("player" in e && FIGHTS.has(e.kind) && views[e.player]) views[e.player].peace = 0;
     if (e.kind === "end") {
       if (!silent) sfx.end();
       continue;
@@ -3419,6 +3464,7 @@ function handleEvents(silent = false): void {
         break;
       }
       case "streak": {
+        if (e.n === 5 || e.n === 8 || e.multi === 3) bigMoment(e.player);
         if (silent) break;
         const line = feedLines.get(e.player);
         if (e.n >= 3 || e.multi >= 2) {
@@ -3532,6 +3578,7 @@ function handleEvents(silent = false): void {
         fx.burst(e.x, e.y + 1, e.z, ["#ffd166", "#ff6b5b", "#46b4e8", "#7ee36b", "#b3a9ff"], 60, 12, 14, 0.3);
         const hoard = match.mode === "hoard";
         talk(e.player, "cheer");
+        bigMoment(e.player);
         if (mine) {
           hud.call(hoard ? "FLAG BANKED!" : "YOU SCORED!", TEAMS[0].color);
           hud.flash("rgba(255,209,102,.85)", 1);
@@ -3630,6 +3677,7 @@ function handleEvents(silent = false): void {
         break;
       case "strykerFlip": {
         sfx.strykerFlip();
+        if (e.by >= 0) bigMoment(e.by);
         const vt = visTeam(e.team);
         fx.burst(e.x, e.y + 1, e.z, [TEAMS[vt].color, TEAMS[vt].light, "#ffd166", "#ffffff"], 65, 13, 16, 0.38);
         if (!silent) {
@@ -4308,6 +4356,7 @@ function syncViews(t: number, dt: number): void {
         v.aura.scale.setScalar(blink ? 0.01 : wide * (1 + Math.sin(t * 8 + p.id) * 0.05));
       }
     }
+    if (p.out > 0) v.party = undefined;
     if (v.dome || p.guardOn) guardDome(v, p, !far && !tumbling, dt, mineId);
     if (v.stuck || p.stickyT > 0) stuckBomb(v, p, !far && !tumbling, dt);
     if (far) continue;
@@ -4356,7 +4405,7 @@ function syncViews(t: number, dt: number): void {
     }
     if (brokenDown) {
       // Broken-down Conquest ride tilted on the field smoking while waiting for a medic.
-      r.body.position.y = -0.15;
+      r.body.position.set(0, -0.15, 0);
       r.body.rotation.set(0.18, 0, 0.48 + Math.sin(t * 22 + p.id) * 0.03);
       r.body.scale.set(1, 0.92, 1);
       if (dist < 50 && Math.random() < dt * 8) {
@@ -4443,7 +4492,7 @@ function syncViews(t: number, dt: number): void {
       haloMat.opacity = 0.55 + pulse * 0.4;
       // Hunting a rival flyer you're big in the view, and the arrow would stand right where they are; in a barrel roll
       // it's close enough to fill the corner of the picture.
-      v.me.arrow.visible = phase !== "select" && dogCam.tight < 0.5 && dogCam.punch < 0.2;
+      v.me.arrow.visible = phase !== "select" && !partying(v) && dogCam.tight < 0.5 && dogCam.punch < 0.2;
       v.me.arrow.position.y = 3.4 + tallOf(p) + pulse * 0.35;
       v.me.arrow.rotation.y = t * 2;
       for (const mat of v.me.mats) mat.emissiveIntensity = ME_WARMTH + pulse * ME_WARMTH;
@@ -5575,10 +5624,11 @@ function mechFrog(v: PlayerView, p: Match["players"][number], t: number, dt: num
   pose.smash = v.slash && spin && v.slash.t < SMASH_LOOK ? v.slash.t / SMASH_LOOK : -1;
   pose.bash = v.bashAt === undefined ? -1 : v.bashAt / BASH_LOOK;
   pose.t = t + p.id;
+  pose.robot = v.party ? partyAt.robot : undefined;
   // It's steel: its knees and chest take the landings and the leans, so its body squashes and tips far less than a toy's.
   const b = v.rig.body;
   b.scale.set(1 + (b.scale.x - 1) * 0.25, 1 + (b.scale.y - 1) * 0.25, 1 + (b.scale.z - 1) * 0.25);
-  if (p.stun <= 0 && p.celebrateT <= 0) b.rotation.x *= 0.35;
+  if (p.stun <= 0) b.rotation.x *= 0.35;
   mechPose(v.rig, pose);
   // Up off its feet and once round, then down.
   const { up, spin: round } = smashPath(pose.smash);
@@ -5632,6 +5682,8 @@ function motorcycle(v: PlayerView, p: Match["players"][number], t: number, dt: n
     limp: !up || p.stun > 0,
     t,
   }, dt);
+  body.cheer = v.party ? partyAt.arms : 0;
+  body.twirl = partyAt.twirl;
   motoPose(v.rig, body, p.heading, t);
   // Folded flat, the wheels whirl like fans, moving or not.
   if (body.fold.x > 0.05) for (const w of v.rig.wheels) w.rotation.x += body.fold.x * 16 * dt;
@@ -5703,14 +5755,174 @@ const spr: Spring = { x: 0, v: 0 };
 /** Scratch point a shot is turned to face. */
 const lookAhead = new THREE.Vector3();
 
+/** Where the celebration of whoever is being posed has everything. */
+const partyAt = partyPose();
+/** Whether it's celebrating now (and not only waiting to). */
+const partying = (v: PlayerView): boolean => !!v.party && v.party.t >= 0;
+/** Whether its celebration has its burners lit now (the Jet Raven stands on them). */
+function partyBurns(v: PlayerView): boolean {
+  return !!v.party && poseOf(v.party, burnAt).burn > 0.4;
+}
+const burnAt = partyPose();
+/** Move `v`'s celebration on, if it has one, and work out its pose into partyAt. Everything it moved last frame is put back first. */
+function party(v: PlayerView, p: Player, dt: number): void {
+  const r = v.rig;
+  if (v.moved) {
+    r.body.position.x = r.body.position.z = 0;
+    if (r.head.userData.home) r.head.position.copy(r.head.userData.home as THREE.Vector3);
+    if (v.badge) v.badge.position.y = BADGE_UP;
+    v.moved = false;
+  }
+  v.peace = (v.peace ?? 9) + dt;
+  const on = v.party;
+  if (!on) return;
+  const began = on.t;
+  // To begin, it wants room as well as peace; under way, only a fight stops it.
+  const calm = staged || phase !== "play" || (atPeace(v, p) && (began >= 0 || !rivalNear(p)));
+  if (!stepParty(on, calm, dt, (c) => partyCue(v, p, c))) {
+    v.party = undefined;
+    // Hardly begun, it doesn't count: the next big moment is still to celebrate.
+    if (began >= 0 && on.t < on.move.time * 0.5) partied.delete(p.id);
+  } else if (began < 0 && on.t >= 0) {
+    partied.set(p.id, match.time);
+    moodTone(p.def.id, "cheer", 0, v.me ? 1 : distanceGain(Math.hypot(p.x - camera.position.x, p.z - camera.position.z)));
+  }
+  if (v.party) poseOf(v.party, partyAt);
+}
+
+/**
+ * The celebration itself, over the way the animal sits and drives: its body moved about, and up off the ground wherever
+ * that would put any of it under; and its head, wings, wheels, trailer, blade or bay doors.
+ */
+function poseParty(v: PlayerView, p: Player, dt: number): void {
+  const on = v.party;
+  if (!on || on.t < 0) return;
+  const r = v.rig;
+  const o = partyAt;
+  v.moved = true;
+  celebrateBody(r, o, on.t, on.move.time, p.medium === "water", staged || phase !== "play" ? podiumGround : surfaceHeight);
+  r.head.rotation.x += o.hx;
+  r.head.rotation.y = r.head.rotation.y * 0.3 + o.hy;
+  r.head.rotation.z += o.hz;
+  // (Up over its rotor, however high it goes.)
+  if (v.badge) v.badge.position.y = BADGE_UP + Math.max(0, r.body.position.y);
+  if (o.hup) {
+    r.head.userData.home ??= r.head.position.clone();
+    r.head.position.y += o.hup;
+  }
+  if (o.wings > 0) r.wings.forEach((w, i) => (w.rotation.z += ((i % 2 === 0 ? 1 : -1) * (i % 2 === 0 ? o.right : o.left) - w.rotation.z) * o.wings));
+  if (o.spin) for (const w of r.axles ?? r.wheels) w.rotation.x += o.spin * dt;
+  if (o.wag && r.semi) r.semi.trailer.rotation.y += o.wag;
+  if (o.wag && r.ship) r.ship.tail.rotation.y += o.wag;
+  if (o.blade && r.blade) r.blade.rotation.x -= o.blade;
+  if (o.bay && r.doors) r.doors.forEach((d, i) => (d.rotation.z = (i ? 1 : -1) * Math.max(v.bay ?? 0, o.bay) * 1.75));
+  if (o.gun && r.ship && r.closeGun) {
+    const g = r.closeGun.rotation;
+    g.set(g.x + (-1.15 - g.x) * o.gun, g.y + (o.gunYaw - g.y) * o.gun, 0);
+  }
+}
+
+const cueAt = new THREE.Vector3();
+/** What goes off as an animal celebrates: tire smoke, gold, hearts, a blank round from the deck gun. */
+function partyCue(v: PlayerView, p: Player, c: PartyCue): void {
+  const r = v.rig;
+  const at = r.root.position;
+  const dist = Math.hypot(at.x - camera.position.x, at.z - camera.position.z);
+  if (dist > 60 || !v.shown && !staged) return;
+  const wet = p.medium === "water";
+  const ground = staged || phase !== "play" ? podiumGround(at.x, at.z) : surfaceHeight(at.x, at.z);
+  const [sinH, cosH] = [Math.sin(r.root.rotation.y), Math.cos(r.root.rotation.y)];
+  /** A spot on its body, given where it is at rest. */
+  const spot = (x: number, y: number, z: number): THREE.Vector3 => r.body.localToWorld(cueAt.set(x, y, z));
+  const near = v.me ? 1 : distanceGain(dist);
+  switch (c) {
+    case "dust":
+    case "slam":
+    case "splash": {
+      const big = c === "slam" ? 2 : 1;
+      if (c === "splash" && !wet && !r.ship && v.animal !== "goldfish") c = "dust";
+      if (flies(p.def)) return void fx.burst(at.x, at.y + 0.6, at.z, ["#ffffff", "#bff0f5"], 10, 4, 8, 0.18);
+      if (v.animal === "goldfish") return void fx.burst(at.x, at.y + 1.9, at.z, ["#ffffff", "#9fe0ff", "#bff0f5"], 16, 4, 14, 0.16);
+      fx.burst(at.x, ground + 0.15, at.z, wet ? WAKE : DUST, 10 * big, 3.5 + big, wet ? 13 : 5, 0.26);
+      break;
+    }
+    case "tires":
+      for (let k = 0; k < 6; k++) {
+        puffColor.set(wet ? "#e8f8ff" : k % 2 ? "#cfcad6" : "#f1edf2");
+        const w = spot(v.animal === "panther" ? 0 : (k % 2 ? 0.9 : -0.9), 0.2, v.animal === "panther" ? -0.93 : -0.8);
+        dustPuffs.add(w.x, ground + 0.35, w.z, (Math.random() - 0.5) * 3.4, 0.7 + Math.random() * 0.9, (Math.random() - 0.5) * 3.4, 0.7, 2.3 + Math.random() * 0.6, 1.1, 0.75, puffColor);
+      }
+      break;
+    case "gold":
+      fx.burst(at.x, at.y + r.size.y * 0.8, at.z, ["#ffd166", "#fff3a6", "#ff9f1c"], 22, 7, 7, 0.22);
+      break;
+    case "goldrain":
+      spot(0, 0.3, 0);
+      fx.burst(cueAt.x, cueAt.y, cueAt.z, ["#ffd166", "#fff3a6", "#ffb31f"], 20, 4, 14, 0.32);
+      break;
+    case "moon":
+      spot(0, 2.4, 0.2);
+      fx.burst(cueAt.x, cueAt.y, cueAt.z, ["#dfe8ff", "#ffffff", "#a9c4ff"], 9, 3, -1.5, 0.2);
+      break;
+    case "hearts":
+      fx.burst(at.x, at.y + 1.4, at.z, ["#ff6b9a", "#ff9fc2", "#ffffff"], 10, 4, 2, 0.24);
+      break;
+    case "bubbles":
+      fx.burst(at.x, at.y + 1.3, at.z, ["#bfe9ff", "#e8f8ff", "#ffffff"], 12, 4, 3, 0.22);
+      break;
+    case "confetti":
+      fx.burst(at.x, at.y + r.size.y * 0.7, at.z, CONFETTI, 26, 7, 9, 0.22);
+      break;
+    case "stacks":
+      for (const s of r.exhaust ? [1] : [-1, 1]) {
+        if (r.exhaust) spot(r.exhaust.position.x, r.exhaust.position.y, r.exhaust.position.z);
+        else spot(s * 0.62, 2.7, -0.55);
+        for (let k = 0; k < 3; k++) exhaust.puff(cueAt.x, cueAt.y + k * 0.15, cueAt.z, 0, 2 + Math.random(), 0, 1);
+      }
+      break;
+    case "salute":
+      // (closeKick is the deck gun slamming back.)
+      v.closeKick = 1;
+      if (r.closeGun) r.closeGun.localToWorld(cueAt.set(0, 0, 1.8));
+      fx.burst(cueAt.x, cueAt.y, cueAt.z, [...CONFETTI, "#ffffff"], 44, r.size.z > 8 ? 13 : 8, 10, r.size.z > 8 ? 0.42 : 0.24);
+      if (near > 0.01) sfx.pop(0, near * 0.7);
+      break;
+    case "pistols":
+      for (const s of [-1, 1]) {
+        spot(s * 0.6, 2.9, -0.3);
+        fx.burst(cueAt.x, cueAt.y, cueAt.z, CONFETTI, 9, 6, 9, 0.18);
+      }
+      if (near > 0.01) sfx.pop(0, near * 0.4);
+      break;
+    case "flareL":
+    case "flareR": {
+      const s = c === "flareL" ? 1 : -1;
+      const w = spot(s * 1.3, 1, -0.3);
+      for (let k = 0; k < 14; k++) {
+        sprayColor.set(CONFETTI[k % CONFETTI.length]);
+        fx.spray(w.x, w.y, w.z, cosH * s * 6, 3 + Math.random() * 3, -sinH * s * 6, 2, sprayColor, 0.3, 9, 0.8, 1, ground);
+      }
+      break;
+    }
+    case "spark":
+      spot(-0.7, 3.2, 0.2);
+      fx.burst(cueAt.x, cueAt.y, cueAt.z, ["#ffffff", "#fff3a6", "#7ee36b"], 14, 5, 4, 0.18);
+      break;
+    case "horn":
+      if (near > 0.05) sfx.horn(0, near * 0.45);
+      break;
+  }
+}
+
 /**
  * Bring an animal to life: lean into turns and against speeding up, bounce
  * over bumps, squash on landing, breathe when still, flap, spin when stunned,
- * and perform unique Mario Kart 8-style kill celebrations on ground or in the air.
+ * and once in a while, after something big, celebrate its own way (see celebrate.ts).
  */
 function animate(v: PlayerView, p: Match["players"][number], t: number, dt: number): void {
   const r = v.rig;
   const id = p.id;
+  party(v, p, dt);
   if (r.ship) return poseShip(v, p, p.heading, p.speed, p.craft, t, dt);
   const turn = wrapAngle(p.heading - (r.root.userData.lastHeading ?? p.heading)) / dt;
   r.root.userData.lastHeading = p.heading;
@@ -5848,18 +6060,8 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   } else if (p.onSurface) {
     y = Math.abs(Math.sin(t * 14 + id)) * 0.07 * moving;
   }
-  // Happy hop and twirl after banking a flag.
-  const joy = v.cheer > 0 ? 1 - v.cheer / 1.1 : 0;
-  // Your own animal dances the victory dance you picked; the rest do the happy spin.
-  const dance = danceAt(v.me ? myLook().dance : "spin", joy);
-  if (v.cheer > 0) y += dance.y;
-
-  // Unique Mario Kart 8-style kill celebration per animal (ground or mid-air).
-  let celY = 0;
   let celRx = 0;
-  let celRy = 0;
   let celRz = 0;
-  let celHeadRx = 0;
   if (v.stunt) {
     // A barrel roll spins it once round its length; a loop flips it once nose up, over the top and round.
     v.stunt.t += dt;
@@ -5873,104 +6075,8 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
     }
     if (u >= 1 || p.out > 0) v.stunt = undefined;
   }
-  if (p.celebrateT > 0) {
-    const c = Math.max(0, Math.min(1, 1 - p.celebrateT / 0.85));
-    const arc = Math.sin(c * Math.PI);
-    switch (p.def.id) {
-      case "lion":
-        celY = arc * 0.65;
-        celRx = -arc * 0.48;
-        celHeadRx = -arc * 0.55;
-        break;
-      case "mammoth":
-        celY = Math.abs(Math.sin(c * Math.PI * 2)) * 0.55;
-        celRx = -arc * 0.28;
-        celHeadRx = -arc * 0.5;
-        break;
-      case "wolf":
-        celY = arc * 0.5;
-        celRy = c * Math.PI * 2;
-        celRz = arc * 0.28;
-        break;
-      case "panther":
-        // Up on the back wheel and once round on it.
-        celRx = -Math.min(1, arc * 1.5) * 0.85;
-        celRy = c * Math.PI * 2;
-        break;
-      case "bunny":
-        celY = arc * 1.35;
-        celRy = c * Math.PI * 2;
-        break;
-      case "bear":
-        celY = Math.abs(Math.sin(c * Math.PI * 2)) * 0.7;
-        celRz = Math.sin(c * Math.PI * 4) * 0.35;
-        break;
-      case "frog":
-        celY = arc * 1.15;
-        celRx = -c * Math.PI * 2;
-        break;
-      case "penguin":
-        celY = arc * 0.35;
-        celRx = arc * 0.45;
-        celRy = c * Math.PI * 2;
-        break;
-      case "croc":
-        celY = arc * 0.4;
-        celRy = -c * Math.PI * 2;
-        celRz = Math.sin(c * Math.PI * 3) * 0.26;
-        break;
-      case "shark":
-        celY = arc * 0.9;
-        celRx = -arc * 0.55;
-        celRz = c * Math.PI * 2;
-        break;
-      case "goldfish":
-        celY = arc * 0.85;
-        celRz = Math.sin(c * Math.PI * 6) * 0.45;
-        break;
-      case "eagle":
-        celY = arc * 0.4;
-        celRz = c * Math.PI * 2;
-        break;
-      case "falcon":
-        celY = arc * 0.5;
-        celRx = -c * Math.PI * 2;
-        break;
-      case "bird":
-        // The truck rears up onto its back wheels, twice.
-        celRx = -Math.abs(Math.sin(c * Math.PI * 2)) * 0.34;
-        celY = Math.abs(Math.sin(c * Math.PI * 2)) * 0.45;
-        celHeadRx = -arc * 0.4;
-        break;
-      case "glidefish":
-      case "flyfish":
-        celY = arc * 0.6;
-        celRy = c * Math.PI * 2;
-        celRz = Math.sin(c * Math.PI * 2) * 0.48;
-        break;
-      case "raven":
-        // A victory barrel roll.
-        celY = arc * 0.5;
-        celRz = c * Math.PI * 2;
-        break;
-      case "axolotl":
-        celY = arc * 0.55;
-        celRy = c * Math.PI * 2;
-        celRx = -arc * 0.2;
-        break;
-      case "parrot":
-        celY = arc * 0.6;
-        celRy = c * Math.PI * 2;
-        celRx = arc * 0.25;
-        break;
-      default:
-        celY = arc * 0.7;
-        celRy = c * Math.PI * 2;
-        break;
-    }
-  }
 
-  r.body.position.y = y + celY;
+  r.body.position.y = y;
   r.body.rotation.z = v.bank + roll + celRz;
   const pitch = p.onSurface ? v.lean : Math.max(-0.4, Math.min(0.4, -p.vy * 0.04));
   let kickBack = 0;
@@ -5983,11 +6089,7 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   const tipped = p.tipT > 0 && p.out <= 0;
   if (p.stun > 0 && !tipped) v.spin += dt * 18;
   else v.spin *= 0.8;
-  r.body.rotation.y = v.spin + (v.cheer > 0 ? dance.ry : 0) + celRy + (heli ? Math.sin(t * 0.8 + id) * 0.05 * still : 0);
-  if (v.cheer > 0) {
-    r.body.rotation.x += dance.rx;
-    r.body.rotation.z += dance.rz;
-  }
+  r.body.rotation.y = v.spin + (heli ? Math.sin(t * 0.8 + id) * 0.05 * still : 0);
   if (tipped || v.tip) {
     v.tip ??= { k: 0, v: 0, side: tipSide(p.heading, p.kx, p.kz, id) };
     if (!poseTipped(r, v.tip, tipped ? p.tipT : 0, dt)) v.tip = undefined;
@@ -6006,10 +6108,10 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
 
   // The head turns into corners, glances about when still and nods along.
   r.head.rotation.y = -v.bank * 0.8 + Math.sin(t * 0.6 + id * 1.7) * 0.45 * still;
-  r.head.rotation.x = Math.sin(t * 14 + id) * 0.05 * moving + Math.sin(t * 1.3 + id) * 0.04 * still + (p.stun > 0 ? Math.sin(t * 20) * 0.2 : 0) + celHeadRx;
+  r.head.rotation.x = Math.sin(t * 14 + id) * 0.05 * moving + Math.sin(t * 1.3 + id) * 0.04 * still + (p.stun > 0 ? Math.sin(t * 20) * 0.2 : 0);
   r.head.rotation.z = p.stun > 0 ? Math.sin(t * 17) * 0.25 : 0;
   // Expressions: a blink every few seconds (each animal on its own beat), and
-  // happy squinting arcs while it cheers or celebrates.
+  // happy squinting arcs while it celebrates, and for a moment after a knockout or a flag.
   // Shell fur only on High: it's the costliest part of a near animal.
   if (r.fur) r.fur.visible = look.level === "high";
   const face = r.face?.morphTargetInfluences;
@@ -6017,7 +6119,7 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
     const beat = 2.6 + (id % 5) * 0.45;
     const at = (t + id * 1.37) % beat;
     face[FACE_BLINK] = at < 0.14 ? Math.sin((at / 0.14) * Math.PI) : 0;
-    const glad = v.cheer > 0 || p.celebrateT > 0 ? 1 : 0;
+    const glad = partying(v) || v.cheer > 0 || p.celebrateT > 0 ? 1 : 0;
     face[FACE_HAPPY] += (glad - face[FACE_HAPPY]) * Math.min(1, dt * 12);
     if (face[FACE_HAPPY] > 0.5) face[FACE_BLINK] = 0;
   }
@@ -6047,15 +6149,15 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   }
   if (r.tailRotor) r.tailRotor.rotation.x += dt * 38;
   let flap: number;
-  if (v.cheer > 0 || p.celebrateT > 0) flap = -0.8 + Math.sin(t * 22) * 0.4;
   // Boosting, a flyer holds its wings out stiff and swept, with a fast flutter.
-  else if (r.style === "fly" && p.boostOn && !p.onSurface) flap = 0.12 + Math.sin(t * 38 + id) * 0.05;
+  if (r.style === "fly" && p.boostOn && !p.onSurface) flap = 0.12 + Math.sin(t * 38 + id) * 0.05;
   else if (r.style === "fly") flap = p.onSurface ? 0.35 + Math.sin(t * 3 + id) * 0.08 : Math.sin(t * 13 + id) * 0.7;
   else if (!p.onSurface) flap = -0.6 + Math.sin(t * 18 + id) * 0.3;
   else flap = Math.sin(t * 10 + id) * 0.3 * moving + Math.sin(t * 2.5 + id) * 0.08;
   if (p.def.weapon === "belly") flap = bomberPose(v, p, t, dt, flap);
   else if (p.def.weapon === "gatling") flap = stealthPose(v, p, t, dt, flap, moving);
   r.wings.forEach((w, i) => (w.rotation.z = (i % 2 === 0 ? 1 : -1) * flap));
+  poseParty(v, p, dt);
 }
 
 const bellyWay = new THREE.Vector3();
@@ -6106,7 +6208,6 @@ function bomberPose(v: PlayerView, p: Player, t: number, dt: number, flap: numbe
     const spin = (p.onSurface ? 7 : 30 + Math.min(14, Math.abs(p.speed))) * dt;
     r.props.forEach((o, i) => (o.rotation.z += i === 0 ? spin : -spin));
   }
-  if (v.cheer > 0 || p.celebrateT > 0) return flap;
   const climb = p.nukeT > tune.nukeRun - tune.nukeDropAt || p.vy > 4 ? 1 : 0;
   v.flapAt = (v.flapAt ?? p.id) + dt * (p.onSurface ? 2.6 : p.boostOn ? 20 : 6.5 + climb * 6);
   if (p.onSurface) return -0.16 + Math.sin(v.flapAt) * 0.12;
@@ -6168,7 +6269,6 @@ function stealthPose(v: PlayerView, p: Player, t: number, dt: number, flap: numb
   v.lookNod = (v.lookNod ?? 0) + (nod - (v.lookNod ?? 0)) * Math.min(1, dt * 12);
   r.head.rotation.y += v.lookYaw;
   r.head.rotation.x += v.lookNod;
-  if (v.cheer > 0 || p.celebrateT > 0) return flap * 0.6;
   if (p.onSurface) return 0.12 + Math.sin(t * 2.2 + p.id) * 0.05;
   // Swept hard on the boost, spread and lifted by a climb, bent up by a pull-out.
   if (p.boostOn) return 0.03 + Math.sin(t * 34 + p.id) * 0.025;
@@ -6221,12 +6321,10 @@ function poseShip(v: PlayerView, p: Player, heading: number, speed: number, craf
     springTo(v.recoil, 0, dt, 60, 0.35);
     kickBack = Math.max(-0.08, Math.min(0.08, v.recoil.x * 0.12));
   }
-  // Glad (a win, the podium): it bucks up and down on the water with its horn going.
-  const glad = v.cheer > 0 ? Math.sin((1 - v.cheer / 1.1) * Math.PI * 4) : p.celebrateT > 0 ? Math.sin((1 - p.celebrateT / 0.85) * Math.PI * 2) : 0;
   const afloat = p.medium === "water" || craft > 0;
   const swell = afloat ? 1 : 0;
-  r.body.position.y = swell * (Math.sin(t * 1.1 + id) * 0.07 + Math.sin(t * 0.63 + id * 2) * 0.05) + Math.abs(glad) * 0.2 - Math.max(0, v.squash) * 0.18;
-  r.body.rotation.set(v.lean + kickBack + swell * Math.sin(t * 0.8 + id) * 0.013 - glad * 0.09, 0, v.bank + swell * Math.sin(t * 0.95 + id * 1.7) * 0.018);
+  r.body.position.y = swell * (Math.sin(t * 1.1 + id) * 0.07 + Math.sin(t * 0.63 + id * 2) * 0.05) - Math.max(0, v.squash) * 0.18;
+  r.body.rotation.set(v.lean + kickBack + swell * Math.sin(t * 0.8 + id) * 0.013, 0, v.bank + swell * Math.sin(t * 0.95 + id * 1.7) * 0.018);
   r.body.scale.setScalar(1);
   ship.tail.rotation.y = Math.sin(t * (1.6 + 4.6 * way) + id) * (0.16 + 0.22 * way) - Math.max(-0.4, Math.min(0.4, turn * 0.5));
   ship.radar.rotation.y = (ship.radar.rotation.y + dt * 1.7) % (Math.PI * 2);
@@ -6252,17 +6350,18 @@ function poseShip(v: PlayerView, p: Player, heading: number, speed: number, craf
   // The captain looks where the gun does, or about.
   const lookTo = aiming ? Math.max(-1.3, Math.min(1.3, p.closeYaw)) : Math.sin(t * 0.5 + id * 1.7) * 0.6;
   r.head.rotation.y += (lookTo - r.head.rotation.y) * Math.min(1, dt * 5);
-  r.head.rotation.x = Math.sin(t * 1.3 + id) * 0.04 - Math.abs(glad) * 0.2;
+  r.head.rotation.x = Math.sin(t * 1.3 + id) * 0.04;
   r.head.rotation.z = 0;
   const face = r.face?.morphTargetInfluences;
   if (face) {
     const beat = 2.6 + (id % 5) * 0.45;
     const at = (t + id * 1.37) % beat;
     face[FACE_BLINK] = at < 0.14 ? Math.sin((at / 0.14) * Math.PI) : 0;
-    face[FACE_HAPPY] += ((v.cheer > 0 || p.celebrateT > 0 ? 1 : 0) - face[FACE_HAPPY]) * Math.min(1, dt * 12);
+    face[FACE_HAPPY] += ((partying(v) || v.cheer > 0 || p.celebrateT > 0 ? 1 : 0) - face[FACE_HAPPY]) * Math.min(1, dt * 12);
     if (face[FACE_HAPPY] > 0.5) face[FACE_BLINK] = 0;
   }
   if (v.hat) spinHat(v.hat, dt, speed);
+  poseParty(v, p, dt);
 }
 
 const shipWay = new THREE.Vector3();
@@ -6541,7 +6640,8 @@ function shellMarks(t: number): void {
 function boostLook(v: PlayerView, p: Match["players"][number], t: number, dt: number, dist: number, unseen = false): void {
   const on = p.boostOn && p.out <= 0 && !unseen;
   const look = BOOST_LOOK[lookOf(p.def)];
-  const k = (v.boostK = Math.max(0, Math.min(1, (v.boostK ?? 0) + (on ? dt * 6 : -dt * 4))));
+  const lit = on || (partying(v) && partyBurns(v));
+  const k = (v.boostK = Math.max(0, Math.min(1, (v.boostK ?? 0) + (lit ? dt * 6 : -dt * 4))));
   if (on && !v.boosting) {
     const dx = p.x - camera.position.x;
     const dz = p.z - camera.position.z;
@@ -7289,6 +7389,7 @@ function titleDemoMatch(): Match {
 function installMatch(next: Match, lastMap = match.map, lastWorld = match.world): void {
   endPodium();
   recentCapFlags.clear();
+  partied.clear();
   dailyRunNotified = false;
   dailyClearedLive = null;
   const prevTeam = match.players[match.localPlayerId]?.team ?? 0;
@@ -7380,6 +7481,11 @@ function showSelect(): void {
     },
     showTitle,
     todayLine(),
+    () => {
+      const v = views[myId()];
+      if (v) v.party = newParty(CELEBRATIONS[v.animal] ?? CELEBRATIONS.lion, true);
+    },
+    movesParam,
   );
 }
 
@@ -8071,6 +8177,10 @@ function startPhoto(): void {
 }
 
 // ---- The lineup at the end of a match (see podium.ts). ----
+/** What the button on the lineup does next, for its label. */
+function tauntLabel(v: PlayerView, slot: PodiumTauntSlot): string {
+  return `CELEBRATE · ${slot.next === 0 ? celebrationOf(v).name.toUpperCase() : TAUNT_DANCE_LABELS[slot.dances[slot.next - 1]]}`;
+}
 /** When each place drops onto its spot, seconds after the lineup goes up: 5th first, the winner last. */
 const PODIUM_REVEAL = [2.25, 1.65, 1.3, 0.95, 0.6];
 /** How long a drop takes. */
@@ -8110,18 +8220,21 @@ function enterPodiumLineup(run: PodiumRun): void {
   const humanSlot = run.humanTop3Idx >= 0 ? run.cast[run.humanTop3Idx] : undefined;
   const humanTaunt = humanSlot?.taunt ?? null;
   const tauntOpt =
-    humanSlot && humanTaunt && humanTaunt.dances.length > 0
+    humanSlot && humanTaunt
       ? {
-          label: `TAUNT · ${TAUNT_DANCE_LABELS[humanTaunt.dances[humanTaunt.danceIdx]]}`,
+          label: tauntLabel(humanSlot.v, humanTaunt),
           onTaunt: () => {
-            humanTaunt.danceIdx = (humanTaunt.danceIdx + 1) % humanTaunt.dances.length;
+            // One at a time: its animal's own first, then each dance it has earned for the stand.
+            const { v, p } = humanSlot;
+            v.party = humanTaunt.next === 0 ? newParty(celebrationOf(v), true) : undefined;
+            humanTaunt.dance = humanTaunt.next === 0 ? null : humanTaunt.dances[humanTaunt.next - 1];
             humanTaunt.phase = 0;
-            humanTaunt.combo++;
-            run.bonusWait = Math.min(6, run.bonusWait + 2);
-            const pos = humanSlot.v.rig.root.position;
-            run.bursts.emit(pos.x, pos.y + humanSlot.v.rig.size.y * 0.7, pos.z, TEAMS[visTeam(humanSlot.p.team)].color, 18, true);
+            humanTaunt.next = (humanTaunt.next + 1) % (humanTaunt.dances.length + 1);
+            run.bonusWait = Math.min(8, run.bonusWait + 3);
+            const pos = v.rig.root.position;
+            run.bursts.emit(pos.x, pos.y + v.rig.size.y * 0.7, pos.z, TEAMS[visTeam(p.team)].color, 18, true);
             sfx.pop(0, 0.65);
-            return `TAUNT · ${TAUNT_DANCE_LABELS[humanTaunt.dances[humanTaunt.danceIdx]]}`;
+            return tauntLabel(v, humanTaunt);
           },
         }
       : undefined;
@@ -8151,20 +8264,11 @@ function startPodium(winner: 0 | 1, head: { title: string; color: string; line: 
     v.casting = true;
     v.rig.root.visible = false;
     const cos = resolveTop3Cosmetics(rank, p.id, p.id === mineId, rewards.dances, rewards.hats);
-    const hatGroup = cos.hat ? attachPodiumHat(v.rig.root, v.rig.size.y, cos.hat) : null;
-    const taunt: PodiumTauntSlot | null =
-      rank < 3 && cos.dances.length > 0
-        ? {
-            dances: cos.dances,
-            danceIdx: (p.id + rank) % cos.dances.length,
-            phase: 0,
-            combo: 0,
-            autoCooldown: 1.8 + rank * 0.7,
-            hatGroup,
-          }
-        : null;
+    // (On its body, so it goes wherever that does as it celebrates.)
+    const hatGroup = cos.hat ? attachPodiumHat(v.rig.body, v.rig.size.y, cos.hat) : null;
+    const taunt: PodiumTauntSlot | null = rank < 3 ? { dances: cos.dances, next: 0, dance: null, phase: 0, hatGroup } : null;
     // (A carrier's captain takes the stand with the ship, whatever they were flying at the whistle.)
-    return { p, v, pose: { ...p, def: ANIMALS[p.def.id], craft: 0 }, landed: false, winner: p.team === winner, taunt };
+    return { p, v, pose: { ...p, def: ANIMALS[p.def.id], craft: 0 }, landed: false, cheered: false, winner: p.team === winner, taunt };
   });
   const cards = top.map((p) => ({
     name: p.id === mineId ? (mine === "You" ? "YOU" : mine) : nameOf(p.id),
@@ -8324,6 +8428,10 @@ const titleHost: TitleHost<PlayerView> = {
   },
   flag: () => buildFlag(TEAMS[1].color, TEAMS[1].light, TEAMS[1].shape),
   wave: waveFlag,
+  celebrate(v) {
+    v.party = newParty(celebrationOf(v), true);
+  },
+  celebrating: (v) => !!v.party,
   animate(v, pose, ground, t, dt) {
     const r = v.rig;
     animate(v, pose, t, dt);
@@ -8350,7 +8458,7 @@ function podiumDist(): number {
   return podiumDistance(camera.fov, camera.aspect);
 }
 
-/** Each place drops onto its spot in turn, lands with a bump, and stands facing you; the winners cheer. */
+/** Each place drops onto its spot in turn, lands with a bump, and stands facing you; the winner celebrates. */
 function posePodium(run: PodiumRun, t: number, dt: number): void {
   const { stage } = run;
   const dist = podiumDist();
@@ -8388,29 +8496,28 @@ function posePodium(run: PodiumRun, t: number, dt: number): void {
         fx.burst(x, ground + 3.2, z, ["#ffd166", "#ff6b9a", TEAMS[visTeam(c.p.team)].color, "#7ee36b", "#ffffff"], 60, 9, 9, 0.3);
       }
     }
-    // The best player celebrates over and over; the rest of the winning side cheer now and then.
-    const on = since - PODIUM_DROP - 0.25;
-    if (rank === 0 && on > 0) {
-      const cycle = on % 3.2;
-      pose.celebrateT = cycle < 0.85 ? 0.85 - cycle : 0;
-      if (cycle >= 1.1 && cycle < 1.1 + dt && v.cheer <= 0) v.cheer = 1.1;
-    } else pose.celebrateT = 0;
-    if (rank > 0 && c.winner && on > 0 && v.cheer <= 0 && (on + rank * 0.9) % 3.6 < dt) v.cheer = 1.1;
+    // The best player celebrates, once, its own way; the rest of the winning side are glad.
+    const on = since - PODIUM_DROP - 0.35;
+    pose.celebrateT = 0;
+    if (rank === 0 && on > 0 && !c.cheered) {
+      c.cheered = true;
+      if (!v.party && !c.taunt?.dance) v.party = newParty(celebrationOf(v), true);
+    }
+    if (c.winner && on > 0) v.cheer = 0.5;
     r.root.position.set(x, pose.y, z);
     r.root.rotation.set(0, pose.heading, 0);
     r.root.scale.set(1, 1, 1);
     animate(v, pose, t, dt);
-    if (rank < 3 && c.taunt && k >= 1 && on > 0) {
+    if (c.taunt?.dance) {
       c.taunt.phase += dt;
-      if (rank !== run.humanTop3Idx) {
-        c.taunt.autoCooldown -= dt;
-        if (c.taunt.autoCooldown <= 0) {
-          c.taunt.autoCooldown = 2.6 + rank * 0.55;
-          c.taunt.danceIdx = (c.taunt.danceIdx + 1) % c.taunt.dances.length;
-          c.taunt.phase = 0;
-        }
+      if (c.taunt.phase >= TAUNT_TIME[c.taunt.dance]) c.taunt.dance = null;
+      else {
+        const corners = cornersOf(r.far);
+        const was = Math.max(0, under(corners, r.root, r.body, podiumGround));
+        applyPodiumTaunt(r.root, pose.y, pose.heading, r.size.y, c.taunt.dance, c.taunt.phase, c.taunt.hatGroup);
+        // Turned over, it would be in the ground: up it goes by as much.
+        r.root.position.y += Math.max(0, under(corners, r.root, r.body, podiumGround) - was);
       }
-      applyPodiumTaunt(r.root, pose.y, pose.heading, r.size.y, c.taunt.dances[c.taunt.danceIdx], c.taunt.phase, c.taunt.hatGroup);
     }
     v.shade.value.lerp(shadeOf(x, z, r.size.y, tokenLight), 1 - Math.exp(-dt * 14));
     if (v.badge) v.badge.visible = c.p.medic;
@@ -9436,6 +9543,8 @@ if (!resumeOrForget()) {
     camYaw = myPlayer().heading;
     placeCamera(1);
     acc = 0;
+  } else if (movesParam) {
+    showSelect();
   } else {
     showTitle();
   }
@@ -9571,6 +9680,12 @@ function clampInt(v: number, lo: number, hi: number): number {
    * well into a match, such as a big Conquest fight. `cpu` hands your animal to the computer first, so the camera
    * goes where the fighting is.
    */
+  /** Has a player celebrate, big moment or not (for probes that film it), and whether it's still at it. */
+  celebrate(id = myId()) {
+    const v = views[id];
+    if (v) v.party = newParty(celebrationOf(v), true);
+  },
+  celebrating: (id = myId()) => views[id]?.party?.t ?? -1,
   /** Plays again at once, as the results screen's Play Again does (for probes that soak several matches). */
   again() {
     freshMatch(true);

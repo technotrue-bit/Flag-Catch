@@ -24,6 +24,7 @@ import { RIG } from "./bigrig";
 import { type Award, type ChallengeCompletion, type Progress, UNLOCKS, costOf, nextUnlock } from "./progress";
 import { DAILY_BONUS } from "./daily";
 import { createChallengeNotifier } from "./challenges-ui";
+import { CELEBRATIONS } from "./celebrate";
 import { allowedAnimals, allowedOn, allowedPick, whoPlays } from "./lineup";
 import { BASE_Z, MAPS, type MapDef, presetFor, WORLD_HALF_X, WORLD_HALF_Z, currentMap, currentWorld, groundHeight, isWater, landOf, onBridge, outposts, roadStrength, setMap, setWorld } from "./terrain";
 import { WORLDS, type WorldDef, worldById, worldsForMode } from "./worlds";
@@ -441,6 +442,9 @@ html:not(.fc-ds) .riders .fc-mk-detail .stats{margin-top:4px;max-width:270px}
 html:not(.fc-ds) .riders .fc-mk-detail .perk{display:none}
 html:not(.fc-ds) .riders .fc-mk-detail .kit{margin-top:4px;flex-direction:column;gap:1px;font-size:min(13px,1.42vw);text-shadow:0 1px 2px rgba(20,16,50,.8)}
 html:not(.fc-ds) .riders .fc-mk-detail .kit em{color:#ffd166}
+.fc-move{pointer-events:auto;display:inline-flex;align-items:center;gap:6px;width:max-content;max-width:100%;margin-top:6px;padding:5px 13px 6px;border-radius:999px;background:#ffd166;border:2.5px solid ${PALETTE.ink};box-shadow:0 3px 0 ${PALETTE.ink};color:${PALETTE.ink};font-size:13px;font-weight:900;line-height:1.1;text-shadow:none;cursor:pointer}
+.fc-move::before{content:"";flex:none;border-left:9px solid ${PALETTE.ink};border-top:5.5px solid transparent;border-bottom:5.5px solid transparent}
+.fc-move:active{transform:translateY(2px);box-shadow:0 1px 0 ${PALETTE.ink}}
 .fc-mk-detail .stats .bar{display:flex;align-items:center;gap:8px;margin-top:3px;font-size:11px;font-weight:900;text-shadow:0 1px 2px rgba(20,16,50,.8)}
 .fc-mk-detail .stats .bar span{width:34px}
 .fc-mk-detail .stats .bar i{flex:1;height:9px;border-radius:5px;background:rgba(20,16,50,.55);border:2px solid ${PALETTE.ink};overflow:hidden}
@@ -1272,6 +1276,10 @@ export interface Hud {
     onWorld: (id: string, mode?: Mode) => void,
     onBack: () => void,
     daily?: TitleDaily,
+    /** Have the rider picked do its celebration. */
+    onCelebrate?: () => void,
+    /** Open at the riders, and have each celebrate as it's picked. */
+    ridersFirst?: boolean,
   ): void;
   /** The main menu over the live autonomous 3D game. */
   showTitle(points: number, actions: TitleActions): void;
@@ -4407,7 +4415,7 @@ export function createHud(controls: Controls): Hud {
       call.classList.add("show");
       callTimer = 0.9;
     },
-    showSelect(current, chosen, info, onPick, onPlay, onWorld, onBack, daily) {
+    showSelect(current, chosen, info, onPick, onPlay, onWorld, onBack, daily, onCelebrate, ridersFirst) {
       let { mode, size, difficulty, world } = chosen;
       let hordeWaves = chosen.hordeWaves ?? 15;
       let hordeTeamSize = chosen.hordeTeamSize ?? 8;
@@ -4758,6 +4766,16 @@ export function createHud(controls: Controls): Hud {
         };
         line("ATTACK", facts.attack);
         line("SPECIAL", facts.special);
+        // What it does for a big moment, and a button to see it (the rider on screen is the one you've picked).
+        const move = CELEBRATIONS[id];
+        if (!move || !onCelebrate) return;
+        if (id !== current) return line("CELEBRATES", move.name);
+        const show = navigable(el("div", "fc-move", detail));
+        show.textContent = move.name;
+        show.addEventListener("click", () => {
+          sfx.pick();
+          onCelebrate();
+        });
       };
 
       const tiles = new Map<string, HTMLElement>();
@@ -4771,6 +4789,9 @@ export function createHud(controls: Controls): Hud {
         current = id;
         tiles.forEach((t, key) => t.classList.toggle("on", key === id));
         onPick(id);
+        // (Now it's yours, with the button to see its celebration.)
+        showRider(id);
+        if (ridersFirst && step === 3) onCelebrate?.();
         refreshPlayBtn();
       };
 
@@ -5002,7 +5023,8 @@ export function createHud(controls: Controls): Hud {
       };
 
       pick(open.has(current) && allowedOn(current, world) ? current : allowedAnimals(world).find((id) => open.has(id)) ?? "lion");
-      showStep(1);
+      showStep(ridersFirst ? 3 : 1);
+      if (ridersFirst) onCelebrate?.();
     },
     countdown(onDone) {
       hintTimer = STEER_SHOW;
