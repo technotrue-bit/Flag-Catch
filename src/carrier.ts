@@ -27,6 +27,7 @@ import { HULL_ROOM, lowRoom, seaRoom, untilShut } from "./searoom";
 import { WATER_Y, WORLD_HALF_X, WORLD_HALF_Z } from "./terrain";
 import { TIDE, nextTurn } from "./tide";
 import {
+  type ControlFlag,
   type Firecracker,
   type Input,
   type Match,
@@ -754,7 +755,8 @@ export function cpuShip(m: Match, p: Player, sk: Skill): Input {
   if (due ? !floodDue(m, STEP) : m.field.tide && (staysIn(m) ? !staysIn(m, STEP) : untilShut(m.field.tide, m.time) > 0 && !lowRoom(m.field).open(p.runX, p.runZ))) p.helmT = 0;
   if (p.helmT <= 0) {
     p.helmT = 9 + m.rng() * 7;
-    [p.runX, p.runZ] = pickStation(m, p);
+    // (Up a channel with rivals in range, it stays where it is.)
+    if (!(m.field.tide && staysIn(m) && p.runOn && !lowRoom(m.field).open(p.runX, p.runZ) && Math.hypot(p.runX - p.x, p.runZ - p.z) < 12)) [p.runX, p.runZ] = pickStation(m, p);
   }
   p.thinkCd -= STEP;
   if (p.thinkCd <= 0) {
@@ -786,7 +788,8 @@ export function cpuShip(m: Match, p: Player, sk: Skill): Input {
     const jets = m.rng() < 0.65;
     return { ...NO_INPUT, jump: jets && !p.jumpWasHeld, special: !jets };
   }
-  if (p.runOn && p.throwCd <= 0 && p.stun <= 0) {
+  // (Under way up a channel it doesn't stop to lay the gun: the tide won't wait.)
+  if (p.runOn && p.throwCd <= 0 && p.stun <= 0 && !(bound && staysIn(m))) {
     const [yaw, far] = gunLay(p, p.run2X, p.run2Z);
     const laid = Math.abs(wrap(yaw - p.heading - p.closeYaw)) < 0.03 && Math.abs(far - p.aimPitch) < 0.02;
     const hold = !laid || p.scopeT < 0.45 + (1 - sk.tactics) * 0.6;
@@ -830,9 +833,10 @@ function floodDue(m: Match, ago = 0): boolean {
 
 /** A spot at sea with the fight about in the middle of the gun's range, not too far off and with no rivals on top of it. */
 function pickStation(m: Match, p: Player): [number, number] {
-  // Off the nearer channel's mouth, to go in as soon as the sea lets it.
+  // Off the nearer channel's mouth, on its own side of it, to go in as soon as the sea lets it.
   if (floodDue(m)) {
-    const mouth = channelMarks(m.field.sx, m.field.sz).lanes[p.x < 0 ? 0 : 1][0];
+    const mid = channelMarks(m.field.sx, m.field.sz).lanes[p.x < 0 ? 0 : 1][0];
+    const mouth = [mid[0], mid[1] + Math.sign(m.bases[p.team].z) * 25];
     const [x, z] = lowRoom(m.field).spots(4).reduce((b, s) => (Math.hypot(s[0] - mouth[0], s[1] - mouth[1]) < Math.hypot(b[0] - mouth[0], b[1] - mouth[1]) ? s : b));
     return [x, z];
   }
@@ -841,16 +845,20 @@ function pickStation(m: Match, p: Player): [number, number] {
   let az = 0;
   const base = (team: Team) => m.bases.find((b) => b.team === team && b.main) ?? m.bases[0];
   const roll = m.rng();
+  const flood = !!m.field.tide && staysIn(m);
   if (m.mode === "horde") {
     const own = base(0);
     [ax, az] = [own.x, own.z];
+  } else if (flood && m.mode === "conquest" && m.controlFlags.length > 3) {
+    // Up the channel it's by: the flank there, or the middle from the basin at its end, wherever the rivals are thicker.
+    const [, middle, , west, east] = m.controlFlags;
+    const flank = p.x < 0 ? west : east;
+    const crowd = (cf: ControlFlag) => cf.capCount[1 - p.team] + (cf.owner === p.team && !cf.contested ? -4 : 0) + m.rng() * 4;
+    [ax, az] = crowd(flank) > crowd(middle) ? [flank.x, flank.z] : [middle.x, middle.z];
   } else if (m.mode === "conquest" && m.controlFlags.length && roll < 0.75) {
     let best = Infinity;
     for (const cf of m.controlFlags) {
-      // Up a channel the next zone is a short sail on: it goes where the rivals are thickest.
-      const inland = !!m.field.tide && staysIn(m);
-      const crowd = inland ? cf.capCount[1 - p.team] * 12 : 0;
-      const d = Math.hypot(cf.x - p.x, cf.z - p.z) * (inland ? 0.4 : 1) - crowd + (cf.contested ? -60 : cf.owner === p.team ? (inland ? 90 : 40) : 0) + m.rng() * 60;
+      const d = Math.hypot(cf.x - p.x, cf.z - p.z) + (cf.contested ? -60 : cf.owner === p.team ? 40 : 0) + m.rng() * 60;
       if (d < best) {
         best = d;
         [ax, az] = [cf.x, cf.z];
@@ -870,8 +878,11 @@ function pickStation(m: Match, p: Player): [number, number] {
   for (const s of (staysIn(m) ? seaRoom(m.field) : lowRoom(m.field)).spots(8)) {
     const d = Math.hypot(s[0] - ax, s[1] - az);
     let cost = Math.abs(d - mid) + Math.hypot(s[0] - p.x, s[1] - p.z) * 0.1;
+    // Up a channel there's no lying clear of the swimmers: what counts is having the fight in range.
+    // The other channel is a long sail round.
+    if (flood) cost += (d > FLEET.gunMax - 5 ? 60 : 0) + (s[0] * p.x < 0 ? 100 : 0);
     if (cost >= bestCost) continue;
-    for (const o of foes) if ((o.x - s[0]) ** 2 + (o.z - s[1]) ** 2 < 14 * 14) cost += 6;
+    for (const o of foes) if ((o.x - s[0]) ** 2 + (o.z - s[1]) ** 2 < 14 * 14) cost += flood ? 1.5 : 6;
     if (cost < bestCost) {
       bestCost = cost;
       best = s;
