@@ -10,6 +10,8 @@ import { flatTexture, readTextureLimits, worldTexture } from "./texfilter";
 import { ANIMALS, ANIMAL_IDS, canBoost, flies, isHeli, isMedicAnimal, lookOf } from "./animals";
 import { DeckAim, FLEET, HELI, JETS, gunRange, gunSpot, isCarrier, jetsLeft, shellPath, shellTime, shipHearts } from "./carrier";
 import { CRAFT_NEAR, DeckCam, type DeckEye, SHIP_VIEW, WATCH } from "./deckcam";
+import { CLUSTER_REACH, RIG } from "./bigrig";
+import { type TipLook, type TruckLook, buildBomblet, buildRigRocket, poseTipped, poseTruck, rigMats, tipSide, truckLook } from "./rigview";
 import { LandRing, ShellDots, ringPaint } from "./landring";
 import { allowedAnimals } from "./lineup";
 import { GAME_NAME } from "./brand";
@@ -505,6 +507,10 @@ interface PlayerView {
   treadL?: number;
   treadR?: number;
   smoke?: number;
+  /** The Big Rig Duck's truck: its grill, guns, trailer and rocket (see rigview.ts). */
+  truck?: TruckLook;
+  /** Knocked over by its bash: how far over, and onto which side. */
+  tip?: TipLook;
   /** A Shark Carrier's ship going down: seconds since, and where. */
   sink?: { t: number; x: number; z: number; h: number };
   /** Its deck gun as shown: turned and raised, and its kick from the last shell. */
@@ -514,6 +520,8 @@ interface PlayerView {
   tumble?: { t: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; spin: number; bounced: boolean };
   /** Little stars that circle the head of a stunned animal. */
   stars?: THREE.Group;
+  /** How high over it they circle. */
+  starsUp?: number;
   /** Woven capture net draped over an enemy stunned by a helicopter's net. */
   netWrap?: THREE.Group;
   /** Remaining visual net-wrap timer (synced via netCatch events for online guests too). */
@@ -1170,7 +1178,7 @@ function swapPlayerView(id: number): void {
     // It starts out from rest where it is now, rather than from where it was put away.
     next.bank = next.lean = next.squash = next.spin = next.boostK = 0;
     next.bankV = next.leanV = next.squashV = 0;
-    next.stunt = next.tumble = next.sink = undefined;
+    next.stunt = next.tumble = next.sink = next.truck = next.tip = undefined;
     next.lastSpeed = p.speed;
     next.rig.root.userData.lastHeading = p.heading;
     next.treads.fill(NaN);
@@ -1379,7 +1387,7 @@ let blankTex: THREE.DataTexture | null = null;
 function warmShaders(): void {
   if (!warmers) {
     warmers = new THREE.Group();
-    const mats = [fireMat, bombMat, grenadeMat, ...tracerMats, ...bellyMats, sniperMat, heavyMat, bigShotMat, ...Object.values(nukeMats), netRopeMat, netRimMat, netWeightMat, smokeScreens.material, ...coverPads.materials, ...confettiMats, shieldMat, starMat, boltMat, warnMat, dizzyMat, haloMat, arrowMat];
+    const mats = [fireMat, bombMat, grenadeMat, ...tracerMats, ...bellyMats, sniperMat, heavyMat, bigShotMat, ...Object.values(nukeMats), ...Object.values(rigMats), netRopeMat, netRimMat, netWeightMat, smokeScreens.material, ...coverPads.materials, ...confettiMats, shieldMat, starMat, boltMat, warnMat, dizzyMat, haloMat, arrowMat];
     for (const m of mats) warmers.add(new THREE.Mesh(starGeo, m));
     // Missiles: each side's paint, glow and streak.
     for (const o of missileWarmers(missileGeo, MISSILE_LEN)) warmers.add(o);
@@ -1445,9 +1453,9 @@ function makeView(animal: string, team: number, me: boolean): PlayerView {
   // own, and so only your animal lights up.
   const shade: ShadeUniform = { value: new THREE.Vector2(1, 1) };
   // The bomber's paint is so dark that the usual warmth turned it from gunmetal to gold, so it gets a fifth of it (as
-  // does the Shark Carrier's gray).
-  const mats = ownShade(rig.root, shade, me ? (animal === "bat" || FLEET_MODELS.has(animal) ? BOMBER_GLOW : ME_GLOW) : undefined);
-  const view: PlayerView = { rig, ring, animal, bank: 0, spin: 0, badge, squash: 0, cheer: 0, grounded: true, fallVy: 0, lastSpeed: 0, lean: 0, turn: 0, accel: 0, treads: new Float32Array((rig.wheels.length || (animal === "sharkheli" || (ANIMALS[animal] && isHeli(ANIMALS[animal])) ? 1 : 0)) * 3).fill(NaN), coat: rig.wheels.length ? new TireCoat(rig.wheels, TIRE_COLOR) : null, casters, casting: false, key: `${animal}:${team}`, shown: true, shade, mats: [...mats] };
+  // do the Shark Carrier's gray and the Big Rig Duck's armor).
+  const mats = ownShade(rig.root, shade, me ? (animal === "bat" || animal === "bird" || FLEET_MODELS.has(animal) ? BOMBER_GLOW : ME_GLOW) : undefined);
+  const view: PlayerView = { rig, ring, animal, bank: 0, spin: 0, badge, squash: 0, cheer: 0, grounded: true, fallVy: 0, lastSpeed: 0, lean: 0, turn: 0, accel: 0, treads: new Float32Array((rig.wheels.length || (animal === "sharkheli" || (ANIMALS[animal] && isHeli(ANIMALS[animal])) ? 1 : 0)) * 3).fill(NaN), coat: rig.wheels.length ? new TireCoat([...rig.wheels, ...(rig.axles ?? [])], TIRE_COLOR) : null, casters, casting: false, key: `${animal}:${team}`, shown: true, shade, mats: [...mats] };
   if (me) {
     const halo = new THREE.Mesh(haloGeo, haloMat);
     ring.add(halo);
@@ -2034,8 +2042,8 @@ function humanInput(): Input {
   controls.carrierSprintQueued = false;
 
   const isAxolotl = me.def.id === "axolotl";
-  // The Dive button drops the Axolotl's heal bomb, and lays the Tank Turtle's smoke.
-  const diveBomb = isAxolotl || !!me.def.smoke;
+  // The Dive button drops the Axolotl's heal bomb, lays the Tank Turtle's smoke, and fires the Big Rig Duck's rocket.
+  const diveBomb = isAxolotl || !!me.def.smoke || !!me.def.bigRig;
   const planeBoost = canBoost(me.def);
   if (me.out > 0) {
     actionBuf.clear();
@@ -2047,6 +2055,8 @@ function humanInput(): Input {
     if (rawSpecial) actionBuf.record("special", prof.actionBuffer);
     if (rawTower) actionBuf.record("tower", prof.actionBuffer);
     if (diveBomb && rawDiveEdge) actionBuf.record("bomb", prof.actionBuffer);
+    // Its horn is on the Loop key and button: nothing on wheels loops.
+    if (me.def.bigRig && controls.loopQueued) actionBuf.record("horn", prof.actionBuffer);
   }
 
   const canAct = me.out <= 0 && me.stun <= 0;
@@ -2092,7 +2102,7 @@ function humanInput(): Input {
   const flyer = flies(me.def) && me.out <= 0;
   let climb = 0;
   let roll = 0;
-  let loop = false;
+  let loop = !!me.def.bigRig && canAct && me.hornCd <= 0 && (actionBuf.consume("horn") || controls.loopQueued);
   // On your way out of a flinch, the stunt you asked for during it (see StuntPress).
   const { roll: rollAsk, loop: loopAsk } = stuntPress.step(STEP, flyer && me.stun > 0, controls.rollQueued, controls.loopQueued);
   controls.rollQueued = 0;
@@ -2787,6 +2797,130 @@ function handleEvents(silent = false): void {
         }
         break;
       }
+      case "rigGun": {
+        if (near > 0.01) sfx.rigGun(pan, mine ? 0.9 : near);
+        const by = match.players[e.player];
+        const truck = views[e.player]?.truck;
+        if (truck) truck.kick = 1;
+        if (by && (mine || near > 0.05)) {
+          const sinH = Math.sin(by.heading);
+          const cosH = Math.cos(by.heading);
+          for (const side of [-1, 1]) {
+            fx.muzzle(e.x + cosH * side * RIG.gunSide, e.y, e.z - sinH * side * RIG.gunSide, by.heading, 0.5);
+            // A spent case, flicked out to its side.
+            if (Math.random() < 0.6) {
+              sprayColor.set("#ffcf5a");
+              const bx = by.x + sinH * 1.2 + cosH * side * 0.95;
+              const bz = by.z + cosH * 1.2 - sinH * side * 0.95;
+              fx.spray(bx, by.y + 1.35, bz, cosH * side * 3 + by.sx * 0.6, 3.2, -sinH * side * 3 + by.sz * 0.6, 0.8, sprayColor, 0.11, 16, 0.2, 0.7, surfaceHeight(bx, bz));
+            }
+          }
+        }
+        if (mine) recoil(e.player, 0.25);
+        break;
+      }
+      case "ram": {
+        if (near > 0.01) sfx.ram(pan, mine ? 1 : near);
+        const v = views[e.player];
+        if (v) (v.truck ??= truckLook()).bashAt = 0;
+        recoil(e.player, -1.6);
+        fx.burst(e.x, e.y - 0.6, e.z, ["#e6d4b3", "#ffd166", "#ffffff"], 14, 7, 8, 0.24);
+        if (mine) {
+          fovKick = Math.max(fovKick, 5);
+          shake = Math.max(shake, 0.16);
+        }
+        break;
+      }
+      case "tip": {
+        // Knocked clean over, and off down the road on their side.
+        if (near > 0.01) sfx.tip(pan, mine || e.by === mineId ? 1 : near);
+        const v = views[e.player];
+        const down = match.players[e.player];
+        const by = match.players[e.by];
+        if (v && down) {
+          const way = by?.heading ?? down.heading;
+          const side = tipSide(down.heading, Math.sin(way), Math.cos(way), e.player);
+          if (v.tip) v.tip.side = v.tip.k > 0.3 ? v.tip.side : side;
+          else v.tip = { k: 0, v: 0, side };
+        }
+        fx.burst(e.x, e.y, e.z, ["#ffd166", "#ffffff", "#ff9f1c"], 18, 10, 12, 0.22);
+        fx.burst(e.x, e.y - 0.5, e.z, DUST, 12, 7, 5, 0.3);
+        if (silent) break;
+        if (mine) {
+          shake = Math.max(shake, 0.6);
+          hud.call(`KNOCKED OVER! ${RIG.bashStun}s STUN`, "#ff9f1c");
+          buzz([70, 30, 50]);
+        } else if (e.by === mineId) {
+          shake = Math.max(shake, 0.4);
+          floatAt(e.x, e.y + 1.5, e.z, "KNOCKED OVER!", "#ffb347", "boom", 0.95);
+          buzz(60);
+        } else if (near > 0.5) shake = Math.max(shake, 0.18);
+        break;
+      }
+      case "rigRocket": {
+        if (near > 0.01) sfx.rigRocket(pan, mine ? 1 : near);
+        const v = views[e.player];
+        if (v) (v.truck ??= truckLook()).wait = RIG.rocketReload;
+        fx.burst(e.x, e.y, e.z, ["#ff9f1c", "#fff27a", "#ff595e"], 12, 5, 4, 0.2);
+        // Its blast comes back out of the tube and rolls off the trailer all round.
+        for (let i = 0; i < 10; i++) {
+          const a = (i / 10) * Math.PI * 2;
+          puffColor.set(i % 2 ? "#e4dfd6" : "#b9b3b3");
+          dustPuffs.add(e.x, e.y - 0.3, e.z, Math.cos(a) * 3.4, 0.5 + Math.random(), Math.sin(a) * 3.4, 0.7, 2.6, 1.2, 0.6, puffColor);
+        }
+        if (mine) {
+          hud.call("ROCKET AWAY!", "#ffd166");
+          shake = Math.max(shake, 0.28);
+          kick.push(0, -1, 0, 1.4 * settings.shake);
+          buzz(55);
+        }
+        break;
+      }
+      case "cluster":
+        if (near > 0.01) sfx.cluster(pan, mine ? Math.max(near, 0.6) : near);
+        flash(e.x, e.y, e.z, "blast");
+        fx.burst(e.x, e.y, e.z, ["#ffd166", "#ff7a2f", "#ffffff"], 18, 9, 8, 0.22);
+        for (let i = 0; i < 6; i++) {
+          puffColor.set("#8d8791");
+          dustPuffs.add(e.x, e.y, e.z, (Math.random() - 0.5) * 5, (Math.random() - 0.3) * 3, (Math.random() - 0.5) * 5, 0.8, 2.6, 0.9, 0.55, puffColor);
+        }
+        break;
+      case "bomblet": {
+        const wet = isWater(e.x, e.z);
+        if (near > 0.01) sfx.bomblet(pan, mine ? Math.max(near, 0.5) : near);
+        fx.bomblet(e.x, e.y, e.z, RIG.bombletRadius);
+        if (wet) fx.burst(e.x, e.y + 0.2, e.z, ["#ffffff", "#bff0f5"], 14, 5, 16, 0.24);
+        if (silent) break;
+        const close = Math.max(0, 1 - dist / 60);
+        shake = Math.max(shake, (settings.calm ? 0.2 : 0.34) * close);
+        if (mine || close > 0.6) buzz(22);
+        break;
+      }
+      case "rigHorn": {
+        if (near > 0.01) sfx.rigHorn(pan, mine ? 1 : near);
+        const by = match.players[e.player];
+        // A wave of it rolls out to exactly as far as it reaches, and steam jumps out of both stacks.
+        hornWaves.push({ x: e.x, z: e.z, t: 0, team: by ? visTeam(by.team) : 0 });
+        if (by) {
+          for (const side of [-0.6, 0.6]) {
+            const sx = by.x + Math.cos(by.heading) * side - Math.sin(by.heading) * 0.7;
+            const sz = by.z - Math.sin(by.heading) * side - Math.cos(by.heading) * 0.7;
+            for (let i = 0; i < 4; i++) exhaust.puff(sx, by.y + 2.8, sz, by.sx * 0.4 + (Math.random() - 0.5), 4 + i * 1.3, by.sz * 0.4 + (Math.random() - 0.5), 0.2);
+          }
+        }
+        if (silent) break;
+        const me = myPlayer();
+        const lifted = by && by.team === me.team && me.out <= 0 && Math.hypot(me.x - e.x, me.z - e.z) <= RIG.hornRadius + 0.5;
+        if (mine) {
+          hud.call(e.n > 1 ? `HONK! ${e.n} RIDERS +50% ATTACK` : "HONK! +50% ATTACK", "#ffd166");
+          shake = Math.max(shake, 0.16);
+          buzz([40, 30, 90]);
+        } else if (lifted) {
+          hud.call("HONK! +50% ATTACK", "#ffd166");
+          buzz(50);
+        }
+        break;
+      }
       case "groundMissile":
         if (near > 0.01) sfx.groundMissile(pan, mine ? 1 : near);
         fx.burst(e.x, e.y, e.z, SMOKE, mine ? 12 : 6, 3, 6, 0.24);
@@ -3352,7 +3486,7 @@ function handleEvents(silent = false): void {
         if (mine) {
           sfx.item(0, 0.7);
           const sp = myPlayer().def.special;
-          hud.call(myPlayer().def.smoke ? "SMOKE READY!" : sp === "missiles" ? "MISSILES READY!" : sp === "jetmissile" ? "MISSILE READY!" : sp === "groundmissile" ? "ROCKETS READY!" : "BOMB READY!", "#ffd166");
+          hud.call(myPlayer().def.bigRig ? "ROCKET READY!" : myPlayer().def.smoke ? "SMOKE READY!" : sp === "missiles" ? "MISSILES READY!" : sp === "jetmissile" ? "MISSILE READY!" : sp === "groundmissile" ? "ROCKETS READY!" : "BOMB READY!", "#ffd166");
         }
         break;
       case "stunt": {
@@ -4112,6 +4246,7 @@ function syncViews(t: number, dt: number): void {
 
   groundWingmen();
   shellMarks(t);
+  hornRingsOut(dt);
   crowd.end();
   dustRings.end();
   smokeScreens.update(smokeList, camera);
@@ -4439,6 +4574,8 @@ function syncViews(t: number, dt: number): void {
     const bigShot = f.style === "bigshot";
     const nuke = f.style === "nuke";
     const tracer = f.style === "tracer" || sniper || heavy || bigShot;
+    // From the Big Rig Duck's machine guns: fat and hot, and only as far as they fly.
+    const truckGun = tracer && !!match.players[f.owner]?.def.bigRig;
     // From the Night Bat's bomber: its rounds look their own.
     const bomber = tracer && match.players[f.owner]?.def.weapon === "belly";
     const jet = f.style === "jetmissile";
@@ -4453,6 +4590,10 @@ function syncViews(t: number, dt: number): void {
         mesh = rig.root;
       } else if (net) {
         mesh = buildThrownNet();
+      } else if (f.style === "rigrocket") {
+        mesh = buildRigRocket();
+      } else if (f.style === "bomblet") {
+        mesh = buildBomblet();
       } else if (nuke) {
         mesh = buildNuke();
         if (!staged && f.vy > -12) sfx.nukeFall(0, 0.4 + 0.6 * distanceGain(Math.hypot(f.x - camera.position.x, f.z - camera.position.z)));
@@ -4467,6 +4608,8 @@ function syncViews(t: number, dt: number): void {
           ? buildShell(true)
           : bomber
           ? new THREE.Mesh(tracerGeo, bellyMats[f.id % bellyMats.length])
+          : truckGun
+          ? new THREE.Mesh(tracerGeo, heavyMat)
           : tracer
           ? new THREE.Mesh(tracerGeo, tracerMats[f.id % tracerMats.length])
           : f.confetti
@@ -4479,6 +4622,7 @@ function syncViews(t: number, dt: number): void {
         }
         if (sniper && !bomber) m.scale.set(0.45, 0.45, 1);
         if (heavy) m.scale.set(0.75, 0.75, 1);
+        if (truckGun) m.scale.set(0.28, 0.28, 1);
         mesh = m;
       }
       scene.add(mesh);
@@ -4518,6 +4662,30 @@ function syncViews(t: number, dt: number): void {
       }
       continue;
     }
+    if (f.style === "rigrocket") {
+      // Nose first, up on its flame and then over the top and down, turning slowly, with a rope of smoke behind it.
+      const over = Math.max(0, Math.min(1, (4 - f.vy) / 8));
+      mesh.rotation.set(over * Math.PI, t * 2.2, 0);
+      const flame = mesh.getObjectByName("flame");
+      if (flame) {
+        flame.visible = f.vy > 1;
+        flame.scale.setScalar(0.8 + Math.random() * 0.5);
+      }
+      mesh.userData.owed = fx.trail(f.x, f.y, f.z, f.vx, f.vy, f.vz, dt, "#f3efe8", 0.75, mesh.userData.owed ?? 0);
+      if (f.vy > 1 && Math.random() < 0.8) fx.burst(f.x, f.y - 1.1, f.z, ["#ffd166", "#ff7a2f"], 1, 1.4, 4, 0.2);
+      if (!mesh.userData.heard && f.vy < -2) {
+        mesh.userData.heard = true;
+        const near = distanceGain(Math.hypot(f.x - camera.position.x, f.z - camera.position.z));
+        if (near > 0.02) sfx.shellFall(0, near, 0.8);
+      }
+      continue;
+    }
+    if (f.style === "bomblet") {
+      // Tipped the way it's thrown, tumbling a little, on a thread of smoke.
+      mesh.rotation.set(f.vz * 0.05, t * 9 + f.id, -f.vx * 0.05);
+      if (Math.random() < 0.7) fx.burst(f.x, f.y + 0.3, f.z, ["#ffd166", "#ff9f1c", "#b9b3b3"], 1, 0.9, 2, 0.15);
+      continue;
+    }
     if (nuke) {
       // Nose down, turning slowly, trailing smoke, its warning light blinking.
       mesh.rotation.set(0, t * 0.7, 0);
@@ -4545,9 +4713,9 @@ function syncViews(t: number, dt: number): void {
       if (tracer) {
         // A streak as long as the round goes in a tenth of a second, so the stream reads as lines of fire.
         // (No longer than it has flown, so a fresh one doesn't poke back through the jet.)
-        const flown = (bigShot || (sniper && bomber) ? tune.snipeLife : sniper ? tune.sniperLife : heavy ? HEAVY_LIFE : bomber ? tune.bellyLife : tune.minigunLife) - f.life;
+        const flown = (bigShot || (sniper && bomber) ? tune.snipeLife : sniper ? tune.sniperLife : heavy ? HEAVY_LIFE : truckGun ? RIG.gunLife : bomber ? tune.bellyLife : tune.minigunLife) - f.life;
         const shell = bigShot || (sniper && bomber);
-        mesh.scale.z = Math.max(0.3, Math.min(bigShot ? 13 : sniper ? 9 : heavy ? 2.2 : 6, Math.hypot(f.vx, f.vy, f.vz) * Math.min(heavy ? 0.05 : bigShot ? 0.16 : 0.1, flown)));
+        mesh.scale.z = Math.max(0.3, Math.min(bigShot ? 13 : sniper ? 9 : heavy ? 2.2 : truckGun ? 2.6 : 6, Math.hypot(f.vx, f.vy, f.vz) * Math.min(heavy ? 0.05 : bigShot ? 0.16 : 0.1, flown)));
         // A side gun's shell is a burning thing you can follow all the way down: never less than a few pixels across.
         if (shell) {
           const wide = bigShot ? 1.7 : 1.15;
@@ -5323,6 +5491,10 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
     roll = (Math.sin(t * 1.3 + id) * 0.045 + Math.sin(t * 2.3 + id * 3) * 0.02) * still;
   } else if (r.style === "fly" && !p.onSurface) {
     y = Math.sin(t * 3 + id) * 0.15;
+  } else if (r.semi && p.onSurface) {
+    // Heavy, and on a big engine: it shudders where it stands and barely bounces on the move.
+    y = Math.sin(t * 41 + id) * 0.007 * (1 - 0.5 * moving) + Math.abs(Math.sin(t * 9 + id)) * 0.03 * moving;
+    roll = Math.sin(t * 6.1 + id) * 0.008 * moving;
   } else if (p.onSurface) {
     y = Math.abs(Math.sin(t * 14 + id)) * 0.07 * moving;
   }
@@ -5413,6 +5585,12 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
         celY = arc * 0.5;
         celRx = -c * Math.PI * 2;
         break;
+      case "bird":
+        // The truck rears up onto its back wheels, twice.
+        celRx = -Math.abs(Math.sin(c * Math.PI * 2)) * 0.34;
+        celY = Math.abs(Math.sin(c * Math.PI * 2)) * 0.45;
+        celHeadRx = -arc * 0.4;
+        break;
       case "glidefish":
       case "flyfish":
         celY = arc * 0.6;
@@ -5450,12 +5628,22 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
     kickBack = Math.max(-0.35, Math.min(0.35, v.recoil.x));
   }
   r.body.rotation.x = (heli ? v.lean + Math.sin(t * 1.1 + id) * 0.025 * still : r.style === "fly" && !p.onSurface ? pitch + 0.15 * moving : pitch) + celRx + kickBack;
-  if (p.stun > 0) v.spin += dt * 18;
+  // Knocked over by the Big Rig Duck, it slides along on its side instead of spinning round.
+  const tipped = p.tipT > 0 && p.out <= 0;
+  if (p.stun > 0 && !tipped) v.spin += dt * 18;
   else v.spin *= 0.8;
   r.body.rotation.y = v.spin + (v.cheer > 0 ? dance.ry : 0) + celRy + (heli ? Math.sin(t * 0.8 + id) * 0.05 * still : 0);
   if (v.cheer > 0) {
     r.body.rotation.x += dance.rx;
     r.body.rotation.z += dance.rz;
+  }
+  if (tipped || v.tip) {
+    v.tip ??= { k: 0, v: 0, side: tipSide(p.heading, p.kx, p.kz, id) };
+    if (!poseTipped(r, v.tip, tipped ? p.tipT : 0, dt)) v.tip = undefined;
+    else if (p.onSurface && Math.hypot(p.kx, p.kz) > 3 && Math.random() < dt * 40) {
+      // Sparks and dust off whatever is scraping along the ground.
+      fx.burst(p.x, p.y + 0.15, p.z, p.medium === "water" ? WAKE : ["#ffd166", "#ffffff", ...DUST], 1, 3, 6, 0.18);
+    }
   }
   if (v.hat) spinHat(v.hat, dt, p.speed);
   // Your trail: sparks shed behind you as you go.
@@ -5484,6 +5672,18 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   }
 
   if (r.mech) mechFrog(v, p, t, dt);
+  if (r.semi) {
+    v.truck ??= truckLook();
+    // Another phone isn't told how long till somebody else's rocket is loaded: it goes by when it saw the last one go.
+    poseTruck(r, v.truck, p.speed, turn * dt, net?.role === "guest" && id !== myId() ? v.truck.wait : p.bombCd, dt);
+    // Too hot, the guns smoke.
+    if (p.overheat > 0 && p.out <= 0 && Math.random() < dt * 14) {
+      const side = Math.random() < 0.5 ? -RIG.gunSide : RIG.gunSide;
+      const sinH = Math.sin(p.heading);
+      const cosH = Math.cos(p.heading);
+      exhaust.puff(p.x + sinH * RIG.gunAhead + cosH * side, p.y + RIG.gunUp + 0.1, p.z + cosH * RIG.gunAhead - sinH * side, 0, 1.2, 0, 0.1);
+    }
+  }
   if (r.blade) dozer(v, p, t, dt);
   else for (const w of r.wheels) w.rotation.x += p.speed * dt * 2.5;
   if (r.rotors) {
@@ -5840,12 +6040,57 @@ function stepSink(v: PlayerView, dt: number): void {
   }
 }
 
+/** The Big Rig Duck's horn going out over the ground: a ring in its team's color that runs out to where it reaches. */
+const hornWaves: Array<{ x: number; z: number; t: number; team: number }> = [];
+const hornRings: Array<{ ring: LandRing; paint: THREE.MeshBasicMaterial }> = [];
+const HORN_WAVE = 0.7;
+function hornRingsOut(dt: number): void {
+  for (let i = hornWaves.length - 1; i >= 0; i--) if ((hornWaves[i].t += dt) > HORN_WAVE || staged) hornWaves.splice(i, 1);
+  hornWaves.length = Math.min(hornWaves.length, 6);
+  hornWaves.forEach((w, i) => {
+    let r = hornRings[i];
+    if (!r) {
+      const paint = ringPaint("#ffffff");
+      hornRings.push((r = { paint, ring: new LandRing(paint) }));
+    }
+    if (!r.ring.mesh.parent) scene.add(r.ring.mesh);
+    const k = w.t / HORN_WAVE;
+    r.paint.color.set(TEAMS[w.team].light);
+    r.paint.opacity = Math.min(1, (1 - k) * 2);
+    r.ring.lay(w.x, w.z, RIG.hornRadius * Math.min(1, 0.25 + 1.5 * k), surfaceHeight);
+  });
+  for (let i = hornWaves.length; i < hornRings.length; i++) hornRings[i].ring.mesh.visible = false;
+}
+/** Rockets you've already been warned are coming down on you. */
+const clusterTold = new Set<number>();
+
 /** Where every shell in the air will come down, and your own deck gun's aim. */
 function shellMarks(t: number): void {
   let n = 0;
   if (!staged && phase === "play") {
     for (const f of match.fires) {
-      if (f.style !== "mortar" || n >= 8) continue;
+      if (n >= 8) break;
+      // The Big Rig Duck's rocket comes back down where it went up, and its cluster lands all round that: the bomblet
+      // that drops straight on keeps the ring there till it's in.
+      if (f.style === "rigrocket" || (f.style === "bomblet" && Math.abs(f.vx) + Math.abs(f.vz) < 0.3)) {
+        if (f.style === "rigrocket" && !clusterTold.has(f.id)) {
+          clusterTold.add(f.id);
+          if (clusterTold.size > 60) clusterTold.delete(clusterTold.values().next().value!);
+          const me = myPlayer();
+          if (me.out <= 0 && f.team !== me.team && Math.hypot(f.x - me.x, f.z - me.z) < CLUSTER_REACH + 1) {
+            hud.call("CLUSTER ROCKET! MOVE!", TEAMS[1].light);
+            sfx.incoming(0);
+          }
+        }
+        if (Math.hypot(f.x - camera.position.x, f.z - camera.position.z) > 110) continue;
+        const ring = (shellRings[n] ??= new LandRing(shellPaint[0]));
+        if (!ring.mesh.parent) scene.add(ring.mesh);
+        ring.mesh.material = shellPaint[f.team === myTeam() ? 0 : 1];
+        ring.lay(f.x, f.z, CLUSTER_REACH, surfaceHeight);
+        n++;
+        continue;
+      }
+      if (f.style !== "mortar") continue;
       let to = shellLands.get(f.id);
       if (!to) {
         let { x, y, z, vy } = f;
@@ -5978,6 +6223,9 @@ function dizzy(v: PlayerView, p: Match["players"][number], t: number, dt: number
     v.rig.root.add(v.stars);
   }
   v.stars.visible = true;
+  // Over on their side, their stars come down with them.
+  v.starsUp ??= v.stars.position.y;
+  v.stars.position.y = v.starsUp * (1 - 0.35 * Math.min(1, v.tip?.k ?? 0));
   v.stars.rotation.y = t * 6;
   v.stars.children.forEach((c, i) => {
     c.position.y = Math.sin(t * 8 + i * 2) * 0.08;
@@ -7064,7 +7312,7 @@ function updateThreats(t: number): void {
   const me = myPlayer();
   if (phase === "play" && !hud.paused && me.out <= 0) {
     for (const f of match.fires) {
-      if (f.team === me.team || f.style === "nuke" || f.style === "mortar") continue;
+      if (f.team === me.team || f.style === "nuke" || f.style === "mortar" || f.style === "rigrocket" || f.style === "bomblet") continue;
       if (f.bomb || f.healCluster) {
         // Where it will come down.
         let x = f.x;
@@ -7238,7 +7486,7 @@ function updateCoach(): void {
 /** Your buttons' names for the tips, with the key or pad button when you're using one. */
 function coachNames(me: Player): ButtonNames {
   const ability = me.def.ability;
-  const special = ability === "grenade" ? "GRENADE" : ability === "roar" ? "ROAR" : ability === "escort" ? "ESCORT" : ability === "healflag" ? "HEAL FLAG" : ability === "aaturret" ? "TURRET" : ability === "flares" ? "FLARES" : ability === "shieldbash" ? "SHIELD" : ability === "gunswap" ? "SNIPER" : ability === "launch" ? "HELI" : "Your special";
+  const special = ability === "grenade" ? "GRENADE" : ability === "roar" ? "ROAR" : ability === "escort" ? "ESCORT" : ability === "healflag" ? "HEAL FLAG" : ability === "aaturret" ? "TURRET" : ability === "flares" ? "FLARES" : ability === "shieldbash" ? "SHIELD" : ability === "gunswap" ? "SNIPER" : ability === "launch" ? "HELI" : ability === "ram" ? "BASH" : "Your special";
   const tag = (a: Action, name: string) => {
     const d = controls.device;
     const code = d === "pad" ? padBinds()[a][0] : d === "keys" ? keyBinds()[a][0] : undefined;
@@ -7249,12 +7497,12 @@ function coachNames(me: Player): ButtonNames {
     item: tag("item", "ITEM"),
     special: tag("special", special),
     jump: tag("jump", me.def.ship ? "JETS" : me.def.special === "recall" ? "SHIP" : me.def.special === "jetmissile" ? "MISSILE" : me.def.special === "groundmissile" ? "ROCKETS" : me.def.cls === "air" ? "BOMB" : "JUMP"),
-    dive: tag("dive", me.def.smoke ? "SMOKE" : me.def.blade ? "BLADE" : "DIVE"),
+    dive: tag("dive", me.def.bigRig ? "ROCKET" : me.def.smoke ? "SMOKE" : me.def.blade ? "BLADE" : "DIVE"),
   };
 }
 /** What your attack button says, for the "fire" tip. */
 function fireName(animal: string): string {
-  return animal === "lion" ? "SHOTGUN" : animal === "wolf" ? "SMG" : animal === "mammoth" ? "BASH" : animal === "raven" ? "MINIGUN" : animal === "parrot" ? "DUAL MG" : animal === "turtle" ? "SNIPE" : animal === "axolotl" ? "NET" : animal === "frog" ? "SWORD" : animal === "bat" ? "BELLY GUN" : "FIRE";
+  return animal === "lion" ? "SHOTGUN" : animal === "wolf" ? "SMG" : animal === "mammoth" ? "BASH" : animal === "raven" ? "MINIGUN" : animal === "parrot" ? "DUAL MG" : animal === "turtle" ? "SNIPE" : animal === "axolotl" ? "NET" : animal === "frog" ? "SWORD" : animal === "bat" ? "BELLY GUN" : animal === "bird" ? "MACHINE GUNS" : "FIRE";
 }
 
 // ---- The golden acorn: each world's secret (see secret.ts). ----
@@ -8147,7 +8395,7 @@ function guestStep(n: GuestNet): void {
 
   // Local speculative audio/VFX for instant online action feel (deduped when host echoes).
   if (prof.speculativeFx && p.out <= 0 && p.stun <= 0) {
-    if (input.throwPressed && p.throwCd <= 0 && p.def.weapon !== "belly") {
+    if (input.throwPressed && p.throwCd <= 0 && p.def.weapon !== "belly" && p.def.weapon !== "rigguns") {
       if (p.def.weapon === "shotgun") {
         sfx.shotgun(0, 1);
         fx.burst(p.x, p.y + 0.6, p.z, CONFETTI, 10, 8, 7, 0.2);

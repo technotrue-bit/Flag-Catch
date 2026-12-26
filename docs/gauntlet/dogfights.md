@@ -351,6 +351,6 @@ The first bar gate we've won. The same two clips of ours, against the two scenes
 
 That's the chase. A rival's attack on you is still theirs: round 4's bar gate, lost in both scenes.
 
-Two older tests changed, because what they pin changed on purpose: holding FIRE behind a rival now puts you just under it (it said "up at their height"), and the online version number is 10.
+Two older tests changed, because what they pin changed on purpose: holding FIRE behind a rival now puts you just under it (it said "up at their height"), and the online version number is 11.
 
 Next: an attack that grows, from round 4's bar gate. A rival that comes at you should start far off and be at its biggest as it goes by. It's not done here.

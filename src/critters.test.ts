@@ -1,3 +1,4 @@
+import { RIG } from "./bigrig";
 import { FLEET } from "./carrier";
 import * as THREE from "three";
 import { describe, expect, it, vi } from "vitest";
@@ -37,9 +38,10 @@ const box = (o: THREE.Object3D) => {
 // close-in gun, which turns on its own. The Night Bat rode nothing then: its bomber has two propellers, a belly
 // turret, a sniping gun and a glass dome that move or show through on their own. The Mech Frog is a jointed robot: each
 // of its 11 moving parts, its hips and its head are one draw. The Shark Carrier's hull, captain, two side fins, tail,
-// radar and deck gun move on their own, and its jets and helicopter leave the deck.)
+// radar and deck gun move on their own, and its jets and helicopter leave the deck. The Big Rig Duck's truck has three
+// axles, and a bash grill, two machine guns, a trailer and a rocket that move on their own.)
 const BEFORE: Record<string, number> = {
-  lion: 6, penguin: 4, croc: 4, bird: 6, eagle: 4, mammoth: 8, wolf: 6,
+  lion: 6, penguin: 4, croc: 4, bird: 9, eagle: 4, mammoth: 8, wolf: 6,
   shark: 9, goldfish: 9, panther: 4, flyfish: 4, bat: 9, frog: 13, axolotl: 5, raven: 2, turtle: 7, parrot: 5,
 };
 
@@ -408,8 +410,33 @@ describe("the cast", () => {
     expect(other.closeGun!.rotation.order).toBe("YXZ");
   });
 
-  it("the bird grips the bars instead of flapping", () => {
-    expect(buildAnimal("bird", BLUE).wings).toHaveLength(0);
+  it("the duck drives a war semi: bash grill out in front, a gun either side, a rocket up on the trailer, three axles", () => {
+    const rig = buildAnimal("bird", BLUE);
+    expect(rig.wings).toHaveLength(0);
+    expect(rig.axles).toHaveLength(3);
+    // Its wheels only mark the ground: two an axle.
+    expect(rig.wheels).toHaveLength(6);
+    for (const w of rig.wheels) expect(meshes(w)).toBe(0);
+    const { grill, guns, rocket, trailer } = rig.semi!;
+    // The grill is the first thing anyone meets.
+    expect(box(grill).max.z).toBeGreaterThan(box(guns).max.z - 0.1);
+    expect(box(grill).max.x).toBeGreaterThan(0.75);
+    // The guns' muzzles are where their rounds come from (bigrig.ts), and the rocket stands where it takes off.
+    expect(box(guns).max.z).toBeCloseTo(RIG.gunAhead, 0);
+    expect(box(guns).getCenter(new THREE.Vector3()).y).toBeCloseTo(RIG.gunUp, 0);
+    const tube = new THREE.Box3().setFromObject(rocket).getCenter(new THREE.Vector3());
+    expect(tube.z).toBeCloseTo(-RIG.rocketBack, 1);
+    // The trailer swings behind the truck, and the flag it carries with it.
+    expect(rocket.parent).toBe(trailer);
+    expect(rig.flagMount.parent).toBe(trailer);
+    expect(trailer.position.z).toBeLessThan(-0.5);
+    expect(Math.abs(tube.y - RIG.rocketUp)).toBeLessThan(0.4);
+    // Bigger than the karts, but not a wall: the duck's own head tops the rocket.
+    expect(rig.size.z).toBeGreaterThan(buildAnimal("lion", BLUE).size.z + 1);
+    expect(rig.size.z).toBeLessThan(5.4);
+    expect(rig.size.x).toBeLessThan(2.4);
+    expect(box(rig.head).max.y).toBeGreaterThan(new THREE.Box3().setFromObject(rocket).max.y);
+    expect(buildAnimal("lion", BLUE).semi).toBeUndefined();
   });
 
   it("the croc's arms each hold a pole down to the snow", () => {
