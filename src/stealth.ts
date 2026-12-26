@@ -44,6 +44,7 @@ import {
   wrapAngle,
 } from "./sim";
 import { lostTrack } from "./dogfight";
+import { lifting, sheltered } from "./lift";
 import { mindRand } from "./botbrain";
 
 /** The Stealth Eagle's knobs, the way `tune` holds everyone else's. Meters, seconds and hearts. */
@@ -159,14 +160,14 @@ export function cloaked(p: Player): boolean {
   return p.quietT >= STEALTH.cloakAfter && p.out <= 0;
 }
 
-/** Nothing can lock on to `o` or help anyone aim at it: it's in a smoke screen, or cloaked. */
+/** Nothing can lock on to `o` or help anyone aim at it: it's in a smoke screen, cloaked, or in an eagle's talons (see lift.ts). */
 export function hidden(m: Match, o: Player): boolean {
-  return cloaked(o) || inSmoke(m, o);
+  return cloaked(o) || o.liftBy >= 0 || inSmoke(m, o);
 }
 
 /** Whether CPU `p` can't tell where rival `o` is: it lost it in a dogfight, or it's cloaked and not right by it. */
 export function unseen(p: Player, o: Player): boolean {
-  return lostTrack(p, o.id) || (cloaked(o) && (o.x - p.x) ** 2 + (o.z - p.z) ** 2 > STEALTH.cloakSpot ** 2);
+  return lostTrack(p, o.id) || o.liftBy >= 0 || (cloaked(o) && (o.x - p.x) ** 2 + (o.z - p.z) ** 2 > STEALTH.cloakSpot ** 2);
 }
 
 /** Reached for while it was cloaked, to go off once it has shown itself: LASER still held, LASER tapped, the rain, an item. */
@@ -216,7 +217,7 @@ export function stepCloak(m: Match, p: Player, input: Input, stunned: boolean): 
     !stunned &&
     (((!!input.fire || input.throwPressed) && p.overheat <= 0) ||
       (!!input.guard && p.specialCd <= 0) ||
-      (input.jump && !p.jumpWasHeld && p.bombCd <= 0) ||
+      (input.jump && !p.jumpWasHeld && p.bombCd <= 0 && !lifting(m, p)) ||
       (input.useItem && attacks(p.item)));
   if (reaches || stunned || p.carrying >= 0 || p.lockHoldT > 0 || raining(p)) breakCloak(m, p);
   else if (!cloaked(p)) {
@@ -300,7 +301,7 @@ export function gunMark(m: Match, p: Player, kept = -1): Player | undefined {
   let best: Player | undefined;
   let bestScore = Infinity;
   for (const o of m.players) {
-    if (o.team === p.team || o.out > 0 || o.diving || cloaked(o) || lostTrack(p, o.id)) continue;
+    if (o.team === p.team || o.out > 0 || sheltered(o) || cloaked(o) || lostTrack(p, o.id)) continue;
     const ox = o.x - p.x;
     const oz = o.z - p.z;
     const d = Math.hypot(ox, oz);
@@ -425,7 +426,7 @@ export function heliEvades(m: Match, p: Player, climb: number): void {
 }
 
 function canLase(p: Player, o: Player, cone: number, range: number): boolean {
-  if (o.team === p.team || o.out > 0 || (o.craft > 0 && o.launchT > 0)) return false;
+  if (o.team === p.team || o.out > 0 || o.liftBy >= 0 || (o.craft > 0 && o.launchT > 0)) return false;
   const ox = o.x - p.x;
   const oz = o.z - p.z;
   if (ox * ox + oz * oz > range * range) return false;
@@ -547,7 +548,7 @@ export function stepBurns(m: Match): void {
     const ux = length > 0.01 ? lx / length : 0;
     const uz = length > 0.01 ? lz / length : 1;
     for (const p of m.players) {
-      if (p.team === b.team || p.out > 0 || p.diving) continue;
+      if (p.team === b.team || p.out > 0 || sheltered(p)) continue;
       const rx = p.x - b.x0;
       const rz = p.z - b.z0;
       const along = rx * ux + rz * uz;
@@ -606,7 +607,8 @@ export function burnEscape(m: Match, p: Player): [number, number] | null {
 
 /** BOMB: the doors open and the run begins. */
 export function startRain(m: Match, p: Player): void {
-  if (p.bombCd > 0 || p.nukeT > 0 || p.out > 0) return;
+  // (Not with a teammate hanging under the doors: see lift.ts.)
+  if (p.bombCd > 0 || p.nukeT > 0 || p.out > 0 || lifting(m, p)) return;
   p.bombCd = STEALTH.rainReload;
   p.nukeT = RAIN_TIME;
   // The wing goes level: no roll or loop carries on into it.
@@ -650,7 +652,7 @@ export function rainBlast(m: Match, f: Firecracker, surf: number): void {
   const r = f.reach ?? (STEALTH.rainNear + STEALTH.rainFar) / 2;
   m.events.push({ kind: "boom", x: f.x, y: surf, z: f.z, player: f.owner, reach: r, mini: true });
   for (const p of [...m.players]) {
-    if (p.team === f.team || p.out > 0 || p.diving) continue;
+    if (p.team === f.team || p.out > 0 || sheltered(p)) continue;
     const dx = p.x - f.x;
     const dz = p.z - f.z;
     const d2 = dx * dx + dz * dz;
@@ -673,7 +675,7 @@ function along(m: Match, p: Player, near: number, far: number, half: number): Pl
   const fx = Math.sin(p.heading);
   const fz = Math.cos(p.heading);
   return m.players.filter((o) => {
-    if (o.team === p.team || o.out > 0 || o.diving || o.y - surfaceHeight(o.x, o.z) > 2.6) return false;
+    if (o.team === p.team || o.out > 0 || sheltered(o) || o.y - surfaceHeight(o.x, o.z) > 2.6) return false;
     const rx = o.x - p.x;
     const rz = o.z - p.z;
     const a = rx * fx + rz * fz;
@@ -688,7 +690,7 @@ export function cpuGatling(m: Match, p: Player, sk: Skill, early = false): boole
   // Cloaked, it has to show itself before it can fire: it does that on the way in, so it's ready as it comes into reach.
   if (cloaked(p)) {
     const foe = p.foe >= 0 ? m.players[p.foe] : undefined;
-    if (!foe || foe.team === p.team || foe.out > 0 || foe.diving || unseen(p, foe) || hidden(m, foe)) return (p.firing = false);
+    if (!foe || foe.team === p.team || foe.out > 0 || sheltered(foe) || unseen(p, foe) || hidden(m, foe)) return (p.firing = false);
     const off = Math.abs(wrapAngle(Math.atan2(foe.x - p.x, foe.z - p.z) - p.heading));
     return off < 0.5 && Math.hypot(foe.x - p.x, foe.z - p.z) < gunReach(p) + p.speed * STEALTH.cloakShow * 0.6;
   }
@@ -745,7 +747,7 @@ export function cpuLaser(m: Match, p: Player, sk: Skill): boolean {
 
 /** Whether a CPU pilot brings the rain now: several rivals down the strip ahead, or one with a flag when it's had it a while. */
 export function cpuRain(m: Match, p: Player, sk: Skill): boolean {
-  if (p.bombCd > 0 || p.stun > 0 || p.nukeT > 0) return false;
+  if (p.bombCd > 0 || p.stun > 0 || p.nukeT > 0 || lifting(m, p)) return false;
   // Cloaked, the doors only open once it has shown itself, that much further on.
   const on = cloaked(p) ? p.speed * STEALTH.cloakShow : 0;
   const under = along(m, p, 6 + on, 48 + on, 4.5);

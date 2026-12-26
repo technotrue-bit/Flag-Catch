@@ -211,7 +211,7 @@ export const ANIMALS: Record<string, AnimalDef> = {
     weapon: "gatling",
     ability: "laser",
     special: "rain",
-    perk: "Stealth bomber: cloaks when it flies in peace. Mini gun, lock-on laser, ten-bomb run",
+    perk: "Stealth bomber: cloaks in peace, carries teammates. Mini gun, laser & ten-bomb run",
   }),
   mammoth: animal({
     id: "mammoth",

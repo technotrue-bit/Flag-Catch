@@ -31,6 +31,8 @@ export const CRN = 6;
 export const MFN = 9;
 /** Numbers per Shark Carrier out flying (see Snap.cv). */
 export const CVN = 8;
+/** Numbers per teammate in a Stealth Eagle's talons (see Snap.lf). */
+export const LFN = 4;
 /** Numbers per Axolotl healing flag in Snap.hf. */
 export const HFN = 10;
 /** Numbers per Axolotl heal pickup in Snap.hp. */
@@ -85,6 +87,8 @@ export interface Snap {
   hz?: number[];
   /** Shark Carriers out flying: [id, craft, shipX, shipZ, shipH, shipHp, shipMax, launchT] each. */
   cv?: number[];
+  /** Teammates in a Stealth Eagle's talons: [id, the plane's id, liftSeat, liftT (up to a second)] each. */
+  lf?: number[];
   /** Binary delta sequence id (set by binary codec). */
   seq?: number;
   /** Last input sequence acknowledged by the host for this recipient. */
@@ -282,6 +286,9 @@ export function encodeSnap(m: Match): Snap {
   const cv: number[] = [];
   for (const p of m.players) if (p.craft > 0) cv.push(p.id, p.craft, r2(p.shipX), r2(p.shipZ), r3(p.shipH), r1(p.shipHp), r1(p.shipMax), r2(p.launchT));
   if (cv.length) snap.cv = cv;
+  const lf: number[] = [];
+  for (const p of m.players) if (p.liftBy >= 0) lf.push(p.id, p.liftBy, p.liftSeat, r2(Math.min(1, p.liftT)));
+  if (lf.length) snap.lf = lf;
   return snap;
 }
 
@@ -396,6 +403,10 @@ export const ME_KEYS = [
   "reloadT",
   "quietT",
   "showT",
+  "liftBy",
+  "liftSeat",
+  "liftT",
+  "liftCd",
 ] as const satisfies ReadonlyArray<keyof Player>;
 export type MeKey = (typeof ME_KEYS)[number];
 
@@ -435,6 +446,8 @@ export function applySnap(local: Match, a: Snap, b: Snap, k: number, skip = -1):
   if (b.P.length !== n * PN || a.P.length !== b.P.length) return;
   const out = new Map<number, number>();
   if (b.cv) for (let o = 0; o + CVN <= b.cv.length; o += CVN) out.set(b.cv[o], o);
+  const up = new Map<number, number>();
+  if (b.lf) for (let o = 0; o + LFN <= b.lf.length; o += LFN) up.set(b.lf[o], o);
   const bStride = b.B ? (b.B.length === n * 4 ? 4 : b.B.length === n * 3 ? 3 : 0) : 0;
   for (let h = 0; h < n; h++) {
     const p = local.players[h];
@@ -514,6 +527,12 @@ export function applySnap(local: Match, a: Snap, b: Snap, k: number, skip = -1):
     p.nukeT = (bits & 1048576) !== 0 ? Math.max(p.nukeT, 0.3) : 0;
     p.tiltT = (bits & 2097152) !== 0 ? Math.max(p.tiltT, 0.3) : 0;
     p.healTarget = -1;
+    const held = up.get(h);
+    p.liftBy = held !== undefined && b.lf && b.lf[held + 1] < n ? b.lf[held + 1] : -1;
+    if (p.liftBy >= 0 && b.lf) {
+      p.liftSeat = b.lf[held! + 2];
+      p.liftT = b.lf[held! + 3];
+    }
     p.carrying = B[o + 7];
     p.stun = B[o + 8];
     p.tipT = (bits & 8388608) !== 0 ? Math.max(p.stun, 0.1) : 0;

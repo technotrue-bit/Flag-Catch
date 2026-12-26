@@ -21,9 +21,10 @@ import { type Mood, buzz, distanceGain, moodTone, music, setRushWind, setWeather
 import { Contrails, Rush, WINGTIPS, coldness, contrailStrength, diveRush, smooth } from "./contrail";
 import { Fx, noiseTexture } from "./fx";
 import { type Eyes, Lasers } from "./laser";
+import { LIFT, hang, lifted, liftable, liftReady, lifting } from "./lift";
 import { STEALTH, cloaked, dodgeWord, gunLine, gunMark, gunSights, raining } from "./stealth";
 import { VEIL_OFF, VEIL_ON, VEIL_SEEN, Veil } from "./veil";
-import { LASER_EYE } from "./stealthshape";
+import { LASER_EYE, TALON_HOLD, TALON_IN, TALON_OUT, TALON_REACH } from "./stealthshape";
 import { DogCam, slimShot } from "./dogcam";
 import { StuntPress } from "./dogfight";
 import { type BlastEye, BlastView } from "./blastview";
@@ -576,6 +577,11 @@ interface PlayerView {
   casting: boolean;
   /** Its kind and team, naming its crowd batch (see crowd.ts). */
   key: string;
+  /** Drawn hanging from a Stealth Eagle's talons last frame (see hangFrom). */
+  hung?: boolean;
+  /** A Stealth Eagle's talons: how far down they reach (0 to 1), and how far each is swung out. */
+  clutch?: number;
+  splay?: [number, number];
   /** Drawn this frame in any form (its rig, a crowd batch or a stand-in). */
   shown: boolean;
   /** Your hat (your own animal only). */
@@ -1536,7 +1542,8 @@ function makeView(animal: string, team: number, me: boolean): PlayerView {
 
 /** Whether `p` is a rival whose cloak hides it from you: no name over it, no ring under it, no dot on the map. */
 function veiledFromYou(p: Player): boolean {
-  return (views[p.id]?.veiled ?? 0) > 0.5 && p.team !== myTeam();
+  // (Whoever is in its talons goes with it.)
+  return p.team !== myTeam() && ((views[p.id]?.veiled ?? 0) > 0.5 || (p.liftBy >= 0 && (views[p.liftBy]?.veiled ?? 0) > 0.5));
 }
 
 /** The look you wear: your picks, each falling back to the default if it isn't open on this save. */
@@ -2102,6 +2109,18 @@ function humanInput(): Input {
   controls.flagTossQueued = false;
   controls.carrierSprintQueued = false;
 
+  // Up in a Stealth Eagle's talons: all there is to do is let go (JUMP).
+  if (me.liftBy >= 0 && me.out <= 0) {
+    actionBuf.clear();
+    grenadeTrigger.reset();
+    sideAim.stop();
+    deckAim.stop();
+    scopeAiming = false;
+    controls.rollQueued = 0;
+    controls.loopQueued = false;
+    return { ...NO_INPUT, jump: controls.jump || rawJump };
+  }
+
   const isAxolotl = me.def.id === "axolotl";
   // The Dive button drops the Axolotl's heal bomb, lays the Tank Turtle's smoke, and fires the Big Rig Duck's rocket.
   const diveBomb = isAxolotl || !!me.def.smoke || !!me.def.bigRig;
@@ -2136,9 +2155,11 @@ function humanInput(): Input {
     prof.actionBuffer > 0
       ? canAct && me.item !== null && (actionBuf.consume("useItem") || rawItem)
       : rawItem;
+  // The medic flag's button is GRAB (and DROP) on the Stealth Eagle.
+  const canPlant = me.medic ? me.medicCd <= 0 : me.def.weapon === "gatling" && me.carrying < 0 && (me.liftCd <= 0 || lifting(match, me));
   const plant =
     prof.actionBuffer > 0
-      ? canAct && me.medic && me.medicCd <= 0 && (actionBuf.consume("plant") || rawPlant)
+      ? canAct && canPlant && (actionBuf.consume("plant") || rawPlant)
       : rawPlant;
   const special =
     prof.actionBuffer > 0
@@ -2515,7 +2536,7 @@ function rivalNear(p: Player): boolean {
 }
 /** Whether `p` has nothing else on: no fight, no flag on its back, nothing that takes its whole body. */
 function atPeace(v: PlayerView, p: Player): boolean {
-  return (v.peace ?? 9) > 0.5 && p.out <= 0 && p.stun <= 0 && p.tipT <= 0 && !v.stunt && !v.tip && p.carrying < 0 && !p.guardOn && !p.bladeOn && p.bashT <= 0 && !p.boostOn && !p.leaping && !p.diving && p.launchT <= 0 && p.nukeT <= 0 && p.scopeT <= 0 && !cloaked(p) && !raining(p);
+  return (v.peace ?? 9) > 0.5 && p.out <= 0 && p.stun <= 0 && p.tipT <= 0 && !v.stunt && !v.tip && p.carrying < 0 && !p.guardOn && !p.bladeOn && p.bashT <= 0 && !p.boostOn && !p.leaping && !p.diving && p.launchT <= 0 && p.nukeT <= 0 && p.scopeT <= 0 && p.liftBy < 0 && !lifting(match, p) && !cloaked(p) && !raining(p);
 }
 
 /** A throw's kick back on the thrower's body, springing forward again. */
@@ -3202,6 +3223,24 @@ function handleEvents(silent = false): void {
           buzz(e.on ? [15, 40, 15] : 30);
         } else if (rival && !e.on && dist < 40) hud.call("STEALTH EAGLE UNCLOAKING!", TEAMS[1].light);
         if (!e.on && dist < 60) fx.burst(e.x, e.y + 1, e.z, ["#ffffff", "#a5e4ff", "#54c8ff"], mine ? 10 : 22, 6, 1, 0.16);
+        break;
+      }
+      case "lift": {
+        const up = e.how === "up";
+        const riding = e.target === mineId;
+        const heard = mine || riding ? 1 : near;
+        if (heard > 0.01) sfx.talons(pan, heard, up);
+        // A joining phone hears of it as the picture gets there; the snapshots have who's up.
+        if (dist < 60) fx.burst(e.x, e.y + 1.4, e.z, up ? ["#ffc22e", "#ffffff", "#ffe066"] : ["#ffffff", "#cdd6f4"], up ? 12 : 8, 4.5, up ? 5 : 1, 0.16);
+        const who = ANIMALS[match.players[e.target]?.def.id]?.name.toUpperCase() ?? "TEAMMATE";
+        if (riding) {
+          hud.call(up ? "YOU'VE GOT A LIFT! JUMP TO LET GO" : e.how === "lost" ? "YOUR RIDE WENT DOWN!" : e.how === "down" ? "SET DOWN" : "HERE WE GO!", "#ffc22e");
+          buzz(up ? [20, 30, 40] : 25);
+        } else if (mine) {
+          if (up) hud.call(lifted(match, match.players[mineId]).length > 1 ? "2 TEAMMATES ABOARD!" : `GOT ${who}!`, "#ffc22e");
+          else if (e.how === "off") hud.call(`${who} LET GO`, "#ffffff");
+          buzz(up ? [20, 30, 40] : 25);
+        }
         break;
       }
       case "rainDrop":
@@ -4326,17 +4365,17 @@ function syncViews(t: number, dt: number): void {
     // Just knocked out: it tumbles away before it's gone.
     if (!hiddenOut) v.tumble = v.sink = undefined;
     const tumbling = !!v.tumble || !!v.sink;
-    const far = staged || (veiled >= 1 && unseen && dist > VEIL_SEEN) || titleCast?.crowds(p.x, p.z) || (spot && p.id !== mineId && Math.hypot(p.x - spot.x, p.z - spot.z) < 13) || (!tumbling && (dist > DRAW_RANGE || hiddenOut || atLens || overHorizon(eyeY, dist, p.y + r.size.y + 0.5)));
+    const far = staged || (p.liftBy >= 0 && veiledFromYou(p)) || (veiled >= 1 && unseen && dist > VEIL_SEEN) || titleCast?.crowds(p.x, p.z) || (spot && p.id !== mineId && Math.hypot(p.x - spot.x, p.z - spot.z) < 13) || (!tumbling && (dist > DRAW_RANGE || hiddenOut || atLens || overHorizon(eyeY, dist, p.y + r.size.y + 0.5)));
     // A broken-down ride waiting for a medic is drawn in its kind's batch like
     // any other (its tilt is in its body's pose), unless it's one of the nearest:
     // a crowd of them round a flag each cost a full rig's dozen draws.
-    const full = tumbling || p.id === mineId || veiled > 0 || dist <= nearReach || (p.carrying >= 0 && dist < LOD_RANGE) || tags.has(p.id);
+    const full = tumbling || p.id === mineId || veiled > 0 || dist <= nearReach || ((p.carrying >= 0 || p.liftBy >= 0) && dist < LOD_RANGE) || tags.has(p.id);
     // (A ship is too big for a stand-in till it's a long way off.)
     const token = !full && dist > (p.def.ship ? SHIP_DRAWN : TOKEN_RANGE) && p.carrying < 0;
     v.shown = !far;
     // The view goes down into the Night Bat's sights through its own cockpit: the plane steps aside for it.
     r.root.visible = !far && full && !(p.id === mineId && p.def.weapon === "belly" && scopeK > 0.45);
-    v.ring.visible = !far && !tumbling && !unseen;
+    v.ring.visible = !far && !tumbling && !unseen && p.liftBy < 0;
     if (v.badge) v.badge.visible = p.medic && !unseen;
     if (v.veil && v.hat) v.hat.visible = veiled < 0.5;
     if (v.veil && tags.has(p.id)) tags.get(p.id)!.visible = !unseen;
@@ -4367,6 +4406,7 @@ function syncViews(t: number, dt: number): void {
       continue;
     }
     const at = drawn(p);
+    const hung = p.liftBy >= 0 && full ? hangFrom(p, r.size.y, at, t) : null;
     if (flies(p.def)) trailTips(v, p, at, full, dt);
     if (token) {
       const lit = shadeOf(at.x, at.z, r.size.y, tokenLight);
@@ -4393,7 +4433,10 @@ function syncViews(t: number, dt: number): void {
     if (p.carrierSprintT > 0 && Math.random() < 0.6) fx.burst(p.x, p.y + 0.45, p.z, ["#27c785", "#ffd166", "#ffffff"], 1, 2.4, 3.5, 0.16);
     if (p.glideDiveT > 0 && Math.random() < 0.55) fx.burst(p.x, WATER_Y + 0.25, p.z, ["#68e1fd", "#ffffff", "#bff0f5"], 1, 2.2, 4, 0.18);
     r.root.position.set(at.x, at.y, at.z);
-    r.root.rotation.y = at.h;
+    if (hung) r.root.quaternion.copy(hung);
+    else if (v.hung) r.root.rotation.set(0, at.h, 0);
+    else r.root.rotation.y = at.h;
+    v.hung = !!hung;
     // A landed hit holds the pose a beat, shaking in place (hit stop you see, online too).
     const frozen = (v.freeze ?? 0) > 0;
     if (frozen) {
@@ -4412,6 +4455,8 @@ function syncViews(t: number, dt: number): void {
         fx.burst(at.x, at.y + 0.9, at.z, p.reviveT > 0 ? ["#5ef27b", "#ffffff"] : ["#666d7c", "#9da5b5", "#ffd166"], 1, 2, 4, 0.22);
       }
     } else if (!frozen) {
+      // (Held up, it doesn't lean into the turns: the plane does.)
+      if (hung) r.root.userData.lastHeading = p.heading;
       animate(v, p, t, dt);
     }
     if (p.craft > 0) {
@@ -4519,6 +4564,7 @@ function syncViews(t: number, dt: number): void {
 
   groundWingmen();
   shellMarks(t);
+  liftMarks(t);
   hornRingsOut(dt);
   crowd.end();
   dustRings.end();
@@ -6162,6 +6208,41 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
 
 const bellyWay = new THREE.Vector3();
 const bellyTurn = new THREE.Quaternion();
+const hangTurn = new THREE.Quaternion();
+const hangSwing = new THREE.Quaternion();
+const hangLean = new THREE.Euler();
+const hangAt = new THREE.Vector3();
+const hangDown = new THREE.Vector3();
+/**
+ * Someone in a Stealth Eagle's talons is drawn hanging from them: under the plane as it's drawn, over with it as it banks,
+ * rolls and loops, trailing back a little and swaying. Moves `at` there, and answers how they're turned; null if the
+ * plane isn't there to hang from. `tall` is how tall they are.
+ */
+function hangFrom(p: Player, tall: number, at: typeof ip, t: number): THREE.Quaternion | null {
+  const plane = match.players[p.liftBy];
+  const body = views[p.liftBy]?.rig.body;
+  if (!plane || !body) return null;
+  const { x, y, z, h } = at;
+  // (The same scratch spot as `at`, so what was in it is kept above.)
+  const on = drawn(plane);
+  const k = Math.min(1, p.liftT / LIFT.hoist);
+  const ease = k * k * (3 - 2 * k);
+  const side = p.liftSeat === 0 ? LIFT.side : p.liftSeat === 1 ? -LIFT.side : 0;
+  hangAt.set(side, TALON_HOLD.y, TALON_HOLD.z).applyQuaternion(body.quaternion).add(body.position).applyAxisAngle(UP, on.h);
+  // Their own weight keeps them nearly level as the plane noses up and down (though not right over in a loop).
+  const back = 0.04 + Math.min(1, Math.abs(plane.speed) / 14) * 0.08 - Math.max(-0.45, Math.min(0.45, body.rotation.x)) * 0.75;
+  const sway = settings.reduceMotion ? 0 : 1;
+  hangSwing.setFromEuler(hangLean.set(back + Math.sin(t * 2.7 + p.id) * 0.05 * sway, 0, Math.sin(t * 1.9 + p.id * 2) * 0.06 * sway));
+  hangTurn.setFromAxisAngle(UP, on.h).multiply(body.quaternion).multiply(hangSwing);
+  hangDown.set(0, HANG_GRIP * tall, 0).applyQuaternion(hangTurn);
+  at.x = x + (on.x + hangAt.x - hangDown.x - x) * ease;
+  at.y = y + (on.y + hangAt.y - hangDown.y - y) * ease;
+  at.z = z + (on.z + hangAt.z - hangDown.z - z) * ease;
+  at.h = h + wrapAngle(plane.heading - h) * ease;
+  return hangTurn.slerp(hangSwing.setFromAxisAngle(UP, h), 1 - ease);
+}
+/** How far up them the talons have hold, as a share of how tall they are. */
+const HANG_GRIP = 0.9;
 /**
  * The Night Bat's bomber, over the way every flyer moves: it tilts over toward whoever its belly turret is on, nose
  * down, with the turret swinging onto them; banks over onto the side its sniping gun is out of; its propellers spin; and its bat wingtips
@@ -6253,6 +6334,19 @@ function stealthPose(v: PlayerView, p: Player, t: number, dt: number, flap: numb
   r.doors?.forEach((d, i) => {
     d.rotation.z = (i ? 1 : -1) * v.bay! * 1.75;
     d.visible = true;
+  });
+  // Its talons reach down as it's about to take hold, and while it has someone: out to each side, or in on one between them.
+  const held = lifted(match, p);
+  const reach = held.length > 0 || p.liftAsk > 0 ? 1 : 0;
+  v.clutch = (v.clutch ?? 0) + (reach - (v.clutch ?? 0)) * Math.min(1, dt * (reach ? 16 : 6));
+  const splay = (v.splay ??= [0, 0]);
+  r.talons?.forEach((leg, i) => {
+    // (Right, then left; a teammate alone in one leaves the other tucked up.)
+    const mine = held.find((h) => h.liftSeat === 2 || h.liftSeat === 1 - i);
+    const to = mine ? (mine.liftSeat === 2 ? TALON_IN : TALON_OUT) : 0;
+    splay[i] += (to - splay[i]) * Math.min(1, dt * 12);
+    leg.scale.setScalar(1 + (TALON_REACH - 1) * (held.length === 0 || mine ? v.clutch! : 0));
+    leg.rotation.z = (i ? 1 : -1) * splay[i];
   });
   // Head up onto its prey while the lock builds.
   const o = p.def.ability === "laser" && p.lockTarget >= 0 && p.lockHoldT > 0 ? match.players[p.lockTarget] : undefined;
@@ -6554,6 +6648,32 @@ function hornRingsOut(dt: number): void {
 }
 /** Rockets you've already been warned are coming down on you. */
 const clusterTold = new Set<number>();
+
+/** Flying the Stealth Eagle, a gold ring round each teammate a GRAB would take from about here: bright once they're in reach. */
+const liftRings: LandRing[] = [];
+const liftPaint = [1, 0.4].map((o) => {
+  const paint = ringPaint("#ffc22e");
+  paint.opacity = o;
+  return paint;
+});
+/** How much farther than its reach the rings show (m). */
+const LIFT_SHOWN = 16;
+function liftMarks(t: number): void {
+  const me = myPlayer();
+  let n = 0;
+  if (!staged && phase === "play" && me && !match.over && liftReady(match, me)) {
+    const now = liftable(match, me);
+    for (const o of now.length ? now : liftable(match, me, LIFT_SHOWN)) {
+      const ring = (liftRings[n] ??= new LandRing(liftPaint[0]));
+      if (!ring.mesh.parent) scene.add(ring.mesh);
+      ring.mesh.material = liftPaint[now.length ? 0 : 1];
+      const at = drawn(o);
+      ring.lay(at.x, at.z, now.length ? 1.9 + Math.sin(t * 9) * 0.18 : 1.6, surfaceHeight);
+      n++;
+    }
+  }
+  for (let i = 0; i < liftRings.length; i++) liftRings[i].mesh.visible = i < n;
+}
 
 /** Where every shell in the air will come down, and your own deck gun's aim. */
 function shellMarks(t: number): void {
@@ -9107,6 +9227,15 @@ function guestDraw(n: GuestNet, now: number, dt: number): void {
   const t = n.buf.time(now);
   const at = n.buf.at(t);
   if (at) applySnap(match, at.a, at.b, at.k, id);
+  // Whoever is in a Stealth Eagle's talons hangs under it where it's drawn here, not where the host had them.
+  for (const p of match.players) {
+    if (p.liftBy < 0 || p.out > 0) continue;
+    hang(match, p, Math.min(1, p.liftT / LIFT.hoist));
+    if (p.id === id) {
+      pin(p);
+      fix.set(0, 0, 0);
+    }
+  }
   for (const p of match.players) if (p.id !== id) pin(p);
   // Anyone the host put on a new ride gets its model here too (a no-op for everyone else).
   for (const p of match.players) if (views[p.id] && views[p.id].animal !== modelOf(p)) swapPlayerView(p.id);

@@ -58,7 +58,7 @@ export const DELTA_BASES = 48;
 
 const SNAP_MAGIC = 0x4650; // "FP"
 /** v2: v1.1 bigger maps (5 Conquest points, Horde center base); older peers reject cleanly. */
-const SNAP_VER = 12;
+const SNAP_VER = 13;
 const CKPT_MAGIC = 0x4643; // "FC"
 /** v3: v1.1 bigger maps. A v2 save holds positions on the old islands, so it is refused (fresh match) rather than loaded. */
 const CKPT_VER = 3;
@@ -528,6 +528,13 @@ function writeMeRecord(w: BinWriter, p: Player): void {
   // The Stealth Eagle's cloak (v12): how long it has flown quietly (a full cloakAfter is cloaked), and how long it still shows itself.
   w.u16(Math.round(p.quietT / STEP));
   w.u8(Math.round(p.showT / STEP));
+  // Its lift (v13): who has hold of you, by which talon and since when, and how long till yours can take hold again.
+  w.i16(p.liftBy);
+  if (p.liftBy >= 0) {
+    w.u8(p.liftSeat);
+    w.u8(Math.round(Math.min(2.5, p.liftT) * 100));
+  }
+  w.u16(Math.round(p.liftCd / STEP));
 }
 
 function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
@@ -643,6 +650,10 @@ function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
   const quiet = r.u16();
   const quietT = quiet >= Math.round(STEALTH.cloakAfter / STEP) ? STEALTH.cloakAfter : quiet * STEP;
   const showT = r.u8() * STEP;
+  const liftBy = r.i16();
+  const liftSeat = liftBy >= 0 ? r.u8() : 0;
+  const liftT = liftBy >= 0 ? r.u8() / 100 : 0;
+  const liftCd = r.u16() * STEP;
   return {
     x,
     y,
@@ -747,6 +758,10 @@ function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
     reloadT,
     quietT,
     showT,
+    liftBy,
+    liftSeat,
+    liftT,
+    liftCd,
   };
 }
 
@@ -1385,6 +1400,16 @@ export function encodeBinarySnap(
     w.u8(Math.round(p.launchT * 100));
   }
 
+  // Teammates in a Stealth Eagle's talons (v13): who, by whom, which talon and since when. All of them, near or far.
+  const held = m.players.filter((p) => p.liftBy >= 0);
+  w.u8(Math.min(255, held.length));
+  for (const p of held.slice(0, 255)) {
+    w.u16(p.id);
+    w.u16(p.liftBy);
+    w.u8(p.liftSeat);
+    w.u8(Math.round(Math.min(1, p.liftT) * 100));
+  }
+
   state.save(seq);
   return w.finish();
 }
@@ -1860,6 +1885,9 @@ export function decodeBinarySnap(buf: Uint8Array, prev: Snap | null): Snap | nul
   for (let k = 0; k < ships; k++) {
     cv.push(r.u16(), r.u8(), r.i16() / 32, r.i16() / 32, r.i16() / 1000, r.u8() / 10, r.u8() / 10, r.u8() / 100);
   }
+  const lf: number[] = [];
+  const held = r.left > 0 ? r.u8() : 0;
+  for (let k = 0; k < held; k++) lf.push(r.u16(), r.u16(), r.u8(), r.u8() / 100);
 
   if (r.failed) return null;
 
@@ -1893,6 +1921,7 @@ export function decodeBinarySnap(buf: Uint8Array, prev: Snap | null): Snap | nul
     st,
     hz,
     cv,
+    lf,
     seq,
     a: ack,
     me,
