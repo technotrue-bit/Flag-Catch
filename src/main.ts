@@ -4550,7 +4550,7 @@ function syncViews(t: number, dt: number): void {
         if (sniper && !bomber) m.scale.set(0.45, 0.45, 1);
         if (heavy) m.scale.set(0.75, 0.75, 1);
         if (pistol) {
-          m.scale.set(0.6, 0.6, 1);
+          m.scale.set(0.4, 0.4, 1);
           m.userData.life = f.life;
         }
         mesh = m;
@@ -4621,7 +4621,7 @@ function syncViews(t: number, dt: number): void {
         // (No longer than it has flown, so a fresh one doesn't poke back through the jet.)
         const flown = (bigShot || (sniper && bomber) ? tune.snipeLife : sniper ? tune.sniperLife : heavy ? HEAVY_LIFE : bomber ? tune.bellyLife : pistol ? (mesh.userData.life as number) + 0.02 : tune.minigunLife) - f.life;
         const shell = bigShot || (sniper && bomber);
-        mesh.scale.z = Math.max(0.3, Math.min(bigShot ? 13 : sniper ? 9 : heavy ? 2.2 : pistol ? 2.6 : 6, Math.hypot(f.vx, f.vy, f.vz) * Math.min(heavy ? 0.05 : bigShot ? 0.16 : 0.1, flown)));
+        mesh.scale.z = Math.max(0.3, Math.min(bigShot ? 13 : sniper ? 9 : heavy ? 2.2 : pistol ? 1.9 : 6, Math.hypot(f.vx, f.vy, f.vz) * Math.min(heavy ? 0.05 : bigShot ? 0.16 : 0.1, flown)));
         // A side gun's shell is a burning thing you can follow all the way down: never less than a few pixels across.
         if (shell) {
           const wide = bigShot ? 1.7 : 1.15;
@@ -5311,7 +5311,7 @@ function stuckBomb(v: PlayerView, p: Match["players"][number], show: boolean, dt
     fx.burst(at.x, at.y + 1.3, at.z, ["#ff3b3b", "#ffd166"], 1, 1.5, 4, 0.16);
   }
   v.stuck.visible = true;
-  v.stuck.scale.setScalar(1.25 + k * 0.35 + Math.max(0, Math.sin(k * k * 45)) * 0.25);
+  v.stuck.scale.setScalar(1.6 + k * 0.4 + Math.max(0, Math.sin(k * k * 45)) * 0.25);
 }
 
 /**
