@@ -5,7 +5,7 @@
  * Settings, How to play and the results card.
  * Big, soft and tucked into the corners so the middle stays clear.
  */
-import { onTail, wayOut } from "./dogfight";
+import { type Side, threat, wayOut } from "./dogfight";
 import { ANIMALS, ANIMAL_IDS, type AnimalDef, STYLE_NAMES, canBoost, isHeli, isMedicAnimal } from "./animals";
 import { GAME_NAME } from "./brand";
 import { type Controls, type Device, keyBinds, padBinds } from "./input";
@@ -1086,7 +1086,7 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-hud .fc-goal.done{background:#7ee36b}
 .fc-line small{font-size:11px;font-weight:700;opacity:.85}
 .fc-line .fc-face,.fc-alert .face i{width:18px;height:18px;margin:0;border-width:1.5px}
-.fc-phone .fc-alert .who,.fc-tiny .fc-alert .far,.fc-ds .fc-alert .who{display:none}
+.fc-phone .fc-alert .who,.fc-tiny .fc-alert .far,.fc-ds .fc-alert .who,.fc-phone .fc-alert.side .far{display:none}
 .fc-stryker .hdr{display:flex;align-items:center;gap:7px}
 .fc-stryker .bar,.fc-revbar i{flex:none;display:block;width:56px;height:6px;border-radius:3px;background:rgba(255,255,255,.25);overflow:hidden}
 .fc-stryker .bar u{border-radius:3px}
@@ -1207,6 +1207,9 @@ export interface MapPing {
   color: string;
   at: number;
 }
+
+/** Where the rival flyer the warning is about has you in its sights from (see threat). */
+const SIDE_WORDS: Record<Side, string> = { tail: "ON YOUR TAIL", left: "ON YOUR LEFT", right: "ON YOUR RIGHT", ahead: "HEAD ON" };
 
 /** What to do about a rival flyer on your tail, by the way out you have ready (see wayOut). */
 const TAIL_TIPS = { loop: "LOOP!", roll: "ROLL!", flares: "FLARES!", height: "HOLD UP OR DOWN!", boost: "BOOST!", "": "" } as const;
@@ -1575,13 +1578,13 @@ export function createHud(controls: Controls): Hud {
   el("span", "", missileAlert).textContent = "MISSILE LOCK";
   // A plane with its ROLL or LOOP ready can shake the missile off: say so.
   const missileTip = el("span", "tip", missileAlert);
-  // A rival flyer on your tail, which way it is, and the quickest way to lose it.
+  // A rival flyer on your tail (or, in the bomber, to one side of you), which way it is, and the quickest way to lose it.
   const tailAlert = el("div", "fc-alert tail", root);
   const tailDir = el("span", "dir", tailAlert);
   // Their face, so you know who it is before they're near enough to see.
   const tailFace = el("span", "face", tailAlert);
   const tailWho = el("span", "who", tailAlert);
-  el("span", "", tailAlert).textContent = "ON YOUR TAIL";
+  const tailSide = el("span", "", tailAlert);
   const tailFar = el("span", "far", tailAlert);
   const tailTip = el("span", "tip", tailAlert);
   let tailId = "";
@@ -3475,12 +3478,16 @@ export function createHud(controls: Controls): Hud {
         setText(missileTip, tip);
       }
 
-      // A rival flyer on your tail. It stays up a beat after, so it doesn't flicker as they weave.
+      // A rival flyer on your tail, or coming at your bomber from the side. It stays up a beat after, so it doesn't
+      // flicker as they weave.
       const flyMe = m.players[m.localPlayerId];
-      const chaser = flyMe && !m.over ? onTail(m, flyMe) : undefined;
+      const danger = flyMe && !m.over ? threat(m, flyMe) : undefined;
+      const chaser = danger?.who;
       tailLeft = chaser ? 0.5 : Math.max(0, tailLeft - (dt ?? 0));
       if (!flyMe || flyMe.out > 0 || !flies(flyMe.def) || evading(flyMe)) tailLeft = 0;
-      if (chaser) {
+      if (danger && chaser) {
+        setText(tailSide, SIDE_WORDS[danger.side]);
+        tailAlert.classList.toggle("side", danger.side === "left" || danger.side === "right");
         tailDir.style.transform = `rotate(${-(Math.atan2(chaser.x - flyMe.x, chaser.z - flyMe.z) - camYaw)}rad)`;
         setText(tailFar, distanceText(Math.hypot(chaser.x - flyMe.x, chaser.z - flyMe.z)));
         if (chaser.def.id !== tailId) {
