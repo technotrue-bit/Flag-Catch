@@ -13,6 +13,7 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { type Rib, bladeGeo, clawGeo, flankGeo, huggerGeo, shellGeo } from "./bikeshape";
 import { WING_BONES, type Ring, type WingEnd, barGeo, hullGeo, panelGeo, skinGeo } from "./bomber";
+import { GATLING, LASER_EYE, beakGeo, featherGeo, wingGeo } from "./stealthshape";
 import { EYE_SHAPE, type Face, FACE_PARS_FRAGMENT, FACE_PARS_VERTEX, FACE_VERTEX, faced } from "./face";
 import { RAMP } from "./models";
 import { LAMP, PAINT, RIDE_LIGHTS, STEEL, type Slice, band, flare, hull } from "./ride";
@@ -75,8 +76,10 @@ export interface AnimalRig {
   mech?: Record<MechPart, THREE.Object3D>;
   /** The Dash Panther's joints (see MOTO_PARTS). The pistols, the bomb and the glow are hidden until they're wanted. */
   moto?: Record<MotoPart, THREE.Object3D>;
-  /** The Night Bat's two propellers, rotated around Z. */
+  /** The Night Bat's two propellers, or the Stealth Eagle's mini gun barrels, rotated around Z. */
   props?: THREE.Object3D[];
+  /** The Stealth Eagle's bay doors, right (-x) then left: swung open about their outer edges (rotate z). */
+  doors?: THREE.Object3D[];
   /** The Tank Turtle's anti-air pod: rises out of the shell and turns about while its turret is up. */
   turret?: THREE.Object3D;
   /** The Tank Turtle's sniper barrel, tilting up and down about its root as it aims; or the Night Bat's side gun. */
@@ -156,7 +159,7 @@ function coatOf(id: string): number {
 const COAT_EXTRA: Record<string, readonly string[]> = {
   croc: ["#1f5a34", "#d8dd7a"],
   bird: ["#f2b33d", "#fff0b3"],
-  eagle: ["#6b4430", "#8a5a3b", "#c99a68"],
+  eagle: ["#fbf7ec"],
   mammoth: ["#8a5a3b", "#9d6b48"],
   shark: ["#6a7c96"],
   sharkship: ["#6a7c96"],
@@ -1060,6 +1063,7 @@ export function buildAnimal(id: string, team: string): AnimalRig {
     mech: master.mech ? (Object.fromEntries(MECH_PARTS.map((n) => [n, find(`mech_${n}`)])) as AnimalRig["mech"]) : undefined,
     moto: master.moto ? (Object.fromEntries(MOTO_PARTS.map((n) => [n, find(`moto_${n}`)])) as AnimalRig["moto"]) : undefined,
     props: master.props?.length ? count("prop", master.props.length) : undefined,
+    doors: master.doors?.length ? count("door", master.doors.length) : undefined,
     turret: master.turret ? find("turret") : undefined,
     gun: master.gun ? find("gun") : undefined,
     closeGun: master.closeGun ? find("closeGun") : undefined,
@@ -1101,6 +1105,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
   const rotors: THREE.Object3D[] = [];
   let tailRotor: THREE.Group | undefined;
   const props: THREE.Group[] = [];
+  const doors: THREE.Group[] = [];
   const flagMount = new THREE.Object3D();
   let mech: Record<MechPart, THREE.Group> | undefined;
   let moto: Record<MotoPart, THREE.Group> | undefined;
@@ -1492,42 +1497,161 @@ function makeAnimal(id: string, team: string): AnimalRig {
       break;
     }
     case "eagle": {
-      add(ball("#8a5a3b", 0.95, 1.0, 1.35, 0, 1.0, 0));
-      add(ball("#c99a68", 0.62, 0.7, 0.5, 0, 0.98, 0.35));
-      for (let k = -1; k <= 1; k++) add(ball("#6b4430", 0.26, 0.1, 0.7, k * 0.18, 0.95, -0.85));
+      // A stealth bomber that is an eagle: a flying wing in charcoal whose back edge is rows of feathers, with a white
+      // tail, long black fingers at the wingtips, gold talons under its belly, and the eagle's own white head for a
+      // nose, scowling, with a hooked beak. Its mini gun spins under the beak and its bay doors open under the wing.
+      const HULL = "#3c424e";
+      const HULL_PALE = "#565e6d";
+      const HULL_DARK = "#272b34";
+      const QUILL = "#1b1e26";
+      const VOID = "#0f1117";
+      const SNOW = "#fbf7ec";
+      const SNOW_DIM = "#d9d6d0";
+      const GOLD = "#ffb627";
+      const GOLD_DARK = "#d8841a";
+      const up: V3 = [0, 1, 0];
+
+      // The body: a smooth hump down the middle of the wing, with an engine bulge either side of it.
+      add(part(hullGeo([[-1.45, 0.06, 0.03, 1.0], [-1.15, 0.3, 0.1, 1.02], [-0.5, 0.48, 0.22, 1.05], [0.15, 0.54, 0.31, 1.06], [0.7, 0.48, 0.31, 1.06], [1.05, 0.36, 0.26, 1.08], [1.3, 0.24, 0.19, 1.12]]), HULL));
       for (const s of [-1, 1]) {
-        add(limb("#ffc43d", 0.07, [s * 0.22, 0.65, 0.05], [s * 0.25, 0.32, 0.1]));
-        add(ball("#ffc43d", 0.2, 0.1, 0.26, s * 0.25, 0.28, 0.16));
+        const x = s * 0.72;
+        add(part(hullGeo([[-0.95, 0.12, 0.03, 1.08], [-0.55, 0.2, 0.1, 1.11], [0.05, 0.23, 0.15, 1.14], [0.42, 0.22, 0.13, 1.14]]).translate(x, 0, 0), HULL_PALE));
+        // Its intake: a dark mouth under a toothed lip.
+        add(rbox(VOID, 0.36, 0.13, 0.08, x, 1.15, 0.43, 0.03));
+        for (const k of [-1, 0, 1]) add(cone(HULL_PALE, 0.065, 0.1, x + k * 0.12, 1.2, 0.47, Math.PI * 0.85, 0, 0, false));
+        // The exhaust: a flat slot glowing over the feathers.
+        add(rbox(VOID, 0.34, 0.05, 0.2, x, 1.135, -0.82, 0.02));
+        add(flat("#ff7a2a", 0.24, 0.03, 0.12, x, 1.155, -0.86));
       }
-      // Broad wings raised up and swept back in a V, so their faces show from
-      // the front: two wide brown coverts, then a fan of long feathers, the
-      // outer ones in the team color. Every piece is part of the wing's one
-      // baked shape, so each wing stays a single draw.
+      // The cockpit glass behind the head, and a spine back from it.
+      add(ball("#10151f", 0.36, 0.2, 0.5, 0, 1.36, 0.52));
+      add(flat("#6fd6ff", 0.12, 0.04, 0.2, -0.07, 1.445, 0.6));
+      add(rbox(HULL_DARK, 0.1, 0.06, 0.95, 0, 1.3, -0.32, 0.03));
+
+      // The fixed wing, swept back from the shoulders, lifting toward the ends as a soaring eagle's does.
+      const root: WingEnd = { x: 0.1, y: 1.03, z: 1.02, chord: 2.1, thick: 0.4 };
+      const mid: WingEnd = { x: 0.95, y: 1.06, z: 0.52, chord: 1.32, thick: 0.28 };
+      const end: WingEnd = { x: 1.62, y: 1.15, z: 0.1, chord: 0.92, thick: 0.18 };
+      const between = (a: WingEnd, b: WingEnd, u: number, wide = 0): WingEnd => ({
+        x: a.x + (b.x - a.x) * u,
+        y: a.y + (b.y - a.y) * u,
+        z: a.z + (b.z - a.z) * u + wide,
+        chord: a.chord + (b.chord - a.chord) * u + wide * 2,
+        thick: a.thick + (b.thick - a.thick) * u + wide,
+      });
+      const left = (e: WingEnd, s: number): WingEnd => ({ ...e, x: e.x * s });
       for (const s of [-1, 1]) {
-        const up = 0.62; // how far the wing is raised
-        const wing = (c: string, len: number, thick: number, chord: number, from: number, sweep: number, geo = sphereLo) => {
-          const d = new THREE.Vector3(s * Math.cos(up) * Math.cos(sweep), Math.sin(up) * Math.cos(sweep), -Math.sin(sweep));
-          // The wing's flat face looks forward and up.
-          const face = new THREE.Vector3(0, 0.55, 0.85);
-          const n = face.addScaledVector(d, -face.dot(d)).normalize();
-          const m = part(geo, c);
-          m.scale.set(len, thick, chord);
-          m.position.copy(d).multiplyScalar(from + len / 2);
-          m.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(d, n, new THREE.Vector3().crossVectors(d, n)));
-          return m;
-        };
-        const feathers: THREE.Mesh[] = [];
-        for (let k = 0; k < 5; k++) feathers.push(wing(k >= 3 ? team : k === 0 ? "#6b4430" : "#7a4e35", 1.05 - k * 0.04, 0.1, 0.3, 0.85, 0.1 + k * 0.22));
-        flap(s * 0.42, 1.2, 0, wing("#8a5a3b", 1.0, 0.18, 0.8, 0, 0.0, sphereHi), wing("#7a4e35", 0.85, 0.15, 0.72, 0.65, 0.18), ...feathers);
+        const panel = (a: WingEnd, b: WingEnd, c: string, ink = true) => part(wingGeo(left(a, s), left(b, s)), c, ink);
+        add(panel(root, mid, HULL), panel(mid, end, HULL));
+        // A pale edge along the front, and a seam where the panels meet.
+        for (const [a, b] of [[root, mid], [mid, end]] as const) {
+          const lip = (e: WingEnd): WingEnd => ({ ...e, z: e.z + 0.03, chord: 0.16, thick: e.thick * 0.62 });
+          add(panel(lip(a), lip(b), HULL_PALE, false));
+        }
+        add(panel(between(root, mid, 0.97, 0.01), between(root, mid, 1, 0.01), HULL_DARK, false));
+        // Feathers along the back edge, in two rows: long dark ones, and shorter ones over them tipped with white.
+        for (let k = 0; k < 6; k++) {
+          const u = (k + 0.5) / 6;
+          const e = u < 0.55 ? between(root, mid, 0.3 + (u / 0.55) * 0.7) : between(mid, end, (u - 0.55) / 0.45);
+          const te = e.z - e.chord;
+          const out = s * (0.1 + u * 0.3);
+          add(part(featherGeo([s * e.x, e.y - 0.01, te + 0.24], [out, 0, -1], 0.72 - u * 0.08, 0.3, up, 0.05), QUILL));
+          add(part(featherGeo([s * (e.x + 0.02), e.y + 0.035, te + 0.34], [out, 0, -1], 0.6 - u * 0.08, 0.27, up, 0.04), SNOW_DIM, false));
+          add(part(featherGeo([s * (e.x + 0.02), e.y + 0.055, te + 0.42], [out, 0, -1], 0.56 - u * 0.08, 0.27, up, 0.03), HULL_PALE));
+        }
       }
-      head.position.set(0, 1.65, 0.55);
-      head.add(ball("#f4f1e8", 0.76, 0.7, 0.74));
-      head.add(ball("#ffc43d", 0.26, 0.2, 0.32, 0, -0.08, 0.42));
-      head.add(cone("#ffc43d", 0.09, 0.18, 0, -0.18, 0.55, Math.PI * 0.75));
-      eyes(head, 0.18, 0.08, 0.3, 0.12);
-      for (const s of [-1, 1]) head.add(rbox("#4a3424", 0.24, 0.06, 0.08, s * 0.18, 0.24, 0.36, 0.02));
-      head.add(ball(team, 0.8, 0.14, 0.78, 0, 0.14, -0.02));
-      flagMount.position.set(0, 1.5, -0.6);
+      // The tail: a bald eagle's white fan.
+      for (let k = -3; k <= 3; k++) {
+        const a = k * 0.2;
+        add(part(featherGeo([Math.sin(a) * 0.12, 1.02 - Math.abs(k) * 0.012, -1.02], [Math.sin(a), 0, -Math.cos(a)], 0.98 - Math.abs(k) * 0.07, 0.27, up, -0.05), k % 2 ? SNOW_DIM : SNOW));
+      }
+      for (let k = -1; k <= 1; k++) add(part(featherGeo([k * 0.14, 1.08, -0.86], [k * 0.22, 0, -1], 0.5, 0.26, up, 0.04), HULL_PALE));
+
+      // Underneath: the bay, dark inside with its first bombs showing, and the talons gripping either side of it.
+      add(rbox(VOID, 0.56, 0.1, 1.1, 0, 0.768, -0.1, 0.03));
+      for (const z of [0.18, -0.4]) {
+        const nose = ball("#4d5a36", 0.24, 0.24, 0.42, 0, 0.8, z);
+        add(nose, flat("#ffd23d", 0.245, 0.245, 0.06, 0, 0.8, z + 0.04));
+      }
+      for (const s of [-1, 1]) {
+        const door = new THREE.Group();
+        door.position.set(s * 0.3, 0.698, -0.1);
+        door.add(rbox(HULL_DARK, 0.3, 0.05, 1.12, -s * 0.15, 0, 0, 0.02));
+        door.add(rbox("#ffd23d", 0.03, 0.055, 0.9, -s * 0.27, -0.002, 0, 0.01));
+        body.add(door);
+        doors.push(door);
+        // A leg in white feathers, then a gold foot with its claws curled under.
+        add(limb(SNOW, 0.12, [s * 0.46, 0.88, 0.34], [s * 0.5, 0.72, 0.3]));
+        add(limb(GOLD, 0.065, [s * 0.5, 0.7, 0.3], [s * 0.5, 0.58, 0.4]));
+        for (const k of [-1, 0, 1]) {
+          const x = s * 0.5 + k * 0.1;
+          add(limb(GOLD, 0.045, [s * 0.5, 0.57, 0.42], [x + k * 0.03, 0.54, 0.62]));
+          add(cone(QUILL, 0.045, 0.17, x + k * 0.045, 0.47, 0.69, Math.PI * 0.86, 0, 0, false));
+        }
+        add(limb(GOLD, 0.042, [s * 0.5, 0.57, 0.4], [s * 0.5, 0.55, 0.24]));
+        add(cone(QUILL, 0.04, 0.14, s * 0.5, 0.49, 0.19, -Math.PI * 0.86, 0, 0, false));
+      }
+
+      // The wingtips, which flex: a last panel with a broad team-colored band, and five long feathers spread like fingers.
+      for (const s of [-1, 1]) {
+        const a: WingEnd = { x: 0, y: 0, z: end.z, chord: end.chord, thick: end.thick };
+        const b: WingEnd = { x: s * 0.72, y: 0.14, z: end.z - 0.42, chord: 0.52, thick: 0.1 };
+        const parts: THREE.Object3D[] = [part(wingGeo(a, b), HULL)];
+        parts.push(part(wingGeo(between(a, b, 0.22, 0.014), between(a, b, 0.52, 0.014)), team, false));
+        parts.push(part(wingGeo(between(a, b, 0.56, 0.012), between(a, b, 0.62, 0.012)), SNOW, false));
+        for (let k = 0; k < 5; k++) {
+          const u = k / 4;
+          const ang = 0.42 + u * 1.0;
+          const dir: V3 = [s * Math.cos(ang), 0.2 - u * 0.16, -Math.sin(ang)];
+          const from: V3 = [s * (0.6 - u * 0.3), 0.12 - u * 0.05, end.z - 0.42 - u * 0.36];
+          parts.push(part(featherGeo(from, dir, 1.02 - u * 0.28, 0.2, up, -0.12 * (1 - u)), k % 2 ? team : QUILL));
+        }
+        // Two short ones closing the back edge.
+        for (let k = 0; k < 2; k++) parts.push(part(featherGeo([s * (0.12 + k * 0.24), 0.03 + k * 0.04, end.z - 0.72 - k * 0.06], [s * 0.45, 0, -1], 0.52, 0.27, up, 0.03), HULL_PALE));
+        flap(s * end.x, end.y, 0, ...parts);
+      }
+
+      // The mini gun under the beak: a housing, and six barrels that spin.
+      add(part(hullGeo([[-0.42, 0.08, 0.08, 0], [-0.2, 0.15, 0.14, 0], [0.02, 0.15, 0.14, 0], [0.08, 0.12, 0.11, 0]], 12).translate(0, GATLING.y, GATLING.z), HULL_DARK));
+      const barrels = new THREE.Group();
+      barrels.position.set(0, GATLING.y, GATLING.z);
+      for (let k = 0; k < 6; k++) {
+        const a = (k / 6) * Math.PI * 2;
+        const [x, y] = [Math.cos(a) * 0.075, Math.sin(a) * 0.075];
+        barrels.add(limb(k % 2 ? "#6b7280" : "#8a93a3", 0.026, [x, y, 0.02], [x, y, GATLING.reach], false));
+      }
+      for (const z of [0.26, 0.62]) barrels.add(cyl(QUILL, 0.115, 0.06, 0, 0, z, Math.PI / 2));
+      barrels.add(cyl(GOLD_DARK, 0.09, 0.03, 0, 0, 0.7, Math.PI / 2, 0, 0, false));
+      body.add(barrels);
+      props.push(barrels);
+
+      // The neck: a ruff of white feathers laid back over the wing, on a row of longer ones in the team color.
+      const ruff = (color: string, a: number, len: number, wide: number, lift: number) => {
+        const dir: V3 = [Math.sin(a) * 0.45, Math.cos(a) * 0.1, -1];
+        return part(featherGeo([Math.sin(a) * (0.27 + lift), 1.13 + Math.cos(a) * (0.24 + lift), 1.14], dir, len, wide, [Math.sin(a), Math.cos(a), 0.2], 0.02), color);
+      };
+      for (let k = 0; k < 8; k++) add(ruff(team, (k - 3.5) * 0.4, 0.92, 0.28, 0));
+      for (let k = -4; k <= 4; k++) add(ruff(k % 2 ? SNOW_DIM : SNOW, k * 0.36, 0.56 - Math.abs(k) * 0.03, 0.24, 0.035));
+      head.position.set(0, 1.22, 1.3);
+      head.add(ball(SNOW, 0.62, 0.56, 0.7, 0, 0.04, 0));
+      head.add(ball(SNOW, 0.5, 0.42, 0.4, 0, -0.06, 0.14));
+      const beak = part(beakGeo(0.92), GOLD);
+      beak.position.set(0, -0.02, 0.3);
+      head.add(beak);
+      head.add(ball(GOLD_DARK, 0.2, 0.09, 0.26, 0, -0.14, 0.38));
+      for (const s of [-1, 1]) head.add(flat(GOLD_DARK, 0.03, 0.035, 0.06, s * 0.09, 0.08, 0.42));
+      eyes(head, LASER_EYE.x, LASER_EYE.y - 1.22, 0.235, 0.13, "#ff9d1e");
+      for (const s of [-1, 1]) {
+        // The scowl: a heavy brow raked down to the beak, dark underneath.
+        const brow = rbox(SNOW, 0.32, 0.09, 0.2, s * 0.165, 0.225, 0.275, 0.04);
+        brow.rotation.set(0.15, s * 0.42, s * 0.42);
+        const shade = rbox(QUILL, 0.25, 0.05, 0.12, s * 0.16, 0.185, 0.29, 0.02);
+        shade.rotation.set(0.15, s * 0.42, s * 0.42);
+        head.add(brow, shade);
+      }
+      // Hackles raised off the back of its head.
+      for (let k = -1; k <= 1; k++) head.add(part(featherGeo([k * 0.13, 0.26 - Math.abs(k) * 0.03, -0.1], [k * 0.3, 0.5, -0.9], 0.5 - Math.abs(k) * 0.08, 0.2, [0, 1, 0.4], 0.06), SNOW));
+      flagMount.position.set(0, 1.42, -0.55);
       style = "fly";
       break;
     }
@@ -2846,6 +2970,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
   wheels.forEach((w, i) => (w.name = `wheel${i}`));
   rotors.forEach((r, i) => (r.name = `rotor${i}`));
   props.forEach((r, i) => (r.name = `prop${i}`));
+  doors.forEach((d, i) => (d.name = `door${i}`));
   axles.forEach((g, i) => (g.name = `axle${i}`));
   // (Not up through a hard helmet, nor on top of a mane or a sleek panther.)
   if (FURRY.has(id) && !HARD_HATS.has(id) && id !== "lion" && id !== "panther") tuft(head, team);
@@ -2862,6 +2987,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
     ...(mech ? Object.values(mech) : []),
     ...(moto ? Object.values(moto) : []),
     ...props,
+    ...doors,
     ...(tailRotor ? [tailRotor] : []),
     ...(turret ? [turret] : []),
     ...(gun ? [gun] : []),
@@ -2874,7 +3000,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
   ]);
   bake(body, keepSet, FURRY.has(id) ? team : null);
   bake(head, new Set(wings), FURRY.has(id) ? team : null);
-  for (const w of [...wings, ...wheels, ...rotors, ...props]) bake(w as THREE.Group, new Set());
+  for (const w of [...wings, ...wheels, ...rotors, ...props, ...doors]) bake(w as THREE.Group, new Set());
   if (mech) {
     const joints = new Set<THREE.Object3D>(Object.values(mech));
     for (const n of MECH_PARTS) bake(mech[n], joints);
@@ -2924,6 +3050,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
     mech,
     moto,
     props: props.length ? props : undefined,
+    doors: doors.length ? doors : undefined,
     turret,
     gun,
     closeGun,

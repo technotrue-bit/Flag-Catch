@@ -174,7 +174,7 @@ describe("staying in a dogfight", () => {
 
   it("holding Fire keeps you on them: turned toward them, up at their height, and not flying past", () => {
     const run = (fire: boolean) => {
-      const { m, me, foe } = chased("eagle", "eagle");
+      const { m, me, foe } = chased("raven", "eagle");
       foe.cpu = false;
       Object.assign(foe, { x: 3, z: me.z + 14, alt: 11, y: me.y + 4 });
       // The rival flies straight on at part throttle; the player only holds the stick ahead.
@@ -190,8 +190,22 @@ describe("staying in a dogfight", () => {
     expect(Math.abs(on.foe.x - on.me.x)).toBeLessThan(Math.abs(off.foe.x - off.me.x));
   });
 
+  it("but not in the Stealth Eagle: its mini gun marks them, and the flying is up to you", () => {
+    const run = (fire: boolean) => {
+      const { m, me, foe } = chased("eagle", "raven");
+      foe.cpu = false;
+      Object.assign(foe, { x: 3, z: me.z + 14, alt: 11, y: me.y + 4 });
+      for (let i = 0; i < 3 / STEP; i++) step(m, { ...NO_INPUT, dirX: Math.sin(me.heading), dirZ: Math.cos(me.heading), fire }, () => ({ ...AHEAD, dirZ: 0.5 }));
+      return me;
+    };
+    const [on, off] = [run(true), run(false)];
+    expect(on.heading).toBeCloseTo(off.heading, 5);
+    expect(on.y).toBeCloseTo(off.y, 5);
+    expect(on.z).toBeCloseTo(off.z, 5);
+  });
+
   it("the stick still wins: steering away breaks off", () => {
-    const { m, me, foe } = chased("eagle", "eagle");
+    const { m, me, foe } = chased("raven", "eagle");
     foe.cpu = false;
     Object.assign(foe, { x: -4, z: me.z + 14, y: me.y });
     fly(m, 1, () => ({ ...NO_INPUT, dirX: Math.sin(me.heading + 0.5), dirZ: Math.cos(me.heading + 0.5), fire: true }));
@@ -281,7 +295,7 @@ describe("how a CPU pilot fights", () => {
     const { m, me, foe } = chased("eagle", "eagle");
     // It has noticed you just ahead, but it's off to a spot far beyond you and won't think again for a while.
     Object.assign(me, { z: foe.z + 7, speed: 5 });
-    Object.assign(foe, { goalTag: "steal", goalX: 0, goalZ: 60, thinkCd: 60 });
+    Object.assign(foe, { goalTag: "steal", goalX: 0, goalZ: 60, thinkCd: 60, loopCd: 60 });
     fly(m, 2, { ...AHEAD, dirZ: 0.1 });
     expect(foe.speed).toBeGreaterThan(foe.def.airSpeed * 0.9);
     expect(foe.z).toBeGreaterThan(me.z);
@@ -477,7 +491,7 @@ describe("a CPU plane after a person's bomber", () => {
     expect(dives / boosts).toBeGreaterThan(0.9);
   });
 
-  it("with only the slow confetti gun, eases off as it lines up on you, for longer to shoot", () => {
+  it("with a gun fixed along its nose, eases off as it lines up on you, for longer to shoot", () => {
     /** Its speed as a share of its best, a moment into coming at you from above. */
     const pace = (skill: (typeof SKILLS)["easy"], theirs: string) => {
       const { m, me, foe } = at(7, theirs, { x: 0, z: 18, alt: 10, heading: Math.PI }, skill);
@@ -699,8 +713,8 @@ describe("a CPU plane after a person's bomber", () => {
   });
 });
 
-describe("a computer Eagle's confetti against the Night Bat's bomber", () => {
-  /** You, and `by`'s rider with their confetti landing on you `n` times: what it costs you (hearts), and whether you flinch. */
+describe("a flyer's bullets and confetti on the Night Bat's bomber", () => {
+  /** You, and `by`'s rider with their shots landing on you `n` times: what it costs you (hearts), and whether you flinch. */
   const land = (mine: string, by: string, n: number, how: { difficulty?: Match["difficulty"]; person?: boolean; cpuBomber?: boolean } = {}) => {
     const m = createMatch({ seed: 5, humanAnimal: mine, perTeam: 3, duration: 600, flagsPerTeam: 1, mode: "deathmatch", world: "home", difficulty: how.difficulty ?? "hard" });
     const me = m.players[0];
@@ -731,24 +745,27 @@ describe("a computer Eagle's confetti against the Night Bat's bomber", () => {
     expect(land(mine, by, 5, how).lost, what).toBe(1);
   };
 
-  it("costs half a heart each time it lands, on Medium and Hard, and doesn't make you flinch", () => {
-    for (const difficulty of ["medium", "hard"] as const)
-      for (const n of [1, 2, 4]) expect(land("bat", "eagle", n, { difficulty }), difficulty).toEqual({ lost: n / 2, flinched: false });
-  });
-
-  it("does no more than it ever did on Easy, or from an Eagle a person flies, or to a computer's bomber", () => {
-    asEver("bat", "eagle", { difficulty: "easy" });
-    asEver("bat", "eagle", { person: true });
-    asEver("bat", "eagle", { cpuBomber: true });
-  });
-
-  it("does no more than it ever did to any other animal, and nor does any other flyer's to the bomber", () => {
-    const hearts = (id: string) => ANIMALS[id].hearts ?? 0;
-    for (const id of Object.keys(ANIMALS)) if (id !== "bat" && !ANIMALS[id].ship && !hearts(id)) asEver(id, "eagle");
+  it("five from anyone's confetti cost a heart and a flinch, however hard the match", () => {
+    for (const difficulty of ["easy", "medium", "hard"] as const) asEver("bat", "flyfish", { difficulty });
     for (const id of Object.keys(ANIMALS)) if (id !== "eagle" && flies(ANIMALS[id]) && !ANIMALS[id].ship) asEver("bat", id);
   });
 
-  it("does no more than another flyer's to a tower, a carrier or the aircraft off one", () => {
+  it("five from the Stealth Eagle's mini gun cost half a heart and never make you flinch, whoever it hits", () => {
+    for (const how of [{ difficulty: "easy" }, { person: true }, { cpuBomber: true }] as const) {
+      expect(land("bat", "eagle", 4, how)).toEqual({ lost: 0, flinched: false });
+      expect(land("bat", "eagle", 10, how)).toEqual({ lost: 1, flinched: false });
+    }
+    for (const id of Object.keys(ANIMALS)) if (id !== "bat" && !ANIMALS[id].ship && !(ANIMALS[id].hearts ?? 0)) expect(land(id, "eagle", 5), id).toEqual({ lost: 0.5, flinched: false });
+  });
+
+  it("but six cost a whole heart on a person's bomber when a computer flies it, on Medium and Hard, still with no flinch", () => {
+    for (const difficulty of ["medium", "hard"] as const) {
+      expect(land("bat", "eagle", 5, { difficulty })).toEqual({ lost: 0, flinched: false });
+      expect(land("bat", "eagle", 6, { difficulty })).toEqual({ lost: 1, flinched: false });
+    }
+  });
+
+  it("the mini gun does no more than another flyer's gun to a tower, a carrier or the aircraft off one", () => {
     /** What `n` bits of it cost each of them. */
     const cost = (by: string) => {
       const m = createMatch({ seed: 5, humanAnimal: "shark", perTeam: 3, duration: 600, flagsPerTeam: 1, mode: "deathmatch", world: "home", difficulty: "hard" });
@@ -777,11 +794,14 @@ describe("a computer Eagle's confetti against the Night Bat's bomber", () => {
       return { hull, jet: jet - me.hp, tower: 50 - tower.hp };
     };
     const eagles = cost("eagle");
-    expect(eagles).toEqual(cost("flyfish"));
+    const others = cost("flyfish");
+    expect(eagles.tower).toBe(others.tower);
+    expect(eagles.hull).toBe(others.hull / 2);
+    expect(eagles.jet).toBeLessThanOrEqual(others.jet);
     expect(eagles.hull + eagles.jet + eagles.tower).toBeGreaterThan(0);
   });
 
-  it("is all that changes for the bomber: its guns, hearts, speed and nuke are as they were", () => {
+  it("and the bomber is as it was: its guns, hearts, speed and nuke are as they were", () => {
     const { airSpeed, turnRate, toughness, highFlyer } = ANIMALS.bat;
     expect({ airSpeed, turnRate, toughness, highFlyer, hearts: heartsFor(ANIMALS.bat, 3) }).toEqual({ airSpeed: 14, turnRate: 4, toughness: 0.95, highFlyer: { cruise: 6, ceiling: 18 }, hearts: 3 });
     const guns = Object.fromEntries(Object.entries(tune).filter(([k]) => /^(belly|nuke|snipe(?!r))/.test(k)));

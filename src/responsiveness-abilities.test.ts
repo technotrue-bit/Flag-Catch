@@ -347,7 +347,7 @@ describe("Part B: Flag Pop v1.0 Update Note", () => {
     expect(m.miniFish.length).toBe(beforeCount - 1);
   });
 
-  it("3. Axolotl is the ONLY medic in the game; other animals lose medic role and Eagle/Bat keep normal bombs", () => {
+  it("3. Axolotl is the ONLY medic in the game; other animals lose medic role and the Bat keeps its bomb", () => {
     expect(isMedicAnimal("axolotl")).toBe(true);
     for (const id of ANIMAL_IDS) {
       if (id !== "axolotl") expect(isMedicAnimal(id)).toBe(false);
@@ -365,8 +365,8 @@ describe("Part B: Flag Pop v1.0 Update Note", () => {
     place(axoMatch.players[0], x, z);
     step(axoMatch, { ...NO_INPUT, plant: true });
     expect(axoMatch.respawns.length).toBe(1);
-    // Bat & Eagle keep their standard flyer bombs
-    for (const flyerId of ["eagle", "bat"] as const) {
+    // The Bat keeps its standard flyer bomb
+    for (const flyerId of ["bat"] as const) {
       const fm = quietMatch({ humanAnimal: flyerId });
       place(fm.players[0], x, z);
       fm.players[0].y = surfaceHeight(x, z) + tune.flyHeight;

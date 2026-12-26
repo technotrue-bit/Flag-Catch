@@ -31,7 +31,7 @@ export function smooth(e0: number, e1: number, v: number): number {
  * mirrored by x. Body roll and pitch swing them; the flapping doesn't, so a bird's trail stays smooth.
  */
 export const WINGTIPS: Readonly<Record<string, readonly [number, number, number]>> = {
-  eagle: [1.55, 2.0, -1.05],
+  eagle: [2.72, 1.44, -0.72],
   flyfish: [1.92, 1.18, 0],
   bat: [2.62, 1.0, 0.02],
   raven: [2.22, 0.84, -0.95],

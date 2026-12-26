@@ -44,11 +44,12 @@ const SINK = /* glsl */ `
 
 function cloudMaterial(noise: THREE.Texture): THREE.ShaderMaterial {
   const mat = new THREE.ShaderMaterial({
-    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.lights, { uAge: { value: 0 }, uReach: { value: 36 }, uBase: { value: new THREE.Vector3() }, uNoise: { value: null } }]),
+    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.lights, { uAge: { value: 0 }, uReach: { value: 36 }, uScale: { value: 1 }, uBase: { value: new THREE.Vector3() }, uNoise: { value: null } }]),
     vertexShader: /* glsl */ `
       attribute vec4 aPuff; // Its kind, and three numbers of its own (0 to 1).
       uniform float uAge;
       uniform float uReach;
+      uniform float uScale;
       varying vec2 vUv;
       varying vec2 vNoiseUv;
       varying float vKind;
@@ -114,6 +115,9 @@ function cloudMaterial(noise: THREE.Texture): THREE.ShaderMaterial {
         }
         float k = t / life;
         if (t < 0.02 || k >= 1.0) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; }
+        // A little fat bomb's is the same cloud, a fraction of the size.
+        pos = uBase + (pos - uBase) * uScale;
+        size *= uScale;
         vec4 mv = viewMatrix * vec4(sink(pos), 1.0);
         float turn = (b + c) * 6.2832 + t * (c - 0.5) * 0.5;
         vec2 corner = position.xy;
@@ -269,6 +273,79 @@ interface Cloud {
   age: number;
 }
 
+/** The puffs of one cloud, evenly round but shuffled in kind, so drawing only the first part of them thins them all. */
+function puffSeeds(): { puff: Float32Array; total: number } {
+  const total = COUNTS.reduce((a, b) => a + b, 0);
+  const puff = new Float32Array(total * 4);
+  const kinds: number[] = COUNTS.flatMap((n, kind) => Array.from({ length: n }, () => kind));
+  const order = kinds.map((kind, i) => ({ kind, at: (i * 0.618034) % 1 })).sort((a, b) => a.at - b.at);
+  const seen = COUNTS.map(() => 0);
+  order.forEach(({ kind }, i) => {
+    const k = seen[kind]++;
+    puff.set([kind, (k * 0.618034) % 1, (k * 0.7548777 + 0.13) % 1, (k * 0.5698403 + 0.41) % 1], i * 4);
+  });
+  return { puff, total };
+}
+
+/** The Stealth Eagle's little fat bombs: how much smaller their clouds are at 6 meters of burst, and how much quicker. */
+const MINI = { scale: 0.21, speed: 3.1, slots: 12, share: 0.5 };
+
+/** Little mushroom clouds, a whole line of them standing at once: the nuke's own, small and quick. */
+export class MiniNukes {
+  private clouds: Array<{ mesh: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>; age: number }> = [];
+  private total: number;
+
+  constructor(scene: THREE.Scene, noise: THREE.Texture) {
+    const quad = new THREE.PlaneGeometry(1, 1);
+    const { puff, total } = puffSeeds();
+    this.total = total;
+    const seeds = new THREE.InstancedBufferAttribute(puff, 4);
+    for (let i = 0; i < MINI.slots; i++) {
+      const geo = new THREE.InstancedBufferGeometry();
+      geo.index = quad.index;
+      geo.setAttribute("position", quad.getAttribute("position"));
+      geo.setAttribute("aPuff", seeds);
+      const mesh = new THREE.Mesh(geo, cloudMaterial(noise));
+      mesh.renderOrder = 2;
+      mesh.frustumCulled = false;
+      mesh.visible = false;
+      scene.add(mesh);
+      this.clouds.push({ mesh, age: Infinity });
+    }
+  }
+
+  /** One goes off on the ground at (x, y, z), bursting `reach` meters wide. */
+  spawn(x: number, y: number, z: number, reach: number): void {
+    const cloud = this.clouds.reduce((a, b) => (b.age > a.age ? b : a));
+    cloud.age = 0;
+    const scale = MINI.scale * (reach / 6);
+    const u = cloud.mesh.material.uniforms;
+    u.uBase.value.set(x, y, z);
+    u.uScale.value = scale;
+    u.uReach.value = reach / scale;
+  }
+
+  /** `amount` thins them (Calm effects, Low graphics). */
+  update(dt: number, amount: number): void {
+    for (const c of this.clouds) {
+      if (c.age === Infinity) continue;
+      c.age += dt * MINI.speed;
+      if (c.age >= CLOUD_LIFE) c.age = Infinity;
+      c.mesh.visible = c.age < CLOUD_LIFE;
+      c.mesh.geometry.instanceCount = Math.round(this.total * MINI.share * Math.max(0.6, amount));
+      c.mesh.material.uniforms.uAge.value = Math.min(c.age, CLOUD_LIFE);
+    }
+  }
+
+  /** Gone at once, for a new match. */
+  clear(): void {
+    for (const c of this.clouds) {
+      c.age = Infinity;
+      c.mesh.visible = false;
+    }
+  }
+}
+
 /** Clouds up at once: a second Night Bat can earn its nuke while the first one's still hangs. */
 const SLOTS = 2;
 
@@ -284,16 +361,7 @@ export class Nukes {
     const quad = new THREE.PlaneGeometry(1, 1);
     // The half of a ball above ground, and a little below for slopes.
     const half = new THREE.SphereGeometry(1, 48, 16, 0, Math.PI * 2, 0, Math.PI * 0.56);
-    const total = COUNTS.reduce((a, b) => a + b, 0);
-    const puff = new Float32Array(total * 4);
-    // Laid out once, evenly round but shuffled in kind, so drawing only the first part (see thin) thins them all.
-    const kinds: number[] = COUNTS.flatMap((n, kind) => Array.from({ length: n }, () => kind));
-    const order = kinds.map((kind, i) => ({ kind, at: (i * 0.618034) % 1 })).sort((a, b) => a.at - b.at);
-    const seen = COUNTS.map(() => 0);
-    order.forEach(({ kind }, i) => {
-      const k = seen[kind]++;
-      puff.set([kind, (k * 0.618034) % 1, (k * 0.7548777 + 0.13) % 1, (k * 0.5698403 + 0.41) % 1], i * 4);
-    });
+    const { puff, total } = puffSeeds();
     for (let i = 0; i < SLOTS; i++) {
       const geo = new THREE.InstancedBufferGeometry();
       geo.index = quad.index;
