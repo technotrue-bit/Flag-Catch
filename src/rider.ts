@@ -24,6 +24,7 @@ const ROLE_LINES: Record<Style, string> = {
   guardian: "holds the home base",
   bomber: "hits hard from the air",
   allrounder: "good at a bit of everything",
+  support: "heals and speeds up its team",
 };
 const ROLE_NAMES: Record<Style, string> = {
   raider: "Raider",
@@ -31,6 +32,7 @@ const ROLE_NAMES: Record<Style, string> = {
   guardian: "Guardian",
   bomber: "Bomber",
   allrounder: "All rounder",
+  support: "Support",
 };
 
 export function riderFacts(a: AnimalDef): RiderFacts {
@@ -49,6 +51,7 @@ export function riderFacts(a: AnimalDef): RiderFacts {
   else if (a.weapon === "bash") attack = a.blade ? "Ram that stuns, and a BLADE shield" : "Bash that sends rivals flying";
   else if (a.weapon === "rigguns") attack = "Two machine guns on the bumper";
   else if (a.weapon === "pistols") attack = "Pistols: lean and shoot, 2 at a stop";
+  else if (a.weapon === "sledguns") attack = "Twin guns that pop out of the hood";
   else if (a.weapon === "sword") attack = "Sword: half a heart a swing";
   else attack = "Confetti throw with a long arc";
   let special: string;
@@ -62,6 +65,7 @@ export function riderFacts(a: AnimalDef): RiderFacts {
   else if (a.ability === "shieldbash") special = "SHIELD: 2 hits, slide up to BASH. HOP";
   else if (a.ability === "ram") special = "BASH: 2 s stun + shove, ROCKET, HORN";
   else if (a.ability === "stickybomb") special = "BOMB: stay close 1.5 s to stick it on";
+  else if (a.ability === "snowball") special = "SNOWBALL: ice that speeds up your team";
   else if (a.dive) special = "DIVE: slips under, out of reach";
   else if (a.cls === "water") special = "HOP: timed hops cross dry land";
   else if (a.special === "nuke") special = "BOMB, and a NUKE at 30 knockouts";

@@ -302,7 +302,7 @@ export const WORLDS: readonly WorldDef[] = [
     id: "frost",
     name: "Frost Floe",
     blurb: "Frozen channels and slippery ice sheets; drift every corner",
-    bestAnimals: ["Surf Penguin", "Dozer Mammoth", "Stealth Eagle"],
+    bestAnimals: ["Sled Penguin", "Dozer Mammoth", "Stealth Eagle"],
     bestModes: ["Capture", "Deathmatch"],
     palette: {
       ...HOME_PALETTE,
@@ -597,7 +597,7 @@ export const WORLDS: readonly WorldDef[] = [
     id: "snowpeak",
     name: "Snow Peak Village",
     blurb: "Open alpine valley with pine ridges, mountain tunnels, frozen ponds & destructible lodges",
-    bestAnimals: ["Dozer Mammoth", "Surf Penguin", "Stealth Eagle"],
+    bestAnimals: ["Dozer Mammoth", "Sled Penguin", "Stealth Eagle"],
     bestModes: ["Conquest", "Horde"],
     conquest: true,
     buildingTheme: "lodge",

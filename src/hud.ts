@@ -21,6 +21,7 @@ import { FLEET, isCarrier, shipAt, shipHearts } from "./carrier";
 import { LIFT, lifted, liftable, underCloak } from "./lift";
 import { RAIN_TIME, STEALTH, cloaked, dodgeWord } from "./stealth";
 import { MOTO, dualWielding, isMoto } from "./moto";
+import { SLED, hunched, isSled } from "./sled";
 import { RIG } from "./bigrig";
 import { type Award, type ChallengeCompletion, type Progress, UNLOCKS, costOf, nextUnlock } from "./progress";
 import { DAILY_BONUS } from "./daily";
@@ -1095,8 +1096,11 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-hearts{position:absolute;left:var(--v-hearts-x);top:var(--v-hearts-y);width:var(--v-hearts-w);height:var(--v-hearts-h);display:flex;flex-wrap:wrap;align-content:flex-start;gap:1px;font-size:var(--v-heart);line-height:1;-webkit-text-stroke:.2em ${PALETTE.ink};paint-order:stroke fill}
 .fc-hearts i{width:var(--v-heart);height:calc(var(--v-heart) + 1px)}
 /* One chip beside the hearts: your ship while you fly off it, else your combo, else your streak. */
-.fc-hud :is(.fc-myship,.fc-combo,.fc-streak){position:absolute;left:var(--v-chip-x);top:var(--v-chip-y);width:var(--v-chip-w);height:var(--v-chip-h);display:none;align-items:center;justify-content:center;gap:4px;padding:0 6px;border-radius:999px;background:rgba(43,35,64,.62);color:#fff;font-weight:900;font-size:11px;line-height:1;letter-spacing:.2px;white-space:nowrap;overflow:hidden;pointer-events:none;border:0;box-shadow:none;animation:none}
-.fc-hud[data-chip="ship"] .fc-myship,.fc-hud[data-chip="combo"] .fc-combo,.fc-hud[data-chip="streak"] .fc-streak{display:flex}
+.fc-hud :is(.fc-myship,.fc-combo,.fc-streak,.fc-snowy){position:absolute;left:var(--v-chip-x);top:var(--v-chip-y);width:var(--v-chip-w);height:var(--v-chip-h);display:none;align-items:center;justify-content:center;gap:4px;padding:0 6px;border-radius:999px;background:rgba(43,35,64,.62);color:#fff;font-weight:900;font-size:11px;line-height:1;letter-spacing:.2px;white-space:nowrap;overflow:hidden;pointer-events:none;border:0;box-shadow:none;animation:none}
+.fc-hud[data-chip="ship"] .fc-myship,.fc-hud[data-chip="combo"] .fc-combo,.fc-hud[data-chip="streak"] .fc-streak,.fc-hud[data-chip="snow"] .fc-snowy{display:flex}
+.fc-hud .fc-snowy{background:rgba(36,128,184,.9)}
+.fc-hud .fc-snowy.cold{background:rgba(94,120,150,.92)}
+.fc-snowy b{color:#c9f4ff}
 .fc-myship u{width:24px}
 .fc-combo b{color:#ffd166}
 .fc-combo.hot b{color:#ff9f1c}
@@ -1221,7 +1225,7 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 /* Upright, the Stealth Eagle's GRAB goes where TOSS does: it has no use for it with a flag. */
 .fc-ds .fc-hud.fc-hud.fc-hud .fc-pad.air .fc-btn.fc-grab{width:50px;height:50px;left:66px;right:auto;top:var(--under);bottom:auto;font-size:10px}
 /* None of the match shows behind the title, the pick screen or the results. */
-.fc-hud.fc-menu.fc-menu :is(.fc-line,.fc-top,.fc-hearts,.fc-cflags,.fc-streak,.fc-combo,.fc-myship,.fc-map,.fc-map-mag,.fc-sb,.fc-btn,.fc-way,.fc-spawnbar,.fc-qwrap,.fc-koban,.fc-hitmark,.fc-dmglayer,.fc-hint){display:none!important}
+.fc-hud.fc-menu.fc-menu :is(.fc-line,.fc-top,.fc-hearts,.fc-cflags,.fc-streak,.fc-combo,.fc-snowy,.fc-myship,.fc-map,.fc-map-mag,.fc-sb,.fc-btn,.fc-way,.fc-spawnbar,.fc-qwrap,.fc-koban,.fc-hitmark,.fc-dmglayer,.fc-hint){display:none!important}
 /* Words over a rival's head, and a grenade's countdown, stay small. */
 .fc-hud:not(.fc-desk) .fc-fuse{font-size:12px;-webkit-text-stroke-width:1.2px}
 .fc-hud:not(.fc-desk) .fc-pop{font-size:13px;-webkit-text-stroke-width:1.3px}
@@ -2106,6 +2110,9 @@ export function createHud(controls: Controls): Hud {
   hitMark.innerHTML = `<svg viewBox="0 0 48 48" width="100%" height="100%" aria-hidden="true"><g stroke="currentColor" stroke-width="4.2" stroke-linecap="round"><line x1="9" y1="9" x2="18" y2="18"/><line x1="39" y1="9" x2="30" y2="18"/><line x1="9" y1="39" x2="18" y2="30"/><line x1="39" y1="39" x2="30" y2="30"/></g></svg>`;
   const dmgLayer = el("div", "fc-dmglayer", root);
   // Escalating Live Combo Chain badge
+  // Off your team's ice, or frosted by a rival's snowflake: how much, and how long it has to run.
+  const snowy = el("div", "fc-snowy", root);
+  let shownSnowy = "";
   const comboBox = el("div", "fc-combo", root);
   const comboHd = el("div", "hd", comboBox);
   const comboNum = el("b", "", comboHd);
@@ -2786,7 +2793,8 @@ export function createHud(controls: Controls): Hud {
           ["BLADE", "#e89a1a", "The Dozer Mammoth is the toughest tank: 4 hearts. Hold BLADE to raise the bulldozer blade into a wide wall that stops every hit from the front, for him and teammates behind it (not the sides or back). It takes 3 hearts before it breaks and mends 10s after the last hit. BASH rams with it and leaves rivals dazed."],
           ["MECH FROG", "#3f9e57", "SWORD cuts for half a heart, and the third hit in a row spins up and smashes down on everyone round it. Hold SHIELD for a barrier all round it that takes 2 hits (whole again 5 s after the last), and it walks in slowly behind it with the sword out; slide up while you hold it (or press FIRE) to BASH for a whole heart. HOP folds the robot down into a frog that bounds away almost as fast as the karts (JUMP is a huge leap); FIGHT, SWORD or SHIELD stands it back up. In the water the same button dives."],
           ["BIG RIG DUCK", "#e8632b", "A war semi: slow to turn, hard to push, 4 hearts. Hold FIRE for its two MACHINE GUNS. BASH slams its grill into whoever is ahead for 1½ hearts, knocks them over for 2 s and shoves them on ahead of you. ROCKET goes straight up and comes back down right where you fired it as a cluster of bombs that hits rivals within 7 m, then takes 30 s to load: fire it and drive off. HORN gives you and every teammate within 5 m a 1.5× attack for 5 s (every 15 s)."],
-          ["MEDIC", "#3cbf7a", "Axolotl is the only medic: a heal beam, a Heal Flag and a heal cluster bomb. Glide Fish dives under water and brings mini fish."],
+          ["SLED PENGUIN", "#3a9bd4", "A support on a snowmobile that skims over water. Hold FIRE: twin guns pop out of the hood, and go back in after 2 s. 5 s without a fight and it tucks down to go faster, snow flying, and drops SNOWFLAKES: a teammate who takes one heals ½ heart, a rival is frosted and slower for 2 s. SNOWBALL makes a patch of ice (every 15 s): your team goes 25% faster for 7 s off it, and rivals slip."],
+          ["MEDIC", "#3cbf7a", "Axolotl is the medic: a heal beam, a Heal Flag and a heal cluster bomb. Glide Fish dives under water and brings mini fish."],
           ["SHARK CARRIER", "#3f6fb0", "An aircraft carrier that never leaves the sea. Hold FIRE to aim its MORTAR and let go: it hits everyone within 7 m, then takes 5 s to load. JETS launches three little fighters that you lead (1½ hearts between them, machine guns); HELI a mini helicopter (2 hearts, 6 rockets off its left and right in turn, 4 s to load). Lose them, or hold SHIP to fly home, and you're back aboard. The ship can be hit while you're away: if it sinks, you're out."],
           ["HEARTS & CROWN", "#ff9f1c", "Hearts grow back over time and each knockout heals ½ heart. Knock out the crown leader for 4s of speed and faster fire."],
           ["REVERSE & FLY", "#8a74d6", "Pull the stick straight back to reverse, still facing ahead. Flyers never stop: stick up climbs, down dives (a swoop!), left and right turn. ROLL dodges shots, LOOP shakes a chaser. The Heli Axolotl flies like a helicopter: stick up flies forward, down backs up, left and right spin it round, let go to hover; hold UP and DOWN to rise and sink, and stop and hold DOWN to land (push the stick to lift off)."],
@@ -3703,7 +3711,15 @@ export function createHud(controls: Controls): Hud {
         h.classList.toggle("half", rem > 0 && rem < 1);
       });
       const away = me.craft > 0 && me.out <= 0;
-      const chip = away ? "ship" : comboOn ? "combo" : me.streak >= 2 ? "streak" : "";
+      const icy = me.out <= 0 && !away ? (me.chillT > 0 ? "cold" : me.rushT > 0 ? "rush" : "") : "";
+      if (icy) {
+        const look = icy === "cold" ? "<b>FROSTED</b>−10%" : `<b>SPEED +25%</b>${Math.ceil(me.rushT)}s`;
+        if (look !== shownSnowy) {
+          snowy.innerHTML = shownSnowy = look;
+          snowy.classList.toggle("cold", icy === "cold");
+        }
+      }
+      const chip = away ? "ship" : icy ? "snow" : comboOn ? "combo" : me.streak >= 2 ? "streak" : "";
       if (root.dataset.chip !== chip) root.dataset.chip = chip;
       if (away) {
         const { hp, max } = shipHearts(me);
@@ -3861,6 +3877,8 @@ export function createHud(controls: Controls): Hud {
                           ? STEALTH.laserReload
                         : ability === "stickybomb"
                           ? MOTO.stickCooldown
+                          : ability === "snowball"
+                          ? SLED.ballCooldown
                           : tune.healFlagCooldown;
         const left = Math.max(0, me.specialCd);
         // The grenade launcher loads one at a time: usable with any loaded, its ring fills toward the next one.
@@ -3892,6 +3910,8 @@ export function createHud(controls: Controls): Hud {
                           ? "#e8203a"
                         : ability === "stickybomb"
                           ? "#d93a80"
+                          : ability === "snowball"
+                          ? "#3a9bd4"
                           : "#2fd48c";
         // The Dash Panther's sticky bomb, while its button's held: getting it onto somebody, or nobody close enough.
         const sticking = ability === "stickybomb" && me.out <= 0 && me.lockHoldT > 0 && left <= 0;
@@ -3935,6 +3955,8 @@ export function createHud(controls: Controls): Hud {
                               ? "<small>LASER</small>LOCKING"
                               : "<small>LASER</small>SEEKING"
                             : "<small>HOLD: LOCK</small>LASER"
+                          : ability === "snowball"
+                          ? "<small>SNOW</small>BALL"
                           : "<small>HEAL</small>FLAG";
         const each = tune.grenadeCooldown / tune.grenadeVolley;
         const fill =
@@ -4140,6 +4162,12 @@ export function createHud(controls: Controls): Hud {
         const heat = Math.round(me.heat * 36) * 10;
         thrLook = me.overheat > 0 ? `<small>COOL</small><b>${Math.ceil(me.overheat)}</b>` : "<small>MACHINE</small>GUNS";
         thrBg = me.overheat > 0 ? `conic-gradient(#e8455b ${heat}deg, #8fa3b8 ${heat}deg)` : heat > 0 ? `conic-gradient(#ffb347 ${heat}deg, #e8632b ${heat}deg)` : "#e8632b";
+      } else if (isSled(me)) {
+        // The snowmobile's guns, running hot; and with them away, how long till the penguin tucks down.
+        const heat = Math.round(me.heat * 36) * 10;
+        const till = me.out > 0 || hunched(me) ? 0 : SLED.calm - me.quietT;
+        thrLook = me.overheat > 0 ? `<small>COOL</small><b>${Math.ceil(me.overheat)}</b>` : till > 0 && till <= 3 && heat <= 0 ? `<small>TUCK IN ${Math.ceil(till)}</small>GUNS` : "<small>TWIN</small>GUNS";
+        thrBg = me.overheat > 0 ? `conic-gradient(#e8455b ${heat}deg, #8fa3b8 ${heat}deg)` : heat > 0 ? `conic-gradient(#ffb347 ${heat}deg, #2f7fb5 ${heat}deg)` : "#2f7fb5";
       } else if (isMoto(me)) {
         // The motorcycle's: the rounds in the pistol it rides with, or in both when it stands still.
         const dual = dualWielding(me);
@@ -4182,7 +4210,7 @@ export function createHud(controls: Controls): Hud {
         shownThrow = thrLook;
         thr.innerHTML = thrLook;
         badge(thr);
-        thr.classList.toggle("fly", flyer || !!me.def.ship || me.def.id === "mammoth" || me.def.weapon === "sniper" || rig || isMoto(me));
+        thr.classList.toggle("fly", flyer || !!me.def.ship || me.def.id === "mammoth" || me.def.weapon === "sniper" || rig || isMoto(me) || isSled(me));
       }
       if (jumpBg !== shownJumpBg) paintBtn(jump, (shownJumpBg = jumpBg));
       if (thrBg !== shownThrowBg) paintBtn(thr, (shownThrowBg = thrBg));

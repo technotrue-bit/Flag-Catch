@@ -122,9 +122,10 @@ describe("each phone's side of an online match (canonical coordinates)", () => {
     }
     const a = host.players[10];
     const b = local.players[10];
-    expect(b.x).toBeCloseTo(a.x, 3);
-    expect(b.z).toBeCloseTo(a.z, 3);
-    expect(b.y).toBeCloseTo(a.y, 3);
+    // (To the centimeter: what a phone is sent is rounded, and a fast ride carries that along.)
+    expect(b.x).toBeCloseTo(a.x, 2);
+    expect(b.z).toBeCloseTo(a.z, 2);
+    expect(b.y).toBeCloseTo(a.y, 2);
     expect(queue.ack).toBe(90);
   });
 

@@ -60,6 +60,8 @@ const ART = {
   laser: art(`<path d="M4 50 38 27" stroke-width="15"/><path d="M4 50 38 27" stroke="#ff4b55" stroke-width="8"/><path d="M4 50 38 27" stroke="#fff3c4" stroke-width="3"/><path d="M22 26c8-14 26-16 38-8-4 16-22 24-34 16z" fill="#fffaf0"/><circle cx="43" cy="22" r="7.5" fill="#ffb627"/><circle cx="43" cy="22" r="3" fill="${INK}" stroke="none"/><path d="M18 20 46 7l13 5" stroke-width="6"/>`),
   rain: art(`<g fill="#5a4f86"><path d="M13 14c5 0 8 6 8 13s-3 13-8 13-8-6-8-13 3-13 8-13zM32 28c5 0 8 6 8 13s-3 13-8 13-8-6-8-13 3-13 8-13zM51 14c5 0 8 6 8 13s-3 13-8 13-8-6-8-13 3-13 8-13z"/></g><path d="M7 5h12l-3 10h-6zM26 19h12l-3 10h-6zM45 5h12l-3 10h-6z" fill="#ffd23d"/><path d="M5 27h16M24 41h16M43 27h16" stroke="#ffd23d" stroke-width="4.5"/><path d="M13 48v8M51 48v8" stroke="#fffaf0"/>`),
   grab: art(`<path d="M32 4v12" stroke-width="17"/><path d="M32 4v12" stroke="#fffaf0" stroke-width="10"/><path d="M32 18v24M30 20C14 22 8 32 12 46M34 20c16 2 22 12 18 26" stroke-width="14"/><path d="M32 18v22M30 20C14 22 8 32 12 44M34 20c16 2 22 12 18 24" stroke="#ffc22e" stroke-width="7"/><path d="m27 40 5 18 5-18zM7 43l9 14 3-15zM57 43l-9 14-3-15z" fill="#fffaf0" stroke-width="3"/>`),
+  sledguns: art(`<path d="M14 58V34h12v24zM38 58V34h12v24z" fill="#5a6b7d"/><path d="M16 34V14h8v20zM40 34V14h8v20z" fill="#c9d6e2"/><path d="m20 2 2 6-2 4-2-4zM44 2l2 6-2 4-2-4z" fill="#7fe3ff"/><path d="M8 50h48" stroke-width="5"/>`),
+  snowball: art(`<circle cx="37" cy="26" r="18" fill="#fff"/><path d="M28 20c3-5 8-7 13-6" stroke="#9fdcf5" stroke-width="4"/><path d="M20 40 6 54M27 47l-8 10M13 33 4 40" stroke-width="5"/><path d="M34 32h.1M44 30h.1" stroke="#9fdcf5" stroke-width="6"/>`),
   horn: art(`<path d="M6 26h8c10 0 18-5 25-14h5v38h-5c-7-9-15-14-25-14H6z" fill="#ffd166"/><path d="M44 12v38" stroke-width="5"/><path d="M14 36v14M10 50h10" /><path d="M51 22c3 5 3 13 0 18M57 16c5 8 5 22 0 30" stroke="#fffaf0"/>`),
   nuke: art(`<circle cx="32" cy="32" r="27" fill="#ffd23d"/><g fill="${INK}" stroke-width="2"><path d="M27 23 18 8a28 28 0 0 1 28 0l-9 15a10 10 0 0 0-10 0z"/><path d="M42 32h17a28 28 0 0 1-14 24l-8-15a10 10 0 0 0 5-9z"/><path d="M22 32H5a28 28 0 0 0 14 24l8-15a10 10 0 0 1-5-9z"/></g><circle cx="32" cy="32" r="5" fill="${INK}"/>`),
 };
@@ -89,6 +91,9 @@ const BY_WORD: Array<[RegExp, HudArt | null]> = [
   [/^ITEM/, "gift"],
   [/SALVO/, "rocket"],
   [/LOCKED|LOCKING|TARGET|^COOL/, null],
+  // The Sled Penguin's snowmobile: the guns in its hood, and its snowball.
+  [/^TWIN|^TUCK/, "sledguns"],
+  [/^SNOW/, "snowball"],
   // The Dash Panther's motorcycle: its pistols (loading, they keep their picture), and the bomb it's getting onto somebody.
   [/PISTOL/, "pistols"],
   [/CLOSE/, null],

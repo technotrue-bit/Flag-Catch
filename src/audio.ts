@@ -318,6 +318,11 @@ export const music = {
   get level(): number {
     return wantLevel;
   },
+  /** How many beats in it is, as you hear it now, for anybody keeping time to it; null with no music to hear. */
+  get beat(): number | null {
+    if (!ctx || clock === undefined || ctx.state !== "running" || settings.music <= 0) return null;
+    return (stepIndex - ((nextTime - ctx.currentTime) * [104, 124, 134][level] * 4) / 60) / 4;
+  },
   duck(on: boolean) {
     ducked = on;
     if (ctx && musicBus) musicBus.gain.setTargetAtTime(musicLevel(), ctx.currentTime, 0.1);
@@ -473,6 +478,62 @@ export const sfx = {
     tone("sawtooth", on ? 170 : 520, on ? 560 : 150, 0.3, pan, 0.055 * near, 0, "pop");
     tone("square", on ? 520 : 300, on ? 700 : 240, 0.04, pan, 0.05 * near, 0.05, "pop");
     hiss(0.34, on ? 1900 : 900, pan, 0.13 * near, "pop");
+  },
+  /** The Sled Penguin's guns come up out of the hood: a clack, and a whirr; and tuck away again, lower. */
+  sledGuns(out: boolean, pan: number, near: number) {
+    tone("square", out ? 420 : 640, out ? 760 : 300, 0.05, pan, 0.07 * near, 0, "pop");
+    tone("sawtooth", out ? 240 : 420, out ? 520 : 170, 0.12, pan, 0.05 * near, 0.03, "pop");
+    tone("square", out ? 980 : 520, out ? 700 : 380, 0.03, pan, 0.06 * near, out ? 0.12 : 0.17, "pop");
+  },
+  /** A pair of rounds from them: icy and quick. */
+  sledGun(pan: number, near: number) {
+    if (!allowSfx("sledGun", near, 0.09)) return;
+    hiss(0.055, 5200, pan, 0.19 * near, "pop");
+    tone("triangle", 1250, 340, 0.075, pan, 0.16 * near, 0, "pop");
+    tone("square", 260, 90, 0.06, pan, 0.09 * near, 0.01, "pop");
+  },
+  /** It tucks down over the bars: the engine opens up, with a shake of its sleigh bells. */
+  sledTuck(pan: number, near: number) {
+    tone("sawtooth", 90, 300, 0.42, pan, 0.075 * near, 0, "pop");
+    hiss(0.4, 2400, pan, 0.12 * near, "pop");
+    [0, 0.09, 0.18, 0.3].forEach((d, i) => [2350, 3140, 3960].forEach((f) => tone("sine", f * (1 + (i % 2) * 0.03), f * 0.99, 0.13, pan, 0.03 * near, d, "pop")));
+  },
+  /** A snowball, thrown; and bursting into a sheet of ice that creaks as it spreads. */
+  snowball(pan: number, near: number) {
+    hiss(0.16, 1500, pan, 0.24 * near, "pop");
+    tone("sine", 320, 620, 0.12, pan, 0.14 * near, 0, "pop");
+  },
+  iceBurst(pan: number, near: number) {
+    hiss(0.22, 1100, pan, 0.42 * near, "pop");
+    tone("sine", 180, 70, 0.16, pan, 0.3 * near, 0, "pop");
+    [0.05, 0.11, 0.16, 0.24, 0.31].forEach((d, i) => tone("triangle", 1500 + ((i * 733) % 1400), 900 + ((i * 419) % 900), 0.1, pan, 0.07 * near, d, "pop"));
+  },
+  /** Lost in lava: a long hiss. */
+  iceMelt(pan: number, near: number) {
+    hiss(0.7, 5200, pan, 0.3 * near, "pop");
+  },
+  /** On their own team's ice: a glassy run up the scale. */
+  iceRush(pan: number, near: number) {
+    [0, 4, 7, 12].forEach((n, i) => tone("sine", 880 * 2 ** (n / 12), 900 * 2 ** (n / 12), 0.12, pan, 0.09 * near, i * 0.045, "pop"));
+    hiss(0.3, 3800, pan, 0.1 * near, "pop");
+  },
+  /** On a rival's: a skid and a squeak. */
+  iceSlip(pan: number, near: number) {
+    tone("sine", 1500, 760, 0.17, pan, 0.11 * near, 0, "pop");
+    hiss(0.24, 2600, pan, 0.18 * near, "pop");
+  },
+  /** One of its snowflakes taken: a warm chime for a teammate, a cold crackle for a rival. */
+  flake(heals: boolean, pan: number, near: number) {
+    if (heals) [0, 4, 7].forEach((n, i) => tone("sine", 1047 * 2 ** (n / 12), 1047 * 2 ** (n / 12), 0.2, pan, 0.12 * near, i * 0.07, "pop"));
+    else {
+      [0, 0.04, 0.09, 0.13].forEach((d, i) => tone("triangle", 2600 - i * 310, 1900 - i * 260, 0.07, pan, 0.09 * near, d, "pop"));
+      tone("sine", 620, 330, 0.24, pan, 0.12 * near, 0.03, "pop");
+    }
+  },
+  /** Flippers clapped together. */
+  clap(pan: number, near: number) {
+    hiss(0.05, 1900, pan, 0.34 * near, "pop");
+    tone("square", 340, 180, 0.03, pan, 0.08 * near, 0, "pop");
   },
   /** Mammoth Forward Bash: heavy stampede thud. */
   bash(pan: number, near: number) {

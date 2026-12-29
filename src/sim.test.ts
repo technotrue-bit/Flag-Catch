@@ -67,9 +67,9 @@ describe("match sim", () => {
   });
 
   it("each class is fastest in its own medium", () => {
-    const { lion, penguin, eagle } = ANIMALS;
-    expect(lion.landSpeed).toBeGreaterThan(penguin.landSpeed);
-    expect(penguin.waterSpeed).toBeGreaterThan(lion.waterSpeed);
+    const { lion, croc, eagle } = ANIMALS;
+    expect(lion.landSpeed).toBeGreaterThan(croc.landSpeed);
+    expect(croc.waterSpeed).toBeGreaterThan(lion.waterSpeed);
     expect(eagle.floatTime).toBeGreaterThan(lion.floatTime);
   });
 
@@ -241,7 +241,7 @@ describe("match sim", () => {
   });
 
   it("swimmers dive under shots, but only while they have breath", () => {
-    const m = createMatch({ ...opts, humanAnimal: "penguin" });
+    const m = createMatch({ ...opts, humanAnimal: "croc" });
     const p = m.players[0];
     freezeOthers(m, [0]);
     let spot: [number, number] | null = null;
@@ -863,7 +863,7 @@ describe("team plans and specialties", () => {
 
   it("every style has an animal, and every animal a style", () => {
     const styles = new Set(ANIMAL_IDS.map((id) => ANIMALS[id].style));
-    expect([...styles].sort()).toEqual(["allrounder", "bomber", "guardian", "hunter", "raider"]);
+    expect([...styles].sort()).toEqual(["allrounder", "bomber", "guardian", "hunter", "raider", "support"]);
   });
 
   it("a hunter cuts a thief off ahead instead of trailing behind", () => {

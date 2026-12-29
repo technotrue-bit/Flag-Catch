@@ -10,9 +10,10 @@ export type AnimalClass = "land" | "water" | "air";
  * How a CPU animal likes to play, the way a real player picks a job that
  * suits their animal. Raiders steal and run flags home, hunters run down
  * thieves, guardians hold home and bodyguard carriers, bombers clear the
- * way from the air, and all rounders fill whatever the team is short of.
+ * way from the air, all rounders fill whatever the team is short of, and a
+ * support rides with the others and keeps them going.
  */
-export type Style = "raider" | "hunter" | "guardian" | "bomber" | "allrounder";
+export type Style = "raider" | "hunter" | "guardian" | "bomber" | "allrounder" | "support";
 
 export const STYLE_NAMES: Record<Style, string> = {
   raider: "Raider",
@@ -20,13 +21,14 @@ export const STYLE_NAMES: Record<Style, string> = {
   guardian: "Guardian",
   bomber: "Bomber",
   allrounder: "All rounder",
+  support: "Support",
 };
 
 /** Signature primary weapon kit (defaults to classic firecracker if omitted). */
-export type PrimaryWeapon = "firecracker" | "bash" | "shotgun" | "smg" | "minigun" | "sniper" | "net" | "dualmg" | "sword" | "belly" | "mortar" | "rockets" | "rigguns" | "pistols" | "gatling";
+export type PrimaryWeapon = "firecracker" | "bash" | "shotgun" | "smg" | "minigun" | "sniper" | "net" | "dualmg" | "sword" | "belly" | "mortar" | "rockets" | "rigguns" | "pistols" | "gatling" | "sledguns";
 
 /** Signature secondary ability on Special button (Q / F / HUD button). */
-export type KitAbility = "grenade" | "roar" | "escort" | "healflag" | "aaturret" | "flares" | "shieldbash" | "gunswap" | "launch" | "ram" | "stickybomb" | "laser";
+export type KitAbility = "grenade" | "roar" | "escort" | "healflag" | "aaturret" | "flares" | "shieldbash" | "gunswap" | "launch" | "ram" | "stickybomb" | "laser" | "snowball";
 
 export interface AnimalDef {
   id: string;
@@ -110,6 +112,11 @@ export interface AnimalDef {
    * fast as over land, so water is no obstacle to it (see shunsWater). Its guns and bomb are in moto.ts.
    */
   hover?: boolean;
+  /**
+   * A snowmobile that skims over water on its skis (the Sled Penguin's): water is no obstacle to it either. Its guns,
+   * its snowball and the snowflakes it sheds are in sled.ts.
+   */
+  skims?: boolean;
   /** Exactly this many hearts, whatever the mode gives everyone (the Shark Carrier's little aircraft). */
   hearts?: number;
   /** Drawn as this model rather than as its own animal's (the Shark Carrier's aircraft: see critters.ts). */
@@ -147,20 +154,21 @@ export const ANIMALS: Record<string, AnimalDef> = {
   }),
   penguin: animal({
     id: "penguin",
-    style: "raider",
-    name: "Surf Penguin",
-    cls: "water",
-    landSpeed: 6.8,
-    waterSpeed: 16.5,
-    airSpeed: 9,
-    turnRate: 3.8,
-    jumpSpeed: 9.5,
-    shotSpeed: 1.15,
-    shotCooldown: 0.72,
-    dive: true,
+    style: "support",
+    name: "Sled Penguin",
+    cls: "land",
+    landSpeed: 15.5,
+    // Skimming over water it's a little slower than the swimmers (they run from 15 to 15.8).
+    waterSpeed: 14.5,
+    airSpeed: 10,
+    turnRate: 3.9,
+    jumpSpeed: 9,
     toughness: 0.85,
-    iceGrip: 7,
-    perk: "Swift swimmer, ice grip, chains timed land hops",
+    iceGrip: 9,
+    skims: true,
+    weapon: "sledguns",
+    ability: "snowball",
+    perk: "Support: sheds snowflakes that heal, a snowball of ice that speeds up your team, pop-out twin guns",
   }),
   croc: animal({
     id: "croc",
@@ -286,7 +294,7 @@ export const ANIMALS: Record<string, AnimalDef> = {
     name: "Dash Panther",
     cls: "land",
     landSpeed: 16.4,
-    // Hovering, it keeps up with the swimmers (they run from 15 to 16.5).
+    // Hovering, it keeps up with the swimmers (they run from 15 to 15.2).
     waterSpeed: 15.8,
     turnRate: 4.5,
     jumpSpeed: 9.5,
@@ -498,9 +506,9 @@ export function cruiseOf(def: AnimalDef, usual: number): number {
   return def.highFlyer?.cruise ?? usual;
 }
 
-/** Whether water is somewhere this ride would rather not go: land animals crawl in it, all but one that hovers. */
+/** Whether water is somewhere this ride would rather not go: land animals crawl in it, all but the ones that hover or skim over it. */
 export function shunsWater(def: AnimalDef): boolean {
-  return def.cls === "land" && !def.hover;
+  return def.cls === "land" && !def.hover && !def.skims;
 }
 
 /** Helicopters: flyers that hover, turn on the spot and fly forward or back as asked, rather than always onward. */
