@@ -18,7 +18,7 @@ import { GAME_NAME } from "./brand";
 import { fillActiveNemeses, nemesisBadgeLayout } from "./nemesis";
 import { NemesisBadgePool } from "./nemesis-badge";
 import { type Mood, buzz, distanceGain, moodTone, music, setRushWind, setWeatherAmbience, sfx, unlockAudio } from "./audio";
-import { Contrails, Rush, WINGTIPS, coldness, contrailStrength, diveRush, smooth } from "./contrail";
+import { Contrails, OWN, Rush, WINGTIPS, contrailStrength, diveRush, smooth, stepSky } from "./contrail";
 import { Fx, noiseTexture } from "./fx";
 import { type Eyes, Lasers } from "./laser";
 import { LIFT, hang, lifted, liftable, liftReady, lifting } from "./lift";
@@ -34,6 +34,7 @@ import { DriveGlow, groundStreak, sparkRate } from "./driveglow";
 import { DriveTrails, trailHeat } from "./drivetrail";
 import { Surface, TireCoat, Tracks, sprayStyle, wheelThrow } from "./spray";
 import { DustPuffs, DustRings, RingKind, SPIN_WRAP } from "./wash";
+import { type WingFlex, newFlex, stepFlex } from "./wingflex";
 import { WAKE_WRAP, Wakes } from "./wake";
 import { BASH_LOOK, MECH_STILL, MechBody, type MechPose, SLASH_TIME, SMASH_AT, SMASH_LOOK, mechPose, smashPath } from "./mechpose";
 import { MOTO, dualWielding, isMoto, pistolTargets } from "./moto";
@@ -374,8 +375,6 @@ const myId = () => match.localPlayerId;
 const myPlayer = () => match.players[match.localPlayerId] ?? match.players[0];
 const myTeam = (): 0 | 1 => myPlayer().team;
 const visTeam = (t: 0 | 1): 0 | 1 => (t === myTeam() ? 0 : 1);
-/** How cold the air is this match (see contrail.ts coldness), set as the island is built. */
-let airCold = 0.35;
 /** Whether a match has been played on this island since it was built (see installMatch). */
 let islandPlayed = false;
 let world: World = makeWorld();
@@ -387,7 +386,6 @@ function makeWorld(): World {
   // The light is picked each time the island is built, so a rematch on the same island keeps it.
   const time = pickDaytime(settings.daytime, Math.random(), new Date().getHours());
   const holiday = detectHoliday(settings.holiday);
-  airCold = coldness(match.world.id, match.weather.kind, holiday, time);
   camera.far = viewFar(match.world.fogFar);
   camera.updateProjectionMatrix();
   return buildWorld(scene, match, sceneryFor(settings.graphics), renderer, holiday, time);
@@ -479,6 +477,8 @@ interface PlayerView {
   bay?: number;
   lookYaw?: number;
   lookNod?: number;
+  /** Stealth Eagle: how its wingtips are bent and tipped by its climb or dive (see wingflex.ts). */
+  flex?: WingFlex;
   /** The Night Bat: how far tilted over its belly turret it is and to which side, and where its wingtips are in a flap. */
   tilt?: number;
   tiltSide?: number;
@@ -5181,16 +5181,17 @@ const tipV = new THREE.Vector3();
 const tipRot = new THREE.Euler();
 
 /**
- * A plane-like flyer's wingtips trail white in cold, thin air up high and in hard turns and pulls (see contrail.ts).
- * Its tips follow the body's bank, rolls and loops, so a barrel roll leaves a spiral.
+ * A plane-like flyer's wingtips trail white up high, and not lower down (see contrail.ts). Its tips follow the body's
+ * bank, rolls and loops, so a barrel roll leaves a spiral.
  */
 function trailTips(v: PlayerView, p: Match["players"][number], at: { x: number; y: number; z: number; h: number }, full: boolean, dt: number): void {
   const f = contrails.flight(p.id, at.y, at.h, dt);
   const tip = WINGTIPS[lookOf(p.def)];
   if (!tip) return;
-  const height = at.y - surfaceHeight(at.x, at.z);
-  const up = p.out <= 0 && !p.onSurface;
-  const strength = up ? contrailStrength(height, Math.abs(p.speed) / p.def.airSpeed, f.turn, f.pull, airCold) * (settings.calm ? 0.7 : 1) * (1 - (v.veiled ?? 0)) : 0;
+  stepSky(f, at.y, surfaceHeight(at.x, at.z), p.out <= 0 && !p.onSurface, dt);
+  // Cloaked, a Stealth Eagle's would give it away: only its own side sees them then, fainter, like the rest of it.
+  const veil = 1 - (v.veiled ?? 0) * (p.team === myTeam() ? 0.5 : 1);
+  const strength = contrailStrength(f) * (settings.calm ? 0.7 : 1) * veil;
   const body = v.rig.body;
   // A crowd stand-in far off isn't posed: level wings.
   if (full) tipRot.copy(body.rotation);
@@ -5198,7 +5199,9 @@ function trailTips(v: PlayerView, p: Match["players"][number], at: { x: number; 
   const sinH = Math.sin(at.h);
   const cosH = Math.cos(at.h);
   for (let s = 0; s < 2; s++) {
-    tipV.set(s === 0 ? tip[0] : -tip[0], tip[1], tip[2]).applyEuler(tipRot);
+    tipV.set(s === 0 ? tip[0] : -tip[0], tip[1], tip[2]);
+    if (full) flexTip(v, tipV);
+    tipV.applyEuler(tipRot);
     const lx = tipV.x + (full ? body.position.x : 0);
     const ly = tipV.y + (full ? body.position.y : 0);
     const lz = tipV.z + (full ? body.position.z : 0);
@@ -5206,7 +5209,14 @@ function trailTips(v: PlayerView, p: Match["players"][number], at: { x: number; 
     tipAt[s * 3 + 1] = at.y + ly;
     tipAt[s * 3 + 2] = at.z - lx * sinH + lz * cosH;
   }
-  contrails.feed(p.id, tipAt, strength);
+  contrails.feed(p.id, tipAt, strength, v.me ? OWN : Math.hypot(at.x - camera.position.x, at.z - camera.position.z));
+}
+
+/** Moves a spot at one of a Stealth Eagle's wingtips, in its body's space, with the way that tip is bent and tipped. */
+function flexTip(v: PlayerView, at: THREE.Vector3): void {
+  if (!v.flex) return;
+  const w = v.rig.wings[at.x < 0 ? 0 : 1];
+  at.sub(w.position).applyEuler(w.rotation).add(w.position);
 }
 
 /**
@@ -6425,7 +6435,7 @@ function sideGun(v: PlayerView, gun: THREE.Object3D, body: THREE.Object3D, p: Pl
 }
 
 /**
- * The Stealth Eagle, over the way every flyer moves: it soars rather than flaps, its wingtips flexing and spreading;
+ * The Stealth Eagle, over the way every flyer moves: it soars rather than flaps, its wingtips working like a plane's;
  * the mini gun's barrels wind up and down; the bay doors swing open for its bombing run; and it looks at whoever its
  * laser is on. Returns how far its wingtips are bent.
  */
@@ -6469,10 +6479,13 @@ function stealthPose(v: PlayerView, p: Player, t: number, dt: number, flap: numb
   v.lookNod = (v.lookNod ?? 0) + (nod - (v.lookNod ?? 0)) * Math.min(1, dt * 12);
   r.head.rotation.y += v.lookYaw;
   r.head.rotation.x += v.lookNod;
-  if (p.onSurface) return 0.12 + Math.sin(t * 2.2 + p.id) * 0.05;
-  // Swept hard on the boost, spread and lifted by a climb, bent up by a pull-out.
-  if (p.boostOn) return 0.03 + Math.sin(t * 34 + p.id) * 0.025;
-  return Math.max(-0.35, Math.min(0.4, -p.vy * 0.03)) * 0.6 + Math.sin(t * 2.6 + p.id) * 0.1 - 0.03;
+  const flex = (v.flex ??= newFlex());
+  stepFlex(flex, p.vy, p.onSurface, dt);
+  // (Above 0 lifts their back edge.)
+  for (const w of r.wings) w.rotation.x = flex.tilt.x;
+  // Held out like a plane's, they answer its climbs and dives, with only the faintest give in level flight, and a
+  // shiver on the boost.
+  return -0.03 - flex.bend.x + Math.sin(t * 1.7 + p.id) * 0.015 + Math.sin(t * 34 + p.id) * 0.018 * (v.boostK ?? 0);
 }
 
 /** How far off a ship is still drawn as a ship, rather than a stand-in in its color. */
@@ -6907,13 +6920,18 @@ function boostLook(v: PlayerView, p: Match["players"][number], t: number, dt: nu
       f.scale.set(wide, wide, (look.flameLen ?? 1) * k * flick);
     }
   }
-  // Trails from the near ones only, and thinner as the spark pool fills.
+  // Trails from the near ones only, and thinner as the spark pool fills. Off the wingtips, only up where those trail
+  // (see contrail.ts); off a tail, anywhere.
   if (!on || !r.root.visible || dist > 70 || Math.random() < fx.load * 0.8) return;
+  const sky = contrails.peek(p.id)?.high ?? false;
   r.root.updateMatrixWorld(true);
   const life = 0.5 + 0.2 * fx.amount;
   for (let i = 0; i < look.trails.length; i++) {
     const [x, y, z] = look.trails[i];
-    r.body.localToWorld(trailAt.set(x, y, z));
+    if (x !== 0 && !sky) continue;
+    trailAt.set(x, y, z);
+    if (x !== 0) flexTip(v, trailAt);
+    r.body.localToWorld(trailAt);
     const c = look.colors[(Math.random() * look.colors.length) | 0];
     fx.spray(trailAt.x, trailAt.y, trailAt.z, 0, 0, 0, 0.12, c, p.def.id === "flyfish" ? 0.2 : 0.14, 0, 2, life, -Infinity);
   }

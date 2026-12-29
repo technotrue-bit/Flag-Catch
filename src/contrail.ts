@@ -1,10 +1,9 @@
 /**
  * Air you can see: wingtip condensation trails and the rush of a dive.
  *
- * Wingtip trails. A plane's wingtips leave thin white trails when the air is cold and thin, and in hard turns and
- * pull-ups (the low pressure at the tips wrings water out of the air). Here a flyer's tips start trailing once it's up
- * high, sooner the colder the map (snowy maps, snow, winter, night), and any flyer pulling hard in the cold leaves
- * wisps even lower down. A warm map needs the very top of the sky; lava never. Trails start thin and spread out as
+ * Wingtip trails. High in the sky a plane's wingtips leave thin white trails: they start once a flyer is up at
+ * SKY.from, on every map in any weather, and stay with it until it comes down past SKY.until. So up there feels like
+ * open sky, and down among the others there's none of it, however hard it turns. Trails start thin and spread out as
  * they fade. Every trail is one camera-facing ribbon in one shared, preallocated buffer: one draw for all of them.
  *
  * The rush of a dive. Diving fast, thin streaks of air whip past the camera (still air you fly through, stretched by
@@ -14,13 +13,8 @@
  */
 import * as THREE from "three";
 import { worldTexture } from "./texfilter";
-import type { Daytime } from "./daytime";
-import type { HolidayTheme } from "./holiday";
-import type { WeatherKind } from "./weather";
-import type { WorldId } from "./worlds";
 
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
-const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
 export function smooth(e0: number, e1: number, v: number): number {
   const k = clamp01((v - e0) / (e1 - e0));
   return k * k * (3 - 2 * k);
@@ -28,54 +22,39 @@ export function smooth(e0: number, e1: number, v: number): number {
 
 /**
  * Where each plane-like flyer's wingtips are, in its body's space (x to its left, y up, z forward), right wing first
- * mirrored by x. Body roll and pitch swing them; the flapping doesn't, so a bird's trail stays smooth.
+ * mirrored by x. Body roll and pitch swing them; the flapping doesn't, so a bird's trail stays smooth. (The Stealth
+ * Eagle's don't flap, so its trails go with them: see main.ts flexTip.)
  */
 export const WINGTIPS: Readonly<Record<string, readonly [number, number, number]>> = {
   eagle: [2.72, 1.44, -0.72],
   flyfish: [1.92, 1.18, 0],
   bat: [2.62, 1.0, 0.02],
   raven: [2.22, 0.84, -0.95],
+  sharkjet: [1.18, 0.9, -0.55],
 };
 
-/** How cold the air is this match, 0 (hot) to 1 (freezing): the map, its weather, the season and the hour. */
-export function coldness(world: WorldId, weather: WeatherKind, holiday: HolidayTheme, time: Daytime): number {
-  if (world === "lava") return 0;
-  const MAP: Partial<Record<WorldId, number>> = {
-    frost: 1,
-    snowpeak: 1,
-    storm: 0.55,
-    bluffs: 0.45,
-    timberlands: 0.45,
-    harbor: 0.45,
-    home: 0.35,
-    reef: 0.25,
-    lagoon: 0.2,
-    dunes: 0.1,
-  };
-  let c = MAP[world] ?? 0.35;
-  if (weather === "snow") c = Math.max(c, 0.9);
-  else if (weather === "rain" || weather === "storm") c += 0.15;
-  // Christmas lays snow on the maps: it's winter.
-  if (holiday === "christmas") c += world === "dunes" ? 0.15 : 0.3;
-  c += time === "night" ? 0.25 : time === "morning" ? 0.12 : time === "sunset" ? 0.08 : 0;
-  return clamp01(c);
-}
+/**
+ * Up in the sky, for trails: they start `from` metres over the ground or water, and stop once back down to `until`, so
+ * flying along right at the edge they don't come and go. Flyers hold 2.2 to 14 m (the Night Bat to 18), and with a flag
+ * no more than 4.5. They come on over `on` seconds and die away over `off`.
+ */
+export const SKY = { from: 8, until: 6.5, on: 0.45, off: 0.35 } as const;
 
 /**
- * How strongly a flyer's wingtips trail, 0 to 1. `height` is metres over the ground or water (flyers hold 2.2 to 14),
- * `speed` its share of top speed, `turn` how hard it's turning (rad/s), `pull` how hard it's pulling up (m/s², out
- * of a dive or into a loop), `cold` from coldness().
+ * Work out whether a flyer at `y`, over ground (or water) at `ground`, is up in the sky, and bring its trails on or
+ * off. Not `flying`, it isn't. The ground is eased, so a cliff or a rooftop passing under it, which it rises to clear
+ * a moment later, doesn't cut them.
  */
-export function contrailStrength(height: number, speed: number, turn: number, pull: number, cold: number): number {
-  const c = clamp01(cold);
-  const fast = smooth(0.3, 0.65, speed);
-  if (fast <= 0 || c <= 0.08) return 0;
-  // Up high: the colder it is, the lower trails start.
-  const high = smooth(lerp(10.5, 5.5, c), lerp(13.6, 10, c), height) * smooth(0.2, 0.55, c);
-  // Hard turns and pulls wring trails out of cold air even part way down.
-  const hard = clamp01(Math.max(Math.abs(turn) / 2.6, pull / 26));
-  const yank = hard * smooth(3, 7.5, height) * smooth(0.15, 0.6, c);
-  return fast * clamp01(Math.max(high * (0.7 + 0.3 * hard), yank * 0.8));
+export function stepSky(f: Flight, y: number, ground: number, flying: boolean, dt: number): void {
+  f.ground = f.ground === undefined ? ground : f.ground + (ground - f.ground) * (1 - Math.exp(-dt * 4));
+  f.high = flying && y - f.ground >= (f.high ? SKY.until : SKY.from);
+  f.sky = flying ? clamp01(f.sky + (f.high ? dt / SKY.on : -dt / SKY.off)) : 0;
+}
+
+/** How strongly a flyer's wingtips trail, 0 to 1: all the while it's in the sky, a little more in hard turns and pull-ups. */
+export function contrailStrength(f: Flight): number {
+  const hard = clamp01(Math.max(Math.abs(f.turn) / 2.6, f.pull / 26));
+  return f.sky * (0.8 + 0.2 * hard);
 }
 
 /** How hard the wind rushes past a flyer, 0 to 1: diving fast (vy in m/s, negative going down), sped up by its speed. */
@@ -90,7 +69,11 @@ const LEVELS = {
   high: { trails: 24, points: 44, life: 2.8 },
 } as const;
 export type TrailLevel = keyof typeof LEVELS;
-const MAX_TRAILS = LEVELS.high.trails;
+/** How far off your own flyer counts as being, for feed(): its trails never wait for a ribbon. */
+export const OWN = -1;
+/** Ribbons kept for it over what everyone else shares: two, and two more for the ones it left hanging when knocked out. */
+const OWN_TRAILS = 4;
+const MAX_TRAILS = LEVELS.high.trails + OWN_TRAILS;
 const MAX_POINTS = LEVELS.high.points;
 /** A new point drops after this far or this long, or once the trail has bent this far (rad) off its last piece. */
 const STEP_M = 0.9;
@@ -174,15 +157,22 @@ interface Trail {
   attached: boolean;
   /** Fed this frame. */
   fed: boolean;
+  /** Whose it is, and how far off they are (OWN: yours). */
+  id: number;
+  away: number;
 }
 
-interface Flight {
+/** How a flyer is flying: where it was, its climb rate, how hard it's turning (rad/s) and pulling up (m/s²), and whether it's up in the sky and how far on its trails are. */
+export interface Flight {
   h: number;
   y: number;
   vy: number;
   turn: number;
   pull: number;
   seen: number;
+  high: boolean;
+  sky: number;
+  ground?: number;
 }
 
 /** Wingtip trails for every plane-like flyer near enough to draw. */
@@ -230,12 +220,12 @@ export class Contrails {
     this.mesh.renderOrder = 8;
     this.mesh.name = "contrails";
     scene.add(this.mesh);
-    for (let i = 0; i < MAX_TRAILS; i++) this.pool.push({ pts: new Float32Array(MAX_POINTS * S), n: 0, hx: 0, hy: 0, hz: 0, hs: 0, attached: false, fed: false });
+    for (let i = 0; i < MAX_TRAILS; i++) this.pool.push({ pts: new Float32Array(MAX_POINTS * S), n: 0, hx: 0, hy: 0, hz: 0, hs: 0, attached: false, fed: false, id: 0, away: 0 });
     this.setLevel("normal");
   }
 
   setLevel(level: TrailLevel): void {
-    if (level === this.level && this.free.length + this.live.size === LEVELS[level].trails) return;
+    if (level === this.level && this.free.length + this.live.size === LEVELS[level].trails + OWN_TRAILS) return;
     this.level = level;
     this.clear();
   }
@@ -244,7 +234,7 @@ export class Contrails {
   clear(): void {
     this.live.clear();
     this.flights.clear();
-    this.free = this.pool.slice(0, LEVELS[this.level].trails);
+    this.free = this.pool.slice(0, LEVELS[this.level].trails + OWN_TRAILS);
     for (const t of this.free) t.n = 0;
     this.mesh.geometry.setDrawRange(0, 0);
   }
@@ -256,7 +246,7 @@ export class Contrails {
   flight(id: number, y: number, h: number, dt: number): Flight {
     let f = this.flights.get(id);
     if (!f || this.now - f.seen > 0.5) {
-      f = { h, y, vy: 0, turn: 0, pull: 0, seen: this.now };
+      f = { h, y, vy: 0, turn: 0, pull: 0, seen: this.now, high: false, sky: 0 };
       this.flights.set(id, f);
       return f;
     }
@@ -283,9 +273,10 @@ export class Contrails {
 
   /**
    * Flyer `id`'s wingtips this frame: `tips` holds both (x, y, z, x, y, z) in the world; `strength` from
-   * contrailStrength(). A flyer not fed in a frame lets its trails go: they fade where they hang.
+   * contrailStrength(); `away` how far off it is, or OWN. A flyer not fed in a frame lets its trails go: they fade
+   * where they hang.
    */
-  feed(id: number, tips: ArrayLike<number>, strength: number): void {
+  feed(id: number, tips: ArrayLike<number>, strength: number, away = 0): void {
     for (let s = 0; s < 2; s++) {
       const key = id * 2 + s;
       let tr = this.live.get(key);
@@ -305,11 +296,13 @@ export class Contrails {
       }
       if (!tr) {
         if (strength <= 0.01) continue;
-        tr = this.free.pop();
+        tr = this.ribbon(away);
         if (!tr) continue;
         tr.n = 0;
+        tr.id = id;
         this.live.set(key, tr);
       }
+      tr.away = away;
       tr.attached = true;
       tr.fed = true;
       tr.hx = x;
@@ -344,6 +337,30 @@ export class Contrails {
         tr.n++;
       }
     }
+  }
+
+  /**
+   * A ribbon for a flyer `away` metres off. Yours has its own set by. The rest are shared: once they're all out, a
+   * flyer well nearer than the farthest one trailing takes over both of that one's.
+   */
+  private ribbon(away: number): Trail | undefined {
+    if (away === OWN) return this.free.pop();
+    let out = 0;
+    let last: Trail | undefined;
+    for (const tr of this.live.values()) {
+      if (tr.away === OWN) continue;
+      out++;
+      if (!last || tr.away > last.away) last = tr;
+    }
+    if (out >= LEVELS[this.level].trails) {
+      if (!last || last.away < away * 1.25 + 8) return undefined;
+      for (const [key, tr] of this.live) {
+        if (tr.id !== last.id || tr.away === OWN) continue;
+        this.live.delete(key);
+        this.free.push(tr);
+      }
+    }
+    return this.free.pop();
   }
 
   /** How many of `tr`'s points still show. */
