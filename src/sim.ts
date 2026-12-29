@@ -10806,7 +10806,7 @@ function rivalFacing(m: Match, w: Player): boolean {
  * takes after that. With a person behind it, it stays as long as there's a fight on. Then how close the rivals are when
  * it slows from walking the wall in on them to edging it up.
  */
-const TANK = { near: 9, nearPerson: 13, threat: 24, hold: 1.6, most: 3.4, rest: 6, closing: 10, creep: 0.45, edge: 0.16 };
+const TANK = { near: 9, nearPerson: 13, threat: 24, hold: 1.6, most: 3.4, rest: 6, closing: 10, creep: 0.45, edge: 0.16, stood: 3 };
 /**
  * How long CPUs stay tucked in behind a blade before they're out and at it again, and how long till they'd go back: a
  * breather behind a computer's, but as long as it's any use behind a person's, who's counting on them. And how many at
@@ -10881,7 +10881,8 @@ function cpuTank(m: Match, p: Player, sk: Skill, thought: boolean): { x: number;
   const on = p.tankT > 0;
   if (on) {
     p.tankT = Math.max(0, p.tankT - STEP);
-    p.tankFor += STEP;
+    // Stood at the water's edge with nowhere to walk it in, it has done its bit for the computers sooner.
+    p.tankFor += Math.abs(p.speed) < 0.6 ? STEP * TANK.stood : STEP;
   }
   const threat = tankThreat(m, p);
   if (thought || p.tankT <= 0) {
