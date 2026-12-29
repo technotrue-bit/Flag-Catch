@@ -426,9 +426,10 @@ describe("how CPUs aim", () => {
    */
   function misses(): { fresh: number[]; settled: number[]; shaken: number[] } {
     const out = { fresh: [] as number[], settled: [] as number[], shaken: [] as number[] };
-    // 72 matches: ten give only some 60 throws while shaken, too few for a steady average, and there are fewer of the
-    // riders who throw firecrackers in each since the Dash Panther got pistols and the Moto Bird a truck.
-    for (let seed = 1; seed <= 72; seed++) {
+    // 84 matches: ten give only some 60 throws while shaken, too few for a steady average, and there are fewer of the
+    // riders who throw firecrackers in each since the Dash Panther got pistols and the Moto Bird a truck
+    // (72 made anywhere from 95 to 106 of the 100 it wants).
+    for (let seed = 1; seed <= 84; seed++) {
       const m = match("deathmatch", "home", 8, seed);
       m.players[0].cpu = true;
       // (Where there'd be a Sled Penguin, who has guns, a croc, who throws.)
@@ -460,7 +461,7 @@ describe("how CPUs aim", () => {
     expect(shaken.length).toBeGreaterThanOrEqual(100);
     expect(mean(fresh)).toBeGreaterThan(mean(settled) * 1.3);
     expect(mean(shaken)).toBeGreaterThan(mean(settled) * 1.15);
-  }, 120_000);
+  }, 180_000);
 
   it("a CPU dodges shots it can see coming, not ones from behind it, and knows who threw one it saw", () => {
     const dodged = { front: 0, side: 0, back: 0 };

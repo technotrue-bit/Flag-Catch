@@ -15,7 +15,7 @@ import { music, sfx } from "./audio";
 import { MAP_ZOOMS, type Settings, TEXT_SCALE, onSettings, setSetting, settings } from "./settings";
 import { createMenuNav, navigable } from "./nav";
 import { cue } from "./cues";
-import { CONQUEST_TARGET, type Difficulty, HOARD_TARGET, ITEMS, type ItemKind, type Match, type Mode, type QuickChatKind, setSpawnTarget, tune, turretLocked, coverOf, evading, grenadesLeft } from "./sim";
+import { CONQUEST_TARGET, type Difficulty, HOARD_TARGET, ITEMS, type ItemKind, type Match, type Mode, type QuickChatKind, setSpawnTarget, tune, turretLocked, coverCallFor, coverOf, coveredBy, evading, grenadesLeft } from "./sim";
 import { flies } from "./animals";
 import { FLEET, isCarrier, shipAt, shipHearts } from "./carrier";
 import { LIFT, lifted, liftable, underCloak } from "./lift";
@@ -2790,7 +2790,7 @@ export function createHud(controls: Controls): Hud {
           ["STEER", "#9b7be8", `Drag on the ${left}, or use WASD, the arrows or a controller's left stick. Land riders stop crisp when you let go.`],
           ["JUMP & HOP", "#46b4e8", "Water riders crawl on land: tap JUMP just as you land to hop along faster, twice for a big burst. Land riders are slow in deep water."],
           ["SPECIALS", "#f0820f", "Mammoth's TRUNK, Lion's ROAR, Glide Fish's ESCORT and Axolotl's HEAL FLAG fill up as they recharge: use them when rivals are close."],
-          ["BLADE", "#e89a1a", "The Dozer Mammoth is the toughest tank: 4 hearts. Hold BLADE to raise the bulldozer blade into a wide wall that stops every hit from the front, for him and teammates behind it (not the sides or back). It takes 3 hearts before it breaks and mends 10s after the last hit. BASH rams with it and leaves rivals dazed."],
+          ["BLADE", "#e89a1a", "The Dozer Mammoth is the toughest tank: 4 hearts. Hold BLADE to raise the bulldozer blade into a wide wall that stops every hit from the front, for him and teammates behind it (not the sides or back). It takes 5 hearts before it breaks (the bar along its top shows how many are left) and mends 10s after the last hit. BASH rams with it and leaves rivals dazed."],
           ["MECH FROG", "#3f9e57", "SWORD cuts for half a heart, and the third hit in a row spins up and smashes down on everyone round it. Hold SHIELD for a barrier all round it that takes 2 hits (whole again 5 s after the last), and it walks in slowly behind it with the sword out; slide up while you hold it (or press FIRE) to BASH for a whole heart. HOP folds the robot down into a frog that bounds away almost as fast as the karts (JUMP is a huge leap); FIGHT, SWORD or SHIELD stands it back up. In the water the same button dives."],
           ["BIG RIG DUCK", "#e8632b", "A war semi: slow to turn, hard to push, 4 hearts. Hold FIRE for its two MACHINE GUNS. BASH slams its grill into whoever is ahead for 1½ hearts, knocks them over for 2 s and shoves them on ahead of you. ROCKET goes straight up and comes back down right where you fired it as a cluster of bombs that hits rivals within 7 m, then takes 30 s to load: fire it and drive off. HORN gives you and every teammate within 5 m a 1.5× attack for 5 s (every 15 s)."],
           ["SLED PENGUIN", "#3a9bd4", "A support on a snowmobile that skims over water. Hold FIRE: twin guns pop out of the hood, and go back in after 2 s. 5 s without a fight and it tucks down to go faster, snow flying, and drops SNOWFLAKES: a teammate who takes one heals ½ heart, a rival is frosted and slower for 2 s. SNOWBALL makes a patch of ice (every 15 s): your team goes 25% faster for 7 s off it, and rivals slip."],
@@ -4217,20 +4217,21 @@ export function createHud(controls: Controls): Hud {
 
       // A teammate's blade up: say so while you're in its cover, and point it out while one stands close by.
       const inCover = me.out <= 0 && !!coverOf(m, me);
-      const nearCover =
-        !inCover &&
-        me.out <= 0 &&
-        !me.def.blade &&
-        !flies(me.def) &&
-        m.players.some((o) => o.bladeOn && o.team === me.team && o.out <= 0 && o !== me && Math.hypot(o.x - me.x, o.z - me.z) < tune.coverCall);
-      coverPill.classList.toggle("show", inCover || nearCover);
-      coverPill.classList.toggle("in", inCover);
+      // (Or a computer one that would raise its blade for you: press COVER and it does.)
+      const cover = !inCover && me.out <= 0 && !me.def.blade ? coverCallFor(m, me) : null;
+      const nearCover = !!cover;
+      // And with your own up, how many you've got behind it.
+      const behind = coveredBy(m, me);
+      // (The button alone for that one: a line across the top every time a dozer is about would be a nag.)
+      const told = inCover || behind > 0 || !!cover?.bladeOn;
+      coverPill.classList.toggle("show", told);
+      coverPill.classList.toggle("in", inCover || behind > 0);
       coverBtn.style.display = nearCover && !me.diving ? "flex" : "none";
       coverBtn.classList.toggle("go", me.coverGoT > 0);
       // A medic's flag button (or the Big Rig Duck's horn) has that slot: COVER sits up over SPECIAL instead.
       coverBtn.classList.toggle("up", me.medic || rig);
-      const coverText = inCover ? "IN COVER" : "SHIELD UP · TAP COVER";
-      if ((inCover || nearCover) && coverPill.textContent !== coverText) coverPill.textContent = coverText;
+      const coverText = behind > 0 ? `COVERING ${behind}` : inCover ? "IN COVER" : "SHIELD UP · TAP COVER";
+      if (told && coverPill.textContent !== coverText) coverPill.textContent = coverText;
       const isAxo = me.def.id === "axolotl";
       const blade = !!me.def.blade;
       const smoker = !!me.def.smoke;

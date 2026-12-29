@@ -33,8 +33,9 @@ export const ONLINE_MAX = 8;
  * Bumped to 13 for its lift: who is in whose talons rides in snapshots, and the two have to agree where they hang.
  * Bumped to 14 for the Sled Penguin's snowmobile: ice that speeds one team up and slips the other, and snowflakes that
  * lie about, ride in snapshots, and the two have to agree on how fast everyone goes over them.
+ * Bumped to 15 for the Dozer Mammoth's wider wall and the slide in behind it: the two have to agree how fast and where to.
  */
-export const SETUP_VERSION = 14;
+export const SETUP_VERSION = 15;
 
 export interface Seat {
   team: Team;

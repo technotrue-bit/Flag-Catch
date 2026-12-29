@@ -1770,24 +1770,27 @@ function makeAnimal(id: string, team: string): AnimalRig {
       for (const s of [-1, 1]) blade.add(rbox(METAL, 0.12, 0.5, 0.2, s * 1.03, -0.36, 1.02, 0.03));
       blade.add(rbox(team, 1.7, 0.14, 0.03, 0, 0.04, 1.06, 0.01));
       // The wall it raises: a center panel that slides up out of the blade's top edge, and a wing on each side that
-      // telescopes out sideways and up, together a wall about 5.6 m across and 2.4 m high (tune.bladeWide/Tall).
+      // telescopes out sideways and up, together a wall 7 m across and 2.7 m high (tune.bladeWide/Tall, and WALL in
+      // bladeface.ts, which draws the hits on it).
       // Each grows from its hinge (scale 0 to 1, see main.ts), so it's hidden away inside the blade when down.
       bladeTop = new THREE.Group();
       bladeTop.position.set(0, 0.3, 0.92);
-      bladeTop.add(rbox(YEL, 2.0, 1.45, 0.1, 0, 0.72, 0, 0.04));
-      bladeTop.add(rbox(team, 1.7, 0.18, 0.03, 0, 0.95, 0.06, 0.01));
-      bladeTop.add(rbox(DARK, 0.9, 0.08, 0.03, 0, 0.55, 0.06, 0.02));
-      for (const s of [-1, 1]) bladeTop.add(rbox(METAL, 0.08, 1.4, 0.14, s * 0.98, 0.72, 0, 0.02));
+      bladeTop.add(rbox(YEL, 2.0, 1.76, 0.1, 0, 0.88, 0, 0.04));
+      bladeTop.add(rbox(team, 1.7, 0.18, 0.03, 0, 1.1, 0.06, 0.01));
+      bladeTop.add(rbox(DARK, 0.9, 0.08, 0.03, 0, 0.66, 0.06, 0.02));
+      for (const s of [-1, 1]) bladeTop.add(rbox(METAL, 0.08, 1.7, 0.14, s * 0.98, 0.87, 0, 0.02));
       bladeTop.scale.set(1, 0.01, 1);
       blade.add(bladeTop);
       for (const s of [-1, 1]) {
         const w = new THREE.Group();
         w.position.set(s * 1.0, -0.6, 0.92);
-        w.add(rbox(YEL, 1.8, 2.32, 0.1, s * 0.9, 1.16, 0, 0.04));
-        w.add(rbox(team, 1.5, 0.18, 0.03, s * 0.9, 1.85, 0.06, 0.01));
-        w.add(rbox(team, 1.5, 0.18, 0.03, s * 0.9, 0.45, 0.06, 0.01));
-        w.add(rbox(METAL, 0.1, 2.3, 0.16, s * 1.78, 1.16, 0, 0.02));
-        w.add(rbox(METAL, 1.76, 0.08, 0.14, s * 0.9, 2.3, 0, 0.02));
+        w.add(rbox(YEL, 2.5, 2.64, 0.1, s * 1.25, 1.32, 0, 0.04));
+        w.add(rbox(team, 2.15, 0.18, 0.03, s * 1.25, 2.0, 0.06, 0.01));
+        w.add(rbox(team, 2.15, 0.18, 0.03, s * 1.25, 0.45, 0.06, 0.01));
+        w.add(rbox(METAL, 0.1, 2.62, 0.16, s * 2.45, 1.32, 0, 0.02));
+        w.add(rbox(METAL, 2.44, 0.08, 0.14, s * 1.25, 2.62, 0, 0.02));
+        // A rib up the middle, so so wide a panel reads as steel plate.
+        w.add(rbox(METAL, 0.08, 2.5, 0.13, s * 1.2, 1.3, 0, 0.02));
         w.scale.set(0.01, 0.01, 1);
         w.visible = false;
         blade.add(w);

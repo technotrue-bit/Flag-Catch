@@ -394,7 +394,7 @@ export function stepSnowball(m: Match, f: Firecracker): boolean {
   }
   for (const o of queryPlayers(m, f.x, f.z, 4)) {
     if (o.team === f.team || o.out > 0 || sheltered(o)) continue;
-    if (o.bladeOn && f.y < o.y + 2.6) {
+    if (o.bladeOn && f.y < o.y + tune.bladeTall + 0.2) {
       const was = wallLocal(o, x0, z0)[0] - tune.bladeAhead;
       const [now, side] = wallLocal(o, f.x, f.z);
       if (was > 0 !== now - tune.bladeAhead > 0 && Math.abs(side) < tune.bladeWide / 2) {

@@ -9,10 +9,12 @@ vi.hoisted(() => {
   (globalThis as Record<string, unknown>).document ??= { createElement: () => ({ width: 0, height: 0, getContext: () => ctx }) };
 });
 import { ANIMAL_IDS } from "./animals";
+import { BladeFace, WALL } from "./bladeface";
 import { MECH, animalMat, buildAnimal, setCoat } from "./critters";
 import { Crowd } from "./crowd";
 import { MECH_STILL, MechBody, type MechPose, SMASH_AT, mechPose, smashPath } from "./mechpose";
 import { TEAMS } from "./palette";
+import { tune } from "./sim";
 import { TALON_REACH } from "./stealthshape";
 
 const BLUE = TEAMS[0].color;
@@ -570,5 +572,52 @@ describe("the cast", () => {
       expect(b.min.y).toBeGreaterThan(-0.03);
       expect(b.min.y).toBeLessThan(0.03);
     }
+  });
+});
+
+describe("the marks hits leave on the raised blade", () => {
+  it("is drawn as wide and tall as the wall the game stops shots with", () => {
+    expect(WALL.half * 2).toBeCloseTo(tune.bladeWide, 2);
+    const rig = buildAnimal("mammoth", "#3d8bff");
+    rig.bladeTop!.scale.y = 1;
+    for (const w of rig.bladeWings!) {
+      w.visible = true;
+      w.scale.set(1, 1, 1);
+    }
+    rig.root.updateMatrixWorld(true);
+    const box = new THREE.Box3();
+    for (const w of rig.bladeWings!) box.union(new THREE.Box3().setFromObject(w));
+    expect(Math.abs(box.max.x - box.min.x - tune.bladeWide)).toBeLessThan(0.1);
+    expect(box.max.y).toBeGreaterThan(tune.bladeTall - 0.1);
+    expect(box.max.y).toBeLessThan(tune.bladeTall + 0.1);
+  });
+
+  it("a hit marks the wall where it landed and knocks it back, harder the bigger it is, and it settles again", () => {
+    const at = (power: number) => {
+      const f = new BladeFace();
+      f.update(1 / 60, 1, 1, 1, tune.bladeHp, 1);
+      f.hit(2, 1, power);
+      const hits = f.mesh.material.uniforms.uHits.value as THREE.Vector4[];
+      expect(hits.filter((h) => h.w > 0).length).toBe(1);
+      expect(hits[0].x).toBeCloseTo(2, 5);
+      let back = 0;
+      let twist = 0;
+      for (let i = 0; i < 120; i++) {
+        f.update(1 / 60, 1, 1, 0.8, tune.bladeHp, 1);
+        back = Math.min(back, f.push);
+        twist = Math.max(twist, f.twist);
+      }
+      expect(f.mesh.visible).toBe(true);
+      expect(Math.abs(f.push)).toBeLessThan(0.002);
+      expect(Math.abs(f.twist)).toBeLessThan(0.002);
+      expect(twist).toBeGreaterThan(0);
+      f.dispose();
+      return back;
+    };
+    const small = at(0);
+    const big = at(1);
+    expect(small).toBeLessThan(0);
+    expect(big).toBeLessThan(small * 2);
+    expect(big).toBeGreaterThan(-0.36);
   });
 });
