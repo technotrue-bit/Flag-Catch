@@ -1177,6 +1177,9 @@ export interface Player {
   guardOn: boolean;
   /** CPUs: the teammate Mammoth whose raised blade it's taking cover behind, or -1. */
   coverBy: number;
+  /** How long it's been in behind one, and seconds till it would go again (see COVER_STAY). */
+  coverStay: number;
+  coverRest: number;
   /** COVER pressed: seconds left steering itself round behind teammate coverGoId's raised blade (0: not). */
   coverGoT: number;
   coverGoId: number;
@@ -2599,6 +2602,8 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     bladeBroken: false,
     bladeMendT: 0,
     coverBy: -1,
+    coverStay: 0,
+    coverRest: 0,
     coverGoT: 0,
     coverGoId: -1,
     coverSafeT: 0,
@@ -7871,6 +7876,7 @@ function respawn(m: Match, p: Player): void {
   p.coverGoT = 0;
   p.coverGoId = -1;
   p.coverSafeT = p.coverSafeCd = p.coverAskT = 0;
+  p.coverStay = p.coverRest = 0;
   p.tankT = p.tankFor = p.tankRest = 0;
   p.tankCall = -1;
   p.onSurface = true;
@@ -9690,6 +9696,8 @@ function cpuInput(m: Match, p: Player): Input {
   // Taking cover behind a teammate's blade, and in behind it now.
   const coverW = p.coverBy >= 0 ? m.players[p.coverBy] : undefined;
   const covered = !!coverW && coverIn(walls, p) === coverW;
+  p.coverStay = covered ? p.coverStay + STEP : Math.max(0, p.coverStay - STEP * 0.5);
+  p.coverRest = Math.max(0, p.coverRest - STEP);
   // A Mammoth holding its blade up for a teammate, and which way the trouble is.
   const tank = p.def.blade ? cpuTank(m, p, sk, thought) : null;
   // Check incoming projectile early so the Tactical Neural Net can react immediately.
@@ -10062,15 +10070,14 @@ function cpuInput(m: Match, p: Player): Input {
     back = false;
     throttle = off > 0.2 ? 0.12 : 0;
   }
-  // Holding the wall for a teammate: it turns it to the rivals and stands its ground, walking it in on them while
-  // they're a way off and there's dry ground ahead.
+  // Holding the wall for a teammate: it turns it to the rivals and walks it in on them, edging up once they're close.
   if (tank) {
     dx = tank.x;
     dz = tank.z;
     back = false;
     const off = Math.abs(wrapAngle(Math.atan2(dx, dz) - p.heading));
     const dry = !wet(m, p.x + dx * 4, p.z + dz * 4);
-    throttle = off > 0.5 ? 0.3 : tank.d > TANK.closing && dry ? TANK.creep : off > 0.05 ? 0.1 : 0;
+    throttle = off > 0.5 ? 0.3 : !dry ? 0.05 : tank.d > TANK.closing ? TANK.creep : TANK.edge;
   }
   // Keep edge-holding swimmers in water and Deathmatch land animals dry by curving smoothly along the shore
   // rather than zeroing throttle (zero throttle sets mag=0 and deadlocks steering when heading faces the edge).
@@ -10795,10 +10802,20 @@ function rivalFacing(m: Match, w: Player): boolean {
 /**
  * How a CPU Mammoth looks after its team with its blade (see cpuTank): how near a teammate has to be for it to put the
  * wall up for them unasked (a CPU one, and a person, who it looks out for further off), how far out rivals count, how
- * long it holds between looks, the longest it stands there for CPUs alone before getting on with its job, and the rest
- * it takes after that. With a person behind it, it stays as long as there's a fight on.
+ * long it holds between looks, the longest it does it for CPUs alone before getting on with its job, and the rest it
+ * takes after that. With a person behind it, it stays as long as there's a fight on. Then how close the rivals are when
+ * it slows from walking the wall in on them to edging it up.
  */
-const TANK = { near: 9, nearPerson: 13, threat: 24, hold: 1.6, most: 7, rest: 5, closing: 10, creep: 0.45 };
+const TANK = { near: 9, nearPerson: 13, threat: 24, hold: 1.6, most: 3.4, rest: 6, closing: 10, creep: 0.45, edge: 0.16 };
+/**
+ * How long CPUs stay tucked in behind a blade before they're out and at it again, and how long till they'd go back: a
+ * breather behind a computer's, but as long as it's any use behind a person's, who's counting on them. And how many at
+ * once behind a computer's, so a fight between CPUs doesn't pile up on its dozers (people are never turned away).
+ */
+const COVER_STAY = 2.8;
+const COVER_STAY_PERSON = 9;
+const COVER_AGAIN = 6;
+const COVER_CROWD = 1;
 
 /** Which way the trouble is from `p` (a unit vector), and how far off the nearest of it: null with no rival about. */
 function tankThreat(m: Match, p: Player): { x: number; z: number; d: number } | null {
@@ -10838,7 +10855,8 @@ function tankWard(m: Match, p: Player): Player | null {
     if (ward && (!ward.cpu || o.cpu)) return;
     const d = Math.hypot(o.x - p.x, o.z - p.z);
     const trouble = o.cpu ? d < TANK.near && (o.pressed || (o.foe >= 0 && o.hp < o.maxHp)) : d < TANK.nearPerson && rivalWithin(m, o, TANK.threat);
-    if (trouble || takingCover(p, o)) ward = o;
+    // (A CPU that merely happens to be behind it is no reason to raise it, only to keep it up.)
+    if (trouble || ((p.bladeOn || !o.cpu) && takingCover(p, o))) ward = o;
   });
   return ward;
 }
@@ -10899,6 +10917,7 @@ function cpuTank(m: Match, p: Player, sk: Skill, thought: boolean): { x: number;
  * run, and there's room behind it. The sharper the bot, the likelier it thinks of it. Sets p.coverBy.
  */
 function cpuCover(m: Match, p: Player, sk: Skill): [number, number] | null {
+  const was = p.coverBy;
   p.coverBy = -1;
   if (!walls.length || p.carrying >= 0 || flies(p.def) || p.def.blade || sk.tactics < 0.1) return null;
   // Off on a job that can't wait (a flag to steal, save or bank, a point to take, a teammate to revive), it only
@@ -10917,10 +10936,16 @@ function cpuCover(m: Match, p: Player, sk: Skill): [number, number] | null {
   if (!best || !rivalFacing(m, best)) return null;
   // Not every bot thinks of it: each one's own lean, steadier for the sharper ones (no match dice spent).
   if (((p.id * 37 + best.id * 11) % 100) / 100 > 0.3 + sk.tactics * 0.6) return null;
-  // Room behind it?
+  // It's had its breather there, and isn't due another yet.
+  if (p.coverStay > (best.cpu ? COVER_STAY : COVER_STAY_PERSON)) {
+    p.coverStay = 0;
+    p.coverRest = COVER_AGAIN;
+  }
+  if (p.coverRest > 0) return null;
+  // Room behind it? (Whoever's there already stays.)
   let taken = 0;
   for (const o of m.players) if (o !== p && takingCover(best, o)) taken++;
-  if (taken >= COVER_SPOTS.length) return null;
+  if (taken >= COVER_SPOTS.length || (best.cpu && taken >= COVER_CROWD && was !== best.id)) return null;
   p.coverBy = best.id;
   const spot = COVER_SPOTS[Math.max(0, coverSpot(m, best, p))];
   return wallSpot(best, spot[0], spot[1]);
