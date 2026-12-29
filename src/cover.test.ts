@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { type Input, type Match, NO_INPUT, type Player, coverOf, createMatch, grenadesLeft, setAnimal, specialReady, step, tune, wallLocal, wallSpot, waterDepthFactor } from "./sim";
+import { type Input, type Match, NO_INPUT, type Player, coverCallFor, coverOf, coverShielded, coveredBy, createMatch, grenadesLeft, setAnimal, specialReady, step, tune, wallLocal, wallSpot, waterDepthFactor } from "./sim";
 import { GRENADE_HOLD, GrenadeTrigger } from "./grenadetrigger";
 import { InputQueue, InputSender } from "./net/inputs";
 import { surfaceHeight } from "./terrain";
 import { PeerDeltaState, decodeBinarySnap, encodeBinarySnap } from "./codec";
 import { applySnap, encodeSnap } from "./net/snap";
+import { eventOk } from "./net/room";
 
 const BASE_OPTS = {
   seed: 12,
@@ -241,22 +242,129 @@ describe("cover behind the Dozer Mammoth's raised blade", () => {
     expect(mate.coverGoT).toBe(0);
   });
 
-  it("taking cover runs 35% faster toward the shield", () => {
+  it("COVER slides you in within a second from as far as it reaches, slow walkers too, and whichever way you were going", () => {
+    for (const kind of ["lion", "turtle", "penguin", "bird"]) {
+      for (const [sx, sz, h] of [
+        [11, 8.5, 1.6],
+        [-6, 20, 0],
+        [0, -2.5, Math.PI],
+      ]) {
+        const { m, mam, mate } = setup();
+        setAnimal(mate, kind);
+        placeDry(mam, 0, 10);
+        mam.heading = 0;
+        placeDry(mate, sx, sz);
+        mate.heading = h;
+        mate.speed = mate.def.landSpeed;
+        step(m, { ...NO_INPUT, dive: true }, () => NO_INPUT);
+        step(m, { ...NO_INPUT, dive: true }, (p) => (p.id === mate.id ? { ...NO_INPUT, roll: 1 } : NO_INPUT));
+        let t = 0;
+        while (!coverOf(m, mate) && t < 3) {
+          step(m, { ...NO_INPUT, dive: true }, () => NO_INPUT);
+          t += 1 / 60;
+        }
+        expect(t, `${kind} from ${sx}, ${sz}`).toBeLessThan(1);
+      }
+    }
+  });
+
+  it("from the press on, the wall takes your hits for you: they cost it, not you, and it says who fired and who it saved", () => {
+    const { m, mam, mate, foe } = setup();
+    placeDry(mam, 0, 10);
+    mam.heading = 0;
+    // Caught well out in front of the wall, right by the rival.
+    placeDry(mate, 1, 20);
+    placeDry(foe, 1, 25);
+    foe.heading = Math.PI;
+    foe.throwCd = 0;
+    mate.hp = mate.maxHp;
+    step(m, { ...NO_INPUT, dive: true }, () => NO_INPUT);
+    step(m, { ...NO_INPUT, dive: true }, (p) => (p.id === mate.id ? { ...NO_INPUT, roll: 1 } : NO_INPUT));
+    expect(coverShielded(m, mate)).toBe(true);
+    step(m, { ...NO_INPUT, dive: true }, (p) => (p.id === foe.id ? { ...NO_INPUT, throwPressed: true } : NO_INPUT));
+    const block = m.events.find((e) => e.kind === "block" && e.target === mate.id);
+    expect(block).toMatchObject({ player: mam.id, by: foe.id });
+    expect(eventOk(JSON.parse(JSON.stringify(block)), m.players.length)).toBe(true);
+    expect(mate.hp).toBe(mate.maxHp);
+    expect(mate.stun).toBe(0);
+    expect(mam.bladeHp).toBeLessThan(tune.bladeHp);
+    // Called off, it's on its own again, and the wall won't have it so soon after for a second press.
+    const press = (roll: number, dirZ = 0) => step(m, { ...NO_INPUT, dive: true }, (p) => (p.id === mate.id ? { ...NO_INPUT, roll, dirZ } : NO_INPUT));
+    press(0, 1);
+    expect(mate.coverGoT).toBe(0);
+    expect(coverShielded(m, mate)).toBe(false);
+    press(1);
+    expect(mate.coverGoT).toBeGreaterThan(0);
+    expect(coverShielded(m, mate)).toBe(false);
+  });
+
+  it("COVER pressed while you're reeling from a hit goes off as soon as you can move", () => {
     const { m, mam, mate } = setup();
     placeDry(mam, 0, 10);
     mam.heading = 0;
-    placeDry(mate, 11, 8.5);
-    mate.heading = -Math.PI / 2;
+    placeDry(mate, 8, 9);
+    step(m, { ...NO_INPUT, dive: true }, () => NO_INPUT);
+    mate.stun = 0.5;
+    step(m, { ...NO_INPUT, dive: true }, (p) => (p.id === mate.id ? { ...NO_INPUT, roll: 1 } : NO_INPUT));
+    expect(mate.coverGoT).toBe(0);
+    for (let i = 0; i < 60; i++) step(m, { ...NO_INPUT, dive: true }, () => NO_INPUT);
+    expect(coverOf(m, mate)).toBe(mam);
+  });
+
+  it("has room for four behind the wall, each in a spot of their own that it reaches past", () => {
+    const m = createMatch({ ...BASE_OPTS, perTeam: 6 });
+    const mam = m.players[0];
+    const mates = m.players.filter((p) => p.team === mam.team && p !== mam).slice(0, 4);
+    for (const p of m.players) {
+      p.cpu = false;
+      if (p === mam || mates.includes(p)) continue;
+      p.stun = 9999;
+      p.x = p.id * 2;
+      p.z = p.team === 0 ? 75 : -75;
+      p.y = surfaceHeight(p.x, p.z);
+    }
+    placeDry(mam, 0, 10);
+    mam.heading = 0;
+    mates.forEach((p, i) => {
+      setAnimal(p, "lion");
+      placeDry(p, [-9, 9, -3, 4][i], [9, 12, 1, 2][i]);
+    });
+    step(m, { ...NO_INPUT, dive: true }, () => NO_INPUT);
+    step(m, { ...NO_INPUT, dive: true }, (p) => (mates.includes(p) ? { ...NO_INPUT, roll: 1 } : NO_INPUT));
+    for (let i = 0; i < 90; i++) step(m, { ...NO_INPUT, dive: true }, () => NO_INPUT);
+    expect(coveredBy(m, mam)).toBe(4);
+    for (const p of mates) {
+      const [a, s] = wallLocal(mam, p.x, p.z);
+      // Its nose doesn't poke through the wall, nor its side out past the end.
+      expect(a).toBeLessThan(-2);
+      expect(Math.abs(s) + 1.1).toBeLessThan(tune.bladeWide / 2);
+      for (const q of mates) if (q !== p) expect(Math.hypot(p.x - q.x, p.z - q.z)).toBeGreaterThan(1.8);
+    }
+    // The dozer swings the wall right round: they stay in behind it.
+    for (let i = 0; i < 150; i++) step(m, { ...NO_INPUT, dirX: 0.3, dive: true }, () => NO_INPUT);
+    expect(Math.abs(mam.heading - Math.PI / 2)).toBeLessThan(0.2);
+    expect(coveredBy(m, mam)).toBe(4);
+  });
+
+  it("online: other phones see a slide in under the wall's cover", () => {
+    const { m, mam, mate, foe } = setup();
+    placeDry(mam, 0, 10);
+    mam.heading = 0;
+    placeDry(mate, 11, 9);
     step(m, { ...NO_INPUT, dive: true }, () => NO_INPUT);
     step(m, { ...NO_INPUT, dive: true }, (p) => (p.id === mate.id ? { ...NO_INPUT, roll: 1 } : NO_INPUT));
-    let peak = 0;
-    for (let i = 0; i < 40 && mate.coverGoT > 0; i++) {
-      step(m, { ...NO_INPUT, dive: true }, () => NO_INPUT);
-      peak = Math.max(peak, mate.speed);
-    }
-    expect(tune.coverSpeed).toBeCloseTo(1.35, 3);
-    expect(peak).toBeGreaterThan(mate.def.landSpeed * 1.25);
-    expect(peak).toBeLessThanOrEqual(mate.def.landSpeed * 1.36);
+    expect(coverShielded(m, mate)).toBe(true);
+    const other = createMatch(BASE_OPTS);
+    other.localPlayerId = foe.id;
+    const show = () => {
+      const s = JSON.parse(JSON.stringify(encodeSnap(m)));
+      applySnap(other, s, s, 1, foe.id);
+      return coverShielded(other, other.players[mate.id]);
+    };
+    expect(show()).toBe(true);
+    expect(other.players[mate.id].boostOn).toBe(false);
+    for (let i = 0; i < 120; i++) step(m, { ...NO_INPUT, dive: true }, () => NO_INPUT);
+    expect(show()).toBe(false);
   });
 
   it("water slows riders by 5% close to land and 20% in open sea", () => {
@@ -265,6 +373,97 @@ describe("cover behind the Dozer Mammoth's raised blade", () => {
     expect(waterDepthFactor(0.62)).toBeCloseTo(0.875, 5);
     expect(waterDepthFactor(1.12)).toBeCloseTo(0.80, 5);
     expect(waterDepthFactor(3.0)).toBeCloseTo(0.80, 5);
+  });
+});
+
+describe("a computer Dozer Mammoth as the team's tank", () => {
+  /** You (a Lion) by a computer dozer, with two rivals out in front of you both who stand there. */
+  function field(): { m: Match; me: Player; mam: Player; foes: Player[] } {
+    const m = createMatch({ ...BASE_OPTS, humanAnimal: "lion", perTeam: 4 });
+    const me = m.players[0];
+    const mam = m.players.find((p) => p.team === me.team && p !== me)!;
+    const foes = m.players.filter((p) => p.team !== me.team).slice(0, 2);
+    for (const p of m.players) {
+      if (p === mam) continue;
+      p.cpu = false;
+      if (p === me || foes.includes(p)) continue;
+      p.stun = 9999;
+      p.x = p.id * 2;
+      p.z = p.team === 0 ? 75 : -75;
+      p.y = surfaceHeight(p.x, p.z);
+    }
+    setAnimal(mam, "mammoth");
+    for (const f of foes) setAnimal(f, "lion");
+    placeDry(mam, 0, 10);
+    mam.heading = 0;
+    placeDry(me, 5, 6);
+    placeDry(foes[0], -4, 26);
+    placeDry(foes[1], 4, 27);
+    return { m, me, mam, foes };
+  }
+
+  it("raises its blade for you the moment you press COVER, turns it to the rivals, and holds it as long as you're there", () => {
+    const { m, me, mam, foes } = field();
+    // It was looking the other way.
+    mam.heading = Math.PI * 0.8;
+    expect(coverCallFor(m, me)).toBe(mam);
+    step(m, { ...NO_INPUT, roll: 1 }, () => NO_INPUT);
+    for (let i = 0; i < 3; i++) step(m, NO_INPUT, () => NO_INPUT);
+    expect(mam.bladeOn).toBe(true);
+    for (let i = 0; i < 90; i++) step(m, NO_INPUT, () => NO_INPUT);
+    expect(coverOf(m, me)).toBe(mam);
+    let up = 0;
+    let faced = 0;
+    for (let i = 0; i < 10 * 60; i++) {
+      placeDry(foes[0], mam.x - 4, mam.z + 14);
+      placeDry(foes[1], mam.x + 4, mam.z + 15);
+      step(m, NO_INPUT, () => NO_INPUT);
+      if (mam.bladeOn && coverOf(m, me) === mam) up++;
+      if (Math.abs(mam.heading) < 0.5) faced++;
+    }
+    expect(up / 600).toBeGreaterThan(0.95);
+    expect(faced / 600).toBeGreaterThan(0.9);
+    // The rivals gone, it gets on with its job.
+    for (const f of foes) {
+      f.out = 1e5;
+      f.x = 300;
+    }
+    for (let i = 0; i < 4 * 60; i++) step(m, NO_INPUT, () => NO_INPUT);
+    expect(mam.bladeOn).toBe(false);
+  });
+
+  it("puts it up unasked when you're close by with rivals coming, but not with nobody near to look after", () => {
+    let raised = 0;
+    let alone = 0;
+    for (const near of [true, false]) {
+      const { m, me, mam, foes } = field();
+      if (!near) placeDry(me, 0, 70);
+      let up = 0;
+      for (let i = 0; i < 4 * 60; i++) {
+        if (near) placeDry(me, mam.x + 4, mam.z - 3);
+        placeDry(foes[0], mam.x - 3, mam.z + 15);
+        placeDry(foes[1], mam.x + 4, mam.z + 16);
+        step(m, NO_INPUT, () => NO_INPUT);
+        if (mam.bladeOn) up++;
+      }
+      if (near) raised = up;
+      else alone = up;
+    }
+    expect(raised / 240).toBeGreaterThan(0.8);
+    expect(alone / 240).toBeLessThan(0.1);
+  });
+
+  it("isn't offered with its blade broken, with a flag to run, or with no rival about", () => {
+    const { m, me, mam, foes } = field();
+    expect(coverCallFor(m, me)).toBe(mam);
+    mam.bladeBroken = true;
+    expect(coverCallFor(m, me)).toBeNull();
+    mam.bladeBroken = false;
+    mam.carrying = 0;
+    expect(coverCallFor(m, me)).toBeNull();
+    mam.carrying = -1;
+    for (const f of foes) placeDry(f, f.id, -70);
+    expect(coverCallFor(m, me)).toBeNull();
   });
 });
 

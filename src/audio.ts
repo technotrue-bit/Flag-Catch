@@ -1031,6 +1031,22 @@ export const sfx = {
     tone("sine", 1600, 1400, 0.15, pan, 0.2 * near);
     tone("sine", 2400, 2200, 0.12, pan, 0.1 * near, 0.03);
   },
+  /** A hit stopped by a Mammoth's steel blade: a clang that rings, deeper and louder for a big one; a small round just tinks. */
+  clang(pan: number, near: number, power: number) {
+    if (!allowSfx("clang", near, 0.05)) return;
+    if (power <= 0) {
+      tone("triangle", 2300, 1900, 0.06, pan, 0.09 * near);
+      return;
+    }
+    const g = near * (0.6 + 0.4 * power);
+    hiss(0.05, 3200, pan, 0.3 * g, "pop");
+    tone("square", 330 - 90 * power, 210 - 60 * power, 0.12, pan, 0.16 * g, 0, "pop");
+    // Steel rings at odd intervals, the high ones dying first.
+    tone("triangle", 620, 604, 0.5, pan, 0.2 * g);
+    tone("sine", 1490, 1470, 0.32, pan, 0.12 * g);
+    tone("sine", 2710, 2680, 0.18, pan, 0.07 * g);
+    if (power > 0.8) tone("sine", 120, 52, 0.22, pan, 0.36 * g, 0, "pop");
+  },
   zap(pan: number, near: number) {
     hiss(0.5, 4500, pan, 0.5 * near, "pop");
     tone("square", 90, 40, 0.4, pan, 0.2 * near, 0, "pop");

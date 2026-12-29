@@ -31,8 +31,9 @@ export const ONLINE_MAX = 8;
  * and sticky bomb come in events an older phone would drop.
  * Bumped to 12 for the Stealth Eagle: a laser held down to lock on, and a bombing run the two agree flies dead straight.
  * Bumped to 13 for its lift: who is in whose talons rides in snapshots, and the two have to agree where they hang.
+ * Bumped to 14 for the Dozer Mammoth's wider wall and the slide in behind it: the two have to agree how fast and where to.
  */
-export const SETUP_VERSION = 13;
+export const SETUP_VERSION = 14;
 
 export interface Seat {
   team: Team;

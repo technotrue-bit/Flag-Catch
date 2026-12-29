@@ -39,6 +39,7 @@ import { BASH_LOOK, MECH_STILL, MechBody, type MechPose, SLASH_TIME, SMASH_AT, S
 import { MOTO, dualWielding, isMoto, pistolTargets } from "./moto";
 import { MotoBody, motoPose } from "./motopose";
 import { type SmokeCloud, SmokeScreens } from "./smoke";
+import { BladeFace } from "./bladeface";
 import { type CoverSpot, CoverPads } from "./cover";
 import { matchCard } from "./loadcard";
 import { type DailyResult, type DeathMark, type FeedLine, type GunSight, type MatchStats, type TitleDaily, createHud } from "./hud";
@@ -115,6 +116,7 @@ import {
   closeGunMount,
   closeGunTarget,
   coverOf,
+  coverShielded,
   specialReady,
   muzzle,
   snipeMount,
@@ -129,6 +131,8 @@ import {
   updateMissileLock,
   warmMatch,
   wrapAngle,
+  wallLocal,
+  wallSpot,
 } from "./sim";
 import { base64ToBytes, bytesToBase64, decodeCheckpoint, encodeCheckpoint } from "./codec";
 import { CHASE_FAST, CHASE_FOV, CHASE_REST, CHASE_SWING, CHASE_TURN, HIT_FREEZE, HIT_STOP, HIT_STOP_BIG, Kick, LEAN_MAX, SURGE, type ShakeOffset, type Spring, TRAUMA_DECAY, chaseRun, chaseTurn, groundRush, shakeAt, springTo, surgeStep, wheelDust } from "./feel";
@@ -530,6 +534,10 @@ interface PlayerView {
   /** The Dozer Mammoth: how far its blade shield is up (0 to 1, sprung), each track's travel (m), and smoke owed. */
   bladeK?: number;
   bladeV?: number;
+  /** What hits have done to its wall (see bladeface.ts); and on a guest's phone, which isn't told, what's left of another's. */
+  bladeFace?: BladeFace;
+  bladeLeft?: number;
+  bladeMend?: number;
   /** The Mech Frog: its weight (springs) and pose, and the swing (n 2 is the spinning smash) or bash under way. */
   mech?: { body: MechBody; pose: MechPose };
   /** The Dash Panther: what its rider and its wheels are in the middle of, and whether it was hovering last frame. */
@@ -1247,6 +1255,7 @@ function swapPlayerView(id: number): void {
   scene.remove(old.ring);
   if (old.aura) scene.remove(old.aura);
   if (old.dome) scene.remove(old.dome);
+  old.bladeFace?.dispose();
   for (const m of old.mats) m.dispose();
   const laidBy = clearHangar(id);
   const next = makeView(modelOf(p), visTeam(p.team), id === mineId);
@@ -1456,6 +1465,10 @@ function warmShaders(): void {
     ring.lay(0, 0, 1, () => 0);
     warmers.add(ring.mesh, new THREE.Mesh(ring.mesh.geometry, aimPaint));
     warmers.add(new THREE.Mesh(guardGeo, guardMat));
+    // The marks hits leave on a Mammoth's raised blade.
+    const marks = new BladeFace().mesh;
+    marks.visible = true;
+    warmers.add(marks);
     // A medic's healing beam (instanced pieces) first shows mid match.
     warmers.add(buildHealBeam().group);
     // The name tags over animals and the impact star are sprites that first show mid match.
@@ -3898,6 +3911,10 @@ function handleEvents(silent = false): void {
         else if (!silent && match.players[e.by]?.team !== mt) hud.call("OUR RESPAWN FLAG FELL", TEAMS[1].light);
         break;
       case "block":
+        if (match.players[e.player]?.def.blade && e.dmg !== undefined) {
+          bladeBlocked(e, pan, near, silent);
+          break;
+        }
         if (near > 0.01) sfx.block(pan, near);
         fx.burst(e.x, e.y, e.z, ["#7fd8ff", "#ffffff", "#ffd166"], 12, 5, 8, 0.18);
         if (mine) hud.call("BLOCKED!", "#7fd8ff");
@@ -3912,7 +3929,24 @@ function handleEvents(silent = false): void {
           sfx.block(pan, near);
           sfx.bash(pan, near * 0.7);
         }
-        fx.burst(e.x, e.y, e.z, match.players[e.player]?.def.leapForm ? GUARD_BITS : ["#f2b42c", "#c9ced8", "#5a5370", "#ffffff"], 26, 7, 14, 0.24);
+        fx.burst(e.x, e.y, e.z, match.players[e.player]?.def.leapForm ? GUARD_BITS : BLADE_BITS, 26, 7, 14, 0.24);
+        if (match.players[e.player]?.def.blade) {
+          // All along it, not only in the middle.
+          const w = match.players[e.player];
+          for (const side of [-2.4, 2.4]) {
+            const [x, z] = wallSpot(w, 0, side);
+            fx.burst(x, e.y, z, BLADE_BITS, 18, 7, 14, 0.24);
+          }
+          const v = views[e.player];
+          if (v) {
+            v.bladeLeft = 0;
+            v.bladeMend = tune.bladeRegen;
+          }
+          if (!mine && !silent && inCoverOf === e.player) {
+            hud.call("SHIELD DOWN!", "#ff9f1c");
+            shake = Math.max(shake, 0.15);
+          }
+        }
         if (mine) {
           hud.call(myPlayer().def.leapForm ? "SHIELD DOWN!" : "BLADE BROKEN!", "#ff9f1c");
           shake = Math.max(shake, 0.2);
@@ -4314,6 +4348,7 @@ function syncViews(t: number, dt: number): void {
   coverList.length = 0;
   const meNow = match.players[mineId];
   const myCover = meNow ? coverOf(match, meNow) : null;
+  inCoverOf = myCover ? myCover.id : -1;
   for (const p of match.players) {
     if (views[p.id] && views[p.id].animal !== modelOf(p)) swapPlayerView(p.id);
     const v = views[p.id];
@@ -4369,7 +4404,7 @@ function syncViews(t: number, dt: number): void {
     // A broken-down ride waiting for a medic is drawn in its kind's batch like
     // any other (its tilt is in its body's pose), unless it's one of the nearest:
     // a crowd of them round a flag each cost a full rig's dozen draws.
-    const full = tumbling || p.id === mineId || veiled > 0 || dist <= nearReach || ((p.carrying >= 0 || p.liftBy >= 0) && dist < LOD_RANGE) || tags.has(p.id);
+    const full = tumbling || p.id === mineId || veiled > 0 || dist <= nearReach || ((p.carrying >= 0 || p.liftBy >= 0 || p.bladeOn) && dist < LOD_RANGE) || tags.has(p.id);
     // (A ship is too big for a stand-in till it's a long way off.)
     const token = !full && dist > (p.def.ship ? SHIP_DRAWN : TOKEN_RANGE) && p.carrying < 0;
     v.shown = !far;
@@ -4380,7 +4415,8 @@ function syncViews(t: number, dt: number): void {
     if (v.veil && v.hat) v.hat.visible = veiled < 0.5;
     if (v.veil && tags.has(p.id)) tags.get(p.id)!.visible = !unseen;
     // Shield bubble or Star glow while one runs.
-    const powered = p.shieldT > 0 || p.starT > 0;
+    // (Or the slide into cover, with a teammate's wall already taking its hits.)
+    const powered = p.shieldT > 0 || p.starT > 0 || coverShielded(match, p);
     if (powered && !v.aura) {
       v.aura = new THREE.Mesh(shieldGeo, shieldMat);
       scene.add(v.aura);
@@ -4391,7 +4427,7 @@ function syncViews(t: number, dt: number): void {
         v.aura.material = p.starT > 0 ? starMat : shieldMat;
         const wide = p.def.ship ? 3.3 : p.craft === JETS ? 1.7 : 1;
         v.aura.position.set(p.x, p.y + 1.1, p.z);
-        const blink = Math.min(p.shieldT, p.starT > 0 ? p.starT : Infinity) < 1.5 && Math.sin(t * 30) > 0;
+        const blink = (p.shieldT > 0 || p.starT > 0) && Math.min(p.shieldT, p.starT > 0 ? p.starT : Infinity) < 1.5 && Math.sin(t * 30) > 0;
         v.aura.scale.setScalar(blink ? 0.01 : wide * (1 + Math.sin(t * 8 + p.id) * 0.05));
       }
     }
@@ -5571,6 +5607,56 @@ const DUST_PALE = new THREE.Color(0xeee2c8);
 const TRACK_HALF = 0.8;
 /** How far the blade's arms swing up (radians) with the wall up. */
 const BLADE_LIFT = -0.06;
+/** Yellow paint, steel and dark bits: what comes off a blade. */
+const BLADE_BITS = ["#f2b42c", "#c9ced8", "#5a5370", "#ffffff"];
+/** The dozer whose raised blade you're in cover behind, or -1; and when you last heard a hit on it, or on yours, called out. */
+let inCoverOf = -1;
+let blockCalledAt = -9;
+
+/**
+ * Something stops on a Mammoth's raised blade: the spot it hit flares on the wall itself and the wall is knocked back
+ * (see bladeface.ts), with sparks off it and a clang, bigger the more it cost. Whoever it was for hears that it was
+ * blocked: the driver, you in cover behind it or sliding in, and the one who fired.
+ */
+function bladeBlocked(e: Extract<SimEvent, { kind: "block" }>, pan: number, near: number, silent: boolean): void {
+  const w = match.players[e.player];
+  const v = views[e.player];
+  const mineId = myId();
+  const cost = e.dmg ?? 0;
+  const power = cost <= 0 ? 0 : Math.min(1, 0.3 + cost * 0.35);
+  if (near > 0.01) sfx.clang(pan, near, power);
+  const [ahead, side] = wallLocal(w, e.x, e.z);
+  // Sliding in, it's out on the rider that the hit lands, and the wall takes it.
+  const away = Math.abs(ahead) > 0.8;
+  if (v?.rig.blade) {
+    v.bladeFace ??= new BladeFace();
+    if (!v.bladeFace.mesh.parent) v.rig.blade.add(v.bladeFace.mesh);
+    v.bladeFace.hit(away ? Math.max(-3, Math.min(3, side)) : side, away ? 1.1 : e.y - w.y - 0.62, power);
+    v.bladeLeft = Math.max(0, (v.bladeLeft ?? tune.bladeHp) - cost);
+    v.bladeMend = tune.bladeRegen;
+  }
+  const fx0 = Math.sin(w.heading);
+  const fz0 = Math.cos(w.heading);
+  if (power > 0) {
+    fx.hit(e.x, e.y, e.z, fx0, fz0, "#ffd166", power > 0.85);
+    fx.burst(e.x + fx0 * 0.15, e.y, e.z + fz0 * 0.15, BLADE_BITS, power > 0.85 ? 12 : 7, 5, 9, 0.13);
+  } else fx.burst(e.x + fx0 * 0.15, e.y, e.z + fz0 * 0.15, ["#ffffff", "#ffd166"], 3, 5, 9, 0.1);
+  if (silent) return;
+  // One call at a time under a stream of small rounds.
+  const since = match.time - blockCalledAt;
+  const quiet = since >= 0 && since < (power > 0 ? 0.35 : 1.2);
+  if (e.player === mineId || e.target === mineId || inCoverOf === e.player) {
+    if (!quiet) {
+      hud.call("BLOCKED!", "#7fd8ff");
+      blockCalledAt = match.time;
+    }
+    if (power > 0) buzz(e.player === mineId || e.target === mineId ? 18 : 10);
+    if (e.player === mineId && power > 0) shake = Math.max(shake, 0.05 + 0.1 * power);
+  } else if (e.by === mineId && !quiet) {
+    floatAt(e.x, e.y + 0.7, e.z, "BLOCKED", "#bfe9ff", "hit");
+    blockCalledAt = match.time;
+  }
+}
 /** The bash: how long the blade's ram takes (sim sets bashT to this), and how far it punches out (m). */
 const BASH_TIME = 0.35;
 const BASH_REACH = 0.6;
@@ -5606,9 +5692,12 @@ function dozer(v: PlayerView, p: Match["players"][number], t: number, dt: number
   // The bash: the blade slams out fast, holds a beat at full reach and draws back.
   const u = p.bashT > 0 ? 1 - Math.min(1, p.bashT / BASH_TIME) : 1;
   const ram = u < 0.3 ? 1 - (1 - u / 0.3) ** 3 : u < 0.5 ? 1 : 1 - smooth(0.5, 1, u);
+  const face = v.bladeFace;
   if (r.blade) {
     r.blade.rotation.x = BLADE_LIFT * Math.max(0, k) - ram * 0.12;
-    r.blade.position.z = 0.3 + ram * BASH_REACH;
+    // Hits knock the wall back, and round on its arms when they're out toward one end.
+    r.blade.rotation.y = face ? face.twist : 0;
+    r.blade.position.z = 0.3 + ram * BASH_REACH + (face ? face.push : 0);
   }
   // The wall: the center panel slides up out of the blade first, then the wings telescope out sideways and up.
   const up = Math.max(0, k);
@@ -5621,9 +5710,26 @@ function dozer(v: PlayerView, p: Match["players"][number], t: number, dt: number
     w.visible = out > 0.01;
     w.scale.set(Math.max(0.01, out), Math.max(0.01, 0.3 + 0.7 * Math.min(1, up / 0.8)), 1);
   }
+  // Its marks, and the bar for what it can still take.
+  if (up > 0.3 && !v.bladeFace && r.blade) {
+    v.bladeFace = new BladeFace();
+    r.blade.add(v.bladeFace.mesh);
+  }
+  if ((v.bladeMend ?? 0) > 0) {
+    v.bladeMend! -= dt;
+    if (v.bladeMend! <= 0) {
+      v.bladeLeft = tune.bladeHp;
+      v.bladeFace?.clear();
+    }
+  }
+  if (v.bladeFace) {
+    const hearts = net?.role === "guest" && p.id !== myId() ? (v.bladeLeft ?? tune.bladeHp) : p.bladeHp;
+    const lit = Math.max(0.12, Math.min(1, (dustLight.r + dustLight.g + dustLight.b) / 3));
+    v.bladeFace.update(dt, Math.min(1, up), out, Math.max(0, Math.min(1, hearts / tune.bladeHp)), tune.bladeHp, lit);
+  }
   // The whole dozer lurches into the ram, nose down.
   r.body.rotation.x += ram * 0.1;
-  r.body.position.z = ram * 0.22;
+  r.body.position.z = ram * 0.22 + (v.bladeFace ? v.bladeFace.push * 0.35 : 0);
   // Heavy: a third of the lean into turns, and an engine's shiver when it idles (more with the blade working).
   r.body.rotation.z *= 0.35;
   const idle = 1 - Math.min(1, Math.abs(p.speed) / 3);

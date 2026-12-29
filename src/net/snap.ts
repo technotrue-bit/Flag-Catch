@@ -4,7 +4,7 @@
  * main, hud) render each player's own team as Blue and own homeland at the
  * bottom of the minimap purely in UI/camera space.
  */
-import { ANIMAL_IDS, isMedicAnimal } from "../animals";
+import { ANIMAL_IDS, flies, isMedicAnimal } from "../animals";
 import { craftDef, stowCraft } from "../carrier";
 import { ITEMS, type ItemKind, type Match, type Player, type StrykerPhase, type Team, setAnimal, tune, wallHp, wrapAngle } from "../sim";
 import { STEALTH, cloaked } from "../stealth";
@@ -117,7 +117,8 @@ export function playerBits(p: Player): number {
     (p.reviveT > 0 ? 512 : 0) |
     (p.crownBuffT > 0 ? 1024 : 0) |
     (p.glideDiveT > 0 ? 2048 : 0) |
-    (p.boostOn ? 4096 : 0) |
+    // A plane boosting; and on the ground, where nothing does, sliding into cover with a teammate's wall taking its hits.
+    (p.boostOn || (p.coverGoT > 0 && p.coverSafeT > 0) ? 4096 : 0) |
     // The Mammoth's blade or the Mech Frog's shield, up.
     (p.bladeOn || p.guardOn ? 8192 : 0) |
     (p.scopeT > 0 || p.snipeQueued ? 16384 : 0) |
@@ -502,7 +503,8 @@ export function applySnap(local: Match, a: Snap, b: Snap, k: number, skip = -1):
     p.reviveT = (bits & 512) !== 0 ? Math.max(p.reviveT, 0.25) : 0;
     p.crownBuffT = (bits & 1024) !== 0 ? Math.max(p.crownBuffT, 0.3) : 0;
     p.glideDiveT = (bits & 2048) !== 0 ? Math.max(p.glideDiveT, 0.3) : 0;
-    p.boostOn = (bits & 4096) !== 0;
+    p.boostOn = (bits & 4096) !== 0 && flies(p.def);
+    p.coverSafeT = (bits & 4096) !== 0 && !flies(p.def) ? Math.max(p.coverSafeT, STEP_SHOWN) : 0;
     p.bladeOn = (bits & 8192) !== 0 && !p.def.leapForm;
     p.guardOn = (bits & 8192) !== 0 && !!p.def.leapForm;
     // Tank Turtle: aiming, turret up, and a smoke screen laid where it stood when it first showed.
