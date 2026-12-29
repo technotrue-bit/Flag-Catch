@@ -311,6 +311,32 @@ describe("cover behind the Dozer Mammoth's raised blade", () => {
     expect(coverOf(m, mate)).toBe(mam);
   });
 
+  it("never slides anyone through lava to get there", () => {
+    const m = createMatch({ ...BASE_OPTS, world: "lava" });
+    const mam = m.players[0];
+    const mate = m.players.find((p) => p.team === mam.team && p !== mam)!;
+    setAnimal(mate, "lion");
+    for (const p of m.players) p.cpu = false;
+    let across = 0;
+    let dry = 0;
+    for (let x = -40; x <= 40; x += 4) {
+      for (let z = -40; z <= 40; z += 4) {
+        if (m.field.isWater(x, z) || m.field.isWater(x + 11, z)) continue;
+        placeDry(mam, x, z);
+        placeDry(mate, x + 11, z);
+        mam.bladeOn = true;
+        let lava = false;
+        for (let k = 0; k <= 22; k++) lava ||= m.field.isWater(x + k / 2, z);
+        const got = coverCallFor(m, mate) === mam;
+        if (lava && got) across++;
+        if (!lava && got) dry++;
+      }
+    }
+    expect(dry).toBeGreaterThan(10);
+    // (A lick of it too thin to matter may slip between the looks.)
+    expect(across).toBeLessThan(3);
+  });
+
   it("has room for four behind the wall, each in a spot of their own that it reaches past", () => {
     const m = createMatch({ ...BASE_OPTS, perTeam: 6 });
     const mam = m.players[0];

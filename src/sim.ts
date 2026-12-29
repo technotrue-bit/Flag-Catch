@@ -495,7 +495,7 @@ export const tune = {
    * A computer teammate's dozer comes to it with its blade down too: it raises it for you there and then (see cpuTank).
    */
   coverCall: 14,
-  coverGoTime: 4,
+  coverGoTime: 2.2,
   coverSlide: 24,
   coverSlideMost: 3,
   coverGuard: 1.4,
@@ -7372,6 +7372,13 @@ function rivalWithin(m: Match, p: Player, r: number): boolean {
   return false;
 }
 
+/** Whether there's lava (or, for a CPU that shuns it, water) on the way from `p` to `w`: no way to go sliding. */
+function wayWet(m: Match, p: Player, w: Player): boolean {
+  if (!m.field.lava && !(p.cpu && shunsWater(p.def))) return false;
+  for (let k = 1; k <= 6; k++) if (m.field.isWater(p.x + ((w.x - p.x) * k) / 6, p.z + ((w.z - p.z) * k) / 6)) return true;
+  return false;
+}
+
 /**
  * The teammate Mammoth COVER takes `p` behind, if any: the nearest within tune.coverCall with its blade up, or else the
  * nearest computer one that would raise it for them, while there are rivals about.
@@ -7385,9 +7392,9 @@ export function coverCallFor(m: Match, p: Player): Player | null {
   for (const w of m.players) {
     if (w === p || !w.def.blade || w.team !== p.team || w.out > 0) continue;
     const d = Math.hypot(w.x - p.x, w.z - p.z);
-    if (w.bladeOn) {
-      if (d < upD) [up, upD] = [w, d];
-    } else if (d < readyD && tankReady(w)) [ready, readyD] = [w, d];
+    if (d >= (w.bladeOn ? upD : readyD) || (!w.bladeOn && !tankReady(w)) || wayWet(m, p, w)) continue;
+    if (w.bladeOn) [up, upD] = [w, d];
+    else [ready, readyD] = [w, d];
   }
   if (up) return up;
   return ready && (rivalWithin(m, ready, COVER_THREAT) || rivalWithin(m, p, COVER_THREAT)) ? ready : null;
