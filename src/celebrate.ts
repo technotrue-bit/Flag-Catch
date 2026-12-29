@@ -17,7 +17,7 @@ export const PARTY_CALM = 0.4;
 const PARTY_DROP = 0.16;
 
 /** What goes off along the way; main.ts draws each (see partyCue). */
-export type PartyCue = "dust" | "slam" | "splash" | "tires" | "gold" | "goldrain" | "moon" | "hearts" | "bubbles" | "confetti" | "stacks" | "salute" | "pistols" | "flareL" | "flareR" | "spark" | "horn";
+export type PartyCue = "dust" | "slam" | "splash" | "tires" | "gold" | "goldrain" | "moon" | "hearts" | "bubbles" | "confetti" | "stacks" | "salute" | "pistols" | "flareL" | "flareR" | "spark" | "horn" | "clap" | "snow" | "powder";
 
 /** Where a celebration has everything, on top of how the ride sits and drives anyway. */
 export interface PartyPose {
@@ -52,13 +52,22 @@ export interface PartyPose {
   /** The Dash Panther up off its seat with its pistols in the air (0 to 1), and how far round they've twirled. */
   arms: number;
   twirl: number;
+  /**
+   * The Sled Penguin off its seat: how far up (m) and how far round (radians), how much the celebration has its flippers
+   * (0 to 1), how near together they are (0 out wide, 1 a clap), and how wide it's smiling (0 to 1).
+   */
+  leap: number;
+  whirl: number;
+  flippers: number;
+  clap: number;
+  grin: number;
   /** A jet's burners lit (0 to 1). */
   burn: number;
   /** The Mech Frog's joints. */
   robot: RobotPose;
 }
 
-const ZERO = { x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0, px: 0, py: 0, pz: 0, hx: 0, hy: 0, hz: 0, hup: 0, wings: 0, left: 0, right: 0, spin: 0, wag: 0, blade: 0, bay: 0, gun: 0, gunYaw: 0, arms: 0, twirl: 0, burn: 0 };
+const ZERO = { x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0, px: 0, py: 0, pz: 0, hx: 0, hy: 0, hz: 0, hup: 0, wings: 0, left: 0, right: 0, spin: 0, wag: 0, blade: 0, bay: 0, gun: 0, gunYaw: 0, arms: 0, twirl: 0, leap: 0, whirl: 0, flippers: 0, clap: 0, grin: 0, burn: 0 };
 export function partyPose(): PartyPose {
   return { ...ZERO, robot: new RobotPose() };
 }
@@ -103,6 +112,9 @@ const wings = (o: PartyPose, k: number, left: number, right = left): void => {
   o.right = right;
 };
 
+/** When (s) the Sled Penguin's flippers come together. */
+const CLAPS = [0.72, 1.02, 1.32, 1.62, 1.92, 2.42] as const;
+
 /** Every rider's own, by model: the 17 on the pick screen, and the Shark Carrier's ship and what flies off it. */
 export const CELEBRATIONS: Readonly<Record<string, Celebration>> = {
   // Up on its back wheels like the lion on a crest, and a roar at the sky.
@@ -122,26 +134,24 @@ export const CELEBRATIONS: Readonly<Record<string, Celebration>> = {
       o.y = 0.16 * settle(2.02, 0.5, 2, s);
     },
   },
-  // Side to side on its board with its flippers out, once round, and a bow.
+  // Up off the seat of its snowmobile, twice round in the air, clapping, with the biggest smile it has, and back down on it.
   penguin: {
-    name: "Waddle and Bow",
-    time: 2.9,
-    cues: [[1.72, "splash"], [2.1, "confetti"]],
+    name: "Clap and Spin",
+    time: 3,
+    cues: [[0.34, "powder"], ...CLAPS.slice(0, 5).map((at) => [at, "clap"] as const), [2.06, "snow"], [2.1, "confetti"], [CLAPS[5], "clap"]],
     pose(s, o) {
-      const k = hold(0, 0.15, 1.1, 1.25, s);
-      const step = Math.sin((s / 0.55) * TAU * 0.92);
-      o.rz = step * 0.3 * k;
-      o.x = step * 0.12 * k;
-      o.ry = -step * 0.22 * k + TAU * ease(1.2, 1.74, s);
-      o.y = Math.abs(step) * 0.1 * k + 0.75 * hop(1.2, 1.74, s);
-      o.hz = -step * 0.22 * k;
-      const bow = hold(1.95, 2.2, 2.5, 2.8, s);
-      o.rx = 0.16 * bow;
-      o.pz = 0.6 * bow;
-      o.hx = 0.75 * bow - 0.2 * hop(1.2, 1.74, s);
-      const out = hold(0, 0.15, 2.6, 2.85, s);
-      const flap = 0.55 * step * k;
-      wings(o, out, -1.05 - flap - 0.5 * hop(1.2, 1.74, s), -1.05 + flap - 0.5 * hop(1.2, 1.74, s));
+      // Down on its springs, and up; and down on them again as it lands.
+      o.y = -0.05 * hold(0.02, 0.24, 0.28, 0.36, s) + 0.13 * hop(0.34, 0.9, s) + 0.2 * settle(2.06, 0.6, 2, s);
+      o.rx = 0.06 * hold(0.05, 0.26, 0.3, 0.45, s) - 0.05 * hold(2.06, 2.14, 2.2, 2.5, s);
+      about(o, 0, 0, -0.4);
+      // (It hangs up there: it's having too good a time to come down.)
+      o.leap = 0.92 * (s < 1.2 ? 1 - (1 - ease(0.3, 1.0, s)) ** 1.6 : 1 - ease(1.55, 2.06, s) ** 1.5);
+      o.whirl = TAU * 2 * ease(0.42, 1.98, s);
+      o.flippers = hold(0.22, 0.5, 2.3, 2.75, s);
+      for (const at of CLAPS) o.clap = Math.max(o.clap, 1 - Math.min(1, Math.abs(s - at) / 0.13));
+      o.grin = hold(0, 0.2, 2.6, 2.95, s);
+      o.hz = Math.sin(s * 10) * 0.12 * hold(2.1, 2.25, 2.5, 2.8, s);
+      o.hx = -0.12 * hold(0.4, 0.7, 1.7, 2.0, s);
     },
   },
   // A crocodile's death roll, up in the air: over and over along its length, then three snaps of its jaws.
@@ -462,8 +472,8 @@ export function poseOf(p: Party, out: PartyPose): PartyPose {
   if (p.t < 0) return out;
   p.move.pose(Math.min(p.t, p.move.time), out);
   // Whole turns done are done: cut short, it goes back the short way.
-  for (const a of ["rx", "ry", "rz", "hx"] as const) out[a] = half(out[a]) * p.k;
-  for (const a of ["x", "y", "z", "hy", "hz", "hup", "wings", "spin", "wag", "blade", "bay", "gun", "arms", "burn"] as const) out[a] *= p.k;
+  for (const a of ["rx", "ry", "rz", "hx", "whirl"] as const) out[a] = half(out[a]) * p.k;
+  for (const a of ["x", "y", "z", "hy", "hz", "hup", "wings", "spin", "wag", "blade", "bay", "gun", "arms", "leap", "flippers", "clap", "grin", "burn"] as const) out[a] *= p.k;
   out.robot.k *= p.k;
   return out;
 }

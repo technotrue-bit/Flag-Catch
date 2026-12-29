@@ -84,6 +84,7 @@ import {
 import { type WorldDef, worldById } from "./worlds";
 import { type TerrainField, getTerrainField } from "./field";
 import { MOTO, cpuConvoy, cpuPistols, cpuRide, cpuSticks, freshMoto, isMoto, stepMoto, stepStuck } from "./moto";
+import { type Flake, type IcePatch, SLED, cpuSled, cpuSledRun, cpuSnowStop, freshSnow, isSled, rouse, sledConvoy, sledPatient, sledRounds, slipGrip, snowPace, stepCruise, stepFlakes, stepIces, stepOnIce, stepSled, stepSnowClocks, stepSnowball, throwSnowball } from "./sled";
 import { seaRoom } from "./searoom";
 import { PointGrid, SpatialGrid } from "./spatial";
 import { PLANS, type TeamBrain, newBrain, pickPlan, switchPlan } from "./plans";
@@ -863,7 +864,8 @@ export interface Input {
   special?: boolean;
   /**
    * With `special`, for the Mammoth: a tap, so the launcher fires just one grenade. Left out (a held press, or a CPU),
-   * it fires every grenade it has loaded at once.
+   * it fires every grenade it has loaded at once. (From a CPU Sled Penguin: a snowball for its own team to ride over,
+   * whoever is ahead.)
    */
   specialOne?: boolean;
   /** Pressed: deploy a Mini Rocket Tower in Conquest Control. */
@@ -1021,6 +1023,21 @@ export interface Player {
   liftT: number;
   liftCd: number;
   liftAsk: number;
+  /**
+   * Snow (see sled.ts). On anyone: seconds left going faster off their own team's ice, slower for having taken a rival's
+   * snowflake, and slipping; and whose ice they were on a moment ago (0 none, 1 their own team's, 2 a rival's).
+   */
+  rushT: number;
+  chillT: number;
+  slipT: number;
+  icy: 0 | 1 | 2;
+  /**
+   * The Sled Penguin: seconds before its guns go back inside (0: they're in), a shot still owed to a quick tap, and
+   * seconds of riding till it sheds a snowflake. (quietT is how long it has been out of any fight.)
+   */
+  gunsT: number;
+  gunsTap: boolean;
+  flakeT: number;
   /** Flyers: seconds until the bomb (the Glide Fish: its missiles) is loaded; below 0, how long it has sat ready. */
   bombCd: number;
   /** Knockouts in a row without being knocked out, the best run this match, and the run of quick ones (multi KO). */
@@ -1353,7 +1370,7 @@ export interface Firecracker {
   /** Axolotl heal cluster bomb (0.5 blast dmg + splits into 3 heal pickups). */
   healCluster?: boolean;
   /** Visual style hint for special projectiles. */
-  style?: "smg" | "pellet" | "shotgun" | "grenade" | "tower" | "minirocket" | "healbomb" | "tracer" | "jetmissile" | "sniper" | "heavy" | "net" | "groundmissile" | "bigshot" | "nuke" | "mortar" | "rigrocket" | "bomblet" | "rain";
+  style?: "smg" | "pellet" | "shotgun" | "grenade" | "tower" | "minirocket" | "healbomb" | "tracer" | "jetmissile" | "sniper" | "heavy" | "net" | "groundmissile" | "bigshot" | "nuke" | "mortar" | "rigrocket" | "bomblet" | "rain" | "snowball";
   /** How wide it bursts, where that differs from one to the next (the Stealth Eagle's line of bombs). */
   reach?: number;
   /**
@@ -1618,6 +1635,19 @@ export type SimEvent =
   /** `by`'s sticky bomb went on `player`; and it went off. */
   | { kind: "stick"; x: number; y: number; z: number; player: number; by: number }
   | { kind: "stickBoom"; x: number; y: number; z: number; player: number; by: number }
+  // The Sled Penguin (see sled.ts): its guns come up out of the hood; a pair of rounds from between their muzzles; the
+  // penguin tucks down over the bars; and its snowball, thrown, bursting into a patch of ice, or lost in lava.
+  | { kind: "sledOut"; x: number; y: number; z: number; player: number }
+  | { kind: "sledGun"; x: number; y: number; z: number; player: number }
+  | { kind: "sledTuck"; x: number; y: number; z: number; player: number }
+  | { kind: "snowball"; x: number; y: number; z: number; player: number }
+  | { kind: "ice"; x: number; y: number; z: number; player: number }
+  | { kind: "iceMelt"; x: number; y: number; z: number; player: number }
+  /** `player` comes onto ice: their own team's (off they go), or a rival's (their ride steps out). */
+  | { kind: "iceRush"; x: number; y: number; z: number; player: number }
+  | { kind: "iceSlip"; x: number; y: number; z: number; player: number }
+  /** `player` took one of `by`'s snowflakes: it healed them, or frosted them. */
+  | { kind: "flake"; x: number; y: number; z: number; player: number; by: number; heals: boolean }
   /** A Tank Turtle laid a smoke screen. */
   | { kind: "smoke"; x: number; y: number; z: number; player: number }
   /** A Tank Turtle's anti-air turret rose (up) or folded away after its last missile. */
@@ -1817,6 +1847,10 @@ export interface Match {
   craters: Crater[];
   /** Lines the Stealth Eagles' lasers have set burning on the ground. */
   burns: BurnLine[];
+  /** The Sled Penguins' patches of ice, and the healing snowflakes lying about (see sled.ts). */
+  ices: IcePatch[];
+  flakes: Flake[];
+  nextSnowId: number;
   nextCraterId: number;
   /** Carry a flag within this of your base center to bank it. */
   baseRadius: number;
@@ -2210,6 +2244,9 @@ export function createMatch(opts: MatchOptions): Match {
     strikeTeam: 0,
     craters: [],
     burns: [],
+    ices: [],
+    flakes: [],
+    nextSnowId: 0,
     nextCraterId: 0,
     baseRadius: map.baseRadius,
     hoardRate: (HOARD_RATE * 5) / Math.max(1, flagsPerTeam),
@@ -2488,6 +2525,13 @@ function makePlayer(id: number, team: Team, def: AnimalDef, cpu: boolean, x: num
     liftT: 0,
     liftCd: 0,
     liftAsk: 0,
+    rushT: 0,
+    chillT: 0,
+    slipT: 0,
+    icy: 0,
+    gunsT: 0,
+    gunsTap: false,
+    flakeT: 0,
     bombCd: 0,
     streak: 0,
     bestStreak: 0,
@@ -2730,6 +2774,7 @@ export function setAnimal(p: Player, animalId: string): void {
     p.swings = p.swingT = p.smashT = 0;
     p.hornCd = 0;
     freshMoto(p);
+    freshSnow(p);
     p.heat = 0;
     p.overheat = 0;
     p.bladeOn = p.guardOn = false;
@@ -2770,6 +2815,9 @@ export interface MatchState {
     weather?: WeatherState;
     craters?: Crater[];
     burns?: BurnLine[];
+    ices?: IcePatch[];
+    flakes?: Flake[];
+    nextSnowId?: number;
     nextCraterId?: number;
     controlFlags?: ControlFlag[];
     towers?: RocketTower[];
@@ -2818,6 +2866,9 @@ export function liveMatchState(m: Match): MatchState {
     weather,
     craters,
     burns,
+    ices,
+    flakes,
+    nextSnowId,
     nextCraterId,
     controlFlags,
     towers,
@@ -2864,6 +2915,9 @@ export function liveMatchState(m: Match): MatchState {
       weather,
       craters,
       burns,
+      ices,
+      flakes,
+      nextSnowId,
       nextCraterId,
       controlFlags,
       towers,
@@ -2922,6 +2976,9 @@ export function restoreMatch(m: Match, raw: unknown): boolean {
     weather,
     craters,
     burns,
+    ices,
+    flakes,
+    nextSnowId,
     nextCraterId,
     controlFlags,
     towers,
@@ -2948,6 +3005,9 @@ export function restoreMatch(m: Match, raw: unknown): boolean {
   if (weather) m.weather = weather;
   if (Array.isArray(craters)) m.craters = craters;
   if (Array.isArray(burns)) m.burns = burns;
+  m.ices = Array.isArray(ices) ? ices : [];
+  m.flakes = Array.isArray(flakes) ? flakes : [];
+  if (typeof nextSnowId === "number") m.nextSnowId = nextSnowId;
   if (typeof nextCraterId === "number") m.nextCraterId = nextCraterId;
   if (Array.isArray(controlFlags) && controlFlags.length === m.controlFlags.length) m.controlFlags = controlFlags;
   if (Array.isArray(towers)) m.towers = towers;
@@ -3041,6 +3101,8 @@ export function step(m: Match, human: Input, others?: (p: Player) => Input): voi
   stepDogfights(m, people, STEP);
   stepFires(m);
   stepBurns(m);
+  stepIces(m);
+  stepFlakes(m);
   stepMiniFish(m);
   stepHealFlags(m);
   stepHealPickups(m);
@@ -3174,7 +3236,7 @@ function speedFor(m: Match, p: Player): number {
   const revenge = p.revengeBuffT > 0 ? REVENGE_BURST_MULT : 1;
   const carrierSprint = p.carrierSprintT > 0 ? 1.42 : 1;
   const horde = m.mode === "horde" && p.team === 1 ? tune.hordeEnemySpeed : 1;
-  const quiet = (cloaked(p) ? STEALTH.cloakPace : 1) * (lifting(m, p) ? LIFT.pace : 1);
+  const quiet = (cloaked(p) ? STEALTH.cloakPace : 1) * (lifting(m, p) ? LIFT.pace : 1) * snowPace(p);
   const boost = (p.turboT > 0 ? tune.turboBoost : 1) * (p.starT > 0 ? tune.starBoost : 1) * hop * glideDive * crown * revenge * carrierSprint * horde * quiet;
   if (p.leaping && p.medium !== "water") return tune.leapSpeed * boost;
   if (p.medium === "air" || flies(p.def)) return p.def.airSpeed * boost;
@@ -3192,9 +3254,10 @@ export function predict(m: Match, p: Player, input: Input): boolean {
   muster(m);
   const kept = m.events.length;
   const fires = m.fires.length;
-  // A Tank Turtle's FIRE stays in: held, it brakes and turns slowly to aim, and the guess has to know. So does a
+  // A Tank Turtle's FIRE stays in: held, it brakes and turns slowly to aim, and the guess has to know. (So does a
+  // Sled Penguin's: held, it sits up from its tuck and slows.) So does a
   // flyer's: held on a rival flyer, it stays on them. And a ship's: held, it coasts to a stop while its gun aims.
-  const fire = p.def.weapon === "sniper" || p.def.ship || flies(p.def) ? input.fire : false;
+  const fire = p.def.weapon === "sniper" || p.def.ship || isSled(p) || flies(p.def) ? input.fire : false;
   movePlayer(m, p, { ...input, throwPressed: false, useItem: false, plant: false, fire, special: false, tower: false, bomb: false }, false);
   let jumped = false;
   for (let i = kept; i < m.events.length; i++) if (m.events[i].kind === "jump") jumped = true;
@@ -3233,6 +3296,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   p.turboT = Math.max(0, p.turboT - STEP);
   p.specialCd = Math.max(0, p.specialCd - STEP);
   p.buffT = Math.max(0, p.buffT - STEP);
+  stepSnowClocks(p);
   p.bashT = Math.max(0, p.bashT - STEP);
   p.morphT = Math.max(0, p.morphT - STEP);
   p.swingT = Math.max(0, p.swingT - STEP);
@@ -3305,6 +3369,8 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     stepGuard(m, p, !stunned && !!input.guard);
     if (p.guardOn) input = guardWalk(m, p, input);
   }
+  if (isSled(p)) stepCruise(m, p, input, stunned);
+  stepOnIce(m, p);
 
   // Steering: turn toward the pointed direction, throttle by how far you point. Backing up, the animal turns to face
   // away from the pointed direction and moves that way tail first; with nothing pointed it backs straight up.
@@ -3341,7 +3407,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     const stuntTurn = p.rollT > 0 ? 1.8 : p.loopT > 0 ? 1.65 : 1;
     // The Mech Frog, on its feet, plants one and swings round on it when it's to go back the way it came.
     const pivot = p.def.leapForm && !p.leaping && p.onSurface && p.medium !== "water" ? 1 + tune.pivotBoost * clamp((Math.abs(diff) - 1.1) / 0.9, 0, 1) : 1;
-    const maxTurn = p.def.turnRate * control * pivot * stuntTurn * coverBoost * STEP * (flies(p.def) ? 1 : 0.5 + 0.5 * mag) * (scoping ? tune.sniperAimTurn : 1);
+    const maxTurn = p.def.turnRate * control * pivot * stuntTurn * coverBoost * STEP * (flies(p.def) ? 1 : 0.5 + 0.5 * mag) * (scoping ? tune.sniperAimTurn : 1) * (p.icy === 2 ? SLED.slipTurn : 1);
     p.heading = wrapAngle(p.heading + clamp(diff, -maxTurn, maxTurn));
   }
   if (helped) {
@@ -3397,14 +3463,16 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
 
   const wantX = Math.sin(p.heading) * p.speed;
   const wantZ = Math.cos(p.heading) * p.speed;
+  const slips = slipGrip(p);
   if (heli) {
     // A helicopter's path swings round after its nose: attack helicopters grip noticeably tighter.
     const agile = p.def.weapon === "dualmg" ? tune.apacheAgile : 1;
     const grip = 1 - Math.exp(-tune.heliGrip * agile * STEP);
     p.sx += (wantX - p.sx) * grip;
     p.sz += (wantZ - p.sz) * grip;
-  } else if (onIce) {
-    const grip = 1 - Math.exp(-(p.def.iceGrip ?? tune.iceGrip) * STEP);
+  } else if (onIce || slips !== null) {
+    const hold = onIce ? (p.def.iceGrip ?? tune.iceGrip) : Infinity;
+    const grip = 1 - Math.exp(-Math.min(hold, slips ?? Infinity) * STEP);
     p.sx += (wantX - p.sx) * grip;
     p.sz += (wantZ - p.sz) * grip;
   } else {
@@ -3578,8 +3646,9 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   if (isMoto(p)) stepMoto(m, p, !!input.fire || input.throwPressed, !!input.guard, stunned, p.cpu ? (p.skill ?? m.tierSkills[p.team][p.mind.tier]) : undefined);
   if (p.def.closeGun) stepCloseGun(m, p, stunned);
   if (p.def.bigRig) stepRig(m, p, input, stunned);
+  if (isSled(p)) stepSled(m, p, input, stunned);
   // Primary weapon routing
-  if (!flyer && !stunned && !p.diving && p.def.weapon !== "sniper" && p.def.weapon !== "rigguns" && !isMoto(p) && (input.throwPressed || (p.def.weapon === "smg" && input.fire)) && p.throwCd <= 0) {
+  if (!flyer && !stunned && !p.diving && p.def.weapon !== "sniper" && p.def.weapon !== "rigguns" && !isMoto(p) && !isSled(p) && (input.throwPressed || (p.def.weapon === "smg" && input.fire)) && p.throwCd <= 0) {
     if (p.def.weapon === "bash") doMammothBash(m, p);
     else if (p.def.weapon === "sword") swingSword(m, p);
     else if (p.def.weapon === "shotgun") doLionShotgun(m, p);
@@ -3597,6 +3666,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     else if (p.def.ability === "aaturret") turretButton(m, p);
     else if (p.def.ability === "flares") deployFlares(m, p);
     else if (p.def.ability === "gunswap") swapGun(m, p);
+    else if (p.def.ability === "snowball") throwSnowball(m, p, input.specialOne);
   }
   // Apache Parrot auto-countermeasure: automatically fires flares & chaff when a missile tries to lock on or chase it.
   if (!stunned && p.def.ability === "flares" && p.specialCd <= 0 && p.flareT <= 0 && threatenedByMissile(m, p)) {
@@ -6616,6 +6686,10 @@ function stepFires(m: Match): void {
       if (stepRigRocket(m, f)) keep.push(f);
       continue;
     }
+    if (f.style === "snowball") {
+      if (stepSnowball(m, f)) keep.push(f);
+      continue;
+    }
     if (!f.skidding) {
       if (!f.confetti) f.vy -= tune.gravity * STEP;
       f.y += f.vy * STEP;
@@ -7040,6 +7114,7 @@ function stingAny(m: Match, f: Firecracker): boolean {
     }
     p.stings++;
     p.stingT = 2;
+    rouse(p);
     m.events.push({ kind: "sting", x: f.x, y: f.y, z: f.z, player: p.id, by: f.owner });
     const bomber = gatlingOnBomber(m, f.owner, p);
     if (p.stings >= (bomber ? STEALTH.gunBomberRounds : tune.confettiStings)) {
@@ -7388,6 +7463,7 @@ export function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number,
 
   p.hp = Math.max(0, Math.round((p.hp - dmg) * 2) / 2);
   if (p.def.weapon === "gatling") breakCloak(m, p);
+  rouse(p);
   if (p.craft <= 0) p.healCd = m.mode === "horde" && p.team === 0 ? tune.healTime * tune.hordeHealSlow : tune.healTime;
   const len = Math.hypot(dirX, dirZ) || 1;
   const t = p.def.toughness;
@@ -7671,6 +7747,7 @@ function respawn(m: Match, p: Player): void {
   p.morphT = 0;
   p.swings = p.swingT = p.smashT = 0;
   freshMoto(p);
+  freshSnow(p);
   p.smokeT = 0;
   p.healTarget = -1;
   p.healTick = 0;
@@ -9482,6 +9559,12 @@ function cpuInput(m: Match, p: Player): Input {
     // A Stealth Eagle with teammates in its talons takes them where they were going.
     const drop = cpuCourier(m, p, sk);
     if (drop) [gx, gz] = drop;
+    // A snowflake that would mend it, or its own team's ice on the way: by way of that.
+    const snow = cpuSnowStop(m, p, sk, gx, gz);
+    if (snow) {
+      [gx, gz] = snow;
+      if (p.hp < p.maxHp) p.foe = -1;
+    }
     const bridges = shunsWater(p.def) || (m.world.liquid === "lava" && p.def.cls !== "air");
     // Never aim past the edge of the world.
     const [cx, cz] = [clamp(gx, 3 - WORLD_HALF_X, WORLD_HALF_X - 3), clamp(gz, 3 - WORLD_HALF_Z, WORLD_HALF_Z - 3)];
@@ -9729,6 +9812,8 @@ function cpuInput(m: Match, p: Player): Input {
     throttle = fd < tune.slashRange * 0.6 ? 0.2 : sk.pace;
   } else if (foe && isMoto(p) && foe.team !== p.team && foe.out <= 0 && !covered) {
     ({ dx, dz, throttle } = cpuRide(m, p, foe, sk));
+  } else if (foe && isSled(p) && foe.team !== p.team && foe.out <= 0 && !covered) {
+    ({ dx, dz, throttle } = cpuSledRun(p, foe, sk));
   } else if (foe && foe.team !== p.team && foe.out <= 0 && p.def.bigRig && !holdWaterEdge && rigCharges(p, foe)) {
     // The truck with its bash loaded goes straight at them.
     const fd = Math.hypot(foe.x - p.x, foe.z - p.z) || 1;
@@ -10073,7 +10158,10 @@ function cpuInput(m: Match, p: Player): Input {
     }
   }
   let horn = false;
-  if (p.def.bigRig) {
+  /** Its snowball is for its own team to ride over, whoever's ahead. */
+  let own: boolean | undefined;
+  if (isSled(p)) ({ fire, special, own } = cpuSled(m, p, sk));
+  else if (p.def.bigRig) {
     if (!p.diving) ({ fire, special, bomb, horn } = cpuRig(m, p, sk));
   } else if (isMoto(p)) fire = !p.diving && cpuPistols(m, p);
   else if (!flyer && !p.diving && p.def.weapon !== "sniper") {
@@ -10315,9 +10403,9 @@ function cpuInput(m: Match, p: Player): Input {
     );
   if (back) {
     // Backing up: point where to go tail first; the animal turns to face the other way, toward the rival.
-    return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, guard, bomb, useItem, plant, fire, special, tower, back, loop, aimPitch, carrierSprint, flagToss };
+    return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, guard, bomb, useItem, plant, fire, special, specialOne: own, tower, back, loop, aimPitch, carrierSprint, flagToss };
   }
-  return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, guard, bomb, useItem, plant, fire, special, tower, climb, roll, loop, boost, aimPitch, carrierSprint, flagToss };
+  return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, guard, bomb, useItem, plant, fire, special, specialOne: own, tower, climb, roll, loop, boost, aimPitch, carrierSprint, flagToss };
 }
 
 /**
@@ -11067,7 +11155,7 @@ function cpuWantsItem(m: Match, p: Player, goalDist: number): boolean {
     case "superjump": {
       // Leap channels and lakes on the way to the goal.
       const ahead = m.field.isWater(p.x + Math.sin(p.heading) * 6, p.z + Math.cos(p.heading) * 6);
-      return p.onSurface && p.medium === "land" && ahead && p.def.cls !== "water" && !p.def.hover;
+      return p.onSurface && p.medium === "land" && ahead && p.def.cls !== "water" && !p.def.hover && !p.def.skims;
     }
     case "lightning": {
       if (near(tune.lightningRadius) > 1) return true;
@@ -11120,6 +11208,7 @@ const FIT: Record<Style, Record<Job, number>> = {
   guardian: { raid: 2, hunt: 6, save: 8, escort: 9, guard: 10, support: 5 },
   bomber: { raid: 8, hunt: 7, save: 5, escort: 6, guard: 2, support: 8 },
   allrounder: { raid: 7, hunt: 7, save: 7, escort: 7, guard: 6, support: 7 },
+  support: { raid: 3, hunt: 4, save: 7, escort: 10, guard: 5, support: 10 },
 };
 
 interface Slot {
@@ -12477,6 +12566,15 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
     }
   }
 
+  // The Sled Penguin plays support: round and round a teammate who's hurt, shedding snowflakes for them, or else out in
+  // front of whoever is running a flag or off on a raid, laying ice and snowflakes in their way.
+  if (isSled(p) && !(m.mode === "horde" && p.team === 1)) {
+    const pat = sledPatient(m, p, 42 * s);
+    if (pat) add("tend", (pat.hp <= 1 ? 95 : pat.carrying >= 0 ? 93 : 86) - far(pat) * 1.1, ...sledRounds(p, pat));
+    const lane = sledConvoy(m, p, 48 * s);
+    if (lane) add("convoy", (lane[2] ? 92 : 73) - far({ x: lane[0], z: lane[1] }) * 0.8, lane[0], lane[1]);
+  }
+
   if (flyer) flyerRoles(m, p, sk, enemies, add, far, shared);
   // Swimmers look for rivals in reach of the water: in it, or on the shore within a throw of it.
   if (wetBias(m, p) > 0 && (job === "support" || m.mode === "deathmatch")) {
@@ -13308,7 +13406,7 @@ function fewCloser(m: Match, p: Player, o: { x: number; z: number }, max: number
 function aimPoint(p: Player, o: Player, sk: Skill): [number, number] {
   if (!sk.leads || p.def.weapon === "bash" || p.def.weapon === "sword") return [o.x, o.z];
   // Each has its own habit of leading a moving rival a bit too little or too much.
-  const t = (Math.hypot(o.x - p.x, o.z - p.z) / (isMoto(p) ? MOTO.speed : tune.throwSpeed)) * p.mind.leadBias;
+  const t = (Math.hypot(o.x - p.x, o.z - p.z) / (isMoto(p) ? MOTO.speed : isSled(p) ? SLED.gunSpeed : tune.throwSpeed)) * p.mind.leadBias;
   return [o.x + (Math.sin(o.heading) * o.speed + o.kx) * t, o.z + (Math.cos(o.heading) * o.speed + o.kz) * t];
 }
 

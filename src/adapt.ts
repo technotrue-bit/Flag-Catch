@@ -232,10 +232,10 @@ function whyLine(s: Stance, r: MatchRead): string {
 
 /** How well each job suits each stance. */
 const STYLE_FIT: Record<Stance, Record<Style, number>> = {
-  attack: { raider: 1, bomber: 0.7, allrounder: 0.6, hunter: 0.4, guardian: 0.1 },
-  defend: { guardian: 1, hunter: 0.65, allrounder: 0.5, bomber: 0.4, raider: 0.1 },
-  skirmish: { hunter: 1, bomber: 0.8, allrounder: 0.7, guardian: 0.5, raider: 0.3 },
-  support: { allrounder: 0.7, guardian: 0.6, hunter: 0.45, bomber: 0.35, raider: 0.3 },
+  attack: { raider: 1, bomber: 0.7, allrounder: 0.6, hunter: 0.4, guardian: 0.1, support: 0.35 },
+  defend: { guardian: 1, hunter: 0.65, allrounder: 0.5, bomber: 0.4, raider: 0.1, support: 0.55 },
+  skirmish: { hunter: 1, bomber: 0.8, allrounder: 0.7, guardian: 0.5, raider: 0.3, support: 0.6 },
+  support: { support: 1, allrounder: 0.7, guardian: 0.6, hunter: 0.45, bomber: 0.35, raider: 0.3 },
 };
 
 export interface RideChoice {

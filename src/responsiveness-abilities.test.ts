@@ -610,21 +610,21 @@ describe("Part B: Flag Pop v1.0 Update Note", () => {
     // Sea creature in Capture mode placed in water with a land objective exits onto dry land
     const exitMatch = createMatch({
       seed: 19,
-      humanAnimal: "penguin",
+      humanAnimal: "axolotl",
       perTeam: 5,
       duration: 300,
       flagsPerTeam: 1,
       mode: "capture",
       world: "home",
     });
-    const penguin = exitMatch.players[0];
-    penguin.cpu = true;
+    const axolotl = exitMatch.players[0];
+    axolotl.cpu = true;
     const [wx, wz] = findWaterPoint();
-    place(penguin, wx, wz);
+    place(axolotl, wx, wz);
     let reachedDryLand = false;
     for (let i = 0; i < Math.ceil(12 / STEP); i++) {
       step(exitMatch, NO_INPUT);
-      if (penguin.out <= 0 && !isWater(penguin.x, penguin.z)) {
+      if (axolotl.out <= 0 && !isWater(axolotl.x, axolotl.z)) {
         reachedDryLand = true;
         break;
       }

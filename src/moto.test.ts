@@ -77,7 +77,7 @@ describe("the Dash Panther's motorcycle", () => {
 
   it("hovers over water fast enough to keep up with the swimmers", () => {
     const swimmers = Object.values(ANIMALS).filter((d) => d.cls === "water" && !d.ship);
-    expect(swimmers.length).toBeGreaterThan(3);
+    expect(swimmers.length).toBeGreaterThan(2);
     const usual = swimmers.map((d) => d.waterSpeed).sort((a, b) => a - b)[Math.floor(swimmers.length / 2)];
     expect(ANIMALS.panther.waterSpeed).toBeGreaterThan(usual * 0.95);
     // Out on the water, side by side with one of them for a second and a half.

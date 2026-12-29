@@ -37,6 +37,9 @@ import { DustPuffs, DustRings, RingKind, SPIN_WRAP } from "./wash";
 import { WAKE_WRAP, Wakes } from "./wake";
 import { BASH_LOOK, MECH_STILL, MechBody, type MechPose, SLASH_TIME, SMASH_AT, SMASH_LOOK, mechPose, smashPath } from "./mechpose";
 import { MOTO, dualWielding, isMoto, pistolTargets } from "./moto";
+import { SLED, hunched, isSled } from "./sled";
+import { SledBody, sledPose } from "./sledpose";
+import { type FlakeSpot, type IceSpot, STRIP_WIDE, SnowFx } from "./snowfx";
 import { MotoBody, motoPose } from "./motopose";
 import { type SmokeCloud, SmokeScreens } from "./smoke";
 import { type CoverSpot, CoverPads } from "./cover";
@@ -421,6 +424,9 @@ const TRAIL_COLORS = TEAMS.map((t) => new THREE.Color(t.color).offsetHSL(0, 0.15
 const wakes = new Wakes(scene, new THREE.Color("#eaf9fb"));
 /** The scene's light on blown dust this frame (see World.light). */
 const dustLight = new THREE.Color(1, 1, 1);
+/** The same on snow, which stays whiter than dust under an orange sky; and what to color a puff (lit by dustLight) to come out so. */
+const snowLight = new THREE.Color(1, 1, 1);
+const snowPuff = new THREE.Color(1, 1, 1);
 /** Tank Turtle smoke screens (see smoke.ts). */
 const smokeScreens = new SmokeScreens(scene);
 const smokeList: SmokeCloud[] = [];
@@ -431,6 +437,10 @@ const coverList: CoverSpot[] = [];
 const COVER_HALF = tune.bladeWide / 2 + tune.coverSlack;
 /** The Dozer Mammoth's exhaust smoke (see dozerSmoke); made now so the shader warm-up covers it. */
 const exhaust = new Exhaust(scene);
+/** The Sled Penguins' ice, snowflakes and flying snow. */
+const snowFx = new SnowFx(scene);
+const iceList: IceSpot[] = [];
+const flakeList: FlakeSpot[] = [];
 /** The island the tracks were pressed into: a new one wipes them. */
 let tracksOn: World | null = null;
 const controls = createControls(document.body);
@@ -535,6 +545,20 @@ interface PlayerView {
   /** The Dash Panther: what its rider and its wheels are in the middle of, and whether it was hovering last frame. */
   moto?: MotoBody;
   hovering?: boolean;
+  /**
+   * The Sled Penguin: what it's in the middle of, seconds till its guns go in (counted here, so another phone's shows
+   * right too), whether they were out last frame, and where the strip of snow behind it has got to.
+   */
+  sled?: SledBody;
+  gunsT?: number;
+  gunsOut?: boolean;
+  snowAt?: [number, number, number];
+  /** Anyone: seconds left of a boost off their team's ice, and of a rival's frost, as shown; and the frost itself. */
+  rushT?: number;
+  chillT?: number;
+  frost?: THREE.Mesh;
+  /** What its paint glows on its own, kept while the frost pales it. */
+  frostPaint?: Map<THREE.MeshToonMaterial, THREE.Color>;
   /** Somebody's sticky bomb on it, and seconds to its light's next blink. */
   stuck?: THREE.Object3D;
   stuckBlink?: number;
@@ -868,6 +892,11 @@ const gatlingMats = ["#fff0a8", "#ffd23d", "#ffb02e", "#ff8a2e"].map((c) => new 
 const bellyMats = ["#ff5a2e", "#ff8a2e", "#ffd23d"].map((c) => new THREE.MeshBasicMaterial({ color: c }));
 // The Dash Panther's pistols': lime from one, pink from the other.
 const pistolMats = ["#d8ff5a", "#ff86bd"].map((c) => new THREE.MeshBasicMaterial({ color: c }));
+// From the Sled Penguin's guns: cold and pale.
+const sledMats = ["#dff8ff", "#7fe3ff"].map((c) => new THREE.MeshBasicMaterial({ color: c }));
+// Its snowball: packed by hand, so not quite round.
+const snowballMat = new THREE.MeshToonMaterial({ color: "#d3dfe8", emissive: "#8fb4cc", emissiveIntensity: 0.18 });
+const snowballGeo = new THREE.IcosahedronGeometry(0.34, 1);
 const bigShotMat = new THREE.MeshBasicMaterial({ vertexColors: true });
 // A white-hot round nose burning back to a thin red tail: down the scope you see it from right behind, end on, where a
 // box like the tracers' would be a square.
@@ -1147,6 +1176,9 @@ const trailAt = new THREE.Vector3();
 const slope = new THREE.Vector3();
 const mount = new THREE.Vector3();
 const WAKE = ["#ffffff", "#d8f6f7"];
+/** Bits of snow, and glints off ice. */
+const SNOW_BITS = ["#ffffff", "#eaf7ff", "#d3ecfb"];
+const ICE_BITS = ["#ffffff", "#bfeeff", "#7fdcff"];
 const EMBERS = ["#ffb347", "#ff7a2f"];
 // Animals beyond the fog are hidden, which matters with 128 of them.
 const DRAW_RANGE = 230;
@@ -1390,6 +1422,7 @@ function rebuildViews(): void {
     pk.dispose();
   }
   healPickupViews.clear();
+  snowFx.clear();
   for (const b of healBeams) b.group.visible = false;
   beamLinks.clear();
   hideOverheadTags();
@@ -1440,7 +1473,7 @@ let blankTex: THREE.DataTexture | null = null;
 function warmShaders(): void {
   if (!warmers) {
     warmers = new THREE.Group();
-    const mats = [fireMat, bombMat, grenadeMat, ...tracerMats, ...bellyMats, ...gatlingMats, ...pistolMats, sniperMat, heavyMat, bigShotMat, ...Object.values(nukeMats), ...Object.values(rigMats), netRopeMat, netRimMat, netWeightMat, smokeScreens.material, ...coverPads.materials, ...confettiMats, shieldMat, starMat, boltMat, warnMat, dizzyMat, haloMat, arrowMat];
+    const mats = [fireMat, bombMat, grenadeMat, ...tracerMats, ...bellyMats, ...gatlingMats, ...pistolMats, sniperMat, heavyMat, bigShotMat, ...Object.values(nukeMats), ...Object.values(rigMats), netRopeMat, netRimMat, netWeightMat, smokeScreens.material, ...coverPads.materials, ...snowFx.materials, snowballMat, ...sledMats, ...confettiMats, shieldMat, starMat, boltMat, warnMat, dizzyMat, haloMat, arrowMat];
     for (const m of mats) warmers.add(new THREE.Mesh(starGeo, m));
     // Missiles: each side's paint, glow and streak.
     for (const o of missileWarmers(missileGeo, MISSILE_LEN)) warmers.add(o);
@@ -1512,7 +1545,7 @@ function makeView(animal: string, team: number, me: boolean): PlayerView {
   const shade: ShadeUniform = { value: new THREE.Vector2(1, 1) };
   // The bomber's paint is so dark that the usual warmth turned it from gunmetal to gold, so it gets a fifth of it (as
   // do the Stealth Eagle's charcoal, the Shark Carrier's gray, the Big Rig Duck's armor and the Dash Panther's motorcycle).
-  const mats = ownShade(rig.root, shade, me ? (animal === "bat" || animal === "eagle" || animal === "bird" || animal === "panther" || FLEET_MODELS.has(animal) ? BOMBER_GLOW : ME_GLOW) : undefined);
+  const mats = ownShade(rig.root, shade, me ? (animal === "bat" || animal === "eagle" || animal === "bird" || animal === "panther" || animal === "penguin" || FLEET_MODELS.has(animal) ? BOMBER_GLOW : ME_GLOW) : undefined);
   const view: PlayerView = { rig, ring, animal, bank: 0, spin: 0, badge, squash: 0, cheer: 0, grounded: true, fallVy: 0, lastSpeed: 0, lean: 0, turn: 0, accel: 0, treads: new Float32Array((rig.wheels.length || (animal === "sharkheli" || (ANIMALS[animal] && isHeli(ANIMALS[animal])) ? 1 : 0)) * 3).fill(NaN), coat: rig.wheels.length ? new TireCoat([...rig.wheels, ...(rig.axles ?? [])], TIRE_COLOR) : null, casters, casting: false, key: `${animal}:${team}`, shown: true, shade, mats: [...mats] };
   if (me) {
     const halo = new THREE.Mesh(haloGeo, haloMat);
@@ -2511,7 +2544,7 @@ function floatAt(x: number, y: number, z: number, text: string, color: string, v
 /** What an animal does, or has done to it, that means it's in a fight. */
 const FIGHTS: ReadonlySet<string> = new Set([
   "throw", "spray", "netThrow", "netCatch", "sting", "hit", "pop", "zap", "block", "stunt", "use", "dive", "morph", "bash", "slash", "smash", "shieldBash", "rigGun", "ram", "tip", "rigRocket",
-  "grenade", "shotgun", "roar", "smg", "minigun", "dualMg", "groundMissile", "flares", "belly", "snipe", "nukeRun", "laserLock", "laser", "rain", "jetMissile", "sniper", "closeGun", "pistol", "stick",
+  "grenade", "shotgun", "roar", "smg", "minigun", "dualMg", "groundMissile", "flares", "belly", "snipe", "nukeRun", "laserLock", "laser", "rain", "jetMissile", "sniper", "closeGun", "pistol", "stick", "sledGun",
   "missiles", "mortar", "craft", "towerPlant",
 ]);
 /** When each player last celebrated, in match time. */
@@ -3279,6 +3312,84 @@ function handleEvents(silent = false): void {
         if (mine) {
           hud.call("KABOOM!", "#ffd166");
           blastView.start(e.x, e.y, e.z);
+        }
+        break;
+      }
+      case "sledOut":
+        if (views[e.player]) views[e.player].gunsT = SLED.gunStay;
+        break;
+      case "sledGun": {
+        // The Sled Penguin's guns: a flash at each muzzle, and both barrels kick back.
+        if (near > 0.01) sfx.sledGun(pan, mine ? 0.85 : near);
+        const v = views[e.player];
+        const by = match.players[e.player];
+        if (v?.rig.sled) (v.sled ??= new SledBody()).shot();
+        if (v) v.gunsT = SLED.gunStay;
+        if (by && (mine || near > 0.05)) {
+          for (const side of [-1, 1]) fx.muzzle(e.x + Math.cos(by.heading) * side * SLED.gunSide, e.y, e.z - Math.sin(by.heading) * side * SLED.gunSide, by.heading, 0.4);
+        }
+        if (mine) recoil(e.player, 0.16);
+        break;
+      }
+      case "sledTuck":
+        if (silent) break;
+        if (near > 0.01) sfx.sledTuck(pan, mine ? 1 : near * 0.8);
+        if (mine) buzz([12, 30, 12]);
+        if (dist < 45) {
+          const by = match.players[e.player];
+          const [s, c] = by ? [Math.sin(by.heading), Math.cos(by.heading)] : [0, 1];
+          for (let k = 0; k < 14; k++) snowFx.loose(e.x - s * 1.6, e.y + 0.5, e.z - c * 1.6, -s * (3 + Math.random() * 5) + (Math.random() - 0.5) * 5, 1.5 + Math.random() * 3, -c * (3 + Math.random() * 5) + (Math.random() - 0.5) * 5, 0.42, 1.1);
+        }
+        break;
+      case "snowball":
+        if (views[e.player]?.rig.sled) (views[e.player].sled ??= new SledBody()).toss();
+        if (near > 0.01) sfx.snowball(pan, mine ? 1 : near);
+        fx.burst(e.x, e.y, e.z, SNOW_BITS, 6, 2.5, 8, 0.15);
+        break;
+      case "ice":
+        if (near > 0.01) sfx.iceBurst(pan, near);
+        if (dist < 90) snowBurst(e.x, e.y, e.z, mine ? 1 : 0.7);
+        if (mine) buzz(35);
+        break;
+      case "iceMelt":
+        if (near > 0.01) sfx.iceMelt(pan, near);
+        fx.burst(e.x, e.y + 0.4, e.z, ["#ffffff", "#e8f8ff", "#ffb38a"], 16, 4, -2, 0.35);
+        if (mine) hud.call("MELTED! TRY DRY LAND", "#ff9f1c");
+        break;
+      case "iceRush": {
+        const v = views[e.player];
+        if (v) v.rushT = SLED.rushTime;
+        if (near > 0.01) sfx.iceRush(pan, mine ? 1 : near * 0.6);
+        if (dist < 60) fx.burst(e.x, e.y + 0.3, e.z, ICE_BITS, mine ? 16 : 9, 5, 6, 0.18);
+        if (mine) {
+          floatAt(e.x, e.y + 2.4, e.z, "+25% SPEED", "#8fe8ff", "points");
+          fovKick = Math.max(fovKick, 4);
+          buzz([15, 25, 15]);
+        }
+        break;
+      }
+      case "iceSlip":
+        if (near > 0.01) sfx.iceSlip(pan, mine ? 1 : near * 0.7);
+        if (dist < 60) fx.burst(e.x, e.y + 0.15, e.z, ICE_BITS, 10, 4.5, 9, 0.16);
+        if (mine && !silent) {
+          hud.call("SLIPPERY!", "#8fe8ff");
+          buzz(45);
+        }
+        break;
+      case "flake": {
+        const v = views[e.player];
+        if (near > 0.01 || mine) sfx.flake(e.heals, pan, mine ? 1 : near * 0.7);
+        fx.burst(e.x, e.y + 0.7, e.z, e.heals ? ["#5ef2b0", "#ffffff", "#bfeeff"] : ICE_BITS, 14, 5, 6, 0.18);
+        if (e.heals) {
+          if (mine) floatAt(e.x, e.y + 2.2, e.z, "+½ ♥", "#5ef2b0", "points");
+          else if (e.by === mineId) floatAt(e.x, e.y + 2.2, e.z, "HEALED ½ ♥", "#5ef2b0", "points");
+        } else {
+          if (v) v.chillT = SLED.chillTime;
+          if (mine) {
+            hud.call("FROSTED! SLOWED", "#8fe8ff");
+            hud.flash("rgba(143,232,255,.45)", 0.5);
+            buzz([30, 30, 30]);
+          } else if (e.by === mineId) floatAt(e.x, e.y + 2.2, e.z, "FROSTED!", "#8fe8ff", "points");
         }
         break;
       }
@@ -4311,6 +4422,10 @@ function syncViews(t: number, dt: number): void {
   driveGlow.begin(camera);
   smokeList.length = 0;
   coverPads.light.copy(dustLight);
+  const lit = Math.max(dustLight.r, dustLight.g, dustLight.b);
+  snowLight.copy(dustLight).lerp(sprayColor.setRGB(lit, lit, lit, THREE.LinearSRGBColorSpace), 0.65);
+  snowPuff.setRGB(snowLight.r / Math.max(0.05, dustLight.r), snowLight.g / Math.max(0.05, dustLight.g), snowLight.b / Math.max(0.05, dustLight.b), THREE.LinearSRGBColorSpace);
+  snowFx.light.copy(snowLight);
   coverList.length = 0;
   const meNow = match.players[mineId];
   const myCover = meNow ? coverOf(match, meNow) : null;
@@ -4498,6 +4613,7 @@ function syncViews(t: number, dt: number): void {
     } else if (r.wheels.length) {
       if (near && !brokenDown) wheelSpray(v, p, at, dist, dt);
       else v.treads.fill(NaN);
+      if (r.sled) sledSnow(v, p, at, dist, brokenDown, dt);
       if (r.exhaust && dist < 60 && !brokenDown && p.out <= 0) dozerSmoke(v, p, at, dist, dt);
     } else if (near && !brokenDown && !p.def.ship && p.onSurface && p.speed > 6 && p.y > WATER_Y - 0.3 && Math.random() < dt * p.speed * 1.4) {
       const bx = p.x - Math.sin(p.heading) * 1.1 + (Math.random() - 0.5) * 0.8;
@@ -4570,6 +4686,7 @@ function syncViews(t: number, dt: number): void {
   dustRings.end();
   smokeScreens.update(smokeList, camera);
   coverPads.update(coverList, surfaceHeight, dt);
+  snowFrame(t, dt);
   updateOverheadTags(cx, cz);
   updateNemesisBadges(cx, cz, t);
 
@@ -4899,6 +5016,8 @@ function syncViews(t: number, dt: number): void {
     const bomber = tracer && match.players[f.owner]?.def.weapon === "belly";
     const gatling = tracer && match.players[f.owner]?.def.weapon === "gatling";
     const rain = f.style === "rain";
+    // From the Sled Penguin's guns: cold ones.
+    const sledGun = tracer && match.players[f.owner]?.def.weapon === "sledguns";
     // From the Dash Panther's pistols: short bright slugs.
     const pistol = tracer && match.players[f.owner]?.def.weapon === "pistols";
     const jet = f.style === "jetmissile";
@@ -4917,6 +5036,8 @@ function syncViews(t: number, dt: number): void {
         mesh = buildRigRocket();
       } else if (f.style === "bomblet") {
         mesh = buildBomblet();
+      } else if (f.style === "snowball") {
+        mesh = new THREE.Mesh(snowballGeo, snowballMat);
       } else if (nuke) {
         mesh = buildNuke();
         if (!staged && f.vy > -12) sfx.nukeFall(0, 0.4 + 0.6 * distanceGain(Math.hypot(f.x - camera.position.x, f.z - camera.position.z)));
@@ -4940,6 +5061,8 @@ function syncViews(t: number, dt: number): void {
           ? new THREE.Mesh(tracerGeo, gatlingMats[f.id % gatlingMats.length])
           : truckGun
           ? new THREE.Mesh(tracerGeo, heavyMat)
+          : sledGun
+          ? new THREE.Mesh(tracerGeo, sledMats[f.id % sledMats.length])
           : pistol
           ? new THREE.Mesh(tracerGeo, pistolMats[f.id % pistolMats.length])
           : tracer
@@ -4955,7 +5078,7 @@ function syncViews(t: number, dt: number): void {
         if (sniper && !bomber) m.scale.set(0.45, 0.45, 1);
         if (heavy) m.scale.set(0.75, 0.75, 1);
         if (gatling) m.scale.set(0.62, 0.62, 1);
-        if (truckGun) m.scale.set(0.28, 0.28, 1);
+        if (truckGun || sledGun) m.scale.set(0.28, 0.28, 1);
         if (pistol) {
           m.scale.set(0.4, 0.4, 1);
           m.userData.life = f.life;
@@ -5017,6 +5140,13 @@ function syncViews(t: number, dt: number): void {
       }
       continue;
     }
+    if (f.style === "snowball") {
+      // Tumbling over as it goes, shedding powder.
+      mesh.rotation.set(t * 9, f.id, t * 5);
+      if (Math.random() < 0.85) fx.burst(f.x, f.y, f.z, SNOW_BITS, 1, 1, 3, 0.16);
+      if (Math.random() < 0.4) snowFx.loose(f.x, f.y, f.z, f.vx * 0.2, 0.4, f.vz * 0.2, 0.28, 0.7);
+      continue;
+    }
     if (f.style === "bomblet") {
       // Tipped the way it's thrown, tumbling a little, on a thread of smoke.
       mesh.rotation.set(f.vz * 0.05, t * 9 + f.id, -f.vx * 0.05);
@@ -5060,9 +5190,9 @@ function syncViews(t: number, dt: number): void {
       if (tracer) {
         // A streak as long as the round goes in a tenth of a second, so the stream reads as lines of fire.
         // (No longer than it has flown, so a fresh one doesn't poke back through the jet.)
-        const flown = (bigShot || (sniper && bomber) ? tune.snipeLife : sniper ? tune.sniperLife : heavy ? HEAVY_LIFE : truckGun ? RIG.gunLife : bomber ? tune.bellyLife : gatling ? STEALTH.gunLife : pistol ? (mesh.userData.life as number) + 0.02 : tune.minigunLife) - f.life;
+        const flown = (bigShot || (sniper && bomber) ? tune.snipeLife : sniper ? tune.sniperLife : heavy ? HEAVY_LIFE : truckGun ? RIG.gunLife : sledGun ? SLED.gunLife : bomber ? tune.bellyLife : gatling ? STEALTH.gunLife : pistol ? (mesh.userData.life as number) + 0.02 : tune.minigunLife) - f.life;
         const shell = bigShot || (sniper && bomber);
-        mesh.scale.z = Math.max(0.3, Math.min(bigShot ? 13 : sniper ? 9 : heavy ? 2.2 : gatling || truckGun ? 2.6 : pistol ? 1.9 : 6, Math.hypot(f.vx, f.vy, f.vz) * Math.min(heavy ? 0.05 : bigShot ? 0.16 : 0.1, flown)));
+        mesh.scale.z = Math.max(0.3, Math.min(bigShot ? 13 : sniper ? 9 : heavy ? 2.2 : gatling || truckGun || sledGun ? 2.6 : pistol ? 1.9 : 6, Math.hypot(f.vx, f.vy, f.vz) * Math.min(heavy ? 0.05 : bigShot ? 0.16 : 0.1, flown)));
         // A side gun's shell is a burning thing you can follow all the way down: never less than a few pixels across.
         if (shell) {
           const wide = bigShot ? 1.7 : 1.15;
@@ -5735,6 +5865,157 @@ function motorcycle(v: PlayerView, p: Match["players"][number], t: number, dt: n
   if (body.fold.x > 0.05) for (const w of v.rig.wheels) w.rotation.x += body.fold.x * 16 * dt;
 }
 
+/** The Sled Penguin on its snowmobile: tucked down or sat up swaying, its guns out of the hood or in it (see sledpose.ts). */
+function snowmobile(v: PlayerView, p: Match["players"][number], turn: number, t: number, dt: number): void {
+  const body = (v.sled ??= new SledBody());
+  const up = p.out <= 0;
+  v.gunsT = Math.max(0, (v.gunsT ?? 0) - dt);
+  const guns = up && (v.gunsT > 0 || p.gunsT > 0);
+  if (guns !== !!v.gunsOut) {
+    v.gunsOut = guns;
+    const near = distanceGain(Math.hypot(p.x - camera.position.x, p.z - camera.position.z));
+    if (phase === "play" && up && near > 0.03) sfx.sledGuns(guns, 0, v.me ? 1 : near);
+  }
+  const on = v.party ? partyAt : null;
+  body.leap = on ? on.leap : 0;
+  body.whirl = on ? on.whirl : 0;
+  body.arms = on ? on.flippers : 0;
+  body.clap = on ? on.clap : 0;
+  body.joy = on ? on.grin : 0;
+  body.step({
+    heading: p.heading,
+    speed: p.speed,
+    turn: on ? 0 : turn,
+    hunch: !on && phase === "play" && hunched(p) && Math.abs(p.speed) > 3,
+    guns,
+    air: !p.onSurface,
+    busy: guns || (v.peace ?? 9) < 2.5 || p.carrying >= 0,
+    limp: !up || p.stun > 0,
+    music: music.beat,
+  }, dt);
+  sledPose(v.rig, body, t);
+  // Too hot, the guns steam.
+  if (p.overheat > 0 && up && Math.random() < dt * 14) {
+    const side = Math.random() < 0.5 ? -SLED.gunSide : SLED.gunSide;
+    const [s, c] = [Math.sin(p.heading), Math.cos(p.heading)];
+    exhaust.puff(p.x + s * SLED.gunAhead + c * side, p.y + SLED.gunUp + 0.1, p.z + c * SLED.gunAhead - s * side, 0, 1.2, 0, 0.1);
+  }
+}
+
+/** Snow thrown up and out of a bursting snowball at (x, y, z). */
+function snowBurst(x: number, y: number, z: number, k: number): void {
+  fx.burst(x, y + 0.3, z, SNOW_BITS, Math.round(26 * k), 8, 15, 0.26);
+  const R = SLED.iceRadius;
+  for (let i = 0; i < 18 * k; i++) {
+    const a = (i / 18 / k) * Math.PI * 2;
+    puffColor.set(i % 3 ? "#ffffff" : "#d6f2ff").multiply(snowPuff);
+    dustPuffs.add(x + Math.cos(a) * 0.7, y + 0.2, z + Math.sin(a) * 0.7, Math.cos(a) * R * 1.5, 0.9, Math.sin(a) * R * 1.5, 0.8, 2.1, 0.75, 0.75, puffColor);
+    snowFx.loose(x, y + 0.5, z, Math.cos(a) * R, 3 + Math.random() * 4, Math.sin(a) * R, 0.4, 1.5);
+  }
+}
+
+/**
+ * The snow a snowmobile throws up: a strip of it laid on the ground behind and powder off the track, whatever it rides
+ * over; and tucked down at a run, a rooster tail with snowflakes streaming out of the back of it.
+ */
+function sledSnow(v: PlayerView, p: Match["players"][number], at: { x: number; y: number; z: number; h: number }, dist: number, brokenDown: boolean, dt: number): void {
+  const pace = Math.min(1.3, Math.abs(p.speed) / p.def.landSpeed);
+  const wet = p.medium === "water";
+  if (brokenDown || p.out > 0 || dist > 70 || pace < 0.15 || !p.onSurface || (wet && match.world.liquid === "lava")) {
+    v.snowAt = undefined;
+    return;
+  }
+  const flat = hunched(p);
+  const [s, c] = [Math.sin(at.h), Math.cos(at.h)];
+  const [bx, bz] = [at.x - s * 1.55, at.z - c * 1.55];
+  const by = surfaceHeight(bx, bz);
+  // The strip: on the ground only (snow doesn't lie on water).
+  if (!wet && flat) {
+    const was = v.snowAt;
+    const far = was ? Math.hypot(bx - was[0], bz - was[2]) : 0;
+    if (!was || far > 4) v.snowAt = [bx, by, bz];
+    else if (far > 0.8) {
+      snowFx.lay(was[0], was[1], was[2], bx, by, bz, STRIP_WIDE);
+      v.snowAt = [bx, by, bz];
+    }
+  } else v.snowAt = undefined;
+  const near = fx.amount * Math.max(0, 1 - dist / 70);
+  const some = (rate: number) => {
+    const want = rate * near * dt;
+    return Math.floor(want) + (Math.random() < want % 1 ? 1 : 0);
+  };
+  // Powder off the track.
+  for (let n = some((flat ? 34 : 9) * pace * (1 - dustPuffs.load * 0.7)); n > 0; n--) {
+    const side = (Math.random() - 0.5) * 0.9;
+    puffColor.copy(snowPuff).multiplyScalar(0.94 + Math.random() * 0.06);
+    dustPuffs.add(bx + c * side, by + 0.18, bz - s * side, p.sx * 0.35 + c * side * 2.4, 0.9 + Math.random() * (flat ? 1.7 : 0.8), p.sz * 0.35 - s * side * 2.4, 0.45, flat ? 1.9 : 1.2, 0.6 + Math.random() * 0.45, flat ? 0.72 : 0.5, puffColor);
+  }
+  if (!flat) return;
+  // A rooster tail of clumps, and snowflakes streaming out behind.
+  for (let n = some(64 * pace * (1 - fx.load * 0.8)); n > 0; n--) {
+    const side = (Math.random() - 0.5) * 0.7;
+    sprayColor.copy(snowLight).multiplyScalar(0.92 + Math.random() * 0.08);
+    fx.spray(bx + c * side, by + 0.25, bz - s * side, p.sx * 0.22 + c * side * 3, 3.4 + Math.random() * 2.6, p.sz * 0.22 - s * side * 3, 0.7, sprayColor, 0.095, 11, 0.9, 0.7, by - 0.2);
+  }
+  for (let n = some(26 * pace); n > 0; n--) {
+    const side = (Math.random() - 0.5) * 1.5;
+    snowFx.loose(bx + c * side * 0.5, by + 0.5 + Math.random() * 1.1, bz - s * side * 0.5, p.sx * 0.3 + c * side * 1.8, 1.4 + Math.random() * 2.2, p.sz * 0.3 - s * side * 1.8, 0.31, 1.25);
+  }
+}
+
+/** What frost adds to a rider's paint. */
+const FROST_PALE = new THREE.Color("#9fd8ff");
+
+/** Somebody on their own team's ice, or off it with its speed on them, sheds glints; a rival frosted by a snowflake is crusted in ice. */
+function frosted(v: PlayerView, p: Match["players"][number], t: number, dt: number): void {
+  v.rushT = p.out > 0 ? 0 : Math.max(0, (v.rushT ?? 0) - dt, p.rushT);
+  v.chillT = p.out > 0 ? 0 : Math.max(0, (v.chillT ?? 0) - dt, p.chillT);
+  if (v.rushT > 0 && Math.abs(p.speed) > 3) {
+    if (Math.random() < dt * 26) fx.burst(p.x - Math.sin(p.heading) * 0.8, p.y + 0.35, p.z - Math.cos(p.heading) * 0.8, ICE_BITS, 1, 1.6, 2, 0.16);
+    if (Math.random() < dt * 7) snowFx.loose(p.x, p.y + 0.6 + Math.random(), p.z, p.sx * 0.4, 1, p.sz * 0.4, 0.26, 0.8);
+  }
+  const cold = v.chillT > 0;
+  if (!cold && !v.frost) return;
+  if (!v.frost) {
+    v.frost = snowFx.frost(v.rig.size);
+    v.frost.userData.k = 0;
+    v.rig.body.add(v.frost);
+  }
+  const f = v.frost;
+  const k = (f.userData.k = Math.max(0, Math.min(1, (f.userData.k as number) + (cold ? dt * 7 : -dt * 3))));
+  if (k <= 0) {
+    f.removeFromParent();
+    v.frost = undefined;
+    v.frostPaint?.forEach((was, mat) => mat.emissive.copy(was));
+    v.frostPaint = undefined;
+    return;
+  }
+  const paint = (v.frostPaint ??= new Map(v.mats.filter((m): m is THREE.MeshToonMaterial => m instanceof THREE.MeshToonMaterial).map((m) => [m, m.emissive.clone()])));
+  paint.forEach((was, mat) => {
+    const add = (0.24 * k) / Math.max(0.02, mat.emissiveIntensity);
+    mat.emissive.setRGB(was.r + FROST_PALE.r * snowLight.r * add, was.g + FROST_PALE.g * snowLight.g * add, was.b + FROST_PALE.b * snowLight.b * add, THREE.LinearSRGBColorSpace);
+  });
+  f.scale.y = Math.max(0.01, (f.userData.full as number) * k * (1 + 0.04 * Math.sin(t * 23)));
+  if (Math.random() < dt * 16 * k) snowFx.loose(p.x + (Math.random() - 0.5) * 1.4, p.y + 0.6 + Math.random() * 1.2, p.z + (Math.random() - 0.5) * 1.4, p.sx * 0.3, 0.6, p.sz * 0.3, 0.24, 0.8);
+  if (Math.random() < dt * 9 * k) {
+    puffColor.set("#d6f2ff").multiply(snowPuff);
+    dustPuffs.add(p.x, p.y + 0.5, p.z, p.sx * 0.3 + (Math.random() - 0.5) * 2, 0.5, p.sz * 0.3 + (Math.random() - 0.5) * 2, 0.5, 1.3, 0.7, 0.45, puffColor);
+  }
+}
+
+/** The ice and the snowflakes on the ground, where they are this frame. */
+function snowFrame(t: number, dt: number): void {
+  iceList.length = flakeList.length = 0;
+  if (!staged) {
+    const mt = myTeam();
+    for (const c of match.ices) {
+      if (Math.hypot(c.x - camera.position.x, c.z - camera.position.z) < 110) iceList.push({ id: c.id, x: c.x, z: c.z, left: c.until - match.time, color: TEAMS[visTeam(c.team)].color });
+    }
+    for (const f of match.flakes) flakeList.push({ id: f.id, x: f.x, y: f.y, z: f.z, left: f.until - match.time, heals: f.team === mt });
+  }
+  snowFx.update(iceList, flakeList, surfaceHeight, camera.position, t, dt);
+}
+
 /** A sticky bomb riding on somebody: on their back where they (and whoever put it there) can see it, blinking faster and faster. */
 function stuckBomb(v: PlayerView, p: Match["players"][number], show: boolean, dt: number): void {
   if (net?.role === "guest" && p.stickyT > 0) p.stickyT = Math.max(0, p.stickyT - dt);
@@ -5848,7 +6129,9 @@ function poseParty(v: PlayerView, p: Player, dt: number): void {
   v.moved = true;
   celebrateBody(r, o, on.t, on.move.time, p.medium === "water", staged || phase !== "play" ? podiumGround : surfaceHeight);
   r.head.rotation.x += o.hx;
-  r.head.rotation.y = r.head.rotation.y * 0.3 + o.hy;
+  // (The Sled Penguin's goes round with the rest of it: see sledPose.)
+  const round = r.sled ? o.whirl : 0;
+  r.head.rotation.y = (r.head.rotation.y - round) * 0.3 + round + o.hy;
   r.head.rotation.z += o.hz;
   // (Up over its rotor, however high it goes.)
   if (v.badge) v.badge.position.y = BADGE_UP + Math.max(0, r.body.position.y);
@@ -5957,6 +6240,27 @@ function partyCue(v: PlayerView, p: Player, c: PartyCue): void {
     case "horn":
       if (near > 0.05) sfx.horn(0, near * 0.45);
       break;
+    case "clap":
+      // Flippers together, out in front of it, wherever it has got round to.
+      spot(Math.sin(partyAt.whirl) * 0.75, 1.75 + partyAt.leap, -0.5 + Math.cos(partyAt.whirl) * 0.75);
+      fx.burst(cueAt.x, cueAt.y, cueAt.z, ["#ffffff", "#ffd166", "#8fe8ff"], 7, 3.5, 3, 0.15);
+      if (near > 0.01) sfx.clap(0, near * 0.8);
+      break;
+    case "powder":
+    case "snow": {
+      // Off its seat with a puff; back down on it with a great whoof of snow out of the sides.
+      const land = c === "snow";
+      for (let k = 0; k < (land ? 22 : 8); k++) {
+        const a = Math.random() * Math.PI * 2;
+        const go = (land ? 3.4 : 1.6) * (0.6 + Math.random() * 0.8);
+        if (land && k < 12) {
+          puffColor.copy(snowPuff);
+          dustPuffs.add(at.x + Math.cos(a) * 0.8, ground + 0.15, at.z + Math.sin(a) * 0.8, Math.cos(a) * go, 0.7 + Math.random(), Math.sin(a) * go, 0.5, 1.6, 0.9, 0.7, puffColor);
+        }
+        snowFx.loose(at.x + Math.cos(a) * 0.5, at.y + (land ? 0.6 : 1.1), at.z + Math.sin(a) * 0.5, Math.cos(a) * go, 2 + Math.random() * 3, Math.sin(a) * go, 0.34, 1.4);
+      }
+      break;
+    }
   }
 }
 
@@ -6096,6 +6400,10 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
     roll = (Math.sin(t * 1.3 + id) * 0.045 + Math.sin(t * 2.3 + id * 3) * 0.02) * still;
   } else if (r.style === "fly" && !p.onSurface) {
     y = Math.sin(t * 3 + id) * 0.15;
+  } else if (r.sled) {
+    // It skips over the bumps on its skis, and planes over water with a chop to it.
+    y = p.medium === "water" ? 0.05 + Math.abs(Math.sin(t * 11 + id)) * 0.09 * moving + Math.sin(t * 2.6 + id) * 0.05 * still : Math.abs(Math.sin(t * 15 + id)) * 0.045 * moving;
+    roll = Math.sin(t * 8.3 + id) * 0.012 * moving;
   } else if (r.moto) {
     // Its tires and forks soak up the bumps; hovering, it bobs on its cushion of air.
     y = p.medium === "water" ? Math.sin(t * 3.1 + id) * 0.06 : Math.abs(Math.sin(t * 17 + id)) * 0.025 * moving;
@@ -6165,13 +6473,16 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
     const beat = 2.6 + (id % 5) * 0.45;
     const at = (t + id * 1.37) % beat;
     face[FACE_BLINK] = at < 0.14 ? Math.sin((at / 0.14) * Math.PI) : 0;
-    const glad = partying(v) || v.cheer > 0 || p.celebrateT > 0 ? 1 : 0;
+    // (The Sled Penguin can't help itself: waving, or off a jump, it squints with joy.)
+    const glad = partying(v) || v.cheer > 0 || p.celebrateT > 0 || (v.sled && v.sled.grin.x > 0.85) ? 1 : 0;
     face[FACE_HAPPY] += (glad - face[FACE_HAPPY]) * Math.min(1, dt * 12);
     if (face[FACE_HAPPY] > 0.5) face[FACE_BLINK] = 0;
   }
 
   if (r.mech) mechFrog(v, p, t, dt);
   if (r.moto) motorcycle(v, p, t, dt);
+  if (r.sled) snowmobile(v, p, turn, t, dt);
+  frosted(v, p, t, dt);
   if (r.semi) {
     v.truck ??= truckLook();
     // Another phone isn't told how long till somebody else's rocket is loaded: it goes by when it saw the last one go.
@@ -7189,6 +7500,7 @@ function drawFrame(now: number): void {
     driveGlow.clear();
     wakes.clear();
     exhaust.clear();
+    snowFx.clear();
     tracksOn = world;
   }
   syncViews(t, Math.max(dt, 1 / 240));
@@ -7681,14 +7993,14 @@ try {
   // No store: the coach just runs.
 }
 /** Attacks of every kind, so the "fire" tip knows you've found your button. */
-const ATTACKS = new Set(["throw", "spray", "shotgun", "smg", "bash", "slash", "missiles", "grenade", "roar", "boom", "healBeam", "minigun", "dualMg", "groundMissile", "jetMissile", "sniper", "belly", "snipe", "rain", "pistol"]);
+const ATTACKS = new Set(["throw", "spray", "shotgun", "smg", "bash", "slash", "missiles", "grenade", "roar", "boom", "healBeam", "minigun", "dualMg", "groundMissile", "jetMissile", "sniper", "belly", "snipe", "rain", "pistol", "sledGun"]);
 
 /** Specials of every kind, so the "special" tip knows you've used yours. */
-const SPECIALS = new Set(["grenade", "roar", "escortSpawn", "healFlagPlant", "turret", "flares", "gunSwap", "shieldBash", "laser", "laserLine"]);
+const SPECIALS = new Set(["grenade", "roar", "escortSpawn", "healFlagPlant", "turret", "flares", "gunSwap", "shieldBash", "laser", "laserLine", "snowball"]);
 
 /** Something happened in the match: did it do what a tip asks? */
 function coachSaw(e: Match["events"][number], mineId: number, mt: 0 | 1): void {
-  if (net || (coach.finished && e.kind !== "craft" && e.kind !== "stick")) return;
+  if (net || (coach.finished && e.kind !== "craft" && e.kind !== "stick" && e.kind !== "iceRush")) return;
   const p = (e as { player?: number }).player;
   const tips: Tip[] = [];
   if (e.kind === "grab" && p === mineId) tips.push("grab");
@@ -7699,6 +8011,7 @@ function coachSaw(e: Match["events"][number], mineId: number, mt: 0 | 1): void {
   else if (e.kind === "dive" && p === mineId) tips.push("dive");
   else if (e.kind === "craft" && p === mineId) tips.push(e.how === "launch" ? "launch" : "aboard");
   else if (e.kind === "stick" && e.by === mineId) tips.push("stick", "special");
+  else if (e.kind === "iceRush" && p === mineId && isSled(match.players[mineId])) tips.push("ice");
   if (SPECIALS.has(e.kind) && p === mineId) tips.push("special");
   if (ATTACKS.has(e.kind) && p === mineId) tips.push("fire");
   let learned = false;
@@ -8161,7 +8474,7 @@ function updateWaypoint(): void {
 }
 
 function updateCoach(): void {
-  if (net || (coach.finished && !isCarrier(myPlayer())) || match.over || hud.paused) {
+  if (net || (coach.finished && !isCarrier(myPlayer()) && !isSled(myPlayer())) || match.over || hud.paused) {
     hud.coach(null);
     return;
   }
@@ -8179,7 +8492,8 @@ function updateCoach(): void {
   coachView.ourFlagTaken = match.flags.some((f) => f.owner === mt && f.state === "carried");
   coachView.deckReady = up && !!me.def.ship && me.specialCd <= 0 && t > 7 && me.scopeT <= 0;
   coachView.flyingOut = up && me.craft > 0 && me.launchT <= 0 && me.carrying < 0;
-  coachView.specialReady = up && !!me.def.ability && !me.def.ship && !isMoto(me) && me.specialCd <= 0 && t > 6 && rivalWithin(22);
+  coachView.specialReady = up && !!me.def.ability && !me.def.ship && !isMoto(me) && !isSled(me) && me.specialCd <= 0 && t > 6 && rivalWithin(22);
+  coachView.iceReady = up && isSled(me) && me.specialCd <= 0 && t > 6 && me.speed > 6;
   coachView.bombNear = up && isMoto(me) && me.specialCd <= 0 && t > 6 && rivalWithin(11);
   // A land rider wading, or a water rider crawling on land: a moment after it starts.
   wetSince = up && shunsWater(me.def) && me.medium === "water" && !match.field.lava ? (wetSince < 0 ? t : wetSince) : -1;
@@ -8211,7 +8525,7 @@ function updateCoach(): void {
 /** Your buttons' names for the tips, with the key or pad button when you're using one. */
 function coachNames(me: Player): ButtonNames {
   const ability = me.def.ability;
-  const special = ability === "grenade" ? "GRENADE" : ability === "roar" ? "ROAR" : ability === "escort" ? "ESCORT" : ability === "healflag" ? "HEAL FLAG" : ability === "aaturret" ? "TURRET" : ability === "flares" ? "FLARES" : ability === "shieldbash" ? "SHIELD" : ability === "gunswap" ? "SNIPER" : ability === "laser" ? "LASER" : ability === "launch" ? "HELI" : ability === "ram" ? "BASH" : ability === "stickybomb" ? "BOMB" : "Your special";
+  const special = ability === "grenade" ? "GRENADE" : ability === "roar" ? "ROAR" : ability === "escort" ? "ESCORT" : ability === "healflag" ? "HEAL FLAG" : ability === "aaturret" ? "TURRET" : ability === "flares" ? "FLARES" : ability === "shieldbash" ? "SHIELD" : ability === "gunswap" ? "SNIPER" : ability === "laser" ? "LASER" : ability === "launch" ? "HELI" : ability === "ram" ? "BASH" : ability === "stickybomb" ? "BOMB" : ability === "snowball" ? "SNOWBALL" : "Your special";
   const tag = (a: Action, name: string) => {
     const d = controls.device;
     const code = d === "pad" ? padBinds()[a][0] : d === "keys" ? keyBinds()[a][0] : undefined;
@@ -8227,7 +8541,7 @@ function coachNames(me: Player): ButtonNames {
 }
 /** What your attack button says, for the "fire" tip. */
 function fireName(animal: string): string {
-  return animal === "lion" ? "SHOTGUN" : animal === "wolf" ? "SMG" : animal === "mammoth" ? "BASH" : animal === "raven" ? "MINIGUN" : animal === "parrot" ? "DUAL MG" : animal === "turtle" ? "SNIPE" : animal === "axolotl" ? "NET" : animal === "frog" ? "SWORD" : animal === "bat" ? "BELLY GUN" : animal === "eagle" ? "MINI GUN" : animal === "bird" ? "MACHINE GUNS" : animal === "panther" ? "PISTOLS" : "FIRE";
+  return animal === "lion" ? "SHOTGUN" : animal === "wolf" ? "SMG" : animal === "mammoth" ? "BASH" : animal === "raven" ? "MINIGUN" : animal === "parrot" ? "DUAL MG" : animal === "turtle" ? "SNIPE" : animal === "axolotl" ? "NET" : animal === "frog" ? "SWORD" : animal === "bat" ? "BELLY GUN" : animal === "eagle" ? "MINI GUN" : animal === "bird" ? "MACHINE GUNS" : animal === "panther" ? "PISTOLS" : animal === "penguin" ? "TWIN GUNS" : "FIRE";
 }
 
 // ---- The golden acorn: each world's secret (see secret.ts). ----
@@ -9121,7 +9435,7 @@ function guestStep(n: GuestNet): void {
 
   // Local speculative audio/VFX for instant online action feel (deduped when host echoes).
   if (prof.speculativeFx && p.out <= 0 && p.stun <= 0) {
-    if (input.throwPressed && p.throwCd <= 0 && p.def.weapon !== "belly" && p.def.weapon !== "rigguns" && !isMoto(p)) {
+    if (input.throwPressed && p.throwCd <= 0 && p.def.weapon !== "belly" && p.def.weapon !== "rigguns" && !isMoto(p) && !isSled(p)) {
       if (p.def.weapon === "shotgun") {
         sfx.shotgun(0, 1);
         fx.burst(p.x, p.y + 0.6, p.z, CONFETTI, 10, 8, 7, 0.2);
