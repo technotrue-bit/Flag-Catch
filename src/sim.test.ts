@@ -863,7 +863,7 @@ describe("team plans and specialties", () => {
 
   it("every style has an animal, and every animal a style", () => {
     const styles = new Set(ANIMAL_IDS.map((id) => ANIMALS[id].style));
-    expect([...styles].sort()).toEqual(["allrounder", "bomber", "guardian", "hunter", "raider"]);
+    expect([...styles].sort()).toEqual(["allrounder", "bomber", "guardian", "hunter", "raider", "support"]);
   });
 
   it("a hunter cuts a thief off ahead instead of trailing behind", () => {
