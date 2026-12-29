@@ -61,21 +61,21 @@ describe("combat feel", () => {
   it("a swimmer fights a rival on the shore from the water, and a land animal won't wade in after a swimmer", () => {
     const m = match("deathmatch");
     const { water, land } = shore(8);
-    const penguin = m.players.find((p) => p.team === 0 && p.id !== 0)!;
-    setAnimal(penguin, "penguin");
+    const croc = m.players.find((p) => p.team === 0 && p.id !== 0)!;
+    setAnimal(croc, "croc");
     const lion = m.players.find((p) => p.team === 1)!;
     setAnimal(lion, "lion");
-    only(m, penguin, lion);
-    place(penguin, ...water);
+    only(m, croc, lion);
+    place(croc, ...water);
     place(lion, ...land);
     let wetTime = 0;
     let lionWet = 0;
     for (let i = 0; i < 5 / STEP; i++) {
       // Nobody gets knocked out here: this is about where they choose to fight from.
-      penguin.hp = lion.hp = 3;
+      croc.hp = lion.hp = 3;
       step(m, NO_INPUT);
       // It may cut over a spit of land on the way; once it has its spot, it stays in the water.
-      if (i * STEP >= 3 && isWater(penguin.x, penguin.z)) wetTime += STEP;
+      if (i * STEP >= 3 && isWater(croc.x, croc.z)) wetTime += STEP;
       if (isWater(lion.x, lion.z)) lionWet += STEP;
     }
     expect(wetTime).toBeGreaterThan(1.8);
@@ -145,23 +145,23 @@ describe("combat feel", () => {
     let throws = 0;
     let pairs = 0;
     let moved = 0;
-    // A one-on-one at the shore goes many ways (a Roar stuns the penguin, the lion wanders off), so take plenty.
+    // A one-on-one at the shore goes many ways (a Roar stuns the croc, the lion wanders off), so take plenty.
     for (let seed = 5; seed <= 44; seed++) {
       const m = match("deathmatch", "home", 8, seed);
       const { water, land } = shore(8);
-      const penguin = m.players.find((p) => p.team === 0 && p.id !== 0)!;
-      setAnimal(penguin, "penguin");
+      const croc = m.players.find((p) => p.team === 0 && p.id !== 0)!;
+      setAnimal(croc, "croc");
       const lion = m.players.find((p) => p.team === 1)!;
       setAnimal(lion, "lion");
-      only(m, penguin, lion);
-      place(penguin, ...water);
+      only(m, croc, lion);
+      place(croc, ...water);
       place(lion, ...land);
       const spots: Array<[number, number]> = [];
       for (let i = 0; i < 15 / STEP; i++) {
         // Nobody gets knocked out here: this is about where it throws from.
-        penguin.hp = lion.hp = 3;
+        croc.hp = lion.hp = 3;
         step(m, NO_INPUT);
-        for (const e of m.events) if (e.kind === "throw" && e.player === penguin.id) spots.push([penguin.x, penguin.z]);
+        for (const e of m.events) if (e.kind === "throw" && e.player === croc.id) spots.push([croc.x, croc.z]);
       }
       throws += spots.length;
       for (let k = 1; k < spots.length; k++) {
@@ -392,28 +392,28 @@ describe("what CPUs know about", () => {
   it("a diver under water stays hidden until it's close", () => {
     const { m, me } = lookout(25);
     const { water } = shore(8);
-    const penguin = m.players.find((p) => p.team === 1 && p.id !== m.players.find((q) => q.team === 1)!.id)!;
-    setAnimal(penguin, "penguin");
-    penguin.stun = 0;
-    penguin.cpu = false;
+    const croc = m.players.find((p) => p.team === 1 && p.id !== m.players.find((q) => q.team === 1)!.id)!;
+    setAnimal(croc, "croc");
+    croc.stun = 0;
+    croc.cpu = false;
     place(me, water[0], water[1] - 14);
     me.heading = 0;
-    place(penguin, ...water);
+    place(croc, ...water);
     // Kept under for the test.
-    const under = (p: P) => (p === penguin ? { ...NO_INPUT, dive: true } : NO_INPUT);
+    const under = (p: P) => (p === croc ? { ...NO_INPUT, dive: true } : NO_INPUT);
     let knew = false;
     for (let i = 0; i < 1 / STEP; i++) {
-      penguin.breath = 4;
+      croc.breath = 4;
       step(m, NO_INPUT, under);
-      if (me.mind.aware.includes(penguin.id)) knew = true;
+      if (me.mind.aware.includes(croc.id)) knew = true;
     }
     expect(knew).toBe(false);
     // Swimming up close, it's seen.
     place(me, water[0], water[1] - 3);
     for (let i = 0; i < 1 / STEP; i++) {
-      penguin.breath = 4;
+      croc.breath = 4;
       step(m, NO_INPUT, under);
-      if (me.mind.aware.includes(penguin.id)) knew = true;
+      if (me.mind.aware.includes(croc.id)) knew = true;
     }
     expect(knew).toBe(true);
   });
@@ -426,11 +426,14 @@ describe("how CPUs aim", () => {
    */
   function misses(): { fresh: number[]; settled: number[]; shaken: number[] } {
     const out = { fresh: [] as number[], settled: [] as number[], shaken: [] as number[] };
-    // 72 matches: ten give only some 60 throws while shaken, too few for a steady average, and there are fewer of the
-    // riders who throw firecrackers in each since the Dash Panther got pistols and the Moto Bird a truck.
-    for (let seed = 1; seed <= 72; seed++) {
+    // 84 matches: ten give only some 60 throws while shaken, too few for a steady average, and there are fewer of the
+    // riders who throw firecrackers in each since the Dash Panther got pistols and the Moto Bird a truck
+    // (72 made anywhere from 95 to 106 of the 100 it wants).
+    for (let seed = 1; seed <= 84; seed++) {
       const m = match("deathmatch", "home", 8, seed);
       m.players[0].cpu = true;
+      // (Where there'd be a Sled Penguin, who has guns, a croc, who throws.)
+      for (const p of m.players) if (p.def.id === "penguin") setAnimal(p, "croc");
       for (let i = 0; i < 60 / STEP; i++) {
         step(m, NO_INPUT);
         for (const e of m.events) {
@@ -458,7 +461,7 @@ describe("how CPUs aim", () => {
     expect(shaken.length).toBeGreaterThanOrEqual(100);
     expect(mean(fresh)).toBeGreaterThan(mean(settled) * 1.3);
     expect(mean(shaken)).toBeGreaterThan(mean(settled) * 1.15);
-  }, 120_000);
+  }, 180_000);
 
   it("a CPU dodges shots it can see coming, not ones from behind it, and knows who threw one it saw", () => {
     const dodged = { front: 0, side: 0, back: 0 };

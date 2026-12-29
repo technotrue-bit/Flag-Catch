@@ -67,8 +67,8 @@ describe("celebrations", () => {
       for (const s of [0, move.time]) {
         const o = partyPose();
         move.pose(s, o);
-        for (const k of ["x", "y", "z", "hy", "hz", "hup", "wings", "wag", "blade", "bay", "gun", "arms", "burn"] as const) expect(Math.abs(o[k]), `${id} ${k} at ${s}`).toBeLessThan(0.02);
-        for (const k of ["rx", "ry", "rz", "hx"] as const) expect(Math.abs(wrap(o[k])), `${id} ${k} at ${s}`).toBeLessThan(0.02);
+        for (const k of ["x", "y", "z", "hy", "hz", "hup", "wings", "wag", "blade", "bay", "gun", "arms", "leap", "flippers", "clap", "grin", "burn"] as const) expect(Math.abs(o[k]), `${id} ${k} at ${s}`).toBeLessThan(0.02);
+        for (const k of ["rx", "ry", "rz", "hx", "whirl"] as const) expect(Math.abs(wrap(o[k])), `${id} ${k} at ${s}`).toBeLessThan(0.02);
         expect(o.robot.k).toBeLessThan(0.02);
       }
       let last = -1;

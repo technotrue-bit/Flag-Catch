@@ -156,7 +156,7 @@ export const KEYFRAME_GAP_MS = 250;
 /** Fewest milliseconds between room lists sent out because a guest changed its pick. */
 export const PICK_GAP_MS = 150;
 
-const COSMETIC_AOI = new Set<SimEvent["kind"]>(["spray", "netThrow", "sting", "smg", "throw", "fizzle", "splash", "hopBoost", "slash", "smash", "hit", "minigun", "dualMg", "strykerMg", "belly", "snipe", "rigGun", "pistol", "reload"]);
+const COSMETIC_AOI = new Set<SimEvent["kind"]>(["spray", "netThrow", "sting", "smg", "throw", "fizzle", "splash", "hopBoost", "slash", "smash", "hit", "minigun", "dualMg", "strykerMg", "belly", "snipe", "rigGun", "pistol", "reload", "sledGun", "sledOut", "sledTuck", "iceRush", "iceSlip"]);
 const EVENT_AOI_R2 = 120 * 120;
 
 /** Every kind of match event; TypeScript checks the list against SimEvent, so a new kind can't be left out here. */
@@ -175,6 +175,7 @@ const EVENT_KINDS: ReadonlySet<string> = new Set(
     laserLock: 1, laserDrop: 1, laser: 1, laserLine: 1, rain: 1, rainDrop: 1, cloak: 1, lift: 1,
     rigGun: 1, ram: 1, tip: 1, rigRocket: 1, cluster: 1, bomblet: 1, rigHorn: 1,
     pistol: 1, reload: 1, stick: 1, stickBoom: 1,
+    sledOut: 1, sledGun: 1, sledTuck: 1, snowball: 1, ice: 1, iceMelt: 1, iceRush: 1, iceSlip: 1, flake: 1,
     hotZoneWarn: 1, hotZoneStart: 1, hotZoneClaim: 1, clutch: 1,
     strykerSpawn: 1, strykerDeploy: 1, strykerSalvo: 1, strykerMg: 1, strykerHit: 1, strykerFlip: 1,
     overtime: 1, end: 1,

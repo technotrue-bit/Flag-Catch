@@ -21,6 +21,7 @@ import { PILE_CELLS, pileTexture } from "./pile";
 import { type Blob, blobOf, contactShade, INK_FAR, INK_NEAR, PLUSH_LIGHTS } from "./plush";
 import { sculpt, SCULPT_BLEND, SCULPT_BLEND_HEAD, SCULPT_CELL, SCULPT_MIN_RADIUS, type Sculpted, type SculptPart } from "./sculpt";
 import type { Graphics } from "./settings";
+import { SLED_PARTS, SNOWMO, type SledPart, buildSled } from "./sledmodel";
 import { backGeo, bellyGeo, deckGeo, finBandGeo, finGeo, mouthGeo, stripeGeo, teethGeo } from "./shipshape";
 
 /**
@@ -76,6 +77,8 @@ export interface AnimalRig {
   mech?: Record<MechPart, THREE.Object3D>;
   /** The Dash Panther's joints (see MOTO_PARTS). The pistols, the bomb and the glow are hidden until they're wanted. */
   moto?: Record<MotoPart, THREE.Object3D>;
+  /** The Sled Penguin's joints (see sledmodel.ts). Its guns are down inside the hood, their barrels hidden, until they're wanted. */
+  sled?: Record<SledPart, THREE.Object3D>;
   /** The Night Bat's two propellers, or the Stealth Eagle's mini gun barrels, rotated around Z. */
   props?: THREE.Object3D[];
   /** The Stealth Eagle's bay doors, right (-x) then left: swung open about their outer edges (rotate z). */
@@ -167,6 +170,7 @@ const COAT_EXTRA: Record<string, readonly string[]> = {
   sharkship: ["#6a7c96"],
   wolf: ["#a3aed2", "#eef1f8"],
   panther: ["#8288d2"],
+  penguin: ["#3b53ab"],
   goldfish: ["#ff5f3a"],
   flyfish: ["#dff4ff"],
   bat: ["#4d4166", "#8a7aa8"],
@@ -640,12 +644,19 @@ function lamp(color: string, r: number, x: number, y: number, z: number, back = 
   return [turned(cyl("#5a5f6e", r * 1.3, r * 1.1, x, y, z, Math.PI / 2, 0, 0, false)), fine(turned(cyl(METAL, r * 1.12, r * 0.2, x, y, z + d * r * 0.52, Math.PI / 2, 0, 0, false))), finish(lens, LAMP)];
 }
 
-/** A neck scarf in the team color, a soft padded roll with a tail hanging down behind. */
-function scarf(g: THREE.Group, team: string, y: number, z: number, w: number, d = w): void {
+/** The roll of a scarf round a neck. */
+function scarfRoll(team: string, y: number, z: number, w: number, d: number): THREE.Mesh[] {
   const knot = part(scarfGeo, team);
   // Round the outside it's 1.14 times `w` across, resting on the shoulders.
   knot.scale.set(w / 1.16, 0.78, d / 1.16);
   knot.position.set(0, y, z);
+  knot.userData.soft = KNIT;
+  return [knot];
+}
+
+/** A neck scarf in the team color, a soft padded roll with a tail hanging down behind. */
+function scarf(g: THREE.Group, team: string, y: number, z: number, w: number, d = w): void {
+  const [knot] = scarfRoll(team, y, z, w, d);
   const tail = ball(team, 0.22, 0.32, 0.12, w * 0.22, y - 0.16, z - d * 0.42);
   knot.userData.soft = tail.userData.soft = KNIT;
   g.add(knot, tail);
@@ -1063,6 +1074,7 @@ export function buildAnimal(id: string, team: string): AnimalRig {
     rotors: master.rotors?.length ? count("rotor", master.rotors.length) : undefined,
     tailRotor: master.tailRotor ? find("tailRotor") : undefined,
     mech: master.mech ? (Object.fromEntries(MECH_PARTS.map((n) => [n, find(`mech_${n}`)])) as AnimalRig["mech"]) : undefined,
+    sled: master.sled ? (Object.fromEntries(SLED_PARTS.map((n) => [n, find(`sled_${n}`)])) as AnimalRig["sled"]) : undefined,
     moto: master.moto ? (Object.fromEntries(MOTO_PARTS.map((n) => [n, find(`moto_${n}`)])) as AnimalRig["moto"]) : undefined,
     props: master.props?.length ? count("prop", master.props.length) : undefined,
     doors: master.doors?.length ? count("door", master.doors.length) : undefined,
@@ -1113,6 +1125,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
   const flagMount = new THREE.Object3D();
   let mech: Record<MechPart, THREE.Group> | undefined;
   let moto: Record<MotoPart, THREE.Group> | undefined;
+  let sled: Record<SledPart, THREE.Group> | undefined;
   let turret: THREE.Group | undefined;
   let gun: THREE.Group | undefined;
   let closeGun: THREE.Group | undefined;
@@ -1201,26 +1214,8 @@ function makeAnimal(id: string, team: string): AnimalRig {
       break;
     }
     case "penguin": {
-      // Surfboard.
-      add(rbox("#ffd166", 0.95, 0.14, 2.3, 0, 0.12, -0.15, 0.06));
-      add(ball("#ffd166", 0.95, 0.14, 0.9, 0, 0.12, 0.95));
-      add(rbox(team, 0.2, 0.04, 2.3, 0, 0.2, -0.1, 0.015));
-      add(ball("#23377e", 1.0, 1.35, 0.92, 0, 1.0, 0));
-      add(ball("#f4f1e8", 0.74, 1.05, 0.52, 0, 0.94, 0.22));
-      for (const s of [-1, 1]) add(ball("#ff9f1c", 0.3, 0.13, 0.46, s * 0.22, 0.26, 0.15));
-      for (const s of [-1, 1]) flap(s * 0.48, 1.3, 0, ball("#23377e", 0.16, 0.8, 0.4, s * 0.06, -0.32, 0));
-      head.position.set(0, 1.85, 0.02);
-      head.add(ball("#23377e", 0.84, 0.78, 0.78));
-      head.add(ball("#f4f1e8", 0.58, 0.48, 0.32, 0, -0.04, 0.27));
-      // Gold patches on the sides of its head, which show from behind too.
-      for (const s of [-1, 1]) head.add(ball("#ffbe3d", 0.2, 0.36, 0.34, s * 0.355, -0.1, -0.03));
-      head.add(cone("#ff9f1c", 0.11, 0.3, 0, -0.1, 0.5, Math.PI / 2));
-      eyes(head, 0.16, 0.08, 0.38, 0.12);
-      blush(head, 0.27, -0.1, 0.36);
-      head.add(ball(team, 0.72, 0.38, 0.72, 0, 0.3, -0.02));
-      head.add(ball(WHITE, 0.22, 0.22, 0.22, 0, 0.52, -0.04));
-      flagMount.position.set(0, 1.6, -0.5);
-      style = "swim";
+      sled = buildSled(team, body, head, wheelAt);
+      flagMount.position.set(0, 1.1, -1.42);
       break;
     }
     case "croc": {
@@ -3000,6 +2995,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
     ...rotors,
     ...(mech ? Object.values(mech) : []),
     ...(moto ? Object.values(moto) : []),
+    ...(sled ? Object.values(sled) : []),
     ...props,
     ...doors,
     ...talons,
@@ -3014,7 +3010,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
     ...axles,
   ]);
   bake(body, keepSet, FURRY.has(id) ? team : null);
-  bake(head, new Set(wings), FURRY.has(id) ? team : null);
+  bake(head, new Set<THREE.Object3D>([...wings, ...(sled ? [sled.jaw, sled.hat] : [])]), FURRY.has(id) ? team : null);
   for (const w of [...wings, ...wheels, ...rotors, ...props, ...doors, ...talons]) bake(w as THREE.Group, new Set());
   if (mech) {
     const joints = new Set<THREE.Object3D>(Object.values(mech));
@@ -3029,6 +3025,14 @@ function makeAnimal(id: string, team: string): AnimalRig {
       moto[n].visible = false;
       moto[n].traverse((o) => (o.userData.glass = true));
     }
+  }
+  if (sled) {
+    const joints = new Set<THREE.Object3D>(Object.values(sled));
+    for (const n of SLED_PARTS) bake(sled[n], joints);
+    // Its guns are put away: down in the hood, and their barrels not drawn.
+    sled.guns.position.y = -SNOWMO.stow;
+    sled.barrels.visible = false;
+    sled.barrels.traverse((o) => (o.userData.glass = true));
   }
   if (turret) {
     bake(turret, new Set());
@@ -3064,6 +3068,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
     tailRotor,
     mech,
     moto,
+    sled,
     props: props.length ? props : undefined,
     doors: doors.length ? doors : undefined,
     talons: talons.length ? talons : undefined,
@@ -4001,3 +4006,6 @@ function linkFur(root: THREE.Object3D): THREE.Mesh | undefined {
   });
   return first;
 }
+
+/** The toy box, for riders built in files of their own (see sledmodel.ts). */
+export { DARK_STEEL, GLOSSY, KNIT, METAL, RUBBER, TIRE, WHITE, ball, block, blush, cone, cyl, eyes, fine, finish, flat, lamp, limb, lock, part, rbox, rod, scarfRoll };

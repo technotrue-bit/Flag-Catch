@@ -47,7 +47,7 @@ const box = (o: THREE.Object3D) => {
 // hover glow are only drawn while they're out. The Stealth Eagle's mini
 // gun barrels spin, its two bay doors swing open and its two talons reach down for a teammate.)
 const BEFORE: Record<string, number> = {
-  lion: 6, penguin: 4, croc: 4, bird: 9, eagle: 9, mammoth: 8, wolf: 6,
+  lion: 6, penguin: 14, croc: 4, bird: 9, eagle: 9, mammoth: 8, wolf: 6,
   shark: 9, goldfish: 9, panther: 12, flyfish: 4, bat: 9, frog: 13, axolotl: 5, raven: 2, turtle: 7, parrot: 5,
 };
 

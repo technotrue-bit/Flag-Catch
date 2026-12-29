@@ -268,6 +268,48 @@ describe("cover behind the Dozer Mammoth's raised blade", () => {
     }
   });
 
+  it("COVER holds its line over ice: a rival Sled Penguin's, or a frozen map", () => {
+    for (const world of ["home", "frost"]) {
+      const m = createMatch({ ...BASE_OPTS, world });
+      const [mam] = m.players;
+      const mate = m.players.find((p) => p.team === mam.team && p !== mam)!;
+      const foe = m.players.find((p) => p.team !== mam.team)!;
+      for (const p of m.players) {
+        p.cpu = false;
+        p.stun = p === mam || p === mate ? 0 : 9999;
+      }
+      setAnimal(mate, "lion");
+      const at = (p: Player, x: number, z: number) => {
+        placeDry(p, x, z);
+        p.y = m.field.surfaceAt(x, z);
+      };
+      // A dry, level run of it, wherever this map has one.
+      let [ox, oz] = [NaN, NaN];
+      for (let x = -40; x <= 40 && Number.isNaN(ox); x += 4)
+        for (let z = -40; z <= 40 && Number.isNaN(ox); z += 4) {
+          let ok = true;
+          for (let dx = -4; dx <= 16; dx += 2) for (let dz = -6; dz <= 6; dz += 2) ok &&= !m.field.isWater(x + dx, z + dz) && Math.abs(m.field.surfaceAt(x + dx, z + dz) - m.field.surfaceAt(x, z)) < 1.5;
+          if (ok) [ox, oz] = [x, z];
+        }
+      expect(ox, world).not.toBeNaN();
+      if (world === "home") for (const dx of [0, 5, 10]) m.ices.push({ id: 900 + dx, owner: foe.id, team: foe.team, x: ox + dx, y: m.field.surfaceAt(ox + dx, oz), z: oz, until: 1e6 });
+      at(mam, ox, oz);
+      mam.heading = 0;
+      at(mate, ox + 12, oz - 2);
+      mate.heading = Math.PI / 2;
+      mate.speed = mate.def.landSpeed;
+      const hold = { ...NO_INPUT, dive: true };
+      step(m, hold, () => NO_INPUT);
+      step(m, hold, (p) => (p.id === mate.id ? { ...NO_INPUT, roll: 1 } : NO_INPUT));
+      let t = 0;
+      for (; !coverOf(m, mate) && t < 3; t += 1 / 60) step(m, hold, () => NO_INPUT);
+      expect(t, world).toBeLessThan(1);
+      // And it's still in there a second on, rather than out of the far side.
+      for (let i = 0; i < 60; i++) step(m, hold, () => NO_INPUT);
+      expect(coverOf(m, mate), world).toBe(mam);
+    }
+  });
+
   it("from the press on, the wall takes your hits for you: they cost it, not you, and it says who fired and who it saved", () => {
     const { m, mam, mate, foe } = setup();
     placeDry(mam, 0, 10);
