@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { CONTACT_DARK, type CapsuleShape, CapsuleShadows, FLAG_DARK, SHADOW_RUN, SHADOW_TINT, SHADOW_X, SHADOW_Z, SUN_DARK, capsuleShape } from "./capsule";
+import { CONTACT_DARK, type CapsuleShape, CapsuleShadows, FLAG_DARK, SHADOW_PULL, SHADOW_RUN, SHADOW_TINT, SHADOW_X, SHADOW_Z, SUN_DARK, capsuleShape } from "./capsule";
 import { SUN_DIR } from "./atmos";
 
 const shape = (): CapsuleShape => ({ footX: 0, footZ: 0, contact: 0, run: 0, radius: 0, sun: 0 });
@@ -83,6 +83,17 @@ describe("capsule shadows", () => {
     // Past a cliff's edge it keeps to the ground the animal stands on.
     const cliff = laid((x, z) => (x * SHADOW_X + z * SHADOW_Z > 0.5 ? -20 : 0), flat);
     expect(cliff(run, 0).y).toBeCloseTo(0.06);
+  });
+
+  it("are pulled toward the camera at their tip, in depth alone, so a rise to one side doesn't cut them off", () => {
+    const { vertexShader } = new CapsuleShadows(1).mesh.material as THREE.ShaderMaterial;
+    // Where it lands on the screen is set before, and only its depth after.
+    const after = vertexShader.slice(vertexShader.indexOf("#include <project_vertex>"));
+    expect(after).toContain("gl_Position.z = fcNearer.z / fcNearer.w * gl_Position.w;");
+    expect(after).not.toMatch(/gl_Position(\.[xyw]+)? \*?=(?! fcNearer)/);
+    // None at the feet (position.x is -0.5 there), and never through what stands a ride's length in front.
+    expect(after).toContain(`${SHADOW_PULL.toFixed(1)} * ( position.x + 0.5 )`);
+    expect(SHADOW_PULL).toBeLessThan(1.5);
   });
 
   it("take the sun's warm light and leave the sky's cool one, as dark as a tree's, and a flag's lighter", () => {
