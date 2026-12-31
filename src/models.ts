@@ -890,17 +890,6 @@ export function buildBorderPost(
   return g;
 }
 
-/** A white cross on a red disc, worn over a medic's head. */
-export function buildMedicBadge(): THREE.Group {
-  const g = new THREE.Group();
-  const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.12, 16), toon("#e8455b"));
-  disc.rotation.x = Math.PI / 2;
-  g.add(disc);
-  g.add(box("#ffffff", 0.5, 0.15, 0.16, 0, 0, 0.02));
-  g.add(box("#ffffff", 0.15, 0.5, 0.16, 0, 0, 0.02));
-  return g;
-}
-
 /** A medic's respawn flag: a tall white pole, a team pennant and a cross. */
 export function buildRespawnFlag(teamColor: string): THREE.Group {
   const g = new THREE.Group();

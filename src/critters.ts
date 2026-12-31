@@ -22,6 +22,7 @@ import { PILE_CELLS, pileTexture } from "./pile";
 import { type Blob, blobOf, contactShade, INK_FAR, INK_NEAR, PLUSH_LIGHTS } from "./plush";
 import { sculpt, SCULPT_BLEND, SCULPT_BLEND_HEAD, SCULPT_CELL, SCULPT_MIN_RADIUS, type Sculpted, type SculptPart } from "./sculpt";
 import type { Graphics } from "./settings";
+import { buildRescueHeli } from "./helimodel";
 import { SLED_PARTS, SNOWMO, type SledPart, buildSled } from "./sledmodel";
 import { backGeo, bellyGeo, deckGeo, finBandGeo, finGeo, mouthGeo, stripeGeo, teethGeo } from "./shipshape";
 
@@ -453,6 +454,15 @@ function fine<T extends THREE.Object3D>(o: T): T {
 function farOnly<T extends THREE.Object3D>(o: T): T {
   o.userData.farOnly = true;
   return o;
+}
+
+/**
+ * Mark `parts` as pieces of the crowd shape's plainer ones: up close they're shaded by everything else on the animal but
+ * those, which cast its shade for them.
+ */
+function pieces<T extends THREE.Object3D>(parts: readonly T[], plain: readonly THREE.Mesh[]): readonly T[] {
+  for (const m of [...parts, ...plain]) m.userData.of = plain;
+  return parts;
 }
 
 /** Mark a part as out in the open: it neither casts shade on the parts round it nor takes any, which is quicker to bake. */
@@ -2467,57 +2477,10 @@ function makeAnimal(id: string, team: string): AnimalRig {
       break;
     }
     case "axolotl": {
-      // Rescue helicopter with landing skids, tinted canopy, tail boom, red-cross emblem, and spinning rotors.
-      for (const s of [-1, 1]) {
-        // Curved metal landing skids + twin struts
-        add(limb(METAL, 0.055, [s * 0.62, 0.1, -0.78], [s * 0.62, 0.1, 0.82]));
-        add(limb(METAL, 0.05, [s * 0.62, 0.1, 0.82], [s * 0.62, 0.24, 0.98]));
-        add(limb(TIRE, 0.045, [s * 0.62, 0.12, 0.42], [s * 0.44, 0.62, 0.36]));
-        add(limb(TIRE, 0.045, [s * 0.62, 0.12, -0.42], [s * 0.44, 0.62, -0.36]));
-      }
-      // Compact white & team-striped helicopter cabin
-      add(ball("#f7f5ee", 1.28, 0.92, 1.82, 0, 0.92, 0.05));
-      add(rbox(team, 1.32, 0.22, 1.35, 0, 0.78, -0.02, 0.08));
-      add(rbox("#f7f5ee", 0.9, 0.32, 0.96, 0, 1.48, -0.22, 0.12));
-      // Medic red cross on both sides of the fuselage
-      for (const s of [-1, 1]) {
-        add(ball("#ffffff", 0.08, 0.42, 0.42, s * 0.62, 0.96, -0.08, false));
-        add(rbox("#e8455b", 0.09, 0.28, 0.09, s * 0.64, 0.96, -0.08, 0.01));
-        add(rbox("#e8455b", 0.09, 0.09, 0.28, s * 0.64, 0.96, -0.08, 0.01));
-      }
-      // Translucent cockpit canopy dome framing the Axolotl pilot
-      const canopy = new THREE.Mesh(
-        new THREE.SphereGeometry(0.64, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.65),
-        new THREE.MeshToonMaterial({ color: "#9ee6ff", gradientMap: RAMP, transparent: true, opacity: 0.34, depthWrite: false }),
-      );
-      canopy.position.set(0, 1.06, 0.44);
-      canopy.scale.set(0.96, 0.9, 1.05);
-      canopy.userData.keep = true;
-      add(canopy);
-      // Tail boom + vertical stabilizer + horizontal tailfin
-      add(limb("#f7f5ee", 0.16, [0, 1.04, -0.78], [0, 1.18, -1.78]));
-      add(rbox(team, 0.1, 0.72, 0.42, 0, 1.38, -1.72, 0.04));
-      add(rbox(team, 0.72, 0.07, 0.24, 0, 1.14, -1.45, 0.02));
-      // Spinning tail rotor
-      tailRotor = new THREE.Group();
-      tailRotor.position.set(0.14, 1.38, -1.76);
-      tailRotor.add(cyl(METAL, 0.07, 0.08, 0, 0, 0, 0, 0, Math.PI / 2));
-      tailRotor.add(rbox(TIRE, 0.04, 0.62, 0.08, 0.02, 0, 0, 0.01));
-      tailRotor.add(rbox(TIRE, 0.04, 0.08, 0.62, 0.02, 0, 0, 0.01));
-      body.add(tailRotor);
-      // Main rotor mast + spinning twin-blade rotor assembly
-      add(cyl(METAL, 0.09, 0.56, 0, 1.9, -0.15));
-      const mainRotor = new THREE.Group();
-      mainRotor.position.set(0, 2.2, -0.15);
-      mainRotor.add(cyl(team, 0.17, 0.14, 0, 0, 0));
-      mainRotor.add(rbox(TIRE, 3.05, 0.05, 0.2, 0, 0.04, 0, 0.015));
-      mainRotor.add(rbox(TIRE, 0.2, 0.05, 3.05, 0, 0.04, 0, 0.015));
-      for (const s of [-1, 1]) {
-        mainRotor.add(rbox("#ffd166", 0.32, 0.055, 0.21, s * 1.4, 0.04, 0, 0.015));
-        mainRotor.add(rbox("#ffd166", 0.21, 0.055, 0.32, 0, 0.04, s * 1.4, 0.015));
-      }
-      body.add(mainRotor);
-      rotors.push(mainRotor);
+      // A rescue helicopter (see helimodel.ts).
+      const heli = buildRescueHeli(team, body);
+      rotors.push(heli.rotor);
+      tailRotor = heli.fan;
       // Pastel-pink Axolotl pilot perched in the cockpit with feathery external gills & medic cap
       add(ball("#ffb6cf", 0.66, 0.6, 0.62, 0, 1.15, 0.25));
       add(ball("#ffdce8", 0.44, 0.4, 0.24, 0, 1.12, 0.48, false));
@@ -3032,6 +2995,17 @@ function makeAnimal(id: string, team: string): AnimalRig {
   };
 }
 
+/** A prop made of the toy box's parts, baked into one mesh that's lit like a ride. */
+export function bakeProp(...parts: THREE.Object3D[]): THREE.Group {
+  const g = new THREE.Group();
+  g.add(...parts);
+  plush = plushFor("", "", g, g, new THREE.Group(), []);
+  bake(g, new Set());
+  plush = null;
+  g.traverse((o) => delete o.userData.plain);
+  return g;
+}
+
 /** The color that covers the most of a shape. */
 function mainColor(geo: THREE.BufferGeometry): THREE.Color {
   const col = geo.attributes.color as THREE.BufferAttribute;
@@ -3345,8 +3319,8 @@ function bake(group: THREE.Group, keep: Set<THREE.Object3D>, furFor: string | nu
     const open = g.attributes.open as THREE.BufferAttribute | undefined;
     for (const name of Object.keys(g.attributes)) if (name !== "position" && name !== "normal") g.deleteAttribute(name);
     // The shade of the other parts, worked out on the shared corners before they're split per face.
-    const self = plush?.blobs.get(whose);
-    let shade = plush && toBody && !mesh.userData.lit ? contactShade(g, toBody, self ? plush.all.filter((b) => b !== self) : plush.all) : null;
+    const self = new Set([whose, ...((whose.userData.of as THREE.Mesh[] | undefined) ?? [])].map((m) => plush?.blobs.get(m)));
+    let shade = plush && toBody && !mesh.userData.lit ? contactShade(g, toBody, plush.all.filter((b) => !self.has(b))) : null;
     if (open) shade = Float32Array.from(open.array, (o, i) => o * (shade?.[i] ?? 1));
     plushed(g, soft, shade);
     return paint(g.index ? g : indexed(g), color.set(col));
@@ -3955,4 +3929,4 @@ function linkFur(root: THREE.Object3D): THREE.Mesh | undefined {
 }
 
 /** The toy box, for riders built in files of their own (see sledmodel.ts). */
-export { DARK_STEEL, GLOSSY, KNIT, METAL, RUBBER, TIRE, WHITE, ball, block, blush, cone, cyl, eyes, fine, finish, flat, lamp, limb, lock, part, rbox, rod, scarfRoll };
+export { DARK_STEEL, GLOSSY, KNIT, METAL, RUBBER, TIRE, WHITE, ball, block, blush, cone, cyl, eyes, farOnly, fine, finish, flat, lamp, limb, lit, lock, part, pieces, rbox, rod, scarfRoll };
