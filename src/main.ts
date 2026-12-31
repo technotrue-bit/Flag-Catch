@@ -48,6 +48,7 @@ import { type CoverSpot, CoverPads } from "./cover";
 import { matchCard } from "./loadcard";
 import { type DailyResult, type DeathMark, type FeedLine, type GunSight, type MatchStats, type TitleDaily, createHud } from "./hud";
 import { shortName, streakTitle } from "./streaks";
+import { FrameGuard, domErrorScreen } from "./stumble";
 import { leaveGame } from "./leave";
 import { reportReady } from "./ready";
 import { createControls, flyStick, heliStick, keyBinds, padBinds, reverseStick, scopeStick } from "./input";
@@ -186,6 +187,7 @@ import {
 import { setSetting } from "./settings";
 import { WORLDS, worldById } from "./worlds";
 import { type World, buildWorld } from "./world";
+import { sameWeather } from "./weather";
 import { VIEW_NEAR, decal, viewFar } from "./decal";
 import { camTurnRate, onSettings, settings } from "./settings";
 import { createLook, sceneryFor, wantsCanvasAA } from "./look";
@@ -373,7 +375,7 @@ let dailyRun: Daily | null = null;
  * island straight away: building the saved pick's island first (a Conquest one takes seconds on a phone) only to
  * swap it for the title's moments later doubled the wait to open the game.
  */
-let match: Match = bootsToTitle() ? titleDemoMatch() : newMatch(Number(params.get("seed") ?? 1));
+let match: Match = bootsToTitle() ? titleDemoMatch() : firstMatch();
 const myId = () => match.localPlayerId;
 const myPlayer = () => match.players[match.localPlayerId] ?? match.players[0];
 const myTeam = (): 0 | 1 => myPlayer().team;
@@ -7425,22 +7427,30 @@ const CATCH_UP = STEP * 3;
 let last = performance.now();
 /** Your animal's drawn position, for see-through trees and the shadows round you. */
 const focus = new THREE.Vector3();
-/**
- * One drawn frame. Should anything in it ever throw, the kept match goes and isn't kept again as the page closes: a
- * match that breaks the game would otherwise come straight back each time the game opened, and break it again.
- */
-function frame(now: number): void {
-  try {
-    drawFrame(now);
-  } catch (err) {
+const errorScreen = domErrorScreen();
+/** Skips a frame that throws, and stops the game when they keep coming or a match can't be built (see stumble.ts). */
+const frames = new FrameGuard({
+  again: () => requestAnimationFrame(frame),
+  report: (err) =>
+    window.setTimeout(() => {
+      throw err;
+    }),
+  up: () => errorScreen.up(),
+  stopped() {
+    errorScreen.down();
     try {
+      // The kept match goes and isn't kept again as the page closes: a match that breaks the game would otherwise come
+      // straight back each time the game opened, and break it again.
       leaving = true;
       clearSession();
+      music.stop();
     } catch {
       // The page broke before it was all set up: there is no kept match to let go of yet.
     }
-    throw err;
-  }
+  },
+});
+function frame(now: number): void {
+  frames.run(drawFrame, now);
 }
 
 function drawFrame(now: number): void {
@@ -7856,6 +7866,7 @@ function drawFrame(now: number): void {
       results,
     );
   }
+  frames.drew();
   if (isSoftwareGl) window.setTimeout(() => requestAnimationFrame(frame), 180);
   else requestAnimationFrame(frame);
 }
@@ -7886,10 +7897,10 @@ function applyGraphics(): void {
  * screen first, then do it (see loading.ts). A second tap while one is waiting to start does nothing.
  */
 function loadMatch(work: () => void, d: Daily | null = dailyRun): void {
-  loading.loadThen("Loading match…", work, () => matchCard(d?.world ?? worldId, d?.mode ?? mode));
+  loading.loadThen("Loading match…", () => frames.must(work), () => matchCard(d?.world ?? worldId, d?.mode ?? mode));
 }
 function loadMenu(work: () => void): void {
-  loading.loadThen("Loading…", work);
+  loading.loadThen("Loading…", () => frames.must(work));
 }
 
 function freshMatch(carryCrown = false): void {
@@ -7906,7 +7917,7 @@ function freshMatch(carryCrown = false): void {
       // Private browsing
     }
   }
-  installMatch(newMatch(params.has("seed") ? match.rng() * 1e9 : Math.floor(Math.random() * 2 ** 31), lastPlans, carryCrown), lastMap, lastWorld);
+  installMatch(newMatch(params.has("seed") ? match.rng() * 1e9 : Math.floor(Math.random() * 2 ** 31), lastPlans, carryCrown), lastMap, lastWorld, true);
 }
 
 /** True when the game will open on the title: no kept match to put back, no autostart, no daily link. */
@@ -7919,11 +7930,28 @@ function bootsToTitle(): boolean {
   }
 }
 
+/**
+ * The match the first island is built for when the game doesn't open on the title. A kept match opens on that island
+ * moments later (see resumeSession), so it's drawn in that match's weather: in any other it would be built twice.
+ */
+function firstMatch(): Match {
+  const first = newMatch(Number(params.get("seed") ?? 1));
+  try {
+    const raw = localStorage.getItem("flagcatch.match");
+    const bytes = raw?.startsWith("FC2:") ? base64ToBytes(raw.slice(4)) : null;
+    const kept = bytes ? decodeCheckpoint(bytes) : null;
+    if (kept?.setup.world === first.world.id) first.weather = kept.weather;
+  } catch {
+    // No storage, or a match that can't be read: it opens in its own weather.
+  }
+  return first;
+}
+
 /** Starts a brisk autonomous 8v8 background match for the Main Menu. */
 function startTitleDemo(): void {
   const lastMap = match.map;
   const lastWorld = match.world;
-  installMatch(titleDemoMatch(), lastMap, lastWorld);
+  installMatch(titleDemoMatch(), lastMap, lastWorld, true);
   acc = 0;
 }
 
@@ -7944,8 +7972,11 @@ function titleDemoMatch(): Match {
   return demo;
 }
 
-/** Makes `next` the match on screen: a new island if its map, world or perspective differs, fresh views and counters. */
-function installMatch(next: Match, lastMap = match.map, lastWorld = match.world): void {
+/**
+ * Makes `next` the match on screen: a new island if its map, world, perspective or weather differs, fresh views and
+ * counters. One made on this phone (`ours`) takes the weather of the island it keeps; an online match's or the daily's is set.
+ */
+function installMatch(next: Match, lastMap = match.map, lastWorld = match.world, ours = false): void {
   endPodium();
   recentCapFlags.clear();
   partied.clear();
@@ -7959,7 +7990,10 @@ function installMatch(next: Match, lastMap = match.map, lastWorld = match.world)
   // A new team size, world or team perspective rebuilds the island visuals, and so does a Conquest island that a
   // match has been fought on. One nobody has played on yet (the pick screen's preview of it) is used as it stands,
   // so PLAY doesn't build the biggest island in the game a second time.
-  if (match.map !== lastMap || match.world !== lastWorld || (match.mode === "conquest" && islandPlayed) || prevTeam !== nextTeam) {
+  const newIsland = match.map !== lastMap || match.world !== lastWorld || (match.mode === "conquest" && islandPlayed) || prevTeam !== nextTeam;
+  // The weather is drawn into the island, so PLAY and PLAY AGAIN keep that too, as they do its time of day.
+  if (ours && !newIsland) match.weather = world.weather;
+  if (newIsland || !sameWeather(match.weather, world.weather)) {
     world.dispose();
     world = makeWorld();
   }
@@ -10067,7 +10101,7 @@ function resumeSession(): boolean {
     clearSession();
     return false;
   }
-  if (next.map !== match.map || next.world !== match.world || next.mode === "conquest") {
+  if (next.map !== match.map || next.world !== match.world || next.mode === "conquest" || !sameWeather(next.weather, world.weather)) {
     world.dispose();
     match = next;
     world = makeWorld();
