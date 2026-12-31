@@ -1,44 +1,68 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import { ANIMALS, flies, isHeli } from "./animals";
-import { Contrails, Rush, WINGTIPS, coldness, contrailStrength, diveRush } from "./contrail";
+import { Contrails, type Flight, OWN, Rush, SKY, WINGTIPS, contrailStrength, diveRush, stepSky } from "./contrail";
+import { tune } from "./sim";
 
-describe("how cold the air is", () => {
-  it("snowy maps, snow, winter and night are cold; lava never is", () => {
-    expect(coldness("frost", "clear", "none", "day")).toBe(1);
-    expect(coldness("snowpeak", "clear", "none", "day")).toBe(1);
-    expect(coldness("home", "snow", "none", "day")).toBeGreaterThanOrEqual(0.9);
-    expect(coldness("home", "clear", "christmas", "day")).toBeGreaterThan(coldness("home", "clear", "none", "day"));
-    expect(coldness("home", "clear", "none", "night")).toBeGreaterThan(coldness("home", "clear", "none", "day"));
-    expect(coldness("lava", "snow", "christmas", "night")).toBe(0);
-    expect(coldness("dunes", "clear", "none", "day")).toBeLessThan(0.2);
+const flight = (): Flight => ({ h: 0, y: 0, vy: 0, turn: 0, pull: 0, seen: 0, high: false, sky: 0 });
+/** Fly at `height(t)` over `ground(t)` for `time` seconds; the trail's strength each 60th of a second. */
+const fly = (f: Flight, time: number, height: (t: number) => number, ground: (t: number) => number = () => 0): number[] =>
+  Array.from({ length: Math.round(time * 60) }, (_, i) => {
+    stepSky(f, height(i / 60), ground(i / 60), true, 1 / 60);
+    return contrailStrength(f);
   });
-});
 
 describe("wingtip trails", () => {
-  const frost = coldness("frost", "clear", "none", "day");
-  const dunes = coldness("dunes", "clear", "none", "day");
-  const home = coldness("home", "clear", "none", "day");
-
-  it("show up high in the cold, not down low cruising", () => {
-    expect(contrailStrength(13, 1, 0, 0, frost)).toBeGreaterThan(0.6);
-    expect(contrailStrength(2.2, 1, 0, 0, frost)).toBe(0);
-    expect(contrailStrength(5, 1, 0, 0, frost)).toBeLessThan(0.05);
+  it("are always there up high, and never down among the others", () => {
+    for (const h of [SKY.from, 10, tune.flyCeiling, 18]) expect(fly(flight(), 3, () => h).at(-1)).toBeGreaterThan(0.7);
+    // Where a flyer cruises, and as high as one with a flag may go.
+    for (const h of [tune.flyHeight, tune.flyCarryCeiling, 6]) expect(Math.max(...fly(flight(), 3, () => h))).toBe(0);
+    // The edges are within what every flyer can reach.
+    expect(SKY.until).toBeGreaterThan(tune.flyCarryCeiling);
+    expect(SKY.from).toBeLessThan(tune.flyCeiling);
   });
 
-  it("start lower the colder it is", () => {
-    expect(contrailStrength(9, 1, 0, 0, frost)).toBeGreaterThan(contrailStrength(9, 1, 0, 0, home));
-    expect(contrailStrength(13.5, 1, 0, 0, dunes)).toBeLessThan(0.05);
+  it("come on once going up and off once coming down, however long it hangs about at the edge", () => {
+    const f = flight();
+    // Bobbing right at the height they start at.
+    const bob = fly(f, 20, (t) => SKY.from + Math.sin(t * 3) * 0.6);
+    const on = bob.findIndex((s) => s > 0);
+    expect(on).toBeGreaterThanOrEqual(0);
+    expect(Math.min(...bob.slice(on + 60))).toBeGreaterThan(0.7);
+    // And at the height they stop at.
+    const low = fly(f, 20, (t) => SKY.until + Math.sin(t * 3) * 0.6);
+    const off = low.findIndex((s) => s === 0);
+    expect(off).toBeGreaterThanOrEqual(0);
+    expect(Math.max(...low.slice(off))).toBe(0);
   });
 
-  it("get stronger in hard turns and pull-ups", () => {
-    const level = contrailStrength(9, 1, 0, 0, home);
-    expect(contrailStrength(9, 1, 2.8, 0, home)).toBeGreaterThan(level);
-    expect(contrailStrength(6, 1, 0, 30, frost)).toBeGreaterThan(contrailStrength(6, 1, 0, 0, frost));
+  it("fade in and out rather than blinking", () => {
+    const f = flight();
+    const s = [...fly(f, 1, () => 12), ...fly(f, 1, () => 3)];
+    for (let i = 1; i < s.length; i++) expect(Math.abs(s[i] - s[i - 1])).toBeLessThan(0.06);
+    expect(s.at(-1)).toBe(0);
   });
 
-  it("need some speed", () => {
-    expect(contrailStrength(13, 0.2, 0, 0, frost)).toBe(0);
+  it("aren't cut by a cliff or a rooftop passing under", () => {
+    // Up at 9 m, a 4 m step in the ground, and the flyer up over it in half a second.
+    const s = fly(flight(), 4, (t) => 9 + 4 * Math.max(0, Math.min(1, (t - 2) / 0.5)), (t) => (t < 2 ? 0 : 4));
+    expect(Math.min(...s.slice(60))).toBeGreaterThan(0.7);
+  });
+
+  it("get no lower down by turning or pulling up hard, and a touch stronger up high", () => {
+    const f = { ...flight(), turn: 2.8, pull: 30 };
+    expect(Math.max(...fly(f, 2, () => 6))).toBe(0);
+    const level = flight();
+    fly(level, 2, () => 12);
+    fly(f, 2, () => 12);
+    expect(contrailStrength(f)).toBeGreaterThan(contrailStrength(level));
+  });
+
+  it("stop at once for a flyer knocked out or set down", () => {
+    const f = flight();
+    fly(f, 2, () => 12);
+    stepSky(f, 12, 0, false, 1 / 60);
+    expect(contrailStrength(f)).toBe(0);
   });
 
   it("every plane-like flyer has wingtips; the helicopters don't", () => {
@@ -115,6 +139,39 @@ describe("wingtip trails", () => {
       trails.update(1 / 30, cam);
     }
     expect(trails.trails).toBeLessThanOrEqual(6);
+  });
+
+  it("in a crowded sky your own never wait for a ribbon, and the rest go to the nearest", () => {
+    const trails = new Contrails(new THREE.Scene());
+    trails.setLevel("low");
+    const cam = new THREE.PerspectiveCamera();
+    const tips = new Float32Array(6);
+    // Which of them are trailing: only a trail fed at its strength has a ribbon to its name.
+    const live = () => new Set([...(trails as unknown as { live: Map<number, { id: number; attached: boolean }> }).live.values()].filter((t) => t.attached).map((t) => t.id));
+    const frame = (f: number, ids: number[], away: (id: number) => number) => {
+      for (const id of ids) {
+        tips.set([id * 10, 12, f, id * 10 + 4, 12, f]);
+        trails.feed(id, tips, 1, away(id));
+      }
+      trails.update(1 / 30, cam);
+    };
+    // Twenty others are up first, the farthest of them first; then you climb up there too.
+    const others = Array.from({ length: 20 }, (_, i) => 20 - i);
+    for (let f = 0; f < 10; f++) frame(f, others, (id) => id * 20);
+    expect(live()).toEqual(new Set([1, 2, 3]));
+    for (let f = 10; f < 20; f++) frame(f, [...others, 0], (id) => (id === 0 ? OWN : id * 20));
+    expect(live()).toEqual(new Set([0, 1, 2, 3]));
+    // Knocked out and straight back up somewhere else, with your old ones still fading.
+    for (let f = 20; f < 24; f++) {
+      tips.set([500, 12, f, 504, 12, f]);
+      for (const id of others) {
+        const t = new Float32Array([id * 10, 12, f, id * 10 + 4, 12, f]);
+        trails.feed(id, t, 1, id * 20);
+      }
+      trails.feed(0, tips, 1, OWN);
+      trails.update(1 / 30, cam);
+    }
+    expect(live()).toEqual(new Set([0, 1, 2, 3]));
   });
 });
 

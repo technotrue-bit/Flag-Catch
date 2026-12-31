@@ -108,6 +108,22 @@ describe("the dogfight camera", () => {
     }
   });
 
+  it("keeps the whole of the bomber in the picture with a rival level with it or high above it, and them too", () => {
+    for (const y of [0, 2, 4, 6, 8]) {
+      for (const [x, z] of [[0, 6], [0, 10], [0, 16], [6, 8], [-9, 6], [-8, 14]]) {
+        const { m, me, foe } = meet({ x, y, z, ride: "raven" }, "bat");
+        after(me, foe);
+        const cam = settle(m, me);
+        const you = seen(cam, me, me, 0.9);
+        // Its wings reach 2.4 m out, and in a hard turn one of them points nearly straight down.
+        const half = 2.2 / (2 * you.far * Math.tan((31 * cam.lens * Math.PI) / 180));
+        expect(you.y + half, `${y} m above, at ${x}, ${z}: your lower wing`).toBeLessThan(1);
+        expect(inside(seen(cam, me, foe, 0.9)), `${y} m above, at ${x}, ${z}: them`).toBe(true);
+        expect(apart(cam, me, foe, 1.6), `${y} m above, at ${x}, ${z}: apart`).toBeGreaterThan(1);
+      }
+    }
+  });
+
   it("hunted, draws back until you and whoever is on your tail are both in the picture, apart", () => {
     for (const [x, y, z] of [[0, 0.8, -8], [1.5, 0, -7], [-1.5, 0.8, -9], [0, 3, -8]]) {
       const { m, me, foe } = meet({ x, y, z });

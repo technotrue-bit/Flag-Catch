@@ -26,8 +26,16 @@ export const ONLINE_MAX = 8;
  * Bumped to 7 for the Mech Frog's raised shield: a held button an older phone neither sends nor understands.
  * Bumped to 8 for the Night Bat's side gun: sniping, the two have to agree that it flies straight on and the stick aims.
  * Bumped to 9 for the Shark Carrier: a ship that keeps to the sea, and aircraft of its own that snapshots tell apart.
+ * Bumped to 10 for the Big Rig Duck: its rocket, its horn and the riders it knocks over ride in snapshots and events.
+ * Bumped to 11 for the Dash Panther's motorcycle: the two have to agree on how fast it crosses water, and its pistols
+ * and sticky bomb come in events an older phone would drop.
+ * Bumped to 12 for the Stealth Eagle: a laser held down to lock on, and a bombing run the two agree flies dead straight.
+ * Bumped to 13 for its lift: who is in whose talons rides in snapshots, and the two have to agree where they hang.
+ * Bumped to 14 for the Sled Penguin's snowmobile: ice that speeds one team up and slips the other, and snowflakes that
+ * lie about, ride in snapshots, and the two have to agree on how fast everyone goes over them.
+ * Bumped to 15 for the Dozer Mammoth's wider wall and the slide in behind it: the two have to agree how fast and where to.
  */
-export const SETUP_VERSION = 9;
+export const SETUP_VERSION = 15;
 
 export interface Seat {
   team: Team;

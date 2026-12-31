@@ -5,8 +5,12 @@
  * phone's share sheet, with a small game name in the corner.
  */
 import * as THREE from "three";
+import { Directory, Filesystem } from "@capacitor/filesystem";
+import { Share } from "@capacitor/share";
 import { GAME_NAME } from "./brand";
 import { navigable } from "./nav";
+import { blobToBase64, photoSaveKind } from "./photo-save";
+import { APP } from "./portal";
 
 export const FILTERS = [
   { name: "NONE", css: "none" },
@@ -137,9 +141,15 @@ export function openPhoto(root: HTMLElement, canvas: HTMLCanvasElement, from: TH
   });
 
   function save(blob: Blob): void {
-    const file = new File([blob], `${GAME_NAME.replace(/\s+/g, "-").toLowerCase()}-photo.png`, { type: "image/png" });
+    const name = `${GAME_NAME.replace(/\s+/g, "-").toLowerCase()}-photo.png`;
+    const file = new File([blob], name, { type: "image/png" });
     const nav = navigator as Navigator & { canShare?: (d: { files: File[] }) => boolean };
-    if (nav.canShare?.({ files: [file] })) {
+    const kind = photoSaveKind(APP, !!nav.canShare?.({ files: [file] }));
+    if (kind === "native") {
+      void saveNative(blob, name);
+      return;
+    }
+    if (kind === "web-share") {
       nav.share({ files: [file], title: GAME_NAME }).catch(() => undefined);
       return;
     }
@@ -148,6 +158,19 @@ export function openPhoto(root: HTMLElement, canvas: HTMLCanvasElement, from: TH
     a.download = file.name;
     a.click();
     window.setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  }
+
+  async function saveNative(blob: Blob, name: string): Promise<void> {
+    try {
+      const written = await Filesystem.writeFile({
+        path: name,
+        data: await blobToBase64(blob),
+        directory: Directory.Cache,
+      });
+      await Share.share({ title: GAME_NAME, files: [written.uri] });
+    } catch {
+      // The share sheet was closed, or native storage refused: the snap still flashed.
+    }
   }
 
   const api: PhotoMode = {

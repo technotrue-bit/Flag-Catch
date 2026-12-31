@@ -167,6 +167,8 @@ export interface BotMind {
   // Answering a teammate's call for help: who.
   helpId: number;
 
+  // After a person's bomber: how long (s) they've been able to see it coming.
+  seenT: number;
 
   // Backing off hurt: where it went to heal, and how much longer it lies low there if nothing comes after it.
   fleeT: number;
@@ -506,6 +508,7 @@ export function createBotMind(
     beef: 0,
     nemesisT: 0,
     helpId: -1,
+    seenT: 0,
     fleeT: 0,
     fleeX: 0,
     fleeZ: 0,
@@ -691,7 +694,7 @@ export function stepBotMind(mind: BotMind, dt: number): void {
   mind.mood = computeMood(mind);
 }
 
-/** Record that this bot scored a KO; boosts confidence, clears grudge, and may spark a brief celebration hop. */
+/** Record that this bot scored a KO; boosts confidence, clears grudge, and may have it ease off for a moment. */
 export function onBotKo(mind: BotMind, victimId: number): void {
   mind.streak += 1;
   mind.adapt.lifeKos += 1;
@@ -703,7 +706,8 @@ export function onBotKo(mind: BotMind, victimId: number): void {
     boost += 0.22;
   }
   mind.momentum = clamp(mind.momentum + boost, -1, 1);
-  // Expressive bots occasionally celebrate a clean knockout with 1-2 quick victory hops (cancelled if threatened)
+  // Expressive bots sometimes ease off a moment after a clean knockout (cancelled if threatened). They don't hop: a
+  // celebration is kept for the big moments (see celebrate.ts).
   if (mind.quirk === "none" && mindRand(mind) < 0.28 + mind.quirkiness * 0.28) {
     mind.quirk = "celebrate";
     mind.quirkT = randRange(mind, 0.45, 0.85);

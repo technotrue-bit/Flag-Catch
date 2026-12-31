@@ -21,6 +21,8 @@ import * as THREE from "three";
 export interface Face {
   eyes: readonly [sep: number, y: number, z: number, r: number];
   blush?: readonly [sep: number, y: number, z: number];
+  /** How high its mouth is (m, below 0), if it has one: a stitched crease in the middle of its muzzle. */
+  mouth?: number;
   /** Which way the face looks in that space (radians about y), if not straight ahead. */
   turn?: number;
   /** How far each eye looks out to its own side (radians): a fish's. */
@@ -62,7 +64,9 @@ export function faced(geo: THREE.BufferGeometry, face: Face | null, eye?: EyeMar
     }
   } else if (face) {
     const [sep, y, z, r] = face.eyes;
-    const { blush, turn = 0, out = 0 } = face;
+    const { blush, mouth = 0, turn = 0, out = 0 } = face;
+    // The mark that says it's a face says how high its mouth is too: 1 for none.
+    const on = Math.round((1 + mouth) * 32767);
     const p = new THREE.Vector3();
     for (let i = 0; i < pos.count; i++) {
       // Seen from the way the face looks, its two sides folded onto one; then from the eye, the way it looks.
@@ -70,7 +74,7 @@ export function faced(geo: THREE.BufferGeometry, face: Face | null, eye?: EyeMar
       p.x = Math.abs(p.x);
       spot.set(blush ? [pack((p.x - blush[0]) / BLUSH_SIZE[0]), pack((p.y - blush[1]) / BLUSH_SIZE[1])] : [32767, 32767], i * 2);
       p.set(p.x - sep, p.y - y, p.z - z).applyAxisAngle(UP, -out);
-      at.set([pack(p.x / r), pack(p.y / r), pack(p.z / r), 32767], i * 4);
+      at.set([pack(p.x / r), pack(p.y / r), pack(p.z / r), on], i * 4);
     }
   }
   geo.setAttribute("aFace", new THREE.BufferAttribute(at, 4, true));
@@ -95,9 +99,12 @@ export const FACE_PARS_VERTEX = /* glsl */ `
 attribute vec4 aFace;
 attribute vec2 aBlush;
 varying vec4 vFace;
-varying vec4 vBlush;`;
+varying vec4 vBlush;
+varying vec2 vMouth;`;
 export const FACE_VERTEX = /* glsl */ `
 vFace = vec4(aFace.xyz * ${SPAN.toFixed(1)}, aFace.w);
+// From the middle of its mouth, across (not folded, so the line meets in the middle) and up.
+vMouth = vec2(position.x, position.y + 1.0 - aFace.w);
 vBlush = vec4(aBlush * ${SPAN.toFixed(1)}, 0.0, 0.0);
 #ifdef USE_MORPHTARGETS
 // A blink and a happy squint (FACE_BLINK and FACE_HAPPY in critters.ts).
@@ -108,11 +115,28 @@ vBlush.zw = vec2(morphTargetInfluences[0], morphTargetInfluences[1]);
 export const FACE_PARS_FRAGMENT = /* glsl */ `
 varying vec4 vFace;
 varying vec4 vBlush;
+varying vec2 vMouth;
+
+// How far (m) from the line of a small mouth: two curves hanging side by side, and a stitch up toward the nose.
+float mouthLine(vec2 p) {
+  const float half_ = 0.045;
+  vec2 q = vec2(abs(p.x) - half_, p.y);
+  float curve = q.y < 0.0 ? abs(length(q * vec2(1.0, 1.25)) - half_) : length(vec2(abs(q.x) - half_, q.y));
+  return min(curve, length(vec2(p.x, p.y - clamp(p.y, 0.0, 0.05))));
+}
 
 // The skin (or fur) of a face: a soft dark line round each eye where it sits in, and blush on the cheeks.
 vec3 faceSkin(vec3 col) {
   float k = length(vFace.xyz / vec3(${EYE_SHAPE.map((v) => v.toFixed(2)).join(", ")}));
   col *= mix(0.4, 1.0, smoothstep(0.95, 1.42, k));
+  if (vFace.w < 0.98 && vFace.z > 0.5) {
+    // Its mouth, pressed into the muzzle: a dark stitch in a soft crease.
+    float d = mouthLine(vMouth);
+    float fine = max(fwidth(vMouth.y), 0.002);
+    float front = smoothstep(0.5, 1.0, vFace.z);
+    col *= mix(1.0, 0.72, front * (1.0 - smoothstep(0.004, 0.026, d)));
+    col = mix(col, vec3(0.09, 0.03, 0.035), 0.88 * front * (1.0 - smoothstep(0.0055 - fine * 0.5, 0.0065 + fine, d)));
+  }
   // On the cheeks, not on whatever's behind them at the same height.
   float cheek = smoothstep(-3.4, -2.2, vFace.z);
   return mix(col, ${vec3(PINK)}, 0.7 * cheek * (1.0 - smoothstep(0.1, 1.15, length(vBlush.xy))));

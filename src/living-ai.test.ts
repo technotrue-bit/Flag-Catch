@@ -111,17 +111,17 @@ describe("Living Offline AI — anti-crowding & roaming skirmish pockets", () =>
 });
 
 describe("Living Offline AI — human micro-quirks", () => {
-  it("starts celebration hops on KO and cancels active quirks when downed or unsafe", () => {
+  it("may ease off after a KO, and cancels active quirks when downed or unsafe", () => {
     const mind = createBotMind(55, 7, "raider", 2, 0);
-    let celebrated = false;
+    let eased = false;
     for (let i = 0; i < 25; i++) {
       onBotKo(mind, 10 + i);
       if (mind.quirk === "celebrate" && mind.quirkT > 0) {
-        celebrated = true;
+        eased = true;
         break;
       }
     }
-    expect(celebrated).toBe(true);
+    expect(eased).toBe(true);
     onBotDowned(mind, 12);
     expect(mind.quirk).toBe("none");
     expect(mind.quirkT).toBe(0);
@@ -268,7 +268,7 @@ describe("Living Offline AI — quick-chat pings, teammate replies & settings", 
 
   it("keeps bots moving along shorelines in Deathmatch without freezing at water edges", () => {
     // (A seed without an Axolotl hovering at its post, which about one seed in five has: that isn't a stuck animal.)
-    const m = makeMatch({ seed: 8, perTeam: 32, mode: "deathmatch", world: "meadow" });
+    const m = makeMatch({ seed: 1, perTeam: 32, mode: "deathmatch", world: "meadow" });
     for (let i = 0; i < 25 * 60; i++) step(m, NO_INPUT);
     const start = m.players.map((p) => ({ x: p.x, z: p.z, out: p.out }));
     const lowSpd = new Int32Array(m.players.length);

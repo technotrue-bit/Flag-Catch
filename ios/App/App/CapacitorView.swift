@@ -81,8 +81,18 @@ public class GameShellPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "GameShellPlugin"
     public let jsName = "GameShell"
     public let pluginMethods: [CAPPluginMethod] = [
-        CAPPluginMethod(name: "hold", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "hold", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "power", returnType: CAPPluginReturnPromise)
     ]
+
+    override public func load() {
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(powerChanged),
+            name: Notification.Name.NSProcessInfoPowerStateDidChange,
+            object: nil
+        )
+    }
 
     /// { upright: Bool }: which way the screen may turn (see GameViewController.hold).
     @objc func hold(_ call: CAPPluginCall) {
@@ -91,5 +101,14 @@ public class GameShellPlugin: CAPPlugin, CAPBridgedPlugin {
             (self.bridge?.viewController as? GameViewController)?.hold(upright: upright)
             call.resolve()
         }
+    }
+
+    /// { lowPower: Bool }: iOS Low Power Mode, so the game can start this visit at 30 fps.
+    @objc func power(_ call: CAPPluginCall) {
+        call.resolve(["lowPower": ProcessInfo.processInfo.isLowPowerModeEnabled])
+    }
+
+    @objc private func powerChanged() {
+        notifyListeners("power", data: ["lowPower": ProcessInfo.processInfo.isLowPowerModeEnabled])
     }
 }

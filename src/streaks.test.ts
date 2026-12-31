@@ -133,7 +133,7 @@ describe("the Glide Fish's v1.0 kit", () => {
   });
 
   it("other flyers still drop bombs", () => {
-    const { m, me } = setup(0, "eagle");
+    const { m, me } = setup(0, "bat");
     place(me, 0, 20);
     step(m, { ...NO_INPUT, jump: true });
     expect(m.events.some((e) => e.kind === "boom" && e.player === 0) || m.fires.some((f) => f.owner === 0 && f.bomb)).toBe(true);

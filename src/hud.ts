@@ -5,7 +5,7 @@
  * Settings, How to play and the results card.
  * Big, soft and tucked into the corners so the middle stays clear.
  */
-import { onTail, wayOut } from "./dogfight";
+import { type Side, threat, wayOut } from "./dogfight";
 import { ANIMALS, ANIMAL_IDS, type AnimalDef, STYLE_NAMES, canBoost, isHeli, isMedicAnimal } from "./animals";
 import { GAME_NAME } from "./brand";
 import { type Controls, type Device, keyBinds, padBinds } from "./input";
@@ -15,19 +15,26 @@ import { music, sfx } from "./audio";
 import { MAP_ZOOMS, type Settings, TEXT_SCALE, onSettings, setSetting, settings } from "./settings";
 import { createMenuNav, navigable } from "./nav";
 import { cue } from "./cues";
-import { CONQUEST_TARGET, type Difficulty, HOARD_TARGET, ITEMS, type ItemKind, type Match, type Mode, type QuickChatKind, setSpawnTarget, tune, turretLocked, coverOf, evading, grenadesLeft } from "./sim";
+import { CONQUEST_TARGET, type Difficulty, HOARD_TARGET, ITEMS, type ItemKind, type Match, type Mode, type QuickChatKind, setSpawnTarget, tune, turretLocked, coverCallFor, coverOf, coveredBy, evading, grenadesLeft } from "./sim";
 import { flies } from "./animals";
 import { FLEET, isCarrier, shipAt, shipHearts } from "./carrier";
+import { LIFT, lifted, liftable, underCloak } from "./lift";
+import { RAIN_TIME, STEALTH, cloaked, dodgeWord } from "./stealth";
+import { MOTO, dualWielding, isMoto } from "./moto";
+import { SLED, hunched, isSled } from "./sled";
+import { RIG } from "./bigrig";
 import { type Award, type ChallengeCompletion, type Progress, UNLOCKS, costOf, nextUnlock } from "./progress";
 import { DAILY_BONUS } from "./daily";
 import { createChallengeNotifier } from "./challenges-ui";
+import { CELEBRATIONS } from "./celebrate";
 import { allowedAnimals, allowedOn, allowedPick, whoPlays } from "./lineup";
 import { BASE_Z, MAPS, type MapDef, presetFor, WORLD_HALF_X, WORLD_HALF_Z, currentMap, currentWorld, groundHeight, isWater, landOf, onBridge, outposts, roadStrength, setMap, setWorld } from "./terrain";
 import { WORLDS, type WorldDef, worldById, worldsForMode } from "./worlds";
 import { DS_SHORT, GOAL_SHOW, isPhone, isTiny, LAND_SHOW, type Line, pickLine, type ViewBoxes, viewBoxes } from "./clearview";
 import { BOARD_ROW_DS, type DsLayout, boardReserve, mapSpan, readInsets } from "./ds";
 import { GlassLens } from "./lens";
-import { PORTAL, UPRIGHT_NAME } from "./portal";
+import { showVibrateSetting } from "./haptics-app";
+import { APP, PORTAL, UPRIGHT_NAME } from "./portal";
 import { type BoardEntry, boardColumns, boardKey, formatKos } from "./board";
 import { TickerQueue, type TickerNews, inkOn } from "./ticker";
 import type { HitArrow, Warning } from "./underfire";
@@ -186,6 +193,15 @@ html:not(.fc-ds) .fc-pad .fc-item:not(.has){opacity:.78;filter:saturate(.45);bac
 .fc-roll{bottom:max(120px,calc(var(--fc-sa-bottom) + 110px));background:#4a9be0}
 .fc-loop{bottom:max(192px,calc(var(--fc-sa-bottom) + 182px));background:#8a74d6}
 .fc-pad.air .fc-roll,.fc-pad.air .fc-loop{display:flex}
+/* The Big Rig Duck's HORN: LOOP's button, down in the medic's slot by JUMP (it's never a medic), so TOSS and BURST keep
+   theirs. Upright it keeps LOOP's own spot, and moves up under the board while a flag's TOSS needs the room. */
+.fc-pad.rig .fc-loop{display:flex}
+html:not(.fc-ds) .fc-pad.rig .fc-loop{width:64px;height:64px;right:max(226px,calc(var(--fc-sa-right) + 216px));bottom:max(32px,calc(var(--fc-sa-bottom) + 22px))}
+html:not(.fc-ds) .fc-big .fc-pad.rig .fc-loop{width:74px;height:74px;right:max(248px,calc(var(--fc-sa-right) + 238px));bottom:max(30px,calc(var(--fc-sa-bottom) + 20px))}
+.fc-ds .fc-hud .fc-pad.rig.flag .fc-loop{width:50px;height:50px;left:10px;right:auto;top:var(--under);bottom:auto}
+.fc-grab.near{animation:fcglow 1s ease-in-out infinite}
+/* Riding in a Stealth Eagle's talons, only the button that lets go works. */
+.fc-pad.riding .fc-btn:not(.fc-jump){opacity:.28!important;pointer-events:none}
 .fc-pad.air .fc-dive{right:max(48px,calc(var(--fc-sa-right) + 38px));bottom:max(204px,calc(var(--fc-sa-bottom) + 194px));width:60px;height:60px}
 html:not(.fc-ds) .fc-pad.air .fc-special:not(.cd){font-size:11px}
 /* A flyer's special sits left of ROLL, between TOWER and the bottom row: in its usual spot ROLL would cover it. */
@@ -252,6 +268,9 @@ html:not(.fc-ds) .fc-big .fc-pad.air .fc-special{width:72px;height:72px;right:ma
 .fc-toss,.fc-sprint{width:64px;height:64px;font-size:11px;flex-direction:column;line-height:1.05;display:none}
 .fc-toss b,.fc-sprint b{font-size:17px;line-height:.95}
 .fc-toss{right:max(136px,calc(var(--fc-sa-right) + 126px));bottom:max(204px,calc(var(--fc-sa-bottom) + 194px));background:linear-gradient(135deg,#27c785,#149e6b)}
+/* A flyer's LOOP and UP sit where TOSS goes, so theirs stands above the special button. */
+html:not(.fc-ds) .fc-hud:not(.fc-tiny) .fc-pad.air .fc-toss{right:max(227px,calc(var(--fc-sa-right) + 217px));bottom:max(190px,calc(var(--fc-sa-bottom) + 180px))}
+html:not(.fc-ds) .fc-hud.fc-big:not(.fc-tiny) .fc-pad.air .fc-toss{right:max(248px,calc(var(--fc-sa-right) + 238px));bottom:max(212px,calc(var(--fc-sa-bottom) + 202px))}
 .fc-sprint{right:max(46px,calc(var(--fc-sa-right) + 36px));bottom:max(204px,calc(var(--fc-sa-bottom) + 194px));background:linear-gradient(135deg,#ff9f1c,#ff6b5b)}
 .fc-sprint.on{box-shadow:var(--gloss),0 5px 0 ${PALETTE.ink},0 0 18px 3px rgba(255,209,102,.95)}
 .fc-feed i{font-style:normal;margin:0 5px;color:#ffd166}
@@ -327,6 +346,21 @@ html:not(.fc-ds) .fc-big .fc-pad.air .fc-special{width:72px;height:72px;right:ma
 .fc-lock.locked .tag{background:#e8455b;color:#fff}
 @keyframes fc-lockpulse{from{transform:scale(1)}to{transform:scale(1.12)}}
 .fc-menu .fc-lock,.fc-hold .fc-lock{display:none!important}
+.fc-gs{position:absolute;inset:0;pointer-events:none;z-index:2;display:none;--gc:#ffd166}
+.fc-gs.on{--gc:#ff3b4e}
+.fc-gs>i{position:absolute;left:0;top:0;width:0;height:0;will-change:transform}
+.fc-gs .pip::before{content:"";position:absolute;left:-13px;top:-13px;width:26px;height:26px;box-sizing:border-box;border:2.5px solid var(--gc);border-radius:50%;filter:drop-shadow(0 0 1.5px rgba(0,0,0,.75))}
+.fc-gs .pip::after{content:"";position:absolute;left:-2.5px;top:-2.5px;width:5px;height:5px;border-radius:50%;background:var(--gc);box-shadow:0 -17px 0 -1px var(--gc),0 17px 0 -1px var(--gc),-17px 0 0 -1px var(--gc),17px 0 0 -1px var(--gc),0 0 2px rgba(0,0,0,.8)}
+.fc-gs.idle .pip{opacity:.6}
+.fc-gs.on .pip::before{animation:fc-lockpulse .16s ease-in-out infinite alternate}
+.fc-gs .lead::before{content:"";position:absolute;left:-7px;top:-7px;width:14px;height:14px;box-sizing:border-box;border:3px solid var(--gc);transform:rotate(45deg);filter:drop-shadow(0 0 1.5px rgba(0,0,0,.75))}
+.fc-gs .box::before{content:"";position:absolute;left:calc(var(--s) * -1);top:calc(var(--s) * -1);width:calc(var(--s) * 2);height:calc(var(--s) * 2);box-sizing:border-box;border:2.5px solid var(--gc);border-radius:4px;clip-path:polygon(0 0,30% 0,30% 100%,70% 100%,70% 0,100% 0,100% 100%,0 100%);filter:drop-shadow(0 0 1.5px rgba(0,0,0,.6))}
+.fc-gs .box::after{content:"MARKED";position:absolute;left:0;top:calc(var(--s) + 4px);transform:translateX(-50%);padding:1px 6px;border-radius:6px;background:rgba(43,35,64,.82);color:var(--gc);font:900 10.5px/1.35 inherit;letter-spacing:1px;white-space:nowrap}
+.fc-gs.on .box::after{content:"ON TARGET";background:#e8455b;color:#fff}
+.fc-menu .fc-gs,.fc-hold .fc-gs{display:none!important}
+.fc-alert.laser .tip{color:#fff}
+.fc-alert.laser.now{background:#fff27a!important;color:#2b2340;font-size:19px;animation-duration:.14s!important}
+.fc-alert.laser.now .tip{color:#c4122a}
 .fc-hud.fc-hold.fc-hold>*:not(.fc-keep):not(.fc-chal-host){display:none!important}
 .fc-mastery{margin:6px auto 0;font-weight:900;font-size:13px;letter-spacing:.4px;color:${PALETTE.ink};opacity:.8}
 .fc-mastery.up{color:#e0a000;opacity:1}
@@ -416,6 +450,9 @@ html:not(.fc-ds) .riders .fc-mk-detail .stats{margin-top:4px;max-width:270px}
 html:not(.fc-ds) .riders .fc-mk-detail .perk{display:none}
 html:not(.fc-ds) .riders .fc-mk-detail .kit{margin-top:4px;flex-direction:column;gap:1px;font-size:min(13px,1.42vw);text-shadow:0 1px 2px rgba(20,16,50,.8)}
 html:not(.fc-ds) .riders .fc-mk-detail .kit em{color:#ffd166}
+.fc-move{pointer-events:auto;display:inline-flex;align-items:center;gap:6px;width:max-content;max-width:100%;margin-top:6px;padding:5px 13px 6px;border-radius:999px;background:#ffd166;border:2.5px solid ${PALETTE.ink};box-shadow:0 3px 0 ${PALETTE.ink};color:${PALETTE.ink};font-size:13px;font-weight:900;line-height:1.1;text-shadow:none;cursor:pointer}
+.fc-move::before{content:"";flex:none;border-left:9px solid ${PALETTE.ink};border-top:5.5px solid transparent;border-bottom:5.5px solid transparent}
+.fc-move:active{transform:translateY(2px);box-shadow:0 1px 0 ${PALETTE.ink}}
 .fc-mk-detail .stats .bar{display:flex;align-items:center;gap:8px;margin-top:3px;font-size:11px;font-weight:900;text-shadow:0 1px 2px rgba(20,16,50,.8)}
 .fc-mk-detail .stats .bar span{width:34px}
 .fc-mk-detail .stats .bar i{flex:1;height:9px;border-radius:5px;background:rgba(20,16,50,.55);border:2px solid ${PALETTE.ink};overflow:hidden}
@@ -1059,8 +1096,11 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-hearts{position:absolute;left:var(--v-hearts-x);top:var(--v-hearts-y);width:var(--v-hearts-w);height:var(--v-hearts-h);display:flex;flex-wrap:wrap;align-content:flex-start;gap:1px;font-size:var(--v-heart);line-height:1;-webkit-text-stroke:.2em ${PALETTE.ink};paint-order:stroke fill}
 .fc-hearts i{width:var(--v-heart);height:calc(var(--v-heart) + 1px)}
 /* One chip beside the hearts: your ship while you fly off it, else your combo, else your streak. */
-.fc-hud :is(.fc-myship,.fc-combo,.fc-streak){position:absolute;left:var(--v-chip-x);top:var(--v-chip-y);width:var(--v-chip-w);height:var(--v-chip-h);display:none;align-items:center;justify-content:center;gap:4px;padding:0 6px;border-radius:999px;background:rgba(43,35,64,.62);color:#fff;font-weight:900;font-size:11px;line-height:1;letter-spacing:.2px;white-space:nowrap;overflow:hidden;pointer-events:none;border:0;box-shadow:none;animation:none}
-.fc-hud[data-chip="ship"] .fc-myship,.fc-hud[data-chip="combo"] .fc-combo,.fc-hud[data-chip="streak"] .fc-streak{display:flex}
+.fc-hud :is(.fc-myship,.fc-combo,.fc-streak,.fc-snowy){position:absolute;left:var(--v-chip-x);top:var(--v-chip-y);width:var(--v-chip-w);height:var(--v-chip-h);display:none;align-items:center;justify-content:center;gap:4px;padding:0 6px;border-radius:999px;background:rgba(43,35,64,.62);color:#fff;font-weight:900;font-size:11px;line-height:1;letter-spacing:.2px;white-space:nowrap;overflow:hidden;pointer-events:none;border:0;box-shadow:none;animation:none}
+.fc-hud[data-chip="ship"] .fc-myship,.fc-hud[data-chip="combo"] .fc-combo,.fc-hud[data-chip="streak"] .fc-streak,.fc-hud[data-chip="snow"] .fc-snowy{display:flex}
+.fc-hud .fc-snowy{background:rgba(36,128,184,.9)}
+.fc-hud .fc-snowy.cold{background:rgba(94,120,150,.92)}
+.fc-snowy b{color:#c9f4ff}
 .fc-myship u{width:24px}
 .fc-combo b{color:#ffd166}
 .fc-combo.hot b{color:#ff9f1c}
@@ -1085,7 +1125,7 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-hud .fc-goal.done{background:#7ee36b}
 .fc-line small{font-size:11px;font-weight:700;opacity:.85}
 .fc-line .fc-face,.fc-alert .face i{width:18px;height:18px;margin:0;border-width:1.5px}
-.fc-phone .fc-alert .who,.fc-tiny .fc-alert .far,.fc-ds .fc-alert .who{display:none}
+.fc-phone .fc-alert .who,.fc-tiny .fc-alert .far,.fc-ds .fc-alert .who,.fc-phone .fc-alert.side .far{display:none}
 .fc-stryker .hdr{display:flex;align-items:center;gap:7px}
 .fc-stryker .bar,.fc-revbar i{flex:none;display:block;width:56px;height:6px;border-radius:3px;background:rgba(255,255,255,.25);overflow:hidden}
 .fc-stryker .bar u{border-radius:3px}
@@ -1163,6 +1203,8 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-hud.fc-tiny.fc-tiny .fc-pad .fc-btn:is(.fc-roll,.fc-toss){right:calc(var(--e) + 2*var(--gg))}
 .fc-hud.fc-tiny.fc-tiny .fc-pad .fc-btn:is(.fc-loop,.fc-dive){right:calc(var(--e) + var(--gg))}
 .fc-hud.fc-tiny.fc-tiny .fc-pad .fc-btn.fc-coverbtn{right:var(--e)}
+.fc-hud.fc-tiny.fc-tiny .fc-pad.rig .fc-btn.fc-loop{width:var(--g);height:var(--g);right:calc(var(--e) + 2*var(--gg));bottom:var(--r1)}
+.fc-hud.fc-tiny.fc-tiny .fc-pad.rig .fc-btn.fc-toss{right:auto;left:var(--e)}
 .fc-hud.fc-tiny.fc-tiny .fc-pad .fc-btn:is(.fc-tower,.fc-sprint){right:calc(var(--e) + var(--gg));bottom:var(--r2)}
 .fc-hud.fc-tiny.fc-tiny .fc-pad .fc-btn.fc-item{right:var(--e);bottom:var(--r2)}
 .fc-hud.fc-tiny.fc-tiny .fc-pad .fc-btn:is(.fc-boost,.fc-medic,.fc-special){width:calc(var(--g) + 12px);height:calc(var(--g) + 12px);right:calc(var(--e) + 2*var(--gg) + 6px);bottom:112px;font-size:11px}
@@ -1178,8 +1220,12 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-hud.fc-short.fc-short .fc-pad .fc-btn.fc-item{width:46px;height:46px;right:20px;top:8px}
 .fc-ds .fc-hud.fc-short.fc-short .fc-pad .fc-btn.fc-coverbtn{width:48px;height:48px;right:83px;bottom:152px}
 .fc-ds .fc-hud.fc-short.fc-short .fc-pad:not(.air) .fc-btn.fc-toss{left:10px;right:auto;top:var(--under);bottom:auto}
+.fc-ds .fc-hud.fc-short.fc-short .fc-pad.rig .fc-btn.fc-loop{width:48px;height:48px;left:auto;right:83px;top:auto;bottom:152px}
+.fc-ds .fc-hud.fc-short.fc-short .fc-pad.rig .fc-btn.fc-coverbtn{left:66px;right:auto;top:var(--under);bottom:auto}
+/* Upright, the Stealth Eagle's GRAB goes where TOSS does: it has no use for it with a flag. */
+.fc-ds .fc-hud.fc-hud.fc-hud .fc-pad.air .fc-btn.fc-grab{width:50px;height:50px;left:66px;right:auto;top:var(--under);bottom:auto;font-size:10px}
 /* None of the match shows behind the title, the pick screen or the results. */
-.fc-hud.fc-menu.fc-menu :is(.fc-line,.fc-top,.fc-hearts,.fc-cflags,.fc-streak,.fc-combo,.fc-myship,.fc-map,.fc-map-mag,.fc-sb,.fc-btn,.fc-way,.fc-spawnbar,.fc-qwrap,.fc-koban,.fc-hitmark,.fc-dmglayer,.fc-hint){display:none!important}
+.fc-hud.fc-menu.fc-menu :is(.fc-line,.fc-top,.fc-hearts,.fc-cflags,.fc-streak,.fc-combo,.fc-snowy,.fc-myship,.fc-map,.fc-map-mag,.fc-sb,.fc-btn,.fc-way,.fc-spawnbar,.fc-qwrap,.fc-koban,.fc-hitmark,.fc-dmglayer,.fc-hint){display:none!important}
 /* Words over a rival's head, and a grenade's countdown, stay small. */
 .fc-hud:not(.fc-desk) .fc-fuse{font-size:12px;-webkit-text-stroke-width:1.2px}
 .fc-hud:not(.fc-desk) .fc-pop{font-size:13px;-webkit-text-stroke-width:1.3px}
@@ -1206,6 +1252,9 @@ export interface MapPing {
   color: string;
   at: number;
 }
+
+/** Where the rival flyer the warning is about has you in its sights from (see threat). */
+const SIDE_WORDS: Record<Side, string> = { tail: "ON YOUR TAIL", left: "ON YOUR LEFT", right: "ON YOUR RIGHT", ahead: "HEAD ON" };
 
 /** What to do about a rival flyer on your tail, by the way out you have ready (see wayOut). */
 const TAIL_TIPS = { loop: "LOOP!", roll: "ROLL!", flares: "FLARES!", height: "HOLD UP OR DOWN!", boost: "BOOST!", "": "" } as const;
@@ -1240,6 +1289,10 @@ export interface Hud {
     onWorld: (id: string, mode?: Mode) => void,
     onBack: () => void,
     daily?: TitleDaily,
+    /** Have the rider picked do its celebration. */
+    onCelebrate?: () => void,
+    /** Open at the riders, and have each celebrate as it's picked. */
+    ridersFirst?: boolean,
   ): void;
   /** The main menu over the live autonomous 3D game. */
   showTitle(points: number, actions: TitleActions): void;
@@ -1297,6 +1350,8 @@ export interface Hud {
   threats(list: ReadonlyArray<{ x: number; y: number; angle: number }>): void;
   /** The Jet Raven's missile sights on screen at (x, y), `progress` of the way to a lock, or null to hide them. */
   lockOn(sight: { x: number; y: number; progress: number; locked: boolean; label?: string } | null): void;
+  /** The Stealth Eagle's mini gun sights (see GunSight), or null to put them away. */
+  gunSight(view: GunSight | null): void;
   /** The Tank Turtle's sniper view (see ScopeView), or null to put it away. */
   scope(view: ScopeView | null): void;
   /** The goal marker for this frame (see wayfind.ts), or null for none. */
@@ -1339,6 +1394,18 @@ export interface ScopeView {
   /** Who is hitting you, from which way, and what to do about it (see underfire.ts). */
   hits?: readonly HitArrow[];
   warning?: Warning | null;
+}
+
+/**
+ * The Stealth Eagle's gun sights, in page pixels: where its rounds are going (`pip`), and with a rival marked, a box
+ * round them ([x, y, half its size]) and the spot to put the pip on (`lead`). `on` says that a round fired now would hit.
+ */
+export interface GunSight {
+  pip: [number, number];
+  lead?: [number, number];
+  box?: [number, number, number];
+  on: boolean;
+  firing: boolean;
 }
 
 export interface WaypointView {
@@ -1571,16 +1638,17 @@ export function createHud(controls: Controls): Hud {
   // Homing missile lock alert with directional chevron.
   const missileAlert = el("div", "fc-alert", root);
   const missileDir = el("span", "dir", missileAlert);
-  el("span", "", missileAlert).textContent = "MISSILE LOCK";
+  const missileWord = el("span", "", missileAlert);
+  missileWord.textContent = "MISSILE LOCK";
   // A plane with its ROLL or LOOP ready can shake the missile off: say so.
   const missileTip = el("span", "tip", missileAlert);
-  // A rival flyer on your tail, which way it is, and the quickest way to lose it.
+  // A rival flyer on your tail (or, in the bomber, to one side of you), which way it is, and the quickest way to lose it.
   const tailAlert = el("div", "fc-alert tail", root);
   const tailDir = el("span", "dir", tailAlert);
   // Their face, so you know who it is before they're near enough to see.
   const tailFace = el("span", "face", tailAlert);
   const tailWho = el("span", "who", tailAlert);
-  el("span", "", tailAlert).textContent = "ON YOUR TAIL";
+  const tailSide = el("span", "", tailAlert);
   const tailFar = el("span", "far", tailAlert);
   const tailTip = el("span", "tip", tailAlert);
   let tailId = "";
@@ -2042,6 +2110,9 @@ export function createHud(controls: Controls): Hud {
   hitMark.innerHTML = `<svg viewBox="0 0 48 48" width="100%" height="100%" aria-hidden="true"><g stroke="currentColor" stroke-width="4.2" stroke-linecap="round"><line x1="9" y1="9" x2="18" y2="18"/><line x1="39" y1="9" x2="30" y2="18"/><line x1="9" y1="39" x2="18" y2="30"/><line x1="39" y1="39" x2="30" y2="30"/></g></svg>`;
   const dmgLayer = el("div", "fc-dmglayer", root);
   // Escalating Live Combo Chain badge
+  // Off your team's ice, or frosted by a rival's snowflake: how much, and how long it has to run.
+  const snowy = el("div", "fc-snowy", root);
+  let shownSnowy = "";
   const comboBox = el("div", "fc-combo", root);
   const comboHd = el("div", "hd", comboBox);
   const comboNum = el("b", "", comboHd);
@@ -2054,6 +2125,9 @@ export function createHud(controls: Controls): Hud {
   const sprintBtn = el("div", "fc-btn fc-sprint", pad);
   sprintBtn.innerHTML = `<b>&#9889;</b><span>BURST</span>`;
   let shownCarrierSprint = "";
+  // The Stealth Eagle's talons: GRAB takes hold of teammates, and with somebody in them it says DROP (see lift.ts).
+  const grabBtn = el("div", "fc-btn fc-dive fc-grab", pad);
+  let shownGrab = "";
   const feedBox = el("div", "fc-feed", root);
   const commsBox = el("div", "fc-comms", root);
   const mapPings: MapPing[] = [];
@@ -2133,6 +2207,7 @@ export function createHud(controls: Controls): Hud {
   press(boostBtn, () => controls.setButtonBoost(true), () => controls.setButtonBoost(false));
   press(medicBtn, () => (controls.plantQueued = true), () => {});
   press(tossBtn, () => (controls.flagTossQueued = true), () => {});
+  press(grabBtn, () => (controls.plantQueued = true), () => {});
   press(sprintBtn, () => (controls.carrierSprintQueued = true), () => {});
 
   const call = el("div", "fc-call", root);
@@ -2168,6 +2243,7 @@ export function createHud(controls: Controls): Hud {
     [loopBtn, "loop"],
     [boostBtn, "dive"],
     [medicBtn, "plant"],
+    [grabBtn, "plant"],
     [pauseChip, "pause"],
   ];
   const hintFor = new Map<HTMLElement, [string, string]>();
@@ -2532,7 +2608,7 @@ export function createHud(controls: Controls): Hud {
           grid.appendChild(respNote);
           toggle("Aim assist", "aimAssist");
           toggle("Invert flying controls", "invertFly");
-          if (typeof navigator.vibrate === "function" || controls.padConnected) toggle("Vibration", "vibrate");
+          if (showVibrateSetting({ app: APP, vibrateApi: typeof navigator.vibrate === "function", padConnected: controls.padConnected })) toggle("Vibration", "vibrate");
           link("Keyboard & controller", "CHANGE KEYS", openKeys);
           wideRow();
           note("Plays with a keyboard or a game controller too: the arrows or the d-pad move round every menu.");
@@ -2714,9 +2790,11 @@ export function createHud(controls: Controls): Hud {
           ["STEER", "#9b7be8", `Drag on the ${left}, or use WASD, the arrows or a controller's left stick. Land riders stop crisp when you let go.`],
           ["JUMP & HOP", "#46b4e8", "Water riders crawl on land: tap JUMP just as you land to hop along faster, twice for a big burst. Land riders are slow in deep water."],
           ["SPECIALS", "#f0820f", "Mammoth's TRUNK, Lion's ROAR, Glide Fish's ESCORT and Axolotl's HEAL FLAG fill up as they recharge: use them when rivals are close."],
-          ["BLADE", "#e89a1a", "The Dozer Mammoth is the toughest tank: 4 hearts. Hold BLADE to raise the bulldozer blade into a wide wall that stops every hit from the front, for him and teammates behind it (not the sides or back). It takes 3 hearts before it breaks and mends 10s after the last hit. BASH rams with it and leaves rivals dazed."],
+          ["BLADE", "#e89a1a", "The Dozer Mammoth is the toughest tank: 4 hearts. Hold BLADE to raise the bulldozer blade into a wide wall that stops every hit from the front, for him and teammates behind it (not the sides or back). It takes 5 hearts before it breaks (the bar along its top shows how many are left) and mends 10s after the last hit. BASH rams with it and leaves rivals dazed."],
           ["MECH FROG", "#3f9e57", "SWORD cuts for half a heart, and the third hit in a row spins up and smashes down on everyone round it. Hold SHIELD for a barrier all round it that takes 2 hits (whole again 5 s after the last), and it walks in slowly behind it with the sword out; slide up while you hold it (or press FIRE) to BASH for a whole heart. HOP folds the robot down into a frog that bounds away almost as fast as the karts (JUMP is a huge leap); FIGHT, SWORD or SHIELD stands it back up. In the water the same button dives."],
-          ["MEDIC", "#3cbf7a", "Axolotl is the only medic: a heal beam, a Heal Flag and a heal cluster bomb. Glide Fish dives under water and brings mini fish."],
+          ["BIG RIG DUCK", "#e8632b", "A war semi: slow to turn, hard to push, 4 hearts. Hold FIRE for its two MACHINE GUNS. BASH slams its grill into whoever is ahead for 1½ hearts, knocks them over for 2 s and shoves them on ahead of you. ROCKET goes straight up and comes back down right where you fired it as a cluster of bombs that hits rivals within 7 m, then takes 30 s to load: fire it and drive off. HORN gives you and every teammate within 5 m a 1.5× attack for 5 s (every 15 s)."],
+          ["SLED PENGUIN", "#3a9bd4", "A support on a snowmobile that skims over water. Hold FIRE: twin guns pop out of the hood, and go back in after 2 s. 5 s without a fight and it tucks down to go faster, snow flying, and drops SNOWFLAKES: a teammate who takes one heals ½ heart, a rival is frosted and slower for 2 s. SNOWBALL makes a patch of ice (every 15 s): your team goes 25% faster for 7 s off it, and rivals slip."],
+          ["MEDIC", "#3cbf7a", "Axolotl is the medic: a heal beam, a Heal Flag and a heal cluster bomb. Glide Fish dives under water and brings mini fish."],
           ["SHARK CARRIER", "#3f6fb0", "An aircraft carrier that never leaves the sea. Hold FIRE to aim its MORTAR and let go: it hits everyone within 7 m, then takes 5 s to load. JETS launches three little fighters that you lead (1½ hearts between them, machine guns); HELI a mini helicopter (2 hearts, 6 rockets off its left and right in turn, 4 s to load). Lose them, or hold SHIP to fly home, and you're back aboard. The ship can be hit while you're away: if it sinks, you're out."],
           ["HEARTS & CROWN", "#ff9f1c", "Hearts grow back over time and each knockout heals ½ heart. Knock out the crown leader for 4s of speed and faster fire."],
           ["REVERSE & FLY", "#8a74d6", "Pull the stick straight back to reverse, still facing ahead. Flyers never stop: stick up climbs, down dives (a swoop!), left and right turn. ROLL dodges shots, LOOP shakes a chaser. The Heli Axolotl flies like a helicopter: stick up flies forward, down backs up, left and right spin it round, let go to hover; hold UP and DOWN to rise and sink, and stop and hold DOWN to land (push the stick to lift off)."],
@@ -3013,6 +3091,11 @@ export function createHud(controls: Controls): Hud {
   const lockEl = el("div", "fc-lock", root);
   el("div", "box", lockEl);
   const lockTag = el("div", "tag", lockEl);
+  const gsEl = el("div", "fc-gs", root);
+  const gsBox = el("i", "box", gsEl);
+  const gsLead = el("i", "lead", gsEl);
+  const gsPip = el("i", "pip", gsEl);
+  let gsShown = false;
   let lockShown = "";
   let holding = false;
   return {
@@ -3139,6 +3222,25 @@ export function createHud(controls: Controls): Hud {
       scopeText.style.left = `${x}px`;
       scopeText.style.top = `${y + r * 0.7}px`;
       scopeText.textContent = v.text;
+    },
+    gunSight(view) {
+      if (!view) {
+        if (gsShown) gsEl.style.display = "none";
+        gsShown = false;
+        return;
+      }
+      if (!gsShown) gsEl.style.display = "block";
+      gsShown = true;
+      const put = (n: HTMLElement, at: readonly number[] | undefined) => {
+        n.style.display = at ? "block" : "none";
+        if (at) n.style.transform = `translate(${at[0].toFixed(1)}px,${at[1].toFixed(1)}px)`;
+      };
+      put(gsPip, view.pip);
+      put(gsLead, view.lead);
+      put(gsBox, view.box);
+      if (view.box) gsBox.style.setProperty("--s", `${Math.round(view.box[2])}px`);
+      gsEl.classList.toggle("on", view.on);
+      gsEl.classList.toggle("idle", !view.box && !view.firing);
     },
     lockOn(sight) {
       if (!sight) {
@@ -3341,7 +3443,7 @@ export function createHud(controls: Controls): Hud {
         at = i;
         items.forEach((b, k) => b.classList.toggle("sel", k === at));
       }
-      el("div", "foot", t).textContent = `${GAME_NAME.toUpperCase()} · v1.1`;
+      el("div", "foot", t).textContent = `${GAME_NAME.toUpperCase()} · v1.2`;
       t.addEventListener("pointerdown", (e) => e.stopPropagation());
     },
     setPlayerName(name) {
@@ -3463,23 +3565,41 @@ export function createHud(controls: Controls): Hud {
       }
 
       // Homing missile lock alert.
-      missileAlert.classList.toggle("on", m.missileLock);
-      if (m.missileLock) {
+      // (A motorcycle getting a sticky bomb onto you, or one that's on, says so on the same line: it's the more pressing.
+      // Only a Stealth Eagle's laser is more so: it takes three hearts, and it's a second and a half away at most.)
+      const lp = m.players[m.localPlayerId];
+      const beam = m.missileLock ? m.players.find((o) => o.def.ability === "laser" && o.lockTarget === m.localPlayerId && o.lockT > 0 && o.out <= 0 && o.team !== lp?.team) : undefined;
+      const now = !!beam && beam.lockT >= STEALTH.laserLock - STEALTH.laserWindow;
+      const bombed = m.bombLock > 0 && !beam;
+      missileAlert.classList.toggle("laser", !!beam);
+      missileAlert.classList.toggle("now", now);
+      missileAlert.classList.toggle("on", m.missileLock || bombed);
+      setText(missileWord, beam ? "LASER LOCK" : m.bombLock === 2 ? "BOMB ON YOU" : bombed ? "STICKY BOMB" : "MISSILE LOCK");
+      missileDir.style.display = bombed && m.bombLock === 2 ? "none" : "";
+      if (bombed) {
+        missileDir.style.transform = `rotate(${-(m.bombLockAngle - camYaw)}rad)`;
+        setText(missileTip, m.bombLock === 2 ? "" : "GET AWAY!");
+      } else if (m.missileLock) {
         const ang = m.missileLockAngle - camYaw;
         missileDir.style.transform = `rotate(${-ang}rad)`;
-        const lp = m.players[m.localPlayerId];
         let tip = "";
-        if (lp && lp.def.ability === "flares") tip = lp.flareT > 0 ? "FLARES ON" : lp.specialCd <= 0 ? "FLARES!" : "";
+        // A Stealth Eagle's laser: nothing helps until the last moment, and then it's now.
+        if (beam && lp) tip = now ? (dodgeWord(lp) ? `${dodgeWord(lp)} NOW!` : "BRACE!") : "WAIT FOR IT...";
+        else if (lp && lp.def.ability === "flares") tip = lp.flareT > 0 ? "FLARES ON" : lp.specialCd <= 0 ? "FLARES!" : "";
         else if (lp && flies(lp.def) && !isHeli(lp.def)) tip = lp.rollCd <= 0 ? "ROLL!" : lp.loopCd <= 0 ? "LOOP!" : "";
         setText(missileTip, tip);
       }
 
-      // A rival flyer on your tail. It stays up a beat after, so it doesn't flicker as they weave.
+      // A rival flyer on your tail, or coming at your bomber from the side. It stays up a beat after, so it doesn't
+      // flicker as they weave.
       const flyMe = m.players[m.localPlayerId];
-      const chaser = flyMe && !m.over ? onTail(m, flyMe) : undefined;
+      const danger = flyMe && !m.over ? threat(m, flyMe) : undefined;
+      const chaser = danger?.who;
       tailLeft = chaser ? 0.5 : Math.max(0, tailLeft - (dt ?? 0));
       if (!flyMe || flyMe.out > 0 || !flies(flyMe.def) || evading(flyMe)) tailLeft = 0;
-      if (chaser) {
+      if (danger && chaser) {
+        setText(tailSide, SIDE_WORDS[danger.side]);
+        tailAlert.classList.toggle("side", danger.side === "left" || danger.side === "right");
         tailDir.style.transform = `rotate(${-(Math.atan2(chaser.x - flyMe.x, chaser.z - flyMe.z) - camYaw)}rad)`;
         setText(tailFar, distanceText(Math.hypot(chaser.x - flyMe.x, chaser.z - flyMe.z)));
         if (chaser.def.id !== tailId) {
@@ -3532,7 +3652,7 @@ export function createHud(controls: Controls): Hud {
         ["CROWN SURGE", me.crownBuffT, "#f5a623"],
         ["FLARES & CHAFF", me.flareT, "#ffb347"],
         ["WATER BOOST", me.glideDiveT, "#2fb5b0"],
-        ["ROAR 1.5×", me.buffT, "#f0820f"],
+        ["ATTACK 1.5×", me.buffT, "#f0820f"],
       ];
       const on = running.find(([, t]) => t > 0);
       if (on) {
@@ -3591,7 +3711,15 @@ export function createHud(controls: Controls): Hud {
         h.classList.toggle("half", rem > 0 && rem < 1);
       });
       const away = me.craft > 0 && me.out <= 0;
-      const chip = away ? "ship" : comboOn ? "combo" : me.streak >= 2 ? "streak" : "";
+      const icy = me.out <= 0 && !away ? (me.chillT > 0 ? "cold" : me.rushT > 0 ? "rush" : "") : "";
+      if (icy) {
+        const look = icy === "cold" ? "<b>FROSTED</b>−10%" : `<b>SPEED +25%</b>${Math.ceil(me.rushT)}s`;
+        if (look !== shownSnowy) {
+          snowy.innerHTML = shownSnowy = look;
+          snowy.classList.toggle("cold", icy === "cold");
+        }
+      }
+      const chip = away ? "ship" : icy ? "snow" : comboOn ? "combo" : me.streak >= 2 ? "streak" : "";
       if (root.dataset.chip !== chip) root.dataset.chip = chip;
       if (away) {
         const { hp, max } = shipHearts(me);
@@ -3686,8 +3814,42 @@ export function createHud(controls: Controls): Hud {
         medicBtn.style.opacity = ready ? "1" : "0.75";
       }
 
+      // The Stealth Eagle's GRAB: lit up with a teammate in reach, DROP while it's carrying them, and then the wait. Its
+      // talons are no use with a flag, and TOSS and BURST need the room.
+      const talons = me.def.weapon === "gatling" && me.carrying < 0;
+      grabBtn.style.display = talons ? "flex" : "none";
+      if (talons) {
+        const aboard = lifted(m, me).length;
+        const inReach = aboard === 0 && me.liftCd <= 0 && me.out <= 0 && liftable(m, me).length > 0;
+        const fill = Math.round((1 - Math.min(1, me.liftCd / LIFT.reload)) * 36) * 10;
+        const look = aboard > 0 ? (aboard > 1 ? "<small>DROP</small>BOTH" : "DROP") : me.liftCd > 0 ? `<small>GRAB</small><b>${Math.ceil(me.liftCd)}</b>` : "GRAB";
+        const bg = aboard > 0 ? "#3cbf7a" : me.liftCd > 0 ? `conic-gradient(#e0a100 ${fill}deg, #8fa3b8 ${fill}deg)` : "#e0a100";
+        if (look + bg !== shownGrab) {
+          shownGrab = look + bg;
+          grabBtn.innerHTML = look;
+          paintBtn(grabBtn, bg);
+          badge(grabBtn);
+        }
+        grabBtn.classList.toggle("near", inReach);
+        grabBtn.style.opacity = aboard > 0 || inReach ? "1" : "0.72";
+      }
+      // Up in somebody's talons there's one thing to do: let go.
+      const riding = me.liftBy >= 0 && me.out <= 0;
+      pad.classList.toggle("riding", riding);
+
       // Special ability button (Mammoth Grenade / Lion Roar / Glide Fish Escort / Axolotl Healing Flag).
       const ability = me.def.ability;
+      // The Stealth Eagle showing itself, its cloak just off: each weapon that's loaded counts down to when it can fire.
+      const showing =
+        me.def.weapon === "gatling" && me.showT > 0 && me.out <= 0
+          ? {
+              look: `<small>READY IN</small><b>${(Math.ceil(me.showT * 10 - 1e-6) / 10).toFixed(1)}</b>`,
+              fill: (color: string) => {
+                const deg = Math.round((1 - me.showT / STEALTH.cloakShow) * 36) * 10;
+                return `conic-gradient(${color} ${deg}deg, #8fa3b8 ${deg}deg)`;
+              },
+            }
+          : undefined;
       const hasSpecial = Boolean(ability);
       const salvoReady = me.out <= 0 && turretLocked(me);
       specialBtn.style.display = hasSpecial ? "flex" : "none";
@@ -3705,11 +3867,19 @@ export function createHud(controls: Controls): Hud {
                     ? tune.flareCooldown
                     : ability === "shieldbash"
                       ? tune.shieldBashCooldown
+                    : ability === "ram"
+                      ? RIG.bashCooldown
                     : ability === "gunswap"
                       ? tune.gunSwapTime
                       : ability === "launch"
                         ? FLEET.launchGap
-                        : tune.healFlagCooldown;
+                        : ability === "laser"
+                          ? STEALTH.laserReload
+                        : ability === "stickybomb"
+                          ? MOTO.stickCooldown
+                          : ability === "snowball"
+                          ? SLED.ballCooldown
+                          : tune.healFlagCooldown;
         const left = Math.max(0, me.specialCd);
         // The grenade launcher loads one at a time: usable with any loaded, its ring fills toward the next one.
         const loaded = ability === "grenade" ? grenadesLeft(me) : 0;
@@ -3730,13 +3900,30 @@ export function createHud(controls: Controls): Hud {
                     ? "#ff9f1c"
                     : ability === "shieldbash"
                       ? "#3f7fe0"
+                    : ability === "ram"
+                      ? "#c96838"
                     : ability === "gunswap"
                       ? "#8e2f4a"
                       : ability === "launch"
                         ? "#2f86c9"
-                        : "#2fd48c";
+                        : ability === "laser"
+                          ? "#e8203a"
+                        : ability === "stickybomb"
+                          ? "#d93a80"
+                          : ability === "snowball"
+                          ? "#3a9bd4"
+                          : "#2fd48c";
+        // The Dash Panther's sticky bomb, while its button's held: getting it onto somebody, or nobody close enough.
+        const sticking = ability === "stickybomb" && me.out <= 0 && me.lockHoldT > 0 && left <= 0;
+        const stuckOn = sticking && me.lockTarget >= 0;
         const label =
-          ability === "grenade"
+          ability === "stickybomb"
+            ? stuckOn
+              ? "<small>STAY</small>CLOSE"
+              : sticking
+                ? "<small>GET</small>CLOSER"
+                : "<small>HOLD: STICK</small>BOMB"
+            : ability === "grenade"
             ? `GRENADE<small class="fc-gpips">${"●".repeat(loaded)}${"○".repeat(Math.max(0, tune.grenadeVolley - loaded))}</small>`
             : ability === "roar"
               ? "ROAR"
@@ -3754,28 +3941,43 @@ export function createHud(controls: Controls): Hud {
                       : "<small>CHAFF</small>FLARES"
                     : ability === "shieldbash"
                       ? `<small>HOLD</small>SHIELD<small class="fc-gpips">${"●".repeat(me.bladeHp)}${"○".repeat(Math.max(0, tune.guardHits - me.bladeHp))}</small>`
+                    : ability === "ram"
+                      ? "BASH"
                     : ability === "gunswap"
                       ? `<small>SWITCH TO</small>${me.gunMode === 1 ? "TURRET" : "SNIPER"}`
                       : ability === "launch"
                         ? "<small>LAUNCH</small>HELI"
-                        : "<small>HEAL</small>FLAG";
+                        : ability === "laser"
+                          ? showing
+                            ? showing.look
+                            : me.lockHoldT > STEALTH.laserTap
+                            ? me.lockTarget >= 0
+                              ? "<small>LASER</small>LOCKING"
+                              : "<small>LASER</small>SEEKING"
+                            : "<small>HOLD: LOCK</small>LASER"
+                          : ability === "snowball"
+                          ? "<small>SNOW</small>BALL"
+                          : "<small>HEAL</small>FLAG";
         const each = tune.grenadeCooldown / tune.grenadeVolley;
         const fill =
           ability === "grenade"
             ? Math.round((1 - Math.min(1, (left - (tune.grenadeVolley - 1 - loaded) * each) / each)) * 360)
             : Math.round((1 - Math.min(1, guard ? me.bladeMendT / tune.guardRegen : left / cdMax)) * 360);
-        paintBtn(specialBtn, me.aaShots > 0 ? "#e8455b" : flaresOn ? "#ffb347" : ready ? col : `conic-gradient(${col} ${fill}deg, #8fa3b8 ${fill}deg)`);
+        const stickFill = Math.round(Math.min(1, me.lockT / MOTO.stickTime) * 36) * 10;
+        const opening = ability === "laser" && ready ? showing?.fill(col) : undefined;
+        paintBtn(specialBtn, opening ? opening : stuckOn ? `conic-gradient(#a6d62e ${stickFill}deg, ${col} ${stickFill}deg)` : me.aaShots > 0 ? "#e8455b" : flaresOn ? "#ffb347" : ready ? col : `conic-gradient(${col} ${fill}deg, #8fa3b8 ${fill}deg)`);
         // Turret up and LOCKED on (or active flares): pulse the button.
-        specialBtn.classList.toggle("salvo", salvoReady || flaresOn);
+        const lasing = ability === "laser" && me.out <= 0 && me.lockHoldT > STEALTH.laserTap;
+        specialBtn.classList.toggle("salvo", salvoReady || flaresOn || stuckOn || (lasing && me.lockTarget >= 0));
         specialBtn.classList.toggle("gren", ability === "grenade");
         specialBtn.classList.toggle("guard", guard);
         const bash = left <= 0;
-        const tip = guard && me.out <= 0 && !me.leaping && (me.guardOn || specialBtn.classList.contains("down")) ? (!bash ? `BASH ${Math.ceil(left)}s` : hintDev === "touch" || !hintDev ? "▲ SLIDE UP: BASH" : "FIRE: BASH") : "";
+        const tip = guard && me.out <= 0 && !me.leaping && (me.guardOn || specialBtn.classList.contains("down")) ? (!bash ? `BASH ${Math.ceil(left)}s` : hintDev === "touch" || !hintDev ? "▲ SLIDE UP: BASH" : "FIRE: BASH") : lasing ? (me.lockTarget >= 0 ? "KEEP HOLDING" : "LET GO: BURN THE GROUND") : "";
         if ((specialBtn.dataset.tip ?? "") !== tip) {
           if (tip) specialBtn.dataset.tip = tip;
           else delete specialBtn.dataset.tip;
         }
-        specialBtn.classList.toggle("bashready", bash);
+        specialBtn.classList.toggle("bashready", guard && bash);
         const html = ready || loaded > 0 || flaresOn || ability === "gunswap" || ability === "launch" ? label : ability === "grenade" ? `<small>RELOAD</small>${Math.ceil(left)}s` : `${Math.ceil(guard ? me.bladeMendT : left)}s`;
         if (specialBtn.dataset.lbl !== html) {
           specialBtn.dataset.lbl = html;
@@ -3796,6 +3998,7 @@ export function createHud(controls: Controls): Hud {
 
       // Primary action button labels & reload rings.
       const flyer = me.def.cls === "air";
+      const rig = !!me.def.bigRig;
       let jumpLook = "JUMP";
       let thrLook = "THROW";
       let jumpBg = "";
@@ -3846,6 +4049,18 @@ export function createHud(controls: Controls): Hud {
           const held = Math.round(Math.min(1, me.recallT / FLEET.recallTime) * 36) * 10;
           jumpLook = towing ? "<small>BANK THE</small>FLAG" : "<small>HOLD FOR</small>SHIP";
           jumpBg = towing ? "#8fa3b8" : held > 0 ? `conic-gradient(#7ee36b ${held}deg, #3f6fb0 ${held}deg)` : "#3f6fb0";
+        } else if (me.def.special === "rain") {
+          // The Stealth Eagle's line of bombs: ready, how many are still aboard, or how long till the bay is full.
+          const left = Math.max(0, me.bombCd);
+          const loaded = Math.round((1 - left / STEALTH.rainReload) * 36) * 10;
+          if (me.nukeT > 0) {
+            const gone = Math.max(0, Math.min(STEALTH.rainBombs, Math.floor((RAIN_TIME - me.nukeT - STEALTH.rainDoors) / STEALTH.rainGap) + 1));
+            jumpLook = `<small>BOMBS</small>${STEALTH.rainBombs - gone} LEFT`;
+            jumpBg = "#ff7a1a";
+          } else {
+            jumpLook = left > 0 ? `<small>RAIN</small><b>${Math.ceil(left)}</b>` : (showing?.look ?? "<small>BRING THE</small>RAIN");
+            jumpBg = left > 0 ? `conic-gradient(#e0601a ${loaded}deg, #8fa3b8 ${loaded}deg)` : (showing?.fill("#e0601a") ?? "#e0601a");
+          }
         } else if (me.def.special === "nuke") {
           // The Night Bat's bomb, with its knockouts toward the nuke; earned, the button is the nuke.
           const left = Math.max(0, me.bombCd);
@@ -3906,6 +4121,19 @@ export function createHud(controls: Controls): Hud {
           const loaded = Math.round((1 - Math.min(1, left / FLEET.rocketReload)) * 36) * 10;
           thrLook = empty ? `<small>RELOAD</small><b>${Math.ceil(left)}</b>` : `<small>ROCKETS</small>${me.rocketShots}/${FLEET.rockets}`;
           thrBg = empty ? `conic-gradient(#d9532f ${loaded}deg, #8fa3b8 ${loaded}deg)` : "#d9532f";
+        } else if (me.def.weapon === "gatling") {
+          const heat = Math.round(me.heat * 36) * 10;
+          thrLook = me.overheat > 0 ? `<small>COOL</small><b>${Math.ceil(me.overheat)}</b>` : "<small>MINI</small>GUN";
+          thrBg = me.overheat > 0 ? `conic-gradient(#e8455b ${heat}deg, #8fa3b8 ${heat}deg)` : heat > 0 ? `conic-gradient(#ffb347 ${heat}deg, #4a5468 ${heat}deg)` : "#4a5468";
+          // Its cloak, on the button that would end it: the last few seconds to it, on, and how long till the guns open.
+          const veil = me.out > 0 ? 0 : STEALTH.cloakAfter - me.quietT;
+          if (showing) {
+            thrLook = showing.look;
+            thrBg = showing.fill("#4a5468");
+          } else if (cloaked(me)) {
+            thrLook = "<small>CLOAKED</small>GUN";
+            thrBg = "#4f9fc4";
+          } else if (veil > 0 && veil <= 5 && heat <= 0) thrLook = `<small>CLOAK IN ${Math.ceil(veil)}</small>GUN`;
         } else if (me.def.weapon === "dualmg") {
           const heat = Math.round(me.heat * 36) * 10;
           thrLook = me.overheat > 0 ? `<small>COOL</small><b>${Math.ceil(me.overheat)}</b>` : "<small>DUAL</small>MG";
@@ -3930,6 +4158,27 @@ export function createHud(controls: Controls): Hud {
         const loaded = Math.round((1 - Math.min(1, left / tune.bashCooldown)) * 36) * 10;
         thrLook = left > 0 ? `<small>BASH</small><b>${Math.ceil(left)}</b>` : "BASH";
         thrBg = left > 0 ? `conic-gradient(#c96838 ${loaded}deg, #8fa3b8 ${loaded}deg)` : "#c96838";
+      } else if (me.def.weapon === "rigguns") {
+        const heat = Math.round(me.heat * 36) * 10;
+        thrLook = me.overheat > 0 ? `<small>COOL</small><b>${Math.ceil(me.overheat)}</b>` : "<small>MACHINE</small>GUNS";
+        thrBg = me.overheat > 0 ? `conic-gradient(#e8455b ${heat}deg, #8fa3b8 ${heat}deg)` : heat > 0 ? `conic-gradient(#ffb347 ${heat}deg, #e8632b ${heat}deg)` : "#e8632b";
+      } else if (isSled(me)) {
+        // The snowmobile's guns, running hot; and with them away, how long till the penguin tucks down.
+        const heat = Math.round(me.heat * 36) * 10;
+        const till = me.out > 0 || hunched(me) ? 0 : SLED.calm - me.quietT;
+        thrLook = me.overheat > 0 ? `<small>COOL</small><b>${Math.ceil(me.overheat)}</b>` : till > 0 && till <= 3 && heat <= 0 ? `<small>TUCK IN ${Math.ceil(till)}</small>GUNS` : "<small>TWIN</small>GUNS";
+        thrBg = me.overheat > 0 ? `conic-gradient(#e8455b ${heat}deg, #8fa3b8 ${heat}deg)` : heat > 0 ? `conic-gradient(#ffb347 ${heat}deg, #2f7fb5 ${heat}deg)` : "#2f7fb5";
+      } else if (isMoto(me)) {
+        // The motorcycle's: the rounds in the pistol it rides with, or in both when it stands still.
+        const dual = dualWielding(me);
+        if (me.reloadT > 0) {
+          const loaded = Math.round((1 - me.reloadT / MOTO.reload) * 36) * 10;
+          thrLook = "<small>PISTOLS</small>RELOAD";
+          thrBg = `conic-gradient(#6a48e0 ${loaded}deg, #8fa3b8 ${loaded}deg)`;
+        } else {
+          thrLook = dual ? `<small>PISTOLS</small>${me.clipB} | ${me.clipA}` : `<small>PISTOL</small>${me.clipA}/${MOTO.clip}`;
+          thrBg = "#6a48e0";
+        }
       } else if (me.def.weapon === "sword") {
         thrLook = "SWORD";
         thrBg = "#3f9e57";
@@ -3946,6 +4195,10 @@ export function createHud(controls: Controls): Hud {
         thrLook = "SMG";
         thrBg = "#ff5b7b";
       }
+      if (riding) {
+        jumpLook = "<small>LET</small>GO";
+        jumpBg = "#3cbf7a";
+      }
       if (jumpLook !== shownJump) {
         shownJump = jumpLook;
         jump.innerHTML = jumpLook;
@@ -3957,33 +4210,34 @@ export function createHud(controls: Controls): Hud {
         shownThrow = thrLook;
         thr.innerHTML = thrLook;
         badge(thr);
-        thr.classList.toggle("fly", flyer || !!me.def.ship || me.def.id === "mammoth" || me.def.weapon === "sniper");
+        thr.classList.toggle("fly", flyer || !!me.def.ship || me.def.id === "mammoth" || me.def.weapon === "sniper" || rig || isMoto(me) || isSled(me));
       }
       if (jumpBg !== shownJumpBg) paintBtn(jump, (shownJumpBg = jumpBg));
       if (thrBg !== shownThrowBg) paintBtn(thr, (shownThrowBg = thrBg));
 
       // A teammate's blade up: say so while you're in its cover, and point it out while one stands close by.
       const inCover = me.out <= 0 && !!coverOf(m, me);
-      const nearCover =
-        !inCover &&
-        me.out <= 0 &&
-        !me.def.blade &&
-        !flies(me.def) &&
-        m.players.some((o) => o.bladeOn && o.team === me.team && o.out <= 0 && o !== me && Math.hypot(o.x - me.x, o.z - me.z) < tune.coverCall);
-      coverPill.classList.toggle("show", inCover || nearCover);
-      coverPill.classList.toggle("in", inCover);
+      // (Or a computer one that would raise its blade for you: press COVER and it does.)
+      const cover = !inCover && me.out <= 0 && !me.def.blade ? coverCallFor(m, me) : null;
+      const nearCover = !!cover;
+      // And with your own up, how many you've got behind it.
+      const behind = coveredBy(m, me);
+      // (The button alone for that one: a line across the top every time a dozer is about would be a nag.)
+      const told = inCover || behind > 0 || !!cover?.bladeOn;
+      coverPill.classList.toggle("show", told);
+      coverPill.classList.toggle("in", inCover || behind > 0);
       coverBtn.style.display = nearCover && !me.diving ? "flex" : "none";
       coverBtn.classList.toggle("go", me.coverGoT > 0);
-      // A medic's flag button has that slot: COVER sits up over SPECIAL instead.
-      coverBtn.classList.toggle("up", me.medic);
-      const coverText = inCover ? "IN COVER" : "SHIELD UP · TAP COVER";
-      if ((inCover || nearCover) && coverPill.textContent !== coverText) coverPill.textContent = coverText;
+      // A medic's flag button (or the Big Rig Duck's horn) has that slot: COVER sits up over SPECIAL instead.
+      coverBtn.classList.toggle("up", me.medic || rig);
+      const coverText = behind > 0 ? `COVERING ${behind}` : inCover ? "IN COVER" : "SHIELD UP · TAP COVER";
+      if (told && coverPill.textContent !== coverText) coverPill.textContent = coverText;
       const isAxo = me.def.id === "axolotl";
       const blade = !!me.def.blade;
       const smoker = !!me.def.smoke;
       // On land the Mech Frog's Dive button changes its form; in the water it dives like any other diver.
       const changer = !!me.def.leapForm && me.medium !== "water" && !me.diving;
-      const canDive = isAxo || blade || smoker || changer || (me.def.dive && (me.medium === "water" || me.diving));
+      const canDive = isAxo || blade || smoker || changer || rig || (me.def.dive && (me.medium === "water" || me.diving));
       dive.style.display = canDive ? "flex" : "none";
       if (blade) {
         // The Mammoth's BLADE: held, it raises the bulldozer blade as a wall; the ring is the wall's health, and a
@@ -3999,6 +4253,13 @@ export function createHud(controls: Controls): Hud {
         paintBtn(dive, ready ? "#7d8794" : `conic-gradient(#7d8794 ${fill}deg, #b9c3cf ${fill}deg)`);
         dive.style.opacity = ready ? "1" : "0.78";
         setText(dive, ready ? "SMOKE" : `${Math.ceil(left)}s`);
+      } else if (rig) {
+        const left = Math.max(0, me.bombCd);
+        const ready = left <= 0;
+        const fill = Math.round((1 - Math.min(1, left / RIG.rocketReload)) * 360);
+        paintBtn(dive, ready ? "#e8455b" : `conic-gradient(#e8455b ${fill}deg, #8fa3b8 ${fill}deg)`);
+        dive.style.opacity = ready ? "1" : "0.78";
+        setText(dive, ready ? "ROCKET" : `${Math.ceil(left)}s`);
       } else if (changer) {
         paintBtn(dive, me.leaping ? "#3f7fe0" : "#5fcf5a");
         dive.style.opacity = "";
@@ -4067,7 +4328,9 @@ export function createHud(controls: Controls): Hud {
       placeView(isConquest, me.maxHp);
       pad.classList.toggle("medic", me.medic);
       pad.classList.toggle("air", flyer);
-      const crowded = flyer && me.medic;
+      pad.classList.toggle("rig", rig);
+      pad.classList.toggle("flag", carrying);
+      const crowded = flyer && (me.medic || me.def.weapon === "gatling");
       const tower = m.mode === "conquest";
       if (flyer !== flyerPad || crowded !== crowdedPad || tower !== towerPad) {
         towerPad = tower;
@@ -4104,6 +4367,18 @@ export function createHud(controls: Controls): Hud {
         } else {
           shownRoll = ring(rollBtn, me.rollCd, tune.rollCooldown, "#4a9be0", "ROLL", shownRoll);
           shownLoop = ring(loopBtn, me.loopCd, tune.loopCooldown, "#8a74d6", "LOOP", shownLoop);
+        }
+      }
+      if (rig) {
+        const left = Math.max(0, me.hornCd);
+        const fill = Math.round((1 - Math.min(1, left / RIG.hornCooldown)) * 36) * 10;
+        const html = left > 0 ? `<small>HORN</small><b>${Math.ceil(left)}</b>` : "HORN";
+        const bg = left > 0 ? `conic-gradient(#e0a100 ${fill}deg, #8fa3b8 ${fill}deg)` : "#e0a100";
+        if (html + bg !== shownLoop) {
+          shownLoop = html + bg;
+          loopBtn.innerHTML = html;
+          paintBtn(loopBtn, bg);
+          badge(loopBtn);
         }
       }
       if (heliPad !== (flyer && isHeli(me.def))) {
@@ -4210,7 +4485,7 @@ export function createHud(controls: Controls): Hud {
       call.classList.add("show");
       callTimer = 0.9;
     },
-    showSelect(current, chosen, info, onPick, onPlay, onWorld, onBack, daily) {
+    showSelect(current, chosen, info, onPick, onPlay, onWorld, onBack, daily, onCelebrate, ridersFirst) {
       let { mode, size, difficulty, world } = chosen;
       let hordeWaves = chosen.hordeWaves ?? 15;
       let hordeTeamSize = chosen.hordeTeamSize ?? 8;
@@ -4561,6 +4836,16 @@ export function createHud(controls: Controls): Hud {
         };
         line("ATTACK", facts.attack);
         line("SPECIAL", facts.special);
+        // What it does for a big moment, and a button to see it (the rider on screen is the one you've picked).
+        const move = CELEBRATIONS[id];
+        if (!move || !onCelebrate) return;
+        if (id !== current) return line("CELEBRATES", move.name);
+        const show = navigable(el("div", "fc-move", detail));
+        show.textContent = move.name;
+        show.addEventListener("click", () => {
+          sfx.pick();
+          onCelebrate();
+        });
       };
 
       const tiles = new Map<string, HTMLElement>();
@@ -4574,6 +4859,9 @@ export function createHud(controls: Controls): Hud {
         current = id;
         tiles.forEach((t, key) => t.classList.toggle("on", key === id));
         onPick(id);
+        // (Now it's yours, with the button to see its celebration.)
+        showRider(id);
+        if (ridersFirst && step === 3) onCelebrate?.();
         refreshPlayBtn();
       };
 
@@ -4805,7 +5093,8 @@ export function createHud(controls: Controls): Hud {
       };
 
       pick(open.has(current) && allowedOn(current, world) ? current : allowedAnimals(world).find((id) => open.has(id)) ?? "lion");
-      showStep(1);
+      showStep(ridersFirst ? 3 : 1);
+      if (ridersFirst) onCelebrate?.();
     },
     countdown(onDone) {
       hintTimer = STEER_SHOW;
@@ -5554,7 +5843,8 @@ function drawMap(
   const off: Array<{ x: number; y: number; d: number }> = [];
   ctx.beginPath();
   for (const p of m.players) {
-    if (p.team === myTeam || p.out > 0) continue;
+    // (A cloaked rival isn't on it, nor anyone in its talons.)
+    if (p.team === myTeam || p.out > 0 || cloaked(p) || underCloak(m, p)) continue;
     const [px, py] = at(p.x, p.z);
     const d = me ? Math.hypot(p.x - me.x, p.z - me.z) : Infinity;
     if (px < -2 || py < -2 || px > w + 2 || py > h + 2) {

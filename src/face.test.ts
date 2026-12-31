@@ -71,6 +71,16 @@ describe("faces", () => {
     }
   });
 
+  it("carry how high the mouth is, and still say it's a face", () => {
+    const mark = (face: Face) => faced(at([0, -0.155, 0.6]), face).attributes.aFace.getW(0);
+    expect(mark(FACE)).toBeCloseTo(1, 4);
+    const w = mark({ ...FACE, mouth: -0.155 });
+    expect(w - 1).toBeCloseTo(-0.155, 3);
+    // Over 0.5 is a face, under 0.98 has a mouth (see FACE_PARS_FRAGMENT).
+    expect(w).toBeGreaterThan(0.5);
+    expect(w).toBeLessThan(0.98);
+  });
+
   it("say so where there's no face to paint, on a body or a wheel, and leave the blush off an animal with none", () => {
     expect(readFace(faced(at([0.18, 0.1, 0.46]), null), 0).on).toBe(false);
     const plain = readFace(faced(at([0.3, -0.1, 0.44]), { eyes: FACE.eyes }), 0);

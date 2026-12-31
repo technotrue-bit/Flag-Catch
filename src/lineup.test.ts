@@ -10,13 +10,15 @@ const lineups = (world: string, n = 15, seeds = 60) => Array.from({ length: seed
 
 describe("CPU line ups fit the world", () => {
   it("keeps swimmers off lava and the dunes, and land animals out of the lagoon", () => {
-    for (const id of ["shark", "penguin"]) {
+    for (const id of ["shark", "croc"]) {
       expect(worldFit(ANIMALS[id], "lava")).toBeLessThan(POOR_FIT);
       expect(worldFit(ANIMALS[id], "dunes")).toBeLessThan(POOR_FIT);
     }
-    for (const id of ["lion", "wolf", "panther", "bird", "mammoth"]) expect(worldFit(ANIMALS[id], "lagoon")).toBeLessThan(POOR_FIT);
-    for (const ids of lineups("lava")) for (const id of ids) expect(["shark", "penguin"]).not.toContain(id);
-    for (const ids of lineups("lagoon")) for (const id of ids) expect(ANIMALS[id].cls).not.toBe("land");
+    for (const id of ["lion", "wolf", "bird", "mammoth"]) expect(worldFit(ANIMALS[id], "lagoon")).toBeLessThan(POOR_FIT);
+    // The motorcycle hovers and the snowmobile skims: they're the two land rides at home out there.
+    for (const world of WORLD_IDS) for (const id of ["panther", "penguin"]) expect(worldFit(ANIMALS[id], world), `${id} ${world}`).toBeGreaterThan(0.8);
+    for (const ids of lineups("lava")) for (const id of ids) expect(["shark", "croc"]).not.toContain(id);
+    for (const ids of lineups("lagoon")) for (const id of ids) expect(ANIMALS[id].cls === "land" && !ANIMALS[id].hover && !ANIMALS[id].skims).toBe(false);
   });
 
   it("swimmers including the goldfish are slow on land (v0.5), so they sit out lava; the Mech Frog walks, so it plays", () => {
@@ -51,14 +53,15 @@ describe("CPU line ups fit the world", () => {
 
   it("is the same for the same seed, and both teams in a match get it slot by slot", () => {
     expect(pickLineup(mulberry32(7), "reef", 7)).toEqual(pickLineup(mulberry32(7), "reef", 7));
-    const m = createMatch({ seed: 5, humanAnimal: "penguin", perTeam: 8, duration: 60, flagsPerTeam: 5, world: "lava" });
+    const m = createMatch({ seed: 5, humanAnimal: "croc", perTeam: 8, duration: 60, flagsPerTeam: 5, world: "lava" });
     for (let i = 0; i < 8; i++) expect(m.players[8 + i].def.id).toBe(m.players[i].def.id);
-    for (const p of m.players.slice(1)) if (p.def.id !== "penguin") expect(worldFit(p.def, "lava")).toBeGreaterThanOrEqual(POOR_FIT);
+    for (const p of m.players.slice(1)) if (p.def.id !== "croc") expect(worldFit(p.def, "lava")).toBeGreaterThanOrEqual(POOR_FIT);
   });
 
   it("each map has its own animals", () => {
     expect(whoPlays("home")).toBe("EVERYONE");
-    expect(whoPlays("lagoon")).toBe("SWIMMERS & FLYERS");
+    // (And the snowmobile and the motorcycle, which go over the water.)
+    expect(whoPlays("lagoon")).toBe("SWIMMERS & FLYERS + PENGUIN, PANTHER");
     // The Mech Frog swims, but it walks well enough for a map with no water.
     expect(whoPlays("dunes")).toBe("LAND & FLYERS + FROG");
     expect(allowedAnimals("lava")).not.toContain("shark");
@@ -109,7 +112,8 @@ describe("team roles stay balanced", () => {
     expect(roleCap("roar", 4)).toBe(1);
     expect(roleCap("roar", 16)).toBe(4);
     expect(roleOf(ANIMALS.axolotl)).toBe("healer");
-    expect(roleOf(ANIMALS.panther)).toBeNull();
+    expect(roleOf(ANIMALS.panther)).toBe("stickybomb");
+    expect(roleOf(ANIMALS.croc)).toBeNull();
   });
 
   it("both sides of a match get the same healers and roles", () => {

@@ -156,7 +156,7 @@ export const KEYFRAME_GAP_MS = 250;
 /** Fewest milliseconds between room lists sent out because a guest changed its pick. */
 export const PICK_GAP_MS = 150;
 
-const COSMETIC_AOI = new Set<SimEvent["kind"]>(["spray", "netThrow", "sting", "smg", "throw", "fizzle", "splash", "hopBoost", "slash", "smash", "hit", "minigun", "dualMg", "strykerMg", "belly", "snipe"]);
+const COSMETIC_AOI = new Set<SimEvent["kind"]>(["spray", "netThrow", "sting", "smg", "throw", "fizzle", "splash", "hopBoost", "slash", "smash", "hit", "minigun", "dualMg", "strykerMg", "belly", "snipe", "rigGun", "pistol", "reload", "sledGun", "sledOut", "sledTuck", "iceRush", "iceSlip"]);
 const EVENT_AOI_R2 = 120 * 120;
 
 /** Every kind of match event; TypeScript checks the list against SimEvent, so a new kind can't be left out here. */
@@ -172,6 +172,10 @@ const EVENT_KINDS: ReadonlySet<string> = new Set(
     callout: 1, carrierSprint: 1, flagToss: 1, flagPass: 1,
     belly: 1, snipe: 1, gunSwap: 1, nukeReady: 1, nukeRun: 1, nuke: 1,
     mortar: 1, craft: 1, hull: 1,
+    laserLock: 1, laserDrop: 1, laser: 1, laserLine: 1, rain: 1, rainDrop: 1, cloak: 1, lift: 1,
+    rigGun: 1, ram: 1, tip: 1, rigRocket: 1, cluster: 1, bomblet: 1, rigHorn: 1,
+    pistol: 1, reload: 1, stick: 1, stickBoom: 1,
+    sledOut: 1, sledGun: 1, sledTuck: 1, snowball: 1, ice: 1, iceMelt: 1, iceRush: 1, iceSlip: 1, flake: 1,
     hotZoneWarn: 1, hotZoneStart: 1, hotZoneClaim: 1, clutch: 1,
     strykerSpawn: 1, strykerDeploy: 1, strykerSalvo: 1, strykerMg: 1, strykerHit: 1, strykerFlip: 1,
     overtime: 1, end: 1,
@@ -182,7 +186,7 @@ const WHO_KEYS = ["player", "victim", "passer", "catcher"] as const;
 /** Players an event may name or not: -1 is nobody (a fall, a missile fired straight). */
 const MAYBE_KEYS = ["by", "target", "owner"] as const;
 /** Spots, counts and lookups the drawing does sums with: a number, whenever an event has one. */
-const NUMBER_KEYS = ["x", "y", "z", "fromX", "fromZ", "heading", "t", "timer", "n", "wave", "maxWaves", "multi", "hp", "dmg", "bonus", "chain", "dir", "flag", "flagIdx", "tower", "building", "station", "id", "flips", "reach"] as const;
+const NUMBER_KEYS = ["x", "y", "z", "fromX", "fromZ", "heading", "t", "timer", "n", "wave", "maxWaves", "multi", "hp", "dmg", "bonus", "chain", "dir", "flag", "flagIdx", "tower", "building", "station", "id", "flips", "reach", "tx", "tz", "h", "hand", "yaw"] as const;
 const isItem = (v: unknown): boolean => typeof v === "string" && Object.prototype.hasOwnProperty.call(ITEMS, v);
 const isWhole = (v: unknown, lo: number, hi: number): boolean => typeof v === "number" && Number.isInteger(v) && v >= lo && v < hi;
 
@@ -207,6 +211,7 @@ export function eventOk(e: unknown, players: number): e is SimEvent {
   for (const k of ["to", "from"] as const) if (o[k] !== undefined && !(typeof o[k] === "string" && ANIMALS[o[k] as string])) return false;
   if (o.move !== undefined && o.move !== "roll" && o.move !== "loop") return false;
   if (o.kind === "craft" && (!isWhole(o.craft, 1, 3) || (o.how !== "launch" && o.how !== "home" && o.how !== "lost"))) return false;
+  if (o.kind === "lift" && o.how !== "up" && o.how !== "down" && o.how !== "off" && o.how !== "lost") return false;
   if (o.state !== undefined && o.state !== "intact" && o.state !== "damaged" && o.state !== "destroyed") return false;
   if (o.tag !== undefined && o.tag !== "intercept" && o.tag !== "save" && o.tag !== "comeback") return false;
   for (const k of ["text", "name", "kindTag"] as const) if (o[k] !== undefined && typeof o[k] !== "string") return false;

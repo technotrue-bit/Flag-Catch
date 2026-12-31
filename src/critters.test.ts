@@ -1,3 +1,4 @@
+import { RIG } from "./bigrig";
 import { FLEET } from "./carrier";
 import * as THREE from "three";
 import { describe, expect, it, vi } from "vitest";
@@ -8,10 +9,13 @@ vi.hoisted(() => {
   (globalThis as Record<string, unknown>).document ??= { createElement: () => ({ width: 0, height: 0, getContext: () => ctx }) };
 });
 import { ANIMAL_IDS } from "./animals";
+import { BladeFace, WALL } from "./bladeface";
 import { MECH, animalMat, buildAnimal, setCoat } from "./critters";
 import { Crowd } from "./crowd";
 import { MECH_STILL, MechBody, type MechPose, SMASH_AT, mechPose, smashPath } from "./mechpose";
 import { TEAMS } from "./palette";
+import { tune } from "./sim";
+import { TALON_REACH } from "./stealthshape";
 
 const BLUE = TEAMS[0].color;
 const RED = TEAMS[1].color;
@@ -37,10 +41,14 @@ const box = (o: THREE.Object3D) => {
 // close-in gun, which turns on its own. The Night Bat rode nothing then: its bomber has two propellers, a belly
 // turret, a sniping gun and a glass dome that move or show through on their own. The Mech Frog is a jointed robot: each
 // of its 11 moving parts, its hips and its head are one draw. The Shark Carrier's hull, captain, two side fins, tail,
-// radar and deck gun move on their own, and its jets and helicopter leave the deck.)
+// radar and deck gun move on their own, and its jets and helicopter leave the deck. The Big Rig Duck's truck has three
+// axles, and a bash grill, two machine guns, a trailer and a rocket that move on their own. The Dash Panther's
+// motorcycle, its two wheels, the cat's upper body, head, tail and arms move on their own; its two pistols, bomb and
+// hover glow are only drawn while they're out. The Stealth Eagle's mini
+// gun barrels spin, its two bay doors swing open and its two talons reach down for a teammate.)
 const BEFORE: Record<string, number> = {
-  lion: 6, penguin: 4, croc: 4, bird: 6, eagle: 4, mammoth: 8, wolf: 6,
-  shark: 9, goldfish: 9, panther: 4, flyfish: 4, bat: 9, frog: 13, axolotl: 5, raven: 2, turtle: 7, parrot: 5,
+  lion: 6, penguin: 14, croc: 4, bird: 9, eagle: 9, mammoth: 8, wolf: 6,
+  shark: 9, goldfish: 9, panther: 12, flyfish: 4, bat: 9, frog: 13, axolotl: 5, raven: 2, turtle: 7, parrot: 5,
 };
 
 describe("the cast", () => {
@@ -408,8 +416,33 @@ describe("the cast", () => {
     expect(other.closeGun!.rotation.order).toBe("YXZ");
   });
 
-  it("the bird grips the bars instead of flapping", () => {
-    expect(buildAnimal("bird", BLUE).wings).toHaveLength(0);
+  it("the duck drives a war semi: bash grill out in front, a gun either side, a rocket up on the trailer, three axles", () => {
+    const rig = buildAnimal("bird", BLUE);
+    expect(rig.wings).toHaveLength(0);
+    expect(rig.axles).toHaveLength(3);
+    // Its wheels only mark the ground: two an axle.
+    expect(rig.wheels).toHaveLength(6);
+    for (const w of rig.wheels) expect(meshes(w)).toBe(0);
+    const { grill, guns, rocket, trailer } = rig.semi!;
+    // The grill is the first thing anyone meets.
+    expect(box(grill).max.z).toBeGreaterThan(box(guns).max.z - 0.1);
+    expect(box(grill).max.x).toBeGreaterThan(0.75);
+    // The guns' muzzles are where their rounds come from (bigrig.ts), and the rocket stands where it takes off.
+    expect(box(guns).max.z).toBeCloseTo(RIG.gunAhead, 0);
+    expect(box(guns).getCenter(new THREE.Vector3()).y).toBeCloseTo(RIG.gunUp, 0);
+    const tube = new THREE.Box3().setFromObject(rocket).getCenter(new THREE.Vector3());
+    expect(tube.z).toBeCloseTo(-RIG.rocketBack, 1);
+    // The trailer swings behind the truck, and the flag it carries with it.
+    expect(rocket.parent).toBe(trailer);
+    expect(rig.flagMount.parent).toBe(trailer);
+    expect(trailer.position.z).toBeLessThan(-0.5);
+    expect(Math.abs(tube.y - RIG.rocketUp)).toBeLessThan(0.4);
+    // Bigger than the karts, but not a wall: the duck's own head tops the rocket.
+    expect(rig.size.z).toBeGreaterThan(buildAnimal("lion", BLUE).size.z + 1);
+    expect(rig.size.z).toBeLessThan(5.4);
+    expect(rig.size.x).toBeLessThan(2.4);
+    expect(box(rig.head).max.y).toBeGreaterThan(new THREE.Box3().setFromObject(rocket).max.y);
+    expect(buildAnimal("lion", BLUE).semi).toBeUndefined();
   });
 
   it("the croc's arms each hold a pole down to the snow", () => {
@@ -450,6 +483,33 @@ describe("the cast", () => {
       expect(craft.style, id).toBe("fly");
     }
     expect(buildAnimal("sharkheli", BLUE).rotors).toHaveLength(1);
+  });
+
+  it("every Stealth Eagle has bay doors that swing down and open, and a mini gun that spins", () => {
+    const eagle = buildAnimal("eagle", BLUE);
+    expect(eagle.props).toHaveLength(1);
+    expect(eagle.doors).toHaveLength(2);
+    eagle.doors!.forEach((door, i) => {
+      const shut = box(door);
+      door.rotation.z = i ? 1.75 : -1.75;
+      const open = box(door);
+      // Open, it hangs well below where it sat, and out of the way of the bombs.
+      expect(open.min.y).toBeLessThan(shut.min.y - 0.2);
+      expect(Math.min(Math.abs(open.min.x), Math.abs(open.max.x))).toBeGreaterThan(0.2);
+    });
+  });
+
+  it("every Stealth Eagle has two gold talons that reach well below it, one either side", () => {
+    const eagle = buildAnimal("eagle", BLUE);
+    expect(eagle.talons).toHaveLength(2);
+    const at = eagle.talons!.map((t) => box(t).getCenter(new THREE.Vector3()).x);
+    expect(at[0]).toBeLessThan(0);
+    expect(at[1]).toBeCloseTo(-at[0], 2);
+    for (const t of eagle.talons!) {
+      const tucked = box(t).min.y;
+      t.scale.setScalar(TALON_REACH);
+      expect(box(t).min.y).toBeLessThan(tucked - 0.2);
+    }
   });
 
   it("the eagle's wings are broad and spread wide", () => {
@@ -512,5 +572,52 @@ describe("the cast", () => {
       expect(b.min.y).toBeGreaterThan(-0.03);
       expect(b.min.y).toBeLessThan(0.03);
     }
+  });
+});
+
+describe("the marks hits leave on the raised blade", () => {
+  it("is drawn as wide and tall as the wall the game stops shots with", () => {
+    expect(WALL.half * 2).toBeCloseTo(tune.bladeWide, 2);
+    const rig = buildAnimal("mammoth", "#3d8bff");
+    rig.bladeTop!.scale.y = 1;
+    for (const w of rig.bladeWings!) {
+      w.visible = true;
+      w.scale.set(1, 1, 1);
+    }
+    rig.root.updateMatrixWorld(true);
+    const box = new THREE.Box3();
+    for (const w of rig.bladeWings!) box.union(new THREE.Box3().setFromObject(w));
+    expect(Math.abs(box.max.x - box.min.x - tune.bladeWide)).toBeLessThan(0.1);
+    expect(box.max.y).toBeGreaterThan(tune.bladeTall - 0.1);
+    expect(box.max.y).toBeLessThan(tune.bladeTall + 0.1);
+  });
+
+  it("a hit marks the wall where it landed and knocks it back, harder the bigger it is, and it settles again", () => {
+    const at = (power: number) => {
+      const f = new BladeFace();
+      f.update(1 / 60, 1, 1, 1, tune.bladeHp, 1);
+      f.hit(2, 1, power);
+      const hits = f.mesh.material.uniforms.uHits.value as THREE.Vector4[];
+      expect(hits.filter((h) => h.w > 0).length).toBe(1);
+      expect(hits[0].x).toBeCloseTo(2, 5);
+      let back = 0;
+      let twist = 0;
+      for (let i = 0; i < 120; i++) {
+        f.update(1 / 60, 1, 1, 0.8, tune.bladeHp, 1);
+        back = Math.min(back, f.push);
+        twist = Math.max(twist, f.twist);
+      }
+      expect(f.mesh.visible).toBe(true);
+      expect(Math.abs(f.push)).toBeLessThan(0.002);
+      expect(Math.abs(f.twist)).toBeLessThan(0.002);
+      expect(twist).toBeGreaterThan(0);
+      f.dispose();
+      return back;
+    };
+    const small = at(0);
+    const big = at(1);
+    expect(small).toBeLessThan(0);
+    expect(big).toBeLessThan(small * 2);
+    expect(big).toBeGreaterThan(-0.36);
   });
 });

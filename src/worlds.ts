@@ -210,7 +210,7 @@ export const WORLDS: readonly WorldDef[] = [
     id: "reef",
     name: "Ring Reef",
     blurb: "Coral water rings carve fast lanes through the islands",
-    bestAnimals: ["Shark Carrier", "Surf Penguin", "Mech Frog"],
+    bestAnimals: ["Shark Carrier", "Dash Panther", "Mech Frog"],
     bestModes: ["Capture", "Hoard"],
     palette: {
       ...HOME_PALETTE,
@@ -257,7 +257,7 @@ export const WORLDS: readonly WorldDef[] = [
     id: "bluffs",
     name: "Bumpy Bluffs",
     blurb: "Rolling golden hills, lookout bluffs, and flank land necks",
-    bestAnimals: ["Dash Panther", "Moto Bird", "Turbo Wolf"],
+    bestAnimals: ["Dash Panther", "Big Rig Duck", "Turbo Wolf"],
     bestModes: ["Deathmatch", "Horde", "Capture"],
     palette: {
       ...HOME_PALETTE,
@@ -302,7 +302,7 @@ export const WORLDS: readonly WorldDef[] = [
     id: "frost",
     name: "Frost Floe",
     blurb: "Frozen channels and slippery ice sheets; drift every corner",
-    bestAnimals: ["Surf Penguin", "Dozer Mammoth", "Sky Eagle"],
+    bestAnimals: ["Sled Penguin", "Dozer Mammoth", "Stealth Eagle"],
     bestModes: ["Capture", "Deathmatch"],
     palette: {
       ...HOME_PALETTE,
@@ -352,7 +352,7 @@ export const WORLDS: readonly WorldDef[] = [
     id: "lagoon",
     name: "Deep Lagoon",
     blurb: "Wide open turquoise sea with sandbars; swimmers & flyers shine",
-    bestAnimals: ["Shark Carrier", "Glide Fish", "Sky Eagle"],
+    bestAnimals: ["Shark Carrier", "Glide Fish", "Stealth Eagle"],
     bestModes: ["Capture", "Hoard"],
     palette: {
       ...HOME_PALETTE,
@@ -476,7 +476,7 @@ export const WORLDS: readonly WorldDef[] = [
     id: "lava",
     name: "Lava Loop",
     blurb: "Molten channels and narrow bridges; high-stakes traversal",
-    bestAnimals: ["Night Bat", "Sky Eagle", "Moto Bird"],
+    bestAnimals: ["Night Bat", "Stealth Eagle", "Big Rig Duck"],
     bestModes: ["Capture", "Deathmatch"],
     palette: {
       ...HOME_PALETTE,
@@ -597,7 +597,7 @@ export const WORLDS: readonly WorldDef[] = [
     id: "snowpeak",
     name: "Snow Peak Village",
     blurb: "Open alpine valley with pine ridges, mountain tunnels, frozen ponds & destructible lodges",
-    bestAnimals: ["Dozer Mammoth", "Surf Penguin", "Sky Eagle"],
+    bestAnimals: ["Dozer Mammoth", "Sled Penguin", "Stealth Eagle"],
     bestModes: ["Conquest", "Horde"],
     conquest: true,
     buildingTheme: "lodge",
