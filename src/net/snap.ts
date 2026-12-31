@@ -4,9 +4,11 @@
  * main, hud) render each player's own team as Blue and own homeland at the
  * bottom of the minimap purely in UI/camera space.
  */
-import { ANIMAL_IDS, isMedicAnimal } from "../animals";
+import { ANIMAL_IDS, flies, isMedicAnimal } from "../animals";
 import { craftDef, stowCraft } from "../carrier";
 import { ITEMS, type ItemKind, type Match, type Player, type StrykerPhase, type Team, setAnimal, tune, wallHp, wrapAngle } from "../sim";
+import { SLED, hunched, isSled } from "../sled";
+import { STEALTH, cloaked } from "../stealth";
 
 export const STRYKER_PHASES: readonly StrykerPhase[] = ["moving", "deploying", "scanning", "firing", "packing", "flipping"];
 
@@ -30,10 +32,14 @@ export const CRN = 6;
 export const MFN = 9;
 /** Numbers per Shark Carrier out flying (see Snap.cv). */
 export const CVN = 8;
+/** Numbers per teammate in a Stealth Eagle's talons (see Snap.lf). */
+export const LFN = 4;
 /** Numbers per Axolotl healing flag in Snap.hf. */
 export const HFN = 10;
 /** Numbers per Axolotl heal pickup in Snap.hp. */
 export const HPN = 7;
+/** Numbers per patch of ice in Snap.ic, and per snowflake in Snap.fk. */
+export const SNOWN = 6;
 /** Numbers per active heal beam pair in Snap.hb. */
 export const HBN = 2;
 
@@ -84,6 +90,11 @@ export interface Snap {
   hz?: number[];
   /** Shark Carriers out flying: [id, craft, shipX, shipZ, shipH, shipHp, shipMax, launchT] each. */
   cv?: number[];
+  /** Teammates in a Stealth Eagle's talons: [id, the plane's id, liftSeat, liftT (up to a second)] each. */
+  lf?: number[];
+  /** The Sled Penguins' patches of ice, and their snowflakes: [id, owner, team, x, z, until (match time)] each. */
+  ic?: number[];
+  fk?: number[];
   /** Binary delta sequence id (set by binary codec). */
   seq?: number;
   /** Last input sequence acknowledged by the host for this recipient. */
@@ -112,14 +123,17 @@ export function playerBits(p: Player): number {
     (p.reviveT > 0 ? 512 : 0) |
     (p.crownBuffT > 0 ? 1024 : 0) |
     (p.glideDiveT > 0 ? 2048 : 0) |
-    (p.boostOn ? 4096 : 0) |
+    // A plane boosting; and on the ground, where nothing does, sliding into cover with a teammate's wall taking its hits.
+    (p.boostOn || (p.coverGoT > 0 && p.coverSafeT > 0) ? 4096 : 0) |
     // The Mammoth's blade or the Mech Frog's shield, up.
     (p.bladeOn || p.guardOn ? 8192 : 0) |
     (p.scopeT > 0 || p.snipeQueued ? 16384 : 0) |
     (p.aaShots > 0 ? 32768 : 0) |
     (p.smokeT > 0 ? 65536 : 0) |
     (p.flareT > 0 ? 131072 : 0) |
-    (p.leaping ? 262144 : 0) |
+    // The Mech Frog in its frog form; and on a Stealth Eagle, which has no such thing, its cloak, and on a Sled Penguin
+    // its tuck.
+    (p.leaping || cloaked(p) || hunched(p) ? 262144 : 0) |
     // The Night Bat's bomber: on its sniping gun, on a nuke run, tilted over its belly turret.
     (p.gunMode === 1 ? 524288 : 0) |
     (p.nukeT > 0 ? 1048576 : 0) |
@@ -173,7 +187,7 @@ export function encodeSnap(m: Match): Snap {
       r2(f.vx),
       r2(f.vy),
       r2(f.vz),
-      (f.bomb || f.style === "bigshot" ? 1 : 0) | (f.confetti ? 2 : 0) | (f.skidding ? 4 : 0) | (f.healCluster ? 8 : 0) | (f.style === "minirocket" || f.style === "sniper" || f.style === "grenade" || f.style === "net" || f.style === "groundmissile" || f.style === "bigshot" || f.style === "bomblet" ? 16 : 0) | (f.style === "tracer" || f.style === "sniper" || f.style === "heavy" || f.style === "groundmissile" || f.style === "bigshot" || f.style === "mortar" || f.style === "rigrocket" ? 32 : 0) | (f.style === "jetmissile" || f.style === "heavy" || f.style === "net" || f.style === "groundmissile" || f.style === "nuke" || f.style === "rigrocket" || f.style === "bomblet" ? 64 : 0),
+      (f.bomb || f.style === "bigshot" ? 1 : 0) | (f.confetti ? 2 : 0) | (f.skidding || f.style === "snowball" ? 4 : 0) | (f.healCluster || f.style === "snowball" ? 8 : 0) | (f.style === "minirocket" || f.style === "sniper" || f.style === "grenade" || f.style === "net" || f.style === "groundmissile" || f.style === "bigshot" || f.style === "bomblet" || f.style === "rain" ? 16 : 0) | (f.style === "tracer" || f.style === "sniper" || f.style === "heavy" || f.style === "groundmissile" || f.style === "bigshot" || f.style === "mortar" || f.style === "rigrocket" || f.style === "rain" ? 32 : 0) | (f.style === "jetmissile" || f.style === "heavy" || f.style === "net" || f.style === "groundmissile" || f.style === "nuke" || f.style === "rigrocket" || f.style === "bomblet" || f.style === "rain" ? 64 : 0),
       f.homing ?? -1,
       f.seek ?? -1,
       r2(f.life),
@@ -280,6 +294,11 @@ export function encodeSnap(m: Match): Snap {
   const cv: number[] = [];
   for (const p of m.players) if (p.craft > 0) cv.push(p.id, p.craft, r2(p.shipX), r2(p.shipZ), r3(p.shipH), r1(p.shipHp), r1(p.shipMax), r2(p.launchT));
   if (cv.length) snap.cv = cv;
+  const lf: number[] = [];
+  for (const p of m.players) if (p.liftBy >= 0) lf.push(p.id, p.liftBy, p.liftSeat, r2(Math.min(1, p.liftT)));
+  if (lf.length) snap.lf = lf;
+  if (m.ices.length) snap.ic = m.ices.flatMap((c) => [c.id, c.owner, c.team, r2(c.x), r2(c.z), r1(c.until)]);
+  if (m.flakes.length) snap.fk = m.flakes.flatMap((f) => [f.id, f.owner, f.team, r2(f.x), r2(f.z), r1(f.until)]);
   return snap;
 }
 
@@ -392,6 +411,18 @@ export const ME_KEYS = [
   "clipA",
   "clipB",
   "reloadT",
+  "quietT",
+  "showT",
+  "liftBy",
+  "liftSeat",
+  "liftT",
+  "liftCd",
+  "rushT",
+  "chillT",
+  "slipT",
+  "icy",
+  "gunsT",
+  "gunsTap",
 ] as const satisfies ReadonlyArray<keyof Player>;
 export type MeKey = (typeof ME_KEYS)[number];
 
@@ -431,6 +462,8 @@ export function applySnap(local: Match, a: Snap, b: Snap, k: number, skip = -1):
   if (b.P.length !== n * PN || a.P.length !== b.P.length) return;
   const out = new Map<number, number>();
   if (b.cv) for (let o = 0; o + CVN <= b.cv.length; o += CVN) out.set(b.cv[o], o);
+  const up = new Map<number, number>();
+  if (b.lf) for (let o = 0; o + LFN <= b.lf.length; o += LFN) up.set(b.lf[o], o);
   const bStride = b.B ? (b.B.length === n * 4 ? 4 : b.B.length === n * 3 ? 3 : 0) : 0;
   for (let h = 0; h < n; h++) {
     const p = local.players[h];
@@ -485,7 +518,8 @@ export function applySnap(local: Match, a: Snap, b: Snap, k: number, skip = -1):
     p.reviveT = (bits & 512) !== 0 ? Math.max(p.reviveT, 0.25) : 0;
     p.crownBuffT = (bits & 1024) !== 0 ? Math.max(p.crownBuffT, 0.3) : 0;
     p.glideDiveT = (bits & 2048) !== 0 ? Math.max(p.glideDiveT, 0.3) : 0;
-    p.boostOn = (bits & 4096) !== 0;
+    p.boostOn = (bits & 4096) !== 0 && flies(p.def);
+    p.coverSafeT = (bits & 4096) !== 0 && !flies(p.def) ? Math.max(p.coverSafeT, STEP_SHOWN) : 0;
     p.bladeOn = (bits & 8192) !== 0 && !p.def.leapForm;
     p.guardOn = (bits & 8192) !== 0 && !!p.def.leapForm;
     // Tank Turtle: aiming, turret up, and a smoke screen laid where it stood when it first showed.
@@ -499,7 +533,9 @@ export function applySnap(local: Match, a: Snap, b: Snap, k: number, skip = -1):
       p.smokeT = Math.max(p.smokeT, 0.3);
     } else p.smokeT = 0;
     p.flareT = (bits & 131072) !== 0 ? Math.max(p.flareT, 0.3) : 0;
-    p.leaping = (bits & 262144) !== 0;
+    p.leaping = (bits & 262144) !== 0 && !!p.def.leapForm;
+    if (p.def.weapon === "gatling") p.quietT = (bits & 262144) !== 0 ? STEALTH.cloakAfter : 0;
+    else if (isSled(p)) p.quietT = (bits & 262144) !== 0 ? SLED.calm : 0;
     p.gunMode = (bits & 524288) !== 0 ? 1 : 0;
     if (p.gunMode === 1) {
       // Which side it's sniping out of, and about where that gun points.
@@ -509,6 +545,12 @@ export function applySnap(local: Match, a: Snap, b: Snap, k: number, skip = -1):
     p.nukeT = (bits & 1048576) !== 0 ? Math.max(p.nukeT, 0.3) : 0;
     p.tiltT = (bits & 2097152) !== 0 ? Math.max(p.tiltT, 0.3) : 0;
     p.healTarget = -1;
+    const held = up.get(h);
+    p.liftBy = held !== undefined && b.lf && b.lf[held + 1] < n ? b.lf[held + 1] : -1;
+    if (p.liftBy >= 0 && b.lf) {
+      p.liftSeat = b.lf[held! + 2];
+      p.liftT = b.lf[held! + 3];
+    }
     p.carrying = B[o + 7];
     p.stun = B[o + 8];
     p.tipT = (bits & 8388608) !== 0 ? Math.max(p.stun, 0.1) : 0;
@@ -566,10 +608,10 @@ export function applySnap(local: Match, a: Snap, b: Snap, k: number, skip = -1):
       vz: B[o + 8],
       bomb: (bits & 1) !== 0 && (bits & 113) !== 49,
       confetti: (bits & 2) !== 0,
-      skidding: (bits & 4) !== 0,
-      healCluster: (bits & 8) !== 0,
-      // Paired bits distinguish special shots: groundmissile (16|32|64), sniper (16|32), heavy (32|64), helicopter net (16|64), grenade (1|16), the big shell (1|16|32), nuke (1|64), the Shark Carrier's shell (1|32), the Big Rig Duck's rocket (1|32|64) and its bomblets (1|16|64).
-      style: (bits & 8) !== 0 ? "healbomb" : (bits & 113) === 33 ? "mortar" : (bits & 113) === 49 ? "bigshot" : (bits & 113) === 65 ? "nuke" : (bits & 113) === 97 ? "rigrocket" : (bits & 113) === 81 ? "bomblet" : (bits & 17) === 17 ? "grenade" : (bits & 112) === 112 ? "groundmissile" : (bits & 112) === 80 ? "net" : (bits & 48) === 48 ? "sniper" : (bits & 96) === 96 ? "heavy" : (bits & 16) !== 0 ? "minirocket" : (bits & 32) !== 0 ? "tracer" : (bits & 64) !== 0 ? "jetmissile" : undefined,
+      skidding: (bits & 12) === 4,
+      healCluster: (bits & 12) === 8,
+      // Paired bits distinguish special shots: groundmissile (16|32|64), sniper (16|32), heavy (32|64), helicopter net (16|64), grenade (1|16), the big shell (1|16|32), nuke (1|64), the Shark Carrier's shell (1|32), the Big Rig Duck's rocket (1|32|64) and its bomblets (1|16|64), the Stealth Eagle's little bombs (1|16|32|64), the Sled Penguin's snowball (4|8).
+      style: (bits & 12) === 12 ? "snowball" : (bits & 8) !== 0 ? "healbomb" : (bits & 113) === 33 ? "mortar" : (bits & 113) === 49 ? "bigshot" : (bits & 113) === 65 ? "nuke" : (bits & 113) === 97 ? "rigrocket" : (bits & 113) === 81 ? "bomblet" : (bits & 113) === 113 ? "rain" : (bits & 17) === 17 ? "grenade" : (bits & 112) === 112 ? "groundmissile" : (bits & 112) === 80 ? "net" : (bits & 48) === 48 ? "sniper" : (bits & 96) === 96 ? "heavy" : (bits & 16) !== 0 ? "minirocket" : (bits & 32) !== 0 ? "tracer" : (bits & 64) !== 0 ? "jetmissile" : undefined,
       homing: B[o + 10] >= 0 ? B[o + 10] : -1,
       seek: B[o + 11] >= 0 ? B[o + 11] : undefined,
       life: B[o + 12],
@@ -712,6 +754,21 @@ export function applySnap(local: Match, a: Snap, b: Snap, k: number, skip = -1):
         z: b.hp[o + 5],
         life: b.hp[o + 6],
       });
+    }
+  }
+  // The Sled Penguins' ice and snowflakes: they lie on the ground, so only where is sent.
+  local.ices.length = 0;
+  if (b.ic) {
+    for (let o = 0; o + SNOWN <= b.ic.length; o += SNOWN) {
+      const [id, owner, team, x, z, until] = b.ic.slice(o, o + SNOWN);
+      if (owner < n) local.ices.push({ id, owner, team: team as Team, x, y: local.field.surfaceAt(x, z), z, until });
+    }
+  }
+  local.flakes.length = 0;
+  if (b.fk) {
+    for (let o = 0; o + SNOWN <= b.fk.length; o += SNOWN) {
+      const [id, owner, team, x, z, until] = b.fk.slice(o, o + SNOWN);
+      if (owner < n) local.flakes.push({ id, owner, team: team as Team, x, y: local.field.surfaceAt(x, z), z, until });
     }
   }
   // Active Axolotl heal beams (for remote Axolotls; local player keeps authoritative me.healTarget).

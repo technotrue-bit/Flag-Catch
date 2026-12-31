@@ -8,6 +8,7 @@
 import * as THREE from "three";
 import { type AnimalRig, MECH } from "./critters";
 import { type Spring, springTo } from "./feel";
+import type { RobotPose } from "./robotdance";
 
 /** Seconds a sword swing takes to look at, and the bash's lunge and recovery (the sim's charge lasts a bit less). */
 export const SLASH_TIME = 0.4;
@@ -43,6 +44,8 @@ export interface MechPose {
   guard: number;
   /** Clock for its idle breathing. */
   t: number;
+  /** Its celebration (see robotdance.ts), over all of the above. */
+  robot?: RobotPose;
 }
 
 /** A Mech Frog standing still. */
@@ -161,7 +164,8 @@ export function mechPose(r: AnimalRig, s: MechPose): void {
   const sin = Math.sin(s.walk);
   const breathe = Math.sin(s.t * 2.1) * (1 - s.stride);
   const sway = Math.sin(s.t * 1.05) * (1 - s.stride) * (1 - busy);
-  const knees = 0.16 + 0.05 * breathe + Math.max(-0.12, s.dip) * 0.75 + crouch * 0.6 + down * 0.65 + swing * 0.18 + lunge * 0.2 + guard * 0.24;
+  const dance = (s.robot?.k ?? 0) * (1 - k);
+  const knees = (s.robot?.knee ?? 0) * dance + 0.16 + 0.05 * breathe + Math.max(-0.12, s.dip) * 0.75 + crouch * 0.6 + down * 0.65 + swing * 0.18 + lunge * 0.2 + guard * 0.24;
 
   // The legs. Standing, they stride from the hip with the knee folding as the foot comes through, planted a step apart
   // when it's still; as a frog the thigh folds up beside it with the shin under.
@@ -217,6 +221,7 @@ export function mechPose(r: AnimalRig, s: MechPose): void {
   pitch = mix(pitch, 1.12 - 0.5 * kick + clamp(s.dip, -0.3, 0.6) * 0.12, bow);
   yaw = mix(yaw, s.twist * 0.5, k);
   roll *= stand;
+  if (s.robot) yaw = mix(yaw, s.robot.yaw, dance);
   const torso = m.torso;
   torso.position.set(0, MECH.waist + 0.06 * spread, 0);
   torso.rotation.set(pitch, yaw, roll);
@@ -286,6 +291,20 @@ export function mechPose(r: AnimalRig, s: MechPose): void {
   lX = mix(mix(lX, -1.75, lunge), -0.4, rise + down * 0.8);
   lY = mix(lY, -0.75, lunge);
   fX = mix(fX, -0.2, lunge);
+
+  if (s.robot && dance > 0) {
+    const r = s.robot;
+    aX = mix(aX, r.armR, dance);
+    aY = mix(aY, 0, dance);
+    aZ = mix(aZ, r.outR, dance);
+    eX = mix(eX, r.elbowR, dance);
+    tip = mix(tip, r.tip, dance);
+    tipY = mix(tipY, 0, dance);
+    lX = mix(lX, r.armL, dance);
+    lY = mix(lY, 0, dance);
+    lZ = mix(lZ, r.outL, dance);
+    fX = mix(fX, r.elbowL, dance);
+  }
 
   // As a frog, front legs: straight down off the shoulders whatever the chest does, elbows out; thrown forward to leap.
   const paw = -pitch + mix(0.42, -0.95, kick);

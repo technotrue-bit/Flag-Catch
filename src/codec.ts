@@ -39,6 +39,7 @@ import {
   playerBits,
 } from "./net/snap";
 import { atMoorings } from "./carrier";
+import { STEALTH } from "./stealth";
 import { WORLD_HALF_X, WORLD_HALF_Z } from "./terrain";
 import type { WeatherKind, WeatherState } from "./weather";
 import { WORLDS } from "./worlds";
@@ -57,7 +58,7 @@ export const DELTA_BASES = 48;
 
 const SNAP_MAGIC = 0x4650; // "FP"
 /** v2: v1.1 bigger maps (5 Conquest points, Horde center base); older peers reject cleanly. */
-const SNAP_VER = 11;
+const SNAP_VER = 15;
 const CKPT_MAGIC = 0x4643; // "FC"
 /** v3: v1.1 bigger maps. A v2 save holds positions on the old islands, so it is refused (fresh match) rather than loaded. */
 const CKPT_VER = 3;
@@ -71,7 +72,7 @@ const INTENTS: readonly BotIntent[] = ["auto", "push", "flank", "defend", "hunt"
 const JOBS = ["raid", "guard", "hunt", "escort", "save", "support"] as const;
 const ROLES = ["attack", "defend", "medic"] as const;
 const CONQUEST_ROLES = ["defender", "pusher", "flanker", "medic"] as const;
-const FIRE_STYLES = ["", "smg", "pellet", "shotgun", "grenade", "tower", "minirocket", "healbomb", "tracer", "jetmissile", "sniper", "heavy", "net", "groundmissile", "bigshot", "nuke", "mortar", "rigrocket", "bomblet"] as const;
+const FIRE_STYLES = ["", "smg", "pellet", "shotgun", "grenade", "tower", "minirocket", "healbomb", "tracer", "jetmissile", "sniper", "heavy", "net", "groundmissile", "bigshot", "nuke", "mortar", "rigrocket", "bomblet", "rain", "snowball"] as const;
 
 const clampI16 = (v: number): number => (v < -32768 ? -32768 : v > 32767 ? 32767 : v | 0);
 const clampU16 = (v: number): number => (v < 0 ? 0 : v > 65535 ? 65535 : v | 0);
@@ -285,6 +286,7 @@ export class PeerDeltaState {
   lastCrHash = 0;
   lastHfHash = 0;
   lastHpHash = 0;
+  lastSnowHash = 0;
 
   /** Newest snapshot this guest says it holds (from its input messages); deltas are built on it. */
   acked = 0;
@@ -321,6 +323,7 @@ export class PeerDeltaState {
     this.lastCrHash = b.cr;
     this.lastHfHash = b.hf;
     this.lastHpHash = b.hp;
+    this.lastSnowHash = b.snow;
   }
 
   /** Remembers what has been sent as of snapshot `seq`. */
@@ -337,6 +340,7 @@ export class PeerDeltaState {
       cr: this.lastCrHash,
       hf: this.lastHfHash,
       hp: this.lastHpHash,
+      snow: this.lastSnowHash,
     });
     for (const k of this.bases.keys()) {
       if (k > seq - DELTA_BASES) break;
@@ -359,6 +363,7 @@ export class PeerDeltaState {
     this.lastCrHash = 0;
     this.lastHfHash = 0;
     this.lastHpHash = 0;
+    this.lastSnowHash = 0;
     this.acked = 0;
     this.bases.clear();
   }
@@ -375,6 +380,7 @@ interface DeltaBase {
   cr: number;
   hf: number;
   hp: number;
+  snow: number;
 }
 
 /** The snapshot a binary frame's delta is built on (0 for a whole one), or -1 if it isn't a snapshot frame. */
@@ -524,6 +530,22 @@ function writeMeRecord(w: BinWriter, p: Player): void {
   // The Dash Panther's pistols (v11): rounds in each, and how long till they're loaded, in steps.
   w.u8(p.clipA | (p.clipB << 4));
   w.u8(Math.round(p.reloadT / STEP));
+  // The Stealth Eagle's cloak (v12): how long it has flown quietly (a full cloakAfter is cloaked), and how long it still shows itself.
+  w.u16(Math.round(p.quietT / STEP));
+  w.u8(Math.round(p.showT / STEP));
+  // Its lift (v13): who has hold of you, by which talon and since when, and how long till yours can take hold again.
+  w.i16(p.liftBy);
+  if (p.liftBy >= 0) {
+    w.u8(p.liftSeat);
+    w.u8(Math.round(Math.min(2.5, p.liftT) * 100));
+  }
+  w.u16(Math.round(p.liftCd / STEP));
+  // Snow (v14): whose ice you were on, the boost, chill and slip still on you, and a Sled Penguin's guns; each only while it lasts.
+  w.u8(p.icy | (p.rushT > 0 ? 4 : 0) | (p.chillT > 0 ? 8 : 0) | (p.slipT > 0 ? 16 : 0) | (p.gunsT > 0 ? 32 : 0) | (p.gunsTap ? 64 : 0));
+  if (p.rushT > 0) w.u16(Math.round(p.rushT / STEP));
+  if (p.chillT > 0) w.u8(Math.round(p.chillT / STEP));
+  if (p.slipT > 0) w.u8(Math.round(p.slipT / STEP));
+  if (p.gunsT > 0) w.u8(Math.round(p.gunsT / STEP));
 }
 
 function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
@@ -636,6 +658,18 @@ function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
   const tipT = r.u8() / 100;
   const clips = r.u8();
   const reloadT = r.u8() * STEP;
+  const quiet = r.u16();
+  const quietT = quiet >= Math.round(STEALTH.cloakAfter / STEP) ? STEALTH.cloakAfter : quiet * STEP;
+  const showT = r.u8() * STEP;
+  const liftBy = r.i16();
+  const liftSeat = liftBy >= 0 ? r.u8() : 0;
+  const liftT = liftBy >= 0 ? r.u8() / 100 : 0;
+  const liftCd = r.u16() * STEP;
+  const snow = r.u8();
+  const rushT = snow & 4 ? r.u16() * STEP : 0;
+  const chillT = snow & 8 ? r.u8() * STEP : 0;
+  const slipT = snow & 16 ? r.u8() * STEP : 0;
+  const gunsT = snow & 32 ? r.u8() * STEP : 0;
   return {
     x,
     y,
@@ -738,6 +772,18 @@ function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
     clipA: clips & 15,
     clipB: clips >> 4,
     reloadT,
+    quietT,
+    showT,
+    liftBy,
+    liftSeat,
+    liftT,
+    liftCd,
+    rushT,
+    chillT,
+    slipT,
+    icy: snow & 3,
+    gunsT,
+    gunsTap: (snow & 64) !== 0,
   };
 }
 
@@ -1092,14 +1138,15 @@ export function encodeBinarySnap(
       (f.team & 1) |
         (f.bomb || f.style === "bigshot" ? 2 : 0) |
         (f.confetti ? 4 : 0) |
-        (f.skidding ? 8 : 0) |
-        (f.healCluster ? 16 : 0) |
+        // (Skidding and a heal cluster at once is neither: it's the Sled Penguin's snowball.)
+        (f.skidding || f.style === "snowball" ? 8 : 0) |
+        (f.healCluster || f.style === "snowball" ? 16 : 0) |
         // Paired bits: sniper (32|64), heavy (64|128), helicopter net (32|128), groundmissile (32|64|128); and with
         // the bomb bit, the Night Bat's big shell (2|32|64) and nuke (2|128), the Shark Carrier's shell (2|64), and the
-        // Big Rig Duck's rocket (2|64|128) and its bomblets (2|32|128).
-        (f.style === "minirocket" || f.style === "sniper" || f.style === "grenade" || f.style === "net" || f.style === "groundmissile" || f.style === "bigshot" || f.style === "bomblet" ? 32 : 0) |
-        (f.style === "tracer" || f.style === "sniper" || f.style === "heavy" || f.style === "groundmissile" || f.style === "bigshot" || f.style === "mortar" || f.style === "rigrocket" ? 64 : 0) |
-        (f.style === "jetmissile" || f.style === "heavy" || f.style === "net" || f.style === "groundmissile" || f.style === "nuke" || f.style === "rigrocket" || f.style === "bomblet" ? 128 : 0),
+        // Big Rig Duck's rocket (2|64|128) its bomblets (2|32|128), and the Stealth Eagle's little bombs (2|32|64|128).
+        (f.style === "minirocket" || f.style === "sniper" || f.style === "grenade" || f.style === "net" || f.style === "groundmissile" || f.style === "bigshot" || f.style === "bomblet" || f.style === "rain" ? 32 : 0) |
+        (f.style === "tracer" || f.style === "sniper" || f.style === "heavy" || f.style === "groundmissile" || f.style === "bigshot" || f.style === "mortar" || f.style === "rigrocket" || f.style === "rain" ? 64 : 0) |
+        (f.style === "jetmissile" || f.style === "heavy" || f.style === "net" || f.style === "groundmissile" || f.style === "nuke" || f.style === "rigrocket" || f.style === "bomblet" || f.style === "rain" ? 128 : 0),
     );
     w.i16(Math.round(f.x * 32));
     w.i16(Math.round(f.y * 64));
@@ -1374,6 +1421,41 @@ export function encodeBinarySnap(
     w.u8(Math.round(p.shipHp * 10));
     w.u8(Math.round(p.shipMax * 10));
     w.u8(Math.round(p.launchT * 100));
+  }
+
+  // Teammates in a Stealth Eagle's talons (v13): who, by whom, which talon and since when. All of them, near or far.
+  const held = m.players.filter((p) => p.liftBy >= 0);
+  w.u8(Math.min(255, held.length));
+  for (const p of held.slice(0, 255)) {
+    w.u16(p.id);
+    w.u16(p.liftBy);
+    w.u8(p.liftSeat);
+    w.u8(Math.round(Math.min(1, p.liftT) * 100));
+  }
+
+  // The Sled Penguins' ice and snowflakes (v14): the ones near enough to see, and only when those have changed.
+  const near = <T extends { x: number; z: number }>(list: T[]): T[] =>
+    (viewer ? list.filter((c) => (c.x - vx) * (c.x - vx) + (c.z - vz) * (c.z - vz) <= AOI_R2) : list).slice(-255);
+  const snow = [near(m.ices), near(m.flakes)];
+  let snowHash = 0x811c9dc5;
+  for (const list of snow) {
+    snowHash = fnvMix(snowHash, list.length);
+    for (const c of list) snowHash = fnvMix(snowHash, c.id);
+  }
+  const snowChanged = keyframe || snowHash !== state.lastSnowHash;
+  state.lastSnowHash = snowHash;
+  w.u8(snowChanged ? 1 : 0);
+  if (snowChanged) {
+    for (const list of snow) {
+      w.u8(list.length);
+      for (const c of list) {
+        w.u16(c.id & 0xffff);
+        w.u16(c.owner | (c.team << 15));
+        w.i16(Math.round(c.x * 32));
+        w.i16(Math.round(c.z * 32));
+        w.u16(Math.round(c.until * 10));
+      }
+    }
   }
 
   state.save(seq);
@@ -1851,6 +1933,25 @@ export function decodeBinarySnap(buf: Uint8Array, prev: Snap | null): Snap | nul
   for (let k = 0; k < ships; k++) {
     cv.push(r.u16(), r.u8(), r.i16() / 32, r.i16() / 32, r.i16() / 1000, r.u8() / 10, r.u8() / 10, r.u8() / 100);
   }
+  const lf: number[] = [];
+  const held = r.left > 0 ? r.u8() : 0;
+  for (let k = 0; k < held; k++) lf.push(r.u16(), r.u16(), r.u8(), r.u8() / 100);
+  let ic = prev?.ic;
+  let fk = prev?.fk;
+  if (r.left > 0 && r.u8() !== 0) {
+    const list = (): number[] => {
+      const out: number[] = [];
+      const count = r.u8();
+      for (let k = 0; k < count; k++) {
+        const id = r.u16();
+        const who = r.u16();
+        out.push(id, who & 0x7fff, who >> 15, r.i16() / 32, r.i16() / 32, r.u16() / 10);
+      }
+      return out;
+    };
+    ic = list();
+    fk = list();
+  }
 
   if (r.failed) return null;
 
@@ -1884,6 +1985,9 @@ export function decodeBinarySnap(buf: Uint8Array, prev: Snap | null): Snap | nul
     st,
     hz,
     cv,
+    lf,
+    ic,
+    fk,
     seq,
     a: ack,
     me,

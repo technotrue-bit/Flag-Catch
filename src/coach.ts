@@ -30,7 +30,8 @@ export type Tip =
   | "wave"
   | "launch"
   | "aboard"
-  | "stick";
+  | "stick"
+  | "ice";
 
 /** Every tip, most urgent first: when two apply, the earlier one shows. */
 export const TIPS: readonly Tip[] = [
@@ -42,6 +43,7 @@ export const TIPS: readonly Tip[] = [
   "hop",
   "grab",
   "stick",
+  "ice",
   "special",
   "fire",
   "dive",
@@ -58,8 +60,8 @@ export const TIPS: readonly Tip[] = [
   "aboard",
 ];
 
-/** Tips only a Shark Carrier's captain or a Dash Panther ever needs: the rest of the coaching can be over without them. */
-const CAPTAIN: ReadonlySet<Tip> = new Set<Tip>(["launch", "aboard", "stick"]);
+/** Tips only a Shark Carrier's captain, a Dash Panther or a Sled Penguin ever needs: the rest of the coaching can be over without them. */
+const CAPTAIN: ReadonlySet<Tip> = new Set<Tip>(["launch", "aboard", "stick", "ice"]);
 
 /** The tip that opens a match of each mode. */
 export const GOAL_TIP: Record<string, Tip> = {
@@ -115,6 +117,8 @@ export interface CoachView {
   flyingOut: boolean;
   /** On the motorcycle, a sticky bomb ready and a rival nearly in reach of it. */
   bombNear?: boolean;
+  /** On the snowmobile, a snowball ready and room ahead to ride over its ice. */
+  iceReady?: boolean;
 }
 
 /** The words for each tip: one short line, as they show during play (see TIP_LETTERS in clearview.ts). `{fire}` and the like are your buttons' names. */
@@ -141,6 +145,7 @@ export const TIP_TEXT: Record<Tip, string> = {
   launch: "Tap {jump} or {special} to fly",
   aboard: "Hold {jump} to fly home",
   stick: "Ride beside them, hold {special}",
+  ice: "{special}, then ride on its ice!",
 };
 
 /** The names your buttons go by, for the tips' words. */
@@ -247,6 +252,8 @@ export class Coach {
         return v.flyingOut;
       case "stick":
         return !!v.bombNear;
+      case "ice":
+        return !!v.iceReady;
     }
   }
 

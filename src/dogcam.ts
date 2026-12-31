@@ -18,6 +18,7 @@ import { flies, isHeli } from "./animals";
 import { onTail } from "./dogfight";
 import type { Rect } from "./ds";
 import { type Match, type Player, tune } from "./sim";
+import { cloaked } from "./stealth";
 
 export const DOGCAM = {
   /** Hunting: how far behind you it flies, how far over you, how far ahead of you it looks and how high (m). */
@@ -185,7 +186,7 @@ const smooth = (a: number, b: number, v: number): number => {
 export function quarry(m: Match, me: Player): Player | undefined {
   const near = (id: number): Player | undefined => {
     const o = id >= 0 ? m.players[id] : undefined;
-    return o && o.team !== me.team && o.out <= 0 && flies(o.def) && Math.hypot(o.x - me.x, o.z - me.z) < DOGCAM.reach ? o : undefined;
+    return o && o.team !== me.team && o.out <= 0 && !cloaked(o) && flies(o.def) && Math.hypot(o.x - me.x, o.z - me.z) < DOGCAM.reach ? o : undefined;
   };
   return (me.lockHoldT > 0 ? near(me.lockTarget) : undefined) ?? (me.engageT > 0 ? near(me.engageId) : undefined);
 }

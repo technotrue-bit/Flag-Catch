@@ -22,7 +22,7 @@ export const ACTION_NAMES: Record<Action, string> = {
   roll: "Barrel roll",
   loop: "Loop",
   tower: "Rocket tower",
-  plant: "Medic flag",
+  plant: "Medic flag / grab",
   board: "Scoreboard",
   pause: "Pause",
 };

@@ -1346,6 +1346,14 @@ export const TAUNT_DANCE_LABELS: Record<TauntDanceId, string> = {
   hopclap: "HOP CLAP",
 };
 
+/** Seconds each takes, start to finish: whole hops and whole turns, so it ends as it stood. */
+export const TAUNT_TIME: Record<TauntDanceId, number> = {
+  starjump: (3 * Math.PI) / 5.2,
+  victoryroll: 1.35,
+  spinflip: 1.2,
+  hopclap: (4 * Math.PI) / 6.8,
+};
+
 const KNOWN_DANCES: ReadonlySet<string> = new Set<TauntDanceId>([
   "starjump",
   "victoryroll",
@@ -1366,10 +1374,11 @@ export interface Top3Cosmetics {
 
 export interface PodiumTauntSlot {
   readonly dances: readonly TauntDanceId[];
-  danceIdx: number;
+  /** What the button does next: 0 its animal's own celebration, then each of the dances. */
+  next: number;
+  /** The dance it's in the middle of, and how far into it (seconds). */
+  dance: TauntDanceId | null;
   phase: number;
-  combo: number;
-  autoCooldown: number;
   hatGroup: THREE.Group | null;
 }
 
@@ -1556,8 +1565,5 @@ export function applyPodiumTaunt(
   rigRoot.rotation.set(pitch, baseHeading + dYaw, roll);
   rigRoot.scale.set(sx, sy, sz);
 
-  if (hatGroup && hatGroup.name === "podium-hat-sunhalo") {
-    hatGroup.position.y = sizeY * 0.98 + Math.sin(phase * 4.5) * 0.06;
-    hatGroup.rotation.y = phase * 1.4;
-  }
+  if (hatGroup && hatGroup.name === "podium-hat-sunhalo") hatGroup.rotation.y = phase * 1.4;
 }

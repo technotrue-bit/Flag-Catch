@@ -22,7 +22,6 @@ import {
   hitHealFlag,
   hitMiniFish,
   inFront,
-  inSmoke,
   pop,
   queryPlayers,
   strikeThings,
@@ -31,6 +30,8 @@ import {
 } from "./sim";
 import { mindRand } from "./botbrain";
 import { hitHull } from "./carrier";
+import { sheltered } from "./lift";
+import { hidden } from "./stealth";
 
 /** The truck's knobs, the way `tune` holds everyone else's. Meters and seconds. */
 export const RIG = {
@@ -177,7 +178,7 @@ function gunAim(m: Match, p: Player): [number, number, number] | null {
   let best: [number, number, number] | null = null;
   let bestScore = Infinity;
   for (const o of queryPlayers(m, p.x, p.z, reach + 2)) {
-    if (o.team === p.team || o.out > 0 || o.diving || inSmoke(m, o)) continue;
+    if (o.team === p.team || o.out > 0 || sheltered(o) || hidden(m, o)) continue;
     const dx = o.x - p.x;
     const dz = o.z - p.z;
     const d = Math.hypot(dx, dz);
@@ -285,7 +286,7 @@ export function stepRigRocket(m: Match, f: Firecracker): boolean {
   f.y += f.vy * STEP;
   // A flyer right in its way is hit as it goes by, and the rocket carries on.
   for (const o of queryPlayers(m, f.x, f.z, RIG.rocketGraze + 1)) {
-    if (o.team === f.team || o.out > 0 || o.diving || o.grenadeHitBy === volley || o.onSurface) continue;
+    if (o.team === f.team || o.out > 0 || sheltered(o) || o.grenadeHitBy === volley || o.onSurface) continue;
     if (Math.hypot(o.x - f.x, o.z - f.z) > RIG.rocketGraze || f.y < o.y - 0.8 || f.y > o.y + 2.2) continue;
     if (pop(m, o, f.owner, o.x - f.x || 1, o.z - f.z, 2, RIG.rocketHit)) o.grenadeHitBy = volley;
   }
@@ -334,7 +335,7 @@ export function burstBomblet(m: Match, f: Firecracker, surf: number): void {
   const dmg = f.damage ?? RIG.bombletDamage;
   m.events.push({ kind: "bomblet", x: f.x, y: surf, z: f.z, player: f.owner });
   for (const o of queryPlayers(m, f.x, f.z, r + 1)) {
-    if (o.team === f.team || o.out > 0 || o.diving || (f.volley !== undefined && o.grenadeHitBy === f.volley)) continue;
+    if (o.team === f.team || o.out > 0 || sheltered(o) || (f.volley !== undefined && o.grenadeHitBy === f.volley)) continue;
     const dx = o.x - f.x;
     const dz = o.z - f.z;
     if (dx * dx + dz * dz >= r * r || Math.abs(o.y - surf) > 3) continue;
@@ -397,7 +398,7 @@ export function cpuRig(m: Match, p: Player, sk: Skill): { fire: boolean; special
       if (d < RIG.hornRadius - 0.3) friends++;
       continue;
     }
-    if (o.diving || inSmoke(m, o)) continue;
+    if (o.diving || hidden(m, o)) continue;
     if (d < 16) foes++;
     if (d < CLUSTER_REACH - 0.7 && o.y - p.y < 3) {
       close++;

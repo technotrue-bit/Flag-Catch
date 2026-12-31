@@ -389,7 +389,8 @@ describe("Shark Carrier: online and CPU", () => {
       for (let i = 0; i < 90 / STEP && !m.over; i++) {
         step(m, NO_INPUT);
         seen.push(...m.events.filter((e) => e.kind === "craft" || e.kind === "mortar"));
-        for (const p of ships) if (p.out <= 0 && !isWater(shipAt(p).x, shipAt(p).z)) throw new Error("aground");
+        // (A CPU may come back as another animal after a knockout: then it has no ship to run aground.)
+        for (const p of ships) if (p.out <= 0 && (p.def.ship || p.craft > 0) && !isWater(shipAt(p).x, shipAt(p).z)) throw new Error("aground");
       }
     }
     expect(kinds(seen, "mortar").length).toBeGreaterThan(8);

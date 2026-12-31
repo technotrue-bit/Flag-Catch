@@ -9,10 +9,13 @@ vi.hoisted(() => {
   (globalThis as Record<string, unknown>).document ??= { createElement: () => ({ width: 0, height: 0, getContext: () => ctx }) };
 });
 import { ANIMAL_IDS } from "./animals";
+import { BladeFace, WALL } from "./bladeface";
 import { MECH, animalMat, buildAnimal, setCoat } from "./critters";
 import { Crowd } from "./crowd";
 import { MECH_STILL, MechBody, type MechPose, SMASH_AT, mechPose, smashPath } from "./mechpose";
 import { TEAMS } from "./palette";
+import { tune } from "./sim";
+import { TALON_REACH } from "./stealthshape";
 
 const BLUE = TEAMS[0].color;
 const RED = TEAMS[1].color;
@@ -41,9 +44,10 @@ const box = (o: THREE.Object3D) => {
 // radar and deck gun move on their own, and its jets and helicopter leave the deck. The Big Rig Duck's truck has three
 // axles, and a bash grill, two machine guns, a trailer and a rocket that move on their own. The Dash Panther's
 // motorcycle, its two wheels, the cat's upper body, head, tail and arms move on their own; its two pistols, bomb and
-// hover glow are only drawn while they're out.)
+// hover glow are only drawn while they're out. The Stealth Eagle's mini
+// gun barrels spin, its two bay doors swing open and its two talons reach down for a teammate.)
 const BEFORE: Record<string, number> = {
-  lion: 6, penguin: 4, croc: 4, bird: 9, eagle: 4, mammoth: 8, wolf: 6,
+  lion: 6, penguin: 14, croc: 4, bird: 9, eagle: 9, mammoth: 8, wolf: 6,
   shark: 9, goldfish: 9, panther: 12, flyfish: 4, bat: 9, frog: 13, axolotl: 5, raven: 2, turtle: 7, parrot: 5,
 };
 
@@ -481,6 +485,33 @@ describe("the cast", () => {
     expect(buildAnimal("sharkheli", BLUE).rotors).toHaveLength(1);
   });
 
+  it("every Stealth Eagle has bay doors that swing down and open, and a mini gun that spins", () => {
+    const eagle = buildAnimal("eagle", BLUE);
+    expect(eagle.props).toHaveLength(1);
+    expect(eagle.doors).toHaveLength(2);
+    eagle.doors!.forEach((door, i) => {
+      const shut = box(door);
+      door.rotation.z = i ? 1.75 : -1.75;
+      const open = box(door);
+      // Open, it hangs well below where it sat, and out of the way of the bombs.
+      expect(open.min.y).toBeLessThan(shut.min.y - 0.2);
+      expect(Math.min(Math.abs(open.min.x), Math.abs(open.max.x))).toBeGreaterThan(0.2);
+    });
+  });
+
+  it("every Stealth Eagle has two gold talons that reach well below it, one either side", () => {
+    const eagle = buildAnimal("eagle", BLUE);
+    expect(eagle.talons).toHaveLength(2);
+    const at = eagle.talons!.map((t) => box(t).getCenter(new THREE.Vector3()).x);
+    expect(at[0]).toBeLessThan(0);
+    expect(at[1]).toBeCloseTo(-at[0], 2);
+    for (const t of eagle.talons!) {
+      const tucked = box(t).min.y;
+      t.scale.setScalar(TALON_REACH);
+      expect(box(t).min.y).toBeLessThan(tucked - 0.2);
+    }
+  });
+
   it("the eagle's wings are broad and spread wide", () => {
     const eagle = buildAnimal("eagle", BLUE);
     expect(eagle.wings).toHaveLength(2);
@@ -541,5 +572,52 @@ describe("the cast", () => {
       expect(b.min.y).toBeGreaterThan(-0.03);
       expect(b.min.y).toBeLessThan(0.03);
     }
+  });
+});
+
+describe("the marks hits leave on the raised blade", () => {
+  it("is drawn as wide and tall as the wall the game stops shots with", () => {
+    expect(WALL.half * 2).toBeCloseTo(tune.bladeWide, 2);
+    const rig = buildAnimal("mammoth", "#3d8bff");
+    rig.bladeTop!.scale.y = 1;
+    for (const w of rig.bladeWings!) {
+      w.visible = true;
+      w.scale.set(1, 1, 1);
+    }
+    rig.root.updateMatrixWorld(true);
+    const box = new THREE.Box3();
+    for (const w of rig.bladeWings!) box.union(new THREE.Box3().setFromObject(w));
+    expect(Math.abs(box.max.x - box.min.x - tune.bladeWide)).toBeLessThan(0.1);
+    expect(box.max.y).toBeGreaterThan(tune.bladeTall - 0.1);
+    expect(box.max.y).toBeLessThan(tune.bladeTall + 0.1);
+  });
+
+  it("a hit marks the wall where it landed and knocks it back, harder the bigger it is, and it settles again", () => {
+    const at = (power: number) => {
+      const f = new BladeFace();
+      f.update(1 / 60, 1, 1, 1, tune.bladeHp, 1);
+      f.hit(2, 1, power);
+      const hits = f.mesh.material.uniforms.uHits.value as THREE.Vector4[];
+      expect(hits.filter((h) => h.w > 0).length).toBe(1);
+      expect(hits[0].x).toBeCloseTo(2, 5);
+      let back = 0;
+      let twist = 0;
+      for (let i = 0; i < 120; i++) {
+        f.update(1 / 60, 1, 1, 0.8, tune.bladeHp, 1);
+        back = Math.min(back, f.push);
+        twist = Math.max(twist, f.twist);
+      }
+      expect(f.mesh.visible).toBe(true);
+      expect(Math.abs(f.push)).toBeLessThan(0.002);
+      expect(Math.abs(f.twist)).toBeLessThan(0.002);
+      expect(twist).toBeGreaterThan(0);
+      f.dispose();
+      return back;
+    };
+    const small = at(0);
+    const big = at(1);
+    expect(small).toBeLessThan(0);
+    expect(big).toBeLessThan(small * 2);
+    expect(big).toBeGreaterThan(-0.36);
   });
 });
