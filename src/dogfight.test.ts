@@ -242,14 +242,20 @@ describe("a rival who cloaks in a dogfight", () => {
 });
 
 describe("a computer Raven that has just looped over onto your tail", () => {
-  /** How long after its loop its missile goes, locked on since before the loop was over (s), or 9 if it never does. */
-  const fires = (mine: string, difficulty: Difficulty, locked = true): number => {
+  /**
+   * How long after its loop its missile goes, locked on since before the loop was over (s), or 9 if it never does.
+   * With a `mate`, it's locked on to them, another person ahead of it in a Jet Raven, though it's you it's fighting.
+   */
+  const fires = (mine: string, difficulty: Difficulty, locked = true, mate = false): number => {
     const { m, me, foe } = chased(mine, "raven", 5, difficulty);
     const early = 0.3;
+    const other = m.players.find((o) => o !== me && o.team === me.team)!;
+    if (mate) setAnimal(other, "raven");
     Object.assign(foe, { bombCd: 0, loopT: early, loopCd: tune.loopCooldown - tune.loopTime + early, lockHoldT: locked ? 2 : 3.4, jumpWasHeld: true });
-    if (locked) Object.assign(foe, { lockTarget: me.id, lockT: tune.jetLockTime });
+    if (locked) Object.assign(foe, { lockTarget: mate ? other.id : me.id, lockT: tune.jetLockTime });
     for (let t = STEP; t < 3; t += STEP) {
       Object.assign(foe, { x: me.x, z: me.z - 14, heading: me.heading, stun: 0 });
+      if (mate) Object.assign(other, { x: me.x, z: me.z + 6, y: me.y });
       step(m, AHEAD);
       if (m.events.some((e) => e.kind === "jetMissile" && e.player === foe.id)) return t - early;
     }
@@ -270,7 +276,11 @@ describe("a computer Raven that has just looped over onto your tail", () => {
   });
 
   it("but fights a bomber or a helicopter as it always has", () => {
-    for (const mine of ["bat", "parrot", "axolotl"]) for (const level of ["easy", "medium"] as const) expect(fires(mine, level), mine).toBeLessThan(0.1);
+    for (const mine of ["bat", "parrot", "axolotl"])
+      for (const level of ["easy", "medium"] as const) {
+        expect(fires(mine, level), mine).toBeLessThan(0.1);
+        expect(fires(mine, level, true, true), `${mine}, locked on to somebody else`).toBeLessThan(0.1);
+      }
   });
 });
 

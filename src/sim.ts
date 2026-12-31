@@ -11368,14 +11368,15 @@ function cpuMissiles(m: Match, p: Player, sk: Skill): boolean {
  * its last hit or one in the air, or once it has sat loaded a while; easy ones fire at the first enemy they line up.
  * One that loses its target for long lets go anyway, and the missile flies off straight, unless it's working its way
  * `over` a person's bomber (see overBomber): it's turned away for much of that, so it holds on till it has its lock.
- * It holds on, too, right after a loop that has put it behind a person's plane, but on Hard (see DOGFIGHT.loopRest).
+ * It holds on, too, right after a loop that has put it behind the person's plane it's fighting, but on Hard (see
+ * DOGFIGHT.loopRest).
  */
 function cpuJetMissile(m: Match, p: Player, sk: Skill, over = false): boolean {
   if (p.bombCd > 0) return false;
   if (p.lockHoldT > 0) {
     if (m.difficulty !== "hard" && p.loopCd > tune.loopCooldown - tune.loopTime - DOGFIGHT.loopRest) {
       const o = p.lockTarget >= 0 ? m.players[p.lockTarget] : lockCandidate(m, p);
-      if (o && !o.cpu && tucksUnder(p, o)) return true;
+      if (o && !o.cpu && p.foe === o.id && tucksUnder(p, o)) return true;
     }
     if (p.lockTarget >= 0 && p.lockT >= tune.jetLockTime) return false;
     return over || p.lockHoldT < 2.5 + sk.tactics;
