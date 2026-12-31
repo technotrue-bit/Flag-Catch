@@ -313,7 +313,7 @@ describe("the CPUs and the lift", () => {
       }
     expect(up).toBeGreaterThan(6);
     expect(down).toBe(up);
-  });
+  }, 60_000);
 });
 
 describe("the lift online", () => {

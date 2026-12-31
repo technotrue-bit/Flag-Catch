@@ -116,7 +116,7 @@ describe("combat feel", () => {
     }
     expect(wet / n).toBeGreaterThan(0.35);
     expect(wetKos / kos).toBeGreaterThan(0.4);
-  }, 180_000);
+  }, 440_000);
 
   it("a swimmer that dives stays under for a real beat instead of bobbing up and down", () => {
     let dives = 0;
@@ -195,8 +195,8 @@ describe("combat feel", () => {
     // Over these 16 matches it was 0.85 before the Jet Raven and 0.89 with it (flyers count when they pass over a
     // fight); Devin set the bar at 0.95 on 2026-12-09.
     expect(crowd / n).toBeLessThan(0.95);
-    // 16 two-minute matches: about 20 s on a CI runner, 30 on a slow one, so the same headroom as its neighbours.
-  }, 60_000);
+    // 16 two-minute matches: about 30 s on a CI runner, and 64 on the slowest yet.
+  }, 130_000);
 
   it("a flyer comes to cover a teammate carrying a flag that rivals are closing in on", () => {
     const m = match("capture");
@@ -461,7 +461,7 @@ describe("how CPUs aim", () => {
     expect(shaken.length).toBeGreaterThanOrEqual(100);
     expect(mean(fresh)).toBeGreaterThan(mean(settled) * 1.3);
     expect(mean(shaken)).toBeGreaterThan(mean(settled) * 1.15);
-  }, 180_000);
+  }, 300_000);
 
   it("a CPU dodges shots it can see coming, not ones from behind it, and knows who threw one it saw", () => {
     const dodged = { front: 0, side: 0, back: 0 };

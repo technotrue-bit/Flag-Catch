@@ -52,7 +52,7 @@ describe("medics", () => {
     // Before this fix every medic on a team followed the same teammate, the one furthest forward: another medic was
     // within 12 m a third of the time.
     expect(l.bunched).toBeLessThan(0.2);
-  }, 480_000); // Whichever runs first plays all 64 matches: 2 to 4 minutes, by how fast the CI runner is.
+  }, 750_000); // Whichever runs first plays all 64 matches: 2 to 6 minutes, by how fast the CI runner is.
 
   it("a medic keeps a hurt teammate nearby within reach of its heal beam, and spends more time healing", async () => {
     const l = await medicLife();
