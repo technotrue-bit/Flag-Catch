@@ -8,9 +8,12 @@
  *   line that slides over the bodywork as the ride turns.
  * - STEEL: bare metal, mirroring the same sky in its own color.
  * - LAMP: a light that's on.
+ * - RUBBER: matte, with a faint broad sheen. Plastic's highlight is brighter
+ *   than black rubber itself, and turned the edges of a tread to bronze.
  *
  * Which one a part is rides in aSoft, in the gap between plastic (0) and an
- * eye's gloss (-1), so it costs no memory and no draws. The mirrored sky is
+ * eye's gloss (-1), or just short of an animal's skin (0.45) for rubber, so
+ * it costs no memory and no draws. The mirrored sky is
  * the scene's own fill light, so it follows the time of day.
  */
 import * as THREE from "three";
@@ -18,12 +21,20 @@ import * as THREE from "three";
 export const PAINT = -0.2;
 export const STEEL = -0.4;
 export const LAMP = -0.6;
+export const RUBBER = 0.35;
 
 const near = (code: number) => `step( abs( vSoft - (${code.toFixed(2)}) ), 0.05 )`;
 
 /** Goes after the plush light's own functions, which it calls. */
 export const RIDE_LIGHTS = /* glsl */ `
 void RE_Direct_Ride( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in ToonMaterial material, inout ReflectedLight reflectedLight ) {
+	if ( ${near(RUBBER)} > 0.5 ) {
+		float w = smoothstep( -0.2, 1.0, dot( geometryNormal, directLight.direction ) );
+		float occ = pow( vOcc, 1.5 );
+		float sheen = pow( max( dot( geometryNormal, normalize( directLight.direction + geometryViewDir ) ), 0.0 ), 10.0 ) * 0.035 * w * occ * ( 1.0 - vInk );
+		reflectedLight.directDiffuse += directLight.color * ( mix( vec3( 0.36, 0.38, 0.5 ), vec3( 1.15 ), w ) * mix( 1.0, occ, 0.85 ) * BRDF_Lambert( material.diffuseColor ) + sheen );
+		return;
+	}
 	RE_Direct_Toon( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
 	float paint = ${near(PAINT)};
 	float steel = ${near(STEEL)};
@@ -47,7 +58,7 @@ void RE_IndirectDiffuse_Ride( const in vec3 irradiance, const in vec3 geometryPo
 		vec3 mirror = mix( hemisphereLights[ 0 ].groundColor * 0.35, sky, smoothstep( -0.04, 0.08, up ) ) * RECIPROCAL_PI;
 		float edge = pow( 1.0 - clamp( dot( geometryNormal, geometryViewDir ), 0.0, 1.0 ), 4.0 );
 		vec3 share = paint * vec3( 0.22 + 0.6 * edge ) + steel * mix( material.diffuseColor, vec3( 1.0 ), edge ) * 0.75;
-		reflectedLight.indirectDiffuse += share * mirror * ( 0.35 + 0.65 * vOcc ) * ( 1.0 - vInk );
+		reflectedLight.indirectDiffuse += share * mirror * ( 0.15 + 0.85 * vOcc ) * ( 1.0 - vInk );
 	}
 	#endif
 	reflectedLight.indirectDiffuse += ${near(LAMP)} * material.diffuseColor * 0.85 * ( 1.0 - vInk );
@@ -57,6 +68,19 @@ void RE_IndirectDiffuse_Ride( const in vec3 irradiance, const in vec3 geometryPo
 #undef RE_IndirectDiffuse
 #define RE_Direct RE_Direct_Ride
 #define RE_IndirectDiffuse RE_IndirectDiffuse_Ride
+`;
+
+/**
+ * Goes after the glow is read. The game warms your own animal with a faint gold glow, so you find yourself. On black
+ * rubber and dark steel that was most of the light there is, and turned them brown: a hard part takes it only as far as
+ * its own color is bright. A strong glow, like the frost on a frozen animal, still covers everything.
+ */
+export const RIDE_GLOW = /* glsl */ `
+if ( vSoft < 0.4 ) {
+	const vec3 weigh = vec3( 0.2126, 0.7152, 0.0722 );
+	float bright = clamp( 2.2 * dot( diffuseColor.rgb, weigh ), 0.06, 1.0 );
+	totalEmissiveRadiance *= mix( bright, 1.0, smoothstep( 0.1, 0.18, dot( totalEmissiveRadiance, weigh ) ) );
+}
 `;
 
 export type P3 = readonly [number, number, number];
