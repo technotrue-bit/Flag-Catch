@@ -163,6 +163,10 @@ export function cloudPuffs(rng: () => number, amount = 1, storm = false): Puff[]
     const wide = span(0.2, 0.34) * (storm ? 1.5 : 1);
     heap(((i + span(0.1, 0.9)) / small) * TAU, storm ? span(0.3, 0.56) : span(0.36, 0.52), wide * span(0.24, 0.32), wide, 5, 0.62, 0.3, 0.72);
   }
+  // Two more tall ones, one to each side of the sun, so its glow has something to break against. (Last, so the rest of the
+  // sky is the one it always was.)
+  const sun = Math.atan2(SUN_DIR.z, SUN_DIR.x);
+  for (const [off, tall, wide] of [[-0.52, 0.33, 0.8], [0.6, 0.38, 0.95]]) heap((((sun + off) % TAU) + TAU) % TAU, -0.03, tall * k, wide, 4, 0.1, 0.7);
   return puffs;
 }
 
