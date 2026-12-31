@@ -48,6 +48,7 @@ import { type CoverSpot, CoverPads } from "./cover";
 import { matchCard } from "./loadcard";
 import { type DailyResult, type DeathMark, type FeedLine, type GunSight, type MatchStats, type TitleDaily, createHud } from "./hud";
 import { shortName, streakTitle } from "./streaks";
+import { FrameGuard, domErrorScreen } from "./stumble";
 import { leaveGame } from "./leave";
 import { reportReady } from "./ready";
 import { createControls, flyStick, heliStick, keyBinds, padBinds, reverseStick, scopeStick } from "./input";
@@ -7424,22 +7425,30 @@ const CATCH_UP = STEP * 3;
 let last = performance.now();
 /** Your animal's drawn position, for see-through trees and the shadows round you. */
 const focus = new THREE.Vector3();
-/**
- * One drawn frame. Should anything in it ever throw, the kept match goes and isn't kept again as the page closes: a
- * match that breaks the game would otherwise come straight back each time the game opened, and break it again.
- */
-function frame(now: number): void {
-  try {
-    drawFrame(now);
-  } catch (err) {
+const errorScreen = domErrorScreen();
+/** Skips a frame that throws, and stops the game when they keep coming or a match can't be built (see stumble.ts). */
+const frames = new FrameGuard({
+  again: () => requestAnimationFrame(frame),
+  report: (err) =>
+    window.setTimeout(() => {
+      throw err;
+    }),
+  up: () => errorScreen.up(),
+  stopped() {
+    errorScreen.down();
     try {
+      // The kept match goes and isn't kept again as the page closes: a match that breaks the game would otherwise come
+      // straight back each time the game opened, and break it again.
       leaving = true;
       clearSession();
+      music.stop();
     } catch {
       // The page broke before it was all set up: there is no kept match to let go of yet.
     }
-    throw err;
-  }
+  },
+});
+function frame(now: number): void {
+  frames.run(drawFrame, now);
 }
 
 function drawFrame(now: number): void {
@@ -7853,6 +7862,7 @@ function drawFrame(now: number): void {
       results,
     );
   }
+  frames.drew();
   if (isSoftwareGl) window.setTimeout(() => requestAnimationFrame(frame), 180);
   else requestAnimationFrame(frame);
 }
@@ -7883,10 +7893,10 @@ function applyGraphics(): void {
  * screen first, then do it (see loading.ts). A second tap while one is waiting to start does nothing.
  */
 function loadMatch(work: () => void, d: Daily | null = dailyRun): void {
-  loading.loadThen("Loading match…", work, () => matchCard(d?.world ?? worldId, d?.mode ?? mode));
+  loading.loadThen("Loading match…", () => frames.must(work), () => matchCard(d?.world ?? worldId, d?.mode ?? mode));
 }
 function loadMenu(work: () => void): void {
-  loading.loadThen("Loading…", work);
+  loading.loadThen("Loading…", () => frames.must(work));
 }
 
 function freshMatch(carryCrown = false): void {

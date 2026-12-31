@@ -329,9 +329,14 @@ export const music = {
   },
 };
 
+/** Whether a sound is loud enough to play, and comes from somewhere: the browser throws on a pan or gain that isn't a number. */
+export function audible(pan: number, gain: number): boolean {
+  return gain > 0.008 && Number.isFinite(gain) && Number.isFinite(pan);
+}
+
 function out(pan: number, gain: number, bus: "sfx" | "pop" = "sfx"): AudioNode | null {
   const target = bus === "pop" ? popBus : sfxBus;
-  if (!ctx || !target || gain <= 0.008) return null;
+  if (!ctx || !target || !audible(pan, gain)) return null;
   const g = ctx.createGain();
   g.gain.value = gain;
   const p = ctx.createStereoPanner();

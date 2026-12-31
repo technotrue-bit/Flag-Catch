@@ -538,8 +538,9 @@ export function cpuSled(m: Match, p: Player, sk: Skill): { fire: boolean; specia
 export function cpuSledRun(p: Player, foe: Player, sk: Skill): { dx: number; dz: number; throttle: number } {
   const fx = foe.x - p.x;
   const fz = foe.z - p.z;
-  const d = Math.hypot(fx, fz) || 1;
-  const [ux, uz] = [fx / d, fz / d];
+  const d = Math.hypot(fx, fz);
+  // (Right on top of them, straight on is as good a way as any.)
+  const [ux, uz] = d > 0 ? [fx / d, fz / d] : [Math.sin(p.heading), Math.cos(p.heading)];
   const on = Math.sin(p.heading) * ux + Math.cos(p.heading) * uz;
   if (d < 6 || (on < 0.35 && d < 12.5)) {
     const side = p.mind.strafeBias >= 0 ? 1 : -1;
