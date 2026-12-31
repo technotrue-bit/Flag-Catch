@@ -552,4 +552,34 @@ describe("Shark Carrier: the tide", () => {
     // Ship-seconds spent up the channels.
     expect(inside / 60).toBeGreaterThan(100);
   });
+
+  it("launches its planes when rivals come alongside up a channel, where its gun can't reach, and otherwise stays at the gun", () => {
+    /** Of 6 captains up the channel off the East Flank, how many have their planes up after two seconds with `near` rivals alongside. */
+    const flying = (near: number): number => {
+      let n = 0;
+      for (let seed = 1; seed <= 6; seed++) {
+        const m = createMatch({ seed, humanAnimal: "shark", perTeam: 4, duration: 900, flagsPerTeam: 0, mode: "conquest", world: "harbor", difficulty: "medium" });
+        m.time = 90;
+        const [me, ...rest] = m.players;
+        for (const p of rest) p.out = 9999;
+        lay(me, ...LANES[1][3]);
+        me.cpu = true;
+        me.specialCd = 0;
+        const foes = m.players.filter((p) => p.team !== me.team).slice(0, 2);
+        for (let i = 0; i < 120 && !me.craft; i++) {
+          foes.forEach((o, k) => {
+            if (o.def.id !== "goldfish") setAnimal(o, "goldfish");
+            Object.assign(o, { cpu: false, out: 0, hp: 3, x: me.x + (k < near ? 6 : 40), z: me.z + (k ? 5 : -5), y: m.field.level });
+          });
+          step(m, NO_INPUT, () => NO_INPUT);
+        }
+        if (me.craft) n++;
+      }
+      return n;
+    };
+    expect(flying(2)).toBeGreaterThanOrEqual(5);
+    // One rival alongside a ship that's whole is no reason to leave the gun, nor are two at a distance.
+    expect(flying(1)).toBeLessThanOrEqual(1);
+    expect(flying(0)).toBeLessThanOrEqual(1);
+  });
 });

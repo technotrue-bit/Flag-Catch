@@ -795,9 +795,10 @@ export function cpuShip(m: Match, p: Player, sk: Skill): Input {
   // Off to fly, once the gun has had its say (or there's nobody for it).
   // (With a tide, a ship on its way up a channel gets there first: it lies where it is while its crew's away.)
   const bound = !!m.field.tide && Math.hypot(p.runX - p.x, p.runZ - p.z) > 25;
-  // (And up a channel with rivals in range it stays at the gun: that's what it came in for.)
-  const inland = !!m.field.tide && p.runOn && !lowRoom(m.field).open(p.x, p.z);
-  const keen = due ? 0 : (bound ? 0.01 : inland ? 0.02 : p.throwCd > 0 || !p.runOn ? 0.12 : 0.03) * STEP;
+  // (And up a channel with rivals in range it stays at the gun: that's what it came in for. Once they're alongside, too
+  // near for the gun, it's up to its planes to see them off.)
+  const inland = !!m.field.tide && !lowRoom(m.field).open(p.x, p.z);
+  const keen = due ? 0 : (inland && boarded(m, p) ? 1.5 : bound ? 0.01 : inland && p.runOn ? 0.02 : p.throwCd > 0 || !p.runOn ? 0.12 : 0.03) * STEP;
   if (p.specialCd <= 0 && p.stun <= 0 && m.rng() < keen) {
     const jets = m.rng() < 0.65;
     return { ...NO_INPUT, jump: jets && !p.jumpWasHeld, special: !jets };
@@ -831,6 +832,13 @@ export function cpuGoesHome(m: Match, p: Player): boolean {
   if (p.carrying >= 0) return false;
   if (floodDue(m)) return true;
   return p.shipHp <= p.shipMax * 0.4 || (p.helmT <= 0 && p.foe < 0 && p.goalTag !== "steal" && p.goalTag !== "chase");
+}
+
+/** Whether rivals are alongside, too near for the gun, and more than it can take: two of them, or one with the ship half shot up. */
+function boarded(m: Match, p: Player): boolean {
+  let n = 0;
+  for (const o of m.players) if (o.team !== p.team && o.out <= 0 && !o.def.ship && Math.hypot(o.x - p.x, o.z - p.z) < FLEET.gunMin + 3) n++;
+  return n >= (p.hp <= p.maxHp * 0.6 ? 1 : 2);
 }
 
 /** How long a captain keeps to the spot it pulled back to before looking again (s). */
