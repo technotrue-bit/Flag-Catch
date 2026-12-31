@@ -326,3 +326,19 @@ turret and road visible in both orientations." Bar gate against Overwatch (1 jud
 information": the zone row, the steer hint, the board and the distance tag still compete with the score, health and buttons.
 
 Left: fewer pieces at rest; the see-through buttons over the map on the lower screen look muddy.
+
+## Round 16: a row of buttons for keyboard and gamepad
+
+- **Aim:** round 14's bar gap: the bottom-right buttons were "the worst of it", a thumb cluster on a screen no thumb touches.
+- **Changed, with keys or a gamepad on a screen of 1000x500 or more:** the buttons stand in one row, all one size but the attack, which is
+  last and largest. ITEM, GRAB, COVER and a flag's TOSS and BURST are at the far end, so nothing else moves when they come and go. Left-handed, the row mirrors. Touch
+  keeps its clusters.
+- **Fixed:** TOWER, HOP, SMOKE, DIVE and the rest of that button's names never showed their key: writing the label each frame wiped it.
+  With a flag, BURST covered ITEM for every animal, and for the Axolotl its BOMB too. On smaller screens ROLL's and LOOP's key
+  caps hang on their left side, clear of the button below.
+- **Checked on the real page, all 17 animals with an item and a flag:** nothing touches at 1024x600, 1280x720 and 1920x1080.
+- **Ship gate (Conquest at 1920x1080, 1 judge):** won. "One left-to-right scan, every keycap on the same baseline and a key shown for every
+  action." (An earlier cut won in December too.)
+- **Bar gate against Overwatch (1 judge):** lost: "cut the bottom-right row of eight competing buttons to a few dominant actions with large, clean
+  icons and no micro-text inside them".
+- **Next:** one quiet style for every button but the attack, with fewer words in them.
