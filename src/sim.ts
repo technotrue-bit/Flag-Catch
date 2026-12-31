@@ -3341,8 +3341,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   if (p.craft > 0) {
     mendShip(m, p);
     lieAtAnchor(m, p);
-  }
-  else if (p.hp < p.maxHp) {
+  } else if (p.hp < p.maxHp) {
     p.healCd -= STEP;
     if (p.healCd <= 0) {
       p.hp = Math.min(p.maxHp, p.hp + 1);

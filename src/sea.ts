@@ -431,7 +431,6 @@ export interface SeaLook {
   haze?: string;
 }
 
-/** The uniforms the sea's shader reads; `time` moves on each frame. */
 /**
  * How the tide stands, for the shaders: meters below high water, the share of the way up from low (0 to 1), and how
  * much the sea is on the move (0 standing, 1 moving), when the shore is wherever the ground's slope puts it.
@@ -449,6 +448,7 @@ float seaShoreOf( vec4 b, float dm ) {
 	return mix( mix( b.b, b.g, uSeaTide.y ) * ${SHORE_FAR.toFixed(1)}, min( max( dm, 0.0 ) / max( b.a * ${STEEP.toFixed(1)}, 0.04 ), ${SHORE_FAR.toFixed(1)} ), uSeaTide.z );
 }`;
 
+/** The uniforms the sea's shader reads; `time` moves on each frame. */
 export interface SeaUniforms {
   time: THREE.IUniform<number>;
   /** On a map with a tide, how it stands (see tideNow). */

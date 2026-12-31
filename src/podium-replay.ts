@@ -1089,14 +1089,14 @@ export class PlayOfThePopRunner<V> {
     this.onDone();
   }
 
-  /**
-   * Advances 3D replay actors, VFX, camera, and HUD. Returns `false` when done.
-   */
   /** The match's clock at the moment on show: the tide stands where it stood then. */
   get matchTime(): number {
     return this.clipTime;
   }
 
+  /**
+   * Advances 3D replay actors, VFX, camera, and HUD. Returns `false` when done.
+   */
   update(rawDt: number, realTime: number): boolean {
     if (this.finished || this.disposed) return false;
     const dt = Math.min(rawDt, 0.05);
