@@ -29,9 +29,12 @@ export const LINES = [
 ] as const;
 export type Line = (typeof LINES)[number];
 
-/** The one message that shows, out of those that want to. */
-export function pickLine(wants: Partial<Record<Line, boolean>>): Line | "" {
-  return LINES.find((l) => wants[l]) ?? "";
+/** The ones that show wherever they stand. The rest wait while they'd stand on the rival flyer you're after. */
+const ANYWHERE: ReadonlySet<Line> = new Set<Line>(["alert", "out"]);
+
+/** The one message that shows, out of those that want to. `onRival`: it would stand on the rival flyer you're after. */
+export function pickLine(wants: Partial<Record<Line, boolean>>, onRival = false): Line | "" {
+  return LINES.find((l) => wants[l] && (!onRival || ANYWHERE.has(l))) ?? "";
 }
 
 /** Seconds whose land you're in stays up after it changes, and the daily goal after it moves on. */
@@ -157,6 +160,17 @@ export function viewBoxes(o: ViewWants): ViewBoxes {
   if (overlaps(line, chip, 4)) line = { ...line, y: chip.y + chip.h + 5 };
   const bw = phone ? 124 : 264;
   return { view: v, score, hearts, heart, chip, zones, line, tip: line, map, board: tiny ? null : box(r - bw, map.y + map.h + 8, bw, 78) };
+}
+
+/** How far down the view the words along its top reach, as a share of its height: the score, the zones, and the message where it runs over the view. */
+export function brimOf(b: ViewBoxes): number {
+  const over = [b.score, b.zones, b.line].filter((q): q is Rect => !!q && overlaps(q, b.view));
+  return Math.max(...over.map((q) => q.y + q.h - b.view.y)) / b.view.h;
+}
+
+/** Whether the message would stand on `them` in the view. (Upright it's off the view, between the screens.) */
+export function lineOn(b: ViewBoxes, them: Rect): boolean {
+  return overlaps(b.line, b.view) && overlaps(b.line, them);
 }
 
 /** The share of `view` under `boxes`, 0 to 1. Overlaps count once. */

@@ -413,6 +413,11 @@ export function dodgeWord(p: Player): string {
   return p.onSurface || p.coyoteT > 0 ? "JUMP" : "";
 }
 
+/** Whether the laser `by` has locking on to `p` will miss for a dodge `p` has begun already, once it fires. */
+export function laserBeaten(m: Match, p: Player, by: Player): boolean {
+  return m.time - p.evadeAt + Math.max(0, STEALTH.laserLock - by.lockT) <= STEALTH.laserWindow + 1e-6;
+}
+
 /** An evasive move begun now: what a laser lock in its last moments misses. */
 export function markEvade(m: Match, p: Player): void {
   p.evadeAt = m.time;

@@ -169,6 +169,10 @@ export interface BotMind {
 
   // After a person's bomber: how long (s) they've been able to see it coming.
   seenT: number;
+  // Running from a person on its tail: until when (match time, s; 0 when it isn't), along which line (rad), and when it next would.
+  runEnd: number;
+  runDir: number;
+  runNext: number;
 
   // Backing off hurt: where it went to heal, and how much longer it lies low there if nothing comes after it.
   fleeT: number;
@@ -509,6 +513,9 @@ export function createBotMind(
     nemesisT: 0,
     helpId: -1,
     seenT: 0,
+    runEnd: 0,
+    runDir: 0,
+    runNext: 0,
     fleeT: 0,
     fleeX: 0,
     fleeZ: 0,
