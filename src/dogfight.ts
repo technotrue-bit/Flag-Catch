@@ -76,6 +76,15 @@ export const DOGFIGHT = {
   runClose: 2.4,
   runWait: 0.55,
   boltTill: 0.8,
+  /**
+   * The Stealth Eagle's rider aims by hand, with no wake to ride in on. So it never boosts away from one: it lets them in
+   * to `handLead`, and `handClose` more for each second still to go, and keeps `handOver` above them, up to `handTop` (m),
+   * so they have it up against the sky.
+   */
+  handLead: 7.5,
+  handClose: 0.5,
+  handOver: 2,
+  handTop: 13,
   /** A loop puts it behind them all at once, so on Easy and Medium it holds its missile for this long after one (s). */
   loopRest: 1,
   /** A CPU plane after a person flies by these rules within this many meters of them (see tailPace, duelAim, pilotTurn). */
@@ -297,6 +306,14 @@ export function runLine(p: Player, line: number, dry: (x: number, z: number) => 
   return wrap(line + Math.max(-bend, Math.min(bend, best)));
 }
 
+/** Whether `o` aims their plane by hand, as FIRE never flies the Stealth Eagle for you. */
+const byHand = (o: Player): boolean => o.def.weapon === "gatling";
+
+/** How high (m) CPU plane `p` runs from `o`: just over the trees, or a little above someone who aims by hand. */
+export function runAlt(p: Player, o: Player): number {
+  return byHand(o) ? Math.max(DOGFIGHT.deck, Math.min(DOGFIGHT.handTop, p.alt + o.y - p.y + DOGFIGHT.handOver)) : DOGFIGHT.deck;
+}
+
 /**
  * How CPU plane `p` runs from `o` along `line` with `left` seconds to go: the way it points (a unit vector), weaving, the
  * sharper the pilot the harder; its share of the throttle; and whether it boosts away.
@@ -304,11 +321,12 @@ export function runLine(p: Player, line: number, dry: (x: number, z: number) => 
 export function runFrom(p: Player, o: Player, line: number, tactics: number, time: number, left: number): { dir: [number, number]; pace: number; bolt: boolean } {
   const sharp = Math.max(0, Math.min(1, tactics));
   const weave = (DOGFIGHT.weaveMin + (DOGFIGHT.weaveMax - DOGFIGHT.weaveMin) * sharp) * Math.sin(Math.PI * (time / DOGFIGHT.weaveT + p.id * 0.37));
-  const over = Math.hypot(p.x - o.x, p.z - o.z) - DOGFIGHT.runLead - DOGFIGHT.runClose * left;
+  const lead = byHand(o) ? DOGFIGHT.handLead + DOGFIGHT.handClose * left : DOGFIGHT.runLead + DOGFIGHT.runClose * left;
+  const over = Math.hypot(p.x - o.x, p.z - o.z) - lead;
   return {
     dir: [Math.sin(line + weave), Math.cos(line + weave)],
     pace: Math.max(DOGFIGHT.runWait, Math.min(1, 1 - over * 0.12)),
-    bolt: over < 0 && left > DOGFIGHT.boltTill && sharp > DOGFIGHT.runSharp,
+    bolt: !byHand(o) && over < 0 && left > DOGFIGHT.boltTill && sharp > DOGFIGHT.runSharp,
   };
 }
 

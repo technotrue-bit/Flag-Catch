@@ -25,7 +25,7 @@ import {
   stowCraft,
 } from "./carrier";
 import { burstBomblet, cpuRig, rigCharges, startRigBash, stepRig, stepRigRocket } from "./bigrig";
-import { DOGFIGHT, type ShakeHow, aimedAt, awayFrom, bellyBears, chasedBy, clearOfEdge, duelAim, hasWits, justPast, letsYouBy, loopsBack, lostTrack, outclimbed, overGun, pilotRate, pilotTurn, prey, roomToLoop, runFrom, runLine, seesComing, shakeOff, stepDogfights, strikeAim, tailPace, tucksUnder } from "./dogfight";
+import { DOGFIGHT, type ShakeHow, aimedAt, awayFrom, bellyBears, chasedBy, clearOfEdge, duelAim, hasWits, justPast, letsYouBy, loopsBack, lostTrack, outclimbed, overGun, pilotRate, pilotTurn, prey, roomToLoop, runAlt, runFrom, runLine, seesComing, shakeOff, stepDogfights, strikeAim, tailPace, tucksUnder } from "./dogfight";
 import { LIFT, cpuCourier, cpuLift, dropAll, flyFloor, lifting, rideTalons, sheltered, stepLifts, stepTalons } from "./lift";
 import { mulberry32, type RNG } from "./rng";
 import {
@@ -10536,7 +10536,7 @@ function cpuInput(m: Match, p: Player): Input {
     // Last of the free checks: it asks the ground whether this is water, the dearest of them.
     canDeployTower(m, p) &&
     m.rng() < towerChance;
-  let climb = flyer ? ((!run && p.def.weapon === "gatling" && sk.itemSmart && (!over || over.move === "strike") ? cpuGunClimb(m, p) : undefined) ?? cpuClimb(m, p, sk, run ? DOGFIGHT.deck : over?.alt)) : 0;
+  let climb = flyer ? ((!run && p.def.weapon === "gatling" && sk.itemSmart && (!over || over.move === "strike") ? cpuGunClimb(m, p) : undefined) ?? cpuClimb(m, p, sk, run && quarry ? runAlt(p, quarry) : over?.alt)) : 0;
   const heli = isHeli(p.def);
   // A laser lock about to go off: out of the way, at the right moment, if it's quick enough to see it.
   if (cpuDodgesLaser(p, sk)) {

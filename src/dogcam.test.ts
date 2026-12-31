@@ -129,7 +129,7 @@ describe("the dogfight camera", () => {
       const you = seen(cam, me, me, 0.9);
       const high = 2 * Math.tan((31 * cam.lens * Math.PI) / 180);
       const skyline = 0.5 + (cam.at.y - cam.eye.y) / (Math.hypot(cam.at.x - cam.eye.x, cam.at.z - cam.eye.z) * high);
-      expect(skyline, `${gap} m behind them`).toBeGreaterThan(0.33);
+      expect(skyline, `${gap} m behind them`).toBeGreaterThan(0.28);
       expect((2 * WINGTIPS.eagle[0]) / (you.far * high * SIDEWAYS.shape), `${gap} m behind them`).toBeLessThan(0.38);
     }
   });

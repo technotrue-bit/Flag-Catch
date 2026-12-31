@@ -588,7 +588,8 @@ describe("a CPU plane with you on its tail", () => {
           const { m, foe, onIt } = chasing(mine, theirs, difficulty, seed);
           const from = { ...foe };
           fly(m, 2, onIt());
-          expect(gap(foe, from), `${theirs} from ${mine}, ${difficulty}, ${seed}`).toBeGreaterThan(20);
+          // (From an Eagle it eases off a little, to let its rider in.)
+          expect(gap(foe, from), `${theirs} from ${mine}, ${difficulty}, ${seed}`).toBeGreaterThan(mine === "eagle" ? 17 : 20);
         }
   });
 
@@ -608,6 +609,40 @@ describe("a CPU plane with you on its tail", () => {
     expect(gaps[gaps.length - 1]).toBeLessThan(gaps[0] - 1.5);
     expect(low).toBeGreaterThan(7);
     expect(over.reduce((a, b) => a + b, 0) / over.length).toBeGreaterThan(1.8);
+  });
+
+  it("lets a Stealth Eagle's rider in as well, who aims by hand with no wake to ride, and keeps a little above them", () => {
+    /** The two of you this high over the ground, 13 m apart. */
+    const high = (alt: number, theirs: string, difficulty: Difficulty) => {
+      const it = chasing("eagle", theirs, difficulty);
+      it.me.z = it.foe.z - 13;
+      for (const p of [it.me, it.foe]) Object.assign(p, { y: it.m.field.surfaceAt(p.x, p.z) + alt, alt });
+      return it;
+    };
+    for (const difficulty of ["medium", "hard"] as const)
+      for (const theirs of ["raven", "eagle", "flyfish"]) {
+        const { m, me, foe, onIt } = high(10, theirs, difficulty);
+        let near = Infinity;
+        let boosted = false;
+        const over: number[] = [];
+        for (let t = 0; t < 4 && (t < 0.1 || foe.mind.runEnd > 0); t += STEP) {
+          fly(m, STEP, onIt());
+          if (foe.mind.runEnd === 0) continue;
+          near = Math.min(near, gap(foe, me));
+          boosted ||= foe.boostOn;
+          if (t > 0.7) over.push(foe.y - me.y);
+        }
+        const of = `${theirs}, ${difficulty}`;
+        expect(over.length * STEP, of).toBeGreaterThan(1);
+        expect(boosted, of).toBe(false);
+        expect(near, of).toBeLessThan(10.5);
+        expect(over.reduce((a, b) => a + b, 0) / over.length, of).toBeGreaterThan(1);
+      }
+    // Not up and up with them, though.
+    const { m, foe, onIt } = high(15, "raven", "hard");
+    fly(m, 1.5, onIt());
+    expect(foe.mind.runEnd).toBeGreaterThan(0);
+    expect(foe.alt).toBeLessThan(DOGFIGHT.handTop + 0.5);
   });
 
   it("then breaks: a sharp pilot over the top of you onto your tail, a clumsy one round in a turn", () => {

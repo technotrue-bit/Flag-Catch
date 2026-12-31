@@ -35,10 +35,11 @@ export const DOGCAM = {
   chaseBack: 7.5,
   chaseUp: 3,
   /**
-   * Level with them you'd hide them. So it stays as high as ever and goes only this share of the way back and in, till
-   * you've got under them: all of it by `chaseUnder` below them (m).
+   * Level with them you'd hide them. So it stays as high as ever and goes only this share of the way back, its lens this
+   * share of the way in, till you've got under them: all of it by `chaseUnder` below them (m).
    */
   chaseLevel: 0.25,
+  zoomLevel: 0.4,
   chaseUnder: 2.8,
   zoomFar: 0.22,
   zoomNear: 0.42,
@@ -234,7 +235,7 @@ export class DogCam {
   /** How much of the usual width of view it takes in, 1 or a little less. In a roll or loop it's all of it, to see them go by. */
   get lens(): number {
     const hunted = DOGCAM.zoom * this.long * (1 - this.under) * (1 - this.hunt);
-    const chasing = this.on * mix(DOGCAM.zoomFar, DOGCAM.zoomNear, this.closing) * mix(DOGCAM.chaseLevel, 1, this.tucked) * (1 - this.high) * this.hunt;
+    const chasing = this.on * mix(DOGCAM.zoomFar, DOGCAM.zoomNear, this.closing) * mix(DOGCAM.zoomLevel, 1, this.tucked) * (1 - this.high) * this.hunt;
     return Math.max(1 - (hunted + chasing) * this.k * (1 - this.punch) * (1 - this.loop), this.open * this.hunt);
   }
   /** How much higher than usual it flies to hunt a rival above (it drops a little) or below you (m). */
