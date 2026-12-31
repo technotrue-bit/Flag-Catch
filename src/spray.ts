@@ -351,7 +351,7 @@ export class TireCoat implements Coat {
       for (let i = 0; i < part.kind.length; i++) {
         const kind = part.kind[i];
         if (!kind) continue;
-        // Patches: each facet takes the coat once the coat is thicker than its seed.
+        // Patches: each corner takes the coat once the coat is thicker than its seed.
         const cover = Math.min(1, Math.max(0, (this.level * (kind === 1 ? 1.05 : 0.7) - part.seed[i]) * 4)) * (kind === 1 ? 0.95 : 0.5);
         const k = i * 3;
         out[k] = part.base[k] + (r - part.base[k]) * cover;
@@ -373,6 +373,8 @@ export class TireCoat implements Coat {
         mesh.geometry = geo;
         const colors = geo.attributes.color as THREE.BufferAttribute;
         const ink = geo.attributes.aInk as THREE.BufferAttribute | undefined;
+        const at = geo.attributes.position as THREE.BufferAttribute;
+        const open = geo.attributes.aOcc as THREE.BufferAttribute | undefined;
         const n = colors.count;
         const base = new Float32Array(colors.array as ArrayLike<number>);
         const kind = new Uint8Array(n);
@@ -382,10 +384,10 @@ export class TireCoat implements Coat {
           const k = i * 3;
           const tire = Math.abs(base[k] - this.tire.r) + Math.abs(base[k + 1] - this.tire.g) + Math.abs(base[k + 2] - this.tire.b) < 0.02;
           kind[i] = tire ? 1 : 2;
-          // One seed per triangle (the shapes aren't indexed), so a facet is coated or not.
-          const tri = Math.floor(i / 3);
-          const h = Math.sin(tri * 12.9898 + n * 0.731) * 43758.5453;
-          seed[i] = h - Math.floor(h);
+          // It packs into the grooves first, where the tire is shut in (see wheelshape.ts), then comes up over the rest,
+          // thicker and thinner by turns round the wheel.
+          const patch = 0.5 + 0.5 * Math.sin(Math.atan2(at.getZ(i), at.getY(i)) * 3 + at.getX(i) * 4 + n);
+          seed[i] = 0.42 * patch + 0.5 * (open ? open.getX(i) : 0.5);
         }
         parts.push({ colors, base, kind, seed });
       });

@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { LAMP, PAINT, RIDE_LIGHTS, STEEL, type Slice, band, flare, hull, loft } from "./ride";
+import { LAMP, PAINT, RIDE_GLOW, RIDE_LIGHTS, RUBBER, STEEL, type Slice, band, flare, hull, loft } from "./ride";
 import { PLUSH_LIGHTS } from "./plush";
 
 /** The volume a closed shape holds: positive when its faces look out. */
@@ -45,6 +45,13 @@ describe("ride bodywork", () => {
   it("materials sit in the gap between plastic and an eye's gloss, clear of each other", () => {
     const codes = [0, PAINT, STEEL, LAMP, -0.95].sort((a, b) => b - a);
     for (let i = 1; i < codes.length; i++) expect(codes[i - 1] - codes[i]).toBeGreaterThan(0.1);
+    // Rubber's on the soft side of plastic, clear of a knit's and an animal's skin.
+    expect(RUBBER).toBeGreaterThan(0.1);
+    expect(0.45 - RUBBER).toBeGreaterThan(0.05);
+    // The glow's guard goes in after the glow it guards against, and reads what's declared by then.
+    expect(THREE.ShaderLib.toon.fragmentShader).toContain("#include <emissivemap_fragment>");
+    expect(THREE.ShaderLib.toon.fragmentShader.indexOf("#include <color_fragment>")).toBeLessThan(THREE.ShaderLib.toon.fragmentShader.indexOf("#include <emissivemap_fragment>"));
+    expect(RIDE_GLOW).toContain("totalEmissiveRadiance");
     // The functions it calls are the plush light's.
     for (const f of ["RE_Direct_Toon", "RE_IndirectDiffuse_Toon"]) {
       expect(PLUSH_LIGHTS).toContain(`void ${f}(`);
