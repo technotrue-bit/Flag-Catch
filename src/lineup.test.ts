@@ -14,9 +14,11 @@ describe("CPU line ups fit the world", () => {
       expect(worldFit(ANIMALS[id], "lava")).toBeLessThan(POOR_FIT);
       expect(worldFit(ANIMALS[id], "dunes")).toBeLessThan(POOR_FIT);
     }
-    for (const id of ["lion", "wolf", "panther", "bird", "mammoth"]) expect(worldFit(ANIMALS[id], "lagoon")).toBeLessThan(POOR_FIT);
+    for (const id of ["lion", "wolf", "bird", "mammoth"]) expect(worldFit(ANIMALS[id], "lagoon")).toBeLessThan(POOR_FIT);
+    // The motorcycle hovers: it's the one land ride at home out there.
+    for (const world of WORLD_IDS) expect(worldFit(ANIMALS.panther, world), world).toBeGreaterThan(0.8);
     for (const ids of lineups("lava")) for (const id of ids) expect(["shark", "penguin"]).not.toContain(id);
-    for (const ids of lineups("lagoon")) for (const id of ids) expect(ANIMALS[id].cls).not.toBe("land");
+    for (const ids of lineups("lagoon")) for (const id of ids) expect(ANIMALS[id].cls === "land" && !ANIMALS[id].hover).toBe(false);
   });
 
   it("swimmers including the goldfish are slow on land (v0.5), so they sit out lava; the Mech Frog walks, so it plays", () => {
@@ -58,7 +60,8 @@ describe("CPU line ups fit the world", () => {
 
   it("each map has its own animals", () => {
     expect(whoPlays("home")).toBe("EVERYONE");
-    expect(whoPlays("lagoon")).toBe("SWIMMERS & FLYERS");
+    // (And the motorcycle, which hovers over the water.)
+    expect(whoPlays("lagoon")).toBe("SWIMMERS & FLYERS + PANTHER");
     // The Mech Frog swims, but it walks well enough for a map with no water.
     expect(whoPlays("dunes")).toBe("LAND & FLYERS + FROG");
     expect(allowedAnimals("lava")).not.toContain("shark");
@@ -109,7 +112,8 @@ describe("team roles stay balanced", () => {
     expect(roleCap("roar", 4)).toBe(1);
     expect(roleCap("roar", 16)).toBe(4);
     expect(roleOf(ANIMALS.axolotl)).toBe("healer");
-    expect(roleOf(ANIMALS.panther)).toBeNull();
+    expect(roleOf(ANIMALS.panther)).toBe("stickybomb");
+    expect(roleOf(ANIMALS.croc)).toBeNull();
   });
 
   it("both sides of a match get the same healers and roles", () => {

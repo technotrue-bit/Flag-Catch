@@ -22,6 +22,7 @@ const ART = {
   triple: art(`<path d="M32 16V6M14 20 9 11M50 20l5-9"/><path d="m8 22 12-4 10 32-12 4z" fill="#46b4e8"/><path d="m56 22-12-4-10 32 12 4z" fill="#3cbf7a"/><path d="M25 16h14v42H25z" fill="#ff5b7b"/><path d="M25 28h14M25 42h14" stroke="#ffe066"/>`),
   shotgun: art(`<path d="M10 22 26 15l14 32-16 7z" fill="#ff4b55"/><path d="m24 54 16-7 4 9-16 6z" fill="#ffd166"/><path d="M10 22 26 15" /><g fill="#fffaf0" stroke-width="3"><circle cx="12" cy="9" r="4.5"/><circle cx="26" cy="6" r="4.5"/></g><path d="M38 12h16v33H38z" fill="#ff4b55"/><path d="M36 45h20v11H36z" fill="#ffd166"/><path d="M43 18v20" stroke="#ffb0b5" stroke-width="4"/>`),
   bullets: art(`<g fill="#ffd166"><path d="M6 32c0-10 4-17 7-20 3 3 7 10 7 20v20H6zM25 26c0-10 4-17 7-20 3 3 7 10 7 20v26H25zM44 32c0-10 4-17 7-20 3 3 7 10 7 20v20H44z"/></g><path d="M6 42h14M25 42h14M44 42h14"/>`),
+  pistols: art(`<path d="M34 20 58 8l4 9-20 11 5 16-10 4-8-20z" fill="#ff86bd"/><path d="M30 24 6 12l-4 9 20 11-5 16 10 4 8-20z" fill="#d8ff5a"/><path d="m44 20 12-6M20 24 8 18" stroke="#fffaf0" stroke-width="3"/><path d="m8 10 2-6 4 5M56 6l-2-5-4 6" fill="${INK}" stroke-width="2"/>`),
   roar: art(`<path d="m32 3 7 6 9-2 3 9 9 4-3 9 4 8-8 5-1 9-10 1-6 7-9-5-9 3-5-8-9-3 1-9-5-7 6-6 1-10 9 1z" fill="#a8481a"/><path d="M15 26c0-9 8-13 17-13s17 4 17 13-4 24-17 24-17-15-17-24z" fill="#ffd166"/><path d="M22 34h20c0 9-4 14-10 14s-10-5-10-14z" fill="#e8344a"/><path d="m24 35 4 5 2-5M40 35l-4 5-2-5" fill="#fff" stroke-width="2"/><path d="m21 21 7 4M43 21l-7 4"/><path d="M28 28h8l-4 4z" fill="${INK}" stroke-width="2"/>`),
   gift: art(`<path d="M32 18C24 2 10 8 18 18M32 18C40 2 54 8 46 18"/><path d="M11 30h42v28H11z" fill="#fffaf0"/><path d="M6 18h52v13H6z" fill="#fffaf0"/><path d="M26 18h12v40H26z" fill="#ff6b9a"/>`),
   star: art(`<path d="m32 4 8 18 20 2-15 13 4 20-17-10-17 10 4-20L4 24l20-2z" fill="#ffe066"/><path d="M26 28v5M38 28v5"/>`),
@@ -56,6 +57,7 @@ const ART = {
   heli: art(`<path d="M6 12h52M32 12v8" stroke-width="9"/><path d="M6 12h52" stroke="#ffe066" stroke-width="4"/><path d="M40 28h20v6l-18 4M58 22v16" fill="#fffaf0"/><path d="M8 36c0-10 8-16 20-16h8c6 0 10 5 10 12 0 10-7 16-18 16H20C12 48 8 43 8 36z" fill="#fffaf0"/><path d="M10 34c1-6 6-9 14-9v11H10z" fill="#8fd3ff" stroke-width="3"/><path d="M10 57h34M20 48v8M34 47v9"/>`),
   mortar: art(`<path d="M17 45 34 14l15 8-15 32z" fill="#7d8794"/><path d="m31 11 21 11-4 8-21-11z" fill="#cdd6f4"/><path d="M6 58c0-10 7-16 17-16s18 6 18 16z" fill="#fffaf0"/><circle cx="54" cy="8" r="5" fill="${INK}"/><path d="M46 12c-2-4-1-8 1-10M58 17c3 1 5 0 6-2" stroke="#ffb347"/>`),
   ship: art(`<path d="M4 36h56l-8 18H14z" fill="#fffaf0"/><path d="M34 36V16h12v20M38 16V6" fill="#8fd3ff"/><path d="M10 36c2-9 9-15 17-17-2 6-1 12 1 17z" fill="#cdd6f4"/><path d="M4 60c6-5 10-5 14 0 6-5 10-5 14 0 6-5 10-5 14 0 6-5 10-5 14 0" stroke="#bff3ff" stroke-width="5"/>`),
+  horn: art(`<path d="M6 26h8c10 0 18-5 25-14h5v38h-5c-7-9-15-14-25-14H6z" fill="#ffd166"/><path d="M44 12v38" stroke-width="5"/><path d="M14 36v14M10 50h10" /><path d="M51 22c3 5 3 13 0 18M57 16c5 8 5 22 0 30" stroke="#fffaf0"/>`),
   nuke: art(`<circle cx="32" cy="32" r="27" fill="#ffd23d"/><g fill="${INK}" stroke-width="2"><path d="M27 23 18 8a28 28 0 0 1 28 0l-9 15a10 10 0 0 0-10 0z"/><path d="M42 32h17a28 28 0 0 1-14 24l-8-15a10 10 0 0 0 5-9z"/><path d="M22 32H5a28 28 0 0 0 14 24l8-15a10 10 0 0 1-5-9z"/></g><circle cx="32" cy="32" r="5" fill="${INK}"/>`),
 };
 export type HudArt = keyof typeof ART;
@@ -78,6 +80,9 @@ const BY_WORD: Array<[RegExp, HudArt | null]> = [
   [/^ITEM/, "gift"],
   [/SALVO/, "rocket"],
   [/LOCKED|LOCKING|TARGET|^COOL/, null],
+  // The Dash Panther's motorcycle: its pistols (loading, they keep their picture), and the bomb it's getting onto somebody.
+  [/PISTOL/, "pistols"],
+  [/CLOSE/, null],
   [/CONFETTI/, "bullets"],
   [/NET\d*$/, "net"],
   [/^STAR/, "star"],
@@ -100,6 +105,7 @@ const BY_WORD: Array<[RegExp, HudArt | null]> = [
   [/^HOP/, "frog"],
   [/SHIELDBASH/, "shield"],
   [/BASH/, "bash"],
+  [/HORN/, "horn"],
   [/BLADE|COVER|SHIELD/, "shield"],
   [/DIVE|BOOST/, "dive"],
   [/FLAG/, "medflag"],

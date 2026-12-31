@@ -118,6 +118,15 @@ export class Fx {
     this.burst(x, y + 0.4, z, ["#4a3d3a", "#6b5646", "#3a302e", "#ffb347"], big ? 26 : 14, big ? 15 : 11, 20, big ? 0.24 : 0.17);
   }
 
+  /**
+   * One of the eight bomblets out of a Big Rig Duck's rocket. They all go off within a third of a second, so each is
+   * made of fewer pieces: all eight have to fit in what the batches hold (PUFF_CAP), or the last would put out the first.
+   */
+  bomblet(x: number, y: number, z: number, reach: number): void {
+    this.blasts.spawn(x, y, z, true, this.amount * 0.62, reach);
+    this.burst(x, y + 0.4, z, ["#4a3d3a", "#6b5646", "#ffb347"], 8, 11, 20, 0.17);
+  }
+
   /** A Shark Carrier's deck gun shell: a bomb's fireball with a column of earth standing up out of it. */
   mortar(x: number, y: number, z: number, reach: number): void {
     this.blasts.spawn(x, y, z, false, this.amount, reach);

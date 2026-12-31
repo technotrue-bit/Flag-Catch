@@ -23,10 +23,10 @@ export const STYLE_NAMES: Record<Style, string> = {
 };
 
 /** Signature primary weapon kit (defaults to classic firecracker if omitted). */
-export type PrimaryWeapon = "firecracker" | "bash" | "shotgun" | "smg" | "minigun" | "sniper" | "net" | "dualmg" | "sword" | "belly" | "mortar" | "rockets";
+export type PrimaryWeapon = "firecracker" | "bash" | "shotgun" | "smg" | "minigun" | "sniper" | "net" | "dualmg" | "sword" | "belly" | "mortar" | "rockets" | "rigguns" | "pistols";
 
 /** Signature secondary ability on Special button (Q / F / HUD button). */
-export type KitAbility = "grenade" | "roar" | "escort" | "healflag" | "aaturret" | "flares" | "shieldbash" | "gunswap" | "launch";
+export type KitAbility = "grenade" | "roar" | "escort" | "healflag" | "aaturret" | "flares" | "shieldbash" | "gunswap" | "launch" | "ram" | "stickybomb";
 
 export interface AnimalDef {
   id: string;
@@ -99,6 +99,16 @@ export interface AnimalDef {
    * aircraft to launch and fly (see carrier.ts).
    */
   ship?: boolean;
+  /**
+   * A war semi (the Big Rig Duck): two machine guns on the bumper, a grill to bash with, a rocket on the Dive slot and
+   * a horn on the Loop slot (see bigrig.ts).
+   */
+  bigRig?: boolean;
+  /**
+   * A race motorcycle whose wheels fold flat to hover over water (the Dash Panther's): it goes over water nearly as
+   * fast as over land, so water is no obstacle to it (see shunsWater). Its guns and bomb are in moto.ts.
+   */
+  hover?: boolean;
   /** Exactly this many hearts, whatever the mode gives everyone (the Shark Carrier's little aircraft). */
   hearts?: number;
   /** Drawn as this model rather than as its own animal's (the Shark Carrier's aircraft: see critters.ts). */
@@ -170,17 +180,21 @@ export const ANIMALS: Record<string, AnimalDef> = {
   bird: animal({
     id: "bird",
     style: "hunter",
-    name: "Moto Bird",
+    name: "Big Rig Duck",
     cls: "land",
-    landSpeed: 14.8,
-    waterSpeed: 5.5,
+    landSpeed: 14,
+    waterSpeed: 4.6,
     airSpeed: 11,
-    turnRate: 4.2,
-    jumpSpeed: 11,
-    floatTime: 0.95,
-    shotSpeed: 1.15,
-    shotCooldown: 0.78,
-    perk: "Sharp turns and big hops",
+    turnRate: 2.8,
+    jumpSpeed: 7.6,
+    floatTime: 0.3,
+    toughness: 0.45,
+    iceGrip: 5,
+    weapon: "rigguns",
+    ability: "ram",
+    armor: 1,
+    bigRig: true,
+    perk: "War semi: twin guns, a grill that bashes, a cluster rocket & a horn that lifts your team",
   }),
   eagle: animal({
     id: "eagle",
@@ -268,13 +282,15 @@ export const ANIMALS: Record<string, AnimalDef> = {
     name: "Dash Panther",
     cls: "land",
     landSpeed: 16.4,
-    waterSpeed: 4.5,
+    // Hovering, it keeps up with the swimmers (they run from 15 to 16.5).
+    waterSpeed: 15.8,
     turnRate: 4.5,
     jumpSpeed: 9.5,
-    shotSpeed: 1.22,
-    shotCooldown: 0.62,
     toughness: 0.78,
-    perk: "Fast on land with razor sharp turns",
+    hover: true,
+    weapon: "pistols",
+    ability: "stickybomb",
+    perk: "Race bike that hovers over water: lean & shoot, twin pistols at a stop, sticky bomb",
   }),
   flyfish: animal({
     id: "flyfish",
@@ -476,6 +492,11 @@ export function ceilingOf(def: AnimalDef, usual: number): number {
 /** The height a flyer comes out at: tune.flyHeight for most. */
 export function cruiseOf(def: AnimalDef, usual: number): number {
   return def.highFlyer?.cruise ?? usual;
+}
+
+/** Whether water is somewhere this ride would rather not go: land animals crawl in it, all but one that hovers. */
+export function shunsWater(def: AnimalDef): boolean {
+  return def.cls === "land" && !def.hover;
 }
 
 /** Helicopters: flyers that hover, turn on the spot and fly forward or back as asked, rather than always onward. */

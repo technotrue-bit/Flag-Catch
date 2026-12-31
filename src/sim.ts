@@ -2,7 +2,7 @@
  * The match simulation. No Three.js here: plain numbers stepped at a fixed
  * 60 Hz, so a seed replays the same match and the tests can run it headless.
  */
-import { ANIMALS, type AnimalDef, type Style, canBoost, ceilingOf, cruiseOf, flies, isHeli, isMedicAnimal } from "./animals";
+import { ANIMALS, type AnimalDef, type Style, canBoost, ceilingOf, cruiseOf, flies, isHeli, isMedicAnimal, shunsWater } from "./animals";
 import {
   FLEET,
   HELI,
@@ -26,6 +26,7 @@ import {
   stepRecall,
   stowCraft,
 } from "./carrier";
+import { burstBomblet, cpuRig, rigCharges, startRigBash, stepRig, stepRigRocket } from "./bigrig";
 import { DOGFIGHT, type ShakeHow, aimedAt, awayFrom, bellyBears, clearOfEdge, duelAim, hasWits, justPast, letsYouBy, loopsBack, lostTrack, outclimbed, overGun, pilotRate, pilotTurn, prey, roomToLoop, seesComing, shakeOff, stepDogfights, strikeAim, tailPace } from "./dogfight";
 import { mulberry32, type RNG } from "./rng";
 import { type NemesisState, REVENGE_BURST_MULT, REVENGE_BURST_TIME, createNemesisState, recordNemesisKo, resetNemesisState } from "./nemesis";
@@ -57,6 +58,7 @@ import { type WorldDef, worldById } from "./worlds";
 import { wayThrough } from "./crossing";
 import { forRide, keepsFlank, lurkSpot, packSpot, raids, seaIn, tideSpawn, tideZone, waterBy, zonesFrom } from "./tideplan";
 import { type TerrainField, getTerrainField, matchField } from "./field";
+import { MOTO, cpuConvoy, cpuPistols, cpuRide, cpuSticks, freshMoto, isMoto, stepMoto, stepStuck } from "./moto";
 import { seaRoom } from "./searoom";
 import { PointGrid, SpatialGrid } from "./spatial";
 import { PLANS, type TeamBrain, newBrain, pickPlan, switchPlan } from "./plans";
@@ -819,7 +821,10 @@ export interface Input {
   throwPressed: boolean;
   /** Held: water animals stay under while in water. */
   dive?: boolean;
-  /** Held: the Mech Frog keeps its shield up (its `special` is then the bash). */
+  /**
+   * The special button held: the Mech Frog keeps its shield up (its `special` is then the bash), and the Dash Panther
+   * goes on getting its sticky bomb onto whoever it's beside.
+   */
   guard?: boolean;
   /** Pressed: Axolotl drops a Heal Cluster Bomb (mapped to unused Dive slot Shift/L). */
   bomb?: boolean;
@@ -908,6 +913,8 @@ export interface Player {
   stun: number;
   /** Seconds left trapped inside a helicopter capture net (drives the wrapped-net visual). */
   netT: number;
+  /** Seconds left lying on its side, knocked over by the Big Rig Duck's grill (it's stunned that long too). */
+  tipT: number;
   throwCd: number;
   /** Seconds before this player may grab again after dropping a flag. */
   grabCd: number;
@@ -1017,7 +1024,9 @@ export interface Player {
   hopBoostT: number;
   /** Kit special ability cooldown (Mammoth grenade launcher / Lion Roar). */
   specialCd: number;
-  /** Active Lion Roar damage buff remaining (1.5x damage). */
+  /** The Big Rig Duck: seconds until its horn can sound again. */
+  hornCd: number;
+  /** Seconds left hitting harder (tune.roarBuffMult times), from a Lion's roar or a Big Rig Duck's horn. */
   buffT: number;
   /** Active Mammoth forward bash animation timer. */
   bashT: number;
@@ -1198,6 +1207,18 @@ export interface Player {
   shipHp: number;
   shipMax: number;
   helmT: number;
+  /**
+   * The Dash Panther's motorcycle (moto.ts): rounds left in the pistol it rides with and in its second one, seconds
+   * till both are loaded again (0 when they are) and seconds since it last had the trigger down. Its sticky bomb locks
+   * on with lockTarget, lockT and lockHoldT, and loads on specialCd.
+   */
+  clipA: number;
+  clipB: number;
+  reloadT: number;
+  gunIdle: number;
+  /** Anyone: seconds till the sticky bomb on them goes off (0: none), and whose it is (-1: nobody's). */
+  stickyT: number;
+  stickyBy: number;
   /** When the other team's CPUs last had eyes on this animal, and where the one who saw it stood: teammates within earshot of that spot hear the callout. */
   spotT?: number;
   spotX?: number;
@@ -1284,8 +1305,11 @@ export interface Firecracker {
   /** Axolotl heal cluster bomb (0.5 blast dmg + splits into 3 heal pickups). */
   healCluster?: boolean;
   /** Visual style hint for special projectiles. */
-  style?: "smg" | "pellet" | "shotgun" | "grenade" | "tower" | "minirocket" | "healbomb" | "tracer" | "jetmissile" | "sniper" | "heavy" | "net" | "groundmissile" | "bigshot" | "nuke" | "mortar";
-  /** A Mammoth grenade: the id of the first grenade of its volley (a rival takes one hit a volley). */
+  style?: "smg" | "pellet" | "shotgun" | "grenade" | "tower" | "minirocket" | "healbomb" | "tracer" | "jetmissile" | "sniper" | "heavy" | "net" | "groundmissile" | "bigshot" | "nuke" | "mortar" | "rigrocket" | "bomblet";
+  /**
+   * A Mammoth grenade: the id of the first grenade of its volley (a rival takes one hit a volley). A Big Rig Duck's
+   * rocket and its bomblets: the rocket's own id, the same way.
+   */
   volley?: number;
   /** One of a Tank Turtle turret's SALVO: it hits even a rival still flinching from the one before. */
   salvo?: boolean;
@@ -1478,6 +1502,18 @@ export type SimEvent =
   | { kind: "shieldBash"; x: number; y: number; z: number; player: number }
   /** The Mech Frog folded down into its frog form (`frog`), or stood back up. */
   | { kind: "morph"; x: number; y: number; z: number; player: number; frog: boolean }
+  /** A pair of rounds from the Big Rig Duck's machine guns, from between their muzzles. */
+  | { kind: "rigGun"; x: number; y: number; z: number; player: number }
+  /** The Big Rig Duck lunges with its bash grill. */
+  | { kind: "ram"; x: number; y: number; z: number; player: number }
+  /** `by`'s grill hit `player` and knocked them over. */
+  | { kind: "tip"; x: number; y: number; z: number; player: number; by: number }
+  /** The Big Rig Duck's rocket goes up; comes apart on its way down; and one of its bomblets goes off. */
+  | { kind: "rigRocket"; x: number; y: number; z: number; player: number }
+  | { kind: "cluster"; x: number; y: number; z: number; player: number }
+  | { kind: "bomblet"; x: number; y: number; z: number; player: number }
+  /** The Big Rig Duck sounded its horn: `n` riders, itself among them, hit harder for a while. */
+  | { kind: "rigHorn"; x: number; y: number; z: number; player: number; n: number }
   /** The Mammoth's grenade launcher fired. */
   | { kind: "grenade"; x: number; y: number; z: number; player: number; heading: number }
   | { kind: "shotgun"; x: number; y: number; z: number; player: number; heading: number }
@@ -1509,6 +1545,16 @@ export type SimEvent =
   | { kind: "sniper"; x: number; y: number; z: number; player: number }
   /** A heavy round from the Tank Turtle's close-in gun, from its muzzle, at `target`. */
   | { kind: "closeGun"; x: number; y: number; z: number; player: number; target: number }
+  /**
+   * A round from the Dash Panther's pistols, from its muzzle along `yaw`: `hand` 1 the left, -1 the right, and whether
+   * it's standing still with both out.
+   */
+  | { kind: "pistol"; x: number; y: number; z: number; player: number; hand: number; yaw: number; dual: boolean }
+  /** Its pistols started loading again. */
+  | { kind: "reload"; x: number; y: number; z: number; player: number }
+  /** `by`'s sticky bomb went on `player`; and it went off. */
+  | { kind: "stick"; x: number; y: number; z: number; player: number; by: number }
+  | { kind: "stickBoom"; x: number; y: number; z: number; player: number; by: number }
   /** A Tank Turtle laid a smoke screen. */
   | { kind: "smoke"; x: number; y: number; z: number; player: number }
   /** A Tank Turtle's anti-air turret rose (up) or folded away after its last missile. */
@@ -1767,6 +1813,10 @@ export interface Match {
   smokes: number[];
   /** World-space angle toward the closest locked missile chasing player 0. */
   missileLockAngle: number;
+  /** A sticky bomb and the local player: 0 none, 1 a rival's motorcycle is getting one onto them, 2 it's on. */
+  bombLock: 0 | 1 | 2;
+  /** Which way (radians in world space) that motorcycle is. */
+  bombLockAngle: number;
   /** Players in this step's order, and the reversed list it alternates with. */
   turn: Player[];
   turnBack: Player[];
@@ -2162,6 +2212,8 @@ export function createMatch(opts: MatchOptions): Match {
     missileLock: false,
     smokes: [],
     missileLockAngle: 0,
+    bombLock: 0,
+    bombLockAngle: 0,
     fires: [],
     bases,
     respawns: [],
@@ -2340,6 +2392,7 @@ function makePlayer(field: TerrainField, id: number, team: Team, def: AnimalDef,
     jumpWasHeld: false,
     stun: 0,
     netT: 0,
+    tipT: 0,
     throwCd: 0,
     grabCd: 0,
     carrying: -1,
@@ -2413,6 +2466,7 @@ function makePlayer(field: TerrainField, id: number, team: Team, def: AnimalDef,
     hopChain: 0,
     hopBoostT: 0,
     specialCd: 0,
+    hornCd: 0,
     buffT: 0,
     bashT: 0,
     leaping: false,
@@ -2420,6 +2474,12 @@ function makePlayer(field: TerrainField, id: number, team: Team, def: AnimalDef,
     swings: 0,
     swingT: 0,
     smashT: 0,
+    clipA: MOTO.clip,
+    clipB: MOTO.clip,
+    reloadT: 0,
+    gunIdle: 0,
+    stickyT: 0,
+    stickyBy: -1,
     smgBurst: 0,
     smgTick: 0,
     celebrateT: 0,
@@ -2612,6 +2672,8 @@ export function setAnimal(p: Player, animalId: string): void {
     p.leaping = false;
     p.morphT = 0;
     p.swings = p.swingT = p.smashT = 0;
+    p.hornCd = 0;
+    freshMoto(p);
     p.heat = 0;
     p.overheat = 0;
     p.bladeOn = p.guardOn = false;
@@ -2856,7 +2918,7 @@ function buildSpatialGrid(m: Match): void {
   m.spatial.rebuild(m.players);
 }
 
-function queryPlayers(m: Match, x: number, z: number, radius: number): Player[] {
+export function queryPlayers(m: Match, x: number, z: number, radius: number): Player[] {
   if (!m.spatial.active) return m.players;
   return m.spatial.query(m.players, x, z, radius);
 }
@@ -2975,10 +3037,12 @@ export function step(m: Match, human: Input, others?: (p: Player) => Input): voi
 export function updateMissileLock(m: Match): void {
   const lid = m.localPlayerId;
   const me = m.players[lid];
+  m.bombLock = 0;
   if (!me || me.out > 0) {
     m.missileLock = false;
     return;
   }
+  if (me.stickyT > 0) m.bombLock = 2;
   let closestD = Infinity;
   let lockAngle = 0;
   for (const f of m.fires) {
@@ -2997,6 +3061,14 @@ export function updateMissileLock(m: Match): void {
       if (o.lockTarget !== lid || o.lockT <= 0 || o.team === me.team || o.out > 0) continue;
       const dx = o.x - me.x;
       const dz = o.z - me.z;
+      // (A motorcycle alongside with a sticky bomb has a warning of its own.)
+      if (isMoto(o)) {
+        if (m.bombLock === 0) {
+          m.bombLock = 1;
+          m.bombLockAngle = Math.atan2(dx, dz);
+        }
+        continue;
+      }
       const d = Math.hypot(dx, dz);
       if (d < closestD) {
         closestD = d;
@@ -3133,9 +3205,14 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     p.stingT -= STEP;
     if (p.stingT <= 0) p.stings = 0;
   }
+  if (act && p.stickyT > 0) {
+    stepStuck(m, p);
+    if (p.out > 0) return;
+  }
   const stunned = p.stun > 0;
   if (stunned) p.stun = Math.max(0, p.stun - STEP);
   p.netT = p.stun > 0 ? Math.max(0, Math.min(p.stun, p.netT - STEP)) : 0;
+  p.tipT = p.stun > 0 ? Math.max(0, Math.min(p.stun, p.tipT - STEP)) : 0;
   p.aimAssist = !!input.aim;
   // The Shark Carrier: a ship under way, or its aircraft on their run off the deck.
   if (stepLaunch(m, p)) return;
@@ -3417,9 +3494,11 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   else if (p.smgBurst > 0) stepSmgBurst(m, p);
 
   if (p.def.weapon === "sniper") stepTurtle(m, p, input, stunned);
+  if (isMoto(p)) stepMoto(m, p, !!input.fire || input.throwPressed, !!input.guard, stunned, p.cpu ? (p.skill ?? m.tierSkills[p.team][p.mind.tier]) : undefined);
   if (p.def.closeGun) stepCloseGun(m, p, stunned);
+  if (p.def.bigRig) stepRig(m, p, input, stunned);
   // Primary weapon routing
-  if (!flyer && !stunned && !p.diving && p.def.weapon !== "sniper" && (input.throwPressed || (p.def.weapon === "smg" && input.fire)) && p.throwCd <= 0) {
+  if (!flyer && !stunned && !p.diving && p.def.weapon !== "sniper" && p.def.weapon !== "rigguns" && !isMoto(p) && (input.throwPressed || (p.def.weapon === "smg" && input.fire)) && p.throwCd <= 0) {
     if (p.def.weapon === "bash") doMammothBash(m, p);
     else if (p.def.weapon === "sword") swingSword(m, p);
     else if (p.def.weapon === "shotgun") doLionShotgun(m, p);
@@ -3430,6 +3509,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   if (!stunned && !p.diving && input.special && specialReady(p)) {
     if (p.def.ability === "grenade") fireGrenade(m, p, input.specialOne ? 1 : grenadesLeft(p));
     else if (p.def.ability === "shieldbash") startShieldBash(m, p);
+    else if (p.def.ability === "ram") startRigBash(m, p);
     else if (p.def.ability === "roar") doLionRoar(m, p);
     else if (p.def.ability === "escort") doGlideEscort(m, p);
     else if (p.def.ability === "healflag") doHealFlag(m, p);
@@ -3970,7 +4050,7 @@ function stepMiniFish(m: Match): void {
 }
 
 /** Enemy attack hits an orbiting mini fish: 1 HP each, falling away one by one. */
-function hitMiniFish(m: Match, x: number, y: number, z: number, attackerTeam: Team, radius: number, dmg = 1): boolean {
+export function hitMiniFish(m: Match, x: number, y: number, z: number, attackerTeam: Team, radius: number, dmg = 1): boolean {
   for (let i = m.miniFish.length - 1; i >= 0; i--) {
     const mf = m.miniFish[i];
     if (mf.team === attackerTeam) continue;
@@ -4015,7 +4095,7 @@ function stepHealFlags(m: Match): void {
 }
 
 /** Enemy hit on a Healing Flag: ignored during 2s invulnerability, then breaks after 3 hits. */
-function hitHealFlag(m: Match, x: number, z: number, attackerTeam: Team, radius: number): boolean {
+export function hitHealFlag(m: Match, x: number, z: number, attackerTeam: Team, radius: number): boolean {
   for (let i = m.healFlags.length - 1; i >= 0; i--) {
     const hf = m.healFlags[i];
     if (hf.team === attackerTeam) continue;
@@ -5930,8 +6010,8 @@ function morph(m: Match, p: Player, frog: boolean): void {
   m.events.push({ kind: "morph", x: p.x, y: p.y + 0.8, z: p.z, player: p.id, frog });
 }
 
-/** Rivals of the Mech Frog out within `reach` of it and roughly in front (`cone`: the cosine of how far off its nose). */
-function inFront(m: Match, p: Player, reach: number, cone: number): Player[] {
+/** Rivals of `p` (the Mech Frog, or the Big Rig Duck's grill) out within `reach` of it and roughly in front (`cone`: the cosine of how far off its nose). */
+export function inFront(m: Match, p: Player, reach: number, cone: number): Player[] {
   const fx = Math.sin(p.heading);
   const fz = Math.cos(p.heading);
   return queryPlayers(m, p.x, p.z, reach + 1).filter((o) => {
@@ -5944,8 +6024,8 @@ function inFront(m: Match, p: Player, reach: number, cone: number): Player[] {
   });
 }
 
-/** What isn't a player that a Mech Frog's blow lands on: `reach` out from (x, z), for `dmg` hearts. */
-function strikeThings(m: Match, p: Player, x: number, z: number, reach: number, dmg: number): void {
+/** What isn't a player that such a blow lands on: `reach` out from (x, z), for `dmg` hearts. */
+export function strikeThings(m: Match, p: Player, x: number, z: number, reach: number, dmg: number): void {
   hitMiniFish(m, x, p.y + 1.2, z, p.team, reach, dmg);
   hitHull(m, x, p.y + 1.2, z, reach * 0.8, p.team, dmg, p.id, "blast");
   hitHealFlag(m, x, z, p.team, reach);
@@ -6443,6 +6523,10 @@ function stepFires(m: Match): void {
       if (stepNuke(m, f)) keep.push(f);
       continue;
     }
+    if (f.style === "rigrocket") {
+      if (stepRigRocket(m, f)) keep.push(f);
+      continue;
+    }
     if (!f.skidding) {
       if (!f.confetti) f.vy -= tune.gravity * STEP;
       f.y += f.vy * STEP;
@@ -6674,6 +6758,7 @@ function explode(m: Match, f: Firecracker, surf: number): void {
     damageStrykerAt(m, f.x, f.z, r + 0.5, f.team, tune.grenadeCoreDamage, f.owner);
     return;
   }
+  if (f.style === "bomblet") return burstBomblet(m, f, surf);
   if (f.style === "mortar") {
     // The Shark Carrier's shell: the widest burst there is, short of a nuke.
     const r = FLEET.gunRadius;
@@ -7487,6 +7572,7 @@ function respawn(m: Match, p: Player): void {
   p.leaping = false;
   p.morphT = 0;
   p.swings = p.swingT = p.smashT = 0;
+  freshMoto(p);
   p.smokeT = 0;
   p.healTarget = -1;
   p.healTick = 0;
@@ -7512,7 +7598,7 @@ function respawn(m: Match, p: Player): void {
   p.healCd = 0;
   p.out = 0;
   p.stun = 0;
-  p.netT = 0;
+  p.netT = p.tipT = 0;
   p.downed = false;
   p.reviveT = 0;
   p.reviver = -1;
@@ -7925,7 +8011,7 @@ function hitTower(m: Match, x: number, z: number, byTeam: Team, dmg: number): bo
   return false;
 }
 
-function damageTowersAt(m: Match, x: number, z: number, r: number, byTeam: Team | -1, dmg: number): void {
+export function damageTowersAt(m: Match, x: number, z: number, r: number, byTeam: Team | -1, dmg: number): void {
   const r2 = r * r;
   for (let i = m.towers.length - 1; i >= 0; i--) {
     const tw = m.towers[i];
@@ -7966,7 +8052,7 @@ function hitBuilding(m: Match, x: number, z: number, y: number, dmg: number): bo
   return false;
 }
 
-function damageBuildingsAt(m: Match, x: number, z: number, r: number, dmg: number): void {
+export function damageBuildingsAt(m: Match, x: number, z: number, r: number, dmg: number): void {
   if (m.buildings.length === 0) return;
   for (const b of m.buildings) {
     if (b.state === "destroyed") continue;
@@ -9294,7 +9380,7 @@ function cpuInput(m: Match, p: Player): Input {
       p.mind.quirk = "none";
       p.mind.quirkT = 0;
     }
-    const bridges = p.def.cls === "land" || (m.world.liquid === "lava" && p.def.cls !== "air");
+    const bridges = shunsWater(p.def) || (m.world.liquid === "lava" && p.def.cls !== "air");
     // Never aim past the edge of the world.
     const [cx, cz] = [clamp(gx, 3 - WORLD_HALF_X, WORLD_HALF_X - 3), clamp(gz, 3 - WORLD_HALF_Z, WORLD_HALF_Z - 3)];
     [p.goalX, p.goalZ] = m.field.tide && !flies(p.def) ? overChannels(m, p, cx, cz) : bridges ? viaBridge(p, cx, cz) : [cx, cz];
@@ -9473,6 +9559,7 @@ function cpuInput(m: Match, p: Player): Input {
     [dx, dz] = [dx * cs - dz * sn, dx * sn + dz * cs];
     throttle *= 0.55;
   }
+  if (isMoto(p)) throttle *= cpuConvoy(m, p);
   const fwdX = Math.sin(p.heading);
   const fwdZ = Math.cos(p.heading);
   // Sea-creature shore-exit awareness: swimmers leave water cleanly whenever their objective is on dry land,
@@ -9501,7 +9588,7 @@ function cpuInput(m: Match, p: Player): Input {
   const holdWaterEdge = wetBias(m, p) > 0 && !wantsLand;
   const keepLandDry =
     m.mode === "deathmatch" &&
-    p.def.cls === "land" &&
+    shunsWater(p.def) &&
     m.world.liquid === "water" &&
     !m.field.isWater(p.x, p.z);
 
@@ -9543,6 +9630,13 @@ function cpuInput(m: Match, p: Player): Input {
     const fd = Math.hypot(fx, fz) || 1;
     [dx, dz] = [fx / fd, fz / fd];
     throttle = fd < tune.slashRange * 0.6 ? 0.2 : sk.pace;
+  } else if (foe && isMoto(p) && foe.team !== p.team && foe.out <= 0 && !covered) {
+    ({ dx, dz, throttle } = cpuRide(m, p, foe, sk));
+  } else if (foe && foe.team !== p.team && foe.out <= 0 && p.def.bigRig && !holdWaterEdge && rigCharges(p, foe)) {
+    // The truck with its bash loaded goes straight at them.
+    const fd = Math.hypot(foe.x - p.x, foe.z - p.z) || 1;
+    [dx, dz] = [(foe.x - p.x) / fd, (foe.z - p.z) / fd];
+    throttle = sk.pace;
   } else if (foe && foe.team !== p.team && foe.out <= 0) {
     const fx = foe.x - p.x;
     const fz = foe.z - p.z;
@@ -9611,7 +9705,7 @@ function cpuInput(m: Match, p: Player): Input {
         const sx = aimX * cs - aimZ * sn;
         const sz = aimX * sn + aimZ * cs;
         const strafeWet = wet(m, p.x + sx * 3, p.z + sz * 3);
-        const safeStrafe = holdWaterEdge ? strafeWet : !(p.def.cls === "land" && !m.field.isWater(p.x, p.z) && strafeWet);
+        const safeStrafe = holdWaterEdge ? strafeWet : !(shunsWater(p.def) && !m.field.isWater(p.x, p.z) && strafeWet);
         if (safeStrafe) {
           aimX = sx;
           aimZ = sz;
@@ -9641,7 +9735,7 @@ function cpuInput(m: Match, p: Player): Input {
       }
       const stepCrossesEdge = holdWaterEdge
         ? wet(m, p.x, p.z) && !wet(m, p.x + dx * 2.5, p.z + dz * 2.5)
-        : p.def.cls === "land" && !m.field.isWater(p.x, p.z) && (wet(m, p.x + dx * 2.5, p.z + dz * 2.5) || m.field.isWater(p.x + dx * 2.5, p.z + dz * 2.5));
+        : shunsWater(p.def) && !m.field.isWater(p.x, p.z) && (wet(m, p.x + dx * 2.5, p.z + dz * 2.5) || m.field.isWater(p.x + dx * 2.5, p.z + dz * 2.5));
       if (stepCrossesEdge) {
         if (readyToThrow) {
           // Turn cleanly toward the rival to fire without crossing the shoreline; once lined up, hold steady to shoot.
@@ -9746,7 +9840,7 @@ function cpuInput(m: Match, p: Player): Input {
         const stepZ = (-shot.vx / v) * side * 3;
         if (
           (holdWaterEdge && wet(m, p.x, p.z) && !wet(m, p.x + stepX, p.z + stepZ)) ||
-          (p.def.cls === "land" && !m.field.isWater(p.x, p.z) && m.field.isWater(p.x + stepX, p.z + stepZ))
+          (shunsWater(p.def) && !m.field.isWater(p.x, p.z) && m.field.isWater(p.x + stepX, p.z + stepZ))
         ) {
           side = -side;
         }
@@ -9768,7 +9862,7 @@ function cpuInput(m: Match, p: Player): Input {
     const aheadWet = wet(m, p.x + dx * 3, p.z + dz * 3);
     const badStep =
       (holdWaterEdge && wet(m, p.x, p.z) && !aheadWet) ||
-      (p.def.cls === "land" && !m.field.isWater(p.x, p.z) && (aheadWet || m.field.isWater(p.x + dx * 2.5, p.z + dz * 2.5)));
+      (shunsWater(p.def) && !m.field.isWater(p.x, p.z) && (aheadWet || m.field.isWater(p.x + dx * 2.5, p.z + dz * 2.5)));
     if (badStep) {
       const [sx, sz, ok] = steerAlongGround(m, p, dx, dz, holdWaterEdge && wet(m, p.x, p.z));
       if (ok) {
@@ -9818,7 +9912,7 @@ function cpuInput(m: Match, p: Player): Input {
         const baseA = Math.atan2(dx, dz);
         const turn = (m.rng() < 0.5 ? -1 : 1) * (1.4 + m.rng() * 0.9);
         const stayWetNow = holdWaterEdge && wet(m, p.x, p.z);
-        const stayDryNow = p.def.cls === "land" && !m.field.isWater(p.x, p.z);
+        const stayDryNow = shunsWater(p.def) && !m.field.isWater(p.x, p.z);
         let chosen = baseA + turn;
         for (const cand of [baseA + turn, baseA - turn, baseA + Math.PI, baseA + 0.9, baseA - 0.9]) {
           const cx = p.x + Math.sin(cand) * 3;
@@ -9873,7 +9967,11 @@ function cpuInput(m: Match, p: Player): Input {
       }
     }
   }
-  if (!flyer && !p.diving && p.def.weapon !== "sniper") {
+  let horn = false;
+  if (p.def.bigRig) {
+    if (!p.diving) ({ fire, special, bomb, horn } = cpuRig(m, p, sk));
+  } else if (isMoto(p)) fire = !p.diving && cpuPistols(m, p);
+  else if (!flyer && !p.diving && p.def.weapon !== "sniper") {
     const attackRange = p.def.weapon === "bash" ? tune.bashRange + 0.5 : p.def.weapon === "sword" ? tune.slashRange : p.def.weapon === "shotgun" ? tune.shotgunFar - 2 : 16;
     const scanR = Math.max(attackRange, 16) + 2;
     if (p.throwCd <= 0) {
@@ -9989,7 +10087,7 @@ function cpuInput(m: Match, p: Player): Input {
   // Only divers duck, and never stay underwater while actively exiting water onto dry land.
   // The Mammoth's BLADE shares the Dive slot.
   const dive = !flyer && (p.def.leapForm && !m.field.isWater(p.x, p.z) ? cpuMorph(m, p, d, thought) : p.def.dive ? cpuDive(m, p, sk, shot, thought, !wantsLand || wet(m, p.x + dx * 3, p.z + dz * 3)) : !!p.def.blade && cpuBlade(m, p, sk));
-  const guard = !flyer && cpuGuard(m, p, sk);
+  const guard = !flyer && (isMoto(p) ? cpuSticks(m, p, sk) : cpuGuard(m, p, sk));
   // After two or three throws from the water, or a few seconds on one spot, a swimmer in a fight moves to a new spot.
   if (holdWaterEdge && p.foe >= 0 && wet(m, p.x, p.z) && p.mind.shiftT <= 0) {
     if (throwPressed) p.mind.volley++;
@@ -10035,7 +10133,8 @@ function cpuInput(m: Match, p: Player): Input {
   const climb = flyer ? cpuClimb(m, p, sk, over?.alt) : 0;
   const heli = isHeli(p.def);
   const room = !quarry || !huntsBomber(m, p, quarry, sk) || roomToLoop(p, WORLD_HALF_X, WORLD_HALF_Z);
-  const loop = flyer && !heli && room && ((quarry && over?.move === "on" && loopsBack(p, quarry)) || cpuLoop(m, p, sk));
+  // (The Loop slot is the Big Rig Duck's horn.)
+  const loop = horn || (flyer && !heli && room && ((quarry && over?.move === "on" && loopsBack(p, quarry)) || cpuLoop(m, p, sk)));
   const roll = flyer && !heli ? rollCmd : 0;
   // Fighting a person's bomber it stays near them, saving its boost for a dive under them or to catch them with a flag.
   const under = over?.move === "under";
@@ -10100,7 +10199,7 @@ function cpuInput(m: Match, p: Player): Input {
     );
   if (back) {
     // Backing up: point where to go tail first; the animal turns to face the other way, toward the rival.
-    return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, guard, bomb, useItem, plant, fire, special, tower, back, aimPitch, carrierSprint, flagToss };
+    return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, guard, bomb, useItem, plant, fire, special, tower, back, loop, aimPitch, carrierSprint, flagToss };
   }
   return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, guard, bomb, useItem, plant, fire, special, tower, climb, roll, loop, boost, aimPitch, carrierSprint, flagToss };
 }
@@ -10851,7 +10950,7 @@ function cpuWantsItem(m: Match, p: Player, goalDist: number): boolean {
     case "superjump": {
       // Leap channels and lakes on the way to the goal.
       const ahead = m.field.isWater(p.x + Math.sin(p.heading) * 6, p.z + Math.cos(p.heading) * 6);
-      return p.onSurface && p.medium === "land" && ahead && p.def.cls !== "water";
+      return p.onSurface && p.medium === "land" && ahead && p.def.cls !== "water" && !p.def.hover;
     }
     case "lightning": {
       if (near(tune.lightningRadius) > 1) return true;
@@ -11545,7 +11644,7 @@ function elbowRoom(m: Match, p: Player): void {
 function passable(m: Match, p: Player, x: number, z: number): boolean {
   if (!inWorld(x, z)) return false;
   if (p.def.cls === "air") return true;
-  return !isLava(m, x, z) && (p.def.cls === "water" || !isWater(m, x, z));
+  return !isLava(m, x, z) && (!shunsWater(p.def) || !isWater(m, x, z));
 }
 
 /** A spot this animal can stand on, pulled in towards (x0, z0) until it's passable; null if none. */
@@ -12393,7 +12492,7 @@ function holdPost(m: Match, p: Player, spec: PostSpec, sk: Skill): [number, numb
       // Out on the side they'll come from.
       if (tl > 0) sc += ((Math.sin(a) * spec.tx + Math.cos(a) * spec.tz) / tl) * 3 * (0.3 + 0.7 * sk.tactics);
       if (!flyer) {
-        if (isLava(m, x, z) || (p.def.cls === "land" && isWater(m, x, z))) sc -= 50;
+        if (isLava(m, x, z) || (shunsWater(p.def) && isWater(m, x, z))) sc -= 50;
         if (swims && !wet(m, x, z)) sc -= 30;
         if (water) sc -= 0.15 * Math.hypot(water[0] - x, water[1] - z);
         // A rise to see from.
@@ -12432,7 +12531,7 @@ function holdPost(m: Match, p: Player, spec: PostSpec, sk: Skill): [number, numb
     const [fx, fz] = mind.postFX || mind.postFZ ? [mind.postFX, mind.postFZ] : [Math.sin(p.heading), Math.cos(p.heading)];
     mind.stepX = fz * side * len + fx * fwd;
     mind.stepZ = -fx * side * len + fz * fwd;
-    if (!flies(p.def) && (isLava(m, mind.postX + mind.stepX, mind.postZ + mind.stepZ) || (p.def.cls === "land" && isWater(m, mind.postX + mind.stepX, mind.postZ + mind.stepZ)))) {
+    if (!flies(p.def) && (isLava(m, mind.postX + mind.stepX, mind.postZ + mind.stepZ) || (shunsWater(p.def) && isWater(m, mind.postX + mind.stepX, mind.postZ + mind.stepZ)))) {
       mind.stepX = -mind.stepX;
       mind.stepZ = -mind.stepZ;
     }
@@ -12610,7 +12709,7 @@ function backOff(m: Match, p: Player, sk: Skill, enemies: Player[], job: string,
       const r = (14 + (k % 3) * 4) * s;
       const x = p.x + Math.sin(a) * r;
       const z = p.z + Math.cos(a) * r;
-      if (!inWorld(x, z) || (!air && (isLava(m, x, z) || (p.def.cls === "land" && isWater(m, x, z))))) continue;
+      if (!inWorld(x, z) || (!air && (isLava(m, x, z) || (shunsWater(p.def) && isWater(m, x, z))))) continue;
       const hidden = wallBetween(m, from.x, from.z, x, z) || groundHides(from.x, from.y + 4, from.z, x, surfaceHeight(m, x, z) + 1.2, z);
       consider(x, z, r * 0.4 + (hidden ? 6 : 24));
     }
@@ -13060,7 +13159,7 @@ const LOOSE = new Set(["fight", "brawl", "shore", "vendetta", "trade", "nemesis"
  */
 function preferOwnGround(m: Match, p: Player, opts: Option[]): void {
   const wb = wetBias(m, p);
-  const landBound = p.def.cls === "land" && m.world.liquid === "water";
+  const landBound = shunsWater(p.def) && m.world.liquid === "water";
   if (wb <= 0 && !landBound) return;
   const s = mapScale();
   for (const o of opts) {
@@ -13119,7 +13218,7 @@ function fewCloser(m: Match, p: Player, o: { x: number; z: number }, max: number
 function aimPoint(p: Player, o: Player, sk: Skill): [number, number] {
   if (!sk.leads || p.def.weapon === "bash" || p.def.weapon === "sword") return [o.x, o.z];
   // Each has its own habit of leading a moving rival a bit too little or too much.
-  const t = (Math.hypot(o.x - p.x, o.z - p.z) / tune.throwSpeed) * p.mind.leadBias;
+  const t = (Math.hypot(o.x - p.x, o.z - p.z) / (isMoto(p) ? MOTO.speed : tune.throwSpeed)) * p.mind.leadBias;
   return [o.x + (Math.sin(o.heading) * o.speed + o.kx) * t, o.z + (Math.cos(o.heading) * o.speed + o.kz) * t];
 }
 
@@ -13129,7 +13228,7 @@ function aimPoint(p: Player, o: Player, sk: Skill): [number, number] {
  * settles (quicker for better players) and the pickier it gets about letting go. Just after being hit its aim shakes
  * and it throws looser.
  */
-function botAim(p: Player, o: Player, sk: Skill): [number, number] {
+export function botAim(p: Player, o: Player, sk: Skill): [number, number] {
   const [ax, az] = aimPoint(p, o, sk);
   const mind = p.mind;
   const on = o.id === mind.aimId;
