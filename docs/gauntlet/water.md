@@ -449,4 +449,9 @@ columns are the same minutes of the match. Errors are one standard error.
   beat the noise. Kept: a ship with rivals alongside launches its planes.
 - Wheels still win the most fights at either tide, and swimmers the fewest, as on main: that's how the rides are balanced,
   and the tide doesn't touch it.
+- **Horde**, waves reached of 15, main and then with the tide: teams of 8, 2.7 and 3.5 (10 matches each); of 16, 4.8 and 5.5
+  (12 each); of 32, 13.4 and 12.2 (12 each). All within chance.
+- **Cost:** a step of a 128 a side match takes 7.5 ms against 7.2, and setting one up 272 ms against 145. In the software renderer
+  at phone size a frame takes from 19% less to 9% more on Normal over four views, and from 23% less to 6% more on High; draw
+  calls are within 20 of main. Not timed on a real phone.
 - **Remaining:** Ring Reef and Deep Lagoon have no tide yet. Not checked: a real phone, the horn by ear, two phones in one room.
