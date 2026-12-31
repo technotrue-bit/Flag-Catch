@@ -313,22 +313,38 @@
         }
       } catch (e) {}
     </script>
-    <div id="boot-error" style="display:none;position:fixed;inset:0;align-items:center;justify-content:center;padding:24px;text-align:center;font:700 16px system-ui,sans-serif;color:#2b2340;background:#7cc4f2"></div>
-    <script>
-      // Show a readable message instead of a blank sky if the game cannot start.
+    <div id="boot-error" style="display:none;position:fixed;inset:0;z-index:2147483647;flex-direction:column;gap:14px;align-items:center;justify-content:center;padding:24px;text-align:center;font-family:'Bricolage Grotesque','Plus Jakarta Sans',system-ui,sans-serif;color:#2b2340;background:#7cc4f2">
+      <b style="font-size:22px"></b>
+      <button type="button" style="min-height:52px;padding:0 28px;border:3px solid #2b2340;border-radius:16px;background:#ffd166;color:#2b2340;font:800 18px 'Bricolage Grotesque',system-ui,sans-serif"></button>
+      <small style="max-width:34em;font-size:13px;opacity:.75"></small>
+    </div>
+    <script id="fc-error-js">
+      // Say so when the game can't start, or has stopped, with a button to start it again: never a blank sky.
+      // While the game is up (data-up, see src/stumble.ts) nothing else that goes wrong on the page brings this on.
       (function () {
+        var el = document.getElementById("boot-error");
         function show(msg) {
-          var el = document.getElementById("boot-error");
-          if (!el || el.dataset.shown) return;
-          el.dataset.shown = "1";
+          if (el.dataset.up || el.style.display !== "none") return;
+          // Set once it has been up, and empty once it has stopped.
+          var ran = el.dataset.up === "";
+          el.querySelector("b").textContent = ran ? "Flag Pop stopped" : "Flag Pop could not start";
+          el.querySelector("button").textContent = ran ? "START AGAIN" : "TRY AGAIN";
+          el.querySelector("small").textContent = msg;
           el.style.display = "flex";
-          el.textContent = "Flag Pop could not start: " + msg;
           var load = document.getElementById("fc-loading");
           if (load) load.style.display = "none";
         }
-        window.addEventListener("error", function (e) { show(e.message || "unknown error"); });
+        el.querySelector("button").addEventListener("click", function () { location.reload(); });
+        window.addEventListener("error", function (e) {
+          var msg = e.message || "unknown error";
+          // Not from the game's own files: some phone browsers run scripts of their own in the page. Give the game time.
+          if (/\/(assets|src)\//.test(e.filename || "")) show(msg);
+          else setTimeout(function () { show(msg); }, 15000);
+        });
         window.addEventListener("unhandledrejection", function (e) { show(String(e.reason)); });
       })();
+    </script>
+    <script>
       // Two thumbs on the glass must never zoom or scroll the page. Phone
       // browsers can ignore user-scalable=no, so block pinch and double tap
       // zoom here too. Zoom lives in the game's own Settings instead.
