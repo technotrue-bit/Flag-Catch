@@ -20,7 +20,7 @@ import { NemesisBadgePool } from "./nemesis-badge";
 import { type Mood, buzz, distanceGain, moodTone, music, setRushWind, setWeatherAmbience, sfx, unlockAudio } from "./audio";
 import { Contrails, Rush, WINGTIPS, coldness, contrailStrength, diveRush, smooth } from "./contrail";
 import { Fx, noiseTexture } from "./fx";
-import { DogCam, slimShot } from "./dogcam";
+import { DogCam, flyerBox, quarry, slimShot } from "./dogcam";
 import { StuntPress } from "./dogfight";
 import { type BlastEye, BlastView } from "./blastview";
 import { SideAim } from "./sideaim";
@@ -51,7 +51,7 @@ import { CapsuleShadows, FLAG_DARK, SHADOW_RUN, SHADOW_X, SHADOW_Z } from "./cap
 import type { Shade } from "./bake";
 import { mergeStatic } from "./merge";
 import { bentCull, cullTheBend, curveTheWorld, dip, overHorizon, pinDip } from "./globe";
-import { NEAR, pickGoal } from "./wayfind";
+import { NEAR, type Quarry, pickGoal } from "./wayfind";
 import { installAtmosphere } from "./atmos";
 import { installShade, type ShadeUniform, shadeFor, shadeToon } from "./shade";
 import { Sharpness } from "./quality";
@@ -6687,6 +6687,7 @@ function drawFrame(now: number): void {
   else if (!me.snipeQueued) guestScopeT = 0;
   const stuntCam = me.rollT > 0 || me.loopT > 0;
   if (me.stun <= 0) camYaw += wrapAngle(me.heading - camYaw) * Math.min(1, dt * (scoped ? 12 : stuntCam ? Math.max(camTurnRate(settings), 8) : camTurnRate(settings)));
+  dogCam.brim = hud.brim;
   if (phase === "play" && !settings.reduceMotion) dogCam.update(dt, match, me, drawn(me).h, settings.leftHanded);
   else dogCam.reset();
   if (phase === "play" && !settings.reduceMotion) blastView.update(dt, me.out <= 0 && me.stun <= 0 && !controls.fire);
@@ -6813,6 +6814,7 @@ function drawFrame(now: number): void {
   }
   updateAim(t);
   updateThreats(t);
+  hud.after(inPicture(quarry(match, me)));
   updateWaypoint();
   hud.update(match, controls, viewYaw(), deathMarks);
   controls.nav?.frame();
@@ -7562,6 +7564,20 @@ function updateThreats(t: number): void {
   landRingMat.opacity = 0.45 + Math.sin(t * 14) * 0.15;
   for (let i = 0; i < landRings.length; i++) landRings[i].visible = i < rings;
   if (warnedFires.size > 300) warnedFires.clear();
+}
+
+/** Where rival flyer `o` stands in the picture, for the words to keep off them, or null while they're out of it. */
+function inPicture(o: Player | undefined): Quarry | null {
+  const me = myPlayer();
+  if (!o || phase !== "play" || !flies(me.def) || me.out > 0) return null;
+  const at = drawn(o);
+  meAt.set(at.x, at.y + 0.9, at.z);
+  const meter = viewRect.height / (2 * meAt.distanceTo(camera.position) * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
+  meAt.project(camera);
+  if (meAt.z > 1 || Math.abs(meAt.x) > 1 || Math.abs(meAt.y) > 1) return null;
+  const x = viewRect.left + (meAt.x * 0.5 + 0.5) * viewRect.width;
+  const y = viewRect.top + (-meAt.y * 0.5 + 0.5) * viewRect.height;
+  return { id: o.id, dist: Math.hypot(o.x - me.x, o.z - me.z), box: flyerBox(x, y, meter) };
 }
 
 /**

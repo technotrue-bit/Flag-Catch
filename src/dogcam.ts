@@ -16,6 +16,7 @@
  */
 import { flies, isHeli } from "./animals";
 import { onTail } from "./dogfight";
+import type { Rect } from "./ds";
 import { type Match, type Player, tune } from "./sim";
 
 export const DOGCAM = {
@@ -67,6 +68,15 @@ export const DOGCAM = {
   sees: 0.6,
   reachDown: 1.1,
   reachWide: 2.2,
+  /**
+   * And a rival you're after stays clear below the words along the top of it (see `brim`): their wings reach this far over
+   * their middle and this far to each side (m), with this much of its height to spare. The picture trails one who's
+   * climbing by about this long, so it looks where they'll be by then (s).
+   */
+  wings: 1.9,
+  span: 2,
+  spare: 0.04,
+  trail: 0.1,
   /** Hunted: how far from the one on your tail it flies, never less than `behind` back from them, and how far over you (m). */
   shoulder: 6.6,
   behind: 5,
@@ -193,6 +203,11 @@ export function slimShot(lens: { x: number; y: number; z: number }, x: number, y
   return clamp((near / DOGCAM.slim) ** 2, 0.002, 1);
 }
 
+/** The room a flyer takes up in the picture, wings and all: its middle stands at `x`, `y`, and a meter is `m` long there. */
+export function flyerBox(x: number, y: number, m: number): Rect {
+  return { x: x - DOGCAM.span * m, y: y - DOGCAM.wings * m, w: 2 * DOGCAM.span * m, h: (DOGCAM.wings + DOGCAM.half) * m };
+}
+
 export class DogCam {
   /** How far in it is, 0 (the view as ever) to 1. */
   k = 0;
@@ -209,11 +224,13 @@ export class DogCam {
   get chase(): number {
     return this.tight * this.on;
   }
+  /** How far down the picture there may be words, as a share of its height (see brimOf in clearview.ts). */
+  brim = 0;
   /** How much of the usual width of view it takes in, 1 or a little less. In a roll or loop it's all of it, to see them go by. */
   get lens(): number {
     const hunted = DOGCAM.zoom * this.long * (1 - this.under) * (1 - this.hunt);
     const chasing = this.on * mix(DOGCAM.zoomFar, DOGCAM.zoomNear, this.closing) * (1 - this.high) * this.hunt;
-    return 1 - (hunted + chasing) * this.k * (1 - this.punch) * (1 - this.loop);
+    return Math.max(1 - (hunted + chasing) * this.k * (1 - this.punch) * (1 - this.loop), this.open * this.hunt);
   }
   /** How much higher than usual it flies to hunt a rival above (it drops a little) or below you (m). */
   private get climb(): number {
@@ -243,6 +260,11 @@ export class DogCam {
   private closing = 0;
   /** How far they've gone up over you, 0 to 1 (see highFrom). */
   private high = 0;
+  /** Who you're hunting, how high they were a frame ago and how fast they're climbing (m/s), and the least lens that takes you both in below the words. */
+  private prey: Player | undefined;
+  private preyY = 0;
+  private soar = 0;
+  private open = 0;
   /** Hunted: how far behind you it flies, how much higher than you the chaser is, and how far out it has slid (above 0 to your left). */
   private tail: number = DOGCAM.wait;
   private rise: number = DOGCAM.waitUp - DOGCAM.over;
@@ -268,7 +290,8 @@ export class DogCam {
 
   reset(): void {
     this.k = this.loop = this.yaw = this.roll = this.punch = this.foeT = this.lift = this.crowd = this.on = this.closing = this.high = this.extra = this.wait = this.turn = 0;
-    this.foe = undefined;
+    this.foe = this.prey = undefined;
+    this.soar = this.open = 0;
     this.lastH = Number.NaN;
     this.settle();
   }
@@ -294,6 +317,10 @@ export class DogCam {
     this.foe = chaser ?? (this.foeT > 0 && this.foe && this.foe.out <= 0 ? this.foe : undefined);
     // Shaken off, they fly on past you: it turns to them like any rival you're after, as you could well be now.
     if (up && !rival && !chaser && this.foe && Math.abs(bearing(this.foe)) < DOGCAM.beside) rival = this.foe;
+    const soar = rival && rival === this.prey && dt > 0 ? clamp((rival.y - this.preyY) / dt, 0, 14) : 0;
+    this.soar += (soar - this.soar) * ease(14);
+    this.prey = rival;
+    this.preyY = rival?.y ?? 0;
     this.wait = up && (rival || chaser || m.missileLock) ? DOGCAM.hold : Math.max(0, this.wait - dt);
     const inn = this.wait > 0 && up;
 
@@ -432,11 +459,30 @@ export class DogCam {
       const to = this.eye.y - Math.tan(Math.min(mid, 1.2)) * Math.hypot(this.at.x - this.eye.x, this.at.z - this.eye.z);
       this.at.y = mix(this.at.y, to, this.under * (1 - h) * (1 - p));
     }
-    // Hunting, you stay whole at the bottom of the picture, whoever is up there.
+    // Hunting, whoever you're after stays below the words along the top, and its lens opens up for that if it has to...
     const over = this.eye.y - y - 0.9;
     const off = Math.hypot(this.eye.x - x, this.eye.z - z);
-    const low = Math.atan(Math.tan(Math.atan(DOGCAM.sees) * this.lens) - (this.wide ? DOGCAM.reachWide : DOGCAM.reachDown) / Math.hypot(off, over));
-    const most = this.eye.y + Math.tan(low - Math.atan2(over, off)) * Math.hypot(this.at.x - this.eye.x, this.at.z - this.eye.z);
+    const you = -Math.atan2(over, off);
+    const reach = (this.wide ? DOGCAM.reachWide : DOGCAM.reachDown) / Math.hypot(off, over);
+    const flat = Math.hypot(this.at.x - this.eye.x, this.at.z - this.eye.z);
+    const all = Math.atan(DOGCAM.sees);
+    this.open = 0;
+    if (this.prey && this.brim > 0) {
+      const dx = this.prey.x - this.eye.x;
+      const dy = this.prey.y + this.soar * DOGCAM.trail + 0.9 - this.eye.y;
+      const dz = this.prey.z - this.eye.z;
+      const out = Math.hypot(dx, dz);
+      const them = Math.atan2(dy, out);
+      const wings = DOGCAM.wings / Math.max(1, Math.hypot(out, dy));
+      const clear = 1 - this.brim - DOGCAM.spare;
+      // (Only while they're ahead of it: round to the side they're off the picture.)
+      const ahead = 1 - smooth(0.7, 1.1, Math.abs(wrap(Math.atan2(dx, dz) - yaw)));
+      this.open = clamp((them + wings - you + reach) / (2 * clear * all), 0, 1) * ahead;
+      const least = this.eye.y + Math.tan(them - Math.atan(Math.tan(all * this.lens) * (2 * clear - 1) - wings)) * flat;
+      this.at.y += Math.max(0, least - this.at.y) * ahead * h * (1 - p);
+    }
+    // ...and you stay whole at the bottom, whoever is up there.
+    const most = this.eye.y + Math.tan(you + Math.atan(Math.tan(all * this.lens) - reach)) * flat;
     this.at.y += Math.min(0, most - this.at.y) * h * (1 - p);
   }
 }

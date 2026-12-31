@@ -26,7 +26,7 @@ import { createChallengeNotifier } from "./challenges-ui";
 import { allowedAnimals, allowedOn, allowedPick, whoPlays } from "./lineup";
 import { BASE_Z, MAPS, type MapDef, presetFor, WORLD_HALF_X, WORLD_HALF_Z, currentMap, currentWorld, groundHeight, isWater, landOf, onBridge, outposts, roadStrength, setMap, setWorld } from "./terrain";
 import { WORLDS, type WorldDef, worldById, worldsForMode } from "./worlds";
-import { DS_SHORT, GOAL_SHOW, isPhone, isTiny, LAND_SHOW, type Line, pickLine, type ViewBoxes, viewBoxes } from "./clearview";
+import { brimOf, DS_SHORT, GOAL_SHOW, isPhone, isTiny, LAND_SHOW, type Line, lineOn, pickLine, type ViewBoxes, viewBoxes } from "./clearview";
 import { BOARD_ROW_DS, type DsLayout, boardReserve, mapSpan, readInsets } from "./ds";
 import { GlassLens } from "./lens";
 import { showVibrateSetting } from "./haptics-app";
@@ -41,7 +41,7 @@ import { HOLIDAY_OPTIONS } from "./holiday";
 import { DAYTIME_OPTIONS } from "./daytime";
 import { cosmetic, MAX_LEVEL } from "./mastery";
 import { RESPONSIVENESS_OPTIONS, latencyProfile } from "./latency";
-import { type Box, type Goal, NEAR, distanceText, markerBand } from "./wayfind";
+import { type Box, type Goal, type Quarry, distanceText, markerBand, stepsAside } from "./wayfind";
 import { bestOn, pointsToGo, riderFacts } from "./rider";
 import { SlideUp } from "./slideup";
 import { showPortrait } from "./portraits";
@@ -1317,6 +1317,10 @@ export interface Hud {
   scope(view: ScopeView | null): void;
   /** The goal marker for this frame (see wayfind.ts), or null for none. */
   waypoint(w: WaypointView | null): void;
+  /** The rival flyer you're after this frame, if they're in the picture: the marker and any words that can wait keep off them. */
+  after(q: Quarry | null): void;
+  /** How far down the game view its words reach, as a share of its height (see brimOf). */
+  readonly brim: number;
   /** Open the scoreboard to everyone while held (Tab, or a pad's View button); false lets it close. */
   scoreboard(open: boolean): void;
   /** Drop down a celebratory notification banner when a Daily Challenge is achieved. */
@@ -1464,6 +1468,8 @@ const BOARD_OPEN_FOR = 7;
 const STEER_SHOW = 5;
 /** Seconds after which news still waiting for the message line is old. */
 const NEWS_STALE = 3;
+/** Words that would have stood on the rival you're after stay away this long (s). */
+const LINE_ASIDE = 0.6;
 
 /** One knockout for the feed. `mine` when you're in it; `tag` a short extra like a streak. */
 export interface FeedLine {
@@ -2950,6 +2956,9 @@ export function createHud(controls: Controls): Hud {
   let lineNow = "" as Line | "";
   /** Seconds left of showing whose land you came into, and the daily goal after it moved on. */
   let landLeft = 0;
+  /** The rival flyer you're after, and for how much longer the words that would have stood on them wait (s), so they don't blink. */
+  let quarry: Quarry | null = null;
+  let aside = 0;
   /** Seconds news has waited while something more pressing had the line. */
   let newsHeld = 0;
   let goalLeft = 0;
@@ -3052,6 +3061,12 @@ export function createHud(controls: Controls): Hud {
       boardHeld = open;
       setBoardOpen(open);
     },
+    after(q) {
+      quarry = q;
+    },
+    get brim() {
+      return boxes ? brimOf(boxes) : 0;
+    },
     waypoint(w) {
       if (!w) {
         way.classList.remove("on");
@@ -3064,7 +3079,6 @@ export function createHud(controls: Controls): Hud {
       const dt = wayLast ? Math.min(0.1, (now - wayLast) / 1000) : 0;
       wayLast = now;
       way.classList.add("on");
-      way.classList.toggle("near", w.goal.dist < NEAR);
       if (w.goal.color !== wayColor) {
         wayColor = w.goal.color;
         wayChip.style.setProperty("--wc", wayColor);
@@ -3104,6 +3118,7 @@ export function createHud(controls: Controls): Hud {
       const x = wayAt ? wayAt.x + (spot.x - wayAt.x) * k : spot.x;
       const y = wayAt ? wayAt.y + (spot.y - wayAt.y) * k : spot.y;
       wayAt = { x, y };
+      way.classList.toggle("near", stepsAside(w.goal, { x: x - hw, y: y - hh, w: hw * 2, h: hh * 2 }, quarry));
       way.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;
       wayArrow.style.transform = `rotate(${spot.angle.toFixed(3)}rad)`;
     },
@@ -4123,7 +4138,8 @@ export function createHud(controls: Controls): Hud {
         feed: feedBox.childElementCount > 0,
         land: landLeft > 0,
       };
-      if (pickLine(wants) === "news") {
+      aside = quarry && boxes && lineOn(boxes, quarry.box) ? LINE_ASIDE : Math.max(0, aside - dt);
+      if (pickLine(wants, aside > 0) === "news") {
         const told = news.step(dt);
         if (told === "rest") roll(restFace);
         else if (told) roll(newsFace(told));
@@ -4135,7 +4151,7 @@ export function createHud(controls: Controls): Hud {
         news.clear();
       }
       wants.news = !!news.showing;
-      lineNow = root.classList.contains("fc-menu") || holding ? "" : pickLine(wants);
+      lineNow = root.classList.contains("fc-menu") || holding ? "" : pickLine(wants, aside > 0);
       if (lineNow === "land") landLeft -= dt;
       if (lineNow === "goal") goalLeft -= dt;
       if (root.dataset.line !== lineNow) root.dataset.line = lineNow;

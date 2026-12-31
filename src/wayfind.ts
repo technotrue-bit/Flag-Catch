@@ -9,6 +9,8 @@
  *
  * Pure, so the tests can run it.
  */
+import { overlaps } from "./clearview";
+import type { Rect } from "./ds";
 import { TEAMS } from "./palette";
 import type { Match, Player, Team } from "./sim";
 
@@ -109,6 +111,24 @@ export function distanceText(d: number): string {
 
 /** Closer than this the goal is plain to see: the marker steps aside. */
 export const NEAR = 7;
+
+/** Closer than this, a rival flyer you're firing at is plain to see too, as long as they're in the picture. */
+export const NEAR_AIR = 26;
+
+/** The rival flyer you're firing at, or locking on to, while they're in the picture: how far off (m), and where they stand in it. */
+export interface Quarry {
+  id: number;
+  dist: number;
+  box: Rect;
+}
+
+/** Whether the marker, standing at `chip`, steps aside: what it points at is plain to see, or it would stand on the rival flyer you're after. */
+export function stepsAside(goal: Goal, chip: Rect, after: Quarry | null): boolean {
+  if (goal.dist < NEAR) return true;
+  if (!after) return false;
+  const them = goal.ref === after.id && (goal.kind === "rival" || goal.kind === "chase");
+  return (them && after.dist < NEAR_AIR) || overlaps(chip, after.box, 2);
+}
 
 export interface Box {
   left: number;
