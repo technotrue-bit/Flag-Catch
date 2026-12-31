@@ -202,8 +202,9 @@ export function cloudGlow(P: WorldPalette, time: Daytime): string {
 
 /** The warm haze under the sun (linear), shared by the sky, the clouds' feet and the far mountains' (see backdrop.ts), so they melt into one another. */
 export function sunHaze(P: WorldPalette, time: Daytime): THREE.Color {
-  // Kept under full white in green: brighter, gold turns lemon. Morning and evening it's nearer the sun's own color.
-  return new THREE.Color(1.15, 0.97, 0.66).lerp(new THREE.Color(P.sun), time === "day" ? 0.2 : 0.6);
+  // No brighter than full: red past it hits its ceiling partway out, and the glow ends in a ring. Any more green turns the
+  // gold lemon. Morning and evening it's nearer the sun's own color.
+  return new THREE.Color(1, 0.92, 0.63).lerp(new THREE.Color(P.sun), time === "day" ? 0.2 : 0.6);
 }
 
 function cloudUniforms(light: CloudLight) {

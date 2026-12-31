@@ -76,13 +76,15 @@ describe("the clouds by the sun", () => {
     for (const side of [by(fair, -40, -15), by(fair, 15, 40)]) expect(side).toBeGreaterThan(1.6 * gap);
   });
 
-  it("melt into the same warm haze as the sky and the mountains there: gold, and never lemon", () => {
+  it("melt into the same warm haze as the sky and the mountains there: gold, never lemon, and fading with no ring", () => {
     for (const world of WORLDS)
       for (const time of ["morning", "day", "sunset"] as const) {
         const haze = sunHaze(lightFor(world.palette, time).palette, time);
         expect(haze.r, world.id).toBeGreaterThan(haze.g);
         expect(haze.g, world.id).toBeGreaterThan(haze.b);
         expect(haze.g, world.id).toBeLessThan(1);
+        // Brighter than full, its red would stop at the ceiling partway out, and that edge shows as a ring.
+        expect(haze.r, world.id).toBeLessThan(1.0001);
       }
     const P = lightFor(WORLDS[0].palette, "day").palette;
     const look = skyLookFor("day", 0, false);
