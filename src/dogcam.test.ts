@@ -1,6 +1,7 @@
 import { PerspectiveCamera, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
 import { brimOf, overlaps, viewBoxes } from "./clearview";
+import { WINGTIPS } from "./contrail";
 import { DOGCAM, DogCam, flyerBox, slimShot } from "./dogcam";
 import { onTail } from "./dogfight";
 import { dsLayout } from "./ds";
@@ -498,13 +499,13 @@ describe("the words along the top of the picture", () => {
   const boxOn = (at: Screen, cam: DogCam, me: P, o: P) => {
     const v = at.boxes.view;
     const s = seen(cam, me, o, 0.9, at.held);
-    return flyerBox(v.x + s.x * v.w, v.y + s.y * v.h, v.h / (2 * s.far * Math.tan((at.held.fov * cam.lens * Math.PI) / 360)));
+    return flyerBox(o, v.x + s.x * v.w, v.y + s.y * v.h, v.h / (2 * s.far * Math.tan((at.held.fov * cam.lens * Math.PI) / 360)));
   };
   /** The words over that screen's view: the message (between the two screens, upright), the score and the zones. */
   const words = (at: Screen) => [at.boxes.line, at.boxes.score, at.boxes.zones].filter((q) => !!q);
   /** The view of a rival `gap` meters ahead and `up` over you, once it has settled. */
-  const chase = (at: Screen, gap: number, up: number) => {
-    const { m, me, foe } = meet({ y: up, z: gap, ride: "raven" });
+  const chase = (at: Screen, gap: number, up: number, ride = "raven") => {
+    const { m, me, foe } = meet({ y: up, z: gap, ride });
     after(me, foe);
     const cam = new DogCam();
     cam.brim = brimOf(at.boxes);
@@ -513,16 +514,32 @@ describe("the words along the top of the picture", () => {
   };
 
   it("never stand on the rival you're after, on any phone, held sideways or upright, and all of you stays in the picture", () => {
-    for (const at of SCREENS)
-      for (const gap of [5, 7, 10, 14, 20])
-        for (const up of [0, 1, 2, 3, 4, 5]) {
-          const { me, foe, cam } = chase(at, gap, up);
-          const where = `${at.name}, ${gap} m ahead, ${up} m up`;
-          const them = boxOn(at, cam, me, foe);
-          for (const q of words(at)) expect(overlaps(them, q), where).toBe(false);
-          const mine = seen(cam, me, me, 0.9, at.held);
-          expect(mine.y + 1 / (2 * mine.far * Math.tan((at.held.fov * cam.lens * Math.PI) / 360)), where).toBeLessThan(1.01);
-        }
+    for (const ride of ["raven", "eagle", "flyfish"])
+      for (const at of SCREENS)
+        for (const gap of [5, 7, 10, 14, 20])
+          for (const up of [0, 1, 2, 3, 4, 5]) {
+            const { me, foe, cam } = chase(at, gap, up, ride);
+            const where = `${ride}, ${at.name}, ${gap} m ahead, ${up} m up`;
+            const them = boxOn(at, cam, me, foe);
+            for (const q of words(at)) expect(overlaps(them, q), where).toBe(false);
+            const mine = seen(cam, me, me, 0.9, at.held);
+            expect(mine.y + 1 / (2 * mine.far * Math.tan((at.held.fov * cam.lens * Math.PI) / 360)), where).toBeLessThan(1.01);
+          }
+  });
+
+  it("which takes up as much room as its wings reach", () => {
+    const wide = (ride: string): number => {
+      const { foe } = meet({ z: 9, ride });
+      const box = flyerBox(foe, 100, 100, 10);
+      expect(box.x + box.w / 2).toBeCloseTo(100);
+      // Banked right over, a wing points up.
+      expect(100 - box.y).toBeCloseTo(box.w / 2);
+      return box.w / 20;
+    };
+    expect(wide("eagle")).toBeCloseTo(WINGTIPS.eagle[0]);
+    expect(wide("raven")).toBeCloseTo(WINGTIPS.raven[0]);
+    // (A helicopter has no wingtips, but a rotor.)
+    expect(wide("parrot")).toBeGreaterThan(1.7);
   });
 
   it("nor as they loop up over you", () => {
@@ -539,8 +556,9 @@ describe("the words along the top of the picture", () => {
     }
   });
 
-  it("and it looks up ahead of one who's climbing, as the picture trails it by a moment", () => {
+  it("and it leaves more room over one who's climbing, as the picture trails it by a moment", () => {
     const at = SCREENS[4];
+    const over = (c: ReturnType<typeof chase>): number => (boxOn(at, c.cam, c.me, c.foe).y - at.boxes.view.y) / at.boxes.view.h;
     const level = chase(at, 9, 3);
     const climbs = chase(at, 9, 0);
     for (let t = 0; t < 0.375; t += 1 / 60) {
@@ -548,7 +566,7 @@ describe("the words along the top of the picture", () => {
       climbs.cam.update(1 / 60, climbs.m, climbs.me, climbs.me.heading);
     }
     expect(climbs.foe.y - climbs.me.y).toBeCloseTo(3);
-    expect(seen(climbs.cam, climbs.me, climbs.foe, 0.9, at.held).y).toBeGreaterThan(seen(level.cam, level.me, level.foe, 0.9, at.held).y + 0.02);
+    expect(over(climbs)).toBeGreaterThan(over(level) + 0.02);
   });
 
   it("nor does the marker, whatever it points at, and it isn't drawn for the one you're after", () => {

@@ -15,6 +15,7 @@
  * of three.js, so the tests can drive it.
  */
 import { flies, isHeli } from "./animals";
+import { WINGTIPS } from "./contrail";
 import { onTail } from "./dogfight";
 import type { Rect } from "./ds";
 import { type Match, type Player, tune } from "./sim";
@@ -70,12 +71,11 @@ export const DOGCAM = {
   reachDown: 1.1,
   reachWide: 2.2,
   /**
-   * And a rival you're after stays clear below the words along the top of it (see `brim`): their wings reach this far over
-   * their middle and this far to each side (m), with this much of its height to spare. The picture trails one who's
+   * And a rival you're after stays clear below the words along the top of it (see `brim`), wings and all (see flyerBox; a
+   * helicopter's rotor reaches this far, m), with this much of its height to spare. The picture trails one who's
    * climbing by about this long, so it looks where they'll be by then (s).
    */
-  wings: 1.9,
-  span: 2,
+  rotor: 1.9,
   spare: 0.04,
   trail: 0.1,
   /** Hunted: how far from the one on your tail it flies, never less than `behind` back from them, and how far over you (m). */
@@ -204,9 +204,13 @@ export function slimShot(lens: { x: number; y: number; z: number }, x: number, y
   return clamp((near / DOGCAM.slim) ** 2, 0.002, 1);
 }
 
-/** The room a flyer takes up in the picture, wings and all: its middle stands at `x`, `y`, and a meter is `m` long there. */
-export function flyerBox(x: number, y: number, m: number): Rect {
-  return { x: x - DOGCAM.span * m, y: y - DOGCAM.wings * m, w: 2 * DOGCAM.span * m, h: (DOGCAM.wings + DOGCAM.half) * m };
+/** How far flyer `o`'s wings reach from its middle (m): out to each side, or up in a steep bank. */
+const wingspan = (o: Player): number => WINGTIPS[o.def.id]?.[0] ?? DOGCAM.rotor;
+
+/** The room flyer `o` takes up in the picture, wings and all: its middle stands at `x`, `y`, and a meter is `m` long there. */
+export function flyerBox(o: Player, x: number, y: number, m: number): Rect {
+  const r = wingspan(o) * m;
+  return { x: x - r, y: y - r, w: 2 * r, h: r + DOGCAM.half * m };
 }
 
 export class DogCam {
@@ -474,7 +478,7 @@ export class DogCam {
       const dz = this.prey.z - this.eye.z;
       const out = Math.hypot(dx, dz);
       const them = Math.atan2(dy, out);
-      const wings = DOGCAM.wings / Math.max(1, Math.hypot(out, dy));
+      const wings = wingspan(this.prey) / Math.max(1, Math.hypot(out, dy));
       const clear = 1 - this.brim - DOGCAM.spare;
       // (Only while they're ahead of it: round to the side they're off the picture.)
       const ahead = 1 - smooth(0.7, 1.1, Math.abs(wrap(Math.atan2(dx, dz) - yaw)));

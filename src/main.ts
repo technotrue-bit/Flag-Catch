@@ -8556,7 +8556,7 @@ function inPicture(o: Player | undefined): Quarry | null {
   if (meAt.z > 1 || Math.abs(meAt.x) > 1 || Math.abs(meAt.y) > 1) return null;
   const x = viewRect.left + (meAt.x * 0.5 + 0.5) * viewRect.width;
   const y = viewRect.top + (-meAt.y * 0.5 + 0.5) * viewRect.height;
-  return { id: o.id, dist: Math.hypot(o.x - me.x, o.z - me.z), box: flyerBox(x, y, meter) };
+  return { id: o.id, dist: Math.hypot(o.x - me.x, o.z - me.z), box: flyerBox(o, x, y, meter) };
 }
 
 /**
