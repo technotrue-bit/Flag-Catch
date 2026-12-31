@@ -554,6 +554,14 @@ describe("the cast", () => {
     }
   });
 
+  it("a wheel's shade is its own, not the fender's or the body's: that would spin round with it", () => {
+    const shade = (w: THREE.Object3D) => [...((w.children[0] as THREE.Mesh).geometry.attributes.aOcc.array as Float32Array)];
+    // Front and back stand under different things, and are shaded alike.
+    const [front, , back] = buildAnimal("wolf", BLUE).wheels;
+    expect(shade(front)).toEqual(shade(back));
+    expect(Math.min(...shade(front))).toBeLessThan(0.2);
+  });
+
   it("wheels are round and detailed up close, and plain drums in the crowd", () => {
     const tris = (o: THREE.Object3D) => {
       let n = 0;

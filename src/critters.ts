@@ -16,7 +16,8 @@ import { WING_BONES, type Ring, type WingEnd, barGeo, hullGeo, panelGeo, skinGeo
 import { GATLING, LASER_EYE, TALON, beakGeo, featherGeo, wingGeo } from "./stealthshape";
 import { EYE_SHAPE, type Face, FACE_PARS_FRAGMENT, FACE_PARS_VERTEX, FACE_VERTEX, faced } from "./face";
 import { RAMP } from "./models";
-import { LAMP, PAINT, RIDE_LIGHTS, STEEL, type Slice, band, flare, hull } from "./ride";
+import { caliperGeo, wheelShapes } from "./wheelshape";
+import { LAMP, PAINT, RIDE_GLOW, RIDE_LIGHTS, RUBBER, STEEL, type Slice, band, flare, hull } from "./ride";
 import { PILE_CELLS, pileTexture } from "./pile";
 import { type Blob, blobOf, contactShade, INK_FAR, INK_NEAR, PLUSH_LIGHTS } from "./plush";
 import { sculpt, SCULPT_BLEND, SCULPT_BLEND_HEAD, SCULPT_CELL, SCULPT_MIN_RADIUS, type Sculpted, type SculptPart } from "./sculpt";
@@ -460,85 +461,24 @@ function lit<T extends THREE.Object3D>(o: T): T {
   return o;
 }
 
-/** Rubber: hard plastic with its highlight taken off. */
-const RUBBER = 0.35;
-/** What a part is made of: RUBBER, or one of ride.ts's PAINT, STEEL and LAMP. */
+/** What a part is made of: one of ride.ts's PAINT, STEEL, RUBBER and LAMP. */
 function finish<T extends THREE.Mesh>(m: T, soft: number): T {
   m.userData.soft = soft;
   return m;
 }
 
-/** A tire's cross-section, as shares of the wheel's radius and half its width: a bulging sidewall and a rolled shoulder. */
-const TIRE_PROFILE = [[0.6, -0.74], [0.66, -0.92], [0.78, -1], [0.88, -0.95], [0.945, -0.8], [0.96, -0.55], [0.96, 0.55], [0.945, 0.8], [0.88, 0.95], [0.78, 1], [0.66, 0.92], [0.6, 0.74]] as const;
-/** A racing slick's, round from one sidewall over to the other. */
-const SLICK_PROFILE = [[0.6, -0.74], [0.66, -0.92], [0.76, -1], [0.86, -0.93], [0.93, -0.74], [0.98, -0.42], [1, 0], [0.98, 0.42], [0.93, 0.74], [0.86, 0.93], [0.76, 1], [0.66, 0.92], [0.6, 0.74]] as const;
-/** The rim's rolled lip and the barrel behind it, then the dish sunk inside, on the wheel's outer face. */
-const RIM_LIP = [[0.66, 0.78], [0.645, 0.93], [0.6, 0.97], [0.555, 0.9], [0.53, 0.4]] as const;
-const RIM_DISH = [[0.54, 0.4], [0.25, 0.46], [0, 0.5]] as const;
-const RIM = "#949cac";
+/** A wheel's rim, brake disc and lettering (see wheelshape.ts). */
+const RIM = "#7e8696";
 const RIM_DARK = "#23252e";
+const LETTERS = "#a9acb6";
 /** The dark frame slung under a kart's bodywork, which its suspension hangs from. */
 const CHASSIS = "#3a3d4b";
 const DARK_STEEL = "#6a7080";
 
-/** A profile (see TIRE_PROFILE) turned round a wheel's axle, the x axis. */
-function turned(profile: ReadonlyArray<readonly [number, number]>, r: number, w: number, segments: number): THREE.BufferGeometry {
-  return new THREE.LatheGeometry(profile.map(([a, b]) => new THREE.Vector2(a * r, (b * w) / 2)), segments).rotateZ(-Math.PI / 2);
-}
-
-interface WheelShapes {
-  tire: THREE.BufferGeometry;
-  tread: THREE.BufferGeometry;
-  lip: THREE.BufferGeometry;
-  dish: THREE.BufferGeometry;
-  spokes: THREE.BufferGeometry;
-  /** A racer's tire, bare of tread. */
-  slick: THREE.BufferGeometry;
-  nuts: THREE.BufferGeometry;
-  /** A pale stripe round the outer sidewall. */
-  stripe: THREE.BufferGeometry;
-  /** A plainer tire, for its outline. */
-  outline: THREE.BufferGeometry;
-}
-const wheelShapes = new Map<string, WheelShapes>();
-/** The shapes of a wheel this size, made once. */
-function shapesOf(r: number, w: number): WheelShapes {
-  const key = `${r}|${w}`;
-  let s = wheelShapes.get(key);
-  if (s) return s;
-  const h = w / 2;
-  const segments = r > 0.3 ? 28 : 20;
-  /** `n` copies of a box round the axle, each `out` from it and `across` along it (by turns, left and right, if `stagger`). */
-  const round = (n: number, size: V3, out: number, across: number, stagger = false, twist = 0): THREE.BufferGeometry => {
-    const m = new THREE.Matrix4();
-    const e = new THREE.Euler();
-    return mergeGeometries(Array.from({ length: n }, (_, k) => {
-      const side = stagger && k % 2 ? -1 : 1;
-      m.makeTranslation(side * across, out, 0).multiply(new THREE.Matrix4().makeRotationFromEuler(e.set(0, side * twist, 0)));
-      return new THREE.BoxGeometry(...size).applyMatrix4(m).applyMatrix4(new THREE.Matrix4().makeRotationX((k / n) * Math.PI * 2));
-    }))!;
-  };
-  const lugs = r > 0.3 ? 26 : 18;
-  s = {
-    tire: turned(TIRE_PROFILE, r, w, segments),
-    // Two staggered rows of chunky blocks, slanted into arrows, meeting in the middle.
-    tread: round(lugs, [h * 1.02, r * 0.09, ((Math.PI * 2 * r) / lugs) * 0.92], r * 0.955, h * 0.47, true, 0.3),
-    lip: turned(RIM_LIP, r, w, segments),
-    dish: turned(RIM_DISH, r, w, segments),
-    slick: turned(SLICK_PROFILE, r, w, segments),
-    spokes: round(5, [h * 0.3, r * 0.44, r * 0.13], r * 0.33, h * 0.62),
-    stripe: turned([[0.86, 0.985], [0.845, 1.035], [0.8, 1.05], [0.785, 1.02]], r, w, segments),
-    outline: turned([[0.6, -0.8], [0.8, -1], [0.96, -0.7], [0.96, 0.7], [0.8, 1], [0.6, 0.8]], r, w, 14),
-    nuts: round(5, [h * 0.14, r * 0.06, r * 0.06], r * 0.17, h * 0.8),
-  };
-  wheelShapes.set(key, s);
-  return s;
-}
-
 /**
- * A spinning wheel: a round rubber tire with a rolled shoulder and chunky tread, round a sunk rim with five spokes, a
- * hub and its nuts on the outer face (both faces of a wheel in the middle, a bike's). The crowd far off gets a plain
- * drum of the same size. A racer's `slick` tire is round across and has no tread.
+ * A spinning wheel (see wheelshape.ts): a treaded rubber tire round a deep, spoked rim with a brake disc behind it, on
+ * its outer face (both faces of a wheel in the middle, a bike's). The crowd far off gets a plain drum of the same size.
+ * A racer's `slick` tire is round across and has no tread.
  */
 function wheel(x: number, y: number, z: number, r: number, w: number, rim = RIM, slick = false): THREE.Group {
   const g = new THREE.Group();
@@ -546,27 +486,19 @@ function wheel(x: number, y: number, z: number, r: number, w: number, rim = RIM,
   // Its size, for the spray and tracks it leaves (see spray.ts).
   g.userData.radius = r;
   g.userData.tread = w;
-  const s = shapesOf(r, w);
-  const tire = finish(part(slick ? s.slick : s.tire, TIRE), RUBBER);
+  const s = wheelShapes(r, w, slick, x === 0);
+  const tire = finish(part(s.tire, TIRE), RUBBER);
   tire.userData.outline = s.outline;
-  g.add(tire);
-  if (!slick) g.add(finish(part(s.tread, TIRE, false), RUBBER));
+  const near = [tire];
   for (const side of x === 0 ? [1, -1] : [Math.sign(x)]) {
-    const face = [
-      finish(part(s.lip, rim, false), STEEL),
-      finish(part(s.dish, RIM_DARK, false), 0),
-      finish(part(s.spokes, rim, false), STEEL),
-      finish(part(s.nuts, METAL, false), STEEL),
-      finish(part(s.stripe, "#c4c6cc", false), RUBBER),
-      finish(cyl(rim, r * 0.23, w * 0.13, (side * w * 0.68) / 2, 0, 0, 0, 0, Math.PI / 2, false), STEEL),
-    ];
+    const face = [finish(part(s.rim, rim, false), STEEL), finish(part(s.steel, "#a4a9b4", false), STEEL), finish(part(s.back, RIM_DARK, false), 0)];
+    if (s.letters) face.push(finish(part(s.letters, LETTERS, false), RUBBER));
     // Made for the right side: turned about for the left.
-    if (side < 0) for (const m of face.slice(0, 5)) m.rotation.y = Math.PI;
-    g.add(...face);
+    if (side < 0) for (const m of face) m.rotation.y = Math.PI;
+    near.push(...face);
   }
-  // The brake drum closing its inner face.
-  if (x !== 0) g.add(cyl(RIM_DARK, r * 0.64, w * 0.2, -Math.sign(x) * w * 0.3, 0, 0, 0, 0, Math.PI / 2, false));
-  g.children.forEach(fine);
+  // Out of the ride's own shade, which would go round with it.
+  g.add(...near.map((m) => lit(fine(m))));
   g.add(farOnly(cyl(TIRE, r, w, 0, 0, 0, 0, 0, Math.PI / 2)), farOnly(cyl(rim, r * 0.58, w + 0.03, 0, 0, 0, 0, 0, Math.PI / 2)));
   return g;
 }
@@ -591,9 +523,14 @@ function rod(color: string, r: number, a: V3, b: V3): THREE.Mesh {
   return m;
 }
 
+/** The same rod cheaper still, six-sided and open at its ends, for one whose ends are both buried in something. */
+const armGeo = new THREE.CylinderGeometry(0.5, 0.5, 1, 6, 1, true);
+const arm = (color: string, r: number, a: V3, b: V3) => smooth(rod(color, r, a, b), armGeo);
+
 /**
- * What holds a wheel out from the chassis: a hub on a stub axle, two wishbones from the chassis side (at x = `inner`)
- * and a coil spring over its damper, leaning in. They're the body's, so they don't spin, and only drawn up close.
+ * What holds a wheel (`y` its radius too) out from the chassis: a hub on a stub axle, two wishbones from the chassis
+ * side (at x = `inner`), a coil spring over its damper, leaning in, and the caliper on its brake disc. They're the
+ * body's, so they don't spin, and only drawn up close.
  */
 function suspension(x: number, y: number, z: number, w: number, inner: number, spring: string): THREE.Mesh[] {
   const s = Math.sign(x);
@@ -602,14 +539,18 @@ function suspension(x: number, y: number, z: number, w: number, inner: number, s
   const top: V3 = [s * (inner + 0.02), y + 0.42, z];
   const foot: V3 = [hub - s * 0.08, y - 0.04, z];
   const at = (t: number): V3 => [top[0] + (foot[0] - top[0]) * t, top[1] + (foot[1] - top[1]) * t, z];
-  const parts = [cyl("#5a5f6e", y * 0.3, 0.1, hub, y, z, 0, 0, Math.PI / 2, false), rod(METAL, 0.045, [base, y, z], [hub, y, z]), rod(METAL, 0.035, top, foot)];
+  // How far apart a wishbone's two arms start, on a small wheel less so they stay under the bodywork.
+  const spread = Math.min(0.2, y * 0.45);
+  const parts = [cyl("#5a5f6e", y * 0.3, 0.1, hub, y, z, 0, 0, Math.PI / 2, false), arm(METAL, 0.045, [base, y, z], [hub, y, z]), arm(METAL, 0.035, top, foot)];
   for (const d of [-1, 1]) {
-    parts.push(rod("#4a4f5e", 0.034, [base, y + 0.13, z + d * 0.2], [hub, y + 0.1, z]));
-    parts.push(rod("#4a4f5e", 0.034, [base, y - 0.1, z + d * 0.2], [hub, y - 0.09, z]));
+    parts.push(arm("#4a4f5e", 0.034, [base, y + 0.13, z + d * spread], [hub, y + 0.1, z]));
+    parts.push(arm("#4a4f5e", 0.034, [base, y - 0.1, z + d * spread], [hub, y - 0.09, z]));
   }
   // The spring's turns.
   for (let k = 0; k < 4; k++) parts.push(rod(spring, 0.075, at(0.16 + k * 0.18), at(0.26 + k * 0.18)));
-  return parts.map((m) => fine(finish(m, m.userData.color === spring ? 0 : STEEL)));
+  const grip = lit(fine(finish(part(caliperGeo(y, w, s), "#d8303a", false), PAINT)));
+  grip.position.set(x, y, z);
+  return [...parts.map((m) => fine(finish(m, m.userData.color === spring ? 0 : STEEL))), grip];
 }
 
 const flares = new Map<string, THREE.BufferGeometry>();
@@ -2072,7 +2013,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
     case "goldfish": {
       // A fishbowl on a little cart.
       add(finish(rbox("#6c7bd9", 0.96, 0.28, 1.4, 0, 0.47, 0, 0.1), PAINT));
-      add(rbox(CHASSIS, 0.8, 0.2, 1.26, 0, 0.29, 0, 0.05));
+      add(rbox(CHASSIS, 0.8, 0.2, 1.42, 0, 0.29, 0, 0.05));
       add(rbox(team, 0.98, 0.08, 0.3, 0, 0.52, 0, 0.03));
       for (const [x, z] of [[-0.72, 0.55], [0.72, 0.55], [-0.72, -0.55], [0.72, -0.55]] as const) {
         add(...fender("#6c7bd9", x, 0.32, z, 0.36, 0.44, 0.42));
@@ -3205,7 +3146,9 @@ animalMat.onBeforeCompile = (shader) => {
       }
       #endif`,
     );
-  shader.fragmentShader = shader.fragmentShader.replace("#include <lights_toon_pars_fragment>", `${PLUSH_LIGHTS}\n${RIDE_LIGHTS}`);
+  shader.fragmentShader = shader.fragmentShader
+    .replace("#include <lights_toon_pars_fragment>", `${PLUSH_LIGHTS}\n${RIDE_LIGHTS}`)
+    .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>\n${RIDE_GLOW}`);
 };
 animalMat.customProgramCacheKey = () => (painted ? "animal-plush-pile" : "animal-plush");
 
@@ -3398,10 +3341,14 @@ function bake(group: THREE.Group, keep: Set<THREE.Object3D>, furFor: string | nu
   const dress = (mesh: THREE.Mesh, shape: THREE.BufferGeometry, col: string, soft: number, whose = mesh): THREE.BufferGeometry => {
     mesh.updateMatrix();
     const g = shape.clone().applyMatrix4(mesh.matrix);
+    // How open its own corners are to the light, for a shape that says (see wheelshape.ts).
+    const open = g.attributes.open as THREE.BufferAttribute | undefined;
     for (const name of Object.keys(g.attributes)) if (name !== "position" && name !== "normal") g.deleteAttribute(name);
     // The shade of the other parts, worked out on the shared corners before they're split per face.
     const self = plush?.blobs.get(whose);
-    plushed(g, soft, plush && toBody && !mesh.userData.lit ? contactShade(g, toBody, self ? plush.all.filter((b) => b !== self) : plush.all) : null);
+    let shade = plush && toBody && !mesh.userData.lit ? contactShade(g, toBody, self ? plush.all.filter((b) => b !== self) : plush.all) : null;
+    if (open) shade = Float32Array.from(open.array, (o, i) => o * (shade?.[i] ?? 1));
+    plushed(g, soft, shade);
     return paint(g.index ? g : indexed(g), color.set(col));
   };
   for (const mesh of own) {

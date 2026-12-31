@@ -28,3 +28,22 @@ The bar: Rocket League for vehicle craft, Party Animals for props. Frames are 19
 - **Ship gate (vs round 1):** the first version won 3 of 3, and this lighter one won with one judge. "The nose is a blank rounded green box with a second box stacked on it as a hood ... reads as a graybox blockout."
 - **Bar gate (vs Rocket League):** lost, on fine detail now, not shape. Gap named: "The tyres are flat, matte brown-black faceted drums with chunky slabs stuck on at random ... no shoulder transition and no repeating tread pattern. The rim is a flat pale-grey disc ... Tyres: near-black rubber with a rounded, bulging sidewall, a moulded bead ring ... an evenly repeating, bevelled directional tread block with dark AO in the grooves ... a dark brake disc and caliper visible behind."
 - **For next time:** the tread. Its blocks overlap and tilt, which reads as random; lay them out evenly with dark grooves between, and shade the grooves in the baked colors.
+
+## Round 3: tread and rims
+
+- **Shot:** the same. The owner asked for this one first.
+- **Changed (every ride with wheels: the lion, wolf, goldfish, the duck's semi, the panther's motorcycle and the tank's drive wheels):**
+  - The tread is two rows of blocks swept back into arrows, all alike, evenly spaced, with dark grooves between, and it wraps over a rolled shoulder. It was boxes tipped by turns, which overlapped.
+  - FLAG POP is raised twice round the outer sidewall, in place of the pale stripe.
+  - The rim goes deep into the wheel: bevelled spokes dished in to a hub with six-sided nuts, a brake disc behind them, and on the karts a red caliper that stays put while the wheel turns.
+  - Rubber is a material of its own: matte. Plastic's highlight is brighter than black rubber is, so the edges of the blocks caught the sun as bronze.
+- **How:** `src/wheelshape.ts`. Each shape says how open its corners are to the light, and that goes in with the shade the rides already carry, so the grooves and the back of the rim are dark without a texture or a triangle spent on it.
+- **Found on the way:**
+  - Black rubber looked brown on your own ride only. The game warms your animal with a faint gold glow so you find yourself, and on something black that was most of the light there was. Hard parts now take it only as far as their own color is bright (`RIDE_GLOW`); a frozen ride's frost still shows.
+  - The shade of the fender and body was baked into each wheel, so a dark patch went round with it. A wheel's shade is its own now.
+  - Dirt picked whole triangles at random, which on big blocks came out as brown slabs. It packs into the grooves first, then comes up over the rest (`TireCoat` in `src/spray.ts`).
+  - The goldfish cart's front suspension arms stuck out past its frame.
+- **Cost:** no extra draws, and fewer triangles. A big wheel goes from 1,788 to 1,716, a small one from 1,372 to 1,328, the motorcycle's from 2,156 to 1,878. With lighter suspension arms the whole wolf is down 672 up close. The far crowd is the same. Not timed on a real phone.
+- **Ship gate (vs main):** won, one judge. On main's: "The tire tread reads as broken geometry, not rubber. The lugs are flat slabs at irregular angles that overlap like torn shingles."
+- **Bar gate (vs Rocket League):** lost, and the wheels aren't in it any more. Gap named: "The hood, fenders and side tub are one flat mid-green with a single broad, soft sheen. There are no shut lines, no creases and no real trim ... the largest surface on the car carries the least detail, less than the tyres beneath it ... Cut one hard character crease along the crown of each fender ... narrow, dark recessed shut lines ... It should show a crisp sky and horizon reflection across the hood and fender tops, and fall to a clearly darker green on the lower, down-facing panels."
+- **For next time:** that bodywork. A crease along each fender, shut lines, and paint with a crisp horizon in it.
