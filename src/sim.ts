@@ -28,7 +28,32 @@ import {
 } from "./carrier";
 import { burstBomblet, cpuRig, rigCharges, startRigBash, stepRig, stepRigRocket } from "./bigrig";
 import { DOGFIGHT, type ShakeHow, aimedAt, awayFrom, bellyBears, clearOfEdge, duelAim, hasWits, justPast, letsYouBy, loopsBack, lostTrack, outclimbed, overGun, pilotRate, pilotTurn, prey, roomToLoop, seesComing, shakeOff, stepDogfights, strikeAim, tailPace } from "./dogfight";
+import { LIFT, cpuCourier, cpuLift, dropAll, flyFloor, lifting, rideTalons, sheltered, stepLifts, stepTalons } from "./lift";
 import { mulberry32, type RNG } from "./rng";
+import {
+  type BurnLine,
+  STEALTH,
+  breakCloak,
+  burnEscape,
+  cloaked,
+  cpuDodgesLaser,
+  cpuGatling,
+  cpuGunClimb,
+  cpuLaser,
+  cpuRain,
+  gatherLasers,
+  heliEvades,
+  hidden,
+  itemWaits,
+  jink,
+  markEvade,
+  rainBlast,
+  raining,
+  stepArms,
+  stepBurns,
+  stepCloak,
+  unseen,
+} from "./stealth";
 import { type NemesisState, REVENGE_BURST_MULT, REVENGE_BURST_TIME, createNemesisState, recordNemesisKo, resetNemesisState } from "./nemesis";
 import {
   BASE_Z,
@@ -59,6 +84,7 @@ import { wayThrough } from "./crossing";
 import { forRide, keepsFlank, lurkSpot, packSpot, raids, seaIn, tideSpawn, tideZone, waterBy, zonesFrom } from "./tideplan";
 import { type TerrainField, getTerrainField, matchField } from "./field";
 import { MOTO, cpuConvoy, cpuPistols, cpuRide, cpuSticks, freshMoto, isMoto, stepMoto, stepStuck } from "./moto";
+import { type Flake, type IcePatch, SLED, cpuSled, cpuSledRun, cpuSnowStop, freshSnow, isSled, rouse, sledConvoy, sledPatient, sledRounds, slipGrip, snowPace, stepCruise, stepFlakes, stepIces, stepOnIce, stepSled, stepSnowClocks, stepSnowball, throwSnowball } from "./sled";
 import { seaRoom } from "./searoom";
 import { PointGrid, SpatialGrid } from "./spatial";
 import { PLANS, type TeamBrain, newBrain, pickPlan, switchPlan } from "./plans";
@@ -439,10 +465,10 @@ export const tune = {
    * breaks. bladeRegen seconds after the last hit it's whole again (and a broken one comes back). Raised, the dozer
    * crawls at bladeCrawl of its speed; it can stay up as long as it holds.
    */
-  bladeHp: 3,
+  bladeHp: 5,
   bladeRegen: 10,
-  bladeWide: 5.6,
-  bladeTall: 2.4,
+  bladeWide: 7,
+  bladeTall: 2.7,
   bladeAhead: 1.85,
   bladeCrawl: 0.6,
   /** A stun the wall stops (the Lion's Roar) costs it this many hearts. */
@@ -452,20 +478,30 @@ export const tune = {
    * A teammate standing in it is covered from anything coming at the wall's front (within coverArc: how far round to
    * the side, as sideways meters per meter out in front), even round the wall's ends, so getting behind it is easy.
    * A player who steers at it (or lets go of the stick) within coverReach of it is drawn in at up to coverPull m/s, and
-   * one in it who isn't pushing hard rides along with the dozer, tucked in behind the blade.
+   * one in it who isn't pushing hard rides along with the dozer, tucked in behind the blade. There's room for four
+   * (COVER_SPOTS): one on each side of the dozer, and two more in behind it.
    */
-  coverDeep: 4.5,
+  coverDeep: 7,
   coverSlack: 0.7,
   coverArc: 1.7,
   coverReach: 3.5,
   coverPull: 3.2,
   /**
    * The COVER button (the ROLL slot, which only flyers use otherwise): pressed within coverCall meters of a teammate's
-   * raised blade, it steers you round to a spot behind it by itself, for up to coverGoTime seconds or until you push
-   * the stick the other way.
+   * raised blade, you slide straight to a spot behind it, round the wall's end if you have to, at coverSlide m/s (but
+   * no more than coverSlideMost times your own pace). It lasts up to coverGoTime seconds, or until you push the stick
+   * the other way. For the first coverGuard seconds of it the wall has you: what would hit you hits the wall instead,
+   * and costs it the same. That's ready again coverGuardCd seconds after the press. Pressed while you're still
+   * reeling from a hit, it goes off as soon as you can move (within coverAsk seconds).
+   * A computer teammate's dozer comes to it with its blade down too: it raises it for you there and then (see cpuTank).
    */
   coverCall: 14,
-  coverGoTime: 4,
+  coverGoTime: 2.2,
+  coverSlide: 24,
+  coverSlideMost: 3,
+  coverGuard: 1.4,
+  coverGuardCd: 5,
+  coverAsk: 0.9,
   /** Speed multiplier when heading into cover behind a teammate's raised shield (35% faster). */
   coverSpeed: 1.35,
   /** Backing up (Reverse held): this share of top speed on the ground or in the water, and in the air. */
@@ -838,7 +874,8 @@ export interface Input {
   special?: boolean;
   /**
    * With `special`, for the Mammoth: a tap, so the launcher fires just one grenade. Left out (a held press, or a CPU),
-   * it fires every grenade it has loaded at once.
+   * it fires every grenade it has loaded at once. (From a CPU Sled Penguin: a snowball for its own team to ride over,
+   * whoever is ahead.)
    */
   specialOne?: boolean;
   /** Pressed: deploy a Mini Rocket Tower in Conquest Control. */
@@ -971,8 +1008,46 @@ export interface Player {
   /** The way the body is actually moving; lags the heading on ice. */
   sx: number;
   sz: number;
-  /** Lava burns at most this often. */
+  /** Lava burns at most this often, and so do the flames a Stealth Eagle's laser leaves. */
   burnCd: number;
+  /**
+   * When it last began an evasive move (match time), and which way a helicopter was last climbing hard; and for a CPU
+   * with a laser lock on it, how far into the lock it means to dodge (0 undecided). See stealth.ts.
+   */
+  evadeAt: number;
+  climbWay: number;
+  laserPlan: number;
+  /**
+   * The Stealth Eagle's cloak (see stealth.ts): how long it has flown without fighting (cloaked from cloakAfter seconds
+   * on), how long it still has to show itself before it can fire, and what was pressed for meanwhile.
+   */
+  quietT: number;
+  showT: number;
+  cloakWant: number;
+  /**
+   * The Stealth Eagle's lift (see lift.ts). On whoever it's carrying: the plane that has them (-1 for nobody), which talon,
+   * and for how long. On the plane: seconds until it can take hold again, and how long a press of GRAB still waits.
+   */
+  liftBy: number;
+  liftSeat: number;
+  liftT: number;
+  liftCd: number;
+  liftAsk: number;
+  /**
+   * Snow (see sled.ts). On anyone: seconds left going faster off their own team's ice, slower for having taken a rival's
+   * snowflake, and slipping; and whose ice they were on a moment ago (0 none, 1 their own team's, 2 a rival's).
+   */
+  rushT: number;
+  chillT: number;
+  slipT: number;
+  icy: 0 | 1 | 2;
+  /**
+   * The Sled Penguin: seconds before its guns go back inside (0: they're in), a shot still owed to a quick tap, and
+   * seconds of riding till it sheds a snowflake. (quietT is how long it has been out of any fight.)
+   */
+  gunsT: number;
+  gunsTap: boolean;
+  flakeT: number;
   /** Flyers: seconds until the bomb (the Glide Fish: its missiles) is loaded; below 0, how long it has sat ready. */
   bombCd: number;
   /** Knockouts in a row without being knocked out, the best run this match, and the run of quick ones (multi KO). */
@@ -1046,7 +1121,7 @@ export interface Player {
    */
   smgBurst: number;
   smgTick: number;
-  /** Active kill celebration timer (Mario Kart 8 style trick on ground or air). */
+  /** Seconds left of its happy face after a knockout. (Its celebration is for bigger things: see celebrate.ts.) */
   celebrateT: number;
   /** Conquest Control: mini rocket tower cooldown (20s). */
   towerCd: number;
@@ -1119,11 +1194,25 @@ export interface Player {
   guardOn: boolean;
   /** CPUs: the teammate Mammoth whose raised blade it's taking cover behind, or -1. */
   coverBy: number;
-  /** And which of the spots behind it (COVER_SLOTS). */
-  coverSlot: number;
+  /** How long it's been in behind one, and seconds till it would go again (see COVER_STAY). */
+  coverStay: number;
+  coverRest: number;
   /** COVER pressed: seconds left steering itself round behind teammate coverGoId's raised blade (0: not). */
   coverGoT: number;
   coverGoId: number;
+  /** On that slide: seconds left with the wall taking its hits for it (see tune.coverGuard), and till that's ready again. */
+  coverSafeT: number;
+  coverSafeCd: number;
+  /** COVER pressed while it couldn't move: seconds left for it to still go off. */
+  coverAskT: number;
+  /**
+   * CPU Mammoths: seconds left holding the wall for a teammate (see cpuTank), how long it has been at it, seconds till
+   * it would do it again off its own bat, and the person who pressed COVER on it (-1: nobody).
+   */
+  tankT: number;
+  tankFor: number;
+  tankRest: number;
+  tankCall: number;
   /** The last Mammoth grenade volley that hit it (see Firecracker.volley): the rest of that volley passes it by. */
   grenadeHitBy: number;
   /** A Mammoth: the volley id of the grenades it has fired since its launcher was last fully loaded. */
@@ -1305,7 +1394,9 @@ export interface Firecracker {
   /** Axolotl heal cluster bomb (0.5 blast dmg + splits into 3 heal pickups). */
   healCluster?: boolean;
   /** Visual style hint for special projectiles. */
-  style?: "smg" | "pellet" | "shotgun" | "grenade" | "tower" | "minirocket" | "healbomb" | "tracer" | "jetmissile" | "sniper" | "heavy" | "net" | "groundmissile" | "bigshot" | "nuke" | "mortar" | "rigrocket" | "bomblet";
+  style?: "smg" | "pellet" | "shotgun" | "grenade" | "tower" | "minirocket" | "healbomb" | "tracer" | "jetmissile" | "sniper" | "heavy" | "net" | "groundmissile" | "bigshot" | "nuke" | "mortar" | "rigrocket" | "bomblet" | "rain" | "snowball";
+  /** How wide it bursts, where that differs from one to the next (the Stealth Eagle's line of bombs). */
+  reach?: number;
   /**
    * A Mammoth grenade: the id of the first grenade of its volley (a rival takes one hit a volley). A Big Rig Duck's
    * rocket and its bomblets: the rocket's own id, the same way.
@@ -1465,7 +1556,9 @@ export type SimEvent =
   | { kind: "jump"; player: number }
   | { kind: "hopBoost"; x: number; y: number; z: number; player: number; chain: number }
   /** A bomb (or, `small`, a grenade) going off; `reach` is how far it hits, when that isn't one of theirs. */
-  | { kind: "boom"; x: number; y: number; z: number; player: number; small?: boolean; reach?: number }
+  | { kind: "boom"; x: number; y: number; z: number; player: number; small?: boolean; reach?: number; mini?: boolean }
+  /** A Stealth Eagle (`player`) takes hold of a teammate (`target`), or they're set down, let go themselves, or fall with it. */
+  | { kind: "lift"; x: number; y: number; z: number; player: number; target: number; how: "up" | "down" | "off" | "lost" }
   /** The Shark Carrier's deck gun goes off. */
   | { kind: "mortar"; x: number; y: number; z: number; player: number }
   /** Its aircraft (`craft` 1 the jets, 2 the helicopter) leave the deck, fly home, or are lost, from (x, y, z). */
@@ -1481,7 +1574,11 @@ export type SimEvent =
   | { kind: "splash"; x: number; z: number; player: number }
   | { kind: "item"; x: number; z: number; player: number; item: ItemKind; station: number }
   | { kind: "use"; x: number; y: number; z: number; player: number; item: ItemKind }
-  | { kind: "block"; x: number; y: number; z: number; player: number }
+  /**
+   * `player`'s shield or blade stops something at (x, y, z). For a Mammoth's blade, also: `dmg` the hearts it cost, `by`
+   * whose shot it was, and `target` the teammate it would have hit (only when it was on its way to one in cover).
+   */
+  | { kind: "block"; x: number; y: number; z: number; player: number; dmg?: number; by?: number; target?: number }
   | { kind: "bladeBreak"; x: number; y: number; z: number; player: number }
   | { kind: "zap"; x: number; y: number; z: number; player: number; by: number }
   | { kind: "hit"; x: number; y: number; z: number; player: number; by: number; hp: number; dmg?: number; fromX?: number; fromZ?: number }
@@ -1536,6 +1633,17 @@ export type SimEvent =
   /** `player`'s bomber has the knockouts for a nuke; starts its climb to drop it; and the nuke goes off. */
   | { kind: "nukeReady"; player: number }
   | { kind: "nukeRun"; x: number; y: number; z: number; player: number }
+  // The Stealth Eagle (see stealth.ts): its laser starts on a rival, loses them or lets go, and fires (at x, y, z; not
+  // hit: they dodged it); the line it burns along the ground from (x, z) to (tx, tz); and Brings the Rain, along
+  // heading h, with each bomb as it goes.
+  | { kind: "laserLock"; player: number; target: number }
+  | { kind: "laserDrop"; player: number; target: number }
+  | { kind: "laser"; x: number; y: number; z: number; player: number; target: number; hit: boolean }
+  | { kind: "laserLine"; x: number; z: number; tx: number; tz: number; player: number }
+  | { kind: "rain"; x: number; y: number; z: number; player: number; h: number }
+  | { kind: "rainDrop"; x: number; y: number; z: number; player: number; n: number }
+  /** The Stealth Eagle's cloak comes on, or off. */
+  | { kind: "cloak"; x: number; y: number; z: number; player: number; on: boolean }
   | { kind: "nuke"; x: number; y: number; z: number; player: number }
   /** The Jet Raven fired its missile, homing on `target` (-1: fired straight). */
   | { kind: "jetMissile"; x: number; y: number; z: number; player: number; target: number; salvo?: boolean }
@@ -1555,6 +1663,19 @@ export type SimEvent =
   /** `by`'s sticky bomb went on `player`; and it went off. */
   | { kind: "stick"; x: number; y: number; z: number; player: number; by: number }
   | { kind: "stickBoom"; x: number; y: number; z: number; player: number; by: number }
+  // The Sled Penguin (see sled.ts): its guns come up out of the hood; a pair of rounds from between their muzzles; the
+  // penguin tucks down over the bars; and its snowball, thrown, bursting into a patch of ice, or lost in lava.
+  | { kind: "sledOut"; x: number; y: number; z: number; player: number }
+  | { kind: "sledGun"; x: number; y: number; z: number; player: number }
+  | { kind: "sledTuck"; x: number; y: number; z: number; player: number }
+  | { kind: "snowball"; x: number; y: number; z: number; player: number }
+  | { kind: "ice"; x: number; y: number; z: number; player: number }
+  | { kind: "iceMelt"; x: number; y: number; z: number; player: number }
+  /** `player` comes onto ice: their own team's (off they go), or a rival's (their ride steps out). */
+  | { kind: "iceRush"; x: number; y: number; z: number; player: number }
+  | { kind: "iceSlip"; x: number; y: number; z: number; player: number }
+  /** `player` took one of `by`'s snowflakes: it healed them, or frosted them. */
+  | { kind: "flake"; x: number; y: number; z: number; player: number; by: number; heals: boolean }
   /** A Tank Turtle laid a smoke screen. */
   | { kind: "smoke"; x: number; y: number; z: number; player: number }
   /** A Tank Turtle's anti-air turret rose (up) or folded away after its last missile. */
@@ -1752,6 +1873,12 @@ export interface Match {
   strikeTeam: Team;
   /** Persistent lightning craters that can reveal power-ups. */
   craters: Crater[];
+  /** Lines the Stealth Eagles' lasers have set burning on the ground. */
+  burns: BurnLine[];
+  /** The Sled Penguins' patches of ice, and the healing snowflakes lying about (see sled.ts). */
+  ices: IcePatch[];
+  flakes: Flake[];
+  nextSnowId: number;
   nextCraterId: number;
   /** Carry a flag within this of your base center to bank it. */
   baseRadius: number;
@@ -2165,6 +2292,10 @@ export function createMatch(opts: MatchOptions): Match {
     nextStrike: 7,
     strikeTeam: 0,
     craters: [],
+    burns: [],
+    ices: [],
+    flakes: [],
+    nextSnowId: 0,
     nextCraterId: 0,
     baseRadius: map.baseRadius,
     hoardRate: (HOARD_RATE * 5) / Math.max(1, flagsPerTeam),
@@ -2433,6 +2564,24 @@ function makePlayer(field: TerrainField, id: number, team: Team, def: AnimalDef,
     sx: 0,
     sz: 0,
     burnCd: 0,
+    evadeAt: -99,
+    climbWay: 0,
+    laserPlan: 0,
+    quietT: 0,
+    showT: 0,
+    cloakWant: 0,
+    liftBy: -1,
+    liftSeat: 0,
+    liftT: 0,
+    liftCd: 0,
+    liftAsk: 0,
+    rushT: 0,
+    chillT: 0,
+    slipT: 0,
+    icy: 0,
+    gunsT: 0,
+    gunsTap: false,
+    flakeT: 0,
     bombCd: 0,
     streak: 0,
     bestStreak: 0,
@@ -2519,9 +2668,17 @@ function makePlayer(field: TerrainField, id: number, team: Team, def: AnimalDef,
     bladeBroken: false,
     bladeMendT: 0,
     coverBy: -1,
-    coverSlot: 0,
+    coverStay: 0,
+    coverRest: 0,
     coverGoT: 0,
     coverGoId: -1,
+    coverSafeT: 0,
+    coverSafeCd: 0,
+    coverAskT: 0,
+    tankT: 0,
+    tankFor: 0,
+    tankRest: 0,
+    tankCall: -1,
     grenadeHitBy: -1,
     grenadeMag: -1,
     reversing: false,
@@ -2653,6 +2810,7 @@ export function setAnimal(p: Player, animalId: string): void {
     p.snipeN = 0;
     p.tiltT = 0;
     p.nukeT = 0;
+    p.quietT = p.showT = p.cloakWant = 0;
     p.alt = Math.max(p.alt, cruiseOf(def, 0));
     p.lockTarget = -1;
     p.lockT = 0;
@@ -2674,6 +2832,7 @@ export function setAnimal(p: Player, animalId: string): void {
     p.swings = p.swingT = p.smashT = 0;
     p.hornCd = 0;
     freshMoto(p);
+    freshSnow(p);
     p.heat = 0;
     p.overheat = 0;
     p.bladeOn = p.guardOn = false;
@@ -2713,6 +2872,10 @@ export interface MatchState {
   > & {
     weather?: WeatherState;
     craters?: Crater[];
+    burns?: BurnLine[];
+    ices?: IcePatch[];
+    flakes?: Flake[];
+    nextSnowId?: number;
     nextCraterId?: number;
     controlFlags?: ControlFlag[];
     towers?: RocketTower[];
@@ -2760,6 +2923,10 @@ export function liveMatchState(m: Match): MatchState {
     brains,
     weather,
     craters,
+    burns,
+    ices,
+    flakes,
+    nextSnowId,
     nextCraterId,
     controlFlags,
     towers,
@@ -2805,6 +2972,10 @@ export function liveMatchState(m: Match): MatchState {
       brains,
       weather,
       craters,
+      burns,
+      ices,
+      flakes,
+      nextSnowId,
       nextCraterId,
       controlFlags,
       towers,
@@ -2862,6 +3033,10 @@ export function restoreMatch(m: Match, raw: unknown): boolean {
     brains,
     weather,
     craters,
+    burns,
+    ices,
+    flakes,
+    nextSnowId,
     nextCraterId,
     controlFlags,
     towers,
@@ -2887,6 +3062,10 @@ export function restoreMatch(m: Match, raw: unknown): boolean {
   if (Array.isArray(brains) && brains.length === 2 && known(brains[0]) && known(brains[1])) m.brains = brains;
   if (weather) m.weather = weather;
   if (Array.isArray(craters)) m.craters = craters;
+  if (Array.isArray(burns)) m.burns = burns;
+  m.ices = Array.isArray(ices) ? ices : [];
+  m.flakes = Array.isArray(flakes) ? flakes : [];
+  if (typeof nextSnowId === "number") m.nextSnowId = nextSnowId;
   if (typeof nextCraterId === "number") m.nextCraterId = nextCraterId;
   if (Array.isArray(controlFlags) && controlFlags.length === m.controlFlags.length) m.controlFlags = controlFlags;
   if (Array.isArray(towers)) m.towers = towers;
@@ -2957,6 +3136,7 @@ export function step(m: Match, human: Input, others?: (p: Player) => Input): voi
   m.smokes.length = 0;
   for (const p of m.players) if (p.smokeT > 0) m.smokes.push(p.smokeX, p.smokeZ);
   walls = m.players.filter((p) => p.bladeOn);
+  gatherLasers(m);
   muster(m);
 
   for (const team of [0, 1] as const) {
@@ -2975,8 +3155,12 @@ export function step(m: Match, human: Input, others?: (p: Player) => Input): voi
     movePlayer(m, p, input);
     if (!p.cpu) trackLead(p);
   }
+  stepLifts(m);
   stepDogfights(m, people, STEP);
   stepFires(m);
+  stepBurns(m);
+  stepIces(m);
+  stepFlakes(m);
   stepMiniFish(m);
   stepHealFlags(m);
   stepHealPickups(m);
@@ -3110,7 +3294,8 @@ function speedFor(m: Match, p: Player): number {
   const revenge = p.revengeBuffT > 0 ? REVENGE_BURST_MULT : 1;
   const carrierSprint = p.carrierSprintT > 0 ? 1.42 : 1;
   const horde = m.mode === "horde" && p.team === 1 ? tune.hordeEnemySpeed : 1;
-  const boost = (p.turboT > 0 ? tune.turboBoost : 1) * (p.starT > 0 ? tune.starBoost : 1) * hop * glideDive * crown * revenge * carrierSprint * horde;
+  const quiet = (cloaked(p) ? STEALTH.cloakPace : 1) * (lifting(m, p) ? LIFT.pace : 1) * snowPace(p);
+  const boost = (p.turboT > 0 ? tune.turboBoost : 1) * (p.starT > 0 ? tune.starBoost : 1) * hop * glideDive * crown * revenge * carrierSprint * horde * quiet;
   if (p.leaping && p.medium !== "water") return tune.leapSpeed * boost;
   if (p.medium === "air" || flies(p.def)) return p.def.airSpeed * boost;
   if (p.medium === "water") {
@@ -3127,9 +3312,10 @@ export function predict(m: Match, p: Player, input: Input): boolean {
   muster(m);
   const kept = m.events.length;
   const fires = m.fires.length;
-  // A Tank Turtle's FIRE stays in: held, it brakes and turns slowly to aim, and the guess has to know. So does a
+  // A Tank Turtle's FIRE stays in: held, it brakes and turns slowly to aim, and the guess has to know. (So does a
+  // Sled Penguin's: held, it sits up from its tuck and slows.) So does a
   // flyer's: held on a rival flyer, it stays on them. And a ship's: held, it coasts to a stop while its gun aims.
-  const fire = p.def.weapon === "sniper" || p.def.ship || flies(p.def) ? input.fire : false;
+  const fire = p.def.weapon === "sniper" || p.def.ship || isSled(p) || flies(p.def) ? input.fire : false;
   movePlayer(m, p, { ...input, throwPressed: false, useItem: false, plant: false, fire, special: false, tower: false, bomb: false }, false);
   let jumped = false;
   for (let i = kept; i < m.events.length; i++) if (m.events[i].kind === "jump") jumped = true;
@@ -3171,6 +3357,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   p.turboT = Math.max(0, p.turboT - STEP);
   p.specialCd = Math.max(0, p.specialCd - STEP);
   p.buffT = Math.max(0, p.buffT - STEP);
+  stepSnowClocks(p);
   p.bashT = Math.max(0, p.bashT - STEP);
   p.morphT = Math.max(0, p.morphT - STEP);
   p.swingT = Math.max(0, p.swingT - STEP);
@@ -3214,6 +3401,19 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   p.netT = p.stun > 0 ? Math.max(0, Math.min(p.stun, p.netT - STEP)) : 0;
   p.tipT = p.stun > 0 ? Math.max(0, Math.min(p.stun, p.tipT - STEP)) : 0;
   p.aimAssist = !!input.aim;
+  p.liftCd = Math.max(0, p.liftCd - STEP);
+  // Up in a Stealth Eagle's talons: it goes where the plane goes (see stepLifts).
+  if (p.liftBy >= 0) {
+    rideTalons(m, p, input, act, stunned);
+    return;
+  }
+  if (p.def.weapon === "gatling") {
+    stepCloak(m, p, input, stunned);
+    if (act) stepTalons(m, p, input, stunned);
+  }
+  // The Stealth Eagle on its bombing run flies dead straight by itself till the last bomb is away.
+  const onRun = raining(p);
+  if (onRun) input = { ...input, dirX: Math.sin(p.heading), dirZ: Math.cos(p.heading), climb: 0, back: false, boost: false, roll: 0, loop: false };
   // The Shark Carrier: a ship under way, or its aircraft on their run off the deck.
   if (stepLaunch(m, p)) return;
   if (p.def.ship) {
@@ -3223,13 +3423,24 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   }
   // On the ground, the ROLL slot is COVER: round behind a teammate's raised blade by itself.
   if (!flies(p.def)) {
-    if (input.roll && !stunned) callCover(p);
+    p.coverSafeCd = Math.max(0, p.coverSafeCd - STEP);
+    p.coverSafeT = Math.max(0, p.coverSafeT - STEP);
+    p.coverAskT = input.roll ? tune.coverAsk : Math.max(0, p.coverAskT - STEP);
+    if (p.coverAskT > 0 && !stunned) {
+      p.coverAskT = 0;
+      callCover(m, p);
+    }
     if (p.coverGoT > 0) input = goToCover(m, p, input, stunned);
+    if (p.coverGoT <= 0) p.coverSafeT = 0;
   }
+  // COVER's slide: straight there, whichever way it was going, and quick.
+  const slide = p.coverGoT > 0 && !stunned && !flies(p.def) ? Math.min(tune.coverSlide, speedFor(m, p) * tune.coverSlideMost) : 0;
   if (p.def.leapForm) {
     stepGuard(m, p, !stunned && !!input.guard);
     if (p.guardOn) input = guardWalk(m, p, input);
   }
+  if (isSled(p)) stepCruise(m, p, input, stunned);
+  stepOnIce(m, p);
 
   // Steering: turn toward the pointed direction, throttle by how far you point. Backing up, the animal turns to face
   // away from the pointed direction and moves that way tail first; with nothing pointed it backs straight up.
@@ -3253,6 +3464,8 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     p.engageT = DOGFIGHT.engageTime;
     p.engageId = hunted.id;
   }
+  // The Stealth Eagle's mini gun marks them but doesn't fly for you: no help onto them, up to them or slowing for them.
+  const helped = p.def.weapon === "gatling" ? undefined : hunted;
   const headed = p.heading;
   if (heli) steerHeli(m, p, input, mag, back);
   else if (sniping) roundFromEdge(p);
@@ -3264,12 +3477,12 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     const stuntTurn = p.rollT > 0 ? 1.8 : p.loopT > 0 ? 1.65 : 1;
     // The Mech Frog, on its feet, plants one and swings round on it when it's to go back the way it came.
     const pivot = p.def.leapForm && !p.leaping && p.onSurface && p.medium !== "water" ? 1 + tune.pivotBoost * clamp((Math.abs(diff) - 1.1) / 0.9, 0, 1) : 1;
-    const maxTurn = p.def.turnRate * control * pivot * stuntTurn * coverBoost * STEP * (flies(p.def) ? 1 : 0.5 + 0.5 * mag) * (scoping ? tune.sniperAimTurn : 1);
+    const maxTurn = p.def.turnRate * control * pivot * stuntTurn * (slide > 0 ? 3 : p.tankT > 0 ? 1.7 : coverBoost) * STEP * (flies(p.def) ? 1 : 0.5 + 0.5 * mag) * (scoping ? tune.sniperAimTurn : 1) * (p.icy === 2 && slide <= 0 ? SLED.slipTurn : 1);
     p.heading = wrapAngle(p.heading + clamp(diff, -maxTurn, maxTurn));
   }
-  if (hunted) {
+  if (helped) {
     const turned = wrapAngle(p.heading - headed);
-    const off = wrapAngle(Math.atan2(hunted.x - p.x, hunted.z - p.z) - p.heading);
+    const off = wrapAngle(Math.atan2(helped.x - p.x, helped.z - p.z) - p.heading);
     if (Math.abs(turned) < 0.004 || turned * off > 0) {
       const help = p.def.turnRate * DOGFIGHT.preySteer * STEP;
       p.heading = wrapAngle(p.heading + clamp(off, -help, help));
@@ -3298,16 +3511,18 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     : back
     ? -speedFor(m, p) * boost * push * (flies(p.def) ? tune.flyReverse : tune.reverseSpeed)
     : speedFor(m, p) * boost * swoop * (p.boostOn ? 1 : flies(p.def) ? tune.flyMinSpeed + (1 - tune.flyMinSpeed) * push : push);
-  if (hunted && !heli && !p.boostOn && Math.cos(wrapAngle(hunted.heading - p.heading)) > 0.5) {
-    const gap = Math.hypot(hunted.x - p.x, hunted.z - p.z) - DOGFIGHT.preyGap;
-    target = Math.min(target, Math.max(p.def.airSpeed * tune.flyMinSpeed, hunted.speed + gap * 1.5));
+  if (helped && !heli && !p.boostOn && Math.cos(wrapAngle(helped.heading - p.heading)) > 0.5) {
+    const gap = Math.hypot(helped.x - p.x, helped.z - p.z) - DOGFIGHT.preyGap;
+    target = Math.min(target, Math.max(p.def.airSpeed * tune.flyMinSpeed, helped.speed + gap * 1.5));
   }
+  if (onRun) target *= STEALTH.rainPace;
+  if (slide > 0) target = slide * mag;
 
   // v0.5 Full stop: crisp quick stop on land, preserving Frost Floe ice slide, flyers' air cruise, and smooth water glide.
   const onIce = m.world.ice && p.medium === "land" && p.onSurface;
   const fullStopping = !flies(p.def) && p.medium === "land" && (mag <= 0.05 || scoping) && !back && (!onIce || scoping);
   if (!heli) {
-    const rate = fullStopping ? tune.accel * 6 : (target > p.speed ? tune.accel : tune.accel * 1.4) * coverBoost;
+    const rate = fullStopping || slide > 0 ? tune.accel * 6 : (target > p.speed ? tune.accel : tune.accel * 1.4) * coverBoost;
     p.speed += clamp(target - p.speed, -rate * STEP, rate * STEP);
     if (fullStopping && Math.abs(p.speed) < 0.6) p.speed = 0;
   }
@@ -3317,16 +3532,23 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   p.kx *= kDecay;
   p.kz *= kDecay;
 
-  const wantX = Math.sin(p.heading) * p.speed;
-  const wantZ = Math.cos(p.heading) * p.speed;
+  const wantX = slide > 0 && mag > 0.05 ? (input.dirX / mag) * p.speed : Math.sin(p.heading) * p.speed;
+  const wantZ = slide > 0 && mag > 0.05 ? (input.dirZ / mag) * p.speed : Math.cos(p.heading) * p.speed;
+  const slips = slipGrip(p);
   if (heli) {
     // A helicopter's path swings round after its nose: attack helicopters grip noticeably tighter.
     const agile = p.def.weapon === "dualmg" ? tune.apacheAgile : 1;
     const grip = 1 - Math.exp(-tune.heliGrip * agile * STEP);
     p.sx += (wantX - p.sx) * grip;
     p.sz += (wantZ - p.sz) * grip;
-  } else if (onIce) {
-    const grip = 1 - Math.exp(-(p.def.iceGrip ?? tune.iceGrip) * STEP);
+  } else if (slide > 0) {
+    // Swept round onto its line over a few steps, rather than snapped onto it. No ice carries it past, the map's or
+    // a rival Sled Penguin's.
+    p.sx += (wantX - p.sx) * 0.35;
+    p.sz += (wantZ - p.sz) * 0.35;
+  } else if (onIce || slips !== null) {
+    const hold = onIce ? (p.def.iceGrip ?? tune.iceGrip) : Infinity;
+    const grip = 1 - Math.exp(-Math.min(hold, slips ?? Infinity) * STEP);
     p.sx += (wantX - p.sx) * grip;
     p.sz += (wantZ - p.sz) * grip;
   } else {
@@ -3358,8 +3580,8 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     vz += m.wind[1] * w;
   }
   // Behind a teammate's raised blade (or nearly): drawn in, and carried along tucked in behind it.
-  if (walls.length && !stunned && !back) {
-    const [cx, cz] = coverDrift(p, input.dirX, input.dirZ, mag);
+  if (walls.length && !stunned && !back && slide <= 0) {
+    const [cx, cz] = coverDrift(m, p, input.dirX, input.dirZ, mag);
     vx += cx;
     vz += cz;
   }
@@ -3409,17 +3631,19 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   const bombEdge = !stunned && (!!input.bomb || (diveDown && !p.diveWasHeld));
   const flyer = flies(p.def);
   if (flyer) {
-    if (act && !stunned && !heli && p.loopT <= 0 && p.rollT <= 0) {
+    if (act && !stunned && !heli && !onRun && p.loopT <= 0 && p.rollT <= 0) {
       if (input.roll && p.rollCd <= 0) {
         p.rollT = tune.rollTime;
         p.rollDir = input.roll < 0 ? -1 : 1;
         p.rollCd = tune.rollCooldown;
         m.events.push({ kind: "stunt", x: p.x, y: p.y, z: p.z, player: p.id, move: "roll", dir: p.rollDir });
+        markEvade(m, p);
         shakeOff(m, p);
       } else if (input.loop && p.loopCd <= 0) {
         p.loopT = tune.loopTime;
         p.loopCd = tune.loopCooldown;
         m.events.push({ kind: "stunt", x: p.x, y: p.y, z: p.z, player: p.id, move: "loop", dir: 1 });
+        markEvade(m, p);
         shakeOff(m, p);
       }
     }
@@ -3428,7 +3652,8 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     if (heli && !stunned && mag > 0.06 && p.alt < tune.flyHeight && climb <= 0) climb = 1;
     // The bomber's turret hangs underneath, so it stays a little above whoever it's on.
     const over = p.def.highFlyer ? 2.4 : 0.3;
-    if (hunted && Math.abs(climb) < 0.25) climb = clamp((hunted.y + over - p.y) / 1.5, -0.5, 0.8);
+    if (helped && Math.abs(climb) < 0.25) climb = clamp((helped.y + over - p.y) / 1.5, -0.5, 0.8);
+    if (heli) heliEvades(m, p, climb);
     fly(m, p, climb);
     if (act) {
       if (p.def.special === "glidedive") {
@@ -3451,8 +3676,8 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
         // The Shark Carrier's aircraft: held, it flies them home.
         stepRecall(m, p, jumpDown);
         if (p.craft === 0) return;
-      } else if (jumpEdge) {
-        // Other flyers (Eagle, Bat) keep their bombs unchanged; the Bat's is a nuke once it has earned one.
+      } else if (jumpEdge && p.def.special !== "rain") {
+        // Any other flyer has a plain bomb; the Bat's is a nuke once it has earned one. (The Eagle's: see stepArms.)
         if (nukeReady(m, p)) startNuke(m, p);
         else dropBomb(m, p);
       }
@@ -3461,6 +3686,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     p.diveWasHeld = diveDown;
     if (act) {
       if (p.def.weapon === "net") stepNet(m, p, !stunned && !!input.fire, !stunned && input.throwPressed, stunned);
+      else if (p.def.weapon === "gatling") stepArms(m, p, input, stunned, jumpEdge);
       else if (p.def.weapon === "minigun") stepMinigun(m, p, !stunned && (!!input.fire || input.throwPressed), clamp(input.climb ?? 0, -1, 1));
       else if (p.def.weapon === "dualmg") stepDualMg(m, p, !stunned && (!!input.fire || input.throwPressed), clamp(input.climb ?? 0, -1, 1));
       else if (p.def.weapon === "rockets") stepRockets(m, p, !stunned && (!!input.fire || input.throwPressed), clamp(input.climb ?? 0, -1, 1));
@@ -3497,8 +3723,9 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   if (isMoto(p)) stepMoto(m, p, !!input.fire || input.throwPressed, !!input.guard, stunned, p.cpu ? (p.skill ?? m.tierSkills[p.team][p.mind.tier]) : undefined);
   if (p.def.closeGun) stepCloseGun(m, p, stunned);
   if (p.def.bigRig) stepRig(m, p, input, stunned);
+  if (isSled(p)) stepSled(m, p, input, stunned);
   // Primary weapon routing
-  if (!flyer && !stunned && !p.diving && p.def.weapon !== "sniper" && p.def.weapon !== "rigguns" && !isMoto(p) && (input.throwPressed || (p.def.weapon === "smg" && input.fire)) && p.throwCd <= 0) {
+  if (!flyer && !stunned && !p.diving && p.def.weapon !== "sniper" && p.def.weapon !== "rigguns" && !isMoto(p) && !isSled(p) && (input.throwPressed || (p.def.weapon === "smg" && input.fire)) && p.throwCd <= 0) {
     if (p.def.weapon === "bash") doMammothBash(m, p);
     else if (p.def.weapon === "sword") swingSword(m, p);
     else if (p.def.weapon === "shotgun") doLionShotgun(m, p);
@@ -3516,12 +3743,13 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     else if (p.def.ability === "aaturret") turretButton(m, p);
     else if (p.def.ability === "flares") deployFlares(m, p);
     else if (p.def.ability === "gunswap") swapGun(m, p);
+    else if (p.def.ability === "snowball") throwSnowball(m, p, input.specialOne);
   }
   // Apache Parrot auto-countermeasure: automatically fires flares & chaff when a missile tries to lock on or chase it.
   if (!stunned && p.def.ability === "flares" && p.specialCd <= 0 && p.flareT <= 0 && threatenedByMissile(m, p)) {
     deployFlares(m, p);
   }
-  if (!stunned && input.useItem && p.item) useItem(m, p);
+  if (!stunned && input.useItem && p.item && !itemWaits(p)) useItem(m, p);
   if (!stunned && input.plant && p.medic) plantRespawn(m, p);
   if (!stunned && input.tower && m.mode === "conquest") deployTower(m, p);
   if (!stunned && input.carrierSprint && p.carrying >= 0 && p.carrierSprintCd <= 0) {
@@ -3564,6 +3792,7 @@ function landJump(m: Match, p: Player, jumpDown: boolean, coyoteMax = 0, held?: 
     }
     p.vy = jumpSpeedOf(p);
     p.onSurface = false;
+    markEvade(m, p);
     // People get the shaped arc; CPUs keep the plain one their jumping is tuned for.
     p.jumpArc = held !== undefined;
     p.jumpCut = held === true;
@@ -3693,7 +3922,10 @@ function fly(m: Match, p: Player, climb: number): void {
   const surf = m.field.surfaceAt(p.x, p.z);
   const skimming = p.def.special === "glidedive" && p.glideDiveT > 0 && m.field.isWater(p.x, p.z) && !m.field.lava;
   // A nuke run takes the bomber up past its usual ceiling (never with a flag, which has to stay in reach).
-  const nuking = p.nukeT > 0 && p.carrying < 0;
+  const run = raining(p);
+  const nuking = p.nukeT > 0 && p.carrying < 0 && !run;
+  // The Stealth Eagle's bombing run: up to where its bombs have room to fall, and level.
+  if (run && p.carrying < 0 && p.alt < STEALTH.rainHeight) p.alt = Math.min(STEALTH.rainHeight, p.alt + STEALTH.rainClimb * STEP);
   const top = p.carrying >= 0 ? tune.flyCarryCeiling : nuking ? tune.nukeHeight : ceilingOf(p.def, tune.flyCeiling);
   const climbing = nuking && p.nukeT > tune.nukeRun - tune.nukeDropAt;
   if (climbing) {
@@ -3707,7 +3939,7 @@ function fly(m: Match, p: Player, climb: number): void {
   else if (climb < -0.05) p.alt += climb * (heli ? tune.heliSink * agile : tune.diveRate * stuntClimb) * STEP;
   // A helicopter that has slowed down over dry ground can sink all the way and land; anything else stops at flyHeight.
   const landable = heli && !m.field.isWater(p.x, p.z) && (p.onSurface || Math.abs(p.speed) < tune.heliLandSpeed);
-  p.alt = clamp(skimming ? tune.flyHeight : p.alt, landable ? 0 : tune.flyHeight, Math.max(tune.flyHeight, top));
+  p.alt = clamp(skimming ? tune.flyHeight : p.alt, landable ? 0 : flyFloor(m, p), Math.max(tune.flyHeight, top));
   // Up and over in a loop: it rises to loopHeight at the top and comes back down to where it started.
   const rise = p.loopT > 0 ? tune.loopHeight * Math.sin(Math.PI * (1 - p.loopT / tune.loopTime)) : 0;
   // Cruising high, the bomber dips by itself over a flag or an item it can take, and climbs back after.
@@ -3757,7 +3989,7 @@ function conquestKillPoints(m: Match, team: Team): number {
 }
 
 /**
- * Kill streaks, assists, +0.5 kill heal, kill celebrations, Conquest kill multiplier, and floating crown leadership.
+ * Kill streaks, assists, +0.5 kill heal, a glad face, Conquest kill multiplier, and floating crown leadership.
  */
 function countStreak(m: Match, p: Player, owner: Player | undefined): void {
   const ended = p.streak;
@@ -3771,7 +4003,7 @@ function countStreak(m: Match, p: Player, owner: Player | undefined): void {
     owner.nukeKills++;
     if (owner.nukeKills >= tune.nukeKills) m.events.push({ kind: "nukeReady", player: owner.id });
   }
-  // Kill restores half a heart and triggers a celebratory trick.
+  // Kill restores half a heart, and it's glad of it.
   owner.hp = Math.min(owner.maxHp, owner.hp + tune.killHeal);
   owner.celebrateT = 0.85;
   // Credit assists to teammates who damaged victim within assistWindow.
@@ -4153,7 +4385,7 @@ function stepGun(m: Match, p: Player, trigger: boolean): void {
     p.heat = p.overheat / tune.gunCool;
     return;
   }
-  const firing = trigger && !p.diving && p.out <= 0;
+  const firing = trigger && !sheltered(p) && p.out <= 0;
   if (!firing) {
     p.heat = Math.max(0, p.heat - STEP / tune.gunCool);
     return;
@@ -4219,7 +4451,7 @@ function stepNet(m: Match, p: Player, held: boolean, tap: boolean, stunned: bool
   if (wasLoading && p.bombCd <= 0) m.events.push({ kind: "bombReady", player: p.id });
   p.heat = 0;
   p.overheat = 0;
-  if (stunned || p.diving || p.out > 0) {
+  if (stunned || sheltered(p) || p.out > 0) {
     p.lockHoldT = 0;
     p.lockTarget = -1;
     p.lockT = 0;
@@ -4332,7 +4564,7 @@ function gunTarget(m: Match, p: Player, speed: number): [number, number, number,
   let bestScore = Infinity;
   m.spatial.forEachNear(m.players, p.x, p.z, reach + 2, (o) => {
     // Skip anyone the confetti would only bounce off.
-    if (o.team === p.team || o.out > 0 || o.diving || o.stun > 0 || protectedFrom(o)) return;
+    if (o.team === p.team || o.out > 0 || sheltered(o) || o.stun > 0 || cloaked(o) || protectedFrom(o)) return;
     const ox = o.x - p.x;
     const oz = o.z - p.z;
     const od = Math.hypot(ox, oz);
@@ -4441,7 +4673,7 @@ function ravenAim(m: Match, p: Player, speed: number): [number, number, number] 
   let best: [number, number, number] | null = null;
   let bestScore = Infinity;
   m.spatial.forEachNear(m.players, p.x, p.z, reach + 2, (o) => {
-    if (o.team === p.team || o.out > 0 || o.diving) return;
+    if (o.team === p.team || o.out > 0 || sheltered(o) || cloaked(o)) return;
     const ox = o.x - p.x;
     const oz = o.z - p.z;
     const od = Math.hypot(ox, oz);
@@ -4538,7 +4770,7 @@ function dualMgAim(m: Match, p: Player, speed: number): [number, number, number]
   let best: [number, number, number] | null = null;
   let bestScore = Infinity;
   m.spatial.forEachNear(m.players, p.x, p.z, reach + 2, (o) => {
-    if (o.team === p.team || o.out > 0 || o.diving) return;
+    if (o.team === p.team || o.out > 0 || sheltered(o) || cloaked(o)) return;
     const ox = o.x - p.x;
     const oz = o.z - p.z;
     const od = Math.hypot(ox, oz);
@@ -4611,7 +4843,7 @@ function shootRocket(m: Match, p: Player, climb: number, side: number): void {
   let bestScore = Infinity;
   const reach = 38;
   for (const o of queryPlayers(m, p.x, p.z, reach)) {
-    if (o.team === p.team || o.out > 0 || o.diving) continue;
+    if (o.team === p.team || o.out > 0 || sheltered(o) || cloaked(o)) continue;
     const ox = o.x - p.x;
     const oz = o.z - p.z;
     const od = Math.hypot(ox, oz);
@@ -4702,7 +4934,7 @@ function stepGroundMissile(m: Match, f: Firecracker): boolean {
     }
   }
   for (const o of queryPlayers(m, f.x, f.z, 2.5)) {
-    if (o.team === f.team || o.out > 0 || o.diving) continue;
+    if (o.team === f.team || o.out > 0 || sheltered(o)) continue;
     const dx = o.x - f.x;
     const dy = o.y + 0.8 - f.y;
     const dz = o.z - f.z;
@@ -4721,7 +4953,7 @@ function groundMissileBlast(m: Match, f: Firecracker, x: number, y: number, z: n
   const r2 = r * r;
   const core2 = tune.groundMissileCore * tune.groundMissileCore;
   for (const p of queryPlayers(m, x, z, r + 2)) {
-    if (p.team === f.team || p.out > 0 || p.stun > 0 || p.diving) continue;
+    if (p.team === f.team || p.out > 0 || p.stun > 0 || sheltered(p)) continue;
     const dx = p.x - x;
     const dz = p.z - z;
     const d2 = dx * dx + dz * dz;
@@ -4746,7 +4978,8 @@ function threatenedByMissile(m: Match, p: Player): boolean {
   }
   for (const o of m.players) {
     if (o.team === p.team || o.out > 0) continue;
-    if (o.lockTarget === p.id && o.lockT >= 0.25) return true;
+    // Not a laser's: flares only beat that at the right moment, and choosing it is up to whoever flies.
+    if (o.lockTarget === p.id && o.lockT >= 0.25 && o.def.ability !== "laser") return true;
   }
   if (m.stryker && m.stryker.active && m.stryker.team !== p.team && m.stryker.phase !== "flipping") {
     const idx = m.stryker.lockIds.indexOf(p.id);
@@ -4761,6 +4994,7 @@ function threatenedByMissile(m: Match, p: Player): boolean {
  */
 function deployFlares(m: Match, p: Player): void {
   p.flareT = tune.flareTime;
+  markEvade(m, p);
   shakeOff(m, p);
   p.specialCd = tune.flareCooldown;
   // Shake off every hostile homing missile / net currently chasing this helicopter and decoy it off-axis.
@@ -4776,7 +5010,7 @@ function deployFlares(m: Match, p: Player): void {
   }
   // Break active locks held by enemy Ravens, Tank Turtle AA turrets, or Heli Axolotls.
   for (const o of m.players) {
-    if (o.team !== p.team && o.lockTarget === p.id) {
+    if (o.team !== p.team && o.lockTarget === p.id && o.def.ability !== "laser") {
       o.lockTarget = -1;
       o.lockT = 0;
     }
@@ -4929,7 +5163,7 @@ export function bellyTarget(m: Match, p: Player): [number, number, number] | nul
     best = [x + vx * t, y, z + vz * t];
   };
   m.spatial.forEachNear(m.players, p.x, p.z, reach + 2, (o) => {
-    if (o.team === p.team || o.out > 0 || o.diving || protectedFrom(o)) return;
+    if (o.team === p.team || o.out > 0 || sheltered(o) || cloaked(o) || protectedFrom(o)) return;
     look(o.x, o.y + 0.9, o.z, o.sx + o.kx, o.sz + o.kz, o.carrying >= 0 ? 0.6 : 1);
   });
   if (m.stryker && m.stryker.active && m.stryker.team !== p.team) look(m.stryker.x, m.stryker.y + 1.6, m.stryker.z, 0, 0, 1.3);
@@ -5028,14 +5262,14 @@ export function snipeSights(m: Match, p: Player, side: number): Player[] {
   const seen: Array<{ o: Player; d: number }> = [];
   const y = p.y + 0.9 + (p.scopeT > 0 ? 0 : tune.snipeRise);
   for (const o of queryPlayers(m, p.x, p.z, tune.snipeRange)) {
-    if (o.team === p.team || o.out > 0 || o.diving) continue;
+    if (o.team === p.team || o.out > 0 || sheltered(o)) continue;
     const d = Math.hypot(o.x - p.x, o.z - p.z);
     if (d < 3 || d > tune.snipeRange) continue;
     const yaw = wrapAngle(Math.atan2(o.x - p.x, o.z - p.z) - p.heading);
     const s = side || (yaw < 0 ? -1 : 1);
     const pitch = Math.atan2(o.y + 0.9 - y, d);
     if (Math.abs(wrapAngle(yaw - (s * Math.PI) / 2)) > tune.snipeArc || pitch < -tune.snipeSteep || pitch > -tune.snipeShallow) continue;
-    if (inSmoke(m, o) || hillBetween(p, o)) continue;
+    if (hidden(m, o) || hillBetween(p, o)) continue;
     seen.push({ o, d });
   }
   return seen.sort((a, b) => a.d - b.d || a.o.id - b.o.id).map((s) => s.o);
@@ -5101,7 +5335,7 @@ function stepShell(m: Match, f: Firecracker): boolean {
       if (hit) {
         const x = ox + (f.x - ox) * hit.t;
         const z = oz + (f.z - oz) * hit.t;
-        wallTakes(m, hit.w, big ? tune.bigShotDamage : tune.snipeDamage, x, f.y, z);
+        wallTakes(m, hit.w, big ? tune.bigShotDamage : tune.snipeDamage, x, f.y, z, f.owner);
         m.events.push({ kind: "boom", x, y: f.y, z, player: f.owner, small: true, reach: big ? tune.bigShotRadius : tune.snipeRadius });
         return false;
       }
@@ -5114,7 +5348,7 @@ function stepShell(m: Match, f: Firecracker): boolean {
     }
     if (!burst) {
       for (const o of queryPlayers(m, f.x, f.z, 3)) {
-        if (o.team === f.team || o.out > 0 || o.diving) continue;
+        if (o.team === f.team || o.out > 0 || sheltered(o)) continue;
         if ((o.x - f.x) ** 2 + (o.y + 0.8 - f.y) ** 2 + (o.z - f.z) ** 2 < 1.5 * 1.5) {
           burst = true;
           break;
@@ -5136,7 +5370,7 @@ function shellBurst(m: Match, f: Firecracker, x: number, y: number, z: number): 
   const hearts = big ? tune.bigShotDamage : tune.snipeDamage;
   m.events.push({ kind: "boom", x, y, z, player: f.owner, small: true, reach: r });
   for (const p of queryPlayers(m, x, z, r + 2)) {
-    if (p.team === f.team || p.out > 0 || p.diving) continue;
+    if (p.team === f.team || p.out > 0 || sheltered(p)) continue;
     const dx = p.x - x;
     const dz = p.z - z;
     if (dx * dx + dz * dz < r * r && Math.abs(p.y + 0.8 - y) < r + 0.8) pop(m, p, f.owner, dx || f.vx, dz || f.vz, big ? 1.5 : 1, hearts);
@@ -5202,7 +5436,7 @@ function nukeBlast(m: Match, f: Firecracker, surf: number): void {
   nukeGoingOff = true;
   // A copy: a knockout can change who's where.
   for (const p of [...queryPlayers(m, f.x, f.z, r + 2)]) {
-    if (p.team === f.team || p.out > 0 || p.diving) continue;
+    if (p.team === f.team || p.out > 0 || sheltered(p)) continue;
     const dx = p.x - f.x;
     const dz = p.z - f.z;
     const d2 = dx * dx + dz * dz;
@@ -5257,6 +5491,7 @@ function stepTurtle(m: Match, p: Player, input: Input, stunned: boolean): void {
   }
   if (!stunned && input.bomb && p.bombCd <= 0) {
     p.bombCd = tune.smokeReload;
+    markEvade(m, p);
     p.smokeT = tune.smokeTime;
     p.smokeX = p.x;
     p.smokeZ = p.z;
@@ -5319,13 +5554,13 @@ export function sniperTarget(m: Match, p: Player): { target: Player; x: number; 
   // It finds its mark best after a steady aim (tune.sniperSteady), and a CPU's own aim does more of the work.
   let bestOff = sniperCone(p);
   for (const o of queryPlayers(m, p.x, p.z, tune.sniperRange)) {
-    if (o.team === p.team || o.out > 0 || o.diving) continue;
+    if (o.team === p.team || o.out > 0 || sheltered(o)) continue;
     const ox = o.x - p.x;
     const oz = o.z - p.z;
     const od = Math.hypot(ox, oz);
     if (od > tune.sniperRange || od < 1) continue;
     const off = sniperOff(p, mx, my, mz, o.x, o.y + 0.9, o.z);
-    if (off >= bestOff || inSmoke(m, o)) continue;
+    if (off >= bestOff || hidden(m, o)) continue;
     bestOff = off;
     const t = Math.hypot(o.x - mx, o.y + 0.9 - my, o.z - mz) / tune.sniperSpeed;
     best = { target: o, x: o.x + (o.sx + o.kx) * t, y: o.y + 0.9 + (o.onSurface ? 0 : o.vy * t), z: o.z + (o.sz + o.kz) * t };
@@ -5457,11 +5692,11 @@ export function closeGunTarget(m: Match, p: Player): Player | undefined {
   let best: Player | undefined;
   let bestScore = Infinity;
   for (const o of queryPlayers(m, p.x, p.z, range + 2)) {
-    if (o.team === p.team || o.out > 0 || o.diving) continue;
+    if (o.team === p.team || o.out > 0 || sheltered(o)) continue;
     const dy = o.y - p.y;
     if (dy < -tune.closeGunDown || dy > tune.closeGunUp) continue;
     const d = Math.hypot(o.x - p.x, o.z - p.z);
-    if (d > range || inSmoke(m, o)) continue;
+    if (d > range || hidden(m, o)) continue;
     if (tune.closeGunArc < Math.PI && Math.abs(wrapAngle(Math.atan2(o.x - p.x, o.z - p.z) - p.heading)) > tune.closeGunArc) continue;
     const score = d * (o.carrying >= 0 ? 0.5 : 1) * (o.id === p.closeTarget ? 0.7 : 1);
     if (score < bestScore) {
@@ -5499,11 +5734,11 @@ function raiseTurret(m: Match, p: Player): void {
 
 /** Can the anti-air turret on `p` see `o` to lock on to it: an enemy in the air, in reach and not in smoke? */
 function airTarget(m: Match, p: Player, o: Player, range: number): boolean {
-  if (o.team === p.team || o.out > 0 || o.diving || evading(o)) return false;
+  if (o.team === p.team || o.out > 0 || sheltered(o) || evading(o)) return false;
   if (o.medium !== "air" && !flies(o.def)) return false;
   const dx = o.x - p.x;
   const dz = o.z - p.z;
-  return dx * dx + dz * dz <= range * range && !inSmoke(m, o);
+  return dx * dx + dz * dz <= range * range && !hidden(m, o);
 }
 
 /**
@@ -5632,7 +5867,7 @@ export function evading(p: Player): boolean {
 
 /** Can the Jet Raven `p` keep (or take) a lock on `o`, within `cone` radians of its nose? */
 function lockable(m: Match, p: Player, o: Player, cone: number, range: number): boolean {
-  if (o.team === p.team || o.out > 0 || o.diving || inSmoke(m, o) || evading(o) || lostTrack(p, o.id)) return false;
+  if (o.team === p.team || o.out > 0 || sheltered(o) || hidden(m, o) || evading(o) || unseen(p, o)) return false;
   const ox = o.x - p.x;
   const oz = o.z - p.z;
   if (ox * ox + oz * oz > range * range) return false;
@@ -5726,7 +5961,7 @@ function fireJetMissile(m: Match, p: Player, target: number, pitch: number): voi
 function stepJetMissile(m: Match, f: Firecracker): boolean {
   const t = f.homing !== undefined && f.homing >= 0 ? m.players[f.homing] : undefined;
   // Smoke (or a knock out, a dive, a barrel roll or a loop) shakes it off: it flies on straight.
-  if (t && (t.out > 0 || t.diving || inSmoke(m, t) || evading(t))) {
+  if (t && (t.out > 0 || sheltered(t) || hidden(m, t) || evading(t))) {
     if (evading(t)) f.dodged = t.id;
     f.homing = -2;
   }
@@ -5786,7 +6021,7 @@ function stepJetMissile(m: Match, f: Firecracker): boolean {
     }
   }
   for (const o of queryPlayers(m, f.x, f.z, 3)) {
-    if (o.team === f.team || o.out > 0 || o.diving) continue;
+    if (o.team === f.team || o.out > 0 || sheltered(o)) continue;
     const dx = o.x - f.x;
     const dy = o.y + 0.8 - f.y;
     const dz = o.z - f.z;
@@ -5803,7 +6038,7 @@ function jetBlast(m: Match, f: Firecracker, x: number, y: number, z: number): vo
   m.events.push({ kind: "boom", x, y, z, player: f.owner });
   const r = tune.jetMissileRadius;
   for (const p of queryPlayers(m, x, z, r + 2)) {
-    if (p.team === f.team || p.out > 0 || (p.stun > 0 && !f.salvo) || p.diving) continue;
+    if (p.team === f.team || p.out > 0 || (p.stun > 0 && !f.salvo) || sheltered(p)) continue;
     const dx = p.x - x;
     const dz = p.z - z;
     const d2 = dx * dx + dz * dz;
@@ -5933,7 +6168,7 @@ function stepCraters(m: Match): void {
     if (!c.item) continue;
     const nearby = queryPlayers(m, c.x, c.z, c.r + 1.5);
     for (const p of nearby) {
-      if (p.out > 0 || p.stun > 0 || p.item) continue;
+      if (p.out > 0 || p.stun > 0 || p.item || p.liftBy >= 0) continue;
       const dx = p.x - c.x;
       const dz = p.z - c.z;
       if (dx * dx + dz * dz > (c.r + 0.6) ** 2 || Math.abs(p.y - c.y) > 3) continue;
@@ -5950,6 +6185,7 @@ function stepDive(m: Match, p: Player, want: boolean): void {
   const can = p.def.dive && p.diveCd <= 0 && p.breath > 0;
   if (want && can && !p.diving) {
     p.diving = true;
+    markEvade(m, p);
     m.events.push({ kind: "dive", x: p.x, z: p.z, player: p.id });
   } else if (p.diving && !(want && can)) {
     p.diving = false;
@@ -5984,7 +6220,7 @@ function doMammothBash(m: Match, p: Player): void {
   m.events.push({ kind: "bash", x: bx, y: p.y + 0.9, z: bz, player: p.id });
   const nearby = queryPlayers(m, bx, bz, tune.bashRange + 2);
   for (const o of nearby) {
-    if (o.team === p.team || o.out > 0 || o.diving) continue;
+    if (o.team === p.team || o.out > 0 || sheltered(o)) continue;
     const dx = o.x - p.x;
     const dz = o.z - p.z;
     const d = Math.hypot(dx, dz);
@@ -6015,7 +6251,7 @@ export function inFront(m: Match, p: Player, reach: number, cone: number): Playe
   const fx = Math.sin(p.heading);
   const fz = Math.cos(p.heading);
   return queryPlayers(m, p.x, p.z, reach + 1).filter((o) => {
-    if (o.team === p.team || o.out > 0 || o.diving) return false;
+    if (o.team === p.team || o.out > 0 || sheltered(o)) return false;
     const dx = o.x - p.x;
     const dz = o.z - p.z;
     const d = Math.hypot(dx, dz);
@@ -6178,7 +6414,7 @@ export function grenadeAim(m: Match, p: Player): [number, number, number] {
   let best: Player | undefined;
   let bestD = tune.grenadeRange;
   for (const o of queryPlayers(m, p.x, p.z, tune.grenadeRange + 1)) {
-    if (o.team === p.team || o.out > 0 || o.diving || inSmoke(m, o)) continue;
+    if (o.team === p.team || o.out > 0 || sheltered(o) || hidden(m, o)) continue;
     // Flyers up high are out of reach of a lob.
     if (o.y - p.y > 4) continue;
     const dx = o.x - p.x;
@@ -6277,7 +6513,7 @@ const GRENADE_UP = 0.15;
 /** A grenade in flight that has hit a rival on the way down (or on the way up close by). */
 function grenadeStrikes(m: Match, f: Firecracker): boolean {
   for (const o of queryPlayers(m, f.x, f.z, 2)) {
-    if (o.team === f.team || o.out > 0 || o.diving) continue;
+    if (o.team === f.team || o.out > 0 || sheltered(o)) continue;
     if (Math.abs(o.x - f.x) < 0.9 && Math.abs(o.z - f.z) < 0.9 && f.y > o.y - 0.2 && f.y < o.y + 1.8) return true;
   }
   return false;
@@ -6316,7 +6552,7 @@ function doLionShotgun(m: Match, p: Player): void {
   }
   const nearby = queryPlayers(m, p.x + fx * 10, p.z + fz * 10, tune.shotgunFar + 2);
   for (const o of nearby) {
-    if (o.team === p.team || o.out > 0 || o.diving) continue;
+    if (o.team === p.team || o.out > 0 || sheltered(o)) continue;
     const dx = o.x - p.x;
     const dz = o.z - p.z;
     const d = Math.hypot(dx, dz);
@@ -6346,7 +6582,7 @@ function doLionRoar(m: Match, p: Player): void {
     const d = Math.hypot(o.x - p.x, o.z - p.z);
     if (o.team === p.team) {
       if (d <= tune.roarBuffRange) o.buffT = Math.max(o.buffT, tune.roarBuffTime);
-    } else if (!o.diving && !protectedFrom(o) && d <= tune.roarStunRange && !walledOff(m, o, p.x, p.y, p.z, tune.bladeStunCost) && !guardTakes(m, o)) {
+    } else if (!sheltered(o) && !protectedFrom(o) && d <= tune.roarStunRange && !walledOff(m, o, p.x, p.y, p.z, tune.bladeStunCost, p.id) && !guardTakes(m, o)) {
       o.stun = Math.max(o.stun, tune.roarStunTime);
       o.speed *= 0.3;
     }
@@ -6363,7 +6599,7 @@ function startSmgBurst(m: Match, p: Player): void {
 }
 
 function stepSmgBurst(m: Match, p: Player): void {
-  if (p.stun > 0 || p.diving || p.out > 0) {
+  if (p.stun > 0 || sheltered(p) || p.out > 0) {
     p.smgBurst = 0;
     return;
   }
@@ -6425,7 +6661,7 @@ export function aimTarget(m: Match, p: Player): { target: Player; heading: numbe
   let best: { target: Player; heading: number } | null = null;
   let bestScore = Infinity;
   for (const o of queryPlayers(m, p.x, p.z, tune.aimRange)) {
-    if (o.team === p.team || o.out > 0 || o.diving || o.id === p.id) continue;
+    if (o.team === p.team || o.out > 0 || sheltered(o) || cloaked(o) || o.id === p.id) continue;
     const d = Math.hypot(o.x - p.x, o.z - p.z);
     if (d > tune.aimRange || d < 0.5 || Math.abs(o.y - p.y) > 5) continue;
     // Lead: where they'll be when the throw arrives.
@@ -6527,6 +6763,10 @@ function stepFires(m: Match): void {
       if (stepRigRocket(m, f)) keep.push(f);
       continue;
     }
+    if (f.style === "snowball") {
+      if (stepSnowball(m, f)) keep.push(f);
+      continue;
+    }
     if (!f.skidding) {
       if (!f.confetti) f.vy -= tune.gravity * STEP;
       f.y += f.vy * STEP;
@@ -6538,7 +6778,7 @@ function stepFires(m: Match): void {
       const hit = wallAcross(f.team === 0 ? 1 : 0, f.x - f.vx * STEP, f.y, f.z - f.vz * STEP, f.x, f.y, f.z);
       if (hit) {
         const wallDmg = f.damage ?? (f.confetti ? 1 / tune.confettiStings : 1);
-        wallTakes(m, hit.w, wallDmg, f.x - f.vx * STEP * (1 - hit.t), f.y, f.z - f.vz * STEP * (1 - hit.t));
+        wallTakes(m, hit.w, wallDmg, f.x - f.vx * STEP * (1 - hit.t), f.y, f.z - f.vz * STEP * (1 - hit.t), f.owner);
         continue;
       }
     }
@@ -6550,7 +6790,7 @@ function stepFires(m: Match): void {
         if (hit) {
           const hx = f.x - f.vx * STEP * (1 - hit.t);
           const hz = f.z - f.vz * STEP * (1 - hit.t);
-          wallTakes(m, hit.w, tune.grenadeCoreDamage, hx, f.y, hz);
+          wallTakes(m, hit.w, tune.grenadeCoreDamage, hx, f.y, hz, f.owner);
           m.events.push({ kind: "boom", x: hx, y: f.y, z: hz, player: f.owner, small: true });
           continue;
         }
@@ -6630,7 +6870,7 @@ function stepFires(m: Match): void {
     let hit = false;
     const nearby = queryPlayers(m, f.x, f.z, tune.hitRadius + 1.5);
     for (const p of nearby) {
-      if (p.team === f.team || p.out > 0 || p.stun > 0 || p.diving) continue;
+      if (p.team === f.team || p.out > 0 || p.stun > 0 || sheltered(p)) continue;
       const dx = p.x - f.x;
       const dz = p.z - f.z;
       const dy = p.y + 0.7 - f.y;
@@ -6667,7 +6907,7 @@ function steerMissile(m: Match, f: Firecracker): void {
     f.homing = -2;
     return;
   }
-  if (!t || t.out > 0 || t.stun > 0 || t.diving || inSmoke(m, t)) {
+  if (!t || t.out > 0 || t.stun > 0 || sheltered(t) || hidden(m, t)) {
     t = missileTarget(m, f.team, f.x, f.z, Math.atan2(f.vx, f.vz), [], f.maxRange ?? 45);
     f.homing = t ? t.id : -2;
   }
@@ -6686,9 +6926,9 @@ function missileTarget(m: Match, team: Team, x: number, z: number, heading: numb
   let bestScore = Infinity;
   const pool = queryPlayers(m, x, z, range + 4);
   for (const o of pool) {
-    if (o.team === team || o.out > 0 || o.stun > 0 || o.diving || evading(o) || skip.includes(o.id)) continue;
+    if (o.team === team || o.out > 0 || o.stun > 0 || sheltered(o) || evading(o) || skip.includes(o.id)) continue;
     const d = Math.hypot(o.x - x, o.z - z);
-    if (d > range || inSmoke(m, o)) continue;
+    if (d > range || hidden(m, o)) continue;
     const ahead = Math.cos(wrapAngle(Math.atan2(o.x - x, o.z - z) - heading));
     const score = d * (1.6 - ahead * 0.6) * (o.carrying >= 0 ? 0.4 : 1);
     if (score < bestScore) {
@@ -6705,7 +6945,7 @@ function explode(m: Match, f: Firecracker, surf: number): void {
     m.events.push({ kind: "healBombBoom", x: f.x, y: surf, z: f.z, player: f.owner });
     const nearby = queryPlayers(m, f.x, f.z, tune.bombRadius + 2);
     for (const p of nearby) {
-      if (p.team === f.team || p.out > 0 || p.stun > 0 || p.diving) continue;
+      if (p.team === f.team || p.out > 0 || p.stun > 0 || sheltered(p)) continue;
       const dx = p.x - f.x;
       const dz = p.z - f.z;
       const d2 = dx * dx + dz * dz;
@@ -6739,7 +6979,7 @@ function explode(m: Match, f: Firecracker, surf: number): void {
     m.events.push({ kind: "boom", x: f.x, y: surf, z: f.z, player: f.owner, small: true });
     const r = tune.grenadeRadius;
     for (const p of queryPlayers(m, f.x, f.z, r + 2)) {
-      if (p.team === f.team || p.out > 0 || p.stun > 0 || p.diving) continue;
+      if (p.team === f.team || p.out > 0 || p.stun > 0 || sheltered(p)) continue;
       // Already caught by another of this volley.
       if (f.volley !== undefined && p.grenadeHitBy === f.volley) continue;
       const dx = p.x - f.x;
@@ -6758,13 +6998,14 @@ function explode(m: Match, f: Firecracker, surf: number): void {
     damageStrykerAt(m, f.x, f.z, r + 0.5, f.team, tune.grenadeCoreDamage, f.owner);
     return;
   }
+  if (f.style === "rain") return rainBlast(m, f, surf);
   if (f.style === "bomblet") return burstBomblet(m, f, surf);
   if (f.style === "mortar") {
     // The Shark Carrier's shell: the widest burst there is, short of a nuke.
     const r = FLEET.gunRadius;
     m.events.push({ kind: "boom", x: f.x, y: surf, z: f.z, player: f.owner, reach: r });
     for (const p of queryPlayers(m, f.x, f.z, r + 2)) {
-      if (p.team === f.team || p.out > 0 || p.stun > 0 || p.diving) continue;
+      if (p.team === f.team || p.out > 0 || p.stun > 0 || sheltered(p)) continue;
       const dx = p.x - f.x;
       const dz = p.z - f.z;
       const d2 = dx * dx + dz * dz;
@@ -6783,7 +7024,7 @@ function explode(m: Match, f: Firecracker, surf: number): void {
   m.events.push({ kind: "boom", x: f.x, y: surf, z: f.z, player: f.owner });
   const nearby = queryPlayers(m, f.x, f.z, tune.bombRadius + 2);
   for (const p of nearby) {
-    if (p.team === f.team || p.out > 0 || p.stun > 0 || p.diving) continue;
+    if (p.team === f.team || p.out > 0 || p.stun > 0 || sheltered(p)) continue;
     const dx = p.x - f.x;
     const dz = p.z - f.z;
     const d2 = dx * dx + dz * dz;
@@ -6800,7 +7041,7 @@ function explode(m: Match, f: Firecracker, surf: number): void {
 /** Locked-on confetti or capture net bends toward its target's chest, enough to follow a dodge or slope but not turn round. */
 function seekConfetti(m: Match, f: Firecracker, rate = tune.confettiSeek): void {
   const o = m.players[f.seek!];
-  if (!o || o.out > 0 || o.diving) return;
+  if (!o || o.out > 0 || sheltered(o)) return;
   const dx = o.x - f.x;
   const dy = o.y + 0.9 - f.y;
   const dz = o.z - f.z;
@@ -6820,7 +7061,7 @@ function seekConfetti(m: Match, f: Firecracker, rate = tune.confettiSeek): void 
 /** Fly a helicopter capture net one step: locked nets home in 3D (shaken by smoke/dive/roll/loop); unlocked nets arc gently. */
 function stepNetProjectile(m: Match, f: Firecracker): boolean {
   const t = f.homing !== undefined && f.homing >= 0 ? m.players[f.homing] : undefined;
-  if (t && (t.out > 0 || t.diving || inSmoke(m, t) || evading(t))) {
+  if (t && (t.out > 0 || sheltered(t) || hidden(m, t) || evading(t))) {
     if (evading(t)) f.dodged = t.id;
     f.homing = -2;
   } else if (t) {
@@ -6863,7 +7104,7 @@ function stepNetProjectile(m: Match, f: Firecracker): boolean {
   if (walls.length) {
     const hit = wallAcross(f.team === 0 ? 1 : 0, px, py, pz, f.x, f.y, f.z);
     if (hit) {
-      wallTakes(m, hit.w, tune.bladeStunCost, px + (f.x - px) * hit.t, py + (f.y - py) * hit.t, pz + (f.z - pz) * hit.t);
+      wallTakes(m, hit.w, tune.bladeStunCost, px + (f.x - px) * hit.t, py + (f.y - py) * hit.t, pz + (f.z - pz) * hit.t, f.owner);
       return false;
     }
   }
@@ -6886,7 +7127,7 @@ function catchNet(m: Match, f: Firecracker): boolean {
   const nearby = queryPlayers(m, f.x, f.z, tune.netRadius + 1.5);
   for (const p of nearby) {
     // (No net is big enough for a ship.)
-    if (p.team === f.team || p.out > 0 || p.diving || p.rollT > 0 || p.def.ship) continue;
+    if (p.team === f.team || p.out > 0 || sheltered(p) || p.rollT > 0 || p.def.ship) continue;
     const dx = p.x - f.x;
     const dz = p.z - f.z;
     if (dx * dx + dz * dz > tune.netRadius * tune.netRadius || Math.abs(f.y - (p.y + 0.9)) > 2.4) continue;
@@ -6894,7 +7135,7 @@ function catchNet(m: Match, f: Firecracker): boolean {
       m.events.push({ kind: "block", x: p.x, y: p.y + 0.8, z: p.z, player: p.id });
       return true;
     }
-    if (owner && walledOff(m, p, owner.x, owner.y, owner.z, tune.bladeStunCost)) return true;
+    if (owner && walledOff(m, p, owner.x, owner.y, owner.z, tune.bladeStunCost, owner.id)) return true;
     if (guardTakes(m, p)) return true;
     p.stun = Math.max(p.stun, tune.netStun);
     p.netT = Math.max(p.netT, tune.netStun);
@@ -6937,7 +7178,7 @@ function stingAny(m: Match, f: Firecracker): boolean {
   const rapid = heavy || dualMg || smg;
   const reach = heavy ? tune.closeGunHit : dualMg ? 1.15 : tune.confettiReach;
   for (const p of nearby) {
-    if (p.team === f.team || p.out > 0 || p.diving || p.rollT > 0) continue;
+    if (p.team === f.team || p.out > 0 || sheltered(p) || p.rollT > 0) continue;
     const dx = p.x - f.x;
     const dz = p.z - f.z;
     if (dx * dx + dz * dz > reach * reach || f.y < p.y - (heavy ? 0.4 : 1) || f.y > p.y + (heavy ? 2 : 2.4)) continue;
@@ -6948,25 +7189,31 @@ function stingAny(m: Match, f: Firecracker): boolean {
       pop(m, p, f.owner, f.vx, f.vz, smg ? 0.45 : rapid ? 0.35 : 0.7, f.damage, !rapid);
       return true;
     }
-    m.events.push({ kind: "sting", x: f.x, y: f.y, z: f.z, player: p.id, by: f.owner });
-    if (eagleStings(m, m.players[f.owner], p)) {
-      pop(m, p, f.owner, f.vx, f.vz, 1, DOGFIGHT.eagleSting, false);
-      return true;
-    }
     p.stings++;
     p.stingT = 2;
-    if (p.stings >= tune.confettiStings) {
+    rouse(p);
+    m.events.push({ kind: "sting", x: f.x, y: f.y, z: f.z, player: p.id, by: f.owner });
+    const bomber = gatlingOnBomber(m, f.owner, p);
+    if (p.stings >= (bomber ? STEALTH.gunBomberRounds : tune.confettiStings)) {
       p.stings = 0;
-      pop(m, p, f.owner, f.vx, f.vz);
+      const hearts = bomber ? 1 : stingHearts(m, f.owner);
+      if (m.players[f.owner]?.def.weapon === "gatling") pop(m, p, f.owner, f.vx, f.vz, 0.35, hearts, false);
+      else pop(m, p, f.owner, f.vx, f.vz);
     }
     return true;
   }
   return false;
 }
 
-/** Whether `by`'s confetti hurts `p` more than it does anyone else: a CPU Eagle's on a person's bomber, on Medium and Hard. */
-function eagleStings(m: Match, by: Player | undefined, p: Player): boolean {
-  return !!by && by.cpu && by.def.id === "eagle" && !p.cpu && p.def.weapon === "belly" && m.difficulty !== "easy";
+/** What it costs (hearts) when enough stings from `by`'s gun have added up: a heart, or less from the Stealth Eagle's mini gun. */
+export function stingHearts(m: Match, by: number): number {
+  return m.players[by]?.def.weapon === "gatling" ? STEALTH.gunHearts : 1;
+}
+
+/** Whether `by`'s mini gun is on a person's bomber, `p`, with a CPU flying it, on Medium or Hard (see gunBomberRounds). */
+function gatlingOnBomber(m: Match, by: number, p: Player): boolean {
+  const o = m.players[by];
+  return !!o && o.cpu && o.def.weapon === "gatling" && !p.cpu && p.def.weapon === "belly" && m.difficulty !== "easy";
 }
 
 export function protectedFrom(p: Player): boolean {
@@ -7011,6 +7258,11 @@ function mendWall(p: Player): void {
 /** Raised blades this step, read once at its start (see step). */
 let walls: Player[] = [];
 
+/** Whether `w`'s wall is standing. The hit that breaks it goes no further: it still stands for the rest of that step. */
+function wallUp(w: Player): boolean {
+  return w.out <= 0 && (w.bladeOn || (w.bladeBroken && w.bladeMendT >= tune.bladeRegen));
+}
+
 /**
  * Where along the path from (ax, az) to (bx, bz) it meets `w`'s blade wall, 0 to 1, or -1 if it doesn't (or comes
  * from behind it: a wall only stops what comes at its front).
@@ -7036,7 +7288,7 @@ function wallCross(w: Player, ax: number, az: number, bx: number, bz: number): n
  */
 function wallAcross(team: Team, ax: number, ay: number, az: number, bx: number, by: number, bz: number): { w: Player; t: number } | null {
   for (const w of walls) {
-    if (w.team !== team || !w.bladeOn || w.out > 0) continue;
+    if (w.team !== team || !wallUp(w)) continue;
     const top = w.y + tune.bladeTall;
     if (by > top + 0.4 || ay > top + 2.5) continue;
     const t = wallCross(w, ax, az, bx, bz);
@@ -7077,7 +7329,7 @@ function inCoverPatch(ahead: number, side: number): boolean {
 function coverIn(list: readonly Player[], p: Player): Player | null {
   if (p.out > 0 || flies(p.def)) return null;
   for (const w of list) {
-    if (w === p || w.team !== p.team || !w.bladeOn || w.out > 0) continue;
+    if (w === p || w.team !== p.team || !wallUp(w)) continue;
     // Up on something over the wall's top, it's not behind it.
     if (p.y > w.y + tune.bladeTall + 0.5) continue;
     const [a, s] = wallLocal(w, p.x, p.z);
@@ -7086,9 +7338,72 @@ function coverIn(list: readonly Player[], p: Player): Player | null {
   return null;
 }
 
+/**
+ * The places to tuck in behind a raised blade: out from the wall's line (negative behind it) and along it. One either
+ * side of the dozer, clear of its tracks and with the wall reaching out past them, then two in behind the dozer itself.
+ */
+export const COVER_SPOTS: ReadonlyArray<readonly [number, number]> = [
+  [-2.7, -2.3],
+  [-2.7, 2.3],
+  [-5.7, -1.2],
+  [-5.7, 1.2],
+];
+
+/** Whether `o` is behind `w`'s raised blade, or on its way there. */
+function takingCover(w: Player, o: Player): boolean {
+  if (o === w || o.team !== w.team || o.out > 0 || flies(o.def)) return false;
+  if ((o.coverGoT > 0 && o.coverGoId === w.id) || (o.cpu && o.coverBy === w.id)) return true;
+  const [a, s] = wallLocal(w, o.x, o.z);
+  return inCoverPatch(a, s);
+}
+
+/**
+ * Which of COVER_SPOTS behind `w`'s blade is `p`'s: the nearest one nobody else has, people first, then by number. So
+ * two never head for the same one, and whoever's already tucked in stays put. -1 if they're all taken.
+ */
+function coverSpot(m: Match, w: Player, p: Player): number {
+  const rank = (o: Player) => (o.cpu ? 1e6 : 0) + o.id;
+  let used = 0;
+  const pick = (o: Player): number => {
+    const [a, s] = wallLocal(w, o.x, o.z);
+    let best = -1;
+    let bestD = Infinity;
+    for (let i = 0; i < COVER_SPOTS.length; i++) {
+      if (used & (1 << i)) continue;
+      const d = Math.hypot(a - COVER_SPOTS[i][0], s - COVER_SPOTS[i][1]);
+      if (d < bestD) [best, bestD] = [i, d];
+    }
+    return best;
+  };
+  let last = -1;
+  const mine = rank(p);
+  // Those before it take their pick first, in order.
+  for (let n = 0; n < COVER_SPOTS.length; n++) {
+    let next: Player | null = null;
+    for (const o of m.players) {
+      const r = rank(o);
+      if (o === p || r <= last || r >= mine || (next && r >= rank(next)) || !takingCover(w, o)) continue;
+      next = o;
+    }
+    if (!next) break;
+    const i = pick(next);
+    if (i >= 0) used |= 1 << i;
+    last = rank(next);
+  }
+  return pick(p);
+}
+
 /** The teammate Mammoth whose raised blade `p` is taking cover behind, if any (for the HUD and the views). */
 export function coverOf(m: Match, p: Player): Player | null {
   return coverIn(m.players, p);
+}
+
+/** How many teammates are in cover behind `w`'s raised blade (for its driver's HUD). */
+export function coveredBy(m: Match, w: Player): number {
+  if (!w.def.blade || !w.bladeOn || w.out > 0) return 0;
+  let n = 0;
+  for (const o of m.players) if (o !== w && o.team === w.team && coverIn([w], o)) n++;
+  return n;
 }
 
 /**
@@ -7106,8 +7421,8 @@ function coverFaces(w: Player, ax: number, ay: number, az: number): boolean {
  * dozer and tucks in behind the blade (clear of the dozer itself); a person steering at the cover, or letting go,
  * close by it is drawn in. `dirX`, `dirZ` and `mag` are its stick.
  */
-function coverDrift(p: Player, dirX: number, dirZ: number, mag: number): [number, number] {
-  if (!walls.length || p.out > 0 || flies(p.def) || p.def.blade || p.diving) return NO_DRIFT;
+function coverDrift(m: Match, p: Player, dirX: number, dirZ: number, mag: number): [number, number] {
+  if (!walls.length || p.out > 0 || flies(p.def) || p.def.blade || sheltered(p)) return NO_DRIFT;
   let best: Player | null = null;
   let bestGap = Infinity;
   let bestA = 0;
@@ -7126,11 +7441,9 @@ function coverDrift(p: Player, dirX: number, dirZ: number, mag: number): [number
   }
   if (!best) return NO_DRIFT;
   if (bestGap > 0 && (p.cpu || bestGap > tune.coverReach)) return NO_DRIFT;
-  // Where to tuck in: just behind the blade, out beside the dozer's body (or right behind the dozer, if it's there).
-  const tuckA = clamp(bestA, -3.2, -0.7);
-  const behindDozer = tuckA < -tune.bladeAhead - 1.4;
-  const tuckS = behindDozer ? clamp(bestS, -COVER_HALF + 0.8, COVER_HALF - 0.8) : (Math.sign(bestS) || 1) * clamp(Math.abs(bestS), 1.8, COVER_HALF - 0.8);
-  const [tx, tz] = wallSpot(best, tuckA, tuckS);
+  // Where to tuck in: its own spot of the four, or where it is if they're full.
+  const spot = coverSpot(m, best, p);
+  const [tx, tz] = spot >= 0 ? wallSpot(best, COVER_SPOTS[spot][0], COVER_SPOTS[spot][1]) : wallSpot(best, clamp(bestA, 0.8 - tune.coverDeep, -0.7), clamp(bestS, 0.8 - COVER_HALF, COVER_HALF - 0.8));
   const rx = tx - p.x;
   const rz = tz - p.z;
   const rl = Math.hypot(rx, rz);
@@ -7145,62 +7458,103 @@ function coverDrift(p: Player, dirX: number, dirZ: number, mag: number): [number
   }
   // In it, pushing hard: it goes where it's steered.
   if (mag >= 0.5) return NO_DRIFT;
-  // In it: carried along with the dozer, and eased into its tucked-in spot.
-  const ease = Math.min(2, rl * 2.5) / Math.max(rl, 1e-6);
+  // In it: carried along with the dozer, and eased into its tucked-in spot (quick enough to swing round with the wall).
+  const ease = Math.min(5, rl * 4) / Math.max(rl, 1e-6);
   drift[0] = best.sx + rx * ease;
   drift[1] = best.sz + rz * ease;
   return drift;
 }
 const NO_DRIFT: [number, number] = [0, 0];
 
-/** The teammate's raised blade COVER takes `p` behind: the nearest within tune.coverCall, if any. */
-export function coverCallFor(list: readonly Player[], p: Player): Player | null {
-  if (p.out > 0 || flies(p.def) || p.def.blade) return null;
-  let best: Player | null = null;
-  let bestD = tune.coverCall;
-  for (const w of list) {
-    if (w === p || w.team !== p.team || !w.bladeOn || w.out > 0) continue;
-    const d = Math.hypot(w.x - p.x, w.z - p.z);
-    if (d < bestD) {
-      best = w;
-      bestD = d;
-    }
-  }
-  return best;
+/** Whether a CPU Mammoth would put its blade up for a teammate who asks: it has one to raise, and its paws free. */
+function tankReady(w: Player): boolean {
+  return w.cpu && !!w.def.blade && !w.bladeOn && !w.bladeBroken && w.bladeHp > 0 && w.stun <= 0 && w.carrying < 0 && !sheltered(w);
 }
 
-/** COVER pressed: start steering round behind the nearest teammate's raised blade, if one is close enough. */
-function callCover(p: Player): void {
-  const w = coverCallFor(walls, p);
-  if (!w || coverIn(walls, p) === w) return;
-  p.coverGoT = tune.coverGoTime;
-  p.coverGoId = w.id;
+/** A rival on the field within `r` meters of `p`. */
+function rivalWithin(m: Match, p: Player, r: number): boolean {
+  for (const o of m.players) {
+    if (o.team !== p.team && o.out <= 0 && Math.abs(o.x - p.x) < r && Math.abs(o.z - p.z) < r && Math.hypot(o.x - p.x, o.z - p.z) < r) return true;
+  }
+  return false;
+}
+
+/** Whether there's lava (or, for a CPU that shuns it, water) on the way from `p` to `w`: no way to go sliding. */
+function wayWet(m: Match, p: Player, w: Player): boolean {
+  if (!m.field.lava && !(p.cpu && shunsWater(p.def))) return false;
+  for (let k = 1; k <= 6; k++) if (m.field.isWater(p.x + ((w.x - p.x) * k) / 6, p.z + ((w.z - p.z) * k) / 6)) return true;
+  return false;
 }
 
 /**
- * Heading for cover after COVER: the stick is steered for you, round the end of the wall if you're out in front of
- * it, then in to a spot beside the dozer, slowing as you get there. Once you're in, the cover's own pull and ride
- * take over. Pushing the stick hard the other way, the blade going down or running out of time calls it off.
+ * The teammate Mammoth COVER takes `p` behind, if any: the nearest within tune.coverCall with its blade up, or else the
+ * nearest computer one that would raise it for them, while there are rivals about.
+ */
+export function coverCallFor(m: Match, p: Player): Player | null {
+  if (p.out > 0 || flies(p.def) || p.def.blade || p.def.ship) return null;
+  let up: Player | null = null;
+  let upD = tune.coverCall;
+  let ready: Player | null = null;
+  let readyD = tune.coverCall;
+  for (const w of m.players) {
+    if (w === p || !w.def.blade || w.team !== p.team || w.out > 0) continue;
+    const d = Math.hypot(w.x - p.x, w.z - p.z);
+    if (d >= (w.bladeOn ? upD : readyD) || (!w.bladeOn && !tankReady(w)) || wayWet(m, p, w)) continue;
+    if (w.bladeOn) [up, upD] = [w, d];
+    else [ready, readyD] = [w, d];
+  }
+  if (up) return up;
+  return ready && (rivalWithin(m, ready, COVER_THREAT) || rivalWithin(m, p, COVER_THREAT)) ? ready : null;
+}
+
+/** COVER pressed: slide round behind the nearest teammate's blade, if there's one close enough to have (see tune.coverSlide). */
+function callCover(m: Match, p: Player): void {
+  const w = coverCallFor(m, p);
+  if (!w || p.coverGoT > 0 || coverIn(walls, p) === w) return;
+  p.coverGoT = tune.coverGoTime;
+  p.coverGoId = w.id;
+  if (p.coverSafeCd <= 0) {
+    p.coverSafeT = tune.coverGuard;
+    p.coverSafeCd = tune.coverGuardCd;
+  }
+  // Its blade is down: it hears you, and up it goes.
+  if (!w.bladeOn) {
+    w.tankCall = p.id;
+    w.tankT = Math.max(w.tankT, TANK.hold);
+    w.tankFor = 0;
+  }
+}
+
+/**
+ * Heading for cover after COVER: the stick is steered for you, round the end of the wall if you're out in front of it,
+ * then in to your spot behind it, easing up as you get there. Once you're in, the cover's own ride takes over. Pushing
+ * the stick hard the other way, the blade going down or running out of time calls it off.
  */
 function goToCover(m: Match, p: Player, input: Input, stunned: boolean): Input {
   p.coverGoT = Math.max(0, p.coverGoT - STEP);
   const w = m.players[p.coverGoId];
-  if (!w || !w.bladeOn || w.out > 0 || w.team !== p.team || p.coverGoT <= 0 || p.out > 0) {
+  // (One that was called has a moment to get its blade up.)
+  const up = !!w && (w.bladeOn || (w.cpu && !w.bladeBroken && p.coverGoT > tune.coverGoTime - 0.7));
+  if (!w || !up || w.out > 0 || w.team !== p.team || p.coverGoT <= 0 || p.out > 0) {
     p.coverGoT = 0;
     return input;
-  }
-  if (coverIn(walls, p) === w) {
-    p.coverGoT = 0;
-    return { ...input, dirX: 0, dirZ: 0, back: false };
   }
   if (stunned) return input;
   const [a, s] = wallLocal(w, p.x, p.z);
   const side = s < 0 ? -1 : 1;
+  const spot = COVER_SPOTS[Math.max(0, coverSpot(m, w, p))];
   // Out in front of the wall: round its end first. Behind it: straight in to the spot.
-  const [tx, tz] = a > -0.3 ? wallSpot(w, Math.min(a, 1), side * (COVER_HALF + 1)) : wallSpot(w, -1.3, side * 2.3);
+  const round = a > -0.3 && Math.abs(s) < COVER_HALF + 0.4;
+  const [tx, tz] = a > -0.3 ? wallSpot(w, round ? Math.min(a, 1) : -0.8, side * (COVER_HALF + 0.9)) : wallSpot(w, spot[0], spot[1]);
   let dx = tx - p.x;
   let dz = tz - p.z;
   const len = Math.hypot(dx, dz);
+  if (a <= -0.3 && len < 0.8) {
+    // There.
+    p.coverGoT = 0;
+    p.speed *= 0.3;
+    return { ...input, dirX: 0, dirZ: 0, back: false };
+  }
   if (len < 1e-3) return input;
   dx /= len;
   dz /= len;
@@ -7209,17 +7563,39 @@ function goToCover(m: Match, p: Player, input: Input, stunned: boolean): Input {
     p.coverGoT = 0;
     return input;
   }
-  const k = a > -0.3 ? 1 : Math.max(0.55, Math.min(1, len / 1.1));
+  const k = a > -0.3 ? 1 : Math.max(0.3, Math.min(1, len / 1.8));
   return { ...input, dirX: dx * k, dirZ: dz * k, back: false };
+}
+
+/** The raised wall that's taking `p`'s hits for it while it slides in behind it, if any (see tune.coverGuard). */
+function slideGuard(p: Player): Player | null {
+  if (p.coverGoT <= 0 || p.coverSafeT <= 0 || p.out > 0) return null;
+  for (const w of walls) if (w.id === p.coverGoId && w.team === p.team && wallUp(w)) return w;
+  return null;
+}
+
+/**
+ * Whether `p` is sliding in behind a teammate's raised blade with the wall already taking its hits (for the views). Of
+ * somebody else, a guest's phone is told just that it is (see playerBits).
+ */
+export function coverShielded(m: Match, p: Player): boolean {
+  if (p.coverSafeT <= 0 || p.out > 0) return false;
+  if (p.coverGoT <= 0) return true;
+  const w = m.players[p.coverGoId];
+  return !!w && w.bladeOn && w.out <= 0;
 }
 const drift: [number, number] = [0, 0];
 
-/** `w`'s blade wall takes `dmg` hearts at (x, y, z): it shows a block, and breaks if that was the last of it. */
-function wallTakes(m: Match, w: Player, dmg: number, x: number, y: number, z: number): void {
+/**
+ * `w`'s blade wall takes `dmg` hearts at (x, y, z) from player `by`: it shows a block, and breaks if that was the last
+ * of it. `target` is a teammate it saved who isn't straight behind that spot (sliding in, or round the wall's end).
+ */
+function wallTakes(m: Match, w: Player, dmg: number, x: number, y: number, z: number, by = -1, target = -1): void {
+  const had = w.bladeHp;
   w.bladeHp = Math.max(0, Math.round((w.bladeHp - dmg) * 2) / 2);
   w.bladeMendT = tune.bladeRegen;
-  m.events.push({ kind: "block", x, y, z, player: w.id });
-  if (w.bladeHp <= 0) {
+  m.events.push({ kind: "block", x, y, z, player: w.id, dmg: had - w.bladeHp, by, target });
+  if (w.bladeHp <= 0 && !w.bladeBroken) {
     w.bladeBroken = true;
     w.bladeOn = false;
     m.events.push({ kind: "bladeBreak", x: w.x + Math.sin(w.heading) * tune.bladeAhead, y: w.y + 1.2, z: w.z + Math.cos(w.heading) * tune.bladeAhead, player: w.id });
@@ -7227,14 +7603,21 @@ function wallTakes(m: Match, w: Player, dmg: number, x: number, y: number, z: nu
 }
 
 /**
- * Whether a blade wall of `p`'s team stands between `p` and something coming at it from `from` (a player, or a
+ * Whether a blade wall of `p`'s team stands between `p` and something coming at it from `from` (player `by`, or a
  * point), taking `dmg` hearts if so.
  */
-function walledOff(m: Match, p: Player, ax: number, ay: number, az: number, dmg: number): boolean {
+function walledOff(m: Match, p: Player, ax: number, ay: number, az: number, dmg: number, by = -1): boolean {
   if (!walls.length) return false;
+  // On its way in after COVER, the wall has it covered already.
+  const guard = slideGuard(p);
+  if (guard) {
+    const l = Math.hypot(ax - p.x, az - p.z) || 1;
+    wallTakes(m, guard, dmg, p.x + ((ax - p.x) / l) * 1.1, p.y + 1.1, p.z + ((az - p.z) / l) * 1.1, by, p.id);
+    return true;
+  }
   const hit = wallAcross(p.team, ax, ay + 1, az, p.x, p.y + 1, p.z);
   if (hit) {
-    wallTakes(m, hit.w, dmg, ax + (p.x - ax) * hit.t, p.y + 1.1, az + (p.z - az) * hit.t);
+    wallTakes(m, hit.w, dmg, ax + (p.x - ax) * hit.t, p.y + 1.1, az + (p.z - az) * hit.t, by, p === hit.w ? -1 : p.id);
     return true;
   }
   // Taking cover behind a teammate's blade: what comes at the wall's front stops on the wall, even round its ends.
@@ -7242,7 +7625,7 @@ function walledOff(m: Match, p: Player, ax: number, ay: number, az: number, dmg:
   if (!w || !coverFaces(w, ax, ay, az)) return false;
   const [, s] = wallLocal(w, p.x, p.z);
   const [bx, bz] = wallSpot(w, 0.05, clamp(s, -tune.bladeWide / 2, tune.bladeWide / 2));
-  wallTakes(m, w, dmg, bx, w.y + 1.1, bz);
+  wallTakes(m, w, dmg, bx, w.y + 1.1, bz, by, p.id);
   return true;
 }
 
@@ -7256,7 +7639,7 @@ function walledOff(m: Match, p: Player, ax: number, ay: number, az: number, dmg:
  * (the Tank Turtle's close-in gun) only stings: no stun, hop or lost aim, and a lighter push.
  */
 export function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number, power = 1, rawDamage?: number, flinch = true): boolean {
-  if (p.out > 0) return false;
+  if (p.out > 0 || p.liftBy >= 0) return false;
   // Mid barrel roll, shots and blasts slip past.
   if (p.rollT > 0 && by >= 0) return false;
   // Nor on its run off a carrier's deck.
@@ -7276,7 +7659,7 @@ export function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number,
   // Round to nearest 0.5 heart for crisp fractional heart display.
   dmg = Math.max(0.5, Math.round(dmg * 2) / 2);
   // A rival's blade wall standing between them takes it instead.
-  if (owner && owner.team !== p.team && walledOff(m, p, owner.x, owner.y, owner.z, dmg)) return false;
+  if (owner && owner.team !== p.team && walledOff(m, p, owner.x, owner.y, owner.z, dmg, owner.id)) return false;
   if (guardTakes(m, p)) return false;
 
   if (owner && owner.team !== p.team) {
@@ -7292,6 +7675,8 @@ export function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number,
   }
 
   p.hp = Math.max(0, Math.round((p.hp - dmg) * 2) / 2);
+  if (p.def.weapon === "gatling") breakCloak(m, p);
+  rouse(p);
   if (p.craft <= 0) p.healCd = m.mode === "horde" && p.team === 0 ? tune.healTime * tune.hordeHealSlow : tune.healTime;
   const len = Math.hypot(dirX, dirZ) || 1;
   const t = p.def.toughness;
@@ -7377,6 +7762,7 @@ export function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number,
     tryBotCallout(m, owner, "nice", undefined, false, 1.4);
   }
   dropFlag(m, p);
+  dropAll(m, p);
   p.speed = 0;
   p.kx = p.kz = p.vy = 0;
   p.diving = false;
@@ -7563,6 +7949,9 @@ function respawn(m: Match, p: Player): void {
   // Knocked out on the way up with its nuke still aboard, it gets it back.
   if (p.nukeT > tune.nukeRun - tune.nukeDropAt) p.nukeKills = tune.nukeKills;
   p.nukeT = p.tiltT = p.snipeN = 0;
+  p.quietT = p.showT = p.cloakWant = 0;
+  p.liftBy = -1;
+  p.liftAsk = 0;
   p.stings = 0;
   p.stingT = 0;
   p.smgBurst = 0;
@@ -7573,6 +7962,7 @@ function respawn(m: Match, p: Player): void {
   p.morphT = 0;
   p.swings = p.swingT = p.smashT = 0;
   freshMoto(p);
+  freshSnow(p);
   p.smokeT = 0;
   p.healTarget = -1;
   p.healTick = 0;
@@ -7591,6 +7981,10 @@ function respawn(m: Match, p: Player): void {
   p.coverBy = -1;
   p.coverGoT = 0;
   p.coverGoId = -1;
+  p.coverSafeT = p.coverSafeCd = p.coverAskT = 0;
+  p.coverStay = p.coverRest = 0;
+  p.tankT = p.tankFor = p.tankRest = 0;
+  p.tankCall = -1;
   p.onSurface = true;
   p.medium = isWater(m, x, z) ? "water" : "land";
   p.heading = Math.atan2(-x, -z);
@@ -8080,7 +8474,7 @@ function stepConquest(m: Match): void {
     let c1 = 0;
     const nearby = queryPlayers(m, cf.x, cf.z, capRadius + 2);
     for (const p of nearby) {
-      if (p.out > 0 || p.stun > 0 || p.diving) continue;
+      if (p.out > 0 || p.stun > 0 || sheltered(p)) continue;
       const dx = p.x - cf.x;
       const dz = p.z - cf.z;
       if (dx * dx + dz * dz <= capR2) {
@@ -8196,7 +8590,7 @@ function stepRevives(m: Match): void {
     const nearby = queryPlayers(m, p.x, p.z, tune.conquestReviveRadius + 2);
     let medic: Player | undefined;
     for (const o of nearby) {
-      if (o.team !== p.team || !o.medic || o.out > 0 || o.stun > 0 || o.diving || o.id === p.id) continue;
+      if (o.team !== p.team || !o.medic || o.out > 0 || o.stun > 0 || sheltered(o) || o.id === p.id) continue;
       const dx = o.x - p.x;
       const dz = o.z - p.z;
       if (dx * dx + dz * dz <= r2) {
@@ -8431,7 +8825,7 @@ function strykerGoal(m: Match, s: StrykerState): [number, number, number] {
   let nearFoe: Player | undefined;
   let nearD = Infinity;
   for (const p of m.players) {
-    if (p.team === s.team || p.out > 0 || p.diving) continue;
+    if (p.team === s.team || p.out > 0 || sheltered(p) || cloaked(p)) continue;
     const d = Math.hypot(p.x - s.x, p.z - s.z);
     if (d < nearD) {
       nearD = d;
@@ -8501,7 +8895,7 @@ export function damageStrykerAt(m: Match, x: number, z: number, r: number, byTea
 
 /** Check if a player is a valid target for the Stryker's lock-on scanner. */
 function strykerCanSee(m: Match, s: StrykerState, p: Player | undefined, range: number): p is Player {
-  if (!p || p.team === s.team || p.out > 0 || p.diving || inSmoke(m, p)) return false;
+  if (!p || p.team === s.team || p.out > 0 || sheltered(p) || hidden(m, p)) return false;
   const dx = p.x - s.x;
   const dz = p.z - s.z;
   return dx * dx + dz * dz <= range * range;
@@ -8837,10 +9231,10 @@ function stepStryker(m: Match): void {
 /** A Star pops any enemy it bumps into. */
 function stepStars(m: Match): void {
   for (const p of m.players) {
-    if (p.starT <= 0 || p.stun > 0 || p.out > 0) continue;
+    if (p.starT <= 0 || p.stun > 0 || p.out > 0 || p.liftBy >= 0) continue;
     const nearby = queryPlayers(m, p.x, p.z, 4);
     for (const o of nearby) {
-      if (o.team === p.team || o.out > 0 || o.stun > 0 || o.diving) continue;
+      if (o.team === p.team || o.out > 0 || o.stun > 0 || sheltered(o)) continue;
       const dx = o.x - p.x;
       const dz = o.z - p.z;
       if (dx * dx + dz * dz < 3.2 && Math.abs(o.y - p.y) < 2) pop(m, o, p.id, dx, dz, 1.3);
@@ -8858,7 +9252,7 @@ function stepStations(m: Match): void {
     const surf = surfaceHeight(m, st.x, st.z);
     const nearby = queryPlayers(m, st.x, st.z, tune.stationRadius + 1.5);
     for (const p of nearby) {
-      if (p.out > 0 || p.item || p.stun > 0) continue;
+      if (p.out > 0 || p.item || p.stun > 0 || p.liftBy >= 0) continue;
       const dx = p.x - st.x;
       const dz = p.z - st.z;
       if (dx * dx + dz * dz > tune.stationRadius * tune.stationRadius || p.y - surf > 3) continue;
@@ -8887,7 +9281,7 @@ export function giveItem(p: Player, item: ItemKind): void {
   p.itemHeld = 0;
 }
 
-function useItem(m: Match, p: Player): void {
+export function useItem(m: Match, p: Player): void {
   const item = p.item!;
   p.item = null;
   p.itemHeld = 0;
@@ -8930,7 +9324,7 @@ function useItem(m: Match, p: Player): void {
     case "lightning": {
       const nearby = queryPlayers(m, p.x, p.z, tune.lightningRadius + 2);
       for (const o of nearby) {
-        if (o.team === p.team || o.out > 0 || o.stun > 0 || o.diving) continue;
+        if (o.team === p.team || o.out > 0 || o.stun > 0 || sheltered(o)) continue;
         if (Math.hypot(o.x - p.x, o.z - p.z) > tune.lightningRadius) continue;
         if (!protectedFrom(o)) m.events.push({ kind: "zap", x: o.x, y: o.y, z: o.z, player: o.id, by: p.id });
         pop(m, o, p.id, o.x - p.x, o.z - p.z);
@@ -8941,7 +9335,7 @@ function useItem(m: Match, p: Player): void {
     case "blast": {
       const nearby = queryPlayers(m, p.x, p.z, tune.blastRadius + 2);
       for (const o of nearby) {
-        if (o.team === p.team || o.out > 0 || o.stun > 0 || o.diving) continue;
+        if (o.team === p.team || o.out > 0 || o.stun > 0 || sheltered(o)) continue;
         if (Math.hypot(o.x - p.x, o.z - p.z) > tune.blastRadius) continue;
         pop(m, o, p.id, o.x - p.x, o.z - p.z, 2);
       }
@@ -8982,7 +9376,7 @@ function tossFlag(m: Match, p: Player): void {
   let bestAlly: Player | undefined;
   let bestScore = -Infinity;
   for (const o of m.players) {
-    if (o.id === p.id || o.team !== p.team || o.out > 0 || o.stun > 0 || o.carrying >= 0) continue;
+    if (o.id === p.id || o.team !== p.team || o.out > 0 || o.stun > 0 || o.carrying >= 0 || o.liftBy >= 0 || lifting(m, o)) continue;
     const dx = o.x - p.x;
     const dz = o.z - p.z;
     const dist = Math.hypot(dx, dz);
@@ -9091,7 +9485,7 @@ function stepHotZone(m: Match): void {
     if (hz.kind === "crate") {
       const nearby = queryPlayers(m, hz.x, hz.z, 4.6);
       for (const p of nearby) {
-        if (p.out > 0 || p.stun > 0 || p.diving) continue;
+        if (p.out > 0 || p.stun > 0 || sheltered(p)) continue;
         const dx = p.x - hz.x;
         const dz = p.z - hz.z;
         if (dx * dx + dz * dz <= 4.2 * 4.2) {
@@ -9250,7 +9644,7 @@ function stepFlags(m: Match): void {
     const tossActive = (flag.tossT ?? 0) > 0;
     const nearby = queryPlayers(m, flag.x, flag.z, tune.grabRadius + (tossActive ? 2.2 : 1.5));
     for (const p of nearby) {
-      if (p.out > 0 || p.stun > 0) continue;
+      if (p.out > 0 || p.stun > 0 || p.liftBy >= 0) continue;
       const dx = p.x - flag.x;
       const dz = p.z - flag.z;
       const grabR = tune.grabRadius + (tossActive && p.team === flag.tossTeam && p.id !== flag.tossedBy ? 0.9 : 0);
@@ -9277,7 +9671,8 @@ function stepFlags(m: Match): void {
         break;
       }
       // A ship can't bring a flag ashore, so it leaves them for its aircraft (and everyone else).
-      if (p.carrying >= 0 || p.grabCd > 0 || p.def.ship) continue;
+      // Nor a Stealth Eagle, with its talons full of teammates.
+      if (p.carrying >= 0 || p.grabCd > 0 || p.def.ship || lifting(m, p)) continue;
       const isPassCatch = tossActive && flag.tossTeam === p.team && flag.tossedBy !== undefined && flag.tossedBy >= 0 && flag.tossedBy !== p.id;
       const passerId = isPassCatch ? (flag.tossedBy as number) : -1;
       flag.state = "carried";
@@ -9380,6 +9775,15 @@ function cpuInput(m: Match, p: Player): Input {
       p.mind.quirk = "none";
       p.mind.quirkT = 0;
     }
+    // A Stealth Eagle with teammates in its talons takes them where they were going.
+    const drop = cpuCourier(m, p, sk);
+    if (drop) [gx, gz] = drop;
+    // A snowflake that would mend it, or its own team's ice on the way: by way of that.
+    const snow = cpuSnowStop(m, p, sk, gx, gz);
+    if (snow) {
+      [gx, gz] = snow;
+      if (p.hp < p.maxHp) p.foe = -1;
+    }
     const bridges = shunsWater(p.def) || (m.world.liquid === "lava" && p.def.cls !== "air");
     // Never aim past the edge of the world.
     const [cx, cz] = [clamp(gx, 3 - WORLD_HALF_X, WORLD_HALF_X - 3), clamp(gz, 3 - WORLD_HALF_Z, WORLD_HALF_Z - 3)];
@@ -9404,9 +9808,13 @@ function cpuInput(m: Match, p: Player): Input {
   // Taking cover behind a teammate's blade, and in behind it now.
   const coverW = p.coverBy >= 0 ? m.players[p.coverBy] : undefined;
   const covered = !!coverW && coverIn(walls, p) === coverW;
+  p.coverStay = covered ? p.coverStay + STEP : Math.max(0, p.coverStay - STEP * 0.5);
+  p.coverRest = Math.max(0, p.coverRest - STEP);
+  // A Mammoth holding its blade up for a teammate, and which way the trouble is.
+  const tank = p.def.blade ? cpuTank(m, p, sk, thought) : null;
   // Check incoming projectile early so the Tactical Neural Net can react immediately.
   p.dodgeCd -= STEP;
-  const shot = p.dodgeCd <= 0 && !p.diving && !covered ? incoming(m, p) : undefined;
+  const shot = p.dodgeCd <= 0 && !p.diving && !covered && !tank ? incoming(m, p) : undefined;
   const useNet = isTeamNeuralEnabled(p.team);
   const netScale = useNet ? clamp(0.42 + sk.tactics * 0.68, 0.35, 1.1) : 0;
   const net = p.mind.net;
@@ -9494,7 +9902,7 @@ function cpuInput(m: Match, p: Player): Input {
   }
   const tOut = net.tOut;
   // Multi-band anti-crowding: lean away and fan into skirmish arcs so allies never pile into a blob (carriers keep their line).
-  if (p.carrying < 0 && (p.sepX || p.sepZ) && !covered) {
+  if (p.carrying < 0 && (p.sepX || p.sepZ) && !covered && !tank) {
     const sepW = m.mode === "conquest" && m.time < 8 ? 0.25 : 0.85;
     dx += p.sepX * sepW;
     dz += p.sepZ * sepW;
@@ -9542,7 +9950,7 @@ function cpuInput(m: Match, p: Player): Input {
     dz = p.mind.postFZ;
     throttle = off > 0.3 ? 0.1 : 0;
   }
-  // Apply active human micro-quirks (brief tactical horizon scan, scenic pace, or celebratory victory hops)
+  // Apply active human micro-quirks (brief tactical horizon scan, scenic pace, or a breath after a knockout)
   if (p.mind.quirk === "scan" && p.mind.quirkT > 0 && p.carrying < 0) {
     const pan = Math.sin(m.time * 4.2 + p.mind.wanderAngle) * p.mind.quirkAngle;
     const cs = Math.cos(pan);
@@ -9552,11 +9960,6 @@ function cpuInput(m: Match, p: Player): Input {
   } else if (p.mind.quirk === "sightsee" && p.mind.quirkT > 0 && p.carrying < 0) {
     throttle *= 0.86;
   } else if (p.mind.quirk === "celebrate" && p.mind.quirkT > 0 && p.carrying < 0 && !flies(p.def)) {
-    if (p.onSurface && (Math.floor(m.time * 5.2) + p.id) % 2 === 0) jump = true;
-    const wig = Math.sin(m.time * 10 + p.id) * 0.45;
-    const cs = Math.cos(wig);
-    const sn = Math.sin(wig);
-    [dx, dz] = [dx * cs - dz * sn, dx * sn + dz * cs];
     throttle *= 0.55;
   }
   if (isMoto(p)) throttle *= cpuConvoy(m, p);
@@ -9607,7 +10010,7 @@ function cpuInput(m: Match, p: Player): Input {
       const [ax, az] = gunLead(p, quarry, Math.hypot(quarry.x - p.x, quarry.z - p.z));
       const l = Math.hypot(ax - p.x, az - p.z) || 1;
       [dx, dz] = strikeAim(p, quarry, (ax - p.x) / l, (az - p.z) / l);
-      if (!p.def.weapon && aimedAt(p, quarry)) throttle = Math.min(throttle, DOGFIGHT.ease);
+      if ((!p.def.weapon || p.def.weapon === "gatling") && aimedAt(p, quarry)) throttle = Math.min(throttle, DOGFIGHT.ease);
     } else [dx, dz] = duelAim(p, quarry, dx, dz);
   }
   // It doesn't open fire on a person's bomber till they've had a moment to see it coming, and in a loop have seen it come
@@ -9632,6 +10035,8 @@ function cpuInput(m: Match, p: Player): Input {
     throttle = fd < tune.slashRange * 0.6 ? 0.2 : sk.pace;
   } else if (foe && isMoto(p) && foe.team !== p.team && foe.out <= 0 && !covered) {
     ({ dx, dz, throttle } = cpuRide(m, p, foe, sk));
+  } else if (foe && isSled(p) && foe.team !== p.team && foe.out <= 0 && !covered) {
+    ({ dx, dz, throttle } = cpuSledRun(p, foe, sk));
   } else if (foe && foe.team !== p.team && foe.out <= 0 && p.def.bigRig && !holdWaterEdge && rigCharges(p, foe)) {
     // The truck with its bash loaded goes straight at them.
     const fd = Math.hypot(foe.x - p.x, foe.z - p.z) || 1;
@@ -9779,6 +10184,15 @@ function cpuInput(m: Match, p: Player): Input {
     back = false;
     throttle = off > 0.2 ? 0.12 : 0;
   }
+  // Holding the wall for a teammate: it turns it to the rivals and walks it in on them, edging up once they're close.
+  if (tank) {
+    dx = tank.x;
+    dz = tank.z;
+    back = false;
+    const off = Math.abs(wrapAngle(Math.atan2(dx, dz) - p.heading));
+    const dry = !wet(m, p.x + dx * 4, p.z + dz * 4);
+    throttle = off > 0.5 ? 0.3 : !dry ? 0.05 : tank.d > TANK.closing ? TANK.creep : TANK.edge;
+  }
   // Keep edge-holding swimmers in water and Deathmatch land animals dry by curving smoothly along the shore
   // rather than zeroing throttle (zero throttle sets mag=0 and deadlocks steering when heading faces the edge).
   if (!aimingAcrossEdge && holdWaterEdge && m.field.isWater(p.x, p.z)) {
@@ -9880,6 +10294,14 @@ function cpuInput(m: Match, p: Player): Input {
     p.dodgeJump -= STEP;
     jump = true;
   }
+  // Standing in a rival's flames: straight out of them.
+  if (m.burns.length > 0 && p.dodgeT <= 0 && !flies(p.def)) {
+    const out = burnEscape(m, p);
+    if (out) {
+      [p.dodgeX, p.dodgeZ] = out;
+      p.dodgeT = 0.4;
+    }
+  }
   // Stuck on a slope, a shore or a crowd: back out at an angle and hop (swimmers exit water cleanly instead of turning back).
   const activeFoe = p.foe >= 0 ? m.players[p.foe] : undefined;
   const holdingGround =
@@ -9896,7 +10318,7 @@ function cpuInput(m: Match, p: Player): Input {
     dz = p.unstickZ;
     throttle = sk.pace;
     jump = jump || (p.onSurface && p.unstickT > 0.6);
-  } else if (!holdingGround && !covered && p.stun <= 0 && p.out <= 0 && Math.hypot(p.x - p.lastX, p.z - p.lastZ) < STEP) {
+  } else if (!holdingGround && !covered && !tank && p.stun <= 0 && p.out <= 0 && Math.hypot(p.x - p.lastX, p.z - p.lastZ) < STEP) {
     // Pushing and getting nowhere, or standing still too long: reposition cleanly along valid ground.
     p.stuckT += STEP;
     if (p.stuckT > (throttle > 0.4 ? 1.1 : 1.8)) {
@@ -9968,7 +10390,10 @@ function cpuInput(m: Match, p: Player): Input {
     }
   }
   let horn = false;
-  if (p.def.bigRig) {
+  /** Its snowball is for its own team to ride over, whoever's ahead. */
+  let own: boolean | undefined;
+  if (isSled(p)) ({ fire, special, own } = cpuSled(m, p, sk));
+  else if (p.def.bigRig) {
     if (!p.diving) ({ fire, special, bomb, horn } = cpuRig(m, p, sk));
   } else if (isMoto(p)) fire = !p.diving && cpuPistols(m, p);
   else if (!flyer && !p.diving && p.def.weapon !== "sniper") {
@@ -9976,7 +10401,7 @@ function cpuInput(m: Match, p: Player): Input {
     const scanR = Math.max(attackRange, 16) + 2;
     if (p.throwCd <= 0) {
       m.spatial.forEachNear(m.players, p.x, p.z, scanR, (o) => {
-        if (o.team === p.team || o.out > 0 || o.stun > 0 || o.diving) return;
+        if (o.team === p.team || o.out > 0 || o.stun > 0 || sheltered(o) || unseen(p, o)) return;
         const ox = o.x - p.x;
         const oz = o.z - p.z;
         const od = Math.hypot(ox, oz);
@@ -10012,7 +10437,7 @@ function cpuInput(m: Match, p: Player): Input {
     const specUrge = useNet ? tOut[TOUT.SPECIAL_URGE] * netScale : 0;
     if (p.specialCd <= 0 && p.def.ability) {
       m.spatial.forEachNear(m.players, p.x, p.z, scanR, (o) => {
-        if (o.team === p.team || o.out > 0 || o.stun > 0 || o.diving) return;
+        if (o.team === p.team || o.out > 0 || o.stun > 0 || sheltered(o) || unseen(p, o)) return;
         const od = Math.hypot(o.x - p.x, o.z - p.z);
         if (p.def.ability === "grenade" && od <= tune.grenadeRange - 1 && od > 3 && o.y - p.y < 4) {
           // A rival out ahead in lobbing range: one over the top at them.
@@ -10070,6 +10495,8 @@ function cpuInput(m: Match, p: Player): Input {
       jump = cpuGroundMissile(m, p, sk);
     } else if (p.def.special === "recall") {
       jump = cpuGoesHome(m, p);
+    } else if (p.def.special === "rain") {
+      jump = cpuRain(m, p, sk);
     } else {
       jump = (p.def.special === "nuke" && cpuNuke(m, p)) || cpuBomb(m, p, sk);
     }
@@ -10087,7 +10514,7 @@ function cpuInput(m: Match, p: Player): Input {
   // Only divers duck, and never stay underwater while actively exiting water onto dry land.
   // The Mammoth's BLADE shares the Dive slot.
   const dive = !flyer && (p.def.leapForm && !m.field.isWater(p.x, p.z) ? cpuMorph(m, p, d, thought) : p.def.dive ? cpuDive(m, p, sk, shot, thought, !wantsLand || wet(m, p.x + dx * 3, p.z + dz * 3)) : !!p.def.blade && cpuBlade(m, p, sk));
-  const guard = !flyer && (isMoto(p) ? cpuSticks(m, p, sk) : cpuGuard(m, p, sk));
+  const guard = p.def.ability === "laser" ? cpuLaser(m, p, sk) : !flyer && (isMoto(p) ? cpuSticks(m, p, sk) : cpuGuard(m, p, sk));
   // After two or three throws from the water, or a few seconds on one spot, a swimmer in a fight moves to a new spot.
   if (holdWaterEdge && p.foe >= 0 && wet(m, p.x, p.z) && p.mind.shiftT <= 0) {
     if (throwPressed) p.mind.volley++;
@@ -10104,7 +10531,7 @@ function cpuInput(m: Match, p: Player): Input {
   }
   if (p.def.smoke && p.bombCd <= 0 && cpuWantsSmoke(m, p) && m.rng() < clamp(0.2 + specUrgeFly * 0.14, 0.06, 0.42)) bomb = true;
   if (p.def.ability === "aaturret" && p.specialCd <= 0 && p.aaShots <= 0 && m.rng() < clamp(0.08 + specUrgeFly * 0.06, 0.03, 0.18)) {
-    special = queryPlayers(m, p.x, p.z, tune.aaRange * 0.85).some((o) => o.team !== p.team && o.out <= 0 && (o.medium === "air" || flies(o.def)));
+    special = queryPlayers(m, p.x, p.z, tune.aaRange * 0.85).some((o) => o.team !== p.team && o.out <= 0 && !cloaked(o) && (o.medium === "air" || flies(o.def)));
   }
   // Locked on to a flyer running a flag (and now and then to any), it lets the whole SALVO go.
   if (turretLocked(p) && (m.players[p.lockTarget].carrying >= 0 || (p.aaShots >= 2 && mindRand(p.mind) < 0.004))) special = true;
@@ -10119,7 +10546,7 @@ function cpuInput(m: Match, p: Player): Input {
       (p.item === "blast" && countEnemies(m, p, tune.blastRadius) > 0));
   const useItem =
     p.item !== null && (neuralClutchItem || (sk.itemSmart ? cpuWantsItem(m, p, d) : p.itemHeld > 2 + ((p.id % Math.max(1, m.players.length / 2)) % 5)));
-  const plant = p.medic && cpuWantsPlant(m, p);
+  const plant = p.medic ? cpuWantsPlant(m, p) : cpuLift(m, p, sk);
   // Conquest defenders, tacticians, and pushers deploy mini rocket towers around owned or contested flags.
   const towerBias = p.mind.archetype === "tactician" ? 1.75 : p.mind.intent === "defend" ? 1.45 : 1;
   const towerChance = (p.conquestRole === "defender" ? 0.015 : 0.005) * towerBias;
@@ -10130,12 +10557,22 @@ function cpuInput(m: Match, p: Player): Input {
     // Last of the free checks: it asks the ground whether this is water, the dearest of them.
     canDeployTower(m, p) &&
     m.rng() < towerChance;
-  const climb = flyer ? cpuClimb(m, p, sk, over?.alt) : 0;
+  let climb = flyer ? ((p.def.weapon === "gatling" && sk.itemSmart && (!over || over.move === "strike") ? cpuGunClimb(m, p) : undefined) ?? cpuClimb(m, p, sk, over?.alt)) : 0;
   const heli = isHeli(p.def);
+  // A laser lock about to go off: out of the way, at the right moment, if it's quick enough to see it.
+  if (cpuDodgesLaser(p, sk)) {
+    if (p.def.ability === "flares" && p.specialCd <= 0) special = true;
+    else if (heli) {
+      climb = jink(p);
+      p.climbWay = 0;
+    } else if (flyer) rollCmd = mindRand(p.mind) < 0.5 ? -1 : 1;
+    else p.dodgeJump = 0.15;
+  }
   const room = !quarry || !huntsBomber(m, p, quarry, sk) || roomToLoop(p, WORLD_HALF_X, WORLD_HALF_Z);
   // (The Loop slot is the Big Rig Duck's horn.)
   const loop = horn || (flyer && !heli && room && ((quarry && over?.move === "on" && loopsBack(p, quarry)) || cpuLoop(m, p, sk)));
-  const roll = flyer && !heli ? rollCmd : 0;
+  // (On the ground that's COVER: off to a teammate's raised blade, it slides in like anyone else.)
+  const roll = flyer && !heli ? rollCmd : coverW && !covered && !flyer && coverW.bladeOn && p.coverGoT <= 0 && d > 2.5 && d < tune.coverCall ? 1 : 0;
   // Fighting a person's bomber it stays near them, saving its boost for a dive under them or to catch them with a flag.
   const under = over?.move === "under";
   const near = !!over && !under && !!quarry && quarry.carrying < 0;
@@ -10199,9 +10636,9 @@ function cpuInput(m: Match, p: Player): Input {
     );
   if (back) {
     // Backing up: point where to go tail first; the animal turns to face the other way, toward the rival.
-    return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, guard, bomb, useItem, plant, fire, special, tower, back, loop, aimPitch, carrierSprint, flagToss };
+    return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, guard, bomb, useItem, plant, fire, special, specialOne: own, tower, back, loop, aimPitch, carrierSprint, flagToss };
   }
-  return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, guard, bomb, useItem, plant, fire, special, tower, climb, roll, loop, boost, aimPitch, carrierSprint, flagToss };
+  return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, guard, bomb, useItem, plant, fire, special, specialOne: own, tower, climb, roll, loop, boost, aimPitch, carrierSprint, flagToss };
 }
 
 /**
@@ -10288,7 +10725,7 @@ function cpuSnipeTarget(m: Match, p: Player): Player | undefined {
   if (m.mode === "conquest" && brain.pushCf !== undefined && brain.pushCf >= 0 && p.goalTag.endsWith(`_${brain.pushCf}`)) return undefined;
   const reach = tune.sniperRange * 0.55;
   const ok = (o: Player | undefined): o is Player =>
-    !!o && o.team !== p.team && o.out <= 0 && !o.diving && Math.hypot(o.x - p.x, o.z - p.z) < reach && !inSmoke(m, o);
+    !!o && o.team !== p.team && o.out <= 0 && !sheltered(o) && Math.hypot(o.x - p.x, o.z - p.z) < reach && !hidden(m, o);
   const foe = p.foe >= 0 ? m.players[p.foe] : undefined;
   if (ok(foe)) return foe;
   let best: Player | undefined;
@@ -10342,7 +10779,7 @@ function cpuBoost(m: Match, p: Player, sk: Skill, dx: number, dz: number, hurry 
 function cpuTailed(m: Match, p: Player, reach: number): boolean {
   let tail = false;
   m.spatial.forEachNear(m.players, p.x, p.z, reach + 1, (o) => {
-    if (o.team === p.team || o.out > 0 || !flies(o.def) || Math.abs(o.y - p.y) > 3) return;
+    if (o.team === p.team || o.out > 0 || !flies(o.def) || unseen(p, o) || Math.abs(o.y - p.y) > 3) return;
     const rx = p.x - o.x;
     const rz = p.z - o.z;
     const d = Math.hypot(rx, rz);
@@ -10366,7 +10803,7 @@ function cpuLoop(m: Match, p: Player, sk: Skill): boolean {
   let tail = false;
   let chaser = -1;
   m.spatial.forEachNear(m.players, p.x, p.z, 12, (o) => {
-    if (o.team === p.team || o.out > 0 || !flies(o.def) || Math.abs(o.y - p.y) > 3) return;
+    if (o.team === p.team || o.out > 0 || !flies(o.def) || unseen(p, o) || Math.abs(o.y - p.y) > 3) return;
     const rx = p.x - o.x;
     const rz = p.z - o.z;
     const d = Math.hypot(rx, rz);
@@ -10466,9 +10903,6 @@ const COVER_SEEK = 14;
 const COVER_THREAT = 24;
 /** Jobs (goal tags) a CPU won't drop to take cover unless it's already in a fight. */
 const COVER_BUSY = /^(steal|bank|save|prize|cap|revive|unplant|humanPing|station|escort|wingman)/;
-/** Most CPUs that crowd in behind one blade, and their spots behind it (meters along the wall from its middle). */
-const COVER_SLOTS = [-2.1, 2.1, -2.7, 2.7];
-
 /** A rival out in front of `w`'s wall, close enough to be a threat to whoever's behind it. */
 function rivalFacing(m: Match, w: Player): boolean {
   let found = false;
@@ -10482,16 +10916,117 @@ function rivalFacing(m: Match, w: Player): boolean {
   return found;
 }
 
-/** Whether CPU teammates are tucked in behind `w`'s raised blade with a rival out in front of it. */
-function sheltering(m: Match, w: Player): boolean {
-  let any = false;
-  for (const o of m.players) {
-    if (o.coverBy === w.id && o.out <= 0 && coverIn(walls, o) === w) {
-      any = true;
-      break;
+/**
+ * How a CPU Mammoth looks after its team with its blade (see cpuTank): how near a teammate has to be for it to put the
+ * wall up for them unasked (a CPU one, and a person, who it looks out for further off), how far out rivals count, how
+ * long it holds between looks, the longest it does it for CPUs alone before getting on with its job, and the rest it
+ * takes after that. With a person behind it, it stays as long as there's a fight on. Then how close the rivals are when
+ * it slows from walking the wall in on them to edging it up.
+ */
+const TANK = { near: 9, nearPerson: 13, threat: 24, hold: 1.6, most: 3.4, rest: 6, closing: 10, creep: 0.45, edge: 0.16, stood: 3 };
+/**
+ * How long CPUs stay tucked in behind a blade before they're out and at it again, and how long till they'd go back: a
+ * breather behind a computer's, but as long as it's any use behind a person's, who's counting on them. And how many at
+ * once behind a computer's, so a fight between CPUs doesn't pile up on its dozers (people are never turned away).
+ */
+const COVER_STAY = 2.8;
+const COVER_STAY_PERSON = 9;
+const COVER_AGAIN = 6;
+const COVER_CROWD = 1;
+
+/** Which way the trouble is from `p` (a unit vector), and how far off the nearest of it: null with no rival about. */
+function tankThreat(m: Match, p: Player): { x: number; z: number; d: number } | null {
+  let sx = 0;
+  let sz = 0;
+  let all = 0;
+  let near = Infinity;
+  let nx = 0;
+  let nz = 0;
+  m.spatial.forEachNear(m.players, p.x, p.z, TANK.threat + 1, (o) => {
+    // (One flying high over it is out of the wall's reach.)
+    if (o.team === p.team || o.out > 0 || sheltered(o) || unseen(p, o) || o.y - p.y > 6) return;
+    const dx = o.x - p.x;
+    const dz = o.z - p.z;
+    const d = Math.hypot(dx, dz);
+    if (d > TANK.threat || d < 0.1) return;
+    const w = 1 / (5 + d);
+    sx += (dx / d) * w;
+    sz += (dz / d) * w;
+    all += w;
+    if (d < near) [near, nx, nz] = [d, dx / d, dz / d];
+  });
+  if (near === Infinity) return null;
+  const l = Math.hypot(sx, sz);
+  // Rivals all round it: it faces the nearest.
+  return l < all * 0.4 ? { x: nx, z: nz, d: near } : { x: sx / l, z: sz / l, d: near };
+}
+
+/**
+ * The teammate CPU Mammoth `p` would hold its wall up for, if any, a person before a CPU: one in behind it or on their
+ * way there, or close by and in trouble.
+ */
+function tankWard(m: Match, p: Player): Player | null {
+  let ward: Player | null = null;
+  m.spatial.forEachNear(m.players, p.x, p.z, TANK.nearPerson + 1, (o) => {
+    if (o === p || o.team !== p.team || o.out > 0 || flies(o.def) || o.def.blade || o.def.ship || sheltered(o)) return;
+    if (ward && (!ward.cpu || o.cpu)) return;
+    const d = Math.hypot(o.x - p.x, o.z - p.z);
+    const trouble = o.cpu ? d < TANK.near && (o.pressed || (o.foe >= 0 && o.hp < o.maxHp)) : d < TANK.nearPerson && rivalWithin(m, o, TANK.threat);
+    // (A CPU that merely happens to be behind it is no reason to raise it, only to keep it up.)
+    if (trouble || ((p.bladeOn || !o.cpu) && takingCover(p, o))) ward = o;
+  });
+  return ward;
+}
+
+/**
+ * A CPU Mammoth being the team's tank: whether it's holding its blade up for a teammate, and which way to face it. It
+ * puts it up when one is behind it, making for it, or in trouble close by, and at once for a person who presses COVER.
+ * It turns the wall to the rivals, walks it in on them while they're a way off, and holds it as long as there's
+ * somebody to look after and a rival about. For CPUs alone it goes back to its job after a while.
+ */
+function cpuTank(m: Match, p: Player, sk: Skill, thought: boolean): { x: number; z: number; d: number } | null {
+  p.tankRest = Math.max(0, p.tankRest - STEP);
+  const mind = p.mind;
+  const caller = p.tankCall >= 0 ? m.players[p.tankCall] : undefined;
+  if (p.bladeBroken || p.bladeHp <= 0 || p.stun > 0 || p.carrying >= 0 || (p.tankT <= 0 && !thought)) {
+    if (p.bladeBroken || p.carrying >= 0) {
+      p.tankT = p.tankFor = 0;
+      p.tankCall = -1;
     }
+    return null;
   }
-  return any && rivalFacing(m, w);
+  const on = p.tankT > 0;
+  if (on) {
+    p.tankT = Math.max(0, p.tankT - STEP);
+    // Stood at the water's edge with nowhere to walk it in, it has done its bit for the computers sooner.
+    p.tankFor += Math.abs(p.speed) < 0.6 ? STEP * TANK.stood : STEP;
+  }
+  const threat = tankThreat(m, p);
+  if (thought || p.tankT <= 0) {
+    const called = !!caller && caller.out <= 0 && caller.team === p.team && Math.hypot(caller.x - p.x, caller.z - p.z) < tune.coverCall + 4;
+    const ward = threat ? (called ? caller : tankWard(m, p)) : null;
+    const person = !!ward && !ward.cpu;
+    if (!ward) {
+      // Nobody left to cover, or nothing to cover them from: down it comes when its time's up.
+    } else if (on) {
+      if (person || p.tankFor < TANK.most) p.tankT = Math.max(p.tankT, TANK.hold);
+    } else if (person ? sk.tactics >= 0.1 : p.tankRest <= 0 && p.bladeHp >= 1 && threat!.d > 5 && mindRand(mind) < 0.25 + sk.tactics * 0.5) {
+      p.tankT = TANK.hold;
+      p.tankFor = 0;
+    }
+    // Somebody who called and has since gone off is no longer its charge.
+    if (called && on && p.tankFor > 2.5 && !takingCover(p, caller)) p.tankCall = -1;
+    else if (!called) p.tankCall = -1;
+  }
+  if (p.tankT <= 0) {
+    if (on) {
+      p.tankRest = TANK.rest;
+      p.tankFor = 0;
+      p.tankCall = -1;
+    }
+    return null;
+  }
+  return threat ?? { x: Math.sin(p.heading), z: Math.cos(p.heading), d: 0 };
 }
 
 /**
@@ -10500,6 +11035,7 @@ function sheltering(m: Match, w: Player): boolean {
  * run, and there's room behind it. The sharper the bot, the likelier it thinks of it. Sets p.coverBy.
  */
 function cpuCover(m: Match, p: Player, sk: Skill): [number, number] | null {
+  const was = p.coverBy;
   p.coverBy = -1;
   if (!walls.length || p.carrying >= 0 || flies(p.def) || p.def.blade || sk.tactics < 0.1) return null;
   // Off on a job that can't wait (a flag to steal, save or bank, a point to take, a teammate to revive), it only
@@ -10518,18 +11054,19 @@ function cpuCover(m: Match, p: Player, sk: Skill): [number, number] | null {
   if (!best || !rivalFacing(m, best)) return null;
   // Not every bot thinks of it: each one's own lean, steadier for the sharper ones (no match dice spent).
   if (((p.id * 37 + best.id * 11) % 100) / 100 > 0.3 + sk.tactics * 0.6) return null;
-  // Room behind it: the spots go in turn to whoever's there first.
+  // It's had its breather there, and isn't due another yet.
+  if (p.coverStay > (best.cpu ? COVER_STAY : COVER_STAY_PERSON)) {
+    p.coverStay = 0;
+    p.coverRest = COVER_AGAIN;
+  }
+  if (p.coverRest > 0) return null;
+  // Room behind it? (Whoever's there already stays.)
   let taken = 0;
-  for (const o of m.players) if (o !== p && o.coverBy === best.id && o.out <= 0) taken++;
-  if (taken >= COVER_SLOTS.length) return null;
-  // Its own spot by its number, so two bots don't fight over one.
-  const used = new Set<number>();
-  for (const o of m.players) if (o !== p && o.coverBy === best.id && o.out <= 0) used.add(o.coverSlot);
-  let slot = p.id % COVER_SLOTS.length;
-  while (used.has(slot)) slot = (slot + 1) % COVER_SLOTS.length;
-  p.coverSlot = slot;
+  for (const o of m.players) if (o !== p && takingCover(best, o)) taken++;
+  if (taken >= COVER_SPOTS.length || (best.cpu && taken >= COVER_CROWD && was !== best.id)) return null;
   p.coverBy = best.id;
-  return wallSpot(best, -1.3, COVER_SLOTS[slot]);
+  const spot = COVER_SPOTS[Math.max(0, coverSpot(m, best, p))];
+  return wallSpot(best, spot[0], spot[1]);
 }
 
 /**
@@ -10575,8 +11112,8 @@ function cpuGuard(m: Match, p: Player, sk: Skill): boolean {
 }
 
 /**
- * Whether a CPU Mammoth holds its blade up: when shots are coming at its wall (at it, or at teammates behind it), or
- * carrying a flag with a rival in front.
+ * Whether a CPU Mammoth holds its blade up: for a teammate it's looking after (see cpuTank), when shots are coming at its
+ * wall (at it, or at teammates behind it), or carrying a flag with a rival in front.
  * Once up it keeps it up a moment (mind.diveT, which only divers use otherwise).
  */
 function cpuBlade(m: Match, p: Player, sk: Skill): boolean {
@@ -10585,13 +11122,10 @@ function cpuBlade(m: Match, p: Player, sk: Skill): boolean {
     mind.diveT = 0;
     return false;
   }
+  // Looking after a teammate (see cpuTank).
+  if (p.tankT > 0 && p.carrying < 0) return true;
   if (p.bladeOn && mind.diveT > 0) return true;
   if (sk.tactics < 0.1) return false;
-  // Teammates tucked in behind it with rivals out in front: it holds the wall up for them.
-  if (p.bladeOn && sheltering(m, p)) {
-    mind.diveT = 0.5;
-    return true;
-  }
   const fx = Math.sin(p.heading);
   const fz = Math.cos(p.heading);
   let incoming = false;
@@ -10643,6 +11177,7 @@ function cpuGun(m: Match, p: Player, sk: Skill, early = false): boolean {
     return p.firing;
   }
   if (p.def.weapon === "belly") return cpuBomberGun(m, p, sk);
+  if (p.def.weapon === "gatling") return cpuGatling(m, p, sk, early);
   // A salvo once it has somebody ahead, held till they're gone or the load is spent.
   if (p.def.weapon === "rockets") {
     const aimed = p.rocketShots > 0 && p.stun <= 0 && rocketMark(m, p, sk);
@@ -10656,7 +11191,7 @@ function cpuGun(m: Match, p: Player, sk: Skill, early = false): boolean {
   const range = mini ? 26 : 15;
   const below = mini ? clamp(p.alt + 1, 4, 12) : clamp(p.alt, 3, 8);
   m.spatial.forEachNear(m.players, p.x, p.z, range + 1, (o) => {
-    if (o.team === p.team || o.stun > 0 || o.diving || o.out > 0 || lostTrack(p, o.id)) return;
+    if (o.team === p.team || o.stun > 0 || sheltered(o) || o.out > 0 || unseen(p, o)) return;
     if (Math.abs(o.x - p.x) > range || Math.abs(o.z - p.z) > range) return;
     const od = Math.hypot(o.x - p.x, o.z - p.z);
     if (od > range || od < 0.8 || o.y > p.y + 1.5 || o.y < p.y - below) return;
@@ -10674,7 +11209,7 @@ function cpuGun(m: Match, p: Player, sk: Skill, early = false): boolean {
 
 /** Where flyer `p` has to point its gun to hit `o`, `d` meters off, as they fly on. */
 function gunLead(p: Player, o: Player, d: number): [number, number] {
-  const t = d / (p.def.weapon === "dualmg" ? tune.dualMgSpeed + p.speed * 0.5 : p.def.weapon === "minigun" ? tune.minigunSpeed + p.speed : tune.confettiSpeed);
+  const t = d / (p.def.weapon === "dualmg" ? tune.dualMgSpeed + p.speed * 0.5 : p.def.weapon === "minigun" ? tune.minigunSpeed + p.speed : p.def.weapon === "gatling" ? STEALTH.gunSpeed + p.speed : tune.confettiSpeed);
   return [o.x + (Math.sin(o.heading) * o.speed + o.kx) * t, o.z + (Math.cos(o.heading) * o.speed + o.kz) * t];
 }
 
@@ -10742,7 +11277,7 @@ function cpuNuke(m: Match, p: Player): boolean {
   const x = p.x + Math.sin(p.heading) * ahead;
   const z = p.z + Math.cos(p.heading) * ahead;
   let n = 0;
-  for (const o of m.players) if (o.team !== p.team && o.out <= 0 && !o.diving && Math.hypot(o.x - x, o.z - z) < tune.nukeRadius * 0.8) n++;
+  for (const o of m.players) if (o.team !== p.team && o.out <= 0 && !sheltered(o) && Math.hypot(o.x - x, o.z - z) < tune.nukeRadius * 0.8) n++;
   return (n >= 3 || (n >= 1 && m.time - p.multiT > 12)) && mindRand(p.mind) < 0.06;
 }
 
@@ -10762,7 +11297,7 @@ function cpuBomb(m: Match, p: Player, sk: Skill): boolean {
   let n = 0;
   let thief = false;
   m.spatial.forEachNear(m.players, lx, lz, r + 1, (o) => {
-    if (o.team === p.team || o.stun > 0 || o.diving || o.out > 0 || Math.abs(o.y - surf) > 3) return;
+    if (o.team === p.team || o.stun > 0 || sheltered(o) || o.out > 0 || Math.abs(o.y - surf) > 3) return;
     if (Math.abs(o.x - lx) > r || Math.abs(o.z - lz) > r || Math.hypot(o.x - lx, o.z - lz) > r) return;
     n++;
     if (o.carrying >= 0) thief = true;
@@ -10786,7 +11321,7 @@ function rocketMark(m: Match, p: Player, sk: Skill): boolean {
   }
   let found = false;
   m.spatial.forEachNear(m.players, p.x, p.z, 34, (o) => {
-    if (o.team === p.team || o.stun > 0 || o.diving || o.out > 0 || o.y > p.y + 1.5 || lostTrack(p, o.id)) return;
+    if (o.team === p.team || o.stun > 0 || sheltered(o) || o.out > 0 || o.y > p.y + 1.5 || unseen(p, o)) return;
     const od = Math.hypot(o.x - p.x, o.z - p.z);
     if (od < 5 || od > 34) return;
     if (Math.abs(wrapAngle(Math.atan2(o.x - p.x, o.z - p.z) - p.heading)) > (sk.itemSmart ? 0.32 : 0.42)) return;
@@ -10804,7 +11339,7 @@ function cpuMissiles(m: Match, p: Player, sk: Skill): boolean {
   let n = 0;
   let prize = false;
   m.spatial.forEachNear(m.players, p.x, p.z, 33, (o) => {
-    if (o.team === p.team || o.stun > 0 || o.diving || o.out > 0 || lostTrack(p, o.id)) return;
+    if (o.team === p.team || o.stun > 0 || sheltered(o) || o.out > 0 || unseen(p, o)) return;
     if (Math.abs(o.x - p.x) > 32 || Math.abs(o.z - p.z) > 32) return;
     const d = Math.hypot(o.x - p.x, o.z - p.z);
     if (d > 32) return;
@@ -10950,7 +11485,7 @@ function cpuWantsItem(m: Match, p: Player, goalDist: number): boolean {
     case "superjump": {
       // Leap channels and lakes on the way to the goal.
       const ahead = m.field.isWater(p.x + Math.sin(p.heading) * 6, p.z + Math.cos(p.heading) * 6);
-      return p.onSurface && p.medium === "land" && ahead && p.def.cls !== "water" && !p.def.hover;
+      return p.onSurface && p.medium === "land" && ahead && p.def.cls !== "water" && !p.def.hover && !p.def.skims;
     }
     case "lightning": {
       if (near(tune.lightningRadius) > 1) return true;
@@ -10973,7 +11508,7 @@ function cpuWantsItem(m: Match, p: Player, goalDist: number): boolean {
 function countEnemies(m: Match, p: Player, r: number): number {
   let n = 0;
   m.spatial.forEachNear(m.players, p.x, p.z, r + 1, (o) => {
-    if (o.team === p.team || o.out > 0 || o.stun > 0 || o.diving || Math.abs(o.x - p.x) >= r || Math.abs(o.z - p.z) >= r) return;
+    if (o.team === p.team || o.out > 0 || o.stun > 0 || sheltered(o) || unseen(p, o) || Math.abs(o.x - p.x) >= r || Math.abs(o.z - p.z) >= r) return;
     if (Math.hypot(o.x - p.x, o.z - p.z) < r) n++;
   });
   return n;
@@ -11003,6 +11538,7 @@ const FIT: Record<Style, Record<Job, number>> = {
   guardian: { raid: 2, hunt: 6, save: 8, escort: 9, guard: 10, support: 5 },
   bomber: { raid: 8, hunt: 7, save: 5, escort: 6, guard: 2, support: 8 },
   allrounder: { raid: 7, hunt: 7, save: 7, escort: 7, guard: 6, support: 7 },
+  support: { raid: 3, hunt: 4, save: 7, escort: 10, guard: 5, support: 10 },
 };
 
 interface Slot {
@@ -11813,7 +12349,7 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
   const enemyPool = m.spatial.active ? queryPlayers(m, p.x, p.z, 55 * s) : m.players;
   const around = enemyPool.filter((o) => o.team !== p.team && (m.mode === "deathmatch" ? o.stun < 2 : o.stun <= 0) && o.out <= 0);
   // Only the rivals it knows are there: seen, heard, been hit by or told about. (Horde waves just come on.)
-  const enemies = m.mode === "horde" && p.team === 1 ? around.filter((o) => !lostTrack(p, o.id)) : noticeRivals(m, p, sk, around);
+  const enemies = m.mode === "horde" && p.team === 1 ? around.filter((o) => !unseen(p, o)) : noticeRivals(m, p, sk, around);
 
   // Independent per-bot tactical re-evaluation on its own staggered timer
   if (p.mind.intentTimer <= 0) {
@@ -12257,7 +12793,7 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
       rival &&
       !wet(m, rival.x, rival.z) &&
       !waterNear(m, rival.x, rival.z, 14);
-    if (rival && !lostTrack(p, rival.id) && !drySwimmerSkip && rival.team !== p.team && rival.out <= 0 && rival.stun <= 0 && near(rival) < vendettaRange && shared(rival, 2)) {
+    if (rival && !unseen(p, rival) && !drySwimmerSkip && rival.team !== p.team && rival.out <= 0 && rival.stun <= 0 && near(rival) < vendettaRange && shared(rival, 2)) {
       const vScore = (m.mode === "conquest" ? 78 : 66) + p.mind.aggression * 10 - far(rival) * 1.6;
       add("vendetta", vScore, ...fightAt(rival), rival.id);
     }
@@ -12266,7 +12802,7 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
   // A person it has history with: for a minute or so it goes looking for them, further afield than a plain grudge.
   if (p.mind.nemesisT > 0 && !p.medic) {
     const o = m.players[p.mind.beefId];
-    if (o && !lostTrack(p, o.id) && o.team !== p.team && o.out <= 0 && near(o) < 90 * s) {
+    if (o && !unseen(p, o) && o.team !== p.team && o.out <= 0 && near(o) < 90 * s) {
       const seen = enemies.includes(o);
       // In sight it squares up to them; otherwise it heads over their way, each from its own side.
       const [x, z] = seen ? fightAt(o) : [o.x + Math.sin(p.mind.wanderAngle) * 8, o.z + Math.cos(p.mind.wanderAngle) * 8];
@@ -12375,6 +12911,15 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
       const hurt = pat.hp < pat.maxHp;
       add("tend", hurt ? (pat.hp <= 1 ? 100 : 97) - far(pat) * 0.8 : 84, ...medicStation(m, p, pat));
     }
+  }
+
+  // The Sled Penguin plays support: round and round a teammate who's hurt, shedding snowflakes for them, or else out in
+  // front of whoever is running a flag or off on a raid, laying ice and snowflakes in their way.
+  if (isSled(p) && !(m.mode === "horde" && p.team === 1)) {
+    const pat = sledPatient(m, p, 42 * s);
+    if (pat) add("tend", (pat.hp <= 1 ? 95 : pat.carrying >= 0 ? 93 : 86) - far(pat) * 1.1, ...sledRounds(p, pat));
+    const lane = sledConvoy(m, p, 48 * s);
+    if (lane) add("convoy", (lane[2] ? 92 : 73) - far({ x: lane[0], z: lane[1] }) * 0.8, lane[0], lane[1]);
   }
 
   if (flyer) flyerRoles(m, p, sk, enemies, add, far, shared);
@@ -12558,7 +13103,7 @@ function noticeRivals(m: Match, p: Player, sk: Skill, rivals: Player[]): Player[
   const seenD: number[] = [];
   const known: Player[] = [];
   for (const o of rivals) {
-    if (lostTrack(p, o.id)) continue;
+    if (unseen(p, o)) continue;
     const dx = o.x - p.x;
     const dz = o.z - p.z;
     const d = Math.hypot(dx, dz) || 0.01;
@@ -13218,7 +13763,7 @@ function fewCloser(m: Match, p: Player, o: { x: number; z: number }, max: number
 function aimPoint(p: Player, o: Player, sk: Skill): [number, number] {
   if (!sk.leads || p.def.weapon === "bash" || p.def.weapon === "sword") return [o.x, o.z];
   // Each has its own habit of leading a moving rival a bit too little or too much.
-  const t = (Math.hypot(o.x - p.x, o.z - p.z) / (isMoto(p) ? MOTO.speed : tune.throwSpeed)) * p.mind.leadBias;
+  const t = (Math.hypot(o.x - p.x, o.z - p.z) / (isMoto(p) ? MOTO.speed : isSled(p) ? SLED.gunSpeed : tune.throwSpeed)) * p.mind.leadBias;
   return [o.x + (Math.sin(o.heading) * o.speed + o.kx) * t, o.z + (Math.cos(o.heading) * o.speed + o.kz) * t];
 }
 

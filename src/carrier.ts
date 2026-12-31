@@ -23,6 +23,7 @@
  */
 import { ANIMALS, CRAFT, type AnimalDef } from "./animals";
 import { channelMarks } from "./channels";
+import { sheltered } from "./lift";
 import { HULL_ROOM, lowRoom, seaRoom, untilShut } from "./searoom";
 import { WATER_Y, WORLD_HALF_X, WORLD_HALF_Z } from "./terrain";
 import { TIDE, nextTurn } from "./tide";
@@ -39,7 +40,7 @@ import {
   bumpCombo,
   dropFlag,
   pop,
-  protectedFrom,
+  protectedFrom, stingHearts,
   tune,
   waterDepthFactor,
 } from "./sim";
@@ -433,7 +434,7 @@ export function gunStart(m: Match, p: Player, finish = false): { x: number; z: n
   for (const o of m.players) {
     if (o.team === p.team || o.out > 0) continue;
     const hull = isCarrier(o) ? shipAt(o) : null;
-    if (!hull && (o.diving || o.y - m.field.surfaceAt(o.x, o.z) > FLEET.gunTall - 1)) continue;
+    if (!hull && (sheltered(o) || o.y - m.field.surfaceAt(o.x, o.z) > FLEET.gunTall - 1)) continue;
     const at = hull ?? o;
     const d = Math.hypot(at.x - p.x, at.z - p.z);
     if (d > reach || d < FLEET.gunMin - 3) continue;
@@ -693,7 +694,7 @@ export function hitHull(m: Match, x: number, y: number, z: number, r: number, te
     const [cx, cz, d] = keelPoint(s, x, z);
     if (d > r + FLEET.hullBeam || y < m.field.level - 2 || y > m.field.level + FLEET.hullTop + (kind === "blast" ? r * 0.4 : 0)) continue;
     if (p.craft > 0) {
-      hurtAnchored(m, p, by, kind === "sting" ? 1 / tune.confettiStings : dmg, x, y, z);
+      hurtAnchored(m, p, by, kind === "sting" ? stingHearts(m, by) / tune.confettiStings : dmg, x, y, z);
       hit = true;
       continue;
     }
@@ -707,7 +708,7 @@ export function hitHull(m: Match, x: number, y: number, z: number, r: number, te
       m.events.push({ kind: "sting", x, y, z, player: p.id, by });
       if (p.stings >= tune.confettiStings) {
         p.stings = 0;
-        pop(m, p, by, cx - x, cz - z);
+        pop(m, p, by, cx - x, cz - z, 1, stingHearts(m, by));
       }
     } else pop(m, p, by, cx - x || 1, cz - z, 1, dmg);
   }

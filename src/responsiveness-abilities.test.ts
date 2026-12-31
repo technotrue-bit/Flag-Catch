@@ -347,7 +347,7 @@ describe("Part B: Flag Pop v1.0 Update Note", () => {
     expect(m.miniFish.length).toBe(beforeCount - 1);
   });
 
-  it("3. Axolotl is the ONLY medic in the game; other animals lose medic role and Eagle/Bat keep normal bombs", () => {
+  it("3. Axolotl is the ONLY medic in the game; other animals lose medic role and the Bat keeps its bomb", () => {
     expect(isMedicAnimal("axolotl")).toBe(true);
     for (const id of ANIMAL_IDS) {
       if (id !== "axolotl") expect(isMedicAnimal(id)).toBe(false);
@@ -365,8 +365,8 @@ describe("Part B: Flag Pop v1.0 Update Note", () => {
     place(axoMatch.players[0], x, z);
     step(axoMatch, { ...NO_INPUT, plant: true });
     expect(axoMatch.respawns.length).toBe(1);
-    // Bat & Eagle keep their standard flyer bombs
-    for (const flyerId of ["eagle", "bat"] as const) {
+    // The Bat keeps its standard flyer bomb
+    for (const flyerId of ["bat"] as const) {
       const fm = quietMatch({ humanAnimal: flyerId });
       place(fm.players[0], x, z);
       fm.players[0].y = surfaceHeight(x, z) + tune.flyHeight;
@@ -610,21 +610,21 @@ describe("Part B: Flag Pop v1.0 Update Note", () => {
     // Sea creature in Capture mode placed in water with a land objective exits onto dry land
     const exitMatch = createMatch({
       seed: 19,
-      humanAnimal: "penguin",
+      humanAnimal: "axolotl",
       perTeam: 5,
       duration: 300,
       flagsPerTeam: 1,
       mode: "capture",
       world: "home",
     });
-    const penguin = exitMatch.players[0];
-    penguin.cpu = true;
+    const axolotl = exitMatch.players[0];
+    axolotl.cpu = true;
     const [wx, wz] = findWaterPoint();
-    place(penguin, wx, wz);
+    place(axolotl, wx, wz);
     let reachedDryLand = false;
     for (let i = 0; i < Math.ceil(12 / STEP); i++) {
       step(exitMatch, NO_INPUT);
-      if (penguin.out <= 0 && !isWater(penguin.x, penguin.z)) {
+      if (axolotl.out <= 0 && !isWater(axolotl.x, axolotl.z)) {
         reachedDryLand = true;
         break;
       }

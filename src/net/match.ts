@@ -29,9 +29,14 @@ export const ONLINE_MAX = 8;
  * Bumped to 10 for the Big Rig Duck: its rocket, its horn and the riders it knocks over ride in snapshots and events.
  * Bumped to 11 for the Dash Panther's motorcycle: the two have to agree on how fast it crosses water, and its pistols
  * and sticky bomb come in events an older phone would drop.
- * Bumped to 12 for Harbor City's tide: the map has channels an older phone doesn't, and a sea that moves.
+ * Bumped to 12 for the Stealth Eagle: a laser held down to lock on, and a bombing run the two agree flies dead straight.
+ * Bumped to 13 for its lift: who is in whose talons rides in snapshots, and the two have to agree where they hang.
+ * Bumped to 14 for the Sled Penguin's snowmobile: ice that speeds one team up and slips the other, and snowflakes that
+ * lie about, ride in snapshots, and the two have to agree on how fast everyone goes over them.
+ * Bumped to 15 for the Dozer Mammoth's wider wall and the slide in behind it: the two have to agree how fast and where to.
+ * Bumped to 16 for Harbor City's tide: the map has channels an older phone doesn't, and a sea that moves.
  */
-export const SETUP_VERSION = 12;
+export const SETUP_VERSION = 16;
 
 export interface Seat {
   team: Team;

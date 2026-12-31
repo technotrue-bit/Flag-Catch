@@ -68,6 +68,9 @@ export class MotoBody {
   /** How far through loading, 0 to 1; or -1. */
   load = -1;
   sway = 0;
+  /** Its celebration (see celebrate.ts): how far up off its seat with its pistols in the air (0 to 1), and how far round they've twirled. */
+  cheer = 0;
+  twirl = 0;
   /** Whether it was hovering last time main.ts asked, for the sound of its wheels folding. */
   hover = false;
 
@@ -167,6 +170,13 @@ export function motoPose(rig: AnimalRig, b: MotoBody, heading: number, t: number
   const twist = clamp(look, -1.5, 1.5) * 0.5 * holdOut;
   j.rider.position.set(hip[0] + hang * 0.16, hip[1] - tuck * 0.04 - Math.abs(hang) * 0.05, hip[2] + tuck * 0.05);
   j.rider.rotation.set(0.2 + tuck * 0.42 - up * 0.28, twist, -hang * 0.34);
+  if (b.cheer > 0) {
+    // Stood on the pegs.
+    j.rider.position.y += 0.3 * b.cheer;
+    j.rider.position.z += 0.12 * b.cheer;
+    j.rider.rotation.x += (-0.08 - j.rider.rotation.x) * b.cheer;
+    j.rider.rotation.y *= 1 - b.cheer;
+  }
 
   // The head goes with the shoulders but keeps its eyes level, on whoever it's shooting at.
   spot.set(neck[0], neck[1], neck[2]).applyEuler(j.rider.rotation).add(j.rider.position);
@@ -203,6 +213,19 @@ export function motoPose(rig: AnimalRig, b: MotoBody, heading: number, t: number
       gun.scale.set(k, k, k / arm.scale.z);
       // Loading, it twirls them on a claw, twice round.
       gun.rotation.x = b.load >= 0 ? -ease(b.load) * Math.PI * 4 : 0;
+    }
+    if (b.cheer > 0 && !bombing) {
+      // Both paws up and a little out, twirling its pistols on a claw.
+      way.set(s * 0.42, 1, 0.18).normalize();
+      aimed.setFromEuler(turn.set(-Math.asin(way.y), Math.atan2(way.x, way.z), 0, "YXZ"));
+      arm.quaternion.slerp(aimed, b.cheer);
+      arm.scale.z += (1 - arm.scale.z) * b.cheer;
+      if (b.cheer > 0.25) {
+        const k = clamp(b.cheer * 1.3, 0.2, 1);
+        gun.visible = true;
+        gun.scale.set(k, k, k / arm.scale.z);
+        gun.rotation.x = -b.twirl;
+      }
     }
     if (bombing && j.bomb.parent !== arm) arm.add(j.bomb);
   }

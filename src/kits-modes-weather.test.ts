@@ -323,7 +323,7 @@ describe("Flag Pop v0.5 character kits", () => {
     expect(mam.hp).toBeLessThan(mam.maxHp);
   });
 
-  it("Dozer Mammoth's blade wall covers teammates behind it, takes 3 hearts before it breaks, and mends 10s after the last hit", () => {
+  it("Dozer Mammoth's blade wall covers teammates behind it, takes 5 hearts before it breaks, and mends 10s after the last hit", () => {
     const m = createMatch({ ...BASE_OPTS, humanAnimal: "mammoth", perTeam: 3 });
     const mam = m.players[0];
     const mate = m.players.find((p) => p.team === mam.team && p.id !== mam.id)!;
@@ -333,10 +333,10 @@ describe("Flag Pop v0.5 character kits", () => {
     setAnimal(mate, "lion");
     setAnimal(foe, "lion");
     const others = (fire: boolean) => (p: { id: number }) => (p.id === foe.id && fire ? { ...NO_INPUT, throwPressed: true } : NO_INPUT);
-    const shoot = (mateX: number) => {
+    const shoot = (mateX: number, foeX = 0) => {
       placeDry(mam, 0, 10);
       placeDry(mate, mateX, 9);
-      placeDry(foe, 0, 17);
+      placeDry(foe, foeX, 17);
       mam.heading = 0;
       foe.heading = Math.PI;
       foe.throwCd = 0;
@@ -355,17 +355,19 @@ describe("Flag Pop v0.5 character kits", () => {
     for (let i = 0; i < Math.round(1 / STEP); i++) step(m, NO_INPUT, others(false));
     expect(mam.bladeHp).toBe(tune.bladeHp);
     // One out past the wall's end isn't.
-    shoot(tune.bladeWide / 2 + 3);
+    shoot(tune.bladeWide / 2 + 3, tune.bladeWide / 2 + 3);
     expect(mate.hp).toBeLessThan(mate.maxHp);
 
-    // A shot flying in is stopped at the wall, and three hearts of hits break it.
+    // A shot flying in is stopped at the wall, and five hearts of hits break it.
+    expect(tune.bladeHp).toBe(5);
     mam.bladeHp = tune.bladeHp;
     mam.bladeBroken = false;
     mam.bladeMendT = 0;
     placeDry(mam, 0, 10);
     mam.heading = 0;
     step(m, { ...NO_INPUT, dive: true }, others(false));
-    for (let k = 0; k < 3; k++) {
+    for (let k = 0; k < tune.bladeHp; k++) {
+      expect(mam.bladeOn).toBe(true);
       m.fires.push({ id: m.nextFireId++, owner: foe.id, team: foe.team, x: 0, y: mam.y + 1, z: 16, vx: 0, vy: 0, vz: -30, skidding: false, life: 1, bomb: false, confetti: true, damage: 1 });
       for (let i = 0; i < 20; i++) step(m, { ...NO_INPUT, dive: true }, others(false));
     }

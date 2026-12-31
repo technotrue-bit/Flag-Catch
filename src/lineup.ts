@@ -4,7 +4,7 @@
  * can't cross Lava Loop; Storm Spire's wind shoves flyers about; on Frost Floe only the grippy animals hold the road.
  * An animal that can barely get about on a world isn't allowed there, for you or the CPUs (your rival rides your
  * animal, so yours has to be allowed too). Among the rest a CPU picks one that fits the world, and each team gets a
- * fair mix of jobs (raiders, hunters, guardians, a bomber, all rounders). Each team gets a set number of healers, and
+ * fair mix of jobs (raiders, hunters, guardians, a bomber, all rounders, a support). Each team gets a set number of healers, and
  * no more than its share of any one special ability (roleCap), so no side gets crowded with one kind of rider. The
  * sim gives both teams the same line up slot by slot, so neither side starts with the better animals.
  */
@@ -35,7 +35,7 @@ const GROUND: Record<WorldId, { land: number; water: number; air: number }> = {
 /** Fastest land speed among the land animals; a swimmer on land is measured against it. */
 const TOP_LAND = 15;
 
-/** The Dash Panther hovering, against a swimmer born to it: about as fast, but it can't dive out of trouble. */
+/** The Dash Panther hovering, or the Sled Penguin skimming, against a swimmer born to it: about as fast, but it can't dive out of trouble. */
 const HOVER = 0.85;
 
 /** Below this an animal is a poor pick for the world, and CPUs leave it alone when anything else will do. */
@@ -48,8 +48,8 @@ export function worldFit(def: AnimalDef, world: string): number {
   // On ice only the grippy ones hold the road; the rest slide wide on every turn.
   const ice = world === "frost" ? (def.iceGrip ? 1.25 : 0.85) : 1;
   const onLand = g.land * ice;
-  // The motorcycle rides the land and hovers over the water, whichever there's more of.
-  if (def.hover) return Math.max(onLand, g.water * HOVER);
+  // The motorcycle and the snowmobile ride the land and get over the water as well, whichever there's more of.
+  if (def.hover || def.skims) return Math.max(onLand, g.water * HOVER);
   if (def.cls === "land") return onLand;
   // A swimmer is as good as the water lets it be, or as its legs carry it on land: the bowl and the mech do well,
   // a slow waddle hardly counts.
@@ -97,12 +97,12 @@ export function whoPlays(world: string): string {
 }
 
 /** The share of a team each job should take, about. */
-const MIX: Record<Style, number> = { raider: 0.32, hunter: 0.24, guardian: 0.2, allrounder: 0.16, bomber: 0.08 };
+const MIX: Record<Style, number> = { raider: 0.3, hunter: 0.23, guardian: 0.18, allrounder: 0.14, bomber: 0.08, support: 0.07 };
 
 /**
  * The part a ride's kit plays that a team only needs so many of: "healer" for the medic, or the name of its
  * signature ability (the Lion's roar, the Mammoth's grenade launcher, the Mech Frog's shield bash, the Glide Fish's escorts, the Raven's lock-on
- * missile, the Dash Panther's sticky bomb). Plain rides have none and may fill a team.
+ * missile, the Dash Panther's sticky bomb, the Sled Penguin's snowball). Plain rides have none and may fill a team.
  */
 export function roleOf(def: AnimalDef | undefined): string | null {
   if (!def) return null;

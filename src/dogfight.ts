@@ -16,6 +16,7 @@
  */
 import { type AnimalDef, flies, isHeli } from "./animals";
 import type { Match, Player } from "./sim";
+import { cloaked } from "./stealth";
 
 export const DOGFIGHT = {
   /** A CPU flyer after you within this many meters is on your tail, and close enough for a stunt to shake it. */
@@ -60,7 +61,7 @@ export const DOGFIGHT = {
   /** Coming at the bomber, it keeps its nose on it till this long before they'd meet (s), then goes by this wide of it (m). */
   breakAt: 0.33,
   breakWide: 6,
-  /** With only a confetti gun, which is slow, it eases off to this share of its throttle as it lines up, for longer to shoot. */
+  /** With only a confetti gun, which is slow, or the Stealth Eagle's, fixed along its nose, it eases off to this share of its throttle as it lines up, for longer to shoot. */
   ease: 0.5,
   /** Past the bomber, it flies on till it's this far off (m) before it comes round for another go (see justPast). */
   flyOn: 12,
@@ -81,11 +82,6 @@ export const DOGFIGHT = {
   /** And it opens fire only once they've had it ahead of them, this far off their nose at most (rad), or been warned of it, for this long (s). */
   view: 0.75,
   fair: 0.2,
-  /**
-   * A pass over a bomber only has time for a few bits of confetti to land, and it takes five to cost a heart. So each bit
-   * of a CPU Eagle's that lands on a person's bomber costs this many, on Medium and Hard (see eagleStings).
-   */
-  eagleSting: 0.5,
 } as const;
 
 export type ShakeHow = "stunt" | "outrun" | "gaveup";
@@ -116,7 +112,8 @@ function lose(o: Player, p: Player, tactics: number): void {
   o.foe = -1;
   o.firing = false;
   o.thinkCd = 0;
-  if (o.lockTarget === p.id) {
+  // The Stealth Eagle's laser rides a dodge out: only one at the right moment beats it (see stealth.ts).
+  if (o.lockTarget === p.id && o.def.ability !== "laser") {
     o.lockTarget = -1;
     o.lockT = 0;
     o.lockHoldT = 0;
@@ -212,7 +209,7 @@ export function prey(m: Match, p: Player): Player | undefined {
   let best: Player | undefined;
   let bestScore = Infinity;
   m.spatial.forEachNear(m.players, p.x, p.z, DOGFIGHT.preyRange + 1, (o) => {
-    if (o.team === p.team || o.out > 0 || !flies(o.def)) return;
+    if (o.team === p.team || o.out > 0 || !flies(o.def) || cloaked(o)) return;
     const d = Math.hypot(o.x - p.x, o.z - p.z);
     if (d > DOGFIGHT.preyRange || d < 0.5) return;
     const off = Math.abs(wrap(Math.atan2(o.x - p.x, o.z - p.z) - p.heading));
@@ -413,7 +410,7 @@ export type Side = "tail" | "left" | "right" | "ahead";
 
 /** Which side of `p` rival flyer `o` is on, if it's close by and pointed at them. */
 function bearsDown(o: Player, p: Player): { side: Side; d: number } | undefined {
-  if (o.team === p.team || o.out > 0 || o.stun > 0 || !flies(o.def) || lostTrack(o, p.id)) return undefined;
+  if (o.team === p.team || o.out > 0 || o.stun > 0 || !flies(o.def) || cloaked(o) || lostTrack(o, p.id)) return undefined;
   const dx = p.x - o.x;
   const dz = p.z - o.z;
   const d = Math.hypot(dx, dz);

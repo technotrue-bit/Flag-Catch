@@ -83,7 +83,7 @@ describe("worlds", () => {
     for (let i = 1; i < half; i++) expect(m.players[half + i].def.id).toBe(m.players[i].def.id);
   });
 
-  it("on Frost Floe a land animal keeps sliding after it turns; the penguin grips better", () => {
+  it("on Frost Floe a land animal keeps sliding after it turns; the snowmobile grips better", () => {
     const drift = (animal: string) => {
       const m = createMatch({ ...opts, perTeam: 1, humanAnimal: animal, world: "frost" });
       m.players[1].stun = 999;

@@ -318,6 +318,11 @@ export const music = {
   get level(): number {
     return wantLevel;
   },
+  /** How many beats in it is, as you hear it now, for anybody keeping time to it; null with no music to hear. */
+  get beat(): number | null {
+    if (!ctx || clock === undefined || ctx.state !== "running" || settings.music <= 0) return null;
+    return (stepIndex - ((nextTime - ctx.currentTime) * [104, 124, 134][level] * 4) / 60) / 4;
+  },
   duck(on: boolean) {
     ducked = on;
     if (ctx && musicBus) musicBus.gain.setTargetAtTime(musicLevel(), ctx.currentTime, 0.1);
@@ -474,6 +479,62 @@ export const sfx = {
     tone("square", on ? 520 : 300, on ? 700 : 240, 0.04, pan, 0.05 * near, 0.05, "pop");
     hiss(0.34, on ? 1900 : 900, pan, 0.13 * near, "pop");
   },
+  /** The Sled Penguin's guns come up out of the hood: a clack, and a whirr; and tuck away again, lower. */
+  sledGuns(out: boolean, pan: number, near: number) {
+    tone("square", out ? 420 : 640, out ? 760 : 300, 0.05, pan, 0.07 * near, 0, "pop");
+    tone("sawtooth", out ? 240 : 420, out ? 520 : 170, 0.12, pan, 0.05 * near, 0.03, "pop");
+    tone("square", out ? 980 : 520, out ? 700 : 380, 0.03, pan, 0.06 * near, out ? 0.12 : 0.17, "pop");
+  },
+  /** A pair of rounds from them: icy and quick. */
+  sledGun(pan: number, near: number) {
+    if (!allowSfx("sledGun", near, 0.09)) return;
+    hiss(0.055, 5200, pan, 0.19 * near, "pop");
+    tone("triangle", 1250, 340, 0.075, pan, 0.16 * near, 0, "pop");
+    tone("square", 260, 90, 0.06, pan, 0.09 * near, 0.01, "pop");
+  },
+  /** It tucks down over the bars: the engine opens up, with a shake of its sleigh bells. */
+  sledTuck(pan: number, near: number) {
+    tone("sawtooth", 90, 300, 0.42, pan, 0.075 * near, 0, "pop");
+    hiss(0.4, 2400, pan, 0.12 * near, "pop");
+    [0, 0.09, 0.18, 0.3].forEach((d, i) => [2350, 3140, 3960].forEach((f) => tone("sine", f * (1 + (i % 2) * 0.03), f * 0.99, 0.13, pan, 0.03 * near, d, "pop")));
+  },
+  /** A snowball, thrown; and bursting into a sheet of ice that creaks as it spreads. */
+  snowball(pan: number, near: number) {
+    hiss(0.16, 1500, pan, 0.24 * near, "pop");
+    tone("sine", 320, 620, 0.12, pan, 0.14 * near, 0, "pop");
+  },
+  iceBurst(pan: number, near: number) {
+    hiss(0.22, 1100, pan, 0.42 * near, "pop");
+    tone("sine", 180, 70, 0.16, pan, 0.3 * near, 0, "pop");
+    [0.05, 0.11, 0.16, 0.24, 0.31].forEach((d, i) => tone("triangle", 1500 + ((i * 733) % 1400), 900 + ((i * 419) % 900), 0.1, pan, 0.07 * near, d, "pop"));
+  },
+  /** Lost in lava: a long hiss. */
+  iceMelt(pan: number, near: number) {
+    hiss(0.7, 5200, pan, 0.3 * near, "pop");
+  },
+  /** On their own team's ice: a glassy run up the scale. */
+  iceRush(pan: number, near: number) {
+    [0, 4, 7, 12].forEach((n, i) => tone("sine", 880 * 2 ** (n / 12), 900 * 2 ** (n / 12), 0.12, pan, 0.09 * near, i * 0.045, "pop"));
+    hiss(0.3, 3800, pan, 0.1 * near, "pop");
+  },
+  /** On a rival's: a skid and a squeak. */
+  iceSlip(pan: number, near: number) {
+    tone("sine", 1500, 760, 0.17, pan, 0.11 * near, 0, "pop");
+    hiss(0.24, 2600, pan, 0.18 * near, "pop");
+  },
+  /** One of its snowflakes taken: a warm chime for a teammate, a cold crackle for a rival. */
+  flake(heals: boolean, pan: number, near: number) {
+    if (heals) [0, 4, 7].forEach((n, i) => tone("sine", 1047 * 2 ** (n / 12), 1047 * 2 ** (n / 12), 0.2, pan, 0.12 * near, i * 0.07, "pop"));
+    else {
+      [0, 0.04, 0.09, 0.13].forEach((d, i) => tone("triangle", 2600 - i * 310, 1900 - i * 260, 0.07, pan, 0.09 * near, d, "pop"));
+      tone("sine", 620, 330, 0.24, pan, 0.12 * near, 0.03, "pop");
+    }
+  },
+  /** Flippers clapped together. */
+  clap(pan: number, near: number) {
+    hiss(0.05, 1900, pan, 0.34 * near, "pop");
+    tone("square", 340, 180, 0.03, pan, 0.08 * near, 0, "pop");
+  },
   /** Mammoth Forward Bash: heavy stampede thud. */
   bash(pan: number, near: number) {
     tone("sine", 145, 42, 0.26, pan, 0.42 * near, 0, "pop");
@@ -544,6 +605,80 @@ export const sfx = {
     if (!allowSfx("minigun", near, 0.05)) return;
     hiss(0.05, 1400, pan, 0.16 * near, "pop");
     tone("square", 210, 120, 0.05, pan, 0.07 * near, 0, "pop");
+  },
+  /** The Stealth Eagle's mini gun: a tearing growl, deeper and denser than the Jet Raven's (throttled the same way). */
+  gatling(pan: number, near: number) {
+    if (!allowSfx("minigun", near, 0.045)) return;
+    hiss(0.06, 950, pan, 0.2 * near, "pop");
+    tone("sawtooth", 150, 84, 0.055, pan, 0.09 * near, 0, "pop");
+    tone("square", 420, 190, 0.03, pan, 0.035 * near, 0, "pop");
+  },
+  /** Its laser taking hold of someone: a whine that climbs for as long as the lock takes. */
+  laserCharge(gain: number) {
+    tone("sawtooth", 180, 1500, 1.5, 0, 0.05 * gain);
+    tone("sine", 360, 3000, 1.5, 0, 0.045 * gain);
+  },
+  /** And firing: a crack, a scream falling away, and the thump of what it hit. */
+  laser(pan: number, near: number) {
+    hiss(0.3, 4200, pan, 0.4 * near, "pop");
+    tone("sawtooth", 2600, 190, 0.42, pan, 0.2 * near, 0, "pop");
+    tone("square", 1300, 90, 0.36, pan, 0.12 * near, 0.01, "pop");
+    tone("sine", 110, 30, 0.7, pan, 0.42 * near, 0.05, "pop");
+  },
+  /** Run along the ground: the same beam sizzling as it goes, then the fire catching behind it. */
+  laserLine(pan: number, near: number) {
+    tone("sawtooth", 1900, 620, 0.55, pan, 0.15 * near, 0, "pop");
+    hiss(0.6, 3200, pan, 0.34 * near, "pop");
+    hiss(1.9, 520, pan, 0.4 * near, "pop");
+    tone("sine", 90, 34, 0.8, pan, 0.3 * near, 0, "pop");
+  },
+  /** Now is the moment to dodge it: two hard high notes. */
+  dodgeNow() {
+    tone("square", 2100, 2100, 0.09, 0, 0.15);
+    tone("square", 2800, 2800, 0.22, 0, 0.15, 0.1);
+  },
+  /** Its cloak: on, a shimmer sinking away to nothing; off, the same rising back, with a snap as the last of it goes. */
+  cloak(pan: number, near: number, on: boolean) {
+    if (on) {
+      tone("sine", 1500, 240, 0.9, pan, 0.09 * near);
+      tone("triangle", 2300, 420, 0.75, pan, 0.05 * near, 0.06);
+      hiss(0.9, 900, pan, 0.09 * near);
+    } else {
+      tone("sine", 300, 1700, 0.34, pan, 0.12 * near);
+      tone("triangle", 520, 2600, 0.3, pan, 0.07 * near, 0.05);
+      hiss(0.12, 3800, pan, 0.2 * near, "pop");
+    }
+  },
+  /** Its bay doors: a hydraulic whirr and a clunk. */
+  bayDoors(pan: number, near: number) {
+    tone("sawtooth", 90, 210, 0.4, pan, 0.08 * near);
+    tone("square", 130, 60, 0.12, pan, 0.18 * near, 0.4, "pop");
+  },
+  /** Its talons: a cry and a clamp as they take hold, or springing open to let go. */
+  talons(pan: number, near: number, hold: boolean) {
+    if (!allowSfx("talons", near, 0.08)) return;
+    if (hold) {
+      tone("sawtooth", 1750, 2500, 0.1, pan, 0.045 * near);
+      tone("sawtooth", 2450, 1150, 0.34, pan, 0.055 * near, 0.09);
+      tone("square", 210, 95, 0.1, pan, 0.24 * near, 0.03, "pop");
+      hiss(0.22, 1300, pan, 0.2 * near, "pop");
+    } else {
+      tone("square", 150, 330, 0.09, pan, 0.18 * near, 0, "pop");
+      hiss(0.34, 700, pan, 0.2 * near, "pop");
+    }
+  },
+  /** A bomb off its rack: a click and a drop. */
+  bombAway(pan: number, near: number) {
+    if (!allowSfx("bombAway", near, 0.08)) return;
+    tone("square", 260, 110, 0.07, pan, 0.12 * near, 0, "pop");
+  },
+  /** One of its little fat bombs going off: a deep, round boom with a crackle over it. */
+  miniNuke(pan: number, near: number) {
+    if (!allowSfx("miniNuke", near, 0.07)) return;
+    hiss(0.14, 2600, pan, 0.42 * near, "pop");
+    hiss(0.95, 300, pan, 0.85 * near, "pop");
+    tone("sine", 118, 26, 0.95, pan, 0.55 * near, 0, "pop");
+    tone("square", 170, 36, 0.34, pan, 0.16 * near, 0, "pop");
   },
   /** The Tank Turtle's sniper cannon: a sharp crack with a deep boom under it. */
   sniper(pan: number, near: number) {
@@ -973,6 +1108,22 @@ export const sfx = {
     if (!allowSfx("block", near, 0.06)) return;
     tone("sine", 1600, 1400, 0.15, pan, 0.2 * near);
     tone("sine", 2400, 2200, 0.12, pan, 0.1 * near, 0.03);
+  },
+  /** A hit stopped by a Mammoth's steel blade: a clang that rings, deeper and louder for a big one; a small round just tinks. */
+  clang(pan: number, near: number, power: number) {
+    if (!allowSfx("clang", near, 0.05)) return;
+    if (power <= 0) {
+      tone("triangle", 2300, 1900, 0.06, pan, 0.09 * near);
+      return;
+    }
+    const g = near * (0.6 + 0.4 * power);
+    hiss(0.05, 3200, pan, 0.3 * g, "pop");
+    tone("square", 330 - 90 * power, 210 - 60 * power, 0.12, pan, 0.16 * g, 0, "pop");
+    // Steel rings at odd intervals, the high ones dying first.
+    tone("triangle", 620, 604, 0.5, pan, 0.2 * g);
+    tone("sine", 1490, 1470, 0.32, pan, 0.12 * g);
+    tone("sine", 2710, 2680, 0.18, pan, 0.07 * g);
+    if (power > 0.8) tone("sine", 120, 52, 0.22, pan, 0.36 * g, 0, "pop");
   },
   zap(pan: number, near: number) {
     hiss(0.5, 4500, pan, 0.5 * near, "pop");
