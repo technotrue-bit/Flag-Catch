@@ -7,7 +7,8 @@ import { bestOn, pointsToGo, riderFacts } from "./rider";
 import { WORLDS } from "./worlds";
 import { TEAMS } from "./palette";
 import type { Match } from "./sim";
-import { NEAR, NEUTRAL, distanceText, pickGoal, markerBand, wrap } from "./wayfind";
+import { STEALTH } from "./stealth";
+import { type Goal, NEAR, NEAR_AIR, NEUTRAL, distanceText, markerBand, pickGoal, stepsAside, wrap } from "./wayfind";
 
 type FakeFlag = { id: number; owner: 0 | 1; team: 0 | 1; state: "home" | "carried" | "dropped"; x: number; z: number; carrier: number };
 const flag = (f: Partial<FakeFlag> & Pick<FakeFlag, "owner" | "x" | "z">): FakeFlag => ({ id: 0, team: f.owner, state: "home", carrier: -1, ...f });
@@ -94,6 +95,11 @@ describe("the goal", () => {
     const me = player(0, 0, 0, 0);
     const m = match({ mode: "deathmatch", players: [me, player(1, 1, 5, 0, { out: 3 }), player(2, 1, 0, 40), player(3, 0, 1, 1), player(4, 1, 0, -30)] });
     expect(pickGoal(m, me)).toMatchObject({ kind: "rival", ref: 4 });
+    // But never one who's cloaked, nor whoever's in their talons.
+    Object.assign(m.players[4], { quietT: STEALTH.cloakAfter });
+    expect(pickGoal(m, me)).toMatchObject({ kind: "rival", ref: 2 });
+    Object.assign(m.players[2], { liftBy: 4 });
+    expect(pickGoal(m, me)).toBeNull();
   });
 });
 
@@ -125,6 +131,24 @@ describe("the marker", () => {
           expect(s.y).toBe(70);
           expect(s.x - chip.half >= 0 && s.x + chip.half <= 800).toBe(true);
         }
+  });
+
+  it("isn't drawn for a rival flyer you're firing at who's close by in the picture, nor ever over them", () => {
+    const them: Goal = { kind: "rival", x: 0, z: 0, dist: 15, label: "RIVAL", color: "#f00", ref: 7, flag: -1 };
+    const spot = { x: 300, y: 60, w: 80, h: 20 };
+    const low = { id: 7, dist: 15, box: { x: 300, y: 150, w: 60, h: 50 } };
+    expect(stepsAside(them, spot, null)).toBe(false);
+    expect(stepsAside(them, spot, low)).toBe(true);
+    // The one running off with your flag is a rival too.
+    expect(stepsAside({ ...them, kind: "chase" }, spot, low)).toBe(true);
+    // Far off they're small, so it still points them out.
+    expect(stepsAside({ ...them, dist: NEAR_AIR + 1 }, spot, { ...low, dist: NEAR_AIR + 1 })).toBe(false);
+    // Anything else it points at has to keep off them.
+    const flag: Goal = { ...them, kind: "steal", dist: 40, ref: -1, flag: 0 };
+    expect(stepsAside(flag, spot, low)).toBe(false);
+    expect(stepsAside(flag, spot, { ...low, box: { ...low.box, y: 70 } })).toBe(true);
+    // And close by, what it points at is plain to see, as ever.
+    expect(stepsAside({ ...flag, dist: NEAR - 1 }, spot, null)).toBe(true);
   });
 
   it("reads distance to the meter close up and to five meters further out", () => {

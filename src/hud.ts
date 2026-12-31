@@ -5,7 +5,7 @@
  * Settings, How to play and the results card.
  * Big, soft and tucked into the corners so the middle stays clear.
  */
-import { type Side, threat, wayOut } from "./dogfight";
+import { type Side, lightUp, stillThere, threat, wayOut } from "./dogfight";
 import { ANIMALS, ANIMAL_IDS, type AnimalDef, STYLE_NAMES, canBoost, isHeli, isMedicAnimal } from "./animals";
 import { GAME_NAME } from "./brand";
 import { type Controls, type Device, keyBinds, padBinds } from "./input";
@@ -19,7 +19,7 @@ import { CONQUEST_TARGET, type Difficulty, HOARD_TARGET, ITEMS, type ItemKind, t
 import { flies } from "./animals";
 import { FLEET, isCarrier, shipAt, shipHearts } from "./carrier";
 import { LIFT, lifted, liftable, underCloak } from "./lift";
-import { RAIN_TIME, STEALTH, cloaked, dodgeWord } from "./stealth";
+import { RAIN_TIME, STEALTH, cloaked, dodgeWord, laserBeaten } from "./stealth";
 import { MOTO, dualWielding, isMoto } from "./moto";
 import { SLED, hunched, isSled } from "./sled";
 import { RIG } from "./bigrig";
@@ -30,7 +30,7 @@ import { CELEBRATIONS } from "./celebrate";
 import { allowedAnimals, allowedOn, allowedPick, whoPlays } from "./lineup";
 import { BASE_Z, MAPS, type MapDef, presetFor, WORLD_HALF_X, WORLD_HALF_Z, currentMap, currentWorld, groundHeight, isWater, landOf, onBridge, outposts, roadStrength, setMap, setWorld } from "./terrain";
 import { WORLDS, type WorldDef, worldById, worldsForMode } from "./worlds";
-import { DS_SHORT, GOAL_SHOW, isPhone, isTiny, LAND_SHOW, type Line, pickLine, type ViewBoxes, viewBoxes } from "./clearview";
+import { brimOf, DS_SHORT, GOAL_SHOW, isPhone, isTiny, LAND_SHOW, type Line, lineOn, pickLine, type ViewBoxes, viewBoxes } from "./clearview";
 import { BOARD_ROW_DS, type DsLayout, boardReserve, mapSpan, readInsets } from "./ds";
 import { GlassLens } from "./lens";
 import { showVibrateSetting } from "./haptics-app";
@@ -45,7 +45,7 @@ import { HOLIDAY_OPTIONS } from "./holiday";
 import { DAYTIME_OPTIONS } from "./daytime";
 import { cosmetic, MAX_LEVEL } from "./mastery";
 import { RESPONSIVENESS_OPTIONS, latencyProfile } from "./latency";
-import { type Box, type Goal, NEAR, distanceText, markerBand } from "./wayfind";
+import { type Box, type Goal, type Quarry, distanceText, markerBand, stepsAside } from "./wayfind";
 import { bestOn, pointsToGo, riderFacts } from "./rider";
 import { SlideUp } from "./slideup";
 import { showPortrait } from "./portraits";
@@ -90,7 +90,7 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-alert .face i{display:none;width:26px;height:26px;margin:-5px 0;border-radius:50%;background:#e8455b center 30%/150%;border:2px solid #fff3d6}
 .fc-alert .face i.ready{display:block}
 .fc-alert .far{min-width:30px;text-align:right}
-.fc-alert .dir{display:inline-block;width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;border-bottom:12px solid #ffd166}
+.fc-alert .dir{display:inline-block;width:14px;height:15px;background:#ffd166;clip-path:polygon(50% 0,100% 100%,50% 72%,0 100%)}
 @keyframes fcalert{50%{background:rgba(245,62,74,.98)}}
 .fc-goal.done{background:#7ee36b;color:#fff}
 .fc-cover.in{background:#3d8bff;color:#fff;border-color:#fff}
@@ -1356,6 +1356,10 @@ export interface Hud {
   scope(view: ScopeView | null): void;
   /** The goal marker for this frame (see wayfind.ts), or null for none. */
   waypoint(w: WaypointView | null): void;
+  /** The rival flyer you're after this frame, if they're in the picture: the marker and any words that can wait keep off them. */
+  after(q: Quarry | null): void;
+  /** How far down the game view its words reach, as a share of its height (see brimOf). */
+  readonly brim: number;
   /** Open the scoreboard to everyone while held (Tab, or a pad's View button); false lets it close. */
   scoreboard(open: boolean): void;
   /** Drop down a celebratory notification banner when a Daily Challenge is achieved. */
@@ -1515,6 +1519,8 @@ const BOARD_OPEN_FOR = 7;
 const STEER_SHOW = 5;
 /** Seconds after which news still waiting for the message line is old. */
 const NEWS_STALE = 3;
+/** Words that would have stood on the rival you're after stay away this long (s). */
+const LINE_ASIDE = 0.6;
 
 /** One knockout for the feed. `mine` when you're in it; `tag` a short extra like a streak. */
 export interface FeedLine {
@@ -1653,6 +1659,7 @@ export function createHud(controls: Controls): Hud {
   const tailTip = el("span", "tip", tailAlert);
   let tailId = "";
   let tailLeft = 0;
+  let tailed: ReturnType<typeof threat>;
 
   const map = el("canvas", "fc-map", root) as HTMLCanvasElement;
   let liveMatch: Match | null = null;
@@ -3009,6 +3016,9 @@ export function createHud(controls: Controls): Hud {
   let lineNow = "" as Line | "";
   /** Seconds left of showing whose land you came into, and the daily goal after it moved on. */
   let landLeft = 0;
+  /** The rival flyer you're after, and for how much longer the words that would have stood on them wait (s), so they don't blink. */
+  let quarry: Quarry | null = null;
+  let aside = 0;
   /** Seconds news has waited while something more pressing had the line. */
   let newsHeld = 0;
   let goalLeft = 0;
@@ -3116,6 +3126,12 @@ export function createHud(controls: Controls): Hud {
       boardHeld = open;
       setBoardOpen(open);
     },
+    after(q) {
+      quarry = q;
+    },
+    get brim() {
+      return boxes ? brimOf(boxes) : 0;
+    },
     waypoint(w) {
       if (!w) {
         way.classList.remove("on");
@@ -3128,7 +3144,6 @@ export function createHud(controls: Controls): Hud {
       const dt = wayLast ? Math.min(0.1, (now - wayLast) / 1000) : 0;
       wayLast = now;
       way.classList.add("on");
-      way.classList.toggle("near", w.goal.dist < NEAR);
       if (w.goal.color !== wayColor) {
         wayColor = w.goal.color;
         wayChip.style.setProperty("--wc", wayColor);
@@ -3168,6 +3183,7 @@ export function createHud(controls: Controls): Hud {
       const x = wayAt ? wayAt.x + (spot.x - wayAt.x) * k : spot.x;
       const y = wayAt ? wayAt.y + (spot.y - wayAt.y) * k : spot.y;
       wayAt = { x, y };
+      way.classList.toggle("near", stepsAside(w.goal, { x: x - hw, y: y - hh, w: hw * 2, h: hh * 2 }, quarry));
       way.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;
       wayArrow.style.transform = `rotate(${spot.angle.toFixed(3)}rad)`;
     },
@@ -3583,23 +3599,25 @@ export function createHud(controls: Controls): Hud {
         const ang = m.missileLockAngle - camYaw;
         missileDir.style.transform = `rotate(${-ang}rad)`;
         let tip = "";
-        // A Stealth Eagle's laser: nothing helps until the last moment, and then it's now.
-        if (beam && lp) tip = now ? (dodgeWord(lp) ? `${dodgeWord(lp)} NOW!` : "BRACE!") : "WAIT FOR IT...";
+        // A Stealth Eagle's laser: nothing helps until the last moment, and then it's now. (Once they've done it, that's that.)
+        if (beam && lp) tip = !now ? "WAIT FOR IT..." : laserBeaten(m, lp, beam) ? "" : dodgeWord(lp) ? `${dodgeWord(lp)} NOW!` : "BRACE!";
         else if (lp && lp.def.ability === "flares") tip = lp.flareT > 0 ? "FLARES ON" : lp.specialCd <= 0 ? "FLARES!" : "";
         else if (lp && flies(lp.def) && !isHeli(lp.def)) tip = lp.rollCd <= 0 ? "ROLL!" : lp.loopCd <= 0 ? "LOOP!" : "";
         setText(missileTip, tip);
       }
 
       // A rival flyer on your tail, or coming at your bomber from the side. It stays up a beat after, so it doesn't
-      // flicker as they weave.
+      // flicker as they weave, but not once they've crossed over from the side it says.
       const flyMe = m.players[m.localPlayerId];
       const danger = flyMe && !m.over ? threat(m, flyMe) : undefined;
-      const chaser = danger?.who;
-      tailLeft = chaser ? 0.5 : Math.max(0, tailLeft - (dt ?? 0));
-      if (!flyMe || flyMe.out > 0 || !flies(flyMe.def) || evading(flyMe)) tailLeft = 0;
-      if (danger && chaser) {
-        setText(tailSide, SIDE_WORDS[danger.side]);
-        tailAlert.classList.toggle("side", danger.side === "left" || danger.side === "right");
+      tailed = danger ?? tailed;
+      tailLeft = danger ? 0.5 : Math.max(0, tailLeft - (dt ?? 0));
+      if (!flyMe || flyMe.out > 0 || !flies(flyMe.def) || evading(flyMe) || (tailed && !stillThere(flyMe, tailed.who, tailed.side))) tailLeft = 0;
+      if (tailLeft <= 0) tailed = undefined;
+      if (tailed) {
+        const chaser = tailed.who;
+        setText(tailSide, SIDE_WORDS[tailed.side]);
+        tailAlert.classList.toggle("side", tailed.side === "left" || tailed.side === "right");
         tailDir.style.transform = `rotate(${-(Math.atan2(chaser.x - flyMe.x, chaser.z - flyMe.z) - camYaw)}rad)`;
         setText(tailFar, distanceText(Math.hypot(chaser.x - flyMe.x, chaser.z - flyMe.z)));
         if (chaser.def.id !== tailId) {
@@ -3609,10 +3627,11 @@ export function createHud(controls: Controls): Hud {
           showPortrait(tailId, el("i", "", tailFace));
         }
       }
-      const out = tailLeft > 0 ? wayOut(flyMe) : "";
-      setText(tailTip, TAIL_TIPS[out]);
+      setText(tailTip, TAIL_TIPS[tailLeft > 0 ? wayOut(flyMe) : ""]);
       // Down the Night Bat's scope, a hit brings up the scope's own words for it, in the same place.
       tailAlert.classList.toggle("on", tailLeft > 0 && !m.missileLock && !(scopeShown && alertShown));
+      const free = flyMe && flyMe.out <= 0 && flies(flyMe.def) && !evading(flyMe) && !(beam && laserBeaten(m, flyMe, beam));
+      const out = free ? lightUp(flyMe, tailLeft > 0, beam?.lockT ?? 0) : "";
       rollBtn.classList.toggle("shake", out === "roll" || out === "height");
       loopBtn.classList.toggle("shake", out === "loop" || out === "height");
       boostBtn.classList.toggle("shake", out === "boost");
@@ -4309,7 +4328,8 @@ export function createHud(controls: Controls): Hud {
         feed: feedBox.childElementCount > 0,
         land: landLeft > 0,
       };
-      if (pickLine(wants) === "news") {
+      aside = quarry && boxes && lineOn(boxes, quarry.box) ? LINE_ASIDE : Math.max(0, aside - dt);
+      if (pickLine(wants, aside > 0) === "news") {
         const told = news.step(dt);
         if (told === "rest") roll(restFace);
         else if (told) roll(newsFace(told));
@@ -4321,7 +4341,7 @@ export function createHud(controls: Controls): Hud {
         news.clear();
       }
       wants.news = !!news.showing;
-      lineNow = root.classList.contains("fc-menu") || holding ? "" : pickLine(wants);
+      lineNow = root.classList.contains("fc-menu") || holding ? "" : pickLine(wants, aside > 0);
       if (lineNow === "land") landLeft -= dt;
       if (lineNow === "goal") goalLeft -= dt;
       if (root.dataset.line !== lineNow) root.dataset.line = lineNow;
