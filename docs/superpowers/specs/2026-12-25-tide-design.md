@@ -34,6 +34,15 @@ Our calls, which the owner can change:
 - The tide runs wherever Harbor City is played, so in Horde too. If Horde plays badly with it, report that instead of bending the design.
 - Beaches, buildings, caves, spawns and outposts stay usable at both levels. Move or trim one only where a channel runs through it, mirrored on both sides, and list each.
 
+## Rides that came after the design (2026-12-31)
+
+Main gained rides that change who the water stops, so this is how they fit:
+
+- The Dash Panther's motorcycle and the Sled Penguin's snowmobile ride over water on purpose. The tide neither slows them much nor keeps them off a zone, and computer players on them don't count as stranded.
+- What lies on the ground goes with the sea: ice floats up, snowflakes ride on it, flames go out under it.
+- A Stealth Eagle can set a teammate down over a flooded channel: they land in the water, unhurt.
+- The Dozer's COVER slide treats a flooded channel like any other water.
+
 ## Not part of this
 
 - No new rides, weapons or modes, and no changes to any ride's speed, health or damage.
