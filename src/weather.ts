@@ -6,6 +6,11 @@
  * wind physics, while Autumn Timberlands displays stormy windy visuals
  * (looks only for now). A clean WeatherProvider hook allows future builds
  * to match real-world weather without touching match code.
+ *
+ * The weather is drawn into the island, so a match played on the one that's
+ * already standing keeps that island's weather instead of its own roll. An
+ * online match, the daily and a kept match have theirs set: for those the
+ * island is built again if it's drawn in another (see installMatch in main.ts).
  */
 import type { WorldDef } from "./worlds";
 
@@ -116,4 +121,14 @@ export function setWeatherProvider(provider: WeatherProvider | null): void {
 
 export function getWeatherForMatch(world: WorldDef, rng: () => number): WeatherState {
   return activeProvider.resolve(world, rng);
+}
+
+/**
+ * Whether two weathers look and play the same. The sky, the clouds, the rain and the wet ground are drawn into an island
+ * when it's built (see World.weather), while the rain you hear, wet tires and lightning go by the match's own weather, so
+ * a match needs an island drawn in the same one. (Give or take a hair: a kept match's numbers are rounded when it's saved.)
+ */
+export function sameWeather(a: WeatherState, b: WeatherState): boolean {
+  const near = (x: number, y: number) => Math.abs(x - y) < 0.001;
+  return a.kind === b.kind && a.lightning === b.lightning && a.windPhysics === b.windPhysics && near(a.rain, b.rain) && near(a.windVisual, b.windVisual) && near(a.overcast, b.overcast);
 }
