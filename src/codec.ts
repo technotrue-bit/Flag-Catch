@@ -2019,6 +2019,7 @@ export interface CheckpointMeta {
 export interface DecodedCheckpoint extends CheckpointMeta {
   seed: number;
   rng: number;
+  weather: WeatherState;
   apply: (m: Match) => boolean;
 }
 
@@ -3249,6 +3250,7 @@ export function decodeCheckpoint(buf: Uint8Array): DecodedCheckpoint | null {
     said,
     seed,
     rng,
+    weather,
     apply(m: Match): boolean {
       if (m.players.length !== players.length) return false;
       if (m.flags.length !== flags.length) return false;

@@ -77,6 +77,8 @@ export interface World {
   readonly shade: Bake | null;
   /** The sun's strength against a clear midday's (less in rain, dusk and at night), for the soft shadows. */
   readonly sunPower: number;
+  /** The weather it's drawn in, which has to be the match's (see sameWeather). */
+  readonly weather: WeatherState;
   /**
    * The light on pale, matte stuff just above open ground this moment (blown dust), as a linear multiplier into
    * `out`: about 1 at a clear midday, warm at sunset, dim and blue under the moon, duller in rain, bright for a moment
@@ -923,6 +925,7 @@ export function buildWorld(
   let lastT = 0;
   const inBox = new THREE.Vector3();
   return {
+    weather: match.weather,
     shade: bake,
     sunPower: Math.min(1, sun.intensity / 2.5),
     light(out) {

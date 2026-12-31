@@ -4,7 +4,7 @@ import { PeerDeltaState, decodeBinarySnap, encodeBinarySnap } from "./codec";
 import { allowedOn } from "./lineup";
 import { applyMe, applySnap, encodeMe, encodeSnap } from "./net/snap";
 import { type Input, type Match, NO_INPUT, STEP, type SimEvent, createMatch, predict, setAnimal, step as stepAll, tune } from "./sim";
-import { SLED, hunched } from "./sled";
+import { SLED, cpuSledRun, hunched } from "./sled";
 import { WORLD_IDS } from "./worlds";
 import { isWater, surfaceHeight } from "./terrain";
 
@@ -103,6 +103,13 @@ describe("the Sled Penguin", () => {
     expect(me.medium).toBe("water");
     expect(me.y).toBeGreaterThan(surfaceHeight(me.x, me.z) - 0.4);
     expect(me.speed).toBeGreaterThan(ANIMALS.lion.waterSpeed * 1.8);
+  });
+
+  it("keeps driving, the computer at the bars, when a rival is on exactly its own spot", () => {
+    const { m, me, foe } = setup();
+    [foe.x, foe.y, foe.z] = [me.x, me.y, me.z];
+    const { dx, dz } = cpuSledRun(me, foe, m.tierSkills[me.team][me.mind.tier]);
+    expect(Math.hypot(dx, dz)).toBeCloseTo(1);
   });
 
   describe("its guns", () => {
