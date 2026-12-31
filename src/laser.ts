@@ -11,7 +11,7 @@ import * as THREE from "three";
 import { decal } from "./decal";
 import { BEND } from "./globe";
 import { STEALTH, sweepTime } from "./stealth";
-import { isWater, surfaceHeight } from "./terrain";
+import { SEA_Y, isWater, surfaceHeight } from "./terrain";
 
 /** Where the beam comes from: the eagle's two eyes, in the world. */
 export type Eyes = readonly [THREE.Vector3, THREE.Vector3];
@@ -188,6 +188,8 @@ export class Lasers {
   private flameAt: THREE.InstancedBufferAttribute;
   private flameShape: THREE.InstancedBufferAttribute;
   private nextFlame = 0;
+  /** Where the sea stood last frame. */
+  private sea = SEA_Y;
   private time = 0;
   private charMat = decal(new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false }));
   private aim = new THREE.Vector3();
@@ -275,6 +277,15 @@ export class Lasers {
     this.flameAt.setXYZW(i, x, surfaceHeight(x, z), z, this.time + Math.random() * 0.12);
     this.flameShape.setXYZW(i, life, tall, wide, Math.random());
     this.flameAt.needsUpdate = this.flameShape.needsUpdate = true;
+  }
+
+  /** The tide has come up over some of the flames: those go out. (The burnt streak stays on the bottom, under the water.) */
+  private douse(): void {
+    for (let i = 0; i < FLAMES; i++) {
+      if (this.flameShape.getX(i) <= 0 || this.flameAt.getY(i) >= SEA_Y) continue;
+      this.flameShape.setX(i, 0);
+      this.flameShape.needsUpdate = true;
+    }
   }
 
   /** A pair of beams from `from` onto (x, y, z), `wide` meters across. */
@@ -382,6 +393,8 @@ export class Lasers {
       }
     }
     this.flames.visible = burning;
+    if (burning && SEA_Y > this.sea) this.douse();
+    this.sea = SEA_Y;
     for (let i = used; i < this.beams.length; i++) this.beams[i].core.visible = this.beams[i].glow.visible = false;
     for (let i = glows; i < this.eyes.length; i++) this.eyes[i].visible = false;
   }

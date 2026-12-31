@@ -3,11 +3,33 @@
  * off the shore is. This works that out once an island (a grid of distances to the nearest land or world's edge) and
  * finds the open sea: the largest stretch of water a ship can sail round without grounding. The Shark Carrier starts,
  * steers, and finds its way about on it.
+ *
+ * On a map with a tide there are two charts, one for each: at high tide a ship may cross ground that at low tide shuts
+ * the way (Harbor City's sandbars). High tide's is in force until the ebb leaves too little water over that ground, and
+ * it knows the way out for a ship that has to be gone by then. Both are worked out once.
  */
 import type { TerrainField } from "./field";
+import { type TideRange, untilLevel } from "./tide";
 
 /** How far from the shore a ship's middle has to stay (m): its hull is about 3.6 m across, its bow 5 m ahead. */
 export const HULL_ROOM = 4;
+
+/** The water a ship has to have under it on a map with a tide (m): at low tide, and over the ground it crosses only at high tide. */
+const KEEL = { low: 0.5, high: 1.5 } as const;
+/** The channels shut to ships while they still have this much water over the ground they cross (m). */
+const SPARE = 0.2;
+/** A ship coming out of a closing channel is clear once it's this far past where it shuts (m), so the next has room. */
+const CLEAR = 18;
+
+/** The sea's level (m) below which only low tide's chart holds. */
+export function shutsAt(tide: TideRange): number {
+  return tide.high - KEEL.high + SPARE;
+}
+
+/** Seconds until the ebb shuts the channels to ships; 0 while they're shut. */
+export function untilShut(tide: TideRange, time: number): number {
+  return untilLevel(tide, shutsAt(tide), time);
+}
 
 /** What the open sea has to be, in square meters, before a ship may play there: anything less is a pond. */
 const LEAST_SEA = 900;
@@ -31,18 +53,60 @@ export interface SeaRoom {
   course(x: number, z: number, tx: number, tz: number): { x: number; z: number; left: number } | null;
   /** Every open spot, about `apart` meters from the next, for a CPU captain to choose from. */
   spots(apart: number): ReadonlyArray<readonly [number, number]>;
+  /**
+   * The next leg of the way out for a ship that can't lie at (x, z) through low tide, and how far it is in all; null
+   * where it can (and everywhere on a map without a tide).
+   */
+  wayOut(x: number, z: number): { x: number; z: number; left: number } | null;
 }
 
 const rooms = new WeakMap<TerrainField, SeaRoom>();
+/** The two charts of a map with a tide, by its field's key: every match on it shares them. */
+const tides = new Map<string, { low: SeaRoom; high: SeaRoom }>();
 
-/** The sea room of an island, worked out the first time it's asked for. */
+/** The sea room of an island, worked out the first time it's asked for; with a tide, as the sea stands now. */
 export function seaRoom(field: TerrainField): SeaRoom {
   let r = rooms.get(field);
-  if (!r) rooms.set(field, (r = chart(field)));
+  if (!r) rooms.set(field, (r = field.tide ? tidal(field, field.tide) : chart(field, (x, z) => field.isWater(x, z))));
   return r;
 }
 
-function chart(field: TerrainField): SeaRoom {
+/** The sea a ship may lie on right through low tide: the same as seaRoom on a map without one. */
+export function lowRoom(field: TerrainField): SeaRoom {
+  return field.tide ? bothTides(field, field.tide).low : seaRoom(field);
+}
+
+function bothTides(field: TerrainField, tide: TideRange): { low: SeaRoom; high: SeaRoom } {
+  let both = tides.get(field.key);
+  if (!both) {
+    const low = chart(field, (x, z) => field.heightAt(x, z) <= tide.low - KEEL.low);
+    both = { low, high: chart(field, (x, z) => field.heightAt(x, z) <= tide.high - KEEL.high, low) };
+    tides.set(field.key, both);
+  }
+  return both;
+}
+
+/** The chart in force as the sea stands, asked afresh each time. */
+function tidal(field: TerrainField, tide: TideRange): SeaRoom {
+  const { low, high } = bothTides(field, tide);
+  const now = (): SeaRoom => (field.level >= shutsAt(tide) ? high : low);
+  return {
+    cell: low.cell,
+    nx: low.nx,
+    nz: low.nz,
+    sailable: low.sailable,
+    room: (x, z) => now().room(x, z),
+    offShore: (x, z) => now().offShore(x, z),
+    open: (x, z) => now().open(x, z),
+    berth: (x, z, ok) => now().berth(x, z, ok),
+    course: (x, z, tx, tz) => now().course(x, z, tx, tz),
+    spots: (apart) => now().spots(apart),
+    wayOut: high.wayOut,
+  };
+}
+
+/** Works out a chart where `deep` says there's water enough. `refuge`: low tide's chart, for the way out to it. */
+function chart(field: TerrainField, deep: (x: number, z: number) => boolean, refuge?: SeaRoom): SeaRoom {
   const cell = field.mapSize <= 16 ? 2 : 3;
   // Centered on (0, 0), so both teams get the same sea.
   const hx = Math.ceil(field.halfX / cell);
@@ -58,7 +122,7 @@ function chart(field: TerrainField): SeaRoom {
   for (let j = 0; j < nz; j++) {
     for (let i = 0; i < nx; i++) {
       const edge = i === 0 || j === 0 || i === nx - 1 || j === nz - 1;
-      if (edge || !field.hasWater || !field.isWater(X(i), Z(j))) from[j * nx + i] = j * nx + i;
+      if (edge || !field.hasWater || !deep(X(i), Z(j))) from[j * nx + i] = j * nx + i;
     }
   }
   const dist = new Float32Array(n).fill(1e6);
@@ -163,11 +227,19 @@ function chart(field: TerrainField): SeaRoom {
   const flowTo = (goal: number): Uint16Array => {
     const kept = flows.get(goal);
     if (kept) return kept;
+    const steps = flowFrom([goal]);
+    if (flows.size >= 12) flows.delete(flows.keys().next().value!);
+    flows.set(goal, steps);
+    return steps;
+  };
+  const flowFrom = (goals: readonly number[]): Uint16Array => {
     const steps = new Uint16Array(n).fill(65535);
     let head = 0;
     let tail = 0;
-    queue[tail++] = goal;
-    steps[goal] = 0;
+    for (const goal of goals) {
+      queue[tail++] = goal;
+      steps[goal] = 0;
+    }
     while (head < tail) {
       const c = queue[head++];
       for (const d of [1, -1, nx, -nx]) {
@@ -177,9 +249,50 @@ function chart(field: TerrainField): SeaRoom {
         queue[tail++] = o;
       }
     }
-    if (flows.size >= 12) flows.delete(flows.keys().next().value!);
-    flows.set(goal, steps);
     return steps;
+  };
+  /** Down the way from cell `c` as far as a ship at (x, z) sees a straight run to: round points of land in long smooth legs. */
+  const legFrom = (steps: Uint16Array, c: number, x: number, z: number): { x: number; z: number; left: number } => {
+    let aim = c;
+    let walk = c;
+    for (let s = 0; s < 40 && steps[walk] > 0; s++) {
+      let next = walk;
+      for (const d of [1, -1, nx, -nx, nx + 1, nx - 1, 1 - nx, -nx - 1]) {
+        const o = walk + d;
+        if (o >= 0 && o < n && steps[o] < steps[next]) next = o;
+      }
+      if (next === walk) break;
+      walk = next;
+      const [wx, wz] = spotOf(walk);
+      if (!clearRun(x, z, wx, wz)) break;
+      aim = walk;
+    }
+    if (aim === c && walk !== c) aim = walk;
+    const [ax, az] = spotOf(aim);
+    return { x: ax, z: az, left: steps[c] * cell };
+  };
+  /** Steps from each spot to low tide's sea, and at the mouth of a channel on past it, out of the next ship's way. */
+  let outs: Uint16Array | null = null;
+  const outSteps = (low: SeaRoom): Uint16Array => {
+    if (outs) return outs;
+    const stays: number[] = [];
+    for (let c = 0; c < n; c++) if (isSea(c) && low.open(...spotOf(c))) stays.push(c);
+    const near = flowFrom(stays);
+    // Where ships from far up a channel come out: down the way from each spot there.
+    const mouths = new Set<number>();
+    const seen = new Uint8Array(n);
+    for (let c = 0; c < n; c++) {
+      if (near[c] === 65535 || near[c] * cell < 2 * CLEAR) continue;
+      let walk = c;
+      while (near[walk] > 0 && !seen[walk]) {
+        seen[walk] = 1;
+        for (const d of [1, -1, nx, -nx]) if (near[walk + d] < near[walk]) walk += d;
+      }
+      if (near[walk] === 0) mouths.add(walk);
+    }
+    if (!mouths.size) return (outs = near);
+    const past = flowFrom([...mouths]);
+    return (outs = flowFrom(stays.filter((c) => past[c] * cell >= CLEAR)));
   };
   /** Whether a ship can sail straight from one spot to another. */
   const clearRun = (ax: number, az: number, bx: number, bz: number): boolean => {
@@ -219,25 +332,14 @@ function chart(field: TerrainField): SeaRoom {
       const steps = flowTo(goal);
       let c = cellOf(x, z);
       if (c < 0 || !isSea(c)) c = nearest(x, z);
-      const left = steps[c] * cell;
-      // Down the way as far as it can see a straight run to: round points of land in long smooth legs.
-      let aim = c;
-      let walk = c;
-      for (let s = 0; s < 40 && walk !== goal; s++) {
-        let next = walk;
-        for (const d of [1, -1, nx, -nx, nx + 1, nx - 1, 1 - nx, -nx - 1]) {
-          const o = walk + d;
-          if (o >= 0 && o < n && steps[o] < steps[next]) next = o;
-        }
-        if (next === walk) break;
-        walk = next;
-        const [wx, wz] = spotOf(walk);
-        if (!clearRun(x, z, wx, wz)) break;
-        aim = walk;
-      }
-      if (aim === c && walk !== c) aim = walk;
-      const [ax, az] = spotOf(aim);
-      return { x: ax, z: az, left };
+      return legFrom(steps, c, x, z);
+    },
+    wayOut(x, z) {
+      if (!refuge || !sailable) return null;
+      const steps = outSteps(refuge);
+      let c = cellOf(x, z);
+      if (c < 0 || !isSea(c)) c = nearest(x, z);
+      return steps[c] === 0 || steps[c] === 65535 ? null : legFrom(steps, c, x, z);
     },
     spots(apart) {
       const step = Math.max(1, Math.round(apart / cell));

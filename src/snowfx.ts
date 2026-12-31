@@ -166,6 +166,8 @@ interface Patch {
   mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
   seen: boolean;
   age: number;
+  /** Where the sea stood when it was laid out. */
+  sea: number;
 }
 
 interface Bit {
@@ -274,15 +276,21 @@ export class SnowFx {
     return m;
   }
 
-  /** Draw it all, `dt` seconds on: the ice in `ices` over ground of height `ground(x, z)`, and the snowflakes in `flakes`. */
-  update(ices: readonly IceSpot[], flakes: readonly FlakeSpot[], ground: (x: number, z: number) => number, eye: THREE.Vector3, t: number, dt: number): void {
+  /**
+   * Draw it all, `dt` seconds on: the ice in `ices` over ground (or water) of height `ground(x, z)`, and the snowflakes
+   * in `flakes`. Ice floats: as the sea comes in over it or goes out from under it (`sea`, its level now) it's laid out again.
+   */
+  update(ices: readonly IceSpot[], flakes: readonly FlakeSpot[], ground: (x: number, z: number) => number, sea: number, eye: THREE.Vector3, t: number, dt: number): void {
     this.now += dt;
     for (const p of this.patches.values()) p.seen = false;
     for (const s of ices) {
       let p = this.patches.get(s.id);
       if (!p) {
-        p = { mesh: this.patch(s, ground), seen: true, age: Math.max(0, SLED.iceLife - s.left) };
+        p = { mesh: this.patch(s, ground), seen: true, age: Math.max(0, SLED.iceLife - s.left), sea };
         this.patches.set(s.id, p);
+      } else if (Math.abs(sea - p.sea) > 0.01) {
+        this.drape(p.mesh, s, ground);
+        p.sea = sea;
       }
       p.seen = true;
       p.age += dt;
@@ -388,10 +396,8 @@ export class SnowFx {
     const uv = new Float32Array(count * 2);
     const col = new Float32Array(count * 3);
     const rim = this.color.set(s.color).lerp(WHITE, 0.15).clone();
-    const y0 = ground(s.x, s.z);
     const put = (i: number, x: number, z: number, r: number) => {
       pos[i * 3] = x;
-      pos[i * 3 + 1] = ground(s.x + x, s.z + z) - y0 + DECAL_LIFT * 6;
       pos[i * 3 + 2] = z;
       uv[i * 2] = 0.5 + (x / SLED.iceRadius) * 0.5;
       uv[i * 2 + 1] = 0.5 + (z / SLED.iceRadius) * 0.5;
@@ -421,10 +427,19 @@ export class SnowFx {
     geo.setAttribute("color", new THREE.BufferAttribute(col, 3));
     geo.setIndex(idx);
     const mesh = new THREE.Mesh(geo, this.iceMat.clone());
-    mesh.position.set(s.x, y0, s.z);
+    this.drape(mesh, s, ground);
     mesh.renderOrder = 1;
     this.scene.add(mesh);
     return mesh;
+  }
+
+  /** Lay a patch over the ground, or the water, as it is now. */
+  private drape(mesh: THREE.Mesh, s: IceSpot, ground: (x: number, z: number) => number): void {
+    const y0 = ground(s.x, s.z);
+    const pos = mesh.geometry.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) pos.setY(i, ground(s.x + pos.getX(i), s.z + pos.getZ(i)) - y0 + DECAL_LIFT * 6);
+    pos.needsUpdate = true;
+    mesh.position.set(s.x, y0, s.z);
   }
 }
 

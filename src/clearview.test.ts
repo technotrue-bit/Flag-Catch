@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ANIMALS } from "./animals";
 import { craftDef, HELI, JETS } from "./carrier";
 import { GOAL_TIP, TIPS, TIP_TEXT } from "./coach";
-import { covered, isTiny, LINES, middle, overlaps, pickLine, TIP_LETTERS, type ViewBoxes, viewBoxes } from "./clearview";
+import { brimOf, covered, isTiny, lineOn, LINES, middle, overlaps, pickLine, TIP_LETTERS, type ViewBoxes, viewBoxes } from "./clearview";
 import { dsLayout } from "./ds";
 import hud from "./hud.ts?raw";
 import { allThumbs, restingThumbs, skyCovered, slotOf, thumbBoxes, TOUCH } from "./thumbs";
@@ -68,7 +68,35 @@ describe("the game view belongs to the game", () => {
     expect(pickLine({})).toBe("");
     expect(pickLine({ land: true })).toBe("land");
     expect(pickLine({ land: true, news: true, tip: true })).toBe("tip");
+    // The tide's warning isn't held back by a tip, but a missile or being knocked out comes first.
+    expect(pickLine({ tide: true, news: true, tip: true, work: true, steer: true })).toBe("tide");
+    expect(pickLine({ tide: true, out: true })).toBe("out");
     expect(pickLine(Object.fromEntries(LINES.map((l) => [l, true])))).toBe("alert");
+  });
+
+  it("only a warning, or when you're back, may stand on the rival flyer you're after", () => {
+    for (const l of LINES) expect([l, pickLine({ [l]: true }, true)]).toEqual([l, l === "alert" || l === "out" ? l : ""]);
+    expect(pickLine({ tip: true, news: true }, false)).toBe("tip");
+    // Someone under the message sideways; upright it's between the screens, so nobody ever is.
+    const on = (b: ViewBoxes) => lineOn(b, { x: b.line.x + 20, y: b.line.y + 5, w: 40, h: 60 });
+    expect(on(viewBoxes({ w: 568, h: 320, inset: NO, split: null, conquest: false, hearts: 3, leftHanded: false }))).toBe(true);
+    expect(on(viewBoxes({ w: 320, h: 568, inset: NO, split: dsLayout(320, 568, NO), conquest: false, hearts: 3, leftHanded: false }))).toBe(false);
+  });
+
+  it("knows how far down the view the words along its top reach", () => {
+    // Sideways that's to the bottom of the message; upright the message is off the view, so it's the score, or the zones.
+    for (const [w, h, inset] of SIDEWAYS)
+      for (const c of cases) {
+        const b = viewBoxes({ w, h, inset, split: null, ...c });
+        expect(brimOf(b)).toBeCloseTo((b.line.y + b.line.h) / h);
+        expect(brimOf(b)).toBeLessThan(0.3);
+      }
+    for (const [w, h, inset] of UPRIGHT)
+      for (const c of cases) {
+        const b = viewBoxes({ w, h, inset, split: dsLayout(w, h, inset), ...c });
+        const last = b.zones ?? b.score;
+        expect(brimOf(b)).toBeCloseTo((last.y + last.h - b.view.y) / b.view.h);
+      }
   });
 
   it("a tip is one short line", () => {

@@ -234,6 +234,16 @@ describe("the swell toward the horizon", () => {
     const shallow = swellLift(bakeDepth(() => -2, 0, 50, 50, 32), look, 50, 50, 0);
     for (let t = 0; t < 10; t += 1.1) expect(shallow(44, 28, t, eye)).toBe(0);
   });
+
+  it("reads the depth where the tide has put it, from the image baked at high water", () => {
+    const ground = (x: number, z: number): number => -5 + 0.02 * x + 0.01 * z;
+    let sea = 1;
+    const tidal = swellLift(bakeDepth(ground, 1, 50, 50, 64, -1), look, 50, 50, 1, () => sea);
+    for (sea of [1, 0, -1]) {
+      const still = swellLift(bakeDepth(ground, sea, 50, 50, 64), look, 50, 50, sea);
+      for (const [x, z, t] of [[44, 28, 1.3], [-45, 20, 7.9], [10, -47, 4.4]]) expect(tidal(x, z, t, eye)).toBeCloseTo(still(x, z, t, eye), 1);
+    }
+  });
 });
 
 describe("rain", () => {
