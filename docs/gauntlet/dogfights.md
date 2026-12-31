@@ -287,9 +287,19 @@ The gap came out of round 3's bar gate: "B's chase doesn't travel. The same tree
 
 **With you on its tail in a plane, a CPU plane runs for it.** It goes low, just over the trees, weaving, the better the pilot the harder, and bends its line to stay over the island and off the map's edge. It eases off for you if you're far back, so you do close in. After about 2.6 seconds (the best pilots) to 4 (the clumsiest) it breaks. It breaks at once if you get within 5 m, and a good pilot does if you hit it. Good ones loop back over you, onto your tail. Then it fights you for 4 seconds before it would run again. It never runs while either of you has a flag, or from the Night Bat's bomber.
 
-**Hold FIRE behind a rival plane and you fly in its wake,** up to 40% faster than your top speed, till you're 7 m behind it. If it boosts it breaks out of the wake. There's none for whoever has a flag, or is after one. You settle 2.8 m under it, where you were level with it before, so it's clear above you in the picture, and your guns reach up that far (4 m, from 2) at the plane you're on. This goes for people chasing people too, so online play has a new version number: a phone with the old one can't join a room with the new.
+**Hold FIRE behind a rival plane and you fly in its wake,** up to 40% faster than your top speed, till you're 7 m behind it. If it boosts it breaks out of the wake. There's none for whoever has a flag, or is after one. You settle 2.8 m under it, where you were level with it before, so it's clear above you in the picture, and your guns reach up that far (4 m, from 2) at the plane you're on. This goes for people chasing people too, so online play has a new version number, 16: a phone with the old one can't join a room with the new.
 
-**The chase has a view of its own.** It's low behind you on a longer lens, and the lens gets longer as you close in, from 16 m behind them to 6. As they loop back over you it opens up again and stands back, so you see them go. In a fast chase the air streaks past, and trails fade twice as soon, so they don't knot up the picture. With Reduce motion there's none of this: the view stays where it always is.
+**The Stealth Eagle's rider aims by hand,** as FIRE never flies that plane for you, so there's no wake for one and no settling under a rival. A CPU plane with one on its tail makes up for that: it doesn't boost away, it lets them in to about 8 m rather than 12, and it keeps a couple of meters above them, so they see its wings and not only its edge.
+
+**The chase has a view of its own.** It's low behind you on a longer lens. The lens gets longer as you close in, from 16 m behind them to 6, and as you get down under them. Level with them the view stays about as high and as wide as it was, so your own wings don't hide them. As they loop back over you it opens up and stands back, so you see them go. In a fast chase the air streaks past, and trails fade twice as soon, so they don't knot up the picture. With Reduce motion there's none of this: the view stays where it always is.
+
+**No words over the rival you're after.** The message along the top stood right across it for up to 24% of a chase, and the RIVAL marker for up to 35%, worst on a small phone held sideways. My first check had only looked at the buttons and the warning, so it took a second look, by the thread that runs this loop, to see it. Now the view keeps the rival below the message, wings and all, by the reach of its own wings. The marker isn't drawn for the one you're after while it's within 26 m and in the picture, nor anywhere it would stand on it. A message that would still land on it waits till it doesn't; only a warning, and the one for when you're knocked out, show wherever they stand.
+
+**A rival that cloaks is let go at once.** The view, the wake, FIRE's pull, the warning and the marker all drop it, whichever of you was after the other, and the picture is the same wherever it goes from there.
+
+**The warning gives good advice about a laser.** Only a dodge in its last half second beats a Stealth Eagle's. So while one is locking on to you the buttons light up in that half second and not before, and "SHOOK THEM OFF!" waits till it can't hit you any more. It used to come up just before the hit: in 28% of fights if you boosted, and 23% if you dodged too early.
+
+**A CPU Raven waits a second after a loop before it lets its missile go** at the one it's fighting, on Easy and Medium. Before this round it could let go while still coming out of the loop, and a chase gives it many more loops.
 
 **A rival far below your bomber stays in the picture.** With one on your tail and 9 m under you, the view swung up at your own bomber, which went behind the score, and the rival was off the bottom. Now it goes up and back and looks down between you both.
 
@@ -297,62 +307,101 @@ The gap came out of round 3's bar gate: "B's chase doesn't travel. The same tree
 
 ### Play gate
 
-One-on-one in the planes without the bomber: 9 pairings, 60 fights each, so 540 a row, up to 40 seconds each, from starts drawn at random. "Quick hands" turns after the rival a fifth of a second late, never quite straight, with FIRE held. "Slow hands" is two fifths late, swings about, holds FIRE throughout and never dodges.
+One-on-one in the planes without the bomber: 9 pairings of the Stealth Eagle, the Raven and the Glide Fish, 120 fights each, so 1,080 a row, up to 40 seconds each, from starts drawn at random, against the main of 31 December. "Quick hands" turns after the rival a fifth of a second late, never quite straight, with FIRE held. "Slow hands" is two fifths late, swings about, holds FIRE throughout and never dodges. In the Eagle both aim by hand, up and down too.
 
 | Before → now | Easy | Medium | Hard |
 |---|---|---|---|
-| Staying in, quick hands: you're knocked out | 7 → 4% | 17 → 17% | 19 → 19% |
-| ...you knock it out | 70 → 91% | 50 → 61% | 42 → 55% |
-| ...which takes you | 13.4 → 11.0 s | 17.4 → 17.3 s | 19.8 → 19.9 s |
-| Staying in, slow hands: you're knocked out | 22 → 9% | 31 → 32% | 32 → 34% |
-| ...you knock it out | 31 → 65% | 3 → 16% | 0 → 8% |
-| The hunter becomes the hunted, or back again, in: quick | 35 → 37% | 49 → 53% | 54 → 59% |
-| ...slow | 67 → 66% | 74 → 79% | 70 → 77% |
-| Doing nothing: knocked out | 90 → 90% | 99 → 99% | 100 → 100% |
-| Only ever rolling | 32 → 32% | 45 → 45% | 41 → 42% |
-| Only ever looping | 46 → 47% | 55 → 55% | 53 → 53% |
-| Only ever boosting | 44 → 45% | 79 → 79% | 93 → 92% |
+| Staying in, quick hands: you're knocked out | 10 → 5% | 18 → 15% | 16 → 17% |
+| ...you knock it out | 47 → 75% | 30 → 43% | 27 → 38% |
+| ...which takes you | 14.3 → 14.0 s | 17.4 → 17.8 s | 19.2 → 19.3 s |
+| Staying in, slow hands: you're knocked out | 22 → 10% | 31 → 24% | 31 → 33% |
+| ...you knock it out | 18 → 40% | 4 → 12% | 1 → 7% |
+| The hunter becomes the hunted, or back again, in: quick | 52 → 53% | 60 → 63% | 62 → 66% |
+| ...slow | 71 → 75% | 77 → 84% | 72 → 81% |
+| You're on its tail this much of the fight: quick | 59 → 67% | 36 → 48% | 32 → 43% |
+| ...slow | 45 → 58% | 14 → 29% | 10 → 25% |
+| Doing nothing: knocked out | 98 → 98% | 100 → 100% | 100 → 100% |
+| Only ever rolling | 26 → 26% | 38 → 38% | 37 → 36% |
+| Only ever looping | 40 → 39% | 50 → 49% | 50 → 50% |
+| Only ever boosting | 68 → 69% | 92 → 92% | 95 → 94% |
 
-- **Slow hands lose more to a CPU Raven, and win more too.** Against one on Medium in a Raven you're knocked out 18 → 52% of the time and win 0 → 5%; on Hard 17 → 52% and 0 → 17%. In an Eagle or a Glide Fish it was 15% to 23% and is now 23% to 30%, and you win 0% to 10% then, 8% to 42% now. All of the extra is its missile, let go about a second after it loops over you, at somebody who never dodges. Two Glide Fish go the other way: 70 → 30% on Medium, 88 → 47% on Hard.
-- **One and two rivals at once,** 60 fights a row on Medium and Hard, in an Eagle, a Raven and a Glide Fish. Against one Raven, a player who dodges when warned is still never knocked out, and in a Raven wins far more often: 20 → 80% on Medium, 7 → 68% on Hard. A Raven and an Eagle together stay as dangerous as they were: staying in gets you knocked out 57% to 98% of the time (67% to 97% before), dodging 3% to 8% (0% to 8%).
-- **People against people.** Someone chased by a person who holds FIRE, 5 pairings, 60 fights each, 20 seconds. Doing nothing, weaving or only rolling: always knocked out, as before. Only looping: 100, 78, 100, 75, 100% before, now 100, 43, 100, 57, 100%. Only boosting: 100, 100, 78, 92, 98% before, now always, after about as long (3 to 8 seconds). All of them in turn: 52, 43, 63, 20, 62% before, now 20, 0, 23, 8, 37%. Turning on them: 3, 3, 62, 12, 100% before, now 0, 0, 37, 0, 100%. (Eagle after Eagle, Raven after Eagle, Eagle after Raven, Raven after Raven, Glide Fish after Raven.) Without the rule that a boost breaks the wake, boosting got people caught a second or two sooner, which is why it's there.
-- **Pilots still play the flag.** Ten a side for 3 minutes, a person who stays in fights, main → now. Medium, in an Eagle, 192 matches each: captures 3.19 → 3.14 a match (give or take 0.12), flags taken by flyers 5.64 → 5.38 (0.20), your knock-outs 5.71 → 6.26 (0.20), times you're knocked out 2.97 → 2.69 (0.16). Hard, in a Raven, 96 each: 3.71 → 3.73 (0.19), 5.83 → 5.68 (0.27), 6.36 → 6.14 (0.31), 2.84 → 3.19 (0.28). The most rivals after you at once stays at 1.4 and 1.5. On Hard somebody is on your tail for longer, 37 → 44 seconds of the 3 minutes (give or take 3).
-- **The bomber and the helicopters fight as they did,** one-on-one and two at once. All 81 pairings with either in them, at every level, come out exactly the same as on main, and so do six rows of a Raven and an Eagle together against the bomber. So do 42 whole matches with no person in them, or with one in the bomber or a helicopter.
+Pairing by pairing, knocked out / you win, before → now:
 
-How the chase looks, through the game's own camera, sideways on a phone: 4 pairings (Eagle and Raven, Medium and Hard), 30 fights each, whenever you've been on its tail for half a second.
+| You, after | Easy, quick | Easy, slow | Medium, quick | Medium, slow | Hard, quick | Hard, slow |
+|---|---|---|---|---|---|---|
+| A Raven after an Eagle | 0/43 → 0/90 | 0/7 → 1/42 | 0/10 → 0/45 | 0/3 → 0/14 | 0/8 → 0/38 | 0/2 → 1/11 |
+| A Raven after a Raven | 7/23 → 7/84 | 12/5 → 11/40 | 13/2 → 9/41 | 25/1 → 33/11 | 17/0 → 20/23 | 16/0 → 51/12 |
+| A Raven after a Glide Fish | 23/5 → 10/70 | 67/0 → 37/20 | 47/0 → 45/4 | 78/0 → 75/1 | 43/0 → 48/1 | 62/0 → 66/1 |
+| A Glide Fish after an Eagle | 0/100 → 0/100 | 0/79 → 0/94 | 0/100 → 0/98 | 0/20 → 0/36 | 0/96 → 0/100 | 0/3 → 0/21 |
+| A Glide Fish after a Raven | 15/85 → 7/93 | 15/62 → 8/89 | 17/83 → 17/83 | 18/8 → 13/44 | 16/83 → 19/80 | 20/2 → 29/15 |
+| A Glide Fish after a Glide Fish | 1/95 → 0/100 | 36/7 → 1/69 | 3/77 → 2/92 | 68/0 → 19/4 | 3/52 → 2/81 | 86/0 → 48/2 |
+| An Eagle after an Eagle | 0/43 → 0/70 | 0/2 → 0/3 | 0/0 → 0/21 | 0/0 → 0/1 | 0/2 → 0/13 | 0/0 → 0/1 |
+| An Eagle after a Raven | 26/24 → 18/44 | 21/0 → 13/1 | 37/0 → 26/5 | 38/0 → 38/0 | 28/0 → 32/2 | 43/0 → 62/0 |
+| An Eagle after a Glide Fish | 18/8 → 5/23 | 45/0 → 21/0 | 42/0 → 36/0 | 50/0 → 40/0 | 37/0 → 36/0 | 48/0 → 43/0 |
 
-| On a rival's tail | Main | Now |
-|---|---|---|
-| How tall it is in the picture | 11% to 13% of its height | 17% |
-| How much it grows in 1.1 seconds | not at all | by 21% to 24% |
-| The gap between you, 1.1 seconds later | about the same, in one pairing 1.6 m wider | 1.1 to 1.7 m shorter |
-| How tall you are | 24% to 25% | 34% |
-| It's up against the sky, clear of the trees | 6% to 17% of the time | 76% to 85% |
-| You cover it | 0% to 1% | 1% to 3% |
-| How long you're on its tail, all told | 1 | 1.5 to 4.6 times as long |
-| How far the ground sweeps by in 0.1 seconds | 15% to 27% of the height | 13% to 15% |
+- **Slow hands and a CPU Raven.** They never dodge, and it now gets round behind them more often. 180 fights each, knocked out / you win:
 
-The last line is a loss: the view looks up at the sky more, so there's less ground going by near you. As it loops over you, you see it 72% to 97% of the time, in every part of the loop (77% to 100% with the old, wider view).
+  | You fly | Medium, quick: before | without the wait | now | Medium, slow: before | without the wait | now | Hard, quick | Hard, slow |
+  |---|---|---|---|---|---|---|---|---|
+  | A Raven | 12/4 | 12/44 | 10/46 | 24/2 | 45/10 | 34/11 | 17/0 → 19/21 | 16/1 → 49/11 |
+  | An Eagle | 36/0 | 38/5 | 25/6 | 36/0 | 54/0 | 38/0 | 28/0 → 31/2 | 41/0 → 63/0 |
+  | A Glide Fish | 14/86 | 16/84 | 14/86 | 18/9 | 19/43 | 14/43 | 16/82 → 19/80 | 16/2 → 24/20 |
+
+  The second it waits takes Medium back from 45% to 34% in a Raven. What's left over main there is its guns, which hit about a fifth more often; its missile hits as often as it did. Hard is left as it was built, and it's a good deal harder on somebody who never dodges.
+- **One and two rivals at once,** 60 fights a row on Medium and Hard. Against one Raven, a player who dodges when warned is knocked out 0% to 5% of the time (never, before) and in a Raven wins far more often: 25 → 83% on Medium, 8 → 70% on Hard. A Raven and an Eagle together stay about as dangerous as they were: staying in gets quick hands knocked out 67% to 93% of the time (62% to 97% before) and slow ones 37% to 95% (70% to 87%), and dodging when warned 3% to 18% (5% to 18%).
+- **People against people.** Someone chased by a person who holds FIRE, 5 pairings, 60 fights each, 20 seconds. An Eagle after anyone: exactly as before, as it has no wake. Flying on, weaving or only rolling: always caught, as before. Only looping: a Raven after an Eagle catches 78 → 40%, a Raven after a Raven 75 → 57%, a Glide Fish after a Raven all of them, as before. Only boosting: 100, 92 and 98% before, now always. All of them in turn: 38 → 2%, 20 → 8%, 62 → 37%. Turning on them: 0 → 2%, 12 → 0%, 100 → 100%.
+- **Pilots still play the flag.** Ten a side for 4 minutes, with a person who stays in fights, 168 matches on each: captures 4.94 → 5.04 a match (give or take 0.16), by flyers 2.90 → 2.80 (0.13), flags taken by flyers 8.21 → 7.92 (0.23), and no more rivals after you at once (1.7 → 1.6). In an Eagle captures dipped, 5.48 → 5.07. I ran 36 more matches to check that, and those alone gave 5.39 → 5.25, so it's mostly chance; in a Glide Fish they rose, 4.45 → 4.97. In brackets, each change's give or take:
+
+  | Before → now, a match | Medium, in a Raven (24 matches each) | Medium, in an Eagle (60 matches each) | Medium, in a Glide Fish (60 matches each) | Hard, in a Raven (24 matches each) |
+  |---|---|---|---|---|
+  | Captures | 4.92 → 4.96 (0.47) | 5.48 → 5.07 (0.23) | 4.45 → 4.97 (0.27) | 4.83 → 5.21 (0.43) |
+  | ...by flyers | 3.08 → 3.08 (0.33) | 3.33 → 2.97 (0.22) | 2.40 → 2.48 (0.22) | 2.92 → 2.88 (0.41) |
+  | Flags taken by flyers | 8.71 → 8.38 (0.62) | 8.68 → 8.07 (0.37) | 7.47 → 7.38 (0.41) | 8.42 → 8.46 (0.57) |
+  | Your knock-outs | 7.58 → 7.25 (0.59) | 4.75 → 4.43 (0.35) | 8.60 → 9.08 (0.44) | 7.62 → 8.54 (0.64) |
+  | Times you're knocked out | 3.92 → 4.17 (0.69) | 3.73 → 4.02 (0.49) | 5.00 → 4.48 (0.52) | 3.67 → 4.67 (0.65) |
+  | Seconds with one on your tail | 59 → 57 (11) | 50 → 49 (5) | 47 → 38 (4) | 55 → 49 (9) |
+  | Most rivals after you at once | 1.6 → 1.5 (0.2) | 1.8 → 1.7 (0.1) | 1.6 → 1.4 (0.1) | 1.8 → 1.7 (0.2) |
+
+- **The bomber and the helicopters fight as they did,** one-on-one and two at once. The table approved for round 4 comes out the same in all 18 rows (240 fights each), and so do all 81 pairings with either in them, at every level, six rows of a Raven and an Eagle together against the bomber, and 42 whole matches with no person in them, or with one in the bomber or a helicopter. With the Stealth Eagle in place of the old one, that table's Eagle rows are now (the same with and without this round): Hard, quick hands 0 / 91 / 9, casual 41 / 28 / 31, dodging 2 / 98 / 0; Medium 0 / 100 / 0, 15 / 82 / 4, 0 / 100 / 0; Easy 0 / 100 / 0. With a Raven beside it, 60 fights a row: knocked out 78% to 87% staying in and 15% dodging on Hard, 60% and 8% on Medium.
+- **Against a CPU Stealth Eagle,** Raven, Medium, 60 fights: doing nothing or only boosting, knocked out every time, as before. Dodging when the buttons light up, by a roll, a loop or in turn: 5% to 7%, as before. Dodging at once, whatever they say: 25 → 27%.
+
+How the chase looks, through the game's own camera, sideways on a phone: 30 fights a pairing on Medium and on Hard, whenever you've been on its tail for half a second. First a Raven's or a Glide Fish's rider (after an Eagle or a Raven), then a Stealth Eagle's (after a Raven).
+
+| On a rival's tail | Main | Now | Eagle: main | Eagle: now |
+|---|---|---|---|---|
+| How tall it is in the picture, at its biggest in 1.1 seconds | 12% to 13% of its height | 17% to 18% | 13% to 14% | 16% to 17% |
+| How it grows in 1.1 seconds | from 9% smaller to 2% bigger | by 8% to 25% | 4% to 15% smaller | by 3% |
+| The gap between you, 1.1 seconds later | from 0.4 m shorter to 1.6 m wider | 0.9 to 1.8 m shorter | 0.8 to 2.2 m wider | about the same |
+| How tall you are | 24% | 29% to 30% | 24% | 29% |
+| It's up against the sky, clear of the trees | 7% to 15% of the time | 77% to 88% | 18% to 22% | 14% to 15% |
+| You cover it | 0% to 2% | 1% to 2% | 0% | 4% |
+| How long you're on its tail, all told | 1 | 1.5 to 5.3 times as long | 1 | 1.8 to 3.1 times as long |
+| How far the ground sweeps by in 0.1 seconds | 16% to 25% of the height | 12% to 14% | 23% to 24% | 16% |
+
+The last line is a loss: the view looks up at the sky more, so there's less ground going by near you. And the runs go low, where main now draws no wingtip trails (they start 8 m up), so the rival trails them for less of the chase. It's big and clear enough without.
+
+The message along the top is over the rival for 0% to 1% of a chase at six phone sizes, sideways and upright, over all nine pairings at each level and the marker for less than half a percent. In the worst pairing, one Eagle after another, it's 5% and 4%. On the real page, in three chases at each size: never. On the smallest phone, sideways, a button still hides over a third of the rival for 4% to 8% of a chase, when it swings to that side; on main that was 12% to 34%.
 
 ### Ship gate, blind against main: won, both scenes
 
-An Eagle on a Raven's tail (Medium) and a Raven on an Eagle's (Hard), 12 frames each. The clips came from a rule set beforehand: three starts drawn by number, the same for both builds, from the first moment you've been on its tail for half a second, and each build's middle one of the three.
+A Stealth Eagle on a Raven's tail (Medium) and a Raven on a Stealth Eagle's (Hard), 12 frames each. The clips came from a rule set beforehand. For each build, take the first three starts from number 11 up that give a chase, with a rival that isn't cloaked, from the first moment you've been on its tail for half a second. Then show the middle one of the three, by how many frames have you both whole. On main you seldom get behind a Hard Eagle at all: that took 18 starts, and 5 with the new build.
 
-- Ours: "a complete fight in 1.2 seconds. The jet loops over the eagle, its round trail showing the move (frames 1-7), hits it point-blank (8), then emerges as the eagle burns (12). The rival looks lethal." And in the other, "A's eagle corkscrews in a smooth ring (7-12) and never overlaps the player's jet."
-- Main's "is clear but has no fight: the jet holds a gentle turn for all 12 frames."
+- Ours "keeps the rival ahead and above the player, so the chase reads instantly, and something happens in both scenes."
+- Main's "has the best rival flying (bottom 1–4, a big close roll), then loses the chase. [...] The jet ends up beside the eagle's wing (top 9–12); the rival eagle jams against the right edge, cropped in bottom 4, while the player's jet sinks into treetops." The bottom scene was close, as main's has more force.
+- Still wrong with ours: "No force. The horizon stays flat and the player barely banks (frozen in top 2–4), so the rival's hard turns look like wobbles. Roll the camera 15–20° into turns and let it lag behind the rival."
 
-Still wrong with ours: "The fireball swallows both flyers for 300 ms just as the hit lands." That's the look of the explosion, so it goes to that lane.
+The round was first judged on 26 December, with the old Sky Eagle, and won both scenes then as well.
 
 ### Bar gate, blind against Ace Combat 7: won, both scenes
 
-The first bar gate we've won. The same two clips of ours, against the two scenes of theirs used since round 1: the F-16 chase, which beat ours in round 3, and the hard roll, 12 frames each. The roll ends in a missile launch at somebody far off, so it's less of a chase than ours is, and that half of the win counts for less.
+The same two clips of ours, against the two scenes of theirs used since round 1: the F-16 chase, which beat ours in round 3, and the hard roll. The roll ends in a missile launch at somebody far off, so it's less of a chase than ours is, and that half of the win counts for less. The first bar gate we won was this one on 26 December, with the old Eagle; it holds with the new one.
 
-- "A's top tells a full story. The rival jet loops over the player (frames 1–5), levels out beside it (6–7) and fires point-blank (8). Its trail draws the reversal: hunter becomes hunted, though the fireball hides the hit (9–11). In A's bottom, the rival rolls past the player's wing (5–7) and loops overhead (8–12), with both planes always in frame."
-- Theirs: "B's rival never reads as a plane", "a speck beside the player's tail fin". Its bottom scene "has the most force, with a hard roll, vapour and a launch flash (5–9), but it shows one plane, not a chase."
-- Still wrong with ours: "The player's plane looks parked. The ground barely moves beneath it (top 1–5), and the camera stays level as it banks (bottom 4–10). Raise its speed and roll the camera with each bank."
+- "A keeps hunter and quarry readable in all 24 frames. Top: the rival rolls and dips in frames 2–5 while the player's tracers pass wide right, then reverses across the player's nose by 12, its trail drawing the weave. Bottom: hits burst off the rival in 5–8, it breaks left in 9–12, and the player banks after it."
+- Theirs "has more force: its bottom pull through vapour, with the launch flash in 8, is the best motion on either sheet. But ignore the symbols and nobody is being chased." Ours won the top scene "clearly" and the bottom one "narrowly".
+- Still wrong with ours: "Weak force. The player's plane stays pinned mid-frame and the horizon barely tilts. Roll the camera 20–30° into each bank and let the plane slide off-centre."
 
 That's the chase. A rival's attack on you is still theirs: round 4's bar gate, lost in both scenes.
 
-Two older tests changed, because what they pin changed on purpose: holding FIRE behind a rival now puts you just under it (it said "up at their height"), and the online version number is 11.
+Older tests changed, because what they pin changed on purpose: holding FIRE behind a rival now puts you just under it (it said "up at their height"), and the online version number is 16.
 
-Next: an attack that grows, from round 4's bar gate. A rival that comes at you should start far off and be at its biggest as it goes by. It's not done here.
+Next: an attack that grows, from round 4's bar gate. A rival that comes at you should start far off and be at its biggest as it goes by. And a view that leans into your turns, which both of round 5's gates asked for.
