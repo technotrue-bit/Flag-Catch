@@ -79,7 +79,7 @@ export const DOGFIGHT = {
   /**
    * The Stealth Eagle's rider aims by hand, with no wake to ride in on. So it never boosts away from one: it lets them in
    * to `handLead`, and `handClose` more for each second still to go, and keeps `handOver` above them, up to `handTop` (m),
-   * so they have it up against the sky.
+   * so they see its wings, not only its edge.
    */
   handLead: 7.5,
   handClose: 0.5,
