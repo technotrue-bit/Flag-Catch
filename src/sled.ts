@@ -302,6 +302,8 @@ export function stepFlakes(m: Match): void {
       m.flakes.splice(i, 1);
       continue;
     }
+    // One left on a sandbar comes up with the tide.
+    if (m.field.tide) f.y = m.field.surfaceAt(f.x, f.z);
     if (f.until - m.time > SLED.flakeLife - SLED.flakeLand) continue;
     for (const o of queryPlayers(m, f.x, f.z, SLED.flakeReach + 1)) {
       if (o.out > 0 || o.id === f.owner || sheltered(o)) continue;

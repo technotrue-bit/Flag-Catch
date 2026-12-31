@@ -5,7 +5,7 @@
  * Settings, How to play and the results card.
  * Big, soft and tucked into the corners so the middle stays clear.
  */
-import { type Side, threat, wayOut } from "./dogfight";
+import { type Side, lightUp, stillThere, threat, wayOut } from "./dogfight";
 import { ANIMALS, ANIMAL_IDS, type AnimalDef, STYLE_NAMES, canBoost, isHeli, isMedicAnimal } from "./animals";
 import { GAME_NAME } from "./brand";
 import { type Controls, type Device, keyBinds, padBinds } from "./input";
@@ -19,7 +19,7 @@ import { CONQUEST_TARGET, type Difficulty, HOARD_TARGET, ITEMS, type ItemKind, t
 import { flies } from "./animals";
 import { FLEET, isCarrier, shipAt, shipHearts } from "./carrier";
 import { LIFT, lifted, liftable, underCloak } from "./lift";
-import { RAIN_TIME, STEALTH, cloaked, dodgeWord } from "./stealth";
+import { RAIN_TIME, STEALTH, cloaked, dodgeWord, laserBeaten } from "./stealth";
 import { MOTO, dualWielding, isMoto } from "./moto";
 import { SLED, hunched, isSled } from "./sled";
 import { RIG } from "./bigrig";
@@ -30,7 +30,7 @@ import { CELEBRATIONS } from "./celebrate";
 import { allowedAnimals, allowedOn, allowedPick, whoPlays } from "./lineup";
 import { BASE_Z, MAPS, type MapDef, presetFor, WORLD_HALF_X, WORLD_HALF_Z, currentMap, currentWorld, groundHeight, isWater, landOf, onBridge, outposts, roadStrength, setMap, setWorld } from "./terrain";
 import { WORLDS, type WorldDef, worldById, worldsForMode } from "./worlds";
-import { DS_SHORT, GOAL_SHOW, isPhone, isTiny, LAND_SHOW, type Line, pickLine, type ViewBoxes, viewBoxes } from "./clearview";
+import { brimOf, DS_SHORT, GOAL_SHOW, isPhone, isTiny, LAND_SHOW, type Line, lineOn, pickLine, TIDE_SHOW, TIDE_WAIT, type ViewBoxes, viewBoxes } from "./clearview";
 import { BOARD_ROW_DS, type DsLayout, boardReserve, mapSpan, readInsets } from "./ds";
 import { GlassLens } from "./lens";
 import { showVibrateSetting } from "./haptics-app";
@@ -45,7 +45,7 @@ import { HOLIDAY_OPTIONS } from "./holiday";
 import { DAYTIME_OPTIONS } from "./daytime";
 import { cosmetic, MAX_LEVEL } from "./mastery";
 import { RESPONSIVENESS_OPTIONS, latencyProfile } from "./latency";
-import { type Box, type Goal, NEAR, distanceText, markerBand } from "./wayfind";
+import { type Box, type Goal, type Quarry, distanceText, markerBand, stepsAside } from "./wayfind";
 import { bestOn, pointsToGo, riderFacts } from "./rider";
 import { SlideUp } from "./slideup";
 import { showPortrait } from "./portraits";
@@ -90,7 +90,7 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-alert .face i{display:none;width:26px;height:26px;margin:-5px 0;border-radius:50%;background:#e8455b center 30%/150%;border:2px solid #fff3d6}
 .fc-alert .face i.ready{display:block}
 .fc-alert .far{min-width:30px;text-align:right}
-.fc-alert .dir{display:inline-block;width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;border-bottom:12px solid #ffd166}
+.fc-alert .dir{display:inline-block;width:14px;height:15px;background:#ffd166;clip-path:polygon(50% 0,100% 100%,50% 72%,0 100%)}
 @keyframes fcalert{50%{background:rgba(245,62,74,.98)}}
 .fc-goal.done{background:#7ee36b;color:#fff}
 .fc-cover.in{background:#3d8bff;color:#fff;border-color:#fff}
@@ -1117,10 +1117,14 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-cflag.here span{display:flex}
 /* The one message: a short see-through line. Which one shows is data-line (pickLine in clearview.ts). */
 .fc-hud .fc-line{position:absolute;left:calc(var(--v-line-x) + var(--v-line-w)/2);top:var(--v-line-y);right:auto;bottom:auto;width:max-content;max-width:var(--v-line-w);height:var(--v-line-h);margin:0;transform:translateX(-50%);display:none!important;flex-direction:row;align-items:center;justify-content:center;gap:6px;padding:0 10px;border:0;border-radius:999px;background:rgba(43,35,64,.6);color:#fff;font-weight:800;font-size:12px;line-height:1;letter-spacing:.2px;text-align:center;white-space:nowrap;overflow:hidden;box-shadow:none;opacity:1;pointer-events:none;z-index:3}
-.fc-hud[data-line="alert"] .fc-alert.on,.fc-hud[data-line="out"] .fc-out,.fc-hud[data-line="work"] .fc-revbar,.fc-hud[data-line="tip"] .fc-coach,.fc-hud[data-line="steer"] .fc-hint,.fc-hud[data-line="chat"] .fc-comms,.fc-hud[data-line="goal"] .fc-goal,.fc-hud[data-line="power"] .fc-power,.fc-hud[data-line="boss"] .fc-stryker,.fc-hud[data-line="cover"] .fc-cover,.fc-hud[data-line="feed"] .fc-feed{display:flex!important}
+.fc-hud[data-line="alert"] .fc-alert.on,.fc-hud[data-line="out"] .fc-out,.fc-hud[data-line="tide"] .fc-tide,.fc-hud[data-line="work"] .fc-revbar,.fc-hud[data-line="tip"] .fc-coach,.fc-hud[data-line="steer"] .fc-hint,.fc-hud[data-line="chat"] .fc-comms,.fc-hud[data-line="goal"] .fc-goal,.fc-hud[data-line="power"] .fc-power,.fc-hud[data-line="boss"] .fc-stryker,.fc-hud[data-line="cover"] .fc-cover,.fc-hud[data-line="feed"] .fc-feed{display:flex!important}
 .fc-hud:is([data-line="news"],[data-line="land"]) .fc-tick{display:block!important}
 .fc-hud .fc-alert{background:rgba(218,38,56,.9);animation:fcalert .35s ease-in-out infinite}
 .fc-hud .fc-alert.tail{background:rgba(196,96,12,.9);animation:none}
+.fc-hud .fc-tide{background:rgba(22,98,146,.92);font-weight:900}
+.fc-hud .fc-tide::before{content:"\\25B2";font-size:9px}
+.fc-hud .fc-tide.out::before{content:"\\25BC"}
+.fc-hud .fc-tide.go{background:rgba(196,96,12,.92)}
 .fc-hud .fc-goal{background:rgba(255,209,102,.9);color:${PALETTE.ink}}
 .fc-hud .fc-goal.done{background:#7ee36b}
 .fc-line small{font-size:11px;font-weight:700;opacity:.85}
@@ -1146,6 +1150,8 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-hud .fc-alert{background:#da2638}
 .fc-ds .fc-hud .fc-alert.tail{background:#c4600c}
 .fc-ds .fc-hud .fc-goal{background:#ffd166}
+.fc-ds .fc-hud .fc-tide{background:#166292}
+.fc-ds .fc-hud .fc-tide.go{background:#c4600c}
 .fc-ds .fc-hud .fc-tick{background:none}
 .fc-ds .fc-hud .fc-coach{left:var(--v-tip-x);top:var(--v-tip-y);width:var(--v-tip-w);max-width:none;height:auto;min-height:34px;max-height:var(--v-tip-h);transform:none;padding:8px 12px;border-radius:12px;background:rgba(43,35,64,.88);font-size:14px;line-height:1.2;white-space:normal}
 .fc-ds .fc-hud:is(.fc-tipping,.fc-spawning) .fc-sb:not(.open){opacity:0;pointer-events:none}
@@ -1298,6 +1304,8 @@ export interface Hud {
   showTitle(points: number, actions: TitleActions): void;
   /** Today's Flag goal under the score while a daily match plays, or null to hide it. */
   setGoal(text: string | null, done?: boolean): void;
+  /** The tide's about to turn: one line says so, before the coach or any news. `urgent`: you have to move. */
+  tide(text: string, comingIn: boolean, urgent: boolean): void;
   /** New points total for a title screen already showing (an account save arrived). */
   titlePoints(points: number): void;
   /** Your site username, shown by your marker on the minimap ("You" until it comes). */
@@ -1356,6 +1364,10 @@ export interface Hud {
   scope(view: ScopeView | null): void;
   /** The goal marker for this frame (see wayfind.ts), or null for none. */
   waypoint(w: WaypointView | null): void;
+  /** The rival flyer you're after this frame, if they're in the picture: the marker and any words that can wait keep off them. */
+  after(q: Quarry | null): void;
+  /** How far down the game view its words reach, as a share of its height (see brimOf). */
+  readonly brim: number;
   /** Open the scoreboard to everyone while held (Tab, or a pad's View button); false lets it close. */
   scoreboard(open: boolean): void;
   /** Drop down a celebratory notification banner when a Daily Challenge is achieved. */
@@ -1515,6 +1527,8 @@ const BOARD_OPEN_FOR = 7;
 const STEER_SHOW = 5;
 /** Seconds after which news still waiting for the message line is old. */
 const NEWS_STALE = 3;
+/** Words that would have stood on the rival you're after stay away this long (s). */
+const LINE_ASIDE = 0.6;
 
 /** One knockout for the feed. `mine` when you're in it; `tag` a short extra like a streak. */
 export interface FeedLine {
@@ -1653,6 +1667,7 @@ export function createHud(controls: Controls): Hud {
   const tailTip = el("span", "tip", tailAlert);
   let tailId = "";
   let tailLeft = 0;
+  let tailed: ReturnType<typeof threat>;
 
   const map = el("canvas", "fc-map", root) as HTMLCanvasElement;
   let liveMatch: Match | null = null;
@@ -1733,7 +1748,7 @@ export function createHud(controls: Controls): Hud {
   });
   // Redrawn whenever a match on another map or perspective starts.
   let mapFlip = false;
-  let mapBg = drawMapBackground(MAP_W * dpr, MAP_H * dpr, false, false);
+  let mapBg = drawMapGround(MAP_W * dpr, MAP_H * dpr, false, false);
   let mapFor: MapDef | null = null;
   let mapWorld: WorldDef | null = null;
   /** DS mode's two screens, or null for the normal layout. */
@@ -1790,7 +1805,7 @@ export function createHud(controls: Controls): Hud {
     // The full screen map's ground is painted at 1.25 pixels a point and stretched smooth: sharp enough under the
     // markers (which draw at full detail), and about as quick to build at a match's start as the old small map.
     const bgScale = split ? Math.min(1, 1.25 / dpr) : 1;
-    mapBg = drawMapBackground(Math.round(map.width * bgScale), Math.round(map.height * bgScale), !!split, mapFlip);
+    mapBg = drawMapGround(Math.round(map.width * bgScale), Math.round(map.height * bgScale), !!split, mapFlip);
   };
 
   // The ticker under the score: it rests on which land you're in, and news rolls in over it like a block turning.
@@ -2212,6 +2227,7 @@ export function createHud(controls: Controls): Hud {
 
   const call = el("div", "fc-call", root);
   const goalPill = el("div", "fc-goal", root);
+  const tidePill = el("div", "fc-tide", root);
   // Behind a teammate's raised Mammoth blade (or one close by to get behind).
   const coverPill = el("div", "fc-cover", root);
   goalPill.hidden = true;
@@ -3005,13 +3021,19 @@ export function createHud(controls: Controls): Hud {
     placedFor = `${w}x${h}/${split?.top.h ?? 0}/${conquest}/${heartsInAll}/${padKey()}`;
   };
   /** The pieces that share the one message line, and whose turn it is (pickLine). */
-  for (const n of [missileAlert, tailAlert, outCard, revBar, coachTip, hint, tick, commsBox, goalPill, power, strykerBar, coverPill, feedBox]) n.classList.add("fc-line");
+  for (const n of [missileAlert, tailAlert, outCard, revBar, coachTip, hint, tick, commsBox, goalPill, tidePill, power, strykerBar, coverPill, feedBox]) n.classList.add("fc-line");
   let lineNow = "" as Line | "";
   /** Seconds left of showing whose land you came into, and the daily goal after it moved on. */
   let landLeft = 0;
+  /** The rival flyer you're after, and for how much longer the words that would have stood on them wait (s), so they don't blink. */
+  let quarry: Quarry | null = null;
+  let aside = 0;
   /** Seconds news has waited while something more pressing had the line. */
   let newsHeld = 0;
   let goalLeft = 0;
+  /** Seconds left of showing the tide's warning, and when it came on the match's clock (NaN till the next frame). */
+  let tideLeft = 0;
+  let tideCame = NaN;
   const threatEls: HTMLElement[] = [];
   const scopeEl = el("div", "fc-scope", root);
   // Under the buttons and the rest of the HUD: only the view itself goes dark round the scope.
@@ -3116,6 +3138,12 @@ export function createHud(controls: Controls): Hud {
       boardHeld = open;
       setBoardOpen(open);
     },
+    after(q) {
+      quarry = q;
+    },
+    get brim() {
+      return boxes ? brimOf(boxes) : 0;
+    },
     waypoint(w) {
       if (!w) {
         way.classList.remove("on");
@@ -3128,7 +3156,6 @@ export function createHud(controls: Controls): Hud {
       const dt = wayLast ? Math.min(0.1, (now - wayLast) / 1000) : 0;
       wayLast = now;
       way.classList.add("on");
-      way.classList.toggle("near", w.goal.dist < NEAR);
       if (w.goal.color !== wayColor) {
         wayColor = w.goal.color;
         wayChip.style.setProperty("--wc", wayColor);
@@ -3168,6 +3195,7 @@ export function createHud(controls: Controls): Hud {
       const x = wayAt ? wayAt.x + (spot.x - wayAt.x) * k : spot.x;
       const y = wayAt ? wayAt.y + (spot.y - wayAt.y) * k : spot.y;
       wayAt = { x, y };
+      way.classList.toggle("near", stepsAside(w.goal, { x: x - hw, y: y - hh, w: hw * 2, h: hh * 2 }, quarry));
       way.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;
       wayArrow.style.transform = `rotate(${spot.angle.toFixed(3)}rad)`;
     },
@@ -3449,6 +3477,13 @@ export function createHud(controls: Controls): Hud {
     setPlayerName(name) {
       myName = name;
     },
+    tide(text, comingIn, urgent) {
+      tidePill.textContent = text;
+      tidePill.classList.toggle("out", !comingIn);
+      tidePill.classList.toggle("go", urgent);
+      tideLeft = TIDE_SHOW;
+      tideCame = NaN;
+    },
     setGoal(text, done = false) {
       goalPill.hidden = text === null;
       if (text !== null && goalPill.textContent !== text) {
@@ -3583,23 +3618,25 @@ export function createHud(controls: Controls): Hud {
         const ang = m.missileLockAngle - camYaw;
         missileDir.style.transform = `rotate(${-ang}rad)`;
         let tip = "";
-        // A Stealth Eagle's laser: nothing helps until the last moment, and then it's now.
-        if (beam && lp) tip = now ? (dodgeWord(lp) ? `${dodgeWord(lp)} NOW!` : "BRACE!") : "WAIT FOR IT...";
+        // A Stealth Eagle's laser: nothing helps until the last moment, and then it's now. (Once they've done it, that's that.)
+        if (beam && lp) tip = !now ? "WAIT FOR IT..." : laserBeaten(m, lp, beam) ? "" : dodgeWord(lp) ? `${dodgeWord(lp)} NOW!` : "BRACE!";
         else if (lp && lp.def.ability === "flares") tip = lp.flareT > 0 ? "FLARES ON" : lp.specialCd <= 0 ? "FLARES!" : "";
         else if (lp && flies(lp.def) && !isHeli(lp.def)) tip = lp.rollCd <= 0 ? "ROLL!" : lp.loopCd <= 0 ? "LOOP!" : "";
         setText(missileTip, tip);
       }
 
       // A rival flyer on your tail, or coming at your bomber from the side. It stays up a beat after, so it doesn't
-      // flicker as they weave.
+      // flicker as they weave, but not once they've crossed over from the side it says.
       const flyMe = m.players[m.localPlayerId];
       const danger = flyMe && !m.over ? threat(m, flyMe) : undefined;
-      const chaser = danger?.who;
-      tailLeft = chaser ? 0.5 : Math.max(0, tailLeft - (dt ?? 0));
-      if (!flyMe || flyMe.out > 0 || !flies(flyMe.def) || evading(flyMe)) tailLeft = 0;
-      if (danger && chaser) {
-        setText(tailSide, SIDE_WORDS[danger.side]);
-        tailAlert.classList.toggle("side", danger.side === "left" || danger.side === "right");
+      tailed = danger ?? tailed;
+      tailLeft = danger ? 0.5 : Math.max(0, tailLeft - (dt ?? 0));
+      if (!flyMe || flyMe.out > 0 || !flies(flyMe.def) || evading(flyMe) || (tailed && !stillThere(flyMe, tailed.who, tailed.side))) tailLeft = 0;
+      if (tailLeft <= 0) tailed = undefined;
+      if (tailed) {
+        const chaser = tailed.who;
+        setText(tailSide, SIDE_WORDS[tailed.side]);
+        tailAlert.classList.toggle("side", tailed.side === "left" || tailed.side === "right");
         tailDir.style.transform = `rotate(${-(Math.atan2(chaser.x - flyMe.x, chaser.z - flyMe.z) - camYaw)}rad)`;
         setText(tailFar, distanceText(Math.hypot(chaser.x - flyMe.x, chaser.z - flyMe.z)));
         if (chaser.def.id !== tailId) {
@@ -3609,10 +3646,11 @@ export function createHud(controls: Controls): Hud {
           showPortrait(tailId, el("i", "", tailFace));
         }
       }
-      const out = tailLeft > 0 ? wayOut(flyMe) : "";
-      setText(tailTip, TAIL_TIPS[out]);
+      setText(tailTip, TAIL_TIPS[tailLeft > 0 ? wayOut(flyMe) : ""]);
       // Down the Night Bat's scope, a hit brings up the scope's own words for it, in the same place.
       tailAlert.classList.toggle("on", tailLeft > 0 && !m.missileLock && !(scopeShown && alertShown));
+      const free = flyMe && flyMe.out <= 0 && flies(flyMe.def) && !evading(flyMe) && !(beam && laserBeaten(m, flyMe, beam));
+      const out = free ? lightUp(flyMe, tailLeft > 0, beam?.lockT ?? 0) : "";
       rollBtn.classList.toggle("shake", out === "roll" || out === "height");
       loopBtn.classList.toggle("shake", out === "loop" || out === "height");
       boostBtn.classList.toggle("shake", out === "boost");
@@ -4293,9 +4331,12 @@ export function createHud(controls: Controls): Hud {
         lastLand = land;
       }
       // One message at a time. News waits while something more pressing has the line.
+      if (Number.isNaN(tideCame)) tideCame = m.time;
       const wants: Partial<Record<Line, boolean>> = {
         alert: missileAlert.classList.contains("on") || tailAlert.classList.contains("on"),
         out: me.out > 0,
+        // (By the match's clock: not in the next match, nor on a phone that was away while the sea came in.)
+        tide: tideLeft > 0 && !!m.field.tide && m.time >= tideCame && m.time < tideCame + TIDE_WAIT,
         work: !!fixing,
         tip: coachTip.classList.contains("on"),
         steer: !split && hintTimer > 0,
@@ -4309,7 +4350,8 @@ export function createHud(controls: Controls): Hud {
         feed: feedBox.childElementCount > 0,
         land: landLeft > 0,
       };
-      if (pickLine(wants) === "news") {
+      aside = quarry && boxes && lineOn(boxes, quarry.box) ? LINE_ASIDE : Math.max(0, aside - dt);
+      if (pickLine(wants, aside > 0) === "news") {
         const told = news.step(dt);
         if (told === "rest") roll(restFace);
         else if (told) roll(newsFace(told));
@@ -4321,9 +4363,10 @@ export function createHud(controls: Controls): Hud {
         news.clear();
       }
       wants.news = !!news.showing;
-      lineNow = root.classList.contains("fc-menu") || holding ? "" : pickLine(wants);
+      lineNow = root.classList.contains("fc-menu") || holding ? "" : pickLine(wants, aside > 0);
       if (lineNow === "land") landLeft -= dt;
       if (lineNow === "goal") goalLeft -= dt;
+      if (lineNow === "tide") tideLeft -= dt;
       if (root.dataset.line !== lineNow) root.dataset.line = lineNow;
       placeView(isConquest, me.maxHp);
       pad.classList.toggle("medic", me.medic);
@@ -5389,7 +5432,22 @@ function mapAt(x: number, z: number, w: number, h: number, upright: boolean, fli
   return upright ? [(0.5 + u) * w, (0.5 + v) * h] : [(0.5 - v) * w, (0.5 + u) * h];
 }
 
-function drawMapBackground(w: number, h: number, upright: boolean, flip = false): HTMLCanvasElement {
+/**
+ * The corner map's ground: one drawing, or on a map with a tide one for each level of the sea, which the map fades
+ * between as the sea moves.
+ */
+interface MapGround {
+  ground: HTMLCanvasElement;
+  /** The same with the sea in, on a map with a tide. */
+  high: HTMLCanvasElement | null;
+}
+
+function drawMapGround(w: number, h: number, upright: boolean, flip = false): MapGround {
+  const tide = currentWorld().tide;
+  return { ground: drawMapBackground(w, h, upright, flip, tide?.low), high: tide ? drawMapBackground(w, h, upright, flip, tide.high) : null };
+}
+
+function drawMapBackground(w: number, h: number, upright: boolean, flip = false, level = 0): HTMLCanvasElement {
   const c = document.createElement("canvas");
   c.width = w;
   c.height = h;
@@ -5409,8 +5467,10 @@ function drawMapBackground(w: number, h: number, upright: boolean, flip = false)
       const z = (upright ? py / h - 0.5 : 0.5 - px / w) * 2 * WORLD_HALF_Z * kz * sign;
       const x = (upright ? px / w - 0.5 : py / h - 0.5) * 2 * WORLD_HALF_X * kx * sign;
       const i = (py * w + px) * 4;
-      const g = groundHeight(x, z);
-      let [r, gr, b] = onBridge(x, z) ? [201, 154, 104] : g > 0.9 ? grass : g > 0 ? sand : sea;
+      const tide = currentWorld().tide;
+      // Over the sea as it stands on this drawing. Grass starts a little over high water, wherever the sea is now.
+      const g = groundHeight(x, z) - level;
+      let [r, gr, b] = onBridge(x, z) ? [201, 154, 104] : g > (tide ? tide.high + 0.5 - level : 0.9) ? grass : g > 0 ? sand : sea;
       // The open sea round the island on the full screen map darkens with depth, so the coast reads at a glance.
       if (g <= 0 && (kx > 1 || kz > 1)) {
         const k = Math.min(0.7, -g / 6);
@@ -5584,7 +5644,7 @@ function mapPin(ctx: CanvasRenderingContext2D, x: number, y: number, color: stri
 
 function drawMap(
   ctx: CanvasRenderingContext2D,
-  bg: HTMLCanvasElement,
+  bg: MapGround,
   m: Match,
   w: number,
   h: number,
@@ -5616,7 +5676,20 @@ function drawMap(
     ox = Math.max(w - w * zScale, Math.min(0, w * 0.5 - mx * zScale));
     oy = Math.max(h - h * zScale, Math.min(0, h * 0.5 - my * zScale));
   }
-  ctx.drawImage(bg, ox, oy, w * zScale, h * zScale);
+  const tide = m.field.tide;
+  const inShare = bg.high && tide ? (m.field.level - tide.low) / (tide.high - tide.low) : 0;
+  if (inShare <= 0 || !bg.high) ctx.drawImage(bg.ground, ox, oy, w * zScale, h * zScale);
+  else if (inShare >= 1) ctx.drawImage(bg.high, ox, oy, w * zScale, h * zScale);
+  else {
+    // The two add up to one drawing, as see-through as either.
+    ctx.globalAlpha = 1 - inShare;
+    ctx.drawImage(bg.ground, ox, oy, w * zScale, h * zScale);
+    ctx.globalCompositeOperation = "lighter";
+    ctx.globalAlpha = inShare;
+    ctx.drawImage(bg.high, ox, oy, w * zScale, h * zScale);
+    ctx.globalCompositeOperation = "source-over";
+    ctx.globalAlpha = 1;
+  }
   const at = (x: number, z: number): [number, number] => {
     const [px, py] = mapAt(x, z, w, h, upright, flip);
     return [px * zScale + ox, py * zScale + oy];

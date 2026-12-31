@@ -389,3 +389,69 @@ Frames are kept out of git; each round says what they showed.
   live main, over two runs in two views. It isn't timed on a real phone.
 - **Remaining gaps named:** the far open sea, as above: bleached, without chop, foam or layered swells to give it scale,
   and a glitter path that should reach the horizon.
+
+## The tide: Harbor City's lanes change hands
+
+Asked for by the owner: "low tide exposes sandbars for wheeled rides, while high tide floods them so Shark Carrier and water
+riders own the lanes." The design is in `docs/superpowers/specs/2026-12-25-tide-design.md`, the plan beside it.
+
+- **What it is:** two sea channels run in from Harbor City's coasts, past the flank zones, to a basin short of the middle.
+  Three sandbars lie across each. The sea stands low for a minute, comes in over 15 seconds, stands 2 m higher for a
+  minute and goes out again. A horn and one line on the message line warn everyone 15 seconds ahead. Every zone and the
+  main road stay dry at every level.
+- **One clock:** the level is worked out from the match's clock and nothing else (`tide.ts`), so every phone, a phone that
+  joins late and a match opened from a save have the same sea. A match asks its own field (`m.field`); what's drawn asks
+  `SEA_Y`, which `main.ts` sets once a frame.
+- **Nothing baked twice:** the depth image is baked once at high water, with both tides' shores in it, and a uniform says how
+  far down the sea stands. On maps without a tide the shaders' text is the same as before, letter for letter, and matches
+  play out the same, step for step (11 checked, one a map or mode).
+- **Ships:** two charts, one a tide. From the horn on, the ebb carries a ship out as fast as it has to, at anchor or not, so
+  none is ever left on a sandbar.
+- **Today's rides:** the motorcycle and the snowmobile ride over water, so the tide never keeps them off a flank. Ice floats
+  up as the sea comes in, snowflakes ride on it, and a laser's flames go out under it.
+
+**Why one minute at each level.** It was to be two. But a Conquest match here lasts about 135 seconds on main, so most would have
+ended as the first high tide came in. The owner agreed to one minute.
+
+**Both teams alike.** On main CPU players read the zones in the south's order and split up by their own number, and the north's
+start half way through the count. It evens out there, but with a channel on the far side of each team's home it didn't: the
+north sent 12 guards to its near flank in the opening where the south sent 6, and held it 74% of the time against 53%. On a
+map with a tide each team now reads the zones from its own end, starts as the other's mirror image and chooses by place in
+the team. The other Conquest maps are as they were.
+
+**60 matches on each build** (128 a side, CPU on both, seeds 101 to 160, the first 20 seconds left out). Main has no tide; its
+columns are the same minutes of the match. Errors are one standard error.
+
+| Share of fights won | main, 1st minute | main, 2nd | low tide | high tide |
+|---|---|---|---|---|
+| Wheels that water stops | 64% | 69% | 63% | 64% |
+| Motorcycle and snowmobile | 46% | 45% | 45% | 43% |
+| Swimmers | 25% | 30% | 27% | **40%** |
+| Shark Carrier | 64% | 60% | 55% | 53% |
+| Flyers | 49% | 48% | 51% | 50% |
+
+(Errors 0.5 to 1.1 points; 1.5 to 2.7 for the Shark Carrier.)
+
+| | main | with the tide |
+|---|---|---|
+| South won | 25 of 60 (42 ± 6%) | 30 of 60 (50 ± 6%) |
+| Match length | 136 s | 151 s |
+| Flanks contested, 1st and 2nd minute | 73%, 46% | 80%, 80% |
+| Flanks taken by more swimmers than wheels | 27%, 11% | 26% at low tide, **90% at high** |
+| Ships inland at high tide | never | 54% of the time, in 58 of 60 matches |
+| Ships' hits on riders in zones, a minute | 0.5, 0.4 | 0.2 at low tide, **1.1 at high** |
+| Ships sunk, a minute afloat | 0.4 | 0.6 at low tide, 0.7 at high |
+
+- **Swimmers get their turn; ships get theirs at a price.** A ship inland hits riders in the zones five times as often as at low
+  tide, and it's in the thick of it: rivals swim up inside the shortest range of its gun. So it wins about as many fights
+  at high tide as at low, not more.
+- **Tried for the ships, over 12 matches each, and dropped:** keeping clear of crowds, and two swimmers as an escort. Neither
+  beat the noise. Kept: a ship with rivals alongside launches its planes.
+- Wheels still win the most fights at either tide, and swimmers the fewest, as on main: that's how the rides are balanced,
+  and the tide doesn't touch it.
+- **Horde**, waves reached of 15, main and then with the tide: teams of 8, 2.7 and 3.5 (10 matches each); of 16, 4.8 and 5.5
+  (12 each); of 32, 13.4 and 12.2 (12 each). All within chance.
+- **Cost:** a step of a 128 a side match takes 7.5 ms against 7.2, and setting one up 272 ms against 145. In the software renderer
+  at phone size a frame takes from 19% less to 9% more on Normal over four views, and from 23% less to 6% more on High; draw
+  calls are within 20 of main. Not timed on a real phone.
+- **Remaining:** Ring Reef and Deep Lagoon have no tide yet. Not checked: a real phone, the horn by ear, two phones in one room.

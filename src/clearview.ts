@@ -13,6 +13,7 @@ import type { DsLayout, Insets, Rect } from "./ds";
 export const LINES = [
   "alert", // a missile locked on you, or a rival on your tail
   "out", // knocked out: when you're back
+  "tide", // the sea's about to come in, or go out
   "work", // you're fixing a ride
   "tip", // the coach
   "steer", // how to steer, till you do
@@ -28,14 +29,20 @@ export const LINES = [
 ] as const;
 export type Line = (typeof LINES)[number];
 
-/** The one message that shows, out of those that want to. */
-export function pickLine(wants: Partial<Record<Line, boolean>>): Line | "" {
-  return LINES.find((l) => wants[l]) ?? "";
+/** The ones that show wherever they stand. The rest wait while they'd stand on the rival flyer you're after. */
+const ANYWHERE: ReadonlySet<Line> = new Set<Line>(["alert", "out"]);
+
+/** The one message that shows, out of those that want to. `onRival`: it would stand on the rival flyer you're after. */
+export function pickLine(wants: Partial<Record<Line, boolean>>, onRival = false): Line | "" {
+  return LINES.find((l) => wants[l] && (!onRival || ANYWHERE.has(l))) ?? "";
 }
 
 /** Seconds whose land you're in stays up after it changes, and the daily goal after it moves on. */
 export const LAND_SHOW = 1.8;
 export const GOAL_SHOW = 3;
+/** Seconds the tide's warning shows, and how long it may wait for the line before it's no use any more. */
+export const TIDE_SHOW = 4;
+export const TIDE_WAIT = 14;
 
 /** The most letters a tip may have, so it stays one short line on the smallest phone. */
 export const TIP_LETTERS = 34;
@@ -153,6 +160,17 @@ export function viewBoxes(o: ViewWants): ViewBoxes {
   if (overlaps(line, chip, 4)) line = { ...line, y: chip.y + chip.h + 5 };
   const bw = phone ? 124 : 264;
   return { view: v, score, hearts, heart, chip, zones, line, tip: line, map, board: tiny ? null : box(r - bw, map.y + map.h + 8, bw, 78) };
+}
+
+/** How far down the view the words along its top reach, as a share of its height: the score, the zones, and the message where it runs over the view. */
+export function brimOf(b: ViewBoxes): number {
+  const over = [b.score, b.zones, b.line].filter((q): q is Rect => !!q && overlaps(q, b.view));
+  return Math.max(...over.map((q) => q.y + q.h - b.view.y)) / b.view.h;
+}
+
+/** Whether the message would stand on `them` in the view. (Upright it's off the view, between the screens.) */
+export function lineOn(b: ViewBoxes, them: Rect): boolean {
+  return overlaps(b.line, b.view) && overlaps(b.line, them);
 }
 
 /** The share of `view` under `boxes`, 0 to 1. Overlaps count once. */

@@ -14,6 +14,15 @@
 import { type BuildingSpot, type CaveSpot, type WorldDef, WORLDS } from "./worlds";
 
 export const WATER_Y = 0;
+/**
+ * Where the sea stands in the match on screen: WATER_Y, but on a map with a tide, which moves it (see tide.ts). This and
+ * the questions below that go by it are for drawing. The rules ask the match's own field instead (Match.field), since
+ * a match keeps its own time.
+ */
+export let SEA_Y = WATER_Y;
+export function setSeaLevel(y: number): void {
+  SEA_Y = y;
+}
 
 export interface MapDef {
   /** Animals per team this map is made for. */
@@ -210,6 +219,7 @@ export function setMap(def: MapDef): void {
   BRIDGES = bridgeXs;
   BRIDGE_X = bridgeXs.length ? Math.max(...bridgeXs) : 0;
   bridgeWidth = 20 * (1 + (def.scale - 1) * 0.35) ** 2 * world.bridgeWidth;
+  SEA_Y = WATER_Y;
   clearMemo();
 }
 setMap(MAPS[0]);
@@ -226,7 +236,7 @@ export function currentWorld(): WorldDef {
 
 /** True where the liquid is lava rather than water. */
 export function isLava(x: number, z: number): boolean {
-  return world.liquid === "lava" && groundHeight(x, z) <= WATER_Y;
+  return world.liquid === "lava" && groundHeight(x, z) <= SEA_Y;
 }
 
 export function currentMap(): MapDef {
@@ -287,7 +297,8 @@ function footingsFor(w: WorldDef, m: MapDef, scaleX: number, scaleZ: number, bXs
     let h = rawBaseHeight(w, m, scaleX, scaleZ, bXs, bWidth, x, z);
     // Pads out in the water float on it; nothing to level. One on the shoreline gets a little beach to stand on.
     if (h < WATER_Y - 0.5) return;
-    h = Math.max(h, WATER_Y + 0.05);
+    // (With a tide, dry at high water too.)
+    h = Math.max(h, w.tide ? w.tide.high + 0.5 : WATER_Y + 0.05);
     const r0 = radius + Math.max(0.8, cell * 1.5);
     out!.push({ x, z, h, r0, r1: r0 + Math.max(5, radius * 0.9) });
   };
@@ -384,6 +395,7 @@ function rawBaseHeight(
     if (cPad > 0.01) h = Math.max(h, h * (1 - cPad) + 2.4 * cPad);
   }
   if (allLand) h = Math.max(h, 0.5 * inside - 4 * (1 - inside));
+  if (w.cut) h = w.cut(x, z, scaleX, scaleZ, h);
   return Math.max(h, -6);
 }
 
@@ -403,11 +415,11 @@ function heightAt(x: number, z: number): number {
 
 /** Where an animal rests: the ground, or the water surface over water. */
 export function surfaceHeight(x: number, z: number): number {
-  return Math.max(groundHeight(x, z), WATER_Y);
+  return Math.max(groundHeight(x, z), SEA_Y);
 }
 
 export function isWater(x: number, z: number): boolean {
-  return groundHeight(x, z) <= WATER_Y;
+  return groundHeight(x, z) <= SEA_Y;
 }
 
 /** True on a bridge deck, for drawing planks. */
@@ -418,7 +430,8 @@ export function onBridge(x: number, z: number): boolean {
 
 /** 0..1 mask for dirt paths / snowy roads / harbor quays on maps that define them. */
 export function roadStrength(x: number, z: number): number {
-  if (!world.road || groundHeight(x, z) <= WATER_Y + 0.2) return 0;
+  // (No paving where the tide comes in: a road stops at the sandbar.)
+  if (!world.road || groundHeight(x, z) <= (world.tide ? world.tide.high : WATER_Y) + 0.2) return 0;
   return world.road(x / sx, z / sz);
 }
 
