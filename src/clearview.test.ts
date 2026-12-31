@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
+import { ANIMALS, flies } from "./animals";
 import { GOAL_TIP, TIPS, TIP_TEXT } from "./coach";
-import { brimOf, covered, isTiny, lineOn, LINES, middle, overlaps, pickLine, TIP_LETTERS, type ViewBoxes, viewBoxes } from "./clearview";
+import { brimOf, covered, FAR_LINE, isTiny, lineOn, LINES, middle, overlaps, pickLine, TIP_LETTERS, type ViewBoxes, viewBoxes } from "./clearview";
+import { laserWords, outWord, SIDE_WORDS } from "./dogfight";
 import { dsLayout } from "./ds";
 import hud from "./hud.ts?raw";
+import type { Player } from "./sim";
+import { STEALTH } from "./stealth";
 
 const NO = { top: 0, right: 0, bottom: 0, left: 0 };
 const NOTCH_UP = { top: 59, right: 0, bottom: 34, left: 0 };
@@ -94,6 +98,48 @@ describe("the game view belongs to the game", () => {
         const last = b.zones ?? b.score;
         expect(brimOf(b)).toBeCloseTo((last.y + last.h - b.view.y) / b.view.h);
       }
+  });
+
+  it("every warning fits on the line, whole, on every phone, and so does the big word that says to dodge now", () => {
+    // How wide the line's font draws each letter, in thousandths of its size, as measured in the page.
+    const em = Object.fromEntries("A732 B690 C772 D739 E589 F587 G804 H732 I287 J396 K687 L547 M912 N742 O878 P649 Q878 R667 S647 T552 U724 V712 W1032 X682 Y672 Z567 !400 .408 m929 2700 5700".split(" ").map((q) => [q[0], Number(q.slice(1))]));
+    const wide = (text: string, px: number): number => [...text].reduce((n, c) => n + ((em[c] ?? 180) / 1000) * px + 0.2, 0);
+    // What the stylesheet gives each piece: the first number of pixels after `prop` in the rule.
+    const css = (rule: string, prop: string): number => Number(new RegExp(`[;{]${prop}:(?:0 )?([\\d.]+)px`).exec(hud.slice(hud.indexOf(`\n${rule}{`)).split("}")[0] + ";")![1]);
+    const [arrow, face, far] = [css(".fc-alert .dir", "width"), css(".fc-line .fc-face,.fc-alert .face i", "width"), css(".fc-alert .far", "min-width")];
+    const [gap, big] = [css(".fc-hud .fc-line", "gap"), css(".fc-hud .fc-alert.laser.now", "font-size")];
+
+    // All they say, whatever you ride and have ready: a laser from start to end, and a rival with you in its sights.
+    const riders = Object.values(ANIMALS).flatMap((def) =>
+      [[0, 0], [5, 0], [5, 5]].map(([rollCd, loopCd]) => ({ def, rollCd, loopCd, specialCd: rollCd, boostFuel: 9, alt: 5 + loopCd, carrying: -1, onSurface: loopCd === 0, coyoteT: 0 }) as unknown as Player),
+    );
+    const last = STEALTH.laserLock - 0.1;
+    const lasers = riders.flatMap((p) => [laserWords(p, 0.5, false), laserWords(p, last, false), laserWords(p, last, true)]);
+    expect([...new Set(lasers.map((l) => l.todo))].sort()).toEqual(["", "BRACE!", "CLIMB NOW!", "FLARES NOW!", "JUMP NOW!", "LOOP NOW!", "ROLL NOW!", "WAIT FOR IT..."]);
+    // (Only the bomber is warned of one that isn't on its tail.)
+    const rivals = riders.filter((p) => flies(p.def)).flatMap((p) => (["tail", "left", "right", "ahead"] as const).slice(0, p.def.weapon === "belly" ? 4 : 1).map((side) => ({ side, where: SIDE_WORDS[side], out: outWord(p) })));
+    expect([...new Set(rivals.map((r) => r.out))].sort()).toEqual(["BOOST!", "CLIMB!", "DROP!", "FLARES!", "LOOP!", "ROLL!"]);
+
+    const cut = new Set<string>();
+    for (const [sizes, up] of [[[...UPRIGHT, [390, 844, NO]], true], [[...SIDEWAYS, [844, 390, NO]], false]] as const)
+      for (const [w, h, inset] of sizes)
+        for (const c of cases) {
+          const b = viewBoxes({ w, h, inset, split: up ? dsLayout(w, h, inset) : null, ...c });
+          const tiny = !up && isTiny(w, h);
+          const px = css(up ? ".fc-ds .fc-hud .fc-line" : tiny ? ".fc-tiny .fc-line" : ".fc-hud .fc-line", "font-size");
+          const pad = css(tiny ? ".fc-tiny .fc-line" : ".fc-hud .fc-line", "padding");
+          const fits = (say: string, pieces: number[]): void => {
+            const needs = pieces.reduce((n, q) => n + q + gap, 2 * pad - gap);
+            if (needs > b.line.w) cut.add(`${w}x${h}: ${say} takes ${Math.ceil(needs)} px of ${b.line.w}`);
+          };
+          for (const l of lasers) fits(`${l.what} ${l.todo}`, [arrow, ...[l.what, l.todo].filter((q) => q).map((q) => wide(q, l.now ? big : px))]);
+          for (const words of [["MISSILE LOCK", "FLARES ON"], ["MISSILE LOCK", "FLARES!"], ["STICKY BOMB", "GET AWAY!"], ["BOMB ON YOU"]]) fits(words.join(" "), [arrow, ...words.map((q) => wide(q, px))]);
+          for (const { side, where, out } of rivals) {
+            const off = b.line.w >= FAR_LINE && (up || side === "tail" || side === "ahead") ? [Math.max(far, wide("25 m", px))] : [];
+            fits(`${where} ${out}`, [arrow, face, wide(where, px), ...off, wide(out, px)]);
+          }
+        }
+    expect([...cut]).toEqual([]);
   });
 
   it("a tip is one short line", () => {

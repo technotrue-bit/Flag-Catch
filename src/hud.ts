@@ -5,7 +5,7 @@
  * Settings, How to play and the results card.
  * Big, soft and tucked into the corners so the middle stays clear.
  */
-import { type Side, lightUp, stillThere, threat, wayOut } from "./dogfight";
+import { SIDE_WORDS, laserWords, lightUp, outWord, stillThere, threat } from "./dogfight";
 import { ANIMALS, ANIMAL_IDS, type AnimalDef, STYLE_NAMES, canBoost, isHeli, isMedicAnimal } from "./animals";
 import { GAME_NAME } from "./brand";
 import { type Controls, type Device, keyBinds, padBinds } from "./input";
@@ -19,7 +19,7 @@ import { CONQUEST_TARGET, type Difficulty, HOARD_TARGET, ITEMS, type ItemKind, t
 import { flies } from "./animals";
 import { FLEET, isCarrier, shipAt, shipHearts } from "./carrier";
 import { LIFT, lifted, liftable, underCloak } from "./lift";
-import { RAIN_TIME, STEALTH, cloaked, dodgeWord, laserBeaten } from "./stealth";
+import { RAIN_TIME, STEALTH, cloaked, laserBeaten } from "./stealth";
 import { MOTO, dualWielding, isMoto } from "./moto";
 import { SLED, hunched, isSled } from "./sled";
 import { RIG } from "./bigrig";
@@ -30,7 +30,7 @@ import { CELEBRATIONS } from "./celebrate";
 import { allowedAnimals, allowedOn, allowedPick, whoPlays } from "./lineup";
 import { BASE_Z, MAPS, type MapDef, presetFor, WORLD_HALF_X, WORLD_HALF_Z, currentMap, currentWorld, groundHeight, isWater, landOf, onBridge, outposts, roadStrength, setMap, setWorld } from "./terrain";
 import { WORLDS, type WorldDef, worldById, worldsForMode } from "./worlds";
-import { brimOf, DS_SHORT, GOAL_SHOW, isPhone, isTiny, LAND_SHOW, type Line, lineOn, pickLine, TIDE_SHOW, TIDE_WAIT, type ViewBoxes, viewBoxes } from "./clearview";
+import { brimOf, DS_SHORT, FAR_LINE, GOAL_SHOW, isPhone, isTiny, LAND_SHOW, type Line, lineOn, pickLine, TIDE_SHOW, TIDE_WAIT, type ViewBoxes, viewBoxes } from "./clearview";
 import { BOARD_ROW_DS, type DsLayout, boardReserve, mapSpan, readInsets } from "./ds";
 import { GlassLens } from "./lens";
 import { showVibrateSetting } from "./haptics-app";
@@ -85,7 +85,7 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 @keyframes fcshake{from{outline-color:rgba(255,209,102,.35)}to{outline-color:#ffd166}}
 .fc-still .fc-btn.shake{animation:none}
 .fc-alert .tip{color:#ffd166}
-.fc-alert .tip:empty{display:none}
+.fc-alert :is(.word,.tip):empty{display:none}
 .fc-alert .face{display:contents}
 .fc-alert .face i{display:none;width:26px;height:26px;margin:-5px 0;border-radius:50%;background:#e8455b center 30%/150%;border:2px solid #fff3d6}
 .fc-alert .face i.ready{display:block}
@@ -359,8 +359,9 @@ html:not(.fc-ds) .fc-hud.fc-big:not(.fc-tiny) .fc-pad.air .fc-toss{right:max(248
 .fc-gs.on .box::after{content:"ON TARGET";background:#e8455b;color:#fff}
 .fc-menu .fc-gs,.fc-hold .fc-gs{display:none!important}
 .fc-alert.laser .tip{color:#fff}
-.fc-alert.laser.now{background:#fff27a!important;color:#2b2340;font-size:19px;animation-duration:.14s!important}
+.fc-hud .fc-alert.laser.now{background:#fff27a!important;color:#2b2340;font-size:19px;animation-duration:.14s!important}
 .fc-alert.laser.now .tip{color:#c4122a}
+.fc-alert.laser.now .dir{background:#c4122a}
 .fc-hud.fc-hold.fc-hold>*:not(.fc-keep):not(.fc-chal-host){display:none!important}
 .fc-mastery{margin:6px auto 0;font-weight:900;font-size:13px;letter-spacing:.4px;color:${PALETTE.ink};opacity:.8}
 .fc-mastery.up{color:#e0a000;opacity:1}
@@ -1129,7 +1130,7 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-hud .fc-goal.done{background:#7ee36b}
 .fc-line small{font-size:11px;font-weight:700;opacity:.85}
 .fc-line .fc-face,.fc-alert .face i{width:18px;height:18px;margin:0;border-width:1.5px}
-.fc-phone .fc-alert .who,.fc-tiny .fc-alert .far,.fc-ds .fc-alert .who,.fc-phone .fc-alert.side .far{display:none}
+.fc-phone .fc-alert .who,.fc-slim .fc-alert .far,.fc-ds .fc-alert .who,.fc-phone .fc-alert.side .far{display:none}
 .fc-stryker .hdr{display:flex;align-items:center;gap:7px}
 .fc-stryker .bar,.fc-revbar i{flex:none;display:block;width:56px;height:6px;border-radius:3px;background:rgba(255,255,255,.25);overflow:hidden}
 .fc-stryker .bar u{border-radius:3px}
@@ -1258,12 +1259,6 @@ export interface MapPing {
   color: string;
   at: number;
 }
-
-/** Where the rival flyer the warning is about has you in its sights from (see threat). */
-const SIDE_WORDS: Record<Side, string> = { tail: "ON YOUR TAIL", left: "ON YOUR LEFT", right: "ON YOUR RIGHT", ahead: "HEAD ON" };
-
-/** What to do about a rival flyer on your tail, by the way out you have ready (see wayOut). */
-const TAIL_TIPS = { loop: "LOOP!", roll: "ROLL!", flares: "FLARES!", height: "HOLD UP OR DOWN!", boost: "BOOST!", "": "" } as const;
 
 export interface Hud {
   update(m: Match, controls: Controls, camYaw: number, deathMarks?: readonly DeathMark[], dt?: number): void;
@@ -1652,7 +1647,7 @@ export function createHud(controls: Controls): Hud {
   // Homing missile lock alert with directional chevron.
   const missileAlert = el("div", "fc-alert", root);
   const missileDir = el("span", "dir", missileAlert);
-  const missileWord = el("span", "", missileAlert);
+  const missileWord = el("span", "word", missileAlert);
   missileWord.textContent = "MISSILE LOCK";
   // A plane with its ROLL or LOOP ready can shake the missile off: say so.
   const missileTip = el("span", "tip", missileAlert);
@@ -3010,6 +3005,7 @@ export function createHud(controls: Controls): Hud {
       ? []
       : padBtns.map((n) => n.getBoundingClientRect()).filter((q) => q.width > 0).map((q) => ({ x: q.left, y: q.top, w: q.width, h: q.height }));
     boxes = viewBoxes({ w, h, inset: readInsets(), split, conquest, hearts: heartsInAll, leftHanded: settings.leftHanded, buttons });
+    root.classList.toggle("fc-slim", boxes.line.w < FAR_LINE);
     for (const name of ["score", "hearts", "chip", "zones", "line", "tip", "map"] as const) {
       const b = boxes[name];
       if (!b) continue;
@@ -3604,12 +3600,12 @@ export function createHud(controls: Controls): Hud {
       // Only a Stealth Eagle's laser is more so: it takes three hearts, and it's a second and a half away at most.)
       const lp = m.players[m.localPlayerId];
       const beam = m.missileLock ? m.players.find((o) => o.def.ability === "laser" && o.lockTarget === m.localPlayerId && o.lockT > 0 && o.out <= 0 && o.team !== lp?.team) : undefined;
-      const now = !!beam && beam.lockT >= STEALTH.laserLock - STEALTH.laserWindow;
+      const laser = beam && lp && laserWords(lp, beam.lockT, laserBeaten(m, lp, beam));
       const bombed = m.bombLock > 0 && !beam;
       missileAlert.classList.toggle("laser", !!beam);
-      missileAlert.classList.toggle("now", now);
+      missileAlert.classList.toggle("now", !!laser?.now);
       missileAlert.classList.toggle("on", m.missileLock || bombed);
-      setText(missileWord, beam ? "LASER LOCK" : m.bombLock === 2 ? "BOMB ON YOU" : bombed ? "STICKY BOMB" : "MISSILE LOCK");
+      setText(missileWord, laser ? laser.what : m.bombLock === 2 ? "BOMB ON YOU" : bombed ? "STICKY BOMB" : "MISSILE LOCK");
       missileDir.style.display = bombed && m.bombLock === 2 ? "none" : "";
       if (bombed) {
         missileDir.style.transform = `rotate(${-(m.bombLockAngle - camYaw)}rad)`;
@@ -3618,8 +3614,7 @@ export function createHud(controls: Controls): Hud {
         const ang = m.missileLockAngle - camYaw;
         missileDir.style.transform = `rotate(${-ang}rad)`;
         let tip = "";
-        // A Stealth Eagle's laser: nothing helps until the last moment, and then it's now. (Once they've done it, that's that.)
-        if (beam && lp) tip = !now ? "WAIT FOR IT..." : laserBeaten(m, lp, beam) ? "" : dodgeWord(lp) ? `${dodgeWord(lp)} NOW!` : "BRACE!";
+        if (laser) tip = laser.todo;
         else if (lp && lp.def.ability === "flares") tip = lp.flareT > 0 ? "FLARES ON" : lp.specialCd <= 0 ? "FLARES!" : "";
         else if (lp && flies(lp.def) && !isHeli(lp.def)) tip = lp.rollCd <= 0 ? "ROLL!" : lp.loopCd <= 0 ? "LOOP!" : "";
         setText(missileTip, tip);
@@ -3646,7 +3641,7 @@ export function createHud(controls: Controls): Hud {
           showPortrait(tailId, el("i", "", tailFace));
         }
       }
-      setText(tailTip, TAIL_TIPS[tailLeft > 0 ? wayOut(flyMe) : ""]);
+      setText(tailTip, tailLeft > 0 ? outWord(flyMe) : "");
       // Down the Night Bat's scope, a hit brings up the scope's own words for it, in the same place.
       tailAlert.classList.toggle("on", tailLeft > 0 && !m.missileLock && !(scopeShown && alertShown));
       const free = flyMe && flyMe.out <= 0 && flies(flyMe.def) && !evading(flyMe) && !(beam && laserBeaten(m, flyMe, beam));

@@ -47,6 +47,9 @@ export const TIDE_WAIT = 14;
 /** The most letters a tip may have, so it stays one short line on the smallest phone. */
 export const TIP_LETTERS = 34;
 
+/** The shortest line (px) with room for how far off a rival is in the warning about it, beside who, where and what to do. */
+export const FAR_LINE = 246;
+
 export interface ViewWants {
   w: number;
   h: number;
