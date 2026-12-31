@@ -11,8 +11,10 @@
  */
 import { overlaps } from "./clearview";
 import type { Rect } from "./ds";
+import { underCloak } from "./lift";
 import { TEAMS } from "./palette";
 import type { Match, Player, Team } from "./sim";
+import { cloaked } from "./stealth";
 
 export type GoalKind = "steal" | "home" | "save" | "chase" | "point" | "rival";
 
@@ -55,7 +57,8 @@ export function pickGoal(m: GoalMatch, me: GoalPlayer & { def?: { ship?: boolean
 
   if (m.mode === "deathmatch") {
     for (const o of m.players) {
-      if (o.team === mine || o.out > 0) continue;
+      // (Not one who's cloaked, nor anyone in its talons: it would point them out.)
+      if (o.team === mine || o.out > 0 || cloaked(o) || underCloak(m, o)) continue;
       offer({ kind: "rival", x: o.x, z: o.z, label: "RIVAL", color: TEAMS[1].color, ref: o.id });
     }
     return best;

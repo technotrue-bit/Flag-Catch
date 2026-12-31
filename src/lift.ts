@@ -62,7 +62,7 @@ export function lifting(m: Match, p: Player): boolean {
 }
 
 /** Whether `o` is in the talons of a plane that's cloaked: whoever can't see the one can't see the other. */
-export function underCloak(m: Match, o: Player): boolean {
+export function underCloak(m: Pick<Match, "players">, o: Player): boolean {
   const p = o.liftBy >= 0 ? m.players[o.liftBy] : undefined;
   return !!p && cloaked(p);
 }

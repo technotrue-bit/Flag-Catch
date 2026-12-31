@@ -315,7 +315,7 @@ export class DogCam {
     this.heli = isHeli(me.def);
     this.wide = !!me.def.highFlyer;
     this.foeT = chaser ? 3 : this.foeT - dt;
-    this.foe = chaser ?? (this.foeT > 0 && this.foe && this.foe.out <= 0 ? this.foe : undefined);
+    this.foe = chaser ?? (this.foeT > 0 && this.foe && this.foe.out <= 0 && !cloaked(this.foe) ? this.foe : undefined);
     // Shaken off, they fly on past you: it turns to them like any rival you're after, as you could well be now.
     if (up && !rival && !chaser && this.foe && Math.abs(bearing(this.foe)) < DOGCAM.beside) rival = this.foe;
     const soar = rival && rival === this.prey && dt > 0 ? clamp((rival.y - this.preyY) / dt, 0, 14) : 0;

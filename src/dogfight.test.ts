@@ -2,9 +2,10 @@ import { describe, expect, it } from "vitest";
 import { ANIMALS, flies } from "./animals";
 import { applyTierToSkill } from "./botbrain";
 import { JETS, launch } from "./carrier";
-import { DOGFIGHT, StuntPress, bellyBears, hasWits, lostTrack, onTail, outclimbed, runLine, stillThere, threat, tucksUnder, wayOut } from "./dogfight";
+import { DOGFIGHT, StuntPress, bellyBears, chasedBy, hasWits, lostTrack, onTail, outclimbed, runLine, stillThere, threat, tucksUnder, wayOut } from "./dogfight";
 import { eventOk } from "./net/room";
 import { type Difficulty, type Input, type Match, NO_INPUT, SKILLS, STEP, bellyTarget, createMatch, heartsFor, pop, predict, rivalSkill, setAnimal, step, tune } from "./sim";
+import { STEALTH, cloaked } from "./stealth";
 import { WORLD_HALF_X, WORLD_HALF_Z } from "./terrain";
 
 type P = Match["players"][number];
@@ -157,6 +158,86 @@ describe("a ROLL or LOOP pressed as you're hit", () => {
     press(wait, true, 1);
     press(wait, true, 0, true);
     expect(press(wait, false)).toEqual({ roll: 0, loop: true });
+  });
+});
+
+describe("a rival who cloaks in a dogfight", () => {
+  /** A computer's Eagle 10 m behind you that has just cloaked, with none of its weapons ready, so it stays that way. */
+  const stalked = (mine: string) => {
+    const it = chased(mine, "eagle");
+    fly(it.m, 0.3);
+    Object.assign(it.foe, { quietT: STEALTH.cloakAfter + 1, overheat: 9, specialCd: 20, bombCd: 60, lockTarget: -1, lockT: 0, lockHoldT: 0, stun: 0 });
+    return it;
+  };
+
+  it("is gone from the warning at once", () => {
+    const { m, me, foe } = chased("raven", "eagle");
+    fly(m, 0.3);
+    expect(threat(m, me)?.who).toBe(foe);
+    expect(stillThere(me, foe, "tail")).toBe(true);
+    foe.quietT = STEALTH.cloakAfter;
+    expect(threat(m, me)).toBeUndefined();
+    for (const side of ["tail", "left", "right", "ahead"] as const) expect(stillThere(me, foe, side)).toBe(false);
+  });
+
+  it("loses you when you roll or jink like any other, but nothing says so, or you'd know they were there", () => {
+    for (const [mine, input] of [["raven", { roll: 1 }], ["raven", { loop: true }], ["parrot", { climb: 1 }]] as const) {
+      const { m, me, foe } = stalked(mine);
+      const hows = fly(m, 0.8, (i => () => (i++ < 1 || mine === "parrot" ? { ...AHEAD, ...input } : AHEAD))(0));
+      expect(cloaked(foe)).toBe(true);
+      expect(lostTrack(foe, me.id), mine).toBe(true);
+      expect(hows, mine).toEqual([]);
+    }
+  });
+
+  it("nor when it tires of the chase, or you outrun it", () => {
+    for (const how of ["gaveup", "outrun"] as const) {
+      const { m, me, foe } = stalked("raven");
+      const hows: string[] = [];
+      for (let t = 0; t < 1; t += STEP) {
+        foe.chaseT = how === "gaveup" ? DOGFIGHT.tire + 1 : 0;
+        if (how === "outrun") Object.assign(foe, { x: me.x, z: me.z - DOGFIGHT.outrun - 1 });
+        hows.push(...fly(m, STEP, { ...AHEAD, boost: how === "outrun" }));
+        if (lostTrack(foe, me.id)) break;
+      }
+      expect(cloaked(foe)).toBe(true);
+      expect(lostTrack(foe, me.id), how).toBe(true);
+      expect(hows, how).toEqual([]);
+    }
+  });
+
+  it("slips out of FIRE's pull and their wake: your plane flies the same wherever they are by then", () => {
+    /** Your flight for 2 s after they cloak on you, with them ahead of you and off to `side` from there. */
+    const flight = (mine: string, side: number, hides = true) => {
+      const { m, me, foe } = chased(mine, "eagle");
+      foe.cpu = false;
+      Object.assign(foe, { x: 0, z: me.z + 14, alt: me.alt + 2.8, y: me.y + 2.8 });
+      for (let i = 0; i < 1 / STEP; i++) step(m, { ...AHEAD, fire: true }, () => AHEAD);
+      expect(me.speed).toBeGreaterThan(me.def.airSpeed * 1.15);
+      const path: number[][] = [];
+      for (let i = 0; i < 2 / STEP; i++) {
+        Object.assign(foe, { x: me.x + side * 6, z: me.z + 13, y: me.y + 5, quietT: hides ? STEALTH.cloakAfter : 0, stun: 0 });
+        step(m, { ...AHEAD, fire: true }, () => AHEAD);
+        path.push([me.x, me.y, me.z, me.heading, me.speed]);
+      }
+      return path;
+    };
+    for (const mine of ["raven", "flyfish"]) {
+      expect(flight(mine, 1), mine).toEqual(flight(mine, -1));
+      expect(flight(mine, 1, false), mine).not.toEqual(flight(mine, -1, false));
+      expect(flight(mine, 1).pop()![4]).toBeLessThan(ANIMALS[mine].airSpeed * 1.02);
+    }
+  });
+
+  it("a computer's plane doesn't run from someone it can't see, nor wait for them to catch it up while they can't see it", () => {
+    const { me, foe } = chased("eagle", "eagle");
+    Object.assign(foe, { x: 0, z: me.z + 12, heading: 0 });
+    expect([chasedBy(foe, me, false), chasedBy(foe, me, true)]).toEqual([true, true]);
+    me.quietT = STEALTH.cloakAfter;
+    expect([chasedBy(foe, me, false), chasedBy(foe, me, true)]).toEqual([false, false]);
+    me.quietT = 0;
+    foe.quietT = STEALTH.cloakAfter;
+    expect([chasedBy(foe, me, false), chasedBy(foe, me, true)]).toEqual([false, false]);
   });
 });
 

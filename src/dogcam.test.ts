@@ -5,6 +5,7 @@ import { DOGCAM, DogCam, flyerBox, slimShot } from "./dogcam";
 import { onTail } from "./dogfight";
 import { dsLayout } from "./ds";
 import { type Match, NO_INPUT, createMatch, setAnimal, step, tune } from "./sim";
+import { STEALTH } from "./stealth";
 import { type Goal, markerBand, stepsAside } from "./wayfind";
 
 type P = Match["players"][number];
@@ -566,6 +567,35 @@ describe("the words along the top of the picture", () => {
           expect(stepsAside({ ...flag, kind: "rival", dist: gap, ref: foe.id }, chip, near)).toBe(true);
           expect(stepsAside(flag, chip, near) || !overlaps(chip, them), `${at.name}, ${gap} m ahead, ${up} m up`).toBe(true);
         }
+  });
+});
+
+describe("a rival who cloaks", () => {
+  /** The picture for 4 s from the moment they do, with them flying off `way` (rad) from there. */
+  const film = (mine: string, hunting: boolean, way: number): number[][] => {
+    const { m, me, foe } = meet(hunting ? { y: 2.8, z: 9, ride: "eagle" } : { y: 1, z: -10, ride: "eagle" }, mine);
+    if (hunting) after(me, foe);
+    const cam = settle(m, me, 2);
+    cam.brim = 0.2;
+    expect(cam.k).toBeGreaterThan(0.9);
+    foe.quietT = STEALTH.cloakAfter;
+    const shots: number[][] = [];
+    for (let t = 0; t < 4; t += 1 / 60) {
+      Object.assign(foe, { x: foe.x + Math.sin(way) * 0.25, y: foe.y + way * 0.05, z: foe.z + Math.cos(way) * 0.25, heading: way });
+      cam.update(1 / 60, m, me, me.heading);
+      cam.place(me.x, me.y, me.z, me.heading + cam.yaw, 1);
+      shots.push([cam.k, cam.lens, cam.chase, cam.roll, cam.eye.x, cam.eye.y, cam.eye.z, cam.at.x, cam.at.y, cam.at.z]);
+    }
+    return shots;
+  };
+
+  it("is let go at once, whichever of you was after the other: the picture is the same wherever they go, and eases back to the usual one", () => {
+    for (const mine of ["raven", "flyfish", "eagle", "bat", "axolotl"])
+      for (const hunting of [false, true]) {
+        const left = film(mine, hunting, 1);
+        expect(left, `${mine}, ${hunting ? "after them" : "with them on its tail"}`).toEqual(film(mine, hunting, -1));
+        expect(left[left.length - 1][0]).toBeLessThan(0.05);
+      }
   });
 });
 

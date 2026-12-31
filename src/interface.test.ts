@@ -7,6 +7,7 @@ import { bestOn, pointsToGo, riderFacts } from "./rider";
 import { WORLDS } from "./worlds";
 import { TEAMS } from "./palette";
 import type { Match } from "./sim";
+import { STEALTH } from "./stealth";
 import { type Goal, NEAR, NEAR_AIR, NEUTRAL, distanceText, markerBand, pickGoal, stepsAside, wrap } from "./wayfind";
 
 type FakeFlag = { id: number; owner: 0 | 1; team: 0 | 1; state: "home" | "carried" | "dropped"; x: number; z: number; carrier: number };
@@ -94,6 +95,11 @@ describe("the goal", () => {
     const me = player(0, 0, 0, 0);
     const m = match({ mode: "deathmatch", players: [me, player(1, 1, 5, 0, { out: 3 }), player(2, 1, 0, 40), player(3, 0, 1, 1), player(4, 1, 0, -30)] });
     expect(pickGoal(m, me)).toMatchObject({ kind: "rival", ref: 4 });
+    // But never one who's cloaked, nor whoever's in their talons.
+    Object.assign(m.players[4], { quietT: STEALTH.cloakAfter });
+    expect(pickGoal(m, me)).toMatchObject({ kind: "rival", ref: 2 });
+    Object.assign(m.players[2], { liftBy: 4 });
+    expect(pickGoal(m, me)).toBeNull();
   });
 });
 

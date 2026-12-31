@@ -16,7 +16,7 @@
  */
 import { type AnimalDef, flies, isHeli } from "./animals";
 import type { Match, Player } from "./sim";
-import { cloaked } from "./stealth";
+import { cloaked, unseen } from "./stealth";
 
 export const DOGFIGHT = {
   /** A CPU flyer after you within this many meters is on your tail, and close enough for a stunt to shake it. */
@@ -155,7 +155,10 @@ function lose(o: Player, p: Player, tactics: number): void {
 
 const tacticsOf = (m: Match, o: Player): number => (o.skill ?? m.tierSkills[o.team][o.mind.tier]).tactics;
 
-/** Person `p` shakes off every CPU flyer within reach that's hunting them or pointed at them, by a stunt or flares. */
+/**
+ * Person `p` shakes off every CPU flyer within reach that's hunting them or pointed at them, by a stunt or flares. Nothing
+ * says so for one that's cloaked, or they'd know it had been there.
+ */
 export function shakeOff(m: Match, p: Player): void {
   if (p.cpu) return;
   let n = 0;
@@ -163,7 +166,7 @@ export function shakeOff(m: Match, p: Player): void {
     if (!o.cpu || o.team === p.team || o.out > 0 || !flies(o.def)) continue;
     if (Math.hypot(o.x - p.x, o.z - p.z) > DOGFIGHT.tailRange || !(hunting(o, p) || lostTrack(o, p.id) || aimedAt(o, p))) continue;
     lose(o, p, tacticsOf(m, o));
-    n++;
+    if (!cloaked(o)) n++;
   }
   if (n > 0) said(m, p, "stunt");
 }
@@ -246,8 +249,12 @@ export function tucksUnder(p: Player, o: Player): boolean {
   return plane(p.def) && plane(o.def);
 }
 
-/** Whether `o` is on CPU plane `p`'s tail: close behind it and pointed at it. Once it's `running` they have to lose it by a good way. */
+/**
+ * Whether `o` is on CPU plane `p`'s tail: close behind it and pointed at it. Once it's `running` they have to lose it by a
+ * good way. Nobody's on the tail of someone they can't see, nor would it know of someone it can't see.
+ */
 export function chasedBy(p: Player, o: Player, running: boolean): boolean {
+  if (cloaked(p) || unseen(p, o)) return false;
   const dx = p.x - o.x;
   const dz = p.z - o.z;
   const d = Math.hypot(dx, dz) || 1;
@@ -344,18 +351,17 @@ export function stepDogfights(m: Match, people: readonly Player[], dt: number): 
       // A helicopter's jink shakes one pointed at it too, as a stunt does (see shakeOff).
       if (jinked && d < DOGFIGHT.tailRange && aimedAt(o, p)) {
         lose(o, p, tacticsOf(m, o));
-        how = "stunt";
+        if (!cloaked(o)) how = "stunt";
         continue;
       }
       if (!hunting(o, p) || p.engageT > 0 || d > DOGFIGHT.tailRange * 1.5) continue;
       // It runs back down by itself, a second a second (movePlayer).
       o.chaseT += dt * 2;
       const away = (p.x - o.x) * Math.sin(p.heading) + (p.z - o.z) * Math.cos(p.heading) > 0;
-      if (jinked && d < DOGFIGHT.tailRange) how = "stunt";
-      else if (p.boostOn && away && d > DOGFIGHT.outrun) how = "outrun";
-      else if (o.chaseT > DOGFIGHT.tire && p.carrying < 0) how = "gaveup";
-      else continue;
+      const lost = jinked && d < DOGFIGHT.tailRange ? "stunt" : p.boostOn && away && d > DOGFIGHT.outrun ? "outrun" : o.chaseT > DOGFIGHT.tire && p.carrying < 0 ? "gaveup" : undefined;
+      if (!lost) continue;
       lose(o, p, tacticsOf(m, o));
+      if (!cloaked(o)) how = lost;
     }
     if (how) said(m, p, how);
   }
@@ -551,8 +557,9 @@ export function threat(m: Match, p: Player): { who: Player; side: Side } | undef
   return nearestThreat(m, p, (side) => side === "tail" || (bomber && (side !== "ahead" || sniping)));
 }
 
-/** Whether rival `o` is still where the warning about it said, `side`: not once it has crossed from your left to your right, say. */
+/** Whether rival `o` is still where the warning about it said, `side`: not once it has cloaked, or crossed from your left to your right, say. */
 export function stillThere(p: Player, o: Player, side: Side): boolean {
+  if (cloaked(o)) return false;
   const round = wrap(Math.atan2(o.x - p.x, o.z - p.z) - p.heading);
   return side === "left" ? round > 0 : side === "right" ? round < 0 : true;
 }
