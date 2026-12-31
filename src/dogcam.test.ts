@@ -119,6 +119,21 @@ describe("the dogfight camera", () => {
     for (const mine of ["bat", "parrot"]) expect(chase(10, {}, mine).cam.chase).toBe(0);
   });
 
+  it("but only once you're under them: level, the skyline stays well down the picture, and your own wings don't fill it", () => {
+    // The Stealth Eagle has the widest, and FIRE never takes it down under anybody.
+    for (const gap of [7, 10, 14]) {
+      const { m, me, foe } = meet({ z: gap, ride: "raven" }, "eagle");
+      me.alt = 8;
+      after(me, foe);
+      const cam = settle(m, me);
+      const you = seen(cam, me, me, 0.9);
+      const high = 2 * Math.tan((31 * cam.lens * Math.PI) / 180);
+      const skyline = 0.5 + (cam.at.y - cam.eye.y) / (Math.hypot(cam.at.x - cam.eye.x, cam.at.z - cam.eye.z) * high);
+      expect(skyline, `${gap} m behind them`).toBeGreaterThan(0.33);
+      expect((2 * WINGTIPS.eagle[0]) / (you.far * high * SIDEWAYS.shape), `${gap} m behind them`).toBeLessThan(0.38);
+    }
+  });
+
   it("and widens again as they loop up over you, so you see them go", () => {
     for (const held of [SIDEWAYS, UPRIGHT]) {
       const { m, me, foe } = meet({ y: 2.8, z: 7, ride: "raven" });

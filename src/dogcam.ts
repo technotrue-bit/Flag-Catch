@@ -35,8 +35,8 @@ export const DOGCAM = {
   chaseBack: 7.5,
   chaseUp: 3,
   /**
-   * Level with them you'd hide them. So it stays as high as ever and goes only this share of the way back, till you've got
-   * under them: all of it by `chaseUnder` below them (m).
+   * Level with them you'd hide them. So it stays as high as ever and goes only this share of the way back and in, till
+   * you've got under them: all of it by `chaseUnder` below them (m).
    */
   chaseLevel: 0.25,
   chaseUnder: 2.8,
@@ -234,12 +234,16 @@ export class DogCam {
   /** How much of the usual width of view it takes in, 1 or a little less. In a roll or loop it's all of it, to see them go by. */
   get lens(): number {
     const hunted = DOGCAM.zoom * this.long * (1 - this.under) * (1 - this.hunt);
-    const chasing = this.on * mix(DOGCAM.zoomFar, DOGCAM.zoomNear, this.closing) * (1 - this.high) * this.hunt;
+    const chasing = this.on * mix(DOGCAM.zoomFar, DOGCAM.zoomNear, this.closing) * mix(DOGCAM.chaseLevel, 1, this.tucked) * (1 - this.high) * this.hunt;
     return Math.max(1 - (hunted + chasing) * this.k * (1 - this.punch) * (1 - this.loop), this.open * this.hunt);
   }
   /** How much higher than usual it flies to hunt a rival above (it drops a little) or below you (m). */
   private get climb(): number {
     return -this.lift * (this.lift < 0 ? DOGCAM.under : 0.35) + (this.wide ? DOGCAM.wide * (1 - this.beneath) : 0);
+  }
+  /** How far you've got down under the rival you're chasing, 0 (level, or over them) to 1. */
+  private get tucked(): number {
+    return clamp(this.lift / DOGCAM.chaseUnder, 0, 1);
   }
   /** How far the rival you're hunting has got over you, 0 (level, or below) to 1. */
   private get beneath(): number {
@@ -430,10 +434,9 @@ export class DogCam {
     const fz = Math.cos(yaw);
     const h = this.hunt;
     const p = this.punch;
-    const tucked = clamp(this.lift / DOGCAM.chaseUnder, 0, 1);
-    const tight = mix(DOGCAM.back, DOGCAM.chaseBack, this.on * mix(DOGCAM.chaseLevel, 1, tucked)) + DOGCAM.crowd * this.crowd + (this.wide ? DOGCAM.wideBack * this.beneath : 0);
+    const tight = mix(DOGCAM.back, DOGCAM.chaseBack, this.on * mix(DOGCAM.chaseLevel, 1, this.tucked)) + DOGCAM.crowd * this.crowd + (this.wide ? DOGCAM.wideBack * this.beneath : 0);
     const back = (mix(mix(this.tail + DOGCAM.deepBack * this.under, tight, h), DOGCAM.rollBack, p) + (this.heli ? DOGCAM.heliBack : 0)) * zoom;
-    const up = (mix(mix(mix(DOGCAM.over + this.rise, DOGCAM.deepUp, this.under), mix(DOGCAM.up, DOGCAM.chaseUp, this.on * tucked) + this.climb, h), DOGCAM.rollUp, p) + this.extra * (1 - p) + (this.heli ? DOGCAM.heliUp : 0)) * zoom;
+    const up = (mix(mix(mix(DOGCAM.over + this.rise, DOGCAM.deepUp, this.under), mix(DOGCAM.up, DOGCAM.chaseUp, this.on * this.tucked) + this.climb, h), DOGCAM.rollUp, p) + this.extra * (1 - p) + (this.heli ? DOGCAM.heliUp : 0)) * zoom;
     const side = this.slid * (1 - h) * (1 - p) * zoom;
     this.eye.x = x - fx * back + fz * side;
     this.eye.y = y + up;
