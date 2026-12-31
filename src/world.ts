@@ -12,7 +12,7 @@ import { type Splashes, rainSplashes, rainStreaks } from "./rain";
 import { Breakers, shores } from "./breakers";
 import { bakeDepth, depthNorm, lavaMaterial, seaMaterial, swellLift, wetGround } from "./sea";
 import { buildTiles } from "./tiles";
-import { type Motes, type Sunbeams, buildClouds, buildMotes, buildSkyDome, buildSunbeams, cloudGlow, skyLookFor } from "./sky";
+import { type Motes, type Sunbeams, buildClouds, buildMotes, buildSkyDome, buildSunbeams, cloudGlow, skyLookFor, sunHaze } from "./sky";
 import { buildBackdrop } from "./backdrop";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { addBulbs, bulbMaterial, bulbsAlike, fuseParts, mergeStatic } from "./merge";
@@ -895,7 +895,7 @@ export function buildWorld(
   // The world past the island (see backdrop.ts): far mountains, other islands, boats, birds and cloud banks, in one draw.
   const backdrop = buildBackdrop(
     { world: def, palette: P, time, holiday, rain: match.weather.rain, level: look.level, halfX: WORLD_HALF_X, halfZ: WORLD_HALF_Z },
-    { sky: P.skyHorizon, fog: P.fog, glow: skyLook.glow, glowAmount: sky ? skyLook.glowAmount : 0, time, haze: stormy ? 0.12 : rainy ? 0.18 : 0 },
+    { sky: P.skyHorizon, fog: P.fog, glow: skyLook.glow, glowAmount: sky ? skyLook.glowAmount : 0, time, haze: stormy ? 0.12 : rainy ? 0.18 : 0, sunward: sky ? skyLook.sunward : 0, sunHaze: sunHaze(P, time) },
     WATER_Y,
   );
   group.add(backdrop.mesh);

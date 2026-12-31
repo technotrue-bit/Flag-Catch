@@ -622,3 +622,61 @@ That verdict was one too many decided by chance, so the shots changed before rou
   frames by less than half a level of 255 on average.
 - Cost: level with the live game (0.3% less; two runs of the live game differ by 3.8%), on the software renderer. It isn't
   timed on a real phone.
+
+## Bar gate 22: Home Isle at midday at phone size on Normal (looking back at the base), with round 24, vs Sky: Children of the Light (village)
+
+- **Lost** (1 judge). The land is no longer the gap; the sky by the sun is: "exactly where its long cast shadows place the sun,
+  [the sky] is a bleached cream sheet with almost no gradient, sun glow or cloud forms, so the light has no visible source and the
+  mountains read as hard-edged blue-grey cutouts pasted on top".
+- Next: a warm-to-blue gradient, rim-lit cumulus round the sun, and warm haze at the mountains' feet.
+
+## Round 25: Home Isle at midday, at phone size on Normal (toward the sun, from two sides)
+
+- Change: a sky worth looking at by the sun.
+  - Round 23's glow was a wide veil that bleached a third of the sky. Now it's a pool of warm gold low under the sun, falling off
+    in every direction through cream into blue within about 40 degrees. It's no brighter than full in any color: the first version
+    overshot in red, and the gold ended in a faint ring.
+  - A tall heap of cumulus stands to each side of it, with the glow open between them. There was nothing there but the low bank.
+    The rest of the sky's clouds are the ones it always had.
+  - A big cloud with the sun behind it shades to a cool blue body with burning edges. The small thin ones higher up stay light:
+    shaded as deeply, they looked dirty.
+  - The far mountains there stand up out of warm haze, in the same color as the sky's, with their feet lost in it. They pass
+    through cream first: gold straight over their blue is grey.
+- Ship gate against the live game, with round 24 (1 judge, two phone-size frames): **won on both**. "A warm gold sun glow sits
+  against real blue and is framed by cumulus", while the live build "bleaches the right half of the sky to blank grey-cream". (That
+  was before the ring was taken out, which moves the glow's colors by a few levels of 255.)
+- Not in this round: a correction to round 23. It said the animals' shadows lie whole along a slope. They do from the feet to the
+  tip, but where the land rises to one side they're cut off along a straight line (seen in Reef, Bluffs and Timberlands). The fix
+  is written and tested, and goes in on its own.
+- Easy to spot: a new test, since the old one stood animals in front of trees and dust. It uses the game's own driving camera, with
+  reds and blues in turn, on the grass and flying, looking into the sun, across it and away: 40 animals at each of four hours. How
+  far each stands out from what's right behind it, against the live game with #210:
+
+  | | Red on grass | Blue on grass | Red in the sky | Blue in the sky |
+  |---|---|---|---|---|
+  | 7:00 | level | -3% | -1% | -1% |
+  | 12:00 | -1% | -3% | -1% | -2% |
+  | 18:00 | level | -5% | +1% | +1% |
+  | 22:00 | level | +4% | +1% | level |
+
+  The dips for blue on grass are one croc that stands against the sky right by the sun. It has lost its pure white backdrop, but
+  still stands out more than the average animal.
+- Wingtip trails (#209) in front of the glow stand out 27% more than on the live game at 7:00, 25% more at noon and 10% more at
+  sunset: they're white, and so was the sky.
+- The Stealth Eagle's cloak (#205) in front of the glow: a rival's is still a faint shimmer, a little darker than the sky behind it
+  as it always was, and it never glows. From 11 m off it shows as much as on the live game at noon, 8% more at 7:00 and 20% more at
+  sunset. From 18 m it's 17% more at 7:00 and a third more at sunset, of very little: 5, where a flying rival reads about 40. A
+  teammate's is the same dark blue glass as before, and 20% clearer at sunset.
+- Tried and taken out: new light and shade on the animals and their rides. The characters lane did it first (#198).
+- Checked by eye, not judged: every world at phone size toward the sun at midday, and Home Isle in the morning, at sunset, at night
+  and on High, where the glow is paler. Rain, storms, lava and night have no such glow, as before.
+- Cost: level with the live game (0.4% more; two runs of the live game differ by 0.6%), on the software renderer, with exactly as
+  many draw calls. It isn't timed on a real phone.
+
+## Bar gate 23: Home Isle at midday at phone size on Normal (toward the sun), with round 25, vs Sky: Children of the Light (village)
+
+- **Lost** (1 judge). The sky by the sun is no longer the gap; the far mountains beside it are: "the mountains and sea on the left
+  collapse into one flat, pale-blue fog wash where the peaks read as near-transparent cut-outs in almost the same value as the sky,
+  so they need a clear warm sunlit side and cool shadow side, plus haze that steps lighter ridge by ridge above a defined sea
+  horizon".
+- Next: a sunlit side and a shadow side on the far mountains, haze that lightens ridge by ridge, and a sea horizon you can see.
