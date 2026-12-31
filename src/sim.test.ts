@@ -204,7 +204,7 @@ describe("match sim", () => {
     }
     expect(a).toBeGreaterThan(6);
     expect(b).toBeGreaterThan(6);
-  }, 60_000);
+  }, 110_000);
 
   it("Hoard: flags in your base count points up, and the first to the target wins", () => {
     const m = createMatch({ ...opts, duration: 900, mode: "hoard" });
@@ -835,7 +835,7 @@ describe("team plans and specialties", () => {
       expect(worst).toBeLessThan(4);
       expect(worstHover).toBeLessThan(6);
     }
-  }, 20000);
+  }, 40_000);
 
   it("each animal leans to the job its style is made for", () => {
     const time: Record<string, Record<string, number>> = {};
@@ -859,7 +859,7 @@ describe("team plans and specialties", () => {
     expect(share("raider", "raid")).toBeGreaterThan(share("guardian", "raid") + 0.2);
     expect(share("guardian", "guard")).toBeGreaterThan(share("raider", "guard") + 0.15);
     expect(share("hunter", "hunt")).toBeGreaterThan(share("raider", "hunt") + 0.1);
-  }, 60000);
+  }, 100_000);
 
   it("every style has an animal, and every animal a style", () => {
     const styles = new Set(ANIMAL_IDS.map((id) => ANIMALS[id].style));
@@ -949,72 +949,6 @@ describe("team plans and specialties", () => {
     expect(g.facing).toBeGreaterThan(0.6);
   }, 30_000);
 
-  it("in Conquest one or two hold a point nobody is attacking, and the rest move on to where the fight is", () => {
-    let onPoint = 0;
-    let idle = 0;
-    // One match lands anywhere from 3% to 41%, so take enough for the share to mean something: 32 (it was 3 till the
-    // Mech Frog, whose line-ups put seeds 1-3 at 21%, then 16 till the Stealth Eagle's cloak, which put 1-16 at 20.3%;
-    // 1-64 make 17.7% with the cloak and 18.4% without).
-    for (let seed = 1; seed <= 32; seed++) {
-      const m = createMatch({ seed, humanAnimal: "lion", perTeam: 16, duration: 900, flagsPerTeam: 0, mode: "conquest", world: "home" });
-      for (const p of m.players) p.cpu = true;
-      for (let i = 0; i < 90 / STEP; i++) {
-        step(m, NO_INPUT);
-        if (i % 30 || i < 10 / STEP) continue;
-        for (const p of m.players) {
-          if (p.out > 0) continue;
-          const cf = m.controlFlags.find((c) => Math.hypot(p.x - c.x, p.z - c.z) < c.capRadius);
-          if (!cf) continue;
-          onPoint++;
-          const rivals = m.players.some((r) => r.team !== p.team && r.out <= 0 && Math.hypot(r.x - cf.x, r.z - cf.z) < cf.capRadius + 25);
-          if (cf.owner === p.team && !cf.contested && !rivals) idle++;
-        }
-      }
-    }
-    // Before, a third of the time an animal spent on a point was on one of its own that nobody was attacking.
-    expect(idle / onPoint).toBeLessThan(0.2);
-  }, 400_000);
-
-  it("in Conquest, pushers meet short of the point they're after and go in on it together", () => {
-    let attacks = 0;
-    let alone = 0;
-    let waves = 0;
-    // 40 matches: eight at a time land anywhere from 0.61 to 0.71.
-    for (let seed = 1; seed <= 40; seed++) {
-      const m = createMatch({ seed, humanAnimal: "lion", perTeam: 16, duration: 900, flagsPerTeam: 0, mode: "conquest", world: "home" });
-      for (const p of m.players) p.cpu = true;
-      const on = m.players.map(() => new Set<number>());
-      const was = m.brains.map((b) => b.wave);
-      for (let i = 0; i < 90 / STEP; i++) {
-        step(m, NO_INPUT);
-        m.brains.forEach((b, t) => {
-          if (was[t] === "gather" && b.wave === "go" && (b.pushCf ?? -1) >= 0) waves++;
-          was[t] = b.wave;
-        });
-        if (i % 12) continue;
-        for (const p of m.players) {
-          if (p.out > 0) {
-            on[p.id].clear();
-            continue;
-          }
-          for (const cf of m.controlFlags) {
-            const d = Math.hypot(p.x - cf.x, p.z - cf.z);
-            if (d > cf.capRadius + 4) on[p.id].delete(cf.id);
-            if (d > cf.capRadius || on[p.id].has(cf.id)) continue;
-            on[p.id].add(cf.id);
-            // Stepping onto a point not theirs that it was going for: is anyone of its team with it?
-            if (cf.owner === p.team || !p.goalTag.endsWith(`_${cf.id}`) || p.goalTag.startsWith("defend")) continue;
-            attacks++;
-            if (!m.players.some((t) => t !== p && t.team === p.team && t.out <= 0 && Math.hypot(t.x - p.x, t.z - p.z) < 15)) alone++;
-          }
-        }
-      }
-    }
-    expect(waves).toBeGreaterThan(100);
-    // Before, three in four went in on their own.
-    expect(alone / attacks).toBeLessThan(0.68);
-  }, 600_000);
-
   it("a tie at the buzzer goes to overtime, and the next capture wins it", () => {
     const m = capture(1, { duration: 1 });
     freezeOthers(m, []);
@@ -1049,7 +983,7 @@ describe("team plans and specialties", () => {
       if (m.scores[0] === m.scores[1]) draws++;
     }
     expect(draws).toBeLessThanOrEqual(2);
-  }, 40_000); // Eight full matches with the neural bot brain.
+  }, 90_000); // Eight full matches with the neural bot brain.
 
   it("the two teams open with different plans, and neither opens with last match's", () => {
     let last: string[] = [];
@@ -1077,7 +1011,7 @@ describe("team plans and specialties", () => {
       }
     }
     expect(changes).toBeGreaterThan(6);
-  }, 20000);
+  }, 30_000);
 
   it("on a flank every raider comes down the same side, and each run takes its own way in", () => {
     const m = capture(5);

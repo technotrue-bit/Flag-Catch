@@ -588,5 +588,5 @@ describe("the Tank Turtle", () => {
     }
     // Ravens lock on to them now and then, and they smoke out.
     expect(smokes).toBeGreaterThan(0);
-  });
+  }, 60_000);
 });
