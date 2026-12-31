@@ -44,7 +44,7 @@ export function buildWildlife(
   world: string,
   time: Daytime,
   ground: (x: number, z: number) => number,
-  water: number,
+  water: () => number,
   halfX: number,
   halfZ: number,
   hasSea: boolean,
@@ -121,7 +121,7 @@ export function buildWildlife(
                 const d = 12 + rng() * 28;
                 const x = cam.x + Math.cos(a) * d;
                 const z = cam.z + Math.sin(a) * d;
-                if (ground(x, z) < water - 1) {
+                if (ground(x, z) < water() - 1) {
                   l.x = x;
                   l.z = z;
                   l.yaw = rng() * Math.PI * 2;
@@ -147,7 +147,7 @@ export function buildWildlife(
           const run = (k - 0.5) * 3;
           e.set(-Math.cos(k * Math.PI) * 0.9, l.yaw, 0);
           q.setFromEuler(e);
-          pos.set(l.x + Math.sin(l.yaw) * run, water + hop - 0.2, l.z + Math.cos(l.yaw) * run);
+          pos.set(l.x + Math.sin(l.yaw) * run, water() + hop - 0.2, l.z + Math.cos(l.yaw) * run);
           fish.setMatrixAt(i, m.compose(pos, q, scl.set(1, 1, 1)));
         });
         fish.instanceMatrix.needsUpdate = true;

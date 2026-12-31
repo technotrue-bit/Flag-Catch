@@ -94,7 +94,7 @@ export function podiumSpot(stage: PodiumStage, rank: number, dist: number, fovDe
 
 /** Ground height under a spot, never below the sea. */
 export function podiumGround(x: number, z: number): number {
-  return Math.max(0, surfaceHeight(x, z));
+  return surfaceHeight(x, z);
 }
 
 /** One player's card. `team` is as you see it: 0 your team (blue), 1 the rivals (red). */

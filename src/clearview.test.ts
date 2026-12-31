@@ -65,6 +65,9 @@ describe("the game view belongs to the game", () => {
     expect(pickLine({})).toBe("");
     expect(pickLine({ land: true })).toBe("land");
     expect(pickLine({ land: true, news: true, tip: true })).toBe("tip");
+    // The tide's warning isn't held back by a tip, but a missile or being knocked out comes first.
+    expect(pickLine({ tide: true, news: true, tip: true, work: true, steer: true })).toBe("tide");
+    expect(pickLine({ tide: true, out: true })).toBe("out");
     expect(pickLine(Object.fromEntries(LINES.map((l) => [l, true])))).toBe("alert");
   });
 

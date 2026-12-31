@@ -35,8 +35,9 @@ export const ONLINE_MAX = 8;
  * lie about, ride in snapshots, and the two have to agree on how fast everyone goes over them.
  * Bumped to 15 for the Dozer Mammoth's wider wall and the slide in behind it: the two have to agree how fast and where to.
  * Bumped to 16 for the chase: the two have to agree how fast you fly on a rival's tail, and how far under them.
+ * Bumped to 17 for Harbor City's tide: the map has channels an older phone doesn't, and a sea that moves.
  */
-export const SETUP_VERSION = 16;
+export const SETUP_VERSION = 17;
 
 export interface Seat {
   team: Team;

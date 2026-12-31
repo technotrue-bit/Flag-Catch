@@ -103,7 +103,7 @@ interface Landing {
  * Splash pops on the ground and ripple rings on the water round the camera.
  * `ground` and `isWater` say what's under each landing; `rate` is landings a second.
  */
-export function rainSplashes(ground: (x: number, z: number) => number, isWater: (x: number, z: number) => boolean, water: number, count: number): Splashes {
+export function rainSplashes(ground: (x: number, z: number) => number, isWater: (x: number, z: number) => boolean, water: () => number, count: number): Splashes {
   const geo = new THREE.RingGeometry(0.78, 1, 18);
   geo.rotateX(-Math.PI / 2);
   // Laid on the ground or the sea: a decal (see decal.ts).
@@ -125,7 +125,7 @@ export function rainSplashes(ground: (x: number, z: number) => number, isWater: 
     d.x = cam.x + Math.cos(a) * r;
     d.z = cam.z + Math.sin(a) * r;
     d.wet = isWater(d.x, d.z);
-    d.y = d.wet ? water + 0.07 : ground(d.x, d.z) + 0.05;
+    d.y = d.wet ? water() + 0.07 : ground(d.x, d.z) + 0.05;
     d.life = d.wet ? 0.55 + Math.random() * 0.3 : 0.18 + Math.random() * 0.1;
     d.age = 0;
   }
