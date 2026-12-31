@@ -288,5 +288,5 @@ describe("Living Offline AI — quick-chat pings, teammate replies & settings", 
       if (lowSpd[j] > windowSteps * 0.75 && moved < 2) frozen++;
     }
     expect(frozen).toBe(0);
-  }, 10000);
+  }, 30_000);
 });

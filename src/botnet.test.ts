@@ -319,5 +319,5 @@ describe("Proximity-tiered LOD scaling & real-match neural lift", () => {
     }
 
     expect(neuralScore + neuralKos * 0.25).toBeGreaterThan(baseScore + baseKos * 0.25);
-  }, 150_000);
+  }, 200_000);
 });

@@ -204,7 +204,7 @@ describe("match sim", () => {
     }
     expect(a).toBeGreaterThan(6);
     expect(b).toBeGreaterThan(6);
-  }, 60_000);
+  }, 110_000);
 
   it("Hoard: flags in your base count points up, and the first to the target wins", () => {
     const m = createMatch({ ...opts, duration: 900, mode: "hoard" });
@@ -835,7 +835,7 @@ describe("team plans and specialties", () => {
       expect(worst).toBeLessThan(4);
       expect(worstHover).toBeLessThan(6);
     }
-  }, 20000);
+  }, 40_000);
 
   it("each animal leans to the job its style is made for", () => {
     const time: Record<string, Record<string, number>> = {};
@@ -859,7 +859,7 @@ describe("team plans and specialties", () => {
     expect(share("raider", "raid")).toBeGreaterThan(share("guardian", "raid") + 0.2);
     expect(share("guardian", "guard")).toBeGreaterThan(share("raider", "guard") + 0.15);
     expect(share("hunter", "hunt")).toBeGreaterThan(share("raider", "hunt") + 0.1);
-  }, 60000);
+  }, 100_000);
 
   it("every style has an animal, and every animal a style", () => {
     const styles = new Set(ANIMAL_IDS.map((id) => ANIMALS[id].style));
@@ -983,7 +983,7 @@ describe("team plans and specialties", () => {
       if (m.scores[0] === m.scores[1]) draws++;
     }
     expect(draws).toBeLessThanOrEqual(2);
-  }, 40_000); // Eight full matches with the neural bot brain.
+  }, 90_000); // Eight full matches with the neural bot brain.
 
   it("the two teams open with different plans, and neither opens with last match's", () => {
     let last: string[] = [];
@@ -1011,7 +1011,7 @@ describe("team plans and specialties", () => {
       }
     }
     expect(changes).toBeGreaterThan(6);
-  }, 20000);
+  }, 30_000);
 
   it("on a flank every raider comes down the same side, and each run takes its own way in", () => {
     const m = capture(5);

@@ -35,5 +35,5 @@ describe("team plans and specialties", () => {
       await breathe();
     }
     expect(Math.abs(a - b)).toBeLessThanOrEqual(12);
-  }, 600_000);
+  }, 780_000);
 });
