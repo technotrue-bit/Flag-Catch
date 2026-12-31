@@ -5,7 +5,7 @@
  * Settings, How to play and the results card.
  * Big, soft and tucked into the corners so the middle stays clear.
  */
-import { type Side, stillThere, threat, wayOut } from "./dogfight";
+import { type Side, lightUp, stillThere, threat, wayOut } from "./dogfight";
 import { ANIMALS, ANIMAL_IDS, type AnimalDef, STYLE_NAMES, canBoost, isHeli, isMedicAnimal } from "./animals";
 import { GAME_NAME } from "./brand";
 import { type Controls, type Device, keyBinds, padBinds } from "./input";
@@ -19,7 +19,7 @@ import { CONQUEST_TARGET, type Difficulty, HOARD_TARGET, ITEMS, type ItemKind, t
 import { flies } from "./animals";
 import { FLEET, isCarrier, shipAt, shipHearts } from "./carrier";
 import { LIFT, lifted, liftable, underCloak } from "./lift";
-import { RAIN_TIME, STEALTH, cloaked, dodgeWord } from "./stealth";
+import { RAIN_TIME, STEALTH, cloaked, dodgeWord, laserBeaten } from "./stealth";
 import { MOTO, dualWielding, isMoto } from "./moto";
 import { SLED, hunched, isSled } from "./sled";
 import { RIG } from "./bigrig";
@@ -3599,8 +3599,8 @@ export function createHud(controls: Controls): Hud {
         const ang = m.missileLockAngle - camYaw;
         missileDir.style.transform = `rotate(${-ang}rad)`;
         let tip = "";
-        // A Stealth Eagle's laser: nothing helps until the last moment, and then it's now.
-        if (beam && lp) tip = now ? (dodgeWord(lp) ? `${dodgeWord(lp)} NOW!` : "BRACE!") : "WAIT FOR IT...";
+        // A Stealth Eagle's laser: nothing helps until the last moment, and then it's now. (Once they've done it, that's that.)
+        if (beam && lp) tip = !now ? "WAIT FOR IT..." : laserBeaten(m, lp, beam) ? "" : dodgeWord(lp) ? `${dodgeWord(lp)} NOW!` : "BRACE!";
         else if (lp && lp.def.ability === "flares") tip = lp.flareT > 0 ? "FLARES ON" : lp.specialCd <= 0 ? "FLARES!" : "";
         else if (lp && flies(lp.def) && !isHeli(lp.def)) tip = lp.rollCd <= 0 ? "ROLL!" : lp.loopCd <= 0 ? "LOOP!" : "";
         setText(missileTip, tip);
@@ -3627,10 +3627,11 @@ export function createHud(controls: Controls): Hud {
           showPortrait(tailId, el("i", "", tailFace));
         }
       }
-      const out = tailLeft > 0 ? wayOut(flyMe) : "";
-      setText(tailTip, TAIL_TIPS[out]);
+      setText(tailTip, TAIL_TIPS[tailLeft > 0 ? wayOut(flyMe) : ""]);
       // Down the Night Bat's scope, a hit brings up the scope's own words for it, in the same place.
       tailAlert.classList.toggle("on", tailLeft > 0 && !m.missileLock && !(scopeShown && alertShown));
+      const free = flyMe && flyMe.out <= 0 && flies(flyMe.def) && !evading(flyMe) && !(beam && laserBeaten(m, flyMe, beam));
+      const out = free ? lightUp(flyMe, tailLeft > 0, beam?.lockT ?? 0) : "";
       rollBtn.classList.toggle("shake", out === "roll" || out === "height");
       loopBtn.classList.toggle("shake", out === "loop" || out === "height");
       boostBtn.classList.toggle("shake", out === "boost");

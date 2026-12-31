@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 import { ANIMALS, flies } from "./animals";
 import { applyTierToSkill } from "./botbrain";
 import { JETS, launch } from "./carrier";
-import { DOGFIGHT, StuntPress, bellyBears, chasedBy, hasWits, lostTrack, onTail, outclimbed, runLine, stillThere, threat, tucksUnder, wayOut } from "./dogfight";
+import { DOGFIGHT, StuntPress, bellyBears, chasedBy, hasWits, lightUp, lostTrack, onTail, outclimbed, runLine, stillThere, threat, tucksUnder, wayOut } from "./dogfight";
 import { eventOk } from "./net/room";
 import { type Difficulty, type Input, type Match, NO_INPUT, SKILLS, STEP, bellyTarget, createMatch, heartsFor, pop, predict, rivalSkill, setAnimal, step, tune } from "./sim";
-import { STEALTH, cloaked } from "./stealth";
+import { STEALTH, cloaked, laserBeaten } from "./stealth";
 import { WORLD_HALF_X, WORLD_HALF_Z } from "./terrain";
 
 type P = Match["players"][number];
@@ -238,6 +238,98 @@ describe("a rival who cloaks in a dogfight", () => {
     me.quietT = 0;
     foe.quietT = STEALTH.cloakAfter;
     expect([chasedBy(foe, me, false), chasedBy(foe, me, true)]).toEqual([false, false]);
+  });
+});
+
+describe("a computer Raven that has just looped over onto your tail", () => {
+  /** How long after its loop its missile goes, locked on since before the loop was over (s), or 9 if it never does. */
+  const fires = (mine: string, difficulty: Difficulty, locked = true): number => {
+    const { m, me, foe } = chased(mine, "raven", 5, difficulty);
+    const early = 0.3;
+    Object.assign(foe, { bombCd: 0, loopT: early, loopCd: tune.loopCooldown - tune.loopTime + early, lockHoldT: locked ? 2 : 3.4, jumpWasHeld: true });
+    if (locked) Object.assign(foe, { lockTarget: me.id, lockT: tune.jetLockTime });
+    for (let t = STEP; t < 3; t += STEP) {
+      Object.assign(foe, { x: me.x, z: me.z - 14, heading: me.heading, stun: 0 });
+      step(m, AHEAD);
+      if (m.events.some((e) => e.kind === "jetMissile" && e.player === foe.id)) return t - early;
+    }
+    return 9;
+  };
+
+  it("gives you a second before its missile on Easy and Medium, whether it had its lock yet or not, but not on Hard", () => {
+    for (const mine of ["raven", "flyfish", "eagle"]) {
+      for (const level of ["easy", "medium"] as const)
+        for (const locked of [true, false]) {
+          const after = fires(mine, level, locked);
+          expect(after, `${mine}, ${level}`).toBeGreaterThan(DOGFIGHT.loopRest - 0.05);
+          expect(after, `${mine}, ${level}`).toBeLessThan(DOGFIGHT.loopRest + 0.3);
+        }
+      expect(fires(mine, "hard"), `${mine}, hard`).toBeLessThan(0.1);
+    }
+    expect(DOGFIGHT.loopRest).toBe(1);
+  });
+
+  it("but fights a bomber or a helicopter as it always has", () => {
+    for (const mine of ["bat", "parrot", "axolotl"]) for (const level of ["easy", "medium"] as const) expect(fires(mine, level), mine).toBeLessThan(0.1);
+  });
+});
+
+describe("a computer Eagle's laser in a dogfight", () => {
+  /** You, with its laser `lock` seconds into locking on to you from behind. */
+  const lased = (mine: string, lock: number) => {
+    const it = chased(mine, "eagle");
+    fly(it.m, 0.2);
+    Object.assign(it.foe, { lockTarget: it.me.id, lockT: lock, lockHoldT: lock + STEALTH.laserTap, specialCd: 0, stun: 0, showT: 0, quietT: 0 });
+    return it;
+  };
+  /** Flies on till it has fired, rolling as you start: what's said about shaking them off, and whether it hit you. */
+  const rolled = (lock: number) => {
+    const { m, me } = lased("raven", lock);
+    const hp = me.hp;
+    const hows = fly(m, STEALTH.laserLock - lock + 0.1, (i => () => ({ ...AHEAD, roll: i++ < 1 ? 1 : 0 }))(0));
+    return { hows, hit: me.hp < hp };
+  };
+
+  it("isn't shaken off by rolling too soon, and nothing says it is", () => {
+    expect(rolled(0.3)).toEqual({ hows: [], hit: true });
+  });
+
+  it("misses if you roll at the last moment, and that's what is said then", () => {
+    expect(rolled(STEALTH.laserLock - 0.3)).toEqual({ hows: [], hit: false });
+  });
+
+  it("lights up no button till that moment, though they're on your tail too, and then the one that beats it", () => {
+    const wait = 0.5;
+    const now = STEALTH.laserLock - STEALTH.laserWindow + 0.01;
+    const { me } = lased("raven", wait);
+    expect(lightUp(me, true, 0)).toBe("roll");
+    expect(lightUp(me, false, 0)).toBe("");
+    for (const tailed of [true, false]) {
+      expect(lightUp(me, tailed, wait)).toBe("");
+      expect(lightUp(me, tailed, now)).toBe("roll");
+    }
+    me.rollCd = 2;
+    expect(lightUp(me, true, now)).toBe("loop");
+    // Boosting away is a way out of a chase, but not of this.
+    me.loopCd = 2;
+    expect([lightUp(me, true, 0), lightUp(me, true, now)]).toEqual(["boost", ""]);
+    // A helicopter has its flares, then a hard climb or drop.
+    const heli = lased("parrot", wait).me;
+    const lit = (): string[] => [0, wait, now].map((lock) => lightUp(heli, true, lock));
+    expect(lit()).toEqual(["flares", "", "flares"]);
+    heli.specialCd = 5;
+    expect(lit()).toEqual(["height", "", "height"]);
+  });
+
+  it("asks for nothing more once you've dodged at the right moment, but still does if it was too soon", () => {
+    const beat = (lock: number): boolean => {
+      const { m, me, foe } = lased("raven", lock);
+      step(m, { ...AHEAD, roll: 1 });
+      return laserBeaten(m, me, foe);
+    };
+    expect(beat(0.3)).toBe(false);
+    expect(beat(STEALTH.laserLock - STEALTH.laserWindow - 0.1)).toBe(false);
+    expect(beat(STEALTH.laserLock - 0.3)).toBe(true);
   });
 });
 

@@ -16,7 +16,7 @@
  */
 import { type AnimalDef, flies, isHeli } from "./animals";
 import type { Match, Player } from "./sim";
-import { cloaked, unseen } from "./stealth";
+import { STEALTH, cloaked, dodgeWord, unseen } from "./stealth";
 
 export const DOGFIGHT = {
   /** A CPU flyer after you within this many meters is on your tail, and close enough for a stunt to shake it. */
@@ -76,6 +76,8 @@ export const DOGFIGHT = {
   runClose: 2.4,
   runWait: 0.55,
   boltTill: 0.8,
+  /** A loop puts it behind them all at once, so on Easy and Medium it holds its missile for this long after one (s). */
+  loopRest: 1,
   /** A CPU plane after a person flies by these rules within this many meters of them (see tailPace, duelAim, pilotTurn). */
   duelRange: 30,
   /** How far back it sits on their tail (m). */
@@ -153,12 +155,17 @@ function lose(o: Player, p: Player, tactics: number): void {
   }
 }
 
+/**
+ * Whether person `p` is told they've lost `o`: not if it's cloaked, or they'd know it had been there, nor while its laser is
+ * still locking on to them, which a dodge doesn't stop (what it does is said when it fires).
+ */
+function tells(o: Player, p: Player): boolean {
+  return !cloaked(o) && !(o.def.ability === "laser" && o.lockTarget === p.id && o.lockHoldT > 0);
+}
+
 const tacticsOf = (m: Match, o: Player): number => (o.skill ?? m.tierSkills[o.team][o.mind.tier]).tactics;
 
-/**
- * Person `p` shakes off every CPU flyer within reach that's hunting them or pointed at them, by a stunt or flares. Nothing
- * says so for one that's cloaked, or they'd know it had been there.
- */
+/** Person `p` shakes off every CPU flyer within reach that's hunting them or pointed at them, by a stunt or flares. */
 export function shakeOff(m: Match, p: Player): void {
   if (p.cpu) return;
   let n = 0;
@@ -166,7 +173,7 @@ export function shakeOff(m: Match, p: Player): void {
     if (!o.cpu || o.team === p.team || o.out > 0 || !flies(o.def)) continue;
     if (Math.hypot(o.x - p.x, o.z - p.z) > DOGFIGHT.tailRange || !(hunting(o, p) || lostTrack(o, p.id) || aimedAt(o, p))) continue;
     lose(o, p, tacticsOf(m, o));
-    if (!cloaked(o)) n++;
+    if (tells(o, p)) n++;
   }
   if (n > 0) said(m, p, "stunt");
 }
@@ -351,7 +358,7 @@ export function stepDogfights(m: Match, people: readonly Player[], dt: number): 
       // A helicopter's jink shakes one pointed at it too, as a stunt does (see shakeOff).
       if (jinked && d < DOGFIGHT.tailRange && aimedAt(o, p)) {
         lose(o, p, tacticsOf(m, o));
-        if (!cloaked(o)) how = "stunt";
+        if (tells(o, p)) how = "stunt";
         continue;
       }
       if (!hunting(o, p) || p.engageT > 0 || d > DOGFIGHT.tailRange * 1.5) continue;
@@ -361,7 +368,7 @@ export function stepDogfights(m: Match, people: readonly Player[], dt: number): 
       const lost = jinked && d < DOGFIGHT.tailRange ? "stunt" : p.boostOn && away && d > DOGFIGHT.outrun ? "outrun" : o.chaseT > DOGFIGHT.tire && p.carrying < 0 ? "gaveup" : undefined;
       if (!lost) continue;
       lose(o, p, tacticsOf(m, o));
-      if (!cloaked(o)) how = lost;
+      if (tells(o, p)) how = lost;
     }
     if (how) said(m, p, how);
   }
@@ -374,6 +381,18 @@ export function wayOut(p: Player): "loop" | "roll" | "flares" | "height" | "boos
   if (p.rollCd <= 0) return "roll";
   if (p.loopCd <= 0) return "loop";
   return p.boostFuel > 1 && !p.boostDry ? "boost" : "";
+}
+
+/** What beats a laser at the last moment, by the word for it (see dodgeWord). */
+const LASER_OUT: Record<string, ReturnType<typeof wayOut>> = { ROLL: "roll", LOOP: "loop", FLARES: "flares", CLIMB: "height" };
+
+/**
+ * The way out whose button lights up for flyer `p` now: with a rival `tailed` onto them, the one they have ready. But with a
+ * laser `lock` seconds into locking on to them (0 for none), nothing till its last moments, or they'd waste it.
+ */
+export function lightUp(p: Player, tailed: boolean, lock: number): ReturnType<typeof wayOut> {
+  if (lock <= 0) return tailed ? wayOut(p) : "";
+  return lock < STEALTH.laserLock - STEALTH.laserWindow ? "" : (LASER_OUT[dodgeWord(p)] ?? "");
 }
 
 /** How far up a belly turret can point: this many meters for each meter off. */
