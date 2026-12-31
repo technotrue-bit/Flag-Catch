@@ -2017,6 +2017,15 @@ function isLava(m: Pick<Match, "field">, x: number, z: number): boolean {
   return m.field.lava && isWater(m, x, z);
 }
 
+/**
+ * The number a CPU goes by where teammates have to choose differently: its own, or with a tide its place in its team, so
+ * that riders in the same place on both teams choose alike. (By their own numbers the teams differ a little: the north's
+ * start in the middle of the count.)
+ */
+function placeOf(m: Match, p: Player): number {
+  return m.field.tide ? p.id % (m.players.length / 2) : p.id;
+}
+
 function waveTargetSize(wave: number, teamSize: number, cap: number): number {
   const raw = Math.round(teamSize * 1.4 + wave * (1.8 + teamSize * 0.22));
   return clamp(raw, Math.max(4, Math.min(cap, teamSize)), Math.min(cap * 2, 500));
@@ -2152,6 +2161,8 @@ export function createMatch(opts: MatchOptions): Match {
             : "flanker";
       if (mode === "conquest" && controlFlags.length >= 3) {
         const nearFlag = team === 0 ? controlFlags[0] : controlFlags[2];
+        // (With a tide the two teams start as each other's exact mirror image.)
+        const turned = world.tide ? flip : 1;
         if (i === 0) {
           // Player 0 starts right beside Flag One (and mirrored rival beside North Flag)
           x = nearFlag.x + 10 * flip;
@@ -2159,14 +2170,14 @@ export function createMatch(opts: MatchOptions): Match {
         } else if (cRole === "defender") {
           const ang = (i * 2.39996) % (Math.PI * 2);
           const rad = 12 + (i % 5) * 5.5;
-          x = nearFlag.x + Math.cos(ang) * rad;
-          z = nearFlag.z + Math.sin(ang) * rad;
+          x = nearFlag.x + Math.cos(ang) * rad * turned;
+          z = nearFlag.z + Math.sin(ang) * rad * turned;
         } else if (cRole === "flanker") {
           // Flankers stage on the opposite wing so battles open wide immediately
           const flankX = -nearFlag.x * (0.65 + (i % 3) * 0.14);
-          const flankZ = b.z * 0.45 + nearFlag.z * 0.55 + Math.sin(a) * 16;
-          x = flankX + Math.cos(a) * 22;
-          z = flankZ + Math.sin(a * 0.5) * 8;
+          const flankZ = b.z * 0.45 + nearFlag.z * 0.55 + Math.sin(a) * 16 * turned;
+          x = flankX + Math.cos(a) * 22 * turned;
+          z = flankZ + Math.sin(a * 0.5) * 8 * turned;
         } else {
           // Pushers & medics fan out from Flag One across Home Base toward the center & east roads
           const t = ((i % 9) / 8) * 1.15 - 0.15;
@@ -2177,8 +2188,8 @@ export function createMatch(opts: MatchOptions): Match {
         }
         // Keep dry if an outer flank jitter landed on a pond
         if (isWater({ field }, x, z)) {
-          x = nearFlag.x + Math.cos(a) * 12;
-          z = nearFlag.z + Math.sin(a) * 12;
+          x = nearFlag.x + Math.cos(a) * 12 * turned;
+          z = nearFlag.z + Math.sin(a) * 12 * turned;
         }
       }
       x = clamp(x, 4 - WORLD_HALF_X, WORLD_HALF_X - 4);
@@ -7827,18 +7838,18 @@ function chooseConquestSpawn(m: Match, p: Player): { x: number; z: number; r: nu
     const assigned = m.controlFlags[p.jobTarget];
     if (assigned && assigned.owner === p.team) return { x: assigned.x, z: assigned.z, r: 16, biasZ: flip };
     if (owned.length) {
-      const pick = owned[p.id % owned.length];
+      const pick = owned[placeOf(m, p) % owned.length];
       return { x: pick.x, z: pick.z, r: 16, biasZ: flip };
     }
     return homeSpot;
   }
   if (p.conquestRole === "flanker") {
     if (teamRespawns.length && m.rng() < 0.45) {
-      const rf = teamRespawns[p.id % teamRespawns.length];
+      const rf = teamRespawns[placeOf(m, p) % teamRespawns.length];
       return { x: rf.x, z: rf.z, r: 6, biasZ: flip };
     }
     if (owned.length && m.rng() < 0.5) {
-      const pick = owned[p.id % owned.length];
+      const pick = owned[placeOf(m, p) % owned.length];
       return { x: pick.x, z: pick.z, r: 20, biasZ: flip };
     }
     // Launch fresh wide wing flank from opposite side of home territory
@@ -7850,7 +7861,7 @@ function chooseConquestSpawn(m: Match, p: Player): { x: number; z: number; r: nu
     return { x: rf.x, z: rf.z, r: 6, biasZ: flip };
   }
   if (forwardOrder.length) {
-    const pick = m.rng() < 0.7 && bestFrontline ? bestFrontline : forwardOrder[p.id % forwardOrder.length];
+    const pick = m.rng() < 0.7 && bestFrontline ? bestFrontline : forwardOrder[placeOf(m, p) % forwardOrder.length];
     return { x: pick.x, z: pick.z, r: 18, biasZ: flip };
   }
   return homeSpot;
@@ -11742,8 +11753,7 @@ function planTeam(m: Match, team: Team): void {
     for (let i = 0; i < free.length; i++) {
       const p = free[i];
       // Assign cohesive squad role (30% defenders, 40% pushers, 20% flankers, 10% medics)
-      // (With a tide, riders in the same place on both teams get the same job.)
-      const mod10 = (m.field.tide ? p.id % n : p.id) % 10;
+      const mod10 = placeOf(m, p) % 10;
       const role: Player["conquestRole"] = p.medic
         ? "medic"
         : mod10 < 3 || (mod10 === 9 && owned.length >= 2)
@@ -12512,7 +12522,7 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
         : undefined;
     let targetCf =
       personalCf ??
-      (m.time < 22 && p.jobTarget === homeCfId && p.id % 3 !== 0 ? m.controlFlags[1] : undefined) ??
+      (m.time < 22 && p.jobTarget === homeCfId && placeOf(m, p) % 3 !== 0 ? m.controlFlags[1] : undefined) ??
       m.controlFlags[p.jobTarget] ??
       m.controlFlags[1] ??
       m.controlFlags[0];
@@ -12625,7 +12635,7 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
     // 3. Opportunistic nearby unowned flag capture (within 55m, capped on opening home flag so teams deploy forward)
     for (const cf of m.controlFlags) {
       if (cf.owner === p.team || lurk || !forRide(m, p, cf)) continue;
-      if (m.time < 18 && cf.id === homeCfId && p.conquestRole !== "defender" && p.id % 4 !== 0) continue;
+      if (m.time < 18 && cf.id === homeCfId && p.conquestRole !== "defender" && placeOf(m, p) % 4 !== 0) continue;
       const d = near(cf);
       if (d < 55) {
         const capR = 8 + (p.id % 3) * 2;

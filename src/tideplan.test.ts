@@ -124,6 +124,30 @@ describe("who goes where", () => {
 });
 
 describe("both teams alike", () => {
+  it("start as each other's mirror image, and send as many to each zone in the opening", () => {
+    for (const seed of [7, 8, 9]) {
+      const m = createMatch({ seed, humanAnimal: "wolf", perTeam: 128, duration: 900, flagsPerTeam: 0, mode: "conquest", map: CONQUEST_MAP, world: "harbor", difficulty: "medium", evenBots: true });
+      const [ours, theirs] = [m.players.slice(0, 128), m.players.slice(128)];
+      ours.forEach((p, i) => {
+        const o = theirs[i];
+        expect(o.def.id).toBe(p.def.id);
+        // (Ships lie wherever there's room at sea.)
+        if (p.def.ship) return;
+        expect(o.x, `${i}`).toBeCloseTo(-p.x, 6);
+        expect(o.z, `${i}`).toBeCloseTo(-p.z, 6);
+      });
+      for (const p of m.players) p.cpu = true;
+      for (let i = 0; i < 60; i++) step(m, NO_INPUT);
+      /** How many guards of `team` are off to its zone `k`, as it counts them. */
+      const sent = (team: 0 | 1, k: number): number => {
+        const cf = zonesFrom(m, team)[k];
+        return m.players.filter((p) => p.team === team && p.conquestRole === "defender" && p.goalTag.endsWith(`_${cf.id}`)).length;
+      };
+      // To the middle, and to its near flank. (A few go by whims of their own.)
+      for (const k of [1, 3]) expect(Math.abs(sent(0, k) - sent(1, k)), `zone ${k}, seed ${seed}`).toBeLessThanOrEqual(3);
+    }
+  });
+
   it("riders in the same place on both teams get the same job", () => {
     const m = harbor();
     for (const p of m.players) p.cpu = true;
