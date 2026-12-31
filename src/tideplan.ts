@@ -2,8 +2,10 @@
  * What CPU players make of the tide in Conquest (Harbor City). A sea channel runs in past each flank zone, and lies
  * between one of them and each team's home. While the sandbars are dry the wheels raid that one straight over them, a
  * pack at a time. With the sea in the flanks are the swimmers' and the ships' to fight over, up the channels, and the
- * wheels hold the middle and the homes. Plans only: nobody gets any faster or stronger for the tide.
+ * wheels hold the middle and the homes. The two that ride over water (the motorcycle and the snowmobile) fight wherever
+ * they're sent, and raid at either tide. Plans only: nobody gets any faster or stronger for the tide.
  */
+import { shunsWater } from "./animals";
 import { REACH, channelMarks } from "./channels";
 import { tideShare } from "./tide";
 import type { ControlFlag, Match, Player } from "./sim";
@@ -31,11 +33,11 @@ export function zonesFrom(m: Match, team: number): ControlFlag[] {
   return team === 0 || f.length < 5 ? f : [f[2], f[1], f[0], f[4], f[3]];
 }
 
-/** Whether the tide has plans for CPU `p`: any swimmer with the sea in, and with it out the wheels sent to take zones. */
+/** Whether the tide has plans for CPU `p`: any swimmer with the sea in, and of the land riders sent to take zones, those it lets over. */
 function called(m: Match, p: Player): boolean {
   if (!m.field.tide || m.controlFlags.length < 5 || m.time < OPENING || p.def.ship) return false;
-  if (seaIn(m)) return p.def.cls === "water" && p.conquestRole !== "medic";
-  return p.def.cls === "land" && (p.conquestRole === "pusher" || p.conquestRole === "flanker");
+  if (p.def.cls === "water") return seaIn(m) && p.conquestRole !== "medic";
+  return p.def.cls === "land" && (p.conquestRole === "pusher" || p.conquestRole === "flanker") && !(shunsWater(p.def) && seaIn(m));
 }
 
 /** Whether CPU `p` is one of those who go for the far flank. Riders in the same place on both teams decide alike. */
@@ -45,8 +47,9 @@ function goes(m: Match, p: Player): boolean {
 
 /** Whether zone `cf` is one for CPU `p` as the tide stands: with the sea in swimmers have the flanks, and wheels the rest. */
 export function forRide(m: Match, p: Player, cf: ControlFlag): boolean {
-  if (!m.field.tide || m.time < OPENING || p.def.cls === "air" || p.def.ship || p.conquestRole === "medic" || !seaIn(m)) return true;
-  return (p.def.cls === "water") === !!spotsBy(m, cf);
+  const swims = p.def.cls === "water";
+  if (!m.field.tide || m.time < OPENING || !(swims || shunsWater(p.def)) || p.def.ship || p.conquestRole === "medic" || !seaIn(m)) return true;
+  return swims === !!spotsBy(m, cf);
 }
 
 /** The zone CPU `p` goes for as the tide stands, when its team or its own mind would send it to `meant`. */
@@ -125,9 +128,9 @@ export function waterBy(m: Match, p: Player, x: number, z: number): readonly [nu
   return (cf && spotsBy(m, cf)?.water) ?? null;
 }
 
-/** Where wheels bound for the far flank wait for the rest of the pack, on their own side of the sandbars; null when it's time to go, or once they're over. */
+/** Where wheels bound for the far flank wait for the rest of the pack, on their own side of the sandbars; null when it's time to go, once they're over, or with the sea in. */
 export function packSpot(m: Match, p: Player, cf: ControlFlag): readonly [number, number] | null {
-  if (p.def.cls !== "land" || m.time % RAID > GATHER || !raids(m, p, cf)) return null;
+  if (p.def.cls !== "land" || m.time % RAID > GATHER || seaIn(m) || !raids(m, p, cf)) return null;
   const bank = spotsBy(m, cf)?.bank;
   // (Past the bank it's on its way over: it doesn't turn back.)
   return bank && Math.abs(p.z) > Math.abs(bank[1]) - 12 && p.z * bank[1] > 0 ? bank : null;

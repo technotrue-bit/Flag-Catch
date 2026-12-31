@@ -22,7 +22,7 @@
  * messages, the sights and the warnings carry them as they do the other planes'.
  */
 import { flies, isHeli } from "./animals";
-import { inWorld, surfaceHeight } from "./terrain";
+import { inWorld } from "./terrain";
 import { hitHull } from "./carrier";
 import {
   type Firecracker,
@@ -498,7 +498,7 @@ function fireLaser(m: Match, p: Player, o: Player): void {
     // It goes where they were a moment ago, and burns on along the ground behind them.
     const bx = clamp(o.x - o.sx * 0.25, o.x - 3, o.x + 3);
     const bz = clamp(o.z - o.sz * 0.25, o.z - 3, o.z + 3);
-    m.events.push({ kind: "laser", x: bx, y: surfaceHeight(bx, bz), z: bz, player: p.id, target: o.id, hit: false });
+    m.events.push({ kind: "laser", x: bx, y: m.field.surfaceAt(bx, bz), z: bz, player: p.id, target: o.id, hit: false });
     // Clear of the spot they dodged from, so landing back on it is safe, and it can't hit them on its way by.
     lay(m, p, bx + (dx / d) * 1.8, bz + (dz / d) * 1.8, dx / d, dz / d, STEALTH.missLength, o.id);
     return;
@@ -557,7 +557,7 @@ export function stepBurns(m: Match): void {
       if (off > STEALTH.lineHalf) continue;
       const at = clamp(along / Math.max(0.01, length), 0, 1);
       if (at > front) continue;
-      const high = p.y - surfaceHeight(p.x, p.z);
+      const high = p.y - m.field.surfaceAt(p.x, p.z);
       if (at >= was - 0.02 && was < 1 && high < STEALTH.lineTall && !b.hit.includes(p.id)) {
         // The beam itself, as it goes by.
         b.hit.push(p.id);
@@ -573,7 +573,7 @@ export function stepBurns(m: Match): void {
     for (let k = Math.floor((was * length) / 2.5) + (was > 0 ? 1 : 0); was < 1 && k * 2.5 <= front * length; k++) {
       const x = b.x0 + ux * k * 2.5;
       const z = b.z0 + uz * k * 2.5;
-      const y = surfaceHeight(x, z);
+      const y = m.field.surfaceAt(x, z);
       damageBuildingsAt(m, x, z, 1.6, 1);
       damageTowersAt(m, x, z, 1.4, b.team, 1);
       damageStrykerAt(m, x, z, 1.4, b.team, 1, b.owner);
@@ -675,7 +675,7 @@ function along(m: Match, p: Player, near: number, far: number, half: number): Pl
   const fx = Math.sin(p.heading);
   const fz = Math.cos(p.heading);
   return m.players.filter((o) => {
-    if (o.team === p.team || o.out > 0 || sheltered(o) || o.y - surfaceHeight(o.x, o.z) > 2.6) return false;
+    if (o.team === p.team || o.out > 0 || sheltered(o) || o.y - m.field.surfaceAt(o.x, o.z) > 2.6) return false;
     const rx = o.x - p.x;
     const rz = o.z - p.z;
     const a = rx * fx + rz * fz;

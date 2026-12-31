@@ -5,7 +5,8 @@ import { TIP_LETTERS } from "./clearview";
 import { getTerrainField } from "./field";
 import { guestMatch, hostMatch, newSetup } from "./net/match";
 import { applySnap } from "./net/snap";
-import { type Match, NO_INPUT, type Player, canDeployTower, canPlant, createMatch, step } from "./sim";
+import { type Input, type Match, NO_INPUT, type Player, STEP, canDeployTower, canPlant, coverCallFor, createMatch, setAnimal, step } from "./sim";
+import { SLED } from "./sled";
 import { TIDE, TIDE_CYCLE, nextTurn, tideLevel, tideLine, tideShare, turnCalled, untilLevel } from "./tide";
 
 const RANGE = { low: -1, high: 1 };
@@ -254,5 +255,135 @@ describe("a match's own sea", () => {
     expect(q.y).toBeCloseTo(back.field.level, 2);
     expect(q.hp).toBe(q.maxHp);
     expect(back.buildings.map((b) => [b.x, b.z])).toEqual(m.buildings.map((b) => [b.x, b.z]));
+  });
+});
+
+describe("the tide and what the rides do", () => {
+  /** Harbor City at `time`: you on `animal`, a teammate on a lion and a rival on a wolf, nobody doing anything by themselves. */
+  function three(animal: string, time: number): { m: Match; me: Player; mate: Player; foe: Player } {
+    const m = createMatch({ seed: 5, humanAnimal: animal, perTeam: 3, duration: 900, flagsPerTeam: 0, mode: "conquest", world: "harbor" });
+    m.time = time;
+    for (const p of m.players) {
+      p.cpu = false;
+      p.out = p.id === 0 ? 0 : 9999;
+    }
+    const me = m.players[0];
+    const mate = m.players.find((p) => p.team === me.team && p !== me)!;
+    const foe = m.players.find((p) => p.team !== me.team)!;
+    setAnimal(mate, "lion");
+    setAnimal(foe, "wolf");
+    return { m, me, mate, foe };
+  }
+  /** Set someone down at (x, z), well and with nothing to protect them. */
+  function stand(m: Match, p: Player, x: number, z: number): void {
+    Object.assign(p, { x, z, y: m.field.surfaceAt(x, z), out: 0, stun: 0, shieldT: 0, vy: 0, speed: 0, sx: 0, sz: 0, kx: 0, kz: 0, onSurface: true });
+    p.medium = m.field.isWater(x, z) ? "water" : "land";
+    p.hp = p.maxHp = 6;
+    p.healCd = 99;
+  }
+  const run = (m: Match, seconds: number, mine: Input = NO_INPUT, each?: () => void): void => {
+    for (let i = 0; i < seconds / STEP - 1e-6; i++) {
+      step(m, mine, () => NO_INPUT);
+      each?.();
+    }
+  };
+  /** The middle of a flooded sandbar, as far from the bank as it gets. */
+  const [BX, BZ] = BAR_AT;
+
+  it("lets the motorcycle and the snowmobile over at high tide almost as fast as at low", () => {
+    for (const animal of ["panther", "penguin"]) {
+      const [low, high] = [LOW, HIGH].map((time) => {
+        const m = harbor(animal);
+        m.time = time;
+        const p = put(m, BX, BZ + 14);
+        p.heading = Math.PI;
+        for (let i = 0; i < 90; i++) step(m, { ...NO_INPUT, dirZ: -1 });
+        return BZ + 14 - p.z;
+      });
+      expect(low, animal).toBeGreaterThan(14);
+      expect(high, animal).toBeGreaterThan(low * 0.75);
+    }
+  });
+
+  it("floats a snowflake left on a sandbar up with the sea, still there for a hurt teammate", () => {
+    const { m, me, mate } = three("penguin", TIDE.hold + 1);
+    m.flakes.push({ id: 1, owner: me.id, team: me.team, x: BX, y: m.field.surfaceAt(BX, BZ), z: BZ, until: m.time + SLED.flakeLife });
+    const sand = m.flakes[0].y;
+    run(m, 13, NO_INPUT, () => {
+      if (m.flakes[0]) expect(m.flakes[0].y).toBe(m.field.surfaceAt(BX, BZ));
+    });
+    expect(m.flakes[0].y).toBeGreaterThan(sand + 1);
+    stand(m, mate, BX, BZ);
+    mate.hp = 3;
+    run(m, 0.1);
+    expect(mate.hp).toBe(3 + SLED.flakeHeal);
+    expect(m.flakes).toHaveLength(0);
+  });
+
+  it("puts out a Stealth Eagle's flames where the sea comes over them", () => {
+    const hurt = (time: number): number => {
+      const { m, me, foe } = three("eagle", time);
+      // Out of the way, up high.
+      Object.assign(me, { x: BX + 80, z: BZ - 40, y: 20 });
+      m.burns.push({ owner: me.id, team: me.team, x0: BX, z0: BZ - 13, x1: BX, z1: BZ + 13, age: 1, hit: [foe.id] });
+      run(m, 3, NO_INPUT, () => stand(m, foe, BX, BZ));
+      stand(m, foe, BX, BZ);
+      let least = 6;
+      m.burns.push({ owner: me.id, team: me.team, x0: BX, z0: BZ - 13, x1: BX, z1: BZ + 13, age: 1, hit: [foe.id] });
+      run(m, 3, NO_INPUT, () => {
+        least = Math.min(least, foe.hp);
+        [foe.x, foe.z] = [BX, BZ];
+      });
+      return 6 - least;
+    };
+    expect(hurt(LOW)).toBeGreaterThan(0.9);
+    expect(hurt(HIGH)).toBe(0);
+  });
+
+  it("takes a rider the Stealth Eagle sets down over a flooded channel, unhurt, and lets it out again", () => {
+    for (const [animal, secs] of [["lion", 12], ["panther", 4], ["goldfish", 8]] as const) {
+      const { m, me, mate } = three("eagle", HIGH);
+      setAnimal(mate, animal);
+      stand(m, mate, BX, BZ - 4);
+      Object.assign(me, { x: BX - 1.5, z: BZ - 6, y: m.field.level + 5, heading: 0, vy: 0, stun: 0 });
+      const ahead: Input = { ...NO_INPUT, dirZ: 1 };
+      run(m, STEP, { ...ahead, plant: true });
+      run(m, 0.5, ahead);
+      expect(mate.liftBy, animal).toBe(me.id);
+      // It hangs clear of the sea as it stands, and comes down into it.
+      expect(mate.y).toBeGreaterThan(m.field.level + 0.5);
+      run(m, STEP, { ...ahead, plant: true });
+      expect(mate.liftBy).toBe(-1);
+      run(m, 1.5, ahead);
+      expect(mate.onSurface, animal).toBe(true);
+      expect(mate.y).toBeCloseTo(m.field.surfaceAt(mate.x, mate.z), 1);
+      expect(mate.hp).toBe(6);
+      // Off to the nearer bank under its own steam.
+      for (let i = 0; i < secs / STEP && m.field.isWater(mate.x, mate.z); i++) step(m, NO_INPUT, (p) => (p === mate ? { ...NO_INPUT, dirZ: mate.z > BZ ? 1 : -1 } : NO_INPUT));
+      expect(m.field.isWater(mate.x, mate.z), animal).toBe(false);
+      expect(mate.hp).toBe(6);
+    }
+  });
+
+  it("COVER takes a person to the blade over a flooded channel as over any water, and a computer's wheels only over a dry one", () => {
+    const { m, me: mam, mate } = three("mammoth", LOW);
+    const calls = (time: number, cpu: boolean): number => {
+      m.time = time;
+      let n = 0;
+      for (let x = BX - 6; x <= BX + 6; x += 3) {
+        for (const side of [-1, 1]) {
+          stand(m, mam, x, BZ + 5 * side);
+          stand(m, mate, x, BZ - 5 * side);
+          mam.bladeOn = true;
+          mate.cpu = cpu;
+          if (coverCallFor(m, mate) === mam) n++;
+        }
+      }
+      return n;
+    };
+    expect(calls(LOW, true)).toBe(10);
+    expect(calls(HIGH, true)).toBe(0);
+    expect(calls(LOW, false)).toBe(10);
+    expect(calls(HIGH, false)).toBe(10);
   });
 });

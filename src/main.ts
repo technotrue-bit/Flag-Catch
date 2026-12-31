@@ -6132,9 +6132,9 @@ function snowFrame(t: number, dt: number): void {
     for (const c of match.ices) {
       if (Math.hypot(c.x - camera.position.x, c.z - camera.position.z) < 110) iceList.push({ id: c.id, x: c.x, z: c.z, left: c.until - match.time, color: TEAMS[visTeam(c.team)].color });
     }
-    for (const f of match.flakes) flakeList.push({ id: f.id, x: f.x, y: f.y, z: f.z, left: f.until - match.time, heals: f.team === mt });
+    for (const f of match.flakes) flakeList.push({ id: f.id, x: f.x, y: surfaceHeight(f.x, f.z), z: f.z, left: f.until - match.time, heals: f.team === mt });
   }
-  snowFx.update(iceList, flakeList, surfaceHeight, camera.position, t, dt);
+  snowFx.update(iceList, flakeList, surfaceHeight, SEA_Y, camera.position, t, dt);
 }
 
 /** A sticky bomb riding on somebody: on their back where they (and whoever put it there) can see it, blinking faster and faster. */

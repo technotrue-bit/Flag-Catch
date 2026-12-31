@@ -11,7 +11,7 @@ function harbor(time: number, perTeam = 1): Match {
 }
 
 /** Follows the ways given, as a rider would at its own speeds, and says how it went. */
-function travel(time: number, animal: "wolf" | "penguin", from: [number, number], to: [number, number]): { path: Array<[number, number]>; secs: number; swum: number; driven: number } {
+function travel(time: number, animal: "wolf" | "goldfish" | "panther" | "penguin", from: [number, number], to: [number, number]): { path: Array<[number, number]>; secs: number; swum: number; driven: number } {
   const m = harbor(time);
   const { landSpeed, waterSpeed } = ANIMALS[animal];
   let [x, z] = from;
@@ -57,10 +57,19 @@ describe("crossing the channels", () => {
   });
 
   it("swimmers go by the channel at high tide, and get there sooner than by land", () => {
-    const wet = travel(80, "penguin", [-205, -28], [-20, -20]);
+    const wet = travel(80, "goldfish", [-205, -28], [-20, -20]);
     expect(wet.swum).toBeGreaterThan(110);
-    const dry = Math.hypot(185, 8) / ANIMALS.penguin.landSpeed;
+    const dry = Math.hypot(185, 8) / ANIMALS.goldfish.landSpeed;
     expect(wet.secs).toBeLessThan(dry * 0.85);
+  });
+
+  it("the motorcycle and the snowmobile ride straight over, sea or no sea", () => {
+    for (const animal of ["panther", "penguin"] as const) {
+      const [low, high] = [20, 80].map((time) => travel(time, animal, [-215, -110], [-215, -10]));
+      expect(low.secs).toBeLessThan(8);
+      expect(high.secs).toBeLessThan(low.secs + 2);
+      for (const run of [low, high]) for (const [x] of run.path) expect(Math.abs(x + 215)).toBeLessThan(12);
+    }
   });
 
   it("nobody sets out for a sandbar that will be under when they get there", () => {
@@ -82,7 +91,7 @@ describe("crossing the channels", () => {
 
   it("knows its mind: it doesn't turn back and forth at the water's edge", () => {
     for (const time of [20, 64, 80, 140])
-      for (const [animal, from, to] of [["wolf", [-215, -100], [-215, -10]], ["wolf", [-160, -200], [-100, 5]], ["penguin", [-205, -28], [-20, -20]], ["wolf", [10, -200], [-200, 30]]] as const) {
+      for (const [animal, from, to] of [["wolf", [-215, -100], [-215, -10]], ["wolf", [-160, -200], [-100, 5]], ["goldfish", [-205, -28], [-20, -20]], ["panther", [-215, -100], [-215, -10]], ["wolf", [10, -200], [-200, 30]]] as const) {
         const { path } = travel(time, animal, [...from], [...to]);
         let turns = 0;
         for (let i = 2; i < path.length; i++) {
@@ -96,9 +105,9 @@ describe("crossing the channels", () => {
   });
 
   it("a swimmer left in a pool between the sandbars gets out", () => {
-    const run = travel(20, "penguin", [-192, -60], WEST_FLANK);
+    const run = travel(20, "goldfish", [-192, -60], WEST_FLANK);
     expect(run.secs).toBeLessThan(14);
-    const out = travel(20, "penguin", [-130, -63], CENTER);
+    const out = travel(20, "goldfish", [-130, -63], CENTER);
     expect(out.secs).toBeLessThan(30);
   });
 
@@ -155,11 +164,19 @@ describe("CPU riders and the tide", () => {
     expect(swum).toBeLessThan(1.5);
   });
 
-  it("a penguin at sea off the west coast swims up to the flank at high tide, and out of a pool at low", () => {
-    const high = send("penguin", 80, [-285, -60]);
+  it("a goldfish at sea off the west coast swims up to the flank at high tide, and out of a pool at low", () => {
+    const high = send("goldfish", 80, [-285, -60]);
     expect(high.secs).toBeLessThan(18);
     expect(high.swum).toBeGreaterThan(2);
-    const pool = send("penguin", 20, [-192, -62]);
+    const pool = send("goldfish", 20, [-192, -62]);
     expect(pool.secs).toBeLessThan(20);
+  });
+
+  it("the motorcycle and the snowmobile take the flank over the flooded bars, without waiting for a pack", () => {
+    for (const animal of ["panther", "penguin"]) {
+      const { secs, swum } = send(animal, 80, [-150, -130]);
+      expect(secs).toBeLessThan(15);
+      expect(swum).toBeGreaterThan(1);
+    }
   });
 });

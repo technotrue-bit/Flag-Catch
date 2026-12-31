@@ -12459,7 +12459,7 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
     }
     const pk = m.pockets[p.mind.pocketId];
     const swimmer = wetBias(m, p) > 0;
-    const under = !!m.field.tide && p.def.cls === "land" && isWater(m, pk?.x ?? 0, pk?.z ?? 0);
+    const under = !!m.field.tide && shunsWater(p.def) && isWater(m, pk?.x ?? 0, pk?.z ?? 0);
     if (pk && !under && (!swimmer || wet(m, pk.x, pk.z))) {
       // Use elbowRoom crowding signal instead of an extra spatial query every cpuGoal
       const crowdedHere = p.sepX * p.sepX + p.sepZ * p.sepZ > 0.32;
@@ -13794,10 +13794,10 @@ function lead(o: Player): [number, number] {
 
 /**
  * Where to head for now to get to (gx, gz) on a map with a tide: the quickest way over the channels as the sea stands
- * (see crossing.ts). A land animal sent to a spot in the water makes for dry ground by it instead.
+ * (see crossing.ts). One the water slows to a crawl, sent to a spot in it, makes for dry ground by it instead.
  */
 function overChannels(m: Match, p: Player, gx: number, gz: number): [number, number] {
-  if (p.def.cls === "land" && isWater(m, gx, gz)) [gx, gz] = dryBy(m, p, gx, gz);
+  if (shunsWater(p.def) && isWater(m, gx, gz)) [gx, gz] = dryBy(m, p, gx, gz);
   return wayThrough(m.field, m.time, p.def.landSpeed, p.def.waterSpeed, p.x, p.z, gx, gz);
 }
 

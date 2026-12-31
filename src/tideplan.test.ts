@@ -65,11 +65,34 @@ describe("who goes where", () => {
 
   it("sends wheels for the far flank while the sandbars are dry, and swimmers with the sea in", () => {
     expect(goers("wolf", LOW)).toBeGreaterThan(0.4);
-    expect(goers("penguin", LOW)).toBe(0);
+    expect(goers("goldfish", LOW)).toBe(0);
     expect(goers("wolf", HIGH)).toBe(0);
-    expect(goers("penguin", HIGH)).toBeGreaterThan(0.4);
+    expect(goers("goldfish", HIGH)).toBeGreaterThan(0.4);
     // Flyers don't mind the sea either way.
     expect(goers("eagle", LOW) + goers("eagle", HIGH)).toBe(0);
+  });
+
+  it("sends the two that ride over water at either tide, wherever they're needed", () => {
+    for (const animal of ["panther", "penguin"]) {
+      for (const time of [LOW, HIGH]) {
+        expect(goers(animal, time)).toBeGreaterThan(0.4);
+        for (const team of [0, 1] as const) {
+          for (let k = 0; k < 128; k += 5) {
+            const p = rider(m, team, k, animal);
+            const zones = zonesFrom(m, team);
+            for (const cf of zones) {
+              expect(forRide(m, p, cf)).toBe(true);
+              expect([cf, zones[4]]).toContain(tideZone(m, p, cf));
+            }
+          }
+        }
+      }
+      // One of them that isn't out to take zones goes where it's told.
+      const guard = rider(m, 0, 3, animal);
+      guard.conquestRole = "defender";
+      const [home] = zonesFrom(m, 0);
+      expect(tideZone(m, guard, home)).toBe(home);
+    }
   });
 
   it("leaves the flanks to swimmers with the sea in, and the middle and the homes to wheels", () => {
@@ -141,7 +164,7 @@ describe("the spots they use", () => {
     step(m, NO_INPUT);
     for (const [slot, zone] of [[3, 4], [60, 3]] as const) {
       const spots = ([0, 1] as const).map((team) => {
-        const p = rider(m, team, slot, "penguin");
+        const p = rider(m, team, slot, "goldfish");
         const cf = zonesFrom(m, team)[zone];
         // Well outnumbered there, it stays in the water.
         cf.capCount = team === 0 ? [2, 6] : [6, 2];
@@ -172,7 +195,7 @@ describe("the spots they use", () => {
 
   it("gather a pack of wheels on dry ground on their own side of the sandbars, then send it over", () => {
     for (const team of [0, 1] as const) {
-      const p = rider(m, team, 3, "panther");
+      const p = rider(m, team, 3, "wolf");
       const far = zonesFrom(m, team)[4];
       const home = m.bases[team];
       [p.x, p.z] = [far.x * 0.7, home.z * 0.7];
@@ -194,6 +217,14 @@ describe("the spots they use", () => {
         expect(packSpot(m, p, far)).toBeNull();
       }
       expect(raids(m, p, far)).toBe(true);
+      // With the sea in there's no pack to wait for: a motorcycle goes when it likes.
+      const moto = rider(m, team, 3, "panther");
+      [moto.x, moto.z] = [far.x * 0.7, home.z * 0.7];
+      for (let t = HIGH - 8; t < HIGH + 8; t++) {
+        m.time = t;
+        expect(packSpot(m, moto, far)).toBeNull();
+        expect(raids(m, moto, far)).toBe(true);
+      }
     }
   });
 
@@ -201,7 +232,7 @@ describe("the spots they use", () => {
     const dry = harbor(128, "timberlands");
     for (const time of [LOW, HIGH]) {
       dry.time = time;
-      for (const animal of ["wolf", "penguin"]) {
+      for (const animal of ["wolf", "panther", "goldfish"]) {
         const p = rider(dry, 1, 3, animal);
         for (const cf of dry.controlFlags) {
           expect(tideZone(dry, p, cf)).toBe(cf);
