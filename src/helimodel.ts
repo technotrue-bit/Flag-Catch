@@ -58,6 +58,14 @@ const COWL = new Skin([
   [-1.36, 0.06, 1.41, 1.33, 1.24, 2, 2],
 ] satisfies Section[]);
 
+/** An air scoop on the side of that, round its own middle. */
+const SCOOP = new Skin([
+  [-0.1, 0.115, 1.6, 1.47, 1.34, 2.2, 2.2],
+  [-0.3, 0.12, 1.6, 1.47, 1.33, 2.2, 2.2],
+  [-0.55, 0.08, 1.55, 1.44, 1.33, 2, 2],
+  [-0.72, 0.03, 1.48, 1.42, 1.36, 2, 2],
+] satisfies Section[]);
+
 /** How far round the pod its team-colored belly starts, at `u` along it. */
 const belly = (u: number): number => {
   const [, , , , , , below] = POD.section(u);
@@ -178,16 +186,17 @@ export function buildRescueHeli(team: string, body: THREE.Group): { rotor: THREE
     pod.push(near(pad(pane(0.005), 3, 28, 3), HELI.glass, PAINT));
     plain.push(farOnly(painted(pad(pane(0.01), 3, 8, 1), HELI.glass)));
     line(edge(pane(0.007), 3, 28), 0.022, HELI.trim, true);
-    // The line between white and team; the door, a red cross in a roundel on it and its handle; where the nose comes off; and the fuel cap.
+    // The line between white and team; the door; where the nose comes off; the fuel cap; and on the door its handle and
+    // a red cross in a roundel.
     line(span(0.6, end, 30).map((u) => POD.spot(u, s * belly(u), 0.004)), 0.022, HELI.trim, false, PAINT);
     line(edge((a, b) => POD.side(s, -0.12 + a * 0.4, 0.82 + b * 0.32, 0.005), 6, 40), 0.013, HELI.trim, true);
     line(span(1.1, belly(POD.along(0.6)), 6).map((a) => POD.spot(POD.along(0.6), s * a, 0.004)), 0.011, HELI.trim);
     line(edge((a, b) => POD.side(s, -0.62 + a * 0.042, 0.83 + b * 0.042, 0.005), 2, 14), 0.012, HELI.trim, true);
-    const badge = (size: number, lift: number): Place => (a, b) => POD.side(s, -0.12 - s * a * size, 0.87 + b * size, lift);
-    pod.push(near(pad(badge(0.215, 0.006), 2, 28, 3), HELI.white, PAINT));
-    line(edge(badge(0.215, 0.008), 2, 32), 0.014, HELI.trim, true);
-    pod.push(near(marks(cross(0.15), badge(1, 0.011), 2, 3), HELI.cross, PAINT));
-    plain.push(farOnly(painted(pad(badge(0.215, 0.006), 2, 8, 1), HELI.white)), farOnly(painted(marks(cross(0.15), badge(1, 0.014)), HELI.cross)));
+    const roundel = (size: number, lift: number): Place => (a, b) => POD.side(s, -0.12 - s * a * size, 0.87 + b * size, lift);
+    pod.push(near(pad(roundel(0.215, 0.006), 2, 28, 3), HELI.white, PAINT));
+    line(edge(roundel(0.215, 0.008), 2, 32), 0.014, HELI.trim, true);
+    pod.push(near(marks(cross(0.15), roundel(1, 0.011), 2, 3), HELI.cross, PAINT));
+    plain.push(farOnly(painted(pad(roundel(0.215, 0.006), 2, 8, 1), HELI.white)), farOnly(painted(marks(cross(0.15), roundel(1, 0.014)), HELI.cross)));
     add(near(cord(span(0.13, 0.21, 2).map((z) => POD.side(s, z, 0.76, 0.022)), 0.014, 5), HELI.steel, STEEL));
     // What it's for, in letters that run back up the tail.
     const size = 0.13;
@@ -220,10 +229,9 @@ export function buildRescueHeli(team: string, body: THREE.Group): { rotor: THREE
   add(...pieces(cowl, cowlFar), ...cowlFar);
   for (const s of [-1, 1]) {
     // An air scoop on each side of it, its mouth ringed in steel.
-    const scoop = new Skin([[-0.1, 0.115, 1.6, 1.47, 1.34, 2.2, 2.2], [-0.3, 0.12, 1.6, 1.47, 1.33, 2.2, 2.2], [-0.55, 0.08, 1.55, 1.44, 1.33, 2, 2], [-0.72, 0.03, 1.48, 1.42, 1.36, 2, 2]]);
     const x = s * 0.345;
     const mouth = edge((a, b) => ({ p: new THREE.Vector3(a * 0.105, 1.47 + b * 0.12, -0.1), n: new THREE.Vector3(a, b, 0).normalize() }), 2.1, 16);
-    add(at(painted(panel(scoop, span(0, scoop.last, 5), () => 0, () => Math.PI * 2, 12), HELI.shell), x, 0, 0));
+    add(at(painted(panel(SCOOP, span(0, SCOOP.last, 5), () => 0, () => Math.PI * 2, 12), HELI.shell), x, 0, 0));
     add(at(fine(finish(part(cord(mouth, 0.02, 5, true), HELI.steel, false), STEEL)), x, 0, 0));
     add(at(near(well(mouth, [0, 0, -0.09], 0.9, [0.6, 0.12]), HELI.tub, 0), x, 0, 0));
     // An exhaust stack each side at the back, turned out.
@@ -369,8 +377,16 @@ function raisedCross(r: number, z0: number, z1: number): THREE.BufferGeometry {
   return m.build();
 }
 
-/** What a medic wears over its head: a red enamel badge in a pale rim, with a white cross raised on both its faces. */
+let badge: THREE.Group | undefined;
+/**
+ * What a medic wears over its head: a red enamel badge in a pale rim, with a white cross raised on both its faces. Made
+ * once: every animal has one, hidden until it's a medic, and they all share its shape.
+ */
 export function buildMedicBadge(): THREE.Group {
+  return (badge ??= medicBadge()).clone();
+}
+
+function medicBadge(): THREE.Group {
   const half = 0.055;
   const disc = (rungs: readonly Rung[], color: string): THREE.Mesh => {
     const m = new Mesher();

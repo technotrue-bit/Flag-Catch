@@ -128,7 +128,8 @@ describe("the medic's badge", () => {
     const box = new THREE.Box3().setFromObject(badge);
     expect(box.max.x).toBeCloseTo(0.42, 2);
     expect(box.max.y).toBeCloseTo(0.42, 2);
-    // The crowd's copy of it isn't kept.
+    // The crowd's copy of it isn't kept, and the next one shares its shape.
     badge.traverse((o) => expect(o.userData.plain).toBeUndefined());
+    expect((buildMedicBadge().children[0] as THREE.Mesh).geometry).toBe((meshes[0] as THREE.Mesh).geometry);
   });
 });
