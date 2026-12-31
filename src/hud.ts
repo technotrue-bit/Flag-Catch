@@ -30,7 +30,7 @@ import { CELEBRATIONS } from "./celebrate";
 import { allowedAnimals, allowedOn, allowedPick, whoPlays } from "./lineup";
 import { BASE_Z, MAPS, type MapDef, presetFor, WORLD_HALF_X, WORLD_HALF_Z, currentMap, currentWorld, groundHeight, isWater, landOf, onBridge, outposts, roadStrength, setMap, setWorld } from "./terrain";
 import { WORLDS, type WorldDef, worldById, worldsForMode } from "./worlds";
-import { brimOf, DS_SHORT, FAR_LINE, GOAL_SHOW, isPhone, isTiny, LAND_SHOW, type Line, lineOn, pickLine, TIDE_SHOW, TIDE_WAIT, type ViewBoxes, viewBoxes } from "./clearview";
+import { brimOf, DS_SHORT, FAR_LINE, GOAL_SHOW, isPhone, isTiny, LAND_SHOW, type Line, lineOn, pickLine, type Thumb, thumbsOf, TIDE_SHOW, TIDE_WAIT, type ViewBoxes, viewBoxes } from "./clearview";
 import { BOARD_ROW_DS, type DsLayout, boardReserve, mapSpan, readInsets } from "./ds";
 import { GlassLens } from "./lens";
 import { showVibrateSetting } from "./haptics-app";
@@ -1363,6 +1363,8 @@ export interface Hud {
   after(q: Quarry | null): void;
   /** How far down the game view its words reach, as a share of its height (see brimOf). */
   readonly brim: number;
+  /** The thumb buttons that stand over it (see thumbsOf). */
+  readonly thumbs: readonly Thumb[];
   /** Open the scoreboard to everyone while held (Tab, or a pad's View button); false lets it close. */
   scoreboard(open: boolean): void;
   /** Drop down a celebratory notification banner when a Daily Challenge is achieved. */
@@ -1813,6 +1815,7 @@ export function createHud(controls: Controls): Hud {
   const chalHost = root.querySelector<HTMLElement>(".fc-chal-host")!;
   /** Where everything stands now (see clearview.ts). */
   let boxes: ViewBoxes | null = null;
+  let thumbs: readonly Thumb[] = [];
   interface TickFace {
     text: string;
     bg: string;
@@ -3005,6 +3008,7 @@ export function createHud(controls: Controls): Hud {
       ? []
       : padBtns.map((n) => n.getBoundingClientRect()).filter((q) => q.width > 0).map((q) => ({ x: q.left, y: q.top, w: q.width, h: q.height }));
     boxes = viewBoxes({ w, h, inset: readInsets(), split, conquest, hearts: heartsInAll, leftHanded: settings.leftHanded, buttons });
+    thumbs = thumbsOf(boxes.view, buttons);
     root.classList.toggle("fc-slim", boxes.line.w < FAR_LINE);
     for (const name of ["score", "hearts", "chip", "zones", "line", "tip", "map"] as const) {
       const b = boxes[name];
@@ -3139,6 +3143,9 @@ export function createHud(controls: Controls): Hud {
     },
     get brim() {
       return boxes ? brimOf(boxes) : 0;
+    },
+    get thumbs() {
+      return thumbs;
     },
     waypoint(w) {
       if (!w) {

@@ -5367,7 +5367,7 @@ function airFx(dt: number, me: Match["players"][number]): void {
   const dim = 0.25 + 0.75 * world.sunPower;
   exhaust.tint.setRGB(dim, dim, Math.min(1, dim * 1.05));
   rush.tint.setRGB(lit, lit, Math.min(1, lit * 1.04));
-  contrails.update(dt, camera, dogCam.chase);
+  contrails.update(dt, camera, Math.max(dogCam.chase, dogCam.rush));
   const f = contrails.peek(me.id);
   const flying = phase === "play" && !hud.paused && !photo && flies(me.def) && me.out <= 0 && !me.onSurface && !!f;
   let dive = 0;
@@ -7602,6 +7602,8 @@ function drawFrame(now: number): void {
   const stuntCam = me.rollT > 0 || me.loopT > 0;
   if (me.stun <= 0) camYaw += wrapAngle(me.heading - camYaw) * Math.min(1, dt * (scoped ? 12 : stuntCam ? Math.max(camTurnRate(settings), 8) : camTurnRate(settings)));
   dogCam.brim = hud.brim;
+  dogCam.thumbs = hud.thumbs;
+  dogCam.shape = camera.aspect;
   if (phase === "play" && !settings.reduceMotion) dogCam.update(dt, match, me, drawn(me).h, settings.leftHanded);
   else dogCam.reset();
   if (phase === "play" && !settings.reduceMotion) blastView.update(dt, me.out <= 0 && me.stun <= 0 && !controls.fire);
@@ -7707,7 +7709,7 @@ function drawFrame(now: number): void {
   const jolt = settings.reduceMotion ? 0 : scopeKick * scopeKick * (settings.calm ? 3 : 7);
   const wantFov = flyFov + (baseFov * (me.def.weapon === "belly" ? 0.72 : 0.42) + jolt - flyFov) * scopeK;
   if (podium?.phase !== "replay" && Math.abs(wantFov - camera.fov) > 0.05) {
-    camera.fov += (wantFov - camera.fov) * Math.min(1, dt * (4 + 10 * Math.min(1, surge.x) + 14 * dogCam.punch + 8 * dogCam.chase + 26 * scopeKick));
+    camera.fov += (wantFov - camera.fov) * Math.min(1, dt * (4 + 10 * Math.min(1, surge.x) + 14 * dogCam.punch + 8 * dogCam.chase + 10 * dogCam.rush + 26 * scopeKick));
     camera.updateProjectionMatrix();
     setInkScale(camera.fov, viewRect.height);
   }

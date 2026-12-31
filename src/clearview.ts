@@ -171,6 +171,21 @@ export function brimOf(b: ViewBoxes): number {
   return Math.max(...over.map((q) => q.y + q.h - b.view.y)) / b.view.h;
 }
 
+/** A round thumb button over the view: where its middle is from the view's, to the right and up, and how far it reaches from there, all in halves of the view's height. */
+export interface Thumb {
+  x: number;
+  y: number;
+  r: number;
+}
+
+/** The `buttons` that stand over `view`, for the dogfight camera to keep you clear of (see dogcam.ts). Upright they're all below it. */
+export function thumbsOf(view: Rect, buttons: readonly Rect[]): Thumb[] {
+  const half = view.h / 2;
+  return buttons
+    .filter((q) => overlaps(q, view))
+    .map((q) => ({ x: (q.x + q.w / 2 - view.x - view.w / 2) / half, y: (view.y + half - q.y - q.h / 2) / half, r: Math.max(q.w, q.h) / 2 / half }));
+}
+
 /** Whether the message would stand on `them` in the view. (Upright it's off the view, between the screens.) */
 export function lineOn(b: ViewBoxes, them: Rect): boolean {
   return overlaps(b.line, b.view) && overlaps(b.line, them);

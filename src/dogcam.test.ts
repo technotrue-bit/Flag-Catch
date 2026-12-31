@@ -1,10 +1,10 @@
 import { PerspectiveCamera, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
-import { brimOf, overlaps, viewBoxes } from "./clearview";
+import { brimOf, overlaps, thumbsOf, viewBoxes } from "./clearview";
 import { WINGTIPS } from "./contrail";
 import { DOGCAM, DogCam, flyerBox, slimShot } from "./dogcam";
 import { onTail } from "./dogfight";
-import { dsLayout } from "./ds";
+import { type Rect, dsLayout } from "./ds";
 import { type Match, NO_INPUT, createMatch, setAnimal, step, tune } from "./sim";
 import { STEALTH } from "./stealth";
 import { type Goal, markerBand, stepsAside } from "./wayfind";
@@ -49,6 +49,15 @@ function seen(cam: DogCam, me: P, o: P, up = 1, held = SIDEWAYS): { x: number; y
   const far = v.distanceTo(lens.position);
   v.project(lens);
   return { x: v.x / 2 + 0.5, y: 0.5 - v.y / 2, ahead: v.z < 1, far };
+}
+
+/** The same as it's drawn: the whole picture leans about its middle. */
+function drawn(cam: DogCam, me: P, o: P, up = 0.9, held = SIDEWAYS): ReturnType<typeof seen> {
+  const s = seen(cam, me, o, up, held);
+  const left = (1 - 2 * s.x) * held.shape;
+  const over = 1 - 2 * s.y;
+  const [c, n] = [Math.cos(cam.roll), Math.sin(cam.roll)];
+  return { ...s, x: 0.5 - (left * c - over * n) / (2 * held.shape), y: 0.5 - (left * n + over * c) / 2 };
 }
 
 /**
@@ -483,6 +492,117 @@ describe("the dogfight camera", () => {
     }
   });
 
+  /**
+   * You turn at `rate` rad/s with a rival facing you at `from` (to your left, up, ahead), who after a second flies by to `to` in
+   * 0.6 s and on. Gives how far the view ends up leaning, and the highest the top of them gets in it: 1 is its top edge.
+   */
+  function turning(rate: number, from = [0, 1, 12], to = from, mine = "eagle"): { roll: number; top: number } {
+    const { m, me, foe } = meet({ z: 12, ride: "raven" }, mine);
+    after(me, foe);
+    const cam = new DogCam();
+    let top = 0;
+    for (let i = 0; i < 108; i++) {
+      const h = (me.heading = (i / 60) * rate);
+      const [x, y, z] = from.map((a, k) => a + (to[k] - a) * Math.max(0, i / 36 - 5 / 3));
+      Object.assign(foe, { x: x * Math.cos(h) + z * Math.sin(h), y: 14 + y, z: z * Math.cos(h) - x * Math.sin(h), heading: h + Math.PI });
+      cam.update(1 / 60, m, me, h);
+      const s = seen(cam, me, foe, 0.9);
+      const half = 1.1 / (s.far * Math.tan((31 * cam.lens * Math.PI) / 180));
+      top = Math.max(top, (1 - 2 * s.y) * Math.cos(cam.roll) + (1 - 2 * s.x) * SIDEWAYS.shape * Math.sin(cam.roll) + half);
+    }
+    return { roll: cam.roll, top };
+  }
+
+  it("leans hard into a hard turn, as your plane does, and a helicopter's only a little", () => {
+    for (const side of [1, -1]) {
+      expect(turning(2 * side).roll * side).toBeGreaterThan(0.35);
+      expect(turning(5 * side).roll * side).toBeLessThan(0.5);
+      expect(turning(0.5 * side).roll * side).toBeLessThan(0.12);
+      expect(turning(2 * side, undefined, undefined, "parrot").roll * side).toBeLessThan(0.1);
+    }
+  });
+
+  it("but not so far that a rival flying by high on the inside of the bomber's turn goes out over the top", () => {
+    for (const side of [1, -1]) {
+      for (const [from, to] of [[[0, 4, 12], [8, 6, 2]], [[-3, 5, 10], [6, 6, 4]], [[0, 5, 14], [6, 5, 3]]]) {
+        const flip = ([x, y, z]: number[]): number[] => [x * side, y, z];
+        const { roll, top } = turning(2.2 * side, flip(from), flip(to), "bat");
+        expect(top, `from ${from} to ${to}`).toBeLessThan(1);
+        expect(roll * side, `from ${from} to ${to}`).toBeGreaterThan(0.15);
+      }
+    }
+  });
+
+  describe("with a rival coming at you", () => {
+    /** One `off` meters out and `up` over you, facing you from `round` to your left (rad), as the view settles on them. */
+    const coming = (off: number, { up = 2.5, round = 0.4, held = SIDEWAYS, mine = "bat" } = {}) => {
+      const { m, me, foe } = meet({ x: Math.sin(round) * off, y: up, z: Math.cos(round) * off, h: round + Math.PI, ride: "raven" }, mine);
+      after(me, foe);
+      const cam = new DogCam();
+      cam.shape = held.shape;
+      for (let i = 0; i < 180; i++) {
+        cam.update(1 / 60, m, me, 0);
+        cam.place(me.x, me.y, me.z, cam.yaw, 1);
+      }
+      const half = (r: number, far: number): number => r / (2 * far * Math.tan((held.fov * cam.lens * Math.PI) / 360));
+      const them = seen(cam, me, foe, 0.9, held);
+      const you = seen(cam, me, me, 0.9, held);
+      return { m, cam, me, foe, them, you, tall: 2 * half(1.1, them.far), wing: half(2.2, you.far), body: half(1.1, them.far) };
+    };
+
+    it("closes in, so they start small and are at their biggest as they go by", () => {
+      for (const round of [0, 0.4, -0.8]) {
+        const far = coming(16, { round });
+        const near = coming(5, { round });
+        expect(far.cam.lens, `from ${round}`).toBeGreaterThan(0.97);
+        expect(near.tall / far.tall, `from ${round}`).toBeGreaterThan(2);
+        expect(near.tall, `from ${round}`).toBeGreaterThan(0.19);
+        expect(near.cam.rush).toBeGreaterThan(0.8);
+      }
+    });
+
+    it("has all of you both in the picture the whole way, however you hold the phone", () => {
+      for (const held of [SIDEWAYS, UPRIGHT]) {
+        for (const round of [0, 0.4, -0.8, 1.5]) {
+          for (const up of [0.5, 2.5, 5, 7.5]) {
+            for (const off of [14, 11, 8, 6, 4]) {
+              const { them, you, wing, body } = coming(off, { up, round, held });
+              const at = `${off} m off at ${round}, ${up} m up, ${held === UPRIGHT ? "upright" : "sideways"}`;
+              expect(you.y + wing, `your lower wing, ${at}`).toBeLessThan(1);
+              expect(them.y - body, `the top of them, ${at}`).toBeGreaterThan(0);
+              expect(Math.abs(them.x - 0.5) + body / held.shape, `the side of them, ${at}`).toBeLessThan(0.5);
+            }
+          }
+        }
+      }
+    });
+
+    it("doesn't close in on one well round to your side with the phone upright, or they'd be off the edge of it", () => {
+      for (const off of [10, 8, 6]) {
+        const { them, body } = coming(off, { round: 1.8, held: UPRIGHT });
+        expect(Math.abs(them.x - 0.5) + body / UPRIGHT.shape, `${off} m off`).toBeLessThan(0.5);
+      }
+    });
+
+    it("opens up again once they've gone by, or under you", () => {
+      const { m, cam, me, foe } = coming(5);
+      expect(cam.lens).toBeLessThan(0.8);
+      foe.heading = 0.4;
+      for (let i = 0; i < 60; i++) cam.update(1 / 60, m, me, 0);
+      expect(cam.lens).toBeGreaterThan(0.97);
+      expect(coming(5, { up: -2.4 }).cam.lens).toBeGreaterThan(0.97);
+    });
+
+    it("whatever you fly", () => {
+      for (const mine of ["eagle", "raven", "flyfish", "parrot"]) {
+        const far = coming(16, { mine });
+        const near = coming(5, { mine });
+        expect(near.cam.rush, mine).toBeGreaterThan(0.8);
+        expect(near.tall / far.tall, mine).toBeGreaterThan(1.9);
+      }
+    });
+  });
+
   it("eases in, holds a moment after the fight, then lets go", () => {
     const { m, me, foe } = meet({ z: 12 });
     after(me, foe);
@@ -600,6 +720,188 @@ describe("the words along the top of the picture", () => {
           expect(stepsAside({ ...flag, kind: "rival", dist: gap, ref: foe.id }, chip, near)).toBe(true);
           expect(stepsAside(flag, chip, near) || !overlaps(chip, them), `${at.name}, ${gap} m ahead, ${up} m up`).toBe(true);
         }
+  });
+});
+
+describe("the thumb buttons", () => {
+  const NO = { top: 0, right: 0, bottom: 0, left: 0 };
+  /** Where they stand off the page itself, for the Night Bat: left, top and width (px). The Stealth Eagle has one more, GRAB. */
+  const PADS: Record<string, { bat: number[][]; grab: number[] }> = {
+    "568x320": { bat: [[354, 220, 76], [446, 196, 104], [504, 58, 54], [504, 116, 54], [384, 58, 54], [444, 58, 54], [366, 142, 66]], grab: [324, 58, 54] },
+    "667x375": { bat: [[453, 275, 76], [545, 251, 104], [376, 199, 66], [565, 173, 64], [463, 193, 62], [463, 121, 62], [375, 277, 70]], grab: [559, 111, 60] },
+    "844x390": { bat: [[630, 290, 76], [722, 266, 104], [553, 214, 66], [742, 188, 64], [640, 208, 62], [640, 136, 62], [552, 292, 70]], grab: [736, 126, 60] },
+    "932x430": { bat: [[718, 330, 76], [810, 306, 104], [641, 254, 66], [830, 228, 64], [728, 248, 62], [728, 176, 62], [640, 332, 70]], grab: [824, 166, 60] },
+    "320x568": { bat: [[232, 404, 56], [216, 464, 84], [132, 472, 72], [240, 296, 46], [174, 407, 49], [174, 353, 49], [238, 352, 48]], grab: [80, 376, 50] },
+    "390x844": { bat: [[298, 664, 62], [282, 734, 88], [202, 748, 72], [302, 378, 54], [244, 683, 49], [244, 629, 49], [302, 600, 54]], grab: [80, 456, 50] },
+  };
+  /** Each phone, the angle its view takes in at its narrowest in the air, and which hand is on the buttons. */
+  const PHONES = [[568, 320, 65], [667, 375, 65], [844, 390, 61], [932, 430, 61], [320, 568, 69], [390, 844, 69]] as const;
+  const SCREENS = PHONES.flatMap(([w, h, fov]) => [false, true].map((leftHanded) => ({ w, h, fov, leftHanded, name: `${w}x${h}${leftHanded ? ", left-handed" : ""}` })));
+
+  /** That phone in the hands of someone flying `mine`: its view, its words and its buttons. */
+  const phone = ({ w, h, fov, leftHanded }: (typeof SCREENS)[number], mine: string) => {
+    const pad = PADS[`${w}x${h}`];
+    const buttons = [...pad.bat, ...(mine === "eagle" ? [pad.grab] : [])].map(([x, y, s]): Rect => ({ x: leftHanded ? w - x - s : x, y, w: s, h: s }));
+    const boxes = viewBoxes({ w, h, inset: NO, split: h > w ? dsLayout(w, h, NO) : null, conquest: false, hearts: 3, leftHanded, buttons: h > w ? [] : buttons });
+    return { boxes, buttons, leftHanded, held: { shape: boxes.view.w / boxes.view.h, fov } };
+  };
+
+  /** The view on it with the match running: `move` puts you both where you are `t` seconds in. */
+  const film = (on: ReturnType<typeof phone>, m: Match, me: P, secs: number, move: (t: number) => void = () => {}): DogCam => {
+    const cam = new DogCam();
+    cam.brim = brimOf(on.boxes);
+    cam.thumbs = thumbsOf(on.boxes.view, on.buttons);
+    cam.shape = on.held.shape;
+    for (let t = 0; t < secs; t += 1 / 60) {
+      move(t);
+      cam.update(1 / 60, m, me, me.heading, on.leftHanded);
+      cam.place(me.x, me.y, me.z, me.heading + cam.yaw, 1);
+    }
+    return cam;
+  };
+
+  /** How many pixels the outline of `o` stands clear of the nearest button by. Below 0 it's behind one. */
+  const clearOf = (on: ReturnType<typeof phone>, cam: DogCam, me: P, o: P): { clear: number; x: number; size: number } => {
+    const v = on.boxes.view;
+    const s = drawn(cam, me, o, 0.9, on.held);
+    const [x, y] = [v.x + s.x * v.w, v.y + s.y * v.h];
+    const size = ((o.def.highFlyer ? DOGCAM.halfWide : DOGCAM.half) * v.h) / (2 * s.far * Math.tan((on.held.fov * cam.lens * Math.PI) / 360));
+    return { clear: Math.min(...on.buttons.map((b) => Math.hypot(x - b.x - b.w / 2, y - b.y - b.h / 2) - b.w / 2)) - size, x: (x - v.x) / v.w, size: size / v.w };
+  };
+
+  it("never hide you with someone on your tail, on any phone, whichever hand they're under", () => {
+    for (const mine of ["bat", "eagle", "raven"])
+      for (const screen of SCREENS)
+        for (const z of [-5, -7, -9, -11])
+          for (const x of [-1.5, 0, 1.5]) {
+            const on = phone(screen, mine);
+            const { m, me, foe } = meet({ x, y: 0.8, z, ride: "raven" }, mine);
+            const cam = film(on, m, me, 3);
+            const at = `${mine}, ${screen.name}, a Raven ${-z} m behind, ${x} m across`;
+            expect(clearOf(on, cam, me, me).clear, at).toBeGreaterThan(0);
+            // And they're whole in the picture, on its other side.
+            const them = clearOf(on, cam, me, foe);
+            const across = screen.leftHanded ? 1 - them.x : them.x;
+            expect(across - them.size, `${at}: them`).toBeGreaterThan(0.06);
+            expect(across, `${at}: them`).toBeLessThan(0.65);
+          }
+  });
+
+  it("and the picture is the other way round for the other hand", () => {
+    for (const [w, h, fov] of PHONES)
+      for (const x of [-1.5, 0, 1.5]) {
+        const [right, left] = [false, true].map((leftHanded) => {
+          const on = phone({ w, h, fov, leftHanded, name: "" }, "bat");
+          const { m, me, foe } = meet({ x: leftHanded ? -x : x, y: 0.8, z: -5, ride: "raven" }, "bat");
+          const cam = film(on, m, me, 3);
+          return [clearOf(on, cam, me, me).x, clearOf(on, cam, me, foe).x];
+        });
+        expect(left[0], `you, ${w}x${h}`).toBeCloseTo(1 - right[0], 3);
+        expect(left[1], `them, ${w}x${h}`).toBeCloseTo(1 - right[1], 3);
+      }
+  });
+
+  /** Whether the words along the top would stand on `o` as it's drawn, its wings reaching `tips` of their length up and out. */
+  const under = (on: ReturnType<typeof phone>, cam: DogCam, me: P, o: P, tips = 1): boolean => {
+    const v = on.boxes.view;
+    const s = drawn(cam, me, o, 0.9, on.held);
+    const m = v.h / (2 * s.far * Math.tan((on.held.fov * cam.lens * Math.PI) / 360));
+    const box = flyerBox(o, v.x + s.x * v.w, v.y + s.y * v.h, m * tips);
+    return [on.boxes.line, on.boxes.score].some((q) => overlaps(q, v) && overlaps(q, box));
+  };
+
+  it("and with someone on your tail the words along the top stand on neither of you", () => {
+    for (const mine of ["bat", "eagle", "raven", "flyfish"])
+      for (const ride of ["raven", "eagle"])
+        for (const screen of SCREENS.filter((q) => !q.leftHanded))
+          for (const z of [-6, -8, -10])
+            for (const y of [-0.5, 1, 2.5]) {
+              const on = phone(screen, mine);
+              const { m, me, foe } = meet({ x: 0.5, y, z, ride }, mine);
+              const cam = film(on, m, me, 3);
+              const at = `${mine}, ${screen.name}, ${ride} ${-z} m behind, ${y} m up`;
+              expect(under(on, cam, me, me, 0.75), `${at}: you`).toBe(false);
+              expect(under(on, cam, me, foe, 0.75), `${at}: them`).toBe(false);
+            }
+  });
+
+  it("nor in a hard turn after a rival, who stays clear of the buttons and the words too, with the picture leaning", () => {
+    for (const mine of ["raven", "eagle", "bat"])
+      for (const screen of SCREENS)
+        for (const rate of [2.2, -2.2])
+          for (const gap of [7, 11])
+            for (const inside of [0, 0.3]) {
+              const on = phone(screen, mine);
+              const { m, me, foe } = meet({ y: 2.8, z: gap, ride: "raven" }, mine);
+              const cam = film(on, m, me, 3, (t) => {
+                me.heading = rate * t;
+                const to = me.heading + inside * Math.sign(rate);
+                Object.assign(me, { engageId: foe.id, engageT: 4 });
+                Object.assign(foe, { x: gap * Math.sin(to), z: gap * Math.cos(to), heading: to + 0.3 * Math.sign(rate) });
+              });
+              const at = `${mine}, ${screen.name}, turning ${rate}, a Raven ${gap} m ahead, ${inside} round`;
+              expect(cam.roll * Math.sign(rate), at).toBeGreaterThan(0.2);
+              expect(clearOf(on, cam, me, me).clear, `${at}: you`).toBeGreaterThan(0);
+              expect(clearOf(on, cam, me, foe).clear, `${at}: them`).toBeGreaterThan(0);
+              expect(under(on, cam, me, foe), `${at}: them`).toBe(false);
+              const you = drawn(cam, me, me, 0.9, on.held);
+              expect(you.y + 1.1 / (2 * you.far * Math.tan((on.held.fov * cam.lens * Math.PI) / 360)), `${at}: you, whole`).toBeLessThan(1.01);
+            }
+  });
+});
+
+describe("how smoothly the picture moves", () => {
+  it("doesn't jump as a rival lands back on your tail, or is gone from it, with their missile still after you", () => {
+    for (const mine of ["raven", "flyfish", "bat"])
+      for (const y of [-1, 1.5, 4.7])
+        for (const z of [-5, -8.6, -12]) {
+          const { m, me, foe } = meet({ x: 0.5, y, z, ride: "raven" }, mine);
+          const cam = new DogCam();
+          cam.brim = 0.23;
+          m.missileLock = true;
+          let last: number | undefined;
+          for (let t = 0; t < 12; t += 1 / 60) {
+            // There for 3 s, gone for 5, back for 4.
+            foe.out = t > 3 && t < 8 ? 5 : 0;
+            cam.update(1 / 60, m, me, me.heading);
+            cam.place(me.x, me.y, me.z, me.heading + cam.yaw, 1);
+            const now = Math.atan2(cam.at.y - cam.eye.y, Math.hypot(cam.at.x - cam.eye.x, cam.at.z - cam.eye.z));
+            // (Once it's all the way in: until then there's little of it.)
+            if (last !== undefined && t > 1) expect(Math.abs(now - last), `${mine}, ${-z} m behind, ${y} m up, ${t.toFixed(2)} s`).toBeLessThan(0.05);
+            last = now;
+          }
+        }
+  });
+
+  it("levels at once with Reduce motion, back to the usual lens and the middle of the picture", () => {
+    const { m, me, foe } = meet({ y: 1, z: -5, ride: "raven" });
+    const cam = new DogCam();
+    cam.thumbs = [{ x: 0.6, y: -0.1, r: 0.3 }];
+    const fly = (): void => {
+      for (let t = 0; t < 2; t += 1 / 60) {
+        me.heading = 2.2 * t;
+        Object.assign(foe, { x: -5 * Math.sin(me.heading), z: -5 * Math.cos(me.heading), heading: me.heading });
+        cam.update(1 / 60, m, me, me.heading);
+        cam.place(me.x, me.y, me.z, me.heading + cam.yaw, 1);
+      }
+    };
+    fly();
+    expect(cam.roll).toBeGreaterThan(0.2);
+    expect(cam.k).toBeGreaterThan(0.9);
+    cam.reset();
+    expect([cam.k, cam.roll, cam.yaw, cam.lens, cam.rush, cam.chase]).toEqual([0, 0, 0, 1, 0, 0]);
+    // And nothing is left over from before: the next fight looks just like a first one.
+    fly();
+    const again = { ...cam.eye, tx: cam.at.x, ty: cam.at.y, tz: cam.at.z, roll: cam.roll };
+    const fresh = new DogCam();
+    fresh.thumbs = cam.thumbs;
+    for (let t = 0; t < 2; t += 1 / 60) {
+      me.heading = 2.2 * t;
+      Object.assign(foe, { x: -5 * Math.sin(me.heading), z: -5 * Math.cos(me.heading), heading: me.heading });
+      fresh.update(1 / 60, m, me, me.heading);
+      fresh.place(me.x, me.y, me.z, me.heading + fresh.yaw, 1);
+    }
+    expect({ ...fresh.eye, tx: fresh.at.x, ty: fresh.at.y, tz: fresh.at.z, roll: fresh.roll }).toEqual(again);
   });
 });
 

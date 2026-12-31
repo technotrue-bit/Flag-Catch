@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ANIMALS, flies } from "./animals";
 import { GOAL_TIP, TIPS, TIP_TEXT } from "./coach";
-import { brimOf, covered, FAR_LINE, isTiny, lineOn, LINES, middle, overlaps, pickLine, TIP_LETTERS, type ViewBoxes, viewBoxes } from "./clearview";
+import { brimOf, covered, FAR_LINE, isTiny, lineOn, LINES, middle, overlaps, pickLine, thumbsOf, TIP_LETTERS, type ViewBoxes, viewBoxes } from "./clearview";
 import { laserWords, outWord, SIDE_WORDS } from "./dogfight";
 import { dsLayout } from "./ds";
 import hud from "./hud.ts?raw";
@@ -98,6 +98,20 @@ describe("the game view belongs to the game", () => {
         const last = b.zones ?? b.score;
         expect(brimOf(b)).toBeCloseTo((last.y + last.h - b.view.y) / b.view.h);
       }
+  });
+
+  it("knows where the thumb buttons over the view are, from its middle, for the dogfight camera to keep you clear of", () => {
+    const buttons = [{ x: 446, y: 196, w: 104, h: 104 }, { x: 354, y: 60, w: 76, h: 76 }];
+    const [fire, high] = thumbsOf({ x: 0, y: 0, w: 568, h: 320 }, buttons);
+    // To the right of the middle and up from it, in halves of the view's height.
+    expect(fire.x).toBeCloseTo((446 + 52 - 284) / 160);
+    expect(fire.y).toBeCloseTo((160 - 196 - 52) / 160);
+    expect(fire.r).toBeCloseTo(52 / 160);
+    expect(high.y).toBeGreaterThan(0);
+    // Upright the view is the top screen, with the buttons all below it. One that isn't up doesn't count.
+    const split = dsLayout(390, 844, NO);
+    expect(thumbsOf(split.top, [{ x: 282, y: split.bottom.y + 200, w: 88, h: 88 }])).toEqual([]);
+    expect(thumbsOf({ x: 0, y: 0, w: 568, h: 320 }, [])).toEqual([]);
   });
 
   it("every warning fits on the line, whole, on every phone, and so does the big word that says to dodge now", () => {
