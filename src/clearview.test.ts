@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { ANIMALS } from "./animals";
+import { craftDef, HELI, JETS } from "./carrier";
 import { GOAL_TIP, TIPS, TIP_TEXT } from "./coach";
 import { covered, isTiny, LINES, middle, overlaps, pickLine, TIP_LETTERS, type ViewBoxes, viewBoxes } from "./clearview";
 import { dsLayout } from "./ds";
 import hud from "./hud.ts?raw";
+import { allThumbs, restingThumbs, skyCovered, slotOf, thumbBoxes, TOUCH } from "./thumbs";
 
 const NO = { top: 0, right: 0, bottom: 0, left: 0 };
 const NOTCH_UP = { top: 59, right: 0, bottom: 34, left: 0 };
@@ -78,5 +81,56 @@ describe("the game view belongs to the game", () => {
   it("none of it shows behind the menus", () => {
     const rule = hud.match(/\.fc-hud\.fc-menu\.fc-menu :is\(([^)]+)\)\{display:none!important\}/)?.[1].split(",") ?? [];
     for (const piece of ["line", "top", "hearts", "cflags", "streak", "combo", "myship", "map", "map-mag", "sb", "btn", "way", "spawnbar"]) expect(rule).toContain(`.fc-${piece}`);
+  });
+});
+
+describe("the sky belongs to the rivals in it", () => {
+  /** Every animal there is, and the aircraft one of them launches. */
+  const rides = [...Object.values(ANIMALS), craftDef(HELI), craftDef(JETS)];
+  const states = [{ conquest: true, flag: false }, { conquest: false, flag: true }, { conquest: false, flag: false }];
+  const rooms = SIDEWAYS.flatMap(([w, h, inset]) => [false, true].flatMap((leftHanded) => [false, true].map((big) => ({ w, h, inset, leftHanded, big }))));
+
+  it("sideways, no thumb button is in it at rest, and under 15% of it is covered with all of them up", () => {
+    for (const o of rooms)
+      for (const def of rides)
+        for (const s of states) {
+          const sky = (list: Parameters<typeof thumbBoxes>[1]) => skyCovered(Object.values(thumbBoxes(def, list, o)), o.w, o.h, o.leftHanded);
+          expect([o.w, o.big, def.name, s.conquest, sky(restingThumbs(def, s.conquest)) < 0.01]).toEqual([o.w, o.big, def.name, s.conquest, true]);
+          expect([o.w, o.big, def.name, s, sky(allThumbs(def, s)) < 0.15]).toEqual([o.w, o.big, def.name, s, true]);
+        }
+  });
+
+  it("every button is a finger wide, on the screen, off your animal, and touches no other", () => {
+    for (const o of rooms)
+      for (const def of rides)
+        for (const s of states) {
+          const at = Object.entries(thumbBoxes(def, allThumbs(def, s), o));
+          for (const [name, q] of at) {
+            expect([def.name, name, Math.min(q.w, q.h) >= TOUCH]).toEqual([def.name, name, true]);
+            expect([o.w, def.name, name, q.x >= 0 && q.y >= 0 && q.x + q.w <= o.w && q.y + q.h <= o.h]).toEqual([o.w, def.name, name, true]);
+            const inward = o.leftHanded ? o.w / 2 - q.x - q.w : q.x - o.w / 2;
+            expect([o.w, o.big, def.name, name, inward > o.h * (o.big ? 0.09 : 0.13)]).toEqual([o.w, o.big, def.name, name, true]);
+          }
+          for (const [a, p] of at)
+            for (const [b, q] of at) {
+              if (a >= b) continue;
+              const between = Math.hypot(p.x + p.w / 2 - q.x - q.w / 2, p.y + p.h / 2 - q.y - q.h / 2) - (p.w + q.w) / 2;
+              expect([o.w, o.big, def.name, a, b, between > 2]).toEqual([o.w, o.big, def.name, a, b, true]);
+            }
+        }
+  });
+
+  it("a button comes back where it was: its place depends on the animal alone", () => {
+    for (const def of rides)
+      for (const o of rooms) {
+        const [none, all] = [thumbBoxes(def, restingThumbs(def, false), o), thumbBoxes(def, allThumbs(def, { conquest: false, flag: true }), o)];
+        for (const b of restingThumbs(def, false)) expect(none[b]).toEqual(all[b]);
+      }
+    expect(slotOf(ANIMALS.eagle, "item")).toBe("s1");
+  });
+
+  it("upright, no thumb button is styled under a finger's width", () => {
+    const small = [...hud.matchAll(/^(\.fc-ds [^{]*\.fc-(?:throw|jump|item|special|tower|dive|medic|roll|loop|boost|coverbtn|toss|sprint|grab)[^{ ]*)\{([^}]*)\}/gm)].filter(([, , body]) => Number(/(?:^|;)width:(\d+)px/.exec(body)?.[1] ?? TOUCH) < TOUCH);
+    expect(small.map(([, sel]) => sel)).toEqual([]);
   });
 });
