@@ -52,4 +52,21 @@ describe("building riders", () => {
     // And the one that was built is the one kept.
     expect(prepareAnimal("lion", green)).toBe(lion);
   });
+
+  it("is never held up long by one of them: the Shark Carrier, with its jaws to cut out of its hull, the most work of all", () => {
+    // The quickest each step has been, over a few goes: a busy machine can hold up any one of them.
+    const best: number[] = [];
+    for (let go = 0; go < 4; go++) {
+      // (A color of its own each time, or it's the one already made.)
+      const steps = prepareSteps("sharkship", `#3d8b0${go}`);
+      for (let i = 0; ; i++) {
+        const from = performance.now();
+        const done = steps.next().done;
+        best[i] = Math.min(best[i] ?? Infinity, performance.now() - from);
+        if (done) break;
+      }
+    }
+    const all = best.reduce((a, b) => a + b, 0);
+    expect(Math.max(...best) / all).toBeLessThan(0.1);
+  }, 60_000);
 });

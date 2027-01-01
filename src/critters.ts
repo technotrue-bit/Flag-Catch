@@ -32,7 +32,7 @@ import { DOZER, DOZER_TRACKS, buildDozer } from "./dozermodel";
 import { TANK_TRACKS, buildTank } from "./tankmodel";
 import { rolling } from "./trackshape";
 import { SLED_PARTS, SNOWMO, type SledPart, buildSled } from "./sledmodel";
-import { JAW, type Jaws, cheeksGeo, cutShape, fangsGeo, gulletGeo, liningGeo, seamAt } from "./jawshape";
+import { JAW, type Jaws, cheeksGeo, cutSteps, fangsGeo, gulletGeo, liningGeo, seamAt } from "./jawshape";
 import { backGeo, bellyGeo, deckGeo, finBandGeo, finGeo, mouthGeo, stripeGeo, teethGeo } from "./shipshape";
 
 /**
@@ -3020,7 +3020,7 @@ function* makeAnimal(id: string, team: string): Steps<AnimalRig> {
   // The outline-free copies were only for the crowd shape. Left in userData they'd be deep-copied as JSON every time
   // this rider is cloned (three's Object3D.copy), which was ~40 ms a rider: 10 s to lay out a Conquest match.
   root.traverse((o) => delete o.userData.plain);
-  const jaws = id === "sharkship" ? hangJaws(body) : undefined;
+  const jaws = id === "sharkship" ? yield* hangJaws(body) : undefined;
   far.computeBoundingBox();
   const size = far.boundingBox!.getSize(new THREE.Vector3());
   return {
@@ -3064,19 +3064,23 @@ function* makeAnimal(id: string, team: string): Steps<AnimalRig> {
  * The Shark Carrier's jaws, cut out of its finished hull (see jawshape.ts) and lined. They hang in the ship unseen till
  * they open, and it's drawn as it always was till then.
  */
-function hangJaws(body: THREE.Group): Jaws {
+function* hangJaws(body: THREE.Group): Steps<Jaws> {
   const hull = body.children.find((o) => (o as THREE.Mesh).isMesh) as THREE.Mesh;
   hull.name = "hull";
   const shut = hull.geometry;
   const [, hy, hz] = JAW.hinge;
-  const [bow, rest] = cutShape(shut, (_x, _y, z) => z - hz);
-  const [snout, chin] = cutShape(bow, (_x, y, z) => y - seamAt(z));
-  const lined = (skin: THREE.BufferGeometry, ...lining: THREE.Mesh[]): THREE.Group => {
-    const g = bakeProp(...lining);
+  const [bow, rest] = yield* cutSteps(shut, (_x, _y, z) => z - hz);
+  yield;
+  const [snout, chin] = yield* cutSteps(bow, (_x, y, z) => y - seamAt(z));
+  yield;
+  function* lined(skin: THREE.BufferGeometry, ...lining: THREE.Mesh[]): Steps<THREE.Group> {
+    const g = yield* propSteps(lining);
+    yield;
     const mesh = g.children[0] as THREE.Mesh;
     mesh.geometry = mergeGeometries([skin, mesh.geometry])!;
+    yield;
     return g;
-  };
+  }
   const hang = (name: string, g: THREE.Group): THREE.Group => {
     (g.children[0] as THREE.Mesh).geometry.translate(0, -hy, -hz);
     g.name = name;
@@ -3086,23 +3090,21 @@ function hangJaws(body: THREE.Group): Jaws {
     return g;
   };
   const teeth = (up: boolean) => lit(finish(part(fangsGeo(up), WHITE), GLOSSY * 0.5));
-  const open = (lined(rest, lit(finish(part(gulletGeo(), "#3b0d20", false), RUBBER)), lit(finish(part(cheeksGeo(), "#8f2440", false), RUBBER)), lit(finish(ball("#1d0610", 1.5, 0.62, 0.06, 0, hy, hz + 0.01, false), RUBBER))).children[0] as THREE.Mesh).geometry;
-  return {
-    hull,
-    shut,
-    open,
-    up: hang("jawUp", lined(snout, lit(part(liningGeo(true), "#d2567a", false)), teeth(true))),
-    low: hang("jawLow", lined(chin, lit(part(liningGeo(false), "#a8304f", false)), lit(ball("#ff8fa6", 1.15, 0.36, 1.75, 0, hy - 0.24, hz + 0.82, false)), teeth(false))),
-  };
+  const throat = yield* lined(rest, lit(finish(part(gulletGeo(), "#3b0d20", false), RUBBER)), lit(finish(part(cheeksGeo(), "#8f2440", false), RUBBER)), lit(finish(ball("#1d0610", 1.5, 0.62, 0.06, 0, hy, hz + 0.01, false), RUBBER)));
+  const up = yield* lined(snout, lit(part(liningGeo(true), "#d2567a", false)), teeth(true));
+  const low = yield* lined(chin, lit(part(liningGeo(false), "#a8304f", false)), lit(ball("#ff8fa6", 1.15, 0.36, 1.75, 0, hy - 0.24, hz + 0.82, false)), teeth(false));
+  return { hull, shut, open: (throat.children[0] as THREE.Mesh).geometry, up: hang("jawUp", up), low: hang("jawLow", low) };
 }
 
 /** A prop made of the toy box's parts, baked into one mesh that's lit like a ride. */
 export function bakeProp(...parts: THREE.Object3D[]): THREE.Group {
+  return drain(propSteps(parts));
+}
+
+function* propSteps(parts: THREE.Object3D[]): Steps<THREE.Group> {
   const g = new THREE.Group();
   g.add(...parts);
-  plush = plushFor("", "", g, g, new THREE.Group(), []);
-  drain(bake(g, new Set()));
-  plush = null;
+  yield* asPlush(plushFor("", "", g, g, new THREE.Group(), []), bake(g, new Set()));
   g.traverse((o) => delete o.userData.plain);
   return g;
 }

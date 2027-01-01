@@ -7,6 +7,7 @@
  */
 import * as THREE from "three";
 import { hullAt, lips, mouthZ } from "./shipshape";
+import { type Steps, drain } from "./slices";
 
 /** Height of the line the jaws part along, `z` along the hull: between the grin's lips, where its two rows of teeth cross. */
 export function seamAt(z: number): number {
@@ -51,6 +52,11 @@ export function openJaws(j: Jaws, open: number): void {
  * bend little over one.)
  */
 export function cutShape(geo: THREE.BufferGeometry, side: (x: number, y: number, z: number) => number): [THREE.BufferGeometry, THREE.BufferGeometry] {
+  return drain(cutSteps(geo, side));
+}
+
+/** The same in steps: a ship's hull is thousands of triangles. */
+export function* cutSteps(geo: THREE.BufferGeometry, side: (x: number, y: number, z: number) => number): Steps<[THREE.BufferGeometry, THREE.BufferGeometry]> {
   const names = Object.keys(geo.attributes);
   const pos = geo.attributes.position as THREE.BufferAttribute;
   const from = names.map((n) => geo.attributes[n] as THREE.BufferAttribute);
@@ -83,6 +89,7 @@ export function cutShape(geo: THREE.BufferGeometry, side: (x: number, y: number,
   const count = geo.index ? geo.index.count : pos.count;
   const corner = (i: number): number => (geo.index ? geo.index.getX(i) : i);
   for (let f = 0; f < count; f += 3) {
+    if (f % 3000 === 0) yield;
     const t = [corner(f), corner(f + 1), corner(f + 2)];
     for (const [which, sign] of [[0, 1], [1, -1]] as const) {
       const inside = t.map((i) => (sign > 0 ? off[i] >= 0 : off[i] < 0));
@@ -103,12 +110,17 @@ export function cutShape(geo: THREE.BufferGeometry, side: (x: number, y: number,
       }
     }
   }
-  return halves.map((h) => {
+  const cut: THREE.BufferGeometry[] = [];
+  for (const h of halves) {
     const g = new THREE.BufferGeometry();
-    from.forEach((a, c) => g.setAttribute(names[c], new THREE.BufferAttribute(new (a.array.constructor as new (v: number[]) => THREE.TypedArray)(h.out[c]), a.itemSize, a.normalized)));
+    for (const [c, a] of from.entries()) {
+      yield;
+      g.setAttribute(names[c], new THREE.BufferAttribute(new (a.array.constructor as new (v: number[]) => THREE.TypedArray)(h.out[c]), a.itemSize, a.normalized));
+    }
     g.setIndex(h.tri);
-    return g;
-  }) as [THREE.BufferGeometry, THREE.BufferGeometry];
+    cut.push(g);
+  }
+  return cut as [THREE.BufferGeometry, THREE.BufferGeometry];
 }
 
 // ---- What's in them --------------------------------------------------------------------------------------------------
