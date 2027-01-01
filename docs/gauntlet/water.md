@@ -515,6 +515,9 @@ it was before the Patrol Python came in. Errors are one standard error.
 - **Teams of 8**, a ship on each side, 20 matches on each build: the south won 11 both times. Ships stay out at sea there, so
   a bite comes up less than once a match. Without a ship nothing changes at all: 30 matches of 1 against 1 came out the same,
   point for point.
+- **The five other maps with ships in them**, 16 matches on each build (flags at 32 a side on Deep Lagoon, Ring Reef and Storm
+  Spire, Conquest at 128 on Autumn Timberlands and Snow Peak Village): the ship wins 73% of its fights both times (219 to 80,
+  then 273 to 102). Deep Lagoon moves the most, from 61% to 69%, and that's within chance.
 - **Horde**, waves reached of 15, main and then with the bite: teams of 8, 2.8 and 3.3; of 16, 6.8 and 6.4 (12 matches each).
   All within chance.
 
@@ -531,8 +534,8 @@ it was before the Patrol Python came in. Errors are one standard error.
   are seen shut for 0.15 seconds before the water goes up. The view stood far off at that moment: now it punches in. The ship
   went stiff after it: now it rocks, and chews once. A gray disc under the bow and a name that stayed behind are gone.
 
-- **Cost:** none measured in a match step: 43.9 ms and 44.4 with six matches on four cores, the two builds side by side (7 matches each). A ship
-  with its jaws shut is the same one mesh as before. The jaws are cut out of its hull as the ship is built, in small steps, so
-  opening the game stays smooth.
-- **Remaining:** from the side the lower jaw is a plain white box, and the far fin's tip shows under the raised hull. Not checked: a real
-  phone, two phones in one online match, the sounds by ear, Horde in teams of 32.
+- **Cost:** none measured in a match step: 43.9 ms and 44.4 with six matches on four cores, the two builds side by side (7 matches
+  each). A ship with its jaws shut is the same one mesh as before. The jaws are cut out of its hull as the ship is built, in
+  small steps, so opening the game stays smooth.
+- **Remaining:** from the side the lower jaw is a plain white box, and the far fin's tip shows under the raised hull. Not checked:
+  a real phone, two phones in one online match, the sounds by ear, Horde in teams of 32.
