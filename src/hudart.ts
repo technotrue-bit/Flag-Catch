@@ -42,8 +42,9 @@ const ART = {
   heal: art(`<path d="M23 6h18v17h17v18H41v17H23V41H6V23h17z" fill="#fffaf0"/><path d="M30 14h4M14 30v4" stroke="#8ff0bf" stroke-width="5"/>`),
   flag: art(`<path d="M14 6v54" stroke-width="11"/><path d="M14 7v52" stroke="#fffaf0" stroke-width="4"/><path d="M20 10h38l-7 14 7 14H20z" fill="#ff4f5e"/>`),
   medflag: art(`<path d="M14 6v54" stroke-width="11"/><path d="M14 7v52" stroke="#ffd166" stroke-width="4"/><path d="M20 10h38l-7 14 7 14H20z" fill="#fffaf0"/><path d="M35 15v18M26 24h18" stroke="#2fae6c" stroke-width="7"/>`),
-  roll: art(`<path d="M54 32a22 22 0 1 1-8-17" stroke-width="13"/><path d="M54 32a22 22 0 1 1-8-17" stroke="#fffaf0" stroke-width="6"/><path d="m36 20 20 4 2-20z" fill="#fffaf0"/>`),
-  loop: art(`<path d="M10 32a22 22 0 1 0 8-17" stroke-width="13"/><path d="M10 32a22 22 0 1 0 8-17" stroke="#fffaf0" stroke-width="6"/><path d="M28 20 8 24 6 4z" fill="#fffaf0"/>`),
+  // A plane from behind, tipping over; and a loop-the-loop, in along the ground and out again.
+  roll: art(`<path d="M7 50 57 34" stroke-width="17"/><path d="M7 50 57 34" stroke="#fffaf0" stroke-width="9"/><path d="m30 33-3-8" stroke-width="14"/><path d="m30 33-3-8" stroke="#fffaf0" stroke-width="6"/><circle cx="32" cy="42" r="10.5" fill="#fffaf0"/><path d="M8 27C12 12 30 4 45 11" stroke-width="12"/><path d="M8 27C12 12 30 4 45 11" stroke="#fffaf0" stroke-width="5"/><path d="m45 2 15 15-20 4z" fill="#fffaf0" stroke-width="3"/>`),
+  loop: art(`<path d="M4 53h26a20 20 0 1 0-4 0h20" stroke-width="14"/><path d="M4 53h26a20 20 0 1 0-4 0h20" stroke="#fffaf0" stroke-width="7"/><path d="m44 41 17 12-17 10z" fill="#fffaf0"/>`),
   smoke: art(`<path d="M17 52a12 12 0 0 1-2-24 15 15 0 0 1 28-7 13 13 0 0 1 8 25c-3 5-9 7-14 6z" fill="#fffaf0"/><path d="M24 34a7 7 0 0 1 12-3" />`),
   toss: art(`<path d="M8 14v44" stroke-width="10"/><path d="M8 14v44" stroke="#ffd166" stroke-width="4"/><path d="M13 16h22l-5 9 5 9H13z" fill="#ff5b7b"/><path d="M28 50c2-10 8-14 16-14v-9l17 15-17 15v-9c-7 0-12 0-16 2z" fill="#fffaf0"/>`),
   grenade: art(`<path d="M20 28h24c6 6 6 20 0 26-6 7-18 7-24 0-6-6-6-20 0-26z" fill="#a9c25a"/><path d="M22 16h20v12H22z" fill="#cdd6f4"/><path d="M42 18c10 2 13 8 12 18"/><circle cx="16" cy="13" r="7" stroke="#ffe066"/><path d="M15 40h34M32 28v30" stroke-width="3"/>`),
@@ -77,8 +78,25 @@ export type HudArt = keyof typeof ART;
 /** A drawing as a CSS image value. */
 export const hudArt = (id: HudArt): string => ART[id];
 
-/** The same drawing in white and ink alone, for a button that isn't asking for anything. */
-export const plainArt = (id: HudArt): string => ART[id].replace(/(%23|#)([0-9a-f]{6}|[0-9a-f]{3})\b/gi, (c, hash: string, hex: string) => (hex.toLowerCase() === INK.slice(1).toLowerCase() ? c : `${hash}fffaf0`));
+/** The same drawing in one color and ink, for a button that isn't asking for anything. */
+export const tintArt = (id: HudArt, color: string): string => ART[id].replace(/(%23|#)([0-9a-f]{6}|[0-9a-f]{3})\b/gi, (c, hash: string, hex: string) => (hex.toLowerCase() === INK.slice(1).toLowerCase() ? c : hash + color.slice(1)));
+const WHITE = "#fffaf0";
+/** ...and in white, for one that's reloading. */
+export const plainArt = (id: HudArt): string => tintArt(id, WHITE);
+
+/** SMOKE's own color is a grey, which on a dark disc would say it's reloading. */
+const DULL: Readonly<Record<string, string>> = { "7d8794": "8fc4ff" };
+const light = (c: readonly number[]): number => c.reduce((sum, v, i) => sum + [0.2126, 0.7152, 0.0722][i] * (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4), 0);
+
+/** The color of a ready button's ring and picture: the first in its `paint`, as light as it has to be to stand out from its dark disc. */
+export function ownColor(paint: string): string {
+  const hex = /#([0-9a-f]{6})/i.exec(paint)?.[1].toLowerCase();
+  if (!hex) return WHITE;
+  let c = [0, 2, 4].map((i) => parseInt((DULL[hex] ?? hex).slice(i, i + 2), 16));
+  // Brighter while it can be, so it keeps its strength, then whiter. (That much is 3 to 1 on the disc with a white sky behind it.)
+  while (light(c) < 0.37) c = c.map((v) => Math.min(255, Math.max(...c) < 255 ? v * 1.05 : v + (255 - v) * 0.05));
+  return `#${c.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("")}`;
+}
 
 /** What each button's words mean in pictures; the first match wins. */
 const BY_WORD: Array<[RegExp, HudArt | null]> = [

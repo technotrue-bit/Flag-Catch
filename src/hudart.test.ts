@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { artFor, countsDown, hudArt, plainArt } from "./hudart";
+import { artFor, countsDown, hudArt, ownColor, plainArt, tintArt } from "./hudart";
 import hud from "./hud.ts?raw";
 
 describe("thumb button pictures", () => {
@@ -72,6 +72,34 @@ describe("thumb button pictures", () => {
     const moving = [...new Set([...hud.matchAll(/^(?:\.fc-pad )?\.fc-btn\.(\w+)\{[^}\n]*animation:fc/gm)].map((m) => m[1]))];
     expect(moving).toEqual(expect.arrayContaining(["shake", "tugs", "ready"]));
     expect(moving.filter((state) => !new RegExp(`^\\.fc-still (?:\\.fc-pad )?\\.fc-btn\\.${state}\\{animation:none\\}`, "m").test(hud))).toEqual([]);
+  });
+
+  it("a button that's ready is in its own color, which stands out from its disc over the brightest sky", () => {
+    const painted = [...hud.matchAll(/(?:paintBtn\(\w+, |jumpBg = )[^;]*;/g)].map(([call]) => call).filter((call) => !call.includes("thr,"));
+    const colors = [...new Set([...painted.flatMap((call) => call.match(/#[0-9a-f]{6}/gi) ?? []), ...(/^const OWN[^;]*/m.exec(hud)?.[0].match(/#[0-9a-f]{6}/gi) ?? [])])];
+    expect(colors.length).toBeGreaterThan(20);
+    const alpha = Number(/conic-gradient\(rgba\(30,23,54,([\d.]+)\)/.exec(hud)?.[1]);
+    const disc = [30, 23, 54].map((v) => v * alpha + 255 * (1 - alpha));
+    const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    const light = (c: number[]) => c.map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+    expect(colors.filter((c) => (light(rgb(ownColor(c))) + 0.05) / (light(disc) + 0.05) < 3)).toEqual([]);
+    // Its paint's first color is its own: the rest is how far it has loaded.
+    expect(ownColor("conic-gradient(#46b4e8 90deg, #8fa3b8 90deg)")).toBe("#46b4e8");
+    expect(ownColor("")).toBe("#fffaf0");
+  });
+
+  it("white and grey are for a button that's reloading, or can't be used: SMOKE has a color too", () => {
+    const vivid = (hex: string) => { const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)); return (Math.max(...c) - Math.min(...c)) / Math.max(...c); };
+    for (const c of ["#7d8794", "#e8455b", "#8a74d6", "#5b6ee1", "#3f6fb0"]) expect([c, vivid(ownColor(c)) > 0.25]).toEqual([c, true]);
+    expect(vivid(ownColor("#8fa3b8"))).toBeLessThan(0.25);
+    expect(hud).toMatch(/\.fc-btn:not\(\$\{LOUD\}\)\{[^}]*border:[\d.]+px solid var\(--own/);
+    expect(hud).toMatch(/\.fc-btn\.cd:not\(\$\{LOUD\}\)::before\{background-image:var\(--plain\)\}/);
+    expect(tintArt("jump", "#46b4e8")).toBe(hudArt("jump").replace(/%23fffaf0/g, "%2346b4e8"));
+  });
+
+  it("ROLL and LOOP are two shapes, not one turned over", () => {
+    const steps = (id: "roll" | "loop") => [...decodeURIComponent(hudArt(id)).matchAll(/ d="([^"]+)"/g)].map(([, d]) => d.replace(/[^a-z]/gi, "").toLowerCase()).join(" ");
+    expect(steps("roll")).not.toBe(steps("loop"));
   });
 
   it("white reads on a quiet button's disc over the brightest sky, and over the darkest night", () => {
