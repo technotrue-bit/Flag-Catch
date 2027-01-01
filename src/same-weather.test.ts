@@ -15,6 +15,7 @@ import mainSource from "./main.ts?raw";
 import { type OnlineSetup, guestMatch, hostMatch, newSetup } from "./net/match";
 import { mulberry32 } from "./rng";
 import { type Match, createMatch, isMode } from "./sim";
+import { finish } from "./steps";
 import { mapFor, presetFor } from "./terrain";
 import * as weather from "./weather";
 import type { WeatherKind, WeatherState } from "./weather";
@@ -22,7 +23,7 @@ import { WORLDS, worldById } from "./worlds";
 
 /** What starts a match, in main.ts, and what those lean on. */
 const LIFTED = [
-  "makeWorld", "installMatch", "newMatch", "clampInt", "bootsToTitle",
+  "makeWorld", "worldSteps", "installMatch", "newMatch", "clampInt", "bootsToTitle",
   "freshMatch", "titleDemoMatch", "startTitleDemo", "startDaily",
   "hostStart", "guestStart", "beginOnlineMatch",
   "saveSession", "clearSession", "resumeSession", "SESSION_KEY", "SESSION_PREFIX", "SESSION_MAX_MS",
@@ -47,7 +48,7 @@ const code = (() => {
   // The page's own variables stay outside, where a test can look at them.
   const text = src.statements
     .filter((s) => named(s).some((n) => all.includes(n)))
-    .map((s) => (ts.isVariableStatement(s) && LOADED.includes(named(s)[0]) ? `${named(s)[0]} = ${s.declarationList.declarations[0].initializer!.getText(src)};` : s.getText(src)));
+    .map((s) => (ts.isVariableStatement(s) && LOADED.includes(named(s)[0]) ? `${named(s)[0]} = ${s.declarationList.declarations[0].initializer!.getText(src).replace(/^await /, "")};` : s.getText(src)));
   return ts.transpile(text.join("\n"), { target: ts.ScriptTarget.ES2022 });
 })();
 
@@ -103,7 +104,9 @@ function open(query: string, stored: Map<string, string> = new Map()): Page {
     // The game itself, for real.
     ...weather, ANIMALS, WORLDS, createMatch, dailyFor, isMedicAnimal, isMode, mapFor, presetFor, worldById, newSetup, hostMatch, guestMatch, encodeCheckpoint, decodeCheckpoint, bytesToBase64, base64ToBytes,
     drawn: undefined, builds: 0,
-    buildWorld: (_scene: unknown, m: Match) => {
+    // The page builds its first island in steps (see steps.ts); here they're run straight through.
+    finish, breathing: finish,
+    buildWorldSteps: function* (_scene: unknown, m: Match) {
       state.drawn = { ...m.weather };
       state.builds = (state.builds as number) + 1;
       return { weather: { ...m.weather }, dispose() {} };

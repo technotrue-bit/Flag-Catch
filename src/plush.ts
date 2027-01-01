@@ -82,7 +82,6 @@ const _t = new THREE.Vector3();
 const _b = new THREE.Vector3();
 const _d = new THREE.Vector3();
 const _o = new THREE.Vector3();
-const _dd = new THREE.Vector3();
 const _nm = new THREE.Matrix3();
 
 /**
@@ -103,19 +102,31 @@ export function contactShade(geo: THREE.BufferGeometry, toBody: THREE.Matrix4, b
   _nm.getNormalMatrix(toBody);
   const near: Blob[] = [];
   const mine = new Set(own);
+  const starts: RayStart[] = [];
   for (let i = 0; i < pos.count; i++) {
     _p.fromBufferAttribute(pos, i).applyMatrix4(toBody);
     _n.fromBufferAttribute(nor, i).applyMatrix3(_nm).normalize();
     near.length = 0;
     for (const list of [blobs, own]) for (const b of list) if (b.center.distanceTo(_p) < b.radius + SHADE_REACH) near.push(b);
     if (!near.length) continue;
+    // Where the rays start (off the surface along _n), in each blob's unit-sphere space: the same for every ray.
+    for (let k = 0; k < near.length; k++) {
+      _o.copy(_p).addScaledVector(_n, 0.01).applyMatrix4(near[k].inv);
+      const own = mine.has(near[k]);
+      const start = (starts[k] ??= { x: 0, y: 0, z: 0, c: 0, own });
+      start.x = _o.x;
+      start.y = _o.y;
+      start.z = _o.z;
+      start.c = _o.lengthSq() - 1;
+      start.own = own;
+    }
     // A frame round the normal, to turn the sky's rays onto it.
     _t.set(Math.abs(_n.y) < 0.9 ? 0 : 1, Math.abs(_n.y) < 0.9 ? 1 : 0, 0).cross(_n).normalize();
     _b.crossVectors(_n, _t);
     let hidden = 0;
     for (const [rx, ry, rz] of SKY_RAYS) {
       _d.set(0, 0, 0).addScaledVector(_t, rx).addScaledVector(_b, ry).addScaledVector(_n, rz);
-      hidden += blocked(near, mine, SHADE_REACH);
+      hidden += blocked(near, starts, SHADE_REACH);
     }
     // Overhead, each ray counted by how square it falls on the point.
     let over = 0;
@@ -124,7 +135,7 @@ export function contactShade(geo: THREE.BufferGeometry, toBody: THREE.Matrix4, b
       const cos = _n.x * rx + _n.y * ry + _n.z * rz;
       if (cos <= 0) continue;
       _d.set(rx, ry, rz);
-      over += cos * blocked(near, mine, TOP_REACH);
+      over += cos * blocked(near, starts, TOP_REACH);
       all += cos;
     }
     const top = all > 0 ? 1 - (TOP_STRENGTH * over) / all : 1;
@@ -133,30 +144,43 @@ export function contactShade(geo: THREE.BufferGeometry, toBody: THREE.Matrix4, b
   return out;
 }
 
+/** Where a vertex's rays start in one blob's unit-sphere space, how far outside it that is (squared, less 1), and whether the blob is one of its own. */
+interface RayStart {
+  x: number;
+  y: number;
+  z: number;
+  c: number;
+  own: boolean;
+}
+
 /**
- * How much the ray from _p (off the surface along _n) toward _d is blocked
+ * How much the ray from `starts` (one for each of `near`) toward _d is blocked
  * within `reach`: 1 right against a part, fading to 0 at `reach`. Buried in
- * another part is all shade; in one of `mine` it's the skin over that part,
- * so none, and one of `mine` shades only half as much from outside, so the
+ * another part is all shade; in one of its own it's the skin over that part,
+ * so none, and one of its own shades only half as much from outside, so the
  * creases inside one sculpted skin (between a mane's lobes) stay light.
+ * Run a few hundred thousand times for an animal, so it's plain arithmetic.
  */
-function blocked(near: readonly Blob[], mine: ReadonlySet<Blob>, reach: number): number {
+function blocked(near: readonly Blob[], starts: readonly RayStart[], reach: number): number {
+  const { x: dx, y: dy, z: dz } = _d;
   let most = 0;
-  for (const b of near) {
-    // In the blob's unit-sphere space the ray keeps its length parameter.
-    _o.copy(_p).addScaledVector(_n, 0.01).applyMatrix4(b.inv);
-    _dd.copy(_d).applyMatrix3(b.lin);
-    const c = _o.lengthSq() - 1;
+  for (let i = 0; i < near.length; i++) {
+    const o = starts[i];
     let w = 0;
-    if (c <= 0) w = mine.has(b) ? 0 : 1;
+    if (o.c <= 0) w = o.own ? 0 : 1;
     else {
-      const bq = _o.dot(_dd);
+      // In the blob's space the ray keeps its length parameter.
+      const e = near[i].lin.elements;
+      const x = e[0] * dx + e[3] * dy + e[6] * dz;
+      const y = e[1] * dx + e[4] * dy + e[7] * dz;
+      const z = e[2] * dx + e[5] * dy + e[8] * dz;
+      const bq = o.x * x + o.y * y + o.z * z;
       if (bq < 0) {
-        const a = _dd.lengthSq();
-        const disc = bq * bq - a * c;
+        const a = x * x + y * y + z * z;
+        const disc = bq * bq - a * o.c;
         if (disc >= 0) {
           const f = (-bq - Math.sqrt(disc)) / a / reach;
-          if (f < 1) w = (1 - f * f) * (mine.has(b) ? 0.5 : 1);
+          if (f < 1) w = (1 - f * f) * (o.own ? 0.5 : 1);
         }
       }
     }

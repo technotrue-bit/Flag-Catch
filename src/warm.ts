@@ -160,3 +160,27 @@ export function restore(undo: WarmUndo): void {
   for (const o of undo.dark) o.castShadow = false;
   for (const o of undo.spare) o.visible = true;
 }
+
+/**
+ * The warm-up in slices, for the opening: each time round, the next `size` things are the only ones a camera sees (by
+ * their layers, so their lights and parents stay as they are) and the caller draws them. Everything is put back at the end.
+ */
+export function* warmSlices(root: THREE.Object3D, size: number): Generator<void, void, void> {
+  const undo = warmUp(root);
+  const things: Array<{ o: THREE.Object3D; mask: number }> = [];
+  root.traverseVisible((o) => {
+    if (shaderKey(o)) things.push({ o, mask: o.layers.mask });
+  });
+  try {
+    for (const t of things) t.o.layers.mask = 0;
+    for (let i = 0; i < things.length; i += size) {
+      const slice = things.slice(i, i + size);
+      for (const t of slice) t.o.layers.mask = t.mask;
+      yield;
+      for (const t of slice) t.o.layers.mask = 0;
+    }
+  } finally {
+    for (const t of things) t.o.layers.mask = t.mask;
+    restore(undo);
+  }
+}
