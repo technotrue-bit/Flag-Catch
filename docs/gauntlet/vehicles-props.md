@@ -63,3 +63,18 @@ The bar: Rocket League for vehicle craft, Party Animals for props. Frames are 19
 - **Ship gate (vs main):** won, one judge. The frame used was the one where a cloud's shade kept main's from burning out.
 - **Bar gate (vs Party Animals):** lost, on the paint and the seams, not the shape. Gap named: "The helicopter's hull barely reacts to light: the fuselage is one chalky cream tone with a faint soft gradient, and its panel seams are constant-width black strokes that look drawn on ... Give the shell a satin clear-coated paint with a cool sky reflection on top, a warm grass bounce below and one long highlight running nose to tail, and replace the ink lines with thin recessed grooves that have a lit edge and soft occlusion. Then fillet the side engine pod into the hull."
 - **For next time:** that, on the helicopter and the karts together. The kart's last note asked for the same two things: shut lines, and a crisp sky and horizon in the paint.
+
+## Round 5: bodywork
+
+- **Shot:** the kart shot of rounds 1 to 3 again, the wolf's buggy at full speed from the front corner, against the same Rocket League shot. Both last bar notes, the kart's and the helicopter's, asked for the same things: paint that answers to the light, and seams that are cut in instead of drawn on.
+- **Changed (the wolf's buggy, the lion's quad, the goldfish's cart and the duck's semi):**
+  - Fenders are swept back over the wheels, with a hard crease along the crown, a thick rolled edge of bare metal all round and bolts holding it on.
+  - Seams are cut into the paint: each panel's edge rolls over into a dark gap, so one side of it catches the light. The buggy's doors have them, and so do the helicopter's doors and cowl.
+  - The buggy's launcher is a slotted steel jacket on a barrel you can look down, with a drum of ammo in the team's color. It was a plain tube with a flat black disc on the end. It also gets an air intake in each side, a roll cage and bull bar bent from single tubes, and a bar of four lamps.
+  - The quad has a real handlebar: a swept bar with grips, brake levers and a dial.
+- **Paint:** deep in the shade and brightest where it throws the sun back at you, and it only mirrors strongly at a slant, as lacquer does. It was one even, milky tone. Your own ride's paint takes little of the gold "this is you" glow, which had dulled its color.
+- **How:** `src/fendershape.ts` for the fenders, `seam` and `bent` in `src/skinshape.ts`, and the paint in `src/ride.ts`.
+- **Cost:** no extra draws. Triangles, near / far crowd shape: wolf 35,194 to 35,120 / 11,600 to 9,760; lion 40,796 to 40,308 / 15,516 to 14,734; goldfish 20,636 to 19,916 / 6,860 to 5,996; the duck's semi 64,200 to 63,480 / 22,212 to 21,348. The helicopter's seams add 114 up close. Not timed on a real phone.
+- **Ship gate (vs round 4):** won, one judge. On the old one: "B's fenders and hood read as unfinished blockout: flat-topped, paper-thin green slabs with a milky, washed-out sheen and bare edges, with no seams, fasteners or rolled lip to give them thickness or scale."
+- **Bar gate (vs Rocket League):** lost. Gap named: "The green bodywork has no real surfacing: each fender is a smooth, featureless petal shaded as two flat greens with a hard edge between them, and the hull between the fenders is a vague lump that sinks into shadow under the cannon ... Cut a clear nose wedge, a shoulder line and bevelled creases into the hull and fender crowns, then give the paint a clear-coat layer with a soft sky-to-ground reflection gradient and tight edge highlights."
+- **For next time:** the hull. A nose wedge and a shoulder line, creases that are bevelled so they catch a bright line of light, and paint that rolls from light to dark across each panel.
