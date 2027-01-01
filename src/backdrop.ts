@@ -143,6 +143,7 @@ export interface FarAir {
   lit: THREE.Color;
 }
 
+/** The air over the far world at this hour, with this much cloud (see cloudOver). */
 export function farAir(P: WorldPalette, time: Daytime, cloud: number): FarAir {
   // Its hue lies between the haze along the horizon and the sky overhead (see airHue); at sunset nearer overhead, for
   // violet shade under gold light instead of pink all over.
@@ -152,7 +153,7 @@ export function farAir(P: WorldPalette, time: Daytime, cloud: number): FarAir {
   // than a dark one (by night, in heavy rain, over lava). Most animals are dark, and need it pale behind them there.
   const sky = hex(P.skyHorizon);
   const k = brightness(sky);
-  const shade = sky.clone().lerp(hue.clone().multiplyScalar(k * HOUR[time].haze * (1.8 - 0.8 * smooth(0.2, 0.6, k))), 0.88);
+  const shade = sky.clone().lerp(hue.clone().multiplyScalar(k * HOUR[time].haze * (time === "night" ? 1 : 1 + 0.2 * cloud) * (1.8 - 0.8 * smooth(0.2, 0.6, k))), 0.88);
   const gold = farGold(P, time, cloud);
   // (Moonlight and cloudy light leave the haze its own color; sunlight makes it gold.)
   const own = time === "night" ? 0.8 : 0.3 + 0.6 * cloud;
