@@ -422,18 +422,27 @@ describe("a tree between the camera and you", () => {
 describe("the camera on a landing", () => {
   const GRAVITY = 26;
   /** Falls from a standstill in the air to land at `speed`, then stays down for a second. Gives how far over its place the camera is, each frame. */
-  const drop = (speed: number, { fps = 60, shoot = (_t: number) => false } = {}) => {
+  const drop = (speed: number, { fps = 60, shoot = (_t: number): boolean => false } = {}) => {
     const cam = new Landing();
     const dt = 1 / fps;
     const frames = Math.round((speed / GRAVITY) * fps);
-    const fall = Array.from({ length: frames }, (_, i) => cam.step(dt, (-speed * (i + 1)) / frames, false, shoot((i + 1 - frames) * dt)));
-    const down = Array.from({ length: fps }, (_, i) => cam.step(dt, 0, true, shoot((i + 1) * dt)));
+    const fall = Array.from({ length: frames }, (_, i) => cam.step(dt, (-speed * (i + 1)) / frames, speed, false, shoot((i + 1 - frames) * dt)));
+    const down = Array.from({ length: fps }, (_, i) => cam.step(dt, 0, 0, true, shoot((i + 1) * dt)));
     return { fall, down, hit: fall[fall.length - 1], lowest: Math.min(...down), lowestAt: (down.indexOf(Math.min(...down)) + 1) * dt };
   };
   const HOP = 7.2;
 
   it("hangs back as you fall, so you drop through the picture", () => {
-    expect(drop(HOP).hit).toBeGreaterThan(0.65);
+    const { fall, hit } = drop(HOP);
+    expect(hit).toBeGreaterThan(0.9);
+    // (Already plain to see halfway down.)
+    expect(fall[Math.floor(fall.length / 2)]).toBeGreaterThan(0.35);
+  });
+
+  it("waits for the top of a jump, and starts from there without a jolt", () => {
+    const cam = new Landing();
+    for (let vy = 9; vy > 0; vy -= GRAVITY / 60) expect(cam.step(1 / 60, vy, 9, false, false)).toBe(0);
+    expect(cam.step(1 / 60, -0.2, 9, false, false)).toBeLessThan(0.02);
   });
 
   it("never hangs so far back that you leave the picture", () => {
@@ -441,7 +450,7 @@ describe("the camera on a landing", () => {
   });
 
   it("dips under its place as you land, deeper the faster you fell", () => {
-    expect(drop(HOP).lowest).toBeLessThan(-0.1);
+    expect(drop(HOP).lowest).toBeLessThan(-0.22);
     expect(drop(15).lowest).toBeLessThan(drop(HOP).lowest - 0.03);
     expect(drop(40).lowest).toBeGreaterThan(-0.35);
   });
@@ -487,9 +496,9 @@ describe("the camera on a landing", () => {
 
   it("is back in its place at once when it's told to be", () => {
     const cam = new Landing();
-    for (let i = 0; i < 20; i++) cam.step(1 / 60, -i * 0.5, false, false);
+    for (let i = 0; i < 20; i++) cam.step(1 / 60, -i * 0.5, 10, false, false);
     cam.reset();
     expect(cam.up.x).toBe(0);
-    expect(cam.step(1 / 60, 0, true, false)).toBe(0);
+    expect(cam.step(1 / 60, 0, 0, true, false)).toBe(0);
   });
 });

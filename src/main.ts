@@ -8085,8 +8085,11 @@ function drawFrame(now: number): void {
   }
   shake = Math.max(0, shake - dt * TRAUMA_DECAY);
   kick.update(dt);
-  if (phase === "play" && !settings.reduceMotion && me.out <= 0 && landsWithView(me)) landing.step(dt, me.vy, me.onSurface, controls.fire);
-  else landing.reset();
+  if (phase === "play" && !settings.reduceMotion && me.out <= 0 && landsWithView(me)) {
+    // How fast you'll hit the ground, from how fast you're going and how far there is to fall.
+    const lands = Math.sqrt(me.vy * me.vy + 2 * tune.gravity * Math.max(0, me.y - surfaceHeight(me.x, me.z)));
+    landing.step(dt, me.vy, lands, me.onSurface, controls.fire);
+  } else landing.reset();
   const t = now / 1000;
   let clear = 0;
   if (podium) {

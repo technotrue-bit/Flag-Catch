@@ -102,8 +102,11 @@ export class Kick {
   }
 }
 
-/** The camera's fall: how fast it hangs back (per metre a second you fall, from `slow` on) and at most how far, and the spring it lands on. */
-const FALL = { slow: 2.5, full: 6, hang: 1.5, most: 1.05, stiff: 324, damp: 0.5, hit: 1.25, hardest: 14, letGo: 4, steady: 0.5 };
+/**
+ * The camera's fall. It only moves for a landing harder than `soft` (metres a second), wholly from `full` up. It hangs
+ * back `hang` metres for each one you fall, never more than `most`, and lands on a spring at `hit` times your speed.
+ */
+const FALL = { soft: 4, full: 6.5, hang: 2.6, most: 1.08, stiff: 484, damp: 0.42, hit: 2, hardest: 17, letGo: 3, steady: 0.5 };
 /**
  * The camera as you come down: it hangs back while you fall, so you drop through the picture, then comes down after
  * you, dips under its place with your springs and settles. A small bump doesn't move it, and it holds still for a
@@ -115,8 +118,8 @@ export class Landing {
   private fell = 0;
   private steady = 0;
 
-  /** `vy` is how fast you're going up, `down` whether you're on something. Returns how far over its place the camera is. */
-  step(dt: number, vy: number, down: boolean, shooting: boolean): number {
+  /** `vy` is how fast you're going up, `lands` how fast you'll come down, `down` whether you have. Returns how far over its place the camera is. */
+  step(dt: number, vy: number, lands: number, down: boolean, shooting: boolean): number {
     const { up } = this;
     this.steady = shooting ? FALL.steady : Math.max(0, this.steady - dt);
     if (this.steady > 0) {
@@ -124,15 +127,15 @@ export class Landing {
       up.v = this.fell = 0;
       return (up.x = up.x > 0.001 ? up.x : 0);
     }
-    const fall = down ? 0 : Math.max(0, -vy);
-    const t = Math.min(1, Math.max(0, (fall - FALL.slow) / (FALL.full - FALL.slow)));
-    if (t > 0) {
-      this.fell = t * t * (3 - 2 * t) * fall;
-      up.v = this.fell * FALL.hang * (1 - up.x / FALL.most);
+    const t = Math.min(1, Math.max(0, (lands - FALL.soft) / (FALL.full - FALL.soft)));
+    if (!down && vy < 0 && t > 0) {
+      const hard = t * t * (3 - 2 * t);
+      this.fell = hard * lands;
+      up.v = -vy * hard * FALL.hang * (1 - up.x / FALL.most);
       up.x = Math.min(FALL.most, up.x + up.v * dt);
       return up.x;
     }
-    // (Landed: it keeps coming down at about the speed you did.)
+    // (Landed: it comes down after you, and under.)
     if (this.fell > 0 && down) up.v = -Math.min(FALL.hardest, this.fell * FALL.hit);
     this.fell = 0;
     springTo(up, 0, dt, FALL.stiff, FALL.damp);
