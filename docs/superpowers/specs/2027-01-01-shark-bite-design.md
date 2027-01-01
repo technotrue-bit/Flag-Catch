@@ -35,19 +35,29 @@ Nobody is hurt but in the game's own way: a snap, a spout of water, and the ride
 
 ## Approaches
 
-1. **The bite** (chosen, if matches bear it out). The player does it, it suits a ship with a shark's face, and the rival can beat it. It costs the most work: a new move, its look, and the online version.
+1. **The bite** (chosen: see below). The player does it, it suits a ship with a shark's face, and the rival can beat it. It costs the most work: a new move, its look, and the online version.
 2. **Small deck guns that fire by themselves.** Less work and no new controls. Nothing for the player to do or for a rival to read. Built as a throwaway and measured against the bite in the same matches.
 3. **A gun that shoots nearer and loads faster.** One number. But it stays a lob with a second in the air, so it would be fast enough for swimmers only if it were far too strong at sea.
 
 If the numbers of 1 and 2 are as good, 1 wins: the player does it themselves.
 
+**What 12 matches of each said** (the same seeds, against main): at high tide the ship won 68% of its fights with the guns and 65% with the bite, which is the same within the error (5 points either way). The guns took more from the swimmers, 2.9 points against 0.5, and left them under the 38% they have to keep. So it's the bite.
+
 ## Rules of the move
 
-- FIRE down with a rival in reach and the jaws rested: nothing is decided yet, and the ship keeps its way. Let go within a fifth of a second and it bites; hold on and it's the gun, as if FIRE had gone down then. What the button showed as it went down is what happens, even if the rival has dived by the time it comes up.
-- The bite is a movement of the ship like any other: the shore, other ships and the ebb stop it as they always do. It never runs aground.
+- FIRE down with a rival in reach and the jaws rested: nothing is decided yet, and the ship keeps its way. Let go within a quarter of a second and it bites; hold on and it's the gun, as if FIRE had gone down then. What the button showed as it went down is what happens, even if the rival has dived by the time it comes up.
+- The bite is a movement of the ship like any other: the shore and other ships stop it as they always do. It never runs aground.
+- While the jaws are open the ebb leaves the ship alone. It used to carry ships out to sea from the horn on at up to 20 m/s, so a bite then slid backwards open-mouthed and caught a quarter fewer. Even a captain who bites all the way down is out at sea before the channels shut.
 - Whatever else a close blow lands on, this does too: little escort fish, heal flags, towers, the boss.
 - A guest's phone works out its own ship's bite without waiting for the host, as it does its steering. Who was bitten is the host's word. This takes online version 18: two phones have to agree how the ship moves and what a tap means.
 - A computer captain bites by the same rules, through the same button, after a moment to react, and better on Hard than on Easy. Its rivals dodge by their own skill.
+
+## How it looks
+
+- **The jaws are the ship's own bow.** They're cut out of the finished hull as the model is built, along the line of its painted grin, and lined with gums, teeth, a tongue and a dark throat. Shut, the ship is drawn exactly as it was. Open, it costs one more piece or two, for one ship.
+- **Your own bite is seen from the side.** As the jaws open, your view goes round to the ship's side, on the side that turns it least, and holds still while the ship lunges across the picture. It keeps the shark's face clear of the thumb buttons, stays to see somebody fly out, and goes back sooner after a miss. Your stick steers as it always does. With Reduce motion on, the view stays where it was, nothing shakes or slows down, and there's less water.
+- **The snap has its own water and confetti.** In a big battle the shared effects are used up, just when this has to be seen. A wave off the bow, a crown of water round the jaws, and whoever was in them goes up with it, tumbling, and comes down where they were.
+- **The one it's after** has a red ring close in on them, hears the growl, and sees the whole mouth coming.
 
 ## How we'll know it works
 
