@@ -1509,6 +1509,7 @@ const warmers = new THREE.Group();
 let impactTex: THREE.CanvasTexture | null = null;
 /** A see-through 1x1 picture: a sprite's stand-in before it has its own. */
 let blankTex: THREE.DataTexture | null = null;
+let warmersMade = false;
 /** Making them, in steps: spread over the title screen's quiet moments (see preload), or finished off by the first match that needs them. */
 const makeWarmers = warmerSteps();
 function* warmerSteps(): Steps<void> {
@@ -1558,6 +1559,12 @@ function* warmerSteps(): Steps<void> {
   // The Glide Fish's escorts are drawn with the plain materials.
   warmers.add(buildAnimal("flyfish", TEAMS[0].color).root);
   warmers.traverse((o) => (o.frustumCulled = false));
+  warmersMade = true;
+}
+
+/** What's left of them, behind the loading screen of a match started before the title had time to make them all; null once they're made. */
+function finishWarmers(): Promise<void> | null {
+  return warmersMade ? null : inSlices(makeWarmers);
 }
 
 function warmShaders(): void {
@@ -7958,10 +7965,10 @@ function applyGraphics(): void {
  * screen first, then do it (see loading.ts). A second tap while one is waiting to start does nothing.
  */
 function loadMatch(work: () => void, d: Daily | null = dailyRun): void {
-  loading.loadThen("Loading match…", () => frames.must(work), () => matchCard(d?.world ?? worldId, d?.mode ?? mode));
+  loading.loadThen("Loading match…", () => frames.must(work), () => matchCard(d?.world ?? worldId, d?.mode ?? mode), finishWarmers);
 }
 function loadMenu(work: () => void): void {
-  loading.loadThen("Loading…", () => frames.must(work));
+  loading.loadThen("Loading…", () => frames.must(work), undefined, finishWarmers);
 }
 
 function freshMatch(carryCrown = false): void {
