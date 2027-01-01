@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ANIMALS, flies } from "./animals";
 import { applyTierToSkill } from "./botbrain";
 import { JETS, launch } from "./carrier";
-import { DOGFIGHT, StuntPress, bellyBears, chasedBy, hasWits, lightUp, lostTrack, onTail, outclimbed, runLine, stillThere, threat, tucksUnder, wayOut } from "./dogfight";
+import { DOGFIGHT, StuntPress, bellyBears, chasedBy, hasWits, lightUp, lostTrack, onTail, outWord, outclimbed, runLine, stillThere, threat, tucksUnder, wayOut } from "./dogfight";
 import { eventOk } from "./net/room";
 import { type Difficulty, type Input, type Match, NO_INPUT, SKILLS, STEP, bellyTarget, createMatch, heartsFor, pop, predict, rivalSkill, setAnimal, step, tune } from "./sim";
 import { STEALTH, cloaked, laserBeaten } from "./stealth";
@@ -126,6 +126,25 @@ describe("leaving a dogfight", () => {
     fly(m, 0.3);
     expect(wayOut(me)).toBe("flares");
     expect(fly(m, STEP * 2, { ...AHEAD, special: true })).toContain("stunt");
+  });
+
+  it("a helicopter is told to climb, or to drop when it's too high for that to work, and it does work", () => {
+    for (const [alt, says, climb] of [[7, "CLIMB!", 1], [tune.flyCeiling, "DROP!", -1]] as const) {
+      const { m, me, foe } = chased("axolotl");
+      const lift = alt - me.alt;
+      for (const p of [me, foe]) Object.assign(p, { alt, y: p.y + lift });
+      me.tailAlt = alt;
+      fly(m, 0.3);
+      expect(outWord(me)).toBe(says);
+      expect(fly(m, 1.5, { ...AHEAD, climb })).toContain("stunt");
+    }
+    // Up at the ceiling a climb gets it nowhere, and a flag keeps it low.
+    const { m, me } = chased("axolotl");
+    Object.assign(me, { alt: tune.flyCeiling, tailAlt: tune.flyCeiling, y: me.y + 7 });
+    fly(m, 0.3);
+    expect(fly(m, 1.5, { ...AHEAD, climb: 1 })).not.toContain("stunt");
+    Object.assign(me, { alt: 4, carrying: 1 });
+    expect(outWord(me)).toBe("DROP!");
   });
 });
 

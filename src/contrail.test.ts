@@ -115,6 +115,32 @@ describe("wingtip trails", () => {
     expect(long(1)).toBeLessThan(long(0) * 0.6);
   });
 
+  it("clear away from right by the lens, where one would be a white sheet over the picture", () => {
+    /** Each point of a trail flown past a camera `off` meters to the side of it: how far off the lens it is, and how solid. */
+    const past = (off: number) => {
+      const trails = new Contrails(new THREE.Scene());
+      const cam = new THREE.PerspectiveCamera();
+      cam.position.set(2 + off, 12, 10);
+      for (let i = 0; i < 40; i++) {
+        trails.feed(7, new Float32Array([-2, 12, i * 0.5, 2, 12, i * 0.5]), 0.8);
+        trails.update(1 / 30, cam);
+      }
+      const col = trails.mesh.geometry.getAttribute("color") as THREE.BufferAttribute;
+      const pos = trails.mesh.geometry.getAttribute("position") as THREE.BufferAttribute;
+      return Array.from({ length: trails.mesh.geometry.drawRange.count / 6 }, (_, i) => {
+        const mid = new THREE.Vector3().fromBufferAttribute(pos, i * 2).add(new THREE.Vector3().fromBufferAttribute(pos, i * 2 + 1)).multiplyScalar(0.5);
+        return { far: mid.distanceTo(cam.position), solid: col.getW(i * 2) };
+      });
+    };
+    const by = past(0.5);
+    const clear = past(40);
+    expect(by.filter((p) => p.far < 1.5).length).toBeGreaterThan(1);
+    for (const [i, p] of by.entries()) {
+      if (p.far < 1.5) expect(p.solid, `${p.far.toFixed(1)} m off`).toBe(0);
+      if (p.far > 5) expect(p.solid, `${p.far.toFixed(1)} m off`).toBe(clear[i].solid);
+    }
+  });
+
   it("bend smoothly round a barrel roll instead of in straight pieces", () => {
     const air = new Contrails(new THREE.Scene());
     const camera = new THREE.PerspectiveCamera();

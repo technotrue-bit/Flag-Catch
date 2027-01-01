@@ -14,8 +14,8 @@
  *
  * Only a person's fights work this way: CPU flyers fight each other as before.
  */
-import { type AnimalDef, flies, isHeli } from "./animals";
-import type { Match, Player } from "./sim";
+import { type AnimalDef, ceilingOf, flies, isHeli } from "./animals";
+import { type Match, type Player, tune } from "./sim";
 import { STEALTH, cloaked, dodgeWord, unseen } from "./stealth";
 
 export const DOGFIGHT = {
@@ -399,6 +399,30 @@ export function wayOut(p: Player): "loop" | "roll" | "flares" | "height" | "boos
   if (p.rollCd <= 0) return "roll";
   if (p.loopCd <= 0) return "loop";
   return p.boostFuel > 1 && !p.boostDry ? "boost" : "";
+}
+
+/** Where the rival flyer the warning is about has you in its sights from (see threat). */
+export const SIDE_WORDS: Record<Side, string> = { tail: "ON YOUR TAIL", left: "ON YOUR LEFT", right: "ON YOUR RIGHT", ahead: "HEAD ON" };
+
+/** What to do about it, by the way out they have ready (see wayOut): short, so the warning is whole on every phone. */
+const OUT_WORDS = { loop: "LOOP!", roll: "ROLL!", flares: "FLARES!", height: "CLIMB!", boost: "BOOST!", "": "" } as const;
+
+/** And for flyer `p`: a helicopter with no room left to climb (a flag keeps it low) drops instead. */
+export function outWord(p: Player): string {
+  const out = wayOut(p);
+  const top = p.carrying >= 0 ? tune.flyCarryCeiling : ceilingOf(p.def, tune.flyCeiling);
+  return out === "height" && p.alt + DOGFIGHT.heliStep > top ? "DROP!" : OUT_WORDS[out];
+}
+
+/**
+ * The warning about a Stealth Eagle's laser, `lock` seconds into locking on to `p` (`beaten`: they've dodged in time already).
+ * Nothing helps until the last moment. Then what to do is all it says, so it can be big: there's half a second to read it.
+ */
+export function laserWords(p: Player, lock: number, beaten: boolean): { what: string; todo: string; now: boolean } {
+  const now = lock >= STEALTH.laserLock - STEALTH.laserWindow;
+  if (!now || beaten) return { what: "LASER LOCK", todo: now ? "" : "WAIT FOR IT...", now };
+  const out = dodgeWord(p);
+  return { what: "", todo: out ? `${out} NOW!` : "BRACE!", now };
 }
 
 /** What beats a laser at the last moment, by the word for it (see dodgeWord). */
