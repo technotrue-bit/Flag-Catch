@@ -104,16 +104,15 @@ export interface AnimalRig {
   closeGun?: THREE.Object3D;
   /**
    * The Dozer Mammoth's bulldozer: the blade on its push arms (rotate x to raise it, move z to ram), the shield
-   * wall's center panel on its top edge (scale.y from 0 hidden to 1 up), the cleats along the top of each
-   * track (userData.side 1 left / -1 right; slide each along z by its track's travel modulo TREAD_GAP),
-   * and the tip of its exhaust stack.
+   * wall's center panel on its top edge (scale.y from 0 hidden to 1 up), and the tip of its exhaust stack.
    */
   blade?: THREE.Object3D;
   bladeTop?: THREE.Object3D;
   /** The wall's side wings, left (+x) then right: grow them out by scale x and y (0 hidden to 1 full). */
   bladeWings?: THREE.Object3D[];
-  treads?: THREE.Object3D[];
   exhaust?: THREE.Object3D;
+  /** The two tracks of a ride that runs on them (userData.side 1 left / -1 right): rollTrack rolls each (trackshape.ts). */
+  treads?: THREE.Object3D[];
   /**
    * The Shark Carrier's ship: its tail, which sways; its radar, which turns; and the flight of jets and the helicopter
    * on its deck, hidden while they're out. (Its deck gun is `closeGun`.)
@@ -214,11 +213,6 @@ const KNIT = 0.6;
 const HARD_HATS = new Set(["mammoth", "turtle", "raven", "frog"]);
 /** Eyes, and the small wet bits on a face (noses, goggle lenses): glossy. */
 const GLOSSY = -1;
-
-/** Cleats on each run of a dozer track: how many, where the first sits and how far apart. */
-export const TREAD_GAP = 0.25;
-const TREAD_CLEATS = 7;
-const TREAD_FROM = -0.97;
 
 /** Morph target slots on AnimalRig.face. */
 export const FACE_BLINK = 0;
