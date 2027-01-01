@@ -56,7 +56,7 @@ import { type Action, keyLabel, padLabel } from "./binds";
 import { frameGap, ActionBuffer, SpeculativeDedup, latencyProfile } from "./latency";
 import { GrenadeTrigger, type GrenadeShot } from "./grenadetrigger";
 import { buildMedicBadge } from "./helimodel";
-import { type AnimalRig, BIKE, buildAnimal, FACE_BLINK, FACE_HAPPY, keepAnimalLook, prepareAnimal, setCoat, setInkScale, TIRE_COLOR, TREAD_GAP } from "./critters";
+import { type AnimalRig, BIKE, buildAnimal, FACE_BLINK, FACE_HAPPY, keepAnimalLook, prepareAnimal, prepareSteps, setCoat, setInkScale, TIRE_COLOR, TREAD_GAP } from "./critters";
 import { Exhaust } from "./exhaust";
 import { Crowd, TOKEN_RANGE } from "./crowd";
 import { CapsuleShadows, FLAG_DARK, SHADOW_RUN, SHADOW_X, SHADOW_Z } from "./capsule";
@@ -188,7 +188,7 @@ import {
 } from "./podium-replay";
 import { setSetting } from "./settings";
 import { WORLDS, worldById } from "./worlds";
-import { type World, buildWorld } from "./world";
+import { type World, worldSteps } from "./world";
 import { sameWeather } from "./weather";
 import { VIEW_NEAR, decal, viewFar } from "./decal";
 import { camTurnRate, onSettings, settings } from "./settings";
@@ -201,8 +201,9 @@ import { loading } from "./loading";
 import { IdleQueue } from "./preload";
 import { TitleCast, type TitleHost, type TitleStage, titleStage } from "./titlecast";
 import { hasPortrait, setPortrait } from "./portraits";
-import { shootPortrait } from "./portraitshot";
-import { restore as restoreWarm, warmUp } from "./warm";
+import { shootPortrait, shootPortraitLater } from "./portraitshot";
+import { type Steps, drain, inSlices } from "./slices";
+import { newKinds, restore as restoreWarm, warmSteps, warmUp } from "./warm";
 import { MiniNukes, Nukes, buildNuke, nukeMats } from "./nuke";
 
 const params = new URLSearchParams(location.search);
@@ -384,10 +385,18 @@ const myTeam = (): 0 | 1 => myPlayer().team;
 const visTeam = (t: 0 | 1): 0 | 1 => (t === myTeam() ? 0 : 1);
 /** Whether a match has been played on this island since it was built (see installMatch). */
 let islandPlayed = false;
-let world: World = makeWorld();
+// The island and the riders on it are most of the work of opening the game. On TrueAIGaming that happens inside the
+// site's page, which a phone runs on the same thread, so they're built a few milliseconds at a time with a turn for the
+// page in between (see slices.ts). Here, before anything below is listening: nothing of the game's can run half set up.
+let world: World = await inSlices(islandSteps(true));
+await inSlices(riderSteps(match));
 const crowd = new Crowd(scene);
 /** The island's scenery for this match, at the Graphics setting's detail and holiday theme. */
 function makeWorld(): World {
+  return drain(islandSteps());
+}
+/** The same in steps, to be spread out; `patient` ones may wait for the graphics chip (see worldSteps). */
+function* islandSteps(patient = false): Steps<World> {
   islandPlayed = false;
   look.setBright(match.world.id === "frost" || match.world.id === "snowpeak");
   // The light is picked each time the island is built, so a rematch on the same island keeps it.
@@ -396,7 +405,14 @@ function makeWorld(): World {
   camera.far = viewFar(match.world.fogFar);
   camera.updateProjectionMatrix();
   setSeaLevel(match.field.level);
-  return buildWorld(scene, match, sceneryFor(settings.graphics), renderer, holiday, time);
+  return yield* worldSteps(scene, match, sceneryFor(settings.graphics), renderer, holiday, time, patient);
+}
+/** Each kind of rider in match `m`, in its team's colors, so making everyone's is only copying (see prepareAnimal). */
+function* riderSteps(m: Match): Steps<void> {
+  for (const p of m.players) {
+    // (A carrier needs its ship and all that flies off it.)
+    for (const model of p.def.ship ? ["sharkship", "sharkjet", "sharkheli"] : [lookOf(p.def)]) yield* prepareSteps(model, TEAMS[visTeam(p.team)].color);
+  }
 }
 const fx = new Fx(scene);
 /** The Night Bat's nukes going off, and the warning of where one will land (see nuke.ts). */
@@ -1338,7 +1354,8 @@ function clearHangar(id?: number): THREE.Object3D[] {
   return out;
 }
 
-function rebuildViews(): void {
+/** Everyone on the island, afresh. `warm` draws one of everything, so no shader is built mid match (opening the game does that in steps of its own: see openGame). */
+function rebuildViews(warm = true): void {
   endTitleCast();
   // Everything taken off the island here; shapes and pictures nothing else uses any more are freed at the end.
   const dropped: THREE.Object3D[] = [];
@@ -1446,7 +1463,7 @@ function rebuildViews(): void {
   actionBuf.clear();
   specDedup.clear();
   freeUnused(dropped, farShapes);
-  warmShaders();
+  if (warm) warmShaders();
 }
 
 
@@ -1469,7 +1486,7 @@ function freeUnused(dropped: THREE.Object3D[], shapes: THREE.BufferGeometry[] = 
   for (const root of dropped) root.traverse((o) => each(o, (g) => geos.add(g), (t) => texs.add(t)));
   const keep = (o: THREE.Object3D) => each(o, (g) => geos.delete(g), (t) => texs.delete(t));
   scene.traverse(keep);
-  warmers?.traverse(keep);
+  warmers.traverse(keep);
   for (const g of geos) g.dispose();
   for (const t of texs) t.dispose();
 }
@@ -1479,57 +1496,64 @@ function freeUnused(dropped: THREE.Object3D[], shapes: THREE.BufferGeometry[] = 
  * stars, respawn flags), so its shader is built now. A phone stalls for a
  * moment the first time it draws something new, which read as frame drops.
  */
-let warmers: THREE.Group | undefined;
+const warmers = new THREE.Group();
 /** The impact star's picture (see impact), made on first use. */
 let impactTex: THREE.CanvasTexture | null = null;
 /** A see-through 1x1 picture: a sprite's stand-in before it has its own. */
 let blankTex: THREE.DataTexture | null = null;
-function warmShaders(): void {
-  if (!warmers) {
-    warmers = new THREE.Group();
-    const mats = [fireMat, bombMat, grenadeMat, ...tracerMats, ...bellyMats, ...gatlingMats, ...pistolMats, sniperMat, heavyMat, bigShotMat, ...Object.values(nukeMats), ...Object.values(rigMats), netRopeMat, netRimMat, netWeightMat, smokeScreens.material, ...coverPads.materials, ...snowFx.materials, snowballMat, ...sledMats, ...confettiMats, shieldMat, starMat, boltMat, warnMat, dizzyMat, haloMat, arrowMat];
-    for (const m of mats) warmers.add(new THREE.Mesh(starGeo, m));
-    // Missiles: each side's paint, glow and streak.
-    for (const o of missileWarmers(missileGeo, MISSILE_LEN)) warmers.add(o);
-    warmers.add(buildShell(true));
-    // The Stealth Eagle's laser, its flames and its streak.
-    for (const o of lasers.warmers()) warmers.add(o);
-    warmers.add(buildRespawnFlag(TEAMS[0].color));
-    // A plane's boost flame first shows mid match.
-    warmers.add(new THREE.Mesh(flameGeo, flameMat));
-    warmers.add(new THREE.Mesh(swooshGeo, swooshMat));
-    // Where a carrier's shells come down.
-    const ring = new LandRing(shellPaint[0]);
-    ring.lay(0, 0, 1, () => 0);
-    warmers.add(ring.mesh, new THREE.Mesh(ring.mesh.geometry, aimPaint));
-    warmers.add(new THREE.Mesh(guardGeo, guardMat));
-    // The marks hits leave on a Mammoth's raised blade.
-    const marks = new BladeFace().mesh;
-    marks.visible = true;
-    warmers.add(marks);
-    // A medic's healing beam (instanced pieces) first shows mid match.
-    warmers.add(buildHealBeam().group);
-    // The name tags over animals and the impact star are sprites that first show mid match.
-    warmers.add(new THREE.Sprite(new THREE.SpriteMaterial({ map: blankTexture(), transparent: true, depthWrite: false })));
-    warmers.add(new THREE.Sprite(new THREE.SpriteMaterial({ map: impactTexture(), transparent: true, depthTest: false, depthWrite: false, fog: false })));
-    // One of every animal, shaded as in a match: a bot or player that swaps to an
-    // animal nobody else is playing would otherwise build its shaders mid match.
-    const shade: ShadeUniform = { value: new THREE.Vector2(1, 1) };
-    for (const id of ANIMAL_IDS) {
-      const rig = buildAnimal(id, TEAMS[0].color);
-      ownShade(rig.root, shade);
-      if (id === "eagle") new Veil(rig.root).warm();
-      warmers.add(rig.root);
-    }
-    for (const id of FLEET_MODELS) {
-      const rig = buildAnimal(id, TEAMS[0].color);
-      ownShade(rig.root, shade);
-      warmers.add(rig.root);
-    }
-    // The Glide Fish's escorts are drawn with the plain materials.
-    warmers.add(buildAnimal("flyfish", TEAMS[0].color).root);
-    warmers.traverse((o) => (o.frustumCulled = false));
+/** Making them, in steps: spread over the title screen's quiet moments (see preload), or finished off by the first match that needs them. */
+const makeWarmers = warmerSteps();
+function* warmerSteps(): Steps<void> {
+  const mats = [fireMat, bombMat, grenadeMat, ...tracerMats, ...bellyMats, ...gatlingMats, ...pistolMats, sniperMat, heavyMat, bigShotMat, ...Object.values(nukeMats), ...Object.values(rigMats), netRopeMat, netRimMat, netWeightMat, smokeScreens.material, ...coverPads.materials, ...snowFx.materials, snowballMat, ...sledMats, ...confettiMats, shieldMat, starMat, boltMat, warnMat, dizzyMat, haloMat, arrowMat];
+  for (const m of mats) warmers.add(new THREE.Mesh(starGeo, m));
+  // Missiles: each side's paint, glow and streak.
+  for (const o of missileWarmers(missileGeo, MISSILE_LEN)) warmers.add(o);
+  warmers.add(buildShell(true));
+  // The Stealth Eagle's laser, its flames and its streak.
+  for (const o of lasers.warmers()) warmers.add(o);
+  warmers.add(buildRespawnFlag(TEAMS[0].color));
+  // A plane's boost flame first shows mid match.
+  warmers.add(new THREE.Mesh(flameGeo, flameMat));
+  warmers.add(new THREE.Mesh(swooshGeo, swooshMat));
+  // Where a carrier's shells come down.
+  const ring = new LandRing(shellPaint[0]);
+  ring.lay(0, 0, 1, () => 0);
+  warmers.add(ring.mesh, new THREE.Mesh(ring.mesh.geometry, aimPaint));
+  warmers.add(new THREE.Mesh(guardGeo, guardMat));
+  // The marks hits leave on a Mammoth's raised blade.
+  const marks = new BladeFace().mesh;
+  marks.visible = true;
+  warmers.add(marks);
+  // A medic's healing beam (instanced pieces) first shows mid match.
+  warmers.add(buildHealBeam().group);
+  // The name tags over animals and the impact star are sprites that first show mid match.
+  warmers.add(new THREE.Sprite(new THREE.SpriteMaterial({ map: blankTexture(), transparent: true, depthWrite: false })));
+  warmers.add(new THREE.Sprite(new THREE.SpriteMaterial({ map: impactTexture(), transparent: true, depthTest: false, depthWrite: false, fog: false })));
+  // One of every animal, shaded as in a match: a bot or player that swaps to an
+  // animal nobody else is playing would otherwise build its shaders mid match.
+  const shade: ShadeUniform = { value: new THREE.Vector2(1, 1) };
+  for (const id of ANIMAL_IDS) {
+    yield* prepareSteps(id, TEAMS[0].color);
+    const rig = buildAnimal(id, TEAMS[0].color);
+    ownShade(rig.root, shade);
+    if (id === "eagle") new Veil(rig.root).warm();
+    warmers.add(rig.root);
+    yield;
   }
+  for (const id of FLEET_MODELS) {
+    yield* prepareSteps(id, TEAMS[0].color);
+    const rig = buildAnimal(id, TEAMS[0].color);
+    ownShade(rig.root, shade);
+    warmers.add(rig.root);
+    yield;
+  }
+  // The Glide Fish's escorts are drawn with the plain materials.
+  warmers.add(buildAnimal("flyfish", TEAMS[0].color).root);
+  warmers.traverse((o) => (o.frustumCulled = false));
+}
+
+function warmShaders(): void {
+  drain(makeWarmers);
   // Drawn once, not just compiled: the first draw is when the browser waits
   // for the shader to be ready. The next frame draws over it before it shows.
   // Hidden and off-screen things (flag markers, far animals) are drawn too,
@@ -1908,7 +1932,7 @@ function swapAnimal(id: string): void {
   // the pick screen used to leave the last animal's copies behind (and, online, kept the whole rig alive by its tag).
   swapPlayerView(mineId);
 }
-rebuildViews();
+rebuildViews(false);
 
 // Camera follows behind the heading with a little lag, lifts when airborne.
 let camYaw = myPlayer().heading;
@@ -7900,7 +7924,6 @@ function drawFrame(now: number): void {
   if (isSoftwareGl) window.setTimeout(() => requestAnimationFrame(frame), 180);
   else requestAnimationFrame(frame);
 }
-requestAnimationFrame(frame);
 
 /** A new sharpness, made just before the next frame is drawn (changing it now would wipe the frame just drawn). */
 function setSharpness(ratio: number): void {
@@ -7977,11 +8000,11 @@ function firstMatch(): Match {
   return first;
 }
 
-/** Starts a brisk autonomous 8v8 background match for the Main Menu. */
-function startTitleDemo(): void {
+/** Starts a brisk autonomous 8v8 background match for the Main Menu. `opening`: the game opens with one, its island and riders already up. */
+function startTitleDemo(opening = false): void {
   const lastMap = match.map;
   const lastWorld = match.world;
-  installMatch(titleDemoMatch(), lastMap, lastWorld, true);
+  installMatch(opening ? match : titleDemoMatch(), lastMap, lastWorld, true, opening);
   acc = 0;
 }
 
@@ -8005,8 +8028,9 @@ function titleDemoMatch(): Match {
 /**
  * Makes `next` the match on screen: a new island if its map, world, perspective or weather differs, fresh views and
  * counters. One made on this phone (`ours`) takes the weather of the island it keeps; an online match's or the daily's is set.
+ * With `standing`, its riders are on the island already.
  */
-function installMatch(next: Match, lastMap = match.map, lastWorld = match.world, ours = false): void {
+function installMatch(next: Match, lastMap = match.map, lastWorld = match.world, ours = false, standing = false): void {
   endPodium();
   recentCapFlags.clear();
   partied.clear();
@@ -8027,7 +8051,7 @@ function installMatch(next: Match, lastMap = match.map, lastWorld = match.world,
     world.dispose();
     world = makeWorld();
   }
-  rebuildViews();
+  if (!standing) rebuildViews();
   placeAcorn();
   coach.restart();
   stats = freshStats();
@@ -9199,14 +9223,14 @@ function placePodiumCamera(run: PodiumRun): void {
 }
 
 /** The main menu: live game playing in the background behind Flag Pop. */
-function showTitle(): void {
+function showTitle(opening = false): void {
   sessionCrownLeader = -1;
   if (dailyAsked && !dailyShown) {
     dailyShown = true;
     return showSelect();
   }
   phase = "title";
-  startTitleDemo();
+  startTitleDemo(opening);
   if (music.level !== 0) music.play(0);
   const chSnap = progressStore.challengeStatusFor(progress, new Date());
   hud.showTitle(progress.points, {
@@ -10084,6 +10108,9 @@ function resumedBefore(at: number): boolean {
 
 /** Restores a binary crash-recovery checkpoint and opens it paused. False when absent or invalid. */
 function resumeSession(): boolean {
+  return drain(resumeSteps());
+}
+function* resumeSteps(patient = false): Steps<boolean> {
   let raw: string | null = null;
   try {
     raw = localStorage.getItem(SESSION_KEY);
@@ -10134,9 +10161,11 @@ function resumeSession(): boolean {
   if (next.map !== match.map || next.world !== match.world || next.mode === "conquest" || !sameWeather(next.weather, world.weather)) {
     world.dispose();
     match = next;
-    world = makeWorld();
+    world = yield* islandSteps(patient);
   } else match = next;
-  rebuildViews();
+  yield* riderSteps(match);
+  // (A patient one is the game opening, which warms the shaders up in steps of its own: see openGame.)
+  rebuildViews(!patient);
   placeAcorn();
   coach.restart();
   stats = freshStats();
@@ -10165,9 +10194,9 @@ function resumeSession(): boolean {
 }
 
 /** Opens the kept match, if there is one. One that can't be opened is let go, and the game opens afresh without it. */
-function resumeOrForget(): boolean {
+async function resumeOrForget(): Promise<boolean> {
   try {
-    return resumeSession();
+    return await inSlices(resumeSteps(true));
   } catch (err) {
     clearSession();
     let gone = false;
@@ -10183,31 +10212,76 @@ function resumeOrForget(): boolean {
   }
 }
 
-if (!resumeOrForget()) {
-  if (params.get("autostart") === "1") {
-    hud.root.classList.remove("fc-menu");
-    freshMatch(false);
-    phase = "play";
-    camYaw = myPlayer().heading;
-    placeCamera(1);
-    acc = 0;
-  } else if (movesParam) {
-    showSelect();
-  } else {
-    showTitle();
+/**
+ * The first screen: a kept match put back, or the title. What's slow about it is done in slices too (see slices.ts),
+ * and no frame is drawn until every shader on the island is built: the first one would stop to build them all.
+ */
+async function openGame(): Promise<void> {
+  if (!(await resumeOrForget())) {
+    if (params.get("autostart") === "1") {
+      hud.root.classList.remove("fc-menu");
+      freshMatch(false);
+      phase = "play";
+      camYaw = myPlayer().heading;
+      placeCamera(1);
+      acc = 0;
+    } else if (movesParam) {
+      showSelect();
+    } else {
+      showTitle(bootsToTitle());
+    }
   }
+  const draw = () => {
+    if (renderer.shadowMap.enabled) renderer.shadowMap.needsUpdate = true;
+    look.render(scene, camera);
+  };
+  await inSlices(warmSteps(scene, draw, (o) => look.compile(o, scene, camera), look.compiled));
+  // Built: the loading screen from index.html lifts once the first frames are drawn.
+  loading.done();
+  last = performance.now();
+  requestAnimationFrame(frame);
 }
-// Built: the loading screen from index.html lifts once the first frames are drawn.
-loading.done();
-// While the player sits on a menu, each kind of animal in the rivals' colors is built ahead of time (yours were
-// built for the shader warm-up), so a match's first animals don't add to its loading screen.
+await openGame();
+// While the player sits on a menu, what a match needs next is built ahead of time, a little at a time: one of every
+// kind of animal, the shaders of what only shows up mid match, and each kind in the rivals' colors. So a match's loading
+// screen has little left to do.
 const preload = new IdleQueue(
   () => (phase === "title" || phase === "select") && !loading.showing && document.visibilityState === "visible",
   (cb, ms) => window.setTimeout(cb, ms),
 );
-// The riders' pictures for the pick screen first (which builds them in your colors on the way).
-preload.add(...ANIMAL_IDS.map((id) => () => setPortrait(id, shootPortrait(renderer, id, TEAMS[0].color))));
-preload.add(...[...ANIMAL_IDS, ...FLEET_MODELS].map((id) => () => void prepareAnimal(id, TEAMS[1].color)));
+preload.add(() => makeWarmers, () => preload.add(...warmAhead()));
+// The riders' pictures for the pick screen (built in your colors by now).
+preload.add(...ANIMAL_IDS.map((id) => () => void shootPortraitLater(renderer, id, TEAMS[0].color).then((url) => setPortrait(id, url), () => {})));
+preload.add(...[...ANIMAL_IDS, ...FLEET_MODELS].map((id) => () => prepareSteps(id, TEAMS[1].color)));
+/**
+ * Jobs that build the shaders of the warmers (see warmerSteps), one kind each: it is started, and by the next job the
+ * graphics chip has had time to finish it, so a stand-in far below the sea is drawn for a moment to have it ready to use.
+ */
+function warmAhead(): Array<() => void> {
+  const met = new Set<string>();
+  newKinds(scene, met);
+  const kinds = newKinds(warmers, met);
+  let shown: THREE.Object3D | null = null;
+  const put = (o: THREE.Object3D | null) => {
+    if (shown) scene.remove(shown);
+    shown = o;
+    if (o) scene.add(o);
+  };
+  const standIn = (o: THREE.Object3D) => {
+    const s = o.clone(false);
+    s.visible = s.castShadow = true;
+    s.frustumCulled = false;
+    s.position.set(0, -400, 0);
+    s.updateMatrix();
+    s.updateMatrixWorld(true);
+    return s;
+  };
+  return [...kinds, null, null].map((o, i) => () => {
+    // (A match started since has warmed them all.)
+    if (o) look.compile(o, scene, camera);
+    put(i > 0 && kinds[i - 1] ? standIn(kinds[i - 1]) : null);
+  });
+}
 // The first screen is up and drawn: tell the play page how long the start took (a number only; see ready.ts).
 requestAnimationFrame(() => requestAnimationFrame(() => void reportReady("flag-catch")));
 

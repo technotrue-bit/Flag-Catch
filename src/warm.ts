@@ -12,6 +12,7 @@
  * share their shaders, so the worst a missed case costs is one shader built mid match, never a crash.
  */
 import * as THREE from "three";
+import type { Steps } from "./slices";
 
 const MAPS = [
   "map",
@@ -100,6 +101,28 @@ export interface WarmUndo {
   spare: THREE.Object3D[];
 }
 
+/** Switches `o` on for a warm-up draw: shown (with its parents), not culled, not an empty list, and casting a shadow. */
+function bringOut(o: THREE.Object3D, undo: WarmUndo): void {
+  for (let p: THREE.Object3D | null = o; p; p = p.parent) {
+    if (p.visible) continue;
+    p.visible = true;
+    undo.hidden.push(p);
+  }
+  if (o.frustumCulled) {
+    o.frustumCulled = false;
+    undo.culled.push(o);
+  }
+  const inst = o as THREE.InstancedMesh;
+  if (inst.isInstancedMesh && inst.count === 0) {
+    inst.count = 1;
+    undo.empty.push(inst);
+  }
+  if (!o.castShadow) {
+    o.castShadow = true;
+    undo.dark.push(o);
+  }
+}
+
 /**
  * Sets the scene up for one draw of the first thing of each shader kind: shown (with its parents), not culled, an
  * empty instance list given one instance, and casting a shadow. Later things of a kind already met are hidden. Every call starts afresh:
@@ -109,14 +132,6 @@ export interface WarmUndo {
 export function warmUp(root: THREE.Object3D): WarmUndo {
   const keys = new Set<string>();
   const undo: WarmUndo = { hidden: [], culled: [], empty: [], dark: [], spare: [] };
-  const show = (o: THREE.Object3D | null) => {
-    for (; o; o = o.parent) {
-      if (!o.visible) {
-        o.visible = true;
-        undo.hidden.push(o);
-      }
-    }
-  };
   const visit = (o: THREE.Object3D) => {
     // Plain draw and shadow draw both count: either may be the one a match first needs.
     const lit = shaderKey(o, false);
@@ -127,20 +142,7 @@ export function warmUp(root: THREE.Object3D): WarmUndo {
       if (wantLit || wantShade) {
         keys.add(lit);
         keys.add(shade);
-        show(o);
-        if (o.frustumCulled) {
-          o.frustumCulled = false;
-          undo.culled.push(o);
-        }
-        const inst = o as THREE.InstancedMesh;
-        if (inst.isInstancedMesh && inst.count === 0) {
-          inst.count = 1;
-          undo.empty.push(inst);
-        }
-        if (!o.castShadow) {
-          o.castShadow = true;
-          undo.dark.push(o);
-        }
+        bringOut(o, undo);
       } else if (o.visible && !o.children.length) {
         // A repeat adds nothing but work: a just-built crowd at a base in view would draw every animal in full.
         o.visible = false;
@@ -159,4 +161,60 @@ export function restore(undo: WarmUndo): void {
   for (const o of undo.empty) o.count = 0;
   for (const o of undo.dark) o.castShadow = false;
   for (const o of undo.spare) o.visible = true;
+}
+
+/** The first thing of each shader kind under `root` that isn't in `met` yet (which it's added to). */
+export function newKinds(root: THREE.Object3D, met: Set<string>): THREE.Object3D[] {
+  const out: THREE.Object3D[] = [];
+  root.traverse((o) => {
+    const lit = shaderKey(o, false);
+    if (!lit || met.has(lit)) return;
+    met.add(lit);
+    out.push(o);
+  });
+  return out;
+}
+
+/** How many kinds one warm-up draw takes when the work is spread out: each may have a shader to wait for. */
+const A_DRAW = 2;
+
+/**
+ * The warm-up spread out (see slices.ts), for when the game opens: the same kinds as `warmUp`, a couple a draw, with
+ * everything else under `root` left out of it. Nothing else may draw `root` until it's done. `compile` starts a
+ * thing's shaders building and `ready` says they have, so the page isn't held up while the graphics chip builds them.
+ */
+export function* warmSteps(root: THREE.Object3D, draw: () => void, compile: (o: THREE.Object3D) => void, ready: () => Promise<unknown>): Steps<void> {
+  const kinds = newKinds(root, new Set());
+  yield;
+  for (const o of kinds) {
+    compile(o);
+    yield;
+  }
+  yield ready();
+  const masks = new Map<THREE.Object3D, number>();
+  root.traverse((o) => {
+    // (The lights stay: what a shader is made for depends on them.)
+    if (o === root || (o as THREE.Light).isLight) return;
+    masks.set(o, o.layers.mask);
+    o.layers.mask = 0;
+  });
+  try {
+    for (let i = 0; i < kinds.length; i += A_DRAW) {
+      const some = kinds.slice(i, i + A_DRAW);
+      const undo: WarmUndo = { hidden: [], culled: [], empty: [], dark: [], spare: [] };
+      for (const o of some) {
+        o.layers.mask = 1;
+        bringOut(o, undo);
+      }
+      try {
+        draw();
+      } finally {
+        restore(undo);
+        for (const o of some) o.layers.mask = 0;
+      }
+      yield;
+    }
+  } finally {
+    for (const [o, mask] of masks) o.layers.mask = mask;
+  }
 }

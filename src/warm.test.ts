@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { restore, shaderKey, warmUp } from "./warm";
+import { inSlices } from "./slices";
+import { restore, shaderKey, warmSteps, warmUp } from "./warm";
 
 const toon = () => new THREE.MeshToonMaterial({ color: "#ff0000" });
 
@@ -69,5 +70,45 @@ describe("shader warm-up", () => {
     expect(inst.count).toBe(1);
     restore(undo);
     expect(inst.count).toBe(0);
+  });
+
+  it("spread out, draws each kind once, a couple at a time, and puts everything back", async () => {
+    const scene = new THREE.Scene();
+    scene.add(new THREE.DirectionalLight());
+    scene.add(crowd(40, true), crowd(40));
+    const geo = new THREE.BoxGeometry();
+    for (const m of [new THREE.MeshBasicMaterial(), new THREE.MeshNormalMaterial(), new THREE.MeshLambertMaterial(), new THREE.MeshPhongMaterial()]) scene.add(new THREE.Mesh(geo, m), new THREE.Mesh(geo, m));
+    const inst = new THREE.InstancedMesh(geo, toon(), 8);
+    inst.count = 0;
+    inst.layers.enable(3);
+    scene.add(inst);
+    const camera = new THREE.PerspectiveCamera();
+    const state = () => {
+      const out: unknown[] = [];
+      scene.traverse((o) => out.push([o.visible, o.layers.mask, o.castShadow, o.frustumCulled, (o as THREE.InstancedMesh).count]));
+      return out;
+    };
+    const before = state();
+    const compiled: THREE.Object3D[] = [];
+    const draws: THREE.Object3D[][] = [];
+    let waited = false;
+    const draw = () => {
+      expect(waited).toBe(true);
+      const seen: THREE.Object3D[] = [];
+      let lights = 0;
+      scene.traverseVisible((o) => {
+        if (!o.layers.test(camera.layers)) return;
+        if ((o as THREE.Light).isLight) lights++;
+        else if ((o as THREE.Mesh).isMesh) seen.push(o);
+      });
+      expect(lights).toBe(1);
+      draws.push(seen);
+    };
+    await inSlices(warmSteps(scene, draw, (o) => void compiled.push(o), async () => void (waited = true)));
+    // One toon for the 80 animals, four others, and the empty list.
+    expect(compiled).toHaveLength(6);
+    expect(draws.flat()).toEqual(compiled);
+    expect(Math.max(...draws.map((d) => d.length))).toBeLessThanOrEqual(2);
+    expect(state()).toEqual(before);
   });
 });

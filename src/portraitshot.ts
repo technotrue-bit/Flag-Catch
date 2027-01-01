@@ -10,6 +10,20 @@ const TO_SRGB = Uint8ClampedArray.from({ length: 256 }, (_, i) => {
 });
 
 export function shootPortrait(renderer: THREE.WebGLRenderer, id: string, team: string): string {
+  const px = new Uint8Array(SIZE * SIZE * 4);
+  pose(renderer, id, team, (target) => renderer.readRenderTargetPixels(target, 0, 0, SIZE, SIZE, px));
+  return develop(px);
+}
+
+/** The same, read back when the graphics chip gets to it rather than stopping the page to wait: for taking them ahead of time. */
+export async function shootPortraitLater(renderer: THREE.WebGLRenderer, id: string, team: string): Promise<string> {
+  const px = new Uint8Array(SIZE * SIZE * 4);
+  await pose(renderer, id, team, (target) => renderer.readRenderTargetPixelsAsync(target, 0, 0, SIZE, SIZE, px));
+  return develop(px);
+}
+
+/** Draws the animal and has `read` read it back. */
+function pose<T>(renderer: THREE.WebGLRenderer, id: string, team: string, read: (target: THREE.WebGLRenderTarget) => T): T {
   const rig = buildAnimal(id, team);
   if (rig.fur) rig.fur.visible = false;
   const scene = new THREE.Scene();
@@ -34,18 +48,21 @@ export function shootPortrait(renderer: THREE.WebGLRenderer, id: string, team: s
   const before = renderer.getRenderTarget();
   const clear = renderer.getClearColor(new THREE.Color());
   const alpha = renderer.getClearAlpha();
-  const px = new Uint8Array(SIZE * SIZE * 4);
   try {
     renderer.setRenderTarget(target);
     renderer.setClearColor(0x000000, 0);
     renderer.clear();
     renderer.render(scene, cam);
-    renderer.readRenderTargetPixels(target, 0, 0, SIZE, SIZE, px);
+    return read(target);
   } finally {
     renderer.setRenderTarget(before);
     renderer.setClearColor(clear, alpha);
     target.dispose();
   }
+}
+
+/** The picture's rows, as the renderer gives them, to an image the menus can show. */
+function develop(px: Uint8Array): string {
   const c = document.createElement("canvas");
   c.width = c.height = SIZE;
   const ctx = c.getContext("2d")!;
