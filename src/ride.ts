@@ -24,11 +24,14 @@ export const LAMP = -0.6;
 export const RUBBER = 0.35;
 
 const near = (code: number) => `step( abs( vSoft - (${code.toFixed(2)}) ), 0.05 )`;
+/** Flakes under the lacquer throw light back in the paint's own color, as bright as it goes; only the lacquer's own glint is white. */
+const FLAKES = "mix( vec3( 1.0 ), material.diffuseColor / max( max( material.diffuseColor.r, max( material.diffuseColor.g, material.diffuseColor.b ) ), 0.25 ), 0.7 )";
 
 /**
  * The world as a shiny surface mirrors it along `seen` (in the camera's space): dark hills along the horizon, brightest
- * sky just over them, a bank of sunlit cloud high up and deep blue overhead. The cloud is what runs a highlight along a
- * fender wherever the sun is. `soft` blurs it all, as brushed metal does.
+ * sky just over them, and deep blue overhead, with one broad bank of bright haze halfway up it, wider on two sides of the
+ * sky than on the others. That's what rolls a soft highlight over a fender wherever the sun is, and moves it as the ride
+ * turns. `soft` blurs it all, as brushed metal does.
  */
 const RIDE_SKY = /* glsl */ `
 #if NUM_HEMI_LIGHTS > 0
@@ -37,11 +40,11 @@ vec3 rideSky( const in vec3 seen, const in float soft ) {
 	vec2 round = way.xz / max( length( way.xz ), 0.001 );
 	float hills = 0.06 + 0.08 * round.x * round.y + 0.03 * round.x * ( 4.0 * round.x * round.x - 3.0 );
 	float turns = 1.4 * round.x * round.y + 0.45 * round.y * ( 4.0 * round.y * round.y - 3.0 );
-	float cloud = smoothstep( 0.7, 0.76, way.y ) * smoothstep( 0.92, 0.84, way.y ) * smoothstep( -0.75, -0.3, turns );
-	vec3 sky = hemisphereLights[ 0 ].skyColor * mix( vec3( 3.4, 3.0, 2.7 ), vec3( 0.4, 0.55, 0.85 ), smoothstep( 0.0, 0.5, way.y ) );
-	sky += cloud * ( 1.0 - 3.0 * soft ) * ( 2.6 + 2.0 * hemisphereLights[ 0 ].skyColor );
+	vec3 sky = hemisphereLights[ 0 ].skyColor * mix( vec3( 3.4, 3.0, 2.7 ), vec3( 0.4, 0.55, 0.85 ), smoothstep( 0.0, 0.6, way.y ) );
+	float haze = smoothstep( 0.3, 0.72, way.y ) * smoothstep( 1.0, 0.72, way.y ) * smoothstep( -1.2, 0.6, turns );
+	sky += haze * ( 1.0 - 3.0 * soft ) * ( 1.5 + hemisphereLights[ 0 ].skyColor );
 	vec3 land = hemisphereLights[ 0 ].groundColor * mix( 0.9, 0.12, smoothstep( -0.8, 0.0, way.y ) );
-	return mix( land, sky, smoothstep( hills - 0.02 - soft, hills + 0.02 + soft, way.y ) ) * RECIPROCAL_PI;
+	return mix( land, sky, smoothstep( hills - 0.05 - soft, hills + 0.05 + soft, way.y ) ) * RECIPROCAL_PI;
 }
 #endif
 `;
@@ -81,7 +84,7 @@ void RE_Direct_Ride( const in IncidentLight directLight, const in vec3 geometryP
 		float shows = ( 1.0 - vInk ) * smoothstep( 0.0, 0.15, nl );
 		// A hot core that rolls off over a hand's breadth of a curved panel; less on pale paint, which is near white already.
 		float soft = pow( nh, 90.0 ) * 0.25 * ( 1.0 - 0.85 * smoothstep( 0.25, 0.6, dot( material.diffuseColor, weigh ) ) );
-		vec3 glint = paint * vec3( pow( nh, 700.0 ) * 0.9 + soft ) + steel * mix( material.diffuseColor, vec3( 1.0 ), 0.3 ) * ( pow( nh, 90.0 ) * 0.4 + pow( nh, 10.0 ) * 0.09 );
+		vec3 glint = paint * ( pow( nh, 700.0 ) * 0.9 + soft * ${FLAKES} ) + steel * mix( material.diffuseColor, vec3( 1.0 ), 0.3 ) * ( pow( nh, 90.0 ) * 0.4 + pow( nh, 10.0 ) * 0.09 );
 		// (None down in a seam or an intake.)
 		reflectedLight.directDiffuse += glint * shows * vOcc * sun.color;
 	}
@@ -99,7 +102,7 @@ void RE_IndirectDiffuse_Ride( const in vec3 irradiance, const in vec3 geometryPo
 	if ( paint + steel > 0.5 ) {
 		vec3 mirror = rideSky( reflect( - geometryViewDir, geometryNormal ), 0.28 * steel );
 		float edge = pow( 1.0 - clamp( dot( geometryNormal, geometryViewDir ), 0.0, 1.0 ), 4.0 );
-		vec3 share = paint * vec3( 0.13 + 0.55 * edge ) + steel * mix( material.diffuseColor, vec3( 1.0 ), edge ) * 1.15;
+		vec3 share = paint * ( 0.2 * ${FLAKES} + 0.45 * edge ) + steel * mix( material.diffuseColor, vec3( 1.0 ), edge ) * 1.15;
 		reflectedLight.indirectDiffuse += share * mirror * ( 0.15 + 0.85 * vOcc ) * ( 1.0 - vInk );
 	}
 	#else
@@ -251,15 +254,26 @@ export interface Slice {
   top: number;
   /** How much higher the middle of the deck is than its edge. */
   crown?: number;
+  /** A raised middle: half its width, and how far it stands up. Every slice of a hull needs one, or none. */
+  ridge?: number;
+  rise?: number;
+}
+
+/** How high a slice's deck is, `x` out from its middle. */
+export function deckAt({ deck, top, crown = 0.03, ridge = 0, rise = 0 }: Slice, x: number): number {
+  const out = Math.abs(x);
+  return top + crown * (1 - (out / deck) ** 2) + rise * THREE.MathUtils.clamp(1 - (out - ridge) / Math.max(rise, 1e-6), 0, 1);
 }
 
 /** A symmetrical hull through `slices`, front to back, with a hard shoulder line along its widest part. */
 export function hull(slices: readonly Slice[]): THREE.BufferGeometry {
   return loft(
     slices.map((s) => {
-      const crown = s.crown ?? 0.03;
-      const side: P3[] = [...flank(s), [s.deck * 0.5, s.top + crown * 0.75, s.z]];
-      return [...side, [0, s.top + crown, s.z] as P3, ...side.map(([x, y, z]) => [-x, y, z] as P3).reverse()];
+      // The foot, and both ends of the bevel along the top, of a raised middle's side.
+      const { ridge = 0, rise = 0 } = s;
+      const deck = s.ridge === undefined ? [s.deck * 0.5] : [ridge + rise, ridge + Math.min(0.6 * BEVEL, rise / 2), ridge - 0.75 * BEVEL];
+      const side: P3[] = [...flank(s), ...deck.map((x): P3 => [x, deckAt(s, x), s.z])];
+      return [...side, [0, deckAt(s, 0), s.z] as P3, ...side.map(([x, y, z]) => [-x, y, z] as P3).reverse()];
     }),
     0.35,
   );
@@ -286,16 +300,16 @@ export function sliceAt(slices: readonly Slice[], z: number): Slice {
   const i = Math.max(1, slices.findIndex((s) => s.z <= z));
   const [a, b] = [slices[i - 1], slices[i]];
   const t = THREE.MathUtils.clamp((a.z - z) / (a.z - b.z), 0, 1);
-  const mix = (k: "belly" | "wide" | "deck" | "low" | "line" | "top") => a[k] + (b[k] - a[k]) * t;
-  return { z, belly: mix("belly"), wide: mix("wide"), deck: mix("deck"), low: mix("low"), line: mix("line"), top: mix("top"), crown: (a.crown ?? 0.03) + ((b.crown ?? 0.03) - (a.crown ?? 0.03)) * t };
+  const mix = (k: Exclude<keyof Slice, "z">, none = 0) => (a[k] ?? none) + ((b[k] ?? none) - (a[k] ?? none)) * t;
+  return { z, belly: mix("belly"), wide: mix("wide"), deck: mix("deck"), low: mix("low"), line: mix("line"), top: mix("top"), crown: mix("crown", 0.03), ridge: mix("ridge"), rise: mix("rise") };
 }
 
 /** A band laid along the middle of a hull's deck, `half` wide each side and `lift` above it. */
 export function band(slices: readonly Slice[], half: number, lift: number): THREE.BufferGeometry {
-  return loft(slices.map(({ z: at, top, crown = 0.03, deck }, i) => {
-    const y = top + crown * (1 - 0.25 * Math.min(1, half / (deck * 0.5)));
+  return loft(slices.map((s, i) => {
+    const y = deckAt(s, half);
     // Its ends stand just proud of the hull's, or the two would flicker.
-    const z = at + (i === 0 ? 0.005 : i === slices.length - 1 ? -0.005 : 0);
-    return [[half, y - 0.04, z], [half, y + lift, z], [0, top + crown + lift, z], [-half, y + lift, z], [-half, y - 0.04, z]] as P3[];
+    const z = s.z + (i === 0 ? 0.005 : i === slices.length - 1 ? -0.005 : 0);
+    return [[half, y - 0.04, z], [half, y + lift, z], [0, deckAt(s, 0) + lift, z], [-half, y + lift, z], [-half, y - 0.04, z]] as P3[];
   }));
 }

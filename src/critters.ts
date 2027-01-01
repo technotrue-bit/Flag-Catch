@@ -19,7 +19,7 @@ import { RAMP } from "./models";
 import { fenderShapes } from "./fendershape";
 import { type Place, type Spot, bent, cord, curve, edge, outline, pad, seam, span } from "./skinshape";
 import { Mesher, type Rung, caliperGeo, turn, wheelShapes } from "./wheelshape";
-import { LAMP, PAINT, RIDE_GLOW, RIDE_LIGHTS, RUBBER, STEEL, type Slice, band, flank, hull, loft, sliceAt } from "./ride";
+import { LAMP, PAINT, RIDE_GLOW, RIDE_LIGHTS, RUBBER, STEEL, type Slice, band, deckAt, flank, hull, loft, sliceAt } from "./ride";
 import { PILE_CELLS, pileTexture } from "./pile";
 import { type Blob, blobOf, contactShade, INK_FAR, INK_NEAR, PLUSH_LIGHTS } from "./plush";
 import { sculpt, SCULPT_BLEND, SCULPT_BLEND_HEAD, SCULPT_CELL, SCULPT_MIN_RADIUS, type Sculpted, type SculptPart } from "./sculpt";
@@ -1874,36 +1874,31 @@ function makeAnimal(id: string, team: string): AnimalRig {
       // Buggy with a launcher on the hood and a roll cage.
       const GREEN = "#0f9f80";
       const tub: Slice[] = [
-        { z: 1.36, belly: 0.26, wide: 0.38, deck: 0.24, low: 0.5, line: 0.58, top: 0.64, crown: 0.02 },
-        { z: 1.24, belly: 0.36, wide: 0.48, deck: 0.29, low: 0.47, line: 0.63, top: 0.745 },
-        { z: 0.7, belly: 0.48, wide: 0.57, deck: 0.35, low: 0.46, line: 0.72, top: 0.93 },
-        { z: 0.24, belly: 0.54, wide: 0.62, deck: 0.42, low: 0.46, line: 0.78, top: 1.03 },
-        { z: 0.14, belly: 0.54, wide: 0.62, deck: 0.47, low: 0.46, line: 0.78, top: 0.95, crown: 0 },
-        { z: -0.75, belly: 0.54, wide: 0.62, deck: 0.47, low: 0.46, line: 0.8, top: 0.94, crown: 0 },
-        { z: -1.0, belly: 0.46, wide: 0.58, deck: 0.42, low: 0.54, line: 0.84, top: 1.0 },
-        { z: -1.2, belly: 0.36, wide: 0.5, deck: 0.36, low: 0.66, line: 0.86, top: 0.97 },
+        { z: 1.36, belly: 0.26, wide: 0.38, deck: 0.25, low: 0.5, line: 0.58, top: 0.635, crown: 0.01, ridge: 0.17, rise: 0.02 },
+        { z: 1.24, belly: 0.36, wide: 0.48, deck: 0.31, low: 0.47, line: 0.63, top: 0.73, crown: 0.01, ridge: 0.18, rise: 0.035 },
+        { z: 0.7, belly: 0.48, wide: 0.57, deck: 0.38, low: 0.46, line: 0.72, top: 0.91, crown: 0.01, ridge: 0.2, rise: 0.045 },
+        { z: 0.24, belly: 0.54, wide: 0.62, deck: 0.43, low: 0.46, line: 0.78, top: 1.01, crown: 0.01, ridge: 0.22, rise: 0.045 },
+        { z: 0.14, belly: 0.54, wide: 0.62, deck: 0.47, low: 0.46, line: 0.78, top: 0.95, crown: 0, ridge: 0.22, rise: 0 },
+        { z: -0.75, belly: 0.54, wide: 0.62, deck: 0.47, low: 0.46, line: 0.8, top: 0.94, crown: 0, ridge: 0.22, rise: 0 },
+        { z: -1.0, belly: 0.46, wide: 0.58, deck: 0.42, low: 0.54, line: 0.84, top: 1.0, ridge: 0.2, rise: 0 },
+        { z: -1.2, belly: 0.36, wide: 0.5, deck: 0.36, low: 0.66, line: 0.86, top: 0.97, ridge: 0.18, rise: 0 },
       ];
       add(finish(part(hull(tub), GREEN), PAINT));
       add(finish(part(band(tub, 0.15, 0.012), team, false), PAINT));
-      // The hood is a panel of its own: a seam down each side of it and across it at both ends, with slots beside the stripe.
+      // The hood is a panel of its own, raised down its middle: a seam along each side of it and across it at both ends.
       const onHood = (x: number, z: number, lift: number): Spot => {
-        const { deck, top, crown = 0.03 } = sliceAt(tub, z);
-        const ahead = sliceAt(tub, z + 0.02);
-        const slope = new THREE.Vector3(Math.sign(x) * (crown / deck), 1, (top - ahead.top) / 0.02).normalize();
-        return { p: new THREE.Vector3(x, top + crown * (1 - Math.abs(x) / deck), z).addScaledVector(slope, lift), n: slope };
+        const high = (a: number, b: number) => deckAt(sliceAt(tub, b), a);
+        const n = new THREE.Vector3((high(x - 0.004, z) - high(x + 0.004, z)) / 0.008, 1, (high(x, z - 0.01) - high(x, z + 0.01)) / 0.02).normalize();
+        return { p: new THREE.Vector3(x, high(x, z), z).addScaledVector(n, lift), n };
       };
-      const cutHood = (path: Spot[], color: string) => add(fine(finish(part(seam(path, 0.026), color, false), PAINT)));
+      const cutHood = (path: Spot[], color: string) => add(fine(finish(part(seam(path), color, false), PAINT)));
       for (const z of [1.17, 0.36]) {
-        const half = sliceAt(tub, z).deck - 0.045;
+        const { deck, ridge = 0, rise = 0 } = sliceAt(tub, z);
         cutHood(span(-0.15, 0.15, 2).map((x) => onHood(x, z, 0.02)), team);
-        for (const s of [-1, 1]) cutHood([onHood(s * 0.15, z, 0.008), onHood(s * half, z, 0.008)], GREEN);
+        for (const s of [-1, 1]) cutHood([0.15, ridge, ridge + rise, deck - 0.05].map((x) => onHood(s * x, z, 0.008)), GREEN);
       }
       for (const s of [-1, 1]) {
-        cutHood(span(1.17, 0.36, 4).map((z) => onHood(s * (sliceAt(tub, z).deck - 0.045), z, 0.008)), GREEN);
-        for (let k = 0; k < 4; k++) {
-          const slot: Place = (a, b) => onHood(s * (0.235 + a * 0.065), 0.68 - k * 0.075 + b * 0.02, 0.006);
-          add(fine(finish(part(pad(slot, 2.4, 12, 1, 0.08, 0.6), "#14171d", false), RUBBER)));
-        }
+        cutHood(span(1.17, 0.36, 4).map((z) => onHood(s * (sliceAt(tub, z).deck - 0.05), z, 0.008)), GREEN);
         // Headlights in steel housings, tail lights, side slots and a rock slider between the wheels.
         add(...lamp("#fff1c4", 0.105, s * 0.43, 0.7, 1.41), ...lamp("#ff3b3b", 0.07, s * 0.36, 0.86, -1.2, true));
         // A bracket holds each headlight out on the bull bar.
@@ -1919,7 +1914,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
           add(blade);
         }
         // The seams of its door, cut into the paint round the side.
-        for (const z of [0.3, -0.36]) add(fine(finish(part(seam(outline(flank(sliceAt(tub, z)).map(([x, y]) => [s * x, y, z] as const), [0, 0, s]).map(({ p, n }) => ({ p: p.addScaledVector(n, 0.009), n })), 0.028), GREEN, false), PAINT)));
+        for (const z of [0.3, -0.36]) add(fine(finish(part(seam(outline(flank(sliceAt(tub, z)).map(([x, y]) => [s * x, y, z] as const), [0, 0, s]).map(({ p, n }) => ({ p: p.addScaledVector(n, 0.009), n }))), GREEN, false), PAINT)));
         add(finish(part(cord(bent([[s * 0.6, 0.42, 0.34], [s * 0.69, 0.4, 0.26], [s * 0.69, 0.4, -0.26], [s * 0.6, 0.42, -0.34]], [0, 1, 0], 0.03), 0.048, 7), DARK_STEEL, false), STEEL));
         for (const z of [0.2, -0.2]) add(fine(finish(rod(DARK_STEEL, 0.035, [s * 0.45, 0.44, z], [s * 0.68, 0.4, z]), STEEL)));
         // Weld plates where the cage meets the body.
