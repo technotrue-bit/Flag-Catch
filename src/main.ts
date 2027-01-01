@@ -26,6 +26,7 @@ import { STEALTH, cloaked, dodgeWord, gunLine, gunMark, gunSights, raining } fro
 import { VEIL_OFF, VEIL_ON, VEIL_SEEN, Veil } from "./veil";
 import { LASER_EYE, TALON_HOLD, TALON_IN, TALON_OUT, TALON_REACH } from "./stealthshape";
 import { DogCam, flyerBox, quarry, slimShot } from "./dogcam";
+import { FlyBys, INCOMING, Incoming, passes } from "./incoming";
 import { StuntPress } from "./dogfight";
 import { type BlastEye, BlastView } from "./blastview";
 import { SideAim } from "./sideaim";
@@ -445,6 +446,9 @@ const RAIN_VIEW = { back: 11, up: 5, lookBack: 7, lookDown: 6 };
 const contrails = new Contrails(scene);
 await breath();
 const rush = new Rush(scene);
+/** A rival flyer's rounds as they come at you, and who tears by the lens (see incoming.ts). */
+const incoming = new Incoming(scene);
+const flyBys = new FlyBys();
 // Tire tracks in soft ground (see spray.ts); made now so the shader warm-up covers them.
 const tracks = new Tracks(scene);
 /** The blown-dust circles under low helicopters (see rotorWash). */
@@ -2055,7 +2059,7 @@ function placeCamera(blend: number): void {
   // Never dip under the ground or the sea.
   camWant.y = Math.max(camWant.y, surfaceHeight(camWant.x, camWant.z) + 1.5);
   // Punching in for a barrel roll it moves twice as fast again, to be there as you go over.
-  const quick = Math.min(1, blend * (1 + 2 * dogCam.punch * duel));
+  const quick = Math.min(1, blend * (1 + 2 * Math.max(dogCam.punch, dogCam.braced) * duel));
   camPos.lerp(camWant, quick);
   // Climbing and diving in a dogfight, the lag would let you slide up over your rival or out of the bottom of the view.
   if (duel > 0) camPos.y += (camWant.y - camPos.y) * Math.min(1, blend * 2) * duel;
@@ -3012,7 +3016,8 @@ function handleEvents(silent = false): void {
           break;
         }
         if (near > 0.01) sfx.minigun(pan, mine ? 0.9 : near);
-        if (near > 0.01) fx.muzzle(e.x, e.y, e.z, match.players[e.player]?.heading ?? 0, 0.4);
+        // (One diving on you has guns that flash like it.)
+        if (near > 0.01) fx.muzzle(e.x, e.y, e.z, match.players[e.player]?.heading ?? 0, 0.4 + (match.players[e.player] === dogCam.raider ? 0.5 * dogCam.braced : 0));
         break;
       case "dualMg": {
         if (near > 0.01) sfx.dualMg(pan, mine ? 0.9 : near);
@@ -5233,6 +5238,8 @@ function syncViews(t: number, dt: number): void {
   const meTeam = myTeam();
   const meP = myPlayer();
   let shookOff = false;
+  incoming.clear();
+  const tall = 2 * Math.tan((camera.fov * Math.PI) / 360);
   for (const f of match.fires) {
     alive.add(f.id);
     let mesh = fireMeshes.get(f.id);
@@ -5321,6 +5328,12 @@ function syncViews(t: number, dt: number): void {
           m.userData.life = f.life;
         }
         mesh = m;
+      }
+      const from = match.players[f.owner];
+      if (f.style === "tracer" && f.team !== meTeam && !meP.onSurface && meP.out <= 0 && flies(meP.def) && from && flies(from.def)) {
+        const way = Math.sin(meP.heading) * meP.speed;
+        const on = Math.cos(meP.heading) * meP.speed;
+        mesh.userData.hot = passes(f.x - meP.x, f.y - meP.y - 0.9, f.z - meP.z, f.vx - way, f.vy, f.vz - on) < INCOMING.aim;
       }
       scene.add(mesh);
       fireMeshes.set(f.id, mesh);
@@ -5428,6 +5441,18 @@ function syncViews(t: number, dt: number): void {
         // A streak as long as the round goes in a tenth of a second, so the stream reads as lines of fire.
         // (No longer than it has flown, so a fresh one doesn't poke back through the jet.)
         const flown = (bigShot || (sniper && bomber) ? tune.snipeLife : sniper ? tune.sniperLife : heavy ? HEAVY_LIFE : truckGun ? RIG.gunLife : sledGun ? SLED.gunLife : copGun ? COP.gunLife : bomber ? tune.bellyLife : gatling ? STEALTH.gunLife : pistol ? (mesh.userData.life as number) + 0.02 : tune.minigunLife) - f.life;
+        if (mesh.userData.hot) {
+          // Coming at you: a line of fire along its path, not a block of its own. And it cracks past your ear if it only just misses.
+          mesh.visible = false;
+          incoming.add(camera.position, tall, f.x, f.y, f.z, f.vx, f.vy, f.vz, Math.hypot(f.vx, f.vy, f.vz) * flown, settings.calm ? 0.6 : 1);
+          const [hx, hy, hz] = [f.x - meP.x, f.y - meP.y - 0.9, f.z - meP.z];
+          if (!mesh.userData.gone && hx * f.vx + hy * f.vy + hz * f.vz > 0) {
+            mesh.userData.gone = true;
+            const miss = Math.hypot(hx, hy, hz);
+            if (miss < INCOMING.miss) sfx.zip(panTo(f.x, f.z), 1 - 0.6 * (miss / INCOMING.miss));
+          }
+          continue;
+        }
         const shell = bigShot || (sniper && bomber);
         mesh.scale.z = Math.max(0.3, Math.min(bigShot ? 13 : sniper ? 9 : heavy ? 2.2 : gatling || truckGun || sledGun ? 2.6 : copGun ? 2.2 : pistol ? 1.9 : 6, Math.hypot(f.vx, f.vy, f.vz) * Math.min(heavy ? 0.05 : bigShot ? 0.16 : 0.1, flown)));
         // A side gun's shell is a burning thing you can follow all the way down: never less than a few pixels across.
@@ -5440,6 +5465,8 @@ function syncViews(t: number, dt: number): void {
         }
         // Someone else's, going by close to the lens, is drawn thinner, so it's a streak and not a slab over the picture.
         if (f.owner !== meId) mesh.scale.x = mesh.scale.y = (mesh.userData.wide ??= mesh.scale.x) * slimShot(camera.position, f.x, f.y, f.z, f.vx, f.vy, f.vz, mesh.scale.z);
+        // Your own are thinner too with a rival diving on you, so theirs are the ones you see.
+        else if (bomber && !shell) mesh.scale.x = mesh.scale.y = 1 - 0.6 * dogCam.braced;
         // Your own, down the scope: its tail stops short of the lens rather than filling the view.
         if (bomber && scopeK > 0.3 && f.owner === meId) {
           mesh.scale.z = Math.max(0.3, Math.min(mesh.scale.z, mesh.position.distanceTo(camera.position) - 7));
@@ -5477,6 +5504,7 @@ function syncViews(t: number, dt: number): void {
       fx.burst(f.x, f.y + 0.2, f.z, f.healCluster ? ["#4bf2a7", "#fff8c4"] : grenade ? (f.skidding ? FUSE_SPARKS : SMOKE) : ["#ffd166", "#ff9f1c"], 1, 1.5, 2, 0.14);
     }
   }
+  incoming.show();
   if (shookOff && !staged) hud.call("MISSILE SHAKEN!", "#7fd8ff");
   // Fuse countdowns over grenades rolling on the ground.
   fuseList.length = 0;
@@ -5561,7 +5589,9 @@ function airFx(dt: number, me: Match["players"][number]): void {
   const dim = 0.25 + 0.75 * world.sunPower;
   exhaust.tint.setRGB(dim, dim, Math.min(1, dim * 1.05));
   rush.tint.setRGB(lit, lit, Math.min(1, lit * 1.04));
-  contrails.update(dt, camera, Math.max(dogCam.chase, dogCam.rush));
+  // (Shorter still with one diving on you: they'd hang in knots all over the picture.)
+  contrails.update(dt, camera, Math.max(dogCam.chase, dogCam.rush, 1.45 * dogCam.braced));
+  tearBy(dt, me);
   const f = contrails.peek(me.id);
   const flying = phase === "play" && !hud.paused && !photo && flies(me.def) && me.out <= 0 && !me.onSurface && !!f;
   let dive = 0;
@@ -5569,8 +5599,8 @@ function airFx(dt: number, me: Match["players"][number]): void {
   if (flying && f) {
     const at = drawn(me);
     const speed = Math.abs(me.speed) / me.def.airSpeed;
-    // Pulled along on a rival's tail it streaks past too, if not so thickly.
-    dive = Math.max(diveRush(f.vy, speed), 0.55 * dogCam.chase * smooth(1, 1.3, speed));
+    // Pulled along on a rival's tail it streaks past too, if not so thickly, and with one diving on you.
+    dive = Math.max(diveRush(f.vy, speed), 0.55 * dogCam.chase * smooth(1, 1.3, speed), 0.7 * dogCam.braced);
     const height = at.y - surfaceHeight(at.x, at.z);
     wind = Math.max(dive, 0.16 * smooth(8, 14, height) * speed);
     const fwd = me.speed;
@@ -5586,6 +5616,39 @@ function airFx(dt: number, me: Match["players"][number]): void {
     rush.update(dt, camera, Math.min(1, fast * (1 + surge.x)), Math.sin(at.h) * me.speed, 0, Math.cos(at.h) * me.speed, settings.calm || settings.reduceMotion);
   }
   setRushWind(wind);
+}
+
+/** Whether something at x, z is to your left (below 0) or right (above 0) in the picture, for where its sound comes from. */
+function panTo(x: number, z: number): number {
+  const dx = x - camera.position.x;
+  const dz = z - camera.position.z;
+  const e = camera.matrixWorld.elements;
+  return (dx * e[0] + dz * e[2]) / (Math.hypot(dx, dz) || 1);
+}
+
+/** A rival flyer tearing by the lens: the howl of it, and the view is knocked off them, less with Calm effects and not at all with Reduce motion. */
+function tearBy(dt: number, me: Match["players"][number]): void {
+  const up = phase === "play" && !photo && flies(me.def) && me.out <= 0 && !me.onSurface;
+  for (const o of match.players) {
+    if (o.team === me.team || !flies(o.def)) continue;
+    if (!up || o.out > 0 || o.onSurface || cloaked(o)) {
+      flyBys.forget(o.id);
+      continue;
+    }
+    const at = drawn(o);
+    const dx = at.x - camera.position.x;
+    const dy = at.y + 0.9 - camera.position.y;
+    const dz = at.z - camera.position.z;
+    const gap = Math.hypot(dx, dy, dz) || 1;
+    const hard = flyBys.see(o.id, gap, dt);
+    if (hard <= 0) continue;
+    sfx.flyBy(panTo(at.x, at.z), hard);
+    if (settings.reduceMotion) continue;
+    const calm = settings.calm ? 0.5 : 1;
+    shake = Math.max(shake, 0.5 * hard * calm);
+    const push = (-2.4 * hard * calm * settings.shake) / gap;
+    kick.push(dx * push, dy * push, dz * push, 1);
+  }
 }
 
 /** Scratch for wheelSpray(). */
@@ -8093,7 +8156,7 @@ function drawFrame(now: number): void {
   const jolt = settings.reduceMotion ? 0 : scopeKick * scopeKick * (settings.calm ? 3 : 7);
   const wantFov = flyFov + (baseFov * (me.def.weapon === "belly" ? 0.72 : 0.42) + jolt - flyFov) * scopeK;
   if (podium?.phase !== "replay" && Math.abs(wantFov - camera.fov) > 0.05) {
-    camera.fov += (wantFov - camera.fov) * Math.min(1, dt * (4 + 10 * Math.min(1, surge.x) + 14 * dogCam.punch + 8 * dogCam.chase + 10 * dogCam.rush + 26 * scopeKick));
+    camera.fov += (wantFov - camera.fov) * Math.min(1, dt * (4 + 10 * Math.min(1, surge.x) + 14 * dogCam.punch + 8 * dogCam.chase + 10 * Math.max(dogCam.rush, dogCam.braced) + 26 * scopeKick));
     camera.updateProjectionMatrix();
     setInkScale(camera.fov, viewRect.height);
   }
@@ -10775,6 +10838,8 @@ function clampInt(v: number, lo: number, hi: number): number {
   camera,
   renderer,
   look,
+  /** The dogfight camera (see dogcam.ts). */
+  dogCam,
   bentCull,
   /** The ?perf overlay's per-part frame times (null without ?perf). */
   phases: clock,

@@ -375,10 +375,10 @@ export class Contrails {
     return k;
   }
 
-  /** Age the trails and rebuild the ribbons to face `camera`. The more `brisk` the air (0 to 1), the sooner they fade: twice as fast at 1. */
+  /** Age the trails and rebuild the ribbons to face `camera`. The more `brisk` the air (0 to 1), the sooner they fade: twice as fast at 1 (and past that, as far as a tenth of their usual time). */
   update(dt: number, camera: THREE.Camera, brisk = 0): void {
     this.now += dt;
-    const life = LEVELS[this.level].life * (1 - 0.5 * brisk);
+    const life = LEVELS[this.level].life * Math.max(0.1, 1 - 0.5 * brisk);
     this.life = life;
     const P = MAX_POINTS;
     camera.getWorldPosition(this.eye);
