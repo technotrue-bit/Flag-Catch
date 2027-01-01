@@ -27,6 +27,7 @@ import {
   stowCraft,
 } from "./carrier";
 import { burstBomblet, cpuRig, rigCharges, startRigBash, stepRig, stepRigRocket } from "./bigrig";
+import { jawsComing } from "./bite";
 import { DOGFIGHT, type ShakeHow, aimedAt, awayFrom, bellyBears, chasedBy, clearOfEdge, duelAim, hasWits, justPast, letsYouBy, loopsBack, lostTrack, outclimbed, overGun, pilotRate, pilotTurn, prey, roomToLoop, runAlt, runFrom, runLine, seesComing, shakeOff, stepDogfights, strikeAim, tailPace, tucksUnder } from "./dogfight";
 import { LIFT, cpuCourier, cpuLift, dropAll, flyFloor, lifting, rideTalons, sheltered, stepLifts, stepTalons } from "./lift";
 import { mulberry32, type RNG } from "./rng";
@@ -870,6 +871,8 @@ export interface Input {
   plant?: boolean;
   /** Held: a flyer or SMG user fires. */
   fire?: boolean;
+  /** With `fire`, on a ship: its button shows the bite, so the press is the jaws' unless it's held (see bite.ts). */
+  bite?: boolean;
   /** Pressed: trigger kit special (Mammoth grenade, Lion Roar, Glide Fish Escort, Axolotl Heal Flag). */
   special?: boolean;
   /**
@@ -1048,7 +1051,10 @@ export interface Player {
   gunsT: number;
   gunsTap: boolean;
   flakeT: number;
-  /** Flyers: seconds until the bomb (the Glide Fish: its missiles) is loaded; below 0, how long it has sat ready. */
+  /**
+   * Flyers: seconds until the bomb (the Glide Fish: its missiles) is loaded; below 0, how long it has sat ready. (A ship's
+   * bite rides on this, gunCd, bashT and lockTarget: see bite.ts.)
+   */
   bombCd: number;
   /** Knockouts in a row without being knocked out, the best run this match, and the run of quick ones (multi KO). */
   streak: number;
@@ -1103,7 +1109,7 @@ export interface Player {
   hornCd: number;
   /** Seconds left hitting harder (tune.roarBuffMult times), from a Lion's roar or a Big Rig Duck's horn. */
   buffT: number;
-  /** Active Mammoth forward bash animation timer. */
+  /** Active Mammoth forward bash animation timer. (The Big Rig Duck's lunge, and a ship's bite.) */
   bashT: number;
   /** The Mech Frog: folded down into its hopping frog form, and seconds left changing over (see tune.morphTime). */
   leaping: boolean;
@@ -1561,6 +1567,9 @@ export type SimEvent =
   | { kind: "lift"; x: number; y: number; z: number; player: number; target: number; how: "up" | "down" | "off" | "lost" }
   /** The Shark Carrier's deck gun goes off. */
   | { kind: "mortar"; x: number; y: number; z: number; player: number }
+  /** A ship's jaws open for `target` (-1: nobody any more), and shut on `n` rivals (see bite.ts). */
+  | { kind: "bite"; x: number; y: number; z: number; player: number; target: number }
+  | { kind: "chomp"; x: number; y: number; z: number; player: number; n: number }
   /** Its aircraft (`craft` 1 the jets, 2 the helicopter) leave the deck, fly home, or are lost, from (x, y, z). */
   | { kind: "craft"; x: number; y: number; z: number; player: number; by: number; craft: number; how: "launch" | "home" | "lost" }
   /** Its ship, at anchor with the captain away flying, is hit: `hp` hearts left. */
@@ -6275,8 +6284,13 @@ export function inFront(m: Match, p: Player, reach: number, cone: number): Playe
 
 /** What isn't a player that such a blow lands on: `reach` out from (x, z), for `dmg` hearts. */
 export function strikeThings(m: Match, p: Player, x: number, z: number, reach: number, dmg: number): void {
-  hitMiniFish(m, x, p.y + 1.2, z, p.team, reach, dmg);
   hitHull(m, x, p.y + 1.2, z, reach * 0.8, p.team, dmg, p.id, "blast");
+  strikeLoose(m, p, x, z, reach, dmg);
+}
+
+/** The same without the ships. */
+export function strikeLoose(m: Match, p: Player, x: number, z: number, reach: number, dmg: number): void {
+  hitMiniFish(m, x, p.y + 1.2, z, p.team, reach, dmg);
   hitHealFlag(m, x, z, p.team, reach);
   damageBuildingsAt(m, x, z, reach, dmg);
   damageTowersAt(m, x, z, reach, p.team, dmg);
@@ -9827,7 +9841,8 @@ function cpuInput(m: Match, p: Player): Input {
   const tank = p.def.blade ? cpuTank(m, p, sk, thought) : null;
   // Check incoming projectile early so the Tactical Neural Net can react immediately.
   p.dodgeCd -= STEP;
-  const shot = p.dodgeCd <= 0 && !p.diving && !covered && !tank ? incoming(m, p) : undefined;
+  // (A Shark Carrier's open jaws are one more thing to get out of the way of.)
+  const shot = p.dodgeCd <= 0 && !p.diving && !covered && !tank ? (incoming(m, p) ?? jawsComing(p, sk.react)) : undefined;
   const useNet = isTeamNeuralEnabled(p.team);
   const netScale = useNet ? clamp(0.42 + sk.tactics * 0.68, 0.35, 1.1) : 0;
   const net = p.mind.net;

@@ -8,7 +8,8 @@ import { type Input, NO_INPUT } from "../sim";
 /**
  * [step number, dirX, dirZ, held buttons (1 jump, 2 dive, 4 fire, 8 Jump physically held, 16 aim assist,
  * 32 "8 and 16 are sent", 64 reverse, 128 fly up, 256 fly down, 512 the last barrel roll went left, 1024 boost,
- * 2048 the last Special was a tap that fires one Mammoth grenade, 4096 the Mech Frog's shield), throws,
+ * 2048 the last Special was a tap that fires one Mammoth grenade, 4096 the Mech Frog's shield, 8192 a Shark Carrier's
+ * FIRE shows the bite), throws,
  * items, flags planted, specials?, towers?, bombs?, barrel rolls?, loops?, Tank Turtle barrel tilt while aiming?].
  */
 export type InputFrame = [number, number, number, number, number, number, number, number?, number?, number?, number?, number?, number?];
@@ -60,7 +61,8 @@ export class InputSender {
       (this.rollLeft ? 512 : 0) |
       (input.boost ? 1024 : 0) |
       (this.specialOne ? 2048 : 0) |
-      (input.guard ? 4096 : 0);
+      (input.guard ? 4096 : 0) |
+      (input.bite ? 8192 : 0);
     const frame: InputFrame = [
       this.seq,
       r3(input.dirX),
@@ -155,6 +157,7 @@ export class InputQueue {
       dive: (cur[3] & 2) !== 0,
       guard: (cur[3] & 4096) !== 0,
       fire: (cur[3] & 4) !== 0,
+      bite: (cur[3] & 8192) !== 0,
       // An older phone doesn't send these: its jumps are never cut and it gets no aim assist.
       jumpHeld: cur[3] & 32 ? (cur[3] & 8) !== 0 : undefined,
       aim: (cur[3] & 32) !== 0 && (cur[3] & 16) !== 0,
@@ -202,7 +205,7 @@ function toFrame(raw: unknown): InputFrame | null {
     Math.floor(seq),
     dx * k,
     dz * k,
-    held & 8191,
+    held & 16383,
     presses(t),
     presses(i),
     presses(p),
