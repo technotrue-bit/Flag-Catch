@@ -21,10 +21,11 @@ import { type Place, type Spot, bent, cord, curve, edge, outline, pad, seam, spa
 import { Mesher, type Rung, caliperGeo, turn, wheelShapes } from "./wheelshape";
 import { LAMP, PAINT, RIDE_GLOW, RIDE_LIGHTS, RIDE_SURFACE, RUBBER, STEEL, type Slice, band, deckAt, flank, hull, loft, rideWear, sliceAt, worn } from "./ride";
 import { PILE_CELLS, pileTexture } from "./pile";
-import { type Blob, blobOf, contactShade, INK_FAR, INK_NEAR, PLUSH_LIGHTS } from "./plush";
-import { sculpt, SCULPT_BLEND, SCULPT_BLEND_HEAD, SCULPT_CELL, SCULPT_MIN_RADIUS, type Sculpted, type SculptPart } from "./sculpt";
+import { type Blob, blobOf, contactShadeSteps, INK_FAR, INK_NEAR, PLUSH_LIGHTS } from "./plush";
+import { sculptSteps, SCULPT_BLEND, SCULPT_BLEND_HEAD, SCULPT_CELL, SCULPT_MIN_RADIUS, type Sculpted, type SculptPart } from "./sculpt";
 import type { Graphics } from "./settings";
 import { buildRescueHeli } from "./helimodel";
+import { type Steps, drain } from "./slices";
 import { PATROL_PARTS, type PatrolPart, buildPatrol } from "./patrolmodel";
 import { type Crawler, crawlerMarks, crawlerTrack } from "./crawler";
 import { DOZER, DOZER_TRACKS, buildDozer } from "./dozermodel";
@@ -1169,16 +1170,35 @@ export function buildAnimal(id: string, team: string): AnimalRig {
  * (see preload.ts) calls it so a match's first animals of each kind are ready when it starts.
  */
 export function prepareAnimal(id: string, team: string): AnimalRig {
+  return drain(prepareSteps(id, team));
+}
+
+/** The same, in steps that can be spread out (see slices.ts): one rider is up to a tenth of a second's work on a phone. */
+export function* prepareSteps(id: string, team: string): Steps<AnimalRig> {
   const key = `${id}|${team}`;
-  let master = built.get(key);
-  if (!master) {
-    master = makeAnimal(id, team);
-    built.set(key, master);
-  }
+  const have = built.get(key);
+  if (have) return have;
+  const made = yield* makeAnimal(id, team);
+  // Somebody else may have needed it, and built it in one go, while these steps were being spread out.
+  const master = built.get(key) ?? made;
+  built.set(key, master);
   return master;
 }
 
-function makeAnimal(id: string, team: string): AnimalRig {
+/** Runs the baking steps of one animal with its own plush setup in place, so two built by turns never mix. */
+function* asPlush(own: Plush, steps: Steps<void>): Steps<void> {
+  for (;;) {
+    plush = own;
+    try {
+      if (steps.next().done) return;
+    } finally {
+      plush = null;
+    }
+    yield;
+  }
+}
+
+function* makeAnimal(id: string, team: string): Steps<AnimalRig> {
   const root = new THREE.Group();
   const body = new THREE.Group();
   const head = new THREE.Group();
@@ -2870,7 +2890,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
       break;
     }
     default:
-      return makeAnimal("lion", team);
+      return yield* makeAnimal("lion", team);
   }
   if (!flagMount.parent) body.add(flagMount);
   body.name = "body";
@@ -2900,7 +2920,10 @@ function makeAnimal(id: string, team: string): AnimalRig {
   if (FURRY.has(id) && !HARD_HATS.has(id) && id !== "lion" && id !== "panther") tuft(head, team);
   // How soft each part is and the shade the parts cast on each other, worked out over the whole animal at rest
   // before its groups are baked down (see plush.ts).
-  plush = plushFor(id, team, root, body, head, wings);
+  const mine = plushFor(id, team, root, body, head, wings);
+  const kept = teamShades.get(id);
+  if (kept) mine.shades = kept;
+  yield;
   // Bake: each group of still parts becomes one outlined mesh.
   const keepSet = new Set<THREE.Object3D>([
     head,
@@ -2925,66 +2948,71 @@ function makeAnimal(id: string, team: string): AnimalRig {
     ...(semi ? Object.values(semi) : []),
     ...axles,
   ]);
-  bake(body, keepSet, FURRY.has(id) ? team : null);
-  bake(head, new Set<THREE.Object3D>([...wings, ...(sled ? [sled.jaw, sled.hat] : []), ...(patrol ? [patrol.tongue, patrol.hat] : [])]), FURRY.has(id) ? team : null);
-  for (const w of [...wings, ...wheels, ...rotors, ...props, ...doors, ...talons]) bake(w as THREE.Group, new Set());
-  if (mech) {
-    const joints = new Set<THREE.Object3D>(Object.values(mech));
-    for (const n of MECH_PARTS) bake(mech[n], joints);
-  }
-  if (moto) {
-    const joints = new Set<THREE.Object3D>(Object.values(moto));
-    // (Only its tail has fur of its own to grow: the rest of it is in its racing leathers.)
-    for (const n of MOTO_PARTS) bake(moto[n], joints, n === "tail" ? team : null);
-    // Put away, they aren't drawn, nor part of the crowd's shape.
-    for (const n of ["gunL", "gunR", "bomb", "glow"] as const) {
-      moto[n].visible = false;
-      moto[n].traverse((o) => (o.userData.glass = true));
+  const bakes = function* (): Steps<void> {
+    yield* bake(body, keepSet, FURRY.has(id) ? team : null);
+    yield* bake(head, new Set<THREE.Object3D>([...wings, ...(sled ? [sled.jaw, sled.hat] : []), ...(patrol ? [patrol.tongue, patrol.hat] : [])]), FURRY.has(id) ? team : null);
+    for (const w of [...wings, ...wheels, ...rotors, ...props, ...doors, ...talons]) yield* bake(w as THREE.Group, new Set());
+    if (mech) {
+      const joints = new Set<THREE.Object3D>(Object.values(mech));
+      for (const n of MECH_PARTS) yield* bake(mech[n], joints);
     }
-  }
-  if (sled) {
-    const joints = new Set<THREE.Object3D>(Object.values(sled));
-    for (const n of SLED_PARTS) bake(sled[n], joints);
-    // Its guns are put away: down in the hood, and their barrels not drawn.
-    sled.guns.position.y = -SNOWMO.stow;
-    sled.barrels.visible = false;
-    sled.barrels.traverse((o) => (o.userData.glass = true));
-  }
-  if (patrol) {
-    const joints = new Set<THREE.Object3D>(Object.values(patrol));
-    for (const n of PATROL_PARTS) bake(patrol[n], joints);
-    // Its guns are in, its lights off and its tongue in its mouth: not drawn, nor part of the crowd's shape.
-    for (const n of ["gunL", "gunR", "red", "blue", "tongue"] as const) {
-      patrol[n].visible = false;
-      patrol[n].traverse((o) => (o.userData.glass = true));
+    if (moto) {
+      const joints = new Set<THREE.Object3D>(Object.values(moto));
+      // (Only its tail has fur of its own to grow: the rest of it is in its racing leathers.)
+      for (const n of MOTO_PARTS) yield* bake(moto[n], joints, n === "tail" ? team : null);
+      // Put away, they aren't drawn, nor part of the crowd's shape.
+      for (const n of ["gunL", "gunR", "bomb", "glow"] as const) {
+        moto[n].visible = false;
+        moto[n].traverse((o) => (o.userData.glass = true));
+      }
     }
-  }
-  if (turret) {
-    bake(turret, new Set());
-    // Folded away, it's not drawn at all, nor part of the crowd's shape.
-    turret.visible = false;
-    turret.traverse((o) => (o.userData.glass = true));
-  }
-  if (gun) bake(gun, new Set());
-  if (closeGun) bake(closeGun, new Set());
-  if (ship) for (const n of SHIP_BITS) bake(ship[n], new Set());
-  if (semi) for (const n of SEMI_BITS) bake(semi[n], new Set());
-  for (const g of axles) bake(g, new Set());
-  if (tailRotor) bake(tailRotor, new Set());
-  if (blade) bake(blade, new Set([...(bladeTop ? [bladeTop] : []), ...bladeWings]));
-  if (bladeTop) bake(bladeTop, new Set());
-  for (const g of bladeWings) bake(g, new Set());
-  for (const g of treads) {
-    const rolls = g.userData.rolls as { poses: THREE.Group[]; pitch: number } | undefined;
-    delete g.userData.rolls;
-    bake(g, new Set());
-    if (!rolls) continue;
-    for (const o of rolls.poses) bake(o, new Set());
-    const [now, half, whole] = [g, ...rolls.poses].map((o) => o.children[0] as THREE.Mesh);
-    rolling(now, half, whole, rolls.pitch);
-  }
-  plush = null;
+    if (sled) {
+      const joints = new Set<THREE.Object3D>(Object.values(sled));
+      for (const n of SLED_PARTS) yield* bake(sled[n], joints);
+      // Its guns are put away: down in the hood, and their barrels not drawn.
+      sled.guns.position.y = -SNOWMO.stow;
+      sled.barrels.visible = false;
+      sled.barrels.traverse((o) => (o.userData.glass = true));
+    }
+    if (patrol) {
+      const joints = new Set<THREE.Object3D>(Object.values(patrol));
+      for (const n of PATROL_PARTS) yield* bake(patrol[n], joints);
+      // Its guns are in, its lights off and its tongue in its mouth: not drawn, nor part of the crowd's shape.
+      for (const n of ["gunL", "gunR", "red", "blue", "tongue"] as const) {
+        patrol[n].visible = false;
+        patrol[n].traverse((o) => (o.userData.glass = true));
+      }
+    }
+    if (turret) {
+      yield* bake(turret, new Set());
+      // Folded away, it's not drawn at all, nor part of the crowd's shape.
+      turret.visible = false;
+      turret.traverse((o) => (o.userData.glass = true));
+    }
+    if (gun) yield* bake(gun, new Set());
+    if (closeGun) yield* bake(closeGun, new Set());
+    if (ship) for (const n of SHIP_BITS) yield* bake(ship[n], new Set());
+    if (semi) for (const n of SEMI_BITS) yield* bake(semi[n], new Set());
+    for (const g of axles) yield* bake(g, new Set());
+    if (tailRotor) yield* bake(tailRotor, new Set());
+    if (blade) yield* bake(blade, new Set([...(bladeTop ? [bladeTop] : []), ...bladeWings]));
+    if (bladeTop) yield* bake(bladeTop, new Set());
+    for (const g of bladeWings) yield* bake(g, new Set());
+    for (const g of treads) {
+      const rolls = g.userData.rolls as { poses: THREE.Group[]; pitch: number } | undefined;
+      delete g.userData.rolls;
+      yield* bake(g, new Set());
+      if (!rolls) continue;
+      for (const o of rolls.poses) yield* bake(o, new Set());
+      const [now, half, whole] = [g, ...rolls.poses].map((o) => o.children[0] as THREE.Mesh);
+      rolling(now, half, whole, rolls.pitch);
+    }
+  };
+  yield* asPlush(mine, bakes());
+  if (kept) teamShades.delete(id);
+  else teamShades.set(id, mine.shades);
   const far = bakeWhole(root, body);
+  yield;
   // The outline-free copies were only for the crowd shape. Left in userData they'd be deep-copied as JSON every time
   // this rider is cloned (three's Object3D.copy), which was ~40 ms a rider: 10 s to lay out a Conquest match.
   root.traverse((o) => delete o.userData.plain);
@@ -3031,7 +3059,7 @@ export function bakeProp(...parts: THREE.Object3D[]): THREE.Group {
   const g = new THREE.Group();
   g.add(...parts);
   plush = plushFor("", "", g, g, new THREE.Group(), []);
-  bake(g, new Set());
+  drain(bake(g, new Set()));
   plush = null;
   g.traverse((o) => delete o.userData.plain);
   return g;
@@ -3306,7 +3334,7 @@ function inked(geo: THREE.BufferGeometry, ink: 0 | 1): THREE.BufferGeometry {
  * shows around the part, like a pen line, in the same draw call. A group
  * with eyes in it becomes the face, with its expressions as morph targets.
  */
-function bake(group: THREE.Group, keep: Set<THREE.Object3D>, furFor: string | null = null): void {
+function* bake(group: THREE.Group, keep: Set<THREE.Object3D>, furFor: string | null = null): Steps<void> {
   const parts: THREE.BufferGeometry[] = [];
   /** The same parts without their outlines, for the crowd shape (see bakeWhole). */
   const plain: THREE.BufferGeometry[] = [];
@@ -3327,7 +3355,8 @@ function bake(group: THREE.Group, keep: Set<THREE.Object3D>, furFor: string | nu
   const joined = plush && toBody ? own.filter(sculptable) : [];
   if (plush && toBody && joined.length >= 2) {
     // A head keeps its clumps and features distinct (a tight fillet); a body melts its limbs in (a wide one).
-    const geo = skinOf(joined, toBody, face ? SCULPT_BLEND_HEAD : SCULPT_BLEND);
+    const geo = yield* skinOf(joined, toBody, face ? SCULPT_BLEND_HEAD : SCULPT_BLEND);
+    yield;
     const furLen = geo.attributes.aFurLen;
     const flow = geo.attributes.aFlow as THREE.BufferAttribute;
     geo.deleteAttribute("aFurLen");
@@ -3346,9 +3375,10 @@ function bake(group: THREE.Group, keep: Set<THREE.Object3D>, furFor: string | nu
     parts.push(line);
     for (const m of joined) group.remove(m);
     own = own.filter((m) => !joined.includes(m));
+    yield;
   }
   /** A part (or `mesh` standing in for `whose`) as one shape in the group's space, with how soft it is, its shade and its color. */
-  const dress = (mesh: THREE.Mesh, shape: THREE.BufferGeometry, col: string, soft: number, whose = mesh): THREE.BufferGeometry => {
+  function* dress(mesh: THREE.Mesh, shape: THREE.BufferGeometry, col: string, soft: number, whose = mesh): Steps<THREE.BufferGeometry> {
     mesh.updateMatrix();
     const g = shape.clone().applyMatrix4(mesh.matrix);
     // How open its own corners are to the light, for a shape that says (see wheelshape.ts).
@@ -3358,26 +3388,26 @@ function bake(group: THREE.Group, keep: Set<THREE.Object3D>, furFor: string | nu
     for (const name of Object.keys(g.attributes)) if (name !== "position" && name !== "normal") g.deleteAttribute(name);
     // The shade of the other parts, worked out on the shared corners before they're split per face.
     const self = new Set([whose, ...((whose.userData.of as THREE.Mesh[] | undefined) ?? [])].map((m) => plush?.blobs.get(m)));
-    let shade = plush && toBody && !mesh.userData.lit ? contactShade(g, toBody, plush.all.filter((b) => !self.has(b))) : null;
+    let shade = plush && toBody && !mesh.userData.lit ? yield* shadeOf(g, toBody, plush.all.filter((b) => !self.has(b))) : null;
     if (open) shade = Float32Array.from(open.array, (o, i) => o * (shade?.[i] ?? 1));
     plushed(g, soft, shade);
     if (bare) g.setAttribute("aSoft", new THREE.BufferAttribute(Float32Array.from(bare.array, worn), 1));
     return paint(g.index ? g : indexed(g), color.set(col));
-  };
+  }
   for (const mesh of own) {
     const soft = plush?.soft.get(mesh) ?? 0;
     const col = mesh.userData.color as string;
     if (mesh.userData.farOnly) {
-      plain.push(dress(mesh, mesh.geometry, col, soft));
+      plain.push(yield* dress(mesh, mesh.geometry, col, soft));
       group.remove(mesh);
       continue;
     }
     const eye = mesh.userData.eye as true | undefined;
     // What stays its own part on a face (a nose, a hat, a bobble) is rounder near than far.
     const rounder = face && !eye && (mesh.geometry === sphereLo || mesh.geometry === sphereHi);
-    const geo = dress(mesh, rounder ? sphereFine : mesh.geometry, eye ? (mesh.userData.iris as string) : col, soft);
-    if (eye) for (const m of mesh.userData.far as THREE.Mesh[]) plain.push(dress(m, m.geometry, m.userData.color as string, soft, mesh));
-    else if (!mesh.userData.fine) plain.push(rounder ? dress(mesh, mesh.geometry, col, soft) : geo);
+    const geo = yield* dress(mesh, rounder ? sphereFine : mesh.geometry, eye ? (mesh.userData.iris as string) : col, soft);
+    if (eye) for (const m of mesh.userData.far as THREE.Mesh[]) plain.push(yield* dress(m, m.geometry, m.userData.color as string, soft, mesh));
+    else if (!mesh.userData.fine) plain.push(rounder ? yield* dress(mesh, mesh.geometry, col, soft) : geo);
     // Fur on the animal's own soft coat: not its eyes, team-colored hat or scarf, or its ride.
     const hair = furFor !== null && soft >= 0.95 ? withFurLength(geo, new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count).fill(FUR_LONG[col] ?? 1), 1)) : null;
     if (hair) pelt.push(faced(hair, spot));
@@ -3385,20 +3415,22 @@ function bake(group: THREE.Group, keep: Set<THREE.Object3D>, furFor: string | nu
     if (face) faceMorphs(near);
     parts.push(near);
     if (mesh.userData.ink) {
-      const drawn = mesh.userData.outline ? dress(mesh, mesh.userData.outline as THREE.BufferGeometry, col, soft) : geo;
+      const drawn = mesh.userData.outline ? yield* dress(mesh, mesh.userData.outline as THREE.BufferGeometry, col, soft) : geo;
       const line = faced(coated(inked(shell(drawn, new THREE.Color(col)), 1), null), null);
       if (face) faceMorphs(line);
       parts.push(line);
     }
     group.remove(mesh);
+    yield;
   }
   // The blush is painted on near; far off, it's a part of its own.
-  for (const m of (group.userData.far as THREE.Mesh[] | undefined) ?? []) plain.push(dress(m, m.geometry, m.userData.color as string, plush?.coat ?? 0));
+  for (const m of (group.userData.far as THREE.Mesh[] | undefined) ?? []) plain.push(yield* dress(m, m.geometry, m.userData.color as string, plush?.coat ?? 0));
   delete group.userData.far;
   delete group.userData.face;
   if (!parts.length) return;
   const merged = mergeGeometries(parts);
   if (!merged) return;
+  yield;
   // mergeGeometries keeps the morphs but not that they're deltas.
   merged.morphTargetsRelative = face;
   const baked = new THREE.Mesh(merged, animalMat);
@@ -3410,6 +3442,21 @@ function bake(group: THREE.Group, keep: Set<THREE.Object3D>, furFor: string | nu
     if (coat) group.add(coat);
   }
 }
+
+/**
+ * contactShade, kept from the first team's rider for the other's: the two are the same shape part for part (only the
+ * colors differ), and this is the slowest part of building one. Let go once the second has used it.
+ */
+function* shadeOf(geo: THREE.BufferGeometry, toBody: THREE.Matrix4, others: Blob[]): Steps<Float32Array> {
+  const mine = plush!;
+  const at = mine.shadesUsed++;
+  const kept = mine.shades[at];
+  if (kept && kept.length === geo.attributes.position.count) return kept;
+  return (mine.shades[at] = yield* contactShadeSteps(geo, toBody, others));
+}
+
+/** Each kind's shades (see shadeOf), from when one team's rider is built until the other's is. */
+const teamShades = new Map<string, Float32Array[]>();
 
 /**
  * Mark a part with its coat for Normal's painted pile (aCoat, see paintPile), in four bytes a corner: which way the
@@ -3752,14 +3799,14 @@ function sculptable(mesh: THREE.Mesh): boolean {
  * colored and softened per vertex, shaded in its own creases and by the
  * animal's other parts.
  */
-function skinOf(joined: THREE.Mesh[], toBody: THREE.Matrix4, blend: number): THREE.BufferGeometry {
+function* skinOf(joined: THREE.Mesh[], toBody: THREE.Matrix4, blend: number): Steps<THREE.BufferGeometry> {
   // The same kind for the other team has the same skin (team colors are never part of it): sculpt it once.
   const key = `${blend}|${[...toBody.elements].map((e) => e.toFixed(4)).join(",")}|${joined
     .map((m) => `${m.userData.color}:${m.userData.tip}:${plush?.soft.get(m)}:${[...m.matrix.elements].map((e) => e.toFixed(4)).join(",")}:${m.geometry.uuid}`)
     .join(";")}`;
   const kept = skins.get(key);
   if (kept) return kept.clone();
-  const geo = sculptSkin(joined, toBody, blend);
+  const geo = yield* sculptSkin(joined, toBody, blend);
   skins.set(key, geo);
   return geo.clone();
 }
@@ -3775,7 +3822,7 @@ function coarse(skin: THREE.BufferGeometry): THREE.BufferGeometry {
 /** Sculpted skins already made, by their parts (see skinOf). */
 const skins = new Map<string, THREE.BufferGeometry>();
 
-function sculptSkin(joined: THREE.Mesh[], toBody: THREE.Matrix4, blend: number): THREE.BufferGeometry {
+function* sculptSkin(joined: THREE.Mesh[], toBody: THREE.Matrix4, blend: number): Steps<THREE.BufferGeometry> {
   const one = new THREE.Vector3(1, 1, 1);
   const spec: SculptPart[] = joined.map((m) => {
     const long = m.geometry.userData.lock as { r: number; rTip: number; len: number } | undefined;
@@ -3791,7 +3838,7 @@ function sculptSkin(joined: THREE.Mesh[], toBody: THREE.Matrix4, blend: number):
       fur: FUR_LONG[m.userData.color as string] ?? 1,
     };
   });
-  const out = sculpt(spec, SCULPT_CELL, blend);
+  const out = yield* sculptSteps(spec, SCULPT_CELL, blend);
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.BufferAttribute(out.position, 3));
   geo.setAttribute("normal", new THREE.BufferAttribute(out.normal, 3));
@@ -3801,7 +3848,7 @@ function sculptSkin(joined: THREE.Mesh[], toBody: THREE.Matrix4, blend: number):
   // mane the rim of the face), as well as the sculpt's own creases (out.occ), worked out once per shared corner.
   const mine = new Set(joined.map((m) => plush?.blobs.get(m)));
   const own = (plush?.all ?? []).filter((b) => mine.has(b));
-  const others = contactShade(geo, toBody, (plush?.all ?? []).filter((b) => !mine.has(b)), own);
+  const others = yield* contactShadeSteps(geo, toBody, (plush?.all ?? []).filter((b) => !mine.has(b)), own);
   for (let i = 0; i < others.length; i++) others[i] = Math.min(others[i], out.occ[i]);
   geo.setAttribute("aSoft", new THREE.BufferAttribute(out.soft, 1));
   // How long the fur grows here: only the coat (see coatOf) wears it; bake() takes it off the skin itself.
@@ -3881,6 +3928,9 @@ interface Plush {
   all: Blob[];
   /** World to the animal's body space. */
   toBody: THREE.Matrix4;
+  /** The shades worked out for this kind's parts, in the order they're baked, and how many this rider has used. */
+  shades: Float32Array[];
+  shadesUsed: number;
 }
 let plush: Plush | null = null;
 
@@ -3901,7 +3951,7 @@ function plushFor(id: string, team: string, root: THREE.Object3D, body: THREE.Ob
     }
   }
   const coat = coatOf(id);
-  const out: Plush = { soft: new Map(), coat, blobs: new Map(), all: [], toBody };
+  const out: Plush = { soft: new Map(), coat, blobs: new Map(), all: [], toBody, shades: [], shadesUsed: 0 };
   const at = new THREE.Matrix4();
   root.traverse((o) => {
     const mesh = o as THREE.Mesh;

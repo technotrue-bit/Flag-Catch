@@ -64,9 +64,10 @@ export class Loading {
 
   /**
    * Shows the screen, waits until it has been painted, then runs `work` and lifts the screen once the new scene has
-   * drawn. Returns false (and does nothing) while another load is still waiting to start.
+   * drawn. Returns false (and does nothing) while another load is still waiting to start. `first` is slow work that can
+   * be spread out (see slices.ts): the screen stays up and the page keeps answering till it's through, or has failed.
    */
-  loadThen(text: string, work: () => void, card?: () => HTMLElement): boolean {
+  loadThen(text: string, work: () => void, card?: () => HTMLElement, first?: () => Promise<unknown> | null): boolean {
     if (this.pending) return false;
     this.pending = true;
     let place: HTMLElement | null = null;
@@ -77,14 +78,19 @@ export class Loading {
     }
     this.show(text, place);
     // One frame to lay it out, the next to be sure it's on the glass before the main thread goes quiet.
+    const go = () => {
+      this.pending = false;
+      try {
+        work();
+      } finally {
+        this.done();
+      }
+    };
     this.raf(() =>
       this.raf(() => {
-        this.pending = false;
-        try {
-          work();
-        } finally {
-          this.done();
-        }
+        const before = first?.();
+        if (before) void before.then(go, go);
+        else go();
       }),
     );
     return true;
