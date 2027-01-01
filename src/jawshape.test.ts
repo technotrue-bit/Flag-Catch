@@ -7,7 +7,7 @@ vi.hoisted(() => {
   (globalThis as Record<string, unknown>).document ??= { createElement: () => ({ width: 0, height: 0, getContext: () => ctx }) };
 });
 import { buildAnimal } from "./critters";
-import { JAW, cutShape, openJaws, seamAt } from "./jawshape";
+import { JAW, cutShape, cutSteps, openJaws, seamAt } from "./jawshape";
 import { TEAMS } from "./palette";
 import { mouthGeo } from "./shipshape";
 
@@ -34,6 +34,16 @@ const box = (o: THREE.Object3D): THREE.Box3 => {
 };
 
 describe("the Shark Carrier's jaws", () => {
+  it("a big shape is cut a little at a time, so the page around the game never waits long for it", () => {
+    const big = new THREE.SphereGeometry(2, 200, 100);
+    const triangles = big.index!.count / 3;
+    const steps = cutSteps(big, (_x, y) => y);
+    let n = 0;
+    while (!steps.next().done) n++;
+    expect(triangles).toBeGreaterThan(30_000);
+    expect(triangles / n).toBeLessThan(3000);
+  });
+
   it("a shape cut in two loses nothing, and each half keeps to its side", () => {
     const ball = new THREE.SphereGeometry(1, 14, 10);
     ball.deleteAttribute("uv");

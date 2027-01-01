@@ -57,39 +57,28 @@ export function cutShape(geo: THREE.BufferGeometry, side: (x: number, y: number,
 
 /** The same in steps: a ship's hull is thousands of triangles. */
 export function* cutSteps(geo: THREE.BufferGeometry, side: (x: number, y: number, z: number) => number): Steps<[THREE.BufferGeometry, THREE.BufferGeometry]> {
-  const names = Object.keys(geo.attributes);
   const pos = geo.attributes.position as THREE.BufferAttribute;
-  const from = names.map((n) => geo.attributes[n] as THREE.BufferAttribute);
   const off = new Float32Array(pos.count);
   for (let i = 0; i < pos.count; i++) off[i] = side(pos.getX(i), pos.getY(i), pos.getZ(i));
-  const halves = [0, 1].map(() => ({ out: names.map(() => [] as number[]), tri: [] as number[], had: new Map<number, number>(), n: 0 }));
+  // Each half's triangles, and where every corner of them comes from: `t` of the way from the old corner `a` to `b`.
+  const halves = [0, 1].map(() => ({ tri: [] as number[], a: [] as number[], b: [] as number[], t: [] as number[], had: new Int32Array(pos.count).fill(-1) }));
   type Half = (typeof halves)[number];
-  const old = (h: Half, i: number): number => {
-    let k = h.had.get(i);
-    if (k === undefined) {
-      h.had.set(i, (k = h.n++));
-      from.forEach((a, c) => { for (let s = 0; s < a.itemSize; s++) h.out[c].push(a.array[i * a.itemSize + s]); });
-    }
-    return k;
+  const add = (h: Half, a: number, b: number, t: number): number => {
+    h.a.push(a);
+    h.b.push(b);
+    return h.t.push(t) - 1;
   };
+  const old = (h: Half, i: number): number => (h.had[i] < 0 ? (h.had[i] = add(h, i, i, 0)) : h.had[i]);
   /** A new corner where the edge from `i` to `j` crosses. */
   const split = (h: Half, i: number, j: number): number => {
     // (The same corner whichever way round the edge is taken.)
     const [a, b] = i < j ? [i, j] : [j, i];
-    const t = off[a] / (off[a] - off[b]);
-    from.forEach((at, c) => {
-      const whole = !(at.array instanceof Float32Array);
-      for (let s = 0; s < at.itemSize; s++) {
-        const v = at.array[a * at.itemSize + s] + (at.array[b * at.itemSize + s] - at.array[a * at.itemSize + s]) * t;
-        h.out[c].push(whole ? Math.round(v) : v);
-      }
-    });
-    return h.n++;
+    return add(h, a, b, off[a] / (off[a] - off[b]));
   };
   const count = geo.index ? geo.index.count : pos.count;
   const corner = (i: number): number => (geo.index ? geo.index.getX(i) : i);
   for (let f = 0; f < count; f += 3) {
-    if (f % 3000 === 0) yield;
+    if (f % 9000 === 0) yield;
     const t = [corner(f), corner(f + 1), corner(f + 2)];
     for (const [which, sign] of [[0, 1], [1, -1]] as const) {
       const inside = t.map((i) => (sign > 0 ? off[i] >= 0 : off[i] < 0));
@@ -113,9 +102,20 @@ export function* cutSteps(geo: THREE.BufferGeometry, side: (x: number, y: number
   const cut: THREE.BufferGeometry[] = [];
   for (const h of halves) {
     const g = new THREE.BufferGeometry();
-    for (const [c, a] of from.entries()) {
+    for (const [name, at] of Object.entries(geo.attributes) as Array<[string, THREE.BufferAttribute]>) {
       yield;
-      g.setAttribute(names[c], new THREE.BufferAttribute(new (a.array.constructor as new (v: number[]) => THREE.TypedArray)(h.out[c]), a.itemSize, a.normalized));
+      const from = at.array;
+      const size = at.itemSize;
+      const whole = !(from instanceof Float32Array);
+      const out = new (from.constructor as new (n: number) => THREE.TypedArray)(h.a.length * size);
+      for (let k = 0, n = 0; k < h.a.length; k++) {
+        const [a, b, t] = [h.a[k] * size, h.b[k] * size, h.t[k]];
+        for (let s = 0; s < size; s++, n++) {
+          const v = from[a + s] + (from[b + s] - from[a + s]) * t;
+          out[n] = whole ? Math.round(v) : v;
+        }
+      }
+      g.setAttribute(name, new THREE.BufferAttribute(out, size, at.normalized));
     }
     g.setIndex(h.tri);
     cut.push(g);
