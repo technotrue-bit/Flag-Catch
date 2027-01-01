@@ -3045,7 +3045,7 @@ export function createHud(controls: Controls): Hud {
       Object.assign(node.style, q ? { width: `${q.w}px`, height: `${q.h}px`, right: `${x}px`, bottom: `${h - q.y - q.h}px` } : { width: "", height: "", right: "", bottom: "" });
     }
   };
-  const padKey = () => padBtns.map((n) => n.style.display[0] ?? "").join() + pad.className + settings.leftHanded + settings.bigButtons;
+  const padKey = () => padBtns.map((n) => n.style.display[0] ?? "").join() + pad.className + settings.leftHanded + settings.bigButtons + controls.device;
   let placedFor = "";
   /** Lay the match's pieces out (clearview.ts), when anything that decides where they go has changed. */
   const placeView = (conquest: boolean, heartsInAll: number, def: AnimalDef, flag: boolean) => {
