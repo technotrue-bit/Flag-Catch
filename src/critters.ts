@@ -26,6 +26,8 @@ import { sculptSteps, SCULPT_BLEND, SCULPT_BLEND_HEAD, SCULPT_CELL, SCULPT_MIN_R
 import type { Graphics } from "./settings";
 import { buildRescueHeli } from "./helimodel";
 import { type Steps, drain } from "./slices";
+import { TANK, buildTank, tankTrack } from "./tankmodel";
+import { rolling } from "./trackshape";
 import { SLED_PARTS, SNOWMO, type SledPart, buildSled } from "./sledmodel";
 import { backGeo, bellyGeo, deckGeo, finBandGeo, finGeo, mouthGeo, stripeGeo, teethGeo } from "./shipshape";
 
@@ -2925,50 +2927,28 @@ function* makeAnimal(id: string, team: string): Steps<AnimalRig> {
       break;
     }
     case "turtle": {
-      // A low tracked tank in moss green. Its turret is a turtle shell, scutes and all, with a long sniper barrel and
-      // a scope; the turtle rides in the hatch on top. The anti-air pod folds away into the back of the shell, and a
-      // little close-in gun stands on a post at the front of the hull, opposite it.
-      const HULL = "#5d7f3e";
-      const HULL_DARK = "#465f2e";
-      const SHELL = "#7d9b46";
-      const SCUTE = "#a4b85c";
-      const GUN = "#3f4636";
+      // A low tank whose turret is a turtle's shell, with the turtle riding in the hatch on top (see tankmodel.ts).
+      // main.ts tilts its sniper barrel as it aims, turns the close-in gun, rolls the tracks, and lifts the anti-air pod
+      // out of the back of the shell.
       const SKIN = "#8fca6a";
-      // Tracks: long rounded belts with tread blocks, and a sprocket wheel showing at the back of each.
+      const tank = buildTank(team, body);
+      gun = tank.gun;
+      closeGun = tank.closeGun;
+      turret = tank.pod;
       for (const s of [-1, 1]) {
-        add(rbox(TIRE, 0.46, 0.56, 2.75, s * 0.8, 0.32, 0, 0.22));
-        for (let k = 0; k < 7; k++) add(rbox("#2c2740", 0.5, 0.07, 0.16, s * 0.8, 0.61, -1.15 + k * 0.38, 0.02));
-        add(rbox(HULL_DARK, 0.5, 0.08, 2.5, s * 0.8, 0.66, 0, 0.03));
-        wheelAt(wheel(s * 1.04, 0.32, -0.95, 0.27, 0.12, "#c9a646"));
+        const { track, poses, pitch } = tankTrack(s);
+        track.userData.rolls = { poses, pitch };
+        body.add(track);
+        treads.push(track);
+        // These mark where its track meets the ground, for the spray and the prints it leaves (see spray.ts).
+        for (const z of [0.8, -0.8]) {
+          const w = new THREE.Group();
+          w.position.set(s * TANK.track, 0.3, z);
+          w.userData.radius = 0.3;
+          w.userData.tread = TANK.wide;
+          wheelAt(w);
+        }
       }
-      // Hull, with a sloped front plate and a team stripe.
-      add(rbox(HULL, 1.25, 0.42, 2.4, 0, 0.66, -0.05, 0.12));
-      const glacis = rbox(HULL, 1.2, 0.36, 0.6, 0, 0.68, 1.2, 0.1);
-      glacis.rotation.x = 0.55;
-      add(glacis);
-      add(rbox(team, 1.27, 0.08, 0.5, 0, 0.8, -1.05, 0.03));
-      for (const s of [-1, 1]) add(ball("#fff4c2", 0.16, 0.14, 0.08, s * 0.45, 0.72, 1.42, false));
-      // The shell turret: a domed shell with raised scutes round a hatch, on a team-colored rim.
-      add(ball(team, 1.5, 0.2, 1.72, 0, 0.92, -0.15));
-      add(ball(SHELL, 1.4, 0.78, 1.62, 0, 1.0, -0.15));
-      add(ball(SCUTE, 0.42, 0.14, 0.46, 0, 1.36, -0.62));
-      for (const [x, z] of [[-0.42, 0.05], [0.42, 0.05], [-0.44, -0.55], [0.44, -0.55]] as const) {
-        const scute = ball(SCUTE, 0.36, 0.12, 0.42, x, 1.26, z - 0.08);
-        scute.rotation.z = -x * 0.7;
-        add(scute);
-      }
-      add(cyl(HULL_DARK, 0.34, 0.1, 0, 1.38, -0.05));
-      // The sniper barrel: long and thin, with a muzzle brake, tilting up and down from its mantlet as it aims (main.ts
-      // turns it); and a scope along its left.
-      add(cyl(HULL_DARK, 0.2, 0.36, 0, 1.08, 0.62, Math.PI / 2));
-      gun = new THREE.Group();
-      gun.position.set(0, 1.1, 0.62);
-      gun.add(limb(GUN, 0.08, [0, 0, 0.08], [0, 0.02, 1.58]));
-      gun.add(rbox(GUN, 0.26, 0.2, 0.32, 0, 0.02, 1.66, 0.04));
-      body.add(gun);
-      add(cyl(GUN, 0.07, 0.62, -0.36, 1.42, 0.3, Math.PI / 2));
-      add(ball("#7fe8ff", 0.1, 0.1, 0.05, -0.36, 1.42, 0.62, false));
-      for (const z of [0.1, 0.45]) add(limb(GUN, 0.03, [-0.36, 1.35, z], [-0.22, 1.27, z]));
       // The turtle's front flippers resting on the hatch rim.
       for (const s of [-1, 1]) {
         const flipper = ball(SKIN, 0.34, 0.1, 0.18, s * 0.34, 1.47, 0.18);
@@ -2985,34 +2965,6 @@ function* makeAnimal(id: string, team: string): Steps<AnimalRig> {
       head.add(rbox("#2b3a55", 0.58, 0.07, 0.07, 0, 0.24, 0.28, 0.03));
       for (const s of [-1, 1]) head.add(ball("#ffd27a", 0.17, 0.13, 0.05, s * 0.14, 0.25, 0.31, false));
       scarf(body, team, 1.5, 0.02, 0.6, 0.56);
-      // The anti-air pod: a little launcher with three tubes and a radar dish, folded down into the back of the shell
-      // until the turret is raised (main.ts lifts and turns it).
-      turret = new THREE.Group();
-      turret.position.set(0, 1.0, -0.7);
-      turret.add(cyl(HULL_DARK, 0.14, 0.5, 0, 0.25, 0));
-      turret.add(rbox(HULL, 0.62, 0.34, 0.6, 0, 0.62, 0, 0.08));
-      for (const x of [-0.17, 0, 0.17]) {
-        turret.add(cyl(GUN, 0.075, 0.62, x, 0.86, 0.08, Math.PI / 2 - 0.5));
-        turret.add(ball("#e8455b", 0.12, 0.12, 0.06, x, 0.98, 0.34, false));
-      }
-      const dish = cyl("#c9ced8", 0.2, 0.04, 0.38, 0.82, -0.12, 0, 0, Math.PI / 2 - 0.3);
-      turret.add(dish);
-      turret.add(limb(GUN, 0.03, [0.28, 0.66, -0.12], [0.38, 0.82, -0.12]));
-      body.add(turret);
-      // The close-in gun: a stubby heavy barrel in a small housing with a team-colored ammo box, on a short post at
-      // the front left corner of the hull, ahead of the shell (the anti-air pod's at the back), always out. It turns
-      // about the top of its post (main.ts points it; sim.ts closeGunMount is the same spot).
-      add(cyl(team, 0.13, 0.06, 0.5, 0.9, 0.85));
-      add(cyl(HULL_DARK, 0.065, 0.26, 0.5, 1.02, 0.85));
-      closeGun = new THREE.Group();
-      closeGun.position.set(0.5, 1.14, 0.85);
-      closeGun.rotation.order = "YXZ";
-      closeGun.add(cyl(HULL_DARK, 0.15, 0.06, 0, 0.03, 0));
-      closeGun.add(rbox(HULL, 0.3, 0.22, 0.38, 0, 0.15, 0.02, 0.06));
-      closeGun.add(rbox(team, 0.12, 0.15, 0.2, 0.19, 0.13, -0.03, 0.03));
-      closeGun.add(limb(GUN, 0.055, [0, 0.15, 0.18], [0, 0.15, 0.6]));
-      closeGun.add(rbox(GUN, 0.13, 0.13, 0.12, 0, 0.15, 0.63, 0.03));
-      body.add(closeGun);
       flagMount.position.set(0, 1.6, -1.05);
       break;
     }
@@ -3102,8 +3054,9 @@ function* makeAnimal(id: string, team: string): Steps<AnimalRig> {
     }
     if (turret) {
       yield* bake(turret, new Set());
-      // Folded away, it's not drawn at all.
+      // Folded away, it's not drawn at all, nor part of the crowd's shape.
       turret.visible = false;
+      turret.traverse((o) => (o.userData.glass = true));
     }
     if (gun) yield* bake(gun, new Set());
     if (closeGun) yield* bake(closeGun, new Set());
@@ -3114,7 +3067,15 @@ function* makeAnimal(id: string, team: string): Steps<AnimalRig> {
     if (blade) yield* bake(blade, new Set([...(bladeTop ? [bladeTop] : []), ...bladeWings]));
     if (bladeTop) yield* bake(bladeTop, new Set());
     for (const g of bladeWings) yield* bake(g, new Set());
-    for (const g of treads) yield* bake(g, new Set());
+    for (const g of treads) {
+      const rolls = g.userData.rolls as { poses: THREE.Group[]; pitch: number } | undefined;
+      delete g.userData.rolls;
+      yield* bake(g, new Set());
+      if (!rolls) continue;
+      for (const o of rolls.poses) yield* bake(o, new Set());
+      const [now, half, whole] = [g, ...rolls.poses].map((o) => o.children[0] as THREE.Mesh);
+      rolling(now, half, whole, rolls.pitch);
+    }
   };
   yield* asPlush(mine, bakes());
   if (kept) teamShades.delete(id);
@@ -4117,4 +4078,4 @@ function linkFur(root: THREE.Object3D): THREE.Mesh | undefined {
 }
 
 /** The toy box, for riders built in files of their own (see sledmodel.ts). */
-export { DARK_STEEL, GLOSSY, KNIT, METAL, RUBBER, TIRE, WHITE, ball, block, blush, cone, cyl, eyes, farOnly, fine, finish, flat, lamp, limb, lit, lock, part, pieces, rbox, rod, scarfRoll };
+export { DARK_STEEL, GLOSSY, KNIT, METAL, RUBBER, TIRE, WHITE, ball, block, blush, cone, cyl, eyes, farOnly, fine, finish, flat, grille, lamp, limb, lit, lock, part, pieces, rbox, rod, scarfRoll, tailpipe, turnedPart };
