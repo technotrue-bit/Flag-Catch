@@ -1239,10 +1239,10 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-hud.fc-hud.fc-hud .fc-pad.air .fc-btn.fc-grab{width:50px;height:50px;left:66px;right:auto;top:var(--under);bottom:auto;font-size:10px}
 /* One loud button, the attack. The rest are white on a dark see-through disc until they want you: an item to use, a teammate
    in reach, a way out from a rival on your tail, something locked on, or your own thumb on them. Then they're in color. */
-.fc-hud .fc-pad .fc-btn:not(${LOUD}){background:conic-gradient(rgba(255,255,255,.34) var(--p,0deg),rgba(30,23,54,.5) 0)!important;border:2px solid rgba(255,255,255,.86)!important;box-shadow:0 0 0 1.5px rgba(30,23,54,.6)!important;-webkit-text-stroke-width:3px}
+.fc-hud .fc-pad .fc-btn:not(${LOUD}){background:conic-gradient(rgba(30,23,54,.55) var(--p,360deg),rgba(30,23,54,.2) 0)!important;border:2px solid rgba(255,255,255,.86)!important;box-shadow:0 0 0 1.5px rgba(30,23,54,.6)!important;-webkit-text-stroke-width:3px}
 .fc-hud .fc-pad .fc-btn:not(${LOUD})::before{background-image:var(--plain)}
 .fc-hud .fc-pad .fc-btn.cd:not(${LOUD}){border-color:rgba(255,255,255,.38)!important}
-.fc-hud .fc-pad .fc-boost:not(${LOUD}){background:linear-gradient(to top,rgba(255,255,255,.3) var(--fill),rgba(30,23,54,.5) var(--fill))!important}
+.fc-hud .fc-pad .fc-boost:not(${LOUD}){background:linear-gradient(to top,rgba(30,23,54,.55) var(--fill),rgba(30,23,54,.2) var(--fill))!important}
 /* How to work one is there at the start of a match, and while it's held. After that it's just its name. */
 .fc-hud:not(.fc-fresh) .fc-pad .fc-btn:not(${LOUD}) .how{display:none}
 .fc-pad .fc-btn.ready{animation:fcready .6s ease-out}
@@ -1795,9 +1795,8 @@ export function createHud(controls: Controls): Hud {
   };
   const paintBtn = (b: HTMLElement, bg: string) => {
     b.dataset.bg = bg;
-    // How far round it has filled, for its quiet look: nothing to show once it's full.
-    const round = Number(/ ([\d.]+)deg/.exec(bg)?.[1] ?? 360);
-    b.style.setProperty("--p", `${round >= 360 ? 0 : round}deg`);
+    // How far round it has filled, for its quiet look.
+    b.style.setProperty("--p", `${/ ([\d.]+)deg/.exec(bg)?.[1] ?? 360}deg`);
     b.style.background = split ? glassBg(bg) : bg;
   };
   /**
