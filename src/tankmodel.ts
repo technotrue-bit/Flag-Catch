@@ -10,7 +10,8 @@ import * as THREE from "three";
 import { DARK_STEEL, KNIT, METAL, TIRE, ball, block, cyl, farOnly, fine, finish, grille, lamp, lit, part, rod, tailpipe, turnedPart } from "./critters";
 import { LAMP, type P3, PAINT, RUBBER, STEEL, type Slice, deckAt, hull, loft, sliceAt } from "./ride";
 import { type Place, type Quad, type Spot, bent, cord, curve, knit, marks, pad, seam, slabOn, span } from "./skinshape";
-import { beltRound, trackLoop, trackShapes, trackWheels } from "./trackshape";
+import { type Crawler, crawlerWheels } from "./crawler";
+import { beltRound } from "./trackshape";
 import { Mesher, type Rung, turn } from "./wheelshape";
 
 /** Where things are on it (m): +x its left, +z ahead. */
@@ -33,29 +34,14 @@ const COLOR = {
 
 type Flat = readonly [number, number];
 
-/** The belt: up front an idler, at the back the wheel that drives it, and four road wheels between. */
-const BELT = beltRound([[1.1, 0.42, 9], [-1.12, 0.42, 10], [-0.66, 0.262, 7], [0.66, 0.262, 7]], 36, [[-0.22, 0.262, 7], [0.22, 0.262, 7]]);
-const DRIVE = 1;
-
 const near = (geo: THREE.BufferGeometry, color: string, soft: number) => fine(finish(part(geo, color, false), soft));
 const painted = (geo: THREE.BufferGeometry, color: string, ink = true) => finish(part(geo, color, ink), PAINT);
 
-/** One side's track, in three poses: as it stands, half a link on and a whole one (see `rolling`). */
-export function tankTrack(side: number): { track: THREE.Group; poses: THREE.Group[]; pitch: number } {
-  const [track, ...poses] = [0, 0.5, 1].map((phase) => {
-    const g = new THREE.Group();
-    const s = trackShapes(BELT, TANK.wide, side, DRIVE, phase);
-    const links = lit(near(s.links, COLOR.steel, STEEL));
-    links.userData.ink = true;
-    links.userData.outline = trackLoop(BELT, TANK.wide, 36);
-    g.add(links, ...[near(s.band, "#1d2028", RUBBER), near(s.pads, TIRE, RUBBER), near(s.teeth, "#9aa1ae", STEEL), near(s.holes, "#14171d", RUBBER)].map(lit));
-    if (!phase) g.add(farOnly(lit(part(trackLoop(BELT, TANK.wide, 16), TIRE, false))));
-    g.position.x = side * TANK.track;
-    g.userData.side = side;
-    return g;
-  });
-  return { track, poses, pitch: BELT.pitch };
-}
+/** Its tracks: up front an idler, at the back the wheel that drives it, and four road wheels between. */
+export const TANK_TRACKS: Crawler = {
+  belt: beltRound([[1.1, 0.42, 9], [-1.12, 0.42, 10], [-0.66, 0.262, 7], [0.66, 0.262, 7]], 36, [[-0.22, 0.262, 7], [0.22, 0.262, 7]]),
+  wide: TANK.wide, out: TANK.track, drive: 1, steel: COLOR.steel, teeth: "#9aa1ae", face: COLOR.dark,
+};
 
 /** The hull, front to back: a wedge of a nose, low enough for the barrel to dip over it, and a tail that tucks under. */
 export const HULL: readonly Slice[] = [
@@ -316,12 +302,7 @@ export function buildTank(team: string, body: THREE.Group): { gun: THREE.Group; 
     // Strips to stand on, on top of the guard.
     const grip = (z0: number, z1: number): Quad[] => [0, 1, 2, 3, 4].map((k) => [[0.62 + k * 0.064, z0], [0.667 + k * 0.064, z0], [0.667 + k * 0.064, z1], [0.62 + k * 0.064, z1]]);
     add(near(marks([...grip(0.53, 0.93), ...grip(-0.35, 0.35), ...grip(-0.72, -0.53)], (x, z) => onGuard(s, x, z, PLATE + 0.004)), COLOR.mat, RUBBER));
-    // The wheels its track runs round.
-    for (const { z, y, rubber, steel } of trackWheels(BELT, TANK.wide, s, DRIVE)) {
-      const parts = rubber ? [near(rubber, TIRE, RUBBER), near(steel, COLOR.dark, PAINT)] : [near(steel, COLOR.steel, STEEL)];
-      for (const m of parts) m.position.set(s * TANK.track, y, z);
-      add(...parts);
-    }
+    add(...crawlerWheels(TANK_TRACKS, s));
     // A headlight on each guard, behind a hoop of steel, and a tail light at the back.
     add(...lamp("#fff1c4", 0.085, s * 0.78, 0.965, 1.1));
     add(upright([[-1, 1.5, 0.5], [-0.4, 1, 0.8], [1, 0.9, 1]], 0.035, 0.04, 8, DARK_STEEL, STEEL, s * 0.78, 0.9, 1.1));
