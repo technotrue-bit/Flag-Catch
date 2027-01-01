@@ -41,7 +41,7 @@ import { type BoardEntry, boardColumns, boardKey, formatKos } from "./board";
 import { TickerQueue, type TickerNews, inkOn } from "./ticker";
 import type { HitArrow, Warning } from "./underfire";
 import { shortName } from "./streaks";
-import { artFor, countsDown, hudArt, plainArt } from "./hudart";
+import { artFor, countsDown, hudArt, type HudArt, ownColor, plainArt, tintArt } from "./hudart";
 import { type Diorama, paintDiorama } from "./diorama";
 import { HOLIDAY_OPTIONS } from "./holiday";
 import { DAYTIME_OPTIONS } from "./daytime";
@@ -63,7 +63,9 @@ const MAP_W = 164;
 const MAP_PIC_W = typeof matchMedia === "function" && matchMedia("(min-height:561px) and (min-width:900px)").matches ? 700 : 400;
 /** What only helps over the match sits on this: a quiet indigo that leaves color to the teams and the buttons. */
 const QUIET = "linear-gradient(180deg,#554b88,#3e3568)";
-/** The thumb buttons that are in color: the attack, and any other while it wants you (or you want it). */
+/** What color a thumb button is (the same as in the styles) while nothing else has painted it. */
+const OWN: Readonly<Record<string, string>> = { jump: "#46b4e8", special: "#f0820f", roll: "#4a9be0", loop: "#8a74d6", boost: "#ff9f1c", toss: "#27c785", sprint: "#ff9f1c", tower: "#5b6ee1", dive: "#2fb5b0", medic: "#3cbf7a" };
+/** The thumb buttons that are in color all over: the attack, and any other while it wants you (or you want it). */
 const LOUD = ".fc-throw,.has,.on,.down,.near,.salvo,.nuke,.shake,.tugs,.go,.fc-coverbtn";
 /** The one on the loading screen, which fills it. */
 const LOAD_PIC_W = 1100;
@@ -715,6 +717,8 @@ html:not(.fc-ds) .fc-conq .fc-count{top:54%}
 .fc-big .fc-jump{width:88px;height:88px;right:max(146px,calc(var(--fc-sa-right) + 136px));bottom:max(22px,var(--fc-sa-bottom));font-size:16px}
 .fc-big .fc-item{width:74px;height:74px;right:max(34px,calc(var(--fc-sa-right) + 24px));bottom:max(148px,calc(var(--fc-sa-bottom) + 138px));font-size:11px}
 .fc-big .fc-dive{width:76px;height:76px;right:max(248px,calc(var(--fc-sa-right) + 238px));bottom:max(132px,calc(var(--fc-sa-bottom) + 122px));font-size:15px}
+/* The Patrol Python's PURSUIT stands a little lower, clear of TOWER. */
+.fc-big .cop .fc-dive{bottom:max(112px,calc(var(--fc-sa-bottom) + 102px))}
 .fc-big .fc-medic{width:74px;height:74px;right:max(248px,calc(var(--fc-sa-right) + 238px));bottom:max(30px,calc(var(--fc-sa-bottom) + 20px))}
 .fc-left .fc-hint{left:auto;right:max(18px,var(--fc-sa-right))}
 .fc-menu .fc-pause,.fc-pause.hide{display:none!important}
@@ -1261,12 +1265,14 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-hud.fc-short.fc-short .fc-pad.rig .fc-btn.fc-coverbtn{left:66px;right:auto;top:var(--under);bottom:auto}
 /* Upright, the Stealth Eagle's GRAB goes where TOSS does: it has no use for it with a flag. */
 .fc-ds .fc-hud.fc-hud.fc-hud .fc-pad.air .fc-btn.fc-grab{width:50px;height:50px;left:66px;right:auto;top:var(--under);bottom:auto;font-size:10px}
-/* One loud button, the attack. The rest are white on a dark see-through disc until they want you: an item to use, a teammate
-   in reach, a way out from a rival on your tail, something locked on, or your own thumb on them. Then they're in color. */
-.fc-hud .fc-pad .fc-btn:not(${LOUD}){background:conic-gradient(rgba(30,23,54,.55) var(--p,360deg),rgba(30,23,54,.2) 0)!important;border:2px solid rgba(255,255,255,.86)!important;box-shadow:0 0 0 1.5px rgba(30,23,54,.6)!important;-webkit-text-stroke-width:3px}
-.fc-hud .fc-pad .fc-btn:not(${LOUD})::before{background-image:var(--plain)}
-.fc-hud .fc-pad .fc-btn.cd:not(${LOUD}){border-color:rgba(255,255,255,.38)!important}
-.fc-hud .fc-pad .fc-boost:not(${LOUD}){background:linear-gradient(to top,rgba(30,23,54,.55) var(--fill),rgba(30,23,54,.2) var(--fill))!important}
+/* One loud button, the attack. The rest are a dark see-through disc with their color in the ring and the picture, until they want
+   you: an item to use, a teammate in reach, a way out from a rival on your tail, something locked on, or your own thumb on them.
+   Then they're in color all over. While one reloads it's white, on a thinner disc. */
+.fc-hud .fc-pad .fc-btn:not(${LOUD}){background:conic-gradient(rgba(30,23,54,.75) var(--p,360deg),rgba(30,23,54,.3) 0)!important;border:3px solid var(--own,#fffaf0)!important;box-shadow:0 0 0 1.5px rgba(30,23,54,.6)!important;-webkit-text-stroke-width:3px}
+.fc-hud .fc-pad .fc-btn:not(${LOUD})::before{background-image:var(--tint,var(--plain))}
+.fc-hud .fc-pad .fc-boost:not(${LOUD}){background:linear-gradient(to top,rgba(30,23,54,.75) var(--fill),rgba(30,23,54,.3) var(--fill))!important}
+.fc-hud .fc-pad .fc-btn.cd:not(${LOUD}){background:conic-gradient(rgba(30,23,54,.55) var(--p,360deg),rgba(30,23,54,.2) 0)!important;border:2px solid rgba(255,255,255,.38)!important}
+.fc-hud .fc-pad .fc-btn.cd:not(${LOUD})::before{background-image:var(--plain)}
 /* How to work one is there at the start of a match, and while it's held. After that it's just its name. */
 .fc-hud:not(.fc-fresh) .fc-pad .fc-btn:not(.down) .how{display:none}
 .fc-pad .fc-btn.ready{animation:fcready .6s ease-out}
@@ -1826,6 +1832,18 @@ export function createHud(controls: Controls): Hud {
     // How far round it has filled, for its quiet look.
     b.style.setProperty("--p", `${/ ([\d.]+)deg/.exec(bg)?.[1] ?? 360}deg`);
     b.style.background = split ? glassBg(bg) : bg;
+    tintBtn(b, { paint: bg });
+  };
+  const tints = new Map<HTMLElement, { paint?: string; art?: HudArt; look?: string }>();
+  /** Its ring and picture in its own color, for while it's ready and quiet. */
+  const tintBtn = (b: HTMLElement, has: { paint?: string; art?: HudArt }) => {
+    const t = { ...tints.get(b), ...has };
+    const color = ownColor(t.paint || (OWN[/fc-btn fc-(\w+)/.exec(b.className)?.[1] ?? ""] ?? ""));
+    const look = `${color} ${t.art}`;
+    tints.set(b, { ...t, look });
+    if (look === t.look) return;
+    b.style.setProperty("--own", color);
+    if (t.art) b.style.setProperty("--tint", tintArt(t.art, color));
   };
   /**
    * Size the map for the layout: a small one on its side in the corner, or
@@ -2225,7 +2243,10 @@ export function createHud(controls: Controls): Hud {
     const label = key && text.endsWith(key) ? text.slice(0, -key.length) : text;
     const art = artFor(label);
     if (art) node.style.setProperty("--art", hudArt(art));
-    if (art) node.style.setProperty("--plain", plainArt(art));
+    if (art) {
+      node.style.setProperty("--plain", plainArt(art));
+      tintBtn(node, { art });
+    }
     // Ready again: it says so once.
     const counting = countsDown(label);
     if (node.classList.contains("cd") && !counting) {

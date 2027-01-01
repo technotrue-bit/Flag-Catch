@@ -405,3 +405,18 @@ reach and a flag in tow, whichever is worst.
   shrink the BOOST and LASER labels so they stop touching their rings."
 - **Next:** both judges said a button that's ready looks switched off, and that ROLL and LOOP are mirrored twins. And on main too: with a flag, the
   Patrol Python's BURST stands on its PURSUIT.
+
+## Round 21: ready looks ready, and the Python's PURSUIT
+
+- **Before:** a button that was ready was white on a grey disc, and so was one reloading. ROLL and LOOP were one drawing turned over. And on a phone
+  held sideways the Patrol Python's PURSUIT stood by its truck, under BURST with a flag in hand.
+- **Now** a ready button's ring and picture are in its own color, on a more solid disc. White and grey are only for one that's reloading or can't be used
+  (SMOKE's own color was a grey, so it's sky blue there). ROLL is a plane tipping over, and LOOP a loop-the-loop.
+- **PURSUIT** is in the row with the Python's other buttons. The rule that seats them (`src/thumbs.ts`) didn't know it has one there. With Big Buttons on
+  a tablet it stands 20 px lower, clear of TOWER. Measured at six sizes, for both hands and both button sizes: off the truck, and touching nothing.
+- **Ship gate (against the build with round 20, the same four moments at 932x430, 1 judge):** won, 4 of 4, with the Stealth Eagle, which lost last time.
+  "In A the abilities differ in both colour and shape, so a thumb can tell ROLL from LOOP without reading, and a grey cooldown is clearly the odd one out."
+- **Next, in the judge's words:** "The always-on KO board under the minimap shows nothing but zeros, with teammates' names in dim grey on purple that is
+  barely readable at phone size, yet it takes several times the space of the hearts that decide the fight."
+- **Also open, from before this round:** with Big Buttons on a tablet, every rider on the ground has TOSS 7 px over its move, BURST 18 px over its item,
+  and TOWER 13 px over its fourth button (only the Python's is fixed).
