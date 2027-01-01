@@ -7,6 +7,7 @@
 import { ANIMAL_IDS, flies, isMedicAnimal } from "../animals";
 import { craftDef, stowCraft } from "../carrier";
 import { ITEMS, type ItemKind, type Match, type Player, type StrykerPhase, type Team, setAnimal, tune, wallHp, wrapAngle } from "../sim";
+import { COP, isPatrol } from "../patrol";
 import { SLED, hunched, isSled } from "../sled";
 import { STEALTH, cloaked } from "../stealth";
 
@@ -40,6 +41,11 @@ export const HFN = 10;
 export const HPN = 7;
 /** Numbers per patch of ice in Snap.ic, and per snowflake in Snap.fk. */
 export const SNOWN = 6;
+/** Numbers per rider on a grapple's line in Snap.hk, per one spinning out in Snap.su, per marked one in Snap.mk, and per strip of spikes in Snap.sk. */
+export const HKN = 3;
+export const SUN = 2;
+export const MKN = 2;
+export const SKN = 7;
 /** Numbers per active heal beam pair in Snap.hb. */
 export const HBN = 2;
 
@@ -95,6 +101,15 @@ export interface Snap {
   /** The Sled Penguins' patches of ice, and their snowflakes: [id, owner, team, x, z, until (match time)] each. */
   ic?: number[];
   fk?: number[];
+  /**
+   * What the Patrol Pythons are up to: [id, by, seconds left] for each rider on one's line; [id, seconds left] for each
+   * spinning out; [id, seconds left] for each marked (a phone is only told of those its own team has marked); and
+   * [id, owner, team, x, z, yaw, until (match time)] for each strip of spikes.
+   */
+  hk?: number[];
+  su?: number[];
+  mk?: number[];
+  sk?: number[];
   /** Binary delta sequence id (set by binary codec). */
   seq?: number;
   /** Last input sequence acknowledged by the host for this recipient. */
@@ -122,20 +137,22 @@ export function playerBits(p: Player): number {
     (p.buffT > 0 ? 256 : 0) |
     (p.reviveT > 0 ? 512 : 0) |
     (p.crownBuffT > 0 ? 1024 : 0) |
-    (p.glideDiveT > 0 ? 2048 : 0) |
+    // The Glide Fish's water dive; and a Patrol Python cruising.
+    (p.glideDiveT > 0 || p.cruiseOn ? 2048 : 0) |
     // A plane boosting; and on the ground, where nothing does, sliding into cover with a teammate's wall taking its hits.
     (p.boostOn || (p.coverGoT > 0 && p.coverSafeT > 0) ? 4096 : 0) |
     // The Mammoth's blade or the Mech Frog's shield, up.
     (p.bladeOn || p.guardOn ? 8192 : 0) |
-    (p.scopeT > 0 || p.snipeQueued ? 16384 : 0) |
+    // Aiming a cannon; and a Patrol Python with its grapple coming down.
+    (p.scopeT > 0 || p.snipeQueued || (isPatrol(p) && p.pursuit && p.lockHoldT > 0) ? 16384 : 0) |
     (p.aaShots > 0 ? 32768 : 0) |
     (p.smokeT > 0 ? 65536 : 0) |
     (p.flareT > 0 ? 131072 : 0) |
-    // The Mech Frog in its frog form; and on a Stealth Eagle, which has no such thing, its cloak, and on a Sled Penguin
-    // its tuck.
+    // The Mech Frog in its frog form; and on a Stealth Eagle, which has no such thing, its cloak, on a Sled Penguin its
+    // tuck, and on a Patrol Python its camouflage.
     (p.leaping || cloaked(p) || hunched(p) ? 262144 : 0) |
-    // The Night Bat's bomber: on its sniping gun, on a nuke run, tilted over its belly turret.
-    (p.gunMode === 1 ? 524288 : 0) |
+    // The Night Bat's bomber: on its sniping gun, on a nuke run, tilted over its belly turret. (A Patrol Python: in pursuit.)
+    (p.gunMode === 1 || p.pursuit ? 524288 : 0) |
     (p.nukeT > 0 ? 1048576 : 0) |
     (p.tiltT > 0 && p.gunMode === 0 ? 2097152 : 0) |
     // Its sniping gun is out of its right side.
@@ -299,7 +316,26 @@ export function encodeSnap(m: Match): Snap {
   if (lf.length) snap.lf = lf;
   if (m.ices.length) snap.ic = m.ices.flatMap((c) => [c.id, c.owner, c.team, r2(c.x), r2(c.z), r1(c.until)]);
   if (m.flakes.length) snap.fk = m.flakes.flatMap((f) => [f.id, f.owner, f.team, r2(f.x), r2(f.z), r1(f.until)]);
+  const cops = patrolLists(m);
+  if (cops.hk.length) snap.hk = cops.hk;
+  if (cops.su.length) snap.su = cops.su;
+  if (cops.mk.length) snap.mk = cops.mk;
+  if (m.spikes.length) snap.sk = m.spikes.flatMap((s) => [s.id, s.owner, s.team, r2(s.x), r2(s.z), r3(s.yaw), r1(s.until)]);
   return snap;
+}
+
+/** Who's on a line, spinning out or marked now. `team` leaves out those marked for the other team to see. */
+export function patrolLists(m: Match, team?: Team): { hk: number[]; su: number[]; mk: number[] } {
+  const hk: number[] = [];
+  const su: number[] = [];
+  const mk: number[] = [];
+  for (const p of m.players) {
+    if (p.out > 0) continue;
+    if (p.hookBy >= 0) hk.push(p.id, p.hookBy, r2(p.hookT));
+    if (p.spunT > 0) su.push(p.id, r2(p.spunT));
+    if (p.markT > 0 && p.team !== team) mk.push(p.id, r1(p.markT));
+  }
+  return { hk, su, mk };
 }
 
 /** Your own player, sent whole so your client can predict ahead of the host cleanly. */
@@ -423,6 +459,15 @@ export const ME_KEYS = [
   "icy",
   "gunsT",
   "gunsTap",
+  "pursuit",
+  "cruiseOn",
+  "stillT",
+  "spikeCd",
+  "hookOn",
+  "draftT",
+  "hookBy",
+  "hookT",
+  "spunT",
 ] as const satisfies ReadonlyArray<keyof Player>;
 export type MeKey = (typeof ME_KEYS)[number];
 
@@ -464,6 +509,25 @@ export function applySnap(local: Match, a: Snap, b: Snap, k: number, skip = -1):
   if (b.cv) for (let o = 0; o + CVN <= b.cv.length; o += CVN) out.set(b.cv[o], o);
   const up = new Map<number, number>();
   if (b.lf) for (let o = 0; o + LFN <= b.lf.length; o += LFN) up.set(b.lf[o], o);
+  for (const p of local.players) {
+    p.markT = 0;
+    if (p.id === skip) continue;
+    p.hookBy = p.hookOn = -1;
+    p.hookT = p.spunT = 0;
+  }
+  if (b.mk) for (let o = 0; o + MKN <= b.mk.length; o += MKN) if (b.mk[o] < n) local.players[b.mk[o]].markT = b.mk[o + 1];
+  if (b.su) for (let o = 0; o + SUN <= b.su.length; o += SUN) if (b.su[o] < n && b.su[o] !== skip) local.players[b.su[o]].spunT = b.su[o + 1];
+  if (b.hk) {
+    for (let o = 0; o + HKN <= b.hk.length; o += HKN) {
+      const [id, by, left] = b.hk.slice(o, o + HKN);
+      if (id >= n || by >= n) continue;
+      if (id !== skip) {
+        local.players[id].hookBy = by;
+        local.players[id].hookT = left;
+      }
+      if (by !== skip) local.players[by].hookOn = id;
+    }
+  }
   const bStride = b.B ? (b.B.length === n * 4 ? 4 : b.B.length === n * 3 ? 3 : 0) : 0;
   for (let h = 0; h < n; h++) {
     const p = local.players[h];
@@ -501,7 +565,8 @@ export function applySnap(local: Match, a: Snap, b: Snap, k: number, skip = -1):
       } else if (p.craft > 0) stowCraft(p);
     }
     // A jump across the island (a respawn) snaps instead of sliding.
-    const far = Math.abs(A[o] - B[o]) + Math.abs(A[o + 2] - B[o + 2]) > 6;
+    // (So does a Patrol Python coming out of hiding: till then a rival's phone had it far under the sea.)
+    const far = Math.abs(A[o] - B[o]) + Math.abs(A[o + 2] - B[o + 2]) > 6 || (isPatrol(p) && Math.abs(A[o + 1] - B[o + 1]) > 20);
     const kk = far ? 1 : k;
     p.x = lerp(A[o], B[o], kk);
     p.y = lerp(A[o + 1], B[o + 1], kk);
@@ -517,13 +582,16 @@ export function applySnap(local: Match, a: Snap, b: Snap, k: number, skip = -1):
     p.buffT = (bits & 256) !== 0 ? Math.max(p.buffT, 0.3) : 0;
     p.reviveT = (bits & 512) !== 0 ? Math.max(p.reviveT, 0.25) : 0;
     p.crownBuffT = (bits & 1024) !== 0 ? Math.max(p.crownBuffT, 0.3) : 0;
-    p.glideDiveT = (bits & 2048) !== 0 ? Math.max(p.glideDiveT, 0.3) : 0;
+    const cop = isPatrol(p);
+    p.glideDiveT = (bits & 2048) !== 0 && !cop ? Math.max(p.glideDiveT, 0.3) : 0;
+    p.cruiseOn = (bits & 2048) !== 0 && cop;
     p.boostOn = (bits & 4096) !== 0 && flies(p.def);
     p.coverSafeT = (bits & 4096) !== 0 && !flies(p.def) ? Math.max(p.coverSafeT, STEP_SHOWN) : 0;
     p.bladeOn = (bits & 8192) !== 0 && !p.def.leapForm;
     p.guardOn = (bits & 8192) !== 0 && !!p.def.leapForm;
     // Tank Turtle: aiming, turret up, and a smoke screen laid where it stood when it first showed.
-    p.scopeT = (bits & 16384) !== 0 ? Math.max(p.scopeT, STEP_SHOWN) : 0;
+    p.scopeT = (bits & 16384) !== 0 && !cop ? Math.max(p.scopeT, STEP_SHOWN) : 0;
+    if (cop) p.lockHoldT = (bits & 16384) !== 0 ? Math.max(p.lockHoldT, STEP_SHOWN) : 0;
     p.aaShots = (bits & 32768) !== 0 ? Math.max(p.aaShots, 1) : 0;
     if ((bits & 65536) !== 0) {
       if (p.smokeT <= 0) {
@@ -536,7 +604,9 @@ export function applySnap(local: Match, a: Snap, b: Snap, k: number, skip = -1):
     p.leaping = (bits & 262144) !== 0 && !!p.def.leapForm;
     if (p.def.weapon === "gatling") p.quietT = (bits & 262144) !== 0 ? STEALTH.cloakAfter : 0;
     else if (isSled(p)) p.quietT = (bits & 262144) !== 0 ? SLED.calm : 0;
-    p.gunMode = (bits & 524288) !== 0 ? 1 : 0;
+    p.stillT = (bits & 262144) !== 0 && cop ? Math.max(p.stillT, COP.still) : 0;
+    p.pursuit = (bits & 524288) !== 0 && cop;
+    p.gunMode = (bits & 524288) !== 0 && !cop ? 1 : 0;
     if (p.gunMode === 1) {
       // Which side it's sniping out of, and about where that gun points.
       p.closeYaw = (bits & 4194304) !== 0 ? -Math.PI / 2 : Math.PI / 2;
@@ -769,6 +839,14 @@ export function applySnap(local: Match, a: Snap, b: Snap, k: number, skip = -1):
     for (let o = 0; o + SNOWN <= b.fk.length; o += SNOWN) {
       const [id, owner, team, x, z, until] = b.fk.slice(o, o + SNOWN);
       if (owner < n) local.flakes.push({ id, owner, team: team as Team, x, y: local.field.surfaceAt(x, z), z, until });
+    }
+  }
+  // The Patrol Pythons' spikes lie on the ground too.
+  local.spikes.length = 0;
+  if (b.sk) {
+    for (let o = 0; o + SKN <= b.sk.length; o += SKN) {
+      const [id, owner, team, x, z, yaw, until] = b.sk.slice(o, o + SKN);
+      if (owner < n) local.spikes.push({ id, owner, team: team as Team, x, y: local.field.surfaceAt(x, z), z, yaw, until });
     }
   }
   // Active Axolotl heal beams (for remote Axolotls; local player keeps authoritative me.healTarget).

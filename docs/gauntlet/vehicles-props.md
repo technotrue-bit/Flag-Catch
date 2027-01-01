@@ -78,3 +78,55 @@ The bar: Rocket League for vehicle craft, Party Animals for props. Frames are 19
 - **Ship gate (vs round 4):** won, one judge. On the old one: "B's fenders and hood read as unfinished blockout: flat-topped, paper-thin green slabs with a milky, washed-out sheen and bare edges, with no seams, fasteners or rolled lip to give them thickness or scale."
 - **Bar gate (vs Rocket League):** lost. Gap named: "The green bodywork has no real surfacing: each fender is a smooth, featureless petal shaded as two flat greens with a hard edge between them, and the hull between the fenders is a vague lump that sinks into shadow under the cannon ... Cut a clear nose wedge, a shoulder line and bevelled creases into the hull and fender crowns, then give the paint a clear-coat layer with a soft sky-to-ground reflection gradient and tight edge highlights."
 - **For next time:** the hull. A nose wedge and a shoulder line, creases that are bevelled so they catch a bright line of light, and paint that rolls from light to dark across each panel.
+
+## Round 6: a hull with edges, and light that rolls
+
+- **Shot:** the same kart shot, against the same Rocket League shot.
+- **Gap named (round 5's frame, by the bar judge):** smooth, featureless fenders, a vague lump of a hull, and paint with no gradient in it.
+- **Changed (the wolf's buggy most, and the lion's quad, the goldfish's cart and the duck's semi):**
+  - Fenders have three faces: up from the body to a crease, away to a hard shoulder, and down into a side wall. They were domes. Both edges are bevelled, so each catches a thin line of light.
+  - The buggy's nose is a clear wedge, with a shoulder line down its side and a hood raised along its middle.
+  - Seams are a narrow black gap between two rolled edges. They used to fade into the gap, so they read as pen strokes.
+  - Headlights are four LEDs behind dark glass in a steel housing. They were white discs that bloomed. The buggy and the quad get a back end too: a grille, a bent bumper and exhausts.
+- **Paint:** one broad, soft highlight that rolls over a panel, in the paint's own color, as the flakes in metallic paint throw it. Only the sun's glint and the slanted edges mirror white. It gets darker toward the undersides.
+- **First try, thrown away:** a hard-edged bank of cloud in the sky the paint mirrors. It won the ship gate, but the bar judge saw the same pale streak in the same spot on the front and back fenders and called it a decal. They were right.
+- **Found on the way:** the medic's badge turned with its ride, so from beside a teammate it was a thin white edge. It faces whoever's looking now (`faceCamera` in `src/helimodel.ts`).
+- **How:** `src/fendershape.ts` for the fenders, `seam` in `src/skinshape.ts`, and the paint and the raised hood (`ridge`, `rise`) in `src/ride.ts`.
+- **Cost:** no extra draws. Triangles, near / far crowd shape: wolf 35,120 to 35,070 / 9,760 to 9,888; lion 40,308 to 40,716 / 14,734 to 14,778; goldfish 19,916 to 20,140 / 5,996 to 6,044; the duck's semi 63,480 to 63,680 / 21,348 to 21,300. Not timed on a real phone.
+- **Ship gate (vs round 5):** won, one judge. On the old one: "A's bodywork reads as an unfinished blockout: the fenders and hood are smooth, near-matte green shells whose shading breaks into hard-edged two-tone wedges, with no crease, bevel or panel cut on the nose to catch light."
+- **Bar gate (vs Rocket League):** lost. Gap named: "The hood and fenders are soft green shells with a faint, wide sheen, the navy stripe is a flat fill, and the panel seams read as thin, broken black lines ... Give the paint a clearcoat with a sharp sky-to-ground reflection, so it runs from near-black green on the undersides to a near-white highlight on the fender crowns."
+- **For next time:** more contrast in the paint, bright on the crowns and dark underneath, and seams wide enough to read from across the field. First, though, the Tank Turtle, which still looks like round 0.
+
+## Round 7: the Tank Turtle
+
+- **Shot:** the Tank Turtle close up at full speed from its front corner, against Rocket League's official shot of its armored purple and pink car.
+- **Gap named (main's frame, by the ship judge):** "Each track is one smooth, glossy navy capsule with no links, road wheels or sprocket, so the tank looks like it sits on inflatable pontoons, with a stray treaded tyre stuck on at the rear."
+- **Changed:**
+  - Real tracks: 36 steel links a side with rubber pads, round four road wheels, an idler and a toothed wheel that drives them. They roll, each side at its own speed, so they turn opposite ways when the tank spins on the spot.
+  - Armor plates with worn edges, bolted over a dark frame, so the gaps between them are real. A wedge of a nose with spare links held across it, guards over the tracks with grip strips, a line in the team's color from nose to tail, the tank's own badge, and hexagon camouflage at its back.
+  - The turret is a turtle's shell, scute by scute, with a flared rim. The sniper barrel has a jacket, a muzzle brake and a bore you can look down. It carries a scope, a bedroll, a tow rope, a stowage box and an aerial.
+- **Every ride on wheels or tracks now lies on the slope it's on.** They always stayed level, so on any hill one end sank in and the other hung in the air. The ring round each player floated 10 cm up and hid the foot of every wheel. Close by, it sits just clear of the ground now, which is 2 to 3 cm almost everywhere (`src/footing.ts`).
+- **Paint, on every ride:** the sky it mirrors is bright overhead, deep blue below that, brightest along the horizon and glowing round the sun, so a curved panel rolls from light to dark.
+- **How the tracks roll:** every wheel has a whole number of teeth, one to a link, so one link on, a track looks just as it did. That step is kept as two more poses of the same shape, which the graphics chip blends (`src/trackshape.ts`). The tank is in `src/tankmodel.ts`.
+- **Cost:** 7 draws as before. Triangles, near / far crowd shape: 31,096 to 28,342 / 13,476 to 5,822. The poses take about 0.5 MB of graphics memory for each team's tank, and the blend is one more version of the animals' shader, built when the first tank appears. Lying on the ground costs about 3.5 millionths of a second a ride here. Not timed on a real phone.
+- **Ship gate (vs main):** won twice, one judge each: before the armor was in plates, and after.
+- **Bar gate (vs Rocket League):** lost twice. First: "B's hull reads as an untextured blockout: the glacis, fender tops and side skirts are big slabs of one flat matte green with knife-sharp edges." That's what the plates and the new sky in the paint are for. Then, on those: "B's tank reads as one molded plastic toy: the green armor, gun barrel, wheel hubs and shell all carry the same soft, broad highlight, and the biggest surfaces facing camera (the front fenders and chin plate) are blank ... Split the materials by roughness first."
+- **For next time:** sharper reflections in paint, rougher steel, matte wheels, darker tow rings, and something on the front plates. Then the Dozer Mammoth, on the same kind of tracks.
+
+## Round 8: the Dozer Mammoth
+
+- **Shot:** the Dozer Mammoth close up at full speed from its front corner, against Rocket League's official shot of two cars under the stadium lights.
+- **Gap named (round 7's frame, by the ship judge):** "A's undercarriage is placeholder geometry: a smooth black capsule with a few loose slats perched on its top run and flat off-white discs stuck to the side, so it never reads as a working track."
+- **Changed:**
+  - The tank's kind of track, made for a bulldozer: each side runs up over a drive wheel held high at the back, with a tall steel bar across every link and four rollers along the ground. They roll.
+  - The blade is a curved plate in three panels, with a steel edge bolted along its foot, a steel bit at each end, warning stripes and the team's band. It rides on box arms and hydraulic rams. It was one flat board.
+  - The wall it raises is a dark steel frame with armor plates bolted on both faces, and a slit to look out of.
+  - An engine behind a slatted guard, a hood with louvered doors, a muffler in a slotted heat shield with a flap at its tip, a launcher with a bore, work lights, a stitched seat, and a ripper's tooth behind. The team's color is on the back of the seat, where its rivals see it from.
+- **On every ride:** bright paint keeps its color in the shade, where yellow used to go brown (`vivid` in `src/ride.ts`), and steel's highlight is broad and dull, as rough metal's is.
+- **On the tank, from round 7's notes:** matte dark road wheels, darker tow rings, a bar across its chin, and the number 07 and the hexagons on its front guards.
+- **Found on the way:** the exhaust's smoke started thick right at the pipe and hid the driver's face. It thickens as it rises now (`src/exhaust.ts`).
+- **How:** `src/dozermodel.ts` for the bulldozer, and `src/crawler.ts`, which builds the tracks for it and the tank.
+- **Cost:** 8 draws as before, and far fewer triangles. Near / far crowd shape: 66,628 to 46,409 / 31,956 to 14,368. The tank gains 212 up close. The rolling tracks' extra poses take about 0.4 MB of graphics memory for each team's Dozer. Not timed on a real phone.
+- **Ship gate (vs round 7):** won, one judge.
+- **Bar gate (vs Rocket League):** lost, and the shape isn't in it any more. Gap named: "The bulldozer has almost no material definition: yellow paint, grey steel, track shoes and navy grille housing all shade like the same smooth, untextured plastic ... Author a separate surface for each: glossy painted steel with a soft sky reflection and chipped, brighter edges; bare scraped steel with directional scratches ... matte cast iron for the grille housing and chassis. Then bake ambient occlusion and packed dirt into the bolts, the panel seams and the gaps."
+- **For next time:** surfaces. The tank's last note said the same. Chipped edges, scratched steel, rough iron and dirt in the corners, for every ride at once.

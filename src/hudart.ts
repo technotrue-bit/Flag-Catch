@@ -62,6 +62,13 @@ const ART = {
   grab: art(`<path d="M32 4v12" stroke-width="17"/><path d="M32 4v12" stroke="#fffaf0" stroke-width="10"/><path d="M32 18v24M30 20C14 22 8 32 12 46M34 20c16 2 22 12 18 26" stroke-width="14"/><path d="M32 18v22M30 20C14 22 8 32 12 44M34 20c16 2 22 12 18 24" stroke="#ffc22e" stroke-width="7"/><path d="m27 40 5 18 5-18zM7 43l9 14 3-15zM57 43l-9 14-3-15z" fill="#fffaf0" stroke-width="3"/>`),
   sledguns: art(`<path d="M14 58V34h12v24zM38 58V34h12v24z" fill="#5a6b7d"/><path d="M16 34V14h8v20zM40 34V14h8v20z" fill="#c9d6e2"/><path d="m20 2 2 6-2 4-2-4zM44 2l2 6-2 4-2-4z" fill="#7fe3ff"/><path d="M8 50h48" stroke-width="5"/>`),
   snowball: art(`<circle cx="37" cy="26" r="18" fill="#fff"/><path d="M28 20c3-5 8-7 13-6" stroke="#9fdcf5" stroke-width="4"/><path d="M20 40 6 54M27 47l-8 10M13 33 4 40" stroke-width="5"/><path d="M34 32h.1M44 30h.1" stroke="#9fdcf5" stroke-width="6"/>`),
+  sideguns: art(`<path d="M15 24h34v16H15z" fill="#2b2f3a"/><path d="M22 14h20v36H22z" fill="#fffaf0"/><path d="M25 20h14v8H25z" fill="#8fd3ff" stroke-width="3"/><path d="M4 40V14h9v26zM51 40V14h9v26z" fill="#aab4c4"/><path d="M8.5 11V4M55.5 11V4" stroke="#ffe066" stroke-width="5"/><path d="M26 38h4v6h-4z" fill="#ff4b55" stroke="none"/><path d="M34 38h4v6h-4z" fill="#3b82f6" stroke="none"/>`),
+  grapple: art(`<path d="M6 10c16-4 26 2 28 14" stroke-width="12"/><path d="M6 10c16-4 26 2 28 14" stroke="#ffd166" stroke-width="5"/><path d="M34 22v12c0 4 8 4 8 10a9 9 0 0 1-18 0" stroke-width="14"/><path d="M34 22v12c0 4 8 4 8 10a9 9 0 0 1-18 0" stroke="#dfe6f2" stroke-width="7"/><circle cx="34" cy="21" r="5" fill="#ffd166"/><path d="M50 30c5 7 5 17 0 24M14 36c-3 6-3 12 0 18" stroke="#fffaf0"/>`),
+  spikes: art(`<path d="M5 44h54v10H5z" fill="#3a3f4c"/><path d="m7 44 6-20 6 20zM20 44l6-28 6 28zM33 44l6-28 6 28zM46 44l6-20 6 20z" fill="#fffaf0"/><path d="M10 49h6M24 49h6M38 49h6M50 49h4" stroke="#ffe066" stroke-width="4"/>`),
+  siren: art(`<path d="M6 44h52v12H6z" fill="#dfe6f2"/><path d="M10 44V30c0-6 4-9 9-9h11v23z" fill="#ff4b55"/><path d="M34 44V21h11c5 0 9 3 9 9v14z" fill="#3b82f6"/><path d="M19 12 15 5M32 11V4M45 12l4-7" stroke="#ffe066" stroke-width="5"/>`),
+  cruise: art(`<path d="M4 20c12-6 20 6 32 0M4 34c9-5 15 4 24 0M4 48c12-6 20 6 32 0" stroke-width="11"/><path d="M4 20c12-6 20 6 32 0M4 34c9-5 15 4 24 0M4 48c12-6 20 6 32 0" stroke="#bff3ff" stroke-width="5"/><path d="m36 12 24 20-24 20 6-20z" fill="#fffaf0"/>`),
+  hidecar: art(`<path d="M8 42c0-8 3-10 9-11l6-11h20l7 11c6 1 8 4 8 11v6H8z" fill="#9fb0c8" stroke-dasharray="7 6"/><circle cx="20" cy="49" r="6" fill="#dfe6f2"/><circle cx="46" cy="49" r="6" fill="#dfe6f2"/><path d="M26 25h14l4 7H23z" fill="#dff3ff" stroke-width="3"/>`),
+  breakfree: art(`<path d="M10 40a10 10 0 0 1 0-14l8-8a10 10 0 0 1 14 0M54 24a10 10 0 0 1 0 14l-8 8a10 10 0 0 1-14 0" stroke-width="13"/><path d="M10 40a10 10 0 0 1 0-14l8-8a10 10 0 0 1 14 0M54 24a10 10 0 0 1 0 14l-8 8a10 10 0 0 1-14 0" stroke="#ffe066" stroke-width="6"/><path d="M40 6v8M50 10l-5 6M24 58v-8M14 54l5-6" stroke="#fffaf0"/>`),
   horn: art(`<path d="M6 26h8c10 0 18-5 25-14h5v38h-5c-7-9-15-14-25-14H6z" fill="#ffd166"/><path d="M44 12v38" stroke-width="5"/><path d="M14 36v14M10 50h10" /><path d="M51 22c3 5 3 13 0 18M57 16c5 8 5 22 0 30" stroke="#fffaf0"/>`),
   nuke: art(`<circle cx="32" cy="32" r="27" fill="#ffd23d"/><g fill="${INK}" stroke-width="2"><path d="M27 23 18 8a28 28 0 0 1 28 0l-9 15a10 10 0 0 0-10 0z"/><path d="M42 32h17a28 28 0 0 1-14 24l-8-15a10 10 0 0 0 5-9z"/><path d="M22 32H5a28 28 0 0 0 14 24l8-15a10 10 0 0 1-5-9z"/></g><circle cx="32" cy="32" r="5" fill="${INK}"/>`),
 };
@@ -91,6 +98,14 @@ const BY_WORD: Array<[RegExp, HudArt | null]> = [
   [/^ITEM/, "gift"],
   [/SALVO/, "rocket"],
   [/LOCKED|LOCKING|TARGET|^COOL/, null],
+  // The Patrol Python's truck: its two modes and what each does, and getting loose from its grapple.
+  [/SIDEGUNS/, "sideguns"],
+  [/GRAPPLE|^GOT THEM/, "grapple"],
+  [/SPIKES/, "spikes"],
+  [/^PURSUIT/, "siren"],
+  [/^CRUISER/, "hidecar"],
+  [/CRUISE/, "cruise"],
+  [/BREAKFREE/, "breakfree"],
   // The Sled Penguin's snowmobile: the guns in its hood, and its snowball.
   [/^TWIN|^TUCK/, "sledguns"],
   [/^SNOW/, "snowball"],

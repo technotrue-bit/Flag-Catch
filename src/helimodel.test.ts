@@ -132,4 +132,32 @@ describe("the medic's badge", () => {
     badge.traverse((o) => expect(o.userData.plain).toBeUndefined());
     expect((buildMedicBadge().children[0] as THREE.Mesh).geometry).toBe((meshes[0] as THREE.Mesh).geometry);
   });
+
+  it("faces whoever's looking, standing upright over its ride, whichever way that's heading", () => {
+    const camera = new THREE.PerspectiveCamera();
+    const ride = new THREE.Group();
+    const badge = buildMedicBadge();
+    badge.position.y = 2.95;
+    ride.add(badge);
+    const mesh = badge.children[0] as THREE.Mesh;
+    const [x, y, z] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+    for (const heading of [0, 1, 2.5, -1.7]) {
+      for (const [cx, cz] of [[0, 9], [9, 0], [-6, -6]]) {
+        ride.position.set(20, 1, -5);
+        ride.rotation.set(0.1, heading, -0.1);
+        ride.scale.setScalar(1.2);
+        camera.position.set(20 + cx, 5, -5 + cz);
+        camera.updateMatrixWorld();
+        ride.updateMatrixWorld(true);
+        const at = new THREE.Vector3().setFromMatrixPosition(mesh.matrixWorld);
+        mesh.onBeforeRender(null!, null!, camera, null!, null!, null!);
+        mesh.matrixWorld.extractBasis(x, y, z);
+        expect(y.clone().normalize().y).toBeCloseTo(1);
+        expect(y.length()).toBeCloseTo(1.2);
+        const look = camera.position.clone().sub(at).setY(0);
+        expect(z.angleTo(look)).toBeCloseTo(0.3);
+        expect(new THREE.Vector3().setFromMatrixPosition(mesh.matrixWorld).distanceTo(at)).toBeLessThan(1e-6);
+      }
+    }
+  });
 });
