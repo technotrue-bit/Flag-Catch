@@ -130,3 +130,29 @@ The bar: Rocket League for vehicle craft, Party Animals for props. Frames are 19
 - **Ship gate (vs round 7):** won, one judge.
 - **Bar gate (vs Rocket League):** lost, and the shape isn't in it any more. Gap named: "The bulldozer has almost no material definition: yellow paint, grey steel, track shoes and navy grille housing all shade like the same smooth, untextured plastic ... Author a separate surface for each: glossy painted steel with a soft sky reflection and chipped, brighter edges; bare scraped steel with directional scratches ... matte cast iron for the grille housing and chassis. Then bake ambient occlusion and packed dirt into the bolts, the panel seams and the gaps."
 - **For next time:** surfaces. The tank's last note said the same. Chipped edges, scratched steel, rough iron and dirt in the corners, for every ride at once.
+
+## Round 9: surfaces
+
+- **Shot:** the Dozer Mammoth again, against the same Rocket League shot. Both last bar judges, the tank's and the Dozer's, asked for the same thing: everything on them shone the same way.
+- **Changed, on every ride:**
+  - Painted edges are paler, and chipped through to the metal here and there. The Dozer and the tank have seen the most work, so they chip the most.
+  - Bare steel is a little cloudy. What's driven into things is scraped bright, along the way it goes.
+  - There's a new material, cast iron, for frames and housings: matte and pitted.
+  - Dirt sits in the seams and round the bolts.
+- **On the Dozer:**
+  - Its blade leans back into a deeper curve, so the horizon shows in it. Its paint thins away to scraped steel toward its foot, and the warning stripes with it.
+  - The cutting edge is in three lengths, and the bits at its corners flare out at the foot. A plate closes off each end, and a rounded lip runs along the top.
+  - MAMMOTH is written across the middle. The bars on its tracks have bright tops, with mud packed between them, and its hood is crowned.
+- **The Patrol Python's truck** came in while this was going on, and already uses the same materials. Its push bar and back bumper are chipped, and its frame is cast iron.
+- **Yellow in the shade** is a good deal brighter, and mirrors the sky in its own color. Round 8 only took the worst of the brown out.
+- **How:** `src/wear.ts` makes one little tile of noise, 32 voxels a side. `RIDE_SURFACE` in `src/ride.ts` looks it up by where on the ride each pixel is, so nothing needs a texture map, has a seam or takes another draw. An edge is found where the surface turns quickly across the screen. A part says how much of its paint is gone (`worn`, `scuffed`), corner by corner if it likes. What's on a rolling track is left unmarked, or the marks would jump from link to link.
+- **Low leaves the marks out** and costs what it did. On Normal and High it's at most two lookups a pixel, and none on plain paint.
+- **Found on the way:** the first version made a frame filled by a kart take nearly half as long again to draw in this machine's software renderer. Now the marks are only looked up where there are any, and it's about a tenth.
+- **Thrown away:** dirt wherever a part stood in another's shade, which put brown blotches across the blade. Scrapes on all steel, which made a bumper's tubes look threaded. And a stronger mirror in all paint, which turned the tank and the kart milky.
+- **Cost:** no extra draws. The Dozer gains 1,933 triangles up close and 564 far off (46,409 to 48,342 / 14,368 to 14,932); no other ride's shape changed. In the software renderer, a frame filled by the Dozer takes about a quarter longer, and one filled by a kart about a tenth. In play a ride covers a small part of the screen. The tile takes 75 KB of graphics memory. Not timed on a real phone.
+- **Ship gate (vs round 8):** won three times, one judge each: the first version, the one with the curved blade, and the one that shipped. On the old one: "the cutting edge and the two square end posts are one flat matte grey with no metal response, no edge highlights and no wear, and the lower yellow panels die into muddy brown."
+- **Bar gate (vs Rocket League):** lost three times, and each note was answered before the next.
+  - First: "the blade, its biggest surface, reads as a flat mustard plate with no highlight or reflection, and the rust chips sit on it like flat brown stickers." So the blade leans back, and its plates are pressed.
+  - Then: "brown blob chips floating mid-panel, and grey scrape patches with torn-paper edges ... with little visible difference in sheen between paint and bare steel." So chips keep to the edges, scraped paint thins out, bare steel shines most and the yellow is brighter.
+  - Last, and no longer about the paint or the blade: "A's running gear lets it down: the track pads are plain slabs with one pale edge each, in almost the same blue-black as the sprocket, belt and hydraulic strut, so they clump into one dark mass behind the yellow arms." The sprocket, the strut and the links are lighter now, and what's between them is mud. No judge has seen that yet.
+- **For next time:** the tracks' own detail: link plates and bolts on each bar. Then the base, its flag, the power-up station and the border posts, which are the plainest things left in this lane; and the jet, the attack helicopter and the frog's robot, which are still built of plain boxes.

@@ -24,6 +24,7 @@
 import * as THREE from "three";
 import { SUN_DIR } from "./atmos";
 import { BEND } from "./globe";
+import { type Steps, drain } from "./slices";
 
 /** Depth in meters that reads as fully deep. */
 export const DEEP = 3;
@@ -306,6 +307,11 @@ const waves = new Map<number, THREE.DataTexture>();
  * along (0.5 is flat), alpha its height. Built once, the first time the water asks for it.
  */
 export function waveTexture(N = 256): THREE.DataTexture {
+  return drain(waveSteps(N));
+}
+
+/** The waves a few rows at a time (see slices.ts), ahead of whatever asks for them. */
+export function* waveSteps(N = 256): Steps<THREE.DataTexture> {
   const built = waves.get(N);
   if (built) return built;
   const h = new Float32Array(N * N);
@@ -316,6 +322,7 @@ export function waveTexture(N = 256): THREE.DataTexture {
   let steep = 0;
   const TAU = Math.PI * 2;
   for (let j = 0; j < N; j++) {
+    if (j % 8 === 7) yield;
     for (let i = 0; i < N; i++) {
       const u = i / N;
       const v = j / N;

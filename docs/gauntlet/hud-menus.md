@@ -381,7 +381,7 @@ reach and a flag in tow, whichever is worst.
   hop from side to side while you run straight at the goal. The rules are `standClear` and `glides` in `src/wayfind.ts`.
 - **Measured on the real page,** turning on the spot in 40 steps, in Conquest and Capture, both hands, with a message up and without, at 568x320,
   667x375, 814x380, 932x430, 1280x720 and 320x568 (upright): it shows in 40 of 40 every time and touches nothing, in any frame on the way
-  round. Main, right-handed: on the map, the board or the corner buttons in 9 to 31 of 40 in most of these, and hidden in 24 of 40 with a message up
-  at 568x320.
+  round. Main, right-handed: on the map, the board or both in most of these, 7 to 13 directions of 40 each, and with a message up in Conquest it was
+  hidden in 24 of 40 at 568x320 and in 20 of 40 at 814x380.
 - **Worth knowing:** at 667x375 in Capture there's no room beside the message on the board's side, so there it hangs just under the message.
 - No judge: a fix, not a look.

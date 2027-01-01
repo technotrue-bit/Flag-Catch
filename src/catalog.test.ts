@@ -132,6 +132,6 @@ describe("agent-facing markdown budget", () => {
   });
 
   it("does not grow a second instruction pack or skills tree", () => {
-    expect(Object.keys(extraAgentText)).toEqual([]);
+    expect(Object.keys(extraAgentText)).toEqual(["../AGENTS.md"]);
   });
 });

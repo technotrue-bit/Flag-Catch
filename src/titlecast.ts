@@ -30,7 +30,7 @@ const EYE = 1.5;
 const OUT = 3;
 
 /** Who stands on the title with you, you first. */
-export function titleCast(mine: string): string[] {
+export function castOf(mine: string): string[] {
   return [mine, ...FRIENDS.filter((id) => id !== mine).slice(0, 2)];
 }
 
@@ -104,7 +104,7 @@ export class TitleCast<V extends CastView> {
     mine: string,
   ) {
     this.stage = titleStage(match);
-    this.cast = titleCast(mine).map((id) => {
+    this.cast = castOf(mine).map((id) => {
       const def: AnimalDef = ANIMALS[id];
       const v = host.view(id);
       if (v.badge) v.badge.visible = false;

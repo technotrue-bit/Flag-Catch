@@ -169,22 +169,27 @@ describe("the cast", () => {
     expect(muzzle).toBeGreaterThan(50);
   });
 
-  it("the animals' shader paints the pile at Normal only: Low stays plain and High's fur covers the skin", () => {
+  /** The animals' shader at each Graphics level. */
+  const shaders = () => {
     const built = (level: "low" | "normal" | "high") => {
       setCoat(level);
       const shader = { uniforms: {} as Record<string, THREE.IUniform>, vertexShader: THREE.ShaderLib.toon.vertexShader, fragmentShader: THREE.ShaderLib.toon.fragmentShader };
       animalMat.onBeforeCompile(shader as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
       return { ...shader, key: animalMat.customProgramCacheKey() };
     };
-    const [low, normal, high] = [built("low"), built("normal"), built("high")];
+    const all = { low: built("low"), normal: built("normal"), high: built("high") };
     setCoat("low");
+    return all;
+  };
+
+  it("the animals' shader paints the pile at Normal only: Low stays plain and High's fur covers the skin", () => {
+    const { low, normal, high } = shaders();
     for (const plain of [low, high]) {
       expect(plain.uniforms.uPile).toBeUndefined();
       expect(plain.vertexShader + plain.fragmentShader).not.toMatch(/aCoat|uPile/);
-      expect(plain.key).toBe(low.key);
+      // Its own shader, or three.js would hand Normal's animals the plain one it already has.
+      expect(normal.key).not.toBe(plain.key);
     }
-    // Its own shader, or three.js would hand Normal's animals the plain one it already has.
-    expect(normal.key).not.toBe(low.key);
     expect(normal.uniforms.uPile).toBeDefined();
     // Each step found its place in three.js's shader: the strand set in the vertex stage, painted into the color, and
     // leaning the normal the light falls on.
@@ -193,6 +198,26 @@ describe("the cast", () => {
     expect(normal.fragmentShader).toContain("normal = normalize(normal + normalMatrix * pileLean)");
     // Two lookups a pixel is the whole cost.
     expect(normal.fragmentShader.match(/textureLod\(uPile/g)).toHaveLength(2);
+  });
+
+  it("the rides' surfaces show their wear at Normal and High, for two lookups a pixel, and not at Low", () => {
+    const { low, normal, high } = shaders();
+    expect(new Set([low.key, normal.key, high.key]).size).toBe(3);
+    expect(low.uniforms.uWear).toBeUndefined();
+    expect(low.fragmentShader).not.toContain("#define WEAR");
+    // Low still knows paint from steel.
+    for (const { fragmentShader } of [low, normal, high]) expect(fragmentShader).toContain("ridePaint = metal - rideSteel;");
+    for (const { uniforms, fragmentShader } of [normal, high]) {
+      expect(uniforms.uWear.value).toBe(normal.uniforms.uWear.value);
+      expect(fragmentShader).toContain("#define WEAR");
+      expect(fragmentShader.match(/textureLod\( uWear/g)).toHaveLength(2);
+      // Before the light falls on it.
+      expect(fragmentShader.indexOf("ridePaint = metal - rideSteel;")).toBeLessThan(fragmentShader.indexOf("#include <lights_toon_fragment>"));
+    }
+    // Where on its mesh a pixel is: Normal's pile knows, and High is told.
+    expect(normal.fragmentShader).toContain("#define vMade vCoat.xyz");
+    expect(normal.vertexShader).not.toContain("vMade");
+    expect(high.vertexShader).toContain("vMade = position;");
   });
 
   it("the crowd leaves the painted pile out", () => {

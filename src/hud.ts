@@ -5,7 +5,7 @@
  * Settings, How to play and the results card.
  * Big, soft and tucked into the corners so the middle stays clear.
  */
-import { type Side, lightUp, stillThere, threat, wayOut } from "./dogfight";
+import { SIDE_WORDS, laserWords, lightUp, outWord, stillThere, threat } from "./dogfight";
 import { ANIMALS, ANIMAL_IDS, type AnimalDef, STYLE_NAMES, canBoost, isHeli, isMedicAnimal } from "./animals";
 import { GAME_NAME } from "./brand";
 import { type Controls, type Device, keyBinds, padBinds } from "./input";
@@ -19,7 +19,7 @@ import { CONQUEST_TARGET, type Difficulty, HOARD_TARGET, ITEMS, type ItemKind, t
 import { flies } from "./animals";
 import { FLEET, isCarrier, shipAt, shipHearts } from "./carrier";
 import { LIFT, lifted, liftable, underCloak } from "./lift";
-import { RAIN_TIME, STEALTH, cloaked, dodgeWord, laserBeaten } from "./stealth";
+import { RAIN_TIME, STEALTH, cloaked, laserBeaten } from "./stealth";
 import { MOTO, dualWielding, isMoto } from "./moto";
 import { SLED, hunched, isSled } from "./sled";
 import { COP, camouflaged, held, inSlipstream, isPatrol, spinning, streaming } from "./patrol";
@@ -31,9 +31,9 @@ import { CELEBRATIONS } from "./celebrate";
 import { allowedAnimals, allowedOn, allowedPick, whoPlays } from "./lineup";
 import { BASE_Z, MAPS, type MapDef, presetFor, WORLD_HALF_X, WORLD_HALF_Z, currentMap, currentWorld, groundHeight, isWater, landOf, onBridge, outposts, roadStrength, setMap, setWorld } from "./terrain";
 import { WORLDS, type WorldDef, worldById, worldsForMode } from "./worlds";
-import { brimOf, DS_SHORT, GOAL_SHOW, isPhone, isTiny, LAND_SHOW, type Line, lineOn, middle, pickLine, TIDE_SHOW, TIDE_WAIT, type ViewBoxes, viewBoxes } from "./clearview";
+import { brimOf, brimWide, DS_SHORT, FAR_LINE, GOAL_SHOW, isPhone, isTiny, LAND_SHOW, type Line, lineOn, middle, pickLine, type ThumbSpot, thumbsOf, TIDE_SHOW, TIDE_WAIT, type ViewBoxes, viewBoxes } from "./clearview";
 import { allThumbs, type Thumb, thumbBoxes } from "./thumbs";
-import { BOARD_ROW_DS, type DsLayout, type Rect, boardReserve, mapSpan, readInsets } from "./ds";
+import { BOARD_ROW_DS, type DsLayout, boardReserve, mapSpan, readInsets, type Rect } from "./ds";
 import { GlassLens } from "./lens";
 import { showVibrateSetting } from "./haptics-app";
 import { APP, PORTAL, UPRIGHT_NAME } from "./portal";
@@ -82,12 +82,12 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-stryker .badge{padding:1px 6px;border-radius:4px;font-size:10px;font-weight:900;color:#fff;letter-spacing:.4px}
 .fc-stryker .hp{font-variant-numeric:tabular-nums;color:#fde68a}
 .fc-stryker .bar u{display:block;height:100%;border-radius:4px;transition:width .12s linear}
-/* A rival flyer on your tail: the missile alert's shape in amber, and a glow on the button that shakes it off. */
-.fc-btn.shake{outline:3px solid #ffd166;outline-offset:2px;animation:fcshake .5s ease-in-out infinite alternate}
-@keyframes fcshake{from{outline-color:rgba(255,209,102,.35)}to{outline-color:#ffd166}}
+/* A rival flyer on your tail: the missile alert's shape in amber, and a ring round the button that shakes it off, which shakes. (By its translate: a transform would turn its words over in left-handed play.) */
+.fc-btn.shake{outline:3px solid #ffd166;outline-offset:2px;animation:fcgetout .5s ease-in-out infinite alternate}
+@keyframes fcgetout{20%{translate:-6px}40%{translate:6px}60%{translate:-4px}80%{translate:3px}}
 .fc-still .fc-btn.shake{animation:none}
 .fc-alert .tip{color:#ffd166}
-.fc-alert .tip:empty{display:none}
+.fc-alert :is(.word,.tip):empty{display:none}
 .fc-alert .face{display:contents}
 .fc-alert .face i{display:none;width:26px;height:26px;margin:-5px 0;border-radius:50%;background:#e8455b center 30%/150%;border:2px solid #fff3d6}
 .fc-alert .face i.ready{display:block}
@@ -360,8 +360,9 @@ html:not(.fc-ds) .fc-big .fc-pad.air .fc-toss{right:max(248px,calc(var(--fc-sa-r
 .fc-gs.on .box::after{content:"ON TARGET";background:#e8455b;color:#fff}
 .fc-menu .fc-gs,.fc-hold .fc-gs{display:none!important}
 .fc-alert.laser .tip{color:#fff}
-.fc-alert.laser.now{background:#fff27a!important;color:#2b2340;font-size:19px;animation-duration:.14s!important}
+.fc-hud .fc-alert.laser.now{background:#fff27a!important;color:#2b2340;font-size:19px;animation-duration:.14s!important}
 .fc-alert.laser.now .tip{color:#c4122a}
+.fc-alert.laser.now .dir{background:#c4122a}
 .fc-hud.fc-hold.fc-hold>*:not(.fc-keep):not(.fc-chal-host){display:none!important}
 .fc-mastery{margin:6px auto 0;font-weight:900;font-size:13px;letter-spacing:.4px;color:${PALETTE.ink};opacity:.8}
 .fc-mastery.up{color:#e0a000;opacity:1}
@@ -1118,7 +1119,7 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-snowy b{color:#c9f4ff}
 .fc-hud .fc-snowy.beat{background:rgba(40,62,140,.92)}
 .fc-snowy.beat b{color:#ffe066}
-.fc-btn.tugs{outline:3px solid #ffe066;outline-offset:2px;animation:fcshake .22s ease-in-out infinite alternate}
+.fc-btn.tugs{outline:3px solid #ffe066;outline-offset:2px;animation:fcgetout .22s ease-in-out infinite alternate}
 .fc-still .fc-btn.tugs{animation:none}
 .fc-myship u{width:24px}
 .fc-combo b{color:#ffd166}
@@ -1148,7 +1149,7 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-hud .fc-goal.done{background:#7ee36b}
 .fc-line small{font-size:11px;font-weight:700;opacity:.85}
 .fc-line .fc-face,.fc-alert .face i{width:18px;height:18px;margin:0;border-width:1.5px}
-.fc-phone .fc-alert .who,.fc-tiny .fc-alert .far,.fc-ds .fc-alert .who,.fc-phone .fc-alert.side .far{display:none}
+.fc-phone .fc-alert .who,.fc-slim .fc-alert .far,.fc-ds .fc-alert .who,.fc-phone .fc-alert.side .far{display:none}
 .fc-stryker .hdr{display:flex;align-items:center;gap:7px}
 .fc-stryker .bar,.fc-revbar i{flex:none;display:block;width:56px;height:6px;border-radius:3px;background:rgba(255,255,255,.25);overflow:hidden}
 .fc-stryker .bar u{border-radius:3px}
@@ -1287,12 +1288,6 @@ export interface MapPing {
   at: number;
 }
 
-/** Where the rival flyer the warning is about has you in its sights from (see threat). */
-const SIDE_WORDS: Record<Side, string> = { tail: "ON YOUR TAIL", left: "ON YOUR LEFT", right: "ON YOUR RIGHT", ahead: "HEAD ON" };
-
-/** What to do about a rival flyer on your tail, by the way out you have ready (see wayOut). */
-const TAIL_TIPS = { loop: "LOOP!", roll: "ROLL!", flares: "FLARES!", height: "HOLD UP OR DOWN!", boost: "BOOST!", "": "" } as const;
-
 export interface Hud {
   update(m: Match, controls: Controls, camYaw: number, deathMarks?: readonly DeathMark[], dt?: number): void;
   call(text: string, color?: string): void;
@@ -1396,6 +1391,10 @@ export interface Hud {
   after(q: Quarry | null): void;
   /** How far down the game view its words reach, as a share of its height (see brimOf). */
   readonly brim: number;
+  /** And how far to either side of its middle, in halves of its height (see brimWide). */
+  readonly brimWide: number;
+  /** The thumb buttons up over it now (see thumbsOf). */
+  readonly thumbs: readonly ThumbSpot[];
   /** Open the scoreboard to everyone while held (Tab, or a pad's View button); false lets it close. */
   scoreboard(open: boolean): void;
   /** Drop down a celebratory notification banner when a Daily Challenge is achieved. */
@@ -1680,7 +1679,7 @@ export function createHud(controls: Controls): Hud {
   // Homing missile lock alert with directional chevron.
   const missileAlert = el("div", "fc-alert", root);
   const missileDir = el("span", "dir", missileAlert);
-  const missileWord = el("span", "", missileAlert);
+  const missileWord = el("span", "word", missileAlert);
   missileWord.textContent = "MISSILE LOCK";
   // A plane with its ROLL or LOOP ready can shake the missile off: say so.
   const missileTip = el("span", "tip", missileAlert);
@@ -1853,6 +1852,8 @@ export function createHud(controls: Controls): Hud {
   const chalHost = root.querySelector<HTMLElement>(".fc-chal-host")!;
   /** Where everything stands now (see clearview.ts). */
   let boxes: ViewBoxes | null = null;
+  /** Each thumb button over the view, and where it stands. */
+  let stands: (readonly [HTMLElement, Rect])[] = [];
   interface TickFace {
     text: string;
     bg: string;
@@ -3060,7 +3061,7 @@ export function createHud(controls: Controls): Hud {
       Object.assign(node.style, q ? { width: `${q.w}px`, height: `${q.h}px`, right: `${x}px`, bottom: `${h - q.y - q.h}px` } : { width: "", height: "", right: "", bottom: "" });
     }
   };
-  const padKey = () => padBtns.map((n) => n.style.display[0] ?? "").join() + pad.className + settings.leftHanded + settings.bigButtons;
+  const padKey = () => padBtns.map((n) => n.style.display[0] ?? "").join() + pad.className + settings.leftHanded + settings.bigButtons + controls.device;
   let placedFor = "";
   /** Lay the match's pieces out (clearview.ts), when anything that decides where they go has changed. */
   const placeView = (conquest: boolean, heartsInAll: number, def: AnimalDef, flag: boolean) => {
@@ -3074,11 +3075,12 @@ export function createHud(controls: Controls): Hud {
     root.classList.toggle("fc-tiny", !split && isTiny(w, h));
     root.classList.toggle("fc-short", !!split && split.bottom.h < DS_SHORT);
     seatThumbs(def, conquest, flag, w, h);
-    const seated = Object.values(seats);
-    const buttons = split || seated.length
-      ? seated
-      : padBtns.map((n) => n.getBoundingClientRect()).filter((q) => q.width > 0).map((q) => ({ x: q.left, y: q.top, w: q.width, h: q.height }));
-    boxes = viewBoxes({ w, h, inset: readInsets(), split, conquest, hearts: heartsInAll, leftHanded: settings.leftHanded, buttons });
+    const seated = Object.entries(seats) as [Thumb, Rect][];
+    stands = split || seated.length
+      ? seated.map(([b, q]) => [THUMBS[b], q])
+      : padBtns.map((n) => [n, n.getBoundingClientRect()] as const).filter(([, q]) => q.width > 0).map(([n, q]) => [n, { x: q.left, y: q.top, w: q.width, h: q.height }]);
+    boxes = viewBoxes({ w, h, inset: readInsets(), split, conquest, hearts: heartsInAll, leftHanded: settings.leftHanded, buttons: stands.map(([, q]) => q) });
+    root.classList.toggle("fc-slim", boxes.line.w < FAR_LINE);
     for (const name of ["score", "hearts", "chip", "zones", "line", "tip", "map"] as const) {
       const b = boxes[name];
       if (!b) continue;
@@ -3255,6 +3257,14 @@ export function createHud(controls: Controls): Hud {
     },
     get brim() {
       return boxes ? brimOf(boxes) : 0;
+    },
+    get brimWide() {
+      return boxes ? brimWide(boxes) : Infinity;
+    },
+    get thumbs() {
+      // (ITEM with none held, or GRAB with nobody in reach, is out of the way.)
+      const up = stands.filter(([n]) => n.style.display !== "none" && !n.classList.contains("aside"));
+      return boxes ? thumbsOf(boxes.view, up.map(([, q]) => q)) : [];
     },
     waypoint(w) {
       if (!w) {
@@ -3686,14 +3696,15 @@ export function createHud(controls: Controls): Hud {
       // Only a Stealth Eagle's laser is more so: it takes three hearts, and it's a second and a half away at most.)
       const lp = m.players[m.localPlayerId];
       const beam = m.missileLock ? m.players.find((o) => o.def.ability === "laser" && o.lockTarget === m.localPlayerId && o.lockT > 0 && o.out <= 0 && o.team !== lp?.team) : undefined;
-      const now = !!beam && beam.lockT >= STEALTH.laserLock - STEALTH.laserWindow;
+      const laser = beam && lp && laserWords(lp, beam.lockT, laserBeaten(m, lp, beam));
       const bombed = m.bombLock > 0 && !beam;
       // (A patrol truck's grapple coming for you, or holding you, goes on the same line too.)
       const hooked = !!lp && held(lp) && !beam;
       missileAlert.classList.toggle("laser", !!beam);
-      missileAlert.classList.toggle("now", now);
-      missileAlert.classList.toggle("on", m.missileLock || bombed || hooked);
-      setText(missileWord, beam ? "LASER LOCK" : hooked ? "GRAPPLED" : m.bombLock === 2 ? "BOMB ON YOU" : m.bombLock === 3 ? "GRAPPLE" : bombed ? "STICKY BOMB" : "MISSILE LOCK");
+      missileAlert.classList.toggle("now", !!laser?.now);
+      const alerted = m.missileLock || bombed || hooked;
+      missileAlert.classList.toggle("on", alerted);
+      setText(missileWord, laser ? laser.what : hooked ? "GRAPPLED" : m.bombLock === 2 ? "BOMB ON YOU" : m.bombLock === 3 ? "GRAPPLE" : bombed ? "STICKY BOMB" : "MISSILE LOCK");
       missileDir.style.display = hooked || (bombed && m.bombLock === 2) ? "none" : "";
       if (hooked) setText(missileTip, `TAP ${(hintDev === "keys" || hintDev === "pad") && hintFor.get(jump)?.[0] ? hintFor.get(jump)?.[0] : "JUMP"}!`);
       else if (bombed) {
@@ -3703,8 +3714,7 @@ export function createHud(controls: Controls): Hud {
         const ang = m.missileLockAngle - camYaw;
         missileDir.style.transform = `rotate(${-ang}rad)`;
         let tip = "";
-        // A Stealth Eagle's laser: nothing helps until the last moment, and then it's now. (Once they've done it, that's that.)
-        if (beam && lp) tip = !now ? "WAIT FOR IT..." : laserBeaten(m, lp, beam) ? "" : dodgeWord(lp) ? `${dodgeWord(lp)} NOW!` : "BRACE!";
+        if (laser) tip = laser.todo;
         else if (lp && lp.def.ability === "flares") tip = lp.flareT > 0 ? "FLARES ON" : lp.specialCd <= 0 ? "FLARES!" : "";
         else if (lp && flies(lp.def) && !isHeli(lp.def)) tip = lp.rollCd <= 0 ? "ROLL!" : lp.loopCd <= 0 ? "LOOP!" : "";
         setText(missileTip, tip);
@@ -3731,9 +3741,10 @@ export function createHud(controls: Controls): Hud {
           showPortrait(tailId, el("i", "", tailFace));
         }
       }
-      setText(tailTip, TAIL_TIPS[tailLeft > 0 ? wayOut(flyMe) : ""]);
+      setText(tailTip, tailLeft > 0 ? outWord(flyMe) : "");
+      // (Only one of the two is up at a time: they have the one line between them.)
       // Down the Night Bat's scope, a hit brings up the scope's own words for it, in the same place.
-      tailAlert.classList.toggle("on", tailLeft > 0 && !m.missileLock && !(scopeShown && alertShown));
+      tailAlert.classList.toggle("on", tailLeft > 0 && !alerted && !(scopeShown && alertShown));
       const free = flyMe && flyMe.out <= 0 && flies(flyMe.def) && !evading(flyMe) && !(beam && laserBeaten(m, flyMe, beam));
       const out = free ? lightUp(flyMe, tailLeft > 0, beam?.lockT ?? 0) : "";
       rollBtn.classList.toggle("shake", out === "roll" || out === "height");
