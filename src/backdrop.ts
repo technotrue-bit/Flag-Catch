@@ -97,7 +97,7 @@ export function cloudOver(world: WorldDef, rain: number): number {
  */
 const HOUR: Record<Daytime, { gold: number; sun: number; shade: number; haze: number; lit: number }> = {
   morning: { gold: 0.75, sun: 1.35, shade: 0.56, haze: 0.66, lit: 1.45 },
-  day: { gold: 0.6, sun: 1.35, shade: 0.56, haze: 0.66, lit: 1.35 },
+  day: { gold: 0.62, sun: 1.35, shade: 0.56, haze: 0.66, lit: 1.35 },
   sunset: { gold: 0.8, sun: 1.4, shade: 0.62, haze: 0.85, lit: 1.4 },
   night: { gold: 0.3, sun: 1.4, shade: 0.7, haze: 0.92, lit: 1.4 },
 };
@@ -122,13 +122,14 @@ export function farLight(P: WorldPalette, time: Daytime, cloud: number): FarLigh
   const low = HOUR[time].shade * (1 + 0.25 * cloud);
   return (c, sun) => {
     const blue = clamp01(((c.b - c.r) / Math.max(1e-4, c.b)) * 1.3) * (1 - 0.8 * cloud);
-    const lit = mul(mix(c, mul(rock, brightness(c)), 0.9 * blue), high * (1 + 0.6 * blue)).multiply(gold) as Rgb;
+    // Grass and jungle are quieter: in full sun and gold they go lime, and shine at night.
+    const green = clamp01(((c.g - Math.max(c.r, c.b)) / Math.max(1e-4, c.g)) * 1.5);
+    const calm = 1 - 0.22 * green;
+    const lit = mul(mix(c, mul(rock, brightness(c)), 0.9 * blue), high * calm * (1 + 0.6 * blue)).multiply(mix(gold, WHITE, 0.25 * green)) as Rgb;
     // Past white it pales, as snow does, instead of turning yellow.
     const over = Math.max(lit.r, lit.g, lit.b) - 1;
     if (over > 0) lit.multiplyScalar(1 / (1 + over)).lerp(WHITE, Math.min(0.75, 1.1 * over));
-    // (Sunny grass lets a little of the air in: on its own it goes neon.)
-    const green = clamp01(((c.g - Math.max(c.r, c.b)) / Math.max(1e-4, c.g)) * 1.5);
-    return sunny(mix(mul(c, low), lit, sun), sun * (0.95 - 0.22 * green));
+    return sunny(mix(mul(c, low * calm), lit, sun), sun * (0.95 - 0.34 * green));
   };
 }
 
@@ -151,7 +152,7 @@ export function farAir(P: WorldPalette, time: Daytime, cloud: number): FarAir {
   // than a dark one (by night, in heavy rain, over lava). Most animals are dark, and need it pale behind them there.
   const sky = hex(P.skyHorizon);
   const k = brightness(sky);
-  const shade = sky.clone().lerp(hue.clone().multiplyScalar(k * HOUR[time].haze * (1.8 - 0.8 * smooth(0.2, 0.6, k))), 0.8);
+  const shade = sky.clone().lerp(hue.clone().multiplyScalar(k * HOUR[time].haze * (1.8 - 0.8 * smooth(0.2, 0.6, k))), 0.88);
   const gold = farGold(P, time, cloud);
   // (Moonlight and cloudy light leave the haze its own color; sunlight makes it gold.)
   const own = time === "night" ? 0.8 : 0.3 + 0.6 * cloud;
@@ -161,7 +162,11 @@ export function farAir(P: WorldPalette, time: Daytime, cloud: number): FarAir {
 
 /** What the sea turns toward its far edge: deeper than the haze that stands on it, so there's a horizon to see. */
 export function farSea(P: WorldPalette): string {
-  return `#${mul(hex(mixHex(P.waterDeep, P.skyTop, 0.45)), 0.5).getHexString()}`;
+  const c = hex(mixHex(P.waterDeep, P.skyTop, 0.45));
+  // A fuller blue, not only a darker one, or it's dull.
+  const full = c.clone().multiply(c);
+  full.multiplyScalar(brightness(c) / Math.max(1e-4, brightness(full)));
+  return `#${mul(mix(c, full, 0.4), 0.58).getHexString()}`;
 }
 
 interface Chunk {

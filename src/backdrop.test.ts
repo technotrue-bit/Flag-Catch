@@ -152,7 +152,7 @@ describe("light on the far mountains", () => {
   it("lets a little of the air into sunny grass, which goes neon without it, and less into rock", () => {
     const light = farLight(lightFor(WORLDS[0].palette, "day").palette, "day", 0);
     const grass = light(new THREE.Color("#6aa35a"), 1).sun!;
-    expect(grass).toBeLessThan(0.82);
+    expect(grass).toBeLessThan(0.72);
     expect(grass).toBeGreaterThan(0.6);
     expect(light(new THREE.Color("#6f93b0"), 1).sun!).toBeGreaterThan(0.9);
   });
