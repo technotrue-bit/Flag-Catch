@@ -49,14 +49,14 @@ If the numbers of 1 and 2 are as good, 1 wins: the player does it themselves.
 - The bite is a movement of the ship like any other: the shore and other ships stop it as they always do. It never runs aground.
 - While the jaws are open the ebb leaves the ship alone. It used to carry ships out to sea from the horn on at up to 20 m/s, so a bite then slid backwards open-mouthed and caught a quarter fewer. Even a captain who bites all the way down is out at sea before the channels shut.
 - Whatever else a close blow lands on, this does too: little escort fish, heal flags, towers, the boss.
-- A guest's phone works out its own ship's bite without waiting for the host, as it does its steering. Who was bitten is the host's word. This takes online version 18: two phones have to agree how the ship moves and what a tap means.
+- A guest's phone works out its own ship's bite without waiting for the host, as it does its steering. Who was bitten is the host's word. This takes online version 19 (the Patrol Python took 18): two phones have to agree how the ship moves and what a tap means.
 - A computer captain bites by the same rules, through the same button, after a moment to react, and better on Hard than on Easy. Its rivals dodge by their own skill.
 
 ## How it looks
 
 - **The jaws are the ship's own bow.** They're cut out of the finished hull as the model is built, along the line of its painted grin, and lined with gums, teeth, a tongue and a dark throat. Shut, the ship is drawn exactly as it was. Open, it costs one more piece or two, for one ship.
 - **Your own bite is seen from the side.** As the jaws open, your view goes round to the ship's side, on the side that turns it least, and holds still while the ship lunges across the picture. It keeps the shark's face clear of the thumb buttons, stays to see somebody fly out, and goes back sooner after a miss. Your stick steers as it always does. With Reduce motion on, the view stays where it was, nothing shakes or slows down, and there's less water.
-- **The snap has its own water and confetti.** In a big battle the shared effects are used up, just when this has to be seen. A wave off the bow, a crown of water round the jaws, and whoever was in them goes up with it, tumbling, and comes down where they were.
+- **The snap has its own water and confetti.** In a big battle the shared effects are used up, just when this has to be seen. A wave off the bow; then the jaws shut on the rider and hold for a seventh of a second, bow still up, with nothing in front of them, so you see the bite; and only then the bow slams down, a crown of water stands up round it, and the rider goes up with it in confetti, tumbling, and comes down where they were. (A judge found the first build, with all of it at once, a muddle.)
 - **The one it's after** has a red ring close in on them, hears the growl, and sees the whole mouth coming.
 
 ## How we'll know it works
