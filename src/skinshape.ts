@@ -190,6 +190,33 @@ export function well(path: readonly Spot[], into: P3, foot = 0.92, open: readonl
   return m.build();
 }
 
+/**
+ * An armor plate laid on a surface: a square of it in `across` by `up` pieces, standing `high` off it, with sides that
+ * slope in by `slope` (a share of half its size). `puff` rolls its top over toward its edges, so the light rolls across
+ * it from one to the other. Its sides come separately, to catch the light in a shade of their own.
+ */
+export function slabOn(place: Place, across: number, up: number, high: number, slope: number, puff = 0.2): { top: THREE.BufferGeometry; sides: THREE.BufferGeometry } {
+  const [top, sides] = [new Mesher(), new Mesher()];
+  const way = (s: number, t: number, ds: number, dt: number) => place(s + ds, t + dt).p.sub(place(s - ds, t - dt).p).normalize();
+  const spot = (s: number, t: number) => ({ ...place(s, t), a: way(s, t, 0.02, 0), b: way(s, t, 0, 0.02) });
+  const k = 1 - slope;
+  knit(top, span(-1, 1, up).map((t) => span(-1, 1, across).map((s) => {
+    const { p, n, a, b } = spot(s * k, t * k);
+    return top.corner(p.addScaledVector(n, high), n.clone().addScaledVector(a, puff * s ** 3).addScaledVector(b, puff * t ** 3).normalize(), 1);
+  })));
+  for (const end of [-1, 1]) {
+    for (const along of [true, false]) {
+      knit(sides, span(-1, 1, along ? across : up).map((v) => {
+        const [s, t] = along ? [v, end] : [end, v];
+        const [foot, rim] = [spot(s, t), spot(s * k, t * k)];
+        const lean = foot.n.clone().multiplyScalar(0.6).addScaledVector(along ? foot.b : foot.a, 0.8 * end).normalize();
+        return [sides.corner(foot.p, lean, 0.35), sides.corner(rim.p.addScaledVector(rim.n, high), lean, 1)];
+      }));
+    }
+  }
+  return { top: top.build(), sides: sides.build() };
+}
+
 /** A mark's four corners in order round it: the first two run across, the next two back. */
 export type Quad = readonly [readonly [number, number], readonly [number, number], readonly [number, number], readonly [number, number]];
 
@@ -225,21 +252,22 @@ export function groove(path: readonly Spot[], wide: number, closed = false, open
 }
 
 /**
- * A seam between two panels, drawn along a path on a surface in the panels' own color: each panel's edge rolls over into
- * a narrow gap, so one side of it catches the light, and it darkens softly down into it. `wide` is from one panel's flat
- * to the other's.
+ * A seam between two panels, drawn along a path on a surface in the panels' own color: each panel's edge rolls over, so
+ * one of them catches the light, and between them is a narrow black gap. `wide` is from one panel's flat to the other's.
  */
-export function seam(path: readonly Spot[], wide = 0.024, closed = false): THREE.BufferGeometry {
+export function seam(path: readonly Spot[], wide = 0.03, closed = false): THREE.BufferGeometry {
   const m = new Mesher();
-  const roll = 0.8;
+  const roll = 0.95;
+  const gap = 0.16;
   const rows = path.map(({ p, n }, i) => {
     const across = heading(path, i, closed).cross(n).normalize();
-    // Each edge tips toward the gap.
-    return ([[-0.5, 0, 1], [-0.13, 1, 0.1], [0.13, -1, 0.1], [0.5, 0, 1]] as const).map(([at, tip, open]) =>
+    // Each edge tips toward the gap, and stays as bright as the panel right up to it.
+    return ([[-0.5, 0, 1], [-gap, 1, 1], [-gap, 1, 0.06], [gap, -1, 0.06], [gap, -1, 1], [0.5, 0, 1]] as const).map(([at, tip, open]) =>
       m.corner(p.clone().addScaledVector(across, at * wide), n.clone().multiplyScalar(Math.cos(tip * roll)).addScaledVector(across, Math.sin(tip * roll)), open),
     );
   });
-  knit(m, closed ? [...rows, rows[0]] : rows);
+  const all = closed ? [...rows, rows[0]] : rows;
+  for (const k of [0, 2, 4]) knit(m, all.map((row) => row.slice(k, k + 2)));
   return m.build();
 }
 

@@ -14,4 +14,12 @@ describe("the frame clock", () => {
     expect(main).toContain("last = Math.max(last, now);");
     expect(main).not.toMatch(/=\s*now - last;/);
   });
+
+  it("asks frameWork so a hidden tab and a still pause skip 3D work", () => {
+    expect(main).toContain("frameWork({ hidden: document.hidden, still: stillView()");
+    expect(main).toContain("online: !!net");
+    expect(main).toContain("if (!work.runLoop)");
+    expect(main).toContain("if (work.updateScene)");
+    expect(main).toContain("else if (work.render || resized) look.render");
+  });
 });
