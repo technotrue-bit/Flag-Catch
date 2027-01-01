@@ -31,6 +31,7 @@ import { allowedAnimals, allowedOn, allowedPick, whoPlays } from "./lineup";
 import { BASE_Z, MAPS, type MapDef, presetFor, WORLD_HALF_X, WORLD_HALF_Z, currentMap, currentWorld, groundHeight, isWater, landOf, onBridge, outposts, roadStrength, setMap, setWorld } from "./terrain";
 import { WORLDS, type WorldDef, worldById, worldsForMode } from "./worlds";
 import { brimOf, DS_SHORT, GOAL_SHOW, isPhone, isTiny, LAND_SHOW, type Line, lineOn, pickLine, TIDE_SHOW, TIDE_WAIT, type ViewBoxes, viewBoxes } from "./clearview";
+import { allThumbs, type Thumb, thumbBoxes } from "./thumbs";
 import { BOARD_ROW_DS, type DsLayout, boardReserve, mapSpan, readInsets } from "./ds";
 import { GlassLens } from "./lens";
 import { showVibrateSetting } from "./haptics-app";
@@ -152,10 +153,9 @@ html:not(.fc-ds) .fc-hud .fc-sb.wide::after{bottom:-10px;border-top-color:${PALE
 .fc-sb.wide .r .f{color:#ffd166}
 .fc-sb.wide .r.me .f{color:#d9640a}
 .fc-btn{position:absolute;pointer-events:auto;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:800;color:#fff;letter-spacing:.4px;white-space:nowrap;user-select:none;-webkit-user-select:none;touch-action:none;flex-direction:column;isolation:isolate;line-height:1;-webkit-text-stroke:4px ${PALETTE.ink};paint-order:stroke fill;--gloss:inset 0 4px 0 rgba(255,255,255,.4),inset 0 -7px 0 rgba(43,35,64,.2);box-shadow:var(--gloss),0 5px 0 ${PALETTE.ink};border:3px solid ${PALETTE.ink}}
-/* The attack is the loudest: the rest have a finer outline and a lower lip, and an empty ITEM is barely there. */
+/* The attack is the loudest: the rest have a finer outline and a lower lip. */
 html:not(.fc-ds) .fc-pad .fc-btn:not(.fc-throw,.fc-sprint,.fc-toss,.fc-coverbtn,.salvo){border-width:2.5px;-webkit-text-stroke-width:3.5px;--gloss:inset 0 3px 0 rgba(255,255,255,.3),inset 0 -5px 0 rgba(43,35,64,.16)}
 html:not(.fc-ds) .fc-pad .fc-btn:not(.fc-throw,.fc-sprint,.fc-toss,.fc-coverbtn,.salvo,.has,.on,.down){box-shadow:var(--gloss),0 3px 0 ${PALETTE.ink}}
-html:not(.fc-ds) .fc-pad .fc-item:not(.has){opacity:.78;filter:saturate(.45);background:${QUIET}}
 /* The picture fills the middle and the words sit on the rim under it. While it counts down, the number takes over. */
 .fc-pad .fc-btn{justify-content:flex-end;padding:0 0 5px}
 .fc-pad .fc-btn::before{content:"";position:absolute;z-index:-1;left:50%;top:41%;width:62%;height:62%;transform:translate(-50%,-50%);background:var(--art) center/contain no-repeat;pointer-events:none}
@@ -201,7 +201,7 @@ html:not(.fc-ds) .fc-big .fc-pad.rig .fc-loop{width:74px;height:74px;right:max(2
 .fc-ds .fc-hud .fc-pad.rig.flag .fc-loop{width:50px;height:50px;left:10px;right:auto;top:var(--under);bottom:auto}
 .fc-grab.near{animation:fcglow 1s ease-in-out infinite}
 /* Riding in a Stealth Eagle's talons, only the button that lets go works. */
-.fc-pad.riding .fc-btn:not(.fc-jump){opacity:.28!important;pointer-events:none}
+.fc-pad.riding .fc-btn:not(.fc-jump){opacity:0!important;scale:.5;pointer-events:none}
 .fc-pad.air .fc-dive{right:max(48px,calc(var(--fc-sa-right) + 38px));bottom:max(204px,calc(var(--fc-sa-bottom) + 194px));width:60px;height:60px}
 html:not(.fc-ds) .fc-pad.air .fc-special:not(.cd){font-size:11px}
 /* A flyer's special sits left of ROLL, between TOWER and the bottom row: in its usual spot ROLL would cover it. */
@@ -269,8 +269,8 @@ html:not(.fc-ds) .fc-big .fc-pad.air .fc-special{width:72px;height:72px;right:ma
 .fc-toss b,.fc-sprint b{font-size:17px;line-height:.95}
 .fc-toss{right:max(136px,calc(var(--fc-sa-right) + 126px));bottom:max(204px,calc(var(--fc-sa-bottom) + 194px));background:linear-gradient(135deg,#27c785,#149e6b)}
 /* A flyer's LOOP and UP sit where TOSS goes, so theirs stands above the special button. */
-html:not(.fc-ds) .fc-hud:not(.fc-tiny) .fc-pad.air .fc-toss{right:max(227px,calc(var(--fc-sa-right) + 217px));bottom:max(190px,calc(var(--fc-sa-bottom) + 180px))}
-html:not(.fc-ds) .fc-hud.fc-big:not(.fc-tiny) .fc-pad.air .fc-toss{right:max(248px,calc(var(--fc-sa-right) + 238px));bottom:max(212px,calc(var(--fc-sa-bottom) + 202px))}
+html:not(.fc-ds) .fc-pad.air .fc-toss{right:max(227px,calc(var(--fc-sa-right) + 217px));bottom:max(190px,calc(var(--fc-sa-bottom) + 180px))}
+html:not(.fc-ds) .fc-big .fc-pad.air .fc-toss{right:max(248px,calc(var(--fc-sa-right) + 238px));bottom:max(212px,calc(var(--fc-sa-bottom) + 202px))}
 .fc-sprint{right:max(46px,calc(var(--fc-sa-right) + 36px));bottom:max(204px,calc(var(--fc-sa-bottom) + 194px));background:linear-gradient(135deg,#ff9f1c,#ff6b5b)}
 .fc-sprint.on{box-shadow:var(--gloss),0 5px 0 ${PALETTE.ink},0 0 18px 3px rgba(255,209,102,.95)}
 .fc-feed i{font-style:normal;margin:0 5px;color:#ffd166}
@@ -1186,13 +1186,25 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-hud:not(.fc-desk) .fc-spawnbar .row{gap:4px}
 .fc-hud:not(.fc-desk) .fc-spawnbar button{min-width:27px;height:27px;padding:0 6px;font-size:11px;border-width:1.5px}
 .fc-desk .fc-spawnbar .short,.fc-hud:not(.fc-desk) .fc-spawnbar .long{display:none}
-.fc-tiny .fc-spawnbar{padding:0;background:none}
-.fc-hud.fc-tiny .fc-spawnbar .row{gap:3px;flex-wrap:nowrap}
+.fc-phone .fc-spawnbar{padding:0;background:none;bottom:max(10px,var(--fc-sa-bottom))}
+.fc-hud.fc-phone .fc-spawnbar button:not(.on){background:rgba(43,35,64,.62)}
 .fc-hud.fc-tiny .fc-spawnbar button{position:relative;min-width:25px;height:25px;padding:0 5px;background:rgba(43,35,64,.62)}
 .fc-hud.fc-tiny .fc-spawnbar button.on{background:${TEAMS[0].color}}
-.fc-hud.fc-tiny .fc-spawnbar button::after{content:"";position:absolute;inset:-9px -2px}
 .fc-hud.fc-tiny.fc-spawning :is(.fc-cflags,.fc-hearts,.fc-out span){display:none}
-.fc-ds .fc-hud .fc-spawnbar{left:var(--v-tip-x);right:auto;top:var(--v-tip-y);bottom:auto;width:var(--v-tip-w);padding:5px 6px}
+.fc-ds .fc-hud .fc-spawnbar{left:calc(var(--dsx) + 10px);right:auto;top:var(--v-tip-y);bottom:auto;width:calc(var(--dsw) - 20px);padding:10px 0;background:none}
+.fc-ds .fc-hud .fc-spawnbar button:not(.on){background:rgba(43,35,64,.72)}
+/* On a phone each has a finger's width to itself, and a zone that isn't yours leaves its place empty. */
+.fc-hud:not(.fc-desk) .fc-spawnbar .row{gap:17px;flex-wrap:nowrap}
+.fc-ds .fc-hud .fc-spawnbar .row{flex-wrap:wrap}
+.fc-hud:not(.fc-desk) .fc-spawnbar button{position:relative}
+.fc-hud:not(.fc-desk) .fc-spawnbar button::after{content:"";position:absolute;inset:-10px -9.5px}
+.fc-hud:not(.fc-desk) .fc-spawnbar button:disabled{visibility:hidden}
+/* So do pause, PING and the score, which look smaller than a finger. */
+.fc-hud:not(.fc-desk) :is(.fc-pause,.fc-qbtn.ping){position:relative}
+.fc-hud:not(.fc-desk) :is(.fc-pause,.ping,.fc-top)::after{content:"";position:absolute;inset:-7px -5px}
+.fc-ds .fc-hud .fc-top-left .fc-pause::after{inset:-15px -5px -10px -17px}
+.fc-ds .fc-hud .fc-qbtn.ping::after{inset:-11px -13px -9px -4px}
+.fc-ds .fc-hud.fc-hud .fc-top::after{inset:-15px 0 -6px}
 /* A daily challenge cleared mid match: one line, its name. The full card is for the menus. */
 .fc-hud:not(.fc-menu) .fc-chal-host{left:calc(var(--v-line-x) + var(--v-line-w)/2);top:var(--v-line-y);width:max-content;max-width:var(--v-line-w);display:none}
 .fc-hud[data-line="done"] .fc-chal-host{display:flex!important}
@@ -1201,23 +1213,16 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-hud:not(.fc-menu) .fc-chal-body{padding:0 12px;height:var(--v-line-h)}
 .fc-hud:not(.fc-menu) .fc-chal-title{margin:0;font-size:12px}
 .fc-hud:not(.fc-menu) .fc-chal-title::before{content:"\\2713 "}
-/* The smallest phones sideways: every thumb button stands right of your animal, FIRE and JUMP in the corner and the rest
-   in rows over them. --g is how big those are, --gg their step, --e the edge. */
-.fc-tiny .fc-pad{--g:54px;--gg:60px;--e:max(10px,var(--fc-sa-right));--r1:208px;--r2:150px}
-.fc-tiny.fc-big .fc-pad{--g:60px;--gg:62px;--r1:204px;--r2:142px}
-.fc-hud.fc-tiny.fc-tiny .fc-pad .fc-btn:is(.fc-roll,.fc-loop,.fc-dive,.fc-coverbtn,.fc-toss,.fc-sprint,.fc-tower,.fc-item){width:var(--g);height:var(--g);bottom:var(--r1);font-size:11px}
-.fc-hud.fc-tiny.fc-tiny .fc-pad .fc-btn:is(.fc-roll,.fc-toss){right:calc(var(--e) + 2*var(--gg))}
-.fc-hud.fc-tiny.fc-tiny .fc-pad .fc-btn:is(.fc-loop,.fc-dive){right:calc(var(--e) + var(--gg))}
-.fc-hud.fc-tiny.fc-tiny .fc-pad .fc-btn.fc-coverbtn{right:var(--e)}
-.fc-hud.fc-tiny.fc-tiny .fc-pad.rig .fc-btn.fc-loop{width:var(--g);height:var(--g);right:calc(var(--e) + 2*var(--gg));bottom:var(--r1)}
-.fc-hud.fc-tiny.fc-tiny .fc-pad.rig .fc-btn.fc-toss{right:auto;left:var(--e)}
-.fc-hud.fc-tiny.fc-tiny .fc-pad .fc-btn:is(.fc-tower,.fc-sprint){right:calc(var(--e) + var(--gg));bottom:var(--r2)}
-.fc-hud.fc-tiny.fc-tiny .fc-pad .fc-btn.fc-item{right:var(--e);bottom:var(--r2)}
-.fc-hud.fc-tiny.fc-tiny .fc-pad .fc-btn:is(.fc-boost,.fc-medic,.fc-special){width:calc(var(--g) + 12px);height:calc(var(--g) + 12px);right:calc(var(--e) + 2*var(--gg) + 6px);bottom:112px;font-size:11px}
-.fc-hud.fc-tiny.fc-tiny .fc-pad.air .fc-btn.fc-special{width:var(--g);height:var(--g);right:var(--e);bottom:var(--r1);font-size:10px}
-/* The Axolotl's bomb goes left of ROLL, and a flyer's TOSS to the far corner, for the moment it carries a flag. */
-.fc-hud.fc-tiny.fc-tiny .fc-pad.air .fc-btn.fc-dive{right:calc(var(--e) + 3*var(--gg))}
-.fc-hud.fc-tiny.fc-tiny .fc-pad.air .fc-btn.fc-toss{right:auto;left:var(--e)}
+/* On a phone sideways every thumb button gets its place and size from thumbs.ts, so these are only for the words on it. */
+.fc-hud.fc-phone.fc-phone .fc-pad .fc-btn:not(.fc-throw,.fc-jump,.cd){font-size:11px}
+.fc-hud.fc-tiny.fc-tiny .fc-pad .fc-btn:not(.fc-throw,.fc-jump,.cd){font-size:10.5px}
+.fc-hud.fc-tiny.fc-tiny .fc-pad .fc-btn:not(.fc-throw,.fc-jump,.cd) small{font-size:7px;letter-spacing:0;-webkit-text-stroke-width:2.6px}
+/* A button that can do nothing now is out of the way: ITEM with none held, GRAB with nobody in reach, all of them while
+   you're knocked out. It keeps its place, and pops back there the moment it works. */
+.fc-pad .fc-btn{transition:opacity .14s,scale .2s cubic-bezier(.3,1.7,.5,1)}
+.fc-ds .fc-pad .fc-btn{transition:transform .18s cubic-bezier(.3,1.6,.5,1),opacity .14s,scale .2s cubic-bezier(.3,1.7,.5,1)}
+.fc-hud .fc-pad .fc-btn.aside,.fc-hud .fc-pad.off .fc-btn{opacity:0!important;scale:.5;pointer-events:none;animation:none}
+.fc-still .fc-pad .fc-btn{transition:none}
 /* Upright, a short lower screen: the right hand column fits FIRE, JUMP, one more and ITEM, none over another. */
 .fc-ds .fc-hud.fc-short.fc-short .fc-pad .fc-btn.fc-throw{width:84px;height:84px;right:6px;bottom:6px}
 .fc-ds .fc-hud.fc-short.fc-short .fc-pad .fc-btn.fc-jump{width:56px;height:56px;right:18px;bottom:94px}
@@ -1769,6 +1774,13 @@ export function createHud(controls: Controls): Hud {
    * Color a thumb button. Over DS mode's full screen map its solid colors turn to tinted glass, so the map shows
    * through; the cooldown sweeps keep their shape.
    */
+  /** A button that can do nothing steps aside: back at once when it can, away only once it hasn't for a moment. */
+  const lastUse = new Map<HTMLElement, number>();
+  const useful = (b: HTMLElement, can: boolean) => {
+    const now = performance.now();
+    if (can) lastUse.set(b, now);
+    b.classList.toggle("aside", !can && !b.classList.contains("down") && now - (lastUse.get(b) ?? -1e9) > 450);
+  };
   const paintBtn = (b: HTMLElement, bg: string) => {
     b.dataset.bg = bg;
     b.style.background = split ? glassBg(bg) : bg;
@@ -1913,6 +1925,8 @@ export function createHud(controls: Controls): Hud {
     sfx.pick();
   });
   /** Fit the scoreboard to the layout: where it goes and how many rows it has room for. */
+  /** Where each thumb button stands on a phone held sideways (the scoreboard keeps over them), or empty. */
+  let seats: ReturnType<typeof thumbBoxes> = {};
   /** You fly: LOOP and ROLL are on the pad. */
   let flyerPad = false;
   /** Conquest: TOWER is on the pad. */
@@ -1942,7 +1956,8 @@ export function createHud(controls: Controls): Hud {
       const phone = isPhone(window.innerWidth, window.innerHeight);
       const top = (boxes?.map ? boxes.map.y + boxes.map.h : Math.max(10, sa.top) + MAP_H) + 8;
       const buttons = (crowdedPad ? (settings.bigButtons ? 228 + 66 : 204 + 60) : settings.bigButtons ? 142 + 76 : 130 + 64) + 10;
-      h = window.innerHeight - top - (boardOpen ? Math.max(10, sa.bottom) : Math.max(buttons, sa.bottom + buttons - 10));
+      const high = Math.min(...Object.values(seats).filter((q) => (settings.leftHanded ? q.x < 144 : q.x + q.w > window.innerWidth - Math.max(10, sa.right) - 124)).map((q) => q.y));
+      h = Number.isFinite(high) && !boardOpen ? high - 6 - top : window.innerHeight - top - (boardOpen ? Math.max(10, sa.bottom) : Math.max(buttons, sa.bottom + buttons - 10));
       // On a phone it shows your team only (a tap on the score opens it all), as it does where LOOP or TOWER reach up into it.
       const loopTop = window.innerHeight - (settings.bigButtons ? 284 : 254) - sa.bottom;
       const slim = !boardOpen && (phone || ((flyerPad || towerPad) && loopTop - 4 < top + Math.min(h, CHROME + ROW * Math.min(BOARD_SMALL_ROWS, teamSize))));
@@ -2994,11 +3009,25 @@ export function createHud(controls: Controls): Hud {
 
   const coachTip = el("div", "fc-coach", root);
   /** What each button is doing, so what stands clear of them is only placed again when one comes or goes. */
+  /** The buttons thumbs.ts gives a place to, on a phone held sideways. */
+  const THUMBS: Record<Thumb, HTMLElement> = {
+    fire: thr, jump, item, special: specialBtn, roll: rollBtn, loop: loopBtn, boost: boostBtn, medic: medicBtn, dive, tower: towerBtn, grab: grabBtn, cover: coverBtn, toss: tossBtn, sprint: sprintBtn,
+  };
+  const seatThumbs = (def: AnimalDef, conquest: boolean, flag: boolean, w: number, h: number) => {
+    seats = split || !isPhone(w, h) ? {} : thumbBoxes(def, allThumbs(def, { conquest, flag }), { w, h, inset: readInsets(), leftHanded: settings.leftHanded, big: settings.bigButtons });
+    for (const [name, node] of Object.entries(THUMBS) as [Thumb, HTMLElement][]) {
+      const q = seats[name];
+      // The pad is flipped over for left handed play, so its right is always the thumb's edge.
+      const x = q && (settings.leftHanded ? q.x : w - q.x - q.w);
+      Object.assign(node.style, q ? { width: `${q.w}px`, height: `${q.h}px`, right: `${x}px`, bottom: `${h - q.y - q.h}px` } : { width: "", height: "", right: "", bottom: "" });
+    }
+  };
   const padKey = () => padBtns.map((n) => n.style.display[0] ?? "").join() + pad.className + settings.leftHanded + settings.bigButtons;
   let placedFor = "";
   /** Lay the match's pieces out (clearview.ts), when anything that decides where they go has changed. */
-  const placeView = (conquest: boolean, heartsInAll: number) => {
-    const key = `${window.innerWidth}x${window.innerHeight}/${split?.top.h ?? 0}/${conquest}/${heartsInAll}/${padKey()}`;
+  const placeView = (conquest: boolean, heartsInAll: number, def: AnimalDef, flag: boolean) => {
+    const about = `${conquest}/${heartsInAll}/${def.name}/${flag}`;
+    const key = `${window.innerWidth}x${window.innerHeight}/${split?.top.h ?? 0}/${about}/${padKey()}`;
     if (key === placedFor) return;
     placedFor = key;
     const [w, h] = [window.innerWidth, window.innerHeight];
@@ -3006,8 +3035,10 @@ export function createHud(controls: Controls): Hud {
     root.classList.toggle("fc-phone", !split && isPhone(w, h));
     root.classList.toggle("fc-tiny", !split && isTiny(w, h));
     root.classList.toggle("fc-short", !!split && split.bottom.h < DS_SHORT);
-    const buttons = split
-      ? []
+    seatThumbs(def, conquest, flag, w, h);
+    const seated = Object.values(seats);
+    const buttons = split || seated.length
+      ? seated
       : padBtns.map((n) => n.getBoundingClientRect()).filter((q) => q.width > 0).map((q) => ({ x: q.left, y: q.top, w: q.width, h: q.height }));
     boxes = viewBoxes({ w, h, inset: readInsets(), split, conquest, hearts: heartsInAll, leftHanded: settings.leftHanded, buttons });
     for (const name of ["score", "hearts", "chip", "zones", "line", "tip", "map"] as const) {
@@ -3018,7 +3049,7 @@ export function createHud(controls: Controls): Hud {
     root.style.setProperty("--v-heart", `${boxes.heart}px`);
     placeBoard();
     // The class names just set are part of the key.
-    placedFor = `${w}x${h}/${split?.top.h ?? 0}/${conquest}/${heartsInAll}/${padKey()}`;
+    placedFor = `${w}x${h}/${split?.top.h ?? 0}/${about}/${padKey()}`;
   };
   /** The pieces that share the one message line, and whose turn it is (pickLine). */
   for (const n of [missileAlert, tailAlert, outCard, revBar, coachTip, hint, tick, commsBox, goalPill, tidePill, power, strykerBar, coverPill, feedBox]) n.classList.add("fc-line");
@@ -3175,7 +3206,7 @@ export function createHud(controls: Controls): Hud {
       if (padKey() !== wayPadKey || --wayPadAge <= 0) {
         wayPadKey = padKey();
         wayPadAge = 90;
-        wayBtns = split ? [] : padBtns.map((n) => n.getBoundingClientRect()).filter((q) => q.width > 0);
+        wayBtns = split ? [] : padBtns.filter((n) => !n.classList.contains("aside")).map((n) => n.getBoundingClientRect()).filter((q) => q.width > 0);
       }
       const { w: hw, h: hh } = wayHalf;
       const b = boxes;
@@ -3682,6 +3713,7 @@ export function createHud(controls: Controls): Hud {
         badge(item);
         item.classList.toggle("has", !!me.item);
       }
+      item.classList.toggle("aside", !me.item);
       const running: Array<[string, number, string]> = [
         ["SPRINT BURST", me.carrierSprintT, "#27c785"],
         ["STAR", me.starT, "#ffb347"],
@@ -3869,11 +3901,13 @@ export function createHud(controls: Controls): Hud {
           badge(grabBtn);
         }
         grabBtn.classList.toggle("near", inReach);
-        grabBtn.style.opacity = aboard > 0 || inReach ? "1" : "0.72";
+        useful(grabBtn, aboard > 0 || inReach);
       }
       // Up in somebody's talons there's one thing to do: let go.
       const riding = me.liftBy >= 0 && me.out <= 0;
       pad.classList.toggle("riding", riding);
+      // Knocked out, no button does anything: they come back a beat before you do, so a thumb can be waiting.
+      pad.classList.toggle("off", me.out > 0.6);
 
       // Special ability button (Mammoth Grenade / Lion Roar / Glide Fish Escort / Axolotl Healing Flag).
       const ability = me.def.ability;
@@ -4036,6 +4070,8 @@ export function createHud(controls: Controls): Hud {
 
       // Primary action button labels & reload rings.
       const flyer = me.def.cls === "air";
+      // The Glide Fish's DIVE wants water under it.
+      useful(jump, riding || me.def.special !== "glidedive" || me.glideDiveT > 0 || (isWater(me.x, me.z) && !m.field.lava));
       const rig = !!me.def.bigRig;
       let jumpLook = "JUMP";
       let thrLook = "THROW";
@@ -4368,7 +4404,7 @@ export function createHud(controls: Controls): Hud {
       if (lineNow === "goal") goalLeft -= dt;
       if (lineNow === "tide") tideLeft -= dt;
       if (root.dataset.line !== lineNow) root.dataset.line = lineNow;
-      placeView(isConquest, me.maxHp);
+      placeView(isConquest, me.maxHp, me.def, me.carrying >= 0);
       pad.classList.toggle("medic", me.medic);
       pad.classList.toggle("air", flyer);
       pad.classList.toggle("rig", rig);
