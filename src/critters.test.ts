@@ -45,10 +45,11 @@ const box = (o: THREE.Object3D) => {
 // axles, and a bash grill, two machine guns, a trailer and a rocket that move on their own. The Dash Panther's
 // motorcycle, its two wheels, the cat's upper body, head, tail and arms move on their own; its two pistols, bomb and
 // hover glow are only drawn while they're out. The Stealth Eagle's mini
-// gun barrels spin, its two bay doors swing open and its two talons reach down for a teammate.)
+// gun barrels spin, its two bay doors swing open and its two talons reach down for a teammate. The Patrol Python's neck,
+// cap, tail and grapple move on their own; its guns, its two lights and its tongue are only drawn while they're out.)
 const BEFORE: Record<string, number> = {
   lion: 6, penguin: 14, croc: 4, bird: 9, eagle: 9, mammoth: 8, wolf: 6,
-  shark: 9, goldfish: 9, panther: 12, flyfish: 4, bat: 9, frog: 13, axolotl: 5, raven: 2, turtle: 7, parrot: 5,
+  shark: 9, goldfish: 9, panther: 12, flyfish: 4, bat: 9, frog: 13, axolotl: 5, raven: 2, turtle: 7, parrot: 5, python: 18,
 };
 
 describe("the cast", () => {

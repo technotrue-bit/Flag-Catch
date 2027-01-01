@@ -172,7 +172,7 @@ describe("the game view belongs to the game", () => {
             if (needs > b.line.w) cut.add(`${w}x${h}: ${say} takes ${Math.ceil(needs)} px of ${b.line.w}`);
           };
           for (const l of lasers) fits(`${l.what} ${l.todo}`, [arrow, ...[l.what, l.todo].filter((q) => q).map((q) => wide(q, l.now ? big : px))]);
-          for (const words of [["MISSILE LOCK", "FLARES ON"], ["MISSILE LOCK", "FLARES!"], ["STICKY BOMB", "GET AWAY!"], ["BOMB ON YOU"]]) fits(words.join(" "), [arrow, ...words.map((q) => wide(q, px))]);
+          for (const words of [["MISSILE LOCK", "FLARES ON"], ["MISSILE LOCK", "FLARES!"], ["STICKY BOMB", "GET AWAY!"], ["BOMB ON YOU"], ["GRAPPLE", "GET AWAY!"], ["GRAPPLED", "TAP JUMP!"]]) fits(words.join(" "), [arrow, ...words.map((q) => wide(q, px))]);
           for (const { side, where, out } of rivals) {
             const off = b.line.w >= FAR_LINE && (up || side === "tail" || side === "ahead") ? [Math.max(far, wide("25 m", px))] : [];
             fits(`${where} ${out}`, [arrow, face, wide(where, px), ...off, wide(out, px)]);

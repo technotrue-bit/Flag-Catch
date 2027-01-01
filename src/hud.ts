@@ -15,13 +15,14 @@ import { music, sfx } from "./audio";
 import { MAP_ZOOMS, type Settings, TEXT_SCALE, onSettings, setSetting, settings } from "./settings";
 import { createMenuNav, navigable } from "./nav";
 import { cue } from "./cues";
-import { CONQUEST_TARGET, type Difficulty, HOARD_TARGET, ITEMS, type ItemKind, type Match, type Mode, type QuickChatKind, setSpawnTarget, tune, turretLocked, coverCallFor, coverOf, coveredBy, evading, grenadesLeft } from "./sim";
+import { CONQUEST_TARGET, type Difficulty, HOARD_TARGET, ITEMS, type ItemKind, type Match, type Mode, type Player, type QuickChatKind, setSpawnTarget, tune, turretLocked, coverCallFor, coverOf, coveredBy, evading, grenadesLeft } from "./sim";
 import { flies } from "./animals";
 import { FLEET, isCarrier, shipAt, shipHearts } from "./carrier";
 import { LIFT, lifted, liftable, underCloak } from "./lift";
 import { RAIN_TIME, STEALTH, cloaked, laserBeaten } from "./stealth";
 import { MOTO, dualWielding, isMoto } from "./moto";
 import { SLED, hunched, isSled } from "./sled";
+import { COP, camouflaged, held, inSlipstream, isPatrol, spinning, streaming } from "./patrol";
 import { RIG } from "./bigrig";
 import { type Award, type ChallengeCompletion, type Progress, UNLOCKS, costOf, nextUnlock } from "./progress";
 import { DAILY_BONUS } from "./daily";
@@ -1116,6 +1117,10 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-hud .fc-snowy{background:rgba(36,128,184,.9)}
 .fc-hud .fc-snowy.cold{background:rgba(94,120,150,.92)}
 .fc-snowy b{color:#c9f4ff}
+.fc-hud .fc-snowy.beat{background:rgba(40,62,140,.92)}
+.fc-snowy.beat b{color:#ffe066}
+.fc-btn.tugs{outline:3px solid #ffe066;outline-offset:2px;animation:fcshake .22s ease-in-out infinite alternate}
+.fc-still .fc-btn.tugs{animation:none}
 .fc-myship u{width:24px}
 .fc-combo b{color:#ffd166}
 .fc-combo.hot b{color:#ff9f1c}
@@ -1243,6 +1248,10 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-hud.fc-short.fc-short .fc-pad .fc-btn.fc-jump{width:56px;height:56px;right:18px;bottom:94px}
 .fc-ds .fc-hud.fc-short.fc-short .fc-pad .fc-btn:is(.fc-boost,.fc-dive,.fc-medic){width:48px;height:48px;left:auto;right:20px;top:auto;bottom:154px}
 .fc-ds .fc-hud.fc-short.fc-short .fc-pad.medic .fc-btn.fc-dive{left:10px;right:auto;top:var(--under);bottom:auto}
+/* The patrol truck's mode button: its words are longer than the others'. */
+.fc-pad.cop .fc-btn.fc-dive{font-size:11px;letter-spacing:-.2px}
+.fc-big .fc-pad.cop .fc-btn.fc-dive{font-size:13px}
+.fc-ds .fc-pad.cop .fc-btn.fc-dive.fc-dive{font-size:9.5px;letter-spacing:-.3px}
 .fc-ds .fc-hud.fc-short.fc-short .fc-pad .fc-btn.fc-item{width:46px;height:46px;right:20px;top:8px}
 .fc-ds .fc-hud.fc-short.fc-short .fc-pad .fc-btn.fc-coverbtn{width:48px;height:48px;right:83px;bottom:152px}
 .fc-ds .fc-hud.fc-short.fc-short .fc-pad:not(.air) .fc-btn.fc-toss{left:10px;right:auto;top:var(--under);bottom:auto}
@@ -2847,6 +2856,7 @@ export function createHud(controls: Controls): Hud {
           ["BLADE", "#e89a1a", "The Dozer Mammoth is the toughest tank: 4 hearts. Hold BLADE to raise the bulldozer blade into a wide wall that stops every hit from the front, for him and teammates behind it (not the sides or back). It takes 5 hearts before it breaks (the bar along its top shows how many are left) and mends 10s after the last hit. BASH rams with it and leaves rivals dazed."],
           ["MECH FROG", "#3f9e57", "SWORD cuts for half a heart, and the third hit in a row spins up and smashes down on everyone round it. Hold SHIELD for a barrier all round it that takes 2 hits (whole again 5 s after the last), and it walks in slowly behind it with the sword out; slide up while you hold it (or press FIRE) to BASH for a whole heart. HOP folds the robot down into a frog that bounds away almost as fast as the karts (JUMP is a huge leap); FIGHT, SWORD or SHIELD stands it back up. In the water the same button dives."],
           ["BIG RIG DUCK", "#e8632b", "A war semi: slow to turn, hard to push, 4 hearts. Hold FIRE for its two MACHINE GUNS. BASH slams its grill into whoever is ahead for 1½ hearts, knocks them over for 2 s and shoves them on ahead of you. ROCKET goes straight up and comes back down right where you fired it as a cluster of bombs that hits rivals within 7 m, then takes 30 s to load: fire it and drive off. HORN gives you and every teammate within 5 m a 1.5× attack for 5 s (every 15 s)."],
+          ["PATROL PYTHON", "#3a6fd0", "A police tank with two modes: PURSUIT and CRUISER change it over. In PURSUIT the lights go on and guns come out of its sides: tap FIRE, a heart for each round that lands. Hold GRAPPLE close to a rival to lock on, and it hooks their wheel and holds them for your team (every 15 s; held yourself, tap JUMP to break free). In CRUISER, FIRE turns on CRUISE: teammates who follow in its slipstream go 28% faster. Stop for 3 s and it hides: rivals can't see it, and it scans them and marks them red for your team for 10 s. SPIKES spin out whoever drives over them."],
           ["SLED PENGUIN", "#3a9bd4", "A support on a snowmobile that skims over water. Hold FIRE: twin guns pop out of the hood, and go back in after 2 s. 5 s without a fight and it tucks down to go faster, snow flying, and drops SNOWFLAKES: a teammate who takes one heals ½ heart, a rival is frosted and slower for 2 s. SNOWBALL makes a patch of ice (every 15 s): your team goes 25% faster for 7 s off it, and rivals slip."],
           ["MEDIC", "#3cbf7a", "Axolotl is the medic: a heal beam, a Heal Flag and a heal cluster bomb. Glide Fish dives under water and brings mini fish."],
           ["SHARK CARRIER", "#3f6fb0", "An aircraft carrier that never leaves the sea. Hold FIRE to aim its MORTAR and let go: it hits everyone within 7 m, then takes 5 s to load. JETS launches three little fighters that you lead (1½ hearts between them, machine guns); HELI a mini helicopter (2 hearts, 6 rockets off its left and right in turn, 4 s to load). Lose them, or hold SHIP to fly home, and you're back aboard. The ship can be hit while you're away: if it sinks, you're out."],
@@ -3669,12 +3679,16 @@ export function createHud(controls: Controls): Hud {
       const beam = m.missileLock ? m.players.find((o) => o.def.ability === "laser" && o.lockTarget === m.localPlayerId && o.lockT > 0 && o.out <= 0 && o.team !== lp?.team) : undefined;
       const laser = beam && lp && laserWords(lp, beam.lockT, laserBeaten(m, lp, beam));
       const bombed = m.bombLock > 0 && !beam;
+      // (A patrol truck's grapple coming for you, or holding you, goes on the same line too.)
+      const hooked = !!lp && held(lp) && !beam;
       missileAlert.classList.toggle("laser", !!beam);
       missileAlert.classList.toggle("now", !!laser?.now);
-      missileAlert.classList.toggle("on", m.missileLock || bombed);
-      setText(missileWord, laser ? laser.what : m.bombLock === 2 ? "BOMB ON YOU" : bombed ? "STICKY BOMB" : "MISSILE LOCK");
-      missileDir.style.display = bombed && m.bombLock === 2 ? "none" : "";
-      if (bombed) {
+      const alerted = m.missileLock || bombed || hooked;
+      missileAlert.classList.toggle("on", alerted);
+      setText(missileWord, laser ? laser.what : hooked ? "GRAPPLED" : m.bombLock === 2 ? "BOMB ON YOU" : m.bombLock === 3 ? "GRAPPLE" : bombed ? "STICKY BOMB" : "MISSILE LOCK");
+      missileDir.style.display = hooked || (bombed && m.bombLock === 2) ? "none" : "";
+      if (hooked) setText(missileTip, `TAP ${(hintDev === "keys" || hintDev === "pad") && hintFor.get(jump)?.[0] ? hintFor.get(jump)?.[0] : "JUMP"}!`);
+      else if (bombed) {
         missileDir.style.transform = `rotate(${-(m.bombLockAngle - camYaw)}rad)`;
         setText(missileTip, m.bombLock === 2 ? "" : "GET AWAY!");
       } else if (m.missileLock) {
@@ -3709,8 +3723,9 @@ export function createHud(controls: Controls): Hud {
         }
       }
       setText(tailTip, tailLeft > 0 ? outWord(flyMe) : "");
+      // (Only one of the two is up at a time: they have the one line between them.)
       // Down the Night Bat's scope, a hit brings up the scope's own words for it, in the same place.
-      tailAlert.classList.toggle("on", tailLeft > 0 && !m.missileLock && !(scopeShown && alertShown));
+      tailAlert.classList.toggle("on", tailLeft > 0 && !alerted && !(scopeShown && alertShown));
       const free = flyMe && flyMe.out <= 0 && flies(flyMe.def) && !evading(flyMe) && !(beam && laserBeaten(m, flyMe, beam));
       const out = free ? lightUp(flyMe, tailLeft > 0, beam?.lockT ?? 0) : "";
       rollBtn.classList.toggle("shake", out === "roll" || out === "height");
@@ -3812,12 +3827,14 @@ export function createHud(controls: Controls): Hud {
         h.classList.toggle("half", rem > 0 && rem < 1);
       });
       const away = me.craft > 0 && me.out <= 0;
-      const icy = me.out <= 0 && !away ? (me.chillT > 0 ? "cold" : me.rushT > 0 ? "rush" : "") : "";
+      const beat = me.out <= 0 && !away ? beatWord(m, me) : "";
+      const icy = me.out <= 0 && !away ? (beat ? "beat" : me.chillT > 0 ? "cold" : me.rushT > 0 ? "rush" : "") : "";
       if (icy) {
-        const look = icy === "cold" ? "<b>FROSTED</b>−10%" : `<b>SPEED +25%</b>${Math.ceil(me.rushT)}s`;
+        const look = beat || (icy === "cold" ? "<b>FROSTED</b>−10%" : `<b>SPEED +25%</b>${Math.ceil(me.rushT)}s`);
         if (look !== shownSnowy) {
           snowy.innerHTML = shownSnowy = look;
           snowy.classList.toggle("cold", icy === "cold");
+          snowy.classList.toggle("beat", !!beat);
         }
       }
       const chip = away ? "ship" : icy ? "snow" : comboOn ? "combo" : me.streak >= 2 ? "streak" : "";
@@ -3982,8 +3999,14 @@ export function createHud(controls: Controls): Hud {
                           ? MOTO.stickCooldown
                           : ability === "snowball"
                           ? SLED.ballCooldown
+                          : ability === "patrol"
+                          ? me.pursuit
+                            ? COP.grabCooldown
+                            : COP.spikeCooldown
                           : tune.healFlagCooldown;
-        const left = Math.max(0, me.specialCd);
+        // The patrol truck has two: the grapple off its bumper in pursuit, and its spike strips in cruiser mode.
+        const cop = ability === "patrol";
+        const left = Math.max(0, cop && !me.pursuit ? me.spikeCd : me.specialCd);
         // The grenade launcher loads one at a time: usable with any loaded, its ring fills toward the next one.
         const loaded = ability === "grenade" ? grenadesLeft(me) : 0;
         const flaresOn = ability === "flares" && me.flareT > 0;
@@ -4015,12 +4038,30 @@ export function createHud(controls: Controls): Hud {
                           ? "#d93a80"
                           : ability === "snowball"
                           ? "#3a9bd4"
+                          : cop
+                          ? me.pursuit
+                            ? "#e0a100"
+                            : "#7b6ae0"
                           : "#2fd48c";
         // The Dash Panther's sticky bomb, while its button's held: getting it onto somebody, or nobody close enough.
         const sticking = ability === "stickybomb" && me.out <= 0 && me.lockHoldT > 0 && left <= 0;
         const stuckOn = sticking && me.lockTarget >= 0;
+        // The grapple, while its button's held: somebody in reach and locking, or nobody yet. Thrown, how long it holds.
+        const roping = cop && me.pursuit && me.out <= 0 && me.lockHoldT > 0 && left <= 0;
+        const ropeOn = roping && me.lockTarget >= 0;
+        const caught = cop && me.hookOn >= 0 ? m.players[me.hookOn] : undefined;
         const label =
-          ability === "stickybomb"
+          cop
+            ? caught
+              ? `<small>GOT THEM</small><b>${Math.ceil(caught.hookT)}</b>`
+              : ropeOn
+                ? "<small>STAY</small>CLOSE"
+                : roping
+                  ? "<small>GET</small>CLOSER"
+                  : me.pursuit
+                    ? "<small>HOLD</small>GRAPPLE"
+                    : "<small>DROP</small>SPIKES"
+            : ability === "stickybomb"
             ? stuckOn
               ? "<small>STAY</small>CLOSE"
               : sticking
@@ -4068,10 +4109,11 @@ export function createHud(controls: Controls): Hud {
             : Math.round((1 - Math.min(1, guard ? me.bladeMendT / tune.guardRegen : left / cdMax)) * 360);
         const stickFill = Math.round(Math.min(1, me.lockT / MOTO.stickTime) * 36) * 10;
         const opening = ability === "laser" && ready ? showing?.fill(col) : undefined;
-        paintBtn(specialBtn, opening ? opening : stuckOn ? `conic-gradient(#a6d62e ${stickFill}deg, ${col} ${stickFill}deg)` : me.aaShots > 0 ? "#e8455b" : flaresOn ? "#ffb347" : ready ? col : `conic-gradient(${col} ${fill}deg, #8fa3b8 ${fill}deg)`);
+        const ropeFill = Math.round(Math.min(1, me.lockT / COP.grabLock) * 36) * 10;
+        paintBtn(specialBtn, opening ? opening : caught ? "#3cbf7a" : ropeOn ? `conic-gradient(#a6d62e ${ropeFill}deg, ${col} ${ropeFill}deg)` : stuckOn ? `conic-gradient(#a6d62e ${stickFill}deg, ${col} ${stickFill}deg)` : me.aaShots > 0 ? "#e8455b" : flaresOn ? "#ffb347" : ready ? col : `conic-gradient(${col} ${fill}deg, #8fa3b8 ${fill}deg)`);
         // Turret up and LOCKED on (or active flares): pulse the button.
         const lasing = ability === "laser" && me.out <= 0 && me.lockHoldT > STEALTH.laserTap;
-        specialBtn.classList.toggle("salvo", salvoReady || flaresOn || stuckOn || (lasing && me.lockTarget >= 0));
+        specialBtn.classList.toggle("salvo", salvoReady || flaresOn || stuckOn || ropeOn || !!caught || (lasing && me.lockTarget >= 0));
         specialBtn.classList.toggle("gren", ability === "grenade");
         specialBtn.classList.toggle("guard", guard);
         const bash = left <= 0;
@@ -4081,7 +4123,7 @@ export function createHud(controls: Controls): Hud {
           else delete specialBtn.dataset.tip;
         }
         specialBtn.classList.toggle("bashready", guard && bash);
-        const html = ready || loaded > 0 || flaresOn || ability === "gunswap" || ability === "launch" ? label : ability === "grenade" ? `<small>RELOAD</small>${Math.ceil(left)}s` : `${Math.ceil(guard ? me.bladeMendT : left)}s`;
+        const html = ready || caught || loaded > 0 || flaresOn || ability === "gunswap" || ability === "launch" ? label : ability === "grenade" ? `<small>RELOAD</small>${Math.ceil(left)}s` : `${Math.ceil(guard ? me.bladeMendT : left)}s`;
         if (specialBtn.dataset.lbl !== html) {
           specialBtn.dataset.lbl = html;
           specialBtn.innerHTML = html;
@@ -4267,6 +4309,11 @@ export function createHud(controls: Controls): Hud {
         const heat = Math.round(me.heat * 36) * 10;
         thrLook = me.overheat > 0 ? `<small>COOL</small><b>${Math.ceil(me.overheat)}</b>` : "<small>MACHINE</small>GUNS";
         thrBg = me.overheat > 0 ? `conic-gradient(#e8455b ${heat}deg, #8fa3b8 ${heat}deg)` : heat > 0 ? `conic-gradient(#ffb347 ${heat}deg, #e8632b ${heat}deg)` : "#e8632b";
+      } else if (isPatrol(me)) {
+        // The patrol truck's: the guns in its sides, or the cruise, on and off.
+        const gap = Math.round((1 - Math.min(1, Math.max(0, me.throwCd) / COP.gunGap)) * 12) * 30;
+        thrLook = me.pursuit ? "<small>TAP: SIDE</small>GUNS" : me.cruiseOn ? "<small>CRUISE</small>ON" : "<small>TAP TO</small>CRUISE";
+        thrBg = me.pursuit ? (gap < 360 ? `conic-gradient(#d83a4a ${gap}deg, #8fa3b8 ${gap}deg)` : "#d83a4a") : me.cruiseOn ? "#2fb7d6" : "#3a6fd0";
       } else if (isSled(me)) {
         // The snowmobile's guns, running hot; and with them away, how long till the penguin tucks down.
         const heat = Math.round(me.heat * 36) * 10;
@@ -4304,18 +4351,25 @@ export function createHud(controls: Controls): Hud {
         jumpLook = "<small>LET</small>GO";
         jumpBg = "#3cbf7a";
       }
+      // On the end of a patrol truck's line it tugs: every tap gets you loose sooner.
+      const roped = held(me);
+      if (roped) {
+        jumpLook = "<small>TAP: BREAK</small>FREE";
+        jumpBg = "#e0a100";
+      }
+      jump.classList.toggle("tugs", roped);
       if (jumpLook !== shownJump) {
         shownJump = jumpLook;
         jump.innerHTML = jumpLook;
         badge(jump);
-        jump.classList.toggle("fly", flyer || !!me.def.ship);
+        jump.classList.toggle("fly", flyer || roped || !!me.def.ship);
       }
       jump.classList.toggle("nuke", me.def.special === "nuke" && me.out <= 0 && (me.nukeKills >= tune.nukeKills || me.nukeT > 0));
       if (thrLook !== shownThrow) {
         shownThrow = thrLook;
         thr.innerHTML = thrLook;
         badge(thr);
-        thr.classList.toggle("fly", flyer || !!me.def.ship || me.def.id === "mammoth" || me.def.weapon === "sniper" || rig || isMoto(me) || isSled(me));
+        thr.classList.toggle("fly", flyer || !!me.def.ship || me.def.id === "mammoth" || me.def.weapon === "sniper" || rig || isMoto(me) || isSled(me) || isPatrol(me));
       }
       if (jumpBg !== shownJumpBg) paintBtn(jump, (shownJumpBg = jumpBg));
       if (thrBg !== shownThrowBg) paintBtn(thr, (shownThrowBg = thrBg));
@@ -4342,7 +4396,8 @@ export function createHud(controls: Controls): Hud {
       const smoker = !!me.def.smoke;
       // On land the Mech Frog's Dive button changes its form; in the water it dives like any other diver.
       const changer = !!me.def.leapForm && me.medium !== "water" && !me.diving;
-      const canDive = isAxo || blade || smoker || changer || rig || (me.def.dive && (me.medium === "water" || me.diving));
+      const cop = isPatrol(me);
+      const canDive = cop || isAxo || blade || smoker || changer || rig || (me.def.dive && (me.medium === "water" || me.diving));
       dive.style.display = canDive ? "flex" : "none";
       if (blade) {
         // The Mammoth's BLADE: held, it raises the bulldozer blade as a wall; the ring is the wall's health, and a
@@ -4365,6 +4420,11 @@ export function createHud(controls: Controls): Hud {
         paintBtn(dive, ready ? "#e8455b" : `conic-gradient(#e8455b ${fill}deg, #8fa3b8 ${fill}deg)`);
         dive.style.opacity = ready ? "1" : "0.78";
         setLabel(dive, ready ? "ROCKET" : `${Math.ceil(left)}s`);
+      } else if (cop) {
+        // What a press turns it into, the way the Mech Frog's does.
+        paintBtn(dive, me.pursuit ? "#3a6fd0" : "#d83a4a");
+        dive.style.opacity = me.morphT > 0 ? "0.6" : "";
+        setLabel(dive, me.pursuit ? "CRUISER" : "PURSUIT");
       } else if (changer) {
         paintBtn(dive, me.leaping ? "#3f7fe0" : "#5fcf5a");
         dive.style.opacity = "";
@@ -4439,6 +4499,7 @@ export function createHud(controls: Controls): Hud {
       pad.classList.toggle("medic", me.medic);
       pad.classList.toggle("air", flyer);
       pad.classList.toggle("rig", rig);
+      pad.classList.toggle("cop", cop);
       pad.classList.toggle("flag", carrying);
       const crowded = flyer && (me.medic || me.def.weapon === "gatling");
       const tower = m.mode === "conquest";
@@ -5417,6 +5478,19 @@ function nope(n: HTMLElement): void {
 }
 
 /** Writes only a change: a write, even of the same text, has the page lay itself out again. */
+/** What the little chip says about patrol trucks: spun out, in a slipstream, and, driving one, who's in yours and how hidden you are. */
+function beatWord(m: Match, me: Player): string {
+  if (spinning(me)) return `<b>SPUN OUT</b>${Math.ceil(me.spunT)}s`;
+  if (me.draftT > 0) return `<b>SLIPSTREAM</b>+${Math.round((COP.draft - 1) * 100)}%`;
+  if (!isPatrol(me) || me.pursuit || me.out > 0) return "";
+  if (camouflaged(me)) return me.lockTarget >= 0 ? "<b>HIDDEN</b>SCANNING" : "<b>HIDDEN</b>";
+  if (me.cruiseOn) {
+    const n = streaming(me) ? m.players.filter((o) => o.id !== me.id && o.team === me.team && o.draftT > 0 && inSlipstream(me, o)).length : 0;
+    return n ? `<b>FOLLOWING YOU</b>${n}` : "";
+  }
+  return me.stillT > 0.4 ? `<b>HIDING IN</b>${Math.ceil(COP.still - me.stillT)}` : "";
+}
+
 function setText(e: HTMLElement, text: string): void {
   if (e.textContent !== text) e.textContent = text;
 }
@@ -5980,7 +6054,9 @@ function drawMap(
   // Enemies, and which of them are close enough to you to be a threat.
   const threatR = 34;
   const near: Array<{ x: number; y: number; d: number; r: number }> = [];
-  const off: Array<{ x: number; y: number; d: number }> = [];
+  const off: Array<{ x: number; y: number; d: number; lit: boolean }> = [];
+  // (Whoever a patrol truck on your team has scanned is lit up, and points the way from the map's edge however far off.)
+  const marked: Array<{ x: number; y: number; left: number }> = [];
   ctx.beginPath();
   for (const p of m.players) {
     // (A cloaked rival isn't on it, nor anyone in its talons.)
@@ -5989,11 +6065,13 @@ function drawMap(
     const d = me ? Math.hypot(p.x - me.x, p.z - me.z) : Infinity;
     if (px < -2 || py < -2 || px > w + 2 || py > h + 2) {
       // Off the zoomed map: a pip at the edge for the nearest few.
-      if (d < threatR * 2.2) off.push({ x: px, y: py, d });
+      if (d < threatR * 2.2 || p.markT > 0) off.push({ x: px, y: py, d, lit: p.markT > 0 });
       continue;
     }
     const thief = p.carrying >= 0;
-    const r = (thief ? Math.max(foeDot, 4.2) : foeDot) * s;
+    const lit = p.markT > 0;
+    const r = (thief || lit ? Math.max(foeDot, 4.2) : foeDot) * s;
+    if (lit) marked.push({ x: px, y: py, left: p.markT });
     ctx.moveTo(px, py - r);
     ctx.lineTo(px + r, py);
     ctx.lineTo(px, py + r);
@@ -6016,6 +6094,19 @@ function drawMap(
     ctx.lineWidth = 1.6 * s;
     ctx.stroke();
   }
+  // Scanned rivals: a red glow round them, and a ring that runs out with the mark.
+  for (const n of marked) {
+    const r = (Math.max(foeDot, 4.2) + 3.2) * s;
+    ctx.beginPath();
+    ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(255,30,56,.34)";
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(n.x, n.y, r, -Math.PI / 2, -Math.PI / 2 + Math.min(1, n.left / COP.mark) * Math.PI * 2);
+    ctx.strokeStyle = "#ff1e38";
+    ctx.lineWidth = 2 * s;
+    ctx.stroke();
+  }
   // Enemies near you pulse a red ring, nearest first, so you see what's on you.
   near.sort((a, b) => a.d - b.d);
   ctx.strokeStyle = "#ff2a3d";
@@ -6031,7 +6122,7 @@ function drawMap(
   ctx.stroke();
   ctx.globalAlpha = 1;
   if (off.length && me && me.out <= 0) {
-    off.sort((a, b) => a.d - b.d);
+    off.sort((a, b) => Number(b.lit) - Number(a.lit) || a.d - b.d);
     const [mx, my] = at(me.x, me.z);
     const pad = 5 * s;
     for (let i = 0; i < Math.min(off.length, 6); i++) {
@@ -6039,15 +6130,15 @@ function drawMap(
       const ang = Math.atan2(o.y - my, o.x - mx);
       const ex = Math.min(w - pad, Math.max(pad, o.x));
       const ey = Math.min(h - pad, Math.max(pad, o.y));
-      const len = 4.2 * s;
+      const len = (o.lit ? 6 : 4.2) * s;
       ctx.beginPath();
       ctx.moveTo(ex + Math.cos(ang) * len, ey + Math.sin(ang) * len);
       ctx.lineTo(ex + Math.cos(ang + 2.4) * len, ey + Math.sin(ang + 2.4) * len);
       ctx.lineTo(ex + Math.cos(ang - 2.4) * len, ey + Math.sin(ang - 2.4) * len);
       ctx.closePath();
-      ctx.fillStyle = TEAMS[1].color;
+      ctx.fillStyle = o.lit ? "#ff1e38" : TEAMS[1].color;
       ctx.fill();
-      ctx.strokeStyle = "#2b2340";
+      ctx.strokeStyle = o.lit ? "#ffffff" : "#2b2340";
       ctx.lineWidth = 1 * s;
       ctx.stroke();
     }

@@ -27,18 +27,23 @@ import {
   FN,
   HBN,
   HFN,
+  HKN,
   HPN,
   ITEM_IDS,
   MFN,
+  MKN,
   type MeKey,
   PN,
   STRYKER_PHASES,
+  SUN,
   type Snap,
   TWN,
   XN,
+  patrolLists,
   playerBits,
 } from "./net/snap";
 import { atMoorings } from "./carrier";
+import { COP, camouflaged, isPatrol } from "./patrol";
 import { STEALTH } from "./stealth";
 import { WORLD_HALF_X, WORLD_HALF_Z } from "./terrain";
 import type { WeatherKind, WeatherState } from "./weather";
@@ -49,6 +54,12 @@ export const AOI_RADIUS = 105;
 const AOI_R2 = AOI_RADIUS * AOI_RADIUS;
 const FIRE_AOI_R2 = (AOI_RADIUS + 20) * (AOI_RADIUS + 20);
 /**
+ * How long after a rival's Patrol Python has hidden a phone still hears where it is (it's fading from view there), and
+ * the height (m * 64, far under the sea) it's put at after that.
+ */
+const VEIL_LAG = 1.5;
+const VEILED_Y = -40 * 64;
+/**
  * A whole snapshot at least this often (in snapshots). Deltas are built on a snapshot the guest has said it holds
  * (PeerDeltaState.ack), so a lost or late one breaks nothing and whole ones are needed only now and then.
  */
@@ -58,7 +69,7 @@ export const DELTA_BASES = 48;
 
 const SNAP_MAGIC = 0x4650; // "FP"
 /** v2: v1.1 bigger maps (5 Conquest points, Horde center base); older peers reject cleanly. */
-const SNAP_VER = 15;
+const SNAP_VER = 16;
 const CKPT_MAGIC = 0x4643; // "FC"
 /** v3: v1.1 bigger maps. A v2 save holds positions on the old islands, so it is refused (fresh match) rather than loaded. */
 const CKPT_VER = 3;
@@ -546,6 +557,19 @@ function writeMeRecord(w: BinWriter, p: Player): void {
   if (p.chillT > 0) w.u8(Math.round(p.chillT / STEP));
   if (p.slipT > 0) w.u8(Math.round(p.slipT / STEP));
   if (p.gunsT > 0) w.u8(Math.round(p.gunsT / STEP));
+  // The Patrol Python (v16): its mode, its cruise, how long it has sat still, its spikes and whom it has hold of; and what
+  // one does to you: whose line you're on, a slipstream, and spinning out. Each only while there is any.
+  const spun = p.spunT > -COP.spinRest + 1e-6;
+  w.u8((p.pursuit ? 1 : 0) | (p.cruiseOn ? 2 : 0) | (p.stillT > 0 ? 4 : 0) | (p.spikeCd > 0 ? 8 : 0) | (p.hookOn >= 0 ? 16 : 0) | (p.hookBy >= 0 ? 32 : 0) | (p.draftT > 0 ? 64 : 0) | (spun ? 128 : 0));
+  if (p.stillT > 0) w.u16(Math.round(p.stillT / STEP));
+  if (p.spikeCd > 0) w.u16(Math.round(p.spikeCd / STEP));
+  if (p.hookOn >= 0) w.u16(p.hookOn);
+  if (p.hookBy >= 0) {
+    w.u16(p.hookBy);
+    w.u16(Math.round(p.hookT / STEP));
+  }
+  if (p.draftT > 0) w.u8(Math.round(p.draftT / STEP));
+  if (spun) w.i16(Math.round(p.spunT / STEP));
 }
 
 function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
@@ -670,6 +694,14 @@ function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
   const chillT = snow & 8 ? r.u8() * STEP : 0;
   const slipT = snow & 16 ? r.u8() * STEP : 0;
   const gunsT = snow & 32 ? r.u8() * STEP : 0;
+  const beat = r.u8();
+  const stillT = beat & 4 ? r.u16() * STEP : 0;
+  const spikeCd = beat & 8 ? r.u16() * STEP : 0;
+  const hookOn = beat & 16 ? r.u16() : -1;
+  const hookBy = beat & 32 ? r.u16() : -1;
+  const hookT = beat & 32 ? r.u16() * STEP : 0;
+  const draftT = beat & 64 ? r.u8() * STEP : 0;
+  const spunT = beat & 128 ? r.i16() * STEP : -COP.spinRest;
   return {
     x,
     y,
@@ -784,6 +816,15 @@ function readMeRecord(r: BinReader): Partial<Record<MeKey, unknown>> {
     icy: snow & 3,
     gunsT,
     gunsTap: (snow & 64) !== 0,
+    pursuit: (beat & 1) !== 0,
+    cruiseOn: (beat & 2) !== 0,
+    stillT,
+    spikeCd,
+    hookOn,
+    hookBy,
+    hookT,
+    draftT,
+    spunT,
   };
 }
 
@@ -872,6 +913,14 @@ export function encodeBinarySnap(
     const p = m.players[i];
     const off = i * P_STATE_STRIDE;
     quantizePlayer(p, cur, 0);
+    // A rival's Patrol Python that has been hidden a moment: this phone isn't told where it is, only that it's hidden. And
+    // that changes goes out at once, however far off it is, as what's sent of the far ones doesn't say so.
+    const veiled = !!viewer && viewer.team !== p.team && camouflaged(p) && p.stillT > COP.still + VEIL_LAG;
+    if (veiled) {
+      cur[0] = cur[2] = cur[3] = cur[4] = cur[5] = 0;
+      cur[1] = VEILED_Y;
+    }
+    const unveiling = !!viewer && isPatrol(p) && ((cur[6] ^ lastP[off + 6]) & 262144) !== 0;
     // Viewer already receives exact full state in writeMeRecord; skip duplicating on deltas.
     if (!keyframe && viewer && p.id === viewer.id) {
       for (let j = 0; j < P_STATE_STRIDE; j++) lastP[off + j] = cur[j];
@@ -879,7 +928,7 @@ export function encodeBinarySnap(
     }
     const dx = p.x - vx;
     const dz = p.z - vz;
-    const inAoi = keyframe || !viewer || p.id === viewer.id || p.carrying >= 0 || dx * dx + dz * dz <= AOI_R2;
+    const inAoi = keyframe || !viewer || p.id === viewer.id || p.carrying >= 0 || veiled || unveiling || dx * dx + dz * dz <= AOI_R2;
     if (inAoi) {
       let mask = 0;
       let rdx = 0;
@@ -1437,8 +1486,9 @@ export function encodeBinarySnap(
   const near = <T extends { x: number; z: number }>(list: T[]): T[] =>
     (viewer ? list.filter((c) => (c.x - vx) * (c.x - vx) + (c.z - vz) * (c.z - vz) <= AOI_R2) : list).slice(-255);
   const snow = [near(m.ices), near(m.flakes)];
+  const strips = near(m.spikes);
   let snowHash = 0x811c9dc5;
-  for (const list of snow) {
+  for (const list of [...snow, strips]) {
     snowHash = fnvMix(snowHash, list.length);
     for (const c of list) snowHash = fnvMix(snowHash, c.id);
   }
@@ -1456,6 +1506,36 @@ export function encodeBinarySnap(
         w.u16(Math.round(c.until * 10));
       }
     }
+  }
+
+  if (snowChanged) {
+    w.u8(strips.length);
+    for (const s of strips) {
+      w.u16(s.id & 0xffff);
+      w.u16(s.owner | (s.team << 15));
+      w.i16(Math.round(s.x * 32));
+      w.i16(Math.round(s.z * 32));
+      w.i16(Math.round(s.yaw * 1000));
+      w.u16(Math.round(s.until * 10));
+    }
+  }
+  // Who's on a Patrol Python's line, who's spinning out, and whom this phone's own team has marked (v16).
+  const cops = patrolLists(m, viewer?.team);
+  w.u8(cops.hk.length / HKN);
+  for (let o = 0; o < cops.hk.length; o += HKN) {
+    w.u16(cops.hk[o]);
+    w.u16(cops.hk[o + 1]);
+    w.u8(Math.round(Math.min(5, cops.hk[o + 2]) * 50));
+  }
+  w.u8(cops.su.length / SUN);
+  for (let o = 0; o < cops.su.length; o += SUN) {
+    w.u16(cops.su[o]);
+    w.u8(Math.round(Math.min(2.5, cops.su[o + 1]) * 100));
+  }
+  w.u8(cops.mk.length / MKN);
+  for (let o = 0; o < cops.mk.length; o += MKN) {
+    w.u16(cops.mk[o]);
+    w.u8(Math.round(Math.min(25, cops.mk[o + 1]) * 10));
   }
 
   state.save(seq);
@@ -1938,6 +2018,7 @@ export function decodeBinarySnap(buf: Uint8Array, prev: Snap | null): Snap | nul
   for (let k = 0; k < held; k++) lf.push(r.u16(), r.u16(), r.u8(), r.u8() / 100);
   let ic = prev?.ic;
   let fk = prev?.fk;
+  let sk = prev?.sk;
   if (r.left > 0 && r.u8() !== 0) {
     const list = (): number[] => {
       const out: number[] = [];
@@ -1951,7 +2032,20 @@ export function decodeBinarySnap(buf: Uint8Array, prev: Snap | null): Snap | nul
     };
     ic = list();
     fk = list();
+    sk = [];
+    const count = r.u8();
+    for (let k = 0; k < count; k++) {
+      const id = r.u16();
+      const who = r.u16();
+      sk.push(id, who & 0x7fff, who >> 15, r.i16() / 32, r.i16() / 32, r.i16() / 1000, r.u16() / 10);
+    }
   }
+  const hk: number[] = [];
+  const su: number[] = [];
+  const mk: number[] = [];
+  for (let k = r.left > 0 ? r.u8() : 0; k > 0; k--) hk.push(r.u16(), r.u16(), r.u8() / 50);
+  for (let k = r.left > 0 ? r.u8() : 0; k > 0; k--) su.push(r.u16(), r.u8() / 100);
+  for (let k = r.left > 0 ? r.u8() : 0; k > 0; k--) mk.push(r.u16(), r.u8() / 10);
 
   if (r.failed) return null;
 
@@ -1988,6 +2082,10 @@ export function decodeBinarySnap(buf: Uint8Array, prev: Snap | null): Snap | nul
     lf,
     ic,
     fk,
+    sk,
+    hk,
+    su,
+    mk,
     seq,
     a: ack,
     me,
