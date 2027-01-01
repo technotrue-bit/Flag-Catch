@@ -112,3 +112,21 @@ The bar: Rocket League for vehicle craft, Party Animals for props. Frames are 19
 - **Ship gate (vs main):** won twice, one judge each: before the armor was in plates, and after.
 - **Bar gate (vs Rocket League):** lost twice. First: "B's hull reads as an untextured blockout: the glacis, fender tops and side skirts are big slabs of one flat matte green with knife-sharp edges." That's what the plates and the new sky in the paint are for. Then, on those: "B's tank reads as one molded plastic toy: the green armor, gun barrel, wheel hubs and shell all carry the same soft, broad highlight, and the biggest surfaces facing camera (the front fenders and chin plate) are blank ... Split the materials by roughness first."
 - **For next time:** sharper reflections in paint, rougher steel, matte wheels, darker tow rings, and something on the front plates. Then the Dozer Mammoth, on the same kind of tracks.
+
+## Round 8: the Dozer Mammoth
+
+- **Shot:** the Dozer Mammoth close up at full speed from its front corner, against Rocket League's official shot of two cars under the stadium lights.
+- **Gap named (round 7's frame, by the ship judge):** "A's undercarriage is placeholder geometry: a smooth black capsule with a few loose slats perched on its top run and flat off-white discs stuck to the side, so it never reads as a working track."
+- **Changed:**
+  - The tank's kind of track, made for a bulldozer: each side runs up over a drive wheel held high at the back, with a tall steel bar across every link and four rollers along the ground. They roll.
+  - The blade is a curved plate in three panels, with a steel edge bolted along its foot, a steel bit at each end, warning stripes and the team's band. It rides on box arms and hydraulic rams. It was one flat board.
+  - The wall it raises is a dark steel frame with armor plates bolted on both faces, and a slit to look out of.
+  - An engine behind a slatted guard, a hood with louvered doors, a muffler in a slotted heat shield with a flap at its tip, a launcher with a bore, work lights, a stitched seat, and a ripper's tooth behind. The team's color is on the back of the seat, where its rivals see it from.
+- **On every ride:** bright paint keeps its color in the shade, where yellow used to go brown (`vivid` in `src/ride.ts`), and steel's highlight is broad and dull, as rough metal's is.
+- **On the tank, from round 7's notes:** matte dark road wheels, darker tow rings, a bar across its chin, and the number 07 and the hexagons on its front guards.
+- **Found on the way:** the exhaust's smoke started thick right at the pipe and hid the driver's face. It thickens as it rises now (`src/exhaust.ts`).
+- **How:** `src/dozermodel.ts` for the bulldozer, and `src/crawler.ts`, which builds the tracks for it and the tank.
+- **Cost:** 8 draws as before, and far fewer triangles. Near / far crowd shape: 66,628 to 46,409 / 31,956 to 14,368. The tank gains 212 up close. The rolling tracks' extra poses take about 0.4 MB of graphics memory for each team's Dozer. Not timed on a real phone.
+- **Ship gate (vs round 7):** won, one judge.
+- **Bar gate (vs Rocket League):** lost, and the shape isn't in it any more. Gap named: "The bulldozer has almost no material definition: yellow paint, grey steel, track shoes and navy grille housing all shade like the same smooth, untextured plastic ... Author a separate surface for each: glossy painted steel with a soft sky reflection and chipped, brighter edges; bare scraped steel with directional scratches ... matte cast iron for the grille housing and chassis. Then bake ambient occlusion and packed dirt into the bolts, the panel seams and the gaps."
+- **For next time:** surfaces. The tank's last note said the same. Chipped edges, scratched steel, rough iron and dirt in the corners, for every ride at once.
