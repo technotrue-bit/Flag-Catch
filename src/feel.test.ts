@@ -378,22 +378,43 @@ describe("a tree between the camera and you", () => {
   // Off the line by `d`, `k` of the way along it, a crown `r` round covers some of you if its near edge is inside the
   // lane you're seen down, which is as wide as you at your end and nothing at the lens.
   const covers = (d: number, k: number, r: number) => d - r < 0.9 * k;
+  /** The chase camera sits about this far behind you. */
+  const BACK = 8;
 
   it("is wholly gone wherever its crown would be over you, however big it is", () => {
     for (const r of [1, 2, 3]) {
       for (let k = 0.1; k <= 1; k += 0.1) {
-        for (let d = 0; d < 6; d += 0.1) if (covers(d, k, r)) expect(sightFade(d, k, r)).toBe(1);
+        for (let d = 0; d < 6; d += 0.1) if (covers(d, k, r)) expect(sightFade(d, k, r, BACK)).toBe(1);
+      }
+    }
+  });
+
+  it("shrinks away before it gets there, so no part of it is ever over you, half gone or whole", () => {
+    for (const r of [1, 2, 3]) {
+      for (let k = 0.1; k <= 1; k += 0.1) {
+        for (let d = 0; d < 6; d += 0.05) {
+          const left = r * (1 - sightFade(d, k, r, BACK));
+          if (left > 0) expect(d - left).toBeGreaterThan(0.9 * k);
+        }
       }
     }
   });
 
   it("is solid as soon as it's clear of you, so a small one beside the road stays", () => {
-    for (const r of [1, 2, 3]) expect(sightFade(r + 2, 0.6, r)).toBe(0);
-    expect(sightFade(2.6, 0.5, 1)).toBe(0);
+    for (const r of [1, 2, 3]) expect(sightFade(r + 2, 0.6, r, BACK)).toBe(0);
+    expect(sightFade(2.6, 0.5, 1, BACK)).toBe(0);
   });
 
-  it("is left alone behind the camera and on ahead of you", () => {
-    expect(sightFade(0, -0.1, 2)).toBe(0);
-    expect(sightFade(0, 1.15, 2)).toBe(0);
+  it("is left alone behind the camera", () => {
+    expect(sightFade(0, -0.1, 2, BACK)).toBe(0);
+  });
+
+  it("is gone by the time you draw level with it, but one you're up against stands in front of you as it should", () => {
+    for (const back of [5, 8, 11]) {
+      const ahead = (m: number) => 1 + m / back;
+      for (const m of [0, 0.25, 0.5]) expect(sightFade(1.5, ahead(m), 2, back)).toBeCloseTo(1, 6);
+      // A kart stops with its middle about 1.3 m from a trunk.
+      expect(sightFade(0, ahead(1.3), 2, back)).toBeCloseTo(0, 6);
+    }
   });
 });

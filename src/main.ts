@@ -144,7 +144,7 @@ import {
   wallSpot,
 } from "./sim";
 import { base64ToBytes, bytesToBase64, decodeCheckpoint, encodeCheckpoint } from "./codec";
-import { type Build, HEAVY, KART, type Motion, Suspension, buildOf, homeOf, plant } from "./suspension";
+import { type Build, HEAVY, KART, type Motion, PATROLLER, Suspension, buildOf, homeOf, plant } from "./suspension";
 import { CHASE_FAST, CHASE_FOV, CHASE_REST, CHASE_SWING, CHASE_TURN, HIT_FREEZE, HIT_STOP, HIT_STOP_BIG, Kick, LEAN_MAX, SURGE, type ShakeOffset, type Spring, TRAUMA_DECAY, chaseRun, chaseTurn, groundRush, shakeAt, springTo, surgeStep, wheelDust } from "./feel";
 import * as progressStore from "./progress";
 import { type ChallengeMode, type Daily, dailyFor, goalProgress, goalText } from "./daily";
@@ -1569,7 +1569,7 @@ function warmShaders(): void {
 
 /** Rides whose bodies move on springs over their wheels (see suspension.ts). A motorcycle and a snowmobile lean their own way. */
 const sprung = (r: AnimalRig): boolean => r.wheels.length > 0 && !r.moto && !r.sled && r.style !== "fly";
-const buildFor = (r: AnimalRig): Readonly<Build> => (!sprung(r) ? KART : r.semi ? { ...HEAVY, long: 1.2 } : buildOf(r.wheels, r.treads || r.patrol ? HEAVY : KART));
+const buildFor = (r: AnimalRig): Readonly<Build> => (!sprung(r) ? KART : r.semi ? { ...HEAVY, long: 1.2 } : buildOf(r.wheels, r.patrol ? PATROLLER : r.treads ? HEAVY : KART));
 /** How high over its feet a medic's red cross floats. */
 const BADGE_UP = 2.95;
 function makeView(animal: string, team: number, me: boolean): PlayerView {

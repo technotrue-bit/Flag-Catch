@@ -141,26 +141,27 @@ float lensFade(float gap, float reach) { return 1.0 - smoothstep(${LENS_GONE.toF
 `;
 
 /**
- * A tree standing between the camera and you goes, all of it, so nothing is ever over you, not even a few dots of it.
- * What has to stay clear is the lane you're seen down: nothing wide at the lens, and SIGHT_WIDE each side of you at your
- * end. `d` is how far the trunk is from the line from the camera to you, `k` how far along that line (0 the camera, 1
- * you), and `r` how far out its crown reaches: 1 gone, 0 solid. Past the lane it's solid again within SIGHT_EDGE.
+ * A tree that comes between the camera and you ducks down out of the way, so nothing is ever over you. What has to stay
+ * clear is the lane you're seen down: nothing wide at the lens, and SIGHT_WIDE each side of you at your end. `d` is how
+ * far the trunk is from the line from the camera to you, `k` how far along that line (0 the camera, 1 you), `r` how far
+ * out its crown reaches, and `back` how far behind you the camera is (m): 1 gone, 0 full size. It starts to shrink
+ * SIGHT_EDGE out from the lane, and a meter or so ahead of you: one you're up against stands.
  */
-export function sightFade(d: number, k: number, r: number): number {
+export function sightFade(d: number, k: number, r: number, back: number): number {
   const ease = (x: number) => {
     const t = Math.min(1, Math.max(0, x));
     return t * t * (3 - 2 * t);
   };
   const lane = r + SIGHT_WIDE * Math.min(1, Math.max(0, k));
-  return (1 - ease((d - lane) / SIGHT_EDGE)) * ease((k + 0.08) / 0.16) * (1 - ease((k - 1) / 0.12));
+  return (1 - ease((d - lane) / SIGHT_EDGE)) * ease((k + 0.08) / 0.16) * (1 - ease(((k - 1) * back - 0.5) / 0.7));
 }
 export const SIGHT_WIDE = 1.1;
-export const SIGHT_EDGE = 0.8;
+export const SIGHT_EDGE = 0.9;
 /** The same sum for shaders. */
 export const SIGHT_GLSL = `
-float sightFade(float d, float k, float r) {
+float sightFade(float d, float k, float r, float back) {
   float lane = r + ${SIGHT_WIDE.toFixed(2)} * clamp(k, 0.0, 1.0);
-  return (1.0 - smoothstep(lane, lane + ${SIGHT_EDGE.toFixed(2)}, d)) * smoothstep(-0.08, 0.08, k) * (1.0 - smoothstep(1.0, 1.12, k));
+  return (1.0 - smoothstep(lane, lane + ${SIGHT_EDGE.toFixed(2)}, d)) * smoothstep(-0.08, 0.08, k) * (1.0 - smoothstep(0.5, 1.2, (k - 1.0) * back));
 }
 `;
 

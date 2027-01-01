@@ -22,6 +22,8 @@ export interface Build {
 export const KART: Readonly<Build> = { wide: 0.86, long: 0.7, room: 0.09, lean: 1, quick: 1 };
 /** A truck or a tank: it leans less and takes its time. */
 export const HEAVY: Readonly<Build> = { wide: 0.8, long: 1, room: 0.08, lean: 0.55, quick: 0.5 };
+/** A long patrol truck: soft springs for its weight, close arches. */
+export const PATROLLER: Readonly<Build> = { wide: 0.8, long: 1.3, room: 0.06, lean: 0.8, quick: 0.6 };
 
 /** `like` a kart or something heavy, standing on these wheels. */
 export function buildOf(wheels: readonly THREE.Object3D[], like: Readonly<Build>): Build {
@@ -51,19 +53,19 @@ export interface Motion {
 /** The furthest it noses down braking, lifts pulling away and rolls in a turn (radians), for a kart. */
 const DIP = 0.19;
 const SQUAT = 0.15;
-const ROLL = 0.19;
+const ROLL = 0.24;
 /** Radians a m/s² of braking or pulling away, and of cornering. */
 const PER_PUSH = 0.0058;
-const PER_SIDE = 0.0036;
+const PER_SIDE = 0.0045;
 /** Turbo: how hard the nose is thrown up as it starts (radians a second), and how far up it stays. */
 const KICK = 2.2;
 const HIGH = 0.05;
 /** How much of a drop, or of the ground coming up under it, its springs take (m/s for each m/s). */
-const DROP = 0.3;
+const DROP = 0.42;
 const BUMP = 0.3;
 /** The furthest down it goes, and up (m), and how far its wheels hang in the air. */
-const LOW = 0.14;
-const TALL = 0.1;
+const LOW = 0.17;
+const TALL = 0.15;
 const HANG = 0.07;
 /** In the air the whole of it noses up as it rises and down as it falls. */
 const PER_RISE = 0.024;
@@ -150,7 +152,7 @@ export class Suspension {
     const rollTo = clamp(this.side * PER_SIDE, ROLL);
     springTo(this.pitch, pitchTo * lean, dt, 88 * b.quick, damp || 0.36);
     springTo(this.roll, rollTo * lean, dt, 84 * b.quick, damp || 0.4);
-    springTo(this.rise, m.ground ? 0 : HANG * lean, dt, 190 * b.quick, damp || 0.27);
+    springTo(this.rise, m.ground ? 0 : HANG * lean, dt, 170 * b.quick, damp || 0.22);
     stopAt(this.pitch, -(SQUAT + HIGH + 0.06), DIP + 0.05);
     stopAt(this.roll, -ROLL - 0.05, ROLL + 0.05);
     stopAt(this.rise, -LOW, TALL);
