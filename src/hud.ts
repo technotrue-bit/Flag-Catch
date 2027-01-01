@@ -4302,8 +4302,9 @@ export function createHud(controls: Controls): Hud {
         const left = Math.max(0, me.throwCd);
         const loaded = Math.round((1 - Math.min(1, left / FLEET.gunReload)) * 36) * 10;
         const aiming = me.scopeT > 0;
-        thrLook = biting ? "<small>TAP</small>BITE" : left > 0 ? `<small>RELOAD</small><b>${Math.ceil(left)}</b>` : aiming ? "<small>LET GO TO</small>FIRE" : "<small>HOLD: AIM</small>MORTAR";
-        thrBg = biting ? "#ffb01f" : left > 0 ? `conic-gradient(#c2452f ${loaded}deg, #8fa3b8 ${loaded}deg)` : aiming ? "#ff4f5e" : "#c2452f";
+        thrLook = left > 0 ? `<small>RELOAD</small><b>${Math.ceil(left)}</b>` : aiming ? "<small>LET GO TO</small>FIRE" : "<small class=how>HOLD: AIM</small>MORTAR";
+        thrBg = left > 0 ? `conic-gradient(#c2452f ${loaded}deg, #8fa3b8 ${loaded}deg)` : aiming ? "#ff4f5e" : "#c2452f";
+        if (biting) [thrLook, thrBg] = ["<small class=how>TAP</small>BITE", "#ffb01f"];
         const wait = Math.round((1 - Math.min(1, Math.max(0, me.specialCd) / FLEET.launchGap)) * 36) * 10;
         jumpLook = "<small>LAUNCH</small>JETS";
         jumpBg = wait < 360 ? `conic-gradient(#3f6fb0 ${wait}deg, #8fa3b8 ${wait}deg)` : "#3f6fb0";
