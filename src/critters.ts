@@ -19,7 +19,7 @@ import { RAMP } from "./models";
 import { fenderShapes } from "./fendershape";
 import { type Place, type Spot, bent, cord, curve, edge, outline, pad, seam, span } from "./skinshape";
 import { Mesher, type Rung, caliperGeo, turn, wheelShapes } from "./wheelshape";
-import { LAMP, PAINT, RIDE_GLOW, RIDE_LIGHTS, RUBBER, STEEL, type Slice, band, deckAt, flank, hull, loft, sliceAt } from "./ride";
+import { LAMP, PAINT, RIDE_GLOW, RIDE_LIGHTS, RIDE_SURFACE, RUBBER, STEEL, type Slice, band, deckAt, flank, hull, loft, rideWear, sliceAt, worn } from "./ride";
 import { PILE_CELLS, pileTexture } from "./pile";
 import { type Blob, blobOf, contactShadeSteps, INK_FAR, INK_NEAR, PLUSH_LIGHTS } from "./plush";
 import { sculptSteps, SCULPT_BLEND, SCULPT_BLEND_HEAD, SCULPT_CELL, SCULPT_MIN_RADIUS, type Sculpted, type SculptPart } from "./sculpt";
@@ -3180,6 +3180,8 @@ export function setInkScale(fovDeg: number, viewHeightCss: number, px = 1.3): vo
 
 /** Whether the pile is painted on the animals' skin: at Normal, in place of High's shells of fur (see setCoat). */
 let painted = false;
+/** Whether the rides' surfaces show their wear: everywhere but Low (see wear.ts). */
+let scuffed = false;
 
 /**
  * The coat furry animals wear at a Graphics level: plain at Low, the pile
@@ -3188,6 +3190,7 @@ let painted = false;
  */
 export function setCoat(level: Graphics): void {
   painted = level === "normal";
+  scuffed = level !== "low";
 }
 
 /**
@@ -3200,6 +3203,8 @@ export const animalMat = new THREE.MeshToonMaterial({ vertexColors: true, gradie
 animalMat.onBeforeCompile = (shader) => {
   if (painted) paintPile(shader);
   paintFace(shader);
+  // (The pile knows where on its mesh a pixel is.)
+  if (scuffed) rideWear(shader, painted ? "vCoat.xyz" : undefined);
   shader.uniforms.uInkGrow = INK_WIDTH.uGrow;
   shader.vertexShader = shader.vertexShader
     .replace(
@@ -3225,9 +3230,9 @@ animalMat.onBeforeCompile = (shader) => {
     );
   shader.fragmentShader = shader.fragmentShader
     .replace("#include <lights_toon_pars_fragment>", `${PLUSH_LIGHTS}\n${RIDE_LIGHTS}`)
-    .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>\n${RIDE_GLOW}`);
+    .replace("#include <emissivemap_fragment>", `${RIDE_SURFACE}#include <emissivemap_fragment>\n${RIDE_GLOW}`);
 };
-animalMat.customProgramCacheKey = () => (painted ? "animal-plush-pile" : "animal-plush");
+animalMat.customProgramCacheKey = () => (painted ? "animal-plush-pile" : scuffed ? "animal-plush-worn" : "animal-plush");
 
 /** The animals' faces, drawn on by the shader (see face.ts). Far off, the crowd's have eyes and cheeks of their own. */
 function paintFace(shader: { vertexShader: string; fragmentShader: string }): void {
@@ -3422,12 +3427,15 @@ function* bake(group: THREE.Group, keep: Set<THREE.Object3D>, furFor: string | n
     const g = shape.clone().applyMatrix4(mesh.matrix);
     // How open its own corners are to the light, for a shape that says (see wheelshape.ts).
     const open = g.attributes.open as THREE.BufferAttribute | undefined;
+    // How much of its paint is gone, corner by corner, for one that says.
+    const bare = g.attributes.bare as THREE.BufferAttribute | undefined;
     for (const name of Object.keys(g.attributes)) if (name !== "position" && name !== "normal") g.deleteAttribute(name);
     // The shade of the other parts, worked out on the shared corners before they're split per face.
     const self = new Set([whose, ...((whose.userData.of as THREE.Mesh[] | undefined) ?? [])].map((m) => plush?.blobs.get(m)));
     let shade = plush && toBody && !mesh.userData.lit ? yield* shadeOf(g, toBody, plush.all.filter((b) => !self.has(b))) : null;
     if (open) shade = Float32Array.from(open.array, (o, i) => o * (shade?.[i] ?? 1));
     plushed(g, soft, shade);
+    if (bare) g.setAttribute("aSoft", new THREE.BufferAttribute(Float32Array.from(bare.array, worn), 1));
     return paint(g.index ? g : indexed(g), color.set(col));
   }
   for (const mesh of own) {
