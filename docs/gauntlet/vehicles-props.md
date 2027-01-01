@@ -78,3 +78,21 @@ The bar: Rocket League for vehicle craft, Party Animals for props. Frames are 19
 - **Ship gate (vs round 4):** won, one judge. On the old one: "B's fenders and hood read as unfinished blockout: flat-topped, paper-thin green slabs with a milky, washed-out sheen and bare edges, with no seams, fasteners or rolled lip to give them thickness or scale."
 - **Bar gate (vs Rocket League):** lost. Gap named: "The green bodywork has no real surfacing: each fender is a smooth, featureless petal shaded as two flat greens with a hard edge between them, and the hull between the fenders is a vague lump that sinks into shadow under the cannon ... Cut a clear nose wedge, a shoulder line and bevelled creases into the hull and fender crowns, then give the paint a clear-coat layer with a soft sky-to-ground reflection gradient and tight edge highlights."
 - **For next time:** the hull. A nose wedge and a shoulder line, creases that are bevelled so they catch a bright line of light, and paint that rolls from light to dark across each panel.
+
+## Round 6: a hull with edges, and light that rolls
+
+- **Shot:** the same kart shot, against the same Rocket League shot.
+- **Gap named (round 5's frame, by the bar judge):** smooth, featureless fenders, a vague lump of a hull, and paint with no gradient in it.
+- **Changed (the wolf's buggy most, and the lion's quad, the goldfish's cart and the duck's semi):**
+  - Fenders have three faces: up from the body to a crease, away to a hard shoulder, and down into a side wall. They were domes. Both edges are bevelled, so each catches a thin line of light.
+  - The buggy's nose is a clear wedge, with a shoulder line down its side and a hood raised along its middle.
+  - Seams are a narrow black gap between two rolled edges. They used to fade into the gap, so they read as pen strokes.
+  - Headlights are four LEDs behind dark glass in a steel housing. They were white discs that bloomed. The buggy and the quad get a back end too: a grille, a bent bumper and exhausts.
+- **Paint:** one broad, soft highlight that rolls over a panel, in the paint's own color, as the flakes in metallic paint throw it. Only the sun's glint and the slanted edges mirror white. It gets darker toward the undersides.
+- **First try, thrown away:** a hard-edged bank of cloud in the sky the paint mirrors. It won the ship gate, but the bar judge saw the same pale streak in the same spot on the front and back fenders and called it a decal. They were right.
+- **Found on the way:** the medic's badge turned with its ride, so from beside a teammate it was a thin white edge. It faces whoever's looking now (`faceCamera` in `src/helimodel.ts`).
+- **How:** `src/fendershape.ts` for the fenders, `seam` in `src/skinshape.ts`, and the paint and the raised hood (`ridge`, `rise`) in `src/ride.ts`.
+- **Cost:** no extra draws. Triangles, near / far crowd shape: wolf 35,120 to 35,070 / 9,760 to 9,888; lion 40,308 to 40,716 / 14,734 to 14,778; goldfish 19,916 to 20,140 / 5,996 to 6,044; the duck's semi 63,480 to 63,680 / 21,348 to 21,300. Not timed on a real phone.
+- **Ship gate (vs round 5):** won, one judge. On the old one: "A's bodywork reads as an unfinished blockout: the fenders and hood are smooth, near-matte green shells whose shading breaks into hard-edged two-tone wedges, with no crease, bevel or panel cut on the nose to catch light."
+- **Bar gate (vs Rocket League):** lost. Gap named: "The hood and fenders are soft green shells with a faint, wide sheen, the navy stripe is a flat fill, and the panel seams read as thin, broken black lines ... Give the paint a clearcoat with a sharp sky-to-ground reflection, so it runs from near-black green on the undersides to a near-white highlight on the fender crowns."
+- **For next time:** more contrast in the paint, bright on the crowns and dark underneath, and seams wide enough to read from across the field. First, though, the Tank Turtle, which still looks like round 0.
