@@ -38,7 +38,7 @@ export interface Motion {
   /** Along the ground (m/s, below 0 backing up), and turning (radians a second, above 0 to its left). */
   speed: number;
   turn: number;
-  /** How high it is (m), how fast it's rising (m/s), and how far nose down the ground has it (radians). */
+  /** How high it is (m), how fast it's rising (m/s; 0 in the air if that isn't known), and how far nose down the ground has it (radians). */
   y: number;
   vy: number;
   slope: number;
@@ -111,9 +111,12 @@ export class Suspension {
 
   /** `still`: with Reduce motion it leans half as far, and settles without swinging. */
   step(m: Motion, b: Readonly<Build>, dt: number, still = false): void {
+    if (!(dt > 0)) return;
     const was = (this.was ??= { ...m });
     // Put down somewhere else (a respawn, a new round): that's no bump.
     const jumped = Math.abs(m.y - was.y) > 2.5;
+    // A replay knows where everybody was, not how fast they were falling.
+    const vy = m.vy === 0 && !m.ground && !jumped ? (m.y - was.y) / dt : m.vy;
     const lean = b.lean * (still ? 0.5 : 1);
     const damp = still ? 1 : 0;
     const k = 1 - Math.exp(-dt * 13);
@@ -160,7 +163,7 @@ export class Suspension {
     stopAt(this.nod, -0.3, 0.34);
     stopAt(this.sway, -0.36, 0.36);
 
-    const nose = m.ground || m.limp ? 0 : clamp(-m.vy * PER_RISE, NOSE) * (still ? 0.5 : 1);
+    const nose = m.ground || m.limp ? 0 : clamp(-vy * PER_RISE, NOSE) * (still ? 0.5 : 1);
     this.air += (nose - this.air) * (1 - Math.exp(-dt * (m.ground ? 20 : 10)));
     // The front wheels point where a ride of its length has to steer to turn like that.
     const steer = turn === 0 ? 0 : clamp(Math.atan((2 * b.long * turn) / (Math.sign(m.speed || 1) * Math.max(3, Math.abs(m.speed)))), 0.42);
@@ -168,7 +171,7 @@ export class Suspension {
 
     was.speed = m.speed;
     was.y = m.y;
-    was.vy = m.vy;
+    was.vy = vy;
     was.slope = m.slope;
     was.ground = m.ground;
     was.turbo = m.turbo;

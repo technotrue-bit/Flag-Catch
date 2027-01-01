@@ -29,6 +29,15 @@ const hop = (t: number) => {
 };
 
 describe("a ride's body on its springs", () => {
+  it("holds still through a frame with no time in it: a paused replay", () => {
+    const s = cruise();
+    s.step(motion({ speed: 15, turn: 3 }), KART, 1 / 60);
+    const was = [s.pitch.x, s.roll.x, s.up, s.nod.x, s.sway.x, s.air, s.steer];
+    for (let i = 0; i < 3; i++) s.step(motion({ speed: 9, turn: -3, y: 0.2 }), KART, 0);
+    expect([s.pitch.x, s.roll.x, s.up, s.nod.x, s.sway.x, s.air, s.steer]).toEqual(was);
+    for (const f of drive(s, 1, () => ({ speed: 15 }))) expect(Object.values(f).every(Number.isFinite)).toBe(true);
+  });
+
   it("dips its nose braking, then comes back up past level and settles", () => {
     const seen = drive(cruise(), 2.5, stop);
     const dip = most(seen, "pitch");
@@ -76,6 +85,15 @@ describe("a ride's body on its springs", () => {
     expect(bottom / 60).toBeLessThan(0.2);
     expect(most(landed.slice(bottom), "up")).toBeGreaterThan(0.015);
     expect(Math.abs(landed[landed.length - 1].up)).toBeLessThan(0.004);
+  });
+
+  it("lands as hard when nobody says how fast it was falling: a replay only knows where it was", () => {
+    const silent = (t: number) => ({ ...hop(t), vy: 0 });
+    const [told, seen] = [drive(cruise(), 2, hop), drive(cruise(), 2, silent)];
+    expect(least(seen, "up")).toBeCloseTo(least(told, "up"), 1);
+    expect(least(seen, "up")).toBeLessThan(-0.06);
+    expect(least(seen, "air")).toBeLessThan(-0.05);
+    expect(most(seen, "air")).toBeGreaterThan(0.05);
   });
 
   it("goes down further the harder it lands, but never through its wheels", () => {

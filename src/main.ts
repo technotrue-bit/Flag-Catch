@@ -1556,9 +1556,7 @@ function warmShaders(): void {
 
 /** Rides whose bodies move on springs over their wheels (see suspension.ts). A motorcycle and a snowmobile lean their own way. */
 const sprung = (r: AnimalRig): boolean => r.wheels.length > 0 && !r.moto && !r.sled && r.style !== "fly";
-/** The bulldozer is one solid lump, tracks and all: it only rocks. */
-const DOZER: Readonly<Build> = { ...HEAVY, lean: 0.3 };
-const buildFor = (r: AnimalRig): Readonly<Build> => (!sprung(r) ? KART : r.semi ? { ...HEAVY, long: 1.2 } : buildOf(r.wheels, r.blade ? DOZER : r.treads ? HEAVY : KART));
+const buildFor = (r: AnimalRig): Readonly<Build> => (!sprung(r) ? KART : r.semi ? { ...HEAVY, long: 1.2 } : buildOf(r.wheels, r.treads ? HEAVY : KART));
 /** How high over its feet a medic's red cross floats. */
 const BADGE_UP = 2.95;
 function makeView(animal: string, team: number, me: boolean): PlayerView {
@@ -5847,7 +5845,7 @@ const motion: Motion = { speed: 0, turn: 0, y: 0, vy: 0, slope: 0, ground: true,
 /** Its wheels, axles or tracks stay on the ground under a body that's leaning, `up` off them. Only worth it up close. */
 function holdWheels(v: PlayerView, up: number): void {
   const { rig: r, ride } = v;
-  if (!ride || r.blade || !r.root.visible) return;
+  if (!ride || !r.root.visible) return;
   const pitch = ride.pitch.x;
   const roll = ride.roll.x;
   if (r.axles) {
@@ -5906,7 +5904,9 @@ function dozer(v: PlayerView, p: Match["players"][number], t: number, dt: number
   const ram = u < 0.3 ? 1 - (1 - u / 0.3) ** 3 : u < 0.5 ? 1 : 1 - smooth(0.5, 1, u);
   const face = v.bladeFace;
   if (r.blade) {
-    r.blade.rotation.x = BLADE_LIFT * Math.max(0, k) - ram * 0.12;
+    // Its arms keep the blade level over the ground while the body rocks behind it.
+    r.blade.rotation.x = BLADE_LIFT * Math.max(0, k) - ram * 0.12 - (v.ride ? v.ride.pitch.x : 0);
+    r.blade.rotation.z = v.ride ? -v.ride.roll.x : 0;
     // Hits knock the wall back, and round on its arms when they're out toward one end.
     r.blade.rotation.y = face ? face.twist : 0;
     r.blade.position.z = 0.3 + ram * BASH_REACH + (face ? face.push : 0);
