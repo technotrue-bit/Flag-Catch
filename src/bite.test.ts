@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { bitePrey, fireBites } from "./bite";
+import { BITE, bitePrey, fireBites } from "./bite";
+import { BiteButton, OwnBite } from "./bitebutton";
 import { JETS, launch, shipAt } from "./carrier";
 import { channelMarks } from "./channels";
 import { PeerDeltaState, decodeBinarySnap, encodeBinarySnap } from "./codec";
@@ -536,5 +537,121 @@ describe("Shark Carrier: the bite and computer players", () => {
     expect(easy).toBeGreaterThan(medium + 0.1);
     expect(medium).toBeGreaterThan(hard);
     expect(hard).toBeGreaterThan(0.2);
+  });
+});
+
+describe("FIRE aboard the ship", () => {
+  /**
+   * A thumb on FIRE, as main.ts hears it: `pad(t)` is whether it's down at `t` seconds. Plays `s` seconds of the match
+   * with what the button makes of it, and gathers the events and what the button said each step.
+   */
+  function thumb(m: Match, s: number, pad: (t: number) => boolean, each?: () => void) {
+    const me = m.players[0];
+    const button = new BiteButton();
+    const seen: SimEvent[] = [];
+    const said: Array<{ t: number; on: boolean; aims: boolean }> = [];
+    let was = false;
+    for (let i = 0; i < Math.round(s / STEP); i++) {
+      const t = i * STEP;
+      const down = pad(t);
+      const press = button.step(m, me, down && !was, down, STEP);
+      was = down;
+      said.push({ t, on: button.on, aims: press.aims });
+      step(m, { ...NO_INPUT, fire: press.fire, bite: press.bite, throwPressed: press.shoots }, STILL);
+      seen.push(...m.events);
+      each?.();
+    }
+    return { seen, said, count: (k: SimEvent["kind"]) => kinds(seen, k).length };
+  }
+  const tapAt = (...at: number[]) => (t: number) => at.some((a) => t >= a && t < a + 0.08);
+
+  it("is the bite with a rival in reach, and the gun's without one", () => {
+    const { m, me, foe } = atSea();
+    const button = new BiteButton();
+    const on = (ahead: number): boolean => {
+      put(m, me, foe, ahead);
+      button.step(m, me, false, false, STEP);
+      return button.on;
+    };
+    expect([on(20), on(14.5), on(BITE.reach + 1), on(BITE.reach + 2), on(BITE.reach + 1)]).toEqual([false, true, true, false, false]);
+  });
+
+  it("tapped, it bites and never sets the gun off; with nobody near, it's the gun's", () => {
+    const { m, me, foe } = atSea();
+    put(m, me, foe, 9);
+    const bite = thumb(m, 2, tapAt(0.1));
+    expect([bite.count("bite"), bite.count("mortar"), foe.out > 0]).toEqual([1, 0, true]);
+    expect(bite.said.some((s) => s.aims)).toBe(false);
+    const alone = atSea();
+    const gun = thumb(alone.m, 1, tapAt(0.1));
+    expect([gun.count("bite"), gun.count("mortar")]).toEqual([0, 1]);
+  });
+
+  it("bites on a tap so quick it was up again before the game looked", () => {
+    const { m, me, foe } = atSea();
+    put(m, me, foe, 9);
+    const button = new BiteButton();
+    const seen: SimEvent[] = [];
+    for (let i = 0; i < 60; i++) {
+      const press = button.step(m, me, i === 3, false, STEP);
+      step(m, { ...NO_INPUT, fire: press.fire, bite: press.bite, throwPressed: press.shoots }, STILL);
+      seen.push(...m.events);
+    }
+    expect([kinds(seen, "bite").length, kinds(seen, "mortar").length]).toEqual([1, 0]);
+  });
+
+  it("held, it's the deck gun's: the aim comes up a quarter second later, and letting go fires", () => {
+    const { m, me, foe } = atSea();
+    put(m, me, foe, 9);
+    const { said, count } = thumb(m, 1.5, (t) => t >= 0.1 && t < 1.1, () => put(m, me, foe, 9));
+    const up = said.find((s) => s.aims)!;
+    expect(up.t).toBeGreaterThan(0.1 + BITE.tap - 0.05);
+    expect(up.t).toBeLessThan(0.1 + BITE.tap + 0.05);
+    // And says so from then on: it's the gun's till it's let go.
+    for (const s of said) if (s.t > up.t && s.t < 1.05) expect([s.t, s.on, s.aims]).toEqual([s.t, false, true]);
+    expect([count("bite"), count("mortar")]).toEqual([0, 1]);
+  });
+
+  it("hammered through a bite, it doesn't set the gun off as well, but a moment later it's the gun's again", () => {
+    const { m, me, foe } = atSea();
+    put(m, me, foe, 9);
+    const hammer = (t: number): boolean => t < 1.35 && t % 0.16 < 0.09;
+    const { count } = thumb(m, 1.5, hammer);
+    expect([count("bite"), count("chomp"), count("mortar")]).toEqual([1, 1, 0]);
+    const then = atSea();
+    put(then.m, then.me, then.foe, 9);
+    const next = thumb(then.m, 2.4, (t) => hammer(t) || tapAt(2)(t));
+    expect([next.count("bite"), next.count("chomp"), next.count("mortar")]).toEqual([1, 1, 1]);
+  });
+});
+
+describe("your own bite on a joining phone", () => {
+  it("is heard the moment its own ship bites, once open and once shut, though the host's word comes a step early or late", () => {
+    const { m, me, foe } = atSea();
+    put(m, me, foe, 9);
+    const own = new OwnBite();
+    const button = new BiteButton();
+    const heard: string[] = [];
+    let opened = 0;
+    for (let i = 0; i < 90; i++) {
+      const press = button.step(m, me, i === 3, i >= 3 && i < 8, STEP);
+      predict(m, me, { ...NO_INPUT, fire: press.fire, bite: press.bite });
+      if (!opened && me.bashT > 0) opened = i;
+      const say = own.step(me);
+      if (say) heard.push(`${say} ${say === "bite" ? i - opened : me.bashT <= BITE.tail}`);
+      // (The host's word, now and then, a step behind or ahead of its own.)
+      if (i % 4 === 0 && me.bashT > 0) me.bashT = Math.max(0.01, me.bashT + (i % 8 ? STEP : -STEP));
+    }
+    expect(heard).toEqual(["bite 0", "chomp true"]);
+  });
+
+  it("says nothing more of one the host wouldn't have", () => {
+    const { m, me, foe } = atSea();
+    put(m, me, foe, 9);
+    const own = new OwnBite();
+    me.bashT = BITE.tail + 0.7;
+    expect(own.step(me)).toBe("bite");
+    me.bashT = 0;
+    expect([own.step(me), own.step(me)]).toEqual([null, null]);
   });
 });

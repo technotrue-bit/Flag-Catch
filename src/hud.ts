@@ -199,7 +199,7 @@ html:not(.fc-ds) .fc-pad .fc-btn:not(.fc-throw,.fc-sprint,.fc-toss,.fc-coverbtn,
 html:not(.fc-ds) .fc-pad.rig .fc-loop{width:64px;height:64px;right:max(226px,calc(var(--fc-sa-right) + 216px));bottom:max(32px,calc(var(--fc-sa-bottom) + 22px))}
 html:not(.fc-ds) .fc-big .fc-pad.rig .fc-loop{width:74px;height:74px;right:max(248px,calc(var(--fc-sa-right) + 238px));bottom:max(30px,calc(var(--fc-sa-bottom) + 20px))}
 .fc-ds .fc-hud .fc-pad.rig.flag .fc-loop{width:50px;height:50px;left:10px;right:auto;top:var(--under);bottom:auto}
-.fc-grab.near{animation:fcglow 1s ease-in-out infinite}
+.fc-grab.near,.fc-throw.near{animation:fcglow 1s ease-in-out infinite}
 /* Riding in a Stealth Eagle's talons, only the button that lets go works. */
 .fc-pad.riding .fc-btn:not(.fc-jump){opacity:0!important;scale:.5;pointer-events:none}
 .fc-pad.air .fc-dive{right:max(48px,calc(var(--fc-sa-right) + 38px));bottom:max(204px,calc(var(--fc-sa-bottom) + 194px));width:60px;height:60px}
@@ -1371,6 +1371,8 @@ export interface Hud {
   waypoint(w: WaypointView | null): void;
   /** The rival flyer you're after this frame, if they're in the picture: the marker and any words that can wait keep off them. */
   after(q: Quarry | null): void;
+  /** Whether FIRE aboard the Shark Carrier is its bite just now (see bitebutton.ts). */
+  jaws(on: boolean): void;
   /** How far down the game view its words reach, as a share of its height (see brimOf). */
   readonly brim: number;
   /** Open the scoreboard to everyone while held (Tab, or a pad's View button); false lets it close. */
@@ -2826,7 +2828,7 @@ export function createHud(controls: Controls): Hud {
           ["BIG RIG DUCK", "#e8632b", "A war semi: slow to turn, hard to push, 4 hearts. Hold FIRE for its two MACHINE GUNS. BASH slams its grill into whoever is ahead for 1½ hearts, knocks them over for 2 s and shoves them on ahead of you. ROCKET goes straight up and comes back down right where you fired it as a cluster of bombs that hits rivals within 7 m, then takes 30 s to load: fire it and drive off. HORN gives you and every teammate within 5 m a 1.5× attack for 5 s (every 15 s)."],
           ["SLED PENGUIN", "#3a9bd4", "A support on a snowmobile that skims over water. Hold FIRE: twin guns pop out of the hood, and go back in after 2 s. 5 s without a fight and it tucks down to go faster, snow flying, and drops SNOWFLAKES: a teammate who takes one heals ½ heart, a rival is frosted and slower for 2 s. SNOWBALL makes a patch of ice (every 15 s): your team goes 25% faster for 7 s off it, and rivals slip."],
           ["MEDIC", "#3cbf7a", "Axolotl is the medic: a heal beam, a Heal Flag and a heal cluster bomb. Glide Fish dives under water and brings mini fish."],
-          ["SHARK CARRIER", "#3f6fb0", "An aircraft carrier that never leaves the sea. Hold FIRE to aim its MORTAR and let go: it hits everyone within 7 m, then takes 5 s to load. JETS launches three little fighters that you lead (1½ hearts between them, machine guns); HELI a mini helicopter (2 hearts, 6 rockets off its left and right in turn, 4 s to load). Lose them, or hold SHIP to fly home, and you're back aboard. The ship can be hit while you're away: if it sinks, you're out."],
+          ["SHARK CARRIER", "#3f6fb0", "An aircraft carrier that never leaves the sea. Hold FIRE to aim its MORTAR and let go: it hits everyone within 7 m, then takes 5 s to load. With a rival close to its bow, FIRE turns to BITE: tap it, and the ship lunges up to 10 m at them and snaps its jaws shut. JETS launches three little fighters that you lead (1½ hearts between them, machine guns); HELI a mini helicopter (2 hearts, 6 rockets off its left and right in turn, 4 s to load). Lose them, or hold SHIP to fly home, and you're back aboard. The ship can be hit while you're away: if it sinks, you're out."],
           ["HEARTS & CROWN", "#ff9f1c", "Hearts grow back over time and each knockout heals ½ heart. Knock out the crown leader for 4s of speed and faster fire."],
           ["REVERSE & FLY", "#8a74d6", "Pull the stick straight back to reverse, still facing ahead. Flyers never stop: stick up climbs, down dives (a swoop!), left and right turn. ROLL dodges shots, LOOP shakes a chaser. The Heli Axolotl flies like a helicopter: stick up flies forward, down backs up, left and right spin it round, let go to hover; hold UP and DOWN to rise and sink, and stop and hold DOWN to land (push the stick to lift off)."],
           [
@@ -3058,6 +3060,8 @@ export function createHud(controls: Controls): Hud {
   let landLeft = 0;
   /** The rival flyer you're after, and for how much longer the words that would have stood on them wait (s), so they don't blink. */
   let quarry: Quarry | null = null;
+  /** FIRE is the ship's bite (see jaws). */
+  let biting = false;
   let aside = 0;
   /** Seconds news has waited while something more pressing had the line. */
   let newsHeld = 0;
@@ -3171,6 +3175,9 @@ export function createHud(controls: Controls): Hud {
     },
     after(q) {
       quarry = q;
+    },
+    jaws(on) {
+      biting = on;
     },
     get brim() {
       return boxes ? brimOf(boxes) : 0;
@@ -4218,12 +4225,12 @@ export function createHud(controls: Controls): Hud {
           thrBg = me.overheat > 0 ? `conic-gradient(#e8455b ${heat}deg, #8fa3b8 ${heat}deg)` : heat > 0 ? `conic-gradient(#ffb347 ${heat}deg, #ff6b9a ${heat}deg)` : "#ff6b9a";
         }
       } else if (me.def.ship) {
-        // The Shark Carrier: the deck gun, and JETS off its deck.
+        // The Shark Carrier: its jaws while there's a rival in their reach, or the deck gun; and JETS off its deck.
         const left = Math.max(0, me.throwCd);
         const loaded = Math.round((1 - Math.min(1, left / FLEET.gunReload)) * 36) * 10;
         const aiming = me.scopeT > 0;
-        thrLook = left > 0 ? `<small>RELOAD</small><b>${Math.ceil(left)}</b>` : aiming ? "<small>LET GO TO</small>FIRE" : "<small>HOLD: AIM</small>MORTAR";
-        thrBg = left > 0 ? `conic-gradient(#c2452f ${loaded}deg, #8fa3b8 ${loaded}deg)` : aiming ? "#ff4f5e" : "#c2452f";
+        thrLook = biting ? "<small>TAP</small>BITE" : left > 0 ? `<small>RELOAD</small><b>${Math.ceil(left)}</b>` : aiming ? "<small>LET GO TO</small>FIRE" : "<small>HOLD: AIM</small>MORTAR";
+        thrBg = biting ? "#ffb01f" : left > 0 ? `conic-gradient(#c2452f ${loaded}deg, #8fa3b8 ${loaded}deg)` : aiming ? "#ff4f5e" : "#c2452f";
         const wait = Math.round((1 - Math.min(1, Math.max(0, me.specialCd) / FLEET.launchGap)) * 36) * 10;
         jumpLook = "<small>LAUNCH</small>JETS";
         jumpBg = wait < 360 ? `conic-gradient(#3f6fb0 ${wait}deg, #8fa3b8 ${wait}deg)` : "#3f6fb0";
@@ -4288,6 +4295,7 @@ export function createHud(controls: Controls): Hud {
       }
       if (jumpBg !== shownJumpBg) paintBtn(jump, (shownJumpBg = jumpBg));
       if (thrBg !== shownThrowBg) paintBtn(thr, (shownThrowBg = thrBg));
+      thr.classList.toggle("near", biting && !!me.def.ship);
 
       // A teammate's blade up: say so while you're in its cover, and point it out while one stands close by.
       const inCover = me.out <= 0 && !!coverOf(m, me);

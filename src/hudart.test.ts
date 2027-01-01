@@ -13,7 +13,7 @@ describe("thumb button pictures", () => {
       ["SWORD", "sword"], ["FIGHT", "sword"], ["HOP", "frog"], ["SHIELDBASH", "shield"], ["BASH", "bash"],
       ["BELLYGUN", "bullets"], ["SWITCH TOTURRET", "bullets"], ["SWITCH TOSNIPER", "scope"], ["HOLD: SNIPE○○○", "scope"], ["SNIPING●●○", "scope"], ["BIG SHOT●●●", "scope"],
       ["BOMBNUKE 12/30", "bomb"], ["DROP THENUKE", "nuke"], ["CLIMBINGNUKE", "nuke"], ["NUKEAWAY!", "nuke"],
-      ["LAUNCHJETS", "jet"], ["LAUNCHHELI", "heli"], ["HOLD FORSHIP", "ship"], ["BANK THEFLAG", "ship"], ["HOLD: AIMMORTAR", "mortar"], ["LET GO TOFIRE", "mortar"], ["MACHINEGUNS", "bullets"], ["ROCKETS6/6", "rocket"], ["ROCKET", "rocket"], ["HORN", "horn"], ["HORN12", "horn"],
+      ["LAUNCHJETS", "jet"], ["LAUNCHHELI", "heli"], ["HOLD FORSHIP", "ship"], ["BANK THEFLAG", "ship"], ["HOLD: AIMMORTAR", "mortar"], ["LET GO TOFIRE", "mortar"], ["TAPBITE", "bite"], ["MACHINEGUNS", "bullets"], ["ROCKETS6/6", "rocket"], ["ROCKET", "rocket"], ["HORN", "horn"], ["HORN12", "horn"],
       ["HOLD: LOCKLASER", "laser"], ["LASERLOCKING", "laser"], ["BRING THERAIN", "rain"], ["BOMBS7 LEFT", "rain"], ["RAIN42", "rain"], ["MINIGUN", "bullets"], ["GRAB", "grab"], ["GRAB12", "grab"], ["DROP", "down"], ["DROPBOTH", "down"], ["LETGO", "down"],
       ["PISTOL7/10", "pistols"], ["PISTOLS7 | 10", "pistols"], ["PISTOLSRELOAD", "pistols"], ["HOLD: STICKBOMB", "bomb"],
     ];

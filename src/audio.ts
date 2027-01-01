@@ -773,6 +773,30 @@ export const sfx = {
     tone("square", 180, 34, 0.5, pan, 0.22 * near, 0, "pop");
     if (wet) hiss(1.1, 1500, pan, 0.3 * near, "sfx");
   },
+  /** The Shark Carrier's jaws coming open: steel creaking, a growl that climbs, and the sea running off them. */
+  jaws(pan: number, near: number) {
+    if (!allowSfx("jaws", near, 0.1)) return;
+    tone("sawtooth", 54, 108, 0.46, pan, 0.2 * near, 0, "pop");
+    tone("triangle", 82, 190, 0.44, pan, 0.16 * near, 0.03, "pop");
+    for (const [f, d] of [[330, 0.02], [392, 0.13], [466, 0.24]] as const) tone("square", f, f * 1.16, 0.09, pan, 0.035 * near, d);
+    hiss(0.5, 820, pan, 0.3 * near, "sfx");
+  },
+  /** And the ship going: a rush of water. */
+  lunge(pan: number, near: number) {
+    if (!allowSfx("lunge", near, 0.1)) return;
+    hiss(0.36, 1700, pan, 0.55 * near, "pop");
+    tone("sawtooth", 110, 290, 0.26, pan, 0.12 * near, 0, "pop");
+  },
+  /** SNAP: two rows of teeth, a thud under them and the water coming down; `caught`, a gulp as well. */
+  chomp(pan: number, near: number, caught: boolean) {
+    if (!allowSfx("chomp", near, 0.06)) return;
+    tone("square", 2100, 420, 0.045, pan, 0.26 * near, 0, "pop");
+    tone("square", 1250, 240, 0.06, pan, 0.22 * near, 0.022, "pop");
+    hiss(0.05, 3600, pan, 0.5 * near, "pop");
+    tone("sine", 176, 36, 0.34, pan, 0.62 * near, 0.01, "pop");
+    hiss(0.75, 1150, pan, 0.42 * near, "sfx");
+    if (caught) tone("sine", 190, 520, 0.13, pan, 0.26 * near, 0.11, "pop");
+  },
   /** Off its deck: the catapult's steam and slam, and engines winding up (or, `heli`, blades coming up to speed). */
   catapult(pan: number, near: number, heli: boolean) {
     if (heli) {

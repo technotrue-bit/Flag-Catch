@@ -10,6 +10,11 @@ import { flatTexture, readTextureLimits, worldTexture } from "./texfilter";
 import { ANIMALS, ANIMAL_IDS, canBoost, flies, isHeli, isMedicAnimal, lookOf, shunsWater } from "./animals";
 import { DeckAim, FLEET, HELI, JETS, gunRange, gunSpot, isCarrier, jetsLeft, shellPath, shellTime, shipAt, shipHearts } from "./carrier";
 import { CRAFT_NEAR, DeckCam, type DeckEye, SHIP_VIEW, WATCH } from "./deckcam";
+import { BITE, bitePrey, jawsAt } from "./bite";
+import { BiteButton, OwnBite } from "./bitebutton";
+import { BiteCam, type BiteLook, type BitePose, bitePose, biteRing, shutJaws, startBite, stepBite } from "./bitelook";
+import { BiteSplash } from "./bitesplash";
+import { openJaws } from "./jawshape";
 import { CLUSTER_REACH, RIG } from "./bigrig";
 import { type TipLook, type TruckLook, buildBomblet, buildRigRocket, poseTipped, poseTruck, rigMats, tipSide, truckLook } from "./rigview";
 import { LandRing, ShellDots, ringPaint } from "./landring";
@@ -577,6 +582,8 @@ interface PlayerView {
   stuckBlink?: number;
   slash?: { t: number; n: number };
   bashAt?: number;
+  /** The Shark Carrier's bite, from its jaws coming open till the ship lies still again. */
+  bite?: BiteLook;
   /** Its raised shield: the barrier, how far out it is (0 to 1, sprung), a hit's flash, and how long it shows it was hit. */
   dome?: THREE.Mesh;
   domeUp?: Spring;
@@ -1180,6 +1187,12 @@ const shellLands = new Map<number, { x: number; z: number }>();
 const deckCam = new DeckCam();
 const deckEye: DeckEye = { x: 0, y: 0, z: 0, tx: 0, ty: 0, tz: 0 };
 const deckAim = new DeckAim();
+/** What FIRE does aboard the Shark Carrier, the bite or the deck gun; the view of your own bite, and the rings on the water round who one is for. */
+const biteButton = new BiteButton();
+const ownBite = new OwnBite();
+const biteCam = new BiteCam();
+const jawRings: LandRing[] = [];
+const jawPaint = ringPaint("#ffc22e");
 const deckSpot = new THREE.Vector3();
 /** Seconds left of watching your own shell come down, from up over the spot (see WATCH in deckcam.ts). */
 let watchShell = 0;
@@ -1445,6 +1458,7 @@ function rebuildViews(): void {
   overheadTexCache.clear();
   actionBuf.clear();
   specDedup.clear();
+  ownBite.reset();
   freeUnused(dropped, farShapes);
   warmShaders();
 }
@@ -2064,6 +2078,18 @@ function placeCamera(blend: number): void {
     camera.position.set(e.x, Math.max(e.y, surfaceHeight(e.x, e.z) + 1.5), e.z);
     scopeLook.set(e.tx, e.ty, e.tz);
   }
+  if (biteCam.k > 0) {
+    const e = deckEye;
+    e.x = camera.position.x;
+    e.y = camera.position.y;
+    e.z = camera.position.z;
+    e.tx = scopeLook.x;
+    e.ty = scopeLook.y;
+    e.tz = scopeLook.z;
+    biteCam.place(e, p.y, z);
+    camera.position.set(e.x, Math.max(e.y, surfaceHeight(e.x, e.z) + 1.5), e.z);
+    scopeLook.set(e.tx, e.ty, e.tz);
+  }
   if (blastView.k > 0) {
     const e = blastEye;
     e.x = camera.position.x;
@@ -2095,6 +2121,13 @@ function placeCamera(blend: number): void {
   // Down the sniper's sights the horizon stays level, as it does looking back at your nuke.
   const tip = shakeOut.roll * sway + dogCam.roll * duel * (1 - scopeK) * (1 - blastView.k);
   if (tip) camera.rotateZ(tip);
+}
+
+/** Which side of your ship has the room to look at it from (1 its left, -1 its right): the one farther from the shore. */
+function jawSide(at: { x: number; z: number; h: number }): number {
+  const sea = seaRoom(match.field);
+  const [sx, sz] = [Math.cos(at.h) * 9, -Math.sin(at.h) * 9];
+  return sea.room(at.x + sx, at.z + sz) >= sea.room(at.x - sx, at.z - sz) ? 1 : -1;
 }
 
 /** The way the view faces: behind you, and turned to show you and your rival in a dogfight (not down the sniper's sights). */
@@ -2133,7 +2166,9 @@ function humanInput(): Input {
   actionBuf.tick(STEP);
 
   const rawJump = controls.jumpQueued;
-  const rawThrow = controls.throwQueued;
+  // Aboard the Shark Carrier a press of FIRE is its jaws' or its deck gun's (see bitebutton.ts).
+  const firing = biteButton.step(match, me, controls.throwQueued, controls.fire, STEP);
+  const rawThrow = firing.shoots;
   const rawItem = controls.itemQueued;
   const rawPlant = controls.plantQueued;
   // The Mammoth's GRENADE: a tap fires one when you let go, a hold fires every grenade loaded (grenadetrigger.ts).
@@ -2273,7 +2308,7 @@ function humanInput(): Input {
   } else sideAim.stop();
   // The Shark Carrier's deck gun (FIRE held): the ship coasts, and the stick moves the ring where its shell will land.
   // Let go and it fires, if it's loaded.
-  if (me.def.ship && me.out <= 0 && me.stun <= 0 && controls.fire) {
+  if (firing.aims && me.stun <= 0) {
     if (!deckAim.on) {
       deckAim.start(match, me);
       deckSpot.set(deckAim.x, surfaceHeight(deckAim.x, deckAim.z), deckAim.z);
@@ -2325,7 +2360,8 @@ function humanInput(): Input {
     bomb,
     useItem,
     plant,
-    fire: controls.fire,
+    fire: firing.fire,
+    bite: firing.bite,
     special,
     specialOne: special && me.def.ability === "grenade" && lastGrenadeShot === "one" ? true : undefined,
     tower,
@@ -2563,7 +2599,7 @@ function floatAt(x: number, y: number, z: number, text: string, color: string, v
 const FIGHTS: ReadonlySet<string> = new Set([
   "throw", "spray", "netThrow", "netCatch", "sting", "hit", "pop", "zap", "block", "stunt", "use", "dive", "morph", "bash", "slash", "smash", "shieldBash", "rigGun", "ram", "tip", "rigRocket",
   "grenade", "shotgun", "roar", "smg", "minigun", "dualMg", "groundMissile", "flares", "belly", "snipe", "nukeRun", "laserLock", "laser", "rain", "jetMissile", "sniper", "closeGun", "pistol", "stick", "sledGun",
-  "missiles", "mortar", "craft", "towerPlant",
+  "missiles", "mortar", "bite", "chomp", "craft", "towerPlant",
 ]);
 /** When each player last celebrated, in match time. */
 const partied = new Map<number, number>();
@@ -2703,7 +2739,11 @@ function startTumble(e: { x: number; y: number; z: number; player: number; by: n
   const l = Math.hypot(dx, dz) || 1;
   dx /= l;
   dz /= l;
-  v.tumble = { t: 0, x: e.x, y: e.y, z: e.z, vx: dx * 6, vy: 8, vz: dz * 6, spin: (Math.random() < 0.5 ? -1 : 1) * (9 + Math.random() * 4), bounced: false };
+  // Out of the Shark Carrier's jaws they go up with the water.
+  const jaws = by ? views[by.id]?.bite : undefined;
+  const up = !!jaws && jaws.shut >= 0 && jaws.shut < 0.15;
+  const out = up ? 3.5 : 6;
+  v.tumble = { t: 0, x: e.x, y: e.y, z: e.z, vx: dx * out, vy: up ? 14 : 8, vz: dz * out, spin: (Math.random() < 0.5 ? -1 : 1) * (9 + Math.random() * 4), bounced: false };
 }
 
 function stepTumble(v: PlayerView, dt: number): void {
@@ -2880,6 +2920,40 @@ function handleEvents(silent = false): void {
           kick.push(-Math.sin(way), 0.2, -Math.cos(way), 2.2 * settings.shake);
           buzz(60);
         } else if (near > 0.4) shake = Math.max(shake, 0.12);
+        break;
+      }
+      case "bite": {
+        // The jaws come open: a moment to get out of their way. No words for it: the ring on the water round you, the
+        // noise and the shark's mouth say it.
+        const v = views[e.player];
+        if (v) v.bite = startBite(e.target);
+        if (near > 0.01) sfx.jaws(pan, mine ? 1 : near);
+        if (silent) break;
+        if (mine) buzz(20);
+        else if (e.target === mineId && match.players[e.player]?.team !== mt) {
+          sfx.incoming(0);
+          buzz([25, 30, 25]);
+        }
+        break;
+      }
+      case "chomp": {
+        const v = views[e.player];
+        const p = match.players[e.player];
+        if (v) {
+          v.bite ??= { ...startBite(), t: BITE.gape };
+          v.bite.spot = { x: e.x, z: e.z };
+          shutJaws(v.bite);
+        }
+        if (near > 0.01) sfx.chomp(pan, mine ? 1 : near, e.n > 0);
+        if (silent || dist > 120) break;
+        if (p) biteSplash.snap(drawn(p), e.x, e.z, fx.amount * Math.max(0.25, 1 - dist / 110));
+        impact(e.x, e.y + 1.2, e.z, true);
+        // You feel your own, and one that shuts right by you.
+        const close = Math.max(0, 1 - dist / 42);
+        shake = Math.max(shake, (settings.calm ? 0.5 : 1) * (mine ? (e.n ? 0.62 : 0.42) : 0.5 * close));
+        if (!mine) break;
+        fovKick = Math.max(fovKick, 3);
+        buzz(e.n ? [30, 20, 70] : 35);
         break;
       }
       case "craft": {
@@ -4524,10 +4598,11 @@ function syncViews(t: number, dt: number): void {
     // A broken-down ride waiting for a medic is drawn in its kind's batch like
     // any other (its tilt is in its body's pose), unless it's one of the nearest:
     // a crowd of them round a flag each cost a full rig's dozen draws.
-    const full = tumbling || p.id === mineId || veiled > 0 || dist <= nearReach || ((p.carrying >= 0 || p.liftBy >= 0 || p.bladeOn) && dist < LOD_RANGE) || tags.has(p.id);
+    const full = tumbling || p.id === mineId || veiled > 0 || dist <= nearReach || ((p.carrying >= 0 || p.liftBy >= 0 || p.bladeOn) && dist < LOD_RANGE) || tags.has(p.id) || (!!v.bite && dist < 110);
     // (A ship is too big for a stand-in till it's a long way off.)
     const token = !full && dist > (p.def.ship ? SHIP_DRAWN : TOKEN_RANGE) && p.carrying < 0;
     v.shown = !far;
+    if (far || token) v.bite = undefined;
     // The view goes down into the Night Bat's sights through its own cockpit: the plane steps aside for it.
     r.root.visible = !far && full && !(p.id === mineId && p.def.weapon === "belly" && scopeK > 0.45);
     v.ring.visible = !far && !tumbling && !unseen && p.liftBy < 0;
@@ -4722,6 +4797,7 @@ function syncViews(t: number, dt: number): void {
   groundWingmen();
   shellMarks(t);
   liftMarks(t);
+  jawMarks(t);
   hornRingsOut(dt);
   crowd.end();
   dustRings.end();
@@ -5399,6 +5475,7 @@ const throwV = { x: 0, y: 0, z: 0 };
 const sprayColor = new THREE.Color();
 const groundColor = new THREE.Color();
 const WAKE_COLOR = new THREE.Color("#eaf9fb");
+const biteSplash = new BiteSplash(fx, dustPuffs, dustRings, WAKE_COLOR, dustLight);
 
 /**
  * What a wheeled ride's tires throw up and leave behind (see spray.ts): dirt
@@ -6855,8 +6932,13 @@ function poseShip(v: PlayerView, p: Player, heading: number, speed: number, craf
   }
   const afloat = p.medium === "water" || craft > 0;
   const swell = afloat ? 1 : 0;
-  r.body.position.y = swell * (Math.sin(t * 1.1 + id) * 0.07 + Math.sin(t * 0.63 + id * 2) * 0.05) - Math.max(0, v.squash) * 0.18;
-  r.body.rotation.set(v.lean + kickBack + swell * Math.sin(t * 0.8 + id) * 0.013, 0, v.bank + swell * Math.sin(t * 0.95 + id * 1.7) * 0.018);
+  // Its jaws: open and shut, the whole ship with them.
+  if (v.bite && !stepBite(v.bite, dt)) v.bite = undefined;
+  const bite = v.bite ? bitePose(v.bite) : JAWS_SHUT;
+  if (r.jaws) openJaws(r.jaws, bite.open);
+  r.body.position.y = swell * (Math.sin(t * 1.1 + id) * 0.07 + Math.sin(t * 0.63 + id * 2) * 0.05) - Math.max(0, v.squash) * 0.18 + bite.lift;
+  r.body.position.z = bite.along;
+  r.body.rotation.set(v.lean + kickBack + swell * Math.sin(t * 0.8 + id) * 0.013 - bite.pitch, 0, v.bank + swell * Math.sin(t * 0.95 + id * 1.7) * 0.018);
   r.body.scale.setScalar(1);
   ship.tail.rotation.y = Math.sin(t * (1.6 + 4.6 * way) + id) * (0.16 + 0.22 * way) - Math.max(-0.4, Math.min(0.4, turn * 0.5));
   ship.radar.rotation.y = (ship.radar.rotation.y + dt * 1.7) % (Math.PI * 2);
@@ -6896,6 +6978,7 @@ function poseShip(v: PlayerView, p: Player, heading: number, speed: number, craf
   poseParty(v, p, dt);
 }
 
+const JAWS_SHUT: BitePose = { open: 0, pitch: 0, lift: 0, along: 0 };
 const shipWay = new THREE.Vector3();
 /** Smoke off a ship that has taken a beating, thicker the worse it is, with flames in it near the end. */
 function shipSmoke(v: PlayerView, p: Player, dist: number, dt: number): void {
@@ -6949,6 +7032,7 @@ function shipWake(v: PlayerView, p: Player, at: { x: number; z: number; h: numbe
   const s = Math.max(0, (pace - 0.12) / 0.88);
   waterWake(v, at.x - sinH * 4.4, at.z - cosH * 4.4, 6 + 18 * s, Math.min(1, s * 1.2), true);
   shipSmoke(v, p, dist, dt);
+  if (v.bite) biteSplash.frame(v.bite, at, dt, fx.amount * Math.max(0, 1 - dist / 95));
   if (s <= 0.05 || dist > 70) return;
   const fore = p.speed >= 0 ? 1 : -1;
   const want = 26 * s * fx.amount * Math.max(0, 1 - dist / 80) * dt;
@@ -7111,6 +7195,38 @@ function liftMarks(t: number): void {
     }
   }
   for (let i = 0; i < liftRings.length; i++) liftRings[i].mesh.visible = i < n;
+}
+
+/**
+ * The rings a Shark Carrier's bite puts on the water. Yours: gold round the rival FIRE would go for. And once anybody's
+ * jaws are open, round who they're for and then where they'll shut: red for a rival's, which is the place to get out of.
+ */
+function jawMarks(t: number): void {
+  const me = myPlayer();
+  let n = 0;
+  const ring = (paint: THREE.MeshBasicMaterial, x: number, z: number, r: number): void => {
+    const mark = (jawRings[n++] ??= new LandRing(jawPaint));
+    if (!mark.mesh.parent) scene.add(mark.mesh);
+    mark.mesh.material = paint;
+    mark.mesh.visible = true;
+    mark.lay(x, z, r, surfaceHeight);
+  };
+  if (!staged && phase === "play" && !match.over) {
+    const prey = me.def.ship && biteButton.on && !hud.paused ? bitePrey(match, me, 1.5) : null;
+    if (prey) {
+      const at = drawn(prey);
+      ring(jawPaint, at.x, at.z, 2.3 + Math.sin(t * 9) * 0.2);
+    }
+    for (const p of match.players) {
+      const v = views[p.id];
+      if (!p.def.ship || !v?.bite || p.out > 0 || !v.shown || n >= 8) continue;
+      const to = v.bite.to >= 0 ? match.players[v.bite.to] : undefined;
+      const prey = to && to.out <= 0 ? { ...drawn(to) } : null;
+      const spot = biteRing(v.bite, drawn(p), prey);
+      if (spot) ring(shellPaint[p.team === myTeam() ? 0 : 1], spot.x, spot.z, spot.r);
+    }
+  }
+  for (let i = n; i < jawRings.length; i++) jawRings[i].mesh.visible = false;
 }
 
 /** Where every shell in the air will come down, and your own deck gun's aim. */
@@ -7601,6 +7717,10 @@ function drawFrame(now: number): void {
   else if (!me.snipeQueued) guestScopeT = 0;
   const stuntCam = me.rollT > 0 || me.loopT > 0;
   if (me.stun <= 0) camYaw += wrapAngle(me.heading - camYaw) * Math.min(1, dt * (scoped ? 12 : stuntCam ? Math.max(camTurnRate(settings), 8) : camTurnRate(settings)));
+  if (phase === "play" && me.def.ship) {
+    const at = drawn(me);
+    biteCam.update(dt, me.out <= 0 && !hud.paused ? views[me.id]?.bite : undefined, at, camYaw, jawSide(at), settings.reduceMotion);
+  } else biteCam.reset();
   dogCam.brim = hud.brim;
   if (phase === "play" && !settings.reduceMotion) dogCam.update(dt, match, me, drawn(me).h, settings.leftHanded);
   else dogCam.reset();
@@ -7738,6 +7858,7 @@ function drawFrame(now: number): void {
   updateAim(t);
   updateThreats(t);
   hud.after(inPicture(quarry(match, me)));
+  hud.jaws(biteButton.on);
   updateWaypoint();
   hud.update(match, controls, viewYaw(), deathMarks);
   controls.nav?.frame();
@@ -8184,7 +8305,7 @@ try {
   // No store: the coach just runs.
 }
 /** Attacks of every kind, so the "fire" tip knows you've found your button. */
-const ATTACKS = new Set(["throw", "spray", "shotgun", "smg", "bash", "slash", "missiles", "grenade", "roar", "boom", "healBeam", "minigun", "dualMg", "groundMissile", "jetMissile", "sniper", "belly", "snipe", "rain", "pistol", "sledGun"]);
+const ATTACKS = new Set(["throw", "spray", "shotgun", "smg", "bash", "slash", "missiles", "grenade", "roar", "boom", "healBeam", "minigun", "dualMg", "groundMissile", "jetMissile", "sniper", "belly", "snipe", "rain", "pistol", "sledGun", "mortar", "bite"]);
 
 /** Specials of every kind, so the "special" tip knows you've used yours. */
 const SPECIALS = new Set(["grenade", "roar", "escortSpawn", "healFlagPlant", "turret", "flares", "gunSwap", "shieldBash", "laser", "laserLine", "snowball"]);
@@ -8737,7 +8858,7 @@ function coachNames(me: Player): ButtonNames {
     return code === undefined ? name : `${name} (${typeof code === "number" ? padLabel(code) : keyLabel(code)})`;
   };
   return {
-    fire: tag("fire", me.def.ship ? "MORTAR" : me.craft === HELI ? "ROCKETS" : me.craft === JETS ? "GUNS" : fireName(me.def.id)),
+    fire: tag("fire", me.def.ship ? (biteButton.on ? "BITE" : "MORTAR") : me.craft === HELI ? "ROCKETS" : me.craft === JETS ? "GUNS" : fireName(me.def.id)),
     item: tag("item", "ITEM"),
     special: tag("special", special),
     jump: tag("jump", me.def.ship ? "JETS" : me.def.special === "recall" ? "SHIP" : me.def.special === "jetmissile" ? "MISSILE" : me.def.special === "groundmissile" ? "ROCKETS" : me.def.special === "rain" ? "RAIN" : me.def.cls === "air" ? "BOMB" : "JUMP"),
@@ -9637,6 +9758,16 @@ function guestStep(n: GuestNet): void {
   if (n.pending.length > 180) n.pending.shift();
   const jumped = predict(match, p, input);
   if (jumped) sfx.jump(0, 1);
+  // Your own ship bites here and now, so its jaws do too; what the host says of it later is dropped.
+  const bit = ownBite.step(p);
+  if (bit) {
+    const [x, z] = jawsAt(p);
+    const at = { x, y: match.field.level + 1.2, z, player: id };
+    match.events = [bit === "bite" ? { kind: bit, ...at, target: p.lockTarget } : { kind: bit, ...at, n: 0 }];
+    handleEvents();
+    match.events = [];
+    specDedup.record(bit, now, 1.5);
+  }
 
   // Local speculative audio/VFX for instant online action feel (deduped when host echoes).
   if (prof.speculativeFx && p.out <= 0 && p.stun <= 0) {

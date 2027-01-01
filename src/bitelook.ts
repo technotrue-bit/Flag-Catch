@@ -12,8 +12,9 @@ const wrap = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
 /** 0 to 1, easing in and out. */
 const ease = (u: number): number => (u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u));
 
-/** A bite on the screen: seconds since the jaws opened, seconds since they shut (below 0, they haven't), and where its ring holds. */
+/** A bite on the screen: who it's for (-1 for nobody), seconds since the jaws opened and since they shut (below 0, they haven't), and where its ring holds. */
 export interface BiteLook {
+  to: number;
   t: number;
   shut: number;
   spot?: { x: number; z: number };
@@ -33,7 +34,7 @@ const LOST = BITE.gape + BITE.surge / BITE.pace + 0.25;
 /** How long the ship takes to settle once they have. */
 const SETTLE = 0.95;
 
-export const startBite = (): BiteLook => ({ t: 0, shut: -1 });
+export const startBite = (to = -1): BiteLook => ({ to, t: 0, shut: -1 });
 
 /** SNAP. */
 export function shutJaws(b: BiteLook): void {
