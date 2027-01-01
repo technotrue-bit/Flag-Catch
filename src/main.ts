@@ -8085,10 +8085,11 @@ function drawFrame(now: number): void {
   }
   shake = Math.max(0, shake - dt * TRAUMA_DECAY);
   kick.update(dt);
-  if (phase === "play" && !settings.reduceMotion && me.out <= 0 && landsWithView(me)) {
+  if (phase === "play" && !settings.reduceMotion && landsWithView(me)) {
     // How fast you'll hit the ground, from how fast you're going and how far there is to fall.
     const lands = Math.sqrt(me.vy * me.vy + 2 * tune.gravity * Math.max(0, me.y - surfaceHeight(me.x, me.z)));
-    landing.step(dt, me.vy, lands, me.onSurface, controls.fire);
+    // (Knocked out on the way down, it lets go of you as it does for a shot.)
+    landing.step(dt, me.vy, lands, me.onSurface, controls.fire || me.out > 0);
   } else landing.reset();
   const t = now / 1000;
   let clear = 0;
