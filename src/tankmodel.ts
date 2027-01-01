@@ -40,7 +40,7 @@ const painted = (geo: THREE.BufferGeometry, color: string, ink = true) => finish
 /** Its tracks: up front an idler, at the back the wheel that drives it, and four road wheels between. */
 export const TANK_TRACKS: Crawler = {
   belt: beltRound([[1.1, 0.42, 9], [-1.12, 0.42, 10], [-0.66, 0.262, 7], [0.66, 0.262, 7]], 36, [[-0.22, 0.262, 7], [0.22, 0.262, 7]]),
-  wide: TANK.wide, out: TANK.track, drive: 1, steel: COLOR.steel, teeth: "#9aa1ae", face: COLOR.hull, matte: true,
+  wide: TANK.wide, out: TANK.track, drive: 1, steel: COLOR.steel, teeth: "#9aa1ae", face: COLOR.dark, matte: true,
 };
 
 /** The hull, front to back: a wedge of a nose, low enough for the barrel to dip over it, and a tail that tucks under. */
