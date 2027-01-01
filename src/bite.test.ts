@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { bitePrey, fireBites } from "./bite";
 import { JETS, launch, shipAt } from "./carrier";
 import { channelMarks } from "./channels";
@@ -317,6 +317,23 @@ function harbor(seed: number, perTeam: number, difficulty: Difficulty = "medium"
   m.players[0].out = 0;
   return m;
 }
+
+describe("Shark Carrier: the bite, as the game loads it", () => {
+  // bite.ts and sim.ts need each other, so whichever is asked for first is read last. The game asks for sim.ts.
+  it("gapes, surges and snaps with sim.ts asked for first too", async () => {
+    vi.resetModules();
+    const fresh = { ...(await import("./sim")), ...(await import("./bite")) };
+    const { m, me, foe } = atSea();
+    put(m, me, foe, 13);
+    const seen: SimEvent[] = [];
+    for (let i = 0; i < 100; i++) {
+      fresh.step(m, { ...NO_INPUT, fire: i < 6, bite: true }, STILL);
+      seen.push(...m.events);
+    }
+    expect(seen.filter((e) => e.kind === "bite" || e.kind === "chomp").map((e) => e.kind)).toEqual(["bite", "chomp"]);
+    expect([foe.out > 0, fresh.BITE.reach]).toEqual([true, 15]);
+  });
+});
 
 describe("Shark Carrier: the bite up a channel", () => {
   it("never runs aground, whoever it goes for, from anywhere in a channel", () => {

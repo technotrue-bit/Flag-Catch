@@ -58,8 +58,11 @@ export const BITE = {
 /** The longest surge, in seconds, and a whole bite as it starts (what Player.bashT stands at). */
 const SURGE = BITE.surge / BITE.pace;
 const WHOLE = BITE.gape + SURGE + BITE.tail;
-/** Two clocks this close are the same: they go over the wire in hundredths of a second. */
-const SAME = STEP * 0.4;
+/**
+ * Two clocks this close are the same: they go over the wire in hundredths of a second. (Under half a step, and written
+ * out: sim.ts and this file need each other, and as this is read its STEP may not be there yet.)
+ */
+const SAME = 0.0065;
 /** Another phone saw its rivals a moment ago, so a press it made counts for a little more than the jaws reach. */
 const SLACK = 2.5;
 
