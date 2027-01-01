@@ -616,7 +616,7 @@ function launcher(team: string): THREE.Mesh[] {
     farOnly(ball("#1a1524", 0.22, 0.22, 0.04, 0, Y, 2.03, false)),
     fine(finish(jacket, STEEL)),
     fine(finish(turnedPart([[-1, 0.9, 0.3], [-0.9, 1, 0.8], [1, 1, 1]], 0.118, 0.2, 18, "#5b6070", 0, Y, 1.7), STEEL)),
-    fine(finish(turnedPart([[-1, 0.62, 0.4], [-1, 0.9, 0.8], [-0.84, 1, 1], [0.5, 1, 1], [0.86, 0.97, 1], [1, 0.9, 1], [0.94, 0.8, 0.85], [0.6, 0.7, 0.5], [-0.5, 0.66, 0.06], [-0.5, 0, 0.03]], 0.198, 0.095, 24, "#ff6b5b", 0, Y, 1.955), PAINT)),
+    fine(finish(turnedPart([[-1, 0.62, 0.4], [-1, 0.9, 0.8], [-0.84, 1, 1], [0.5, 1, 1], [0.86, 0.97, 1], [1, 0.9, 1], [0.94, 0.8, 0.85], [0.6, 0.7, 0.5], [-0.5, 0.66, 0.06], [-0.5, 0, 0.03]], 0.198, 0.095, 20, "#ff6b5b", 0, Y, 1.955), PAINT)),
   ];
   // Slots round the jacket, in rows that miss each other.
   for (const [row, a] of [-1.5, -0.75, 0, 0.75, 1.5].entries()) {
@@ -639,7 +639,7 @@ function launcher(team: string): THREE.Mesh[] {
   cap.rotation.y = 0;
   out.push(drum, fine(cap));
   for (const z of [0.42, 0.86]) {
-    out.push(fine(finish(turnedPart([[-1, 0.9, 0.4], [-0.8, 1, 1], [0.8, 1, 1], [1, 0.9, 0.4]], 0.172, 0.035, 20, "#7d8596", 0, Y, z), STEEL)));
+    out.push(fine(finish(turnedPart([[-1, 0.9, 0.4], [-0.8, 1, 1], [0.8, 1, 1], [1, 0.9, 0.4]], 0.172, 0.035, 16, "#7d8596", 0, Y, z), STEEL)));
     out.push(fine(finish(block("#7d8596", 0.07, 0.05, 0.06, 0, Y + 0.18, z), STEEL)));
   }
   return out;
@@ -647,7 +647,7 @@ function launcher(team: string): THREE.Mesh[] {
 
 /** An exhaust pipe pointing back from (x, y, z), `long` meters of it, tipped up a little: a thicker polished tip, and dark inside. */
 function tailpipe(x: number, y: number, z: number, r: number, long: number): THREE.Mesh {
-  const pipe = finish(turnedPart([[-1, 0.8, 0.5], [0.2, 0.82, 1], [0.3, 0.98, 0.8], [0.9, 1, 1], [1, 0.95, 1], [0.92, 0.82, 0.7], [0.1, 0.74, 0.06], [0.1, 0, 0.03]], r, long / 2, 14, METAL, x, y, z - long / 2), STEEL);
+  const pipe = finish(turnedPart([[-1, 0.8, 0.5], [0.2, 0.82, 1], [0.3, 0.98, 0.8], [0.9, 1, 1], [1, 0.95, 1], [0.92, 0.82, 0.7], [0.1, 0.74, 0.06], [0.1, 0, 0.03]], r, long / 2, 12, METAL, x, y, z - long / 2), STEEL);
   pipe.rotation.set(0, Math.PI / 2, 0.15, "YXZ");
   return pipe;
 }
@@ -655,7 +655,7 @@ function tailpipe(x: number, y: number, z: number, r: number, long: number): THR
 /** An engine's grille let into a flat panel that faces `way` along z (1 ahead, -1 back): a dark mouth in a steel rim with `bars` slats down or across it. */
 function grille(w: number, h: number, y: number, z: number, way: number, bars: number, across = false): THREE.Mesh[] {
   const mouth: Place = (a, b) => ({ p: new THREE.Vector3(a * w, y + b * h, z), n: new THREE.Vector3(0, 0, way) });
-  const out = [finish(part(pad(mouth, 5, 20, 1, 0.08, 0.5), "#14171d", false), RUBBER), finish(part(cord(edge(mouth, 5, 20), 0.013, 5, true), DARK_STEEL, false), STEEL)];
+  const out = [finish(part(pad(mouth, 5, 16, 1, 0.08, 0.5), "#14171d", false), RUBBER), finish(part(cord(edge(mouth, 5, 16), 0.013, 4, true), DARK_STEEL, false), STEEL)];
   for (let k = 0; k < bars; k++) {
     const t = ((k + 0.5) / bars) * 2 - 1;
     out.push(finish(across ? block(METAL, w * 1.8, 0.016, 0.022, 0, y + t * h * 0.95, z + way * 0.008) : block(METAL, 0.02, h * 1.8, 0.022, t * w * 0.95, y, z + way * 0.008), STEEL));
@@ -704,9 +704,9 @@ function lamp(color: string, r: number, x: number, y: number, z: number, back = 
   };
   return [
     ...plain.map(farOnly),
-    fine(finish(turnedPart([[-1, 0.5, 0.6], [-0.86, 0.8, 0.9], [-0.1, 0.97, 1], [0.7, 1, 1], [1, 0.95, 1], [0.94, 0.84, 0.9], [0.5, 0.8, 0.4]], r * 1.32, r * 0.72, 18, "#8a92a3", x, y, z), STEEL)),
-    fine(finish(part(pad(onLens(1.02, 0, 0, 0), 2, 18, 2, 1, 0.5), "#1b2130", false), PAINT)),
-    ...[[-0.4, 0.4], [0.4, 0.4], [-0.4, -0.4], [0.4, -0.4]].map(([cx, cy]) => fine(finish(part(pad(onLens(0.33, cx, cy, 0.05), 2, 10, 1), color, false), LAMP))),
+    fine(finish(turnedPart([[-1, 0.5, 0.6], [-0.86, 0.8, 0.9], [-0.1, 0.97, 1], [0.7, 1, 1], [1, 0.95, 1], [0.94, 0.84, 0.9], [0.5, 0.8, 0.4]], r * 1.32, r * 0.72, 16, "#8a92a3", x, y, z), STEEL)),
+    fine(finish(part(pad(onLens(1.02, 0, 0, 0), 2, 16, 2, 1, 0.5), "#1b2130", false), PAINT)),
+    ...[[-0.4, 0.4], [0.4, 0.4], [-0.4, -0.4], [0.4, -0.4]].map(([cx, cy]) => fine(finish(part(pad(onLens(0.33, cx, cy, 0.05), 2, 9, 1), color, false), LAMP))),
   ];
 }
 
@@ -1232,7 +1232,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
       ];
       add(finish(part(hull(frame), RED), PAINT));
       add(finish(part(band(frame, 0.13, 0.012), team, false), PAINT));
-      add(rbox(CHASSIS, 0.86, 0.26, 1.8, 0, 0.42, 0, 0.06));
+      add(plate(CHASSIS, 0.86, 0.26, 1.8, 0, 0.42, 0));
       for (const [x, z] of [[-0.86, 0.7], [0.86, 0.7], [-0.86, -0.7], [0.86, -0.7]] as const) {
         add(...fender(RED, x, 0.42, z, 0.47, 0.44, 0.62));
         add(...suspension(x, 0.4, z, 0.34, 0.48, "#ffd166"));
@@ -1937,7 +1937,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
       // The bull bar: a bent hoop standing on a bumper whose ends turn back.
       add(finish(part(cord(bent([[-0.24, 0.44, 1.3], [-0.28, 0.84, 1.4], [0.28, 0.84, 1.4], [0.24, 0.44, 1.3]], [0, -0.23, 1]), 0.04, 8), DARK_STEEL), STEEL));
       add(finish(part(cord(bent([[-0.6, 0.5, 1.16], [-0.48, 0.5, 1.33], [0.48, 0.5, 1.33], [0.6, 0.5, 1.16]], [0, 1, 0], 0.05), 0.045, 8), DARK_STEEL), STEEL));
-      add(rbox(CHASSIS, 1.1, 0.26, 2.16, 0, 0.44, 0, 0.06));
+      add(plate(CHASSIS, 1.1, 0.26, 2.16, 0, 0.44, 0));
       for (const [x, z] of [[-1.02, 0.8], [1.02, 0.8], [-1.02, -0.8], [1.02, -0.8]] as const) {
         add(...fender(GREEN, x, 0.47, z, 0.52, 0.54, 0.72, undefined, undefined, z > 0));
         add(...suspension(x, 0.44, z, 0.38, 0.6, "#ffd166"));
@@ -1947,12 +1947,12 @@ function makeAnimal(id: string, team: string): AnimalRig {
       // The roll cage: a hoop bent over the seat, a brace down to the hood on each side, and a bar of four lamps on top.
       add(finish(part(cord(bent([[-0.5, 0.95, -0.95], [-0.6, 2.2, -0.65], [0.6, 2.2, -0.65], [0.5, 0.95, -0.95]], [0, 0.3, 1.25], 0.13), 0.05, 8), DARK_STEEL), STEEL));
       for (const s of [-1, 1]) add(finish(part(cord(bent([[s * 0.585, 2.1, -0.66], [s * 0.5, 0.95, 0.12]], [1, 0, 0]), 0.045, 8), DARK_STEEL), STEEL));
-      add(fine(plate("#2b2f3b", 0.78, 0.13, 0.1, 0, 2.29, -0.63)));
+      add(block("#2b2f3b", 0.78, 0.13, 0.1, 0, 2.29, -0.63));
       for (let k = 0; k < 4; k++) {
         const lens: Place = (a, b) => ({ p: new THREE.Vector3(-0.276 + k * 0.184 + a * 0.066, 2.292 + b * 0.046, -0.577), n: new THREE.Vector3(a * 0.35, b * 0.35, 1).normalize() });
         add(fine(finish(part(pad(lens, 2.6, 16, 1), "#fff1c4", false), LAMP)));
       }
-      add(ring(TIRE, 0.22, 0, 1.25, 0.2, -0.5, true));
+      add(ring(TIRE, 0.22, 0, 1.25, 0.2, -0.5));
       add(ball("#a3aed2", 0.85, 0.8, 0.75, 0, 1.25, -0.35));
       // From behind: a dark saddle down its back between paler sides, and a bushy tail with a white tip, held to one side.
       add(ball("#3a4268", 0.56, 0.84, 0.44, 0, 1.31, -0.56));

@@ -27,7 +27,8 @@ const near = (code: number) => `step( abs( vSoft - (${code.toFixed(2)}) ), 0.05 
 
 /**
  * The world as a shiny surface mirrors it along `seen` (in the camera's space): dark hills along the horizon, brightest
- * sky just over them and deep blue overhead, with a few clouds in between. `soft` blurs it, as brushed metal does.
+ * sky just over them, a bank of sunlit cloud high up and deep blue overhead. The cloud is what runs a highlight along a
+ * fender wherever the sun is. `soft` blurs it all, as brushed metal does.
  */
 const RIDE_SKY = /* glsl */ `
 #if NUM_HEMI_LIGHTS > 0
@@ -35,8 +36,10 @@ vec3 rideSky( const in vec3 seen, const in float soft ) {
 	vec3 way = inverseTransformDirection( seen, viewMatrix );
 	vec2 round = way.xz / max( length( way.xz ), 0.001 );
 	float hills = 0.06 + 0.08 * round.x * round.y + 0.03 * round.x * ( 4.0 * round.x * round.x - 3.0 );
-	float clouds = smoothstep( 0.1, 0.8, sin( way.x * 7.0 + 1.0 ) * sin( way.z * 6.0 + way.y * 5.0 ) ) * smoothstep( 0.1, 0.3, way.y ) * smoothstep( 0.85, 0.5, way.y );
-	vec3 sky = hemisphereLights[ 0 ].skyColor * mix( vec3( 3.4, 3.0, 2.7 ), vec3( 0.4, 0.55, 0.85 ), smoothstep( 0.0, 0.6, way.y ) ) + clouds * ( 1.0 - soft ) * 0.3;
+	float turns = 1.4 * round.x * round.y + 0.45 * round.y * ( 4.0 * round.y * round.y - 3.0 );
+	float cloud = smoothstep( 0.7, 0.76, way.y ) * smoothstep( 0.92, 0.84, way.y ) * smoothstep( -0.75, -0.3, turns );
+	vec3 sky = hemisphereLights[ 0 ].skyColor * mix( vec3( 3.4, 3.0, 2.7 ), vec3( 0.4, 0.55, 0.85 ), smoothstep( 0.0, 0.5, way.y ) );
+	sky += cloud * ( 1.0 - 3.0 * soft ) * ( 2.6 + 2.0 * hemisphereLights[ 0 ].skyColor );
 	vec3 land = hemisphereLights[ 0 ].groundColor * mix( 0.9, 0.12, smoothstep( -0.8, 0.0, way.y ) );
 	return mix( land, sky, smoothstep( hills - 0.02 - soft, hills + 0.02 + soft, way.y ) ) * RECIPROCAL_PI;
 }
