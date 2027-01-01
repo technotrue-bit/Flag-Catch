@@ -103,6 +103,51 @@ export class Kick {
 }
 
 /**
+ * The camera's fall. It only moves for a landing harder than `soft` (metres a second), wholly from `full` up. It hangs
+ * back `hang` metres for each one you fall, never more than `most`, and lands on a spring at `hit` times your speed.
+ */
+const FALL = { soft: 4, full: 6.5, hang: 2.6, most: 1.08, stiff: 484, damp: 0.42, hit: 2, hardest: 17, letGo: 3, steady: 0.5 };
+/**
+ * The camera as you come down: it hangs back while you fall, so you drop through the picture, then comes down after
+ * you, dips under its place with your springs and settles. A small bump doesn't move it, and it holds still for a
+ * player who's shooting, or has just been, so what they're aiming at doesn't jump.
+ */
+export class Landing {
+  /** How far over its place the camera is (metres; below 0 in the dip), and how fast that's changing. */
+  readonly up: Spring = { x: 0, v: 0 };
+  private fell = 0;
+  private steady = 0;
+
+  /** `vy` is how fast you're going up, `lands` how fast you'll come down, `down` whether you have. Returns how far over its place the camera is. */
+  step(dt: number, vy: number, lands: number, down: boolean, shooting: boolean): number {
+    const { up } = this;
+    this.steady = shooting ? FALL.steady : Math.max(0, this.steady - dt);
+    if (this.steady > 0) {
+      up.x = Math.abs(up.x) > 0.001 ? up.x * Math.exp(-FALL.letGo * dt) : 0;
+      up.v = this.fell = 0;
+      return up.x;
+    }
+    const t = Math.min(1, Math.max(0, (lands - FALL.soft) / (FALL.full - FALL.soft)));
+    if (!down && vy < 0 && t > 0) {
+      const hard = t * t * (3 - 2 * t);
+      this.fell = hard * lands;
+      up.v = -vy * hard * FALL.hang * (1 - up.x / FALL.most);
+      up.x = Math.min(FALL.most, up.x + up.v * dt);
+      return up.x;
+    }
+    // (Landed: it comes down after you, and under.)
+    if (this.fell > 0 && down) up.v = -Math.min(FALL.hardest, this.fell * FALL.hit);
+    this.fell = 0;
+    springTo(up, 0, dt, FALL.stiff, FALL.damp);
+    return up.x;
+  }
+
+  reset(): void {
+    this.up.x = this.up.v = this.fell = this.steady = 0;
+  }
+}
+
+/**
  * The stick's response: past the dead zone, a gentle curve so a small push
  * gives a fine, slow touch and a full push is still full speed.
  */
@@ -138,6 +183,31 @@ float lensGap(vec3 eye, vec3 foot, float y0, float y1, float r) {
   return length(vec3(eye.x - foot.x, dy, eye.z - foot.z)) - r;
 }
 float lensFade(float gap, float reach) { return 1.0 - smoothstep(${LENS_GONE.toFixed(2)} * reach, ${LENS_CLEAR.toFixed(2)} * reach, gap); }
+`;
+
+/**
+ * A tree that comes between the camera and you ducks down out of the way, so nothing is ever over you. What has to stay
+ * clear is the lane you're seen down: nothing wide at the lens, and SIGHT_WIDE each side of you at your end. `d` is how
+ * far the trunk is from the line from the camera to you, `k` how far along that line (0 the camera, 1 you), `r` how far
+ * out its crown reaches, and `back` how far behind you the camera is (m): 1 gone, 0 full size. It starts to shrink
+ * SIGHT_EDGE out from the lane, and a meter or so ahead of you: one you're up against stands.
+ */
+export function sightFade(d: number, k: number, r: number, back: number): number {
+  const ease = (x: number) => {
+    const t = Math.min(1, Math.max(0, x));
+    return t * t * (3 - 2 * t);
+  };
+  const lane = r + SIGHT_WIDE * Math.min(1, Math.max(0, k));
+  return (1 - ease((d - lane) / SIGHT_EDGE)) * ease((k + 0.08) / 0.16) * (1 - ease(((k - 1) * back - 0.5) / 0.7));
+}
+export const SIGHT_WIDE = 1.1;
+export const SIGHT_EDGE = 0.9;
+/** The same sum for shaders. */
+export const SIGHT_GLSL = `
+float sightFade(float d, float k, float r, float back) {
+  float lane = r + ${SIGHT_WIDE.toFixed(2)} * clamp(k, 0.0, 1.0);
+  return (1.0 - smoothstep(lane, lane + ${SIGHT_EDGE.toFixed(2)}, d)) * smoothstep(-0.08, 0.08, k) * (1.0 - smoothstep(0.5, 1.2, (k - 1.0) * back));
+}
 `;
 
 /**

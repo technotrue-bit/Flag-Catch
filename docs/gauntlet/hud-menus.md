@@ -371,3 +371,52 @@ reach and a flag in tow, whichever is worst.
 - **Bar gate against Overwatch (1 judge):** lost: "cut the bottom-right row of eight competing buttons to a few dominant actions with large, clean
   icons and no micro-text inside them".
 - **Next:** one quiet style for every button but the attack, with fewer words in them.
+
+## Round 19: the goal marker keeps off everything, and stays in sight
+
+- **Before:** the goal marker ("W 180 m") could stand on the small scoreboard. A first fix moved it off, but with a message up it then vanished in
+  29 of 40 directions.
+- **Now** it has one row, level with the message. A message on that row it stands beside, on the side its goal lies on. It keeps off the map, the
+  board, the hearts, the corner and thumb buttons and your animal. Where gliding would take it across one of them, it jumps, and it doesn't
+  hop from side to side while you run straight at the goal. The rules are `standClear` and `glides` in `src/wayfind.ts`.
+- **Measured on the real page,** turning on the spot in 40 steps, in Conquest and Capture, both hands, with a message up and without, at 568x320,
+  667x375, 814x380, 932x430, 1280x720 and 320x568 (upright): it shows in 40 of 40 every time and touches nothing, in any frame on the way
+  round. Main, right-handed: on the map, the board or both in most of these, 7 to 13 directions of 40 each, and with a message up in Conquest it was
+  hidden in 24 of 40 at 568x320 and in 20 of 40 at 814x380.
+- **Worth knowing:** at 667x375 in Capture there's no room beside the message on the board's side, so there it hangs just under the message.
+- No judge: a fix, not a look.
+
+## Round 20: one loud button, the rest quiet
+
+- **Before:** every thumb button had a bright color of its own, up to eight at once, many with how-to words in small print over the picture ("HOLD:
+  LOCK", "BRING THE").
+- **Now** the attack is the one in color. The rest are a white picture on a dark see-through disc, until one wants you: an item in hand, a teammate in
+  reach, a way out with a rival on your tail, something locked on, or your own thumb on it. Then it's in color. While one reloads, its disc fills up
+  behind a big number, and its ring flashes once when it's ready (not with Reduce motion on). The how-to words are there for a match's first 12 seconds
+  and while you hold the button. After that it's just its name. The Patrol Python has all of it too.
+- **Found on the way:** the medic button's countdown was 10 px on main. It's as big as the others now.
+- **Looked at:** every animal; at rest, with a flag and an item, and reloading; by day, sunset and night; on sand and snow; upright, on a desktop and at
+  568x320. No button moved or changed size (1,179 compared with main's styles), and a frame costs the same (0.71 ms on both, Stealth Eagle).
+- **Ship gate (the same four moments at 932x430, 1 judge):** won, 3 of 4 pictures. "A saves colour for the main button (plus the missile), so that button
+  wins the glance, and its white icons and short labels stay readable on grass, snow and night."
+- **Bar gate against Overwatch (1 judge):** lost: "The five see-through discs (BOOST, ROLL, LOOP, LASER, RAIN) let trees, cloud and grass show through,
+  so they look switched off; give them the gun button's opaque fill, dark rim and bottom lip, with a different fill colour per action. In the same pass,
+  redraw ROLL and LOOP, which are the same circular arrow mirrored, as two different silhouettes (a sideways barrel roll and a vertical loop), and
+  shrink the BOOST and LASER labels so they stop touching their rings."
+- **Next:** both judges said a button that's ready looks switched off, and that ROLL and LOOP are mirrored twins. And on main too: with a flag, the
+  Patrol Python's BURST stands on its PURSUIT.
+
+## Round 21: ready looks ready, and the Python's PURSUIT
+
+- **Before:** a button that was ready was white on a grey disc, and so was one reloading. ROLL and LOOP were one drawing turned over. And on a phone
+  held sideways the Patrol Python's PURSUIT stood by its truck, under BURST with a flag in hand.
+- **Now** a ready button's ring and picture are in its own color, on a more solid disc. White and grey are only for one that's reloading or can't be used
+  (SMOKE's own color was a grey, so it's sky blue there). ROLL is a plane tipping over, and LOOP a loop-the-loop.
+- **PURSUIT** is in the row with the Python's other buttons. The rule that seats them (`src/thumbs.ts`) didn't know it has one there. With Big Buttons on
+  a tablet it stands 20 px lower, clear of TOWER. Measured at six sizes, for both hands and both button sizes: off the truck, and touching nothing.
+- **Ship gate (against the build with round 20, the same four moments at 932x430, 1 judge):** won, 4 of 4, with the Stealth Eagle, which lost last time.
+  "In A the abilities differ in both colour and shape, so a thumb can tell ROLL from LOOP without reading, and a grey cooldown is clearly the odd one out."
+- **Next, in the judge's words:** "The always-on KO board under the minimap shows nothing but zeros, with teammates' names in dim grey on purple that is
+  barely readable at phone size, yet it takes several times the space of the hearts that decide the fight."
+- **Also open, from before this round:** with Big Buttons on a tablet, every rider on the ground has TOSS 7 px over its move, BURST 18 px over its item,
+  and TOWER 13 px over its fourth button (only the Python's is fixed).

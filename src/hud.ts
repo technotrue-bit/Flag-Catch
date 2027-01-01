@@ -31,7 +31,7 @@ import { CELEBRATIONS } from "./celebrate";
 import { allowedAnimals, allowedOn, allowedPick, whoPlays } from "./lineup";
 import { BASE_Z, MAPS, type MapDef, presetFor, WORLD_HALF_X, WORLD_HALF_Z, currentMap, currentWorld, groundHeight, isWater, landOf, onBridge, outposts, roadStrength, setMap, setWorld } from "./terrain";
 import { WORLDS, type WorldDef, worldById, worldsForMode } from "./worlds";
-import { brimOf, brimWide, DS_SHORT, FAR_LINE, GOAL_SHOW, isPhone, isTiny, LAND_SHOW, type Line, lineOn, pickLine, type ThumbSpot, thumbsOf, TIDE_SHOW, TIDE_WAIT, type ViewBoxes, viewBoxes } from "./clearview";
+import { brimOf, brimWide, DS_SHORT, FAR_LINE, GOAL_SHOW, isPhone, isTiny, LAND_SHOW, type Line, lineOn, middle, pickLine, type ThumbSpot, thumbsOf, TIDE_SHOW, TIDE_WAIT, type ViewBoxes, viewBoxes } from "./clearview";
 import { allThumbs, type Thumb, thumbBoxes } from "./thumbs";
 import { BOARD_ROW_DS, type DsLayout, boardReserve, mapSpan, readInsets, type Rect } from "./ds";
 import { GlassLens } from "./lens";
@@ -41,13 +41,13 @@ import { type BoardEntry, boardColumns, boardKey, formatKos } from "./board";
 import { TickerQueue, type TickerNews, inkOn } from "./ticker";
 import type { HitArrow, Warning } from "./underfire";
 import { shortName } from "./streaks";
-import { artFor, countsDown, hudArt } from "./hudart";
+import { artFor, countsDown, hudArt, type HudArt, ownColor, plainArt, tintArt } from "./hudart";
 import { type Diorama, paintDiorama } from "./diorama";
 import { HOLIDAY_OPTIONS } from "./holiday";
 import { DAYTIME_OPTIONS } from "./daytime";
 import { cosmetic, MAX_LEVEL } from "./mastery";
 import { RESPONSIVENESS_OPTIONS, latencyProfile } from "./latency";
-import { type Box, type Goal, type Quarry, distanceText, markerBand, stepsAside } from "./wayfind";
+import { type Box, type Goal, type Quarry, distanceText, glides, markerBand, standClear, stepsAside } from "./wayfind";
 import { bestOn, pointsToGo, riderFacts } from "./rider";
 import { SlideUp } from "./slideup";
 import { showPortrait } from "./portraits";
@@ -63,6 +63,10 @@ const MAP_W = 164;
 const MAP_PIC_W = typeof matchMedia === "function" && matchMedia("(min-height:561px) and (min-width:900px)").matches ? 700 : 400;
 /** What only helps over the match sits on this: a quiet indigo that leaves color to the teams and the buttons. */
 const QUIET = "linear-gradient(180deg,#554b88,#3e3568)";
+/** What color a thumb button is (the same as in the styles) while nothing else has painted it. */
+const OWN: Readonly<Record<string, string>> = { jump: "#46b4e8", special: "#f0820f", roll: "#4a9be0", loop: "#8a74d6", boost: "#ff9f1c", toss: "#27c785", sprint: "#ff9f1c", tower: "#5b6ee1", dive: "#2fb5b0", medic: "#3cbf7a" };
+/** The thumb buttons that are in color all over: the attack, and any other while it wants you (or you want it). */
+const LOUD = ".fc-throw,.has,.on,.down,.near,.salvo,.nuke,.shake,.tugs,.go,.fc-coverbtn";
 /** The one on the loading screen, which fills it. */
 const LOAD_PIC_W = 1100;
 const MAP_H = Math.round((MAP_W * WORLD_HALF_X) / WORLD_HALF_Z);
@@ -164,7 +168,7 @@ html:not(.fc-ds) .fc-pad .fc-btn:not(.fc-throw,.fc-sprint,.fc-toss,.fc-coverbtn,
 .fc-pad .fc-btn:not(.cd)>b,.fc-pad .fc-medic>b{display:none}
 .fc-pad .fc-btn.cd{justify-content:center;padding:0;font-size:24px}
 .fc-pad .fc-btn.cd small,.fc-pad .fc-btn.cd b+span{font-size:10px}
-.fc-pad .fc-medic.cd span{font-size:24px}
+.fc-pad .fc-btn.fc-medic.cd b+span{font-size:24px}
 .fc-pad .fc-btn.cd b{font-size:24px;line-height:1}
 .fc-pad .fc-btn.cd::before{top:50%;opacity:.3}
 .fc-btn.down{transform:translateY(3px);box-shadow:var(--gloss),0 2px 0 ${PALETTE.ink}}
@@ -713,6 +717,8 @@ html:not(.fc-ds) .fc-conq .fc-count{top:54%}
 .fc-big .fc-jump{width:88px;height:88px;right:max(146px,calc(var(--fc-sa-right) + 136px));bottom:max(22px,var(--fc-sa-bottom));font-size:16px}
 .fc-big .fc-item{width:74px;height:74px;right:max(34px,calc(var(--fc-sa-right) + 24px));bottom:max(148px,calc(var(--fc-sa-bottom) + 138px));font-size:11px}
 .fc-big .fc-dive{width:76px;height:76px;right:max(248px,calc(var(--fc-sa-right) + 238px));bottom:max(132px,calc(var(--fc-sa-bottom) + 122px));font-size:15px}
+/* The Patrol Python's PURSUIT stands a little lower, clear of TOWER. */
+.fc-big .cop .fc-dive{bottom:max(112px,calc(var(--fc-sa-bottom) + 102px))}
 .fc-big .fc-medic{width:74px;height:74px;right:max(248px,calc(var(--fc-sa-right) + 238px));bottom:max(30px,calc(var(--fc-sa-bottom) + 20px))}
 .fc-left .fc-hint{left:auto;right:max(18px,var(--fc-sa-right))}
 .fc-menu .fc-pause,.fc-pause.hide{display:none!important}
@@ -1259,6 +1265,19 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-hud.fc-short.fc-short .fc-pad.rig .fc-btn.fc-coverbtn{left:66px;right:auto;top:var(--under);bottom:auto}
 /* Upright, the Stealth Eagle's GRAB goes where TOSS does: it has no use for it with a flag. */
 .fc-ds .fc-hud.fc-hud.fc-hud .fc-pad.air .fc-btn.fc-grab{width:50px;height:50px;left:66px;right:auto;top:var(--under);bottom:auto;font-size:10px}
+/* One loud button, the attack. The rest are a dark see-through disc with their color in the ring and the picture, until they want
+   you: an item to use, a teammate in reach, a way out from a rival on your tail, something locked on, or your own thumb on them.
+   Then they're in color all over. While one reloads it's white, on a thinner disc. */
+.fc-hud .fc-pad .fc-btn:not(${LOUD}){background:conic-gradient(rgba(30,23,54,.75) var(--p,360deg),rgba(30,23,54,.3) 0)!important;border:3px solid var(--own,#fffaf0)!important;box-shadow:0 0 0 1.5px rgba(30,23,54,.6)!important;-webkit-text-stroke-width:3px}
+.fc-hud .fc-pad .fc-btn:not(${LOUD})::before{background-image:var(--tint,var(--plain))}
+.fc-hud .fc-pad .fc-boost:not(${LOUD}){background:linear-gradient(to top,rgba(30,23,54,.75) var(--fill),rgba(30,23,54,.3) var(--fill))!important}
+.fc-hud .fc-pad .fc-btn.cd:not(${LOUD}){background:conic-gradient(rgba(30,23,54,.55) var(--p,360deg),rgba(30,23,54,.2) 0)!important;border:2px solid rgba(255,255,255,.38)!important}
+.fc-hud .fc-pad .fc-btn.cd:not(${LOUD})::before{background-image:var(--plain)}
+/* How to work one is there at the start of a match, and while it's held. After that it's just its name. */
+.fc-hud:not(.fc-fresh) .fc-pad .fc-btn:not(.down) .how{display:none}
+.fc-pad .fc-btn.ready{animation:fcready .6s ease-out}
+.fc-still .fc-pad .fc-btn.ready{animation:none}
+@keyframes fcready{0%{box-shadow:0 0 0 0 rgba(255,255,255,.95)}100%{box-shadow:0 0 0 14px rgba(255,255,255,0)}}
 /* None of the match shows behind the title, the pick screen or the results. */
 .fc-hud.fc-menu.fc-menu :is(.fc-line,.fc-top,.fc-hearts,.fc-cflags,.fc-streak,.fc-combo,.fc-snowy,.fc-myship,.fc-map,.fc-map-mag,.fc-sb,.fc-btn,.fc-way,.fc-spawnbar,.fc-qwrap,.fc-koban,.fc-hitmark,.fc-dmglayer,.fc-hint){display:none!important}
 /* Words over a rival's head, and a grenade's countdown, stay small. */
@@ -1805,9 +1824,28 @@ export function createHud(controls: Controls): Hud {
     if (can) lastUse.set(b, now);
     b.classList.toggle("aside", !can && !b.classList.contains("down") && now - (lastUse.get(b) ?? -1e9) > 450);
   };
+  const painted = new Map<HTMLElement, string>();
   const paintBtn = (b: HTMLElement, bg: string) => {
+    // Most frames it's as it was.
+    const look = split ? `glass ${bg}` : bg;
+    if (painted.get(b) === look) return;
+    painted.set(b, look);
     b.dataset.bg = bg;
+    // How far round it has filled, for its quiet look.
+    b.style.setProperty("--p", `${/ ([\d.]+)deg/.exec(bg)?.[1] ?? 360}deg`);
     b.style.background = split ? glassBg(bg) : bg;
+    tintBtn(b, { paint: bg });
+  };
+  const tints = new Map<HTMLElement, { paint?: string; art?: HudArt; look?: string }>();
+  /** Its ring and picture in its own color, for while it's ready and quiet. */
+  const tintBtn = (b: HTMLElement, has: { paint?: string; art?: HudArt }) => {
+    const t = { ...tints.get(b), ...has };
+    const color = ownColor(t.paint || (OWN[/fc-btn fc-(\w+)/.exec(b.className)?.[1] ?? ""] ?? ""));
+    const look = `${color} ${t.art}`;
+    tints.set(b, { ...t, look });
+    if (look === t.look) return;
+    b.style.setProperty("--own", color);
+    if (t.art) b.style.setProperty("--tint", tintArt(t.art, color));
   };
   /**
    * Size the map for the layout: a small one on its side in the corner, or
@@ -2052,13 +2090,19 @@ export function createHud(controls: Controls): Hud {
   const wayLabel = el("b", "", wayChip);
   const wayDist = el("span", "", wayChip);
   let wayGoal: Goal | null = null;
+  /** Where the goal is this frame, for placeWay. */
+  let wayView: WaypointView | null = null;
   let wayAt: { x: number; y: number } | null = null;
+  /** Which side of the message it stands on (see standClear). */
+  let waySide = 0;
   let wayColor = "";
   let wayHalf = { w: 30, h: 12 };
   let wayPadKey = "";
   let wayPadAge = 0;
-  /** The thumb buttons on show, measured with wayPad. */
-  let wayBtns: DOMRect[] = [];
+  /** The layout it was last measured for: turned or resized, everything has moved. */
+  let wayBoxes: ViewBoxes | null = null;
+  /** What it keeps off: the buttons, the map, the board, the hearts and your animal, measured when any of them changes. */
+  let wayOff: Rect[] = [];
   let wayLast = 0;
 
   const stick = el("div", "fc-stick", root);
@@ -2201,7 +2245,17 @@ export function createHud(controls: Controls): Hud {
     const label = key && text.endsWith(key) ? text.slice(0, -key.length) : text;
     const art = artFor(label);
     if (art) node.style.setProperty("--art", hudArt(art));
-    node.classList.toggle("cd", countsDown(label));
+    if (art) {
+      node.style.setProperty("--plain", plainArt(art));
+      tintBtn(node, { art });
+    }
+    // Ready again: it says so once.
+    const counting = countsDown(label);
+    if (node.classList.contains("cd") && !counting) {
+      node.classList.add("ready");
+      window.setTimeout(() => node.classList.remove("ready"), 700);
+    }
+    node.classList.toggle("cd", counting);
   };
 
   const press = (node: HTMLElement, down: (y: number) => void, up: () => void, move?: (y: number) => void) => {
@@ -3090,6 +3144,49 @@ export function createHud(controls: Controls): Hud {
   /** The pieces that share the one message line, and whose turn it is (pickLine). */
   for (const n of [missileAlert, tailAlert, outCard, revBar, coachTip, hint, tick, commsBox, goalPill, tidePill, power, strykerBar, coverPill, feedBox]) n.classList.add("fc-line");
   let lineNow = "" as Line | "";
+  /** Stands the goal marker where it covers nothing. This waits until the frame's message is known, so the two never meet. */
+  const placeWay = (w: WaypointView) => {
+    const now = performance.now();
+    const dt = wayLast ? Math.min(0.1, (now - wayLast) / 1000) : 0;
+    wayLast = now;
+    // It keeps to a row under the score, never over your animal or the ground ahead: over the goal's side of it, pointing
+    // down at it, or slid toward the side it lies on, pointing that way. It stands on no button, nor on the map or the
+    // board under it, and while a message is on its row it stands beside it.
+    const v = w.view;
+    const b = boxes;
+    const about = padKey() + board.className + streakBadge.className + comboBox.className + myShip.className;
+    if (about !== wayPadKey || b !== wayBoxes || --wayPadAge <= 0) {
+      wayPadKey = about;
+      wayBoxes = b;
+      wayPadAge = 90;
+      wayOff = [...padBtns.filter((n) => !n.classList.contains("aside")), map, mapZoomBtn, ...(boardOpen ? [] : [board]), hearts, tl, streakBadge, comboBox, myShip]
+        .map((n) => n.getBoundingClientRect())
+        .filter((q) => q.width > 0)
+        .map((q) => ({ x: q.left, y: q.top, w: q.width, h: q.height }));
+      if (b) wayOff.push(middle(b.view));
+    }
+    const { w: half, h: tall } = wayHalf;
+    // Upright, messages are between the screens, out of its way.
+    const line = b && !split && lineNow !== "" ? b.line : null;
+    const under = b && (b.zones ?? b.score);
+    const top = !b || !under ? v.top + 60 : split ? under.y + under.h + 5 : b.line.y + b.line.h / 2 - tall;
+    const spot = standClear(markerBand(w.ndcX, w.ndcY, w.behind, w.turn, v, { top, half, tall }), { half, tall }, v, wayOff, line, waySide);
+    // On every screen it's been tried on it finds room. If it ever can't, it's out of sight till it does.
+    way.classList.toggle("cramped", !spot);
+    if (!spot) {
+      wayAt = null;
+      return;
+    }
+    waySide = spot.side;
+    // It glides to where it goes, and jumps where that would take it across something.
+    const k = wayAt && glides(wayAt, spot, { half, tall }, wayOff, line) ? 1 - Math.exp(-dt * 14) : 1;
+    const x = wayAt ? wayAt.x + (spot.x - wayAt.x) * k : spot.x;
+    const y = wayAt ? wayAt.y + (spot.y - wayAt.y) * k : spot.y;
+    wayAt = { x, y };
+    way.classList.toggle("near", stepsAside(w.goal, { x: x - half, y: y - tall, w: half * 2, h: tall * 2 }, quarry));
+    way.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;
+    wayArrow.style.transform = `rotate(${spot.angle.toFixed(3)}rad)`;
+  };
   /** Seconds left of showing whose land you came into, and the daily goal after it moved on. */
   let landLeft = 0;
   /** The rival flyer you're after, and for how much longer the words that would have stood on them wait (s), so they don't blink. */
@@ -3227,14 +3324,12 @@ export function createHud(controls: Controls): Hud {
     waypoint(w) {
       if (!w) {
         way.classList.remove("on");
+        wayView = null;
         wayGoal = null;
         wayAt = null;
         return;
       }
       wayGoal = w.goal;
-      const now = performance.now();
-      const dt = wayLast ? Math.min(0.1, (now - wayLast) / 1000) : 0;
-      wayLast = now;
       way.classList.add("on");
       if (w.goal.color !== wayColor) {
         wayColor = w.goal.color;
@@ -3249,35 +3344,7 @@ export function createHud(controls: Controls): Hud {
         wayDist.textContent = dist;
         if (resize) wayHalf = { w: wayChip.offsetWidth / 2, h: wayChip.offsetHeight / 2 };
       }
-      // It keeps to a band under the score and the message, never over your animal or the ground ahead: over the goal's
-      // side of it, pointing down at it, or slid toward the side it lies on, pointing that way.
-      const v = w.view;
-      if (padKey() !== wayPadKey || --wayPadAge <= 0) {
-        wayPadKey = padKey();
-        wayPadAge = 90;
-        wayBtns = split ? [] : padBtns.filter((n) => !n.classList.contains("aside")).map((n) => n.getBoundingClientRect()).filter((q) => q.width > 0);
-      }
-      const { w: hw, h: hh } = wayHalf;
-      const b = boxes;
-      const under = b && (!split && lineNow !== "" ? b.line : (b.zones ?? b.score));
-      const top = under ? under.y + under.h + 5 : v.top + 60;
-      const spot = markerBand(w.ndcX, w.ndcY, w.behind, w.turn, v, { top, half: hw, tall: hh });
-      // Never on a thumb button: it steps to the middle's side of it and points at the goal from there.
-      // Twice, as stepping off one can put it on the next.
-      for (const q of [...wayBtns, ...wayBtns]) {
-        if (spot.x + hw + 6 <= q.left || spot.x - hw - 6 >= q.right || spot.y + hh + 12 <= q.top || spot.y - hh - 6 >= q.bottom) continue;
-        spot.x = settings.leftHanded ? q.right + hw + 10 : q.left - hw - 10;
-      }
-      // A tip on the smallest phones leaves it no room over the middle: it waits for the tip to go.
-      way.classList.toggle("cramped", spot.y + hh > v.top + v.height * 0.33 && Math.abs(spot.x - v.left - v.width / 2) < v.width * 0.25 + hw);
-      // It glides to where it goes.
-      const k = wayAt ? 1 - Math.exp(-dt * 14) : 1;
-      const x = wayAt ? wayAt.x + (spot.x - wayAt.x) * k : spot.x;
-      const y = wayAt ? wayAt.y + (spot.y - wayAt.y) * k : spot.y;
-      wayAt = { x, y };
-      way.classList.toggle("near", stepsAside(w.goal, { x: x - hw, y: y - hh, w: hw * 2, h: hh * 2 }, quarry));
-      way.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;
-      wayArrow.style.transform = `rotate(${spot.angle.toFixed(3)}rad)`;
+      wayView = w;
     },
     scope(v) {
       if (!v || v.k <= 0.02) {
@@ -3963,6 +4030,7 @@ export function createHud(controls: Controls): Hud {
       pad.classList.toggle("riding", riding);
       // Knocked out, no button does anything: they come back a beat before you do, so a thumb can be waiting.
       pad.classList.toggle("off", me.out > 0.6);
+      root.classList.toggle("fc-fresh", m.time < 12);
 
       // Special ability button (Mammoth Grenade / Lion Roar / Glide Fish Escort / Axolotl Healing Flag).
       const ability = me.def.ability;
@@ -4066,14 +4134,14 @@ export function createHud(controls: Controls): Hud {
                 : roping
                   ? "<small>GET</small>CLOSER"
                   : me.pursuit
-                    ? "<small>HOLD</small>GRAPPLE"
-                    : "<small>DROP</small>SPIKES"
+                    ? "<small class=how>HOLD</small>GRAPPLE"
+                    : "<small class=how>DROP</small>SPIKES"
             : ability === "stickybomb"
             ? stuckOn
               ? "<small>STAY</small>CLOSE"
               : sticking
                 ? "<small>GET</small>CLOSER"
-                : "<small>HOLD: STICK</small>BOMB"
+                : "<small class=how>HOLD: STICK</small>BOMB"
             : ability === "grenade"
             ? `GRENADE<small class="fc-gpips">${"●".repeat(loaded)}${"○".repeat(Math.max(0, tune.grenadeVolley - loaded))}</small>`
             : ability === "roar"
@@ -4089,15 +4157,15 @@ export function createHud(controls: Controls): Hud {
                   : ability === "flares"
                     ? flaresOn
                       ? `<small>FLARES</small>${Math.ceil(me.flareT)}s`
-                      : "<small>CHAFF</small>FLARES"
+                      : "<small class=how>CHAFF</small>FLARES"
                     : ability === "shieldbash"
-                      ? `<small>HOLD</small>SHIELD<small class="fc-gpips">${"●".repeat(me.bladeHp)}${"○".repeat(Math.max(0, tune.guardHits - me.bladeHp))}</small>`
+                      ? `<small class=how>HOLD</small>SHIELD<small class="fc-gpips">${"●".repeat(me.bladeHp)}${"○".repeat(Math.max(0, tune.guardHits - me.bladeHp))}</small>`
                     : ability === "ram"
                       ? "BASH"
                     : ability === "gunswap"
-                      ? `<small>SWITCH TO</small>${me.gunMode === 1 ? "TURRET" : "SNIPER"}`
+                      ? `<small class=how>SWITCH TO</small>${me.gunMode === 1 ? "TURRET" : "SNIPER"}`
                       : ability === "launch"
-                        ? "<small>LAUNCH</small>HELI"
+                        ? "<small class=how>LAUNCH</small>HELI"
                         : ability === "laser"
                           ? showing
                             ? showing.look
@@ -4105,7 +4173,7 @@ export function createHud(controls: Controls): Hud {
                             ? me.lockTarget >= 0
                               ? "<small>LASER</small>LOCKING"
                               : "<small>LASER</small>SEEKING"
-                            : "<small>HOLD: LOCK</small>LASER"
+                            : "<small class=how>HOLD: LOCK</small>LASER"
                           : ability === "snowball"
                           ? "<small>SNOW</small>BALL"
                           : "<small>HEAL</small>FLAG";
@@ -4160,7 +4228,7 @@ export function createHud(controls: Controls): Hud {
       if (flyer) {
         if (me.def.special === "healbeam") {
           const locked = me.healTarget >= 0;
-          jumpLook = locked ? "<small>HEALING</small>HOLD" : "<small>HOLD TO</small>HEAL";
+          jumpLook = locked ? "<small>HEALING</small>HOLD" : "<small class=how>HOLD TO</small>HEAL";
           jumpBg = locked ? "#2fd48c" : "#3cbf7a";
         } else if (me.def.special === "glidedive") {
           const overWater = isWater(me.x, me.z);
@@ -4169,7 +4237,7 @@ export function createHud(controls: Controls): Hud {
             jumpLook = `<small>BOOST</small><b>${Math.ceil(me.glideDiveT)}</b>`;
             jumpBg = `conic-gradient(#2fb5b0 ${pct}deg, #2fa4e7 ${pct}deg)`;
           } else {
-            jumpLook = "<small>WATER</small>DIVE";
+            jumpLook = "<small class=how>WATER</small>DIVE";
             jumpBg = overWater ? "#2fb5b0" : "#8fa3b8";
           }
         } else if (me.def.special === "jetmissile") {
@@ -4186,7 +4254,7 @@ export function createHud(controls: Controls): Hud {
             jumpLook = me.lockTarget >= 0 ? "<small>HOLD</small>LOCKING" : "<small>FIND A</small>TARGET";
             jumpBg = "#ff9f1c";
           } else {
-            jumpLook = "<small>HOLD: LOCK</small>MISSILE";
+            jumpLook = "<small class=how>HOLD: LOCK</small>MISSILE";
             jumpBg = "#e8455b";
           }
         } else if (me.def.special === "groundmissile") {
@@ -4201,7 +4269,7 @@ export function createHud(controls: Controls): Hud {
           // The Shark Carrier's aircraft: held, home to the ship. Not with a flag in tow.
           const towing = me.carrying >= 0;
           const held = Math.round(Math.min(1, me.recallT / FLEET.recallTime) * 36) * 10;
-          jumpLook = towing ? "<small>BANK THE</small>FLAG" : "<small>HOLD FOR</small>SHIP";
+          jumpLook = towing ? "<small>BANK THE</small>FLAG" : "<small class=how>HOLD FOR</small>SHIP";
           jumpBg = towing ? "#8fa3b8" : held > 0 ? `conic-gradient(#7ee36b ${held}deg, #3f6fb0 ${held}deg)` : "#3f6fb0";
         } else if (me.def.special === "rain") {
           // The Stealth Eagle's line of bombs: ready, how many are still aboard, or how long till the bay is full.
@@ -4212,7 +4280,7 @@ export function createHud(controls: Controls): Hud {
             jumpLook = `<small>BOMBS</small>${STEALTH.rainBombs - gone} LEFT`;
             jumpBg = "#ff7a1a";
           } else {
-            jumpLook = left > 0 ? `<small>RAIN</small><b>${Math.ceil(left)}</b>` : (showing?.look ?? "<small>BRING THE</small>RAIN");
+            jumpLook = left > 0 ? `<small>RAIN</small><b>${Math.ceil(left)}</b>` : (showing?.look ?? "<small class=how>BRING THE</small>RAIN");
             jumpBg = left > 0 ? `conic-gradient(#e0601a ${loaded}deg, #8fa3b8 ${loaded}deg)` : (showing?.fill("#e0601a") ?? "#e0601a");
           }
         } else if (me.def.special === "nuke") {
@@ -4252,7 +4320,7 @@ export function createHud(controls: Controls): Hud {
             thrLook = me.lockTarget >= 0 ? "<small>HOLD</small>LOCKING" : "<small>FIND A</small>TARGET";
             thrBg = "#f59e0b";
           } else {
-            thrLook = "<small>HOLD: LOCK</small>NET";
+            thrLook = "<small class=how>HOLD: LOCK</small>NET";
             thrBg = "#1ea896";
           }
         } else if (me.def.weapon === "belly" && me.gunMode === 1) {
@@ -4306,7 +4374,7 @@ export function createHud(controls: Controls): Hud {
         thrBg = left > 0 ? `conic-gradient(#c2452f ${loaded}deg, #8fa3b8 ${loaded}deg)` : aiming ? "#ff4f5e" : "#c2452f";
         if (biting) [thrLook, thrBg] = ["<small class=how>TAP</small>BITE", "#ffb01f"];
         const wait = Math.round((1 - Math.min(1, Math.max(0, me.specialCd) / FLEET.launchGap)) * 36) * 10;
-        jumpLook = "<small>LAUNCH</small>JETS";
+        jumpLook = "<small class=how>LAUNCH</small>JETS";
         jumpBg = wait < 360 ? `conic-gradient(#3f6fb0 ${wait}deg, #8fa3b8 ${wait}deg)` : "#3f6fb0";
       } else if (me.def.id === "mammoth") {
         const left = Math.max(0, me.throwCd);
@@ -4320,7 +4388,7 @@ export function createHud(controls: Controls): Hud {
       } else if (isPatrol(me)) {
         // The patrol truck's: the guns in its sides, or the cruise, on and off.
         const gap = Math.round((1 - Math.min(1, Math.max(0, me.throwCd) / COP.gunGap)) * 12) * 30;
-        thrLook = me.pursuit ? "<small>TAP: SIDE</small>GUNS" : me.cruiseOn ? "<small>CRUISE</small>ON" : "<small>TAP TO</small>CRUISE";
+        thrLook = me.pursuit ? "<small class=how>TAP: SIDE</small>GUNS" : me.cruiseOn ? "<small>CRUISE</small>ON" : "<small class=how>TAP TO</small>CRUISE";
         thrBg = me.pursuit ? (gap < 360 ? `conic-gradient(#d83a4a ${gap}deg, #8fa3b8 ${gap}deg)` : "#d83a4a") : me.cruiseOn ? "#2fb7d6" : "#3a6fd0";
       } else if (isSled(me)) {
         // The snowmobile's guns, running hot; and with them away, how long till the penguin tucks down.
@@ -4346,7 +4414,7 @@ export function createHud(controls: Controls): Hud {
         const left = Math.max(0, me.throwCd);
         const loaded = Math.round((1 - Math.min(1, left / tune.sniperReload)) * 36) * 10;
         const aiming = me.scopeT > 0 || me.snipeQueued;
-        thrLook = left > 0 ? `<small>RELOAD</small><b>${Math.ceil(left)}</b>` : aiming ? "<small>LET GO</small>FIRE" : "<small>HOLD: AIM</small>SNIPE";
+        thrLook = left > 0 ? `<small>RELOAD</small><b>${Math.ceil(left)}</b>` : aiming ? "<small>LET GO</small>FIRE" : "<small class=how>HOLD: AIM</small>SNIPE";
         thrBg = left > 0 ? `conic-gradient(#5d7f3e ${loaded}deg, #8fa3b8 ${loaded}deg)` : aiming ? "#e8455b" : "#5d7f3e";
       } else if (me.def.id === "lion") {
         thrLook = "SHOTGUN";
@@ -4505,6 +4573,7 @@ export function createHud(controls: Controls): Hud {
       if (lineNow === "tide") tideLeft -= dt;
       if (root.dataset.line !== lineNow) root.dataset.line = lineNow;
       placeView(isConquest, me.maxHp, me.def, me.carrying >= 0);
+      if (wayView) placeWay(wayView);
       pad.classList.toggle("medic", me.medic);
       pad.classList.toggle("air", flyer);
       pad.classList.toggle("rig", rig);

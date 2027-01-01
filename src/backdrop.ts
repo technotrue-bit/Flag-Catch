@@ -22,8 +22,8 @@
  * Pure apart from the material, so the tests can check the layouts in node.
  */
 import * as THREE from "three";
-import { ATMO3, SUN_DIR } from "./atmos";
-import type { Daytime } from "./daytime";
+import { airHue, SUN_DIR } from "./atmos";
+import { type Daytime, mixHex } from "./daytime";
 import { BEND } from "./globe";
 import type { HolidayTheme } from "./holiday";
 import { mulberry32 } from "./rng";
@@ -42,10 +42,18 @@ export function horizonDip(h: number): number {
 /** Glows: off, a night light, one that twinkles, a blinking beacon, or one that glows always (lava). */
 export const GLOW = { none: 0, light: 1, twinkle: 2, beacon: 3, always: 4 } as const;
 
-type Rgb = THREE.Color;
+/** A color, and how much of it is sunlight (0 to 1): that much keeps its own warmth through the air (see farLight). */
+type Rgb = THREE.Color & { sun?: number };
 const hex = (h: string): Rgb => new THREE.Color(h);
-const mul = (c: Rgb, k: number): Rgb => c.clone().multiplyScalar(k);
-const mix = (a: Rgb, b: Rgb, k: number): Rgb => a.clone().lerp(b, k);
+const sunny = (c: Rgb, sun: number): Rgb => Object.assign(c, { sun });
+const mul = (c: Rgb, k: number): Rgb => sunny(c.clone().multiplyScalar(k), c.sun ?? 0);
+const mix = (a: Rgb, b: Rgb, k: number): Rgb => sunny(a.clone().lerp(b, k), (a.sun ?? 0) * (1 - k) + (b.sun ?? 0) * k);
+const brightness = (c: Rgb): number => c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722;
+const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
+const smooth = (a: number, b: number, v: number): number => {
+  const k = clamp01((v - a) / (b - a));
+  return k * k * (3 - 2 * k);
+};
 
 /** Screen right, seen looking along bearing `az` (x = sin az, z = cos az). */
 const SUN_XZ = new THREE.Vector2(SUN_DIR.x, SUN_DIR.z).normalize();
@@ -56,6 +64,110 @@ function sunRight(az: number): number {
 /** How much looking along `az` looks into the sun (1: the shape is backlit). */
 function sunAhead(az: number): number {
   return Math.sin(az) * SUN_XZ.x + Math.cos(az) * SUN_XZ.y;
+}
+
+/**
+ * How much of the sun falls on a slope of a shape at bearing `az` (0 to 1). `yaw` is the way it faces, in radians to
+ * screen right of straight at you, and `steep` how steeply it stands (0 level, 1 a wall).
+ */
+export function sunOn(az: number, yaw: number, steep: number): number {
+  const level = Math.sqrt(1 - SUN_DIR.y * SUN_DIR.y);
+  // Looking toward the sun, its light still wraps some way round onto the slopes you see: that side of the world would be
+  // one dark cut-out otherwise.
+  const facing = Math.cos(yaw) * sunAhead(az) * (Math.cos(yaw) > 0 && sunAhead(az) > 0 ? 0.5 : 1);
+  const toward = (Math.sin(yaw) * sunRight(az) - facing) * level * steep + SUN_DIR.y * Math.sqrt(1 - steep * steep);
+  return smooth(0.26, 0.9, toward);
+}
+
+/** Paints a color as it looks with this much sun on it (0 to 1). */
+export type FarLight = (c: Rgb, sun: number) => Rgb;
+
+const WHITE: Rgb = hex("#ffffff");
+/** A color's hue alone, at even brightness. */
+const hueOf = (c: string): Rgb => mul(hex(c), 1 / Math.max(1e-4, brightness(hex(c))));
+
+/** How much cloud is between the sun and the far world: 1 in rain and storms, half in a volcano's smoke, 0 under a clear sky. */
+export function cloudOver(world: WorldDef, rain: number): number {
+  return rain > 0 || world.storm || world.visualStorm ? 1 : world.liquid === "lava" ? 0.5 : 0;
+}
+
+/**
+ * Each hour's light on the far world: how much of the sun's own color it has, how brightly it paints a slope in the sun and
+ * one out of it, how bright the haze is next to the sky low down, and how much brighter it is in front of a sunny slope.
+ */
+const HOUR: Record<Daytime, { gold: number; sun: number; shade: number; haze: number; lit: number }> = {
+  morning: { gold: 0.75, sun: 1.35, shade: 0.56, haze: 0.66, lit: 1.45 },
+  day: { gold: 0.66, sun: 1.35, shade: 0.56, haze: 0.66, lit: 1.35 },
+  sunset: { gold: 0.8, sun: 1.4, shade: 0.62, haze: 0.85, lit: 1.4 },
+  night: { gold: 0.3, sun: 1.4, shade: 0.7, haze: 0.92, lit: 1.4 },
+};
+
+/** The hour's sunlight at even brightness: gold by day, silver under the moon, and hardly either under cloud. */
+function farGold(P: WorldPalette, time: Daytime, cloud: number): Rgb {
+  const gold = mix(WHITE, hueOf(P.sun), HOUR[time].gold * (time === "night" ? 1 : 1 - 0.75 * cloud));
+  // A shade nearer yellow: seen through blue air, a redder gold turns pink.
+  gold.g *= 1.05;
+  return gold;
+}
+
+/**
+ * The hour's light on the far mountains. A slope in the sun is warm: it takes the sun's own color, and rock that is
+ * painted blue for the distance shows what it's made of. Out of the sun it's deep and keeps its blue, which the air
+ * deepens further (see the shader). Under cloud there is less between the two.
+ */
+export function farLight(P: WorldPalette, time: Daytime, cloud: number): FarLight {
+  const gold = farGold(P, time, cloud);
+  const rock = hueOf(P.rock);
+  const high = HOUR[time].sun * (1 - 0.25 * cloud);
+  const low = HOUR[time].shade * (1 + 0.25 * cloud);
+  return (c, sun) => {
+    const blue = clamp01(((c.b - c.r) / Math.max(1e-4, c.b)) * 1.3) * (1 - 0.8 * cloud);
+    // Grass and jungle are quieter: in full sun and gold they go lime, and shine at night.
+    const green = clamp01(((c.g - Math.max(c.r, c.b)) / Math.max(1e-4, c.g)) * 1.5);
+    const calm = 1 - 0.22 * green;
+    const lit = mul(mix(c, mul(rock, brightness(c)), 0.9 * blue), high * calm * (1 + 0.6 * blue)).multiply(mix(gold, WHITE, 0.25 * green)) as Rgb;
+    // Past white it pales, as snow does, instead of turning yellow.
+    const over = Math.max(lit.r, lit.g, lit.b) - 1;
+    if (over > 0) lit.multiplyScalar(1 / (1 + over)).lerp(WHITE, Math.min(0.75, 1.1 * over));
+    return sunny(mix(mul(c, low * calm), lit, sun), sun * (0.95 - 0.34 * green));
+  };
+}
+
+/** The air between you and the far mountains. */
+export interface FarAir {
+  /** The hue everything far off turns, at even brightness. */
+  hue: THREE.Color;
+  /** The haze itself, which the ranges fade into, in front of a slope in the shade. */
+  shade: THREE.Color;
+  /** And in front of a sunny one, where the air is lit too: far peaks stay gold instead of greying. */
+  lit: THREE.Color;
+}
+
+/** The air over the far world at this hour, with this much cloud (see cloudOver). */
+export function farAir(P: WorldPalette, time: Daytime, cloud: number): FarAir {
+  // Its hue lies between the haze along the horizon and the sky overhead (see airHue); at sunset nearer overhead, for
+  // violet shade under gold light instead of pink all over.
+  const air = airHue(mixHex(P.fog, P.skyTop, time === "sunset" ? 0.58 : 0.5)).lerp(WHITE, 0.45 * cloud);
+  const hue = air.clone().multiply(air).lerp(air, 0.4);
+  // The haze is the sky's own blue as it is behind the peaks, not the pale horizon's: deeper than a bright sky, and paler
+  // than a dark one (by night, in heavy rain, over lava). Most animals are dark, and need it pale behind them there.
+  const sky = hex(P.skyHorizon);
+  const k = brightness(sky);
+  const shade = sky.clone().lerp(hue.clone().multiplyScalar(k * HOUR[time].haze * (time === "night" ? 1 : 1 + 0.2 * cloud) * (1.8 - 0.8 * smooth(0.2, 0.6, k))), 0.88);
+  const gold = farGold(P, time, cloud);
+  // (Moonlight and cloudy light leave the haze its own color; sunlight makes it gold.)
+  const own = time === "night" ? 0.8 : 0.3 + 0.6 * cloud;
+  const lit = mul(gold, brightness(shade)).lerp(gold.clone().multiply(shade), own).multiplyScalar(HOUR[time].lit);
+  return { hue, shade, lit };
+}
+
+/** What the sea turns toward its far edge: deeper than the haze that stands on it, so there's a horizon to see. */
+export function farSea(P: WorldPalette): string {
+  const c = hex(mixHex(P.waterDeep, P.skyTop, 0.45));
+  // A fuller blue, not only a darker one, or it's dull.
+  const full = c.clone().multiply(c);
+  full.multiplyScalar(brightness(c) / Math.max(1e-4, brightness(full)));
+  return `#${mul(mix(c, full, 0.4), 0.58).getHexString()}`;
 }
 
 interface Chunk {
@@ -91,6 +203,13 @@ export class Painter {
   private px = 0;
   private py = 0;
   private spin = 0;
+  /** The hour's light (see farLight), which mountains, hills and islands are painted in. */
+  light: FarLight = (c, sun) => sunny(mul(c, 0.6 + 0.8 * sun), 0);
+
+  /** `c` on a slope of this shape that faces `yaw` and stands this `steep` (see sunOn). */
+  lit(c: Rgb, yaw: number, steep: number): Rgb {
+    return this.light(c, sunOn(this.az, yaw, steep));
+  }
 
   /**
    * Start a shape at bearing `azDeg`. `dist` > 0 places it that many meters
@@ -161,9 +280,11 @@ export class Painter {
 
   v(x: number, e: number, c: Rgb, bob = this.bob): void {
     const k = this.cur;
-    k.pos.push(x * DEG, e * DEG, 0);
+    // (Flat, so the third number is free: how much of its color is sunlight.)
+    k.pos.push(x * DEG, e * DEG, c.sun ?? 0);
     const low = this.mist > 0 ? this.mist * (1 - Math.min(1, Math.max(0, e / this.mistTop))) ** 1.5 : 0;
-    k.anc.push(this.az, this.dist, this.drift, Math.min(1, this.haze + low));
+    // (Sunlight carries through the air better than shade does.)
+    k.anc.push(this.az, this.dist, this.drift, Math.min(1, this.haze * (1 - 0.15 * (c.sun ?? 0)) + low));
     k.col.push(c.r, c.g, c.b);
     k.fx.push(this.glow, bob * DEG, this.phase, this.rise);
     k.piv.push(this.px, this.py, this.spin, this.riseH);
@@ -253,16 +374,32 @@ export interface RangeSpec {
   key?: number;
 }
 
+/** One peak of a range: its top, the foot of the ridge down its front, the saddles to either side, and the way its two faces look (see sunOn). */
+interface Ridge {
+  px: number;
+  pe: number;
+  qx: number;
+  qe: number;
+  lx: number;
+  le: number;
+  rx: number;
+  re: number;
+  left: number;
+  right: number;
+}
+
 /** A mountain range: rugged rocky peaks, each with a sunlit face and a shaded one split along a slanting ridge, gullies, snow that follows the rock, mesas banded in layers, forest along hills, and mist in the valleys. */
 export function range(p: Painter, rng: Rng, spec: RangeSpec): void {
   // Themes give heights and haze for a far range; drawn taller and clearer than that reads.
   const r = { ...spec, low: spec.low * 1.45, high: spec.high * 1.45 };
-  p.shape(r.az, r.dist, r.haze * 0.6, r.key ?? (r.dist || 1e6));
+  p.shape(r.az, r.dist, r.haze * 0.5, r.key ?? (r.dist || 1e6));
   p.misty(r.mist ?? 0.3, r.high * 0.5);
   const base = -0.8;
   const half = r.width / 2;
   // The big shapes: peaks and saddles (or buttes), left to right, starting and ending under the waterline.
   const raw: Array<[number, number]> = [[-half, base]];
+  /** Where each butte's two walls meet, and which way it's turned. */
+  const buttes: Array<{ at: number; turn: number }> = [];
   let x = -half + span(rng, 0.5, 2);
   while (x < half - 1.5) {
     // Taller toward the middle.
@@ -272,6 +409,7 @@ export function range(p: Painter, rng: Rng, spec: RangeSpec): void {
     if (r.mesa) {
       // A flat topped butte, then a stretch of low ground before the next.
       const w = Math.min(half - x, span(rng, 3, 8));
+      buttes.push({ at: x + w * (buttes.length % 2 ? 0.38 : 0.6), turn: buttes.length % 2 ? 0.45 : -0.45 });
       raw.push([x, h * 0.12], [x + w * 0.14, h * span(rng, 0.92, 1)], [x + w * 0.5, h], [x + w * 0.86, h * span(rng, 0.9, 1)], [x + w, h * 0.14]);
       const gap = span(rng, 1, 6);
       raw.push([x + w + gap * 0.5, span(rng, 0.2, 0.7)]);
@@ -292,16 +430,19 @@ export function range(p: Painter, rng: Rng, spec: RangeSpec): void {
     const n = raw.length - 1;
     raw[n][0] = Math.max(raw[n][0], raw[n - 1][0] + Math.max(1, raw[n - 1][1] * 1.1));
   }
-  // Each peak's two faces meet along a ridge slanting down its front to a point low on the slope.
-  const ridges: Array<{ px: number; pe: number; qx: number; qe: number }> = [];
+  // Each peak's two faces meet along a ridge slanting down its front to a point low on the slope. The way it slants turns
+  // the mountain: the face it leaves wider looks more toward you, so the two differ even with the sun right behind you.
+  const ridges: Ridge[] = [];
   if (!r.mesa && !r.soft) {
     for (let i = 1; i + 1 < raw.length; i++) {
       const [px, pe] = raw[i];
       const [lx, le] = raw[i - 1];
       const [rx, re] = raw[i + 1];
       if (pe < le || pe < re) continue;
-      const qx = Math.min(rx - 0.2, Math.max(lx + 0.2, px + (rx - lx) * span(rng, -0.14, 0.2)));
-      ridges.push({ px, pe, qx, qe: Math.max(0, Math.min(le, re) * span(rng, 0.1, 0.5)) });
+      const slant = span(rng, -0.17, 0.17);
+      const qx = Math.min(rx - 0.2, Math.max(lx + 0.2, px + (rx - lx) * (slant + Math.sign(slant) * 0.1)));
+      const turn = ((qx - px) / (rx - lx)) * 2.2;
+      ridges.push({ px, pe, qx, qe: Math.max(0, Math.min(le, re) * span(rng, 0.1, 0.5)), lx, le, rx, re, left: turn - 1.1, right: turn + 1.1 });
     }
   }
   // Rough it up: every edge broken again and again, nudged up or down a little less each time.
@@ -332,65 +473,110 @@ export function range(p: Painter, rng: Rng, spec: RangeSpec): void {
     }
   }
   const foot = r.foot ?? mul(r.color, 0.8);
-  const lit = p.side(-1);
-  const dim = p.side(1);
-  /** The face color at height e, darker toward the foot. */
-  const shade = (k: number, e: number) => {
-    const up = Math.min(1, Math.max(0, e) / r.high);
-    // Light and shade tell apart most near the top; low down both faces sink into the same mist.
-    const kk = 1 + (k - 1) * Math.min(1, 0.3 + up * 1.4);
-    return mix(mul(foot, kk), mul(r.color, kk), up);
+  const az = r.az * DEG;
+  /** The rock at height e with this much sun on it, darker toward the foot. */
+  const rock = (sun: number, e: number): Rgb => {
+    const up = clamp01(e / r.high);
+    // The sun's side is clearest near the top; low down both sink into the same cool mist.
+    return p.light(mix(foot, r.color, up), sun * Math.min(1, 0.25 + up * 1.7));
   };
-  /** Which peak's ridge a column belongs to, and where along it the faces part (or null: all one face). */
-  const ridgeFor = (xm: number) => {
-    let best = null as (typeof ridges)[number] | null;
+  /** The skyline's height at x. */
+  const skyAt = (x: number): number => {
+    for (let i = 1; i < pts.length; i++) if (x <= pts[i][0]) return pts[i - 1][1] + ((pts[i][1] - pts[i - 1][1]) * (x - pts[i - 1][0])) / Math.max(1e-6, pts[i][0] - pts[i - 1][0]);
+    return base;
+  };
+  /** How much sun a rounded hill takes at x: by its broad shape, not by every bump along its top. */
+  const broad = (x: number): number => {
+    const rise = (skyAt(x + 1.6) - skyAt(x - 1.6)) / 3.2;
+    return sunOn(az, -Math.atan(rise * 2.6), 0.4 + 0.35 * Math.min(1, Math.abs(rise) * 1.6));
+  };
+  /** How much sun falls at x on a butte: its walls look left and right of where it's parted. */
+  const wall = (x: number): number => {
+    const b = buttes.reduce((m, n) => (Math.abs(n.at - x) < Math.abs(m.at - x) ? n : m), buttes[0]);
+    return b ? sunOn(az, b.turn + (x < b.at ? -0.95 : 0.95), 0.92) : 0.4;
+  };
+  /** The peak a column belongs to. */
+  const ridgeFor = (xm: number): Ridge | null => {
+    let best = null as Ridge | null;
     for (const g of ridges) if (!best || Math.abs(g.px - xm) < Math.abs(best.px - xm)) best = g;
     return best;
   };
-  const column = (x0: number, t0: number, x1: number, t1: number, lo0: number, lo1: number, k: number, jitter: number) => {
-    const c0 = mul(shade(k, t0), jitter);
-    const c1 = mul(shade(k, t1), jitter);
-    const f0 = mul(shade(k, lo0), jitter);
-    const f1 = mul(shade(k, lo1), jitter);
-    p.tri(x0, lo0, x1, lo1, x1, t1, f0, f1, c1);
-    p.tri(x0, lo0, x1, t1, x0, t0, f0, c1, c0);
+  const strip = (x0: number, t0: number, x1: number, t1: number, lo0: number, lo1: number, sun0: number, sun1: number) => {
+    const c1 = rock(sun1, t1);
+    const f0 = rock(sun0, lo0);
+    p.tri(x0, lo0, x1, lo1, x1, t1, f0, rock(sun1, lo1), c1);
+    p.tri(x0, lo0, x1, t1, x0, t0, f0, c1, rock(sun0, t0));
+  };
+  const column = (x0: number, t0: number, x1: number, t1: number, lo0: number, lo1: number, sun0: number, sun1 = sun0) => {
+    // In two parts where it stands tall, so the mist stays down at the mountain's feet instead of washing up to its top.
+    const clear = r.high * 0.26;
+    const m0 = Math.min(t0, Math.max(lo0, clear));
+    const m1 = Math.min(t1, Math.max(lo1, clear));
+    const tall = !r.soft && Math.max(t0 - m0, t1 - m1) > 0.2;
+    if (tall) strip(x0, t0, x1, t1, m0, m1, sun0, sun1);
+    if (!tall || Math.max(m0 - lo0, m1 - lo1) > 0.01) strip(x0, tall ? m0 : t0, x1, tall ? m1 : t1, lo0, lo1, sun0, sun1);
   };
   for (let i = 0; i + 1 < pts.length; i++) {
     const [x0, e0] = pts[i];
     const [x1, e1] = pts[i + 1];
     const xm = (x0 + x1) / 2;
-    const jitter = 1;
     const g = ridgeFor(xm);
     if (!g) {
-      // Hills and mesas: lit by which way each bit of slope faces.
-      column(x0, e0, x1, e1, base, base, p.side(e1 > e0 ? -1 : e1 < e0 ? 1 : 0), jitter);
+      if (r.mesa) column(x0, e0, x1, e1, base, base, wall(xm));
+      else column(x0, e0, x1, e1, base, base, broad(x0), broad(x1));
       continue;
     }
+    const left = sunOn(az, g.left, 0.72);
+    const right = sunOn(az, g.right, 0.72);
     const lo = Math.min(g.px, g.qx);
     const hi = Math.max(g.px, g.qx);
     if (xm <= lo || xm >= hi) {
-      column(x0, e0, x1, e1, base, base, xm < g.px ? lit : dim, jitter);
+      column(x0, e0, x1, e1, base, base, xm < g.px ? left : right);
       continue;
     }
     // Under the slanting ridge: one face above it, the other below.
     const rAt = (xx: number) => g.pe + ((g.qe - g.pe) * (xx - g.px)) / (g.qx - g.px);
     const s0 = Math.min(e0, Math.max(base, rAt(x0)));
     const s1 = Math.min(e1, Math.max(base, rAt(x1)));
-    const upper = g.qx > g.px ? dim : lit;
-    column(x0, s0, x1, s1, base, base, g.qx > g.px ? lit : dim, jitter);
-    column(x0, e0, x1, e1, s0, s1, upper, jitter);
+    column(x0, s0, x1, s1, base, base, g.qx > g.px ? left : right);
+    column(x0, e0, x1, e1, s0, s1, g.qx > g.px ? right : left);
+  }
+  // Buttresses hang off each ridge, down the face to either side: they turn more toward you than the face does, and catch
+  // the light differently.
+  const own = mulberry32(Math.round(r.az * 977 + r.haze * 1e4 + r.dist) >>> 0);
+  for (const g of ridges) {
+    if (g.pe < r.high * 0.3) continue;
+    for (const s of [-1, 1] as const) {
+      const wide = s < 0 ? g.px - g.lx : g.rx - g.px;
+      if (wide < 0.9) continue;
+      // As steep as the skyline falls on that side, and never lying flat.
+      const fall = Math.max(0.9, (g.pe - (s < 0 ? g.le : g.re)) / wide);
+      const face = sunOn(az, s < 0 ? g.left : g.right, 0.72);
+      const near = (sunOn(az, (s < 0 ? g.left : g.right) * 0.15, 0.66) + 1.4 * face) / 2.4;
+      const n = wide > 2.5 ? 2 : 1;
+      for (let i = 0; i < n; i++) {
+        const t0 = ((i + span(own, 0.1, 0.35)) / n) * 0.85;
+        const t1 = t0 + (span(own, 0.5, 0.65) / n) * 0.85;
+        const a0 = g.pe + (g.qe - g.pe) * t0;
+        const x1 = g.px + (g.qx - g.px) * t1;
+        const a1 = g.pe + (g.qe - g.pe) * t1;
+        const run = Math.min(wide * 0.7, (a1 / fall) * 0.7) * span(own, 0.55, 1);
+        const bx = x1 + s * run;
+        const be = Math.max(0, Math.min(skyAt(bx) * 0.8, a1 - run * fall * span(own, 0.95, 1.35)));
+        p.tri(g.px + (g.qx - g.px) * t0, a0, x1, a1, bx, be, rock(near, a0), rock(near, a1), rock((near + 2 * face) / 3, be));
+      }
+    }
   }
   if (!r.mesa && !r.soft) {
-    // Gullies: dark cracks running down from the notches in the skyline.
+    // Gullies: cracks running down from the notches in the skyline, out of the sun.
     for (let i = 1; i + 1 < pts.length; i++) {
       const [gx, ge] = pts[i];
       if (ge < r.high * 0.35 || ge > pts[i - 1][1] || ge > pts[i + 1][1] || rng() < 0.35) continue;
-      const g = ridgeFor(gx);
-      const k = (g && gx > g.px ? dim : lit) * 0.8;
       const lx = gx + span(rng, -0.4, 0.4) * ge * 0.3;
       const le = ge * span(rng, 0.35, 0.6);
       const w = Math.min(0.35, ge * 0.04);
-      p.tri(gx - w, ge - 0.05, gx + w, ge - 0.05, lx, le, mul(shade(1, ge), k), mul(shade(1, ge), k), mul(shade(1, le), k));
+      const c = mul(rock(0.1, ge), 0.92);
+      p.tri(gx - w, ge - 0.05, gx + w, ge - 0.05, lx, le, c, c, mul(rock(0.1, le), 0.92));
     }
   }
   if (r.mesa) {
@@ -402,8 +588,7 @@ export function range(p: Painter, rng: Rng, spec: RangeSpec): void {
         const be = r.high * b * 0.7;
         const bw = r.high * 0.045;
         if (e0 < be + bw * 1.5 || e1 < be + bw * 1.5) continue;
-        const c = mul(shade(p.side(e1 > e0 ? -1 : 1), be), 0.84);
-        p.rect(x0, be, x1, be + bw, c);
+        p.rect(x0, be, x1, be + bw, mul(rock(wall((x0 + x1) / 2), be), 0.84));
       }
     }
   }
@@ -420,8 +605,7 @@ export function range(p: Painter, rng: Rng, spec: RangeSpec): void {
       const b0 = Math.min(e0, Math.max(lineAt[i], e0 - depth[i]));
       const b1 = Math.min(e1, Math.max(lineAt[i + 1], e1 - depth[i + 1]));
       const g = ridgeFor((x0 + x1) / 2);
-      const k = g ? ((x0 + x1) / 2 < g.px ? lit : dim) : p.side(e1 > e0 ? -1 : 1);
-      const c = mul(r.snow, k);
+      const c = p.light(r.snow, g ? sunOn(az, (x0 + x1) / 2 < g.px ? g.left : g.right, 0.72) : broad((x0 + x1) / 2));
       p.tri(x0, b0, x1, b1, x1, e1 + 0.02, c);
       p.tri(x0, b0, x1, e1 + 0.02, x0, e0 + 0.02, c);
     }
@@ -439,7 +623,7 @@ export function range(p: Painter, rng: Rng, spec: RangeSpec): void {
         const tx = x0 + (x1 - x0) * t;
         const te = e0 + (e1 - e0) * t;
         if (te < 0.4) continue;
-        const c = mul(r.forest[Math.floor(rng() * r.forest.length)], p.side(e1 > e0 ? -1 : 1) * span(rng, 0.9, 1.05));
+        const c = mul(p.light(r.forest[Math.floor(rng() * r.forest.length)], broad(tx)), span(rng, 0.9, 1.05));
         const s = span(rng, 0.3, 0.5);
         if (kind === "pine") p.tri(tx - s * 0.45, te - s * 0.4, tx + s * 0.45, te - s * 0.4, tx, te + s * 0.9, c);
         else p.disc(tx, te, s * 0.75, s * 0.6, mul(c, 1.08), mul(c, 0.9), 6, te - s * 0.5);
@@ -526,16 +710,16 @@ export function island(p: Painter, rng: Rng, s: IslandSpec): (x: number) => numb
   const top = (x: number) => islandTop(s.form, x / half, bumps) * s.height;
   const n = Math.max(6, Math.round(s.width / 0.7));
   const sandTop = s.sand ? Math.min(0.32, s.height * 0.2) : 0;
-  const lit = mul(s.ground, p.side(-1));
-  const dark = mul(s.ground, p.side(1));
+  // Rounded, so it turns from one side's light to the other's across it, and turned a little so it does with the sun behind you.
+  const turn = bumps[0] < 0 ? -0.5 : 0.5;
+  const round = (i: number) => p.lit(s.ground, (i / n - 0.5) * 2.8 + turn, 0.72);
   for (let i = 0; i < n; i++) {
     const x0 = -half + (i / n) * s.width;
     const x1 = -half + ((i + 1) / n) * s.width;
     const e0 = top(x0) + sandTop;
     const e1 = top(x1) + sandTop;
-    // Lighter on the sunward half, as if lit from that side.
-    const c0 = mix(lit, dark, i / n);
-    const c1 = mix(lit, dark, (i + 1) / n);
+    const c0 = round(i);
+    const c1 = round(i + 1);
     const base = sandTop * 0.6;
     p.tri(x0, base, x1, base, x1, e1, c0, c1, mul(c1, 1.07));
     p.tri(x0, base, x1, e1, x0, e0, c0, mul(c1, 1.07), mul(c0, 1.07));
@@ -1099,8 +1283,8 @@ function volcano(p: Painter, k: Kit, az: number, dist: number, haze: number, w: 
   const side = (u: number) => h * (1 - u) ** 1.7;
   const steps = 6;
   for (const dir of [-1, 1]) {
-    const c = mul(rock, p.side(dir));
-    const f = mul(foot, p.side(dir));
+    const c = p.lit(rock, dir * 1.05, 0.68);
+    const f = p.lit(foot, dir * 1.05, 0.68);
     for (let i = 0; i < steps; i++) {
       const u0 = i / steps;
       const u1 = (i + 1) / steps;
@@ -1218,7 +1402,7 @@ const THEMES: Record<WorldId, Theme> = {
   frost(p, k) {
     const snow = hex("#f6fbff");
     ranges(p, k, 4, { low: 5, high: 9, color: far(hex("#7f9cc0"), k.P, 0.2), foot: far(hex("#5f7fa4"), k.P, 0.2), snowline: 0.45, snow }, 0, 0.4);
-    ranges(p, k, 5, { low: 2.5, high: 4.5, color: hex("#8fb0cf"), foot: hex("#6f90b0"), snowline: 0.3, snow }, k.far, 0.25, 30);
+    ranges(p, k, 5, { low: 2.5, high: 4.5, color: hex("#8fb0cf"), foot: hex("#6f90b0"), snowline: 0.3, snow }, k.far, 0.12, 30);
     const bergs = k.n(12);
     for (let i = 0; i < bergs; i++) iceberg(p, k.rng, k.rng() * 360, k.rng() < 0.5 ? k.near : k.mid, k.rng() < 0.5 ? 0.06 : 0.2, span(k.rng, 2.5, 7), span(k.rng, 0.9, 2.6));
     boats(p, k, 3, ["icebreaker", "fishing"]);
@@ -1242,7 +1426,7 @@ const THEMES: Record<WorldId, Theme> = {
   // Dark jagged spires under storm clouds; lightning lights them up.
   storm(p, k) {
     ranges(p, k, 5, { low: 5, high: 10, color: far(hex("#4a5266"), k.P, 0.2), foot: hex("#353b4a") }, 0, 0.35);
-    ranges(p, k, 4, { low: 2, high: 4, color: hex("#424a5c"), foot: hex("#2e3340") }, k.far, 0.2, 45);
+    ranges(p, k, 4, { low: 2, high: 4, color: hex("#424a5c"), foot: hex("#2e3340") }, k.far, 0.12, 45);
     const isl = islands(p, k, 6, ["peak", "peak", "cliff"], "dead", { ground: hex("#4a5163"), sand: null, haze: 0.12 });
     const c = isl[2];
     c.place();
@@ -1366,10 +1550,11 @@ export function paintBackdrop(input: BackdropInput, painter = new Painter()): Pa
     n: (full) => Math.max(1, Math.round(full * busy)),
     bearing: (around, spread) => around + (rng() * 2 - 1) * spread,
   };
+  painter.light = farLight(P, time, cloudOver(world, rain));
   // Faint, tall ranges far behind everything, for depth: the world goes on.
   if (level !== "low") {
     const ghost = world.id === "lava" ? hex("#3a2a36") : mix(hex(P.skyTop), hex(P.rock), 0.35);
-    ranges(painter, kit, 5, { low: 6, high: 10, color: ghost, foot: ghost, mist: 0.25, snowline: christmas || snowy ? 0.55 : 1, snow: mix(hex("#ffffff"), hex(P.skyTop), 0.3) }, kit.beyond, 1, 36);
+    ranges(painter, kit, 5, { low: 6, high: 10, color: ghost, foot: ghost, mist: 0.25, snowline: christmas || snowy ? 0.55 : 1, snow: mix(hex("#ffffff"), hex(P.skyTop), 0.3) }, kit.beyond, 1.2, 36);
   }
   THEMES[world.id](painter, kit);
   return painter;
@@ -1378,8 +1563,8 @@ export function paintBackdrop(input: BackdropInput, painter = new Painter()): Pa
 /* -------------------------------------------------------------- material */
 
 export interface BackdropLook {
-  /** The sky low on the horizon, and the sea mist at the waterline. */
-  sky: string;
+  /** The air in front of it all, and the sea mist at the waterline. */
+  air: FarAir;
   fog: string;
   /** The dome's warm band toward the sun, and how strong. */
   glow: string;
@@ -1418,7 +1603,8 @@ export function backdropMesh(geo: THREE.BufferGeometry, look: BackdropLook, wate
     uniforms: {
       uTime: { value: 0 },
       uTint: { value: new THREE.Vector3(...l.tint) },
-      uSky: { value: new THREE.Color(look.sky) },
+      uHaze: { value: look.air.shade },
+      uHazeLit: { value: look.air.lit },
       uFog: { value: new THREE.Color(look.fog) },
       uGlow: { value: new THREE.Color(look.glow) },
       uGlowAmt: { value: look.glowAmount },
@@ -1427,15 +1613,15 @@ export function backdropMesh(geo: THREE.BufferGeometry, look: BackdropLook, wate
       uHazeAdd: { value: look.haze },
       uSunward: { value: look.sunward },
       uSunHaze: { value: look.sunHaze },
-      // The air's own hue (see airHue), shared with the land's haze.
-      uAir: { value: ATMO3 },
+      uHue: { value: look.air.hue.clone().multiplyScalar(0.85) },
       uFlash: { value: 0 },
       uWaterY: { value: waterY },
     },
     vertexShader: /* glsl */ `
       uniform float uTime;
       uniform vec3 uTint;
-      uniform vec3 uSky;
+      uniform vec3 uHaze;
+      uniform vec3 uHazeLit;
       uniform vec3 uFog;
       uniform vec3 uGlow;
       uniform float uGlowAmt;
@@ -1444,7 +1630,7 @@ export function backdropMesh(geo: THREE.BufferGeometry, look: BackdropLook, wate
       uniform float uHazeAdd;
       uniform float uSunward;
       uniform vec3 uSunHaze;
-      uniform vec4 uAir;
+      uniform vec3 uHue;
       uniform float uFlash;
       uniform float uWaterY;
       attribute vec4 aAnchor;
@@ -1494,14 +1680,13 @@ export function backdropMesh(geo: THREE.BufferGeometry, look: BackdropLook, wate
 
         vec3 col = aCol * uTint * ( 1.0 + uFlash * 1.4 );
         // This far off everything turns the air's own hue, its light and shade kept, more the farther it is: blue
-        // mountains under a blue sky. Snow and cloud stay white.
+        // mountains under a blue sky. Snow and cloud stay white, and slopes in the sun stay warm (see farLight).
         float bright = dot( col, vec3( 0.2126, 0.7152, 0.0722 ) );
-        if ( aFx.x < 0.5 ) col = mix( col, bright * 0.85 * mix( uAir.yzw, uAir.yzw * uAir.yzw, 0.6 ), 0.9 * smoothstep( 0.0, 0.14, aAnchor.w ) * ( 1.0 - smoothstep( 0.6, 0.85, bright ) ) );
-        // Into the sky's own color at this bearing, warmer toward the sun.
+        if ( aFx.x < 0.5 ) col = mix( col, bright * uHue, 0.9 * smoothstep( 0.0, 0.14, aAnchor.w ) * ( 1.0 - smoothstep( 0.6, 0.85, bright ) ) * ( 1.0 - position.z ) );
+        // Into the sky's own color at this bearing, warmer toward the sun (less so over shade, or that goes brown).
         vec2 hz = normalize( dir.xz + 1e-4 );
         float sunAz = max( dot( hz, normalize( uSunDir.xz ) ), 0.0 );
-        // The haze is mostly the air's color, not the pale horizon's.
-        vec3 sky = mix( mix( uSky, uAir.yzw * 0.55, 0.6 ), uGlow, clamp( ( 0.3 + 0.7 * sunAz * sunAz ) * uGlowAmt, 0.0, 1.0 ) );
+        vec3 sky = mix( mix( uHaze, uHazeLit, position.z ), uGlow, clamp( ( 0.3 + 0.7 * sunAz * sunAz ) * uGlowAmt * ( 0.65 + 0.35 * position.z ), 0.0, 1.0 ) );
         float haze = clamp( aAnchor.w + uHazeAdd + life * 0.5, 0.0, 1.0 );
         col = mix( col, sky, haze );
         // Under the sun the haze is bright and warm, as the sky is there: mountains stand up out of it, their feet lost in it.

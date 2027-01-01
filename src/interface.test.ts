@@ -3,12 +3,15 @@
  */
 import { describe, expect, it } from "vitest";
 import { ANIMALS, ANIMAL_IDS } from "./animals";
+import { isPhone, middle, overlaps, viewBoxes } from "./clearview";
+import { dsLayout } from "./ds";
 import { bestOn, pointsToGo, riderFacts } from "./rider";
 import { WORLDS } from "./worlds";
 import { TEAMS } from "./palette";
 import type { Match } from "./sim";
 import { STEALTH } from "./stealth";
-import { type Goal, NEAR, NEAR_AIR, NEUTRAL, distanceText, markerBand, pickGoal, stepsAside, wrap } from "./wayfind";
+import { allThumbs, thumbBoxes } from "./thumbs";
+import { type Goal, NEAR, NEAR_AIR, NEUTRAL, distanceText, glides, markerBand, pickGoal, standClear, stepsAside, wrap } from "./wayfind";
 
 type FakeFlag = { id: number; owner: 0 | 1; team: 0 | 1; state: "home" | "carried" | "dropped"; x: number; z: number; carrier: number };
 const flag = (f: Partial<FakeFlag> & Pick<FakeFlag, "owner" | "x" | "z">): FakeFlag => ({ id: 0, team: f.owner, state: "home", carrier: -1, ...f });
@@ -131,6 +134,103 @@ describe("the marker", () => {
           expect(s.y).toBe(70);
           expect(s.x - chip.half >= 0 && s.x + chip.half <= 800).toBe(true);
         }
+  });
+
+  it("steps off the scoreboard, the map and the buttons, no further than it has to", () => {
+    // A big phone sideways: the map and the board on the right, a button under them, pause and the hearts on the left.
+    const pieces = [{ x: 768, y: 10, w: 154, h: 72 }, { x: 798, y: 90, w: 124, h: 60 }, { x: 740, y: 120, w: 62, h: 62 }, { x: 10, y: 10, w: 220, h: 40 }];
+    const big = { left: 0, top: 0, width: 932, height: 430 };
+    const at = (x: number, y: number) => standClear({ x, y, angle: 0, goal: null }, { half: 32, tall: 10 }, big, pieces, null, 0);
+    for (const y of [40, 77, 100, 130]) for (let x = 40; x <= 892; x += 4) {
+      const s = at(x, y);
+      expect([x, y, !!s && !pieces.some((q) => overlaps({ x: s.x - 32, y: s.y - 10, w: 64, h: 20 }, q))]).toEqual([x, y, true]);
+    }
+    expect(at(850, 100)).toMatchObject({ x: 798 - 36, y: 100 });
+    expect(at(500, 100)).toMatchObject({ x: 500, y: 100 });
+  });
+
+  // Every screen it's measured on, as the page lays it out.
+  const SCREENS = [[568, 320], [667, 375], [814, 380], [932, 430], [320, 568], [1280, 720]] as const;
+  const NO = { top: 0, right: 0, bottom: 0, left: 0 };
+  const rooms = SCREENS.flatMap(([w, h]) =>
+    [false, true].flatMap((leftHanded) =>
+      [false, true].map((conquest) => {
+        const split = h > w ? dsLayout(w, h, NO) : null;
+        const thumbs = split || !isPhone(w, h) ? [] : Object.values(ANIMALS).flatMap((def) => Object.values(thumbBoxes(def, allThumbs(def, { conquest, flag: !conquest }), { w, h, inset: NO, leftHanded, big: true })));
+        const b = viewBoxes({ w, h, inset: NO, split, conquest, hearts: 3, leftHanded, buttons: thumbs });
+        // Pause and PING, side by side before the hearts.
+        const corner = { x: b.view.x + (split ? 6 : 10), y: b.score.y, w: b.hearts.x - b.view.x - (split ? 0 : 18), h: split ? 25 : 38 };
+        const pieces = [b.score, b.hearts, b.chip, split ? { ...corner, w: 66 } : corner, ...thumbs, middle(b.view), ...[b.zones, b.map, b.board].filter((q) => !!q)];
+        return { name: `${w}x${h} ${leftHanded ? "left" : "right"} ${conquest ? "Conquest" : "Capture"}`, b, pieces, split, view: { left: b.view.x, top: b.view.y, width: b.view.w, height: b.view.h } };
+      }),
+    ),
+  );
+  /** Half the chip's width, from its shortest to its longest: "W 9 m" and "W 180 m" in Conquest, "FLAG 9 m", "FLAG 250 m" and "RIVAL 250 m" elsewhere. */
+  const halves = (room: (typeof rooms)[number]) => (room.name.endsWith("Conquest") ? [34, 40] : [44, 50, 53]);
+  const turnsIn = function* (half: number, room: (typeof rooms)[number], message: boolean) {
+    const under = room.split ? (room.b.zones ?? room.b.score) : null;
+    const tall = room.split ? 8 : 10;
+    const row = under ? under.y + under.h + 5 : room.b.line.y + room.b.line.h / 2 - tall;
+    for (let deg = 0; deg < 360; deg += 3) {
+      const turn = wrap((deg * Math.PI) / 180);
+      // The camera sees about 45 degrees each way.
+      const ndcX = Math.tan(Math.max(-1.5, Math.min(1.5, turn)));
+      const want = markerBand(ndcX, 0.1, Math.abs(turn) > Math.PI / 2, turn, room.view, { top: row, half, tall });
+      yield { deg, want, tall, spot: standClear(want, { half, tall }, room.view, room.pieces, message && !room.split ? room.b.line : null, 0) };
+    }
+  };
+
+  it("shows whichever way its goal lies, with a message up and without, and stands on nothing", () => {
+    for (const room of rooms)
+      for (const message of [false, true])
+        for (const half of halves(room)) {
+          const off = message ? [...room.pieces, room.b.line] : room.pieces;
+          for (const { deg, spot, tall } of turnsIn(half, room, message)) {
+            expect([room.name, message, half, deg, spot !== null]).toEqual([room.name, message, half, deg, true]);
+            const chip = { x: spot!.x - half, y: spot!.y - tall, w: half * 2, h: tall * 2 };
+            expect([room.name, message, half, deg, off.findIndex((q) => overlaps(chip, q))]).toEqual([room.name, message, half, deg, -1]);
+            expect([room.name, message, half, deg, chip.x >= room.view.left && chip.x + chip.w <= room.view.left + room.view.width]).toEqual([room.name, message, half, deg, true]);
+          }
+        }
+  });
+
+  it("stands on the side of a message its goal lies on", () => {
+    for (const room of rooms.filter((r) => !r.split))
+      for (const half of halves(room))
+        for (const { deg, want, spot } of turnsIn(half, room, true)) {
+          const mid = room.b.line.x + room.b.line.w / 2;
+          expect([room.name, half, deg, Math.sign(spot!.x - mid)]).toEqual([room.name, half, deg, want.x < mid ? -1 : 1]);
+        }
+  });
+
+  it("doesn't hop to and fro over a message while you run straight at its goal", () => {
+    const room = rooms.find((r) => r.name === "932x430 right Conquest")!;
+    const swing = (ndcX: number, side: number) => standClear(markerBand(ndcX, 0, false, ndcX, room.view, { top: 78, half: 37, tall: 10 }), { half: 37, tall: 10 }, room.view, room.pieces, room.b.line, side)!.side;
+    expect([swing(0.02, 0), swing(-0.02, 0)]).toEqual([1, -1]);
+    // It stays where it is while the goal sways about the middle, and changes sides once that's well over.
+    expect([swing(-0.08, 1), swing(0.08, -1)]).toEqual([1, -1]);
+    expect([swing(-0.3, 1), swing(0.3, -1)]).toEqual([-1, 1]);
+  });
+
+  it("points at its goal from where it stands", () => {
+    const line = { x: 300, y: 50, w: 200, h: 24 };
+    const s = standClear(markerBand(0, -0.5, false, 0, view, { top: 52, half: 40, tall: 10 }), { half: 40, tall: 10 }, view, [], line, 1)!;
+    expect(s.x).toBe(500 + 44);
+    // The goal is down and to its left, 144 across and 238 down.
+    expect(s.angle).toBeCloseTo(Math.atan2(-144, -238));
+    // Off screen, it points the way the goal lies wherever it stands.
+    expect(standClear(markerBand(3, 0, false, 1.2, view, { top: 52, half: 40, tall: 10 }), { half: 40, tall: 10 }, view, [{ x: 600, y: 40, w: 200, h: 60 }], null, 0)!.angle).toBeCloseTo(1.2);
+  });
+
+  it("glides along its row, and jumps where gliding would take it across something", () => {
+    const chip = { half: 37, tall: 10 };
+    const line = { x: 321, y: 78, w: 290, h: 24 };
+    const board = { x: 798, y: 90, w: 124, h: 78 };
+    expect(glides({ x: 650, y: 90 }, { x: 720, y: 90 }, chip, [board], line)).toBe(true);
+    expect(glides({ x: 650, y: 90 }, { x: 250, y: 90 }, chip, [board], line)).toBe(false);
+    // With the message gone, nothing is in the way; nor is there anything over the board's own side.
+    expect(glides({ x: 650, y: 90 }, { x: 250, y: 90 }, chip, [board], null)).toBe(true);
+    expect(glides({ x: 720, y: 90 }, { x: 860, y: 190 }, chip, [board], null)).toBe(false);
   });
 
   it("isn't drawn for a rival flyer you're firing at who's close by in the picture, nor ever over them", () => {

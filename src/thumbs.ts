@@ -27,7 +27,7 @@ export function restingThumbs(def: AnimalDef, conquest: boolean): Thumb[] {
   if (air) out.push("roll");
   if (canBoost(def)) out.push("boost");
   if (def.medic) out.push("medic");
-  if (def.blade || def.smoke || def.bigRig || def.leapForm || def.medic) out.push("dive");
+  if (def.blade || def.smoke || def.bigRig || def.leapForm || def.medic || def.ability === "patrol") out.push("dive");
   if (conquest) out.push("tower");
   return out;
 }
