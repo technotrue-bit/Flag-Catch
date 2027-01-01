@@ -327,6 +327,35 @@ information": the zone row, the steer hint, the board and the distance tag still
 
 Left: fewer pieces at rest; the see-through buttons over the map on the lower screen look muddy.
 
+## Round 18: the sky is for rivals
+
+On phones held sideways the thumb buttons ran along the sky where rivals fly. Share of the thumb side's sky (from the middle to
+the edge, 12 to 45% of the way down) behind buttons, measured on the real page in Capture. "All up" is an item held, a teammate in
+reach and a flag in tow, whichever is worst.
+
+| Flyer | 568x320 at rest | all up | 932x430 at rest | all up |
+|---|---|---|---|---|
+| Stealth Eagle | 34 → 0% | 34 → 6% | 3 → 0% | 4 → 2% |
+| Heli Axolotl | 34 → 0% | 38 → 13% | 3 → 0% | 4 → 3% |
+| Glide Fish | 27 → 0% | 31 → 6% | 1 → 0% | 4 → 2% |
+| Night Bat | 27 → 0% | 31 → 6% | 1 → 0% | 4 → 2% |
+| Apache Parrot | 27 → 0% | 31 → 6% | 1 → 0% | 4 → 2% |
+| Jet Raven | 19 → 0% | 23 → 0% | 1 → 0% | 4 → 0% |
+
+- **One place decides.** `src/thumbs.ts` says which buttons each animal has and where each stands on a phone held sideways. A row
+  over FIRE and JUMP holds what's always up. What comes and goes has its own places round it. `clearview.test.ts` runs every animal and
+  the Shark Carrier's aircraft through it: five phone sizes, both hands, Big Buttons on and off.
+- **Steps aside, comes back in the same place:** ITEM with none held, GRAB with nobody in reach, the Glide Fish's DIVE over land, and
+  all of them while you're knocked out (back a beat before you are).
+- **A finger's width:** every thumb button is at least 44 px across, both ways up. Pause, PING, the score and the respawn choices look
+  the same but answer to 44 px.
+- **Bug fixed on the way:** with a flag on a big phone, the Axolotl's BURST covered its BOMB.
+- **Ship gate** (1 judge, Eagle on a small and a big phone): new, 1/1. "The sky stays open... the rival on the left and the flight
+  path ahead read clearly on both phones." Its gap: on the small phone the row now sits on the horizon.
+- **Bar gate against Overwatch** (1 judge, 932x430): lost, 0/1. "Six saturated, thick-outlined action buttons all shout at once: cut them to
+  one restrained style with a single accent for the ready action, and take the cramped text off the icons."
+- **Next:** the desktop button row, then one quiet style for every button but the attack.
+
 ## Round 16: a row of buttons for keyboard and gamepad
 
 - **Aim:** round 14's bar gap: the bottom-right buttons were "the worst of it", a thumb cluster on a screen no thumb touches.
