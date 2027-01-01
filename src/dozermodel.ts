@@ -15,7 +15,7 @@ import { beltRound } from "./trackshape";
 import { scuffed } from "./wear";
 import { Mesher, type Rung, turn } from "./wheelshape";
 
-const COLOR = { edge: "#828a98", yellow: "#fab51c", worn: "#ffdc7e", black: "#23252e", frame: "#343742", steel: "#7c8390", grip: "#353842", olive: "#5f6b3a", seat: "#2a2c36", amber: "#ffb21f", vinyl: "#f2f6ff" } as const;
+const COLOR = { edge: "#828a98", yellow: "#fab51c", worn: "#ffdc7e", black: "#23252e", frame: "#343742", steel: "#7c8390", grip: "#353842", olive: "#5f6b3a", seat: "#2a2c36", amber: "#ffb21f", vinyl: "#f2f6ff", seam: "#33270f" } as const;
 
 /** Where things are on it (m): +x its left, +z ahead. */
 export const DOZER = {
@@ -122,12 +122,15 @@ export function buildDozer(team: string, body: THREE.Group): { blade: THREE.Grou
 
   add(cast(hull(FRAME), COLOR.frame));
 
-  // The hood, over the engine: a little lower at its nose, its shoulders cut away.
+  // The hood, over the engine: a little lower at its nose, crowned across, its shoulders rolled over.
   const HOOD: ReadonlyArray<readonly [z: number, half: number, top: number]> = [[0.95, 0.4, 1.25], [0.93, 0.43, 1.28], [0.06, 0.46, 1.335], [0.03, 0.43, 1.32]];
-  add(painted(loft(HOOD.map(([z, w, top]): P3[] => [[w, 0.84, z], [w, top - 0.1, z], [w - 0.09, top, z], [0.14, top + 0.012, z], [-0.14, top + 0.012, z], [-w + 0.09, top, z], [-w, top - 0.1, z], [-w, 0.84, z]]), 0.45), COLOR.yellow));
+  add(painted(loft(HOOD.map(([z, w, top]): P3[] => {
+    const side = ([[w, 0.84], [w, top - 0.12], [w - 0.012, top - 0.075], [w - 0.045, top - 0.035], [w - 0.1, top - 0.01], [0.24, top + 0.012], [0.125, top + 0.022]] as const).map(([x, y]): P3 => [x, y, z]);
+    return [...side, [0, top + 0.026, z], ...side.map(([x, y]): P3 => [-x, y, z]).reverse()];
+  }), 0.5), COLOR.yellow));
   const hoodTop = (x: number, z: number, lift = 0): Spot => {
     const t = (0.93 - z) / 0.87;
-    return { p: new THREE.Vector3(x, 1.28 + 0.055 * t + (Math.abs(x) < 0.14 ? 0.012 : 0.012 * (1 - (Math.abs(x) - 0.14) / 0.22)) + lift, z), n: new THREE.Vector3(0, 1, 0.063).normalize() };
+    return { p: new THREE.Vector3(x, 1.28 + 0.055 * t + 0.026 - 0.032 * Math.abs(x) + lift, z), n: new THREE.Vector3(0, 1, 0.063).normalize() };
   };
   // The team's stripe down it, and the lid's seams.
   plate((u, v) => hoodTop(u * 0.125, 0.49 - v * 0.41), 1, 3, 0.014, 0.03, 0.1, team);
@@ -276,8 +279,8 @@ const NAME: { strokes: readonly Quad[]; wide: number } = (() => {
   return { strokes, wide: x - 0.15 + 0.16 };
 })();
 
-/** The moldboard's curve, from its foot up: how high, and how far ahead its face is there. */
-const CURVE: ReadonlyArray<readonly [y: number, z: number]> = [[-0.5, 1.0], [-0.42, 0.965], [-0.3, 0.93], [-0.14, 0.908], [0.02, 0.908], [0.18, 0.93], [0.3, 0.965], [0.35, 0.985]];
+/** The moldboard's curve, from its foot up: how high, and how far ahead its face is there. It leans back all the way up to its lip, so it holds the horizon across its middle. */
+const CURVE: ReadonlyArray<readonly [y: number, z: number]> = [[-0.5, 1.115], [-0.42, 1.06], [-0.3, 1.004], [-0.17, 0.963], [-0.04, 0.938], [0.08, 0.928], [0.2, 0.93], [0.3, 0.944], [0.35, 0.957]];
 /** A place on the blade's face, `y` up it. */
 const face = (x: number, y: number, lift = 0): Spot => {
   const i = THREE.MathUtils.clamp(CURVE.findIndex(([at]) => at >= y), 1, CURVE.length - 1);
@@ -291,6 +294,20 @@ const face = (x: number, y: number, lift = 0): Spot => {
   return { p: new THREE.Vector3(x, y, z0 + (z1 - z0) * t).addScaledVector(n, lift), n };
 };
 
+/** A plate on the blade, its middle at `cx`, pressed rather than flat: it rolls away at its sides and leans back at its top and its foot, so each of those holds a band of sky. */
+function pressed(plate: THREE.BufferGeometry, cx: number): THREE.BufferGeometry {
+  const { position, normal } = plate.attributes;
+  const n = new THREE.Vector3();
+  for (let i = 0; i < position.count; i++) {
+    const [s, t] = [(position.getX(i) - cx) / 0.325, (position.getY(i) - 0.06) / 0.255];
+    n.fromBufferAttribute(normal as THREE.BufferAttribute, i);
+    n.x += 0.3 * s ** 3;
+    n.y += t > 0 ? 0.34 * t ** 3 : 0.24 * t * t;
+    n.normalize().toArray(normal.array, i * 3);
+  }
+  return plate;
+}
+
 /** The blade itself: a curved face with a steel edge bolted along its foot and a steel bit at each end, stiffened behind, on two box arms and two rams. */
 function moldboard(team: string, blade: THREE.Group): void {
   const add = (...m: THREE.Object3D[]) => blade.add(...m);
@@ -300,27 +317,28 @@ function moldboard(team: string, blade: THREE.Group): void {
   const scrape = (geo: THREE.BufferGeometry) => scuffed(geo, (x, y) => 0.05 + THREE.MathUtils.clamp((-0.06 - y) / 0.38, 0, 1) ** 1.2 * (0.85 - 0.25 * (x / H) ** 2));
   const shape = (x: number): P3[] => [...CURVE.map(([y, z]): P3 => [x, y, z]), ...[...CURVE].reverse().map(([y, z]): P3 => [x, y, z - thick])];
   add(painted(scrape(loft([shape(-H), shape(0), shape(H)], 0.6)), COLOR.yellow));
-  add(near(cord([-H, H].map((x) => ({ p: new THREE.Vector3(x, 0.352, 0.95), n: new THREE.Vector3(0, 1, 0) })), 0.024, 8), COLOR.yellow, USED));
+  add(near(cord([-H, H].map((x) => ({ p: new THREE.Vector3(x, 0.354, 0.922), n: new THREE.Vector3(0, 1, 0) })), 0.027, 10), COLOR.yellow, USED));
+  add(near(marks([[-0.35, -0.322], [0.322, 0.35], [-1.006, -0.99], [0.99, 1.006]].map(([a, b]): Quad => [[a, -0.19], [b, -0.19], [b, 0.31], [a, 0.31]]), (x, y) => face(x, y, 0.003), 1, 6), COLOR.seam, IRON));
   // Three plates on its face with worn edges, the team's band across them, stripes along the foot.
   for (const k of [-1, 0, 1]) {
-    const s = slabOn((u, v) => face(k * 0.672 + u * 0.325, 0.06 + v * 0.255), 3, 6, 0.014, 0.03, 0.06);
-    add(near(scrape(s.top), COLOR.yellow, PAINT), near(scrape(s.sides), COLOR.worn, PAINT));
+    const s = slabOn((u, v) => face(k * 0.672 + u * 0.325, 0.06 + v * 0.255), 5, 9, 0.02, 0.05, 0);
+    add(near(scrape(pressed(s.top, k * 0.672)), COLOR.yellow, PAINT), near(scrape(s.sides), COLOR.worn, PAINT));
   }
-  add(finish(part(marks([-1, 0, 1].map((k): Quad => [[k * 0.672 - 0.31, 0.04], [k * 0.672 + 0.31, 0.04], [k * 0.672 + 0.31, 0.19], [k * 0.672 - 0.31, 0.19]]), (x, y) => face(x, y, 0.019), 1, 2), team, false), USED));
+  add(finish(part(marks([-1, 0, 1].map((k): Quad => [[k * 0.672 - 0.31, 0.04], [k * 0.672 + 0.31, 0.04], [k * 0.672 + 0.31, 0.19], [k * 0.672 - 0.31, 0.19]]), (x, y) => face(x, y, 0.025), 1, 2), team, false), USED));
   // Its name on the middle one, cut from vinyl.
   const tall = 0.092;
-  add(near(marks(NAME.strokes, (x, y) => face((x - NAME.wide / 2) * tall, 0.115 + (y - 0.5) * tall, 0.021), 1, 1), COLOR.vinyl, 0));
+  add(near(marks(NAME.strokes, (x, y) => face((x - NAME.wide / 2) * tall, 0.115 + (y - 0.5) * tall, 0.027), 1, 1), COLOR.vinyl, 0));
   for (const [skip, color] of [[0, COLOR.black], [1, COLOR.yellow]] as const) add(near(scrape(marks(hazard(-H + 0.02, H - 0.02, -0.37, -0.225, 0.1, skip), (x, y) => face(x, y, 0.005), 1, 3)), color, PAINT));
-  add(near(bolts([-1, 0, 1].flatMap((k) => [-1, 1].flatMap((s) => [-0.14, 0.27].map((y) => face(k * 0.672 + s * 0.285, y, 0.014)))), 0.021, 0.014), METAL, STEEL));
+  add(near(bolts([-1, 0, 1].flatMap((k) => [-1, 1].flatMap((s) => [-0.14, 0.27].map((y) => face(k * 0.672 + s * 0.285, y, 0.02)))), 0.021, 0.014), METAL, STEEL));
   // The cutting edge, in three lengths, and a bit that wraps round each corner, wider at its foot.
   const steel = (w: number, x: number, low: number, high: number): THREE.BufferGeometry => loft([-1, -0.98, 0.98, 1].map((a): P3[] => {
     const k = Math.abs(a) === 1 ? 0.8 : 1;
     const [y, h] = [(low + high) / 2, ((high - low) / 2) * k];
-    return [[x + a * w, y + h, 0.985], [x + a * w, y + h * 0.86, 1.0], [x + a * w, y - h * 0.66, 1.034], [x + a * w, y - h * 0.94, 1.03], [x + a * w, y - h, 1.012], [x + a * w, y - h, 0.93], [x + a * w, y + h, 0.9]];
+    return [[x + a * w, y + h, 1.076], [x + a * w, y + h * 0.86, 1.096], [x + a * w, y - h * 0.66, 1.146], [x + a * w, y - h * 0.94, 1.142], [x + a * w, y - h, 1.124], [x + a * w, y - h, 1.03], [x + a * w, y + h, 0.985]];
   }), 0.4);
   add(...[-1, 0, 1].map((k) => finish(part(steel(0.303, k * 0.61, -0.6, -0.4), COLOR.edge), SCRAPED)));
-  add(near(loft([-0.9, 0.9].map((x): P3[] => [[x, -0.41, 0.98], [x, -0.58, 1.0], [x, -0.58, 0.94], [x, -0.41, 0.92]]), 0.4), COLOR.frame, IRON));
-  add(near(bolts(span(-0.84, 0.84, 9).map((x) => ({ p: new THREE.Vector3(x, -0.47, 1.014), n: new THREE.Vector3(0, 0.25, 1).normalize() })), 0.022, 0.014), DARK_STEEL, STEEL));
+  add(near(loft([-0.9, 0.9].map((x): P3[] => [[x, -0.41, 1.06], [x, -0.58, 1.095], [x, -0.58, 1.03], [x, -0.41, 1.0]]), 0.4), COLOR.frame, IRON));
+  add(near(bolts(span(-0.84, 0.84, 9).map((x) => ({ p: new THREE.Vector3(x, -0.47, 1.1155), n: new THREE.Vector3(0, 0.33, 1).normalize() })), 0.022, 0.014), DARK_STEEL, STEEL));
   for (const s of [-1, 1]) {
     const wide = (v: number) => 0.055 + 0.035 * (1 - v) ** 2;
     const bit = slabOn((u, v) => face(s * (H - wide(v)) + s * u * wide(v), -0.345 + v * 0.265, 0.012), 2, 6, 0.032, 0.07, 0.12);
@@ -328,7 +346,7 @@ function moldboard(team: string, blade: THREE.Group): void {
     add(near(bolts([-0.5, -0.34, -0.18].map((y) => face(s * (H - 0.055), y, 0.043)), 0.02, 0.014), DARK_STEEL, STEEL));
     // A plate closing off its end, standing a little proud of the face all the way up.
     const end = (x: number, by: number): P3[] => {
-      const rim = [[-0.6, 1.03], ...CURVE, [0.375, 0.99]];
+      const rim = [[-0.6, 1.16], ...CURVE, [0.375, 0.966]];
       return [...rim.map(([y, z]): P3 => [x, y + (y < -0.55 ? by : y > 0.37 ? -by : 0), z + 0.03 - by]), ...[...rim].reverse().map(([y, z]): P3 => [x, y + (y < -0.55 ? by : y > 0.37 ? -by : 0), z - thick - 0.02 + by])];
     };
     const plate = loft([end(s * (H - 0.004), 0), end(s * (H + 0.018), 0), end(s * (H + 0.028), 0.01)], 0.5);
@@ -338,10 +356,10 @@ function moldboard(team: string, blade: THREE.Group): void {
     add(along(TUBE, 0.06, [s * 1.03, -0.27, -0.24], [s * 1.145, -0.27, -0.24], 12, DARK_STEEL, STEEL));
     add(fine(finish(rod(DARK_STEEL, 0.035, [s * 1.07, -0.27, 0.4], [s * 0.96, 0.12, 0.86]), STEEL)));
     add(...ram([s * 0.5, 0.42, 0.42], [s * 0.5, 0.06, 0.86], 0.055));
-    add(near(loft([[0.33, 0.045], [-0.42, 0.06]].map(([y, d]): P3[] => [[s * 0.5 + 0.03, y, 0.9], [s * 0.5 - 0.03, y, 0.9], [s * 0.5 - 0.03, y, 0.9 - d - 0.05], [s * 0.5 + 0.03, y, 0.9 - d - 0.05]]), 0.4), COLOR.black, PAINT));
+    add(near(loft([[0.33, 0.9, 0.095], [-0.1, 0.89, 0.1], [-0.42, 0.99, 0.13]].map(([y, z, d]): P3[] => [[s * 0.5 + 0.03, y, z], [s * 0.5 - 0.03, y, z], [s * 0.5 - 0.03, y, z - d], [s * 0.5 + 0.03, y, z - d]]), 0.4), COLOR.black, PAINT));
   }
   // (Between the tracks, which come right up behind it.)
-  add(near(loft([-0.56, 0.56].map((x): P3[] => [[x, -0.1, 0.86], [x, -0.1, 0.79], [x, -0.24, 0.79], [x, -0.24, 0.86]]), 0.4), COLOR.black, PAINT));
+  add(near(loft([-0.56, 0.56].map((x): P3[] => [[x, -0.1, 0.88], [x, -0.1, 0.8], [x, -0.24, 0.82], [x, -0.24, 0.9]]), 0.4), COLOR.black, PAINT));
 }
 
 /**
