@@ -77,7 +77,7 @@ const ROWS = [
   [0.6, 0.7, 0.95],
   [1, 0.1, 0.3],
 ] as const;
-/** What it burns like down its middle and along its edges, head first: a hot crimson that nothing you fire from the air has, so you know whose they are. */
+/** What it burns like down its middle and along its edges, head first: white-hot and crimson, where your bomber's own are orange, so you know whose they are. */
 const CORE = ["#ffffff", "#fff4f6", "#ffb3c4", "#ff6a8c"].map((c) => new THREE.Color(c));
 const EDGE = ["#ff5c86", "#ff1f5a", "#ff1f5a", "#ff1f5a"].map((c) => new THREE.Color(c));
 const VERTS = ROWS.length * 3;
