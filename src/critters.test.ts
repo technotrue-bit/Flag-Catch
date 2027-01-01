@@ -380,7 +380,7 @@ describe("the cast", () => {
     });
   });
 
-  it("the mammoth drives a bulldozer: blade in front with its folding shield, cleats on both tracks, an exhaust stack", () => {
+  it("the mammoth drives a bulldozer: blade in front with its folding shield, two tracks, an exhaust stack", () => {
     const dozer = buildAnimal("mammoth", BLUE);
     expect(dozer.blade).toBeDefined();
     expect(dozer.bladeTop).toBeDefined();
