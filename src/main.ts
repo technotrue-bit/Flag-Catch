@@ -303,6 +303,8 @@ function stillView(): boolean {
 }
 /** While still, the view is drawn again this often (in drawn frames) anyway, so a setting changed in the pause menu shows. */
 const STILL_REDRAW = 30;
+/** The Graphics setting the game is drawn at now. (Not look.level: with no graphics chip to draw with that's always Low.) */
+let graphicsWas = settings.graphics;
 // Sharp as the Graphics setting and screen allow, easing off if the phone can't keep 60.
 let sharpness = newSharpness();
 /**
@@ -311,6 +313,7 @@ let sharpness = newSharpness();
  * half its shadow work (see holdSixty), and only then goes all the way to 1x.
  */
 function newSharpness(): Sharpness {
+  graphicsWas = settings.graphics;
   setCoat(isSoftwareGl ? "low" : settings.graphics);
   if (isSoftwareGl) {
     look.set("low");
@@ -7937,7 +7940,7 @@ function setSharpness(ratio: number): void {
 
 /** A new Graphics setting: new passes and sharpness, and the island rebuilt at the new detail. */
 function applyGraphics(): void {
-  if (settings.graphics === look.level) return;
+  if (settings.graphics === graphicsWas) return;
   sharpness = newSharpness();
   setSharpness(sharpness.ratio);
   world.dispose();
@@ -9992,7 +9995,7 @@ const applySettings = () => {
     });
   }
   sharpness.slowMs = slowFrame();
-  const regraph = settings.graphics !== look.level;
+  const regraph = settings.graphics !== graphicsWas;
   const rebuild = regraph || detectHoliday(settings.holiday) !== holidayWas;
   if (regraph && settingsBooted && reopenForGraphics()) {
     // The page reopens at the new level, match and all.
@@ -10256,7 +10259,11 @@ const preload = new IdleQueue(
 );
 preload.add(() => makeWarmers, () => preload.add(...warmAhead()));
 // The riders' pictures for the pick screen (built in your colors by now).
-preload.add(...ANIMAL_IDS.map((id) => () => void shootPortraitLater(renderer, id, TEAMS[0].color).then((url) => setPortrait(id, url), () => {})));
+preload.add(...ANIMAL_IDS.map((id) => () => portraitSteps(id)));
+function* portraitSteps(id: string): Steps<void> {
+  yield* prepareSteps(id, TEAMS[0].color);
+  yield shootPortraitLater(renderer, id, TEAMS[0].color).then((url) => setPortrait(id, url), () => {});
+}
 preload.add(...[...ANIMAL_IDS, ...FLEET_MODELS].map((id) => () => prepareSteps(id, TEAMS[1].color)));
 /**
  * Jobs that build the shaders of the warmers (see warmerSteps), one kind each: it is started, and by the next job the

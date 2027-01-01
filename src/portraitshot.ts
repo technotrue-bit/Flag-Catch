@@ -65,7 +65,8 @@ function pose<T>(renderer: THREE.WebGLRenderer, id: string, team: string, read: 
 function develop(px: Uint8Array): string {
   const c = document.createElement("canvas");
   c.width = c.height = SIZE;
-  const ctx = c.getContext("2d")!;
+  // (Kept off the graphics chip, so making the picture of it needn't wait for one.)
+  const ctx = c.getContext("2d", { willReadFrequently: true })!;
   const img = ctx.createImageData(SIZE, SIZE);
   for (let y = 0; y < SIZE; y++) {
     // The renderer's rows run bottom up.
