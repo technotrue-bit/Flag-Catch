@@ -133,6 +133,19 @@ export function stepsAside(goal: Goal, chip: Rect, after: Quarry | null): boolea
   return (them && after.dist < NEAR_AIR) || overlaps(chip, after.box, 2);
 }
 
+/**
+ * Where the marker's middle goes so its chip, `half` wide and `tall` high each way, stands on none of `pieces`: it steps to
+ * the side of each that's nearer `mid`, the middle of the view.
+ */
+export function stepOff(x: number, y: number, half: number, tall: number, pieces: readonly Rect[], mid: number): number {
+  // Twice, as stepping off one can put it on the next.
+  for (const q of [...pieces, ...pieces]) {
+    if (x + half + 6 <= q.x || x - half - 6 >= q.x + q.w || y + tall + 6 <= q.y || y - tall - 6 >= q.y + q.h) continue;
+    x = q.x + q.w / 2 < mid ? q.x + q.w + half + 10 : q.x - half - 10;
+  }
+  return x;
+}
+
 export interface Box {
   left: number;
   top: number;

@@ -8,7 +8,7 @@ import { WORLDS } from "./worlds";
 import { TEAMS } from "./palette";
 import type { Match } from "./sim";
 import { STEALTH } from "./stealth";
-import { type Goal, NEAR, NEAR_AIR, NEUTRAL, distanceText, markerBand, pickGoal, stepsAside, wrap } from "./wayfind";
+import { type Goal, NEAR, NEAR_AIR, NEUTRAL, distanceText, markerBand, pickGoal, stepOff, stepsAside, wrap } from "./wayfind";
 
 type FakeFlag = { id: number; owner: 0 | 1; team: 0 | 1; state: "home" | "carried" | "dropped"; x: number; z: number; carrier: number };
 const flag = (f: Partial<FakeFlag> & Pick<FakeFlag, "owner" | "x" | "z">): FakeFlag => ({ id: 0, team: f.owner, state: "home", carrier: -1, ...f });
@@ -131,6 +131,15 @@ describe("the marker", () => {
           expect(s.y).toBe(70);
           expect(s.x - chip.half >= 0 && s.x + chip.half <= 800).toBe(true);
         }
+  });
+
+  it("steps off the scoreboard, the map and the buttons, toward the middle of the view", () => {
+    // A big phone sideways: the map and the board on the right, a button under them, pause and the hearts on the left.
+    const pieces = [{ x: 768, y: 10, w: 154, h: 72 }, { x: 798, y: 90, w: 124, h: 60 }, { x: 740, y: 120, w: 62, h: 62 }, { x: 10, y: 10, w: 220, h: 40 }];
+    const on = (x: number, y: number) => pieces.some((q) => x + 32 > q.x && x - 32 < q.x + q.w && y + 10 > q.y && y - 10 < q.y + q.h);
+    for (const y of [40, 77, 100, 130]) for (let x = 40; x <= 892; x += 4) expect([x, y, on(stepOff(x, y, 32, 10, pieces, 466), y)]).toEqual([x, y, false]);
+    expect(stepOff(850, 100, 32, 10, pieces, 466)).toBe(798 - 42);
+    expect(stepOff(500, 100, 32, 10, pieces, 466)).toBe(500);
   });
 
   it("isn't drawn for a rival flyer you're firing at who's close by in the picture, nor ever over them", () => {

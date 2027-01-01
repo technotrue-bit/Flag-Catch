@@ -355,3 +355,11 @@ reach and a flag in tow, whichever is worst.
 - **Bar gate against Overwatch** (1 judge, 932x430): lost, 0/1. "Six saturated, thick-outlined action buttons all shout at once: cut them to
   one restrained style with a single accent for the ready action, and take the cramped text off the icons."
 - **Next:** the desktop button row, then one quiet style for every button but the attack.
+
+## Round 19: the goal marker keeps off the scoreboard
+
+On an iPhone 14 Pro Max sideways the goal marker ("W 70 m") could stand on the little scoreboard. It only kept off the thumb buttons. Now
+it keeps off the map, the board, the hearts and the corner buttons too: it steps to the middle's side of them (`stepOff` in
+`src/wayfind.ts`, tested). Measured every frame through two full turns on the spot, Conquest and Capture, both hands: on the board
+11 to 34% of the time at 667x375, 852x393, 932x430 and 1280x720 before, never after. 568x320 has no board, and was clear already.
+No judge: a fix, not a look.

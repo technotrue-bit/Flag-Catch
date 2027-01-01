@@ -32,7 +32,7 @@ import { BASE_Z, MAPS, type MapDef, presetFor, WORLD_HALF_X, WORLD_HALF_Z, curre
 import { WORLDS, type WorldDef, worldById, worldsForMode } from "./worlds";
 import { brimOf, DS_SHORT, GOAL_SHOW, isPhone, isTiny, LAND_SHOW, type Line, lineOn, pickLine, TIDE_SHOW, TIDE_WAIT, type ViewBoxes, viewBoxes } from "./clearview";
 import { allThumbs, type Thumb, thumbBoxes } from "./thumbs";
-import { BOARD_ROW_DS, type DsLayout, boardReserve, mapSpan, readInsets } from "./ds";
+import { BOARD_ROW_DS, type DsLayout, type Rect, boardReserve, mapSpan, readInsets } from "./ds";
 import { GlassLens } from "./lens";
 import { showVibrateSetting } from "./haptics-app";
 import { APP, PORTAL, UPRIGHT_NAME } from "./portal";
@@ -46,7 +46,7 @@ import { HOLIDAY_OPTIONS } from "./holiday";
 import { DAYTIME_OPTIONS } from "./daytime";
 import { cosmetic, MAX_LEVEL } from "./mastery";
 import { RESPONSIVENESS_OPTIONS, latencyProfile } from "./latency";
-import { type Box, type Goal, type Quarry, distanceText, markerBand, stepsAside } from "./wayfind";
+import { type Box, type Goal, type Quarry, distanceText, markerBand, stepOff, stepsAside } from "./wayfind";
 import { bestOn, pointsToGo, riderFacts } from "./rider";
 import { SlideUp } from "./slideup";
 import { showPortrait } from "./portraits";
@@ -2032,7 +2032,7 @@ export function createHud(controls: Controls): Hud {
   let wayPadKey = "";
   let wayPadAge = 0;
   /** The thumb buttons on show, measured with wayPad. */
-  let wayBtns: DOMRect[] = [];
+  let wayOff: Rect[] = [];
   let wayLast = 0;
 
   const stick = el("div", "fc-stick", root);
@@ -3203,22 +3203,24 @@ export function createHud(controls: Controls): Hud {
       // It keeps to a band under the score and the message, never over your animal or the ground ahead: over the goal's
       // side of it, pointing down at it, or slid toward the side it lies on, pointing that way.
       const v = w.view;
-      if (padKey() !== wayPadKey || --wayPadAge <= 0) {
-        wayPadKey = padKey();
+      const about = padKey() + board.className;
+      if (about !== wayPadKey || --wayPadAge <= 0) {
+        wayPadKey = about;
         wayPadAge = 90;
-        wayBtns = split ? [] : padBtns.filter((n) => !n.classList.contains("aside")).map((n) => n.getBoundingClientRect()).filter((q) => q.width > 0);
+        wayOff = split
+          ? []
+          : [...padBtns.filter((n) => !n.classList.contains("aside")), map, mapZoomBtn, ...(boardOpen ? [] : [board]), hearts, tl]
+              .map((n) => n.getBoundingClientRect())
+              .filter((q) => q.width > 0)
+              .map((q) => ({ x: q.left, y: q.top, w: q.width, h: q.height }));
       }
       const { w: hw, h: hh } = wayHalf;
       const b = boxes;
       const under = b && (!split && lineNow !== "" ? b.line : (b.zones ?? b.score));
       const top = under ? under.y + under.h + 5 : v.top + 60;
       const spot = markerBand(w.ndcX, w.ndcY, w.behind, w.turn, v, { top, half: hw, tall: hh });
-      // Never on a thumb button: it steps to the middle's side of it and points at the goal from there.
-      // Twice, as stepping off one can put it on the next.
-      for (const q of [...wayBtns, ...wayBtns]) {
-        if (spot.x + hw + 6 <= q.left || spot.x - hw - 6 >= q.right || spot.y + hh + 12 <= q.top || spot.y - hh - 6 >= q.bottom) continue;
-        spot.x = settings.leftHanded ? q.right + hw + 10 : q.left - hw - 10;
-      }
+      // Never on a thumb button, the map or the scoreboard under it: it steps to the middle's side and points from there.
+      spot.x = stepOff(spot.x, spot.y, hw, hh, wayOff, v.left + v.width / 2);
       // A tip on the smallest phones leaves it no room over the middle: it waits for the tip to go.
       way.classList.toggle("cramped", spot.y + hh > v.top + v.height * 0.33 && Math.abs(spot.x - v.left - v.width / 2) < v.width * 0.25 + hw);
       // It glides to where it goes.
