@@ -385,3 +385,23 @@ reach and a flag in tow, whichever is worst.
   hidden in 24 of 40 at 568x320 and in 20 of 40 at 814x380.
 - **Worth knowing:** at 667x375 in Capture there's no room beside the message on the board's side, so there it hangs just under the message.
 - No judge: a fix, not a look.
+
+## Round 20: one loud button, the rest quiet
+
+- **Before:** every thumb button had a bright color of its own, up to eight at once, many with how-to words in small print over the picture ("HOLD:
+  LOCK", "BRING THE").
+- **Now** the attack is the one in color. The rest are a white picture on a dark see-through disc, until one wants you: an item in hand, a teammate in
+  reach, a way out with a rival on your tail, something locked on, or your own thumb on it. Then it's in color. While one reloads, its disc fills up
+  behind a big number, and its ring flashes once when it's ready (not with Reduce motion on). The how-to words are there for a match's first 12 seconds
+  and while you hold the button. After that it's just its name. The Patrol Python has all of it too.
+- **Found on the way:** the medic button's countdown was 10 px on main. It's as big as the others now.
+- **Looked at:** every animal; at rest, with a flag and an item, and reloading; by day, sunset and night; on sand and snow; upright, on a desktop and at
+  568x320. No button moved or changed size (1,179 compared with main's styles), and a frame costs the same (0.71 ms on both, Stealth Eagle).
+- **Ship gate (the same four moments at 932x430, 1 judge):** won, 3 of 4 pictures. "A saves colour for the main button (plus the missile), so that button
+  wins the glance, and its white icons and short labels stay readable on grass, snow and night."
+- **Bar gate against Overwatch (1 judge):** lost: "The five see-through discs (BOOST, ROLL, LOOP, LASER, RAIN) let trees, cloud and grass show through,
+  so they look switched off; give them the gun button's opaque fill, dark rim and bottom lip, with a different fill colour per action. In the same pass,
+  redraw ROLL and LOOP, which are the same circular arrow mirrored, as two different silhouettes (a sideways barrel roll and a vertical loop), and
+  shrink the BOOST and LASER labels so they stop touching their rings."
+- **Next:** both judges said a button that's ready looks switched off, and that ROLL and LOOP are mirrored twins. And on main too: with a flag, the
+  Patrol Python's BURST stands on its PURSUIT.
