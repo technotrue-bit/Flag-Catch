@@ -535,6 +535,26 @@ describe("the dogfight camera", () => {
     }
   });
 
+  it("and however little room there is, it still leans some way into a hard turn", () => {
+    for (const mine of ["eagle", "raven"])
+      for (const way of [1, -1])
+        for (const up of [3, 4, 5])
+          for (const off of [9, 12]) {
+            const { m, me, foe } = meet({ y: up, z: off, ride: "raven" }, mine);
+            after(me, foe);
+            const cam = new DogCam();
+            Object.assign(cam, { shape: 844 / 390, brim: 0.2, brimWide: 0.72 });
+            for (let t = 0; t < 2; t += 1 / 60) {
+              me.heading = 2.2 * way * t;
+              const to = me.heading + 1.5 * way;
+              Object.assign(foe, { x: off * Math.sin(to), z: off * Math.cos(to), heading: to + Math.PI });
+              cam.update(1 / 60, m, me, me.heading);
+              cam.place(me.x, me.y, me.z, me.heading + cam.yaw, 1);
+            }
+            expect(cam.roll * way, `${mine}, turning ${way}, one ${up} m up and ${off} m off, well round to the inside`).toBeGreaterThan(0.19);
+          }
+  });
+
   describe("with a rival coming at you", () => {
     /** One `off` meters out and `up` over you, facing you from `round` to your left (rad), as the view settles on them. */
     const coming = (off: number, { up = 2.5, round = 0.4, held = SIDEWAYS, mine = "bat" } = {}) => {

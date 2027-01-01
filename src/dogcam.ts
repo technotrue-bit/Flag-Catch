@@ -166,11 +166,13 @@ export const DOGCAM = {
    * It leans into your turns as your plane does: by this much for each rad/s, up to this far (rad); a helicopter's a good deal
    * less. Leaning lifts whoever is on the inside of the turn. Once that would have one of you out of the clear part of the
    * picture (see `fit`) it's held back, and from this much over (halves of its height) it goes only as far as you both fit.
+   * But never to less than this, or it would lie flat just as you turn hard to get at them, or away.
    */
   tip: 0.2,
   tipMax: 0.48,
   tipHeli: 0.035,
   tipOver: 0.15,
+  tipLeast: 0.2,
   /**
    * The picture slides up and down to keep you both in that part of it. Hunted, that's with this much of your wings below the
    * words, as long as the middle of whoever is lower stays this near its own middle (halves of its height).
@@ -653,8 +655,8 @@ export class DogCam {
       const left = lower.right - upper.right;
       const apart = Math.hypot(left, upper.up - lower.up);
       if (apart > room) {
-        const most = Math.max(0, Math.abs(Math.atan2(left, upper.up - lower.up)) - Math.acos(room / apart));
-        const held = mix(DOGCAM.tipMax, Math.min(most, DOGCAM.tipMax), smooth(0, DOGCAM.tipOver, apart - room) * seen);
+        const most = Math.abs(Math.atan2(left, upper.up - lower.up)) - Math.acos(room / apart);
+        const held = mix(DOGCAM.tipMax, clamp(most, DOGCAM.tipLeast, DOGCAM.tipMax), smooth(0, DOGCAM.tipOver, apart - room) * seen);
         if (left > 0) this.leanLeft = held;
         else this.leanRight = held;
       }
