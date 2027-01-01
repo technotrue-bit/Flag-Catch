@@ -97,7 +97,7 @@ export function cloudOver(world: WorldDef, rain: number): number {
  */
 const HOUR: Record<Daytime, { gold: number; sun: number; shade: number; haze: number; lit: number }> = {
   morning: { gold: 0.75, sun: 1.35, shade: 0.56, haze: 0.66, lit: 1.45 },
-  day: { gold: 0.62, sun: 1.35, shade: 0.56, haze: 0.66, lit: 1.35 },
+  day: { gold: 0.66, sun: 1.35, shade: 0.56, haze: 0.66, lit: 1.35 },
   sunset: { gold: 0.8, sun: 1.4, shade: 0.62, haze: 0.85, lit: 1.4 },
   night: { gold: 0.3, sun: 1.4, shade: 0.7, haze: 0.92, lit: 1.4 },
 };
