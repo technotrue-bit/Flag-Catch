@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { ANIMALS, type AnimalDef } from "./animals";
 import { brimOf, brimWide, overlaps, thumbsOf, viewBoxes } from "./clearview";
 import { WINGTIPS } from "./contrail";
-import { DOGCAM, DogCam, flyerBox, slimShot } from "./dogcam";
+import { DOGCAM, DogCam, fitBurst, flyerBox, raider, slimShot } from "./dogcam";
 import { onTail } from "./dogfight";
 import { type Rect, dsLayout } from "./ds";
 import { type Match, NO_INPUT, createMatch, setAnimal, step, tune } from "./sim";
@@ -1114,5 +1114,132 @@ describe("a shot going by the lens", () => {
   it("still has some thickness when it goes right through the lens", () => {
     expect(slimShot(lens, 0, 5, 2, 0, 0, 46, 5)).toBeGreaterThan(0);
     expect(slimShot(lens, 0, 5, 0, 0, 0, 0, 0)).toBeGreaterThan(0);
+  });
+});
+
+describe("a rival making an attack run at you", () => {
+  /**
+   * You flying straight on at 12 m/s, and a Raven coming at you from 30 m ahead, `round` to your left, at 17 m/s, on a line that goes
+   * `wide` meters by you to your left and `up` over you. You aren't firing at it. Gives the picture every 60th of a second till it's well gone.
+   */
+  const dive = ({ round = 0, wide = 3.5, up = 2, held = SIDEWAYS, mine = "bat", still = false, turn = 0 } = {}) => {
+    const { m, me, foe } = meet({ z: 30, ride: "raven" }, mine);
+    const way = round + Math.PI;
+    const cam = new DogCam();
+    cam.shape = held.shape;
+    const film: { them: ReturnType<typeof seen>; you: ReturnType<typeof seen>; width: number; wing: number; gap: number; k: number; facing: number; braced: number; lens: number }[] = [];
+    Object.assign(me, { heading: 0, speed: 12 });
+    Object.assign(foe, { heading: way, speed: 17 });
+    // Where they'd go by, and back along their way from there.
+    const from = { x: Math.sin(round) * 30 + Math.cos(round) * wide, z: Math.cos(round) * 30 - Math.sin(round) * wide };
+    for (let i = 0; i < 150; i++) {
+      const t = i / 60;
+      me.heading = turn * Math.max(0, t - 0.6);
+      me.x += (Math.sin(me.heading) * 12) / 60;
+      me.z += (Math.cos(me.heading) * 12) / 60;
+      Object.assign(foe, { x: from.x + Math.sin(way) * 17 * t, y: 14 + up, z: 12 * Math.min(t, 1) + from.z + Math.cos(way) * 17 * t });
+      if (still) cam.reset();
+      else cam.update(1 / 60, m, me, me.heading);
+      const them = seen(cam, me, foe, 0.9, held);
+      const you = seen(cam, me, me, 0.9, held);
+      const share = (r: number, far: number): number => r / (far * Math.tan((held.fov * cam.lens * Math.PI) / 360) * held.shape);
+      const gap = Math.hypot(foe.x - cam.eye.x, foe.y + 0.9 - cam.eye.y, foe.z - cam.eye.z);
+      film.push({ them, you, width: share(WINGTIPS.raven[0], them.far), wing: (2.2 * held.shape * share(1, you.far)) / 2, gap, k: cam.k, facing: me.heading + cam.yaw, braced: cam.braced, lens: cam.lens });
+    }
+    return { film, cam, m, me, foe, shown: film.filter((f) => f.them.ahead && Math.abs(f.them.x - 0.5) < 0.5 && Math.abs(f.them.y - 0.5) < 0.5) };
+  };
+
+  it("is whoever has their nose on you and is closing fast, near enough, in the air", () => {
+    const { m, me, foe } = meet({ z: 24, h: Math.PI, ride: "raven" });
+    Object.assign(me, { speed: 10 });
+    Object.assign(foe, { speed: 17 });
+    expect(raider(m, me)).toBe(foe);
+    const but = (change: object): P | undefined => {
+      const was = { ...foe };
+      Object.assign(foe, change);
+      const got = raider(m, me);
+      Object.assign(foe, was);
+      return got;
+    };
+    expect(but({ heading: Math.PI + 1.2 }), "nose elsewhere").toBeUndefined();
+    expect(but({ z: 40 }), "too far off").toBeUndefined();
+    expect(but({ out: 3 }), "out").toBeUndefined();
+    expect(but({ stun: 1 }), "stunned").toBeUndefined();
+    expect(but({ speed: -10 }), "not closing").toBeUndefined();
+    expect(but({ team: me.team }), "on your side").toBeUndefined();
+    expect(but({ z: -20, heading: 0 }), "on your tail, which has a view of its own").toBeUndefined();
+  });
+
+  it("brings the view in at once, without you firing at them", () => {
+    for (const round of [0, 0.5, -0.8]) {
+      const { film } = dive({ round });
+      expect(film[30].k, `from ${round}`).toBeGreaterThan(0.9);
+      expect(film[30].braced, `from ${round}`).toBeGreaterThan(0.7);
+    }
+  });
+
+  it("but not one who's only flying by, wide of you", () => {
+    for (const wide of [14, -14, 18]) for (const f of dive({ wide }).film.slice(0, 40)) expect(f.k, `${wide} m wide`).toBe(0);
+  });
+
+  it("they loom up from a speck and tear by the lens, a third of the picture wide or more, on either side and whatever you fly", () => {
+    for (const mine of ["bat", "eagle", "raven"])
+      for (const wide of [3.5, -3.5, 5, -5])
+        for (const up of [0.5, 2, 3.5]) {
+          const at = `${mine}, ${wide} m wide, ${up} m up`;
+          const { film, shown } = dive({ wide, up, mine });
+          expect(film[3].width, at).toBeLessThan(0.09);
+          expect(Math.max(...shown.map((f) => f.width)), at).toBeGreaterThan(1 / 3);
+          // Near, and never through it.
+          const nearest = Math.min(...film.map((f) => f.gap));
+          expect(nearest, at).toBeGreaterThan(1.8);
+          expect(nearest, at).toBeLessThan(6);
+        }
+  });
+
+  it("and it holds still for that, where it would have turned with them", () => {
+    const { film } = dive({ wide: 4 });
+    const by = film.findIndex((f) => !f.them.ahead);
+    expect(by).toBeGreaterThan(20);
+    const swung = Math.abs(film[by].facing - film[by - 20].facing);
+    expect(swung).toBeLessThan(0.15);
+  });
+
+  it("with all of you in the picture the whole time, however you hold the phone and whichever way you turn", () => {
+    for (const held of [SIDEWAYS, UPRIGHT])
+      for (const turn of [0, 1.5, -1.5])
+        for (const wide of [3.5, -4.5]) {
+          const at = `${held === UPRIGHT ? "upright" : "sideways"}, turning ${turn}, ${wide} m wide`;
+          for (const f of dive({ held, turn, wide }).film) {
+            expect(f.you.y + f.wing, at).toBeLessThan(1.02);
+            expect(f.you.y - f.wing, at).toBeGreaterThan(0);
+            expect(Math.abs(f.you.x - 0.5) + f.wing / held.shape, at).toBeLessThan(0.5);
+          }
+        }
+  });
+
+  it("then goes back to looking where you fly, and lets go", () => {
+    const { film, cam, m, me, foe } = dive();
+    expect(Math.abs(film[149].facing)).toBeLessThan(0.2);
+    foe.out = 9;
+    for (let i = 0; i < 360; i++) cam.update(1 / 60, m, me, me.heading);
+    expect(cam.braced).toBeLessThan(0.02);
+    expect(cam.k).toBeLessThan(0.02);
+  });
+
+  it("has none of this with Reduce motion, nor anything left over from one", () => {
+    for (const f of dive({ still: true }).film) expect([f.k, f.braced, f.lens]).toEqual([0, 0, 1]);
+    const { cam } = dive();
+    cam.reset();
+    expect([cam.k, cam.braced, cam.yaw, cam.roll, cam.raider]).toEqual([0, 0, 0, 0, undefined]);
+  });
+});
+
+describe("a burst or a missile right by the lens", () => {
+  it("is no bigger in the picture than from the usual view", () => {
+    expect(fitBurst(12, 62)).toBe(1);
+    expect(fitBurst(30, 40)).toBe(1);
+    for (const [far, fov] of [[8, 62], [8, 40], [5, 62]]) expect(fitBurst(far, fov) / (far * fov)).toBeCloseTo(1 / (12 * 62), 6);
+    expect(fitBurst(0.5, 40)).toBe(0.25);
   });
 });

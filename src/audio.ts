@@ -418,6 +418,20 @@ export const sfx = {
     if (!allowSfx("sting", near, 0.045)) return;
     tone("square", 1900, 2400, 0.03, pan, 0.06 * near, 0, "pop");
   },
+  /** A rival's plane tearing by right next to you: its engine's howl, dropping as it goes, and the air it drags after it. */
+  flyBy(pan: number, near: number) {
+    if (!allowSfx("flyBy", 0, 0.4)) return;
+    tone("sawtooth", 680, 150, 0.5, pan, 0.17 * near);
+    tone("triangle", 340, 80, 0.62, pan, 0.34 * near);
+    hiss(0.5, 1700, pan, 0.62 * near);
+    hiss(0.55, 600, pan * 0.5, 0.45 * near, "sfx", 0.1);
+  },
+  /** A round that just missed you, cracking past. */
+  zip(pan: number, near: number) {
+    if (!allowSfx("zip", 0, 0.07)) return;
+    hiss(0.05, 5600, pan, 0.26 * near, "pop");
+    tone("sine", 3400, 900, 0.1, pan, 0.11 * near, 0.01, "pop");
+  },
   /** A plane's boost kicking in: a rushing whoosh and a rising engine note. */
   boost(pan: number, near: number) {
     if (!allowSfx("boost", near, 0.08)) return;

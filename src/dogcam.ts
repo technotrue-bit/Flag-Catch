@@ -62,6 +62,55 @@ export const DOGCAM = {
   passNear: 4.5,
   passZoom: 0.3,
   passUnder: 1.5,
+  /**
+   * An attack run: a rival comes at you from ahead or the side, nose on you and closing this fast (m/s), from this far off (m).
+   * The view comes in for it whether or not you're firing at them, quickly (`raidIn`), as it's over in a second. It's with them
+   * till they've been gone by this long, or while they're this near (s, m), and stays in this long for the next one (s).
+   */
+  raidFrom: 32,
+  raidClosing: 7,
+  raidNose: 0.8,
+  /** And they're really on their way to you: they'd go by within this far if they flew straight on (m, or that share of how far off they are). */
+  raidMiss: 6.5,
+  raidWide: 0.4,
+  raidStay: 0.5,
+  raidNear: 10,
+  raidIn: 9,
+  raidHold: 2.6,
+  /**
+   * It flies this far behind you, and as they come in from `duckFrom` to `duckTo` it ducks down to this far over you, under the
+   * line they're on by `duckUnder` at least, and `duckMost` if it can, so they come over the top against the sky (m).
+   */
+  raidBack: 6.2,
+  raidUp: 3.4,
+  duckFrom: 20,
+  duckTo: 9,
+  duckUp: 1.3,
+  duckUnder: 1,
+  duckMost: 1.8,
+  /**
+   * It slides over toward where they'll go by, up to half the way there and this far (m), but never nearer to the line
+   * they're on than `raidBy`, moving out of it by up to `raidOut`. So they tear past the lens big, and never through it.
+   */
+  raidBy: 3.4,
+  raidSide: 4,
+  raidOut: 3,
+  /**
+   * From this near (m) it stops turning with them and holds the way it's looking, for this long at most (s), so they tear past
+   * it. Turning with them, you'd always be between it and them.
+   */
+  heldFrom: 13,
+  heldMost: 1,
+  /**
+   * And its lens closes in on the pair of you by up to this much, as far as it can with you both whole: from `loomFrom` off, all
+   * the way by `loomTo` (m), which is where they open fire. So they start as a speck and loom up over you.
+   */
+  raidZoom: 0.44,
+  loomFrom: 27,
+  loomTo: 11,
+  /** How far off the usual view is from a burst next to you (m), and how much it takes in (degrees): see fitBurst. */
+  burstFar: 12,
+  burstFov: 62,
   /** With the rival right on top of you it stands back by this much more, to keep you both in the picture. */
   crowd: 2.6,
   /**
@@ -239,6 +288,29 @@ export function quarry(m: Match, me: Player): Player | undefined {
 }
 
 /**
+ * The rival flyer making an attack run at `me` (see raidFrom), if there is one. It goes by where they are, which way they point
+ * and how fast they're going, as that's all another phone knows of them online.
+ */
+export function raider(m: Match, me: Player): Player | undefined {
+  let best: Player | undefined;
+  let bestD: number = DOGCAM.raidFrom;
+  for (const o of m.players) {
+    if (o.team === me.team || o.out > 0 || o.stun > 0 || !flies(o.def) || cloaked(o)) continue;
+    const dx = me.x - o.x;
+    const dz = me.z - o.z;
+    const d = Math.hypot(dx, dz);
+    if (d >= bestD || d < 0.5) continue;
+    const nose = (dx * Math.sin(o.heading) + dz * Math.cos(o.heading)) / d;
+    const mine = (dx * Math.sin(me.heading) + dz * Math.cos(me.heading)) / d;
+    // (One behind you that you're flying away from is on your tail, which has a view of its own.)
+    if (nose < DOGCAM.raidNose || mine > 0.3 || o.speed * nose - me.speed * mine < DOGCAM.raidClosing) continue;
+    best = o;
+    bestD = d;
+  }
+  return best;
+}
+
+/**
  * How thick to draw a shot, as a share of its usual self, so one going right by the `lens` doesn't cover the picture.
  * It's at x, y, z, flying at vx, vy, vz, and its tail trails `long` meters behind it. Only how it looks: where it goes
  * and what it hits are the sim's.
@@ -263,6 +335,12 @@ export function flyerBox(o: Player, x: number, y: number, m: number): Rect {
   return { x: x - r, y: y - r, w: 2 * r, h: r + DOGCAM.half * m };
 }
 
+/**
+ * How big to draw a burst or a missile `far` meters from the lens of a dogfight, as a share of its usual self, with the view `fov` degrees high:
+ * no bigger in the picture than it was from `DOGCAM.burstFar` off on the usual lens, or it would hide you both.
+ */
+export const fitBurst = (far: number, fov: number): number => clamp((far * fov) / (DOGCAM.burstFar * DOGCAM.burstFov), 0.25, 1);
+
 export class DogCam {
   /** How far in it is, 0 (the view as ever) to 1. */
   k = 0;
@@ -282,6 +360,14 @@ export class DogCam {
   get chase(): number {
     return this.tight * this.on;
   }
+  /** How much of an attack run on you it is, 0 to 1: the view has to be quick to be there in time. */
+  get braced(): number {
+    return this.raid * this.hunt * (1 - this.punch);
+  }
+  /** Whoever is making one, if anyone is. */
+  get raider(): Player | undefined {
+    return this.raids;
+  }
   /** How near a rival coming at you has got: 1 as they go by, with the view all the way in. */
   get rush(): number {
     return this.tight * this.pass;
@@ -293,7 +379,7 @@ export class DogCam {
   get lens(): number {
     const hunted = DOGCAM.zoom * this.long * (1 - this.under) * (1 - this.hunt);
     const chasing = this.on * mix(DOGCAM.zoomFar, DOGCAM.zoomNear, this.closing) * mix(DOGCAM.zoomLevel, 1, this.tucked) * (1 - this.high) * this.hunt;
-    const passing = DOGCAM.passZoom * this.pass * this.hunt;
+    const passing = Math.max(DOGCAM.passZoom * this.pass, DOGCAM.raidZoom * this.loom) * this.hunt;
     return Math.max(1 - (hunted + chasing + passing) * this.k * (1 - this.punch) * (1 - this.loop), this.open);
   }
   /** How much higher than usual it flies to hunt a rival above (it drops a little) or below you (m). */
@@ -341,6 +427,25 @@ export class DogCam {
   private stood = 0;
   /** How near they've got, coming at you, 0 to 1 (see passFar). */
   private pass = 0;
+  /** Whoever is making an attack run at you, for `raidT` more seconds, and how far the view has gone over to that, 0 to 1. */
+  private raids: Player | undefined;
+  private raidT = 0;
+  private raid = 0;
+  /** Whoever it's watching for one, where they are from you and which way they're going past you (m, m/s), and how far over and up it should slide for that, and has. */
+  private mark: Player | undefined;
+  private from = { x: 0, y: 0, z: 0 };
+  private past = { x: 0, y: 0, z: 0 };
+  private over = { side: 0, up: 0 };
+  private overNow = { side: 0, up: 0 };
+  /** Which side of it they're going by, 1 to your left. 0 with nobody coming. */
+  private way = 0;
+  /** Which way it's holding its look as they go by (not a number when it isn't), for how much longer, and how free it is to turn again. */
+  private held = Number.NaN;
+  private heldT = 0;
+  private free = 1;
+  /** How far it has ducked for them, and how far its lens has closed in on them, 0 to 1. */
+  private duck = 0;
+  private loom = 0;
   /** The furthest it should lean to your left and to your right (rad), and what that has eased to. */
   private leanLeft: number = DOGCAM.tipMax;
   private leanRight: number = DOGCAM.tipMax;
@@ -387,8 +492,11 @@ export class DogCam {
   private banked = 0;
 
   reset(): void {
-    this.k = this.loop = this.yaw = this.roll = this.punch = this.foeT = this.lift = this.crowd = this.on = this.closing = this.high = this.pass = this.extra = this.wait = this.turn = 0;
-    this.foe = this.prey = undefined;
+    this.k = this.loop = this.yaw = this.roll = this.punch = this.foeT = this.lift = this.crowd = this.on = this.closing = this.high = this.pass = this.raid = this.raidT = this.extra = this.wait = this.turn = 0;
+    this.foe = this.prey = this.raids = this.mark = undefined;
+    this.overNow.side = this.overNow.up = this.duck = this.loom = this.heldT = 0;
+    this.held = Number.NaN;
+    this.free = 1;
     this.soar = this.open = this.fall = this.into = this.tilted = this.banked = 0;
     this.lastH = Number.NaN;
     this.settle();
@@ -437,6 +545,19 @@ export class DogCam {
     this.foe = chaser ?? (this.foeT > 0 && this.foe && this.foe.out <= 0 && !cloaked(this.foe) ? this.foe : undefined);
     // Shaken off, they fly on past you: it turns to them like any rival you're after, as you could well be now.
     if (up && !rival && !chaser && this.foe && Math.abs(bearing(this.foe)) < DOGCAM.beside) rival = this.foe;
+    // One diving on you is the one to watch, whether or not you're firing at them, till they've gone by.
+    const mark = up && !chaser ? (raider(m, me) ?? this.raids) : undefined;
+    const coming = !!mark && this.track(dt, mark, me);
+    const near = (o: Player): boolean => Math.hypot(o.x - me.x, o.y - me.y, o.z - me.z) < DOGCAM.raidNear && Math.abs(bearing(o)) < DOGCAM.beside;
+    const still = coming || (!!this.raids && (!Number.isNaN(this.held) || (this.raidT > 0 && near(this.raids))));
+    this.raidT = still ? DOGCAM.raidStay : this.raidT - dt;
+    this.raids = mark && this.raidT > 0 && mark.out <= 0 && !cloaked(mark) ? mark : undefined;
+    rival ??= this.raids;
+    const raid = rival && rival === this.raids ? 1 : 0;
+    this.raid += (raid - this.raid) * ease(raid ? 5 : 2.5);
+    this.hold(dt, raid > 0 && up && !chaser);
+    this.overNow.side += (this.over.side * raid - this.overNow.side) * ease(8);
+    this.overNow.up += (this.over.up * raid - this.overNow.up) * ease(8);
     const soar = rival && rival === this.prey && dt > 0 ? clamp((rival.y - this.preyY) / dt, 0, 14) : 0;
     this.soar += (soar - this.soar) * ease(14);
     const over = rival ? rival.y - me.y : 0;
@@ -445,7 +566,7 @@ export class DogCam {
     this.prey = rival;
     this.preyY = rival?.y ?? 0;
     this.preyOver = over;
-    this.wait = up && (rival || chaser || m.missileLock) ? DOGCAM.hold : Math.max(0, this.wait - dt);
+    this.wait = up && (rival || chaser || m.missileLock) ? Math.max(this.raids ? DOGCAM.raidHold : DOGCAM.hold, this.wait - dt) : Math.max(0, this.wait - dt);
     const inn = this.wait > 0 && up;
 
     let yaw = 0;
@@ -456,14 +577,16 @@ export class DogCam {
     let closing = 0;
     let high = 0;
     let pass = 0;
+    let loom = 0;
     if (rival) {
       const d = Math.hypot(rival.x - me.x, rival.z - me.z);
       const off = bearing(rival);
       after = Math.abs(off) < DOGCAM.beside || !chaser;
       // Eyes on them while they're ahead or to the side; once they're round behind you it looks where you're going.
-      const see = (1 - smooth(1.7, 2.5, Math.abs(off))) * smooth(1.5, 6, d);
+      const see = (1 - smooth(1.7, 2.5, Math.abs(off))) * smooth(1.5, mix(6, 3, raid), d);
       yaw = clamp(off * DOGCAM.swing, -DOGCAM.swingMax, DOGCAM.swingMax) * see;
-      lift = clamp(over + this.fall * DOGCAM.drop, -6, 6) * see;
+      // (One diving on you isn't dropping away under you: they're coming over the top.)
+      lift = clamp(over + this.fall * DOGCAM.drop * (1 - this.raid), -6, 6) * see;
       crowd = 1 - smooth(3, 9, d);
       if (after && !this.heli && !this.wide) {
         const away = wrap(Math.atan2(rival.x - me.x, rival.z - me.z) - rival.heading);
@@ -475,6 +598,8 @@ export class DogCam {
         const near = 1 - smooth(DOGCAM.passNear, DOGCAM.passFar, Math.hypot(d, rival.y - me.y));
         const facing = Math.cos(wrap(Math.atan2(me.x - rival.x, me.z - rival.z) - rival.heading));
         pass = near * smooth(0, 0.6, facing) * smooth(-DOGCAM.passUnder, 0, rival.y - me.y) * (1 - smooth(1.7, 2.5, Math.abs(off)));
+        // Diving on you it has to be there before they fire, and stays while they turn away to go by.
+        loom = raid * (1 - smooth(DOGCAM.loomTo, DOGCAM.loomFrom, d)) * (Number.isNaN(this.held) ? 1 - smooth(1.6, 2.1, Math.abs(off)) : 1);
       }
     }
     // One view or the other; with neither (you've just shaken them off, say) it stays as it is.
@@ -496,7 +621,7 @@ export class DogCam {
     } else this.aim += ((-this.slid * DOGCAM.ahead) / this.tail - this.aim) * ease(4);
     this.extra += (Math.max(0, DOGCAM.low - me.alt) * DOGCAM.lowUp - this.extra) * ease(3);
 
-    this.near += ((inn ? 1 : 0) - this.near) * ease(inn ? DOGCAM.inRate : DOGCAM.outRate);
+    this.near += ((inn ? 1 : 0) - this.near) * ease(inn ? mix(DOGCAM.inRate, DOGCAM.raidIn, this.raid) : DOGCAM.outRate);
     // All the way out, it's ready to start the next one afresh.
     if (!inn && this.near < 0.002) this.settle();
     const loop = me.loopT > 0 ? Math.min(1, 1.6 * Math.sin(Math.PI * (1 - me.loopT / tune.loopTime))) : 0;
@@ -507,13 +632,19 @@ export class DogCam {
     const spun = Number.isNaN(this.lastH) || dt <= 0 ? 0 : wrap(heading - this.lastH) / dt;
     this.lastH = heading;
     this.turn += (clamp(spun, -6, 6) - this.turn) * ease(7);
-    this.yaw += (yaw - this.yaw) * ease(5);
+    const holding = !Number.isNaN(this.held);
+    this.free += ((holding ? 0 : 1) - this.free) * ease(holding ? 30 : 3);
+    if (holding) this.yaw = clamp(wrap(this.yaw + wrap(this.held - this.facing) * ease(14)), -DOGCAM.swingMax, DOGCAM.swingMax);
+    else this.yaw += wrap(yaw - this.yaw) * ease(5 * this.free);
     this.lift += (lift - this.lift) * ease(5);
     this.crowd += (Math.max(crowd * (1 - on), high * DOGCAM.highBack) - this.crowd) * ease(high > 0.1 ? 10 : 3);
     this.on += (on - this.on) * ease(on > this.on ? 2.5 : 4);
     this.closing += (closing - this.closing) * ease(4);
     this.high += (high - this.high) * ease(high > this.high ? 14 : 3);
     this.pass += (pass - this.pass) * ease(pass > this.pass ? 10 : 4);
+    this.loom += (loom - this.loom) * ease(loom > this.loom ? 9 : 7);
+    const close = rival ? 1 - smooth(DOGCAM.duckTo, DOGCAM.duckFrom, Math.hypot(this.from.x, this.from.y, this.from.z)) : 0;
+    this.duck += (close * raid - this.duck) * ease(9);
     this.asideNow += (this.aside - this.asideNow) * ease(5);
     this.raiseNow += (this.raise - this.raiseNow) * ease(12);
     this.stood += (this.stand - this.stood) * ease(5);
@@ -529,6 +660,48 @@ export class DogCam {
     this.punch += ((tight ? 1 : 0) - this.punch) * ease(tight ? DOGCAM.rollIn : DOGCAM.rollOut);
     this.still += ((rolling ? 0 : 1) - this.still) * ease(rolling ? DOGCAM.rollIn : DOGCAM.rollOut);
     this.roll += ((up ? tip : 0) - this.roll) * ease(rolling ? 16 : 9);
+  }
+
+  /** Keeps up with where `o` is from you and which way they're going past you. Says whether that's an attack run: fast, and right by you. */
+  private track(dt: number, o: Player, me: Player): boolean {
+    const { from, past } = this;
+    const fresh = o !== this.mark;
+    this.mark = o;
+    for (const k of ["x", "y", "z"] as const) {
+      const now = o[k] - me[k];
+      const v = fresh || dt <= 0 ? 0 : clamp((now - from[k]) / dt, -60, 60);
+      past[k] += (v - past[k]) * (fresh ? 1 : Math.min(1, dt * 14));
+      from[k] = now;
+    }
+    const d = Math.hypot(from.x, from.y, from.z) || 1;
+    const along = this.closing3() * d;
+    const speed = Math.hypot(past.x, past.y, past.z) || 1;
+    const miss = Math.sqrt(Math.max(0, d * d - (along / speed) ** 2));
+    return along / d > DOGCAM.raidClosing && miss < Math.max(DOGCAM.raidMiss, DOGCAM.raidWide * d);
+  }
+
+  /** How fast they're closing on you (m/s). */
+  private closing3(): number {
+    const { from, past } = this;
+    return -(from.x * past.x + from.y * past.y + from.z * past.z) / (Math.hypot(from.x, from.y, from.z) || 1);
+  }
+
+  /** Whether it holds the way it's looking, for the rival making an attack run to go by (see heldFrom). */
+  private hold(dt: number, raid: boolean): void {
+    const { from } = this;
+    const d = Math.hypot(from.x, from.y, from.z);
+    if (Number.isNaN(this.held)) {
+      const ahead = Math.cos(wrap(Math.atan2(from.x, from.z) - this.facing));
+      if (raid && d < DOGCAM.heldFrom && this.closing3() > DOGCAM.raidClosing && ahead > 0.5) {
+        this.held = this.facing;
+        this.heldT = DOGCAM.heldMost;
+      }
+      return;
+    }
+    this.heldT -= dt;
+    // Till they're behind it, or drawing off ahead of it again.
+    const along = from.x * Math.sin(this.held) + from.z * Math.cos(this.held);
+    if (!raid || this.heldT <= 0 || along < -DOGCAM.raidBack - 2 || (d > DOGCAM.heldFrom && along > 0)) this.held = Number.NaN;
   }
 
   /**
@@ -563,13 +736,17 @@ export class DogCam {
     const fz = Math.cos(yaw);
     const h = this.hunt;
     const p = this.punch;
-    const tight = mix(DOGCAM.back, DOGCAM.chaseBack, this.on * mix(DOGCAM.chaseLevel, 1, this.tucked)) + DOGCAM.crowd * this.crowd + (this.wide ? DOGCAM.wideBack * this.beneath : 0);
+    const raid = this.raid * h * (1 - p);
+    const far = mix(DOGCAM.back, DOGCAM.chaseBack, this.on * mix(DOGCAM.chaseLevel, 1, this.tucked)) + DOGCAM.crowd * this.crowd + (this.wide ? DOGCAM.wideBack * this.beneath : 0);
+    const tight = mix(far, DOGCAM.raidBack + (this.wide ? DOGCAM.wideBack : 0), raid);
     const back = (mix(mix(this.tail + DOGCAM.deepBack * this.under, tight * (1 + this.stood), h), DOGCAM.rollBack, p) + (this.heli ? DOGCAM.heliBack : 0)) * zoom;
     const up = (mix(mix(mix(DOGCAM.over + this.rise, DOGCAM.deepUp, this.under), mix(DOGCAM.up, DOGCAM.chaseUp, this.on * this.tucked) + this.climb, h), DOGCAM.rollUp, p) + this.extra * (1 - p) + (this.heli ? DOGCAM.heliUp : 0)) * zoom;
     const side = this.slid * (1 - h) * (1 - p) * zoom;
     this.eye.x = x - fx * back + fz * side;
-    this.eye.y = y + up;
+    // One over you comes over the top of a low view, against the sky.
+    this.eye.y = y + mix(up, Math.min(up, mix(DOGCAM.raidUp, DOGCAM.duckUp, this.duck) * zoom), raid * smooth(-1.5, 0, this.from.y));
     this.eye.z = z - fz * back - fx * side;
+    this.meet(x, y, z, raid);
     // Never in the way of a rival coming by, or they'd fill the picture and hide you. One still behind it isn't in the picture.
     if (this.foe) {
       const dx = this.eye.x - this.foe.x;
@@ -617,13 +794,16 @@ export class DogCam {
       const ahead = 1 - smooth(0.7, 1.1, Math.abs(them.left));
       // Leaning toward them lifts them further over you. One coming at you has to be whole at the side of it too.
       const tall = (them.up - you.up) * cos + them.left * sin + wings + reach;
-      const wide = Math.atan(Math.tan(Math.min(1.4, Math.abs(them.left) + wings)) / this.shape) * smooth(0, 0.4, this.pass);
+      const wide = Math.atan(Math.tan(Math.min(1.4, Math.abs(them.left) + wings)) / this.shape) * smooth(0, 0.4, Math.max(this.pass, this.loom));
       const need = Math.max(tall / (2 * clear), wide) / all;
       this.open = clamp(need, 0, 1) * ahead * h;
       this.stand = clamp(need * (1 + this.stood) - 1, 0, DOGCAM.standBack) * ahead * h * (1 - p);
       const least = this.eye.y + Math.tan(them.up - Math.atan(Math.tan(all * this.lens) * (2 * clear - 1) - wings)) * flat;
       this.at.y += Math.max(0, least - this.at.y) * ahead * h * (1 - p);
     }
+    // (Slid over for one diving on you, you're off to the side of it, and have to be whole there too.)
+    const mine = Math.atan(Math.tan(Math.min(1.4, Math.abs(you.left) + 1.05 * this.half * you.m)) / this.shape) / all;
+    if (raid > 0) this.open = Math.max(this.open, Math.min(1, mine) * raid);
     // ...and you stay whole at the bottom, whoever is up there.
     const most = this.eye.y + Math.tan(you.up + Math.atan(Math.tan(all * this.lens) - reach)) * flat;
     this.at.y += Math.min(0, most - this.at.y) * h * (1 - p);
@@ -636,6 +816,38 @@ export class DogCam {
       this.open = Math.max(this.open, clamp((top + foot) / (2 * clear * all), 0, 1) * this.long * (1 - h));
     }
     this.fit(x, y, z);
+  }
+
+  /**
+   * For a rival's attack run: how far the eye should slide, to your left and up, for the line they're on to go by it over the
+   * top or to one side, near but not through it. And slides it as far as that has eased to.
+   */
+  private meet(x: number, y: number, z: number, raid: number): void {
+    this.over.side = this.over.up = 0;
+    if (raid < 0.01) {
+      this.way = 0;
+      return;
+    }
+    const [lx, lz] = [Math.cos(this.facing), -Math.sin(this.facing)];
+    const v = this.past;
+    const speed = Math.hypot(v.x, v.y, v.z);
+    const rel = { x: x + this.from.x - this.eye.x, y: y + this.from.y + 0.9 - this.eye.y, z: z + this.from.z - this.eye.z };
+    // Where they'd be nearest to it, if they flew straight on. (Alongside you, going nowhere much, that's about where they are.)
+    const t = clamp(-(rel.x * v.x + rel.y * v.y + rel.z * v.z) / Math.max(1, speed ** 2), 0, 1.5) * smooth(3, 9, speed);
+    const side = (rel.x + v.x * t) * lx + (rel.z + v.z * t) * lz;
+    const up = rel.y + v.y * t;
+    // Under their line by a little, but not so far that they're gone over the top of the picture, then to the side of it.
+    this.over.up = (up < DOGCAM.duckUnder ? Math.max(-1, up - DOGCAM.duckUnder) : clamp(up - DOGCAM.duckMost, 0, 1.5)) * this.duck;
+    const clear = Math.sqrt(Math.max(0, DOGCAM.raidBy ** 2 - (up - this.over.up) ** 2));
+    const to = Math.abs(side);
+    // (Coming straight down the middle they'd be hidden behind you: it moves out from behind, and sticks to the side it took.)
+    if (to > 1 || !this.way) this.way = Math.sign(side) || 1;
+    // (Held upright the picture is narrower: so far over and you'd be off the other edge of it.)
+    const room = Math.min(1, this.shape / 1.8);
+    this.over.side = this.way * clamp(Math.min(to / 2, to - clear), -DOGCAM.raidOut * room, DOGCAM.raidSide * room);
+    this.eye.x += lx * this.overNow.side * raid;
+    this.eye.y += this.overNow.up * raid;
+    this.eye.z += lz * this.overNow.side * raid;
   }
 
   /** How far over the picture leans as it's drawn (rad, above 0 to your left). */

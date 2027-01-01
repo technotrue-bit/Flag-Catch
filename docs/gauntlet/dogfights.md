@@ -487,3 +487,59 @@ The same two clips, against their hard roll, which we've used since round 1, and
 None of main's tests changed. New ones pin the lean, your plane going over with it, the buttons (six phone sizes, both hands, both sizes of button), the words, the growing rival, and every warning's width.
 
 Next: an attack with menace, as both judges asked. Shots that go by close should be seen and felt, and the rival should go past the camera big.
+
+## Round 7: an attack run with menace
+
+Round 6's last judge: "The attack run has no menace [...] Bring it past the camera at a third of the frame width or more, with its shots crossing the player's wing." All of this is the view, the trails, the look of the shots and the sound. No fight goes any differently.
+
+**The view holds still as a rival tears by.** It used to swing round with them, so you were always between them and the lens, and nobody could ever pass it. Now, with one diving on you who'll go by close, it waits a little under their line, on the side they'll pass, and closes in as they come. From 13 m in it stops turning until they're past, for a second at the most. You stay whole in the picture. They go off its edge.
+
+**Their shots are lines of fire,** white-hot with pink edges, where your bomber's own are orange blocks. Each lies along the way its round really flies, and hangs there for a third of a second after it lands, so you see where the hit came from. One that only just misses cracks past your ear.
+
+**You feel it go by:** a roar, streaks in the air, and a kick to the view. Calm effects halves the kick. With Reduce motion there's none of it, and the view is right where main has it, in all 1,521 frames compared.
+
+**Less is in the way.** In an attack, trails go quicker. A trail round a tight loop is a curl now, not a ring. Your own belly gun's tracers are thinner. And a missile's fireball right by the lens is no bigger in the picture than one 12 m off.
+
+### How it looks, before and now
+
+Your bomber against a Raven on Hard, sideways on a phone: 60 starts, with 15 attacks in them.
+
+| How wide the rival gets, as a share of the picture (counting what's over its edge) | Main | Now |
+|---|---|---|
+| Half of the attacks are over | 17% | 31% |
+| A quarter are over | 20% | 37% |
+| The biggest | 27% | 69% |
+| Over a third | 0 of 15 | 5 of 15 |
+| From above only: half are over | 14% | 33% |
+| The rival is whole in the picture | 100% of the time | 84% |
+| You are | 100% | 100% |
+
+So it's a third of the width in one attack out of three, not in every one.
+
+**What it costs:** one draw call more while there are shots coming at you. In an attack a frame takes 2.3 ms where main takes 2.2, with both builds running at once on the same computer, not a phone. With more sky in the picture it draws less on average, 272 calls against 310, though its busiest frame had 619 against 550.
+
+### Who wins
+
+The same as on main. 12 fights, compared frame by frame, come out the same in all 5,052 frames, to the last digit: where both flyers are, which way they face, their health, and the game's own dice. No file of the sim changed, nor anything phones send each other.
+
+### Ship gate, blind against main: won
+
+The rule was set beforehand. From start number 21 up, take the first three attacks from above in which the rival fires and no missile goes off, and show the middle one by how big the rival gets on main. 12 frames, a tenth of a second apart. "A, a clear win." A was ours.
+
+- "In A the rival grows from small (frame 5) to about a quarter of the screen's width (8–10) and tears past with speed streaks, so it feels like a near miss. The hit lands hard: a big burst of blocks (6–8). In B the camera stays back: the rival is about a tenth of the width (7–12), the burst is small (6–8) and the pass looks gentle."
+- What was worse in ours: "A's shots are harder to see: one frame (5), two thin lines, orange like the bars by the player's own plane." So they got their pink, more width, and the third of a second in the air after that. Filmed again, the same attack has them in four frames. No judge has seen that version.
+- Still so: "A also crops the rival at the left edge (9–12), pushes the player further off the bottom (10–11) and smears white trails across their plane (9–11)."
+
+### Bar gate, blind against Ace Combat 7: lost
+
+The same strip as the first judge saw, against a jet coming straight at the camera with missiles in the air, from the GamesCom trailer at 1:16. "A: a clear win." A was theirs.
+
+- Theirs: "A's enemy comes straight at us, growing from 2% of frame width (frame 4) to 16% (9) in 500 ms, and is gone by 10. [...] The camera, trapped under our plane's belly, makes us feel exposed."
+- Ours "is visible in all 12 frames and passes bigger, our plane visibly takes hits (6–8), and the horizon swings." But it "slides past on the left, never reaching mid-picture."
+- The gap: "Keep the enemy's nose pointed at us through its approach, then send it across our plane and out of the picture within 100 ms of its biggest size. Now it turns left from 6 and idles at that edge, at 22–26% of frame width, for 400 ms (8–12)."
+
+None of main's tests changed. New ones pin the view in an attack, the lines of fire, that a rival tearing by is told once, a burst by the lens, and the curl.
+
+Not checked: a real phone, an online match, how the new sounds sound, and rides other than the bomber under attack, beyond their unit tests.
+
+Next: the end of the pass. The view can let a rival go at their biggest, where it now goes along with them for 0.4 seconds. But a rival who breaks away before reaching you is flying, and that's the fights' own.
