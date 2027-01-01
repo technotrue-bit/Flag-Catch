@@ -43,6 +43,9 @@ const page: Clock = {
   seen: () => typeof document === "undefined" || document.visibilityState !== "hidden",
 };
 
+/** A turn for the page between two pieces of work that can't be split. */
+export const breath: Turn = () => (page.seen() ? page.turn() : Promise.resolve());
+
 /** Runs the steps a slice at a time, with a turn for the page between slices. */
 export async function inSlices<T>(steps: Steps<T>, ms = SLICE_MS, clock: Clock = page): Promise<T> {
   let began = clock.now();

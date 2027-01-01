@@ -40,7 +40,7 @@ import { BASH_LOOK, MECH_STILL, MechBody, type MechPose, SLASH_TIME, SMASH_AT, S
 import { MOTO, dualWielding, isMoto, pistolTargets } from "./moto";
 import { SLED, hunched, isSled } from "./sled";
 import { SledBody, sledPose } from "./sledpose";
-import { type FlakeSpot, type IceSpot, STRIP_WIDE, SnowFx } from "./snowfx";
+import { type FlakeSpot, type IceSpot, STRIP_WIDE, SnowFx, iceSteps } from "./snowfx";
 import { MotoBody, motoPose } from "./motopose";
 import { type SmokeCloud, SmokeScreens } from "./smoke";
 import { BladeFace } from "./bladeface";
@@ -202,7 +202,7 @@ import { IdleQueue } from "./preload";
 import { TitleCast, type TitleHost, type TitleStage, titleStage } from "./titlecast";
 import { hasPortrait, setPortrait } from "./portraits";
 import { shootPortrait, shootPortraitLater } from "./portraitshot";
-import { type Steps, drain, inSlices } from "./slices";
+import { type Steps, breath, drain, inSlices } from "./slices";
 import { newKinds, restore as restoreWarm, warmSteps, warmUp } from "./warm";
 import { MiniNukes, Nukes, buildNuke, nukeMats } from "./nuke";
 
@@ -415,6 +415,7 @@ function* riderSteps(m: Match): Steps<void> {
   }
 }
 const fx = new Fx(scene);
+await breath();
 /** The Night Bat's nukes going off, and the warning of where one will land (see nuke.ts). */
 const nukes = new Nukes(scene, noiseTexture(), tune.nukeRadius);
 /** The little mushroom clouds of a Stealth Eagle's bombing run. */
@@ -431,6 +432,7 @@ let rainWatch = 0;
 const RAIN_VIEW = { back: 11, up: 5, lookBack: 7, lookDown: 6 };
 // Wingtip trails and the rush of a dive (see contrail.ts); made now so the shader warm-up covers them.
 const contrails = new Contrails(scene);
+await breath();
 const rush = new Rush(scene);
 // Tire tracks in soft ground (see spray.ts); made now so the shader warm-up covers them.
 const tracks = new Tracks(scene);
@@ -438,6 +440,7 @@ const tracks = new Tracks(scene);
 const dustRings = new DustRings(scene);
 /** The soft clouds of dust they blow out (see rotorWash). */
 const dustPuffs = new DustPuffs(scene);
+await breath();
 /** Team-color ribbons off the back wheels, on Turbo and in the hardest turns. */
 const driveTrails = new DriveTrails(scene);
 /** Turbo flames, sparks off the wheels and the ground rushing past. */
@@ -461,7 +464,9 @@ const COVER_HALF = tune.bladeWide / 2 + tune.coverSlack;
 /** The Dozer Mammoth's exhaust smoke (see dozerSmoke); made now so the shader warm-up covers it. */
 const exhaust = new Exhaust(scene);
 /** The Sled Penguins' ice, snowflakes and flying snow. */
+await inSlices(iceSteps());
 const snowFx = new SnowFx(scene);
+await breath();
 const iceList: IceSpot[] = [];
 const flakeList: FlakeSpot[] = [];
 /** The island the tracks were pressed into: a new one wipes them. */

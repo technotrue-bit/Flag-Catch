@@ -11,7 +11,7 @@ import { ATMO, SUN_DIR, atmosphereFor, setAtmosphere, warmUngraded } from "./atm
 import { type Splashes, rainSplashes, rainStreaks } from "./rain";
 import { Breakers, atTide, shores } from "./breakers";
 import { offChannel } from "./channels";
-import { type SeaUniforms, bakeDepth, depthNorm, lavaMaterial, seaMaterial, swellLift, tideNow, wetGround } from "./sea";
+import { type SeaUniforms, bakeDepth, depthNorm, lavaMaterial, seaMaterial, swellLift, tideNow, waveSteps, wetGround } from "./sea";
 import { buildTiles } from "./tiles";
 import { type Motes, type Sunbeams, buildClouds, buildMotes, buildSkyDome, buildSunbeams, cloudGlow, skyLookFor, sunHaze } from "./sky";
 import { buildBackdrop } from "./backdrop";
@@ -191,7 +191,7 @@ export function* worldSteps(
   // The ground in tiles (see tiles.ts): only the tiles in view are drawn, and far ones with fewer triangles.
   // Worn dirt trails from each base to its bridges and across the middle, on islands with no roads (see trails.ts).
   const trails: Trail[] = def.road ? [] : trailsFor(match.bases.slice(0, 2), BRIDGES, ZONE_EDGE, 9 * mapScale(), mapScale());
-  const groundGrid = buildGround(P, def, look, xmas, myTeam, trails);
+  const groundGrid = yield* buildGround(P, def, look, xmas, myTeam, trails);
   yield;
   const groundMat = groundGrid.material;
   const groundTiles = buildTiles(groundGrid.geo, groundGrid.cols, groundGrid.rows, {
@@ -237,6 +237,7 @@ export function* worldSteps(
   const lava = def.liquid === "lava";
   const rich = look.richWater && !lava ? richLiquid(P, renderer) : null;
   yield;
+  if (look.atmosphere) yield* waveSteps(rich || lava ? 256 : 128);
   if (rich) owned.push(rich);
   const waterMat: THREE.MeshToonMaterial | THREE.MeshStandardMaterial = rich
     ? rich.material
@@ -513,7 +514,7 @@ export function* worldSteps(
     owned.push(leaves);
   }
   yield;
-  const grass = look.grass && GRASSY.has(def.id) ? buildGrass(match, mulberry32(43), P, def, trails) : null;
+  const grass = look.grass && GRASSY.has(def.id) ? yield* buildGrass(match, mulberry32(43), P, def, trails) : null;
   if (grass) group.add(grass.group);
   yield;
   // Birds and leaping fish, on High.
@@ -901,15 +902,19 @@ export function* worldSteps(
   // Border posts, base pads and station pads never move: they're merged into
   // one shape per material, a handful of draws for the whole island in
   // place of one for every little piece (well over a hundred on the big maps).
-  const batches = batchStill(group, new Set<THREE.Object3D>([...faders.map((f) => f.mesh), ...stations.map((v) => v.box), ...keepList, groundTiles.group, water]), look);
+  const batches = yield* batchStill(group, new Set<THREE.Object3D>([...faders.map((f) => f.mesh), ...stations.map((v) => v.box), ...keepList, groundTiles.group, water]), look);
   yield;
   // Darker at their feet, where they meet the ground; the houses too, in every state.
   const footCopies = new Map<THREE.Material, THREE.Material>();
-  footShade(batches, footCopies, owned);
+  for (const one of batches) {
+    footShade([one], footCopies, owned);
+    yield;
+  }
   for (const rig of buildingRigs) {
     const pieces: THREE.Object3D[] = [];
     rig.root.traverse((o) => pieces.push(o));
     footShade(pieces, footCopies, owned);
+    yield;
   }
 
   yield;
@@ -1157,7 +1162,7 @@ interface GroundGrid {
   material: THREE.MeshToonMaterial;
 }
 
-function buildGround(P: WorldPalette, def: WorldDef, look: Scenery, xmas: BiomeChristmasProfile | null, myTeam: 0 | 1 = 0, trails: readonly Trail[] = []): GroundGrid {
+function* buildGround(P: WorldPalette, def: WorldDef, look: Scenery, xmas: BiomeChristmasProfile | null, myTeam: 0 | 1 = 0, trails: readonly Trail[] = []): Steps<GroundGrid> {
   const w = WORLD_HALF_X * 2 + 30;
   const l = WORLD_HALF_Z * 2 + 30;
   // About a meter per square on Home Isle; coarser on the giants so the
@@ -1190,6 +1195,7 @@ function buildGround(P: WorldPalette, def: WorldDef, look: Scenery, xmas: BiomeC
   const green = def.tide ? 0.5 : 0.9;
   const damp = sand.clone().multiplyScalar(0.6).lerp(seabed, 0.16);
   for (let i = 0; i < pos.count; i++) {
+    if (i % 512 === 511) yield;
     const x = pos.getX(i);
     const z = pos.getZ(i);
     const g = groundHeight(x, z);
@@ -1268,7 +1274,9 @@ function buildGround(P: WorldPalette, def: WorldDef, look: Scenery, xmas: BiomeC
   }
   geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
   geo.setAttribute(PAINT_ATTR, new THREE.BufferAttribute(paint, 2));
+  yield;
   geo.computeVertexNormals();
+  yield;
   // Soft swells, for the light alone (see shade.ts). What is built stays flat.
   rollGround(geo, (i) => kinds[i] !== Surface.Plank && kinds[i] !== Surface.Paved);
   // Tiles need no texture coordinates.
@@ -2139,7 +2147,7 @@ const GHOST_REACH = 26;
  * Merge every plain, single mesh in `group` (not instanced, not in `keep` or
  * under it) into one mesh per material, in place.
  */
-function batchStill(group: THREE.Group, keep: Set<THREE.Object3D>, look: Scenery): THREE.Mesh[] {
+function* batchStill(group: THREE.Group, keep: Set<THREE.Object3D>, look: Scenery): Steps<THREE.Mesh[]> {
   const made: THREE.Mesh[] = [];
   group.updateMatrixWorld(true);
   const kept = (o: THREE.Object3D) => {
@@ -2147,15 +2155,18 @@ function batchStill(group: THREE.Group, keep: Set<THREE.Object3D>, look: Scenery
     return false;
   };
   const byMat = new Map<string, { mat: THREE.Material; basic: boolean; cast: boolean; receive: boolean; meshes: THREE.Mesh[]; geos: THREE.BufferGeometry[] }>();
-  group.traverse((o) => {
+  const all: THREE.Object3D[] = [];
+  group.traverse((o) => void all.push(o));
+  for (const [i, o] of all.entries()) {
+    if (i % 16 === 15) yield;
     const mesh = o as THREE.Mesh;
     // Only the toon props: the ground, sea, sky and batches stay as they are.
     // The opaque, untextured basic ones too: the holiday bulbs, whose shared materials twinkle as one.
     const plainBasic = mesh.material instanceof THREE.MeshBasicMaterial && !mesh.material.transparent && !mesh.material.map;
-    if (!mesh.isMesh || (mesh as THREE.InstancedMesh).isInstancedMesh || !(mesh.material instanceof THREE.MeshToonMaterial || plainBasic)) return;
-    if (mesh.parent === group || kept(mesh)) return;
+    if (!mesh.isMesh || (mesh as THREE.InstancedMesh).isInstancedMesh || !(mesh.material instanceof THREE.MeshToonMaterial || plainBasic)) continue;
+    if (mesh.parent === group || kept(mesh)) continue;
     // A bulb joins only as it is: shown, not mirrored, and keeping its own shadow settings.
-    if (plainBasic && (!visibleIn(mesh, group) || mesh.matrixWorld.determinant() < 0)) return;
+    if (plainBasic && (!visibleIn(mesh, group) || mesh.matrixWorld.determinant() < 0)) continue;
     let g = mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
     if (g.index) g = g.toNonIndexed();
     for (const name of Object.keys(g.attributes)) if (name !== "position" && name !== "normal") g.deleteAttribute(name);
@@ -2166,8 +2177,9 @@ function batchStill(group: THREE.Group, keep: Set<THREE.Object3D>, look: Scenery
     if (!entry) byMat.set(key, (entry = { mat, basic: plainBasic, cast: mesh.castShadow, receive: mesh.receiveShadow, meshes: [], geos: [] }));
     entry.meshes.push(mesh);
     entry.geos.push(g);
-  });
+  }
   for (const { mat, basic, cast, receive, meshes, geos } of byMat.values()) {
+    yield;
     const merged = mergeGeometries(geos);
     for (const g of geos) g.dispose();
     if (!merged) continue;
@@ -2393,7 +2405,7 @@ interface Grass {
  * High graphics: tufts of grass that sway in the breeze AND bend away as
  * animals run through them, in chunks so far ones can be skipped.
  */
-function buildGrass(match: Match, rng: () => number, P: WorldPalette, def: WorldDef, trails: readonly Trail[] = []): Grass {
+function* buildGrass(match: Match, rng: () => number, P: WorldPalette, def: WorldDef, trails: readonly Trail[] = []): Steps<Grass> {
   const group = new THREE.Group();
   // A tuft: nine tapered blades rising from a clump, of different heights and leans, dark at the root and
   // catching the sun at the tip, some tips a sunnier yellow-green and some a deeper green.
@@ -2521,6 +2533,7 @@ function buildGrass(match: Match, rng: () => number, P: WorldPalette, def: World
     !match.bases.some((b) => Math.hypot(b.x - x, b.z - z) < match.baseRadius + 1.5) &&
     !match.stations.some((st) => Math.hypot(st.x - x, st.z - z) < 3.2);
   for (let x = -WORLD_HALF_X; x < WORLD_HALF_X; x += spacing) {
+    yield;
     for (let z = -WORLD_HALF_Z; z < WORLD_HALF_Z; z += spacing) {
       const px = x + (rng() - 0.5) * spacing;
       const pz = z + (rng() - 0.5) * spacing;
@@ -2548,6 +2561,7 @@ function buildGrass(match: Match, rng: () => number, P: WorldPalette, def: World
     mesh.computeBoundingSphere();
     mesh.receiveShadow = true;
     group.add(mesh);
+    yield;
     batches.push({ mesh, x: (cx + 0.5) * GRASS_CHUNK, z: (cz + 0.5) * GRASS_CHUNK });
   }
   const near: Array<{ x: number; y: number; z: number; w: number; d: number }> = [];

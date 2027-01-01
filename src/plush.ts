@@ -18,6 +18,7 @@
  * Pure apart from the GLSL, so the tests can run the sums.
  */
 import * as THREE from "three";
+import { type Steps, drain } from "./slices";
 
 /** How far (m) a part's shade reaches onto its neighbors, fading softly with distance. */
 export const SHADE_REACH = 0.55;
@@ -89,6 +90,11 @@ const _nm = new THREE.Matrix3();
  * `geo` to body space.
  */
 export function contactShade(geo: THREE.BufferGeometry, toBody: THREE.Matrix4, blobs: readonly Blob[], own: readonly Blob[] = []): Float32Array {
+  return drain(contactShadeSteps(geo, toBody, blobs, own));
+}
+
+/** The shading a few corners at a time (see slices.ts). */
+export function* contactShadeSteps(geo: THREE.BufferGeometry, toBody: THREE.Matrix4, blobs: readonly Blob[], own: readonly Blob[] = []): Steps<Float32Array> {
   const pos = geo.attributes.position as THREE.BufferAttribute;
   const nor = geo.attributes.normal as THREE.BufferAttribute;
   const out = new Float32Array(pos.count).fill(1);
@@ -116,8 +122,9 @@ export function contactShade(geo: THREE.BufferGeometry, toBody: THREE.Matrix4, b
   const most = new Float64Array(rays);
   TOP_RAYS.forEach((r, i) => dir.set(r, (SKY_RAYS.length + i) * 3));
   const m = toBody.elements;
-  const nm = _nm.getNormalMatrix(toBody).elements;
+  const nm = [..._nm.getNormalMatrix(toBody).elements];
   for (let i = 0; i < pos.count; i++) {
+    if (i % 128 === 127) yield;
     const vx = pos.getX(i);
     const vy = pos.getY(i);
     const vz = pos.getZ(i);
