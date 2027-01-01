@@ -165,7 +165,7 @@ export class GlassLens {
   private measure(pad: HTMLElement): void {
     const r = this.rect!;
     const list: ButtonLens[] = [];
-    for (const el of pad.querySelectorAll<HTMLElement>(".fc-btn")) {
+    for (const el of pad.querySelectorAll<HTMLElement>(pad.classList.contains("off") ? ".none" : pad.classList.contains("riding") ? ".fc-jump" : ".fc-btn:not(.aside)")) {
       const b = el.getBoundingClientRect();
       if (b.width < 4 || b.height < 4) continue;
       const cx = b.left + b.width / 2 - r.x;
