@@ -40,7 +40,7 @@ import { type BoardEntry, boardColumns, boardKey, formatKos } from "./board";
 import { TickerQueue, type TickerNews, inkOn } from "./ticker";
 import type { HitArrow, Warning } from "./underfire";
 import { shortName } from "./streaks";
-import { artFor, countsDown, hudArt } from "./hudart";
+import { artFor, countsDown, hudArt, plainArt } from "./hudart";
 import { type Diorama, paintDiorama } from "./diorama";
 import { HOLIDAY_OPTIONS } from "./holiday";
 import { DAYTIME_OPTIONS } from "./daytime";
@@ -62,6 +62,8 @@ const MAP_W = 164;
 const MAP_PIC_W = typeof matchMedia === "function" && matchMedia("(min-height:561px) and (min-width:900px)").matches ? 700 : 400;
 /** What only helps over the match sits on this: a quiet indigo that leaves color to the teams and the buttons. */
 const QUIET = "linear-gradient(180deg,#554b88,#3e3568)";
+/** The thumb buttons that are in color: the attack, and any other while it wants you (or you want it). */
+const LOUD = ".fc-throw,.has,.on,.down,.near,.salvo,.nuke,.shake,.go,.fc-coverbtn";
 /** The one on the loading screen, which fills it. */
 const LOAD_PIC_W = 1100;
 const MAP_H = Math.round((MAP_W * WORLD_HALF_X) / WORLD_HALF_Z);
@@ -1235,6 +1237,16 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-ds .fc-hud.fc-short.fc-short .fc-pad.rig .fc-btn.fc-coverbtn{left:66px;right:auto;top:var(--under);bottom:auto}
 /* Upright, the Stealth Eagle's GRAB goes where TOSS does: it has no use for it with a flag. */
 .fc-ds .fc-hud.fc-hud.fc-hud .fc-pad.air .fc-btn.fc-grab{width:50px;height:50px;left:66px;right:auto;top:var(--under);bottom:auto;font-size:10px}
+/* One loud button, the attack. The rest are white on a dark see-through disc until they want you: an item to use, a teammate
+   in reach, a way out from a rival on your tail, something locked on, or your own thumb on them. Then they're in color. */
+.fc-hud .fc-pad .fc-btn:not(${LOUD}){background:conic-gradient(rgba(255,255,255,.34) var(--p,0deg),rgba(30,23,54,.5) 0)!important;border:2px solid rgba(255,255,255,.86)!important;box-shadow:0 0 0 1.5px rgba(30,23,54,.6)!important;-webkit-text-stroke-width:3px}
+.fc-hud .fc-pad .fc-btn:not(${LOUD})::before{background-image:var(--plain)}
+.fc-hud .fc-pad .fc-btn.cd:not(${LOUD}){border-color:rgba(255,255,255,.38)!important}
+.fc-hud .fc-pad .fc-boost:not(${LOUD}){background:linear-gradient(to top,rgba(255,255,255,.3) var(--fill),rgba(30,23,54,.5) var(--fill))!important}
+/* How to work one is there at the start of a match, and while it's held. After that it's just its name. */
+.fc-hud:not(.fc-fresh) .fc-pad .fc-btn:not(${LOUD}) .how{display:none}
+.fc-pad .fc-btn.ready{animation:fcready .6s ease-out}
+@keyframes fcready{0%{box-shadow:0 0 0 0 rgba(255,255,255,.95)}100%{box-shadow:0 0 0 14px rgba(255,255,255,0)}}
 /* None of the match shows behind the title, the pick screen or the results. */
 .fc-hud.fc-menu.fc-menu :is(.fc-line,.fc-top,.fc-hearts,.fc-cflags,.fc-streak,.fc-combo,.fc-snowy,.fc-myship,.fc-map,.fc-map-mag,.fc-sb,.fc-btn,.fc-way,.fc-spawnbar,.fc-qwrap,.fc-koban,.fc-hitmark,.fc-dmglayer,.fc-hint){display:none!important}
 /* Words over a rival's head, and a grenade's countdown, stay small. */
@@ -1783,6 +1795,9 @@ export function createHud(controls: Controls): Hud {
   };
   const paintBtn = (b: HTMLElement, bg: string) => {
     b.dataset.bg = bg;
+    // How far round it has filled, for its quiet look: nothing to show once it's full.
+    const round = Number(/ ([\d.]+)deg/.exec(bg)?.[1] ?? 360);
+    b.style.setProperty("--p", `${round >= 360 ? 0 : round}deg`);
     b.style.background = split ? glassBg(bg) : bg;
   };
   /**
@@ -2175,7 +2190,14 @@ export function createHud(controls: Controls): Hud {
     const label = key && text.endsWith(key) ? text.slice(0, -key.length) : text;
     const art = artFor(label);
     if (art) node.style.setProperty("--art", hudArt(art));
-    node.classList.toggle("cd", countsDown(label));
+    if (art) node.style.setProperty("--plain", plainArt(art));
+    // Ready again: it says so once.
+    const counting = countsDown(label);
+    if (node.classList.contains("cd") && !counting) {
+      node.classList.add("ready");
+      window.setTimeout(() => node.classList.remove("ready"), 700);
+    }
+    node.classList.toggle("cd", counting);
   };
 
   const press = (node: HTMLElement, down: (y: number) => void, up: () => void, move?: (y: number) => void) => {
@@ -3908,6 +3930,7 @@ export function createHud(controls: Controls): Hud {
       pad.classList.toggle("riding", riding);
       // Knocked out, no button does anything: they come back a beat before you do, so a thumb can be waiting.
       pad.classList.toggle("off", me.out > 0.6);
+      root.classList.toggle("fc-fresh", m.time < 12);
 
       // Special ability button (Mammoth Grenade / Lion Roar / Glide Fish Escort / Axolotl Healing Flag).
       const ability = me.def.ability;
@@ -3994,7 +4017,7 @@ export function createHud(controls: Controls): Hud {
               ? "<small>STAY</small>CLOSE"
               : sticking
                 ? "<small>GET</small>CLOSER"
-                : "<small>HOLD: STICK</small>BOMB"
+                : "<small class=how>HOLD: STICK</small>BOMB"
             : ability === "grenade"
             ? `GRENADE<small class="fc-gpips">${"●".repeat(loaded)}${"○".repeat(Math.max(0, tune.grenadeVolley - loaded))}</small>`
             : ability === "roar"
@@ -4010,15 +4033,15 @@ export function createHud(controls: Controls): Hud {
                   : ability === "flares"
                     ? flaresOn
                       ? `<small>FLARES</small>${Math.ceil(me.flareT)}s`
-                      : "<small>CHAFF</small>FLARES"
+                      : "<small class=how>CHAFF</small>FLARES"
                     : ability === "shieldbash"
                       ? `<small>HOLD</small>SHIELD<small class="fc-gpips">${"●".repeat(me.bladeHp)}${"○".repeat(Math.max(0, tune.guardHits - me.bladeHp))}</small>`
                     : ability === "ram"
                       ? "BASH"
                     : ability === "gunswap"
-                      ? `<small>SWITCH TO</small>${me.gunMode === 1 ? "TURRET" : "SNIPER"}`
+                      ? `<small class=how>SWITCH TO</small>${me.gunMode === 1 ? "TURRET" : "SNIPER"}`
                       : ability === "launch"
-                        ? "<small>LAUNCH</small>HELI"
+                        ? "<small class=how>LAUNCH</small>HELI"
                         : ability === "laser"
                           ? showing
                             ? showing.look
@@ -4026,7 +4049,7 @@ export function createHud(controls: Controls): Hud {
                             ? me.lockTarget >= 0
                               ? "<small>LASER</small>LOCKING"
                               : "<small>LASER</small>SEEKING"
-                            : "<small>HOLD: LOCK</small>LASER"
+                            : "<small class=how>HOLD: LOCK</small>LASER"
                           : ability === "snowball"
                           ? "<small>SNOW</small>BALL"
                           : "<small>HEAL</small>FLAG";
@@ -4080,7 +4103,7 @@ export function createHud(controls: Controls): Hud {
       if (flyer) {
         if (me.def.special === "healbeam") {
           const locked = me.healTarget >= 0;
-          jumpLook = locked ? "<small>HEALING</small>HOLD" : "<small>HOLD TO</small>HEAL";
+          jumpLook = locked ? "<small>HEALING</small>HOLD" : "<small class=how>HOLD TO</small>HEAL";
           jumpBg = locked ? "#2fd48c" : "#3cbf7a";
         } else if (me.def.special === "glidedive") {
           const overWater = isWater(me.x, me.z);
@@ -4089,7 +4112,7 @@ export function createHud(controls: Controls): Hud {
             jumpLook = `<small>BOOST</small><b>${Math.ceil(me.glideDiveT)}</b>`;
             jumpBg = `conic-gradient(#2fb5b0 ${pct}deg, #2fa4e7 ${pct}deg)`;
           } else {
-            jumpLook = "<small>WATER</small>DIVE";
+            jumpLook = "<small class=how>WATER</small>DIVE";
             jumpBg = overWater ? "#2fb5b0" : "#8fa3b8";
           }
         } else if (me.def.special === "jetmissile") {
@@ -4106,7 +4129,7 @@ export function createHud(controls: Controls): Hud {
             jumpLook = me.lockTarget >= 0 ? "<small>HOLD</small>LOCKING" : "<small>FIND A</small>TARGET";
             jumpBg = "#ff9f1c";
           } else {
-            jumpLook = "<small>HOLD: LOCK</small>MISSILE";
+            jumpLook = "<small class=how>HOLD: LOCK</small>MISSILE";
             jumpBg = "#e8455b";
           }
         } else if (me.def.special === "groundmissile") {
@@ -4121,7 +4144,7 @@ export function createHud(controls: Controls): Hud {
           // The Shark Carrier's aircraft: held, home to the ship. Not with a flag in tow.
           const towing = me.carrying >= 0;
           const held = Math.round(Math.min(1, me.recallT / FLEET.recallTime) * 36) * 10;
-          jumpLook = towing ? "<small>BANK THE</small>FLAG" : "<small>HOLD FOR</small>SHIP";
+          jumpLook = towing ? "<small>BANK THE</small>FLAG" : "<small class=how>HOLD FOR</small>SHIP";
           jumpBg = towing ? "#8fa3b8" : held > 0 ? `conic-gradient(#7ee36b ${held}deg, #3f6fb0 ${held}deg)` : "#3f6fb0";
         } else if (me.def.special === "rain") {
           // The Stealth Eagle's line of bombs: ready, how many are still aboard, or how long till the bay is full.
@@ -4132,7 +4155,7 @@ export function createHud(controls: Controls): Hud {
             jumpLook = `<small>BOMBS</small>${STEALTH.rainBombs - gone} LEFT`;
             jumpBg = "#ff7a1a";
           } else {
-            jumpLook = left > 0 ? `<small>RAIN</small><b>${Math.ceil(left)}</b>` : (showing?.look ?? "<small>BRING THE</small>RAIN");
+            jumpLook = left > 0 ? `<small>RAIN</small><b>${Math.ceil(left)}</b>` : (showing?.look ?? "<small class=how>BRING THE</small>RAIN");
             jumpBg = left > 0 ? `conic-gradient(#e0601a ${loaded}deg, #8fa3b8 ${loaded}deg)` : (showing?.fill("#e0601a") ?? "#e0601a");
           }
         } else if (me.def.special === "nuke") {
@@ -4172,7 +4195,7 @@ export function createHud(controls: Controls): Hud {
             thrLook = me.lockTarget >= 0 ? "<small>HOLD</small>LOCKING" : "<small>FIND A</small>TARGET";
             thrBg = "#f59e0b";
           } else {
-            thrLook = "<small>HOLD: LOCK</small>NET";
+            thrLook = "<small class=how>HOLD: LOCK</small>NET";
             thrBg = "#1ea896";
           }
         } else if (me.def.weapon === "belly" && me.gunMode === 1) {
@@ -4225,7 +4248,7 @@ export function createHud(controls: Controls): Hud {
         thrLook = left > 0 ? `<small>RELOAD</small><b>${Math.ceil(left)}</b>` : aiming ? "<small>LET GO TO</small>FIRE" : "<small>HOLD: AIM</small>MORTAR";
         thrBg = left > 0 ? `conic-gradient(#c2452f ${loaded}deg, #8fa3b8 ${loaded}deg)` : aiming ? "#ff4f5e" : "#c2452f";
         const wait = Math.round((1 - Math.min(1, Math.max(0, me.specialCd) / FLEET.launchGap)) * 36) * 10;
-        jumpLook = "<small>LAUNCH</small>JETS";
+        jumpLook = "<small class=how>LAUNCH</small>JETS";
         jumpBg = wait < 360 ? `conic-gradient(#3f6fb0 ${wait}deg, #8fa3b8 ${wait}deg)` : "#3f6fb0";
       } else if (me.def.id === "mammoth") {
         const left = Math.max(0, me.throwCd);

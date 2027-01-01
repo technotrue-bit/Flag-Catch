@@ -70,6 +70,9 @@ export type HudArt = keyof typeof ART;
 /** A drawing as a CSS image value. */
 export const hudArt = (id: HudArt): string => ART[id];
 
+/** The same drawing in white and ink alone, for a button that isn't asking for anything. */
+export const plainArt = (id: HudArt): string => ART[id].replace(/(%23|#)([0-9a-f]{6}|[0-9a-f]{3})\b/gi, (c, hash: string, hex: string) => (hex.toLowerCase() === INK.slice(1).toLowerCase() ? c : `${hash}fffaf0`));
+
 /** What each button's words mean in pictures; the first match wins. */
 const BY_WORD: Array<[RegExp, HudArt | null]> = [
   // The Stealth Eagle: its laser (whatever it's saying), its line of bombs and its mini gun.
