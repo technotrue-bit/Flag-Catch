@@ -7602,6 +7602,7 @@ function drawFrame(now: number): void {
   const stuntCam = me.rollT > 0 || me.loopT > 0;
   if (me.stun <= 0) camYaw += wrapAngle(me.heading - camYaw) * Math.min(1, dt * (scoped ? 12 : stuntCam ? Math.max(camTurnRate(settings), 8) : camTurnRate(settings)));
   dogCam.brim = hud.brim;
+  dogCam.brimWide = hud.brimWide;
   dogCam.thumbs = hud.thumbs;
   dogCam.shape = camera.aspect;
   if (phase === "play" && !settings.reduceMotion) dogCam.update(dt, match, me, drawn(me).h, settings.leftHanded);

@@ -167,9 +167,16 @@ export function viewBoxes(o: ViewWants): ViewBoxes {
 
 /** How far down the view the words along its top reach, as a share of its height: the score, the zones, and the message where it runs over the view. */
 export function brimOf(b: ViewBoxes): number {
-  const over = [b.score, b.zones, b.line].filter((q): q is Rect => !!q && overlaps(q, b.view));
-  return Math.max(...over.map((q) => q.y + q.h - b.view.y)) / b.view.h;
+  return Math.max(...words(b).map((q) => q.y + q.h - b.view.y)) / b.view.h;
 }
+
+/** How far those words reach to either side of the view's middle, in halves of its height. Beside them it's clear right up to its edge. */
+export function brimWide(b: ViewBoxes): number {
+  const mid = b.view.x + b.view.w / 2;
+  return Math.max(...words(b).map((q) => Math.max(mid - q.x, q.x + q.w - mid))) / (b.view.h / 2);
+}
+
+const words = (b: ViewBoxes): Rect[] => [b.score, b.zones, b.line].filter((q): q is Rect => !!q && overlaps(q, b.view));
 
 /** A round thumb button over the view: where its middle is from the view's, to the right and up, and how far it reaches from there, all in halves of the view's height. */
 export interface ThumbSpot {

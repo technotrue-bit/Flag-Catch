@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ANIMALS, flies } from "./animals";
 import { craftDef, HELI, JETS } from "./carrier";
 import { GOAL_TIP, TIPS, TIP_TEXT } from "./coach";
-import { brimOf, covered, FAR_LINE, isTiny, lineOn, LINES, middle, overlaps, pickLine, thumbsOf, TIP_LETTERS, type ViewBoxes, viewBoxes } from "./clearview";
+import { brimOf, brimWide, covered, FAR_LINE, isTiny, lineOn, LINES, middle, overlaps, pickLine, thumbsOf, TIP_LETTERS, type ViewBoxes, viewBoxes } from "./clearview";
 import { laserWords, outWord, SIDE_WORDS } from "./dogfight";
 import { dsLayout } from "./ds";
 import hud from "./hud.ts?raw";
@@ -99,6 +99,16 @@ describe("the game view belongs to the game", () => {
         const b = viewBoxes({ w, h, inset, split: dsLayout(w, h, inset), ...c });
         const last = b.zones ?? b.score;
         expect(brimOf(b)).toBeCloseTo((last.y + last.h - b.view.y) / b.view.h);
+      }
+  });
+
+  it("and how far they reach to either side: on a phone held sideways there's clear sky up to the edge beside them", () => {
+    for (const [w, h, inset] of SIDEWAYS)
+      for (const c of cases) {
+        const b = viewBoxes({ w, h, inset, split: null, ...c });
+        const out = (brimWide(b) * h) / 2;
+        for (const q of [b.score, b.line, ...(b.zones ? [b.zones] : [])]) expect([q.x >= w / 2 - out - 1e-6, q.x + q.w <= w / 2 + out + 1e-6]).toEqual([true, true]);
+        expect(out).toBeLessThan(0.4 * w);
       }
   });
 

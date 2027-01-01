@@ -1,7 +1,7 @@
 import { PerspectiveCamera, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
 import { ANIMALS, type AnimalDef } from "./animals";
-import { brimOf, overlaps, thumbsOf, viewBoxes } from "./clearview";
+import { brimOf, brimWide, overlaps, thumbsOf, viewBoxes } from "./clearview";
 import { WINGTIPS } from "./contrail";
 import { DOGCAM, DogCam, flyerBox, slimShot } from "./dogcam";
 import { onTail } from "./dogfight";
@@ -843,6 +843,34 @@ describe("the thumb buttons", () => {
               const you = drawn(cam, me, me, 0.9, on.held);
               expect(you.y + 1.1 / (2 * you.far * Math.tan((on.held.fov * cam.lens * Math.PI) / 360)), `${at}: you, whole`).toBeLessThan(1.01);
             }
+  });
+});
+
+describe("beside the words along the top", () => {
+  it("it's clear up to the edge: the view leans on into a turn after someone out at the side, and they stay whole in it, off the words", () => {
+    for (const [w, h, fov] of [[844, 390, 61], [932, 430, 61]])
+      for (const mine of ["raven", "eagle"])
+        for (const way of [1, -1])
+          for (const gap of [7, 8]) {
+            const boxes = viewBoxes({ w, h, inset: { top: 0, right: 0, bottom: 0, left: 0 }, split: null, conquest: false, hearts: 3, leftHanded: false, buttons: [] });
+            const { m, me, foe } = meet({ y: 2, z: gap, ride: "raven" }, mine);
+            const cam = new DogCam();
+            Object.assign(cam, { brim: brimOf(boxes), brimWide: brimWide(boxes), shape: w / h });
+            for (let t = 0; t < 3; t += 1 / 60) {
+              me.heading = 2.2 * way * t;
+              const to = me.heading + 2 * way;
+              after(me, foe);
+              Object.assign(foe, { x: gap * Math.sin(to), z: gap * Math.cos(to), heading: to + way });
+              cam.update(1 / 60, m, me, me.heading);
+              cam.place(me.x, me.y, me.z, me.heading + cam.yaw, 1);
+            }
+            const at = `${w}x${h}, ${mine}, turning ${way}, a Raven ${gap} m off`;
+            const s = drawn(cam, me, foe, 0.9, { shape: w / h, fov });
+            const box = flyerBox(foe, s.x * w, s.y * h, h / (2 * s.far * Math.tan((fov * cam.lens * Math.PI) / 360)));
+            expect(cam.roll * way, at).toBeGreaterThan(0.3);
+            expect(box.y, at).toBeGreaterThan(0);
+            expect([boxes.line, boxes.score].some((q) => overlaps(q, box)), at).toBe(false);
+          }
   });
 });
 

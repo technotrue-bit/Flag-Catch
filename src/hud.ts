@@ -30,7 +30,7 @@ import { CELEBRATIONS } from "./celebrate";
 import { allowedAnimals, allowedOn, allowedPick, whoPlays } from "./lineup";
 import { BASE_Z, MAPS, type MapDef, presetFor, WORLD_HALF_X, WORLD_HALF_Z, currentMap, currentWorld, groundHeight, isWater, landOf, onBridge, outposts, roadStrength, setMap, setWorld } from "./terrain";
 import { WORLDS, type WorldDef, worldById, worldsForMode } from "./worlds";
-import { brimOf, DS_SHORT, FAR_LINE, GOAL_SHOW, isPhone, isTiny, LAND_SHOW, type Line, lineOn, pickLine, type ThumbSpot, thumbsOf, TIDE_SHOW, TIDE_WAIT, type ViewBoxes, viewBoxes } from "./clearview";
+import { brimOf, brimWide, DS_SHORT, FAR_LINE, GOAL_SHOW, isPhone, isTiny, LAND_SHOW, type Line, lineOn, pickLine, type ThumbSpot, thumbsOf, TIDE_SHOW, TIDE_WAIT, type ViewBoxes, viewBoxes } from "./clearview";
 import { allThumbs, type Thumb, thumbBoxes } from "./thumbs";
 import { BOARD_ROW_DS, type DsLayout, boardReserve, mapSpan, readInsets, type Rect } from "./ds";
 import { GlassLens } from "./lens";
@@ -1368,6 +1368,8 @@ export interface Hud {
   after(q: Quarry | null): void;
   /** How far down the game view its words reach, as a share of its height (see brimOf). */
   readonly brim: number;
+  /** And how far to either side of its middle, in halves of its height (see brimWide). */
+  readonly brimWide: number;
   /** The thumb buttons up over it now (see thumbsOf). */
   readonly thumbs: readonly ThumbSpot[];
   /** Open the scoreboard to everyone while held (Tab, or a pad's View button); false lets it close. */
@@ -3174,6 +3176,9 @@ export function createHud(controls: Controls): Hud {
     },
     get brim() {
       return boxes ? brimOf(boxes) : 0;
+    },
+    get brimWide() {
+      return boxes ? brimWide(boxes) : Infinity;
     },
     get thumbs() {
       // (ITEM with none held, or GRAB with nobody in reach, is out of the way.)

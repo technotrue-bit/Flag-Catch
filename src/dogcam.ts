@@ -89,6 +89,8 @@ export const DOGCAM = {
   rotor: 1.9,
   spare: 0.04,
   trail: 0.1,
+  /** Beside those words it's clear right up to the picture's edge: all of it from this far past the end of them (halves of its height). */
+  besideWords: 0.3,
   /** Hunted: how far from the one on your tail it flies, never less than `behind` back from them, and how far over you (m). */
   shoulder: 6.6,
   behind: 5,
@@ -271,8 +273,9 @@ export class DogCam {
   get rush(): number {
     return this.tight * this.pass;
   }
-  /** How far down the picture there may be words, as a share of its height (see brimOf in clearview.ts). */
+  /** How far down the picture there may be words, as a share of its height, and how far out from its middle, in halves of it (see brimOf and brimWide in clearview.ts). */
   brim = 0;
+  brimWide = Infinity;
   /** How much of the usual width of view it takes in, 1 or a little less. In a roll or loop it's all of it, to see them go by. */
   get lens(): number {
     const hunted = DOGCAM.zoom * this.long * (1 - this.under) * (1 - this.hunt);
@@ -618,7 +621,8 @@ export class DogCam {
       return { far, right, up, m, x: right * cos + up * sin, y: up * cos - right * sin };
     };
     const you = spot(x, y, z);
-    const top = 1 - 2 * (this.brim + DOGCAM.spare);
+    /** How far up it's clear for someone that far over who reaches `r`: as far as the words, or beside them to its edge. */
+    const clearTo = (over: number, r: number): number => 1 - 2 * (DOGCAM.spare + this.brim * (1 - smooth(0, DOGCAM.besideWords, Math.abs(over) - r - this.brimWide)));
     const both = [{ x: you.x, y: you.y, r: this.half * you.m }];
     this.raise = 0;
     this.leanLeft = this.leanRight = DOGCAM.tipMax;
@@ -637,7 +641,8 @@ export class DogCam {
       // Up till the lower one is whole, or as they'd be with it level. Down till the words are clear of you both. (Hunting, it's
       // seen to already that they are with it level. Hunted, whoever is behind you is so much nearer that it goes by both of you.)
       const low = Math.min(foot - 1, lower.up) - lower.y;
-      const high = hunting ? Math.max(top - reach, upper.up) - upper.y : top - Math.max(you.y + this.span * tips * you.m, them.y + wingspan(o) * tips * them.m);
+      const top = clearTo(upper.x, reach);
+      const high = hunting ? Math.max(top - reach, upper.up) - upper.y : clearTo(0, 0) - Math.max(you.y + this.span * tips * you.m, them.y + wingspan(o) * tips * them.m);
       // Without the room for both, the words come first, but hunting not before the whole of you, and hunted not before most of them.
       const least = hunting ? low : Math.min(-DOGCAM.keepIn, lower.up) - lower.y;
       this.raise += Math.max(least, Math.min(high, Math.max(0, low))) * share * seen * this.still;
