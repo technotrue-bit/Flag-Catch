@@ -2058,6 +2058,8 @@ export function createHud(controls: Controls): Hud {
   let wayHalf = { w: 30, h: 12 };
   let wayPadKey = "";
   let wayPadAge = 0;
+  /** The layout it was last measured for: turned or resized, everything has moved. */
+  let wayBoxes: ViewBoxes | null = null;
   /** What it keeps off: the buttons, the map, the board, the hearts and your animal, measured when any of them changes. */
   let wayOff: Rect[] = [];
   let wayLast = 0;
@@ -3101,8 +3103,9 @@ export function createHud(controls: Controls): Hud {
     const v = w.view;
     const b = boxes;
     const about = padKey() + board.className + streakBadge.className + comboBox.className + myShip.className;
-    if (about !== wayPadKey || --wayPadAge <= 0) {
+    if (about !== wayPadKey || b !== wayBoxes || --wayPadAge <= 0) {
       wayPadKey = about;
+      wayBoxes = b;
       wayPadAge = 90;
       wayOff = [...padBtns.filter((n) => !n.classList.contains("aside")), map, mapZoomBtn, ...(boardOpen ? [] : [board]), hearts, tl, streakBadge, comboBox, myShip]
         .map((n) => n.getBoundingClientRect())
