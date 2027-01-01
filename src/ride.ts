@@ -24,10 +24,14 @@ export const LAMP = -0.6;
 export const RUBBER = 0.35;
 
 const near = (code: number) => `step( abs( vSoft - (${code.toFixed(2)}) ), 0.05 )`;
+/** Flakes under the lacquer throw light back in the paint's own color, as bright as it goes; only the lacquer's own glint is white. */
+const FLAKES = "mix( vec3( 1.0 ), material.diffuseColor / max( max( material.diffuseColor.r, max( material.diffuseColor.g, material.diffuseColor.b ) ), 0.25 ), 0.7 )";
 
 /**
- * The world as a shiny surface mirrors it along `seen` (in the camera's space): dark hills along the horizon, brightest
- * sky just over them and deep blue overhead, with a few clouds in between. `soft` blurs it, as brushed metal does.
+ * The world as a shiny surface mirrors it along `seen` (in the camera's space): dark ground, brightest sky just over the
+ * horizon, a deep blue band above that, and a great soft cloud overhead. A panel that curves goes through all of them,
+ * so it rolls from light to dark and back. Round the sun the whole sky glows, so what faces that way is bright and what
+ * faces away is deep. `soft` blurs it all, as brushed metal does.
  */
 const RIDE_SKY = /* glsl */ `
 #if NUM_HEMI_LIGHTS > 0
@@ -35,10 +39,15 @@ vec3 rideSky( const in vec3 seen, const in float soft ) {
 	vec3 way = inverseTransformDirection( seen, viewMatrix );
 	vec2 round = way.xz / max( length( way.xz ), 0.001 );
 	float hills = 0.06 + 0.08 * round.x * round.y + 0.03 * round.x * ( 4.0 * round.x * round.x - 3.0 );
-	float clouds = smoothstep( 0.1, 0.8, sin( way.x * 7.0 + 1.0 ) * sin( way.z * 6.0 + way.y * 5.0 ) ) * smoothstep( 0.1, 0.3, way.y ) * smoothstep( 0.85, 0.5, way.y );
-	vec3 sky = hemisphereLights[ 0 ].skyColor * mix( vec3( 3.4, 3.0, 2.7 ), vec3( 0.4, 0.55, 0.85 ), smoothstep( 0.0, 0.6, way.y ) ) + clouds * ( 1.0 - soft ) * 0.3;
+	float turns = 1.4 * round.x * round.y + 0.45 * round.y * ( 4.0 * round.y * round.y - 3.0 );
+	vec3 sky = hemisphereLights[ 0 ].skyColor * mix( vec3( 3.4, 3.0, 2.7 ), vec3( 0.4, 0.55, 0.85 ), smoothstep( 0.0, 0.5, way.y ) );
+	float cloud = smoothstep( 0.8, 0.98, way.y + 0.04 * turns );
+	sky += cloud * ( 1.0 - 2.0 * soft ) * ( 2.0 + 1.5 * hemisphereLights[ 0 ].skyColor );
+	#if NUM_DIR_LIGHTS > 0
+	sky += directionalLights[ 0 ].color * pow( max( dot( way, inverseTransformDirection( directionalLights[ 0 ].direction, viewMatrix ) ), 0.0 ), 5.0 ) * 0.8;
+	#endif
 	vec3 land = hemisphereLights[ 0 ].groundColor * mix( 0.9, 0.12, smoothstep( -0.8, 0.0, way.y ) );
-	return mix( land, sky, smoothstep( hills - 0.02 - soft, hills + 0.02 + soft, way.y ) ) * RECIPROCAL_PI;
+	return mix( land, sky, smoothstep( hills - 0.05 - soft, hills + 0.05 + soft, way.y ) ) * RECIPROCAL_PI;
 }
 #endif
 `;
@@ -76,23 +85,32 @@ void RE_Direct_Ride( const in IncidentLight directLight, const in vec3 geometryP
 	reflectedLight.directDiffuse += lit * ( 1.0 - 0.55 * steel ) / ( 1.0 + hard * 1.5 * max( pale - 0.3, 0.0 ) );
 	if ( paint + steel > 0.5 ) {
 		float shows = ( 1.0 - vInk ) * smoothstep( 0.0, 0.15, nl );
-		vec3 glint = paint * vec3( pow( nh, 700.0 ) * 0.9 + pow( nh, 60.0 ) * 0.05 ) + steel * mix( material.diffuseColor, vec3( 1.0 ), 0.3 ) * ( pow( nh, 90.0 ) * 0.4 + pow( nh, 10.0 ) * 0.09 );
+		// A hot core that rolls off over a hand's breadth of a curved panel; less on pale paint, which is near white already.
+		float soft = pow( nh, 90.0 ) * 0.25 * ( 1.0 - 0.85 * smoothstep( 0.25, 0.6, dot( material.diffuseColor, weigh ) ) );
+		vec3 glint = paint * ( pow( nh, 700.0 ) * 0.9 + soft * ${FLAKES} ) + steel * mix( material.diffuseColor, vec3( 1.0 ), 0.3 ) * ( pow( nh, 90.0 ) * 0.4 + pow( nh, 10.0 ) * 0.09 );
 		// (None down in a seam or an intake.)
 		reflectedLight.directDiffuse += glint * shows * vOcc * sun.color;
 	}
 }
 
 void RE_IndirectDiffuse_Ride( const in vec3 irradiance, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in ToonMaterial material, inout ReflectedLight reflectedLight ) {
-	RE_IndirectDiffuse_Toon( irradiance, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
 	float paint = ${near(PAINT)};
 	float steel = ${near(STEEL)};
+	ReflectedLight own = ReflectedLight( vec3( 0.0 ), vec3( 0.0 ), vec3( 0.0 ), vec3( 0.0 ) );
+	RE_IndirectDiffuse_Toon( irradiance, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, own );
 	#if NUM_HEMI_LIGHTS > 0
+	// Paint falls off toward its undersides, which see only the ground.
+	own.indirectDiffuse *= mix( 1.0, smoothstep( -1.1, 0.7, dot( geometryNormal, hemisphereLights[ 0 ].direction ) ), paint );
+	reflectedLight.indirectDiffuse += own.indirectDiffuse;
 	if ( paint + steel > 0.5 ) {
 		vec3 mirror = rideSky( reflect( - geometryViewDir, geometryNormal ), 0.28 * steel );
 		float edge = pow( 1.0 - clamp( dot( geometryNormal, geometryViewDir ), 0.0, 1.0 ), 4.0 );
-		vec3 share = paint * vec3( 0.13 + 0.55 * edge ) + steel * mix( material.diffuseColor, vec3( 1.0 ), edge ) * 1.15;
+		float pale = smoothstep( 0.25, 0.6, dot( material.diffuseColor, vec3( 0.3, 0.59, 0.11 ) ) );
+		vec3 share = paint * ( 0.24 * ( 1.0 - 0.55 * pale ) * ${FLAKES} + 0.45 * edge ) + steel * mix( material.diffuseColor, vec3( 1.0 ), edge ) * 1.15;
 		reflectedLight.indirectDiffuse += share * mirror * ( 0.15 + 0.85 * vOcc ) * ( 1.0 - vInk );
 	}
+	#else
+	reflectedLight.indirectDiffuse += own.indirectDiffuse;
 	#endif
 	reflectedLight.indirectDiffuse += ${near(LAMP)} * material.diffuseColor * 0.85 * ( 1.0 - vInk );
 }
@@ -240,43 +258,62 @@ export interface Slice {
   top: number;
   /** How much higher the middle of the deck is than its edge. */
   crown?: number;
+  /** A raised middle: half its width, and how far it stands up. Every slice of a hull needs one, or none. */
+  ridge?: number;
+  rise?: number;
 }
 
-/** A symmetrical hull through `slices`, front to back, with a hard character line along its widest part. */
+/** How high a slice's deck is, `x` out from its middle. */
+export function deckAt({ deck, top, crown = 0.03, ridge = 0, rise = 0 }: Slice, x: number): number {
+  const out = Math.abs(x);
+  return top + crown * (1 - (out / deck) ** 2) + rise * THREE.MathUtils.clamp(1 - (out - ridge) / Math.max(rise, 1e-6), 0, 1);
+}
+
+/** A symmetrical hull through `slices`, front to back, with a hard shoulder line along its widest part. */
 export function hull(slices: readonly Slice[]): THREE.BufferGeometry {
   return loft(
     slices.map((s) => {
-      const crown = s.crown ?? 0.03;
-      const side: P3[] = [...flank(s), [s.deck * 0.5, s.top + crown * 0.75, s.z]];
-      return [...side, [0, s.top + crown, s.z] as P3, ...side.map(([x, y, z]) => [-x, y, z] as P3).reverse()];
+      // The foot, and both ends of the bevel along the top, of a raised middle's side.
+      const { ridge = 0, rise = 0 } = s;
+      const deck = s.ridge === undefined ? [s.deck * 0.5] : [ridge + rise, ridge + Math.min(0.6 * BEVEL, rise / 2), ridge - 0.75 * BEVEL];
+      const side: P3[] = [...flank(s), ...deck.map((x): P3 => [x, deckAt(s, x), s.z])];
+      return [...side, [0, deckAt(s, 0), s.z] as P3, ...side.map(([x, y, z]) => [-x, y, z] as P3).reverse()];
     }),
     0.35,
   );
 }
 
-/** The left side of a slice, from its belly up to the edge of its deck. */
-export const flank = (s: Slice): P3[] => [
-  [s.belly, s.low, s.z],
-  [s.wide * 0.97, s.low + (s.line - s.low) * 0.45, s.z],
-  [s.wide, s.line, s.z],
-  [s.wide * 0.965, s.line + 0.025, s.z],
-  [s.deck + (s.wide - s.deck) * 0.3, s.top - 0.035, s.z],
-  [s.deck, s.top, s.z],
-];
+/** How far back from a hard edge its bevel starts (m). */
+const BEVEL = 0.012;
+
+/**
+ * The left side of a slice, from its belly up to the edge of its deck: a side that leans out to the shoulder, and a
+ * plane in from there to the deck. Both edges are bevelled, so each catches a thin line of light.
+ */
+export const flank = (s: Slice): P3[] => {
+  const line: Array<readonly [number, number]> = [[s.belly, s.low], [s.wide * 0.955, s.low + (s.line - s.low) * 0.5], [s.wide, s.line], [s.deck, s.top], [s.deck * 0.5, s.top + (s.crown ?? 0.03) * 0.75]];
+  const toward = ([x, y]: readonly [number, number], [a, b]: readonly [number, number]): P3 => {
+    const k = Math.min(0.4, BEVEL / Math.max(1e-6, Math.hypot(a - x, b - y)));
+    return [x + (a - x) * k, y + (b - y) * k, s.z];
+  };
+  return line.slice(0, 4).flatMap((p, i): P3[] => (i < 2 ? [[p[0], p[1], s.z]] : [toward(p, line[i - 1]), toward(p, line[i + 1])]));
+};
 
 /** The slice across a hull at `z`, between two it was made from. */
 export function sliceAt(slices: readonly Slice[], z: number): Slice {
   const i = Math.max(1, slices.findIndex((s) => s.z <= z));
   const [a, b] = [slices[i - 1], slices[i]];
   const t = THREE.MathUtils.clamp((a.z - z) / (a.z - b.z), 0, 1);
-  const mix = (k: "belly" | "wide" | "deck" | "low" | "line" | "top") => a[k] + (b[k] - a[k]) * t;
-  return { z, belly: mix("belly"), wide: mix("wide"), deck: mix("deck"), low: mix("low"), line: mix("line"), top: mix("top"), crown: (a.crown ?? 0.03) + ((b.crown ?? 0.03) - (a.crown ?? 0.03)) * t };
+  const mix = (k: Exclude<keyof Slice, "z">, none = 0) => (a[k] ?? none) + ((b[k] ?? none) - (a[k] ?? none)) * t;
+  return { z, belly: mix("belly"), wide: mix("wide"), deck: mix("deck"), low: mix("low"), line: mix("line"), top: mix("top"), crown: mix("crown", 0.03), ridge: mix("ridge"), rise: mix("rise") };
 }
 
 /** A band laid along the middle of a hull's deck, `half` wide each side and `lift` above it. */
 export function band(slices: readonly Slice[], half: number, lift: number): THREE.BufferGeometry {
-  return loft(slices.map(({ z, top, crown = 0.03, deck }) => {
-    const y = top + crown * (1 - 0.25 * Math.min(1, half / (deck * 0.5)));
-    return [[half, y - 0.04, z], [half, y + lift, z], [0, top + crown + lift, z], [-half, y + lift, z], [-half, y - 0.04, z]] as P3[];
+  return loft(slices.map((s, i) => {
+    const y = deckAt(s, half);
+    // Its ends stand just proud of the hull's, or the two would flicker.
+    const z = s.z + (i === 0 ? 0.005 : i === slices.length - 1 ? -0.005 : 0);
+    return [[half, y - 0.04, z], [half, y + lift, z], [0, deckAt(s, 0) + lift, z], [-half, y + lift, z], [-half, y - 0.04, z]] as P3[];
   }));
 }

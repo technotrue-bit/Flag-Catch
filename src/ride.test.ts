@@ -47,6 +47,17 @@ describe("ride bodywork", () => {
     flank(s).forEach((p, i) => p.forEach((v, k) => expect(v).toBeCloseTo((front[i][k] + back[i][k]) / 2)));
   });
 
+  it("a hull's shoulder and deck edge are bevelled: a narrow strip along each, and the planes beside them stay flat", () => {
+    for (const s of slices) {
+      const side = flank(s);
+      // Belly and side, then the two ends of each bevel.
+      expect(side).toHaveLength(6);
+      for (const [i, x, y] of [[2, s.wide, s.line], [4, s.deck, s.top]] as const) {
+        for (const p of [side[i], side[i + 1]]) expect(Math.hypot(p[0] - x, p[1] - y)).toBeCloseTo(0.012);
+      }
+    }
+  });
+
   it("glass finds both places it changes in the shader it's made from", () => {
     const shader = { fragmentShader: THREE.ShaderLib.toon.fragmentShader };
     const pane = glass("#ffffff");
