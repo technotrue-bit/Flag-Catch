@@ -204,7 +204,7 @@ export class BiteSplash {
   private bits: Bit[] = [];
   private paper: THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
   /** What jaws that have just shut are about to throw up, and in how long (s). */
-  private due: Array<{ t: number; x: number; z: number; h: number; amount: number; caught: number }> = [];
+  private due: Array<{ t: number; run: () => void }> = [];
   private dummy = new THREE.Object3D();
   private color = new THREE.Color();
   private dir = new THREE.Vector3();
@@ -298,32 +298,35 @@ export class BiteSplash {
   }
 
   /**
-   * SNAP, with its jaws at (x, z) and `caught` in them. What it throws up is held back till you've seen them shut (CLAMP), and
-   * then goes up where they shut.
+   * SNAP, with its jaws at (x, z). The water it throws up is held back till you've seen them shut (CLAMP), and then goes up
+   * where they shut.
    */
-  snap(at: At, x: number, z: number, amount: number, caught: number): void {
-    this.due.push({ t: CLAMP, x, z, h: at.h, amount, caught });
+  snap(at: At, x: number, z: number, amount: number): void {
+    const jaws = { x, z, h: at.h };
+    this.due.push({ t: CLAMP, run: () => this.slam(jaws, amount) });
   }
 
-  /**
-   * The bow slams down on (x, z): the crown stands up round it, and drops fly out of it, most of them the way the ship was
-   * going, with a burst of confetti for each of the `caught`.
-   */
-  private burst({ x, z, h, amount, caught }: At & { amount: number; caught: number }): void {
+  /** Somebody was in them: confetti goes up with them, as the water does, if the jaws shut `ago` seconds ago. */
+  toss(at: At, x: number, z: number, amount: number, ago: number): void {
+    const jaws = { x, z, h: at.h };
+    this.due.push({ t: CLAMP - ago, run: () => this.confetti(jaws, Math.round(A_RIDER * amount)) });
+  }
+
+  /** The bow slams down: the crown stands up round it, and drops fly out of it, most of them the way the ship was going. */
+  private slam(jaws: At, amount: number): void {
+    const { x, z, h } = jaws;
     const size = 0.62 + 0.38 * amount;
     this.stand(x, z, h, 2.5 * size, 4.6 * size, 0.9);
     // (And a taller one where the snout comes down, just ahead of them.)
     this.stand(x + Math.sin(h) * 1.7, z + Math.cos(h) * 1.7, h, 1.2 * size, 6.2 * size, 0.75);
-    const jaws = { x, z, h };
     for (let n = Math.round(120 * amount); n > 0; n--) {
       const a = (rand() + rand() - 1) * 2.4;
       const out = 3.5 + rand() * 7;
       this.fling(jaws, 1 + Math.cos(a) * 1.4, Math.sin(a) * 2, 0.4 + rand() * 1.2, Math.cos(a) * out + 3, Math.sin(a) * out, (5 + rand() * 9) * (0.6 + 0.4 * Math.max(0, Math.cos(a))), 0.15);
     }
-    this.toss(jaws, Math.round(A_RIDER * Math.min(3, caught) * amount));
   }
 
-  private toss(at: At, n: number): void {
+  private confetti(at: At, n: number): void {
     const s = Math.sin(at.h);
     const c = Math.cos(at.h);
     for (; n > 0 && this.bits.length < BITS; n--) {
@@ -348,7 +351,7 @@ export class BiteSplash {
 
   /** Once a frame, after every bite has had its own. `lens`: your eye, which nothing flies at full size into. */
   update(dt: number, lens?: THREE.Vector3): void {
-    for (const d of this.due) if ((d.t -= dt) <= 1e-6) this.burst(d);
+    for (const d of this.due) if ((d.t -= dt) <= 1e-6) d.run();
     this.due = this.due.filter((d) => d.t > 1e-6);
     for (const c of this.crowns) {
       c.t += dt;

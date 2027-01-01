@@ -2671,7 +2671,7 @@ function hitLanded(e: { x: number; y: number; z: number; player: number; by: num
   const v = views[e.player];
   if (v) v.freeze = HIT_FREEZE * (big ? 1.5 : 1);
   // (Nothing flashes in front of a shark's jaws as they shut.)
-  if (!bitten(e)) impact(e.x, e.y + 0.9, e.z, big);
+  if (!biteOn(e)) impact(e.x, e.y + 0.9, e.z, big);
   const calm = settings.calm ? 0.5 : 1;
   if (e.by === mineId && e.player !== mineId) {
     sfx.confirm(pan, big);
@@ -2685,8 +2685,11 @@ function hitLanded(e: { x: number; y: number; z: number; player: number; by: num
   }
 }
 
-/** Whether it was in a Shark Carrier's jaws, which have only just shut (see bitelook.ts): you see that first, and nothing in front of it. */
-const bitten = (e: { x: number; z: number; by: number }): boolean => e.by >= 0 && inJaws(views[e.by]?.bite, e.x, e.z);
+/** The bite it was, if they were in a Shark Carrier's jaws and those have only just shut (see bitelook.ts): you see that first, and nothing in front of it. */
+function biteOn(e: { x: number; z: number; by: number }): BiteLook | undefined {
+  const b = e.by >= 0 ? views[e.by]?.bite : undefined;
+  return inJaws(b, e.x, e.z, net?.role === "guest" && e.by === myId()) ? b : undefined;
+}
 
 function stepClamp(dt: number): void {
   if (!afterClamp.length) return;
@@ -2775,13 +2778,14 @@ function startTumble(e: { x: number; y: number; z: number; player: number; by: n
   dx /= l;
   dz /= l;
   const spin = (Math.random() < 0.5 ? -1 : 1) * (9 + Math.random() * 4);
-  const spot = bitten(e) ? views[e.by].bite?.spot : undefined;
-  if (spot) {
+  const bite = biteOn(e);
+  if (bite?.spot) {
+    const { spot } = bite;
     // Gulped down, and out of the jaws again with the water. In Conquest a ride lies where it was knocked out, for a medic
     // to get to, so that's where it comes down.
     const out = p.downed ? 0 : 4.5;
     const toss = { from: { x: e.x, y: e.y, z: e.z }, jaws: { x: spot.x, y: SEA_Y + 2.6, z: spot.z }, to: { x: e.x + dx * out, y: p.downed ? e.y : SEA_Y, z: e.z + dz * out } };
-    v.tumble = { t: 0, x: e.x, y: e.y, z: e.z, vx: 0, vy: 0, vz: 0, spin, bounced: false, toss };
+    v.tumble = { t: Math.min(CLAMP, bite.shut), x: e.x, y: e.y, z: e.z, vx: 0, vy: 0, vz: 0, spin, bounced: false, toss };
     return;
   }
   if (p.downed) return;
@@ -2846,23 +2850,25 @@ function stepTumble(v: PlayerView, dt: number): void {
 function knockoutPunch(e: { x: number; y: number; z: number; player: number; by: number }, pan: number): void {
   const calm = settings.calm;
   const victim = match.players[e.player];
-  const inMouth = bitten(e);
-  if (!inMouth) shake = Math.max(shake, calm ? 0.2 : 0.45);
+  const bite = biteOn(e);
+  if (!bite) shake = Math.max(shake, calm ? 0.2 : 0.45);
   hitStop = Math.max(hitStop, 0.1);
   if (!calm) slowMo = 0.32;
   fovKick = Math.max(fovKick, 4);
   sfx.ko(pan, 1);
   lastKoByMePos = { x: e.x, y: e.y, z: e.z };
-  const popUp = () => floatAt(e.x, e.y + 1.9, e.z, "KNOCKOUT", "#ffd166", "ko");
+  const popUp = () => {
+    floatAt(e.x, e.y + 1.9, e.z, "KNOCKOUT", "#ffd166", "ko");
+    hud.flash("rgba(255,209,102,.6)", 0.55);
+  };
   // (A bite has its own water and confetti, once you've seen the jaws shut: see bitesplash.ts.)
-  if (inMouth) afterClamp.push({ t: CLAMP, run: popUp });
+  if (bite) afterClamp.push({ t: CLAMP - bite.shut, run: popUp });
   else {
     flash(e.x, e.y - 0.4, e.z, "blast");
     fx.burst(e.x, e.y + 0.4, e.z, ["#ffd166", "#ffffff", "#ff9f1c", TEAMS[visTeam(victim.team)].color], calm ? 24 : 48, 13, 14, 0.3);
     if (views[e.player]) views[e.player].squash = 0.4;
     popUp();
   }
-  hud.flash("rgba(255,209,102,.6)", 0.55);
   cue("knockout");
   buzz([30, 30, 60]);
 }
@@ -3012,7 +3018,7 @@ function handleEvents(silent = false): void {
         }
         if (near > 0.01) sfx.chomp(pan, mine ? 1 : near, e.n > 0);
         if (silent || dist > 120) break;
-        if (p) biteSplash.snap(drawn(p), e.x, e.z, fx.amount * Math.max(0.25, 1 - dist / 110), e.n);
+        if (p) biteSplash.snap(drawn(p), e.x, e.z, fx.amount * Math.max(0.25, 1 - dist / 110));
         // You feel your own, and one that shuts right by you: the teeth first, then the bow coming down.
         const jolt = (settings.calm ? 0.5 : 1) * (mine ? (e.n ? 0.62 : 0.42) : 0.5 * Math.max(0, 1 - dist / 42));
         shake = Math.max(shake, jolt * 0.35);
@@ -3846,7 +3852,11 @@ function handleEvents(silent = false): void {
           startTumble(e);
         }
         const p = match.players[e.player];
-        if (p && !bitten(e)) {
+        const bite = biteOn(e);
+        if (bite?.spot && !silent) {
+          bite.caught = true;
+          if (dist < 120) biteSplash.toss(drawn(match.players[e.by]), bite.spot.x, bite.spot.z, fx.amount * Math.max(0.25, 1 - dist / 110), bite.shut);
+        } else if (p) {
           const color = TEAMS[visTeam(p.team)].color;
           fx.knockout(e.x, e.y, e.z, color);
           fx.burst(e.x, e.y + 0.7, e.z, ["#ffd166", "#ffffff", color], 14, 9);
@@ -7310,7 +7320,7 @@ function poseShip(v: PlayerView, p: Player, heading: number, speed: number, craf
   if (r.jaws) openJaws(r.jaws, bite.open);
   r.body.position.y = swell * (Math.sin(t * 1.1 + id) * 0.07 + Math.sin(t * 0.63 + id * 2) * 0.05) - Math.max(0, v.squash) * 0.18 + bite.lift;
   r.body.position.z = bite.along;
-  r.body.rotation.set(v.lean + kickBack + swell * Math.sin(t * 0.8 + id) * 0.013 - bite.pitch, 0, v.bank + swell * Math.sin(t * 0.95 + id * 1.7) * 0.018);
+  r.body.rotation.set(v.lean + kickBack + swell * Math.sin(t * 0.8 + id) * 0.013 - bite.pitch, 0, v.bank + swell * Math.sin(t * 0.95 + id * 1.7) * 0.018 + bite.roll);
   r.body.scale.setScalar(1);
   ship.tail.rotation.y = Math.sin(t * (1.6 + 4.6 * way) + id) * (0.16 + 0.22 * way) - Math.max(-0.4, Math.min(0.4, turn * 0.5));
   ship.radar.rotation.y = (ship.radar.rotation.y + dt * 1.7) % (Math.PI * 2);
@@ -7350,7 +7360,7 @@ function poseShip(v: PlayerView, p: Player, heading: number, speed: number, craf
   poseParty(v, p, dt);
 }
 
-const JAWS_SHUT: BitePose = { open: 0, pitch: 0, lift: 0, along: 0 };
+const JAWS_SHUT: BitePose = { open: 0, pitch: 0, lift: 0, along: 0, roll: 0 };
 const shipWay = new THREE.Vector3();
 /** Smoke off a ship that has taken a beating, thicker the worse it is, with flames in it near the end. */
 function shipSmoke(v: PlayerView, p: Player, dist: number, dt: number): void {
@@ -10169,7 +10179,9 @@ function guestStep(n: GuestNet): void {
   if (bit) {
     const [x, z] = jawsAt(p);
     const at = { x, y: match.field.level + 1.2, z, player: id };
-    match.events = [bit === "bite" ? { kind: bit, ...at, target: p.lockTarget } : { kind: bit, ...at, n: 0 }];
+    // (Who was in them is the host's to say, a moment from now. Till then, whoever you see in them.)
+    const n = match.players.filter((o) => o.team !== p.team && o.out <= 0 && Math.hypot(o.x - x, o.z - z) < BITE.width).length;
+    match.events = [bit === "bite" ? { kind: bit, ...at, target: p.lockTarget } : { kind: bit, ...at, n }];
     handleEvents();
     match.events = [];
     specDedup.record(bit, now, 1.5);

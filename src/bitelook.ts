@@ -28,6 +28,8 @@ export interface BitePose {
   pitch: number;
   lift: number;
   along: number;
+  /** How far it heels over (radians). */
+  roll: number;
 }
 
 /** A phone that never hears the jaws shut has them shut this long after they opened. */
@@ -65,25 +67,31 @@ export function bitePose(b: BiteLook): BitePose {
   const pitch = 0.27 * ease(t / 0.32) - 0.13 * ease(go / 0.3);
   const lift = 0.5 * ease(t / 0.32) - 0.2 * ease(go / 0.3);
   const along = -0.8 * ease(t / 0.36) + 1.3 * ease(go / 0.17);
-  if (b.shut < 0) return { open, pitch, lift, along };
+  if (b.shut < 0) return { open, pitch, lift, along, roll: 0 };
   const s = b.shut;
-  if (s >= SETTLE) return { open: 0, pitch: 0, lift: 0, along: 0 };
+  if (s >= SETTLE) return { open: 0, pitch: 0, lift: 0, along: 0, roll: 0 };
   // Shut in a blink, with a jerk of the head, and held so. Then everything it had up comes down: the bow slams in, and bobs
-  // up again.
+  // up again, and the ship rocks, and chews once.
   const d = Math.max(0, s - CLAMP);
   const bob = Math.exp(-5 * d) * Math.sin(11 * d);
   const down = 1 - ease(d / 0.13);
+  const chew = Math.sin(Math.PI * clamp((d - 0.34) / 0.22, 0, 1));
   const calm = 1 - ease((s - 0.72) / (SETTLE - 0.74));
   return {
-    open: Math.max(0, open * (1 - ease(s / 0.07)) + 0.1 * Math.sin(Math.PI * clamp((d - 0.05) / 0.16, 0, 1))),
-    pitch: (pitch * down + 0.05 * Math.sin(Math.PI * clamp(s / CLAMP, 0, 1)) - 0.25 * bob) * calm,
+    open: Math.max(0, open * (1 - ease(s / 0.07)) + 0.1 * Math.sin(Math.PI * clamp((d - 0.05) / 0.16, 0, 1)) + 0.24 * chew),
+    pitch: (pitch * down + 0.05 * Math.sin(Math.PI * clamp(s / CLAMP, 0, 1)) - 0.25 * bob + 0.04 * chew) * calm,
     lift: (lift * down - 0.55 * bob) * calm,
     along: along * (1 - ease(d / 0.4)),
+    roll: 0.1 * Math.exp(-3.2 * d) * Math.sin(8.5 * d) * calm,
   };
 }
 
-/** Whether what just happened at (x, z) is the doing of these jaws: they've only now shut, right there. */
-export const inJaws = (b: BiteLook | undefined, x: number, z: number): boolean => !!b?.spot && b.shut >= 0 && b.shut < 0.05 && Math.hypot(x - b.spot.x, z - b.spot.z) < BITE.width + 2;
+/**
+ * Whether what just happened at (x, z) is the doing of these jaws: they've only now shut, right there. `late`: you hear of it
+ * from another phone. A guest's own ship bites at once, and the host says on whom a moment after.
+ */
+export const inJaws = (b: BiteLook | undefined, x: number, z: number, late = false): boolean =>
+  !!b?.spot && b.shut >= 0 && b.shut < (late ? 0.5 : 0.05) && Math.hypot(x - b.spot.x, z - b.spot.z) < BITE.width + 2;
 
 interface Spot {
   x: number;
@@ -102,7 +110,7 @@ const TOSS = { up: 16, down: 26 } as const;
 export function tossed(t: number, from: Spot, jaws: Spot, to: Spot): Spot & { size: number; down: boolean } {
   if (t < CLAMP) {
     const in_ = ease(t / 0.06);
-    return { x: from.x + (jaws.x - from.x) * in_, y: from.y + (jaws.y - from.y) * in_, z: from.z + (jaws.z - from.z) * in_, size: t < 0.06 ? 1 - in_ : 0, down: false };
+    return { x: from.x + (jaws.x - from.x) * in_, y: from.y + (jaws.y - from.y) * in_, z: from.z + (jaws.z - from.z) * in_, size: t < 0.06 ? 1 - 0.35 * in_ : 0, down: false };
   }
   const s = t - CLAMP;
   const far = (TOSS.up + Math.sqrt(Math.max(0, TOSS.up ** 2 + 2 * TOSS.down * (jaws.y - to.y)))) / TOSS.down;
@@ -132,10 +140,11 @@ export function biteRing(b: BiteLook, ship: { x: number; z: number; h: number },
 
 /**
  * The view of your own bite: how far off it stands at the least and the most and how far up (m), how far round from the
- * ship's stern to its side (radians; less on a narrow screen), how far over the water it looks, and how far to the side of
- * the picture away from the thumb's buttons it all stands (a share of half its width).
+ * ship's stern to its side (radians; less on a narrow screen), how far over the water it looks, how far to the side of the
+ * picture away from the thumb's buttons it all stands (a share of half its width), and how much nearer it gets as the jaws
+ * shut on somebody (a share of how far off it is).
  */
-export const BITE_VIEW = { near: 11, far: 22, up: 3.9, round: 1.32, narrow: 0.92, look: 2, aside: 0.2 } as const;
+export const BITE_VIEW = { near: 11, far: 22, up: 3.9, round: 1.32, narrow: 0.92, look: 2, aside: 0.2, punch: 0.34 } as const;
 /** Seconds to get there, to stay once the jaws are shut (longer with somebody flying out of them), and to get back. */
 const VIEW_TIME = { there: 0.42, stay: 0.62 + CLAMP, missed: 0.28, back: 0.6 } as const;
 
@@ -152,8 +161,8 @@ export function viewSide(toward: number, left: number, right: number): number {
 /**
  * From behind, a ship's jaws are on the far side of ten meters of deck. So for your own bite the picture goes round to its
  * side, low over the water, with the jaws and whoever they're for both in it. There it holds still while the ship goes, so
- * you see it cross the picture and the jaws shut; and then it goes back. Only the picture moves: the way you steer is never
- * touched, and Reduce motion leaves it where it is.
+ * you see it cross the picture. As the jaws shut on somebody it punches in on them, and out again as the water goes up; and
+ * then it goes back. Only the picture moves: the way you steer is never touched, and Reduce motion leaves it where it is.
  */
 export class BiteCam {
   /** How far the view is the bite's, 0 to 1. */
@@ -165,9 +174,11 @@ export class BiteCam {
   private z = 0;
   private long = 0;
   private yaw = 0;
+  /** How far it has punched in on the jaws, 0 to 1. */
+  private in_ = 0;
 
   reset(): void {
-    this.k = this.at = 0;
+    this.k = this.at = this.in_ = 0;
   }
 
   /** Once a frame: your ship and its bite, if there's one; its ring (see biteRing); and the side to see it from (see viewSide). */
@@ -188,6 +199,7 @@ export class BiteCam {
     }
     this.at = clamp(this.at + (on ? dt / VIEW_TIME.there : -dt / VIEW_TIME.back), 0, 1);
     this.k = ease(this.at);
+    this.in_ = bite?.caught && bite.shut >= 0 ? ease(bite.shut / 0.11) * (1 - ease((bite.shut - CLAMP) / 0.36)) : 0;
   }
 
   /**
@@ -201,16 +213,18 @@ export class BiteCam {
     const round = BITE_VIEW.round + (BITE_VIEW.narrow - BITE_VIEW.round) * narrow;
     // Far enough off to have both ends of it in the picture, and on a wide one in the middle half, clear of the buttons.
     const half = this.long / 2 + 1.5;
-    const off = clamp((half * Math.sin(round)) / Math.min(0.46, wide * 0.85) + half * Math.cos(round), BITE_VIEW.near, BITE_VIEW.far) * zoom;
+    const off = clamp((half * Math.sin(round)) / Math.min(0.46, wide * 0.85) + half * Math.cos(round), BITE_VIEW.near, BITE_VIEW.far) * zoom * (1 - BITE_VIEW.punch * this.in_);
     // Round it on an arc, the short way, never through the ship. (Out to its left you look back to the right.)
     const from = Math.atan2(eye.tx - eye.x, eye.tz - eye.z);
     const yaw = from + wrap(this.yaw - this.side * round - from) * this.k;
     const away = mix(Math.hypot(eye.tx - eye.x, eye.tz - eye.z), off);
     // (On a narrow screen the buttons are all at the bottom.)
     const aside = hand * BITE_VIEW.aside * (1 - narrow) * wide * off * this.k;
-    eye.tx = mix(eye.tx, this.x) - Math.cos(yaw) * aside;
+    // (The jaws shut at the far end of it.)
+    const on = this.long * 0.42 * this.in_;
+    eye.tx = mix(eye.tx, this.x + Math.sin(this.yaw) * on) - Math.cos(yaw) * aside;
     eye.ty = mix(eye.ty, y + BITE_VIEW.look);
-    eye.tz = mix(eye.tz, this.z) + Math.sin(yaw) * aside;
+    eye.tz = mix(eye.tz, this.z + Math.cos(this.yaw) * on) + Math.sin(yaw) * aside;
     eye.x = eye.tx - Math.sin(yaw) * away;
     eye.y = mix(eye.y, y + BITE_VIEW.up * zoom);
     eye.z = eye.tz - Math.cos(yaw) * away;

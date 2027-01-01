@@ -6,7 +6,7 @@ import type { DeckEye } from "./deckcam";
 const DT = 1 / 60;
 const wrap = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
 /** Plays a bite on a screen that hears the jaws shut after `snap` seconds (never, if it's 0): its pose each frame. */
-function play(snap: number, far = 3): Array<{ t: number; on: boolean; open: number; pitch: number; lift: number; along: number }> {
+function play(snap: number, far = 3): Array<{ t: number; on: boolean; open: number; pitch: number; lift: number; along: number; roll: number }> {
   const b: BiteLook = startBite();
   const out = [];
   for (let t = 0; t < far; t += DT) {
@@ -36,8 +36,20 @@ describe("how a bite looks", () => {
     expect(Math.min(...all.filter((p) => p.t > snap + CLAMP && p.t < snap + CLAMP + 0.35).map((p) => p.pitch))).toBeLessThan(-0.06);
     // And level again in about a second.
     const end = at(snap + 1.1);
-    for (const v of [end.open, end.pitch, end.lift, end.along]) expect(Math.abs(v)).toBeLessThan(0.02);
-    expect(all[all.length - 1]).toMatchObject({ on: false, open: 0, pitch: 0, lift: 0, along: 0 });
+    for (const v of [end.open, end.pitch, end.lift, end.along, end.roll]) expect(Math.abs(v)).toBeLessThan(0.02);
+    expect(all[all.length - 1]).toMatchObject({ on: false, open: 0, pitch: 0, lift: 0, along: 0, roll: 0 });
+  });
+
+  it("doesn't go stiff after it: the ship rocks, and chews once", () => {
+    const after = all.filter((p) => p.t > snap + CLAMP && p.t < snap + 0.9);
+    const rolls = after.map((p) => p.roll);
+    expect(Math.max(...rolls)).toBeGreaterThan(0.025);
+    expect(Math.min(...rolls)).toBeLessThan(-0.015);
+    const chew = after.filter((p) => p.t > snap + CLAMP + 0.3);
+    expect(Math.max(...chew.map((p) => p.open))).toBeGreaterThan(0.15);
+    expect(at(snap + 0.9).open).toBeLessThan(0.02);
+    // (Before the slam it's level: you aim by it.)
+    for (const p of all) if (p.t < snap + CLAMP) expect(p.roll).toBe(0);
   });
 
   it("never turns its jaws inside out, and never jumps from one frame to the next but to snap", () => {
@@ -72,6 +84,18 @@ describe("whoever's in the jaws as they shut", () => {
     for (let t = 0; t < 0.2; t += DT) stepBite(b, DT);
     expect(inJaws(b, 10, 4)).toBe(false);
     expect(inJaws(undefined, 10, 4)).toBe(false);
+  });
+
+  it("is still them when a guest hears it late: its own ship bites at once, and the host says on whom a moment after", () => {
+    const b = startBite();
+    b.spot = { x: 10, z: 4 };
+    expect(inJaws(b, 10, 4, true)).toBe(false);
+    shutJaws(b);
+    for (let t = 0; t < 0.3; t += DT) stepBite(b, DT);
+    expect(inJaws(b, 10, 4, true)).toBe(true);
+    expect(inJaws(b, 30, 4, true)).toBe(false);
+    for (let t = 0; t < 0.3; t += DT) stepBite(b, DT);
+    expect(inJaws(b, 10, 4, true)).toBe(false);
   });
 
   it("is gulped down, out of sight while you see the jaws shut, then thrown up high to come down where it lies", () => {
@@ -206,6 +230,24 @@ describe("the view of your own bite", () => {
         const others = [across(left, dx * 3, dz * 3, WIDE), across(left, dx * far, dz * far, WIDE)];
         expect(Math.min(...others), `left-handed, turn ${turn}, ${far} m`).toBeGreaterThan(-0.38);
         expect(Math.max(...others), `left-handed, turn ${turn}, ${far} m`).toBeLessThan(0.7);
+      }
+    }
+  });
+
+  it("punches in on the jaws as they shut on somebody, and out again as the water goes up; the jaws clear of the buttons all the while", () => {
+    for (const turn of [0, 0.6, -0.6, -1.3]) {
+      for (const hand of [1, -1]) {
+        const [dx, dz] = [Math.sin(turn) * 13, Math.cos(turn) * 13];
+        const off = (f: Frame): number => Math.hypot(f.eye.x - dx, f.eye.y - 2, f.eye.z - dz);
+        const all = film(turn, { hand });
+        const before = off(at(all, SNAP - 0.03));
+        expect(off(at(all, SNAP + 0.1)), `turn ${turn}`).toBeLessThan(before * 0.8);
+        expect(off(at(all, SNAP + CLAMP + 0.4)), `turn ${turn}`).toBeGreaterThan(before * 0.95);
+        for (const f of all) if (f.t > SNAP && f.t < SNAP + 0.55) expect(across(f, dx, dz, WIDE) * hand, `turn ${turn}, hand ${hand}, at ${f.t}`).toBeLessThan(0.36);
+        for (const f of all) if (f.t > SNAP && f.t < SNAP + 0.55) expect(across(f, dx, dz, WIDE) * hand, `turn ${turn}, hand ${hand}, at ${f.t}`).toBeGreaterThan(-0.7);
+        // Nothing to see when they shut on nobody.
+        const missed = film(turn, { hand, caught: false });
+        expect(off(at(missed, SNAP + 0.1)), `turn ${turn}`).toBeGreaterThan(before * 0.95);
       }
     }
   });
