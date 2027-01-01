@@ -28,11 +28,10 @@ const near = (code: number) => `step( abs( vSoft - (${code.toFixed(2)}) ), 0.05 
 const FLAKES = "mix( vec3( 1.0 ), material.diffuseColor / max( max( material.diffuseColor.r, max( material.diffuseColor.g, material.diffuseColor.b ) ), 0.25 ), 0.7 )";
 
 /**
- * The world as a shiny surface mirrors it along `seen` (in the camera's space): dark hills along the horizon, brightest
- * sky just over them, and deep blue overhead, with one broad bank of bright haze halfway up it, wider on two sides of the
- * sky than on the others. That's what rolls a soft highlight over a fender wherever the sun is, and moves it as the ride
- * turns. Round the sun the whole sky glows, so what faces that way is bright and what faces away is deep. `soft` blurs
- * it all, as brushed metal does.
+ * The world as a shiny surface mirrors it along `seen` (in the camera's space): dark ground, brightest sky just over the
+ * horizon, a deep blue band above that, and a great soft cloud overhead. A panel that curves goes through all of them,
+ * so it rolls from light to dark and back. Round the sun the whole sky glows, so what faces that way is bright and what
+ * faces away is deep. `soft` blurs it all, as brushed metal does.
  */
 const RIDE_SKY = /* glsl */ `
 #if NUM_HEMI_LIGHTS > 0
@@ -41,11 +40,11 @@ vec3 rideSky( const in vec3 seen, const in float soft ) {
 	vec2 round = way.xz / max( length( way.xz ), 0.001 );
 	float hills = 0.06 + 0.08 * round.x * round.y + 0.03 * round.x * ( 4.0 * round.x * round.x - 3.0 );
 	float turns = 1.4 * round.x * round.y + 0.45 * round.y * ( 4.0 * round.y * round.y - 3.0 );
-	vec3 sky = hemisphereLights[ 0 ].skyColor * mix( vec3( 3.4, 3.0, 2.7 ), vec3( 0.4, 0.55, 0.85 ), smoothstep( 0.0, 0.6, way.y ) );
-	float haze = smoothstep( 0.3, 0.72, way.y ) * smoothstep( 1.0, 0.72, way.y ) * smoothstep( -1.2, 0.6, turns );
-	sky += haze * ( 1.0 - 3.0 * soft ) * ( 1.5 + hemisphereLights[ 0 ].skyColor );
+	vec3 sky = hemisphereLights[ 0 ].skyColor * mix( vec3( 3.4, 3.0, 2.7 ), vec3( 0.4, 0.55, 0.85 ), smoothstep( 0.0, 0.5, way.y ) );
+	float cloud = smoothstep( 0.8, 0.98, way.y + 0.04 * turns );
+	sky += cloud * ( 1.0 - 2.0 * soft ) * ( 2.0 + 1.5 * hemisphereLights[ 0 ].skyColor );
 	#if NUM_DIR_LIGHTS > 0
-	sky += directionalLights[ 0 ].color * pow( max( dot( way, inverseTransformDirection( directionalLights[ 0 ].direction, viewMatrix ) ), 0.0 ), 5.0 ) * 1.1;
+	sky += directionalLights[ 0 ].color * pow( max( dot( way, inverseTransformDirection( directionalLights[ 0 ].direction, viewMatrix ) ), 0.0 ), 5.0 ) * 0.8;
 	#endif
 	vec3 land = hemisphereLights[ 0 ].groundColor * mix( 0.9, 0.12, smoothstep( -0.8, 0.0, way.y ) );
 	return mix( land, sky, smoothstep( hills - 0.05 - soft, hills + 0.05 + soft, way.y ) ) * RECIPROCAL_PI;
@@ -106,7 +105,8 @@ void RE_IndirectDiffuse_Ride( const in vec3 irradiance, const in vec3 geometryPo
 	if ( paint + steel > 0.5 ) {
 		vec3 mirror = rideSky( reflect( - geometryViewDir, geometryNormal ), 0.28 * steel );
 		float edge = pow( 1.0 - clamp( dot( geometryNormal, geometryViewDir ), 0.0, 1.0 ), 4.0 );
-		vec3 share = paint * ( 0.2 * ${FLAKES} + 0.45 * edge ) + steel * mix( material.diffuseColor, vec3( 1.0 ), edge ) * 1.15;
+		float pale = smoothstep( 0.25, 0.6, dot( material.diffuseColor, vec3( 0.3, 0.59, 0.11 ) ) );
+		vec3 share = paint * ( 0.24 * ( 1.0 - 0.55 * pale ) * ${FLAKES} + 0.45 * edge ) + steel * mix( material.diffuseColor, vec3( 1.0 ), edge ) * 1.15;
 		reflectedLight.indirectDiffuse += share * mirror * ( 0.15 + 0.85 * vOcc ) * ( 1.0 - vInk );
 	}
 	#else
