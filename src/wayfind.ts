@@ -133,19 +133,6 @@ export function stepsAside(goal: Goal, chip: Rect, after: Quarry | null): boolea
   return (them && after.dist < NEAR_AIR) || overlaps(chip, after.box, 2);
 }
 
-/**
- * Where the marker's middle goes so its chip, `half` wide and `tall` high each way, stands on none of `pieces`: it steps to
- * the side of each that's nearer `mid`, the middle of the view.
- */
-export function stepOff(x: number, y: number, half: number, tall: number, pieces: readonly Rect[], mid: number): number {
-  // Twice, as stepping off one can put it on the next.
-  for (const q of [...pieces, ...pieces]) {
-    if (x + half + 6 <= q.x || x - half - 6 >= q.x + q.w || y + tall + 6 <= q.y || y - tall - 6 >= q.y + q.h) continue;
-    x = q.x + q.w / 2 < mid ? q.x + q.w + half + 10 : q.x - half - 10;
-  }
-  return x;
-}
-
 export interface Box {
   left: number;
   top: number;
@@ -159,7 +146,12 @@ export interface MarkerSpot {
   y: number;
   /** Which way its arrow points, radians clockwise from straight up the screen. */
   angle: number;
+  /** Where the goal is on the screen, or null while it's off it. */
+  goal: { x: number; y: number } | null;
 }
+
+/** Which way the arrow points from (x, y) at a goal on the screen. Level with it or lower, it's still pointed at from above. */
+const aim = (goal: { x: number; y: number }, x: number, y: number): number => Math.atan2(goal.x - x, Math.min(-1, y - goal.y));
 
 /**
  * Where the marker goes: always in a band along the top of the view, so it never stands over your animal or the ground
@@ -177,11 +169,61 @@ export function markerBand(ndcX: number, ndcY: number, behind: boolean, turn: nu
   const sy = view.top + (-ndcY * 0.5 + 0.5) * view.height;
   if (!behind && Math.abs(ndcX) <= 1 && Math.abs(ndcY) <= 1) {
     const x = inside(sx);
-    // Level with it or lower, it's still pointed at from above.
-    return { x, y, angle: Math.atan2(sx - x, Math.min(-1, y - sy)) };
+    const goal = { x: sx, y: sy };
+    return { x, y, angle: aim(goal, x, y), goal };
   }
   const a = wrap(turn);
-  return { x: inside(view.left + view.width / 2 + Math.sin(a) * view.width * 0.38), y, angle: a };
+  return { x: inside(view.left + view.width / 2 + Math.sin(a) * view.width * 0.38), y, angle: a, goal: null };
+}
+
+/** The room the marker leaves between itself and what it keeps off: across, and up and down. */
+const ROOM_X = 4;
+const ROOM_Y = 4;
+/** How far past a message's middle the goal swings before the marker changes sides, as a share of the view's width. */
+const SWING = 0.07;
+
+/**
+ * Where the marker stands so it covers none of `pieces`: as near to `want` (see markerBand) as its row has room, or on the
+ * next row down that has some, in the top half of the view. A message on its row (`line`) it stands beside, on the side the
+ * goal lies on. `side` is the side it stood on last (-1 left, 1 right, 0 neither): it keeps to it while the goal sways about
+ * the middle, so it doesn't hop to and fro as you run straight at it. Null when there's no room anywhere.
+ */
+export function standClear(want: MarkerSpot, chip: { half: number; tall: number }, view: Box, pieces: readonly Rect[], line: Rect | null, side: number): (MarkerSpot & { side: number }) | null {
+  const { half, tall } = chip;
+  const off = line ? [...pieces, line] : pieces;
+  const mid = line ? line.x + line.w / 2 : 0;
+  const past = want.x - mid;
+  const first = !line ? 0 : side && past * side > -view.width * SWING ? side : past < 0 ? -1 : 1;
+  const taken = (x: number, y: number) => off.some((q) => x + half + ROOM_X > q.x && x - half - ROOM_X < q.x + q.w && y + tall + ROOM_Y > q.y && y - tall - ROOM_Y < q.y + q.h);
+  for (const s of first ? [first, -first] : [0]) {
+    const lo = Math.max(view.left + half + 8, s > 0 ? mid : -Infinity);
+    const hi = Math.min(view.left + view.width - half - 8, s < 0 ? mid : Infinity);
+    for (let y = want.y; y + tall <= view.top + view.height / 2; ) {
+      // The nearest place on this row: where it would be, or right beside one of the pieces.
+      let x = NaN;
+      const tries = (at: number) => {
+        if (at < lo || at > hi || Math.abs(at - want.x) >= Math.abs(x - want.x) || taken(at, y)) return;
+        x = at;
+      };
+      tries(Math.min(hi, Math.max(lo, want.x)));
+      if (Number.isNaN(x))
+        for (const q of off) {
+          tries(q.x - half - ROOM_X);
+          tries(q.x + q.w + half + ROOM_X);
+        }
+      if (!Number.isNaN(x)) return { x, y, side: s, goal: want.goal, angle: want.goal ? aim(want.goal, x, y) : want.angle };
+      // No room: on to the row under the next piece that ends below this one.
+      const row = y;
+      y = Math.min(...off.map((q) => q.y + q.h + tall + ROOM_Y).filter((at) => at > row));
+    }
+  }
+  return null;
+}
+
+/** Whether the marker can glide from one place to the other without crossing one of `pieces` or the message. If it can't, it's there at once. */
+export function glides(from: { x: number; y: number }, to: { x: number; y: number }, chip: { half: number; tall: number }, pieces: readonly Rect[], line: Rect | null): boolean {
+  const way: Rect = { x: Math.min(from.x, to.x) - chip.half, y: Math.min(from.y, to.y) - chip.tall, w: Math.abs(from.x - to.x) + chip.half * 2, h: Math.abs(from.y - to.y) + chip.tall * 2 };
+  return !(line && overlaps(way, line)) && !pieces.some((q) => overlaps(way, q));
 }
 
 /** An angle brought into -PI..PI. */

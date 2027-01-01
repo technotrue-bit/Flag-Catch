@@ -31,7 +31,7 @@ import { CELEBRATIONS } from "./celebrate";
 import { allowedAnimals, allowedOn, allowedPick, whoPlays } from "./lineup";
 import { BASE_Z, MAPS, type MapDef, presetFor, WORLD_HALF_X, WORLD_HALF_Z, currentMap, currentWorld, groundHeight, isWater, landOf, onBridge, outposts, roadStrength, setMap, setWorld } from "./terrain";
 import { WORLDS, type WorldDef, worldById, worldsForMode } from "./worlds";
-import { brimOf, DS_SHORT, GOAL_SHOW, isPhone, isTiny, LAND_SHOW, type Line, lineOn, pickLine, TIDE_SHOW, TIDE_WAIT, type ViewBoxes, viewBoxes } from "./clearview";
+import { brimOf, DS_SHORT, GOAL_SHOW, isPhone, isTiny, LAND_SHOW, type Line, lineOn, middle, pickLine, TIDE_SHOW, TIDE_WAIT, type ViewBoxes, viewBoxes } from "./clearview";
 import { allThumbs, type Thumb, thumbBoxes } from "./thumbs";
 import { BOARD_ROW_DS, type DsLayout, type Rect, boardReserve, mapSpan, readInsets } from "./ds";
 import { GlassLens } from "./lens";
@@ -47,7 +47,7 @@ import { HOLIDAY_OPTIONS } from "./holiday";
 import { DAYTIME_OPTIONS } from "./daytime";
 import { cosmetic, MAX_LEVEL } from "./mastery";
 import { RESPONSIVENESS_OPTIONS, latencyProfile } from "./latency";
-import { type Box, type Goal, type Quarry, distanceText, markerBand, stepOff, stepsAside } from "./wayfind";
+import { type Box, type Goal, type Quarry, distanceText, glides, markerBand, standClear, stepsAside } from "./wayfind";
 import { bestOn, pointsToGo, riderFacts } from "./rider";
 import { SlideUp } from "./slideup";
 import { showPortrait } from "./portraits";
@@ -2049,12 +2049,16 @@ export function createHud(controls: Controls): Hud {
   const wayLabel = el("b", "", wayChip);
   const wayDist = el("span", "", wayChip);
   let wayGoal: Goal | null = null;
+  /** Where the goal is this frame, for placeWay. */
+  let wayView: WaypointView | null = null;
   let wayAt: { x: number; y: number } | null = null;
+  /** Which side of the message it stands on (see standClear). */
+  let waySide = 0;
   let wayColor = "";
   let wayHalf = { w: 30, h: 12 };
   let wayPadKey = "";
   let wayPadAge = 0;
-  /** The thumb buttons on show, measured with wayPad. */
+  /** What it keeps off: the buttons, the map, the board, the hearts and your animal, measured when any of them changes. */
   let wayOff: Rect[] = [];
   let wayLast = 0;
 
@@ -3086,6 +3090,48 @@ export function createHud(controls: Controls): Hud {
   /** The pieces that share the one message line, and whose turn it is (pickLine). */
   for (const n of [missileAlert, tailAlert, outCard, revBar, coachTip, hint, tick, commsBox, goalPill, tidePill, power, strykerBar, coverPill, feedBox]) n.classList.add("fc-line");
   let lineNow = "" as Line | "";
+  /** Stands the goal marker where it covers nothing. This waits until the frame's message is known, so the two never meet. */
+  const placeWay = (w: WaypointView) => {
+    const now = performance.now();
+    const dt = wayLast ? Math.min(0.1, (now - wayLast) / 1000) : 0;
+    wayLast = now;
+    // It keeps to a row under the score, never over your animal or the ground ahead: over the goal's side of it, pointing
+    // down at it, or slid toward the side it lies on, pointing that way. It stands on no button, nor on the map or the
+    // board under it, and while a message is on its row it stands beside it.
+    const v = w.view;
+    const b = boxes;
+    const about = padKey() + board.className + streakBadge.className + comboBox.className + myShip.className;
+    if (about !== wayPadKey || --wayPadAge <= 0) {
+      wayPadKey = about;
+      wayPadAge = 90;
+      wayOff = [...padBtns.filter((n) => !n.classList.contains("aside")), map, mapZoomBtn, ...(boardOpen ? [] : [board]), hearts, tl, streakBadge, comboBox, myShip]
+        .map((n) => n.getBoundingClientRect())
+        .filter((q) => q.width > 0)
+        .map((q) => ({ x: q.left, y: q.top, w: q.width, h: q.height }));
+      if (b) wayOff.push(middle(b.view));
+    }
+    const { w: half, h: tall } = wayHalf;
+    // Upright, messages are between the screens, out of its way.
+    const line = b && !split && lineNow !== "" ? b.line : null;
+    const under = b && (b.zones ?? b.score);
+    const top = !b || !under ? v.top + 60 : split ? under.y + under.h + 5 : b.line.y + b.line.h / 2 - tall;
+    const spot = standClear(markerBand(w.ndcX, w.ndcY, w.behind, w.turn, v, { top, half, tall }), { half, tall }, v, wayOff, line, waySide);
+    // On every screen it's been tried on it finds room. If it ever can't, it's out of sight till it does.
+    way.classList.toggle("cramped", !spot);
+    if (!spot) {
+      wayAt = null;
+      return;
+    }
+    waySide = spot.side;
+    // It glides to where it goes, and jumps where that would take it across something.
+    const k = wayAt && glides(wayAt, spot, { half, tall }, wayOff, line) ? 1 - Math.exp(-dt * 14) : 1;
+    const x = wayAt ? wayAt.x + (spot.x - wayAt.x) * k : spot.x;
+    const y = wayAt ? wayAt.y + (spot.y - wayAt.y) * k : spot.y;
+    wayAt = { x, y };
+    way.classList.toggle("near", stepsAside(w.goal, { x: x - half, y: y - tall, w: half * 2, h: tall * 2 }, quarry));
+    way.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;
+    wayArrow.style.transform = `rotate(${spot.angle.toFixed(3)}rad)`;
+  };
   /** Seconds left of showing whose land you came into, and the daily goal after it moved on. */
   let landLeft = 0;
   /** The rival flyer you're after, and for how much longer the words that would have stood on them wait (s), so they don't blink. */
@@ -3210,14 +3256,12 @@ export function createHud(controls: Controls): Hud {
     waypoint(w) {
       if (!w) {
         way.classList.remove("on");
+        wayView = null;
         wayGoal = null;
         wayAt = null;
         return;
       }
       wayGoal = w.goal;
-      const now = performance.now();
-      const dt = wayLast ? Math.min(0.1, (now - wayLast) / 1000) : 0;
-      wayLast = now;
       way.classList.add("on");
       if (w.goal.color !== wayColor) {
         wayColor = w.goal.color;
@@ -3232,37 +3276,7 @@ export function createHud(controls: Controls): Hud {
         wayDist.textContent = dist;
         if (resize) wayHalf = { w: wayChip.offsetWidth / 2, h: wayChip.offsetHeight / 2 };
       }
-      // It keeps to a band under the score and the message, never over your animal or the ground ahead: over the goal's
-      // side of it, pointing down at it, or slid toward the side it lies on, pointing that way.
-      const v = w.view;
-      const about = padKey() + board.className;
-      if (about !== wayPadKey || --wayPadAge <= 0) {
-        wayPadKey = about;
-        wayPadAge = 90;
-        wayOff = split
-          ? []
-          : [...padBtns.filter((n) => !n.classList.contains("aside")), map, mapZoomBtn, ...(boardOpen ? [] : [board]), hearts, tl]
-              .map((n) => n.getBoundingClientRect())
-              .filter((q) => q.width > 0)
-              .map((q) => ({ x: q.left, y: q.top, w: q.width, h: q.height }));
-      }
-      const { w: hw, h: hh } = wayHalf;
-      const b = boxes;
-      const under = b && (!split && lineNow !== "" ? b.line : (b.zones ?? b.score));
-      const top = under ? under.y + under.h + 5 : v.top + 60;
-      const spot = markerBand(w.ndcX, w.ndcY, w.behind, w.turn, v, { top, half: hw, tall: hh });
-      // Never on a thumb button, the map or the scoreboard under it: it steps to the middle's side and points from there.
-      spot.x = stepOff(spot.x, spot.y, hw, hh, wayOff, v.left + v.width / 2);
-      // A tip on the smallest phones leaves it no room over the middle: it waits for the tip to go.
-      way.classList.toggle("cramped", spot.y + hh > v.top + v.height * 0.33 && Math.abs(spot.x - v.left - v.width / 2) < v.width * 0.25 + hw);
-      // It glides to where it goes.
-      const k = wayAt ? 1 - Math.exp(-dt * 14) : 1;
-      const x = wayAt ? wayAt.x + (spot.x - wayAt.x) * k : spot.x;
-      const y = wayAt ? wayAt.y + (spot.y - wayAt.y) * k : spot.y;
-      wayAt = { x, y };
-      way.classList.toggle("near", stepsAside(w.goal, { x: x - hw, y: y - hh, w: hw * 2, h: hh * 2 }, quarry));
-      way.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;
-      wayArrow.style.transform = `rotate(${spot.angle.toFixed(3)}rad)`;
+      wayView = w;
     },
     scope(v) {
       if (!v || v.k <= 0.02) {
@@ -4487,6 +4501,7 @@ export function createHud(controls: Controls): Hud {
       if (lineNow === "tide") tideLeft -= dt;
       if (root.dataset.line !== lineNow) root.dataset.line = lineNow;
       placeView(isConquest, me.maxHp, me.def, me.carrying >= 0);
+      if (wayView) placeWay(wayView);
       pad.classList.toggle("medic", me.medic);
       pad.classList.toggle("air", flyer);
       pad.classList.toggle("rig", rig);
