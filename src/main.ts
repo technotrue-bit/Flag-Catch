@@ -25,7 +25,7 @@ import { LIFT, hang, lifted, liftable, liftReady, lifting } from "./lift";
 import { STEALTH, cloaked, dodgeWord, gunLine, gunMark, gunSights, raining } from "./stealth";
 import { VEIL_OFF, VEIL_ON, VEIL_SEEN, Veil } from "./veil";
 import { LASER_EYE, TALON_HOLD, TALON_IN, TALON_OUT, TALON_REACH } from "./stealthshape";
-import { DogCam, flyerBox, quarry, slimShot } from "./dogcam";
+import { DogCam, fitBurst, flyerBox, quarry, slimShot } from "./dogcam";
 import { FlyBys, INCOMING, Incoming, passes } from "./incoming";
 import { StuntPress } from "./dogfight";
 import { type BlastEye, BlastView } from "./blastview";
@@ -3982,7 +3982,9 @@ function handleEvents(silent = false): void {
           if (e.player === mineId && !silent) buzz(big ? 60 : 15);
         } else {
           if (near > 0.01) sfx.boom(pan, near * (e.small ? 0.75 : 1));
-          fx.blast(e.x, e.y, e.z, !!e.small);
+          // From close by, on a long lens, a missile's fireball would hide the pair of you.
+          const fit = dogCam.k > 0.5 && !e.small ? fitBurst(Math.hypot(dx, e.y - camera.position.y, dz), camera.fov) : 1;
+          fx.blast(e.x, e.y, e.z, !!e.small, fit < 1 ? 6 * fit * fit : undefined);
         }
         if (!silent && near > 0.45) shake = Math.max(shake, (e.player === mineId ? 0.35 : 0.2) * (e.small ? 0.7 : 1));
         // A grenade's: a playful BOOM! pops up just over the blast, a different spot (and tilt) each time, and only
@@ -5352,7 +5354,9 @@ function syncViews(t: number, dt: number): void {
         setMissileSide(rig, side);
       }
       // Never smaller than a few pixels on screen, however far off (a phone's small view most of all).
-      const grow = missileGrow(mesh.position.distanceTo(camera.position), camera.fov, viewRect.height, rig.len);
+      // (Nor does one going right by the lens in a dogfight fill the picture.)
+      const gap = mesh.position.distanceTo(camera.position);
+      const grow = missileGrow(gap, camera.fov, viewRect.height, rig.len) * (dogCam.k > 0.5 ? fitBurst(gap, camera.fov) : 1);
       updateMissile(rig, f.x, f.y, f.z, f.vx, f.vy, f.vz, grow, t, dt);
       // Smoke of its color all along its path, lingering a moment.
       rig.owed = fx.trail(f.x, f.y, f.z, f.vx, f.vy, f.vz, dt, MISSILE_COLORS[rig.side].trail, rig.base * Math.min(grow, 2), rig.owed);

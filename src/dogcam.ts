@@ -79,7 +79,7 @@ export const DOGCAM = {
   raidHold: 2.6,
   /**
    * It flies this far behind you, and as they come in from `duckFrom` to `duckTo` it ducks down to this far over you, under the
-   * line they're on by `duckUnder` at least, so they come over the top against the sky (m).
+   * line they're on by `duckUnder` at least, and `duckMost` if it can, so they come over the top against the sky (m).
    */
   raidBack: 6.2,
   raidUp: 3.4,
@@ -87,12 +87,14 @@ export const DOGCAM = {
   duckTo: 9,
   duckUp: 1.3,
   duckUnder: 1,
+  duckMost: 1.8,
   /**
    * It slides over toward where they'll go by, up to half the way there and this far (m), but never nearer to the line
-   * they're on than `raidBy`. So they tear past the lens big, and never through it.
+   * they're on than `raidBy`, moving out of it by up to `raidOut`. So they tear past the lens big, and never through it.
    */
   raidBy: 3.4,
   raidSide: 4,
+  raidOut: 3,
   /**
    * From this near (m) it stops turning with them and holds the way it's looking, for this long at most (s), so they tear past
    * it. Turning with them, you'd always be between it and them.
@@ -106,6 +108,9 @@ export const DOGCAM = {
   raidZoom: 0.44,
   loomFrom: 27,
   loomTo: 11,
+  /** How far off the usual view is from a burst next to you (m), and how much it takes in (degrees): see fitBurst. */
+  burstFar: 12,
+  burstFov: 62,
   /** With the rival right on top of you it stands back by this much more, to keep you both in the picture. */
   crowd: 2.6,
   /**
@@ -330,6 +335,12 @@ export function flyerBox(o: Player, x: number, y: number, m: number): Rect {
   return { x: x - r, y: y - r, w: 2 * r, h: r + DOGCAM.half * m };
 }
 
+/**
+ * How big to draw a burst or a missile `far` meters from the lens of a dogfight, as a share of its usual self, with the view `fov` degrees high:
+ * no bigger in the picture than it was from `DOGCAM.burstFar` off on the usual lens, or it would hide you both.
+ */
+export const fitBurst = (far: number, fov: number): number => clamp((far * fov) / (DOGCAM.burstFar * DOGCAM.burstFov), 0.25, 1);
+
 export class DogCam {
   /** How far in it is, 0 (the view as ever) to 1. */
   k = 0;
@@ -426,6 +437,8 @@ export class DogCam {
   private past = { x: 0, y: 0, z: 0 };
   private over = { side: 0, up: 0 };
   private overNow = { side: 0, up: 0 };
+  /** Which side of it they're going by, 1 to your left. 0 with nobody coming. */
+  private way = 0;
   /** Which way it's holding its look as they go by (not a number when it isn't), for how much longer, and how free it is to turn again. */
   private held = Number.NaN;
   private heldT = 0;
@@ -788,6 +801,9 @@ export class DogCam {
       const least = this.eye.y + Math.tan(them.up - Math.atan(Math.tan(all * this.lens) * (2 * clear - 1) - wings)) * flat;
       this.at.y += Math.max(0, least - this.at.y) * ahead * h * (1 - p);
     }
+    // (Slid over for one diving on you, you're off to the side of it, and have to be whole there too.)
+    const mine = Math.atan(Math.tan(Math.min(1.4, Math.abs(you.left) + 1.05 * this.half * you.m)) / this.shape) / all;
+    if (raid > 0) this.open = Math.max(this.open, Math.min(1, mine) * raid);
     // ...and you stay whole at the bottom, whoever is up there.
     const most = this.eye.y + Math.tan(you.up + Math.atan(Math.tan(all * this.lens) - reach)) * flat;
     this.at.y += Math.min(0, most - this.at.y) * h * (1 - p);
@@ -808,7 +824,10 @@ export class DogCam {
    */
   private meet(x: number, y: number, z: number, raid: number): void {
     this.over.side = this.over.up = 0;
-    if (raid < 0.01) return;
+    if (raid < 0.01) {
+      this.way = 0;
+      return;
+    }
     const [lx, lz] = [Math.cos(this.facing), -Math.sin(this.facing)];
     const v = this.past;
     const speed = Math.hypot(v.x, v.y, v.z);
@@ -817,11 +836,15 @@ export class DogCam {
     const t = clamp(-(rel.x * v.x + rel.y * v.y + rel.z * v.z) / Math.max(1, speed ** 2), 0, 1.5) * smooth(3, 9, speed);
     const side = (rel.x + v.x * t) * lx + (rel.z + v.z * t) * lz;
     const up = rel.y + v.y * t;
-    // Under their line by a little, if they're over you at all, then to the side of it.
-    this.over.up = clamp(Math.min(0, up - DOGCAM.duckUnder), -1, 0) * this.duck;
+    // Under their line by a little, but not so far that they're gone over the top of the picture, then to the side of it.
+    this.over.up = (up < DOGCAM.duckUnder ? Math.max(-1, up - DOGCAM.duckUnder) : clamp(up - DOGCAM.duckMost, 0, 1.5)) * this.duck;
     const clear = Math.sqrt(Math.max(0, DOGCAM.raidBy ** 2 - (up - this.over.up) ** 2));
     const to = Math.abs(side);
-    this.over.side = Math.sign(side) * clamp(Math.min(to / 2, to - clear), -1.5, DOGCAM.raidSide);
+    // (Coming straight down the middle they'd be hidden behind you: it moves out from behind, and sticks to the side it took.)
+    if (to > 1 || !this.way) this.way = Math.sign(side) || 1;
+    // (Held upright the picture is narrower: so far over and you'd be off the other edge of it.)
+    const room = Math.min(1, this.shape / 1.8);
+    this.over.side = this.way * clamp(Math.min(to / 2, to - clear), -DOGCAM.raidOut * room, DOGCAM.raidSide * room);
     this.eye.x += lx * this.overNow.side * raid;
     this.eye.y += this.overNow.up * raid;
     this.eye.z += lz * this.overNow.side * raid;

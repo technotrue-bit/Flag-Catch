@@ -54,7 +54,7 @@ export class FlyBys {
     was.gap = gap;
     was.wait = Math.max(0, wait - dt);
     // (Their fastest of late: they slow as they come round past it. Anything faster than that has been put there, not flown.)
-    was.fast = Math.max(closing < 90 ? closing : 0, fast - 40 * dt);
+    was.fast = Math.max(closing < 90 ? closing : 0, fast - 12 * dt);
     if (closing > 0 || fast < INCOMING.closing || near > INCOMING.by || wait > 0) return 0;
     was.fast = 0;
     was.wait = INCOMING.again;
