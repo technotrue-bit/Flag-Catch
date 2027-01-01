@@ -25,6 +25,7 @@ import { type Blob, blobOf, contactShade, INK_FAR, INK_NEAR, PLUSH_LIGHTS } from
 import { sculpt, SCULPT_BLEND, SCULPT_BLEND_HEAD, SCULPT_CELL, SCULPT_MIN_RADIUS, type Sculpted, type SculptPart } from "./sculpt";
 import type { Graphics } from "./settings";
 import { buildRescueHeli } from "./helimodel";
+import { PATROL_PARTS, type PatrolPart, buildPatrol } from "./patrolmodel";
 import { type Crawler, crawlerMarks, crawlerTrack } from "./crawler";
 import { DOZER, DOZER_TRACKS, buildDozer } from "./dozermodel";
 import { TANK_TRACKS, buildTank } from "./tankmodel";
@@ -87,6 +88,8 @@ export interface AnimalRig {
   moto?: Record<MotoPart, THREE.Object3D>;
   /** The Sled Penguin's joints (see sledmodel.ts). Its guns are down inside the hood, their barrels hidden, until they're wanted. */
   sled?: Record<SledPart, THREE.Object3D>;
+  /** The Patrol Python's joints (see patrolmodel.ts). Its guns are in and its lights off until it's in pursuit. */
+  patrol?: Record<PatrolPart, THREE.Object3D>;
   /** The Night Bat's two propellers, or the Stealth Eagle's mini gun barrels, rotated around Z. */
   props?: THREE.Object3D[];
   /** The Stealth Eagle's bay doors, right (-x) then left: swung open about their outer edges (rotate z). */
@@ -184,6 +187,7 @@ const COAT_EXTRA: Record<string, readonly string[]> = {
   axolotl: ["#ffb6cf", "#ffdce8"],
   turtle: ["#8fca6a", "#b9e08f"],
   parrot: ["#e63946", "#ffd166", "#1d84e8"],
+  python: ["#5e3420", "#f7dc9c"],
 };
 /** A lion's mane: rust at the roots, which rim its face, lightening to a warm orange at the tips; its back a touch lighter. */
 const MANE_ROOT = "#84391a";
@@ -1139,6 +1143,7 @@ export function buildAnimal(id: string, team: string): AnimalRig {
     tailRotor: master.tailRotor ? find("tailRotor") : undefined,
     mech: master.mech ? (Object.fromEntries(MECH_PARTS.map((n) => [n, find(`mech_${n}`)])) as AnimalRig["mech"]) : undefined,
     sled: master.sled ? (Object.fromEntries(SLED_PARTS.map((n) => [n, find(`sled_${n}`)])) as AnimalRig["sled"]) : undefined,
+    patrol: master.patrol ? (Object.fromEntries(PATROL_PARTS.map((n) => [n, find(`patrol_${n}`)])) as AnimalRig["patrol"]) : undefined,
     moto: master.moto ? (Object.fromEntries(MOTO_PARTS.map((n) => [n, find(`moto_${n}`)])) as AnimalRig["moto"]) : undefined,
     props: master.props?.length ? count("prop", master.props.length) : undefined,
     doors: master.doors?.length ? count("door", master.doors.length) : undefined,
@@ -1190,6 +1195,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
   let mech: Record<MechPart, THREE.Group> | undefined;
   let moto: Record<MotoPart, THREE.Group> | undefined;
   let sled: Record<SledPart, THREE.Group> | undefined;
+  let patrol: Record<PatrolPart, THREE.Group> | undefined;
   let turret: THREE.Group | undefined;
   let gun: THREE.Group | undefined;
   let closeGun: THREE.Group | undefined;
@@ -1294,6 +1300,11 @@ function makeAnimal(id: string, team: string): AnimalRig {
     case "penguin": {
       sled = buildSled(team, body, head, wheelAt);
       flagMount.position.set(0, 1.1, -1.42);
+      break;
+    }
+    case "python": {
+      patrol = buildPatrol(team, body, head, wheelAt);
+      flagMount.position.set(0.1, 1.55, -1.6);
       break;
     }
     case "croc": {
@@ -2900,6 +2911,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
     ...(mech ? Object.values(mech) : []),
     ...(moto ? Object.values(moto) : []),
     ...(sled ? Object.values(sled) : []),
+    ...(patrol ? Object.values(patrol) : []),
     ...props,
     ...doors,
     ...talons,
@@ -2914,7 +2926,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
     ...axles,
   ]);
   bake(body, keepSet, FURRY.has(id) ? team : null);
-  bake(head, new Set<THREE.Object3D>([...wings, ...(sled ? [sled.jaw, sled.hat] : [])]), FURRY.has(id) ? team : null);
+  bake(head, new Set<THREE.Object3D>([...wings, ...(sled ? [sled.jaw, sled.hat] : []), ...(patrol ? [patrol.tongue, patrol.hat] : [])]), FURRY.has(id) ? team : null);
   for (const w of [...wings, ...wheels, ...rotors, ...props, ...doors, ...talons]) bake(w as THREE.Group, new Set());
   if (mech) {
     const joints = new Set<THREE.Object3D>(Object.values(mech));
@@ -2937,6 +2949,15 @@ function makeAnimal(id: string, team: string): AnimalRig {
     sled.guns.position.y = -SNOWMO.stow;
     sled.barrels.visible = false;
     sled.barrels.traverse((o) => (o.userData.glass = true));
+  }
+  if (patrol) {
+    const joints = new Set<THREE.Object3D>(Object.values(patrol));
+    for (const n of PATROL_PARTS) bake(patrol[n], joints);
+    // Its guns are in, its lights off and its tongue in its mouth: not drawn, nor part of the crowd's shape.
+    for (const n of ["gunL", "gunR", "red", "blue", "tongue"] as const) {
+      patrol[n].visible = false;
+      patrol[n].traverse((o) => (o.userData.glass = true));
+    }
   }
   if (turret) {
     bake(turret, new Set());
@@ -2982,6 +3003,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
     mech,
     moto,
     sled,
+    patrol,
     props: props.length ? props : undefined,
     doors: doors.length ? doors : undefined,
     talons: talons.length ? talons : undefined,
@@ -3938,4 +3960,4 @@ function linkFur(root: THREE.Object3D): THREE.Mesh | undefined {
 }
 
 /** The toy box, for riders built in files of their own (see sledmodel.ts). */
-export { DARK_STEEL, GLOSSY, KNIT, METAL, RUBBER, TIRE, WHITE, ball, block, blush, cone, cyl, eyes, farOnly, fine, finish, flat, grille, lamp, limb, lit, lock, part, pieces, rbox, rod, scarfRoll, tailpipe, turnedPart };
+export { DARK_STEEL, GLOSSY, KNIT, METAL, RUBBER, TIRE, WHITE, ball, block, blush, cone, cyl, eyes, farOnly, fender, fine, finish, flat, grille, lamp, limb, lit, lock, part, pieces, rbox, rod, scarfRoll, tailpipe, turnedPart, wheel };
