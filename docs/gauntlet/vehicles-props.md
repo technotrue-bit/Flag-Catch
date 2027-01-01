@@ -47,3 +47,19 @@ The bar: Rocket League for vehicle craft, Party Animals for props. Frames are 19
 - **Ship gate (vs main):** won, one judge. On main's: "The tire tread reads as broken geometry, not rubber. The lugs are flat slabs at irregular angles that overlap like torn shingles."
 - **Bar gate (vs Rocket League):** lost, and the wheels aren't in it any more. Gap named: "The hood, fenders and side tub are one flat mid-green with a single broad, soft sheen. There are no shut lines, no creases and no real trim ... the largest surface on the car carries the least detail, less than the tyres beneath it ... Cut one hard character crease along the crown of each fender ... narrow, dark recessed shut lines ... It should show a crisp sky and horizon reflection across the hood and fender tops, and fall to a clearly darker green on the lower, down-facing panels."
 - **For next time:** that bodywork. A crease along each fender, shut lines, and paint with a crisp horizon in it.
+
+## Round 4: the rescue helicopter
+
+- **Shot:** the Heli Axolotl flying low over the home island from its front corner, against Party Animals' official shot of its silver aircraft and their pilots.
+- **Gap named (main's frame, by the ship judge):** "The fuselage is a faceted, untextured cream lump jammed onto a flat blue box, with a plain stick for a mast and a frameless milky bubble that fogs the pilot's eyes and mouth, so it reads as stacked primitives instead of a designed aircraft." On High it also burned out into a white glow in the sun.
+- **Changed:**
+  - One smooth body that runs from a round nose back into a slim tail, white over a belly in the team's color, with real door lines, big dark nose windows, a red cross on each door and RESCUE up the tail.
+  - The pilot sits down in a cockpit with a padded edge, behind a low windscreen, so nothing fogs its face.
+  - An engine cowl with air scoops and exhausts, a mast with the plate and links that tilt the blades, and four shaped blades. The tail rotor is a fan in a duct.
+  - The medic's badge is a red enamel pin with a raised white cross. It was a sixteen-sided disc whose cross glowed.
+  - White parts on every ride keep their shape in full sun. The game's sun is strong and yellow; fur already eased off before it burned out, and now paint, steel and plastic do too. Steel looks like metal: nearly all of it is what it mirrors, and paint mirrors hills along the horizon and a few clouds.
+- **How:** `src/helimodel.ts`, on a new tool for smooth bodywork, `src/skinshape.ts`: one curved surface through a row of cross-sections, cut into panels that meet without a step, with windows, letters and shut lines laid on it. The light is in `src/ride.ts`, and so is clear glass (`glass`), which mirrors the sky at its edges and doesn't fog what's behind it.
+- **Cost:** 5 draws as before. Triangles, near / far crowd shape: 24,264 to 24,140 / 10,964 to 7,951. The badge is 1 draw instead of 3, and all of them share one shape. Not timed on a real phone.
+- **Ship gate (vs main):** won, one judge. The frame used was the one where a cloud's shade kept main's from burning out.
+- **Bar gate (vs Party Animals):** lost, on the paint and the seams, not the shape. Gap named: "The helicopter's hull barely reacts to light: the fuselage is one chalky cream tone with a faint soft gradient, and its panel seams are constant-width black strokes that look drawn on ... Give the shell a satin clear-coated paint with a cool sky reflection on top, a warm grass bounce below and one long highlight running nose to tail, and replace the ink lines with thin recessed grooves that have a lit edge and soft occlusion. Then fillet the side engine pod into the hull."
+- **For next time:** that, on the helicopter and the karts together. The kart's last note asked for the same two things: shut lines, and a crisp sky and horizon in the paint.
