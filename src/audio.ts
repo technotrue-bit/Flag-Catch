@@ -497,6 +497,85 @@ export const sfx = {
     tone("triangle", 1250, 340, 0.075, pan, 0.16 * near, 0, "pop");
     tone("square", 260, 90, 0.06, pan, 0.09 * near, 0.01, "pop");
   },
+  /** The Patrol Python's siren: two quick whoops as its lights come on, and one falling away as they go off. */
+  copSiren(on: boolean, pan: number, near: number) {
+    if (on) {
+      for (const at of [0, 0.2]) {
+        tone("triangle", 560, 1180, 0.17, pan, 0.14 * near, at, "pop");
+        tone("sawtooth", 562, 1186, 0.17, pan, 0.035 * near, at, "pop");
+      }
+    } else {
+      tone("triangle", 920, 380, 0.3, pan, 0.11 * near, 0, "pop");
+      tone("square", 420, 300, 0.05, pan, 0.05 * near, 0.28, "pop");
+    }
+  },
+  /** One round from a side gun: a deep crack with a brass ring to it. */
+  copShot(pan: number, near: number) {
+    if (!allowSfx("copShot", near, 0.07)) return;
+    hiss(0.085, 2600, pan, 0.3 * near, "pop");
+    tone("square", 340, 70, 0.1, pan, 0.16 * near, 0, "pop");
+    tone("triangle", 1500, 520, 0.05, pan, 0.1 * near, 0, "pop");
+    tone("sine", 3300, 3100, 0.09, pan, 0.02 * near, 0.09, "pop");
+  },
+  /** The grapple: its frame whirrs down off the bumper; the strap goes out and bites; they tug at it; and it lets go. */
+  grabReady(pan: number, near: number) {
+    tone("sawtooth", 300, 130, 0.34, pan, 0.055 * near, 0, "pop");
+    tone("square", 180, 120, 0.05, pan, 0.09 * near, 0.33, "pop");
+  },
+  grapple(pan: number, near: number) {
+    hiss(0.16, 3800, pan, 0.2 * near, "pop");
+    tone("sawtooth", 900, 240, 0.14, pan, 0.08 * near, 0, "pop");
+    tone("square", 150, 62, 0.16, pan, 0.2 * near, 0.13, "pop");
+    tone("triangle", 1900, 1500, 0.1, pan, 0.07 * near, 0.13, "pop");
+  },
+  tug(pan: number, near: number) {
+    if (!allowSfx("tug", near, 0.06)) return;
+    tone("sawtooth", 210, 300, 0.07, pan, 0.08 * near, 0, "pop");
+    hiss(0.05, 1500, pan, 0.08 * near, "pop");
+  },
+  grappleEnd(pan: number, near: number) {
+    tone("triangle", 260, 980, 0.13, pan, 0.13 * near, 0, "pop");
+    hiss(0.12, 4200, pan, 0.11 * near, "pop");
+  },
+  /** It settles into a cruise, or comes out of one; and a teammate is swept up in its slipstream. */
+  cruise(on: boolean, pan: number, near: number) {
+    [0, 0.09].forEach((d, i) => tone("sine", on ? [520, 780][i] : [640, 430][i], on ? [520, 780][i] : [640, 430][i], 0.1, pan, 0.1 * near, d, "pop"));
+    hiss(on ? 0.45 : 0.2, on ? 1300 : 800, pan, 0.09 * near, "pop");
+  },
+  draft(pan: number, near: number) {
+    hiss(0.42, 2100, pan, 0.16 * near, "pop");
+    tone("sine", 360, 880, 0.3, pan, 0.07 * near, 0, "pop");
+  },
+  /** It fades from sight, or back; a hit on it while it's hidden, like a drop in still water; and a rival marked. */
+  camo(on: boolean, pan: number, near: number) {
+    [0, 0.07, 0.14, 0.21].forEach((d, i) => tone("sine", on ? 1500 - i * 260 : 720 + i * 260, on ? 1380 - i * 260 : 840 + i * 260, 0.12, pan, 0.05 * near, d, "pop"));
+  },
+  ripple(pan: number, near: number) {
+    if (!allowSfx("ripple", near, 0.08)) return;
+    tone("sine", 620, 1150, 0.16, pan, 0.1 * near, 0, "pop");
+    tone("sine", 930, 1500, 0.2, pan, 0.05 * near, 0.05, "pop");
+    hiss(0.18, 5200, pan, 0.05 * near, "pop");
+  },
+  mark(pan: number, near: number) {
+    tone("square", 1400, 1400, 0.05, pan, 0.06 * near, 0, "pop");
+    tone("square", 1870, 1870, 0.1, pan, 0.07 * near, 0.08, "pop");
+  },
+  /** A strip of spikes rattles out across the road; and a tire goes on one and squeals all the way round. */
+  spikes(pan: number, near: number) {
+    for (let i = 0; i < 6; i++) tone("square", 2300 - i * 130, 1700 - i * 110, 0.03, pan, 0.05 * near, i * 0.035, "pop");
+    hiss(0.2, 4600, pan, 0.08 * near, "pop");
+  },
+  /** No ground to lay one on. */
+  nope() {
+    tone("square", 220, 160, 0.09, 0, 0.1, 0, "pop");
+    tone("square", 180, 120, 0.12, 0, 0.1, 0.1, "pop");
+  },
+  spinOut(pan: number, near: number) {
+    hiss(0.07, 900, pan, 0.34 * near, "pop");
+    tone("square", 200, 60, 0.09, pan, 0.18 * near, 0, "pop");
+    for (const [d, f] of [[0.06, 1250], [0.42, 1120], [0.84, 960]] as const) tone("sawtooth", f, f * 0.8, 0.36, pan, 0.045 * near, d, "pop");
+    hiss(0.9, 2600, pan, 0.06 * near, "pop");
+  },
   /** It tucks down over the bars: the engine opens up, with a shake of its sleigh bells. */
   sledTuck(pan: number, near: number) {
     tone("sawtooth", 90, 300, 0.42, pan, 0.075 * near, 0, "pop");
@@ -1319,6 +1398,7 @@ const ANIMAL_NOTE: Record<string, number> = {
   raven: 72,
   turtle: 62,
   parrot: 86,
+  python: 67,
 };
 const PENTA = [0, 2, 4, 7, 9];
 

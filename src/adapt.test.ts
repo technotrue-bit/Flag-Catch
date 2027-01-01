@@ -132,7 +132,7 @@ describe("Change character", () => {
     expect(rideFull(m, 0, "panther")).toBe(false);
     expect(queueCharacter(m, 0, "panther")).toBe(true);
     // Your queued pick holds its place: a bot teammate won't take the same ability in the meantime.
-    const mammothMate = mates.find((p) => p.id !== 0 && roleOf(p.def) === null)!;
+    const mammothMate = mates.find((p) => p.id !== 0 && !p.medic && roleOf(p.def) !== roleOf(ANIMALS.mammoth))!;
     queueCharacter(m, 0, "mammoth");
     expect(rideFull(m, mammothMate.id, "mammoth")).toBe(true);
   });
