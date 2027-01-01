@@ -126,7 +126,9 @@ export function farLight(P: WorldPalette, time: Daytime, cloud: number): FarLigh
     // Past white it pales, as snow does, instead of turning yellow.
     const over = Math.max(lit.r, lit.g, lit.b) - 1;
     if (over > 0) lit.multiplyScalar(1 / (1 + over)).lerp(WHITE, Math.min(0.75, 1.1 * over));
-    return sunny(mix(mul(c, low), lit, sun), sun * 0.95);
+    // (Sunny grass lets a little of the air in: on its own it goes neon.)
+    const green = clamp01(((c.g - Math.max(c.r, c.b)) / Math.max(1e-4, c.g)) * 1.5);
+    return sunny(mix(mul(c, low), lit, sun), sun * (0.95 - 0.22 * green));
   };
 }
 
