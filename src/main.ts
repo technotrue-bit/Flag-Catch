@@ -199,7 +199,7 @@ import { applyDs, ds } from "./ds";
 import { detectHoliday } from "./holiday";
 import { loading } from "./loading";
 import { IdleQueue } from "./preload";
-import { TitleCast, type TitleHost, type TitleStage, titleStage } from "./titlecast";
+import { TitleCast, type TitleHost, type TitleStage, titleCast as castOf, titleStage } from "./titlecast";
 import { rollTrack } from "./trackshape";
 import { type Footing, footing, ringLift, settle } from "./footing";
 import { hasPortrait, setPortrait } from "./portraits";
@@ -9181,6 +9181,12 @@ const titleHost: TitleHost<PlayerView> = {
   },
 };
 
+/** Brings on the title's cast (you and two friends) in steps, for the game opening there: not all in the first frame it shows. */
+function* castSteps(): Steps<void> {
+  for (const id of castOf(humanAnimal)) yield* prepareSteps(id, TEAMS[0].color);
+  titleCast ??= new TitleCast(titleHost, match, humanAnimal);
+}
+
 function endTitleCast(): void {
   titleCast?.end();
   titleCast = null;
@@ -10303,6 +10309,7 @@ async function openGame(): Promise<void> {
       showTitle(bootsToTitle());
     }
   }
+  if (phase === "title") await inSlices(castSteps());
   const draw = () => {
     if (renderer.shadowMap.enabled) renderer.shadowMap.needsUpdate = true;
     look.render(scene, camera);
