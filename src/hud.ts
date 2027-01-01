@@ -1119,7 +1119,7 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-snowy b{color:#c9f4ff}
 .fc-hud .fc-snowy.beat{background:rgba(40,62,140,.92)}
 .fc-snowy.beat b{color:#ffe066}
-.fc-btn.tugs{outline:3px solid #ffe066;outline-offset:2px;animation:fcshake .22s ease-in-out infinite alternate}
+.fc-btn.tugs{outline:3px solid #ffe066;outline-offset:2px;animation:fcgetout .22s ease-in-out infinite alternate}
 .fc-still .fc-btn.tugs{animation:none}
 .fc-myship u{width:24px}
 .fc-combo b{color:#ffd166}
