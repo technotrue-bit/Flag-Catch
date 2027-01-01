@@ -27,18 +27,29 @@ describe("a fender", () => {
     a.forEach((p, i) => expect(p.distanceTo(b[i].clone().setX(-b[i].x))).toBeLessThan(1e-5));
   });
 
-  it("breaks in one hard crease along its crown, which fades toward the tail but never goes", () => {
+  it("breaks in one bevelled crease along its crown, which fades toward the tail but never goes", () => {
     const [p, n] = [corners(left.shell), corners(left.shell, "normal")];
-    // Where its two halves meet, how far apart they face, from front to back.
+    // The bevel is the last thing in it: a corner on each side of the crease for each of 12 rows, both facing one way.
+    const strip = p.length - 24;
     const turns: number[] = [];
-    p.forEach((at, i) => {
-      const j = p.findIndex((q, k) => k > i && at.distanceTo(q) < 1e-5);
-      if (j > 0) turns.push(THREE.MathUtils.radToDeg(n[i].angleTo(n[j])));
-    });
-    // Once for each row along it.
-    expect(turns).toHaveLength(12);
-    expect(Math.min(...turns)).toBeGreaterThan(12);
-    expect(Math.min(...turns.slice(0, 8))).toBeGreaterThan(25);
+    for (let k = strip; k < p.length; k += 2) {
+      expect(p[k].distanceTo(p[k + 1])).toBeLessThan(0.03);
+      expect(n[k].distanceTo(n[k + 1])).toBeLessThan(1e-6);
+      // The two halves it joins meet it where it is, each facing its own way, and it faces halfway between them.
+      const [inner, outer] = [k, k + 1].map((c) => n[p.findIndex((q, i) => i < strip && q.distanceTo(p[c]) < 1e-5)]);
+      expect(Math.abs(inner.angleTo(n[k]) - outer.angleTo(n[k]))).toBeLessThan(0.01);
+      turns.push(THREE.MathUtils.radToDeg(inner.angleTo(outer)));
+    }
+    expect(Math.min(...turns)).toBeGreaterThan(8);
+    expect(Math.min(...turns.slice(0, 8))).toBeGreaterThan(14);
+  });
+
+  it("rolls over toward its outer edge, so a highlight runs off it into the dark", () => {
+    // Halfway along it, from the crease out.
+    const [p, n] = [corners(left.shell), corners(left.shell, "normal")];
+    const row = p.map((at, i) => ({ x: at.x, a: Math.atan2(at.y, at.z), up: n[i].dot(out(at)) })).filter((c) => Math.abs(c.a - 1.65) < 0.14 && c.x > 0.4).sort((a, b) => a.x - b.x);
+    expect(row[0].up).toBeGreaterThan(0.95);
+    expect(row[row.length - 1].up).toBeLessThan(0.8);
   });
 
   it("clears the tire under it all round, edge and liner too", () => {

@@ -289,8 +289,10 @@ export function sliceAt(slices: readonly Slice[], z: number): Slice {
 
 /** A band laid along the middle of a hull's deck, `half` wide each side and `lift` above it. */
 export function band(slices: readonly Slice[], half: number, lift: number): THREE.BufferGeometry {
-  return loft(slices.map(({ z, top, crown = 0.03, deck }) => {
+  return loft(slices.map(({ z: at, top, crown = 0.03, deck }, i) => {
     const y = top + crown * (1 - 0.25 * Math.min(1, half / (deck * 0.5)));
+    // Its ends stand just proud of the hull's, or the two would flicker.
+    const z = at + (i === 0 ? 0.005 : i === slices.length - 1 ? -0.005 : 0);
     return [[half, y - 0.04, z], [half, y + lift, z], [0, top + crown + lift, z], [-half, y + lift, z], [-half, y - 0.04, z]] as P3[];
   }));
 }
