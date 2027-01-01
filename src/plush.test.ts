@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as THREE from "three";
-import { blobOf, contactShade, inkShare, INK_FAR, INK_NEAR, SHADE_FLOOR, SKY_RAYS } from "./plush";
+import { type Blob, blobOf, contactShade, inkShare, INK_FAR, INK_NEAR, SHADE_FLOOR, SHADE_REACH, SHADE_STRENGTH, SKY_RAYS, TOP_RAYS, TOP_REACH, TOP_STRENGTH } from "./plush";
 
 /** A unit ball's blob at (x, y, z), radius r. */
 const ballAt = (x: number, y: number, z: number, r: number) =>
@@ -14,7 +14,78 @@ const point = (p: [number, number, number], n: [number, number, number]) => {
   return g;
 };
 
+/**
+ * The contact shade worked out the plain way, a ray at a time, as the game did until 1.2. contactShade takes shortcuts
+ * (it is most of the work of building a rider); they must never change what it finds.
+ */
+function plainShade(geo: THREE.BufferGeometry, toBody: THREE.Matrix4, blobs: readonly Blob[], own: readonly Blob[] = []): number[] {
+  const nm = new THREE.Matrix3().getNormalMatrix(toBody);
+  const v = (a: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, i: number) => new THREE.Vector3().fromBufferAttribute(a, i);
+  const blocked = (p: THREE.Vector3, n: THREE.Vector3, d: THREE.Vector3, reach: number) => {
+    let most = 0;
+    for (const b of [...blobs, ...own]) {
+      const mine = own.includes(b);
+      if (b.center.distanceTo(p) >= b.radius + SHADE_REACH) continue;
+      const o = p.clone().addScaledVector(n, 0.01).applyMatrix4(b.inv);
+      const dd = d.clone().applyMatrix3(b.lin);
+      const c = o.lengthSq() - 1;
+      const bq = o.dot(dd);
+      const disc = bq * bq - dd.lengthSq() * c;
+      let w = 0;
+      if (c <= 0) w = mine ? 0 : 1;
+      else if (bq < 0 && disc >= 0) {
+        const f = (-bq - Math.sqrt(disc)) / dd.lengthSq() / reach;
+        if (f < 1) w = (1 - f * f) * (mine ? 0.5 : 1);
+      }
+      most = Math.max(most, w);
+    }
+    return most;
+  };
+  return Array.from({ length: geo.attributes.position.count }, (_, i) => {
+    const p = v(geo.attributes.position, i).applyMatrix4(toBody);
+    const n = v(geo.attributes.normal, i).applyMatrix3(nm).normalize();
+    const t = new THREE.Vector3(Math.abs(n.y) < 0.9 ? 0 : 1, Math.abs(n.y) < 0.9 ? 1 : 0, 0).cross(n).normalize();
+    const b = new THREE.Vector3().crossVectors(n, t);
+    let hidden = 0;
+    for (const [x, y, z] of SKY_RAYS) hidden += blocked(p, n, new THREE.Vector3().addScaledVector(t, x).addScaledVector(b, y).addScaledVector(n, z), SHADE_REACH);
+    let over = 0;
+    let all = 0;
+    for (const r of TOP_RAYS) {
+      const d = new THREE.Vector3(...r);
+      const cos = n.dot(d);
+      if (cos <= 0) continue;
+      over += cos * blocked(p, n, d, TOP_REACH);
+      all += cos;
+    }
+    return Math.max(SHADE_FLOOR, (1 - (SHADE_STRENGTH * hidden) / SKY_RAYS.length) * (all > 0 ? 1 - (TOP_STRENGTH * over) / all : 1));
+  });
+}
+
 describe("plush", () => {
+  it("the quick contact shade finds just what the plain one does, on crowded, stretched and turned parts", () => {
+    let seed = 7;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const placed = (spread: number) =>
+      new THREE.Matrix4().compose(
+        new THREE.Vector3((rnd() - 0.5) * spread, (rnd() - 0.5) * spread, (rnd() - 0.5) * spread),
+        new THREE.Quaternion().setFromEuler(new THREE.Euler(rnd() * 6, rnd() * 6, rnd() * 6)),
+        new THREE.Vector3(0.05 + rnd() * 0.5, 0.05 + rnd() * 0.5, 0.05 + rnd() * 0.5),
+      );
+    const ball = new THREE.SphereGeometry(1, 8, 6);
+    let shaded = 0;
+    for (let k = 0; k < 12; k++) {
+      const others = Array.from({ length: 9 }, () => blobOf(ball, placed(1.6)));
+      const own = Array.from({ length: k % 4 }, () => blobOf(ball, placed(1.2)));
+      const at = placed(1);
+      const fast = contactShade(ball, at, others, own);
+      const plain = plainShade(ball, at, others, own);
+      fast.forEach((f, i) => expect(f).toBeCloseTo(plain[i], 5));
+      shaded += plain.filter((s) => s > SHADE_FLOOR && s < 1).length;
+    }
+    // (And the parts really do crowd each other.)
+    expect(shaded).toBeGreaterThan(200);
+  });
+
   it("the sky's rays all point into the half sky round +z", () => {
     expect(SKY_RAYS).toHaveLength(14);
     for (const [x, y, z] of SKY_RAYS) {
