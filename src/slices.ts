@@ -33,7 +33,25 @@ export function drain<T>(steps: Steps<T>): T {
 /** Gives the page (taps, scrolls, its own drawing) a turn. */
 export type Turn = () => Promise<void>;
 
-const timerTurn: Turn = () => new Promise((ok) => setTimeout(ok, 0));
+/** What the page's turns come by, kept for as long as the game runs. */
+let post: MessageChannel | undefined;
+const waiting: Array<() => void> = [];
+/**
+ * A turn by message, not by timer: on a simulated iPhone a timer of nothing in a game inside another site's page took
+ * about 20 ms to come back and a message about 3, which over a whole start came to more than the work itself.
+ */
+const pageTurn: Turn = () => {
+  if (typeof MessageChannel === "undefined") return new Promise((ok) => setTimeout(ok, 0));
+  if (!post) {
+    post = new MessageChannel();
+    post.port1.onmessage = () => waiting.shift()?.();
+  }
+  const { port2 } = post;
+  return new Promise((ok) => {
+    waiting.push(ok);
+    port2.postMessage(null);
+  });
+};
 
 interface Clock {
   now(): number;
@@ -44,7 +62,7 @@ interface Clock {
 
 const page: Clock = {
   now: () => performance.now(),
-  turn: timerTurn,
+  turn: pageTurn,
   seen: () => typeof document === "undefined" || document.visibilityState !== "hidden",
 };
 
