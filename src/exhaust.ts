@@ -166,10 +166,11 @@ export class Exhaust {
       p.z += p.vz * dt;
       p.rot += p.spin * dt;
       const u = p.age / p.life;
-      // Swells fast, then spreads slowly; fades in over the first few frames and thins away to nothing.
+      // Swells fast, then spreads slowly. It comes out of the pipe clear and hot and turns to smoke a little way off (at
+      // speed that's behind its driver, whose face it used to hide), then thins away to nothing.
       const grow = 1 - (1 - u) * (1 - u) * (1 - u);
       const size = p.s0 + (p.s1 - p.s0) * grow;
-      const alpha = p.a * clamp01(u / 0.08) * (1 - u) * (1 - u);
+      const alpha = p.a * clamp01((u - 0.05) / 0.16) * (1 - u) * (1 - u);
       this.c.copy(SOOT).lerp(PALE, clamp01(u * 1.6 + p.shade)).multiply(this.tint);
       const h = size / 2;
       const cr = Math.cos(p.rot) * h;
