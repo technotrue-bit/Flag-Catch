@@ -17,10 +17,11 @@ export interface Crawler {
   drive: number;
   /** A tall bar across each link, a bulldozer's, instead of two rubber pads. */
   bar?: boolean;
-  /** The colors of its links, its teeth and its wheels' faces. */
+  /** The colors of its links, its teeth and its wheels' faces; `matte`: those are painted flat, not glossy. */
   steel: string;
   teeth: string;
   face: string;
+  matte?: boolean;
 }
 
 const near = (geo: THREE.BufferGeometry, color: string, soft: number) => fine(finish(part(geo, color, false), soft));
@@ -46,7 +47,7 @@ export function crawlerTrack(c: Crawler, side: number): { track: THREE.Group; po
 /** The wheels inside one side's track. */
 export function crawlerWheels(c: Crawler, side: number): THREE.Mesh[] {
   return trackWheels(c.belt, c.wide, side, c.drive).flatMap(({ z, y, rubber, steel }) => {
-    const parts = rubber ? [near(rubber, TIRE, RUBBER), near(steel, c.face, PAINT)] : [near(steel, c.steel, STEEL)];
+    const parts = rubber ? [near(rubber, TIRE, RUBBER), near(steel, c.face, c.matte ? RUBBER : PAINT)] : [near(steel, c.steel, STEEL)];
     for (const m of parts) m.position.set(side * c.out, y, z);
     return parts;
   });

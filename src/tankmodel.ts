@@ -40,7 +40,7 @@ const painted = (geo: THREE.BufferGeometry, color: string, ink = true) => finish
 /** Its tracks: up front an idler, at the back the wheel that drives it, and four road wheels between. */
 export const TANK_TRACKS: Crawler = {
   belt: beltRound([[1.1, 0.42, 9], [-1.12, 0.42, 10], [-0.66, 0.262, 7], [0.66, 0.262, 7]], 36, [[-0.22, 0.262, 7], [0.22, 0.262, 7]]),
-  wide: TANK.wide, out: TANK.track, drive: 1, steel: COLOR.steel, teeth: "#9aa1ae", face: COLOR.dark,
+  wide: TANK.wide, out: TANK.track, drive: 1, steel: COLOR.steel, teeth: "#9aa1ae", face: COLOR.hull, matte: true,
 };
 
 /** The hull, front to back: a wedge of a nose, low enough for the barrel to dip over it, and a tail that tucks under. */
@@ -217,6 +217,12 @@ const BADGE: readonly Quad[] = (() => {
   return out;
 })();
 
+/** Its number, 07, one figure's height being 1. */
+const NUMBER: readonly Quad[] = [
+  [[0, 0.1], [0.16, 0.1], [0.16, 0.9], [0, 0.9]], [[0.36, 0.1], [0.52, 0.1], [0.52, 0.9], [0.36, 0.9]], [[0.1, 0], [0.42, 0], [0.52, 0.1], [0, 0.1]], [[0, 0.9], [0.52, 0.9], [0.42, 1], [0.1, 1]],
+  [[0.68, 0.87], [1.2, 0.87], [1.2, 1], [0.68, 1]], [[0.82, 0], [0.98, 0], [1.2, 0.83], [1.04, 0.83]],
+];
+
 /** Where the hexagons of its camouflage are on a skirt (along it, and the way down it), each HEX from its middle to a corner (m). */
 const HEX = 0.062;
 const HEXES: readonly Flat[] = (() => {
@@ -270,8 +276,16 @@ export function buildTank(team: string, body: THREE.Group): { gun: THREE.Group; 
   add(near(marks([[[-0.36, 0.82], [-0.21, 0.82], [-0.21, 0.855], [-0.36, 0.855]]], (x, t) => nose(x, t, 0.049)), "#14171d", RUBBER));
   add(near(bolts([-1, 1].flatMap((s) => [0.42, 0.62, 0.82].map((t) => nose(s * (0.37 + 0.06 * t), t, 0))), 0.019, 0.014), METAL, STEEL));
   for (const s of [-1, 1]) {
-    add(near(cord(bent([[s * 0.24, 0.4, 1.34], [s * 0.24, 0.38, 1.47], [s * 0.36, 0.38, 1.47], [s * 0.36, 0.4, 1.34]], [0, 1, 0], 0.05), 0.022, 6), METAL, STEEL));
+    add(near(cord(bent([[s * 0.24, 0.4, 1.34], [s * 0.24, 0.38, 1.47], [s * 0.36, 0.38, 1.47], [s * 0.36, 0.4, 1.34]], [0, 1, 0], 0.05), 0.022, 6), DARK_STEEL, STEEL));
   }
+
+  // A bar bolted along its chin.
+  const chin = (x: number, y: number): Spot => ({ p: new THREE.Vector3(x, y, 1.46), n: new THREE.Vector3(0, 0, 1) });
+  armor((u, v) => chin(u * 0.36, 0.508 + v * 0.032), 4, 1, 0.014, 0.05, 0.1);
+  add(near(bolts([-0.3, -0.1, 0.1, 0.3].map((x) => { const at = chin(x, 0.508); return { p: at.p.addScaledVector(at.n, 0.014), n: at.n }; }), 0.018, 0.012), METAL, STEEL));
+  // Its number on the front of its left guard, and hexagons on the right one's.
+  add(near(marks(NUMBER, (x, y) => onGuard(1, 0.755 + (x - 0.6) * 0.13, 1.315 - (y - 0.5) * 0.15, PLATE + 0.004), 1, 2), COLOR.cream, PAINT));
+  [[0.66, 1.39], [0.753, 1.336], [0.753, 1.444], [0.846, 1.39], [0.66, 1.282], [0.846, 1.282]].forEach(([x, z], k) => add(near(marks(hexagon(0.95), (a, b) => onGuard(-1, x + a * HEX, z + b * HEX, PLATE + 0.004), 2, 2), k % 3 ? COLOR.dark : COLOR.light, PAINT)));
 
   for (const s of [-1, 1]) {
     // The guard over its track and the skirt hung from it: a dark frame, with armor plates bolted on. The gaps between

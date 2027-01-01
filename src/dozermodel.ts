@@ -14,7 +14,7 @@ import { type Place, type Quad, type Spot, bent, cord, edge, knit, marks, pad, s
 import { beltRound } from "./trackshape";
 import { Mesher, type Rung, turn } from "./wheelshape";
 
-const COLOR = { edge: "#747b88", yellow: "#f2ae1e", worn: "#ffd873", black: "#23252e", frame: "#2b2d37", steel: "#7c8390", grip: "#353842", olive: "#5f6b3a", seat: "#2a2c36", amber: "#ffb21f" } as const;
+const COLOR = { edge: "#747b88", yellow: "#fab51c", worn: "#ffdc7e", black: "#23252e", frame: "#2b2d37", steel: "#7c8390", grip: "#353842", olive: "#5f6b3a", seat: "#2a2c36", amber: "#ffb21f" } as const;
 
 /** Where things are on it (m): +x its left, +z ahead. */
 export const DOZER = {
@@ -296,7 +296,8 @@ function moldboard(team: string, blade: THREE.Group): void {
     add(...ram([s * 0.5, 0.42, 0.42], [s * 0.5, 0.06, 0.86], 0.055));
     add(near(loft([[0.33, 0.045], [-0.42, 0.06]].map(([y, d]): P3[] => [[s * 0.5 + 0.03, y, 0.9], [s * 0.5 - 0.03, y, 0.9], [s * 0.5 - 0.03, y, 0.9 - d - 0.05], [s * 0.5 + 0.03, y, 0.9 - d - 0.05]]), 0.4), COLOR.black, PAINT));
   }
-  add(near(loft([-0.9, 0.9].map((x): P3[] => [[x, -0.1, 0.86], [x, -0.1, 0.79], [x, -0.24, 0.79], [x, -0.24, 0.86]]), 0.4), COLOR.black, PAINT));
+  // (Between the tracks, which come right up behind it.)
+  add(near(loft([-0.56, 0.56].map((x): P3[] => [[x, -0.1, 0.86], [x, -0.1, 0.79], [x, -0.24, 0.79], [x, -0.24, 0.86]]), 0.4), COLOR.black, PAINT));
 }
 
 /**
@@ -334,7 +335,7 @@ function wall(team: string, g: THREE.Group, cx: number, w: number, h: number, co
   // A slit to look out of.
   if (slit) {
     const at = facing(1, 0.05);
-    const hole: Place = (u, v) => { const p = at(cx + u * 0.42, h * 0.5 + 0.17 + v * 0.045); return { p: p.p.add(new THREE.Vector3(0, 0, 0.026)), n: p.n }; };
+    const hole: Place = (u, v) => { const p = at(cx + u * 0.42, h * 0.5 + 0.11 + v * 0.045); return { p: p.p.add(new THREE.Vector3(0, 0, 0.026)), n: p.n }; };
     near0(pad(hole, 5, 16, 1, 0.05, 0.3), "#14171d", RUBBER);
     near0(cord(edge(hole, 5, 16), 0.014, 5, true), METAL, STEEL);
   }
