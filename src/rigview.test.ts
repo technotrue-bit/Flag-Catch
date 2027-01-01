@@ -53,7 +53,8 @@ describe("the war semi on the move", () => {
   it("lays whoever it knocked over flat on their side, on the ground, and gets them up again", () => {
     for (const id of ["lion", "wolf", "turtle", "bird"]) {
       const rig = buildAnimal(id, TEAMS[1].color);
-      const standing = new THREE.Box3().setFromObject(rig.body);
+      // (Measured corner by corner: a box round a turned box is bigger than what's in it.)
+      const standing = new THREE.Box3().setFromObject(rig.body, true);
       const tip = { k: 0, v: 0, side: 1 as const };
       let left: number = RIG.bashStun;
       const pose = () => {
@@ -65,7 +66,7 @@ describe("the war semi on the move", () => {
         return over;
       };
       for (let i = 0; i < 60; i++) pose();
-      const down = new THREE.Box3().setFromObject(rig.body);
+      const down = new THREE.Box3().setFromObject(rig.body, true);
       // As low as it was wide, near enough, and lying on the ground: neither sunk in it nor floating over it.
       expect(down.max.y, id).toBeLessThan(standing.max.y);
       expect(Math.abs(down.min.y), id).toBeLessThan(0.45);

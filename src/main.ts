@@ -200,6 +200,8 @@ import { detectHoliday } from "./holiday";
 import { loading } from "./loading";
 import { IdleQueue } from "./preload";
 import { TitleCast, type TitleHost, type TitleStage, titleStage } from "./titlecast";
+import { rollTrack } from "./trackshape";
+import { type Footing, footing, ringLift, settle } from "./footing";
 import { hasPortrait, setPortrait } from "./portraits";
 import { shootPortrait } from "./portraitshot";
 import { restore as restoreWarm, warmUp } from "./warm";
@@ -520,6 +522,9 @@ interface PlayerView {
   fallVy: number;
   lastSpeed: number;
   lean: number;
+  /** How a ride on wheels or tracks lies on the ground under it, and how far up its ring floats (see footing.ts). */
+  lie?: Footing;
+  ringUp?: number;
   /** Turning (heading change per second, above 0 left) and speeding up (m/s², smoothed), for wheel spray. */
   turn: number;
   accel: number;
@@ -4631,10 +4636,13 @@ function syncViews(t: number, dt: number): void {
     // Tilt the ring to the slope so it never sinks into a hillside.
     slope.set(surfaceHeight(p.x - 0.8, p.z) - surfaceHeight(p.x + 0.8, p.z), 1.6, surfaceHeight(p.x, p.z - 0.8) - surfaceHeight(p.x, p.z + 0.8)).normalize();
     v.ring.quaternion.setFromUnitVectors(UP, slope);
-    v.ring.position.set(at.x, surfaceHeight(at.x, at.z) + 0.1 + (p.medium === "water" ? world.swellAt(at.x, at.z, camera.position) : 0), at.z);
+    const near = dist < 45;
+    // Close by, no higher than the ground under it needs, so it doesn't hide the foot of every wheel.
+    const float = near && p.medium !== "water" ? ringLift(surfaceHeight, at.x, at.z, slope, 1.25, 0.1) : 0.1;
+    v.ringUp = float + ((v.ringUp ?? float) - float) * Math.exp(-dt * 10);
+    v.ring.position.set(at.x, surfaceHeight(at.x, at.z) + v.ringUp + (p.medium === "water" ? world.swellAt(at.x, at.z, camera.position) : 0), at.z);
     // Wheels throw up what they roll on and press tracks into it (see spray.ts);
     // other animals kick dust behind them on land and a white wake on the water.
-    const near = dist < 45;
     if (isHeli(p.def)) {
       // A helicopter's downwash blasts the ground under it (see rotorWash).
       if (near && !brokenDown && p.out <= 0) rotorWash(v, p, at, dist, dt);
@@ -5809,25 +5817,48 @@ const BASH_TIME = 0.35;
 const BASH_REACH = 0.6;
 
 /**
- * The Dozer Mammoth's bulldozer comes alive: each track's cleats crawl round its belt at that track's own speed (the
- * outside track runs faster through a turn, and they run opposite ways spinning on the spot), the blade grows into a
+ * A tank's or a bulldozer's two tracks roll, each at its own speed: the outside one runs faster through a turn, and they
+ * run opposite ways spinning on the spot.
+ */
+function rollTracks(v: PlayerView, p: Match["players"][number], dt: number): void {
+  // The turn adds to one side and takes from the other (left is +x, heading up is a left turn).
+  const swing = Math.max(-4, Math.min(4, v.turn)) * TRACK_HALF;
+  v.treadL = ((v.treadL ?? 0) + (p.speed - swing) * dt) % 1000;
+  v.treadR = ((v.treadR ?? 0) + (p.speed + swing) * dt) % 1000;
+  for (const g of v.rig.treads ?? []) {
+    const travel = g.userData.side === 1 ? v.treadL : v.treadR;
+    // The top of the belt runs forward over the ride (the bottom lies still on the ground as it rolls over it).
+    if (!rollTrack(g, travel)) g.position.z = ((travel % TREAD_GAP) + TREAD_GAP) % TREAD_GAP;
+  }
+}
+
+const LEVEL: Readonly<Footing> = { pitch: 0, roll: 0, lift: 0 };
+const lieTo: Footing = { ...LEVEL };
+/**
+ * A ride on wheels or tracks lies on the slope it's on, and settles onto each new one as it drives over it. What poses
+ * itself (the motorcycle, the snowmobile, the Big Rig and its trailer) is left to it.
+ */
+function lieOnGround(v: PlayerView, p: Match["players"][number], dt: number): void {
+  const r = v.rig;
+  if (!r.wheels.length || r.moto || r.sled || r.semi || r.style === "fly") return;
+  const on = p.onSurface && p.medium !== "water" && !v.tip && phase === "play" && !staged;
+  const at = r.root.position;
+  v.lie ??= { ...LEVEL };
+  settle(v.lie, on ? footing(surfaceHeight, at.x, at.z, r.root.rotation.y, 0.9, 0.8, lieTo) : LEVEL, 1 - Math.exp(-dt * 12));
+  r.body.rotation.x += v.lie.pitch;
+  r.body.rotation.z += v.lie.roll;
+  r.body.position.y += v.lie.lift;
+}
+
+/**
+ * The Dozer Mammoth's bulldozer comes alive: each track's cleats crawl round its belt, the blade grows into a
  * wide wall as BLADE is held (a panel up out of its top edge, then wings out to the sides) and folds away again, the bash
  * rams the blade out and back with the whole dozer lurching into it, and the engine shakes it a little at idle.
  * A heavy machine, it barely leans into its turns.
  */
 function dozer(v: PlayerView, p: Match["players"][number], t: number, dt: number): void {
   const r = v.rig;
-  // Each track's speed: the turn adds to one side and takes from the other (left is +x, heading up is a left turn).
-  const swing = Math.max(-4, Math.min(4, v.turn)) * TRACK_HALF;
-  const left = p.speed - swing;
-  const right = p.speed + swing;
-  v.treadL = ((v.treadL ?? 0) + left * dt) % 1000;
-  v.treadR = ((v.treadR ?? 0) + right * dt) % 1000;
-  for (const g of r.treads ?? []) {
-    const travel = g.userData.side === 1 ? v.treadL : v.treadR;
-    // The top of the belt runs forward over the dozer (the bottom lies still on the ground as it rolls over it).
-    g.position.z = ((travel % TREAD_GAP) + TREAD_GAP) % TREAD_GAP;
-  }
+  rollTracks(v, p, dt);
   // Shield: up quick with a little overshoot as it locks, down a touch slower.
   const want = p.bladeOn && p.out <= 0 ? 1 : 0;
   spr.x = v.bladeK ?? 0;
@@ -6481,7 +6512,8 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   if (r.gun && p.def.weapon !== "belly") {
     // The sniper barrel tilts up and down as it's aimed.
     v.gunPitch = (v.gunPitch ?? 0) + (p.aimPitch - (v.gunPitch ?? 0)) * Math.min(1, dt * 14);
-    r.gun.rotation.x = -v.gunPitch;
+    // (From level, however the tank lies, but not down through its own nose.)
+    r.gun.rotation.x = Math.min(tune.sniperPitchDown, -v.gunPitch - (v.lie?.pitch ?? 0));
   }
   if (r.closeGun && p.def.closeGun) {
     // The close-in gun swings onto the rival it's on and kicks back with each round. Another phone isn't told where
@@ -6504,6 +6536,12 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
     v.closePitch = (v.closePitch ?? 0) + (pitch - (v.closePitch ?? 0)) * Math.min(1, dt * 16);
     v.closeKick = Math.max(0, (v.closeKick ?? 0) - dt * 8);
     r.closeGun.rotation.set(-v.closePitch, v.closeYaw, 0);
+    if (v.lie) {
+      // That's from level: turn it back by however the tank lies.
+      const [flat, yaw0] = [Math.cos(v.closePitch), v.closeYaw];
+      bellyWay.set(Math.sin(yaw0) * flat, Math.sin(v.closePitch), Math.cos(yaw0) * flat).applyQuaternion(bellyTurn.setFromEuler(hangLean.set(v.lie.pitch, 0, v.lie.roll)).invert());
+      r.closeGun.rotation.set(-Math.asin(bellyWay.y), Math.atan2(bellyWay.x, bellyWay.z), 0);
+    }
     const base = (r.closeGun.userData.base ??= r.closeGun.position.clone()) as THREE.Vector3;
     const kick = v.closeKick * 0.08;
     r.closeGun.position.set(base.x - Math.sin(v.closeYaw) * kick, base.y, base.z - Math.cos(v.closeYaw) * kick);
@@ -6534,6 +6572,9 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
     // Heavy, and on a big engine: it shudders where it stands and barely bounces on the move.
     y = Math.sin(t * 41 + id) * 0.007 * (1 - 0.5 * moving) + Math.abs(Math.sin(t * 9 + id)) * 0.03 * moving;
     roll = Math.sin(t * 6.1 + id) * 0.008 * moving;
+  } else if (r.treads && p.onSurface) {
+    // On tracks it rolls over the bumps.
+    y = Math.abs(Math.sin(t * 9 + id)) * 0.02 * moving;
   } else if (p.onSurface) {
     y = Math.abs(Math.sin(t * 14 + id)) * 0.07 * moving;
   }
@@ -6554,7 +6595,8 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   }
 
   r.body.position.y = y;
-  r.body.rotation.z = v.bank + roll + celRz;
+  // (A tank barely leans into its turns; nor does the dozer, which sees to that itself.)
+  r.body.rotation.z = v.bank * (r.treads && !r.blade ? 0.35 : 1) + roll + celRz;
   const pitch = p.onSurface ? v.lean : Math.max(-0.4, Math.min(0.4, -p.vy * 0.04));
   let kickBack = 0;
   if (v.recoil) {
@@ -6619,7 +6661,9 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
     }
   }
   if (r.blade) dozer(v, p, t, dt);
+  else if (r.treads) rollTracks(v, p, dt);
   else for (const w of r.wheels) w.rotation.x += p.speed * dt * 2.5;
+  lieOnGround(v, p, dt);
   if (r.rotors) {
     // Spun up in the air, harder as it pulls forward or climbs; set down, it spools down to an idle (and back up to
     // lift off), which rotorWash's dust follows.
