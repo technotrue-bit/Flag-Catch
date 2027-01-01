@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { artFor, countsDown, hudArt } from "./hudart";
+import { artFor, countsDown, hudArt, plainArt } from "./hudart";
+import hud from "./hud.ts?raw";
 
 describe("thumb button pictures", () => {
   it("picks a picture from a button's words", () => {
@@ -31,5 +32,27 @@ describe("thumb button pictures", () => {
 
   it("draws every picture as an inline image, so nothing downloads", () => {
     expect(hudArt("jump")).toMatch(/^url\("data:image\/svg\+xml,/);
+  });
+
+  it("a quiet button's picture is white and ink alone, and otherwise the same drawing", () => {
+    for (const id of ["jump", "laser", "bomb", "rain", "medflag", "tower", "turbo", "grab", "nuke", "horn"] as const) {
+      const colors = (art: string) => new Set([...decodeURIComponent(art).matchAll(/#([0-9a-f]{3,6})\b/gi)].map((c) => c[1].toLowerCase()));
+      expect([id, [...colors(plainArt(id))].sort()]).toEqual([id, ["2b2340", "fffaf0"]]);
+      expect(plainArt(id).replace(/(%23|#)[0-9a-f]{3,6}\b/gi, "")).toBe(hudArt(id).replace(/(%23|#)[0-9a-f]{3,6}\b/gi, ""));
+    }
+  });
+
+  it("the attack is always in color, and so is a button that wants you", () => {
+    const loud = /^const LOUD = "([^"]+)"/m.exec(hud)?.[1].split(",") ?? [];
+    for (const state of [".fc-throw", ".has", ".near", ".shake", ".salvo", ".down", ".on"]) expect(loud).toContain(state);
+  });
+
+  it("white reads on a quiet button's disc over the brightest sky, and over the darkest night", () => {
+    const alpha = Number(/conic-gradient\(rgba\(30,23,54,([\d.]+)\)/.exec(hud)?.[1]);
+    const light = (c: number[]) => c.map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+    for (const sky of [[255, 255, 255], [20, 24, 48]]) {
+      const disc = sky.map((v, i) => v * (1 - alpha) + [30, 23, 54][i] * alpha);
+      expect((light([255, 250, 240]) + 0.05) / (light(disc) + 0.05)).toBeGreaterThan(3);
+    }
   });
 });
