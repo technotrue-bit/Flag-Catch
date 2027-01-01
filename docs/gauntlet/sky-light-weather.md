@@ -680,3 +680,52 @@ That verdict was one too many decided by chance, so the shots changed before rou
   so they need a clear warm sunlit side and cool shadow side, plus haze that steps lighter ridge by ridge above a defined sea
   horizon".
 - Next: a sunlit side and a shadow side on the far mountains, haze that lightens ridge by ridge, and a sea horizon you can see.
+
+## Round 26: the far mountains, at phone size (flying low over the sea: Home Isle at midday, sunset and night, Lagoon, and High)
+
+- Change: every far mountain has a sunny side and a shaded one.
+  - Why both sides came out alike: they differed only by a small step in brightness, which faded to nothing toward the sun and away
+    from it. The sun's gold was never on them. Then the air painted nine tenths of both in its own blue, so the sunny side came out
+    the very blue of the sky behind it. And each side was one strip from foot to peak, so the mist at its feet smeared to the top.
+  - Now each side catches the sun by the way it faces, from the same sun that lights the island. In the sun it's cream or gold, and
+    stays so through the air, however far off. Out of it, it's cool blue, or violet at sunset.
+  - The near ranges are clearer and the far ones paler, and the mist stays at their feet.
+  - The far edge of the sea is a deeper blue than the mist on it, so there's a line where it ends.
+  - Under cloud the light is softer and grey, by night it's the moon's, and sunny snow is cream.
+- Ship gate against the live game (1 judge, five phone-size pairs, one of them on High): **won all five**. Slightly at midday toward
+  the sun, where the new mountains "read as solid rock" and the live ones "are flat blue cut-outs"; clearly at sunset, at night and
+  in Lagoon; by far on High: "cream-lit peaks, blue shadows and green hills make a crisp, sunny horizon, while [the live build's]
+  biggest peak almost dissolves into the sky".
+- The judge also named what was worse in the winners: green hills "too bright for the light" (lime at sunset and on High, mint at
+  night), a far sea "slightly duller", and peaks gone "muddy olive-grey" in Lagoon and "dull grey" by the sun. After the gate the
+  hills and Lagoon's peaks were calmed and the sea's blue made fuller. The grey by the sun is mostly still there. No judge has seen
+  the result.
+- Easy to spot: round 25's test, written again because its script wasn't kept. It uses the game's own driving camera, with a red and
+  a blue animal and both flags in front of the mountains, eight ways round. How far each stands out from what's right behind it,
+  against the live game:
+
+  | | Blue animal | Red animal | Blue flag | Red flag |
+  |---|---|---|---|---|
+  | Home Isle, 7:00 | +1% | -1% | -1% | -1% |
+  | Home Isle, 12:00 | +2% | level | -1% | -2% |
+  | Home Isle, 18:00 | -1% | level | -1% | +1% |
+  | Home Isle, 22:00 | level | level | -1% | +1% |
+  | The other ten worlds, 12:00 | level | -1% | level | level |
+
+  It changed the round. Dark animals were 15% harder to see against the first version's dark night peaks, and 10% harder in rain. So
+  under a dark sky the far peaks are pale, as they were. The lowest in any one world is Lagoon's blue animal, at -4%.
+- Checked by eye, not judged: every world at midday, the other ten in the morning, at sunset and at night, and Low.
+- Cost: level with the live game on Normal (0.4% more a frame; the live game against itself differs by 0.2%) and on High, on the
+  software renderer. As many draw calls, and 1,900 more triangles on Home Isle (0.5% of the frame). Laying the far world out takes
+  13 ms longer, once, as a match loads. It isn't timed on a real phone.
+
+## Bar gate 24: Home Isle at midday at phone size on Normal (over the sea toward the mountains), with round 26, vs Sky: Children of the Light (flying to an island, from its gameplay trailer)
+
+- **Lost**, clearly (1 judge). Sky's "island, sea and sky share one haze, so it has real scale, distance and a single finished look".
+  The gap is now the sea's far edge, not the mountains: it "bulges into a hard blue dome (roughly a fifth of the frame height higher
+  in the centre than at the sides) that cuts off the feet of the mountains; it should be a nearly level horizon, with small waves
+  that shrink and pale with distance instead of broad cloth-like creases, and a last strip of water that fades into light haze along
+  a thin, pale shoreline under the trees and peaks".
+- Ours is ahead on the sky: "tall banks of warm white cumulus stacked behind the peaks giving more depth and drama".
+- Next: the far sea. Smaller, paler waves with distance, and a last strip that melts into haze along a pale shoreline. The dome is
+  the toy globe's own bend (`globe.ts`), which the whole game stands on: flattening it is the owner's call.
