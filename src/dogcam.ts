@@ -102,11 +102,13 @@ export const DOGCAM = {
   /**
    * They sit straight behind you, so from straight behind them you'd be one shape. It comes round them to the side they
    * aren't on (the buttons' side, if they're dead behind), just far enough to show a gap between you, `apart` times your
-   * outlines, and no further, or you'd be at the two ends of the picture. So with them well over to one side it's behind
-   * them. That's up to `sideMax` out either way (m). They have to drift `cross` over to its side before it changes sides.
+   * outlines (theirs as wide as `wings` of how far their wings reach), and no further, or you'd be at the two ends of the
+   * picture. So with them well over to one side it's behind them. That's up to `sideMax` out either way (m). They have to
+   * drift `cross` over to its side before it changes sides.
    */
   sideMax: 4.6,
   apart: 1.2,
+  wings: 0.6,
   cross: 1.4,
   /**
    * It faces this share of the way from you to them, so they never end up under your thumbs, but never turns further off
@@ -488,7 +490,7 @@ export class DogCam {
       this.under += ((seen ? smooth(DOGCAM.deepFrom, DOGCAM.deepTo, me.y - chaser.y) : 0) - this.under) * ease(4);
       const to = seen ? this.round(me, chaser, Number.isNaN(this.facing) ? heading : this.facing, leftHanded) : { tail: DOGCAM.wait, side: 0, aim: 0 };
       this.tail += (to.tail - this.tail) * ease(3);
-      this.slid += (to.side - this.slid) * ease(4);
+      this.slid += (to.side - this.slid) * ease(6);
       this.aim += (to.aim - this.aim) * ease(4);
       this.long += ((seen ? 1 : 0) - this.long) * ease(3);
     } else this.aim += ((-this.slid * DOGCAM.ahead) / this.tail - this.aim) * ease(4);
@@ -540,11 +542,10 @@ export class DogCam {
     const d = Math.max(3, (me.x - foe.x) * fx + (me.z - foe.z) * fz);
     this.out ||= leftHanded ? 1 : -1;
     if (across * this.out > DOGCAM.cross) this.out = -this.out;
-    const mine = this.wide ? DOGCAM.halfWide : DOGCAM.half;
-    const theirs = foe.def.highFlyer ? DOGCAM.halfWide : DOGCAM.half;
+    const theirs = Math.max(halfOf(foe), wingspan(foe) * DOGCAM.wings);
     // The gap between you, as it's drawn, grows with how far out the view is and with how far over the other way they are.
     const reach = DOGCAM.shoulder;
-    const need = (DOGCAM.apart * (theirs * (reach + d) + mine * reach) + across * this.out * (reach + d)) / d;
+    const need = (DOGCAM.apart * (theirs * (reach + d) + this.half * reach) + across * this.out * (reach + d)) / d;
     const side = this.out * clamp(need, -DOGCAM.sideMax, DOGCAM.sideMax);
     // Round them, not away from them: they stay as big.
     const over = across - side;

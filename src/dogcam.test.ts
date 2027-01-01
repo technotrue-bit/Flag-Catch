@@ -396,6 +396,21 @@ describe("the dogfight camera", () => {
     expect(one / secs).toBeLessThan(0.1);
   });
 
+  it("nor do they stand over you for long as they weave about close behind you", () => {
+    for (const wide of [1.5, 2.5, 3.5])
+      for (const time of [2, 3]) {
+        const { m, me, foe } = meet({ y: 2, z: -6, ride: "raven" });
+        const cam = settle(m, me);
+        let over = 0;
+        for (let i = 0; i < 540; i++) {
+          foe.x = wide * Math.sin((Math.PI * i) / (30 * time));
+          cam.update(1 / 60, m, me, me.heading);
+          if (apart(cam, me, foe) < 1) over++;
+        }
+        expect(over / 540, `${wide} m out to each side, there and back in ${time} s`).toBeLessThan(0.3);
+      }
+  });
+
   it("keeps whoever is on your tail clear of your thumbs: the buttons on one side, the stick on the other", () => {
     for (const leftHanded of [false, true])
       for (const x of [-1.5, 0, 1.5]) {
@@ -895,11 +910,12 @@ describe("the thumb buttons", () => {
               const cam = film(on, m, me, 3);
               const at = `${mine}, ${screen.name}, ${hands}, a Raven ${-z} m behind, ${x} m across`;
               expect(clearOf(on, cam, me, me).clear, at).toBeGreaterThan(0);
-              // And they're whole in the picture, on its other side.
+              // And they're whole in the picture, on its other side where there are buttons over it.
               const them = clearOf(on, cam, me, foe);
               const across = screen.leftHanded ? 1 - them.x : them.x;
               expect(across - them.size, `${at}: them`).toBeGreaterThan(0.06);
-              expect(across, `${at}: them`).toBeLessThan(0.65);
+              if (on.buttons.length) expect(across, `${at}: them`).toBeLessThan(0.65);
+              else expect(across + them.size, `${at}: them`).toBeLessThan(0.94);
             }
   });
 
