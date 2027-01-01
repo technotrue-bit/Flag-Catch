@@ -17,7 +17,7 @@ export const PARTY_CALM = 0.4;
 const PARTY_DROP = 0.16;
 
 /** What goes off along the way; main.ts draws each (see partyCue). */
-export type PartyCue = "dust" | "slam" | "splash" | "tires" | "gold" | "goldrain" | "moon" | "hearts" | "bubbles" | "confetti" | "stacks" | "salute" | "pistols" | "flareL" | "flareR" | "spark" | "horn" | "clap" | "snow" | "powder";
+export type PartyCue = "dust" | "slam" | "splash" | "tires" | "gold" | "goldrain" | "moon" | "hearts" | "bubbles" | "confetti" | "stacks" | "salute" | "pistols" | "flareL" | "flareR" | "spark" | "horn" | "clap" | "snow" | "powder" | "siren";
 
 /** Where a celebration has everything, on top of how the ride sits and drives anyway. */
 export interface PartyPose {
@@ -61,13 +61,22 @@ export interface PartyPose {
   flippers: number;
   clap: number;
   grin: number;
+  /**
+   * The Patrol Python: how tall its neck stretches up out of the roof (0 to 1) and how far it sways (radians), its cap up
+   * off its head (m) and round (radians), and its truck's lights going (0 or 1).
+   */
+  tall: number;
+  charm: number;
+  capUp: number;
+  capTurn: number;
+  beacon: number;
   /** A jet's burners lit (0 to 1). */
   burn: number;
   /** The Mech Frog's joints. */
   robot: RobotPose;
 }
 
-const ZERO = { x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0, px: 0, py: 0, pz: 0, hx: 0, hy: 0, hz: 0, hup: 0, wings: 0, left: 0, right: 0, spin: 0, wag: 0, blade: 0, bay: 0, gun: 0, gunYaw: 0, arms: 0, twirl: 0, leap: 0, whirl: 0, flippers: 0, clap: 0, grin: 0, burn: 0 };
+const ZERO = { x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0, px: 0, py: 0, pz: 0, hx: 0, hy: 0, hz: 0, hup: 0, wings: 0, left: 0, right: 0, spin: 0, wag: 0, blade: 0, bay: 0, gun: 0, gunYaw: 0, arms: 0, twirl: 0, leap: 0, whirl: 0, flippers: 0, clap: 0, grin: 0, tall: 0, charm: 0, capUp: 0, capTurn: 0, beacon: 0, burn: 0 };
 export function partyPose(): PartyPose {
   return { ...ZERO, robot: new RobotPose() };
 }
@@ -115,7 +124,7 @@ const wings = (o: PartyPose, k: number, left: number, right = left): void => {
 /** When (s) the Sled Penguin's flippers come together. */
 const CLAPS = [0.72, 1.02, 1.32, 1.62, 1.92, 2.42] as const;
 
-/** Every rider's own, by model: the 17 on the pick screen, and the Shark Carrier's ship and what flies off it. */
+/** Every rider's own, by model: the 18 on the pick screen, and the Shark Carrier's ship and what flies off it. */
 export const CELEBRATIONS: Readonly<Record<string, Celebration>> = {
   // Up on its back wheels like the lion on a crest, and a roar at the sky.
   lion: {
@@ -376,6 +385,28 @@ export const CELEBRATIONS: Readonly<Record<string, Celebration>> = {
       o.y = 1.0 * up;
       o.burn = hold(0.05, 0.3, 2.0, 2.3, s);
       o.hx = 0.4 * up;
+    },
+  },
+  // Lights going, it rises tall out of its roof, swaying as if to a flute, flips its cap spinning into the air and catches
+  // it on its head; and the truck takes a bow on its springs.
+  python: {
+    name: "Hats Off",
+    time: 3.2,
+    cues: [[0.12, "siren"], [1.3, "gold"], [2.28, "confetti"], [2.3, "siren"]],
+    pose(s, o) {
+      o.beacon = s > 0.1 && s < 3.05 ? 1 : 0;
+      o.tall = hold(0.15, 0.75, 2.35, 2.95, s) - 0.12 * hold(1.12, 1.26, 1.28, 1.42, s) - 0.25 * hold(2.2, 2.3, 2.34, 2.6, s);
+      o.charm = Math.sin((s - 0.3) * 5.4) * 0.3 * hold(0.3, 0.7, 1.05, 1.3, s) + Math.sin((s - 2.4) * 9) * 0.16 * hold(2.35, 2.45, 2.7, 2.95, s);
+      // A nod that throws it, and it's under it again as it comes down.
+      o.hx = 0.34 * hold(1.1, 1.24, 1.26, 1.36, s) - 0.62 * hold(1.28, 1.42, 2.05, 2.28, s);
+      o.capUp = 1.35 * hop(1.3, 2.28, s);
+      o.capTurn = TAU * 3 * ease(1.3, 2.28, s);
+      // The truck bounces as it stretches up, rocks from side to side with it, and dips its nose when the cap lands.
+      about(o, 0, 0, -1.3);
+      o.y = 0.2 * settle(0.15, 0.7, 2, s) + 0.24 * hop(2.32, 2.66, s) + 0.06 * settle(2.66, 0.4, 2, s);
+      o.rx = 0.07 * hold(2.3, 2.45, 2.55, 2.85, s);
+      o.rz = Math.sin((s - 0.3) * 5.4) * 0.1 * hold(0.3, 0.7, 1.05, 1.3, s);
+      o.ry = Math.sin((s - 0.3) * 5.4 - 0.9) * 0.24 * hold(0.3, 0.7, 1.05, 1.3, s);
     },
   },
   // Over onto its helmet and round and round, a break-dancer in a tank.

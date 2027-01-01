@@ -52,6 +52,7 @@ export function riderFacts(a: AnimalDef): RiderFacts {
   else if (a.weapon === "rigguns") attack = "Two machine guns on the bumper";
   else if (a.weapon === "pistols") attack = "Pistols: lean and shoot, 2 at a stop";
   else if (a.weapon === "sledguns") attack = "Twin guns that pop out of the hood";
+  else if (a.weapon === "sideguns") attack = "PURSUIT: side guns, and a GRAPPLE";
   else if (a.weapon === "sword") attack = "Sword: half a heart a swing";
   else attack = "Confetti throw with a long arc";
   let special: string;
@@ -66,6 +67,7 @@ export function riderFacts(a: AnimalDef): RiderFacts {
   else if (a.ability === "ram") special = "BASH: 2 s stun + shove, ROCKET, HORN";
   else if (a.ability === "stickybomb") special = "BOMB: stay close 1.5 s to stick it on";
   else if (a.ability === "snowball") special = "SNOWBALL: ice that speeds up your team";
+  else if (a.ability === "patrol") special = "CRUISER: slipstream, hide, SPIKES";
   else if (a.dive) special = "DIVE: slips under, out of reach";
   else if (a.cls === "water") special = "HOP: timed hops cross dry land";
   else if (a.special === "nuke") special = "BOMB, and a NUKE at 30 knockouts";

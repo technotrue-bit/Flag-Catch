@@ -25,10 +25,10 @@ export const STYLE_NAMES: Record<Style, string> = {
 };
 
 /** Signature primary weapon kit (defaults to classic firecracker if omitted). */
-export type PrimaryWeapon = "firecracker" | "bash" | "shotgun" | "smg" | "minigun" | "sniper" | "net" | "dualmg" | "sword" | "belly" | "mortar" | "rockets" | "rigguns" | "pistols" | "gatling" | "sledguns";
+export type PrimaryWeapon = "firecracker" | "bash" | "shotgun" | "smg" | "minigun" | "sniper" | "net" | "dualmg" | "sword" | "belly" | "mortar" | "rockets" | "rigguns" | "pistols" | "gatling" | "sledguns" | "sideguns";
 
 /** Signature secondary ability on Special button (Q / F / HUD button). */
-export type KitAbility = "grenade" | "roar" | "escort" | "healflag" | "aaturret" | "flares" | "shieldbash" | "gunswap" | "launch" | "ram" | "stickybomb" | "laser" | "snowball";
+export type KitAbility = "grenade" | "roar" | "escort" | "healflag" | "aaturret" | "flares" | "shieldbash" | "gunswap" | "launch" | "ram" | "stickybomb" | "laser" | "snowball" | "patrol";
 
 export interface AnimalDef {
   id: string;
@@ -117,6 +117,11 @@ export interface AnimalDef {
    * its snowball and the snowflakes it sheds are in sled.ts.
    */
   skims?: boolean;
+  /**
+   * A patrol truck with two modes (the Patrol Python's): its Dive button changes over between pursuit (side guns and a
+   * grapple) and cruiser (a slipstream, camouflage, a scan and spikes). See patrol.ts.
+   */
+  beat?: boolean;
   /** Exactly this many hearts, whatever the mode gives everyone (the Shark Carrier's little aircraft). */
   hearts?: number;
   /** Drawn as this model rather than as its own animal's (the Shark Carrier's aircraft: see critters.ts). */
@@ -431,6 +436,25 @@ export const ANIMALS: Record<string, AnimalDef> = {
     ability: "flares",
     heli: true,
     perk: "Agile attack heli: dual wing MGs, 2-shot ground missiles & auto-flares/chaff",
+  }),
+  python: animal({
+    id: "python",
+    style: "guardian",
+    name: "Patrol Python",
+    cls: "land",
+    landSpeed: 13.8,
+    waterSpeed: 4.6,
+    airSpeed: 9,
+    turnRate: 3.0,
+    jumpSpeed: 7.8,
+    floatTime: 0.35,
+    toughness: 0.45,
+    iceGrip: 5,
+    armor: 1,
+    beat: true,
+    weapon: "sideguns",
+    ability: "patrol",
+    perk: "Police tank, 2 modes: side guns & a grapple, or slipstream, hide, scan & spikes",
   }),
 };
 // Names come from other phones, saves and the address bar, and every check is `ANIMALS[name]`: with no prototype,

@@ -46,6 +46,7 @@ import {
 import { lostTrack } from "./dogfight";
 import { lifting, sheltered } from "./lift";
 import { mindRand } from "./botbrain";
+import { camouflaged, isPatrol, spotRange } from "./patrol";
 
 /** The Stealth Eagle's knobs, the way `tune` holds everyone else's. Meters, seconds and hearts. */
 export const STEALTH = {
@@ -155,9 +156,9 @@ export function raining(p: Player): boolean {
 
 /* ------------------------------------------------- The cloak --------------------------------------------------- */
 
-/** Whether it's cloaked now. */
+/** Whether it's cloaked now: a Stealth Eagle in peace, or a Patrol Python sitting hidden (see patrol.ts). */
 export function cloaked(p: Player): boolean {
-  return p.quietT >= STEALTH.cloakAfter && p.out <= 0;
+  return (p.quietT >= STEALTH.cloakAfter && p.out <= 0) || camouflaged(p);
 }
 
 /** Nothing can lock on to `o` or help anyone aim at it: it's in a smoke screen, cloaked, or in an eagle's talons (see lift.ts). */
@@ -167,7 +168,7 @@ export function hidden(m: Match, o: Player): boolean {
 
 /** Whether CPU `p` can't tell where rival `o` is: it lost it in a dogfight, or it's cloaked and not right by it. */
 export function unseen(p: Player, o: Player): boolean {
-  return lostTrack(p, o.id) || o.liftBy >= 0 || (cloaked(o) && (o.x - p.x) ** 2 + (o.z - p.z) ** 2 > STEALTH.cloakSpot ** 2);
+  return lostTrack(p, o.id) || o.liftBy >= 0 || (cloaked(o) && (o.x - p.x) ** 2 + (o.z - p.z) ** 2 > (isPatrol(o) ? spotRange(p) : STEALTH.cloakSpot) ** 2);
 }
 
 /** Reached for while it was cloaked, to go off once it has shown itself: LASER still held, LASER tapped, the rain, an item. */
