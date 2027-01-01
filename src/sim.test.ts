@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ANIMALS, ANIMAL_IDS, isHeli } from "./animals";
 import { type Difficulty, type Firecracker, HOARD_TARGET, type Input, type Match, NO_INPUT, SKILLS, STEP, createMatch, giveItem, matchState, restoreMatch, rivalSkill, step, TEAMMATE, tune } from "./sim";
+import { camouflaged } from "./patrol";
 import { PLAN_IDS } from "./plans";
 import { BRIDGES, MAPS, ZONE_EDGE, fromLayout, groundHeight, isWater, landOf, mapScale, setMap, surfaceHeight } from "./terrain";
 
@@ -816,24 +817,35 @@ describe("team plans and specialties", () => {
   it("no CPU stands still for long", () => {
     // A CPU helicopter holding a hover beside the mate it tends or escorts is at work, so a hover gets 6 s;
     // everyone else still has to move within 4 s (Devin's call, PR #69: with the turtle in the lineups seed 1 has a
-    // heli medic hover 4.4 s beside the guard it tends).
+    // heli medic hover 4.4 s beside the guard it tends). A Patrol Python hides by sitting still, and lies in wait like
+    // that for 14 s at the most, settling down included.
     for (const seed of [1, 2, 3]) {
       const m = capture(seed);
       const still = new Map<number, number>();
+      const hid = new Map<number, number>();
       let worst = 0;
       let worstHover = 0;
+      let worstHidden = 0;
       while (!m.over) {
         step(m, NO_INPUT);
         for (const p of m.players) {
           const idle = p.out <= 0 && p.stun <= 0 && Math.abs(p.speed) < 0.6;
           const t = idle ? (still.get(p.id) ?? 0) + STEP : 0;
           still.set(p.id, t);
+          if (camouflaged(p)) {
+            still.set(p.id, 0);
+            hid.set(p.id, (hid.get(p.id) ?? 3) + STEP);
+            worstHidden = Math.max(worstHidden, hid.get(p.id)!);
+            continue;
+          }
+          hid.delete(p.id);
           if (isHeli(p.def) && !p.onSurface) worstHover = Math.max(worstHover, t);
           else worst = Math.max(worst, t);
         }
       }
       expect(worst).toBeLessThan(4);
       expect(worstHover).toBeLessThan(6);
+      expect(worstHidden).toBeLessThan(14);
     }
   }, 40_000);
 

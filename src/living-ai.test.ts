@@ -23,6 +23,7 @@ import {
 } from "./botbrain";
 import { type CheckpointMeta, decodeCheckpoint, encodeCheckpoint } from "./codec";
 import { allowedAnimals } from "./lineup";
+import { camouflaged } from "./patrol";
 import { loadSettings } from "./settings";
 import { type MatchOptions, NO_INPUT, createMatch, sendHumanQuickChat, step } from "./sim";
 
@@ -267,8 +268,9 @@ describe("Living Offline AI — quick-chat pings, teammate replies & settings", 
   });
 
   it("keeps bots moving along shorelines in Deathmatch without freezing at water edges", () => {
-    // (A seed without an Axolotl hovering at its post, which about one seed in five has: that isn't a stuck animal.)
-    const m = makeMatch({ seed: 1, perTeam: 32, mode: "deathmatch", world: "meadow" });
+    // (A seed without an Axolotl hovering at its post, which a good few have: that isn't a stuck animal. Nor is a Patrol
+    // Python sitting hidden.)
+    const m = makeMatch({ seed: 3, perTeam: 32, mode: "deathmatch", world: "meadow" });
     for (let i = 0; i < 25 * 60; i++) step(m, NO_INPUT);
     const start = m.players.map((p) => ({ x: p.x, z: p.z, out: p.out }));
     const lowSpd = new Int32Array(m.players.length);
@@ -283,7 +285,7 @@ describe("Living Offline AI — quick-chat pings, teammate replies & settings", 
     let frozen = 0;
     for (let j = 1; j < m.players.length; j++) {
       const p = m.players[j];
-      if (p.out > 0 || start[j].out > 0) continue;
+      if (p.out > 0 || start[j].out > 0 || camouflaged(p)) continue;
       const moved = Math.hypot(p.x - start[j].x, p.z - start[j].z);
       if (lowSpd[j] > windowSteps * 0.75 && moved < 2) frozen++;
     }
