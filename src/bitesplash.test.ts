@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import { BITE } from "./bite";
-import { type BiteLook, shutJaws, startBite, stepBite } from "./bitelook";
+import { type BiteLook, CLAMP, shutJaws, startBite, stepBite } from "./bitelook";
 import { BiteSplash, crownGeo, waveGeo } from "./bitesplash";
 
 const DT = 1 / 60;
@@ -60,9 +60,49 @@ describe("the water a bite throws up", () => {
     expect(at(0.3).drops).toBeGreaterThan(8);
     // The bow wave while it goes, then the crown with drops flying out of it.
     expect(at(BITE.gape + 0.2).meshes).toBeGreaterThan(1);
-    expect(at(BITE.gape + 0.4).meshes).toBeGreaterThan(1);
-    expect(at(BITE.gape + 0.4).drops).toBeGreaterThan(at(0.3).drops);
+    expect(at(BITE.gape + 0.4 + CLAMP).meshes).toBeGreaterThan(1);
+    expect(at(BITE.gape + 0.4 + CLAMP).drops).toBeGreaterThan(at(0.3).drops);
     expect(seen[seen.length - 1]).toMatchObject({ meshes: 0, drops: 0 });
+  });
+
+  it("keeps out of the way till the jaws have been seen to shut, and stands up where they were then", () => {
+    const scene = new THREE.Scene();
+    const splash = new BiteSplash(scene);
+    const ship = { ...SHIP };
+    splash.snap(ship, 7, 9, 1, 1);
+    // (The ship moves on. The water doesn't.)
+    ship.x += 30;
+    let t = DT;
+    for (; t < CLAMP - DT / 2; t += DT) {
+      splash.update(DT);
+      expect(drawn(scene), `at ${t}`).toEqual({ meshes: 0, drops: 0 });
+    }
+    for (; t < CLAMP + 0.1; t += DT) splash.update(DT);
+    expect(drawn(scene).meshes).toBeGreaterThan(1);
+    expect(drawn(scene).drops).toBeGreaterThan(60);
+    const at = new THREE.Vector3();
+    scene.traverseVisible((o) => {
+      if (!(o as THREE.Mesh).isMesh || (o as THREE.InstancedMesh).isInstancedMesh) return;
+      o.getWorldPosition(at);
+      expect(Math.hypot(at.x - 7, at.z - 9)).toBeLessThan(3);
+    });
+  });
+
+  it("has no hard edge lying on the water: what's low fades out at its rim", () => {
+    const points = (geo: THREE.BufferGeometry) => {
+      const at = geo.getAttribute("position");
+      const paint = geo.getAttribute("color");
+      return Array.from({ length: at.count }, (_, i) => ({ x: at.getX(i), y: at.getY(i), z: at.getZ(i), solid: paint.getW(i) }));
+    };
+    // The bow wave's tail, where it runs out flat on the sea.
+    const wave = points(waveGeo());
+    const back = Math.min(...wave.map((p) => p.z));
+    for (const p of wave) if (p.z < back + 0.4) expect(p.solid, `wave at ${p.x}, ${p.z}`).toBeLessThan(0.03);
+    // The crown's wall beside and behind the jaws, no more than a line from the side.
+    const crown = points(crownGeo());
+    for (const p of crown) if (p.z < 0 && p.y > 0.03) expect(p.solid, `crown at ${p.x}, ${p.y}, ${p.z}`).toBeLessThan(0.03);
+    // And the foam it stands in has no hole in the middle.
+    expect(Math.min(...crown.map((p) => Math.hypot(p.x, p.z)))).toBeLessThan(0.05);
   });
 
   it("throws confetti up with whoever was in the jaws, and none when they shut on nobody", () => {

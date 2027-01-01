@@ -872,9 +872,10 @@ export const sfx = {
     tone("square", 2100, 420, 0.045, pan, 0.26 * near, 0, "pop");
     tone("square", 1250, 240, 0.06, pan, 0.22 * near, 0.022, "pop");
     hiss(0.05, 3600, pan, 0.5 * near, "pop");
-    tone("sine", 176, 36, 0.34, pan, 0.62 * near, 0.01, "pop");
-    hiss(0.75, 1150, pan, 0.42 * near, "sfx");
-    if (caught) tone("sine", 190, 520, 0.13, pan, 0.26 * near, 0.11, "pop");
+    // (The bow comes down and the water goes up a beat after the teeth: see CLAMP in bitelook.ts.)
+    tone("sine", 176, 36, 0.34, pan, 0.62 * near, 0.13, "pop");
+    hiss(0.75, 1150, pan, 0.42 * near, "sfx", 0.14);
+    if (caught) tone("sine", 190, 520, 0.13, pan, 0.26 * near, 0.16, "pop");
   },
   /** Off its deck: the catapult's steam and slam, and engines winding up (or, `heli`, blades coming up to speed). */
   catapult(pan: number, near: number, heli: boolean) {

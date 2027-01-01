@@ -8,7 +8,7 @@
  */
 import * as THREE from "three";
 import { BITE } from "./bite";
-import type { BiteLook } from "./bitelook";
+import { type BiteLook, CLAMP } from "./bitelook";
 import { SEA_Y } from "./terrain";
 
 /** Where the ship is drawn: its middle, and the way its bow points. */
@@ -92,8 +92,8 @@ class Sheet {
 
 /**
  * A crown of water, a meter across at the foot and about one tall: a wall of it with jets standing up out of its edge, each
- * with drops coming off the tip, in a skirt of foam. It's tallest ahead (+z) and low at the sides, so from the side you
- * still see what it stands up round.
+ * with drops coming off the tip, in a patch of foam. It's tallest ahead (+z) and gone at the sides and behind, so from the
+ * side you still see what it stands up round.
  */
 export function crownGeo(): THREE.BufferGeometry {
   const s = new Sheet();
@@ -113,7 +113,7 @@ export function crownGeo(): THREE.BufferGeometry {
       const jet = (edge(a) - 0.3) / 0.8;
       const y = edge(a) * front(a) * (1.6 * v - 0.6 * v * v);
       const rad = lean(y) + 0.05 * jet * (1 - v);
-      const p = s.point(Math.sin(a) * rad, y, Math.cos(a) * rad, 0.1 + 0.75 * v + 0.45 * jet, 0.74 + 0.24 * v);
+      const p = s.point(Math.sin(a) * rad, y, Math.cos(a) * rad, 0.1 + 0.75 * v + 0.45 * jet, (0.74 + 0.24 * v) * ease(Math.cos(a) / 0.4));
       if (first < 0) first = p;
     }
   }
@@ -129,7 +129,7 @@ export function crownGeo(): THREE.BufferGeometry {
   }
   // The foam it stands in: solid at the foot, ragged and gone at the edge.
   const RIM = 41;
-  const foot: Array<readonly [number, number]> = [[0.25, 0.5], [0.95, 0.95], [1.45, 0.8], [1.95, 0]];
+  const foot: Array<readonly [number, number]> = [[0, 0.8], [0.95, 0.95], [1.45, 0.7], [1.95, 0]];
   first = -1;
   foot.forEach(([rad, solid], r) => {
     for (let i = 0; i < RIM; i++) {
@@ -157,7 +157,8 @@ export function waveGeo(): THREE.BufferGeometry {
         const top = 1.75 * Math.sin(Math.PI * Math.min(1, 0.04 + u * 0.98)) ** 0.9 * (1 - 0.4 * u);
         const rag = 1 + v * v * 0.4 * (hash(i * 3 + (side > 0 ? 7 : 0)) - 0.5);
         const out = 0.1 + 1.55 * u ** 0.75 + (0.35 + 1.5 * u) * v ** 1.8 * 1.25;
-        const p = s.point(side * out, top * rag * (1.55 * v - 0.55 * v * v), 0.7 - 5.6 * u - 0.5 * v, 0.1 + 1.1 * v, (0.7 + 0.28 * v) * (1 - 0.75 * u ** 3));
+        // (Gone by the time it's run down to nothing, or its tail is a hard corner lying on the sea.)
+        const p = s.point(side * out, top * rag * (1.55 * v - 0.55 * v * v), 0.7 - 5.6 * u - 0.5 * v, 0.1 + 1.1 * v, (0.7 + 0.28 * v) * (1 - ease((u - 0.3) / 0.62)));
         if (first < 0) first = p;
       }
     }
@@ -202,6 +203,8 @@ export class BiteSplash {
   private batch: THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
   private bits: Bit[] = [];
   private paper: THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+  /** What jaws that have just shut are about to throw up, and in how long (s). */
+  private due: Array<{ t: number; x: number; z: number; h: number; amount: number; caught: number }> = [];
   private dummy = new THREE.Object3D();
   private color = new THREE.Color();
   private dir = new THREE.Vector3();
@@ -295,17 +298,23 @@ export class BiteSplash {
   }
 
   /**
-   * SNAP, with its jaws at (x, z): the crown stands up round them, and drops fly out of it, most of them the way the ship was
-   * going. `caught`: how many were in there, each worth a burst of confetti.
+   * SNAP, with its jaws at (x, z) and `caught` in them. What it throws up is held back till you've seen them shut (CLAMP), and
+   * then goes up where they shut.
    */
   snap(at: At, x: number, z: number, amount: number, caught: number): void {
+    this.due.push({ t: CLAMP, x, z, h: at.h, amount, caught });
+  }
+
+  /**
+   * The bow slams down on (x, z): the crown stands up round it, and drops fly out of it, most of them the way the ship was
+   * going, with a burst of confetti for each of the `caught`.
+   */
+  private burst({ x, z, h, amount, caught }: At & { amount: number; caught: number }): void {
     const size = 0.62 + 0.38 * amount;
-    const s = Math.sin(at.h);
-    const c = Math.cos(at.h);
-    this.stand(x, z, at.h, 2.5 * size, 4.6 * size, 0.9);
+    this.stand(x, z, h, 2.5 * size, 4.6 * size, 0.9);
     // (And a taller one where the snout comes down, just ahead of them.)
-    this.stand(x + s * 1.7, z + c * 1.7, at.h, 1.2 * size, 6.2 * size, 0.75);
-    const jaws = { x, z, h: at.h };
+    this.stand(x + Math.sin(h) * 1.7, z + Math.cos(h) * 1.7, h, 1.2 * size, 6.2 * size, 0.75);
+    const jaws = { x, z, h };
     for (let n = Math.round(120 * amount); n > 0; n--) {
       const a = (rand() + rand() - 1) * 2.4;
       const out = 3.5 + rand() * 7;
@@ -339,6 +348,8 @@ export class BiteSplash {
 
   /** Once a frame, after every bite has had its own. `lens`: your eye, which nothing flies at full size into. */
   update(dt: number, lens?: THREE.Vector3): void {
+    for (const d of this.due) if ((d.t -= dt) <= 1e-6) this.burst(d);
+    this.due = this.due.filter((d) => d.t > 1e-6);
     for (const c of this.crowns) {
       c.t += dt;
       const u = c.t / c.life;
@@ -417,7 +428,7 @@ export class BiteSplash {
 
   /** Put it all away (a new match). */
   clear(): void {
-    this.drops.length = this.bits.length = 0;
+    this.drops.length = this.bits.length = this.due.length = 0;
     for (const c of this.crowns) c.life = 0;
     this.update(0);
   }

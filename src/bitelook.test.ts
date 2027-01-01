@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BITE } from "./bite";
-import { BiteCam, type BiteLook, bitePose, biteRing, shutJaws, startBite, stepBite, viewSide } from "./bitelook";
+import { BiteCam, type BiteLook, CLAMP, bitePose, biteRing, inJaws, shutJaws, startBite, stepBite, tossed, viewSide } from "./bitelook";
 import type { DeckEye } from "./deckcam";
 
 const DT = 1 / 60;
@@ -29,10 +29,13 @@ describe("how a bite looks", () => {
     expect(at(BITE.gape - 0.05).along).toBeLessThan(-0.3);
   });
 
-  it("snaps: shut within a tenth of a second, the bow slammed down, and level again in under a second", () => {
-    expect(at(snap + 0.1).open).toBeLessThan(0.15);
-    expect(Math.min(...all.filter((p) => p.t > snap && p.t < snap + 0.35).map((p) => p.pitch))).toBeLessThan(-0.06);
-    const end = at(snap + 0.95);
+  it("snaps, and is seen to have: shut within a tenth of a second and held so a beat, the bow still up, before it slams down", () => {
+    // (You see teeth on teeth for three frames or more, with nothing else going on yet.)
+    const held = all.filter((p) => p.t > snap && p.t < snap + CLAMP && p.open < 0.02 && p.pitch > 0.1);
+    expect(held.length).toBeGreaterThanOrEqual(3);
+    expect(Math.min(...all.filter((p) => p.t > snap + CLAMP && p.t < snap + CLAMP + 0.35).map((p) => p.pitch))).toBeLessThan(-0.06);
+    // And level again in about a second.
+    const end = at(snap + 1.1);
     for (const v of [end.open, end.pitch, end.lift, end.along]) expect(Math.abs(v)).toBeLessThan(0.02);
     expect(all[all.length - 1]).toMatchObject({ on: false, open: 0, pitch: 0, lift: 0, along: 0 });
   });
@@ -53,6 +56,43 @@ describe("how a bite looks", () => {
     const lost = play(0);
     expect(lost[Math.round((BITE.gape + BITE.surge / BITE.pace + 0.6) / DT)].open).toBeLessThan(0.1);
     expect(lost[lost.length - 1].on).toBe(false);
+  });
+});
+
+describe("whoever's in the jaws as they shut", () => {
+  it("is who was knocked out right there, just then, and nobody else", () => {
+    const b = startBite();
+    b.spot = { x: 10, z: 4 };
+    expect(inJaws(b, 10, 4)).toBe(false);
+    shutJaws(b, true);
+    expect(inJaws(b, 10, 4)).toBe(true);
+    expect(inJaws(b, 10 + BITE.width, 4)).toBe(true);
+    // (Its jets got somebody else, across the channel.)
+    expect(inJaws(b, 30, 4)).toBe(false);
+    for (let t = 0; t < 0.2; t += DT) stepBite(b, DT);
+    expect(inJaws(b, 10, 4)).toBe(false);
+    expect(inJaws(undefined, 10, 4)).toBe(false);
+  });
+
+  it("is gulped down, out of sight while you see the jaws shut, then thrown up high to come down where it lies", () => {
+    const [from, jaws, to] = [{ x: 12, y: 0.4, z: 5 }, { x: 10, y: 2.6, z: 4 }, { x: 12, y: 0.4, z: 5 }];
+    const all = [];
+    for (let t = 0; t < 3; t += DT) all.push({ t, ...tossed(t, from, jaws, to) });
+    expect(all[0]).toMatchObject({ ...from, size: 1 });
+    for (const p of all) if (p.t > 0.07 && p.t < CLAMP - DT) expect(p.size, `at ${p.t}`).toBe(0);
+    // Out of the mouth it comes, full size in a few frames, and up over the ship.
+    const out = all.find((p) => p.t >= CLAMP + 0.1)!;
+    expect(out.size).toBe(1);
+    expect(Math.max(...all.map((p) => p.y))).toBeGreaterThan(6);
+    // Down again in a good second, right where it lies, and there it stays.
+    const down = all.find((p) => p.down)!;
+    expect(down.t).toBeGreaterThan(1);
+    expect(down.t).toBeLessThan(1.8);
+    for (const p of all) if (p.t >= down.t) expect(p).toMatchObject({ ...to, size: 1, down: true });
+    // No jump from one frame to the next but out of sight. (A gulp is quick: the whole way in under four frames.)
+    for (let i = 1; i < all.length; i++) {
+      if (all[i].size && all[i - 1].size) expect(Math.hypot(all[i].x - all[i - 1].x, all[i].y - all[i - 1].y, all[i].z - all[i - 1].z), `at ${all[i].t}`).toBeLessThan(all[i].t < CLAMP ? 1.4 : 0.5);
+    }
   });
 });
 

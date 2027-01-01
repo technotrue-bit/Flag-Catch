@@ -32,8 +32,13 @@ export interface BitePose {
 
 /** A phone that never hears the jaws shut has them shut this long after they opened. */
 const LOST = BITE.gape + BITE.surge / BITE.pace + 0.25;
-/** How long the ship takes to settle once they have. */
-const SETTLE = 0.95;
+/**
+ * How long the jaws are seen shut before anything else happens (s): teeth on teeth, the bow still up. Only then does it slam
+ * down, and the water and whoever was in them go up. (All at once, it's a muddle and nobody sees the bite.)
+ */
+export const CLAMP = 0.15;
+/** How long the ship takes to settle once they have shut. */
+const SETTLE = 0.95 + CLAMP;
 
 export const startBite = (to = -1): BiteLook => ({ to, t: 0, shut: -1 });
 
@@ -63,15 +68,47 @@ export function bitePose(b: BiteLook): BitePose {
   if (b.shut < 0) return { open, pitch, lift, along };
   const s = b.shut;
   if (s >= SETTLE) return { open: 0, pitch: 0, lift: 0, along: 0 };
-  // Shut in a blink, and everything it had up comes down: the bow slams in, and bobs up again.
-  const bob = Math.exp(-5 * s) * Math.sin(11 * s);
-  const calm = 1 - ease((s - 0.6) / (SETTLE - 0.62));
+  // Shut in a blink, with a jerk of the head, and held so. Then everything it had up comes down: the bow slams in, and bobs
+  // up again.
+  const d = Math.max(0, s - CLAMP);
+  const bob = Math.exp(-5 * d) * Math.sin(11 * d);
+  const down = 1 - ease(d / 0.13);
+  const calm = 1 - ease((s - 0.72) / (SETTLE - 0.74));
   return {
-    open: Math.max(0, open * (1 - ease(s / 0.075)) + 0.1 * Math.sin(Math.PI * clamp((s - 0.08) / 0.16, 0, 1))),
-    pitch: (pitch * (1 - ease(s / 0.13)) - 0.25 * bob) * calm,
-    lift: (lift * (1 - ease(s / 0.13)) - 0.55 * bob) * calm,
-    along: along * (1 - ease(s / 0.4)),
+    open: Math.max(0, open * (1 - ease(s / 0.07)) + 0.1 * Math.sin(Math.PI * clamp((d - 0.05) / 0.16, 0, 1))),
+    pitch: (pitch * down + 0.05 * Math.sin(Math.PI * clamp(s / CLAMP, 0, 1)) - 0.25 * bob) * calm,
+    lift: (lift * down - 0.55 * bob) * calm,
+    along: along * (1 - ease(d / 0.4)),
   };
+}
+
+/** Whether what just happened at (x, z) is the doing of these jaws: they've only now shut, right there. */
+export const inJaws = (b: BiteLook | undefined, x: number, z: number): boolean => !!b?.spot && b.shut >= 0 && b.shut < 0.05 && Math.hypot(x - b.spot.x, z - b.spot.z) < BITE.width + 2;
+
+interface Spot {
+  x: number;
+  y: number;
+  z: number;
+}
+
+/** How fast somebody goes up out of the jaws (m/s), and is pulled down again (m/s²). */
+const TOSS = { up: 16, down: 26 } as const;
+
+/**
+ * Where somebody knocked out in the jaws is drawn, `t` seconds after they shut, and how big (0 to 1): gulped down from where
+ * they were (`from`) into the mouth (`jaws`), out of sight while you see it shut, then thrown up high as the bow slams, to
+ * come down at `to`.
+ */
+export function tossed(t: number, from: Spot, jaws: Spot, to: Spot): Spot & { size: number; down: boolean } {
+  if (t < CLAMP) {
+    const in_ = ease(t / 0.06);
+    return { x: from.x + (jaws.x - from.x) * in_, y: from.y + (jaws.y - from.y) * in_, z: from.z + (jaws.z - from.z) * in_, size: t < 0.06 ? 1 - in_ : 0, down: false };
+  }
+  const s = t - CLAMP;
+  const far = (TOSS.up + Math.sqrt(Math.max(0, TOSS.up ** 2 + 2 * TOSS.down * (jaws.y - to.y)))) / TOSS.down;
+  if (s >= far) return { x: to.x, y: to.y, z: to.z, size: 1, down: true };
+  const k = s / far;
+  return { x: jaws.x + (to.x - jaws.x) * k, y: jaws.y + TOSS.up * s - (TOSS.down / 2) * s * s, z: jaws.z + (to.z - jaws.z) * k, size: Math.min(1, 0.25 + s / 0.08), down: false };
 }
 
 /**
@@ -100,7 +137,7 @@ export function biteRing(b: BiteLook, ship: { x: number; z: number; h: number },
  */
 export const BITE_VIEW = { near: 11, far: 22, up: 3.9, round: 1.32, narrow: 0.92, look: 2, aside: 0.2 } as const;
 /** Seconds to get there, to stay once the jaws are shut (longer with somebody flying out of them), and to get back. */
-const VIEW_TIME = { there: 0.42, stay: 0.62, missed: 0.28, back: 0.6 } as const;
+const VIEW_TIME = { there: 0.42, stay: 0.62 + CLAMP, missed: 0.28, back: 0.6 } as const;
 
 /**
  * The side of the ship to see its bite from, 1 its left and -1 its right: the one that turns the view the least (a ship

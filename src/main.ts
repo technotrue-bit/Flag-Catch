@@ -12,7 +12,7 @@ import { DeckAim, FLEET, HELI, JETS, gunRange, gunSpot, isCarrier, jetsLeft, she
 import { CRAFT_NEAR, DeckCam, type DeckEye, SHIP_VIEW, WATCH } from "./deckcam";
 import { BITE, bitePrey, jawsAt } from "./bite";
 import { BiteButton, OwnBite } from "./bitebutton";
-import { BiteCam, type BiteLook, type BitePose, bitePose, biteRing, shutJaws, startBite, stepBite, viewSide } from "./bitelook";
+import { BiteCam, type BiteLook, type BitePose, CLAMP, bitePose, biteRing, inJaws, shutJaws, startBite, stepBite, tossed, viewSide } from "./bitelook";
 import { BiteSplash } from "./bitesplash";
 import { openJaws } from "./jawshape";
 import { CLUSTER_REACH, RIG } from "./bigrig";
@@ -410,6 +410,8 @@ function makeWorld(): World {
 }
 const fx = new Fx(scene);
 const biteSplash = new BiteSplash(scene);
+/** What waits till you've seen a ship's jaws shut, and its bow slams down (see CLAMP in bitelook.ts). */
+let afterClamp: Array<{ t: number; run: () => void }> = [];
 /** The Night Bat's nukes going off, and the warning of where one will land (see nuke.ts). */
 const nukes = new Nukes(scene, noiseTexture(), tune.nukeRadius);
 /** The little mushroom clouds of a Stealth Eagle's bombing run. */
@@ -618,7 +620,7 @@ interface PlayerView {
   deckYaw?: number;
   deckTilt?: number;
   /** A knocked-out animal's tumble off the field before it bursts. */
-  tumble?: { t: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; spin: number; bounced: boolean; lies?: boolean };
+  tumble?: { t: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; spin: number; bounced: boolean; toss?: Record<"from" | "jaws" | "to", { x: number; y: number; z: number }> };
   /** Little stars that circle the head of a stunned animal. */
   stars?: THREE.Group;
   /** How high over it they circle. */
@@ -1386,6 +1388,7 @@ function rebuildViews(): void {
   }
   dropped.push(...clearHangar());
   biteSplash.clear();
+  afterClamp = [];
   const mineId = myId();
   views = match.players.map((p) => makeView(modelOf(p), visTeam(p.team), p.id === mineId));
   for (const t of tags.values()) {
@@ -1739,7 +1742,7 @@ function updateNemesisBadges(cx: number, cz: number, t: number): void {
     const p = match.players[activeNemesisIds[i]];
     if (!p || p.id === mineId || (p.out > 0 && !p.downed)) continue;
     const v = views[p.id];
-    if (!v || !v.shown || veiledFromYou(p)) continue;
+    if (!v || !v.shown || v.tumble || veiledFromYou(p)) continue;
     const at = drawn(p);
     const dx = at.x - cx;
     const dz = at.z - cz;
@@ -1854,7 +1857,7 @@ function updateOverheadTags(cx: number, cz: number): void {
   for (const p of match.players) {
     if (p.id === mineId || tags.has(p.id)) continue;
     const v = views[p.id];
-    if (!v || !v.shown || veiledFromYou(p)) continue;
+    if (!v || !v.shown || v.tumble || veiledFromYou(p)) continue;
     if (p.out > 0 && !p.downed) continue;
     const at = drawn(p);
     const dx = at.x - cx;
@@ -2667,7 +2670,8 @@ function hitLanded(e: { x: number; y: number; z: number; player: number; by: num
   if (!near && e.by !== mineId && e.player !== mineId) return;
   const v = views[e.player];
   if (v) v.freeze = HIT_FREEZE * (big ? 1.5 : 1);
-  impact(e.x, e.y + 0.9, e.z, big);
+  // (Nothing flashes in front of a shark's jaws as they shut.)
+  if (!bitten(e)) impact(e.x, e.y + 0.9, e.z, big);
   const calm = settings.calm ? 0.5 : 1;
   if (e.by === mineId && e.player !== mineId) {
     sfx.confirm(pan, big);
@@ -2679,6 +2683,16 @@ function hitLanded(e: { x: number; y: number; z: number; player: number; by: num
     const by = e.by >= 0 ? match.players[e.by] : undefined;
     if (by) kick.push(e.x - by.x, 0.35, e.z - by.z, (big ? 3 : 2.2) * calm * settings.shake);
   }
+}
+
+/** Whether it was in a Shark Carrier's jaws, which have only just shut (see bitelook.ts): you see that first, and nothing in front of it. */
+const bitten = (e: { x: number; z: number; by: number }): boolean => e.by >= 0 && inJaws(views[e.by]?.bite, e.x, e.z);
+
+function stepClamp(dt: number): void {
+  if (!afterClamp.length) return;
+  const due = afterClamp.filter((a) => (a.t -= dt) <= 0);
+  afterClamp = afterClamp.filter((a) => a.t > 0);
+  for (const a of due) a.run();
 }
 
 /** The impact frame: a white star that flashes for a few frames where a hit lands. */
@@ -2760,14 +2774,18 @@ function startTumble(e: { x: number; y: number; z: number; player: number; by: n
   const l = Math.hypot(dx, dz) || 1;
   dx /= l;
   dz /= l;
-  // Out of the Shark Carrier's jaws they go up with the water.
-  const jaws = by ? views[by.id]?.bite : undefined;
-  const up = !!jaws && jaws.shut >= 0 && jaws.shut < 0.15;
-  // (In Conquest a ride lies where it was knocked out, for a medic to get to: out of the jaws it goes up, and comes down there.)
-  const lies = p.downed;
-  if (lies && !up) return;
-  const out = lies ? 0 : up ? 3.5 : 6;
-  v.tumble = { t: 0, x: e.x, y: e.y, z: e.z, vx: dx * out, vy: up ? 16 : 8, vz: dz * out, spin: (Math.random() < 0.5 ? -1 : 1) * (9 + Math.random() * 4), bounced: false, lies };
+  const spin = (Math.random() < 0.5 ? -1 : 1) * (9 + Math.random() * 4);
+  const spot = bitten(e) ? views[e.by].bite?.spot : undefined;
+  if (spot) {
+    // Gulped down, and out of the jaws again with the water. In Conquest a ride lies where it was knocked out, for a medic
+    // to get to, so that's where it comes down.
+    const out = p.downed ? 0 : 4.5;
+    const toss = { from: { x: e.x, y: e.y, z: e.z }, jaws: { x: spot.x, y: SEA_Y + 2.6, z: spot.z }, to: { x: e.x + dx * out, y: p.downed ? e.y : SEA_Y, z: e.z + dz * out } };
+    v.tumble = { t: 0, x: e.x, y: e.y, z: e.z, vx: 0, vy: 0, vz: 0, spin, bounced: false, toss };
+    return;
+  }
+  if (p.downed) return;
+  v.tumble = { t: 0, x: e.x, y: e.y, z: e.z, vx: dx * 6, vy: 8, vz: dz * 6, spin, bounced: false };
 }
 
 function stepTumble(v: PlayerView, dt: number): void {
@@ -2775,6 +2793,24 @@ function stepTumble(v: PlayerView, dt: number): void {
   if (!k) return;
   const r = v.rig;
   k.t += dt;
+  if (k.toss) {
+    const at = tossed(k.t, k.toss.from, k.toss.jaws, k.toss.to);
+    if (at.down) {
+      fx.burst(at.x, at.y + 0.2, at.z, surfaceHeight(at.x, at.z) <= SEA_Y ? WAKE : DUST, 12, 4, 7, 0.24);
+      v.tumble = undefined;
+      r.root.visible = false;
+      return;
+    }
+    r.root.position.set(at.x, at.y, at.z);
+    r.body.position.y = 0.4;
+    if (k.t > CLAMP) {
+      r.body.rotation.x += k.spin * dt;
+      r.body.rotation.z += k.spin * 0.6 * dt;
+    }
+    r.body.scale.setScalar(Math.max(1e-3, at.size));
+    r.root.visible = at.size > 0;
+    return;
+  }
   k.vy -= 26 * dt;
   k.x += k.vx * dt;
   k.y += k.vy * dt;
@@ -2782,11 +2818,6 @@ function stepTumble(v: PlayerView, dt: number): void {
   const ground = surfaceHeight(k.x, k.z);
   if (k.y < ground) {
     k.y = ground;
-    if (k.lies) {
-      fx.burst(k.x, ground + 0.2, k.z, ground <= SEA_Y ? WAKE : DUST, 12, 4, 7, 0.24);
-      v.tumble = undefined;
-      return;
-    }
     if (!k.bounced) {
       k.bounced = true;
       k.vy = Math.abs(k.vy) * 0.4;
@@ -2804,7 +2835,7 @@ function stepTumble(v: PlayerView, dt: number): void {
   r.body.rotation.x += k.spin * dt;
   r.body.rotation.z += k.spin * 0.6 * dt;
   r.body.scale.setScalar(1);
-  if (k.t > 0.9 && !k.lies) {
+  if (k.t > 0.9) {
     fx.burst(k.x, k.y + 0.6, k.z, ["#ffffff", "#ffd166", "#ff6b5b"], 18, 6, 9, 0.24);
     v.tumble = undefined;
     r.root.visible = false;
@@ -2812,19 +2843,25 @@ function stepTumble(v: PlayerView, dt: number): void {
 }
 
 /** Your knockout, made to land: a beat of freeze then slow motion, a shockwave, a punch of sound and attacker-only KNOCKOUT popup. */
-function knockoutPunch(e: { x: number; y: number; z: number; player: number }, pan: number): void {
+function knockoutPunch(e: { x: number; y: number; z: number; player: number; by: number }, pan: number): void {
   const calm = settings.calm;
   const victim = match.players[e.player];
-  shake = Math.max(shake, calm ? 0.2 : 0.45);
+  const inMouth = bitten(e);
+  if (!inMouth) shake = Math.max(shake, calm ? 0.2 : 0.45);
   hitStop = Math.max(hitStop, 0.1);
   if (!calm) slowMo = 0.32;
   fovKick = Math.max(fovKick, 4);
   sfx.ko(pan, 1);
-  flash(e.x, e.y - 0.4, e.z, "blast");
-  fx.burst(e.x, e.y + 0.4, e.z, ["#ffd166", "#ffffff", "#ff9f1c", TEAMS[visTeam(victim.team)].color], calm ? 24 : 48, 13, 14, 0.3);
-  if (views[e.player]) views[e.player].squash = 0.4;
   lastKoByMePos = { x: e.x, y: e.y, z: e.z };
-  floatAt(e.x, e.y + 1.9, e.z, "KNOCKOUT", "#ffd166", "ko");
+  const popUp = () => floatAt(e.x, e.y + 1.9, e.z, "KNOCKOUT", "#ffd166", "ko");
+  // (A bite has its own water and confetti, once you've seen the jaws shut: see bitesplash.ts.)
+  if (inMouth) afterClamp.push({ t: CLAMP, run: popUp });
+  else {
+    flash(e.x, e.y - 0.4, e.z, "blast");
+    fx.burst(e.x, e.y + 0.4, e.z, ["#ffd166", "#ffffff", "#ff9f1c", TEAMS[visTeam(victim.team)].color], calm ? 24 : 48, 13, 14, 0.3);
+    if (views[e.player]) views[e.player].squash = 0.4;
+    popUp();
+  }
   hud.flash("rgba(255,209,102,.6)", 0.55);
   cue("knockout");
   buzz([30, 30, 60]);
@@ -2976,13 +3013,13 @@ function handleEvents(silent = false): void {
         if (near > 0.01) sfx.chomp(pan, mine ? 1 : near, e.n > 0);
         if (silent || dist > 120) break;
         if (p) biteSplash.snap(drawn(p), e.x, e.z, fx.amount * Math.max(0.25, 1 - dist / 110), e.n);
-        impact(e.x, e.y + 1.2, e.z, true);
-        // You feel your own, and one that shuts right by you.
-        const close = Math.max(0, 1 - dist / 42);
-        shake = Math.max(shake, (settings.calm ? 0.5 : 1) * (mine ? (e.n ? 0.62 : 0.42) : 0.5 * close));
+        // You feel your own, and one that shuts right by you: the teeth first, then the bow coming down.
+        const jolt = (settings.calm ? 0.5 : 1) * (mine ? (e.n ? 0.62 : 0.42) : 0.5 * Math.max(0, 1 - dist / 42));
+        shake = Math.max(shake, jolt * 0.35);
+        afterClamp.push({ t: CLAMP, run: () => (shake = Math.max(shake, jolt)) });
         if (!mine) break;
         fovKick = Math.max(fovKick, 3);
-        buzz(e.n ? [30, 20, 70] : 35);
+        buzz(e.n ? [30, 110, 70] : 35);
         break;
       }
       case "craft": {
@@ -3809,7 +3846,7 @@ function handleEvents(silent = false): void {
           startTumble(e);
         }
         const p = match.players[e.player];
-        if (p) {
+        if (p && !bitten(e)) {
           const color = TEAMS[visTeam(p.team)].color;
           fx.knockout(e.x, e.y, e.z, color);
           fx.burst(e.x, e.y + 0.7, e.z, ["#ffd166", "#ffffff", color], 14, 9);
@@ -4745,7 +4782,7 @@ function syncViews(t: number, dt: number): void {
     const brokenDown = p.out > 0 && p.downed;
     const hiddenOut = p.out > 0 && !brokenDown;
     // Just knocked out: it tumbles away before it's gone.
-    if (!hiddenOut && !(brokenDown && v.tumble?.lies)) v.tumble = v.sink = undefined;
+    if (!hiddenOut && !(brokenDown && v.tumble?.toss)) v.tumble = v.sink = undefined;
     const tumbling = !!v.tumble || !!v.sink;
     const far = staged || (p.liftBy >= 0 && veiledFromYou(p)) || (veiled >= 1 && unseen && (dist > VEIL_SEEN || isPatrol(p))) || titleCast?.crowds(p.x, p.z) || (spot && p.id !== mineId && Math.hypot(p.x - spot.x, p.z - spot.z) < 13) || (!tumbling && (dist > DRAW_RANGE || hiddenOut || atLens || overHorizon(eyeY, dist, p.y + r.size.y + 0.5)));
     // A broken-down ride waiting for a medic is drawn in its kind's batch like
@@ -4758,7 +4795,8 @@ function syncViews(t: number, dt: number): void {
     if (far || token) v.bite = undefined;
     // The view goes down into the Night Bat's sights through its own cockpit: the plane steps aside for it.
     r.root.visible = !far && full && !(p.id === mineId && p.def.weapon === "belly" && scopeK > 0.45);
-    v.ring.visible = !far && !tumbling && !unseen && p.liftBy < 0;
+    // (Under a ship that rears up to bite, its ring would be a flat patch on the water by its jaws.)
+    v.ring.visible = !far && !tumbling && !unseen && p.liftBy < 0 && !(p.def.ship && v.bite);
     if (v.badge) v.badge.visible = p.medic && !unseen;
     if (v.veil && v.hat) v.hat.visible = veiled < 0.5;
     if (v.veil && tags.has(p.id)) tags.get(p.id)!.visible = !unseen;
@@ -8157,6 +8195,7 @@ function drawFrame(now: number): void {
   laserFrame(dt);
   nukeWarning(t);
   dustPuffs.update(dt);
+  stepClamp(dt);
   biteSplash.update(dt, camera.position);
   driveTrails.update(dt, settings.calm ? 0.5 : 1);
   wakes.update(dt);
