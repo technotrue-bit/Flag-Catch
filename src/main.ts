@@ -55,6 +55,7 @@ import { createControls, flyStick, heliStick, keyBinds, padBinds, reverseStick, 
 import { type Action, keyLabel, padLabel } from "./binds";
 import { frameGap, ActionBuffer, SpeculativeDedup, latencyProfile } from "./latency";
 import { GrenadeTrigger, type GrenadeShot } from "./grenadetrigger";
+import { buildMedicBadge } from "./helimodel";
 import { type AnimalRig, BIKE, buildAnimal, FACE_BLINK, FACE_HAPPY, keepAnimalLook, prepareAnimal, setCoat, setInkScale, TIRE_COLOR, TREAD_GAP } from "./critters";
 import { Exhaust } from "./exhaust";
 import { Crowd, TOKEN_RANGE } from "./crowd";
@@ -83,7 +84,6 @@ import {
   buildHealBeam,
   buildHealFlag,
   buildHealPickup,
-  buildMedicBadge,
   buildRespawnFlag,
   buildRocketTower,
   toon,

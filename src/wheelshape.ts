@@ -16,7 +16,7 @@ import { type P3, loft } from "./ride";
 export type Rung = readonly [across: number, out: number, open: number];
 
 /** Gathers corners and triangles, and turns every triangle to face the way its corners' normals do. */
-class Mesher {
+export class Mesher {
   private readonly pos: number[] = [];
   private readonly nor: number[] = [];
   private readonly open: number[] = [];
@@ -33,6 +33,8 @@ class Mesher {
     const at = (i: number, from: number[]) => new THREE.Vector3().fromArray(from, i * 3);
     const o = at(a, this.pos);
     const face = at(b, this.pos).sub(o).cross(at(c, this.pos).sub(o));
+    // One with two corners in the same place (at the tip of a nose) would only be a line.
+    if (face.lengthSq() < 1e-16) return;
     const out = at(a, this.nor).add(at(b, this.nor)).add(at(c, this.nor));
     if (face.dot(out) < 0) this.tris.push(a, c, b);
     else this.tris.push(a, b, c);
@@ -78,7 +80,7 @@ function facings(rungs: ReadonlyArray<readonly [number, number, ...unknown[]]>, 
 }
 
 /** Turn a cross-section round the axle. Along it, its surface is on the left: a tire's runs from its inner side to its outer. */
-function turn(m: Mesher, rungs: readonly Rung[], r: number, h: number, segments: number): void {
+export function turn(m: Mesher, rungs: readonly Rung[], r: number, h: number, segments: number): void {
   const way = facings(rungs, r, h);
   const rows = Array.from({ length: segments }, (_, k) => {
     const a = (k / segments) * Math.PI * 2;
