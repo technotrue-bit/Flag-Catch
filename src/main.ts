@@ -56,7 +56,7 @@ import { type Action, keyLabel, padLabel } from "./binds";
 import { frameGap, ActionBuffer, SpeculativeDedup, latencyProfile } from "./latency";
 import { GrenadeTrigger, type GrenadeShot } from "./grenadetrigger";
 import { buildMedicBadge } from "./helimodel";
-import { type AnimalRig, BIKE, buildAnimal, FACE_BLINK, FACE_HAPPY, keepAnimalLook, prepareAnimal, setCoat, setInkScale, TIRE_COLOR, TREAD_GAP } from "./critters";
+import { type AnimalRig, BIKE, buildAnimal, FACE_BLINK, FACE_HAPPY, keepAnimalLook, prepareAnimal, setCoat, setInkScale, TIRE_COLOR } from "./critters";
 import { Exhaust } from "./exhaust";
 import { Crowd, TOKEN_RANGE } from "./crowd";
 import { CapsuleShadows, FLAG_DARK, SHADOW_RUN, SHADOW_X, SHADOW_Z } from "./capsule";
@@ -5825,11 +5825,7 @@ function rollTracks(v: PlayerView, p: Match["players"][number], dt: number): voi
   const swing = Math.max(-4, Math.min(4, v.turn)) * TRACK_HALF;
   v.treadL = ((v.treadL ?? 0) + (p.speed - swing) * dt) % 1000;
   v.treadR = ((v.treadR ?? 0) + (p.speed + swing) * dt) % 1000;
-  for (const g of v.rig.treads ?? []) {
-    const travel = g.userData.side === 1 ? v.treadL : v.treadR;
-    // The top of the belt runs forward over the ride (the bottom lies still on the ground as it rolls over it).
-    if (!rollTrack(g, travel)) g.position.z = ((travel % TREAD_GAP) + TREAD_GAP) % TREAD_GAP;
-  }
+  for (const g of v.rig.treads ?? []) rollTrack(g, g.userData.side === 1 ? v.treadL : v.treadR);
 }
 
 const LEVEL: Readonly<Footing> = { pitch: 0, roll: 0, lift: 0 };
