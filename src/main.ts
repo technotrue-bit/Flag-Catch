@@ -140,6 +140,7 @@ import {
   wallSpot,
 } from "./sim";
 import { base64ToBytes, bytesToBase64, decodeCheckpoint, encodeCheckpoint } from "./codec";
+import { type Build, HEAVY, KART, type Motion, Suspension, buildOf, homeOf, plant } from "./suspension";
 import { CHASE_FAST, CHASE_FOV, CHASE_REST, CHASE_SWING, CHASE_TURN, HIT_FREEZE, HIT_STOP, HIT_STOP_BIG, Kick, LEAN_MAX, SURGE, type ShakeOffset, type Spring, TRAUMA_DECAY, chaseRun, chaseTurn, groundRush, shakeAt, springTo, surgeStep, wheelDust } from "./feel";
 import * as progressStore from "./progress";
 import { type ChallengeMode, type Daily, dailyFor, goalProgress, goalText } from "./daily";
@@ -522,6 +523,9 @@ interface PlayerView {
   fallVy: number;
   lastSpeed: number;
   lean: number;
+  /** A ride on wheels or tracks: its body on its springs (see suspension.ts), and what those are like. */
+  ride?: Suspension;
+  build: Readonly<Build>;
   /** How a ride on wheels or tracks lies on the ground under it, and how far up its ring floats (see footing.ts). */
   lie?: Footing;
   ringUp?: number;
@@ -1280,6 +1284,7 @@ function swapPlayerView(id: number): void {
     // It starts out from rest where it is now, rather than from where it was put away.
     next.bank = next.lean = next.squash = next.spin = next.boostK = 0;
     next.bankV = next.leanV = next.squashV = 0;
+    next.ride?.reset();
     next.stunt = next.tumble = next.sink = next.truck = next.tip = undefined;
     next.lastSpeed = p.speed;
     next.rig.root.userData.lastHeading = p.heading;
@@ -1549,6 +1554,11 @@ function warmShaders(): void {
   scene.remove(warmers);
 }
 
+/** Rides whose bodies move on springs over their wheels (see suspension.ts). A motorcycle and a snowmobile lean their own way. */
+const sprung = (r: AnimalRig): boolean => r.wheels.length > 0 && !r.moto && !r.sled && r.style !== "fly";
+/** The bulldozer is one solid lump, tracks and all: it only rocks. */
+const DOZER: Readonly<Build> = { ...HEAVY, lean: 0.3 };
+const buildFor = (r: AnimalRig): Readonly<Build> => (sprung(r) ? buildOf(r.wheels, r.blade ? DOZER : r.treads || r.semi ? HEAVY : KART) : KART);
 /** How high over its feet a medic's red cross floats. */
 const BADGE_UP = 2.95;
 function makeView(animal: string, team: number, me: boolean): PlayerView {
@@ -1568,7 +1578,7 @@ function makeView(animal: string, team: number, me: boolean): PlayerView {
   // The bomber's paint is so dark that the usual warmth turned it from gunmetal to gold, so it gets a fifth of it (as
   // do the Stealth Eagle's charcoal, the Shark Carrier's gray, the Big Rig Duck's armor and the Dash Panther's motorcycle).
   const mats = ownShade(rig.root, shade, me ? (animal === "bat" || animal === "eagle" || animal === "bird" || animal === "panther" || animal === "penguin" || FLEET_MODELS.has(animal) ? BOMBER_GLOW : ME_GLOW) : undefined);
-  const view: PlayerView = { rig, ring, animal, bank: 0, spin: 0, badge, squash: 0, cheer: 0, grounded: true, fallVy: 0, lastSpeed: 0, lean: 0, turn: 0, accel: 0, treads: new Float32Array((rig.wheels.length || (animal === "sharkheli" || (ANIMALS[animal] && isHeli(ANIMALS[animal])) ? 1 : 0)) * 3).fill(NaN), coat: rig.wheels.length ? new TireCoat([...rig.wheels, ...(rig.axles ?? [])], TIRE_COLOR) : null, casters, casting: false, key: `${animal}:${team}`, shown: true, shade, mats: [...mats] };
+  const view: PlayerView = { rig, ring, animal, bank: 0, spin: 0, badge, squash: 0, cheer: 0, grounded: true, fallVy: 0, lastSpeed: 0, lean: 0, turn: 0, accel: 0, treads: new Float32Array((rig.wheels.length || (animal === "sharkheli" || (ANIMALS[animal] && isHeli(ANIMALS[animal])) ? 1 : 0)) * 3).fill(NaN), coat: rig.wheels.length ? new TireCoat([...rig.wheels, ...(rig.axles ?? [])], TIRE_COLOR) : null, casters, casting: false, key: `${animal}:${team}`, shown: true, shade, mats: [...mats], ride: sprung(rig) ? new Suspension() : undefined, build: buildFor(rig) };
   if (me) {
     const halo = new THREE.Mesh(haloGeo, haloMat);
     ring.add(halo);
@@ -4608,6 +4618,10 @@ function syncViews(t: number, dt: number): void {
     }
     if (brokenDown) {
       // Broken-down Conquest ride tilted on the field smoking while waiting for a medic.
+      if (v.ride?.pitch.x) {
+        v.ride.reset();
+        holdWheels(v, 0);
+      }
       r.body.position.set(0, -0.15, 0);
       r.body.rotation.set(0.18, 0, 0.48 + Math.sin(t * 22 + p.id) * 0.03);
       r.body.scale.set(1, 0.92, 1);
@@ -5439,8 +5453,9 @@ function wheelSpray(v: PlayerView, p: Match["players"][number], at: { x: number;
   const haze = dusty * fx.amount * Math.max(0, 1 - dist / 45) * Math.max(0, 1 - dustPuffs.load);
   for (let i = 0; i < r.wheels.length; i++) {
     const w = r.wheels[i];
-    const lx = w.position.x;
-    const lz = w.position.z;
+    const stood = homeOf(w);
+    const lx = stood.x;
+    const lz = stood.z;
     const rad = (w.userData.radius as number | undefined) ?? 0.3;
     const wx = at.x + lx * cosH + lz * sinH;
     const wz = at.z - lx * sinH + lz * cosH;
@@ -5830,6 +5845,24 @@ function rollTracks(v: PlayerView, p: Match["players"][number], dt: number): voi
     // The top of the belt runs forward over the ride (the bottom lies still on the ground as it rolls over it).
     if (!rollTrack(g, travel)) g.position.z = ((travel % TREAD_GAP) + TREAD_GAP) % TREAD_GAP;
   }
+}
+
+const motion: Motion = { speed: 0, turn: 0, y: 0, vy: 0, slope: 0, ground: true, turbo: false, limp: false };
+/** Its wheels, axles or tracks stay on the ground under a body that's leaning, `up` off them. Only worth it up close. */
+function holdWheels(v: PlayerView, up: number): void {
+  const { rig: r, ride } = v;
+  if (!ride || r.blade || !r.root.visible) return;
+  const pitch = ride.pitch.x;
+  const roll = ride.roll.x;
+  if (r.axles) {
+    // (The trailer's is out behind the hitch.)
+    for (const a of r.axles) plant(a, pitch, roll, a.parent === r.body ? up : up - a.parent!.position.z * Math.tan(pitch), 0);
+  } else if (r.treads) {
+    for (const g of r.treads) {
+      plant(g, pitch, roll, up, 0);
+      g.rotation.x = -pitch;
+    }
+  } else for (const w of r.wheels) plant(w, pitch, roll, up, homeOf(w).z > 0 ? ride.steer : 0);
 }
 
 const LEVEL: Readonly<Footing> = { pitch: 0, roll: 0, lift: 0 };
@@ -6488,6 +6521,18 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   v.squash = Math.max(-0.5, spr.x);
   v.squashV = spr.v;
   v.cheer = Math.max(0, v.cheer - dt);
+  const ride = v.ride;
+  if (ride) {
+    motion.speed = p.speed;
+    motion.turn = turn;
+    motion.y = r.root.position.y;
+    motion.vy = p.vy;
+    motion.slope = v.lie?.pitch ?? 0;
+    motion.ground = p.onSurface;
+    motion.turbo = p.turboT > 0;
+    motion.limp = p.stun > 0 || p.out > 0 || !!v.tip || partying(v);
+    ride.step(motion, v.build, dt, settings.reduceMotion);
+  }
   const stretch = p.onSurface ? 0 : Math.max(-0.08, Math.min(0.12, p.vy * 0.012));
   const breathe = Math.sin(t * 2.4 + id) * 0.025 * still;
   const sy = 1 - 0.24 * v.squash + stretch + breathe;
@@ -6513,7 +6558,7 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
     // The sniper barrel tilts up and down as it's aimed.
     v.gunPitch = (v.gunPitch ?? 0) + (p.aimPitch - (v.gunPitch ?? 0)) * Math.min(1, dt * 14);
     // (From level, however the tank lies, but not down through its own nose.)
-    r.gun.rotation.x = Math.min(tune.sniperPitchDown, -v.gunPitch - (v.lie?.pitch ?? 0));
+    r.gun.rotation.x = Math.min(tune.sniperPitchDown, -v.gunPitch - (v.lie?.pitch ?? 0) - (ride?.pitch.x ?? 0));
   }
   if (r.closeGun && p.def.closeGun) {
     // The close-in gun swings onto the rival it's on and kicks back with each round. Another phone isn't told where
@@ -6539,7 +6584,7 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
     if (v.lie) {
       // That's from level: turn it back by however the tank lies.
       const [flat, yaw0] = [Math.cos(v.closePitch), v.closeYaw];
-      bellyWay.set(Math.sin(yaw0) * flat, Math.sin(v.closePitch), Math.cos(yaw0) * flat).applyQuaternion(bellyTurn.setFromEuler(hangLean.set(v.lie.pitch, 0, v.lie.roll)).invert());
+      bellyWay.set(Math.sin(yaw0) * flat, Math.sin(v.closePitch), Math.cos(yaw0) * flat).applyQuaternion(bellyTurn.setFromEuler(hangLean.set(v.lie.pitch + (ride?.pitch.x ?? 0), 0, v.lie.roll + (ride?.roll.x ?? 0))).invert());
       r.closeGun.rotation.set(-Math.asin(bellyWay.y), Math.atan2(bellyWay.x, bellyWay.z), 0);
     }
     const base = (r.closeGun.userData.base ??= r.closeGun.position.clone()) as THREE.Vector3;
@@ -6575,9 +6620,11 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   } else if (r.treads && p.onSurface) {
     // On tracks it rolls over the bumps.
     y = Math.abs(Math.sin(t * 9 + id)) * 0.02 * moving;
-  } else if (p.onSurface) {
+  } else if (p.onSurface && !ride) {
     y = Math.abs(Math.sin(t * 14 + id)) * 0.07 * moving;
   }
+  // How far its springs have it up off its wheels, with the road shaking it a little.
+  const up = ride ? ride.up + (p.onSurface && !r.treads && !r.semi ? (Math.sin(t * 27 + id) * 0.6 + Math.sin(t * 43 + id * 2) * 0.4) * 0.011 * moving : 0) : 0;
   let celRx = 0;
   let celRz = 0;
   if (v.stunt) {
@@ -6594,10 +6641,10 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
     if (u >= 1 || p.out > 0) v.stunt = undefined;
   }
 
-  r.body.position.y = y;
-  // (A tank barely leans into its turns; nor does the dozer, which sees to that itself.)
-  r.body.rotation.z = v.bank * (r.treads && !r.blade ? 0.35 : 1) + roll + celRz;
-  const pitch = p.onSurface ? v.lean : Math.max(-0.4, Math.min(0.4, -p.vy * 0.04));
+  // (Nosing up or down in the air, it's lifted so the low end of it clears the ground.)
+  r.body.position.y = y + up + (ride ? Math.abs(Math.sin(ride.air)) * v.build.long : 0);
+  r.body.rotation.z = (ride ? ride.roll.x : v.bank) + roll + celRz;
+  const pitch = ride ? ride.pitch.x + ride.air : p.onSurface ? v.lean : Math.max(-0.4, Math.min(0.4, -p.vy * 0.04));
   let kickBack = 0;
   if (v.recoil) {
     springTo(v.recoil, 0, dt, 200, 0.4);
@@ -6629,6 +6676,13 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   r.head.rotation.y = -v.bank * 0.8 + Math.sin(t * 0.6 + id * 1.7) * 0.45 * still;
   r.head.rotation.x = Math.sin(t * 14 + id) * 0.05 * moving + Math.sin(t * 1.3 + id) * 0.04 * still + (p.stun > 0 ? Math.sin(t * 20) * 0.2 : 0);
   r.head.rotation.z = p.stun > 0 ? Math.sin(t * 17) * 0.25 : 0;
+  if (ride) {
+    // The driver's goes along with the ride's lean, tipped about its neck.
+    const at = homeOf(r.head);
+    r.head.rotation.x += ride.nod.x;
+    r.head.rotation.z += ride.sway.x;
+    r.head.position.set(at.x - Math.sin(ride.sway.x) * 0.35, at.y, at.z + Math.sin(ride.nod.x) * 0.35);
+  }
   // Expressions: a blink every few seconds (each animal on its own beat), and
   // happy squinting arcs while it celebrates, and for a moment after a knockout or a flag.
   // Shell fur only on High: it's the costliest part of a near animal.
@@ -6663,6 +6717,7 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   if (r.blade) dozer(v, p, t, dt);
   else if (r.treads) rollTracks(v, p, dt);
   else for (const w of r.wheels) w.rotation.x += p.speed * dt * 2.5;
+  holdWheels(v, up);
   lieOnGround(v, p, dt);
   if (r.rotors) {
     // Spun up in the air, harder as it pulls forward or climbs; set down, it spools down to an idle (and back up to
