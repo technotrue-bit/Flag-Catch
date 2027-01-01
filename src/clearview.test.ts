@@ -230,6 +230,17 @@ describe("the sky belongs to the rivals in it", () => {
         }
   });
 
+  it("the Patrol Python's PURSUIT stands with its other buttons, whatever else is up", () => {
+    for (const o of rooms)
+      for (const s of states) {
+        const at = thumbBoxes(ANIMALS.python, allThumbs(ANIMALS.python, s), o);
+        expect([o.w, o.leftHanded, o.big, s, !!at.dive]).toEqual([o.w, o.leftHanded, o.big, s, true]);
+        // Level with SPIKES and next to it, at both button sizes.
+        expect([at.dive!.y, at.dive!.w]).toEqual([at.special!.y, at.special!.w]);
+        expect(Math.abs(at.dive!.x - at.special!.x)).toBeLessThan(at.dive!.w + 8);
+      }
+  });
+
   it("a button comes back where it was: its place depends on the animal alone", () => {
     for (const def of rides)
       for (const o of rooms) {
