@@ -869,8 +869,8 @@ describe("the thumb buttons", () => {
   const HANDS = { empty: (def: AnimalDef) => restingThumbs(def, false), full: (def: AnimalDef) => allThumbs(def, { conquest: false, flag: false }), flag: (def: AnimalDef) => allThumbs(def, { conquest: false, flag: true }) };
 
   /** That phone in the hands of someone flying `mine`: its view, its words and its buttons. (Upright they're all under the view.) */
-  const phone = ({ w, h, fov, leftHanded }: (typeof SCREENS)[number], mine: string, hands: keyof typeof HANDS = "empty") => {
-    const at = (list: Thumb[]): Rect[] => (h > w ? [] : Object.values(thumbBoxes(ANIMALS[mine], list, { w, h, inset: NO, leftHanded, big: false })));
+  const phone = ({ w, h, fov, leftHanded }: (typeof SCREENS)[number], mine: string, hands: keyof typeof HANDS = "empty", big = false) => {
+    const at = (list: Thumb[]): Rect[] => (h > w ? [] : Object.values(thumbBoxes(ANIMALS[mine], list, { w, h, inset: NO, leftHanded, big })));
     const buttons = at(HANDS[hands](ANIMALS[mine]));
     const boxes = viewBoxes({ w, h, inset: NO, split: h > w ? dsLayout(w, h, NO) : null, conquest: false, hearts: 3, leftHanded, buttons: at(HANDS[hands === "flag" ? "flag" : "full"](ANIMALS[mine])) });
     return { boxes, buttons, leftHanded, held: { shape: boxes.view.w / boxes.view.h, fov } };
@@ -899,17 +899,19 @@ describe("the thumb buttons", () => {
     return { clear: Math.min(...on.buttons.map((b) => Math.hypot(x - b.x - b.w / 2, y - b.y - b.h / 2) - b.w / 2)) - size, x: (x - v.x) / v.w, size: size / v.w };
   };
 
-  it("never hide you with someone on your tail, on any phone, whichever hand they're under and however many are up", () => {
+  it.each([false, true])("never hide you with someone on your tail, on any phone, whichever hand they're under and however many are up (big ones: %s)", (big) => {
     for (const mine of ["bat", "eagle", "raven"])
       for (const screen of SCREENS)
         for (const hands of ["empty", "full", "flag"] as const)
           for (const z of [-5, -7, -9, -11])
             for (const x of [-1.5, 0, 1.5]) {
-              const on = phone(screen, mine, hands);
+              const on = phone(screen, mine, hands, big);
               const { m, me, foe } = meet({ x, y: 0.8, z, ride: "raven" }, mine);
               const cam = film(on, m, me, 3);
               const at = `${mine}, ${screen.name}, ${hands}, a Raven ${-z} m behind, ${x} m across`;
-              expect(clearOf(on, cam, me, me).clear, at).toBeGreaterThan(0);
+              // (With the big ones on the smallest phone, all of them up, it may just touch: by less than a tenth of you.)
+              const you = clearOf(on, cam, me, me);
+              expect(you.clear, at).toBeGreaterThan(big ? -0.1 * you.size * on.boxes.view.w : 0);
               // And they're whole in the picture, on its other side where there are buttons over it.
               const them = clearOf(on, cam, me, foe);
               const across = screen.leftHanded ? 1 - them.x : them.x;
