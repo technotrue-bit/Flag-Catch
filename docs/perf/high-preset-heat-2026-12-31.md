@@ -70,7 +70,7 @@ These are extra draws and vertex cost **every play frame**, including the title 
 - Background: `visibilitychange` pauses the match (`src/main.ts:9878+`) but rAF kept running. iOS may throttle; Capacitor does not stop the loop.
 - Hidden-tab long gaps are ignored by Sharpness/Pacer; they are not a 120 Hz draw, but work can continue until the OS sleeps the WebView.
 
-**This PR:** skip the whole loop while `document.hidden`; freeze 3D and skip most redraws on a still pause/countdown. Title demo, pick screen, and podium still animate (they are meant to move).
+**This PR:** skip the whole loop while `document.hidden` in offline play; freeze 3D and skip most redraws on a still pause/countdown. Online, the host’s steps are the match (snapshots every third step), so a hidden host or guest still **simulates and sends/receives** and only skips drawing. Title demo, pick screen, and podium still animate (they are meant to move).
 
 **Owner options:** drop title-demo sim (static island), idle the podium, or 15 fps menus. Visual: less motion on menus, not during play.
 

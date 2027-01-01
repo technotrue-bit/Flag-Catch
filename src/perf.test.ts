@@ -262,6 +262,18 @@ describe("idle and hidden frame work", () => {
     expect(frameWork({ hidden: true, still: true, sizeDue: true, stillFrames: 0 }).runLoop).toBe(false);
   });
 
+  it("keeps an online match stepping while hidden, and only skips drawing", () => {
+    // The host's steps are the match (snapshots every third step). Sleeping that
+    // loop would freeze guests, not just match the browser slowing background rAF.
+    expect(frameWork({ hidden: true, still: false, sizeDue: false, stillFrames: 0, online: true })).toEqual({
+      runLoop: true,
+      updateScene: false,
+      render: false,
+    });
+    expect(frameWork({ hidden: true, still: true, sizeDue: true, stillFrames: 0, online: true }).runLoop).toBe(true);
+    expect(frameWork({ hidden: true, still: true, sizeDue: true, stillFrames: 0, online: true }).render).toBe(false);
+  });
+
   it("freezes the 3D behind a still pause menu and skips most redraws", () => {
     expect(STILL_REDRAW).toBe(30);
     expect(frameWork({ hidden: false, still: true, sizeDue: false, stillFrames: 0 })).toEqual({

@@ -227,8 +227,10 @@ export interface FrameWork {
 
 /**
  * What a refresh should do. Hidden: sleep (the match is already paused on the
- * way to the home screen). A still pause menu: freeze the 3D and skip drawing
- * it except the first frames and a periodic keep-alive. Play and live menus
+ * way to the home screen), except online: the host's steps are the match, and
+ * guests send input and apply snapshots, so the sim still runs and only the
+ * picture is skipped. A still pause menu: freeze the 3D and skip drawing it
+ * except the first frames and a periodic keep-alive. Play and live menus
  * (title demo, pick screen, podium) still update and draw as before.
  */
 export function frameWork(opts: {
@@ -237,8 +239,13 @@ export function frameWork(opts: {
   sizeDue: boolean;
   stillFrames: number;
   stillRedraw?: number;
+  /** An online match: the host is the clock; do not stop stepping while hidden. */
+  online?: boolean;
 }): FrameWork {
-  if (opts.hidden) return { runLoop: false, updateScene: false, render: false };
+  if (opts.hidden) {
+    if (opts.online) return { runLoop: true, updateScene: false, render: false };
+    return { runLoop: false, updateScene: false, render: false };
+  }
   if (!opts.still) return { runLoop: true, updateScene: true, render: true };
   const every = opts.stillRedraw ?? STILL_REDRAW;
   const render = opts.sizeDue || opts.stillFrames <= 1 || opts.stillFrames % every === 0;

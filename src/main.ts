@@ -7490,7 +7490,7 @@ function drawFrame(now: number): void {
   // A frame with a size change waiting is never skipped, so the canvas is never left wiped.
   // Behind the title, the pick screen and the pause menu it's 30 (see IDLE_FPS).
   pacer.idle = phase === "title" || phase === "select" || stillView();
-  const work = frameWork({ hidden: document.hidden, still: stillView(), sizeDue: sizer.due, stillFrames });
+  const work = frameWork({ hidden: document.hidden, still: stillView(), sizeDue: sizer.due, stillFrames, online: !!net });
   if (!work.runLoop) {
     last = Math.max(last, now);
     if (isSoftwareGl) window.setTimeout(() => requestAnimationFrame(frame), 180);
