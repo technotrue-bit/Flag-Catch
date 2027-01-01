@@ -85,8 +85,10 @@ const W1 = 0.55;
 const ALPHA = 1;
 /** Right by the lens one would be a white sheet over the picture: there's nothing of it nearer than this, and all of it from this far off (m). */
 const NEAR = [1.5, 5] as const;
-/** Floats kept per trail point: x, y, z, born, strength, distance along the trail, billow. */
-const S = 7;
+/** Floats kept per trail point: x, y, z, born, strength, distance along the trail, billow, how far round it has turned by there. */
+const S = 8;
+/** A trail thins out from where its flyer has since turned this far round, and is gone by this (rad): a curl, never a knot hanging over the fight. */
+const CURL = [1.3, 2.6] as const;
 /** Metres of trail one repeat of the puff picture covers. */
 const PUFF_TILE = 1.8;
 
@@ -131,6 +133,19 @@ function puffTexture(): THREE.DataTexture {
 }
 
 /** Whether a trail's tip at x, y, z has swung well off the way its last piece runs, as round a barrel roll. */
+/** How far round trail `tr` turns on its way to x, y, z from its last point, over the ground (rad, either way). A roll or a loop isn't a turn. */
+function turned(tr: Trail, x: number, y: number, z: number): number {
+  if (tr.n < 2) return 0;
+  const b = (tr.n - 1) * S;
+  const a = b - S;
+  const ux = tr.pts[b] - tr.pts[a];
+  const uz = tr.pts[b + 2] - tr.pts[a + 2];
+  const vx = x - tr.pts[b];
+  const vz = z - tr.pts[b + 2];
+  const steep = Math.abs(tr.pts[b + 1] - tr.pts[a + 1]) > Math.sqrt(ux * ux + uz * uz) || Math.abs(y - tr.pts[b + 1]) > Math.sqrt(vx * vx + vz * vz);
+  return steep ? 0 : Math.atan2(uz * vx - ux * vz, ux * vx + uz * vz);
+}
+
 function bent(tr: Trail, x: number, y: number, z: number): boolean {
   if (tr.n < 2) return false;
   const b = (tr.n - 1) * S;
@@ -330,6 +345,8 @@ export class Contrails {
           tr.n--;
         }
         const o = tr.n * S;
+        // (The last float is how far round it has turned by here, all told.)
+        tr.pts[o + 7] = o > 0 ? tr.pts[o - S + 7] + turned(tr, x, y, z) : 0;
         tr.pts[o] = x;
         tr.pts[o + 1] = y;
         tr.pts[o + 2] = z;
@@ -375,10 +392,10 @@ export class Contrails {
     return k;
   }
 
-  /** Age the trails and rebuild the ribbons to face `camera`. The more `brisk` the air (0 to 1), the sooner they fade: twice as fast at 1. */
+  /** Age the trails and rebuild the ribbons to face `camera`. The more `brisk` the air (0 to 1), the sooner they fade: twice as fast at 1 (and past that, as far as a tenth of their usual time). */
   update(dt: number, camera: THREE.Camera, brisk = 0): void {
     this.now += dt;
-    const life = LEVELS[this.level].life * (1 - 0.5 * brisk);
+    const life = LEVELS[this.level].life * Math.max(0.1, 1 - 0.5 * brisk);
     this.life = life;
     const P = MAX_POINTS;
     camera.getWorldPosition(this.eye);
@@ -431,7 +448,8 @@ export class Contrails {
         else this.side.set(0, 0, 0);
         // Fades in just behind the tip, then out with age, and as it goes by the lens.
         const fresh = head ? 0 : Math.min(1, (count - 1 - j) / 1.5) * smooth(NEAR[0], NEAR[1], far);
-        const alpha = i >= count ? 0 : ALPHA * Math.sqrt(s) * (1 - u * u) * (1 - u * 0.4) * fresh;
+        const curl = head ? 1 : 1 - smooth(CURL[0], CURL[1], Math.abs(tr.pts[last + 7] - tr.pts[j * S + 7]));
+        const alpha = i >= count ? 0 : curl * ALPHA * Math.sqrt(s) * (1 - u * u) * (1 - u * 0.4) * fresh;
         const v = (base + i * 2) * 3;
         this.pos[v] = px + this.side.x;
         this.pos[v + 1] = py + this.side.y;
