@@ -145,7 +145,7 @@ const glowing = new Map<string, [THREE.Material, THREE.Material]>();
 export function beaconMats(color: string): [THREE.Material, THREE.Material] {
   let m = glowing.get(color);
   if (!m) {
-    const halo = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.3, depthWrite: false, blending: THREE.AdditiveBlending });
+    const halo = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.13, depthWrite: false, blending: THREE.AdditiveBlending });
     glowing.set(color, (m = [new THREE.MeshBasicMaterial({ color: new THREE.Color(color).lerp(new THREE.Color("#ffffff"), 0.35) }), halo]));
   }
   return m;
