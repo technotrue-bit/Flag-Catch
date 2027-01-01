@@ -94,13 +94,12 @@ export function cloudOver(world: WorldDef, rain: number): number {
 /**
  * Each hour's light on the far world: how much of the sun's own color it has, how brightly it paints a slope in the sun and
  * one out of it, how bright the haze is next to the sky low down, and how much brighter it is in front of a sunny slope.
- * Animals and flags are seen against all this, and most of them are dark: at night they need pale peaks behind them.
  */
 const HOUR: Record<Daytime, { gold: number; sun: number; shade: number; haze: number; lit: number }> = {
   morning: { gold: 0.75, sun: 1.35, shade: 0.56, haze: 0.66, lit: 1.45 },
   day: { gold: 0.6, sun: 1.35, shade: 0.56, haze: 0.66, lit: 1.35 },
   sunset: { gold: 0.8, sun: 1.4, shade: 0.62, haze: 0.85, lit: 1.4 },
-  night: { gold: 0.3, sun: 1.4, shade: 0.7, haze: 1.65, lit: 1.4 },
+  night: { gold: 0.3, sun: 1.4, shade: 0.7, haze: 0.92, lit: 1.4 },
 };
 
 /** The hour's sunlight at even brightness: gold by day, silver under the moon, and hardly either under cloud. */
@@ -146,9 +145,11 @@ export function farAir(P: WorldPalette, time: Daytime, cloud: number): FarAir {
   // violet shade under gold light instead of pink all over.
   const air = airHue(mixHex(P.fog, P.skyTop, time === "sunset" ? 0.58 : 0.5)).lerp(WHITE, 0.45 * cloud);
   const hue = air.clone().multiply(air).lerp(air, 0.4);
-  // The haze is the sky's own blue as it is behind the peaks, not the pale horizon's.
+  // The haze is the sky's own blue as it is behind the peaks, not the pale horizon's: deeper than a bright sky, and paler
+  // than a dark one (by night, in heavy rain, over lava). Most animals are dark, and need it pale behind them there.
   const sky = hex(P.skyHorizon);
-  const shade = sky.clone().lerp(hue.clone().multiplyScalar(brightness(sky) * HOUR[time].haze), 0.8);
+  const k = brightness(sky);
+  const shade = sky.clone().lerp(hue.clone().multiplyScalar(k * HOUR[time].haze * (1.8 - 0.8 * smooth(0.2, 0.6, k))), 0.8);
   const gold = farGold(P, time, cloud);
   // (Moonlight and cloudy light leave the haze its own color; sunlight makes it gold.)
   const own = time === "night" ? 0.8 : 0.3 + 0.6 * cloud;

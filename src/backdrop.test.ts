@@ -178,13 +178,17 @@ describe("the air between you and the mountains", () => {
     }
   });
 
-  it("is deeper than the sky it stands against by day, and paler by night, when dark animals need it behind them, without glowing", () => {
+  it("is deeper than a bright sky and paler than a dark one, so dark animals show up on it at night, in rain and over lava", () => {
     for (const w of WORLDS)
       for (const time of HOURS) {
         const P = lightFor(w.palette, time).palette;
-        const k = bright(farAir(P, time, cloudOver(w, 0)).shade) / bright(new THREE.Color(P.skyHorizon));
-        expect(k, `${w.id} ${time}`).toBeLessThan(time === "night" ? 1.8 : 0.95);
-        expect(k, `${w.id} ${time}`).toBeGreaterThan(time === "night" ? 1.2 : 0.4);
+        const sky = bright(new THREE.Color(P.skyHorizon));
+        const k = bright(farAir(P, time, cloudOver(w, 0)).shade) / sky;
+        if (sky > 0.55) expect(k, `${w.id} ${time}`).toBeLessThan(0.95);
+        if (sky < 0.3) expect(k, `${w.id} ${time}`).toBeGreaterThan(1.05);
+        // (It used to be two and a half times as bright as a night sky: the farthest peaks glowed.)
+        expect(k, `${w.id} ${time}`).toBeGreaterThan(0.5);
+        expect(k, `${w.id} ${time}`).toBeLessThan(1.8);
       }
   });
 
