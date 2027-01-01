@@ -24,35 +24,45 @@ function corners(n: number, salt: number): Float32Array {
 
 /** Smooth noise over the tile with `n` bumps a side, `loud`, added onto `out`. It repeats. */
 function bumps(out: Float32Array, size: number, n: number, salt: number, loud: number): void {
-  const at = corners(n, salt);
   // Where each voxel falls between two corners, along any side.
   const low = Int32Array.from({ length: size }, (_, i) => Math.floor(((i + 0.5) / size) * n));
   const part = Float32Array.from({ length: size }, (_, i) => {
     const t = ((i + 0.5) / size) * n - low[i];
     return t * t * (3 - 2 * t);
   });
-  for (let z = 0, i = 0; z < size; z++)
-    for (let y = 0; y < size; y++)
-      for (let x = 0; x < size; x++, i++) {
-        const along = (b: number, c: number) => {
-          const row = n * ((b % n) + n * (c % n));
-          return at[row + low[x]] * (1 - part[x]) + at[row + ((low[x] + 1) % n)] * part[x];
-        };
-        const near = along(low[y], low[z]) * (1 - part[y]) + along(low[y] + 1, low[z]) * part[y];
-        const far = along(low[y], low[z] + 1) * (1 - part[y]) + along(low[y] + 1, low[z] + 1) * part[y];
-        out[i] += (near * (1 - part[z]) + far * part[z]) * loud;
-      }
+  // Drawn out to full size along one side at a time. Each pass puts the side it did last, so the next one's comes first.
+  let at = corners(n, salt);
+  for (let pass = 0; pass < 3; pass++) {
+    const rows = at.length / n;
+    const wide = new Float32Array(rows * size);
+    for (let i = 0; i < size; i++) {
+      const [a, b, t] = [low[i], (low[i] + 1) % n, part[i]];
+      for (let r = 0; r < rows; r++) wide[i * rows + r] = at[r * n + a] * (1 - t) + at[r * n + b] * t;
+    }
+    at = wide;
+  }
+  for (let i = 0; i < out.length; i++) out[i] += at[i] * loud;
 }
 
-/** Each value's place among all of them, 0 to 255: as many low as high, whatever the noise was like. */
-function even(values: Float32Array): Uint8Array {
+/** Each value's place among all of them, 0 to 255, in every other byte of `out` from `first`: as many low as high, whatever the noise was like. */
+function even(values: Float32Array, out: Uint8Array, first: number): void {
   const BINS = 4096;
-  const [least, most] = values.reduce(([a, b], v) => [Math.min(a, v), Math.max(b, v)], [Infinity, -Infinity]);
-  const bin = (v: number) => Math.min(BINS - 1, Math.floor(((v - least) / (most - least)) * BINS));
-  const below = new Uint32Array(BINS + 1);
-  for (const v of values) below[bin(v) + 1]++;
-  for (let b = 0; b < BINS; b++) below[b + 1] += below[b];
-  return Uint8Array.from(values, (v) => Math.round((255 * (below[bin(v)] + below[bin(v) + 1])) / (2 * values.length)));
+  let [least, most] = [Infinity, -Infinity];
+  for (let i = 0; i < values.length; i++) {
+    if (values[i] < least) least = values[i];
+    if (values[i] > most) most = values[i];
+  }
+  const per = BINS / (most - least);
+  const bin = (v: number) => Math.min(BINS - 1, Math.floor((v - least) * per));
+  const place = new Float32Array(BINS);
+  for (let i = 0; i < values.length; i++) place[bin(values[i])]++;
+  // How many are in each bin, to the middle of them in order.
+  for (let b = 0, below = 0; b < BINS; b++) {
+    const here = place[b];
+    place[b] = (255 * (below + here / 2)) / values.length;
+    below += here;
+  }
+  for (let i = 0; i < values.length; i++) out[i * 2 + first] = Math.round(place[bin(values[i])]);
 }
 
 /** The tile, two bytes a voxel: blotches in three sizes, and grain. */
@@ -63,9 +73,9 @@ export function wearTile(size = WEAR_SIZE): Uint8Array {
   bumps(chips, size, 13, 3, 0.36);
   bumps(grain, size, 7, 4, 0.5);
   bumps(grain, size, 15, 5, 1);
-  const [r, g] = [even(chips), even(grain)];
   const out = new Uint8Array(size ** 3 * 2);
-  for (let i = 0; i < r.length; i++) [out[i * 2], out[i * 2 + 1]] = [r[i], g[i]];
+  even(chips, out, 0);
+  even(grain, out, 1);
   return out;
 }
 
