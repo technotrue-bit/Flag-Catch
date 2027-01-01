@@ -57,6 +57,17 @@ describe("thumb button pictures", () => {
     expect(lines.filter((l) => l.how && now.includes(l.says)).map((l) => l.says)).toEqual([]);
   });
 
+  it("a button that's reloading counts down in big numbers, the medic's too", () => {
+    // The styles that could size its count: whichever names the most classes wins, then the most tags, then the last one.
+    const sizes = [...hud.matchAll(/^(\.fc-pad [^{}\n]+)\{([^}\n]*)\}/gm)].flatMap(([, names, body], at) => {
+      const size = Number(/font-size:(\d+)px/.exec(body)?.[1]);
+      const ours = names.split(",").filter((n) => /\.cd (b\+)?span$/.test(n) && !/\.fc-(?!pad|btn|medic)/.test(n));
+      return size ? ours.map((n) => ({ size, rank: (n.match(/\./g)?.length ?? 0) * 1e6 + (n.match(/(^|[ +])[a-z]/g)?.length ?? 0) * 1e3 + at })) : [];
+    });
+    expect(sizes.length).toBeGreaterThan(1);
+    expect(sizes.sort((a, b) => b.rank - a.rank)[0].size).toBe(24);
+  });
+
   it("white reads on a quiet button's disc over the brightest sky, and over the darkest night", () => {
     const alpha = Number(/conic-gradient\(rgba\(30,23,54,([\d.]+)\)/.exec(hud)?.[1]);
     const light = (c: number[]) => c.map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);

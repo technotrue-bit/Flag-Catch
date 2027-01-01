@@ -166,7 +166,7 @@ html:not(.fc-ds) .fc-pad .fc-btn:not(.fc-throw,.fc-sprint,.fc-toss,.fc-coverbtn,
 .fc-pad .fc-btn:not(.cd)>b,.fc-pad .fc-medic>b{display:none}
 .fc-pad .fc-btn.cd{justify-content:center;padding:0;font-size:24px}
 .fc-pad .fc-btn.cd small,.fc-pad .fc-btn.cd b+span{font-size:10px}
-.fc-pad .fc-medic.cd span{font-size:24px}
+.fc-pad .fc-btn.fc-medic.cd b+span{font-size:24px}
 .fc-pad .fc-btn.cd b{font-size:24px;line-height:1}
 .fc-pad .fc-btn.cd::before{top:50%;opacity:.3}
 .fc-btn.down{transform:translateY(3px);box-shadow:var(--gloss),0 2px 0 ${PALETTE.ink}}
