@@ -67,7 +67,7 @@ import { NEAR, type Quarry, pickGoal } from "./wayfind";
 import { installAtmosphere } from "./atmos";
 import { installShade, type ShadeUniform, shadeFor, shadeToon } from "./shade";
 import { Sharpness } from "./quality";
-import { HeatWatch, Pacer, Steady } from "./perf";
+import { frameWork, HeatWatch, Pacer, Steady } from "./perf";
 import { CanvasSizer } from "./present";
 import { type PerfHud, createPerfHud } from "./perfhud";
 import {
@@ -294,14 +294,13 @@ let stillFrames = 0;
 /**
  * The view is held still behind the pause menu: nothing moves in a paused
  * match, so the picture already on the glass is kept rather than drawn again
- * 30 times a second. Not online (the match goes on there), in photo mode or
- * on the end-of-match lineup (both also count as paused).
+ * 30 times a second. Same for a paused countdown. Not online (the match goes
+ * on there), in photo mode or on the end-of-match lineup (those also count as
+ * paused in the HUD).
  */
 function stillView(): boolean {
-  return phase === "play" && hud.paused && !net && !photo && !podium;
+  return (phase === "play" || phase === "countdown") && hud.paused && !net && !photo && !podium;
 }
-/** While still, the view is drawn again this often (in drawn frames) anyway, so a setting changed in the pause menu shows. */
-const STILL_REDRAW = 30;
 // Sharp as the Graphics setting and screen allow, easing off if the phone can't keep 60.
 let sharpness = newSharpness();
 /**
@@ -7491,6 +7490,13 @@ function drawFrame(now: number): void {
   // A frame with a size change waiting is never skipped, so the canvas is never left wiped.
   // Behind the title, the pick screen and the pause menu it's 30 (see IDLE_FPS).
   pacer.idle = phase === "title" || phase === "select" || stillView();
+  const work = frameWork({ hidden: document.hidden, still: stillView(), sizeDue: sizer.due, stillFrames, online: !!net });
+  if (!work.runLoop) {
+    last = Math.max(last, now);
+    if (isSoftwareGl) window.setTimeout(() => requestAnimationFrame(frame), 180);
+    else requestAnimationFrame(frame);
+    return;
+  }
   if (!isSoftwareGl && !pacer.tick(now) && !sizer.due) {
     requestAnimationFrame(frame);
     return;
@@ -7578,6 +7584,7 @@ function drawFrame(now: number): void {
     if (net?.role === "guest") guestDraw(net, now / 1000, dt);
     callTide();
   } else alpha = 1;
+  if (work.updateScene) {
   placeSea();
   const me = myPlayer();
   // Aiming the Tank Turtle's cannon, the view swings in behind the barrel and zooms in.
@@ -7739,16 +7746,17 @@ function drawFrame(now: number): void {
   updateThreats(t);
   hud.after(inPicture(quarry(match, me)));
   updateWaypoint();
+  } else {
+    setWeatherAmbience(0);
+  }
   hud.update(match, controls, viewYaw(), deathMarks);
   controls.nav?.frame();
   clock?.lap("update");
   const resized = sizer.apply(renderer, (_w, _h, ratio) => look.setPixelRatio(ratio));
-  // Paused, the picture on the glass is kept (see stillView); a resize wiped it, so that frame is drawn.
-  const keep = stillView() && !resized && stillFrames > 1 && stillFrames % STILL_REDRAW !== 0;
   stillFrames = stillView() ? stillFrames + 1 : 0;
   perfHud?.beforeRender();
   if (perfHud?.overdraw) perfHud.drawOverdraw(scene, camera);
-  else if (!keep) look.render(scene, camera, now);
+  else if (work.render || resized) look.render(scene, camera, now);
   if (clock) {
     clock.lap("render");
     clock.end();
@@ -9880,6 +9888,8 @@ document.addEventListener("visibilitychange", () => {
     hud.pause();
     saveSession();
   }
+  // Coming back: paint once. A hidden pause never drew, and iOS may have wiped the canvas.
+  if (!document.hidden) stillFrames = 0;
 });
 window.addEventListener("pagehide", () => saveSession());
 
