@@ -5448,7 +5448,9 @@ function syncViews(t: number, dt: number): void {
         if (mesh.userData.hot) {
           // Coming at you: a line of fire along its path, not a block of its own. And it cracks past your ear if it only just misses.
           mesh.visible = false;
-          incoming.add(camera.position, tall, f.x, f.y, f.z, f.vx, f.vy, f.vz, Math.hypot(f.vx, f.vy, f.vz) * flown, settings.calm ? 0.6 : 1);
+          mesh.userData.shot = f;
+          mesh.userData.flown = Math.hypot(f.vx, f.vy, f.vz) * flown;
+          incoming.add(camera.position, tall, f.x, f.y, f.z, f.vx, f.vy, f.vz, mesh.userData.flown, settings.calm ? 0.6 : 1);
           const [hx, hy, hz] = [f.x - meP.x, f.y - meP.y - 0.9, f.z - meP.z];
           if (!mesh.userData.gone && hx * f.vx + hy * f.vy + hz * f.vz > 0) {
             mesh.userData.gone = true;
@@ -5508,7 +5510,6 @@ function syncViews(t: number, dt: number): void {
       fx.burst(f.x, f.y + 0.2, f.z, f.healCluster ? ["#4bf2a7", "#fff8c4"] : grenade ? (f.skidding ? FUSE_SPARKS : SMOKE) : ["#ffd166", "#ff9f1c"], 1, 1.5, 2, 0.14);
     }
   }
-  incoming.show();
   if (shookOff && !staged) hud.call("MISSILE SHAKEN!", "#7fd8ff");
   // Fuse countdowns over grenades rolling on the ground.
   fuseList.length = 0;
@@ -5530,12 +5531,16 @@ function syncViews(t: number, dt: number): void {
   hud.fuses(fuseList);
   for (const [id, mesh] of fireMeshes) {
     if (!alive.has(id)) {
+      const shot = mesh.userData.shot as (typeof match.fires)[number] | undefined;
+      if (shot && !staged) incoming.land(shot.x, shot.y, shot.z, shot.vx, shot.vy, shot.vz, mesh.userData.flown);
       scene.remove(mesh);
       fireMeshes.delete(id);
       missileRigs.delete(id);
       if (dynamiteIds.delete(id)) world.dynamite(mesh.position.x, mesh.position.z, id);
     }
   }
+  incoming.fade(camera.position, tall, dt, settings.calm ? 0.6 : 1);
+  incoming.show();
 }
 
 /** Scratch for trailTips(). */

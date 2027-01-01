@@ -173,6 +173,24 @@ describe("wingtip trails", () => {
     expect((sharpest * 180) / Math.PI).toBeLessThan(24);
   });
 
+  it("round and round on the spot, are a curl behind the flyer and never a ring hanging over the fight", () => {
+    const air = new Contrails(new THREE.Scene());
+    const cam = new THREE.PerspectiveCamera();
+    cam.position.set(0, 40, -40);
+    // Three times round at 15 m/s, 8 m out from the middle.
+    for (let a = 0; a < Math.PI * 6; a += 15 / 8 / 60) {
+      air.feed(7, new Float32Array([Math.cos(a) * 6.5, 12, Math.sin(a) * 6.5, Math.cos(a) * 9.5, 12, Math.sin(a) * 9.5]), 0.8);
+      air.update(1 / 60, cam);
+    }
+    const pos = air.mesh.geometry.getAttribute("position") as THREE.BufferAttribute;
+    const col = air.mesh.geometry.getAttribute("color") as THREE.BufferAttribute;
+    // Which tenths of the way round have any trail to see.
+    const seen = new Set<number>();
+    for (let i = 0; i < col.count; i++) if (col.getW(i) > 0.02) seen.add(Math.floor((Math.atan2(pos.getZ(i), pos.getX(i)) / (Math.PI * 2) + 1) * 10) % 10);
+    expect(seen.size).toBeGreaterThanOrEqual(2);
+    expect(seen.size).toBeLessThanOrEqual(5);
+  });
+
   it("never draw more ribbons than the Graphics setting allows", () => {
     const trails = new Contrails(new THREE.Scene());
     trails.setLevel("low");

@@ -69,6 +69,25 @@ describe("the lines of fire", () => {
     for (const r of rows(one)) for (const p of r) expect(Number.isFinite(p.x + p.y + p.z)).toBe(true);
   });
 
+  it("hang in the air for a moment after a round lands, fainter and fainter, so you see where it came from", () => {
+    const one = new Incoming(new Group());
+    const solid = (): number => one.mesh.geometry.getAttribute("color").getW(1);
+    one.add(lens, tall, 2, 1, -20, 0, 0, 60, 9);
+    const fresh = solid();
+    one.land(2, 1, -20, 0, 0, 60, 9);
+    const seen: number[] = [];
+    for (let t = 0.1; t < 0.55; t += 0.1) {
+      one.clear();
+      one.fade(lens, tall, 0.1);
+      seen.push(one.rounds ? solid() / fresh : 0);
+      if (one.rounds) expect(rows(one)[0][1].distanceTo(new Vector3(2, 1, -20))).toBeLessThan(1e-5);
+    }
+    expect(seen[0]).toBeGreaterThan(0.6);
+    expect(seen[1]).toBeGreaterThan(0.25);
+    expect(seen[1]).toBeLessThan(seen[0]);
+    expect(seen.slice(3)).toEqual([0, 0]);
+  });
+
   it("are fainter with Calm effects", () => {
     const one = new Incoming(new Group());
     one.add(lens, tall, 1, 1, -10, 0, 0, 60, 9);

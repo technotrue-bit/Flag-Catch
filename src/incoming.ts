@@ -11,9 +11,11 @@ export const INCOMING = {
   miss: 3.4,
   /** It burns this far back along its path (m), this wide, but never thinner or wider than these shares of the picture's height. */
   long: 9,
-  wide: 0.24,
-  least: 0.007,
-  most: 0.016,
+  /** What's left of it hangs there this long after it lands (s). */
+  linger: 0.3,
+  wide: 0.36,
+  least: 0.011,
+  most: 0.022,
   /** Someone tears by within this far of the lens, closing on it this fast at least, and flat out at this (m, m/s). They do it once in this long (s). */
   by: 10,
   closing: 8,
@@ -75,9 +77,9 @@ const ROWS = [
   [0.6, 0.7, 0.95],
   [1, 0.1, 0.3],
 ] as const;
-/** What it burns like down its middle and along its edges, head first. */
-const CORE = ["#ffffff", "#fffbe0", "#ffe27a", "#ffc24a"].map((c) => new THREE.Color(c));
-const EDGE = ["#ffd23d", "#ff9a1f", "#ff7a14", "#ff7a14"].map((c) => new THREE.Color(c));
+/** What it burns like down its middle and along its edges, head first: a hot crimson that nothing you fire from the air has, so you know whose they are. */
+const CORE = ["#ffffff", "#fff4f6", "#ffb3c4", "#ff6a8c"].map((c) => new THREE.Color(c));
+const EDGE = ["#ff5c86", "#ff1f5a", "#ff1f5a", "#ff1f5a"].map((c) => new THREE.Color(c));
 const VERTS = ROWS.length * 3;
 
 /** The rounds coming at you, each a thin line of fire along its path: all of them one mesh. */
@@ -86,6 +88,7 @@ export class Incoming {
   private pos = new Float32Array(ROUNDS * VERTS * 3);
   private col = new Float32Array(ROUNDS * VERTS * 4);
   private count = 0;
+  private left: { x: number; y: number; z: number; vx: number; vy: number; vz: number; flown: number; t: number }[] = [];
 
   constructor(scene: THREE.Object3D) {
     const geo = new THREE.BufferGeometry();
@@ -154,6 +157,17 @@ export class Incoming {
       }
     }
     this.count++;
+  }
+
+  /** A round that was there has landed, or is gone: its line hangs in the air for a moment, so you see where it came from. */
+  land(x: number, y: number, z: number, vx: number, vy: number, vz: number, flown: number): void {
+    if (this.left.length < ROUNDS) this.left.push({ x, y, z, vx, vy, vz, flown, t: INCOMING.linger });
+  }
+
+  /** The lines of the rounds that have landed, fainter and fainter: once a frame, after the ones in the air. */
+  fade(lens: Spot, tall: number, dt: number, solid = 1): void {
+    this.left = this.left.filter((l) => (l.t -= dt) > 1e-6);
+    for (const l of this.left) this.add(lens, tall, l.x, l.y, l.z, l.vx, l.vy, l.vz, l.flown, (solid * l.t) / INCOMING.linger);
   }
 
   /** Done for this frame: what there is goes to be drawn. */
