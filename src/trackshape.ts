@@ -107,6 +107,8 @@ export interface TrackShapes {
   band: THREE.BufferGeometry;
   /** What's on each link: two rubber pads, or one steel bar. */
   pads: THREE.BufferGeometry;
+  /** The tops of those bars, which the ground keeps bright. */
+  tips?: THREE.BufferGeometry;
   /** The teeth of the wheel that drives it, which come up between the connectors. */
   teeth: THREE.BufferGeometry;
   /** The holes through its wheels, as dark spots. */
@@ -125,12 +127,12 @@ export function trackShapes(belt: Belt, wide: number, side: number, drive: numbe
   const { pitch } = belt;
   const half = wide / 2;
   const point = (at: BeltSpot, x: number, lift: number) => new THREE.Vector3(x * side, at.y + at.out[1] * lift, at.z + at.out[0] * lift);
-  const [links, band, pads, teeth] = [new Mesher(), new Mesher(), new Mesher(), new Mesher()];
+  const [links, band, pads, tips, teeth] = [new Mesher(), new Mesher(), new Mesher(), new Mesher(), new Mesher()];
   /**
    * A slab on the belt from `s0` to `s1`, from `x0` across to `x1`, standing from `low` up to `high`, its top drawn in
-   * by `slope`, and the edge at `x1` `sweep` behind the one at `x0`.
+   * by `slope`, and the edge at `x1` `sweep` behind the one at `x0`. Its top can go in a shape of its own.
    */
-  const slab = (m: Mesher, s0: number, s1: number, x0: number, x1: number, low: number, high: number, slope: number, foot: number, sweep = 0) => {
+  const slab = (m: Mesher, s0: number, s1: number, x0: number, x1: number, low: number, high: number, slope: number, foot: number, sweep = 0, on = m) => {
     const inward = Math.sign(x1 - x0);
     const corners = (tuck: number, lift: number) => [
       point(belt.at(s0 + tuck), x0 + tuck * inward, lift), point(belt.at(s0 + tuck + sweep), x1 - tuck * inward, lift),
@@ -139,7 +141,7 @@ export function trackShapes(belt: Belt, wide: number, side: number, drive: numbe
     const [base, top] = [corners(0, low), corners(slope, high)];
     const mid = belt.at((s0 + s1 + sweep) / 2);
     const middle = point(mid, (x0 + x1) / 2, low);
-    m.face(top, [1, 1, 1, 1], new THREE.Vector3(0, mid.out[1], mid.out[0]));
+    on.face(top, [1, 1, 1, 1], new THREE.Vector3(0, mid.out[1], mid.out[0]));
     for (let i = 0; i < 4; i++) {
       const j = (i + 1) % 4;
       m.face([base[i], base[j], top[j], top[i]], [foot, foot, 1, 1], base[i].clone().add(base[j]).multiplyScalar(0.5).sub(middle));
@@ -150,7 +152,7 @@ export function trackShapes(belt: Belt, wide: number, side: number, drive: numbe
     const s = (k - phase) * pitch;
     slab(links, s, s + pitch * 0.86, -half, half * 0.93, 0, LINK, 0.008, 0.3);
     slab(links, s + pitch * 0.62, s + pitch * 1.2, half * 0.9, half * 1.06, -0.008, LINK * 0.8, 0.008, 0.4);
-    if (bar) slab(pads, s + pitch * 0.3, s + pitch * 0.58, -half * 1.02, half * 1.02, LINK, LINK + BAR, 0.016, 0.5);
+    if (bar) slab(pads, s + pitch * 0.3, s + pitch * 0.58, -half * 1.02, half * 1.02, LINK, LINK + BAR, 0.016, 0.5, 0, tips);
     // Two pads, swept back into an arrow like a tire's tread.
     else for (const way of [-1, 1]) slab(pads, s + pitch * 0.04, s + pitch * 0.56, way * half * 0.07, way * half * 0.9, LINK, LINK + PAD, 0.012, 0.4, pitch * 0.24);
     // What shows between two links, and the inside of the belt.
@@ -184,7 +186,7 @@ export function trackShapes(belt: Belt, wide: number, side: number, drive: numbe
       holes.push(pad((u, v) => ({ p: on(w, b + (u * size) / out, out + v * size * 0.9, x), n: facing.clone() }), 2, 7, 1, 0.1, 0.35));
     }
   });
-  return { links: links.build(), band: band.build(), pads: pads.build(), teeth: teeth.build(), holes: joined(holes) };
+  return { links: links.build(), band: band.build(), pads: pads.build(), tips: bar ? tips.build() : undefined, teeth: teeth.build(), holes: joined(holes) };
 }
 
 /** A track's plain shape: the whole loop, pads and all, `lift` off its belt. For its outline, and for the crowd. */

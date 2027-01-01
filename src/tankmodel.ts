@@ -8,10 +8,11 @@
  */
 import * as THREE from "three";
 import { DARK_STEEL, KNIT, METAL, TIRE, ball, block, cyl, farOnly, fine, finish, grille, lamp, lit, part, rod, tailpipe, turnedPart } from "./critters";
-import { LAMP, type P3, PAINT, RUBBER, STEEL, type Slice, deckAt, hull, loft, sliceAt } from "./ride";
+import { IRON, LAMP, type P3, PAINT, RUBBER, STEEL, type Slice, deckAt, hull, loft, sliceAt } from "./ride";
 import { type Place, type Quad, type Spot, bent, cord, curve, knit, marks, pad, seam, slabOn, span } from "./skinshape";
 import { type Crawler, crawlerWheels } from "./crawler";
 import { beltRound } from "./trackshape";
+import { scuffed } from "./wear";
 import { Mesher, type Rung, turn } from "./wheelshape";
 
 /** Where things are on it (m): +x its left, +z ahead. */
@@ -36,6 +37,8 @@ type Flat = readonly [number, number];
 
 const near = (geo: THREE.BufferGeometry, color: string, soft: number) => fine(finish(part(geo, color, false), soft));
 const painted = (geo: THREE.BufferGeometry, color: string, ink = true) => finish(part(geo, color, ink), PAINT);
+/** Paint that has seen some road: chipped here and there, and scraped the nearer it is to the ground. */
+const trodden = (geo: THREE.BufferGeometry) => scuffed(geo, (_, y) => 0.04 + 0.5 * THREE.MathUtils.clamp((0.66 - y) / 0.28, 0, 1) ** 1.5);
 
 /** Its tracks: up front an idler, at the back the wheel that drives it, and four road wheels between. */
 export const TANK_TRACKS: Crawler = {
@@ -250,7 +253,7 @@ export function buildTank(team: string, body: THREE.Group): { gun: THREE.Group; 
   /** A plate of armor, its edges worn pale. */
   const armor = (place: Place, across: number, up: number, high: number, slope: number, puff?: number) => {
     const plate = slabOn(place, across, up, high, slope, puff);
-    add(near(plate.top, COLOR.hull, PAINT), near(plate.sides, COLOR.worn, PAINT));
+    add(near(trodden(plate.top), COLOR.hull, PAINT), near(trodden(plate.sides), COLOR.worn, PAINT));
   };
   const square: readonly Flat[] = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
 
@@ -293,7 +296,7 @@ export function buildTank(team: string, body: THREE.Group): { gun: THREE.Group; 
     const frame = (out: number) => loft(SKIRT.map(([z, top, low]): P3[] => [
       ...CAMBER.map(([x, up]) => [x, top + up + out] as const), ...SWELL.map(([t, x]) => [x + out, top - 0.05 + (low - top + 0.05) * t] as const), [1.03, low], [1.02, top - 0.085], [0.5, top - 0.085],
     ].map(([x, y]) => [s * x, y, z] as const)), 0.5);
-    const under = fine(finish(part(frame(0), COLOR.frame), RUBBER));
+    const under = fine(finish(part(frame(0), COLOR.frame), IRON));
     under.userData.outline = frame(PLATE);
     add(under, farOnly(painted(frame(PLATE), COLOR.hull, false)));
     for (const [from, to, across] of [[1.45, 1.175, 3], [1.145, 0.455, 4], [0.425, -0.425, 3], [-0.455, -1.43, 5]] as const) {
@@ -303,7 +306,7 @@ export function buildTank(team: string, body: THREE.Group): { gun: THREE.Group; 
       armor((u, v) => onGuard(s, 0.755 + 0.22 * u, (from + to) / 2 + ((from - to) / 2) * v), 4, up, PLATE, 0.045, 0.2);
     }
     // Hexagons of two more greens, thick at its tail and thinning out toward the front.
-    HEXES.forEach(([z, t], k) => add(near(marks(hexagon(0.95), (x, y) => onSkirt(s, z + x * HEX, t + (y * HEX) / 0.365, PLATE + 0.003), 1, 1), k % 3 ? COLOR.dark : COLOR.light, PAINT)));
+    HEXES.forEach(([z, t], k) => add(near(trodden(marks(hexagon(0.95), (x, y) => onSkirt(s, z + x * HEX, t + (y * HEX) / 0.365, PLATE + 0.003), 1, 1)), k % 3 ? COLOR.dark : COLOR.light, PAINT)));
     add(near(bolts([1.08, 0.52, 0.36, -0.36, -0.52, -1.12].map((z) => onSkirt(s, z, 0.15, PLATE)), 0.019, 0.014), METAL, STEEL));
     // Its team's line inlaid along the shoulder from nose to tail, two slashes on the front plate, and the badge on the
     // middle one.
@@ -311,8 +314,8 @@ export function buildTank(team: string, body: THREE.Group): { gun: THREE.Group; 
     knit(line, SKIRT.slice(1).map(([z, top]) => [[0.987, top - 0.0013], [1.053, top - 0.0487]].map(([x, y]) => line.corner(new THREE.Vector3(s * (x + 0.003), y + 0.004, z), new THREE.Vector3(s * 0.58, 0.81, 0).normalize(), 1))));
     add(near(line.build(), team, PAINT));
     const slash = (z0: number, z1: number): Quad => [[z0, 0.93], [z1, 0.93], [z1 + 0.13, 0.24], [z0 + 0.13, 0.24]];
-    add(near(marks([slash(0.55, 0.65), slash(0.7, 0.74)], (z, t) => onSkirt(s, z, t, PLATE + 0.004), 1, 4), team, PAINT));
-    add(near(marks(BADGE, (x, y) => onSkirt(s, s * -x * 0.11, 0.56 - (y * 0.11) / 0.365, PLATE + 0.005)), COLOR.cream, PAINT));
+    add(near(trodden(marks([slash(0.55, 0.65), slash(0.7, 0.74)], (z, t) => onSkirt(s, z, t, PLATE + 0.004), 1, 4)), team, PAINT));
+    add(near(trodden(marks(BADGE, (x, y) => onSkirt(s, s * -x * 0.11, 0.56 - (y * 0.11) / 0.365, PLATE + 0.005))), COLOR.cream, PAINT));
     // Strips to stand on, on top of the guard.
     const grip = (z0: number, z1: number): Quad[] => [0, 1, 2, 3, 4].map((k) => [[0.62 + k * 0.064, z0], [0.667 + k * 0.064, z0], [0.667 + k * 0.064, z1], [0.62 + k * 0.064, z1]]);
     add(near(marks([...grip(0.53, 0.93), ...grip(-0.35, 0.35), ...grip(-0.72, -0.53)], (x, z) => onGuard(s, x, z, PLATE + 0.004)), COLOR.mat, RUBBER));

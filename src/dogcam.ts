@@ -9,12 +9,14 @@
  *   who it is and how close. They sit low in the middle, in the gap between the stick and the buttons. Shake them off
  *   and it turns to them as they sail past, for you to go after.
  *
- * In both the horizon tips over as you turn. A barrel roll punches it in close behind you and throws the horizon hard
- * over with you, then draws back out to show you who flew wide. Your steering in the air doesn't go by the camera (see
- * flyStick), so it's exactly as it was. With Reduce motion it isn't used: the view stays where it always is. Kept free
- * of three.js, so the tests can drive it.
+ * In both it leans into your turns, and your plane goes over with it. The picture slides over so you're both in the clear
+ * part of it, below the words and off the thumb buttons. A rival coming at you starts small and ends big. A barrel roll
+ * punches it in close behind you and throws the horizon hard over with you, then draws back out to show you who flew
+ * wide. Your steering in the air doesn't go by the camera (see flyStick), so it's exactly as it was. With Reduce motion
+ * it isn't used: the view stays where it always is. Kept free of three.js, so the tests can drive it.
  */
 import { flies, isHeli } from "./animals";
+import type { ThumbSpot } from "./clearview";
 import { WINGTIPS } from "./contrail";
 import { onTail } from "./dogfight";
 import type { Rect } from "./ds";
@@ -52,6 +54,14 @@ export const DOGCAM = {
   highFrom: 0.24,
   highTo: 0.42,
   highBack: 2,
+  /**
+   * A rival coming at you starts small and ends big: as they come in from `passFar` to `passNear` (m) its lens gets longer, by up
+   * to this much, as far as it can with you both whole. It opens up again once they've gone by, or this far under you (m).
+   */
+  passFar: 15,
+  passNear: 4.5,
+  passZoom: 0.3,
+  passUnder: 1.5,
   /** With the rival right on top of you it stands back by this much more, to keep you both in the picture. */
   crowd: 2.6,
   /**
@@ -79,6 +89,12 @@ export const DOGCAM = {
   rotor: 1.9,
   spare: 0.04,
   trail: 0.1,
+  /** One dropping past you would be gone behind you before it had looked down after them, so it's this far ahead of them (s). */
+  drop: 0.2,
+  /** One so high over you that you don't both fit, its lens wide open and all: it stands back, by up to this share of how far off it is. */
+  standBack: 0.35,
+  /** Beside those words it's clear right up to the picture's edge: all of it from this far past the end of them (halves of its height). */
+  besideWords: 0.3,
   /** Hunted: how far from the one on your tail it flies, never less than `behind` back from them, and how far over you (m). */
   shoulder: 6.6,
   behind: 5,
@@ -86,11 +102,13 @@ export const DOGCAM = {
   /**
    * They sit straight behind you, so from straight behind them you'd be one shape. It comes round them to the side they
    * aren't on (the buttons' side, if they're dead behind), just far enough to show a gap between you, `apart` times your
-   * outlines: at least `side` over, at most `sideMax` (m). They have to drift `cross` over to its side before it changes sides.
+   * outlines (theirs as wide as `wings` of how far their wings reach), and no further, or you'd be at the two ends of the
+   * picture. So with them well over to one side it's behind them. That's up to `sideMax` out either way (m). They have to
+   * drift `cross` over to its side before it changes sides.
    */
-  side: 1.4,
   sideMax: 4.6,
   apart: 1.2,
+  wings: 0.6,
   cross: 1.4,
   /**
    * It faces this share of the way from you to them, so they never end up under your thumbs, but never turns further off
@@ -150,10 +168,38 @@ export const DOGCAM = {
   /** Hunting, it swings by this share of the rival's bearing off your nose, up to this far (rad). */
   swing: 0.72,
   swingMax: 0.95,
-  /** The horizon tips by this much for each rad/s of turn, up to this far (rad); a helicopter's a good deal less. */
-  tip: 0.085,
-  tipMax: 0.3,
+  /**
+   * It leans into your turns as your plane does: by this much for each rad/s, up to this far (rad); a helicopter's a good deal
+   * less. Leaning lifts whoever is on the inside of the turn. Once that would have one of you out of the clear part of the
+   * picture (see `fit`) it's held back, and from this much over (halves of its height) it goes only as far as you both fit.
+   * But never to less than this, or it would lie flat just as you turn hard to get at them, or away.
+   */
+  tip: 0.2,
+  tipMax: 0.48,
   tipHeli: 0.035,
+  tipOver: 0.15,
+  tipLeast: 0.2,
+  /**
+   * Your own plane is drawn over by that lean too, or it would look level just as everything else tips. So on the picture it's as
+   * far over as it is in the air, up to this far (rad): any further and a wide one would be edge-on.
+   */
+  bankMost: 0.72,
+  /**
+   * The picture slides up and down to keep you both in that part of it. Hunted, that's with this much of your wings below the
+   * words, as long as the middle of whoever is lower stays this near its own middle (halves of its height).
+   */
+  tips: 0.8,
+  keepIn: 0.8,
+  /**
+   * And it slides over, by up to this much, to keep you both off the thumb buttons with this much between (halves of its height).
+   * That never takes the other flyer further than this toward its other side, where your steering thumb is (1 is its edge).
+   */
+  slide: 0.75,
+  slideGap: 0.03,
+  slideTo: 0.62,
+  /** As they go out at the side of it, from this far over to this (1 is its edge), they count for less and less. */
+  sideFrom: 0.8,
+  sideTo: 1.1,
   /** A barrel roll: it punches in to this far behind you and over you, looking right at you: this far past you and this high (m). */
   rollBack: 5,
   rollUp: 2,
@@ -208,6 +254,9 @@ export function slimShot(lens: { x: number; y: number; z: number }, x: number, y
 /** How far flyer `o`'s wings reach from its middle (m): out to each side, or up in a steep bank. */
 const wingspan = (o: Player): number => WINGTIPS[o.def.id]?.[0] ?? DOGCAM.rotor;
 
+/** How far it is from flyer `o`'s middle to the edge of its outline (m). */
+const halfOf = (o: Player): number => (o.def.highFlyer ? DOGCAM.halfWide : DOGCAM.half);
+
 /** The room flyer `o` takes up in the picture, wings and all: its middle stands at `x`, `y`, and a meter is `m` long there. */
 export function flyerBox(o: Player, x: number, y: number, m: number): Rect {
   const r = wingspan(o) * m;
@@ -222,6 +271,9 @@ export class DogCam {
   roll = 0;
   /** How far it has punched in for a barrel roll, 0 to 1. */
   punch = 0;
+  /** The shape of the picture: how many times as wide as it is high. And the thumb buttons that stand over it (see thumbsOf in clearview.ts). */
+  shape = 2;
+  thumbs: readonly ThumbSpot[] = [];
   /** How tight behind you it is: 1 hunting, 0 when it's anywhere further out. */
   get tight(): number {
     return this.k * this.hunt;
@@ -230,13 +282,19 @@ export class DogCam {
   get chase(): number {
     return this.tight * this.on;
   }
-  /** How far down the picture there may be words, as a share of its height (see brimOf in clearview.ts). */
+  /** How near a rival coming at you has got: 1 as they go by, with the view all the way in. */
+  get rush(): number {
+    return this.tight * this.pass;
+  }
+  /** How far down the picture there may be words, as a share of its height, and how far out from its middle, in halves of it (see brimOf and brimWide in clearview.ts). */
   brim = 0;
+  brimWide = Infinity;
   /** How much of the usual width of view it takes in, 1 or a little less. In a roll or loop it's all of it, to see them go by. */
   get lens(): number {
     const hunted = DOGCAM.zoom * this.long * (1 - this.under) * (1 - this.hunt);
     const chasing = this.on * mix(DOGCAM.zoomFar, DOGCAM.zoomNear, this.closing) * mix(DOGCAM.zoomLevel, 1, this.tucked) * (1 - this.high) * this.hunt;
-    return Math.max(1 - (hunted + chasing) * this.k * (1 - this.punch) * (1 - this.loop), this.open * this.hunt);
+    const passing = DOGCAM.passZoom * this.pass * this.hunt;
+    return Math.max(1 - (hunted + chasing + passing) * this.k * (1 - this.punch) * (1 - this.loop), this.open);
   }
   /** How much higher than usual it flies to hunt a rival above (it drops a little) or below you (m). */
   private get climb(): number {
@@ -275,6 +333,28 @@ export class DogCam {
   private preyY = 0;
   private soar = 0;
   private open = 0;
+  /** How far over you they were a frame ago (m), and how fast they're dropping past you (m/s, below 0). */
+  private preyOver = 0;
+  private fall = 0;
+  /** How far it should stand back to have you both in the picture, as a share of how far off it is, and what that has eased to. */
+  private stand = 0;
+  private stood = 0;
+  /** How near they've got, coming at you, 0 to 1 (see passFar). */
+  private pass = 0;
+  /** The furthest it should lean to your left and to your right (rad), and what that has eased to. */
+  private leanLeft: number = DOGCAM.tipMax;
+  private leanRight: number = DOGCAM.tipMax;
+  private tipLeft: number = DOGCAM.tipMax;
+  private tipRight: number = DOGCAM.tipMax;
+  /** Which side the thumb buttons are on: 1 your right, -1 your left. */
+  private hand = 1;
+  /** How far the picture should be slid over, away from the buttons, and up (halves of its height), and what those have eased to. */
+  private aside = 0;
+  private raise = 0;
+  private asideNow = 0;
+  private raiseNow = 0;
+  /** 0 in a barrel roll, when it's you it looks at, and otherwise 1. */
+  private still = 1;
   /** Hunted: how far behind you it flies, how much higher than you the chaser is, and how far out it has slid (above 0 to your left). */
   private tail: number = DOGCAM.wait;
   private rise: number = DOGCAM.waitUp - DOGCAM.over;
@@ -294,21 +374,48 @@ export class DogCam {
   private foeT = 0;
   private heli = false;
   private wide = false;
+  /** How far your wings reach, and your outline (m). */
+  private span: number = DOGCAM.rotor;
+  private half: number = DOGCAM.half;
   private wait = 0;
   private turn = 0;
   private lastH = Number.NaN;
+  /** How far it leans into your turn, without what a barrel roll throws in (rad). */
+  private into = 0;
+  /** How far over your plane looks on the picture, to either side (rad), and what that has eased to. */
+  private tilted = 0;
+  private banked = 0;
 
   reset(): void {
-    this.k = this.loop = this.yaw = this.roll = this.punch = this.foeT = this.lift = this.crowd = this.on = this.closing = this.high = this.extra = this.wait = this.turn = 0;
+    this.k = this.loop = this.yaw = this.roll = this.punch = this.foeT = this.lift = this.crowd = this.on = this.closing = this.high = this.pass = this.extra = this.wait = this.turn = 0;
     this.foe = this.prey = undefined;
-    this.soar = this.open = 0;
+    this.soar = this.open = this.fall = this.into = this.tilted = this.banked = 0;
     this.lastH = Number.NaN;
     this.settle();
   }
 
+  /**
+   * How far over to draw your own plane (rad, as a model turns: below 0 to its left) when it's `own` over by itself, with
+   * `shown` of the view's lean in the picture (see bankMost). In a `stunt` it spins as it likes.
+   */
+  bank(own: number, stunt: boolean, shown = 1): number {
+    const lean = this.into * this.k * shown;
+    const most = Math.max(DOGCAM.bankMost, Math.min(Math.abs(own), Math.abs(own + lean)));
+    const looks = clamp(own, -most, most);
+    this.tilted = stunt ? 0 : Math.abs(looks);
+    return looks - lean;
+  }
+
+  /** How far your plane reaches below its middle on the picture (m): its outline, `least`, or a wing with it banked right over. */
+  private foot(least: number): number {
+    return Math.max(least, Math.sin(this.banked) * this.span);
+  }
+
   /** Back to the usual view, not yet turned to anyone. */
   private settle(): void {
-    this.near = this.slid = this.under = this.aim = this.long = this.out = 0;
+    this.near = this.slid = this.under = this.aim = this.long = this.out = this.aside = this.asideNow = this.raise = this.raiseNow = this.stand = this.stood = 0;
+    this.leanLeft = this.leanRight = this.tipLeft = this.tipRight = DOGCAM.tipMax;
+    this.still = 1;
     this.tail = DOGCAM.wait;
     this.rise = DOGCAM.waitUp - DOGCAM.over;
     this.facing = Number.NaN;
@@ -323,14 +430,21 @@ export class DogCam {
     const ease = (rate: number): number => Math.min(1, dt * rate);
     this.heli = isHeli(me.def);
     this.wide = !!me.def.highFlyer;
+    this.span = wingspan(me);
+    this.half = halfOf(me);
+    this.hand = leftHanded ? -1 : 1;
     this.foeT = chaser ? 3 : this.foeT - dt;
     this.foe = chaser ?? (this.foeT > 0 && this.foe && this.foe.out <= 0 && !cloaked(this.foe) ? this.foe : undefined);
     // Shaken off, they fly on past you: it turns to them like any rival you're after, as you could well be now.
     if (up && !rival && !chaser && this.foe && Math.abs(bearing(this.foe)) < DOGCAM.beside) rival = this.foe;
     const soar = rival && rival === this.prey && dt > 0 ? clamp((rival.y - this.preyY) / dt, 0, 14) : 0;
     this.soar += (soar - this.soar) * ease(14);
+    const over = rival ? rival.y - me.y : 0;
+    const fall = rival && rival === this.prey && dt > 0 ? clamp((over - this.preyOver) / dt, -14, 0) : 0;
+    this.fall += (fall - this.fall) * ease(14);
     this.prey = rival;
     this.preyY = rival?.y ?? 0;
+    this.preyOver = over;
     this.wait = up && (rival || chaser || m.missileLock) ? DOGCAM.hold : Math.max(0, this.wait - dt);
     const inn = this.wait > 0 && up;
 
@@ -341,6 +455,7 @@ export class DogCam {
     let on = 0;
     let closing = 0;
     let high = 0;
+    let pass = 0;
     if (rival) {
       const d = Math.hypot(rival.x - me.x, rival.z - me.z);
       const off = bearing(rival);
@@ -348,13 +463,18 @@ export class DogCam {
       // Eyes on them while they're ahead or to the side; once they're round behind you it looks where you're going.
       const see = (1 - smooth(1.7, 2.5, Math.abs(off))) * smooth(1.5, 6, d);
       yaw = clamp(off * DOGCAM.swing, -DOGCAM.swingMax, DOGCAM.swingMax) * see;
-      lift = clamp(rival.y - me.y, -6, 6) * see;
+      lift = clamp(over + this.fall * DOGCAM.drop, -6, 6) * see;
       crowd = 1 - smooth(3, 9, d);
       if (after && !this.heli && !this.wide) {
         const away = wrap(Math.atan2(rival.x - me.x, rival.z - me.z) - rival.heading);
         on = (1 - smooth(0.55, 1.05, Math.abs(off))) * (1 - smooth(1, 1.7, Math.abs(away))) * (1 - smooth(22, 30, d));
         closing = 1 - smooth(DOGCAM.chaseNear, DOGCAM.chaseFar, d);
         high = smooth(DOGCAM.highFrom, DOGCAM.highTo, Math.atan2(rival.y - me.y, d + DOGCAM.chaseBack));
+      }
+      if (after) {
+        const near = 1 - smooth(DOGCAM.passNear, DOGCAM.passFar, Math.hypot(d, rival.y - me.y));
+        const facing = Math.cos(wrap(Math.atan2(me.x - rival.x, me.z - rival.z) - rival.heading));
+        pass = near * smooth(0, 0.6, facing) * smooth(-DOGCAM.passUnder, 0, rival.y - me.y) * (1 - smooth(1.7, 2.5, Math.abs(off)));
       }
     }
     // One view or the other; with neither (you've just shaken them off, say) it stays as it is.
@@ -370,7 +490,7 @@ export class DogCam {
       this.under += ((seen ? smooth(DOGCAM.deepFrom, DOGCAM.deepTo, me.y - chaser.y) : 0) - this.under) * ease(4);
       const to = seen ? this.round(me, chaser, Number.isNaN(this.facing) ? heading : this.facing, leftHanded) : { tail: DOGCAM.wait, side: 0, aim: 0 };
       this.tail += (to.tail - this.tail) * ease(3);
-      this.slid += (to.side - this.slid) * ease(4);
+      this.slid += (to.side - this.slid) * ease(6);
       this.aim += (to.aim - this.aim) * ease(4);
       this.long += ((seen ? 1 : 0) - this.long) * ease(3);
     } else this.aim += ((-this.slid * DOGCAM.ahead) / this.tail - this.aim) * ease(4);
@@ -379,8 +499,8 @@ export class DogCam {
     this.near += ((inn ? 1 : 0) - this.near) * ease(inn ? DOGCAM.inRate : DOGCAM.outRate);
     // All the way out, it's ready to start the next one afresh.
     if (!inn && this.near < 0.002) this.settle();
-    const over = me.loopT > 0 ? Math.min(1, 1.6 * Math.sin(Math.PI * (1 - me.loopT / tune.loopTime))) : 0;
-    this.loop += (over - this.loop) * ease(9);
+    const loop = me.loopT > 0 ? Math.min(1, 1.6 * Math.sin(Math.PI * (1 - me.loopT / tune.loopTime))) : 0;
+    this.loop += (loop - this.loop) * ease(9);
     this.k = this.near * (1 - mix(DOGCAM.loopHunted, DOGCAM.loop, this.hunt) * this.loop);
 
     // How fast you're turning, off the heading as drawn.
@@ -393,12 +513,21 @@ export class DogCam {
     this.on += (on - this.on) * ease(on > this.on ? 2.5 : 4);
     this.closing += (closing - this.closing) * ease(4);
     this.high += (high - this.high) * ease(high > this.high ? 14 : 3);
-    let tip = clamp(this.turn * (this.heli ? DOGCAM.tipHeli : DOGCAM.tip), -DOGCAM.tipMax, DOGCAM.tipMax);
+    this.pass += (pass - this.pass) * ease(pass > this.pass ? 10 : 4);
+    this.asideNow += (this.aside - this.asideNow) * ease(5);
+    this.raiseNow += (this.raise - this.raiseNow) * ease(12);
+    this.stood += (this.stand - this.stood) * ease(5);
+    this.banked += (this.tilted - this.banked) * ease(8);
+    this.tipLeft += (this.leanLeft - this.tipLeft) * ease(8);
+    this.tipRight += (this.leanRight - this.tipRight) * ease(8);
+    let tip = clamp(this.turn * (this.heli ? DOGCAM.tipHeli : DOGCAM.tip), -this.tipRight, this.tipLeft);
     const rolling = up && me.rollT > 0;
+    this.into += ((up && !rolling ? tip : 0) - this.into) * ease(rolling ? 16 : 9);
     const u = rolling ? 1 - me.rollT / tune.rollTime : 1;
     if (rolling) tip -= me.rollDir * DOGCAM.rollTip * (1 - smooth(DOGCAM.rollLevel, 1, u));
     const tight = u < DOGCAM.rollStay;
     this.punch += ((tight ? 1 : 0) - this.punch) * ease(tight ? DOGCAM.rollIn : DOGCAM.rollOut);
+    this.still += ((rolling ? 0 : 1) - this.still) * ease(rolling ? DOGCAM.rollIn : DOGCAM.rollOut);
     this.roll += ((up ? tip : 0) - this.roll) * ease(rolling ? 16 : 9);
   }
 
@@ -413,12 +542,11 @@ export class DogCam {
     const d = Math.max(3, (me.x - foe.x) * fx + (me.z - foe.z) * fz);
     this.out ||= leftHanded ? 1 : -1;
     if (across * this.out > DOGCAM.cross) this.out = -this.out;
-    const mine = this.wide ? DOGCAM.halfWide : DOGCAM.half;
-    const theirs = foe.def.highFlyer ? DOGCAM.halfWide : DOGCAM.half;
+    const theirs = Math.max(halfOf(foe), wingspan(foe) * DOGCAM.wings);
     // The gap between you, as it's drawn, grows with how far out the view is and with how far over the other way they are.
     const reach = DOGCAM.shoulder;
-    const need = (DOGCAM.apart * (theirs * (reach + d) + mine * reach) + across * this.out * (reach + d)) / d;
-    const side = this.out * clamp(need, DOGCAM.side, DOGCAM.sideMax);
+    const need = (DOGCAM.apart * (theirs * (reach + d) + this.half * reach) + across * this.out * (reach + d)) / d;
+    const side = this.out * clamp(need, -DOGCAM.sideMax, DOGCAM.sideMax);
     // Round them, not away from them: they stay as big.
     const over = across - side;
     const near = Math.max(DOGCAM.behind, Math.sqrt(Math.max(0, reach ** 2 - over ** 2)));
@@ -436,7 +564,7 @@ export class DogCam {
     const h = this.hunt;
     const p = this.punch;
     const tight = mix(DOGCAM.back, DOGCAM.chaseBack, this.on * mix(DOGCAM.chaseLevel, 1, this.tucked)) + DOGCAM.crowd * this.crowd + (this.wide ? DOGCAM.wideBack * this.beneath : 0);
-    const back = (mix(mix(this.tail + DOGCAM.deepBack * this.under, tight, h), DOGCAM.rollBack, p) + (this.heli ? DOGCAM.heliBack : 0)) * zoom;
+    const back = (mix(mix(this.tail + DOGCAM.deepBack * this.under, tight * (1 + this.stood), h), DOGCAM.rollBack, p) + (this.heli ? DOGCAM.heliBack : 0)) * zoom;
     const up = (mix(mix(mix(DOGCAM.over + this.rise, DOGCAM.deepUp, this.under), mix(DOGCAM.up, DOGCAM.chaseUp, this.on * this.tucked) + this.climb, h), DOGCAM.rollUp, p) + this.extra * (1 - p) + (this.heli ? DOGCAM.heliUp : 0)) * zoom;
     const side = this.slid * (1 - h) * (1 - p) * zoom;
     this.eye.x = x - fx * back + fz * side;
@@ -468,30 +596,135 @@ export class DogCam {
       const to = this.eye.y - Math.tan(Math.min(mid, 1.2)) * Math.hypot(this.at.x - this.eye.x, this.at.z - this.eye.z);
       this.at.y = mix(this.at.y, to, this.under * (1 - h) * (1 - p));
     }
-    // Hunting, whoever you're after stays below the words along the top, and its lens opens up for that if it has to...
-    const over = this.eye.y - y - 0.9;
-    const off = Math.hypot(this.eye.x - x, this.eye.z - z);
-    const you = -Math.atan2(over, off);
-    const reach = (this.wide ? DOGCAM.reachWide : DOGCAM.reachDown) / Math.hypot(off, over);
+    /** Which way someone is from the eye, up and round to your left (rad), and how big a meter looks there. */
+    const sight = (ox: number, oy: number, oz: number) => {
+      const out = Math.hypot(ox - this.eye.x, oz - this.eye.z);
+      const rise = oy + 0.9 - this.eye.y;
+      return { up: Math.atan2(rise, out), left: wrap(Math.atan2(ox - this.eye.x, oz - this.eye.z) - yaw), m: 1 / Math.max(1, Math.hypot(out, rise)) };
+    };
+    const you = sight(x, y, z);
+    const reach = this.foot(this.wide ? DOGCAM.reachWide : DOGCAM.reachDown) * you.m;
     const flat = Math.hypot(this.at.x - this.eye.x, this.at.z - this.eye.z);
     const all = Math.atan(DOGCAM.sees);
-    this.open = 0;
-    if (this.prey && this.brim > 0) {
-      const dx = this.prey.x - this.eye.x;
-      const dy = this.prey.y + this.soar * DOGCAM.trail + 0.9 - this.eye.y;
-      const dz = this.prey.z - this.eye.z;
-      const out = Math.hypot(dx, dz);
-      const them = Math.atan2(dy, out);
-      const wings = wingspan(this.prey) / Math.max(1, Math.hypot(out, dy));
-      const clear = 1 - this.brim - DOGCAM.spare;
+    const clear = 1 - this.brim - DOGCAM.spare;
+    const [cos, sin] = [Math.cos(this.lean), Math.sin(this.lean)];
+    this.open = this.stand = 0;
+    // Hunting, whoever you're after stays below the words along the top, and its lens opens up for that if it has to (and then it stands back)...
+    if (this.prey) {
+      const them = sight(this.prey.x, this.prey.y + this.soar * DOGCAM.trail, this.prey.z);
+      const wings = wingspan(this.prey) * them.m;
       // (Only while they're ahead of it: round to the side they're off the picture.)
-      const ahead = 1 - smooth(0.7, 1.1, Math.abs(wrap(Math.atan2(dx, dz) - yaw)));
-      this.open = clamp((them + wings - you + reach) / (2 * clear * all), 0, 1) * ahead;
-      const least = this.eye.y + Math.tan(them - Math.atan(Math.tan(all * this.lens) * (2 * clear - 1) - wings)) * flat;
+      const ahead = 1 - smooth(0.7, 1.1, Math.abs(them.left));
+      // Leaning toward them lifts them further over you. One coming at you has to be whole at the side of it too.
+      const tall = (them.up - you.up) * cos + them.left * sin + wings + reach;
+      const wide = Math.atan(Math.tan(Math.min(1.4, Math.abs(them.left) + wings)) / this.shape) * smooth(0, 0.4, this.pass);
+      const need = Math.max(tall / (2 * clear), wide) / all;
+      this.open = clamp(need, 0, 1) * ahead * h;
+      this.stand = clamp(need * (1 + this.stood) - 1, 0, DOGCAM.standBack) * ahead * h * (1 - p);
+      const least = this.eye.y + Math.tan(them.up - Math.atan(Math.tan(all * this.lens) * (2 * clear - 1) - wings)) * flat;
       this.at.y += Math.max(0, least - this.at.y) * ahead * h * (1 - p);
     }
     // ...and you stay whole at the bottom, whoever is up there.
-    const most = this.eye.y + Math.tan(you + Math.atan(Math.tan(all * this.lens) - reach)) * flat;
+    const most = this.eye.y + Math.tan(you.up + Math.atan(Math.tan(all * this.lens) - reach)) * flat;
     this.at.y += Math.min(0, most - this.at.y) * h * (1 - p);
+    // Hunted, its lens opens up the same way for the pair of you.
+    if (this.foe) {
+      const them = sight(this.foe.x, this.foe.y, this.foe.z);
+      const over = (them.up - you.up) * cos + wrap(them.left - you.left) * sin;
+      const top = Math.max(DOGCAM.tips * this.span * you.m, over + DOGCAM.tips * wingspan(this.foe) * them.m);
+      const foot = Math.max(this.half * you.m, halfOf(this.foe) * them.m - over);
+      this.open = Math.max(this.open, clamp((top + foot) / (2 * clear * all), 0, 1) * this.long * (1 - h));
+    }
+    this.fit(x, y, z);
+  }
+
+  /** How far over the picture leans as it's drawn (rad, above 0 to your left). */
+  private get lean(): number {
+    return this.roll * this.k;
+  }
+
+  /**
+   * Slides the picture so the two of you are in the clear part of it as it leans: the upper one below the words, the lower one
+   * over its bottom edge, and you both off the thumb buttons. Level, and with no button near you, it's left as it is. Also
+   * works out how far it may lean from here.
+   */
+  private fit(x: number, y: number, z: number): void {
+    const { eye, at } = this;
+    const dx = at.x - eye.x;
+    const dy = at.y - eye.y;
+    const dz = at.z - eye.z;
+    const flat = Math.hypot(dx, dz) || 1;
+    const long = Math.hypot(flat, dy);
+    const half = Math.tan(Math.atan(DOGCAM.sees) * this.lens);
+    const [cos, sin] = [Math.cos(this.lean), Math.sin(this.lean)];
+    /** Where someone is in the picture, right of its middle and up from it, level and as it leans (x, y), and how big a meter looks there, all in halves of its height. */
+    const spot = (ox: number, oy: number, oz: number) => {
+      const ex = ox - eye.x;
+      const ey = oy + 0.9 - eye.y;
+      const ez = oz - eye.z;
+      const along = (ex * dx + ez * dz) / flat;
+      const far = (along * flat + ey * dy) / long;
+      const m = 1 / (Math.max(1, far) * half);
+      const right = ((ez * dx - ex * dz) / flat) * m;
+      const up = ((ey * flat - along * dy) / long) * m;
+      return { far, right, up, m, x: right * cos + up * sin, y: up * cos - right * sin };
+    };
+    const you = spot(x, y, z);
+    /** How far up it's clear for someone that far over who reaches `r`: as far as the words, or beside them to its edge. */
+    const clearTo = (over: number, r: number): number => 1 - 2 * (DOGCAM.spare + this.brim * (1 - smooth(0, DOGCAM.besideWords, Math.abs(over) - r - this.brimWide)));
+    const both = [{ x: you.x, y: you.y, r: this.half * you.m }];
+    this.raise = 0;
+    this.leanLeft = this.leanRight = DOGCAM.tipMax;
+    for (const hunting of [true, false]) {
+      const o = hunting ? this.prey : this.foe;
+      const share = hunting ? this.hunt : (1 - this.hunt) * this.long;
+      if (!o || share < 0.01) continue;
+      const them = spot(o.x, o.y, o.z);
+      const seen = (1 - smooth(DOGCAM.sideFrom, DOGCAM.sideTo, Math.abs(them.right) / this.shape)) * smooth(1, 3, them.far);
+      if (seen <= 0) continue;
+      const above = them.up > you.up;
+      const [upper, lower] = above ? [them, you] : [you, them];
+      const tips = hunting ? 1 : DOGCAM.tips;
+      const reach = (above ? wingspan(o) : this.span) * tips * upper.m;
+      const foot = (above ? this.foot(this.half) : halfOf(o)) * lower.m;
+      // Up till the lower one is whole, or as they'd be with it level. Down till the words are clear of you both. (Hunting, it's
+      // seen to already that they are with it level. Hunted, whoever is behind you is so much nearer that it goes by both of you.)
+      const low = Math.min(foot - 1, lower.up) - lower.y;
+      const top = clearTo(upper.x, reach);
+      const high = hunting ? Math.max(top - reach, upper.up) - upper.y : clearTo(0, 0) - Math.max(you.y + this.span * tips * you.m, them.y + wingspan(o) * tips * them.m);
+      // Without the room for both, the words come first, but hunting not before the whole of you, and hunted not before most of them.
+      const least = hunting ? low : Math.min(-DOGCAM.keepIn, lower.up) - lower.y;
+      this.raise += Math.max(least, Math.min(high, Math.max(0, low))) * share * seen * this.still;
+      if (share < 0.5) continue;
+      both.push({ x: them.x, y: them.y, r: halfOf(o) * them.m });
+      // Leaning toward the side the upper one is on lifts it further over the other, the most with it right above.
+      const room = Math.max(top + 1 - reach - foot, upper.up - lower.up);
+      const left = lower.right - upper.right;
+      const apart = Math.hypot(left, upper.up - lower.up);
+      if (apart > room) {
+        const most = Math.abs(Math.atan2(left, upper.up - lower.up)) - Math.acos(room / apart);
+        const held = mix(DOGCAM.tipMax, clamp(most, DOGCAM.tipLeast, DOGCAM.tipMax), smooth(0, DOGCAM.tipOver, apart - room) * seen);
+        if (left > 0) this.leanLeft = held;
+        else this.leanRight = held;
+      }
+    }
+    const up = this.raiseNow;
+    // Off the buttons, as far as the other one stays in the picture on its other side.
+    let push = 0;
+    for (const q of both)
+      for (const b of this.thumbs) {
+        const reach = b.r + q.r + DOGCAM.slideGap;
+        const over = Math.abs(q.y + up - b.y);
+        if (over < reach) push = Math.max(push, (q.x - b.x) * this.hand + Math.sqrt(reach ** 2 - over ** 2));
+      }
+    const spare = Math.min(...both.map((q) => q.x * this.hand)) + DOGCAM.slideTo * this.shape;
+    this.aside = Math.min(push, DOGCAM.slide, Math.max(0, spare)) * this.still;
+    // Moving the picture one way is turning the view the other.
+    const over = this.asideNow * this.hand;
+    const right = (over * cos + up * sin) * half * long;
+    const rise = (over * sin - up * cos) * half * long;
+    at.x += (-right * dz) / flat - (rise * dx * dy) / (flat * long);
+    at.y += (rise * flat) / long;
+    at.z += (right * dx) / flat - (rise * dz * dy) / (flat * long);
   }
 }

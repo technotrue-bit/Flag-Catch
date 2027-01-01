@@ -61,6 +61,19 @@ describe("a track", () => {
     }
   });
 
+  it("a bulldozer's has a bar across each link, its bright top a shape of its own that rolls with the rest", () => {
+    const [a, b] = [0, 1].map((p) => trackShapes(belt, 0.42, 1, 1, p, true));
+    expect(now.tips).toBeUndefined();
+    const [tips, feet] = [corners(a.tips!), corners(a.pads)];
+    expect(tips).toHaveLength(belt.links * 4);
+    // Each top is as far off the belt as the highest of its bar.
+    const off = (p: THREE.Vector3) => Math.min(...around.map((q) => Math.hypot(p.z - q.z, p.y - q.y)));
+    const high = Math.max(...feet.slice(0, 200).map(off));
+    for (const p of tips.slice(0, 40)) expect(off(p)).toBeCloseTo(high, 2);
+    // One link on, each is where the next one was.
+    for (const p of corners(b.tips!).slice(0, 40)) expect(Math.min(...tips.map((q) => q.distanceTo(p)))).toBeLessThan(1e-3);
+  });
+
   it("the ride going forward, its top runs ahead and its foot stays put on the ground as the ride moves over it", () => {
     const step = belt.pitch / 2;
     corners(now.pads).forEach((p, i) => {
