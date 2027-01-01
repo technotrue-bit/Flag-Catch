@@ -26,7 +26,9 @@ import { sculptSteps, SCULPT_BLEND, SCULPT_BLEND_HEAD, SCULPT_CELL, SCULPT_MIN_R
 import type { Graphics } from "./settings";
 import { buildRescueHeli } from "./helimodel";
 import { type Steps, drain } from "./slices";
-import { TANK, buildTank, tankTrack } from "./tankmodel";
+import { type Crawler, crawlerMarks, crawlerTrack } from "./crawler";
+import { DOZER, DOZER_TRACKS, buildDozer } from "./dozermodel";
+import { TANK_TRACKS, buildTank } from "./tankmodel";
 import { rolling } from "./trackshape";
 import { SLED_PARTS, SNOWMO, type SledPart, buildSled } from "./sledmodel";
 import { backGeo, bellyGeo, deckGeo, finBandGeo, finGeo, mouthGeo, stripeGeo, teethGeo } from "./shipshape";
@@ -103,16 +105,15 @@ export interface AnimalRig {
   closeGun?: THREE.Object3D;
   /**
    * The Dozer Mammoth's bulldozer: the blade on its push arms (rotate x to raise it, move z to ram), the shield
-   * wall's center panel on its top edge (scale.y from 0 hidden to 1 up), the cleats along the top of each
-   * track (userData.side 1 left / -1 right; slide each along z by its track's travel modulo TREAD_GAP),
-   * and the tip of its exhaust stack.
+   * wall's center panel on its top edge (scale.y from 0 hidden to 1 up), and the tip of its exhaust stack.
    */
   blade?: THREE.Object3D;
   bladeTop?: THREE.Object3D;
   /** The wall's side wings, left (+x) then right: grow them out by scale x and y (0 hidden to 1 full). */
   bladeWings?: THREE.Object3D[];
-  treads?: THREE.Object3D[];
   exhaust?: THREE.Object3D;
+  /** The two tracks of a ride that runs on them (userData.side 1 left / -1 right): rollTrack rolls each (trackshape.ts). */
+  treads?: THREE.Object3D[];
   /**
    * The Shark Carrier's ship: its tail, which sways; its radar, which turns; and the flight of jets and the helicopter
    * on its deck, hidden while they're out. (Its deck gun is `closeGun`.)
@@ -213,11 +214,6 @@ const KNIT = 0.6;
 const HARD_HATS = new Set(["mammoth", "turtle", "raven", "frog"]);
 /** Eyes, and the small wet bits on a face (noses, goggle lenses): glossy. */
 const GLOSSY = -1;
-
-/** Cleats on each run of a dozer track: how many, where the first sits and how far apart. */
-export const TREAD_GAP = 0.25;
-const TREAD_CLEATS = 7;
-const TREAD_FROM = -0.97;
 
 /** Morph target slots on AnimalRig.face. */
 export const FACE_BLINK = 0;
@@ -1239,6 +1235,16 @@ function* makeAnimal(id: string, team: string): Steps<AnimalRig> {
     body.add(w);
     wheels.push(w);
   };
+  /** Put a ride on two rolling tracks (main.ts rolls them), with what marks the ground under them `ahead` of its middle and behind. */
+  const crawl = (c: Crawler, ahead: number) => {
+    for (const s of [-1, 1]) {
+      const { track, poses, pitch } = crawlerTrack(c, s);
+      track.userData.rolls = { poses, pitch };
+      body.add(track);
+      treads.push(track);
+    }
+    for (const w of crawlerMarks(c, ahead)) wheelAt(w);
+  };
 
   switch (id) {
     case "lion": {
@@ -1753,63 +1759,20 @@ function* makeAnimal(id: string, team: string): Steps<AnimalRig> {
       break;
     }
     case "mammoth": {
-      // A bulldozer: two crawler tracks, a yellow hull with the engine up front and an exhaust stack, an open seat,
-      // and the blade on two push arms. The Mammoth drives it in a team hard hat.
-      const YEL = "#f2b42c";
-      const DARK = "#3b3550";
-      for (const s of [-1, 1]) {
-        const x = s * 0.8;
-        // The track's loop (the tread belt), with the cleats riding on it (see treads), guards over its ends.
-        add(rbox(TIRE, 0.38, 0.6, 2.4, x, 0.3, -0.05, 0.28));
-        add(rbox(YEL, 0.44, 0.08, 0.36, x, 0.66, 0.95, 0.03));
-        add(rbox(YEL, 0.44, 0.08, 0.34, x, 0.66, -1.09, 0.03));
-        // Road wheels on the outside of the belt.
-        for (const z of [-0.5, 0, 0.45]) add(cyl(METAL, 0.12, 0.05, s * 1.0, 0.2, z, 0, 0, Math.PI / 2, false));
-        // Drive sprocket (back) and idler (front) hubs. Their wheels are empty: they mark where the track meets the
-        // ground, for the spray and tracks it leaves (see spray.ts), and cost no draws; the cleats show it rolling.
-        for (const z of [-0.98, 0.88]) {
-          add(cyl(METAL, 0.19, 0.06, s * 1.0, 0.3, z, 0, 0, Math.PI / 2, false));
-          add(rbox("#fffdf6", 0.07, 0.24, 0.24, s * 1.02, 0.3, z, 0.04));
-          const w = new THREE.Group();
-          w.position.set(x, 0.3, z);
-          w.userData.radius = 0.3;
-          w.userData.tread = 0.38;
-          wheelAt(w);
-        }
-        // The cleats along the top of the belt: one draw a track, crawling round as it drives (see treads). The
-        // bottom of the belt lies on the ground, out of sight.
-        const g = new THREE.Group();
-        g.position.set(x, 0.6, 0);
-        for (let k = 0; k < TREAD_CLEATS; k++) g.add(rbox("#5a5370", 0.41, 0.07, 0.1, 0, 0, TREAD_FROM + k * TREAD_GAP, 0.02));
-        g.userData.side = s;
-        body.add(g);
-        treads.push(g);
+      // A bulldozer on two crawler tracks, with its blade on push arms (see dozermodel.ts). The Mammoth drives it in a
+      // team hard hat.
+      const dozer = buildDozer(team, body);
+      blade = dozer.blade;
+      bladeTop = dozer.top;
+      bladeTop.scale.set(1, 0.01, 1);
+      bladeTop.visible = false;
+      for (const w of dozer.wings) {
+        w.scale.set(0.01, 0.01, 1);
+        w.visible = false;
+        bladeWings.push(w);
       }
-      // Hull, engine hood with a grille and a team stripe, and the exhaust stack.
-      add(rbox(YEL, 1.24, 0.5, 2.1, 0, 0.62, -0.05, 0.12));
-      add(rbox(YEL, 1.0, 0.46, 0.85, 0, 1.08, 0.5, 0.12));
-      add(rbox(DARK, 0.7, 0.28, 0.04, 0, 1.06, 0.93, 0.02));
-      for (let k = 0; k < 3; k++) add(rbox("#5a5370", 0.66, 0.03, 0.02, 0, 0.98 + k * 0.08, 0.955, 0.01));
-      add(rbox(team, 0.24, 0.03, 0.86, 0, 1.32, 0.5, 0.01));
-      add(cyl("#4a4558", 0.07, 0.62, 0.4, 1.5, 0.8));
-      add(cyl("#2b2738", 0.09, 0.08, 0.4, 1.82, 0.8));
-      exhaust.position.set(0.4, 1.88, 0.8);
-      // The grenade launcher on the hood's other front corner: a stubby olive tube cocked up and forward (sim's
-      // fireGrenade fires from its mouth).
-      add(rbox("#5f6b3a", 0.2, 0.14, 0.3, -0.4, 1.36, 0.45, 0.04));
-      add(limb("#5f6b3a", 0.09, [-0.4, 1.36, 0.4], [-0.4, 1.6, 0.8]));
-      add(cyl("#2b2738", 0.1, 0.05, -0.4, 1.62, 0.83, 0.55));
-      // An amber work light on the hood's back corner, and a ripper tooth at the back.
-      add(ball("#ffb21f", 0.14, 0.12, 0.14, -0.38, 1.36, 0.18));
-      add(rbox(YEL, 0.9, 0.3, 0.18, 0, 0.55, -1.18, 0.06));
-      add(limb(METAL, 0.06, [0, 0.5, -1.25], [0, 0.12, -1.45]));
-      // Seat and backrest; levers in its front paws.
-      add(rbox(DARK, 0.92, 0.28, 0.78, 0, 0.98, -0.5, 0.1));
-      add(rbox(DARK, 0.92, 0.62, 0.16, 0, 1.3, -0.95, 0.08));
-      for (const s of [-1, 1]) {
-        add(limb(METAL, 0.035, [s * 0.3, 0.9, 0.0], [s * 0.34, 1.3, 0.12]));
-        add(ball("#e8455b", 0.1, 0.1, 0.1, s * 0.34, 1.33, 0.13, false));
-      }
+      exhaust.position.set(...DOZER.exhaust);
+      crawl(DOZER_TRACKS, 0.9);
       // The Mammoth itself, sitting in the seat.
       add(ball("#8a5a3b", 1.3, 1.2, 1.4, 0, 1.62, -0.4));
       // A shaggy saddle of wool: a lumpy ridge along its back, and a ragged fringe hanging round the rim.
@@ -1849,46 +1812,6 @@ function* makeAnimal(id: string, team: string): Steps<AnimalRig> {
         head.add(ball("#6b4430", 0.15, 0.74, 0.62, s * 0.59, 0.02, -0.05));
         head.add(ball("#e8a0a0", 0.06, 0.48, 0.4, s * 0.54, 0, 0.01, false));
       }
-      // The blade, on push arms hinged at the hull's sides (see BLADE_* in main.ts).
-      blade = new THREE.Group();
-      blade.position.set(0, 0.62, 0.3);
-      for (const s of [-1, 1]) {
-        blade.add(limb(YEL, 0.08, [s * 0.68, 0, 0], [s * 0.66, -0.22, 0.86]));
-        blade.add(limb(METAL, 0.05, [s * 0.34, 0.36, 0.3], [s * 0.34, 0.12, 0.88]));
-        blade.add(rbox(YEL, 0.12, 0.7, 0.1, s * 0.66, -0.12, 0.88, 0.03));
-      }
-      blade.add(rbox(YEL, 2.06, 0.9, 0.14, 0, -0.12, 0.98, 0.05));
-      blade.add(rbox(METAL, 2.12, 0.1, 0.2, 0, -0.56, 1.02, 0.03));
-      for (const s of [-1, 1]) blade.add(rbox(METAL, 0.12, 0.5, 0.2, s * 1.03, -0.36, 1.02, 0.03));
-      blade.add(rbox(team, 1.7, 0.14, 0.03, 0, 0.04, 1.06, 0.01));
-      // The wall it raises: a center panel that slides up out of the blade's top edge, and a wing on each side that
-      // telescopes out sideways and up, together a wall 7 m across and 2.7 m high (tune.bladeWide/Tall, and WALL in
-      // bladeface.ts, which draws the hits on it).
-      // Each grows from its hinge (scale 0 to 1, see main.ts), so it's hidden away inside the blade when down.
-      bladeTop = new THREE.Group();
-      bladeTop.position.set(0, 0.3, 0.92);
-      bladeTop.add(rbox(YEL, 2.0, 1.76, 0.1, 0, 0.88, 0, 0.04));
-      bladeTop.add(rbox(team, 1.7, 0.18, 0.03, 0, 1.1, 0.06, 0.01));
-      bladeTop.add(rbox(DARK, 0.9, 0.08, 0.03, 0, 0.66, 0.06, 0.02));
-      for (const s of [-1, 1]) bladeTop.add(rbox(METAL, 0.08, 1.7, 0.14, s * 0.98, 0.87, 0, 0.02));
-      bladeTop.scale.set(1, 0.01, 1);
-      blade.add(bladeTop);
-      for (const s of [-1, 1]) {
-        const w = new THREE.Group();
-        w.position.set(s * 1.0, -0.6, 0.92);
-        w.add(rbox(YEL, 2.5, 2.64, 0.1, s * 1.25, 1.32, 0, 0.04));
-        w.add(rbox(team, 2.15, 0.18, 0.03, s * 1.25, 2.0, 0.06, 0.01));
-        w.add(rbox(team, 2.15, 0.18, 0.03, s * 1.25, 0.45, 0.06, 0.01));
-        w.add(rbox(METAL, 0.1, 2.62, 0.16, s * 2.45, 1.32, 0, 0.02));
-        w.add(rbox(METAL, 2.44, 0.08, 0.14, s * 1.25, 2.62, 0, 0.02));
-        // A rib up the middle, so so wide a panel reads as steel plate.
-        w.add(rbox(METAL, 0.08, 2.5, 0.13, s * 1.2, 1.3, 0, 0.02));
-        w.scale.set(0.01, 0.01, 1);
-        w.visible = false;
-        blade.add(w);
-        bladeWings.push(w);
-      }
-      body.add(blade);
       flagMount.position.set(0, 2.2, -0.95);
       break;
     }
@@ -2935,20 +2858,7 @@ function* makeAnimal(id: string, team: string): Steps<AnimalRig> {
       gun = tank.gun;
       closeGun = tank.closeGun;
       turret = tank.pod;
-      for (const s of [-1, 1]) {
-        const { track, poses, pitch } = tankTrack(s);
-        track.userData.rolls = { poses, pitch };
-        body.add(track);
-        treads.push(track);
-        // These mark where its track meets the ground, for the spray and the prints it leaves (see spray.ts).
-        for (const z of [0.8, -0.8]) {
-          const w = new THREE.Group();
-          w.position.set(s * TANK.track, 0.3, z);
-          w.userData.radius = 0.3;
-          w.userData.tread = TANK.wide;
-          wheelAt(w);
-        }
-      }
+      crawl(TANK_TRACKS, 0.8);
       // The turtle's front flippers resting on the hatch rim.
       for (const s of [-1, 1]) {
         const flipper = ball(SKIN, 0.34, 0.1, 0.18, s * 0.34, 1.47, 0.18);
