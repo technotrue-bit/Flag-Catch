@@ -89,7 +89,7 @@ describe("the clouds by the sun", () => {
     const P = lightFor(WORLDS[0].palette, "day").palette;
     const look = skyLookFor("day", 0, false);
     const dome = buildSkyDome(P, look).material as THREE.ShaderMaterial;
-    const far = backdropMesh(new THREE.BufferGeometry(), { sky: P.skyHorizon, fog: P.fog, air: farAir(P, "day"), glow: look.glow, glowAmount: look.glowAmount, time: "day", haze: 0, sunward: look.sunward, sunHaze: sunHaze(P, "day") }, 0).mesh.material as THREE.ShaderMaterial;
+    const far = backdropMesh(new THREE.BufferGeometry(), { air: farAir(P, "day", 0), fog: P.fog, glow: look.glow, glowAmount: look.glowAmount, time: "day", haze: 0, sunward: look.sunward, sunHaze: sunHaze(P, "day") }, 0).mesh.material as THREE.ShaderMaterial;
     expect(far.uniforms.uSunHaze.value).toEqual(dome.uniforms.uSunHaze.value);
     expect(far.uniforms.uSunward.value).toBe(dome.uniforms.uSunward.value);
     // Through cream first: gold straight over the mountains' blue is grey.

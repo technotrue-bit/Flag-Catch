@@ -72,48 +72,83 @@ function sunAhead(az: number): number {
  */
 export function sunOn(az: number, yaw: number, steep: number): number {
   const level = Math.sqrt(1 - SUN_DIR.y * SUN_DIR.y);
-  const toward = (Math.sin(yaw) * sunRight(az) - Math.cos(yaw) * sunAhead(az)) * level * steep + SUN_DIR.y * Math.sqrt(1 - steep * steep);
+  // Looking toward the sun, its light still wraps some way round onto the slopes you see: that side of the world would be
+  // one dark cut-out otherwise.
+  const facing = Math.cos(yaw) * sunAhead(az) * (Math.cos(yaw) > 0 && sunAhead(az) > 0 ? 0.5 : 1);
+  const toward = (Math.sin(yaw) * sunRight(az) - facing) * level * steep + SUN_DIR.y * Math.sqrt(1 - steep * steep);
   return smooth(0.26, 0.9, toward);
 }
 
 /** Paints a color as it looks with this much sun on it (0 to 1). */
 export type FarLight = (c: Rgb, sun: number) => Rgb;
 
+const WHITE: Rgb = hex("#ffffff");
+/** A color's hue alone, at even brightness. */
+const hueOf = (c: string): Rgb => mul(hex(c), 1 / Math.max(1e-4, brightness(hex(c))));
+
+/** How much cloud is between the sun and the far world: 1 in rain and storms, half in a volcano's smoke, 0 under a clear sky. */
+export function cloudOver(world: WorldDef, rain: number): number {
+  return rain > 0 || world.storm || world.visualStorm ? 1 : world.liquid === "lava" ? 0.5 : 0;
+}
+
+/** The hour's sunlight at even brightness: gold by day, silver under the moon, and hardly either under cloud. */
+function farGold(P: WorldPalette, time: Daytime, cloud: number): Rgb {
+  const gold = mix(WHITE, hueOf(P.sun), time === "night" ? 0.3 : 0.8 - 0.6 * cloud);
+  // A shade nearer yellow: seen through blue air, a redder gold turns pink.
+  gold.g *= 1.05;
+  return gold;
+}
+
 /**
  * The hour's light on the far mountains. A slope in the sun is warm: it takes the sun's own color, and rock that is
  * painted blue for the distance shows what it's made of. Out of the sun it's deep and keeps its blue, which the air
  * deepens further (see the shader). Under cloud there is less between the two.
  */
-export function farLight(P: WorldPalette, time: Daytime, overcast: boolean): FarLight {
-  const hue = (c: string): Rgb => mul(hex(c), 1 / Math.max(1e-4, brightness(hex(c))));
-  const gold = mix(hex("#ffffff"), hue(P.sun), time === "night" ? 0.3 : 0.8);
-  // A shade nearer yellow: seen through blue air, a redder gold turns pink.
-  gold.g *= 1.05;
-  const rock = hue(P.rock);
-  const [high, low] = overcast ? [0.95, 0.66] : [1.2, 0.46];
+export function farLight(P: WorldPalette, time: Daytime, cloud: number): FarLight {
+  const gold = farGold(P, time, cloud);
+  const rock = hueOf(P.rock);
+  // (By night the air is dim: near slopes can't be brighter than far ones or the distance turns inside out.)
+  const [high, low] = time === "night" ? [0.62, 0.3] : [1.2 - 0.25 * cloud, 0.46 + 0.2 * cloud];
   return (c, sun) => {
-    const blue = clamp01(((c.b - c.r) / Math.max(1e-4, c.b)) * 1.3);
-    const lit = mul(mix(c, mul(rock, brightness(c)), 0.9 * blue), high * (1 + 0.6 * blue)).multiply(gold) as Rgb;
+    const most = Math.max(1e-4, c.r, c.b);
+    const blue = clamp01(((c.b - c.r) / most) * 1.3) * (1 - 0.8 * cloud);
+    // (What's warm already needs less of the sun's gold.)
+    const warm = clamp01((c.r - c.b) / most);
+    const lit = mul(mix(c, mul(rock, brightness(c)), 0.9 * blue), high * (1 + 0.6 * blue)).multiply(mix(gold, WHITE, 0.3 * warm)) as Rgb;
+    // Past white it pales, as snow does, instead of turning yellow.
+    const over = Math.max(lit.r, lit.g, lit.b) - 1;
+    if (over > 0) lit.multiplyScalar(1 / (1 + over)).lerp(WHITE, Math.min(0.75, 1.1 * over));
     return sunny(mix(mul(c, low), lit, sun), sun * 0.95);
   };
 }
 
-/**
- * The far air's own hue (see airHue). It's the blue of the sky overhead that fills the distance: at sunset the glow along
- * the horizon would turn the mountains pink, shade and all.
- */
-export function farAir(P: WorldPalette, time: Daytime): THREE.Color {
-  return airHue(mixHex(P.fog, P.skyTop, time === "sunset" ? 0.85 : 0.5));
+/** The air between you and the far mountains. */
+export interface FarAir {
+  /** The hue everything far off turns, at even brightness. */
+  hue: THREE.Color;
+  /** The haze itself, which the ranges fade into, in front of a slope in the shade. */
+  shade: THREE.Color;
+  /** And in front of a sunny one, where the air is lit too: far peaks stay gold instead of greying. */
+  lit: THREE.Color;
 }
 
-/** The hue things far off turn, at even brightness: the air's own, made fuller. */
-function farHue(air: THREE.Color): THREE.Color {
-  return air.clone().multiply(air).lerp(air, 0.4);
-}
+/** How bright the haze is in front of a sunny slope, next to a shaded one: most where the sky is darkest. */
+const LIT_AIR: Record<Daytime, number> = { morning: 1.25, day: 1.15, sunset: 1.4, night: 1.9 };
 
-/** The far air's color away from the sun, which the ranges fade into: the sky's own blue as it is behind them, not the pale horizon's. */
-export function farHaze(sky: string, air: THREE.Color): THREE.Color {
-  return hex(sky).lerp(farHue(air).multiplyScalar(0.44), 0.8);
+export function farAir(P: WorldPalette, time: Daytime, cloud: number): FarAir {
+  // Its hue lies between the haze along the horizon and the sky overhead (see airHue); at sunset nearer overhead, for
+  // violet shade under gold light instead of pink all over.
+  const air = airHue(mixHex(P.fog, P.skyTop, time === "sunset" ? 0.58 : 0.5)).lerp(WHITE, 0.45 * cloud);
+  const hue = air.clone().multiply(air).lerp(air, 0.4);
+  // The haze is the sky's own blue as it is behind the peaks, not the pale horizon's, and always a little deeper than the
+  // sky low down; nearer its brightness where that's dark, so that at night the farthest peaks are the palest.
+  const sky = hex(P.skyHorizon);
+  const k = brightness(sky);
+  const shade = sky.clone().lerp(hue.clone().multiplyScalar(k * (0.75 - 0.25 * smooth(0.1, 0.5, k))), 0.8);
+  const gold = farGold(P, time, cloud);
+  // (Moonlight leaves the haze its own blue; sunlight makes it gold.)
+  const lit = mul(gold, brightness(shade)).lerp(gold.clone().multiply(shade), time === "night" ? 0.8 : 0.3).multiplyScalar(LIT_AIR[time]);
+  return { hue, shade, lit };
 }
 
 /** What the sea turns toward its far edge: deeper than the haze that stands on it, so there's a horizon to see. */
@@ -428,8 +463,8 @@ export function range(p: Painter, rng: Rng, spec: RangeSpec): void {
   /** The rock at height e with this much sun on it, darker toward the foot. */
   const rock = (sun: number, e: number): Rgb => {
     const up = clamp01(e / r.high);
-    // The sun's side is clearest near the top; low down both sink into the same mist.
-    return p.light(mix(foot, r.color, up), sun * Math.min(1, 0.45 + up * 1.3));
+    // The sun's side is clearest near the top; low down both sink into the same cool mist.
+    return p.light(mix(foot, r.color, up), sun * Math.min(1, 0.25 + up * 1.7));
   };
   /** The skyline's height at x. */
   const skyAt = (x: number): number => {
@@ -1501,7 +1536,7 @@ export function paintBackdrop(input: BackdropInput, painter = new Painter()): Pa
     n: (full) => Math.max(1, Math.round(full * busy)),
     bearing: (around, spread) => around + (rng() * 2 - 1) * spread,
   };
-  painter.light = farLight(P, time, rain > 0 || !!(world.storm || world.visualStorm) || world.liquid === "lava");
+  painter.light = farLight(P, time, cloudOver(world, rain));
   // Faint, tall ranges far behind everything, for depth: the world goes on.
   if (level !== "low") {
     const ghost = world.id === "lava" ? hex("#3a2a36") : mix(hex(P.skyTop), hex(P.rock), 0.35);
@@ -1514,11 +1549,9 @@ export function paintBackdrop(input: BackdropInput, painter = new Painter()): Pa
 /* -------------------------------------------------------------- material */
 
 export interface BackdropLook {
-  /** The sky low on the horizon, and the sea mist at the waterline. */
-  sky: string;
+  /** The air in front of it all, and the sea mist at the waterline. */
+  air: FarAir;
   fog: string;
-  /** The far air's hue (see farAir). */
-  air: THREE.Color;
   /** The dome's warm band toward the sun, and how strong. */
   glow: string;
   glowAmount: number;
@@ -1556,7 +1589,8 @@ export function backdropMesh(geo: THREE.BufferGeometry, look: BackdropLook, wate
     uniforms: {
       uTime: { value: 0 },
       uTint: { value: new THREE.Vector3(...l.tint) },
-      uHaze: { value: farHaze(look.sky, look.air) },
+      uHaze: { value: look.air.shade },
+      uHazeLit: { value: look.air.lit },
       uFog: { value: new THREE.Color(look.fog) },
       uGlow: { value: new THREE.Color(look.glow) },
       uGlowAmt: { value: look.glowAmount },
@@ -1565,7 +1599,7 @@ export function backdropMesh(geo: THREE.BufferGeometry, look: BackdropLook, wate
       uHazeAdd: { value: look.haze },
       uSunward: { value: look.sunward },
       uSunHaze: { value: look.sunHaze },
-      uHue: { value: farHue(look.air).multiplyScalar(0.85) },
+      uHue: { value: look.air.hue.clone().multiplyScalar(0.85) },
       uFlash: { value: 0 },
       uWaterY: { value: waterY },
     },
@@ -1573,6 +1607,7 @@ export function backdropMesh(geo: THREE.BufferGeometry, look: BackdropLook, wate
       uniform float uTime;
       uniform vec3 uTint;
       uniform vec3 uHaze;
+      uniform vec3 uHazeLit;
       uniform vec3 uFog;
       uniform vec3 uGlow;
       uniform float uGlowAmt;
@@ -1634,10 +1669,10 @@ export function backdropMesh(geo: THREE.BufferGeometry, look: BackdropLook, wate
         // mountains under a blue sky. Snow and cloud stay white, and slopes in the sun stay warm (see farLight).
         float bright = dot( col, vec3( 0.2126, 0.7152, 0.0722 ) );
         if ( aFx.x < 0.5 ) col = mix( col, bright * uHue, 0.9 * smoothstep( 0.0, 0.14, aAnchor.w ) * ( 1.0 - smoothstep( 0.6, 0.85, bright ) ) * ( 1.0 - position.z ) );
-        // Into the sky's own color at this bearing, warmer toward the sun.
+        // Into the sky's own color at this bearing, warmer toward the sun (less so over shade, or that goes brown).
         vec2 hz = normalize( dir.xz + 1e-4 );
         float sunAz = max( dot( hz, normalize( uSunDir.xz ) ), 0.0 );
-        vec3 sky = mix( uHaze, uGlow, clamp( ( 0.3 + 0.7 * sunAz * sunAz ) * uGlowAmt, 0.0, 1.0 ) );
+        vec3 sky = mix( mix( uHaze, uHazeLit, position.z ), uGlow, clamp( ( 0.3 + 0.7 * sunAz * sunAz ) * uGlowAmt * ( 0.65 + 0.35 * position.z ), 0.0, 1.0 ) );
         float haze = clamp( aAnchor.w + uHazeAdd + life * 0.5, 0.0, 1.0 );
         col = mix( col, sky, haze );
         // Under the sun the haze is bright and warm, as the sky is there: mountains stand up out of it, their feet lost in it.

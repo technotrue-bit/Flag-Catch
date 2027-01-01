@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as THREE from "three";
 import { SUN_DIR } from "./atmos";
-import { farAir, farHaze, farLight, farSea, horizonDip, paintBackdrop, Painter, range, sunOn, type BackdropInput } from "./backdrop";
+import { cloudOver, farAir, farLight, farSea, horizonDip, paintBackdrop, Painter, range, sunOn, type BackdropInput } from "./backdrop";
 import { type Daytime, lightFor } from "./daytime";
 import { BEND } from "./globe";
 import { mulberry32 } from "./rng";
@@ -99,7 +99,7 @@ describe("light on the far mountains", () => {
     for (const w of WORLDS)
       for (const time of HOURS) {
         const P = lightFor(w.palette, time).palette;
-        const light = farLight(P, time, false);
+        const light = farLight(P, time, 0);
         for (const c of [new THREE.Color("#6f93b0"), new THREE.Color("#6aa35a"), new THREE.Color("#b8603e")]) {
           const sunny = light(c, 1);
           const shade = light(c, 0);
@@ -118,7 +118,7 @@ describe("light on the far mountains", () => {
     // (Looking right into the sun there's only shade to see, and the haze glows in front of it.)
     for (let d = 40; d <= 320; d += 20) {
       const p = new Painter();
-      p.light = farLight(P, "day", false);
+      p.light = farLight(P, "day", 0);
       for (let i = 0; i < 4; i++) range(p, mulberry32(5 + d + i), { az: (SUN_AZ * 180) / Math.PI + d, width: 60, low: 4, high: 7, dist: 0, haze: 0.4, color: new THREE.Color("#6f93b0") });
       const geo = p.build();
       const at = geo.getAttribute("position").array;
@@ -136,12 +136,30 @@ describe("light on the far mountains", () => {
     }
   });
 
-  it("is softer under cloud", () => {
+  it("is softer and greyer under cloud, where there's no sun to be gold", () => {
     const P = lightFor(WORLDS[0].palette, "day").palette;
     const c = new THREE.Color("#6f93b0");
-    const split = (overcast: boolean) => bright(farLight(P, "day", overcast)(c, 1)) / bright(farLight(P, "day", overcast)(c, 0));
-    expect(split(true)).toBeLessThan(split(false) * 0.8);
-    expect(split(true)).toBeGreaterThan(1.2);
+    const split = (cloud: number) => bright(farLight(P, "day", cloud)(c, 1)) / bright(farLight(P, "day", cloud)(c, 0));
+    expect(split(1)).toBeLessThan(split(0) * 0.8);
+    expect(split(1)).toBeGreaterThan(1.2);
+    expect(warmth(farLight(P, "day", 1)(c, 1))).toBeLessThan(warmth(farLight(P, "day", 0)(c, 1)) * 0.6);
+    const world = (id: string) => WORLDS.find((w) => w.id === id)!;
+    expect(cloudOver(world("storm"), 0)).toBe(1);
+    expect(cloudOver(world("home"), 0.4)).toBe(1);
+    expect(cloudOver(world("home"), 0)).toBe(0);
+  });
+
+  it("leaves sunny snow a warm white, never yellow", () => {
+    for (const w of WORLDS)
+      for (const time of ["morning", "day", "sunset"] as const) {
+        const snow = farLight(lightFor(w.palette, time).palette, time, 0)(new THREE.Color("#eef6ff"), 1);
+        expect(Math.max(snow.r, snow.g, snow.b), `${w.id} ${time}`).toBeLessThanOrEqual(1.0001);
+        expect(snow.r, `${w.id} ${time}`).toBeGreaterThanOrEqual(snow.g);
+        expect(snow.g, `${w.id} ${time}`).toBeGreaterThanOrEqual(snow.b);
+        // (A lemon has hardly any blue in it, and as much green as red.)
+        expect(snow.b, `${w.id} ${time}`).toBeGreaterThan(0.55);
+        expect(snow.g, `${w.id} ${time}`).toBeLessThan(0.96);
+      }
   });
 });
 
@@ -160,12 +178,34 @@ describe("the air between you and the mountains", () => {
     }
   });
 
+  it("is never brighter than the sky it stands against, so far peaks don't glow at night or under cloud", () => {
+    for (const w of WORLDS)
+      for (const time of HOURS) {
+        const P = lightFor(w.palette, time).palette;
+        const k = bright(farAir(P, time, cloudOver(w, 0)).shade) / bright(new THREE.Color(P.skyHorizon));
+        expect(k, `${w.id} ${time}`).toBeLessThan(0.9);
+        expect(k, `${w.id} ${time}`).toBeGreaterThan(0.4);
+      }
+  });
+
+  it("is lit where the slope behind it is, so sunny peaks stay warm however far off they are", () => {
+    for (const w of WORLDS)
+      for (const time of HOURS) {
+        const { shade, lit } = farAir(lightFor(w.palette, time).palette, time, 0);
+        const k = bright(lit) / bright(shade);
+        expect(k, `${w.id} ${time}`).toBeGreaterThan(1.05);
+        expect(k, `${w.id} ${time}`).toBeLessThan(2.5);
+        // By day it's gold or peach outright, not grey; the moon is no gold sun.
+        if (time !== "night") expect(warmth(lit), `${w.id} ${time}`).toBeGreaterThan(1.3);
+      }
+  });
+
   it("stands light on a deeper sea, so there's a horizon to see, at every hour on every map with water", () => {
     for (const w of WORLDS) {
       if (w.liquid === "lava") continue;
       for (const time of HOURS) {
         const P = lightFor(w.palette, time).palette;
-        const haze = farHaze(P.skyHorizon, farAir(P, time));
+        const haze = farAir(P, time, cloudOver(w, 0)).shade;
         const sea = new THREE.Color(farSea(P));
         expect(bright(sea), `${w.id} ${time}`).toBeLessThan(bright(haze) * 0.8);
       }
