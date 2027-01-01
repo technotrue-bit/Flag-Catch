@@ -130,19 +130,22 @@ describe("what's laid on a skin", () => {
     expect([...edges.values()].every((c) => c === 2)).toBe(true);
   });
 
-  it("a seam is a gap with rolled edges: open at its sides, dark in the middle, and each edge tips into it", () => {
+  it("a seam is a narrow black gap between two rolled edges, each as bright as its panel right up to it", () => {
     const path = span(-0.5, 0.5, 4).map((z) => ({ p: new THREE.Vector3(0, 1, z), n: new THREE.Vector3(0, 1, 0) }));
     const g = seam(path, 0.03);
     const [p, n] = [corners(g), corners(g, "normal")];
     const open = g.attributes.open as THREE.BufferAttribute;
-    for (let i = 0; i < p.length; i += 4) {
-      expect([0, 1, 2, 3].map((k) => +open.getX(i + k).toFixed(2))).toEqual([1, 0.1, 0.1, 1]);
-      expect(p[i].distanceTo(p[i + 3])).toBeCloseTo(0.03);
-      // Its flats lie with the panels; the edges between them lean toward each other.
-      for (const k of [0, 3]) expect(n[i + k].y).toBeCloseTo(1);
-      const across = p[i + 3].clone().sub(p[i]).normalize();
-      expect(n[i + 1].dot(across)).toBeGreaterThan(0.5);
-      expect(n[i + 2].dot(across)).toBeLessThan(-0.5);
+    for (let i = 0; i < p.length; i += 6) {
+      expect([0, 1, 2, 3, 4, 5].map((k) => +open.getX(i + k).toFixed(2))).toEqual([1, 1, 0.06, 0.06, 1, 1]);
+      expect(p[i].distanceTo(p[i + 5])).toBeCloseTo(0.03);
+      expect(p[i + 2].distanceTo(p[i + 3])).toBeLessThan(0.012);
+      // The edges meet the gap where it is, and lean toward each other; their flats lie with the panels.
+      const across = p[i + 5].clone().sub(p[i]).normalize();
+      for (const [flat, tip, way] of [[0, 1, 1], [5, 4, -1]]) {
+        expect(n[i + flat].y).toBeCloseTo(1);
+        expect(n[i + tip].dot(across) * way).toBeGreaterThan(0.5);
+      }
+      expect(p[i + 1].distanceTo(p[i + 2]) + p[i + 3].distanceTo(p[i + 4])).toBeLessThan(1e-6);
     }
   });
 

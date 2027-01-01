@@ -225,21 +225,22 @@ export function groove(path: readonly Spot[], wide: number, closed = false, open
 }
 
 /**
- * A seam between two panels, drawn along a path on a surface in the panels' own color: each panel's edge rolls over into
- * a narrow gap, so one side of it catches the light, and it darkens softly down into it. `wide` is from one panel's flat
- * to the other's.
+ * A seam between two panels, drawn along a path on a surface in the panels' own color: each panel's edge rolls over, so
+ * one of them catches the light, and between them is a narrow black gap. `wide` is from one panel's flat to the other's.
  */
-export function seam(path: readonly Spot[], wide = 0.024, closed = false): THREE.BufferGeometry {
+export function seam(path: readonly Spot[], wide = 0.03, closed = false): THREE.BufferGeometry {
   const m = new Mesher();
-  const roll = 0.8;
+  const roll = 0.95;
+  const gap = 0.16;
   const rows = path.map(({ p, n }, i) => {
     const across = heading(path, i, closed).cross(n).normalize();
-    // Each edge tips toward the gap.
-    return ([[-0.5, 0, 1], [-0.13, 1, 0.1], [0.13, -1, 0.1], [0.5, 0, 1]] as const).map(([at, tip, open]) =>
+    // Each edge tips toward the gap, and stays as bright as the panel right up to it.
+    return ([[-0.5, 0, 1], [-gap, 1, 1], [-gap, 1, 0.06], [gap, -1, 0.06], [gap, -1, 1], [0.5, 0, 1]] as const).map(([at, tip, open]) =>
       m.corner(p.clone().addScaledVector(across, at * wide), n.clone().multiplyScalar(Math.cos(tip * roll)).addScaledVector(across, Math.sin(tip * roll)), open),
     );
   });
-  knit(m, closed ? [...rows, rows[0]] : rows);
+  const all = closed ? [...rows, rows[0]] : rows;
+  for (const k of [0, 2, 4]) knit(m, all.map((row) => row.slice(k, k + 2)));
   return m.build();
 }
 

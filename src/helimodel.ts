@@ -393,10 +393,24 @@ function raisedCross(r: number, z0: number, z1: number): THREE.BufferGeometry {
 let badge: THREE.Group | undefined;
 /**
  * What a medic wears over its head: a red enamel badge in a pale rim, with a white cross raised on both its faces. Made
- * once: every animal has one, hidden until it's a medic, and they all share its shape.
+ * once: every animal has one, hidden until it's a medic, and they all share its shape. It turns to face whoever's
+ * looking, whichever way its ride is going.
  */
 export function buildMedicBadge(): THREE.Group {
-  return (badge ??= medicBadge()).clone();
+  const own = (badge ??= medicBadge()).clone();
+  for (const mesh of own.children) mesh.onBeforeRender = faceCamera;
+  return own;
+}
+
+/** How far round from straight at you it faces, so you see it's a solid thing (radians). */
+const ASKANCE = 0.3;
+const size = new THREE.Vector3();
+/** Just before it's drawn, stand a mesh upright and turn it to the camera that's drawing it. */
+function faceCamera(this: THREE.Object3D, _renderer: unknown, _scene: unknown, camera: THREE.Camera): void {
+  const [at, eye] = [this.matrixWorld.elements, camera.matrixWorld.elements];
+  const [x, y, z] = [at[12], at[13], at[14]];
+  size.setScalar(Math.hypot(at[0], at[1], at[2]));
+  this.matrixWorld.makeRotationY(Math.atan2(eye[12] - x, eye[14] - z) + ASKANCE).scale(size).setPosition(x, y, z);
 }
 
 function medicBadge(): THREE.Group {
