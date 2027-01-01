@@ -5988,7 +5988,8 @@ function lieOnGround(v: PlayerView, p: Match["players"][number], dt: number): vo
   const on = p.onSurface && p.medium !== "water" && !v.tip && phase === "play" && !staged;
   const at = r.root.position;
   v.lie ??= { ...LEVEL };
-  settle(v.lie, on ? footing(surfaceHeight, at.x, at.z, r.root.rotation.y, 0.9, 0.8, lieTo) : LEVEL, 1 - Math.exp(-dt * 12));
+  // (The patrol truck's wheels are further apart than most.)
+  settle(v.lie, on ? footing(surfaceHeight, at.x, at.z, r.root.rotation.y, r.patrol ? PATROL.wheel[2] : 0.9, 0.8, lieTo) : LEVEL, 1 - Math.exp(-dt * 12));
   r.body.rotation.x += v.lie.pitch;
   r.body.rotation.z += v.lie.roll;
   r.body.position.y += v.lie.lift;
