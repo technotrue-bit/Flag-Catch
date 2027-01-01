@@ -3,7 +3,7 @@
  * arc and aim assist in the match (sim.ts), and the new input bits online.
  */
 import { describe, expect, it } from "vitest";
-import { CHASE_FAST, CHASE_REST, Kick, LENS_CLEAR, LENS_GLSL, LENS_GONE, SHAKE_MOVE, chaseRun, chaseTurn, groundRush, lensFade, lensGap, noise1, shakeAt, sightFade, springTo, stickResponse, surgeStep, wheelDust } from "./feel";
+import { CHASE_FAST, CHASE_REST, chaseRun, chaseTurn, groundRush, Kick, Landing, LENS_CLEAR, LENS_GLSL, LENS_GONE, lensFade, lensGap, noise1, SHAKE_MOVE, shakeAt, sightFade, springTo, stickResponse, surgeStep, wheelDust } from "./feel";
 import { InputQueue, InputSender } from "./net/inputs";
 import { type Input, type Match, NO_INPUT, STEP, aimTarget, createMatch, step, tune } from "./sim";
 import { isWater, surfaceHeight } from "./terrain";
@@ -416,5 +416,80 @@ describe("a tree between the camera and you", () => {
       // A kart stops with its middle about 1.3 m from a trunk.
       expect(sightFade(0, ahead(1.3), 2, back)).toBeCloseTo(0, 6);
     }
+  });
+});
+
+describe("the camera on a landing", () => {
+  const GRAVITY = 26;
+  /** Falls from a standstill in the air to land at `speed`, then stays down for a second. Gives how far over its place the camera is, each frame. */
+  const drop = (speed: number, { fps = 60, shoot = (_t: number) => false } = {}) => {
+    const cam = new Landing();
+    const dt = 1 / fps;
+    const frames = Math.round((speed / GRAVITY) * fps);
+    const fall = Array.from({ length: frames }, (_, i) => cam.step(dt, (-speed * (i + 1)) / frames, false, shoot((i + 1 - frames) * dt)));
+    const down = Array.from({ length: fps }, (_, i) => cam.step(dt, 0, true, shoot((i + 1) * dt)));
+    return { fall, down, hit: fall[fall.length - 1], lowest: Math.min(...down), lowestAt: (down.indexOf(Math.min(...down)) + 1) * dt };
+  };
+  const HOP = 7.2;
+
+  it("hangs back as you fall, so you drop through the picture", () => {
+    expect(drop(HOP).hit).toBeGreaterThan(0.65);
+  });
+
+  it("never hangs so far back that you leave the picture", () => {
+    for (const speed of [HOP, 12, 16, 30]) expect(Math.max(...drop(speed).fall)).toBeLessThan(1.1);
+  });
+
+  it("dips under its place as you land, deeper the faster you fell", () => {
+    expect(drop(HOP).lowest).toBeLessThan(-0.1);
+    expect(drop(15).lowest).toBeLessThan(drop(HOP).lowest - 0.03);
+    expect(drop(40).lowest).toBeGreaterThan(-0.35);
+  });
+
+  it("is at its lowest in a fifth of a second and has settled by 0.4", () => {
+    for (const speed of [HOP, 12, 16]) {
+      const { down, lowestAt } = drop(speed);
+      expect(lowestAt).toBeLessThanOrEqual(0.2);
+      for (const up of down.slice(24)) expect(Math.abs(up)).toBeLessThan(0.03);
+    }
+  });
+
+  it("takes no notice of a small bump", () => {
+    const { fall, down } = drop(3);
+    for (const up of [...fall, ...down]) expect(Math.abs(up)).toBeLessThan(0.01);
+  });
+
+  it("holds still for a player who's shooting", () => {
+    const { fall, down } = drop(HOP, { shoot: () => true });
+    for (const up of [...fall, ...down]) expect(up).toBe(0);
+  });
+
+  it("lets go gently, without the dip, when you start shooting on the way down or just after", () => {
+    for (const from of [-0.08, 0, 0.05]) {
+      const { fall, down } = drop(HOP, { shoot: (t) => t >= from });
+      const all = [...fall, ...down];
+      const first = fall.length + Math.round(from * 60);
+      for (let i = first; i < all.length; i++) {
+        expect(all[i]).toBeGreaterThanOrEqual(0);
+        expect(Math.abs(all[i] - all[i - 1]) * 60).toBeLessThan(3);
+      }
+      expect(all[all.length - 1]).toBeLessThan(0.05);
+    }
+  });
+
+  it("does the same at 30, 60 and 120 frames a second", () => {
+    const [slow, mid, quick] = [30, 60, 120].map((fps) => drop(HOP, { fps }));
+    for (const d of [slow, quick]) {
+      expect(Math.abs(d.hit - mid.hit)).toBeLessThan(0.12);
+      expect(Math.abs(d.lowest - mid.lowest)).toBeLessThan(0.05);
+    }
+  });
+
+  it("is back in its place at once when it's told to be", () => {
+    const cam = new Landing();
+    for (let i = 0; i < 20; i++) cam.step(1 / 60, -i * 0.5, false, false);
+    cam.reset();
+    expect(cam.up.x).toBe(0);
+    expect(cam.step(1 / 60, 0, true, false)).toBe(0);
   });
 });

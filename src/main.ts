@@ -145,7 +145,7 @@ import {
 } from "./sim";
 import { base64ToBytes, bytesToBase64, decodeCheckpoint, encodeCheckpoint } from "./codec";
 import { type Build, HEAVY, KART, type Motion, PATROLLER, Suspension, buildOf, homeOf, plant } from "./suspension";
-import { CHASE_FAST, CHASE_FOV, CHASE_REST, CHASE_SWING, CHASE_TURN, HIT_FREEZE, HIT_STOP, HIT_STOP_BIG, Kick, LEAN_MAX, SURGE, type ShakeOffset, type Spring, TRAUMA_DECAY, chaseRun, chaseTurn, groundRush, shakeAt, springTo, surgeStep, wheelDust } from "./feel";
+import { CHASE_FAST, CHASE_FOV, CHASE_REST, CHASE_SWING, CHASE_TURN, HIT_FREEZE, HIT_STOP, HIT_STOP_BIG, Kick, LEAN_MAX, Landing, SURGE, type ShakeOffset, type Spring, TRAUMA_DECAY, chaseRun, chaseTurn, groundRush, shakeAt, springTo, surgeStep, wheelDust } from "./feel";
 import * as progressStore from "./progress";
 import { type ChallengeMode, type Daily, dailyFor, goalProgress, goalText } from "./daily";
 import { type OnlineInfo, startCloud } from "./cloud";
@@ -2003,6 +2003,10 @@ let fovKick = 0;
 let scopeKick = 0;
 /** The camera's springy push from hits and landings (see feel.ts). */
 const kick = new Kick();
+/** The camera on your own landings: it hangs back as you fall, then comes down after you and dips (see feel.ts). */
+const landing = new Landing();
+/** Not for what flies, a ship, or the frog form's bounds, which have views of their own. */
+const landsWithView = (p: Player): boolean => !flies(p.def) && !p.leaping && !p.def.ship;
 const shakeOut: ShakeOffset = { x: 0, y: 0, roll: 0 };
 /** Where the camera looks, relative to you: it leads into turns. */
 const lead = new THREE.Vector2();
@@ -2075,6 +2079,7 @@ function placeCamera(blend: number): void {
   if (blend >= 1) {
     lead.set(lx, lz);
     kick.reset();
+    landing.reset();
   } else if (me.stun <= 0) {
     const k = Math.min(1, blend * 0.45);
     lead.x += (lx - lead.x) * k;
@@ -2097,6 +2102,10 @@ function placeCamera(blend: number): void {
   camera.position.z -= fx * swing;
   scopeLook.x += fz * swing;
   scopeLook.z -= fx * swing;
+  // Falling, you drop through the picture; then the camera comes down after you. It slides without turning, like the swing.
+  const over = landing.up.x * Math.min(1, settings.shake);
+  camera.position.y += over;
+  scopeLook.y += over;
   if (scopeK > 0) {
     if (me.def.weapon === "belly") {
       // Out of the bomber's side, past the muzzle, looking down at the place on the ground it's aimed at (where that is
@@ -6822,8 +6831,8 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   if (p.onSurface && !v.grounded && v.fallVy < -3) {
     v.squash = Math.min(1, -v.fallVy / 14);
     v.squashV = 0;
-    // Your own hard landings dip the camera a little.
-    if (v.me && v.fallVy < (p.leaping ? -11 : -6)) kick.push(0, -1, 0, v.squash * 2 * settings.shake);
+    // Your own hard landings dip the camera a little (see landing for what drives).
+    if (v.me && !landsWithView(p) && v.fallVy < (p.leaping ? -11 : -6)) kick.push(0, -1, 0, v.squash * 2 * settings.shake);
     if (v.fallVy < -7 && p.medium !== "water" && Math.hypot(p.x - camera.position.x, p.z - camera.position.z) < 40) {
       fx.burst(p.x, surfaceHeight(p.x, p.z) + 0.1, p.z, DUST, Math.round(6 + v.squash * 8), 3.5, 5, 0.26);
     }
@@ -8076,6 +8085,8 @@ function drawFrame(now: number): void {
   }
   shake = Math.max(0, shake - dt * TRAUMA_DECAY);
   kick.update(dt);
+  if (phase === "play" && !settings.reduceMotion && me.out <= 0 && landsWithView(me)) landing.step(dt, me.vy, me.onSurface, controls.fire);
+  else landing.reset();
   const t = now / 1000;
   let clear = 0;
   if (podium) {

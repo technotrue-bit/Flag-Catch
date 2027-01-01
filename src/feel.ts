@@ -102,6 +102,48 @@ export class Kick {
   }
 }
 
+/** The camera's fall: how fast it hangs back (per metre a second you fall, from `slow` on) and at most how far, and the spring it lands on. */
+const FALL = { slow: 2.5, full: 6, hang: 1.5, most: 1.05, stiff: 324, damp: 0.5, hit: 1.25, hardest: 14, letGo: 4, steady: 0.5 };
+/**
+ * The camera as you come down: it hangs back while you fall, so you drop through the picture, then comes down after
+ * you, dips under its place with your springs and settles. A small bump doesn't move it, and it holds still for a
+ * player who's shooting, or has just been, so what they're aiming at doesn't jump.
+ */
+export class Landing {
+  /** How far over its place the camera is (metres; below 0 in the dip), and how fast that's changing. */
+  readonly up: Spring = { x: 0, v: 0 };
+  private fell = 0;
+  private steady = 0;
+
+  /** `vy` is how fast you're going up, `down` whether you're on something. Returns how far over its place the camera is. */
+  step(dt: number, vy: number, down: boolean, shooting: boolean): number {
+    const { up } = this;
+    this.steady = shooting ? FALL.steady : Math.max(0, this.steady - dt);
+    if (this.steady > 0) {
+      up.x *= Math.exp(-FALL.letGo * dt);
+      up.v = this.fell = 0;
+      return (up.x = up.x > 0.001 ? up.x : 0);
+    }
+    const fall = down ? 0 : Math.max(0, -vy);
+    const t = Math.min(1, Math.max(0, (fall - FALL.slow) / (FALL.full - FALL.slow)));
+    if (t > 0) {
+      this.fell = t * t * (3 - 2 * t) * fall;
+      up.v = this.fell * FALL.hang * (1 - up.x / FALL.most);
+      up.x = Math.min(FALL.most, up.x + up.v * dt);
+      return up.x;
+    }
+    // (Landed: it keeps coming down at about the speed you did.)
+    if (this.fell > 0 && down) up.v = -Math.min(FALL.hardest, this.fell * FALL.hit);
+    this.fell = 0;
+    springTo(up, 0, dt, FALL.stiff, FALL.damp);
+    return up.x;
+  }
+
+  reset(): void {
+    this.up.x = this.up.v = this.fell = this.steady = 0;
+  }
+}
+
 /**
  * The stick's response: past the dead zone, a gentle curve so a small push
  * gives a fine, slow touch and a full push is still full speed.
