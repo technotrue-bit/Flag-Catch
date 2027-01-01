@@ -486,6 +486,17 @@ describe("the camera on a landing", () => {
     }
   });
 
+  it("eases back up, without a jump, whenever in the dip you start shooting", () => {
+    const dip = drop(HOP).down.flatMap((up, i) => (up < -0.02 ? [i] : []));
+    expect(dip.length).toBeGreaterThan(4);
+    for (const i of dip) {
+      // (From the frame after this one.)
+      const { down } = drop(HOP, { shoot: (t) => t > (i + 1.5) / 60 });
+      for (let k = i + 1; k < down.length; k++) expect(Math.abs(down[k] - down[k - 1]) * 60).toBeLessThan(1);
+      expect(Math.abs(down[down.length - 1])).toBeLessThan(0.05);
+    }
+  });
+
   it("does the same at 30, 60 and 120 frames a second", () => {
     const [slow, mid, quick] = [30, 60, 120].map((fps) => drop(HOP, { fps }));
     for (const d of [slow, quick]) {

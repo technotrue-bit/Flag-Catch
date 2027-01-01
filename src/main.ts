@@ -8085,12 +8085,13 @@ function drawFrame(now: number): void {
   }
   shake = Math.max(0, shake - dt * TRAUMA_DECAY);
   kick.update(dt);
-  if (phase === "play" && !settings.reduceMotion && landsWithView(me)) {
+  if (settings.reduceMotion) landing.reset();
+  else if (!hud.paused) {
     // How fast you'll hit the ground, from how fast you're going and how far there is to fall.
     const lands = Math.sqrt(me.vy * me.vy + 2 * tune.gravity * Math.max(0, me.y - surfaceHeight(me.x, me.z)));
-    // (Knocked out on the way down, it lets go of you as it does for a shot.)
-    landing.step(dt, me.vy, lands, me.onSurface, controls.fire || me.out > 0);
-  } else landing.reset();
+    // (Knocked out, taking off or at the end of the match, it lets go of you gently, as it does for a shot.)
+    landing.step(dt, me.vy, lands, me.onSurface, controls.fire || me.out > 0 || phase !== "play" || !landsWithView(me));
+  }
   const t = now / 1000;
   let clear = 0;
   if (podium) {

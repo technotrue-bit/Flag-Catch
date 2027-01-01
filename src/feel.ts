@@ -123,9 +123,9 @@ export class Landing {
     const { up } = this;
     this.steady = shooting ? FALL.steady : Math.max(0, this.steady - dt);
     if (this.steady > 0) {
-      up.x *= Math.exp(-FALL.letGo * dt);
+      up.x = Math.abs(up.x) > 0.001 ? up.x * Math.exp(-FALL.letGo * dt) : 0;
       up.v = this.fell = 0;
-      return (up.x = up.x > 0.001 ? up.x : 0);
+      return up.x;
     }
     const t = Math.min(1, Math.max(0, (lands - FALL.soft) / (FALL.full - FALL.soft)));
     if (!down && vy < 0 && t > 0) {
