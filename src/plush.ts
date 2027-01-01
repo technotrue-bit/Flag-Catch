@@ -18,6 +18,7 @@
  * Pure apart from the GLSL, so the tests can run the sums.
  */
 import * as THREE from "three";
+import { type Steps, drain } from "./slices";
 
 /** How far (m) a part's shade reaches onto its neighbors, fading softly with distance. */
 export const SHADE_REACH = 0.55;
@@ -76,13 +77,6 @@ export const TOP_RAYS: ReadonlyArray<readonly [number, number, number]> = [
   }),
 ];
 
-const _p = new THREE.Vector3();
-const _n = new THREE.Vector3();
-const _t = new THREE.Vector3();
-const _b = new THREE.Vector3();
-const _d = new THREE.Vector3();
-const _o = new THREE.Vector3();
-const _dd = new THREE.Vector3();
 const _nm = new THREE.Matrix3();
 
 /**
@@ -96,74 +90,138 @@ const _nm = new THREE.Matrix3();
  * `geo` to body space.
  */
 export function contactShade(geo: THREE.BufferGeometry, toBody: THREE.Matrix4, blobs: readonly Blob[], own: readonly Blob[] = []): Float32Array {
+  return drain(contactShadeSteps(geo, toBody, blobs, own));
+}
+
+/** The shading a few corners at a time (see slices.ts). */
+export function* contactShadeSteps(geo: THREE.BufferGeometry, toBody: THREE.Matrix4, blobs: readonly Blob[], own: readonly Blob[] = []): Steps<Float32Array> {
   const pos = geo.attributes.position as THREE.BufferAttribute;
   const nor = geo.attributes.normal as THREE.BufferAttribute;
   const out = new Float32Array(pos.count).fill(1);
-  if (!nor || !(blobs.length + own.length)) return out;
-  _nm.getNormalMatrix(toBody);
-  const near: Blob[] = [];
-  const mine = new Set(own);
+  const parts = blobs.length + own.length;
+  if (!nor || !parts) return out;
+  // This runs for every corner of every rider, and it was most of the time the game took to start, with the page
+  // standing still meanwhile. So it is plain sums on flat numbers, and what doesn't depend on the ray (where the
+  // point is as each part sees it) is worked out once a point rather than once a ray.
+  const inv = new Float64Array(parts * 12);
+  const mid = new Float64Array(parts * 4);
+  const mine = new Uint8Array(parts);
+  for (let k = 0; k < parts; k++) {
+    const b = k < blobs.length ? blobs[k] : own[k - blobs.length];
+    const e = b.inv.elements;
+    for (let r = 0; r < 3; r++) for (let c = 0; c < 4; c++) inv[k * 12 + r * 4 + c] = e[c * 4 + r];
+    mid[k * 4] = b.center.x;
+    mid[k * 4 + 1] = b.center.y;
+    mid[k * 4 + 2] = b.center.z;
+    mid[k * 4 + 3] = (b.radius + SHADE_REACH) ** 2;
+    mine[k] = k < blobs.length ? 0 : 1;
+  }
+  const rays = SKY_RAYS.length + TOP_RAYS.length;
+  const dir = new Float64Array(rays * 3);
+  /** How much each ray is hidden so far: 1 right against a part, fading to 0 at its reach. */
+  const most = new Float64Array(rays);
+  TOP_RAYS.forEach((r, i) => dir.set(r, (SKY_RAYS.length + i) * 3));
+  const m = toBody.elements;
+  const nm = [..._nm.getNormalMatrix(toBody).elements];
   for (let i = 0; i < pos.count; i++) {
-    _p.fromBufferAttribute(pos, i).applyMatrix4(toBody);
-    _n.fromBufferAttribute(nor, i).applyMatrix3(_nm).normalize();
-    near.length = 0;
-    for (const list of [blobs, own]) for (const b of list) if (b.center.distanceTo(_p) < b.radius + SHADE_REACH) near.push(b);
-    if (!near.length) continue;
-    // A frame round the normal, to turn the sky's rays onto it.
-    _t.set(Math.abs(_n.y) < 0.9 ? 0 : 1, Math.abs(_n.y) < 0.9 ? 1 : 0, 0).cross(_n).normalize();
-    _b.crossVectors(_n, _t);
-    let hidden = 0;
-    for (const [rx, ry, rz] of SKY_RAYS) {
-      _d.set(0, 0, 0).addScaledVector(_t, rx).addScaledVector(_b, ry).addScaledVector(_n, rz);
-      hidden += blocked(near, mine, SHADE_REACH);
+    if (i % 128 === 127) yield;
+    const vx = pos.getX(i);
+    const vy = pos.getY(i);
+    const vz = pos.getZ(i);
+    const px = m[0] * vx + m[4] * vy + m[8] * vz + m[12];
+    const py = m[1] * vx + m[5] * vy + m[9] * vz + m[13];
+    const pz = m[2] * vx + m[6] * vy + m[10] * vz + m[14];
+    let any = false;
+    for (let k = 0; k < parts && !any; k++) any = (mid[k * 4] - px) ** 2 + (mid[k * 4 + 1] - py) ** 2 + (mid[k * 4 + 2] - pz) ** 2 < mid[k * 4 + 3];
+    if (!any) continue;
+    const wx = nor.getX(i);
+    const wy = nor.getY(i);
+    const wz = nor.getZ(i);
+    let nx = nm[0] * wx + nm[3] * wy + nm[6] * wz;
+    let ny = nm[1] * wx + nm[4] * wy + nm[7] * wz;
+    let nz = nm[2] * wx + nm[5] * wy + nm[8] * wz;
+    const nl = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+    nx /= nl;
+    ny /= nl;
+    nz /= nl;
+    // A frame round the normal, to turn the sky's rays onto it: t square to it, and b square to both.
+    const side = Math.abs(ny) < 0.9;
+    let tx = side ? nz : 0;
+    let ty = side ? 0 : -nz;
+    let tz = side ? -nx : ny;
+    const tl = Math.sqrt(tx * tx + ty * ty + tz * tz) || 1;
+    tx /= tl;
+    ty /= tl;
+    tz /= tl;
+    const bx = ny * tz - nz * ty;
+    const by = nz * tx - nx * tz;
+    const bz = nx * ty - ny * tx;
+    for (let r = 0; r < SKY_RAYS.length; r++) {
+      const [x, y, z] = SKY_RAYS[r];
+      dir[r * 3] = tx * x + bx * y + nx * z;
+      dir[r * 3 + 1] = ty * x + by * y + ny * z;
+      dir[r * 3 + 2] = tz * x + bz * y + nz * z;
     }
+    most.fill(0);
+    // The rays start a hair off the surface.
+    const sx = px + nx * 0.01;
+    const sy = py + ny * 0.01;
+    const sz = pz + nz * 0.01;
+    for (let k = 0; k < parts; k++) {
+      if ((mid[k * 4] - px) ** 2 + (mid[k * 4 + 1] - py) ** 2 + (mid[k * 4 + 2] - pz) ** 2 >= mid[k * 4 + 3]) continue;
+      // In the part's unit-sphere space the rays keep their length parameter.
+      const j = k * 12;
+      const ox = inv[j] * sx + inv[j + 1] * sy + inv[j + 2] * sz + inv[j + 3];
+      const oy = inv[j + 4] * sx + inv[j + 5] * sy + inv[j + 6] * sz + inv[j + 7];
+      const oz = inv[j + 8] * sx + inv[j + 9] * sy + inv[j + 10] * sz + inv[j + 11];
+      const c = ox * ox + oy * oy + oz * oz - 1;
+      if (c <= 0) {
+        // Buried in another part is all shade; in one of its own it's the skin over that part, so none.
+        if (mine[k]) continue;
+        most.fill(1);
+        break;
+      }
+      // Which way the part lies: a ray heading off from it can't meet it.
+      const gx = inv[j] * ox + inv[j + 4] * oy + inv[j + 8] * oz;
+      const gy = inv[j + 1] * ox + inv[j + 5] * oy + inv[j + 9] * oz;
+      const gz = inv[j + 2] * ox + inv[j + 6] * oy + inv[j + 10] * oz;
+      // One of its own shades only half as much from outside, so the creases inside one sculpted skin (between a
+      // mane's lobes) stay light.
+      const deep = mine[k] ? 0.5 : 1;
+      for (let r = 0; r < rays; r++) {
+        if (most[r] >= deep) continue;
+        const dx = dir[r * 3];
+        const dy = dir[r * 3 + 1];
+        const dz = dir[r * 3 + 2];
+        const bq = gx * dx + gy * dy + gz * dz;
+        if (bq >= 0) continue;
+        const ex = inv[j] * dx + inv[j + 1] * dy + inv[j + 2] * dz;
+        const ey = inv[j + 4] * dx + inv[j + 5] * dy + inv[j + 6] * dz;
+        const ez = inv[j + 8] * dx + inv[j + 9] * dy + inv[j + 10] * dz;
+        const a = ex * ex + ey * ey + ez * ez;
+        const disc = bq * bq - a * c;
+        if (disc < 0) continue;
+        const f = (-bq - Math.sqrt(disc)) / a / (r < SKY_RAYS.length ? SHADE_REACH : TOP_REACH);
+        if (f >= 1) continue;
+        const w = (1 - f * f) * deep;
+        if (w > most[r]) most[r] = w;
+      }
+    }
+    let hidden = 0;
+    for (let r = 0; r < SKY_RAYS.length; r++) hidden += most[r];
     // Overhead, each ray counted by how square it falls on the point.
     let over = 0;
     let all = 0;
-    for (const [rx, ry, rz] of TOP_RAYS) {
-      const cos = _n.x * rx + _n.y * ry + _n.z * rz;
+    for (let r = SKY_RAYS.length; r < rays; r++) {
+      const cos = nx * dir[r * 3] + ny * dir[r * 3 + 1] + nz * dir[r * 3 + 2];
       if (cos <= 0) continue;
-      _d.set(rx, ry, rz);
-      over += cos * blocked(near, mine, TOP_REACH);
+      over += cos * most[r];
       all += cos;
     }
     const top = all > 0 ? 1 - (TOP_STRENGTH * over) / all : 1;
     out[i] = Math.max(SHADE_FLOOR, (1 - (SHADE_STRENGTH * hidden) / SKY_RAYS.length) * top);
   }
   return out;
-}
-
-/**
- * How much the ray from _p (off the surface along _n) toward _d is blocked
- * within `reach`: 1 right against a part, fading to 0 at `reach`. Buried in
- * another part is all shade; in one of `mine` it's the skin over that part,
- * so none, and one of `mine` shades only half as much from outside, so the
- * creases inside one sculpted skin (between a mane's lobes) stay light.
- */
-function blocked(near: readonly Blob[], mine: ReadonlySet<Blob>, reach: number): number {
-  let most = 0;
-  for (const b of near) {
-    // In the blob's unit-sphere space the ray keeps its length parameter.
-    _o.copy(_p).addScaledVector(_n, 0.01).applyMatrix4(b.inv);
-    _dd.copy(_d).applyMatrix3(b.lin);
-    const c = _o.lengthSq() - 1;
-    let w = 0;
-    if (c <= 0) w = mine.has(b) ? 0 : 1;
-    else {
-      const bq = _o.dot(_dd);
-      if (bq < 0) {
-        const a = _dd.lengthSq();
-        const disc = bq * bq - a * c;
-        if (disc >= 0) {
-          const f = (-bq - Math.sqrt(disc)) / a / reach;
-          if (f < 1) w = (1 - f * f) * (mine.has(b) ? 0.5 : 1);
-        }
-      }
-    }
-    if (w > most) most = w;
-    if (most >= 1) break;
-  }
-  return most;
 }
 
 /**

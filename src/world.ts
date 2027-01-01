@@ -11,7 +11,7 @@ import { ATMO, SUN_DIR, atmosphereFor, setAtmosphere, warmUngraded } from "./atm
 import { type Splashes, rainSplashes, rainStreaks } from "./rain";
 import { Breakers, atTide, shores } from "./breakers";
 import { offChannel } from "./channels";
-import { type SeaUniforms, bakeDepth, depthNorm, lavaMaterial, seaMaterial, swellLift, tideNow, wetGround } from "./sea";
+import { type SeaUniforms, bakeDepth, depthNorm, lavaMaterial, seaMaterial, swellLift, tideNow, waveSteps, wetGround } from "./sea";
 import { buildTiles } from "./tiles";
 import { type Motes, type Sunbeams, buildClouds, buildMotes, buildSkyDome, buildSunbeams, cloudGlow, skyLookFor, sunHaze } from "./sky";
 import { buildBackdrop } from "./backdrop";
@@ -45,7 +45,8 @@ import { BRIDGES, SEA_Y, WATER_Y, WORLD_HALF_X, WORLD_HALF_Z, ZONE_EDGE, current
 import { type Scenery, sceneryFor } from "./look";
 import { BEND, overHorizon } from "./globe";
 import { SHADOW_REACH, SUN_BACK, landLight, leafLit, rollGround, shadowBoxCenter, shadowWeight, standOut, tuftTint } from "./shade";
-import { type Bake, BAKE_LAYER, bakeShade, bakedGround, groundAt, heightGridOf, markCasters } from "./bake";
+import { type Steps, drain } from "./slices";
+import { type Bake, BAKE_LAYER, bakeShadeSteps, bakedGround, groundAt, heightGridOf, markCasters } from "./bake";
 import { footOpen, readsOpenness, setOpenness, standingShade } from "./occlusion";
 import { type BiomeChristmasProfile, type HolidayTheme, christmasProfileFor } from "./holiday";
 import type { WeatherState } from "./weather";
@@ -97,7 +98,15 @@ export interface World {
 }
 
 
-export function buildWorld(
+export function buildWorld(...of: Parameters<typeof worldSteps>): World {
+  return drain(worldSteps(...of));
+}
+
+/**
+ * The same, in steps that can be spread out (see slices.ts), so the page the game starts in isn't held up. `patient`
+ * steps may also wait for the graphics chip, which building it all at once can't.
+ */
+export function* worldSteps(
   scene: THREE.Scene,
   match: Match,
   look: Scenery = sceneryFor("normal"),
@@ -105,7 +114,8 @@ export function buildWorld(
   holiday: HolidayTheme = "none",
   /** The light of day this match is played in (see daytime.ts). */
   time: Daytime = "day",
-): World {
+  patient = false,
+): Steps<World> {
   const def = match.world;
   const xmas: BiomeChristmasProfile | null = holiday === "christmas" ? christmasProfileFor(def.id) : null;
   const rainy = match.weather.rain > 0 && def.liquid !== "lava";
@@ -181,7 +191,8 @@ export function buildWorld(
   // The ground in tiles (see tiles.ts): only the tiles in view are drawn, and far ones with fewer triangles.
   // Worn dirt trails from each base to its bridges and across the middle, on islands with no roads (see trails.ts).
   const trails: Trail[] = def.road ? [] : trailsFor(match.bases.slice(0, 2), BRIDGES, ZONE_EDGE, 9 * mapScale(), mapScale());
-  const groundGrid = buildGround(P, def, look, xmas, myTeam, trails);
+  const groundGrid = yield* buildGround(P, def, look, xmas, myTeam, trails);
+  yield;
   const groundMat = groundGrid.material;
   const groundTiles = buildTiles(groundGrid.geo, groundGrid.cols, groundGrid.rows, {
     size: GROUND_TILE,
@@ -198,6 +209,7 @@ export function buildWorld(
     // the sun shines on it.
     castShadow: look.shadows,
   });
+  yield;
   // The ground's heights, kept for the baked shade (see bake.ts), worked out once the island is built.
   const groundHeights = heightGridOf(groundGrid.geo, groundGrid.cols, groundGrid.rows);
   // Kept for surface(): the ground's colors and what each point is made of.
@@ -206,12 +218,14 @@ export function buildWorld(
   groundGrid.geo.dispose();
   group.add(groundTiles.group);
 
+  yield;
   const sky = look.skyDome ? buildSkyDome(P, skyLook) : null;
   if (sky) {
     group.add(sky);
     owned.push(sky.geometry, sky.material as THREE.Material);
   }
 
+  yield;
   // Cut into squares of about 8 m so the sea can curve with the globe.
   const seaW = WORLD_HALF_X * 2 + 600;
   const seaL = WORLD_HALF_Z * 2 + 600;
@@ -219,8 +233,11 @@ export function buildWorld(
   const seaRows = Math.ceil(seaL / 8);
   const waterGeo = new THREE.PlaneGeometry(seaW, seaL, seaCols, seaRows);
   waterGeo.rotateX(-Math.PI / 2);
+  yield;
   const lava = def.liquid === "lava";
   const rich = look.richWater && !lava ? richLiquid(P, renderer) : null;
+  yield;
+  if (look.atmosphere) yield* waveSteps(rich || lava ? 256 : 128);
   if (rich) owned.push(rich);
   const waterMat: THREE.MeshToonMaterial | THREE.MeshStandardMaterial = rich
     ? rich.material
@@ -246,6 +263,7 @@ export function buildWorld(
     const gx1 = g.x0 + g.dx * (g.cols - 1);
     const gz1 = g.z0 + g.dz * (g.rows - 1);
     const depth = bakeDepth((x, z) => (x >= g.x0 && x <= gx1 && z >= g.z0 && z <= gz1 ? groundAt(g, x, z) : groundHeight(x, z)), tide ? tide.high : WATER_Y, WORLD_HALF_X, WORLD_HALF_Z, tide ? 384 : undefined, tide?.low);
+    yield;
     groundTexture(depth.texture, look.groundAniso);
     owned.push(depth.texture);
     if (lava) {
@@ -263,10 +281,12 @@ export function buildWorld(
       const sheltered = tide ? (x: number, z: number) => offChannel(x, z, mapScale() * currentMap().wide, mapScale()) : null;
       const surf = shores(depth, look.richWater ? 0.9 : 1.8, sheltered);
       const waves = { shallow: P.waterShallow, deep: P.waterDeep, foam: P.foam, sky: P.skyHorizon, zenith: P.skyTop, rough, glint: seaLook.glint, rich: !!rich };
+      yield;
       if (surf.length) {
         breakers = new Breakers(surf, depth, waves, tide ? "high" : null);
         owned.push(breakers);
       }
+      yield;
       if (tide) {
         const out = shores(atTide(depth, true), look.richWater ? 0.9 : 1.8, sheltered);
         if (out.length) {
@@ -276,6 +296,7 @@ export function buildWorld(
       }
     }
   }
+  yield;
   // The sea in tiles too, all of one detail (it's flat; the swell is worked out on the GPU).
   const waterTiles = buildTiles(waterGeo, seaCols + 1, seaRows + 1, {
     size: SEA_TILE,
@@ -288,6 +309,7 @@ export function buildWorld(
     material: (x0, z0, x1, z1) => (deepMat && allDeep(x0, z0, x1, z1, tide ? tide.low : WATER_Y) ? deepMat : waterMat),
     receiveShadow: look.shadows && !lava,
   });
+  yield;
   const water = waterTiles.group;
   water.position.y = SEA_Y;
   if (breakers) water.add(breakers.mesh);
@@ -296,9 +318,11 @@ export function buildWorld(
   // Wet sand along the waterline, and a wet sheen in rain.
   const snowy = def.id === "frost" || def.id === "snowpeak" || !!xmas;
   const groundWet = look.atmosphere && !lava ? wetGround(groundMat, rainy && !snowy ? Math.min(1, match.weather.rain + 0.25) : stormy && !snowy ? 0.6 : 0, look.richWater ? sunLight : null, P.waterShallow, P.skyHorizon, !!tide) : null;
+  yield;
   // Patches of clover and dry grass, a fine grain close up and the trails' edges (see groundpaint.ts).
   owned.push(paintGround(groundMat, paintFor(def.id, P.sand, def.petals, P.rock), look.groundAniso));
 
+  yield;
   // Conquest caves & destructible buildings (placed before trees so trees clear them).
   const caveSpots = def.caves ? worldCaveSpots() : [];
   for (const cv of caveSpots) {
@@ -349,6 +373,7 @@ export function buildWorld(
     group.add(rig.root);
     buildingRigs.push(rig);
     keepList.push(rig.root);
+    yield;
   }
 
   // Distant fairgrounds on the far horizon of Autumn Timberlands.
@@ -366,6 +391,7 @@ export function buildWorld(
     fairWheel = fair.wheel;
   }
 
+  yield;
   // Trees grow with the island, drawn as one instanced batch per part.
   const rng = mulberry32(7);
   const s = mapScale();
@@ -410,6 +436,7 @@ export function buildWorld(
     if (!rim && rng() < 0.6) continue;
     groves.push([x, z, (1.8 + rng() * 1.8) * s, understory && kindRng() < 0.4 ? 1 : 0]);
   }
+  yield;
   const placed: Array<[number, number, number]> = [];
   const tints: THREE.Color[] = [];
   const hueSwing = def.tree === "autumn" ? 0.34 : 0.14;
@@ -458,6 +485,7 @@ export function buildWorld(
     const hue = (tintRng() - 0.5) * (kind === 1 ? 0.08 : hueSwing);
     tints.push(new THREE.Color(lum * (1 + hue * 0.6), lum * (1 + hue * 0.15), lum * (1 - hue)));
   }
+  yield;
   const tmp = new THREE.Matrix4();
   /** Tall single pieces (base banners) that fade like the trees, worked out here rather than on the GPU. */
   const faders: Array<{ at: THREE.Vector3; mat: THREE.Material; mesh: THREE.Mesh; wide?: number; lens?: number }> = [];
@@ -467,22 +495,28 @@ export function buildWorld(
   const smalls: SmallPatch[] = [];
   // Flowers, rocks, props, clouds and grass each draw from their own stream, so moving a tree never moves them.
   group.add(buildFlowersAndRocks(match, mulberry32(31), def, look, smalls, trails));
+  yield;
   group.add(buildProps(match, mulberry32(37), def, look, smalls, spawnKeep));
+  yield;
   const clouds = buildClouds(mulberry32(41), def, match.weather, P, time);
   group.add(clouds.mesh);
   owned.push(clouds);
+  yield;
   const weathers = buildWeather(def, match.weather, look, holiday, time);
   for (const w of weathers) {
     group.add(w.points);
     owned.push(w.points.material as THREE.Material);
   }
+  yield;
   const leaves = look.grass ? buildFallingLeaves(def, match.weather, look) : null;
   if (leaves) {
     group.add(leaves.group);
     owned.push(leaves);
   }
-  const grass = look.grass && GRASSY.has(def.id) ? buildGrass(match, mulberry32(43), P, def, trails) : null;
+  yield;
+  const grass = look.grass && GRASSY.has(def.id) ? yield* buildGrass(match, mulberry32(43), P, def, trails) : null;
   if (grass) group.add(grass.group);
+  yield;
   // Birds and leaping fish, on High.
   const life = look.grass ? buildWildlife(def.id, time, groundHeight, () => SEA_Y, WORLD_HALF_X, WORLD_HALF_Z, def.liquid !== "lava") : null;
   if (life) {
@@ -490,6 +524,7 @@ export function buildWorld(
     owned.push(life);
   }
 
+  yield;
   // Holiday decorations: hero Christmas trees, grounded bridge light arches, flag garlands & footprint-checked ground props.
   const slopeAt = (x: number, z: number, h: number) =>
     Math.abs(groundHeight(x + 0.8, z) - h) + Math.abs(groundHeight(x, z + 0.8) - h);
@@ -543,6 +578,7 @@ export function buildWorld(
           const hero = buildChristmasTree(b.main ? 1.2 : 0.95, bi, bulbMats);
           addHeroEvergreen(hero, tx, th, tz);
           heroPlaced.push([tx, tz]);
+          yield;
           break;
         }
       }
@@ -559,6 +595,7 @@ export function buildWorld(
         addHeroEvergreen(hero, x, h, z);
         heroPlaced.push([x, z]);
         extraHero++;
+        yield;
       }
 
       // 2. Draped catenary bridge string lights anchored to deck-edge posts & tall gateway arch poles
@@ -626,6 +663,7 @@ export function buildWorld(
             );
             shade(festBridge, look);
             group.add(festBridge);
+            yield;
           }
         }
       }
@@ -651,6 +689,7 @@ export function buildWorld(
         }
         shade(festFlag, look);
         group.add(festFlag);
+        yield;
       }
     }
 
@@ -671,9 +710,11 @@ export function buildWorld(
       shade(prop, look);
       group.add(prop);
       placed++;
+      yield;
     }
   }
 
+  yield;
   // The forest is cut into square patches, so the camera (and the sun's
   // shadow box) only draws the patches it can see. Each tree part is drawn
   // twice from the same placements: solid, and as a see-through ghost for
@@ -739,10 +780,12 @@ export function buildWorld(
     return { parts, mats, solidSets };
   };
   // The world's own trees, and (see understory) dark evergreens among them.
+  yield;
   const kits = [kit(def.tree, treeLeaf, treeLeafLight)];
   // Among autumn colors the evergreens stay green; among green trees they're a deeper, bluer green.
   const fall = def.tree === "autumn";
   if (understory) kits.push(kit("pine", mixHex(treeLeaf, understory, fall ? 0.94 : 0.62), mixHex(treeLeafLight, understory, fall ? 0.82 : 0.5)));
+  yield;
   for (const [key, list] of patches) {
     const [px, pz] = key.split(",").map(Number);
     const solid = { meshes: [] as THREE.InstancedMesh[], x: (px + 0.5) * TREE_PATCH, z: (pz + 0.5) * TREE_PATCH, top: 0 };
@@ -750,6 +793,7 @@ export function buildWorld(
     const hMult = def.tree === "autumn" ? 8 : 5;
     for (const idx of list) solid.top = Math.max(solid.top, spots[idx].elements[13] + hMult * spots[idx].elements[5]);
     solids.push(solid);
+    yield;
     kits.forEach(({ parts, mats, solidSets }, sp) => {
       const these = list.filter((idx) => kinds[idx] === sp);
       if (!these.length) return;
@@ -778,10 +822,12 @@ export function buildWorld(
     });
   }
 
+  yield;
   const forest = buildForest(def, look, spots, treeCopies, match.seed);
   group.add(forest.group);
   owned.push(forest);
 
+  yield;
   // Border posts where each bridge lands in a homeland, in that team's colors.
   for (const team of [0, 1] as const) {
     const t = TEAMS[visTeam(team)];
@@ -801,6 +847,7 @@ export function buildWorld(
 
   const festFaders: Array<{ at: THREE.Vector3; group: THREE.Object3D }> = [];
   for (const b of match.bases) {
+    yield;
     const team = TEAMS[visTeam(b.team)];
     const g = buildBase(team.color, team.light, team.shape, match.baseRadius, holiday, bulbMats);
     // Outposts wear a shorter banner so the main base stands out.
@@ -839,6 +886,7 @@ export function buildWorld(
     }
   }
 
+  yield;
   const stations = match.stations.map((st) => {
     const v = buildStation();
     v.root.position.set(st.x, Math.max(groundHeight(st.x, st.z), WATER_Y), st.z);
@@ -850,19 +898,26 @@ export function buildWorld(
     return v;
   });
 
+  yield;
   // Border posts, base pads and station pads never move: they're merged into
   // one shape per material, a handful of draws for the whole island in
   // place of one for every little piece (well over a hundred on the big maps).
-  const batches = batchStill(group, new Set<THREE.Object3D>([...faders.map((f) => f.mesh), ...stations.map((v) => v.box), ...keepList, groundTiles.group, water]), look);
+  const batches = yield* batchStill(group, new Set<THREE.Object3D>([...faders.map((f) => f.mesh), ...stations.map((v) => v.box), ...keepList, groundTiles.group, water]), look);
+  yield;
   // Darker at their feet, where they meet the ground; the houses too, in every state.
   const footCopies = new Map<THREE.Material, THREE.Material>();
-  footShade(batches, footCopies, owned);
+  for (const one of batches) {
+    footShade([one], footCopies, owned);
+    yield;
+  }
   for (const rig of buildingRigs) {
     const pieces: THREE.Object3D[] = [];
     rig.root.traverse((o) => pieces.push(o));
     footShade(pieces, footCopies, owned);
+    yield;
   }
 
+  yield;
   // Almost nothing on the island moves: its thousands of pieces have their
   // place worked out once, here, and only these are placed again each frame.
   const moving = new Set<THREE.Object3D>([sun, sun.target, water, ...stations.map((v) => v.box), ...weathers.map((w) => w.points)]);
@@ -872,6 +927,7 @@ export function buildWorld(
   if (fairWheel) moving.add(fairWheel);
   freezeStill(group, moving);
 
+  yield;
   // The baked shade, at every level: the shadows of everything that stands
   // still, and the darker ground round their feet and in the hollows (see
   // bake.ts). Buildings are seen as they stand; when one falls, the ground
@@ -883,7 +939,7 @@ export function buildWorld(
       rig.root.traverse((o) => {
         if ((o as THREE.Mesh).isMesh && o.castShadow) o.layers.enable(BAKE_LAYER);
       });
-    bake = bakeShade(renderer, scene, groundHeights, casters);
+    bake = yield* bakeShadeSteps(renderer, scene, groundHeights, casters, patient);
     // The ground's light and shadow, seen at a low angle across the island.
     groundTexture(bake.texture, look.groundAniso);
     owned.push(bake);
@@ -893,6 +949,7 @@ export function buildWorld(
   const buildingState = match.buildings.map((b) => b.state);
 
   // Rain splashes and ripples round the camera, and soft sunbeams: placed each frame, so added after the freeze.
+  yield;
   const splashes: Splashes | null = weathers.some((w) => w.rain) && !snowy && !lava ? rainSplashes(groundHeight, isWater, () => SEA_Y, look.level === "low" ? 40 : look.level === "high" ? 110 : 75) : null;
   if (splashes) {
     group.add(splashes.mesh);
@@ -909,12 +966,14 @@ export function buildWorld(
     group.add(motes.points);
     owned.push(motes);
   }
+  yield;
   // The world past the island (see backdrop.ts): far mountains, other islands, boats, birds and cloud banks, in one draw.
   const backdrop = buildBackdrop(
     { world: def, palette: P, time, holiday, rain: match.weather.rain, level: look.level, halfX: WORLD_HALF_X, halfZ: WORLD_HALF_Z },
     { sky: P.skyHorizon, fog: P.fog, glow: skyLook.glow, glowAmount: sky ? skyLook.glowAmount : 0, time, haze: stormy ? 0.12 : rainy ? 0.18 : 0, sunward: sky ? skyLook.sunward : 0, sunHaze: sunHaze(P, time) },
     WATER_Y,
   );
+  yield;
   group.add(backdrop.mesh);
   owned.push(backdrop);
 
@@ -1103,7 +1162,7 @@ interface GroundGrid {
   material: THREE.MeshToonMaterial;
 }
 
-function buildGround(P: WorldPalette, def: WorldDef, look: Scenery, xmas: BiomeChristmasProfile | null, myTeam: 0 | 1 = 0, trails: readonly Trail[] = []): GroundGrid {
+function* buildGround(P: WorldPalette, def: WorldDef, look: Scenery, xmas: BiomeChristmasProfile | null, myTeam: 0 | 1 = 0, trails: readonly Trail[] = []): Steps<GroundGrid> {
   const w = WORLD_HALF_X * 2 + 30;
   const l = WORLD_HALF_Z * 2 + 30;
   // About a meter per square on Home Isle; coarser on the giants so the
@@ -1136,6 +1195,7 @@ function buildGround(P: WorldPalette, def: WorldDef, look: Scenery, xmas: BiomeC
   const green = def.tide ? 0.5 : 0.9;
   const damp = sand.clone().multiplyScalar(0.6).lerp(seabed, 0.16);
   for (let i = 0; i < pos.count; i++) {
+    if (i % 512 === 511) yield;
     const x = pos.getX(i);
     const z = pos.getZ(i);
     const g = groundHeight(x, z);
@@ -1214,7 +1274,9 @@ function buildGround(P: WorldPalette, def: WorldDef, look: Scenery, xmas: BiomeC
   }
   geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
   geo.setAttribute(PAINT_ATTR, new THREE.BufferAttribute(paint, 2));
+  yield;
   geo.computeVertexNormals();
+  yield;
   // Soft swells, for the light alone (see shade.ts). What is built stays flat.
   rollGround(geo, (i) => kinds[i] !== Surface.Plank && kinds[i] !== Surface.Paved);
   // Tiles need no texture coordinates.
@@ -2085,7 +2147,7 @@ const GHOST_REACH = 26;
  * Merge every plain, single mesh in `group` (not instanced, not in `keep` or
  * under it) into one mesh per material, in place.
  */
-function batchStill(group: THREE.Group, keep: Set<THREE.Object3D>, look: Scenery): THREE.Mesh[] {
+function* batchStill(group: THREE.Group, keep: Set<THREE.Object3D>, look: Scenery): Steps<THREE.Mesh[]> {
   const made: THREE.Mesh[] = [];
   group.updateMatrixWorld(true);
   const kept = (o: THREE.Object3D) => {
@@ -2093,15 +2155,18 @@ function batchStill(group: THREE.Group, keep: Set<THREE.Object3D>, look: Scenery
     return false;
   };
   const byMat = new Map<string, { mat: THREE.Material; basic: boolean; cast: boolean; receive: boolean; meshes: THREE.Mesh[]; geos: THREE.BufferGeometry[] }>();
-  group.traverse((o) => {
+  const all: THREE.Object3D[] = [];
+  group.traverse((o) => void all.push(o));
+  for (const [i, o] of all.entries()) {
+    if (i % 16 === 15) yield;
     const mesh = o as THREE.Mesh;
     // Only the toon props: the ground, sea, sky and batches stay as they are.
     // The opaque, untextured basic ones too: the holiday bulbs, whose shared materials twinkle as one.
     const plainBasic = mesh.material instanceof THREE.MeshBasicMaterial && !mesh.material.transparent && !mesh.material.map;
-    if (!mesh.isMesh || (mesh as THREE.InstancedMesh).isInstancedMesh || !(mesh.material instanceof THREE.MeshToonMaterial || plainBasic)) return;
-    if (mesh.parent === group || kept(mesh)) return;
+    if (!mesh.isMesh || (mesh as THREE.InstancedMesh).isInstancedMesh || !(mesh.material instanceof THREE.MeshToonMaterial || plainBasic)) continue;
+    if (mesh.parent === group || kept(mesh)) continue;
     // A bulb joins only as it is: shown, not mirrored, and keeping its own shadow settings.
-    if (plainBasic && (!visibleIn(mesh, group) || mesh.matrixWorld.determinant() < 0)) return;
+    if (plainBasic && (!visibleIn(mesh, group) || mesh.matrixWorld.determinant() < 0)) continue;
     let g = mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
     if (g.index) g = g.toNonIndexed();
     for (const name of Object.keys(g.attributes)) if (name !== "position" && name !== "normal") g.deleteAttribute(name);
@@ -2112,8 +2177,9 @@ function batchStill(group: THREE.Group, keep: Set<THREE.Object3D>, look: Scenery
     if (!entry) byMat.set(key, (entry = { mat, basic: plainBasic, cast: mesh.castShadow, receive: mesh.receiveShadow, meshes: [], geos: [] }));
     entry.meshes.push(mesh);
     entry.geos.push(g);
-  });
+  }
   for (const { mat, basic, cast, receive, meshes, geos } of byMat.values()) {
+    yield;
     const merged = mergeGeometries(geos);
     for (const g of geos) g.dispose();
     if (!merged) continue;
@@ -2339,7 +2405,7 @@ interface Grass {
  * High graphics: tufts of grass that sway in the breeze AND bend away as
  * animals run through them, in chunks so far ones can be skipped.
  */
-function buildGrass(match: Match, rng: () => number, P: WorldPalette, def: WorldDef, trails: readonly Trail[] = []): Grass {
+function* buildGrass(match: Match, rng: () => number, P: WorldPalette, def: WorldDef, trails: readonly Trail[] = []): Steps<Grass> {
   const group = new THREE.Group();
   // A tuft: nine tapered blades rising from a clump, of different heights and leans, dark at the root and
   // catching the sun at the tip, some tips a sunnier yellow-green and some a deeper green.
@@ -2467,6 +2533,7 @@ function buildGrass(match: Match, rng: () => number, P: WorldPalette, def: World
     !match.bases.some((b) => Math.hypot(b.x - x, b.z - z) < match.baseRadius + 1.5) &&
     !match.stations.some((st) => Math.hypot(st.x - x, st.z - z) < 3.2);
   for (let x = -WORLD_HALF_X; x < WORLD_HALF_X; x += spacing) {
+    yield;
     for (let z = -WORLD_HALF_Z; z < WORLD_HALF_Z; z += spacing) {
       const px = x + (rng() - 0.5) * spacing;
       const pz = z + (rng() - 0.5) * spacing;
@@ -2494,6 +2561,7 @@ function buildGrass(match: Match, rng: () => number, P: WorldPalette, def: World
     mesh.computeBoundingSphere();
     mesh.receiveShadow = true;
     group.add(mesh);
+    yield;
     batches.push({ mesh, x: (cx + 0.5) * GRASS_CHUNK, z: (cz + 0.5) * GRASS_CHUNK });
   }
   const near: Array<{ x: number; y: number; z: number; w: number; d: number }> = [];
