@@ -8,6 +8,7 @@ import { WALL } from "./bladeface";
 import { buildAnimal } from "./critters";
 import { DOZER, DOZER_TRACKS } from "./dozermodel";
 import { TEAMS } from "./palette";
+import { LINKS, PAINT, RUBBER, STEEL } from "./ride";
 import { rollTrack } from "./trackshape";
 
 const [US, THEM] = [TEAMS[0].color, TEAMS[1].color];
@@ -96,6 +97,20 @@ describe("the Dozer Mammoth's bulldozer", () => {
     // The sheets the hits are drawn on lie just off its two faces.
     expect(box.max.z).toBeLessThan(WALL.front);
     expect(box.min.z).toBeGreaterThan(WALL.back - 0.02);
+  });
+
+  it("its blade is painted along the top and scraped to the metal toward its foot", () => {
+    const at = corners(dozer.blade!, dozer.blade!, moving).filter((c) => c.soft < PAINT - 0.005 && c.soft > STEEL + 0.005);
+    const gone = (low: number, high: number) => at.filter((c) => Math.abs(c.p.x) < 0.9 && c.p.y > low && c.p.y < high).map((c) => (PAINT - c.soft) / (PAINT - STEEL));
+    const [top, foot] = [gone(0.05, 0.4), gone(-0.4, -0.33)];
+    expect(top.length).toBeGreaterThan(20);
+    expect(foot.length).toBeGreaterThan(20);
+    for (const g of top) expect(g).toBeLessThan(0.1);
+    for (const g of foot) expect(g).toBeGreaterThan(0.4);
+  });
+
+  it("nothing on its tracks is marked, or the marks would jump from link to link as they roll", () => {
+    for (const g of dozer.treads!) for (const c of corners(g)) expect(Math.min(Math.abs(c.soft - RUBBER), Math.abs(c.soft - LINKS))).toBeLessThan(1e-5);
   });
 
   it("its exhaust and its launcher end where the smoke and the grenades come out", () => {
