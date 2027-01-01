@@ -253,7 +253,8 @@ export function sailShip(m: Match, p: Player, input: Input, act: boolean, stunne
   let nz = p.z + (p.sz + p.kz * FLEET.shove) * STEP;
 
   [nx, nz] = apart(p, nx, nz);
-  [nx, nz] = ride(m, p.x, p.z, nx, nz);
+  // (While its jaws are open it goes where they take it. Even biting all the way, it's out before the channels shut.)
+  if (!biting) [nx, nz] = ride(m, p.x, p.z, nx, nz);
   if (sea.sailable) {
     const room = sea.room(nx, nz);
     if (room < HULL_ROOM) {

@@ -7,7 +7,7 @@ import { PeerDeltaState, decodeBinarySnap, encodeBinarySnap } from "./codec";
 import { InputQueue, InputSender } from "./net/inputs";
 import { eventOk } from "./net/room";
 import { applyMe, encodeMe } from "./net/snap";
-import { HULL_ROOM, seaRoom } from "./searoom";
+import { HULL_ROOM, lowRoom, seaRoom } from "./searoom";
 import { type Difficulty, type Input, type Match, NO_INPUT, type Player, STEP, type SimEvent, createMatch, predict, setAnimal, step } from "./sim";
 import { CONQUEST_MAP } from "./terrain";
 
@@ -388,6 +388,62 @@ describe("Shark Carrier: the bite up a channel", () => {
           if (foe.y < m.field.level + 2) expect(bitePrey(m, me)).toBe(foe);
         }
     expect(banks).toBeGreaterThan(10);
+  });
+
+  it("goes where its jaws take it while the ebb is carrying ships out: it isn't dragged back open-mouthed", () => {
+    for (const lane of LANES) {
+      const m = harbor(3, 2);
+      const [me] = m.players;
+      const foe = m.players.find((p) => p.team !== me.team)!;
+      const [[ax, az], [bx, bz]] = lane.slice(-2);
+      const h = Math.atan2(bx - ax, bz - az);
+      m.time = 127;
+      lay(me, ax, az, h);
+      // It's on its way out by then, whichever way it points.
+      run(m, 0.5);
+      expect((me.x - ax) * Math.sin(h) + (me.z - az) * Math.cos(h)).toBeLessThan(-3);
+      put(m, me, foe, 12);
+      const [x, z] = [me.x, me.z];
+      let on = 0;
+      const seen = tap(m, 1.1, () => (on = Math.max(on, (me.x - x) * Math.sin(h) + (me.z - z) * Math.cos(h))));
+      expect(on).toBeGreaterThan(4);
+      expect(kinds(seen, "chomp").map((e) => e.n)).toEqual([1]);
+      // And the sea has it again once they're shut.
+      const [u, w] = [me.x, me.z];
+      run(m, 1);
+      expect((me.x - u) * Math.sin(h) + (me.z - w) * Math.cos(h)).toBeLessThan(-6);
+    }
+  });
+
+  it("is out at sea before the channel shuts all the same, biting inland every time its jaws are rested", () => {
+    for (const lane of LANES) {
+      // (From one rest to the next, so some bite comes at the worst moment there is.)
+      for (let wait = 0; wait < BITE.rest; wait += 0.4) {
+        const m = harbor(3, 2);
+        const [me] = m.players;
+        const foe = m.players.find((p) => p.team !== me.team)!;
+        m.time = 120;
+        const [bx, bz] = lane[lane.length - 1];
+        lay(me, bx, bz);
+        me.bombCd = wait;
+        let bites = 0;
+        let shut = false;
+        while (m.time < 160) {
+          if (me.bombCd <= 0 && !lowRoom(m.field).open(me.x, me.z)) {
+            me.heading = Math.atan2(bx - me.x, bz - me.z);
+            put(m, me, foe, 14);
+            bites += kinds(tap(m, 0.02), "bite").length;
+          }
+          step(m, NO_INPUT, STILL);
+          const water = m.field.level - m.field.heightAt(me.x, me.z);
+          if (water < 0.1) throw new Error(`aground at ${me.x.toFixed(0)}, ${me.z.toFixed(0)}, ${m.time.toFixed(1)} s: ${water.toFixed(2)} m of water`);
+          if (shut || m.field.level >= -0.31) continue;
+          shut = true;
+          expect(lowRoom(m.field).open(me.x, me.z), `still in at ${me.x.toFixed(0)}, ${me.z.toFixed(0)}, the first bite after ${wait.toFixed(1)} s`).toBe(true);
+        }
+        expect([shut, bites > 2]).toEqual([true, true]);
+      }
+    }
   });
 
   it("pulls up short of a ship's side rather than run through it", () => {

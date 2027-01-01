@@ -38,7 +38,7 @@ const ROLE_NAMES: Record<Style, string> = {
 export function riderFacts(a: AnimalDef): RiderFacts {
   const cls = a.cls === "land" ? "Land" : a.cls === "water" ? "Water" : "Air";
   let attack: string;
-  if (a.weapon === "mortar") attack = "Mortar: aim, let go, 7 m splash";
+  if (a.weapon === "mortar") attack = "A BITE up close, a mortar far off";
   else if (a.weapon === "net") attack = "Lock-on stun net, and a heal beam";
   else if (a.special === "healbeam") attack = "Hold-to-heal beam for teammates";
   else if (a.weapon === "minigun") attack = "Confetti minigun in heavy streams";

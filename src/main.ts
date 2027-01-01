@@ -12,7 +12,7 @@ import { DeckAim, FLEET, HELI, JETS, gunRange, gunSpot, isCarrier, jetsLeft, she
 import { CRAFT_NEAR, DeckCam, type DeckEye, SHIP_VIEW, WATCH } from "./deckcam";
 import { BITE, bitePrey, jawsAt } from "./bite";
 import { BiteButton, OwnBite } from "./bitebutton";
-import { BiteCam, type BiteLook, type BitePose, bitePose, biteRing, shutJaws, startBite, stepBite } from "./bitelook";
+import { BiteCam, type BiteLook, type BitePose, bitePose, biteRing, shutJaws, startBite, stepBite, viewSide } from "./bitelook";
 import { BiteSplash } from "./bitesplash";
 import { openJaws } from "./jawshape";
 import { CLUSTER_REACH, RIG } from "./bigrig";
@@ -2086,7 +2086,7 @@ function placeCamera(blend: number): void {
     e.tx = scopeLook.x;
     e.ty = scopeLook.y;
     e.tz = scopeLook.z;
-    biteCam.place(e, p.y, z);
+    biteCam.place(e, p.y, z, Math.tan((camera.fov * Math.PI) / 360) * camera.aspect);
     camera.position.set(e.x, Math.max(e.y, surfaceHeight(e.x, e.z) + 1.5), e.z);
     scopeLook.set(e.tx, e.ty, e.tz);
   }
@@ -2123,11 +2123,11 @@ function placeCamera(blend: number): void {
   if (tip) camera.rotateZ(tip);
 }
 
-/** Which side of your ship has the room to look at it from (1 its left, -1 its right): the one farther from the shore. */
-function jawSide(at: { x: number; z: number; h: number }): number {
+/** Which side of your ship to see it bite from (see viewSide), with the ring of it at `ring`. */
+function biteFrom(at: { x: number; z: number; h: number }, ring: { x: number; z: number }): number {
   const sea = seaRoom(match.field);
-  const [sx, sz] = [Math.cos(at.h) * 9, -Math.sin(at.h) * 9];
-  return sea.room(at.x + sx, at.z + sz) >= sea.room(at.x - sx, at.z - sz) ? 1 : -1;
+  const [sx, sz] = [Math.cos(at.h) * 10, -Math.sin(at.h) * 10];
+  return viewSide(wrapAngle(Math.atan2(ring.x - at.x, ring.z - at.z) - camYaw), sea.room(at.x + sx, at.z + sz), sea.room(at.x - sx, at.z - sz));
 }
 
 /** The way the view faces: behind you, and turned to show you and your rival in a dogfight (not down the sniper's sights). */
@@ -4530,6 +4530,7 @@ function syncViews(t: number, dt: number): void {
   dustLight.setRGB(dustLight.r ** 0.8, dustLight.g ** 0.8, dustLight.b ** 0.8, THREE.LinearSRGBColorSpace);
   dustRings.light.copy(dustLight);
   dustPuffs.light.copy(dustLight);
+  biteSplash.light.copy(dustLight);
   wakes.light.copy(dustLight);
   dustRings.begin();
   driveGlow.begin(camera);
@@ -5475,7 +5476,7 @@ const throwV = { x: 0, y: 0, z: 0 };
 const sprayColor = new THREE.Color();
 const groundColor = new THREE.Color();
 const WAKE_COLOR = new THREE.Color("#eaf9fb");
-const biteSplash = new BiteSplash(fx, dustPuffs, dustRings, WAKE_COLOR, dustLight);
+const biteSplash = new BiteSplash(scene);
 
 /**
  * What a wheeled ride's tires throw up and leave behind (see spray.ts): dirt
@@ -7032,7 +7033,17 @@ function shipWake(v: PlayerView, p: Player, at: { x: number; z: number; h: numbe
   const s = Math.max(0, (pace - 0.12) / 0.88);
   waterWake(v, at.x - sinH * 4.4, at.z - cosH * 4.4, 6 + 18 * s, Math.min(1, s * 1.2), true);
   shipSmoke(v, p, dist, dt);
-  if (v.bite) biteSplash.frame(v.bite, at, dt, fx.amount * Math.max(0, 1 - dist / 95));
+  if (v.bite) {
+    biteSplash.frame(v.bite, at, dt, fx.amount * Math.max(0, 1 - dist / 95));
+    // And away it goes.
+    if (v.bite.shut < 0 && v.bite.t >= BITE.gape && v.bite.t - dt < BITE.gape) {
+      const dx = at.x - camera.position.x;
+      const dz = at.z - camera.position.z;
+      const d = Math.hypot(dx, dz) || 1;
+      sfx.lunge((dx * -Math.cos(camYaw) + dz * Math.sin(camYaw)) / d, v.me ? 1 : distanceGain(d));
+      if (v.me && !settings.reduceMotion) fovKick = Math.max(fovKick, 4);
+    }
+  }
   if (s <= 0.05 || dist > 70) return;
   const fore = p.speed >= 0 ? 1 : -1;
   const want = 26 * s * fx.amount * Math.max(0, 1 - dist / 80) * dt;
@@ -7716,10 +7727,18 @@ function drawFrame(now: number): void {
   if (controls.fire && me.stun <= 0 && me.def.weapon === "sniper") guestScopeT += dt;
   else if (!me.snipeQueued) guestScopeT = 0;
   const stuntCam = me.rollT > 0 || me.loopT > 0;
-  if (me.stun <= 0) camYaw += wrapAngle(me.heading - camYaw) * Math.min(1, dt * (scoped ? 12 : stuntCam ? Math.max(camTurnRate(settings), 8) : camTurnRate(settings)));
+  const myBite = phase === "play" && me.def.ship && me.out <= 0 && !hud.paused ? views[me.id]?.bite : undefined;
+  if (me.stun <= 0) {
+    const turn = wrapAngle(me.heading - camYaw) * Math.min(1, dt * (scoped ? 12 : stuntCam ? Math.max(camTurnRate(settings), 8) : camTurnRate(settings)));
+    // (A ship's bow whips round to whoever it bites. The view doesn't, least of all with Reduce motion.)
+    const most = myBite ? dt * (settings.reduceMotion ? 0.9 : 2.2) : Infinity;
+    camYaw += Math.max(-most, Math.min(most, turn));
+  }
   if (phase === "play" && me.def.ship) {
-    const at = drawn(me);
-    biteCam.update(dt, me.out <= 0 && !hud.paused ? views[me.id]?.bite : undefined, at, camYaw, jawSide(at), settings.reduceMotion);
+    const at = { ...drawn(me) };
+    const prey = myBite && myBite.to >= 0 ? match.players[myBite.to] : undefined;
+    const ring = myBite ? biteRing(myBite, at, prey && prey.out <= 0 ? { ...drawn(prey) } : null) : null;
+    biteCam.update(dt, myBite, at, ring, ring ? biteFrom(at, ring) : 1, settings.reduceMotion);
   } else biteCam.reset();
   dogCam.brim = hud.brim;
   if (phase === "play" && !settings.reduceMotion) dogCam.update(dt, match, me, drawn(me).h, settings.leftHanded);
@@ -7797,6 +7816,7 @@ function drawFrame(now: number): void {
   laserFrame(dt);
   nukeWarning(t);
   dustPuffs.update(dt);
+  biteSplash.update(dt);
   driveTrails.update(dt, settings.calm ? 0.5 : 1);
   wakes.update(dt);
   tracks.update(dt);

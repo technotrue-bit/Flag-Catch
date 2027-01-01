@@ -90,65 +90,86 @@ export function biteRing(b: BiteLook, ship: { x: number; z: number; h: number },
   return { ...b.spot, r: BITE.width };
 }
 
-/** The view of your own bite: how far back and up (m), how far round to the side of the bow it stands at the least and the most (radians), and where along the ship it looks. */
-export const BITE_VIEW = { back: 10.5, up: 6.2, least: 0.66, most: 1.05, ahead: 5.6, look: 1.7 } as const;
-/** Seconds to get there, to stay once the jaws are shut, and to get back; and how fast it may swing (radians a second). */
-const VIEW_TIME = { there: 0.3, stay: 0.42, back: 0.6, swing: 2.6 } as const;
+/**
+ * The view of your own bite: how far off it stands at the least and the most and how far up (m), how far round from the
+ * ship's stern to its side (radians; less on a narrow screen), and how far over the water it looks.
+ */
+export const BITE_VIEW = { near: 11, far: 22, up: 3.9, round: 1.32, narrow: 0.92, look: 2 } as const;
+/** Seconds to get there, to stay once the jaws are shut, and to get back. */
+const VIEW_TIME = { there: 0.42, stay: 0.42, back: 0.6 } as const;
 
 /**
- * From behind, a ship's jaws are on the far side of ten meters of ship. So for your own bite the picture slides round to
- * its side, lower and closer, and back once it's over. It stands on the side the bow turns away from, which makes the
- * fast swing of the bow something you see and not something that happens to the view. Only the picture moves: the way you
- * steer is never touched, and Reduce motion leaves it where it is.
+ * The side of the ship to see its bite from, 1 its left and -1 its right: the one that turns the view the least (a ship
+ * turning left shows you its left side), or the other when that's ashore and not much farther round. `toward` is how far to
+ * the left of the view its prey is (radians), `left` and `right` how much sea there is on each side (m).
+ */
+export function viewSide(toward: number, left: number, right: number): number {
+  const cost = (side: number, sea: number) => Math.abs(toward - side * BITE_VIEW.round) + (sea < 3 ? 0.8 : 0) - Math.min(20, sea) * 0.004;
+  return cost(1, left) <= cost(-1, right) ? 1 : -1;
+}
+
+/**
+ * From behind, a ship's jaws are on the far side of ten meters of deck. So for your own bite the picture goes round to its
+ * side, low over the water, with the jaws and whoever they're for both in it. There it holds still while the ship goes, so
+ * you see it cross the picture and the jaws shut; and then it goes back. Only the picture moves: the way you steer is never
+ * touched, and Reduce motion leaves it where it is.
  */
 export class BiteCam {
   /** How far the view is the bite's, 0 to 1. */
   k = 0;
   private at = 0;
-  private yaw = 0;
-  private side = 0;
-  private h = 0;
+  private side = 1;
+  /** What it takes in: the middle of it, how long it is (m) and which way it lies. */
   private x = 0;
   private z = 0;
+  private long = 0;
+  private yaw = 0;
 
   reset(): void {
     this.k = this.at = 0;
   }
 
-  /** Once a frame: your ship and its bite (if there's one), the way the view faces, which side there's room on (1 left, -1 right). */
-  update(dt: number, bite: BiteLook | undefined, ship: { x: number; z: number; h: number }, camYaw: number, room: number, still: boolean): void {
-    const on = !still && !!bite && bite.shut < VIEW_TIME.stay;
+  /** Once a frame: your ship and its bite, if there's one; its ring (see biteRing); and the side to see it from (see viewSide). */
+  update(dt: number, bite: BiteLook | undefined, ship: { x: number; z: number }, ring: { x: number; z: number } | null, side: number, still: boolean): void {
     if (still) this.at = 0;
-    else if (on && this.at <= 0) {
-      this.yaw = camYaw;
-      this.side = 0;
-      [this.x, this.z] = [ship.x, ship.z];
+    const on = !still && !!bite && bite.shut < VIEW_TIME.stay && (this.at > 0 || !!ring);
+    if (on && ring && bite.t < BITE.gape) {
+      const yaw = Math.atan2(ring.x - ship.x, ring.z - ship.z);
+      const far = clamp(Math.hypot(ring.x - ship.x, ring.z - ship.z), BITE.jaws + BITE.hop, BITE.jaws + BITE.surge);
+      // (It follows them gently till the ship goes, and stands still from then on.)
+      const near = this.at > 0 ? Math.min(1, dt * 16) : 1;
+      if (this.at <= 0) this.side = side;
+      this.yaw += wrap(yaw - this.yaw) * near;
+      this.long += (far - BITE.jaws - this.long) * near;
+      const mid = (far + BITE.jaws) / 2;
+      this.x += (ship.x + Math.sin(yaw) * mid - this.x) * near;
+      this.z += (ship.z + Math.cos(yaw) * mid - this.z) * near;
     }
     this.at = clamp(this.at + (on ? dt / VIEW_TIME.there : -dt / VIEW_TIME.back), 0, 1);
     this.k = ease(this.at);
-    if (this.at <= 0) return;
-    // (It trails the ship a little, so you see it lunge.)
-    const near = Math.min(1, dt * 7);
-    this.x += (ship.x - this.x) * near;
-    this.z += (ship.z - this.z) * near;
-    this.h = ship.h;
-    const off = wrap(ship.h - this.yaw);
-    if (!this.side && Math.abs(off) > 0.12) this.side = -Math.sign(off);
-    if (!this.side && bite && bite.t > 0.08) this.side = room < 0 ? 1 : -1;
-    if (!this.side) return;
-    const goal = ship.h + this.side * clamp(-this.side * off, BITE_VIEW.least, BITE_VIEW.most);
-    this.yaw = wrap(this.yaw + clamp(wrap(goal - this.yaw) * Math.min(1, dt * 9), -VIEW_TIME.swing * dt, VIEW_TIME.swing * dt));
   }
 
-  /** Written into `eye`, which holds the usual view: `y` is how high the ship is, `zoom` how far back you like to be. */
-  place(eye: DeckEye, y: number, zoom: number): void {
+  /**
+   * Written into `eye`, which holds the usual view: `y` is how high the ship is, `zoom` how far back you like to be, `wide`
+   * half the width of the picture over how far off it is.
+   */
+  place(eye: DeckEye, y: number, zoom: number, wide: number): void {
     if (this.k <= 0) return;
     const mix = (a: number, b: number) => a + (b - a) * this.k;
-    eye.x = mix(eye.x, this.x - Math.sin(this.yaw) * BITE_VIEW.back * zoom);
-    eye.y = mix(eye.y, y + BITE_VIEW.up * zoom);
-    eye.z = mix(eye.z, this.z - Math.cos(this.yaw) * BITE_VIEW.back * zoom);
-    eye.tx = mix(eye.tx, this.x + Math.sin(this.h) * BITE_VIEW.ahead);
+    const narrow = clamp((0.6 - wide) / 0.3, 0, 1);
+    const round = BITE_VIEW.round + (BITE_VIEW.narrow - BITE_VIEW.round) * narrow;
+    // Far enough off to have both ends of it in the picture, and on a wide one in the middle half, clear of the buttons.
+    const half = this.long / 2 + 1.5;
+    const off = clamp((half * Math.sin(round)) / Math.min(0.5, wide * 0.85) + half * Math.cos(round), BITE_VIEW.near, BITE_VIEW.far) * zoom;
+    // Round it on an arc, the short way, never through the ship. (Out to its left you look back to the right.)
+    const from = Math.atan2(eye.tx - eye.x, eye.tz - eye.z);
+    const yaw = from + wrap(this.yaw - this.side * round - from) * this.k;
+    const away = mix(Math.hypot(eye.tx - eye.x, eye.tz - eye.z), off);
+    eye.tx = mix(eye.tx, this.x);
     eye.ty = mix(eye.ty, y + BITE_VIEW.look);
-    eye.tz = mix(eye.tz, this.z + Math.cos(this.h) * BITE_VIEW.ahead);
+    eye.tz = mix(eye.tz, this.z);
+    eye.x = eye.tx - Math.sin(yaw) * away;
+    eye.y = mix(eye.y, y + BITE_VIEW.up * zoom);
+    eye.z = eye.tz - Math.cos(yaw) * away;
   }
 }
