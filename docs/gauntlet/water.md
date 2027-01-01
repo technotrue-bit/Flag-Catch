@@ -509,6 +509,12 @@ it was before the Patrol Python came in. Errors are one standard error.
 | Flanks contested, low and high tide | 82%, 77% | 80%, 81% |
 | Flanks taken by more swimmers than wheels | 27%, 100% | 32%, 100% |
 
+- **On main with the Patrol Python in it, 30 matches on each build** (seeds 101 to 130): the Shark Carrier goes from 54.0% to
+  68.3% at high tide (+14.3 ± 5.1) and stays at 56.3% at low tide. Swimmers stand at 38.3% and 38.1% at high tide, so they're
+  only just over the 38% they have to keep. The rest is within chance. South won 15 and then 18 of 30, in 147 and 145 s.
+- **Teams of 8**, a ship on each side, 20 matches on each build: the south won 11 both times. Ships stay out at sea there, so
+  a bite comes up less than once a match. Without a ship nothing changes at all: 30 matches of 1 against 1 came out the same,
+  point for point.
 - **Horde**, waves reached of 15, main and then with the bite: teams of 8, 2.8 and 3.3; of 16, 6.8 and 6.4 (12 matches each).
   All within chance.
 
@@ -525,6 +531,8 @@ it was before the Patrol Python came in. Errors are one standard error.
   are seen shut for 0.15 seconds before the water goes up. The view stood far off at that moment: now it punches in. The ship
   went stiff after it: now it rocks, and chews once. A gray disc under the bow and a name that stayed behind are gone.
 
-- **Cost:** a match step: being timed.
-- **Remaining:** the lower jaw is a plain white box from the side, and the far fin's tip shows under the raised hull. Not checked: a real
-  phone, two phones in one online match, the sounds by ear.
+- **Cost:** none measured in a match step: 43.9 ms and 44.4 with six matches on four cores, the two builds side by side (7 matches each). A ship
+  with its jaws shut is the same one mesh as before. The jaws are cut out of its hull as the ship is built, in small steps, so
+  opening the game stays smooth.
+- **Remaining:** from the side the lower jaw is a plain white box, and the far fin's tip shows under the raised hull. Not checked: a real
+  phone, two phones in one online match, the sounds by ear, Horde in teams of 32.
