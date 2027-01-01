@@ -8,6 +8,7 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import { DECAL_LIFT, decal } from "./decal";
 import { SLED } from "./sled";
 import { flakeGeo } from "./sledmodel";
+import { type Steps, drain } from "./slices";
 import { worldTexture } from "./texfilter";
 
 /** The ice's grid: rings out from the middle, and points round each. */
@@ -27,8 +28,13 @@ const FALL = 0.4;
 
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
-/** Ice from above: pale blue, clouded toward the middle, white frost at the rim and long cracks running in from it. */
-function iceTexture(): THREE.DataTexture {
+let ice: THREE.DataTexture | null = null;
+/**
+ * Ice from above: pale blue, clouded toward the middle, white frost at the rim and long cracks running in from it.
+ * Made once, a few rows at a time (see slices.ts), ahead of the SnowFx that wears it.
+ */
+export function* iceSteps(): Steps<THREE.DataTexture> {
+  if (ice) return ice;
   const n = 192;
   const data = new Uint8Array(n * n * 4);
   // Cracks: a few crooked lines out from near the middle, forking.
@@ -50,6 +56,7 @@ function iceTexture(): THREE.DataTexture {
     }
   }
   for (let j = 0; j < n; j++) {
+    if (j % 8 === 7) yield;
     for (let i = 0; i < n; i++) {
       const u = ((i + 0.5) / n) * 2 - 1;
       const v = ((j + 0.5) / n) * 2 - 1;
@@ -77,7 +84,7 @@ function iceTexture(): THREE.DataTexture {
   const tex = new THREE.DataTexture(data, n, n);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
-  return worldTexture(tex);
+  return (ice = worldTexture(tex));
 }
 
 /** A strip's soft sides: solid along the middle, ragged and thin at the edges. */
@@ -209,7 +216,7 @@ export class SnowFx {
   private readonly color = new THREE.Color();
 
   constructor(private readonly scene: THREE.Scene) {
-    this.iceMat = decal(new THREE.MeshBasicMaterial({ map: iceTexture(), vertexColors: true, transparent: true, depthWrite: false }));
+    this.iceMat = decal(new THREE.MeshBasicMaterial({ map: drain(iceSteps()), vertexColors: true, transparent: true, depthWrite: false }));
     const many = (geo: THREE.BufferGeometry, mat: THREE.Material, max: number, order: number): THREE.InstancedMesh => {
       const m = new THREE.InstancedMesh(geo, mat, max);
       m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);

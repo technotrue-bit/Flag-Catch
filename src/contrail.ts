@@ -83,6 +83,8 @@ const STEP_BEND = 0.2;
 const W0 = 0.16;
 const W1 = 0.55;
 const ALPHA = 1;
+/** Right by the lens one would be a white sheet over the picture: there's nothing of it nearer than this, and all of it from this far off (m). */
+const NEAR = [1.5, 5] as const;
 /** Floats kept per trail point: x, y, z, born, strength, distance along the trail, billow. */
 const S = 7;
 /** Metres of trail one repeat of the puff picture covers. */
@@ -423,12 +425,12 @@ export class Contrails {
         const u = Math.min(1, age / life);
         // Tight at the tip, swelling into uneven puffs as it ages.
         // Never thinner than a pixel or two far off, so a trail high overhead still reads.
-        const far = Math.sqrt((this.eye.x - px) ** 2 + (this.eye.y - py) ** 2 + (this.eye.z - pz) ** 2) * 0.004;
-        const w = Math.max(far, (W0 + (W1 - W0) * Math.sqrt(u) * billow) * (0.6 + 0.4 * s));
+        const far = Math.sqrt((this.eye.x - px) ** 2 + (this.eye.y - py) ** 2 + (this.eye.z - pz) ** 2);
+        const w = Math.max(far * 0.004, (W0 + (W1 - W0) * Math.sqrt(u) * billow) * (0.6 + 0.4 * s));
         if (len > 1e-6) this.side.multiplyScalar(w / 2 / len);
         else this.side.set(0, 0, 0);
-        // Fades in just behind the tip, then out with age.
-        const fresh = head ? 0 : Math.min(1, (count - 1 - j) / 1.5);
+        // Fades in just behind the tip, then out with age, and as it goes by the lens.
+        const fresh = head ? 0 : Math.min(1, (count - 1 - j) / 1.5) * smooth(NEAR[0], NEAR[1], far);
         const alpha = i >= count ? 0 : ALPHA * Math.sqrt(s) * (1 - u * u) * (1 - u * 0.4) * fresh;
         const v = (base + i * 2) * 3;
         this.pos[v] = px + this.side.x;

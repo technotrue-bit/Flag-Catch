@@ -174,6 +174,10 @@ export interface Look {
    */
   trim(): boolean;
   render(scene: THREE.Scene, camera: THREE.Camera, now?: number): void;
+  /** Starts building the shaders `o` needs to be drawn in `scene`, without waiting for them (see compiled). */
+  compile(o: THREE.Object3D, scene: THREE.Scene, camera: THREE.Camera): void;
+  /** Once every shader asked for with compile is built, or after a few seconds in any case: one still missing is waited for when it's drawn. */
+  compiled(): Promise<void>;
 }
 
 /**
@@ -279,7 +283,34 @@ export function createLook(renderer: THREE.WebGLRenderer, phone = isPhone()): Lo
     composer.setSize(size.x, size.y);
   };
 
+  /** The materials whose shaders have been asked for and weren't ready when last looked at. */
+  const building = new Set<THREE.Material>();
+  const built = (m: THREE.Material): boolean => {
+    const { currentProgram } = renderer.properties.get(m) as { currentProgram?: { isReady(): boolean } };
+    // (None: the material has been thrown away since.)
+    return !currentProgram || currentProgram.isReady();
+  };
+
   return {
+    compile(o, scene, camera) {
+      // A shader also depends on what it draws to: on High that's the passes' own picture, not the screen.
+      const was = renderer.getRenderTarget();
+      if (composer) renderer.setRenderTarget(composer.readBuffer);
+      try {
+        for (const m of renderer.compile(o, camera, scene)) building.add(m);
+      } finally {
+        renderer.setRenderTarget(was);
+      }
+    },
+    async compiled() {
+      const giveUp = performance.now() + 5000;
+      for (;;) {
+        for (const m of building) if (built(m)) building.delete(m);
+        if (!building.size || performance.now() > giveUp) break;
+        await new Promise((ok) => setTimeout(ok, 15));
+      }
+      building.clear();
+    },
     get level() {
       return level;
     },

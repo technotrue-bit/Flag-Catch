@@ -101,6 +101,27 @@ describe("loading screen", () => {
     expect(l.busy).toBe(false);
   });
 
+  it("waits for slow work that goes first, with the screen up, and goes on without it if it fails", async () => {
+    for (const fail of [false, true]) {
+      const v = fakeView();
+      const f = fakeRaf();
+      const l = new Loading(v.view, f.raf);
+      let end = () => {};
+      const first = () => new Promise<void>((ok, no) => (end = fail ? () => no(new Error("boom")) : ok));
+      let ran = false;
+      l.loadThen("a", () => (ran = true), undefined, first);
+      f.step();
+      f.step();
+      expect(ran).toBe(false);
+      expect(l.showing).toBe(true);
+      expect(l.loadThen("b", () => {})).toBe(false);
+      end();
+      await new Promise((ok) => setTimeout(ok, 0));
+      expect(ran).toBe(true);
+      expect(l.busy).toBe(false);
+    }
+  });
+
   it("still lifts if the work throws", () => {
     const v = fakeView();
     const f = fakeRaf();

@@ -22,6 +22,7 @@ import * as THREE from "three";
 import { worldTexture } from "./texfilter";
 import { SUN_DIR } from "./atmos";
 import { SUN_RIGHT, SUN_UP } from "./shade";
+import type { Steps } from "./slices";
 
 /** The layer the bake's views see: everything that stands still and casts a shadow, nothing else. */
 export const BAKE_LAYER = 7;
@@ -316,8 +317,11 @@ void main() {
  * small views with `renderer` and reads them back, then works the rest out
  * here. `casters` are shown for each view (some may be hidden by distance
  * when a part is baked again) and put back as they were after.
+ *
+ * In steps that can be spread out (see slices.ts); `patient` ones let the
+ * graphics chip finish in its own time rather than stop the page for it.
  */
-export function bakeShade(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ground: HeightGrid, casters: THREE.Object3D[]): Bake {
+export function* bakeShadeSteps(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ground: HeightGrid, casters: THREE.Object3D[], patient = false): Steps<Bake> {
   const t0 = performance.now();
   const w = (ground.cols - 1) * ground.dx;
   const l = (ground.rows - 1) * ground.dz;
@@ -327,9 +331,11 @@ export function bakeShade(renderer: THREE.WebGLRenderer, scene: THREE.Scene, gro
   // The ground at the middle of every square: the heights everything is measured from.
   const gAll = new Float32Array(nx * nz);
   for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) gAll[j * nx + i] = groundAt(ground, grid.x0 + (i + 0.5) * texel, grid.z0 + (j + 0.5) * texel);
+  yield;
   // The hills' shadows never change: worked out once for the whole island, and kept (a byte a square).
   const hillsAll = Uint8Array.from(terrainSun(gAll, nx, nz, texel), (v) => Math.round(Math.min(1, Math.max(0, v)) * 255));
 
+  yield;
   // The ground as one mesh, for the bake's views only.
   const geo = new THREE.BufferGeometry();
   {
@@ -354,6 +360,7 @@ export function bakeShade(renderer: THREE.WebGLRenderer, scene: THREE.Scene, gro
     geo.setIndex(index);
     geo.computeVertexNormals();
   }
+  yield;
   const groundMesh = new THREE.Mesh(geo);
   groundMesh.layers.set(BAKE_LAYER);
   groundMesh.frustumCulled = false;
@@ -410,7 +417,7 @@ export function bakeShade(renderer: THREE.WebGLRenderer, scene: THREE.Scene, gro
 
   let gone = false;
   /** Bake squares i0..i1-1 by j0..j1-1 (with enough round them for the blurs), into `data`: now, or `later` (see draw). */
-  const bakeBox = (i0: number, j0: number, i1: number, j1: number, later = false): void => {
+  const bakeBox = (i0: number, j0: number, i1: number, j1: number, later = false): Promise<void> | void => {
     // The sky's far look reaches about five meters: work out that much more and keep the middle.
     const pad = Math.ceil(6 / texel);
     const a0 = Math.max(0, i0 - pad);
@@ -511,7 +518,7 @@ export function bakeShade(renderer: THREE.WebGLRenderer, scene: THREE.Scene, gro
 
     if (sunRead instanceof Uint8Array && hRead instanceof Uint8Array) finish(sunRead, hRead);
     else
-      Promise.all([sunRead, hRead]).then(
+      return Promise.all([sunRead, hRead]).then(
         ([sunPix, hPix]) => {
           if (!gone) finish(sunPix, hPix);
         },
@@ -543,7 +550,7 @@ export function bakeShade(renderer: THREE.WebGLRenderer, scene: THREE.Scene, gro
     }
   };
 
-  bakeBox(0, 0, nx, nz);
+  yield bakeBox(0, 0, nx, nz, patient);
   const rect = new THREE.Vector4(grid.x0, grid.z0, 1 / (nx * texel), 1 / (nz * texel));
   return {
     grid,
@@ -561,7 +568,7 @@ export function bakeShade(renderer: THREE.WebGLRenderer, scene: THREE.Scene, gro
       const j1 = Math.min(nz, Math.ceil((z1 - grid.z0) / texel));
       // Mid-match: the views are drawn now and read back as the graphics chip finishes them, a frame or two on,
       // rather than stopping this frame to wait for everything it had queued (a whole frame's stall on a busy phone).
-      if (i1 > i0 && j1 > j0) bakeBox(i0, j0, i1, j1, true);
+      if (i1 > i0 && j1 > j0) void bakeBox(i0, j0, i1, j1, true);
     },
     dispose() {
       gone = true;
