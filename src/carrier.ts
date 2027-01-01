@@ -5,6 +5,7 @@
  * - The ship (`AnimalDef.ship`) sails on the open sea (see searoom.ts), slow and heavy, and never comes ashore. It
  *   starts and comes back on the water. Its deck gun is a mortar: hold FIRE to aim, let go and a heavy shell lobs over
  *   to the spot and bursts for everyone within FLEET.gunRadius meters. Then it loads for FLEET.gunReload seconds.
+ * - With a rival right by it, a tap of FIRE bites instead (see bite.ts).
  * - JETS launches a flight of three little fighters, and the player flies them: they lead, and the others hold
  *   formation and fire with them. The flight has 1.5 hearts between it, half a heart a jet.
  * - HELI launches the mini helicopter: 2 hearts, and rockets off its left and right sides in turn, six and then a
@@ -22,6 +23,7 @@
  * of the sim flies the aircraft as it flies any plane or helicopter.
  */
 import { ANIMALS, CRAFT, type AnimalDef } from "./animals";
+import { BITE, closeJaws, fireBites, stepJaws, watchJaws } from "./bite";
 import { channelMarks } from "./channels";
 import { sheltered } from "./lift";
 import { HULL_ROOM, lowRoom, seaRoom, untilShut } from "./searoom";
@@ -132,6 +134,7 @@ const wrap = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
 /** The start of a step: which players have a ship on the water. */
 export function muster(m: Match): void {
   fleet = m.players.filter((p) => p.out <= 0 && (!!p.def.ship || p.craft > 0));
+  watchJaws(fleet);
 }
 
 /** The def a carrier has with `craft` at the controls: its own aboard ship, its aircraft's when they're out. */
@@ -236,40 +239,22 @@ export function sailShip(m: Match, p: Player, input: Input, act: boolean, stunne
   // It can't have a flag aboard (a match picked up from a save may put it back on its ship with its aircraft's).
   if (act && p.carrying >= 0) dropFlag(m, p);
 
-  const aiming = !stunned && !!input.fire;
-  stepDeckGun(m, p, input, aiming, act, stunned);
-
-  const mag = stunned || aiming ? 0 : Math.min(1, Math.hypot(input.dirX, input.dirZ));
-  const back = !stunned && !aiming && !!input.back;
-  p.reversing = back;
-  const boost = (p.turboT > 0 ? tune.turboBoost : 1) * (p.starT > 0 ? tune.starBoost : 1) * (p.crownBuffT > 0 ? tune.crownSpeedBoost : 1);
-  const top = p.def.waterSpeed * waterDepthFactor(Math.max(0, m.field.level - m.field.heightAt(p.x, p.z))) * boost;
-  const way = Math.min(1, Math.abs(p.speed) / Math.max(1, top));
-  let push = 0;
-  if (mag > 0.05) {
-    const want = wrap(Math.atan2(input.dirX, input.dirZ) + (back ? Math.PI : 0));
-    const off = wrap(want - p.heading);
-    const turn = p.def.turnRate * (FLEET.pivot + (1 - FLEET.pivot) * way) * (0.5 + 0.5 * mag) * STEP;
-    p.heading = wrap(p.heading + clamp(off, -turn, turn));
-    // Told to come about, it eases off and swings round rather than plowing on the wrong way.
-    push = mag * Math.max(0.2, Math.cos(off));
-  }
-  const target = back ? -top * FLEET.reverse * (mag > 0.05 ? push : 1) : top * push;
-  const rate = Math.abs(target) > Math.abs(p.speed) ? FLEET.accel : FLEET.brake;
-  p.speed += clamp(target - p.speed, -rate * STEP, rate * STEP);
-  if (Math.abs(p.speed) < 0.05 && target === 0) p.speed = 0;
+  // FIRE is the jaws' or the gun's; and while the jaws are open, so is the ship.
+  const jaws = stepJaws(m, p, input, act, stunned);
+  const biting = jaws === "gape" || jaws === "surge";
+  const aiming = !stunned && !jaws && !!input.fire;
+  if (!jaws) stepDeckGun(m, p, input, aiming, act, stunned);
+  if (!biting) steer(m, p, input, stunned || aiming);
 
   const kDecay = Math.exp(-3.2 * STEP);
   p.kx *= kDecay;
   p.kz *= kDecay;
-  const grip = 1 - Math.exp(-FLEET.grip * STEP);
-  p.sx += (Math.sin(p.heading) * p.speed - p.sx) * grip;
-  p.sz += (Math.cos(p.heading) * p.speed - p.sz) * grip;
   let nx = p.x + (p.sx + p.kx * FLEET.shove) * STEP;
   let nz = p.z + (p.sz + p.kz * FLEET.shove) * STEP;
 
   [nx, nz] = apart(p, nx, nz);
-  [nx, nz] = ride(m, p.x, p.z, nx, nz);
+  // (While its jaws are open it goes where they take it. Even biting all the way, it's out before the channels shut.)
+  if (!biting) [nx, nz] = ride(m, p.x, p.z, nx, nz);
   if (sea.sailable) {
     const room = sea.room(nx, nz);
     if (room < HULL_ROOM) {
@@ -294,12 +279,39 @@ export function sailShip(m: Match, p: Player, input: Input, act: boolean, stunne
   p.vy = 0;
   p.onSurface = true;
   p.medium = "water";
+  if (jaws === "surge") closeJaws(m, p, act);
 
   const jets = !stunned && input.jump && !p.jumpWasHeld;
   p.jumpWasHeld = !stunned && input.jump;
-  if (!act || stunned || p.specialCd > 0) return;
+  if (!act || stunned || biting || p.specialCd > 0) return;
   if (jets) launch(m, p, JETS);
   else if (input.special) launch(m, p, HELI);
+}
+
+/** The wheel: which way the stick points a ship and how fast it goes, and its way through the water after that. `adrift`: nobody's at it. */
+function steer(m: Match, p: Player, input: Input, adrift: boolean): void {
+  const mag = adrift ? 0 : Math.min(1, Math.hypot(input.dirX, input.dirZ));
+  const back = !adrift && !!input.back;
+  p.reversing = back;
+  const boost = (p.turboT > 0 ? tune.turboBoost : 1) * (p.starT > 0 ? tune.starBoost : 1) * (p.crownBuffT > 0 ? tune.crownSpeedBoost : 1);
+  const top = p.def.waterSpeed * waterDepthFactor(Math.max(0, m.field.level - m.field.heightAt(p.x, p.z))) * boost;
+  const way = Math.min(1, Math.abs(p.speed) / Math.max(1, top));
+  let push = 0;
+  if (mag > 0.05) {
+    const want = wrap(Math.atan2(input.dirX, input.dirZ) + (back ? Math.PI : 0));
+    const off = wrap(want - p.heading);
+    const turn = p.def.turnRate * (FLEET.pivot + (1 - FLEET.pivot) * way) * (0.5 + 0.5 * mag) * STEP;
+    p.heading = wrap(p.heading + clamp(off, -turn, turn));
+    // Told to come about, it eases off and swings round rather than plowing on the wrong way.
+    push = mag * Math.max(0.2, Math.cos(off));
+  }
+  const target = back ? -top * FLEET.reverse * (mag > 0.05 ? push : 1) : top * push;
+  const rate = Math.abs(target) > Math.abs(p.speed) ? FLEET.accel : FLEET.brake;
+  p.speed += clamp(target - p.speed, -rate * STEP, rate * STEP);
+  if (Math.abs(p.speed) < 0.05 && target === 0) p.speed = 0;
+  const grip = 1 - Math.exp(-FLEET.grip * STEP);
+  p.sx += (Math.sin(p.heading) * p.speed - p.sx) * grip;
+  p.sz += (Math.cos(p.heading) * p.speed - p.sz) * grip;
 }
 
 /** A ship at (nx, nz), eased off any other it's too close to. */
@@ -389,6 +401,12 @@ function keelPoint(s: { x: number; z: number; h: number }, x: number, z: number)
   const cx = s.x + fx * along;
   const cz = s.z + fz * along;
   return [cx, cz, Math.hypot(x - cx, z - cz)];
+}
+
+/** The spot along the keel of `p`'s ship nearest to (x, z). */
+export function keelSpot(p: Player, x: number, z: number): { x: number; z: number } {
+  const [cx, cz] = keelPoint(shipAt(p), x, z);
+  return { x: cx, z: cz };
 }
 
 /** How far (x, z) is off `p`'s ship's side: 0 against it. */
@@ -560,7 +578,7 @@ function clearControls(p: Player): void {
   p.kx = p.kz = 0;
   p.stun = p.netT = 0;
   p.scopeT = p.closeYaw = p.aimPitch = 0;
-  p.heat = p.overheat = p.gunCd = p.bombCd = 0;
+  p.heat = p.overheat = p.gunCd = p.bombCd = p.bashT = 0;
   p.firing = false;
   p.stings = p.stingT = 0;
   p.lockTarget = -1;
@@ -757,6 +775,8 @@ export function cpuShip(m: Match, p: Player, sk: Skill): Input {
   const sea = seaRoom(m.field);
   p.foe = -1;
   p.helmT -= STEP;
+  // FIRE went down on a bite: let go of it, and leave the ship to its jaws.
+  if (p.gunCd > 0 || p.bashT > BITE.tail) return NO_INPUT;
   // The horn's gone for high tide, the channels have just let it in, or they're about to shut the way it came by: a new
   // station, off a channel's mouth, up it, or out at sea.
   const due = floodDue(m);
@@ -775,6 +795,8 @@ export function cpuShip(m: Match, p: Player, sk: Skill): Input {
   p.thinkCd -= STEP;
   if (p.thinkCd <= 0) {
     p.thinkCd = sk.react * (0.8 + m.rng() * 0.4) + 0.2;
+    // Somebody in reach of the jaws: it goes for them, if it's quick enough to see it.
+    if (p.bombCd <= 0 && fireBites(m, p) && m.rng() < sk.tactics * BITES) return { ...NO_INPUT, fire: true, bite: true };
     const leg = sea.course(p.x, p.z, p.runX, p.runZ);
     if (leg) {
       p.goalX = leg.x;
@@ -833,6 +855,9 @@ export function cpuGoesHome(m: Match, p: Player): boolean {
   if (floodDue(m)) return true;
   return p.shipHp <= p.shipMax * 0.4 || (p.helmT <= 0 && p.foe < 0 && p.goalTag !== "steal" && p.goalTag !== "chase");
 }
+
+/** How often a captain with all its wits about it bites when it could, each time it looks. */
+const BITES = 0.6;
 
 /** Whether rivals are alongside, too near for the gun, and more than it can take: two of them, or one with the ship half shot up. */
 function boarded(m: Match, p: Player): boolean {

@@ -455,3 +455,87 @@ columns are the same minutes of the match. Errors are one standard error.
   at phone size a frame takes from 19% less to 9% more on Normal over four views, and from 23% less to 6% more on High; draw
   calls are within 20 of main. Not timed on a real phone.
 - **Remaining:** Ring Reef and Deep Lagoon have no tide yet. Not checked: a real phone, the horn by ear, two phones in one room.
+
+## The bite: the Shark Carrier owns the channels at high tide
+
+The owner asked for a high tide on which the "Shark Carrier and water riders own the lanes". The swimmers got their turn in the
+round above, and the ship didn't. The design is in `docs/superpowers/specs/2027-01-01-shark-bite-design.md`.
+
+**The cause, counted before anything was built** (60 matches of main, 183 minutes of ships up a channel at high tide):
+
+- **Ships are sunk from close by.** 64% of the hearts they lose there and 71% of the sinkings come from within 15 m. Swimmers
+  do the most (37% and 43%), then motorcycles and snowmobiles shooting from the banks (19% and 22%) and flyers (17% and 18%).
+- **Nothing aboard answers them.** The gun can't drop a shell nearer than 9 m. From 9 to 15 m it can, but the shell is over a
+  second in the air and a swimmer has moved on: 13 shells a knockout.
+- **Flying off is no answer.** The jets do no better than the gun, and the ship left at anchor loses hearts faster, 9.0 a
+  minute against 7.4.
+
+**What a captain does now: a tap of FIRE bites.** With a rival within 15 m, ahead or to either side, the jaws open, the bow
+rears and swings round to them, the ship surges and the jaws snap shut. A swimmer goes down in one bite; a ship loses 1.5
+hearts. Then the jaws rest for 4 seconds. Holding FIRE aims the deck gun as before, and so does a tap with nobody in reach.
+
+- **No new button and no new words.** FIRE changes its face while somebody's in reach, the way GRAB does, and a gold ring on
+  the water shows who it would be.
+- **A rival can beat it.** The mouth gapes for 0.45 seconds before the ship moves, with a growl and a red ring that closes in
+  on the one it's after, and from then on the surge goes straight. Going aside, diving or getting behind it beats it.
+- **Seen from the side.** Behind the ship its own deck hides the jaws, so for your own bite the picture goes round to its side,
+  clear of the thumb buttons, and back again. You steer as always. With Reduce motion on, the picture stays where it is,
+  nothing shakes, and there's less water and confetti.
+- **Computer captains bite** by the same rules, a moment slower to react, and better on Hard than on Easy. A guest's phone
+  works out its own ship's bite without waiting for the host. Online version 19.
+- **The ebb leaves a ship alone while its jaws are open.** It used to carry a biting ship out to sea backwards.
+
+**Tried, and dropped: small deck guns that fire by themselves.** Over 12 matches each, the ship won 68% of its fights at high
+tide with the guns and 65% with the bite, the same within the error. But the guns left swimmers under the 38% they have to
+keep, and the player does nothing. So it's the bite.
+
+**60 matches on each build** (128 a side, CPU on both, all on Medium, seeds 101 to 160, the first 20 seconds left out), main as
+it was before the Patrol Python came in. Errors are one standard error.
+
+| Share of fights won | low tide, main | with the bite | high tide, main | with the bite |
+|---|---|---|---|---|
+| Wheels that water stops | 62.6% | 62.3% | 64.0% | 64.2% |
+| Motorcycle and snowmobile | 45.3% | 46.3% | 42.7% | 42.9% |
+| Swimmers | 28.3% | 28.3% | 40.4% | 39.3% |
+| Shark Carrier | 58.2% | 57.9% | 50.0% | **68.0%** |
+| Flyers | 50.5% | 50.0% | 49.4% | 48.6% |
+
+(Errors 0.4 to 1.0 points; 1.5 to 1.9 for the Shark Carrier. Its gain at high tide is 18.0 ± 3.0.)
+
+| | main | with the bite |
+|---|---|---|
+| South won | 27 of 60 (45 ± 6%) | 24 of 60 (40 ± 6%) |
+| Match length | 151 s | 154 s |
+| Flanks contested, low and high tide | 82%, 77% | 80%, 81% |
+| Flanks taken by more swimmers than wheels | 27%, 100% | 32%, 100% |
+
+- **On main with the Patrol Python in it, 30 matches on each build** (seeds 101 to 130): the Shark Carrier goes from 54.0% to
+  68.3% at high tide (+14.3 ± 5.1) and stays at 56.3% at low tide. Swimmers stand at 38.3% and 38.1% at high tide, so they're
+  only just over the 38% they have to keep. The rest is within chance. South won 15 and then 18 of 30, in 147 and 145 s.
+- **Teams of 8**, a ship on each side, 20 matches on each build: the south won 11 both times. Ships stay out at sea there, so
+  a bite comes up less than once a match. Without a ship nothing changes at all: 30 matches of 1 against 1 came out the same,
+  point for point.
+- **The five other maps with ships in them**, 16 matches on each build (flags at 32 a side on Deep Lagoon, Ring Reef and Storm
+  Spire, Conquest at 128 on Autumn Timberlands and Snow Peak Village): the ship wins 73% of its fights both times (219 to 80,
+  then 273 to 102). Deep Lagoon moves the most, from 61% to 69%, and that's within chance.
+- **Horde**, waves reached of 15, main and then with the bite: teams of 8, 2.8 and 3.3; of 16, 6.8 and 6.4 (12 matches each).
+  All within chance.
+
+**Judged blind, twice, by fresh judges.**
+
+- **Against main, the same moment in both:** the bite won. "The ship rears up, opens its jaws, bites and throws the rider into
+  the air, so I can follow who did what to whom", where main's "barely moves; it lobs a shell that ends in a generic
+  fireball".
+- **Against the burning Megalodon of Sea of Thieves** (its official 2026 trailer, six frames a fifth of a second apart): the
+  bite won again, because "it reads at a glance: a ring marks the victim, the jaws gape, they clamp, the victim flies out",
+  and in theirs "you never see teeth or an open jaw". But theirs "looks better and hits harder": it rears as high as the
+  sails, sweeps past the camera and leaves the ship burning. That's the gap that's left.
+- **What they named in ours was changed afterwards, and not judged again.** The snap was hidden by its own spray: now the jaws
+  are seen shut for 0.15 seconds before the water goes up. The view stood far off at that moment: now it punches in. The ship
+  went stiff after it: now it rocks, and chews once. A gray disc under the bow and a name that stayed behind are gone.
+
+- **Cost:** none measured in a match step: 43.9 ms and 44.4 with six matches on four cores, the two builds side by side (7 matches
+  each). A ship with its jaws shut is the same one mesh as before. The jaws are cut out of its hull as the ship is built, in
+  small steps, so opening the game stays smooth.
+- **Remaining:** from the side the lower jaw is a plain white box, and the far fin's tip shows under the raised hull. Not checked:
+  a real phone, two phones in one online match, the sounds by ear, Horde in teams of 32.

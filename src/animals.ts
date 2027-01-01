@@ -275,7 +275,7 @@ export const ANIMALS: Record<string, AnimalDef> = {
     ship: true,
     weapon: "mortar",
     ability: "launch",
-    perk: "Stays at sea: mortar deck gun, 3 fighter jets & a rocket heli to launch and fly",
+    perk: "Stays at sea: bites up close, a mortar for far, 3 fighter jets & a rocket heli to fly",
   }),
   goldfish: animal({
     id: "goldfish",

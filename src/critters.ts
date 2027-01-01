@@ -32,6 +32,7 @@ import { DOZER, DOZER_TRACKS, buildDozer } from "./dozermodel";
 import { TANK_TRACKS, buildTank } from "./tankmodel";
 import { rolling } from "./trackshape";
 import { SLED_PARTS, SNOWMO, type SledPart, buildSled } from "./sledmodel";
+import { JAW, type Jaws, cheeksGeo, cutSteps, fangsGeo, gulletGeo, liningGeo, seamAt } from "./jawshape";
 import { backGeo, bellyGeo, deckGeo, finBandGeo, finGeo, mouthGeo, stripeGeo, teethGeo } from "./shipshape";
 
 /**
@@ -122,6 +123,8 @@ export interface AnimalRig {
    * on its deck, hidden while they're out. (Its deck gun is `closeGun`.)
    */
   ship?: Record<ShipBit, THREE.Object3D>;
+  /** Its jaws, which open for a bite (see openJaws in jawshape.ts). Only on the ship at sea, not on a toy of it. */
+  jaws?: Jaws;
   /**
    * The Big Rig Duck's truck: its bash grill, which punches out along z; its two machine guns, which kick back along z;
    * its trailer, which swings round its hitch (rotate y) in turns; and the rocket in its tube on that, hidden while the
@@ -1158,6 +1161,7 @@ export function buildAnimal(id: string, team: string): AnimalRig {
     treads: master.treads?.length ? count("tread", master.treads.length) : undefined,
     exhaust: master.exhaust ? find("exhaust") : undefined,
     ship: master.ship ? (Object.fromEntries(SHIP_BITS.map((n) => [n, find(`ship_${n}`)])) as AnimalRig["ship"]) : undefined,
+    jaws: master.jaws ? { ...master.jaws, hull: find("hull") as THREE.Mesh, up: find("jawUp"), low: find("jawLow") } : undefined,
     semi: master.semi ? (Object.fromEntries(SEMI_BITS.map((n) => [n, find(`semi_${n}`)])) as AnimalRig["semi"]) : undefined,
     axles: master.axles?.length ? count("axle", master.axles.length) : undefined,
     style: master.style,
@@ -3016,6 +3020,7 @@ function* makeAnimal(id: string, team: string): Steps<AnimalRig> {
   // The outline-free copies were only for the crowd shape. Left in userData they'd be deep-copied as JSON every time
   // this rider is cloned (three's Object3D.copy), which was ~40 ms a rider: 10 s to lay out a Conquest match.
   root.traverse((o) => delete o.userData.plain);
+  const jaws = id === "sharkship" ? yield* hangJaws(body) : undefined;
   far.computeBoundingBox();
   const size = far.boundingBox!.getSize(new THREE.Vector3());
   return {
@@ -3044,6 +3049,7 @@ function* makeAnimal(id: string, team: string): Steps<AnimalRig> {
     treads: treads.length ? treads : undefined,
     exhaust: smoky ? exhaust : undefined,
     ship,
+    jaws,
     semi,
     axles: axles.length ? axles : undefined,
     style,
@@ -3054,13 +3060,51 @@ function* makeAnimal(id: string, team: string): Steps<AnimalRig> {
   };
 }
 
+/**
+ * The Shark Carrier's jaws, cut out of its finished hull (see jawshape.ts) and lined. They hang in the ship unseen till
+ * they open, and it's drawn as it always was till then.
+ */
+function* hangJaws(body: THREE.Group): Steps<Jaws> {
+  const hull = body.children.find((o) => (o as THREE.Mesh).isMesh) as THREE.Mesh;
+  hull.name = "hull";
+  const shut = hull.geometry;
+  const [, hy, hz] = JAW.hinge;
+  const [bow, rest] = yield* cutSteps(shut, (_x, _y, z) => z - hz);
+  yield;
+  const [snout, chin] = yield* cutSteps(bow, (_x, y, z) => y - seamAt(z));
+  yield;
+  function* lined(skin: THREE.BufferGeometry, ...lining: THREE.Mesh[]): Steps<THREE.Group> {
+    const g = yield* propSteps(lining);
+    yield;
+    const mesh = g.children[0] as THREE.Mesh;
+    mesh.geometry = mergeGeometries([skin, mesh.geometry])!;
+    yield;
+    return g;
+  }
+  const hang = (name: string, g: THREE.Group): THREE.Group => {
+    (g.children[0] as THREE.Mesh).geometry.translate(0, -hy, -hz);
+    g.name = name;
+    g.position.set(0, hy, hz);
+    g.visible = false;
+    body.add(g);
+    return g;
+  };
+  const teeth = (up: boolean) => lit(finish(part(fangsGeo(up), WHITE), GLOSSY * 0.5));
+  const throat = yield* lined(rest, lit(finish(part(gulletGeo(), "#3b0d20", false), RUBBER)), lit(finish(part(cheeksGeo(), "#8f2440", false), RUBBER)), lit(finish(ball("#1d0610", 1.5, 0.62, 0.06, 0, hy, hz + 0.01, false), RUBBER)));
+  const up = yield* lined(snout, lit(part(liningGeo(true), "#d2567a", false)), teeth(true));
+  const low = yield* lined(chin, lit(part(liningGeo(false), "#a8304f", false)), lit(ball("#ff8fa6", 1.15, 0.36, 1.75, 0, hy - 0.24, hz + 0.82, false)), teeth(false));
+  return { hull, shut, open: (throat.children[0] as THREE.Mesh).geometry, up: hang("jawUp", up), low: hang("jawLow", low) };
+}
+
 /** A prop made of the toy box's parts, baked into one mesh that's lit like a ride. */
 export function bakeProp(...parts: THREE.Object3D[]): THREE.Group {
+  return drain(propSteps(parts));
+}
+
+function* propSteps(parts: THREE.Object3D[]): Steps<THREE.Group> {
   const g = new THREE.Group();
   g.add(...parts);
-  plush = plushFor("", "", g, g, new THREE.Group(), []);
-  drain(bake(g, new Set()));
-  plush = null;
+  yield* asPlush(plushFor("", "", g, g, new THREE.Group(), []), bake(g, new Set()));
   g.traverse((o) => delete o.userData.plain);
   return g;
 }

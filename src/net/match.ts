@@ -38,8 +38,9 @@ export const ONLINE_MAX = 8;
  * Bumped to 17 for Harbor City's tide: the map has channels an older phone doesn't, and a sea that moves.
  * Bumped to 18 for the Patrol Python: a slipstream, a line that holds on to people, spikes that spin them out, and a truck
  * that hides, which the two have to agree on; who's on a line or marked rides in snapshots.
+ * Bumped to 19 for the Shark Carrier's bite: a tap of FIRE an older phone takes for the gun, and a ship that surges.
  */
-export const SETUP_VERSION = 18;
+export const SETUP_VERSION = 19;
 
 export interface Seat {
   team: Team;

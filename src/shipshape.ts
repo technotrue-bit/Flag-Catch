@@ -114,7 +114,7 @@ export function stripeGeo(from: number, to: number, out: number, zBack = -4.95, 
 }
 
 /** The grin: how high its two lips are, `u` of the way round from one corner (-1) past the snout's tip (0) to the other (1). */
-const lips = (u: number): [lower: number, upper: number] => {
+export const lips = (u: number): [lower: number, upper: number] => {
   const a = Math.abs(u);
   const curl = Math.pow(a, 2.2) * 0.42;
   const open = 0.36 * Math.pow(1 - a, 0.5) + 0.02;
@@ -122,7 +122,7 @@ const lips = (u: number): [lower: number, upper: number] => {
   return [mid - open * 0.62, mid + open * 0.62];
 };
 /** Where the mouth is along the hull, `u` of the way round it. */
-const mouthZ = (u: number): number => 5.6 - 2.15 * Math.pow(Math.abs(u), 1.25);
+export const mouthZ = (u: number): number => 5.6 - 2.15 * Math.pow(Math.abs(u), 1.25);
 
 /** The dark of the open mouth, wrapped round the bow. */
 export function mouthGeo(out = 0.035): THREE.BufferGeometry {
