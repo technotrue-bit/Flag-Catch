@@ -14,7 +14,7 @@ import { offChannel } from "./channels";
 import { type SeaUniforms, bakeDepth, depthNorm, lavaMaterial, seaMaterial, swellLift, tideNow, waveSteps, wetGround } from "./sea";
 import { buildTiles } from "./tiles";
 import { type Motes, type Sunbeams, buildClouds, buildMotes, buildSkyDome, buildSunbeams, cloudGlow, skyLookFor, sunHaze } from "./sky";
-import { buildBackdrop } from "./backdrop";
+import { buildBackdrop, cloudOver, farAir, farSea } from "./backdrop";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { addBulbs, bulbMaterial, bulbsAlike, fuseParts, mergeStatic } from "./merge";
 import {
@@ -273,7 +273,7 @@ export function* worldSteps(
       const rough = stormy ? 1 : match.weather.rain > 0 ? 0.6 : 0.3;
       deepMat = waterMat.clone();
       deepMat.transparent = false;
-      const seaLook = { deep: P.waterDeep, foam: P.foam, swell: 0.25 + 0.4 * rough, far: 1 + 0.5 * rough, caps: rough, sun: sunLight, glint: stormy ? 0.15 : rainy ? 0.35 : 1, sky: P.skyHorizon, zenith: P.skyTop, haze: P.fog };
+      const seaLook = { deep: P.waterDeep, foam: P.foam, swell: 0.25 + 0.4 * rough, far: 1 + 0.5 * rough, caps: rough, sun: sunLight, glint: stormy ? 0.15 : rainy ? 0.35 : 1, sky: P.skyHorizon, zenith: P.skyTop, haze: farSea(P) };
       sea = seaMaterial(waterMat, depth, seaLook, WORLD_HALF_X, WORLD_HALF_Z, [deepMat]);
       swell = swellLift(depth, seaLook, WORLD_HALF_X, WORLD_HALF_Z, tide ? tide.high : WATER_Y, tide ? () => SEA_Y : undefined);
       // The waves breaking on the beaches (see breakers.ts), coarser along the shore below High.
@@ -970,7 +970,7 @@ export function* worldSteps(
   // The world past the island (see backdrop.ts): far mountains, other islands, boats, birds and cloud banks, in one draw.
   const backdrop = buildBackdrop(
     { world: def, palette: P, time, holiday, rain: match.weather.rain, level: look.level, halfX: WORLD_HALF_X, halfZ: WORLD_HALF_Z },
-    { sky: P.skyHorizon, fog: P.fog, glow: skyLook.glow, glowAmount: sky ? skyLook.glowAmount : 0, time, haze: stormy ? 0.12 : rainy ? 0.18 : 0, sunward: sky ? skyLook.sunward : 0, sunHaze: sunHaze(P, time) },
+    { air: farAir(P, time, cloudOver(def, match.weather.rain)), fog: P.fog, glow: skyLook.glow, glowAmount: sky ? skyLook.glowAmount : 0, time, haze: stormy ? 0.12 : rainy ? 0.18 : 0, sunward: sky ? skyLook.sunward : 0, sunHaze: sunHaze(P, time) },
     WATER_Y,
   );
   yield;
