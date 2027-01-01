@@ -200,6 +200,7 @@ import { detectHoliday } from "./holiday";
 import { loading } from "./loading";
 import { IdleQueue } from "./preload";
 import { TitleCast, type TitleHost, type TitleStage, titleStage } from "./titlecast";
+import { rollTrack } from "./trackshape";
 import { hasPortrait, setPortrait } from "./portraits";
 import { shootPortrait } from "./portraitshot";
 import { restore as restoreWarm, warmUp } from "./warm";
@@ -5810,25 +5811,30 @@ const BASH_TIME = 0.35;
 const BASH_REACH = 0.6;
 
 /**
- * The Dozer Mammoth's bulldozer comes alive: each track's cleats crawl round its belt at that track's own speed (the
- * outside track runs faster through a turn, and they run opposite ways spinning on the spot), the blade grows into a
+ * A tank's or a bulldozer's two tracks roll, each at its own speed: the outside one runs faster through a turn, and they
+ * run opposite ways spinning on the spot.
+ */
+function rollTracks(v: PlayerView, p: Match["players"][number], dt: number): void {
+  // The turn adds to one side and takes from the other (left is +x, heading up is a left turn).
+  const swing = Math.max(-4, Math.min(4, v.turn)) * TRACK_HALF;
+  v.treadL = ((v.treadL ?? 0) + (p.speed - swing) * dt) % 1000;
+  v.treadR = ((v.treadR ?? 0) + (p.speed + swing) * dt) % 1000;
+  for (const g of v.rig.treads ?? []) {
+    const travel = g.userData.side === 1 ? v.treadL : v.treadR;
+    // The top of the belt runs forward over the ride (the bottom lies still on the ground as it rolls over it).
+    if (!rollTrack(g, travel)) g.position.z = ((travel % TREAD_GAP) + TREAD_GAP) % TREAD_GAP;
+  }
+}
+
+/**
+ * The Dozer Mammoth's bulldozer comes alive: each track's cleats crawl round its belt, the blade grows into a
  * wide wall as BLADE is held (a panel up out of its top edge, then wings out to the sides) and folds away again, the bash
  * rams the blade out and back with the whole dozer lurching into it, and the engine shakes it a little at idle.
  * A heavy machine, it barely leans into its turns.
  */
 function dozer(v: PlayerView, p: Match["players"][number], t: number, dt: number): void {
   const r = v.rig;
-  // Each track's speed: the turn adds to one side and takes from the other (left is +x, heading up is a left turn).
-  const swing = Math.max(-4, Math.min(4, v.turn)) * TRACK_HALF;
-  const left = p.speed - swing;
-  const right = p.speed + swing;
-  v.treadL = ((v.treadL ?? 0) + left * dt) % 1000;
-  v.treadR = ((v.treadR ?? 0) + right * dt) % 1000;
-  for (const g of r.treads ?? []) {
-    const travel = g.userData.side === 1 ? v.treadL : v.treadR;
-    // The top of the belt runs forward over the dozer (the bottom lies still on the ground as it rolls over it).
-    g.position.z = ((travel % TREAD_GAP) + TREAD_GAP) % TREAD_GAP;
-  }
+  rollTracks(v, p, dt);
   // Shield: up quick with a little overshoot as it locks, down a touch slower.
   const want = p.bladeOn && p.out <= 0 ? 1 : 0;
   spr.x = v.bladeK ?? 0;
@@ -6620,6 +6626,7 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
     }
   }
   if (r.blade) dozer(v, p, t, dt);
+  else if (r.treads) rollTracks(v, p, dt);
   else for (const w of r.wheels) w.rotation.x += p.speed * dt * 2.5;
   if (r.rotors) {
     // Spun up in the air, harder as it pulls forward or climbs; set down, it spools down to an idle (and back up to

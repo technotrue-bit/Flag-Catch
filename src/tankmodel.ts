@@ -8,7 +8,7 @@
  */
 import * as THREE from "three";
 import { DARK_STEEL, KNIT, METAL, TIRE, ball, block, cyl, farOnly, fine, finish, grille, lamp, lit, part, rod, tailpipe, turnedPart } from "./critters";
-import { LAMP, type P3, PAINT, RUBBER, STEEL, type Slice, hull, loft } from "./ride";
+import { LAMP, type P3, PAINT, RUBBER, STEEL, type Slice, deckAt, hull, loft, sliceAt } from "./ride";
 import { type Place, type Quad, type Spot, bent, cord, curve, knit, marks, pad, seam, span } from "./skinshape";
 import { beltRound, trackLoop, trackShapes, trackWheels } from "./trackshape";
 import { Mesher, type Rung, turn } from "./wheelshape";
@@ -28,8 +28,10 @@ export const TANK = {
 } as const;
 
 const COLOR = {
-  hull: "#4f7d3a", dark: "#33512a", shell: "#a9bb4c", edge: "#8a9c3a", groove: "#2b3a20", gun: "#4a5148", steel: "#6d7480", cream: "#f3ead0", roll: "#c8a676", strap: "#5b4630",
+  hull: "#457a3b", dark: "#2f5230", light: "#5f9646", shell: "#a9bb4c", edge: "#8a9c3a", groove: "#2b3a20", gun: "#4a5148", steel: "#6d7480", mat: "#2c3a2c", cream: "#f3ead0", roll: "#c8a676", strap: "#5b4630",
 } as const;
+
+type Flat = readonly [number, number];
 
 /** The belt: up front an idler, at the back the wheel that drives it, and four road wheels between. */
 const BELT = beltRound([[1.1, 0.42, 9], [-1.12, 0.42, 10], [-0.66, 0.262, 7], [0.66, 0.262, 7]], 36, [[-0.22, 0.262, 7], [0.22, 0.262, 7]]);
@@ -55,27 +57,61 @@ export function tankTrack(side: number): { track: THREE.Group; poses: THREE.Grou
   return { track, poses, pitch: BELT.pitch };
 }
 
-/** The hull, front to back: a wedge of a nose, and a tail that tucks under. */
-const HULL: readonly Slice[] = [
-  { z: 1.46, belly: 0.4, wide: 0.47, deck: 0.42, low: 0.45, line: 0.51, top: 0.56, crown: 0 },
-  { z: 0.92, belly: 0.5, wide: 0.56, deck: 0.5, low: 0.22, line: 0.6, top: 0.93, crown: 0.01 },
+/** The hull, front to back: a wedge of a nose, low enough for the barrel to dip over it, and a tail that tucks under. */
+export const HULL: readonly Slice[] = [
+  { z: 1.46, belly: 0.4, wide: 0.47, deck: 0.42, low: 0.45, line: 0.51, top: 0.555, crown: 0.012 },
+  { z: 1.2, belly: 0.45, wide: 0.515, deck: 0.46, low: 0.33, line: 0.555, top: 0.735, crown: 0.028 },
+  { z: 0.92, belly: 0.5, wide: 0.56, deck: 0.5, low: 0.22, line: 0.6, top: 0.9, crown: 0.022 },
   { z: -1.2, belly: 0.5, wide: 0.56, deck: 0.5, low: 0.22, line: 0.6, top: 0.95, crown: 0.01 },
   { z: -1.5, belly: 0.44, wide: 0.54, deck: 0.46, low: 0.42, line: 0.62, top: 0.86, crown: 0 },
 ];
 /** A place on its sloped front plate: `x` across, `t` from its foot (0) to its top (1), `lift` off it. */
 const glacis = (x: number, t: number, lift = 0): Spot => {
-  const n = new THREE.Vector3(0, 0.54, 0.37).normalize();
-  return { p: new THREE.Vector3(x, 0.56 + 0.37 * t, 1.46 - 0.54 * t).addScaledVector(n, lift), n };
+  const at = (a: number, b: number) => {
+    const z = 1.46 - 0.54 * b;
+    return new THREE.Vector3(a, deckAt(sliceAt(HULL, z), a), z);
+  };
+  const n = at(x + 0.02, t).sub(at(x - 0.02, t)).cross(at(x, t + 0.03).sub(at(x, t - 0.03))).normalize();
+  if (n.y < 0) n.negate();
+  return { p: at(x, t).addScaledVector(n, lift), n };
 };
 
 /** The guard over a track and the skirt hung from it, front to back: how high it is and how low the skirt reaches. */
 const SKIRT: ReadonlyArray<readonly [z: number, top: number, low: number]> = [
   [1.5, 0.61, 0.53], [1.41, 0.745, 0.6], [1.25, 0.84, 0.6], [1.12, 0.87, 0.535], [0.88, 0.87, 0.455], [-0.88, 0.87, 0.455], [-1.16, 0.87, 0.55], [-1.42, 0.84, 0.62], [-1.5, 0.8, 0.65],
 ];
-/** A place on a skirt's outside. */
-const onSkirt = (side: number, z: number, y: number, lift = 0): Spot => {
-  const k = THREE.MathUtils.clamp((0.82 - y) / 0.365, 0, 1);
-  return { p: new THREE.Vector3(side * (1.055 + 0.01 * k + lift), y, z), n: new THREE.Vector3(side, 0.03, 0).normalize() };
+/** Nothing on it is flat, or the light would lie on it like a sheet of paper. How far a skirt swells out on its way down from the shoulder (a share of the way, m)... */
+const SWELL: readonly Flat[] = [[0, 1.055], [0.3, 1.072], [0.65, 1.077], [1, 1.062]];
+/** ...and how much higher the top of a guard is than its shoulder, across it (m). */
+const CAMBER: readonly Flat[] = [[0.5, -0.004], [0.66, 0.017], [0.82, 0.018], [0.985, 0]];
+const along = (line: readonly Flat[], t: number): number => {
+  const i = Math.max(1, line.findIndex(([a], k) => k > 0 && (a >= t || k === line.length - 1)));
+  const [[a, x], [b, y]] = [line[i - 1], line[i]];
+  return x + (y - x) * THREE.MathUtils.clamp((t - a) / (b - a), 0, 1);
+};
+/** The top of a guard and the foot of its skirt at `z`. */
+const skirtAt = (z: number): Flat => {
+  const i = Math.max(1, SKIRT.findIndex(([at], k) => k > 0 && (at <= z || k === SKIRT.length - 1)));
+  const [a, b] = [SKIRT[i - 1], SKIRT[i]];
+  const t = THREE.MathUtils.clamp((a[0] - z) / (a[0] - b[0]), 0, 1);
+  return [a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+};
+/** A place on a skirt's outside, `down` it from the shoulder (0) to its foot (1). */
+const onSkirt = (side: number, z: number, down: number, lift = 0): Spot => {
+  const [top, low] = skirtAt(z);
+  const at = (t: number, b: number) => {
+    const [hi, lo] = skirtAt(b);
+    return new THREE.Vector3(side * along(SWELL, t), hi - 0.05 + (lo - hi + 0.05) * t, b);
+  };
+  const n = new THREE.Vector3(1, (along(SWELL, Math.min(1, down + 0.12)) - along(SWELL, Math.max(0, down - 0.12))) / ((Math.min(1, down + 0.12) - Math.max(0, down - 0.12)) * (top - 0.05 - low)), 0).normalize();
+  n.x *= side;
+  return { p: at(down, z).addScaledVector(n, lift), n };
+};
+/** A place on top of a guard, `x` out. */
+const onGuard = (side: number, x: number, z: number, lift = 0): Spot => {
+  const at = (a: number, b: number) => skirtAt(b)[0] + along(CAMBER, a);
+  const n = new THREE.Vector3((side * (at(x - 0.04, z) - at(x + 0.04, z))) / 0.08, 1, (at(x, z - 0.03) - at(x, z + 0.03)) / 0.06).normalize();
+  return { p: new THREE.Vector3(side * x, at(x, z), z).addScaledVector(n, lift), n };
 };
 
 /** The shell: how far it reaches, how high it stands and how square it is (2 is round). */
@@ -96,7 +132,6 @@ const dome: Place = (u, v) => {
   const n = at(a, b + d).sub(at(a, b - d)).cross(at(a + d, b).sub(at(a - d, b))).normalize();
   return { p: at(u, v), n };
 };
-type Flat = readonly [number, number];
 /** Its scutes: along the spine, one ahead of the hatch and two behind; and four down each side. */
 const SPINE: ReadonlyArray<readonly Flat[]> = [
   [[-0.2, 0.8], [0.2, 0.8], [0.27, 0.6], [0.2, 0.43], [-0.2, 0.43], [-0.27, 0.6]],
@@ -193,6 +228,26 @@ const BADGE: readonly Quad[] = (() => {
   return out;
 })();
 
+/** Where the hexagons of its camouflage are on a skirt (along it, and the way down it), each HEX from its middle to a corner (m). */
+const HEX = 0.062;
+const HEXES: readonly Flat[] = (() => {
+  const out: Flat[] = [];
+  const [wide, tall] = [HEX * 1.5, HEX * Math.sqrt(3)];
+  // Which of them are there, tail to nose, a column at a time.
+  const there = ["1111", "1111", "1111", "1111", "0111", "1101", "1010", "0100", "0010"];
+  there.forEach((column, i) => [...column].forEach((c, k) => {
+    const [z, y] = [-1.22 + i * wide, 0.5 + (k + (i % 2) / 2) * tall];
+    const [top, low] = skirtAt(z);
+    const t = (top - 0.05 - y) / (top - 0.05 - low);
+    if (c === "1" && t > 0.17 && y - tall / 2 > Math.max(low, skirtAt(z + HEX)[1], skirtAt(z - HEX)[1])) out.push([z, t]);
+  }));
+  return out;
+})();
+const hexagon = (r: number): Quad[] => {
+  const at = (k: number): Flat => [Math.cos((k * Math.PI) / 3) * r, Math.sin((k * Math.PI) / 3) * r];
+  return [[at(0), at(1), at(2), at(3)], [at(3), at(4), at(5), at(0)]];
+};
+
 /** The tank for `team`: what's fixed goes on `body`; the guns and the pod come back to be aimed. */
 export function buildTank(team: string, body: THREE.Group): { gun: THREE.Group; closeGun: THREE.Group; pod: THREE.Group } {
   const add = (...m: THREE.Object3D[]) => body.add(...m);
@@ -213,27 +268,42 @@ export function buildTank(team: string, body: THREE.Group): { gun: THREE.Group; 
   for (const g of plates) add(near(g, TIRE, RUBBER));
   add(near(cord([glacis(-0.45, 0.2, 0.045), glacis(0.45, 0.2, 0.045)], 0.016, 6), DARK_STEEL, STEEL));
   add(near(bolts([-0.43, 0.43].map((x) => glacis(x, 0.2, 0.05)), 0.026, 0.02), METAL, STEEL));
-  add(near(marks(BADGE, (x, y) => glacis(x * 0.105, 0.68 + y * 0.16, 0.005)), COLOR.cream, PAINT));
+  add(near(marks(BADGE, (x, y) => glacis(x * 0.1, 0.6 + y * 0.152, 0.006)), COLOR.cream, PAINT));
+  // Its driver's visor, a slit in a raised block beside the barrel, and bolts down both edges of the plate.
+  const visor = plateOn((u, v) => glacis(-0.285 + u * 0.14, 0.87 + v * 0.085), [[-1, -1], [1, -1], [0.8, 1], [-0.8, 1]], 0.05, 0.16);
+  add(near(visor.top, COLOR.hull, PAINT), near(visor.sides, COLOR.hull, PAINT));
+  add(near(marks([[[-0.37, 0.85], [-0.2, 0.85], [-0.2, 0.885], [-0.37, 0.885]]], (x, t) => glacis(x, t, 0.053)), "#14171d", RUBBER));
+  add(near(bolts([-1, 1].flatMap((s) => [0.42, 0.62, 0.82].map((t) => glacis(s * (0.42 + 0.07 * t), t))), 0.019, 0.014), METAL, STEEL));
   for (const s of [-1, 1]) {
     add(near(cord(bent([[s * 0.24, 0.4, 1.34], [s * 0.24, 0.38, 1.47], [s * 0.36, 0.38, 1.47], [s * 0.36, 0.4, 1.34]], [0, 1, 0], 0.05), 0.022, 6), METAL, STEEL));
   }
 
   for (const s of [-1, 1]) {
     // The guard over its track, with a skirt of three plates hung from it.
-    add(painted(loft(SKIRT.map(([z, top, low]): P3[] => [[0.5, top + 0.01], [0.985, top], [1.055, top - 0.05], [1.065, low], [1.03, low], [1.02, top - 0.085], [0.5, top - 0.085]].map(([x, y]) => [s * x, y, z] as const)), 0.5), COLOR.hull));
-    for (const z of [0.6, 0, -0.6]) {
-      add(near(seam([onSkirt(s, z, 0.822, 0.006), onSkirt(s, z, 0.64, 0.006), onSkirt(s, z, 0.457, 0.006)]), COLOR.hull, PAINT));
-      add(near(seam([0.56, 0.98].map((x) => ({ p: new THREE.Vector3(s * x, 0.879, z), n: new THREE.Vector3(0, 1, 0) }))), COLOR.hull, PAINT));
+    add(painted(loft(SKIRT.map(([z, top, low]): P3[] => [
+      ...CAMBER.map(([x, up]) => [x, top + up] as const), ...SWELL.map(([t, x]) => [x, top - 0.05 + (low - top + 0.05) * t] as const), [1.03, low], [1.02, top - 0.085], [0.5, top - 0.085],
+    ].map(([x, y]) => [s * x, y, z] as const)), 0.5), COLOR.hull));
+    const cut = (path: readonly Spot[]) => add(near(seam(path), COLOR.hull, PAINT));
+    for (const z of [1.16, 0.44, -0.44]) {
+      cut([0, 0.3, 0.65, 1].map((t) => onSkirt(s, z, t, 0.006)));
+      cut([0.54, 0.66, 0.82, 0.98].map((x) => onGuard(s, x, z, 0.007)));
     }
-    add(near(bolts([0.84, 0.68, 0.52, 0.08, -0.08, -0.52, -0.68, -0.84].map((z) => onSkirt(s, z, 0.775)), 0.019, 0.014), METAL, STEEL));
-    // Its team's slashes, and the badge.
-    const slash = (z0: number, z1: number): Quad => [[z0, 0.465], [z1, 0.465], [z1 + 0.14, 0.735], [z0 + 0.14, 0.735]];
-    add(near(marks([slash(0.29, 0.38), slash(0.43, 0.47)], (z, y) => onSkirt(s, z, y, 0.004), 1, 2), team, PAINT));
-    add(near(marks([slash(-0.57, -0.3)], (z, y) => onSkirt(s, z, y, 0.004), 1, 2), team, PAINT));
-    add(near(marks(BADGE, (x, y) => onSkirt(s, s * -x * 0.105, 0.6 + y * 0.105, 0.005)), COLOR.cream, PAINT));
+    // Hexagons of two more greens, thick at its tail and thinning out toward the front.
+    HEXES.forEach(([z, t], k) => add(near(marks(hexagon(0.95), (x, y) => onSkirt(s, z + x * HEX, t + (y * HEX) / 0.365, 0.003), 1, 1), k % 3 ? COLOR.dark : COLOR.light, PAINT)));
+    add(near(bolts([0.82, 0.52, 0.36, -0.36, -0.52, -0.82].map((z) => onSkirt(s, z, 0.13)), 0.019, 0.014), METAL, STEEL));
+    // Its team's line along the shoulder from nose to tail, two slashes on the front plate, and the badge on the middle one.
+    const line = new Mesher();
+    knit(line, SKIRT.slice(1).map(([z, top]) => [[0.99, top - 0.0035], [1.05, top - 0.0465]].map(([x, y]) => line.corner(new THREE.Vector3(s * (x + 0.003), y + 0.004, z), new THREE.Vector3(s * 0.58, 0.81, 0).normalize(), 1))));
+    add(near(line.build(), team, PAINT));
+    const slash = (z0: number, z1: number): Quad => [[z0, 0.96], [z1, 0.96], [z1 + 0.13, 0.24], [z0 + 0.13, 0.24]];
+    add(near(marks([slash(0.5, 0.6), slash(0.65, 0.69)], (z, t) => onSkirt(s, z, t, 0.005), 1, 4), team, PAINT));
+    add(near(marks(BADGE, (x, y) => onSkirt(s, s * -x * 0.11, 0.58 - (y * 0.11) / 0.365, 0.006)), COLOR.cream, PAINT));
+    // Strips to stand on, on top of the guard.
+    const grip = (z0: number, z1: number): Quad[] => [0, 1, 2, 3, 4].map((k) => [[0.65 + k * 0.06, z0], [0.693 + k * 0.06, z0], [0.693 + k * 0.06, z1], [0.65 + k * 0.06, z1]]);
+    add(near(marks([...grip(0.52, 0.92), ...grip(-0.36, 0.36), ...grip(-0.72, -0.52)], (x, z) => onGuard(s, x, z, 0.004)), COLOR.mat, RUBBER));
     // The wheels its track runs round.
     for (const { z, y, rubber, steel } of trackWheels(BELT, TANK.wide, s, DRIVE)) {
-      const parts = rubber ? [near(rubber, TIRE, RUBBER), near(steel, COLOR.hull, PAINT)] : [near(steel, COLOR.steel, STEEL)];
+      const parts = rubber ? [near(rubber, TIRE, RUBBER), near(steel, COLOR.dark, PAINT)] : [near(steel, COLOR.steel, STEEL)];
       for (const m of parts) m.position.set(s * TANK.track, y, z);
       add(...parts);
     }
@@ -248,8 +318,8 @@ export function buildTank(team: string, body: THREE.Group): { gun: THREE.Group; 
 
   // Under the front of the shell, the housing its barrel tilts in.
   const face = (w: number, h: number, z: number): P3[] => ([[1, 0.45], [0.6, 1], [-0.6, 1], [-1, 0.45], [-1, -0.6], [-0.7, -1], [0.7, -1], [1, -0.6]] as const).map(([a, b]) => [a * w, 1.1 + b * h, z] as const);
-  add(painted(loft([face(0.27, 0.16, 0.34), face(0.26, 0.17, 0.6), face(0.21, 0.13, 0.71)], 0.5), COLOR.hull));
-  add(near(bolts([-1, 1].flatMap((s) => [[0.05, 0.56], [-0.06, 0.56], [0.05, 0.44]].map(([y, z]): Spot => ({ p: new THREE.Vector3(s * 0.262, 1.1 + y, z), n: new THREE.Vector3(s, 0, 0) }))), 0.02, 0.014), METAL, STEEL));
+  add(painted(loft([face(0.26, 0.11, 0.42), face(0.26, 0.155, 0.59), face(0.21, 0.125, 0.71)], 0.5), COLOR.hull));
+  add(near(bolts([-1, 1].flatMap((s) => [[0.05, 0.57], [-0.06, 0.57]].map(([y, z]): Spot => ({ p: new THREE.Vector3(s * 0.262, 1.1 + y, z), n: new THREE.Vector3(s, 0, 0) }))), 0.02, 0.014), METAL, STEEL));
   const gun = new THREE.Group();
   gun.position.set(...TANK.gun);
   barrel(team, gun);
@@ -320,7 +390,7 @@ function shell(team: string, add: (...m: THREE.Object3D[]) => void): void {
 
 /** The sniper barrel, along +z from where it tilts: a collar, a jacket with the team's band round it, and a long thin barrel with a swell halfway and a brake on its muzzle. */
 function barrel(team: string, gun: THREE.Group): void {
-  const steel = (rungs: readonly Rung[], r: number, from: number, to: number, segments: number, color = COLOR.gun as string, soft = STEEL) => fine(finish(turnedPart(rungs, r, (to - from) / 2, segments, color, 0, 0.01, (from + to) / 2), soft));
+  const steel = (rungs: readonly Rung[], r: number, from: number, to: number, segments: number, color = COLOR.gun as string, soft = STEEL) => fine(finish(turnedPart(rungs, r, (to - from) / 2, segments, color, 0, 0.03, (from + to) / 2), soft));
   gun.add(steel([[-1, 0.8, 0.4], [-0.6, 1, 1], [0.5, 1, 1], [1, 0.84, 1]], 0.148, 0.02, 0.17, 18, COLOR.hull, PAINT));
   gun.add(steel([[-1, 1, 0.4], [0.9, 0.9, 1], [1, 0.84, 1], [1, 0.5, 0.5]], 0.104, 0.15, 0.82, 16));
   for (const z of [0.3, 0.46]) gun.add(steel([[-1, 0.9, 0.4], [-0.8, 1, 1], [0.8, 1, 1], [1, 0.9, 0.4]], 0.115, z - 0.02, z + 0.02, 14, "#7d8596"));
@@ -334,12 +404,12 @@ function barrel(team: string, gun: THREE.Group): void {
       const slot: Place = (u, v) => {
         const a = v * 0.62;
         const n = new THREE.Vector3(s * Math.cos(a), Math.sin(a), 0);
-        return { p: n.clone().multiplyScalar(0.1095).add(new THREE.Vector3(0, 0.01, z + u * 0.022)), n };
+        return { p: n.clone().multiplyScalar(0.1095).add(new THREE.Vector3(0, 0.03, z + u * 0.022)), n };
       };
       gun.add(near(pad(slot, 4, 10, 2, 0.05, 0.4), "#14171d", RUBBER));
     }
   }
-  gun.add(farOnly(finish(cyl(COLOR.gun, 0.085, 1.6, 0, 0.01, 0.9, Math.PI / 2, 0, 0), STEEL)), farOnly(finish(cyl(COLOR.gun, 0.115, 0.32, 0, 0.01, 1.68, Math.PI / 2, 0, 0), STEEL)));
+  gun.add(farOnly(finish(cyl(COLOR.gun, 0.085, 1.6, 0, 0.03, 0.9, Math.PI / 2, 0, 0), STEEL)), farOnly(finish(cyl(COLOR.gun, 0.115, 0.32, 0, 0.03, 1.68, Math.PI / 2, 0, 0), STEEL)));
 }
 
 /** What it carries: a scope, a box, a bedroll, a rope, exhausts and an aerial. */
@@ -353,12 +423,16 @@ function gear(add: (...m: THREE.Object3D[]) => void): void {
     add(fine(finish(turnedPart([[-1, 0.9, 0.5], [-0.7, 1, 1], [0.7, 1, 1], [1, 0.9, 0.5]], 0.062, 0.022, 12, "#7d8596", x, y, z + d), STEEL)));
     add(finish(rod("#7d8596", 0.022, [x, y - 0.04, z + d], [x + 0.03, y - 0.17, z + d]), STEEL));
   }
-  // A stowage box on the left guard behind the shell's shoulder, latched, and a rope coiled along the right.
+  // A stowage box on the left guard behind the shell's shoulder, latched, and a steel tow rope along the right, an eye at each end.
   const box = (k: number, low: number): P3[] => ([[1, 1], [-1, 1], [-1, -1], [1, -1]] as const).map(([a, b]) => [0.845 + a * 0.13 * k, low, -1.02 + b * 0.24 * k] as const);
   add(painted(loft([box(1, 0.86), box(1, 0.985), box(0.9, 1.01)], 0.5), COLOR.hull));
   for (const d of [-0.12, 0.12]) add(finish(block(METAL, 0.02, 0.06, 0.035, 0.978, 0.955, -1.02 + d), STEEL));
   add(near(seam([[0.978, 0.945, -0.78], [0.978, 0.945, -1.26]].map(([a, b, c]) => ({ p: new THREE.Vector3(a, b, c), n: new THREE.Vector3(1, 0, 0) })), 0.02), COLOR.hull, PAINT));
-  add(finish(part(cord(curve([[-0.93, 0.9, 0.78], [-0.98, 0.895, 0.4], [-0.93, 0.895, 0], [-0.98, 0.895, -0.4], [-0.94, 0.9, -0.85], [-0.84, 0.9, -1.02], [-0.76, 0.9, -0.84]], 22), 0.026, 6), "#b59a6a", false), KNIT));
+  add(near(cord(curve([[-0.93, 0.9, 0.7], [-0.97, 0.893, 0.4], [-0.94, 0.893, 0], [-0.97, 0.893, -0.4], [-0.93, 0.9, -0.76]], 18), 0.018, 6), METAL, STEEL));
+  for (const [c, way] of [[0.76, 1], [-0.82, -1]]) {
+    const eye = Array.from({ length: 12 }, (_, k): Spot => ({ p: new THREE.Vector3(-0.93 + Math.sin((k / 12) * Math.PI * 2) * 0.042, 0.9, c + Math.cos((k / 12) * Math.PI * 2) * 0.06 * way), n: new THREE.Vector3(0, 1, 0) }));
+    add(near(cord(eye, 0.018, 6, true), METAL, STEEL));
+  }
   for (const c of [0.62, -0.62]) add(finish(block(DARK_STEEL, 0.1, 0.03, 0.05, -0.955, 0.915, c), STEEL));
   // A bedroll strapped across its back, over the engine's grille and two exhausts.
   const roll = finish(part(new THREE.CylinderGeometry(0.115, 0.115, 0.78, 14, 1), COLOR.roll), KNIT);
@@ -386,7 +460,7 @@ function sentry(team: string, gun: THREE.Group): void {
   const Y = 0.15;
   const box = (w: number, h: number, z: number): P3[] => ([[1, 0.6], [0.7, 1], [-0.7, 1], [-1, 0.6], [-1, -1], [1, -1]] as const).map(([a, b]) => [a * w, Y + b * h, z] as const);
   gun.add(fine(upright([[-1, 1, 0.5], [0.4, 1, 1], [1, 0.8, 1]], 0.13, 0.03, 14, DARK_STEEL, STEEL, 0, 0.02, 0)));
-  gun.add(painted(loft([box(0.075, 0.075, -0.24), box(0.09, 0.09, -0.2), box(0.09, 0.09, 0.14)], 0.5), COLOR.dark));
+  gun.add(painted(loft([box(0.075, 0.075, -0.24), box(0.09, 0.09, -0.2), box(0.09, 0.09, 0.14)], 0.5), COLOR.dark, false));
   const shield = loft([[0.15, 0], [0.19, 0.02]].map(([z, tuck]): P3[] => ([[0.23, 0.02], [0.16, 0.17], [-0.16, 0.17], [-0.23, 0.02], [-0.2, -0.14], [0.2, -0.14]] as const).map(([a, b]) => [a * (1 - tuck), Y + b * (1 - tuck), z - Math.abs(a) * 0.25] as const)), 0.5);
   gun.add(painted(shield, COLOR.hull));
   const tube = (rungs: readonly Rung[], r: number, from: number, to: number, color: string) => fine(finish(turnedPart(rungs, r, (to - from) / 2, 14, color, 0, Y, (from + to) / 2), STEEL));

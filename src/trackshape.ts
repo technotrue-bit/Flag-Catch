@@ -172,8 +172,8 @@ export function trackShapes(belt: Belt, wide: number, side: number, drive: numbe
         // A tooth: wide at its foot, flat across its tip.
         const ring = (out: number, spread: number, x: number) => [on(w, a - spread, out, x), on(w, a + spread, out, x)];
         const step = TAU / w.teeth;
-        const [[f0, f1], [t0, t1]] = [ring(w.r - 0.03, step * 0.3, half * 1.1), ring(w.r + LINK, step * 0.13, half * 1.1)];
-        const [[b0, b1], [c0, c1]] = [ring(w.r - 0.03, step * 0.3, half * 0.9), ring(w.r + LINK, step * 0.13, half * 0.9)];
+        const [[f0, f1], [t0, t1]] = [ring(w.r - 0.03, step * 0.3, half * 1.1), ring(w.r + LINK * 0.55, step * 0.14, half * 1.1)];
+        const [[b0, b1], [c0, c1]] = [ring(w.r - 0.03, step * 0.3, half * 0.9), ring(w.r + LINK * 0.55, step * 0.14, half * 0.9)];
         teeth.face([f0, f1, t1, t0], [0.8, 0.8, 1, 1], facing);
         teeth.face([t0, t1, c1, c0], [1, 1, 1, 1], on(w, a, 1, 0).sub(on(w, a, 0, 0)));
         teeth.face([f0, t0, c0, b0], [0.6, 1, 1, 0.6], f0.clone().sub(f1));
@@ -258,14 +258,14 @@ export function rolling(now: THREE.Mesh, half: THREE.Mesh, whole: THREE.Mesh, pi
   now.userData.pitch = pitch;
 }
 
-/** Roll a track on so its belt has gone `travel` meters round it. */
-export function rollTrack(track: THREE.Object3D, travel: number): void {
-  for (const mesh of track.children as THREE.Mesh[]) {
-    const pitch = mesh.userData.pitch as number | undefined;
-    if (!pitch || !mesh.morphTargetInfluences) continue;
-    const t = (((travel / pitch) % 1) + 1) % 1;
-    // A curve through the three poses, so a link goes round a wheel rather than cutting its corners.
-    mesh.morphTargetInfluences[0] = 4 * t * (1 - t);
-    mesh.morphTargetInfluences[1] = 2 * t * (t - 0.5);
-  }
+/** Roll a track on so its belt has gone `travel` meters round it. False if it isn't one that rolls. */
+export function rollTrack(track: THREE.Object3D, travel: number): boolean {
+  const mesh = track.children.find((o) => o.userData.pitch !== undefined) as THREE.Mesh | undefined;
+  if (!mesh?.morphTargetInfluences) return false;
+  const pitch = mesh.userData.pitch as number;
+  const t = (((travel / pitch) % 1) + 1) % 1;
+  // A curve through the three poses, so a link goes round a wheel rather than cutting its corners.
+  mesh.morphTargetInfluences[0] = 4 * t * (1 - t);
+  mesh.morphTargetInfluences[1] = 2 * t * (t - 0.5);
+  return true;
 }
