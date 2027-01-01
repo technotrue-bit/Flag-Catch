@@ -6,9 +6,9 @@
  * and no menu items that can't work there. Online play needs a TrueAIGaming.com sign in, so a
  * portal copy plays offline against CPU animals, and points stay on the player's device.
  *
- * The iPhone app (`npm run build:app`, see docs/ios.md) is an offline copy too, so it counts as a portal copy for all
- * of the above, and adds what only an app can do (native save backup, orientation lock, iOS audio session). Try its
- * web side with `?app` on any build.
+ * The native app (`npm run build:app`, see docs/ios.md and docs/android.md) is an offline copy too, so it counts as a
+ * portal copy for all of the above, and adds what only an app can do (native save backup, orientation lock, OS audio
+ * session). Try its web side with `?app` on any build.
  */
 
 export const isPortal = (envFlag: string | undefined, search: string): boolean =>

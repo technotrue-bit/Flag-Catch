@@ -4,3 +4,5 @@ dist-portal
 .env.local
 .DS_Store
 dist-app
+*.jks
+*.keystore

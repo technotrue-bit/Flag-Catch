@@ -1,8 +1,8 @@
 /**
  * The iPhone app's save backup. In the app the game still saves to localStorage as everywhere else, but iOS may clear
  * a web view's storage when the phone runs short of space, so every flagcatch.* key is also kept in the app's own
- * native storage (Capacitor Preferences, which is iOS UserDefaults: kept in the app's Library, covered by iCloud and
- * device backups, and never cleared by WebKit).
+ * native storage (Capacitor Preferences: iOS UserDefaults / Android SharedPreferences, covered by device backups,
+ * and never cleared by the web view).
  *
  * At start up, before the game reads anything, the backup is put back into localStorage the same way the site's
  * mirror does it (mirror.ts fill): a key the web view still has wins, except the progress, where the two are merged
