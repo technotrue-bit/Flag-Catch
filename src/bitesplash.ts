@@ -38,8 +38,8 @@ const hash = (i: number): number => {
   return v - Math.floor(v);
 };
 
-/** How big something at `p` is drawn, seen from `lens`: full size from nine meters on, and less and less nearer than that. */
-const small = (p: { x: number; y: number; z: number }, lens?: THREE.Vector3): number => (lens ? Math.min(1, Math.hypot(p.x - lens.x, p.y - lens.y, p.z - lens.z) / 9) ** 1.4 : 1);
+/** How big something at `p` is drawn, seen from `lens`: full size from `full` meters on, and less and less nearer than that. */
+const small = (p: { x: number; y: number; z: number }, full: number, lens?: THREE.Vector3): number => (lens ? Math.min(1, Math.hypot(p.x - lens.x, p.y - lens.y, p.z - lens.z) / full) ** 1.4 : 1);
 
 /** Collects a shape's points, each with how white (0 to 1) and how solid it is, and its triangles. */
 class Sheet {
@@ -120,7 +120,8 @@ export function crownGeo(): THREE.BufferGeometry {
   s.join(first, ROWS, ROUND);
   for (const [i, j] of jets.entries()) {
     const top = j.tall * front(j.a);
-    for (let k = 0; k < 3; k++) {
+    // (Off a low one at the side they'd stand too close together.)
+    for (let k = 0; k < 3 && front(j.a) > 0.5; k++) {
       const y = top * (1.02 + 0.17 * k);
       const a = j.a + 0.05 * (hash(i * 7 + k) - 0.5);
       s.ball(Math.sin(a) * lean(y), y, Math.cos(a) * lean(y), (0.062 - 0.015 * k) * (0.75 + 0.6 * hash(i * 5 + k)));
@@ -371,8 +372,10 @@ export class BiteSplash {
       // Drawn out along the way it flies.
       const pace = Math.hypot(p.vx, p.vy, p.vz);
       d.quaternion.setFromUnitVectors(UP, this.dir.set(p.vx, p.vy, p.vz).divideScalar(Math.max(1e-3, pace)));
-      const size = p.size * small(p, lens);
-      d.scale.set(size, size * (1 + Math.min(1.6, pace * 0.12)), size);
+      const size = p.size * small(p, 13, lens);
+      // The faster it goes the longer and the thinner it is.
+      const long = 1 + Math.min(1.8, pace * 0.13);
+      d.scale.set(size / Math.sqrt(long), size * long, size / Math.sqrt(long));
       d.updateMatrix();
       this.batch.setMatrixAt(n, d.matrix);
       this.drops[n++] = p;
@@ -399,7 +402,7 @@ export class BiteSplash {
       if (b.life <= 0 || b.y < SEA_Y) continue;
       d.position.set(b.x, b.y, b.z);
       d.rotation.set(b.turn * b.life, b.turn, b.turn * b.life * 0.6);
-      d.scale.setScalar(b.size * Math.min(1, b.life * 3) * small(b, lens));
+      d.scale.setScalar(b.size * Math.min(1, b.life * 3) * small(b, 9, lens));
       d.updateMatrix();
       this.paper.setMatrixAt(n, d.matrix);
       this.paper.setColorAt(n, PAPER[b.color]);

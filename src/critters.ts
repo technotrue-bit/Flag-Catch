@@ -3126,7 +3126,7 @@ function hangJaws(body: THREE.Group): Jaws {
     return g;
   };
   const teeth = (up: boolean) => lit(finish(part(fangsGeo(up), WHITE), GLOSSY * 0.5));
-  const open = (lined(rest, lit(part(gulletGeo(), "#3b0d20", false)), lit(part(cheeksGeo(), "#8f2440", false)), lit(ball("#1d0610", 1.5, 0.62, 0.06, 0, hy, hz + 0.01, false))).children[0] as THREE.Mesh).geometry;
+  const open = (lined(rest, lit(finish(part(gulletGeo(), "#3b0d20", false), RUBBER)), lit(finish(part(cheeksGeo(), "#8f2440", false), RUBBER)), lit(finish(ball("#1d0610", 1.5, 0.62, 0.06, 0, hy, hz + 0.01, false), RUBBER))).children[0] as THREE.Mesh).geometry;
   return {
     hull,
     shut,
