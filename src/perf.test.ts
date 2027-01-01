@@ -4,7 +4,7 @@
  */
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { FrameStats, HeatWatch, IDLE_FPS, Pacer, Steady, boundBy, percentile } from "./perf";
+import { FrameStats, HeatWatch, IDLE_FPS, Pacer, Steady, STILL_REDRAW, boundBy, frameWork, percentile } from "./perf";
 import { buildTiles, distToBox, pickLevel, tileGeometry, tileLines } from "./tiles";
 
 describe("frame numbers", () => {
@@ -248,6 +248,38 @@ describe("tiles", () => {
     set.update(new THREE.Vector3(400, 1, 0));
     expect(set.shown).toBe(0);
     set.dispose();
+  });
+});
+
+describe("idle and hidden frame work", () => {
+  it("sleeps the whole loop while the tab or app is in the background", () => {
+    expect(frameWork({ hidden: true, still: false, sizeDue: false, stillFrames: 0 })).toEqual({
+      runLoop: false,
+      updateScene: false,
+      render: false,
+    });
+    // A wiped canvas behind a hidden pause still isn't drawn: the OS isn't showing it.
+    expect(frameWork({ hidden: true, still: true, sizeDue: true, stillFrames: 0 }).runLoop).toBe(false);
+  });
+
+  it("freezes the 3D behind a still pause menu and skips most redraws", () => {
+    expect(STILL_REDRAW).toBe(30);
+    expect(frameWork({ hidden: false, still: true, sizeDue: false, stillFrames: 0 })).toEqual({
+      runLoop: true,
+      updateScene: false,
+      render: true,
+    });
+    expect(frameWork({ hidden: false, still: true, sizeDue: false, stillFrames: 2 }).render).toBe(false);
+    expect(frameWork({ hidden: false, still: true, sizeDue: false, stillFrames: 30 }).render).toBe(true);
+    expect(frameWork({ hidden: false, still: true, sizeDue: true, stillFrames: 7 }).render).toBe(true);
+  });
+
+  it("plays and live menus still update and draw", () => {
+    expect(frameWork({ hidden: false, still: false, sizeDue: false, stillFrames: 0 })).toEqual({
+      runLoop: true,
+      updateScene: true,
+      render: true,
+    });
   });
 });
 
