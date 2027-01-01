@@ -16,7 +16,7 @@ import { type Link, type PendingLink, openLink } from "./peer";
 import { type Half, type Pair, half, mac, macOk } from "./seal";
 import type { Signal, Topic } from "./signal";
 import { type Who, vouched } from "./ticket";
-import { type Difficulty, ITEMS, type Match, type Mode, type SimEvent, type Team, isMode } from "../sim";
+import { type Difficulty, ITEMS, type Match, type Mode, type Player, type SimEvent, type Team, isMode } from "../sim";
 import { WORLDS } from "../worlds";
 
 /** Room codes: no vowels (so no words), no look-alikes (0 O 1 I L 5 S). */
@@ -156,8 +156,19 @@ export const KEYFRAME_GAP_MS = 250;
 /** Fewest milliseconds between room lists sent out because a guest changed its pick. */
 export const PICK_GAP_MS = 150;
 
-const COSMETIC_AOI = new Set<SimEvent["kind"]>(["spray", "netThrow", "sting", "smg", "throw", "fizzle", "splash", "hopBoost", "slash", "smash", "hit", "minigun", "dualMg", "strykerMg", "belly", "snipe", "rigGun", "pistol", "reload", "sledGun", "sledOut", "sledTuck", "iceRush", "iceSlip"]);
+const COSMETIC_AOI = new Set<SimEvent["kind"]>(["spray", "netThrow", "sting", "smg", "throw", "fizzle", "splash", "hopBoost", "slash", "smash", "hit", "minigun", "dualMg", "strykerMg", "belly", "snipe", "rigGun", "pistol", "reload", "sledGun", "sledOut", "sledTuck", "iceRush", "iceSlip", "copShot", "grabReady", "tug", "cruise", "draft", "camo", "ripple", "patrolMode"]);
 const EVENT_AOI_R2 = 120 * 120;
+
+/**
+ * Whether `team` is to hear of `e`. Only a Patrol Python's own team knows when it hides and whom it has marked; and a
+ * rival who hits one that's hidden gets the ripple where it sits, not word of whom they hit.
+ */
+export function tellsTeam(e: SimEvent, team: Team, players: readonly Player[]): boolean {
+  if (e.kind === "mark") return players[e.by]?.team === team;
+  if (e.kind === "camo" && e.on) return players[e.player]?.team === team;
+  if (e.kind === "hit" && e.veiled) return players[e.player]?.team === team;
+  return true;
+}
 
 /** Every kind of match event; TypeScript checks the list against SimEvent, so a new kind can't be left out here. */
 const EVENT_KINDS: ReadonlySet<string> = new Set(
@@ -176,6 +187,7 @@ const EVENT_KINDS: ReadonlySet<string> = new Set(
     rigGun: 1, ram: 1, tip: 1, rigRocket: 1, cluster: 1, bomblet: 1, rigHorn: 1,
     pistol: 1, reload: 1, stick: 1, stickBoom: 1,
     sledOut: 1, sledGun: 1, sledTuck: 1, snowball: 1, ice: 1, iceMelt: 1, iceRush: 1, iceSlip: 1, flake: 1,
+    patrolMode: 1, copShot: 1, grabReady: 1, grapple: 1, tug: 1, grappleEnd: 1, cruise: 1, draft: 1, camo: 1, ripple: 1, mark: 1, spikes: 1, spikesNo: 1, spun: 1,
     hotZoneWarn: 1, hotZoneStart: 1, hotZoneClaim: 1, clutch: 1,
     strykerSpawn: 1, strykerDeploy: 1, strykerSalvo: 1, strykerMg: 1, strykerHit: 1, strykerFlip: 1,
     overtime: 1, end: 1,
@@ -594,11 +606,14 @@ export class HostRoom {
     }
   }
 
-  sendEvents(t: number, list: SimEvent[]): void {
+  /** The match's events out to everyone, `players` the match's own: what one team isn't to know stays with the other. */
+  sendEvents(t: number, list: SimEvent[], players?: readonly Player[]): void {
     if (!list.length) return;
     for (const g of this.guests.values()) {
       if (!g.queue) continue;
+      const team = players?.[g.seat]?.team;
       const filtered = list.filter((e) => {
+        if (team !== undefined && players && !tellsTeam(e, team, players)) return false;
         if (!COSMETIC_AOI.has(e.kind)) return true;
         if (("player" in e && e.player === g.seat) || ("by" in e && e.by === g.seat)) return true;
         if (!("x" in e && "z" in e)) return true;
