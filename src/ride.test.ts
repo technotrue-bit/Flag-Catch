@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { LAMP, PAINT, RIDE_GLOW, RIDE_LIGHTS, RUBBER, STEEL, type Slice, band, flare, hull, loft } from "./ride";
+import { LAMP, PAINT, RIDE_GLOW, RIDE_LIGHTS, RUBBER, STEEL, type Slice, band, flank, glass, hull, loft, sliceAt } from "./ride";
 import { PLUSH_LIGHTS } from "./plush";
 
 /** The volume a closed shape holds: positive when its faces look out. */
@@ -29,17 +29,33 @@ describe("ride bodywork", () => {
     for (let i = 0; i < n.count; i++) expect(Math.max(Math.abs(n.getX(i)), Math.abs(n.getY(i)), Math.abs(n.getZ(i)))).toBeCloseTo(1);
   });
 
-  it("hulls, stripes and fenders are solid, with no broken corners", () => {
-    for (const g of [hull(slices), band(slices, 0.1, 0.01), flare(0.5, 0.6, 1, 0.4, 2.7), flare(0.5, 0.6, -1, 0.4, 2.7), flare(0.5, 0.6, -1, 0.4, 2.7, true)]) {
+  it("hulls and stripes are solid, with no broken corners", () => {
+    for (const g of [hull(slices), band(slices, 0.1, 0.01)]) {
       expect(volume(g)).toBeGreaterThan(0);
       for (const a of [g.attributes.position, g.attributes.normal]) expect([...a.array].every(Number.isFinite)).toBe(true);
     }
   });
 
-  it("a left fender mirrors a right one", () => {
-    const box = (side: number) => new THREE.Box3().setFromBufferAttribute(flare(0.5, 0.6, side, 0.4, 2.7).attributes.position as THREE.BufferAttribute);
-    expect(box(1).max.x).toBeCloseTo(-box(-1).min.x);
-    expect(volume(flare(0.5, 0.6, 1, 0.4, 2.7))).toBeCloseTo(volume(flare(0.5, 0.6, -1, 0.4, 2.7)));
+  it("a slice taken between two lies on the hull they make, so a seam drawn round it does too", () => {
+    const s = sliceAt(slices, 0);
+    expect(s.wide).toBeCloseTo(0.5);
+    expect(s.top).toBeCloseTo(0.85);
+    expect(sliceAt(slices, 1).wide).toBeCloseTo(0.4);
+    expect(sliceAt(slices, -1).wide).toBeCloseTo(0.6);
+    // Corner for corner halfway between its two ends.
+    const [front, back] = slices.map(flank);
+    flank(s).forEach((p, i) => p.forEach((v, k) => expect(v).toBeCloseTo((front[i][k] + back[i][k]) / 2)));
+  });
+
+  it("glass finds both places it changes in the shader it's made from", () => {
+    const shader = { fragmentShader: THREE.ShaderLib.toon.fragmentShader };
+    const pane = glass("#ffffff");
+    (pane.onBeforeCompile as unknown as (s: typeof shader) => void)(shader);
+    expect(shader.fragmentShader).toContain("vec3 rideSky(");
+    expect(shader.fragmentShader).toContain("diffuseColor.a = cover");
+    expect(shader.fragmentShader).toContain("totalEmissiveRadiance *=");
+    // Both its sides in one draw, and what's behind it still shows.
+    expect([pane.transparent, pane.depthWrite, pane.side, pane.forceSinglePass]).toEqual([true, false, THREE.DoubleSide, true]);
   });
 
   it("materials sit in the gap between plastic and an eye's gloss, clear of each other", () => {
