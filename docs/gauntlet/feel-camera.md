@@ -136,14 +136,14 @@ Gap: "Let that camera trail the fall instead of staying locked to the kart, so t
 
 What changed (src/feel.ts `Landing`):
 
-- From the top of a jump the camera hangs back as you fall, up to 1.08 m over its place, so you sink through the picture: 46 pixels of 430 in an ordinary hop, where it was 15. You stay well clear of the bottom edge, even in a big fall.
-- As you land it comes down after you, dips up to 0.3 m under its place at 0.12 s, and has settled by 0.4 s.
+- From the top of a jump the camera hangs back as you fall, up to 1.08 m over its place, so you sink through the picture: 46 pixels of 430 in an ordinary hop, where it was 15. At the lowest point of a 5 m fall the whole kart still shows, its wheels 47 pixels over the bottom edge.
+- As you land it comes down after you, dips under its place at 0.12 s (0.29 m after a hop, never more than 0.32), and has settled by 0.4 s.
 - It slides without turning, and only for a landing harder than 4 m/s, so a bump doesn't bob the view.
-- While you're shooting, and for half a second after, it holds still. Start shooting on the way down and it lets go gently, without the dip.
+- While you're shooting, and for half a second after, it holds still. Start shooting on the way down or in the dip, and it eases to its place instead of jumping there.
 - None of it with Reduce motion, and less with the screen shake turned down. What flies, the ship and the frog form's bounds keep their own views.
 
 Cost: one spring and one look-up of the ground's height a frame, nothing drawn and nothing allocated.
 
-Ship gate, against round 7 (one judge, 8 frames of each): won an ordinary hop (85% sure) and a 5 m fall (65%). The old one "seems to hover and the ground comes to meet it". Of the new: "by +0.03 the kart has already been carried nearly a tenth of the frame back up, so the hit reads partly as a bounce." No bar gate this round.
+Ship gate, against round 7 (one judge, 8 frames of each): won an ordinary hop (85% sure) and a 5 m fall (65%). The old one "seems to hover and the ground comes to meet it". Of the new: "by +0.03 the kart has already been carried nearly a tenth of the frame back up, so the hit reads partly as a bounce", and in the big fall "the bottom edge cuts off the ring until touchdown." No bar gate this round.
 
 Next gap: "At contact, freeze the camera's height for about 0.08 s (a little longer for harder falls) so the squashed kart stays at its lowest point on screen, then lower the camera to rest over about 0.2 s with one small overshoot."
