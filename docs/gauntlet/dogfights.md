@@ -405,3 +405,85 @@ That's the chase. A rival's attack on you is still theirs: round 4's bar gate, l
 Older tests changed, because what they pin changed on purpose: holding FIRE behind a rival now puts you just under it (it said "up at their height"), and the online version number is 16.
 
 Next: an attack that grows, from round 4's bar gate. A rival that comes at you should start far off and be at its biggest as it goes by. And a view that leans into your turns, which both of round 5's gates asked for.
+
+## Round 6: the view leans into your turns
+
+Both of round 5's judges asked for it: "Roll the camera 20–30° into each bank". Round 4's bar gate had asked for the other half: "The rival shrinks as it attacks [...] Reverse that: start far, close fast". And the thread that runs this loop found two things on the smallest phone: your own bomber behind the thumb buttons, and "LASER LOCK ROLL NOW!", the one message that says when to dodge, cut off at both ends.
+
+All of it is how a fight looks: the view, the words, the trails close to it, and how far over your own plane is drawn. No fight goes any differently.
+
+**The view leans into your turns,** by up to 27° in a plane, whether you're on somebody's tail or they're on yours. It was 17° at the most. Where that would push one of you out of the picture it leans less, down to 11°. A helicopter's view leans as little as it did.
+
+**Your own plane goes over with it,** so on the picture it's as far over as it is in the air, up to 41°. The first version left that out, and lost its ship gate for it (below).
+
+**The picture keeps you both in the clear.** On a phone held sideways the thumb buttons now stand in a row from just right of the middle to the edge, which is where the view used to put you with somebody on your tail. So the picture slides over till you're both off the buttons, whichever hand they're under, and below the words along the top. Beside those words it's clear right to the edge, so you may go up there. With a rival so high over you that you don't both fit, the view stands back, by up to a third. And with a wide one behind you, an Eagle say, the gap it keeps between you goes by how far their wings really reach.
+
+**A rival coming at you starts small and ends big.** As it comes in from 15 m to 4.5 m the lens closes in, as far as it can with you both whole, and it opens up again once they've gone by. One dropping past you used to go by behind your head. Now the view looks down in time, so you see it go.
+
+**Every warning is whole, on every phone.** A laser's last call says only what to do, "ROLL NOW!", in big letters. A helicopter's way out says "CLIMB!" or "DROP!", where it said "HOLD UP OR DOWN!". And in left-handed play the dodge button keeps its words the right way round as it lights up: shaking, it had turned them to mirror writing.
+
+**A trail fades as it goes by the lens,** where it was a white sheet across the picture.
+
+With Reduce motion there's none of the view's part: it stays where it always is.
+
+### How it looks, before and now
+
+Through the game's own camera, against the main of 1 January, sideways on a phone. On Medium unless it says so, 10 to 24 fights a pairing. The rows about the buttons have a helicopter in them too, the Axolotl.
+
+| | Main | Now |
+|---|---|---|
+| How far the view leans in a hard turn, for half of it or more: on a rival's tail | 11° to 14° | 23° to 27° |
+| ...with one on yours | 8° to 11° | 19° to 24° |
+| How far over your plane looks then, on a rival's tail: Stealth Eagle, Glide Fish, Raven | 33°, 33°, 38° to 40° | 41°, 38°, 41° |
+| ...the Night Bat's bomber | 44° | 40° |
+| Over a quarter of you is behind a thumb button, somebody on your tail: 568 by 320 | 11% to 34% of the time, up to 4.1 s at a stretch | 0% to 1%, up to 0.3 s |
+| ...left-handed | 10% to 34%, up to 3.9 s | 0%, up to 0.2 s |
+| ...with the big buttons, either hand | 12% to 41%, up to 7.4 s | 0% to 2%, up to 0.5 s |
+| ...667 by 375, either hand | 3% to 33% | 0% |
+| Over a quarter of the rival you're after is behind one: 568 by 320 | 2% to 27% | 1% to 6% |
+| The message along the top is over the rival you're after: the worst pairing at any of six phone sizes | 5% | 1% |
+| The view is nearly level (under 10°) as you turn hard from a rival attacking your bomber | 21% | 6% |
+| Your plane is cut off at the picture's edge, in a hard turn after a rival | 0.3% to 4.4% of it | 0.6% to 3.0% |
+
+How many attacks on the bomber have the rival growing as it opens fire: at least 15% taller 0.3 seconds after its first shot than 0.3 seconds before. 60 fights a row.
+
+| Main → now | Easy | Medium | Hard |
+|---|---|---|---|
+| A Raven, quick hands | 9 → 19% | 11 → 40% | 11 → 66% |
+| ...slow hands | 24 → 36% | 37 → 61% | 48 → 77% |
+| A Stealth Eagle, quick hands | 0 → 35% | 0 → 40% | 17 → 59% |
+| ...slow hands | 7 → 31% | 36 → 58% | 55 → 83% |
+
+Half a second after that first shot it's 18% to 24% of the picture's height on Medium and Hard, from 16% to 20%. On Easy, where they keep further off, it's as big as it was.
+
+What it costs: with more of the picture taken in, a rival you chase is a little smaller, 13.8% of its height and not 14.9%. And the view moves quicker at its sharpest (one frame in a hundred): it leans at 29° a second where it was 14°, turns at 26° to 36° where it was 23° to 31°, and goes up and down at 21° to 26° where it was 16° to 20°.
+
+### Play gate
+
+Nothing here touches the fight, so every one of these came out exactly as on main, to the last number: the table approved for the bomber (18 rows, 240 fights each), all 36 pairings on Medium (12 each), a Raven and an Eagle at once (6 rows, 60 each), and 36 whole matches of 3 minutes, ten a side. Nothing changes in what phones send each other, so the online version stays at 17.
+
+### Ship gate, blind against main: lost, then won
+
+The same two scenes for both builds, 12 frames each: a Stealth Eagle on a Raven's tail through a hard turn (Medium), and a Raven attacking your bomber (Hard). The rule was set beforehand. From start number 21 up, take the first three that give the scene: the first time you've been on its tail in a hard turn for half a second, or its first attack, with it opening fire in frame 7. Show the middle one of the three, by how many frames have you both whole on main.
+
+**The first version lost both scenes.** "In B the eagle is thrown over hard, left wing down in the corner (1-3), still leaning in 4-5, so the turn has weight. In A it barely tilts in 1-3 and is flat by 4, so it looks pinned to the screen while the world tips." A was ours. The view had leaned into the turn and taken the bank off your own plane, so the biggest thing in the picture lay nearly flat. And "A cuts off the bomber's near wing in 8 and loses the loop off the top."
+
+So your plane now goes over with the view, the lower wing is kept in, and the view stands back for the two of you. A new judge, who knew nothing of the first, saw the same two starts filmed again. That's the scene I fixed it on, so the table above, over many fights, is the better proof that it holds.
+
+**It won both scenes,** the second narrowly.
+
+- "B's camera banks with the eagle, so the horizon tips and the turn has force. A stays almost level and looks flat." B was ours. "B holds jet, loop and bomber in one shot. [...] B rolls harder and ends closer, so the pass feels more violent."
+- Main's trails "hit the lens as a smear, then as giant flat shards at upper right, stealing the eye from the jet".
+- Still wrong with ours: "the jet's tracers streak off to the right, well clear of the bomber, and nothing marks a hit or near miss, so the rival looks harmless."
+
+### Bar gate, blind against Ace Combat 7: lost
+
+The same two clips, against their hard roll, which we've used since round 1, and the attack from above that beat ours in round 4. Ours won the top scene, as "B's rival is never visible" (theirs is firing at somebody far off, so that win counts for less), and lost the bottom one "easily".
+
+- Theirs: "The rival rises from among the spires (1-4), grows more than fourfold by frame 7 and passes over the player as a burning streak rips past the wing (6-7)."
+- Ours "keeps both planes on screen, but its rival never feels dangerous."
+- The gap: "The attack run has no menace. In the bottom scene the rival less than doubles in size, shoots wide (3-6), then merges with the player's silhouette (6-8). Bring it past the camera at a third of the frame width or more, with its shots crossing the player's wing."
+
+None of main's tests changed. New ones pin the lean, your plane going over with it, the buttons (six phone sizes, both hands, both sizes of button), the words, the growing rival, and every warning's width.
+
+Next: an attack with menace, as both judges asked. Shots that go by close should be seen and felt, and the rival should go past the camera big.

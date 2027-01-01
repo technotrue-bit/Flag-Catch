@@ -47,6 +47,9 @@ export const TIDE_WAIT = 14;
 /** The most letters a tip may have, so it stays one short line on the smallest phone. */
 export const TIP_LETTERS = 34;
 
+/** The shortest line (px) with room for how far off a rival is in the warning about it, beside who, where and what to do. */
+export const FAR_LINE = 246;
+
 export interface ViewWants {
   w: number;
   h: number;
@@ -164,8 +167,30 @@ export function viewBoxes(o: ViewWants): ViewBoxes {
 
 /** How far down the view the words along its top reach, as a share of its height: the score, the zones, and the message where it runs over the view. */
 export function brimOf(b: ViewBoxes): number {
-  const over = [b.score, b.zones, b.line].filter((q): q is Rect => !!q && overlaps(q, b.view));
-  return Math.max(...over.map((q) => q.y + q.h - b.view.y)) / b.view.h;
+  return Math.max(...words(b).map((q) => q.y + q.h - b.view.y)) / b.view.h;
+}
+
+/** How far those words reach to either side of the view's middle, in halves of its height. Beside them it's clear right up to its edge. */
+export function brimWide(b: ViewBoxes): number {
+  const mid = b.view.x + b.view.w / 2;
+  return Math.max(...words(b).map((q) => Math.max(mid - q.x, q.x + q.w - mid))) / (b.view.h / 2);
+}
+
+const words = (b: ViewBoxes): Rect[] => [b.score, b.zones, b.line].filter((q): q is Rect => !!q && overlaps(q, b.view));
+
+/** A round thumb button over the view: where its middle is from the view's, to the right and up, and how far it reaches from there, all in halves of the view's height. */
+export interface ThumbSpot {
+  x: number;
+  y: number;
+  r: number;
+}
+
+/** The `buttons` that stand over `view`, for the dogfight camera to keep you clear of (see dogcam.ts). Upright they're all below it. */
+export function thumbsOf(view: Rect, buttons: readonly Rect[]): ThumbSpot[] {
+  const half = view.h / 2;
+  return buttons
+    .filter((q) => overlaps(q, view))
+    .map((q) => ({ x: (q.x + q.w / 2 - view.x - view.w / 2) / half, y: (view.y + half - q.y - q.h / 2) / half, r: Math.max(q.w, q.h) / 2 / half }));
 }
 
 /** Whether the message would stand on `them` in the view. (Upright it's off the view, between the screens.) */
