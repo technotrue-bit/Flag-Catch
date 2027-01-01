@@ -9,7 +9,7 @@
 import * as THREE from "three";
 import { DARK_STEEL, KNIT, METAL, TIRE, ball, block, cyl, farOnly, fine, finish, grille, lamp, lit, part, rod, tailpipe, turnedPart } from "./critters";
 import { LAMP, type P3, PAINT, RUBBER, STEEL, type Slice, deckAt, hull, loft, sliceAt } from "./ride";
-import { type Place, type Quad, type Spot, bent, cord, curve, knit, marks, pad, seam, span } from "./skinshape";
+import { type Place, type Quad, type Spot, bent, cord, curve, knit, marks, pad, seam, slabOn, span } from "./skinshape";
 import { beltRound, trackLoop, trackShapes, trackWheels } from "./trackshape";
 import { Mesher, type Rung, turn } from "./wheelshape";
 
@@ -28,7 +28,7 @@ export const TANK = {
 } as const;
 
 const COLOR = {
-  hull: "#457a3b", dark: "#2f5230", light: "#5f9646", shell: "#a9bb4c", edge: "#8a9c3a", groove: "#2b3a20", gun: "#4a5148", steel: "#6d7480", mat: "#2c3a2c", cream: "#f3ead0", roll: "#c8a676", strap: "#5b4630",
+  hull: "#457a3b", dark: "#2f5230", light: "#5f9646", worn: "#7fae66", frame: "#1f3722", shell: "#a9bb4c", edge: "#8a9c3a", groove: "#2b3a20", gun: "#4a5148", steel: "#6d7480", mat: "#2c3a2c", cream: "#f3ead0", roll: "#c8a676", strap: "#5b4630",
 } as const;
 
 type Flat = readonly [number, number];
@@ -49,7 +49,7 @@ export function tankTrack(side: number): { track: THREE.Group; poses: THREE.Grou
     links.userData.ink = true;
     links.userData.outline = trackLoop(BELT, TANK.wide, 36);
     g.add(links, ...[near(s.band, "#1d2028", RUBBER), near(s.pads, TIRE, RUBBER), near(s.teeth, "#9aa1ae", STEEL), near(s.holes, "#14171d", RUBBER)].map(lit));
-    if (!phase) g.add(farOnly(lit(finish(part(trackLoop(BELT, TANK.wide, 16), TIRE, false), RUBBER))));
+    if (!phase) g.add(farOnly(lit(part(trackLoop(BELT, TANK.wide, 16), TIRE, false))));
     g.position.x = side * TANK.track;
     g.userData.side = side;
     return g;
@@ -75,6 +75,9 @@ const glacis = (x: number, t: number, lift = 0): Spot => {
   if (n.y < 0) n.negate();
   return { p: at(x, t).addScaledVector(n, lift), n };
 };
+
+/** How far its armor plates stand off what's under them (m). */
+const PLATE = 0.02;
 
 /** The guard over a track and the skirt hung from it, front to back: how high it is and how low the skirt reaches. */
 const SKIRT: ReadonlyArray<readonly [z: number, top: number, low: number]> = [
@@ -252,55 +255,67 @@ const hexagon = (r: number): Quad[] => {
 export function buildTank(team: string, body: THREE.Group): { gun: THREE.Group; closeGun: THREE.Group; pod: THREE.Group } {
   const add = (...m: THREE.Object3D[]) => body.add(...m);
 
-  add(painted(hull(HULL), COLOR.hull));
-  // Across its nose: spare links held down by a bar, two tow rings under them and the badge above.
-  const link = (x: number): Place => (u, v) => glacis(x + u * 0.07, 0.2 + v * 0.115);
+  /** A plate of armor, its edges worn pale. */
+  const armor = (place: Place, across: number, up: number, high: number, slope: number, puff?: number) => {
+    const plate = slabOn(place, across, up, high, slope, puff);
+    add(near(plate.top, COLOR.hull, PAINT), near(plate.sides, COLOR.worn, PAINT));
+  };
   const square: readonly Flat[] = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
-  const plates: THREE.BufferGeometry[] = [];
+
+  add(painted(hull(HULL), COLOR.hull));
+  // Across its nose, one big plate. On that, spare links held down by a bar, and the badge.
+  armor((u, v) => glacis(u * (0.445 + 0.02 * v), 0.5 + v * 0.47), 6, 4, PLATE, 0.03, 0.22);
+  const nose = (x: number, t: number, lift: number) => glacis(x, t, PLATE + lift);
+  const link = (x: number, lift: number): Place => (u, v) => nose(x + u * 0.07, 0.2 + v * 0.115, lift);
   for (const x of [-0.34, -0.17, 0, 0.17, 0.34]) {
-    const steel = plateOn(link(x), square, 0.032, 0.12);
+    const steel = plateOn(link(x, 0), square, 0.032, 0.12);
     add(near(steel.top, COLOR.steel, STEEL), near(steel.sides, COLOR.steel, STEEL));
     for (const s of [-1, 1]) {
-      const rubber = plateOn((u, v) => { const at = link(x)(s * 0.46 + u * 0.38, v * 0.62); return { p: at.p.addScaledVector(at.n, 0.032), n: at.n }; }, square, 0.022, 0.2);
-      plates.push(rubber.top, rubber.sides);
+      const rubber = plateOn((u, v) => link(x, 0.032)(s * 0.46 + u * 0.38, v * 0.62), square, 0.022, 0.2);
+      add(near(rubber.top, TIRE, RUBBER), near(rubber.sides, TIRE, RUBBER));
     }
   }
-  for (const g of plates) add(near(g, TIRE, RUBBER));
-  add(near(cord([glacis(-0.45, 0.2, 0.045), glacis(0.45, 0.2, 0.045)], 0.016, 6), DARK_STEEL, STEEL));
-  add(near(bolts([-0.43, 0.43].map((x) => glacis(x, 0.2, 0.05)), 0.026, 0.02), METAL, STEEL));
-  add(near(marks(BADGE, (x, y) => glacis(x * 0.1, 0.6 + y * 0.152, 0.006)), COLOR.cream, PAINT));
+  add(near(cord([nose(-0.45, 0.2, 0.045), nose(0.45, 0.2, 0.045)], 0.016, 6), DARK_STEEL, STEEL));
+  add(near(bolts([-0.43, 0.43].map((x) => nose(x, 0.2, 0.05)), 0.026, 0.02), METAL, STEEL));
+  add(near(marks(BADGE, (x, y) => nose(x * 0.1, 0.6 + y * 0.152, 0.004)), COLOR.cream, PAINT));
   // Its driver's visor, a slit in a raised block beside the barrel, and bolts down both edges of the plate.
-  const visor = plateOn((u, v) => glacis(-0.285 + u * 0.14, 0.87 + v * 0.085), [[-1, -1], [1, -1], [0.8, 1], [-0.8, 1]], 0.05, 0.16);
-  add(near(visor.top, COLOR.hull, PAINT), near(visor.sides, COLOR.hull, PAINT));
-  add(near(marks([[[-0.37, 0.85], [-0.2, 0.85], [-0.2, 0.885], [-0.37, 0.885]]], (x, t) => glacis(x, t, 0.053)), "#14171d", RUBBER));
-  add(near(bolts([-1, 1].flatMap((s) => [0.42, 0.62, 0.82].map((t) => glacis(s * (0.42 + 0.07 * t), t))), 0.019, 0.014), METAL, STEEL));
+  const visor = plateOn((u, v) => nose(-0.285 + u * 0.13, 0.84 + v * 0.085, 0), [[-1, -1], [1, -1], [0.8, 1], [-0.8, 1]], 0.045, 0.16);
+  add(near(visor.top, COLOR.hull, PAINT), near(visor.sides, COLOR.worn, PAINT));
+  add(near(marks([[[-0.36, 0.82], [-0.21, 0.82], [-0.21, 0.855], [-0.36, 0.855]]], (x, t) => nose(x, t, 0.049)), "#14171d", RUBBER));
+  add(near(bolts([-1, 1].flatMap((s) => [0.42, 0.62, 0.82].map((t) => nose(s * (0.37 + 0.06 * t), t, 0))), 0.019, 0.014), METAL, STEEL));
   for (const s of [-1, 1]) {
     add(near(cord(bent([[s * 0.24, 0.4, 1.34], [s * 0.24, 0.38, 1.47], [s * 0.36, 0.38, 1.47], [s * 0.36, 0.4, 1.34]], [0, 1, 0], 0.05), 0.022, 6), METAL, STEEL));
   }
 
   for (const s of [-1, 1]) {
-    // The guard over its track, with a skirt of three plates hung from it.
-    add(painted(loft(SKIRT.map(([z, top, low]): P3[] => [
-      ...CAMBER.map(([x, up]) => [x, top + up] as const), ...SWELL.map(([t, x]) => [x, top - 0.05 + (low - top + 0.05) * t] as const), [1.03, low], [1.02, top - 0.085], [0.5, top - 0.085],
-    ].map(([x, y]) => [s * x, y, z] as const)), 0.5), COLOR.hull));
-    const cut = (path: readonly Spot[]) => add(near(seam(path), COLOR.hull, PAINT));
-    for (const z of [1.16, 0.44, -0.44]) {
-      cut([0, 0.3, 0.65, 1].map((t) => onSkirt(s, z, t, 0.006)));
-      cut([0.54, 0.66, 0.82, 0.98].map((x) => onGuard(s, x, z, 0.007)));
+    // The guard over its track and the skirt hung from it: a dark frame, with armor plates bolted on. The gaps between
+    // them are real ones.
+    const frame = (out: number) => loft(SKIRT.map(([z, top, low]): P3[] => [
+      ...CAMBER.map(([x, up]) => [x, top + up + out] as const), ...SWELL.map(([t, x]) => [x + out, top - 0.05 + (low - top + 0.05) * t] as const), [1.03, low], [1.02, top - 0.085], [0.5, top - 0.085],
+    ].map(([x, y]) => [s * x, y, z] as const)), 0.5);
+    const under = fine(finish(part(frame(0), COLOR.frame), RUBBER));
+    under.userData.outline = frame(PLATE);
+    add(under, farOnly(painted(frame(PLATE), COLOR.hull, false)));
+    for (const [from, to, across] of [[1.45, 1.175, 3], [1.145, 0.455, 4], [0.425, -0.425, 3], [-0.455, -1.43, 5]] as const) {
+      armor((u, v) => onSkirt(s, (from + to) / 2 + ((from - to) / 2) * u, 0.515 + 0.47 * v), across, 3, PLATE, 0.045, 0.24);
+    }
+    for (const [from, to, up] of [[1.48, 1.185, 5], [1.155, 0.455, 3], [0.425, -0.425, 3], [-0.455, -1.045, 3], [-1.075, -1.475, 4]] as const) {
+      armor((u, v) => onGuard(s, 0.755 + 0.22 * u, (from + to) / 2 + ((from - to) / 2) * v), 4, up, PLATE, 0.045, 0.2);
     }
     // Hexagons of two more greens, thick at its tail and thinning out toward the front.
-    HEXES.forEach(([z, t], k) => add(near(marks(hexagon(0.95), (x, y) => onSkirt(s, z + x * HEX, t + (y * HEX) / 0.365, 0.003), 1, 1), k % 3 ? COLOR.dark : COLOR.light, PAINT)));
-    add(near(bolts([0.82, 0.52, 0.36, -0.36, -0.52, -0.82].map((z) => onSkirt(s, z, 0.13)), 0.019, 0.014), METAL, STEEL));
-    // Its team's line along the shoulder from nose to tail, two slashes on the front plate, and the badge on the middle one.
+    HEXES.forEach(([z, t], k) => add(near(marks(hexagon(0.95), (x, y) => onSkirt(s, z + x * HEX, t + (y * HEX) / 0.365, PLATE + 0.003), 1, 1), k % 3 ? COLOR.dark : COLOR.light, PAINT)));
+    add(near(bolts([1.08, 0.52, 0.36, -0.36, -0.52, -1.12].map((z) => onSkirt(s, z, 0.15, PLATE)), 0.019, 0.014), METAL, STEEL));
+    // Its team's line inlaid along the shoulder from nose to tail, two slashes on the front plate, and the badge on the
+    // middle one.
     const line = new Mesher();
-    knit(line, SKIRT.slice(1).map(([z, top]) => [[0.99, top - 0.0035], [1.05, top - 0.0465]].map(([x, y]) => line.corner(new THREE.Vector3(s * (x + 0.003), y + 0.004, z), new THREE.Vector3(s * 0.58, 0.81, 0).normalize(), 1))));
+    knit(line, SKIRT.slice(1).map(([z, top]) => [[0.987, top - 0.0013], [1.053, top - 0.0487]].map(([x, y]) => line.corner(new THREE.Vector3(s * (x + 0.003), y + 0.004, z), new THREE.Vector3(s * 0.58, 0.81, 0).normalize(), 1))));
     add(near(line.build(), team, PAINT));
-    const slash = (z0: number, z1: number): Quad => [[z0, 0.96], [z1, 0.96], [z1 + 0.13, 0.24], [z0 + 0.13, 0.24]];
-    add(near(marks([slash(0.5, 0.6), slash(0.65, 0.69)], (z, t) => onSkirt(s, z, t, 0.005), 1, 4), team, PAINT));
-    add(near(marks(BADGE, (x, y) => onSkirt(s, s * -x * 0.11, 0.58 - (y * 0.11) / 0.365, 0.006)), COLOR.cream, PAINT));
+    const slash = (z0: number, z1: number): Quad => [[z0, 0.93], [z1, 0.93], [z1 + 0.13, 0.24], [z0 + 0.13, 0.24]];
+    add(near(marks([slash(0.55, 0.65), slash(0.7, 0.74)], (z, t) => onSkirt(s, z, t, PLATE + 0.004), 1, 4), team, PAINT));
+    add(near(marks(BADGE, (x, y) => onSkirt(s, s * -x * 0.11, 0.56 - (y * 0.11) / 0.365, PLATE + 0.005)), COLOR.cream, PAINT));
     // Strips to stand on, on top of the guard.
-    const grip = (z0: number, z1: number): Quad[] => [0, 1, 2, 3, 4].map((k) => [[0.65 + k * 0.06, z0], [0.693 + k * 0.06, z0], [0.693 + k * 0.06, z1], [0.65 + k * 0.06, z1]]);
-    add(near(marks([...grip(0.52, 0.92), ...grip(-0.36, 0.36), ...grip(-0.72, -0.52)], (x, z) => onGuard(s, x, z, 0.004)), COLOR.mat, RUBBER));
+    const grip = (z0: number, z1: number): Quad[] => [0, 1, 2, 3, 4].map((k) => [[0.62 + k * 0.064, z0], [0.667 + k * 0.064, z0], [0.667 + k * 0.064, z1], [0.62 + k * 0.064, z1]]);
+    add(near(marks([...grip(0.53, 0.93), ...grip(-0.35, 0.35), ...grip(-0.72, -0.53)], (x, z) => onGuard(s, x, z, PLATE + 0.004)), COLOR.mat, RUBBER));
     // The wheels its track runs round.
     for (const { z, y, rubber, steel } of trackWheels(BELT, TANK.wide, s, DRIVE)) {
       const parts = rubber ? [near(rubber, TIRE, RUBBER), near(steel, COLOR.dark, PAINT)] : [near(steel, COLOR.steel, STEEL)];
@@ -354,7 +369,7 @@ function shell(team: string, add: (...m: THREE.Object3D[]) => void): void {
     return m.build();
   };
   const plain = under(4, 12);
-  const base = fine(finish(part(under(6, 24), COLOR.groove), 0));
+  const base = fine(finish(part(under(6, 24), COLOR.groove), RUBBER));
   base.userData.outline = plain;
   add(base, farOnly(painted(plain, COLOR.shell, false)));
   const scutes = [...SPINE, ...FLANK, ...FLANK.map((s) => s.map(([u, v]): Flat => [-u, v]))].map((s) => plateOn(dome, s, 0.034, 0.13, 2, 0.35));
@@ -461,7 +476,7 @@ function sentry(team: string, gun: THREE.Group): void {
   const box = (w: number, h: number, z: number): P3[] => ([[1, 0.6], [0.7, 1], [-0.7, 1], [-1, 0.6], [-1, -1], [1, -1]] as const).map(([a, b]) => [a * w, Y + b * h, z] as const);
   gun.add(fine(upright([[-1, 1, 0.5], [0.4, 1, 1], [1, 0.8, 1]], 0.13, 0.03, 14, DARK_STEEL, STEEL, 0, 0.02, 0)));
   gun.add(painted(loft([box(0.075, 0.075, -0.24), box(0.09, 0.09, -0.2), box(0.09, 0.09, 0.14)], 0.5), COLOR.dark, false));
-  const shield = loft([[0.15, 0], [0.19, 0.02]].map(([z, tuck]): P3[] => ([[0.23, 0.02], [0.16, 0.17], [-0.16, 0.17], [-0.23, 0.02], [-0.2, -0.14], [0.2, -0.14]] as const).map(([a, b]) => [a * (1 - tuck), Y + b * (1 - tuck), z - Math.abs(a) * 0.25] as const)), 0.5);
+  const shield = loft([[0.15, 0], [0.18, 0], [0.192, 0.07]].map(([z, tuck]): P3[] => ([[0.23, 0.02], [0.16, 0.17], [-0.16, 0.17], [-0.23, 0.02], [-0.2, -0.14], [0.2, -0.14]] as const).map(([a, b]) => [a * (1 - tuck), Y + b * (1 - tuck), z - Math.abs(a) * 0.25] as const)), 0.5);
   gun.add(painted(shield, COLOR.hull));
   const tube = (rungs: readonly Rung[], r: number, from: number, to: number, color: string) => fine(finish(turnedPart(rungs, r, (to - from) / 2, 14, color, 0, Y, (from + to) / 2), STEEL));
   gun.add(tube([[-1, 1.1, 0.4], [-0.8, 1, 1], [0.94, 1, 1], [1, 0.9, 0.8], [1, 0.6, 0.4]], 0.06, 0.16, 0.48, COLOR.gun));

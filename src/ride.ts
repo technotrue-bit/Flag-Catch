@@ -31,7 +31,8 @@ const FLAKES = "mix( vec3( 1.0 ), material.diffuseColor / max( max( material.dif
  * The world as a shiny surface mirrors it along `seen` (in the camera's space): dark hills along the horizon, brightest
  * sky just over them, and deep blue overhead, with one broad bank of bright haze halfway up it, wider on two sides of the
  * sky than on the others. That's what rolls a soft highlight over a fender wherever the sun is, and moves it as the ride
- * turns. `soft` blurs it all, as brushed metal does.
+ * turns. Round the sun the whole sky glows, so what faces that way is bright and what faces away is deep. `soft` blurs
+ * it all, as brushed metal does.
  */
 const RIDE_SKY = /* glsl */ `
 #if NUM_HEMI_LIGHTS > 0
@@ -43,6 +44,9 @@ vec3 rideSky( const in vec3 seen, const in float soft ) {
 	vec3 sky = hemisphereLights[ 0 ].skyColor * mix( vec3( 3.4, 3.0, 2.7 ), vec3( 0.4, 0.55, 0.85 ), smoothstep( 0.0, 0.6, way.y ) );
 	float haze = smoothstep( 0.3, 0.72, way.y ) * smoothstep( 1.0, 0.72, way.y ) * smoothstep( -1.2, 0.6, turns );
 	sky += haze * ( 1.0 - 3.0 * soft ) * ( 1.5 + hemisphereLights[ 0 ].skyColor );
+	#if NUM_DIR_LIGHTS > 0
+	sky += directionalLights[ 0 ].color * pow( max( dot( way, inverseTransformDirection( directionalLights[ 0 ].direction, viewMatrix ) ), 0.0 ), 5.0 ) * 1.1;
+	#endif
 	vec3 land = hemisphereLights[ 0 ].groundColor * mix( 0.9, 0.12, smoothstep( -0.8, 0.0, way.y ) );
 	return mix( land, sky, smoothstep( hills - 0.05 - soft, hills + 0.05 + soft, way.y ) ) * RECIPROCAL_PI;
 }
