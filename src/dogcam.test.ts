@@ -1,5 +1,6 @@
 import { PerspectiveCamera, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
+import { ANIMALS, type AnimalDef } from "./animals";
 import { brimOf, overlaps, thumbsOf, viewBoxes } from "./clearview";
 import { WINGTIPS } from "./contrail";
 import { DOGCAM, DogCam, flyerBox, slimShot } from "./dogcam";
@@ -7,6 +8,7 @@ import { onTail } from "./dogfight";
 import { type Rect, dsLayout } from "./ds";
 import { type Match, NO_INPUT, createMatch, setAnimal, step, tune } from "./sim";
 import { STEALTH } from "./stealth";
+import { allThumbs, restingThumbs, type Thumb, thumbBoxes } from "./thumbs";
 import { type Goal, markerBand, stepsAside } from "./wayfind";
 
 type P = Match["players"][number];
@@ -725,24 +727,17 @@ describe("the words along the top of the picture", () => {
 
 describe("the thumb buttons", () => {
   const NO = { top: 0, right: 0, bottom: 0, left: 0 };
-  /** Where they stand off the page itself, for the Night Bat: left, top and width (px). The Stealth Eagle has one more, GRAB. */
-  const PADS: Record<string, { bat: number[][]; grab: number[] }> = {
-    "568x320": { bat: [[354, 220, 76], [446, 196, 104], [504, 58, 54], [504, 116, 54], [384, 58, 54], [444, 58, 54], [366, 142, 66]], grab: [324, 58, 54] },
-    "667x375": { bat: [[453, 275, 76], [545, 251, 104], [376, 199, 66], [565, 173, 64], [463, 193, 62], [463, 121, 62], [375, 277, 70]], grab: [559, 111, 60] },
-    "844x390": { bat: [[630, 290, 76], [722, 266, 104], [553, 214, 66], [742, 188, 64], [640, 208, 62], [640, 136, 62], [552, 292, 70]], grab: [736, 126, 60] },
-    "932x430": { bat: [[718, 330, 76], [810, 306, 104], [641, 254, 66], [830, 228, 64], [728, 248, 62], [728, 176, 62], [640, 332, 70]], grab: [824, 166, 60] },
-    "320x568": { bat: [[232, 404, 56], [216, 464, 84], [132, 472, 72], [240, 296, 46], [174, 407, 49], [174, 353, 49], [238, 352, 48]], grab: [80, 376, 50] },
-    "390x844": { bat: [[298, 664, 62], [282, 734, 88], [202, 748, 72], [302, 378, 54], [244, 683, 49], [244, 629, 49], [302, 600, 54]], grab: [80, 456, 50] },
-  };
   /** Each phone, the angle its view takes in at its narrowest in the air, and which hand is on the buttons. */
   const PHONES = [[568, 320, 65], [667, 375, 65], [844, 390, 61], [932, 430, 61], [320, 568, 69], [390, 844, 69]] as const;
   const SCREENS = PHONES.flatMap(([w, h, fov]) => [false, true].map((leftHanded) => ({ w, h, fov, leftHanded, name: `${w}x${h}${leftHanded ? ", left-handed" : ""}` })));
+  /** The buttons up: none to spare, then with an item held and a teammate in reach, then with a flag as well. */
+  const HANDS = { empty: (def: AnimalDef) => restingThumbs(def, false), full: (def: AnimalDef) => allThumbs(def, { conquest: false, flag: false }), flag: (def: AnimalDef) => allThumbs(def, { conquest: false, flag: true }) };
 
-  /** That phone in the hands of someone flying `mine`: its view, its words and its buttons. */
-  const phone = ({ w, h, fov, leftHanded }: (typeof SCREENS)[number], mine: string) => {
-    const pad = PADS[`${w}x${h}`];
-    const buttons = [...pad.bat, ...(mine === "eagle" ? [pad.grab] : [])].map(([x, y, s]): Rect => ({ x: leftHanded ? w - x - s : x, y, w: s, h: s }));
-    const boxes = viewBoxes({ w, h, inset: NO, split: h > w ? dsLayout(w, h, NO) : null, conquest: false, hearts: 3, leftHanded, buttons: h > w ? [] : buttons });
+  /** That phone in the hands of someone flying `mine`: its view, its words and its buttons. (Upright they're all under the view.) */
+  const phone = ({ w, h, fov, leftHanded }: (typeof SCREENS)[number], mine: string, hands: keyof typeof HANDS = "empty") => {
+    const at = (list: Thumb[]): Rect[] => (h > w ? [] : Object.values(thumbBoxes(ANIMALS[mine], list, { w, h, inset: NO, leftHanded, big: false })));
+    const buttons = at(HANDS[hands](ANIMALS[mine]));
+    const boxes = viewBoxes({ w, h, inset: NO, split: h > w ? dsLayout(w, h, NO) : null, conquest: false, hearts: 3, leftHanded, buttons: at(HANDS[hands === "flag" ? "flag" : "full"](ANIMALS[mine])) });
     return { boxes, buttons, leftHanded, held: { shape: boxes.view.w / boxes.view.h, fov } };
   };
 
@@ -769,22 +764,23 @@ describe("the thumb buttons", () => {
     return { clear: Math.min(...on.buttons.map((b) => Math.hypot(x - b.x - b.w / 2, y - b.y - b.h / 2) - b.w / 2)) - size, x: (x - v.x) / v.w, size: size / v.w };
   };
 
-  it("never hide you with someone on your tail, on any phone, whichever hand they're under", () => {
+  it("never hide you with someone on your tail, on any phone, whichever hand they're under and however many are up", () => {
     for (const mine of ["bat", "eagle", "raven"])
       for (const screen of SCREENS)
-        for (const z of [-5, -7, -9, -11])
-          for (const x of [-1.5, 0, 1.5]) {
-            const on = phone(screen, mine);
-            const { m, me, foe } = meet({ x, y: 0.8, z, ride: "raven" }, mine);
-            const cam = film(on, m, me, 3);
-            const at = `${mine}, ${screen.name}, a Raven ${-z} m behind, ${x} m across`;
-            expect(clearOf(on, cam, me, me).clear, at).toBeGreaterThan(0);
-            // And they're whole in the picture, on its other side.
-            const them = clearOf(on, cam, me, foe);
-            const across = screen.leftHanded ? 1 - them.x : them.x;
-            expect(across - them.size, `${at}: them`).toBeGreaterThan(0.06);
-            expect(across, `${at}: them`).toBeLessThan(0.65);
-          }
+        for (const hands of ["empty", "full", "flag"] as const)
+          for (const z of [-5, -7, -9, -11])
+            for (const x of [-1.5, 0, 1.5]) {
+              const on = phone(screen, mine, hands);
+              const { m, me, foe } = meet({ x, y: 0.8, z, ride: "raven" }, mine);
+              const cam = film(on, m, me, 3);
+              const at = `${mine}, ${screen.name}, ${hands}, a Raven ${-z} m behind, ${x} m across`;
+              expect(clearOf(on, cam, me, me).clear, at).toBeGreaterThan(0);
+              // And they're whole in the picture, on its other side.
+              const them = clearOf(on, cam, me, foe);
+              const across = screen.leftHanded ? 1 - them.x : them.x;
+              expect(across - them.size, `${at}: them`).toBeGreaterThan(0.06);
+              expect(across, `${at}: them`).toBeLessThan(0.65);
+            }
   });
 
   it("and the picture is the other way round for the other hand", () => {
@@ -816,7 +812,7 @@ describe("the thumb buttons", () => {
         for (const screen of SCREENS.filter((q) => !q.leftHanded))
           for (const z of [-6, -8, -10])
             for (const y of [-0.5, 1, 2.5]) {
-              const on = phone(screen, mine);
+              const on = phone(screen, mine, "full");
               const { m, me, foe } = meet({ x: 0.5, y, z, ride }, mine);
               const cam = film(on, m, me, 3);
               const at = `${mine}, ${screen.name}, ${ride} ${-z} m behind, ${y} m up`;
@@ -831,7 +827,7 @@ describe("the thumb buttons", () => {
         for (const rate of [2.2, -2.2])
           for (const gap of [7, 11])
             for (const inside of [0, 0.3]) {
-              const on = phone(screen, mine);
+              const on = phone(screen, mine, "flag");
               const { m, me, foe } = meet({ y: 2.8, z: gap, ride: "raven" }, mine);
               const cam = film(on, m, me, 3, (t) => {
                 me.heading = rate * t;

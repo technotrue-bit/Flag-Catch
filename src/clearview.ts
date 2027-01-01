@@ -172,14 +172,14 @@ export function brimOf(b: ViewBoxes): number {
 }
 
 /** A round thumb button over the view: where its middle is from the view's, to the right and up, and how far it reaches from there, all in halves of the view's height. */
-export interface Thumb {
+export interface ThumbSpot {
   x: number;
   y: number;
   r: number;
 }
 
 /** The `buttons` that stand over `view`, for the dogfight camera to keep you clear of (see dogcam.ts). Upright they're all below it. */
-export function thumbsOf(view: Rect, buttons: readonly Rect[]): Thumb[] {
+export function thumbsOf(view: Rect, buttons: readonly Rect[]): ThumbSpot[] {
   const half = view.h / 2;
   return buttons
     .filter((q) => overlaps(q, view))

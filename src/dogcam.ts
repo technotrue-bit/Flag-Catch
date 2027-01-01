@@ -16,7 +16,7 @@
  * used: the view stays where it always is. Kept free of three.js, so the tests can drive it.
  */
 import { flies, isHeli } from "./animals";
-import type { Thumb } from "./clearview";
+import type { ThumbSpot } from "./clearview";
 import { WINGTIPS } from "./contrail";
 import { onTail } from "./dogfight";
 import type { Rect } from "./ds";
@@ -258,7 +258,7 @@ export class DogCam {
   punch = 0;
   /** The shape of the picture: how many times as wide as it is high. And the thumb buttons that stand over it (see thumbsOf in clearview.ts). */
   shape = 2;
-  thumbs: readonly Thumb[] = [];
+  thumbs: readonly ThumbSpot[] = [];
   /** How tight behind you it is: 1 hunting, 0 when it's anywhere further out. */
   get tight(): number {
     return this.k * this.hunt;
