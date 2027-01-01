@@ -37,7 +37,7 @@ export function crawlerTrack(c: Crawler, side: number): { track: THREE.Group; po
     links.userData.outline = trackLoop(c.belt, c.wide, 36);
     const pads = c.bar ? near(s.pads, c.steel, LINKS) : near(s.pads, TIRE, RUBBER);
     if (s.tips) g.add(lit(near(s.tips, c.tips ?? c.steel, LINKS)));
-    g.add(links, ...[near(s.band, "#1d2028", RUBBER), pads, near(s.teeth, c.teeth, STEEL), near(s.holes, "#14171d", RUBBER)].map(lit));
+    g.add(links, ...[near(s.band, "#1d2028", RUBBER), pads, near(s.teeth, c.teeth, LINKS), near(s.holes, "#14171d", RUBBER)].map(lit));
     if (!phase) g.add(farOnly(lit(part(trackLoop(c.belt, c.wide, 16), TIRE, false))));
     g.position.x = side * c.out;
     g.userData.side = side;

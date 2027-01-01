@@ -15,7 +15,7 @@ import { beltRound } from "./trackshape";
 import { scuffed } from "./wear";
 import { Mesher, type Rung, turn } from "./wheelshape";
 
-const COLOR = { edge: "#828a98", yellow: "#fab51c", worn: "#ffdc7e", black: "#23252e", frame: "#343742", steel: "#7c8390", grip: "#353842", olive: "#5f6b3a", seat: "#2a2c36", amber: "#ffb21f", vinyl: "#f2f6ff", seam: "#33270f" } as const;
+const COLOR = { edge: "#7c889c", yellow: "#fab51c", worn: "#ffdc7e", black: "#23252e", frame: "#343742", steel: "#7c8390", grip: "#353842", olive: "#5f6b3a", seat: "#2a2c36", amber: "#ffb21f", vinyl: "#f2f6ff", seam: "#33270f" } as const;
 
 /** Where things are on it (m): +x its left, +z ahead. */
 export const DOZER = {
@@ -317,7 +317,7 @@ function moldboard(team: string, blade: THREE.Group): void {
   const scrape = (geo: THREE.BufferGeometry) => scuffed(geo, (x, y) => 0.05 + THREE.MathUtils.clamp((-0.06 - y) / 0.38, 0, 1) ** 1.2 * (0.85 - 0.25 * (x / H) ** 2));
   const shape = (x: number): P3[] => [...CURVE.map(([y, z]): P3 => [x, y, z]), ...[...CURVE].reverse().map(([y, z]): P3 => [x, y, z - thick])];
   add(painted(scrape(loft([shape(-H), shape(0), shape(H)], 0.6)), COLOR.yellow));
-  add(near(cord([-H, H].map((x) => ({ p: new THREE.Vector3(x, 0.354, 0.922), n: new THREE.Vector3(0, 1, 0) })), 0.027, 10), COLOR.yellow, USED));
+  add(near(cord([-H, H].map((x) => ({ p: new THREE.Vector3(x, 0.352, 0.925), n: new THREE.Vector3(0, 1, 0) })), 0.042, 12), COLOR.yellow, USED));
   add(near(marks([[-0.35, -0.322], [0.322, 0.35], [-1.006, -0.99], [0.99, 1.006]].map(([a, b]): Quad => [[a, -0.19], [b, -0.19], [b, 0.31], [a, 0.31]]), (x, y) => face(x, y, 0.003), 1, 6), COLOR.seam, IRON));
   // Three plates on its face with worn edges, the team's band across them, stripes along the foot.
   for (const k of [-1, 0, 1]) {
@@ -349,7 +349,7 @@ function moldboard(team: string, blade: THREE.Group): void {
       const rim = [[-0.6, 1.16], ...CURVE, [0.375, 0.966]];
       return [...rim.map(([y, z]): P3 => [x, y + (y < -0.55 ? by : y > 0.37 ? -by : 0), z + 0.03 - by]), ...[...rim].reverse().map(([y, z]): P3 => [x, y + (y < -0.55 ? by : y > 0.37 ? -by : 0), z - thick - 0.02 + by])];
     };
-    const plate = loft([end(s * (H - 0.004), 0), end(s * (H + 0.018), 0), end(s * (H + 0.028), 0.01)], 0.5);
+    const plate = loft([end(s * (H - 0.022), 0.012), end(s * (H - 0.01), 0), end(s * (H + 0.018), 0), end(s * (H + 0.03), 0.012)], ROUND);
     add(finish(part(scrape(plate), COLOR.yellow), PAINT));
     // A box arm down the outside of the track, a brace from it up to the blade, and a ram from beside the engine.
     add(painted(loft([girder(s * 1.085, -0.27, -0.34, 0.035, 0.06), girder(s * 1.085, -0.27, -0.3, 0.045, 0.08), girder(s * 1.085, -0.31, 0.7, 0.045, 0.08), girder(s * 1.0, -0.3, 0.93, 0.05, 0.1)], ROUND), COLOR.yellow));
