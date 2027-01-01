@@ -86,6 +86,7 @@ import { forRide, keepsFlank, lurkSpot, packSpot, raids, seaIn, tideSpawn, tideZ
 import { type TerrainField, getTerrainField, matchField } from "./field";
 import { MOTO, cpuConvoy, cpuPistols, cpuRide, cpuSticks, freshMoto, isMoto, stepMoto, stepStuck } from "./moto";
 import { type Flake, type IcePatch, SLED, cpuSled, cpuSledRun, cpuSnowStop, freshSnow, isSled, rouse, sledConvoy, sledPatient, sledRounds, slipGrip, snowPace, stepCruise, stepFlakes, stepIces, stepOnIce, stepSled, stepSnowClocks, stepSnowball, throwSnowball } from "./sled";
+import { type CpuCop, type SpikeStrip, COP, camouflaged, copCharges, copSquares, cpuLeads, cpuLies, cpuMindsStrip, cpuPatrol, cpuSlipStop, freshPatrol, held, isPatrol, jolted, patrolPace, patrolReady, ripple, shiftMode, stepBeat, stepDraft, stepHeld, stepPatrol, stepPatrolClocks, stepSpikes, streaming, tether } from "./patrol";
 import { seaRoom } from "./searoom";
 import { PointGrid, SpatialGrid } from "./spatial";
 import { PLANS, type TeamBrain, newBrain, pickPlan, switchPlan } from "./plans";
@@ -1052,6 +1053,30 @@ export interface Player {
   gunsTap: boolean;
   flakeT: number;
   /**
+   * The Patrol Python (see patrol.ts): whether it's in pursuit (or else in cruiser mode), cruising, and how long it has
+   * sat still in cruiser mode (COP.still of it and it's hidden); seconds till it can lay spikes again and till it scans
+   * its next rival, and whom its grapple has hold of (-1 nobody). beatT is how long it has been in the mode it's in.
+   */
+  pursuit: boolean;
+  cruiseOn: boolean;
+  stillT: number;
+  spikeCd: number;
+  scanCd: number;
+  hookOn: number;
+  beatT: number;
+  /**
+   * What one does to people: seconds left of a teammate's slipstream; whose grapple has hold of it (-1 nobody's) and for
+   * how long yet; seconds left spinning out on spikes (below 0: how lately it did); and seconds left marked for the
+   * other team to see. Nobody is told that they're marked.
+   */
+  draftT: number;
+  hookBy: number;
+  hookT: number;
+  spunT: number;
+  markT: number;
+  /** A CPU's Skill.tactics, kept here for what depends on how sharp its eyes are (see spotRange in patrol.ts). */
+  wits: number;
+  /**
    * Flyers: seconds until the bomb (the Glide Fish: its missiles) is loaded; below 0, how long it has sat ready. (A ship's
    * bite rides on this, gunCd, bashT and lockTarget: see bite.ts.)
    */
@@ -1590,7 +1615,7 @@ export type SimEvent =
   | { kind: "block"; x: number; y: number; z: number; player: number; dmg?: number; by?: number; target?: number }
   | { kind: "bladeBreak"; x: number; y: number; z: number; player: number }
   | { kind: "zap"; x: number; y: number; z: number; player: number; by: number }
-  | { kind: "hit"; x: number; y: number; z: number; player: number; by: number; hp: number; dmg?: number; fromX?: number; fromZ?: number }
+  | { kind: "hit"; x: number; y: number; z: number; player: number; by: number; hp: number; dmg?: number; fromX?: number; fromZ?: number; veiled?: true }
   | { kind: "ko"; x: number; y: number; z: number; player: number; by: number }
   | { kind: "assist"; x: number; y: number; z: number; player: number; victim: number }
   /** `player` knocked out `n` rivals in a row (and `multi` in quick succession), worth `bonus` extra points. */
@@ -1683,6 +1708,27 @@ export type SimEvent =
   /** `player` comes onto ice: their own team's (off they go), or a rival's (their ride steps out). */
   | { kind: "iceRush"; x: number; y: number; z: number; player: number }
   | { kind: "iceSlip"; x: number; y: number; z: number; player: number }
+  // The Patrol Python (see patrol.ts): it changes over to pursuit or back; a round out of its side guns (`side` 1 its
+  // left); its grapple's arms start to come down; it has hold of `player`; they tug at the line, and come off it
+  // (`broke`: they broke loose themselves).
+  | { kind: "patrolMode"; x: number; y: number; z: number; player: number; pursuit: boolean }
+  | { kind: "copShot"; x: number; y: number; z: number; player: number; side: number }
+  | { kind: "grabReady"; x: number; y: number; z: number; player: number }
+  | { kind: "grapple"; x: number; y: number; z: number; player: number; by: number }
+  | { kind: "tug"; x: number; y: number; z: number; player: number }
+  | { kind: "grappleEnd"; x: number; y: number; z: number; player: number; by: number; broke: boolean }
+  /** It starts cruising, or stops; and `player` drives into `by`'s slipstream. */
+  | { kind: "cruise"; x: number; y: number; z: number; player: number; on: boolean }
+  | { kind: "draft"; x: number; y: number; z: number; player: number; by: number }
+  /** It hides where it sits, or shows itself; and a hit on it while it's hidden. (Rivals hear of that one only: see room.ts.) */
+  | { kind: "camo"; x: number; y: number; z: number; player: number; on: boolean }
+  | { kind: "ripple"; x: number; y: number; z: number; player: number }
+  /** `by`'s scanner has marked `player`. Only `by`'s team is told. */
+  | { kind: "mark"; x: number; y: number; z: number; player: number; by: number }
+  /** A strip of spikes goes down (or there's no ground for one), and `player` spins out on one of `by`'s. */
+  | { kind: "spikes"; x: number; y: number; z: number; player: number }
+  | { kind: "spikesNo"; player: number }
+  | { kind: "spun"; x: number; y: number; z: number; player: number; by: number }
   /** `player` took one of `by`'s snowflakes: it healed them, or frosted them. */
   | { kind: "flake"; x: number; y: number; z: number; player: number; by: number; heals: boolean }
   /** A Tank Turtle laid a smoke screen. */
@@ -1887,6 +1933,8 @@ export interface Match {
   /** The Sled Penguins' patches of ice, and the healing snowflakes lying about (see sled.ts). */
   ices: IcePatch[];
   flakes: Flake[];
+  /** The Patrol Pythons' spike strips (see patrol.ts). They're numbered along with the snow. */
+  spikes: SpikeStrip[];
   nextSnowId: number;
   nextCraterId: number;
   /** Carry a flag within this of your base center to bank it. */
@@ -1949,9 +1997,9 @@ export interface Match {
   smokes: number[];
   /** World-space angle toward the closest locked missile chasing player 0. */
   missileLockAngle: number;
-  /** A sticky bomb and the local player: 0 none, 1 a rival's motorcycle is getting one onto them, 2 it's on. */
-  bombLock: 0 | 1 | 2;
-  /** Which way (radians in world space) that motorcycle is. */
+  /** A sticky bomb and the local player: 0 none, 1 a rival's motorcycle is getting one onto them, 2 it's on. Or 3: a Patrol Python's grapple is coming for them. */
+  bombLock: 0 | 1 | 2 | 3;
+  /** Which way (radians in world space) that motorcycle, or that python, is. */
   bombLockAngle: number;
   /** Players in this step's order, and the reversed list it alternates with. */
   turn: Player[];
@@ -2315,6 +2363,7 @@ export function createMatch(opts: MatchOptions): Match {
     burns: [],
     ices: [],
     flakes: [],
+    spikes: [],
     nextSnowId: 0,
     nextCraterId: 0,
     baseRadius: map.baseRadius,
@@ -2602,6 +2651,19 @@ function makePlayer(field: TerrainField, id: number, team: Team, def: AnimalDef,
     gunsT: 0,
     gunsTap: false,
     flakeT: 0,
+    pursuit: false,
+    cruiseOn: false,
+    stillT: 0,
+    spikeCd: 0,
+    scanCd: 0,
+    hookOn: -1,
+    beatT: 0,
+    draftT: 0,
+    hookBy: -1,
+    hookT: 0,
+    spunT: -COP.spinRest,
+    markT: 0,
+    wits: 0,
     bombCd: 0,
     streak: 0,
     bestStreak: 0,
@@ -2853,6 +2915,7 @@ export function setAnimal(p: Player, animalId: string): void {
     p.hornCd = 0;
     freshMoto(p);
     freshSnow(p);
+    freshPatrol(p);
     p.heat = 0;
     p.overheat = 0;
     p.bladeOn = p.guardOn = false;
@@ -2895,6 +2958,7 @@ export interface MatchState {
     burns?: BurnLine[];
     ices?: IcePatch[];
     flakes?: Flake[];
+    spikes?: SpikeStrip[];
     nextSnowId?: number;
     nextCraterId?: number;
     controlFlags?: ControlFlag[];
@@ -2946,6 +3010,7 @@ export function liveMatchState(m: Match): MatchState {
     burns,
     ices,
     flakes,
+    spikes,
     nextSnowId,
     nextCraterId,
     controlFlags,
@@ -2995,6 +3060,7 @@ export function liveMatchState(m: Match): MatchState {
       burns,
       ices,
       flakes,
+      spikes,
       nextSnowId,
       nextCraterId,
       controlFlags,
@@ -3056,6 +3122,7 @@ export function restoreMatch(m: Match, raw: unknown): boolean {
     burns,
     ices,
     flakes,
+    spikes,
     nextSnowId,
     nextCraterId,
     controlFlags,
@@ -3085,6 +3152,7 @@ export function restoreMatch(m: Match, raw: unknown): boolean {
   if (Array.isArray(burns)) m.burns = burns;
   m.ices = Array.isArray(ices) ? ices : [];
   m.flakes = Array.isArray(flakes) ? flakes : [];
+  m.spikes = Array.isArray(spikes) ? spikes : [];
   if (typeof nextSnowId === "number") m.nextSnowId = nextSnowId;
   if (typeof nextCraterId === "number") m.nextCraterId = nextCraterId;
   if (Array.isArray(controlFlags) && controlFlags.length === m.controlFlags.length) m.controlFlags = controlFlags;
@@ -3156,6 +3224,7 @@ export function step(m: Match, human: Input, others?: (p: Player) => Input): voi
   m.smokes.length = 0;
   for (const p of m.players) if (p.smokeT > 0) m.smokes.push(p.smokeX, p.smokeZ);
   walls = m.players.filter((p) => p.bladeOn);
+  trucks = m.players.filter(streaming);
   gatherLasers(m);
   muster(m);
 
@@ -3181,6 +3250,7 @@ export function step(m: Match, human: Input, others?: (p: Player) => Input): voi
   stepBurns(m);
   stepIces(m);
   stepFlakes(m);
+  stepSpikes(m);
   stepMiniFish(m);
   stepHealFlags(m);
   stepHealPickups(m);
@@ -3265,6 +3335,14 @@ export function updateMissileLock(m: Match): void {
       if (o.lockTarget !== lid || o.lockT <= 0 || o.team === me.team || o.out > 0) continue;
       const dx = o.x - me.x;
       const dz = o.z - me.z;
+      // (Nobody's told that a hidden Patrol Python is scanning them; its grapple coming for them they can see.)
+      if (isPatrol(o)) {
+        if (m.bombLock === 0 && o.pursuit) {
+          m.bombLock = 3;
+          m.bombLockAngle = Math.atan2(dx, dz);
+        }
+        continue;
+      }
       // (A motorcycle alongside with a sticky bomb has a warning of its own.)
       if (isMoto(o)) {
         if (m.bombLock === 0) {
@@ -3314,7 +3392,7 @@ function speedFor(m: Match, p: Player): number {
   const revenge = p.revengeBuffT > 0 ? REVENGE_BURST_MULT : 1;
   const carrierSprint = p.carrierSprintT > 0 ? 1.42 : 1;
   const horde = m.mode === "horde" && p.team === 1 ? tune.hordeEnemySpeed : 1;
-  const quiet = (cloaked(p) ? STEALTH.cloakPace : 1) * (lifting(m, p) ? LIFT.pace : 1) * snowPace(p);
+  const quiet = (cloaked(p) && !isPatrol(p) ? STEALTH.cloakPace : 1) * (lifting(m, p) ? LIFT.pace : 1) * snowPace(p) * patrolPace(p);
   const boost = (p.turboT > 0 ? tune.turboBoost : 1) * (p.starT > 0 ? tune.starBoost : 1) * hop * glideDive * crown * revenge * carrierSprint * horde * quiet;
   if (p.leaping && p.medium !== "water") return tune.leapSpeed * boost;
   if (p.medium === "air" || flies(p.def)) return p.def.airSpeed * boost;
@@ -3329,6 +3407,7 @@ export function predict(m: Match, p: Player, input: Input): boolean {
   if (p.out > 0) return false;
   // A guest's own guess (step never runs there): the walls standing now, for the cover's pull.
   walls = m.players.filter((o) => o.bladeOn);
+  trucks = m.players.filter(streaming);
   muster(m);
   const kept = m.events.length;
   const fires = m.fires.length;
@@ -3336,7 +3415,8 @@ export function predict(m: Match, p: Player, input: Input): boolean {
   // Sled Penguin's: held, it sits up from its tuck and slows.) So does a
   // flyer's: held on a rival flyer, it stays on them. And a ship's: held, it coasts to a stop while its gun aims.
   const fire = p.def.weapon === "sniper" || p.def.ship || isSled(p) || flies(p.def) ? input.fire : false;
-  movePlayer(m, p, { ...input, throwPressed: false, useItem: false, plant: false, fire, special: false, tower: false, bomb: false }, false);
+  // (A Patrol Python's FIRE in cruiser mode turns its cruise on and off, so that one stays in as well.)
+  movePlayer(m, p, { ...input, throwPressed: isPatrol(p) && !p.pursuit && input.throwPressed, useItem: false, plant: false, fire, special: false, tower: false, bomb: false }, false);
   let jumped = false;
   for (let i = kept; i < m.events.length; i++) if (m.events[i].kind === "jump") jumped = true;
   m.events.length = kept;
@@ -3377,6 +3457,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   p.specialCd = Math.max(0, p.specialCd - STEP);
   p.buffT = Math.max(0, p.buffT - STEP);
   stepSnowClocks(p);
+  stepPatrolClocks(p);
   p.bashT = Math.max(0, p.bashT - STEP);
   p.morphT = Math.max(0, p.morphT - STEP);
   p.swingT = Math.max(0, p.swingT - STEP);
@@ -3415,8 +3496,9 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     stepStuck(m, p);
     if (p.out > 0) return;
   }
-  const stunned = p.stun > 0;
-  if (stunned) p.stun = Math.max(0, p.stun - STEP);
+  // Spun out on a strip of spikes it has no more say than stunned, but it's there to be hit all the while.
+  const stunned = p.stun > 0 || p.spunT > 0;
+  if (p.stun > 0) p.stun = Math.max(0, p.stun - STEP);
   p.netT = p.stun > 0 ? Math.max(0, Math.min(p.stun, p.netT - STEP)) : 0;
   p.tipT = p.stun > 0 ? Math.max(0, Math.min(p.stun, p.tipT - STEP)) : 0;
   p.aimAssist = !!input.aim;
@@ -3459,6 +3541,9 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
     if (p.guardOn) input = guardWalk(m, p, input);
   }
   if (isSled(p)) stepCruise(m, p, input, stunned);
+  if (isPatrol(p)) stepBeat(m, p, input, stunned);
+  stepDraft(m, p, trucks);
+  stepHeld(m, p, input, stunned, act);
   stepOnIce(m, p);
 
   // Steering: turn toward the pointed direction, throttle by how far you point. Backing up, the animal turns to face
@@ -3555,7 +3640,8 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
 
   const wantX = slide > 0 && mag > 0.05 ? (input.dirX / mag) * p.speed : Math.sin(p.heading) * p.speed;
   const wantZ = slide > 0 && mag > 0.05 ? (input.dirZ / mag) * p.speed : Math.cos(p.heading) * p.speed;
-  const slips = slipGrip(p);
+  // (Spun out, it slides on the way it was going.)
+  const slips = p.spunT > 0 && p.onSurface ? COP.spinGrip : slipGrip(p);
   if (heli) {
     // A helicopter's path swings round after its nose: attack helicopters grip noticeably tighter.
     const agile = p.def.weapon === "dualmg" ? tune.apacheAgile : 1;
@@ -3645,6 +3731,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   if (!flies(p.def)) [nx, nz] = clearHulls(p, nx, nz);
   p.x = nx;
   p.z = nz;
+  if (p.hookBy >= 0) tether(m, p);
 
   const jumpDown = !stunned && input.jump;
   const jumpEdge = jumpDown && !p.jumpWasHeld;
@@ -3717,6 +3804,7 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   } else {
     // The Mech Frog's Dive button dives in the water and changes its form on land.
     if (p.def.leapForm && diveDown && !p.diveWasHeld && !p.diving && !input.guard && p.morphT <= 0 && (m.field.lava || !m.field.isWater(p.x, p.z))) morph(m, p, !p.leaping);
+    if (p.def.beat && diveDown && !p.diveWasHeld && p.morphT <= 0) shiftMode(m, p);
     if (p.leaping && !stunned && !jumpEdge) bound(m, p);
     landJump(m, p, jumpDown, input.coyoteTime ?? 0, stunned ? false : input.jumpHeld);
     p.diveWasHeld = diveDown;
@@ -3745,8 +3833,9 @@ function movePlayer(m: Match, p: Player, input: Input, act = true): void {
   if (p.def.closeGun) stepCloseGun(m, p, stunned);
   if (p.def.bigRig) stepRig(m, p, input, stunned);
   if (isSled(p)) stepSled(m, p, input, stunned);
+  if (isPatrol(p)) stepPatrol(m, p, input, stunned, p.cpu ? (p.skill ?? m.tierSkills[p.team][p.mind.tier]) : undefined);
   // Primary weapon routing
-  if (!flyer && !stunned && !p.diving && p.def.weapon !== "sniper" && p.def.weapon !== "rigguns" && !isMoto(p) && !isSled(p) && (input.throwPressed || (p.def.weapon === "smg" && input.fire)) && p.throwCd <= 0) {
+  if (!flyer && !stunned && !p.diving && p.def.weapon !== "sniper" && p.def.weapon !== "rigguns" && !isMoto(p) && !isSled(p) && !isPatrol(p) && (input.throwPressed || (p.def.weapon === "smg" && input.fire)) && p.throwCd <= 0) {
     if (p.def.weapon === "bash") doMammothBash(m, p);
     else if (p.def.weapon === "sword") swingSword(m, p);
     else if (p.def.weapon === "shotgun") doLionShotgun(m, p);
@@ -6478,6 +6567,7 @@ export function grenadesLeft(p: Player): number {
 
 /** Whether a player's special can go now: a Mammoth with a grenade loaded, anyone else with no cooldown left. */
 export function specialReady(p: Player): boolean {
+  if (isPatrol(p)) return patrolReady(p);
   return p.def.ability === "grenade" ? grenadesLeft(p) > 0 : p.specialCd <= 0;
 }
 
@@ -7219,6 +7309,7 @@ function stingAny(m: Match, f: Firecracker): boolean {
     p.stings++;
     p.stingT = 2;
     rouse(p);
+    if (camouflaged(p)) ripple(m, p);
     m.events.push({ kind: "sting", x: f.x, y: f.y, z: f.z, player: p.id, by: f.owner });
     const bomber = gatlingOnBomber(m, f.owner, p);
     if (p.stings >= (bomber ? STEALTH.gunBomberRounds : tune.confettiStings)) {
@@ -7273,6 +7364,16 @@ export function wallHp(def: AnimalDef): number {
   return def.leapForm ? tune.guardHits : tune.bladeHp;
 }
 
+/** Whether a teammate's raised blade, or `o`'s own raised blade or shield, stops what `by` throws out to grab `o` with. */
+export function grabBlocked(m: Match, o: Player, by: Player): boolean {
+  return walledOff(m, o, by.x, by.y, by.z, tune.bladeStunCost, by.id) || guardTakes(m, o);
+}
+
+/** Whether nothing stands between `p` and `o`: no building, and no rise of ground. */
+export function canSee(m: Match, p: Player, o: Player): boolean {
+  return !wallBetween(m, p.x, p.z, o.x, o.z) && !hillBetween(p, o);
+}
+
 /** A blade or shield that's been hit counts down to being whole again. */
 function mendWall(p: Player): void {
   if (p.bladeMendT <= 0) return;
@@ -7284,6 +7385,8 @@ function mendWall(p: Player): void {
 
 /** Raised blades this step, read once at its start (see step). */
 let walls: Player[] = [];
+/** And the Patrol Pythons out cruising, with a slipstream behind them. */
+let trucks: Player[] = [];
 
 /** Whether `w`'s wall is standing. The hit that breaks it goes no further: it still stands for the rest of that step. */
 function wallUp(w: Player): boolean {
@@ -7704,6 +7807,9 @@ export function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number,
   p.hp = Math.max(0, Math.round((p.hp - dmg) * 2) / 2);
   if (p.def.weapon === "gatling") breakCloak(m, p);
   rouse(p);
+  // A hidden Patrol Python stays hidden, but whoever's watching sees the hit; one holding somebody loses some of its hold.
+  if (camouflaged(p)) ripple(m, p);
+  if (p.hookOn >= 0) jolted(m, p, dmg);
   if (p.craft <= 0) p.healCd = m.mode === "horde" && p.team === 0 ? tune.healTime * tune.hordeHealSlow : tune.healTime;
   const len = Math.hypot(dirX, dirZ) || 1;
   const t = p.def.toughness;
@@ -7744,6 +7850,7 @@ export function pop(m: Match, p: Player, by: number, dirX: number, dirZ: number,
       hp: p.hp,
       dmg,
       ...(owner ? { fromX: owner.x, fromZ: owner.z } : {}),
+      ...(camouflaged(p) ? { veiled: true as const } : {}),
     });
     return true;
   }
@@ -7990,6 +8097,7 @@ function respawn(m: Match, p: Player): void {
   p.swings = p.swingT = p.smashT = 0;
   freshMoto(p);
   freshSnow(p);
+  freshPatrol(p);
   p.smokeT = 0;
   p.healTarget = -1;
   p.healTick = 0;
@@ -9768,6 +9876,7 @@ export function nearestBase(m: Match, team: Team, x: number, z: number): Base {
  */
 function cpuInput(m: Match, p: Player): Input {
   const sk = p.skill ?? m.tierSkills[p.team][p.mind.tier];
+  p.wits = sk.tactics;
   if (p.def.ship) return cpuShip(m, p, sk);
   p.thinkCd -= STEP;
   let thought = false;
@@ -9811,6 +9920,9 @@ function cpuInput(m: Match, p: Player): Input {
       [gx, gz] = snow;
       if (p.hp < p.maxHp) p.foe = -1;
     }
+    // A teammate's Patrol Python cruising their way: along behind it.
+    const slip = snow ? null : cpuSlipStop(m, p, sk, gx, gz);
+    if (slip) [gx, gz] = slip;
     const bridges = shunsWater(p.def) || (m.world.liquid === "lava" && p.def.cls !== "air");
     // Never aim past the edge of the world.
     const [cx, cz] = [clamp(gx, 3 - WORLD_HALF_X, WORLD_HALF_X - 3), clamp(gz, 3 - WORLD_HALF_Z, WORLD_HALF_Z - 3)];
@@ -9835,6 +9947,8 @@ function cpuInput(m: Match, p: Player): Input {
   // Taking cover behind a teammate's blade, and in behind it now.
   const coverW = p.coverBy >= 0 ? m.players[p.coverBy] : undefined;
   const covered = !!coverW && coverIn(walls, p) === coverW;
+  // A Patrol Python sitting tight where it's keeping watch, hidden or about to be.
+  const lies = isPatrol(p) && cpuLies(m, p, d);
   p.coverStay = covered ? p.coverStay + STEP : Math.max(0, p.coverStay - STEP * 0.5);
   p.coverRest = Math.max(0, p.coverRest - STEP);
   // A Mammoth holding its blade up for a teammate, and which way the trouble is.
@@ -9991,6 +10105,7 @@ function cpuInput(m: Match, p: Player): Input {
     throttle *= 0.55;
   }
   if (isMoto(p)) throttle *= cpuConvoy(m, p);
+  if (isPatrol(p)) throttle *= cpuLeads(m, p);
   const fwdX = Math.sin(p.heading);
   const fwdZ = Math.cos(p.heading);
   // Sea-creature shore-exit awareness: swimmers leave water cleanly whenever their objective is on dry land,
@@ -10069,6 +10184,23 @@ function cpuInput(m: Match, p: Player): Input {
     ({ dx, dz, throttle } = cpuRide(m, p, foe, sk));
   } else if (foe && isSled(p) && foe.team !== p.team && foe.out <= 0 && !covered) {
     ({ dx, dz, throttle } = cpuSledRun(p, foe, sk));
+  } else if (isPatrol(p) && p.hookOn >= 0) {
+    // Somebody on its line: it stays put, nose on to them.
+    const o = m.players[p.hookOn];
+    const od = Math.hypot(o.x - p.x, o.z - p.z) || 1;
+    [dx, dz] = [(o.x - p.x) / od, (o.z - p.z) / od];
+    throttle = 0.08;
+  } else if (foe && isPatrol(p) && foe.team !== p.team && foe.out <= 0 && !covered && !holdWaterEdge && copCharges(p, foe)) {
+    // The grapple loaded: in close, and there it stays with them till it's on.
+    const fd = Math.hypot(foe.x - p.x, foe.z - p.z) || 1;
+    [dx, dz] = [(foe.x + foe.sx * 0.25 - p.x) / fd, (foe.z + foe.sz * 0.25 - p.z) / fd];
+    throttle = fd > 5.5 ? sk.pace : Math.min(sk.pace, Math.max(0.25, Math.abs(foe.speed) / p.def.landSpeed));
+  } else if (foe && isPatrol(p) && foe.team !== p.team && foe.out <= 0 && !covered && !holdWaterEdge && copSquares(m, p, foe)) {
+    // Its guns only point ahead: it turns its nose on them to shoot, and rolls in closer as it does.
+    const [aim] = botAim(p, foe, sk);
+    [dx, dz] = [Math.sin(aim), Math.cos(aim)];
+    const fd = Math.hypot(foe.x - p.x, foe.z - p.z);
+    throttle = fd > 11 ? sk.pace : fd > 6 ? sk.pace * 0.55 : 0.12;
   } else if (foe && foe.team !== p.team && foe.out <= 0 && p.def.bigRig && !holdWaterEdge && rigCharges(p, foe)) {
     // The truck with its bash loaded goes straight at them.
     const fd = Math.hypot(foe.x - p.x, foe.z - p.z) || 1;
@@ -10350,7 +10482,7 @@ function cpuInput(m: Match, p: Player): Input {
     dz = p.unstickZ;
     throttle = sk.pace;
     jump = jump || (p.onSurface && p.unstickT > 0.6);
-  } else if (!holdingGround && !covered && !tank && p.stun <= 0 && p.out <= 0 && Math.hypot(p.x - p.lastX, p.z - p.lastZ) < STEP) {
+  } else if (!holdingGround && !covered && !tank && !lies && p.hookBy < 0 && p.spunT <= 0 && p.stun <= 0 && p.out <= 0 && Math.hypot(p.x - p.lastX, p.z - p.lastZ) < STEP) {
     // Pushing and getting nowhere, or standing still too long: reposition cleanly along valid ground.
     p.stuckT += STEP;
     if (p.stuckT > (throttle > 0.4 ? 1.1 : 1.8)) {
@@ -10424,7 +10556,9 @@ function cpuInput(m: Match, p: Player): Input {
   let horn = false;
   /** Its snowball is for its own team to ride over, whoever's ahead. */
   let own: boolean | undefined;
-  if (isSled(p)) ({ fire, special, own } = cpuSled(m, p, sk));
+  const cop: CpuCop | undefined = isPatrol(p) ? cpuPatrol(m, p, sk, d) : undefined;
+  if (cop) ({ throwPressed, special } = cop);
+  else if (isSled(p)) ({ fire, special, own } = cpuSled(m, p, sk));
   else if (p.def.bigRig) {
     if (!p.diving) ({ fire, special, bomb, horn } = cpuRig(m, p, sk));
   } else if (isMoto(p)) fire = !p.diving && cpuPistols(m, p);
@@ -10545,8 +10679,8 @@ function cpuInput(m: Match, p: Player): Input {
   }
   // Only divers duck, and never stay underwater while actively exiting water onto dry land.
   // The Mammoth's BLADE shares the Dive slot.
-  const dive = !flyer && (p.def.leapForm && !m.field.isWater(p.x, p.z) ? cpuMorph(m, p, d, thought) : p.def.dive ? cpuDive(m, p, sk, shot, thought, !wantsLand || wet(m, p.x + dx * 3, p.z + dz * 3)) : !!p.def.blade && cpuBlade(m, p, sk));
-  const guard = p.def.ability === "laser" ? cpuLaser(m, p, sk) : !flyer && (isMoto(p) ? cpuSticks(m, p, sk) : cpuGuard(m, p, sk));
+  const dive = cop ? cop.dive : !flyer && (p.def.leapForm && !m.field.isWater(p.x, p.z) ? cpuMorph(m, p, d, thought) : p.def.dive ? cpuDive(m, p, sk, shot, thought, !wantsLand || wet(m, p.x + dx * 3, p.z + dz * 3)) : !!p.def.blade && cpuBlade(m, p, sk));
+  const guard = cop ? cop.guard : p.def.ability === "laser" ? cpuLaser(m, p, sk) : !flyer && (isMoto(p) ? cpuSticks(m, p, sk) : cpuGuard(m, p, sk));
   // After two or three throws from the water, or a few seconds on one spot, a swimmer in a fight moves to a new spot.
   if (holdWaterEdge && p.foe >= 0 && wet(m, p.x, p.z) && p.mind.shiftT <= 0) {
     if (throwPressed) p.mind.volley++;
@@ -10666,6 +10800,15 @@ function cpuInput(m: Match, p: Player): Input {
         Math.hypot(o.x - p.x, o.z - p.z) < 28 &&
         Math.hypot(o.x - home.x, o.z - home.z) < homeDist - 8,
     );
+  // On the end of a grapple: mash the button, the sharper the quicker. A rival's spikes ahead: round them, or over them.
+  if (held(p)) jump = Math.sin(m.time * (9 + sk.tactics * 15) + p.id) > 0;
+  else if (m.spikes.length && !back) {
+    const way = cpuMindsStrip(m, p, sk, dx, dz);
+    if (way?.hop) jump = true;
+    else if (way) [dx, dz] = [way.dx, way.dz];
+  }
+  // (Changing over or hidden, the Patrol Python keeps its wheels still.)
+  if (lies && !dive) return { ...NO_INPUT, throwPressed: false, special, guard };
   if (back) {
     // Backing up: point where to go tail first; the animal turns to face the other way, toward the rival.
     return { dirX: dx * throttle, dirZ: dz * throttle, jump: jump && !dive, throwPressed, dive, guard, bomb, useItem, plant, fire, special, specialOne: own, tower, back, loop, aimPitch, carrierSprint, flagToss };
@@ -12887,6 +13030,16 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
     }
   }
 
+  // A Patrol Python on its team cruising along: in behind it, where it's quicker. More of them for a person's.
+  if (!p.medic && !flies(p.def) && !p.def.ship && !isPatrol(p) && job !== "hunt" && job !== "save" && job !== "escort" && !(m.mode === "horde" && p.team === 1)) {
+    for (const h of queryPlayers(m, p.x, p.z, 32 * s)) {
+      if (h.team !== p.team || !isPatrol(h) || !streaming(h) || h.carrying >= 0 || h.medium === "water") continue;
+      if (p.goalTag !== "wingman" && wingmen(m, h) >= (h.cpu ? 1 : 3)) continue;
+      const ahead = h.speed * 0.45 - 6;
+      add("wingman", (h.cpu ? 68 : 82) - far(h), h.x + Math.sin(h.heading) * ahead, h.z + Math.cos(h.heading) * ahead);
+    }
+  }
+
   // A rival on its last hit, turned to run: go after them before they heal up, unless they're running into their friends.
   if (!p.medic && p.hp >= 2 && !(m.mode === "horde" && p.team === 1)) {
     let runner: Player | undefined;
@@ -12901,6 +13054,19 @@ function cpuGoal(m: Match, p: Player, sk: Skill): [number, number] {
     }
     if (runner && shared(runner, 2) && countNear(m, runner.team, runner.x, runner.z, 12 * s) <= countNear(m, p.team, p.x, p.z, 12 * s)) {
       add("finish", 84 + p.mind.aggression * 6 - far(runner) * 1.2, ...fightAt(runner), runner.id);
+    }
+  }
+
+  // Patrol Pythons: whoever one on its team has on its line, or has spun out on its spikes, is there for the taking; and
+  // a teammate on a rival one's line wants help.
+  if (!p.medic) {
+    for (const o of queryPlayers(m, p.x, p.z, 28 * s)) {
+      if (o.out > 0 || o === p) continue;
+      if (o.team !== p.team && (held(o) || o.spunT > 0.4) && !unseen(p, o) && shared(o, 3)) add("finish", 90 - far(o) * 1.3, ...fightAt(o), o.id);
+      else if (o.team === p.team && held(o)) {
+        const c = m.players[o.hookBy];
+        if (c && !unseen(p, c) && shared(c, 2)) add("help", 82 - far(c) * 1.3, ...fightAt(c), c.id);
+      }
     }
   }
 
@@ -13156,7 +13322,8 @@ function holdPost(m: Match, p: Player, spec: PostSpec, sk: Skill): [number, numb
  * The rivals a bot knows are about, out of those near it, the way a person playing would: the ones in front of it it
  * can see (a flyer, up high, sees all round), any close enough to hear, a diver only when right by it, and the few
  * nearest it has noticed in the last few seconds and is keeping track of. It also knows of any a teammate within
- * earshot has just called out. Flag carriers everyone knows about.
+ * earshot has just called out. Flag carriers everyone knows about, and so do a Patrol Python's team about whoever it
+ * has marked.
  */
 function noticeRivals(m: Match, p: Player, sk: Skill, rivals: Player[]): Player[] {
   const s = mapScale();
@@ -13191,7 +13358,7 @@ function noticeRivals(m: Match, p: Player, sk: Skill, rivals: Player[]): Player[
         o.spotZ = p.z;
       }
       known.push(o);
-    } else if (o.carrying >= 0 || knowsRival(mind, o.id, m.time, memory) || (heard <= memory && Math.hypot((o.spotX ?? 0) - p.x, (o.spotZ ?? 0) - p.z) < earshot)) {
+    } else if (o.carrying >= 0 || o.markT > 0 || knowsRival(mind, o.id, m.time, memory) || (heard <= memory && Math.hypot((o.spotX ?? 0) - p.x, (o.spotZ ?? 0) - p.z) < earshot)) {
       known.push(o);
     }
   }
@@ -13339,7 +13506,7 @@ function backOff(m: Match, p: Player, sk: Skill, enemies: Player[], job: string,
 }
 
 /** Whether a standing building blocks the view from (ax, az) to (bx, bz). */
-function wallBetween(m: Match, ax: number, az: number, bx: number, bz: number): boolean {
+export function wallBetween(m: Match, ax: number, az: number, bx: number, bz: number): boolean {
   if (!m.buildings.length) return false;
   const vx = bx - ax;
   const vz = bz - az;

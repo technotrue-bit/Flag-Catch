@@ -41,19 +41,25 @@ vec3 rideSky( const in vec3 seen, const in float soft ) {
 	float hills = 0.06 + 0.08 * round.x * round.y + 0.03 * round.x * ( 4.0 * round.x * round.x - 3.0 );
 	float turns = 1.4 * round.x * round.y + 0.45 * round.y * ( 4.0 * round.y * round.y - 3.0 );
 	vec3 sky = hemisphereLights[ 0 ].skyColor * mix( vec3( 3.4, 3.0, 2.7 ), vec3( 0.4, 0.55, 0.85 ), smoothstep( 0.0, 0.5, way.y ) );
-	float cloud = smoothstep( 0.8, 0.98, way.y + 0.04 * turns );
+	float cloud = smoothstep( 0.84, 0.95, way.y + 0.04 * turns );
 	sky += cloud * ( 1.0 - 2.0 * soft ) * ( 2.0 + 1.5 * hemisphereLights[ 0 ].skyColor );
 	#if NUM_DIR_LIGHTS > 0
 	sky += directionalLights[ 0 ].color * pow( max( dot( way, inverseTransformDirection( directionalLights[ 0 ].direction, viewMatrix ) ), 0.0 ), 5.0 ) * 0.8;
 	#endif
 	vec3 land = hemisphereLights[ 0 ].groundColor * mix( 0.9, 0.12, smoothstep( -0.8, 0.0, way.y ) );
-	return mix( land, sky, smoothstep( hills - 0.05 - soft, hills + 0.05 + soft, way.y ) ) * RECIPROCAL_PI;
+	return mix( land, sky, smoothstep( hills - 0.03 - soft, hills + 0.03 + soft, way.y ) ) * RECIPROCAL_PI;
 }
 #endif
 `;
 
 /** Goes after the plush light's own functions, which it calls. */
 export const RIDE_LIGHTS = /* glsl */ `${RIDE_SKY}
+/** How bright and pure a color is: 1 for yellow or a team's blue, 0 for white, gray or a deep green. In the shade those keep a glow, as enamel does, where plain dimming turns yellow to brown. */
+float vivid( const in vec3 c ) {
+	float most = max( c.r, max( c.g, c.b ) );
+	return ( 1.0 - min( c.r, min( c.g, c.b ) ) / max( most, 0.001 ) ) * smoothstep( 0.4, 0.95, most );
+}
+
 void RE_Direct_Ride( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in ToonMaterial material, inout ReflectedLight reflectedLight ) {
 	if ( ${near(RUBBER)} > 0.5 ) {
 		float w = smoothstep( -0.2, 1.0, dot( geometryNormal, directLight.direction ) );
@@ -76,7 +82,7 @@ void RE_Direct_Ride( const in IncidentLight directLight, const in vec3 geometryP
 	if ( paint > 0.5 ) {
 		// Deep in the shade, and brightest where the flakes under the lacquer throw the sun back at you.
 		float w = smoothstep( -0.25, 1.0, nl );
-		vec3 level = mix( vec3( 0.2, 0.21, 0.3 ), vec3( 0.68 + 0.5 * pow( nh, 5.0 ) ), w ) * pow( vOcc, 1.3 );
+		vec3 level = mix( vec3( 0.2, 0.21, 0.3 ) * ( 1.0 + 1.1 * vivid( material.diffuseColor ) ), vec3( 0.68 + 0.5 * pow( nh, 5.0 ) ), w ) * pow( vOcc, 1.3 );
 		own.directDiffuse = level * sun.color * BRDF_Lambert( material.diffuseColor );
 	} else RE_Direct_Toon( sun, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, own );
 	vec3 lit = own.directDiffuse;
@@ -87,7 +93,7 @@ void RE_Direct_Ride( const in IncidentLight directLight, const in vec3 geometryP
 		float shows = ( 1.0 - vInk ) * smoothstep( 0.0, 0.15, nl );
 		// A hot core that rolls off over a hand's breadth of a curved panel; less on pale paint, which is near white already.
 		float soft = pow( nh, 90.0 ) * 0.25 * ( 1.0 - 0.85 * smoothstep( 0.25, 0.6, dot( material.diffuseColor, weigh ) ) );
-		vec3 glint = paint * ( pow( nh, 700.0 ) * 0.9 + soft * ${FLAKES} ) + steel * mix( material.diffuseColor, vec3( 1.0 ), 0.3 ) * ( pow( nh, 90.0 ) * 0.4 + pow( nh, 10.0 ) * 0.09 );
+		vec3 glint = paint * ( pow( nh, 700.0 ) * 0.9 + soft * ${FLAKES} ) + steel * mix( material.diffuseColor, vec3( 1.0 ), 0.3 ) * ( pow( nh, 45.0 ) * 0.2 + pow( nh, 10.0 ) * 0.09 );
 		// (None down in a seam or an intake.)
 		reflectedLight.directDiffuse += glint * shows * vOcc * sun.color;
 	}
@@ -100,7 +106,7 @@ void RE_IndirectDiffuse_Ride( const in vec3 irradiance, const in vec3 geometryPo
 	RE_IndirectDiffuse_Toon( irradiance, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, own );
 	#if NUM_HEMI_LIGHTS > 0
 	// Paint falls off toward its undersides, which see only the ground.
-	own.indirectDiffuse *= mix( 1.0, smoothstep( -1.1, 0.7, dot( geometryNormal, hemisphereLights[ 0 ].direction ) ), paint );
+	own.indirectDiffuse *= mix( 1.0, smoothstep( -1.1, 0.7, dot( geometryNormal, hemisphereLights[ 0 ].direction ) ) * ( 1.0 + 0.5 * vivid( material.diffuseColor ) ), paint );
 	reflectedLight.indirectDiffuse += own.indirectDiffuse;
 	if ( paint + steel > 0.5 ) {
 		vec3 mirror = rideSky( reflect( - geometryViewDir, geometryNormal ), 0.28 * steel );
