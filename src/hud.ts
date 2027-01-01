@@ -1270,6 +1270,7 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 /* How to work one is there at the start of a match, and while it's held. After that it's just its name. */
 .fc-hud:not(.fc-fresh) .fc-pad .fc-btn:not(.down) .how{display:none}
 .fc-pad .fc-btn.ready{animation:fcready .6s ease-out}
+.fc-still .fc-pad .fc-btn.ready{animation:none}
 @keyframes fcready{0%{box-shadow:0 0 0 0 rgba(255,255,255,.95)}100%{box-shadow:0 0 0 14px rgba(255,255,255,0)}}
 /* None of the match shows behind the title, the pick screen or the results. */
 .fc-hud.fc-menu.fc-menu :is(.fc-line,.fc-top,.fc-hearts,.fc-cflags,.fc-streak,.fc-combo,.fc-snowy,.fc-myship,.fc-map,.fc-map-mag,.fc-sb,.fc-btn,.fc-way,.fc-spawnbar,.fc-qwrap,.fc-koban,.fc-hitmark,.fc-dmglayer,.fc-hint){display:none!important}

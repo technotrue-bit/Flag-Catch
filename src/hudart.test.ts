@@ -68,6 +68,12 @@ describe("thumb button pictures", () => {
     expect(sizes.sort((a, b) => b.rank - a.rank)[0].size).toBe(24);
   });
 
+  it("with Reduce motion on, no button pulses, shakes or flashes", () => {
+    const moving = [...new Set([...hud.matchAll(/^(?:\.fc-pad )?\.fc-btn\.(\w+)\{[^}\n]*animation:fc/gm)].map((m) => m[1]))];
+    expect(moving).toEqual(expect.arrayContaining(["shake", "tugs", "ready"]));
+    expect(moving.filter((state) => !new RegExp(`^\\.fc-still (?:\\.fc-pad )?\\.fc-btn\\.${state}\\{animation:none\\}`, "m").test(hud))).toEqual([]);
+  });
+
   it("white reads on a quiet button's disc over the brightest sky, and over the darkest night", () => {
     const alpha = Number(/conic-gradient\(rgba\(30,23,54,([\d.]+)\)/.exec(hud)?.[1]);
     const light = (c: number[]) => c.map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
