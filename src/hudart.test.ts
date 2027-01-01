@@ -44,7 +44,17 @@ describe("thumb button pictures", () => {
 
   it("the attack is always in color, and so is a button that wants you", () => {
     const loud = /^const LOUD = "([^"]+)"/m.exec(hud)?.[1].split(",") ?? [];
-    for (const state of [".fc-throw", ".has", ".near", ".shake", ".salvo", ".down", ".on"]) expect(loud).toContain(state);
+    for (const state of [".fc-throw", ".has", ".near", ".shake", ".salvo", ".down", ".on", ".tugs"]) expect(loud).toContain(state);
+  });
+
+  it("once the match is going, a button is its picture and its name: how to work it goes, unless you're holding it", () => {
+    expect(hud).toContain(".fc-hud:not(.fc-fresh) .fc-pad .fc-btn:not(.down) .how{display:none}");
+    const lines = [...hud.matchAll(/<small( class=how)?>((?:HOLD|TAP|SWITCH|LAUNCH|BRING|DROP|CHAFF|WATER|LET GO)[^<]*)<\/small>([A-Z]*)/g)].map(([, how, small, name]) => ({ how: !!how, says: `${small} ${name}`.trim() }));
+    expect(lines.length).toBeGreaterThan(15);
+    // These say what to do this moment, so they stay: a lock coming on, a grapple to shake off, a shot or a passenger to let go.
+    const now = ["HOLD LOCKING", "TAP: BREAK FREE", "DROP BOTH", "DROP THE NUKE", "LET GO LOCKED", "LET GO FIRE", "LET GO TO FIRE"];
+    expect(lines.filter((l) => !l.how && !now.includes(l.says)).map((l) => l.says)).toEqual([]);
+    expect(lines.filter((l) => l.how && now.includes(l.says)).map((l) => l.says)).toEqual([]);
   });
 
   it("white reads on a quiet button's disc over the brightest sky, and over the darkest night", () => {

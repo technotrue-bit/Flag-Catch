@@ -64,7 +64,7 @@ const MAP_PIC_W = typeof matchMedia === "function" && matchMedia("(min-height:56
 /** What only helps over the match sits on this: a quiet indigo that leaves color to the teams and the buttons. */
 const QUIET = "linear-gradient(180deg,#554b88,#3e3568)";
 /** The thumb buttons that are in color: the attack, and any other while it wants you (or you want it). */
-const LOUD = ".fc-throw,.has,.on,.down,.near,.salvo,.nuke,.shake,.go,.fc-coverbtn";
+const LOUD = ".fc-throw,.has,.on,.down,.near,.salvo,.nuke,.shake,.tugs,.go,.fc-coverbtn";
 /** The one on the loading screen, which fills it. */
 const LOAD_PIC_W = 1100;
 const MAP_H = Math.round((MAP_W * WORLD_HALF_X) / WORLD_HALF_Z);
@@ -1267,7 +1267,7 @@ html.fc-ds #app{border-radius:10px;overflow:hidden;box-shadow:0 0 0 5px ${PALETT
 .fc-hud .fc-pad .fc-btn.cd:not(${LOUD}){border-color:rgba(255,255,255,.38)!important}
 .fc-hud .fc-pad .fc-boost:not(${LOUD}){background:linear-gradient(to top,rgba(30,23,54,.55) var(--fill),rgba(30,23,54,.2) var(--fill))!important}
 /* How to work one is there at the start of a match, and while it's held. After that it's just its name. */
-.fc-hud:not(.fc-fresh) .fc-pad .fc-btn:not(${LOUD}) .how{display:none}
+.fc-hud:not(.fc-fresh) .fc-pad .fc-btn:not(.down) .how{display:none}
 .fc-pad .fc-btn.ready{animation:fcready .6s ease-out}
 @keyframes fcready{0%{box-shadow:0 0 0 0 rgba(255,255,255,.95)}100%{box-shadow:0 0 0 14px rgba(255,255,255,0)}}
 /* None of the match shows behind the title, the pick screen or the results. */
@@ -1816,7 +1816,12 @@ export function createHud(controls: Controls): Hud {
     if (can) lastUse.set(b, now);
     b.classList.toggle("aside", !can && !b.classList.contains("down") && now - (lastUse.get(b) ?? -1e9) > 450);
   };
+  const painted = new Map<HTMLElement, string>();
   const paintBtn = (b: HTMLElement, bg: string) => {
+    // Most frames it's as it was.
+    const look = split ? `glass ${bg}` : bg;
+    if (painted.get(b) === look) return;
+    painted.set(b, look);
     b.dataset.bg = bg;
     // How far round it has filled, for its quiet look.
     b.style.setProperty("--p", `${/ ([\d.]+)deg/.exec(bg)?.[1] ?? 360}deg`);
@@ -4070,8 +4075,8 @@ export function createHud(controls: Controls): Hud {
                 : roping
                   ? "<small>GET</small>CLOSER"
                   : me.pursuit
-                    ? "<small>HOLD</small>GRAPPLE"
-                    : "<small>DROP</small>SPIKES"
+                    ? "<small class=how>HOLD</small>GRAPPLE"
+                    : "<small class=how>DROP</small>SPIKES"
             : ability === "stickybomb"
             ? stuckOn
               ? "<small>STAY</small>CLOSE"
@@ -4095,7 +4100,7 @@ export function createHud(controls: Controls): Hud {
                       ? `<small>FLARES</small>${Math.ceil(me.flareT)}s`
                       : "<small class=how>CHAFF</small>FLARES"
                     : ability === "shieldbash"
-                      ? `<small>HOLD</small>SHIELD<small class="fc-gpips">${"●".repeat(me.bladeHp)}${"○".repeat(Math.max(0, tune.guardHits - me.bladeHp))}</small>`
+                      ? `<small class=how>HOLD</small>SHIELD<small class="fc-gpips">${"●".repeat(me.bladeHp)}${"○".repeat(Math.max(0, tune.guardHits - me.bladeHp))}</small>`
                     : ability === "ram"
                       ? "BASH"
                     : ability === "gunswap"
@@ -4306,7 +4311,7 @@ export function createHud(controls: Controls): Hud {
         const left = Math.max(0, me.throwCd);
         const loaded = Math.round((1 - Math.min(1, left / FLEET.gunReload)) * 36) * 10;
         const aiming = me.scopeT > 0;
-        thrLook = left > 0 ? `<small>RELOAD</small><b>${Math.ceil(left)}</b>` : aiming ? "<small>LET GO TO</small>FIRE" : "<small>HOLD: AIM</small>MORTAR";
+        thrLook = left > 0 ? `<small>RELOAD</small><b>${Math.ceil(left)}</b>` : aiming ? "<small>LET GO TO</small>FIRE" : "<small class=how>HOLD: AIM</small>MORTAR";
         thrBg = left > 0 ? `conic-gradient(#c2452f ${loaded}deg, #8fa3b8 ${loaded}deg)` : aiming ? "#ff4f5e" : "#c2452f";
         const wait = Math.round((1 - Math.min(1, Math.max(0, me.specialCd) / FLEET.launchGap)) * 36) * 10;
         jumpLook = "<small class=how>LAUNCH</small>JETS";
@@ -4323,7 +4328,7 @@ export function createHud(controls: Controls): Hud {
       } else if (isPatrol(me)) {
         // The patrol truck's: the guns in its sides, or the cruise, on and off.
         const gap = Math.round((1 - Math.min(1, Math.max(0, me.throwCd) / COP.gunGap)) * 12) * 30;
-        thrLook = me.pursuit ? "<small>TAP: SIDE</small>GUNS" : me.cruiseOn ? "<small>CRUISE</small>ON" : "<small>TAP TO</small>CRUISE";
+        thrLook = me.pursuit ? "<small class=how>TAP: SIDE</small>GUNS" : me.cruiseOn ? "<small>CRUISE</small>ON" : "<small class=how>TAP TO</small>CRUISE";
         thrBg = me.pursuit ? (gap < 360 ? `conic-gradient(#d83a4a ${gap}deg, #8fa3b8 ${gap}deg)` : "#d83a4a") : me.cruiseOn ? "#2fb7d6" : "#3a6fd0";
       } else if (isSled(me)) {
         // The snowmobile's guns, running hot; and with them away, how long till the penguin tucks down.
@@ -4349,7 +4354,7 @@ export function createHud(controls: Controls): Hud {
         const left = Math.max(0, me.throwCd);
         const loaded = Math.round((1 - Math.min(1, left / tune.sniperReload)) * 36) * 10;
         const aiming = me.scopeT > 0 || me.snipeQueued;
-        thrLook = left > 0 ? `<small>RELOAD</small><b>${Math.ceil(left)}</b>` : aiming ? "<small>LET GO</small>FIRE" : "<small>HOLD: AIM</small>SNIPE";
+        thrLook = left > 0 ? `<small>RELOAD</small><b>${Math.ceil(left)}</b>` : aiming ? "<small>LET GO</small>FIRE" : "<small class=how>HOLD: AIM</small>SNIPE";
         thrBg = left > 0 ? `conic-gradient(#5d7f3e ${loaded}deg, #8fa3b8 ${loaded}deg)` : aiming ? "#e8455b" : "#5d7f3e";
       } else if (me.def.id === "lion") {
         thrLook = "SHOTGUN";
