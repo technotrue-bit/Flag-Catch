@@ -56,7 +56,7 @@ import { type Action, keyLabel, padLabel } from "./binds";
 import { frameGap, ActionBuffer, SpeculativeDedup, latencyProfile } from "./latency";
 import { GrenadeTrigger, type GrenadeShot } from "./grenadetrigger";
 import { buildMedicBadge } from "./helimodel";
-import { type AnimalRig, BIKE, buildAnimal, FACE_BLINK, FACE_HAPPY, keepAnimalLook, prepareAnimal, setCoat, setInkScale, TIRE_COLOR, TREAD_GAP } from "./critters";
+import { type AnimalRig, BIKE, buildAnimal, FACE_BLINK, FACE_HAPPY, keepAnimalLook, prepareAnimal, prepareAnimalSteps, setCoat, setInkScale, TIRE_COLOR, TREAD_GAP } from "./critters";
 import { Exhaust } from "./exhaust";
 import { Crowd, TOKEN_RANGE } from "./crowd";
 import { CapsuleShadows, FLAG_DARK, SHADOW_RUN, SHADOW_X, SHADOW_Z } from "./capsule";
@@ -188,7 +188,7 @@ import {
 } from "./podium-replay";
 import { setSetting } from "./settings";
 import { WORLDS, worldById } from "./worlds";
-import { type World, buildWorld } from "./world";
+import { type World, buildWorldSteps } from "./world";
 import { sameWeather } from "./weather";
 import { VIEW_NEAR, decal, viewFar } from "./decal";
 import { camTurnRate, onSettings, settings } from "./settings";
@@ -202,7 +202,8 @@ import { IdleQueue } from "./preload";
 import { TitleCast, type TitleHost, type TitleStage, titleStage } from "./titlecast";
 import { hasPortrait, setPortrait } from "./portraits";
 import { shootPortrait } from "./portraitshot";
-import { restore as restoreWarm, warmUp } from "./warm";
+import { restore as restoreWarm, warmSlices, warmUp } from "./warm";
+import { type Steps, breathing, finish, graphicsTurn, holdKeys } from "./steps";
 import { MiniNukes, Nukes, buildNuke, nukeMats } from "./nuke";
 
 const params = new URLSearchParams(location.search);
@@ -377,16 +378,23 @@ let dailyRun: Daily | null = null;
  * swap it for the title's moments later doubled the wait to open the game.
  */
 let match: Match = bootsToTitle() ? titleDemoMatch() : firstMatch();
+/** The title's match, when the game opens on it: the title shows this one rather than rolling another with other animals to build. */
+const openingDemo = bootsToTitle() ? match : undefined;
 const myId = () => match.localPlayerId;
 const myPlayer = () => match.players[match.localPlayerId] ?? match.players[0];
 const myTeam = (): 0 | 1 => myPlayer().team;
 const visTeam = (t: 0 | 1): 0 | 1 => (t === myTeam() ? 0 : 1);
 /** Whether a match has been played on this island since it was built (see installMatch). */
 let islandPlayed = false;
-let world: World = makeWorld();
+// Opening the game is done in steps, so the page round it never freezes (see steps.ts). Nothing listens yet.
+await breathing(animalSteps());
+let world: World = await breathing(worldSteps());
 const crowd = new Crowd(scene);
 /** The island's scenery for this match, at the Graphics setting's detail and holiday theme. */
 function makeWorld(): World {
+  return finish(worldSteps());
+}
+function* worldSteps(): Steps<World> {
   islandPlayed = false;
   look.setBright(match.world.id === "frost" || match.world.id === "snowpeak");
   // The light is picked each time the island is built, so a rematch on the same island keeps it.
@@ -395,7 +403,18 @@ function makeWorld(): World {
   camera.far = viewFar(match.world.fogFar);
   camera.updateProjectionMatrix();
   setSeaLevel(match.field.level);
-  return buildWorld(scene, match, sceneryFor(settings.graphics), renderer, holiday, time);
+  return yield* buildWorldSteps(scene, match, sceneryFor(settings.graphics), renderer, holiday, time);
+}
+/** Every animal the first match and the shader warm-up need, one a step: each is kept (see prepareAnimal), so neither then builds any. */
+function* animalSteps(): Steps<void> {
+  for (const id of [...ANIMAL_IDS, "sharkship", "sharkjet", "sharkheli", "flyfish"]) {
+    yield* prepareAnimalSteps(id, TEAMS[0].color);
+    yield;
+  }
+  for (const p of match.players) {
+    yield* prepareAnimalSteps(p.def.ship ? "sharkship" : lookOf(p.def), TEAMS[visTeam(p.team)].color);
+    yield;
+  }
 }
 const fx = new Fx(scene);
 /** The Night Bat's nukes going off, and the warning of where one will land (see nuke.ts). */
@@ -1483,52 +1502,69 @@ let warmers: THREE.Group | undefined;
 let impactTex: THREE.CanvasTexture | null = null;
 /** A see-through 1x1 picture: a sprite's stand-in before it has its own. */
 let blankTex: THREE.DataTexture | null = null;
-function warmShaders(): void {
-  if (!warmers) {
-    warmers = new THREE.Group();
-    const mats = [fireMat, bombMat, grenadeMat, ...tracerMats, ...bellyMats, ...gatlingMats, ...pistolMats, sniperMat, heavyMat, bigShotMat, ...Object.values(nukeMats), ...Object.values(rigMats), netRopeMat, netRimMat, netWeightMat, smokeScreens.material, ...coverPads.materials, ...snowFx.materials, snowballMat, ...sledMats, ...confettiMats, shieldMat, starMat, boltMat, warnMat, dizzyMat, haloMat, arrowMat];
-    for (const m of mats) warmers.add(new THREE.Mesh(starGeo, m));
-    // Missiles: each side's paint, glow and streak.
-    for (const o of missileWarmers(missileGeo, MISSILE_LEN)) warmers.add(o);
-    warmers.add(buildShell(true));
-    // The Stealth Eagle's laser, its flames and its streak.
-    for (const o of lasers.warmers()) warmers.add(o);
-    warmers.add(buildRespawnFlag(TEAMS[0].color));
-    // A plane's boost flame first shows mid match.
-    warmers.add(new THREE.Mesh(flameGeo, flameMat));
-    warmers.add(new THREE.Mesh(swooshGeo, swooshMat));
-    // Where a carrier's shells come down.
-    const ring = new LandRing(shellPaint[0]);
-    ring.lay(0, 0, 1, () => 0);
-    warmers.add(ring.mesh, new THREE.Mesh(ring.mesh.geometry, aimPaint));
-    warmers.add(new THREE.Mesh(guardGeo, guardMat));
-    // The marks hits leave on a Mammoth's raised blade.
-    const marks = new BladeFace().mesh;
-    marks.visible = true;
-    warmers.add(marks);
-    // A medic's healing beam (instanced pieces) first shows mid match.
-    warmers.add(buildHealBeam().group);
-    // The name tags over animals and the impact star are sprites that first show mid match.
-    warmers.add(new THREE.Sprite(new THREE.SpriteMaterial({ map: blankTexture(), transparent: true, depthWrite: false })));
-    warmers.add(new THREE.Sprite(new THREE.SpriteMaterial({ map: impactTexture(), transparent: true, depthTest: false, depthWrite: false, fog: false })));
-    // One of every animal, shaded as in a match: a bot or player that swaps to an
-    // animal nobody else is playing would otherwise build its shaders mid match.
-    const shade: ShadeUniform = { value: new THREE.Vector2(1, 1) };
-    for (const id of ANIMAL_IDS) {
-      const rig = buildAnimal(id, TEAMS[0].color);
-      ownShade(rig.root, shade);
-      if (id === "eagle") new Veil(rig.root).warm();
-      warmers.add(rig.root);
-    }
-    for (const id of FLEET_MODELS) {
-      const rig = buildAnimal(id, TEAMS[0].color);
-      ownShade(rig.root, shade);
-      warmers.add(rig.root);
-    }
-    // The Glide Fish's escorts are drawn with the plain materials.
-    warmers.add(buildAnimal("flyfish", TEAMS[0].color).root);
-    warmers.traverse((o) => (o.frustumCulled = false));
+function* warmerSteps(): Steps<THREE.Group> {
+  const group = new THREE.Group();
+  const mats = [fireMat, bombMat, grenadeMat, ...tracerMats, ...bellyMats, ...gatlingMats, ...pistolMats, sniperMat, heavyMat, bigShotMat, ...Object.values(nukeMats), ...Object.values(rigMats), netRopeMat, netRimMat, netWeightMat, smokeScreens.material, ...coverPads.materials, ...snowFx.materials, snowballMat, ...sledMats, ...confettiMats, shieldMat, starMat, boltMat, warnMat, dizzyMat, haloMat, arrowMat];
+  for (const m of mats) group.add(new THREE.Mesh(starGeo, m));
+  // Missiles: each side's paint, glow and streak.
+  for (const o of missileWarmers(missileGeo, MISSILE_LEN)) group.add(o);
+  group.add(buildShell(true));
+  // The Stealth Eagle's laser, its flames and its streak.
+  for (const o of lasers.warmers()) group.add(o);
+  group.add(buildRespawnFlag(TEAMS[0].color));
+  // A plane's boost flame first shows mid match.
+  group.add(new THREE.Mesh(flameGeo, flameMat));
+  group.add(new THREE.Mesh(swooshGeo, swooshMat));
+  // Where a carrier's shells come down.
+  const ring = new LandRing(shellPaint[0]);
+  ring.lay(0, 0, 1, () => 0);
+  group.add(ring.mesh, new THREE.Mesh(ring.mesh.geometry, aimPaint));
+  group.add(new THREE.Mesh(guardGeo, guardMat));
+  // The marks hits leave on a Mammoth's raised blade.
+  const marks = new BladeFace().mesh;
+  marks.visible = true;
+  group.add(marks);
+  // A medic's healing beam (instanced pieces) first shows mid match.
+  group.add(buildHealBeam().group);
+  // The name tags over animals and the impact star are sprites that first show mid match.
+  group.add(new THREE.Sprite(new THREE.SpriteMaterial({ map: blankTexture(), transparent: true, depthWrite: false })));
+  group.add(new THREE.Sprite(new THREE.SpriteMaterial({ map: impactTexture(), transparent: true, depthTest: false, depthWrite: false, fog: false })));
+  // One of every animal, shaded as in a match: a bot or player that swaps to an
+  // animal nobody else is playing would otherwise build its shaders mid match.
+  const shade: ShadeUniform = { value: new THREE.Vector2(1, 1) };
+  for (const id of ANIMAL_IDS) {
+    const rig = buildAnimal(id, TEAMS[0].color);
+    ownShade(rig.root, shade);
+    if (id === "eagle") new Veil(rig.root).warm();
+    group.add(rig.root);
+    yield;
   }
+  for (const id of FLEET_MODELS) {
+    const rig = buildAnimal(id, TEAMS[0].color);
+    ownShade(rig.root, shade);
+    group.add(rig.root);
+    yield;
+  }
+  // The Glide Fish's escorts are drawn with the plain materials.
+  group.add(buildAnimal("flyfish", TEAMS[0].color).root);
+  group.traverse((o) => (o.frustumCulled = false));
+  return group;
+}
+
+/** The warm-up as the game opens, a few shaders a step: one draw of them all held the browser for seconds on a phone. */
+function* openingWarmSteps(): Steps<void> {
+  warmers = yield* warmerSteps();
+  scene.add(warmers);
+  for (const _ of warmSlices(scene, 4)) {
+    if (renderer.shadowMap.enabled) renderer.shadowMap.needsUpdate = true;
+    look.render(scene, camera);
+    yield;
+  }
+  scene.remove(warmers);
+}
+
+function warmShaders(): void {
+  warmers ??= finish(warmerSteps());
   // Drawn once, not just compiled: the first draw is when the browser waits
   // for the shader to be ready. The next frame draws over it before it shows.
   // Hidden and off-screen things (flag markers, far animals) are drawn too,
@@ -1907,7 +1943,12 @@ function swapAnimal(id: string): void {
   // the pick screen used to leave the last animal's copies behind (and, online, kept the whole rig alive by its tag).
   swapPlayerView(mineId);
 }
+const giveKeys = holdKeys();
+const gpuTurn = () => graphicsTurn(renderer.getContext() as WebGL2RenderingContext);
+await breathing(openingWarmSteps(), gpuTurn);
 rebuildViews();
+await gpuTurn();
+giveKeys();
 
 // Camera follows behind the heading with a little lag, lifts when airborne.
 let camYaw = myPlayer().heading;
@@ -7986,10 +8027,10 @@ function firstMatch(): Match {
 }
 
 /** Starts a brisk autonomous 8v8 background match for the Main Menu. */
-function startTitleDemo(): void {
+function startTitleDemo(demo = titleDemoMatch()): void {
   const lastMap = match.map;
   const lastWorld = match.world;
-  installMatch(titleDemoMatch(), lastMap, lastWorld, true);
+  installMatch(demo, lastMap, lastWorld, true);
   acc = 0;
 }
 
@@ -9207,14 +9248,14 @@ function placePodiumCamera(run: PodiumRun): void {
 }
 
 /** The main menu: live game playing in the background behind Flag Pop. */
-function showTitle(): void {
+function showTitle(demo?: Match): void {
   sessionCrownLeader = -1;
   if (dailyAsked && !dailyShown) {
     dailyShown = true;
     return showSelect();
   }
   phase = "title";
-  startTitleDemo();
+  startTitleDemo(demo);
   if (music.level !== 0) music.play(0);
   const chSnap = progressStore.challengeStatusFor(progress, new Date());
   hud.showTitle(progress.points, {
@@ -10204,7 +10245,7 @@ if (!resumeOrForget()) {
   } else if (movesParam) {
     showSelect();
   } else {
-    showTitle();
+    showTitle(openingDemo);
   }
 }
 // Built: the loading screen from index.html lifts once the first frames are drawn.

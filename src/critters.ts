@@ -8,6 +8,7 @@
  * the head looks about, wings and flippers flap, wheels spin and the frog, a
  * robot, walks, swings its sword and folds itself up into a hopping frog.
  */
+import { type Steps, finish as straight } from "./steps";
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
@@ -1166,16 +1167,21 @@ export function buildAnimal(id: string, team: string): AnimalRig {
  * (see preload.ts) calls it so a match's first animals of each kind are ready when it starts.
  */
 export function prepareAnimal(id: string, team: string): AnimalRig {
+  return straight(prepareAnimalSteps(id, team));
+}
+
+/** The same in steps, for the opening (see steps.ts). Nothing else may build an animal till it's done. */
+export function* prepareAnimalSteps(id: string, team: string): Steps<AnimalRig> {
   const key = `${id}|${team}`;
   let master = built.get(key);
   if (!master) {
-    master = makeAnimal(id, team);
+    master = yield* makeAnimal(id, team);
     built.set(key, master);
   }
   return master;
 }
 
-function makeAnimal(id: string, team: string): AnimalRig {
+function* makeAnimal(id: string, team: string): Steps<AnimalRig> {
   const root = new THREE.Group();
   const body = new THREE.Group();
   const head = new THREE.Group();
@@ -2997,7 +3003,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
       break;
     }
     default:
-      return makeAnimal("lion", team);
+      return yield* makeAnimal("lion", team);
   }
   if (!flagMount.parent) body.add(flagMount);
   body.name = "body";
@@ -3052,7 +3058,9 @@ function makeAnimal(id: string, team: string): AnimalRig {
     ...axles,
   ]);
   bake(body, keepSet, FURRY.has(id) ? team : null);
+  yield;
   bake(head, new Set<THREE.Object3D>([...wings, ...(sled ? [sled.jaw, sled.hat] : [])]), FURRY.has(id) ? team : null);
+  yield;
   for (const w of [...wings, ...wheels, ...rotors, ...props, ...doors, ...talons]) bake(w as THREE.Group, new Set());
   if (mech) {
     const joints = new Set<THREE.Object3D>(Object.values(mech));
@@ -3092,6 +3100,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
   for (const g of bladeWings) bake(g, new Set());
   for (const g of treads) bake(g, new Set());
   plush = null;
+  yield;
   const far = bakeWhole(root, body);
   // The outline-free copies were only for the crowd shape. Left in userData they'd be deep-copied as JSON every time
   // this rider is cloned (three's Object3D.copy), which was ~40 ms a rider: 10 s to lay out a Conquest match.

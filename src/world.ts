@@ -13,6 +13,7 @@ import { Breakers, atTide, shores } from "./breakers";
 import { offChannel } from "./channels";
 import { type SeaUniforms, bakeDepth, depthNorm, lavaMaterial, seaMaterial, swellLift, tideNow, wetGround } from "./sea";
 import { buildTiles } from "./tiles";
+import { type Steps, finish } from "./steps";
 import { type Motes, type Sunbeams, buildClouds, buildMotes, buildSkyDome, buildSunbeams, cloudGlow, skyLookFor, sunHaze } from "./sky";
 import { buildBackdrop } from "./backdrop";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
@@ -97,7 +98,13 @@ export interface World {
 }
 
 
-export function buildWorld(
+/** Builds the island straight through (see buildWorldSteps). */
+export function buildWorld(...of: Parameters<typeof buildWorldSteps>): World {
+  return finish(buildWorldSteps(...of));
+}
+
+/** Builds the island, stopping now and then so the browser can get a turn (see steps.ts). Nothing may be drawn until it's done. */
+export function* buildWorldSteps(
   scene: THREE.Scene,
   match: Match,
   look: Scenery = sceneryFor("normal"),
@@ -105,7 +112,7 @@ export function buildWorld(
   holiday: HolidayTheme = "none",
   /** The light of day this match is played in (see daytime.ts). */
   time: Daytime = "day",
-): World {
+): Steps<World> {
   const def = match.world;
   const xmas: BiomeChristmasProfile | null = holiday === "christmas" ? christmasProfileFor(def.id) : null;
   const rainy = match.weather.rain > 0 && def.liquid !== "lava";
@@ -183,6 +190,7 @@ export function buildWorld(
   const trails: Trail[] = def.road ? [] : trailsFor(match.bases.slice(0, 2), BRIDGES, ZONE_EDGE, 9 * mapScale(), mapScale());
   const groundGrid = buildGround(P, def, look, xmas, myTeam, trails);
   const groundMat = groundGrid.material;
+  yield;
   const groundTiles = buildTiles(groundGrid.geo, groundGrid.cols, groundGrid.rows, {
     size: GROUND_TILE,
     strides: [1, 2, 4],
@@ -206,6 +214,7 @@ export function buildWorld(
   groundGrid.geo.dispose();
   group.add(groundTiles.group);
 
+  yield;
   const sky = look.skyDome ? buildSkyDome(P, skyLook) : null;
   if (sky) {
     group.add(sky);
@@ -276,6 +285,7 @@ export function buildWorld(
       }
     }
   }
+  yield;
   // The sea in tiles too, all of one detail (it's flat; the swell is worked out on the GPU).
   const waterTiles = buildTiles(waterGeo, seaCols + 1, seaRows + 1, {
     size: SEA_TILE,
@@ -299,6 +309,7 @@ export function buildWorld(
   // Patches of clover and dry grass, a fine grain close up and the trails' edges (see groundpaint.ts).
   owned.push(paintGround(groundMat, paintFor(def.id, P.sand, def.petals, P.rock), look.groundAniso));
 
+  yield;
   // Conquest caves & destructible buildings (placed before trees so trees clear them).
   const caveSpots = def.caves ? worldCaveSpots() : [];
   for (const cv of caveSpots) {
@@ -366,6 +377,7 @@ export function buildWorld(
     fairWheel = fair.wheel;
   }
 
+  yield;
   // Trees grow with the island, drawn as one instanced batch per part.
   const rng = mulberry32(7);
   const s = mapScale();
@@ -465,9 +477,12 @@ export function buildWorld(
   const treeTwinkles: Array<{ mat: THREE.MeshBasicMaterial; base: THREE.Color; phase: number }> = [];
   /** Patches of flowers, pebbles and props, each drawn only while near enough to see. */
   const smalls: SmallPatch[] = [];
+  yield;
   // Flowers, rocks, props, clouds and grass each draw from their own stream, so moving a tree never moves them.
   group.add(buildFlowersAndRocks(match, mulberry32(31), def, look, smalls, trails));
+  yield;
   group.add(buildProps(match, mulberry32(37), def, look, smalls, spawnKeep));
+  yield;
   const clouds = buildClouds(mulberry32(41), def, match.weather, P, time);
   group.add(clouds.mesh);
   owned.push(clouds);
@@ -476,6 +491,7 @@ export function buildWorld(
     group.add(w.points);
     owned.push(w.points.material as THREE.Material);
   }
+  yield;
   const leaves = look.grass ? buildFallingLeaves(def, match.weather, look) : null;
   if (leaves) {
     group.add(leaves.group);
@@ -483,6 +499,7 @@ export function buildWorld(
   }
   const grass = look.grass && GRASSY.has(def.id) ? buildGrass(match, mulberry32(43), P, def, trails) : null;
   if (grass) group.add(grass.group);
+  yield;
   // Birds and leaping fish, on High.
   const life = look.grass ? buildWildlife(def.id, time, groundHeight, () => SEA_Y, WORLD_HALF_X, WORLD_HALF_Z, def.liquid !== "lava") : null;
   if (life) {
@@ -674,6 +691,7 @@ export function buildWorld(
     }
   }
 
+  yield;
   // The forest is cut into square patches, so the camera (and the sun's
   // shadow box) only draws the patches it can see. Each tree part is drawn
   // twice from the same placements: solid, and as a see-through ghost for
@@ -778,10 +796,12 @@ export function buildWorld(
     });
   }
 
+  yield;
   const forest = buildForest(def, look, spots, treeCopies, match.seed);
   group.add(forest.group);
   owned.push(forest);
 
+  yield;
   // Border posts where each bridge lands in a homeland, in that team's colors.
   for (const team of [0, 1] as const) {
     const t = TEAMS[visTeam(team)];
@@ -850,6 +870,7 @@ export function buildWorld(
     return v;
   });
 
+  yield;
   // Border posts, base pads and station pads never move: they're merged into
   // one shape per material, a handful of draws for the whole island in
   // place of one for every little piece (well over a hundred on the big maps).
@@ -863,6 +884,7 @@ export function buildWorld(
     footShade(pieces, footCopies, owned);
   }
 
+  yield;
   // Almost nothing on the island moves: its thousands of pieces have their
   // place worked out once, here, and only these are placed again each frame.
   const moving = new Set<THREE.Object3D>([sun, sun.target, water, ...stations.map((v) => v.box), ...weathers.map((w) => w.points)]);
@@ -876,6 +898,7 @@ export function buildWorld(
   // still, and the darker ground round their feet and in the hollows (see
   // bake.ts). Buildings are seen as they stand; when one falls, the ground
   // round it is baked again.
+  yield;
   let bake: Bake | null = null;
   if (renderer) {
     const casters = markCasters(group, new Set<THREE.Object3D>([...moving, groundTiles.group, ...buildingRigs.map((r) => r.root)]));
@@ -890,6 +913,7 @@ export function buildWorld(
     bakedGround(groundMat, bake);
     grass?.useBake(bake);
   }
+  yield;
   const buildingState = match.buildings.map((b) => b.state);
 
   // Rain splashes and ripples round the camera, and soft sunbeams: placed each frame, so added after the freeze.
@@ -909,6 +933,7 @@ export function buildWorld(
     group.add(motes.points);
     owned.push(motes);
   }
+  yield;
   // The world past the island (see backdrop.ts): far mountains, other islands, boats, birds and cloud banks, in one draw.
   const backdrop = buildBackdrop(
     { world: def, palette: P, time, holiday, rain: match.weather.rain, level: look.level, halfX: WORLD_HALF_X, halfZ: WORLD_HALF_Z },
