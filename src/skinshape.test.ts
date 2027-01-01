@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { type Section, Skin, cord, curve, edge, groove, marks, pad, panel, span, well } from "./skinshape";
+import { type Section, Skin, bent, cord, curve, edge, groove, marks, outline, pad, panel, seam, span, well } from "./skinshape";
 
 const POD: Section[] = [
   [1, 0, 0.8, 0.8, 0.8, 2, 2],
@@ -128,5 +128,38 @@ describe("what's laid on a skin", () => {
       }
     }
     expect([...edges.values()].every((c) => c === 2)).toBe(true);
+  });
+
+  it("a seam is a gap with rolled edges: open at its sides, dark in the middle, and each edge tips into it", () => {
+    const path = span(-0.5, 0.5, 4).map((z) => ({ p: new THREE.Vector3(0, 1, z), n: new THREE.Vector3(0, 1, 0) }));
+    const g = seam(path, 0.03);
+    const [p, n] = [corners(g), corners(g, "normal")];
+    const open = g.attributes.open as THREE.BufferAttribute;
+    for (let i = 0; i < p.length; i += 4) {
+      expect([0, 1, 2, 3].map((k) => +open.getX(i + k).toFixed(2))).toEqual([1, 0.1, 0.1, 1]);
+      expect(p[i].distanceTo(p[i + 3])).toBeCloseTo(0.03);
+      // Its flats lie with the panels; the edges between them lean toward each other.
+      for (const k of [0, 3]) expect(n[i + k].y).toBeCloseTo(1);
+      const across = p[i + 3].clone().sub(p[i]).normalize();
+      expect(n[i + 1].dot(across)).toBeGreaterThan(0.5);
+      expect(n[i + 2].dot(across)).toBeLessThan(-0.5);
+    }
+  });
+
+  it("a path round a hull looks out of it, on either side", () => {
+    for (const s of [1, -1]) {
+      const path = outline([[s * 0.5, 0.4, 0], [s * 0.6, 0.6, 0], [s * 0.4, 0.9, 0]], [0, 0, s]);
+      for (const { p, n } of path) expect(n.x * p.x).toBeGreaterThan(0);
+    }
+  });
+
+  it("a bent tube turns each corner inside the bend, and starts and ends where it's told", () => {
+    const path = bent([[0, 0, 0], [0, 1, 0], [0, 1, 1]], [1, 0, 0], 0.1);
+    expect(path[0].p.toArray()).toEqual([0, 0, 0]);
+    expect(path[path.length - 1].p.toArray()).toEqual([0, 1, 1]);
+    const corner = new THREE.Vector3(0, 1, 0);
+    const near = Math.min(...path.map((s) => s.p.distanceTo(corner)));
+    expect(near).toBeGreaterThan(0.03);
+    expect(near).toBeLessThan(0.1);
   });
 });

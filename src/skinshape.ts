@@ -224,6 +224,35 @@ export function groove(path: readonly Spot[], wide: number, closed = false, open
   return m.build();
 }
 
+/**
+ * A seam between two panels, drawn along a path on a surface in the panels' own color: each panel's edge rolls over into
+ * a narrow gap, so one side of it catches the light, and it darkens softly down into it. `wide` is from one panel's flat
+ * to the other's.
+ */
+export function seam(path: readonly Spot[], wide = 0.024, closed = false): THREE.BufferGeometry {
+  const m = new Mesher();
+  const roll = 0.8;
+  const rows = path.map(({ p, n }, i) => {
+    const across = heading(path, i, closed).cross(n).normalize();
+    // Each edge tips toward the gap.
+    return ([[-0.5, 0, 1], [-0.13, 1, 0.1], [0.13, -1, 0.1], [0.5, 0, 1]] as const).map(([at, tip, open]) =>
+      m.corner(p.clone().addScaledVector(across, at * wide), n.clone().multiplyScalar(Math.cos(tip * roll)).addScaledVector(across, Math.sin(tip * roll)), open),
+    );
+  });
+  knit(m, closed ? [...rows, rows[0]] : rows);
+  return m.build();
+}
+
+/** A path straight from point to point in a plane facing `axis`, whose left is its outside: round a hull, for a seam. */
+export function outline(points: readonly P3[], axis: P3): Spot[] {
+  const at = points.map((p) => new THREE.Vector3(...p));
+  const look = new THREE.Vector3(...axis);
+  return at.map((p, i) => {
+    const way = at[Math.min(at.length - 1, i + 1)].clone().sub(at[Math.max(0, i - 1)]);
+    return { p, n: way.cross(look).normalize() };
+  });
+}
+
 /** A smooth curve through `points`, as a path for a cord; `up` is roughly the way its top faces. */
 export function curve(points: readonly P3[], steps: number, up: P3 = [0, 1, 0]): Spot[] {
   const line = new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(...p)));
@@ -232,6 +261,18 @@ export function curve(points: readonly P3[], steps: number, up: P3 = [0, 1, 0]):
     const n = new THREE.Vector3(...up);
     return { p: line.getPoint(i / steps), n: n.addScaledVector(t, -n.dot(t)).normalize() };
   });
+}
+
+/** A path straight from point to point, each corner bent round over `bend` meters either side of it, as a tube is; `up` is square to all of it. */
+export function bent(points: readonly P3[], up: P3, bend = 0.07): Spot[] {
+  const at = points.map((p) => new THREE.Vector3(...p));
+  const path = at.flatMap((p, i) => {
+    if (i === 0 || i === at.length - 1) return [p];
+    const [a, b] = [at[i - 1], at[i + 1]].map((q) => q.clone().sub(p).normalize().multiplyScalar(bend).add(p));
+    return [a, a.clone().add(b).multiplyScalar(0.25).addScaledVector(p, 0.5), b];
+  });
+  const n = new THREE.Vector3(...up).normalize();
+  return path.map((p) => ({ p, n }));
 }
 
 /** A round cord along a path: a skid, a pipe, the padding round a cockpit. Its ends are rounded over. */

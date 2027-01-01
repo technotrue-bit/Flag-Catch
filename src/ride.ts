@@ -36,8 +36,8 @@ vec3 rideSky( const in vec3 seen, const in float soft ) {
 	vec2 round = way.xz / max( length( way.xz ), 0.001 );
 	float hills = 0.06 + 0.08 * round.x * round.y + 0.03 * round.x * ( 4.0 * round.x * round.x - 3.0 );
 	float clouds = smoothstep( 0.1, 0.8, sin( way.x * 7.0 + 1.0 ) * sin( way.z * 6.0 + way.y * 5.0 ) ) * smoothstep( 0.1, 0.3, way.y ) * smoothstep( 0.85, 0.5, way.y );
-	vec3 sky = hemisphereLights[ 0 ].skyColor * mix( vec3( 2.3 ), vec3( 0.35, 0.5, 0.8 ), smoothstep( 0.0, 0.85, way.y ) ) + clouds * ( 1.0 - soft ) * 0.8;
-	vec3 land = hemisphereLights[ 0 ].groundColor * mix( 0.4, 0.14, smoothstep( -0.5, 0.0, way.y ) );
+	vec3 sky = hemisphereLights[ 0 ].skyColor * mix( vec3( 3.4, 3.0, 2.7 ), vec3( 0.4, 0.55, 0.85 ), smoothstep( 0.0, 0.6, way.y ) ) + clouds * ( 1.0 - soft ) * 0.3;
+	vec3 land = hemisphereLights[ 0 ].groundColor * mix( 0.9, 0.12, smoothstep( -0.8, 0.0, way.y ) );
 	return mix( land, sky, smoothstep( hills - 0.02 - soft, hills + 0.02 + soft, way.y ) ) * RECIPROCAL_PI;
 }
 #endif
@@ -56,22 +56,29 @@ void RE_Direct_Ride( const in IncidentLight directLight, const in vec3 geometryP
 	// Paint, steel and plastic take half the yellow off the sun, and what's pale eases off before it burns out: a white
 	// shell keeps its color and its shape in full sun instead of glowing.
 	float hard = step( -0.5, vSoft ) * step( vSoft, 0.1 );
+	float paint = ${near(PAINT)};
+	float steel = ${near(STEEL)};
 	const vec3 weigh = vec3( 0.3, 0.59, 0.11 );
 	IncidentLight sun = directLight;
 	sun.color = mix( sun.color, vec3( dot( sun.color, weigh ) ), 0.5 * hard );
+	float nl = dot( geometryNormal, directLight.direction );
+	float nh = max( dot( geometryNormal, normalize( directLight.direction + geometryViewDir ) ), 0.0 );
 	ReflectedLight own = ReflectedLight( vec3( 0.0 ), vec3( 0.0 ), vec3( 0.0 ), vec3( 0.0 ) );
-	RE_Direct_Toon( sun, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, own );
+	if ( paint > 0.5 ) {
+		// Deep in the shade, and brightest where the flakes under the lacquer throw the sun back at you.
+		float w = smoothstep( -0.25, 1.0, nl );
+		vec3 level = mix( vec3( 0.2, 0.21, 0.3 ), vec3( 0.68 + 0.5 * pow( nh, 5.0 ) ), w ) * pow( vOcc, 1.3 );
+		own.directDiffuse = level * sun.color * BRDF_Lambert( material.diffuseColor );
+	} else RE_Direct_Toon( sun, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, own );
 	vec3 lit = own.directDiffuse;
 	float pale = 0.35 * max( lit.r, max( lit.g, lit.b ) ) + 0.65 * min( lit.r, min( lit.g, lit.b ) );
-	float paint = ${near(PAINT)};
-	float steel = ${near(STEEL)};
 	// (Bare metal has little color of its own: it's nearly all what it mirrors.)
 	reflectedLight.directDiffuse += lit * ( 1.0 - 0.55 * steel ) / ( 1.0 + hard * 1.5 * max( pale - 0.3, 0.0 ) );
 	if ( paint + steel > 0.5 ) {
-		float nh = max( dot( geometryNormal, normalize( directLight.direction + geometryViewDir ) ), 0.0 );
-		float shows = ( 1.0 - vInk ) * smoothstep( 0.0, 0.15, dot( geometryNormal, directLight.direction ) );
+		float shows = ( 1.0 - vInk ) * smoothstep( 0.0, 0.15, nl );
 		vec3 glint = paint * vec3( pow( nh, 700.0 ) * 0.9 + pow( nh, 60.0 ) * 0.05 ) + steel * mix( material.diffuseColor, vec3( 1.0 ), 0.3 ) * ( pow( nh, 90.0 ) * 0.4 + pow( nh, 10.0 ) * 0.09 );
-		reflectedLight.directDiffuse += glint * shows * sun.color;
+		// (None down in a seam or an intake.)
+		reflectedLight.directDiffuse += glint * shows * vOcc * sun.color;
 	}
 }
 
@@ -83,7 +90,7 @@ void RE_IndirectDiffuse_Ride( const in vec3 irradiance, const in vec3 geometryPo
 	if ( paint + steel > 0.5 ) {
 		vec3 mirror = rideSky( reflect( - geometryViewDir, geometryNormal ), 0.28 * steel );
 		float edge = pow( 1.0 - clamp( dot( geometryNormal, geometryViewDir ), 0.0, 1.0 ), 4.0 );
-		vec3 share = paint * vec3( 0.22 + 0.6 * edge ) + steel * mix( material.diffuseColor, vec3( 1.0 ), edge ) * 1.15;
+		vec3 share = paint * vec3( 0.13 + 0.55 * edge ) + steel * mix( material.diffuseColor, vec3( 1.0 ), edge ) * 1.15;
 		reflectedLight.indirectDiffuse += share * mirror * ( 0.15 + 0.85 * vOcc ) * ( 1.0 - vInk );
 	}
 	#endif
@@ -98,15 +105,15 @@ void RE_IndirectDiffuse_Ride( const in vec3 irradiance, const in vec3 geometryPo
 
 /**
  * Goes after the glow is read. The game warms your own animal with a faint gold glow, so you find yourself. On black
- * rubber and dark steel that was most of the light there is, and turned them brown, and it stained white paint yellow:
- * a hard part takes it only as far as its own color is bright, and a white one little. A strong glow, like the frost on
- * a frozen animal, still covers everything.
+ * rubber and dark steel that was most of the light there is, and turned them brown, and it dulled every other color of
+ * paint and stained white yellow: a hard part takes it only as far as its own color is bright, and paint or anything
+ * white takes little. A strong glow, like the frost on a frozen animal, still covers everything.
  */
 export const RIDE_GLOW = /* glsl */ `
 if ( vSoft < 0.4 ) {
 	const vec3 weigh = vec3( 0.2126, 0.7152, 0.0722 );
 	float own = dot( diffuseColor.rgb, weigh );
-	float bright = clamp( 2.2 * own, 0.06, 1.0 ) * ( 1.0 - 0.75 * smoothstep( 0.45, 0.75, own ) );
+	float bright = clamp( 2.2 * own, 0.06, 1.0 ) * ( 1.0 - 0.75 * max( smoothstep( 0.45, 0.75, own ), ${near(PAINT)} ) );
 	totalEmissiveRadiance *= mix( bright, 1.0, smoothstep( 0.1, 0.18, dot( totalEmissiveRadiance, weigh ) ) );
 }
 `;
@@ -240,19 +247,30 @@ export function hull(slices: readonly Slice[]): THREE.BufferGeometry {
   return loft(
     slices.map((s) => {
       const crown = s.crown ?? 0.03;
-      const side: P3[] = [
-        [s.belly, s.low, s.z],
-        [s.wide * 0.97, s.low + (s.line - s.low) * 0.45, s.z],
-        [s.wide, s.line, s.z],
-        [s.wide * 0.965, s.line + 0.025, s.z],
-        [s.deck + (s.wide - s.deck) * 0.3, s.top - 0.035, s.z],
-        [s.deck, s.top, s.z],
-        [s.deck * 0.5, s.top + crown * 0.75, s.z],
-      ];
+      const side: P3[] = [...flank(s), [s.deck * 0.5, s.top + crown * 0.75, s.z]];
       return [...side, [0, s.top + crown, s.z] as P3, ...side.map(([x, y, z]) => [-x, y, z] as P3).reverse()];
     }),
     0.35,
   );
+}
+
+/** The left side of a slice, from its belly up to the edge of its deck. */
+export const flank = (s: Slice): P3[] => [
+  [s.belly, s.low, s.z],
+  [s.wide * 0.97, s.low + (s.line - s.low) * 0.45, s.z],
+  [s.wide, s.line, s.z],
+  [s.wide * 0.965, s.line + 0.025, s.z],
+  [s.deck + (s.wide - s.deck) * 0.3, s.top - 0.035, s.z],
+  [s.deck, s.top, s.z],
+];
+
+/** The slice across a hull at `z`, between two it was made from. */
+export function sliceAt(slices: readonly Slice[], z: number): Slice {
+  const i = Math.max(1, slices.findIndex((s) => s.z <= z));
+  const [a, b] = [slices[i - 1], slices[i]];
+  const t = THREE.MathUtils.clamp((a.z - z) / (a.z - b.z), 0, 1);
+  const mix = (k: "belly" | "wide" | "deck" | "low" | "line" | "top") => a[k] + (b[k] - a[k]) * t;
+  return { z, belly: mix("belly"), wide: mix("wide"), deck: mix("deck"), low: mix("low"), line: mix("line"), top: mix("top"), crown: (a.crown ?? 0.03) + ((b.crown ?? 0.03) - (a.crown ?? 0.03)) * t };
 }
 
 /** A band laid along the middle of a hull's deck, `half` wide each side and `lift` above it. */
@@ -261,26 +279,4 @@ export function band(slices: readonly Slice[], half: number, lift: number): THRE
     const y = top + crown * (1 - 0.25 * Math.min(1, half / (deck * 0.5)));
     return [[half, y - 0.04, z], [half, y + lift, z], [0, top + crown + lift, z], [-half, y + lift, z], [-half, y - 0.04, z]] as P3[];
   }));
-}
-
-/**
- * A fender flared out over a wheel, `r` from the axle to its underside, reaching `w` out to `side` (1 or -1). Its
- * outer edge draws in toward its two ends and rolls down into a lip. `trim` gives just the dark edging round the lip.
- */
-export function flare(r: number, w: number, side: number, from: number, to: number, trim = false): THREE.BufferGeometry {
-  const steps = 14;
-  const rings: P3[][] = [];
-  for (let k = 0; k <= steps; k++) {
-    const u = k / steps;
-    const a = from + (to - from) * u;
-    const taper = 0.6 + 0.4 * Math.sin(Math.PI * u) ** 0.55;
-    const reach = w * taper;
-    const at = (x: number, out: number): P3 => [side * x, Math.sin(a) * (r + out), Math.cos(a) * (r + out)];
-    rings.push(
-      trim
-        ? [at(reach - 0.035, -0.055), at(reach - 0.035, 0.0), at(reach + 0.02, 0.0), at(reach + 0.028, -0.03), at(reach + 0.015, -0.062)]
-        : [at(0, 0), at(0, 0.085), at(reach * 0.55, 0.075), at(reach * 0.86, 0.045), at(reach * 0.97, 0.01), at(reach, -0.03), at(reach - 0.03, -0.03), at(reach * 0.88, 0)],
-    );
-  }
-  return loft(rings, 0.7);
 }
