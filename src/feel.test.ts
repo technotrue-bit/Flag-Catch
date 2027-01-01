@@ -3,7 +3,7 @@
  * arc and aim assist in the match (sim.ts), and the new input bits online.
  */
 import { describe, expect, it } from "vitest";
-import { CHASE_FAST, CHASE_REST, Kick, LENS_CLEAR, LENS_GLSL, LENS_GONE, SHAKE_MOVE, chaseRun, chaseTurn, groundRush, lensFade, lensGap, noise1, shakeAt, springTo, stickResponse, surgeStep, wheelDust } from "./feel";
+import { CHASE_FAST, CHASE_REST, Kick, LENS_CLEAR, LENS_GLSL, LENS_GONE, SHAKE_MOVE, chaseRun, chaseTurn, groundRush, lensFade, lensGap, noise1, shakeAt, sightFade, springTo, stickResponse, surgeStep, wheelDust } from "./feel";
 import { InputQueue, InputSender } from "./net/inputs";
 import { type Input, type Match, NO_INPUT, STEP, aimTarget, createMatch, step, tune } from "./sim";
 import { isWater, surfaceHeight } from "./terrain";
@@ -371,5 +371,29 @@ describe("online input bits", () => {
 describe("timing", () => {
   it("runs at the match's fixed step", () => {
     expect(STEP).toBeCloseTo(1 / 60, 9);
+  });
+});
+
+describe("a tree between the camera and you", () => {
+  // Off the line by `d`, `k` of the way along it, a crown `r` round covers some of you if its near edge is inside the
+  // lane you're seen down, which is as wide as you at your end and nothing at the lens.
+  const covers = (d: number, k: number, r: number) => d - r < 0.9 * k;
+
+  it("is wholly gone wherever its crown would be over you, however big it is", () => {
+    for (const r of [1, 2, 3]) {
+      for (let k = 0.1; k <= 1; k += 0.1) {
+        for (let d = 0; d < 6; d += 0.1) if (covers(d, k, r)) expect(sightFade(d, k, r)).toBe(1);
+      }
+    }
+  });
+
+  it("is solid as soon as it's clear of you, so a small one beside the road stays", () => {
+    for (const r of [1, 2, 3]) expect(sightFade(r + 2, 0.6, r)).toBe(0);
+    expect(sightFade(2.6, 0.5, 1)).toBe(0);
+  });
+
+  it("is left alone behind the camera and on ahead of you", () => {
+    expect(sightFade(0, -0.1, 2)).toBe(0);
+    expect(sightFade(0, 1.15, 2)).toBe(0);
   });
 });

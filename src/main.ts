@@ -1558,7 +1558,7 @@ function warmShaders(): void {
 const sprung = (r: AnimalRig): boolean => r.wheels.length > 0 && !r.moto && !r.sled && r.style !== "fly";
 /** The bulldozer is one solid lump, tracks and all: it only rocks. */
 const DOZER: Readonly<Build> = { ...HEAVY, lean: 0.3 };
-const buildFor = (r: AnimalRig): Readonly<Build> => (sprung(r) ? buildOf(r.wheels, r.blade ? DOZER : r.treads || r.semi ? HEAVY : KART) : KART);
+const buildFor = (r: AnimalRig): Readonly<Build> => (!sprung(r) ? KART : r.semi ? { ...HEAVY, long: 1.2 } : buildOf(r.wheels, r.blade ? DOZER : r.treads ? HEAVY : KART));
 /** How high over its feet a medic's red cross floats. */
 const BADGE_UP = 2.95;
 function makeView(animal: string, team: number, me: boolean): PlayerView {
@@ -5855,8 +5855,13 @@ function holdWheels(v: PlayerView, up: number): void {
   const pitch = ride.pitch.x;
   const roll = ride.roll.x;
   if (r.axles) {
-    // (The trailer's is out behind the hitch.)
-    for (const a of r.axles) plant(a, pitch, roll, a.parent === r.body ? up : up - a.parent!.position.z * Math.tan(pitch), 0);
+    // The trailer doesn't nod with the cab: it stays level behind it, on its own wheels, carried by the hitch.
+    const tow = r.semi?.trailer;
+    if (tow) tow.rotation.x = -pitch;
+    for (const a of r.axles) {
+      if (a.parent === tow) plant(a, 0, roll, up - tow!.position.z * Math.sin(pitch), 0);
+      else plant(a, pitch, roll, up, 0);
+    }
   } else if (r.treads) {
     for (const g of r.treads) {
       plant(g, pitch, roll, up, 0);

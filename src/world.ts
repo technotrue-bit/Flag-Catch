@@ -55,7 +55,7 @@ import { type Trail, trailGap, trailWeight, trailsFor } from "./trails";
 import { PAINT_ATTR, groundRamp, paintFor, paintGround } from "./groundpaint";
 import { flowerMaterial, flowerShape } from "./flowers";
 import { isHeli } from "./animals";
-import { LENS_GLSL, lensFade, lensGap } from "./feel";
+import { SIGHT_GLSL, LENS_GLSL, lensFade, lensGap, sightFade } from "./feel";
 
 export interface World {
   /**
@@ -703,8 +703,9 @@ export function buildWorld(
     const mats = parts.map((part, idx) => {
       const isCanopy = idx > 0 && look.grass;
       if (part.mat instanceof THREE.MeshBasicMaterial) owned.push(part.mat);
-      const solidMat = seeThrough(part.mat, false, isCanopy, widePad);
-      const ghostMat = seeThrough(part.mat, true, isCanopy, widePad);
+      const own = new THREE.Vector3().setFromMatrixScale(part.offset).x;
+      const solidMat = seeThrough(part.mat, false, isCanopy, widePad, own);
+      const ghostMat = seeThrough(part.mat, true, isCanopy, widePad, own);
       if (xmas && part.mat instanceof THREE.MeshBasicMaterial) {
         const base = part.mat.color.clone();
         const phase = idx * 1.45;
@@ -1033,12 +1034,12 @@ export function buildWorld(
           for (const m of p.meshes) m.visible = seen;
         }
         SEE.uFocus.value.copy(focus);
-        SEE.uWide.value = Math.max(0, clear - SEE_IN);
+        SEE.uWide.value = Math.max(0, clear - CROWN);
         for (const f of faders) {
           const see = seeAmount(f.at, cam, focus, SEE.uWide.value + (f.wide ?? 0));
           // A hero tree the camera swings right past fades out too (see lensFade).
           const near = f.lens ? lensFade(lensGap(cam.x, cam.y, cam.z, f.at.x, f.at.z, f.at.y - 0.4 * f.lens, f.at.y + 3.6 * f.lens, 1.7 * f.lens), 1.5 * f.lens) : 0;
-          f.mat.opacity = 1 - Math.max(SEE_FADE * see, near);
+          f.mat.opacity = 1 - Math.max(see, near);
         }
         for (const ff of festFaders) {
           ff.group.visible = seeAmount(ff.at, cam, focus, SEE.uWide.value) < 0.35;
@@ -2240,31 +2241,24 @@ function mottle(x: number, z: number): number {
  * where the camera and your animal are, so it costs nothing on the CPU.
  */
 const SEE = { uEye: { value: new THREE.Vector3(0, 1e4, 0) }, uFocus: { value: new THREE.Vector3(0, 1e4, 0) }, uWide: { value: 0 } };
-/** Trees closer than this to the line of sight fade all the way; they're solid again past SEE_OUT. */
-const SEE_IN = 2.3;
-const SEE_OUT = 3.8;
-/** How much of a tree goes when it stands right in the way: all but a hint, so it never lies like a milky film over you. */
-const SEE_FADE = 0.94;
+/** How far out a tree's crown reaches, at its own size (m); evergreens' boughs a little further for their height. */
+const CROWN = 2.1;
 
-/** The same sum as the tree shader: 1 on the line from the camera to you, 0 well clear of it; `wide` widens the lane. */
+/** The same sum as the tree shader (see sightFade): 1 in the way between the camera and you, 0 well clear; `wide` widens the lane. */
 function seeAmount(at: THREE.Vector3, eye: THREE.Vector3, focus: THREE.Vector3, wide = 0): number {
   const abx = focus.x - eye.x;
   const abz = focus.z - eye.z;
   const k = ((at.x - eye.x) * abx + (at.z - eye.z) * abz) / Math.max(abx * abx + abz * abz, 0.0001);
   const c = Math.max(0, Math.min(1, k));
-  const d = Math.hypot(at.x - (eye.x + abx * c), at.z - (eye.z + abz * c));
-  return (1 - THREE.MathUtils.smoothstep(d, SEE_IN + wide, SEE_OUT + wide)) * THREE.MathUtils.smoothstep(k, -0.08, 0.1) * (1 - THREE.MathUtils.smoothstep(k, 0.92, 1.04));
+  return sightFade(Math.hypot(at.x - (eye.x + abx * c), at.z - (eye.z + abz * c)), k, CROWN + wide);
 }
 
 const FOLIAGE = { uTime: { value: 0 }, uWind: { value: 1 } };
 
-function seeThrough(base: THREE.Material, ghost: boolean, sway = false, widePad = 0): THREE.Material {
+/** `own`: how big the part is made before it's put on its tree, so a tree's size can be told from any part of it. */
+function seeThrough(base: THREE.Material, ghost: boolean, sway = false, widePad = 0, own = 1): THREE.Material {
   const mat = base.clone();
-  const seeIn = (SEE_IN + widePad).toFixed(2);
-  const seeOut = (SEE_OUT + widePad).toFixed(2);
-  const kEnd0 = widePad > 0 ? "0.95" : "0.92";
-  const kEnd1 = widePad > 0 ? "1.12" : "1.04";
-  const fadeAmt = SEE_FADE.toFixed(2);
+  const crown = (CROWN + widePad).toFixed(2);
   // The ghost fades by leaving pixels out (see dither.ts), so it is drawn
   // with the solid scene and writes depth: no blending, no sorting.
   mat.onBeforeCompile = (shader) => {
@@ -2276,7 +2270,7 @@ function seeThrough(base: THREE.Material, ghost: boolean, sway = false, widePad 
     shader.vertexShader = shader.vertexShader
       .replace(
         "#include <common>",
-        `#include <common>\nuniform vec3 uEye;\nuniform vec3 uFocus;\nuniform float uSeeWide;\nuniform float uFoliageTime;\nuniform float uFoliageWind;\nvarying float vSee;\n${LENS_GLSL}`,
+        `#include <common>\nuniform vec3 uEye;\nuniform vec3 uFocus;\nuniform float uSeeWide;\nuniform float uFoliageTime;\nuniform float uFoliageWind;\nvarying float vSee;\n${LENS_GLSL}${SIGHT_GLSL}`,
       )
       .replace(
         "#include <begin_vertex>",
@@ -2300,12 +2294,12 @@ function seeThrough(base: THREE.Material, ghost: boolean, sway = false, widePad 
           vec2 ab = uFocus.xz - uEye.xz;
           float k = dot(at.xz - uEye.xz, ab) / max(dot(ab, ab), 0.0001);
           float d = distance(at.xz, uEye.xz + ab * clamp(k, 0.0, 1.0));
-          vSee = ${fadeAmt} * (1.0 - smoothstep(${seeIn} + uSeeWide, ${seeOut} + uSeeWide, d)) * smoothstep(-0.08, 0.1, k) * (1.0 - smoothstep(${kEnd0}, ${kEnd1}, k));
-          // A tree the camera swings right past fades all the way out, so its crown never fills the view (see lensFade).
-          float s = length((modelMatrix * instanceMatrix)[0].xyz);
+          float s = length((modelMatrix * instanceMatrix)[0].xyz) * ${(1 / own).toFixed(4)};
+          vSee = sightFade(d, k, ${crown} * s + uSeeWide);
+          // A tree the camera swings right past goes too, so its crown never fills the view (see lensFade).
           vSee = max(vSee, lensFade(lensGap(uEye, at, 1.4 * s, 4.6 * s, 2.2 * s), s));
-          // Each copy skips the trees the other one draws.
-          if (${ghost ? "vSee < 0.01" : "vSee >= 0.01"}) gl_Position = vec4(0.0, 0.0, -2.0, 1.0);
+          // Each copy skips the trees the other one draws, and neither draws one that's wholly gone.
+          if (${ghost ? "vSee < 0.01 || vSee > 0.99" : "vSee >= 0.01"}) gl_Position = vec4(0.0, 0.0, -2.0, 1.0);
         }`,
       );
     shader.fragmentShader = shader.fragmentShader
@@ -2315,7 +2309,7 @@ function seeThrough(base: THREE.Material, ghost: boolean, sway = false, widePad 
         ghost ? `#include <color_fragment>\nif (ditherOut(gl_FragCoord.xy, 1.0 - vSee)) discard;` : "#include <color_fragment>",
       );
   };
-  mat.customProgramCacheKey = () => `${ghost ? "see-ghost" : "see-solid"}${sway ? "-sway" : ""}${widePad > 0 ? "-wide" : ""}`;
+  mat.customProgramCacheKey = () => `${ghost ? "see-ghost" : "see-solid"}${sway ? "-sway" : ""}${widePad > 0 ? "-wide" : ""}${own === 1 ? "" : `-${own.toFixed(4)}`}`;
   // Every toon tree part carries its own shade (see treeParts).
   return base instanceof THREE.MeshToonMaterial ? leafLit(readsOpenness(mat)) : mat;
 }
