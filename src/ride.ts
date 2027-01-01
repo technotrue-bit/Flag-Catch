@@ -76,23 +76,31 @@ void RE_Direct_Ride( const in IncidentLight directLight, const in vec3 geometryP
 	reflectedLight.directDiffuse += lit * ( 1.0 - 0.55 * steel ) / ( 1.0 + hard * 1.5 * max( pale - 0.3, 0.0 ) );
 	if ( paint + steel > 0.5 ) {
 		float shows = ( 1.0 - vInk ) * smoothstep( 0.0, 0.15, nl );
-		vec3 glint = paint * vec3( pow( nh, 700.0 ) * 0.9 + pow( nh, 60.0 ) * 0.05 ) + steel * mix( material.diffuseColor, vec3( 1.0 ), 0.3 ) * ( pow( nh, 90.0 ) * 0.4 + pow( nh, 10.0 ) * 0.09 );
+		// A hot core that rolls off over a hand's breadth of a curved panel; less on pale paint, which is near white already.
+		float soft = pow( nh, 90.0 ) * 0.25 * ( 1.0 - 0.85 * smoothstep( 0.25, 0.6, dot( material.diffuseColor, weigh ) ) );
+		vec3 glint = paint * vec3( pow( nh, 700.0 ) * 0.9 + soft ) + steel * mix( material.diffuseColor, vec3( 1.0 ), 0.3 ) * ( pow( nh, 90.0 ) * 0.4 + pow( nh, 10.0 ) * 0.09 );
 		// (None down in a seam or an intake.)
 		reflectedLight.directDiffuse += glint * shows * vOcc * sun.color;
 	}
 }
 
 void RE_IndirectDiffuse_Ride( const in vec3 irradiance, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in ToonMaterial material, inout ReflectedLight reflectedLight ) {
-	RE_IndirectDiffuse_Toon( irradiance, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
 	float paint = ${near(PAINT)};
 	float steel = ${near(STEEL)};
+	ReflectedLight own = ReflectedLight( vec3( 0.0 ), vec3( 0.0 ), vec3( 0.0 ), vec3( 0.0 ) );
+	RE_IndirectDiffuse_Toon( irradiance, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, own );
 	#if NUM_HEMI_LIGHTS > 0
+	// Paint falls off toward its undersides, which see only the ground.
+	own.indirectDiffuse *= mix( 1.0, smoothstep( -1.1, 0.7, dot( geometryNormal, hemisphereLights[ 0 ].direction ) ), paint );
+	reflectedLight.indirectDiffuse += own.indirectDiffuse;
 	if ( paint + steel > 0.5 ) {
 		vec3 mirror = rideSky( reflect( - geometryViewDir, geometryNormal ), 0.28 * steel );
 		float edge = pow( 1.0 - clamp( dot( geometryNormal, geometryViewDir ), 0.0, 1.0 ), 4.0 );
 		vec3 share = paint * vec3( 0.13 + 0.55 * edge ) + steel * mix( material.diffuseColor, vec3( 1.0 ), edge ) * 1.15;
 		reflectedLight.indirectDiffuse += share * mirror * ( 0.15 + 0.85 * vOcc ) * ( 1.0 - vInk );
 	}
+	#else
+	reflectedLight.indirectDiffuse += own.indirectDiffuse;
 	#endif
 	reflectedLight.indirectDiffuse += ${near(LAMP)} * material.diffuseColor * 0.85 * ( 1.0 - vInk );
 }
@@ -242,7 +250,7 @@ export interface Slice {
   crown?: number;
 }
 
-/** A symmetrical hull through `slices`, front to back, with a hard character line along its widest part. */
+/** A symmetrical hull through `slices`, front to back, with a hard shoulder line along its widest part. */
 export function hull(slices: readonly Slice[]): THREE.BufferGeometry {
   return loft(
     slices.map((s) => {
@@ -254,15 +262,21 @@ export function hull(slices: readonly Slice[]): THREE.BufferGeometry {
   );
 }
 
-/** The left side of a slice, from its belly up to the edge of its deck. */
-export const flank = (s: Slice): P3[] => [
-  [s.belly, s.low, s.z],
-  [s.wide * 0.97, s.low + (s.line - s.low) * 0.45, s.z],
-  [s.wide, s.line, s.z],
-  [s.wide * 0.965, s.line + 0.025, s.z],
-  [s.deck + (s.wide - s.deck) * 0.3, s.top - 0.035, s.z],
-  [s.deck, s.top, s.z],
-];
+/** How far back from a hard edge its bevel starts (m). */
+const BEVEL = 0.012;
+
+/**
+ * The left side of a slice, from its belly up to the edge of its deck: a side that leans out to the shoulder, and a
+ * plane in from there to the deck. Both edges are bevelled, so each catches a thin line of light.
+ */
+export const flank = (s: Slice): P3[] => {
+  const line: Array<readonly [number, number]> = [[s.belly, s.low], [s.wide * 0.955, s.low + (s.line - s.low) * 0.5], [s.wide, s.line], [s.deck, s.top], [s.deck * 0.5, s.top + (s.crown ?? 0.03) * 0.75]];
+  const toward = ([x, y]: readonly [number, number], [a, b]: readonly [number, number]): P3 => {
+    const k = Math.min(0.4, BEVEL / Math.max(1e-6, Math.hypot(a - x, b - y)));
+    return [x + (a - x) * k, y + (b - y) * k, s.z];
+  };
+  return line.slice(0, 4).flatMap((p, i): P3[] => (i < 2 ? [[p[0], p[1], s.z]] : [toward(p, line[i - 1]), toward(p, line[i + 1])]));
+};
 
 /** The slice across a hull at `z`, between two it was made from. */
 export function sliceAt(slices: readonly Slice[], z: number): Slice {

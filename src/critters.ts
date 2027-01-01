@@ -17,7 +17,7 @@ import { GATLING, LASER_EYE, TALON, beakGeo, featherGeo, wingGeo } from "./steal
 import { EYE_SHAPE, type Face, FACE_PARS_FRAGMENT, FACE_PARS_VERTEX, FACE_VERTEX, faced } from "./face";
 import { RAMP } from "./models";
 import { fenderShapes } from "./fendershape";
-import { type Place, bent, cord, curve, edge, outline, pad, seam } from "./skinshape";
+import { type Place, type Spot, bent, cord, curve, edge, outline, pad, seam, span } from "./skinshape";
 import { Mesher, type Rung, caliperGeo, turn, wheelShapes } from "./wheelshape";
 import { LAMP, PAINT, RIDE_GLOW, RIDE_LIGHTS, RUBBER, STEEL, type Slice, band, flank, hull, loft, sliceAt } from "./ride";
 import { PILE_CELLS, pileTexture } from "./pile";
@@ -649,7 +649,7 @@ function launcher(team: string): THREE.Mesh[] {
 function handlebar(color: string): THREE.Mesh[] {
   const out = [
     finish(part(loft([[0.84, 0.12, 0.15, 0.78], [1.05, 0.06, 0.075, 0.74], [1.2, 0.055, 0.05, 0.715], [1.27, 0.09, 0.07, 0.71]].map(([y, wide, deep, z]) =>
-      ([[1, 0.4], [0.55, 1], [-0.55, 1], [-1, 0.4], [-1, -0.7], [-0.6, -1], [0.6, -1], [1, -0.7]] as const).map(([a, b]) => [a * wide, y, z + b * deep] as const)), 0.5), color), PAINT),
+      ([[1, 0.4], [0.55, 1], [-0.55, 1], [-1, 0.4], [-1, -0.7], [-0.6, -1], [0.6, -1], [1, -0.7]] as const).map(([a, b]) => [a * wide, y, z + b * deep] as const)), 1.1), color), PAINT),
     finish(part(cord(curve([[-0.56, 1.32, 0.655], [-0.38, 1.315, 0.69], [-0.14, 1.29, 0.72], [0.14, 1.29, 0.72], [0.38, 1.315, 0.69], [0.56, 1.32, 0.655]], 14), 0.032, 7), DARK_STEEL), STEEL),
   ];
   const dial = finish(turnedPart([[-1, 0.8, 0.5], [-0.2, 1, 1], [0.8, 1, 1], [1, 0.9, 1], [0.7, 0.84, 0.5]], 0.07, 0.035, 16, "#98a0b0", 0, 1.33, 0.7), STEEL);
@@ -668,15 +668,28 @@ function handlebar(color: string): THREE.Mesh[] {
 
 /** A lens: a shallow dome bulging along +y from its rim, a meter across. */
 const lensGeo = new THREE.LatheGeometry([[0.5, 0], [0.42, 0.12], [0.24, 0.2], [0, 0.23]].map(([a, b]) => new THREE.Vector2(a, b)), 16);
-/** A round headlight or tail light on the front (or back) of a ride: a steel housing and a lens that's lit. */
+/**
+ * A round headlight on the front of a ride, or a tail light on its `back`: a steel housing with a rolled bezel, and in it
+ * four bright LEDs behind dark glass, or a red lens that's lit all over. Far off both are a lit disc.
+ */
 function lamp(color: string, r: number, x: number, y: number, z: number, back = false): THREE.Mesh[] {
   const d = back ? -1 : 1;
   const lens = part(lensGeo, color, false);
   lens.scale.setScalar(r * 2);
   lens.position.set(x, y, z + d * r * 0.62);
   lens.rotation.x = (d * Math.PI) / 2;
-  const turned = (m: THREE.Mesh) => finish(back ? m : smooth(m, cylFine), STEEL);
-  return [turned(cyl("#5a5f6e", r * 1.3, r * 1.1, x, y, z, Math.PI / 2, 0, 0, false)), fine(turned(cyl(METAL, r * 1.12, r * 0.2, x, y, z + d * r * 0.52, Math.PI / 2, 0, 0, false))), finish(lens, LAMP)];
+  const plain = [finish(cyl("#5a5f6e", r * 1.3, r * 1.1, x, y, z, Math.PI / 2, 0, 0, false), STEEL), finish(lens, LAMP)];
+  if (back) return [...plain, fine(finish(cyl(METAL, r * 1.12, r * 0.2, x, y, z - r * 0.52, Math.PI / 2, 0, 0, false), STEEL))];
+  const onLens = (size: number, cx: number, cy: number, lift: number): Place => (a, b) => {
+    const [u, v] = [cx + a * size, cy + b * size];
+    return { p: new THREE.Vector3(x + u * r, y + v * r, z + r * (0.5 + lift + 0.26 * (1 - u * u - v * v))), n: new THREE.Vector3(u * 0.5, v * 0.5, 1).normalize() };
+  };
+  return [
+    ...plain.map(farOnly),
+    fine(finish(turnedPart([[-1, 0.5, 0.6], [-0.86, 0.8, 0.9], [-0.1, 0.97, 1], [0.7, 1, 1], [1, 0.95, 1], [0.94, 0.84, 0.9], [0.5, 0.8, 0.4]], r * 1.32, r * 0.72, 18, "#8a92a3", x, y, z), STEEL)),
+    fine(finish(part(pad(onLens(1.02, 0, 0, 0), 2, 18, 2, 1, 0.5), "#1b2130", false), PAINT)),
+    ...[[-0.4, 0.4], [0.4, 0.4], [-0.4, -0.4], [0.4, -0.4]].map(([cx, cy]) => fine(finish(part(pad(onLens(0.33, cx, cy, 0.05), 2, 10, 1), color, false), LAMP))),
+  ];
 }
 
 /** The roll of a scarf round a neck. */
@@ -1839,31 +1852,45 @@ function makeAnimal(id: string, team: string): AnimalRig {
       // Buggy with a launcher on the hood and a roll cage.
       const GREEN = "#0f9f80";
       const tub: Slice[] = [
-        { z: 1.3, belly: 0.3, wide: 0.42, deck: 0.32, low: 0.5, line: 0.62, top: 0.7, crown: 0.02 },
-        { z: 1.16, belly: 0.4, wide: 0.5, deck: 0.38, low: 0.47, line: 0.67, top: 0.79 },
-        { z: 0.7, belly: 0.5, wide: 0.57, deck: 0.42, low: 0.46, line: 0.74, top: 0.93 },
-        { z: 0.24, belly: 0.54, wide: 0.62, deck: 0.46, low: 0.46, line: 0.78, top: 1.02 },
-        { z: 0.12, belly: 0.54, wide: 0.62, deck: 0.5, low: 0.46, line: 0.78, top: 0.95, crown: 0 },
-        { z: -0.75, belly: 0.54, wide: 0.62, deck: 0.5, low: 0.46, line: 0.8, top: 0.94, crown: 0 },
-        { z: -1.0, belly: 0.46, wide: 0.58, deck: 0.46, low: 0.54, line: 0.84, top: 1.0 },
-        { z: -1.2, belly: 0.36, wide: 0.5, deck: 0.4, low: 0.66, line: 0.86, top: 0.97 },
+        { z: 1.36, belly: 0.26, wide: 0.38, deck: 0.24, low: 0.5, line: 0.58, top: 0.64, crown: 0.02 },
+        { z: 1.24, belly: 0.36, wide: 0.48, deck: 0.29, low: 0.47, line: 0.63, top: 0.745 },
+        { z: 0.7, belly: 0.48, wide: 0.57, deck: 0.35, low: 0.46, line: 0.72, top: 0.93 },
+        { z: 0.24, belly: 0.54, wide: 0.62, deck: 0.42, low: 0.46, line: 0.78, top: 1.03 },
+        { z: 0.14, belly: 0.54, wide: 0.62, deck: 0.47, low: 0.46, line: 0.78, top: 0.95, crown: 0 },
+        { z: -0.75, belly: 0.54, wide: 0.62, deck: 0.47, low: 0.46, line: 0.8, top: 0.94, crown: 0 },
+        { z: -1.0, belly: 0.46, wide: 0.58, deck: 0.42, low: 0.54, line: 0.84, top: 1.0 },
+        { z: -1.2, belly: 0.36, wide: 0.5, deck: 0.36, low: 0.66, line: 0.86, top: 0.97 },
       ];
       add(finish(part(hull(tub), GREEN), PAINT));
       add(finish(part(band(tub, 0.15, 0.012), team, false), PAINT));
-      // A raised hood panel with a dark gap round it, and louvers beside the stripe.
-      const hood = (inset: number, lift: number): Slice[] =>
-        [[1.08, 0.33], [0.7, 0.4], [0.32, 0.43]].map(([z, half], k) => ({ z: z + (k === 0 ? -inset : k === 2 ? inset : 0), belly: half - inset, wide: half - inset, deck: half - inset - 0.03, low: 0.6, line: 0.7, top: 0.62 + 0.21 * (1.86 - z) + lift, crown: 0.035 }));
-      add(fine(finish(part(hull(hood(0, 0.0)), "#1c3a35", false), 0)), finish(part(hull(hood(0.025, 0.03)), GREEN, false), PAINT));
-      add(finish(part(band(hood(0.025, 0.03), 0.15, 0.012), team, false), PAINT));
+      // The hood is a panel of its own: a seam down each side of it and across it at both ends, with slots beside the stripe.
+      const onHood = (x: number, z: number, lift: number): Spot => {
+        const { deck, top, crown = 0.03 } = sliceAt(tub, z);
+        const ahead = sliceAt(tub, z + 0.02);
+        const slope = new THREE.Vector3(Math.sign(x) * (crown / deck), 1, (top - ahead.top) / 0.02).normalize();
+        return { p: new THREE.Vector3(x, top + crown * (1 - Math.abs(x) / deck), z).addScaledVector(slope, lift), n: slope };
+      };
+      const cutHood = (path: Spot[], color: string) => add(fine(finish(part(seam(path, 0.026), color, false), PAINT)));
+      for (const z of [1.17, 0.36]) {
+        const half = sliceAt(tub, z).deck - 0.045;
+        cutHood(span(-0.15, 0.15, 2).map((x) => onHood(x, z, 0.02)), team);
+        for (const s of [-1, 1]) cutHood([onHood(s * 0.15, z, 0.008), onHood(s * half, z, 0.008)], GREEN);
+      }
       for (const s of [-1, 1]) {
-        for (let k = 0; k < 4; k++) add(block("#0d2b26", 0.15, 0.03, 0.035, s * 0.28, 0.925 + k * 0.0168, 0.62 - k * 0.08));
+        cutHood(span(1.17, 0.36, 4).map((z) => onHood(s * (sliceAt(tub, z).deck - 0.045), z, 0.008)), GREEN);
+        for (let k = 0; k < 4; k++) {
+          const slot: Place = (a, b) => onHood(s * (0.235 + a * 0.065), 0.68 - k * 0.075 + b * 0.02, 0.006);
+          add(fine(finish(part(pad(slot, 2.4, 12, 1, 0.08, 0.6), "#14171d", false), RUBBER)));
+        }
         // Headlights in steel housings, tail lights, side slots and a rock slider between the wheels.
-        add(...lamp("#fff1c4", 0.115, s * 0.4, 0.83, 1.17), ...lamp("#ff3b3b", 0.07, s * 0.36, 0.86, -1.2, true));
+        add(...lamp("#fff1c4", 0.105, s * 0.43, 0.7, 1.41), ...lamp("#ff3b3b", 0.07, s * 0.36, 0.86, -1.2, true));
+        // A bracket holds each headlight out on the bull bar.
+        add(finish(block(DARK_STEEL, 0.14, 0.1, 0.05, s * 0.33, 0.7, 1.355), STEEL));
         // An air intake raked back into its side, ringed in steel, with three blades across it.
         const side: Place = (a, b) => ({ p: new THREE.Vector3(s * (0.617 - (b < 0 ? b * b * 0.016 : 0)), 0.66 + b * 0.085, 0.02 + a * 0.2 - b * 0.07), n: new THREE.Vector3(s, 0, 0) });
-        const mouth = edge(side, 3.2, 20);
+        const ring = edge(side, 3.2, 20);
         add(fine(finish(part(pad(side, 3.2, 20, 2, 0.06, 0.6), "#14171d", false), RUBBER)));
-        add(fine(finish(part(cord(mouth, 0.017, 5, true), DARK_STEEL, false), STEEL)));
+        add(fine(finish(part(cord(ring, 0.017, 5, true), DARK_STEEL, false), STEEL)));
         for (let k = 0; k < 3; k++) {
           const blade = finish(block("#3a3f4d", 0.03, 0.19, 0.03, s * 0.622, 0.66, 0.13 - k * 0.11), STEEL);
           blade.rotation.x = -0.68;
@@ -1882,8 +1909,9 @@ function makeAnimal(id: string, team: string): AnimalRig {
       const rim = edge((a, b) => ({ p: new THREE.Vector3(a * 0.46, 0.965, -0.36 + b * 0.46), n: new THREE.Vector3(0, 1, 0) }), 5, 24);
       add(fine(finish(part(cord(rim, 0.032, 6, true), TIRE, false), RUBBER)));
       // The grille: a dark mouth in the nose with steel slats, behind the bull bar.
-      add(block("#17161f", 0.62, 0.17, 0.1, 0, 0.6, 1.28));
-      for (let k = 0; k < 7; k++) add(finish(block(METAL, 0.025, 0.14, 0.03, -0.24 + k * 0.08, 0.6, 1.335), STEEL));
+      const mouth: Place = (a, b) => ({ p: new THREE.Vector3(a * (0.27 + b * 0.03), 0.565 + b * 0.055, 1.366), n: new THREE.Vector3(0, 0, 1) });
+      add(fine(finish(part(pad(mouth, 5, 20, 1, 0.08, 0.5), "#14171d", false), RUBBER)), fine(finish(part(cord(edge(mouth, 5, 20), 0.013, 5, true), DARK_STEEL, false), STEEL)));
+      for (let k = 0; k < 6; k++) add(finish(block(METAL, 0.02, 0.1, 0.025, -0.175 + k * 0.07, 0.565, 1.375), STEEL));
       // The bull bar: a bent hoop standing on a bumper whose ends turn back.
       add(finish(part(cord(bent([[-0.24, 0.44, 1.3], [-0.28, 0.84, 1.4], [0.28, 0.84, 1.4], [0.24, 0.44, 1.3]], [0, -0.23, 1]), 0.04, 8), DARK_STEEL), STEEL));
       add(finish(part(cord(bent([[-0.6, 0.5, 1.16], [-0.48, 0.5, 1.33], [0.48, 0.5, 1.33], [0.6, 0.5, 1.16]], [0, 1, 0], 0.05), 0.045, 8), DARK_STEEL), STEEL));

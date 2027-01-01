@@ -41,7 +41,7 @@ export function fenderShapes(r: number, w: number, side: number, from: number, t
     const reach = w * (0.66 + 0.34 * smoothstep(u, 0, 0.42));
     const c = crease(u);
     const crown = 0.045 + 0.085 * Math.sin(Math.PI * Math.min(1, 0.12 + u * 0.8));
-    const up = v < c ? 0.018 + (crown - 0.018) * (v / c) : crown - (crown + 0.015) * ((v - c) / (1 - c)) ** 1.2;
+    const up = v < c ? 0.018 + (crown - 0.018) * (v / c) : crown - (crown + 0.022) * ((v - c) / (1 - c)) ** 1.9;
     const out = r + up + 0.045 * smoothstep(u, 0.72, 1) * v;
     return new THREE.Vector3(side * v * reach, Math.sin(a) * out, Math.cos(a) * out);
   };
@@ -58,11 +58,13 @@ export function fenderShapes(r: number, w: number, side: number, from: number, t
   // Close together at its ends, where its corners turn.
   const rows = [0, 0.04, 0.1, 0.19, 0.3, 0.42, 0.54, 0.66, 0.77, 0.86, 0.94, 1];
 
+  // The crease is bevelled: a strip this wide to each side of it, facing halfway between the two, catches a line of light.
+  const bevel = 0.011 / w;
   const shell = new Mesher();
   for (const outer of [false, true]) {
     knit(shell, rows.map((u) => {
       const c = crease(u);
-      const across = outer ? [c, c + (1 - c) * 0.35, c + (1 - c) * 0.72, 1] : [0, 0.07, c];
+      const across = outer ? [c + bevel, c + (1 - c) * 0.3, c + (1 - c) * 0.56, c + (1 - c) * 0.8, 1] : [0, 0.07, c - bevel];
       // Dark where it runs into the body.
       return across.map((v) => {
         const spot = at(u, v, outer);
@@ -70,6 +72,12 @@ export function fenderShapes(r: number, w: number, side: number, from: number, t
       });
     }));
   }
+  knit(shell, rows.map((u) => {
+    const c = crease(u);
+    const [a, b] = [at(u, c - bevel, false), at(u, c + bevel, true)];
+    const n = a.n.clone().add(b.n).normalize();
+    return [shell.corner(a.p, n, 1), shell.corner(b.p, n, 1)];
+  }));
 
   const liner = new Mesher();
   knit(liner, span(0, 1, 6).map((u) => [0, crease(u), 1].map((v) => {
