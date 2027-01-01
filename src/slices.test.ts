@@ -30,6 +30,19 @@ describe("slices", () => {
     expect(c.turns).toBeLessThanOrEqual(2);
   });
 
+  it("works a little longer at a time where the page takes long over its turns, so opening isn't mostly waiting", async () => {
+    const c = clock();
+    const turn = c.turn;
+    c.turn = async () => {
+      c.t += 20;
+      await turn();
+    };
+    await inSlices(steps(c, 200, 1), 8, c);
+    // 200 ms of work: at 8 ms a slice it would stop 25 times.
+    expect(c.turns).toBeLessThanOrEqual(8);
+    expect(c.longest).toBeLessThanOrEqual(33);
+  });
+
   it("out of sight it hardly stops, since a hidden page's timers run once a second", async () => {
     const c = clock(false);
     await inSlices(steps(c, 100, 3), 8, c);
