@@ -3,7 +3,7 @@ import { ANIMALS, ANIMAL_IDS } from "./animals";
 import { SUN_DIR } from "./atmos";
 import { createMatch } from "./sim";
 import { isWater, mapFor } from "./terrain";
-import { titleCast, titleStage } from "./titlecast";
+import { castOf, titleStage } from "./titlecast";
 
 const demo = () =>
   createMatch({ seed: 3, humanAnimal: "lion", perTeam: 8, duration: 180, flagsPerTeam: 1, mode: "capture", map: mapFor(8), difficulty: "medium", world: "home" });
@@ -11,7 +11,7 @@ const demo = () =>
 describe("the title screen's cast", () => {
   it("is three different animals, yours first, whichever you ride", () => {
     for (const id of ANIMAL_IDS) {
-      const cast = titleCast(id);
+      const cast = castOf(id);
       expect(cast[0]).toBe(id);
       expect(new Set(cast).size).toBe(3);
       for (const c of cast) expect(ANIMALS[c]).toBeTruthy();

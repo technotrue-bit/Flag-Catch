@@ -16,6 +16,7 @@
  * Pure: no materials, no scene. critters.ts decides which parts join.
  */
 import * as THREE from "three";
+import { type Steps, drain } from "./slices";
 
 /** Grid spacing (m) the surface is meshed at. */
 export const SCULPT_CELL = 0.06;
@@ -197,6 +198,11 @@ function splitNear(verts: number[], tris: number[], spots: ReadonlyArray<{ at: T
  * the surface crosses, joining the four cubes round it.
  */
 export function sculpt(parts: readonly SculptPart[], cell = SCULPT_CELL, blend = SCULPT_BLEND): Sculpted {
+  return drain(sculptSteps(parts, cell, blend));
+}
+
+/** The sculpting a row at a time (see slices.ts). */
+export function* sculptSteps(parts: readonly SculptPart[], cell = SCULPT_CELL, blend = SCULPT_BLEND): Steps<Sculpted> {
   const field = sculptField(parts, blend);
   const shapes = parts.map(shapeOf);
   // The grid: round every part, a fillet and a cell to spare.
@@ -216,6 +222,7 @@ export function sculpt(parts: readonly SculptPart[], cell = SCULPT_CELL, blend =
   const f = new Float32Array(nx * ny * nz);
   const p = new THREE.Vector3();
   for (let k = 0; k < nz; k++) {
+    yield;
     for (let j = 0; j < ny; j++) {
       for (let i = 0; i < nx; i++) {
         f[at(i, j, k)] = field(p.set(box.min.x + i * cell, box.min.y + j * cell, box.min.z + k * cell));
@@ -227,6 +234,7 @@ export function sculpt(parts: readonly SculptPart[], cell = SCULPT_CELL, blend =
   const verts: number[] = [];
   const v = [0, 0, 0, 0, 0, 0, 0, 0];
   for (let k = 0; k < nz - 1; k++) {
+    yield;
     for (let j = 0; j < ny - 1; j++) {
       for (let i = 0; i < nx - 1; i++) {
         let inside = 0;
@@ -278,6 +286,7 @@ export function sculpt(parts: readonly SculptPart[], cell = SCULPT_CELL, blend =
     // (Not one buried in the rest of the shape.)
     if (field(end) > -cell / 2) tips.push({ at: end, reach: tip.radius * 1.2 + cell });
   }
+  yield;
   const whole = tris.slice();
   const corners = verts.length / 3;
   splitNear(verts, tris, tips);
@@ -300,6 +309,7 @@ export function sculpt(parts: readonly SculptPart[], cell = SCULPT_CELL, blend =
   };
   const q = new THREE.Vector3();
   for (let i = 0; i < nv; i++) {
+    if (i % 32 === 31) yield;
     q.fromArray(pos, i * 3);
     for (let step = 0; step < 3; step++) {
       const d = field(p.copy(q));
@@ -337,6 +347,7 @@ export function sculpt(parts: readonly SculptPart[], cell = SCULPT_CELL, blend =
   const dist = new Float32Array(parts.length);
   const step = 0.06;
   for (let i = 0; i < nv; i++) {
+    if (i % 32 === 31) yield;
     q.fromArray(pos, i * 3);
     let near = Infinity;
     for (let s = 0; s < shapes.length; s++) near = Math.min(near, (dist[s] = shapeDistance(shapes[s], q)));

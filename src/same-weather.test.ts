@@ -15,6 +15,7 @@ import mainSource from "./main.ts?raw";
 import { type OnlineSetup, guestMatch, hostMatch, newSetup } from "./net/match";
 import { mulberry32 } from "./rng";
 import { type Match, createMatch, isMode } from "./sim";
+import { drain } from "./slices";
 import { mapFor, presetFor } from "./terrain";
 import * as weather from "./weather";
 import type { WeatherKind, WeatherState } from "./weather";
@@ -22,7 +23,7 @@ import { WORLDS, worldById } from "./worlds";
 
 /** What starts a match, in main.ts, and what those lean on. */
 const LIFTED = [
-  "makeWorld", "installMatch", "newMatch", "clampInt", "bootsToTitle",
+  "makeWorld", "islandSteps", "resumeSteps", "installMatch", "newMatch", "clampInt", "bootsToTitle",
   "freshMatch", "titleDemoMatch", "startTitleDemo", "startDaily",
   "hostStart", "guestStart", "beginOnlineMatch",
   "saveSession", "clearSession", "resumeSession", "SESSION_KEY", "SESSION_PREFIX", "SESSION_MAX_MS",
@@ -48,7 +49,8 @@ const code = (() => {
   const text = src.statements
     .filter((s) => named(s).some((n) => all.includes(n)))
     .map((s) => (ts.isVariableStatement(s) && LOADED.includes(named(s)[0]) ? `${named(s)[0]} = ${s.declarationList.declarations[0].initializer!.getText(src)};` : s.getText(src)));
-  return ts.transpile(text.join("\n"), { target: ts.ScriptTarget.ES2022 });
+  // (Opening, the page builds its island a little at a time. Here it's all done at once.)
+  return ts.transpile(text.join("\n").replace(/\bawait /g, ""), { target: ts.ScriptTarget.ES2022 });
 })();
 
 /** Anything on the screen: call it, read it or set it, and nothing happens. */
@@ -103,7 +105,8 @@ function open(query: string, stored: Map<string, string> = new Map()): Page {
     // The game itself, for real.
     ...weather, ANIMALS, WORLDS, createMatch, dailyFor, isMedicAnimal, isMode, mapFor, presetFor, worldById, newSetup, hostMatch, guestMatch, encodeCheckpoint, decodeCheckpoint, bytesToBase64, base64ToBytes,
     drawn: undefined, builds: 0,
-    buildWorld: (_scene: unknown, m: Match) => {
+    drain, inSlices: drain, riderSteps: function* () {},
+    worldSteps: function* (_scene: unknown, m: Match) {
       state.drawn = { ...m.weather };
       state.builds = (state.builds as number) + 1;
       return { weather: { ...m.weather }, dispose() {} };
