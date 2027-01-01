@@ -79,9 +79,16 @@ float rideMatte = 0.0;
 float rideIron = 0.0;
 float rideShine = 1.0;
 float rideBright = 0.0;
+float rideVivid = 0.0;
 #ifdef WEAR
 uniform sampler3D uWear;
 #endif
+
+/** How bright and pure a color is: 1 for yellow or a team's blue, 0 for white, gray or a deep green. In the shade those keep a glow, as enamel does, where plain dimming turns yellow to brown. */
+float vivid( const in vec3 c ) {
+	float most = max( c.r, max( c.g, c.b ) );
+	return ( 1.0 - min( c.r, min( c.g, c.b ) ) / max( most, 0.001 ) ) * smoothstep( 0.4, 0.95, most );
+}
 `;
 
 /**
@@ -99,51 +106,52 @@ export const RIDE_SURFACE = /* glsl */ `{
 	#ifdef WEAR
 	vec3 across = dFdx( vViewPosition );
 	vec3 down = dFdy( vViewPosition );
-	float bend = - dot( dFdx( normal ), across ) - dot( dFdy( normal ), down );
 	float span = max( dot( across, across ), dot( down, down ) );
-	if ( vSoft < 0.4 && vSoft > -0.5 && vInk < 0.5 ) {
-		float size = 0.5 * log2( span ) + ${Math.log2(WEAR_SIZE * CHIPS).toFixed(2)};
+	float bend = - ( dot( dFdx( normal ), across ) + dot( dFdy( normal ), down ) ) / max( dot( across, across ) + dot( down, down ), 1e-9 );
+	float edge = smoothstep( 15.0, 45.0, bend ) * ( 1.0 - smoothstep( 4e-5, 3e-4, span ) );
+	float solid = step( 0.99, bare );
+	// Where something drags along it: a blade's edge, or paint that's worn right through.
+	float scraped = step( abs( vSoft - ${SCRAPED.toFixed(2)} ), 0.005 );
+	float thin = smoothstep( 0.08, 0.3, bare ) * ( 1.0 - solid );
+	// What slides past the ride has no marks of its own.
+	float still = ( 1.0 - scraped ) * step( ${((SCRAPED + LINKS) / 2).toFixed(2)}, vSoft );
+	float satin = solid * still;
+	// Down in the seams and round the bolts. (A part that only stands in another's shade is never this dark.)
+	float dirt = smoothstep( 0.3, 0.1, vOcc );
+	// Most of a panel is plain paint, with nothing to add to it; nor does any of it show where a pixel covers a finger's breadth.
+	if ( ( metal + rideIron ) * ( edge + thin + scraped + satin + rideIron + dirt ) > 0.01 && vInk < 0.5 && span < 3e-4 ) {
+		vec2 chip = vec2( 0.5 );
+		vec2 scrape = vec2( 0.5 );
+		float size = 0.5 * log2( span );
+		if ( scraped + thin > 0.0 ) scrape = textureLod( uWear, vMade * vec3( ${SCRAPE[0].toFixed(1)}, ${SCRAPE[1].toFixed(1)}, ${SCRAPE[1].toFixed(1)} ), size + ${Math.log2(WEAR_SIZE * SCRAPE[0]).toFixed(2)} ).rg;
 		// (Turned off the ride's own axes, or its flat panels would show the tile's grid.)
-		vec2 chip = textureLod( uWear, vec3( dot( vMade, vec3( 2.0, - 2.0, 1.0 ) ), dot( vMade, vec3( 1.0, 2.0, 2.0 ) ), dot( vMade, vec3( 2.0, 1.0, - 2.0 ) ) ) * ${(CHIPS / 3).toFixed(3)}, size ).rg;
-		vec2 scrape = textureLod( uWear, vMade * mix( vec3( ${SCRAPE[0].toFixed(1)}, ${SCRAPE[1].toFixed(1)}, ${SCRAPE[1].toFixed(1)} ), vec3( ${PITS.toFixed(1)} ), rideIron ), size + ${Math.log2(SCRAPE[0] / CHIPS).toFixed(2)} - ${Math.log2(SCRAPE[0] / PITS).toFixed(2)} * rideIron ).rg;
-		float edge = smoothstep( 15.0, 45.0, bend / max( dot( across, across ) + dot( down, down ), 1e-9 ) ) * ( 1.0 - smoothstep( 4e-5, 3e-4, span ) );
+		if ( still > 0.5 ) chip = textureLod( uWear, vec3( dot( vMade, vec3( 2.0, - 2.0, 1.0 ) ), dot( vMade, vec3( 1.0, 2.0, 2.0 ) ), dot( vMade, vec3( 2.0, 1.0, - 2.0 ) ) ) * ( rideIron > 0.5 ? ${(PITS / 3).toFixed(3)} : ${(CHIPS / 3).toFixed(3)} ), size + ( rideIron > 0.5 ? ${Math.log2(WEAR_SIZE * PITS).toFixed(2)} : ${Math.log2(WEAR_SIZE * CHIPS).toFixed(2)} ) ).rg;
 		// Worn paint goes in flakes and scrapes, new paint only in chips off its edges.
-		float held = mix( chip.r, clamp( 0.5 + 1.25 * ( 0.5 * chip.r + 0.5 * scrape.r - 0.5 ), 0.0, 1.0 ), smoothstep( 0.08, 0.3, bare ) );
+		float held = mix( chip.r, clamp( 0.5 + 0.625 * ( chip.r + scrape.r - 1.0 ), 0.0, 1.0 ), thin );
 		// (A little wear shows only along the edges: a flat panel keeps its paint until something has scraped it.)
 		float take = bare * 1.1 - 0.08 + edge * ( 0.14 + min( 4.0 * bare, 0.3 ) );
 		// A chip's edge is as sharp as a pixel can show; where paint is scraped away, it thins.
-		float thin = smoothstep( 0.08, 0.3, bare );
 		float blur = mix( clamp( 16.0 * sqrt( span ), 0.01, 0.07 ), 0.16, thin );
-		gone = max( smoothstep( held - blur, held + blur, take ), step( 0.99, bare ) );
+		gone = max( smoothstep( held - blur, held + blur, take ), solid );
 		// The paint's own thickness shows as a pale rim round what's gone.
 		float rim = ( smoothstep( held - blur - 0.035, held - blur, take ) - gone ) * ( 1.0 - thin ) * smoothstep( 0.0, 0.05, take );
-		float paint = metal * ( 1.0 - gone );
 		float steel = metal * gone;
-		// Scrapes where something drags along it, a faint cloudiness on the rest.
-		float drawn = steel * ( abs( vSoft - ${SCRAPED.toFixed(2)} ) < 0.005 ? 1.0 : thin * ( 1.0 - step( 0.99, bare ) ) );
-		float satin = steel * step( abs( vSoft - ${STEEL.toFixed(2)} ), 0.005 );
+		float drawn = steel * max( scraped, thin );
 		vec3 c = diffuseColor.rgb;
-		c = mix( c, c * 1.3 + 0.05, paint * max( 0.6 * edge, 0.4 * rim ) );
-		c = mix( c, vec3( 0.25, 0.275, 0.33 ), steel * ( 1.0 - step( 0.99, bare ) ) );
-		c *= 1.0 + drawn * ( 0.3 * scrape.r - 0.15 + 0.5 * edge ) + satin * ( 0.24 * chip.r - 0.12 ) + steel * 0.5 * edge + rideIron * ( 0.14 * scrape.r + 0.12 * chip.r - 0.13 + 0.9 * edge );
-		// Dirt, down in the seams and round the bolts. (A part that only stands in another's shade is never this dark.)
-		float dirt = smoothstep( 0.3, 0.1, vOcc ) * ( 0.4 + 0.6 * chip.g ) * ( 1.0 - ${near(RUBBER)} );
-		c = mix( c, vec3( 0.105, 0.075, 0.045 ), 0.7 * dirt );
-		diffuseColor.rgb = c;
-		// (Lacquer that's worn is smeared, too.)
+		c = mix( c, c * 1.3 + 0.05, metal * ( 1.0 - gone ) * max( 0.6 * edge, 0.4 * rim ) );
+		c = mix( c, vec3( 0.25, 0.275, 0.33 ), steel * ( 1.0 - solid ) );
+		// Bare steel is a little cloudy, and brighter where it's rubbed.
+		c *= 1.0 + drawn * ( 0.3 * scrape.r - 0.15 + 0.5 * edge ) + satin * ( 0.24 * chip.r - 0.12 ) + steel * 0.5 * edge + rideIron * ( 0.14 * chip.g + 0.12 * chip.r - 0.13 + 0.9 * edge );
+		dirt *= 0.4 + 0.6 * chip.g;
+		diffuseColor.rgb = mix( c, vec3( 0.105, 0.075, 0.045 ), 0.7 * dirt );
 		rideBright = drawn;
-		rideShine = ( 1.0 - 0.8 * dirt ) * ( 1.0 + ( chip.g - 0.5 ) * ( 0.06 + 0.3 * smoothstep( 0.0, 0.05, bare ) ) );
-		normal = normalize( normal + normalMatrix * ( drawn * vec3( 0.4 * ( scrape.g - 0.5 ), 0.0, 0.0 ) + satin * 0.07 * vec3( chip - 0.5, 0.0 ) + rideIron * 0.28 * vec3( scrape - 0.5, 0.0 ) ) );
-		// What's gone lies a little lower, so a chip has an edge that catches the light and one that's in shade.
-		float step0 = 0.0018 * metal * ( 1.0 - thin );
-		vec3 r1 = cross( normal, down );
-		vec3 r2 = cross( across, normal );
-		float det = - dot( across, r1 );
-		normal = normalize( abs( det ) * normal + sign( det ) * step0 * ( dFdx( gone ) * r1 + dFdy( gone ) * r2 ) );
+		rideShine = 1.0 - 0.8 * dirt;
+		normal = normalize( normal + normalMatrix * vec3( 0.4 * drawn * ( scrape.g - 0.5 ) + ( 0.07 * satin + 0.28 * rideIron ) * ( chip.r - 0.5 ), ( 0.07 * satin + 0.28 * rideIron ) * ( chip.g - 0.5 ), 0.0 ) );
 	}
 	#endif
 	rideSteel = metal * gone;
 	ridePaint = metal - rideSteel;
+	rideVivid = ridePaint > 0.0 ? vivid( diffuseColor.rgb ) : 0.0;
 }
 `;
 
@@ -163,12 +171,6 @@ export function rideWear(shader: { vertexShader: string; fragmentShader: string;
 
 /** Goes after the plush light's own functions, which it calls. */
 export const RIDE_LIGHTS = /* glsl */ `${RIDE_PARTS}${RIDE_SKY}
-/** How bright and pure a color is: 1 for yellow or a team's blue, 0 for white, gray or a deep green. In the shade those keep a glow, as enamel does, where plain dimming turns yellow to brown. */
-float vivid( const in vec3 c ) {
-	float most = max( c.r, max( c.g, c.b ) );
-	return ( 1.0 - min( c.r, min( c.g, c.b ) ) / max( most, 0.001 ) ) * smoothstep( 0.4, 0.95, most );
-}
-
 void RE_Direct_Ride( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in ToonMaterial material, inout ReflectedLight reflectedLight ) {
 	if ( rideMatte > 0.5 ) {
 		float w = smoothstep( -0.2, 1.0, dot( geometryNormal, directLight.direction ) );
@@ -192,7 +194,7 @@ void RE_Direct_Ride( const in IncidentLight directLight, const in vec3 geometryP
 	if ( paint > 0.5 ) {
 		// Deep in the shade, and brightest where the flakes under the lacquer throw the sun back at you.
 		float w = smoothstep( -0.25, 1.0, nl );
-		vec3 level = mix( vec3( 0.2, 0.21, 0.3 ) * ( 1.0 + 2.3 * vivid( material.diffuseColor ) ), vec3( 0.68 + 0.5 * pow( nh, 5.0 ) ), w ) * pow( vOcc, 1.3 );
+		vec3 level = mix( vec3( 0.2, 0.21, 0.3 ) * ( 1.0 + 2.3 * rideVivid ), vec3( 0.68 + 0.5 * pow( nh, 5.0 ) ), w ) * pow( vOcc, 1.3 );
 		own.directDiffuse = level * sun.color * BRDF_Lambert( material.diffuseColor );
 	} else RE_Direct_Toon( sun, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, own );
 	vec3 lit = own.directDiffuse;
@@ -216,7 +218,7 @@ void RE_IndirectDiffuse_Ride( const in vec3 irradiance, const in vec3 geometryPo
 	RE_IndirectDiffuse_Toon( irradiance, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, own );
 	#if NUM_HEMI_LIGHTS > 0
 	// Paint falls off toward its undersides, which see only the ground.
-	own.indirectDiffuse *= mix( 1.0, smoothstep( -1.1, 0.7, dot( geometryNormal, hemisphereLights[ 0 ].direction ) ) * ( 1.0 + 1.3 * vivid( material.diffuseColor ) ), paint );
+	own.indirectDiffuse *= mix( 1.0, smoothstep( -1.1, 0.7, dot( geometryNormal, hemisphereLights[ 0 ].direction ) ) * ( 1.0 + 1.3 * rideVivid ), paint );
 	reflectedLight.indirectDiffuse += own.indirectDiffuse;
 	if ( paint + steel > 0.5 ) {
 		vec3 mirror = rideSky( reflect( - geometryViewDir, geometryNormal ), ( 0.28 - 0.18 * rideBright ) * steel );
@@ -224,7 +226,7 @@ void RE_IndirectDiffuse_Ride( const in vec3 irradiance, const in vec3 geometryPo
 		// White mirrors less, or it would burn out; what's bright and pure, as yellow is, mirrors more, in its own color.
 		float pale = smoothstep( 0.25, 0.6, dot( material.diffuseColor, vec3( 0.3, 0.59, 0.11 ) ) );
 		vec3 hue = material.diffuseColor / max( max( material.diffuseColor.r, max( material.diffuseColor.g, material.diffuseColor.b ) ), 0.25 );
-		vec3 share = paint * ( 0.24 * ( 1.0 - 0.55 * pale ) * ${FLAKES} + 0.5 * vivid( material.diffuseColor ) * hue + 0.45 * edge ) + steel * mix( material.diffuseColor, vec3( 1.0 ), edge ) * ( 1.15 + 0.6 * rideBright );
+		vec3 share = paint * ( 0.24 * ( 1.0 - 0.55 * pale ) * ${FLAKES} + 0.5 * rideVivid * hue + 0.45 * edge ) + steel * mix( material.diffuseColor, vec3( 1.0 ), edge ) * ( 1.15 + 0.6 * rideBright );
 		reflectedLight.indirectDiffuse += share * mirror * ( 0.15 + 0.85 * vOcc ) * rideShine * ( 1.0 - vInk );
 	}
 	#else

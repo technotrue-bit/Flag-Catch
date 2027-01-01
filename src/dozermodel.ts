@@ -35,7 +35,7 @@ export const DOZER = {
 /** Its tracks: an idler at each end, the wheel that drives them held up high, and four rollers along the ground. */
 export const DOZER_TRACKS: Crawler = {
   belt: beltRound([[0.77, 0.335, 9], [-0.48, 0.73, 11], [-1.08, 0.335, 9]], 32, [[-0.68, 0.226, 5], [-0.33, 0.226, 5], [0.02, 0.226, 5], [0.37, 0.226, 5]]),
-  wide: 0.42, out: 0.8, drive: 1, bar: true, steel: "#4b4f5b", tips: "#a3aab7", teeth: "#8f96a3", face: COLOR.yellow,
+  wide: 0.42, out: 0.8, drive: 1, bar: true, steel: "#6b7180", bars: "#454954", tips: "#aab1be", teeth: "#868d9a", face: COLOR.yellow,
 };
 
 /** It's worked hard: a little of its paint is gone all over, most along its edges. */
@@ -354,7 +354,7 @@ function moldboard(team: string, blade: THREE.Group): void {
     // A box arm down the outside of the track, a brace from it up to the blade, and a ram from beside the engine.
     add(painted(loft([girder(s * 1.085, -0.27, -0.34, 0.035, 0.06), girder(s * 1.085, -0.27, -0.3, 0.045, 0.08), girder(s * 1.085, -0.31, 0.7, 0.045, 0.08), girder(s * 1.0, -0.3, 0.93, 0.05, 0.1)], ROUND), COLOR.yellow));
     add(along(TUBE, 0.06, [s * 1.03, -0.27, -0.24], [s * 1.145, -0.27, -0.24], 12, DARK_STEEL, STEEL));
-    add(fine(finish(rod(DARK_STEEL, 0.035, [s * 1.07, -0.27, 0.4], [s * 0.96, 0.12, 0.86]), STEEL)));
+    add(fine(finish(rod(METAL, 0.035, [s * 1.07, -0.27, 0.4], [s * 0.96, 0.12, 0.86]), STEEL)));
     add(...ram([s * 0.5, 0.42, 0.42], [s * 0.5, 0.06, 0.86], 0.055));
     add(near(loft([[0.33, 0.9, 0.095], [-0.1, 0.89, 0.1], [-0.42, 0.99, 0.13]].map(([y, z, d]): P3[] => [[s * 0.5 + 0.03, y, z], [s * 0.5 - 0.03, y, z], [s * 0.5 - 0.03, y, z - d], [s * 0.5 + 0.03, y, z - d]]), 0.4), COLOR.black, PAINT));
   }
