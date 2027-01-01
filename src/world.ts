@@ -4,7 +4,7 @@
  */
 import * as THREE from "three";
 import { groundTexture, worldTexture } from "./texfilter";
-import { DITHER_GLSL, ditherByOpacity } from "./dither";
+import { ditherByOpacity } from "./dither";
 import { type Daytime, lightFor, matteLight } from "./daytime";
 import { buildWildlife } from "./wildlife";
 import { ATMO, SUN_DIR, atmosphereFor, setAtmosphere, warmUngraded } from "./atmos";
@@ -56,7 +56,7 @@ import { type Trail, trailGap, trailWeight, trailsFor } from "./trails";
 import { PAINT_ATTR, groundRamp, paintFor, paintGround } from "./groundpaint";
 import { flowerMaterial, flowerShape } from "./flowers";
 import { isHeli } from "./animals";
-import { LENS_GLSL, lensFade, lensGap } from "./feel";
+import { SIGHT_GLSL, LENS_GLSL, lensFade, lensGap, sightFade } from "./feel";
 
 export interface World {
   /**
@@ -716,10 +716,7 @@ export function* worldSteps(
 
   yield;
   // The forest is cut into square patches, so the camera (and the sun's
-  // shadow box) only draws the patches it can see. Each tree part is drawn
-  // twice from the same placements: solid, and as a see-through ghost for
-  // the trees standing between the camera and you; ghosts are only drawn in
-  // the patches round the camera.
+  // shadow box) only draws the patches it can see.
   const patches = new Map<string, number[]>();
   spots.forEach((mtx, idx) => {
     const key = `${Math.floor(mtx.elements[12] / TREE_PATCH)},${Math.floor(mtx.elements[14] / TREE_PATCH)}`;
@@ -731,53 +728,47 @@ export function* worldSteps(
   const treeCopies: TreeCopy[][] = spots.map(() => []);
   /** Trees that can burn carry a color per copy (white: as made), made now so no shader is built mid match. */
   const burnable = def.tree !== "crystal";
-  const ghosts: Array<{ mesh: THREE.InstancedMesh; x: number; z: number }> = [];
-  /** Each patch's solid trees, with where it is and how high its tallest tree reaches. */
-  const solids: Array<{ meshes: THREE.InstancedMesh[]; x: number; z: number; top: number }> = [];
+  /** Each patch's trees, with where it is and how high its tallest tree reaches. */
+  const woods: Array<{ meshes: THREE.InstancedMesh[]; x: number; z: number; top: number }> = [];
   const treeLeaf = xmas ? mixHex(P.leaf, xmas.frostTint, xmas.foliageFrost * 0.28) : P.leaf;
   const treeLeafLight = xmas ? mixHex(P.leafLight, xmas.frostTint, xmas.foliageFrost) : P.leafLight;
-  /** One species' parts, its solid and see-through materials, and which solid parts are drawn fused. */
+  /** One species' parts, their materials, and which parts are drawn fused. */
   const kit = (style: string, leaf: string, leafLight: string) => {
     const parts = treeParts(style, P.trunk, leaf, leafLight, holiday, xmas?.lightPalette);
-    // Evergreens have low, wide cone boughs; widen their transparency lane so they fade cleanly before blocking sight.
+    // Evergreens have low, wide cone boughs, so they get out of the way sooner.
     const widePad = style === "pine" ? 0.65 : 0;
     const mats = parts.map((part, idx) => {
       const isCanopy = idx > 0 && look.grass;
       if (part.mat instanceof THREE.MeshBasicMaterial) owned.push(part.mat);
-      const solidMat = seeThrough(part.mat, false, isCanopy, widePad);
-      const ghostMat = seeThrough(part.mat, true, isCanopy, widePad);
+      const mat = duckAway(part.mat, part.offset, isCanopy, widePad);
       if (xmas && part.mat instanceof THREE.MeshBasicMaterial) {
         const base = part.mat.color.clone();
         const phase = idx * 1.45;
-        treeTwinkles.push(
-          { mat: solidMat as THREE.MeshBasicMaterial, base, phase },
-          { mat: ghostMat as THREE.MeshBasicMaterial, base, phase },
-        );
+        treeTwinkles.push({ mat: mat as THREE.MeshBasicMaterial, base, phase });
       }
-      return [solidMat, ghostMat];
+      return mat;
     });
-    owned.push(...mats.flat());
-    // The solid copies of parts that differ only in palette color (the leaves
-    // and the lighter top, or on Low the trunk too) are fused into one shape
-    // colored per vertex: one draw per patch for them, and one fewer in the
-    // sun's shadow pass. The see-through ghosts stay one per part, so they
-    // still blend in the same order.
-    const solidSets: Array<{ geo: THREE.BufferGeometry; mat: THREE.Material; members: number[] } | null | undefined> = parts.map(() => undefined);
+    owned.push(...mats);
+    // Parts that differ only in palette color (the leaves and the lighter top,
+    // or on Low the trunk too) are fused into one shape colored per vertex: one
+    // draw per patch for them, and one fewer in the sun's shadow pass.
+    const sets: Array<{ geo: THREE.BufferGeometry; mat: THREE.Material; members: number[] } | null | undefined> = parts.map(() => undefined);
     const lookOf = (i: number) => (i > 0 && look.grass ? "sway" : "still");
     const kindOf = (i: number) =>
       parts[i].mat instanceof THREE.MeshToonMaterial ? lookOf(i) : parts[i].mat instanceof THREE.MeshBasicMaterial ? `bulb-${lookOf(i)}` : null;
     for (const f of fuseParts(parts, kindOf)) {
       if (!f.geo) continue;
       const sway = f.members[0] > 0 && look.grass;
-      // Bulbs keep twinkling: each takes its color from its own part's solid material.
+      // Bulbs keep twinkling: each takes its color from its own part's material.
+      const first = parts[f.members[0]];
       const mat = f.bulbs
-        ? addBulbs(seeThrough(parts[f.members[0]].mat, false, sway, widePad) as THREE.MeshBasicMaterial, f.members.map((i) => mats[i][0] as THREE.MeshBasicMaterial))
-        : seeThrough(bakedToon(), false, sway, widePad);
+        ? addBulbs(duckAway(first.mat, first.offset, sway, widePad) as THREE.MeshBasicMaterial, f.members.map((i) => mats[i] as THREE.MeshBasicMaterial))
+        : duckAway(bakedToon(), first.offset, sway, widePad);
       owned.push(mat);
-      solidSets[f.members[0]] = { geo: f.geo, mat, members: f.members.slice() };
-      for (const i of f.members.slice(1)) solidSets[i] = null;
+      sets[f.members[0]] = { geo: f.geo, mat, members: f.members.slice() };
+      for (const i of f.members.slice(1)) sets[i] = null;
     }
-    return { parts, mats, solidSets };
+    return { parts, mats, sets };
   };
   // The world's own trees, and (see understory) dark evergreens among them.
   yield;
@@ -788,36 +779,32 @@ export function* worldSteps(
   yield;
   for (const [key, list] of patches) {
     const [px, pz] = key.split(",").map(Number);
-    const solid = { meshes: [] as THREE.InstancedMesh[], x: (px + 0.5) * TREE_PATCH, z: (pz + 0.5) * TREE_PATCH, top: 0 };
+    const wood = { meshes: [] as THREE.InstancedMesh[], x: (px + 0.5) * TREE_PATCH, z: (pz + 0.5) * TREE_PATCH, top: 0 };
     // A tree is about 4.5-7 m tall at its own size (elements 13 and 5: its height and its scale).
     const hMult = def.tree === "autumn" ? 8 : 5;
-    for (const idx of list) solid.top = Math.max(solid.top, spots[idx].elements[13] + hMult * spots[idx].elements[5]);
-    solids.push(solid);
+    for (const idx of list) wood.top = Math.max(wood.top, spots[idx].elements[13] + hMult * spots[idx].elements[5]);
+    woods.push(wood);
     yield;
-    kits.forEach(({ parts, mats, solidSets }, sp) => {
+    kits.forEach(({ parts, mats, sets }, sp) => {
       const these = list.filter((idx) => kinds[idx] === sp);
       if (!these.length) return;
       parts.forEach((part, k) => {
-        for (const ghost of [false, true]) {
-          // Solid parts that share a shader are drawn fused (see solidSets below).
-          if (!ghost && solidSets[k] === null) continue;
-          const fused = ghost ? null : solidSets[k];
-          const inst = new THREE.InstancedMesh(fused?.geo ?? part.geo, fused?.mat ?? mats[k][ghost ? 1 : 0], these.length);
-          // The crown is every part but the trunk (part 0); on Low the trunk can be fused in with it.
-          const crown = (fused?.members ?? [k]).every((i) => i > 0);
-          these.forEach((idx, i) => {
-            inst.setMatrixAt(i, tmp.multiplyMatrices(spots[idx], part.offset));
-            if (burnable) inst.setColorAt(i, crown ? tints[idx] : WHITE);
-            treeCopies[idx].push({ mesh: inst, slot: i, offset: part.offset, crown });
-          });
-          inst.instanceMatrix.needsUpdate = true;
-          inst.computeBoundingSphere();
-          inst.castShadow = !ghost && !(part.mat instanceof THREE.MeshBasicMaterial);
-          if (ghost) {
-            ghosts.push({ mesh: inst, x: (px + 0.5) * TREE_PATCH, z: (pz + 0.5) * TREE_PATCH });
-          } else solid.meshes.push(inst);
-          group.add(inst);
-        }
+        // Parts that share a shader are drawn fused (see sets above).
+        const fused = sets[k];
+        if (fused === null) return;
+        const inst = new THREE.InstancedMesh(fused?.geo ?? part.geo, fused?.mat ?? mats[k], these.length);
+        // The crown is every part but the trunk (part 0); on Low the trunk can be fused in with it.
+        const crown = (fused?.members ?? [k]).every((i) => i > 0);
+        these.forEach((idx, i) => {
+          inst.setMatrixAt(i, tmp.multiplyMatrices(spots[idx], part.offset));
+          if (burnable) inst.setColorAt(i, crown ? tints[idx] : WHITE);
+          treeCopies[idx].push({ mesh: inst, slot: i, offset: part.offset, crown });
+        });
+        inst.instanceMatrix.needsUpdate = true;
+        inst.computeBoundingSphere();
+        inst.castShadow = !(part.mat instanceof THREE.MeshBasicMaterial);
+        wood.meshes.push(inst);
+        group.add(inst);
       });
     });
   }
@@ -1077,27 +1064,24 @@ export function* worldSteps(
       }
       if (cam && focus) {
         SEE.uEye.value.copy(cam);
-        // A tree can only stand between the camera and you within a few meters of the camera's reach.
-        const reach = GHOST_REACH + TREE_PATCH * 0.71;
-        for (const g of ghosts) g.mesh.visible = Math.hypot(g.x - cam.x, g.z - cam.z) < reach;
         // Small things in patches: not past their reach, nor past the horizon.
         for (const p of smalls) {
           const near = Math.max(0, Math.hypot(p.x - cam.x, p.z - cam.z) - TREE_PATCH * 0.71);
           p.mesh.visible = near < p.reach && !overHorizon(cam.y, near, p.top);
         }
         // Whole patches of forest past the globe's horizon aren't drawn.
-        for (const p of solids) {
+        for (const p of woods) {
           const near = Math.max(0, Math.hypot(p.x - cam.x, p.z - cam.z) - TREE_PATCH * 0.71);
           const seen = !overHorizon(cam.y, near, p.top);
           for (const m of p.meshes) m.visible = seen;
         }
         SEE.uFocus.value.copy(focus);
-        SEE.uWide.value = Math.max(0, clear - SEE_IN);
+        SEE.uWide.value = Math.max(0, clear - CROWN);
         for (const f of faders) {
           const see = seeAmount(f.at, cam, focus, SEE.uWide.value + (f.wide ?? 0));
           // A hero tree the camera swings right past fades out too (see lensFade).
           const near = f.lens ? lensFade(lensGap(cam.x, cam.y, cam.z, f.at.x, f.at.z, f.at.y - 0.4 * f.lens, f.at.y + 3.6 * f.lens, 1.7 * f.lens), 1.5 * f.lens) : 0;
-          f.mat.opacity = 1 - Math.max(SEE_FADE * see, near);
+          f.mat.opacity = 1 - Math.max(see, near);
         }
         for (const ff of festFaders) {
           ff.group.visible = seeAmount(ff.at, cam, focus, SEE.uWide.value) < 0.35;
@@ -2140,8 +2124,6 @@ const TREE_PATCH = 56;
 const GROUND_TILE = 48;
 /** Grid squares along a side of a sea tile (8 m each): big, since only a few near the island are ever in view. */
 const SEA_TILE = 20;
-/** Ghost trees are only drawn this close to the camera (it sits about 10 m behind you). */
-const GHOST_REACH = 26;
 
 /**
  * Merge every plain, single mesh in `group` (not instanced, not in `keep` or
@@ -2299,41 +2281,35 @@ function mottle(x: number, z: number): number {
 }
 
 /**
- * See-through trees. Every tree is drawn twice: solid, and as a ghost. A tree
- * standing between the camera and your animal hides its solid copy and shows
- * its ghost instead, faded the closer it is to the line of sight, so you can
- * always see yourself and what's ahead. Worked out per tree on the GPU from
- * where the camera and your animal are, so it costs nothing on the CPU.
+ * Trees that duck. One standing between the camera and your animal shrinks down to where it stands before it gets in the
+ * way, and is back up once you're past, so you can always see yourself and what's ahead. Worked out per tree on the GPU
+ * from where the camera and your animal are, so it costs nothing on the CPU.
  */
 const SEE = { uEye: { value: new THREE.Vector3(0, 1e4, 0) }, uFocus: { value: new THREE.Vector3(0, 1e4, 0) }, uWide: { value: 0 } };
-/** Trees closer than this to the line of sight fade all the way; they're solid again past SEE_OUT. */
-const SEE_IN = 2.3;
-const SEE_OUT = 3.8;
-/** How much of a tree goes when it stands right in the way: all but a hint, so it never lies like a milky film over you. */
-const SEE_FADE = 0.94;
+/** How far out a tree's crown reaches, at its own size (m); evergreens' boughs a little further for their height. */
+const CROWN = 2.1;
 
-/** The same sum as the tree shader: 1 on the line from the camera to you, 0 well clear of it; `wide` widens the lane. */
+/** The same sum as the tree shader (see sightFade): 1 in the way between the camera and you, 0 well clear; `wide` widens the lane. */
 function seeAmount(at: THREE.Vector3, eye: THREE.Vector3, focus: THREE.Vector3, wide = 0): number {
   const abx = focus.x - eye.x;
   const abz = focus.z - eye.z;
   const k = ((at.x - eye.x) * abx + (at.z - eye.z) * abz) / Math.max(abx * abx + abz * abz, 0.0001);
   const c = Math.max(0, Math.min(1, k));
-  const d = Math.hypot(at.x - (eye.x + abx * c), at.z - (eye.z + abz * c));
-  return (1 - THREE.MathUtils.smoothstep(d, SEE_IN + wide, SEE_OUT + wide)) * THREE.MathUtils.smoothstep(k, -0.08, 0.1) * (1 - THREE.MathUtils.smoothstep(k, 0.92, 1.04));
+  return sightFade(Math.hypot(at.x - (eye.x + abx * c), at.z - (eye.z + abz * c)), k, CROWN + wide, Math.hypot(abx, abz));
 }
 
 const FOLIAGE = { uTime: { value: 0 }, uWind: { value: 1 } };
 
-function seeThrough(base: THREE.Material, ghost: boolean, sway = false, widePad = 0): THREE.Material {
+/** `offset`: where the part is on its tree, and how big, so every part agrees where the tree stands and its size. */
+function duckAway(base: THREE.Material, offset: THREE.Matrix4, sway: boolean, widePad: number): THREE.Material {
   const mat = base.clone();
-  const seeIn = (SEE_IN + widePad).toFixed(2);
-  const seeOut = (SEE_OUT + widePad).toFixed(2);
-  const kEnd0 = widePad > 0 ? "0.95" : "0.92";
-  const kEnd1 = widePad > 0 ? "1.12" : "1.04";
-  const fadeAmt = SEE_FADE.toFixed(2);
-  // The ghost fades by leaving pixels out (see dither.ts), so it is drawn
-  // with the solid scene and writes depth: no blending, no sorting.
+  const foot = new THREE.Vector3().applyMatrix4(offset.clone().invert());
+  const own = new THREE.Vector3().setFromMatrixScale(offset).x;
   mat.onBeforeCompile = (shader) => {
+    // (As uniforms, so every part shares one shader.)
+    shader.uniforms.uFoot = { value: foot };
+    shader.uniforms.uOwn = { value: 1 / own };
+    shader.uniforms.uCrown = { value: CROWN + widePad };
     shader.uniforms.uEye = SEE.uEye;
     shader.uniforms.uFocus = SEE.uFocus;
     shader.uniforms.uSeeWide = SEE.uWide;
@@ -2342,46 +2318,29 @@ function seeThrough(base: THREE.Material, ghost: boolean, sway = false, widePad 
     shader.vertexShader = shader.vertexShader
       .replace(
         "#include <common>",
-        `#include <common>\nuniform vec3 uEye;\nuniform vec3 uFocus;\nuniform float uSeeWide;\nuniform float uFoliageTime;\nuniform float uFoliageWind;\nvarying float vSee;\n${LENS_GLSL}`,
+        `#include <common>\nuniform vec3 uFoot;\nuniform float uOwn;\nuniform float uCrown;\nuniform vec3 uEye;\nuniform vec3 uFocus;\nuniform float uSeeWide;\nuniform float uFoliageTime;\nuniform float uFoliageWind;\n${LENS_GLSL}${SIGHT_GLSL}`,
       )
       .replace(
         "#include <begin_vertex>",
-        sway
-          ? `#include <begin_vertex>
-          {
-            vec3 at = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
-            float lift = max(0.0, position.y + 0.6);
-            float gust = sin(uFoliageTime * 2.1 + at.x * 0.24 + at.z * 0.19) + 0.45 * sin(uFoliageTime * 3.7 + at.z * 0.45);
-            transformed.x += gust * 0.11 * uFoliageWind * lift;
-            transformed.z += cos(uFoliageTime * 1.7 + at.x * 0.3) * 0.07 * uFoliageWind * lift;
-          }`
-          : "#include <begin_vertex>",
-      )
-      .replace(
-        "#include <project_vertex>",
-        `#include <project_vertex>
+        `#include <begin_vertex>
         {
           // Where this tree stands, and how close it is to the line from the camera to you.
-          vec3 at = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+          vec3 at = (modelMatrix * instanceMatrix * vec4(uFoot, 1.0)).xyz;
+          ${sway ? `float lift = max(0.0, position.y + 0.6);
+          float gust = sin(uFoliageTime * 2.1 + at.x * 0.24 + at.z * 0.19) + 0.45 * sin(uFoliageTime * 3.7 + at.z * 0.45);
+          transformed.x += gust * 0.11 * uFoliageWind * lift;
+          transformed.z += cos(uFoliageTime * 1.7 + at.x * 0.3) * 0.07 * uFoliageWind * lift;` : ""}
           vec2 ab = uFocus.xz - uEye.xz;
           float k = dot(at.xz - uEye.xz, ab) / max(dot(ab, ab), 0.0001);
           float d = distance(at.xz, uEye.xz + ab * clamp(k, 0.0, 1.0));
-          vSee = ${fadeAmt} * (1.0 - smoothstep(${seeIn} + uSeeWide, ${seeOut} + uSeeWide, d)) * smoothstep(-0.08, 0.1, k) * (1.0 - smoothstep(${kEnd0}, ${kEnd1}, k));
-          // A tree the camera swings right past fades all the way out, so its crown never fills the view (see lensFade).
-          float s = length((modelMatrix * instanceMatrix)[0].xyz);
-          vSee = max(vSee, lensFade(lensGap(uEye, at, 1.4 * s, 4.6 * s, 2.2 * s), s));
-          // Each copy skips the trees the other one draws.
-          if (${ghost ? "vSee < 0.01" : "vSee >= 0.01"}) gl_Position = vec4(0.0, 0.0, -2.0, 1.0);
+          float s = length((modelMatrix * instanceMatrix)[0].xyz) * uOwn;
+          // One the camera swings right past goes too, so its crown never fills the view (see lensFade).
+          float gone = max(sightFade(d, k, uCrown * s + uSeeWide, length(ab)), lensFade(lensGap(uEye, at, 1.4 * s, 4.6 * s, 2.2 * s), s));
+          transformed = mix(transformed, uFoot, gone);
         }`,
       );
-    shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", `#include <common>\nvarying float vSee;\n${ghost ? DITHER_GLSL : ""}`)
-      .replace(
-        "#include <color_fragment>",
-        ghost ? `#include <color_fragment>\nif (ditherOut(gl_FragCoord.xy, 1.0 - vSee)) discard;` : "#include <color_fragment>",
-      );
   };
-  mat.customProgramCacheKey = () => `${ghost ? "see-ghost" : "see-solid"}${sway ? "-sway" : ""}${widePad > 0 ? "-wide" : ""}`;
+  mat.customProgramCacheKey = () => `duck${sway ? "-sway" : ""}`;
   // Every toon tree part carries its own shade (see treeParts).
   return base instanceof THREE.MeshToonMaterial ? leafLit(readsOpenness(mat)) : mat;
 }
