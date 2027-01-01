@@ -91,9 +91,21 @@ export function cloudOver(world: WorldDef, rain: number): number {
   return rain > 0 || world.storm || world.visualStorm ? 1 : world.liquid === "lava" ? 0.5 : 0;
 }
 
+/**
+ * Each hour's light on the far world: how much of the sun's own color it has, how brightly it paints a slope in the sun and
+ * one out of it, how bright the haze is next to the sky low down, and how much brighter it is in front of a sunny slope.
+ * Animals and flags are seen against all this, and most of them are dark: at night they need pale peaks behind them.
+ */
+const HOUR: Record<Daytime, { gold: number; sun: number; shade: number; haze: number; lit: number }> = {
+  morning: { gold: 0.75, sun: 1.35, shade: 0.56, haze: 0.66, lit: 1.45 },
+  day: { gold: 0.6, sun: 1.35, shade: 0.56, haze: 0.66, lit: 1.35 },
+  sunset: { gold: 0.8, sun: 1.4, shade: 0.62, haze: 0.85, lit: 1.4 },
+  night: { gold: 0.3, sun: 1.4, shade: 0.7, haze: 1.65, lit: 1.4 },
+};
+
 /** The hour's sunlight at even brightness: gold by day, silver under the moon, and hardly either under cloud. */
 function farGold(P: WorldPalette, time: Daytime, cloud: number): Rgb {
-  const gold = mix(WHITE, hueOf(P.sun), time === "night" ? 0.3 : 0.8 - 0.6 * cloud);
+  const gold = mix(WHITE, hueOf(P.sun), HOUR[time].gold * (time === "night" ? 1 : 1 - 0.75 * cloud));
   // A shade nearer yellow: seen through blue air, a redder gold turns pink.
   gold.g *= 1.05;
   return gold;
@@ -107,14 +119,11 @@ function farGold(P: WorldPalette, time: Daytime, cloud: number): Rgb {
 export function farLight(P: WorldPalette, time: Daytime, cloud: number): FarLight {
   const gold = farGold(P, time, cloud);
   const rock = hueOf(P.rock);
-  // (By night the air is dim: near slopes can't be brighter than far ones or the distance turns inside out.)
-  const [high, low] = time === "night" ? [0.62, 0.3] : [1.2 - 0.25 * cloud, 0.46 + 0.2 * cloud];
+  const high = HOUR[time].sun * (1 - 0.25 * cloud);
+  const low = HOUR[time].shade * (1 + 0.25 * cloud);
   return (c, sun) => {
-    const most = Math.max(1e-4, c.r, c.b);
-    const blue = clamp01(((c.b - c.r) / most) * 1.3) * (1 - 0.8 * cloud);
-    // (What's warm already needs less of the sun's gold.)
-    const warm = clamp01((c.r - c.b) / most);
-    const lit = mul(mix(c, mul(rock, brightness(c)), 0.9 * blue), high * (1 + 0.6 * blue)).multiply(mix(gold, WHITE, 0.3 * warm)) as Rgb;
+    const blue = clamp01(((c.b - c.r) / Math.max(1e-4, c.b)) * 1.3) * (1 - 0.8 * cloud);
+    const lit = mul(mix(c, mul(rock, brightness(c)), 0.9 * blue), high * (1 + 0.6 * blue)).multiply(gold) as Rgb;
     // Past white it pales, as snow does, instead of turning yellow.
     const over = Math.max(lit.r, lit.g, lit.b) - 1;
     if (over > 0) lit.multiplyScalar(1 / (1 + over)).lerp(WHITE, Math.min(0.75, 1.1 * over));
@@ -132,22 +141,18 @@ export interface FarAir {
   lit: THREE.Color;
 }
 
-/** How bright the haze is in front of a sunny slope, next to a shaded one: most where the sky is darkest. */
-const LIT_AIR: Record<Daytime, number> = { morning: 1.25, day: 1.15, sunset: 1.4, night: 1.9 };
-
 export function farAir(P: WorldPalette, time: Daytime, cloud: number): FarAir {
   // Its hue lies between the haze along the horizon and the sky overhead (see airHue); at sunset nearer overhead, for
   // violet shade under gold light instead of pink all over.
   const air = airHue(mixHex(P.fog, P.skyTop, time === "sunset" ? 0.58 : 0.5)).lerp(WHITE, 0.45 * cloud);
   const hue = air.clone().multiply(air).lerp(air, 0.4);
-  // The haze is the sky's own blue as it is behind the peaks, not the pale horizon's, and always a little deeper than the
-  // sky low down; nearer its brightness where that's dark, so that at night the farthest peaks are the palest.
+  // The haze is the sky's own blue as it is behind the peaks, not the pale horizon's.
   const sky = hex(P.skyHorizon);
-  const k = brightness(sky);
-  const shade = sky.clone().lerp(hue.clone().multiplyScalar(k * (0.75 - 0.25 * smooth(0.1, 0.5, k))), 0.8);
+  const shade = sky.clone().lerp(hue.clone().multiplyScalar(brightness(sky) * HOUR[time].haze), 0.8);
   const gold = farGold(P, time, cloud);
-  // (Moonlight leaves the haze its own blue; sunlight makes it gold.)
-  const lit = mul(gold, brightness(shade)).lerp(gold.clone().multiply(shade), time === "night" ? 0.8 : 0.3).multiplyScalar(LIT_AIR[time]);
+  // (Moonlight and cloudy light leave the haze its own color; sunlight makes it gold.)
+  const own = time === "night" ? 0.8 : 0.3 + 0.6 * cloud;
+  const lit = mul(gold, brightness(shade)).lerp(gold.clone().multiply(shade), own).multiplyScalar(HOUR[time].lit);
   return { hue, shade, lit };
 }
 

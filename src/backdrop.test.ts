@@ -178,13 +178,13 @@ describe("the air between you and the mountains", () => {
     }
   });
 
-  it("is never brighter than the sky it stands against, so far peaks don't glow at night or under cloud", () => {
+  it("is deeper than the sky it stands against by day, and paler by night, when dark animals need it behind them, without glowing", () => {
     for (const w of WORLDS)
       for (const time of HOURS) {
         const P = lightFor(w.palette, time).palette;
         const k = bright(farAir(P, time, cloudOver(w, 0)).shade) / bright(new THREE.Color(P.skyHorizon));
-        expect(k, `${w.id} ${time}`).toBeLessThan(0.9);
-        expect(k, `${w.id} ${time}`).toBeGreaterThan(0.4);
+        expect(k, `${w.id} ${time}`).toBeLessThan(time === "night" ? 1.8 : 0.95);
+        expect(k, `${w.id} ${time}`).toBeGreaterThan(time === "night" ? 1.2 : 0.4);
       }
   });
 
