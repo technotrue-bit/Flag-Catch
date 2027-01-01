@@ -209,6 +209,49 @@ export class Pacer {
 /** The most frames a second drawn behind a menu: half the work, and the 3D there only drifts by. */
 export const IDLE_FPS = 30;
 
+/**
+ * While the pause picture is held, redraw this often (in drawn-or-held frames)
+ * anyway, so a layout change that wiped the canvas isn't left blank. The 3D
+ * itself is frozen (see frameWork).
+ */
+export const STILL_REDRAW = 30;
+
+export interface FrameWork {
+  /** False when the tab or app is in the background: no sim, no 3D, no HUD. */
+  runLoop: boolean;
+  /** False behind a still pause picture: scenery, effects and cameras stay put. */
+  updateScene: boolean;
+  /** False when the picture already on the glass can be kept. */
+  render: boolean;
+}
+
+/**
+ * What a refresh should do. Hidden: sleep (the match is already paused on the
+ * way to the home screen), except online: the host's steps are the match, and
+ * guests send input and apply snapshots, so the sim still runs and only the
+ * picture is skipped. A still pause menu: freeze the 3D and skip drawing it
+ * except the first frames and a periodic keep-alive. Play and live menus
+ * (title demo, pick screen, podium) still update and draw as before.
+ */
+export function frameWork(opts: {
+  hidden: boolean;
+  still: boolean;
+  sizeDue: boolean;
+  stillFrames: number;
+  stillRedraw?: number;
+  /** An online match: the host is the clock; do not stop stepping while hidden. */
+  online?: boolean;
+}): FrameWork {
+  if (opts.hidden) {
+    if (opts.online) return { runLoop: true, updateScene: false, render: false };
+    return { runLoop: false, updateScene: false, render: false };
+  }
+  if (!opts.still) return { runLoop: true, updateScene: true, render: true };
+  const every = opts.stillRedraw ?? STILL_REDRAW;
+  const render = opts.sizeDue || opts.stillFrames <= 1 || opts.stillFrames % every === 0;
+  return { runLoop: true, updateScene: false, render };
+}
+
 /** Seconds of play judged at a time for Steady. */
 const STEADY_WINDOW = 4;
 /** A window with this share of frames that missed the 60 beat can't keep 60. */
