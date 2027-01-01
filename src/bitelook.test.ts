@@ -104,7 +104,7 @@ describe("the view of your own bite", () => {
    * A bite at somebody `turn` radians to the left of the bow and `far` meters away: the bow swings round to them in the
    * first quarter second, the ship goes and the jaws shut on them. The view each frame.
    */
-  function film(turn: number, { side = viewSide(turn, 20, 20), wide = WIDE, still = false, far = 13 } = {}): Frame[] {
+  function film(turn: number, { side = viewSide(turn, 20, 20), wide = WIDE, still = false, far = 13, hand = 1, caught = true } = {}): Frame[] {
     const cam = new BiteCam();
     const b = startBite();
     const [dx, dz] = [Math.sin(turn), Math.cos(turn)];
@@ -114,13 +114,13 @@ describe("the view of your own bite", () => {
       const gone = Math.min(far - 5, Math.max(0, t - BITE.gape) * BITE.pace);
       const ship = { x: dx * gone, z: dz * gone, h: turn * Math.min(1, t / BITE.mark) };
       if (gone >= far - 5 && b.shut < 0) {
-        shutJaws(b);
+        shutJaws(b, caught);
         b.spot = prey;
       }
       const on = stepBite(b, DT);
       cam.update(DT, on ? b : undefined, ship, on ? biteRing(b, ship, prey) : null, side, still);
       const eye: DeckEye = { x: ship.x, y: 9, z: ship.z - 15, tx: ship.x, ty: 2, tz: ship.z + 8 };
-      cam.place(eye, 0, 1, wide);
+      cam.place(eye, 0, 1, wide, hand);
       frames.push({ t, k: cam.k, eye, yaw: Math.atan2(eye.tx - eye.x, eye.tz - eye.z), gone });
     }
     return frames;
@@ -128,10 +128,10 @@ describe("the view of your own bite", () => {
   /** The jaws shut on somebody 13 m away at this time. */
   const SNAP = BITE.gape + 8 / BITE.pace;
   const at = (all: Frame[], t: number): Frame => all[Math.round(t / DT)];
-  /** How far off the middle of the picture (x, z) is, in halves of its width. */
+  /** Where (x, z) is across the picture: -1 its left edge, 1 its right. */
   const across = (f: Frame, x: number, z: number, wide: number): number => {
     const [dx, dz] = [x - f.eye.x, z - f.eye.z];
-    return Math.abs((dx * Math.cos(f.yaw) - dz * Math.sin(f.yaw)) / (dx * Math.sin(f.yaw) + dz * Math.cos(f.yaw))) / wide;
+    return (dz * Math.sin(f.yaw) - dx * Math.cos(f.yaw)) / (dx * Math.sin(f.yaw) + dz * Math.cos(f.yaw)) / wide;
   };
 
   it("goes round to the ship's side, low over the water, to see the jaws from the side as they shut, and back again", () => {
@@ -148,8 +148,8 @@ describe("the view of your own bite", () => {
     }
   });
 
-  it("holds still while the ship goes, so you see it cross the picture, with its jaws and its prey in the middle half of it", () => {
-    for (const turn of [0, 0.6, -1.3]) {
+  it("holds still while the ship goes, so you see it cross the picture, its jaws and its prey in it and clear of the buttons", () => {
+    for (const turn of [0, 0.6, -0.6, -1.3]) {
       for (const far of [9, 13, 14.4]) {
         const all = film(turn, { far });
         const go = at(all, BITE.gape + 0.02);
@@ -157,18 +157,33 @@ describe("the view of your own bite", () => {
         expect(snap.gone - go.gone).toBeGreaterThan(far - 6);
         expect(Math.hypot(snap.eye.tx - go.eye.tx, snap.eye.tz - go.eye.tz), `turn ${turn}, ${far} m`).toBeLessThan(0.7);
         const [dx, dz] = [Math.sin(turn), Math.cos(turn)];
-        expect(across(go, dx * 5, dz * 5, WIDE), `jaws, turn ${turn}, ${far} m`).toBeLessThan(0.5);
-        expect(across(go, dx * far, dz * far, WIDE), `prey, turn ${turn}, ${far} m`).toBeLessThan(0.5);
+        // From the shark's eye, three meters ahead of the ship's middle, to whoever it's after.
+        const ends = [across(go, dx * 3, dz * 3, WIDE), across(go, dx * far, dz * far, WIDE)];
+        // (The thumb's buttons begin at 0.4. Left-handed they're on the left.)
+        expect(Math.max(...ends), `turn ${turn}, ${far} m`).toBeLessThan(0.38);
+        expect(Math.min(...ends), `turn ${turn}, ${far} m`).toBeGreaterThan(-0.7);
+        const left = at(film(turn, { far, hand: -1 }), BITE.gape + 0.02);
+        const others = [across(left, dx * 3, dz * 3, WIDE), across(left, dx * far, dz * far, WIDE)];
+        expect(Math.min(...others), `left-handed, turn ${turn}, ${far} m`).toBeGreaterThan(-0.38);
+        expect(Math.max(...others), `left-handed, turn ${turn}, ${far} m`).toBeLessThan(0.7);
       }
     }
+  });
+
+  it("stays to see them come flying out, and goes back sooner when the jaws shut on nobody", () => {
+    // How long after the snap the view is still the bite's.
+    const stays = (caught: boolean): number => film(0, { caught }).filter((f) => f.t > SNAP && f.k > 0.99).length * DT;
+    expect(stays(true)).toBeGreaterThan(0.5);
+    expect(stays(false)).toBeLessThan(0.35);
+    expect(stays(false)).toBeGreaterThan(0.15);
   });
 
   it("has them both in the picture on a phone held upright too", () => {
     for (const turn of [0, -0.8]) {
       const go = at(film(turn, { wide: UPRIGHT }), BITE.gape + 0.02);
       const [dx, dz] = [Math.sin(turn), Math.cos(turn)];
-      expect(across(go, dx * 5, dz * 5, UPRIGHT), `jaws, turn ${turn}`).toBeLessThan(0.95);
-      expect(across(go, dx * 13, dz * 13, UPRIGHT), `prey, turn ${turn}`).toBeLessThan(0.95);
+      expect(Math.abs(across(go, dx * 5, dz * 5, UPRIGHT)), `jaws, turn ${turn}`).toBeLessThan(0.95);
+      expect(Math.abs(across(go, dx * 13, dz * 13, UPRIGHT)), `prey, turn ${turn}`).toBeLessThan(0.95);
     }
   });
 

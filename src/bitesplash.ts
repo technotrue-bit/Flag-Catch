@@ -1,10 +1,10 @@
 /**
  * What the Shark Carrier's bite does to the sea: water running off its bow as the jaws come up, a wave peeling off both
- * sides of it as it lunges, and as they snap shut a crown of water standing up round them with drops flying out of it.
- * (The ship's own moves are in bitelook.ts.)
+ * sides of it as it lunges, and as they snap shut a crown of water standing up round them with drops flying out of it, and
+ * confetti if somebody was in them. (The ship's own moves are in bitelook.ts.)
  *
  * It's big and close to you, and a big battle keeps the pools other splashes come out of full, so it has its own: a few
- * drawn shapes, thrown up and let fall, and one batch of drops. Nothing of it is drawn but while there's a bite.
+ * drawn shapes, thrown up and let fall, a batch of drops and one of confetti. Nothing of it is drawn but while there's a bite.
  */
 import * as THREE from "three";
 import { BITE } from "./bite";
@@ -22,8 +22,13 @@ interface At {
 const CROWNS = 6;
 const WAVES = 3;
 const DROPS = 256;
+const BITS = 160;
+/** Confetti for each rider in the jaws, and its colors. */
+const A_RIDER = 70;
+const PAPER = ["#ff6b9a", "#ffd166", "#46b4e8", "#7ee36b", "#b3a9ff", "#ffffff"].map((c) => new THREE.Color(c));
 const WHITE = new THREE.Color("#ffffff");
 const DEEP = new THREE.Color("#86d9ec");
+const UP = new THREE.Vector3(0, 1, 0);
 const rand = Math.random;
 const clamp01 = (t: number): number => (t < 0 ? 0 : t > 1 ? 1 : t);
 const ease = (t: number): number => clamp01(t) ** 2 * (3 - 2 * clamp01(t));
@@ -32,6 +37,9 @@ const hash = (i: number): number => {
   const v = Math.sin(i * 127.1 + 11.7) * 43758.5453;
   return v - Math.floor(v);
 };
+
+/** How big something at `p` is drawn, seen from `lens`: full size from nine meters on, and less and less nearer than that. */
+const small = (p: { x: number; y: number; z: number }, lens?: THREE.Vector3): number => (lens ? Math.min(1, Math.hypot(p.x - lens.x, p.y - lens.y, p.z - lens.z) / 9) ** 1.4 : 1);
 
 /** Collects a shape's points, each with how white (0 to 1) and how solid it is, and its triangles. */
 class Sheet {
@@ -57,6 +65,22 @@ class Sheet {
     }
   }
 
+  /** A drop hanging in the air (it's drawn taller than it's wide, as the crown is). */
+  ball(x: number, y: number, z: number, r: number): void {
+    const ACROSS = 7;
+    const ROWS = 5;
+    let first = -1;
+    for (let j = 0; j < ROWS; j++) {
+      const b = (j / (ROWS - 1) - 0.5) * Math.PI;
+      for (let i = 0; i < ACROSS; i++) {
+        const a = (i / (ACROSS - 1)) * Math.PI * 2;
+        const p = this.point(x + Math.sin(a) * Math.cos(b) * r, y + Math.sin(b) * r * 0.75, z + Math.cos(a) * Math.cos(b) * r, 0.8 + 0.4 * Math.sin(b), 1);
+        if (first < 0) first = p;
+      }
+    }
+    this.join(first, ROWS, ACROSS);
+  }
+
   build(): THREE.BufferGeometry {
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.Float32BufferAttribute(this.at, 3));
@@ -66,44 +90,55 @@ class Sheet {
   }
 }
 
-/** A crown of water: tongues of it leaning out all round, a meter across at the foot and about one tall, on a skirt of foam. */
+/**
+ * A crown of water, a meter across at the foot and about one tall: a wall of it with jets standing up out of its edge, each
+ * with drops coming off the tip, in a skirt of foam. It's tallest ahead (+z) and low at the sides, so from the side you
+ * still see what it stands up round.
+ */
 export function crownGeo(): THREE.BufferGeometry {
   const s = new Sheet();
-  const N = 17;
+  const JETS = 15;
+  const jets = Array.from({ length: JETS }, (_, i) => ({ a: ((i + 0.6 * (hash(i) - 0.5)) / JETS) * Math.PI * 2, tall: 0.62 + 0.5 * hash(i + 40), wide: 0.1 + 0.06 * hash(i + 80) }));
+  const front = (a: number): number => 0.36 + 0.64 * Math.max(0, Math.cos(a)) ** 0.8;
+  const edge = (a: number): number => Math.max(0.3, ...jets.map((j) => 0.3 + (j.tall - 0.3) * Math.exp(-((Math.abs(Math.atan2(Math.sin(a - j.a), Math.cos(a - j.a))) / j.wide) ** 1.4))));
+  // (The higher it is, the farther out it leans.)
+  const lean = (y: number): number => 1 + 0.62 * Math.max(0, y) ** 1.35;
+  const ROUND = 97;
   const ROWS = 7;
-  for (let i = 0; i < N; i++) {
-    const a = ((i + 0.5 * (hash(i) - 0.5)) / N) * Math.PI * 2;
-    const tall = (i % 2 ? 0.62 : 0.95) + 0.32 * hash(i + 40);
-    const lean = 0.5 + 0.55 * hash(i + 80);
-    const half = (Math.PI / N) * 1.55;
-    let first = -1;
-    for (let r = 0; r < ROWS; r++) {
-      const v = r / (ROWS - 1);
-      const wide = half * (1 - v ** 2.2) + 0.012;
-      const rad = 1 + lean * v ** 1.6;
-      const y = tall * (1.7 * v - 0.7 * v * v);
-      for (const side of [-1, 0, 1]) {
-        // (The middle of each stands out a little, so it has a belly to it.)
-        const q = rad + (side ? 0 : 0.07 * (1 - v));
-        const p = s.point(Math.sin(a + side * wide) * q, y, Math.cos(a + side * wide) * q, side ? 0.35 + 0.9 * v : 0.05 + 1.05 * v, 0.72 + 0.26 * v);
-        if (first < 0) first = p;
-      }
-    }
-    s.join(first, ROWS, 3);
-  }
-  // The foam it stands in: solid at the foot, ragged and gone at the edge.
-  const ROUND = 41;
-  const foot: Array<readonly [number, number]> = [[0.25, 0.5], [0.95, 0.95], [1.45, 0.8], [1.95, 0]];
   let first = -1;
-  foot.forEach(([rad, solid], r) => {
+  for (let r = 0; r < ROWS; r++) {
+    const v = r / (ROWS - 1);
     for (let i = 0; i < ROUND; i++) {
       const a = (i / (ROUND - 1)) * Math.PI * 2;
-      const rag = 1 + (r > 1 ? 0.22 * (hash((i % (ROUND - 1)) + r * 50) - 0.5) : 0);
+      const jet = (edge(a) - 0.3) / 0.8;
+      const y = edge(a) * front(a) * (1.6 * v - 0.6 * v * v);
+      const rad = lean(y) + 0.05 * jet * (1 - v);
+      const p = s.point(Math.sin(a) * rad, y, Math.cos(a) * rad, 0.1 + 0.75 * v + 0.45 * jet, 0.74 + 0.24 * v);
+      if (first < 0) first = p;
+    }
+  }
+  s.join(first, ROWS, ROUND);
+  for (const [i, j] of jets.entries()) {
+    const top = j.tall * front(j.a);
+    for (let k = 0; k < 3; k++) {
+      const y = top * (1.02 + 0.17 * k);
+      const a = j.a + 0.05 * (hash(i * 7 + k) - 0.5);
+      s.ball(Math.sin(a) * lean(y), y, Math.cos(a) * lean(y), (0.062 - 0.015 * k) * (0.75 + 0.6 * hash(i * 5 + k)));
+    }
+  }
+  // The foam it stands in: solid at the foot, ragged and gone at the edge.
+  const RIM = 41;
+  const foot: Array<readonly [number, number]> = [[0.25, 0.5], [0.95, 0.95], [1.45, 0.8], [1.95, 0]];
+  first = -1;
+  foot.forEach(([rad, solid], r) => {
+    for (let i = 0; i < RIM; i++) {
+      const a = (i / (RIM - 1)) * Math.PI * 2;
+      const rag = 1 + (r > 1 ? 0.22 * (hash((i % (RIM - 1)) + r * 50) - 0.5) : 0);
       const p = s.point(Math.sin(a) * rad * rag, 0.02, Math.cos(a) * rad * rag, 0.8, solid);
       if (first < 0) first = p;
     }
   });
-  s.join(first, foot.length, ROUND);
+  s.join(first, foot.length, RIM);
   return s.build();
 }
 
@@ -118,7 +153,7 @@ export function waveGeo(): THREE.BufferGeometry {
       const v = r / (ROWS - 1);
       for (let i = 0; i < ALONG; i++) {
         const u = i / (ALONG - 1);
-        const top = 2.3 * Math.sin(Math.PI * Math.min(1, 0.1 + u * 0.98)) ** 0.7 * (1 - 0.45 * u);
+        const top = 1.75 * Math.sin(Math.PI * Math.min(1, 0.04 + u * 0.98)) ** 0.9 * (1 - 0.4 * u);
         const rag = 1 + v * v * 0.4 * (hash(i * 3 + (side > 0 ? 7 : 0)) - 0.5);
         const out = 0.1 + 1.55 * u ** 0.75 + (0.35 + 1.5 * u) * v ** 1.8 * 1.25;
         const p = s.point(side * out, top * rag * (1.55 * v - 0.55 * v * v), 0.7 - 5.6 * u - 0.5 * v, 0.1 + 1.1 * v, (0.7 + 0.28 * v) * (1 - 0.75 * u ** 3));
@@ -149,6 +184,13 @@ interface Drop {
   size: number;
 }
 
+/** A bit of confetti: it turns over as it falls, `turn` its own way of it. */
+interface Bit extends Drop {
+  life: number;
+  turn: number;
+  color: number;
+}
+
 export class BiteSplash {
   /** The scene's light on the water: set it once a frame. */
   readonly light = new THREE.Color(1, 1, 1);
@@ -157,8 +199,11 @@ export class BiteSplash {
   private waves: Array<{ mesh: THREE.Mesh; of: BiteLook | null; seen: boolean }> = [];
   private drops: Drop[] = [];
   private batch: THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+  private bits: Bit[] = [];
+  private paper: THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
   private dummy = new THREE.Object3D();
   private color = new THREE.Color();
+  private dir = new THREE.Vector3();
 
   constructor(scene: THREE.Scene) {
     // (All made now, so the shader warm-up covers them.)
@@ -183,10 +228,15 @@ export class BiteSplash {
     }
     ball.setAttribute("color", new THREE.Float32BufferAttribute(tint, 3));
     this.batch = new THREE.InstancedMesh(ball, new THREE.MeshBasicMaterial({ vertexColors: true }), DROPS);
-    this.batch.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.batch.count = 0;
-    this.batch.frustumCulled = false;
-    scene.add(this.batch);
+    this.paper = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 0.62), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }), BITS);
+    // (Colors from the start: adding them later changes the shader, and building one mid match stalls a phone.)
+    this.paper.setColorAt(0, PAPER[0]);
+    for (const batch of [this.batch, this.paper]) {
+      batch.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      batch.count = 0;
+      batch.frustumCulled = false;
+      scene.add(batch);
+    }
   }
 
   /** A drop at `along` the ship and `side` to its left, `up` over the water, thrown `vf` ahead, `vs` to the left and `vu` up. */
@@ -194,10 +244,10 @@ export class BiteSplash {
     if (this.drops.length >= DROPS) return;
     const s = Math.sin(at.h);
     const c = Math.cos(at.h);
-    this.drops.push({ x: at.x + s * along + c * side, y: SEA_Y + up, z: at.z + c * along - s * side, vx: s * vf + c * vs, vy: vu, vz: c * vf - s * vs, size: size * (0.55 + 0.75 * rand()) });
+    this.drops.push({ x: at.x + s * along + c * side, y: SEA_Y + up, z: at.z + c * along - s * side, vx: s * vf + c * vs, vy: vu, vz: c * vf - s * vs, size: size * (0.5 + 1.1 * rand() ** 2) });
   }
 
-  private stand(x: number, z: number, wide: number, tall: number, life: number): void {
+  private stand(x: number, z: number, h: number, wide: number, tall: number, life: number): void {
     // (With none free, the one nearest its end makes way.)
     const c = this.crowns.reduce((a, b) => (b.t / (b.life || 1e-3) > a.t / (a.life || 1e-3) ? b : a));
     c.t = 0;
@@ -205,7 +255,7 @@ export class BiteSplash {
     c.wide = wide;
     c.tall = tall;
     c.mesh.position.set(x, SEA_Y + 0.02, z);
-    c.mesh.rotation.y = rand() * Math.PI * 2;
+    c.mesh.rotation.y = h + (rand() - 0.5) * 0.5;
   }
 
   /** Each frame of a bite, `amount` 0 to 1 by how much there should be of it. */
@@ -219,10 +269,10 @@ export class BiteSplash {
     const c = Math.cos(at.h);
     if (b.shut < 0 && b.t < BITE.gape + 0.05) {
       // Up it bursts, and the sea runs off its teeth.
-      if (b.t - dt < 0.05 && b.t >= 0.05) this.stand(at.x + s * 4.4, at.z + c * 4.4, 1.5 + 0.5 * amount, 1.5 * amount, 0.55);
+      if (b.t - dt < 0.05 && b.t >= 0.05) this.stand(at.x + s * 4.6, at.z + c * 4.6, at.h, 1.5 + 0.5 * amount, 1.7 * amount, 0.55);
       for (let n = some(95); n > 0; n--) {
         const side = rand() < 0.5 ? -1 : 1;
-        this.fling(at, 3.4 + rand() * 2.9, side * (0.3 + rand() * 1.2), 1 + rand() * 2.4, 0.3, side * (0.3 + rand() * 1.1), rand() * 1.2, 0.13);
+        this.fling(at, 3.4 + rand() * 2.9, side * (0.3 + rand() * 1.2), 1 + rand() * 2.4, 0.3, side * (0.3 + rand() * 1.1), rand() * 1.2, 0.1);
       }
     }
     // And away: the wave comes up with the ship's way, and goes down again once the jaws are shut.
@@ -237,27 +287,57 @@ export class BiteSplash {
       w.mesh.scale.set(0.7 + 0.35 * wave, wave * (0.55 + 0.45 * amount), 0.75 + 0.25 * wave);
     }
     if (b.shut >= 0) return;
-    for (let n = some(210); n > 0; n--) {
+    for (let n = some(190); n > 0; n--) {
       const side = rand() < 0.5 ? -1 : 1;
-      this.fling(at, 2 + rand() * 3.4, side * (1 + rand()), 0.8 + rand() * 1.2, 7 + rand() * 7, side * (3.5 + rand() * 6), 3 + rand() * 5, 0.19);
+      this.fling(at, 2.5 + rand() * 3, side * (1 + rand()), 0.5 + rand() * 0.9, 12 + rand() * 10, side * (4 + rand() * 6), 2.5 + rand() * 4.5, 0.09);
     }
   }
 
-  /** SNAP, with its jaws at (x, z): the crown stands up round them, and drops fly out of it, most of them the way the ship was going. */
-  snap(at: At, x: number, z: number, amount: number): void {
+  /**
+   * SNAP, with its jaws at (x, z): the crown stands up round them, and drops fly out of it, most of them the way the ship was
+   * going. `caught`: how many were in there, each worth a burst of confetti.
+   */
+  snap(at: At, x: number, z: number, amount: number, caught: number): void {
     const size = 0.62 + 0.38 * amount;
-    this.stand(x, z, 2.5 * size, 4.3 * size, 0.85);
-    this.stand(x, z, 1.5 * size, 6 * size, 0.7);
+    const s = Math.sin(at.h);
+    const c = Math.cos(at.h);
+    this.stand(x, z, at.h, 2.5 * size, 4.6 * size, 0.9);
+    // (And a taller one where the snout comes down, just ahead of them.)
+    this.stand(x + s * 1.7, z + c * 1.7, at.h, 1.2 * size, 6.2 * size, 0.75);
     const jaws = { x, z, h: at.h };
-    for (let n = Math.round(74 * amount); n > 0; n--) {
-      const a = (rand() + rand() - 1) * 2.6;
-      const out = 3.5 + rand() * 7.5;
-      this.fling(jaws, Math.cos(a) * 1.6, Math.sin(a) * 2, 0.4 + rand() * 1.4, Math.cos(a) * out + 2, Math.sin(a) * out, 6.5 + rand() * 9.5, 0.27);
+    for (let n = Math.round(120 * amount); n > 0; n--) {
+      const a = (rand() + rand() - 1) * 2.4;
+      const out = 3.5 + rand() * 7;
+      this.fling(jaws, 1 + Math.cos(a) * 1.4, Math.sin(a) * 2, 0.4 + rand() * 1.2, Math.cos(a) * out + 3, Math.sin(a) * out, (5 + rand() * 9) * (0.6 + 0.4 * Math.max(0, Math.cos(a))), 0.15);
+    }
+    this.toss(jaws, Math.round(A_RIDER * Math.min(3, caught) * amount));
+  }
+
+  private toss(at: At, n: number): void {
+    const s = Math.sin(at.h);
+    const c = Math.cos(at.h);
+    for (; n > 0 && this.bits.length < BITS; n--) {
+      const a = rand() * Math.PI * 2;
+      const out = 1 + rand() * 4.5;
+      const ahead = 1 + Math.cos(a) * 0.7;
+      const side = Math.sin(a) * 0.9;
+      this.bits.push({
+        x: at.x + s * ahead + c * side,
+        y: SEA_Y + 1.6 + rand() * 1.6,
+        z: at.z + c * ahead - s * side,
+        vx: Math.sin(a) * out + s * 2.5,
+        vy: 9 + rand() * 9,
+        vz: Math.cos(a) * out + c * 2.5,
+        size: 0.24 + rand() * 0.2,
+        life: 1.7 + rand() * 1.4,
+        turn: (rand() - 0.5) * 22,
+        color: Math.floor(rand() * PAPER.length),
+      });
     }
   }
 
-  /** Once a frame, after every bite has had its own. */
-  update(dt: number): void {
+  /** Once a frame, after every bite has had its own. `lens`: your eye, which nothing flies at full size into. */
+  update(dt: number, lens?: THREE.Vector3): void {
     for (const c of this.crowns) {
       c.t += dt;
       const u = c.t / c.life;
@@ -278,6 +358,7 @@ export class BiteSplash {
     }
     this.paint.color.copy(this.light);
     this.batch.material.color.copy(this.light);
+    this.paper.material.color.copy(this.light);
     let n = 0;
     const d = this.dummy;
     for (const p of this.drops) {
@@ -287,7 +368,11 @@ export class BiteSplash {
       p.z += p.vz * dt;
       if (p.y < SEA_Y - p.size) continue;
       d.position.set(p.x, p.y, p.z);
-      d.scale.set(p.size, p.size * (1 + Math.min(0.9, Math.abs(p.vy) * 0.07)), p.size);
+      // Drawn out along the way it flies.
+      const pace = Math.hypot(p.vx, p.vy, p.vz);
+      d.quaternion.setFromUnitVectors(UP, this.dir.set(p.vx, p.vy, p.vz).divideScalar(Math.max(1e-3, pace)));
+      const size = p.size * small(p, lens);
+      d.scale.set(size, size * (1 + Math.min(1.6, pace * 0.12)), size);
       d.updateMatrix();
       this.batch.setMatrixAt(n, d.matrix);
       this.drops[n++] = p;
@@ -295,11 +380,41 @@ export class BiteSplash {
     this.drops.length = n;
     this.batch.count = n;
     if (n) this.batch.instanceMatrix.needsUpdate = true;
+    this.flutter(dt, lens);
+  }
+
+  /** The confetti: up fast, then hanging in the air and turning over and over on its way down. */
+  private flutter(dt: number, lens?: THREE.Vector3): void {
+    const d = this.dummy;
+    const slow = Math.exp(-1.9 * dt);
+    let n = 0;
+    for (const b of this.bits) {
+      b.life -= dt;
+      b.vy = (b.vy - 11 * dt) * slow;
+      b.vx *= slow;
+      b.vz *= slow;
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      b.z += b.vz * dt;
+      if (b.life <= 0 || b.y < SEA_Y) continue;
+      d.position.set(b.x, b.y, b.z);
+      d.rotation.set(b.turn * b.life, b.turn, b.turn * b.life * 0.6);
+      d.scale.setScalar(b.size * Math.min(1, b.life * 3) * small(b, lens));
+      d.updateMatrix();
+      this.paper.setMatrixAt(n, d.matrix);
+      this.paper.setColorAt(n, PAPER[b.color]);
+      this.bits[n++] = b;
+    }
+    this.bits.length = n;
+    this.paper.count = n;
+    if (!n) return;
+    this.paper.instanceMatrix.needsUpdate = true;
+    this.paper.instanceColor!.needsUpdate = true;
   }
 
   /** Put it all away (a new match). */
   clear(): void {
-    this.drops.length = 0;
+    this.drops.length = this.bits.length = 0;
     for (const c of this.crowns) c.life = 0;
     this.update(0);
   }

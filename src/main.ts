@@ -404,6 +404,7 @@ function makeWorld(): World {
   return buildWorld(scene, match, sceneryFor(settings.graphics), renderer, holiday, time);
 }
 const fx = new Fx(scene);
+const biteSplash = new BiteSplash(scene);
 /** The Night Bat's nukes going off, and the warning of where one will land (see nuke.ts). */
 const nukes = new Nukes(scene, noiseTexture(), tune.nukeRadius);
 /** The little mushroom clouds of a Stealth Eagle's bombing run. */
@@ -603,7 +604,7 @@ interface PlayerView {
   deckYaw?: number;
   deckTilt?: number;
   /** A knocked-out animal's tumble off the field before it bursts. */
-  tumble?: { t: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; spin: number; bounced: boolean };
+  tumble?: { t: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; spin: number; bounced: boolean; lies?: boolean };
   /** Little stars that circle the head of a stunned animal. */
   stars?: THREE.Group;
   /** How high over it they circle. */
@@ -1368,6 +1369,7 @@ function rebuildViews(): void {
     for (const m of v.mats) m.dispose();
   }
   dropped.push(...clearHangar());
+  biteSplash.clear();
   const mineId = myId();
   views = match.players.map((p) => makeView(modelOf(p), visTeam(p.team), p.id === mineId));
   for (const t of tags.values()) {
@@ -2086,7 +2088,7 @@ function placeCamera(blend: number): void {
     e.tx = scopeLook.x;
     e.ty = scopeLook.y;
     e.tz = scopeLook.z;
-    biteCam.place(e, p.y, z, Math.tan((camera.fov * Math.PI) / 360) * camera.aspect);
+    biteCam.place(e, p.y, z, Math.tan((camera.fov * Math.PI) / 360) * camera.aspect, settings.leftHanded ? -1 : 1);
     camera.position.set(e.x, Math.max(e.y, surfaceHeight(e.x, e.z) + 1.5), e.z);
     scopeLook.set(e.tx, e.ty, e.tz);
   }
@@ -2742,8 +2744,11 @@ function startTumble(e: { x: number; y: number; z: number; player: number; by: n
   // Out of the Shark Carrier's jaws they go up with the water.
   const jaws = by ? views[by.id]?.bite : undefined;
   const up = !!jaws && jaws.shut >= 0 && jaws.shut < 0.15;
-  const out = up ? 3.5 : 6;
-  v.tumble = { t: 0, x: e.x, y: e.y, z: e.z, vx: dx * out, vy: up ? 14 : 8, vz: dz * out, spin: (Math.random() < 0.5 ? -1 : 1) * (9 + Math.random() * 4), bounced: false };
+  // (In Conquest a ride lies where it was knocked out, for a medic to get to: out of the jaws it goes up, and comes down there.)
+  const lies = p.downed;
+  if (lies && !up) return;
+  const out = lies ? 0 : up ? 3.5 : 6;
+  v.tumble = { t: 0, x: e.x, y: e.y, z: e.z, vx: dx * out, vy: up ? 16 : 8, vz: dz * out, spin: (Math.random() < 0.5 ? -1 : 1) * (9 + Math.random() * 4), bounced: false, lies };
 }
 
 function stepTumble(v: PlayerView, dt: number): void {
@@ -2758,6 +2763,11 @@ function stepTumble(v: PlayerView, dt: number): void {
   const ground = surfaceHeight(k.x, k.z);
   if (k.y < ground) {
     k.y = ground;
+    if (k.lies) {
+      fx.burst(k.x, ground + 0.2, k.z, ground <= SEA_Y ? WAKE : DUST, 12, 4, 7, 0.24);
+      v.tumble = undefined;
+      return;
+    }
     if (!k.bounced) {
       k.bounced = true;
       k.vy = Math.abs(k.vy) * 0.4;
@@ -2775,7 +2785,7 @@ function stepTumble(v: PlayerView, dt: number): void {
   r.body.rotation.x += k.spin * dt;
   r.body.rotation.z += k.spin * 0.6 * dt;
   r.body.scale.setScalar(1);
-  if (k.t > 0.9) {
+  if (k.t > 0.9 && !k.lies) {
     fx.burst(k.x, k.y + 0.6, k.z, ["#ffffff", "#ffd166", "#ff6b5b"], 18, 6, 9, 0.24);
     v.tumble = undefined;
     r.root.visible = false;
@@ -2942,11 +2952,11 @@ function handleEvents(silent = false): void {
         if (v) {
           v.bite ??= { ...startBite(), t: BITE.gape };
           v.bite.spot = { x: e.x, z: e.z };
-          shutJaws(v.bite);
+          shutJaws(v.bite, e.n > 0);
         }
         if (near > 0.01) sfx.chomp(pan, mine ? 1 : near, e.n > 0);
         if (silent || dist > 120) break;
-        if (p) biteSplash.snap(drawn(p), e.x, e.z, fx.amount * Math.max(0.25, 1 - dist / 110));
+        if (p) biteSplash.snap(drawn(p), e.x, e.z, fx.amount * Math.max(0.25, 1 - dist / 110), e.n);
         impact(e.x, e.y + 1.2, e.z, true);
         // You feel your own, and one that shuts right by you.
         const close = Math.max(0, 1 - dist / 42);
@@ -4530,7 +4540,6 @@ function syncViews(t: number, dt: number): void {
   dustLight.setRGB(dustLight.r ** 0.8, dustLight.g ** 0.8, dustLight.b ** 0.8, THREE.LinearSRGBColorSpace);
   dustRings.light.copy(dustLight);
   dustPuffs.light.copy(dustLight);
-  biteSplash.light.copy(dustLight);
   wakes.light.copy(dustLight);
   dustRings.begin();
   driveGlow.begin(camera);
@@ -4540,6 +4549,7 @@ function syncViews(t: number, dt: number): void {
   snowLight.copy(dustLight).lerp(sprayColor.setRGB(lit, lit, lit, THREE.LinearSRGBColorSpace), 0.65);
   snowPuff.setRGB(snowLight.r / Math.max(0.05, dustLight.r), snowLight.g / Math.max(0.05, dustLight.g), snowLight.b / Math.max(0.05, dustLight.b), THREE.LinearSRGBColorSpace);
   snowFx.light.copy(snowLight);
+  biteSplash.light.copy(snowLight);
   coverList.length = 0;
   const meNow = match.players[mineId];
   const myCover = meNow ? coverOf(match, meNow) : null;
@@ -4593,7 +4603,7 @@ function syncViews(t: number, dt: number): void {
     const brokenDown = p.out > 0 && p.downed;
     const hiddenOut = p.out > 0 && !brokenDown;
     // Just knocked out: it tumbles away before it's gone.
-    if (!hiddenOut) v.tumble = v.sink = undefined;
+    if (!hiddenOut && !(brokenDown && v.tumble?.lies)) v.tumble = v.sink = undefined;
     const tumbling = !!v.tumble || !!v.sink;
     const far = staged || (p.liftBy >= 0 && veiledFromYou(p)) || (veiled >= 1 && unseen && dist > VEIL_SEEN) || titleCast?.crowds(p.x, p.z) || (spot && p.id !== mineId && Math.hypot(p.x - spot.x, p.z - spot.z) < 13) || (!tumbling && (dist > DRAW_RANGE || hiddenOut || atLens || overHorizon(eyeY, dist, p.y + r.size.y + 0.5)));
     // A broken-down ride waiting for a medic is drawn in its kind's batch like
@@ -5476,7 +5486,6 @@ const throwV = { x: 0, y: 0, z: 0 };
 const sprayColor = new THREE.Color();
 const groundColor = new THREE.Color();
 const WAKE_COLOR = new THREE.Color("#eaf9fb");
-const biteSplash = new BiteSplash(scene);
 
 /**
  * What a wheeled ride's tires throw up and leave behind (see spray.ts): dirt
@@ -7816,7 +7825,7 @@ function drawFrame(now: number): void {
   laserFrame(dt);
   nukeWarning(t);
   dustPuffs.update(dt);
-  biteSplash.update(dt);
+  biteSplash.update(dt, camera.position);
   driveTrails.update(dt, settings.calm ? 0.5 : 1);
   wakes.update(dt);
   tracks.update(dt);

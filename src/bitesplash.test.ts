@@ -26,7 +26,7 @@ function bite(splash: BiteSplash, amount: number, each: (t: number, b: BiteLook 
   for (let t = 0; t < far; t += DT) {
     if (b && b.shut < 0 && t >= BITE.gape + 0.3) {
       shutJaws(b);
-      splash.snap(SHIP, SHIP.x + 4, SHIP.z + 4, amount);
+      splash.snap(SHIP, SHIP.x + 4, SHIP.z + 4, amount, 0);
     }
     if (b && !stepBite(b, DT)) b = null;
     if (b) splash.frame(b, SHIP, DT, amount);
@@ -65,6 +65,54 @@ describe("the water a bite throws up", () => {
     expect(seen[seen.length - 1]).toMatchObject({ meshes: 0, drops: 0 });
   });
 
+  it("throws confetti up with whoever was in the jaws, and none when they shut on nobody", () => {
+    const after = (caught: number, t: number, amount = 1): number => {
+      const scene = new THREE.Scene();
+      const splash = new BiteSplash(scene);
+      splash.snap(SHIP, 0, 0, amount, caught);
+      let high = 0;
+      for (let k = 0; k < t; k += DT) splash.update(DT);
+      scene.traverseVisible((o) => {
+        const m = o as THREE.InstancedMesh;
+        if (m.isInstancedMesh && m.instanceColor) high += m.count;
+      });
+      return high;
+    };
+    expect(after(0, 0.3)).toBe(0);
+    expect(after(1, 0.3)).toBeGreaterThan(30);
+    expect(after(2, 0.3)).toBeGreaterThan(after(1, 0.3));
+    expect(after(1, 0.3, 0.4)).toBeLessThan(after(1, 0.3) * 0.7);
+    // It flutters down for a while, longer than the water, and is gone.
+    expect(after(1, 1.5)).toBeGreaterThan(15);
+    expect(after(1, 5)).toBe(0);
+  });
+
+  it("never fills your view: the drops and the confetti that fly at you are drawn smaller", () => {
+    const scene = new THREE.Scene();
+    const splash = new BiteSplash(scene);
+    // Your eye, right where it all comes flying.
+    const eye = new THREE.Vector3(SHIP.x + 7, 3, SHIP.z + 7);
+    splash.snap(SHIP, SHIP.x + 4, SHIP.z + 4, 1, 1);
+    const m = new THREE.Matrix4();
+    const [at, turn, size] = [new THREE.Vector3(), new THREE.Quaternion(), new THREE.Vector3()];
+    let near = 0;
+    for (let t = 0; t < 1.5; t += DT) {
+      splash.update(DT, eye);
+      scene.traverseVisible((o) => {
+        const batch = o as THREE.InstancedMesh;
+        if (!batch.isInstancedMesh) return;
+        for (let i = 0; i < batch.count; i++) {
+          batch.getMatrixAt(i, m);
+          m.decompose(at, turn, size);
+          const d = at.distanceTo(eye);
+          if (d < 3) near++;
+          expect(size.x / d).toBeLessThan(0.09);
+        }
+      });
+    }
+    expect(near).toBeGreaterThan(20);
+  });
+
   it("is less with calm effects, and never more than it has room for, whoever bites at once", () => {
     const most = (amount: number, ships: number): number => {
       const scene = new THREE.Scene();
@@ -75,7 +123,7 @@ describe("the water a bite throws up", () => {
         for (const b of all) {
           if (b.shut < 0 && t > 0.8) {
             shutJaws(b);
-            splash.snap(SHIP, 0, 0, amount);
+            splash.snap(SHIP, 0, 0, amount, 0);
           }
           stepBite(b, DT);
           splash.frame(b, SHIP, DT, amount);

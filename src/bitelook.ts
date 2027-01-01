@@ -12,11 +12,12 @@ const wrap = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
 /** 0 to 1, easing in and out. */
 const ease = (u: number): number => (u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u));
 
-/** A bite on the screen: who it's for (-1 for nobody), seconds since the jaws opened and since they shut (below 0, they haven't), and where its ring holds. */
+/** A bite on the screen: who it's for (-1 for nobody), seconds since the jaws opened and since they shut (below 0, they haven't), whether on anybody, and where its ring holds. */
 export interface BiteLook {
   to: number;
   t: number;
   shut: number;
+  caught?: boolean;
   spot?: { x: number; z: number };
 }
 
@@ -36,9 +37,11 @@ const SETTLE = 0.95;
 
 export const startBite = (to = -1): BiteLook => ({ to, t: 0, shut: -1 });
 
-/** SNAP. */
-export function shutJaws(b: BiteLook): void {
-  if (b.shut < 0) b.shut = 0;
+/** SNAP, on somebody if it `caught` them. */
+export function shutJaws(b: BiteLook, caught = false): void {
+  if (b.shut >= 0) return;
+  b.shut = 0;
+  b.caught = caught;
 }
 
 /** One frame of it. Says false once it's over. */
@@ -92,11 +95,12 @@ export function biteRing(b: BiteLook, ship: { x: number; z: number; h: number },
 
 /**
  * The view of your own bite: how far off it stands at the least and the most and how far up (m), how far round from the
- * ship's stern to its side (radians; less on a narrow screen), and how far over the water it looks.
+ * ship's stern to its side (radians; less on a narrow screen), how far over the water it looks, and how far to the side of
+ * the picture away from the thumb's buttons it all stands (a share of half its width).
  */
-export const BITE_VIEW = { near: 11, far: 22, up: 3.9, round: 1.32, narrow: 0.92, look: 2 } as const;
-/** Seconds to get there, to stay once the jaws are shut, and to get back. */
-const VIEW_TIME = { there: 0.42, stay: 0.42, back: 0.6 } as const;
+export const BITE_VIEW = { near: 11, far: 22, up: 3.9, round: 1.32, narrow: 0.92, look: 2, aside: 0.2 } as const;
+/** Seconds to get there, to stay once the jaws are shut (longer with somebody flying out of them), and to get back. */
+const VIEW_TIME = { there: 0.42, stay: 0.62, missed: 0.28, back: 0.6 } as const;
 
 /**
  * The side of the ship to see its bite from, 1 its left and -1 its right: the one that turns the view the least (a ship
@@ -132,7 +136,7 @@ export class BiteCam {
   /** Once a frame: your ship and its bite, if there's one; its ring (see biteRing); and the side to see it from (see viewSide). */
   update(dt: number, bite: BiteLook | undefined, ship: { x: number; z: number }, ring: { x: number; z: number } | null, side: number, still: boolean): void {
     if (still) this.at = 0;
-    const on = !still && !!bite && bite.shut < VIEW_TIME.stay && (this.at > 0 || !!ring);
+    const on = !still && !!bite && bite.shut < (bite.caught ? VIEW_TIME.stay : VIEW_TIME.missed) && (this.at > 0 || !!ring);
     if (on && ring && bite.t < BITE.gape) {
       const yaw = Math.atan2(ring.x - ship.x, ring.z - ship.z);
       const far = clamp(Math.hypot(ring.x - ship.x, ring.z - ship.z), BITE.jaws + BITE.hop, BITE.jaws + BITE.surge);
@@ -151,23 +155,25 @@ export class BiteCam {
 
   /**
    * Written into `eye`, which holds the usual view: `y` is how high the ship is, `zoom` how far back you like to be, `wide`
-   * half the width of the picture over how far off it is.
+   * half the width of the picture over how far off it is, `hand` the side the buttons are on (1 the right, -1 the left).
    */
-  place(eye: DeckEye, y: number, zoom: number, wide: number): void {
+  place(eye: DeckEye, y: number, zoom: number, wide: number, hand: number): void {
     if (this.k <= 0) return;
     const mix = (a: number, b: number) => a + (b - a) * this.k;
     const narrow = clamp((0.6 - wide) / 0.3, 0, 1);
     const round = BITE_VIEW.round + (BITE_VIEW.narrow - BITE_VIEW.round) * narrow;
     // Far enough off to have both ends of it in the picture, and on a wide one in the middle half, clear of the buttons.
     const half = this.long / 2 + 1.5;
-    const off = clamp((half * Math.sin(round)) / Math.min(0.5, wide * 0.85) + half * Math.cos(round), BITE_VIEW.near, BITE_VIEW.far) * zoom;
+    const off = clamp((half * Math.sin(round)) / Math.min(0.46, wide * 0.85) + half * Math.cos(round), BITE_VIEW.near, BITE_VIEW.far) * zoom;
     // Round it on an arc, the short way, never through the ship. (Out to its left you look back to the right.)
     const from = Math.atan2(eye.tx - eye.x, eye.tz - eye.z);
     const yaw = from + wrap(this.yaw - this.side * round - from) * this.k;
     const away = mix(Math.hypot(eye.tx - eye.x, eye.tz - eye.z), off);
-    eye.tx = mix(eye.tx, this.x);
+    // (On a narrow screen the buttons are all at the bottom.)
+    const aside = hand * BITE_VIEW.aside * (1 - narrow) * wide * off * this.k;
+    eye.tx = mix(eye.tx, this.x) - Math.cos(yaw) * aside;
     eye.ty = mix(eye.ty, y + BITE_VIEW.look);
-    eye.tz = mix(eye.tz, this.z);
+    eye.tz = mix(eye.tz, this.z) + Math.sin(yaw) * aside;
     eye.x = eye.tx - Math.sin(yaw) * away;
     eye.y = mix(eye.y, y + BITE_VIEW.up * zoom);
     eye.z = eye.tz - Math.cos(yaw) * away;
