@@ -555,6 +555,106 @@ describe("the dogfight camera", () => {
           }
   });
 
+  describe("your own plane, as the view leans", () => {
+    /**
+     * Three seconds of turning at `rate` rad/s after a Raven `gap` meters off, `up` over you and `round` to the inside of the turn, facing
+     * `faces` off your way there. Your plane is `own` over by itself (rad, as a model turns: below 0 to its left). Gives how far over
+     * it's drawn, how far over that looks on the picture, and how far down the picture its lowest wingtip is (1 is its bottom edge).
+     */
+    const turn = (mine: string, own: number, { rate = 2.2, gap = 9, up = 2.8, round = 0, faces = 0.3 } = {}) => {
+      const { m, me, foe } = meet({ y: up, z: gap, ride: "raven" }, mine);
+      const cam = new DogCam();
+      Object.assign(cam, { shape: 844 / 390, brim: 0.2, brimWide: 0.72 });
+      const way = Math.sign(rate) || 1;
+      let over = own;
+      for (let t = 0; t < 3; t += 1 / 60) {
+        me.heading = rate * t;
+        const to = me.heading + round * way;
+        after(me, foe);
+        Object.assign(foe, { x: gap * Math.sin(to), z: gap * Math.cos(to), heading: to + faces * way });
+        cam.update(1 / 60, m, me, me.heading);
+        over = cam.bank(own, false);
+        cam.place(me.x, me.y, me.z, me.heading + cam.yaw, 1);
+      }
+      const held = { shape: 844 / 390, fov: 62 };
+      const size = (far: number): number => 1 / (2 * far * Math.tan((31 * cam.lens * Math.PI) / 180));
+      const you = drawn(cam, me, me, 0.9, held);
+      const them = drawn(cam, me, foe, 0.9, held);
+      const looks = over + cam.roll;
+      const wing = Math.max(1.1, Math.abs(Math.sin(looks)) * WINGTIPS[mine][0]);
+      return { m, cam, me, over, looks, low: you.y + wing * size(you.far), high: them.y - WINGTIPS.raven[0] * size(them.far) };
+    };
+
+    it("goes over with it, so it looks as far over on the picture as it is in the air, and not level", () => {
+      for (const mine of ["eagle", "raven", "flyfish"])
+        for (const way of [1, -1]) {
+          const { cam, over, looks } = turn(mine, -0.57 * way, { rate: 2.2 * way });
+          expect(cam.roll * way, `${mine}, ${way}`).toBeGreaterThan(0.35);
+          expect(looks, `${mine}, ${way}`).toBeCloseTo(-0.57 * way, 2);
+          expect(over * way, `${mine}, ${way}`).toBeLessThan(-0.9);
+        }
+    });
+
+    it("up to a point: no wing goes edge-on for it, and one that's further over by itself is drawn just as far over as ever", () => {
+      for (const way of [1, -1]) {
+        expect(turn("raven", -1.05 * way, { rate: 2.2 * way }).looks * -way).toBeCloseTo(DOGCAM.bankMost, 2);
+        // The bomber, over onto its belly turret too.
+        expect(turn("bat", -1.35 * way, { rate: 2.2 * way }).over * -way).toBeCloseTo(1.35, 2);
+      }
+    });
+
+    it("is drawn as it ever was with no such lean in the picture: flying straight, down the bomber's scope, in a stunt, and with Reduce motion", () => {
+      const all = [-1.2, -0.3, 0, 0.8];
+      const now = (cam: DogCam, shown?: number): number[] => all.map((own) => cam.bank(own, false, shown));
+      expect(now(new DogCam())).toEqual(all);
+      const { m, cam, me } = turn("eagle", -0.57);
+      expect(now(cam, 0)).toEqual(all);
+      // Out of that turn into a barrel roll: your plane spins round as it always has.
+      for (let t = 0.02; t < 0.3; t += 1 / 60) {
+        me.rollT = tune.rollTime - t;
+        me.rollDir = 1;
+        cam.update(1 / 60, m, me, (me.heading += 2.2 / 60));
+      }
+      for (const [i, over] of now(cam).entries()) expect(over).toBeCloseTo(all[i], 1);
+      cam.reset();
+      expect(now(cam)).toEqual(all);
+    });
+
+    it("and it's whole at the bottom of the picture, its lower wing and all", () => {
+      for (const [mine, own] of [["eagle", 0.57], ["raven", 0.7], ["bat", 1.07]] as const)
+        for (const way of [1, -1])
+          for (const gap of [6, 9, 12]) for (const up of [2, 3.5, 5]) expect(turn(mine, -own * way, { rate: 2.2 * way, gap, up }).low, `${mine}, ${way}, ${gap} m behind them, ${up} m under`).toBeLessThan(1);
+    });
+
+    it("with a rival so high over you that you don't both fit, it stands back: you're both whole, they're off the words, and it still leans", () => {
+      for (const [mine, up, gap] of [["bat", 8, 5], ["bat", 8, 7], ["bat", 8, 9], ["eagle", 4, 9], ["raven", 4, 9]] as const)
+        for (const round of [0.3, 0.9, 1.4])
+          for (const rate of [0, 2, -2]) {
+            const at = `${mine}, one ${up} m up and ${gap} m off, ${round} round, turning ${rate}`;
+            const { cam, low, high } = turn(mine, -rate * 0.26, { rate, gap, up, round, faces: Math.PI });
+            expect(high, at).toBeGreaterThan(0.2);
+            expect(low, at).toBeLessThan(1.005);
+            if (rate) expect(cam.roll * Math.sign(rate), at).toBeGreaterThan(0.35);
+          }
+    });
+  });
+
+  it("looks down in time for a rival dropping past you, so they go by over your head and not behind it", () => {
+    for (const mine of ["eagle", "raven", "bat"])
+      for (const gap of [6, 8, 10]) {
+        const { m, me, foe } = meet({ y: 3, z: gap, ride: "raven" }, mine);
+        const cam = new DogCam();
+        let least = Infinity;
+        for (let t = 0; t < 3; t += 1 / 60) {
+          after(me, foe);
+          foe.y = 14 + (t < 2 ? 3 : Math.max(-0.5, 3 - 7 * (t - 2)));
+          cam.update(1 / 60, m, me, 0);
+          if (t > 1.9) least = Math.min(least, apart(cam, me, foe));
+        }
+        expect(least, `${mine}, ${gap} m ahead`).toBeGreaterThan(1.2);
+      }
+  });
+
   describe("with a rival coming at you", () => {
     /** One `off` meters out and `up` over you, facing you from `round` to your left (rad), as the view settles on them. */
     const coming = (off: number, { up = 2.5, round = 0.4, held = SIDEWAYS, mine = "bat" } = {}) => {
@@ -919,33 +1019,25 @@ describe("how smoothly the picture moves", () => {
 
   it("levels at once with Reduce motion, back to the usual lens and the middle of the picture", () => {
     const { m, me, foe } = meet({ y: 1, z: -5, ride: "raven" });
-    const cam = new DogCam();
-    cam.thumbs = [{ x: 0.6, y: -0.1, r: 0.3 }];
-    const fly = (): void => {
-      for (let t = 0; t < 2; t += 1 / 60) {
-        me.heading = 2.2 * t;
+    /** Two seconds of a hard turn with one on your tail: every frame of the view, and how far over you're drawn. */
+    const fly = (cam: DogCam): number[][] =>
+      Array.from({ length: 120 }, (_, i) => {
+        me.heading = (2.2 * i) / 60;
         Object.assign(foe, { x: -5 * Math.sin(me.heading), z: -5 * Math.cos(me.heading), heading: me.heading });
         cam.update(1 / 60, m, me, me.heading);
+        const over = cam.bank(-0.57, false);
         cam.place(me.x, me.y, me.z, me.heading + cam.yaw, 1);
-      }
-    };
-    fly();
+        return [cam.eye.x, cam.eye.y, cam.eye.z, cam.at.x, cam.at.y, cam.at.z, cam.lens, cam.roll, over];
+      });
+    const cam = new DogCam();
+    cam.thumbs = [{ x: 0.6, y: -0.1, r: 0.3 }];
+    const first = fly(cam);
     expect(cam.roll).toBeGreaterThan(0.2);
     expect(cam.k).toBeGreaterThan(0.9);
     cam.reset();
-    expect([cam.k, cam.roll, cam.yaw, cam.lens, cam.rush, cam.chase]).toEqual([0, 0, 0, 1, 0, 0]);
-    // And nothing is left over from before: the next fight looks just like a first one.
-    fly();
-    const again = { ...cam.eye, tx: cam.at.x, ty: cam.at.y, tz: cam.at.z, roll: cam.roll };
-    const fresh = new DogCam();
-    fresh.thumbs = cam.thumbs;
-    for (let t = 0; t < 2; t += 1 / 60) {
-      me.heading = 2.2 * t;
-      Object.assign(foe, { x: -5 * Math.sin(me.heading), z: -5 * Math.cos(me.heading), heading: me.heading });
-      fresh.update(1 / 60, m, me, me.heading);
-      fresh.place(me.x, me.y, me.z, me.heading + fresh.yaw, 1);
-    }
-    expect({ ...fresh.eye, tx: fresh.at.x, ty: fresh.at.y, tz: fresh.at.z, roll: fresh.roll }).toEqual(again);
+    expect([cam.k, cam.roll, cam.yaw, cam.lens, cam.rush, cam.chase, cam.bank(-0.57, false)]).toEqual([0, 0, 0, 1, 0, 0, -0.57]);
+    // And nothing is left over from before: the next fight looks just like the first one, from its first frame.
+    expect(fly(cam)).toEqual(first);
   });
 });
 

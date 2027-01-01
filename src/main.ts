@@ -1951,6 +1951,8 @@ const sideSpot = new THREE.Vector3();
 const underFire = new UnderFire();
 /** Looking down the Night Bat's scope, where the view holds still and hits show as arrows round the rim. */
 const inBomberScope = () => scopeK > 0.3 && myPlayer().def.weapon === "belly";
+/** How much of the dogfight camera's lean is in the picture. Down the sniper's sights the horizon stays level, as it does looking back at your nuke. */
+const leanShown = () => (1 - scopeK) * (1 - blastView.k);
 /** How far up (or down) the sniper barrel is shown pointing, eased after the sim's aimPitch. */
 let scopePitch = 0;
 const scopePos = new THREE.Vector3();
@@ -2092,8 +2094,7 @@ function placeCamera(blend: number): void {
   camera.position.y += shakeOut.y + kick.y.x * sway;
   camera.position.z += fx * shakeOut.x + kick.z.x * sway;
   camera.lookAt(scopeLook);
-  // Down the sniper's sights the horizon stays level, as it does looking back at your nuke.
-  const tip = shakeOut.roll * sway + dogCam.roll * duel * (1 - scopeK) * (1 - blastView.k);
+  const tip = shakeOut.roll * sway + dogCam.roll * duel * leanShown();
   if (tip) camera.rotateZ(tip);
 }
 
@@ -6556,6 +6557,7 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
 
   r.body.position.y = y;
   r.body.rotation.z = v.bank + roll + celRz;
+  if (v.me && p.def.weapon !== "belly") leanWith(v);
   const pitch = p.onSurface ? v.lean : Math.max(-0.4, Math.min(0.4, -p.vy * 0.04));
   let kickBack = 0;
   if (v.recoil) {
@@ -6641,6 +6643,12 @@ function animate(v: PlayerView, p: Match["players"][number], t: number, dt: numb
   poseParty(v, p, dt);
 }
 
+/** Your own plane goes over with the view as that leans into your turns (see dogcam.ts). The bomber's, once it's over its belly turret. */
+function leanWith(v: PlayerView): void {
+  const turned = v.rig.body.rotation;
+  turned.z = dogCam.bank(turned.z, !!v.stunt, leanShown());
+}
+
 const bellyWay = new THREE.Vector3();
 const bellyTurn = new THREE.Quaternion();
 const hangTurn = new THREE.Quaternion();
@@ -6709,6 +6717,7 @@ function bomberPose(v: PlayerView, p: Player, t: number, dt: number, flap: numbe
   const side = snipeSide(p);
   v.sideBank = (v.sideBank ?? 0) + ((sniping ? side : 0) - (v.sideBank ?? 0)) * Math.min(1, dt * 6);
   if (!v.stunt) r.body.rotation.z -= v.sideBank * 0.5;
+  if (v.me) leanWith(v);
   if (r.gun) sideGun(v, r.gun, r.body, p, side, sniping, dt);
   if (r.closeGun) {
     // Where it points in the world, turned into the tilted bomber's own terms.
