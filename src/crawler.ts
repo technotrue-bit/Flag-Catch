@@ -5,7 +5,7 @@
  */
 import * as THREE from "three";
 import { TIRE, farOnly, fine, finish, lit, part } from "./critters";
-import { PAINT, RUBBER, STEEL } from "./ride";
+import { LINKS, PAINT, RUBBER, STEEL } from "./ride";
 import { type Belt, trackLoop, trackShapes, trackWheels } from "./trackshape";
 
 export interface Crawler {
@@ -31,10 +31,10 @@ export function crawlerTrack(c: Crawler, side: number): { track: THREE.Group; po
   const [track, ...poses] = [0, 0.5, 1].map((phase) => {
     const g = new THREE.Group();
     const s = trackShapes(c.belt, c.wide, side, c.drive, phase, c.bar);
-    const links = lit(near(s.links, c.steel, STEEL));
+    const links = lit(near(s.links, c.steel, LINKS));
     links.userData.ink = true;
     links.userData.outline = trackLoop(c.belt, c.wide, 36);
-    const pads = c.bar ? near(s.pads, c.steel, STEEL) : near(s.pads, TIRE, RUBBER);
+    const pads = c.bar ? near(s.pads, c.steel, LINKS) : near(s.pads, TIRE, RUBBER);
     g.add(links, ...[near(s.band, "#1d2028", RUBBER), pads, near(s.teeth, c.teeth, STEEL), near(s.holes, "#14171d", RUBBER)].map(lit));
     if (!phase) g.add(farOnly(lit(part(trackLoop(c.belt, c.wide, 16), TIRE, false))));
     g.position.x = side * c.out;
