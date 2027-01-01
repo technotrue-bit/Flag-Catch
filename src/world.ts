@@ -2239,8 +2239,11 @@ function duckAway(base: THREE.Material, offset: THREE.Matrix4, sway: boolean, wi
   const mat = base.clone();
   const foot = new THREE.Vector3().applyMatrix4(offset.clone().invert());
   const own = new THREE.Vector3().setFromMatrixScale(offset).x;
-  const at = `vec3(${foot.toArray().map((n) => n.toFixed(4)).join(", ")})`;
   mat.onBeforeCompile = (shader) => {
+    // (As uniforms, so every part shares one shader.)
+    shader.uniforms.uFoot = { value: foot };
+    shader.uniforms.uOwn = { value: 1 / own };
+    shader.uniforms.uCrown = { value: CROWN + widePad };
     shader.uniforms.uEye = SEE.uEye;
     shader.uniforms.uFocus = SEE.uFocus;
     shader.uniforms.uSeeWide = SEE.uWide;
@@ -2249,14 +2252,14 @@ function duckAway(base: THREE.Material, offset: THREE.Matrix4, sway: boolean, wi
     shader.vertexShader = shader.vertexShader
       .replace(
         "#include <common>",
-        `#include <common>\nuniform vec3 uEye;\nuniform vec3 uFocus;\nuniform float uSeeWide;\nuniform float uFoliageTime;\nuniform float uFoliageWind;\n${LENS_GLSL}${SIGHT_GLSL}`,
+        `#include <common>\nuniform vec3 uFoot;\nuniform float uOwn;\nuniform float uCrown;\nuniform vec3 uEye;\nuniform vec3 uFocus;\nuniform float uSeeWide;\nuniform float uFoliageTime;\nuniform float uFoliageWind;\n${LENS_GLSL}${SIGHT_GLSL}`,
       )
       .replace(
         "#include <begin_vertex>",
         `#include <begin_vertex>
         {
           // Where this tree stands, and how close it is to the line from the camera to you.
-          vec3 at = (modelMatrix * instanceMatrix * vec4(${at}, 1.0)).xyz;
+          vec3 at = (modelMatrix * instanceMatrix * vec4(uFoot, 1.0)).xyz;
           ${sway ? `float lift = max(0.0, position.y + 0.6);
           float gust = sin(uFoliageTime * 2.1 + at.x * 0.24 + at.z * 0.19) + 0.45 * sin(uFoliageTime * 3.7 + at.z * 0.45);
           transformed.x += gust * 0.11 * uFoliageWind * lift;
@@ -2264,14 +2267,14 @@ function duckAway(base: THREE.Material, offset: THREE.Matrix4, sway: boolean, wi
           vec2 ab = uFocus.xz - uEye.xz;
           float k = dot(at.xz - uEye.xz, ab) / max(dot(ab, ab), 0.0001);
           float d = distance(at.xz, uEye.xz + ab * clamp(k, 0.0, 1.0));
-          float s = length((modelMatrix * instanceMatrix)[0].xyz) * ${(1 / own).toFixed(4)};
+          float s = length((modelMatrix * instanceMatrix)[0].xyz) * uOwn;
           // One the camera swings right past goes too, so its crown never fills the view (see lensFade).
-          float gone = max(sightFade(d, k, ${(CROWN + widePad).toFixed(2)} * s + uSeeWide, length(ab)), lensFade(lensGap(uEye, at, 1.4 * s, 4.6 * s, 2.2 * s), s));
-          transformed = mix(transformed, ${at}, gone);
+          float gone = max(sightFade(d, k, uCrown * s + uSeeWide, length(ab)), lensFade(lensGap(uEye, at, 1.4 * s, 4.6 * s, 2.2 * s), s));
+          transformed = mix(transformed, uFoot, gone);
         }`,
       );
   };
-  mat.customProgramCacheKey = () => `duck${sway ? "-sway" : ""}-${widePad}-${at}-${own.toFixed(4)}`;
+  mat.customProgramCacheKey = () => `duck${sway ? "-sway" : ""}`;
   // Every toon tree part carries its own shade (see treeParts).
   return base instanceof THREE.MeshToonMaterial ? leafLit(readsOpenness(mat)) : mat;
 }
