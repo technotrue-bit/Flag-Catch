@@ -111,3 +111,39 @@ What changed, second try:
 Ship gate: won the turn, Turbo and a phone-size frame of Turbo at Normal graphics. The old lost for "only one rear wheel lays a solid blue ribbon while the other is a washed-out dust smear" and "no ignition hit ... it reads as cruising rather than a launch".
 
 Bar gate, against Rocket League (Turbo): lost. "Rigidly upright and locked to screen centre ... no body pitch, squat, roll or camera lag ... keep tree canopies out of the camera path instead of screen-door dithering them across the driver."
+
+## Round 7: bodies on springs, and trees that duck
+
+Gap: "rigidly upright ... no body pitch, squat, roll" and "tree canopies ... screen-door dithering them across the driver."
+
+What changed:
+
+- Everything that drives on the ground has a body on springs over its wheels (src/suspension.ts). The nose dips braking, lifts pulling away and is thrown up as Turbo kicks in; the body rolls to the outside of a turn; a landing or a bump drops it, and it comes back up past level and settles. Before, the whole ride tipped into the turn and sank its near wheels in the grass.
+- Wheels, axles and tracks stay on the ground under it, and the front wheels turn into the corner. The driver goes along, head a beat behind.
+- Karts are quick and lively; the tank, the bulldozer and the Big Rig lean about half as far and slower (the trailer stays level behind the cab, the blade level over the ground); the patrol truck is in between. The motorcycle and the snowmobile still lean their own way.
+- It's worked out from how a rider is seen to move, so rivals, friends online and replays have it with nothing sent. Reduce motion: half the lean and no swing.
+- A tree that comes between the camera and you shrinks to the ground before it's over you, and is back up once you're past (src/feel.ts `sightFade`). No dots, and no second, see-through copy of every tree.
+
+Cost, both builds taking turns on the same match (on the test machine, not a phone): outside the GPU the same as before (1.3 ms a frame in a duel, 3.3 with 20 rides bunched up, 5 with 64 a side); the whole frame, on its software GPU, 0 to 5% less; 9 to 12 draws fewer except in the duel, where they're level. The springs take half a microsecond a rider and allocate nothing. Past 55 m they don't run.
+
+Ship gate: won the turn at Normal and at High, Turbo with a hard stop, and a landing, at phone size (one judge, six frames of each). The old lost for "the kart tips about 25 degrees into the corner like a motorbike, hiding its wheels and dropping a rear fender to the grass" and "a large dotted ghost of another tree hangs just left of the kart". Of the new: "B's roll to the outside is so slight that the cornering force is hard to read."
+
+Bar gate, against Rocket League (a landing and driving off on a boost): lost. "Build one landing spring driven by the fall speed at touchdown: it pushes the kart's body down onto its wheels by about a third of a wheel's height within 0.1 s, lets it rise a little past rest, settles it by 0.4 s (starting values to tune), and dips the chase camera at the same moment. Let that camera trail the fall instead of staying locked to the kart, so the kart visibly drops through the frame before it hits." The spring is there (0.17 m at most), but it hardly shows from behind: next it's the camera's turn. A board in Rocket League's arena has its name on it, so this pair wasn't truly blind.
+
+## Round 8: the camera lands after you
+
+Gap: "Let that camera trail the fall instead of staying locked to the kart, so the kart visibly drops through the frame before it hits", and "dips the chase camera at the same moment."
+
+What changed (src/feel.ts `Landing`):
+
+- From the top of a jump the camera hangs back as you fall, up to 1.08 m over its place, so you sink through the picture: 46 pixels of 430 in an ordinary hop, where it was 15. At the lowest point of a 5 m fall the whole kart still shows, its wheels 47 pixels over the bottom edge.
+- As you land it comes down after you, dips under its place at 0.12 s (0.29 m after a hop, never more than 0.32), and has settled by 0.4 s.
+- It slides without turning, and only for a landing harder than 4 m/s, so a bump doesn't bob the view.
+- While you're shooting, and for half a second after, it holds still. Start shooting on the way down or in the dip, and it eases to its place instead of jumping there.
+- None of it with Reduce motion, and less with the screen shake turned down. What flies, the ship and the frog form's bounds keep their own views.
+
+Cost: one spring and one look-up of the ground's height a frame, nothing drawn and nothing allocated.
+
+Ship gate, against round 7 (one judge, 8 frames of each): won an ordinary hop (85% sure) and a 5 m fall (65%). The old one "seems to hover and the ground comes to meet it". Of the new: "by +0.03 the kart has already been carried nearly a tenth of the frame back up, so the hit reads partly as a bounce", and in the big fall "the bottom edge cuts off the ring until touchdown." No bar gate this round.
+
+Next gap: "At contact, freeze the camera's height for about 0.08 s (a little longer for harder falls) so the squashed kart stays at its lowest point on screen, then lower the camera to rest over about 0.2 s with one small overshoot."
