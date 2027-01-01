@@ -241,6 +241,27 @@ describe("the sky belongs to the rivals in it", () => {
       }
   });
 
+  it("on a tablet, where the styles place it, the Patrol Python's PURSUIT touches no other button at either size", () => {
+    const place = (name: string, big: boolean) => {
+      const mine = [`.fc-${name}`, ...(big ? [`.fc-big .fc-${name}`, `.fc-big .cop .fc-${name}`] : [])];
+      const at = { width: 0, right: 0, bottom: 0 };
+      for (const [, names, body] of hud.matchAll(/^(\.fc-[^{}()\n]*)\{([^}\n]*)\}/gm)) {
+        if (!names.split(",").some((n) => mine.includes(n))) continue;
+        for (const side of ["width", "right", "bottom"] as const) at[side] = Number(new RegExp(`(?:^|;)${side}:(?:max\\()?(\\d+)px`).exec(body)?.[1] ?? at[side]);
+      }
+      return { x: at.right + at.width / 2, y: at.bottom + at.width / 2, r: at.width / 2 };
+    };
+    for (const big of [false, true]) {
+      const pursuit = place("dive", big);
+      const gaps = ["throw", "jump", "special", "item", "tower", "coverbtn", "toss", "sprint"].map((name) => {
+        const b = place(name, big);
+        expect([name, b.r >= 22]).toEqual([name, true]);
+        return [name, Math.round(Math.hypot(b.x - pursuit.x, b.y - pursuit.y) - b.r - pursuit.r)] as const;
+      });
+      expect([big, gaps.filter(([, gap]) => gap < 2)]).toEqual([big, []]);
+    }
+  });
+
   it("a button comes back where it was: its place depends on the animal alone", () => {
     for (const def of rides)
       for (const o of rooms) {

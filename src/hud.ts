@@ -717,6 +717,8 @@ html:not(.fc-ds) .fc-conq .fc-count{top:54%}
 .fc-big .fc-jump{width:88px;height:88px;right:max(146px,calc(var(--fc-sa-right) + 136px));bottom:max(22px,var(--fc-sa-bottom));font-size:16px}
 .fc-big .fc-item{width:74px;height:74px;right:max(34px,calc(var(--fc-sa-right) + 24px));bottom:max(148px,calc(var(--fc-sa-bottom) + 138px));font-size:11px}
 .fc-big .fc-dive{width:76px;height:76px;right:max(248px,calc(var(--fc-sa-right) + 238px));bottom:max(132px,calc(var(--fc-sa-bottom) + 122px));font-size:15px}
+/* The Patrol Python's PURSUIT stands a little lower, clear of TOWER. */
+.fc-big .cop .fc-dive{bottom:max(112px,calc(var(--fc-sa-bottom) + 102px))}
 .fc-big .fc-medic{width:74px;height:74px;right:max(248px,calc(var(--fc-sa-right) + 238px));bottom:max(30px,calc(var(--fc-sa-bottom) + 20px))}
 .fc-left .fc-hint{left:auto;right:max(18px,var(--fc-sa-right))}
 .fc-menu .fc-pause,.fc-pause.hide{display:none!important}
