@@ -432,8 +432,8 @@ describe("how CPUs aim", () => {
     for (let seed = 1; seed <= 84; seed++) {
       const m = match("deathmatch", "home", 8, seed);
       m.players[0].cpu = true;
-      // (Where there'd be a Sled Penguin, who has guns, a croc, who throws.)
-      for (const p of m.players) if (p.def.id === "penguin") setAnimal(p, "croc");
+      // (Where there'd be a Sled Penguin or a Patrol Python, who have guns, a croc, who throws.)
+      for (const p of m.players) if (p.def.id === "penguin" || p.def.id === "python") setAnimal(p, "croc");
       for (let i = 0; i < 60 / STEP; i++) {
         step(m, NO_INPUT);
         for (const e of m.events) {
