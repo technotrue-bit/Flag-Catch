@@ -177,10 +177,13 @@ export function newKinds(root: THREE.Object3D, met: Set<string>): THREE.Object3D
 
 /** How many kinds one warm-up draw takes when the work is spread out: each may have a shader to wait for. */
 const A_DRAW = 2;
+/** And how many things whose shaders are built by then: each may still have its shape and pictures to send over. */
+const A_LOAD = 16;
 
 /**
  * The warm-up spread out (see slices.ts), for when the game opens: the same kinds as `warmUp`, a couple a draw, with
- * everything else under `root` left out of it. Nothing else may draw `root` until it's done. `compile` starts a
+ * everything else under `root` left out of it, and then the rest of what shows, a handful a draw, so the first full one
+ * has nothing left to send to the graphics chip. Nothing else may draw `root` until it's done. `compile` starts a
  * thing's shaders building and `ready` says they have, so the page isn't held up while the graphics chip builds them.
  */
 export function* warmSteps(root: THREE.Object3D, draw: () => void, compile: (o: THREE.Object3D) => void, ready: () => Promise<unknown>): Steps<void> {
@@ -191,6 +194,11 @@ export function* warmSteps(root: THREE.Object3D, draw: () => void, compile: (o: 
     yield;
   }
   yield ready();
+  const warm = new Set(kinds);
+  const rest: THREE.Object3D[] = [];
+  root.traverseVisible((o) => {
+    if (!warm.has(o) && shaderKey(o) !== null) rest.push(o);
+  });
   const masks = new Map<THREE.Object3D, number>();
   root.traverse((o) => {
     // (The lights stay: what a shader is made for depends on them.)
@@ -212,6 +220,13 @@ export function* warmSteps(root: THREE.Object3D, draw: () => void, compile: (o: 
         restore(undo);
         for (const o of some) o.layers.mask = 0;
       }
+      yield;
+    }
+    for (let i = 0; i < rest.length; i += A_LOAD) {
+      const some = rest.slice(i, i + A_LOAD);
+      for (const o of some) o.layers.mask = masks.get(o)!;
+      draw();
+      for (const o of some) o.layers.mask = 0;
       yield;
     }
   } finally {

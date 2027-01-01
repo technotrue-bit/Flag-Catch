@@ -107,8 +107,14 @@ describe("shader warm-up", () => {
     await inSlices(warmSteps(scene, draw, (o) => void compiled.push(o), async () => void (waited = true)));
     // One toon for the 80 animals, four others, and the empty list.
     expect(compiled).toHaveLength(6);
-    expect(draws.flat()).toEqual(compiled);
-    expect(Math.max(...draws.map((d) => d.length))).toBeLessThanOrEqual(2);
+    const kinds = draws.slice(0, 3);
+    expect(kinds.flat()).toEqual(compiled);
+    expect(Math.max(...kinds.map((d) => d.length))).toBe(2);
+    // Then the rest of what shows, each once, a handful a draw.
+    const rest = draws.slice(3);
+    expect(new Set(rest.flat())).toEqual(new Set(drawn(scene).filter((o) => !compiled.includes(o))));
+    expect(rest.flat()).toHaveLength(new Set(rest.flat()).size);
+    expect(Math.max(...rest.map((d) => d.length))).toBe(16);
     expect(state()).toEqual(before);
   });
 });
