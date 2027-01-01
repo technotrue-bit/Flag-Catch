@@ -263,6 +263,9 @@ installAtmosphere();
 installShade();
 const renderer = new THREE.WebGLRenderer({ antialias: wantsCanvasAA(settings.graphics, isPhone(), window.devicePixelRatio || 1), powerPreference: "high-performance" });
 renderer.outputColorSpace = THREE.SRGBColorSpace;
+// Asking a shader for its errors waits for the graphics chip, and the page with it: up to 11 seconds in all on a
+// simulated iPhone, at 76 shaders. Only worth it while building the game.
+renderer.debug.checkShaderErrors = import.meta.env.DEV;
 readTextureLimits(renderer);
 const isSoftwareGl = (() => {
   try {
