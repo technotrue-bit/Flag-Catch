@@ -9,7 +9,7 @@
 import * as THREE from "three";
 import { DARK_STEEL, bakeProp, ball, block, cyl, farOnly, fine, finish, lamp, lit, part, pieces, rod } from "./critters";
 import { LAMP, type P3, PAINT, RUBBER, STEEL, glass, loft } from "./ride";
-import { type Place, type Quad, type Section, Skin, type Spot, cord, curve, edge, groove, knit, marks, pad, panel, span, well } from "./skinshape";
+import { type Place, type Quad, type Section, Skin, type Spot, cord, curve, edge, groove, knit, marks, pad, panel, seam, span, well } from "./skinshape";
 import { Mesher, type Rung, turn } from "./wheelshape";
 
 /** Where things are on it (m): +x its left, +z ahead. */
@@ -171,8 +171,19 @@ export function buildRescueHeli(team: string, body: THREE.Group): { rotor: THREE
   };
   const shell = [1, -1].map((s) => fine(painted(panel(POD, rows, (u) => s * lip(u), (u) => s * belly(u), 9), HELI.shell, s > 0)));
   shell[0].userData.outline = panel(POD, span(0, end, 16), () => 0, () => Math.PI * 2, 14);
-  const pod: THREE.Mesh[] = [...shell, near(panel(POD, span(0, end, 24), belly, under, 12), team, PAINT)];
+  const pod: THREE.Mesh[] = [...shell, near(panel(POD, span(0, end, 22), belly, under, 10), team, PAINT)];
   const line = (path: Spot[], wide: number, color: string, closed = false, soft = 0) => pod.push(near(groove(path, wide, closed), color, soft));
+  /** A seam cut along a path on the pod, in the color of the paint it runs through. */
+  const cutIn = (path: readonly Spot[], wide = 0.024) => {
+    const low = (i: number) => {
+      const at = path[i].p.clone().add(path[i + 1].p).multiplyScalar(0.5);
+      return at.y < POD.point(POD.along(at.z), belly(POD.along(at.z))).y;
+    };
+    for (let from = 0, to = 1; from + 1 < path.length; from = to++) {
+      while (to + 1 < path.length && low(to) === low(from)) to++;
+      pod.push(near(seam(path.slice(from, to + 1), wide), low(from) ? team : HELI.shell, PAINT));
+    }
+  };
   // The team's stripe down its back carries on from the cowl's.
   pod.push(near(panel(POD, span(POD.along(-1.2), end, 6), () => -spine * 1.4, () => spine * 1.4, 4, 0.004), team, PAINT));
 
@@ -183,18 +194,20 @@ export function buildRescueHeli(team: string, body: THREE.Group): { rotor: THREE
   for (const s of [-1, 1]) {
     // The nose: two big dark windows either side of a center post, in a rubber seal.
     const pane = (lift: number): Place => (a, b) => POD.front(s * 0.195 + a * 0.17, 0.875 + b * 0.125 - a * s * 0.02, lift);
-    pod.push(near(pad(pane(0.005), 3, 28, 3), HELI.glass, PAINT));
+    pod.push(near(pad(pane(0.006), 3, 26, 2), HELI.glass, PAINT));
     plain.push(farOnly(painted(pad(pane(0.01), 3, 8, 1), HELI.glass)));
-    line(edge(pane(0.007), 3, 28), 0.022, HELI.trim, true);
+    line(edge(pane(0.008), 3, 26), 0.022, HELI.trim, true);
     // The line between white and team; the door; where the nose comes off; the fuel cap; and on the door its handle and
     // a red cross in a roundel.
-    line(span(0.6, end, 30).map((u) => POD.spot(u, s * belly(u), 0.004)), 0.022, HELI.trim, false, PAINT);
-    line(edge((a, b) => POD.side(s, -0.12 + a * 0.4, 0.82 + b * 0.32, 0.005), 6, 40), 0.013, HELI.trim, true);
-    line(span(1.1, belly(POD.along(0.6)), 6).map((a) => POD.spot(POD.along(0.6), s * a, 0.004)), 0.011, HELI.trim);
-    line(edge((a, b) => POD.side(s, -0.62 + a * 0.042, 0.83 + b * 0.042, 0.005), 2, 14), 0.012, HELI.trim, true);
+    line(span(0.6, end, 24).map((u) => POD.spot(u, s * belly(u), 0.004)), 0.022, HELI.trim, false, PAINT);
+    const door = edge((a, b) => POD.side(s, -0.12 + a * 0.4, 0.82 + b * 0.32, 0.006), 6, 28);
+    cutIn([...door, door[0]], 0.028);
+    cutIn(span(1.1, 2.6, 9).map((a) => POD.spot(POD.along(0.6), s * a, 0.006)));
+    const cap = edge((a, b) => POD.side(s, -0.62 + a * 0.042, 0.83 + b * 0.042, 0.006), 2, 12);
+    cutIn([...cap, cap[0]], 0.02);
     const roundel = (size: number, lift: number): Place => (a, b) => POD.side(s, -0.12 - s * a * size, 0.87 + b * size, lift);
     pod.push(near(pad(roundel(0.215, 0.006), 2, 28, 3), HELI.white, PAINT));
-    line(edge(roundel(0.215, 0.008), 2, 32), 0.014, HELI.trim, true);
+    line(edge(roundel(0.215, 0.008), 2, 28), 0.014, HELI.trim, true);
     pod.push(near(marks(cross(0.15), roundel(1, 0.011), 2, 3), HELI.cross, PAINT));
     plain.push(farOnly(painted(pad(roundel(0.215, 0.006), 2, 8, 1), HELI.white)), farOnly(painted(marks(cross(0.15), roundel(1, 0.014)), HELI.cross)));
     add(near(cord(span(0.13, 0.21, 2).map((z) => POD.side(s, z, 0.76, 0.022)), 0.014, 5), HELI.steel, STEEL));
@@ -205,7 +218,7 @@ export function buildRescueHeli(team: string, body: THREE.Group): { rotor: THREE
       const run = k * 0.8 + x;
       const z = -0.6 - (s > 0 ? run : 4.62 - run) * size;
       return POD.side(s, z, POD.section(POD.along(z))[3] + 0.045 + (y - 0.3) * size, 0.007);
-    }, 1, 3), HELI.trim, PAINT)));
+    }, 1, 2), HELI.trim, PAINT)));
   }
   add(...pieces(pod, plain), ...plain);
   add(...lamp("#fff3c4", 0.065, 0, 0.6, 1.035));
@@ -222,7 +235,7 @@ export function buildRescueHeli(team: string, body: THREE.Group): { rotor: THREE
   for (const s of [-1, 1]) {
     for (const z of [-0.44, -0.8]) {
       const u = COWL.along(z);
-      cowl.push(near(groove(span(spine, spine + 1.5, 6).map((a) => COWL.spot(u, s * a, 0.004)), 0.012), HELI.trim, 0));
+      cowl.push(near(seam(span(spine, spine + 1.5, 7).map((a) => COWL.spot(u, s * a, 0.006)), 0.024), HELI.shell, PAINT), near(seam([0, spine / 2, spine].map((a) => COWL.spot(u, s * a, 0.006)), 0.024), team, PAINT));
     }
     for (let k = 0; k < 4; k++) cowl.push(near(groove([1.31, 1.38, 1.45].map((y) => COWL.side(s, -0.52 - k * 0.06, y, 0.005)), 0.028), HELI.tub, 0));
   }
