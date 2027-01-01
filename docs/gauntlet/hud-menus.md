@@ -371,3 +371,17 @@ reach and a flag in tow, whichever is worst.
 - **Bar gate against Overwatch (1 judge):** lost: "cut the bottom-right row of eight competing buttons to a few dominant actions with large, clean
   icons and no micro-text inside them".
 - **Next:** one quiet style for every button but the attack, with fewer words in them.
+
+## Round 19: the goal marker keeps off everything, and stays in sight
+
+- **Before:** the goal marker ("W 180 m") could stand on the small scoreboard. A first fix moved it off, but with a message up it then vanished in
+  29 of 40 directions.
+- **Now** it has one row, level with the message. A message on that row it stands beside, on the side its goal lies on. It keeps off the map, the
+  board, the hearts, the corner and thumb buttons and your animal. Where gliding would take it across one of them, it jumps, and it doesn't
+  hop from side to side while you run straight at the goal. The rules are `standClear` and `glides` in `src/wayfind.ts`.
+- **Measured on the real page,** turning on the spot in 40 steps, in Conquest and Capture, both hands, with a message up and without, at 568x320,
+  667x375, 814x380, 932x430, 1280x720 and 320x568 (upright): it shows in 40 of 40 every time and touches nothing, in any frame on the way
+  round. Main, right-handed: on the map, the board or the corner buttons in 9 to 31 of 40 in most of these, and hidden in 24 of 40 with a message up
+  at 568x320.
+- **Worth knowing:** at 667x375 in Capture there's no room beside the message on the board's side, so there it hangs just under the message.
+- No judge: a fix, not a look.
