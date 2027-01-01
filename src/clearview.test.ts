@@ -126,6 +126,19 @@ describe("the game view belongs to the game", () => {
     expect(thumbsOf({ x: 0, y: 0, w: 568, h: 320 }, [])).toEqual([]);
   });
 
+  it("a thumb button that calls for you keeps its words the right way round, under either thumb", () => {
+    const css = hud.replace(/\$\{[^}]*\}/g, "x");
+    const frames = [...css.matchAll(/@keyframes ([\w-]+)\{((?:[^{}]*\{[^{}]*\})*)\}/g)];
+    // Two of a name and the later one wins, wherever it was meant for.
+    const names = frames.map((m) => m[1]);
+    expect(names.filter((n, i) => names.indexOf(n) !== i)).toEqual([]);
+    // Left-handed, the pad is turned over and each button turned back, by its transform: an animation that sets one undoes that.
+    const moves = new Map(frames.map((m) => [m[1], /transform/.test(m[2])]));
+    const lit = [...css.matchAll(/^\.fc-(?:btn|throw|special|jump|item|grab|cover|boost|roll|loop)[\w.-]*\{[^}]*animation:(?!none)([\w-]+)/gm)].map((m) => m[1]);
+    expect(lit.length).toBeGreaterThan(3);
+    for (const n of lit) expect([n, moves.get(n)]).toEqual([n, false]);
+  });
+
   it("every warning fits on the line, whole, on every phone, and so does the big word that says to dodge now", () => {
     // How wide the line's font draws each letter, in thousandths of its size, as measured in the page.
     const em = Object.fromEntries("A732 B690 C772 D739 E589 F587 G804 H732 I287 J396 K687 L547 M912 N742 O878 P649 Q878 R667 S647 T552 U724 V712 W1032 X682 Y672 Z567 !400 .408 m929 2700 5700".split(" ").map((q) => [q[0], Number(q.slice(1))]));

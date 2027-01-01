@@ -81,9 +81,9 @@ html.fc-framed{--fc-sa-top:0px;--fc-sa-right:0px;--fc-sa-bottom:0px;--fc-sa-left
 .fc-stryker .badge{padding:1px 6px;border-radius:4px;font-size:10px;font-weight:900;color:#fff;letter-spacing:.4px}
 .fc-stryker .hp{font-variant-numeric:tabular-nums;color:#fde68a}
 .fc-stryker .bar u{display:block;height:100%;border-radius:4px;transition:width .12s linear}
-/* A rival flyer on your tail: the missile alert's shape in amber, and a glow on the button that shakes it off. */
-.fc-btn.shake{outline:3px solid #ffd166;outline-offset:2px;animation:fcshake .5s ease-in-out infinite alternate}
-@keyframes fcshake{from{outline-color:rgba(255,209,102,.35)}to{outline-color:#ffd166}}
+/* A rival flyer on your tail: the missile alert's shape in amber, and a ring round the button that shakes it off, which shakes. (By its translate: a transform would turn its words over in left-handed play.) */
+.fc-btn.shake{outline:3px solid #ffd166;outline-offset:2px;animation:fcgetout .5s ease-in-out infinite alternate}
+@keyframes fcgetout{20%{translate:-6px}40%{translate:6px}60%{translate:-4px}80%{translate:3px}}
 .fc-still .fc-btn.shake{animation:none}
 .fc-alert .tip{color:#ffd166}
 .fc-alert :is(.word,.tip):empty{display:none}
