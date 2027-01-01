@@ -7,7 +7,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { DARK_STEEL, GLOSSY, METAL, RUBBER, ball, block, blush, cyl, eyes, fine, finish, flat, limb, lit, part, rbox, wheel } from "./critters";
-import { LAMP, type P3, PAINT, STEEL, type Slice, hull, loft, sliceAt } from "./ride";
+import { IRON, LAMP, type P3, PAINT, STEEL, type Slice, hull, loft, sliceAt, worn } from "./ride";
 
 /**
  * Its joints: the python's neck, in two halves, its cap, its tongue and the tip of its tail; the gun in each side; the
@@ -36,6 +36,8 @@ export const PATROL = {
 } as const;
 
 const TRUCK = { white: "#fbfcff", black: "#151821", trim: "#23262f", glass: "#141b29", under: "#1b1e27", rim: "#333743", steel: "#4d5363", silver: "#aeb6c5", gold: "#ffc83d" } as const;
+/** Its bumpers have been driven into things: their paint is chipped at the edges. */
+const KNOCKED = worn(0.07);
 const SNAKE = { coat: "#cf8f3e", blotch: "#5e3420", edge: "#f7dc9c", belly: "#fbeecb", iris: "#4fae3b", tongue: "#e8304a" } as const;
 const CAP = { cloth: "#25346b", dark: "#151a2b" } as const;
 
@@ -277,7 +279,7 @@ export function buildPatrol(team: string, body: THREE.Group, head: THREE.Group, 
 
   // The truck: a white body and cabin over a dark frame, with black glass all round.
   add(finish(part(bodyGeo(), TRUCK.white), PAINT), finish(part(hull(CAB), TRUCK.white), PAINT));
-  add(finish(rbox(TRUCK.under, 1.14, 0.56, 3.7, 0, 0.58, -0.02, 0.04), 0));
+  add(finish(rbox(TRUCK.under, 1.14, 0.56, 3.7, 0, 0.58, -0.02, 0.04), IRON));
   for (const s of [-1, 1]) {
     const aside = (m: THREE.Mesh, x: number, y: number, z: number) => lit(fine(put(turned(m, 0, (s * Math.PI) / 2, 0), s * x, y, z)));
     // One long run of dark windows, raked at each end, darker posts between them.
@@ -319,7 +321,7 @@ export function buildPatrol(team: string, body: THREE.Group, head: THREE.Group, 
   // The back: the band goes on round it with its name on, over a black bumper, and a lip on the end of the roof.
   add(finish(rbox(TRUCK.black, 1.44, 0.24, 0.05, 0, 0.8, -2.085, 0.015), PAINT), block(team, 1.44, 0.045, 0.05, 0, 0.948, -2.085));
   add(lit(fine(put(turned(finish(part(policeGeo(0.16), TRUCK.white, false), PAINT), 0, Math.PI, 0), 0, 0.8, -2.118))));
-  add(finish(rbox(TRUCK.black, 1.66, 0.2, 0.16, 0, 0.46, -2.07, 0.05), PAINT));
+  add(finish(rbox(TRUCK.black, 1.66, 0.2, 0.16, 0, 0.46, -2.07, 0.05), KNOCKED));
   add(finish(turned(rbox(TRUCK.white, 1.24, 0.045, 0.22, 0, 1.548, -1.9, 0.02), -0.1), PAINT));
 
   // The nose: black from lamp to lamp with a wide barred grille, white under that, and a dark mouth over a steel plate.
@@ -369,12 +371,12 @@ export function buildPatrol(team: string, body: THREE.Group, head: THREE.Group, 
   grab.add(finish(cyl(TRUCK.trim, 0.05, 0.84, 0, 0, 0, 0, 0, Math.PI / 2), STEEL));
   for (const s of [-1, 1]) {
     grab.add(
-      finish(rbox(TRUCK.black, 0.085, 0.12, reach + 0.1, s * 0.37, 0, reach / 2, 0.04), PAINT),
-      finish(limb(TRUCK.black, 0.045, [s * 0.37, 0.02, reach], [s * 0.34, 0.13, reach + 0.03]), PAINT),
+      finish(rbox(TRUCK.black, 0.085, 0.12, reach + 0.1, s * 0.37, 0, reach / 2, 0.04), KNOCKED),
+      finish(limb(TRUCK.black, 0.045, [s * 0.37, 0.02, reach], [s * 0.34, 0.13, reach + 0.03]), KNOCKED),
       fine(finish(rbox(team, 0.06, 0.02, 0.2, s * 0.37, -0.058, reach - 0.1, 0.008), PAINT)),
     );
   }
-  for (const [z, r] of [[0.13, 0.032], [reach * 0.52, 0.032], [reach - 0.02, 0.038]]) grab.add(finish(cyl(TRUCK.black, r, 0.72, 0, 0, z, 0, 0, Math.PI / 2), PAINT));
+  for (const [z, r] of [[0.13, 0.032], [reach * 0.52, 0.032], [reach - 0.02, 0.038]]) grab.add(finish(cyl(TRUCK.black, r, 0.72, 0, 0, z, 0, 0, Math.PI / 2), KNOCKED));
   grab.rotation.x = -fold;
 
   // The python. Its back half lies round the hatch in a coil, dark blotches edged in cream along it.
