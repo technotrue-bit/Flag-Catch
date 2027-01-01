@@ -714,9 +714,11 @@ That verdict was one too many decided by chance, so the shots changed before rou
 
   It changed the round. Dark animals were 15% harder to see against the first version's dark night peaks, and 10% harder in rain. So
   under a dark sky the far peaks are pale, as they were. The lowest in any one world is Lagoon's blue animal, at -4%.
-- Checked by eye, not judged: every world at midday, the other ten in the morning, at sunset and at night, and Low.
+  Of 448 single views, six are more than 10% lower and four more than 10% higher; the lowest is a red flag at Reef, 74 to 63.
+- Checked by eye, not judged: every world at midday, the other ten in the morning, at sunset and at night, and Low. The two sides
+  are closest together in Timberlands' rain and on the peach skies of Bluffs and Dunes.
 - Cost: level with the live game on Normal (0.4% more a frame; the live game against itself differs by 0.2%) and on High, on the
-  software renderer. As many draw calls, and 1,900 more triangles on Home Isle (0.5% of the frame). Laying the far world out takes
+  software renderer. As many draw calls, and 1,900 more triangles on Home Isle (0.5 to 1% of the frame). Laying the far world out takes
   13 ms longer, once, as a match loads. It isn't timed on a real phone.
 
 ## Bar gate 24: Home Isle at midday at phone size on Normal (over the sea toward the mountains), with round 26, vs Sky: Children of the Light (flying to an island, from its gameplay trailer)

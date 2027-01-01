@@ -194,7 +194,7 @@ describe("the air between you and the mountains", () => {
         const k = bright(farAir(P, time, cloudOver(w, 0)).shade) / sky;
         if (sky > 0.55) expect(k, `${w.id} ${time}`).toBeLessThan(0.95);
         if (sky < 0.3) expect(k, `${w.id} ${time}`).toBeGreaterThan(1.05);
-        // (It used to be two and a half times as bright as a night sky: the farthest peaks glowed.)
+        // (At two and a half times as bright as a night sky, the farthest peaks glowed.)
         expect(k, `${w.id} ${time}`).toBeGreaterThan(0.5);
         expect(k, `${w.id} ${time}`).toBeLessThan(1.8);
       }
