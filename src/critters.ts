@@ -1751,6 +1751,7 @@ function makeAnimal(id: string, team: string): AnimalRig {
       blade = dozer.blade;
       bladeTop = dozer.top;
       bladeTop.scale.set(1, 0.01, 1);
+      bladeTop.visible = false;
       for (const w of dozer.wings) {
         w.scale.set(0.01, 0.01, 1);
         w.visible = false;
